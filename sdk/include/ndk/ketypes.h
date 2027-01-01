@@ -1784,7 +1784,7 @@ typedef struct _KTHREAD
         };
         CHAR SameThreadTransientFlags;
     };
-    UCHAR Spare0;
+    UCHAR ChpeDebugReport;                               // 0x076 [ReactOS]
     UCHAR ChpeSuspendDeferred;                           // 0x077 [ReactOS]
     ULONG SystemCallNumber;                              // 0x078
     ULONG ReadyTime;                                     // 0x07C
@@ -2004,7 +2004,7 @@ typedef struct _KTHREAD
     KSPIN_LOCK ApcQueueLock;                             // 0x440 [ReactOS]
     PKAPC_STATE ApcStatePointer[2];                      // 0x448 [ReactOS]
     PVOID CallbackStack;                                 // 0x458 [ReactOS]
-    ULONG64 Spare28;                                     // 0x460
+    PLIST_ENTRY ChpeDeferredApcs;                        // 0x460 [ReactOS]
     ULONG Spare29;                                       // 0x468
     volatile ULONG ModeHistory;                          // 0x46C
     SINGLE_LIST_ENTRY SystemAffinityTokenListHead;       // 0x470
@@ -2449,7 +2449,7 @@ typedef struct _KTHREAD
     ULONG ExpectedRunTime;
     PVOID KernelStack;
     XSAVE_FORMAT* StateSaveArea;
-#if defined(__REACTOS__) && defined(_M_ARM64)
+#if defined(__LIBERNT__) && defined(_M_ARM64)
     PVOID Arm64FpState;
 #endif
     struct _KSCHEDULING_GROUP* SchedulingGroup;
@@ -2850,7 +2850,7 @@ C_ASSERT(FIELD_OFFSET(KTHREAD, KernelStack) == 0x058);
 C_ASSERT(FIELD_OFFSET(KTHREAD, WaitRegister) == 0x068);
 C_ASSERT(FIELD_OFFSET(KTHREAD, MiscFlags) == 0x06C);
 C_ASSERT(FIELD_OFFSET(KTHREAD, ThreadFlags) == 0x070);
-C_ASSERT(FIELD_OFFSET(KTHREAD, Spare0) == 0x076);
+C_ASSERT(FIELD_OFFSET(KTHREAD, ChpeDebugReport) == 0x076);
 C_ASSERT(FIELD_OFFSET(KTHREAD, SystemCallNumber) == 0x078);
 C_ASSERT(FIELD_OFFSET(KTHREAD, FirstArgument) == 0x080);
 C_ASSERT(FIELD_OFFSET(KTHREAD, TrapFrame) == 0x088);

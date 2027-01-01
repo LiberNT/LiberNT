@@ -101,54 +101,6 @@ SettleAlpha(HDC hdc, const RECT &rc)
     ClearAlpha(hdc, rc, TRUE);
 }
 
-static void
-ComposeGlassFill(HDC hdc, const RECT &rc, float radius, COLORREF color, BYTE opacity)
-{
-    DIBSECTION section;
-    int width = rc.right - rc.left, height = rc.bottom - rc.top;
-    BOOL topDown;
-
-    if (width <= 0 || height <= 0 ||
-        GetObjectW(GetCurrentObject(hdc, OBJ_BITMAP), sizeof(section), &section) != sizeof(section) ||
-        section.dsBm.bmBitsPixel != 32 || !section.dsBm.bmBits)
-        return;
-    Gdiplus::Bitmap mask(width, height, PixelFormat32bppARGB);
-    {
-        Gdiplus::Graphics graphics(&mask);
-        Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
-        Gdiplus::SolidBrush brush(Gdiplus::Color(255, 255, 255, 255));
-
-        graphics.Clear(Gdiplus::Color(0, 0, 0, 0));
-        graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-        AddRoundRect(path, Gdiplus::RectF(0.0f, 0.0f, (float)width, (float)height), radius);
-        graphics.FillPath(&brush, &path);
-    }
-    Gdiplus::BitmapData data;
-    Gdiplus::Rect whole(0, 0, width, height);
-    if (mask.LockBits(&whole, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &data) != Gdiplus::Ok)
-        return;
-    GdiFlush();
-    topDown = DibTopDown(hdc, section);
-    for (int y = max(0, (int)rc.top); y < min((int)section.dsBm.bmHeight, (int)rc.bottom); y++)
-    {
-        LONG line = topDown ? y : section.dsBm.bmHeight - 1 - y;
-        ULONG *row = (ULONG *)((PBYTE)section.dsBm.bmBits + (SIZE_T)line * section.dsBm.bmWidthBytes);
-        const ULONG *cover = (const ULONG *)((const BYTE *)data.Scan0 + (SIZE_T)(y - rc.top) * data.Stride);
-
-        for (int x = max(0, (int)rc.left); x < min((int)section.dsBm.bmWidth, (int)rc.right); x++)
-        {
-            ULONG alpha = (cover[x - rc.left] >> 24) * opacity / 255;
-
-            if (alpha == 0 || row[x] != 0)
-                continue;
-            row[x] = (alpha << 24) | ((GetRValue(color) * alpha / 255) << 16) | ((GetGValue(color) * alpha / 255) << 8) |
-                     (GetBValue(color) * alpha / 255);
-        }
-    }
-    mask.UnlockBits(&data);
-}
-
 static void ComposeGlassIcon(HDC hdc, HIMAGELIST list, int index, int x, int y);
 
 Canvas::Canvas(HDC target, const RECT &bounds) :
@@ -160,12 +112,10 @@ Canvas::Canvas(HDC target, const RECT &bounds) :
     m_Bits(NULL),
     m_Width(max(1, (int)(bounds.right - bounds.left))),
     m_Height(max(1, (int)(bounds.bottom - bounds.top))),
-    m_Surface(NULL),
+    m_Transparent(false),
     m_Graphics(NULL),
     m_GlassText(),
     m_GlassTextCount(0),
-    m_GlassFill(),
-    m_GlassFillCount(0),
     m_GlassIcon(),
     m_GlassIconCount(0)
 {
@@ -225,11 +175,10 @@ Canvas::~Canvas()
     RECT area = m_Bounds, clip;
     int complexity;
 
-    if (m_Graphics)
-        m_Graphics->Flush(Gdiplus::FlushIntentionSync);
-    ClearGlassKey();
+    m_Graphics->Flush(Gdiplus::FlushIntentionSync);
+    if (!m_Transparent)
+        ClearGlassKey();
     delete m_Graphics;
-    delete m_Surface;
     GdiFlush();
 
     complexity = GetClipBox(m_Target, &clip);
@@ -240,10 +189,8 @@ Canvas::~Canvas()
         RECT local = area;
 
         OffsetRect(&local, -m_Bounds.left, -m_Bounds.top);
-        SettleAlpha(m_Dc, local);
-        for (UINT i = 0; i < m_GlassFillCount; i++)
-            ComposeGlassFill(m_Dc, m_GlassFill[i].Rc, m_GlassFill[i].Radius, m_GlassFill[i].Color,
-                             m_GlassFill[i].Opacity);
+        if (!m_Transparent)
+            SettleAlpha(m_Dc, local);
         UINT contrast = m_GlassTextCount ? ThemeGlassTextContrast() : 0;
 
         for (UINT i = 0; i < m_GlassIconCount; i++)
@@ -303,8 +250,44 @@ Canvas::ReplaceColor(const RECT &rc, COLORREF from, COLORREF to)
 void
 Canvas::Fill(const RECT &rc, COLORREF color)
 {
-    HBRUSH brush = CreateSolidBrush(color == SHELLFRAME_TRANSPARENT ? RGB(0, 0, 0) : color);
     m_Graphics->Flush(Gdiplus::FlushIntentionSync);
+    if (color == SHELLFRAME_TRANSPARENT)
+    {
+        if (FillRect(m_Dc, &rc, (HBRUSH)GetStockObject(BLACK_BRUSH)))
+            m_Transparent = true;
+        return;
+    }
+    if (m_Transparent && m_Bits)
+    {
+        RECT area, clip, surface = { 0, 0, m_Width, m_Height };
+        int region = GetClipBox(m_Dc, &clip);
+
+        if (region <= NULLREGION || !IntersectRect(&area, &rc, &clip))
+            return;
+        if (region == COMPLEXREGION || GetMapMode(m_Dc) != MM_TEXT)
+        {
+            Gdiplus::Graphics graphics(m_Dc);
+            Gdiplus::SolidBrush brush(ToColor(color));
+
+            graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+            graphics.FillRectangle(&brush, Gdiplus::Rect(area.left, area.top, area.right - area.left,
+                                                         area.bottom - area.top));
+            return;
+        }
+        if (!LPtoDP(m_Dc, (POINT *)&area, 2) || !IntersectRect(&area, &area, &surface))
+            return;
+        ULONG pixel = ToColor(color).GetValue();
+        GdiFlush();
+        for (LONG y = area.top; y < area.bottom; y++)
+        {
+            ULONG *row = m_Bits + (SIZE_T)y * m_Width;
+            for (LONG x = area.left; x < area.right; x++)
+                row[x] = pixel;
+        }
+        return;
+    }
+    HBRUSH brush = CreateSolidBrush(color);
     FillRect(m_Dc, &rc, brush);
     DeleteObject(brush);
 }
@@ -424,123 +407,24 @@ Canvas::Line(int x1, int y1, int x2, int y2, COLORREF color)
 }
 
 void
-Canvas::Text(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format)
+Canvas::GlassFill(const RECT &rc, float radius, COLORREF color, BYTE opacity, float border)
 {
-    if (!text || !text[0])
+    float width = (float)(rc.right - rc.left), height = (float)(rc.bottom - rc.top);
+    if (width <= 0.0f || height <= 0.0f || !opacity)
         return;
 
-    m_Graphics->Flush(Gdiplus::FlushIntentionSync);
-    GdiFlush();
+    Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
+    Gdiplus::SolidBrush brush(Gdiplus::Color(opacity, GetRValue(color), GetGValue(color), GetBValue(color)));
+    Gdiplus::RectF box((float)rc.left, (float)rc.top, width, height);
 
-    int x0 = max(0, (int)rc.left);
-    int y0 = max(0, (int)rc.top);
-    int x1 = min(m_Width, (int)rc.right);
-    int y1 = min(m_Height, (int)rc.bottom);
-    int bw = x1 - x0;
-    int bh = y1 - y0;
-    if (!m_Bits || bw <= 0 || bh <= 0)
-        return;
-
-    BITMAPINFO info = { };
-    info.bmiHeader.biSize = sizeof(info.bmiHeader);
-    info.bmiHeader.biWidth = bw;
-    info.bmiHeader.biHeight = -bh;
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    info.bmiHeader.biCompression = BI_RGB;
-
-    ULONG *scratch = NULL;
-    HDC memDc = CreateCompatibleDC(m_Dc);
-    HBITMAP dib = memDc ? CreateDIBSection(m_Dc, &info, DIB_RGB_COLORS, (void **)&scratch, NULL, 0) : NULL;
-    ULONG *blackCopy = dib ? (ULONG *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)bw * bh * sizeof(ULONG)) : NULL;
-    if (!memDc || !dib || !scratch || !blackCopy)
+    AddRoundRect(path, box, radius);
+    if (border > 0.0f && width > 2.0f * border && height > 2.0f * border)
     {
-        if (blackCopy) HeapFree(GetProcessHeap(), 0, blackCopy);
-        if (dib) DeleteObject(dib);
-        if (memDc) DeleteDC(memDc);
-        return;
+        box.Inflate(-border, -border);
+        AddRoundRect(path, box, radius - border);
     }
-
-    HGDIOBJ oldBmp = SelectObject(memDc, dib);
-    HGDIOBJ oldFont = SelectObject(memDc, font);
-    SetBkMode(memDc, TRANSPARENT);
-    SetTextColor(memDc, color & 0x00FFFFFFu);
-
-    RECT localBox = { rc.left - x0, rc.top - y0, rc.right - x0, rc.bottom - y0 };
-    ZeroMemory(scratch, (SIZE_T)bw * bh * sizeof(ULONG));
-    DrawTextW(memDc, text, -1, &localBox, format | DT_NOPREFIX);
-    GdiFlush();
-    CopyMemory(blackCopy, scratch, (SIZE_T)bw * bh * sizeof(ULONG));
-
-    int count = bw * bh;
-    for (int i = 0; i < count; ++i)
-        scratch[i] = 0x00FFFFFFu;
-    localBox.left = rc.left - x0;
-    localBox.top = rc.top - y0;
-    localBox.right = rc.right - x0;
-    localBox.bottom = rc.bottom - y0;
-    DrawTextW(memDc, text, -1, &localBox, format | DT_NOPREFIX);
-    GdiFlush();
-
-    for (int y = 0; y < bh; ++y)
-    {
-        ULONG *dstRow = m_Bits + (SIZE_T)(y0 + y) * m_Width + x0;
-        const ULONG *blkRow = blackCopy + (SIZE_T)y * bw;
-        const ULONG *whtRow = scratch + (SIZE_T)y * bw;
-        for (int x = 0; x < bw; ++x)
-        {
-            ULONG blk = blkRow[x];
-            ULONG wht = whtRow[x];
-            int br = (int)((blk >> 16) & 0xFFu);
-            int bg = (int)((blk >> 8) & 0xFFu);
-            int bb = (int)(blk & 0xFFu);
-            int wr = (int)((wht >> 16) & 0xFFu);
-            int wg = (int)((wht >> 8) & 0xFFu);
-            int wb = (int)(wht & 0xFFu);
-            int diff = ((wr - br) + (wg - bg) + (wb - bb) + 1) / 3;
-            int sa = 255 - diff;
-            if (sa <= 0)
-                continue;
-            if (sa > 255)
-                sa = 255;
-            ULONG sr = (ULONG)max(0, min(sa, br));
-            ULONG sg = (ULONG)max(0, min(sa, bg));
-            ULONG sb = (ULONG)max(0, min(sa, bb));
-            if (sa == 255)
-            {
-                dstRow[x] = 0xFF000000u | (sr << 16) | (sg << 8) | sb;
-            }
-            else
-            {
-                ULONG dst = dstRow[x];
-                ULONG inv = 255u - (ULONG)sa;
-                ULONG outA = (ULONG)sa + (((dst >> 24) * inv + 127u) / 255u);
-                ULONG outR = sr + ((((dst >> 16) & 0xFFu) * inv + 127u) / 255u);
-                ULONG outG = sg + ((((dst >> 8) & 0xFFu) * inv + 127u) / 255u);
-                ULONG outB = sb + (((dst & 0xFFu) * inv + 127u) / 255u);
-                dstRow[x] = (min(outA, 255u) << 24) | (min(outR, 255u) << 16) |
-                            (min(outG, 255u) << 8) | min(outB, 255u);
-            }
-        }
-    }
-
-    SelectObject(memDc, oldFont);
-    SelectObject(memDc, oldBmp);
-    DeleteObject(dib);
-    DeleteDC(memDc);
-    HeapFree(GetProcessHeap(), 0, blackCopy);
-}
-
-void
-Canvas::GlassFill(const RECT &rc, float radius, COLORREF color, BYTE opacity)
-{
-    if (m_GlassFillCount >= _countof(m_GlassFill))
-        return;
-    m_GlassFill[m_GlassFillCount].Rc = rc;
-    m_GlassFill[m_GlassFillCount].Radius = radius;
-    m_GlassFill[m_GlassFillCount].Color = color;
-    m_GlassFill[m_GlassFillCount].Opacity = opacity;
-    m_GlassFillCount++;
+    if (m_Graphics->FillPath(&brush, &path) == Gdiplus::Ok)
+        m_Transparent = true;
 }
 
 void
@@ -647,43 +531,68 @@ Canvas::GlassText(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT
     m_GlassTextCount++;
 }
 
-void
-ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format, UINT contrast)
+static const UINT DarkInkGlassTextContrast = 3;
+
+static BOOL
+CopyClip(HDC from, HDC to, const RECT &area)
+{
+    HRGN clip = CreateRectRgn(0, 0, 0, 0);
+    BOOL copied = clip && GetClipRgn(from, clip) == 1 && OffsetRgn(clip, -area.left, -area.top) != ERROR &&
+                  SelectClipRgn(to, clip) != ERROR;
+
+    if (clip)
+        DeleteObject(clip);
+    return copied;
+}
+
+static void
+NeutralInk(PBYTE pixel, const BYTE *inked, COLORREF color)
+{
+    const BYTE ink[3] = { GetBValue(color), GetGValue(color), GetRValue(color) };
+    LONG moved = 0, span = 0;
+
+    for (int k = 0; k < 3; k++)
+    {
+        LONG range = (LONG)ink[k] - pixel[k];
+
+        moved += range < 0 ? (LONG)pixel[k] - inked[k] : (LONG)inked[k] - pixel[k];
+        span += labs(range);
+    }
+    if (!span)
+    {
+        pixel[0] = inked[0];
+        pixel[1] = inked[1];
+        pixel[2] = inked[2];
+        return;
+    }
+    moved = max(0L, min(moved, span));
+    for (int k = 0; k < 3; k++)
+    {
+        LONG step = ((LONG)ink[k] - pixel[k]) * moved;
+
+        pixel[k] = (BYTE)(pixel[k] + (step >= 0 ? (step + span / 2) / span : -((span / 2 - step) / span)));
+    }
+}
+
+static void
+ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT format, UINT contrast,
+            const BITMAP &bitmap, BOOL topDown, BOOL native, BOOL opaque)
 {
     BYTE boost[256];
     BITMAPINFO info = { };
-    DIBSECTION section;
-    RECT box = rc, area;
+    RECT area, surface = { 0, 0, bitmap.bmWidth, bitmap.bmHeight };
     LOGFONTW face;
-    HFONT smooth = NULL;
-    HDC memory;
-    HBITMAP mask;
-    HGDIOBJ oldMask, oldFont;
-    PBYTE coverage = NULL, saved = NULL;
+    HFONT smooth = NULL, clear = NULL;
+    HDC memory, inkDc = NULL;
+    HBITMAP mask, ink = NULL;
+    HGDIOBJ oldMask, oldFont, oldInk = NULL;
+    PBYTE coverage = NULL, drawn = NULL;
     LONG width;
-    BOOL topDown;
+    BOOL dark = GetRValue(color) * 299 + GetGValue(color) * 587 + GetBValue(color) * 114 < 128000;
+    int region = GetClipBox(hdc, &area);
 
-    if (GetObjectW(GetCurrentObject(hdc, OBJ_BITMAP), sizeof(section), &section) != sizeof(section) ||
-        section.dsBm.bmBitsPixel != 32 || !section.dsBm.bmBits)
-    {
-        oldFont = SelectObject(hdc, font);
-        SetTextColor(hdc, color);
-        DrawTextW(hdc, text, -1, &box, format | DT_NOPREFIX);
-        SelectObject(hdc, oldFont);
-        return;
-    }
-    GdiFlush();
-    topDown = DibTopDown(hdc, section);
-    LPtoDP(hdc, (POINT *)&box, 2);
-    if (format & DT_NOCLIP)
-        SetRect(&area, 0, 0, section.dsBm.bmWidth, section.dsBm.bmHeight);
-    else
-        area = box;
-    area.left = max(area.left, 0L);
-    area.top = max(area.top, 0L);
-    area.right = min(area.right, (LONG)section.dsBm.bmWidth);
-    area.bottom = min(area.bottom, (LONG)section.dsBm.bmHeight);
-    if (area.right <= area.left || area.bottom <= area.top)
+    if (region <= NULLREGION || (!(format & DT_NOCLIP) && !IntersectRect(&area, &area, &box)) ||
+        !LPtoDP(hdc, (POINT *)&area, 2) || !IntersectRect(&area, &area, &surface) || !LPtoDP(hdc, (POINT *)&box, 2))
         return;
     width = area.right - area.left;
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
@@ -694,79 +603,170 @@ ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF col
     info.bmiHeader.biCompression = BI_RGB;
     memory = CreateCompatibleDC(hdc);
     mask = memory ? CreateDIBSection(memory, &info, DIB_RGB_COLORS, (void **)&coverage, NULL, 0) : NULL;
-    saved = (PBYTE)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)width * (area.bottom - area.top) * 4);
-    if (!mask || !coverage || !saved)
+    if (!mask || !coverage)
     {
-        if (saved)
-            HeapFree(GetProcessHeap(), 0, saved);
         if (mask)
             DeleteObject(mask);
         if (memory)
             DeleteDC(memory);
         return;
     }
-    for (LONG y = area.top; y < area.bottom; y++)
-    {
-        LONG line = topDown ? y : section.dsBm.bmHeight - 1 - y;
-
-        CopyMemory(saved + (SIZE_T)(y - area.top) * width * 4,
-                   (PBYTE)section.dsBm.bmBits + (SIZE_T)line * section.dsBm.bmWidthBytes + area.left * 4, width * 4);
-    }
-    oldFont = SelectObject(hdc, font);
-    SetTextColor(hdc, color);
-    SetBkMode(hdc, TRANSPARENT);
-    DrawTextW(hdc, text, -1, &box, format | DT_NOPREFIX);
-    SelectObject(hdc, oldFont);
     oldMask = SelectObject(memory, mask);
-    if (GetObjectW(font, sizeof(face), &face) == sizeof(face))
+    SetViewportOrgEx(memory, -area.left, -area.top, NULL);
+    FillRect(memory, &area, (HBRUSH)GetStockObject(WHITE_BRUSH));
+    if (region == COMPLEXREGION)
+    {
+        if (!CopyClip(hdc, memory, area))
+        {
+            SelectObject(memory, oldMask);
+            DeleteObject(mask);
+            DeleteDC(memory);
+            return;
+        }
+    }
+    if (GetObjectW(font, sizeof(face), &face) == sizeof(face) && face.lfQuality != ANTIALIASED_QUALITY)
     {
         face.lfQuality = ANTIALIASED_QUALITY;
         smooth = CreateFontIndirectW(&face);
     }
+    if (native && dark && GetObjectW(font, sizeof(face), &face) == sizeof(face))
+    {
+        face.lfQuality = CLEARTYPE_QUALITY;
+        clear = CreateFontIndirectW(&face);
+    }
     oldFont = SelectObject(memory, smooth ? smooth : font);
-    SetViewportOrgEx(memory, -area.left, -area.top, NULL);
-    FillRect(memory, &area, (HBRUSH)GetStockObject(WHITE_BRUSH));
     SetBkMode(memory, TRANSPARENT);
     SetTextColor(memory, RGB(0, 0, 0));
     DrawTextW(memory, text, -1, &box, format | DT_NOPREFIX);
     SelectObject(memory, oldFont);
-    GdiFlush();
-    for (UINT i = 0; i < 256; i++)
-        boost[i] = (BYTE)((i * (contrast + 1) * 255 + (i * contrast + 255) / 2) / (i * contrast + 255));
-    for (LONG y = area.top; y < area.bottom; y++)
+    if (native)
     {
-        PBYTE source = coverage + (SIZE_T)(y - area.top) * width * 4 - area.left * 4;
-        PBYTE before = saved + (SIZE_T)(y - area.top) * width * 4 - area.left * 4;
-        LONG line = topDown ? y : section.dsBm.bmHeight - 1 - y;
-        PBYTE target = (PBYTE)section.dsBm.bmBits + (SIZE_T)line * section.dsBm.bmWidthBytes;
-
-        for (LONG x = area.left; x < area.right; x++)
+        inkDc = CreateCompatibleDC(hdc);
+        ink = inkDc ? CreateDIBSection(inkDc, &info, DIB_RGB_COLORS, (void **)&drawn, NULL, 0) : NULL;
+        if (ink && drawn)
         {
-            UINT c = boost[255 - min(source[x * 4], min(source[x * 4 + 1], source[x * 4 + 2]))];
-            const BYTE *under = before + x * 4;
-            PBYTE pixel = target + x * 4;
-            BOOL clear = under[3] ? under[3] < 255 : !(under[0] | under[1] | under[2]);
-
-            if (!clear)
+            oldInk = SelectObject(inkDc, ink);
+            GdiFlush();
+            for (LONG y = area.top; y < area.bottom; y++)
             {
-                pixel[0] = (BYTE)((GetBValue(color) * c + under[0] * (255 - c) + 127) / 255);
-                pixel[1] = (BYTE)((GetGValue(color) * c + under[1] * (255 - c) + 127) / 255);
-                pixel[2] = (BYTE)((GetRValue(color) * c + under[2] * (255 - c) + 127) / 255);
-                pixel[3] = 255;
-                continue;
+                LONG line = topDown ? y : bitmap.bmHeight - 1 - y;
+
+                CopyMemory(drawn + (SIZE_T)(y - area.top) * width * 4,
+                           (const BYTE *)bitmap.bmBits + (SIZE_T)line * bitmap.bmWidthBytes + (SIZE_T)area.left * 4,
+                           (SIZE_T)width * 4);
             }
-            pixel[0] = (BYTE)((GetBValue(color) * c + under[0] * (255 - c) + 127) / 255);
-            pixel[1] = (BYTE)((GetGValue(color) * c + under[1] * (255 - c) + 127) / 255);
-            pixel[2] = (BYTE)((GetRValue(color) * c + under[2] * (255 - c) + 127) / 255);
-            pixel[3] = (BYTE)(c + (under[3] * (255 - c) + 127) / 255);
+            SetViewportOrgEx(inkDc, -area.left, -area.top, NULL);
+            if (region == COMPLEXREGION && !CopyClip(hdc, inkDc, area))
+                drawn = NULL;
+        }
+        else
+            drawn = NULL;
+        if (drawn)
+        {
+            HGDIOBJ oldInkFont = SelectObject(inkDc, clear ? clear : smooth ? smooth : font);
+
+            SetBkMode(inkDc, TRANSPARENT);
+            SetTextColor(inkDc, color);
+            DrawTextW(inkDc, text, -1, &box, format | DT_NOPREFIX);
+            SelectObject(inkDc, oldInkFont);
         }
     }
-    HeapFree(GetProcessHeap(), 0, saved);
+    GdiFlush();
+    if (dark)
+        contrast = min(contrast, DarkInkGlassTextContrast);
+    if (contrast)
+    {
+        for (UINT i = 0; i < 256; i++)
+            boost[i] = (BYTE)((i * (contrast + 1) * 255 + (i * contrast + 255) / 2) / (i * contrast + 255));
+    }
+    for (LONG y = area.top; y < area.bottom; y++)
+    {
+        const BYTE *source = coverage + (SIZE_T)(y - area.top) * width * 4;
+        const BYTE *inkRow = drawn ? drawn + (SIZE_T)(y - area.top) * width * 4 : NULL;
+        LONG line = topDown ? y : bitmap.bmHeight - 1 - y;
+        PBYTE pixel = (PBYTE)bitmap.bmBits + (SIZE_T)line * bitmap.bmWidthBytes + (SIZE_T)area.left * 4;
+
+        for (LONG x = 0; x < width; x++, source += 4, pixel += 4)
+        {
+            UINT c = 255 - min(source[0], min(source[1], source[2]));
+            UINT alpha = opaque ? 255 : pixel[3];
+
+            if (!alpha && (pixel[0] | pixel[1] | pixel[2]))
+                alpha = 255;
+            if (inkRow && alpha == 255)
+            {
+                const BYTE *inked = inkRow + x * 4;
+
+                if (c || inked[0] != pixel[0] || inked[1] != pixel[1] || inked[2] != pixel[2])
+                {
+                    if (clear)
+                        NeutralInk(pixel, inked, color);
+                    else
+                    {
+                        pixel[0] = inked[0];
+                        pixel[1] = inked[1];
+                        pixel[2] = inked[2];
+                    }
+                    pixel[3] = 255;
+                }
+                continue;
+            }
+            if (!c)
+                continue;
+            if (contrast)
+                c = boost[c];
+            pixel[0] = (BYTE)((GetBValue(color) * c + pixel[0] * (255 - c) + 127) / 255);
+            pixel[1] = (BYTE)((GetGValue(color) * c + pixel[1] * (255 - c) + 127) / 255);
+            pixel[2] = (BYTE)((GetRValue(color) * c + pixel[2] * (255 - c) + 127) / 255);
+            pixel[3] = (BYTE)(c + (alpha * (255 - c) + 127) / 255);
+        }
+    }
+    if (oldInk)
+        SelectObject(inkDc, oldInk);
+    if (ink)
+        DeleteObject(ink);
+    if (inkDc)
+        DeleteDC(inkDc);
     SelectObject(memory, oldMask);
     DeleteObject(mask);
     DeleteDC(memory);
     if (smooth)
         DeleteObject(smooth);
+    if (clear)
+        DeleteObject(clear);
+}
+
+void
+Canvas::Text(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format)
+{
+    if (!text || !text[0] || !m_Bits)
+        return;
+
+    BITMAP bitmap = { 0, m_Width, m_Height, m_Width * 4, 1, 32, m_Bits };
+
+    m_Graphics->Flush(Gdiplus::FlushIntentionSync);
+    ComposeText(m_Dc, text, rc, font, color, format, 0, bitmap, TRUE, TRUE, !m_Transparent);
+}
+
+void
+ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format, UINT contrast)
+{
+    DIBSECTION section;
+
+    if (GetObjectW(GetCurrentObject(hdc, OBJ_BITMAP), sizeof(section), &section) != sizeof(section) ||
+        section.dsBm.bmBitsPixel != 32 || !section.dsBm.bmBits)
+    {
+        RECT box = rc;
+        COLORREF oldColor = SetTextColor(hdc, color);
+        HGDIOBJ oldFont = SelectObject(hdc, font);
+
+        DrawTextW(hdc, text, -1, &box, format | DT_NOPREFIX);
+        SelectObject(hdc, oldFont);
+        SetTextColor(hdc, oldColor);
+        return;
+    }
+    GdiFlush();
+    ComposeText(hdc, text, rc, font, color, format, contrast, section.dsBm, DibTopDown(hdc, section), FALSE, FALSE);
 }
 
 SIZE

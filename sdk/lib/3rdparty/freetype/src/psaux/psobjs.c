@@ -2218,7 +2218,7 @@
 #endif
       {
         /* cf2_decoder_parse_charstrings uses 16.16 coordinates */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         int shift = builder->is_t1 ? 10 : 16 - builder->glyph->fractional_bits;
 #else
         int shift = 10;

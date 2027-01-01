@@ -21,9 +21,9 @@
 static HANDLE ReadyEvent;
 static HANDLE StopEvent;
 
-static BOOL ProbeWdmaudInterface(void)
+static BOOL ProbeAudioInterface(void)
 {
-    static const GUID WdmaudCategory = {STATIC_KSCATEGORY_WDMAUD};
+    static const GUID AudioCategory = {STATIC_KSCATEGORY_AUDIO};
     SP_DEVICE_INTERFACE_DETAIL_DATA_W *Detail = NULL;
     SP_DEVICE_INTERFACE_DATA Interface;
     SP_DEVINFO_DATA Device;
@@ -31,7 +31,7 @@ static BOOL ProbeWdmaudInterface(void)
     DWORD Required = 0;
     BOOL Result = FALSE;
 
-    Devices = SetupDiGetClassDevsW(&WdmaudCategory, NULL, NULL,
+    Devices = SetupDiGetClassDevsW(&AudioCategory, NULL, NULL,
                                    DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (Devices == INVALID_HANDLE_VALUE)
         return FALSE;
@@ -40,7 +40,7 @@ static BOOL ProbeWdmaudInterface(void)
     Interface.cbSize = sizeof(Interface);
     ZeroMemory(&Device, sizeof(Device));
     Device.cbSize = sizeof(Device);
-    if (!SetupDiEnumDeviceInterfaces(Devices, NULL, &WdmaudCategory, 0,
+    if (!SetupDiEnumDeviceInterfaces(Devices, NULL, &AudioCategory, 0,
                                      &Interface))
         goto Cleanup;
 
@@ -201,7 +201,7 @@ static int ModeSandboxAudio(void)
     HRESULT hr;
     int Result = 0;
 
-    if (!ProbeWdmaudInterface())
+    if (!ProbeAudioInterface())
         return SANDBOX_AUDIO_DEVICE_INTERFACE;
 
     hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER,
@@ -374,6 +374,42 @@ static int ModeSandboxVolume(UINT Percent, BOOL ExpectedMute)
     return Mute == ExpectedMute ? 0 : 2000;
 }
 
+static int ModePersist(DWORD Flags, UINT Percent)
+{
+    static const GUID SessionGuid = {0x6c1d2f5a, 0x4e0b, 0x4c3a, {0x9b, 0x61, 0x2d, 0x7e, 0x50, 0x13, 0xa8, 0x44}};
+    IMMDeviceEnumerator *Enumerator = NULL;
+    ISimpleAudioVolume *Volume = NULL;
+    IAudioClient *Client = NULL;
+    IMMDevice *Endpoint = NULL;
+    WAVEFORMATEX *Format = NULL;
+    float Level = -1.0f;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator, (void **)&Enumerator);
+    if (SUCCEEDED(hr))
+        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(Enumerator, eRender, eConsole, &Endpoint);
+    if (SUCCEEDED(hr))
+        hr = IMMDevice_Activate(Endpoint, &IID_IAudioClient, CLSCTX_INPROC_SERVER, NULL, (void **)&Client);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_GetMixFormat(Client, &Format);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_Initialize(Client, AUDCLNT_SHAREMODE_SHARED, Flags, 1000000, 0, Format, &SessionGuid);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_GetService(Client, &IID_ISimpleAudioVolume, (void **)&Volume);
+    if (SUCCEEDED(hr))
+        hr = ISimpleAudioVolume_GetMasterVolume(Volume, &Level);
+    if (SUCCEEDED(hr) && Percent <= 100)
+        hr = ISimpleAudioVolume_SetMasterVolume(Volume, Percent / 100.0f, NULL);
+    if (Volume) ISimpleAudioVolume_Release(Volume);
+    if (Client) IAudioClient_Release(Client);
+    if (Format) CoTaskMemFree(Format);
+    if (Endpoint) IMMDevice_Release(Endpoint);
+    if (Enumerator) IMMDeviceEnumerator_Release(Enumerator);
+    if (FAILED(hr))
+        return 1000;
+    return (int)(Level * 100.0f + 0.5f);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -383,9 +419,11 @@ main(int argc, char **argv)
     UINT Count;
     int Result;
 
-    if (argc == 3 && !strcmp(argv[1], "sandbox-audio"))
+    if (argc == 3 && (!strcmp(argv[1], "sandbox-audio") || !strcmp(argv[1], "restricted-audio")))
     {
         ParentProcessId = (DWORD)strtoul(argv[2], NULL, 10);
+        if (!strcmp(argv[1], "restricted-audio") && !DropToLowIntegrity())
+            return SANDBOX_AUDIO_LOWER_TOKEN;
         if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED)))
             return SANDBOX_AUDIO_COM;
         if (!OpenSyncEvents(ParentProcessId))
@@ -408,6 +446,15 @@ main(int argc, char **argv)
             Result = 3000 + GetLastError();
         else
             Result = ModeSandboxVolume(strtoul(argv[2], NULL, 10), strtoul(argv[3], NULL, 10) != 0);
+        CoUninitialize();
+        return Result;
+    }
+
+    if (argc == 4 && !strcmp(argv[1], "persist"))
+    {
+        if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED)))
+            return SANDBOX_AUDIO_COM;
+        Result = ModePersist(strtoul(argv[2], NULL, 16), strtoul(argv[3], NULL, 10));
         CoUninitialize();
         return Result;
     }

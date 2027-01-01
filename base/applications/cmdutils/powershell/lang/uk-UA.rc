@@ -1,0 +1,21 @@
+/*
+ * PROJECT:     LiberNT
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian strings of the launcher
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_NO_PWSH "Windows PowerShell запускає сценарії за допомогою PowerShell 7, який не інстальовано. Інсталюйте PowerShell 7 і спробуйте ще раз.\n"
+    IDS_FILE_NOT_FOUND "Файл %s, указаний у параметрі -File, не існує.\n"
+    IDS_UNSUPPORTED "Цей командний рядок використовує параметр, який не підтримується в PowerShell 7.\n"
+    IDS_TOO_LONG "Командний рядок задовгий.\n"
+    IDS_START_FAILED "Не вдалося запустити PowerShell 7 (%s) (помилка %lu).\n"
+    IDS_BAD_ENCODED "Значення параметра -EncodedCommand або -EncodedArguments не є текстом у форматі Base64.\n"
+    IDS_MISSING_VALUE "Параметр у командному рядку не має значення.\n"
+    IDS_NOT_SCRIPT "Файл, указаний у параметрі -File, не має розширення .ps1.\n"
+    IDS_BAD_POLICY "Значення параметра -ExecutionPolicy не є політикою виконання.\n"
+END

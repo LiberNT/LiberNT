@@ -9,7 +9,7 @@
 #include <string.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include "dll/win32/mmdevapi/reactos_wavert.h"
+#include "dll/win32/audioses/reactos_wavert.h"
 
 static unsigned Checks, Failures;
 
@@ -38,8 +38,9 @@ int main(void)
           "a check after the link left the half ends it");
     CHECK(Locate(2900, 3157, FALSE, &Position) && !Position.advanced && Position.playing == 1,
           "a check in the middle of a half changes nothing");
-    CHECK(Locate(1856, 2113, FALSE, &Position) && !Position.writable && !Position.advanced && Position.playing == 1,
-          "a check after an early notification does not step back into the half the link is leaving");
+    CHECK(Locate(1856, 2113, FALSE, &Position) && Position.writable && !Position.advanced &&
+          Position.playing == 1 && Position.released == 0,
+          "a check after the notification of a fetched half can still fill it and does not step back into it");
     CHECK(!Locate(3840, 0, TRUE, &Position), "a cursor past the buffer is refused");
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;

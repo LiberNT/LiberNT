@@ -10,8 +10,8 @@
 #define NTFS_MUTABLE_BASIC_ATTRIBUTES \
     (FILE_PERM_READONLY | FILE_PERM_HIDDEN | FILE_PERM_SYSTEM | \
      FILE_PERM_ARCHIVE | FILE_PERM_NORMAL | FILE_PERM_TEMP | \
-     FILE_PERM_OFFLINE | FILE_PERM_NOT_INDXED | FILE_PERM_PINNED | \
-     FILE_PERM_UNPINNED)
+     FILE_PERM_OFFLINE | FILE_PERM_NOT_INDXED | FILE_PERM_NO_SCRUB_DATA | \
+     FILE_PERM_PINNED | FILE_PERM_UNPINNED)
 
 NTSTATUS
 FileRecord::GetStandardInformationForUpdate(
@@ -170,6 +170,11 @@ FileRecord::PrepareAutomaticTimestamps(
     if (!NT_SUCCESS(Status))
         return Status;
     UNREFERENCED_PARAMETER(Attribute);
+    if (EffectiveFields == NTFS_BASIC_INFO_FILE_ATTRIBUTES &&
+        (Standard->FilePermissions & (FILE_PERM_NORMAL | FILE_PERM_ARCHIVE)) == FILE_PERM_ARCHIVE)
+    {
+        return STATUS_SUCCESS;
+    }
 
     Status = NtfsQuerySystemTime(&CurrentTime);
     if (!NT_SUCCESS(Status))
@@ -189,6 +194,12 @@ FileRecord::PrepareAutomaticTimestamps(
         NTFS_BASIC_INFO_CHANGE_TIME)
     {
         Standard->ChangeTime = CurrentTime;
+    }
+    if (EffectiveFields &
+        NTFS_BASIC_INFO_FILE_ATTRIBUTES)
+    {
+        Standard->FilePermissions =
+            (Standard->FilePermissions & ~(ULONG)FILE_PERM_NORMAL) | FILE_PERM_ARCHIVE;
     }
     if (Changed)
         *Changed = TRUE;
@@ -305,7 +316,8 @@ FileRecord::TouchDirectory()
  * the record; this only refreshes the timestamp inside a larger mutation.
  */
 NTSTATUS
-FileRecord::StampChangeTime()
+FileRecord::StampChangeTime(
+    _In_ BOOLEAN MarkChanged)
 {
     PAttribute StandardAttribute;
     PStandardInformationEx Standard;
@@ -323,7 +335,21 @@ FileRecord::StampChangeTime()
     if (!NT_SUCCESS(Status))
         return Status;
     Standard->ChangeTime = CurrentTime;
+    if (MarkChanged)
+    {
+        Standard->FilePermissions =
+            (Standard->FilePermissions & ~(ULONG)FILE_PERM_NORMAL) | FILE_PERM_ARCHIVE;
+    }
     return STATUS_SUCCESS;
+}
+
+UINT32
+FileRecord::SecurityChangeFields() const
+{
+    ASSERT(Header != NULL);
+    return (Header->Flags & FR_IS_DIRECTORY)
+        ? NTFS_BASIC_INFO_CHANGE_TIME
+        : (NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES);
 }
 
 void
@@ -382,6 +408,11 @@ FileRecord::SetBasicInformation(
         if ((RequestedAttributes &
                 FILE_ATTRIBUTE_DIRECTORY) &&
             !(Header->Flags & FR_IS_DIRECTORY))
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+        if ((RequestedAttributes & FILE_PERM_TEMP) &&
+            (Header->Flags & FR_IS_DIRECTORY))
         {
             return STATUS_INVALID_PARAMETER;
         }

@@ -248,6 +248,34 @@ static WINE_PLAYSOUND*  PlaySound_Alloc(const void* pszSound, HMODULE hmod,
     return NULL;
 }
 
+#ifdef __LIBERNT__
+static LPWAVEFORMATEX PlaySound_ReadFormat(HMMIO hmmio, DWORD size)
+{
+    LPWAVEFORMATEX format;
+    LONG length = size;
+
+    if (size < sizeof(WAVEFORMAT) || size >= sizeof(WAVEFORMATEX) + 1024)
+        return NULL;
+    if (size < sizeof(PCMWAVEFORMAT))
+        length = sizeof(WAVEFORMAT);
+    else if (size < sizeof(WAVEFORMATEX))
+        length = sizeof(PCMWAVEFORMAT);
+
+    format = calloc(1, max(length, sizeof(WAVEFORMATEX)));
+    if (!format)
+        return NULL;
+
+    /* TODO: refuse plain formats whose byte rate does not match their samples */
+    if (mmioRead(hmmio, (HPSTR)format, length) == length &&
+        format->nChannels && format->nSamplesPerSec && format->nAvgBytesPerSec && format->nBlockAlign &&
+        (length < sizeof(WAVEFORMATEX) || length == sizeof(WAVEFORMATEX) + format->cbSize))
+        return format;
+
+    free(format);
+    return NULL;
+}
+#endif
+
 static DWORD WINAPI proc_PlaySound(LPVOID arg)
 {
     WINE_PLAYSOUND*     wps = arg;
@@ -261,7 +289,9 @@ static DWORD WINAPI proc_PlaySound(LPVOID arg)
     INT			count, bufsize, left, index;
     struct playsound_data	s;
     void*               data;
+#ifndef __LIBERNT__
     LONG                r;
+#endif
 
     s.hEvent = 0;
 
@@ -358,12 +388,18 @@ static DWORD WINAPI proc_PlaySound(LPVOID arg)
     TRACE("Chunk Found ckid=%.4s fccType=%08lx cksize=%08lX\n",
 	  (LPSTR)&mmckInfo.ckid, mmckInfo.fccType, mmckInfo.cksize);
 
+#ifdef __LIBERNT__
+    lpWaveFormat = PlaySound_ReadFormat(hmmio, mmckInfo.cksize);
+    if (!lpWaveFormat)
+	goto errCleanUp;
+#else
     lpWaveFormat = malloc(mmckInfo.cksize);
     if (!lpWaveFormat)
 	goto errCleanUp;
     r = mmioRead(hmmio, (HPSTR)lpWaveFormat, mmckInfo.cksize);
     if (r < 0 || r < sizeof(PCMWAVEFORMAT))
 	goto errCleanUp;
+#endif
 
     TRACE("wFormatTag=%04X !\n", 	lpWaveFormat->wFormatTag);
     TRACE("nChannels=%d\n", 		lpWaveFormat->nChannels);
@@ -391,9 +427,15 @@ static DWORD WINAPI proc_PlaySound(LPVOID arg)
 	goto errCleanUp;
 
     /* make it so that 3 buffers per second are needed */
+#ifdef __LIBERNT__
+    bufsize = ((max(lpWaveFormat->nAvgBytesPerSec / 3, 1) - 1) / lpWaveFormat->nBlockAlign + 1) *
+	lpWaveFormat->nBlockAlign;
+    waveHdr = malloc(2 * (sizeof(WAVEHDR) + (SIZE_T)bufsize));
+#else
     bufsize = (((lpWaveFormat->nAvgBytesPerSec / 3) - 1) / lpWaveFormat->nBlockAlign + 1) *
 	lpWaveFormat->nBlockAlign;
     waveHdr = malloc(2 * sizeof(WAVEHDR) + 2 * bufsize);
+#endif
     if (!waveHdr)
 	goto errCleanUp;
     waveHdr[0].lpData = (char*)waveHdr + 2 * sizeof(WAVEHDR);

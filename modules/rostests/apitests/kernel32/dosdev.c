@@ -348,6 +348,7 @@ static void test_QueryDosDeviceA(void)
     CHAR Buffer[MAX_PATH], Target[MAX_PATH];
     BOOL Result;
     UINT CharCount;
+    DWORD Length, Count, Error;
 
     /* Choose the symbolic link target */
     CharCount = GetSystemWindowsDirectoryA(Target, MAX_PATH);
@@ -370,6 +371,81 @@ static void test_QueryDosDeviceA(void)
     Result = QueryDosDeviceA(NULL, Buffer, 0);
     ok(!Result, "Should fail as the buffer passed is supposed to be small\n");
     ok(GetLastError() == ERROR_INSUFFICIENT_BUFFER, "Wrong last error. Expected %lu, got %lu\n", (DWORD)(ERROR_INSUFFICIENT_BUFFER), GetLastError());
+
+    memset(Target, 0xcc, sizeof(Target));
+    Length = QueryDosDeviceA("C:", Target, sizeof(Target));
+    ok(Length > 2 && Length < sizeof(Target), "C: returned %lu, error %lu\n", Length, GetLastError());
+    if (Length <= 2 || Length >= sizeof(Target))
+        return;
+
+    ok(Target[0] && !Target[Length - 2] && !Target[Length - 1], "C: missing double terminator\n");
+    memset(Buffer, 0xcc, sizeof(Buffer));
+    Count = QueryDosDeviceA("C:", Buffer, Length);
+    ok(Count == Length, "Exact fit returned %lu, expected %lu\n", Count, Length);
+    ok(!memcmp(Buffer, Target, Length), "Exact fit changed the target\n");
+    ok((BYTE)Buffer[Length] == 0xcc, "Exact fit wrote past the buffer\n");
+
+    memset(Buffer, 0xcc, sizeof(Buffer));
+    SetLastError(0xdeadbeef);
+    Count = QueryDosDeviceA("C:", Buffer, Length - 1);
+    Error = GetLastError();
+    ok(!Count, "Short buffer returned %lu\n", Count);
+    ok(Error == ERROR_INSUFFICIENT_BUFFER, "Short buffer returned error %lu\n", Error);
+    ok((BYTE)Buffer[0] == 0xcc, "Short buffer changed the output\n");
+    ok((BYTE)Buffer[Length - 1] == 0xcc, "Short buffer wrote past the end\n");
+}
+
+static void test_QueryDosDeviceW(void)
+{
+    static WCHAR Buffer[65536];
+    static WCHAR Target[32768];
+    DWORD Length, Result, Error, i;
+
+    memset(Target, 0xcc, sizeof(Target));
+    Length = QueryDosDeviceW(L"C:", Target, ARRAYSIZE(Target));
+    ok(Length > 2 && Length < ARRAYSIZE(Target), "C: returned %lu, error %lu\n", Length, GetLastError());
+    if (Length > 2 && Length < ARRAYSIZE(Target))
+    {
+        ok(Target[0] && !Target[Length - 2] && !Target[Length - 1], "C: missing double terminator\n");
+        ok(Target[Length] == 0xcccc, "C: wrote past the returned length\n");
+
+        memset(Buffer, 0xcc, sizeof(Buffer));
+        Result = QueryDosDeviceW(L"C:", Buffer, Length);
+        ok(Result == Length, "Exact fit returned %lu, expected %lu\n", Result, Length);
+        ok(!memcmp(Buffer, Target, Length * sizeof(WCHAR)), "Exact fit changed the target\n");
+        ok(Buffer[Length] == 0xcccc, "Exact fit wrote past the buffer\n");
+
+        memset(Buffer, 0xcc, sizeof(Buffer));
+        SetLastError(0xdeadbeef);
+        Result = QueryDosDeviceW(L"C:", Buffer, Length - 1);
+        Error = GetLastError();
+        ok(!Result, "Short buffer returned %lu\n", Result);
+        ok(Error == ERROR_INSUFFICIENT_BUFFER, "Short buffer returned error %lu\n", Error);
+        ok(!memcmp(Buffer, Target, (Length - 1) * sizeof(WCHAR)), "Short buffer changed the target\n");
+        ok(Buffer[Length - 1] == 0xcccc, "Short buffer wrote past the end\n");
+    }
+
+    memset(Buffer, 0xcc, sizeof(Buffer));
+    SetLastError(0xdeadbeef);
+    Result = QueryDosDeviceW(NULL, Buffer, 1);
+    Error = GetLastError();
+    ok(!Result, "Short list buffer returned %lu\n", Result);
+    ok(Error == ERROR_INSUFFICIENT_BUFFER, "Short list buffer returned error %lu\n", Error);
+    ok(Buffer[1] == 0xcccc, "Short list buffer wrote past the end\n");
+
+    memset(Buffer, 0xcc, sizeof(Buffer));
+    Length = QueryDosDeviceW(NULL, Buffer, ARRAYSIZE(Buffer));
+    ok(Length > 2 && Length <= ARRAYSIZE(Buffer), "List returned %lu, error %lu\n", Length, GetLastError());
+    if (Length <= 2 || Length > ARRAYSIZE(Buffer))
+        return;
+
+    for (i = 1; i < ARRAYSIZE(Buffer); ++i)
+    {
+        if (!Buffer[i - 1] && !Buffer[i])
+            break;
+    }
+    ok(i < ARRAYSIZE(Buffer), "List missing double terminator\n");
+    ok(Length == i + 1, "List returned %lu, expected %lu including both terminators\n", Length, i + 1);
 }
 
 #define LINK_DRIVE_LETTER 'Q'
@@ -430,4 +506,5 @@ START_TEST(dosdev)
     test_DriveLinkToDosDevice();
     test_DefineDosDeviceA();
     test_QueryDosDeviceA();
+    test_QueryDosDeviceW();
 }

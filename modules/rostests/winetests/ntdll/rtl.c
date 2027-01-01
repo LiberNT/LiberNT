@@ -28,12 +28,15 @@
 #define WIN32_NO_STATUS
 #include "windef.h"
 #include "winbase.h"
+#ifdef __LIBERNT__
+#include "winnls.h"
+#endif
 #include "winreg.h"
 #include "winternl.h"
 #include "in6addr.h"
 #include "inaddr.h"
 #include "ip2string.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "ddk/ntifs.h"
 #else
 #define FASTCALL __fastcall
@@ -45,7 +48,7 @@ RtlCompareMemoryUlong(
     _In_ SIZE_T Length,
     _In_ ULONG Pattern
 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 typedef struct _GENERATE_NAME_CONTEXT
 {
@@ -152,7 +155,7 @@ static NTSTATUS  (WINAPI *pRtlRetrieveNtUserPfn)( const UINT64 **client_procsA,
                                                   const UINT64 **client_procsW,
                                                   const UINT64 **client_workers );
 static NTSTATUS  (WINAPI *pRtlResetNtUserPfn)(void);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static NTSTATUS  (WINAPI *pRtlGenerate8dot3Name)(const UNICODE_STRING *, BOOLEAN,
                                               GENERATE_NAME_CONTEXT *, UNICODE_STRING *);
 #endif
@@ -207,7 +210,7 @@ static void InitFunctionPtrs(void)
         pRtlInitializeNtUserPfn = (void *)GetProcAddress(hntdll, "RtlInitializeNtUserPfn");
         pRtlRetrieveNtUserPfn = (void *)GetProcAddress(hntdll, "RtlRetrieveNtUserPfn");
         pRtlResetNtUserPfn = (void *)GetProcAddress(hntdll, "RtlResetNtUserPfn");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         pRtlGenerate8dot3Name = (void *)GetProcAddress(hntdll, "RtlGenerate8dot3Name");
 #endif
     }
@@ -230,7 +233,7 @@ static void test_RtlQueryProcessDebugInformation(void)
     ok( buffer != NULL, "RtlCreateQueryDebugBuffer returned NULL" );
 
     status = RtlQueryProcessDebugInformation( GetCurrentThreadId(), PDI_HEAPS | PDI_HEAP_BLOCKS, buffer );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( status == (GetNTVersion() >= _WIN32_WINNT_VISTA ? STATUS_INVALID_CID : STATUS_INVALID_PARAMETER), "RtlQueryProcessDebugInformation returned %lx\n", status );
 #else
     ok( status == STATUS_INVALID_CID, "RtlQueryProcessDebugInformation returned %lx\n", status );
@@ -379,7 +382,7 @@ static void test_RtlFillMemory(void)
 static void test_RtlFillMemoryUlong(void)
 {
   ULONG val = ('x' << 24) | ('x' << 16) | ('x' << 8) | 'x';
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   static const ULONG patterns[] = {0, 0x01234567, 0xffffffff};
   ULONG expected[ARRAY_SIZE(dest_aligned_block)];
   unsigned int pattern, count, i;
@@ -394,19 +397,19 @@ static void test_RtlFillMemoryUlong(void)
    * didn't write past the end (the remainder of the string should match)
    */
   LFILL(0); CMP("This is a test!");
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
   LFILL(1); CMP("This is a test!");
   LFILL(2); CMP("This is a test!");
   LFILL(3); CMP("This is a test!");
 #endif
   LFILL(4); CMP("xxxx is a test!");
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
   LFILL(5); CMP("xxxx is a test!");
   LFILL(6); CMP("xxxx is a test!");
   LFILL(7); CMP("xxxx is a test!");
 #endif
   LFILL(8); CMP("xxxxxxxxa test!");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   LFILL(12); CMP("xxxxxxxxxxxxst!");
 
   for (pattern = 0; pattern < ARRAY_SIZE(patterns); ++pattern)
@@ -482,7 +485,7 @@ static void test_RtlByteSwap(void)
             "ntdll.RtlUlongByteSwap() returns %#lx\n", lresult );
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* On older Windows versions, RtlUlonglongByteSwap has a broken calling convention! */
     RTL_OSVERSIONINFOEXW verInfo = { sizeof(verInfo) };
     RtlGetVersion(&verInfo);
@@ -513,13 +516,13 @@ static void test_RtlUniform(void)
     ULONG expected;
     ULONG result;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!is_reactos() && (GetNTVersion() < _WIN32_WINNT_VISTA))
     {
         skip("Skipping tests for RtlUniform, because it's broken on Windows 2003\n");
         return;
     }
-#endif // __REACTOS__
+#endif // __LIBERNT__
 
     /*
      * According to the documentation RtlUniform is using D.H. Lehmer's 1948
@@ -1251,6 +1254,16 @@ static void test_RtlIpv4StringToAddressEx(void)
         { "-1.1.1.1:1",     STATUS_INVALID_PARAMETER,   { -1 },         0xdead },
         { "0.0.0.0:0",      STATUS_INVALID_PARAMETER,   { 0, 0, 0, 0 }, 0xdead },
         { "0.0.0.0:1",      STATUS_SUCCESS,             { 0, 0, 0, 0 }, 0x100 },
+#ifdef __LIBERNT__
+        { "1.2.3.4:0",      STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
+        { "1.2.3.4:00",     STATUS_SUCCESS,             { 1, 2, 3, 4 }, 0 },
+        { "1.2.3.4:000",    STATUS_SUCCESS,             { 1, 2, 3, 4 }, 0 },
+        { "1.2.3.4:0x0",    STATUS_SUCCESS,             { 1, 2, 3, 4 }, 0 },
+        { "1.2.3.4:0X00",   STATUS_SUCCESS,             { 1, 2, 3, 4 }, 0 },
+        { "1.2.3.4:0x",     STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
+        { "1.2.3.4:08",     STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
+        { "1.2.3.4:00x",    STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
+#endif
         { "1.2.3.4:65535",  STATUS_SUCCESS,             { 1, 2, 3, 4 }, 65535 },
         { "1.2.3.4:65536",  STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
         { "1.2.3.4:0xffff", STATUS_SUCCESS,             { 1, 2, 3, 4 }, 65535 },
@@ -1334,6 +1347,15 @@ static void test_RtlIpv4StringToAddressEx(void)
 
     for (i = 0; i < ARRAY_SIZE(ipv4_ex_tests); i++)
     {
+#ifdef __LIBERNT__
+        WCHAR address[64];
+
+        if (!MultiByteToWideChar(CP_ACP, 0, ipv4_ex_tests[i].address, -1, address, ARRAY_SIZE(address)))
+        {
+            ok(0, "Failed to convert %s\n", ipv4_ex_tests[i].address);
+            continue;
+        }
+#endif
         /* Strict is only relevant for the ip address, so make sure that it does not influence the port */
         for (strict = 0; strict < 2; strict++)
         {
@@ -1348,6 +1370,17 @@ static void test_RtlIpv4StringToAddressEx(void)
                ipv4_ex_tests[i].address, ip.S_un.S_addr, expected_ip.S_un.S_addr);
             ok(port == ipv4_ex_tests[i].port, "[%s] port = %u, expected %u\n",
                ipv4_ex_tests[i].address, port, ipv4_ex_tests[i].port);
+#ifdef __LIBERNT__
+            ip.S_un.S_addr = 0xabababab;
+            port = 0xdead;
+            res = RtlIpv4StringToAddressExW(address, strict, &ip, &port);
+            ok(res == ipv4_ex_tests[i].res, "[W:%s] res = 0x%08lx, expected 0x%08lx\n",
+               ipv4_ex_tests[i].address, res, ipv4_ex_tests[i].res);
+            ok(ip.S_un.S_addr == expected_ip.S_un.S_addr, "[W:%s] ip = %08lx, expected %08lx\n",
+               ipv4_ex_tests[i].address, ip.S_un.S_addr, expected_ip.S_un.S_addr);
+            ok(port == ipv4_ex_tests[i].port, "[W:%s] port = %u, expected %u\n",
+               ipv4_ex_tests[i].address, port, ipv4_ex_tests[i].port);
+#endif
         }
     }
 }
@@ -1720,6 +1753,43 @@ static void init_ip6(IN6_ADDR* addr, const int src[8])
             addr->s6_words[j] = src[j];
     }
 }
+
+#ifdef __LIBERNT__
+static void test_RtlIpv6AddressToStringW(void)
+{
+    static const struct
+    {
+        const WCHAR *address;
+        int ip[8];
+    } tests[] =
+    {
+        { L"1111:0:0:2222::3333",        { 0x1111, 0, 0, 0x2222, 0, 0, 0, 0x3333 } },
+        { L"1111:0:0:2222:3333::",       { 0x1111, 0, 0, 0x2222, 0x3333, 0, 0, 0 } },
+        { L"0:0:1111::2222:3333",        { 0, 0, 0x1111, 0, 0, 0, 0x2222, 0x3333 } },
+        { L"1111::2222:0:0:3333:4444",   { 0x1111, 0, 0, 0x2222, 0, 0, 0x3333, 0x4444 } },
+        { L"::1111:2222:3333:4444:0:0",  { 0, 0, 0x1111, 0x2222, 0x3333, 0x4444, 0, 0 } },
+        { L"1111::2222:0:0:3333",        { 0x1111, 0, 0, 0, 0x2222, 0, 0, 0x3333 } },
+        { L"1111:0:2222:0:3333:0:4444:0", { 0x1111, 0, 0x2222, 0, 0x3333, 0, 0x4444, 0 } },
+        { L"::",                         { 0 } }
+    };
+    WCHAR buffer[46], *end;
+    IN6_ADDR ip;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        size_t length = wcslen(tests[i].address);
+
+        init_ip6(&ip, tests[i].ip);
+        memset(buffer, '#', sizeof(buffer));
+        end = RtlIpv6AddressToStringW(&ip, buffer);
+        ok(!memcmp(buffer, tests[i].address, (length + 1) * sizeof(*buffer)),
+           "case %u: got %s, expected %s\n", i, wine_dbgstr_wn(buffer, ARRAY_SIZE(buffer)),
+           wine_dbgstr_w(tests[i].address));
+        ok(end == buffer + length, "case %u: got end %p, expected %p\n", i, end, buffer + length);
+    }
+}
+#endif
 
 static void test_RtlIpv6AddressToString(void)
 {
@@ -2179,6 +2249,12 @@ static void test_RtlIpv6StringToAddressEx(void)
             { 0x1ff, 0, 0, 0, 0x800, 8, 0xc20, 0x7a41 } },
         { "[ff01::8:800:200C:417A%1000000]:8080",           STATUS_SUCCESS,             1000000,    0x901f,
             { 0x1ff, 0, 0, 0, 0x800, 8, 0xc20, 0x7a41 } },
+        { "[::1%010]:010",                                  STATUS_SUCCESS,             10,         0x0800,
+            { 0, 0, 0, 0, 0, 0, 0, 0x0100 } },
+        { "[::1%08]:0x50",                                  STATUS_SUCCESS,             8,          0x5000,
+            { 0, 0, 0, 0, 0, 0, 0, 0x0100 } },
+        { "::1%5000000000",                                STATUS_INVALID_PARAMETER,   0xbadf00d,  0xbeef,
+            { 0, 0, 0, 0, 0, 0, 0, 0x0100 } },
         { "[ff01::8:800:200C:417A%4294967295]:8080",        STATUS_SUCCESS,             0xffffffff, 0x901f,
             { 0x1ff, 0, 0, 0, 0x800, 8, 0xc20, 0x7a41 } },
         { "[ff01::8:800:200C:417A%4294967296]:8080",        STATUS_INVALID_PARAMETER,   0xbadf00d,  0xbeef,
@@ -3560,7 +3636,7 @@ static void test_DbgPrint(void)
     test_dbg_print_except = FALSE;
     test_dbg_print_except_ret = (LONG)EXCEPTION_EXECUTE_HANDLER;
     status = DbgPrint( "test_DbgPrint: %s", "Hello World" );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(status == (GetNTVersion() >= _WIN32_WINNT_VISTA ? 0 : 1), "DbgPrint returned %lx\n", status );
 #else
     ok( !status, "DbgPrint returned %lx\n", status );
@@ -3649,7 +3725,7 @@ static LONG CALLBACK test_heap_destroy_except_handler( EXCEPTION_POINTERS *eptrs
         eptrs->ContextRecord->Pc += 4;
         test_heap_destroy_break = TRUE;
         return (LONG)EXCEPTION_CONTINUE_EXECUTION;
-#elif defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#elif defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
         eptrs->ContextRecord->Pc += ((*(USHORT *)eptrs->ContextRecord->Pc & 3) == 3) ? 4 : 2;
         test_heap_destroy_break = TRUE;
         return (LONG)EXCEPTION_CONTINUE_EXECUTION;
@@ -3862,7 +3938,7 @@ static void test_RtlValidSecurityDescriptor(void)
     free(sd);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_RtlValidRelativeSecurityDescriptor(void)
 {
     struct
@@ -3914,7 +3990,7 @@ static void test_RtlFindExportedRoutineByName(void)
 
 static void test_RtlGetDeviceFamilyInfoEnum(void)
 {
-#if !defined(__REACTOS__) || _WIN32_WINNT >= _WIN32_WINNT_WIN10
+#if !defined(__LIBERNT__) || _WIN32_WINNT >= _WIN32_WINNT_WIN10
     ULONGLONG version;
     DWORD family, form;
 
@@ -4259,7 +4335,7 @@ static void test_user_procs(void)
     ok( !memcmp( ptrs, ptr_A, size_A ), "pointers changed by init\n" );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL valid_short_name(const UNICODE_STRING *name)
 {
     unsigned int i, length, dot;
@@ -4302,6 +4378,13 @@ static void test_RtlGenerate8dot3Name(void)
         {L"..a", L""},
         {L".aaa", L""},
         {L"long file name.txt", L".TXT"},
+        {L"test.abc", L".ABC"},
+        {L"test.abcd", L".AB~"},
+        {L"test.abc ", L".ABC"},
+        {L"test.abc d", L".AB~"},
+        {L"test.abc\x4e2d", L".ABC"},
+        {L"test.ab\x4e2d" L"cd", L".AB~"},
+        {L"test.a,bc", L".A_~"},
         {L"a+b,c;d.txt", L".TXT"},
         {L"a.b.c", L".C"},
         {L".a.b", L".B"}
@@ -4358,7 +4441,7 @@ static void test_RtlGenerate8dot3Name(void)
         ok(bounded, "generation wrote outside the 12-character buffer at %u\n", j);
         ok(valid, "generation produced an invalid short name at %u\n", j);
         ok(unique, "collision retries repeated a short name\n");
-        ok(extension, "leading periods changed the file extension\n");
+        ok(extension, "expected extension %s\n", wine_dbgstr_w(names[i].extension));
         winetest_pop_context();
     }
 
@@ -4387,7 +4470,7 @@ static void test_RtlGenerate8dot3Name(void)
 START_TEST(rtl)
 {
     InitFunctionPtrs();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_RtlGenerate8dot3Name();
 #endif
 
@@ -4414,6 +4497,9 @@ START_TEST(rtl)
     test_RtlIpv4StringToAddress();
     test_RtlIpv4StringToAddressEx();
     test_RtlIpv6AddressToString();
+#ifdef __LIBERNT__
+    test_RtlIpv6AddressToStringW();
+#endif
     test_RtlIpv6AddressToStringEx();
     test_RtlIpv6StringToAddress();
     test_RtlIpv6StringToAddressEx();
@@ -4434,7 +4520,7 @@ START_TEST(rtl)
     test_RtlFirstFreeAce();
     test_RtlInitializeSid();
     test_RtlValidSecurityDescriptor();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_RtlValidRelativeSecurityDescriptor();
 #endif
     test_RtlFindExportedRoutineByName();

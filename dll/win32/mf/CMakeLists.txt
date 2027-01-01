@@ -1,4 +1,4 @@
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/dxsdk)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/dxsdk)
 spec2def(mf.dll mf.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
@@ -25,7 +25,7 @@ target_compile_definitions(mf PRIVATE __WINESRC__)
 target_link_libraries(mf mfuuid strmiids uuid wine wine_dll_canunload wine_dll_register)
 add_importlibs(mf advapi32 bcrypt mfplat ole32 kernelbase wininet msvcrt kernel32 ntdll)
 add_delay_importlibs(mf evr urlmon user32 setupapi ksuser cfgmgr32)
-add_cd_file(TARGET mf DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET mf DESTINATION libernt/system32 FOR all)
 set_wine_module(mf)
 
 if(MSVC)

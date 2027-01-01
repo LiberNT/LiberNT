@@ -1,0 +1,101 @@
+/*
+ * PROJECT:     ReactOS Zip Shell Extension
+ * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
+ * PURPOSE:     Ukrainian (Ukraine) resource translation
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDD_PROPPAGEDESTINATION DIALOGEX 0, 0, 260, 156
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Вибір папки призначення"
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "Виберіть папку призначення",IDC_STATIC,86,12,189,8
+    EDITTEXT        IDC_DIRECTORY,86,24,157,12,ES_AUTOHSCROLL
+    PUSHBUTTON      "Огляд...",IDC_BROWSE,189,42,54,14
+    PUSHBUTTON      "Пароль",IDC_PASSWORD,189,66,54,14
+    LTEXT           "Натисніть «Далі», щоб видобути",IDC_STATUSTEXT,86,114,80,8
+    CONTROL         "",IDC_PROGRESS,"msctls_progress32",WS_BORDER,86,126,157,6
+    CONTROL         IDB_ZIPFLDR,-1,"STATIC",SS_BITMAP | WS_CHILD | WS_VISIBLE,0,0,78,138
+END
+
+IDD_PROPPAGECOMPLETE DIALOGEX 0, 0, 260, 156
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "Видобування завершено"
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "Файли видобуто до такої папки:",IDC_STATIC,86,12,157,18
+    LTEXT           "%s",IDC_DESTDIR,86,36,157,8
+    CONTROL         "Показати видобуті файли",IDC_SHOW_EXTRACTED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,86,66,81,10
+    LTEXT           "Натисніть «Готово», щоб продовжити.",IDC_STATIC,86,84,89,8
+    CONTROL         IDB_ZIPFLDR,-1,"STATIC",SS_BITMAP | WS_CHILD | WS_VISIBLE,0,0,78,138
+END
+
+IDD_CONFIRM_FILE_REPLACE DIALOGEX 0, 0, 273, 56
+STYLE DS_MODALFRAME | DS_SHELLFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Підтвердження заміни файлу"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    DEFPUSHBUTTON   "&Так",IDYES,6,36,62,14
+    PUSHBUTTON      "Так &для всіх",IDYESALL,72,36,62,14
+    PUSHBUTTON      "&Ні",IDNO,138,36,62,14
+    PUSHBUTTON      "Скасувати",IDCANCEL,204,36,62,14
+    ICON            "",IDC_EXCLAMATION_ICON,6,6,24,22
+    LTEXT           "",IDC_MESSAGE,36,6,228,24
+END
+
+IDD_PASSWORD DIALOGEX 0, 0, 243, 62
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Потрібен пароль"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    EDITTEXT        IDC_PASSWORD,72,42,108,13,ES_PASSWORD | ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "OK",IDOK,186,6,50,14
+    PUSHBUTTON      "Пропустити файл",IDSKIP,186,24,50,14
+    PUSHBUTTON      "Скасувати",IDCANCEL,186,42,50,14
+    LTEXT           "Static",IDC_MESSAGE,24,6,156,30
+    LTEXT           "Пароль:",IDC_STATIC,24,44,44,8
+END
+
+STRINGTABLE
+BEGIN
+    IDS_COL_NAME "Ім'я"
+    IDS_COL_TYPE "Тип"
+    IDS_COL_COMPRSIZE "Стиснений розмір"
+    IDS_COL_PASSWORD "Пароль"
+    IDS_COL_SIZE "Розмір"
+    IDS_COL_RATIO "Ступінь стиснення"
+    IDS_COL_DATE_MOD "Дата змінення"
+    IDS_YES "Так"
+    IDS_NO "Ні"
+    IDS_ERRORTITLE "Помилка стиснених (ZIP) папок"
+    IDS_CANTSTARTTHREAD "Не вдається запустити потік для стиснення файлів."
+    IDS_NOFILES "Указана папка '%s' порожня, тому засіб стиснених (ZIP) папок не може додати її до архіву."
+    IDS_CANTCREATEZIP "Не вдалося створити стиснену папку '%s' (код помилки: %d)."
+    IDS_CANTREADFILE "Не вдається прочитати файл '%s'."
+    IDS_EXTRACTING "Видобування..."
+    IDS_CANTEXTRACTFILE "Не вдається видобути файл '%1'."
+    IDS_DECOMPRESSERROR "Непідтримуваний метод стиснення %d. Продовжити?"
+    IDS_UNKNOWNERROR "Невідома помилка 0x%08x."
+    IDS_CANTDELETEFILE "Не вдалося видалити файли."
+    IDS_DRAGEXTRACT "&Видобути..."
+
+    IDS_WIZ_TITLE "Майстер видобування"
+    IDS_WIZ_DEST_TITLE "Вибір папки призначення"
+    IDS_WIZ_DEST_SUBTITLE "Файли з ZIP-архіву буде видобуто до вказаного розташування."
+    IDS_WIZ_COMPL_TITLE "Видобування завершено"
+    IDS_WIZ_COMPL_SUBTITLE "Файли з ZIP-архіву видобуто."
+    IDS_WIZ_BROWSE_TITLE "Виберіть місце, куди потрібно видобути вибрані елементи."
+
+    IDS_OVERWRITEFILE_TEXT "У цій папці вже є файл з іменем '%1'.\nЗамінити його?"
+    IDS_PASSWORD_FILE_TEXT "Файл '%1' захищено паролем. Введіть пароль."
+    IDS_PASSWORD_ZIP_TEXT "Укажіть пароль для видобування цього ZIP-файлу."
+    IDS_CONFIRMDELETE_TEXT "Видалити ці файли?"
+
+    IDS_MENUITEM "Видобути &все..."
+    IDS_HELPTEXT "Видобуває вміст папки"
+    IDS_MENUITEM_HERE "Видобути &сюди"
+    IDS_HELPTEXT_HERE "Видобуває вміст у цю папку"
+    IDS_FRIENDLYNAME "Стиснена (ZIP) папка"
+END

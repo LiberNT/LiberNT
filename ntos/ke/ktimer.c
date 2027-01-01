@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #include "keprivate.h"
 #define NDEBUG
 #include <debug.h>
@@ -544,6 +545,7 @@ KiExpireTimer(
 
     Dpc = Timer->Dpc;
     KiReleaseDispatcherObject(&Timer->Header);
+    KI_SMP_CHECK(KiSmpJitter(KiJitterTimerExpired));
     if (Dpc == NULL)
         return;
 
@@ -651,6 +653,8 @@ KiTimerExpiration(
 
     for (Index = 0; Index < DpcCount; Index++)
     {
+        ETWP_KERNEL_TIMING Timing;
+        BOOLEAN Trace = ReadAcquire(&EtwpKernelLoggerId) && EtwpBeginKernelEvent(&Timing);
         DpcEntries[Index].Dpc->ProcessorHistory |=
             AFFINITY_MASK(KiLegacyProcessorNumber(KeGetCurrentPrcb()->Number));
 
@@ -658,6 +662,8 @@ KiTimerExpiration(
                                   DpcEntries[Index].Context,
                                   UlongToPtr(SystemTime.LowPart),
                                   (PVOID)(ULONG_PTR)(LONG_PTR)SystemTime.HighPart);
+        if (Trace)
+            EtwpEndDpc(&Timing, 69, DpcEntries[Index].Routine);
     }
 
     KiExitDispatcher(OldIrql);

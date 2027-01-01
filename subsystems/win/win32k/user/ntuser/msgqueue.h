@@ -85,6 +85,12 @@ typedef struct _USER_MESSAGE_QUEUE
   /* Extra information of the last pointer message retrieved, naming its pointer frame */
   LPARAM PointerExtraInfo;
 
+  /* Mouse move that is not in the list of hardware messages yet, valid with QF_MOUSEMOVED */
+  POINT ptMouseMove;
+  DWORD MouseMoveTime;
+  ULONG_PTR MouseMoveExtraInfo;
+  INPUT_MESSAGE_SOURCE MouseMoveSource;
+
   /* State of each key */
   BYTE afKeyRecentDown[256 / 8]; // 1 bit per key
   BYTE afKeyState[256 * 2 / 8]; // 2 bits per key
@@ -138,6 +144,7 @@ enum internal_event_message
 #define POSTEVENT_CMT 0x100
 #define POSTEVENT_DELEGATED 0x101
 #define POSTEVENT_PASSED 0x102
+#define POSTEVENT_MODEENDS 0x103
 #define POSTEVENT_NONE 0xFFFF
 
 extern LIST_ENTRY usmList;
@@ -228,6 +235,9 @@ co_MsqSendMessageAsync(PTHREADINFO ptiReceiver,
                        INT HookMessage);
 
 VOID FASTCALL IntCoalesceMouseMove(PTHREADINFO);
+VOID FASTCALL MsqCancelMouseMove(_Inout_ PUSER_MESSAGE_QUEUE MessageQueue);
+VOID FASTCALL MsqMoveMouseMessages(_Inout_ PUSER_MESSAGE_QUEUE OldQueue, _Inout_ PUSER_MESSAGE_QUEUE NewQueue,
+                                   _In_ PTHREADINFO pti);
 LRESULT FASTCALL IntDispatchMessage(MSG* Msg);
 BOOL FASTCALL IntTranslateKbdMessage(LPMSG lpMsg, UINT flags);
 BOOL FASTCALL co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook);
@@ -277,7 +287,7 @@ HANDLE FASTCALL IntMsqSetWakeMask(DWORD WakeMask);
 BOOL FASTCALL IntMsqClearWakeMask(VOID);
 UINT FASTCALL GetWakeMask(UINT first, UINT last);
 
-VOID FASTCALL IdlePing(VOID);
+VOID FASTCALL IdlePing(_In_ BOOL Waiting);
 VOID FASTCALL IdlePong(VOID);
 BOOL FASTCALL co_MsqReplyMessage(LRESULT);
 VOID FASTCALL MsqWakeQueue(PTHREADINFO,DWORD,BOOL);
@@ -299,6 +309,7 @@ PWND FASTCALL IntInputWindowFromPoint(PWND pWnd, INT x, INT y);
 PUSER_MESSAGE FASTCALL MsqLastPostedMessage(PTHREADINFO pti, HWND hwnd, UINT Message);
 VOID DelegateThreadExit(PTHREADINFO pti);
 VOID co_CoreMsgPostedRetrieved(PTHREADINFO pti, PMSG Msg);
+VOID FASTCALL MsqForgetEvents(PTHREADINFO pti);
 BOOL FASTCALL IntCallMsgFilter(LPMSG,INT);
 WPARAM FASTCALL MsqGetDownKeyState(PUSER_MESSAGE_QUEUE);
 BOOL FASTCALL IsThreadSuspended(PTHREADINFO);

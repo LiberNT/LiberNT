@@ -16,8 +16,6 @@
 @ stdcall LntThemeGetStyleRunningDots(ptr ptr)
 @ stdcall LntThemeGetWallpaperLuma(ptr ptr ptr)
 @ stdcall LntThemeGetBackdropReadCount()
-@ stdcall LntThemeGetWallpaperAccent(ptr ptr)
-@ stdcall LntThemeRefreshWallpaperAccent()
 @ stdcall LntThemeGetBackdropLuma(ptr ptr ptr ptr)
 @ stdcall LntThemeGetAdaptiveGlass(ptr wstr long ptr ptr)
 @ stdcall LntThemePublishDesktopEffects()

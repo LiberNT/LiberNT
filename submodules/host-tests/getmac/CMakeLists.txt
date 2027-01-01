@@ -4,7 +4,6 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME getmac.remote_address SOURCE remote-address.c
-    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/cmdtool
     DEFINES UNICODE _UNICODE
     OPTIONS -fsanitize=address
     LIBS -fsanitize=address)

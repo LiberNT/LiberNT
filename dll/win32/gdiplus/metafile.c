@@ -19,7 +19,7 @@
 #include <stdarg.h>
 #include <math.h>
 #include <assert.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <limits.h>
 #endif
 
@@ -816,7 +816,7 @@ static GpStatus METAFILE_WriteEndOfFile(GpMetafile *metafile)
 {
     GpStatus stat;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (metafile->metafile_type == MetafileTypeEmfPlusOnly &&
             !IsRectEmpty(&metafile->record_bounds))
     {
@@ -951,7 +951,7 @@ static void METAFILE_AdjustFrame(GpMetafile* metafile, const GpPointF *points,
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void METAFILE_RecordDeviceBounds(GpMetafile *metafile, const GpRectF *bounds)
 {
     double left = ceilf(bounds->X), top = ceilf(bounds->Y);
@@ -1056,7 +1056,7 @@ GpStatus METAFILE_GetGraphicsContext(GpMetafile* metafile, GpGraphics **result)
 {
     GpStatus stat;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!metafile->record_dc)
         return OutOfMemory;
     if (metafile->record_graphics)
@@ -1074,7 +1074,7 @@ GpStatus METAFILE_GetGraphicsContext(GpMetafile* metafile, GpGraphics **result)
         metafile->record_graphics->yres = metafile->logical_dpiy;
         metafile->record_graphics->printer_display = metafile->printer_display;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else
         metafile->record_graphics = NULL;
 #endif
@@ -1115,7 +1115,7 @@ GpStatus METAFILE_GraphicsClear(GpMetafile* metafile, ARGB color)
         record->Color = color;
 
         METAFILE_WriteRecords(metafile);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (metafile->metafile_type == MetafileTypeEmfPlusOnly)
         {
             GpRectF bounds = {0.0, 0.0, 1.0, 1.0};
@@ -1472,7 +1472,7 @@ GpStatus METAFILE_FillRectangles(GpMetafile* metafile, GpBrush* brush,
         METAFILE_WriteRecords(metafile);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (metafile->auto_frame || metafile->metafile_type == MetafileTypeEmfPlusOnly)
 #else
     if (metafile->auto_frame)
@@ -1483,7 +1483,7 @@ GpStatus METAFILE_FillRectangles(GpMetafile* metafile, GpBrush* brush,
 
         for (i=0; i<count; i++)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             METAFILE_RecordRectBounds(metafile, &rects[i], NULL);
             if (!metafile->auto_frame)
                 continue;
@@ -2041,6 +2041,16 @@ static void metafile_set_object_table_entry(GpMetafile *metafile, BYTE id, BYTE 
     metafile->objtable[id].u.object = object;
 }
 
+#ifdef __LIBERNT__
+/* The attributes of an image are optional, a number that names none stands for an image without them */
+static const GpImageAttributes *metafile_get_image_attributes(const GpMetafile *metafile, DWORD id)
+{
+    if (id >= EmfPlusObjectTableSize || metafile->objtable[id].type != ObjectTypeImageAttributes)
+        return NULL;
+    return metafile->objtable[id].u.image_attributes;
+}
+#endif
+
 static GpStatus metafile_deserialize_image(const BYTE *record_data, UINT data_size, GpImage **image)
 {
     EmfPlusImage *data = (EmfPlusImage *)record_data;
@@ -2076,6 +2086,10 @@ static GpStatus metafile_deserialize_image(const BYTE *record_data, UINT data_si
 
                 if (data_size <= palette_size)
                     return InvalidParameter;
+#ifdef __LIBERNT__
+                if (palette_obj->PaletteCount > (data_size - palette_size) / sizeof(EmfPlusARGB))
+                    return InvalidParameter;
+#endif
                 palette_size += palette_obj->PaletteCount * sizeof(EmfPlusARGB);
 
                 if (data_size < palette_size)
@@ -2091,8 +2105,14 @@ static GpStatus metafile_deserialize_image(const BYTE *record_data, UINT data_si
                 scan0 = bitmapdata->BitmapData;
             }
 
+#ifdef __LIBERNT__
+            if (data_size < (UINT64)bitmapdata->Height * bitmapdata->Stride ||
+                    bitmapdata->Stride < ((UINT64)bitmapdata->Width * PIXELFORMATBPP(bitmapdata->PixelFormat) + 7) / 8)
+                return InvalidParameter;
+#else
             if (data_size < bitmapdata->Height * bitmapdata->Stride)
                 return InvalidParameter;
+#endif
 
             status = GdipCreateBitmapFromScan0(bitmapdata->Width, bitmapdata->Height, bitmapdata->Stride,
                 bitmapdata->PixelFormat, scan0, (GpBitmap **)image);
@@ -2180,7 +2200,11 @@ static GpStatus metafile_deserialize_path(const BYTE *record_data, UINT data_siz
 {
     EmfPlusPath *data = (EmfPlusPath *)record_data;
     BYTE *types;
+#ifdef __LIBERNT__
+    UINT64 size;
+#else
     UINT size;
+#endif
     DWORD i;
 
     *path = NULL;
@@ -2213,7 +2237,7 @@ static GpStatus metafile_deserialize_path(const BYTE *record_data, UINT data_siz
         {
             EmfPlusPoint *points = (EmfPlusPoint *)data->data;
             GpPointF *temp = malloc(sizeof(GpPointF) * data->PathPointCount);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!temp)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -3402,9 +3426,11 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
                     (flags & 0x4000 ? sizeof(EmfPlusRect) : sizeof(EmfPlusRectF)))
                 return InvalidParameter;
 
+#ifndef __LIBERNT__
             if (draw->ImageAttributesID >= EmfPlusObjectTableSize ||
                     real_metafile->objtable[draw->ImageAttributesID].type != ObjectTypeImageAttributes)
                 return InvalidParameter;
+#endif
 
             if (flags & 0x4000) /* C */
             {
@@ -3427,7 +3453,11 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
 
             return GdipDrawImagePointsRect(real_metafile->playback_graphics, real_metafile->objtable[image].u.image,
                 points, 3, draw->SrcRect.X, draw->SrcRect.Y, draw->SrcRect.Width, draw->SrcRect.Height, draw->SrcUnit,
+#ifdef __LIBERNT__
+                metafile_get_image_attributes(real_metafile, draw->ImageAttributesID), NULL, NULL);
+#else
                 real_metafile->objtable[draw->ImageAttributesID].u.image_attributes, NULL, NULL);
+#endif
         }
         case EmfPlusRecordTypeDrawImagePoints:
         {
@@ -3446,9 +3476,11 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
                 return InvalidParameter;
             dataSize -= fixed_part_size;
 
+#ifndef __LIBERNT__
             if (draw->ImageAttributesID >= EmfPlusObjectTableSize ||
                     real_metafile->objtable[draw->ImageAttributesID].type != ObjectTypeImageAttributes)
                 return InvalidParameter;
+#endif
 
             if (draw->count != 3)
                 return InvalidParameter;
@@ -3489,7 +3521,11 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
 
             return GdipDrawImagePointsRect(real_metafile->playback_graphics, real_metafile->objtable[image].u.image,
                 points, 3, draw->SrcRect.X, draw->SrcRect.Y, draw->SrcRect.Width, draw->SrcRect.Height, draw->SrcUnit,
+#ifdef __LIBERNT__
+                metafile_get_image_attributes(real_metafile, draw->ImageAttributesID), NULL, NULL);
+#else
                 real_metafile->objtable[draw->ImageAttributesID].u.image_attributes, NULL, NULL);
+#endif
         }
         case EmfPlusRecordTypeFillPath:
         {
@@ -3532,7 +3568,12 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
             GpSolidFill *solidfill = NULL;
             GpFillMode mode;
             GpBrush *brush;
+#ifdef __LIBERNT__
+            UINT64 size;
+            UINT i;
+#else
             UINT size, i;
+#endif
 
             if (dataSize <= fixed_part_size)
                 return InvalidParameter;
@@ -3540,12 +3581,22 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
             if (fill->Count == 0)
                 return InvalidParameter;
 
+#ifdef __LIBERNT__
+            size = fill->Count;
+            if (flags & 0x800) /* P */
+                size = (fixed_part_size + sizeof(EmfPlusPointR7) * size + 3) & ~3;
+            else if (flags & 0x4000) /* C */
+                size = fixed_part_size + sizeof(EmfPlusPoint) * size;
+            else
+                size = fixed_part_size + sizeof(EmfPlusPointF) * size;
+#else
             if (flags & 0x800) /* P */
                 size = (fixed_part_size + sizeof(EmfPlusPointR7) * fill->Count + 3) & ~3;
             else if (flags & 0x4000) /* C */
                 size = fixed_part_size + sizeof(EmfPlusPoint) * fill->Count;
             else
                 size = fixed_part_size + sizeof(EmfPlusPointF) * fill->Count;
+#endif
 
             if (dataSize != size)
                 return InvalidParameter;
@@ -3807,7 +3858,11 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
         case EmfPlusRecordTypeDrawDriverString:
         {
             GpBrush *brush;
+#ifdef __LIBERNT__
+            UINT64 expected_size;
+#else
             DWORD expected_size;
+#endif
             UINT16 *text;
             PointF *positions;
             GpSolidFill *solidfill = NULL;
@@ -3825,7 +3880,11 @@ GpStatus WINGDIPAPI GdipPlayMetafileRecord(GDIPCONST GpMetafile *metafile,
             if (dataSize < expected_size || draw->GlyphCount <= 0)
                 return InvalidParameter;
 
+#ifdef __LIBERNT__
+            expected_size += (UINT64)draw->GlyphCount * (sizeof(*text) + sizeof(*positions));
+#else
             expected_size += draw->GlyphCount * (sizeof(*text) + sizeof(*positions));
+#endif
             if (draw->MatrixPresent)
                 expected_size += sizeof(*matrix);
 
@@ -3951,7 +4010,7 @@ struct enum_metafile_data
     EnumerateMetafileProc callback;
     void *callback_data;
     GpMetafile *metafile;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL gdi_records;
 #endif
 };
@@ -3979,7 +4038,7 @@ static int CALLBACK enum_metafile_proc(HDC hDC, HANDLETABLE *lpHTable, const ENH
             {
                 const EmfPlusRecordHeader *record = (const EmfPlusRecordHeader*)&comment->Data[offset];
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 data->gdi_records = record->Type == EmfPlusRecordTypeGetDC;
 #endif
                 if (record->DataSize)
@@ -4000,7 +4059,7 @@ static int CALLBACK enum_metafile_proc(HDC hDC, HANDLETABLE *lpHTable, const ENH
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!data->gdi_records && lpEMFR->iType != EMR_HEADER && lpEMFR->iType != EMR_EOF)
         return 1;
 
@@ -4046,7 +4105,7 @@ GpStatus WINGDIPAPI GdipEnumerateMetafileSrcRectDestPoints(GpGraphics *graphics,
     data.callback = callback;
     data.callback_data = callbackData;
     data.metafile = real_metafile;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     data.gdi_records = TRUE;
 #endif
 
@@ -4658,14 +4717,14 @@ GpStatus WINGDIPAPI GdipConvertToEmfPlus(const GpGraphics* ref,
     TRACE("(%p,%p,%p,%u,%s,%p)\n", ref, metafile, succ, emfType,
         debugstr_w(description), out_metafile);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!ref || !metafile || !out_metafile || emfType < EmfTypeEmfPlusOnly || emfType > EmfTypeEmfPlusDual)
 #else
     if(!ref || !metafile || !out_metafile || emfType < EmfTypeEmfOnly || emfType > EmfTypeEmfPlusDual)
 #endif
         return InvalidParameter;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (metafile->metafile_type == MetafileTypeEmfPlusOnly ||
             metafile->metafile_type == MetafileTypeEmfPlusDual)
     {
@@ -4679,7 +4738,7 @@ GpStatus WINGDIPAPI GdipConvertToEmfPlus(const GpGraphics* ref,
 #endif
     *out_metafile = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (metafile->record_dc)
     {
         GpMetafile *converted;
@@ -5129,7 +5188,7 @@ GpStatus METAFILE_DrawImagePointsRect(GpMetafile *metafile, GpImage *image,
     draw_image_record->count = 3;
     memcpy(draw_image_record->PointData.pointsF, points, 3 * sizeof(*points));
     METAFILE_WriteRecords(metafile);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (metafile->metafile_type == MetafileTypeEmfPlusOnly)
     {
         GpPointF corners[4];
@@ -5385,7 +5444,7 @@ static GpStatus METAFILE_AddPenObject(GpMetafile *metafile, GpPen *pen, DWORD *i
     return Ok;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* An EMF-only metafile gets the stroke as GDI records, drawn in 1/16 device units with a geometric pen */
 static GpStatus METAFILE_EmfDrawPath(GpMetafile *metafile, GpPen *pen, GpPath *path)
 {
@@ -5502,7 +5561,7 @@ GpStatus METAFILE_DrawPath(GpMetafile *metafile, GpPen *pen, GpPath *path)
 
     if (metafile->metafile_type == MetafileTypeEmf)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return METAFILE_EmfDrawPath(metafile, pen, path);
 #else
         FIXME("stub!\n");
@@ -5524,7 +5583,7 @@ GpStatus METAFILE_DrawPath(GpMetafile *metafile, GpPen *pen, GpPath *path)
     draw_path_record->PenId = pen_id;
 
     METAFILE_WriteRecords(metafile);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     METAFILE_RecordPathBounds(metafile, path, pen);
 #endif
     return Ok;
@@ -5566,7 +5625,7 @@ GpStatus METAFILE_DrawEllipse(GpMetafile *metafile, GpPen *pen, GpRectF *rect)
         memcpy(&record->RectData.rectF, rect, sizeof(*rect));
 
     METAFILE_WriteRecords(metafile);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     METAFILE_RecordArcBounds(metafile, rect, 0.0, 360.0, FALSE, pen);
 #endif
     return Ok;
@@ -5610,7 +5669,7 @@ GpStatus METAFILE_FillPath(GpMetafile *metafile, GpBrush *brush, GpPath *path)
     }
 
     METAFILE_WriteRecords(metafile);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     METAFILE_RecordPathBounds(metafile, path, NULL);
 #endif
     return Ok;
@@ -5662,7 +5721,7 @@ GpStatus METAFILE_FillEllipse(GpMetafile *metafile, GpBrush *brush, GpRectF *rec
         memcpy(&record->RectData.rectF, rect, sizeof(*rect));
 
     METAFILE_WriteRecords(metafile);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     METAFILE_RecordArcBounds(metafile, rect, 0.0, 360.0, FALSE, NULL);
 #endif
     return Ok;
@@ -5718,7 +5777,7 @@ GpStatus METAFILE_FillPie(GpMetafile *metafile, GpBrush *brush, const GpRectF *r
         memcpy(&record->RectData.rectF, rect, sizeof(*rect));
 
     METAFILE_WriteRecords(metafile);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     METAFILE_RecordArcBounds(metafile, rect, startAngle, sweepAngle, TRUE, NULL);
 #endif
     return Ok;
@@ -5979,7 +6038,7 @@ GpStatus METAFILE_DrawRectangles(GpMetafile *metafile, GpPen *pen, const GpRectF
         memcpy(record->RectData.rectF, rects, sizeof(*rects) * count);
 
     METAFILE_WriteRecords(metafile);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (metafile->metafile_type == MetafileTypeEmfPlusOnly)
         for (i = 0; i < count; i++)
             METAFILE_RecordRectBounds(metafile, &rects[i], pen);
@@ -6029,7 +6088,7 @@ GpStatus METAFILE_DrawArc(GpMetafile *metafile, GpPen *pen, const GpRectF *rect,
         memcpy(&record->RectData.rectF, rect, sizeof(*rect));
 
     METAFILE_WriteRecords(metafile);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     METAFILE_RecordArcBounds(metafile, rect, startAngle, sweepAngle, FALSE, pen);
 #endif
 

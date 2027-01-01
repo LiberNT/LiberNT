@@ -150,7 +150,7 @@ DWORD WINAPI fileTransfer(void *param)
     /* TODO: time-slice jobs of one priority as BITS does; a job that stays connecting holds every other job queued */
     BackgroundCopyManagerImpl *qmgr = &globalMgr;
     HANDLE events[2];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD timeout = INFINITE;
 #endif
 
@@ -163,7 +163,7 @@ DWORD WINAPI fileTransfer(void *param)
         BOOL haveJob = FALSE;
 
         /* Check if it's the stop_event */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (WaitForMultipleObjects(2, events, FALSE, timeout) == WAIT_OBJECT_0)
 #else
         if (WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0)
@@ -181,7 +181,7 @@ DWORD WINAPI fileTransfer(void *param)
            this thread ever deletes them so we don't need to worry about jobs
            magically disappearing from the list.  */
         EnterCriticalSection(&qmgr->cs);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         timeout = INFINITE;
 #endif
 
@@ -197,7 +197,7 @@ DWORD WINAPI fileTransfer(void *param)
                 haveJob = TRUE;
                 break;
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             else if (job->state == BG_JOB_STATE_TRANSIENT_ERROR)
             {
                 ULONGLONG now = GetTickCount64();
@@ -207,6 +207,7 @@ DWORD WINAPI fileTransfer(void *param)
                 if (now >= give_up)
                 {
                     job->state = BG_JOB_STATE_ERROR;
+                    notify_job_state(job, job->state);
                 }
                 else if (now >= retry)
                 {
@@ -218,6 +219,7 @@ DWORD WINAPI fileTransfer(void *param)
                         IBackgroundCopyFile2_Release(job->error.file);
                         job->error.file = NULL;
                     }
+                    notify_job_state(job, job->state);
                     haveJob = TRUE;
                     break;
                 }

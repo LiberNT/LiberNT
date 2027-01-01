@@ -1105,7 +1105,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CHILD | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "Introduceţi numele sau adresa IP a distribuitorului la care vă conectaţi.", 1535, 10, 8, 289, 18
-    LTEXT "Numele &gazdei sau adresa IP (cum ar fi reactos.org sau 145.52.0.1):", 1537, 21, 35, 285, 8
+    LTEXT "Numele &gazdei sau adresa IP (cum ar fi libernt.com sau 145.52.0.1):", 1537, 21, 35, 285, 8
     EDITTEXT 1536, 21, 47, 285, 14, ES_AUTOHSCROLL
 END
 
@@ -1461,7 +1461,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
 CAPTION "General"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "&Nume gazdă sau adresă IP a destinaţiei (cum ar fi reactos.org sau 145.52.0.1):", 1430, 7, 5, 217, 18
+    LTEXT "&Nume gazdă sau adresă IP a destinaţiei (cum ar fi libernt.com sau 145.52.0.1):", 1430, 7, 5, 217, 18
     EDITTEXT 1427, 7, 25, 215, 14, ES_AUTOHSCROLL
     GROUPBOX "Conectare iniţială", 1431, 9, 48, 213, 78
     LTEXT "LiberNT se poate conecta mai întâi la reţeaua publică, cum ar fi Internet, înainte de a încerca să stabilească această conexiune virtuală.", 1432, 17, 60, 199, 24
@@ -1494,7 +1494,7 @@ STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "Tastaţi numele gazdei sau adresa de protocol Internet (IP) a computerului la care vă conectaţi.", -1, 10, 6, 275, 16
-    LTEXT "&Nume gazdă sau adresă IP (de exemplu, reactos.org sau 145.52.0.1):", -1, 21, 28, 277, 11
+    LTEXT "&Nume gazdă sau adresă IP (de exemplu, libernt.com sau 145.52.0.1):", -1, 21, 28, 277, 11
     EDITTEXT 1433, 21, 42, 275, 14, ES_AUTOHSCROLL
 END
 

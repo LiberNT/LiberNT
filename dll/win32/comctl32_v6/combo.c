@@ -84,7 +84,7 @@ static INT COMBO_GetEditPadding(const HEADCOMBO *lphc)
 #define ID_CB_LISTBOX           1000
 #define ID_CB_EDIT              1001
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define CBF_COMBOHOT            0x00010000
 #endif
 
@@ -193,7 +193,7 @@ static INT CBGetTextAreaHeight(HEADCOMBO *lphc, BOOL clip_item_height)
   if (clip_item_height && !CB_OWNERDRAWN(lphc))
   {
       text_height = combo_get_text_height(lphc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       lphc->item_height = text_height;
 #else
       if (lphc->item_height < text_height)
@@ -345,7 +345,7 @@ static void CBCalcPlacement(HEADCOMBO *combo)
     if (CB_GETTYPE(combo) == CBS_SIMPLE)
     {
         GetClientRect(combo->self, &combo->droppedRect);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         combo->droppedRect.top = CBGetTextAreaHeight(combo, FALSE) + 2 * COMBO_GetBorderY(combo);
 #else
         combo->droppedRect.top = combo->textRect.bottom + COMBO_GetBorderY(combo);
@@ -375,7 +375,7 @@ static void CBCalcPlacement(HEADCOMBO *combo)
             wine_dbgstr_rect(&combo->droppedRect));
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static INT CBGetSelectionHeight(HEADCOMBO *lphc)
 {
     return CBGetTextAreaHeight(lphc, FALSE) + 2 * COMBO_YBORDERSIZE();
@@ -417,7 +417,7 @@ static void CBGetDroppedControlRect( LPHEADCOMBO lphc, LPRECT lpRect)
     GetWindowRect(lphc->self, lpRect);
 
     lpRect->right =  lpRect->left + lphc->droppedRect.right - lphc->droppedRect.left;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     lpRect->bottom = lpRect->top + CBGetSelectionHeight(lphc) + CBGetListHeight(lphc);
 #else
     lpRect->bottom = lpRect->top + lphc->droppedRect.bottom - lphc->droppedRect.top;
@@ -452,7 +452,7 @@ static LRESULT COMBO_Create( HWND hwnd, LPHEADCOMBO lphc, HWND hwndParent, LONG 
 
   /* M$ IE 3.01 actually creates (and rapidly destroys) an ownerless combobox */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (TRUE)
 #else
   if( lphc->owner || !(style & WS_VISIBLE) )
@@ -474,7 +474,7 @@ static LRESULT COMBO_Create( HWND hwnd, LPHEADCOMBO lphc, HWND hwndParent, LONG 
        */
       if ( CB_GETTYPE(lphc) != CBS_SIMPLE )
       {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	lphc->droppedRect.top   = CBGetSelectionHeight(lphc);
 #else
 	lphc->droppedRect.top   = lphc->textRect.bottom + COMBO_YBORDERSIZE();
@@ -694,7 +694,7 @@ static void CBPaintText(HEADCOMBO *lphc, HDC hdc_paint)
      UINT itemState = ODS_COMBOBOXEDIT;
      HFONT hPrevFont = (lphc->hFont) ? SelectObject(hdc, lphc->hFont) : 0;
      HBRUSH hPrevBrush, hBkgBrush;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
      HTHEME theme = GetWindowTheme(lphc->self);
      BOOL themedFace = theme && !CB_OWNERDRAWN(lphc) &&
                        IsThemePartDefined(theme, CP_READONLY, 0);
@@ -707,7 +707,7 @@ static void CBPaintText(HEADCOMBO *lphc, HDC hdc_paint)
 
      hBkgBrush = COMBO_PrepareColors( lphc, hdc );
      hPrevBrush = SelectObject( hdc, hBkgBrush );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
      if (!themedFace)
 #endif
      FillRect( hdc, &rectEdit, hBkgBrush );
@@ -747,7 +747,7 @@ static void CBPaintText(HEADCOMBO *lphc, HDC hdc_paint)
      }
      else
      {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
        if (themedFace)
        {
 	   COLORREF color;
@@ -786,7 +786,7 @@ static void CBPaintText(HEADCOMBO *lphc, HDC hdc_paint)
 		    ETO_OPAQUE | ETO_CLIPPED,
 		    &rectEdit,
 		    pText ? pText : L"" , size, NULL );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
        }
 #endif
 
@@ -833,7 +833,7 @@ static LRESULT COMBO_ThemedPaint(HTHEME theme, HEADCOMBO *lphc, HDC hdc)
 {
     int button_state;
     RECT frame;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL readonly = !(lphc->wState & CBF_EDIT);
     BOOL hot = (lphc->wState & (CBF_HOT | CBF_COMBOHOT)) != 0;
     BOOL pressed = (lphc->wState & CBF_BUTTONDOWN) ||
@@ -842,7 +842,7 @@ static LRESULT COMBO_ThemedPaint(HTHEME theme, HEADCOMBO *lphc, HDC hdc)
     int button_part;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (CB_GETTYPE(lphc) == CBS_SIMPLE)
     {
         DrawThemeParentBackground(lphc->self, hdc, NULL);
@@ -860,7 +860,7 @@ static LRESULT COMBO_ThemedPaint(HTHEME theme, HEADCOMBO *lphc, HDC hdc)
         InflateRect(&frame, COMBO_XBORDERSIZE(), COMBO_YBORDERSIZE());
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (readonly && IsThemePartDefined(theme, CP_READONLY, 0))
     {
         if (!IsWindowEnabled(lphc->self))
@@ -903,7 +903,7 @@ static LRESULT COMBO_ThemedPaint(HTHEME theme, HEADCOMBO *lphc, HDC hdc)
     {
         if (!IsWindowEnabled(lphc->self))
             button_state = CBXS_DISABLED;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (pressed)
             button_state = CBXS_PRESSED;
         else if ((lphc->wState & CBF_HOT) || (readonly && hot))
@@ -1063,7 +1063,7 @@ static void CBDropDown( LPHEADCOMBO lphc )
     HMONITOR monitor;
     MONITORINFO mon_info;
    RECT rect,r;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
    int nItems;
 #endif
    int nDroppedHeight;
@@ -1106,7 +1106,7 @@ static void CBDropDown( LPHEADCOMBO lphc )
      of the items in the dropped list */
 
   /* And Remove any extra space (Best Fit) */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
    nDroppedHeight = CBGetListHeight(lphc);
 #else
    nDroppedHeight = lphc->droppedRect.bottom - lphc->droppedRect.top;
@@ -1146,7 +1146,7 @@ static void CBDropDown( LPHEADCOMBO lphc )
    if (r.bottom > mon_info.rcWork.bottom)
    {
        r.top = max( rect.top - nDroppedHeight, mon_info.rcWork.top );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
        r.bottom = r.top + nDroppedHeight;
 #else
        r.bottom = min( r.top + nDroppedHeight, mon_info.rcWork.bottom );
@@ -1242,7 +1242,7 @@ BOOL COMBO_FlipListbox( LPHEADCOMBO lphc, BOOL ok, BOOL bRedrawButton )
  */
 static void CBRepaintButton( LPHEADCOMBO lphc )
    {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (GetWindowTheme(lphc->self) && !(lphc->wState & CBF_EDIT))
     InvalidateRect(lphc->self, NULL, TRUE);
   else
@@ -1258,7 +1258,7 @@ static void COMBO_SetFocus( LPHEADCOMBO lphc )
 {
    if( !(lphc->wState & CBF_FOCUSED) )
    {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
        if (lphc->wState & CBF_EDIT)
            SendMessageW(lphc->hWndEdit, EM_SETSEL, 0, MAXLONG);
 #endif
@@ -1271,7 +1271,7 @@ static void COMBO_SetFocus( LPHEADCOMBO lphc )
 
        if( !(lphc->wState & CBF_EDIT) )
 	 InvalidateRect(lphc->self, &lphc->textRect, TRUE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
        else if (GetWindowTheme(lphc->self))
 	 InvalidateRect(lphc->self, NULL, TRUE);
 #endif
@@ -1295,7 +1295,7 @@ static void COMBO_KillFocus( LPHEADCOMBO lphc )
        {
            if( CB_GETTYPE(lphc) == CBS_DROPDOWNLIST )
                SendMessageW(lphc->hWndLBox, LB_CARETOFF, 0, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
            else if (lphc->wState & CBF_EDIT)
                SendMessageW(lphc->hWndEdit, EM_SETSEL, 0, 0);
 #endif
@@ -1305,7 +1305,7 @@ static void COMBO_KillFocus( LPHEADCOMBO lphc )
            /* redraw text */
 	   if( !(lphc->wState & CBF_EDIT) )
 	     InvalidateRect(lphc->self, &lphc->textRect, TRUE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	   else if (GetWindowTheme(lphc->self))
 	     InvalidateRect(lphc->self, NULL, TRUE);
 #endif
@@ -1669,7 +1669,7 @@ static LRESULT COMBO_SetItemHeight( LPHEADCOMBO lphc, INT index, INT height )
 	   CBForceDummyResize(lphc);
 	 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	   lRet = CB_OKAY;
 #else
 	   lRet = height;
@@ -1816,7 +1816,7 @@ static void COMBO_MouseMove( LPHEADCOMBO lphc, WPARAM wParam, LPARAM lParam )
 
 static LRESULT COMBO_MouseLeave(LPHEADCOMBO lphc)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (lphc->wState & CBF_COMBOHOT)
     {
         lphc->wState &= ~CBF_COMBOHOT;
@@ -1945,7 +1945,7 @@ static LRESULT CALLBACK COMBO_WindowProc( HWND hwnd, UINT message, WPARAM wParam
         if (lphc->wState & CBF_EDIT)
         {
             SetFocus( lphc->hWndEdit );
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             /* The first time focus is received, select all the text */
             if (!(lphc->wState & CBF_BEENFOCUSED))
             {
@@ -2005,7 +2005,7 @@ static LRESULT CALLBACK COMBO_WindowProc( HWND hwnd, UINT message, WPARAM wParam
     case WM_MEASUREITEM:
         return COMBO_ItemOp(lphc, message, lParam);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WM_STYLECHANGED:
         if (wParam == GWL_STYLE)
             RedrawWindow( lphc->self, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW );
@@ -2074,7 +2074,7 @@ static LRESULT CALLBACK COMBO_WindowProc( HWND hwnd, UINT message, WPARAM wParam
         return  TRUE;
 
     case WM_MOUSEMOVE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (GetWindowTheme(hwnd))
         {
             TRACKMOUSEEVENT event;
@@ -2184,7 +2184,7 @@ static LRESULT CALLBACK COMBO_WindowProc( HWND hwnd, UINT message, WPARAM wParam
     case CB_GETITEMHEIGHT:
         if ((INT)wParam >= 0) /* listbox item */
             return SendMessageW(lphc->hWndLBox, LB_GETITEMHEIGHT, wParam, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return CBGetTextAreaHeight(lphc, FALSE) - 2;
 #else
         return CBGetTextAreaHeight(lphc, FALSE);

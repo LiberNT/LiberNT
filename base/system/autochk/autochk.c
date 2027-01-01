@@ -28,7 +28,6 @@
 #include <fmifs/fmifs.h>
 
 #include <fslib/vfatlib.h>
-#include <fslib/vfatxlib.h>
 #include <fslib/ntfslib.h>
 #include <fslib/cdfslib.h>
 
@@ -47,7 +46,6 @@ FILESYSTEM_CHKDSK FileSystems[] =
 {
     { L"FAT", VfatChkdsk },
     { L"FAT32", VfatChkdsk },
-    { L"FATX" , VfatxChkdsk },
     { L"NTFS", NtfsChkdsk },
     { L"CDFS", CdfsChkdsk },
 };

@@ -12,7 +12,6 @@ endif()
 
 add_subdirectory(gdi/gdi32)
 add_subdirectory(printing)
-add_subdirectory(reactx)
 add_subdirectory(user/imm32)
 add_subdirectory(user/user32)
 add_subdirectory(user/winsrv)
@@ -28,10 +27,10 @@ endif()
 include_directories(
     .
     include
-    ${REACTOS_SOURCE_DIR}/ntos/include
-    ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/freetype/include
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers)
+    ${LIBERNT_SOURCE_DIR}/ntos/include
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/freetype/include
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers)
 
 add_definitions(
     -DLANGPACK
@@ -67,6 +66,7 @@ list(APPEND SOURCE
     gdi/eng/clip.c
     gdi/eng/debug.c
     gdi/eng/device.c
+    gdi/eng/videocallout.c
     gdi/eng/driverobj.c
     gdi/eng/error.c
     gdi/eng/float.c
@@ -282,10 +282,8 @@ if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64") AND CMAKE_C_COMPILER_ID STRE
 endif()
 target_link_libraries(win32k ${PSEH_LIB} dxguid libcntpr wddm_bridge)
 
-if(REACTOS_USE_WDDM)
-    target_compile_definitions(win32k PRIVATE
-        REACTOS_WDDM_TARGET_LEVEL=${REACTOS_WDDM_TARGET_LEVEL})
-endif()
+target_compile_definitions(win32k PRIVATE
+    LIBERNT_WDDM_TARGET_LEVEL=${LIBERNT_WDDM_TARGET_LEVEL})
 
 
 if(USE_DIBLIB)
@@ -293,11 +291,9 @@ if(USE_DIBLIB)
 endif()
 
 add_importlibs(win32k ntoskrnl hal ftfd hidparse)
-if(REACTOS_USE_WDDM)
-    add_importlibs(win32k watchdog)
-endif()
+add_importlibs(win32k watchdog)
 add_pch(win32k pch.h SOURCE)
-add_cd_file(TARGET win32k DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET win32k DESTINATION libernt/system32 FOR all)
 
 if(ARM64EC_RUNTIME)
     add_library(win32ksys sys-stubs-arm64ec.c)

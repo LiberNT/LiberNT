@@ -414,10 +414,17 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetThreadContext( HANDLE thread, const CONTEXT *co
 HRESULT WINAPI DECLSPEC_HOTPATCH SetThreadDescription( HANDLE thread, PCWSTR description )
 {
     THREAD_NAME_INFORMATION info;
+#ifdef __LIBERNT__
+    NTSTATUS status;
+#else
     int length;
+#endif
 
     TRACE( "(%p, %s)\n", thread, debugstr_w( description ));
 
+#ifdef __LIBERNT__
+    if ((status = RtlInitUnicodeStringEx( &info.ThreadName, description ))) return HRESULT_FROM_NT(status);
+#else
     length = description ? lstrlenW( description ) * sizeof(WCHAR) : 0;
 
     if (length > USHRT_MAX)
@@ -425,6 +432,7 @@ HRESULT WINAPI DECLSPEC_HOTPATCH SetThreadDescription( HANDLE thread, PCWSTR des
 
     info.ThreadName.Length = info.ThreadName.MaximumLength = length;
     info.ThreadName.Buffer = (WCHAR *)description;
+#endif
 
     return HRESULT_FROM_NT(NtSetInformationThread( thread, ThreadNameInformation, &info, sizeof(info) ));
 }
@@ -605,7 +613,7 @@ LANGID WINAPI DECLSPEC_HOTPATCH SetThreadUILanguage( LANGID langid )
 /**********************************************************************
  *            GetThreadInformation   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI DECLSPEC_HOTPATCH GetThreadInformation( HANDLE thread, THREAD_INFORMATION_CLASS info_class,
         VOID *info, DWORD size )
 {
@@ -637,7 +645,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetThreadInformation( HANDLE thread, THREAD_INFORM
         case ThreadDynamicCodePolicy:
             return set_ntstatus( NtSetInformationThread( thread, ThreadDynamicCodePolicyInfo, info, size ));
         case ThreadPowerThrottling:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             THREAD_POWER_THROTTLING_STATE state;
 
@@ -654,7 +662,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetThreadInformation( HANDLE thread, THREAD_INFORM
 #endif
         default:
             FIXME("Unsupported class %u.\n", info_class);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             SetLastError( ERROR_INVALID_PARAMETER );
 #endif
             return FALSE;
@@ -688,6 +696,11 @@ BOOL WINAPI DECLSPEC_HOTPATCH SwitchToThread(void)
  */
 BOOL WINAPI DECLSPEC_HOTPATCH TerminateThread( HANDLE handle, DWORD exit_code )
 {
+    if (!handle)
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return FALSE;
+    }
     return set_ntstatus( NtTerminateThread( handle, exit_code ));
 }
 
@@ -722,7 +735,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH TlsAlloc(void)
                 index += TLS_MINIMUM_AVAILABLE;
             }
         }
-        else SetLastError( ERROR_NO_MORE_ITEMS );
+        else SetLastError( ERROR_NOT_ENOUGH_MEMORY );
     }
     RtlReleasePebLock();
     return index;
@@ -811,7 +824,7 @@ BOOL WINAPI Wow64GetThreadContext( HANDLE handle, WOW64_CONTEXT *context)
 #ifdef __i386__
     if (!is_wow64) return set_ntstatus( STATUS_NOT_IMPLEMENTED );
     return set_ntstatus( NtGetContextThread( handle, (CONTEXT *)context ));
-#elif defined(__x86_64__) || (defined(__REACTOS__) && defined(_WIN64))
+#elif defined(__x86_64__) || (defined(__LIBERNT__) && defined(_WIN64))
     return set_ntstatus( RtlWow64GetThreadContext( handle, context ));
 #else
     return set_ntstatus( STATUS_NOT_IMPLEMENTED );
@@ -827,7 +840,7 @@ BOOL WINAPI Wow64SetThreadContext( HANDLE handle, const WOW64_CONTEXT *context)
 #ifdef __i386__
     if (!is_wow64) return set_ntstatus( STATUS_NOT_IMPLEMENTED );
     return set_ntstatus( NtSetContextThread( handle, (const CONTEXT *)context ));
-#elif defined(__x86_64__) || (defined(__REACTOS__) && defined(_WIN64))
+#elif defined(__x86_64__) || (defined(__LIBERNT__) && defined(_WIN64))
     return set_ntstatus( RtlWow64SetThreadContext( handle, context ));
 #else
     return set_ntstatus( STATUS_NOT_IMPLEMENTED );

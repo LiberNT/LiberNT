@@ -32,7 +32,7 @@
 #include "winnls.h"
 #include "winerror.h"
 #include "gdi_private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wine/winternl.h"
 #else
 #include "winternl.h"
@@ -445,15 +445,37 @@ BOOL METADC_PolyPolygon( HDC hdc, const POINT *pt, const INT *counts, UINT polyg
     METARECORD *mr;
     unsigned int i,j;
     POINTS *pts;
+#ifdef __LIBERNT__
+    UINT totalpoint16 = 0;
+    WORD * pointcounts;
+
+    if (polygons > 0x10000000) return FALSE;
+    for (i = 0; i < polygons; i++)
+    {
+        if (counts[i] < 0 || (UINT)counts[i] > 0x10000000 - totalpoint16) return FALSE;
+        totalpoint16 += counts[i];
+    }
+#else
     INT16 totalpoint16 = 0;
     INT16 * pointcounts;
 
     for (i = 0; i < polygons; i++)
          totalpoint16 += counts[i];
+#endif
 
     /* allocate space for all points */
     pts=HeapAlloc( GetProcessHeap(), 0, sizeof(POINTS) * totalpoint16 );
+#ifdef __LIBERNT__
+    pointcounts = HeapAlloc( GetProcessHeap(), 0, sizeof(*pointcounts) * polygons );
+    if (!pts || !pointcounts)
+    {
+        HeapFree( GetProcessHeap(), 0, pts );
+        HeapFree( GetProcessHeap(), 0, pointcounts );
+        return FALSE;
+    }
+#else
     pointcounts = HeapAlloc( GetProcessHeap(), 0, sizeof(INT16) * totalpoint16 );
+#endif
 
     /* copy point counts */
     for (i = 0; i < polygons; i++)
@@ -1424,7 +1446,7 @@ HMETAFILE WINAPI CloseMetaFile( HDC hdc )
     struct metadc *metadc;
     DWORD bytes_written;
     HMETAFILE hmf;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HANDLE keep = NULL;
 #endif
 
@@ -1445,7 +1467,7 @@ HMETAFILE WINAPI CloseMetaFile( HDC hdc )
         return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (metadc->hFile)
     {
         keep = GdiReopenMetaFileForReading( metadc->hFile );
@@ -1456,7 +1478,7 @@ HMETAFILE WINAPI CloseMetaFile( HDC hdc )
     /* Now allocate a global handle for the metafile */
     hmf = MF_Create_HMETAFILE( metadc->mh );
     if (hmf) metadc->mh = NULL;  /* So it won't be deleted */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (keep)
     {
         if (hmf) MF_KeepFile( hmf, keep );

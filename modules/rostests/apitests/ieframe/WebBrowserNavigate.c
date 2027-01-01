@@ -22,7 +22,7 @@
 #include <shlwapi.h>
 #include <strsafe.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define APITEST_RECT LPRECT
 #else
 #define APITEST_RECT LPCRECT

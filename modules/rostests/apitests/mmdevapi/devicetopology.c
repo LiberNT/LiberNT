@@ -836,6 +836,31 @@ static void TestFilter(IDeviceTopology *Topology, const WCHAR *DeviceId, VISITED
     CloseHandle(Filter);
 }
 
+/* The line output of an HD Audio codec is where speakers are connected */
+static void CheckLineOut(IMMDevice *Endpoint, const WCHAR *PeerId)
+{
+    static const PROPERTYKEY FormFactor = { { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 0 };
+    static const PROPERTYKEY JackSubType = { { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 8 };
+    static const PROPERTYKEY Description = { { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 2 };
+    const WCHAR *Reference = wcsrchr(PeerId, L'\\');
+    IPropertyStore *Store = NULL;
+    PROPVARIANT Value;
+
+    if (!Reference || _wcsnicmp(Reference + 1, L"eLineOut", 8))
+        return;
+    ok_hr(IMMDevice_OpenPropertyStore(Endpoint, STGM_READ, &Store), S_OK);
+    if (!Store)
+        return;
+    PropVariantInit(&Value);
+    ok_hr(IPropertyStore_GetValue(Store, &FormFactor, &Value), S_OK);
+    ok(Value.vt == VT_UI4, "Type %u\n", Value.vt);
+    ok(Value.ulVal == Speakers, "Form factor %lu\n", Value.ulVal);
+    PropVariantClear(&Value);
+    ExpectString(Store, &JackSubType, L"{DFF21CE1-F70F-11D0-B917-00A0C9223196}", TRUE);
+    ExpectString(Store, &Description, L"Speakers", FALSE);
+    IPropertyStore_Release(Store);
+}
+
 static void TestEndpoint(IMMDevice *Endpoint)
 {
     IDeviceTopology *Topology = NULL, *ToTopology;
@@ -934,6 +959,7 @@ static void TestEndpoint(IMMDevice *Endpoint)
     if (FAILED(hr) || !PeerId)
         goto done;
     ok(!wcsncmp(PeerId, FILTER_PREFIX, 4), "Peer id %s\n", wine_dbgstr_w(PeerId));
+    CheckLineOut(Endpoint, PeerId);
     String = NULL;
     hr = IConnector_GetConnectorIdConnectedTo(Conn, &String);
     ok_hr(hr, S_OK);

@@ -1,42 +1,11 @@
 /*
  * PROJECT:     LiberNT NetIO driver
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     WFP provider context and IPsec SA entry points
+ * PURPOSE:     WFP IPsec SA entry points
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include <ntifs.h>
-
-NTSTATUS
-NTAPI
-FwpmProviderContextAdd3(
-    _In_ HANDLE EngineHandle,
-    _In_ CONST VOID *ProviderContext,
-    _In_opt_ PSECURITY_DESCRIPTOR Sd,
-    _Out_opt_ UINT64 *Id)
-{
-    static LONG64 NextId;
-
-    UNREFERENCED_PARAMETER(EngineHandle);
-    UNREFERENCED_PARAMETER(Sd);
-
-    if (ProviderContext == NULL)
-        return STATUS_INVALID_PARAMETER;
-    if (Id != NULL)
-        *Id = (UINT64)InterlockedIncrement64(&NextId);
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
-FwpmProviderContextDeleteById0(
-    _In_ HANDLE EngineHandle,
-    _In_ UINT64 Id)
-{
-    UNREFERENCED_PARAMETER(EngineHandle);
-    UNREFERENCED_PARAMETER(Id);
-    return STATUS_SUCCESS;
-}
 
 NTSTATUS
 NTAPI

@@ -6,7 +6,7 @@ if(KDBG AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND NOT TARGET kdb_z
     # the pinned Zydis copy carried by the vendored ARM64EC runtime source in
     # its allocation-free kernel configuration. Define native ReactOS targets here
     # because the upstream CMake aliases conflict with our clean-target wrapper.
-    set(KDB_ZYDIS_ROOT ${REACTOS_SOURCE_DIR}/submodules/fex-arm64ec/External/zydis)
+    set(KDB_ZYDIS_ROOT ${LIBERNT_SOURCE_DIR}/submodules/fex-arm64ec/External/zydis)
     set(KDB_ZYCORE_ROOT ${KDB_ZYDIS_ROOT}/dependencies/zycore)
 
     if(NOT EXISTS ${KDB_ZYDIS_ROOT}/src/MetaInfo.c OR NOT EXISTS ${KDB_ZYCORE_ROOT}/src/API/Memory.c)
@@ -39,27 +39,27 @@ endif()
 
 if(NVS)
     file(GLOB NVS_SOURCE
-        ${REACTOS_SOURCE_DIR}/ntos/mm/core/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/mm/vad/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/mm/fault/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/mm/section/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/mm/ws/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/mm/pagefile/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/mm/vm/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/mm/sys/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/mm/proc/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/mm/nt/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/mm/pool/backing/mmbacking.c
-        ${REACTOS_SOURCE_DIR}/ntos/mm/arch/${ARCH}/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/cc/engine/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/cc/api/*.c
-        ${REACTOS_SOURCE_DIR}/ntos/cc/backing/*.c)
+        ${LIBERNT_SOURCE_DIR}/ntos/mm/core/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/mm/vad/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/mm/fault/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/mm/section/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/mm/ws/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/mm/pagefile/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/mm/vm/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/mm/sys/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/mm/proc/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/mm/nt/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/mm/pool/backing/mmbacking.c
+        ${LIBERNT_SOURCE_DIR}/ntos/mm/arch/${ARCH}/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/cc/engine/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/cc/api/*.c
+        ${LIBERNT_SOURCE_DIR}/ntos/cc/backing/*.c)
 
     list(APPEND SOURCE ${NVS_SOURCE})
     include(mm/check-standalone.cmake)
     nvs_assert_standalone(${SOURCE} ${ASM_SOURCE})
     add_compile_definitions(NVS)
-    include_directories(${REACTOS_SOURCE_DIR}/ntos/mm/arch/${ARCH})
+    include_directories(${LIBERNT_SOURCE_DIR}/ntos/mm/arch/${ARCH})
 endif()
 
 set(NTOSKRNL_SOURCE ${SOURCE})
@@ -87,7 +87,7 @@ endif()
 add_asm_files(ntoskrnl_asm ${NTOSKRNL_ASM_SOURCE})
 
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "riscv64")
-    list(APPEND NTOSKRNL_SOURCE ${REACTOS_SOURCE_DIR}/ntos/ke/${ARCH}/mproc.c)
+    list(APPEND NTOSKRNL_SOURCE ${LIBERNT_SOURCE_DIR}/ntos/ke/${ARCH}/mproc.c)
 endif()
 
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
@@ -98,6 +98,11 @@ endif()
 if((CMAKE_C_COMPILER_ID STREQUAL "Clang") OR (CMAKE_C_COMPILER_ID STREQUAL "GNU"))
     if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
         add_compile_options(-mxsave -mxsaves -mxsaveopt)
+    endif()
+
+    # The kernel owns its variables and reads them directly, not through a pointer the linker could redirect to another image
+    if(ARCH STREQUAL "amd64")
+        add_compile_options($<IF:$<C_COMPILER_ID:Clang>,-fno-auto-import,-mcmodel=small>)
     endif()
 endif()
 
@@ -139,8 +144,8 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
 endif()
 
 set(_ntoskrnl_tree_source ${NTOSKRNL_SOURCE})
-list(FILTER _ntoskrnl_tree_source INCLUDE REGEX "^${REACTOS_SOURCE_DIR}/ntos/")
-source_group(TREE ${REACTOS_SOURCE_DIR}/ntos PREFIX "Source Files" FILES ${_ntoskrnl_tree_source})
+list(FILTER _ntoskrnl_tree_source INCLUDE REGEX "^${LIBERNT_SOURCE_DIR}/ntos/")
+source_group(TREE ${LIBERNT_SOURCE_DIR}/ntos PREFIX "Source Files" FILES ${_ntoskrnl_tree_source})
 
 target_link_libraries(ntoskrnl cportlib csq ${PSEH_LIB} apisets arblib cmlib ntlsalib rtl cryptlib symz libcntpr setjmp wdmguid poguid ioevent)
 
@@ -161,10 +166,10 @@ else()
     add_importlibs(ntoskrnl hal kdcom bootvid)
 endif()
 if(NOT (CMAKE_C_COMPILER_ID STREQUAL "GNU" AND ARCH STREQUAL "i386"))
-    add_pch(ntoskrnl ${REACTOS_SOURCE_DIR}/ntos/include/ntoskrnl.h "${PCH_SKIP_SOURCE}")
+    add_pch(ntoskrnl ${LIBERNT_SOURCE_DIR}/ntos/include/ntoskrnl.h "${PCH_SKIP_SOURCE}")
 endif()
 add_dependencies(ntoskrnl psdk asm)
-add_cd_file(TARGET ntoskrnl DESTINATION reactos/system32 NO_CAB FOR all)
+add_cd_file(TARGET ntoskrnl DESTINATION libernt/system32 NO_CAB FOR all)
 
 add_subdirectory(mm)
 add_subdirectory(cc)

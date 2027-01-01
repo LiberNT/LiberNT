@@ -576,6 +576,7 @@ co_IntInitializeDesktopGraphics(VOID)
         }
     }
 
+    UserFirstDesktopShown();
     return TRUE;
 }
 

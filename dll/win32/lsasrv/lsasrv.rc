@@ -12,6 +12,12 @@
 
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
+STRINGTABLE
+BEGIN
+    IDS_SERVICE_AUTHORITY "NT SERVICE"
+    IDS_ALL_SERVICES "ALL SERVICES"
+END
+
 /*
  * Everything specific to any language goes in one of the specific
  * files. Note that you can and may override resources which also have
@@ -50,6 +56,9 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 #endif
 #ifdef LANGUAGE_TR_TR
     #include "lang/tr-TR.rc"
+#endif
+#ifdef LANGUAGE_UK_UA
+    #include "lang/uk-UA.rc"
 #endif
 #ifdef LANGUAGE_ZH_CN
     #include "lang/zh-CN.rc"

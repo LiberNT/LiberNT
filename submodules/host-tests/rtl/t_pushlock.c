@@ -5,22 +5,19 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#include <ntoskrnl.h>
+#include <hosttsan.h>
+#include "ntos/ex/expushlock.c"
+#include <hostrt.h>
 #include <errno.h>
+#include <pthread.h>
 #include <sched.h>
-#include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include "pushlock/ntoskrnl.h"
 
 #define PL_MAX_THREADS 16
 
-unsigned long PushLockAsserts;
-unsigned long GateWaits;
-ULONG KeNumberProcessors;
-extern ULONG ExPushLockSpinCount;
-static unsigned long Checks, Failures;
-
-#define CHECK(c) do { __atomic_fetch_add(&Checks, 1, __ATOMIC_RELAXED); if (!(c)) { __atomic_fetch_add(&Failures, 1, __ATOMIC_RELAXED); fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
+static unsigned long GateWaits;
 
 static uint64_t NowNs(void)
 {
@@ -30,82 +27,78 @@ static uint64_t NowNs(void)
     return (uint64_t)Time.tv_sec * 1000000000ull + (uint64_t)Time.tv_nsec;
 }
 
-static void WaitSignaled(HOST_WAITABLE *Waitable)
+/* The wait of one object sleeps with those of the objects that share its slot */
+typedef struct _WAIT_SLOT
 {
-    pthread_mutex_lock(&Waitable->Mutex);
-    while (!Waitable->Signaled)
-        pthread_cond_wait(&Waitable->Cond, &Waitable->Mutex);
-    Waitable->Signaled = 0;
-    pthread_mutex_unlock(&Waitable->Mutex);
+    pthread_mutex_t Mutex;
+    pthread_cond_t Changed;
+} WAIT_SLOT;
+
+static WAIT_SLOT WaitSlots[64];
+
+static WAIT_SLOT *SlotOf(PVOID Object)
+{
+    return &WaitSlots[((ULONG_PTR)Object >> 6) % RTL_NUMBER_OF(WaitSlots)];
 }
 
-static void Signal(HOST_WAITABLE *Waitable)
+static NTSTATUS WaitSignaled(DISPATCHER_HEADER *Header, const struct timespec *Deadline)
 {
-    pthread_mutex_lock(&Waitable->Mutex);
-    Waitable->Signaled = 1;
-    pthread_cond_signal(&Waitable->Cond);
-    pthread_mutex_unlock(&Waitable->Mutex);
-}
-
-void KeWaitForGate(PKGATE Gate, int WaitReason, int WaitMode)
-{
-    (void)WaitReason;
-    (void)WaitMode;
-    __atomic_fetch_add(&GateWaits, 1, __ATOMIC_RELAXED);
-    WaitSignaled(Gate);
-}
-
-void KeSignalGateBoostPriority(PKGATE Gate)
-{
-    Signal(Gate);
-}
-
-void KeSetEventBoostPriority(PKEVENT Event, PVOID Thread)
-{
-    (void)Thread;
-    Signal(Event);
-}
-
-NTSTATUS KeWaitForSingleObject(PVOID Object, int WaitReason, int WaitMode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
-{
-    HOST_WAITABLE *Waitable = Object;
+    WAIT_SLOT *Slot = SlotOf(Header);
     NTSTATUS Status = STATUS_SUCCESS;
 
-    (void)WaitReason;
-    (void)WaitMode;
-    (void)Alertable;
-    pthread_mutex_lock(&Waitable->Mutex);
-    if (Timeout == NULL)
+    pthread_mutex_lock(&Slot->Mutex);
+    while (!Header->SignalState && Status == STATUS_SUCCESS)
     {
-        while (!Waitable->Signaled)
-            pthread_cond_wait(&Waitable->Cond, &Waitable->Mutex);
-    }
-    else
-    {
-        struct timespec Deadline;
-        int64_t Hundreds = Timeout->QuadPart < 0 ? -Timeout->QuadPart : 0;
-
-        clock_gettime(CLOCK_REALTIME, &Deadline);
-        Deadline.tv_sec += (time_t)(Hundreds / 10000000);
-        Deadline.tv_nsec += (long)((Hundreds % 10000000) * 100);
-        if (Deadline.tv_nsec >= 1000000000)
-        {
-            Deadline.tv_sec++;
-            Deadline.tv_nsec -= 1000000000;
-        }
-        while (!Waitable->Signaled)
-        {
-            if (pthread_cond_timedwait(&Waitable->Cond, &Waitable->Mutex, &Deadline) == ETIMEDOUT)
-            {
-                Status = STATUS_TIMEOUT;
-                break;
-            }
-        }
+        if (!Deadline)
+            pthread_cond_wait(&Slot->Changed, &Slot->Mutex);
+        else if (pthread_cond_timedwait(&Slot->Changed, &Slot->Mutex, Deadline) == ETIMEDOUT && !Header->SignalState)
+            Status = STATUS_TIMEOUT;
     }
     if (Status == STATUS_SUCCESS)
-        Waitable->Signaled = 0;
-    pthread_mutex_unlock(&Waitable->Mutex);
+        Header->SignalState = 0;
+    pthread_mutex_unlock(&Slot->Mutex);
     return Status;
+}
+
+static void Signal(DISPATCHER_HEADER *Header)
+{
+    WAIT_SLOT *Slot = SlotOf(Header);
+
+    pthread_mutex_lock(&Slot->Mutex);
+    Header->SignalState = 1;
+    pthread_cond_broadcast(&Slot->Changed);
+    pthread_mutex_unlock(&Slot->Mutex);
+}
+
+VOID FASTCALL KeWaitForGate(PKGATE Gate, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode)
+{
+    __atomic_fetch_add(&GateWaits, 1, __ATOMIC_RELAXED);
+    WaitSignaled(&Gate->Header, NULL);
+}
+
+VOID FASTCALL KeSignalGateBoostPriority(PKGATE Gate)
+{
+    Signal(&Gate->Header);
+}
+
+VOID NTAPI KeSetEventBoostPriority(PKEVENT Event, PKTHREAD *Thread)
+{
+    Signal(&Event->Header);
+}
+
+NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+{
+    struct timespec Deadline;
+    LONGLONG Hundreds;
+
+    if (Timeout == NULL)
+        return WaitSignaled(Object, NULL);
+    Hundreds = Timeout->QuadPart < 0 ? -Timeout->QuadPart : 0;
+    clock_gettime(CLOCK_REALTIME, &Deadline);
+    Hundreds += Deadline.tv_nsec / 100;
+    Deadline.tv_sec += (time_t)(Hundreds / 10000000);
+    Deadline.tv_nsec = (Hundreds % 10000000) * 100;
+    return WaitSignaled(Object, &Deadline);
 }
 
 enum
@@ -138,17 +131,17 @@ static void ReaderSection(PL_SHARED *Shared)
     uint64_t A, B;
 
     __atomic_fetch_add(&Shared->ReadersInside, 1, __ATOMIC_SEQ_CST);
-    CHECK(__atomic_load_n(&Shared->WritersInside, __ATOMIC_SEQ_CST) == 0);
+    HOST_CHECK(__atomic_load_n(&Shared->WritersInside, __ATOMIC_SEQ_CST) == 0);
     A = Shared->A;
     B = Shared->B;
-    CHECK(A == B);
+    HOST_CHECK(A == B);
     __atomic_fetch_sub(&Shared->ReadersInside, 1, __ATOMIC_SEQ_CST);
 }
 
 static void WriterSection(PL_SHARED *Shared)
 {
-    CHECK(__atomic_fetch_add(&Shared->WritersInside, 1, __ATOMIC_SEQ_CST) == 0);
-    CHECK(__atomic_load_n(&Shared->ReadersInside, __ATOMIC_SEQ_CST) == 0);
+    HOST_CHECK(__atomic_fetch_add(&Shared->WritersInside, 1, __ATOMIC_SEQ_CST) == 0);
+    HOST_CHECK(__atomic_load_n(&Shared->ReadersInside, __ATOMIC_SEQ_CST) == 0);
     Shared->A = Shared->A + 1;
     Shared->B = Shared->B + 1;
     __atomic_fetch_sub(&Shared->WritersInside, 1, __ATOMIC_SEQ_CST);
@@ -213,12 +206,12 @@ static void RunMix(const char *Name, const int *Roles, int Count, double Seconds
     {
         pthread_join(Threads[i], NULL);
         Total += Workers[i].Ops;
-        CHECK(Workers[i].Ops != 0 || Roles[i] == RoleTryShared);
+        HOST_CHECK(Workers[i].Ops != 0 || Roles[i] == RoleTryShared);
     }
 
-    CHECK(Shared.ReadersInside == 0 && Shared.WritersInside == 0);
-    CHECK(Shared.A == Shared.B);
-    CHECK(Shared.Lock.Value == 0);
+    HOST_CHECK(Shared.ReadersInside == 0 && Shared.WritersInside == 0);
+    HOST_CHECK(Shared.A == Shared.B);
+    HOST_CHECK(Shared.Lock.Value == 0);
     Waits = __atomic_load_n(&GateWaits, __ATOMIC_RELAXED) - Waits;
     printf("  %-28s %10.1f Mops/s total (%lu sleeps)\n", Name, Total / Seconds / 1e6, Waits);
 }
@@ -264,10 +257,10 @@ static void TestSpinSeesRelease(void)
     ExPushLockSpinCount = SpinCount;
 
     Latency = Handoff.AcquiredAt - Handoff.ReleasedAt;
-    CHECK(Handoff.AcquiredAt >= Handoff.ReleasedAt);
-    CHECK(Latency < 100000000ull);
-    CHECK(__atomic_load_n(&GateWaits, __ATOMIC_RELAXED) == Waits);
-    CHECK(Handoff.Lock.Value == 0);
+    HOST_CHECK(Handoff.AcquiredAt >= Handoff.ReleasedAt);
+    HOST_CHECK(Latency < 100000000ull);
+    HOST_CHECK(__atomic_load_n(&GateWaits, __ATOMIC_RELAXED) == Waits);
+    HOST_CHECK(Handoff.Lock.Value == 0);
     printf("  spinning waiter took the released lock after %.3f ms\n", Latency / 1e6);
 }
 
@@ -281,8 +274,14 @@ int main(int argc, char **argv)
     static const int Mixed8[] = { RoleShared, RoleShared, RoleShared, RoleShared,
                                   RoleShared, RoleExclusive, RoleTryShared, RoleExclusive };
     double Seconds = argc > 1 ? atof(argv[1]) : 0.3;
+    ULONG i;
 
-    KeNumberProcessors = (ULONG)sysconf(_SC_NPROCESSORS_ONLN);
+    for (i = 0; i < RTL_NUMBER_OF(WaitSlots); i++)
+    {
+        pthread_mutex_init(&WaitSlots[i].Mutex, NULL);
+        pthread_cond_init(&WaitSlots[i].Changed, NULL);
+    }
+    KeNumberProcessors = (CCHAR)sysconf(_SC_NPROCESSORS_ONLN);
     ExpInitializePushLocks();
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -295,7 +294,5 @@ int main(int argc, char **argv)
     RunMix("try shared", Tries, 5, Seconds);
     RunMix("5 shared + 2 exclusive + try", Mixed8, 8, Seconds);
 
-    CHECK(PushLockAsserts == 0);
-    printf("pushlock: %lu checks, %lu failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

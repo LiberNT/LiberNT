@@ -17,7 +17,7 @@
  */
 
 #include <assert.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <malloc.h>
 #endif
 
@@ -31,7 +31,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(avifile);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* msvcrt.dll has no _recalloc; importing only that routine from ucrtbase.dll
  * would allocate and free these buffers from different CRT heaps. */
 void *avifile_recalloc(void *mem, SIZE_T count, SIZE_T size)
@@ -217,6 +217,10 @@ HRESULT FindChunkAndKeepExtras(LPEXTRACHUNKS extra,HMMIO hmmio,MMCKINFO *lpck,
       HRESULT hr = ReadChunkIntoExtra(extra, hmmio, lpck);
       if (FAILED(hr))
         return hr;
+#ifdef __LIBERNT__
+      if (mmioAscend(hmmio, lpck, 0) != MMSYSERR_NOERROR)
+        return AVIERR_FILEREAD;
+#endif
     }
   }
 }

@@ -42,6 +42,9 @@ typedef struct
     IADsContainer IADsContainer_iface;
     LONG ref;
     OBJECT_TYPE type;
+    SRWLOCK property_lock;
+    BOOL unbound, description_dirty;
+    BSTR description;
     WCHAR name[UNLEN + 1];
     WCHAR container[MAX_COMPUTERNAME_LENGTH + 1];
 } ADS_OBJECT;
@@ -215,7 +218,10 @@ static ULONG WINAPI object_Release(IADsGroup *iface)
     LONG ref = InterlockedDecrement(&object->ref);
 
     if (!ref)
+    {
+        SysFreeString(object->description);
         HeapFree(GetProcessHeap(), 0, object);
+    }
     return ref;
 }
 
@@ -316,14 +322,62 @@ static HRESULT WINAPI object_get_Schema(IADsGroup *iface, BSTR *retval)
     return E_NOTIMPL;
 }
 
+static HRESULT load_group_description(ADS_OBJECT *object)
+{
+    LOCALGROUP_INFO_1 *info;
+    NET_API_STATUS status;
+    BSTR value;
+
+    if (object->unbound)
+        return E_ADS_OBJECT_UNBOUND;
+    status = NetLocalGroupGetInfo(NULL, object->name, 1, (LPBYTE *)&info);
+    if (status != NERR_Success)
+        return status_to_hresult(status);
+    value = SysAllocString(info->lgrpi1_comment ? info->lgrpi1_comment : L"");
+    NetApiBufferFree(info);
+    if (!value)
+        return E_OUTOFMEMORY;
+    SysFreeString(object->description);
+    object->description = value;
+    object->description_dirty = FALSE;
+    return S_OK;
+}
+
 static HRESULT WINAPI object_GetInfo(IADsGroup *iface)
 {
-    return S_OK;
+    ADS_OBJECT *object = impl_from_IADsGroup(iface);
+    HRESULT hr;
+
+    if (object->type != ObjectGroup)
+        return S_OK;
+    AcquireSRWLockExclusive(&object->property_lock);
+    hr = load_group_description(object);
+    ReleaseSRWLockExclusive(&object->property_lock);
+    return hr;
 }
 
 static HRESULT WINAPI object_SetInfo(IADsGroup *iface)
 {
-    return S_OK;
+    ADS_OBJECT *object = impl_from_IADsGroup(iface);
+    NET_API_STATUS status = NERR_Success;
+
+    AcquireSRWLockExclusive(&object->property_lock);
+    if (object->unbound)
+    {
+        LOCALGROUP_INFO_1 info = { object->name, object->description };
+        status = NetLocalGroupAdd(NULL, object->description_dirty ? 1 : 0, (LPBYTE)&info, NULL);
+        if (status == NERR_Success)
+            object->unbound = FALSE;
+    }
+    else if (object->description_dirty)
+    {
+        LOCALGROUP_INFO_1002 info = { object->description };
+        status = NetLocalGroupSetInfo(NULL, object->name, 1002, (LPBYTE)&info, NULL);
+    }
+    if (status == NERR_Success)
+        object->description_dirty = FALSE;
+    ReleaseSRWLockExclusive(&object->property_lock);
+    return status_to_hresult(status);
 }
 
 static HRESULT WINAPI object_Get(IADsGroup *iface, BSTR name, VARIANT *prop)
@@ -348,7 +402,9 @@ static HRESULT WINAPI object_Get(IADsGroup *iface, BSTR name, VARIANT *prop)
 
 static HRESULT WINAPI object_Put(IADsGroup *iface, BSTR name, VARIANT prop)
 {
-    /* TODO: writing properties */
+    if (impl_from_IADsGroup(iface)->type == ObjectGroup && name && !lstrcmpiW(name, L"Description") && V_VT(&prop) == VT_BSTR)
+        return IADsGroup_put_Description(iface, V_BSTR(&prop));
+    /* TODO: writing other WinNT properties */
     return E_NOTIMPL;
 }
 
@@ -370,24 +426,37 @@ static HRESULT WINAPI object_GetInfoEx(IADsGroup *iface, VARIANT props, LONG res
 static HRESULT WINAPI group_get_Description(IADsGroup *iface, BSTR *retval)
 {
     ADS_OBJECT *object = impl_from_IADsGroup(iface);
-    LOCALGROUP_INFO_1 *info = NULL;
-    NET_API_STATUS status;
+    HRESULT hr = S_OK;
 
+    if (!retval)
+        return E_POINTER;
     *retval = NULL;
-    status = NetLocalGroupGetInfo(NULL, object->name, 1, (LPBYTE *)&info);
-    if (status != NERR_Success)
-        return status_to_hresult(status);
-    *retval = SysAllocString(info->lgrpi1_comment ? info->lgrpi1_comment : L"");
-    NetApiBufferFree(info);
-    return *retval ? S_OK : E_OUTOFMEMORY;
+    AcquireSRWLockExclusive(&object->property_lock);
+    if (!object->description)
+        hr = load_group_description(object);
+    if (SUCCEEDED(hr))
+    {
+        *retval = SysAllocStringLen(object->description, SysStringLen(object->description));
+        if (!*retval)
+            hr = E_OUTOFMEMORY;
+    }
+    ReleaseSRWLockExclusive(&object->property_lock);
+    return hr;
 }
 
 static HRESULT WINAPI group_put_Description(IADsGroup *iface, BSTR value)
 {
     ADS_OBJECT *object = impl_from_IADsGroup(iface);
-    LOCALGROUP_INFO_1002 info = { value };
+    BSTR copy = SysAllocStringLen(value, SysStringLen(value));
 
-    return status_to_hresult(NetLocalGroupSetInfo(NULL, object->name, 1002, (LPBYTE)&info, NULL));
+    if (!copy)
+        return E_OUTOFMEMORY;
+    AcquireSRWLockExclusive(&object->property_lock);
+    SysFreeString(object->description);
+    object->description = copy;
+    object->description_dirty = TRUE;
+    ReleaseSRWLockExclusive(&object->property_lock);
+    return S_OK;
 }
 
 static HRESULT WINAPI group_Members(IADsGroup *iface, IADsMembers **members)
@@ -420,6 +489,13 @@ static HRESULT WINAPI group_IsMember(IADsGroup *iface, BSTR member, VARIANT_BOOL
     if (members)
         NetApiBufferFree(members);
     LocalFree(sid);
+    if (status == NERR_GroupNotFound)
+    {
+        AcquireSRWLockShared(&object->property_lock);
+        if (object->unbound)
+            status = NERR_Success;
+        ReleaseSRWLockShared(&object->property_lock);
+    }
     return status_to_hresult(status);
 }
 
@@ -483,6 +559,7 @@ static const IADsGroupVtbl ObjectVtbl =
 };
 
 static HRESULT open_object(PCWSTR path, IDispatch **disp);
+static HRESULT alloc_object(OBJECT_TYPE type, PCWSTR container, PCWSTR name, BOOL unbound, IDispatch **disp);
 
 static inline ADS_OBJECT *impl_from_IADsContainer(IADsContainer *iface)
 {
@@ -609,9 +686,17 @@ static HRESULT WINAPI container_GetObject(IADsContainer *iface, BSTR cls, BSTR r
 
 static HRESULT WINAPI container_Create(IADsContainer *iface, BSTR cls, BSTR relative, IDispatch **disp)
 {
-    /* TODO: create a local user or group */
-    FIXME("%s %s %p\n", debugstr_w(cls), debugstr_w(relative), disp);
-    return E_NOTIMPL;
+    ADS_OBJECT *object = impl_from_IADsContainer(iface);
+
+    if (!disp)
+        return E_POINTER;
+    *disp = NULL;
+    if (!relative || !relative[0] || SysStringLen(relative) > UNLEN || wcslen(relative) != SysStringLen(relative))
+        return E_ADS_BAD_PATHNAME;
+    /* TODO: create a local user */
+    if (!cls || lstrcmpiW(cls, L"group"))
+        return E_NOTIMPL;
+    return alloc_object(ObjectGroup, object->container, relative, TRUE, disp);
 }
 
 static HRESULT WINAPI container_Delete(IADsContainer *iface, BSTR cls, BSTR relative)
@@ -694,7 +779,6 @@ static HRESULT open_object(PCWSTR path, IDispatch **disp)
 {
     WCHAR container[MAX_COMPUTERNAME_LENGTH + 1], name[UNLEN + 1], cls[32];
     OBJECT_TYPE type;
-    ADS_OBJECT *object;
     HRESULT hr;
 
     *disp = NULL;
@@ -715,15 +799,24 @@ static HRESULT open_object(PCWSTR path, IDispatch **disp)
             return hr;
     }
 
+    return alloc_object(type, container, type == ObjectComputer ? container : name, FALSE, disp);
+}
+
+static HRESULT alloc_object(OBJECT_TYPE type, PCWSTR container, PCWSTR name, BOOL unbound, IDispatch **disp)
+{
+    ADS_OBJECT *object;
+
     object = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*object));
     if (!object)
         return E_OUTOFMEMORY;
     object->IADsGroup_iface.lpVtbl = &ObjectVtbl;
     object->IADsContainer_iface.lpVtbl = &ContainerVtbl;
     object->ref = 1;
+    InitializeSRWLock(&object->property_lock);
+    object->unbound = unbound;
     object->type = type;
     lstrcpyW(object->container, container);
-    lstrcpyW(object->name, type == ObjectComputer ? container : name);
+    lstrcpyW(object->name, name);
 
     *disp = (IDispatch *)&object->IADsGroup_iface;
     return S_OK;

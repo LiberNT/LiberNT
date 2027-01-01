@@ -1,9 +1,11 @@
-# PROJECT:     LiberNT host tests
-# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Exercise the CDFS hard-error dispatch path
+# PROJECT:     LiberNT host-native tests
+# LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+# PURPOSE:     CD-ROM file system driver host regression tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(source "${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/cdfs/cddata.c")
+host_c_test(NAME cdfs.verify_flag SOURCE t_verify_flag.c COMPONENT cdfs)
+
+set(source "${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/cdfs/cddata.c")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
 file(READ "${source}" code)
 string(FIND "${code}" "if (Device == NULL)" first REVERSE)

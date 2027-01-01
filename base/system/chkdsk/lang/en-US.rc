@@ -3,12 +3,12 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 STRINGTABLE
 BEGIN
     IDS_USAGE "\n\
-Usage: %s [drive:] [-F] [-V] [-R] [-C]\n\n\
+Usage: %s [drive:] [/F] [/V] [/R] [/C]\n\n\
 [drive:]    Specifies the drive to check.\n\
--F          Fixes errors on the disk.\n\
--V          Displays the full path of every file on the disk.\n\
--R          Locates bad sectors and recovers readable information.\n\
--C          Checks the drive only if it is dirty.\n\
+/F          Fixes errors on the disk.\n\
+/V          Displays the full path of every file on the disk.\n\
+/R          Locates bad sectors and recovers readable information.\n\
+/C          Checks the drive only if it is dirty.\n\
 \n"
 
     IDS_PERCENT_COMPL "%d percent completed.\r"

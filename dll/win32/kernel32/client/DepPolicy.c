@@ -1,8 +1,10 @@
 /*
- * PROJECT:     ReactOS Win32 Base API
+ * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     Data execution prevention policy and assorted process helpers
  * COPYRIGHT:   Adapted from Wine dlls/kernel32/process.c and dlls/kernelbase/debug.c
+ *              Copyright 1996, 1998 Alexandre Julliard
+ *              Copyright (C) 1999 Alexandre Julliard
  */
 
 #include "k32_api.h"

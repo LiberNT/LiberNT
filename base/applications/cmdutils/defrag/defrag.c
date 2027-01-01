@@ -9,7 +9,7 @@
 #include <string.h>
 #include <wchar.h>
 
-#include <cmdtool.h>
+#include <libernt/lntcmd.h>
 #include <wincon.h>
 #include <defrag.h>
 #include <volume.h>
@@ -352,6 +352,7 @@ PrintResult(_Inout_ PDEFRAG_JOB Job)
     {
         CmdWrite(STD_OUTPUT_HANDLE, L"\n");
         CmdPrintSystemError(Job->Code);
+        CmdWrite(STD_ERROR_HANDLE, L"\n");
         return;
     }
     CmdPrintResource(STD_OUTPUT_HANDLE, IDS_PRE_REPORT);

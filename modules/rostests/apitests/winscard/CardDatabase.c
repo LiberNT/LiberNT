@@ -18,6 +18,24 @@ static const GUID Interface2 = { 0xaaaaaaaa, 0xbbbb, 0xcccc, { 2, 2, 2, 2, 2, 2,
 static const GUID Interface3 = { 0xaaaaaaaa, 0xbbbb, 0xcccc, { 3, 3, 3, 3, 3, 3, 3, 3 } };
 static const BYTE Atr[] = { 0x3b, 0x02, 0x14, 0x50 };
 static const BYTE Mask[] = { 0xff, 0xff, 0xff, 0xff };
+static const BYTE Atr33[33] = {
+    0x3b, 0xff,
+    0x11, 0x00, 0x00, 0xf1,
+    0x00, 0x00, 0x00, 0xf1,
+    0x00, 0x00, 0x00, 0x71,
+    0x00, 0x00, 0x00,
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+    0x9f
+};
+static const BYTE Atr34[34] = {
+    0x3b, 0xff,
+    0x11, 0x00, 0x00, 0xf1,
+    0x00, 0x00, 0x00, 0xf1,
+    0x00, 0x00, 0x00, 0xf1,
+    0x00, 0x00, 0x00, 0x01,
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+    0x1e
+};
 
 static BOOL ListHas(const WCHAR *List, const WCHAR *Name)
 {
@@ -77,11 +95,13 @@ static VOID TestIntroduce(VOID)
 {
     static const GUID Both[] = { { 0xaaaaaaaa, 0xbbbb, 0xcccc, { 1, 1, 1, 1, 1, 1, 1, 1 } },
                                  { 0xaaaaaaaa, 0xbbbb, 0xcccc, { 2, 2, 2, 2, 2, 2, 2, 2 } } };
+    static const BYTE MaskedT0Atr[10] = { 0x3b, 0x00, 0x00, 0x00, 0x54, 0x45, 0x53, 0x54, 0x01, 0x00 };
+    static const BYTE MaskedT0Mask[10] = { 0xff, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00 };
     static const struct
     {
         PCWSTR Name;
-        BYTE Atr[6];
-        BYTE Mask[6];
+        BYTE Atr[36];
+        BYTE Mask[36];
         DWORD Length;
         BOOL HasMask;
         LONG Expected;
@@ -92,6 +112,32 @@ static VOID TestIntroduce(VOID)
         { CARD L" Short", { 0x3b, 0x00 }, { 0 }, 2, FALSE, SCARD_S_SUCCESS },
         { CARD L" Inverse", { 0x3f, 0x00 }, { 0 }, 2, FALSE, SCARD_S_SUCCESS },
         { CARD L" Partial", { 0x3b, 0x02, 0x14, 0x00 }, { 0xff, 0xff, 0xff, 0x00 }, 4, TRUE, SCARD_S_SUCCESS },
+        { CARD L" MaskedT0",
+          { 0x3b, 0x00, 0x00, 0x00, 0x54, 0x45, 0x53, 0x54, 0x01, 0x00 },
+          { 0xff, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00 },
+          10, TRUE, SCARD_S_SUCCESS },
+        { CARD L" MaskedZeroTs",
+          { 0x00, 0x00, 0x11, 0x22, 0x33, 0x44 },
+          { 0x00, 0x00, 0xff, 0xff, 0xff, 0xff },
+          6, TRUE, SCARD_S_SUCCESS },
+        { CARD L" MaskedAllZero", { 0x00, 0x00 }, { 0x00, 0x00 }, 2, TRUE, SCARD_S_SUCCESS },
+        { CARD L" MaskedTrunc",
+          { 0x3b, 0x68, 0x00, 0x00, 0x01 },
+          { 0xff, 0xff, 0xff, 0xff, 0xff },
+          5, TRUE, SCARD_S_SUCCESS },
+        { CARD L" MaskedBadTs", { 0x3a, 0x00 }, { 0xff, 0xff }, 2, TRUE, SCARD_S_SUCCESS },
+        { CARD L" MaskedMax33",
+          { 0x3b, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0f },
+          { 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff },
+          33, TRUE, SCARD_S_SUCCESS },
+        { CARD L" MaskedOne", { 0x3b }, { 0xff }, 1, TRUE, SCARD_E_INVALID_PARAMETER },
+        { CARD L" MaskedLen34", { 0x3b }, { 0xff }, 34, TRUE, SCARD_E_INVALID_PARAMETER },
+        { CARD L" MaskedLen36", { 0x3b }, { 0xff }, 36, TRUE, SCARD_E_INVALID_PARAMETER },
+        { CARD L" OutsideMaskTs", { 0x3b, 0x00 }, { 0x00, 0x00 }, 2, TRUE, SCARD_E_INVALID_PARAMETER },
+        { CARD L" OutsideMaskT0",
+          { 0x3b, 0x8f, 0x00, 0x00 },
+          { 0xff, 0x00, 0xff, 0xff },
+          4, TRUE, SCARD_E_INVALID_PARAMETER },
         { CARD L" Truncated", { 0x3b, 0x02, 0x14, 0x50 }, { 0 }, 3, FALSE, SCARD_E_INVALID_PARAMETER },
         { CARD L" Extra", { 0x3b, 0x02, 0x14, 0x50, 0x00 }, { 0 }, 5, FALSE, SCARD_E_INVALID_PARAMETER },
         { CARD L" One", { 0x3b }, { 0 }, 1, FALSE, SCARD_E_INVALID_PARAMETER },
@@ -127,6 +173,14 @@ static VOID TestIntroduce(VOID)
         ok(Error == Atrs[i].Expected, "%ls: %lx\n", Atrs[i].Name, Error);
     }
     CheckValue(CARD L" Parsed", L"ATR", REG_BINARY, (const BYTE[]){ 0x3b, 0x01, 0x77 }, 3);
+    CheckValue(CARD L" MaskedT0", L"ATR", REG_BINARY, MaskedT0Atr, sizeof(MaskedT0Atr));
+    CheckValue(CARD L" MaskedT0", L"ATRMask", REG_BINARY, MaskedT0Mask, sizeof(MaskedT0Mask));
+    ok(SCardIntroduceCardTypeW(0, CARD L" UnmaskedMax33", &Provider, NULL, 0, Atr33, NULL, sizeof(Atr33)) ==
+       SCARD_S_SUCCESS, "unmasked 33\n");
+    ok(SCardIntroduceCardTypeW(0, CARD L" UnmaskedLen34", &Provider, NULL, 0, Atr34, NULL, sizeof(Atr34)) ==
+       SCARD_E_INVALID_PARAMETER, "unmasked 34\n");
+    ok(SCardIntroduceCardTypeA(0, "LiberNT Test Card MaskedAnsi", &Provider, NULL, 0, MaskedT0Atr, MaskedT0Mask,
+                               sizeof(MaskedT0Atr)) == SCARD_S_SUCCESS, "masked ANSI\n");
     ok(SCardIntroduceCardTypeW(0, NULL, &Provider, NULL, 0, Atr, Mask, sizeof(Atr)) == SCARD_E_INVALID_VALUE,
        "no name\n");
     ok(SCardIntroduceCardTypeW(0, L"", &Provider, NULL, 0, Atr, Mask, sizeof(Atr)) == SCARD_E_INVALID_VALUE,
@@ -135,6 +189,8 @@ static VOID TestIntroduce(VOID)
        "backslash\n");
     ok(SCardIntroduceCardTypeW(0, CARD L" NoAtr", &Provider, NULL, 0, NULL, NULL, 0) == SCARD_E_INVALID_PARAMETER,
        "no ATR\n");
+    ok(SCardIntroduceCardTypeW(0, CARD L" MaskNoAtr", &Provider, NULL, 0, NULL, Mask, sizeof(Atr)) ==
+       SCARD_E_INVALID_PARAMETER, "masked no ATR\n");
 }
 
 static VOID TestList(VOID)
@@ -154,6 +210,34 @@ static VOID TestList(VOID)
     CheckList("T=1 with another checksum", (const BYTE[]){ 0x3b, 0x80, 0x01, 0x82 }, NULL, 0, NULL);
     CheckList("T=0", (const BYTE[]){ 0x3b, 0x80, 0x00, 0x77 }, NULL, 0, CARD L" T0");
     CheckList("masked byte", (const BYTE[]){ 0x3b, 0x02, 0x14, 0x99 }, NULL, 0, CARD L" Partial");
+    CheckList("masked T0/TDi T=1",
+              (const BYTE[]){ 0x3b, 0x95, 0x18, 0x01, 0x54, 0x45, 0x53, 0x54, 0x01, 0x9b },
+              NULL, 0, CARD L" MaskedT0");
+    CheckList("masked T0/TDi T=0",
+              (const BYTE[]){ 0x3b, 0x36, 0x11, 0x00, 0x54, 0x45, 0x53, 0x54, 0x01, 0x42 },
+              NULL, 0, CARD L" MaskedT0");
+    CheckList("masked ANSI",
+              (const BYTE[]){ 0x3b, 0x36, 0x11, 0x00, 0x54, 0x45, 0x53, 0x54, 0x01, 0x42 },
+              NULL, 0, CARD L" MaskedAnsi");
+    CheckList("masked T0/TDi mismatch",
+              (const BYTE[]){ 0x3b, 0x36, 0x11, 0x00, 0x54, 0x45, 0x53, 0x54, 0x02, 0x42 },
+              NULL, 0, NULL);
+    CheckList("masked T0/TDi wrong length",
+              (const BYTE[]){ 0x3b, 0x35, 0x11, 0x00, 0x54, 0x45, 0x53, 0x54, 0x01 },
+              NULL, 0, NULL);
+    CheckList("masked zero TS direct",
+              (const BYTE[]){ 0x3b, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              NULL, 0, CARD L" MaskedZeroTs");
+    CheckList("masked zero TS inverse",
+              (const BYTE[]){ 0x3f, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              NULL, 0, CARD L" MaskedZeroTs");
+    CheckList("masked zero TS invalid TS",
+              (const BYTE[]){ 0x3a, 0x04, 0x11, 0x22, 0x33, 0x44 },
+              NULL, 0, NULL);
+    CheckList("invalid TS ATR", (const BYTE[]){ 0x3a, 0x00 }, NULL, 0, NULL);
+    CheckList("masked max 33", Atr33, NULL, 0, CARD L" MaskedMax33");
+    CheckList("unmasked max 33", Atr33, NULL, 0, CARD L" UnmaskedMax33");
+    CheckList("overlong 34 ATR", Atr34, NULL, 0, NULL);
     CheckList("unmasked byte", (const BYTE[]){ 0x3b, 0x02, 0x15, 0x99 }, NULL, 0, NULL);
     CheckList("interface", NULL, &Interface2, 1, CARD);
     CheckList("both interfaces", NULL, (const GUID[]){ Interface2, Interface1 }, 2, CARD);
@@ -273,10 +357,87 @@ static VOID TestInterfacesAndProviders(VOID)
         SCardFreeMemory(0, Allocated);
 }
 
+static LONG CreateRegistryCard(PCWSTR Card, const BYTE *AtrData, DWORD AtrSize)
+{
+    WCHAR Path[256];
+    HKEY Key = NULL;
+    DWORD Disposition = 0;
+    LONG Error;
+
+    if (wcslen(CARDS_KEY) + wcslen(Card) >= ARRAYSIZE(Path))
+        return ERROR_BUFFER_OVERFLOW;
+    wcscpy(Path, CARDS_KEY);
+    wcscat(Path, Card);
+    Error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, Path, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, &Disposition);
+    if (Error)
+        return Error;
+    Error = RegSetValueExW(Key, L"ATR", 0, REG_BINARY, AtrData, AtrSize);
+    RegCloseKey(Key);
+    if (Error && Disposition == REG_CREATED_NEW_KEY)
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, Path);
+    return Error;
+}
+
+static LONG DeleteRegistryCard(PCWSTR Card)
+{
+    WCHAR Path[256];
+
+    if (wcslen(CARDS_KEY) + wcslen(Card) >= ARRAYSIZE(Path))
+        return ERROR_BUFFER_OVERFLOW;
+    wcscpy(Path, CARDS_KEY);
+    wcscat(Path, Card);
+    return RegDeleteKeyW(HKEY_LOCAL_MACHINE, Path);
+}
+
+static VOID TestLegacyLookup(VOID)
+{
+    static const BYTE Empty = 0;
+    static const BYTE BadTs[SCARD_ATR_LENGTH] = { 0x3a, 0x00 };
+    BOOL Created33 = FALSE, Created34 = FALSE, CreatedZero = FALSE;
+    LONG Error;
+
+    Error = CreateRegistryCard(CARD L" Legacy33", Atr33, sizeof(Atr33));
+    ok(Error == ERROR_SUCCESS, "create legacy 33: %ld\n", Error);
+    if (!Error)
+        Created33 = TRUE;
+
+    Error = CreateRegistryCard(CARD L" Legacy34", Atr34, sizeof(Atr34));
+    ok(Error == ERROR_SUCCESS, "create legacy 34: %ld\n", Error);
+    if (!Error)
+        Created34 = TRUE;
+
+    if (Created33 && Created34)
+    {
+        CheckList("legacy 33 enumerated", NULL, NULL, 0, CARD L" Legacy33");
+        CheckList("legacy 34 enumerated", NULL, NULL, 0, CARD L" Legacy34");
+        CheckList("legacy 33 ATR lookup", Atr33, NULL, 0, CARD L" Legacy33");
+        CheckList("legacy 34 ATR lookup", Atr34, NULL, 0, NULL);
+    }
+
+    if (Created34)
+        ok(DeleteRegistryCard(CARD L" Legacy34") == ERROR_SUCCESS, "delete legacy 34\n");
+    if (Created33)
+        ok(DeleteRegistryCard(CARD L" Legacy33") == ERROR_SUCCESS, "delete legacy 33\n");
+
+    Error = CreateRegistryCard(CARD L" LegacyZero", &Empty, 0);
+    ok(Error == ERROR_SUCCESS, "create legacy zero: %ld\n", Error);
+    if (!Error)
+        CreatedZero = TRUE;
+
+    if (CreatedZero)
+    {
+        CheckList("legacy zero enumerated", NULL, NULL, 0, CARD L" LegacyZero");
+        CheckList("legacy zero invalid TS lookup", BadTs, NULL, 0, NULL);
+        ok(DeleteRegistryCard(CARD L" LegacyZero") == ERROR_SUCCESS, "delete legacy zero\n");
+    }
+}
+
 static VOID TestForget(VOID)
 {
     static PCWSTR Names[] = { CARD L" Bare", CARD L" T1", CARD L" T0", CARD L" Short", CARD L" Inverse",
-                              CARD L" Partial", CARD L" Parsed" };
+                              CARD L" Partial", CARD L" MaskedT0", CARD L" MaskedZeroTs", CARD L" MaskedAllZero",
+                              CARD L" MaskedTrunc", CARD L" MaskedBadTs", CARD L" MaskedMax33",
+                              CARD L" MaskedAnsi", CARD L" UnmaskedMax33", CARD L" Parsed" };
     ULONG i;
 
     ok(SCardForgetCardTypeW(0, CARD) == SCARD_S_SUCCESS, "forget\n");
@@ -285,13 +446,17 @@ static VOID TestForget(VOID)
     ok(SCardForgetCardTypeW(0, L"") == SCARD_E_INVALID_VALUE, "forget empty name\n");
     for (i = 0; i < ARRAYSIZE(Names); i++)
         ok(SCardForgetCardTypeW(0, Names[i]) == SCARD_S_SUCCESS, "forget %ls\n", Names[i]);
+    SCardForgetCardTypeW(0, CARD L" UnmaskedLen34");
     CheckList("forgotten", Atr, NULL, 0, NULL);
 }
 
 START_TEST(CardDatabase)
 {
     static PCWSTR Leftovers[] = { CARD, CARD L" Bare", CARD L" T1", CARD L" T0", CARD L" Short", CARD L" Inverse",
-                                  CARD L" Partial", CARD L" Parsed" };
+                                  CARD L" Partial", CARD L" MaskedT0", CARD L" MaskedZeroTs", CARD L" MaskedAllZero",
+                                  CARD L" MaskedTrunc", CARD L" MaskedBadTs", CARD L" MaskedMax33",
+                                  CARD L" MaskedAnsi", CARD L" UnmaskedMax33", CARD L" UnmaskedLen34",
+                                  CARD L" Parsed", CARD L" Legacy33", CARD L" Legacy34", CARD L" LegacyZero" };
     ULONG i;
 
     for (i = 0; i < ARRAYSIZE(Leftovers); i++)
@@ -300,4 +465,5 @@ START_TEST(CardDatabase)
     TestList();
     TestInterfacesAndProviders();
     TestForget();
+    TestLegacyLookup();
 }

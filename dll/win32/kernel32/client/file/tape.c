@@ -1,318 +1,160 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            dll/win32/kernel32/client/file/tape.c
- * PURPOSE:         Tape functions
- * PROGRAMMER:      Ariadne ( ariadne@xs4all.nl)
- * UPDATE HISTORY:
- *                  Created 01/11/98
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Requests to tape drives
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* INCLUDES *******************************************************************/
-
 #include <k32.h>
+
 #define NDEBUG
 #include <debug.h>
 
-/* PRIVATE FUNCTIONS **********************************************************/
-
-DWORD
-WINAPI
-BasepDoTapeOperation(IN HANDLE DeviceHandle,
-                     IN ULONG Ioctl,
-                     IN PVOID Input,
-                     IN ULONG InputLength,
-                     IN PVOID Output,
-                     IN ULONG OutputLength)
+static DWORD
+BasepTapeRequest(
+    _In_ HANDLE Device,
+    _In_ ULONG Code,
+    _In_reads_bytes_opt_(InputLength) PVOID Input,
+    _In_ ULONG InputLength,
+    _Out_writes_bytes_opt_(OutputLength) PVOID Output,
+    _In_ ULONG OutputLength)
 {
-    HANDLE TapeEvent;
-    DWORD ErrorCode;
+    IO_STATUS_BLOCK Io;
     NTSTATUS Status;
-    IO_STATUS_BLOCK IoStatusBlock;
 
-    /* Create the wait event */
-    TapeEvent = CreateEvent(NULL, FALSE, FALSE, NULL);
-    if (!TapeEvent) return GetLastError();
-
-    /* Send the IOCTL */
-    Status = NtDeviceIoControlFile(DeviceHandle,
-                                   TapeEvent,
-                                   0,
-                                   0,
-                                   &IoStatusBlock,
-                                   Ioctl,
-                                   Input,
-                                   InputLength,
-                                   Output,
-                                   OutputLength);
+    Status = NtDeviceIoControlFile(Device, NULL, NULL, NULL, &Io, Code, Input, InputLength, Output, OutputLength);
     if (Status == STATUS_PENDING)
     {
-        /* Wait for its completion */
-        WaitForSingleObject(TapeEvent, INFINITE);
-        Status = IoStatusBlock.Status;
+        Status = NtWaitForSingleObject(Device, FALSE, NULL);
+        if (NT_SUCCESS(Status))
+            Status = Io.Status;
     }
+    return NT_SUCCESS(Status) ? NO_ERROR : BaseSetLastNTError(Status);
+}
 
-    /* Get rid of the wait event and check status */
-    CloseHandle(TapeEvent);
-    if (!NT_SUCCESS(Status))
+DWORD
+WINAPI
+CreateTapePartition(HANDLE hDevice, DWORD dwPartitionMethod, DWORD dwCount, DWORD dwSize)
+{
+    TAPE_CREATE_PARTITION Request = { dwPartitionMethod, dwCount, dwSize };
+
+    return BasepTapeRequest(hDevice, IOCTL_TAPE_CREATE_PARTITION, &Request, sizeof(Request), NULL, 0);
+}
+
+DWORD
+WINAPI
+EraseTape(HANDLE hDevice, DWORD dwEraseType, BOOL bImmediate)
+{
+    TAPE_ERASE Request = { dwEraseType, (BOOLEAN)(bImmediate != FALSE) };
+
+    return BasepTapeRequest(hDevice, IOCTL_TAPE_ERASE, &Request, sizeof(Request), NULL, 0);
+}
+
+DWORD
+WINAPI
+PrepareTape(HANDLE hDevice, DWORD dwOperation, BOOL bImmediate)
+{
+    TAPE_PREPARE Request = { dwOperation, (BOOLEAN)(bImmediate != FALSE) };
+
+    return BasepTapeRequest(hDevice, IOCTL_TAPE_PREPARE, &Request, sizeof(Request), NULL, 0);
+}
+
+DWORD
+WINAPI
+GetTapeStatus(HANDLE hDevice)
+{
+    return BasepTapeRequest(hDevice, IOCTL_TAPE_GET_STATUS, NULL, 0, NULL, 0);
+}
+
+DWORD
+WINAPI
+WriteTapemark(HANDLE hDevice, DWORD dwTapemarkType, DWORD dwTapemarkCount, BOOL bImmediate)
+{
+    TAPE_WRITE_MARKS Request = { dwTapemarkType, dwTapemarkCount, (BOOLEAN)(bImmediate != FALSE) };
+
+    return BasepTapeRequest(hDevice, IOCTL_TAPE_WRITE_MARKS, &Request, sizeof(Request), NULL, 0);
+}
+
+DWORD
+WINAPI
+GetTapePosition(HANDLE hDevice, DWORD dwPositionType, LPDWORD lpdwPartition, LPDWORD lpdwOffsetLow, LPDWORD lpdwOffsetHigh)
+{
+    TAPE_GET_POSITION Position = { dwPositionType };
+    DWORD Error;
+
+    Error = BasepTapeRequest(hDevice, IOCTL_TAPE_GET_POSITION, &Position, sizeof(Position), &Position, sizeof(Position));
+    if (Error == NO_ERROR)
     {
-        /* Convert to Win32 */
-        BaseSetLastNTError(Status);
-        ErrorCode = GetLastError();
+        *lpdwPartition = Position.Partition;
+        *lpdwOffsetLow = Position.Offset.LowPart;
+        *lpdwOffsetHigh = Position.Offset.HighPart;
     }
     else
-    {
-        /* Set success */
-        ErrorCode = ERROR_SUCCESS;
-    }
-
-    /* Return the Win32 error code */
-    return ErrorCode;
-}
-
-/* PUBLIC FUNCTIONS ***********************************************************/
-
-/*
- * @implemented
- */
-DWORD
-WINAPI
-CreateTapePartition(IN HANDLE hDevice,
-                    IN DWORD dwPartitionMethod,
-                    IN DWORD dwCount,
-                    IN DWORD dwSize)
-{
-    TAPE_CREATE_PARTITION TapeCreatePartition;
-
-    TapeCreatePartition.Method = dwPartitionMethod;
-    TapeCreatePartition.Count = dwCount;
-    TapeCreatePartition.Size = dwSize;
-    return BasepDoTapeOperation(hDevice,
-                                IOCTL_TAPE_CREATE_PARTITION,
-                                &TapeCreatePartition,
-                                sizeof(TapeCreatePartition),
-                                NULL,
-                                0);
-}
-
-/*
- * @implemented
- */
-DWORD
-WINAPI
-EraseTape(IN HANDLE hDevice,
-          IN DWORD dwEraseType,
-          IN BOOL bImmediate)
-{
-    TAPE_ERASE TapeErase;
-
-    TapeErase.Type = dwEraseType;
-    TapeErase.Immediate = (BOOLEAN)bImmediate;
-    return BasepDoTapeOperation(hDevice,
-                                IOCTL_TAPE_ERASE,
-                                &TapeErase,
-                                sizeof(TapeErase),
-                                NULL,
-                                0);
-}
-
-/*
- * @implemented
- */
-DWORD
-WINAPI
-GetTapeParameters(IN HANDLE hDevice,
-                  IN DWORD dwOperation,
-                  IN LPDWORD lpdwSize,
-                  IN LPVOID lpTapeInformation)
-{
-    if (dwOperation == GET_TAPE_MEDIA_INFORMATION)
-    {
-        if (*lpdwSize < sizeof(TAPE_GET_MEDIA_PARAMETERS))
-        {
-            *lpdwSize = sizeof(TAPE_GET_MEDIA_PARAMETERS);
-            return ERROR_MORE_DATA;
-        }
-
-        return BasepDoTapeOperation(hDevice,
-                                    IOCTL_TAPE_GET_MEDIA_PARAMS,
-                                    NULL,
-                                    0,
-                                    lpTapeInformation,
-                                    sizeof(TAPE_GET_MEDIA_PARAMETERS));
-    }
-    else if (dwOperation == GET_TAPE_DRIVE_INFORMATION)
-    {
-        if (*lpdwSize < sizeof(TAPE_GET_DRIVE_PARAMETERS))
-        {
-            *lpdwSize = sizeof(TAPE_GET_DRIVE_PARAMETERS);
-            return ERROR_MORE_DATA;
-        }
-
-        return BasepDoTapeOperation(hDevice,
-                                    IOCTL_TAPE_GET_DRIVE_PARAMS,
-                                    NULL,
-                                    0,
-                                    lpTapeInformation,
-                                    sizeof(TAPE_GET_DRIVE_PARAMETERS));
-    }
-
-    return ERROR_INVALID_FUNCTION;
-}
-
-/*
- * @implemented
- */
-DWORD
-WINAPI
-GetTapePosition(IN HANDLE hDevice,
-                IN DWORD dwPositionType,
-                IN LPDWORD lpdwPartition,
-                IN LPDWORD lpdwOffsetLow,
-                IN LPDWORD lpdwOffsetHigh)
-{
-    TAPE_GET_POSITION TapeGetPosition;
-    DWORD Result;
-
-    TapeGetPosition.Type = dwPositionType;
-    Result = BasepDoTapeOperation(hDevice,
-                                  IOCTL_TAPE_GET_POSITION,
-                                  &TapeGetPosition,
-                                  sizeof(TapeGetPosition),
-                                  &TapeGetPosition,
-                                  sizeof(TapeGetPosition));
-
-    if (Result)
     {
         *lpdwPartition = 0;
         *lpdwOffsetLow = 0;
         *lpdwOffsetHigh = 0;
     }
-    else
+    return Error;
+}
+
+DWORD
+WINAPI
+SetTapePosition(HANDLE hDevice, DWORD dwPositionMethod, DWORD dwPartition, DWORD dwOffsetLow, DWORD dwOffsetHigh, BOOL bImmediate)
+{
+    TAPE_SET_POSITION Request = { dwPositionMethod, dwPartition };
+
+    Request.Offset.LowPart = dwOffsetLow;
+    Request.Offset.HighPart = dwOffsetHigh;
+    Request.Immediate = bImmediate != FALSE;
+    return BasepTapeRequest(hDevice, IOCTL_TAPE_SET_POSITION, &Request, sizeof(Request), NULL, 0);
+}
+
+DWORD
+WINAPI
+GetTapeParameters(HANDLE hDevice, DWORD dwOperation, LPDWORD lpdwSize, LPVOID lpTapeInformation)
+{
+    ULONG Code, Length;
+
+    switch (dwOperation)
     {
-        *lpdwPartition = TapeGetPosition.Partition;
-        *lpdwOffsetLow = TapeGetPosition.Offset.u.LowPart;
-        *lpdwOffsetHigh = TapeGetPosition.Offset.u.HighPart;
+        case GET_TAPE_MEDIA_INFORMATION:
+            Code = IOCTL_TAPE_GET_MEDIA_PARAMS;
+            Length = sizeof(TAPE_GET_MEDIA_PARAMETERS);
+            break;
+
+        case GET_TAPE_DRIVE_INFORMATION:
+            Code = IOCTL_TAPE_GET_DRIVE_PARAMS;
+            Length = sizeof(TAPE_GET_DRIVE_PARAMETERS);
+            break;
+
+        default:
+            return ERROR_INVALID_FUNCTION;
     }
 
-    return Result;
-}
-
-/*
- * @implemented
- */
-DWORD
-WINAPI
-GetTapeStatus(IN HANDLE hDevice)
-{
-    return BasepDoTapeOperation(hDevice,
-                                IOCTL_TAPE_GET_STATUS,
-                                NULL,
-                                0,
-                                NULL,
-                                0);
-}
-
-/*
- * @implemented
- */
-DWORD
-WINAPI
-PrepareTape(IN HANDLE hDevice,
-            IN DWORD dwOperation,
-            IN BOOL bImmediate)
-{
-    TAPE_PREPARE TapePrepare;
-
-    TapePrepare.Operation = dwOperation;
-    TapePrepare.Immediate = (BOOLEAN)bImmediate;
-    return BasepDoTapeOperation(hDevice,
-                                IOCTL_TAPE_PREPARE,
-                                &TapePrepare,
-                                sizeof(TapePrepare),
-                                NULL,
-                                0);
-}
-
-/*
- * @implemented
- */
-DWORD
-WINAPI
-SetTapeParameters(IN HANDLE hDevice,
-                  IN DWORD dwOperation,
-                  IN LPVOID lpTapeInformation)
-{
-    if (dwOperation == SET_TAPE_MEDIA_INFORMATION)
+    if (*lpdwSize < Length)
     {
-        return BasepDoTapeOperation(hDevice,
-                                    IOCTL_TAPE_SET_MEDIA_PARAMS,
-                                    lpTapeInformation,
-                                    sizeof(TAPE_SET_MEDIA_PARAMETERS),
-                                    NULL,
-                                    0);
+        *lpdwSize = Length;
+        return ERROR_MORE_DATA;
     }
-    else if (dwOperation == SET_TAPE_DRIVE_INFORMATION)
+    return BasepTapeRequest(hDevice, Code, NULL, 0, lpTapeInformation, Length);
+}
+
+DWORD
+WINAPI
+SetTapeParameters(HANDLE hDevice, DWORD dwOperation, LPVOID lpTapeInformation)
+{
+    static const struct
     {
-        return BasepDoTapeOperation(hDevice,
-                                    IOCTL_TAPE_SET_DRIVE_PARAMS,
-                                    lpTapeInformation,
-                                    sizeof(TAPE_SET_DRIVE_PARAMETERS),
-                                    NULL,
-                                    0);
-    }
+        ULONG Code;
+        ULONG Size;
+    } Requests[] =
+    {
+        [SET_TAPE_MEDIA_INFORMATION] = { IOCTL_TAPE_SET_MEDIA_PARAMS, sizeof(TAPE_SET_MEDIA_PARAMETERS) },
+        [SET_TAPE_DRIVE_INFORMATION] = { IOCTL_TAPE_SET_DRIVE_PARAMS, sizeof(TAPE_SET_DRIVE_PARAMETERS) },
+    };
 
-    return ERROR_INVALID_FUNCTION;
+    if (dwOperation >= RTL_NUMBER_OF(Requests))
+        return ERROR_INVALID_FUNCTION;
+    return BasepTapeRequest(hDevice, Requests[dwOperation].Code, lpTapeInformation, Requests[dwOperation].Size, NULL, 0);
 }
-
-/*
- * @implemented
- */
-DWORD
-WINAPI
-SetTapePosition(IN HANDLE hDevice,
-                IN DWORD dwPositionMethod,
-                IN DWORD dwPartition,
-                IN DWORD dwOffsetLow,
-                IN DWORD dwOffsetHigh,
-                IN BOOL bImmediate)
-{
-    TAPE_SET_POSITION TapeSetPosition;
-
-    TapeSetPosition.Method = dwPositionMethod;
-    TapeSetPosition.Partition = dwPartition;
-    TapeSetPosition.Offset.u.LowPart = dwOffsetLow;
-    TapeSetPosition.Offset.u.HighPart = dwOffsetHigh;
-    TapeSetPosition.Immediate = (BOOLEAN)bImmediate;
-    return BasepDoTapeOperation(hDevice,
-                                IOCTL_TAPE_SET_POSITION,
-                                &TapeSetPosition,
-                                sizeof(TapeSetPosition),
-                                NULL,
-                                0);
-}
-
-/*
- * @implemented
- */
-DWORD
-WINAPI
-WriteTapemark(IN HANDLE hDevice,
-              IN DWORD dwTapemarkType,
-              IN DWORD dwTapemarkCount,
-              IN BOOL bImmediate)
-{
-    TAPE_WRITE_MARKS TapeWriteMarks;
-
-    TapeWriteMarks.Type = dwTapemarkType;
-    TapeWriteMarks.Count = dwTapemarkCount;
-    TapeWriteMarks.Immediate = (BOOLEAN)bImmediate;
-    return BasepDoTapeOperation(hDevice,
-                                IOCTL_TAPE_WRITE_MARKS,
-                                &TapeWriteMarks,
-                                sizeof(TapeWriteMarks),
-                                NULL,
-                                0);
-}
-
-/* EOF */

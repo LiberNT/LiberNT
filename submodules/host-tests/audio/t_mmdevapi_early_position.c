@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-#include "dll/win32/mmdevapi/libernt_wdmaud.c"
+#include "dll/win32/audioses/ksbackend.c"
 #include <hostcheck.h>
 
 /* 192000 Hz, two channels, 32 bits, 10 ms halves, as NVIDIA's HDMI audio driver ran them on a GeForce RTX 3090 */
@@ -15,38 +15,33 @@
 #define HALF (PERIOD * FRAME_SIZE)
 #define UNTOUCHED 0xAA
 
-static struct reactos_stream stream;
+static struct audio_stream stream;
 static BYTE dma[2 * HALF], ring[FRAME_SIZE];
 static KSAUDIO_POSITION cursor;
 static UINT64 now;
 static BOOL event_set;
 
-NTSTATUS NTAPI NtQueryPerformanceCounter(PLARGE_INTEGER counter, PLARGE_INTEGER frequency)
+BOOL WINAPI QueryPerformanceCounter(PLARGE_INTEGER counter)
 {
     counter->QuadPart = now;
-    frequency->QuadPart = 10000000;
-    return STATUS_SUCCESS;
-}
-
-HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES attributes, BOOL manual, BOOL state, LPCWSTR name)
-{
-    return (HANDLE)1;
-}
-
-BOOL WINAPI CloseHandle(HANDLE handle)
-{
     return TRUE;
 }
 
-BOOL WINAPI DeviceIoControl(HANDLE device, DWORD code, LPVOID input, DWORD input_size, LPVOID output, DWORD output_size,
-                            LPDWORD returned, LPOVERLAPPED overlapped)
+BOOL WINAPI QueryPerformanceFrequency(PLARGE_INTEGER frequency)
+{
+    frequency->QuadPart = 10000000;
+    return TRUE;
+}
+
+BOOL ks_ioctl(HANDLE object, DWORD code, void *input, DWORD input_size, void *output, DWORD output_size, DWORD *returned)
 {
     KSPROPERTY *property = input;
 
     if (code != IOCTL_KS_PROPERTY || property->Id != KSPROPERTY_AUDIO_POSITION || output_size != sizeof(cursor))
         abort();
     memcpy(output, &cursor, sizeof(cursor));
-    *returned = sizeof(cursor);
+    if (returned)
+        *returned = sizeof(cursor);
     return TRUE;
 }
 
@@ -60,12 +55,11 @@ DWORD WINAPI WaitForSingleObject(HANDLE event, DWORD timeout)
     return was_set ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
 }
 
-static void reset_stream(BOOL client)
+static void reset_stream(void)
 {
     ZeroMemory(&stream, sizeof(stream));
     stream.rt_event = (HANDLE)2;
     stream.rt_enabled = stream.started = TRUE;
-    stream.rt_client_writes = client;
     stream.rt_period_frames = PERIOD;
     stream.rt_buffer_frames = stream.padding = 2 * PERIOD;
     stream.device_frame_size = stream.frame_size = FRAME_SIZE;
@@ -107,7 +101,7 @@ static int wake(UINT64 time_us, UINT32 play, UINT32 write, enum reactos_wavert_w
 enum { WAITING, GOT_SIGNAL, GOT_TIMEOUT };
 struct order
 {
-    UINT32 index, dma_offset, age;
+    UINT32 index;
     struct reactos_wavert_signals signals;
     unsigned char step, event, waiter, timeout, held, ahead, calls;
 };
@@ -123,12 +117,12 @@ static void add_order(const struct order *order)
 
     for (i = 0; i < sizeof(*order); ++i)
         hash = (hash ^ bytes[i]) * 16777619u;
-    for (hash %= ARRAY_SIZE(table); table[hash]; hash = (hash + 1) % ARRAY_SIZE(table))
+    for (hash %= ARRAYSIZE(table); table[hash]; hash = (hash + 1) % ARRAYSIZE(table))
     {
         if (!memcmp(&orders[table[hash] - 1], order, sizeof(*order)))
             return;
     }
-    if (order_count == ARRAY_SIZE(orders))
+    if (order_count == ARRAYSIZE(orders))
         abort();
     memcpy(&orders[order_count], order, sizeof(*order));
     table[hash] = ++order_count;
@@ -143,8 +137,6 @@ static void call(struct order *order, enum reactos_wavert_wake source)
 
     stream.rt_signals = order->signals;
     stream.rt_period_index = order->index;
-    stream.rt_dma_offset = order->dma_offset;
-    stream.rt_dma_qpc_100ns = order->age == 255 ? 0 : 10000000 + time * 10 - order->age * (100000 / STEPS);
     stream.rt_period_queued_frames[0] = stream.rt_period_queued_frames[1] = PERIOD;
     stream.padding = 2 * PERIOD;
     stream.position = 0;
@@ -160,8 +152,6 @@ static void call(struct order *order, enum reactos_wavert_wake source)
     order->ahead -= min(retired, order->ahead);
     order->signals = stream.rt_signals;
     order->index = stream.rt_period_index;
-    order->dma_offset = stream.rt_client_writes ? stream.rt_dma_offset : 0;
-    order->age = stream.rt_client_writes ? 0 : 255;
     order->event = event_set;
     if (source != REACTOS_WAVERT_WAKE_PRODUCER)
     {
@@ -171,16 +161,15 @@ static void call(struct order *order, enum reactos_wavert_wake source)
     }
 }
 
-static void test_orders(BOOL client, unsigned char max_held)
+static void test_orders(unsigned char max_held)
 {
     unsigned int i, failures = HostCheckFailures;
     struct order order, next;
 
-    reset_stream(client);
+    reset_stream();
     ZeroMemory(table, sizeof(table));
     order_count = 0;
     ZeroMemory(&order, sizeof(order));
-    order.age = 255;
     order.timeout = STEPS + 2;
     add_order(&order);
     for (i = 0; i < order_count && HostCheckFailures == failures; ++i)
@@ -214,8 +203,6 @@ static void test_orders(BOOL client, unsigned char max_held)
         order.step = (order.step + 1) % (2 * STEPS);
         if (order.timeout)
             --order.timeout;
-        if (order.age != 255)
-            ++order.age;
         if (!(order.step % STEPS))
         {
             order.event = TRUE;
@@ -227,9 +214,9 @@ static void test_orders(BOOL client, unsigned char max_held)
     printf("%u states\n", order_count);
 }
 
-static void test_late(BOOL client)
+static void test_late(void)
 {
-    reset_stream(client);
+    reset_stream();
     /* One signal, handled 16 ms after the start: the cursor already shows the half it was for */
     HOST_CHECK(wake(16000, 24576, 24576, REACTOS_WAVERT_WAKE_SIGNAL) == 0);
     HOST_CHECK(stream.position == PERIOD && stream.completed_render_frames == PERIOD);
@@ -248,7 +235,7 @@ static void test_late(BOOL client)
     HOST_CHECK(stream.position == 7 * PERIOD && stream.completed_render_frames == 7 * PERIOD);
 }
 
-static void test_early(BOOL client, BOOL lost)
+static void test_early(BOOL lost)
 {
     static const UINT32 plays[2][4] = { { 14176, 14176, 14208, 14184 }, { 29568, 29536, 29504, 29568 } };
     static const UINT32 writes[2][4] = { { 14176, 14208, 14208, 14196 }, { 29568, 29568, 29504, 29568 } };
@@ -257,7 +244,7 @@ static void test_early(BOOL client, BOOL lost)
     UINT32 i, half, after;
     int expected, next;
 
-    reset_stream(client);
+    reset_stream();
     for (i = 0; i < 16; ++i, time += 10000)
     {
         half = i % 2;
@@ -290,10 +277,35 @@ static void test_early(BOOL client, BOOL lost)
     HOST_CHECK(stream.position == 16 * PERIOD);
 }
 
-/* A card whose position is exact: the half ends when the cursor leaves it, notified or not */
-static void test_exact(BOOL client)
+/* A controller that reads far ahead signals a half when it has read it, long before its end is heard. What the engine has
+ * ready only after the signal still belongs into that half. The cursors are those of an Intel HDMI output, per 1920 bytes. */
+static void test_far_ahead(void)
 {
-    reset_stream(client);
+    UINT32 i, half, play;
+    UINT64 time = 8480;
+
+    reset_stream();
+    for (i = 0; i < 16; ++i, time += 10000)
+    {
+        half = i % 2;
+        play = half * HALF + 1072 * (HALF / 1920);
+        HOST_CHECK(wake(time, play, (play + 1344 * (HALF / 1920)) % (2 * HALF), REACTOS_WAVERT_WAKE_SIGNAL) == (int)half);
+        HOST_CHECK(stream.completed_render_frames == (UINT64)(i + 1) * PERIOD);
+        /* There was nothing to play yet */
+        stream.rt_period_queued_frames[half] = 0;
+        stream.render_ring_frames = 1;
+        HOST_CHECK(wake(time + 200, play, (play + 1344 * (HALF / 1920)) % (2 * HALF), REACTOS_WAVERT_WAKE_PRODUCER) == (int)half);
+        HOST_CHECK(stream.render_ring_frames == 0);
+        stream.render_ring_frames = 0;
+        stream.rt_period_queued_frames[half] = PERIOD;
+    }
+    HOST_CHECK(stream.position == 16 * PERIOD);
+}
+
+/* A card whose position is exact: the half ends when the cursor leaves it, notified or not */
+static void test_exact(void)
+{
+    reset_stream();
     HOST_CHECK(wake(100, 160, 160, REACTOS_WAVERT_WAKE_TIMEOUT) == -1);
     HOST_CHECK(wake(10010, 15376, 15376, REACTOS_WAVERT_WAKE_SIGNAL) == 0);
     HOST_CHECK(wake(20010, 16, 16, REACTOS_WAVERT_WAKE_TIMEOUT) == 1);
@@ -303,19 +315,15 @@ static void test_exact(BOOL client)
 
 int main(void)
 {
-    BOOL client;
-
-    for (client = FALSE; client <= TRUE; ++client)
-    {
-        test_early(client, FALSE);
-        test_early(client, TRUE);
-        test_exact(client);
-        test_late(client);
-        test_orders(client, 3 * STEPS);
-    }
+    test_early(FALSE);
+    test_early(TRUE);
+    test_exact();
+    test_late();
+    test_orders(3 * STEPS);
+    test_far_ahead();
     /* Behind a FIFO a signal can be for a half that is still heard, so a late one is told apart less long */
     fifo = HALF / STEPS;
-    test_orders(FALSE, STEPS - 2);
+    test_orders(STEPS - 2);
     /* The wait ends just after the playing half does, also while the cursor is still before it */
     HOST_CHECK(reactos_wavert_boundary_ms(PERIOD, FRAME_SIZE, RATE, 0, 160) == 11);
     HOST_CHECK(reactos_wavert_boundary_ms(PERIOD, FRAME_SIZE, RATE, 1, 14176) == 12);

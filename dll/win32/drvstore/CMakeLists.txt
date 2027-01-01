@@ -8,4 +8,4 @@ list(APPEND SOURCE
 add_library(drvstore MODULE ${SOURCE})
 set_module_type(drvstore win32dll ENTRYPOINT 0)
 add_importlibs(drvstore kernel32 ntdll)
-add_cd_file(TARGET drvstore DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET drvstore DESTINATION libernt/system32 FOR all)

@@ -8,6 +8,7 @@
 #include <apitest.h>
 
 #define WIN32_NO_STATUS
+#include <errno.h>
 #include <stdio.h>
 #include <windef.h>
 #include <winbase.h>
@@ -117,6 +118,37 @@ static void test_SetupDiGetActualModelsSectionW(void)
     DeleteFileA(path);
 }
 
+static void test_VersionAfterOldErrno(void)
+{
+    static const char Inf[] =
+        "[Version]\nSignature=\"$Windows NT$\"\n"
+        "[Manufacturer]\nTest=M,NTx86.6.0,NTamd64.6.0,NTarm64.6.0,NTx86.10.0,NTamd64.10.0,NTarm64.10.0\n";
+    WCHAR Buffer[LINE_LEN] = L"";
+    char path[MAX_PATH];
+    INFCONTEXT ctx;
+    DWORD written;
+    HANDLE hFile;
+    HINF hInf;
+
+    GetTempPathA(sizeof(path), path);
+    lstrcatA(path, "test_models_errno.inf");
+    hFile = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    ok(hFile != INVALID_HANDLE_VALUE && WriteFile(hFile, Inf, sizeof(Inf) - 1, &written, NULL), "No INF\n");
+    CloseHandle(hFile);
+
+    hInf = SetupOpenInfFileA(path, NULL, INF_STYLE_WIN4, NULL);
+    ok(hInf != INVALID_HANDLE_VALUE, "SetupOpenInfFileA failed: %lu\n", GetLastError());
+    if (hInf != INVALID_HANDLE_VALUE)
+    {
+        ok(SetupFindFirstLineW(hInf, L"Manufacturer", NULL, &ctx), "Error %lu\n", GetLastError());
+        errno = ERANGE;
+        ok(SetupDiGetActualModelsSectionW(&ctx, NULL, Buffer, ARRAYSIZE(Buffer), NULL, NULL), "Error %lu\n", GetLastError());
+        ok(wcsstr(Buffer, L".10.0") != NULL, "Got %ls\n", Buffer);
+        SetupCloseInfFile(hInf);
+    }
+    DeleteFileA(path);
+}
+
 static void test_SetupDiGetActualModelsSectionA(void)
 {
     HINF hInf;
@@ -163,4 +195,5 @@ START_TEST(SetupDiGetActualModelsSection)
 {
     test_SetupDiGetActualModelsSectionW();
     test_SetupDiGetActualModelsSectionA();
+    test_VersionAfterOldErrno();
 }

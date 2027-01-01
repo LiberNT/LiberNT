@@ -192,7 +192,17 @@ static BOOL convert_hex_csv_to_hex(struct parser *parser, WCHAR **str)
 
     /* The worst case is 1 digit + 1 comma per byte */
     size = ((lstrlenW(*str) + 1) / 2) + parser->data_size;
+#ifdef __LIBERNT__
+    /* prepare_hex_string_data() adds a terminator */
+    size += 2 * sizeof(WCHAR);
+#endif
+#ifdef __LIBERNT__
+    d = realloc(parser->data, size);
+    if (!d) return FALSE;
+    parser->data = d;
+#else
     parser->data = realloc(parser->data, size);
+#endif
 
     s = *str;
     d = (BYTE *)parser->data + parser->data_size;
@@ -276,7 +286,7 @@ static BOOL parse_data_type(struct parser *parser, WCHAR **line)
 
             /* "hex(xx):" is special */
             val = wcstoul(*line, &end, 16);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (*end != ')' || *(end + 1) != ':' || (val == ~0u && errno == ERANGE) || end - *line > 8)
 #else
             if (*end != ')' || *(end + 1) != ':' || (val == ~0u && errno == ERANGE))
@@ -407,7 +417,11 @@ static void prepare_hex_string_data(struct parser *parser)
             WCHAR *data = parser->data;
             DWORD len = parser->data_size / sizeof(WCHAR);
 
+#ifdef __LIBERNT__
+            if (len && parser->data_size % sizeof(WCHAR) == 0 && data[len - 1] != 0)
+#else
             if (data[len - 1] != 0)
+#endif
             {
                 data[len] = 0;
                 parser->data_size += sizeof(WCHAR);
@@ -417,7 +431,11 @@ static void prepare_hex_string_data(struct parser *parser)
         {
             BYTE *data = parser->data;
 
+#ifdef __LIBERNT__
+            if (parser->data_size && data[parser->data_size - 1] != 0)
+#else
             if (data[parser->data_size - 1] != 0)
+#endif
             {
                 data[parser->data_size] = 0;
                 parser->data_size++;
@@ -767,7 +785,7 @@ invalid:
 static WCHAR *hex_data_state(struct parser *parser, WCHAR *pos)
 {
     WCHAR *line = pos;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR buffer[10] = {0};
     BOOL unicode_in_ascii = FALSE;
 #endif
@@ -775,7 +793,7 @@ static WCHAR *hex_data_state(struct parser *parser, WCHAR *pos)
     if (!*line)
         goto set_value;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!parser->is_unicode && parser->data_type == REG_EXPAND_SZ && parser->parse_type == REG_BINARY)
     {
         memcpy(buffer, pos, 18);
@@ -784,7 +802,7 @@ static WCHAR *hex_data_state(struct parser *parser, WCHAR *pos)
         if (unicode_in_ascii) parser->is_unicode = TRUE;
     }
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!convert_hex_csv_to_hex(parser, &line))
     {
         if (unicode_in_ascii) parser->is_unicode = FALSE;
@@ -794,7 +812,7 @@ static WCHAR *hex_data_state(struct parser *parser, WCHAR *pos)
     if (!convert_hex_csv_to_hex(parser, &line))
         goto invalid;
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (unicode_in_ascii) parser->is_unicode = FALSE;
 #endif
 
@@ -804,11 +822,11 @@ static WCHAR *hex_data_state(struct parser *parser, WCHAR *pos)
         return line;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (unicode_in_ascii) parser->is_unicode = TRUE;
 #endif
     prepare_hex_string_data(parser);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (unicode_in_ascii) parser->is_unicode = FALSE;
 #endif
 
@@ -1072,6 +1090,9 @@ int reg_import(int argc, WCHAR *argvW[])
     close_key(&parser);
 
     fclose(fp);
+#ifdef __LIBERNT__
+    output_message(STRING_LNT_IMPORTED);
+#endif
     return 0;
 
 error:

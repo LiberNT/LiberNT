@@ -101,7 +101,21 @@ CQueryAssociations::CQueryAssociations() : hkeySource(0), hkeyProgID(0), bByExeN
 
 CQueryAssociations::~CQueryAssociations()
 {
+#ifdef __LIBERNT__
+    CloseKeys();
+#endif
 }
+
+#ifdef __LIBERNT__
+void CQueryAssociations::CloseKeys()
+{
+    if (hkeySource)
+        RegCloseKey(hkeySource);
+    if (hkeyProgID && hkeyProgID != hkeySource)
+        RegCloseKey(hkeyProgID);
+    hkeySource = hkeyProgID = NULL;
+}
+#endif
 
 /**************************************************************************
  *  IQueryAssociations_Init
@@ -140,10 +154,14 @@ HRESULT STDMETHODCALLTYPE CQueryAssociations::Init(
         FIXME("unsupported flags: %x\n", cfFlags);
     }
 
+#ifdef __LIBERNT__
+    CloseKeys();
+#else
     RegCloseKey(this->hkeySource);
     if (this->hkeyProgID != this->hkeySource)
         RegCloseKey(this->hkeyProgID);
     this->hkeySource = this->hkeyProgID = NULL;
+#endif
     this->bByExeName = FALSE;
     this->bUserChoice = FALSE;
     if (pszAssoc != NULL)
@@ -223,9 +241,15 @@ HRESULT STDMETHODCALLTYPE CQueryAssociations::Init(
             if (ret != ERROR_SUCCESS)
                 return S_OK;
             hr = this->GetValue(progIdKey, NULL, (void**)&progId, NULL);
+#ifdef __LIBERNT__
+            RegCloseKey(progIdKey);
+            if (FAILED(hr))
+                return S_OK;
+#else
             if (FAILED(hr))
                 return S_OK;
             RegCloseKey(progIdKey);
+#endif
         }
 
         /* open the actual progid key, the one with the shell subkey */
@@ -838,6 +862,13 @@ HRESULT CQueryAssociations::GetExecutable(LPCWSTR pszExtra, LPWSTR path, DWORD p
     {
         expLen++;
         WCHAR *buf = static_cast<WCHAR *>(HeapAlloc(GetProcessHeap(), 0, expLen * sizeof(WCHAR)));
+#ifdef __LIBERNT__
+        if (!buf)
+        {
+            HeapFree(GetProcessHeap(), 0, pszCommand);
+            return E_OUTOFMEMORY;
+        }
+#endif
         ExpandEnvironmentStringsW(pszCommand, buf, expLen);
         HeapFree(GetProcessHeap(), 0, pszCommand);
         pszCommand = buf;

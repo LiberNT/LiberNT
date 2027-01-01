@@ -3128,6 +3128,13 @@ LxMmMap(
     if ((File != NULL) && (Flags & LX_MAP_HUGETLB) && ((File->Memfd == NULL) || (File->Memfd->Huge == NULL)))
         return -LX_EINVAL;
 
+    if (File && (Prot & LX_PROT_EXEC))
+    {
+        Error = LxNtCheckExecute(File);
+        if (Error != 0)
+            return Error;
+    }
+
     LxMmLock(Process);
     /* FIXME: a fixed mapping that replaces existing ones is charged in full against RLIMIT_AS */
     if ((Process->VmaCount > LxMaxMapCount) || !LxMmWithinAddressLimit(Caller, Process, Length))
@@ -3338,6 +3345,8 @@ LxMmProtect(
             break;
         if (((Prot & LX_PROT_WRITE) && (Vma->Flags & LX_VMA_NOMAYWRITE)) || ((Prot & LX_PROT_EXEC) && LxVmaNoExec(Vma)))
             Error = -LX_EACCES;
+        else if (Vma->File && (Prot & LX_PROT_EXEC) && !(Vma->Prot & LX_PROT_EXEC))
+            Error = LxNtCheckExecute(Vma->File);
     }
     if (Error == 0)
         Error = LxVmaSetProt(Process, Address, End, Prot);
@@ -3628,6 +3637,11 @@ LX_SYSCALL(LxSysMmap)
         File = LxFdGet(Call->Process, (LONG)Call->Args[4]);
         if (File == NULL)
             return -LX_EBADF;
+        if (File->Flags & LX_O_PATH)
+        {
+            LxFileDereference(File);
+            return -LX_EBADF;
+        }
         Access = File->Flags & LX_O_ACCMODE;
     }
 

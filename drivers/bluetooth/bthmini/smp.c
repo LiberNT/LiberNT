@@ -93,6 +93,7 @@ typedef struct _BTHMINI_SMP
     UCHAR DhKey[32];
     UCHAR MacKey[16];
     UCHAR Ltk[16];
+    BOOLEAN HaveEncryptionInfo;
     BOOLEAN HaveLtk;
     UCHAR KeySize;
     UCHAR ExpectedKeys;
@@ -392,6 +393,13 @@ BthSmpComputeDhKey(
 
 static
 VOID
+BthSmpFinish(
+    _In_ PBTHMINI_DEVICE Dev,
+    _In_ PBTHMINI_REMOTE Remote,
+    _In_ NTSTATUS Status);
+
+static
+VOID
 BthSmpSend(
     _In_ PBTHMINI_DEVICE Dev,
     _In_ PBTHMINI_REMOTE Remote,
@@ -400,18 +408,25 @@ BthSmpSend(
     _In_ ULONG Length)
 {
     UCHAR Pdu[1 + 64];
+    NTSTATUS Status;
 
+    ASSERT(Length < sizeof(Pdu));
+    ASSERT(!Length || Data != NULL);
     Pdu[0] = Code;
     if (Length)
         RtlCopyMemory(Pdu + 1, Data, Length);
-    BthL2capSendLe(Dev, Remote, LE_CID_SMP, Pdu, 1 + Length);
+    Status = BthL2capSendLe(Dev, Remote, LE_CID_SMP, Pdu, 1 + Length);
+    if (!NT_SUCCESS(Status))
+        BthSmpFinish(Dev, Remote, Status);
+    else if (Remote->Smp)
+        Remote->Smp->Deadline = BthSmpNowMs() + SMP_TIMEOUT_MS;
 }
 
 static
 NTSTATUS
 BthSmpOpenKeys(
     _In_ PBTHMINI_DEVICE Dev,
-    _In_ PBTHMINI_REMOTE Remote,
+    _In_ BTH_ADDR Address,
     _Out_ PHANDLE Key)
 {
     WCHAR Radio[13], Device[13];
@@ -419,7 +434,7 @@ BthSmpOpenKeys(
     NTSTATUS Status;
 
     BthFormatAddress(Dev->Address, Radio);
-    BthFormatAddress(Remote->Address, Device);
+    BthFormatAddress(Address, Device);
     Status = BthOpenParameters(L"Keys", Radio, &RadioKey);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -429,65 +444,81 @@ BthSmpOpenKeys(
 }
 
 static
-VOID
-BthSmpSaveKeys(
-    _In_ PBTHMINI_DEVICE Dev,
-    _In_ PBTHMINI_REMOTE Remote,
-    _In_ PBTHMINI_SMP Smp)
+NTSTATUS
+BthSmpWriteValue(HANDLE Key, PCWSTR Name, ULONG Type, PVOID Data, ULONG Size)
 {
     UNICODE_STRING ValueName;
-    HANDLE Key;
-    ULONG Value;
 
-    if (!NT_SUCCESS(BthSmpOpenKeys(Dev, Remote, &Key)))
-        return;
-    RtlInitUnicodeString(&ValueName, L"LTK");
-    ZwSetValueKey(Key, &ValueName, 0, REG_BINARY, Remote->LeLtk, sizeof(Remote->LeLtk));
-    RtlInitUnicodeString(&ValueName, L"KeyLength");
-    Value = Remote->LeKeySize;
-    ZwSetValueKey(Key, &ValueName, 0, REG_DWORD, &Value, sizeof(Value));
-    RtlInitUnicodeString(&ValueName, L"EDIV");
-    Value = Remote->LeEdiv;
-    ZwSetValueKey(Key, &ValueName, 0, REG_DWORD, &Value, sizeof(Value));
-    RtlInitUnicodeString(&ValueName, L"ERand");
-    ZwSetValueKey(Key, &ValueName, 0, REG_QWORD, &Remote->LeRand, sizeof(Remote->LeRand));
-    RtlInitUnicodeString(&ValueName, L"AddressType");
-    Value = Remote->LeAddressType;
-    ZwSetValueKey(Key, &ValueName, 0, REG_DWORD, &Value, sizeof(Value));
-    RtlInitUnicodeString(&ValueName, L"AuthReq");
-    Value = (Remote->LeKeyAuthenticated ? SMP_AUTH_MITM : 0) | (Remote->LeKeySecureConnections ? SMP_AUTH_SC : 0) |
-            SMP_AUTH_BONDING;
-    ZwSetValueKey(Key, &ValueName, 0, REG_DWORD, &Value, sizeof(Value));
-    if (Smp->HaveIrk)
-    {
-        RtlInitUnicodeString(&ValueName, L"IRK");
-        ZwSetValueKey(Key, &ValueName, 0, REG_BINARY, Smp->Irk, sizeof(Smp->Irk));
-    }
-    ZwClose(Key);
-    BthConnSaveDevice(Remote);
+    RtlInitUnicodeString(&ValueName, Name);
+    return ZwSetValueKey(Key, &ValueName, 0, Type, Data, Size);
 }
 
 static
-VOID
-BthSmpAdoptIdentity(
+NTSTATUS
+BthSmpSaveKeys(
+    _In_ PBTHMINI_DEVICE Dev,
+    _In_ BTH_ADDR Address,
+    _In_ ULONG Type,
+    _In_ PBTHMINI_SMP Smp)
+{
+    HANDLE Key;
+    ULONG Length = Smp->KeySize, Ediv = Smp->Ediv;
+    ULONG Auth = (Smp->Method != SMP_METHOD_JUST_WORKS ? SMP_AUTH_MITM : 0) |
+                 (Smp->SecureConnections ? SMP_AUTH_SC : 0) | SMP_AUTH_BONDING;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Smp->HaveLtk);
+    Status = BthSmpOpenKeys(Dev, Address, &Key);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = BthSmpWriteValue(Key, L"KeyLength", REG_DWORD, &Length, sizeof(Length));
+    if (NT_SUCCESS(Status))
+        Status = BthSmpWriteValue(Key, L"EDIV", REG_DWORD, &Ediv, sizeof(Ediv));
+    if (NT_SUCCESS(Status))
+        Status = BthSmpWriteValue(Key, L"ERand", REG_QWORD, &Smp->Rand, sizeof(Smp->Rand));
+    if (NT_SUCCESS(Status))
+        Status = BthSmpWriteValue(Key, L"AddressType", REG_DWORD, &Type, sizeof(Type));
+    if (NT_SUCCESS(Status))
+        Status = BthSmpWriteValue(Key, L"AuthReq", REG_DWORD, &Auth, sizeof(Auth));
+    if (NT_SUCCESS(Status) && Smp->HaveIrk)
+        Status = BthSmpWriteValue(Key, L"IRK", REG_BINARY, Smp->Irk, sizeof(Smp->Irk));
+    if (NT_SUCCESS(Status))
+        Status = BthSmpWriteValue(Key, L"LTK", REG_BINARY, Smp->Ltk, sizeof(Smp->Ltk));
+    ZwClose(Key);
+    return Status;
+}
+
+static
+NTSTATUS
+BthSmpStoreBond(
     _In_ PBTHMINI_DEVICE Dev,
     _In_ PBTHMINI_REMOTE Remote,
     _In_ PBTHMINI_SMP Smp)
 {
     PBTHMINI_REMOTE Other;
+    NTSTATUS Status;
 
-    if (!Smp->HaveIdentity || !Smp->IdentityAddress || Smp->IdentityAddress == Remote->Address)
-        return;
+    ASSERT(Remote->LeEncrypted);
+    ASSERT(!Smp->ExpectedKeys);
+    if (!Smp->HaveIdentity)
+        return BthSmpSaveKeys(Dev, Remote->Address, Remote->LeAddressType, Smp);
+
     Other = BthRadioFindRemote(Dev, Smp->IdentityAddress);
+    if (Other == Remote)
+        Other = NULL;
+    if (Other && ((Other->Flags & BDIF_CONNECTED) || Other->Connecting || Other->LeConnecting || Other->LeConnected ||
+                  Other->Gatt || Other->Smp || Other->AuthRequest || Other->PromptResponse || Other->HasLeKey))
+    {
+        DPRINT1("BTHMINI: identity %012I64x of %012I64x is busy, cannot store bond\n",
+                Smp->IdentityAddress, Remote->Address);
+        return STATUS_DEVICE_BUSY;
+    }
+    Status = BthSmpSaveKeys(Dev, Smp->IdentityAddress, Smp->IdentityType, Smp);
+    if (!NT_SUCCESS(Status))
+        return Status;
     if (Other)
     {
-        if ((Other->Flags & BDIF_CONNECTED) || Other->LeConnected || Other->Gatt || Other->Smp || Other->AuthRequest ||
-            Other->PromptResponse)
-        {
-            DPRINT1("BTHMINI: identity %012I64x of %012I64x is busy, keeping the private address\n",
-                    Smp->IdentityAddress, Remote->Address);
-            return;
-        }
         if (Other->HasLinkKey)
         {
             RtlCopyMemory(Remote->LinkKey, Other->LinkKey, sizeof(Remote->LinkKey));
@@ -511,6 +542,7 @@ BthSmpAdoptIdentity(
         Remote->Flags |= BDIF_LE_RANDOM_ADDRESS_TYPE;
     else
         Remote->Flags &= ~BDIF_LE_RANDOM_ADDRESS_TYPE;
+    return STATUS_SUCCESS;
 }
 
 static
@@ -529,32 +561,35 @@ BthSmpFinish(
     Remote->Smp = NULL;
     if (NT_SUCCESS(Status) && Smp->Pairing)
     {
+        if (!Smp->HaveLtk || Smp->ExpectedKeys || !Remote->LeEncrypted)
+            Status = STATUS_ACCESS_DENIED;
+        else
+            Status = BthSmpStoreBond(Dev, Remote, Smp);
+    }
+    if (NT_SUCCESS(Status) && Smp->Pairing)
+    {
+        ASSERT(Smp->State == SmpWaitKeys);
         RtlCopyMemory(Remote->LeLtk, Smp->Ltk, sizeof(Remote->LeLtk));
         Remote->LeKeySize = Smp->KeySize;
         Remote->LeEdiv = Smp->Ediv;
         Remote->LeRand = Smp->Rand;
         Remote->LeKeyAuthenticated = Smp->Method != SMP_METHOD_JUST_WORKS;
         Remote->LeKeySecureConnections = Smp->SecureConnections;
-        Remote->HasLeKey = Smp->HaveLtk;
+        Remote->HasLeKey = TRUE;
         if (Smp->HaveIrk)
         {
             RtlCopyMemory(Remote->LeIrk, Smp->Irk, sizeof(Remote->LeIrk));
             Remote->HasLeIrk = TRUE;
         }
-        if (Remote->HasLeKey)
-            BthSmpAdoptIdentity(Dev, Remote, Smp);
-        if (Remote->HasLeKey)
-        {
-            Remote->Flags |= BDIF_LE_PAIRED | BDIF_LE_PERSONAL;
-            if (Remote->LeKeyAuthenticated)
-                Remote->Flags |= BDIF_LE_MITM_PROTECTED;
-            if (Smp->SecureConnections)
-                Remote->Flags |= BDIF_LE_SECURE_CONNECTION_PAIRED;
-            if (Smp->HaveIrk)
-                Remote->Flags |= BDIF_LE_PRIVACY_ENABLED;
-            BthSmpSaveKeys(Dev, Remote, Smp);
-            BthLeBondsChanged(Dev);
-        }
+        Remote->Flags |= BDIF_LE_PAIRED | BDIF_LE_PERSONAL;
+        if (Remote->LeKeyAuthenticated)
+            Remote->Flags |= BDIF_LE_MITM_PROTECTED;
+        if (Smp->SecureConnections)
+            Remote->Flags |= BDIF_LE_SECURE_CONNECTION_PAIRED;
+        if (Smp->HaveIrk)
+            Remote->Flags |= BDIF_LE_PRIVACY_ENABLED;
+        BthConnSaveDevice(Remote);
+        BthLeBondsChanged(Dev);
         BthRadioReportInRange(Dev, Remote, Previous);
         DPRINT("BTHMINI: LE paired with %012I64x (%s, key size %u, bonded %u)\n", Remote->Address,
                 Smp->SecureConnections ? "Secure Connections" : "legacy", Smp->KeySize, Remote->HasLeKey);
@@ -564,7 +599,7 @@ BthSmpFinish(
         DPRINT1("BTHMINI: LE security with %012I64x failed 0x%08lx in state %u\n", Remote->Address, Status, Smp->State);
     }
     if (Smp->Request)
-        WdfRequestComplete(Smp->Request, Status);
+        BthConnCompletePairing(Remote, Smp->Request, Status);
     if (Smp->PromptResponse)
     {
         PBTHMINI_AUTH_RESPONSE Response;
@@ -584,8 +619,10 @@ BthSmpFinish(
     ExFreePoolWithTag(Smp, BTHMINI_TAG);
     if (Paired)
         BthGattPaired(Dev, Remote);
-    else if (Remote->LeConnected)
+    else if (NT_SUCCESS(Status) && Remote->LeConnected)
         BthGattLinkReady(Dev, Remote);
+    else if (Remote->LeConnected && !Dev->Stopping && Status != STATUS_CANCELLED)
+        BthLeDisconnect(Dev, Remote);
 }
 
 static
@@ -618,7 +655,8 @@ BthSmpStartEncryption(
     Parameters[10] = (UCHAR)Ediv;
     Parameters[11] = (UCHAR)(Ediv >> 8);
     RtlCopyMemory(Parameters + 12, Key, 16);
-    Remote->Smp->Deadline = BthSmpNowMs() + SMP_TIMEOUT_MS;
+    if (!Remote->Smp->Pairing)
+        Remote->Smp->Deadline = BthSmpNowMs() + SMP_TIMEOUT_MS;
     if (!NT_SUCCESS(BthHciQueueCommand(Dev, HCI_LE_ENABLE_ENCRYPTION, Parameters, sizeof(Parameters))))
         BthSmpFinish(Dev, Remote, STATUS_UNSUCCESSFUL);
 }
@@ -649,7 +687,6 @@ BthSmpSendPairingRequest(
     Smp->Preq[5] = 0x00;
     Smp->Preq[6] = SMP_DIST_ENC | SMP_DIST_ID;
     Smp->State = SmpWaitResponse;
-    Smp->Deadline = BthSmpNowMs() + SMP_TIMEOUT_MS;
     BthSmpSend(Dev, Remote, SMP_PAIRING_REQUEST, Smp->Preq + 1, 6);
 }
 
@@ -764,7 +801,11 @@ BthSmpStartAuthentication(
                 BthSmpFail(Dev, Remote, SMP_ERROR_UNSPECIFIED);
                 return;
             }
-            BthSmpPrompt(Dev, Remote, BTHMINI_AUTH_PASSKEY_NOTIFICATION, Smp->Passkey);
+            if (!BthSmpPrompt(Dev, Remote, BTHMINI_AUTH_PASSKEY_NOTIFICATION, Smp->Passkey))
+            {
+                BthSmpFail(Dev, Remote, SMP_ERROR_PASSKEY_ENTRY_FAILED);
+                return;
+            }
             break;
 
         case SMP_METHOD_PASSKEY_INPUT:
@@ -831,6 +872,11 @@ BthSmpPairingResponse(
     if (Smp->KeySize < SMP_MIN_KEY_SIZE || Smp->KeySize > SMP_MAX_KEY_SIZE)
     {
         BthSmpFail(Dev, Remote, SMP_ERROR_KEY_SIZE);
+        return;
+    }
+    if (!(Data[2] & SMP_AUTH_BONDING))
+    {
+        BthSmpFail(Dev, Remote, SMP_ERROR_PAIRING_NOT_SUPPORTED);
         return;
     }
     Smp->ExpectedKeys = Data[5] & Smp->Preq[6];
@@ -1046,7 +1092,7 @@ BthSmpReceive(
 {
     PBTHMINI_SMP Smp = Remote->Smp;
 
-    if (!Length)
+    if (!Length || Remote->LeDisconnecting)
         return;
     if (Data[0] == SMP_SECURITY_REQUEST)
     {
@@ -1127,49 +1173,42 @@ BthSmpReceive(
             }
             break;
 
+        /* USB carries events and data on separate pipes: keys can be read before the event that reports encryption. */
         case SmpWaitEncryption:
         case SmpWaitKeys:
+            ASSERT(Smp->State == SmpWaitEncryption || Remote->LeEncrypted);
             switch (Data[0])
             {
                 case SMP_ENCRYPTION_INFORMATION:
-                    if (Length >= 17)
-                    {
-                        RtlCopyMemory(Smp->Ltk, Data + 1, 16);
-                        BthSmpMaskKey(Smp->Ltk, Smp->KeySize);
-                    }
+                    if (Length != 17 || !(Smp->ExpectedKeys & SMP_DIST_ENC) || Smp->HaveEncryptionInfo)
+                        break;
+                    Smp->HaveEncryptionInfo = TRUE;
+                    RtlCopyMemory(Smp->Ltk, Data + 1, 16);
+                    BthSmpMaskKey(Smp->Ltk, Smp->KeySize);
                     return;
                 case SMP_CENTRAL_IDENTIFICATION:
-                    if (Length >= 11)
-                    {
-                        ULONG Index;
-
-                        Smp->Ediv = (USHORT)(Data[1] | (Data[2] << 8));
-                        Smp->Rand = 0;
-                        for (Index = 0; Index < 8; Index++)
-                            Smp->Rand |= (ULONGLONG)Data[3 + Index] << (Index * 8);
-                        Smp->HaveLtk = TRUE;
-                        Smp->ExpectedKeys &= (UCHAR)~SMP_DIST_ENC;
-                        BthSmpKeysDone(Dev, Remote);
-                    }
+                    if (Length != 11 || !Smp->HaveEncryptionInfo || !(Smp->ExpectedKeys & SMP_DIST_ENC))
+                        break;
+                    Smp->Ediv = (USHORT)(Data[1] | (Data[2] << 8));
+                    RtlCopyMemory(&Smp->Rand, Data + 3, sizeof(Smp->Rand));
+                    Smp->HaveLtk = TRUE;
+                    Smp->ExpectedKeys &= (UCHAR)~SMP_DIST_ENC;
+                    BthSmpKeysDone(Dev, Remote);
                     return;
                 case SMP_IDENTITY_INFORMATION:
-                    if (Length >= 17)
-                    {
-                        RtlCopyMemory(Smp->Irk, Data + 1, 16);
-                        Smp->HaveIrk = TRUE;
-                    }
+                    if (Length != 17 || Smp->ExpectedKeys != SMP_DIST_ID || Smp->HaveIrk)
+                        break;
+                    RtlCopyMemory(Smp->Irk, Data + 1, 16);
+                    Smp->HaveIrk = TRUE;
                     return;
                 case SMP_IDENTITY_ADDRESS:
-                    if (Length >= 8)
-                    {
-                        Smp->HaveIdentity = TRUE;
-                        Smp->IdentityType = Data[1] & 0x01;
-                        Smp->IdentityAddress = BthReadAddress(Data + 2);
-                        Smp->ExpectedKeys &= (UCHAR)~SMP_DIST_ID;
-                        BthSmpKeysDone(Dev, Remote);
-                    }
-                    return;
-                case SMP_SIGNING_INFORMATION:
+                    if (Length != 8 || !Smp->HaveIrk || Data[1] > 1)
+                        break;
+                    Smp->HaveIdentity = TRUE;
+                    Smp->IdentityType = Data[1];
+                    Smp->IdentityAddress = BthReadAddress(Data + 2);
+                    Smp->ExpectedKeys &= (UCHAR)~SMP_DIST_ID;
+                    BthSmpKeysDone(Dev, Remote);
                     return;
                 default:
                     break;
@@ -1254,6 +1293,11 @@ BthSmpEncryptionChanged(
         BthSmpFinish(Dev, Remote, Status);
         return;
     }
+    if (Smp->State == SmpWaitKeys && !NT_SUCCESS(Status))
+    {
+        BthSmpFinish(Dev, Remote, Status);
+        return;
+    }
     if (Smp->State != SmpWaitEncryption)
         return;
     if (!NT_SUCCESS(Status))
@@ -1262,7 +1306,6 @@ BthSmpEncryptionChanged(
         return;
     }
     Smp->State = SmpWaitKeys;
-    Smp->Deadline = BthSmpNowMs() + SMP_TIMEOUT_MS;
     BthSmpKeysDone(Dev, Remote);
 }
 
@@ -1286,10 +1329,23 @@ BthSmpTick(
     {
         PBTHMINI_REMOTE Remote = CONTAINING_RECORD(Entry, BTHMINI_REMOTE, Link);
 
-        if (Remote->Smp && Now >= Remote->Smp->Deadline && Remote->Smp->State != SmpWaitLink)
+        PBTHMINI_SMP Smp = Remote->Smp;
+        BOOLEAN Cancelled = Smp && Smp->Request && WdfRequestIsCanceled(Smp->Request);
+
+        if (Smp && (Cancelled || Now >= Smp->Deadline))
         {
-            BthSmpFinish(Dev, Remote, STATUS_IO_TIMEOUT);
-            BthLeDisconnect(Dev, Remote);
+            NTSTATUS Status = Cancelled ? STATUS_CANCELLED : STATUS_IO_TIMEOUT;
+
+            if (Smp->State == SmpWaitLink)
+            {
+                if (Dev->LeConnectPending == Remote)
+                    Dev->LeConnectPending = NULL;
+                Remote->LeConnecting = FALSE;
+                BthGattLinkDown(Dev, Remote, Status);
+            }
+            else if (Cancelled)
+                BthLeDisconnect(Dev, Remote);
+            BthSmpFinish(Dev, Remote, Status);
         }
     }
 }
@@ -1399,7 +1455,7 @@ BthSmpDeleteKeys(
 {
     HANDLE Key;
 
-    if (NT_SUCCESS(BthSmpOpenKeys(Dev, Remote, &Key)))
+    if (NT_SUCCESS(BthSmpOpenKeys(Dev, Remote->Address, &Key)))
     {
         ZwDeleteKey(Key);
         ZwClose(Key);

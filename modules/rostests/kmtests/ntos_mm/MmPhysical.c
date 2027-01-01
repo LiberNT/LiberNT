@@ -258,6 +258,191 @@ TestCopyMemory(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
 }
 
+static
+VOID
+TestCopyMemoryFlags(VOID)
+{
+    UCHAR Source[64];
+    UCHAR Target[64];
+    MM_COPY_ADDRESS SourceAddress;
+    SIZE_T BytesTransferred;
+    ULONG Index;
+    NTSTATUS Status;
+
+    for (Index = 0; Index < sizeof(Source); ++Index)
+        Source[Index] = (UCHAR)(Index * 3 + 1);
+
+    SourceAddress.PhysicalAddress = MmGetPhysicalAddress(Source);
+    if (skip(((SourceAddress.PhysicalAddress.QuadPart & (PAGE_SIZE - 1)) + sizeof(Source)) <= PAGE_SIZE,
+             "the source buffer crosses a page\n"))
+        return;
+
+    RtlZeroMemory(Target, sizeof(Target));
+    BytesTransferred = 1;
+    Status = MmCopyMemory(Target, SourceAddress, sizeof(Target), MM_COPY_MEMORY_PHYSICAL, &BytesTransferred);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_size(BytesTransferred, sizeof(Target));
+    ok(RtlEqualMemory(Target, Source, sizeof(Target)), "physical copy contents differed\n");
+
+    BytesTransferred = 1;
+    Status = MmCopyMemory(Target, SourceAddress, sizeof(Target),
+                          MM_COPY_MEMORY_PHYSICAL | MM_COPY_MEMORY_VIRTUAL, &BytesTransferred);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_4);
+    ok_eq_size(BytesTransferred, 0);
+
+    BytesTransferred = 1;
+    Status = MmCopyMemory(Target, SourceAddress, sizeof(Target), MM_COPY_MEMORY_PHYSICAL | 0x4, &BytesTransferred);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_4);
+    ok_eq_size(BytesTransferred, 0);
+
+    BytesTransferred = 1;
+    Status = MmCopyMemory(Target, SourceAddress, sizeof(Target), 0x4, &BytesTransferred);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_4);
+    ok_eq_size(BytesTransferred, 0);
+
+    SourceAddress.VirtualAddress = Source;
+    BytesTransferred = 1;
+    Status = MmCopyMemory(Target, SourceAddress, sizeof(Target), MM_COPY_MEMORY_VIRTUAL | 0x4, &BytesTransferred);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_4);
+    ok_eq_size(BytesTransferred, 0);
+
+    BytesTransferred = 1;
+    Status = MmCopyMemory(Target, SourceAddress, 0, MM_COPY_MEMORY_VIRTUAL, &BytesTransferred);
+    ok_eq_hex(Status, STATUS_CONFLICTING_ADDRESSES);
+    ok_eq_size(BytesTransferred, 0);
+}
+
+static
+VOID
+TestCopyMemoryVirtualPartial(VOID)
+{
+    UCHAR Target[6];
+    PUCHAR Large;
+    MM_COPY_ADDRESS SourceAddress;
+    PVOID Base = NULL;
+    PVOID Page;
+    SIZE_T BytesTransferred;
+    SIZE_T Size = 2 * PAGE_SIZE;
+    NTSTATUS Status;
+
+    Status = ZwAllocateVirtualMemory(NtCurrentProcess(), &Base, 0, &Size, MEM_RESERVE, PAGE_READWRITE);
+    if (skip(NT_SUCCESS(Status), "could not reserve two pages: 0x%08lx\n", Status))
+        return;
+    Page = Base;
+    Size = PAGE_SIZE;
+    Status = ZwAllocateVirtualMemory(NtCurrentProcess(), &Page, 0, &Size, MEM_COMMIT, PAGE_READWRITE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        RtlFillMemory(Base, PAGE_SIZE, 0x5A);
+        RtlFillMemory(Target, sizeof(Target), 0xCC);
+        SourceAddress.VirtualAddress = (PUCHAR)Base + PAGE_SIZE - 2;
+        BytesTransferred = 0;
+        Status = MmCopyMemory(Target, SourceAddress, sizeof(Target), MM_COPY_MEMORY_VIRTUAL, &BytesTransferred);
+        trace("MmCopyMemory(virtual into a reserved page) returned 0x%08lx, bytes %Iu\n", Status, BytesTransferred);
+        ok_eq_hex(Status, STATUS_PARTIAL_COPY);
+        ok_eq_size(BytesTransferred, 0);
+        ok(Target[0] == 0xCC && Target[5] == 0xCC, "bytes were written: %02x %02x\n", Target[0], Target[5]);
+
+        Large = ExAllocatePoolWithTag(NonPagedPool, PAGE_SIZE + 6, TAG_TEST);
+        ok(Large != NULL, "no pool\n");
+        if (Large != NULL)
+        {
+            RtlFillMemory(Large, PAGE_SIZE + 6, 0xCC);
+            SourceAddress.VirtualAddress = Base;
+            BytesTransferred = 0;
+            Status = MmCopyMemory(Large, SourceAddress, PAGE_SIZE + 6, MM_COPY_MEMORY_VIRTUAL, &BytesTransferred);
+            trace("MmCopyMemory(a page and into a reserved page) returned 0x%08lx, bytes %Iu, first %02x, last %02x\n",
+                  Status, BytesTransferred, Large[0], Large[PAGE_SIZE - 1]);
+            ok_eq_hex(Status, STATUS_PARTIAL_COPY);
+            ok_eq_size(BytesTransferred, 0);
+            ExFreePoolWithTag(Large, TAG_TEST);
+        }
+    }
+    Size = 0;
+    ZwFreeVirtualMemory(NtCurrentProcess(), &Base, &Size, MEM_RELEASE);
+}
+
+static
+VOID
+TestCopyMemoryVirtualWrap(VOID)
+{
+    UCHAR Target[64];
+    MM_COPY_ADDRESS SourceAddress;
+    SIZE_T BytesTransferred;
+    NTSTATUS Status;
+
+    SourceAddress.VirtualAddress = (PVOID)(MAXULONG_PTR - 15);
+    BytesTransferred = 1;
+    Status = MmCopyMemory(Target, SourceAddress, sizeof(Target), MM_COPY_MEMORY_VIRTUAL, &BytesTransferred);
+    trace("MmCopyMemory(virtual wrap) returned 0x%08lx, bytes %Iu\n", Status, BytesTransferred);
+    ok_eq_hex(Status, STATUS_CONFLICTING_ADDRESSES);
+    ok_eq_size(BytesTransferred, 0);
+}
+
+static
+VOID
+TestCopyMemoryPhysicalWrap(VOID)
+{
+    UCHAR Target[64];
+    MM_COPY_ADDRESS SourceAddress;
+    SIZE_T BytesTransferred;
+    NTSTATUS Status;
+
+    SourceAddress.PhysicalAddress.QuadPart = -16;
+    BytesTransferred = 1;
+    Status = MmCopyMemory(Target, SourceAddress, sizeof(Target), MM_COPY_MEMORY_PHYSICAL, &BytesTransferred);
+    trace("MmCopyMemory(physical wrap) returned 0x%08lx, bytes %Iu\n", Status, BytesTransferred);
+    ok_eq_hex(Status, STATUS_CONFLICTING_ADDRESSES);
+    ok_eq_size(BytesTransferred, 0);
+}
+
+static
+VOID
+TestCopyMemoryRamEnd(VOID)
+{
+    PPHYSICAL_MEMORY_RANGE Ranges;
+    MM_COPY_ADDRESS SourceAddress;
+    UCHAR Target[6];
+    SIZE_T BytesTransferred;
+    LONGLONG End = 0;
+    ULONG Index;
+    NTSTATUS Status;
+
+    Ranges = MmGetPhysicalMemoryRanges();
+    ok(Ranges != NULL, "no physical memory ranges\n");
+    if (Ranges == NULL)
+        return;
+    for (Index = 0; Ranges[Index].BaseAddress.QuadPart != 0 || Ranges[Index].NumberOfBytes.QuadPart != 0; ++Index)
+    {
+        if (Ranges[Index].BaseAddress.QuadPart + Ranges[Index].NumberOfBytes.QuadPart > End)
+            End = Ranges[Index].BaseAddress.QuadPart + Ranges[Index].NumberOfBytes.QuadPart;
+    }
+    ExFreePool(Ranges);
+    trace("highest RAM ends at 0x%I64x\n", End);
+    if (skip(End > 2, "no RAM end found\n"))
+        return;
+
+    RtlFillMemory(Target, sizeof(Target), 0xCC);
+    SourceAddress.PhysicalAddress.QuadPart = End - 2;
+    BytesTransferred = 0;
+    Status = MmCopyMemory(Target, SourceAddress, sizeof(Target), MM_COPY_MEMORY_PHYSICAL, &BytesTransferred);
+    trace("MmCopyMemory(past the end of RAM) returned 0x%08lx, bytes %Iu\n", Status, BytesTransferred);
+    ok_eq_hex(Status, STATUS_INVALID_ADDRESS);
+    ok_eq_size(BytesTransferred, 2);
+    ok(Target[2] == 0xCC && Target[5] == 0xCC, "bytes past the end of RAM were written: %02x %02x\n",
+       Target[2], Target[5]);
+
+    RtlFillMemory(Target, sizeof(Target), 0xCC);
+    SourceAddress.PhysicalAddress.QuadPart = End;
+    BytesTransferred = 1;
+    Status = MmCopyMemory(Target, SourceAddress, sizeof(Target), MM_COPY_MEMORY_PHYSICAL, &BytesTransferred);
+    trace("MmCopyMemory(beyond RAM) returned 0x%08lx, bytes %Iu\n", Status, BytesTransferred);
+    ok_eq_hex(Status, STATUS_INVALID_ADDRESS);
+    ok_eq_size(BytesTransferred, 0);
+    ok(Target[0] == 0xCC && Target[5] == 0xCC, "bytes beyond RAM were written: %02x %02x\n", Target[0], Target[5]);
+}
+
 START_TEST(MmPhysical)
 {
     TestPhysicalAddress();
@@ -266,4 +451,9 @@ START_TEST(MmPhysical)
     TestAllocatePagesForMdl();
     TestHighestRangeMappable();
     TestCopyMemory();
+    TestCopyMemoryFlags();
+    TestCopyMemoryVirtualPartial();
+    TestCopyMemoryVirtualWrap();
+    TestCopyMemoryPhysicalWrap();
+    TestCopyMemoryRamEnd();
 }

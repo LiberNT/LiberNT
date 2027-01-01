@@ -8,4 +8,4 @@ add_library(msvcp120_app MODULE
 set_module_type(msvcp120_app win32dll ENTRYPOINT 0)
 target_link_libraries(msvcp120_app wine)
 add_importlibs(msvcp120_app msvcrt kernel32 ntdll)
-add_cd_file(TARGET msvcp120_app DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET msvcp120_app DESTINATION libernt/system32 FOR all)
