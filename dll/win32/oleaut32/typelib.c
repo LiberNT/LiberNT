@@ -11125,6 +11125,16 @@ static HRESULT WINAPI ITypeInfo_fnInvoke(
 #endif
                     {
                         VariantInit(pVarResult);
+#ifdef __LIBERNT__
+                        /* A copy would turn a NULL string into an empty one */
+                        if (V_VT(prgpvarg[i]) == (VT_BYREF | VT_BSTR))
+                        {
+                            V_VT(pVarResult) = VT_BSTR;
+                            V_BSTR(pVarResult) = *V_BSTRREF(prgpvarg[i]);
+                            *V_BSTRREF(prgpvarg[i]) = NULL;
+                        }
+                        else
+#endif
                         /* deref return value */
                         hres = VariantCopyInd(pVarResult, prgpvarg[i]);
                     }

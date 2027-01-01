@@ -84,7 +84,11 @@ static inline HRESULT VARIANT_Coerce(VARIANTARG* pd, LCID lcid, USHORT wFlags,
   if (vt == vtFrom)
      return VariantCopy(pd, ps);
 
+#ifdef __LIBERNT__
+  if (wFlags & VARIANT_NOVALUEPROP && vtFrom == VT_DISPATCH && vt != VT_UNKNOWN && vt != VT_EMPTY && vt != VT_NULL)
+#else
   if (wFlags & VARIANT_NOVALUEPROP && vtFrom == VT_DISPATCH && vt != VT_UNKNOWN)
+#endif
   {
     /* VARIANT_NOVALUEPROP prevents IDispatch objects from being coerced by
      * accessing the default object property.
