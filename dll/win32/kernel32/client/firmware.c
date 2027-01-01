@@ -1,227 +1,339 @@
 /*
- * PROJECT:     ReactOS Win32 Base API
+ * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     NT6+ Firmware API
- * COPYRIGHT:   Copyright 2023-2024 Ratin Gao <ratin@knsoft.org>
+ * PURPOSE:     Firmware tables, firmware variables and firmware type
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "k32_api.h"
-#include <ndk/exfuncs.h>
+#include <k32.h>
 
-_Success_(return > 0)
-DWORD
-WINAPI
-GetFirmwareEnvironmentVariableExW(
-    _In_ LPCWSTR lpName,
-    _In_ LPCWSTR lpGuid,
-    _Out_writes_bytes_to_opt_(nSize, return) PVOID pBuffer,
-    _In_ DWORD nSize,
-    _Out_opt_ PDWORD pdwAttribubutes)
+#define NDEBUG
+#include <debug.h>
+
+#define SMBIOS_TYPE_MEMORY_DEVICE 17
+#define SMBIOS_TYPE_END           127
+
+/* Two bytes that need not be aligned */
+#define READ_USHORT(Address) ((USHORT)((Address)[0] | ((Address)[1] << 8)))
+
+static DWORD
+BasepFirmwareTables(SYSTEM_FIRMWARE_TABLE_ACTION Action, DWORD Provider, DWORD Table, PVOID Buffer, DWORD Size)
 {
-    NTSTATUS Status;
-    UNICODE_STRING VariableName, Namespace;
-    GUID VendorGuid;
-    ULONG Length;
-
-    /* Check input parameters and build NT strings */
-    if (!lpName || !lpGuid)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    RtlInitUnicodeString(&VariableName, lpName);
-    RtlInitUnicodeString(&Namespace, lpGuid);
-    Status = RtlGUIDFromString(&Namespace, &VendorGuid);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return 0;
-    }
-
-    /* Query firmware system environment variable value */
-    Length = nSize;
-    Status = NtQuerySystemEnvironmentValueEx(&VariableName,
-                                             &VendorGuid,
-                                             pBuffer,
-                                             &Length,
-                                             pdwAttribubutes);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return 0;
-    }
-
-    return Length;
-}
-
-_Success_(return > 0)
-DWORD
-WINAPI
-GetFirmwareEnvironmentVariableExA(
-    _In_ LPCSTR lpName,
-    _In_ LPCSTR lpGuid,
-    _Out_writes_bytes_to_opt_(nSize, return) PVOID pBuffer,
-    _In_ DWORD nSize,
-    _Out_opt_ PDWORD pdwAttribubutes)
-{
-    NTSTATUS Status;
+    const ULONG Header = FIELD_OFFSET(SYSTEM_FIRMWARE_TABLE_INFORMATION, TableBuffer);
+    PSYSTEM_FIRMWARE_TABLE_INFORMATION Information;
+    ULONG Returned;
     DWORD Length;
-    UNICODE_STRING VariableName, Namespace;
-    ANSI_STRING AnsiVariableName, AnsiNamespace;
+    NTSTATUS Status;
 
-    /* Check input parameters and build NT strings */
-    if (!lpName || !lpGuid)
+    if (Size > MAXULONG - Header)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    RtlInitString(&AnsiVariableName, lpName);
-    Status = RtlAnsiStringToUnicodeString(&VariableName, &AnsiVariableName, TRUE);
-    if (!NT_SUCCESS(Status))
+    Information = RtlAllocateHeap(RtlGetProcessHeap(), 0, max(Header + Size, sizeof(*Information)));
+    if (!Information)
     {
-        BaseSetLastNTError(Status);
-        return 0;
-    }
-    RtlInitString(&AnsiNamespace, lpGuid);
-    Status = RtlAnsiStringToUnicodeString(&Namespace, &AnsiNamespace, TRUE);
-    if (!NT_SUCCESS(Status))
-    {
-        RtlFreeUnicodeString(&VariableName);
-        BaseSetLastNTError(Status);
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return 0;
     }
 
-    /* Call unicode version interface */
-    Length = GetFirmwareEnvironmentVariableExW(VariableName.Buffer,
-                                               Namespace.Buffer,
-                                               pBuffer,
-                                               nSize,
-                                               pdwAttribubutes);
+    Information->ProviderSignature = Provider;
+    Information->Action = Action;
+    Information->TableID = Table;
+    Information->TableBufferLength = Size;
+    Status = NtQuerySystemInformation(SystemFirmwareTableInformation, Information, Header + Size, &Returned);
+    Length = (NT_SUCCESS(Status) || Status == STATUS_BUFFER_TOO_SMALL) ? Information->TableBufferLength : 0;
 
-    /* Cleanup and return */
-    RtlFreeUnicodeString(&Namespace);
-    RtlFreeUnicodeString(&VariableName);
+    if (NT_SUCCESS(Status) && Buffer)
+    {
+        ASSERT(Length <= Size);
+        _SEH2_TRY
+        {
+            RtlCopyMemory(Buffer, Information->TableBuffer, Length);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+    }
+
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Information);
+    BaseSetLastNTError(Status);
     return Length;
 }
 
-BOOL
+UINT
 WINAPI
-SetFirmwareEnvironmentVariableExW(
-    _In_ LPCWSTR lpName,
-    _In_ LPCWSTR lpGuid,
-    _In_reads_bytes_opt_(nSize) PVOID pValue,
-    _In_ DWORD nSize,
-    _In_ DWORD dwAttributes)
+EnumSystemFirmwareTables(DWORD FirmwareTableProviderSignature, PVOID pFirmwareTableBuffer, DWORD BufferSize)
 {
-    NTSTATUS Status;
-    UNICODE_STRING VariableName, Namespace;
-    GUID VendorGuid;
+    return BasepFirmwareTables(SystemFirmwareTable_Enumerate, FirmwareTableProviderSignature, 0,
+                               pFirmwareTableBuffer, BufferSize);
+}
 
-    /* Check input parameters and build NT strings */
-    if (!lpName || !lpGuid)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    RtlInitUnicodeString(&VariableName, lpName);
-    RtlInitUnicodeString(&Namespace, lpGuid);
-    Status = RtlGUIDFromString(&Namespace, &VendorGuid);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+UINT
+WINAPI
+GetSystemFirmwareTable(DWORD FirmwareTableProviderSignature, DWORD FirmwareTableID,
+                       PVOID pFirmwareTableBuffer, DWORD BufferSize)
+{
+    return BasepFirmwareTables(SystemFirmwareTable_Get, FirmwareTableProviderSignature, FirmwareTableID,
+                               pFirmwareTableBuffer, BufferSize);
+}
 
-    /* Set firmware system environment variable value */
-    Status = NtSetSystemEnvironmentValueEx(&VariableName,
-                                           &VendorGuid,
-                                           pValue,
-                                           nSize,
-                                           dwAttributes);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+static BOOLEAN
+BasepMemoryDeviceSize(const UCHAR *Entry, PULONGLONG Kilobytes)
+{
+    USHORT Size;
+    ULONG Extended;
 
+    if (Entry[1] < 0x0e)
+        return FALSE;
+    Size = READ_USHORT(Entry + 0x0c);
+    if (Size == 0xffff)
+        return FALSE;
+    if (Size == 0x7fff)
+    {
+        if (Entry[1] < 0x20)
+            return FALSE;
+        Extended = READ_USHORT(Entry + 0x1c) | ((ULONG)READ_USHORT(Entry + 0x1e) << 16);
+        if (Extended & 0x80000000)
+            return FALSE;
+        *Kilobytes = (ULONGLONG)Extended * 1024;
+    }
+    else if (Size & 0x8000)
+    {
+        *Kilobytes = Size & 0x7fff;
+    }
+    else
+    {
+        *Kilobytes = (ULONGLONG)Size * 1024;
+    }
     return TRUE;
 }
 
+static BOOLEAN
+BasepSumMemoryDevices(const UCHAR *Entry, const UCHAR *End, PULONGLONG Kilobytes)
+{
+    const UCHAR *Strings;
+    ULONGLONG Device;
+
+    *Kilobytes = 0;
+    while (Entry < End)
+    {
+        if (End - Entry < 4 || Entry[1] < 4 || Entry[1] > End - Entry)
+            return FALSE;
+        for (Strings = Entry + Entry[1]; End - Strings >= 2 && (Strings[0] || Strings[1]); Strings++);
+        if (End - Strings < 2)
+            return FALSE;
+        if (Entry[0] == SMBIOS_TYPE_END)
+            break;
+        if (Entry[0] == SMBIOS_TYPE_MEMORY_DEVICE)
+        {
+            if (!BasepMemoryDeviceSize(Entry, &Device) || Device > MAXULONGLONG - *Kilobytes)
+                return FALSE;
+            *Kilobytes += Device;
+        }
+        Entry = Strings + 2;
+    }
+    return *Kilobytes != 0;
+}
+
 BOOL
 WINAPI
-SetFirmwareEnvironmentVariableExA(
-    _In_ LPCSTR lpName,
-    _In_ LPCSTR lpGuid,
-    _In_reads_bytes_opt_(nSize) PVOID pValue,
-    _In_ DWORD nSize,
-    _In_ DWORD dwAttributes)
+GetPhysicallyInstalledSystemMemory(PULONGLONG TotalMemoryInKilobytes)
+{
+    const DWORD Header = 8;
+    MEMORYSTATUSEX Memory = { sizeof(Memory) };
+    ULONGLONG Kilobytes;
+    DWORD Size, Returned, TableSize, Error = ERROR_INVALID_DATA;
+    PUCHAR Buffer;
+
+    if (!TotalMemoryInKilobytes)
+        return BasepFailure(ERROR_INVALID_PARAMETER);
+
+    Size = GetSystemFirmwareTable('RSMB', 0, NULL, 0);
+    if (!Size)
+        return FALSE;
+    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Size);
+    if (!Buffer)
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+
+    Returned = GetSystemFirmwareTable('RSMB', 0, Buffer, Size);
+    if (!Returned)
+    {
+        Error = GetLastError();
+    }
+    else if (Returned <= Size && Returned >= Header)
+    {
+        RtlCopyMemory(&TableSize, Buffer + 4, sizeof(TableSize));
+        if (TableSize <= Returned - Header &&
+            BasepSumMemoryDevices(Buffer + Header, Buffer + Header + TableSize, &Kilobytes))
+        {
+            if (!GlobalMemoryStatusEx(&Memory))
+                Error = GetLastError();
+            else if (Kilobytes >= Memory.ullTotalPhys / 1024)
+                Error = ERROR_SUCCESS;
+        }
+    }
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
+
+    if (Error)
+    {
+        SetLastError(Error);
+        return FALSE;
+    }
+    *TotalMemoryInKilobytes = Kilobytes;
+    return TRUE;
+}
+
+static BOOL
+BasepFirmwareName(PCWSTR Name, PCWSTR Guid, PUNICODE_STRING NameString, LPGUID Vendor)
+{
+    UNICODE_STRING GuidString;
+    NTSTATUS Status;
+
+    if (!Name || !Guid)
+        return BasepFailure(ERROR_INVALID_PARAMETER);
+    RtlInitUnicodeString(&GuidString, Guid);
+    Status = RtlGUIDFromString(&GuidString, Vendor);
+    if (!NT_SUCCESS(Status))
+        return BasepStatusResult(Status);
+    RtlInitUnicodeString(NameString, Name);
+    return TRUE;
+}
+
+_Success_(return > 0)
+DWORD
+WINAPI
+GetFirmwareEnvironmentVariableExW(LPCWSTR lpName, LPCWSTR lpGuid, PVOID pBuffer, DWORD nSize, PDWORD pdwAttribubutes)
+{
+    ULONG Length = nSize;
+    UNICODE_STRING Name;
+    GUID Vendor;
+
+    if (BasepFirmwareName(lpName, lpGuid, &Name, &Vendor) &&
+        BasepStatusResult(NtQuerySystemEnvironmentValueEx(&Name, &Vendor, pBuffer, &Length, pdwAttribubutes)))
+    {
+        return Length;
+    }
+    return 0;
+}
+
+DWORD
+WINAPI
+GetFirmwareEnvironmentVariableW(LPCWSTR lpName, LPCWSTR lpGuid, PVOID pBuffer, DWORD nSize)
+{
+    return GetFirmwareEnvironmentVariableExW(lpName, lpGuid, pBuffer, nSize, NULL);
+}
+
+BOOL
+WINAPI
+SetFirmwareEnvironmentVariableExW(LPCWSTR lpName, LPCWSTR lpGuid, PVOID pValue, DWORD nSize, DWORD dwAttributes)
+{
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+    GUID Vendor;
+
+    if (!BasepFirmwareName(lpName, lpGuid, &Name, &Vendor))
+        return FALSE;
+    Status = NtSetSystemEnvironmentValueEx(&Name, &Vendor, pValue, nSize, dwAttributes);
+    return BasepStatusResult(Status);
+}
+
+BOOL
+WINAPI
+SetFirmwareEnvironmentVariableW(LPCWSTR lpName, LPCWSTR lpGuid, PVOID pValue, DWORD nSize)
+{
+    return SetFirmwareEnvironmentVariableExW(lpName, lpGuid, pValue, nSize,
+                                             VARIABLE_ATTRIBUTE_NON_VOLATILE |
+                                             VARIABLE_ATTRIBUTE_BOOTSERVICE_ACCESS |
+                                             VARIABLE_ATTRIBUTE_RUNTIME_ACCESS);
+}
+
+static BOOL
+BasepFirmwareNamesToUnicode(LPCSTR Name, LPCSTR Guid, PUNICODE_STRING NameW, PUNICODE_STRING GuidW)
 {
     NTSTATUS Status;
+
+    if (!Name || !Guid)
+        return BasepFailure(ERROR_INVALID_PARAMETER);
+    if (!RtlCreateUnicodeStringFromAsciiz(NameW, Name))
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    Status = RtlCreateUnicodeStringFromAsciiz(GuidW, Guid) ? STATUS_SUCCESS : STATUS_NO_MEMORY;
+    if (!NT_SUCCESS(Status))
+    {
+        RtlFreeUnicodeString(NameW);
+        return BasepStatusResult(Status);
+    }
+    return TRUE;
+}
+
+_Success_(return > 0)
+DWORD
+WINAPI
+GetFirmwareEnvironmentVariableExA(LPCSTR lpName, LPCSTR lpGuid, PVOID pBuffer, DWORD nSize, PDWORD pdwAttribubutes)
+{
+    UNICODE_STRING Name, Guid;
+    DWORD Length;
+
+    if (!BasepFirmwareNamesToUnicode(lpName, lpGuid, &Name, &Guid))
+        return 0;
+    Length = GetFirmwareEnvironmentVariableExW(Name.Buffer, Guid.Buffer, pBuffer, nSize, pdwAttribubutes);
+    RtlFreeUnicodeString(&Name);
+    RtlFreeUnicodeString(&Guid);
+    return Length;
+}
+
+DWORD
+WINAPI
+GetFirmwareEnvironmentVariableA(LPCSTR lpName, LPCSTR lpGuid, PVOID pBuffer, DWORD nSize)
+{
+    return GetFirmwareEnvironmentVariableExA(lpName, lpGuid, pBuffer, nSize, NULL);
+}
+
+BOOL
+WINAPI
+SetFirmwareEnvironmentVariableExA(LPCSTR lpName, LPCSTR lpGuid, PVOID pValue, DWORD nSize, DWORD dwAttributes)
+{
+    UNICODE_STRING Name, Guid;
     BOOL Result;
-    UNICODE_STRING VariableName, Namespace;
-    ANSI_STRING AnsiVariableName, AnsiNamespace;
 
-    /* Check input parameters and build NT strings */
-    if (!lpName || !lpGuid)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
+    if (!BasepFirmwareNamesToUnicode(lpName, lpGuid, &Name, &Guid))
         return FALSE;
-    }
-    RtlInitString(&AnsiVariableName, lpName);
-    Status = RtlAnsiStringToUnicodeString(&VariableName, &AnsiVariableName, TRUE);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-    RtlInitString(&AnsiNamespace, lpGuid);
-    Status = RtlAnsiStringToUnicodeString(&Namespace, &AnsiNamespace, TRUE);
-    if (!NT_SUCCESS(Status))
-    {
-        RtlFreeUnicodeString(&VariableName);
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    /* Call unicode version interface */
-    Result = SetFirmwareEnvironmentVariableExW(VariableName.Buffer,
-                                               Namespace.Buffer,
-                                               pValue,
-                                               nSize,
-                                               dwAttributes);
-
-    /* Cleanup and return */
-    RtlFreeUnicodeString(&Namespace);
-    RtlFreeUnicodeString(&VariableName);
+    Result = SetFirmwareEnvironmentVariableExW(Name.Buffer, Guid.Buffer, pValue, nSize, dwAttributes);
+    RtlFreeUnicodeString(&Name);
+    RtlFreeUnicodeString(&Guid);
     return Result;
 }
 
-_Success_(return)
 BOOL
 WINAPI
-GetFirmwareType(_Out_ PFIRMWARE_TYPE FirmwareType)
+SetFirmwareEnvironmentVariableA(LPCSTR lpName, LPCSTR lpGuid, PVOID pValue, DWORD nSize)
 {
+    return SetFirmwareEnvironmentVariableExA(lpName, lpGuid, pValue, nSize,
+                                             VARIABLE_ATTRIBUTE_NON_VOLATILE |
+                                             VARIABLE_ATTRIBUTE_BOOTSERVICE_ACCESS |
+                                             VARIABLE_ATTRIBUTE_RUNTIME_ACCESS);
+}
+
+BOOL
+WINAPI
+GetFirmwareType(PFIRMWARE_TYPE FirmwareType)
+{
+    SYSTEM_BOOT_ENVIRONMENT_INFORMATION Environment;
     NTSTATUS Status;
-    SYSTEM_BOOT_ENVIRONMENT_INFORMATION BootInfo;
 
-    /* Check input parameters */
-    if (FirmwareType == NULL)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    /* Query firmware type */
-    Status = NtQuerySystemInformation(SystemBootEnvironmentInformation,
-                                      &BootInfo,
-                                      sizeof(BootInfo),
-                                      0);
+    if (!FirmwareType)
+        return BasepFailure(ERROR_INVALID_PARAMETER);
+    Status = NtQuerySystemInformation(SystemBootEnvironmentInformation, &Environment, sizeof(Environment), NULL);
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    *FirmwareType = BootInfo.FirmwareType;
+        return BasepStatusResult(Status);
+    *FirmwareType = Environment.FirmwareType;
     return TRUE;
 }

@@ -29,6 +29,8 @@
 
 #include "resource.h"
 
+#define SERVICE_START_WAIT_HINT 2000
+
 typedef struct _SERVICE_GROUP
 {
     LIST_ENTRY GroupListEntry;
@@ -206,6 +208,35 @@ VOID ScmShutdownServiceDatabase(VOID);
 VOID ScmGetBootAndSystemDriverState(VOID);
 VOID ScmAutoStartServices(VOID);
 VOID ScmScheduleDelayedAutoStart(VOID);
+DWORD
+ScmGetDependentServices(
+    _In_ PSERVICE Service,
+    _In_ DWORD ServiceState,
+    _Outptr_result_maybenull_ PSERVICE **Services,
+    _Out_ PDWORD ServiceCount);
+
+DWORD
+ScmPackDependentServices(
+    _In_reads_(Count) PSERVICE *Services,
+    _In_ DWORD Count,
+    _Out_writes_bytes_opt_(BufferSize) LPBYTE Buffer,
+    _In_ DWORD BufferSize,
+    _In_ BOOL Unicode,
+    _Inout_ LPDWORD BytesNeeded,
+    _Inout_ LPDWORD Returned);
+BOOL
+ScmReadDelayedAutoStart(
+    _In_ HKEY ServiceKey);
+DWORD
+ScmSetDelayedAutoStart(
+    _In_ HKEY ServiceKey,
+    _In_opt_ const SERVICE_DELAYED_AUTO_START_INFO *Info);
+DWORD
+ScmQueryDelayedAutoStart(
+    _In_ HKEY ServiceKey,
+    _Out_writes_bytes_opt_(BufferSize) LPBYTE Buffer,
+    _In_ DWORD BufferSize,
+    _Out_ LPDWORD BytesNeeded);
 VOID ScmLoadSystemProfile(VOID);
 VOID ScmAutoShutdownServices(VOID);
 DWORD ScmStartService(PSERVICE Service,
@@ -268,7 +299,7 @@ DWORD ScmGetServiceNameFromTag(PTAG_INFO_NAME_FROM_TAG_IN_PARAMS InParams,
 
 DWORD ScmGenerateServiceTag(PSERVICE lpServiceRecord);
 
-/* driver.c */
+/* drvctl.c */
 
 DWORD ScmStartDriver(PSERVICE lpService);
 DWORD ScmControlDriver(PSERVICE lpService,
@@ -331,12 +362,15 @@ DWORD ScmReadFailureActions(HKEY hServiceKey,
 DWORD ScmInitializeSecurity(VOID);
 VOID ScmShutdownSecurity(VOID);
 
-PSECURITY_DESCRIPTOR
-ScmGetManagerSD(VOID);
-
 DWORD
 ScmCreateDefaultServiceSD(
     PSECURITY_DESCRIPTOR *ppSecurityDescriptor);
+
+
+/* objsecurity.c */
+
+DWORD ScmLoadManagerDescriptor(VOID);
+DWORD ScmCopyManagerDescriptor(_Out_ PSECURITY_DESCRIPTOR *Descriptor);
 
 
 /* services.c */

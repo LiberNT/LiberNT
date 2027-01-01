@@ -490,9 +490,6 @@ MiIsEcCodeAddress(
 
     _SEH2_TRY
     {
-        if (!MmIsAddressValid(Process->Peb))
-            _SEH2_YIELD(return FALSE);
-
         BitmapBase = Process->Peb->EcCodeBitMap;
         BitmapAddress = (ULONG_PTR)BitmapBase + BitmapOffset;
 
@@ -503,9 +500,6 @@ MiIsEcCodeAddress(
         }
 
         BitmapWord = (volatile ULONGLONG *)BitmapAddress;
-        if (!MmIsAddressValid((PVOID)BitmapWord))
-            _SEH2_YIELD(return FALSE);
-
         IsEcCode = (BOOLEAN)((*BitmapWord & (1ULL << ((AddressValue >> PAGE_SHIFT) & 63))) != 0);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)

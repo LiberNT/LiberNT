@@ -23,8 +23,8 @@ file(GLOB NVS_ARCH_SOURCES ${NVS_ARCH_DIR}/*.c)
 add_library(nvs_neutral STATIC ${NVS_CORE_SOURCES} ${NVS_NT_SOURCES} ${NVS_ARCH_SOURCES})
 
 target_include_directories(nvs_neutral PRIVATE
-    ${REACTOS_SOURCE_DIR}/sdk/lib/apisets
-    ${REACTOS_SOURCE_DIR}/ntos
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/apisets
+    ${LIBERNT_SOURCE_DIR}/ntos
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 add_dependencies(nvs_neutral bugcodes xdk)

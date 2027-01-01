@@ -5,24 +5,10 @@
 
 enable_language(CXX)
 
-set(NTFSLIB_ROOT ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new)
-
-file(GLOB_RECURSE DEFRAG_NTFSLIB ${NTFSLIB_ROOT}/src/*.cpp)
-list(REMOVE_ITEM DEFRAG_NTFSLIB ${NTFSLIB_ROOT}/src/btree/directory/dbg.cpp)
-
-add_executable(defrag_test defrag-test.c volume.cpp ${DEFRAG_NTFSLIB} ${NTFSLIB_ROOT}/env/linux/linux.cpp)
-target_compile_features(defrag_test PRIVATE c_std_11 cxx_std_17)
-target_compile_definitions(defrag_test PRIVATE NTFSLIB_PORTABLE=1 _FILE_OFFSET_BITS=64 _DEFAULT_SOURCE _DARWIN_C_SOURCE)
-target_compile_options(defrag_test PRIVATE
-    -fshort-wchar -fno-builtin-wcslen -Wno-multichar -g -O1 -fsanitize=address -fno-omit-frame-pointer)
-target_link_options(defrag_test PRIVATE -fsanitize=address)
-target_include_directories(defrag_test PRIVATE
-    host
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/defrag
-    ${NTFSLIB_ROOT}/include/public
-    ${NTFSLIB_ROOT}/include/internal
-    ${NTFSLIB_ROOT}/env/linux
-    ${NTFSLIB_ROOT}/src/format)
-
-add_test(NAME defrag.engine COMMAND defrag_test)
-set_tests_properties(defrag.engine PROPERTIES TIMEOUT 600)
+set(Library ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/fslib/ntfslib_new)
+file(GLOB_RECURSE Sources ${Library}/src/*.cpp)
+list(REMOVE_ITEM Sources ${Library}/src/btree/directory/dbg.cpp)
+host_c_test(NAME defrag.engine SOURCE defrag-test.c COMPONENT ntfslib_new SOURCES volume.cpp ${Sources}
+    ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/compression.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/xpress.c
+    INCLUDES ${Library}/env/um ${Library}/include/public ${Library}/include/internal ${Library}/src/format ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
+    OPTIONS -O1 -fsanitize=address LIBS -fsanitize=address TIMEOUT 600)

@@ -7,6 +7,31 @@
 #include "node_stats_core.h"
 
 VOID
+DxgkNodeStatsCoreResume(_Inout_ PDXGK_NODE_STATS Stats, _In_ LONG64 Now)
+{
+    LONG Active = InterlockedIncrement(&Stats->ActiveCount);
+
+    ASSERT(Active > 0);
+    if (Active == 1)
+        InterlockedExchange64(&Stats->BusySince, Now);
+}
+
+VOID
+DxgkNodeStatsCorePause(_Inout_ PDXGK_NODE_STATS Stats, _In_ LONG64 Now)
+{
+    LONG64 Start;
+    LONG Remaining = InterlockedDecrement(&Stats->ActiveCount);
+
+    ASSERT(Remaining >= 0);
+    if (Remaining != 0)
+        return;
+
+    Start = InterlockedExchange64(&Stats->BusySince, 0);
+    if (Start != 0 && Now > Start)
+        InterlockedExchangeAdd64(&Stats->RunningTicks, Now - Start);
+}
+
+VOID
 DxgkNodeStatsCoreOpen(
     _Inout_ PDXGK_NODE_STATS Stats,
     _In_ ULONG PacketType,
@@ -15,8 +40,7 @@ DxgkNodeStatsCoreOpen(
     if (Stats == NULL || PacketType >= DXGK_NODE_STATS_PACKET_TYPES)
         return;
 
-    if (InterlockedIncrement(&Stats->ActiveCount) == 1)
-        InterlockedExchange64(&Stats->BusySince, Now);
+    DxgkNodeStatsCoreResume(Stats, Now);
     InterlockedIncrement64(&Stats->PacketsDispatched[PacketType]);
     InterlockedIncrement64(&Stats->ContextSwitches);
 }
@@ -27,18 +51,11 @@ DxgkNodeStatsCoreClose(
     _In_ ULONG PacketType,
     _In_ LONG64 Now)
 {
-    LONG64 Start;
-
     if (Stats == NULL || PacketType >= DXGK_NODE_STATS_PACKET_TYPES)
         return;
 
     InterlockedIncrement64(&Stats->PacketsRetired[PacketType]);
-    if (InterlockedDecrement(&Stats->ActiveCount) != 0)
-        return;
-
-    Start = InterlockedExchange64(&Stats->BusySince, 0);
-    if (Start != 0 && Now > Start)
-        InterlockedExchangeAdd64(&Stats->RunningTicks, Now - Start);
+    DxgkNodeStatsCorePause(Stats, Now);
 }
 
 VOID

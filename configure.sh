@@ -1,15 +1,15 @@
 #!/bin/sh
 
-REACTOS_SOURCE_DIR=$(cd "$(dirname "$0")" && pwd -P)
-REACTOS_START_DIR=$(pwd -P)
+LIBERNT_SOURCE_DIR=$(cd "$(dirname "$0")" && pwd -P)
+LIBERNT_START_DIR=$(pwd -P)
 
 # lntconfig (menuconfig) support: the host tool is built below the source tree,
 # while every output tree owns its configuration cache and CMake pre-load file.
 # See sdk/tools/lntconfig/README.md.
-LNTCONFIG_DIR="$REACTOS_SOURCE_DIR/.lntconfig"
+LNTCONFIG_DIR="$LIBERNT_SOURCE_DIR/.lntconfig"
 LNTCONFIG_BIN="$LNTCONFIG_DIR/lntconfig"
-LNTCONFIG_BUILD="$REACTOS_SOURCE_DIR/sdk/tools/lntconfig/build.sh"
-LNTCONFIG_DEF="$REACTOS_SOURCE_DIR/sdk/cmake/lntconfig.def"
+LNTCONFIG_BUILD="$LIBERNT_SOURCE_DIR/sdk/tools/lntconfig/build.sh"
+LNTCONFIG_DEF="$LIBERNT_SOURCE_DIR/sdk/cmake/lntconfig.def"
 LNTCONFIG_STATE_DIR=
 LNTCONFIG_CACHE=
 LNTCONFIG_OVERRIDES=
@@ -27,8 +27,8 @@ lntconfig_migrate_dir() {
 			mv "$1/.lntconfig/overrides.cmake.new" "$1/.lntconfig/overrides.cmake"
 	fi
 }
-lntconfig_migrate_dir "$REACTOS_SOURCE_DIR"
-lntconfig_migrate_dir "$REACTOS_START_DIR"
+lntconfig_migrate_dir "$LIBERNT_SOURCE_DIR"
+lntconfig_migrate_dir "$LIBERNT_START_DIR"
 
 # RosBE installation precedence:
 #   1. ROSBE_DOCKER_ACTIVE=1 (set by `rosbe enable` from the docker bootstrap):
@@ -261,18 +261,18 @@ optional_fex_warning() {
 }
 
 sync_glmark2_submodule() {
-	GLMARK2_DIR="$REACTOS_SOURCE_DIR/base/applications/cmdutils/glmark2"
+	GLMARK2_DIR="$LIBERNT_SOURCE_DIR/base/applications/cmdutils/glmark2"
 	if [ -f "$GLMARK2_DIR/src/benchmark-collection.cpp" ] &&
 	   [ -f "$GLMARK2_DIR/src/zlib/adler32.c" ]; then
 		return 0
 	fi
 
 	command -v git >/dev/null 2>&1 || fail "git is required to initialize the glmark2 submodule"
-	git -C "$REACTOS_SOURCE_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail "glmark2 sources are missing; configure from a recursive Git checkout"
+	git -C "$LIBERNT_SOURCE_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 || fail "glmark2 sources are missing; configure from a recursive Git checkout"
 
 	echo "Syncing glmark2 submodule..."
-	git -C "$REACTOS_SOURCE_DIR" submodule sync -- base/applications/cmdutils/glmark2 || fail "failed to sync glmark2 submodule metadata"
-	git -C "$REACTOS_SOURCE_DIR" submodule update --init --depth 1 -- base/applications/cmdutils/glmark2 || fail "failed to initialize the glmark2 submodule"
+	git -C "$LIBERNT_SOURCE_DIR" submodule sync -- base/applications/cmdutils/glmark2 || fail "failed to sync glmark2 submodule metadata"
+	git -C "$LIBERNT_SOURCE_DIR" submodule update --init --depth 1 -- base/applications/cmdutils/glmark2 || fail "failed to initialize the glmark2 submodule"
 	[ -f "$GLMARK2_DIR/src/benchmark-collection.cpp" ] &&
 	[ -f "$GLMARK2_DIR/src/zlib/adler32.c" ] || fail "glmark2 submodule is incomplete after synchronization"
 }
@@ -304,7 +304,7 @@ install_host_packages() {
 # They are checked out under submodules/ and track their configured branch.
 sync_feeds() {
 	[ "$SKIP_FEEDS_UPDATE" = "0" ] || return 0
-	[ -x "$REACTOS_SOURCE_DIR/scripts/feeds" ] || fail "missing $REACTOS_SOURCE_DIR/scripts/feeds"
+	[ -x "$LIBERNT_SOURCE_DIR/scripts/feeds" ] || fail "missing $LIBERNT_SOURCE_DIR/scripts/feeds"
 
 	FEEDS_WANTED=mesa
 	FEEDS_WANT_KDB_ZYDIS=0
@@ -331,12 +331,12 @@ sync_feeds() {
 
 	echo "Updating source feeds:$FEEDS_WANTED"
 	# shellcheck disable=SC2086
-	"$REACTOS_SOURCE_DIR/scripts/feeds" update $FEEDS_WANTED ||
+	"$LIBERNT_SOURCE_DIR/scripts/feeds" update $FEEDS_WANTED ||
 		fail "could not update the source feeds; pass --no-feeds-update to skip"
 
 	[ "$FEEDS_WANT_KDB_ZYDIS" = "1" ] || return 0
 	echo "Updating source feeds: fex-arm64ec ($KDB_ZYDIS_FEED_PATHS)"
-	"$REACTOS_SOURCE_DIR/scripts/feeds" update --paths "$KDB_ZYDIS_FEED_PATHS" fex-arm64ec ||
+	"$LIBERNT_SOURCE_DIR/scripts/feeds" update --paths "$KDB_ZYDIS_FEED_PATHS" fex-arm64ec ||
 		fail "could not update the fex-arm64ec feed; pass --no-feeds-update to skip"
 }
 
@@ -377,7 +377,7 @@ verify_kdb_sources() {
 	[ "$SKIP_FEEDS_UPDATE" = "0" ] || return 0
 	kdb_zydis_enabled || return 0
 
-	KDB_FEX_DIR="$REACTOS_SOURCE_DIR/submodules/fex-arm64ec"
+	KDB_FEX_DIR="$LIBERNT_SOURCE_DIR/submodules/fex-arm64ec"
 	KDB_ZYDIS_DIR="$KDB_FEX_DIR/External/zydis"
 	KDB_ZYCORE_DIR="$KDB_ZYDIS_DIR/dependencies/zycore"
 	[ -f "$KDB_ZYDIS_DIR/src/MetaInfo.c" ] && [ -f "$KDB_ZYCORE_DIR/src/API/Memory.c" ] ||
@@ -393,7 +393,7 @@ verify_arm64_sources() {
 	fi
 	[ "$SKIP_FEEDS_UPDATE" = "0" ] || return 0
 
-	FEX_CHECKOUT_DIR="$REACTOS_SOURCE_DIR/submodules/fex-arm64ec"
+	FEX_CHECKOUT_DIR="$LIBERNT_SOURCE_DIR/submodules/fex-arm64ec"
 	[ -f "$FEX_CHECKOUT_DIR/CMakeLists.txt" ] &&
 		[ -f "$FEX_CHECKOUT_DIR/External/fmt/CMakeLists.txt" ] &&
 		[ -f "$FEX_CHECKOUT_DIR/External/range-v3/CMakeLists.txt" ] &&
@@ -539,9 +539,9 @@ done
 # When configure.sh is launched from an existing output tree, use that tree's
 # identity as the default. Command-line target flags still win. No source-wide
 # configuration cache participates in target selection.
-if [ "$REACTOS_START_DIR" != "$REACTOS_SOURCE_DIR" ]; then
-	CURRENT_CMAKE_CACHE="$REACTOS_START_DIR/CMakeCache.txt"
-	CURRENT_LNTCONFIG_CACHE="$REACTOS_START_DIR/.lntconfig/config.cache"
+if [ "$LIBERNT_START_DIR" != "$LIBERNT_SOURCE_DIR" ]; then
+	CURRENT_CMAKE_CACHE="$LIBERNT_START_DIR/CMakeCache.txt"
+	CURRENT_LNTCONFIG_CACHE="$LIBERNT_START_DIR/.lntconfig/config.cache"
 	if [ "$USER_ARCH" = "0" ]; then
 		CACHED_ARCH=$(cmake_cache_get "$CURRENT_CMAKE_CACHE" ARCH)
 		[ -n "$CACHED_ARCH" ] || CACHED_ARCH=$(lntconfig_file_get "$CURRENT_LNTCONFIG_CACHE" ARCH)
@@ -578,23 +578,23 @@ else
 	BUILD_ENVIRONMENT=GCC
 fi
 
-REACTOS_OUTPUT_PATH=output-$BUILD_ENVIRONMENT-$ARCH-$BUILD_TYPE_SUFFIX$ROSBE_OUTPUT_SUFFIX
-EXPECTED_BUILD_DIR="$REACTOS_SOURCE_DIR/$REACTOS_OUTPUT_PATH"
+LIBERNT_OUTPUT_PATH=output-$BUILD_ENVIRONMENT-$ARCH-$BUILD_TYPE_SUFFIX$ROSBE_OUTPUT_SUFFIX
+EXPECTED_BUILD_DIR="$LIBERNT_SOURCE_DIR/$LIBERNT_OUTPUT_PATH"
 
 # Never reconfigure one target's output directory as another target. This check
 # runs before any CMake cache or generated build state is removed.
-if [ "$REACTOS_START_DIR" = "$REACTOS_SOURCE_DIR" ]; then
+if [ "$LIBERNT_START_DIR" = "$LIBERNT_SOURCE_DIR" ]; then
 	BUILD_DIR="$EXPECTED_BUILD_DIR"
-	BUILD_HINT_PATH="./$REACTOS_OUTPUT_PATH"
+	BUILD_HINT_PATH="./$LIBERNT_OUTPUT_PATH"
 	if [ "$RUN_MENUCONFIG" = "0" ]; then
-		echo "Creating directories in $REACTOS_OUTPUT_PATH"
+		echo "Creating directories in $LIBERNT_OUTPUT_PATH"
 		mkdir -p "$BUILD_DIR"
 	fi
-elif [ "$REACTOS_START_DIR" = "$EXPECTED_BUILD_DIR" ]; then
-	BUILD_DIR="$REACTOS_START_DIR"
+elif [ "$LIBERNT_START_DIR" = "$EXPECTED_BUILD_DIR" ]; then
+	BUILD_DIR="$LIBERNT_START_DIR"
 	BUILD_HINT_PATH="$BUILD_DIR"
 else
-	fail "refusing to configure '$REACTOS_START_DIR' as $BUILD_ENVIRONMENT/$ARCH/$BUILD_TYPE; expected output directory '$EXPECTED_BUILD_DIR'"
+	fail "refusing to configure '$LIBERNT_START_DIR' as $BUILD_ENVIRONMENT/$ARCH/$BUILD_TYPE; expected output directory '$EXPECTED_BUILD_DIR'"
 fi
 
 lntconfig_migrate_dir "$BUILD_DIR"
@@ -674,8 +674,8 @@ if [ "$RUN_MENUCONFIG" = "1" ]; then
 		BUILD_ENVIRONMENT=GCC
 		LNTCONFIG_TOOLCHAIN=gcc
 	fi
-	REACTOS_OUTPUT_PATH=output-$BUILD_ENVIRONMENT-$ARCH-$BUILD_TYPE_SUFFIX$ROSBE_OUTPUT_SUFFIX
-	BUILD_DIR="$REACTOS_SOURCE_DIR/$REACTOS_OUTPUT_PATH"
+	LIBERNT_OUTPUT_PATH=output-$BUILD_ENVIRONMENT-$ARCH-$BUILD_TYPE_SUFFIX$ROSBE_OUTPUT_SUFFIX
+	BUILD_DIR="$LIBERNT_SOURCE_DIR/$LIBERNT_OUTPUT_PATH"
 	BUILD_HINT_PATH="$BUILD_DIR"
 	lntconfig_migrate_dir "$BUILD_DIR"
 	LNTCONFIG_STATE_DIR="$BUILD_DIR/.lntconfig"
@@ -703,16 +703,16 @@ fi
 # target selection.
 if [ "$USE_CLANG" -eq 1 ]; then
 	TOOLCHAIN_FILE=toolchain-clang.cmake
-	LLVM_ROOT_OVERRIDE=${REACTOS_CLANG_LLVM_MINGW_ROOT:-}
+	LLVM_ROOT_OVERRIDE=${LIBERNT_CLANG_LLVM_MINGW_ROOT:-}
 	for LLVM_ROOT_ARG in $ROS_CMAKEOPTS; do
 		case "$LLVM_ROOT_ARG" in
-			-DREACTOS_CLANG_LLVM_MINGW_ROOT=*|-DREACTOS_CLANG_LLVM_MINGW_ROOT:*=*)
+			-DLIBERNT_CLANG_LLVM_MINGW_ROOT=*|-DLIBERNT_CLANG_LLVM_MINGW_ROOT:*=*)
 				LLVM_ROOT_OVERRIDE=${LLVM_ROOT_ARG#*=}
 				;;
 		esac
 	done
 	if [ -z "$LLVM_ROOT_OVERRIDE" ]; then
-		LLVM_ROOT_OVERRIDE=$(cmake_cache_get "$BUILD_DIR/CMakeCache.txt" REACTOS_CLANG_LLVM_MINGW_ROOT)
+		LLVM_ROOT_OVERRIDE=$(cmake_cache_get "$BUILD_DIR/CMakeCache.txt" LIBERNT_CLANG_LLVM_MINGW_ROOT)
 		[ -f "$LLVM_ROOT_OVERRIDE/src/llvm-project/runtimes/CMakeLists.txt" ] || LLVM_ROOT_OVERRIDE=
 	fi
 	if [ -n "$LLVM_ROOT_OVERRIDE" ]; then
@@ -724,11 +724,11 @@ if [ "$USE_CLANG" -eq 1 ]; then
 		[ -x "$ROSBE_LLVM_ROOT/bin/clang++" ] || fail "missing RosBE LLVM clang++ at $ROSBE_LLVM_ROOT/bin"
 	fi
 
-	export REACTOS_CLANG_LLVM_MINGW_ROOT="$ROSBE_LLVM_ROOT"
+	export LIBERNT_CLANG_LLVM_MINGW_ROOT="$ROSBE_LLVM_ROOT"
 	export LLVM_MINGW_ROOT="$ROSBE_LLVM_ROOT"
 	export PATH="$ROSBE_LLVM_ROOT/bin:$PATH"
 
-	ROS_CMAKEOPTS=$ROS_CMAKEOPTS" -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=$ROSBE_LLVM_ROOT"
+	ROS_CMAKEOPTS=$ROS_CMAKEOPTS" -DLIBERNT_CLANG_LLVM_MINGW_ROOT:PATH=$ROSBE_LLVM_ROOT"
 else
 	TOOLCHAIN_FILE=toolchain-gcc.cmake
 	ROSBE_GCC_ROOT="$ROSBE_ROOT/mingw-gcc"
@@ -756,7 +756,7 @@ else
 	rm -f "$LNTCONFIG_OVERRIDES"
 fi
 
-echo "Configuring a new ReactOS build on:"
+echo "Configuring a new LiberNT build on:"
 uname -srm
 echo
 echo "RosBE root:    $ROSBE_ROOT"
@@ -767,7 +767,7 @@ echo "Compiler:      $BUILD_ENVIRONMENT"
 echo "Architecture:  $ARCH"
 echo "Build type:    $BUILD_TYPE"
 echo "Generator:     $CMAKE_GENERATOR"
-echo "Output path:   $REACTOS_OUTPUT_PATH"
+echo "Output path:   $LIBERNT_OUTPUT_PATH"
 if [ "$LNTCONFIG_OK" = "1" ]; then
 	echo "Config cache:  $LNTCONFIG_CACHE"
 fi
@@ -794,14 +794,14 @@ cmake -G "$CMAKE_GENERATOR" \
 	-DCMAKE_TOOLCHAIN_FILE:FILEPATH="$TOOLCHAIN_FILE" \
 	-DARCH:STRING="$ARCH" \
 	$ROS_CMAKEOPTS \
-	"$REACTOS_SOURCE_DIR"
+	"$LIBERNT_SOURCE_DIR"
 if [ $? -ne 0 ]; then
-	echo "An error occurred while configuring ReactOS"
+	echo "An error occurred while configuring LiberNT"
 	exit 1
 fi
 
 if [ "$USE_CLANG" -eq 1 ]; then
-	"$REACTOS_SOURCE_DIR/sdk/tools/cxx-runtime/build-cxx-runtime.py" --reactos-build "$BUILD_DIR"
+	"$LIBERNT_SOURCE_DIR/sdk/tools/cxx-runtime/build-cxx-runtime.py" --reactos-build "$BUILD_DIR"
 	if [ $? -ne 0 ]; then
 		echo "An error occurred while building the LLVM runtimes"
 		exit 1

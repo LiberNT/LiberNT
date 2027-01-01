@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/filesystems/ntfs_new/fileinfo.c"
+#include "drivers/filesystems/ntfs_new/setinfo.c"
 #include <hostrt.h>
 
 static ULONG ArchiveMarks, BasicSets;
@@ -33,6 +33,12 @@ NTSTATUS NtfsApplyPendingArchive(PVolumeContextBlock VolCB, PFileContextBlock Fi
     if (!NT_SUCCESS(ArchiveStatus))
         InterlockedExchange(&FileCB->ArchivePending, TRUE);
     return ArchiveStatus;
+}
+
+NTSTATUS NtfsFileRecordGetBasicInformation(NtfsFileRecord *FileRecord, NtfsFileBasicInformation *Information)
+{
+    RtlZeroMemory(Information, sizeof(*Information));
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS SetLastWriteTime(PVolumeContextBlock VolCB, PFILE_OBJECT FileObj)

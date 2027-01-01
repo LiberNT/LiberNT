@@ -1,12 +1,13 @@
 
 add_definitions(-DDEBUG_MODE)
-include_directories(${REACTOS_SOURCE_DIR}/ntos/include)
+include_directories(${LIBERNT_SOURCE_DIR}/ntos/include)
 
 list(APPEND SOURCE
     debug.c
     ioctl.c
     pnp.c
     power.c
+    reattach.c
     usbhub.c)
 
 list(APPEND PCH_SKIP_SOURCE
@@ -21,4 +22,4 @@ target_link_libraries(usbhub ${PSEH_LIB})
 set_module_type(usbhub kernelmodedriver)
 add_importlibs(usbhub ntoskrnl hal wmilib usbd)
 add_pch(usbhub usbhub.h "${PCH_SKIP_SOURCE}")
-add_cd_file(TARGET usbhub DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET usbhub DESTINATION libernt/system32/drivers NO_CAB FOR all)

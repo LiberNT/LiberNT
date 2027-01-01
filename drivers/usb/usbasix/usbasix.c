@@ -1145,6 +1145,15 @@ AsixProcessReceiveBuffer(
     }
 }
 
+/* The bus answers at once then, so another request would be followed by the next one without an end */
+static
+BOOLEAN
+AsixIsDeviceGone(
+    _In_ NTSTATUS Status)
+{
+    return Status == STATUS_NO_SUCH_DEVICE || Status == STATUS_DEVICE_NOT_CONNECTED;
+}
+
 static
 NTSTATUS
 NTAPI
@@ -1177,7 +1186,7 @@ AsixRxComplete(
 
     IoFreeIrp(Irp);
 
-    if (!Adapter->Halting && !Adapter->Paused)
+    if (!Adapter->Halting && !Adapter->Paused && !AsixIsDeviceGone(Status))
     {
         KeInsertQueueDpc(&Adapter->RxResubmitDpc, NULL, NULL);
     }
@@ -1197,6 +1206,7 @@ AsixInterruptComplete(
     PASIX_ADAPTER Adapter;
     NDIS_MEDIA_CONNECT_STATE OldState;
     ULONG TransferLength;
+    NTSTATUS Status = Irp->IoStatus.Status;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -1206,7 +1216,7 @@ AsixInterruptComplete(
     Adapter->InterruptIrp = NULL;
     InterlockedExchange(&Adapter->InterruptSubmitted, 0);
 
-    if (NT_SUCCESS(Irp->IoStatus.Status) && TransferLength >= ASIX_INTERRUPT_LENGTH)
+    if (NT_SUCCESS(Status) && TransferLength >= ASIX_INTERRUPT_LENGTH)
     {
         OldState = Adapter->MediaState;
         Adapter->MediaState = (Adapter->InterruptBuffer[2] & 0x01) ?
@@ -1224,7 +1234,7 @@ AsixInterruptComplete(
 
     IoFreeIrp(Irp);
 
-    if (!Adapter->Halting && !Adapter->Paused)
+    if (!Adapter->Halting && !Adapter->Paused && !AsixIsDeviceGone(Status))
     {
         KeInsertQueueDpc(&Adapter->InterruptResubmitDpc, NULL, NULL);
     }

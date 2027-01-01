@@ -2197,8 +2197,7 @@ D3DUmdRtOfferAllocations2Cb(
         pfnOfferAllocations == NULL ||
         pData->NumAllocations == 0 ||
         (pData->pResources == NULL) ==
-            (pData->HandleList == NULL) ||
-        pData->Flags.Reserved != 0)
+            (pData->HandleList == NULL))
     {
         return E_INVALIDARG;
     }

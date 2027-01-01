@@ -166,6 +166,36 @@ CcInitializeCacheMapEx2(
     CcNtInitializeCacheMap(FileObject, FileSizes, PinAccess, NULL, &AsyncCallbacks->Functions, LazyWriteContext, Flags);
 }
 
+static
+BOOLEAN
+CcNtCutSegment(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 NewFileSize,
+    _In_ BOOLEAN Discard)
+{
+    BOOLEAN Purged = MiSegmentCut(Segment, ROUND_UP(NewFileSize, (ULONG64)PAGE_SIZE), Discard);
+
+    MiSegmentZeroPageTail(Segment, NewFileSize);
+    return Purged;
+}
+
+static
+BOOLEAN
+CcNtCutMap(
+    _Inout_ PCC_NT_MAP NtMap,
+    _In_ ULONG64 NewFileSize)
+{
+    ULONG64 Boundary = ROUND_UP(NewFileSize, (ULONG64)PAGE_SIZE);
+    ULONG64 ViewStart = Boundary & ~(ULONG64)CC_VIEW_MASK;
+    BOOLEAN Detached;
+
+    CC_ASSERT(!NtMap->PinAccess && NewFileSize < NtMap->Map.FileSize);
+    CcDirtyDiscard(&NtMap->Map, Boundary, (ULONG64)-1);
+    Detached = (BOOLEAN)(CcBcbTruncateDetach(&NtMap->Map, ViewStart, Boundary) &&
+                         CcMapDetachViews(&NtMap->Map, Boundary, (ULONG64)-1));
+    return CcNtCutSegment(NtMap->Control->Segment, NewFileSize, Detached);
+}
+
 BOOLEAN
 NTAPI
 CcUninitializeCacheMap(
@@ -190,7 +220,12 @@ CcUninitializeCacheMap(
 
         if (NewSize < NtMap->Map.FileSize)
         {
-            CcDirtyDiscard(&NtMap->Map, NewSize, (ULONG64)-1);
+            if (NtMap->PinAccess || NewSize == 0)
+                CcDirtyDiscard(&NtMap->Map, NewSize, (ULONG64)-1);
+            else
+                CcNtCutMap(NtMap, NewSize);
+            if (NtMap->PinAccess)
+                NtMap->PurgeOnClose = TRUE;
             CcMapSetSizes(&NtMap->Map, NtMap->Map.SectionSize, NewSize, min(NtMap->Map.ValidDataLength, NewSize));
         }
     }
@@ -229,7 +264,18 @@ CcNtSetFileSizes(
 
     *Purged = TRUE;
     if (NtMap == NULL)
+    {
+        PMI_CONTROL_AREA Control = NULL;
+
+        if (FileObject->SectionObjectPointer != NULL)
+            Control = MiReferenceDataControlArea(FileObject->SectionObjectPointer);
+        if (Control != NULL)
+        {
+            *Purged = CcNtCutSegment(Control->Segment, NewFileSize, TRUE);
+            MiDereferenceControlArea(Control);
+        }
         return STATUS_SUCCESS;
+    }
 
     SectionSize = CcNtSectionSize(FileSizes);
     if (SectionSize < NtMap->Map.SectionSize)
@@ -246,37 +292,11 @@ CcNtSetFileSizes(
         }
     }
 
-    if (NewFileSize < NtMap->Map.FileSize)
-    {
-        ULONG64 Boundary = (NewFileSize + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
-        ULONG64 ViewStart = Boundary & ~(ULONG64)CC_VIEW_MASK;
-        BOOLEAN Detached;
-        BOOLEAN SegmentPurged;
+    if (NewFileSize < NtMap->Map.FileSize && !NtMap->PinAccess)
+        *Purged = CcNtCutMap(NtMap, NewFileSize);
 
-        if (!CcBcbTruncateDetach(&NtMap->Map, ViewStart, Boundary))
-        {
-            *Purged = FALSE;
-        }
-        else
-        {
-            Detached = CcMapDetachViews(&NtMap->Map, Boundary, (ULONG64)-1);
-            if (!Detached)
-            {
-                *Purged = FALSE;
-            }
-            else
-            {
-                SegmentPurged = MiSegmentPurgeTruncation(NtMap->Control->Segment, Boundary, 0);
-                *Purged = SegmentPurged;
-            }
-        }
-    }
-
-    if (*Purged)
-    {
-        NtMap->AllocationSize = FileSizes->AllocationSize;
-        CcMapSetSizes(&NtMap->Map, SectionSize, NewFileSize, (ULONG64)FileSizes->ValidDataLength.QuadPart);
-    }
+    NtMap->AllocationSize = FileSizes->AllocationSize;
+    CcMapSetSizes(&NtMap->Map, SectionSize, NewFileSize, (ULONG64)FileSizes->ValidDataLength.QuadPart);
     CcNtDereferenceMap(NtMap);
     return STATUS_SUCCESS;
 }
@@ -292,8 +312,6 @@ CcSetFileSizes(
 
     if (!NT_SUCCESS(Status))
         ExRaiseStatus(Status);
-    if (!Purged)
-        ExRaiseStatus(STATUS_PURGE_FAILED);
 }
 
 PFILE_OBJECT
@@ -494,10 +512,12 @@ CcIsThereDirtyData(
         {
             PCC_NT_MAP NtMap = CONTAINING_RECORD(Entry, CC_NT_MAP, Link);
 
-            if (NtMap->FileObject->Vpb == Vpb && !(NtMap->FileObject->Flags & FO_TEMPORARY_FILE) &&
-                CC_ATOMIC_READ64(&NtMap->Map.DirtyPages) != 0)
+            if (NtMap->FileObject->Vpb == Vpb && !(NtMap->FileObject->Flags & FO_TEMPORARY_FILE))
             {
-                Dirty = TRUE;
+                KeAcquireSpinLockAtDpcLevel(&NtMap->Map.IndexLock);
+                Dirty = CC_ATOMIC_READ64(&NtMap->Map.DirtyPages) != 0 ||
+                        CC_ATOMIC_READ32(&NtMap->Map.FlushesInProgress) != 0;
+                KeReleaseSpinLockFromDpcLevel(&NtMap->Map.IndexLock);
             }
         }
         KeReleaseSpinLock(&Bucket->Lock, OldIrql);

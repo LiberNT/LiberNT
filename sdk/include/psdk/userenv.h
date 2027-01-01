@@ -102,18 +102,6 @@ BOOL WINAPI CreateUserProfileA (PSID, LPCSTR);
 BOOL WINAPI CreateUserProfileW (PSID, LPCWSTR);
 BOOL WINAPI CreateUserProfileExA (PSID, LPCSTR, LPCSTR, LPSTR, DWORD, BOOL);
 BOOL WINAPI CreateUserProfileExW (PSID, LPCWSTR, LPCWSTR, LPWSTR, DWORD, BOOL);
-BOOL WINAPI AddDesktopItemA (BOOL, LPCSTR, LPCSTR, LPCSTR, INT, LPCSTR, WORD, INT);
-BOOL WINAPI AddDesktopItemW (BOOL, LPCWSTR, LPCWSTR, LPCWSTR, INT, LPCWSTR, WORD, INT);
-BOOL WINAPI DeleteDesktopItemA (BOOL, LPCSTR);
-BOOL WINAPI DeleteDesktopItemW (BOOL, LPCWSTR);
-BOOL WINAPI CreateGroupA (LPCSTR, BOOL);
-BOOL WINAPI CreateGroupW (LPCWSTR, BOOL);
-BOOL WINAPI DeleteGroupA (LPCSTR, BOOL);
-BOOL WINAPI DeleteGroupW (LPCWSTR, BOOL);
-BOOL WINAPI AddItemA (LPCSTR, BOOL, LPCSTR, LPCSTR, LPCSTR, INT, LPCSTR, WORD, INT);
-BOOL WINAPI AddItemW (LPCWSTR, BOOL, LPCWSTR, LPCWSTR, LPCWSTR, INT, LPCWSTR, WORD, INT);
-BOOL WINAPI DeleteItemA (LPCSTR, BOOL, LPCSTR, BOOL);
-BOOL WINAPI DeleteItemW (LPCWSTR, BOOL, LPCWSTR, BOOL);
 BOOL WINAPI CopyProfileDirectoryA(LPCSTR, LPCSTR, DWORD);
 BOOL WINAPI CopyProfileDirectoryW(LPCWSTR, LPCWSTR, DWORD);
 PSID WINAPI GetUserSid(HANDLE);
@@ -191,12 +179,6 @@ typedef LPPROFILEINFOW LPPROFILEINFO;
 /* begin private */
 #define CreateUserProfile  CreateUserProfileW
 #define CreateUserProfileEx  CreateUserProfileExW
-#define AddDesktopItem  AddDesktopItemW
-#define DeleteDesktopItem  DeleteDesktopItemW
-#define CreateGroup  CreateGroupW
-#define DeleteGroup  DeleteGroupW
-#define AddItem  AddItemW
-#define DeleteItem  DeleteItemW
 #define CopyProfileDirectory  CopyProfileDirectoryW
 /* end private */
 #if (WINVER >= 0x0500)
@@ -221,12 +203,6 @@ typedef LPPROFILEINFOA LPPROFILEINFO;
 /* begin private */
 #define CreateUserProfile  CreateUserProfileA
 #define CreateUserProfileEx  CreateUserProfileExA
-#define AddDesktopItem  AddDesktopItemA
-#define DeleteDesktopItem  DeleteDesktopItemA
-#define CreateGroup  CreateGroupA
-#define DeleteGroup  DeleteGroupA
-#define AddItem  AddItemA
-#define DeleteItem  DeleteItemA
 #define CopyProfileDirectory  CopyProfileDirectoryA
 /* end private */
 #if (WINVER >= 0x0500)

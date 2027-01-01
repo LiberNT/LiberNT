@@ -14,6 +14,8 @@ extern void func_clip_stages(void);
 extern void func_composition_queue(void);
 extern void func_context_state(void);
 extern void func_clear_view(void);
+extern void func_d3d10_ddi(void);
+extern void func_shared_open_failure(void);
 extern void func_fence_flags(void);
 extern void func_fence_order(void);
 extern void func_format_rules(void);
@@ -34,6 +36,7 @@ extern void func_idle_wait(void);
 extern void func_indirect_rules(void);
 extern void func_map_default(void);
 extern void func_map_pitches(void);
+extern void func_multisample_targets(void);
 extern void func_lost_queries(void);
 extern void func_map_rules(void);
 extern void func_multithread(void);
@@ -118,6 +121,8 @@ const struct test winetest_testlist[] =
     { "composition_queue", func_composition_queue },
     { "context_state", func_context_state },
     { "clear_view", func_clear_view },
+    { "d3d10_ddi", func_d3d10_ddi },
+    { "shared_open_failure", func_shared_open_failure },
     { "fence_flags", func_fence_flags },
     { "fence_order", func_fence_order },
     { "format_rules", func_format_rules },
@@ -138,6 +143,7 @@ const struct test winetest_testlist[] =
     { "indirect_rules", func_indirect_rules },
     { "map_default", func_map_default },
     { "map_pitches", func_map_pitches },
+    { "multisample_targets", func_multisample_targets },
     { "lost_queries", func_lost_queries },
     { "map_rules", func_map_rules },
     { "multithread", func_multithread },

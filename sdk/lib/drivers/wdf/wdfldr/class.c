@@ -5,803 +5,418 @@
  * COPYRIGHT:   Copyright 2019 Max Korostil <mrmks04@yandex.ru>
  *              Copyright 2021 Victor Perevertkin <victor.perevertkin@reactos.org>
  *              Copyright 2024 Justin Miller <justin.miller@reactos.org>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "wdfloader.h"
 
+/* Without an interface the class library is still to be loaded */
+static
 VOID
-ClassAcquireClientLock(
-    _In_ PERESOURCE Resource)
+ClassSetInterface(
+    _Inout_ PCLASS_LIBRARY Class,
+    _In_opt_ PWDF_CLASS_LIBRARY_INFO Interface)
 {
-    KeEnterCriticalRegion();
-    ExAcquireResourceExclusiveLite(Resource, TRUE);
+    Class->Interface = Interface;
+    if (Interface)
+        Class->Version = Interface->Version;
 }
 
-VOID
-ClassReleaseClientLock(
-    _In_ PERESOURCE Resource)
-{
-    ExReleaseResourceLite(Resource);
-    KeLeaveCriticalRegion();
-}
-
+/* The caller gets the load lock with the new class library */
+static
 NTSTATUS
-ClassOpen(
-    _Inout_ PCLASS_MODULE ClassModule,
-    _In_ PUNICODE_STRING ObjectName)
-{
-    NTSTATUS status;
-    PDEVICE_OBJECT deviceObject;
-
-    if (!ObjectName)
-        return STATUS_SUCCESS;
-
-    status = IoGetDeviceObjectPointer(ObjectName, FILE_READ_DATA, &ClassModule->ClassFileObject, &deviceObject);
-
-    if (NT_SUCCESS(status))
-        ClassModule->ClassDriverObject = deviceObject->DriverObject;
-
-    return status;
-}
-
-VOID
-ClassClose(
-    _In_ PCLASS_MODULE ClassModule)
-{
-    if (ClassModule->ClassFileObject != NULL)
-    {
-        ObDereferenceObject(ClassModule->ClassFileObject);
-        ClassModule->ClassFileObject = NULL;
-    }
-}
-
-VOID
-ClassCleanupAndFree(
-    _In_ PCLASS_MODULE ClassModule)
-{
-    ClassClose(ClassModule);
-
-    if (ClassModule->Service.Buffer != NULL)
-        ExFreePoolWithTag(ClassModule->Service.Buffer, WDFLDR_TAG);
-
-    if (ClassModule->ImageName.Buffer != NULL)
-        ExFreePoolWithTag(ClassModule->ImageName.Buffer, WDFLDR_TAG);
-
-    ExDeleteResourceLite(&ClassModule->ClientsListLock);
-    ExFreePoolWithTag(ClassModule, WDFLDR_TAG);
-}
-
-PCLASS_MODULE
 ClassCreate(
-    _In_ PWDF_CLASS_LIBRARY_INFO ClassLibInfo,
-    _In_ PLIBRARY_MODULE LibModule,
-    _In_ PUNICODE_STRING ServiceName)
+    _Inout_ PLIBRARY_MODULE Library,
+    _In_ PCUNICODE_STRING Service,
+    _In_opt_ PWDF_CLASS_LIBRARY_INFO Interface,
+    _Outptr_ PCLASS_LIBRARY *Class)
 {
-    PCLASS_MODULE pNewClassModule;
-    NTSTATUS status;
+    NTSTATUS Status;
 
-    pNewClassModule = ExAllocatePoolZero(NonPagedPool, sizeof(*pNewClassModule), WDFLDR_TAG);
-    if (pNewClassModule == NULL)
-        return NULL;
+    C_ASSERT(FIELD_OFFSET(CLASS_LIBRARY, Driver) == 0);
 
-    if (ClassLibInfo != NULL)
-    {
-        pNewClassModule->ImplicitlyLoaded = TRUE;
-        pNewClassModule->ClassLibraryInfo = ClassLibInfo;
-        pNewClassModule->Version.Major = ClassLibInfo->Version.Major;
-        pNewClassModule->Version.Minor = ClassLibInfo->Version.Minor;
-        pNewClassModule->Version.Build = ClassLibInfo->Version.Build;
-    }
+    Status = DriverCreate(sizeof(**Class), Service, (PVOID *)Class);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-    pNewClassModule->ClassRefCount = 1;
-    pNewClassModule->Library = LibModule;
-    ExInitializeResourceLite(&pNewClassModule->ClientsListLock);
-    InitializeListHead(&pNewClassModule->ClientsListHead);
-    InitializeListHead(&pNewClassModule->LibraryLinkage);
+    (*Class)->Library = Library;
+    KeInitializeEvent(&(*Class)->LoadLock, SynchronizationEvent, FALSE);
+    ClassSetInterface(*Class, Interface);
+    InsertHeadList(&Library->ClassList, &(*Class)->Driver.ListEntry);
 
-    pNewClassModule->Service.Buffer = ExAllocatePoolZero(PagedPool, ServiceName->MaximumLength, WDFLDR_TAG);
-    if (pNewClassModule->Service.Buffer == NULL)
-    {
-        goto clean;
-    }
-    pNewClassModule->Service.MaximumLength = ServiceName->MaximumLength;
-    RtlCopyUnicodeString(&pNewClassModule->Service, ServiceName);
-    status = GetImageName(ServiceName, &pNewClassModule->ImageName);
-
-    if (!NT_SUCCESS(status))
-    {
-        goto clean;
-    }
-
-    pNewClassModule->IsBootDriver = ServiceCheckBootStart(&pNewClassModule->Service);
-    status = GetImageInfo(&pNewClassModule->ImageName,
-                          &pNewClassModule->ImageAddress,
-                          &pNewClassModule->ImageSize);
-
-    if (NT_SUCCESS(status))
-    {
-        return pNewClassModule;
-    }
-    else
-    {
-        __DBGPRINT(("GetImageBase failed\n"));
-    }
-
-clean:
-    ClassCleanupAndFree(pNewClassModule);
-
-    return NULL;
+    return STATUS_SUCCESS;
 }
 
-PCLASS_CLIENT_MODULE
-ClassClientCreate()
+static
+VOID
+ClassLockLoad(
+    _Inout_ PCLASS_LIBRARY Class)
 {
-    PCLASS_CLIENT_MODULE pNewClassClientModule;
-
-    pNewClassClientModule = ExAllocatePoolZero(NonPagedPool, sizeof(*pNewClassClientModule), WDFLDR_TAG);
-    if (pNewClassClientModule != NULL)
-    {
-        InitializeListHead(&pNewClassClientModule->ClassLinkage);
-        InitializeListHead(&pNewClassClientModule->ClientLinkage);
-    }
-
-    return pNewClassClientModule;
+    KeWaitForSingleObject(&Class->LoadLock, Executive, KernelMode, FALSE, NULL);
 }
 
-PCLIENT_MODULE
-LibraryFindClientLocked(
-    _In_ PLIBRARY_MODULE LibModule,
-    _In_ PWDF_BIND_INFO BindInfo)
+static
+VOID
+ClassUnlockLoad(
+    _Inout_ PCLASS_LIBRARY Class)
 {
-    PCLIENT_MODULE pFoundClient;
-    PLIST_ENTRY entry;
+    KeSetEvent(&Class->LoadLock, IO_NO_INCREMENT, FALSE);
+}
 
-    for (entry = LibModule->ClientsListHead.Flink; entry != &LibModule->ClientsListHead; entry = entry->Flink)
+static
+PCLASS_LIBRARY
+ClassFind(
+    _In_ PCUNICODE_STRING Service)
+{
+    PLIBRARY_MODULE Library;
+    PCLASS_LIBRARY Class;
+
+    FOR_EACH_ENTRY(Library, &Loader.LibraryList, LIBRARY_MODULE, Driver.ListEntry)
     {
-        pFoundClient = CONTAINING_RECORD(entry, CLIENT_MODULE, LibListEntry);
-        if (pFoundClient->Info == BindInfo)
-            return pFoundClient;
+        Class = DriverFind(&Library->ClassList, Service);
+        if (Class)
+            return Class;
     }
 
     return NULL;
 }
 
+/* A class driver that comes on its own is a client of its framework library by now */
+static
 NTSTATUS
-ClassLinkInClient(
-    _In_ PCLASS_MODULE ClassModule,
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
-    _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PCLASS_CLIENT_MODULE ClassClientModule)
+ClassFindOrAdd(
+    _In_ PCUNICODE_STRING Service,
+    _In_ PWDF_CLASS_LIBRARY_INFO Interface,
+    _Outptr_ PCLASS_LIBRARY *Class,
+    _Out_ PBOOLEAN IsNew)
 {
-    PCLIENT_MODULE pClienInfo;
-    NTSTATUS status;
+    PLIBRARY_MODULE Library;
+    NTSTATUS Status = STATUS_SUCCESS;
 
-    ClassClientModule->Class = ClassModule;
-    ClassClientModule->ClientClassBindInfo = ClassBindInfo;
-    LibraryAcquireClientLock(ClassModule->Library);
-    pClienInfo = LibraryFindClientLocked(ClassModule->Library, BindInfo);
+    LoaderLock(&Loader.Lock);
 
-    if (pClienInfo != NULL)
+    *Class = ClassFind(Service);
+    *IsNew = !*Class;
+    if (*Class)
     {
-        ClassClientModule->Client = pClienInfo;
-        InsertTailList(&pClienInfo->ClassListHead, &ClassClientModule->ClassLinkage);
-    }
+        PLOADER_DRIVER Driver = &(*Class)->Driver;
 
-    LibraryReleaseClientLock(ClassModule->Library);
-
-    if (pClienInfo != NULL)
-    {
-        ClassAcquireClientLock(&ClassModule->ClientsListLock);
-        InsertTailList(&ClassModule->ClientsListHead, &ClassClientModule->ClientLinkage);
-        ClassReleaseClientLock(&ClassModule->ClientsListLock);
-        status = STATUS_SUCCESS;
+        ClassSetInterface(*Class, Interface);
+        ImageFind(&Driver->Image, &Driver->ImageBase, &Driver->ImageSize);
     }
     else
     {
-        status = STATUS_INVALID_DEVICE_STATE;
-        __DBGPRINT(("ERROR: Could not locate client from Info %p, status 0x%x\n", BindInfo, status));
+        Status = LibraryOfClient(Service, &Library);
+        if (NT_SUCCESS(Status))
+            Status = ClassCreate(Library, Service, Interface, Class);
     }
 
-    return status;
+    if (NT_SUCCESS(Status))
+        (*Class)->Driver.References++;
+
+    LoaderUnlock(&Loader.Lock);
+
+    return Status;
 }
 
 NTSTATUS
-GetClassRegistryHandle(
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
-    _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PHANDLE KeyHandle)
+ClassRegister(
+    _In_ PCUNICODE_STRING Service,
+    _In_ PWDF_CLASS_LIBRARY_INFO Interface,
+    _In_opt_ PCUNICODE_STRING DeviceName)
 {
-    UNICODE_STRING classVersions;
-    OBJECT_ATTRIBUTES objectAttributes;
-    HANDLE rootHandle = NULL;
-    HANDLE classVersionsHandle = NULL;
-    HANDLE classVersionHandle = NULL;
-    NTSTATUS status;
-    SIZE_T classNameLength;
-    SIZE_T bufferSize;
-    UNICODE_STRING objectName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Wdf\\Kmdf");
-    DECLARE_UNICODE_STRING_SIZE(versionString, 11);
+    PCLASS_LIBRARY Class;
+    BOOLEAN IsNew;
+    NTSTATUS Status;
 
-    classVersions.Length = 0;
-    classVersions.Buffer = NULL;
-    *KeyHandle = NULL;
-
-    /* Open root registry key */
-    InitializeObjectAttributes(&objectAttributes,
-                               &objectName,
-                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
-                               NULL,
-                               NULL);
-
-    status = ZwOpenKey(&rootHandle, KEY_QUERY_VALUE, &objectAttributes);
-    if (!NT_SUCCESS(status))
+    Status = ClassFindOrAdd(Service, Interface, &Class, &IsNew);
+    if (NT_SUCCESS(Status))
     {
-        __DBGPRINT(("ZwOpenKey failed for root key, status 0x%08X\n", status));
-        goto cleanup;
+        Status = DriverOpenDevice(&Class->Driver, DeviceName);
+        if (NT_SUCCESS(Status) && Interface->ClassLibraryInitialize)
+            Status = Interface->ClassLibraryInitialize();
+
+        if (!NT_SUCCESS(Status))
+        {
+            ClassSetInterface(Class, NULL);
+            DriverCloseDevice(&Class->Driver);
+            if (IsNew)
+                DriverRelease(&Class->Driver);
+        }
+
+        /* A class library that was made for a client is locked by the thread that loads it */
+        if (IsNew)
+            ClassUnlockLoad(Class);
+
+        DriverRelease(&Class->Driver);
     }
 
-    classNameLength = wcslen(ClassBindInfo->ClassName);
-    bufferSize = (classNameLength * sizeof(WCHAR)) + sizeof(L"\\Versions");
+    if (!NT_SUCCESS(Status))
+        LoaderError("The class library %wZ does not start, status 0x%x\n", Service, Status);
 
-    classVersions.Buffer = ExAllocatePoolWithTag(PagedPool, bufferSize, WDFLDR_TAG);
-    if (classVersions.Buffer == NULL)
-    {
-        status = STATUS_INSUFFICIENT_RESOURCES;
-        goto cleanup;
-    }
-
-    classVersions.MaximumLength = (USHORT)bufferSize;
-    status = RtlUnicodeStringPrintf(&classVersions, L"%s\\Versions", ClassBindInfo->ClassName);
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("RtlUnicodeStringPrintf failed, status 0x%08X\n", status));
-        goto cleanup;
-    }
-
-    InitializeObjectAttributes(&objectAttributes,
-                               &classVersions,
-                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
-                               rootHandle,
-                               NULL);
-
-    status = ZwOpenKey(&classVersionsHandle, KEY_QUERY_VALUE, &objectAttributes);
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("ZwOpenKey failed for class versions, status 0x%08X\n", status));
-        goto cleanup;
-    }
-
-    status = RtlIntegerToUnicodeString(ClassBindInfo->Version.Major, 10, &versionString);
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("RtlIntegerToUnicodeString failed for class version, status 0x%08X\n", status));
-        goto cleanup;
-    }
-
-    InitializeObjectAttributes(&objectAttributes,
-                               &versionString,
-                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
-                               classVersionsHandle,
-                               NULL);
-
-    status = ZwOpenKey(&classVersionHandle, KEY_QUERY_VALUE, &objectAttributes);
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("ZwOpenKey failed for class version, status 0x%08X\n", status));
-        goto cleanup;
-    }
-
-    status = RtlIntegerToUnicodeString(BindInfo->Version.Major, 10, &versionString);
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("RtlIntegerToUnicodeString failed for bind version, status 0x%08X\n", status));
-        goto cleanup;
-    }
-
-    InitializeObjectAttributes(&objectAttributes,
-                               &versionString,
-                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
-                               classVersionHandle,
-                               NULL);
-
-    status = ZwOpenKey(KeyHandle, KEY_QUERY_VALUE, &objectAttributes);
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("ZwOpenKey failed for bind version, status 0x%08X\n", status));
-        goto cleanup;
-    }
-
-cleanup:
-    if (classVersionHandle)
-        ZwClose(classVersionHandle);
-    if (classVersionsHandle)
-        ZwClose(classVersionsHandle);
-    if (rootHandle)
-        ZwClose(rootHandle);
-
-    if (classVersions.Buffer)
-    {
-        ExFreePoolWithTag(classVersions.Buffer, WDFLDR_TAG);
-    }
-
-    return status;
+    return Status;
 }
 
+/* The driver calls WdfRegisterClassLibrary while it is loaded, or has done so before */
+static
 NTSTATUS
-GetDefaultClassServiceName(
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
-    _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PUNICODE_STRING ServiceName)
+ClassLoad(
+    _Inout_ PCLASS_LIBRARY Class)
 {
-    SIZE_T classNameLength;
-    SIZE_T bufferSize;
-    NTSTATUS status;
+    PUNICODE_STRING Service = &Class->Driver.Service;
+    NTSTATUS Status;
 
-    /*
-     * version numbers are 2 digits each (4 chars)
-     */
-    classNameLength = wcslen(ClassBindInfo->ClassName);
-    bufferSize = (classNameLength * sizeof(WCHAR)) +
-                 (sizeof(L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\") +
-                  (4 * sizeof(WCHAR)) + sizeof(UNICODE_NULL));
+    Status = ZwLoadDriver(Service);
 
-    ServiceName->Buffer = ExAllocatePoolWithTag(PagedPool, bufferSize, WDFLDR_TAG);
-    if (ServiceName->Buffer == NULL)
+    if (!Class->Interface)
     {
-        return STATUS_INSUFFICIENT_RESOURCES;
+        if (NT_SUCCESS(Status))
+            Status = STATUS_NOT_SAFE_MODE_DRIVER;
+    }
+    else if (Status == STATUS_IMAGE_ALREADY_LOADED || Status == STATUS_OBJECT_NAME_NOT_FOUND ||
+             Status == STATUS_OBJECT_PATH_NOT_FOUND)
+    {
+        Status = STATUS_SUCCESS;
     }
 
-    ServiceName->MaximumLength = (USHORT)bufferSize;
-    status = RtlUnicodeStringPrintf(
-        ServiceName,
-        L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\%ws%02d%02d",
-        ClassBindInfo->ClassName,
-        ClassBindInfo->Version.Major,
-        BindInfo->Version.Major);
-
-    if (!NT_SUCCESS(status))
+    if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(ServiceName->Buffer, WDFLDR_TAG);
+        LoaderError("The class library %wZ is not there after loading it, status 0x%x\n", Service, Status);
+
+        ClassSetInterface(Class, NULL);
+        DriverCloseDevice(&Class->Driver);
     }
 
-    return status;
+    return Status;
 }
 
+/* The load lock is taken, and the class library has a reference for the caller */
+static
 NTSTATUS
-GetClassServicePath(
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
-    _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PUNICODE_STRING ServicePath)
+ClassFindForClient(
+    _Inout_ PLIBRARY_MODULE Library,
+    _In_ PCUNICODE_STRING Service,
+    _Outptr_ PCLASS_LIBRARY *Class,
+    _Out_ PBOOLEAN IsNew)
 {
-    NTSTATUS status;
-    HANDLE Handle = NULL;
-    PKEY_VALUE_PARTIAL_INFORMATION pKeyValPartial = NULL;
-    UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"Service");
+    NTSTATUS Status = STATUS_SUCCESS;
 
-    ServicePath->Length = 0;
-    ServicePath->Buffer = NULL;
+    LoaderLock(&Loader.Lock);
 
-    status = GetClassRegistryHandle(ClassBindInfo, BindInfo, &Handle);
+    *Class = ClassFind(Service);
+    *IsNew = !*Class;
+    if (*IsNew)
+        Status = ClassCreate(Library, Service, NULL, Class);
+    else if ((*Class)->Library != Library)
+        Status = STATUS_REVISION_MISMATCH;
 
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("ERROR: GetClassRegistryHandle failed with status 0x%x\n", status));
-    }
-    else
-    {
-        status = FxLdrQueryData(Handle, &ValueName, WDFLDR_TAG, &pKeyValPartial);
+    if (NT_SUCCESS(Status))
+        (*Class)->Driver.References++;
 
-        if (!NT_SUCCESS(status))
-        {
-            __DBGPRINT(("ERROR: QueryData failed with status 0x%x\n", status));
-        }
-        else
-        {
-            status = BuildServicePath(pKeyValPartial, ServicePath);
-        }
-    }
+    LoaderUnlock(&Loader.Lock);
 
-    if (!NT_SUCCESS(status))
-    {
-        status = GetDefaultClassServiceName(ClassBindInfo, BindInfo, ServicePath);
+    if (NT_SUCCESS(Status) && !*IsNew)
+        ClassLockLoad(*Class);
 
-        if (!NT_SUCCESS(status))
-        {
-            __DBGPRINT(("ERROR: GetDefaultClassServiceName failed, status 0x%x\n", status));
-        }
-    }
-
-    if (Handle)
-        ZwClose(Handle);
-    if (pKeyValPartial)
-        ExFreePoolWithTag(pKeyValPartial, WDFLDR_TAG);
-
-    return status;
+    return Status;
 }
 
+static
 NTSTATUS
-ReferenceClassVersion(
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
+ClassGet(
     _In_ PWDF_BIND_INFO BindInfo,
-    _Out_ PCLASS_MODULE* ClassModule)
+    _Inout_ PWDF_CLASS_BIND_INFO ClassBindInfo)
 {
-    PWDF_BIND_INFO pBindInfo;
-    PCLASS_MODULE pClassModule;
-    UNICODE_STRING driverServiceName;
-    PLIBRARY_MODULE pLibModule;
-    BOOLEAN created;
-    NTSTATUS status;
+    UNICODE_STRING Service;
+    PCLASS_LIBRARY Class;
+    BOOLEAN IsNew;
+    NTSTATUS Status;
 
-    *ClassModule = NULL;
-    pBindInfo = BindInfo;
-    created = FALSE;
-    status = GetClassServicePath(ClassBindInfo, BindInfo, &driverServiceName);
+    Status = ServiceOfClass(ClassBindInfo, BindInfo, &Service);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-    if (!NT_SUCCESS(status))
+    Status = ClassFindForClient(BindInfo->Module, &Service, &Class, &IsNew);
+    ExFreePoolWithTag(Service.Buffer, LOADER_TAG);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (!Class->Interface)
     {
-        RtlFreeUnicodeString(&driverServiceName);
-        return status;
-    }
-    FxLdrAcquireLoadedModuleLock();
-    pClassModule = FindClassByServiceNameLocked(&driverServiceName, &pLibModule);
+        /* A load that failed has taken the reference of the list away, so the next one brings it back */
+        if (!IsNew)
+            DriverReference(&Class->Driver);
 
-    if (!pLibModule)
-    {
-        pLibModule = pBindInfo->Module;
-    }
-
-    if (pLibModule == pBindInfo->Module)
-    {
-        if (pClassModule)
-        {
-            InterlockedExchangeAdd(&pClassModule->ClassRefCount, 1);
-        }
-        else
-        {
-            pClassModule = ClassCreate(NULL, pLibModule, &driverServiceName);
-
-            if (pClassModule)
-            {
-                InterlockedExchangeAdd(&pClassModule->ClassRefCount, 1);
-                LibraryAddToClassListLocked(pLibModule, pClassModule);
-                created = TRUE;
-            }
-            else
-            {
-                status = STATUS_INSUFFICIENT_RESOURCES;
-            }
-        }
-    }
-    else
-    {
-        status = STATUS_REVISION_MISMATCH;
-
-        __DBGPRINT(("class %S bound to library %p,client bound to library %p, status 0x%x\n",
-                ClassBindInfo->ClassName,
-                pLibModule,
-                pBindInfo->Module,
-                status));
-    }
-    FxLdrReleaseLoadedModuleLock();
-
-    if (!created)
-    {
-        if (!NT_SUCCESS(status))
-            goto clean;
-
-        ClassBindInfo->ClassModule = pClassModule;
-        *ClassModule = pClassModule;
+        Status = ClassLoad(Class);
+        if (!NT_SUCCESS(Status))
+            DriverRelease(&Class->Driver);
     }
 
-    /* Class logic: Only call ZwLoadDriver if:
-     * 1. Class module was newly created, OR
-     * 2. Class module exists but has no ClassLibraryInfo
-     */
-    if (created || (pClassModule && !pClassModule->ClassLibraryInfo))
+    if (NT_SUCCESS(Status))
     {
-
-        status = ZwLoadDriver(&driverServiceName);
-        if (!NT_SUCCESS(status))
-        {
-
-            if (status == STATUS_OBJECT_PATH_NOT_FOUND ||
-                status == STATUS_OBJECT_NAME_NOT_FOUND ||
-                status == STATUS_IMAGE_ALREADY_LOADED)
-            {
-                /* Driver might already be loaded as boot driver - UCX*/
-                status = STATUS_SUCCESS;
-            }
-        }
-        else if (pClassModule && !pClassModule->ClassLibraryInfo)
-        {
-            status = STATUS_DRIVER_INTERNAL_ERROR;
-        }
-    }
-    else
-    {
-        /* Class module exists and has ClassLibraryInfo - skip ZwLoadDriver */
-        status = STATUS_SUCCESS;
+        InterlockedIncrement(&Class->Driver.Clients);
+        ClassBindInfo->ClassModule = Class;
     }
 
-    /* Always set the class module regardless of ZwLoadDriver result (Again.. UCX) */
-    if (pClassModule && NT_SUCCESS(status))
-    {
-        ClassBindInfo->ClassModule = pClassModule;
-        *ClassModule = pClassModule;
-
-        InterlockedExchangeAdd(&pClassModule->ClientRefCount, 1);
-        goto exit_success;
-    }
-
-clean:
-    if (pClassModule && InterlockedExchangeAdd(&pClassModule->ClassRefCount, -1) == 1)
-        ClassCleanupAndFree(pClassModule);
-
-exit_success:
-
-    RtlFreeUnicodeString(&driverServiceName);
-
-    return status;
+    ClassUnlockLoad(Class);
+    DriverRelease(&Class->Driver);
+    return Status;
 }
 
+static
+NTSTATUS
+ClassAddUse(
+    _Inout_ PCLASS_LIBRARY Class,
+    _In_ PWDF_BIND_INFO BindInfo,
+    _In_ PCLASS_USE Use)
+{
+    PERESOURCE LibraryLock = &Class->Library->Driver.ClientLock;
+    PLIBRARY_CLIENT Client;
+
+    LoaderLock(LibraryLock);
+    Client = LibraryFindClient(Class->Library, BindInfo);
+    if (Client)
+        InsertTailList(&Client->UseList, &Use->InClient);
+    LoaderUnlock(LibraryLock);
+
+    if (!Client)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    LoaderLock(&Class->Driver.ClientLock);
+    InsertTailList(&Class->Driver.ClientList, &Use->InClass);
+    LoaderUnlock(&Class->Driver.ClientLock);
+
+    return STATUS_SUCCESS;
+}
+
+static
 VOID
-ClassUnload(
-    _In_ PCLASS_MODULE ClassModule,
-    _In_ BOOLEAN RemoveFromList)
-{
-    PCLASS_MODULE pClassModule;
-    PWDF_CLASS_LIBRARY_INFO pClassLibInfo;
-    NTSTATUS status;
-
-    pClassModule = ClassModule;
-    pClassLibInfo = ClassModule->ClassLibraryInfo;
-
-    if (pClassLibInfo && pClassLibInfo->ClassLibraryDeinitialize)
-    {
-        __DBGPRINT(("calling ClassLibraryDeinitialize (%p)\n",
-                ClassModule->ClassLibraryInfo->ClassLibraryDeinitialize));
-
-        ClassModule->ClassLibraryInfo->ClassLibraryDeinitialize();
-    }
-
-    __DBGPRINT(("Unload class library %wZ\n", &ClassModule->Service));
-
-    ClassClose(ClassModule);
-    status = ZwUnloadDriver(&ClassModule->Service);
-
-    if (!NT_SUCCESS(status))
-    {
-        __DBGPRINT(("unload of class %wZ returned 0x%x (this may not be a true error if someone else attempted to "
-            "stop the service first)\n",
-            &pClassModule->Service,
-            status));
-    }
-
-    if (RemoveFromList)
-        ClassRemoveFromLibraryList(pClassModule);
-}
-
-PCLASS_MODULE
-FindClassByServiceNameLocked(
-    _In_ PUNICODE_STRING ServicePath,
-    _Out_ PLIBRARY_MODULE* LibModule)
-{
-    PLIST_ENTRY libEntry;
-    PLIBRARY_MODULE pLibModule;
-    PLIST_ENTRY classEntry;
-    PCLASS_MODULE pClassModule;
-    UNICODE_STRING needleName;
-
-    GetNameFromPath(ServicePath, &needleName);
-
-    if (IsListEmpty(&WdfLdrGlobals.LoadedModulesList))
-    {
-        goto end;
-    }
-
-    for (libEntry = WdfLdrGlobals.LoadedModulesList.Flink;
-         libEntry != &WdfLdrGlobals.LoadedModulesList;
-         libEntry = libEntry->Flink)
-    {
-        pLibModule = CONTAINING_RECORD(libEntry, LIBRARY_MODULE, LibraryListEntry);
-
-        for (classEntry = pLibModule->ClassListHead.Flink;
-             classEntry != &pLibModule->ClassListHead;
-             classEntry = classEntry->Flink)
-        {
-            UNICODE_STRING haystackName;
-            pClassModule = CONTAINING_RECORD(classEntry, CLASS_MODULE, LibraryLinkage);
-            GetNameFromPath(&pClassModule->Service, &haystackName);
-
-            if (RtlEqualUnicodeString(&needleName, &haystackName, TRUE))
-            {
-                if (LibModule != NULL)
-                {
-                    *LibModule = pLibModule;
-                }
-
-                return pClassModule;
-            }
-        }
-    }
-
-end:
-    if (LibModule != NULL)
-        *LibModule = NULL;
-
-    return NULL;
-}
-
-PLIST_ENTRY
-LibraryUnloadClasses(
-    _In_ PLIBRARY_MODULE LibModule)
-{
-    PLIST_ENTRY classListHead;
-    PLIST_ENTRY entry;
-    PCLASS_MODULE pClassModule;
-    LIST_ENTRY removedList;
-
-    InitializeListHead(&removedList);
-    classListHead = &LibModule->ClassListHead;
-
-    if (IsListEmpty(classListHead))
-        return classListHead;
-
-    while (!IsListEmpty(classListHead))
-    {
-        entry = RemoveHeadList(classListHead);
-        InsertTailList(&removedList, entry);
-    }
-
-    while (!IsListEmpty(&removedList))
-    {
-        entry = RemoveHeadList(&removedList);
-        InitializeListHead(entry);
-        pClassModule = CONTAINING_RECORD(entry, CLASS_MODULE, LibraryLinkage);
-
-        __DBGPRINT(("Unload class library %wZ (%p)\n", &pClassModule->Service, pClassModule));
-
-        ClassUnload(pClassModule, 0);
-        if (InterlockedExchangeAdd(&pClassModule->ClassRefCount, -1) == 1)
-            ClassCleanupAndFree(pClassModule);
-    }
-
-    return classListHead;
-}
-
-PLIST_ENTRY
-LibraryAddToClassListLocked(
-    _In_ PLIBRARY_MODULE LibModule,
-    _In_ PCLASS_MODULE ClassModule)
-{
-    PLIST_ENTRY result;
-
-    if (!LibModule || !ClassModule)
-        return NULL;
-
-    result = &ClassModule->LibraryLinkage;
-    InsertHeadList(&LibModule->ClassListHead, &ClassModule->LibraryLinkage);
-
-    DPRINT_VERBOSE(("Added class %wZ to library %wZ\n",
-                   &ClassModule->Service, &LibModule->ServicePath));
-
-    return result;
-}
-
-VOID
-ClassRemoveFromLibraryList(
-    _In_ PCLASS_MODULE ClassModule)
-{
-    PLIST_ENTRY libLinkEntry;
-    BOOLEAN removed;
-
-    FxLdrAcquireLoadedModuleLock();
-    libLinkEntry = &ClassModule->LibraryLinkage;
-
-    if (IsListEmpty(libLinkEntry))
-    {
-        removed = FALSE;
-    }
-    else
-    {
-        RemoveEntryList(libLinkEntry);
-        InitializeListHead(libLinkEntry);
-        removed = TRUE;
-    }
-    FxLdrReleaseLoadedModuleLock();
-
-    if (removed)
-    {
-        if (InterlockedExchangeAdd(&ClassModule->ClassRefCount, -1) == 1)
-            ClassCleanupAndFree(ClassModule);
-    }
-}
-
-VOID
-ClassUnlinkClient(
-    _In_ PCLASS_MODULE ClassModule,
+ClassRemoveUse(
+    _Inout_ PCLASS_LIBRARY Class,
     _In_ PWDF_CLASS_BIND_INFO ClassBindInfo)
 {
-    PCLASS_CLIENT_MODULE client;
-    PLIST_ENTRY entry;
+    PERESOURCE LibraryLock = &Class->Library->Driver.ClientLock;
+    PLIST_ENTRY List = &Class->Driver.ClientList;
+    PCLASS_USE Use;
+    BOOLEAN Found = FALSE;
 
-    client = NULL;
-    ClassAcquireClientLock(&ClassModule->ClientsListLock);
-
-    for (entry = ClassModule->ClientsListHead.Flink;
-        entry != &ClassModule->ClientsListHead;
-        entry = entry->Flink)
+    LoaderLock(&Class->Driver.ClientLock);
+    FOR_EACH_ENTRY(Use, List, CLASS_USE, InClass)
     {
-        client = CONTAINING_RECORD(entry, CLASS_CLIENT_MODULE, ClientLinkage);
-        if (client->ClientClassBindInfo == ClassBindInfo)
+        Found = Use->BindInfo == ClassBindInfo;
+        if (Found)
         {
-            RemoveEntryList(&client->ClientLinkage);
-            InitializeListHead(&client->ClientLinkage);
+            RemoveEntryList(&Use->InClass);
             break;
         }
-
-        client = NULL;
     }
+    LoaderUnlock(&Class->Driver.ClientLock);
 
-    ClassReleaseClientLock(&ClassModule->ClientsListLock);
+    /* A bind that failed early has nothing to remove */
+    if (!Found)
+        return;
 
-    if (client != NULL)
-    {
-        LibraryAcquireClientLock(ClassModule->Library);
-        RemoveEntryList(&client->ClassLinkage);
-        InitializeListHead(&client->ClassLinkage);
-        LibraryReleaseClientLock(ClassModule->Library);
-        ExFreePoolWithTag(client, WDFLDR_TAG);
-    }
+    LoaderLock(LibraryLock);
+    RemoveEntryList(&Use->InClient);
+    LoaderUnlock(LibraryLock);
+
+    ExFreePoolWithTag(Use, LOADER_TAG);
 }
 
-VOID
-NTAPI
-ClassAddReference(
-    _In_ PCLASS_MODULE ClassModule)
-{
-    InterlockedIncrement(&ClassModule->ClassRefCount);
-    DPRINT_VERBOSE(("Added reference to class %wZ, RefCount=%d\n",
-                   &ClassModule->Service, ClassModule->ClassRefCount));
-}
-
-VOID
-ClassReleaseClientReference(
-    _In_ PCLASS_MODULE ClassModule)
-{
-    int refs;
-
-    refs = InterlockedDecrement(&ClassModule->ClientRefCount);
-
-    /*
-     * Class-library callbacks can remain attached to framework objects after
-     * the last client unbinds. Keep the registered class loaded until the WDF
-     * library itself tears its class list down in LibraryUnloadClasses().
-     */
-    __DBGPRINT(("Dereference module %wZ, %d client references left\n",
-               &ClassModule->Service, refs));
-}
-
-VOID
-DereferenceClassVersion(
-    _In_ PWDF_CLASS_BIND_INFO ClassBindInfo,
+NTSTATUS
+ClassAddClient(
     _In_ PWDF_BIND_INFO BindInfo,
-    _In_ PWDF_COMPONENT_GLOBALS Globals)
+    _In_ PWDF_COMPONENT_GLOBALS Globals,
+    _Inout_ PWDF_CLASS_BIND_INFO ClassBindInfo)
 {
-    PCLASS_MODULE pClassModule;
+    PCLASS_LIBRARY Class;
+    PCLASS_USE Use;
+    NTSTATUS Status;
 
-    UNREFERENCED_PARAMETER(BindInfo);
-    pClassModule = ClassBindInfo->ClassModule;
+    Use = ExAllocatePoolZero(NonPagedPool, sizeof(*Use), LOADER_TAG);
+    if (!Use)
+        return STATUS_INSUFFICIENT_RESOURCES;
 
-    if (pClassModule)
+    Use->BindInfo = ClassBindInfo;
+
+    Status = ClassGet(BindInfo, ClassBindInfo);
+    if (!NT_SUCCESS(Status))
     {
-        if (pClassModule->ClassLibraryInfo &&
-            pClassModule->ClassLibraryInfo->ClassLibraryUnbindClient)
-        {
-            pClassModule->ClassLibraryInfo->ClassLibraryUnbindClient(ClassBindInfo, Globals);
-        }
-        ClassUnlinkClient(pClassModule, ClassBindInfo);
-        ClassReleaseClientReference(pClassModule);
-        ClassBindInfo->ClassModule = NULL;
+        ExFreePoolWithTag(Use, LOADER_TAG);
+        return Status;
+    }
+
+    Class = ClassBindInfo->ClassModule;
+
+    Status = ClassAddUse(Class, BindInfo, Use);
+    if (!NT_SUCCESS(Status))
+        ExFreePoolWithTag(Use, LOADER_TAG);
+    else if (Class->Interface)
+        Status = Class->Interface->ClassLibraryBindClient(ClassBindInfo, Globals);
+    else
+        Status = STATUS_DRIVER_INTERNAL_ERROR;
+
+    if (!NT_SUCCESS(Status))
+    {
+        LoaderError("The class library %S does not take the client, status 0x%x\n", ClassBindInfo->ClassName, Status);
+        ClassRemoveClient(Globals, ClassBindInfo);
+    }
+
+    return Status;
+}
+
+/* TODO: unload a class library that is no boot driver with its last client; it stays until its library goes */
+VOID
+ClassRemoveClient(
+    _In_ PWDF_COMPONENT_GLOBALS Globals,
+    _Inout_ PWDF_CLASS_BIND_INFO ClassBindInfo)
+{
+    PCLASS_LIBRARY Class = ClassBindInfo->ClassModule;
+    LONG Clients;
+
+    if (!Class)
+        return;
+
+    if (Class->Interface && Class->Interface->ClassLibraryUnbindClient)
+        Class->Interface->ClassLibraryUnbindClient(ClassBindInfo, Globals);
+
+    ClassRemoveUse(Class, ClassBindInfo);
+
+    Clients = InterlockedDecrement(&Class->Driver.Clients);
+    ASSERT(Clients >= 0);
+    LoaderDetail("The class library %wZ has %d clients left\n", &Class->Driver.Service, Clients);
+
+    ClassBindInfo->ClassModule = NULL;
+}
+
+/* One that was started at boot stays loaded, only the loader forgets it */
+static
+VOID
+ClassUnload(
+    _Inout_ PCLASS_LIBRARY Class)
+{
+    PWDF_CLASS_LIBRARY_INFO Interface = Class->Interface;
+
+    if (Class->Driver.IsBootStart)
+        return;
+
+    if (Interface && Interface->ClassLibraryDeinitialize)
+        Interface->ClassLibraryDeinitialize();
+
+    ClassSetInterface(Class, NULL);
+    DriverUnload(&Class->Driver);
+}
+
+VOID
+ClassUnloadAll(
+    _Inout_ PLIBRARY_MODULE Library)
+{
+    while (!IsListEmpty(&Library->ClassList))
+    {
+        PCLASS_LIBRARY Class = CONTAINING_RECORD(RemoveHeadList(&Library->ClassList), CLASS_LIBRARY, Driver.ListEntry);
+
+        InitializeListHead(&Class->Driver.ListEntry);
+        ClassUnload(Class);
+        DriverRelease(&Class->Driver);
     }
 }

@@ -2317,9 +2317,18 @@ static BOOL HTTP_KeepAlive(http_request_t *request)
         *szVersion = 0;
 
     dwBufferSize = sizeof(szConnectionResponse);
+#ifdef __LIBERNT__
+    if (HTTP_HttpQueryInfoW(request, HTTP_QUERY_PROXY_CONNECTION, szConnectionResponse, &dwBufferSize, NULL) != ERROR_SUCCESS)
+    {
+        dwBufferSize = sizeof(szConnectionResponse);
+        if (HTTP_HttpQueryInfoW(request, HTTP_QUERY_CONNECTION, szConnectionResponse, &dwBufferSize, NULL) != ERROR_SUCCESS)
+            *szConnectionResponse = 0;
+    }
+#else
     if (HTTP_HttpQueryInfoW(request, HTTP_QUERY_PROXY_CONNECTION, szConnectionResponse, &dwBufferSize, NULL) != ERROR_SUCCESS &&
         HTTP_HttpQueryInfoW(request, HTTP_QUERY_CONNECTION, szConnectionResponse, &dwBufferSize, NULL) != ERROR_SUCCESS)
         *szConnectionResponse = 0;
+#endif
 
     return has_keep_alive(szVersion, szConnectionResponse);
 }
@@ -4303,6 +4312,14 @@ static DWORD HTTP_HttpQueryInfoW(http_request_t *request, DWORD dwInfoLevel,
     if (!request_only && request->awaiting_response)
         return ERROR_INTERNET_INCORRECT_HANDLE_STATE;
 
+    if (dwInfoLevel & HTTP_QUERY_FLAG_NUMBER64)
+    {
+        if (dwInfoLevel & (HTTP_QUERY_FLAG_NUMBER | HTTP_QUERY_FLAG_SYSTEMTIME))
+            return ERROR_INVALID_PARAMETER;
+        if (level != HTTP_QUERY_CONTENT_LENGTH && level != HTTP_QUERY_CUSTOM)
+            return ERROR_HTTP_INVALID_QUERY_REQUEST;
+    }
+
 #endif
     EnterCriticalSection( &request->headers_section );
 
@@ -4470,7 +4487,11 @@ static DWORD HTTP_HttpQueryInfoW(http_request_t *request, DWORD dwInfoLevel,
 
             size = swprintf(buf, ARRAY_SIZE(buf), L"%u", request->status_code) * sizeof(WCHAR);
 
+#ifdef __LIBERNT__
+            if(size + sizeof(WCHAR) <= *lpdwBufferLength) {
+#else
             if(size <= *lpdwBufferLength) {
+#endif
                 memcpy(lpBuffer, buf, size+sizeof(WCHAR));
             }else {
                 size += sizeof(WCHAR);
@@ -4503,17 +4524,58 @@ static DWORD HTTP_HttpQueryInfoW(http_request_t *request, DWORD dwInfoLevel,
     }
 
     /* coalesce value to requested type */
-    if (dwInfoLevel & HTTP_QUERY_FLAG_NUMBER && lpBuffer)
+#ifdef __LIBERNT__
+    if (dwInfoLevel & HTTP_QUERY_FLAG_NUMBER64)
     {
-        unsigned long value;
+        const WCHAR *digits = lphttpHdr->lpszValue;
+        ULONGLONG value;
 
-        if (*lpdwBufferLength != sizeof(DWORD))
+        if (!lpBuffer || *lpdwBufferLength < sizeof(value))
+        {
+            *lpdwBufferLength = sizeof(value);
+            LeaveCriticalSection( &request->headers_section );
+            return ERROR_INSUFFICIENT_BUFFER;
+        }
+
+        errno = 0;
+        value = *digits >= '0' && *digits <= '9' ? _wcstoui64( digits, NULL, 10 ) : 0;
+        if (errno == ERANGE)
         {
             LeaveCriticalSection( &request->headers_section );
             return ERROR_HTTP_INVALID_HEADER;
         }
 
+        memcpy( lpBuffer, &value, sizeof(value) );
+        *lpdwBufferLength = sizeof(value);
+        TRACE(" returning number: %I64u\n", value);
+    }
+    else
+#endif
+    if (dwInfoLevel & HTTP_QUERY_FLAG_NUMBER && lpBuffer)
+    {
+        unsigned long value;
+
+#ifdef __LIBERNT__
+        if (*lpdwBufferLength < sizeof(DWORD))
+        {
+            *lpdwBufferLength = sizeof(DWORD);
+            LeaveCriticalSection( &request->headers_section );
+            return ERROR_INSUFFICIENT_BUFFER;
+        }
+#else
+        if (*lpdwBufferLength != sizeof(DWORD))
+        {
+            LeaveCriticalSection( &request->headers_section );
+            return ERROR_HTTP_INVALID_HEADER;
+        }
+#endif
+
         errno = 0;
+#ifdef __LIBERNT__
+        if (*lphttpHdr->lpszValue < '0' || *lphttpHdr->lpszValue > '9')
+            value = 0;
+        else
+#endif
         value = wcstoul( lphttpHdr->lpszValue, NULL, 10 );
         if (value > UINT_MAX || (value == ULONG_MAX && errno == ERANGE))
         {
@@ -4522,6 +4584,9 @@ static DWORD HTTP_HttpQueryInfoW(http_request_t *request, DWORD dwInfoLevel,
         }
 
         *(DWORD *)lpBuffer = value;
+#ifdef __LIBERNT__
+        *lpdwBufferLength = sizeof(DWORD);
+#endif
         TRACE(" returning number: %lu\n", *(DWORD *)lpBuffer);
     }
     else if (dwInfoLevel & HTTP_QUERY_FLAG_SYSTEMTIME && lpBuffer)
@@ -4734,9 +4799,30 @@ BOOL WINAPI HttpQueryInfoA(HINTERNET hHttpRequest, DWORD dwInfoLevel,
 
     TRACE("%p %lx\n", hHttpRequest, dwInfoLevel);
 
+#ifdef __LIBERNT__
+    if (dwInfoLevel & (HTTP_QUERY_FLAG_NUMBER | HTTP_QUERY_FLAG_NUMBER64 | HTTP_QUERY_FLAG_SYSTEMTIME))
+#else
     if((dwInfoLevel & HTTP_QUERY_FLAG_NUMBER) ||
        (dwInfoLevel & HTTP_QUERY_FLAG_SYSTEMTIME))
+#endif
     {
+#ifdef __LIBERNT__
+        if (lpBuffer && (dwInfoLevel & HTTP_QUERY_HEADER_MASK) == HTTP_QUERY_CUSTOM)
+        {
+            len = MultiByteToWideChar( CP_ACP, 0, lpBuffer, -1, NULL, 0 ) * sizeof(WCHAR);
+            bufferW = malloc( max( len, sizeof(SYSTEMTIME) ) );
+            if (!bufferW)
+            {
+                SetLastError( ERROR_OUTOFMEMORY );
+                return FALSE;
+            }
+            MultiByteToWideChar( CP_ACP, 0, lpBuffer, -1, bufferW, len / sizeof(WCHAR) );
+            result = HttpQueryInfoW( hHttpRequest, dwInfoLevel, bufferW, lpdwBufferLength, lpdwIndex );
+            if (result) memcpy( lpBuffer, bufferW, *lpdwBufferLength );
+            free( bufferW );
+            return result;
+        }
+#endif
         return HttpQueryInfoW( hHttpRequest, dwInfoLevel, lpBuffer,
                                lpdwBufferLength, lpdwIndex );
     }
@@ -4880,6 +4966,16 @@ static DWORD HTTP_HandleRedirect(http_request_t *request, WCHAR *url)
 
     INTERNET_SendCallback(&request->hdr, request->hdr.dwContext, INTERNET_STATUS_REDIRECT,
                           url, (url_len + 1) * sizeof(WCHAR));
+
+#ifdef __LIBERNT__
+    if(urlComponents.dwUrlPathLength)
+    {
+        const WCHAR *fragment = wcschr(urlComponents.lpszUrlPath, '#');
+
+        if(fragment)
+            urlComponents.dwUrlPathLength = fragment - urlComponents.lpszUrlPath;
+    }
+#endif
 
     if(urlComponents.dwHostNameLength) {
         BOOL custom_port = FALSE;
@@ -5570,6 +5666,9 @@ static DWORD open_http_connection(http_request_t *request, BOOL *reusing)
 {
     server_t *server;
     netconn_t *netconn = NULL;
+#ifdef __LIBERNT__
+    netconn_t *iter, *next;
+#endif
     DWORD res;
 
     if (request->netconn)
@@ -5600,9 +5699,11 @@ static DWORD open_http_connection(http_request_t *request, BOOL *reusing)
     EnterCriticalSection(&connection_pool_cs);
 
 #ifdef __LIBERNT__
-    server = request->proxy ? request->proxy : request->server;
-    while(!list_empty(&server->conn_pool)) {
-        netconn = LIST_ENTRY(list_head(&server->conn_pool), netconn_t, pool_entry);
+    server = request->proxy && !(request->hdr.dwFlags & INTERNET_FLAG_SECURE) ? request->proxy : request->server;
+    LIST_FOR_EACH_ENTRY_SAFE(iter, next, &server->conn_pool, netconn_t, pool_entry) {
+        if(iter->proxy != request->proxy)
+            continue;
+        netconn = iter;
 #else
     while(!list_empty(&request->server->conn_pool)) {
         netconn = LIST_ENTRY(list_head(&request->server->conn_pool), netconn_t, pool_entry);
@@ -5638,6 +5739,9 @@ static DWORD open_http_connection(http_request_t *request, BOOL *reusing)
         return res;
     }
 
+#ifdef __LIBERNT__
+    netconn->proxy = request->proxy;
+#endif
     request->netconn = netconn;
     *reusing = FALSE;
     TRACE("Created connection to %s: %p\n", debugstr_w(request->server->name), netconn);

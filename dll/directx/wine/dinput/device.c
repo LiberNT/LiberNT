@@ -1247,7 +1247,9 @@ static HRESULT check_property( struct dinput_device *impl, const GUID *guid, con
 
         case (DWORD_PTR)DIPROP_FFLOAD:
             if (!(impl->caps.dwFlags & DIDC_FORCEFEEDBACK)) return DIERR_UNSUPPORTED;
+#ifndef __LIBERNT__
             if (!is_exclusively_acquired( impl )) return DIERR_NOTEXCLUSIVEACQUIRED;
+#endif
             /* fallthrough */
         case (DWORD_PTR)DIPROP_PRODUCTNAME:
         case (DWORD_PTR)DIPROP_INSTANCENAME:

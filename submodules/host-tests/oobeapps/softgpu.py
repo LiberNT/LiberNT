@@ -67,12 +67,12 @@ class BasicRender(unittest.TestCase):
             script = Path(directory) / "config.cmake"
             script.write_text(f'''cmake_minimum_required(VERSION 3.24)
 include(CMakeDependentOption)
-set(REACTOS_SOURCE_DIR "{source.as_posix()}")
+set(LIBERNT_SOURCE_DIR "{source.as_posix()}")
 set(ARCH amd64)
 set(CMAKE_C_COMPILER_ID Clang)
 set(ENABLE_WOW64 ON)
 set(MESA_LLVMPIPE_WOW64_PAYLOAD "local-i386.zip")
-include("${{REACTOS_SOURCE_DIR}}/sdk/cmake/config.cmake")
+include("${{LIBERNT_SOURCE_DIR}}/sdk/cmake/config.cmake")
 ''')
             result = subprocess.run(["cmake", "-P", script], cwd=directory, text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
@@ -82,7 +82,7 @@ include("${{REACTOS_SOURCE_DIR}}/sdk/cmake/config.cmake")
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / "loader.cmake"
             script.write_text('function(add_subdirectory)\nendfunction()\n'
-                              'set(REACTOS_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}")\n'
+                              'set(LIBERNT_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}")\n'
                               f'include("{source.as_posix()}/dll/win32/CMakeLists.txt")\n')
             for option in ("SOFTGPU_D3D_PAYLOAD", "MESA_SWCORE_BUILTIN", "ENABLE_MESA_LLVMPIPE"):
                 with self.subTest(option=option):
@@ -156,7 +156,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {WScript});
                         dest, _, origin = line.partition("=")
                         entries.setdefault(dest.lower(), []).append((suffix, Path(origin)))
                 for directory, root in (("system32", build), ("syswow64", build / "_wow64_i386")):
-                    prefix = f"reactos/{directory}/"
+                    prefix = f"libernt/{directory}/"
                     loaders = entries.get(prefix + "vulkan-1.dll", [])
                     if not loaders and (prefix + "kernel32.dll" not in entries or
                                         not (source / "submodules/mesa/include/vulkan/vulkan.h").exists()):
@@ -183,8 +183,8 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {WScript});
             return cache.get(name + ":BOOL", "").upper() in ("ON", "TRUE", "1", "YES", "Y")
         wow_zip = shared and enabled("ENABLE_WOW64")
         images = {}
-        system = "reactos/system32/"
-        wow = "reactos/syswow64/"
+        system = "libernt/system32/"
+        wow = "libernt/syswow64/"
         drivers = ("mesa_swcore.dll", "softgpud3d.dll", "softgpud3d12.dll",
                    "mesa_llvmpipe.dll", "vulkan_lvp.dll", "lvp_icd.json")
         core = system + "mesa_swcore.dll"
@@ -226,10 +226,10 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {WScript});
         runtimes = ("dxgi.dll", "d3d10.dll", "d3d10_1.dll", "d3d10core.dll", "d3d11.dll", "d3d12.dll",
                     "opengl32.dll", "vulkan-1.dll", "drivers/BasicDisplay.sys", "drivers/BasicRender.sys")
         required = {system + name for name in runtimes}
-        required.add("reactos/3rdParty/mesa-llvmpipe-licenses.zip")
+        required.add("libernt/3rdParty/mesa-llvmpipe-licenses.zip")
         if wow_zip:
-            required.add("reactos/3rdParty/mesa-llvmpipe-wow64-licenses.zip")
-            required.update("reactos/SysWOW64/" + name for name in runtimes if name.endswith(".dll"))
+            required.add("libernt/3rdParty/mesa-llvmpipe-wow64-licenses.zip")
+            required.update("libernt/SysWOW64/" + name for name in runtimes if name.endswith(".dll"))
         for image, files in images.items():
             with self.subTest(image=image):
                 for name in drivers:
@@ -307,12 +307,12 @@ vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {WScript});
             tmp = Path(directory)
             script = tmp / "release.cmake"
             script.write_text(f'''cmake_minimum_required(VERSION 3.24)
-set(REACTOS_SOURCE_DIR "{source.as_posix()}")
-set(REACTOS_BINARY_DIR "${{CMAKE_CURRENT_LIST_DIR}}")
+set(LIBERNT_SOURCE_DIR "{source.as_posix()}")
+set(LIBERNT_BINARY_DIR "${{CMAKE_CURRENT_LIST_DIR}}")
 set(ARCH amd64)
 set(ENABLE_WOW64 ON)
 set(BASICRENDER_RELEASE 1-test)
-include("${{REACTOS_SOURCE_DIR}}/submodules/payload-download.cmake")
+include("${{LIBERNT_SOURCE_DIR}}/submodules/payload-download.cmake")
 function(libernt_download_payload repo tag name path hash error)
     file(SHA256 "${{path}}" actual)
     if(NOT tag STREQUAL "basicrender-1-test" OR NOT actual STREQUAL hash)
@@ -324,7 +324,7 @@ function(add_cd_file)
 endfunction()
 function(add_registry_inf)
 endfunction()
-include("${{REACTOS_SOURCE_DIR}}/submodules/mesa-llvmpipe-payload.cmake")
+include("${{LIBERNT_SOURCE_DIR}}/submodules/mesa-llvmpipe-payload.cmake")
 if(NOT MESA_SWCORE_BUILTIN OR NOT MESA_SWCORE_WOW64)
     message(FATAL_ERROR "Missing BasicRender ABI")
 endif()

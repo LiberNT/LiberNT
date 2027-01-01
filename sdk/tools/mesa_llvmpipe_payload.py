@@ -14,18 +14,18 @@ import zipfile
 CACHE_KEYS = (
     "CMAKE_TOOLCHAIN_FILE",
     "CMAKE_MAKE_PROGRAM",
-    "REACTOS_CLANG_LLVM_MINGW_ROOT",
+    "LIBERNT_CLANG_LLVM_MINGW_ROOT",
     "MESA_LIBERNT_SDK",
     "Python3_EXECUTABLE",
     "BISON_EXECUTABLE",
     "FLEX_EXECUTABLE",
-    "REACTOS_SDK_ARCH",
-    "REACTOS_SDK_TRIPLE",
-    "REACTOS_SDK_ARCH_FLAGS",
-    "REACTOS_SDK_SOURCE_DIR",
-    "REACTOS_SDK_BUILD_DIR",
-    "REACTOS_SDK_LIBDIR",
-    "REACTOS_SDK_CXX_RUNTIME",
+    "LIBERNT_SDK_ARCH",
+    "LIBERNT_SDK_TRIPLE",
+    "LIBERNT_SDK_ARCH_FLAGS",
+    "LIBERNT_SDK_SOURCE_DIR",
+    "LIBERNT_SDK_BUILD_DIR",
+    "LIBERNT_SDK_LIBDIR",
+    "LIBERNT_SDK_CXX_RUNTIME",
     "MESA_LIBERNT_SOURCE_DIR",
     "MESA_LIBERNT_BUILD_DIR",
     "MESA_ARCH",
@@ -149,7 +149,7 @@ def main():
     licenses = os.path.join(stage, "licenses")
     os.makedirs(system32)
     os.makedirs(licenses)
-    strip = os.path.join(cache["REACTOS_CLANG_LLVM_MINGW_ROOT"][1], "bin", "llvm-strip")
+    strip = os.path.join(cache["LIBERNT_CLANG_LLVM_MINGW_ROOT"][1], "bin", "llvm-strip")
     for path in (wgl, os.path.join(native_work, LVP_DLL), os.path.join(native_work, SOFTGPU_D3D_DLL),
                  os.path.join(native_work, SOFTGPU_D3D12_DLL)):
         target = os.path.join(system32, os.path.basename(path))

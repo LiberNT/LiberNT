@@ -162,6 +162,7 @@ KiPopDpc(
     Entry = DpcData->DpcList.ListHead.Next;
     if (Entry == NULL)
     {
+        KI_SMP_CHECK(KiCheckDpcQueue(DpcData));
         KeReleaseSpinLockFromDpcLevel(KiDpcQueueLock(DpcData));
         KeLowerIrql(OldIrql);
         return NULL;
@@ -191,6 +192,7 @@ KiPopDpc(
      */
     WritePointerRelease(&Dpc->DpcData, NULL);
 
+    KI_SMP_CHECK(KiCheckDpcQueue(DpcData));
     KeReleaseSpinLockFromDpcLevel(KiDpcQueueLock(DpcData));
     KeLowerIrql(OldIrql);
     return Dpc;
@@ -261,6 +263,7 @@ KiDpcThreadRoutine(
             KeAcquireSpinLockAtDpcLevel(KiDpcQueueLock(DpcData));
             KiClearDpcThreadState(Prcb);
             Empty = (BOOLEAN)(DpcData->DpcQueueDepth == 0);
+            KI_SMP_CHECK(KiCheckDpcQueue(DpcData));
             KeReleaseSpinLockFromDpcLevel(KiDpcQueueLock(DpcData));
             KeLowerIrql(OldIrql);
         } while (!Empty);
@@ -429,6 +432,7 @@ KeInsertQueueDpc(
 
     ASSERT_DPC(Dpc);
 
+    KI_SMP_CHECK(KiSmpJitter(KiJitterInsertDpc));
     OldIrql = KfRaiseIrql(HIGH_LEVEL);
     CurrentPrcb = KeGetCurrentPrcb();
 
@@ -500,6 +504,7 @@ KeInsertQueueDpc(
         Inserted = TRUE;
     }
 
+    KI_SMP_CHECK(KiCheckDpcQueue(DpcData));
     KeReleaseSpinLockFromDpcLevel(KiDpcQueueLock(DpcData));
 
     if (NeedThread)
@@ -557,6 +562,7 @@ KeRemoveQueueDpcEx(
 
     ASSERT_DPC(Dpc);
 
+    KI_SMP_CHECK(KiSmpJitter(KiJitterRemoveDpc));
     OldIrql = KfRaiseIrql(HIGH_LEVEL);
 
     DpcData = Dpc->DpcData;
@@ -588,6 +594,7 @@ KeRemoveQueueDpcEx(
             }
         }
 
+        KI_SMP_CHECK(KiCheckDpcQueue(DpcData));
         KeReleaseSpinLockFromDpcLevel(KiDpcQueueLock(DpcData));
     }
 
@@ -666,14 +673,15 @@ KeIsExecutingDpc(VOID)
 
 /*
  * Says whether this processor has something better to do than carry on with
- * the current routine: a DPC waiting, or a thread of higher priority ready.
+ * the current routine: a DPC waiting, a thread chosen to run next, or the end
+ * of the current thread's turn. A ready thread that has not been chosen gets
+ * nothing from a yield, so it does not count.
  */
 LOGICAL
 NTAPI
 KeShouldYieldProcessor(VOID)
 {
     PKPRCB Prcb = KeGetCurrentPrcb();
-    PKTHREAD Thread;
 
     if (Prcb->DpcData[DPC_NORMAL].DpcQueueDepth != 0)
         return TRUE;
@@ -681,14 +689,7 @@ KeShouldYieldProcessor(VOID)
     if (Prcb->NextThread != NULL)
         return TRUE;
 
-    if (Prcb->QuantumEnd)
-        return TRUE;
-
-    Thread = Prcb->CurrentThread;
-    if (Thread == NULL)
-        return FALSE;
-
-    return (Prcb->ReadySummary >> Thread->Priority) != 0;
+    return Prcb->QuantumEnd != 0;
 }
 
 /*

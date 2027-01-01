@@ -1,0 +1,70 @@
+/*
+ * PROJECT:     LiberNT AppX Deployment Service
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Shared declarations of the service
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#define COBJMACROS
+#define WIN32_NO_STATUS
+#include <assert.h>
+#include <windef.h>
+#include <winbase.h>
+#include <winreg.h>
+#include <winnls.h>
+#include <objbase.h>
+#include <strsafe.h>
+#include <appxindex.h>
+
+#define APPX_MANIFEST_MAX_SIZE (16 * 1024 * 1024)
+#define APPX_HASH_SIZE 32
+
+typedef struct _APPX_MANIFEST
+{
+    WCHAR Name[51];
+    WCHAR Publisher[8193];
+    WCHAR Version[24];
+    WCHAR Architecture[8];
+    WCHAR ResourceId[31];
+    WCHAR DisplayName[257];
+    WCHAR PublisherDisplayName[257];
+    WCHAR Description[2049];
+    WCHAR Logo[257];
+    /* The lowest MinVersion of the device families this system belongs to, 0 when there is none */
+    ULONGLONG MinVersion;
+    BOOL HasDesktopFamily;
+    WCHAR Dependency[51];
+    /* The name of a feature the package needs and the service does not have, empty when there is none */
+    WCHAR Unsupported[64];
+} APPX_MANIFEST, *PAPPX_MANIFEST;
+
+typedef struct _APPX_INDEX_ENTRY
+{
+    PCWSTR FullName;
+    PCWSTR Path;
+    const APPX_MANIFEST *Manifest;
+    BYTE ManifestHash[APPX_HASH_SIZE];
+} APPX_INDEX_ENTRY, *PAPPX_INDEX_ENTRY;
+
+/* manifest.c */
+HRESULT AppxParseManifest(_In_ IStream *Stream, _Out_ PAPPX_MANIFEST Manifest);
+BOOL AppxParseVersion(_In_ PCWSTR Text, _Out_ PULONGLONG Version);
+
+/* index.c */
+LONG AppxIndexStage(_In_ const APPX_INDEX_ENTRY *Entry);
+LONG AppxIndexRegister(_In_ PCWSTR Sid, _In_ PCWSTR FullName, _In_ ULONGLONG InstallTime);
+LONG AppxIndexUnregister(_In_ PCWSTR Sid, _In_ PCWSTR FullName);
+LONG AppxIndexUpdate(_In_ PCWSTR Sid, _In_ const APPX_INDEX_ENTRY *Entry, _In_opt_ PCWSTR OldFullName, _In_ ULONGLONG InstallTime);
+LONG AppxIndexCreate(VOID);
+LONG AppxIndexRecover(VOID);
+BOOL AppxIndexSameManifest(_In_ PCWSTR FullName, _In_reads_(APPX_HASH_SIZE) const BYTE *Hash);
+
+/* deploy.c */
+HRESULT AppxDeployRegister(_In_ HANDLE Token, _In_ PCWSTR ManifestPath, _In_ DWORD Options, _Out_ HRESULT *Detail, _Outptr_result_maybenull_ PWSTR *Text);
+HRESULT AppxDeployRemove(_In_ HANDLE Token, _In_ PCWSTR FullName, _In_ DWORD Options, _Out_ HRESULT *Detail, _Outptr_result_maybenull_ PWSTR *Text);
+
+/* rpcserver.c */
+DWORD AppxStartRpcServer(VOID);
+VOID AppxStopRpcServer(VOID);
