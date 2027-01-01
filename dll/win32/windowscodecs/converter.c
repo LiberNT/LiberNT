@@ -19,7 +19,7 @@
 
 #include <stdarg.h>
 #include <math.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <assert.h>
 #endif
 
@@ -96,7 +96,7 @@ typedef struct FormatConverter {
     WICBitmapDitherType dither;
     double alpha_threshold;
     IWICPalette *palette;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL generic;
 #endif
     CRITICAL_SECTION lock; /* must be held when initialized */
@@ -2694,7 +2694,7 @@ static HRESULT copypixels_to_128bppRGBFloat(struct FormatConverter *This, const 
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static UINT generic_format_bpp(enum pixelformat format)
 {
     switch (format)
@@ -3227,7 +3227,7 @@ static HRESULT copypixels_generic(struct FormatConverter *This, const WICRect *p
     free(src_data);
     return hr;
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 static const struct pixelformatinfo supported_formats[] = {
     {format_1bppIndexed, &GUID_WICPixelFormat1bppIndexed, copypixels_to_1bppIndexed, TRUE},
@@ -3394,6 +3394,38 @@ static HRESULT WINAPI FormatConverter_CopyPalette(IWICFormatConverter *iface,
     return IWICPalette_InitializeFromPalette(palette, This->palette);
 }
 
+#ifdef __LIBERNT__
+static UINT converter_format_bpp(enum pixelformat format)
+{
+    switch (format)
+    {
+    case format_16bppGrayHalf:
+        return 16;
+    case format_32bppCMYK:
+        return 32;
+    case format_48bppRGBHalf:
+        return 48;
+    default:
+        return generic_format_bpp(format);
+    }
+}
+
+static HRESULT check_conversion_size(enum pixelformat src, enum pixelformat dst, const WICRect *rect,
+    UINT stride, UINT size)
+{
+    ULONGLONG row;
+
+    if (src == dst) return S_OK;
+    if (rect->Width < 0 || rect->Height < 0) return E_INVALIDARG;
+    row = ((ULONGLONG)converter_format_bpp(dst) * rect->Width + 7) / 8;
+    if (stride < row) return E_INVALIDARG;
+    if (!rect->Width || !rect->Height) return S_FALSE;
+    if (!pixel_buffer_fits(converter_format_bpp(dst), rect, stride, size)) return WINCODEC_ERR_INSUFFICIENTBUFFER;
+    row = ((ULONGLONG)max(converter_format_bpp(src), 32) * rect->Width + 7) / 8;
+    return row > UINT_MAX / rect->Height ? WINCODEC_ERR_VALUEOVERFLOW : S_OK;
+}
+
+#endif
 static HRESULT WINAPI FormatConverter_CopyPixels(IWICFormatConverter *iface,
     const WICRect *prc, UINT cbStride, UINT cbBufferSize, BYTE *pbBuffer)
 {
@@ -3416,9 +3448,11 @@ static HRESULT WINAPI FormatConverter_CopyPixels(IWICFormatConverter *iface,
             prc = &rc;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (This->generic)
             return copypixels_generic(This, prc, cbStride, cbBufferSize, pbBuffer);
+        hr = check_conversion_size(This->src_format->format, This->dst_format->format, prc, cbStride, cbBufferSize);
+        if (hr != S_OK) return hr == S_FALSE ? S_OK : hr;
 #endif
         return This->dst_format->copy_function(This, prc, cbStride, cbBufferSize,
             pbBuffer, This->src_format->format);
@@ -3479,7 +3513,7 @@ static HRESULT WINAPI FormatConverter_Initialize(IWICFormatConverter *iface,
             break;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (res == S_OK && palette && dstinfo->is_indexed_format)
         {
             UINT count = 0;
@@ -3518,7 +3552,7 @@ static HRESULT WINAPI FormatConverter_Initialize(IWICFormatConverter *iface,
         goto end;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->generic = FALSE;
     if (!conversion_refused(srcinfo->format, dstinfo->format) &&
         (!dstinfo->copy_function ||
@@ -3580,7 +3614,7 @@ static HRESULT WINAPI FormatConverter_CanConvert(IWICFormatConverter *iface,
         return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (conversion_refused(srcinfo->format, dstinfo->format))
     {
         *pfCanConvert = FALSE;
@@ -3639,7 +3673,7 @@ HRESULT FormatConverter_CreateInstance(REFIID iid, void** ppv)
     This->ref = 1;
     This->source = NULL;
     This->palette = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->generic = FALSE;
 #endif
     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);

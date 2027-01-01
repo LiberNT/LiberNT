@@ -9,6 +9,7 @@
 #include <wdmguid.h>
 #include <acpiioct.h>
 #include <libernt/drivers/acpitime.h>
+#include <libernt/hal/halrtc.h>
 
 #define ACPITIME_TAG 'mTcA'
 #define ACPITIME_MAX_OUTPUT (64 * 1024)
@@ -20,12 +21,16 @@ typedef struct _ACPITIME_DEVICE_EXTENSION
     PDEVICE_OBJECT LowerDevice;
     IO_REMOVE_LOCK RemoveLock;
     KMUTEX MethodMutex;
+    PVOID PowerRegistration;
+    BOOLEAN Sleeping;
+    BOOLEAN RefreshPending;
     ACPI_INTERFACE_STANDARD AcpiInterface;
     UNICODE_STRING InterfaceName;
     BOOLEAN InterfaceAcquired;
     BOOLEAN NotificationsRegistered;
     BOOLEAN InterfaceRegistered;
     BOOLEAN InterfaceEnabled;
+    BOOLEAN ClockRegistered;
     volatile LONG Started;
     volatile LONG Removing;
     volatile LONG WorkCount;

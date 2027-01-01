@@ -449,7 +449,7 @@ struct hid_joystick
     struct pid_block_load pid_block_load;
     struct pid_new_effect pid_new_effect;
     struct pid_effect_state pid_effect_state;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IDirectInputEffectDriver *effect_driver;
     HMODULE effect_driver_module;
 #endif
@@ -499,20 +499,19 @@ static inline BOOL is_exclusively_acquired( struct hid_joystick *joystick )
     return joystick->base.status == STATUS_ACQUIRED && (joystick->base.dwCoopLevel & DISCL_EXCLUSIVE);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT hid_joystick_send_force_feedback_command( IDirectInputDevice8W *iface, DWORD command, BOOL unacquire );
 
-static HRESULT hid_joystick_open_ff_config_key( struct hid_joystick *impl, HKEY *key )
+static HKEY hid_joystick_open_ff_config_key( DWORD vidpid )
 {
     static const WCHAR oem_path[] = L"System\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties"
                                     "\\Joystick\\OEM\\VID_%04X&PID_%04X\\OEMForceFeedback";
     WCHAR path[MAX_PATH];
+    HKEY key;
 
-    swprintf( path, ARRAY_SIZE(path), oem_path, impl->attrs.VendorID, impl->attrs.ProductID );
-    if (!RegOpenKeyExW( HKEY_CURRENT_USER, path, 0, KEY_QUERY_VALUE, key )) return S_OK;
-    *key = NULL;
-    if (!impl->pid_device_control.id) return E_FAIL;
-    return S_FALSE;
+    swprintf( path, ARRAY_SIZE(path), oem_path, LOWORD(vidpid), HIWORD(vidpid) );
+    if (RegOpenKeyExW( HKEY_CURRENT_USER, path, 0, KEY_QUERY_VALUE, &key )) return NULL;
+    return key;
 }
 
 static HRESULT co_create_effect_driver( const WCHAR *clsid_str, IDirectInputEffectDriver **out, HMODULE *module )
@@ -553,7 +552,8 @@ static HRESULT co_create_effect_driver( const WCHAR *clsid_str, IDirectInputEffe
     return hr;
 }
 
-static HRESULT hid_joystick_create_effect_driver( struct hid_joystick *impl )
+static HRESULT hid_joystick_load_effect_driver( const DIDEVICEINSTANCEW *instance, DWORD joy_id, WCHAR *path,
+                                                BOOL configure_only, IDirectInputEffectDriver **out, HMODULE *out_module )
 {
     DIHIDFFINITINFO init_info = {.dwSize = sizeof(DIHIDFFINITINFO)};
     IDirectInputEffectDriver *driver;
@@ -563,23 +563,26 @@ static HRESULT hid_joystick_create_effect_driver( struct hid_joystick *impl )
     HKEY key;
     HRESULT hr;
 
-    if (impl->effect_driver) return DI_OK;
-    if (FAILED(hid_joystick_open_ff_config_key( impl, &key ))) return E_NOTIMPL;
-
+    key = hid_joystick_open_ff_config_key( instance->guidProduct.Data1 );
+    if (key && configure_only)
+    {
+        RegCloseKey( key );
+        return S_FALSE;
+    }
     if (!key) StringFromGUID2( &IID_IDirectInputPIDDriver, clsid, ARRAY_SIZE(clsid) );
     else
     {
-        size = sizeof(clsid) - sizeof(WCHAR);
-        hr = RegQueryValueExW( key, L"CLSID", NULL, NULL, (BYTE *)clsid, &size ) ? E_NOTIMPL : DI_OK;
+        size = sizeof(clsid);
+        hr = RegGetValueW( key, NULL, L"CLSID", RRF_RT_REG_SZ, NULL, clsid, &size ) ? E_NOTIMPL : DI_OK;
         RegCloseKey( key );
         if (FAILED(hr)) return hr;
     }
 
     if (FAILED(co_create_effect_driver( clsid, &driver, &module ))) return E_NOTIMPL;
 
-    init_info.pwszDeviceInterface = impl->device_path;
-    init_info.GuidInstance = impl->base.instance.guidInstance;
-    if (FAILED(hr = IDirectInputEffectDriver_DeviceID( driver, 0x800, impl->joy_id, TRUE, 0, &init_info )))
+    init_info.pwszDeviceInterface = path;
+    init_info.GuidInstance = instance->guidInstance;
+    if (FAILED(hr = IDirectInputEffectDriver_DeviceID( driver, 0x800, joy_id, TRUE, 0, &init_info )))
     {
         WARN( "DeviceID returned %#lx\n", hr );
         IDirectInputEffectDriver_Release( driver );
@@ -587,8 +590,21 @@ static HRESULT hid_joystick_create_effect_driver( struct hid_joystick *impl )
         return hr;
     }
 
-    impl->effect_driver = driver;
-    impl->effect_driver_module = module;
+    *out = driver;
+    *out_module = module;
+    return DI_OK;
+}
+
+static HRESULT hid_joystick_create_effect_driver( struct hid_joystick *impl )
+{
+    HRESULT hr;
+
+    if (impl->effect_driver) return DI_OK;
+    if (!impl->pid_device_control.id) return E_NOTIMPL;
+    hr = hid_joystick_load_effect_driver( &impl->base.instance, impl->joy_id, impl->device_path, FALSE, &impl->effect_driver, &impl->effect_driver_module );
+    if (hr != DI_OK) return hr;
+    assert( impl->effect_driver );
+    assert( impl->effect_driver_module );
     if (is_exclusively_acquired( impl ))
         hid_joystick_send_force_feedback_command( &impl->base.IDirectInputDevice8W_iface, DISFFC_RESET, FALSE );
     return DI_OK;
@@ -775,7 +791,7 @@ static const WCHAR *object_usage_to_string( DIDEVICEOBJECTINSTANCEW *instance )
     }
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static HRESULT find_next_effect_id( struct hid_joystick *impl, ULONG *index, USAGE type )
 {
     struct pid_device_pool *device_pool = &impl->pid_device_pool;
@@ -874,7 +890,7 @@ static void check_pid_effect_axis_caps( struct hid_joystick *impl, DIDEVICEOBJEC
     instance->dwFlags |= DIDOI_FFACTUATOR;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The aspect an axis gets from a non-zero HID unit: only units of length to the first power have one. */
 static DWORD aspect_from_units( ULONG units )
 {
@@ -971,7 +987,7 @@ static BOOL enum_objects( struct hid_joystick *impl, const DIPROPHEADER *filter,
                 instance.dwFlags = 0;
                 break;
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (caps->units && (instance.dwType & DIDFT_AXIS)) instance.dwFlags = aspect_from_units( caps->units );
 #endif
             instance.wUsagePage = caps->usage_page;
@@ -1115,7 +1131,7 @@ static BOOL enum_objects( struct hid_joystick *impl, const DIPROPHEADER *filter,
     return DIENUM_CONTINUE;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static void set_report_value( struct hid_joystick *impl, char *report_buf,
                               struct hid_value_caps *caps, LONG value )
 {
@@ -1144,13 +1160,13 @@ static void hid_joystick_destroy( IDirectInputDevice8W *iface )
     HidD_FreePreparsedData( impl->preparsed );
     CloseHandle( impl->base.read_event );
     CloseHandle( impl->device );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (impl->effect_driver) IDirectInputEffectDriver_Release( impl->effect_driver );
     if (impl->effect_driver_module) FreeLibrary( impl->effect_driver_module );
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT hid_joystick_get_force_feedback_state( IDirectInputDevice8W *iface, DWORD *state, DWORD *load );
 #endif
 static HRESULT hid_joystick_get_property( IDirectInputDevice8W *iface, DWORD property,
@@ -1185,7 +1201,7 @@ static HRESULT hid_joystick_get_property( IDirectInputDevice8W *iface, DWORD pro
         value->dwData = impl->joy_id;
         return DI_OK;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case (DWORD_PTR)DIPROP_TYPENAME:
     {
         DIPROPSTRING *value = (DIPROPSTRING *)header;
@@ -1205,18 +1221,14 @@ static HRESULT hid_joystick_get_property( IDirectInputDevice8W *iface, DWORD pro
     {
         DIPROPDWORD *value = (DIPROPDWORD *)header;
         if (!(impl->base.caps.dwFlags & DIDC_FORCEFEEDBACK)) return DIERR_UNSUPPORTED;
-        if (!is_exclusively_acquired( impl )) return DIERR_NOTEXCLUSIVEACQUIRED;
-#ifdef __REACTOS__
-        {
-            DWORD state, load;
-            HRESULT hr;
+#ifdef __LIBERNT__
+        DWORD state, load;
+        HRESULT hr;
 
-            EnterCriticalSection( &impl->base.crit );
-            if (SUCCEEDED(hr = hid_joystick_get_force_feedback_state( iface, &state, &load ))) value->dwData = load;
-            LeaveCriticalSection( &impl->base.crit );
-            return hr;
-        }
+        if (SUCCEEDED(hr = hid_joystick_get_force_feedback_state( iface, &state, &load ))) value->dwData = load;
+        return hr;
 #else
+        if (!is_exclusively_acquired( impl )) return DIERR_NOTEXCLUSIVEACQUIRED;
         value->dwData = 0;
         return DI_OK;
 #endif
@@ -1226,7 +1238,7 @@ static HRESULT hid_joystick_get_property( IDirectInputDevice8W *iface, DWORD pro
     return DIERR_UNSUPPORTED;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT hid_joystick_send_device_gain( IDirectInputDevice8W *iface, LONG device_gain )
 {
     struct hid_joystick *impl = impl_from_IDirectInputDevice8W( iface );
@@ -1316,7 +1328,7 @@ static HRESULT hid_joystick_acquire( IDirectInputDevice8W *iface )
         return DIERR_UNPLUGGED;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (impl->effect_driver && is_exclusively_acquired( impl ))
         hid_joystick_send_force_feedback_command( iface, DISFFC_RESET, FALSE );
 #else
@@ -1340,7 +1352,7 @@ static HRESULT hid_joystick_unacquire( IDirectInputDevice8W *iface )
 
     if (!(impl->base.caps.dwFlags & DIDC_FORCEFEEDBACK)) return DI_OK;
     if (!is_exclusively_acquired( impl )) return DI_OK;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!impl->effect_driver) return DI_OK;
 #endif
     hid_joystick_send_force_feedback_command( iface, DISFFC_RESET, TRUE );
@@ -1472,7 +1484,7 @@ static HRESULT hid_joystick_get_effect_info( IDirectInputDevice8W *iface, DIEFFE
     return DI_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT hid_joystick_send_force_feedback_command( IDirectInputDevice8W *iface, DWORD command, BOOL unacquire )
 {
     struct hid_joystick *impl = impl_from_IDirectInputDevice8W( iface );
@@ -1559,7 +1571,7 @@ static HRESULT hid_joystick_send_force_feedback_command( IDirectInputDevice8W *i
 }
 
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT hid_joystick_get_force_feedback_state( IDirectInputDevice8W *iface, DWORD *state, DWORD *load )
 {
     struct hid_joystick *impl = impl_from_IDirectInputDevice8W( iface );
@@ -1567,6 +1579,7 @@ static HRESULT hid_joystick_get_force_feedback_state( IDirectInputDevice8W *ifac
     HRESULT hr;
 
     if (FAILED(hr = hid_joystick_create_effect_driver( impl ))) return hr;
+    if (!is_exclusively_acquired( impl )) return DIERR_NOTEXCLUSIVEACQUIRED;
     hr = IDirectInputEffectDriver_GetForceFeedbackState( impl->effect_driver, impl->joy_id, &device_state );
     *state = device_state.dwState;
     *load = device_state.dwLoad;
@@ -1680,7 +1693,7 @@ static BOOL read_device_state_value( struct dinput_device *device, UINT index, s
     struct object_properties *properties;
     LONG old_value, value;
     NTSTATUS status;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL relative;
 #endif
 
@@ -1695,7 +1708,7 @@ static BOOL read_device_state_value( struct dinput_device *device, UINT index, s
                                              instance->wUsagePage, instance->wUsage, status );
     if (instance->dwType & DIDFT_AXIS) value = scale_axis_value( logical_value, properties );
     else value = scale_value( logical_value, properties );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* FIXME: before version 7 a raw axis may also be offset by its calibration */
     if ((instance->dwType & DIDFT_AXIS) && properties->calibration_mode == DIPROPCALIBRATIONMODE_RAW)
         value = sign_extend( logical_value, properties );
@@ -1706,7 +1719,7 @@ static BOOL read_device_state_value( struct dinput_device *device, UINT index, s
 
     old_value = *(LONG *)(params->old_state + instance->dwOfs);
     *(LONG *)(impl->base.device_state + instance->dwOfs) = value;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (old_value != value) queue_event( iface, index, relative ? value - old_value : value, params->time, params->seq );
 #else
     if (old_value != value) queue_event( iface, index, value, params->time, params->seq );
@@ -1724,7 +1737,7 @@ static HRESULT hid_joystick_read( IDirectInputDevice8W *iface )
         .dwHow = DIPH_DEVICE,
     };
     struct hid_joystick *impl = impl_from_IDirectInputDevice8W( iface );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG i, count, report_len = impl->caps.InputReportByteLength;
 #else
     ULONG i, index, count, report_len = impl->caps.InputReportByteLength;
@@ -1732,7 +1745,7 @@ static HRESULT hid_joystick_read( IDirectInputDevice8W *iface )
     DIDATAFORMAT *format = &impl->base.device_format;
     char *report_buf = impl->input_report_buf;
     struct parse_device_state_params params;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     struct hid_joystick_effect *effect;
     UINT device_state, effect_state;
 #endif
@@ -1765,7 +1778,7 @@ static HRESULT hid_joystick_read( IDirectInputDevice8W *iface )
                                    impl->preparsed, report_buf, report_len );
         if (status != HIDP_STATUS_SUCCESS) WARN( "HidP_GetUsagesEx returned %#lx\n", status );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* A data format without objects leaves the state and the notification alone. */
         if (report_buf[0] == impl->base.device_state_report_id && !dinput_device_has_mapped_objects( &impl->base ))
             TRACE( "no object in the data format, ignoring the state report\n" );
@@ -1795,7 +1808,7 @@ static HRESULT hid_joystick_read( IDirectInputDevice8W *iface )
             if (impl->base.hEvent && memcmp( &params.old_state, impl->base.device_state, format->dwDataSize ))
                 SetEvent( impl->base.hEvent );
         }
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         else if (report_buf[0] == impl->pid_effect_state.id && is_exclusively_acquired( impl ))
         {
             status = HidP_GetUsageValue( HidP_Input, HID_USAGE_PAGE_PID, 0, PID_USAGE_EFFECT_BLOCK_INDEX,
@@ -1875,12 +1888,12 @@ static const struct dinput_device_vtbl hid_joystick_vtbl =
     hid_joystick_send_force_feedback_command,
     hid_joystick_send_device_gain,
     hid_joystick_enum_created_effect_objects,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hid_joystick_get_force_feedback_state,
 #endif
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL preparsed_has_rudder( PHIDP_PREPARSED_DATA preparsed )
 {
     HIDP_VALUE_CAPS value;
@@ -1930,7 +1943,7 @@ static DWORD device_type_for_version( DWORD type, DWORD version )
     switch (GET_DIDEVICE_TYPE( type ))
     {
     case DI8DEVTYPE_JOYSTICK:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (has_rudder) return DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_RUDDER << 8) | DIDEVTYPE_HID;
         return DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_UNKNOWN << 8) | DIDEVTYPE_HID;
 #else
@@ -2078,7 +2091,7 @@ static HRESULT hid_joystick_device_try_open( WCHAR *path, HANDLE *device, PHIDP_
         else button_count += buttons[count].Range.UsageMax - buttons[count].Range.UsageMin + 1;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_X )) type = DI8DEVTYPE_SUPPLEMENTAL;
     if (!preparsed_has_value( preparsed_data, HID_USAGE_PAGE_GENERIC, HID_USAGE_GENERIC_Y )) type = DI8DEVTYPE_SUPPLEMENTAL;
     /* A joystick or gamepad with all six axes is a first person controller with six degrees of freedom. */
@@ -2158,7 +2171,7 @@ static HRESULT hid_joystick_device_try_open( WCHAR *path, HANDLE *device, PHIDP_
     case DI8DEVTYPE_FLIGHT:
         type |= (DI8DEVTYPEFLIGHT_STICK << 8);
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case DI8DEVTYPE_1STPERSON:
         if (button_count < 4) type |= (DI8DEVTYPE1STPERSON_LIMITED << 8);
         else type |= (DI8DEVTYPE1STPERSON_SIXDOF << 8);
@@ -2166,7 +2179,7 @@ static HRESULT hid_joystick_device_try_open( WCHAR *path, HANDLE *device, PHIDP_
 #endif
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     instance->dwDevType = device_type_for_version( type, version, preparsed_has_rudder( preparsed_data ) ) | DIDEVTYPE_HID;
 #else
     instance->dwDevType = device_type_for_version( type, version ) | DIDEVTYPE_HID;
@@ -2236,8 +2249,36 @@ HRESULT hid_joystick_refresh_devices(void)
     return hr;
 }
 
+#ifdef __LIBERNT__
+HRESULT hid_joystick_find_device( const GUID *guid, const WCHAR *name, GUID *instance_guid )
+{
+    struct cache_entry *entry;
+    HRESULT hr;
+
+    if (!IsEqualGUID( guid, &GUID_DEVCLASS_HIDCLASS ) || !*name) return DIERR_DEVICENOTREG;
+    hr = hid_joystick_refresh_devices();
+    if (FAILED(hr)) return hr;
+
+    hr = DIERR_DEVICENOTREG;
+    EnterCriticalSection( &joystick_cache_cs );
+    LIST_FOR_EACH_ENTRY( entry, &joystick_cache, struct cache_entry, entry )
+    {
+        if (wcsicmp( entry->path, name ) != 0) continue;
+        *instance_guid = entry->instance.guidInstance;
+        hr = DI_OK;
+        break;
+    }
+    LeaveCriticalSection( &joystick_cache_cs );
+    return hr;
+}
+
+#endif
 HRESULT hid_joystick_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *instance, DWORD version, int index )
 {
+#ifdef __LIBERNT__
+    WCHAR path[MAX_PATH];
+    DWORD joy_id;
+#endif
     struct cache_entry *entry;
     HRESULT hr = DI_OK;
 
@@ -2249,7 +2290,9 @@ HRESULT hid_joystick_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *in
     else
     {
         *instance = entry->instance;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+        joy_id = entry->joy_id;
+        wcscpy( path, entry->path );
         instance->dwDevType = device_type_for_version( instance->dwDevType, version,
                                                        version < 0x0800 && device_path_has_rudder( entry->path ) ) | DIDEVTYPE_HID;
 #else
@@ -2259,6 +2302,19 @@ HRESULT hid_joystick_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *in
 
     LeaveCriticalSection( &joystick_cache_cs );
 
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && IsEqualGUID( &instance->guidFFDriver, &IID_IDirectInputPIDDriver ))
+    {
+        IDirectInputEffectDriver *driver;
+        HMODULE module;
+
+        if (hid_joystick_load_effect_driver( instance, joy_id, path, TRUE, &driver, &module ) == DI_OK)
+        {
+            IDirectInputEffectDriver_Release( driver );
+            FreeLibrary( module );
+        }
+    }
+#endif
     if (FAILED(hr)) WARN( "index %u not found\n", index );
     return hr;
 }
@@ -2707,14 +2763,9 @@ HRESULT hid_joystick_create_device( struct dinput *dinput, const GUID *guid, IDi
 
     if (FAILED(hr = dinput_device_init_device_format( &impl->base.IDirectInputDevice8W_iface ))) goto failed;
     enum_objects( impl, &filter, DIDFT_AXIS | DIDFT_POV, init_object_properties, NULL );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (impl->base.caps.dwFlags & DIDC_FORCEFEEDBACK)
-    {
-        HKEY key;
-
-        if (hid_joystick_open_ff_config_key( impl, &key ) == S_FALSE) hid_joystick_create_effect_driver( impl );
-        else if (key) RegCloseKey( key );
-    }
+        hid_joystick_load_effect_driver( &impl->base.instance, impl->joy_id, impl->device_path, TRUE, &impl->effect_driver, &impl->effect_driver_module );
 #endif
 
     *out = &impl->base.IDirectInputDevice8W_iface;
@@ -2783,7 +2834,7 @@ static HRESULT WINAPI hid_joystick_effect_Initialize( IDirectInputEffect *iface,
     TRACE( "iface %p, inst %p, version %#lx, guid %s\n", iface, inst, version, debugstr_guid( guid ) );
 
     if (!inst) return DIERR_INVALIDPARAM;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         HRESULT hr;
 #if DIRECTINPUT_VERSION >= 0x0800
@@ -3318,7 +3369,7 @@ static HRESULT WINAPI hid_joystick_effect_SetParameters( IDirectInputEffect *ifa
     return DI_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI hid_joystick_effect_Start( IDirectInputEffect *iface, DWORD iterations, DWORD flags )
 {
     struct hid_joystick_effect *impl = impl_from_IDirectInputEffect( iface );
@@ -3509,7 +3560,7 @@ static HRESULT WINAPI hid_joystick_effect_GetEffectStatus( IDirectInputEffect *i
 }
 
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static void set_parameter_value( struct hid_joystick_effect *impl, char *report_buf,
                                  struct hid_value_caps *caps, LONG value )
 {
@@ -3561,7 +3612,7 @@ static BOOL is_axis_usage_enabled( struct hid_joystick_effect *impl, USAGE usage
 }
 
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI hid_joystick_effect_Download( IDirectInputEffect *iface )
 {
     static const DWORD complete_mask = DIEP_AXES | DIEP_DIRECTION | DIEP_TYPESPECIFICPARAMS;
@@ -3823,7 +3874,7 @@ static HRESULT WINAPI hid_joystick_effect_Download( IDirectInputEffect *iface )
 }
 
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static void check_empty_force_feedback_state( struct hid_joystick *joystick )
 {
     struct hid_joystick_effect *effect;
@@ -3833,7 +3884,7 @@ static void check_empty_force_feedback_state( struct hid_joystick *joystick )
 }
 
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI hid_joystick_effect_Unload( IDirectInputEffect *iface )
 {
     struct hid_joystick_effect *impl = impl_from_IDirectInputEffect( iface );

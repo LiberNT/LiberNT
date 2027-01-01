@@ -120,7 +120,7 @@ WlanSvcPopulateInterfacesLocked(VOID)
         else
             WlanSvcSynthesizeGuid(ref, &iface->InterfaceGuid);
         _snwprintf(iface->Description, WLAN_MAX_NAME_LENGTH - 1,
-                   L"ReactOS Native WiFi Adapter #%lu", ref->InterfaceIndex + 1);
+                   L"LiberNT Native WiFi Adapter #%lu", ref->InterfaceIndex + 1);
         WlanSvcGetAdapterDescription(&ref->AdapterGuid, iface->Description, WLAN_MAX_NAME_LENGTH);
         iface->PhyType = dot11_phy_type_erp;
         iface->AutoConfigEnabled = TRUE;

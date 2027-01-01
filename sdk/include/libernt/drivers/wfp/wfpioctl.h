@@ -30,6 +30,90 @@
 #define IOCTL_WFP_FILTER_DELETE_ID    WFP_IOCTL(13)
 #define IOCTL_WFP_FILTER_GET          WFP_IOCTL(14)
 #define IOCTL_WFP_SERVICE_STATE       WFP_IOCTL(15)
+#define IOCTL_WFP_CONTEXT_ADD         WFP_IOCTL(16)
+#define IOCTL_WFP_CONTEXT_GET         WFP_IOCTL(17)
+#define IOCTL_WFP_CONTEXT_DELETE      WFP_IOCTL(18)
+#define IOCTL_WFP_PROVIDER_GET        WFP_IOCTL(19)
+#define IOCTL_WFP_FILTER_ENUM_CREATE  WFP_IOCTL(20)
+#define IOCTL_WFP_FILTER_ENUM_PAGE    WFP_IOCTL(21)
+#define IOCTL_WFP_FILTER_ENUM_DESTROY WFP_IOCTL(22)
+#define IOCTL_WFP_CALLOUT_GET         WFP_IOCTL(23)
+#define IOCTL_WFP_CALLOUT_SUBSCRIBE   WFP_IOCTL(24)
+#define IOCTL_WFP_CALLOUT_UNSUBSCRIBE WFP_IOCTL(25)
+#define IOCTL_WFP_CALLOUT_CHANGE      WFP_IOCTL(26)
+
+typedef struct _WFP_IOCTL_FILTER_TEMPLATE
+{
+    GUID Provider;
+    GUID Layer;
+    GUID Callout;
+    ULONG Type;
+    ULONG Flags;
+    ULONG ActionMask;
+    ULONG HasProvider;
+    ULONG HasCallout;
+} WFP_IOCTL_FILTER_TEMPLATE, *PWFP_IOCTL_FILTER_TEMPLATE;
+
+typedef struct _WFP_IOCTL_ENUM_PAGE
+{
+    ULONG Id;
+    ULONG Requested;
+} WFP_IOCTL_ENUM_PAGE, *PWFP_IOCTL_ENUM_PAGE;
+
+/* The three terminated strings precede the arbitrary, possibly odd-sized data. */
+typedef struct _WFP_IOCTL_PROVIDER
+{
+    GUID Key;
+    ULONG Flags;
+    ULONG NameSize;
+    ULONG DescriptionSize;
+    ULONG ServiceSize;
+    ULONG DataSize;
+} WFP_IOCTL_PROVIDER, *PWFP_IOCTL_PROVIDER;
+
+typedef struct _WFP_IOCTL_GENERAL_CONTEXT
+{
+    GUID Key;
+    GUID ProviderKey;
+    ULONG64 Id;
+    ULONG Flags;
+    ULONG HasProvider;
+    ULONG NameSize;
+    ULONG DescriptionSize;
+    ULONG ProviderSize;
+    ULONG DataSize;
+    ULONG Type;
+    ULONG Reserved;
+} WFP_IOCTL_GENERAL_CONTEXT, *PWFP_IOCTL_GENERAL_CONTEXT;
+
+typedef struct _WFP_IOCTL_CALLOUT
+{
+    GUID Key;
+    GUID ProviderKey;
+    GUID LayerKey;
+    ULONG Flags;
+    ULONG Id;
+    ULONG HasProvider;
+    ULONG NameSize;
+    ULONG DescriptionSize;
+    ULONG DataSize;
+} WFP_IOCTL_CALLOUT, *PWFP_IOCTL_CALLOUT;
+
+typedef struct _WFP_IOCTL_CALLOUT_SUBSCRIPTION
+{
+    GUID ProviderKey;
+    GUID LayerKey;
+    ULONG64 Event;
+    ULONG Flags;
+    ULONG HasProvider;
+} WFP_IOCTL_CALLOUT_SUBSCRIPTION, *PWFP_IOCTL_CALLOUT_SUBSCRIPTION;
+
+typedef struct _WFP_IOCTL_CALLOUT_CHANGE
+{
+    GUID Key;
+    ULONG Id;
+    ULONG Type;
+} WFP_IOCTL_CALLOUT_CHANGE, *PWFP_IOCTL_CALLOUT_CHANGE;
 
 typedef struct _WFP_IOCTL_OPEN
 {
@@ -96,5 +180,204 @@ typedef struct _WFP_IOCTL_BLOCK
     ULONG Count;
     ULONG64 Data[ANYSIZE_ARRAY];
 } WFP_IOCTL_BLOCK, *PWFP_IOCTL_BLOCK;
+
+static __inline
+ULONG
+WfpMeasureCallout(
+    _In_ const FWPM_CALLOUT0 *Callout,
+    _Out_ PWFP_IOCTL_CALLOUT Header)
+{
+    const FWPM_DISPLAY_DATA0 *Display = &Callout->displayData;
+    UINT64 Name, Description, Total;
+
+    Name = Display->name ? ((UINT64)wcslen(Display->name) + 1) * sizeof(WCHAR) : 0;
+    Description = Display->description ? ((UINT64)wcslen(Display->description) + 1) * sizeof(WCHAR) : 0;
+    Total = sizeof(*Header) + Name + Description + Callout->providerData.size;
+    if (Total != (ULONG)Total)
+        return 0;
+
+    RtlZeroMemory(Header, sizeof(*Header));
+    Header->Key = Callout->calloutKey;
+    Header->LayerKey = Callout->applicableLayer;
+    Header->Flags = Callout->flags;
+    Header->Id = Callout->calloutId;
+    if (Callout->providerKey)
+    {
+        Header->HasProvider = TRUE;
+        Header->ProviderKey = *Callout->providerKey;
+    }
+    Header->NameSize = (ULONG)Name;
+    Header->DescriptionSize = (ULONG)Description;
+    Header->DataSize = Callout->providerData.size;
+    return (ULONG)Total;
+}
+
+static __inline
+VOID
+WfpPackCallout(
+    _In_ const FWPM_CALLOUT0 *Callout,
+    _In_ const WFP_IOCTL_CALLOUT *Header,
+    _Out_ PWFP_IOCTL_CALLOUT Record)
+{
+    PUCHAR Cursor = (PUCHAR)(Record + 1);
+
+    *Record = *Header;
+    if (Header->NameSize)
+        RtlCopyMemory(Cursor, Callout->displayData.name, Header->NameSize);
+    Cursor += Header->NameSize;
+    if (Header->DescriptionSize)
+        RtlCopyMemory(Cursor, Callout->displayData.description, Header->DescriptionSize);
+    Cursor += Header->DescriptionSize;
+    if (Header->DataSize)
+        RtlCopyMemory(Cursor, Callout->providerData.data, Header->DataSize);
+}
+
+static __inline
+BOOLEAN
+WfpUnpackCallout(
+    _In_reads_bytes_(Length) PWFP_IOCTL_CALLOUT Record,
+    _In_ ULONG Length,
+    _Out_ FWPM_CALLOUT0 *Callout)
+{
+    PUCHAR Cursor;
+
+    if (Length < sizeof(*Record) ||
+        (UINT64)sizeof(*Record) + Record->NameSize + Record->DescriptionSize + Record->DataSize != Length ||
+        Record->HasProvider > 1 || (Record->NameSize % sizeof(WCHAR)) || (Record->DescriptionSize % sizeof(WCHAR)))
+        return FALSE;
+
+    RtlZeroMemory(Callout, sizeof(*Callout));
+    Callout->calloutKey = Record->Key;
+    Callout->applicableLayer = Record->LayerKey;
+    Callout->flags = Record->Flags;
+    Callout->calloutId = Record->Id;
+    Callout->providerKey = Record->HasProvider ? &Record->ProviderKey : NULL;
+    Cursor = (PUCHAR)(Record + 1);
+    if (Record->NameSize)
+    {
+        Callout->displayData.name = (PWSTR)Cursor;
+        Cursor += Record->NameSize;
+        if (((PWSTR)Cursor)[-1])
+            return FALSE;
+    }
+    if (Record->DescriptionSize)
+    {
+        Callout->displayData.description = (PWSTR)Cursor;
+        Cursor += Record->DescriptionSize;
+        if (((PWSTR)Cursor)[-1])
+            return FALSE;
+    }
+    Callout->providerData.size = Record->DataSize;
+    Callout->providerData.data = Record->DataSize ? Cursor : NULL;
+    return TRUE;
+}
+
+static __inline
+ULONG
+WfpMeasureProvider(
+    _In_ const FWPM_PROVIDER0 *Provider,
+    _Out_ PWFP_IOCTL_PROVIDER Header)
+{
+    const FWPM_DISPLAY_DATA0 *Display = &Provider->displayData;
+    UINT64 Name, Description, Service, Total;
+
+    Name = ((UINT64)wcslen(Display->name) + 1) * sizeof(WCHAR);
+    Description = Display->description ? ((UINT64)wcslen(Display->description) + 1) * sizeof(WCHAR) : 0;
+    Service = Provider->serviceName ? ((UINT64)wcslen(Provider->serviceName) + 1) * sizeof(WCHAR) : 0;
+    Total = sizeof(*Header) + Name + Description + Service + Provider->providerData.size;
+    if (Total != (ULONG)Total)
+        return 0;
+
+    Header->Key = Provider->providerKey;
+    Header->Flags = Provider->flags;
+    Header->NameSize = (ULONG)Name;
+    Header->DescriptionSize = (ULONG)Description;
+    Header->ServiceSize = (ULONG)Service;
+    Header->DataSize = Provider->providerData.size;
+    return (ULONG)Total;
+}
+
+static __inline
+VOID
+WfpPackProvider(
+    _In_ const FWPM_PROVIDER0 *Provider,
+    _In_ const WFP_IOCTL_PROVIDER *Header,
+    _Out_ PWFP_IOCTL_PROVIDER Record)
+{
+    PUCHAR Cursor = (PUCHAR)(Record + 1);
+
+    *Record = *Header;
+    RtlCopyMemory(Cursor, Provider->displayData.name, Header->NameSize);
+    Cursor += Header->NameSize;
+    if (Header->DescriptionSize)
+    {
+        RtlCopyMemory(Cursor, Provider->displayData.description, Header->DescriptionSize);
+        Cursor += Header->DescriptionSize;
+    }
+    if (Header->ServiceSize)
+    {
+        RtlCopyMemory(Cursor, Provider->serviceName, Header->ServiceSize);
+        Cursor += Header->ServiceSize;
+    }
+    if (Header->DataSize)
+        RtlCopyMemory(Cursor, Provider->providerData.data, Header->DataSize);
+}
+
+static __inline
+BOOLEAN
+WfpUnpackProvider(
+    _In_reads_bytes_(Length) PWFP_IOCTL_PROVIDER Record,
+    _In_ ULONG Length,
+    _Out_ FWPM_PROVIDER0 *Provider)
+{
+    PWSTR Text;
+
+    if (Length < sizeof(*Record) ||
+        (UINT64)sizeof(*Record) + Record->NameSize + Record->DescriptionSize + Record->ServiceSize + Record->DataSize != Length ||
+        !Record->NameSize || (Record->NameSize % sizeof(WCHAR)) ||
+        (Record->DescriptionSize % sizeof(WCHAR)) || (Record->ServiceSize % sizeof(WCHAR)))
+        return FALSE;
+
+    Provider->providerKey = Record->Key;
+    Provider->flags = Record->Flags;
+    Text = (PWSTR)(Record + 1);
+    Provider->displayData.name = Text;
+    Text += Record->NameSize / sizeof(WCHAR);
+    if (Text[-1])
+        return FALSE;
+    Provider->displayData.description = Record->DescriptionSize ? Text : NULL;
+    Text += Record->DescriptionSize / sizeof(WCHAR);
+    if (Text[-1])
+        return FALSE;
+    Provider->serviceName = Record->ServiceSize ? Text : NULL;
+    Text += Record->ServiceSize / sizeof(WCHAR);
+    if (Text[-1])
+        return FALSE;
+    Provider->providerData.size = Record->DataSize;
+    Provider->providerData.data = Record->DataSize ? (PUCHAR)Text : NULL;
+    return TRUE;
+}
+
+static __inline
+BOOLEAN
+WfpValidContext(
+    _In_reads_bytes_(Length) const WFP_IOCTL_GENERAL_CONTEXT *Data,
+    _In_ ULONG Length)
+{
+    const WCHAR *Text;
+    ULONG NameLength, DescriptionLength;
+
+    if (Length < sizeof(*Data) ||
+        (UINT64)sizeof(*Data) + Data->NameSize + Data->DescriptionSize + Data->ProviderSize + Data->DataSize != Length ||
+        Data->HasProvider > 1 || !Data->NameSize ||
+        (Data->Type != FWPM_GENERAL_CONTEXT && Data->Type != FWPM_CLASSIFY_OPTIONS_CONTEXT) ||
+        (Data->NameSize % sizeof(WCHAR)) || (Data->DescriptionSize % sizeof(WCHAR)))
+        return FALSE;
+
+    Text = (const WCHAR *)(Data + 1);
+    NameLength = Data->NameSize / sizeof(WCHAR);
+    DescriptionLength = Data->DescriptionSize / sizeof(WCHAR);
+    return !Text[NameLength - 1] && (!DescriptionLength || !Text[NameLength + DescriptionLength - 1]);
+}
 
 #endif

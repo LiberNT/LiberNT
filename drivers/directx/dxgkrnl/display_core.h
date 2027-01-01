@@ -126,6 +126,10 @@ DXGK_SHARED_SHADOW_ACTION DxgkVidPnCoreSharedShadowAction(_In_ BOOLEAN Exists, _
 /* An unpinned path rotation takes the first one the miniport supports; one that names none keeps identity, the rotation a display configuration path always carries. */
 D3DKMDT_VIDPN_PRESENT_PATH_ROTATION DxgkVidPnCoreSelectRotation(_In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT Support);
 
+/* The DMDO_ value of a path rotation. The source mode of a rotated path keeps the size of the scanout; a desktop turned by one or three quarters has that size swapped. */
+ULONG DxgkVidPnCoreOrientation(_In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation);
+BOOLEAN DxgkVidPnCoreRotationSupported(_In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT Support, _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation);
+
 /* A color pointer reaches DxgkDdiSetPointerShape as a Width x Height 32 bpp DIB whose pitch is its width in bytes. */
 FORCEINLINE
 ULONG
@@ -148,6 +152,18 @@ DxgkDisplayCorePackPointerRows(
     for (Row = 1; Row < Height && SourcePitch != Pitch; Row++)
         RtlMoveMemory(Pixels + Row * Pitch, Pixels + Row * SourcePitch, Pitch);
     return Pitch;
+}
+
+/* --- HARDWARE\DEVICEMAP\VIDEO ----------------------------------------- */
+
+/* MaxObjectNumber once \Device\Video<DeviceNumber> is published, from the value stored when it is written (MAXULONG: none) */
+FORCEINLINE
+ULONG
+DxgkDeviceMapCoreMaxAfterPublish(
+    _In_ ULONG StoredMax,
+    _In_ ULONG DeviceNumber)
+{
+    return (StoredMax == MAXULONG || StoredMax < DeviceNumber) ? DeviceNumber : StoredMax;
 }
 
 #endif /* _DXGK_DISPLAY_CORE_H_ */

@@ -10001,7 +10001,7 @@ DBCSTABLE 12            ;LeadByte = 0xfc
 0x4b	0x9ed1	;üK
 
 
-WCTABLE 9486
+WCTABLE 9488
 
 0x0000	0x0000	;   Null
 0x0001	0x0001	;   Start Of Heading
@@ -10596,6 +10596,8 @@ WCTABLE 9486
 0x3092	0x82f0	;‚ğ Hiragana Wo
 0x3093	0x82f1	;‚ñ Hiragana N
 0x3094	0x8394	;ƒ” Hiragana Vu (add best-fit 2/1/96)
+0x3099	0x814a	;Combining Katakana-Hiragana Voiced Sound Mark
+0x309a	0x814b	;Combining Katakana-Hiragana Semi-Voiced Sound Mark
 0x309b	0x814a	;J Katakana-Hiragana Voiced Sound Mark
 0x309c	0x814b	;K Katakana-Hiragana Semi-Voiced Sound Mark
 0x309d	0x8154	;T Hiragana Iteration Mark

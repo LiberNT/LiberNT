@@ -695,6 +695,23 @@ TestNamedImport(
     ok(NCryptDeleteKey(Opened, 0) == ERROR_SUCCESS, "late named import delete failed\n");
 }
 
+static void
+TestEnumerationPointers(
+    _In_ NCRYPT_PROV_HANDLE Provider)
+{
+    NCryptKeyName *Name;
+    PVOID State = NULL;
+    SECURITY_STATUS Status;
+
+    Status = NCryptEnumKeys(Provider, NULL, &Name, NULL, 0);
+    ok(Status == NTE_INVALID_PARAMETER, "no state pointer returned %#lx\n", Status);
+    Status = NCryptEnumKeys(Provider, NULL, NULL, &State, 0);
+    ok(Status == NTE_INVALID_PARAMETER, "no name pointer returned %#lx\n", Status);
+    ok(State == NULL, "no name pointer set the state to %p\n", State);
+    Status = NCryptEnumKeys(Provider, NULL, NULL, NULL, 0);
+    ok(Status == NTE_INVALID_PARAMETER, "no pointer at all returned %#lx\n", Status);
+}
+
 START_TEST(KeyStorage)
 {
     NCRYPT_PROV_HANDLE Provider;
@@ -708,6 +725,7 @@ START_TEST(KeyStorage)
         return;
     }
     TestAlgorithms(Provider);
+    TestEnumerationPointers(Provider);
     TestExportPolicy(Provider);
     TestSymmetricKey(Provider);
     TestLegacySymmetricKey(Provider, L"RC2", 128, 16, 8);

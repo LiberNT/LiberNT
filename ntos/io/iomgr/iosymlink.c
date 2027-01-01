@@ -17,10 +17,12 @@ NTSTATUS
 IopCreateSymbolicLink(
     _In_ PUNICODE_STRING SymbolicLinkName,
     _In_ PUNICODE_STRING DeviceName,
-    _In_ BOOLEAN Protected)
+    _In_ BOOLEAN Protected,
+    _In_ BOOLEAN KeepDevice)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
     PSECURITY_DESCRIPTOR Descriptor = NULL;
+    POBJECT_SYMBOLIC_LINK SymbolicLink;
     NTSTATUS Status;
     HANDLE Handle;
 
@@ -51,6 +53,18 @@ IopCreateSymbolicLink(
                                         DeviceName);
     if (!NT_SUCCESS(Status)) return Status;
 
+    if (KeepDevice &&
+        NT_SUCCESS(ObReferenceObjectByHandle(Handle,
+                                             0,
+                                             ObpSymbolicLinkObjectType,
+                                             KernelMode,
+                                             (PVOID *)&SymbolicLink,
+                                             NULL)))
+    {
+        ObpKeepDriveObject(SymbolicLink);
+        ObDereferenceObject(SymbolicLink);
+    }
+
     ZwClose(Handle);
 
     return STATUS_SUCCESS;
@@ -58,13 +72,57 @@ IopCreateSymbolicLink(
 
 /* PUBLIC FUNCTIONS ***********************************************************/
 
+/* Local to local and local to remote are followed, remote ones are not: the documented defaults of the SymlinkEvaluation policy */
+#define IOP_SYMLINK_LOCAL_TO_LOCAL   0x1
+#define IOP_SYMLINK_LOCAL_TO_REMOTE  0x2
+#define IOP_SYMLINK_REMOTE_TO_LOCAL  0x4
+#define IOP_SYMLINK_REMOTE_TO_REMOTE 0x8
+
+static ULONG IopSymlinkSupport = IOP_SYMLINK_LOCAL_TO_LOCAL | IOP_SYMLINK_LOCAL_TO_REMOTE;
+
+NTSTATUS
+NTAPI
+IoCreateSymbolicLink2(
+    _In_ PUNICODE_STRING SymbolicLinkName,
+    _In_ PIO_SYMBOLIC_LINK_PARAMETERS Parameters)
+{
+    PAGED_CODE();
+
+    if (Parameters->Flags & ~IO_SYMBOLIC_LINK_KEEP_DEVICE)
+        return STATUS_INVALID_PARAMETER;
+
+    return IopCreateSymbolicLink(SymbolicLinkName,
+                                 &Parameters->DeviceName,
+                                 TRUE,
+                                 (Parameters->Flags & IO_SYMBOLIC_LINK_KEEP_DEVICE) != 0);
+}
+
+NTSTATUS
+NTAPI
+IoGetSymlinkSupportInformation(
+    _Out_writes_bytes_(SupportInfoSize) PFILE_SYMLINK_SUPPORT_INFORMATION SupportInfo,
+    _In_ ULONG SupportInfoSize)
+{
+    ULONG Support = IopSymlinkSupport;
+
+    if (SupportInfoSize < sizeof(*SupportInfo))
+        return STATUS_INVALID_PARAMETER;
+
+    /* TODO: the SymlinkEvaluation policy is not read from the registry, so the defaults always answer */
+    SupportInfo->LocalToLocal = (Support & IOP_SYMLINK_LOCAL_TO_LOCAL) != 0;
+    SupportInfo->LocalToRemote = (Support & IOP_SYMLINK_LOCAL_TO_REMOTE) != 0;
+    SupportInfo->RemoteToLocal = (Support & IOP_SYMLINK_REMOTE_TO_LOCAL) != 0;
+    SupportInfo->RemoteToRemote = (Support & IOP_SYMLINK_REMOTE_TO_REMOTE) != 0;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 IoCreateSymbolicLink(
     _In_ PUNICODE_STRING SymbolicLinkName,
     _In_ PUNICODE_STRING DeviceName)
 {
-    return IopCreateSymbolicLink(SymbolicLinkName, DeviceName, TRUE);
+    return IopCreateSymbolicLink(SymbolicLinkName, DeviceName, TRUE, FALSE);
 }
 
 NTSTATUS
@@ -73,7 +131,7 @@ IoCreateUnprotectedSymbolicLink(
     _In_ PUNICODE_STRING SymbolicLinkName,
     _In_ PUNICODE_STRING DeviceName)
 {
-    return IopCreateSymbolicLink(SymbolicLinkName, DeviceName, FALSE);
+    return IopCreateSymbolicLink(SymbolicLinkName, DeviceName, FALSE, FALSE);
 }
 
 NTSTATUS

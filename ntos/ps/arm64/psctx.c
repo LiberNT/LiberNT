@@ -117,6 +117,9 @@ PspGetOrSetContextKernelRoutine(
     /* Verify we are running on the target thread */
     NT_ASSERT(KeGetCurrentThread() == Thread);
 
+    if (GetSetContext->Mode != KernelMode && !GetSetContext->Immediate && KiChpeDeferContextApc(Thread, Apc))
+        return;
+
     /*
      * Prefer an active user frame regardless of the requestor's mode.  An
      * ARM64 context APC can run from a system call or from the synthesized

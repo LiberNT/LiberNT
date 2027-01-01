@@ -56,9 +56,26 @@ TestNormalize(void)
     Normalize("   ", NULL);
     Normalize("two words", NULL);
     Normalize("mailto:guest@example.com", NULL);
-    Normalize("file:///C:/Windows/win.ini", NULL);
+    Normalize("file:///C:/Windows/win.ini", "file:///C:/Windows/win.ini");
+    Normalize("FILE:///c:/x.html", "file:///c:/x.html");
+    Normalize("file://server/share/x.htm", "file://server/share/x.htm");
+    Normalize("file:", NULL);
+    Normalize("file://", NULL);
+    Normalize("file:///", NULL);
     Normalize("javascript:alert(1)", NULL);
-    Normalize("C:\\Windows", NULL);
+    Normalize("C:\\Windows", "file:///C:/Windows");
+    Normalize("C:\\amdjob\\assoc\\t.html", "file:///C:/amdjob/assoc/t.html");
+    Normalize("c:/Users/a.htm", "file:///c:/Users/a.htm");
+    Normalize("C:\\Program Files\\a#b%c.html", "file:///C:/Program%20Files/a%23b%25c.html");
+    Normalize("C:\\r\xC3\xA9sum\xC3\xA9.html", "file:///C:/r%C3%A9sum%C3%A9.html");
+    Normalize("\\\\server\\share\\x.htm", "file://server/share/x.htm");
+    Normalize("\\\\?\\C:\\x.html", NULL);
+    Normalize("\\\\.\\pipe\\x", NULL);
+    Normalize("\\\\", NULL);
+    Normalize("C:", NULL);
+    Normalize("C:relative.html", NULL);
+    Normalize("C:\\a\tb.html", NULL);
+    Normalize("view-source:C:\\x.html", "view-source:file:///C:/x.html");
     Normalize("http://", NULL);
     Normalize("https:///path", NULL);
     Normalize("/relative", NULL);
@@ -176,6 +193,102 @@ TestPages(void)
     free(Page);
 }
 
+static void
+FilePath(const char *Url, const char *Expected)
+{
+    char Path[256];
+    int Ok = BrowserFilePath(Url, Path, sizeof(Path));
+
+    if (Expected)
+        CHECK(Ok && !strcmp(Path, Expected), "\"%s\" -> \"%s\" (%d), expected \"%s\"", Url, Path, Ok, Expected);
+    else
+        CHECK(!Ok, "\"%s\" should be refused, got \"%s\"", Url, Path);
+}
+
+static void
+TestLocalFiles(void)
+{
+    char Small[8];
+
+    FilePath("file:///C:/amdjob/assoc/t.html", "C:\\amdjob\\assoc\\t.html");
+    FilePath("FILE:///c:/Program%20Files/a%23b%25c.html", "c:\\Program Files\\a#b%c.html");
+    FilePath("file:///C:/r%C3%A9sum%c3%a9.html", "C:\\r\xC3\xA9sum\xC3\xA9.html");
+    FilePath("file:///C:/x.html#top", "C:\\x.html");
+    FilePath("file:///C:/x.html?q=1", "C:\\x.html");
+    FilePath("file://localhost/C:/x.html", "C:\\x.html");
+    FilePath("file://server/share/x.htm", "\\\\server\\share\\x.htm");
+    FilePath("file:///C:/a%00b.html", NULL);
+    FilePath("file:///C:/a%2.html", NULL);
+    FilePath("file:///C:/a%zz.html", NULL);
+    FilePath("file:///relative/x.html", NULL);
+    FilePath("file:///", NULL);
+    FilePath("file://", NULL);
+    FilePath("http://example.com/x.html", NULL);
+    FilePath("view-source:file:///C:/x.html", NULL);
+    FilePath(NULL, NULL);
+    CHECK(!BrowserFilePath("file:///C:/long/path.html", Small, sizeof(Small)), "too long for the buffer");
+
+    CHECK(!strcmp(BrowserFileType("C:\\x\\t.html"), "text/html"), "html");
+    CHECK(!strcmp(BrowserFileType("C:\\x\\T.HTM"), "text/html"), "htm in capitals");
+    CHECK(!strcmp(BrowserFileType("C:\\x\\a.xhtml"), "application/xhtml+xml"), "xhtml");
+    CHECK(!strcmp(BrowserFileType("C:\\x\\notes.txt"), "text/plain"), "text");
+    CHECK(!strcmp(BrowserFileType("C:\\x\\data.json"), "application/json"), "json");
+    CHECK(!strcmp(BrowserFileType("C:\\x\\style.css"), "text/css"), "css");
+    CHECK(!strcmp(BrowserFileType("C:\\x\\pic.png"), "image/png"), "png");
+    CHECK(!strcmp(BrowserFileType("C:\\x\\pic.JPG"), "image/jpeg"), "jpg in capitals");
+    CHECK(!strcmp(BrowserFileType("C:\\x\\pic.jpeg"), "image/jpeg"), "jpeg");
+    CHECK(!strcmp(BrowserFileType("C:\\x\\logo.svg"), "image/svg+xml"), "svg");
+    CHECK(!strcmp(BrowserFileType("C:\\x\\setup.exe"), "application/octet-stream"), "binary");
+    CHECK(!strcmp(BrowserFileType("C:\\x.d\\noext"), "application/octet-stream"),
+          "an extension is only taken from the file name");
+    CHECK(!strcmp(BrowserFileType(""), "application/octet-stream"), "empty");
+    CHECK(BrowserContentKind(BrowserFileType("C:\\x\\t.html")) == BrowserContentHtml, "a local page is shown");
+
+    CHECK(BrowserAllowedTarget("https://a.example/", "http://b.example/x"), "the web reaches the web");
+    CHECK(BrowserAllowedTarget("file:///C:/x/t.html", "https://a.example/"), "a local page reaches the web");
+    CHECK(BrowserAllowedTarget("file:///C:/x/t.html", "file:///C:/x/b.png"), "a local page reaches local files");
+    CHECK(!BrowserAllowedTarget("https://a.example/", "file:///C:/Windows/win.ini"),
+          "a web page does not reach local files");
+    CHECK(!BrowserAllowedTarget("about:blank", "file:///C:/Windows/win.ini"), "a blank page does not reach local files");
+    CHECK(!BrowserAllowedTarget("file:///C:/x/t.html", "javascript:alert(1)"), "scripts are not targets");
+    CHECK(!BrowserAllowedTarget("file:///C:/x/t.html", "mailto:a@example.com"), "mail is not a target");
+    CHECK(!BrowserAllowedTarget(NULL, "file:///C:/x"), "no page");
+    CHECK(!BrowserAllowedTarget("file:///C:/x", NULL), "no target");
+}
+
+static void
+CommandLine(const char *Tail, const char *Expected)
+{
+    char Address[256];
+    int Ok = BrowserCommandLineAddress(Tail, Address, sizeof(Address));
+
+    if (Expected)
+        CHECK(Ok && !strcmp(Address, Expected), "[%s] -> [%s] (%d), expected [%s]", Tail, Address, Ok, Expected);
+    else
+        CHECK(!Ok, "[%s] should give no address, got [%s]", Tail, Address);
+}
+
+static void
+TestCommandLine(void)
+{
+    char Small[8];
+
+    CommandLine("C:\\amdjob\\local site\\index.html", "C:\\amdjob\\local site\\index.html");
+    CommandLine("\"C:\\a b\\c.html\"", "C:\\a b\\c.html");
+    CommandLine("  \"C:\\a b\\c.html\"  ", "C:\\a b\\c.html");
+    CommandLine("http://example.com/", "http://example.com/");
+    CommandLine("-nohome http://example.com/", "http://example.com/");
+    CommandLine("-k -private \"C:\\a b.html\"", "C:\\a b.html");
+    CommandLine("/new C:\\x y.html", "C:\\x y.html");
+    CommandLine("C:\\x y.html  ", "C:\\x y.html");
+    CommandLine("", NULL);
+    CommandLine("   ", NULL);
+    CommandLine("-private", NULL);
+    CommandLine("\"\"", NULL);
+    CommandLine(NULL, NULL);
+    CHECK(!BrowserCommandLineAddress("C:\\long\\path.html", Small, sizeof(Small)), "too long for the buffer");
+}
+
 int
 main(void)
 {
@@ -185,6 +298,8 @@ main(void)
     TestTitle();
     TestFileName();
     TestPages();
+    TestLocalFiles();
+    TestCommandLine();
     printf("iexplore.browser: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

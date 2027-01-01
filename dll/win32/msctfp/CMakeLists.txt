@@ -33,4 +33,4 @@ add_idl_reg_scripts(msctfp registry
     msctfp_inputscope.idl)
 target_link_libraries(msctfp uuid wine ${PSEH_LIB})
 add_importlibs(msctfp rpcrt4 ole32 oleaut32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET msctfp DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET msctfp DESTINATION libernt/system32 FOR all)

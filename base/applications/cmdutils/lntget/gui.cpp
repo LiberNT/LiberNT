@@ -19,11 +19,14 @@
 #include "installed.hpp"
 #include "installer.hpp"
 #include "manifest.hpp"
+#include "opqueue.hpp"
 #include "resource.h"
+#include "scrollclip.hpp"
 #include "util.hpp"
 
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
 #include <cstring>
 
 namespace lntget
@@ -46,18 +49,22 @@ enum : int
     IdList = 1002,
     IdTree = 1003,
     IdInfo = 1004,
-    IdStatus = 1005,
     IdInstall = 1006,
     IdDownload = 1007,
     IdRefresh = 1008,
-    IdAppTitle = 1009,
-    IdAppSubtitle = 1010,
     IdOperationTitle = 1011,
-    IdOperationDetail = 1012,
-    IdOperationProgress = 1013,
-    IdOperationPercent = 1014,
     IdInstalled = 1015,
     IdAbout = 1016,
+    IdHome = 1017,
+    IdBrowse = 1018,
+    IdQueue = 1019,
+    IdBack = 1020,
+    IdHomePage = 1021,
+    IdHomeEdit = 1022,
+    IdHomeSearch = 1023,
+    IdHomeRefresh = 1024,
+    IdQueuePage = 1025,
+    IdQueueClear = 1026,
 };
 
 enum : UINT_PTR
@@ -66,6 +73,7 @@ enum : UINT_PTR
     TimerSelect = 2,
     TimerSpinner = 3,
     TimerSize = 4,
+    TimerDock = 5,
 };
 
 enum class BlockKind
@@ -154,16 +162,18 @@ enum class OperationStage
     Preparing,
     Downloading,
     Verifying,
+    Downloaded,
     Installing,
     WaitingForInstall,
     Complete,
     Failed,
     NeedsAgreement,
+    Cancelled,
 };
 
 struct OperationUpdate
 {
-    uint32_t generation = 0;
+    uint32_t item = 0;
     OperationStage stage = OperationStage::Preparing;
     bool install = false;
     unsigned long long received = 0;
@@ -415,88 +425,12 @@ public:
         SetEvent(signal_);
     }
 
-    uint32_t RequestOperation(const PackageRecord &package, bool install, bool acceptAgreements)
-    {
-        const uint32_t generation = static_cast<uint32_t>(InterlockedIncrement(&operationGeneration_));
-        EnterCriticalSection(&lock_);
-        operationPending_ = true;
-        operationPackage_ = package;
-        operationInstall_ = install;
-        operationAcceptAgreements_ = acceptAgreements;
-        pendingOperationGeneration_ = generation;
-        LeaveCriticalSection(&lock_);
-        SetEvent(signal_);
-        return generation;
-    }
-
 private:
     struct SizeProbeContext
     {
         HWND window = nullptr;
         HANDLE stop = nullptr;
         DetailResult *result = nullptr;
-    };
-
-    class OperationCallbacks : public DownloadProgressCallback, public InstallerStageCallback
-    {
-    public:
-        OperationCallbacks(Worker &worker, const OperationUpdate &update) : worker_(worker), update_(update) {}
-
-        void Progress(unsigned long long received, unsigned long long total) override
-        {
-            if (total)
-            {
-                const unsigned percent = ScaleProgress(received, total, 100);
-                if (received != total && percent == lastPercent_) return;
-                lastPercent_ = percent;
-            }
-            else if (received && received != lastReceived_ && received - lastReceived_ < 256 * 1024)
-            {
-                return;
-            }
-            lastReceived_ = received;
-            OperationUpdate current = update_;
-            current.stage = OperationStage::Downloading;
-            current.received = received;
-            current.total = total;
-            worker_.PostOperation(current);
-        }
-
-        void Stage(InstallerDownloadStage value) override
-        {
-            if (value == InstallerDownloadStage::Verified) return;
-            OperationUpdate current = update_;
-            current.stage = value == InstallerDownloadStage::Verifying ? OperationStage::Verifying : OperationStage::Downloading;
-            worker_.PostOperation(current);
-        }
-
-    private:
-        Worker &worker_;
-        const OperationUpdate &update_;
-        unsigned lastPercent_ = 101;
-        unsigned long long lastReceived_ = 0;
-    };
-
-    class InstallWaitCallback : public InstallLockWait
-    {
-    public:
-        InstallWaitCallback(Worker &worker, const OperationUpdate &update) : worker_(worker), update_(update) {}
-
-        void Waiting() override
-        {
-            OperationUpdate current = update_;
-            current.stage = OperationStage::WaitingForInstall;
-            worker_.PostOperation(current);
-        }
-
-        void Acquired() override
-        {
-            worker_.PostOperation(update_);
-        }
-
-    private:
-        Worker &worker_;
-        const OperationUpdate &update_;
     };
 
     static DWORD WINAPI ThreadMain(LPVOID parameter)
@@ -581,23 +515,11 @@ private:
                 bool refresh = false;
                 bool details = false;
                 bool installed = false;
-                bool operation = false;
-                bool install = false;
-                bool acceptAgreements = false;
                 PackageRecord package;
                 uint32_t generation = 0;
                 EnterCriticalSection(&lock_);
                 const bool quit = quit_;
-                if (operationPending_)
-                {
-                    operationPending_ = false;
-                    package = operationPackage_;
-                    install = operationInstall_;
-                    acceptAgreements = operationAcceptAgreements_;
-                    generation = pendingOperationGeneration_;
-                    operation = true;
-                }
-                else if (catalogPending_)
+                if (catalogPending_)
                 {
                     catalogPending_ = false;
                     refresh = catalogRefresh_;
@@ -619,9 +541,7 @@ private:
                 LeaveCriticalSection(&lock_);
                 if (quit)
                     return;
-                if (operation)
-                    RunOperationJob(package, install, acceptAgreements, generation);
-                else if (catalog)
+                if (catalog)
                     RunCatalogJob(refresh);
                 else if (installed)
                     RunInstalledJob();
@@ -667,114 +587,6 @@ private:
         DetailResult *copy = new DetailResult(result);
         if (!PostMessageW(window_, MessageDetailsReady, copy->generation, reinterpret_cast<LPARAM>(copy)))
             delete copy;
-    }
-
-    void PostOperation(const OperationUpdate &update)
-    {
-        OperationUpdate *copy = new OperationUpdate(update);
-        if (!PostMessageW(window_, MessageOperationUpdate, copy->generation, reinterpret_cast<LPARAM>(copy)))
-            delete copy;
-    }
-
-    void RunOperationJob(const PackageRecord &package, bool install, bool acceptAgreements, uint32_t generation)
-    {
-        OperationUpdate update;
-        update.generation = generation;
-        update.install = install;
-        update.packageId = package.id;
-        update.packageName = WideFromUtf8(package.name);
-        update.stage = OperationStage::Preparing;
-        PostOperation(update);
-
-        std::string yaml;
-        Status status = source_->FetchInstallerManifest(package, yaml);
-        Manifest manifest;
-        if (status) status = ParseInstallerManifest(yaml, manifest);
-        if (status && (!AsciiEquals(package.id, manifest.id) || package.version != manifest.version))
-            status = Status::Fail(ERROR_BAD_FORMAT, "manifest identity does not match the source index");
-
-        SelectionOptions options;
-        options.downloadOnly = !install;
-        options.acceptPackageAgreements = acceptAgreements;
-        InstallerEntry installer;
-        std::vector<DependencyStep> dependencies;
-        if (status) status = SelectInstaller(manifest, options, installer);
-        if (status && install) status = PlanPackageDependencies(*source_, installer, options, dependencies);
-        if (!status)
-        {
-            update.stage = OperationStage::Failed;
-            update.error = status.message;
-            PostOperation(update);
-            return;
-        }
-
-        if (!acceptAgreements)
-        {
-            update.agreements = manifest.agreements;
-            for (const DependencyStep &step : dependencies)
-            {
-                for (PackageAgreement agreement : step.manifest.agreements)
-                {
-                    agreement.label = step.package.name + " (dependency)" + (agreement.label.empty() ? "" : ": " + agreement.label);
-                    update.agreements.push_back(agreement);
-                }
-            }
-            if (!update.agreements.empty())
-            {
-                update.stage = OperationStage::NeedsAgreement;
-                PostOperation(update);
-                return;
-            }
-        }
-
-        if (install)
-        {
-            InstallWaitCallback wait(*this, update);
-            status = InstallDependencyPlan(*source_, dependencies, options, &wait);
-            if (!status)
-            {
-                update.stage = OperationStage::Failed;
-                update.error = status.message;
-                PostOperation(update);
-                return;
-            }
-        }
-
-        OperationCallbacks callbacks(*this, update);
-
-        InstallerService service;
-        std::wstring path;
-        status = service.Download(package, installer, nullptr, path, &callbacks, &callbacks);
-        if (!status)
-        {
-            update.stage = OperationStage::Failed;
-            update.error = status.message;
-            PostOperation(update);
-            return;
-        }
-        update.path = path;
-        if (install)
-        {
-            update.stage = OperationStage::Installing;
-            PostOperation(update);
-            DWORD exitCode = 0;
-            InstallWaitCallback wait(*this, update);
-            status = service.Install(package, installer, path, InstallMode::Default, exitCode, nullptr, &wait);
-            update.exitCode = exitCode;
-            RunInstalledJob();
-            if (!status)
-            {
-                update.stage = OperationStage::Failed;
-                update.error = status.message;
-                PostOperation(update);
-                return;
-            }
-        }
-
-        update.stage = OperationStage::Complete;
-        update.received = update.total = 1;
-        PostOperation(update);
-        std::printf("LNTGET_GUI_%s_DONE id=%s\n", install ? "INSTALL" : "DOWNLOAD", package.id.c_str());
     }
 
     void RunDetailsJob(const PackageRecord &package, uint32_t generation)
@@ -848,20 +660,605 @@ private:
     HANDLE probeStop_ = nullptr;
     CRITICAL_SECTION lock_{};
     PackageRecord pending_;
-    PackageRecord operationPackage_;
     uint32_t pendingGeneration_ = 0;
-    uint32_t pendingOperationGeneration_ = 0;
     volatile LONG generation_ = 0;
-    volatile LONG operationGeneration_ = 0;
     bool quit_ = false;
     bool catalogPending_ = false;
     bool catalogRefresh_ = false;
     bool detailsPending_ = false;
     bool installedPending_ = false;
-    bool operationPending_ = false;
-    bool operationInstall_ = false;
-    bool operationAcceptAgreements_ = false;
 };
+
+struct QueueJob
+{
+    PackageRecord package;
+    bool install = false;
+    bool acceptAgreements = false;
+    SelectionOptions options;
+    InstallerEntry installer;
+    std::vector<DependencyStep> dependencies;
+    std::wstring path;
+};
+
+enum class DownloadOutcome
+{
+    Failed,
+    NeedsAgreement,
+    Downloaded,
+};
+
+class OperationRunner
+{
+public:
+    ~OperationRunner() { Stop(); }
+
+    bool Start(HWND window, SourceManager *source)
+    {
+        window_ = window;
+        source_ = source;
+        InitializeCriticalSection(&lock_);
+        downloadWake_ = CreateSemaphoreW(nullptr, 0, 0x7fffffff, nullptr);
+        installWake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!downloadWake_ || !installWake_)
+        {
+            CloseEvents();
+            DeleteCriticalSection(&lock_);
+            return false;
+        }
+        for (unsigned index = 0; index < OperationQueue::DownloadSlots; ++index)
+        {
+            HANDLE thread = CreateThread(nullptr, 0, DownloadMain, this, 0, nullptr);
+            if (thread)
+                threads_[threadCount_++] = thread;
+        }
+        HANDLE thread = threadCount_ ? CreateThread(nullptr, 0, InstallMain, this, 0, nullptr) : nullptr;
+        if (!thread)
+        {
+            started_ = true;
+            Stop();
+            return false;
+        }
+        threads_[threadCount_++] = thread;
+        started_ = true;
+        return true;
+    }
+
+    void Stop()
+    {
+        if (!started_)
+            return;
+        started_ = false;
+        EnterCriticalSection(&lock_);
+        quit_ = true;
+        queue_.Cancel();
+        LeaveCriticalSection(&lock_);
+        ReleaseSemaphore(downloadWake_, OperationQueue::DownloadSlots, nullptr);
+        SetEvent(installWake_);
+        if (threadCount_)
+            WaitForMultipleObjects(threadCount_, threads_, TRUE, INFINITE);
+        for (unsigned index = 0; index < threadCount_; ++index)
+            CloseHandle(threads_[index]);
+        threadCount_ = 0;
+        CloseEvents();
+        DeleteCriticalSection(&lock_);
+    }
+
+    /* Returns 0 when the package is already waiting or running. */
+    uint32_t Add(const PackageRecord &package, bool install, bool acceptAgreements)
+    {
+        assert(started_);
+        QueueJob job;
+        job.package = package;
+        job.install = install;
+        job.acceptAgreements = acceptAgreements;
+        EnterCriticalSection(&lock_);
+        const uint32_t id = queue_.Add(AsciiLower(package.id), install);
+        if (id)
+            jobs_[id] = job;
+        LeaveCriticalSection(&lock_);
+        if (id)
+            ReleaseSemaphore(downloadWake_, 1, nullptr);
+        return id;
+    }
+
+    bool Busy(const std::string &packageKey)
+    {
+        if (!started_)
+            return false;
+        EnterCriticalSection(&lock_);
+        const bool busy = queue_.Busy(packageKey);
+        LeaveCriticalSection(&lock_);
+        return busy;
+    }
+
+    bool Idle()
+    {
+        if (!started_)
+            return true;
+        EnterCriticalSection(&lock_);
+        const bool idle = queue_.Idle();
+        LeaveCriticalSection(&lock_);
+        return idle;
+    }
+
+private:
+    class DownloadReporter : public DownloadProgressCallback, public InstallerStageCallback
+    {
+    public:
+        DownloadReporter(OperationRunner &runner, const OperationUpdate &update) : runner_(runner), update_(update) {}
+
+        void Progress(unsigned long long received, unsigned long long total) override
+        {
+            if (total)
+            {
+                const unsigned percent = ScaleProgress(received, total, 100);
+                if (received != total && percent == lastPercent_) return;
+                lastPercent_ = percent;
+            }
+            else if (received && received != lastReceived_ && received - lastReceived_ < 256 * 1024)
+            {
+                return;
+            }
+            lastReceived_ = received;
+            OperationUpdate current = update_;
+            current.stage = OperationStage::Downloading;
+            current.received = received;
+            current.total = total;
+            runner_.Post(current);
+        }
+
+        void Stage(InstallerDownloadStage value) override
+        {
+            if (value == InstallerDownloadStage::Verified) return;
+            OperationUpdate current = update_;
+            current.stage = value == InstallerDownloadStage::Verifying ? OperationStage::Verifying : OperationStage::Downloading;
+            runner_.Post(current);
+        }
+
+    private:
+        OperationRunner &runner_;
+        const OperationUpdate &update_;
+        unsigned lastPercent_ = 101;
+        unsigned long long lastReceived_ = 0;
+    };
+
+    class InstallWait : public InstallLockWait
+    {
+    public:
+        InstallWait(OperationRunner &runner, const OperationUpdate &update) : runner_(runner), update_(update) {}
+
+        void Waiting() override
+        {
+            OperationUpdate current = update_;
+            current.stage = OperationStage::WaitingForInstall;
+            runner_.Post(current);
+        }
+
+        void Acquired() override
+        {
+            runner_.Post(update_);
+        }
+
+    private:
+        OperationRunner &runner_;
+        const OperationUpdate &update_;
+    };
+
+    static DWORD WINAPI DownloadMain(LPVOID parameter)
+    {
+        static_cast<OperationRunner *>(parameter)->DownloadLoop();
+        return 0;
+    }
+
+    static DWORD WINAPI InstallMain(LPVOID parameter)
+    {
+        static_cast<OperationRunner *>(parameter)->InstallLoop();
+        return 0;
+    }
+
+    void CloseEvents()
+    {
+        if (downloadWake_)
+            CloseHandle(downloadWake_);
+        if (installWake_)
+            CloseHandle(installWake_);
+        downloadWake_ = nullptr;
+        installWake_ = nullptr;
+    }
+
+    void Post(const OperationUpdate &update)
+    {
+        OperationUpdate *copy = new OperationUpdate(update);
+        if (!PostMessageW(window_, MessageOperationUpdate, copy->item, reinterpret_cast<LPARAM>(copy)))
+            delete copy;
+    }
+
+    void PostInstalledVersions()
+    {
+        InstalledVersions *versions = new InstalledVersions();
+        CollectInstalledVersions(source_, *versions);
+        if (!PostMessageW(window_, MessageInstalledReady, 0, reinterpret_cast<LPARAM>(versions)))
+            delete versions;
+    }
+
+    void DownloadLoop()
+    {
+        for (;;)
+        {
+            uint32_t id = 0;
+            QueueJob job;
+            EnterCriticalSection(&lock_);
+            const bool quit = quit_;
+            const bool started = !quit && queue_.NextDownload(id);
+            if (started)
+                job = jobs_[id];
+            LeaveCriticalSection(&lock_);
+            if (quit)
+                return;
+            if (!started)
+            {
+                WaitForSingleObject(downloadWake_, INFINITE);
+                continue;
+            }
+
+            OperationUpdate update;
+            update.item = id;
+            update.install = job.install;
+            update.packageId = job.package.id;
+            update.packageName = WideFromUtf8(job.package.name);
+            const DownloadOutcome outcome = Download(job, update);
+
+            if (outcome == DownloadOutcome::Downloaded && job.install)
+            {
+                update.stage = OperationStage::Downloaded;
+                Post(update);
+            }
+            EnterCriticalSection(&lock_);
+            assert(queue_.State(id) == QueueState::Downloading);
+            if (outcome == DownloadOutcome::NeedsAgreement)
+                queue_.DownloadNeedsAgreement(id);
+            else
+                queue_.DownloadDone(id, outcome == DownloadOutcome::Downloaded);
+            const QueueState state = queue_.State(id);
+            if (state == QueueState::Downloaded)
+                jobs_[id] = job;
+            else
+                jobs_.erase(id);
+            LeaveCriticalSection(&lock_);
+
+            if (state == QueueState::Downloaded)
+            {
+                SetEvent(installWake_);
+                continue;
+            }
+            if (outcome == DownloadOutcome::Downloaded)
+            {
+                update.stage = state == QueueState::Cancelled ? OperationStage::Cancelled : OperationStage::Complete;
+                update.received = update.total = 1;
+                Post(update);
+                if (state == QueueState::Done)
+                    std::printf("LNTGET_GUI_DOWNLOAD_DONE id=%s\n", job.package.id.c_str());
+                continue;
+            }
+            Post(update);
+        }
+    }
+
+    DownloadOutcome Fail(OperationUpdate &update, const Status &status)
+    {
+        update.stage = OperationStage::Failed;
+        update.error = status.message;
+        return DownloadOutcome::Failed;
+    }
+
+    DownloadOutcome Download(QueueJob &job, OperationUpdate &update)
+    {
+        update.stage = OperationStage::Preparing;
+        Post(update);
+
+        std::string yaml;
+        Status status = source_->FetchInstallerManifest(job.package, yaml);
+        Manifest manifest;
+        if (status) status = ParseInstallerManifest(yaml, manifest);
+        if (status && (!AsciiEquals(job.package.id, manifest.id) || job.package.version != manifest.version))
+            status = Status::Fail(ERROR_BAD_FORMAT, "manifest identity does not match the source index");
+
+        job.options.downloadOnly = !job.install;
+        job.options.acceptPackageAgreements = job.acceptAgreements;
+        if (status) status = SelectInstaller(manifest, job.options, job.installer);
+        if (status && job.install) status = PlanPackageDependencies(*source_, job.installer, job.options, job.dependencies);
+        if (!status)
+            return Fail(update, status);
+
+        if (!job.acceptAgreements)
+        {
+            update.agreements = manifest.agreements;
+            for (const DependencyStep &step : job.dependencies)
+            {
+                for (PackageAgreement agreement : step.manifest.agreements)
+                {
+                    agreement.label = step.package.name + " (dependency)" + (agreement.label.empty() ? "" : ": " + agreement.label);
+                    update.agreements.push_back(agreement);
+                }
+            }
+            if (!update.agreements.empty())
+            {
+                update.stage = OperationStage::NeedsAgreement;
+                return DownloadOutcome::NeedsAgreement;
+            }
+        }
+
+        DownloadReporter progress(*this, update);
+        InstallerService service;
+        status = service.Download(job.package, job.installer, nullptr, job.path, &progress, &progress);
+        if (!status)
+            return Fail(update, status);
+        update.path = job.path;
+        return DownloadOutcome::Downloaded;
+    }
+
+    void InstallLoop()
+    {
+        for (;;)
+        {
+            uint32_t id = 0;
+            QueueJob job;
+            EnterCriticalSection(&lock_);
+            const bool quit = quit_;
+            const bool started = !quit && queue_.NextInstall(id);
+            if (started)
+                job = jobs_[id];
+            LeaveCriticalSection(&lock_);
+            if (quit)
+                return;
+            if (!started)
+            {
+                WaitForSingleObject(installWake_, INFINITE);
+                continue;
+            }
+
+            OperationUpdate update;
+            update.item = id;
+            update.install = true;
+            update.packageId = job.package.id;
+            update.packageName = WideFromUtf8(job.package.name);
+            update.path = job.path;
+            update.stage = OperationStage::Installing;
+            Post(update);
+
+            InstallWait wait(*this, update);
+            Status status = InstallDependencyPlan(*source_, job.dependencies, job.options, &wait);
+            if (status)
+            {
+                InstallerService service;
+                DWORD exitCode = 0;
+                status = service.Install(job.package, job.installer, job.path, InstallMode::Default, exitCode, nullptr, &wait);
+                update.exitCode = exitCode;
+            }
+            PostInstalledVersions();
+
+            EnterCriticalSection(&lock_);
+            queue_.InstallDone(id, static_cast<bool>(status));
+            jobs_.erase(id);
+            LeaveCriticalSection(&lock_);
+
+            if (!status)
+            {
+                update.stage = OperationStage::Failed;
+                update.error = status.message;
+                Post(update);
+                continue;
+            }
+            update.stage = OperationStage::Complete;
+            update.received = update.total = 1;
+            Post(update);
+            std::printf("LNTGET_GUI_INSTALL_DONE id=%s\n", job.package.id.c_str());
+        }
+    }
+
+    HWND window_ = nullptr;
+    SourceManager *source_ = nullptr;
+    CRITICAL_SECTION lock_{};
+    HANDLE downloadWake_ = nullptr;
+    HANDLE installWake_ = nullptr;
+    HANDLE threads_[OperationQueue::DownloadSlots + 1]{};
+    unsigned threadCount_ = 0;
+    bool started_ = false;
+    bool quit_ = false;
+    OperationQueue queue_;
+    std::map<uint32_t, QueueJob> jobs_;
+};
+
+
+enum Glyph : int
+{
+    GlyphHome,
+    GlyphBrowse,
+    GlyphInstalled,
+    GlyphQueue,
+    GlyphAbout,
+    GlyphRefresh,
+    GlyphSearch,
+    GlyphBack,
+    GlyphMinimize,
+    GlyphMaximize,
+    GlyphRestore,
+    GlyphClose,
+    GlyphCount,
+};
+
+/* One frame of a Fluent icon, kept as its alpha coverage so it can be drawn in any color. */
+struct GlyphImage
+{
+    int size = 0;
+    std::vector<uint8_t> alpha;
+};
+
+GlyphImage LoadGlyph(int resource, int wanted)
+{
+    GlyphImage glyph;
+    HMODULE module = GetModuleHandleW(nullptr);
+    HRSRC info = FindResourceW(module, MAKEINTRESOURCEW(resource), MAKEINTRESOURCEW(10));
+    HGLOBAL handle = info ? LoadResource(module, info) : nullptr;
+    const uint8_t *data = handle ? static_cast<const uint8_t *>(LockResource(handle)) : nullptr;
+    const DWORD length = info ? SizeofResource(module, info) : 0;
+    if (!data || length < 6)
+        return glyph;
+    const unsigned count = data[4] | (data[5] << 8);
+    int best = -1;
+    unsigned bestOffset = 0;
+    for (unsigned index = 0; index < count && 6 + 16 * (index + 1) <= length; ++index)
+    {
+        const uint8_t *entry = data + 6 + 16 * index;
+        const int size = entry[0] ? entry[0] : 256;
+        const unsigned offset = entry[12] | (entry[13] << 8) | (entry[14] << 16) | (static_cast<unsigned>(entry[15]) << 24);
+        if (size > 64)
+            continue;
+        if (best < 0 || std::abs(size - wanted) < std::abs(best - wanted) || (std::abs(size - wanted) == std::abs(best - wanted) && size < best))
+        {
+            best = size;
+            bestOffset = offset;
+        }
+    }
+    if (best < 0 || bestOffset + sizeof(BITMAPINFOHEADER) > length)
+        return glyph;
+    BITMAPINFOHEADER header;
+    std::memcpy(&header, data + bestOffset, sizeof(header));
+    const std::size_t pixels = static_cast<std::size_t>(best) * best * 4;
+    if (header.biBitCount != 32 || header.biWidth != best || bestOffset + header.biSize + pixels > length)
+        return glyph;
+    const uint8_t *bits = data + bestOffset + header.biSize;
+    glyph.size = best;
+    glyph.alpha.resize(static_cast<std::size_t>(best) * best);
+    for (int y = 0; y < best; ++y)
+    {
+        for (int x = 0; x < best; ++x)
+            glyph.alpha[static_cast<std::size_t>(y) * best + x] = bits[(static_cast<std::size_t>(best - 1 - y) * best + x) * 4 + 3];
+    }
+    return glyph;
+}
+
+void DrawGlyph(HDC dc, const GlyphImage &glyph, int centerX, int centerY, COLORREF color)
+{
+    if (!glyph.size)
+        return;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = glyph.size;
+    info.bmiHeader.biHeight = -glyph.size;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void *bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap)
+        return;
+    uint8_t *out = static_cast<uint8_t *>(bits);
+    for (std::size_t index = 0; index < glyph.alpha.size(); ++index)
+    {
+        const unsigned alpha = glyph.alpha[index];
+        out[index * 4 + 0] = static_cast<uint8_t>(GetBValue(color) * alpha / 255);
+        out[index * 4 + 1] = static_cast<uint8_t>(GetGValue(color) * alpha / 255);
+        out[index * 4 + 2] = static_cast<uint8_t>(GetRValue(color) * alpha / 255);
+        out[index * 4 + 3] = static_cast<uint8_t>(alpha);
+    }
+    HDC memory = CreateCompatibleDC(dc);
+    HGDIOBJ previous = SelectObject(memory, bitmap);
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    GdiAlphaBlend(dc, centerX - glyph.size / 2, centerY - glyph.size / 2, glyph.size, glyph.size, memory, 0, 0, glyph.size,
+                  glyph.size, blend);
+    SelectObject(memory, previous);
+    DeleteDC(memory);
+    DeleteObject(bitmap);
+}
+
+void FillSolid(HDC dc, const RECT &rect, COLORREF color)
+{
+    const COLORREF previous = SetBkColor(dc, color);
+    ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &rect, nullptr, 0, nullptr);
+    SetBkColor(dc, previous);
+}
+
+unsigned CircleCoverage(int x, int y, int center, int radius)
+{
+    const int limit = radius * 16;
+    unsigned covered = 0;
+    for (int row = 0; row < 8; ++row)
+    {
+        const int dy = (y - center) * 16 + row * 2 + 1;
+        for (int column = 0; column < 8; ++column)
+        {
+            const int dx = (x - center) * 16 + column * 2 + 1;
+            if (dx * dx + dy * dy <= limit * limit)
+                ++covered;
+        }
+    }
+    return covered;
+}
+
+void FillRound(HDC dc, const RECT &rect, int radius, COLORREF fill, COLORREF border)
+{
+    const int width = rect.right - rect.left;
+    const int height = rect.bottom - rect.top;
+    if (width <= 0 || height <= 0)
+        return;
+    radius = std::max(0, std::min(radius, std::min(width, height) / 2));
+
+    FillSolid(dc, RECT{rect.left + radius, rect.top, rect.right - radius, rect.top + 1}, border);
+    FillSolid(dc, RECT{rect.left + radius, rect.bottom - 1, rect.right - radius, rect.bottom}, border);
+    FillSolid(dc, RECT{rect.left, rect.top + radius, rect.left + 1, rect.bottom - radius}, border);
+    FillSolid(dc, RECT{rect.right - 1, rect.top + radius, rect.right, rect.bottom - radius}, border);
+    const int inset = std::max(1, radius);
+    FillSolid(dc, RECT{rect.left + inset, rect.top + 1, rect.right - inset, rect.top + inset}, fill);
+    FillSolid(dc, RECT{rect.left + 1, rect.top + inset, rect.right - 1, rect.bottom - inset}, fill);
+    FillSolid(dc, RECT{rect.left + inset, rect.bottom - inset, rect.right - inset, rect.bottom - 1}, fill);
+    if (!radius)
+        return;
+
+    const int size = radius * 2;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = size;
+    info.bmiHeader.biHeight = -size;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void *bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap)
+        return;
+    uint8_t *out = static_cast<uint8_t *>(bits);
+    for (int y = 0; y < size; ++y)
+    {
+        for (int x = 0; x < size; ++x, out += 4)
+        {
+            const unsigned outer = CircleCoverage(x, y, radius, radius);
+            const unsigned inner = CircleCoverage(x, y, radius, radius - 1);
+            const unsigned edge = outer - inner;
+            out[0] = static_cast<uint8_t>((GetBValue(fill) * inner + GetBValue(border) * edge) / 64);
+            out[1] = static_cast<uint8_t>((GetGValue(fill) * inner + GetGValue(border) * edge) / 64);
+            out[2] = static_cast<uint8_t>((GetRValue(fill) * inner + GetRValue(border) * edge) / 64);
+            out[3] = static_cast<uint8_t>(255 * outer / 64);
+        }
+    }
+    HDC memory = CreateCompatibleDC(dc);
+    HGDIOBJ previous = SelectObject(memory, bitmap);
+    const BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    const int right = rect.right - radius;
+    const int bottom = rect.bottom - radius;
+    GdiAlphaBlend(dc, rect.left, rect.top, radius, radius, memory, 0, 0, radius, radius, blend);
+    GdiAlphaBlend(dc, right, rect.top, radius, radius, memory, radius, 0, radius, radius, blend);
+    GdiAlphaBlend(dc, rect.left, bottom, radius, radius, memory, 0, radius, radius, radius, blend);
+    GdiAlphaBlend(dc, right, bottom, radius, radius, memory, radius, radius, radius, radius, blend);
+    SelectObject(memory, previous);
+    DeleteDC(memory);
+    DeleteObject(bitmap);
+}
+
+int Luminance(COLORREF color)
+{
+    return (GetRValue(color) * 299 + GetGValue(color) * 587 + GetBValue(color) * 114) / 1000;
+}
 
 struct Theme
 {
@@ -869,34 +1266,68 @@ struct Theme
     HFONT bold = nullptr;
     HFONT title = nullptr;
     HFONT mini = nullptr;
+    HFONT semibold = nullptr;
+    HFONT heading = nullptr;
+    HFONT label = nullptr;
+    HFONT tiny = nullptr;
+    HFONT tile = nullptr;
+    HFONT tileSmall = nullptr;
     HBRUSH windowBrush = nullptr;
-    HBRUSH faceBrush = nullptr;
-    HBRUSH operationBrush = nullptr;
-    HBRUSH lineBrush = nullptr;
-    HBRUSH accentBrush = nullptr;
+    HBRUSH chromeBrush = nullptr;
+    HBRUSH pillBrush = nullptr;
     HICON mark = nullptr;
+    GlyphImage glyphs[GlyphCount];
+    GlyphImage smallGlyphs[GlyphCount];
     int uiHeight = 16;
     int titleHeight = 22;
     int miniHeight = 14;
+    int headingHeight = 34;
+    int labelHeight = 16;
+    int smallHeight = 14;
     int scale = 100;
     COLORREF window = 0;
     COLORREF text = 0;
     COLORREF dim = 0;
-    COLORREF face = 0;
     COLORREF accent = 0;
     COLORREF chip = 0;
     COLORREF line = 0;
-    COLORREF operation = 0;
-    COLORREF alternateRow = 0;
-    COLORREF sidebar = 0;
+    COLORREF chrome = 0;
+    COLORREF card = 0;
+    COLORREF cardBorder = 0;
+    COLORREF selectedCard = 0;
+    COLORREF selectedBorder = 0;
+    COLORREF pill = 0;
+    COLORREF pillBorder = 0;
+    COLORREF hover = 0;
+    COLORREF railActive = 0;
+    COLORREF onAccent = 0;
+    COLORREF accentText = 0;
+    COLORREF fillProgress = 0;
+    COLORREF fillBusy = 0;
+    COLORREF dock = 0;
+    COLORREF dockBorder = 0;
+    COLORREF dockRow = 0;
+    COLORREF success = 0;
+    COLORREF danger = 0;
+    COLORREF thumb = 0;
+    COLORREF thumbHot = 0;
+    COLORREF closeHover = RGB(0xC4, 0x2B, 0x1C);
 
     int Px(int value) const { return MulDiv(value, scale, 100); }
+
+    HFONT Font(const LOGFONTW &base, int pixels, int weight)
+    {
+        LOGFONTW variant = base;
+        variant.lfHeight = -Px(pixels);
+        variant.lfWeight = weight;
+        return CreateFontIndirectW(&variant);
+    }
 
     void Create()
     {
         HDC screen = GetDC(nullptr);
         scale = MulDiv(GetDeviceCaps(screen, LOGPIXELSY), 100, 96);
-        LoadIconWithScaleDown(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_LNTGET), Px(36), Px(36), &mark);
+        LoadIconWithScaleDown(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_LNTGET), Px(18), Px(18), &mark);
 
         LOGFONTW base{};
         NONCLIENTMETRICSW metrics{};
@@ -905,20 +1336,17 @@ struct Theme
             base = metrics.lfMessageFont;
         else
             GetObjectW(GetStockObject(DEFAULT_GUI_FONT), sizeof(base), &base);
-        if (!base.lfHeight)
-            base.lfHeight = -MulDiv(9, GetDeviceCaps(screen, LOGPIXELSY), 72);
 
-        ui = CreateFontIndirectW(&base);
-        LOGFONTW variant = base;
-        variant.lfWeight = FW_BOLD;
-        bold = CreateFontIndirectW(&variant);
-        variant = base;
-        variant.lfHeight = base.lfHeight * 15 / 10;
-        variant.lfWeight = FW_SEMIBOLD;
-        title = CreateFontIndirectW(&variant);
-        variant = base;
-        variant.lfHeight = base.lfHeight * 9 / 10;
-        mini = CreateFontIndirectW(&variant);
+        ui = Font(base, 13, FW_NORMAL);
+        bold = Font(base, 13, FW_BOLD);
+        semibold = Font(base, 13, FW_SEMIBOLD);
+        title = Font(base, 20, FW_SEMIBOLD);
+        heading = Font(base, 26, FW_SEMIBOLD);
+        label = Font(base, 12, FW_NORMAL);
+        mini = Font(base, 12, FW_NORMAL);
+        tiny = Font(base, 11, FW_NORMAL);
+        tile = Font(base, 15, FW_SEMIBOLD);
+        tileSmall = Font(base, 11, FW_SEMIBOLD);
 
         TEXTMETRICW metric{};
         HGDIOBJ previous = SelectObject(screen, ui);
@@ -930,36 +1358,64 @@ struct Theme
         SelectObject(screen, mini);
         GetTextMetricsW(screen, &metric);
         miniHeight = metric.tmHeight;
+        labelHeight = metric.tmHeight;
+        SelectObject(screen, heading);
+        GetTextMetricsW(screen, &metric);
+        headingHeight = metric.tmHeight;
+        SelectObject(screen, tiny);
+        GetTextMetricsW(screen, &metric);
+        smallHeight = metric.tmHeight;
         SelectObject(screen, previous);
         ReleaseDC(nullptr, screen);
 
         window = GetSysColor(COLOR_WINDOW);
         text = GetSysColor(COLOR_WINDOWTEXT);
-        face = GetSysColor(COLOR_BTNFACE);
         accent = GetSysColor(COLOR_HOTLIGHT);
-        dim = Blend(text, window, 150);
+        const bool dark = Luminance(window) < 128;
+        dim = Blend(text, window, 160);
         chip = Blend(text, window, 30);
-        line = Blend(text, window, 55);
-        operation = Blend(accent, window, 20);
-        alternateRow = Blend(text, window, 8);
-        sidebar = Blend(accent, window, 10);
+        line = Blend(text, window, 40);
+        chrome = Blend(RGB(0, 0, 0), window, dark ? 40 : 14);
+        card = Blend(text, window, 10);
+        cardBorder = Blend(text, window, 24);
+        selectedCard = Blend(accent, window, 48);
+        selectedBorder = Blend(accent, window, 110);
+        pill = Blend(text, window, 14);
+        pillBorder = Blend(text, window, 34);
+        hover = Blend(text, window, 22);
+        thumb = Blend(text, window, 110);
+        thumbHot = Blend(text, window, 150);
+        railActive = Blend(text, window, 16);
+        onAccent = Luminance(accent) > 140 ? RGB(0, 0, 0) : RGB(255, 255, 255);
+        accentText = dark ? Blend(accent, RGB(255, 255, 255), 150) : accent;
+        fillProgress = Blend(accent, window, 64);
+        fillBusy = Blend(accent, window, 36);
+        dock = Blend(text, window, 16);
+        dockBorder = Blend(text, window, 46);
+        dockRow = Blend(text, window, 26);
+        success = dark ? RGB(0x6C, 0xCB, 0x5F) : RGB(0x0F, 0x7B, 0x0F);
+        danger = dark ? RGB(0xFF, 0x99, 0xA4) : RGB(0xC4, 0x2B, 0x1C);
         windowBrush = CreateSolidBrush(window);
-        faceBrush = CreateSolidBrush(face);
-        operationBrush = CreateSolidBrush(operation);
-        lineBrush = CreateSolidBrush(line);
-        accentBrush = CreateSolidBrush(accent);
+        chromeBrush = CreateSolidBrush(chrome);
+        pillBrush = CreateSolidBrush(pill);
+
+        for (int index = 0; index < GlyphCount; ++index)
+        {
+            glyphs[index] = LoadGlyph(IDR_GLYPH_FIRST + index, Px(20));
+            smallGlyphs[index] = LoadGlyph(IDR_GLYPH_FIRST + index, Px(16));
+        }
     }
 
     void Destroy()
     {
-        HFONT *const fonts[] = {&ui, &bold, &title, &mini};
+        HFONT *const fonts[] = {&ui, &bold, &title, &mini, &semibold, &heading, &label, &tiny, &tile, &tileSmall};
         for (HFONT *font : fonts)
         {
             if (*font)
                 DeleteObject(*font);
             *font = nullptr;
         }
-        HBRUSH *const brushes[] = {&windowBrush, &faceBrush, &operationBrush, &lineBrush, &accentBrush};
+        HBRUSH *const brushes[] = {&windowBrush, &chromeBrush, &pillBrush};
         for (HBRUSH *brush : brushes)
         {
             if (*brush)
@@ -972,9 +1428,22 @@ struct Theme
     }
 };
 
+struct ScrollStrip
+{
+    HWND window = nullptr;
+    HWND target = nullptr;
+    const Theme *theme = nullptr;
+    SCROLLINFO shown{};
+    bool active = false;
+    bool hot = false;
+    bool dragging = false;
+    int grip = 0;
+};
+
 struct InfoPane
 {
     HWND window = nullptr;
+    ScrollStrip strip;
     Theme *theme = nullptr;
     std::vector<InfoBlock> blocks;
     std::vector<std::pair<RECT, std::wstring>> links;
@@ -1080,13 +1549,7 @@ int RenderInfo(HDC dc, InfoPane &pane, int width, int originY, bool draw)
                         const bool coloured = chipIndex < block.chipAccents.size();
                         const COLORREF tint = coloured ? block.chipAccents[chipIndex] : block.accent;
                         const COLORREF fill = coloured || block.useAccent ? Blend(tint, theme.window, 55) : theme.chip;
-                        HBRUSH brush = CreateSolidBrush(fill);
-                        HGDIOBJ oldBrush = SelectObject(dc, brush);
-                        HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
-                        RoundRect(dc, x, y, x + chipWidth + 1, y + chipHeight + 1, theme.Px(8), theme.Px(8));
-                        SelectObject(dc, oldPen);
-                        SelectObject(dc, oldBrush);
-                        DeleteObject(brush);
+                        FillRound(dc, RECT{x, y, x + chipWidth, y + chipHeight}, theme.Px(4), fill, fill);
                         RECT rect{x + theme.Px(8), y, x + chipWidth - theme.Px(8), y + chipHeight};
                         SetTextColor(dc, coloured || block.useAccent ? Blend(tint, theme.text, 150) : Blend(theme.text, theme.window, 210));
                         DrawTextW(dc, chip.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -1179,6 +1642,170 @@ int RenderInfo(HDC dc, InfoPane &pane, int width, int originY, bool draw)
     return y - originY + pad;
 }
 
+SCROLLINFO ReadScroll(HWND target)
+{
+    SCROLLINFO info{};
+    info.cbSize = sizeof(info);
+    info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    GetScrollInfo(target, SB_VERT, &info);
+    return info;
+}
+
+int ScrollRoom(const SCROLLINFO &info)
+{
+    return info.nMax - info.nMin + 1 - static_cast<int>(info.nPage);
+}
+
+RECT ThumbRect(const ScrollStrip &strip, const SCROLLINFO &info)
+{
+    RECT client{};
+    GetClientRect(strip.window, &client);
+    const int room = ScrollRoom(info);
+    if (room <= 0 || !info.nPage)
+        return RECT{};
+    const int length = std::min(static_cast<int>(client.bottom),
+                                std::max(strip.theme->Px(28), MulDiv(client.bottom, info.nPage, info.nMax - info.nMin + 1)));
+    const int top = MulDiv(client.bottom - length, std::min(info.nPos - info.nMin, room), room);
+    const int width = strip.theme->Px(strip.hot || strip.dragging ? 8 : 4);
+    const int left = (client.right - width) / 2;
+    return RECT{left, top, left + width, top + length};
+}
+
+void UpdateStrip(ScrollStrip &strip)
+{
+    if (!strip.window)
+        return;
+    const SCROLLINFO info = ReadScroll(strip.target);
+    const bool visible = strip.active && (GetWindowLongPtrW(strip.target, GWL_STYLE) & WS_VISIBLE) && ScrollRoom(info) > 0;
+    const bool shown = (GetWindowLongPtrW(strip.window, GWL_STYLE) & WS_VISIBLE) != 0;
+    if (visible != shown)
+        ShowWindow(strip.window, visible ? SW_SHOWNA : SW_HIDE);
+    if (info.nMin != strip.shown.nMin || info.nMax != strip.shown.nMax || info.nPage != strip.shown.nPage || info.nPos != strip.shown.nPos)
+    {
+        strip.shown = info;
+        InvalidateRect(strip.window, nullptr, FALSE);
+    }
+}
+
+void ScrollTarget(ScrollStrip &strip, int position)
+{
+    const SCROLLINFO info = ReadScroll(strip.target);
+    position = std::max(info.nMin, std::min(position, info.nMin + std::max(0, ScrollRoom(info))));
+    if (position == info.nPos)
+        return;
+    const int id = GetDlgCtrlID(strip.target);
+    if (id == IdList)
+    {
+        RECT item{};
+        ListView_GetItemRect(strip.target, info.nPos, &item, LVIR_BOUNDS);
+        SendMessageW(strip.target, LVM_SCROLL, 0, (position - info.nPos) * (item.bottom - item.top));
+    }
+    else if (id == IdTree)
+    {
+        SendMessageW(strip.target, LB_SETTOPINDEX, position, 0);
+    }
+    else
+    {
+        SendMessageW(strip.target, WM_VSCROLL, MAKEWPARAM(SB_THUMBTRACK, position), 0);
+    }
+    UpdateStrip(strip);
+}
+
+LRESULT CALLBACK StripProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    ScrollStrip *strip = reinterpret_cast<ScrollStrip *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (!strip)
+        return DefWindowProcW(window, message, wParam, lParam);
+    const int y = static_cast<short>(HIWORD(lParam));
+    switch (message)
+    {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT:
+        {
+            PAINTSTRUCT paint{};
+            HDC dc = BeginPaint(window, &paint);
+            RECT client{};
+            GetClientRect(window, &client);
+            HDC memory = CreateCompatibleDC(dc);
+            HBITMAP bitmap = CreateCompatibleBitmap(dc, std::max(1L, client.right), std::max(1L, client.bottom));
+            HGDIOBJ previous = SelectObject(memory, bitmap);
+            FillSolid(memory, client, strip->theme->window);
+            const RECT thumb = ThumbRect(*strip, ReadScroll(strip->target));
+            const COLORREF color = strip->hot || strip->dragging ? strip->theme->thumbHot : strip->theme->thumb;
+            FillRound(memory, thumb, (thumb.right - thumb.left) / 2, color, color);
+            BitBlt(dc, 0, 0, client.right, client.bottom, memory, 0, 0, SRCCOPY);
+            SelectObject(memory, previous);
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            EndPaint(window, &paint);
+            return 0;
+        }
+        case WM_LBUTTONDOWN:
+        {
+            const SCROLLINFO info = ReadScroll(strip->target);
+            const RECT thumb = ThumbRect(*strip, info);
+            if (y >= thumb.top && y < thumb.bottom)
+            {
+                strip->dragging = true;
+                strip->grip = y - thumb.top;
+                SetCapture(window);
+            }
+            else
+            {
+                const int page = std::max(1, static_cast<int>(info.nPage) - 1);
+                ScrollTarget(*strip, info.nPos + (y < thumb.top ? -page : page));
+            }
+            InvalidateRect(window, nullptr, FALSE);
+            return 0;
+        }
+        case WM_MOUSEMOVE:
+            if (!strip->hot)
+            {
+                TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
+                strip->hot = TrackMouseEvent(&track) != FALSE;
+                InvalidateRect(window, nullptr, FALSE);
+            }
+            if (strip->dragging)
+            {
+                const SCROLLINFO info = ReadScroll(strip->target);
+                const RECT thumb = ThumbRect(*strip, info);
+                RECT client{};
+                GetClientRect(window, &client);
+                const int travel = client.bottom - (thumb.bottom - thumb.top);
+                if (travel > 0)
+                    ScrollTarget(*strip, info.nMin + MulDiv(std::max(0, std::min(y - strip->grip, travel)), ScrollRoom(info), travel));
+            }
+            return 0;
+        case WM_MOUSELEAVE:
+            strip->hot = false;
+            InvalidateRect(window, nullptr, FALSE);
+            return 0;
+        case WM_LBUTTONUP:
+            if (strip->dragging)
+                ReleaseCapture();
+            return 0;
+        case WM_CAPTURECHANGED:
+            strip->dragging = false;
+            InvalidateRect(window, nullptr, FALSE);
+            return 0;
+        case WM_MOUSEWHEEL:
+            return SendMessageW(strip->target, message, wParam, lParam);
+        default:
+            break;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+bool PlaceScrolled(ScrollStrip &strip, const RECT &rect, int stripLeft)
+{
+    strip.active = PlaceWithoutScrollBar(strip.target, strip.window, rect);
+    if (strip.window)
+        MoveWindow(strip.window, stripLeft, rect.top, strip.theme->Px(12), rect.bottom - rect.top, TRUE);
+    UpdateStrip(strip);
+    return strip.active;
+}
+
 void UpdateInfoScroll(InfoPane &pane)
 {
     RECT client{};
@@ -1190,12 +1817,13 @@ void UpdateInfoScroll(InfoPane &pane)
         pane.scroll = 0;
     SCROLLINFO info{};
     info.cbSize = sizeof(info);
-    info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL;
     info.nMin = 0;
     info.nMax = pane.content > 0 ? pane.content - 1 : 0;
     info.nPage = static_cast<UINT>(page > 0 ? page : 1);
     info.nPos = pane.scroll;
     SetScrollInfo(pane.window, SB_VERT, &info, TRUE);
+    UpdateStrip(pane.strip);
 }
 
 void PaintInfo(InfoPane &pane)
@@ -1327,28 +1955,58 @@ LRESULT CALLBACK InfoPaneProc(HWND window, UINT message, WPARAM wParam, LPARAM l
     return DefWindowProcW(window, message, wParam, lParam);
 }
 
+enum class Page
+{
+    Home,
+    Browse,
+    Details,
+    Queue,
+};
+
+struct QueueRow
+{
+    uint32_t id = 0;
+    PackageRecord record;
+    std::wstring name;
+    bool install = false;
+    OperationStage stage = OperationStage::Preparing;
+    unsigned long long received = 0;
+    unsigned long long total = 0;
+    std::wstring error;
+    bool unregistered = false;
+    COLORREF tile = 0;
+    wchar_t letter = L'?';
+};
+
 struct CatalogWindow
 {
     HWND window = nullptr;
     HWND search = nullptr;
     HWND list = nullptr;
-    HWND tree = nullptr;
-    HWND status = nullptr;
+    HWND cats = nullptr;
+    ScrollStrip listStrip;
+    ScrollStrip catsStrip;
+    int listWidth = 0;
     HWND install = nullptr;
     HWND download = nullptr;
     HWND refresh = nullptr;
+    HWND railHome = nullptr;
+    HWND railBrowse = nullptr;
     HWND installed = nullptr;
+    HWND railQueue = nullptr;
     HWND about = nullptr;
-    HWND appTitle = nullptr;
-    HWND appSubtitle = nullptr;
-    HWND operationTitle = nullptr;
-    HWND operationDetail = nullptr;
-    HWND operationProgress = nullptr;
-    HWND operationPercent = nullptr;
-    HIMAGELIST treeImages = nullptr;
+    HWND dock = nullptr;
+    HWND back = nullptr;
+    HWND home = nullptr;
+    HWND homeSearch = nullptr;
+    HWND homeGo = nullptr;
+    HWND homeRefresh = nullptr;
+    HWND queuePage = nullptr;
+    HWND queueClear = nullptr;
     Theme theme;
     InfoPane info;
     Worker worker;
+    OperationRunner runner;
     SourceManager *source = nullptr;
     PreparedCatalog catalog;
     InstalledVersions installedVersions;
@@ -1364,31 +2022,35 @@ struct CatalogWindow
     bool sortDescending = false;
     int selected = -1;
     uint32_t generation = 0;
-    uint32_t operationGeneration = 0;
-    PackageRecord operationPackage;
-    bool operationInstall = false;
     bool loading = true;
-    bool operationVisible = false;
-    bool operationBusy = false;
-    bool backgroundProgress = false;
     bool spinning = false;
     bool sizeAnimating = false;
     unsigned sizeDotPhase = 1;
     bool selectFirst = false;
-    bool buildingTree = false;
-    int treeWidth = 0;
-    int infoHeight = 0;
-    int drag = 0;
+    Page page = Page::Browse;
+    std::vector<QueueRow> queue;
+    std::wstring headline;
+    bool dockVisible = false;
+    bool dockHold = false;
+    int queueScroll = 0;
+    int hotCaption = -1;
+    int pressedCaption = -1;
+    bool trackingMouse = false;
+    RECT homeSearchPill{};
+    std::vector<std::pair<RECT, int>> homeTiles;
 };
 
 WNDPROC OriginalSearchProc = nullptr;
+WNDPROC OriginalListProc = nullptr;
+WNDPROC OriginalCatsProc = nullptr;
 
 void UpdateActionButtons(CatalogWindow &state);
-void SetOperationMarquee(CatalogWindow &state, bool marquee);
-void ShowBackgroundProgress(CatalogWindow &state, const wchar_t *title, const wchar_t *detail);
-void HideBackgroundProgress(CatalogWindow &state);
 void StopSpinner(CatalogWindow &state);
 void StopSizeAnimation(CatalogWindow &state);
+void LayoutWindow(CatalogWindow &state);
+void PlaceRowButtons(CatalogWindow &state);
+void SetPage(CatalogWindow &state, Page page);
+void UpdateDock(CatalogWindow &state);
 
 int CompareAscii(const std::string &left, const std::string &right)
 {
@@ -1431,130 +2093,1083 @@ std::vector<std::wstring> SplitChips(const std::wstring &text)
     return chips;
 }
 
-HIMAGELIST BuildCategoryImages(const Theme &theme)
+/* Geometry of the window, in pixels at the current scale. */
+struct Metrics
 {
-    const int size = theme.Px(12);
-    HIMAGELIST images = ImageList_Create(size, size, ILC_COLOR24 | ILC_MASK, static_cast<int>(CategoryCount()) + 1, 1);
-    if (!images)
-        return nullptr;
-    HDC screen = GetDC(nullptr);
-    HDC memory = CreateCompatibleDC(screen);
-    for (std::size_t index = 0; index <= CategoryCount(); ++index)
+    int title;
+    int rail;
+    int categories;
+    int row;
+    int card;
+};
+
+Metrics GetMetrics(const Theme &theme)
+{
+    return Metrics{theme.Px(40), theme.Px(72), theme.Px(210), theme.Px(64), theme.Px(58)};
+}
+
+/* Fills the left fraction of a rounded rectangle, keeping its corners. */
+void FillRoundFraction(HDC dc, const RECT &rect, int radius, unsigned permille, COLORREF color)
+{
+    if (!permille)
+        return;
+    const int saved = SaveDC(dc);
+    IntersectClipRect(dc, rect.left, rect.top,
+                      rect.left + MulDiv(rect.right - rect.left, static_cast<int>(std::min(permille, 1000u)), 1000), rect.bottom);
+    FillRound(dc, rect, radius, color, color);
+    RestoreDC(dc, saved);
+}
+
+int TextWidth(HDC dc, HFONT font, const std::wstring &text)
+{
+    HGDIOBJ previous = SelectObject(dc, font);
+    SIZE size{};
+    GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
+    SelectObject(dc, previous);
+    return size.cx;
+}
+
+void DrawLine(HDC dc, HFONT font, COLORREF color, const std::wstring &text, RECT rect, UINT align = DT_LEFT)
+{
+    HGDIOBJ previous = SelectObject(dc, font);
+    SetTextColor(dc, color);
+    DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &rect,
+              DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX | align);
+    SelectObject(dc, previous);
+}
+
+wchar_t TileLetter(const std::wstring &name)
+{
+    for (const wchar_t character : name)
     {
-        HBITMAP bitmap = CreateCompatibleBitmap(screen, size, size);
-        HGDIOBJ oldBitmap = SelectObject(memory, bitmap);
-        RECT rect{0, 0, size, size};
-        HBRUSH mask = CreateSolidBrush(RGB(255, 0, 255));
-        FillRect(memory, &rect, mask);
-        DeleteObject(mask);
-        HBRUSH brush = CreateSolidBrush(index ? CategoryTable()[index - 1].accent : theme.accent);
-        HGDIOBJ oldBrush = SelectObject(memory, brush);
-        HGDIOBJ oldPen = SelectObject(memory, GetStockObject(NULL_PEN));
-        Ellipse(memory, 1, 1, size - 1, size - 1);
-        SelectObject(memory, oldPen);
-        SelectObject(memory, oldBrush);
-        DeleteObject(brush);
-        SelectObject(memory, oldBitmap);
-        ImageList_AddMasked(images, bitmap, RGB(255, 0, 255));
-        DeleteObject(bitmap);
+        if (IsCharAlphaNumericW(character))
+            return static_cast<wchar_t>(reinterpret_cast<ULONG_PTR>(CharUpperW(reinterpret_cast<LPWSTR>(static_cast<ULONG_PTR>(character)))));
     }
-    DeleteDC(memory);
-    ReleaseDC(nullptr, screen);
-    return images;
+    return L'?';
+}
+
+COLORREF TileColor(const Theme &theme, uint32_t categories)
+{
+    for (std::size_t index = 0; index < CategoryCount(); ++index)
+    {
+        if (categories & (1u << index))
+            return CategoryTable()[index].accent;
+    }
+    return theme.accent;
+}
+
+void DrawTile(HDC dc, const Theme &theme, const RECT &rect, COLORREF color, wchar_t letter, HFONT font)
+{
+    FillRound(dc, rect, std::max(theme.Px(5), static_cast<int>(rect.right - rect.left) / 5), color, color);
+    const wchar_t text[2] = {letter, 0};
+    DrawLine(dc, font, RGB(255, 255, 255), text, rect, DT_CENTER);
+}
+
+std::wstring Publisher(const GuiPackage &package)
+{
+    const std::size_t dot = package.id.find(L'.');
+    return dot == std::wstring::npos ? package.id : package.id.substr(0, dot);
+}
+
+std::wstring InstallLabel(const CatalogWindow &state, const GuiPackage &package)
+{
+    const auto installed = state.installedVersions.find(AsciiLower(package.utf8Id));
+    if (installed == state.installedVersions.end())
+        return L"Install";
+    return installed->second.available.empty() ? L"Reinstall" : L"Update";
+}
+
+struct RowParts
+{
+    RECT card;
+    RECT tile;
+    RECT text;
+    RECT download;
+    RECT install;
+};
+
+RowParts GetRowParts(const CatalogWindow &state, HDC dc, const RECT &item, const std::wstring &label)
+{
+    const Theme &theme = state.theme;
+    const Metrics metrics = GetMetrics(theme);
+    RowParts parts{};
+    parts.card = item;
+    parts.card.bottom = parts.card.top + metrics.card;
+    const int pad = theme.Px(14);
+    const int middle = (parts.card.top + parts.card.bottom) / 2;
+    const int button = theme.Px(32);
+    const int installWidth = TextWidth(dc, theme.semibold, label) + theme.Px(32);
+    parts.install = RECT{parts.card.right - pad - installWidth, middle - button / 2, parts.card.right - pad, middle + button / 2};
+    parts.download = RECT{parts.install.left - pad - button, middle - button / 2, parts.install.left - pad, middle + button / 2};
+    parts.tile = RECT{parts.card.left + pad, middle - theme.Px(18), parts.card.left + pad + theme.Px(36), middle + theme.Px(18)};
+    parts.text = RECT{parts.tile.right + pad, parts.card.top, parts.download.left - pad, parts.card.bottom};
+    return parts;
+}
+
+void DrawActionButton(HDC dc, const Theme &theme, const RECT &rect, const std::wstring &label, bool enabled)
+{
+    const COLORREF fill = enabled ? theme.accent : theme.card;
+    FillRound(dc, rect, theme.Px(6), fill, enabled ? theme.accent : theme.cardBorder);
+    SetBkMode(dc, TRANSPARENT);
+    DrawLine(dc, theme.semibold, enabled ? theme.onAccent : theme.dim, label, rect, DT_CENTER);
+}
+
+void DrawIconButton(HDC dc, const Theme &theme, const RECT &rect, Glyph glyph, bool enabled, COLORREF background)
+{
+    FillRound(dc, rect, theme.Px(6), background, theme.pillBorder);
+    DrawGlyph(dc, theme.smallGlyphs[glyph], (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2, enabled ? theme.text : theme.dim);
+}
+
+/* The painted row, the buttons over it and the hit test share this rectangle. */
+RECT RowRect(const CatalogWindow &state, const RECT &item)
+{
+    return RECT{0, item.top, state.listWidth, item.bottom};
+}
+
+void DrawPackageRow(CatalogWindow &state, const DRAWITEMSTRUCT &draw)
+{
+    const Theme &theme = state.theme;
+    HDC dc = draw.hDC;
+    FillSolid(dc, draw.rcItem, theme.window);
+    if (draw.itemID >= state.filtered.size())
+        return;
+    const GuiPackage &package = state.catalog.packages[state.filtered[draw.itemID]];
+    const bool selected = (draw.itemState & ODS_SELECTED) != 0;
+    const std::wstring label = InstallLabel(state, package);
+    const RowParts parts = GetRowParts(state, dc, RowRect(state, draw.rcItem), label);
+    SetBkMode(dc, TRANSPARENT);
+    FillRound(dc, parts.card, theme.Px(8), selected ? theme.selectedCard : theme.card, selected ? theme.selectedBorder : theme.cardBorder);
+    DrawTile(dc, theme, parts.tile, TileColor(theme, package.categories), TileLetter(package.name), theme.tile);
+
+    RECT name = parts.text;
+    name.top = parts.card.top + theme.Px(10);
+    name.bottom = name.top + theme.uiHeight + theme.Px(2);
+    DrawLine(dc, theme.semibold, theme.text, package.name, name);
+    RECT detail = parts.text;
+    detail.top = name.bottom + theme.Px(2);
+    detail.bottom = detail.top + theme.labelHeight + theme.Px(2);
+    std::wstring line = Publisher(package) + L" · " + package.version;
+    if (!package.tagText.empty())
+        line += L" · " + package.tagText;
+    DrawLine(dc, theme.label, theme.dim, line, detail);
+
+    const bool busy = state.runner.Busy(AsciiLower(package.utf8Id));
+    const bool enabled = !state.loading && !busy;
+    DrawIconButton(dc, theme, parts.download, GlyphQueue, enabled, selected ? theme.selectedCard : theme.card);
+    DrawActionButton(dc, theme, parts.install, label, enabled);
+}
+
+void DrawCategoryItem(CatalogWindow &state, const DRAWITEMSTRUCT &draw)
+{
+    const Theme &theme = state.theme;
+    HDC dc = draw.hDC;
+    FillSolid(dc, draw.rcItem, theme.window);
+    if (draw.itemID == static_cast<UINT>(-1))
+        return;
+    const int category = static_cast<int>(static_cast<LONG_PTR>(draw.itemData));
+    RECT item = draw.rcItem;
+    item.bottom -= theme.Px(2);
+    const bool selected = (draw.itemState & ODS_SELECTED) != 0;
+    SetBkMode(dc, TRANSPARENT);
+    if (selected)
+    {
+        FillRound(dc, item, theme.Px(6), theme.railActive, theme.railActive);
+        const int middle = (item.top + item.bottom) / 2;
+        RECT pill{item.left, middle - theme.Px(7), item.left + theme.Px(3), middle + theme.Px(7)};
+        FillRound(dc, pill, theme.Px(1), theme.accent, theme.accent);
+    }
+    const int middle = (item.top + item.bottom) / 2;
+    const COLORREF dot = category < 0 ? theme.accent : CategoryTable()[category].accent;
+    RECT dotRect{item.left + theme.Px(10), middle - theme.Px(4), item.left + theme.Px(18), middle + theme.Px(4)};
+    FillRound(dc, dotRect, theme.Px(4), dot, dot);
+    const std::wstring name = category < 0 ? L"All packages" : CategoryTable()[category].name;
+    const unsigned count = category < 0 ? static_cast<unsigned>(state.catalog.packages.size()) : state.catalog.counts[category];
+    const std::wstring number = FormatCount(count);
+    RECT countRect = item;
+    countRect.right -= theme.Px(10);
+    DrawLine(dc, theme.tiny, theme.dim, number, countRect, DT_RIGHT);
+    RECT nameRect = item;
+    nameRect.left = dotRect.right + theme.Px(9);
+    nameRect.right = countRect.right - TextWidth(dc, theme.tiny, number) - theme.Px(8);
+    DrawLine(dc, theme.ui, theme.text, name, nameRect);
+}
+
+struct RailItem
+{
+    int id;
+    Glyph glyph;
+    const wchar_t *label;
+};
+
+const RailItem RailItems[] = {
+    {IdHome, GlyphHome, L"Home"},
+    {IdBrowse, GlyphBrowse, L"Browse"},
+    {IdInstalled, GlyphInstalled, L"Installed"},
+    {IdQueue, GlyphQueue, L"Queue"},
+    {IdAbout, GlyphAbout, L"About"},
+};
+
+unsigned ActiveQueueCount(const CatalogWindow &state)
+{
+    unsigned count = 0;
+    for (const QueueRow &row : state.queue)
+    {
+        if (row.stage != OperationStage::Complete && row.stage != OperationStage::Failed &&
+            row.stage != OperationStage::Cancelled && row.stage != OperationStage::NeedsAgreement)
+        {
+            ++count;
+        }
+    }
+    return count;
+}
+
+bool RailActive(const CatalogWindow &state, int id)
+{
+    switch (id)
+    {
+        case IdHome: return state.page == Page::Home;
+        case IdBrowse: return state.page == Page::Browse || state.page == Page::Details;
+        case IdQueue: return state.page == Page::Queue;
+        default: return false;
+    }
+}
+
+void DrawRailItem(CatalogWindow &state, const DRAWITEMSTRUCT &draw)
+{
+    const Theme &theme = state.theme;
+    HDC dc = draw.hDC;
+    FillSolid(dc, draw.rcItem, theme.chrome);
+    const RailItem *item = nullptr;
+    for (const RailItem &candidate : RailItems)
+    {
+        if (static_cast<int>(draw.CtlID) == candidate.id)
+            item = &candidate;
+    }
+    if (!item)
+        return;
+    const bool active = RailActive(state, item->id);
+    const bool enabled = !(draw.itemState & ODS_DISABLED);
+    SetBkMode(dc, TRANSPARENT);
+    RECT rect = draw.rcItem;
+    if (active || (draw.itemState & ODS_SELECTED))
+        FillRound(dc, rect, theme.Px(6), theme.railActive, theme.railActive);
+    if (active)
+    {
+        const int middle = (rect.top + rect.bottom) / 2;
+        RECT pill{rect.left, middle - theme.Px(9), rect.left + theme.Px(3), middle + theme.Px(9)};
+        FillRound(dc, pill, theme.Px(1), theme.accent, theme.accent);
+    }
+    const int centerX = (rect.left + rect.right) / 2;
+    const COLORREF ink = !enabled ? theme.dim : active ? theme.text : Blend(theme.text, theme.chrome, 200);
+    DrawGlyph(dc, theme.glyphs[item->glyph], centerX, rect.top + theme.Px(20), active ? theme.accent : ink);
+    RECT text{rect.left, rect.top + theme.Px(32), rect.right, rect.top + theme.Px(48)};
+    DrawLine(dc, theme.tiny, ink, item->label, text, DT_CENTER);
+    if (item->id == IdQueue)
+    {
+        const unsigned count = ActiveQueueCount(state);
+        if (count)
+        {
+            const std::wstring number = DecimalWideString(count);
+            const int width = std::max(theme.Px(16), TextWidth(dc, theme.tileSmall, number) + theme.Px(8));
+            RECT badge{rect.right - theme.Px(12) - width, rect.top + theme.Px(4), rect.right - theme.Px(12), rect.top + theme.Px(20)};
+            FillRound(dc, badge, theme.Px(8), theme.accent, theme.accent);
+            DrawLine(dc, theme.tileSmall, theme.onAccent, number, badge, DT_CENTER);
+        }
+    }
+    if (draw.itemState & ODS_FOCUS)
+    {
+        RECT focus = rect;
+        InflateRect(&focus, -theme.Px(2), -theme.Px(2));
+        DrawFocusRect(dc, &focus);
+    }
+}
+
+void DrawPushButton(CatalogWindow &state, const DRAWITEMSTRUCT &draw)
+{
+    const Theme &theme = state.theme;
+    HDC dc = draw.hDC;
+    const bool enabled = !(draw.itemState & ODS_DISABLED);
+    const bool pressed = (draw.itemState & ODS_SELECTED) != 0;
+    wchar_t buffer[64]{};
+    GetWindowTextW(draw.hwndItem, buffer, 63);
+    const COLORREF behind = draw.CtlID == IdInstall || draw.CtlID == IdDownload
+                                ? (state.page == Page::Browse ? theme.selectedCard : theme.window)
+                                : theme.window;
+    FillSolid(dc, draw.rcItem, behind);
+    SetBkMode(dc, TRANSPARENT);
+    RECT rect = draw.rcItem;
+    switch (draw.CtlID)
+    {
+        case IdInstall:
+        case IdHomeSearch:
+            DrawActionButton(dc, theme, rect, buffer, enabled);
+            break;
+        case IdDownload:
+            DrawIconButton(dc, theme, rect, GlyphQueue, enabled, pressed ? theme.hover : behind);
+            break;
+        case IdRefresh:
+            DrawIconButton(dc, theme, rect, GlyphRefresh, enabled, pressed ? theme.hover : theme.window);
+            break;
+        case IdBack:
+        {
+            FillRound(dc, rect, theme.Px(6), pressed ? theme.hover : theme.window, pressed ? theme.hover : theme.window);
+            DrawGlyph(dc, theme.smallGlyphs[GlyphBack], rect.left + theme.Px(16), (rect.top + rect.bottom) / 2, theme.text);
+            RECT text = rect;
+            text.left += theme.Px(30);
+            DrawLine(dc, theme.ui, theme.text, buffer, text);
+            break;
+        }
+        default:
+        {
+            const bool icon = draw.CtlID == IdHomeRefresh;
+            FillRound(dc, rect, theme.Px(6), pressed ? theme.hover : theme.pill, theme.pillBorder);
+            RECT text = rect;
+            if (icon)
+            {
+                const int width = TextWidth(dc, theme.ui, buffer) + theme.Px(22);
+                const int left = (rect.left + rect.right - width) / 2;
+                DrawGlyph(dc, theme.smallGlyphs[GlyphRefresh], left + theme.Px(8), (rect.top + rect.bottom) / 2,
+                          enabled ? theme.text : theme.dim);
+                text.left = left + theme.Px(22);
+                DrawLine(dc, theme.ui, enabled ? theme.text : theme.dim, buffer, text);
+            }
+            else
+            {
+                DrawLine(dc, theme.ui, enabled ? theme.text : theme.dim, buffer, text, DT_CENTER);
+            }
+            break;
+        }
+    }
+    if (draw.itemState & ODS_FOCUS)
+    {
+        InflateRect(&rect, -theme.Px(3), -theme.Px(3));
+        DrawFocusRect(dc, &rect);
+    }
+}
+
+RECT SearchPillRect(const CatalogWindow &state, int width)
+{
+    const Theme &theme = state.theme;
+    const int pill = std::max(theme.Px(200), std::min(theme.Px(440), width - theme.Px(600)));
+    const int top = (GetMetrics(theme).title - theme.Px(32)) / 2;
+    return RECT{(width - pill) / 2, top, (width + pill) / 2, top + theme.Px(32)};
+}
+
+RECT CaptionButtonRect(const CatalogWindow &state, int width, int index)
+{
+    const int button = state.theme.Px(46);
+    return RECT{width - button * (3 - index), 0, width - button * (2 - index), GetMetrics(state.theme).title};
+}
+
+int CaptionButtonAt(const CatalogWindow &state, POINT point)
+{
+    RECT client{};
+    GetClientRect(state.window, &client);
+    for (int index = 0; index < 3; ++index)
+    {
+        const RECT rect = CaptionButtonRect(state, client.right, index);
+        if (PtInRect(&rect, point))
+            return index;
+    }
+    return -1;
+}
+
+RECT DockRect(const CatalogWindow &state, int width, int height)
+{
+    const Theme &theme = state.theme;
+    const Metrics metrics = GetMetrics(theme);
+    std::size_t rows = 0;
+    for (const QueueRow &row : state.queue)
+    {
+        (void)row;
+        if (++rows == 3)
+            break;
+    }
+    const int dockWidth = std::min(theme.Px(600), width - metrics.rail - theme.Px(48));
+    const int dockHeight = theme.Px(10) + theme.Px(20) + static_cast<int>(rows) * (theme.Px(34) + theme.Px(8)) + theme.Px(10);
+    const int center = metrics.rail + (width - metrics.rail) / 2;
+    return RECT{center - dockWidth / 2, height - theme.Px(16) - dockHeight, center + dockWidth / 2, height - theme.Px(16)};
+}
+
+void FitListColumn(CatalogWindow &state)
+{
+    if (state.listWidth && ListView_GetColumnWidth(state.list, 0) != state.listWidth)
+        ListView_SetColumnWidth(state.list, 0, state.listWidth);
 }
 
 void LayoutWindow(CatalogWindow &state)
 {
     RECT client{};
     GetClientRect(state.window, &client);
-    const int width = client.right - client.left;
-    int height = client.bottom - client.top;
+    const int width = client.right;
+    const int height = client.bottom;
     if (width <= 0 || height <= 0)
         return;
+    const Theme &theme = state.theme;
+    const Metrics metrics = GetMetrics(theme);
 
-    RECT statusRect{};
-    SendMessageW(state.status, WM_SIZE, 0, 0);
-    GetWindowRect(state.status, &statusRect);
-    const int statusHeight = statusRect.bottom - statusRect.top;
-    height -= statusHeight;
+    const RECT pill = SearchPillRect(state, width);
+    HDC dc = GetDC(state.window);
+    const int kbd = TextWidth(dc, theme.tiny, L"Ctrl+K") + theme.Px(10);
+    ReleaseDC(state.window, dc);
+    const int editHeight = theme.uiHeight + theme.Px(2);
+    MoveWindow(state.search, pill.left + theme.Px(36), (pill.top + pill.bottom - editHeight) / 2,
+               std::max(theme.Px(40), static_cast<int>(pill.right - pill.left) - theme.Px(12) - kbd - theme.Px(8) - theme.Px(36)), editHeight, TRUE);
 
-    const int header = state.theme.Px(96);
-    const int splitter = state.theme.Px(6);
-    const int margin = state.theme.Px(12);
-    const int actionWidth = state.theme.Px(82);
-    const int installedWidth = state.theme.Px(112);
-    const int buttonHeight = state.theme.Px(30);
-    const int gap = state.theme.Px(8);
-
-    MoveWindow(state.appTitle, margin + state.theme.Px(46), state.theme.Px(9),
-               std::max(state.theme.Px(120), width - installedWidth - actionWidth - gap - margin * 3 - state.theme.Px(46)), state.theme.Px(26), TRUE);
-    MoveWindow(state.appSubtitle, margin + state.theme.Px(46), state.theme.Px(34),
-               std::max(state.theme.Px(120), width - installedWidth - actionWidth - gap - margin * 3 - state.theme.Px(46)), state.theme.Px(18), TRUE);
-    MoveWindow(state.installed, width - margin - installedWidth, state.theme.Px(15), installedWidth, buttonHeight, TRUE);
-    MoveWindow(state.about, width - margin - installedWidth - gap - actionWidth, state.theme.Px(15), actionWidth, buttonHeight, TRUE);
-
-    int right = width - margin;
-    MoveWindow(state.install, right - actionWidth, state.theme.Px(57), actionWidth, buttonHeight, TRUE);
-    right -= actionWidth + gap;
-    MoveWindow(state.download, right - actionWidth, state.theme.Px(57), actionWidth, buttonHeight, TRUE);
-    right -= actionWidth + gap;
-    MoveWindow(state.refresh, right - actionWidth, state.theme.Px(57), actionWidth, buttonHeight, TRUE);
-    right -= actionWidth + state.theme.Px(14);
-    const int searchWidth = std::max(state.theme.Px(160), right - margin);
-    MoveWindow(state.search, margin, state.theme.Px(57), searchWidth, buttonHeight, TRUE);
-
-    const int operationHeight = state.operationVisible ? state.theme.Px(86) : 0;
-    const int operationTop = height - operationHeight;
-    const int operationMargin = state.theme.Px(16);
-    const int percentWidth = state.theme.Px(74);
-    const int operationTextWidth = std::max(state.theme.Px(80), width - operationMargin * 2 - percentWidth);
-    const HWND operationChildren[] = {state.operationTitle, state.operationDetail, state.operationProgress, state.operationPercent};
-    for (HWND child : operationChildren)
-        ShowWindow(child, state.operationVisible ? SW_SHOW : SW_HIDE);
-    if (state.operationVisible)
+    const HWND rail[] = {state.railHome, state.railBrowse, state.installed, state.railQueue};
+    int y = metrics.title + theme.Px(8);
+    for (HWND button : rail)
     {
-        MoveWindow(state.operationTitle, operationMargin, operationTop + state.theme.Px(10), operationTextWidth,
-                   state.theme.Px(22), TRUE);
-        MoveWindow(state.operationDetail, operationMargin, operationTop + state.theme.Px(33), operationTextWidth,
-                   state.theme.Px(20), TRUE);
-        MoveWindow(state.operationPercent, width - operationMargin - percentWidth, operationTop + state.theme.Px(33),
-                   percentWidth, state.theme.Px(20), TRUE);
-        MoveWindow(state.operationProgress, operationMargin, operationTop + state.theme.Px(59),
-                   width - operationMargin * 2, state.theme.Px(13), TRUE);
+        MoveWindow(button, theme.Px(6), y, theme.Px(60), theme.Px(54), TRUE);
+        y += theme.Px(58);
+    }
+    MoveWindow(state.about, theme.Px(6), height - theme.Px(8) - theme.Px(54), theme.Px(60), theme.Px(54), TRUE);
+
+    const int contentLeft = metrics.rail;
+    const int contentTop = metrics.title;
+    const int listLeft = contentLeft + metrics.categories + theme.Px(8);
+    const int listRight = width - theme.Px(20);
+    const int headerTop = contentTop + theme.Px(16);
+    const int catsLeft = contentLeft + theme.Px(12);
+    const int catsTop = headerTop + theme.Px(22);
+    const int catsRight = contentLeft + metrics.categories - theme.Px(8);
+    PlaceScrolled(state.catsStrip, RECT{catsLeft, catsTop, catsRight, std::max(catsTop + theme.Px(60), height - theme.Px(8))},
+                  catsRight + theme.Px(1));
+    MoveWindow(state.refresh, listRight - theme.Px(32), headerTop + theme.Px(2), theme.Px(32), theme.Px(32), TRUE);
+    const int listTop = headerTop + theme.Px(36) + theme.Px(12);
+    state.listWidth = std::max(theme.Px(120), listRight - listLeft);
+    if (!PlaceScrolled(state.listStrip, RECT{listLeft, listTop, listLeft + state.listWidth, std::max(listTop + theme.Px(60), height)},
+                       listLeft + state.listWidth + theme.Px(5)))
+        state.listWidth -= GetSystemMetrics(SM_CXVSCROLL);
+    FitListColumn(state);
+
+    MoveWindow(state.back, contentLeft + theme.Px(16), headerTop, theme.Px(88), theme.Px(32), TRUE);
+    const int infoLeft = contentLeft + theme.Px(12);
+    const int infoTop = headerTop + theme.Px(44);
+    const int infoRight = std::max(infoLeft + theme.Px(120), listRight);
+    PlaceScrolled(state.info.strip, RECT{infoLeft, infoTop, infoRight, std::max(infoTop + theme.Px(80), height - theme.Px(12))},
+                  infoRight + theme.Px(5));
+    if (state.page == Page::Details)
+    {
+        HDC measure = GetDC(state.window);
+        wchar_t label[32]{};
+        GetWindowTextW(state.install, label, 31);
+        const int installWidth = TextWidth(measure, theme.semibold, label) + theme.Px(32);
+        ReleaseDC(state.window, measure);
+        MoveWindow(state.install, width - theme.Px(24) - installWidth, headerTop, installWidth, theme.Px(32), TRUE);
+        MoveWindow(state.download, width - theme.Px(24) - installWidth - theme.Px(10) - theme.Px(32), headerTop, theme.Px(32), theme.Px(32), TRUE);
     }
 
-    const int minimumTree = state.theme.Px(150);
-    const int maximumTree = std::max(minimumTree, width - state.theme.Px(340));
-    state.treeWidth = std::min(std::max(state.treeWidth, minimumTree), maximumTree);
+    MoveWindow(state.home, contentLeft, contentTop, width - contentLeft, height - contentTop, TRUE);
+    const int homeLeft = contentLeft + theme.Px(28);
+    const int homeSearchTop = contentTop + theme.Px(26) + theme.Px(44) + theme.Px(14);
+    const int searchWidth = std::min(theme.Px(560), std::max(theme.Px(200), width - homeLeft - theme.Px(360)));
+    state.homeSearchPill = RECT{homeLeft - contentLeft, homeSearchTop - contentTop, homeLeft - contentLeft + searchWidth,
+                                homeSearchTop - contentTop + theme.Px(44)};
+    MoveWindow(state.homeSearch, homeLeft + theme.Px(40), homeSearchTop + (theme.Px(44) - editHeight) / 2, searchWidth - theme.Px(56), editHeight, TRUE);
+    MoveWindow(state.homeGo, homeLeft + searchWidth + theme.Px(8), homeSearchTop, theme.Px(84), theme.Px(44), TRUE);
+    MoveWindow(state.homeRefresh, width - theme.Px(28) - theme.Px(160), homeSearchTop + theme.Px(4), theme.Px(160), theme.Px(36), TRUE);
 
-    const int bodyTop = header + margin;
-    const int bodyHeight = std::max(state.theme.Px(120), operationTop - bodyTop - margin);
-    const int minimumInfo = state.theme.Px(110);
-    const int maximumInfo = std::max(minimumInfo, bodyHeight - state.theme.Px(140));
-    state.infoHeight = std::min(std::max(state.infoHeight, minimumInfo), maximumInfo);
+    MoveWindow(state.queuePage, contentLeft, contentTop, width - contentLeft, height - contentTop, TRUE);
+    MoveWindow(state.queueClear, width - theme.Px(28) - theme.Px(130), contentTop + theme.Px(22), theme.Px(130), theme.Px(32), TRUE);
 
-    MoveWindow(state.tree, margin, bodyTop, std::max(state.theme.Px(80), state.treeWidth - margin), bodyHeight, TRUE);
-    const int contentLeft = state.treeWidth + splitter;
-    const int contentWidth = std::max(state.theme.Px(120), width - contentLeft - margin);
-    const int listHeight = std::max(state.theme.Px(60), bodyHeight - state.infoHeight - splitter);
-    MoveWindow(state.list, contentLeft, bodyTop, contentWidth, listHeight, TRUE);
-    MoveWindow(state.info.window, contentLeft, bodyTop + listHeight + splitter, contentWidth, state.infoHeight, TRUE);
+    const RECT dock = DockRect(state, width, height);
+    SetWindowPos(state.dock, HWND_TOP, dock.left, dock.top, dock.right - dock.left, dock.bottom - dock.top, SWP_NOACTIVATE);
+    PlaceRowButtons(state);
 }
 
-void UpdateStatusBar(CatalogWindow &state)
+void PlaceRowButtons(CatalogWindow &state)
 {
-    const std::wstring category = state.category < 0 ? L"All packages" : CategoryTable()[state.category].name;
-    std::wstring counts = FormatCount(state.filtered.size()) + L" of " + FormatCount(state.catalog.packages.size()) + L" packages";
-    std::wstring message = L"Ready";
+    if (state.page == Page::Details)
+    {
+        ShowWindow(state.install, SW_SHOW);
+        ShowWindow(state.download, SW_SHOW);
+        return;
+    }
+    bool visible = false;
+    if (state.page == Page::Browse && state.selected >= 0 && static_cast<std::size_t>(state.selected) < state.filtered.size())
+    {
+        RECT item{};
+        RECT client{};
+        GetClientRect(state.list, &client);
+        if (ListView_GetItemRect(state.list, state.selected, &item, LVIR_BOUNDS))
+        {
+            item = RowRect(state, item);
+            HDC dc = GetDC(state.list);
+            const GuiPackage &package = state.catalog.packages[state.filtered[state.selected]];
+            const RowParts parts = GetRowParts(state, dc, item, InstallLabel(state, package));
+            ReleaseDC(state.list, dc);
+            if (parts.install.top >= client.top && parts.install.bottom <= client.bottom)
+            {
+                RECT install = parts.install;
+                RECT download = parts.download;
+                MapWindowPoints(state.list, state.window, reinterpret_cast<POINT *>(&install), 2);
+                MapWindowPoints(state.list, state.window, reinterpret_cast<POINT *>(&download), 2);
+                SetWindowPos(state.install, HWND_TOP, install.left, install.top, install.right - install.left, install.bottom - install.top,
+                             SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                SetWindowPos(state.download, HWND_TOP, download.left, download.top, download.right - download.left,
+                             download.bottom - download.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                visible = true;
+            }
+        }
+    }
+    if (!visible)
+    {
+        ShowWindow(state.install, SW_HIDE);
+        ShowWindow(state.download, SW_HIDE);
+    }
+    if (state.dockVisible)
+        SetWindowPos(state.dock, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+void InvalidateHeader(CatalogWindow &state)
+{
+    RECT client{};
+    GetClientRect(state.window, &client);
+    const Metrics metrics = GetMetrics(state.theme);
+    RECT header{metrics.rail, metrics.title, client.right, metrics.title + state.theme.Px(64)};
+    InvalidateRect(state.window, &header, FALSE);
+}
+
+void SetPage(CatalogWindow &state, Page page)
+{
+    state.page = page;
+    const bool browse = page == Page::Browse;
+    const bool details = page == Page::Details;
+    ShowWindow(state.cats, browse ? SW_SHOW : SW_HIDE);
+    ShowWindow(state.list, browse ? SW_SHOW : SW_HIDE);
+    ShowWindow(state.refresh, browse ? SW_SHOW : SW_HIDE);
+    ShowWindow(state.back, details ? SW_SHOW : SW_HIDE);
+    ShowWindow(state.info.window, details ? SW_SHOW : SW_HIDE);
+    ShowWindow(state.home, page == Page::Home ? SW_SHOW : SW_HIDE);
+    ShowWindow(state.homeSearch, page == Page::Home ? SW_SHOW : SW_HIDE);
+    ShowWindow(state.homeGo, page == Page::Home ? SW_SHOW : SW_HIDE);
+    ShowWindow(state.homeRefresh, page == Page::Home ? SW_SHOW : SW_HIDE);
+    ShowWindow(state.queuePage, page == Page::Queue ? SW_SHOW : SW_HIDE);
+    ShowWindow(state.queueClear, page == Page::Queue ? SW_SHOW : SW_HIDE);
+    UpdateStrip(state.listStrip);
+    UpdateStrip(state.catsStrip);
+    UpdateStrip(state.info.strip);
+    if (page == Page::Queue)
+        state.queueScroll = 0;
+    LayoutWindow(state);
+    UpdateDock(state);
+    const HWND rail[] = {state.railHome, state.railBrowse, state.railQueue};
+    for (HWND button : rail)
+        InvalidateRect(button, nullptr, FALSE);
+    InvalidateRect(state.window, nullptr, FALSE);
+    if (browse)
+        SetFocus(state.list);
+    else if (details)
+        SetFocus(state.back);
+    else if (page == Page::Home)
+        SetFocus(state.homeSearch);
+}
+
+void PaintTitleBar(CatalogWindow &state, HDC dc, int width)
+{
+    const Theme &theme = state.theme;
+    const Metrics metrics = GetMetrics(theme);
+    if (theme.mark)
+        DrawIconEx(dc, theme.Px(14), (metrics.title - theme.Px(18)) / 2, theme.mark, theme.Px(18), theme.Px(18), 0, nullptr, DI_NORMAL);
+    RECT name{theme.Px(42), 0, theme.Px(200), metrics.title};
+    DrawLine(dc, theme.label, theme.text, L"lntget", name);
+
+    const RECT pill = SearchPillRect(state, width);
+    FillRound(dc, pill, (pill.bottom - pill.top) / 2, theme.pill, theme.pillBorder);
+    DrawGlyph(dc, theme.smallGlyphs[GlyphSearch], pill.left + theme.Px(20), (pill.top + pill.bottom) / 2, theme.dim);
+    const int kbdWidth = TextWidth(dc, theme.tiny, L"Ctrl+K") + theme.Px(10);
+    RECT kbd{pill.right - theme.Px(12) - kbdWidth, (pill.top + pill.bottom) / 2 - theme.Px(9), pill.right - theme.Px(12),
+             (pill.top + pill.bottom) / 2 + theme.Px(9)};
+    FillRound(dc, kbd, theme.Px(4), theme.pill, theme.pillBorder);
+    DrawLine(dc, theme.tiny, theme.dim, L"Ctrl+K", kbd, DT_CENTER);
+
+    const Glyph glyphs[3] = {GlyphMinimize, IsZoomed(state.window) ? GlyphRestore : GlyphMaximize, GlyphClose};
+    for (int index = 0; index < 3; ++index)
+    {
+        const RECT rect = CaptionButtonRect(state, width, index);
+        COLORREF ink = theme.text;
+        if (state.hotCaption == index)
+        {
+            const COLORREF hot = index == 2 ? theme.closeHover : theme.hover;
+            FillSolid(dc, rect, hot);
+            if (index == 2)
+                ink = RGB(255, 255, 255);
+        }
+        DrawGlyph(dc, theme.smallGlyphs[glyphs[index]], (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2, ink);
+    }
+}
+
+void PaintBrowseHeader(CatalogWindow &state, HDC dc, int width)
+{
+    const Theme &theme = state.theme;
+    const Metrics metrics = GetMetrics(theme);
+    const int headerTop = metrics.title + theme.Px(16);
+    RECT label{metrics.rail + theme.Px(22), headerTop, metrics.rail + metrics.categories, headerTop + theme.Px(16)};
+    DrawLine(dc, theme.label, theme.dim, L"Categories", label);
+
+    const int left = metrics.rail + metrics.categories + theme.Px(8);
+    const std::wstring heading = state.category < 0 ? L"All packages" : CategoryTable()[state.category].name;
+    RECT title{left, headerTop, width - theme.Px(64), headerTop + theme.Px(36)};
+    DrawLine(dc, theme.heading, theme.text, heading, title);
+    std::wstring count;
     if (state.loading)
-        message = L"Loading the winget catalog…";
-    else if (state.operationBusy)
-        message = L"Package operation in progress…";
+        count = L"Loading the winget catalog…";
     else if (!state.failure.empty())
-        message = WideFromUtf8(state.failure);
-    SendMessageW(state.status, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(message.c_str()));
-    SendMessageW(state.status, SB_SETTEXTW, 1, reinterpret_cast<LPARAM>(category.c_str()));
-    SendMessageW(state.status, SB_SETTEXTW, 2, reinterpret_cast<LPARAM>(counts.c_str()));
+        count = WideFromUtf8(state.failure);
+    else if (state.query.empty())
+        count = FormatCount(state.filtered.size());
+    else
+        count = FormatCount(state.filtered.size()) + L" of " + FormatCount(state.catalog.packages.size()) + L" match “" +
+                WideFromUtf8(state.query) + L"”";
+    RECT sub = title;
+    sub.left += TextWidth(dc, theme.heading, heading) + theme.Px(12);
+    sub.top += theme.Px(8);
+    DrawLine(dc, theme.ui, theme.dim, count, sub);
+}
+
+void PaintWindow(CatalogWindow &state)
+{
+    PAINTSTRUCT paint{};
+    HDC target = BeginPaint(state.window, &paint);
+    RECT client{};
+    GetClientRect(state.window, &client);
+    if (client.right <= 0 || client.bottom <= 0)
+    {
+        EndPaint(state.window, &paint);
+        return;
+    }
+    HDC dc = CreateCompatibleDC(target);
+    HBITMAP bitmap = CreateCompatibleBitmap(target, client.right, client.bottom);
+    HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+    const Theme &theme = state.theme;
+    const Metrics metrics = GetMetrics(theme);
+    FillSolid(dc, client, theme.chrome);
+    SetBkMode(dc, TRANSPARENT);
+    PaintTitleBar(state, dc, client.right);
+    RECT content{metrics.rail, metrics.title, client.right + theme.Px(16), client.bottom + theme.Px(16)};
+    FillRound(dc, content, theme.Px(8), theme.window, theme.window);
+    if (state.page == Page::Browse)
+        PaintBrowseHeader(state, dc, client.right);
+    BitBlt(target, paint.rcPaint.left, paint.rcPaint.top, paint.rcPaint.right - paint.rcPaint.left, paint.rcPaint.bottom - paint.rcPaint.top,
+           dc, paint.rcPaint.left, paint.rcPaint.top, SRCCOPY);
+    SelectObject(dc, oldBitmap);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    EndPaint(state.window, &paint);
+}
+
+bool RowFinished(const QueueRow &row)
+{
+    return row.stage == OperationStage::Complete || row.stage == OperationStage::Failed ||
+           row.stage == OperationStage::Cancelled || row.stage == OperationStage::NeedsAgreement;
+}
+
+std::wstring RowStatus(const QueueRow &row)
+{
+    switch (row.stage)
+    {
+        case OperationStage::Preparing: return L"Preparing";
+        case OperationStage::Downloading:
+            return row.total ? L"Downloading " + DecimalWideString(ScaleProgress(row.received, row.total, 100)) + L"%" : L"Downloading";
+        case OperationStage::Verifying: return L"Verifying";
+        case OperationStage::Downloaded: return L"Waiting to install";
+        case OperationStage::Installing: return L"Installing";
+        case OperationStage::WaitingForInstall: return L"Waiting for another installer";
+        case OperationStage::Complete:
+            if (!row.install)
+                return L"Downloaded";
+            return row.unregistered ? L"Installer finished" : L"Installed";
+        case OperationStage::Failed: return L"Failed";
+        case OperationStage::NeedsAgreement: return L"Needs your agreement";
+        case OperationStage::Cancelled: return L"Cancelled";
+    }
+    return std::wstring();
+}
+
+unsigned RowFill(const QueueRow &row, bool &busy)
+{
+    busy = false;
+    if (row.stage == OperationStage::Downloading && row.total)
+        return ScaleProgress(row.received, row.total, 1000);
+    if (row.stage == OperationStage::Preparing || row.stage == OperationStage::Downloading || row.stage == OperationStage::Verifying ||
+        row.stage == OperationStage::Installing || row.stage == OperationStage::WaitingForInstall)
+    {
+        busy = true;
+        return 1000;
+    }
+    return 0;
+}
+
+COLORREF RowStatusColor(const Theme &theme, const QueueRow &row)
+{
+    if (row.stage == OperationStage::Complete)
+        return row.unregistered ? theme.dim : theme.success;
+    if (row.stage == OperationStage::Failed)
+        return theme.danger;
+    if (RowFinished(row) || row.stage == OperationStage::Downloaded)
+        return theme.dim;
+    return theme.accentText;
+}
+
+std::wstring QueueSummary(const CatalogWindow &state)
+{
+    unsigned installs = 0, downloads = 0, installed = 0, downloaded = 0, active = 0;
+    for (const QueueRow &row : state.queue)
+    {
+        if (row.install)
+        {
+            ++installs;
+            if (row.stage == OperationStage::Complete)
+                ++installed;
+        }
+        else
+        {
+            ++downloads;
+            if (row.stage == OperationStage::Complete)
+                ++downloaded;
+        }
+        if (!RowFinished(row))
+            ++active;
+    }
+    std::wstring text;
+    if (!downloads)
+        text = DecimalWideString(installed) + L" of " + DecimalWideString(installs) + L" installed";
+    else if (!installs)
+        text = DecimalWideString(downloaded) + L" of " + DecimalWideString(downloads) + L" downloaded";
+    else
+        text = DecimalWideString(installed + downloaded) + L" of " + DecimalWideString(installs + downloads) + L" done";
+    if (active)
+        text += L" · " + DecimalWideString(active) + L" in progress";
+    return text;
+}
+
+void DrawQueueRow(HDC dc, const Theme &theme, const QueueRow &row, const RECT &rect, int radius, int tileSize, HFONT nameFont,
+                  const std::wstring *detail)
+{
+    FillRound(dc, rect, radius, theme.dockRow, theme.dockRow);
+    bool busy = false;
+    const unsigned fill = RowFill(row, busy);
+    FillRoundFraction(dc, rect, radius, fill, busy ? theme.fillBusy : theme.fillProgress);
+    const int middle = (rect.top + rect.bottom) / 2;
+    const int pad = theme.Px(10);
+    RECT tile{rect.left + pad, middle - tileSize / 2, rect.left + pad + tileSize, middle + tileSize / 2};
+    DrawTile(dc, theme, tile, row.tile, row.letter, tileSize >= theme.Px(30) ? theme.tile : theme.tileSmall);
+    const std::wstring status = RowStatus(row);
+    RECT statusRect{rect.left, rect.top, rect.right - pad - theme.Px(4), rect.bottom};
+    DrawLine(dc, theme.label, RowStatusColor(theme, row), status, statusRect, DT_RIGHT);
+    RECT nameRect{tile.right + pad, rect.top, statusRect.right - TextWidth(dc, theme.label, status) - pad, rect.bottom};
+    if (detail)
+    {
+        nameRect.bottom = middle + theme.Px(1);
+        nameRect.top = nameRect.bottom - theme.uiHeight - theme.Px(2);
+        DrawLine(dc, nameFont, theme.text, row.name, nameRect);
+        RECT sub = nameRect;
+        sub.top = middle + theme.Px(1);
+        sub.bottom = sub.top + theme.labelHeight + theme.Px(2);
+        DrawLine(dc, theme.label, theme.dim, *detail, sub);
+    }
+    else
+    {
+        DrawLine(dc, nameFont, theme.text, row.name, nameRect);
+    }
+}
+
+std::vector<const QueueRow *> DockRows(const CatalogWindow &state)
+{
+    std::vector<const QueueRow *> rows;
+    for (const QueueRow &row : state.queue)
+    {
+        if (!RowFinished(row) && rows.size() < 3)
+            rows.push_back(&row);
+    }
+    for (auto row = state.queue.rbegin(); row != state.queue.rend() && rows.size() < 3; ++row)
+    {
+        if (RowFinished(*row))
+            rows.push_back(&*row);
+    }
+    return rows;
+}
+
+RECT DockLinkRect(const CatalogWindow &state, HDC dc, const RECT &client)
+{
+    const int width = TextWidth(dc, state.theme.label, L"Open queue");
+    return RECT{client.right - state.theme.Px(12) - width, state.theme.Px(10), client.right - state.theme.Px(12),
+                state.theme.Px(10) + state.theme.Px(20)};
+}
+
+void PaintDock(CatalogWindow &state, HWND window)
+{
+    PAINTSTRUCT paint{};
+    HDC target = BeginPaint(window, &paint);
+    RECT client{};
+    GetClientRect(window, &client);
+    HDC dc = CreateCompatibleDC(target);
+    HBITMAP bitmap = CreateCompatibleBitmap(target, std::max(1L, client.right), std::max(1L, client.bottom));
+    HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+    const Theme &theme = state.theme;
+    FillSolid(dc, client, theme.window);
+    SetBkMode(dc, TRANSPARENT);
+    RECT frame = client;
+    frame.right -= 1;
+    frame.bottom -= 1;
+    FillRound(dc, frame, theme.Px(10), theme.dock, theme.dockBorder);
+    const int pad = theme.Px(12);
+    RECT header{pad, theme.Px(10), client.right - pad, theme.Px(30)};
+    DrawLine(dc, theme.semibold, theme.text, L"Queue", header);
+    RECT summary = header;
+    summary.left += TextWidth(dc, theme.semibold, L"Queue") + theme.Px(10);
+    const RECT link = DockLinkRect(state, dc, client);
+    summary.right = link.left - theme.Px(8);
+    DrawLine(dc, theme.label, theme.dim, QueueSummary(state), summary);
+    DrawLine(dc, theme.label, theme.accentText, L"Open queue", link, DT_RIGHT);
+    int y = header.bottom + theme.Px(8);
+    for (const QueueRow *row : DockRows(state))
+    {
+        RECT rect{pad, y, client.right - pad, y + theme.Px(34)};
+        DrawQueueRow(dc, theme, *row, rect, theme.Px(6), theme.Px(22), theme.ui, nullptr);
+        y += theme.Px(34) + theme.Px(8);
+    }
+    BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, oldBitmap);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    EndPaint(window, &paint);
+}
+
+void UpdateDock(CatalogWindow &state)
+{
+    SetWindowTextW(state.dock, state.headline.c_str());
+    const bool visible = !state.queue.empty() && state.page != Page::Queue && (ActiveQueueCount(state) || state.dockHold);
+    state.dockVisible = visible;
+    RECT client{};
+    GetClientRect(state.window, &client);
+    const RECT dock = DockRect(state, client.right, client.bottom);
+    SetWindowPos(state.dock, HWND_TOP, dock.left, dock.top, dock.right - dock.left, dock.bottom - dock.top,
+                 SWP_NOACTIVATE | (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+    InvalidateRect(state.dock, nullptr, FALSE);
+    InvalidateRect(state.railQueue, nullptr, FALSE);
+    if (state.page == Page::Queue)
+        InvalidateRect(state.queuePage, nullptr, FALSE);
+}
+
+LRESULT CALLBACK DockProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    CatalogWindow *state = reinterpret_cast<CatalogWindow *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (!state)
+        return DefWindowProcW(window, message, wParam, lParam);
+    switch (message)
+    {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT:
+            PaintDock(*state, window);
+            return 0;
+        case WM_SETCURSOR:
+        case WM_LBUTTONUP:
+        {
+            POINT point{};
+            GetCursorPos(&point);
+            ScreenToClient(window, &point);
+            RECT client{};
+            GetClientRect(window, &client);
+            HDC dc = GetDC(window);
+            const RECT link = DockLinkRect(*state, dc, client);
+            ReleaseDC(window, dc);
+            if (!PtInRect(&link, point))
+                break;
+            if (message == WM_SETCURSOR)
+            {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+            SetPage(*state, Page::Queue);
+            return 0;
+        }
+        default:
+            break;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+void PaintQueuePage(CatalogWindow &state, HWND window)
+{
+    PAINTSTRUCT paint{};
+    HDC target = BeginPaint(window, &paint);
+    RECT client{};
+    GetClientRect(window, &client);
+    HDC dc = CreateCompatibleDC(target);
+    HBITMAP bitmap = CreateCompatibleBitmap(target, std::max(1L, client.right), std::max(1L, client.bottom));
+    HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+    const Theme &theme = state.theme;
+    FillSolid(dc, client, theme.window);
+    SetBkMode(dc, TRANSPARENT);
+    const int left = theme.Px(28);
+    const int right = client.right - theme.Px(28);
+    RECT title{left, theme.Px(20), right, theme.Px(20) + theme.Px(36)};
+    DrawLine(dc, theme.heading, theme.text, L"Queue", title);
+    RECT summary = title;
+    summary.left += TextWidth(dc, theme.heading, L"Queue") + theme.Px(12);
+    summary.top += theme.Px(8);
+    summary.right -= theme.Px(150);
+    DrawLine(dc, theme.ui, theme.dim, state.queue.empty() ? std::wstring(L"Nothing to download or install") : QueueSummary(state), summary);
+
+    int y = title.bottom + theme.Px(16) - state.queueScroll;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        bool header = false;
+        for (const QueueRow &row : state.queue)
+        {
+            if (RowFinished(row) != (pass == 1))
+                continue;
+            if (!header)
+            {
+                RECT label{left, y, right, y + theme.Px(20)};
+                DrawLine(dc, theme.semibold, theme.dim, pass ? L"Done" : L"Now", label);
+                y += theme.Px(28);
+                header = true;
+            }
+            RECT rect{left, y, right, y + theme.Px(56)};
+            std::wstring detail = WideFromUtf8(row.record.id) + L" · " + WideFromUtf8(row.record.version);
+            if (row.stage == OperationStage::Failed && !row.error.empty())
+                detail = row.error;
+            else if (row.stage == OperationStage::Complete && row.unregistered)
+                detail = L"May not be installed: its installer added no installed app.";
+            DrawQueueRow(dc, theme, row, rect, theme.Px(8), theme.Px(32), theme.semibold, &detail);
+            y += theme.Px(56) + theme.Px(6);
+        }
+        if (header)
+            y += theme.Px(10);
+    }
+    BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, oldBitmap);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    EndPaint(window, &paint);
+}
+
+LRESULT CALLBACK QueuePageProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    CatalogWindow *state = reinterpret_cast<CatalogWindow *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (!state)
+        return DefWindowProcW(window, message, wParam, lParam);
+    switch (message)
+    {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT:
+            PaintQueuePage(*state, window);
+            return 0;
+        case WM_MOUSEWHEEL:
+        {
+            RECT client{};
+            GetClientRect(window, &client);
+            const int content = state->theme.Px(92) + static_cast<int>(state->queue.size()) * state->theme.Px(62) + state->theme.Px(80);
+            state->queueScroll -= GET_WHEEL_DELTA_WPARAM(wParam) * state->theme.Px(62) / WHEEL_DELTA;
+            state->queueScroll = std::max(0, std::min(state->queueScroll, std::max(0, content - static_cast<int>(client.bottom))));
+            InvalidateRect(window, nullptr, FALSE);
+            return 0;
+        }
+        default:
+            break;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+void PaintHome(CatalogWindow &state, HWND window)
+{
+    PAINTSTRUCT paint{};
+    HDC target = BeginPaint(window, &paint);
+    RECT client{};
+    GetClientRect(window, &client);
+    HDC dc = CreateCompatibleDC(target);
+    HBITMAP bitmap = CreateCompatibleBitmap(target, std::max(1L, client.right), std::max(1L, client.bottom));
+    HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+    const Theme &theme = state.theme;
+    FillSolid(dc, client, theme.window);
+    SetBkMode(dc, TRANSPARENT);
+    const int left = theme.Px(28);
+    const int right = client.right - theme.Px(28);
+    RECT title{left, theme.Px(26), right, theme.Px(26) + theme.Px(44)};
+    DrawLine(dc, theme.heading, theme.text, L"Find signed software", title);
+    const RECT &pill = state.homeSearchPill;
+    FillRound(dc, pill, (pill.bottom - pill.top) / 2, theme.pill, theme.pillBorder);
+    DrawGlyph(dc, theme.glyphs[GlyphSearch], pill.left + theme.Px(22), (pill.top + pill.bottom) / 2, theme.dim);
+
+    int y = pill.bottom + theme.Px(28);
+    RECT label{left, y, right, y + theme.Px(20)};
+    DrawLine(dc, theme.semibold, theme.text, L"Categories", label);
+    y += theme.Px(30);
+    state.homeTiles.clear();
+    const int columns = std::max(2, std::min(6, (right - left) / theme.Px(150)));
+    const int gap = theme.Px(8);
+    const int tileWidth = (right - left - gap * (columns - 1)) / columns;
+    int index = 0;
+    for (int category = -1; category < static_cast<int>(CategoryCount()); ++category)
+    {
+        if (category >= 0 && (state.catalog.counts.size() <= static_cast<std::size_t>(category) || !state.catalog.counts[category]))
+            continue;
+        const int column = index % columns;
+        const int rowTop = y + (index / columns) * (theme.Px(52) + gap);
+        RECT tile{left + column * (tileWidth + gap), rowTop, left + column * (tileWidth + gap) + tileWidth, rowTop + theme.Px(52)};
+        FillRound(dc, tile, theme.Px(8), theme.card, theme.cardBorder);
+        const COLORREF accent = category < 0 ? theme.accent : CategoryTable()[category].accent;
+        RECT bar{tile.left + theme.Px(12), tile.top + theme.Px(13), tile.left + theme.Px(22), tile.bottom - theme.Px(13)};
+        FillRound(dc, bar, theme.Px(3), accent, accent);
+        RECT name{bar.right + theme.Px(10), tile.top + theme.Px(8), tile.right - theme.Px(8), tile.top + theme.Px(26)};
+        DrawLine(dc, theme.semibold, theme.text, category < 0 ? std::wstring(L"All packages") : std::wstring(CategoryTable()[category].name), name);
+        RECT count{name.left, name.bottom, name.right, tile.bottom - theme.Px(6)};
+        const unsigned number = category < 0 ? static_cast<unsigned>(state.catalog.packages.size()) : state.catalog.counts[category];
+        DrawLine(dc, theme.tiny, theme.dim, state.loading ? std::wstring(L"…") : FormatCount(number), count);
+        state.homeTiles.push_back(std::make_pair(tile, category));
+        ++index;
+    }
+    BitBlt(target, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, oldBitmap);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    EndPaint(window, &paint);
+}
+
+void SelectCategory(CatalogWindow &state, int category);
+
+LRESULT CALLBACK HomeProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    CatalogWindow *state = reinterpret_cast<CatalogWindow *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (!state)
+        return DefWindowProcW(window, message, wParam, lParam);
+    switch (message)
+    {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT:
+            PaintHome(*state, window);
+            return 0;
+        case WM_SETCURSOR:
+        case WM_LBUTTONUP:
+        {
+            POINT point{};
+            GetCursorPos(&point);
+            ScreenToClient(window, &point);
+            for (const auto &tile : state->homeTiles)
+            {
+                if (!PtInRect(&tile.first, point))
+                    continue;
+                if (message == WM_SETCURSOR)
+                {
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                    return TRUE;
+                }
+                SelectCategory(*state, tile.second);
+                SetPage(*state, Page::Browse);
+                return 0;
+            }
+            break;
+        }
+        default:
+            break;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
 }
 
 void ApplyFilter(CatalogWindow &state)
@@ -1631,42 +3246,45 @@ void ApplyFilter(CatalogWindow &state)
     state.generation = 0;
     StopSpinner(state);
     StopSizeAnimation(state);
-    HideBackgroundProgress(state);
     UpdateActionButtons(state);
     SendMessageW(state.list, LVM_SETITEMCOUNT, static_cast<WPARAM>(state.filtered.size()), LVSICF_NOSCROLL | LVSICF_NOINVALIDATEALL);
+    FitListColumn(state);
     InvalidateRect(state.list, nullptr, FALSE);
-    UpdateStatusBar(state);
+    InvalidateHeader(state);
+    PlaceRowButtons(state);
 }
 
-void BuildTree(CatalogWindow &state)
+void BuildCategoryList(CatalogWindow &state)
 {
-    state.buildingTree = true;
-    TreeView_DeleteAllItems(state.tree);
-    TVINSERTSTRUCTW insert{};
-    insert.hParent = TVI_ROOT;
-    insert.hInsertAfter = TVI_LAST;
-    insert.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
-
-    std::wstring label = L"All packages (" + FormatCount(state.catalog.packages.size()) + L")";
-    insert.item.pszText = const_cast<LPWSTR>(label.c_str());
-    insert.item.lParam = -1;
-    insert.item.iImage = 0;
-    insert.item.iSelectedImage = 0;
-    const HTREEITEM root = TreeView_InsertItem(state.tree, &insert);
-
+    SendMessageW(state.cats, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(state.cats, LB_RESETCONTENT, 0, 0);
+    SendMessageW(state.cats, LB_ADDSTRING, 0, static_cast<LPARAM>(-1));
     for (std::size_t index = 0; index < CategoryCount(); ++index)
     {
-        if (!state.catalog.counts[index])
-            continue;
-        std::wstring text = std::wstring(CategoryTable()[index].name) + L" (" + FormatCount(state.catalog.counts[index]) + L")";
-        insert.item.pszText = const_cast<LPWSTR>(text.c_str());
-        insert.item.lParam = static_cast<LPARAM>(index);
-        insert.item.iImage = static_cast<int>(index) + 1;
-        insert.item.iSelectedImage = static_cast<int>(index) + 1;
-        TreeView_InsertItem(state.tree, &insert);
+        if (state.catalog.counts.size() > index && state.catalog.counts[index])
+            SendMessageW(state.cats, LB_ADDSTRING, 0, static_cast<LPARAM>(index));
     }
-    state.buildingTree = false;
-    TreeView_SelectItem(state.tree, root);
+    SendMessageW(state.cats, WM_SETREDRAW, TRUE, 0);
+    SelectCategory(state, state.category);
+}
+
+void SelectCategory(CatalogWindow &state, int category)
+{
+    const int count = static_cast<int>(SendMessageW(state.cats, LB_GETCOUNT, 0, 0));
+    for (int index = 0; index < count; ++index)
+    {
+        if (static_cast<int>(SendMessageW(state.cats, LB_GETITEMDATA, index, 0)) == category)
+        {
+            SendMessageW(state.cats, LB_SETCURSEL, index, 0);
+            break;
+        }
+    }
+    InvalidateRect(state.cats, nullptr, FALSE);
+    if (category != state.category)
+    {
+        state.category = category;
+        ApplyFilter(state);
+    }
 }
 
 void StopSpinner(CatalogWindow &state)
@@ -1986,146 +3604,6 @@ void SetInfoBlocks(CatalogWindow &state, const GuiPackage &package, const Detail
     RelayoutInfo(state.info);
 }
 
-void ShowDetails(CatalogWindow &state)
-{
-    StopSizeAnimation(state);
-    if (state.selected < 0 || static_cast<std::size_t>(state.selected) >= state.filtered.size())
-    {
-        state.worker.CancelDetails();
-        StopSpinner(state);
-        HideBackgroundProgress(state);
-        state.info.blocks.clear();
-        RelayoutInfo(state.info);
-        return;
-    }
-
-    const GuiPackage &package = state.catalog.packages[state.filtered[state.selected]];
-    const std::string key = package.utf8Id + "/" + package.utf8Version;
-    const auto cached = state.cache.find(key);
-    if (cached != state.cache.end())
-    {
-        state.worker.CancelDetails();
-        state.generation = 0;
-        StopSpinner(state);
-        HideBackgroundProgress(state);
-        SetInfoBlocks(state, package, &cached->second);
-        return;
-    }
-
-    PackageRecord record;
-    record.id = package.utf8Id;
-    record.name = package.utf8Name;
-    record.version = package.utf8Version;
-    std::memcpy(record.manifestHash, package.manifestHash, sizeof(record.manifestHash));
-    state.generation = state.worker.RequestDetails(record);
-    SetInfoBlocks(state, package, nullptr);
-    StartSpinner(state);
-    ShowBackgroundProgress(state, L"Loading package details", L"Fetching the signed installer manifest…");
-}
-
-void UpdateActionButtons(CatalogWindow &state)
-{
-    const bool selected = state.selected >= 0 && static_cast<std::size_t>(state.selected) < state.filtered.size();
-    const wchar_t *action = L"Install";
-    if (selected)
-    {
-        const GuiPackage &package = state.catalog.packages[state.filtered[state.selected]];
-        const auto installed = state.installedVersions.find(AsciiLower(package.utf8Id));
-        if (installed != state.installedVersions.end())
-            action = installed->second.available.empty() ? L"Reinstall" : L"Update";
-    }
-    SetWindowTextW(state.install, action);
-    EnableWindow(state.install, selected && !state.loading && !state.operationBusy);
-    EnableWindow(state.download, selected && !state.loading && !state.operationBusy);
-    EnableWindow(state.refresh, !state.loading && !state.operationBusy);
-    EnableWindow(state.installed, !state.operationBusy);
-}
-
-void SetOperationMarquee(CatalogWindow &state, bool marquee)
-{
-    LONG_PTR style = GetWindowLongPtrW(state.operationProgress, GWL_STYLE);
-    if (marquee)
-    {
-        if (!(style & PBS_MARQUEE))
-        {
-            SetWindowLongPtrW(state.operationProgress, GWL_STYLE, style | PBS_MARQUEE);
-            SetWindowPos(state.operationProgress, nullptr, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        }
-        SendMessageW(state.operationProgress, PBM_SETPOS, 0, 0);
-        SendMessageW(state.operationProgress, PBM_SETMARQUEE, TRUE, 35);
-    }
-    else
-    {
-        SendMessageW(state.operationProgress, PBM_SETMARQUEE, FALSE, 0);
-        if (style & PBS_MARQUEE)
-        {
-            SetWindowLongPtrW(state.operationProgress, GWL_STYLE, style & ~static_cast<LONG_PTR>(PBS_MARQUEE));
-            SetWindowPos(state.operationProgress, nullptr, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        }
-    }
-}
-
-void ShowBackgroundProgress(CatalogWindow &state, const wchar_t *title, const wchar_t *detail)
-{
-    if (state.operationBusy)
-        return;
-    state.backgroundProgress = true;
-    state.operationVisible = true;
-    SetWindowTextW(state.operationTitle, title);
-    SetWindowTextW(state.operationDetail, detail);
-    SetWindowTextW(state.operationPercent, L"");
-    SendMessageW(state.operationProgress, PBM_SETBARCOLOR, 0, state.theme.accent);
-    SetOperationMarquee(state, true);
-    LayoutWindow(state);
-    InvalidateRect(state.window, nullptr, TRUE);
-}
-
-void HideBackgroundProgress(CatalogWindow &state)
-{
-    if (!state.backgroundProgress || state.operationBusy)
-        return;
-    state.backgroundProgress = false;
-    state.operationVisible = false;
-    SetOperationMarquee(state, false);
-    LayoutWindow(state);
-    InvalidateRect(state.window, nullptr, TRUE);
-}
-
-void StartOperation(CatalogWindow &state, const PackageRecord &record, bool install, bool acceptAgreements)
-{
-    assert(!state.operationBusy);
-    state.backgroundProgress = false;
-    state.operationVisible = true;
-    state.operationBusy = true;
-    state.operationPackage = record;
-    state.operationInstall = install;
-    SetWindowTextW(state.operationTitle, (L"Preparing " + WideFromUtf8(record.name)).c_str());
-    SetWindowTextW(state.operationDetail, L"Checking signed package metadata…");
-    SetWindowTextW(state.operationPercent, L"");
-    SendMessageW(state.operationProgress, PBM_SETBARCOLOR, 0, state.theme.accent);
-    SetOperationMarquee(state, true);
-    state.operationGeneration = state.worker.RequestOperation(record, install, acceptAgreements);
-    UpdateActionButtons(state);
-    UpdateStatusBar(state);
-    LayoutWindow(state);
-    InvalidateRect(state.window, nullptr, TRUE);
-}
-
-void BeginOperation(CatalogWindow &state, bool install)
-{
-    if (state.operationBusy || state.selected < 0 || static_cast<std::size_t>(state.selected) >= state.filtered.size())
-        return;
-    const GuiPackage &package = state.catalog.packages[state.filtered[state.selected]];
-    PackageRecord record;
-    record.id = package.utf8Id;
-    record.name = package.utf8Name;
-    record.version = package.utf8Version;
-    std::memcpy(record.manifestHash, package.manifestHash, sizeof(record.manifestHash));
-    StartOperation(state, record, install, false);
-}
-
 bool ConfirmPackageAgreements(HWND owner, const std::wstring &name, const std::vector<PackageAgreement> &agreements)
 {
     constexpr std::size_t MaximumPromptText = 3000;
@@ -2148,130 +3626,208 @@ bool ConfirmPackageAgreements(HWND owner, const std::wstring &name, const std::v
     return MessageBoxW(owner, text.c_str(), L"Package agreements", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
 }
 
+void ShowDetails(CatalogWindow &state)
+{
+    StopSizeAnimation(state);
+    if (state.selected < 0 || static_cast<std::size_t>(state.selected) >= state.filtered.size())
+    {
+        state.worker.CancelDetails();
+        StopSpinner(state);
+        state.info.blocks.clear();
+        RelayoutInfo(state.info);
+        return;
+    }
+
+    const GuiPackage &package = state.catalog.packages[state.filtered[state.selected]];
+    const std::string key = package.utf8Id + "/" + package.utf8Version;
+    const auto cached = state.cache.find(key);
+    if (cached != state.cache.end())
+    {
+        state.worker.CancelDetails();
+        state.generation = 0;
+        StopSpinner(state);
+        SetInfoBlocks(state, package, &cached->second);
+        return;
+    }
+
+    PackageRecord record;
+    record.id = package.utf8Id;
+    record.name = package.utf8Name;
+    record.version = package.utf8Version;
+    std::memcpy(record.manifestHash, package.manifestHash, sizeof(record.manifestHash));
+    state.generation = state.worker.RequestDetails(record);
+    SetInfoBlocks(state, package, nullptr);
+    StartSpinner(state);
+}
+
+void UpdateActionButtons(CatalogWindow &state)
+{
+    const bool selected = state.selected >= 0 && static_cast<std::size_t>(state.selected) < state.filtered.size();
+    std::wstring action = L"Install";
+    bool busy = false;
+    if (selected)
+    {
+        const GuiPackage &package = state.catalog.packages[state.filtered[state.selected]];
+        action = InstallLabel(state, package);
+        busy = state.runner.Busy(AsciiLower(package.utf8Id));
+    }
+    wchar_t current[32]{};
+    GetWindowTextW(state.install, current, 31);
+    if (action != current)
+        SetWindowTextW(state.install, action.c_str());
+    EnableWindow(state.install, selected && !state.loading && !busy);
+    EnableWindow(state.download, selected && !state.loading && !busy);
+    EnableWindow(state.refresh, !state.loading);
+    EnableWindow(state.homeRefresh, !state.loading);
+    EnableWindow(state.installed, state.runner.Idle());
+    InvalidateRect(state.list, nullptr, FALSE);
+    if (state.page == Page::Details)
+        LayoutWindow(state);
+    else
+        PlaceRowButtons(state);
+}
+
+QueueRow *FindQueueRow(CatalogWindow &state, uint32_t id)
+{
+    for (QueueRow &row : state.queue)
+    {
+        if (row.id == id)
+            return &row;
+    }
+    return nullptr;
+}
+
+void Enqueue(CatalogWindow &state, const PackageRecord &record, bool install, bool acceptAgreements, COLORREF tile)
+{
+    const uint32_t id = state.runner.Add(record, install, acceptAgreements);
+    if (!id)
+        return;
+    QueueRow row;
+    row.id = id;
+    row.record = record;
+    row.name = WideFromUtf8(record.name);
+    row.install = install;
+    row.tile = tile;
+    row.letter = TileLetter(row.name);
+    state.queue.push_back(row);
+    state.headline = L"Preparing " + row.name;
+    UpdateActionButtons(state);
+    UpdateDock(state);
+}
+
+void BeginOperation(CatalogWindow &state, bool install)
+{
+    if (state.loading || state.selected < 0 || static_cast<std::size_t>(state.selected) >= state.filtered.size())
+        return;
+    const GuiPackage &package = state.catalog.packages[state.filtered[state.selected]];
+    PackageRecord record;
+    record.id = package.utf8Id;
+    record.name = package.utf8Name;
+    record.version = package.utf8Version;
+    std::memcpy(record.manifestHash, package.manifestHash, sizeof(record.manifestHash));
+    Enqueue(state, record, install, false, TileColor(state.theme, package.categories));
+}
+
 void ApplyOperationUpdate(CatalogWindow &state, const OperationUpdate &update)
 {
+    QueueRow *row = FindQueueRow(state, update.item);
+    if (!row)
+        return;
     const std::wstring name = update.packageName.empty() ? L"package" : update.packageName;
+    const bool staged = row->stage != update.stage;
+    row->stage = update.stage;
+    row->received = update.received;
+    row->total = update.total;
     switch (update.stage)
     {
         case OperationStage::Preparing:
-            SetWindowTextW(state.operationTitle, (std::wstring(L"Preparing ") + name).c_str());
-            SetWindowTextW(state.operationDetail, L"Checking signed package metadata…");
-            SetWindowTextW(state.operationPercent, L"");
-            SetOperationMarquee(state, true);
+            state.headline = L"Preparing " + name;
             break;
         case OperationStage::Downloading:
-        {
-            SetWindowTextW(state.operationTitle, (std::wstring(L"Downloading ") + name).c_str());
-            if (update.total)
-            {
-                const unsigned percent = ScaleProgress(update.received, update.total, 100);
-                const int position = static_cast<int>(ScaleProgress(update.received, update.total, 1000));
-                const std::wstring detail = FormatByteCount(update.received) + L" of " + FormatByteCount(update.total);
-                const std::wstring percentText = DecimalWideString(percent) + L"%";
-                SetWindowTextW(state.operationDetail, detail.c_str());
-                SetWindowTextW(state.operationPercent, percentText.c_str());
-                SetOperationMarquee(state, false);
-                SendMessageW(state.operationProgress, PBM_SETRANGE32, 0, 1000);
-                SendMessageW(state.operationProgress, PBM_SETPOS, position, 0);
-            }
-            else
-            {
-                const std::wstring detail = update.received ? FormatByteCount(update.received) + L" downloaded" : L"Waiting for the server…";
-                SetWindowTextW(state.operationDetail, detail.c_str());
-                SetWindowTextW(state.operationPercent, L"");
-                SetOperationMarquee(state, true);
-            }
+            state.headline = L"Downloading " + name;
             break;
-        }
         case OperationStage::Verifying:
-            SetWindowTextW(state.operationTitle, L"Verifying download");
-            SetWindowTextW(state.operationDetail, L"Checking the installer SHA-256 against the signed manifest…");
-            SetWindowTextW(state.operationPercent, L"");
-            SetOperationMarquee(state, true);
+            state.headline = L"Verifying download";
+            break;
+        case OperationStage::Downloaded:
+            state.headline = L"Downloaded " + name;
             break;
         case OperationStage::Installing:
-            SetWindowTextW(state.operationTitle, (std::wstring(L"Installing ") + name).c_str());
-            SetWindowTextW(state.operationDetail, L"The verified installer is running silently. This may take a moment.");
-            SetWindowTextW(state.operationPercent, L"");
-            SetOperationMarquee(state, true);
+            state.headline = L"Installing " + name;
             break;
         case OperationStage::WaitingForInstall:
-            SetWindowTextW(state.operationTitle, (std::wstring(L"Waiting to install ") + name).c_str());
-            SetWindowTextW(state.operationDetail, L"Waiting for another install/uninstall to complete…");
-            SetWindowTextW(state.operationPercent, L"");
-            SetOperationMarquee(state, true);
+            state.headline = L"Waiting to install " + name;
             break;
         case OperationStage::Complete:
         {
-            state.operationBusy = false;
-            const bool registered = state.installedVersions.find(AsciiLower(update.packageId)) != state.installedVersions.end();
-            std::wstring title = L"Download complete";
-            std::wstring detail = L"Saved to " + update.path;
-            if (update.install)
-            {
-                title = registered ? L"Installation complete" : L"Installer finished";
-                detail = name + (registered ? L" is ready to use." : L" may not be installed: its installer added no installed app.");
-            }
-            SetWindowTextW(state.operationTitle, title.c_str());
-            SetWindowTextW(state.operationDetail, detail.c_str());
-            SetWindowTextW(state.operationPercent, L"Done");
-            SetOperationMarquee(state, false);
-            SendMessageW(state.operationProgress, PBM_SETRANGE32, 0, 1000);
-            SendMessageW(state.operationProgress, PBM_SETPOS, 1000, 0);
-            UpdateActionButtons(state);
-            UpdateStatusBar(state);
+            const bool registered = !update.install ||
+                                    state.installedVersions.find(AsciiLower(update.packageId)) != state.installedVersions.end();
+            row->unregistered = !registered;
+            if (!update.install)
+                state.headline = L"Download complete";
+            else
+                state.headline = registered ? L"Installation complete" : L"Installer finished";
             break;
         }
+        case OperationStage::Cancelled:
+            state.headline = update.install ? L"Installation cancelled" : L"Download cancelled";
+            break;
         case OperationStage::Failed:
-            state.operationBusy = false;
-            SetWindowTextW(state.operationTitle, update.install ? L"Installation failed" : L"Download failed");
-            SetWindowTextW(state.operationDetail, WideFromUtf8(update.error).c_str());
-            SetWindowTextW(state.operationPercent, L"Failed");
-            SetOperationMarquee(state, false);
-            SendMessageW(state.operationProgress, PBM_SETPOS, 0, 0);
-            SendMessageW(state.operationProgress, PBM_SETBARCOLOR, 0, RGB(0xC4, 0x2B, 0x1C));
-            UpdateActionButtons(state);
-            UpdateStatusBar(state);
+            state.headline = update.install ? L"Installation failed" : L"Download failed";
+            row->error = WideFromUtf8(update.error);
             break;
         case OperationStage::NeedsAgreement:
         {
-            state.operationBusy = false;
-            SetWindowTextW(state.operationTitle, (L"Package agreements for " + name).c_str());
-            SetWindowTextW(state.operationDetail, L"Waiting for the package agreements to be accepted…");
-            SetOperationMarquee(state, false);
+            state.headline = L"Package agreements for " + name;
+            UpdateDock(state);
+            const PackageRecord record = row->record;
+            const bool install = row->install;
+            const COLORREF tile = row->tile;
+            const uint32_t id = row->id;
             const bool accepted = ConfirmPackageAgreements(state.window, name, update.agreements);
             if (!IsWindow(state.window))
-                break;
-            if (accepted && !state.operationBusy)
+                return;
+            row = FindQueueRow(state, id);
+            if (accepted)
             {
-                StartOperation(state, state.operationPackage, state.operationInstall, true);
-                break;
+                state.queue.erase(std::remove_if(state.queue.begin(), state.queue.end(),
+                                                 [id](const QueueRow &entry) { return entry.id == id; }),
+                                  state.queue.end());
+                Enqueue(state, record, install, true, tile);
+                return;
             }
-            SetWindowTextW(state.operationTitle, update.install ? L"Installation cancelled" : L"Download cancelled");
-            SetWindowTextW(state.operationDetail, L"The package agreements were not accepted.");
-            SetWindowTextW(state.operationPercent, L"");
-            SendMessageW(state.operationProgress, PBM_SETPOS, 0, 0);
-            UpdateActionButtons(state);
-            UpdateStatusBar(state);
+            if (row)
+                row->stage = OperationStage::Cancelled;
+            state.headline = install ? L"Installation cancelled" : L"Download cancelled";
             break;
         }
     }
+    if (!ActiveQueueCount(state))
+    {
+        state.dockHold = true;
+        SetTimer(state.window, TimerDock, 6000, nullptr);
+    }
+    if (staged)
+        UpdateActionButtons(state);
+    UpdateDock(state);
 }
 
 LRESULT CALLBACK SearchProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 {
     CatalogWindow *state = reinterpret_cast<CatalogWindow *>(GetWindowLongPtrW(window, GWLP_USERDATA));
-    if (message == WM_PAINT && state && !GetWindowTextLengthW(window) && GetFocus() != window && !state->placeholder.empty())
+    if (message == WM_PAINT && state && !GetWindowTextLengthW(window) && GetFocus() != window)
     {
+        const std::wstring placeholder = window == state->homeSearch ? std::wstring(L"Search by name, identifier or tag") : state->placeholder;
         const LRESULT result = CallWindowProcW(OriginalSearchProc, window, message, wParam, lParam);
+        if (placeholder.empty())
+            return result;
         HDC dc = GetDC(window);
         RECT rect{};
         GetClientRect(window, &rect);
-        rect.left += state->theme.Px(4);
         HGDIOBJ previous = SelectObject(dc, state->theme.ui);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, state->theme.dim);
-        DrawTextW(dc, state->placeholder.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        DrawTextW(dc, placeholder.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
         SelectObject(dc, previous);
         ReleaseDC(window, dc);
         return result;
@@ -2279,6 +3835,32 @@ LRESULT CALLBACK SearchProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     if (message == WM_SETFOCUS || message == WM_KILLFOCUS)
         InvalidateRect(window, nullptr, TRUE);
     return CallWindowProcW(OriginalSearchProc, window, message, wParam, lParam);
+}
+
+LRESULT CALLBACK ListProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    const LRESULT result = CallWindowProcW(OriginalListProc, window, message, wParam, lParam);
+    if (message == WM_PAINT || message == WM_VSCROLL || message == WM_MOUSEWHEEL || message == WM_SIZE || message == WM_KEYDOWN)
+    {
+        CatalogWindow *state = reinterpret_cast<CatalogWindow *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        if (state)
+        {
+            if (message == WM_SIZE)
+                FitListColumn(*state);
+            PlaceRowButtons(*state);
+            UpdateStrip(state->listStrip);
+        }
+    }
+    return result;
+}
+
+LRESULT CALLBACK CatsProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    const LRESULT result = CallWindowProcW(OriginalCatsProc, window, message, wParam, lParam);
+    CatalogWindow *state = reinterpret_cast<CatalogWindow *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (state && message == WM_PAINT)
+        UpdateStrip(state->catsStrip);
+    return result;
 }
 
 void ShowAbout(HWND owner)
@@ -2301,166 +3883,187 @@ void ShowAbout(HWND owner)
     MessageBoxIndirectW(&params);
 }
 
-void CreateChildren(CatalogWindow &state)
+HWND CreateChild(CatalogWindow &state, DWORD exStyle, const wchar_t *className, const wchar_t *text, DWORD style, int id)
 {
     HINSTANCE instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(state.window, GWLP_HINSTANCE));
-    state.treeWidth = state.theme.Px(210);
-    state.infoHeight = state.theme.Px(230);
+    HWND child = CreateWindowExW(exStyle, className, text, WS_CHILD | style, 0, 0, 10, 10, state.window,
+                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
+    if (child)
+        SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(state.theme.ui), FALSE);
+    return child;
+}
 
-    state.appTitle = CreateWindowExW(0, L"STATIC", L"lntget", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
-                                     0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdAppTitle), instance, nullptr);
-    state.appSubtitle = CreateWindowExW(0, L"STATIC", L"Signed software catalog", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
-                                        0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdAppSubtitle), instance, nullptr);
+void CreateStrip(CatalogWindow &state, ScrollStrip &strip, HWND target)
+{
+    strip.target = target;
+    strip.theme = &state.theme;
+    strip.window = CreateChild(state, 0, L"LntGetScrollStrip", L"", WS_CLIPSIBLINGS, 0);
+    if (strip.window)
+        SetWindowLongPtrW(strip.window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&strip));
+}
 
-    state.search = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-                                   0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdSearch), instance, nullptr);
+void CreateChildren(CatalogWindow &state)
+{
+    const DWORD button = WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW;
+    state.railHome = CreateChild(state, 0, L"BUTTON", L"Home", button, IdHome);
+    state.railBrowse = CreateChild(state, 0, L"BUTTON", L"Browse", button, IdBrowse);
+    state.installed = CreateChild(state, 0, L"BUTTON", L"Installed apps", button, IdInstalled);
+    state.railQueue = CreateChild(state, 0, L"BUTTON", L"Queue", button, IdQueue);
+    state.about = CreateChild(state, 0, L"BUTTON", L"About", button, IdAbout);
+
+    state.search = CreateChild(state, 0, L"EDIT", L"", WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, IdSearch);
     SetWindowLongPtrW(state.search, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
     OriginalSearchProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(state.search, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(SearchProc)));
 
-    state.install = CreateWindowExW(0, L"BUTTON", L"Install", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_DISABLED | BS_DEFPUSHBUTTON,
-                                    0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdInstall), instance, nullptr);
-    state.download = CreateWindowExW(0, L"BUTTON", L"Download", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_DISABLED | BS_PUSHBUTTON,
-                                     0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdDownload), instance, nullptr);
-    state.refresh = CreateWindowExW(0, L"BUTTON", L"Refresh", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                    0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdRefresh), instance, nullptr);
-    state.installed = CreateWindowExW(0, L"BUTTON", L"Installed apps", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                      0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdInstalled), instance, nullptr);
-    state.about = CreateWindowExW(0, L"BUTTON", L"About", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-                                  0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdAbout), instance, nullptr);
+    state.cats = CreateChild(state, 0, L"LISTBOX", L"Categories",
+                             WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WS_CLIPSIBLINGS | LBS_OWNERDRAWFIXED | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT |
+                                 LBS_DISABLENOSCROLL,
+                             IdTree);
+    SetWindowLongPtrW(state.cats, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
+    OriginalCatsProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(state.cats, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(CatsProc)));
+    CreateStrip(state, state.catsStrip, state.cats);
+    state.refresh = CreateChild(state, 0, L"BUTTON", L"Refresh", button, IdRefresh);
 
-    state.tree = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"",
-                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_FULLROWSELECT | TVS_SHOWSELALWAYS | TVS_TRACKSELECT | TVS_NOHSCROLL,
-                                 0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdTree), instance, nullptr);
-    state.treeImages = BuildCategoryImages(state.theme);
-    if (state.treeImages)
-        TreeView_SetImageList(state.tree, state.treeImages, TVSIL_NORMAL);
-    TreeView_SetBkColor(state.tree, state.theme.sidebar);
-    TreeView_SetTextColor(state.tree, state.theme.text);
-
-    state.list = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
-                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
-                                 0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdList), instance, nullptr);
-    ListView_SetExtendedListViewStyle(state.list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_HEADERDRAGDROP | LVS_EX_LABELTIP);
-
-    static const struct { const wchar_t *title; int width; } Columns[] = {
-        {L"Name", 220}, {L"Package identifier", 250}, {L"Version", 100}, {L"Tags", 360},
-    };
+    state.list = CreateChild(state, 0, WC_LISTVIEWW, L"Packages",
+                             WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS | LVS_REPORT | LVS_OWNERDATA | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
+                                 LVS_OWNERDRAWFIXED | LVS_NOCOLUMNHEADER,
+                             IdList);
+    ListView_SetExtendedListViewStyle(state.list, LVS_EX_DOUBLEBUFFER);
+    ListView_SetBkColor(state.list, state.theme.window);
     LVCOLUMNW column{};
-    column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
-    for (int index = 0; index < 4; ++index)
-    {
-        column.iSubItem = index;
-        column.pszText = const_cast<LPWSTR>(Columns[index].title);
-        column.cx = state.theme.Px(Columns[index].width);
-        ListView_InsertColumn(state.list, index, &column);
-    }
+    column.mask = LVCF_WIDTH;
+    column.cx = state.theme.Px(600);
+    ListView_InsertColumn(state.list, 0, &column);
+    SetWindowLongPtrW(state.list, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
+    OriginalListProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(state.list, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(ListProc)));
+    CreateStrip(state, state.listStrip, state.list);
 
+    state.back = CreateChild(state, 0, L"BUTTON", L"Back", WS_TABSTOP | BS_OWNERDRAW, IdBack);
     state.info.theme = &state.theme;
-    state.info.window = CreateWindowExW(WS_EX_CLIENTEDGE, L"LntGetInfoPane", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL,
-                                        0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdInfo), instance, nullptr);
+    state.info.window = CreateChild(state, 0, L"LntGetInfoPane", L"", WS_VSCROLL | WS_CLIPSIBLINGS, IdInfo);
     SetWindowLongPtrW(state.info.window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state.info));
+    CreateStrip(state, state.info.strip, state.info.window);
 
-    state.status = CreateWindowExW(0, STATUSCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
-                                   0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdStatus), instance, nullptr);
-    int parts[3] = {state.theme.Px(240), state.theme.Px(420), -1};
-    SendMessageW(state.status, SB_SETPARTS, 3, reinterpret_cast<LPARAM>(parts));
+    state.home = CreateChild(state, 0, L"LntGetHome", L"Home", WS_CLIPSIBLINGS, IdHomePage);
+    SetWindowLongPtrW(state.home, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
+    state.homeSearch = CreateChild(state, 0, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, IdHomeEdit);
+    SetWindowLongPtrW(state.homeSearch, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
+    SetWindowLongPtrW(state.homeSearch, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(SearchProc));
+    state.homeGo = CreateChild(state, 0, L"BUTTON", L"Search", WS_TABSTOP | BS_OWNERDRAW, IdHomeSearch);
+    state.homeRefresh = CreateChild(state, 0, L"BUTTON", L"Refresh catalog", WS_TABSTOP | BS_OWNERDRAW, IdHomeRefresh);
 
-    state.operationTitle = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_LEFT | SS_NOPREFIX,
-                                            0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdOperationTitle), instance, nullptr);
-    state.operationDetail = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_LEFT | SS_NOPREFIX | SS_PATHELLIPSIS,
-                                             0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdOperationDetail), instance, nullptr);
-    state.operationPercent = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_RIGHT | SS_NOPREFIX,
-                                              0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdOperationPercent), instance, nullptr);
-    state.operationProgress = CreateWindowExW(0, PROGRESS_CLASSW, L"", WS_CHILD | PBS_SMOOTH | PBS_MARQUEE,
-                                               0, 0, 10, 10, state.window, reinterpret_cast<HMENU>(IdOperationProgress), instance, nullptr);
-    SendMessageW(state.operationProgress, PBM_SETRANGE32, 0, 1000);
-    SendMessageW(state.operationProgress, PBM_SETBARCOLOR, 0, state.theme.accent);
-    SendMessageW(state.operationProgress, PBM_SETBKCOLOR, 0, state.theme.window);
+    state.queuePage = CreateChild(state, 0, L"LntGetQueuePage", L"Queue", WS_CLIPSIBLINGS, IdQueuePage);
+    SetWindowLongPtrW(state.queuePage, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
+    state.queueClear = CreateChild(state, 0, L"BUTTON", L"Clear finished", WS_TABSTOP | BS_OWNERDRAW, IdQueueClear);
 
-    const HWND children[] = {state.search, state.install, state.download, state.refresh, state.installed, state.about, state.tree, state.list, state.status,
-                             state.operationDetail};
-    for (HWND child : children)
-        SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(state.theme.ui), TRUE);
-    SendMessageW(state.appTitle, WM_SETFONT, reinterpret_cast<WPARAM>(state.theme.title), TRUE);
-    SendMessageW(state.appSubtitle, WM_SETFONT, reinterpret_cast<WPARAM>(state.theme.mini), TRUE);
-    SendMessageW(state.operationTitle, WM_SETFONT, reinterpret_cast<WPARAM>(state.theme.bold), TRUE);
-    SendMessageW(state.operationPercent, WM_SETFONT, reinterpret_cast<WPARAM>(state.theme.bold), TRUE);
+    state.install = CreateChild(state, 0, L"BUTTON", L"Install", WS_TABSTOP | WS_DISABLED | BS_OWNERDRAW, IdInstall);
+    state.download = CreateChild(state, 0, L"BUTTON", L"Download", WS_TABSTOP | WS_DISABLED | BS_OWNERDRAW, IdDownload);
+    state.dock = CreateChild(state, 0, L"LntGetDock", L"", 0, IdOperationTitle);
+    SetWindowLongPtrW(state.dock, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
 }
 
 LRESULT HandleNotify(CatalogWindow &state, LPARAM lParam)
 {
     const NMHDR *header = reinterpret_cast<const NMHDR *>(lParam);
-    if (header->idFrom == IdList)
+    if (header->idFrom != IdList)
+        return 0;
+    if (header->code == LVN_GETDISPINFOW)
     {
-        if (header->code == NM_CUSTOMDRAW)
+        NMLVDISPINFOW *info = reinterpret_cast<NMLVDISPINFOW *>(lParam);
+        const int index = info->item.iItem;
+        if ((info->item.mask & LVIF_TEXT) && index >= 0 && static_cast<std::size_t>(index) < state.filtered.size())
+            info->item.pszText = const_cast<LPWSTR>(state.catalog.packages[state.filtered[index]].name.c_str());
+        return 0;
+    }
+    if (header->code == LVN_ITEMCHANGED)
+    {
+        const NMLISTVIEW *view = reinterpret_cast<const NMLISTVIEW *>(lParam);
+        if ((view->uChanged & LVIF_STATE) && (view->uNewState & LVIS_SELECTED))
         {
-            NMLVCUSTOMDRAW *draw = reinterpret_cast<NMLVCUSTOMDRAW *>(lParam);
-            if (draw->nmcd.dwDrawStage == CDDS_PREPAINT)
-                return CDRF_NOTIFYITEMDRAW;
-            if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && !(draw->nmcd.uItemState & CDIS_SELECTED))
-            {
-                draw->clrTextBk = (draw->nmcd.dwItemSpec & 1) ? state.theme.alternateRow : state.theme.window;
-                return CDRF_DODEFAULT;
-            }
+            state.worker.CancelDetails();
+            state.generation = 0;
+            StopSpinner(state);
+            StopSizeAnimation(state);
+            state.selected = view->iItem;
+            UpdateActionButtons(state);
+            SetTimer(state.window, TimerSelect, 160, nullptr);
         }
-        if (header->code == LVN_GETDISPINFOW)
-        {
-            NMLVDISPINFOW *info = reinterpret_cast<NMLVDISPINFOW *>(lParam);
-            if (!(info->item.mask & LVIF_TEXT))
-                return 0;
-            const int index = info->item.iItem;
-            if (index < 0 || static_cast<std::size_t>(index) >= state.filtered.size())
-                return 0;
-            const GuiPackage &package = state.catalog.packages[state.filtered[index]];
-            const std::wstring *text = &package.name;
-            if (info->item.iSubItem == 1)
-                text = &package.id;
-            else if (info->item.iSubItem == 2)
-                text = &package.version;
-            else if (info->item.iSubItem == 3)
-                text = &package.tagText;
-            info->item.pszText = const_cast<LPWSTR>(text->c_str());
+        return 0;
+    }
+    if (header->code == NM_CLICK || header->code == NM_DBLCLK)
+    {
+        const NMITEMACTIVATE *activate = reinterpret_cast<const NMITEMACTIVATE *>(lParam);
+        if (activate->iItem < 0 || static_cast<std::size_t>(activate->iItem) >= state.filtered.size())
             return 0;
-        }
-        if (header->code == LVN_ITEMCHANGED)
-        {
-            const NMLISTVIEW *view = reinterpret_cast<const NMLISTVIEW *>(lParam);
-            if ((view->uChanged & LVIF_STATE) && (view->uNewState & LVIS_SELECTED))
-            {
-                state.worker.CancelDetails();
-                state.generation = 0;
-                StopSpinner(state);
-                StopSizeAnimation(state);
-                state.selected = view->iItem;
-                UpdateActionButtons(state);
-                SetTimer(state.window, TimerSelect, 160, nullptr);
-            }
-            return 0;
-        }
-        if (header->code == LVN_COLUMNCLICK)
-        {
-            const NMLISTVIEW *view = reinterpret_cast<const NMLISTVIEW *>(lParam);
-            if (state.sortColumn == view->iSubItem)
-                state.sortDescending = !state.sortDescending;
-            else
-                state.sortDescending = false;
-            state.sortColumn = view->iSubItem;
-            ApplyFilter(state);
-            return 0;
-        }
-        if (header->code == NM_DBLCLK)
+        RECT item{};
+        ListView_GetItemRect(state.list, activate->iItem, &item, LVIR_BOUNDS);
+        item = RowRect(state, item);
+        HDC dc = GetDC(state.list);
+        const GuiPackage &package = state.catalog.packages[state.filtered[activate->iItem]];
+        const RowParts parts = GetRowParts(state, dc, item, InstallLabel(state, package));
+        ReleaseDC(state.list, dc);
+        state.selected = activate->iItem;
+        if (PtInRect(&parts.install, activate->ptAction))
         {
             BeginOperation(state, true);
             return 0;
         }
-    }
-    else if (header->idFrom == IdTree && header->code == TVN_SELCHANGEDW && !state.buildingTree)
-    {
-        const NMTREEVIEWW *view = reinterpret_cast<const NMTREEVIEWW *>(lParam);
-        state.category = view->itemNew.hItem ? static_cast<int>(view->itemNew.lParam) : -1;
-        ApplyFilter(state);
+        if (PtInRect(&parts.download, activate->ptAction))
+        {
+            BeginOperation(state, false);
+            return 0;
+        }
+        if (header->code == NM_DBLCLK)
+        {
+            KillTimer(state.window, TimerSelect);
+            ShowDetails(state);
+            SetPage(state, Page::Details);
+        }
+        return 0;
     }
     return 0;
+}
+
+void RequestRefresh(CatalogWindow &state)
+{
+    if (state.loading)
+        return;
+    state.loading = true;
+    state.cache.clear();
+    state.worker.CancelDetails();
+    state.generation = 0;
+    StopSpinner(state);
+    StopSizeAnimation(state);
+    UpdateActionButtons(state);
+    InvalidateHeader(state);
+    InvalidateRect(state.home, nullptr, FALSE);
+    state.worker.RequestCatalog(true);
+}
+
+void SearchFromHome(CatalogWindow &state)
+{
+    wchar_t buffer[256]{};
+    GetWindowTextW(state.homeSearch, buffer, 255);
+    SetWindowTextW(state.search, buffer);
+    SetPage(state, Page::Browse);
+}
+
+void ClickCaption(CatalogWindow &state, int index)
+{
+    if (index == 0)
+        ShowWindow(state.window, SW_MINIMIZE);
+    else if (index == 1)
+        ShowWindow(state.window, IsZoomed(state.window) ? SW_RESTORE : SW_MAXIMIZE);
+    else if (index == 2)
+        PostMessageW(state.window, WM_CLOSE, 0, 0);
+}
+
+void InvalidateCaptionButtons(CatalogWindow &state)
+{
+    RECT client{};
+    GetClientRect(state.window, &client);
+    RECT buttons{client.right - state.theme.Px(46) * 3, 0, client.right, GetMetrics(state.theme).title};
+    InvalidateRect(state.window, &buttons, FALSE);
 }
 
 LRESULT CALLBACK CatalogProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
@@ -2480,67 +4083,144 @@ LRESULT CALLBACK CatalogProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
         case WM_CREATE:
             state->window = window;
             CreateChildren(*state);
+            SetPage(*state, Page::Browse);
+            SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
             return 0;
+        case WM_NCCALCSIZE:
+        {
+            if (!wParam)
+                break;
+            NCCALCSIZE_PARAMS *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(lParam);
+            const LONG top = params->rgrc[0].top;
+            DefWindowProcW(window, message, wParam, lParam);
+            params->rgrc[0].top = top;
+            if (IsZoomed(window))
+                params->rgrc[0].top += GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+            return 0;
+        }
+        case WM_NCHITTEST:
+        {
+            const LRESULT hit = DefWindowProcW(window, message, wParam, lParam);
+            if (hit != HTCLIENT)
+                return hit;
+            POINT point{static_cast<LONG>(static_cast<short>(LOWORD(lParam))), static_cast<LONG>(static_cast<short>(HIWORD(lParam)))};
+            ScreenToClient(window, &point);
+            if (!IsZoomed(window) && point.y < GetSystemMetrics(SM_CYFRAME))
+                return HTTOP;
+            if (point.y >= GetMetrics(state->theme).title)
+                return HTCLIENT;
+            RECT client{};
+            GetClientRect(window, &client);
+            const RECT pill = SearchPillRect(*state, client.right);
+            if (PtInRect(&pill, point) || CaptionButtonAt(*state, point) >= 0)
+                return HTCLIENT;
+            return HTCAPTION;
+        }
         case WM_SIZE:
             LayoutWindow(*state);
-            InvalidateRect(window, nullptr, TRUE);
+            InvalidateRect(window, nullptr, FALSE);
             return 0;
         case WM_GETMINMAXINFO:
         {
             MINMAXINFO *info = reinterpret_cast<MINMAXINFO *>(lParam);
-            info->ptMinTrackSize.x = 760;
-            info->ptMinTrackSize.y = 520;
+            info->ptMinTrackSize.x = state->theme.Px(760);
+            info->ptMinTrackSize.y = state->theme.Px(520);
             return 0;
         }
         case WM_ERASEBKGND:
-        {
-            RECT client{};
-            GetClientRect(window, &client);
-            HDC dc = reinterpret_cast<HDC>(wParam);
-            FillRect(dc, &client, state->theme.faceBrush);
-            RECT header{0, 0, client.right, state->theme.Px(96)};
-            FillRect(dc, &header, state->theme.windowBrush);
-            RECT headerLine{0, header.bottom - 1, client.right, header.bottom};
-            FillRect(dc, &headerLine, state->theme.lineBrush);
-            const int markSize = state->theme.Px(36);
-            if (state->theme.mark)
-                DrawIconEx(dc, state->theme.Px(11), state->theme.Px(9), state->theme.mark, markSize, markSize, 0, nullptr, DI_NORMAL);
-            if (state->operationVisible)
-            {
-                RECT statusRect{};
-                GetWindowRect(state->status, &statusRect);
-                const int statusHeight = statusRect.bottom - statusRect.top;
-                RECT operation{0, client.bottom - statusHeight - state->theme.Px(86), client.right, client.bottom - statusHeight};
-                FillRect(dc, &operation, state->theme.operationBrush);
-                RECT operationLine{0, operation.top, client.right, operation.top + 1};
-                FillRect(dc, &operationLine, state->theme.lineBrush);
-                RECT accent{0, operation.top, state->theme.Px(4), operation.bottom};
-                FillRect(dc, &accent, state->theme.accentBrush);
-            }
             return 1;
+        case WM_PAINT:
+            PaintWindow(*state);
+            return 0;
+        case WM_MEASUREITEM:
+        {
+            MEASUREITEMSTRUCT *measure = reinterpret_cast<MEASUREITEMSTRUCT *>(lParam);
+            if (measure->CtlType == ODT_LISTVIEW)
+                measure->itemHeight = GetMetrics(state->theme).row;
+            else if (measure->CtlType == ODT_LISTBOX)
+                measure->itemHeight = state->theme.Px(30);
+            return TRUE;
         }
-        case WM_CTLCOLORSTATIC:
+        case WM_DRAWITEM:
+        {
+            const DRAWITEMSTRUCT *draw = reinterpret_cast<const DRAWITEMSTRUCT *>(lParam);
+            if (draw->CtlType == ODT_LISTVIEW)
+                DrawPackageRow(*state, *draw);
+            else if (draw->CtlType == ODT_LISTBOX)
+                DrawCategoryItem(*state, *draw);
+            else if (draw->CtlID == IdHome || draw->CtlID == IdBrowse || draw->CtlID == IdInstalled || draw->CtlID == IdQueue ||
+                     draw->CtlID == IdAbout)
+                DrawRailItem(*state, *draw);
+            else
+                DrawPushButton(*state, *draw);
+            return TRUE;
+        }
+        case WM_CTLCOLOREDIT:
         {
             HDC dc = reinterpret_cast<HDC>(wParam);
-            HWND child = reinterpret_cast<HWND>(lParam);
-            SetBkMode(dc, TRANSPARENT);
-            if (child == state->operationTitle || child == state->operationDetail || child == state->operationPercent)
-            {
-                SetTextColor(dc, child == state->operationDetail ? state->theme.dim : state->theme.text);
-                return reinterpret_cast<LRESULT>(state->theme.operationBrush);
-            }
-            if (child == state->appTitle || child == state->appSubtitle)
-            {
-                SetTextColor(dc, child == state->appSubtitle ? state->theme.dim : state->theme.text);
-                return reinterpret_cast<LRESULT>(state->theme.windowBrush);
-            }
-            break;
+            SetTextColor(dc, state->theme.text);
+            SetBkColor(dc, state->theme.pill);
+            return reinterpret_cast<LRESULT>(state->theme.pillBrush);
+        }
+        case WM_CTLCOLORLISTBOX:
+        {
+            HDC dc = reinterpret_cast<HDC>(wParam);
+            SetTextColor(dc, state->theme.text);
+            SetBkColor(dc, state->theme.window);
+            return reinterpret_cast<LRESULT>(state->theme.windowBrush);
         }
         case WM_SETFOCUS:
-            SetFocus(state->list);
+            SetFocus(state->page == Page::Browse ? state->list : state->search);
             return 0;
         case WM_NOTIFY:
             return HandleNotify(*state, lParam);
+        case WM_MOUSEMOVE:
+        {
+            const POINT point{static_cast<LONG>(static_cast<short>(LOWORD(lParam))), static_cast<LONG>(static_cast<short>(HIWORD(lParam)))};
+            const int hot = CaptionButtonAt(*state, point);
+            if (hot != state->hotCaption)
+            {
+                state->hotCaption = hot;
+                InvalidateCaptionButtons(*state);
+            }
+            if (!state->trackingMouse)
+            {
+                TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
+                state->trackingMouse = TrackMouseEvent(&track) != FALSE;
+            }
+            return 0;
+        }
+        case WM_MOUSELEAVE:
+            state->trackingMouse = false;
+            if (state->hotCaption >= 0)
+            {
+                state->hotCaption = -1;
+                InvalidateCaptionButtons(*state);
+            }
+            return 0;
+        case WM_LBUTTONDOWN:
+        {
+            const POINT point{static_cast<LONG>(static_cast<short>(LOWORD(lParam))), static_cast<LONG>(static_cast<short>(HIWORD(lParam)))};
+            state->pressedCaption = CaptionButtonAt(*state, point);
+            if (state->pressedCaption >= 0)
+                SetCapture(window);
+            else if (point.y < GetMetrics(state->theme).title)
+                SetFocus(state->search);
+            return 0;
+        }
+        case WM_LBUTTONUP:
+        {
+            const POINT point{static_cast<LONG>(static_cast<short>(LOWORD(lParam))), static_cast<LONG>(static_cast<short>(HIWORD(lParam)))};
+            const int pressed = state->pressedCaption;
+            state->pressedCaption = -1;
+            if (pressed >= 0)
+            {
+                ReleaseCapture();
+                if (CaptionButtonAt(*state, point) == pressed)
+                    ClickCaption(*state, pressed);
+            }
+            return 0;
+        }
         case WM_TIMER:
             if (wParam == TimerSearch)
             {
@@ -2572,13 +4252,32 @@ LRESULT CALLBACK CatalogProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
                 AdvanceSizeAnimation(*state);
                 return 0;
             }
+            if (wParam == TimerDock)
+            {
+                KillTimer(window, TimerDock);
+                state->dockHold = false;
+                UpdateDock(*state);
+                return 0;
+            }
             return 0;
         case WM_COMMAND:
             switch (LOWORD(wParam))
             {
                 case IdSearch:
                     if (HIWORD(wParam) == EN_CHANGE)
+                    {
+                        if (state->page != Page::Browse)
+                            SetPage(*state, Page::Browse);
                         SetTimer(window, TimerSearch, 140, nullptr);
+                    }
+                    return 0;
+                case IdTree:
+                    if (HIWORD(wParam) == LBN_SELCHANGE)
+                    {
+                        const LRESULT index = SendMessageW(state->cats, LB_GETCURSEL, 0, 0);
+                        if (index != LB_ERR)
+                            SelectCategory(*state, static_cast<int>(SendMessageW(state->cats, LB_GETITEMDATA, index, 0)));
+                    }
                     return 0;
                 case IdInstall:
                     BeginOperation(*state, true);
@@ -2587,19 +4286,25 @@ LRESULT CALLBACK CatalogProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
                     BeginOperation(*state, false);
                     return 0;
                 case IdRefresh:
-                    if (!state->loading)
-                    {
-                        state->loading = true;
-                        state->cache.clear();
-                        state->worker.CancelDetails();
-                        state->generation = 0;
-                        StopSpinner(*state);
-                        StopSizeAnimation(*state);
-                        UpdateStatusBar(*state);
-                        UpdateActionButtons(*state);
-                        ShowBackgroundProgress(*state, L"Loading winget catalog", L"Refreshing the signed package index…");
-                        state->worker.RequestCatalog(true);
-                    }
+                case IdHomeRefresh:
+                    RequestRefresh(*state);
+                    return 0;
+                case IdHome:
+                    SetPage(*state, Page::Home);
+                    return 0;
+                case IdBrowse:
+                case IdBack:
+                    SetPage(*state, Page::Browse);
+                    return 0;
+                case IdQueue:
+                    SetPage(*state, Page::Queue);
+                    return 0;
+                case IdHomeSearch:
+                    SearchFromHome(*state);
+                    return 0;
+                case IdQueueClear:
+                    state->queue.erase(std::remove_if(state->queue.begin(), state->queue.end(), RowFinished), state->queue.end());
+                    UpdateDock(*state);
                     return 0;
                 case IdInstalled:
                 {
@@ -2619,108 +4324,37 @@ LRESULT CALLBACK CatalogProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
                 case IDOK:
                     if (GetFocus() == state->search)
                         SetFocus(state->list);
-                    else
-                        BeginOperation(*state, true);
+                    else if (GetFocus() == state->homeSearch)
+                        SearchFromHome(*state);
+                    else if (GetFocus() == state->list && state->selected >= 0)
+                    {
+                        KillTimer(window, TimerSelect);
+                        ShowDetails(*state);
+                        SetPage(*state, Page::Details);
+                    }
                     return 0;
                 case IDCANCEL:
-                    if (GetWindowTextLengthW(state->search))
+                    if (state->page == Page::Details || state->page == Page::Queue || state->page == Page::Home)
+                        SetPage(*state, Page::Browse);
+                    else if (GetWindowTextLengthW(state->search))
                     {
                         SetWindowTextW(state->search, L"");
                         SetFocus(state->search);
                     }
                     else
-                    {
                         DestroyWindow(window);
-                    }
                     return 0;
                 default:
                     return 0;
             }
-        case WM_SETCURSOR:
-        {
-            POINT point{};
-            GetCursorPos(&point);
-            ScreenToClient(window, &point);
-            const int splitter = state->theme.Px(6);
-            RECT treeRect{};
-            GetWindowRect(state->tree, &treeRect);
-            MapWindowPoints(nullptr, window, reinterpret_cast<POINT *>(&treeRect), 2);
-            if (point.y >= treeRect.top && point.y < treeRect.bottom && point.x >= treeRect.right && point.x < treeRect.right + splitter)
-            {
-                SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
-                return TRUE;
-            }
-            RECT listRect{};
-            GetWindowRect(state->list, &listRect);
-            MapWindowPoints(nullptr, window, reinterpret_cast<POINT *>(&listRect), 2);
-            if (point.x > state->treeWidth && point.y >= listRect.bottom && point.y < listRect.bottom + splitter)
-            {
-                SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
-                return TRUE;
-            }
-            break;
-        }
-        case WM_LBUTTONDOWN:
-        {
-            const POINT point{static_cast<LONG>(static_cast<short>(LOWORD(lParam))), static_cast<LONG>(static_cast<short>(HIWORD(lParam)))};
-            const int splitter = state->theme.Px(6);
-            RECT treeRect{};
-            GetWindowRect(state->tree, &treeRect);
-            MapWindowPoints(nullptr, window, reinterpret_cast<POINT *>(&treeRect), 2);
-            if (point.y >= treeRect.top && point.y < treeRect.bottom && point.x >= treeRect.right && point.x < treeRect.right + splitter)
-            {
-                state->drag = 1;
-                SetCapture(window);
-                return 0;
-            }
-            RECT listRect{};
-            GetWindowRect(state->list, &listRect);
-            MapWindowPoints(nullptr, window, reinterpret_cast<POINT *>(&listRect), 2);
-            if (point.x > state->treeWidth && point.y >= listRect.bottom && point.y < listRect.bottom + splitter)
-            {
-                state->drag = 2;
-                SetCapture(window);
-            }
-            return 0;
-        }
-        case WM_MOUSEMOVE:
-        {
-            if (!state->drag)
-                break;
-            const POINT point{static_cast<LONG>(static_cast<short>(LOWORD(lParam))), static_cast<LONG>(static_cast<short>(HIWORD(lParam)))};
-            RECT client{};
-            GetClientRect(window, &client);
-            if (state->drag == 1)
-            {
-                state->treeWidth = point.x;
-            }
-            else
-            {
-                RECT statusRect{};
-                GetWindowRect(state->status, &statusRect);
-                const int operationHeight = state->operationVisible ? state->theme.Px(86) : 0;
-                state->infoHeight = client.bottom - point.y - (statusRect.bottom - statusRect.top) - operationHeight;
-            }
-            LayoutWindow(*state);
-            return 0;
-        }
-        case WM_LBUTTONUP:
-            if (state->drag)
-            {
-                state->drag = 0;
-                ReleaseCapture();
-            }
-            return 0;
         case MessageCatalogReady:
         {
             CatalogResult *result = reinterpret_cast<CatalogResult *>(lParam);
             state->loading = false;
-            HideBackgroundProgress(*state);
             UpdateActionButtons(*state);
             if (!result->ok)
             {
                 state->failure = result->error;
-                UpdateStatusBar(*state);
                 InfoBlock title;
                 title.kind = BlockKind::Title;
                 title.text = L"The winget catalog is not available";
@@ -2729,12 +4363,13 @@ LRESULT CALLBACK CatalogProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
                 reason.text = WideFromUtf8(result->error);
                 InfoBlock hint;
                 hint.kind = BlockKind::Status;
-                hint.text = L"Run \u201clntget source update\u201d, or import a source2.msix, then press Refresh.";
+                hint.text = L"Run “lntget source update”, or import a source2.msix, then press Refresh.";
                 state->info.blocks.clear();
                 state->info.blocks.push_back(title);
                 state->info.blocks.push_back(reason);
                 state->info.blocks.push_back(hint);
                 RelayoutInfo(state->info);
+                SetPage(*state, Page::Details);
                 delete result;
                 return 0;
             }
@@ -2743,10 +4378,11 @@ LRESULT CALLBACK CatalogProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
             state->catalog.counts.swap(result->catalog.counts);
             state->installedVersions.swap(result->installed);
             delete result;
-            state->placeholder = L"Search " + FormatCount(state->catalog.packages.size()) + L" packages…";
+            state->placeholder = L"Search " + FormatCount(state->catalog.packages.size()) + L" packages";
             InvalidateRect(state->search, nullptr, TRUE);
-            BuildTree(*state);
+            BuildCategoryList(*state);
             ApplyFilter(*state);
+            InvalidateRect(state->home, nullptr, FALSE);
             if (state->selectFirst && !state->filtered.empty())
             {
                 state->selectFirst = false;
@@ -2769,14 +4405,9 @@ LRESULT CALLBACK CatalogProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
             }
             const GuiPackage &package = state->catalog.packages[state->filtered[state->selected]];
             if (result->stage >= 2)
-            {
                 StopSpinner(*state);
-                HideBackgroundProgress(*state);
-            }
             if (result->stage >= 3)
-            {
                 state->cache[package.utf8Id + "/" + package.utf8Version] = *result;
-            }
             SetInfoBlocks(*state, package, result);
             if (result->sizePending)
                 StartSizeAnimation(*state);
@@ -2801,20 +4432,15 @@ LRESULT CALLBACK CatalogProc(HWND window, UINT message, WPARAM wParam, LPARAM lP
         case MessageOperationUpdate:
         {
             OperationUpdate *update = reinterpret_cast<OperationUpdate *>(lParam);
-            if (static_cast<uint32_t>(wParam) == state->operationGeneration)
-            {
-                ApplyOperationUpdate(*state, *update);
-                InvalidateRect(window, nullptr, TRUE);
-            }
+            ApplyOperationUpdate(*state, *update);
             delete update;
             return 0;
         }
         case WM_DESTROY:
             StopSpinner(*state);
             StopSizeAnimation(*state);
+            state->runner.Stop();
             state->worker.Stop();
-            if (state->treeImages)
-                ImageList_Destroy(state->treeImages);
             state->theme.Destroy();
             PostQuitMessage(0);
             return 0;
@@ -2832,7 +4458,7 @@ Status RunCatalogGui(SourceManager &source, const std::string &initialQuery)
 
     INITCOMMONCONTROLSEX controls{};
     controls.dwSize = sizeof(controls);
-    controls.dwICC = ICC_LISTVIEW_CLASSES | ICC_TREEVIEW_CLASSES | ICC_BAR_CLASSES | ICC_STANDARD_CLASSES;
+    controls.dwICC = ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES;
     InitCommonControlsEx(&controls);
 
     CatalogWindow state;
@@ -2842,13 +4468,27 @@ Status RunCatalogGui(SourceManager &source, const std::string &initialQuery)
     state.theme.Create();
 
     HINSTANCE instance = GetModuleHandleW(nullptr);
-    WNDCLASSEXW pane{};
-    pane.cbSize = sizeof(pane);
-    pane.lpfnWndProc = InfoPaneProc;
-    pane.hInstance = instance;
-    pane.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    pane.lpszClassName = L"LntGetInfoPane";
-    RegisterClassExW(&pane);
+    const struct
+    {
+        const wchar_t *name;
+        WNDPROC procedure;
+    } Classes[] = {
+        {L"LntGetInfoPane", InfoPaneProc},
+        {L"LntGetScrollStrip", StripProc},
+        {L"LntGetDock", DockProc},
+        {L"LntGetQueuePage", QueuePageProc},
+        {L"LntGetHome", HomeProc},
+    };
+    for (const auto &entry : Classes)
+    {
+        WNDCLASSEXW pane{};
+        pane.cbSize = sizeof(pane);
+        pane.lpfnWndProc = entry.procedure;
+        pane.hInstance = instance;
+        pane.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        pane.lpszClassName = entry.name;
+        RegisterClassExW(&pane);
+    }
 
     WNDCLASSEXW catalog{};
     catalog.cbSize = sizeof(catalog);
@@ -2869,9 +4509,9 @@ Status RunCatalogGui(SourceManager &source, const std::string &initialQuery)
     RECT work{0, 0, 1024, 720};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     const int width = std::min<int>(state.theme.Px(1040), work.right - work.left - 40);
-    const int height = std::min<int>(state.theme.Px(700), work.bottom - work.top - 40);
+    const int height = std::min<int>(state.theme.Px(720), work.bottom - work.top - 40);
     HWND window = CreateWindowExW(0, L"LntGetCatalog", L"lntget — winget catalog",
-                                  WS_OVERLAPPEDWINDOW,
+                                  WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                                   work.left + (work.right - work.left - width) / 2,
                                   work.top + (work.bottom - work.top - height) / 2,
                                   width, height, nullptr, nullptr, instance, &state);
@@ -2886,14 +4526,12 @@ Status RunCatalogGui(SourceManager &source, const std::string &initialQuery)
         SetWindowTextW(state.search, WideFromUtf8(state.query).c_str());
     ShowWindow(window, SW_SHOWNORMAL);
     UpdateWindow(window);
-    UpdateStatusBar(state);
 
-    if (!state.worker.Start(window, &source))
+    if (!state.worker.Start(window, &source) || !state.runner.Start(window, &source))
     {
         DestroyWindow(window);
-        return Status::Fail(ERROR_NOT_ENOUGH_MEMORY, "cannot start the catalog worker thread");
+        return Status::Fail(ERROR_NOT_ENOUGH_MEMORY, "cannot start the catalog worker threads");
     }
-    ShowBackgroundProgress(state, L"Loading winget catalog", L"Opening the signed package index…");
     state.worker.RequestCatalog(false);
     UpdateActionButtons(state);
 
@@ -2904,7 +4542,7 @@ Status RunCatalogGui(SourceManager &source, const std::string &initialQuery)
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0)
     {
-        if (message.message == WM_KEYDOWN && message.wParam == 'F' && (GetKeyState(VK_CONTROL) & 0x8000))
+        if (message.message == WM_KEYDOWN && (message.wParam == 'F' || message.wParam == 'K') && (GetKeyState(VK_CONTROL) & 0x8000))
         {
             SetFocus(state.search);
             SendMessageW(state.search, EM_SETSEL, 0, -1);

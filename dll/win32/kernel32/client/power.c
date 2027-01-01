@@ -1,243 +1,130 @@
 /*
- *
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            dll/win32/kernel32/client/power.c
- * PURPOSE:         Power Management Functions
- * PROGRAMMER:      Dmitry Chapyshev <dmitry@reactos.org>
- *
- * UPDATE HISTORY:
- *                  01/15/2009 Created
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Power state, power requests and battery status
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <k32.h>
-
-#include <ndk/pofuncs.h>
 
 #define NDEBUG
 #include <debug.h>
 
 static const GUID BasepPowerSavingStatus = {0xe00958c0, 0xc213, 0x4ace, {0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5}};
 
-/* PUBLIC FUNCTIONS ***********************************************************/
+/* TODO: device wake-up, wake-up latency and message indicator requests have no driver support */
 
-/*
- * @implemented
- */
 BOOL
 WINAPI
-GetSystemPowerStatus(IN LPSYSTEM_POWER_STATUS PowerStatus)
+GetSystemPowerStatus(LPSYSTEM_POWER_STATUS PowerStatus)
 {
-    NTSTATUS Status;
-    SYSTEM_BATTERY_STATE BattState;
-    ULONG Max, Current;
+    SYSTEM_BATTERY_STATE Battery;
     ULONG Record[16];
+    NTSTATUS Status;
 
-    Status = NtPowerInformation(SystemBatteryState,
-                                NULL,
-                                0,
-                                &BattState,
-                                sizeof(SYSTEM_BATTERY_STATE));
+    Status = NtPowerInformation(SystemBatteryState, NULL, 0, &Battery, sizeof(Battery));
     if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
+        return BasepStatusResult(Status);
 
-    RtlZeroMemory(PowerStatus, sizeof(SYSTEM_POWER_STATUS));
-
+    PowerStatus->ACLineStatus = Battery.AcOnLine ? AC_LINE_ONLINE : AC_LINE_OFFLINE;
+    PowerStatus->BatteryFlag = BATTERY_FLAG_NO_BATTERY;
+    PowerStatus->BatteryLifePercent = BATTERY_PERCENTAGE_UNKNOWN;
+    PowerStatus->SystemStatusFlag = 0;
     PowerStatus->BatteryLifeTime = BATTERY_LIFE_UNKNOWN;
     PowerStatus->BatteryFullLifeTime = BATTERY_LIFE_UNKNOWN;
-    PowerStatus->BatteryLifePercent = BATTERY_PERCENTAGE_UNKNOWN;
-    PowerStatus->ACLineStatus = AC_LINE_ONLINE;
 
-    Max = BattState.MaxCapacity;
-    Current = BattState.RemainingCapacity;
-    if (Max)
+    if (Battery.BatteryPresent)
     {
-        if (Current <= Max)
-        {
-            PowerStatus->BatteryLifePercent = (UCHAR)((100 * Current + Max / 2) / Max);
-        }
-        else
-        {
-            PowerStatus->BatteryLifePercent = 100;
-        }
+        ULONG Percent = 0;
 
-        if (PowerStatus->BatteryLifePercent <= 4)
-            PowerStatus->BatteryFlag |= BATTERY_FLAG_CRITICAL;
-
-        if (PowerStatus->BatteryLifePercent <= 32)
-            PowerStatus->BatteryFlag |= BATTERY_FLAG_LOW;
-
-        if (PowerStatus->BatteryLifePercent >= 67)
-            PowerStatus->BatteryFlag |= BATTERY_FLAG_HIGH;
+        if (Battery.MaxCapacity)
+            Percent = (ULONG)min(((ULONG64)Battery.RemainingCapacity * 100 + Battery.MaxCapacity / 2) / Battery.MaxCapacity, 100);
+        PowerStatus->BatteryLifePercent = (BYTE)Percent;
+        PowerStatus->BatteryFlag = (Battery.Charging ? BATTERY_FLAG_CHARGING : 0) |
+                                   (Percent > 66 ? BATTERY_FLAG_HIGH : 0) |
+                                   (Percent < 33 ? BATTERY_FLAG_LOW : 0) |
+                                   (Percent < 5 ? BATTERY_FLAG_CRITICAL : 0);
+        if (!Battery.AcOnLine && Battery.EstimatedTime)
+            PowerStatus->BatteryLifeTime = Battery.EstimatedTime;
     }
 
-    if (!BattState.BatteryPresent)
-        PowerStatus->BatteryFlag |= BATTERY_FLAG_NO_BATTERY;
-
-    if (BattState.Charging)
-        PowerStatus->BatteryFlag |= BATTERY_FLAG_CHARGING;
-
-    if (!(BattState.AcOnLine) && (BattState.BatteryPresent))
-        PowerStatus->ACLineStatus = AC_LINE_OFFLINE;
-
-    if (BattState.EstimatedTime)
-        PowerStatus->BatteryLifeTime = BattState.EstimatedTime;
-
-    /* Battery saver is the power saving status setting; the record holds its length at offset 8 and its value at 12 */
+    /* The record of a setting holds the length of its value at offset 8 and the value at 12 */
     Status = NtPowerInformation(GetPowerSettingValue, (PVOID)&BasepPowerSavingStatus, sizeof(BasepPowerSavingStatus),
                                 Record, sizeof(Record));
-    if (NT_SUCCESS(Status) && Record[2] == sizeof(ULONG) && Record[3] != 0)
-        PowerStatus->SystemStatusFlag = 1;
-
+    if (NT_SUCCESS(Status) && Record[2] == sizeof(ULONG) && Record[3])
+        PowerStatus->SystemStatusFlag = SYSTEM_STATUS_FLAG_POWER_SAVING_ON;
     return TRUE;
 }
 
-/*
- * @implemented
- */
 BOOL
 WINAPI
-SetSystemPowerState(IN BOOL fSuspend,
-                    IN BOOL fForce)
+SetSystemPowerState(BOOL fSuspend, BOOL fForce)
 {
-    NTSTATUS Status;
-
-    Status = NtInitiatePowerAction((fSuspend != FALSE) ? PowerActionSleep     : PowerActionHibernate,
-                                   (fSuspend != FALSE) ? PowerSystemSleeping1 : PowerSystemHibernate,
-                                   (fForce == FALSE),
-                                   FALSE);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    return TRUE;
+    return BasepStatusResult(NtInitiatePowerAction(fSuspend ? PowerActionSleep : PowerActionHibernate,
+                                                  fSuspend ? PowerSystemSleeping1 : PowerSystemHibernate,
+                                                  fForce ? 0 : POWER_ACTION_QUERY_ALLOWED | POWER_ACTION_UI_ALLOWED,
+                                                  FALSE));
 }
 
-/*
- * @implemented
- */
 BOOL
 WINAPI
-GetDevicePowerState(IN HANDLE hDevice,
-                    OUT BOOL *pfOn)
+GetDevicePowerState(HANDLE hDevice, BOOL *pfOn)
 {
-    DEVICE_POWER_STATE DevicePowerState;
-    NTSTATUS Status;
+    DEVICE_POWER_STATE State;
+    NTSTATUS Status = NtGetDevicePowerState(hDevice, &State);
 
-    Status = NtGetDevicePowerState(hDevice, &DevicePowerState);
     if (NT_SUCCESS(Status))
-    {
-        *pfOn = (DevicePowerState == PowerDeviceUnspecified) ||
-                (DevicePowerState == PowerDeviceD0);
-        return TRUE;
-    }
-
-    BaseSetLastNTError(Status);
-    return FALSE;
+        *pfOn = State == PowerDeviceD0 || State == PowerDeviceUnspecified;
+    return BasepStatusResult(Status);
 }
 
-/*
- * @implemented
- */
-BOOL
-WINAPI
-RequestDeviceWakeup(IN HANDLE hDevice)
-{
-    NTSTATUS Status;
-
-    Status = NtRequestDeviceWakeup(hDevice);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-RequestWakeupLatency(IN LATENCY_TIME latency)
-{
-    NTSTATUS Status;
-
-    Status = NtRequestWakeupLatency(latency);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-CancelDeviceWakeupRequest(IN HANDLE hDevice)
-{
-    NTSTATUS Status;
-
-    Status = NtCancelDeviceWakeupRequest(hDevice);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
-/*
- * @implemented
- */
 BOOL
 WINAPI
 IsSystemResumeAutomatic(VOID)
 {
-    return (BOOL)NtIsSystemResumeAutomatic();
+    return NtIsSystemResumeAutomatic();
 }
 
-/*
- * @implemented
- */
 BOOL
 WINAPI
-SetMessageWaitingIndicator(IN HANDLE hMsgIndicator,
-                           IN ULONG ulMsgCount)
+RequestDeviceWakeup(HANDLE hDevice)
 {
-    /* This is the correct Windows implementation */
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return 0;
+    UNREFERENCED_PARAMETER(hDevice);
+    return BasepStatusResult(STATUS_NOT_IMPLEMENTED);
 }
 
-/*
- * @implemented
- */
+BOOL
+WINAPI
+CancelDeviceWakeupRequest(HANDLE hDevice)
+{
+    UNREFERENCED_PARAMETER(hDevice);
+    return BasepStatusResult(STATUS_NOT_IMPLEMENTED);
+}
+
+BOOL
+WINAPI
+RequestWakeupLatency(LATENCY_TIME latency)
+{
+    UNREFERENCED_PARAMETER(latency);
+    return BasepStatusResult(STATUS_NOT_IMPLEMENTED);
+}
+
+BOOL
+WINAPI
+SetMessageWaitingIndicator(HANDLE hMsgIndicator, ULONG ulMsgCount)
+{
+    UNREFERENCED_PARAMETER(hMsgIndicator);
+    UNREFERENCED_PARAMETER(ulMsgCount);
+    return BasepStatusResult(STATUS_NOT_IMPLEMENTED);
+}
+
 EXECUTION_STATE
 WINAPI
 SetThreadExecutionState(EXECUTION_STATE esFlags)
 {
-    NTSTATUS Status;
+    EXECUTION_STATE Previous;
 
-    Status = NtSetThreadExecutionState(esFlags, &esFlags);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return 0;
-    }
-
-    return esFlags;
+    return BasepStatusResult(NtSetThreadExecutionState(esFlags, &Previous)) ? Previous : 0;
 }
 
 typedef struct _BASE_POWER_REQUEST_ACTION
@@ -265,9 +152,6 @@ typedef struct _BASE_COUNTED_REASON_CONTEXT
     };
 } BASE_COUNTED_REASON_CONTEXT, *PBASE_COUNTED_REASON_CONTEXT;
 
-/*
- * @implemented
- */
 HANDLE
 WINAPI
 PowerCreateRequest(
@@ -346,52 +230,33 @@ PowerCreateRequest(
     return Handle;
 }
 
-/*
- * @implemented
- */
+static BOOL
+BasepChangePowerRequest(
+    _In_ HANDLE Request,
+    _In_ POWER_REQUEST_TYPE Type,
+    _In_ BOOLEAN Set)
+{
+    BASE_POWER_REQUEST_ACTION Action = { Request, Type, Set, NULL };
+
+    return BasepStatusResult(NtPowerInformation(PowerRequestAction, &Action, sizeof(Action), NULL, 0));
+}
+
 BOOL
 WINAPI
 PowerSetRequest(
     _In_ HANDLE PowerRequest,
     _In_ POWER_REQUEST_TYPE RequestType)
 {
-    BASE_POWER_REQUEST_ACTION Action;
-    NTSTATUS Status;
-
-    Action.PowerRequestHandle = PowerRequest;
-    Action.RequestType = RequestType;
-    Action.SetAction = TRUE;
-    Action.Reserved = NULL;
-    Status = NtPowerInformation(PowerRequestAction, &Action, sizeof(Action), NULL, 0);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-    return TRUE;
+    return BasepChangePowerRequest(PowerRequest, RequestType, TRUE);
 }
 
-/*
- * @implemented
- */
 BOOL
 WINAPI
 PowerClearRequest(
     _In_ HANDLE PowerRequest,
     _In_ POWER_REQUEST_TYPE RequestType)
 {
-    BASE_POWER_REQUEST_ACTION Action;
-    NTSTATUS Status;
-
-    Action.PowerRequestHandle = PowerRequest;
-    Action.RequestType = RequestType;
-    Action.SetAction = FALSE;
-    Action.Reserved = NULL;
-    Status = NtPowerInformation(PowerRequestAction, &Action, sizeof(Action), NULL, 0);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-    return TRUE;
+    return BasepChangePowerRequest(PowerRequest, RequestType, FALSE);
 }
+
+/* EOF */

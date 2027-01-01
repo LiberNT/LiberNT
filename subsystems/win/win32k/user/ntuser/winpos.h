@@ -27,6 +27,9 @@ typedef struct _SMWP
   PCVR acvr;
 } SMWP, *PSMWP;
 
+BOOLEAN UserDestroySetWindowPos(PVOID Object);
+VOID UserFreeSetWindowPos(_In_ PVOID Object);
+
 FORCEINLINE BOOL IntPtInWindow(PWND pwnd, INT x, INT y)
 {
     if(!RECTL_bPointInRect(&pwnd->rcWindow, x, y))
@@ -64,7 +67,10 @@ UINT FASTCALL co_WinPosMinMaximize(PWND WindowObject, UINT ShowFlag, RECTL* NewP
 BOOLEAN FASTCALL co_WinPosSetWindowPos(PWND Wnd, HWND WndInsertAfter, INT x, INT y, INT cx, INT cy, UINT flags);
 BOOLEAN FASTCALL co_WinPosSetWindowPosSilent(PWND Wnd, INT x, INT y, INT cx, INT cy, UINT flags);
 BOOLEAN FASTCALL co_WinPosShowWindow(PWND Window, INT Cmd);
-BOOL FASTCALL co_WinPosUpdateMaximized(PWND Window);
+VOID FASTCALL WinPosInternalMoveWindow(PWND Window, INT MoveX, INT MoveY);
+BOOL FASTCALL co_WinPosUpdateMaximized(PWND Window, UINT Flags);
+BOOL FASTCALL co_WinPosMoveOntoMonitor(PWND Window);
+BOOL FASTCALL co_WinPosFollowMonitor(PWND Window, LONG Dx, LONG Dy);
 VOID FASTCALL IntUpdateMaximizedWindows(PWND DesktopWindow);
 BOOL FASTCALL co_WinPosUpdateFrame(PWND Window, INT Caption, INT Menu, INT Border);
 void FASTCALL co_WinPosSendSizeMove(PWND Window, BOOL ForceRestored);

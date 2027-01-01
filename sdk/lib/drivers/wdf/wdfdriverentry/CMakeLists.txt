@@ -17,10 +17,10 @@ function(add_wdfdriverentry_version _target _minor)
             __WDF_MINOR_VERSION=${_minor}
             __WDF_BUILD_NUMBER=0)
     target_include_directories(${_target}
-        PUBLIC ${REACTOS_SOURCE_DIR}/sdk/include/wdf/kmdf/1.${_minor}
+        PUBLIC ${LIBERNT_SOURCE_DIR}/sdk/include/wdf/kmdf/1.${_minor}
         PRIVATE
-            ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/wdf/shared/inc/private/common
-            ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/wdf/kmdf/inc/private)
+            ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/wdf/shared/inc/private/common
+            ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/wdf/kmdf/inc/private)
 endfunction()
 
 # Keep the historical target name as the default KMDF 1.17 client stub.

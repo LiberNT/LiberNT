@@ -320,7 +320,7 @@ KeSetProcess(
     else
     {
         Thread = KeGetCurrentThread();
-        Thread->WaitNext = TRUE;
+        KiSetThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
         Thread->WaitIrql = OldIrql;
     }
 

@@ -165,8 +165,6 @@ HRESULT WINAPI LntThemeGetStyleGlass(HLNTSTYLE Style, PCWSTR Image, PULONG Blur9
 HRESULT WINAPI LntThemeGetStyleRunningDots(HLNTSTYLE Style, PULONG Count);
 HRESULT WINAPI LntThemeGetWallpaperLuma(HLNTSTYLE Style, const RECT *Screen, PULONG Luma);
 ULONG WINAPI LntThemeGetBackdropReadCount(VOID);
-HRESULT WINAPI LntThemeGetWallpaperAccent(COLORREF *Accent, COLORREF *Dark);
-HRESULT WINAPI LntThemeRefreshWallpaperAccent(VOID);
 HRESULT WINAPI LntThemeGetBackdropLuma(HLNTSTYLE Style, const RECT *Screen, HWND Surface, PULONG Luma);
 HRESULT WINAPI LntThemeGetAdaptiveGlass(HLNTSTYLE Style, PCWSTR Image, ULONG Luma, COLORREF *Tint, PULONG Alpha);
 HRESULT WINAPI LntThemePublishDesktopEffects(VOID);
@@ -270,7 +268,8 @@ typedef struct _LNT_CAPTION_METRICS
 } LNT_CAPTION_METRICS, *PLNT_CAPTION_METRICS;
 
 /* The window decoration's glass: its fill colour and alpha over the backdrop blurred by Blur96 at 96 DPI and saturated
- * by Saturation percent; S_FALSE when the decoration is opaque or declares no glass */
+ * by Saturation percent. [LiberNT:Glass] of the decoration declares it, or else the mask elements of a frame that is
+ * not opaque; Alpha is 0 when the frame has no fill of its own. S_FALSE when the decoration has no glass */
 typedef struct _LNT_FRAME_GLASS
 {
     ULONG Blur96;
@@ -381,8 +380,16 @@ typedef enum _LNT_TRAY_PLACEMENT
 typedef enum _LNT_SURFACE_TINT
 {
     LntSurfaceTintOff,
-    LntSurfaceTintSoft,
-    LntSurfaceTintStrong
+    LntSurfaceTintAzure,
+    LntSurfaceTintIndigo,
+    LntSurfaceTintViolet,
+    LntSurfaceTintPink,
+    LntSurfaceTintRed,
+    LntSurfaceTintOrange,
+    LntSurfaceTintAmber,
+    LntSurfaceTintGreen,
+    LntSurfaceTintTeal,
+    LntSurfaceTintCount
 } LNT_SURFACE_TINT;
 
 typedef enum _LNT_THEME_OPTION

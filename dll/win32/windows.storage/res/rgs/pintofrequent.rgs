@@ -1,0 +1,31 @@
+HKCR
+{
+	NoRemove CLSID
+	{
+		ForceRemove {b455f46e-e4af-4035-b0a4-cf18d2f6f28e} = s 'Pin To Frequent Command'
+		{
+			InprocServer32 = s '%MODULE%'
+			{
+				val ThreadingModel = s 'Apartment'
+			}
+		}
+	}
+	NoRemove Folder
+	{
+		NoRemove shell
+		{
+			ForceRemove pintohome
+			{
+				val AppliesTo = s 'System.ParsingName:<>"::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}" AND System.ParsingName:<>"::{679f85cb-0220-4080-b29b-5540cc05aab6}" AND System.IsFolder:=System.StructuredQueryType.Boolean#True'
+				val MUIVerb = e '@%%SystemRoot%%\system32\windows.storage.dll,-401'
+				val CommandStateHandler = s '{b455f46e-e4af-4035-b0a4-cf18d2f6f28e}'
+				val CommandStateSync = s ''
+				val SkipCloudDownload = d '0'
+				command = s ''
+				{
+					val DelegateExecute = s '{b455f46e-e4af-4035-b0a4-cf18d2f6f28e}'
+				}
+			}
+		}
+	}
+}

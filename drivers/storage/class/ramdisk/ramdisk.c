@@ -4511,16 +4511,17 @@ RamdiskDeviceControl(IN PDEVICE_OBJECT DeviceObject,
                     }
 
                     /* Pend this IRP */
-                    IoMarkIrpPending(Irp);
                     if (IoSetCancelRoutine(Irp, RamdiskCancelUniqueIdNotify) == NULL && Irp->Cancel)
                     {
                         /* Already canceled */
+                        (VOID)IoSetCancelRoutine(Irp, NULL);
                         IoReleaseCancelSpinLock(oldIrql);
                         Status = STATUS_CANCELLED;
                         Information = 0;
                         break;
                     }
 
+                    IoMarkIrpPending(Irp);
                     DriveExtension->PendingUniqueIdNotifyIrp = Irp;
                     IoReleaseCancelSpinLock(oldIrql);
 

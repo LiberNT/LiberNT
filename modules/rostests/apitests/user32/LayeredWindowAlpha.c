@@ -281,22 +281,6 @@ TestContentWithNewSize(
     UnregisterClassW(L"LayeredSizeTest", Class.hInstance);
 }
 
-static BOOL
-IsComposed(VOID)
-{
-    HRESULT (WINAPI *pDwmIsCompositionEnabled)(BOOL *) = NULL;
-    HMODULE Dwm = LoadLibraryW(L"dwmapi.dll");
-    BOOL Enabled = FALSE;
-
-    if (Dwm)
-        pDwmIsCompositionEnabled = (PVOID)GetProcAddress(Dwm, "DwmIsCompositionEnabled");
-    if (pDwmIsCompositionEnabled && FAILED(pDwmIsCompositionEnabled(&Enabled)))
-        Enabled = FALSE;
-    if (Dwm)
-        FreeLibrary(Dwm);
-    return Enabled;
-}
-
 #define BACKDROP_COLOR RGB(0, 160, 0)
 #define BLENDED_COLOR RGB(128, 80, 0)
 #define CHANGED_COLOR RGB(0, 0, 160)
@@ -653,18 +637,10 @@ TestLayeredPicture(VOID)
         if (Window)
         {
             ShowWindow(Window, SW_SHOWNOACTIVATE);
-            if (IsReactOS() && IsComposed())
-            {
-                /* FIXME: the compositor shows a layered window that has no picture yet */
-                skip("The compositor shows a layered window without a picture\n");
-            }
-            else
-            {
-                CheckLayerPixel(230, 180, BACKDROP_COLOR, "shown without a picture");
-                InvalidateRect(Backdrop, NULL, TRUE);
-                UpdateWindow(Backdrop);
-                CheckLayerPixel(230, 180, BACKDROP_COLOR, "backdrop painted again");
-            }
+            CheckLayerPixel(230, 180, BACKDROP_COLOR, "shown without a picture");
+            InvalidateRect(Backdrop, NULL, TRUE);
+            UpdateWindow(Backdrop);
+            CheckLayerPixel(230, 180, BACKDROP_COLOR, "backdrop painted again");
             if (UpdateHalfRed(Window, 180, 140))
             {
                 CheckLayerPixel(230, 180, BLENDED_COLOR, "first update");

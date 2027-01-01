@@ -473,7 +473,7 @@ Return Value:
                     if (FlagOn(Ccb->Flags, CCB_FLAG_FREE_UNICODE)) {
 
                         ExFreePoolWithTag(Ccb->UnicodeQueryTemplate.Buffer, TAG_FILENAME_BUFFER);
-                        ClearFlag(Ccb->Flags, CCB_FLAG_FREE_UNICODE);
+                        FatInterlockedClearFlag(Ccb->Flags, CCB_FLAG_FREE_UNICODE);
                     }
 
                     Ccb->UnicodeQueryTemplate.Buffer = NULL;
@@ -486,7 +486,7 @@ Return Value:
                     if (FlagOn(Ccb->Flags, CCB_FLAG_FREE_OEM_BEST_FIT)) {
 
                         RtlFreeOemString( &Ccb->OemQueryTemplate.Wild );
-                        ClearFlag(Ccb->Flags, CCB_FLAG_FREE_OEM_BEST_FIT);
+                        FatInterlockedClearFlag(Ccb->Flags, CCB_FLAG_FREE_OEM_BEST_FIT);
                     }
 
                     Ccb->OemQueryTemplate.Wild.Buffer = NULL;
@@ -495,10 +495,10 @@ Return Value:
                 }
 
                 Ccb->ContainsWildCards = FALSE;
-                ClearFlag(Ccb->Flags, CCB_FLAG_MATCH_ALL);
-                ClearFlag(Ccb->Flags, CCB_FLAG_FREE_UNICODE);
-                ClearFlag(Ccb->Flags, CCB_FLAG_SKIP_SHORT_NAME_COMPARE);
-                ClearFlag(Ccb->Flags, CCB_FLAG_QUERY_TEMPLATE_MIXED);
+                FatInterlockedClearFlag(Ccb->Flags, CCB_FLAG_MATCH_ALL);
+                FatInterlockedClearFlag(Ccb->Flags, CCB_FLAG_FREE_UNICODE);
+                FatInterlockedClearFlag(Ccb->Flags, CCB_FLAG_SKIP_SHORT_NAME_COMPARE);
+                FatInterlockedClearFlag(Ccb->Flags, CCB_FLAG_QUERY_TEMPLATE_MIXED);
 
             }
 
@@ -525,7 +525,7 @@ Return Value:
 
                 Ccb->ContainsWildCards = TRUE;
 
-                SetFlag( Ccb->Flags, CCB_FLAG_MATCH_ALL );
+                FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_MATCH_ALL );
 
             } else {
 
@@ -568,7 +568,7 @@ Return Value:
                         try_return( Status );
                     }
 
-                    SetFlag( Ccb->Flags, CCB_FLAG_FREE_UNICODE );
+                    FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_FREE_UNICODE );
 
                     //
                     //  Upcase the name and convert it to the Oem code page.
@@ -587,7 +587,7 @@ Return Value:
 
                         if (Status == STATUS_UNMAPPABLE_CHARACTER) {
 
-                            SetFlag( Ccb->Flags, CCB_FLAG_SKIP_SHORT_NAME_COMPARE );
+                            FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_SKIP_SHORT_NAME_COMPARE );
 
                         } else {
 
@@ -596,7 +596,7 @@ Return Value:
 
                     } else {
 
-                        SetFlag( Ccb->Flags, CCB_FLAG_FREE_OEM_BEST_FIT );
+                        FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_FREE_OEM_BEST_FIT );
                     }
 
                 } else {
@@ -621,7 +621,7 @@ Return Value:
                     LocalBestFit.Length = UniArgFileName->Length / sizeof(WCHAR);
                     LocalBestFit.MaximumLength = LocalBestFit.Length;
 
-                    SetFlag( Ccb->Flags, CCB_FLAG_FREE_UNICODE );
+                    FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_FREE_UNICODE );
 
                     for (i=0; i < UniArgFileName->Length / sizeof(WCHAR); i++) {
 
@@ -654,10 +654,10 @@ Return Value:
                     if (ExtendedName) {
 
                         RtlFreeOemString( &LocalBestFit );
-                        ClearFlag( Ccb->Flags, CCB_FLAG_FREE_OEM_BEST_FIT );
+                        FatInterlockedClearFlag( Ccb->Flags, CCB_FLAG_FREE_OEM_BEST_FIT );
                     }
 
-                    SetFlag( Ccb->Flags, CCB_FLAG_SKIP_SHORT_NAME_COMPARE );
+                    FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_SKIP_SHORT_NAME_COMPARE );
                 }
 
                 //
@@ -683,7 +683,7 @@ Return Value:
                         if (FlagOn(Ccb->Flags, CCB_FLAG_FREE_OEM_BEST_FIT)) {
 
                             RtlFreeOemString( &LocalBestFit );
-                            ClearFlag( Ccb->Flags, CCB_FLAG_FREE_OEM_BEST_FIT );
+                            FatInterlockedClearFlag( Ccb->Flags, CCB_FLAG_FREE_OEM_BEST_FIT );
                         }
                     }
                 }

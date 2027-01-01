@@ -41,6 +41,15 @@ static PKTHREAD MiPagingFileExtendThread;
 static WORK_QUEUE_ITEM MiCommitReportItem;
 static volatile LONG MiCommitReportQueued;
 
+PVOID
+MiKmPagingFile(
+    _In_ PMI_PAGEFILE PageFile)
+{
+    PMI_NT_PAGEFILE PagingFile = CONTAINING_RECORD(PageFile, MI_NT_PAGEFILE, Core);
+    ASSERT(PagingFile == PageFile->Context);
+    return PagingFile->FileObject;
+}
+
 CODE_SEG("INIT")
 VOID
 MiPageFileCreationInitialize(VOID)
@@ -111,6 +120,27 @@ MiPageFileReadFrames(
     if (NT_SUCCESS(Status) && Transferred != PageCount * PAGE_SIZE)
         Status = STATUS_IN_PAGE_ERROR;
 
+    return Status;
+}
+
+static
+NTSTATUS
+MiZeroPagingFileFirstPage(
+    _In_ PMI_NT_PAGEFILE PagingFile)
+{
+    PVOID Page;
+    NTSTATUS Status;
+
+    ASSERT(PagingFile->FileObject != NULL);
+
+    Page = ExAllocatePoolWithTag(NonPagedPool, PAGE_SIZE, 'zPmM');
+    if (Page == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    ASSERT(BYTE_OFFSET(Page) == 0);
+    RtlZeroMemory(Page, PAGE_SIZE);
+    Status = MiPageFileWrite(PagingFile, 0, Page);
+    ExFreePoolWithTag(Page, 'zPmM');
     return Status;
 }
 
@@ -545,6 +575,9 @@ NtCreatePagingFile(
         Status = ObReferenceObjectByHandle(PagingFile->FileHandle, FILE_READ_DATA | FILE_WRITE_DATA,
                                            IoFileObjectType, KernelMode, (PVOID *)&PagingFile->FileObject, NULL);
     }
+
+    if (NT_SUCCESS(Status))
+        Status = MiZeroPagingFileFirstPage(PagingFile);
 
     if (NT_SUCCESS(Status))
     {

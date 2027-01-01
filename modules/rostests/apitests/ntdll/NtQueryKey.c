@@ -276,6 +276,194 @@ Test_KeyNameInformation(void)
     NtClose(HKLM_Key);
 }
 
+#define KEY_PATH_MAX 65534
+#define KEY_COMPONENT_SIZE (255 * sizeof(WCHAR))
+#define KEY_LEVEL_SIZE (sizeof(WCHAR) + KEY_COMPONENT_SIZE)
+
+static
+BOOLEAN
+IsLongKeyName(
+    _In_ PCWSTR Name,
+    _In_ ULONG Length,
+    _In_ PCWSTR Base,
+    _In_ ULONG BaseLength,
+    _In_ ULONG ExpectedLength)
+{
+    ULONG Index;
+
+    if (Length != ExpectedLength || memcmp(Name, Base, BaseLength))
+        return FALSE;
+    for (Index = 0; Index < (Length - BaseLength) / sizeof(WCHAR); Index++)
+    {
+        if (Name[BaseLength / sizeof(WCHAR) + Index] !=
+            (Index % (KEY_LEVEL_SIZE / sizeof(WCHAR)) == 0 ? OBJ_NAME_PATH_SEPARATOR : L'k'))
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static
+NTSTATUS
+CreateLongKey(
+    _In_ HANDLE Parent,
+    _In_ ULONG NameLength,
+    _Out_ PHANDLE Key)
+{
+    static WCHAR Component[KEY_COMPONENT_SIZE / sizeof(WCHAR)];
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING Name;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Component); Index++)
+        Component[Index] = L'k';
+    Name.Buffer = Component;
+    Name.Length = Name.MaximumLength = (USHORT)NameLength;
+    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, Parent, NULL);
+    return NtCreateKey(Key, KEY_ALL_ACCESS, &ObjectAttributes, 0, NULL, REG_OPTION_VOLATILE, NULL);
+}
+
+static
+NTSTATUS
+RenameLongKey(
+    _In_ HANDLE Key,
+    _In_ ULONG NameLength)
+{
+    WCHAR Component[KEY_COMPONENT_SIZE / sizeof(WCHAR)];
+    UNICODE_STRING Name;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Component); Index++)
+        Component[Index] = L'r';
+    Name.Buffer = Component;
+    Name.Length = Name.MaximumLength = (USHORT)NameLength;
+    return NtRenameKey(Key, &Name);
+}
+
+static
+void
+Test_KeyNameLength(void)
+{
+    static const ULONG Lengths[] = { 32766, 32768, 65000, 65530, 65532, KEY_PATH_MAX, 65536, 65538, 65600 };
+    static WCHAR Base[256];
+    UNICODE_STRING TestName = RTL_CONSTANT_STRING(L"LiberNTTest_LongName");
+    ULONG InfoLength, BaseLength, Size = 0x20000, Index, Level, Levels, NameLength;
+    HANDLE Keys[KEY_PATH_MAX / KEY_LEVEL_SIZE + 1], CurrentUser, Key, Child;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    POBJECT_NAME_INFORMATION Object;
+    PKEY_NAME_INFORMATION Info;
+    NTSTATUS Status, Expected;
+
+    Info = RtlAllocateHeap(RtlGetProcessHeap(), 0, Size);
+    if (!Info)
+    {
+        skip("Out of memory\n");
+        return;
+    }
+    Object = (POBJECT_NAME_INFORMATION)Info;
+
+    Status = RtlOpenCurrentUser(KEY_ALL_ACCESS, &CurrentUser);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    InitializeObjectAttributes(&ObjectAttributes, &TestName, OBJ_CASE_INSENSITIVE, CurrentUser, NULL);
+    Status = NtCreateKey(&Keys[0], KEY_ALL_ACCESS, &ObjectAttributes, 0, NULL, REG_OPTION_VOLATILE, NULL);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    NtClose(CurrentUser);
+    Status = NtQueryKey(Keys[0], KeyNameInformation, Info, sizeof(Base), &InfoLength);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    BaseLength = Info->NameLength;
+    memcpy(Base, Info->Name, BaseLength);
+
+    for (Levels = 1; BaseLength + Levels * KEY_LEVEL_SIZE <= KEY_PATH_MAX; Levels++)
+    {
+        Status = CreateLongKey(Keys[Levels - 1], KEY_COMPONENT_SIZE, &Keys[Levels]);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+            break;
+    }
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Lengths); Index++)
+    {
+        Level = min((Lengths[Index] - BaseLength - 2 * sizeof(WCHAR)) / KEY_LEVEL_SIZE, Levels - 1);
+        NameLength = Lengths[Index] - BaseLength - Level * KEY_LEVEL_SIZE - sizeof(WCHAR);
+        Expected = Lengths[Index] <= KEY_PATH_MAX ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+        Status = CreateLongKey(Keys[Level], NameLength, &Key);
+        ok(Status == Expected, "%lu bytes: NtCreateKey returned 0x%lx\n", Lengths[Index], Status);
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        InfoLength = 0x55555555;
+        Status = NtQueryKey(Key, KeyNameInformation, NULL, 0, &InfoLength);
+        ok(Status == STATUS_BUFFER_TOO_SMALL && InfoLength == FIELD_OFFSET(KEY_NAME_INFORMATION, Name) + Lengths[Index],
+           "%lu bytes: the key name takes %lu bytes: 0x%lx\n", Lengths[Index], InfoLength, Status);
+        RtlFillMemory(Info, Size, 0x55);
+        Status = NtQueryKey(Key, KeyNameInformation, Info, Size, &InfoLength);
+        ok(Status == STATUS_SUCCESS && IsLongKeyName(Info->Name, Info->NameLength, Base, BaseLength, Lengths[Index]),
+           "%lu bytes: wrong key name of %lu bytes: 0x%lx\n", Lengths[Index], Info->NameLength, Status);
+
+        InfoLength = 0x55555555;
+        Status = NtQueryObject(Key, ObjectNameInformation, NULL, 0, &InfoLength);
+        ok(Status == STATUS_INFO_LENGTH_MISMATCH && InfoLength == sizeof(*Object) + Lengths[Index] + sizeof(WCHAR),
+           "%lu bytes: the object name takes %lu bytes: 0x%lx\n", Lengths[Index], InfoLength, Status);
+        RtlFillMemory(Object, Size, 0x55);
+        Status = NtQueryObject(Key, ObjectNameInformation, Object, Size, &InfoLength);
+        ok(Status == STATUS_SUCCESS &&
+           IsLongKeyName(Object->Name.Buffer, Object->Name.Length, Base, BaseLength, Lengths[Index]) &&
+           Object->Name.Buffer[Lengths[Index] / sizeof(WCHAR)] == UNICODE_NULL,
+           "%lu bytes: wrong object name of %u bytes: 0x%lx\n", Lengths[Index], Object->Name.Length, Status);
+        if (NT_SUCCESS(Status))
+            ok(Object->Name.MaximumLength == Object->Name.Length, "%lu bytes: MaximumLength is %u\n",
+               Lengths[Index], Object->Name.MaximumLength);
+        Status = NtDeleteKey(Key);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        NtClose(Key);
+    }
+
+    Level = min((KEY_PATH_MAX - BaseLength - 103 * sizeof(WCHAR)) / KEY_LEVEL_SIZE, Levels - 1);
+    NameLength = KEY_PATH_MAX - BaseLength - Level * KEY_LEVEL_SIZE - 102 * sizeof(WCHAR);
+    Status = CreateLongKey(Keys[Level], NameLength, &Key);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = CreateLongKey(Key, 100 * sizeof(WCHAR), &Child);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+        {
+            Status = RenameLongKey(Key, NameLength);
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            Status = NtQueryKey(Child, KeyNameInformation, Info, Size, &InfoLength);
+            ok(Status == STATUS_SUCCESS && Info->NameLength == KEY_PATH_MAX, "The name has %lu bytes: 0x%lx\n",
+               Info->NameLength, Status);
+            Status = RenameLongKey(Key, NameLength + sizeof(WCHAR));
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            Status = NtQueryKey(Child, KeyNameInformation, Info, Size, &InfoLength);
+            ok_ntstatus(Status, STATUS_INSUFFICIENT_RESOURCES);
+            Status = NtQueryObject(Child, ObjectNameInformation, Object, Size, &InfoLength);
+            ok_ntstatus(Status, STATUS_INSUFFICIENT_RESOURCES);
+            Status = RenameLongKey(Key, NameLength);
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            Status = RenameLongKey(Child, 101 * sizeof(WCHAR));
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            Status = NtQueryKey(Child, KeyNameInformation, Info, Size, &InfoLength);
+            ok_ntstatus(Status, STATUS_INSUFFICIENT_RESOURCES);
+            Status = NtDeleteKey(Child);
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            NtClose(Child);
+        }
+        Status = NtDeleteKey(Key);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        NtClose(Key);
+    }
+
+    while (Levels--)
+    {
+        Status = NtDeleteKey(Keys[Levels]);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        NtClose(Keys[Levels]);
+    }
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Info);
+}
+
 #ifndef REG_BINARY
 #define REG_BINARY 3
 #endif
@@ -393,5 +581,6 @@ START_TEST(NtQueryKey)
 {
     Test_KeyFullInformation();
     Test_KeyNameInformation();
+    Test_KeyNameLength();
     Test_KeyCachedInformationLargeData();
 }

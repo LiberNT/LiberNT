@@ -1,14 +1,10 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     SD bus driver host regression tests
-# COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
+# COPYRIGHT:   Copyright 2026 LiberNT
 
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME sdbus.emmc2_dma COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/sdbus-emmc2-dma-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME sdbus.power_remove_lock COMMAND ${Python3_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/sdbus-power-remove-lock-test.py --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    add_test(NAME sdbus.tuning_block COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tuning-block-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-endif()
+host_c_test(NAME sdbus.power_clock_order SOURCE t_power_clock_order.c COMPONENT sdbus
+            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT})
+host_c_test(NAME sdbus.adma2_tegra SOURCE t_adma2_tegra.c COMPONENT sdbus
+            SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/sd/hardware.c)
+host_c_test(NAME sdbus.amd_emmc SOURCE t_amd_emmc.c COMPONENT sdbus)

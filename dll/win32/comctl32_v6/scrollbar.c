@@ -35,8 +35,9 @@
 #include "wine/debug.h"
 
 #include "comctl32.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <libernt/lntspi.h>
+#include <libernt/undocuser.h>
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(scroll);
@@ -69,7 +70,7 @@ typedef struct
     INT last_mouse_pos;
 } SCROLLBAR_INFO;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* A Kvantum theme can drop the scroll arrows and raise the minimum thumb, as user32's control honours */
 static INT scroll_arrow_size( const SCROLLBAR_INFO *info, BOOL vertical, INT *min_thumb )
 {
@@ -93,7 +94,7 @@ static BOOL scroll_get_rect( const SCROLLBAR_INFO *info, RECT *rect, INT *arrow_
 
     GetClientRect( info->hwnd, rect );
     pixels = vertical ? rect->bottom - rect->top : rect->right - rect->left;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     arrow = scroll_arrow_size( info, vertical, &min_thumb_size );
 #else
     arrow = GetSystemMetricsForDpi( vertical ? SM_CYVSCROLL : SM_CXHSCROLL, dpi );
@@ -112,12 +113,12 @@ static BOOL scroll_get_rect( const SCROLLBAR_INFO *info, RECT *rect, INT *arrow_
     if (info->page)
     {
         *thumb_size = MulDiv( pixels, info->page, info->max_val - info->min_val + 1 );
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         min_thumb_size = MulDiv( SCROLL_MIN_THUMB, GetDpiForWindow( info->hwnd ), USER_DEFAULT_SCREEN_DPI );
 #endif
         if (*thumb_size < min_thumb_size) *thumb_size = min_thumb_size;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else *thumb_size = max( arrow, min_thumb_size );
 #else
     else *thumb_size = arrow;
@@ -143,7 +144,7 @@ static UINT scroll_get_thumb_val( const SCROLLBAR_INFO *info, const RECT *rect, 
 {
     INT thumb_size, min_thumb_size, pixels, range, arrow;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     arrow = scroll_arrow_size( info, vertical, &min_thumb_size );
 #else
     arrow = GetSystemMetrics( vertical ? SM_CYVSCROLL : SM_CXHSCROLL );
@@ -155,12 +156,12 @@ static UINT scroll_get_thumb_val( const SCROLLBAR_INFO *info, const RECT *rect, 
     if (info->page)
     {
         thumb_size = MulDiv( pixels, info->page, info->max_val - info->min_val + 1 );
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         min_thumb_size = MulDiv( SCROLL_MIN_THUMB, GetDpiForWindow( info->hwnd ), USER_DEFAULT_SCREEN_DPI );
 #endif
         if (thumb_size < min_thumb_size) thumb_size = min_thumb_size;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else thumb_size = max( arrow, min_thumb_size );
 #else
     else thumb_size = arrow;
@@ -222,7 +223,7 @@ static void scroll_draw_interior_classic( const SCROLLBAR_INFO *info, HDC hdc, c
         r.right -= arrow_size;
     }
 
-    if (!thumb_pos)
+    if (!thumb_size)
     {
         PatBlt( hdc, r.left, r.top, r.right - r.left, r.bottom - r.top, PATCOPY );
     }
@@ -338,7 +339,7 @@ static void scroll_draw_themed( const SCROLLBAR_INFO *info, HDC hdc, enum SCROLL
     lower_state = scroll_track_state( info, theme, hit_test, SCROLL_BOTTOM_RECT, lower_part, vertical, disabled );
     thumb_state = scroll_track_state( info, theme, hit_test, SCROLL_THUMB, thumb_part, vertical, disabled );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A translucent theme thumb or track shows the parent, as the user32 control draws it */
     if (IsThemeBackgroundPartiallyTransparent( theme, thumb_part, thumb_state ) ||
         IsThemeBackgroundPartiallyTransparent( theme, upper_part, upper_state ))
@@ -360,7 +361,7 @@ static void scroll_draw_themed( const SCROLLBAR_INFO *info, HDC hdc, enum SCROLL
     else part.left = part.right - arrow_size;
     DrawThemeBackground( theme, hdc, SBP_ARROWBTN,
                          scroll_arrow_state( info, theme, hit_test, FALSE, vertical, disabled ), &part, NULL );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }
 #endif
 
@@ -537,7 +538,7 @@ static enum SCROLL_HITTEST scroll_hit_test( const SCROLLBAR_INFO *info, POINT pt
     {
         if (pt.y < rect.top + arrow_size) return SCROLL_TOP_ARROW;
         if (pt.y >= rect.bottom - arrow_size) return SCROLL_BOTTOM_ARROW;
-        if (!thumb_pos) return SCROLL_TOP_RECT;
+        if (!thumb_size) return SCROLL_TOP_RECT;
         pt.y -= rect.top;
         if (pt.y < thumb_pos) return SCROLL_TOP_RECT;
         if (pt.y >= thumb_pos + thumb_size) return SCROLL_BOTTOM_RECT;
@@ -546,7 +547,7 @@ static enum SCROLL_HITTEST scroll_hit_test( const SCROLLBAR_INFO *info, POINT pt
     {
         if (pt.x < rect.left + arrow_size) return SCROLL_TOP_ARROW;
         if (pt.x >= rect.right - arrow_size) return SCROLL_BOTTOM_ARROW;
-        if (!thumb_pos) return SCROLL_TOP_RECT;
+        if (!thumb_size) return SCROLL_TOP_RECT;
         pt.x -= rect.left;
         if (pt.x < thumb_pos) return SCROLL_TOP_RECT;
         if (pt.x >= thumb_pos + thumb_size) return SCROLL_BOTTOM_RECT;
@@ -834,8 +835,13 @@ static void scroll_track( SCROLLBAR_INFO *info, POINT pt )
 
 static BOOL scroll_validate_info( const SCROLLINFO *info )
 {
+#ifdef __LIBERNT__
+    return !(info->fMask & ~(SIF_ALL | SIF_DISABLENOSCROLL | SIF_PREVIOUSPOS) ||
+             (info->cbSize != sizeof(*info) && info->cbSize != sizeof(*info) - sizeof(info->nTrackPos)));
+#else
     return !(info->fMask & ~(SIF_ALL | SIF_DISABLENOSCROLL) ||
              (info->cbSize != sizeof(*info) && info->cbSize != sizeof(*info) - sizeof(info->nTrackPos)));
+#endif
 }
 
 static BOOL scroll_get_info( const SCROLLBAR_INFO *info, SCROLLINFO *si )
@@ -1224,7 +1230,11 @@ static LRESULT CALLBACK SCROLLBAR_WindowProc( HWND hwnd, UINT msg, WPARAM wparam
         si.cbSize = sizeof(si);
         si.nPos = (INT)wparam;
         si.fMask = SIF_POS;
+#ifdef __LIBERNT__
+        return scroll_set_info( info, &si, lparam, FALSE );
+#else
         return scroll_set_info( info, &si, lparam, TRUE );
+#endif
     }
 
     case SBM_GETPOS:
@@ -1255,7 +1265,11 @@ void SCROLLBAR_Register(void)
     wndClass.style = CS_PARENTDC | CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW | CS_GLOBALCLASS;
     wndClass.lpfnWndProc = SCROLLBAR_WindowProc;
     wndClass.cbClsExtra = 0;
+#ifdef __LIBERNT__
+    wndClass.cbWndExtra = 448;
+#else
     wndClass.cbWndExtra = sizeof(SCROLLBAR_INFO *);
+#endif
     wndClass.hCursor = LoadCursorW( 0, (LPWSTR)IDC_ARROW );
     wndClass.hbrBackground = NULL;
     wndClass.lpszClassName = WC_SCROLLBARW;

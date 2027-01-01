@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <pseh/pseh2.h>
 
 typedef struct _TEST_HANDLE_ENTRY
 {
@@ -146,6 +147,27 @@ START_TEST(RtlHandle)
     Valid = RtlIsValidIndexHandle(&HandleTable, 0, &HandleEntry);
     ok(Valid == TRUE, "Valid = %u\n", Valid);
     ok(HandleEntry == &TestEntry->HandleEntry, "HandleEntry = %p\n", HandleEntry);
+
+    {
+        NTSTATUS Status = STATUS_SUCCESS;
+
+        HandleEntry = InvalidPointer;
+        Valid = TRUE;
+        _SEH2_TRY
+        {
+            Valid = RtlIsValidIndexHandle(&HandleTable, MaxHandles - 1, &HandleEntry);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        ok_hex(Status, STATUS_SUCCESS);
+        ok_int(Valid, FALSE);
+        ok(HandleEntry == InvalidPointer, "HandleEntry = %p\n", HandleEntry);
+        ok((PUCHAR)HandleTable.UnCommittedHandles == HandleBase + PAGE_SIZE,
+           "Lookup committed another page at %p\n", HandleTable.UnCommittedHandles);
+    }
 
     /* Allocate a second handle */
     HandleEntry = RtlAllocateHandle(&HandleTable, &Index);

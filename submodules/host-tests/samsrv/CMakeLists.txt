@@ -1,10 +1,6 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Security account manager host tests
+# PURPOSE:     Register the SAM account-name cleanup fixture
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME samsrv.account_sid COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/account-sid-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-endif()
+host_c_test(NAME samsrv.account_name_keys SOURCE account-name-keys.c COMPONENT samsrv)

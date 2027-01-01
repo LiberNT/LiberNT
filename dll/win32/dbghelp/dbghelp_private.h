@@ -24,7 +24,7 @@
 #pragma once
 
 #include <stdarg.h>
-#if defined(__REACTOS__) && defined(DBGHELP_STATIC_LIB)
+#if defined(__LIBERNT__) && defined(DBGHELP_STATIC_LIB)
 #include <string.h>
 #include "compat.h"
 #include "wine/list.h"
@@ -36,7 +36,7 @@
 #include "dbghelp.h"
 #include "objbase.h"
 #include "oaidl.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "oleauto.h"
 #endif
 #include "winnls.h"
@@ -129,7 +129,7 @@ extern BOOL     dbghelp_opt_native;
 extern BOOL     dbghelp_opt_extension_api;
 extern BOOL     dbghelp_opt_real_path;
 extern BOOL     dbghelp_opt_source_actual_path;
-#if !defined(__REACTOS__) || !defined(DBGHELP_STATIC_LIB)
+#if !defined(__LIBERNT__) || !defined(DBGHELP_STATIC_LIB)
 extern SYSTEM_INFO sysinfo;
 #endif
 
@@ -614,6 +614,9 @@ struct process
     BOOL                        is_host_64bit;
     BOOL (*read_memory)(void *, ULONG64, void *, SIZE_T);
     void                       *read_memory_user;
+#ifdef __LIBERNT__
+    unsigned                    sessions;
+#endif
 };
 
 static inline BOOL read_process_memory(const struct process *process, UINT64 addr, void *buf, size_t size)
@@ -698,6 +701,10 @@ struct dump_module
     DWORD                               timestamp;
     DWORD                               checksum;
     WCHAR                               name[MAX_PATH];
+#ifdef __LIBERNT__
+    BYTE*                               cv_record;
+    ULONG                               cv_size;
+#endif
 };
 
 struct dump_thread

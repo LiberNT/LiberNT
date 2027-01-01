@@ -116,7 +116,7 @@ PnpRootCreateDeviceObject(
                             &PnpRootDeviceObject);
     if (!NT_SUCCESS(Status)) return Status;
 
-    PnpRootDeviceObject->Flags |= DO_BUS_ENUMERATED_DEVICE;
+    InterlockedOr((PLONG)&PnpRootDeviceObject->Flags, DO_BUS_ENUMERATED_DEVICE);
 
     *DeviceObject = PnpRootDeviceObject;
 
@@ -279,8 +279,8 @@ PnpRootCreateDevice(
 
     Device->PhysicalDeviceObject = Pdo;
 
-    Pdo->Flags |= DO_BUS_ENUMERATED_DEVICE;
-    Pdo->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedOr((PLONG)&Pdo->Flags, DO_BUS_ENUMERATED_DEVICE);
+    InterlockedAnd((PLONG)&Pdo->Flags, ~DO_DEVICE_INITIALIZING);
 
     KeAcquireGuardedMutex(&PnpRootExtension.Lock);
 
@@ -459,8 +459,8 @@ PnpRootCreateRegistryDevice(
 
     Device->PhysicalDeviceObject = Pdo;
 
-    Pdo->Flags |= DO_BUS_ENUMERATED_DEVICE;
-    Pdo->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedOr((PLONG)&Pdo->Flags, DO_BUS_ENUMERATED_DEVICE);
+    InterlockedAnd((PLONG)&Pdo->Flags, ~DO_DEVICE_INITIALIZING);
 
     KeAcquireGuardedMutex(&PnpRootExtension.Lock);
     InsertTailList(&PnpRootExtension.DeviceListHead, &Device->ListEntry);

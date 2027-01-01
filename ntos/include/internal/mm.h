@@ -311,6 +311,15 @@ RtlFindExportedRoutineByName(
     _In_ PVOID ImageBase,
     _In_ PCSTR ExportName);
 
+VOID
+NTAPI
+MmInitializeCodeIntegrity(
+    _In_ BOOLEAN ChecksDisabled);
+
+ULONG
+NTAPI
+MmQueryCodeIntegrityOptions(VOID);
+
 NTSTATUS
 NTAPI
 MmCheckSystemImage(
@@ -489,6 +498,16 @@ MmUseSpecialPool(
 
 NTSTATUS
 NTAPI
+MmAdjustWorkingSetSizeEx(
+    _In_ SIZE_T WorkingSetMinimumInBytes,
+    _In_ SIZE_T WorkingSetMaximumInBytes,
+    _In_ ULONG SystemCache,
+    _In_ BOOLEAN IncreaseOkay,
+    _In_ ULONG HardLimits
+);
+
+NTSTATUS
+NTAPI
 MmAdjustWorkingSetSize(
     _In_ SIZE_T WorkingSetMinimumInBytes,
     _In_ SIZE_T WorkingSetMaximumInBytes,
@@ -506,12 +525,19 @@ MmCreateKernelStack(
     BOOLEAN GuiStack,
     UCHAR Node);
 
+PVOID
+NTAPI
+MmCreateKernelStackNoWait(
+    _In_ BOOLEAN GuiStack,
+    _In_ UCHAR Node);
+
 NTSTATUS
 NTAPI
 MmCreatePeb(
     _In_ PEPROCESS Process,
     _In_ PINITIAL_PEB InitialPeb,
-    _Out_ PPEB *BasePeb);
+    _Out_ PPEB *BasePeb,
+    _Out_ PKAFFINITY ImageAffinity);
 
 BOOLEAN
 NTAPI
@@ -519,6 +545,13 @@ MmCreateProcessAddressSpace(
     _In_ ULONG MinWs,
     _In_ PEPROCESS Dest,
     _In_ PULONG_PTR DirectoryTableBase);
+
+BOOLEAN
+NTAPI
+MmGetUserStackRange(
+    _In_ PEPROCESS Process,
+    _Out_ PULONG64 LowestAddress,
+    _Out_ PULONG64 HighestAddress);
 
 NTSTATUS
 NTAPI
@@ -607,6 +640,13 @@ VOID
 NTAPI
 MmUpdateProcessCounters(
     _Inout_ PEPROCESS Process);
+
+VOID
+NTAPI
+MmQueryProcessVirtualSize(
+    _In_ PEPROCESS Process,
+    _Out_ PSIZE_T VirtualSize,
+    _Out_ PSIZE_T PeakVirtualSize);
 
 VOID
 NTAPI
@@ -700,6 +740,10 @@ MmGetSessionIdEx(
 
 ULONG
 NTAPI
+MmGetNewProcessSessionId(VOID);
+
+ULONG
+NTAPI
 MmGetSessionLocaleId(VOID);
 
 BOOLEAN
@@ -766,6 +810,12 @@ MmCopyVirtualMemory(
     _In_ KPROCESSOR_MODE PreviousMode,
     _Out_ PSIZE_T ReturnSize);
 
+NTSTATUS
+NTAPI
+MmSetMemoryListInformation(
+    _In_ ULONG Command,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
 VOID
 NTAPI
 MmQueryPageListCounts(
@@ -810,10 +860,18 @@ MmMapViewInSystemSpaceEx(
     _Inout_ PLARGE_INTEGER SectionOffset,
     _In_ ULONG_PTR Flags);
 
+/* Declared here, not in the NDK: user-mode bridge code carries its own untyped declaration of this service */
 NTSTATUS
 NTAPI
-MmPopulateContiguousUserPages(
-    _In_ PVOID Address,
-    _In_ ULONG Pages);
+NtCreateSectionEx(
+    _Out_ PHANDLE SectionHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ PLARGE_INTEGER MaximumSize,
+    _In_ ULONG SectionPageProtection,
+    _In_ ULONG AllocationAttributes,
+    _In_opt_ HANDLE FileHandle,
+    _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
+    _In_ ULONG ExtendedParameterCount);
 
 #include <internal/arch/mm.h>
