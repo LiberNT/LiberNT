@@ -87,6 +87,20 @@ static void CheckBufferLimits(void)
         HOST_CHECK(Length == (Count < 3 ? -1 : 3));
         HOST_CHECK(!memcmp(Text, Expected[Count], sizeof(Text)));
     }
+
+    /* a null destination at count zero is the length probe, and an empty
+       result is not truncation: genuine Windows 11 msvcrt and ntdll both
+       return the needed count for the probe and zero for empty output */
+    Length = _snprintf(NULL, 0, "%lu", (ULONG)119);
+    HOST_CHECK(Length == 3);
+    Length = _snprintf(NULL, 0, "%ls", L"119");
+    HOST_CHECK(Length == 3);
+    memset(Text, 'X', sizeof(Text));
+    Length = _snprintf(Text, 0, "");
+    HOST_CHECK(Length == 0);
+    HOST_CHECK(!memcmp(Text, "XXXXX", sizeof(Text)));
+    Length = _snprintf(NULL, 0, "");
+    HOST_CHECK(Length == 0);
 }
 
 int main(void)
