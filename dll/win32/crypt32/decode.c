@@ -3393,6 +3393,11 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
         }
         case 3: /* x400Address, unimplemented */
         case 5: /* ediPartyName, unimplemented */
+#ifdef __LIBERNT__
+            /* Only the choice is reported for the constructed form */
+            if (pbEncoded[0] & ASN_CONSTRUCTOR)
+                break;
+#endif
             TRACE("type %d unimplemented\n", pbEncoded[0] & ASN_TYPE_MASK);
             SetLastError(CRYPT_E_ASN1_BADTAG);
             ret = FALSE;
@@ -3434,6 +3439,13 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
                      debugstr_w(entry->pwszURL));
                     break;
                 }
+#ifdef __LIBERNT__
+                case 3: /* x400Address */
+                case 5: /* ediPartyName */
+                    entry->IPAddress.cbData = 0;
+                    entry->IPAddress.pbData = NULL;
+                    break;
+#endif
                 case 4: /* directoryName */
                     /* The data are memory-equivalent with the IPAddress case,
                      * fall-through

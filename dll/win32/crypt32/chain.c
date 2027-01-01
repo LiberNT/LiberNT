@@ -1056,6 +1056,12 @@ static void compare_alt_name_with_constraints(const CERT_EXTENSION *altNameExt,
         {
              BOOL nameFormPresent;
 
+#ifdef __LIBERNT__
+            /* The content of these forms is not decoded, so it cannot be checked */
+            if (subjectAltName->rgAltEntry[i].dwAltNameChoice == CERT_ALT_NAME_X400_ADDRESS ||
+             subjectAltName->rgAltEntry[i].dwAltNameChoice == CERT_ALT_NAME_EDI_PARTY_NAME)
+                *trustErrorStatus |= CERT_TRUST_HAS_NOT_SUPPORTED_NAME_CONSTRAINT;
+#endif
              /* A name constraint only applies if the name form is present.
               * From RFC 5280, section 4.2.1.10:
               * "Restrictions apply only when the specified name form is
