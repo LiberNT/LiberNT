@@ -56,6 +56,8 @@ static UINT MonitorRate = 60;
 static BOOLEAN RefusesQueries, FailsAfterListing, ChecksImportance;
 static NTSTATUS QueryFailure;
 static DRIVER_KIND Kind;
+/* The rates of the two modes of the monitor's own size, and which of them the driver prefers: 1 or 2, 0 for none */
+static UINT OwnRates[2], PreferredOwnRate;
 static RASTERS Rasters;
 static BOOLEAN Portrait, TurnsOver, TurnsSideways, RefusesSmall;
 static SET_FAILURE Failure;
@@ -305,6 +307,11 @@ ListTimings(PDXGKP_VIDPN_TARGET_MODESET Set, D3DKMDT_2DREGION Native)
             Mode->VideoSignalInfo.TotalSize.cy += 31;
         }
         Mode->Preference = i == 4 && Kind != PinnedPathOnly ? D3DKMDT_MP_PREFERRED : D3DKMDT_MP_NOTPREFERRED;
+        if (OwnRates[0] != 0 && i / 2 != 1)
+        {
+            Mode->VideoSignalInfo.VSyncFreq.Numerator = OwnRates[i / 4];
+            Mode->Preference = i % 2 == 0 && PreferredOwnRate == i / 4 + 1 ? D3DKMDT_MP_PREFERRED : D3DKMDT_MP_NOTPREFERRED;
+        }
     }
     Set->NumModes = Set->NextModeId = 6;
 }
@@ -2450,6 +2457,50 @@ CommitDesktop(VOID)
     return Status;
 }
 
+/* What D3DKMTQueryAdapterInfo reports for the mode in use */
+static VOID
+CheckReportedRate(PCSTR Case, UINT Numerator, UINT Denominator, UINT Integer)
+{
+    D3DKMT_CURRENTDISPLAYMODE Current;
+
+    RtlZeroMemory(&Current, sizeof(Current));
+    HOST_CHECK(DxgkVidPnQueryReportedDisplayMode(&Adapter, &Current) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Current.DisplayMode.RefreshRate.Numerator == Numerator && Current.DisplayMode.RefreshRate.Denominator == Denominator &&
+                   Current.DisplayMode.IntegerRefreshRate == Integer, "%s: %u/%u, %u is reported", Case,
+                   Current.DisplayMode.RefreshRate.Numerator, Current.DisplayMode.RefreshRate.Denominator,
+                   Current.DisplayMode.IntegerRefreshRate);
+}
+
+/* The rate saved for a monitor that arrives for the first time, as measured on Windows 11 */
+static VOID
+NewMonitorRates(VOID)
+{
+    static const struct { UINT Wanted, First, Second, Preferred, Saved; } Cases[] =
+    {
+        { 75, 60, 90, 0, 90 }, { 75, 90, 60, 0, 90 }, { 75, 60, 89, 0, 89 }, { 75, 60, 76, 0, 76 }, { 75, 76, 60, 0, 76 },
+        { 75, 70, 80, 0, 80 }, { 75, 80, 70, 0, 80 }, { 75, 100, 120, 0, 120 }, { 75, 30, 50, 0, 50 },
+        { 75, 75, 90, 0, 75 }, { 75, 90, 75, 0, 75 },
+        { 75, 60, 90, 1, 60 }, { 75, 90, 60, 2, 60 }, { 75, 60, 75, 1, 60 }, { 75, 90, 60, 1, 90 },
+    };
+    ULONG Width, Height, Rate, i;
+
+    Kind = AnySource;
+    for (i = 0; i < RTL_NUMBER_OF(Cases); i++)
+    {
+        MonitorRate = Cases[i].Wanted;
+        OwnRates[0] = Cases[i].First;
+        OwnRates[1] = Cases[i].Second;
+        PreferredOwnRate = Cases[i].Preferred;
+        StartCard(0, FALSE, 0);
+        HOST_CHECK(DxgkVidPnQueryMonitorPreferredMode(&Adapter, &Width, &Height, &Rate));
+        HOST_CHECK_MSG(Width == MonitorSize[0].cx && Height == MonitorSize[0].cy && Rate == Cases[i].Saved,
+                       "for %u Hz, with %u and %u Hz and mode %u preferred, %ux%u at %u is saved, expected %u", Cases[i].Wanted,
+                       Cases[i].First, Cases[i].Second, Cases[i].Preferred, Width, Height, Rate, Cases[i].Saved);
+        StopCard("a new monitor");
+    }
+    OwnRates[0] = OwnRates[1] = PreferredOwnRate = 0;
+}
+
 /* A display-only driver that names no refresh rate decides that none is known, whatever the monitor asks for */
 static VOID
 DisplayOnlyRates(VOID)
@@ -2466,6 +2517,7 @@ DisplayOnlyRates(VOID)
     Kind = NamesNoRates;
     StartCard(0, FALSE, 0);
     CheckRates("the start", MonitorSize[0], 64);
+    CheckReportedRate("the start", D3DKMDT_FREQUENCY_NOTSPECIFIED, D3DKMDT_FREQUENCY_NOTSPECIFIED, 1);
     HOST_CHECK(DxgkVidPnQueryMonitorPreferredMode(&Adapter, &Width, &Height, &Rate));
     HOST_CHECK_MSG(Width == MonitorSize[0].cx && Height == MonitorSize[0].cy && Rate == 64, "%ux%u at %u is saved", Width, Height, Rate);
 
@@ -2503,7 +2555,10 @@ DisplayOnlyRates(VOID)
                    "with named rates, %u wide at %u is in use", Current.DisplayMode.Width, Current.DisplayMode.IntegerRefreshRate);
     HOST_CHECK(DxgkVidPnQueryMonitorPreferredMode(&Adapter, &Width, &Height, &Rate));
     HOST_CHECK_MSG(Rate == 60, "with named rates, %u is saved", Rate);
+    CheckReportedRate("with named rates", 60, 1, 60);
     StopCard("a driver with rates");
+    NewMonitorRates();
+    MonitorRate = 75;
     Kind = NamesNoRates;
 
     /* With two monitors of different sizes, each output gets what the driver lists for it */

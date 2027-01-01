@@ -4557,6 +4557,11 @@ DxgkVidPnQueryCurrentDisplayMode(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ D3DKMT_CURRENTDISPLAYMODE *CurrentMode);
 
+NTSTATUS
+DxgkVidPnQueryReportedDisplayMode(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ D3DKMT_CURRENTDISPLAYMODE *CurrentMode);
+
 /* The rate Windows 11 reports for a mode whose driver specifies none */
 #define DXGKP_UNSPECIFIED_REFRESH_RATE 64
 

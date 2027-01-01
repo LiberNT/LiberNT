@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A question about one source or target does not list the display devices for every path of the card
+ * PURPOSE:     A question about one source or target does not list the display devices for every path of the card,
+ *              and the signal of a path has no refresh rate if its driver names none
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -13,7 +14,11 @@
 #define SOURCES 4
 #define TARGETS 20
 
+#define UNSPECIFIED 0xFFFFFFFEu
+
 static const UINT32 ShownTarget[2] = { 5, 1 };
+/* The driver names no rate for the first display, which the mode list has at 64 Hz */
+static const UINT32 ListedRate[2] = { 64, 60 }, NamedRate[2] = { UNSPECIFIED, 60 };
 static UINT32 Enumerations;
 static LONG OpenAdapters;
 
@@ -77,7 +82,15 @@ BOOL WINAPI EnumDisplayDevicesW(LPCWSTR Name, DWORD Index, PDISPLAY_DEVICEW Devi
     return TRUE;
 }
 
-BOOL WINAPI EnumDisplaySettingsW(LPCWSTR Name, DWORD Number, LPDEVMODEW Mode) { return TRUE; }
+BOOL WINAPI EnumDisplaySettingsW(LPCWSTR Name, DWORD Number, LPDEVMODEW Mode)
+{
+    while (Name[1] != 0)
+        Name++;
+    Mode->dmPelsWidth = 1280;
+    Mode->dmPelsHeight = 800;
+    Mode->dmDisplayFrequency = ListedRate[Name[0] - L'1'];
+    return TRUE;
+}
 
 LSTATUS WINAPI RegOpenKeyExW(HKEY Key, LPCWSTR Name, DWORD Options, REGSAM Access, PHKEY Result) { *Result = Key; return ERROR_SUCCESS; }
 LSTATUS WINAPI RegCloseKey(HKEY Key) { return ERROR_SUCCESS; }
@@ -160,6 +173,16 @@ NTSTATUS APIENTRY D3DKMTEscape(const D3DKMT_ESCAPE *Escape)
     return -1;
 }
 
+NTSTATUS APIENTRY D3DKMTQueryAdapterInfo(const D3DKMT_QUERYADAPTERINFO *Query)
+{
+    D3DKMT_CURRENTDISPLAYMODE *Current = Query->pPrivateDriverData;
+
+    HOST_CHECK(Query->hAdapter == 1 && Query->Type == KMTQAITYPE_CURRENTDISPLAYMODE && Query->PrivateDriverDataSize == sizeof(*Current));
+    Current->DisplayMode.RefreshRate.Numerator = NamedRate[Current->VidPnSourceId];
+    Current->DisplayMode.RefreshRate.Denominator = NamedRate[Current->VidPnSourceId] == UNSPECIFIED ? UNSPECIFIED : 1;
+    return 0;
+}
+
 HANDLE WINAPI GetProcessHeap(VOID) { return &OpenAdapters; }
 LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Size) { return calloc(1, Size); }
 BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Block) { free(Block); return TRUE; }
@@ -184,6 +207,29 @@ static LONG AskSource(UINT32 Id, DISPLAYCONFIG_SOURCE_DEVICE_NAME *Name)
     Name->header.id = Id;
     Enumerations = 0;
     return DisplayConfigGetDeviceInfo(&Name->header);
+}
+
+static VOID CheckSignals(VOID)
+{
+    DISPLAYCONFIG_PATH_INFO Paths[2];
+    DISPLAYCONFIG_MODE_INFO Modes[4];
+    UINT32 i, PathCount = ARRAYSIZE(Paths), ModeCount = ARRAYSIZE(Modes);
+
+    HOST_CHECK(QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &PathCount, Paths, &ModeCount, Modes, NULL) == ERROR_SUCCESS && PathCount == 2);
+    for (i = 0; i < PathCount; i++)
+    {
+        const DISPLAYCONFIG_VIDEO_SIGNAL_INFO *Signal = &Modes[Paths[i].targetInfo.modeInfoIdx].targetMode.targetVideoSignalInfo;
+        const BOOL None = NamedRate[i] == UNSPECIFIED;
+
+        HOST_CHECK(Paths[i].targetInfo.refreshRate.Numerator == ListedRate[i] && Paths[i].targetInfo.refreshRate.Denominator == 1);
+        HOST_CHECK(Signal->activeSize.cx == 1280 && Signal->activeSize.cy == 800);
+        HOST_CHECK_MSG(Signal->vSyncFreq.Numerator == NamedRate[i] && Signal->vSyncFreq.Denominator == (None ? UNSPECIFIED : 1),
+                       "display %u: the vertical rate is %u/%u", i + 1, Signal->vSyncFreq.Numerator, Signal->vSyncFreq.Denominator);
+        HOST_CHECK_MSG(Signal->hSyncFreq.Numerator == (None ? UNSPECIFIED : 48000) && Signal->hSyncFreq.Denominator == (None ? UNSPECIFIED : 1),
+                       "display %u: the horizontal rate is %u/%u", i + 1, Signal->hSyncFreq.Numerator, Signal->hSyncFreq.Denominator);
+        HOST_CHECK(Signal->pixelRate == (None ? UNSPECIFIED : 61440000));
+    }
+    HOST_CHECK(OpenAdapters == 0);
 }
 
 int main(void)
@@ -223,6 +269,7 @@ int main(void)
         Wrong += !SameText(Paths[i].GdiDeviceName, Expected) || !SameText(Paths[i].AdapterDeviceId, L"card");
     }
     HOST_CHECK_MSG(Wrong == 0, "%u paths name another source", Wrong);
+    CheckSignals();
     HOST_CHECK(OpenAdapters == 0);
     free(Paths);
     return HOST_CHECK_DONE();
