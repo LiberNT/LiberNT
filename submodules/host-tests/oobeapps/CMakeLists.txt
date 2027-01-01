@@ -3,9 +3,7 @@
 # PURPOSE:     First-boot component language defaults host test
 # COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
 
-add_executable(oobeapps_language test.c ${LIBERNT_HOST_SOURCE_ROOT}/base/setup/libernt/applang.c)
-target_compile_options(oobeapps_language PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/shim.h -Wall -Wextra -Werror)
-add_test(NAME oobeapps.language COMMAND oobeapps_language)
+host_c_test(NAME oobeapps.language SOURCE test.c COMPONENT oobe INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/setup/include)
 
 add_executable(oobeapps_detect detect.c)
 target_compile_options(oobeapps_detect PRIVATE -Wall -Wextra -Werror)

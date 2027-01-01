@@ -122,12 +122,6 @@ InbvFindResource(
     Info.Language = INBV_RESOURCE_LANGUAGE_NEUTRAL;
 
     Status = LdrFindResource_U((PVOID)PsNtosImageBase, &Info, 3, &DataEntry);
-    if (!NT_SUCCESS(Status))
-    {
-        Info.Language = 0;
-        Status = LdrFindResource_U((PVOID)PsNtosImageBase, &Info, 2, &DataEntry);
-    }
-
     if (!NT_SUCCESS(Status)) return NULL;
 
     Status = LdrAccessResource((PVOID)PsNtosImageBase, DataEntry, &Data, &Size);

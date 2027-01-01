@@ -4,48 +4,26 @@
  * PURPOSE:     The Tegra I2C driver drives the packet-mode FIFOs, clock divisor and reset as the Tegra 3 TRM describes
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#define VOID void
-#define _In_
-#define _In_opt_
-#define _Out_
-#define _Inout_
-#define ASSERT(x) do { if (!(x)) { printf("%s: ASSERT %s failed\n", Scenario, #x); exit(1); } } while (0)
-#define STATUS_SUCCESS ((NTSTATUS)0)
-#define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BB)
-#define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000D)
-#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
-#define STATUS_IO_TIMEOUT ((NTSTATUS)0xC00000B5)
-#define STATUS_NO_SUCH_DEVICE ((NTSTATUS)0xC000000E)
-#define STATUS_DEVICE_PROTOCOL_ERROR ((NTSTATUS)0xC0000186)
-#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
-#define DISPATCH_LEVEL 2
-#define FALSE 0
-#define TRUE 1
-#define WDF_REL_TIMEOUT_IN_US(us) (-(long long)(us) * 10)
-#define NormalPagePriority 16
-#define MdlMappingNoExecute 0x40000000
-#define RTL_NUMBER_OF(a) (sizeof(a) / sizeof((a)[0]))
-#define min(a, b) ((a) < (b) ? (a) : (b))
-typedef unsigned char UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN;
-typedef unsigned long ULONG_PTR_T;
-typedef unsigned short USHORT;
-typedef unsigned int ULONG, *PULONG;
-typedef unsigned long long ULONG64;
-typedef int NTSTATUS;
-typedef ULONG_PTR_T KSPIN_LOCK;
-typedef UCHAR KIRQL;
-typedef long LONG;
-typedef void *WDFINTERRUPT, *WDFTIMER;
-typedef enum { SpbTransferDirectionNone, SpbTransferDirectionFromDevice, SpbTransferDirectionToDevice } SPB_TRANSFER_DIRECTION;
-typedef struct _MDL { struct _MDL *Next; PUCHAR Va; ULONG ByteCount; } MDL, *PMDL;
+
+#include <ntddk.h>
+
+static ULONG ReadRegister(volatile ULONG *Register);
+static VOID WriteRegister(volatile ULONG *Register, ULONG Value);
+static ULONG64 BarrierCount;
+
+#undef READ_REGISTER_ULONG
+#undef WRITE_REGISTER_ULONG
+#undef KeMemoryBarrier
+#define READ_REGISTER_ULONG ReadRegister
+#define WRITE_REGISTER_ULONG WriteRegister
+#define KeMemoryBarrier() ((void)BarrierCount++)
+#include "drivers/base/tegrai2c/tegrai2c.c"
+#include <hostrt.h>
+#include <hostwdf.h>
 
 static const char *Scenario;
-static UCHAR KeGetCurrentIrql(void) { return DISPATCH_LEVEL; }
-static PUCHAR MmGetSystemAddressForMdlSafe(PMDL Mdl, ULONG Priority) { (void)Priority; return Mdl->Va; }
-static ULONG MmGetMdlByteCount(PMDL Mdl) { return Mdl->ByteCount; }
+#define Check(Condition, What) HOST_CHECK_MSG(Condition, "%s: %s", Scenario, What)
+#define BUFFER_MDL(Chain, Address, Count) { .Next = (Chain), .MdlFlags = MDL_MAPPED_TO_SYSTEM_VA, .MappedSystemVa = (Address), .ByteCount = (Count) }
 
 /* Simulated controller, modelled on the TRM packet-mode chapter */
 #define MAX_PACKETS 8
@@ -145,7 +123,7 @@ static void PushWord(ULONG Value)
     }
 }
 
-static ULONG ReadRegister(ULONG Offset)
+static ULONG ReadController(ULONG Offset)
 {
     switch (Offset)
     {
@@ -167,7 +145,7 @@ static ULONG ReadRegister(ULONG Offset)
     exit(1);
 }
 
-static void WriteRegister(ULONG Offset, ULONG Value)
+static void WriteController(ULONG Offset, ULONG Value)
 {
     switch (Offset)
     {
@@ -199,63 +177,35 @@ static void WriteRegister(ULONG Offset, ULONG Value)
     exit(1);
 }
 
-static void KeStallExecutionProcessor(ULONG Microseconds) { Stalls += Microseconds; }
+typedef struct _REQUEST
+{
+    ULONG Count;
+    SPB_TRANSFER_DESCRIPTOR Descriptor[4];
+    PMDL Mdl[4];
+    NTSTATUS Status;
+    size_t Information;
+} REQUEST;
 
-#define WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(Type, Name)
-typedef struct _REQUEST REQUEST;
-typedef REQUEST *SPBREQUEST, *WDFREQUEST;
-#include "tegrai2c_packet_defines.h"
-#include "tegrai2c_packet_types.h"
-
-static ULONG64 ExtraTime, TimerUs, TimerStarts, TimerStops, BarrierCount;
+static ULONG64 TimerUs, TimerStarts, TimerStops, Expiries;
 static ULONG ServiceRuns, CompletedIdle;
 static PTEGRAI2C Current;
+static UCHAR Registers[TEGRAI2C_SIZE], CarSpace[TEGRAI2C_CAR_SIZE];
 
-/* SpbCx request model for TegraI2cRunSequence */
-typedef PTEGRAI2C WDFDEVICE;
-typedef PTEGRAI2C_TARGET SPBTARGET;
-typedef struct _SPB_TRANSFER_DESCRIPTOR
+VOID NTAPI
+KeStallExecutionProcessor(ULONG Microseconds)
 {
-    ULONG Size;
-    SPB_TRANSFER_DIRECTION Direction;
-    size_t TransferLength;
-    ULONG DelayInUs;
-} SPB_TRANSFER_DESCRIPTOR;
-struct _REQUEST { ULONG Count; SPB_TRANSFER_DESCRIPTOR Descriptor[4]; PMDL Mdl[4]; NTSTATUS Status; size_t Information; };
-#define DPRINT1(...) ((void)0)
-#define SPB_TRANSFER_DESCRIPTOR_INIT(d) memset((d), 0, sizeof(*(d)))
-static PTEGRAI2C TegraI2cGetContext(WDFDEVICE Device) { return Device; }
-static PTEGRAI2C_TARGET TegraI2cGetTarget(SPBTARGET Target) { return Target; }
-static void SpbRequestGetTransferParameters(SPBREQUEST Request, ULONG Index, SPB_TRANSFER_DESCRIPTOR *Descriptor, PMDL *Mdl)
-{
-    *Descriptor = Request->Descriptor[Index];
-    *Mdl = Request->Mdl[Index];
+    Stalls += Microseconds;
+    HostSetInterruptTime(KeQueryInterruptTime() + (ULONG64)Microseconds * 10);
 }
-static void WdfRequestSetInformation(WDFREQUEST Request, size_t Information) { Request->Information = Information; }
-static void SpbRequestComplete(SPBREQUEST Request, NTSTATUS Status)
-{
-    CompletedIdle = Current && Current->State == TegraI2cIdle && !Current->Request && TimerStops;
-    Request->Status = Status;
-}
-static ULONG64 KeQueryInterruptTime(void) { return ExtraTime + (ULONG64)Stalls * 10; }
-static void KeMemoryBarrier(void) { BarrierCount++; }
-static long InterlockedExchange(volatile long *Target, long Value) { long Old = *Target; *Target = Value; return Old; }
-static long InterlockedOr(volatile long *Target, long Value) { long Old = *Target; *Target |= Value; return Old; }
-static BOOLEAN KeTestSpinLock(KSPIN_LOCK *Lock) { return *Lock == 0; }
-static void KeAcquireSpinLock(KSPIN_LOCK *Lock, KIRQL *Old) { ASSERT(*Lock == 0); *Lock = 1; *Old = 0; }
-static void KeReleaseSpinLock(KSPIN_LOCK *Lock, KIRQL Old) { (void)Old; ASSERT(*Lock == 1); *Lock = 0; }
-static void KeAcquireSpinLockAtDpcLevel(KSPIN_LOCK *Lock) { ASSERT(*Lock == 0); *Lock = 1; }
-static void KeReleaseSpinLockFromDpcLevel(KSPIN_LOCK *Lock) { ASSERT(*Lock == 1); *Lock = 0; }
-static VOID TegraI2cStartTimer(PTEGRAI2C I2c, ULONG Microseconds) { (void)I2c; TimerUs = Microseconds; TimerStarts++; }
-static VOID TegraI2cStopTimer(PTEGRAI2C I2c) { (void)I2c; TimerStops++; }
 
-static ULONG TegraI2cRead(PTEGRAI2C I2c, ULONG Offset) { (void)I2c; return ReadRegister(Offset); }
-static VOID TegraI2cWrite(PTEGRAI2C I2c, ULONG Offset, ULONG Value) { (void)I2c; WriteRegister(Offset, Value); }
-static VOID TegraI2cCarWrite(PTEGRAI2C I2c, ULONG Offset, ULONG Value)
+static VOID
+WriteClock(ULONG Offset, ULONG Value)
 {
-    if (I2c->Peripheral && Offset == I2c->Peripheral->ResetSet && ResetAt == ~0u)
+    const TEGRAI2C_PERIPHERAL *Peripheral = Current->Peripheral;
+
+    if (Offset == Peripheral->ResetSet && ResetAt == ~0u)
         ResetAt = Stalls;
-    if (I2c->Peripheral && Offset == I2c->Peripheral->ResetClear)
+    if (Offset == Peripheral->ResetClear)
     {
         Cnfg = 0x800;
         Interrupts = TransferStatus = ErrorLatched = 0;
@@ -266,9 +216,71 @@ static VOID TegraI2cCarWrite(PTEGRAI2C I2c, ULONG Offset, ULONG Value)
     CarWriteCount++;
 }
 
-#include "tegrai2c_packet_code.h"
+static ULONG
+ReadRegister(volatile ULONG *Register)
+{
+    return ReadController((ULONG)((PUCHAR)Register - Registers));
+}
 
-static UCHAR Registers[0x100], CarSpace[0x1000];
+static VOID
+WriteRegister(volatile ULONG *Register, ULONG Value)
+{
+    PUCHAR Address = (PUCHAR)Register;
+
+    if (Address >= CarSpace && Address < CarSpace + sizeof(CarSpace))
+        WriteClock((ULONG)(Address - CarSpace), Value);
+    else
+        WriteController((ULONG)(Address - Registers), Value);
+}
+
+/* The context of the device and of the target is the object itself */
+static PVOID NTAPI
+GetTypedContext(PWDF_DRIVER_GLOBALS Globals, WDFOBJECT Handle, PCWDF_OBJECT_CONTEXT_TYPE_INFO Type)
+{
+    return Handle;
+}
+
+static BOOLEAN NTAPI
+TimerStart(PWDF_DRIVER_GLOBALS Globals, WDFTIMER Timer, LONGLONG DueTime)
+{
+    TimerUs = -DueTime / 10;
+    TimerStarts++;
+    return FALSE;
+}
+
+static BOOLEAN NTAPI
+TimerStop(PWDF_DRIVER_GLOBALS Globals, WDFTIMER Timer, BOOLEAN Wait)
+{
+    TimerStops++;
+    return FALSE;
+}
+
+static VOID NTAPI
+SetInformation(PWDF_DRIVER_GLOBALS Globals, WDFREQUEST Request, ULONG_PTR Information)
+{
+    ((REQUEST *)Request)->Information = Information;
+}
+
+static VOID NTAPI
+GetTransferParameters(PSPB_DRIVER_GLOBALS Globals, SPBREQUEST Handle, ULONG Index, PSPB_TRANSFER_DESCRIPTOR Descriptor, PMDL *Mdl)
+{
+    REQUEST *Request = (REQUEST *)Handle;
+
+    HOST_CHECK(Descriptor->Size == sizeof(*Descriptor) && Index < Request->Count);
+    *Descriptor = Request->Descriptor[Index];
+    *Mdl = Request->Mdl[Index];
+}
+
+static VOID NTAPI
+CompleteRequest(PSPB_DRIVER_GLOBALS Globals, SPBREQUEST Request, NTSTATUS Status)
+{
+    CompletedIdle = Current->State == TegraI2cIdle && !Current->Request && TimerStops;
+    ((REQUEST *)Request)->Status = Status;
+}
+
+SPBFUNC SpbFunctions[SpbFunctionTableNumEntries];
+PSPB_DRIVER_GLOBALS SpbDriverGlobals;
+
 static void ConcurrentInterrupt(void);
 
 static void Reset(PTEGRAI2C I2c, ULONG64 Base)
@@ -280,7 +292,8 @@ static void Reset(PTEGRAI2C I2c, ULONG64 Base)
     IsrHook = ConcurrentInterrupt;
     CarWriteCount = 0;
     Stalls = 0;
-    ExtraTime = TimerUs = TimerStarts = TimerStops = BarrierCount = 0;
+    HostSetInterruptTime(0);
+    Expiries = TimerUs = TimerStarts = TimerStops = BarrierCount = 0;
     ServiceRuns = CompletedIdle = 0;
     TxSlots = 8;
     NackAt = 0;
@@ -297,27 +310,14 @@ static void Reset(PTEGRAI2C I2c, ULONG64 Base)
     I2c->Speed = 400000;
 }
 
-static unsigned Checks;
-
-static void Check(int Condition, const char *What)
-{
-    Checks++;
-    if (!Condition)
-    {
-        printf("FAIL %s: %s\n%u checks, 1 failures\n", Scenario, What, Checks);
-        exit(1);
-    }
-}
-
-
 static int Pending(void)
 {
-    while (SlowBus && RxArrived < RxTail && RxLevel() < 8 && !(ReadRegister(0x068) & (InterruptMask | 0x80)))
+    while (SlowBus && RxArrived < RxTail && RxLevel() < 8 && !(ReadController(0x068) & (InterruptMask | 0x80)))
     {
         RxArrived++;
         UpdateComplete();
     }
-    return (ReadRegister(0x068) & (InterruptMask | 0x80)) != 0;
+    return (ReadController(0x068) & (InterruptMask | 0x80)) != 0;
 }
 
 static void ConcurrentInterrupt(void)
@@ -345,7 +345,8 @@ static void Pump(PTEGRAI2C I2c)
         if (!Pending())
         {
             Check(I2c->State == TegraI2cActive, "a quiet controller means an active transfer");
-            ExtraTime = I2c->Deadline;
+            HostSetInterruptTime(I2c->Deadline);
+            Expiries++;
             KeAcquireSpinLockAtDpcLevel(&I2c->Lock);
             Expired = TegraI2cExpire(I2c, KeQueryInterruptTime());
             KeReleaseSpinLockFromDpcLevel(&I2c->Lock);
@@ -373,7 +374,7 @@ static NTSTATUS One(PTEGRAI2C I2c, PTEGRAI2C_TARGET Target, SPB_TRANSFER_DIRECTI
 
 static NTSTATUS Run(PTEGRAI2C I2c, PTEGRAI2C_TARGET Target, REQUEST *Request)
 {
-    TegraI2cRunSequence(I2c, Target, Request, Request->Count);
+    TegraI2cRunSequence((WDFDEVICE)I2c, (SPBTARGET)Target, (SPBREQUEST)Request, Request->Count);
     Pump(I2c);
     return Request->Status;
 }
@@ -383,13 +384,22 @@ int main(void)
     TEGRAI2C I2c;
     TEGRAI2C_TARGET Target = { 0x2C, 0, 400000 };
     static UCHAR Command[2] = { 0x01, 0x00 }, Report[30], Big[5000];
-    MDL WriteMdl = { NULL, Command, 2 };
-    MDL ReadTail = { NULL, Report + 7, 23 };
-    MDL ReadHead = { &ReadTail, Report, 7 };
-    MDL BigMdl = { NULL, Big, sizeof(Big) };
+    MDL WriteMdl = BUFFER_MDL(NULL, Command, 2);
+    MDL ReadTail = BUFFER_MDL(NULL, Report + 7, 23);
+    MDL ReadHead = BUFFER_MDL(&ReadTail, Report, 7);
+    MDL BigMdl = BUFFER_MDL(NULL, Big, sizeof(Big));
     const TEGRAI2C_PERIPHERAL *Peripheral;
     NTSTATUS Status;
     ULONG Index;
+    KIRQL Irql;
+
+    HostWdfSet(WdfObjectGetTypedContextWorker, GetTypedContext);
+    HostWdfSet(WdfTimerStart, TimerStart);
+    HostWdfSet(WdfTimerStop, TimerStop);
+    HostWdfSet(WdfRequestSetInformation, SetInformation);
+    SpbFunctions[SpbRequestGetTransferParametersTableIndex] = (SPBFUNC)GetTransferParameters;
+    SpbFunctions[SpbRequestCompleteTableIndex] = (SPBFUNC)CompleteRequest;
+    KeRaiseIrql(DISPATCH_LEVEL, &Irql);
 
     Scenario = "controller table";
     Peripheral = TegraI2cPeripheralOf(0x7000C000);
@@ -562,7 +572,7 @@ int main(void)
 
         Reset(&I2c, 0x7000C400);
         Stuck = 1;
-        TegraI2cRunSequence(&I2c, &Target, &Request, 1);
+        TegraI2cRunSequence((WDFDEVICE)&I2c, (SPBTARGET)&Target, (SPBREQUEST)&Request, 1);
         Check(Stalls == 0, "the processor is not held while the controller works");
         Check(Request.Status == -1 && I2c.State == TegraI2cActive, "the request stays pending");
         Check(TimerStarts == 1 && TimerUs >= TEGRAI2C_TIMEOUT_BASE_US, "a timeout is armed");
@@ -577,7 +587,7 @@ int main(void)
 
         Reset(&I2c, 0x7000C400);
         Stuck = 1;
-        TegraI2cRunSequence(&I2c, &Target, &Request, 1);
+        TegraI2cRunSequence((WDFDEVICE)&I2c, (SPBTARGET)&Target, (SPBREQUEST)&Request, 1);
         KeAcquireSpinLockAtDpcLevel(&I2c.Lock);
         Check(!TegraI2cExpire(&I2c, I2c.Deadline - 1) && I2c.State == TegraI2cActive && InterruptMask != 0,
               "before the deadline");
@@ -596,7 +606,7 @@ int main(void)
         Reset(&I2c, 0x7000C000);
         Stuck = 1;
         Start = KeQueryInterruptTime();
-        TegraI2cRunSequence(&I2c, &Target, &Request, 1);
+        TegraI2cRunSequence((WDFDEVICE)&I2c, (SPBTARGET)&Target, (SPBREQUEST)&Request, 1);
         KeAcquireSpinLockAtDpcLevel(&I2c.Lock);
         Check(!TegraI2cExpire(&I2c, Start + 625000) && I2c.State == TegraI2cActive, "still waiting after 62.5 ms");
         Check(!TegraI2cExpire(&I2c, Start + 1000000) && I2c.State == TegraI2cActive, "still waiting after 100 ms");
@@ -643,7 +653,7 @@ int main(void)
     {
         static UCHAR Descriptor[2339];
         REQUEST Request = { 1, { { 0, SpbTransferDirectionFromDevice, sizeof(Descriptor), 0 } }, { NULL }, -1, 0 };
-        MDL DescriptorMdl = { NULL, Descriptor, sizeof(Descriptor) };
+        MDL DescriptorMdl = BUFFER_MDL(NULL, Descriptor, sizeof(Descriptor));
 
         Request.Mdl[0] = &DescriptorMdl;
         Reset(&I2c, 0x7000C000);
@@ -677,7 +687,7 @@ int main(void)
         ConcurrentIsr = 1;
         Status = Run(&I2c, &Target, &Request);
         Check(Status == STATUS_SUCCESS && Request.Information == 2, "the interrupt on the other processor is not lost");
-        Check(ExtraTime == 0 && TimerStarts == 1, "completed by the interrupt, not by the timeout");
+        Check(Expiries == 0 && TimerStarts == 1, "completed by the interrupt, not by the timeout");
     }
 
     Scenario = "interrupt controller source";
@@ -690,6 +700,5 @@ int main(void)
         Check(!TegraI2cIctlrSource(32 + 5 * 32, &Offset, &Bit), "past the fifth controller");
     }
 
-    printf("%u checks, 0 failures\n", Checks);
-    return 0;
+    return HOST_CHECK_DONE();
 }

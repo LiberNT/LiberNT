@@ -38,11 +38,7 @@ add_test(NAME lntweb.script COMMAND lntweb_script
     ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/linkedom/linkedom.js ${LNTWEB_DIR}/bootstrap.js ${LNTWEB_LAYOUT})
 
 enable_language(CXX)
-add_executable(lntweb_gate gate-test.cpp)
-target_include_directories(lntweb_gate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/shim ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/lntweb)
-target_compile_features(lntweb_gate PRIVATE cxx_std_17)
-target_compile_options(lntweb_gate PRIVATE -Wall -Wextra)
-add_test(NAME lntweb.gate COMMAND lntweb_gate)
+host_c_test(NAME lntweb.gate SOURCE gate-test.cpp COMPONENT explorer)
 
 add_executable(lntweb_limit limit-test.cpp)
 target_include_directories(lntweb_limit PRIVATE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/lntweb)

@@ -17,6 +17,8 @@ tools = [
 [table]
 code = ["*.c", "*.cc", "*.cpp", "*.cxx", "*.h", "*.hpp", "*.hxx", "*.s", "*.S", "*.asm", "*.inc", "*.idl", "*.spec", "*.def", "*.rc"]
 exempt = ["submodules/host-tests/**"]
+dll_after = 5223
+dll = ["dll/**/*.c", "dll/**/*.cc", "dll/**/*.cpp", "dll/**/*.cxx", "dll/**/*.h", "dll/**/*.hpp", "dll/**/*.inl", "dll/**/*.spec"]
 
 [text]
 thanks_pass = "Thanks a lot for the PR, @{author}, really appreciate the work. Everything's in order:"
@@ -48,6 +50,7 @@ Each cell is `checks / failures`. "Before" must show the bug, and the test must 
 table_columns = "The test table needs a `LiberNT before` and a `LiberNT after` column next to Windows 11: the same test, run on LiberNT without your change and with it."
 table_no_windows = "The test table has no Windows 11 column. Add it even when a test cannot run on Windows 11, and write why in that test's cell, for example `n/a (host-native)`."
 table_not_run = "The test table has a cell that was not run: `{cell}`. Run it before asking for a review."
+table_dll = "This change touches the code of a DLL (`{cell}`), but no test in the table has a Windows 11 result. A test program can call a DLL on Windows 11 too: add an API test, run it there, and put `checks / failures` in the Windows 11 column. If that is not possible, write `No Windows 11 test: <reason>`."
 table_no_rows = "The test table has no rows. Add one row for each test you ran."
 table_no_name = "A row of the test table has results but no test. Name the test in the first column."
 table_windows_reason = "The Windows 11 cell of `{cell}` gives no reason. Write why there is no Windows 11 result, for example `n/a (host-native)`."

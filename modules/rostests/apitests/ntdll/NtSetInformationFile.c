@@ -209,6 +209,21 @@ Cleanup:
     CloseHandle(File);
 }
 
+static VOID
+TestShortNameLength(VOID)
+{
+    FILE_NAME_INFORMATION Name = {0};
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+
+    /* The current process pseudo-handle is never a file. Once the buffer
+     * is large enough, the object type check must be reached. */
+    Status = NtSetInformationFile(NtCurrentProcess(), &IoStatus, &Name, sizeof(Name) - 1, FileShortNameInformation);
+    ok_eq_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
+    Status = NtSetInformationFile(NtCurrentProcess(), &IoStatus, &Name, sizeof(Name), FileShortNameInformation);
+    ok_eq_hex(Status, STATUS_OBJECT_TYPE_MISMATCH);
+}
+
 START_TEST(NtSetInformationFile)
 {
     NTSTATUS Status;
@@ -219,6 +234,7 @@ START_TEST(NtSetInformationFile)
     Status = NtSetInformationFile(NULL, NULL, NULL, 0, 0x80000000);
     ok(Status == STATUS_INVALID_INFO_CLASS, "Status = %lx\n", Status);
 
+    TestShortNameLength();
     TestFileAllocationInformation();
     TestFilePositionInformation();
     TestFileBasicInformationTimes();

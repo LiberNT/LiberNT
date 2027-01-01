@@ -17,6 +17,7 @@
 #include <ndk/dbgkfuncs.h>
 #include <ndk/pofuncs.h>
 #include <libernt/subsys/csr/csr.h>
+#include <libernt/subsys/sm/smmsg.h>
 #include <delayloadhandler.h>
 #include <evntprov.h>
 #include <math.h>
@@ -3048,6 +3049,89 @@ ChpeRtlRunOnceExecuteOnce(PRTL_RUN_ONCE RunOnce, PRTL_RUN_ONCE_INIT_FN InitFn, P
     return RtlRunOnceExecuteOnce(RunOnce, InitFn, Parameter, Context);
 }
 
+NTSTATUS CDECL
+ChpeRtlInitializeSidEx(PSID Sid, PSID_IDENTIFIER_AUTHORITY IdentifierAuthority, UCHAR SubAuthorityCount, ...)
+{
+    va_list Arguments;
+    NTSTATUS Status;
+    ULONG Index;
+
+    Status = RtlInitializeSid(Sid, IdentifierAuthority, SubAuthorityCount);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wvarargs"
+#endif
+    va_start(Arguments, SubAuthorityCount);
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+    for (Index = 0; Index < SubAuthorityCount; Index++)
+        *RtlSubAuthoritySid(Sid, Index) = va_arg(Arguments, ULONG);
+    va_end(Arguments);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI RtlConnectToSm(PUNICODE_STRING SbApiPortName, HANDLE SbApiPort, ULONG ImageType, PHANDLE SmApiPort);
+NTSTATUS NTAPI RtlSendMsgToSm(HANDLE SmApiPort, PSM_API_MSG SmApiMsg);
+
+NTSTATUS NTAPI
+ChpeRtlConnectToSm(PUNICODE_STRING SbApiPortName, HANDLE SbApiPort, ULONG ImageType, PHANDLE SmApiPort)
+{
+    return RtlConnectToSm(SbApiPortName, SbApiPort, ImageType, SmApiPort);
+}
+
+NTSTATUS NTAPI
+ChpeRtlSendMsgToSm(HANDLE SmApiPort, PSM_API_MSG SmApiMsg)
+{
+    return RtlSendMsgToSm(SmApiPort, SmApiMsg);
+}
+
+#define CHPE_USER_PFN_DEFWINDOWPROC 4
+#define CHPE_USER_PFN_DIALOGWNDPROC 10
+
+/* The procedures belong to ARM64EC user32, which native code cannot call through a checked pointer. */
+static LRESULT
+ChpepCallUserProcedure(BOOLEAN Unicode, ULONG Index, HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    const VOID *ClientA;
+    const VOID *ClientW;
+    const VOID *ClientWorker;
+    WNDPROC Procedure;
+
+    if (!NT_SUCCESS(RtlRetrieveNtUserPfn(&ClientA, &ClientW, &ClientWorker)))
+        return 0;
+
+    Procedure = (WNDPROC)(ULONG_PTR)((const ULONG64 *)(Unicode ? ClientW : ClientA))[Index];
+    return Procedure ? Procedure(Window, Message, wParam, lParam) : 0;
+}
+
+LRESULT NTAPI
+ChpeNtdllDefWindowProc_A(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return ChpepCallUserProcedure(FALSE, CHPE_USER_PFN_DEFWINDOWPROC, Window, Message, wParam, lParam);
+}
+
+LRESULT NTAPI
+ChpeNtdllDefWindowProc_W(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return ChpepCallUserProcedure(TRUE, CHPE_USER_PFN_DEFWINDOWPROC, Window, Message, wParam, lParam);
+}
+
+LRESULT NTAPI
+ChpeNtdllDialogWndProc_A(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return ChpepCallUserProcedure(FALSE, CHPE_USER_PFN_DIALOGWNDPROC, Window, Message, wParam, lParam);
+}
+
+LRESULT NTAPI
+ChpeNtdllDialogWndProc_W(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return ChpepCallUserProcedure(TRUE, CHPE_USER_PFN_DIALOGWNDPROC, Window, Message, wParam, lParam);
+}
+
 NTSTATUS NTAPI
 ChpeRtlUTF8ToUnicodeN(PWSTR UnicodeStringDestination, ULONG UnicodeStringMaxByteCount, PULONG UnicodeStringActualByteCount, PCCH UTF8StringSource, ULONG UTF8StringByteCount)
 {
@@ -3534,86 +3618,6 @@ CHPE_AUTO_NATIVE_ALIAS(SetTimer)
 #undef CHPE_AUTO_NATIVE_ALIAS
 
 #include "chpebridge_generated.inc"
-
-ULONG NTAPI ChpeRtlReleaseMemoryStream(struct IStream *This);
-
-static struct IStreamVtbl ChpeRtlMemoryStreamVtbl =
-{
-    ChpeAutoRtlQueryInterfaceMemoryStream,
-    ChpeAutoRtlAddRefMemoryStream,
-    ChpeRtlReleaseMemoryStream,
-    ChpeAutoRtlReadMemoryStream,
-    ChpeAutoRtlWriteMemoryStream,
-    ChpeAutoRtlSeekMemoryStream,
-    ChpeAutoRtlSetMemoryStreamSize,
-    ChpeAutoRtlCopyMemoryStreamTo,
-    ChpeAutoRtlCommitMemoryStream,
-    ChpeAutoRtlRevertMemoryStream,
-    ChpeAutoRtlLockMemoryStreamRegion,
-    ChpeAutoRtlUnlockMemoryStreamRegion,
-    ChpeAutoRtlStatMemoryStream,
-    ChpeAutoRtlCloneMemoryStream,
-};
-
-static struct IStreamVtbl ChpeRtlOutOfProcessMemoryStreamVtbl =
-{
-    ChpeAutoRtlQueryInterfaceMemoryStream,
-    ChpeAutoRtlAddRefMemoryStream,
-    ChpeRtlReleaseMemoryStream,
-    ChpeAutoRtlReadOutOfProcessMemoryStream,
-    ChpeAutoRtlWriteMemoryStream,
-    ChpeAutoRtlSeekMemoryStream,
-    ChpeAutoRtlSetMemoryStreamSize,
-    ChpeAutoRtlCopyMemoryStreamTo,
-    ChpeAutoRtlCommitMemoryStream,
-    ChpeAutoRtlRevertMemoryStream,
-    ChpeAutoRtlLockMemoryStreamRegion,
-    ChpeAutoRtlUnlockMemoryStreamRegion,
-    ChpeAutoRtlStatMemoryStream,
-    ChpeAutoRtlCloneMemoryStream,
-};
-
-VOID NTAPI
-ChpeRtlInitMemoryStream(PRTL_MEMORY_STREAM Stream)
-{
-    RtlInitMemoryStream(Stream);
-    Stream->Vtbl = &ChpeRtlMemoryStreamVtbl;
-}
-
-VOID NTAPI
-ChpeRtlInitOutOfProcessMemoryStream(PRTL_MEMORY_STREAM Stream)
-{
-    static PVOID FinalRelease;
-    ANSI_STRING Name = RTL_CONSTANT_STRING("RtlFinalReleaseOutOfProcessMemoryStream");
-    PVOID BridgeBase = NULL;
-    PVOID Export = NULL;
-
-    RtlInitOutOfProcessMemoryStream(Stream);
-    Stream->Vtbl = &ChpeRtlOutOfProcessMemoryStreamVtbl;
-
-    if (FinalRelease == NULL &&
-        NT_SUCCESS(LdrGetDllHandle(NULL, NULL, (PUNICODE_STRING)&ChpeBridgeNtdllName, &BridgeBase)) &&
-        NT_SUCCESS(LdrGetProcedureAddress(BridgeBase, &Name, 0, &Export)))
-    {
-        FinalRelease = Export;
-    }
-
-    Stream->FinalRelease = FinalRelease ? (PRTL_MEMORY_STREAM_FINAL_RELEASE_ROUTINE)FinalRelease :
-                                          ChpeAutoRtlFinalReleaseOutOfProcessMemoryStream;
-}
-
-ULONG NTAPI
-ChpeRtlReleaseMemoryStream(struct IStream *This)
-{
-    PRTL_MEMORY_STREAM Stream = CONTAINING_RECORD(This, RTL_MEMORY_STREAM, Vtbl);
-    LONG Result;
-
-    Result = InterlockedDecrement(&Stream->RefCount);
-    if (Result == 0 && Stream->FinalRelease)
-        Stream->FinalRelease(Stream);
-
-    return Result;
-}
 
 #define CHPE_PARAMS_0 VOID
 #define CHPE_PARAMS_1 ULONG_PTR a0

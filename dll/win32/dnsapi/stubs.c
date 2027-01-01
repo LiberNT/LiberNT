@@ -856,6 +856,7 @@ QueryDnsServerList(PCWSTR AdapterName, PIP4_ARRAY Output, PDWORD OutputLength)
     if (!Servers.Count)
     {
         HeapFree(GetProcessHeap(), 0, Servers.Addresses);
+        *OutputLength = 0;
         return DNS_ERROR_NO_DNS_SERVERS;
     }
 
@@ -1067,17 +1068,9 @@ QuerySearchList(PCWSTR AdapterName, PVOID Buffer, PDWORD BufferLength)
     return ERROR_SUCCESS;
 }
 
-DNS_STATUS WINAPI
-DnsQueryConfig(DNS_CONFIG_TYPE Config,
-               DWORD Flag,
-               PWSTR pwsAdapterName,
-               PVOID pReserved,
-               PVOID pBuffer,
-               PDWORD pBufferLength)
+static DNS_STATUS
+QueryConfigToBuffer(DNS_CONFIG_TYPE Config, PWSTR pwsAdapterName, PVOID pBuffer, PDWORD pBufferLength)
 {
-    UNREFERENCED_PARAMETER(Flag);
-    UNREFERENCED_PARAMETER(pReserved);
-
     if (Config == DnsConfigDnsServerList)
         return QueryDnsServerList(pwsAdapterName, pBuffer, pBufferLength);
     if (Config == DnsConfigDnsServersUnspec)
@@ -1091,6 +1084,53 @@ DnsQueryConfig(DNS_CONFIG_TYPE Config,
 
     UNIMPLEMENTED;
     return ERROR_INVALID_PARAMETER;
+}
+
+DNS_STATUS WINAPI
+DnsQueryConfig(DNS_CONFIG_TYPE Config,
+               DWORD Flag,
+               PWSTR pwsAdapterName,
+               PVOID pReserved,
+               PVOID pBuffer,
+               PDWORD pBufferLength)
+{
+    DWORD Length = 0;
+    DNS_STATUS Status;
+    PVOID Data;
+
+    UNREFERENCED_PARAMETER(pReserved);
+
+    if (!(Flag & DNS_CONFIG_FLAG_ALLOC) || !pBuffer || !pBufferLength)
+        return QueryConfigToBuffer(Config, pwsAdapterName, pBuffer, pBufferLength);
+
+    Status = QueryConfigToBuffer(Config, pwsAdapterName, NULL, &Length);
+    if (Status != ERROR_SUCCESS)
+    {
+        if (Status == DNS_ERROR_NO_DNS_SERVERS)
+            *pBufferLength = 0;
+        return Status;
+    }
+    if (*pBufferLength < sizeof(PVOID))
+    {
+        *pBufferLength = sizeof(PVOID);
+        return ERROR_MORE_DATA;
+    }
+
+    do
+    {
+        Data = LocalAlloc(LMEM_FIXED, Length);
+        if (!Data)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        Status = QueryConfigToBuffer(Config, pwsAdapterName, Data, &Length);
+        if (Status != ERROR_SUCCESS)
+            LocalFree(Data);
+    } while (Status == ERROR_MORE_DATA);
+
+    if (Status == ERROR_SUCCESS)
+        *(PVOID *)pBuffer = Data;
+    if (Status == ERROR_SUCCESS || Status == DNS_ERROR_NO_DNS_SERVERS)
+        *pBufferLength = Length;
+    return Status;
 }
 
 DNS_STATUS WINAPI

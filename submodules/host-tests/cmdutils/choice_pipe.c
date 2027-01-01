@@ -5,79 +5,91 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <stdio.h>
+#include <hostcrt.h>
+#include "base/applications/cmdutils/choice/choice.c"
+#include <hostcheck.h>
 
-typedef uint32_t DWORD, ULONG;
-typedef uint64_t ULONGLONG;
-typedef int HANDLE;
-enum { FALSE, TRUE };
-enum { FILE_TYPE_DISK = 1, FILE_TYPE_PIPE = 3 };
-enum { WAIT_OBJECT_0 = 0, WAIT_TIMEOUT = 258 };
-#define INFINITE UINT32_MAX
-#define _In_
-#define GetStdHandle(id) InputType
-#define GetFileType(input) (input)
-#define GetConsoleMode(input, mode) FALSE
-#define SetConsoleCtrlHandler(handler, add) ((void)0)
-#define SetConsoleMode(input, mode) ((void)0)
-#define ReadConsoleKey(input, timeout) 0
-#define GetTickCount64() 0
-#define CreateThread(sa, size, proc, arg, flags, id) (Pending = (arg), 1)
-#define WaitForSingleObject(thread, timeout) WaitForReader(timeout)
-#define CloseHandle(thread) ((void)0)
-#define Sleep(time) ((void)(time))
-#define FindKey(key) 2
+#define INPUT ((HANDLE)(ULONG_PTR)7)
+#define THREAD ((HANDLE)(ULONG_PTR)8)
 
-static HANDLE InputType;
-static void *Pending;
-static unsigned Answers;
-static DWORD ReadFileKeys(void *Parameter);
-static DWORD WaitForReader(DWORD Timeout);
+static DWORD InputType;
+static LPTHREAD_START_ROUTINE Routine;
+static PVOID Pending;
+static unsigned Reads, Threads;
 
-#include "choice_pipe.h"
+HANDLE WINAPI GetStdHandle(DWORD Id) { HOST_CHECK(Id == STD_INPUT_HANDLE); return INPUT; }
+DWORD WINAPI GetFileType(HANDLE File) { HOST_CHECK(File == INPUT); return InputType; }
+BOOL WINAPI GetConsoleMode(HANDLE Handle, LPDWORD Mode) { return FALSE; }
+ULONGLONG WINAPI GetTickCount64(void) { return 0; }
+VOID WINAPI Sleep(DWORD Time) { }
+UINT WINAPI GetOEMCP(void) { return 437; }
+BOOL WINAPI IsDBCSLeadByteEx(UINT Page, BYTE Byte) { return FALSE; }
 
-static DWORD
-ReadFileKeys(void *Parameter)
+BOOL WINAPI
+ReadFile(HANDLE File, LPVOID Buffer, DWORD Size, LPDWORD Read, LPOVERLAPPED Overlapped)
 {
-    PKEY_READER Reader = Parameter;
+    static const CHAR Answer[] = "?y";
 
-    ++Answers;
-    Reader->Choice = 1;
-    return 0;
+    HOST_CHECK(File == INPUT && Size == 1 && Reads < 2);
+    *(CHAR *)Buffer = Answer[Reads++];
+    *Read = 1;
+    return TRUE;
 }
 
-static DWORD
-WaitForReader(DWORD Timeout)
+INT WINAPI
+MultiByteToWideChar(UINT Page, DWORD Flags, LPCSTR Text, INT Length, LPWSTR Buffer, INT Capacity)
 {
+    HOST_CHECK(Page == CP_OEMCP && Length == 1 && Capacity == 1);
+    *Buffer = (UCHAR)*Text;
+    return 1;
+}
+
+HANDLE WINAPI
+CreateThread(LPSECURITY_ATTRIBUTES Security, SIZE_T Stack, LPTHREAD_START_ROUTINE Start, LPVOID Parameter, DWORD Flags, LPDWORD Id)
+{
+    ++Threads;
+    Routine = Start;
+    Pending = Parameter;
+    return THREAD;
+}
+
+DWORD WINAPI
+WaitForSingleObject(HANDLE Object, DWORD Timeout)
+{
+    HOST_CHECK(Object == THREAD);
     if (Timeout != INFINITE)
         return WAIT_TIMEOUT;
-    ReadFileKeys(Pending);
+    Routine(Pending);
     return WAIT_OBJECT_0;
 }
 
-static int
-CheckAnswer(HANDLE Type, DWORD Timeout, ULONG Expected, unsigned Count)
+BOOL WINAPI
+CloseHandle(HANDLE Object)
+{
+    HOST_CHECK(Object == THREAD && Threads);
+    --Threads;
+    return TRUE;
+}
+
+static void
+CheckAnswer(DWORD Type, DWORD Timeout, ULONG Expected, unsigned Count)
 {
     ULONG Choice;
 
     InputType = Type;
-    Answers = 0;
+    Reads = 0;
     Choice = ReadKey(Timeout);
-    if (Choice == Expected && Answers == Count)
-        return 0;
-    fprintf(stderr, "Input %d, timeout %u: choice %u, answers %u, expected %u and %u\n",
-            Type, Timeout, Choice, Answers, Expected, Count);
-    return 1;
+    HOST_CHECK_MSG(Choice == Expected && Reads == Count && !Threads, "input %u, timeout %u: choice %u after %u reads, %u threads",
+                   (unsigned)Type, (unsigned)Timeout, (unsigned)Choice, Reads, Threads);
 }
 
 int main(void)
 {
-    int Failures = 0;
-
-    Failures += CheckAnswer(FILE_TYPE_PIPE, 1000, 1, 1);
-    Failures += CheckAnswer(FILE_TYPE_PIPE, 0, 2, 0);
-    Failures += CheckAnswer(FILE_TYPE_DISK, 1000, 2, 0);
-    Failures += CheckAnswer(FILE_TYPE_PIPE, INFINITE, 1, 1);
-    return Failures != 0;
+    Options[OptionDefault].Value = L"N";
+    CheckAnswer(FILE_TYPE_PIPE, 1000, 1, 2);
+    CheckAnswer(FILE_TYPE_PIPE, 0, 2, 0);
+    CheckAnswer(FILE_TYPE_DISK, 1000, 2, 0);
+    CheckAnswer(FILE_TYPE_PIPE, INFINITE, 1, 2);
+    CheckAnswer(FILE_TYPE_DISK, INFINITE, 1, 2);
+    return HOST_CHECK_DONE();
 }

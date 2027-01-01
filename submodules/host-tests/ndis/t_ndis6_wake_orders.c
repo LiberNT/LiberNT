@@ -217,7 +217,11 @@ NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESS
     (void)Reason; (void)Mode; (void)Alertable; (void)Timeout;
     Point();
     if (Object == &Ext.WakePolicyMutex)
+    {
+        HOST_CHECK(KeReadStateMutex(&Ext.WakePolicyMutex) == 1);
+        Ext.WakePolicyMutex.Header.SignalState = 0;
         return STATUS_SUCCESS;
+    }
     HOST_CHECK(Object == &Ext.WakeIdleEvent);
     Depth += 2;
     while (!KeReadStateEvent(&Ext.WakeIdleEvent))

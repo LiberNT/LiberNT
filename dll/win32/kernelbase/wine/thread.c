@@ -414,10 +414,17 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetThreadContext( HANDLE thread, const CONTEXT *co
 HRESULT WINAPI DECLSPEC_HOTPATCH SetThreadDescription( HANDLE thread, PCWSTR description )
 {
     THREAD_NAME_INFORMATION info;
+#ifdef __LIBERNT__
+    NTSTATUS status;
+#else
     int length;
+#endif
 
     TRACE( "(%p, %s)\n", thread, debugstr_w( description ));
 
+#ifdef __LIBERNT__
+    if ((status = RtlInitUnicodeStringEx( &info.ThreadName, description ))) return HRESULT_FROM_NT(status);
+#else
     length = description ? lstrlenW( description ) * sizeof(WCHAR) : 0;
 
     if (length > USHRT_MAX)
@@ -425,6 +432,7 @@ HRESULT WINAPI DECLSPEC_HOTPATCH SetThreadDescription( HANDLE thread, PCWSTR des
 
     info.ThreadName.Length = info.ThreadName.MaximumLength = length;
     info.ThreadName.Buffer = (WCHAR *)description;
+#endif
 
     return HRESULT_FROM_NT(NtSetInformationThread( thread, ThreadNameInformation, &info, sizeof(info) ));
 }
@@ -688,6 +696,11 @@ BOOL WINAPI DECLSPEC_HOTPATCH SwitchToThread(void)
  */
 BOOL WINAPI DECLSPEC_HOTPATCH TerminateThread( HANDLE handle, DWORD exit_code )
 {
+    if (!handle)
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return FALSE;
+    }
     return set_ntstatus( NtTerminateThread( handle, exit_code ));
 }
 
@@ -722,7 +735,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH TlsAlloc(void)
                 index += TLS_MINIMUM_AVAILABLE;
             }
         }
-        else SetLastError( ERROR_NO_MORE_ITEMS );
+        else SetLastError( ERROR_NOT_ENOUGH_MEMORY );
     }
     RtlReleasePebLock();
     return index;

@@ -1,8 +1,11 @@
 /*
- * PROJECT:     ReactOS Win32 Base API
+ * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     GetOverlappedResultEx
  * COPYRIGHT:   Adapted from Wine dlls/kernelbase/file.c
+ *              Copyright 1993 John Burton
+ *              Copyright 1996, 2004 Alexandre Julliard
+ *              Copyright 2008 Jeff Zaroyko
  */
 
 #include "k32_api.h"
