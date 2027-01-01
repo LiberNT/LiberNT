@@ -23,7 +23,7 @@ static void TestCodePages(void)
     } Tests[] =
     {
         { 0x409, 1252 }, { 0x411, 932 }, { 0x412, 949 }, { 0x804, 936 }, { 0x404, 950 }, { 0x419, 1251 },
-        { 0x408, 1253 }, { 0x401, 1256 }, { 0x40d, 1255 }, { 0x41e, 874 }, { 0x439, 65001 }, { 0x42a, 1258 }
+        { 0x408, 1253 }, { 0x401, 1256 }, { 0x40d, 1255 }, { 0x41e, 874 }, { 0x439, 0 }, { 0x42a, 1258 }
     };
     UINT (WINAPI *LayoutCodePage)(LANGID) = EXPORT("GetKeyboardLayoutCP");
     DWORD Default = 0;

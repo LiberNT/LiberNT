@@ -124,7 +124,7 @@ UINT WINAPI GetKeyboardLayoutCP(LANGID Language)
     if (!GetLocaleInfoW(MAKELCID(Language, SORT_DEFAULT), LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
                         (WCHAR *)&CodePage, sizeof(CodePage) / sizeof(WCHAR)))
         return 0;
-    return CodePage ? CodePage : CP_UTF8;
+    return CodePage;
 }
 
 BOOL WINAPI ImmLoadLayout(HKL Layout, IMEINFOEX *Info)
