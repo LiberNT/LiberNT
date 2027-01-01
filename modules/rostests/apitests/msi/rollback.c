@@ -102,6 +102,51 @@ InRoot(PCWSTR Name)
 }
 
 static BOOL
+CreateFolder(PCWSTR Name)
+{
+    return CreateDirectoryW(InRoot(Name), NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+}
+
+static BOOL
+RemoveProduct(void)
+{
+    UINT Error = MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+
+    ok(Error == ERROR_SUCCESS || Error == ERROR_UNKNOWN_PRODUCT, "Cannot remove the product: %u\n", Error);
+    return Error == ERROR_SUCCESS || Error == ERROR_UNKNOWN_PRODUCT;
+}
+
+static BOOL
+IsMissing(void)
+{
+    return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+}
+
+static BOOL
+MakeWritable(PCWSTR Name)
+{
+    return SetFileAttributesW(InRoot(Name), FILE_ATTRIBUTE_NORMAL) || IsMissing();
+}
+
+static BOOL
+IsElevated(void)
+{
+    TOKEN_ELEVATION Elevation = { 0 };
+    HANDLE Token;
+    DWORD Size;
+    BOOL Result;
+
+    Result = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token);
+    ok(Result, "OpenProcessToken failed with %lu\n", GetLastError());
+    if (!Result)
+        return FALSE;
+    Result = GetTokenInformation(Token, TokenElevation, &Elevation, sizeof(Elevation), &Size);
+    ok(Result, "GetTokenInformation failed with %lu\n", GetLastError());
+    CloseHandle(Token);
+    return Result && Elevation.TokenIsElevated;
+}
+
+static BOOL
 CreatePackage(void)
 {
     MSIHANDLE Database, Summary;
@@ -186,7 +231,7 @@ SetOldFile(PCSTR Text, const FILETIME *Time)
 }
 
 static void
-CheckOldFile(const FILETIME *Time)
+CheckOldFile(const FILETIME *Time, BOOL CheckCreation)
 {
     WIN32_FILE_ATTRIBUTE_DATA Data;
 
@@ -195,7 +240,10 @@ CheckOldFile(const FILETIME *Time)
     ok((Data.dwFileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN)) == (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN),
        "old.txt has attributes %lx\n", Data.dwFileAttributes);
     ok(!CompareFileTime(&Data.ftLastWriteTime, Time), "old.txt has another write time\n");
-    ok(!CompareFileTime(&Data.ftCreationTime, Time), "old.txt has another creation time\n");
+    if (!CheckCreation)
+        skip("Windows does not restore the creation time here for an administrator\n");
+    else
+        ok(!CompareFileTime(&Data.ftCreationTime, Time), "old.txt has another creation time\n");
 }
 
 static BOOL
@@ -228,6 +276,8 @@ CheckBackups(void)
     WCHAR Path[MAX_PATH], Left[MAX_PATH] = L"";
     HANDLE Find;
 
+    if (!is_reactos())
+        return;
     GetVolumePathNameW(Root, Path, _countof(Path));
     StringCchCatW(Path, _countof(Path), L"Config.Msi.*");
     Find = FindFirstFileW(Path, &Data);
@@ -313,83 +363,21 @@ TakeBackups(PCSTR Expected)
     return Count;
 }
 
-/* The rollback cannot write to old.txt and same.txt. The package has another old.txt with the same size and time. */
 static void
-TestLockedFiles(PCWSTR Package, const FILETIME *Time)
+TestFailedInstall(PCWSTR Package, const FILETIME *Time)
 {
-    static const PCWSTR Names[] = { L"target\\old.txt", L"target\\same.txt", L"source\\old.txt", L"source\\same.txt" };
-    static const PCSTR Texts[] = { "my file", "same", "package", "same" };
-    WIN32_FILE_ATTRIBUTE_DATA Data;
-    WCHAR Folder[MAX_PATH];
-    INSTALLUI_HANDLERW Handler;
-    UINT i;
+    BOOL Ready;
 
-    CreateDirectoryW(InRoot(L"target"), NULL);
-    for (i = 0; i < _countof(Names); i++)
-    {
-        SetFileAttributesW(InRoot(Names[i]), FILE_ATTRIBUTE_NORMAL);
-        ok(WriteText(Names[i], Texts[i]) && SetTime(Names[i], Time), "Cannot create %ls\n", Names[i]);
-    }
-    ok(WriteText(L"source\\sub\\new.txt", "package"), "Cannot create the source\n");
-
-    Handler = MsiSetExternalUIW(LockFiles, INSTALLLOGMODE_ACTIONSTART, NULL);
-    ok_int(MsiInstallProductW(Package, L"REINSTALLMODE=amus FAIL=1"), ERROR_INSTALL_FAILURE);
-    MsiSetExternalUIW(Handler, 0, NULL);
-    ok(LockedOld != INVALID_HANDLE_VALUE && LockedSame != INVALID_HANDLE_VALUE, "The files were not locked\n");
-
-    CheckText("locked", L"target\\old.txt", "package");
-    CheckText("locked", L"target\\same.txt", "same");
-    ZeroMemory(&Data, sizeof(Data));
-    ok(GetFileAttributesExW(InRoot(L"target\\old.txt"), GetFileExInfoStandard, &Data) && Data.nFileSizeLow == 7 &&
-       !CompareFileTime(&Data.ftLastWriteTime, Time), "old.txt has another size or time\n");
-    if (LockedOld != INVALID_HANDLE_VALUE)
-        CloseHandle(LockedOld);
-    if (LockedSame != INVALID_HANDLE_VALUE)
-        CloseHandle(LockedSame);
-    GetVolumePathNameW(Root, Folder, _countof(Folder));
-    StringCchCatW(Folder, _countof(Folder), L"Config.Msi");
-    if (GetFileAttributesW(Folder) != INVALID_FILE_ATTRIBUTES)
-    {
-        skip("Windows has its own backup folder, which users cannot open\n");
-    }
-    else
-    {
-        ok_int(TakeBackups("my file"), 1);
-        ok_int(TakeBackups("same"), 0);
-    }
-    CheckBackups();
-}
-
-START_TEST(rollback)
-{
-    static const PCWSTR Files[] =
-    {
-        L"target\\old.txt", L"target\\same.txt", L"target\\sub\\new.txt", L"target\\gone.txt", L"target\\later.txt",
-        L"target\\packed.txt", L"source\\files.cab",
-        L"source\\old.txt", L"source\\same.txt", L"source\\sub\\new.txt", L"source\\package.msi"
-    };
-    static const PCWSTR Folders[] = { L"target\\sub", L"target", L"source\\sub", L"source", L"" };
-    static const FILETIME Time = { 0x9A2B4000, 0x01D5C0F5 };
-    WCHAR Package[MAX_PATH];
-    INSTALLUILEVEL Level;
-    UINT i;
-
-    GetTempPathW(_countof(Root), Root);
-    StringCchCatW(Root, _countof(Root), L"msi_rollback\\");
-    for (i = _countof(Folders); i-- > 1;)
-        CreateDirectoryW(InRoot(Folders[i]), NULL);
-    StringCchCopyW(Package, _countof(Package), InRoot(L"source\\package.msi"));
-    ok(CreatePackage() && CreateSource(), "Cannot create the package\n");
-    Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
-    ok(SetOldFile("mine", &Time) && WriteText(L"target\\packed.txt", "mine") &&
-       WriteText(L"target\\same.txt", "same") && WriteText(L"target\\gone.txt", "mine") &&
-       WriteText(L"target\\later.txt", "mine"),
-       "Cannot create the files\n");
+    Ready = RemoveProduct() && SetOldFile("mine", Time) && WriteText(L"target\\packed.txt", "mine") &&
+            WriteText(L"target\\same.txt", "same") && WriteText(L"target\\gone.txt", "mine") &&
+            WriteText(L"target\\later.txt", "mine");
+    ok(Ready, "Cannot prepare the failed install\n");
+    if (!Ready)
+        return;
 
     ok_int(MsiInstallProductW(Package, L"REINSTALLMODE=amus FAIL=1"), ERROR_INSTALL_FAILURE);
     CheckText("install failed", L"target\\old.txt", "mine");
-    CheckOldFile(&Time);
+    CheckOldFile(Time, is_reactos() || !IsElevated());
     CheckText("install failed", L"target\\same.txt", "same");
     CheckText("install failed", L"target\\gone.txt", "mine");
     CheckText("install failed", L"target\\later.txt", "mine");
@@ -397,22 +385,38 @@ START_TEST(rollback)
     CheckText("install failed", L"target\\sub\\new.txt", NULL);
     ok(GetFileAttributesW(InRoot(L"target\\sub")) == INVALID_FILE_ATTRIBUTES, "The folder was left behind\n");
     CheckBackups();
-    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+}
 
-    /* The row for WRONG has no file, so DuplicateFiles fails. */
-    CreateDirectoryW(InRoot(L"target"), NULL);
-    SetFileAttributesW(InRoot(L"target\\old.txt"), FILE_ATTRIBUTE_NORMAL);
-    ok(WriteText(L"target\\old.txt", "mine"), "Cannot create the file\n");
+/* The row for WRONG has no file, so DuplicateFiles fails. */
+static void
+TestWrongRow(PCWSTR Package)
+{
+    BOOL Ready;
+
+    Ready = RemoveProduct() && CreateFolder(L"target") && MakeWritable(L"target\\old.txt") &&
+            WriteText(L"target\\old.txt", "mine");
+    ok(Ready, "Cannot prepare the wrong row\n");
+    if (!Ready)
+        return;
+
     ok(MsiInstallProductW(Package, L"REINSTALLMODE=amus WRONG=1") != ERROR_SUCCESS, "The install succeeded\n");
     CheckText("wrong row", L"target\\old.txt", "mine");
     CheckText("wrong row", L"target\\sub\\new.txt", NULL);
     CheckBackups();
-    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+}
 
-    CreateDirectoryW(InRoot(L"target"), NULL);
-    SetFileAttributesW(InRoot(L"target\\old.txt"), FILE_ATTRIBUTE_NORMAL);
-    ok(WriteText(L"target\\old.txt", "mine") && WriteText(L"target\\gone.txt", "mine") && WriteText(L"target\\later.txt", "mine"),
-       "Cannot create the files\n");
+static void
+TestInstall(PCWSTR Package)
+{
+    BOOL Ready;
+
+    Ready = RemoveProduct() && CreateFolder(L"target") && MakeWritable(L"target\\old.txt") &&
+            WriteText(L"target\\old.txt", "mine") && WriteText(L"target\\gone.txt", "mine") &&
+            WriteText(L"target\\later.txt", "mine");
+    ok(Ready, "Cannot prepare the install\n");
+    if (!Ready)
+        return;
+
     ok_int(MsiInstallProductW(Package, L"REINSTALLMODE=amus"), ERROR_SUCCESS);
     CheckText("installed", L"target\\old.txt", "package");
     CheckText("installed", L"target\\same.txt", "same");
@@ -429,30 +433,161 @@ START_TEST(rollback)
     CheckText("uninstalled", L"target\\packed.txt", NULL);
     CheckText("uninstalled", L"target\\sub\\new.txt", NULL);
     CheckBackups();
+}
+
+static void
+TestFailureAfterTheEnd(PCWSTR Package)
+{
+    BOOL Ready;
+
+    Ready = RemoveProduct() && MakeWritable(L"target\\old.txt") &&
+            (DeleteFileW(InRoot(L"target\\old.txt")) || IsMissing());
+    ok(Ready, "Cannot prepare the failure after the end\n");
+    if (!Ready)
+        return;
 
     ok_int(MsiInstallProductW(Package, L"FAILLATE=1"), ERROR_INSTALL_FAILURE);
     CheckText("failed after the end", L"target\\old.txt", "package");
     CheckText("failed after the end", L"target\\sub\\new.txt", "package");
     CheckBackups();
     ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
+}
 
-    ok_int(MsiInstallProductW(Package, NULL), ERROR_SUCCESS);
-    ok(SetOldFile("changed", &Time) && WriteText(L"target\\later.txt", "mine"), "Cannot create the files\n");
-    ok(DeleteFileW(InRoot(L"source\\old.txt")) && DeleteFileW(InRoot(L"source\\sub\\new.txt")), "Cannot delete the source\n");
+static void
+TestFailedUninstall(PCWSTR Package, const FILETIME *Time)
+{
+    BOOL Ready;
+    UINT Error;
+
+    if (!RemoveProduct())
+        return;
+    Error = MsiInstallProductW(Package, NULL);
+    ok_int(Error, ERROR_SUCCESS);
+    if (Error != ERROR_SUCCESS)
+        return;
+    Ready = SetOldFile("changed", Time) && WriteText(L"target\\later.txt", "mine") &&
+            DeleteFileW(InRoot(L"source\\old.txt")) && DeleteFileW(InRoot(L"source\\sub\\new.txt"));
+    ok(Ready, "Cannot prepare the failed uninstall\n");
+    if (!Ready)
+        return;
+
     ok_int(MsiConfigureProductExW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT, L"FAIL=1"), ERROR_INSTALL_FAILURE);
     CheckText("uninstall failed", L"target\\old.txt", "changed");
-    CheckOldFile(&Time);
+    CheckOldFile(Time, TRUE);
     CheckText("uninstall failed", L"target\\packed.txt", "package");
     CheckText("uninstall failed", L"target\\same.txt", "same");
     CheckText("uninstall failed", L"target\\later.txt", "mine");
     CheckText("uninstall failed", L"target\\sub\\new.txt", "package");
     CheckBackups();
+}
 
-    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
-    TestLockedFiles(Package, &Time);
+/* The rollback cannot write to old.txt and same.txt. The package has another old.txt with the same size and time. */
+static void
+TestLockedFiles(PCWSTR Package, const FILETIME *Time)
+{
+    static const PCWSTR Names[] = { L"target\\old.txt", L"target\\same.txt", L"source\\old.txt", L"source\\same.txt" };
+    static const PCSTR Texts[] = { "my file", "same", "package", "same" };
+    WIN32_FILE_ATTRIBUTE_DATA Data;
+    INSTALLUI_HANDLERW Handler;
+    BOOL Ready;
+    UINT i;
 
-    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+    Ready = RemoveProduct() && CreateFolder(L"target");
+    for (i = 0; Ready && i < _countof(Names); i++)
+    {
+        Ready = MakeWritable(Names[i]) && WriteText(Names[i], Texts[i]) && SetTime(Names[i], Time);
+    }
+    Ready = Ready && WriteText(L"source\\sub\\new.txt", "package");
+    ok(Ready, "Cannot prepare the locked files\n");
+    if (!Ready)
+        return;
+
+    Handler = MsiSetExternalUIW(LockFiles, INSTALLLOGMODE_ACTIONSTART, NULL);
+    ok_int(MsiInstallProductW(Package, L"REINSTALLMODE=amus FAIL=1"), ERROR_INSTALL_FAILURE);
+    MsiSetExternalUIW(Handler, 0, NULL);
+    Ready = LockedOld != INVALID_HANDLE_VALUE && LockedSame != INVALID_HANDLE_VALUE;
+    ok(Ready, "The files were not locked\n");
+    if (Ready)
+    {
+        CheckText("locked", L"target\\old.txt", "package");
+        CheckText("locked", L"target\\same.txt", "same");
+        ZeroMemory(&Data, sizeof(Data));
+        ok(GetFileAttributesExW(InRoot(L"target\\old.txt"), GetFileExInfoStandard, &Data) && Data.nFileSizeLow == 7 &&
+           !CompareFileTime(&Data.ftLastWriteTime, Time), "old.txt has another size or time\n");
+    }
+    if (LockedOld != INVALID_HANDLE_VALUE)
+        CloseHandle(LockedOld);
+    if (LockedSame != INVALID_HANDLE_VALUE)
+        CloseHandle(LockedSame);
+    if (!Ready)
+        return;
+    if (is_reactos())
+    {
+        ok_int(TakeBackups("my file"), 1);
+        ok_int(TakeBackups("same"), 0);
+    }
+    CheckBackups();
+}
+
+static void
+DeleteWindowsBackups(void)
+{
+    WIN32_FIND_DATAW Data;
+    WCHAR Path[MAX_PATH];
+    HANDLE Find = FindFirstFileW(InRoot(L"target\\TBM*.tmp"), &Data);
+
+    if (Find == INVALID_HANDLE_VALUE)
+        return;
+    do
+    {
+        StringCchPrintfW(Path, _countof(Path), L"%lstarget\\%ls", Root, Data.cFileName);
+        SetFileAttributesW(Path, FILE_ATTRIBUTE_NORMAL);
+        ok(DeleteFileW(Path), "Cannot delete %ls: %lu\n", Path, GetLastError());
+    } while (FindNextFileW(Find, &Data));
+    FindClose(Find);
+}
+
+START_TEST(rollback)
+{
+    static const PCWSTR Files[] =
+    {
+        L"target\\old.txt", L"target\\same.txt", L"target\\sub\\new.txt", L"target\\gone.txt", L"target\\later.txt",
+        L"target\\packed.txt", L"source\\files.cab",
+        L"source\\old.txt", L"source\\same.txt", L"source\\sub\\new.txt", L"source\\package.msi"
+    };
+    static const PCWSTR Folders[] = { L"target\\sub", L"target", L"source\\sub", L"source", L"" };
+    static const FILETIME Time = { 0x9A2B4000, 0x01D5C0F5 };
+    WCHAR Package[MAX_PATH];
+    INSTALLUILEVEL Level;
+    BOOL Ready = TRUE;
+    UINT i;
+
+    GetTempPathW(_countof(Root), Root);
+    StringCchCatW(Root, _countof(Root), L"msi_rollback\\");
+    for (i = _countof(Folders); Ready && i-- > 1;)
+        Ready = CreateFolder(Folders[i]);
+    ok(Ready, "Cannot create the folders: %lu\n", GetLastError());
+    StringCchCopyW(Package, _countof(Package), InRoot(L"source\\package.msi"));
+    Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    if (Ready)
+    {
+        Ready = CreatePackage() && CreateSource();
+        ok(Ready, "Cannot create the package\n");
+    }
+    if (Ready)
+    {
+        if (!is_reactos())
+            skip("Windows keeps its backups elsewhere, so they are not checked\n");
+        TestFailedInstall(Package, &Time);
+        TestWrongRow(Package);
+        TestInstall(Package);
+        TestFailureAfterTheEnd(Package);
+        TestFailedUninstall(Package, &Time);
+        TestLockedFiles(Package, &Time);
+        RemoveProduct();
+    }
     MsiSetInternalUI(Level, NULL);
+    DeleteWindowsBackups();
     for (i = 0; i < _countof(Files); i++)
     {
         SetFileAttributesW(InRoot(Files[i]), FILE_ATTRIBUTE_NORMAL);
