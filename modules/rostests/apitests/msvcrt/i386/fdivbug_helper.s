@@ -17,12 +17,12 @@ _call_adj_mem4cw:
     push ebx
     push esi
     push edi
-    sub esp, 40
+    sub esp, 144
 
-    fninit
+    fnsave [esp]
     mov ax, [ebp + 24]
-    mov [esp + 34], ax
-    fldcw [esp + 34]
+    mov [esp + 140], ax
+    fldcw [esp + 140]
     fnclex
     mov esi, [ebp + 12]
     mov edi, [ebp + 8]
@@ -36,18 +36,19 @@ _call_adj_mem4cw:
     mov esp, ebx
     mov [edi + 8], ecx
 
-    fnstenv [esp]
-    mov dx, [esp]
+    fnstenv [esp + 112]
+    mov dx, [esp + 112]
     mov [edi + 12], dx
-    mov dx, [esp + 4]
+    mov dx, [esp + 116]
     mov [edi + 14], dx
-    mov dx, [esp + 8]
+    mov dx, [esp + 120]
     mov [edi + 16], dx
-    mov dx, [esp + 18]
+    mov dx, [esp + 130]
     mov [edi + 18], dx
     fstp qword ptr [edi]
+    frstor [esp]
 
-    add esp, 40
+    add esp, 144
     pop edi
     pop esi
     pop ebx
@@ -62,12 +63,12 @@ _call_adj_mem8cw:
     push ebx
     push esi
     push edi
-    sub esp, 40
+    sub esp, 144
 
-    fninit
+    fnsave [esp]
     mov ax, [ebp + 28]
-    mov [esp + 34], ax
-    fldcw [esp + 34]
+    mov [esp + 140], ax
+    fldcw [esp + 140]
     fnclex
     mov esi, [ebp + 12]
     mov edi, [ebp + 8]
@@ -82,18 +83,19 @@ _call_adj_mem8cw:
     mov esp, ebx
     mov [edi + 8], ecx
 
-    fnstenv [esp]
-    mov dx, [esp]
+    fnstenv [esp + 112]
+    mov dx, [esp + 112]
     mov [edi + 12], dx
-    mov dx, [esp + 4]
+    mov dx, [esp + 116]
     mov [edi + 14], dx
-    mov dx, [esp + 8]
+    mov dx, [esp + 120]
     mov [edi + 16], dx
-    mov dx, [esp + 18]
+    mov dx, [esp + 130]
     mov [edi + 18], dx
     fstp qword ptr [edi]
+    frstor [esp]
 
-    add esp, 40
+    add esp, 144
     pop edi
     pop esi
     pop ebx

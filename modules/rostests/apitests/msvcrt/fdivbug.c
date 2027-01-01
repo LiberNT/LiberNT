@@ -49,6 +49,8 @@ extern void call_adj_mem8cw(struct mem_result *out, FARPROC proc, const u64 *inp
 extern void call_adj_regncw(struct regn_result *out, FARPROC proc, const u64 *inputs, u32 count, u16 control, u32 selector);
 
 #define CW_DEFAULT 0x037f
+#define CW_CALLER 0x027f
+#define D_SEED 0x3ff4000000000000ULL
 #define D_TWO 0x4000000000000000ULL
 #define D_THREE 0x4008000000000000ULL
 #define D_SIX 0x4018000000000000ULL
@@ -72,17 +74,50 @@ Get(const char *Name)
 }
 
 static void
+CheckMemoryCallerState(const char *Name,
+                       const struct x87_probe_state *Before,
+                       const struct x87_probe_state *After)
+{
+    ok(After->control == Before->control,
+       "%s caller control word 0x%x, expected 0x%x\n", Name, After->control, Before->control);
+    ok(After->status == Before->status,
+       "%s caller status word 0x%x, expected 0x%x\n", Name, After->status, Before->status);
+    ok(After->tag == Before->tag,
+       "%s caller tag word 0x%x, expected 0x%x\n", Name, After->tag, Before->tag);
+    ok(After->st0 == Before->st0,
+       "%s caller st(0) 0x%I64x, expected 0x%I64x\n", Name, After->st0, Before->st0);
+}
+
+static void
+SeedMemoryCaller(struct x87_probe_state *Before)
+{
+    static const u64 Seed = D_SEED;
+
+    seed_x87_probe(CW_CALLER, &Seed);
+    probe_x87_state(Before);
+    ok(Before->control == CW_CALLER,
+       "memory caller control word 0x%x, expected 0x%x\n", Before->control, CW_CALLER);
+    ok(Before->st0 == Seed,
+       "memory caller st(0) 0x%I64x, expected 0x%I64x\n", Before->st0, Seed);
+}
+
+static void
 CallMem4(const char *Name, u64 Input, u32 Operand, u64 Expected)
 {
     FARPROC Proc = Get(Name);
     struct mem_result r;
+    struct x87_probe_state Before;
+    struct x87_probe_state After;
 
     if (!Proc)
         return;
     memset(&r, 0, sizeof(r));
     r.control = r.status = r.tag = r.opcode = 0xffff;
     r.esp_delta = 0xdeadbeef;
+    SeedMemoryCaller(&Before);
     call_adj_mem4cw(&r, Proc, &Input, Operand, CW_DEFAULT);
+    probe_x87_state(&After);
+    CheckMemoryCallerState(Name, &Before, &After);
     ok(r.result == Expected, "%s result 0x%I64x, expected 0x%I64x\n", Name, r.result, Expected);
     ok(r.esp_delta == 0, "%s ESP delta %d, expected 0\n", Name, (int)r.esp_delta);
     ok(r.control == CW_DEFAULT, "%s control word 0x%x\n", Name, r.control);
@@ -93,13 +128,18 @@ CallMem8(const char *Name, u64 Input, u64 Operand, u64 Expected)
 {
     FARPROC Proc = Get(Name);
     struct mem_result r;
+    struct x87_probe_state Before;
+    struct x87_probe_state After;
 
     if (!Proc)
         return;
     memset(&r, 0, sizeof(r));
     r.control = r.status = r.tag = r.opcode = 0xffff;
     r.esp_delta = 0xdeadbeef;
+    SeedMemoryCaller(&Before);
     call_adj_mem8cw(&r, Proc, &Input, Operand, CW_DEFAULT);
+    probe_x87_state(&After);
+    CheckMemoryCallerState(Name, &Before, &After);
     ok(r.result == Expected, "%s result 0x%I64x, expected 0x%I64x\n", Name, r.result, Expected);
     ok(r.esp_delta == 0, "%s ESP delta %d, expected 0\n", Name, (int)r.esp_delta);
     ok(r.control == CW_DEFAULT, "%s control word 0x%x\n", Name, r.control);
@@ -108,6 +148,9 @@ CallMem8(const char *Name, u64 Input, u64 Operand, u64 Expected)
 static void
 TestMemoryForms(void)
 {
+    u64 Saved[14];
+
+    save_x87_probe(Saved);
     CallMem4("_adj_fdiv_m16i", D_SIX, 3, D_TWO);
     CallMem4("_adj_fdivr_m16i", D_SIX, 3, D_HALF);
     CallMem4("_adj_fdiv_m32i", D_SIX, 3, D_TWO);
@@ -119,6 +162,7 @@ TestMemoryForms(void)
 
     ok(GetProcAddress(Crt, "_adj_fdiv_m32@4") == NULL, "_adj_fdiv_m32@4 is exported\n");
     ok(GetProcAddress(Crt, "_adj_fdiv_m64@8") == NULL, "_adj_fdiv_m64@8 is exported\n");
+    restore_x87_probe(Saved);
 }
 
 static u64
@@ -199,7 +243,7 @@ TestRegisterForms(void)
     memset(&r, 0, sizeof(r));
     r.control = r.status = r.tag = r.opcode = 0xffff;
     {
-        static const u64 Seed = 0x3ff4000000000000ULL;
+        static const u64 Seed = D_SEED;
         struct x87_probe_state Before;
         struct x87_probe_state After;
         u64 Saved[14];
