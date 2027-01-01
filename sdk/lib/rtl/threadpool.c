@@ -226,6 +226,7 @@ struct queue_timer
     HANDLE event;               /* removal event */
 #ifdef __LIBERNT__
     HANDLE token;               /* token the callback runs with */
+    HANDLE actctx;              /* activation context the callback runs with */
 #endif
 };
 
@@ -303,6 +304,9 @@ struct threadpool_object
     PTP_SIMPLE_CALLBACK     finalization_callback;
     BOOL                    may_run_long;
     HMODULE                 race_dll;
+#ifdef __LIBERNT__
+    HANDLE                  actctx;
+#endif
     TP_CALLBACK_PRIORITY    priority;
     /* information about the group, locked via .group->cs */
     struct list             group_entry;
@@ -693,7 +697,7 @@ static NTSTATUS get_persistent_pool( TP_POOL **out )
 }
 
 static NTSTATUS queue_work_item( PRTL_WORK_ITEM_ROUTINE function, void *context, ULONG flags,
-                                 BOOL native, HANDLE token, BOOL owns_token )
+                                 BOOL native, HANDLE token, BOOL owns_token, HANDLE actctx )
 {
     TP_CALLBACK_ENVIRON environment;
     struct rtl_work_item *item;
@@ -701,6 +705,7 @@ static NTSTATUS queue_work_item( PRTL_WORK_ITEM_ROUTINE function, void *context,
 
     memset( &environment, 0, sizeof(environment) );
     environment.Version = 1;
+    environment.ActivationContext = actctx;
     environment.u.s.LongFunction = (flags & WT_EXECUTELONGFUNCTION) != 0;
     if (flags & WT_EXECUTEINPERSISTENTTHREAD)
     {
@@ -752,7 +757,7 @@ NTSTATUS WINAPI RtlQueueWorkItem( PRTL_WORK_ITEM_ROUTINE function, PVOID context
     TRACE( "%p %p %lu\n", function, context, flags );
 
     if ((status = get_transferred_token( flags, &token ))) return status;
-    status = queue_work_item( function, context, flags, FALSE, token, TRUE );
+    status = queue_work_item( function, context, flags, FALSE, token, TRUE, NULL );
     if (status && token) NtClose( token );
     return status;
 #else
@@ -838,7 +843,8 @@ static DWORD CALLBACK iocp_poller(LPVOID Arg)
             completion->callback   = callback;
             completion->overlapped = overlapped;
             completion->iosb       = iosb;
-            if (queue_work_item( completion_wrapper, completion, WT_EXECUTEDEFAULT, TRUE, NULL, FALSE ))
+            if (queue_work_item( completion_wrapper, completion, WT_EXECUTEDEFAULT, TRUE, NULL, FALSE,
+                                 INVALID_HANDLE_VALUE ))
                 completion_wrapper( completion );
         }
 #else
@@ -958,6 +964,8 @@ static void queue_remove_timer(struct queue_timer *t)
 #ifdef __LIBERNT__
     if (t->token)
         NtClose(t->token);
+    if (t->actctx)
+        RtlReleaseActivationContext(t->actctx);
 #endif
     RtlFreeHeap(GetProcessHeap(), 0, t);
 
@@ -1045,7 +1053,8 @@ static void queue_timer_fire(struct queue_timer *t)
 
     if (t->flags & WT_EXECUTEINTIMERTHREAD)
         flags |= WT_EXECUTEINPERSISTENTTHREAD;
-    if (queue_work_item(timer_callback_wrapper, t, flags, TRUE, t->token, FALSE) != STATUS_SUCCESS)
+    if (queue_work_item(timer_callback_wrapper, t, flags, TRUE, t->token, FALSE,
+                        t->actctx ? t->actctx : INVALID_HANDLE_VALUE) != STATUS_SUCCESS)
         timer_cleanup_callback(t);
 }
 #endif
@@ -1404,6 +1413,7 @@ NTSTATUS WINAPI RtlCreateTimer(HANDLE TimerQueue, HANDLE *NewTimer,
         RtlFreeHeap(GetProcessHeap(), 0, t);
         return status;
     }
+    RtlGetActiveActivationContext(&t->actctx);
 #endif
     status = STATUS_SUCCESS;
     RtlEnterCriticalSection(&q->cs);
@@ -1427,6 +1437,7 @@ NTSTATUS WINAPI RtlCreateTimer(HANDLE TimerQueue, HANDLE *NewTimer,
     {
 #ifdef __LIBERNT__
         if (t->token) NtClose(t->token);
+        if (t->actctx) RtlReleaseActivationContext(t->actctx);
 #endif
         RtlFreeHeap(GetProcessHeap(), 0, t);
     }
@@ -2826,12 +2837,23 @@ static void tp_object_initialize( struct threadpool_object *object, struct threa
             object->priority = environment_v3->CallbackPriority;
             assert( object->priority < ARRAY_SIZE(pool->pools) );
         }
+#ifndef __LIBERNT__
         if (environment->ActivationContext)
             FIXME( "activation context not supported yet\n" );
 
+#endif
         if (environment->u.s.Persistent)
             FIXME( "persistent threads not supported yet\n" );
     }
+
+#ifdef __LIBERNT__
+    if (!environment || !environment->ActivationContext)
+        RtlGetActiveActivationContext( &object->actctx );
+    else if ((HANDLE)environment->ActivationContext != INVALID_HANDLE_VALUE)
+        RtlAddRefActivationContext( object->actctx = (HANDLE)environment->ActivationContext );
+    else
+        object->actctx = NULL;
+#endif
 
     if (object->race_dll)
         LdrAddRefDll( 0, object->race_dll );
@@ -3082,6 +3104,11 @@ static BOOL tp_object_release( struct threadpool_object *object )
 
     tp_threadpool_unlock( object->pool );
 
+#ifdef __LIBERNT__
+    if (object->actctx)
+        RtlReleaseActivationContext( object->actctx );
+#endif
+
     if (object->race_dll)
         LdrUnloadDll( object->race_dll );
 
@@ -3119,6 +3146,9 @@ static void tp_object_execute( struct threadpool_object *object, BOOL wait_threa
     struct io_completion completion;
     struct threadpool *pool = object->pool;
     TP_WAIT_RESULT wait_result = 0;
+#ifdef __LIBERNT__
+    ULONG_PTR actctx_cookie = 0;
+#endif
     NTSTATUS status;
 
     object->num_pending_callbacks--;
@@ -3156,6 +3186,11 @@ static void tp_object_execute( struct threadpool_object *object, BOOL wait_threa
     instance.cleanup.alpc_port          = NULL;
     instance.cleanup.alpc_message       = NULL;
     instance.cleanup.alpc_flags         = 0;
+
+#ifdef __LIBERNT__
+    if (object->actctx && RtlActivateActivationContext( 0, object->actctx, &actctx_cookie ))
+        actctx_cookie = 0;
+#endif
 
     switch (object->type)
     {
@@ -3216,6 +3251,11 @@ static void tp_object_execute( struct threadpool_object *object, BOOL wait_threa
             assert(0);
             break;
     }
+
+#ifdef __LIBERNT__
+    if (actctx_cookie)
+        RtlDeactivateActivationContext( RTL_DEACTIVATE_ACTIVATION_CONTEXT_FLAG_FORCE_EARLY_DEACTIVATION, actctx_cookie );
+#endif
 
     /* Execute finalization callback. */
     if (object->finalization_callback)

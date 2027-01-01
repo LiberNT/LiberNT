@@ -59,6 +59,15 @@ CheckDosName(VOID)
     Result = CheckNameLegalDOS8Dot3A("abc", NULL, 1, NULL, &Valid);
     ok_eq_ulong(GetLastError(), ERROR_INVALID_PARAMETER);
     ok_eq_int(Result, FALSE);
+    Valid = 42;
+    SetLastError(0x1234);
+    Result = CheckNameLegalDOS8Dot3A(NULL, NULL, 0, NULL, &Valid);
+    ok_eq_ulong(GetLastError(), ERROR_INVALID_PARAMETER);
+    ok_eq_int(Result, FALSE);
+    ok_eq_int(Valid, 42);
+    Result = CheckNameLegalDOS8Dot3A("", NULL, 0, NULL, &Valid);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Valid, TRUE);
     SetLastError(0x1234);
     Result = SetFileShortNameW(INVALID_HANDLE_VALUE, L"");
     ok_eq_ulong(GetLastError(), ERROR_INVALID_HANDLE);

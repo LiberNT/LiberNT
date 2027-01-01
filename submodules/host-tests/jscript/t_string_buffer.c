@@ -5,76 +5,47 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <math.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wchar.h>
-
-#define __LIBERNT__
-#define BOOL int
-#define TRUE 1
-#define FALSE 0
-#define S_OK 0
-#define E_OUTOFMEMORY ((HRESULT)0x8007000e)
-#define JSSTR_MAX_LENGTH ((1 << 28) - 1)
-
-typedef wchar_t WCHAR;
-typedef uint32_t DWORD;
-typedef int32_t HRESULT;
-typedef struct { unsigned length; } jsstr_t;
-
-typedef struct {
-    WCHAR *buf;
-    DWORD size;
-    DWORD len;
-} strbuf_t;
+#include <wctype.h>
 
 static size_t Allocated;
-static unsigned Failures;
-static WCHAR *const Base = (WCHAR *)(uintptr_t)0x100000;
+static char *const Base = (char *)(uintptr_t)0x100000;
 
-static void Written(const void *Target, size_t Bytes)
+static void Written(const void *Target, size_t Bytes);
+static void *Resize(void *Block, size_t Bytes)
 {
-    size_t Offset = (uintptr_t)Target - (uintptr_t)Base;
-
-    if (Offset + Bytes > Allocated)
-    {
-        printf("%zu bytes written at %zu of %zu\n", Bytes, Offset, Allocated);
-        Failures++;
-    }
-}
-
-static void *HostRealloc(void *Block, size_t Bytes)
-{
-    (void)Block;
     Allocated = Bytes;
     return Base;
 }
 
-static unsigned jsstr_length(jsstr_t *String) { return String->length; }
-static void jsstr_flush(jsstr_t *String, WCHAR *Target) { Written(Target, String->length * sizeof(WCHAR)); }
-
-#define realloc HostRealloc
+#undef memcpy
+#define realloc Resize
 #define memcpy(Target, Source, Bytes) ((void)(Source), Written(Target, Bytes))
-#include "strbuf.h"
+#include "dll/win32/jscript/string.c"
 #undef memcpy
 #undef realloc
+#include <hostwine.h>
+
+static void Written(const void *Target, size_t Bytes)
+{
+    size_t Offset = (const char *)Target - Base;
+
+    HOST_CHECK_MSG(Offset + Bytes <= Allocated, "%zu bytes written at %zu of %zu", Bytes, Offset, Allocated);
+}
 
 static void Check(const char *Name, HRESULT Result, HRESULT Expected, const strbuf_t *Buffer, DWORD Length)
 {
-    if (Result != Expected || Buffer->len != Length)
-    {
-        printf("%s: result 0x%08x instead of 0x%08x, length %u instead of %u\n", Name, (unsigned)Result, (unsigned)Expected,
-               Buffer->len, Length);
-        Failures++;
-    }
+    HOST_CHECK_MSG(Result == Expected && Buffer->len == Length, "%s: result 0x%08x instead of 0x%08x, length %u instead of %u",
+                   Name, (unsigned)Result, (unsigned)Expected, (unsigned)Buffer->len, (unsigned)Length);
 }
 
 int main(void)
 {
     strbuf_t Buffer = { NULL, 0, 0 }, Pieces = { NULL, 0, 0 };
-    jsstr_t String = { JSSTR_MAX_LENGTH };
+    jsstr_heap_t Largest = { { ((unsigned)JSSTR_MAX_LENGTH << JSSTR_LENGTH_SHIFT) | JSSTR_HEAP, 1 } };
     unsigned i;
 
     Check("ten characters", strbuf_append(&Buffer, L"", 10), S_OK, &Buffer, 10);
@@ -82,12 +53,11 @@ int main(void)
     Check("nothing more", strbuf_append(&Buffer, L"", 0), S_OK, &Buffer, JSSTR_MAX_LENGTH);
     Check("one more", strbuf_append(&Buffer, L"", 1), E_OUTOFMEMORY, &Buffer, JSSTR_MAX_LENGTH);
 
-    Check("a string", strbuf_append_jsstr(&Pieces, &String), S_OK, &Pieces, JSSTR_MAX_LENGTH);
+    Check("a string", strbuf_append_jsstr(&Pieces, &Largest.str), S_OK, &Pieces, JSSTR_MAX_LENGTH);
     for (i = 0; i < 20; i++)
     {
-        Check("another string", strbuf_append_jsstr(&Pieces, &String), E_OUTOFMEMORY, &Pieces, JSSTR_MAX_LENGTH);
+        Check("another string", strbuf_append_jsstr(&Pieces, &Largest.str), E_OUTOFMEMORY, &Pieces, JSSTR_MAX_LENGTH);
         Check("another text", strbuf_append(&Pieces, L"", JSSTR_MAX_LENGTH), E_OUTOFMEMORY, &Pieces, JSSTR_MAX_LENGTH);
     }
-    printf("%u failures\n", Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

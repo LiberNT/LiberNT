@@ -5,31 +5,23 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
 #include "sdk/lib/rtl/integer.c"
+#include <hostcheck.h>
+#include <stdint.h>
 
-static unsigned Checks;
-
-static void
-Check(uint64_t Actual, uint64_t Expected, unsigned Line)
-{
-    if (Actual != Expected)
-    {
-        fprintf(stderr, "Line %u got %016llx, expected %016llx\n",
-                Line, (unsigned long long)Actual, (unsigned long long)Expected);
-        exit(1);
-    }
-    ++Checks;
-}
-
-#define CHECK(Actual, Expected) Check((Actual), (Expected), __LINE__)
+#define CHECK(Actual, Expected) \
+    do \
+    { \
+        ULONGLONG Got = (Actual), Wanted = (Expected); \
+        HOST_CHECK_MSG(Got == Wanted, "got %016llx, expected %016llx", Got, Wanted); \
+    } while (0)
 
 static void
 CheckPair(uint64_t Left, uint64_t Right)
 {
-    LARGE_INTEGER A = {(int64_t)Left}, B = {(int64_t)Right}, Rest;
-    ULARGE_INTEGER Dividend = {Left};
-    uint32_t Factor = (uint32_t)Right, Remainder;
+    LARGE_INTEGER A = { .QuadPart = (LONGLONG)Left }, B = { .QuadPart = (LONGLONG)Right }, Rest;
+    ULARGE_INTEGER Dividend = { .QuadPart = Left };
+    ULONG Factor = (ULONG)Right, Remainder;
     uint64_t Magnitude = A.QuadPart < 0 ? 0 - Left : Left;
     uint64_t High = (uint64_t)(((__uint128_t)Magnitude * Right) >> 64);
 
@@ -76,7 +68,7 @@ main(void)
     for (size_t Index = 0; Index < Count; ++Index)
     {
         uint64_t Bits = Values[Index];
-        LARGE_INTEGER Value = {(int64_t)Bits};
+        LARGE_INTEGER Value = { .QuadPart = (LONGLONG)Bits };
 
         CHECK(RtlConvertLongToLargeInteger((int32_t)Bits).QuadPart, (int32_t)Bits);
         CHECK(RtlConvertUlongToLargeInteger((uint32_t)Bits).QuadPart, (uint32_t)Bits);
@@ -92,6 +84,5 @@ main(void)
         for (size_t Other = 0; Other < Count; ++Other)
             CheckPair(Bits, Values[Other]);
     }
-    printf("LARGE_INTEGER passed %u checks\n", Checks);
-    return 0;
+    return HOST_CHECK_DONE();
 }

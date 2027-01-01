@@ -335,6 +335,13 @@ GetTickCount(VOID)
     return NtGetTickCount();
 }
 
+ULONGLONG
+WINAPI
+GetTickCount64(VOID)
+{
+    return KiTickCountToMs(KiReadSystemTime(&SharedUserData->TickCount));
+}
+
 VOID
 WINAPI
 QueryInterruptTime(PULONGLONG Time)

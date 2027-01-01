@@ -28,12 +28,7 @@
 #define NDEBUG
 #include <debug.h>
 
-IMAGE_RESOURCE_DIRECTORY *find_entry_by_name( IMAGE_RESOURCE_DIRECTORY *dir, LPCWSTR name, void *root, int want_dir );
-IMAGE_RESOURCE_DIRECTORY *find_entry_by_id( IMAGE_RESOURCE_DIRECTORY *dir, WORD id, void *root, int want_dir );
-IMAGE_RESOURCE_DIRECTORY *find_first_entry( IMAGE_RESOURCE_DIRECTORY *dir, void *root, int want_dir );
-int push_language( USHORT *list, ULONG pos, WORD lang );
-
-static int push_thread_ui_languages( USHORT *list, int pos )
+static ULONG push_thread_ui_languages( USHORT *list, ULONG pos )
 {
     WCHAR languages[5 * 5 + 1];
     ULONG count, size = RTL_NUMBER_OF(languages);
@@ -49,100 +44,36 @@ static int push_thread_ui_languages( USHORT *list, int pos )
 
         RtlInitUnicodeString( &string, current );
         if (!NT_SUCCESS(RtlUnicodeStringToInteger( &string, 16, &value ))) continue;
-        pos = push_language( list, pos, (WORD)value );
-        pos = push_language( list, pos, MAKELANGID( PRIMARYLANGID(value), SUBLANG_NEUTRAL ) );
+        pos = RtlpAddResourceLanguage( list, pos, (WORD)value );
+        pos = RtlpAddResourceLanguage( list, pos, MAKELANGID( PRIMARYLANGID(value), SUBLANG_NEUTRAL ) );
     }
     return pos;
 }
 
-/**********************************************************************
- *  find_entry
- *
- * Find a resource entry
- */
-NTSTATUS LdrpFindModuleResourceEntry( PVOID BaseAddress, LDR_RESOURCE_INFO *info,
-                                      ULONG level, void **ret, BOOLEAN want_dir )
+ULONG RtlpAddDefaultResourceLanguages( USHORT *list, ULONG pos, USHORT language )
 {
-    ULONG size;
-    void *root;
-    IMAGE_RESOURCE_DIRECTORY *resdirptr;
-    USHORT list[20];  /* list of languages to try */
-    int i, pos = 0;
     LANGID ui_language;
 
-    root = RtlImageDirectoryEntryToData( BaseAddress, TRUE, IMAGE_DIRECTORY_ENTRY_RESOURCE, &size );
-    if (!root) return STATUS_RESOURCE_DATA_NOT_FOUND;
-    if (size < sizeof(*resdirptr)) return STATUS_RESOURCE_DATA_NOT_FOUND;
-    resdirptr = root;
-
-    if (!level--) goto done;
-    if (!(*ret = find_entry_by_name( resdirptr, (LPCWSTR)info->Type, root, want_dir || level )))
-        return STATUS_RESOURCE_TYPE_NOT_FOUND;
-    if (!level--) return STATUS_SUCCESS;
-
-    resdirptr = *ret;
-    if (!(*ret = find_entry_by_name( resdirptr, (LPCWSTR)info->Name, root, want_dir || level )))
-        return STATUS_RESOURCE_NAME_NOT_FOUND;
-    if (!level--) return STATUS_SUCCESS;
-    if (level) return STATUS_INVALID_PARAMETER;  /* level > 3 */
-
-    /* 1. specified language */
-    pos = push_language( list, pos, info->Language );
-
-    /* 2. specified language with neutral sublanguage */
-    pos = push_language( list, pos, MAKELANGID( PRIMARYLANGID(info->Language), SUBLANG_NEUTRAL ) );
-
-    /* 3. neutral language with neutral sublanguage */
-    pos = push_language( list, pos, MAKELANGID( LANG_NEUTRAL, SUBLANG_NEUTRAL ) );
-
-    /* if no explicitly specified language, try some defaults */
-    if (PRIMARYLANGID(info->Language) == LANG_NEUTRAL)
+    /* user defaults, unless SYS_DEFAULT sublanguage specified  */
+    if (SUBLANGID(language) != SUBLANG_SYS_DEFAULT)
     {
-        /* user defaults, unless SYS_DEFAULT sublanguage specified  */
-        if (SUBLANGID(info->Language) != SUBLANG_SYS_DEFAULT)
+        pos = push_thread_ui_languages( list, pos );
+
+        if (NT_SUCCESS(NtQueryDefaultUILanguage( &ui_language )))
         {
-            /* 4. thread UI languages */
-            pos = push_thread_ui_languages( list, pos );
-
-            if (NT_SUCCESS(NtQueryDefaultUILanguage(&ui_language)))
-            {
-                /* 5. user UI language */
-                pos = push_language( list, pos, ui_language );
-
-                /* 6. user UI language with neutral sublanguage  */
-                pos = push_language( list, pos, MAKELANGID( PRIMARYLANGID(ui_language), SUBLANG_NEUTRAL ) );
-            }
+            pos = RtlpAddResourceLanguage( list, pos, ui_language );
+            pos = RtlpAddResourceLanguage( list, pos, MAKELANGID( PRIMARYLANGID(ui_language), SUBLANG_NEUTRAL ) );
         }
-
-        /* now system defaults */
-
-        if (NT_SUCCESS(NtQueryInstallUILanguage(&ui_language)))
-        {
-            /* 7. system UI language */
-            pos = push_language( list, pos, ui_language );
-
-            /* 8. system UI language with neutral sublanguage */
-            pos = push_language( list, pos, MAKELANGID( PRIMARYLANGID(ui_language), SUBLANG_NEUTRAL ) );
-        }
-
-        /* 9. English */
-        pos = push_language( list, pos, MAKELANGID( LANG_ENGLISH, SUBLANG_DEFAULT ) );
     }
 
-    resdirptr = *ret;
-    for (i = 0; i < pos; i++)
-        if ((*ret = find_entry_by_id( resdirptr, list[i], root, want_dir ))) return STATUS_SUCCESS;
-
-    /* if no explicitly specified language, return the first entry */
-    if (PRIMARYLANGID(info->Language) == LANG_NEUTRAL)
+    /* now system defaults */
+    if (NT_SUCCESS(NtQueryInstallUILanguage( &ui_language )))
     {
-        if ((*ret = find_first_entry( resdirptr, root, want_dir ))) return STATUS_SUCCESS;
+        pos = RtlpAddResourceLanguage( list, pos, ui_language );
+        pos = RtlpAddResourceLanguage( list, pos, MAKELANGID( PRIMARYLANGID(ui_language), SUBLANG_NEUTRAL ) );
     }
-    return STATUS_RESOURCE_LANG_NOT_FOUND;
 
-done:
-    *ret = resdirptr;
-    return STATUS_SUCCESS;
+    return RtlpAddResourceLanguage( list, pos, MAKELANGID( LANG_ENGLISH, SUBLANG_DEFAULT ) );
 }
 
 static BOOLEAN LdrpIsResourceNotFound( NTSTATUS Status )
@@ -186,7 +117,8 @@ static BOOLEAN LdrpIsNeutralFirstResourceType( ULONG_PTR Type )
 }
 
 static NTSTATUS LdrpFindLocalizedResourceEntry( PVOID BaseAddress, LDR_RESOURCE_INFO *info,
-                                                ULONG level, void **ret, int want_dir )
+                                                ULONG level, void **ret, BOOLEAN want_dir,
+     ULONG *language )
 {
     NTSTATUS Status, MuiStatus;
     NTSTATUS MuiResStatus = STATUS_RESOURCE_DATA_NOT_FOUND;
@@ -194,11 +126,11 @@ static NTSTATUS LdrpFindLocalizedResourceEntry( PVOID BaseAddress, LDR_RESOURCE_
     USHORT Language = level > 2 ? (USHORT)info->Language : 0;
 
     if (want_dir || !level)
-        return LdrpFindModuleResourceEntry( BaseAddress, info, level, ret, !!want_dir );
+        return LdrpFindModuleResourceEntry( BaseAddress, info, level, ret, want_dir, language );
 
     if (LdrpIsNeutralFirstResourceType( info->Type ))
     {
-        Status = LdrpFindModuleResourceEntry( BaseAddress, info, level, ret, FALSE );
+        Status = LdrpFindModuleResourceEntry( BaseAddress, info, level, ret, FALSE, language );
         if (!LdrpIsResourceNotFound( Status ))
             return Status;
 
@@ -208,22 +140,22 @@ static NTSTATUS LdrpFindLocalizedResourceEntry( PVOID BaseAddress, LDR_RESOURCE_
         if (!NT_SUCCESS(MuiStatus))
             return MuiStatus;
 
-        return LdrpPickResourceStatus( LdrpFindModuleResourceEntry( ResourceBase, info, level, ret, FALSE ),
+        return LdrpPickResourceStatus( LdrpFindModuleResourceEntry( ResourceBase, info, level, ret, FALSE, language ),
                                        Status );
     }
 
     MuiStatus = LdrpGetAlternateResourceModule( BaseAddress, info->Type, Language, &ResourceBase );
     if (MuiStatus == STATUS_RESOURCE_DATA_NOT_FOUND)
-        return LdrpFindModuleResourceEntry( BaseAddress, info, level, ret, FALSE );
+        return LdrpFindModuleResourceEntry( BaseAddress, info, level, ret, FALSE, language );
 
     if (NT_SUCCESS(MuiStatus))
     {
-        MuiResStatus = LdrpFindModuleResourceEntry( ResourceBase, info, level, ret, FALSE );
+        MuiResStatus = LdrpFindModuleResourceEntry( ResourceBase, info, level, ret, FALSE, language );
         if (!LdrpIsResourceNotFound( MuiResStatus ) && MuiResStatus != STATUS_RESOURCE_DATA_NOT_FOUND)
             return MuiResStatus;
     }
 
-    Status = LdrpFindModuleResourceEntry( BaseAddress, info, level, ret, FALSE );
+    Status = LdrpFindModuleResourceEntry( BaseAddress, info, level, ret, FALSE, language );
     if (NT_SUCCESS(MuiStatus))
         return LdrpPickResourceStatus( Status, MuiResStatus );
     if (!LdrpIsResourceNotFound( Status ))
@@ -243,13 +175,14 @@ static BOOLEAN LdrpIsNeutralResourceType( ULONG_PTR Type )
     return !_wcsicmp( (LPCWSTR)Type, L"AVI" );
 }
 
-NTSTATUS find_entry( PVOID BaseAddress, LDR_RESOURCE_INFO *info,
-                     ULONG level, void **ret, int want_dir )
+NTSTATUS RtlpFindResourceEntry( PVOID BaseAddress, LDR_RESOURCE_INFO *info,
+                     ULONG level, void **ret, BOOLEAN want_dir,
+     ULONG *language )
 {
     NTSTATUS Status, NeutralStatus;
     PVOID ResourceBase;
 
-    Status = LdrpFindLocalizedResourceEntry( BaseAddress, info, level, ret, want_dir );
+    Status = LdrpFindLocalizedResourceEntry( BaseAddress, info, level, ret, want_dir, language );
     if (!level || !LdrpIsNeutralResourceType( info->Type ) ||
         (!LdrpIsResourceNotFound( Status ) && Status != STATUS_RESOURCE_DATA_NOT_FOUND) ||
         !NT_SUCCESS(LdrpGetNeutralResourceModule( BaseAddress, &ResourceBase )))
@@ -257,7 +190,7 @@ NTSTATUS find_entry( PVOID BaseAddress, LDR_RESOURCE_INFO *info,
         return Status;
     }
 
-    NeutralStatus = LdrpFindModuleResourceEntry( ResourceBase, info, level, ret, !!want_dir );
+    NeutralStatus = LdrpFindModuleResourceEntry( ResourceBase, info, level, ret, want_dir, language );
     return LdrpPickResourceStatus( NeutralStatus, Status );
 }
 

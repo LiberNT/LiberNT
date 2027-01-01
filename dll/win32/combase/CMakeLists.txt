@@ -5,6 +5,7 @@ include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 spec2def(combase.dll combase.spec ADD_IMPORTLIB)
 add_idl_headers(combase_idlheader dcom.idl)
 add_rpc_files(client irpcss.idl ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/comlaunch.idl)
+add_custom_target(combase_comlaunch_c_header DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/comlaunch_c.h)
 add_custom_command(
     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/irpcss_c.c
     DEPENDS ${LIBERNT_SOURCE_DIR}/sdk/include/wine/irot.idl ${LIBERNT_SOURCE_DIR}/sdk/include/wine/irpcss.idl

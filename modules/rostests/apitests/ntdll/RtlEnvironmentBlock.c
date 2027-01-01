@@ -80,7 +80,7 @@ START_TEST(RtlEnvironmentBlock)
 {
     static const WCHAR Block[] = L"B=two\0a=one\0B=second\0";
     PRTL_USER_PROCESS_PARAMETERS Params = NtCurrentPeb()->ProcessParameters;
-    PWSTR Saved = NULL;
+    PWSTR Saved = NULL, Larger;
     SIZE_T Version;
     NTSTATUS Status;
     UNICODE_STRING Key, Value;
@@ -108,6 +108,16 @@ START_TEST(RtlEnvironmentBlock)
         ok_ntstatus(Status, STATUS_SUCCESS);
         if (NT_SUCCESS(Status))
             ok_wstr(Buffer, L"two");
+
+        Larger = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, 10 * sizeof(Block));
+        ok(Larger != NULL, "Cannot allocate the block\n");
+        if (Larger)
+        {
+            memcpy(Larger, Block, sizeof(Block));
+            RtlSetCurrentEnvironment(Larger, NULL);
+            ok(Params->Environment == Larger, "Copied the block\n");
+            ok_eq_size(Params->EnvironmentSize, 10 * sizeof(Block));
+        }
         RtlSetCurrentEnvironment(Saved, NULL);
     }
     else

@@ -32,25 +32,27 @@ CreateMailslotW(LPCWSTR Name, DWORD Maximum, DWORD Timeout, LPSECURITY_ATTRIBUTE
     HANDLE Slot;
     NTSTATUS Status;
 
-    Status = RtlDosPathNameToNtPathName_U_WithStatus(Name, &Path, NULL, NULL);
-    if (NT_SUCCESS(Status))
+    if (!RtlDosPathNameToNtPathName_U(Name, &Path, NULL, NULL))
     {
-        if (Attributes && Attributes->bInheritHandle)
-            Flags |= OBJ_INHERIT;
-        InitializeObjectAttributes(&Object, &Path, Flags, NULL, Attributes ? Attributes->lpSecurityDescriptor : NULL);
-        Status = NtCreateMailslotFile(&Slot,
-                                      FILE_GENERIC_READ | WRITE_DAC,
-                                      &Object,
-                                      &Io,
-                                      FILE_WRITE_THROUGH,
-                                      0,
-                                      Maximum,
-                                      &Delay);
-        RtlFreeUnicodeString(&Path);
+        SetLastError(ERROR_PATH_NOT_FOUND);
+        return INVALID_HANDLE_VALUE;
     }
+    if (Attributes && Attributes->bInheritHandle)
+        Flags |= OBJ_INHERIT;
+    InitializeObjectAttributes(&Object, &Path, Flags, NULL, Attributes ? Attributes->lpSecurityDescriptor : NULL);
+    Status = NtCreateMailslotFile(&Slot,
+                                  FILE_GENERIC_READ | WRITE_DAC,
+                                  &Object,
+                                  &Io,
+                                  FILE_WRITE_THROUGH,
+                                  0,
+                                  Maximum,
+                                  &Delay);
+    RtlFreeUnicodeString(&Path);
     if (!NT_SUCCESS(Status))
     {
-        BaseSetLastNTError(Status);
+        /* Another driver than the one of the mailslots does not know the request */
+        BaseSetLastNTError(Status == STATUS_INVALID_DEVICE_REQUEST ? STATUS_OBJECT_NAME_INVALID : Status);
         return INVALID_HANDLE_VALUE;
     }
     ASSERT(Slot != NULL);

@@ -361,6 +361,7 @@ list(APPEND SOURCE
     ${LIBERNT_SOURCE_DIR}/ntos/ps/property.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/tls.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/psaccessors.c
+    ${LIBERNT_SOURCE_DIR}/ntos/ps/psaffinity.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/psavailcpus.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/pssilo.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/pscallback.c

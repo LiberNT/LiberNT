@@ -1505,6 +1505,9 @@ REBAR_Layout(REBAR_INFO *infoPtr)
     {
         NMHDR heightchange;
         REBAR_Notify(&heightchange, infoPtr, RBN_HEIGHTCHANGE);
+#ifdef __LIBERNT__
+        if (infoPtr->dwStyle & RBS_AUTOSIZE)
+#endif
         REBAR_AutoSize(infoPtr, FALSE);
     }
 }
@@ -2510,6 +2513,20 @@ REBAR_GetRowHeight (const REBAR_INFO *infoPtr, INT iRow)
     int j = 0, ret = 0;
     UINT i;
     REBAR_BAND *lpBand;
+
+#ifdef __LIBERNT__
+    /* The caller names a band. A hidden one counts to the row in front of it */
+    INT iBand = iRow;
+
+    if ((UINT)iBand >= infoPtr->uNumBands)
+        return -1;
+    iBand = prev_visible(infoPtr, iBand + 1);
+    if (iBand < 0 && !(infoPtr->dwStyle & RBS_VARHEIGHT))
+        iBand = first_visible(infoPtr);
+    if (iBand < 0 || (UINT)iBand >= infoPtr->uNumBands)
+        return 0;
+    iRow = REBAR_GetBand(infoPtr, iBand)->iRow;
+#endif
 
     for (i=0; i<infoPtr->uNumBands; i++) {
 	lpBand = REBAR_GetBand(infoPtr, i);

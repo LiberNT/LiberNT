@@ -248,11 +248,8 @@ BasepOpenForMetadata(PCWSTR Name, ACCESS_MASK Access, ULONG Options, PHANDLE Fil
     UNICODE_STRING Path;
     NTSTATUS Status;
 
-    if (!Name || !*Name)
+    if (!RtlDosPathNameToNtPathName_U(Name, &Path, NULL, NULL))
         return STATUS_OBJECT_PATH_NOT_FOUND;
-    Status = RtlDosPathNameToNtPathName_U_WithStatus(Name, &Path, NULL, NULL);
-    if (!NT_SUCCESS(Status))
-        return Status;
 
     InitializeObjectAttributes(&Object, &Path, OBJ_CASE_INSENSITIVE, NULL, NULL);
     Status = NtOpenFile(File,
@@ -397,11 +394,8 @@ BasepPathInfo(LPCWSTR Name, PFILE_NETWORK_OPEN_INFORMATION Info)
     OBJECT_ATTRIBUTES Object;
     NTSTATUS Status;
 
-    if (!Name || !*Name)
+    if (!RtlDosPathNameToNtPathName_U(Name, &Path, NULL, NULL))
         return STATUS_OBJECT_PATH_NOT_FOUND;
-    Status = RtlDosPathNameToNtPathName_U_WithStatus(Name, &Path, NULL, NULL);
-    if (!NT_SUCCESS(Status))
-        return Status;
 
     InitializeObjectAttributes(&Object, &Path, OBJ_CASE_INSENSITIVE, NULL, NULL);
     Status = NtQueryFullAttributesFile(&Object, Info);

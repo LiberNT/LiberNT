@@ -1,10 +1,8 @@
 /*
- * COPYRIGHT:   See COPYING in the top level directory
- * PROJECT:     ReactOS system libraries
- * FILE:        dll/win32/kernel32/client/i386/fiber.S
- * PURPOSE:     Fiber context switch code for the x86 architecture
- * PROGRAMMERS: Alex Ionescu (alex@relsoft.net)
- *              KJK::Hyperion <noog@libero.it>
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Switching x86 fibers
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <asm.inc>
@@ -12,140 +10,93 @@
 
 EXTERN _BaseThreadStartup@8:PROC
 
+#define CONTEXT_WITH_FLOATING_POINT (CONTEXT_FULL OR CONTEXT_FLOATING_POINT)
+#define EMPTY_REGISTER_STACK HEX(0FFFF)
+
 .code
 
+/* VOID WINAPI BaseFiberStartup(VOID) */
 PUBLIC _BaseFiberStartup@0
 FUNC _BaseFiberStartup@0
     FPO 0, 0, 0, 0, 0, FRAME_FPO
-
-    /* Note that EBP is already zeroed for us during fiber creation */
-
-    /* Get the fiber data */
     mov eax, fs:[TEB_FIBER_DATA]
-
-    /* Start the thread with our parameters */
-    push dword ptr [eax+FIBER_CONTEXT_EBX]
-    push dword ptr [eax+FIBER_CONTEXT_EAX]
-    push 0
-    jmp _BaseThreadStartup@8
-
+    sub esp, 12
+    push dword ptr [eax + FIBER_CONTEXT_EBX]
+    push dword ptr [eax + FIBER_CONTEXT_EAX]
+    call _BaseThreadStartup@8
+    int 3
 ENDFUNC
 
+/* Copies a field that the thread environment block and the fiber share, through ebx */
+MACRO(SAVE_TEB_FIELD, FiberOffset, TebOffset)
+    mov ebx, [edx + TebOffset]
+    mov [eax + FiberOffset], ebx
+ENDM
 
+MACRO(LOAD_TEB_FIELD, FiberOffset, TebOffset)
+    mov ebx, [ecx + FiberOffset]
+    mov [edx + TebOffset], ebx
+ENDM
+
+/* VOID WINAPI SwitchToFiber(LPVOID Fiber) */
 PUBLIC _SwitchToFiber@4
 FUNC _SwitchToFiber@4
-    FPO 0, 0, 0, 0, 0, FRAME_FPO
-
-    /* Get the TEB */
+    FPO 0, 1, 0, 0, 0, FRAME_FPO
     mov edx, fs:[TEB_SELF]
+    mov eax, [edx + TEB_FIBER_DATA]
+    mov ecx, [esp + 4]
 
-    /* Get the Fiber */
-    mov eax, [edx+TEB_FIBER_DATA]
+    mov [eax + FIBER_CONTEXT_EBX], ebx
+    mov [eax + FIBER_CONTEXT_ESI], esi
+    mov [eax + FIBER_CONTEXT_EDI], edi
+    mov [eax + FIBER_CONTEXT_EBP], ebp
+    mov ebx, [esp]
+    mov [eax + FIBER_CONTEXT_EIP], ebx
+    lea ebx, [esp + 8]
+    mov [eax + FIBER_CONTEXT_ESP], ebx
 
-    /* Save the non-volatile registers */
-    mov [eax+FIBER_CONTEXT_EBX], ebx
-    mov [eax+FIBER_CONTEXT_ESI], esi
-    mov [eax+FIBER_CONTEXT_EDI], edi
-    mov [eax+FIBER_CONTEXT_EBP], ebp
+    SAVE_TEB_FIELD FIBER_EXCEPTION_LIST, TEB_EXCEPTION_LIST
+    SAVE_TEB_FIELD FIBER_STACK_LIMIT, TEB_STACK_LIMIT
+    SAVE_TEB_FIELD FIBER_GUARANTEED_STACK_BYTES, TEB_GUARANTEED_STACK_BYTES
+    SAVE_TEB_FIELD FIBER_ACTIVATION_CONTEXT_STACK, TEB_ACTIVATION_CONTEXT_STACK_POINTER
+    SAVE_TEB_FIELD FIBER_FLS_DATA, TEB_FLS_DATA
 
-    /* Check if we're to save FPU State */
-    cmp dword ptr [eax+FIBER_CONTEXT_FLAGS], CONTEXT_FULL OR CONTEXT_FLOATING_POINT
-    jnz NoFpuStateSave
+    /* Calls leave the x87 register stack empty, so the control and the status word are its whole state */
+    cmp dword ptr [eax + FIBER_CONTEXT_FLAGS], CONTEXT_WITH_FLOATING_POINT
+    jne FloatSaved
+    fnstcw word ptr [eax + FIBER_CONTEXT_FLOAT_SAVE_CONTROL_WORD]
+    fnstsw word ptr [eax + FIBER_CONTEXT_FLOAT_SAVE_STATUS_WORD]
+    mov dword ptr [eax + FIBER_CONTEXT_FLOAT_SAVE_TAG_WORD], EMPTY_REGISTER_STACK
+    stmxcsr dword ptr [eax + FIBER_CONTEXT_DR6]
+FloatSaved:
 
-    /* Save the FPU State (Status and Control)*/
-    fstsw [eax+FIBER_CONTEXT_FLOAT_SAVE_STATUS_WORD]
-    fnstcw [eax+FIBER_CONTEXT_FLOAT_SAVE_CONTROL_WORD]
+    mov [edx + TEB_FIBER_DATA], ecx
+    LOAD_TEB_FIELD FIBER_EXCEPTION_LIST, TEB_EXCEPTION_LIST
+    LOAD_TEB_FIELD FIBER_STACK_BASE, TEB_STACK_BASE
+    LOAD_TEB_FIELD FIBER_STACK_LIMIT, TEB_STACK_LIMIT
+    LOAD_TEB_FIELD FIBER_DEALLOCATION_STACK, TEB_DEALLOCATION_STACK
+    LOAD_TEB_FIELD FIBER_GUARANTEED_STACK_BYTES, TEB_GUARANTEED_STACK_BYTES
+    LOAD_TEB_FIELD FIBER_ACTIVATION_CONTEXT_STACK, TEB_ACTIVATION_CONTEXT_STACK_POINTER
+    LOAD_TEB_FIELD FIBER_FLS_DATA, TEB_FLS_DATA
 
-    /* Check if the CPU supports SIMD MXCSR State Save */
-    cmp byte ptr ds:[USER_SHARED_DATA + USER_SHARED_DATA_PROCESSOR_FEATURES + PF_XMMI_INSTRUCTIONS_AVAILABLE], 1
-    jnz NoFpuStateSave
-    stmxcsr [eax+FIBER_CONTEXT_DR6]
+    cmp dword ptr [ecx + FIBER_CONTEXT_FLAGS], CONTEXT_WITH_FLOATING_POINT
+    jne FloatLoaded
+    ldmxcsr dword ptr [ecx + FIBER_CONTEXT_DR6]
+    fnstsw ax
+    cmp ax, word ptr [ecx + FIBER_CONTEXT_FLOAT_SAVE_STATUS_WORD]
+    jne LoadEnvironment
+    fldcw word ptr [ecx + FIBER_CONTEXT_FLOAT_SAVE_CONTROL_WORD]
+    jmp FloatLoaded
+LoadEnvironment:
+    fldenv [ecx + FIBER_CONTEXT_FLOAT_SAVE_CONTROL_WORD]
+FloatLoaded:
 
-NoFpuStateSave:
-
-    /* Save stack since we're not touching it anymore */
-    mov [eax+FIBER_CONTEXT_ESP], esp
-
-    /* Transfer some data from the TEB */
-    mov ecx, [edx+TEB_FLS_DATA]
-    mov [eax+FIBER_FLS_DATA], ecx
-    mov ecx, [edx+TEB_ACTIVATION_CONTEXT_STACK_POINTER]
-    mov [eax+FIBER_ACTIVATION_CONTEXT_STACK], ecx
-
-    /* Transfer some data related to the Stack */
-    mov ecx, [edx+TEB_EXCEPTION_LIST]
-    mov [eax+FIBER_EXCEPTION_LIST], ecx
-    mov ecx, [edx+TEB_STACK_LIMIT]
-    mov [eax+FIBER_STACK_LIMIT], ecx
-    mov ecx, [edx+TEB_GUARANTEED_STACK_BYTES]
-    mov [eax+FIBER_GUARANTEED_STACK_BYTES], ecx
-
-    /* Switch to the new fiber */
-    mov ecx, [esp+4]
-    mov [edx+TEB_FIBER_DATA], ecx
-
-    /* Switch Fiber Data */
-    mov esi, [ecx+FIBER_EXCEPTION_LIST]
-    mov [edx+TEB_EXCEPTION_LIST], esi
-    mov esi, [ecx+FIBER_STACK_BASE]
-    mov [edx+TEB_STACK_BASE], esi
-    mov esi, [ecx+FIBER_STACK_LIMIT]
-    mov [edx+TEB_STACK_LIMIT], esi
-    mov esi, [ecx+FIBER_DEALLOCATION_STACK]
-    mov [edx+TEB_DEALLOCATION_STACK], esi
-    mov esi, [ecx+FIBER_GUARANTEED_STACK_BYTES]
-    mov [edx+TEB_GUARANTEED_STACK_BYTES], esi
-    mov esi, [ecx+FIBER_ACTIVATION_CONTEXT_STACK]
-    mov [edx+TEB_ACTIVATION_CONTEXT_STACK_POINTER], esi
-
-    /* Restore FPU State */
-    cmp dword ptr [ecx+FIBER_CONTEXT_FLAGS], CONTEXT_FULL OR CONTEXT_FLOATING_POINT
-    jnz NoFpuStateRestore
-
-    cmp dword ptr [eax+FIBER_CONTEXT_FLAGS], CONTEXT_FULL OR CONTEXT_FLOATING_POINT
-    jnz StatusWordChanged
-
-    /* Check if the Status Word Changed */
-    mov esi, [eax+FIBER_CONTEXT_FLOAT_SAVE_STATUS_WORD]
-    cmp si, word ptr [ecx+FIBER_CONTEXT_FLOAT_SAVE_STATUS_WORD]
-    jnz StatusWordChanged
-
-    /* Check if the Control Word Changed */
-    mov esi, [eax+FIBER_CONTEXT_FLOAT_SAVE_CONTROL_WORD]
-    cmp si, word ptr [ecx+FIBER_CONTEXT_FLOAT_SAVE_CONTROL_WORD]
-    jz ControlWordEqual
-
-StatusWordChanged:
-
-    /* Load the new one */
-    mov word ptr [ecx+FIBER_CONTEXT_FLOAT_SAVE_TAG_WORD], HEX(FFFF)
-    fldenv [ecx+FIBER_CONTEXT_FLOAT_SAVE_CONTROL_WORD]
-
-ControlWordEqual:
-
-    /* Load the new one */
-    cmp byte ptr ds:[USER_SHARED_DATA + USER_SHARED_DATA_PROCESSOR_FEATURES + PF_XMMI_INSTRUCTIONS_AVAILABLE], 1
-    jnz NoFpuStateRestore
-    ldmxcsr [ecx+FIBER_CONTEXT_DR6]
-
-NoFpuStateRestore:
-
-    /* Restore non-volatile registers */
-    mov esi, [ecx+FIBER_CONTEXT_ESI]
-    mov edi, [ecx+FIBER_CONTEXT_EDI]
-    mov ebx, [ecx+FIBER_CONTEXT_EBX]
-    mov ebp, [ecx+FIBER_CONTEXT_EBP]
-    mov esp, [ecx+FIBER_CONTEXT_ESP]
-
-    /* Restore FLS Data */
-    mov eax, [ecx+FIBER_FLS_DATA]
-    mov [edx+TEB_FLS_DATA], eax
-
-    /* Jump to new fiber */
-    mov esp, [ecx+FIBER_CONTEXT_ESP]
-    ret 4
-
+    mov ebx, [ecx + FIBER_CONTEXT_EBX]
+    mov esi, [ecx + FIBER_CONTEXT_ESI]
+    mov edi, [ecx + FIBER_CONTEXT_EDI]
+    mov ebp, [ecx + FIBER_CONTEXT_EBP]
+    mov esp, [ecx + FIBER_CONTEXT_ESP]
+    jmp dword ptr [ecx + FIBER_CONTEXT_EIP]
 ENDFUNC
 
 END
-/* EOF */

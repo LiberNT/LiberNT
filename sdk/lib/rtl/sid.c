@@ -6,6 +6,7 @@
  */
 
 #include <rtl.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -381,8 +382,8 @@ RtlConvertSidToUnicodeString(
         return STATUS_BUFFER_OVERFLOW;
     }
 
-    RtlCopyMemory(String->Buffer, Buffer, Length);
     String->Length = (USHORT)Length;
+    RtlCopyMemory(String->Buffer, Buffer, Length);
     if (String->MaximumLength - Length >= sizeof(UNICODE_NULL))
         String->Buffer[Length / sizeof(WCHAR)] = UNICODE_NULL;
     return STATUS_SUCCESS;

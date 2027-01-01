@@ -1126,15 +1126,14 @@ NtGetDevicePowerState(
                                        NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
-    DeviceObject = IoGetRelatedDeviceObject(FileObject);
-
-    Dope = (DeviceObject != NULL)
-               ? DeviceObject->DeviceObjectExtension->Dope
-               : NULL;
-
-    State = (Dope != NULL) ? Dope->State : PowerDeviceD0;
-
+    /* Only a device Plug and Play knows has a power state */
+    Status = IoGetRelatedTargetDevice(FileObject, &DeviceObject);
     ObDereferenceObject(FileObject);
+    if (!NT_SUCCESS(Status)) return STATUS_INVALID_DEVICE_REQUEST;
+
+    Dope = DeviceObject->DeviceObjectExtension->Dope;
+    State = (Dope != NULL) ? Dope->State : PowerDeviceD0;
+    ObDereferenceObject(DeviceObject);
 
     _SEH2_TRY
     {

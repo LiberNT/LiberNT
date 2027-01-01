@@ -6,6 +6,7 @@
  */
 
 #include "drivers/filesystems/ntfs_new/fileinfo.c"
+#include "drivers/filesystems/ntfs_new/queryinfo.c"
 #include <hostrt.h>
 
 #define TARGET_REFERENCE 0x0003000000000031ULL
@@ -157,10 +158,10 @@ static VOID Replace(ULONG Count, BOOLEAN Directory, USHORT Links, LONG FailPool,
     for (Index = 0; Index < Count; Index++)
     {
         FILE_STANDARD_INFORMATION Info = {0};
-        ULONG Remaining = sizeof(Info);
+        NTFS_QUERY Query = { .VolCB = &Volume, .FileCB = &Files[Index], .Buffer = &Info, .Length = sizeof(Info) };
 
-        HOST_CHECK(GetFileStandardInformation(&Volume, &Files[Index], &Info, &Remaining) == STATUS_SUCCESS);
-        HOST_CHECK(!Remaining && Info.Directory == Directory);
+        HOST_CHECK(NtfsQueryStandard(&Query) == STATUS_SUCCESS);
+        HOST_CHECK(Info.Directory == Directory);
         HOST_CHECK(Info.NumberOfLinks == Links - Success && Info.DeletePending == (Success && Links == 1));
     }
     ExReleaseResourceLite(&Volume.MetadataResource);

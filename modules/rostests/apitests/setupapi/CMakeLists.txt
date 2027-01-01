@@ -9,6 +9,7 @@ list(APPEND SOURCE
     ClassInstallParams.c
     devclass.c
     DevicePropertySurvey.c
+    DelService.c
     DeviceClassName.c
     DeviceDescription.c
     DeviceDisableScope.c
@@ -19,9 +20,11 @@ list(APPEND SOURCE
     DisabledService.c
     NewClassInstall.c
     DeviceListLowIntegrity.c
+    InterfaceInfLines.c
     InterfaceKeySection.c
     InterfaceListLowIntegrity.c
     InterfaceNeedsSection.c
+    InterfacesNullDriver.c
     KmdfServiceSection.c
     PackageRootDevice.c
     DriverFeatureScore.c

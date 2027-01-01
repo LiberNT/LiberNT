@@ -5,79 +5,93 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "base/system/services/services.h"
-#define NDEBUG
-#include <debug.h>
-#include <stdio.h>
+#include <wchar.h>
 
-#define CHECK(e) do { Checks++; if (!(e)) { Failures++; printf("%d: %s\n", __LINE__, #e); } } while (0)
+wchar_t *_ultow(unsigned int Value, wchar_t *Text, int Radix);
 
-static RTL_RESOURCE DatabaseLock;
-static unsigned Checks, Failures, Deletions;
-static BOOL Alive;
+#include "base/system/services/database.c"
+#include <hostcheck.h>
+
+static SERVICE Kept, Marked;
+static unsigned Deletions, Frees;
+static BOOL Alive = TRUE;
 static int Owners;
 
 BOOLEAN NTAPI RtlAcquireResourceExclusive(PRTL_RESOURCE Resource, BOOLEAN Wait)
 {
-    CHECK(Resource == &DatabaseLock);
-    CHECK(Alive);
-    CHECK(Owners == 0);
-    CHECK(Wait);
+    HOST_CHECK(Resource == &DatabaseLock && Alive && Wait);
+    HOST_CHECK(Owners == 0);
     Owners = -1;
     return TRUE;
 }
 
 BOOLEAN NTAPI RtlAcquireResourceShared(PRTL_RESOURCE Resource, BOOLEAN Wait)
 {
-    CHECK(Resource == &DatabaseLock);
-    CHECK(Alive);
-    CHECK(Owners >= 0);
-    CHECK(Wait);
+    HOST_CHECK(Resource == &DatabaseLock && Alive && Wait);
+    HOST_CHECK(Owners >= 0);
     Owners++;
     return TRUE;
 }
 
 VOID NTAPI RtlReleaseResource(PRTL_RESOURCE Resource)
 {
-    CHECK(Resource == &DatabaseLock);
-    CHECK(Alive);
-    CHECK(Owners != 0);
+    HOST_CHECK(Resource == &DatabaseLock && Alive);
+    HOST_CHECK(Owners != 0);
     Owners += Owners < 0 ? 1 : -1;
 }
 
 VOID NTAPI RtlDeleteResource(PRTL_RESOURCE Resource)
 {
-    CHECK(Resource == &DatabaseLock);
+    HOST_CHECK(Resource == &DatabaseLock);
     Alive = FALSE;
 }
 
-VOID ScmDeleteMarkedServices(VOID)
+LSTATUS WINAPI RegOpenKeyExW(HKEY Parent, LPCWSTR Name, DWORD Options, REGSAM Access, PHKEY Key)
 {
-    CHECK(Alive);
-    CHECK(Owners == -1);
-    Deletions++;
+    *Key = (HKEY)1;
+    return ERROR_SUCCESS;
 }
 
-#include "services_shutdown_code.h"
+LSTATUS WINAPI RegCloseKey(HKEY Key) { return ERROR_SUCCESS; }
+
+DWORD ScmDeleteRegKey(HKEY Parent, PCWSTR Name)
+{
+    HOST_CHECK(Alive && Owners == -1);
+    HOST_CHECK(Name == Marked.lpServiceName);
+    Deletions++;
+    return ERROR_SUCCESS;
+}
+
+HANDLE WINAPI GetProcessHeap(VOID) { return (HANDLE)1; }
+
+BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Memory)
+{
+    HOST_CHECK(Memory == &Marked);
+    Frees++;
+    return TRUE;
+}
 
 int main(void)
 {
-    Alive = TRUE;
+    InitializeListHead(&ServiceListHead);
+    InsertTailList(&ServiceListHead, &Kept.ServiceListEntry);
+    InsertTailList(&ServiceListHead, &Marked.ServiceListEntry);
+    Marked.lpServiceName = Marked.szServiceName;
+    Marked.bDeleted = TRUE;
 
     ScmShutdownServiceDatabase();
-    CHECK(Deletions == 1);
-    CHECK(Owners == 0);
+    HOST_CHECK(Deletions == 1 && Frees == 1);
+    HOST_CHECK(ServiceListHead.Flink == &Kept.ServiceListEntry && ServiceListHead.Blink == &Kept.ServiceListEntry);
+    HOST_CHECK(Owners == 0);
 
-    CHECK(ScmLockDatabaseShared());
-    CHECK(ScmLockDatabaseShared());
+    HOST_CHECK(ScmLockDatabaseShared());
+    HOST_CHECK(ScmLockDatabaseShared());
     ScmUnlockDatabase();
     ScmUnlockDatabase();
-    CHECK(Owners == 0);
+    HOST_CHECK(Owners == 0);
 
-    CHECK(ScmLockDatabaseExclusive());
+    HOST_CHECK(ScmLockDatabaseExclusive());
     ScmUnlockDatabase();
-    CHECK(Owners == 0);
-
-    printf("%u checks, %u failed\n", Checks, Failures);
-    return Failures != 0;
+    HOST_CHECK(Owners == 0);
+    return HOST_CHECK_DONE();
 }

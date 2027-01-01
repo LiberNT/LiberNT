@@ -39,6 +39,24 @@ START_TEST(RtlRunOnce)
     }
 
     RtlRunOnceInitialize(&Once);
+    RtlRunOnceBeginInitialize(&Once, 0, NULL);
+    Status = RtlRunOnceBeginInitialize(&Once, RTL_RUN_ONCE_ASYNC, NULL);
+    ok(Status == STATUS_INVALID_PARAMETER_2, "Asynchronous begin while a synchronous one runs returned 0x%lx\n", Status);
+    Status = RtlRunOnceBeginInitialize(&Once, RTL_RUN_ONCE_CHECK_ONLY, NULL);
+    ok(Status == STATUS_UNSUCCESSFUL, "Check while a synchronous initialization runs returned 0x%lx\n", Status);
+    ok(((ULONG_PTR)Once.Ptr & 3) == 1, "State is %p\n", Once.Ptr);
+
+    RtlRunOnceInitialize(&Once);
+    RtlRunOnceBeginInitialize(&Once, RTL_RUN_ONCE_ASYNC, NULL);
+    Status = RtlRunOnceBeginInitialize(&Once, 0, NULL);
+    ok(Status == STATUS_INVALID_PARAMETER_2, "Synchronous begin while an asynchronous one runs returned 0x%lx\n", Status);
+    Status = RtlRunOnceBeginInitialize(&Once, RTL_RUN_ONCE_ASYNC, NULL);
+    ok(Status == STATUS_PENDING, "Second asynchronous begin returned 0x%lx\n", Status);
+    Status = RtlRunOnceBeginInitialize(&Once, RTL_RUN_ONCE_CHECK_ONLY, NULL);
+    ok(Status == STATUS_UNSUCCESSFUL, "Check while an asynchronous initialization runs returned 0x%lx\n", Status);
+    ok(((ULONG_PTR)Once.Ptr & 3) == 3, "State is %p\n", Once.Ptr);
+
+    RtlRunOnceInitialize(&Once);
     Status = RtlRunOnceComplete(&Once, 0, NULL);
     ok(Status == STATUS_UNSUCCESSFUL, "Complete before begin returned 0x%lx\n", Status);
     Status = RtlRunOnceComplete(&Once, 8, NULL);

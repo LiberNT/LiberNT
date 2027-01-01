@@ -191,8 +191,40 @@ MiVadRootInitialize(
     Tree->NodeCount = 0;
     Tree->PageCount = 0;
     Tree->PeakPageCount = 0;
+    Tree->LowEndVpn = 0;
+    Tree->LowPageCount = 0;
+    Tree->PeakLowPageCount = 0;
     Tree->LowestVpn = LowestVpn;
     Tree->HighestVpn = HighestVpn;
+}
+
+static
+ULONG64
+MiVadLowPages(
+    _In_ PMI_VAD_NODE Node,
+    _In_ ULONG64 LowEndVpn)
+{
+    MI_ASSERT(Node->StartingVpn <= Node->EndingVpn);
+    if (Node->StartingVpn >= LowEndVpn)
+        return 0;
+    if (Node->EndingVpn >= LowEndVpn)
+        return LowEndVpn - Node->StartingVpn;
+    return Node->EndingVpn - Node->StartingVpn + 1;
+}
+
+VOID
+MiVadSetLowEnd(
+    _Inout_ PMI_VAD_ROOT Tree,
+    _In_ ULONG64 LowEndVpn)
+{
+    PMI_VAD_NODE Node;
+
+    Tree->LowEndVpn = LowEndVpn;
+    Tree->LowPageCount = 0;
+    for (Node = MiVadFirst(Tree); Node != NULL && Node->StartingVpn < LowEndVpn; Node = MiVadNext(Node))
+        Tree->LowPageCount += MiVadLowPages(Node, LowEndVpn);
+    MI_ASSERT(Tree->LowPageCount <= Tree->PageCount);
+    Tree->PeakLowPageCount = Tree->LowPageCount;
 }
 
 BOOLEAN
@@ -241,6 +273,10 @@ MiVadInsert(
     Tree->PageCount += Node->EndingVpn - Node->StartingVpn + 1;
     if (Tree->PageCount > Tree->PeakPageCount)
         Tree->PeakPageCount = Tree->PageCount;
+    Tree->LowPageCount += MiVadLowPages(Node, Tree->LowEndVpn);
+    MI_ASSERT(Tree->LowPageCount <= Tree->PageCount);
+    if (Tree->LowPageCount > Tree->PeakLowPageCount)
+        Tree->PeakLowPageCount = Tree->LowPageCount;
     MiVadRebalance(Tree, Parent);
     MI_ASSERT(Tree->Root != NULL && Tree->Root->Parent == NULL);
     return TRUE;
@@ -264,6 +300,7 @@ MiVadRemove(
 {
     PMI_VAD_NODE Start;
     PMI_VAD_NODE Successor;
+    ULONG64 LowPages;
 
     MI_ASSERT(Tree->Root != NULL && Tree->NodeCount != 0);
     MI_ASSERT(MiVadFind(Tree, Node->StartingVpn) == Node);
@@ -272,6 +309,10 @@ MiVadRemove(
     MI_ASSERT(Node->Right == NULL || Node->Right->Parent == Node);
     MI_ASSERT(Tree->PageCount >= Node->EndingVpn - Node->StartingVpn + 1);
     Tree->PageCount -= Node->EndingVpn - Node->StartingVpn + 1;
+    LowPages = MiVadLowPages(Node, Tree->LowEndVpn);
+    MI_ASSERT(Tree->LowPageCount >= LowPages);
+    Tree->LowPageCount -= LowPages;
+    MI_ASSERT(Tree->LowPageCount <= Tree->PageCount);
     if (Node->Left == NULL || Node->Right == NULL)
     {
         Start = Node->Parent;

@@ -42,6 +42,7 @@
 #define LX_ENOTEMPTY        39
 #define LX_ELOOP            40
 #define LX_ELIBBAD          80
+#define LX_ETOOMANYREFS     109
 #define LX_ETIMEDOUT        110
 #define LX_EIDRM            43
 #define LX_ERESTARTSYS      512

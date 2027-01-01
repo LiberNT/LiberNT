@@ -190,7 +190,7 @@ typedef struct _BTRFS_FCB
     BOOLEAN Volume;
     BOOLEAN CacheInitialized;
     BOOLEAN DeletePending;
-    BOOLEAN Modified;
+    BOOLEAN TimesPending;
     BOOLEAN Removed;
     ULONGLONG ParentInode;
     UNICODE_STRING LinkName;
@@ -228,6 +228,8 @@ typedef struct _BTRFS_CCB
     ULONGLONG ParentRootId;
     BOOLEAN DeleteOnClose;
     BOOLEAN IgnoreReadOnlyOnClose;
+    BOOLEAN KeepWriteTime;
+    BOOLEAN KeepChangeTime;
     UNICODE_STRING SearchPattern;
     BOOLEAN PatternHasWildcards;
     BOOLEAN SearchStarted;
@@ -389,7 +391,7 @@ ULONGLONG BtrfsFreeBytes(_In_ PBTRFS_VCB Vcb, _In_ ULONGLONG Want);
 NTSTATUS BtrfsAddSpace(_In_ PBTRFS_VCB Vcb, _In_ ULONGLONG Start, _In_ ULONGLONG Length, _In_ ULONGLONG Flags);
 
 /* reserve.c */
-NTSTATUS BtrfsReserveCachedWrite(_In_ struct _BTRFS_FCB *Fcb, _In_ ULONGLONG Offset, _In_ ULONG Length);
+NTSTATUS BtrfsReserveCachedWrite(_In_ struct _BTRFS_FCB *Fcb, _In_opt_ const struct _BTRFS_CCB *Ccb, _In_ ULONGLONG Offset, _In_ ULONG Length);
 VOID BtrfsReleaseReservation(_In_ struct _BTRFS_FCB *Fcb, _In_ ULONGLONG Offset, _In_ ULONGLONG End);
 VOID BtrfsReleaseAllReservations(_In_ struct _BTRFS_FCB *Fcb);
 
@@ -425,7 +427,10 @@ NTSTATUS BtrfsCreateEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_
 NTSTATUS BtrfsUnlinkEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ ULONGLONG Inode);
 NTSTATUS BtrfsLinkEntry(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ ULONGLONG Inode, _In_ UCHAR Type);
 NTSTATUS BtrfsWriteFileData(_In_ PBTRFS_FCB Fcb, _In_ ULONGLONG Offset, _In_reads_bytes_(Length) const UCHAR *Buffer, _In_ ULONG Length);
-NTSTATUS BtrfsTruncate(_In_ PBTRFS_FCB Fcb, _In_ ULONGLONG NewSize);
+NTSTATUS BtrfsTruncate(_In_ PBTRFS_FCB Fcb, _In_opt_ const BTRFS_CCB *Ccb, _In_ ULONGLONG NewSize);
+VOID BtrfsNoteModified(_Inout_ PBTRFS_FCB Fcb, _In_opt_ const BTRFS_CCB *Ccb);
+NTSTATUS BtrfsLoadOpenInode(_In_ PBTRFS_FCB Fcb, _Out_ PBTRFS_INODE_ITEM Item);
+NTSTATUS BtrfsCurrentInode(_In_ PBTRFS_FCB Fcb, _Out_ PBTRFS_INODE_ITEM Item);
 NTSTATUS BtrfsRemoveInode(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Inode);
 NTSTATUS BtrfsDeleteLink(_In_ PBTRFS_VCB Vcb, _In_ const BTRFS_ROOT *Root, _In_ ULONGLONG Directory, _In_ PCUNICODE_STRING Name, _In_ ULONGLONG Inode, _Inout_ PBTRFS_INODE_ITEM Item);
 BTRFS_TIME BtrfsNow(VOID);

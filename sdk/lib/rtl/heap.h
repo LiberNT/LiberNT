@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Runtime Library
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Private definitions of the NT heap
+ * PURPOSE:     Structures and private routines of the heap
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -23,10 +23,7 @@
 #define HEAP_ENTRY_FILL_PATTERN 0x04
 #define HEAP_ENTRY_VIRTUAL_ALLOC 0x08
 #define HEAP_ENTRY_LAST_ENTRY 0x10
-#define HEAP_ENTRY_SETTABLE_FLAG1 0x20
-#define HEAP_ENTRY_SETTABLE_FLAG2 0x40
-#define HEAP_ENTRY_SETTABLE_FLAG3 0x80
-#define HEAP_ENTRY_SETTABLE_FLAGS (HEAP_ENTRY_SETTABLE_FLAG1 | HEAP_ENTRY_SETTABLE_FLAG2 | HEAP_ENTRY_SETTABLE_FLAG3)
+#define HEAP_ENTRY_SETTABLE_FLAGS 0xE0
 #define HEAP_USER_FLAGS_SHIFT 4
 C_ASSERT((HEAP_SETTABLE_USER_FLAGS >> HEAP_USER_FLAGS_SHIFT) == HEAP_ENTRY_SETTABLE_FLAGS);
 

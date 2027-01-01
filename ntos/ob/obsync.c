@@ -103,7 +103,7 @@ ObWaitForMultipleObjects(
     PVOID Objects[MAXIMUM_WAIT_OBJECTS];
     PVOID WaitObjects[MAXIMUM_WAIT_OBJECTS];
     PKWAIT_BLOCK WaitBlocks = NULL;
-    ULONG Index;
+    ULONG Index, Earlier, Other;
     NTSTATUS Status;
 
     if ((ObjectCount == 0) || (ObjectCount > MAXIMUM_WAIT_OBJECTS) ||
@@ -136,6 +136,22 @@ ObWaitForMultipleObjects(
 
         WaitObjects[Index] = ObpGetObjectWaitObject(ObGetObjectType(Objects[Index]),
                                                     Objects[Index]);
+    }
+
+    if (NT_SUCCESS(Status) && (WaitType == WaitAll))
+    {
+        ASSERT(Index == ObjectCount);
+        for (Other = 1; (Other < ObjectCount) && NT_SUCCESS(Status); ++Other)
+        {
+            for (Earlier = 0; Earlier < Other; ++Earlier)
+            {
+                if (Objects[Earlier] == Objects[Other])
+                {
+                    Status = STATUS_INVALID_PARAMETER_MIX;
+                    break;
+                }
+            }
+        }
     }
 
     if (NT_SUCCESS(Status))

@@ -1,11 +1,12 @@
 /*
  * PROJECT:     LiberNT Runtime Library
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Privileges and self impersonation
+ * PURPOSE:     Privileges of tokens and impersonation of the own process
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -269,8 +270,8 @@ RtlpKeepPrivilege(
 
 NTSTATUS
 NTAPI
-RtlRemovePrivileges(
-    _In_ HANDLE TokenHandle,
+    RtlRemovePrivileges(
+        _In_ HANDLE TokenHandle,
     _In_reads_opt_(PrivilegeCount) PULONG PrivilegesToKeep,
     _In_ ULONG PrivilegeCount)
 {

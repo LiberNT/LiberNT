@@ -6,142 +6,137 @@
  * PROGRAMMER:       Art Yerkes (ayerkes@speakeasy.net)
  * UPDATE HISTORY:
  * 20040708 Created
+ * COPYRIGHT:        Copyright 2026 LiberNT
  */
 
 #include "afd.h"
+#include "endpoint.h"
+#include "receive.h"
+#include "usermemory.h"
 
-NTSTATUS WarmSocketForBind( PAFD_FCB FCB, ULONG ShareType ) {
-    NTSTATUS Status;
-    ULONG ReceiveWindowAllocationSize;
-
-    AFD_DbgPrint(MID_TRACE,("Called (AF %u)\n",
-                            FCB->LocalAddress->Address[0].AddressType));
-
-    if( !FCB->TdiDeviceName.Length || !FCB->TdiDeviceName.Buffer ) {
-        AFD_DbgPrint(MIN_TRACE,("Null Device\n"));
-        return STATUS_NO_SUCH_DEVICE;
-    }
-    if( !FCB->LocalAddress ) {
-        AFD_DbgPrint(MIN_TRACE,("No local address\n"));
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    Status = TdiOpenAddressFile(&FCB->TdiDeviceName,
-                                FCB->LocalAddress,
-                                ShareType,
-                                &FCB->AddressFile.Handle,
-                                &FCB->AddressFile.Object );
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    if (FCB->QosDscp != QOS_MARK_UNMARKED && !NT_SUCCESS(AfdApplyQosMarking(FCB)))
-        AFD_DbgPrint(MIN_TRACE,("QoS marking of the new address file failed\n"));
-
-    if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
+/* The transport writes to both blocks at DISPATCH_LEVEL */
+static NTSTATUS
+AfdPrepareDatagrams(PAFD_FCB FCB)
+{
+    if (!FCB->Recv.Window)
     {
-        if (NT_SUCCESS(Status) && !FCB->Recv.Window)
-        {
-            ReceiveWindowAllocationSize = AfdReceiveWindowSize;
-
-            /* dev-nt6-1: NonPagedPool — tcpip's DGDeliverData runs from
-             * the network RX DPC at DISPATCH_LEVEL and writes into this
-             * buffer via RtlCopyMemory. PagedPool would bugcheck 0x50
-             * (PAGE_FAULT_IN_NONPAGED_AREA) on first delivery. The
-             * latent bug only surfaced once the NDIS 6 bridge actually
-             * delivered packets up the stack. */
-            FCB->Recv.Window = ExAllocatePoolWithTag(NonPagedPool,
-                                                     ReceiveWindowAllocationSize,
-                                                     TAG_AFD_DATA_BUFFER);
-
-            if (!FCB->Recv.Window)
-                Status = STATUS_NO_MEMORY;
-            else
-                FCB->ReceiveWindowAllocationSize = ReceiveWindowAllocationSize;
-        }
-
-        if (NT_SUCCESS(Status) && !FCB->RecvControl)
-        {
-            FCB->RecvControl = ExAllocatePoolWithTag(NonPagedPool,
-                                                     AFD_RECV_CONTROL_SIZE,
-                                                     TAG_AFD_DATA_BUFFER);
-            if (!FCB->RecvControl)
-                Status = STATUS_NO_MEMORY;
-        }
-
-        if (NT_SUCCESS(Status))
-        {
-            Status = AfdApplyDatagramReceiveWindow(FCB);
-            if (NT_SUCCESS(Status))
-                Status = AfdRearmDatagram(FCB);
-        }
+        FCB->Recv.Window = ExAllocatePoolWithTag(NonPagedPool, AfdReceiveWindowSize, AFD_TAG_DATA_BUFFER);
+        FCB->ReceiveWindowAllocationSize = FCB->Recv.Window ? AfdReceiveWindowSize : 0;
     }
+    if (!FCB->RecvControl)
+        FCB->RecvControl = ExAllocatePoolWithTag(NonPagedPool, AFD_RECV_CONTROL_SIZE, AFD_TAG_DATA_BUFFER);
+    return FCB->Recv.Window && FCB->RecvControl ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
 
-    AFD_DbgPrint(MID_TRACE,("Returning %x\n", Status));
+static NTSTATUS
+AfdOpenAddressFile(PAFD_FCB FCB, PTRANSPORT_ADDRESS Address, ULONG ShareType)
+{
+    NTSTATUS Status;
 
+    if (!FCB->TdiDeviceName.Length)
+        return STATUS_NO_SUCH_DEVICE;
+    FCB->LocalAddress = TaCopyTransportAddress(Address);
+    if (!FCB->LocalAddress)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Status = TdiBuildConnectionInfo(&FCB->AddressFrom, Address);
+    if (NT_SUCCESS(Status))
+        Status = TdiOpenAddressFile(&FCB->TdiDeviceName, Address, ShareType, &FCB->AddressFile.Handle, &FCB->AddressFile.Object);
+
+    /* Without the mark its packets are sent like all others */
+    if (NT_SUCCESS(Status) && FCB->QosDscp != QOS_MARK_UNMARKED)
+        (void)AfdApplyQosMarking(FCB);
     return Status;
 }
 
-NTSTATUS NTAPI
-AfdBindSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-              PIO_STACK_LOCATION IrpSp) {
-    NTSTATUS Status = STATUS_SUCCESS;
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-    PAFD_BIND_DATA BindReq;
-    HANDLE UserHandle = NULL;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    AFD_DbgPrint(MID_TRACE,("Called\n"));
-
-    if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
-    if( FCB->SuperAcceptIrp )
-        return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
-    if( !(BindReq = LockRequest( Irp, IrpSp, FALSE, NULL )) )
-        return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY,
-                                       Irp, 0 );
-
-    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < FIELD_OFFSET(AFD_BIND_DATA, Address) ||
-        !TaIsValidTransportAddress(&BindReq->Address,
-                                   IrpSp->Parameters.DeviceIoControl.InputBufferLength -
-                                   FIELD_OFFSET(AFD_BIND_DATA, Address)))
-    {
-        return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
-    }
-
+static VOID
+AfdForgetAddress(PAFD_FCB FCB)
+{
+    AfdCloseTransportFile(&FCB->AddressFile);
+    if (FCB->AddressFrom)
+        ExFreePoolWithTag(FCB->AddressFrom, TAG_AFD_TDI_CONNECTION_INFORMATION);
     if (FCB->LocalAddress)
+        ExFreePoolWithTag(FCB->LocalAddress, AFD_TAG_TRANSPORT_ADDRESS);
+    FCB->AddressFrom = NULL;
+    FCB->LocalAddress = NULL;
+}
+
+/* A socket that cannot be bound stays as it was. With UserHandle the program gets the address too */
+static NTSTATUS
+AfdBindTo(PAFD_FCB FCB, PTRANSPORT_ADDRESS Address, ULONG ShareType, PHANDLE UserHandle)
+{
+    const BOOLEAN Datagrams = (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) != 0;
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    ASSERT(FCB->SharedData.State == AFD_STATE_CREATED && !FCB->AddressFile.Object && !FCB->LocalAddress);
+    Status = Datagrams ? AfdPrepareDatagrams(FCB) : STATUS_SUCCESS;
+    if (NT_SUCCESS(Status))
+        Status = AfdOpenAddressFile(FCB, Address, ShareType);
+    if (NT_SUCCESS(Status) && UserHandle)
+        Status = ObOpenObjectByPointer(FCB->AddressFile.Object, 0, NULL, GENERIC_READ | GENERIC_WRITE, *IoFileObjectType, KernelMode,
+                                       &Handle);
+    if (NT_SUCCESS(Status) && Datagrams)
+        Status = AfdApplyDatagramReceiveWindow(FCB);
+    if (NT_SUCCESS(Status) && Datagrams)
+        Status = AfdRearmDatagram(FCB);
+
+    if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(FCB->LocalAddress, TAG_AFD_TRANSPORT_ADDRESS);
+        if (Handle)
+            ZwClose(Handle);
+        AfdForgetAddress(FCB);
+        return Status;
     }
+    FCB->SharedData.State = AFD_STATE_BOUND;
+    if (UserHandle)
+        *UserHandle = Handle;
+    return STATUS_SUCCESS;
+}
 
-    FCB->LocalAddress = TaCopyTransportAddress( &BindReq->Address );
+NTSTATUS
+AfdBindToAny(PAFD_FCB FCB, USHORT AddressType)
+{
+    PTRANSPORT_ADDRESS Address = TaBuildNullTransportAddress(AddressType);
+    NTSTATUS Status;
 
-    if( FCB->LocalAddress )
-        Status = TdiBuildConnectionInfo( &FCB->AddressFrom,
-                                         FCB->LocalAddress );
+    if (!Address)
+        return TaLengthOfTransportAddressByType(AddressType) ? STATUS_INSUFFICIENT_RESOURCES : STATUS_INVALID_PARAMETER;
+    Status = AfdBindTo(FCB, Address, AFD_SHARE_WILDCARD, NULL);
+    ExFreePoolWithTag(Address, AFD_TAG_TRANSPORT_ADDRESS);
+    return Status;
+}
 
-    if( NT_SUCCESS(Status) )
-        Status = WarmSocketForBind( FCB, BindReq->ShareType );
-    AFD_DbgPrint(MID_TRACE,("FCB->Flags %x\n", FCB->Flags));
+/* A socket for both IP families has a second address with its IPv4 port */
+static BOOLEAN
+AfdIsBindRequest(PAFD_BIND_DATA Request, ULONG Length)
+{
+    const ULONG Header = FIELD_OFFSET(AFD_BIND_DATA, Address);
 
-    if (NT_SUCCESS(Status) && Irp->RequestorMode == KernelMode)
-    {
-        FCB->SharedData.State = SOCKET_STATE_BOUND;
-    }
-    else if (NT_SUCCESS(Status))
-    {
-        Status = ObOpenObjectByPointer(FCB->AddressFile.Object,
-                                       0,
-                                       NULL,
-                                       GENERIC_READ | GENERIC_WRITE,
-                                       *IoFileObjectType,
-                                       KernelMode,
-                                       &UserHandle);
-        if (NT_SUCCESS(Status))
-            FCB->SharedData.State = SOCKET_STATE_BOUND;
-    }
+    return Length >= Header && TaIsValidTransportAddress(&Request->Address, Length - Header) &&
+           (Request->Address.TAAddressCount == 1 || Request->Address.TAAddressCount == 2) && Request->ShareType <= AFD_SHARE_EXCLUSIVE;
+}
 
-    /* MSAFD relies on us returning the address file handle in the IOSB */
-    return UnlockAndMaybeComplete( FCB, Status, Irp,
-                                   (ULONG_PTR)UserHandle);
+/* The library finds the handle of the address in the information of the request, with that it sets options of the transport */
+NTSTATUS
+AfdBindSocket(PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    PAFD_FCB FCB = IrpSp->FileObject->FsContext;
+    PAFD_BIND_DATA Request;
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    AfdLock(FCB);
+
+    Status = AfdReadInput(Irp, IrpSp, AFD_TAG_TRANSPORT_ADDRESS, (PVOID *)&Request);
+    if (!NT_SUCCESS(Status))
+        return AfdUnlockAndComplete(FCB, Irp, Status, 0);
+
+    if (!AfdIsBindRequest(Request, IrpSp->Parameters.DeviceIoControl.InputBufferLength) || FCB->SuperAcceptIrp)
+        Status = STATUS_INVALID_PARAMETER;
+    else if (FCB->SharedData.State != AFD_STATE_CREATED || FCB->AddressFile.Object)
+        Status = STATUS_ADDRESS_ALREADY_ASSOCIATED;
+    else
+        Status = AfdBindTo(FCB, &Request->Address, Request->ShareType, Irp->RequestorMode == KernelMode ? NULL : &Handle);
+    ExFreePoolWithTag(Request, AFD_TAG_TRANSPORT_ADDRESS);
+    return AfdUnlockAndComplete(FCB, Irp, Status, (ULONG_PTR)Handle);
 }

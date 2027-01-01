@@ -12,6 +12,7 @@ list(APPEND SOURCE
     IframeMessages.c
     IframeLocation.c
     DetachedDocument.c
+    FrameLoadOrder.c
     FrameObjects.c
     FrameOrigin.c
     FrameWindowReads.c
@@ -43,6 +44,7 @@ list(APPEND SOURCE
     HTMLDocument.c
     HTMLStyleSheetImports.c
     StorageEvent.c
+    StylesheetRelation.c
     TextareaInForm.c
     XMLHttpRequestSync.c
     testlist.c)

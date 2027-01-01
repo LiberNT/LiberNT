@@ -1154,9 +1154,6 @@ BasepBackupWriteData(
 
 /* PUBLIC FUNCTIONS ***********************************************************/
 
-/*
- * @implemented
- */
 BOOL
 WINAPI
 BackupRead(
@@ -1239,9 +1236,6 @@ BackupRead(
     return TRUE;
 }
 
-/*
- * @implemented
- */
 BOOL
 WINAPI
 BackupSeek(
@@ -1289,9 +1283,6 @@ BackupSeek(
     return Result;
 }
 
-/*
- * @implemented
- */
 BOOL
 WINAPI
 BackupWrite(
@@ -1396,5 +1387,3 @@ BackupWrite(
     }
     return TRUE;
 }
-
-/* EOF */

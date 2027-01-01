@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Runtime Library
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     List of the heaps of a process
+ * PURPOSE:     The heaps of a process
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 

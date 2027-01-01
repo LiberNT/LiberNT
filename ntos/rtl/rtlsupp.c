@@ -28,9 +28,22 @@ RtlpImageNtHeaderEx(
     _In_ ULONG64 Size,
     _Out_ PIMAGE_NT_HEADERS *OutHeaders);
 
-IMAGE_RESOURCE_DIRECTORY *find_entry_by_name(IMAGE_RESOURCE_DIRECTORY *dir, LPCWSTR name, void *root, int want_dir);
-IMAGE_RESOURCE_DIRECTORY *find_first_entry(IMAGE_RESOURCE_DIRECTORY *dir, void *root, int want_dir);
+#define RTLP_MAX_RESOURCE_LANGUAGES 20
 
+ULONG
+RtlpAddResourceLanguage(
+    _Inout_updates_(RTLP_MAX_RESOURCE_LANGUAGES) PUSHORT Languages,
+    _In_ ULONG Count,
+    _In_ USHORT Language);
+
+NTSTATUS
+LdrpFindModuleResourceEntry(
+    _In_ PVOID BaseAddress,
+    _In_ PLDR_RESOURCE_INFO Info,
+    _In_ ULONG Level,
+    _Out_ PVOID *Resource,
+    _In_ BOOLEAN WantDirectory,
+    _Out_opt_ PULONG Language);
 
 /* MODE AND MEMORY ***********************************************************/
 
@@ -39,6 +52,17 @@ NTAPI
 RtlpGetMode(VOID)
 {
     return KernelMode;
+}
+
+/* A value that is never zero and differs between processes and starts of the system */
+ULONG
+NTAPI
+RtlpGetRandomSeed(VOID)
+{
+    LARGE_INTEGER Time;
+
+    KeQuerySystemTime(&Time);
+    return (Time.LowPart ^ KeQueryPerformanceCounter(NULL).LowPart) | 1;
 }
 
 NTSTATUS
@@ -842,49 +866,28 @@ RtlpGetResourceModuleForEntry(
 }
 
 NTSTATUS
-find_entry(
+RtlpFindResourceEntry(
     _In_ PVOID BaseAddress,
-    _In_ LDR_RESOURCE_INFO *Info,
+    _In_ PLDR_RESOURCE_INFO Info,
     _In_ ULONG Level,
-    _Out_ void **Found,
-    _In_ int WantDirectory)
+    _Out_ PVOID *Resource,
+    _In_ BOOLEAN WantDirectory,
+    _Out_opt_ PULONG Language)
 {
-    static const NTSTATUS Missing[] =
-    {
-        STATUS_RESOURCE_TYPE_NOT_FOUND,
-        STATUS_RESOURCE_NAME_NOT_FOUND,
-        STATUS_RESOURCE_DATA_NOT_FOUND,
-    };
-    PIMAGE_RESOURCE_DIRECTORY Root, Directory;
-    ULONG Size, Depth;
-    BOOLEAN Inner;
+    return LdrpFindModuleResourceEntry(BaseAddress, Info, Level, Resource, WantDirectory, Language);
+}
 
-    if (Level > RTL_NUMBER_OF(Missing))
-        return STATUS_INVALID_PARAMETER;
+ULONG
+RtlpAddDefaultResourceLanguages(
+    _Inout_updates_(RTLP_MAX_RESOURCE_LANGUAGES) PUSHORT Languages,
+    _In_ ULONG Count,
+    _In_ USHORT Language)
+{
+    if (SUBLANGID(Language) != SUBLANG_SYS_DEFAULT)
+        Count = RtlpAddResourceLanguage(Languages, Count, PsDefaultUILanguageId);
 
-    Root = RtlImageDirectoryEntryToData(BaseAddress, TRUE, IMAGE_DIRECTORY_ENTRY_RESOURCE, &Size);
-    if (Root == NULL || Size < sizeof(*Root))
-        return STATUS_RESOURCE_DATA_NOT_FOUND;
-
-    Directory = Root;
-    for (Depth = 0; Depth < Level; Depth++)
-    {
-        Inner = (BOOLEAN)(Depth + 1 < Level || WantDirectory);
-
-        if (Depth == 0)
-            Directory = find_entry_by_name(Directory, (LPCWSTR)Info->Type, Root, Inner);
-        else if (Depth == 1)
-            Directory = find_entry_by_name(Directory, (LPCWSTR)Info->Name, Root, Inner);
-        else
-            /* TODO: the resource language is not matched, the first one is taken */
-            Directory = find_first_entry(Directory, Root, Inner);
-
-        if (Directory == NULL)
-            return Missing[Depth];
-    }
-
-    *Found = Directory;
-    return STATUS_SUCCESS;
+    Count = RtlpAddResourceLanguage(Languages, Count, PsInstallUILanguageId);
+    return RtlpAddResourceLanguage(Languages, Count, MAKELANGID(LANG_ENGLISH, SUBLANG_DEFAULT));
 }
 
 /* ATOM TABLES ****************************************************************/
