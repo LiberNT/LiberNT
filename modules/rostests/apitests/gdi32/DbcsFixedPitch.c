@@ -129,11 +129,14 @@ static void TestConsolas(void)
     HGDIOBJ hOld = SelectObject(hdc, hFont);
     BYTE ab[1024] = { 0 };
     OUTLINETEXTMETRICW *potm = (OUTLINETEXTMETRICW *)ab;
+    PCWSTR pszFamily;
 
     ok(GetOutlineTextMetricsW(hdc, sizeof(ab), potm) != 0, "GetOutlineTextMetricsW failed\n");
     ok(!(potm->otmTextMetrics.tmPitchAndFamily & TMPF_FIXED_PITCH), "pitch and family 0x%x\n",
        potm->otmTextMetrics.tmPitchAndFamily);
-    ok(wcscmp((PCWSTR)(ab + (ULONG_PTR)potm->otmpFamilyName), L"Courier New") != 0, "got Courier New\n");
+    pszFamily = (PCWSTR)(ab + (ULONG_PTR)potm->otmpFamilyName);
+    trace("Consolas is %s\n", wine_dbgstr_w(pszFamily));
+    ok(!wcscmp(pszFamily, L"Consolas") || !wcscmp(pszFamily, L"Cascadia Mono"), "got %s\n", wine_dbgstr_w(pszFamily));
     ok_long(GetWidth(hdc, L'i'), GetWidth(hdc, L'W'));
 
     SelectObject(hdc, hOld);
