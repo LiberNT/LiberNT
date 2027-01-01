@@ -2002,6 +2002,13 @@ static HRESULT WINAPI msaa_acc_provider_DoDefaultAction(ILegacyIAccessibleProvid
     HRESULT hr;
 
     hr = IAccessible_accDoDefaultAction(provider->acc, provider->cid);
+    if (hr == E_NOINTERFACE && provider->default_control == MSAA_CONTROL_BUTTON)
+    {
+        if ((GetWindowLongW(provider->hwnd, GWL_STYLE) & BS_TYPEMASK) == BS_GROUPBOX)
+            return COR_E_INVALIDOPERATION;
+        if (!IsWindowEnabled(provider->hwnd))
+            return UIA_E_ELEMENTNOTENABLED;
+    }
     if (hr != E_NOTIMPL || provider->default_control == MSAA_CONTROL_NONE)
         return hr;
     if (!IsWindowEnabled(provider->hwnd))
@@ -2095,6 +2102,9 @@ static HRESULT WINAPI msaa_acc_provider_get_DefaultAction(ILegacyIAccessibleProv
 
     *out = NULL;
     hr = IAccessible_get_accDefaultAction(provider->acc, provider->cid, out);
+    if (provider->default_control == MSAA_CONTROL_BUTTON && !*out &&
+            (hr == DISP_E_MEMBERNOTFOUND || (hr == S_FALSE && !IsWindowEnabled(provider->hwnd))))
+        return S_OK;
     if (hr != S_FALSE || *out || provider->default_control != MSAA_CONTROL_BUTTON ||
             !IsWindowEnabled(provider->hwnd))
         return hr;
