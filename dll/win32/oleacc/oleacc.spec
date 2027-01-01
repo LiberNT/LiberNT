@@ -1,3 +1,5 @@
+@ stdcall -version=0x602+ AccNotifyTouchInteraction(ptr ptr int64)
+@ stdcall -version=0x602+ AccSetRunningUtilityState(ptr long long)
 @ stdcall AccessibleChildren(ptr long long ptr ptr)
 @ stdcall AccessibleObjectFromEvent(ptr long long ptr ptr)
 @ stdcall AccessibleObjectFromPoint(int64 ptr ptr)
