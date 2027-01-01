@@ -17,6 +17,9 @@
  */
 
 #include <stdarg.h>
+#ifdef __LIBERNT__
+#include <assert.h>
+#endif
 
 #define COBJMACROS
 
@@ -89,29 +92,30 @@ static HRESULT WINAPI regtask_QueryInterface(IRegisteredTask *iface, REFIID riid
 
 static HRESULT WINAPI regtask_GetTypeInfoCount(IRegisteredTask *iface, UINT *count)
 {
-    FIXME("%p,%p: stub\n", iface, count);
-    return E_NOTIMPL;
+    TRACE("%p,%p\n", iface, count);
+    *count = 1;
+    return S_OK;
 }
 
 static HRESULT WINAPI regtask_GetTypeInfo(IRegisteredTask *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
-    FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
-    return E_NOTIMPL;
+    TRACE("%p,%u,%lu,%p\n", iface, index, lcid, info);
+    return dispatch_get_typeinfo(&IID_IRegisteredTask, index, info);
 }
 
 static HRESULT WINAPI regtask_GetIDsOfNames(IRegisteredTask *iface, REFIID riid, LPOLESTR *names,
                                             UINT count, LCID lcid, DISPID *dispid)
 {
-    FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
-    return E_NOTIMPL;
+    TRACE("%p,%s,%p,%u,%lu,%p\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
+    return dispatch_get_ids_of_names(&IID_IRegisteredTask, names, count, dispid);
 }
 
 static HRESULT WINAPI regtask_Invoke(IRegisteredTask *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                      DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
-    FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
+    TRACE("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
-    return E_NOTIMPL;
+    return dispatch_invoke(&IID_IRegisteredTask, (IDispatch *)iface, dispid, riid, flags, params, result, excepinfo, argerr);
 }
 
 static HRESULT WINAPI regtask_get_Name(IRegisteredTask *iface, BSTR *name)
@@ -269,6 +273,83 @@ static HRESULT WINAPI regtask_GetInstances(IRegisteredTask *iface, LONG flags, I
     return E_NOTIMPL;
 }
 
+#ifdef __LIBERNT__
+static HRESULT WINAPI regtask_get_LastRunTime(IRegisteredTask *iface, DATE *date)
+{
+    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
+    SYSTEMTIME last_runtime;
+    DWORD result;
+    HRESULT hr;
+
+    TRACE("%p,%p\n", iface, date);
+
+    if (!date) return E_POINTER;
+
+    hr = SchRpcGetLastRunInfo(regtask->path, &last_runtime, &result);
+    if (FAILED(hr)) return hr;
+    SystemTimeToVariantTime(&last_runtime, date);
+    return hr;
+}
+
+static HRESULT WINAPI regtask_get_LastTaskResult(IRegisteredTask *iface, LONG *result)
+{
+    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
+    SYSTEMTIME last_runtime;
+    DWORD code;
+    HRESULT hr;
+
+    TRACE("%p,%p\n", iface, result);
+
+    if (!result) return E_POINTER;
+
+    hr = SchRpcGetLastRunInfo(regtask->path, &last_runtime, &code);
+    if (FAILED(hr)) return hr;
+    *result = code;
+    return hr;
+}
+
+static HRESULT WINAPI regtask_get_NumberOfMissedRuns(IRegisteredTask *iface, LONG *runs)
+{
+    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
+    DWORD count;
+    HRESULT hr;
+
+    TRACE("%p,%p\n", iface, runs);
+
+    if (!runs) return E_POINTER;
+
+    hr = SchRpcGetNumberOfMissedRuns(regtask->path, &count);
+    if (FAILED(hr)) return hr;
+    *runs = count;
+    return hr;
+}
+
+static HRESULT WINAPI regtask_get_NextRunTime(IRegisteredTask *iface, DATE *date)
+{
+    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
+    SYSTEMTIME now, local, *runtimes = NULL;
+    DWORD count = 0;
+    HRESULT hr;
+
+    TRACE("%p,%p\n", iface, date);
+
+    if (!date) return E_POINTER;
+
+    *date = 0.0;
+    GetSystemTime(&now);
+    hr = SchRpcScheduledRuntimes(regtask->path, &now, NULL, 0, 1, &count, &runtimes);
+    if (FAILED(hr)) return hr;
+
+    if (count && (hr == S_OK || hr == S_FALSE))
+    {
+        hr = S_OK;
+        if (!SystemTimeToTzSpecificLocalTime(NULL, &runtimes[0], &local) || !SystemTimeToVariantTime(&local, date))
+            hr = E_FAIL;
+    }
+    MIDL_user_free(runtimes);
+    return hr;
+}
+#else
 static HRESULT WINAPI regtask_get_LastRunTime(IRegisteredTask *iface, DATE *date)
 {
     FIXME("%p,%p: stub\n", iface, date);
@@ -292,6 +373,7 @@ static HRESULT WINAPI regtask_get_NextRunTime(IRegisteredTask *iface, DATE *date
     FIXME("%p,%p: stub\n", iface, date);
     return E_NOTIMPL;
 }
+#endif
 
 static HRESULT WINAPI regtask_get_Definition(IRegisteredTask *iface, ITaskDefinition **task)
 {
@@ -336,12 +418,102 @@ static HRESULT WINAPI regtask_Stop(IRegisteredTask *iface, LONG flags)
     return E_NOTIMPL;
 }
 
+#ifdef __LIBERNT__
+static BOOL local_to_utc(const SYSTEMTIME *local, SYSTEMTIME *utc)
+{
+    if (!local) return TRUE;
+    return TzSpecificLocalTimeToSystemTime(NULL, local, utc);
+}
+
+static BOOL next_millisecond(SYSTEMTIME *time)
+{
+    ULARGE_INTEGER value;
+    FILETIME ft;
+
+    if (!SystemTimeToFileTime(time, &ft)) return FALSE;
+    value.LowPart = ft.dwLowDateTime;
+    value.HighPart = ft.dwHighDateTime;
+    value.QuadPart += 10000;
+    ft.dwLowDateTime = value.LowPart;
+    ft.dwHighDateTime = value.HighPart;
+    return FileTimeToSystemTime(&ft, time);
+}
+
+/* Windows 11 returns at most this many run times when the caller gives no count */
+#define RUN_TIMES_WITHOUT_COUNT 4062
+
+static HRESULT WINAPI regtask_GetRunTimes(IRegisteredTask *iface, const LPSYSTEMTIME start, const LPSYSTEMTIME end,
+                                          DWORD *count, LPSYSTEMTIME *time)
+{
+    RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
+    SYSTEMTIME start_utc, end_utc, *runtimes = NULL, *local = NULL, *grown;
+    DWORD remaining, returned, total = 0, i;
+    BOOL from_start = start != NULL;
+    HRESULT hr;
+
+    TRACE("%p,%p,%p,%p,%p\n", iface, start, end, count, time);
+
+    if (!count || !time) return E_POINTER;
+    if (!local_to_utc(start, &start_utc) || !local_to_utc(end, &end_utc)) return E_INVALIDARG;
+
+    remaining = *count ? *count : RUN_TIMES_WITHOUT_COUNT;
+    for (;;)
+    {
+        returned = 0;
+        hr = SchRpcScheduledRuntimes(regtask->path, from_start ? &start_utc : NULL, end ? &end_utc : NULL, 0,
+                                     remaining, &returned, &runtimes);
+        if (FAILED(hr) || !returned) break;
+        assert(returned <= remaining);
+
+        grown = NULL;
+        if (returned <= MAXDWORD / sizeof(*local) - total)
+            grown = CoTaskMemRealloc(local, (total + returned) * sizeof(*local));
+        if (!grown)
+        {
+            hr = E_OUTOFMEMORY;
+            break;
+        }
+        local = grown;
+        for (i = 0; i < returned; i++)
+        {
+            if (!SystemTimeToTzSpecificLocalTime(NULL, &runtimes[i], &local[total + i]))
+            {
+                hr = E_FAIL;
+                break;
+            }
+        }
+        if (FAILED(hr)) break;
+
+        total += returned;
+        remaining -= returned;
+        start_utc = runtimes[returned - 1];
+        from_start = TRUE;
+        if (hr != S_FALSE || !remaining || !next_millisecond(&start_utc)) break;
+        MIDL_user_free(runtimes);
+        runtimes = NULL;
+    }
+    MIDL_user_free(runtimes);
+
+    *count = 0;
+    *time = NULL;
+    if (FAILED(hr) || !total)
+    {
+        CoTaskMemFree(local);
+        return hr;
+    }
+
+    *count = total;
+    *time = local;
+    return hr == S_FALSE ? S_FALSE : S_OK;
+}
+#else
 static HRESULT WINAPI regtask_GetRunTimes(IRegisteredTask *iface, const LPSYSTEMTIME start, const LPSYSTEMTIME end,
                                           DWORD *count, LPSYSTEMTIME *time)
 {
     FIXME("%p,%p.%p,%p,%p: stub\n", iface, start, end, count, time);
     return E_NOTIMPL;
 }
+#endif
 
 static const IRegisteredTaskVtbl RegisteredTask_vtbl =
 {
@@ -504,29 +676,30 @@ static HRESULT WINAPI regtasks_QueryInterface(IRegisteredTaskCollection *iface, 
 
 static HRESULT WINAPI regtasks_GetTypeInfoCount(IRegisteredTaskCollection *iface, UINT *count)
 {
-    FIXME("%p,%p: stub\n", iface, count);
-    return E_NOTIMPL;
+    TRACE("%p,%p\n", iface, count);
+    *count = 1;
+    return S_OK;
 }
 
 static HRESULT WINAPI regtasks_GetTypeInfo(IRegisteredTaskCollection *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
-    FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
-    return E_NOTIMPL;
+    TRACE("%p,%u,%lu,%p\n", iface, index, lcid, info);
+    return dispatch_get_typeinfo(&IID_IRegisteredTaskCollection, index, info);
 }
 
 static HRESULT WINAPI regtasks_GetIDsOfNames(IRegisteredTaskCollection *iface, REFIID riid, LPOLESTR *names,
                                                 UINT count, LCID lcid, DISPID *dispid)
 {
-    FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
-    return E_NOTIMPL;
+    TRACE("%p,%s,%p,%u,%lu,%p\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
+    return dispatch_get_ids_of_names(&IID_IRegisteredTaskCollection, names, count, dispid);
 }
 
 static HRESULT WINAPI regtasks_Invoke(IRegisteredTaskCollection *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                          DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
-    FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
+    TRACE("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
-    return E_NOTIMPL;
+    return dispatch_invoke(&IID_IRegisteredTaskCollection, (IDispatch *)iface, dispid, riid, flags, params, result, excepinfo, argerr);
 }
 
 static HRESULT WINAPI regtasks_get_Count(IRegisteredTaskCollection *iface, LONG *count)
