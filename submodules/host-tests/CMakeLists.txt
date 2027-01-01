@@ -183,6 +183,7 @@ option(HOST_TEST_RHPROXY "Build the Resource Hub proxy driver host tests" ON)
 option(HOST_TEST_SHELLMENU "Build native shell menu tests" ON)
 option(HOST_TEST_NCRYPT "Build native key storage library tests" ON)
 option(HOST_TEST_CRYPT32 "Build native certificate library tests" ON)
+option(HOST_TEST_MSRLE32 "Build native run length video codec tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -808,4 +809,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_CRYPT32)
     add_subdirectory(crypt32)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MSRLE32)
+    add_subdirectory(msrle32)
 endif()
