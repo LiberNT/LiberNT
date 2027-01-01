@@ -1026,6 +1026,12 @@ static void dump_element(FILE *out, IUIAutomationTreeWalker *walker, IUIAutomati
     fputs("]}", out);
 }
 
+static int close_output(FILE *out)
+{
+    int failed = ferror(out);
+    return fclose(out) || failed;
+}
+
 static int dump_gallery_hwnd_view(HWND hwnd, const WCHAR *output_path, BOOL raw_view)
 {
     IUIAutomationTreeWalker *walker = NULL;
@@ -1059,8 +1065,8 @@ static int dump_gallery_hwnd_view(HWND hwnd, const WCHAR *output_path, BOOL raw_
     rc = 0;
 
 done:
-    if (out)
-        fclose(out);
+    if (out && close_output(out))
+        rc = 1;
     if (walker)
         IUIAutomationTreeWalker_Release(walker);
     if (root)
@@ -1289,8 +1295,8 @@ static int dump_msaa_hwnd(HWND hwnd, const WCHAR *output_path)
     rc = 0;
 
 done:
-    if (out)
-        fclose(out);
+    if (out && close_output(out))
+        rc = 1;
     if (acc)
         IAccessible_Release(acc);
     CoUninitialize();
@@ -2177,13 +2183,11 @@ static int probe_monthcal(const WCHAR *output_path)
             monthcal_probe_grid_entry(out, control, NULL, MCGIP_CALENDARCELL, 0,
                     probe_rows[row_index], probe_cols[col_index]);
     fputs("}}\n", out);
-    fclose(out);
-    out = NULL;
     rc = 0;
 
 done:
-    if (out)
-        fclose(out);
+    if (out && close_output(out))
+        rc = 1;
     DestroyWindow(parent);
     return rc;
 }
@@ -2662,8 +2666,8 @@ static int probe_range_patterns(const WCHAR *output_path)
     rc = 0;
 
 done:
-    if (out)
-        fclose(out);
+    if (out && close_output(out))
+        rc = 1;
     if (uia)
         IUIAutomation_Release(uia);
     CoUninitialize();
