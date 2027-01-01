@@ -422,44 +422,77 @@ TestCloseInCallback(HANDLE Event)
 static VOID
 TestClear(HANDLE Event)
 {
-    static const WCHAR Key[] = L"SYSTEM\\CurrentControlSet\\Services\\EventLog\\LntSubscribe";
-    static const WCHAR Name[] = L"LntSubscribe";
-    static const WCHAR File[] = L"%SystemRoot%\\System32\\Config\\LntSubscribe.evt";
+    WCHAR Name[40], Key[128], File[MAX_PATH];
+    FILETIME Now;
+    DWORD Disposition;
+    LONG Status;
     EVT_HANDLE Subscription;
-    HANDLE Target;
+    HANDLE Target = NULL;
     HKEY Registered;
 
-    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, Key, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Registered, NULL) != ERROR_SUCCESS)
+    GetSystemTimeAsFileTime(&Now);
+    _snwprintf(Name, ARRAYSIZE(Name), L"Lnt%08lx%08lx%08lx", Now.dwLowDateTime, Now.dwHighDateTime, GetCurrentProcessId());
+    _snwprintf(Key, ARRAYSIZE(Key), L"SYSTEM\\CurrentControlSet\\Services\\EventLog\\%ls", Name);
+    _snwprintf(File, ARRAYSIZE(File), L"%%SystemRoot%%\\System32\\Config\\%ls.evt", Name);
+    Status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, Key, 0, NULL, 0, KEY_SET_VALUE, NULL, &Registered, &Disposition);
+    if (Status == ERROR_ACCESS_DENIED)
     {
         skip("Only administrators can create a log\n");
         return;
     }
-    RegSetValueExW(Registered, L"File", 0, REG_EXPAND_SZ, (const BYTE *)File, sizeof(File));
+    ok(Status == ERROR_SUCCESS, "RegCreateKeyExW returned %ld\n", Status);
+    if (Status != ERROR_SUCCESS)
+        return;
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        RegCloseKey(Registered);
+        skip("Log %ls already exists\n", Name);
+        return;
+    }
+
+    Status = RegSetValueExW(Registered, L"File", 0, REG_EXPAND_SZ, (const BYTE *)File, (wcslen(File) + 1) * sizeof(WCHAR));
     RegCloseKey(Registered);
+    ok(Status == ERROR_SUCCESS, "RegSetValueExW returned %ld\n", Status);
+    if (Status != ERROR_SUCCESS)
+        goto Cleanup;
     Target = RegisterEventSourceW(NULL, Name);
     ok(Target != NULL, "RegisterEventSourceW failed: %lu\n", GetLastError());
-    ok(EvtClearLog(NULL, Name, NULL, 0), "EvtClearLog failed: %lu\n", GetLastError());
+    if (!Target)
+        goto Cleanup;
 
     ResetEvent(Event);
     Subscription = EvtSubscribe(NULL, Event, Name, NULL, NULL, NULL, NULL, OLDEST);
     ok(Subscription != NULL, "EvtSubscribe failed: %lu\n", GetLastError());
-    if (Subscription == NULL)
-        return;
+    if (!Subscription)
+        goto Cleanup;
     WriteTo(Target, L"a");
     NEXT(Subscription, 1, ERROR_SUCCESS, "a");
     WriteTo(Target, L"b");
-    ok(EvtClearLog(NULL, Name, NULL, 0), "EvtClearLog failed: %lu\n", GetLastError());
+    if (!EvtClearLog(NULL, Name, NULL, 0))
+    {
+        ok(FALSE, "EvtClearLog failed: %lu\n", GetLastError());
+        goto CloseSubscription;
+    }
     WriteTo(Target, L"c");
     NEXT(Subscription, 4, ERROR_SUCCESS, "c");
     NEXT(Subscription, 4, ERROR_NO_MORE_ITEMS, "");
-    ok(EvtClearLog(NULL, Name, NULL, 0), "EvtClearLog failed: %lu\n", GetLastError());
+    if (!EvtClearLog(NULL, Name, NULL, 0))
+    {
+        ok(FALSE, "EvtClearLog failed: %lu\n", GetLastError());
+        goto CloseSubscription;
+    }
     WriteTo(Target, L"d");
     SIGNALED(Event);
     NEXT(Subscription, 4, ERROR_SUCCESS, "d");
+
+CloseSubscription:
     ok(EvtClose(Subscription), "EvtClose failed\n");
 
-    DeregisterEventSource(Target);
-    RegDeleteKeyW(HKEY_LOCAL_MACHINE, Key);
+Cleanup:
+    if (Target)
+        ok(DeregisterEventSource(Target), "DeregisterEventSource failed: %lu\n", GetLastError());
+    Status = RegDeleteKeyW(HKEY_LOCAL_MACHINE, Key);
+    ok(Status == ERROR_SUCCESS, "RegDeleteKeyW returned %ld\n", Status);
 }
 
 START_TEST(Subscribe)
