@@ -23,6 +23,19 @@ FindVideoWindow(HWND Window, LPARAM Param)
     return FALSE;
 }
 
+static BOOL
+SetOwner(PCSTR Renderer, PCSTR Owner, IVideoWindow *VideoWindow, HWND Window, HWND Parent)
+{
+    HRESULT hr = IVideoWindow_put_Owner(VideoWindow, (OAHWND)Parent);
+    HWND Expected = Parent ? Parent : GetDesktopWindow(), Found = GetAncestor(Window, GA_PARENT);
+    BOOL Child = (GetWindowLongW(Window, GWL_STYLE) & WS_CHILD) != 0;
+    BOOL Ready = hr == S_OK && Found == Expected && Child == (Parent != NULL);
+
+    ok(Ready, "%s, %s: put_Owner returned 0x%08lx, parent %p, expected %p, child %d\n",
+       Renderer, Owner, hr, Found, Expected, Child);
+    return Ready;
+}
+
 static void
 CheckPosition(PCSTR Renderer, PCSTR Owner, PCSTR Call, IVideoWindow *VideoWindow, HWND Window, HRESULT Result,
               LONG Left, LONG Top, LONG Width, LONG Height)
@@ -31,7 +44,11 @@ CheckPosition(PCSTR Renderer, PCSTR Owner, PCSTR Call, IVideoWindow *VideoWindow
     RECT Screen, Rect;
 
     ok(Result == S_OK, "%s, %s, %s returned 0x%08lx\n", Renderer, Owner, Call, Result);
-    GetWindowRect(Window, &Screen);
+    if (!GetWindowRect(Window, &Screen))
+    {
+        ok(FALSE, "%s, %s, %s: the window is gone\n", Renderer, Owner, Call);
+        return;
+    }
     Rect = Screen;
     MapWindowPoints(NULL, GetAncestor(Window, GA_PARENT), (POINT *)&Rect, 2);
     ok(Rect.left == Left && Rect.top == Top && Rect.right - Rect.left == Width && Rect.bottom - Rect.top == Height,
@@ -59,10 +76,14 @@ TestMoves(PCSTR Renderer, PCSTR Owner, IVideoWindow *VideoWindow, HWND Window)
 static void
 TestMovesWithoutChildStyle(PCSTR Renderer, PCSTR Owner, IVideoWindow *VideoWindow, HWND Window, HWND Parent, LONG Style)
 {
+    HRESULT hr = IVideoWindow_put_WindowStyle(VideoWindow, Style);
+    BOOL Ready = hr == S_OK && GetAncestor(Window, GA_PARENT) == Parent && !(GetWindowLongW(Window, GWL_STYLE) & WS_CHILD);
     POINT Origin = { 0, 0 };
 
-    ok(IVideoWindow_put_WindowStyle(VideoWindow, Style) == S_OK, "%s, %s: put_WindowStyle failed\n", Renderer, Owner);
-    ok(GetAncestor(Window, GA_PARENT) == Parent, "%s, %s: the parent changed\n", Renderer, Owner);
+    ok(Ready, "%s, %s: put_WindowStyle returned 0x%08lx, parent %p, style 0x%08lx\n", Renderer, Owner, hr,
+       GetAncestor(Window, GA_PARENT), GetWindowLongW(Window, GWL_STYLE));
+    if (!Ready)
+        return;
     MapWindowPoints(Parent, NULL, &Origin, 1);
     CHECK(SetWindowPosition(VideoWindow, 10, 20, 300, 200), 10, 20, 300, 200);
     CHECK(put_Left(VideoWindow, 50), 50, Origin.y + 20, 300, 200);
@@ -75,22 +96,29 @@ TestRenderer(PCSTR Name, REFCLSID Clsid, HWND Parent, HWND MirroredParent)
 {
     VIDEOINFOHEADER Format = { { 0 } };
     AM_MEDIA_TYPE Type = { { 0 } };
-    IVideoWindow *VideoWindow;
-    IBaseFilter *Filter;
+    IVideoWindow *VideoWindow = NULL;
+    IBaseFilter *Filter = NULL;
     HWND Window = NULL;
-    IPin *Sink;
+    IPin *Sink = NULL;
     HRESULT hr;
 
     hr = CoCreateInstance(Clsid, NULL, CLSCTX_INPROC_SERVER, &IID_IBaseFilter, (void **)&Filter);
-    if (FAILED(hr))
+    if (hr == REGDB_E_CLASSNOTREG)
     {
-        skip("%s is not available, 0x%08lx\n", Name, hr);
+        skip("%s is not available\n", Name);
         return;
     }
+    ok(hr == S_OK, "%s: CoCreateInstance returned 0x%08lx\n", Name, hr);
+    if (hr != S_OK)
+        return;
     hr = IBaseFilter_QueryInterface(Filter, &IID_IVideoWindow, (void **)&VideoWindow);
     ok(hr == S_OK, "%s: QueryInterface returned 0x%08lx\n", Name, hr);
+    if (hr != S_OK)
+        goto ReleaseFilter;
     Sink = FindPin(Filter, PINDIR_INPUT);
     ok(Sink != NULL, "%s: there is no input pin\n", Name);
+    if (!Sink)
+        goto ReleaseVideoWindow;
 
     Format.bmiHeader.biSize = sizeof(Format.bmiHeader);
     Format.bmiHeader.biWidth = 320;
@@ -107,44 +135,66 @@ TestRenderer(PCSTR Name, REFCLSID Clsid, HWND Parent, HWND MirroredParent)
     Type.cbFormat = sizeof(Format);
     Type.pbFormat = (PBYTE)&Format;
     hr = IPin_ReceiveConnection(Sink, &TestOutputPin, &Type);
+    ok(hr == S_OK, "%s: ReceiveConnection returned 0x%08lx\n", Name, hr);
+    if (hr != S_OK)
+        goto ReleasePin;
     EnumThreadWindows(GetCurrentThreadId(), FindVideoWindow, (LPARAM)&Window);
-    if (hr != S_OK || !Window)
-    {
-        skip("%s: ReceiveConnection returned 0x%08lx, window %p\n", Name, hr, Window);
-    }
-    else
-    {
-        TestMoves(Name, "no owner", VideoWindow, Window);
-        ok(IVideoWindow_put_Owner(VideoWindow, (OAHWND)Parent) == S_OK, "%s: put_Owner failed\n", Name);
-        TestMoves(Name, "owner", VideoWindow, Window);
-        ok(IVideoWindow_put_Owner(VideoWindow, (OAHWND)MirroredParent) == S_OK, "%s: put_Owner failed\n", Name);
-        TestMoves(Name, "mirrored owner", VideoWindow, Window);
-        ok(IVideoWindow_put_Owner(VideoWindow, 0) == S_OK, "%s: put_Owner failed\n", Name);
-        TestMoves(Name, "owner removed", VideoWindow, Window);
-        ok(IVideoWindow_put_Owner(VideoWindow, (OAHWND)Parent) == S_OK, "%s: put_Owner failed\n", Name);
-        TestMovesWithoutChildStyle(Name, "owner and WS_POPUP", VideoWindow, Window, Parent, WS_POPUP);
-        TestMovesWithoutChildStyle(Name, "owner and WS_OVERLAPPED", VideoWindow, Window, Parent, WS_OVERLAPPED);
-        ok(IVideoWindow_put_Owner(VideoWindow, 0) == S_OK, "%s: put_Owner failed\n", Name);
-    }
+    ok(Window != NULL, "%s: there is no video window\n", Name);
+    if (!Window)
+        goto Disconnect;
+
+    TestMoves(Name, "no owner", VideoWindow, Window);
+    if (!SetOwner(Name, "owner", VideoWindow, Window, Parent))
+        goto Disconnect;
+    TestMoves(Name, "owner", VideoWindow, Window);
+    if (!SetOwner(Name, "mirrored owner", VideoWindow, Window, MirroredParent))
+        goto Disconnect;
+    TestMoves(Name, "mirrored owner", VideoWindow, Window);
+    if (!SetOwner(Name, "owner removed", VideoWindow, Window, NULL))
+        goto Disconnect;
+    TestMoves(Name, "owner removed", VideoWindow, Window);
+    if (!SetOwner(Name, "owner again", VideoWindow, Window, Parent))
+        goto Disconnect;
+    TestMovesWithoutChildStyle(Name, "owner and WS_POPUP", VideoWindow, Window, Parent, WS_POPUP);
+    TestMovesWithoutChildStyle(Name, "owner and WS_OVERLAPPED", VideoWindow, Window, Parent, WS_OVERLAPPED);
+    SetOwner(Name, "owner removed again", VideoWindow, Window, NULL);
+
+Disconnect:
     IPin_Disconnect(Sink);
+ReleasePin:
     IPin_Release(Sink);
+ReleaseVideoWindow:
     IVideoWindow_Release(VideoWindow);
+ReleaseFilter:
     IBaseFilter_Release(Filter);
 }
 
 START_TEST(VideoWindowPosition)
 {
-    HWND Top, Parent, MirroredParent;
+    HWND Top, Parent = NULL, MirroredParent = NULL;
+    BOOL Ready;
+    HRESULT hr;
 
-    CoInitialize(NULL);
+    hr = CoInitialize(NULL);
+    ok(hr == S_OK, "CoInitialize returned 0x%08lx\n", hr);
+    if (FAILED(hr))
+        return;
     Top = CreateWindowExW(0, L"static", L"top", WS_POPUP | WS_VISIBLE, 100, 90, 800, 500, NULL, NULL, NULL, NULL);
-    Parent = CreateWindowExW(0, L"static", L"parent", WS_CHILD | WS_VISIBLE, 200, 50, 500, 400, Top, NULL, NULL, NULL);
-    MirroredParent = CreateWindowExW(WS_EX_LAYOUTRTL, L"static", L"mirrored", WS_CHILD | WS_VISIBLE, 200, 50, 500, 400,
-                                     Top, NULL, NULL, NULL);
-    ok(Top && Parent && MirroredParent, "No parent windows\n");
-    TestRenderer("Video Renderer", &CLSID_VideoRenderer, Parent, MirroredParent);
-    TestRenderer("VMR-7", &CLSID_VideoMixingRenderer, Parent, MirroredParent);
-    TestRenderer("VMR-9", &CLSID_VideoMixingRenderer9, Parent, MirroredParent);
-    DestroyWindow(Top);
+    if (Top)
+    {
+        Parent = CreateWindowExW(0, L"static", L"parent", WS_CHILD | WS_VISIBLE, 200, 50, 500, 400, Top, NULL, NULL, NULL);
+        MirroredParent = CreateWindowExW(WS_EX_LAYOUTRTL, L"static", L"mirrored", WS_CHILD | WS_VISIBLE, 200, 50, 500, 400,
+                                         Top, NULL, NULL, NULL);
+    }
+    Ready = Parent && MirroredParent && (GetWindowLongW(MirroredParent, GWL_EXSTYLE) & WS_EX_LAYOUTRTL);
+    ok(Ready, "No parent windows: top %p, parent %p, mirrored parent %p\n", Top, Parent, MirroredParent);
+    if (Ready)
+    {
+        TestRenderer("Video Renderer", &CLSID_VideoRenderer, Parent, MirroredParent);
+        TestRenderer("VMR-7", &CLSID_VideoMixingRenderer, Parent, MirroredParent);
+        TestRenderer("VMR-9", &CLSID_VideoMixingRenderer9, Parent, MirroredParent);
+    }
+    if (Top)
+        DestroyWindow(Top);
     CoUninitialize();
 }
