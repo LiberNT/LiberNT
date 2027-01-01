@@ -11,7 +11,7 @@ static
 VOID
 CheckMappedFile(
     _In_ PVOID Address,
-    _In_ PCWSTR Expected)
+    _In_opt_ PCWSTR Expected)
 {
     UCHAR Buffer[512];
     PMEMORY_SECTION_NAME Name = (PMEMORY_SECTION_NAME)Buffer;
@@ -23,10 +23,13 @@ CheckMappedFile(
     Status = NtQueryVirtualMemory(NtCurrentProcess(), Address, MemoryBasicInformation, &Basic, sizeof(Basic), NULL);
     ok_ntstatus(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
-        ok(Basic.Type == MEM_IMAGE, "the transition at %p is in memory of type %lx\n", Address, Basic.Type);
+        ok(Basic.State == MEM_COMMIT, "the transition at %p is in memory of state %lx\n", Address, Basic.State);
 
+    /* Outside of AMD64 the processor emulator may keep the transition in memory of its own */
     if (Expected == NULL)
         return;
+
+    ok(Basic.Type == MEM_IMAGE, "the transition at %p is in memory of type %lx\n", Address, Basic.Type);
 
     Status = NtQueryVirtualMemory(NtCurrentProcess(), Address, MemorySectionName, Name, sizeof(Buffer), NULL);
     ok_ntstatus(Status, STATUS_SUCCESS);
