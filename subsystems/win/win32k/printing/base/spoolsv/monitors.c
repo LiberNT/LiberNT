@@ -49,8 +49,19 @@ _RpcDeleteMonitor(WINSPOOL_HANDLE pName, WCHAR* pEnvironment, WCHAR* pMonitorNam
 DWORD
 _RpcEnumMonitors(WINSPOOL_HANDLE pName, DWORD Level, BYTE* pMonitor, DWORD cbBuf, DWORD* pcbNeeded, DWORD* pcReturned)
 {
+    const DWORD cbAlign = (DWORD)sizeof(ULONG_PTR);
     DWORD dwErrorCode;
+    DWORD cbAlignedBuf;
     PBYTE pMonitorAligned;
+
+    if (!pcbNeeded || !pcReturned)
+        return ERROR_INVALID_PARAMETER;
+
+    if (Level < 1 || Level > 2)
+        return ERROR_INVALID_LEVEL;
+
+    *pcbNeeded = 0;
+    *pcReturned = 0;
 
     dwErrorCode = RpcImpersonateClient(NULL);
     if (dwErrorCode != ERROR_SUCCESS)
@@ -59,21 +70,70 @@ _RpcEnumMonitors(WINSPOOL_HANDLE pName, DWORD Level, BYTE* pMonitor, DWORD cbBuf
         return dwErrorCode;
     }
 
-    pMonitorAligned = AlignRpcPtr(pMonitor, &cbBuf);
-
-    if(EnumMonitorsW(pName, Level, pMonitorAligned, cbBuf, pcbNeeded, pcReturned))
+    cbAlignedBuf = cbBuf - (cbBuf % cbAlign);
+    if (pMonitor && ((ULONG_PTR)pMonitor % cbAlign) != 0)
     {
-        // Replace absolute pointer addresses in the output by relative offsets.
+        pMonitorAligned = cbAlignedBuf ? (PBYTE)DllAllocSplMem(cbAlignedBuf) : NULL;
+        if (cbAlignedBuf && !pMonitorAligned)
+        {
+            RpcRevertToSelf();
+            return ERROR_NOT_ENOUGH_MEMORY;
+        }
+    }
+    else
+    {
+        pMonitorAligned = pMonitor;
+    }
+
+    if (EnumMonitorsW(pName, Level, pMonitorAligned, cbAlignedBuf, pcbNeeded, pcReturned))
+    {
         ASSERT(Level >= 1 && Level <= 2);
-        MarshallDownStructuresArray(pMonitorAligned, *pcReturned, pMonitorInfoMarshalling[Level]->pInfo, pMonitorInfoMarshalling[Level]->cbStructureSize, TRUE);
+        if (*pcReturned > 0 &&
+            (!pMonitorAligned ||
+             *pcReturned > cbAlignedBuf / pMonitorInfoMarshalling[Level]->cbStructureSize ||
+             !MarshallDownStructuresArray(pMonitorAligned,
+                                          *pcReturned,
+                                          pMonitorInfoMarshalling[Level]->pInfo,
+                                          pMonitorInfoMarshalling[Level]->cbStructureSize,
+                                          TRUE)))
+        {
+            dwErrorCode = GetLastError();
+            if (dwErrorCode == ERROR_SUCCESS)
+                dwErrorCode = ERROR_INVALID_DATA;
+            *pcReturned = 0;
+        }
     }
     else
     {
         dwErrorCode = GetLastError();
+        if (dwErrorCode == ERROR_SUCCESS)
+            dwErrorCode = ERROR_GEN_FAILURE;
+        *pcReturned = 0;
     }
 
     RpcRevertToSelf();
-    UndoAlignRpcPtr(pMonitor, pMonitorAligned, cbBuf, pcbNeeded);
+
+    if (pMonitorAligned && pMonitorAligned != pMonitor)
+    {
+        if (dwErrorCode == ERROR_SUCCESS && cbAlignedBuf != 0)
+            CopyMemory(pMonitor, pMonitorAligned, cbAlignedBuf);
+        DllFreeSplMem(pMonitorAligned);
+    }
+
+    if (*pcbNeeded % cbAlign)
+    {
+        DWORD cbPad = cbAlign - (*pcbNeeded % cbAlign);
+        if (*pcbNeeded <= MAXDWORD - cbPad)
+        {
+            *pcbNeeded += cbPad;
+        }
+        else
+        {
+            *pcbNeeded = 0;
+            *pcReturned = 0;
+            dwErrorCode = ERROR_ARITHMETIC_OVERFLOW;
+        }
+    }
 
     return dwErrorCode;
 }
