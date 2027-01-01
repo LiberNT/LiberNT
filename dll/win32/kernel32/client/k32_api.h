@@ -10,9 +10,13 @@
 #define WIN32_NO_STATUS
 #define NTOS_MODE_USER
 
+#include <stdarg.h>
 #include <windef.h>
 #include <winbase.h>
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
 
+#include <ndk/exfuncs.h>
 #include <ndk/iofuncs.h>
 #include <ndk/kefuncs.h>
 #include <ndk/mmfuncs.h>
@@ -21,6 +25,8 @@
 #include <ndk/rtlfuncs.h>
 #include <ndk/setypes.h>
 #include <ndk/umfuncs.h>
-#include <win/base.h>
+#include <pseh/pseh2.h>
 
-#include "../include/kernel32.h"
+#include <subsys/win/base.h>
+
+#include "include/kernel32.h"

@@ -1,13 +1,12 @@
 /*
- * COPYRIGHT:         See COPYING in the top level directory
- * PROJECT:           ReactOS system libraries
- * PURPOSE:           Security manager
- * FILE:              lib/rtl/sid.c
- * PROGRAMER:         David Welch <welch@cwcom.net>
- * COPYRIGHT:         Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Security identifiers
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -383,8 +382,8 @@ RtlConvertSidToUnicodeString(
         return STATUS_BUFFER_OVERFLOW;
     }
 
-    RtlCopyMemory(String->Buffer, Buffer, Length);
     String->Length = (USHORT)Length;
+    RtlCopyMemory(String->Buffer, Buffer, Length);
     if (String->MaximumLength - Length >= sizeof(UNICODE_NULL))
         String->Buffer[Length / sizeof(WCHAR)] = UNICODE_NULL;
     return STATUS_SUCCESS;

@@ -66,7 +66,13 @@ START_TEST(SetStdHandleEx)
     Result = pSetStdHandleEx(0, (HANDLE)(ULONG_PTR)0x1234, &Previous);
     ok(!Result, "SetStdHandleEx(0) succeeded\n");
     ok(GetLastError() == ERROR_INVALID_HANDLE, "SetStdHandleEx(0) failed with %lu\n", GetLastError());
-    ok(Previous == (HANDLE)(ULONG_PTR)0x5678, "SetStdHandleEx(0) wrote previous value %p\n", Previous);
+    ok(Previous == NULL, "SetStdHandleEx(0) left the previous value %p\n", Previous);
+    if (pKernelBaseSetStdHandleEx)
+    {
+        Previous = (HANDLE)(ULONG_PTR)0x5678;
+        ok(!pKernelBaseSetStdHandleEx(0, (HANDLE)(ULONG_PTR)0x1234, &Previous), "SetStdHandleEx(0) succeeded\n");
+        ok(Previous == NULL, "SetStdHandleEx(0) left the previous value %p\n", Previous);
+    }
 
     SetLastError(0xdeadbeef);
     Result = pSetStdHandleEx((DWORD)-13, (HANDLE)(ULONG_PTR)0x1234, NULL);

@@ -22,22 +22,29 @@ list(APPEND SOURCE
     CheckEscapes.cpp
     CIDLData.cpp
     CMyComputer.cpp
+    ClassRegistryLimits.cpp
     CommandLineToArgvW.cpp
     ControlPanelItem.cpp
+    CopyMoveToMenu.cpp
     CShellDesktop.cpp
     DesktopWallpaper.cpp
+    DefaultContextMenu.cpp
     DesktopBackgroundMenu.cpp
     CShellDispatch.cpp
     CShellLink.cpp
     ShellLinkArguments.cpp
+    ShellLinkCallers.cpp
+    ShellLinkFile.cpp
     ShellNotifyIconData.c
     #CUserNotification.cpp # Test is broken on Win 2003
+    CommandTemplate.cpp
     Control_RunDLLW.cpp
     DragDrop.cpp
     DriveOptimizeAvailability.cpp
     DriveRemovedNotify.cpp
     ExplorerCommandVerb.cpp
     ExtractIconEx.cpp
+    FileSystemFolder.cpp
     FileTypeName.cpp
     FindExecutable.cpp
     FolderItemsEnum.c
@@ -48,6 +55,8 @@ list(APPEND SOURCE
     IconPositions.cpp
     ImageAssociations.cpp
     LockServer.cpp
+    MenuBandKey.cpp
+    MenuBandRules.cpp
     Int64ToString.cpp
     FolderViewClosing.cpp
     FolderViewDuplicateItems.cpp
@@ -84,6 +93,7 @@ list(APPEND SOURCE
     SHChangeNotify.cpp
     SHChangeNotifyLocalized.cpp
     SHChangeNotifyWatch.cpp
+    SHCoCreateInstance.cpp
     SHCreateDataObject.cpp
     SHCreateFileDataObject.cpp
     SHCreateFileExtractIconW.cpp
@@ -103,6 +113,7 @@ list(APPEND SOURCE
     ShellExecuteSlash.cpp
     TimeDateApplet.c
     ShellExecuteLink.cpp
+    ShellExecuteRules.cpp
     ShellApplicationScript.cpp
     ShellExtensionNames.cpp
     ShellExecuteUrlExe.cpp
@@ -110,6 +121,7 @@ list(APPEND SOURCE
     ShellHook.cpp
     ShellInfo.cpp
     ShellItemProperties.cpp
+    ShellItemZone.cpp
     Shell_NotifyIconGetRect.cpp
     ShellState.cpp
     ShellStateDefaults.cpp

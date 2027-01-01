@@ -272,6 +272,15 @@ element::ptr element::_add_before_after(int type, const style& /*style*/)
 	return el;
 }
 
+bool element::clips_children(draw_flag flag) const
+{
+	if(m_css.get_overflow() <= overflow_visible || is_root())
+		return false;
+	if(!is_body())
+		return true;
+	return parent()->css().get_overflow() > overflow_visible && (flag != draw_positioned || is_positioned());
+}
+
 bool element::is_block_formatting_context() const
 {
 	if(m_css.get_display() == display_block)

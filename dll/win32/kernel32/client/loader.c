@@ -1,10 +1,8 @@
 /*
- * COPYRIGHT: See COPYING in the top level directory
- * PROJECT  : ReactOS system libraries
- * MODULE   : kernel32.dll
- * FILE     : reactos/dll/win32/kernel32/misc/ldr.c
- * AUTHOR   : Aleksey Bragin <aleksey@reactos.org>
- * COPYRIGHT: Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Loading of a program for 16-bit callers
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <k32.h>
@@ -159,5 +157,3 @@ BaseProcessInitPostImport(VOID)
 {
     return STATUS_SUCCESS;
 }
-
-/* EOF */

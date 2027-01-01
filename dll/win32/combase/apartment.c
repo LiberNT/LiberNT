@@ -1067,6 +1067,73 @@ struct host_object_params
     BOOL apartment_threaded; /* is the component purely apartment-threaded? */
 };
 
+#ifdef __LIBERNT__
+static HRESULT get_registered_dll_path(HKEY hkey, WCHAR **path)
+{
+    DWORD size = MAX_PATH * sizeof(WCHAR), length;
+    WCHAR *buffer = NULL, *name;
+    LSTATUS ret;
+    BOOL quoted;
+
+    do
+    {
+        free(buffer);
+        buffer = malloc(size);
+        if (!buffer) return E_OUTOFMEMORY;
+        ret = RegGetValueW(hkey, NULL, NULL, RRF_RT_REG_SZ, NULL, buffer, &size);
+    } while (ret == ERROR_MORE_DATA);
+
+    name = buffer;
+    length = 0;
+    if (!ret)
+    {
+        while (*name == ' ') name++;
+        length = lstrlenW(name);
+        while (length && name[length - 1] == ' ') length--;
+    }
+
+    quoted = length > 1 && name[0] == '"' && name[length - 1] == '"';
+    if (quoted)
+    {
+        name++;
+        length -= 2;
+    }
+    if (!length)
+    {
+        free(buffer);
+        return REGDB_E_CLASSNOTREG;
+    }
+    if (!quoted && *name == '"')
+    {
+        name++;
+        length--;
+    }
+
+    memmove(buffer, name, length * sizeof(WCHAR));
+    buffer[length] = 0;
+    *path = buffer;
+    return S_OK;
+}
+
+static HRESULT get_object_dll_path(const struct class_reg_data *regdata, WCHAR **path)
+{
+    ULONG_PTR cookie;
+
+    if (regdata->origin == CLASS_REG_REGISTRY)
+        return get_registered_dll_path(regdata->u.hkey, path);
+
+    *path = calloc(MAX_PATH + 1, sizeof(WCHAR));
+    if (!*path) return E_OUTOFMEMORY;
+
+    ActivateActCtx(regdata->u.actctx.hactctx, &cookie);
+    SearchPathW(NULL, regdata->u.actctx.module_name, L".dll", MAX_PATH + 1, *path, NULL);
+    DeactivateActCtx(0, cookie);
+    if (**path) return S_OK;
+
+    free(*path);
+    return REGDB_E_CLASSNOTREG;
+}
+#else
 /* Returns expanded dll path from the registry or activation context. */
 static BOOL get_object_dll_path(const struct class_reg_data *regdata, WCHAR *dst, DWORD dstlen)
 {
@@ -1113,6 +1180,7 @@ static BOOL get_object_dll_path(const struct class_reg_data *regdata, WCHAR *dst
         return *dst != 0;
     }
 }
+#endif
 
 /* gets the specified class object by loading the appropriate DLL, if
  * necessary and calls the DllGetClassObject function for the DLL */
@@ -1434,7 +1502,12 @@ static enum comclass_threadingmodel get_threading_model(const struct class_reg_d
 HRESULT apartment_get_inproc_class_object(struct apartment *apt, const struct class_reg_data *regdata,
         REFCLSID rclsid, REFIID riid, DWORD class_context, void **ppv)
 {
+#ifdef __LIBERNT__
+    WCHAR *dllpath;
+    HRESULT hr;
+#else
     WCHAR dllpath[MAX_PATH+1];
+#endif
     BOOL apartment_threaded;
 
     if (!(class_context & CLSCTX_PS_DLL))
@@ -1470,6 +1543,18 @@ HRESULT apartment_get_inproc_class_object(struct apartment *apt, const struct cl
     else
         apartment_threaded = !apt->multi_threaded;
 
+#ifdef __LIBERNT__
+    hr = get_object_dll_path(regdata, &dllpath);
+    if (FAILED(hr))
+    {
+        WARN("no module for class %s, hr %#lx\n", debugstr_guid(rclsid), hr);
+        return hr;
+    }
+
+    hr = apartment_getclassobject(apt, dllpath, apartment_threaded, rclsid, riid, ppv);
+    free(dllpath);
+    return hr;
+#else
     if (!get_object_dll_path(regdata, dllpath, ARRAY_SIZE(dllpath)))
     {
         /* failure: CLSID is not found in registry */
@@ -1478,25 +1563,42 @@ HRESULT apartment_get_inproc_class_object(struct apartment *apt, const struct cl
     }
 
     return apartment_getclassobject(apt, dllpath, apartment_threaded, rclsid, riid, ppv);
+#endif
 }
 
 static HRESULT apartment_hostobject(struct apartment *apt, const struct host_object_params *params)
 {
     static const LARGE_INTEGER llZero;
+#ifdef __LIBERNT__
+    WCHAR *dllpath;
+#else
     WCHAR dllpath[MAX_PATH+1];
+#endif
     IUnknown *object;
     HRESULT hr;
 
     TRACE("clsid %s, iid %s\n", debugstr_guid(&params->clsid), debugstr_guid(&params->iid));
 
+#ifdef __LIBERNT__
+    hr = get_object_dll_path(&params->regdata, &dllpath);
+    if (FAILED(hr))
+    {
+        WARN("no module for class %s, hr %#lx\n", debugstr_guid(&params->clsid), hr);
+        return hr;
+    }
+#else
     if (!get_object_dll_path(&params->regdata, dllpath, ARRAY_SIZE(dllpath)))
     {
         /* failure: CLSID is not found in registry */
         WARN("class %s not registered inproc\n", debugstr_guid(&params->clsid));
         return REGDB_E_CLASSNOTREG;
     }
+#endif
 
     hr = apartment_getclassobject(apt, dllpath, params->apartment_threaded, &params->clsid, &params->iid, (void **)&object);
+#ifdef __LIBERNT__
+    free(dllpath);
+#endif
     if (FAILED(hr))
         return hr;
 

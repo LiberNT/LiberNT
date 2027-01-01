@@ -5761,54 +5761,59 @@ DxgkpResumePresentTimer(
  * the IOCTLs keep failing and cdd falls back to the GDI software cursor.
  * ====================================================================== */
 
-static BOOLEAN
-DxgkpPointerBridgeSupported(
-    _In_ PDXGKRNL_ADAPTER Adapter)
+/* One answer of the miniport as a whole: support and both sizes belong together */
+static VOID
+DxgkpQueryPointerCaps(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_ PDXGKRNL_POINTER_CAPS PointerCaps)
 {
     UCHAR CapsBuffer[DXGKP_DRIVERCAPS_QUERY_SIZE];
     PDXGK_DRIVERCAPS Caps = (PDXGK_DRIVERCAPS)CapsBuffer;
+    BOOLEAN Queried;
+    ULONG Changes;
+    KIRQL OldIrql;
     NTSTATUS Status;
 
-    if (Adapter == NULL || Adapter->MiniportContext == NULL)
-        return FALSE;
+    RtlZeroMemory(PointerCaps, sizeof(*PointerCaps));
+    if (Adapter->MiniportContext == NULL)
+        return;
 
     /* The pointer DDIs address a source of the committed VidPN; a detached desktop has none, so it keeps the software cursor */
     if (!*(volatile BOOLEAN *)&Adapter->VidPnCommitted || *(volatile BOOLEAN *)&Adapter->HeadlessDesktop)
-        return FALSE;
+        return;
 
-    if (Adapter->PointerCapsQueried)
-        return Adapter->PointerHwSupported;
-
-    Adapter->PointerCapsQueried = TRUE;
-    Adapter->PointerHwSupported = FALSE;
-
-    if (DXGK_CB(Adapter, DxgkDdiSetPointerShape) == NULL ||
-        DXGK_CB(Adapter, DxgkDdiSetPointerPosition) == NULL)
-    {
-        return FALSE;
-    }
+    KeAcquireSpinLock(&Adapter->PointerCapsLock, &OldIrql);
+    Queried = Adapter->PointerCapsQueried;
+    Changes = Adapter->PointerCapsChanges;
+    if (Queried)
+        *PointerCaps = Adapter->PointerCaps;
+    KeReleaseSpinLock(&Adapter->PointerCapsLock, OldIrql);
+    if (Queried)
+        return;
 
     Status = DxgkpGetDriverCaps(Adapter, Caps);
-
-    if (!NT_SUCCESS(Status) ||
-        !Caps->PointerCaps.Color ||
-        Caps->MaxPointerWidth == 0 ||
-        Caps->MaxPointerHeight == 0)
+    if (NT_SUCCESS(Status) &&
+        DXGK_CB(Adapter, DxgkDdiSetPointerShape) != NULL &&
+        DXGK_CB(Adapter, DxgkDdiSetPointerPosition) != NULL &&
+        Caps->PointerCaps.Color &&
+        Caps->MaxPointerWidth != 0 &&
+        Caps->MaxPointerHeight != 0)
     {
-        DXGKRNL_TRACE("DxgkpPointerBridgeSupported: no hardware pointer "
-                      "(status=0x%08lX color=%u %ux%u)\n",
-                      Status, Caps->PointerCaps.Color,
-                      Caps->MaxPointerWidth, Caps->MaxPointerHeight);
-        return FALSE;
+        PointerCaps->Supported = TRUE;
+        PointerCaps->MaxWidth = Caps->MaxPointerWidth;
+        PointerCaps->MaxHeight = Caps->MaxPointerHeight;
     }
+    DXGKRNL_TRACE("DxgkpQueryPointerCaps: hardware pointer %u (status=0x%08lX %lux%lu)\n",
+                  PointerCaps->Supported, Status, PointerCaps->MaxWidth, PointerCaps->MaxHeight);
 
-    Adapter->PointerMaxWidth = Caps->MaxPointerWidth;
-    Adapter->PointerMaxHeight = Caps->MaxPointerHeight;
-    Adapter->PointerHwSupported = TRUE;
-
-    DXGKRNL_TRACE("DxgkpPointerBridgeSupported: hardware pointer %lux%lu\n",
-                  Adapter->PointerMaxWidth, Adapter->PointerMaxHeight);
-    return TRUE;
+    /* An answer from before a reported change is not kept: the next question asks the miniport again */
+    KeAcquireSpinLock(&Adapter->PointerCapsLock, &OldIrql);
+    if (Adapter->PointerCapsChanges == Changes)
+    {
+        Adapter->PointerCaps = *PointerCaps;
+        Adapter->PointerCapsQueried = TRUE;
+    }
+    KeReleaseSpinLock(&Adapter->PointerCapsLock, OldIrql);
 }
 
 /* Push the tracked pointer position/visibility to the miniport. */
@@ -5863,6 +5868,7 @@ static NTSTATUS
 DxgkpPointerBridgeSetShape(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ const DXGKRNL_POINTER_CAPS *PointerCaps,
     _In_reads_bytes_(AttributesSize) PVIDEO_POINTER_ATTRIBUTES Attributes,
     _In_ ULONG AttributesSize)
 {
@@ -5883,8 +5889,8 @@ DxgkpPointerBridgeSetShape(
         !(Attributes->Flags & VIDEO_MODE_COLOR_POINTER) ||
         Attributes->Width == 0 ||
         Attributes->Height == 0 ||
-        Attributes->Width > Adapter->PointerMaxWidth ||
-        Attributes->Height > Adapter->PointerMaxHeight ||
+        Attributes->Width > PointerCaps->MaxWidth ||
+        Attributes->Height > PointerCaps->MaxHeight ||
         Attributes->WidthInBytes < Attributes->Width * sizeof(ULONG))
     {
         return STATUS_INVALID_PARAMETER;
@@ -5958,6 +5964,7 @@ DxgkpPointerControl(
     _In_ ULONG OutputLength,
     _Out_ PULONG_PTR BytesReturned)
 {
+    DXGKRNL_POINTER_CAPS PointerCaps = { 0 };
     BOOLEAN Hardware;
     PDXGKRNL_SOURCE_POINTER Pointer = NULL;
 
@@ -5965,7 +5972,9 @@ DxgkpPointerControl(
     *BytesReturned = 0;
     if (VidPnSourceId >= DXGKRNL_MAX_SOURCE_PRIMARIES)
         return STATUS_NOT_SUPPORTED;
-    Hardware = Adapter != NULL && DxgkpPointerBridgeSupported(Adapter);
+    if (Adapter != NULL)
+        DxgkpQueryPointerCaps(Adapter, &PointerCaps);
+    Hardware = PointerCaps.Supported;
     if (Hardware)
         Pointer = &Adapter->Pointers[VidPnSourceId];
     /* TODO: INFO_NEEDED: who turns the shape and the position of the hardware pointer on a rotated path; the software cursor serves there */
@@ -5998,7 +6007,7 @@ DxgkpPointerControl(
                 return STATUS_NOT_SUPPORTED;
             if (Buffer == NULL || InputLength < FIELD_OFFSET(VIDEO_POINTER_ATTRIBUTES, Pixels))
                 return STATUS_BUFFER_TOO_SMALL;
-            return DxgkpPointerBridgeSetShape(Adapter, VidPnSourceId, (PVIDEO_POINTER_ATTRIBUTES)Buffer, InputLength);
+            return DxgkpPointerBridgeSetShape(Adapter, VidPnSourceId, &PointerCaps, (PVIDEO_POINTER_ATTRIBUTES)Buffer, InputLength);
 
         case IOCTL_VIDEO_SET_POINTER_POSITION:
         {
@@ -6038,8 +6047,8 @@ DxgkpPointerControl(
                 return STATUS_BUFFER_TOO_SMALL;
             RtlZeroMemory(Caps, sizeof(*Caps));
             Caps->Flags = VIDEO_MODE_ASYNC_POINTER | VIDEO_MODE_COLOR_POINTER;
-            Caps->MaxWidth = Adapter->PointerMaxWidth;
-            Caps->MaxHeight = Adapter->PointerMaxHeight;
+            Caps->MaxWidth = PointerCaps.MaxWidth;
+            Caps->MaxHeight = PointerCaps.MaxHeight;
             Caps->HWPtrBitmapStart = (ULONG)-1;
             Caps->HWPtrBitmapEnd = (ULONG)-1;
             *BytesReturned = sizeof(VIDEO_POINTER_CAPABILITIES);
@@ -7117,7 +7126,7 @@ DxgkpDisplayDispatch(
             Stats->PresentCalls = (ULONG)InterlockedCompareExchange(&g_PresentCallCount, 0, 0);
             Stats->PresentTotalUs = (ULONGLONG)InterlockedCompareExchange64(&g_PresentCallTotalUs, 0, 0);
             Stats->PresentMaxUs = (ULONGLONG)InterlockedCompareExchange64(&g_PresentCallMaxUs, 0, 0);
-            Stats->HardwarePointerSupported = Adapter->PointerHwSupported ? 1 : 0;
+            Stats->HardwarePointerSupported = Adapter->PointerCaps.Supported ? 1 : 0;
             Stats->PointerShapeCalls = (ULONG)InterlockedCompareExchange(&g_PointerShapeCallCount, 0, 0);
             Stats->PointerPositionCalls = (ULONG)InterlockedCompareExchange(&g_PointerPositionCallCount, 0, 0);
             Stats->PointerFailures = (ULONG)InterlockedCompareExchange(&g_PointerFailureCount, 0, 0);

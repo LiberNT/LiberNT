@@ -1050,28 +1050,24 @@ SeTokenIsInert(
     return (Token->TokenFlags & TOKEN_SANDBOX_INERT) != 0;
 }
 
-/* Whether the token speaks for somebody who may administer the system */
+/*
+ * Whether the token speaks for somebody who may administer the system. The
+ * token of a package never does, nor that of a client who may only be
+ * identified, and a restricted token has to name the group on both its lists.
+ */
 BOOLEAN
 NTAPI
 SeTokenIsAdmin(
     _In_ PACCESS_TOKEN _Token)
 {
     PTOKEN Token = _Token;
-    ULONG i;
 
-    for (i = 0; i < Token->UserAndGroupCount; i++)
-    {
-        if (Token->UserAndGroups[i].Sid == NULL) continue;
-        if (!RtlEqualSid(Token->UserAndGroups[i].Sid, SeAliasAdminsSid)) continue;
+    if (Token->TokenFlags & TOKEN_LOWBOX) return FALSE;
+    if (Token->TokenType == TokenImpersonation && Token->ImpersonationLevel < SecurityImpersonation) return FALSE;
+    if (!SepSidInToken(Token, SeAliasAdminsSid)) return FALSE;
 
-        /* A holder that is only counted against grants nothing */
-        if (Token->UserAndGroups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY)
-            return FALSE;
-
-        return (Token->UserAndGroups[i].Attributes & SE_GROUP_ENABLED) != 0;
-    }
-
-    return FALSE;
+    return !SeTokenIsRestricted(Token) ||
+           SepSidInTokenEx(Token, NULL, SeAliasAdminsSid, FALSE, SEP_SID_SET_RESTRICTED);
 }
 
 NTSTATUS

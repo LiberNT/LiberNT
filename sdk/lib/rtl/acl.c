@@ -1,13 +1,12 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * PURPOSE:         Security manager
- * FILE:            lib/rtl/acl.c
- * PROGRAMER:       David Welch <welch@cwcom.net>
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Access control lists
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -313,18 +312,14 @@ RtlCreateAcl(
     _In_ ULONG AclSize,
     _In_ ULONG AclRevision)
 {
+    const ACL Header = { .AclRevision = (UCHAR)AclRevision, .AclSize = (USHORT)ROUND_DOWN(AclSize, sizeof(ULONG)) };
+
     PAGED_CODE_RTL();
-
-    if (AclSize < sizeof(ACL))
+    if (AclSize < sizeof(Header))
         return STATUS_BUFFER_TOO_SMALL;
-    if (!RtlpKnownAclRevision(AclRevision) || AclSize > RTLP_MAX_ACL_SIZE)
+    if (AclSize > RTLP_MAX_ACL_SIZE || !RtlpKnownAclRevision(AclRevision))
         return STATUS_INVALID_PARAMETER;
-
-    Acl->AclRevision = (UCHAR)AclRevision;
-    Acl->Sbz1 = 0;
-    Acl->AclSize = (USHORT)ROUND_DOWN(AclSize, sizeof(ULONG));
-    Acl->AceCount = 0;
-    Acl->Sbz2 = 0;
+    *Acl = Header;
     return STATUS_SUCCESS;
 }
 

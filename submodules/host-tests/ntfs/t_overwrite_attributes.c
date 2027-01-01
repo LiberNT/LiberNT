@@ -8,10 +8,12 @@
 #include "createdisk.h"
 
 static ULONG Changed;
+static BOOLEAN Map;
 
-static VOID ChangeAttributes(VOID)
+static VOID ChangeFile(VOID)
 {
     Disk.Attributes |= Changed;
+    Mapped = Map;
 }
 
 static VOID CheckOverwrite(UCHAR Disposition, ULONG Attributes, ULONG Requested, NTSTATUS Expected)
@@ -28,7 +30,8 @@ static VOID CheckOverwrite(UCHAR Disposition, ULONG Attributes, ULONG Requested,
     Holder = OpenStream(NULL);
     Holder->CommonFCBHeader.ValidDataLength.QuadPart = 512;
     Changed = Attributes;
-    AtOplock = ChangeAttributes;
+    AtOplock = ChangeFile;
+    Mapped = FALSE;
 
     HOST_CHECK_MSG(Open(Disposition, Requested, &File) == Expected, "disposition %u, 0x%x over 0x%x", Disposition,
                    Requested, Attributes);
@@ -60,6 +63,12 @@ int main(void)
     CheckOverwrite(FILE_OVERWRITE, 0, 0, STATUS_SUCCESS);
     CheckOverwrite(FILE_SUPERSEDE, 0, Both, STATUS_SUCCESS);
 
+    Map = TRUE;
+    CheckOverwrite(FILE_OVERWRITE, 0, 0, STATUS_USER_MAPPED_FILE);
+    CheckOverwrite(FILE_OVERWRITE_IF, 0, Both, STATUS_USER_MAPPED_FILE);
+    CheckOverwrite(FILE_SUPERSEDE, 0, 0, STATUS_USER_MAPPED_FILE);
+    Map = FALSE;
+
     Failure.Number = 1;
     Failure.Status = STATUS_IO_DEVICE_ERROR;
     Failure.Call = ReadCall;
@@ -75,6 +84,7 @@ int main(void)
     Disk.Size = 4096;
     Disk.Backed = TRUE;
     AtOplock = NULL;
+    Mapped = FALSE;
     HOST_CHECK(Open(FILE_OPEN, 0, &File) == STATUS_SUCCESS);
     HOST_CHECK(!Disk.Backed && Disk.Size == 4096 && (File.Flags & FO_FILE_MODIFIED));
     return HOST_CHECK_DONE();
