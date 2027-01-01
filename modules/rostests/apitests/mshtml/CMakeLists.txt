@@ -7,6 +7,7 @@ list(APPEND SOURCE
     ScriptMembers.c
     ComputedStyleInfo.c
     SvgTagName.c
+    AttributeNameCase.c
     AttributeNode.c
     DocumentNodeIfaces.c
     IframeMessages.c
