@@ -239,7 +239,8 @@ static void TestAffinity(void)
     ok(SetProcessAffinityMask(Process, Mask), "Got error %lu\n", GetLastError());
 
     New = 0;
-    ok(GetProcessAffinityMask(Process, &New, &New) && New == System, "Got mask %Ix, expected %Ix\n", New, System);
+    ok(GetProcessAffinityMask(Process, &New, &New) && New == System,
+       "Got mask %Ix, expected %Ix\n", (size_t)New, (size_t)System);
 
     for (Mode = 2; Mode < 4; Mode++)
     {
