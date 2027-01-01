@@ -1911,7 +1911,7 @@ static int HostFormatWide(char *Buffer, size_t Count, const char *Format, va_lis
         Buffer[i] = (char)Text[i];
     if ((size_t)Length < Count)
         Buffer[Length] = 0;
-    return Count == 0 || (size_t)Length <= Count ? Length : -1;
+    return (!Buffer && Count == 0) || (size_t)Length <= Count ? Length : -1;
 }
 int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments)
 {
@@ -1938,7 +1938,7 @@ int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments
     free(Text);
     if (n < 0)
         return -1;
-    return Count == 0 || (size_t)n <= Count ? n : -1;
+    return (!Buffer && Count == 0) || (size_t)n <= Count ? n : -1;
 }
 int _snprintf(char *Buffer, size_t Count, const char *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
 int _stricmp(const char *a, const char *b) { return strcasecmp(a, b); }
