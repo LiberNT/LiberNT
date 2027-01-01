@@ -24,6 +24,7 @@ list(APPEND SOURCE
     CMyComputer.cpp
     CommandLineToArgvW.cpp
     ControlPanelItem.cpp
+    CopyMoveToMenu.cpp
     CShellDesktop.cpp
     DesktopWallpaper.cpp
     DefaultContextMenu.cpp
