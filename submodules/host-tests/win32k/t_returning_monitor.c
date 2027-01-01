@@ -1186,9 +1186,9 @@ static VOID TestNoStoredSize(VOID)
 
     /* One that the user took off, with no size either, goes off */
     StartDesktop(2);
-    Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = Chosen[1] = TRUE;
+    Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = Chosen[1] = TakenOff[1] = TRUE;
     HOST_CHECK(IntChangeDisplaySettings(&Name, NULL, 0, FALSE) == DISP_CHANGE_SUCCESSFUL && gpmdev->cDev == 1);
-    Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = Chosen[1] = FALSE;
+    Seeded[1] = SeededEmpty = MainSaved = MainPlaceSaved = Chosen[1] = TakenOff[1] = FALSE;
     CheckNothingHeld();
     Devices[1].cDevModes = --ModeCounts[1];
 }

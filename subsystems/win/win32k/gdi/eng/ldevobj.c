@@ -782,6 +782,12 @@ LDEVOBJ_bGetClosestMode(
         Rate = DM_DIFF(dmDisplayFrequency);
         if (pdmBest != NULL && (Size > BestSize || (Size == BestSize && (Depth > BestDepth || (Depth == BestDepth && Rate > BestRate)))))
             continue;
+        /* Of two rates as close to the requested one, Windows 11 takes the higher, in whichever order the driver lists them */
+        if (pdmBest != NULL && Size == BestSize && Depth == BestDepth && Rate == BestRate &&
+            RequestedMode->dmDisplayFrequency != 0 && pdmCurrent->dmDisplayFrequency < pdmBest->dmDisplayFrequency)
+        {
+            continue;
+        }
         BestSize = Size;
         BestDepth = Depth;
         BestRate = Rate;
