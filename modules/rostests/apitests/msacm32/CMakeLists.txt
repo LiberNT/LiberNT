@@ -1,7 +1,12 @@
 
 list(APPEND SOURCE
     DriverLoad.c
+    G711Formats.c
     ImaAdpcm.c
+    Mp3Size.c
+    MsAdpcm.c
+    MsAdpcmBadBlock.c
+    PcmFormats.c
     testlist.c)
 
 add_executable(msacm32_apitest ${SOURCE})

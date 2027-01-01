@@ -72,14 +72,21 @@ INetCfgClassSetup_fnInstall(
     _In_opt_ LPCWSTR pszwAnswerSections,
     _Out_opt_ INetCfgComponent **ppComponent)
 {
-//    INetCfgClassImpl *This = impl_from_INetCfgClassSetup(iface);
+    INetCfgClassImpl *This = impl_from_INetCfgClassSetup(iface);
+    GUID ClassGuid, InstanceId;
+    HRESULT hr;
 
     if (ppComponent)
         *ppComponent = NULL;
 
-    InstallNetworkComponent(pszwComponentId);
+    if (!((INetCfgImpl *)This->pNetCfg)->bInitialized)
+        return NETCFG_E_NOT_INITIALIZED;
 
-    return S_OK;
+    hr = InstallNetworkComponent(pszwComponentId, &ClassGuid, &InstanceId);
+    if (FAILED(hr))
+        return hr;
+
+    return AddInstalledComponent(This->pNetCfg, &ClassGuid, &InstanceId, ppComponent);
 }
 
 
@@ -91,9 +98,23 @@ INetCfgClassSetup_fnDeInstall(
     _In_opt_ OBO_TOKEN *pOboToken,
     _Out_opt_ LPWSTR *pmszwRefs)
 {
-//    INetCfgClassImpl *This = impl_from_INetCfgClassSetup(iface);
+    INetCfgClassImpl *This = impl_from_INetCfgClassSetup(iface);
+    NetCfgComponentItem *pItem;
+    HRESULT hr;
 
-    return S_OK;
+    if (pmszwRefs)
+        *pmszwRefs = NULL;
+
+    if (!((INetCfgImpl *)This->pNetCfg)->bInitialized)
+        return NETCFG_E_NOT_INITIALIZED;
+    if (!pComponent)
+        return E_POINTER;
+
+    pItem = ((INetCfgComponentImpl *)pComponent)->pItem;
+    hr = RemoveNetworkComponent(&pItem->ClassGUID, &pItem->InstanceId);
+    if (SUCCEEDED(hr))
+        UnlinkComponentItem(This->pNetCfg, pItem);
+    return hr;
 }
 
 static const INetCfgClassSetupVtbl vt_NetCfgClassSetup =

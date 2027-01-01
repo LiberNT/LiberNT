@@ -61,6 +61,7 @@ extern void func_LdrBoundImports(void);
 extern void func_LdrEnumResources(void);
 extern void func_LdrFindResource_U(void);
 extern void func_LdrResources(void);
+extern void func_LongObjectNames(void);
 extern void func_LdrForwarderPath(void);
 extern void func_LdrInitOrder(void);
 extern void func_LdrGetProcedureAddress(void);
@@ -114,6 +115,7 @@ extern void func_NullGsSelector(void);
 extern void func_RtlAceHelpers(void);
 extern void func_RtlRestoreContextConsolidate(void);
 extern void func_RtlLookupFunctionEntryIndirect(void);
+extern void func_RtlVirtualUnwindEpilog(void);
 extern void func_RtlVirtualUnwindFragment(void);
 extern void func_RtlVirtualUnwindTailJump(void);
 extern void func_SyscallDirectCall(void);
@@ -410,6 +412,7 @@ extern void func_WorkingSetWatchRecords(void);
 extern void func_ViewCommitCharge(void);
 extern void func_Wow64ProcessParameters(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
+extern void func_RtlInitializeContext(void);
 extern void func_UserModeException(void);
 #endif
 
@@ -524,6 +527,7 @@ const struct test winetest_testlist[] =
     { "LdrEnumResources",               func_LdrEnumResources },
     { "LdrFindResource_U",              func_LdrFindResource_U },
     { "LdrResources",                   func_LdrResources },
+    { "LongObjectNames",                func_LongObjectNames },
     { "LdrForwarderPath",               func_LdrForwarderPath },
     { "LdrInitOrder",                   func_LdrInitOrder },
     { "LdrGetProcedureAddress",         func_LdrGetProcedureAddress },
@@ -578,6 +582,7 @@ const struct test winetest_testlist[] =
     { "RtlAceHelpers", func_RtlAceHelpers },
     { "RtlRestoreContextConsolidate",   func_RtlRestoreContextConsolidate },
     { "RtlLookupFunctionEntryIndirect", func_RtlLookupFunctionEntryIndirect },
+    { "RtlVirtualUnwindEpilog",         func_RtlVirtualUnwindEpilog },
     { "RtlVirtualUnwindFragment",       func_RtlVirtualUnwindFragment },
     { "RtlVirtualUnwindTailJump",       func_RtlVirtualUnwindTailJump },
     { "SyscallDirectCall",              func_SyscallDirectCall },
@@ -871,6 +876,7 @@ const struct test winetest_testlist[] =
     { "ViewCommitCharge",               func_ViewCommitCharge },
     { "Wow64ProcessParameters",         func_Wow64ProcessParameters },
 #if defined(_M_IX86) || defined(_M_AMD64)
+    { "RtlInitializeContext",           func_RtlInitializeContext },
     { "UserModeException",              func_UserModeException },
 #endif
 #ifdef _M_IX86

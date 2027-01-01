@@ -23,6 +23,7 @@ extern void func_HandleFunctions(void);
 extern void func_InformationClasses(void);
 extern void func_IsDeveloperModeEnabled(void);
 extern void func_MapViewOfFile3(void);
+extern void func_MapViewOfFileExecute(void);
 extern void func_ModuleFunctions(void);
 extern void func_NameErrors(void);
 extern void func_NlsEnumerations(void);
@@ -837,6 +838,7 @@ const struct test winetest_testlist[] =
     { "WriteFileSeekBack",           func_WriteFileSeekBack },
     { "XState",                      func_XState },
     { "MapViewOfFile3", func_MapViewOfFile3 },
+    { "MapViewOfFileExecute", func_MapViewOfFileExecute },
     { "TokenExports", func_TokenExports },
     { "CheckForReadOnlyResource", func_CheckForReadOnlyResource },
     { "CreateProcessParameters",     func_CreateProcessParameters },

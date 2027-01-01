@@ -40,7 +40,7 @@ RtlWalkFrameChain(
     ULONG Walked = 0;
     PFRAME_LINK Frame;
 
-    if (Callers == NULL || (Flags & ~WALK_SKIP_MASK) || Skip > 0xFE)
+    if (Callers == NULL || (Flags & ~WALK_SKIP_MASK) || (sizeof(PVOID) == sizeof(ULONG64) && Skip > 0xFE))
         return 0;
 
     for (Frame = CURRENT_FRAME_LINK(); Walked < Count; Frame = Frame->Next)

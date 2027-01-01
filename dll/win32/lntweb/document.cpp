@@ -138,7 +138,7 @@ FetchResource(const std::wstring &Url, PSTR *Data, SIZE_T *Length)
         Type = Module.substr(Slash + 1);
         Module.resize(Slash);
     }
-    if (Module.empty() || Name.empty())
+    if (Module.empty() || Name.empty() || FAILED(UrlUnescapeW(&Module[0], nullptr, nullptr, URL_UNESCAPE_INPLACE)))
         return FALSE;
     Library = LoadLibraryExW(Module.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
     if (!Library)
@@ -3881,6 +3881,17 @@ Document::External(ExternalCall &Call)
             Top->Release();
         goto Done;
     }
+    if (Call.Operation == ExternalOperation::ActiveX)
+    {
+        Call.Result = ScriptValue();
+        Call.Result.Type = ScriptValue::Kind::Null;
+        if (SUCCEEDED(CreateActiveX(Call.Name, &Target)))
+        {
+            Call.Result.Type = ScriptValue::Kind::Host;
+            Call.Result.Number = RegisterHost(Target);
+        }
+        goto Done;
+    }
     if (Call.Operation >= ExternalOperation::Plugin && Call.Operation != ExternalOperation::ClassName)
     {
         PluginCall(Call);
@@ -5471,6 +5482,62 @@ HRESULT
 Document::HostSecurity(REFIID Iid, void **Object)
 {
     return m_ServiceProvider.QueryService(SID_SInternetHostSecurityManager, Iid, Object);
+}
+
+HRESULT
+Document::CreateActiveX(const std::string &ProgId, IDispatch **Result)
+{
+    IInternetHostSecurityManager *Security = nullptr;
+    IUnknown *Created = nullptr;
+    IObjectWithSite *WithSite = nullptr;
+    IHTMLDocument2 *Node = nullptr;
+    CONFIRMSAFETY Safety = {};
+    DWORD Policy = URLPOLICY_DISALLOW, Size = 0;
+    BYTE *Custom = nullptr;
+    CLSID Clsid;
+    HRESULT hr;
+
+    assert(Result);
+    *Result = nullptr;
+    hr = CLSIDFromProgID(Utf8ToWide(ProgId).c_str(), &Clsid);
+    if (FAILED(hr))
+        return hr;
+    hr = HostSecurity(IID_IInternetHostSecurityManager, (void **)&Security);
+    if (FAILED(hr))
+        return hr;
+    hr = Security->ProcessUrlAction(URLACTION_ACTIVEX_RUN, (BYTE *)&Policy, sizeof(Policy), (BYTE *)&Clsid, sizeof(Clsid), 0, 0);
+    if (SUCCEEDED(hr) && Policy != URLPOLICY_ALLOW)
+        hr = E_ACCESSDENIED;
+    if (SUCCEEDED(hr))
+        hr = CoCreateInstance(Clsid, nullptr, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER, IID_IUnknown, (void **)&Created);
+    if (SUCCEEDED(hr))
+    {
+        Safety.clsid = Clsid;
+        Safety.pUnk = Created;
+        hr = Security->QueryCustomPolicy(ConfirmObjectSafetyPolicy, &Custom, &Size, (BYTE *)&Safety, sizeof(Safety), 0);
+    }
+    if (SUCCEEDED(hr))
+    {
+        if (!Custom || Size < sizeof(DWORD) || *(DWORD *)Custom != URLPOLICY_ALLOW)
+            hr = E_ACCESSDENIED;
+        CoTaskMemFree(Custom);
+    }
+    if (SUCCEEDED(hr) && SUCCEEDED(Created->QueryInterface(IID_IObjectWithSite, (void **)&WithSite)))
+    {
+        hr = GetNode(&Node);
+        if (SUCCEEDED(hr))
+        {
+            hr = WithSite->SetSite(Node);
+            Node->Release();
+        }
+        WithSite->Release();
+    }
+    if (SUCCEEDED(hr))
+        hr = Created->QueryInterface(IID_IDispatch, (void **)Result);
+    if (Created)
+        Created->Release();
+    Security->Release();
+    return hr;
 }
 
 STDMETHODIMP

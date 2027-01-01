@@ -2232,7 +2232,11 @@ Arguments:
                             Index = WindowRelativeHint - 2;
                             ClustersFound = Desired;
 
+#ifdef __LIBERNT__
+                            if (FatIsFat32(Vcb) && (Vcb->NumberOfWindows > 1))  {
+#else
                             if (FatIsFat32(Vcb))  {
+#endif
 
                                 //
                                 //  We're now up against the end of the current window,  so indicate that we
@@ -2321,6 +2325,9 @@ Arguments:
 
                             if ( ((Index + ClustersFound) == Vcb->FreeClusterBitMap.SizeOfBitMap) &&
                                  FatIsFat32( Vcb)
+#ifdef __LIBERNT__
+                                 && (Vcb->NumberOfWindows > 1)
+#endif
                                )  {
 
                                 SelectNextContigWindow = TRUE;

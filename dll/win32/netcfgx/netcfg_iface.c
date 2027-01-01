@@ -379,6 +379,15 @@ EnumClientServiceProtocol(HKEY hKey, const GUID * pGuid, NetCfgComponentItem ** 
                             }
                         }
 
+                        /* retrieve FilterMediaTypes */
+                        dwSize = sizeof(szText);
+                        if (RegGetValueW(hInterfacesKey, NULL, L"FilterMediaTypes", RRF_RT_REG_SZ, NULL, szText, &dwSize) == ERROR_SUCCESS)
+                        {
+                            pCurrent->pszFilterMediaTypes = CoTaskMemAlloc((wcslen(szText) + 1) * sizeof(WCHAR));
+                            if (pCurrent->pszFilterMediaTypes)
+                                wcscpy(pCurrent->pszFilterMediaTypes, szText);
+                        }
+
                         RegCloseKey(hInterfacesKey);
                     }
 
@@ -755,8 +764,79 @@ FreeComponentItem(NetCfgComponentItem *pItem)
     CoTaskMemFree(pItem->szNodeId);
     CoTaskMemFree(pItem->pszUpperRange);
     CoTaskMemFree(pItem->pszLowerRange);
+    CoTaskMemFree(pItem->pszFilterMediaTypes);
     CoTaskMemFree(pItem->pszBinding);
     CoTaskMemFree(pItem);
+}
+
+static NetCfgComponentItem **
+GetComponentList(INetCfgImpl *This, REFGUID ClassGuid)
+{
+    if (IsEqualGUID(ClassGuid, &GUID_DEVCLASS_NETCLIENT))
+        return &This->pClient;
+    if (IsEqualGUID(ClassGuid, &GUID_DEVCLASS_NETSERVICE))
+        return &This->pService;
+    if (IsEqualGUID(ClassGuid, &GUID_DEVCLASS_NETTRANS))
+        return &This->pProtocol;
+    return NULL;
+}
+
+HRESULT
+AddInstalledComponent(INetCfg *iface, REFGUID ClassGuid, REFGUID InstanceId, INetCfgComponent **ppComponent)
+{
+    NetCfgComponentItem **ppLink = GetComponentList((INetCfgImpl *)iface, ClassGuid);
+    NetCfgComponentItem *pList = NULL, *pNext;
+    HRESULT hr;
+
+    if (!ppLink)
+        return E_INVALIDARG;
+
+    while (*ppLink && !IsEqualGUID(&(*ppLink)->InstanceId, InstanceId))
+        ppLink = &(*ppLink)->pNext;
+
+    if (!*ppLink)
+    {
+        hr = EnumerateNetworkComponent(ClassGuid, &pList);
+        for (; pList; pList = pNext)
+        {
+            pNext = pList->pNext;
+            if (SUCCEEDED(hr) && !*ppLink && IsEqualGUID(&pList->InstanceId, InstanceId))
+            {
+                pList->pNext = NULL;
+                *ppLink = pList;
+            }
+            else
+            {
+                FreeComponentItem(pList);
+            }
+        }
+        if (FAILED(hr))
+            return hr;
+        if (!*ppLink)
+            return E_FAIL;
+    }
+
+    if (!ppComponent)
+        return S_OK;
+    return INetCfgComponent_Constructor(NULL, &IID_INetCfgComponent, (LPVOID *)ppComponent, *ppLink, iface);
+}
+
+/* Component objects still point to the item, so it stays allocated until Uninitialize */
+BOOL
+UnlinkComponentItem(INetCfg *iface, NetCfgComponentItem *pItem)
+{
+    INetCfgImpl *This = (INetCfgImpl *)iface;
+    NetCfgComponentItem **ppLink = GetComponentList(This, &pItem->ClassGUID);
+
+    while (ppLink && *ppLink && *ppLink != pItem)
+        ppLink = &(*ppLink)->pNext;
+    if (!ppLink || !*ppLink)
+        return FALSE;
+
+    *ppLink = pItem->pNext;
+    pItem->pNext = This->pRemoved;
+    This->pRemoved = pItem;
+    return TRUE;
 }
 
 HRESULT
@@ -775,6 +855,13 @@ INetCfg_fnUninitialize(
     {
         pItem = This->pService;
         This->pService = pItem->pNext;
+        FreeComponentItem(pItem);
+    }
+
+    while (This->pRemoved != NULL)
+    {
+        pItem = This->pRemoved;
+        This->pRemoved = pItem->pNext;
         FreeComponentItem(pItem);
     }
 
@@ -946,6 +1033,7 @@ HRESULT WINAPI INetCfg_Constructor (IUnknown * pUnkOuter, REFIID riid, LPVOID * 
     This->pClient = NULL;
     This->pService = NULL;
     This->pProtocol = NULL;
+    This->pRemoved = NULL;
 
     if (!SUCCEEDED (INetCfg_QueryInterface ((INetCfg*)This, riid, ppv)))
     {

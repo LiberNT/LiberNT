@@ -8,7 +8,9 @@
 
 /* INCLUDES ******************************************************************/
 
-#if defined(_M_AMD64)
+#if defined(_M_IX86)
+#include "i386/raise.h"
+#elif defined(_M_AMD64)
 #include "amd64/raise.h"
 #elif defined(_M_ARM64)
 #include "arm64/raise.h"
@@ -86,18 +88,6 @@ VOID
 NTAPI
 RtlpGetStackLimits(PULONG_PTR LowLimit,
                    PULONG_PTR HighLimit);
-
-#ifdef _M_IX86
-
-PEXCEPTION_REGISTRATION_RECORD
-NTAPI
-RtlpGetExceptionList(VOID);
-
-VOID
-NTAPI
-RtlpSetExceptionList(PEXCEPTION_REGISTRATION_RECORD NewExceptionList);
-
-#endif /* _M_IX86 */
 
 /* For heap.c */
 VOID
@@ -352,34 +342,14 @@ RtlpDebugPrint(
     _In_ ULONG Level
 );
 
-/* i386/except.S */
+/* <arch>/: calling a handler, and the handlers of those calls */
 
-#ifdef _M_IX86
-EXCEPTION_DISPOSITION
-NTAPI
-RtlpExecuteHandlerForException(PEXCEPTION_RECORD ExceptionRecord,
-                               PEXCEPTION_REGISTRATION_RECORD RegistrationFrame,
-                               PCONTEXT Context,
-                               PVOID DispatcherContext,
-                               PEXCEPTION_ROUTINE ExceptionHandler);
-
-EXCEPTION_DISPOSITION
-NTAPI
-RtlpExecuteHandlerForUnwind(PEXCEPTION_RECORD ExceptionRecord,
-                            PEXCEPTION_REGISTRATION_RECORD RegistrationFrame,
-                            PCONTEXT Context,
-                            PVOID DispatcherContext,
-                            PEXCEPTION_ROUTINE ExceptionHandler);
-#elif !defined(RTLP_EXECUTE_HANDLER_TAKES_ROUTINE)
+#ifndef RTLP_EXECUTE_HANDLER_TAKES_ROUTINE
 EXCEPTION_DISPOSITION
 NTAPI
 RtlpExecuteHandlerForUnwind(_Inout_ struct _EXCEPTION_RECORD *ExceptionRecord, _In_ PVOID EstablisherFrame, _Inout_ struct _CONTEXT *ContextRecord, _In_ PVOID DispatcherContext);
 
-#endif
-
-/* <arch>/except_asm.S */
-
-#ifdef RTLP_EXECUTE_HANDLER_TAKES_ROUTINE
+#else
 EXCEPTION_DISPOSITION
 NTAPI
 RtlpExecuteHandlerForException(_Inout_ struct _EXCEPTION_RECORD *ExceptionRecord, _In_ PVOID EstablisherFrame, _Inout_ struct _CONTEXT *ContextRecord, _Inout_ PDISPATCHER_CONTEXT DispatcherContext, _In_ PEXCEPTION_ROUTINE ExceptionRoutine);
@@ -388,12 +358,6 @@ EXCEPTION_DISPOSITION
 NTAPI
 RtlpExecuteHandlerForUnwind(_Inout_ struct _EXCEPTION_RECORD *ExceptionRecord, _In_ PVOID EstablisherFrame, _Inout_ struct _CONTEXT *ContextRecord, _Inout_ PDISPATCHER_CONTEXT DispatcherContext, _In_ PEXCEPTION_ROUTINE ExceptionRoutine);
 
-#endif
-
-#ifdef _M_ARM64
-
-/* arm64/except.c */
-
 EXCEPTION_DISPOSITION
 NTAPI
 RtlpExceptionHandler(_In_ struct _EXCEPTION_RECORD *ExceptionRecord, _In_ PVOID EstablisherFrame, _Inout_ struct _CONTEXT *ContextRecord, _Inout_ PVOID DispatcherContext);
@@ -401,6 +365,10 @@ RtlpExceptionHandler(_In_ struct _EXCEPTION_RECORD *ExceptionRecord, _In_ PVOID 
 EXCEPTION_DISPOSITION
 NTAPI
 RtlpUnwindHandler(_In_ struct _EXCEPTION_RECORD *ExceptionRecord, _In_ PVOID EstablisherFrame, _Inout_ struct _CONTEXT *ContextRecord, _Inout_ PVOID DispatcherContext);
+
+#endif
+
+#ifdef _M_ARM64
 
 VOID
 NTAPI
@@ -418,10 +386,6 @@ RtlpCheckLogException(IN PEXCEPTION_RECORD ExceptionRecord,
                       IN PCONTEXT ContextRecord,
                       IN PVOID ContextData,
                       IN ULONG Size);
-
-VOID
-NTAPI
-RtlpCaptureContext(OUT PCONTEXT ContextRecord);
 
 //
 // Debug Service calls

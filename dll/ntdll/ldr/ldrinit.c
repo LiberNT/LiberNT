@@ -1762,6 +1762,10 @@ LdrpGrowThreadTlsVector(
         OldVector = NULL;
     }
     _SEH2_END;
+
+    /* Without a vector beside older modules, the thread has ended or has yet to start */
+    if (!OldVector && Index) return STATUS_SUCCESS;
+
     NewVector = RtlAllocateHeap(RtlGetProcessHeap(),
                                 HEAP_ZERO_MEMORY,
                                 (Index + 1) * sizeof(PVOID));
@@ -2201,6 +2205,9 @@ LdrpFreeTls(VOID)
     /* Get a pointer to the vector array */
     TlsVector = Teb->ThreadLocalStoragePointer;
     if (!TlsVector) return;
+
+    /* The thread lives on for a while, and a loading thread reads this pointer */
+    Teb->ThreadLocalStoragePointer = NULL;
     TlsCount = RtlSizeHeap(RtlGetProcessHeap(), 0, TlsVector) / sizeof(PVOID);
 
     /* Loop through it */

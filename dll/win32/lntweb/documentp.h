@@ -1692,6 +1692,7 @@ public:
 
     bool Evaluate(const std::string &Code, ScriptValue &Result, bool Report = false);
     HRESULT HostSecurity(REFIID Iid, void **Object);
+    HRESULT CreateActiveX(const std::string &ProgId, IDispatch **Result);
     HRESULT DynamicIds(const std::string &Target, LPOLESTR *Names, UINT Count, DISPID *Ids);
     HRESULT DynamicId(const std::string &Target, const std::string &Name, bool Ensure, DISPID *Id);
     HRESULT DynamicNext(const std::string &Target, DISPID Id, DISPID *Next);

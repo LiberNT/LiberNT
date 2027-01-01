@@ -234,6 +234,11 @@ struct private_data
     QUERYCLIENTCERT *client_cert_callback;
     VERIFYSERVERCERT *server_cert_callback;
     BOOL connected;
+#ifdef __LIBERNT__
+    USHORT port;
+    BOOLEAN secure;
+    BOOLEAN no_host;
+#endif
 };
 C_ASSERT(sizeof(struct private_data) < FIELD_OFFSET(struct ld_sb, sb_naddr) - FIELD_OFFSET(struct ld_sb, Reserved1));
 
@@ -242,6 +247,11 @@ C_ASSERT(sizeof(struct private_data) < FIELD_OFFSET(struct ld_sb, sb_naddr) - FI
 #define CLIENT_CERT_CALLBACK(ld) (((struct private_data *)ld->ld_sb.Reserved1)->client_cert_callback)
 #define SERVER_CERT_CALLBACK(ld) (((struct private_data *)ld->ld_sb.Reserved1)->server_cert_callback)
 #define CONNECTED(ld) (((struct private_data *)ld->ld_sb.Reserved1)->connected)
+#ifdef __LIBERNT__
+#define PORT(ld) (((struct private_data *)ld->ld_sb.Reserved1)->port)
+#define SECURE(ld) (((struct private_data *)ld->ld_sb.Reserved1)->secure)
+#define NO_HOST(ld) (((struct private_data *)ld->ld_sb.Reserved1)->no_host)
+#endif
 
 #define MSG(entry) (entry->Request)
 #define BER(ber) ((BerElement *)((ber)->opaque))
@@ -476,6 +486,16 @@ ULONG CDECL ldap_extended_operation_sA( LDAP *, char *, struct WLDAP32_berval *,
                                         char **, struct WLDAP32_berval ** );
 ULONG CDECL ldap_extended_operation_sW( LDAP *, WCHAR *, struct WLDAP32_berval *, LDAPControlW **, LDAPControlW **,
                                         WCHAR **, struct WLDAP32_berval ** );
+#ifdef __LIBERNT__
+#define LDAPS_GC_PORT 3269
+
+static inline BOOL is_secure_port( int port )
+{
+    return port == LDAPS_PORT || port == LDAPS_GC_PORT;
+}
+
+char *urlify_hostnames( const char *, char *, ULONG );
+#endif
 LDAP * CDECL cldap_openA( char *, ULONG );
 LDAP * CDECL cldap_openW( WCHAR *, ULONG );
 LDAP * CDECL ldap_initA( const PCHAR, ULONG );
@@ -625,10 +645,15 @@ static inline WCHAR *strnAtoW( const char *str, DWORD in_len, DWORD *out_len )
 
 static inline char *strreplace( const char *s, const char *before, const char *after )
 {
-    char *ret = malloc( strlen( s ) + strlen( after ) / strlen( before ) + 1 );
 #ifdef __LIBERNT__
     const char *cur, *prev = s;
+    size_t size = strlen( s ) + 1;
+    char *ret;
+
+    for (cur = strstr( s, before ); cur; cur = strstr( cur + strlen( before ), before )) size += strlen( after );
+    ret = malloc( size );
 #else
+    char *ret = malloc( strlen( s ) + strlen( after ) / strlen( before ) + 1 );
     char *cur, *prev = ret;
 #endif
     if (ret)

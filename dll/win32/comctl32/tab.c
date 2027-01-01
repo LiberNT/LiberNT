@@ -2786,7 +2786,11 @@ TAB_InsertItemT (TAB_INFO *infoPtr, INT iItem, const TCITEMW *pti, BOOL bUnicode
     item->iImage = -1;
 
   if (pti->mask & TCIF_PARAM)
+#ifdef __LIBERNT__
+    memcpy(item->extra, &pti->lParam, infoPtr->cbInfo);
+#else
     memcpy(item->extra, &pti->lParam, EXTRA_ITEM_SIZE(infoPtr));
+#endif
   else
     memset(item->extra, 0, EXTRA_ITEM_SIZE(infoPtr));
 

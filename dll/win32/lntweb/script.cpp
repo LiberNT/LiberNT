@@ -859,7 +859,7 @@ NativeExternal(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
         return JS_ThrowTypeError(Context, "bad external request");
     Call.Discarded = (Operation & LNTWEB_EXTERNAL_DISCARDED) != 0;
     Operation &= ~LNTWEB_EXTERNAL_DISCARDED;
-    if (Operation < (int32_t)ExternalOperation::Call || Operation > (int32_t)ExternalOperation::ClassName ||
+    if (Operation < (int32_t)ExternalOperation::Call || Operation > (int32_t)ExternalOperation::ActiveX ||
         JS_ToFloat64(Context, &Call.Target, Arguments[1]))
         return JS_ThrowTypeError(Context, "bad external request");
     Call.Operation = (ExternalOperation)Operation;
