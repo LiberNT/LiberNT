@@ -92,6 +92,7 @@ struct shadow_profile
 {
     BYTE level[3][MAX_INSET + EDGE_SAMPLES + 2];
     LONG inset[3];
+    BOOL foreground;
 };
 
 static BOOL
@@ -127,6 +128,7 @@ CaptureShadow(HWND back, BOOL custom, struct shadow_profile *profile)
             goto done;
         UpdateWindow(content);
     }
+    SetForegroundWindow(hwnd);
     UpdateWindow(hwnd);
     start = GetTickCount();
     do
@@ -139,6 +141,11 @@ CaptureShadow(HWND back, BOOL custom, struct shadow_profile *profile)
         Sleep(10);
     } while (GetTickCount() - start < 700);
     if (FAILED(DwmFlush()))
+        goto done;
+
+    profile->foreground = GetForegroundWindow() == hwnd;
+    trace("%ls active %d, foreground %d\n", name, GetActiveWindow() == hwnd, profile->foreground);
+    if (GetActiveWindow() != hwnd)
         goto done;
 
     if (custom)
@@ -170,7 +177,8 @@ CaptureShadow(HWND back, BOOL custom, struct shadow_profile *profile)
             trace("%ls at %d dpi, frame %ld x %ld, client %ld x %ld\n", name, GetDeviceCaps(screen, LOGPIXELSX),
                   frame.right - frame.left, frame.bottom - frame.top, client.right - client.left,
                   client.bottom - client.top);
-            captured = GetPixel(dc, 8, 8) == RGB(255, 255, 255) && GetGValue(GetPixel(dc, x, y)) < 160;
+            captured = GetActiveWindow() == hwnd && (GetForegroundWindow() == hwnd) == profile->foreground &&
+                       GetPixel(dc, 8, 8) == RGB(255, 255, 255) && GetGValue(GetPixel(dc, x, y)) < 160;
             for (i = 0; i < (LONG)ARRAYSIZE(profile->level[0]); ++i)
             {
                 profile->level[0][i] = GetGValue(GetPixel(dc, bounds.left - 1 - i, y));
@@ -191,6 +199,61 @@ done:
     return captured;
 }
 
+/* Compare the shapes after scaling each reference segment to the observed
+ * darkness. A weaker shadow can otherwise resemble the tail of a stronger one. */
+static LONG
+ShadowShift(const BYTE *reference, const BYTE *sample, LONG *difference)
+{
+    LONG shift, i, best = -1, minimum = MAXLONG, total = 0;
+
+    *difference = MAXLONG;
+    for (i = 0; i < EDGE_SAMPLES; ++i)
+        total += 255 - sample[i];
+    if (!total)
+        return -1;
+
+    for (shift = 0; shift <= MAX_INSET + 2; ++shift)
+    {
+        LONG sum = 0, error = 0, raw = 0;
+
+        for (i = 0; i < EDGE_SAMPLES; ++i)
+            sum += 255 - reference[shift + i];
+        if (!sum)
+            continue;
+        for (i = 0; i < EDGE_SAMPLES; ++i)
+        {
+            LONG scaled = ((255 - reference[shift + i]) * total + sum / 2) / sum;
+
+            error += abs(255 - sample[i] - scaled);
+            raw += abs(sample[i] - reference[shift + i]);
+        }
+        if (error < minimum)
+        {
+            minimum = error;
+            best = shift;
+            *difference = raw;
+        }
+    }
+    return best;
+}
+
+static void
+CheckShadowShift(void)
+{
+    BYTE ramp[MAX_INSET + EDGE_SAMPLES + 2], weaker[EDGE_SAMPLES];
+    LONG difference, shift, i;
+
+    for (i = 0; i < (LONG)ARRAYSIZE(ramp); ++i)
+        ramp[i] = 255 - 4 * ((LONG)ARRAYSIZE(ramp) - i);
+    for (i = 0; i < EDGE_SAMPLES; ++i)
+        weaker[i] = 255 - (255 - ramp[i]) / 2;
+
+    shift = ShadowShift(ramp, weaker, &difference);
+    ok(shift == 0 && difference > 0, "Half strength alone gave shift %ld, difference %ld\n", shift, difference);
+    shift = ShadowShift(ramp, ramp + 8, &difference);
+    ok(shift == 8 && !difference, "Eight-pixel translation gave shift %ld, difference %ld\n", shift, difference);
+}
+
 START_TEST(shadow_edges)
 {
     static const char *sides[] = { "left", "right", "bottom" };
@@ -200,6 +263,7 @@ START_TEST(shadow_edges)
     UINT edge;
     BOOL valid;
 
+    CheckShadowShift();
     if (GetSystemMetrics(SM_CXSCREEN) < 512 || GetSystemMetrics(SM_CYSCREEN) < 384)
     {
         skip("The shadow test needs a 512 by 384 desktop\n");
@@ -236,9 +300,15 @@ START_TEST(shadow_edges)
     if (!valid)
         goto done;
 
+    if (native.foreground != custom.foreground)
+    {
+        skip("Foreground changed between shadow captures\n");
+        goto done;
+    }
+
     for (edge = 0; edge < ARRAYSIZE(sides); ++edge)
     {
-        LONG inset = custom.inset[edge], shift, i, best = 0, minimum = MAXLONG;
+        LONG inset = custom.inset[edge], best, difference;
         const BYTE *reference = native.level[edge];
         const BYTE *sample = custom.level[edge];
 
@@ -249,23 +319,11 @@ START_TEST(shadow_edges)
         }
         ok(reference[0] < reference[EDGE_SAMPLES - 1], "Native %s shadow does not fade out\n", sides[edge]);
 
-        /* Compare beyond the resize border where the entire shadow is visible. */
-        for (shift = 0; shift <= inset + 1; ++shift)
-        {
-            LONG error = 0;
-
-            for (i = 0; i < EDGE_SAMPLES; ++i)
-                error += abs(sample[i] - reference[i + shift]);
-            if (error < minimum)
-            {
-                minimum = error;
-                best = shift;
-            }
-        }
-        trace("%s inset %ld, shadow shift %ld, total difference %ld\n", sides[edge], inset, best, minimum);
-        ok(abs(best - inset) <= 1 && minimum <= EDGE_SAMPLES * 2,
-           "Custom %s shadow shifted %ld pixels for inset %ld, difference %ld\n",
-           sides[edge], best, inset, minimum);
+        best = ShadowShift(reference, sample, &difference);
+        trace("%s inset %ld, best fit %ld, total difference %ld\n", sides[edge], inset, best, difference);
+        ok(abs(best - inset) <= 1 && difference <= EDGE_SAMPLES * 2,
+           "Custom %s shadow fit %ld for inset %ld, difference %ld\n",
+           sides[edge], best, inset, difference);
     }
 done:
     UnregisterClassW(L"ShadowCustom", wc.hInstance);
