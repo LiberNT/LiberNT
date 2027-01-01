@@ -1343,7 +1343,6 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
     }
     if (truetype)
     {
-        /* An outline between two samples still covers one. */
         if (left == right)
             right += 64;
         if (top == bottom)
@@ -1568,7 +1567,6 @@ static void set_truetype_dropout_mode(FT_Face face, const struct get_glyph_bitma
     static const int modes = FT_OUTLINE_IGNORE_DROPOUTS | FT_OUTLINE_SMART_DROPOUTS | FT_OUTLINE_INCLUDE_STUBS;
     int flags = outline->flags;
 
-    /* Only a hinted load runs the font program that selects the dropout mode. */
     if (!params->gridfit)
         flags = pFT_Load_Glyph(face, params->glyph, get_glyph_load_flags(TRUE, TRUE, grid)) ||
                 face->glyph->format != FT_GLYPH_FORMAT_OUTLINE ? FT_OUTLINE_IGNORE_DROPOUTS : face->glyph->outline.flags;

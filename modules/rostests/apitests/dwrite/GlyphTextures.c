@@ -33,7 +33,6 @@ static const POINT_LIST Outlines[GLYPH_COUNT] =
     { 4, { { 90, 10 }, { 90, 50 }, { 130, 50 }, { 130, 10 } } },
 };
 
-/* The control value program of each font: it selects the dropout mode. */
 static const struct
 {
     const char *Name;
@@ -44,7 +43,6 @@ static const struct
     { "no program", { 0 }, 0 },
     { "simple", { 0xb8, 0x01, 0xff, 0x85, 0xb0, 0x00, 0x8d }, 7 },
     { "smart", { 0xb8, 0x01, 0xff, 0x85, 0xb0, 0x04, 0x8d }, 7 },
-    /* Smart without stubs when symmetric smoothing is reported, simple otherwise. */
     { "by smoothing", { 0xb8, 0x01, 0xff, 0x85, 0xb8, 0x08, 0x00, 0x88, 0x58, 0xb0, 0x05, 0x8d, 0x1b, 0xb0, 0x00, 0x8d, 0x59 }, 17 },
 };
 
@@ -68,7 +66,6 @@ static const struct
 
 static const FLOAT Sizes[] = { 8.0f, 9.0f, 11.0f, 12.0f, 13.0f, 40.0f / 3.0f, 44.0f / 3.0f, 16.0f, 20.0f, 27.0f };
 
-/* Hash of the bounds and pixels of the three glyphs, without and with a scale of 1.25. */
 static const UINT32 Expected[ARRAYSIZE(Fonts)][ARRAYSIZE(Modes)][ARRAYSIZE(Sizes)][2] =
 {
     {
