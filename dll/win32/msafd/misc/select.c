@@ -185,7 +185,7 @@ PreparePoll(
         return WSAEINVAL;
     Poll = Size <= MAXLONG ? HeapAlloc(GlobalHeap, HEAP_ZERO_MEMORY, (SIZE_T)Size) : NULL;
     if (!Poll)
-        return WSAEFAULT;
+        return WSAENOBUFS;
 
     *PollPointer = Poll;
     Poll->Timeout = Interval;
@@ -229,6 +229,10 @@ WSPSelect(
             Poll->HandleCount = 0;
         else if (Status == STATUS_INSUFFICIENT_RESOURCES)
             Error = WSAEFAULT;
+        else if (Status == STATUS_INVALID_HANDLE || Status == STATUS_OBJECT_TYPE_MISMATCH)
+            Error = WSAENOTSOCK;
+        else if (Status == STATUS_CANCELLED)
+            Error = WSAEINTR;
         else if (!NT_SUCCESS(Status))
             Error = WSAEINVAL;
         else
