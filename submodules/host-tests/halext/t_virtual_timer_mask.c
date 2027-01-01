@@ -13,6 +13,7 @@ static BOOLEAN HasGenericTimer = TRUE;
 #define HalpArchHasGenericTimer() (HasGenericTimer)
 #include "ntos/hal/armcommon/gic/gic_common.c"
 #include "ntos/hal/armcommon/halarm64.c"
+#include "ntos/hal/armcommon/timer.c"
 #include <hostrt.h>
 
 #define VIRTUAL_TIMER  27
@@ -47,6 +48,7 @@ VOID _WriteStatusReg(int Name, LONG64 Value)
 }
 
 const HAL_ARM64_INTERRUPT_CONTROLLER *HalpArm64InterruptController;
+HALP_ARM64_GTDT_INFO HalpArm64GtdtInfo;
 #undef KeGetCurrentProcessorNumber
 ULONG NTAPI KeGetCurrentProcessorNumber(VOID) { return 0; }
 VOID HalpGicv3EndInterrupt(ULONG IntId) { (void)IntId; Ended++; }
@@ -110,6 +112,21 @@ int main(void)
     HalSetGicPriorityMask(PASSIVE_LEVEL);
     HalDisableSystemInterrupt(PHYSICAL_TIMER, CLOCK_LEVEL);
     HOST_CHECK(TimerAccesses == 0);
+
+    /* The firmware may give the virtual timer another PPI, and INTID 27 is then something else */
+    HalpArm64GtdtInfo.Present = TRUE;
+    HalpArm64GtdtInfo.VirtualTimerInterrupt = 20;
+    HalDisableSystemInterrupt(VIRTUAL_TIMER, CLOCK_LEVEL);
+    HOST_CHECK(TimerAccesses == 0);
+    TimerControl = TIMER_ENABLE;
+    HOST_CHECK(HalEnableSystemInterrupt(20, CLOCK_LEVEL, LevelSensitive));
+    HostIrql = CLOCK_LEVEL;
+    HOST_CHECK(!Take(20) && !Signalled());
+    HostIrql = PASSIVE_LEVEL;
+    HalSetGicPriorityMask(PASSIVE_LEVEL);
+    HOST_CHECK(Signalled());
+    RtlZeroMemory(&HalpArm64GtdtInfo, sizeof(HalpArm64GtdtInfo));
+    TimerAccesses = 0;
 
     /* INTID 27 is another device on a processor without the generic timer */
     HasGenericTimer = FALSE;

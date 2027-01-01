@@ -4252,9 +4252,9 @@ HalpGetRootInterruptVector(
     else if (IntId < 32)
     {
         /* PPIs: Private Peripheral Interrupts (per-CPU) */
-        if (IntId == 27 || IntId == 30)
+        if (IntId == HalpArm64VirtualTimerIntId() || IntId == 30)
         {
-            /* Virtual timer (27) or physical timer (30) */
+            /* Virtual timer or physical timer (30) */
             Irql = CLOCK_LEVEL;
         }
         else if (IntId == 26)

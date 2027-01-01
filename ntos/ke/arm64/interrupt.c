@@ -14,6 +14,7 @@
 #include <internal/etw.h>
 #if defined(_M_ARM64)
 #include <libernt/cpuaudit.h>
+#include <libernt/hal/halext.h>
 #endif
 #define NDEBUG
 #include <debug.h>
@@ -53,12 +54,18 @@ static KSPIN_LOCK KiArm64IpiLock;
 static BOOLEAN KiArm64UseVirtualTimer = TRUE; /* Use virtual timer - physical timer doesn't work under HVF */
 
 /*
- * Generic-timer PPI INTIDs: 27 = virtual timer (CNTV), 30 = non-secure EL1
+ * Generic-timer PPI INTIDs: the HAL names the one of the virtual timer (CNTV), 30 = non-secure EL1
  * physical timer (CNTP). Single decision point for every timer PPI operation.
  */
-static __inline ULONG KiArm64ClockTimerIntId(void)
+static ULONG KiArm64ClockTimerIntId(VOID)
 {
-    return KiArm64UseVirtualTimer ? 27u : 30u;
+    ULONG Vector = 0;
+
+    if (!KiArm64UseVirtualTimer)
+        return 30;
+    if (!HalArm64GetTimer()->StartClock(KeGetCurrentProcessorNumber(), &Vector))
+        KeBugCheckEx(PHASE1_INITIALIZATION_FAILED, STATUS_UNSUCCESSFUL, KeGetCurrentProcessorNumber(), 0, 0);
+    return Vector;
 }
 static KTRAP_FRAME KiArm64InterruptTrapFrame[MAXIMUM_PROCESSORS];
 static PKTRAP_FRAME KiArm64CurrentInterruptTrapFrame[MAXIMUM_PROCESSORS];
@@ -1483,22 +1490,12 @@ KiArm64StartLocalTimer(VOID)
     KiArm64RestoreClockInterrupts(Daif);
 }
 
+static
 VOID
-NTAPI
-KeStartArm64ProcessorTimer(VOID)
+KiArm64ConnectClockInterrupt(
+    _In_ ULONG Cpu)
 {
-    ULONG Cpu = KeGetCurrentProcessorNumber();
     PKINTERRUPT Interrupt = &KiArm64TimerInterrupt[Cpu];
-    PKINTERRUPT *Table;
-
-    ASSERT(Cpu < MAXIMUM_PROCESSORS);
-    if (!KiArm64IntTables[Cpu])
-    {
-        Table = ExAllocatePoolZero(NonPagedPool, sizeof(KiArm64BootIntTable), TAG_KERNEL);
-        if (!Table)
-            KeBugCheckEx(PHASE1_INITIALIZATION_FAILED, STATUS_INSUFFICIENT_RESOURCES, Cpu, 0, 0);
-        InterlockedExchangePointer((PVOID volatile *)&KiArm64IntTables[Cpu], Table);
-    }
 
     KeInitializeInterrupt(Interrupt,
                           KiArm64TimerIsr,
@@ -1513,6 +1510,25 @@ KeStartArm64ProcessorTimer(VOID)
                           FALSE);
     if (!KeConnectInterrupt(Interrupt))
         KeBugCheckEx(PHASE1_INITIALIZATION_FAILED, STATUS_UNSUCCESSFUL, Cpu, Interrupt->Vector, 0);
+}
+
+VOID
+NTAPI
+KeStartArm64ProcessorTimer(VOID)
+{
+    ULONG Cpu = KeGetCurrentProcessorNumber();
+    PKINTERRUPT *Table;
+
+    ASSERT(Cpu < MAXIMUM_PROCESSORS);
+    if (!KiArm64IntTables[Cpu])
+    {
+        Table = ExAllocatePoolZero(NonPagedPool, sizeof(KiArm64BootIntTable), TAG_KERNEL);
+        if (!Table)
+            KeBugCheckEx(PHASE1_INITIALIZATION_FAILED, STATUS_INSUFFICIENT_RESOURCES, Cpu, 0, 0);
+        InterlockedExchangePointer((PVOID volatile *)&KiArm64IntTables[Cpu], Table);
+    }
+
+    KiArm64ConnectClockInterrupt(Cpu);
     KiArm64StartLocalTimer();
 }
 
@@ -1581,7 +1597,16 @@ KeReenableTimerInterrupt(VOID)
      * and the GIC redistributor is configured. This call will properly
      * enable the PPI in the redistributor's ISENABLER0 register.
      */
-    HalEnableSystemInterrupt(TimerIntId, CLOCK_LEVEL, LevelSensitive);
+    if (KiArm64TimerInterrupt[0].Vector == TimerIntId)
+    {
+        HalEnableSystemInterrupt(TimerIntId, CLOCK_LEVEL, LevelSensitive);
+    }
+    else
+    {
+        /* KeInitInterrupts ran before the HAL had read the GTDT, which names another interrupt. */
+        KeDisconnectInterrupt(&KiArm64TimerInterrupt[0]);
+        KiArm64ConnectClockInterrupt(0);
+    }
     KiArm64StartLocalTimer();
     ASSERT(KeGetCurrentProcessorNumber() == 0);
     if (InterlockedExchange(&KiArm64DynamicTickEnabled, 1) == 0)

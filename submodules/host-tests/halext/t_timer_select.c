@@ -17,6 +17,9 @@ static BOOLEAN HasGenericTimer;
 #include "ntos/hal/armcommon/timer.c"
 #include <hostrt.h>
 
+HALP_ARM64_GTDT_INFO HalpArm64GtdtInfo;
+const HAL_ARM64_INTERRUPT_CONTROLLER *HalpArm64InterruptController;
+
 static ULONG Cp15c14;
 static LONG64 *Register(int Name)
 {
@@ -64,9 +67,20 @@ static VOID Deadline(ULONG64 Value) { }
 static BOOLEAN Acknowledge(VOID) { return TRUE; }
 static int Mapped;
 static BOOLEAN Map(VOID) { ++Mapped; return TRUE; }
+static const HAL_ARM64_INTERRUPT_CONTROLLER Controller;
 static const HAL_ARM64_TIMER Board = { "board", Frequency, Counter, Start, Deadline, Acknowledge, Map };
 static const HAL_ARM64_TIMER Other = { "other", Frequency, Counter, Start, Deadline, Acknowledge, NULL };
 static const HAL_ARM64_TIMER Incomplete = { "incomplete", Frequency, NULL, Start, Deadline, Acknowledge, NULL };
+
+static ULONG ClockVector(const HAL_ARM64_TIMER *Timer, ULONG FirmwareInterrupt)
+{
+    ULONG Vector = 0;
+
+    HalpArm64GtdtInfo.Present = TRUE;
+    HalpArm64GtdtInfo.VirtualTimerInterrupt = FirmwareInterrupt;
+    HOST_CHECK(Timer->StartClock(0, &Vector));
+    return Vector;
+}
 
 static void Reset(int Generic)
 {
@@ -123,5 +137,12 @@ int main(void)
     HOST_CHECK(Timer->AcknowledgeClock());
     HOST_CHECK(HalpArm64RegisterTimer(&Board) == STATUS_TOO_LATE && HalArm64GetTimer() == Timer);
     HOST_CHECK(HalpArm64TimerPhase1MapRuntimeMmio() && Mapped == 0);
+
+    /* The GTDT names the interrupt of the virtual timer; anything but a PPI there leaves the usual one. */
+    HOST_CHECK(ClockVector(Timer, 20) == 20 && ClockVector(Timer, 16) == 16 && ClockVector(Timer, 31) == 31);
+    HOST_CHECK(ClockVector(Timer, 0) == 27 && ClockVector(Timer, 15) == 27 && ClockVector(Timer, 32) == 27);
+    /* A controller of an extension presents the timer as INTID 27, whatever the firmware says. */
+    HalpArm64InterruptController = &Controller;
+    HOST_CHECK(ClockVector(Timer, 20) == 27);
     return HOST_CHECK_DONE();
 }

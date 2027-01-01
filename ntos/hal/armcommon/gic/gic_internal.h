@@ -1564,6 +1564,9 @@ VOID
 HalpGicDisableInterrupt(
     _In_ ULONG IntId);
 
+ULONG
+HalpArm64VirtualTimerIntId(VOID);
+
 VOID
 HalpGicSetInterruptPriority(
     _In_ ULONG IntId,

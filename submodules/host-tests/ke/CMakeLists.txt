@@ -145,6 +145,8 @@ host_c_test(NAME hal.pci_route_cache SOURCE t_pci_route_cache.c COMPONENT ntoskr
 
 host_c_test(NAME ke.arm64_counter_read SOURCE t_arm64_counter_read.c COMPONENT ntoskrnl ARCH arm64
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/arch/arm64/include)
+host_c_test(NAME ke.arm64_clock_vector SOURCE t_arm64_clock_vector.c COMPONENT ntoskrnl ARCH arm64
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/arch/arm64/include)
 host_c_test(NAME ke.arm64_counter_read_user SOURCE t_arm64_counter_read_user.c COMPONENT ntdll ARCH arm64)
 
 host_c_test(NAME ke.riscv_idle_clock SOURCE t_riscv_idle_clock.c COMPONENT ntoskrnl ARCH riscv64)
