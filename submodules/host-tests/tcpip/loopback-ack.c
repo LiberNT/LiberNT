@@ -48,7 +48,7 @@ static void Receive(u8_t Flags, u32_t Sequence, u32_t Ack, u16_t Length)
     tcp_input(Packet, &Link);
 }
 
-static void Check(u8_t Peer, u8_t Own, int Local)
+static void Check(u8_t Network, u8_t LocalHost, int ImmediateAck)
 {
     CONNECTION_ENDPOINT Endpoint = {0};
     struct tcp_pcb *Pcb = tcp_new();
@@ -57,8 +57,8 @@ static void Check(u8_t Peer, u8_t Own, int Local)
 
     if (!Pcb)
         abort();
-    IP_ADDR4(ip_current_src_addr(), Peer, 0, 0, 1);
-    IP_ADDR4(ip_current_dest_addr(), Own, 0, 0, Local ? 1 : 2);
+    IP_ADDR4(ip_current_src_addr(), Network, 0, 0, 1);
+    IP_ADDR4(ip_current_dest_addr(), Network, 0, 0, LocalHost);
     tcp_arg(Pcb, &Endpoint);
     tcp_recv(Pcb, Take);
     Pcb->local_ip = *ip_current_dest_addr();
@@ -72,7 +72,7 @@ static void Check(u8_t Peer, u8_t Own, int Local)
         Before = Packets;
         Receive(TCP_ACK | TCP_PSH, 1 + Segment * LENGTH, Next, LENGTH);
         HOST_CHECK(Pcb->rcv_nxt == 1 + (Segment + 1) * LENGTH);
-        if (Local || Segment < TCP_QUICKACK_SEGMENTS)
+        if (ImmediateAck || Segment < TCP_QUICKACK_SEGMENTS)
         {
             HOST_CHECK(Packets == Before + 1);
             HOST_CHECK(lwip_ntohl(Sent.ackno) == Pcb->rcv_nxt);
@@ -94,8 +94,9 @@ int main(void)
     Link.mtu = 1500;
     ip_data.current_netif = ip_data.current_input_netif = &Link;
 
-    Check(127, 127, 1);
-    Check(10, 10, 1);
-    Check(10, 10, 0);
+    Check(127, 1, 1);
+    Check(127, 2, 1);
+    Check(10, 1, 1);
+    Check(10, 2, 0);
     return HOST_CHECK_DONE();
 }
