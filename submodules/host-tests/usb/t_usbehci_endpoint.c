@@ -47,6 +47,19 @@ static VOID Close(PTEST_PIPE Pipe)
     Pipe->Hw->Address = 0xFF;
 }
 
+/* The time in which a schedule without work goes off */
+static VOID Rest(VOID)
+{
+    ULONG i;
+
+    for (i = 0; i < 3; i++)
+    {
+        HwPass(20000);
+        Packet->CheckController(Extension);
+        HwRun(8);
+    }
+}
+
 /* Two rounds of 32 frames: which frames and how many microframes in them */
 static VOID CheckVisits(PTEST_PIPE Pipe, ULONG Frames, ULONG Offset, ULONG PerFrame, PCSTR Name)
 {
@@ -385,6 +398,7 @@ static VOID TestLateDoorbell(VOID)
     TEST_PIPE Paused, Other;
     ULONG i;
 
+    RegistryIdle = 0;
     StartController();
     Open(&Paused, USBPORT_TRANSFER_TYPE_BULK, UsbHighSpeed, TRUE, 512, 0, 0);
     HOST_CHECK(TryOpen(&Other, USBPORT_TRANSFER_TYPE_BULK, UsbHighSpeed, TRUE, 512, 0, 0) == MP_STATUS_SUCCESS);
@@ -416,6 +430,7 @@ static BOOLEAN IsPaused(PTEST_PIPE Pipe)
 static VOID TestSlowSchedule(VOID)
 {
     ULONG Mode, i, Asked;
+    TEST_TRANSFER Test;
     TEST_PIPE Pipes[3];
 
     HwStaleRing = TRUE;
@@ -428,6 +443,7 @@ static VOID TestSlowSchedule(VOID)
             HOST_CHECK(TryOpen(&Pipes[i], USBPORT_TRANSFER_TYPE_BULK, UsbHighSpeed, TRUE, 512, 0, 0) == MP_STATUS_SUCCESS);
         for (i = 0; i < RTL_NUMBER_OF(Pipes); i++)
             Packet->SetEndpointState(Extension, Pipes[i].Endpoint, USBPORT_ENDPOINT_ACTIVE);
+        StartWaiting(&Pipes[1], &Test);
         HwRun(8);
         HOST_CHECK((HwOp(OP_COMMAND) & 0x20) && !(HwOp(OP_STATUS) & 0x8000));
 
@@ -455,11 +471,11 @@ static VOID TestSlowSchedule(VOID)
         }
         HOST_CHECK_MSG((HwOp(OP_COMMAND) & 0x20) && (HwOp(OP_STATUS) & 0x8000), "mode %u: command %#x, status %#x", Mode, HwOp(OP_COMMAND),
                        HwOp(OP_STATUS));
+        EndWaiting(&Pipes[1], &Test);
         for (i = 0; i < RTL_NUMBER_OF(Pipes); i++)
             Close(&Pipes[i]);
         HwPipeCount -= RTL_NUMBER_OF(Pipes);
-        HwRun(16);
-        Packet->CheckController(Extension);
+        Rest();
     }
 }
 
@@ -470,6 +486,7 @@ static VOID TestSlowStop(VOID)
     ULONG Mode, i;
 
     HwStaleRing = TRUE;
+    RegistryIdle = 0;
     StartController();
     for (Mode = 0; Mode < 2; Mode++)
     {
@@ -551,17 +568,8 @@ static VOID ChangeOfMind(VOID)
                 HwRun(1);
             HOST_CHECK_MSG(Visits < 2000, "round %u: endpoint %u never gets to state %u", Round, i, Wanted[i]);
         }
-        for (i = 0; i < 4; i++)
-        {
-            HwRun(4);
-            Packet->CheckController(Extension);
-        }
-        Schedules = 0x30;
-        if (RegistryIdle == 1)
-        {
-            for (i = Schedules = 0; i < RTL_NUMBER_OF(Pipes); i++)
-                Schedules |= Wanted[i] != USBPORT_ENDPOINT_ACTIVE ? 0 : i == 3 ? 0x10 : 0x20;
-        }
+        Rest();
+        Schedules = RegistryIdle == 0 ? 0x30 : Wanted[3] == USBPORT_ENDPOINT_ACTIVE ? 0x10 : 0;
         HOST_CHECK_MSG((HwOp(OP_COMMAND) & 0x30) == Schedules, "round %u: command %#x, the endpoints need %#x", Round, HwOp(OP_COMMAND), Schedules);
         for (i = 0; i < RTL_NUMBER_OF(Pipes); i++)
         {
@@ -585,12 +593,12 @@ static VOID ChangeOfMind(VOID)
 
 static VOID TestChangeOfMind(VOID)
 {
+    RegistryIdle = 0;
     ChangeOfMind();
 }
 
 static VOID TestChangeWhenIdle(VOID)
 {
-    RegistryIdle = 1;
     ChangeOfMind();
 }
 
@@ -669,14 +677,13 @@ static VOID TestRefusals(VOID)
     FreeTransfer(&Test);
 }
 
-/* With the setting for it, a schedule without endpoints does not keep the memory bus busy */
+/* A schedule without work does not keep the memory bus busy */
 static VOID TestIdleSchedule(VOID)
 {
     TEST_PIPE Bulk, Interrupt;
     TEST_TRANSFER Tests[2];
-    ULONG Round, i;
+    ULONG Round;
 
-    RegistryIdle = 1;
     StartController();
     HwRun(16);
     HOST_CHECK(!(HwOp(OP_COMMAND) & 0x30));
@@ -692,23 +699,22 @@ static VOID TestIdleSchedule(VOID)
         HOST_CHECK((HwOp(OP_COMMAND) & 0x30) == 0x30 && (HwOp(OP_STATUS) & 0xC000) == 0xC000);
         EndWaiting(&Bulk, &Tests[0]);
         Close(&Bulk);
-        Packet->CheckController(Extension);
-        HwRun(4);
-        Packet->CheckController(Extension);
-        HwRun(4);
+        Rest();
         HOST_CHECK_MSG((HwOp(OP_COMMAND) & 0x30) == 0x10, "round %u: command %#x after the last bulk endpoint", Round, HwOp(OP_COMMAND));
         EndWaiting(&Interrupt, &Tests[1]);
         Close(&Interrupt);
-        Packet->CheckController(Extension);
-        HwRun(4);
+        Rest();
         HOST_CHECK_MSG(!(HwOp(OP_COMMAND) & 0x30), "round %u: command %#x after the last endpoint", Round, HwOp(OP_COMMAND));
         HwPipeCount -= 2;
     }
 
     /* Wanted again before the controller has stopped: the next look at the endpoint sees to it */
     Open(&Interrupt, USBPORT_TRANSFER_TYPE_INTERRUPT, UsbHighSpeed, TRUE, 64, 8, 0);
-    Round = SoftInterrupts;
     Packet->SetEndpointState(Extension, Interrupt.Endpoint, USBPORT_ENDPOINT_PAUSED);
+    HwPass(20000);
+    Packet->CheckController(Extension);
+    HOST_CHECK(!(HwOp(OP_COMMAND) & 0x10) && (HwOp(OP_STATUS) & 0x4000));
+    Round = SoftInterrupts;
     Packet->SetEndpointState(Extension, Interrupt.Endpoint, USBPORT_ENDPOINT_ACTIVE);
     HOST_CHECK_MSG(SoftInterrupts > Round, "nobody comes back for the schedule");
     HwRun(8);
@@ -719,6 +725,7 @@ static VOID TestIdleSchedule(VOID)
     /* The other endpoint of the same schedule goes on */
     for (Round = 0; Round < 2; Round++)
     {
+        Rest();
         Open(&Bulk, Round ? USBPORT_TRANSFER_TYPE_INTERRUPT : USBPORT_TRANSFER_TYPE_BULK, UsbHighSpeed, TRUE, 512, Round ? 1 : 0, 0);
         Open(&Interrupt, Round ? USBPORT_TRANSFER_TYPE_INTERRUPT : USBPORT_TRANSFER_TYPE_BULK, UsbHighSpeed, TRUE, 512, Round ? 1 : 0, 0);
         SetState(&Bulk, USBPORT_ENDPOINT_PAUSED);
@@ -732,38 +739,35 @@ static VOID TestIdleSchedule(VOID)
         HOST_CHECK_MSG((HwOp(OP_COMMAND) & 0x30) == (Round ? 0x10 : 0x20), "command %#x with one endpoint paused", HwOp(OP_COMMAND));
         Close(&Bulk);
         Close(&Interrupt);
-        for (i = 0; i < 4; i++)
-        {
-            HwRun(8);
-            Packet->CheckController(Extension);
-        }
         HwPipeCount -= 2;
     }
 
     /* Closed while the controller owes an answer, and nobody asks for the endpoints any more */
     Open(&Bulk, USBPORT_TRANSFER_TYPE_BULK, UsbHighSpeed, TRUE, 512, 0, 0);
     Open(&Interrupt, USBPORT_TRANSFER_TYPE_BULK, UsbHighSpeed, TRUE, 512, 0, 0);
+    PrepareTransfer(&Tests[0], TRUE, 0, 0, 512);
+    Interrupt.Hw->Supply = 512;
+    HOST_CHECK(SubmitLater(&Interrupt, &Tests[0]) == MP_STATUS_SUCCESS);
+    RunUntilDone(&Interrupt, &Tests[0]);
+    FreeTransfer(&Tests[0]);
     HwHoldDoorbell = TRUE;
     Packet->SetEndpointState(Extension, Bulk.Endpoint, USBPORT_ENDPOINT_PAUSED);
     HOST_CHECK(Packet->GetEndpointState(Extension, Bulk.Endpoint) != USBPORT_ENDPOINT_PAUSED);
     Packet->CloseEndpoint(Extension, Bulk.Endpoint, FALSE);
     Packet->CloseEndpoint(Extension, Interrupt.Endpoint, FALSE);
     HwHoldDoorbell = FALSE;
-    for (Round = 0; Round < 4; Round++)
-    {
-        HwRun(8);
-        Packet->CheckController(Extension);
-    }
+    Rest();
     HOST_CHECK_MSG(!(HwOp(OP_COMMAND) & 0x30), "command %#x after the last endpoint is closed", HwOp(OP_COMMAND));
 }
 
-/* Without it they stay on, and nothing asks for more interrupts */
+/* With the setting against it they stay on, and nothing asks for more interrupts */
 static VOID TestBusySchedule(VOID)
 {
     TEST_PIPE Bulk, Interrupt;
     TEST_TRANSFER Tests[2];
     ULONG Calls;
 
+    RegistryIdle = 0;
     StartController();
     Open(&Bulk, USBPORT_TRANSFER_TYPE_BULK, UsbHighSpeed, TRUE, 512, 0, 0);
     Open(&Interrupt, USBPORT_TRANSFER_TYPE_INTERRUPT, UsbHighSpeed, TRUE, 64, 8, 0);
@@ -774,9 +778,7 @@ static VOID TestBusySchedule(VOID)
     EndWaiting(&Interrupt, &Tests[1]);
     Close(&Bulk);
     Close(&Interrupt);
-    HwRun(16);
-    Packet->CheckController(Extension);
-    HwRun(16);
+    Rest();
     HOST_CHECK((HwOp(OP_COMMAND) & 0x30) == 0x30);
     Calls = SoftInterrupts;
     for (HwRun(16); HwOp(OP_FRAME) & 0x3FF; HwRun(1))
@@ -830,7 +832,7 @@ static VOID TestChangeInUse(VOID)
         HwRun(20);
 
         /* EHCI 3.6: what the controller keeps of a split transaction that is half done */
-        Qh = (PULONG)Pipe.Properties.BufferVA;
+        Qh = QueueHeadOf(&Pipe);
         Qh[6] = (Qh[6] & ~0xC00) | 0x80000402;
         Qh[8] |= 0x5C;
         Qh[9] |= 0x165;
@@ -866,7 +868,6 @@ static VOID TestStates(VOID)
     StartController();
     Open(&Other, USBPORT_TRANSFER_TYPE_BULK, UsbHighSpeed, TRUE, 512, 0, 0);
     StartWaiting(&Other, &Test);
-    AgeTickets(Extension);
     for (i = 0; i < 6; i++)
     {
         Type = i & 1 ? USBPORT_TRANSFER_TYPE_BULK : USBPORT_TRANSFER_TYPE_INTERRUPT;
