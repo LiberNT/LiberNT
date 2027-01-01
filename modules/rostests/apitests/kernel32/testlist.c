@@ -28,6 +28,7 @@ extern void func_ModuleFunctions(void);
 extern void func_NameErrors(void);
 extern void func_NlsEnumerations(void);
 extern void func_OfferVirtualMemory(void);
+extern void func_OOBEComplete(void);
 extern void func_MemoryAndTopology(void);
 extern void func_NamedPipeParameters(void);
 extern void func_ProcessCertification(void);
@@ -457,6 +458,7 @@ const struct test winetest_testlist[] =
     { "NameErrors", func_NameErrors },
     { "NlsEnumerations", func_NlsEnumerations },
     { "OfferVirtualMemory", func_OfferVirtualMemory },
+    { "OOBEComplete", func_OOBEComplete },
     { "PackageInfo", func_PackageInfo },
     { "MemoryAndTopology", func_MemoryAndTopology },
     { "NamedPipeParameters", func_NamedPipeParameters },
