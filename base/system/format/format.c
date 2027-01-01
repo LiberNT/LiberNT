@@ -45,7 +45,6 @@
 #define WIN32_NO_STATUS
 #include <windef.h>
 #include <winbase.h>
-#include <winioctl.h>
 
 #include <conutils.h>
 
@@ -54,7 +53,6 @@
 
 /* FMIFS Public Header */
 #include <fmifs/fmifs.h>
-#include <fmifs/fatdefault.h>
 
 #include "resource.h"
 
@@ -557,10 +555,16 @@ int wmain(int argc, WCHAR *argv[])
 
     if (FileSystem == NULL)
     {
-        WCHAR Device[] = L"\\\\.\\?:";
-
-        Device[4] = RootDirectory[0];
-        FileSystem = GetDefaultFatFileSystem(Device);
+        if (wcscmp(fileSystem, L"FAT32") == 0 && totalNumberOfBytes.QuadPart < FAT32_MIN_DEFAULT_VOLUME_SIZE)
+            FileSystem = L"NTFS";
+        else if (wcscmp(fileSystem, L"RAW") != 0)
+            FileSystem = fileSystem;
+        else if (driveType == DRIVE_FIXED)
+            FileSystem = L"NTFS";
+        else if (totalNumberOfBytes.QuadPart >= 512 * 1024 * 1024)
+            FileSystem = L"FAT32";
+        else
+            FileSystem = L"FAT";
     }
 
     //
