@@ -6174,7 +6174,7 @@ DwmD3dPixelsPending(void)
 DWM_GPU_RESULT
 DwmD3dRetry(void)
 {
-    if (!State.Active)
+    if (!State.Active || !FinishGpuReads())
         return DWM_GPU_FAILED;
     State.FrameValid = FALSE;
     State.Scene.Valid = FALSE;

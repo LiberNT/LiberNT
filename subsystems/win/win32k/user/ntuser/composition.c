@@ -1318,6 +1318,7 @@ static LIST_ENTRY g_DwmFlushWaiters = { &g_DwmFlushWaiters, &g_DwmFlushWaiters }
 static DWM_CLOSED_WINDOW g_DwmClosed[DWM_MAX_CLOSED_WINDOWS];
 static ULONGLONG g_DwmFrameIssued;
 static ULONGLONG g_DwmFramePresented;
+static ULONGLONG g_DwmFrameFinished;
 /* dwm's last present found its output occluded: it pulls no frames until the output returns. */
 static volatile BOOLEAN g_DwmOutputOccluded;
 
@@ -1365,6 +1366,11 @@ IntCompositionDwmPresented(_In_ DWORD_PTR Param)
 {
     if (!g_DwmAttached || PsGetCurrentProcess() != g_DwmProcess)
         return STATUS_ACCESS_DENIED;
+    if (Param > DWM_PRESENTED_IDLE)
+        return STATUS_INVALID_PARAMETER;
+    g_DwmFrameFinished = g_DwmFrameIssued;
+    if (Param == DWM_PRESENTED_IDLE)
+        return STATUS_SUCCESS;
     if (Param == DWM_PRESENTED_OCCLUDED)
     {
         /* An occluded output presents nothing: the frames dwm fetched are as presented as they will be, and it is alive */
@@ -1374,8 +1380,6 @@ IntCompositionDwmPresented(_In_ DWORD_PTR Param)
         IntCompositionFramePresented();
         return STATUS_SUCCESS;
     }
-    if (Param != DWM_PRESENTED_FRAME)
-        return STATUS_INVALID_PARAMETER;
     IntFlipPresented(g_DwmFrameIssued);
     g_DwmOutputOccluded = FALSE;
     DwmScreenCopyFramePresented(&g_ScreenCopy);
@@ -5833,7 +5837,7 @@ IntCompositionPublishPainted(_Inout_ REDIRECT_ENTRY *Entry, _In_ PWND Painted)
     }
     if (Redirect->FrontValid)
     {
-        if (!Entry->PaintDeferred || !Redirect->BackDirtyValid || g_DwmFramePresented != g_DwmFrameIssued)
+        if (!Entry->PaintDeferred || !Redirect->BackDirtyValid || g_DwmFrameFinished != g_DwmFrameIssued)
             return FALSE;
     }
     else if ((Entry->TreePendingStart == 0 || Now - Entry->TreePendingStart < COMPOSITION_FRAME_HOLD_100NS) &&

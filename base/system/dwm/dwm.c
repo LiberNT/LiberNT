@@ -1606,6 +1606,8 @@ DwmComposeLoop(HANDLE hStopEvent)
 
             DwmDxIdleFrames(NULL, 0);
             DwmVisualTreeAcknowledge(dcompBatchSeq);
+            if (hdr->IdleRetryMs != 0)
+                NtUserCallOneParam(DWM_PRESENTED_IDLE, DWM_ROUTINE_PRESENTED);
             if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE,
                                           hdr->IdleRetryMs != 0 ? hdr->IdleRetryMs : INFINITE,
                                           QS_ALLINPUT) == WAIT_OBJECT_0)

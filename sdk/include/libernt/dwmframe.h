@@ -58,9 +58,11 @@ typedef struct _DWM_CHROME_COPY
 #define DWM_DCOMP_TARGET_NORMAL  0x00000001u
 #define DWM_DCOMP_TARGET_TOPMOST 0x00000002u
 
-/* DWM_ROUTINE_PRESENTED parameter: the frame was presented, or the output is occluded and nothing was presented */
+/* DWM_ROUTINE_PRESENTED parameter: the frame was presented, the output is occluded and nothing was presented,
+ * or the frame had nothing to draw */
 #define DWM_PRESENTED_FRAME      0
 #define DWM_PRESENTED_OCCLUDED   1
+#define DWM_PRESENTED_IDLE       2
 
 /*
  * Internal win32k control channel to the canonical display driver (DrvEscape).

@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The compositor draws the whole desktop again when a read of a window finds its picture late
+ * PURPOSE:     The compositor draws the whole desktop again when a read of a window finds its picture late,
+ *              and tells win32k when it has finished with a frame
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -19,6 +20,16 @@ static ULONG BackdropPixels[Width * Height];
 static BYTE FrameBuffer[DWM_FRAME_BYTES];
 static int LateReads, Fetches, IdleWaits, Reads, Frames, FullFrames;
 static BOOL ReadPending, Stopped;
+static ULONG IdleRetry;
+static char Steps[64];
+
+static void Step(char Name)
+{
+    size_t Length = strlen(Steps);
+
+    if (IdleWaits == 0 && Length < sizeof(Steps) - 1)
+        Steps[Length] = Name;
+}
 
 DPT_BANK g_DwmPresentTrace;
 
@@ -32,8 +43,11 @@ ULONG_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
         ((DWM_ATTACH *)Param)->hWake = WAKE_EVENT;
         return STATUS_SUCCESS;
     }
+    if (Routine == DWM_ROUTINE_PRESENTED)
+        Step((char)('0' + Param));
     if (Routine != DWM_ROUTINE_GETFRAME)
         return STATUS_SUCCESS;
+    Step('G');
 
     Stopped |= ++Fetches >= MaxFetches;
     memset(Header, 0, sizeof(*Header));
@@ -45,6 +59,7 @@ ULONG_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
     Header->ScreenH = Height;
     Header->Displays = 1;
     Header->Count = 1;
+    Header->IdleRetryMs = IdleRetry;
     Header->ChromeRequest = ReadPending ? READ_REQUEST : 0;
     Header->ChromeWindow = READ_WINDOW;
     Header->ChromeContent = DWM_READ_CLIENT;
@@ -68,6 +83,7 @@ BOOL DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request, ULONG Con
 
 BOOL DwmGpuComposeBegin(ULONG Color, const BYTE *Backdrop, BOOL Refresh, const RECT *Damage, ULONG Count)
 {
+    Step('D');
     Frames++;
     FullFrames += Damage == NULL;
     return TRUE;
@@ -112,7 +128,7 @@ LPVOID WINAPI VirtualAlloc(LPVOID Address, SIZE_T Size, DWORD Type, DWORD Protec
 }
 
 DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG W, LONG H) { return DWM_GPU_INITIALIZE_READY; }
-DWM_GPU_RESULT DwmGpuComposeEnd(void) { return DWM_GPU_COMPLETE; }
+DWM_GPU_RESULT DwmGpuComposeEnd(void) { Step('E'); return DWM_GPU_COMPLETE; }
 void DwmGpuComposeDirectOutput(const RECT *Output) { }
 
 ULONG_PTR Zero(void) { return 0; }
@@ -158,6 +174,15 @@ int main(void)
         HOST_CHECK_MSG(Frames == LateReads && FullFrames == LateReads, "%d late: %d frames, %d of the whole desktop", LateReads,
                        Frames, FullFrames);
         HOST_CHECK_MSG(Reads == LateReads + 1 && !ReadPending, "%d late: the read was tried %d times", LateReads, Reads);
+    }
+    for (IdleRetry = 0; IdleRetry <= 200; IdleRetry += 200)
+    {
+        LateReads = Fetches = IdleWaits = Reads = 0;
+        ReadPending = Stopped = FALSE;
+        memset(Steps, 0, sizeof(Steps));
+        DwmComposeLoop(STOP_EVENT);
+        HOST_CHECK_MSG(strcmp(Steps, IdleRetry ? "GDE0G2" : "GDE0G") == 0, "retry after %u ms: the steps are %s", IdleRetry,
+                       Steps);
     }
     return HOST_CHECK_DONE();
 }

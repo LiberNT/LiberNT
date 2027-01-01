@@ -285,6 +285,13 @@ static HRESULT CompleteQuery(FakeObject *Context, void *Query, void *Data, UINT 
     return S_OK;
 }
 
+static int PendingPolls;
+
+static HRESULT LateQuery(FakeObject *Context, void *Query, void *Data, UINT Bytes, UINT Flags)
+{
+    return PendingPolls-- > 0 ? S_FALSE : CompleteQuery(Context, Query, Data, Bytes, Flags);
+}
+
 static void TestFramePipelines(void)
 {
     SetMethod(ContextMethods, &ID3D11DeviceContext::Draw, (void *)CheckPipeline);
@@ -297,7 +304,7 @@ static void TestFramePipelines(void)
                        "missed shader %u blend %u exact %d", Pipeline.Program, Pipeline.Blend, Pipeline.Exact);
     State.InvertBlend = NULL;
     SetMethod(ContextMethods, &ID3D11DeviceContext::Draw, (void *)DrawQuad);
-    SetMethod(ContextMethods, &ID3D11DeviceContext::GetData, (void *)Nothing);
+    SetMethod(ContextMethods, &ID3D11DeviceContext::GetData, (void *)LateQuery);
 }
 
 static void SetMethods(void)
@@ -411,6 +418,7 @@ LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Bytes) { HeapBlocks++; 
 BOOL WINAPI HeapFree(HANDLE Heap, DWORD Flags, LPVOID Block) { HeapBlocks--; free(Block); return TRUE; }
 VOID WINAPI OutputDebugStringA(LPCSTR Text) { }
 DWORD WINAPI GetTickCount(void) { return 0; }
+BOOL WINAPI SwitchToThread(void) { return TRUE; }
 BOOL WINAPI QueryPerformanceFrequency(LARGE_INTEGER *Value) { Value->QuadPart = 1000; return TRUE; }
 BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER *Value) { Value->QuadPart = 0; return TRUE; }
 void DwmPresentTraceGpuWait(DPT_SCOPE Scope, DWM_GPU_WAIT_TIMING *Timing, BOOL Complete) { }
@@ -465,6 +473,7 @@ static DWM_GPU_RESULT Compose(const DWM_WIN *Window, const BYTE *Pixels = NULL)
 {
     BOOL Drawn;
 
+    PendingPolls = 2;
     State.Scene.Windows[0] = *Window;
     State.Scene.Count = 1;
     State.SceneCurrent = TRUE;
@@ -490,6 +499,7 @@ static void Repeated(const char *Case, const DWM_WIN *Window)
 
     HOST_CHECK_MSG(Result == DWM_GPU_RETRY, "%s: result %d", Case, Result);
     HOST_CHECK_MSG(!State.FrameValid && !State.Scene.Valid, "%s: the next frame trusts this one", Case);
+    HOST_CHECK_MSG(!State.WorkPending && PendingPolls < 0, "%s: the GPU still reads the windows", Case);
 }
 
 static void TestBase(DWM_WIN *Window)
