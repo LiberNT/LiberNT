@@ -29,6 +29,7 @@ static GROUP_AFFINITY Nowhere;
 /* The processors the image asks for, those the process got, and how often both PEBs were written after that */
 static KAFFINITY ImageMask, GivenMask;
 static ULONG PebWrites;
+static ULONG PolicyChecks;
 
 typedef struct _OUTPUTS
 {
@@ -76,6 +77,7 @@ PFILE_OBJECT NTAPI MmGetFileObjectForSection(PVOID Section) { return &ImageFile;
 PACCESS_TOKEN NTAPI PsReferencePrimaryToken(PEPROCESS Process) { return &Token; }
 VOID NTAPI PsDereferencePrimaryToken(PACCESS_TOKEN Primary) { }
 ULONG NTAPI SepQueryTokenFlags(PACCESS_TOKEN Primary) { return 0; }
+VOID SepApplyDesktopAppPolicy(PTOKEN Primary, ULONG Policy) { PolicyChecks += (PVOID)Primary == &Token && Policy == 0; }
 VOID NTAPI PspInheritQuota(PEPROCESS Process, PEPROCESS Parent) { }
 VOID NTAPI ObInheritDeviceMap(PEPROCESS Parent, PEPROCESS Process) { }
 NTSTATUS NTAPI PspInitializeProcessSecurity(PEPROCESS Process, PEPROCESS Parent) { return STATUS_SUCCESS; }
@@ -162,6 +164,7 @@ Reset(void)
     Creator.Tcb.Teb = NULL;
     GivenMask = 0;
     PebWrites = 0;
+    PolicyChecks = 0;
     memset(&Local, 0, sizeof(Local));
     if (mprotect(Page, PAGE_SIZE, PROT_READ | PROT_WRITE) != 0)
         HostFail("mprotect");
@@ -221,6 +224,7 @@ Works(const char *What, ACCESS_MASK Access)
     CheckLeft(What, TRUE, TRUE);
     HOST_CHECK_MSG(PebWrites != 0 && GivenMask == ImageMask, "%s: the process has %#zx, the image wants %#zx", What,
                    (size_t)GivenMask, (size_t)ImageMask);
+    HOST_CHECK_MSG(PolicyChecks == 1, "%s: the app policy is applied %u times", What, (unsigned)PolicyChecks);
     HOST_CHECK(Local.Process != NULL && Local.Process == MadeHandles[0][ProcessKind].Value);
     HOST_CHECK(Local.Thread != NULL && Local.Thread == MadeHandles[0][ThreadKind].Value);
     HOST_CHECK(MadeHandles[0][ProcessKind].Object == &Child.Process && MadeHandles[0][ProcessKind].Access == Access);
