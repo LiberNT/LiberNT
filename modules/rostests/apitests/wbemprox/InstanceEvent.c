@@ -20,10 +20,20 @@ typedef struct _EVENT_SINK
     IWbemClassObject *Event;
     LONG Flags;
     HRESULT Status;
+    LONG Events;
+    HANDLE Released;
+    LONG Finishes;
+    IWbemServices *Services;
+    HRESULT Cancelled;
+    HANDLE Resume;
+    HANDLE Resumed;
 } EVENT_SINK;
 
 static WCHAR ChildPath[MAX_PATH];
 static const WCHAR *ChildName;
+static WCHAR CreationQuery[512];
+static const WCHAR RegistryQuery[] = L"SELECT * FROM RegistryTreeChangeEvent WHERE Hive = 'HKEY_LOCAL_MACHINE' "
+                                     L"AND RootPath = 'SOFTWARE\\\\Microsoft'";
 
 static EVENT_SINK *
 SinkFromIface(IWbemObjectSink *Iface)
@@ -51,7 +61,12 @@ Sink_AddRef(IWbemObjectSink *Iface)
 static ULONG STDMETHODCALLTYPE
 Sink_Release(IWbemObjectSink *Iface)
 {
-    return InterlockedDecrement(&SinkFromIface(Iface)->Refs);
+    HANDLE Released = SinkFromIface(Iface)->Released;
+    LONG Refs = InterlockedDecrement(&SinkFromIface(Iface)->Refs);
+
+    if (Refs == 1)
+        SetEvent(Released);
+    return Refs;
 }
 
 static HRESULT STDMETHODCALLTYPE
@@ -59,11 +74,18 @@ Sink_Indicate(IWbemObjectSink *Iface, LONG Count, IWbemClassObject **Objects)
 {
     EVENT_SINK *Sink = SinkFromIface(Iface);
 
+    if (InterlockedIncrement(&Sink->Events) == 1 && Sink->Services)
+        Sink->Cancelled = IWbemServices_CancelAsyncCall(Sink->Services, Iface);
     if (Count == 1 && !Sink->Event)
     {
         IWbemClassObject_AddRef(Objects[0]);
         Sink->Event = Objects[0];
         SetEvent(Sink->Arrived);
+    }
+    if (Sink->Resume)
+    {
+        ok(WaitForSingleObject(Sink->Resume, LOST_EVENT) == WAIT_OBJECT_0, "the cancel waited for the sink\n");
+        SetEvent(Sink->Resumed);
     }
     return WBEM_S_NO_ERROR;
 }
@@ -77,6 +99,8 @@ Sink_SetStatus(IWbemObjectSink *Iface, LONG Flags, HRESULT Result, BSTR Paramete
     {
         Sink->Flags = Flags;
         Sink->Status = Result;
+        InterlockedIncrement(&Sink->Finishes);
+        ResetEvent(Sink->Released);
         SetEvent(Sink->Finished);
     }
     return WBEM_S_NO_ERROR;
@@ -275,6 +299,7 @@ TestSink(IWbemServices *Services, const WCHAR *Class, BOOL Deletion)
 
     Sink.Arrived = CreateEventW(NULL, TRUE, FALSE, NULL);
     Sink.Finished = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Sink.Released = CreateEventW(NULL, TRUE, FALSE, NULL);
     Sink.Status = UNTOUCHED_HR;
     StringCchPrintfW(Query, _countof(Query), L"select * from %ls within 1 where TargetInstance ISA 'Win32_Process' "
                      L"and TargetInstance.Name = '%ls'", Class, ChildName);
@@ -301,6 +326,8 @@ TestSink(IWbemServices *Services, const WCHAR *Class, BOOL Deletion)
         Wait = WaitForSingleObject(Sink.Finished, LOST_EVENT);
         ok(Wait == WAIT_OBJECT_0, "the query did not finish\n");
         ok(Sink.Status == WBEM_E_CALL_CANCELLED, "got 0x%08lx\n", Sink.Status);
+        Wait = WaitForSingleObject(Sink.Released, LOST_EVENT);
+        ok(Wait == WAIT_OBJECT_0, "the sink is still in use\n");
     }
     if (Process)
         StopChild(Process);
@@ -310,6 +337,216 @@ TestSink(IWbemServices *Services, const WCHAR *Class, BOOL Deletion)
     SysFreeString(Language);
     CloseHandle(Sink.Arrived);
     CloseHandle(Sink.Finished);
+    CloseHandle(Sink.Released);
+}
+
+static HRESULT
+WatchAsync(IWbemServices *Services, const WCHAR *Text, EVENT_SINK *Sink)
+{
+    BSTR Language = SysAllocString(L"WQL"), Query = SysAllocString(Text);
+    HRESULT hr;
+
+    hr = IWbemServices_ExecNotificationQueryAsync(Services, Language, Query, 0, NULL, &Sink->IWbemObjectSink_iface);
+    ok(hr == S_OK, "got 0x%08lx\n", hr);
+    SysFreeString(Language);
+    SysFreeString(Query);
+    return hr;
+}
+
+static BOOL
+WaitWithCalls(HANDLE Event)
+{
+    DWORD Index;
+
+    return CoWaitForMultipleHandles(COWAIT_DEFAULT, LOST_EVENT, 1, &Event, &Index) == S_OK;
+}
+
+static void
+CheckCancelled(EVENT_SINK *Sink)
+{
+    ok(WaitWithCalls(Sink->Finished), "the query did not finish\n");
+    ok(Sink->Status == WBEM_E_CALL_CANCELLED, "got 0x%08lx\n", Sink->Status);
+    ok(WaitWithCalls(Sink->Released), "the sink is still in use\n");
+}
+
+static void
+CancelIdle(IWbemServices *Services, EVENT_SINK *Sink)
+{
+    HRESULT hr;
+
+    if (FAILED(WatchAsync(Services, RegistryQuery, Sink)))
+        return;
+    hr = IWbemServices_CancelAsyncCall(Services, &Sink->IWbemObjectSink_iface);
+    ok(hr == S_OK, "got 0x%08lx\n", hr);
+    CheckCancelled(Sink);
+    ok(Sink->Finishes == 1, "got %ld final statuses\n", Sink->Finishes);
+}
+
+static void
+CancelFromSink(IWbemServices *Services, EVENT_SINK *Sink)
+{
+    DWORD ProcessId;
+    HANDLE Process;
+
+    Sink->Services = Services;
+    if (FAILED(WatchAsync(Services, CreationQuery, Sink)))
+        return;
+    Process = StartChild(&ProcessId);
+    ok(WaitWithCalls(Sink->Arrived), "the event did not arrive\n");
+    ok(Sink->Cancelled == S_OK, "got 0x%08lx\n", Sink->Cancelled);
+    CheckCancelled(Sink);
+    if (Process)
+        StopChild(Process);
+}
+
+static void
+CancelPostedEvent(IWbemServices *Services, EVENT_SINK *Sink)
+{
+    DWORD ProcessId, Wait;
+    HANDLE Process;
+    MSG Message;
+    HRESULT hr;
+
+    if (FAILED(WatchAsync(Services, CreationQuery, Sink)))
+        return;
+    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Message);
+    Process = StartChild(&ProcessId);
+    Wait = MsgWaitForMultipleObjects(0, NULL, FALSE, LOST_EVENT, QS_ALLPOSTMESSAGE);
+    ok(Wait == WAIT_OBJECT_0, "got %lu\n", Wait);
+    ok(Sink->Events == 0, "got %ld events\n", Sink->Events);
+    hr = IWbemServices_CancelAsyncCall(Services, &Sink->IWbemObjectSink_iface);
+    ok(hr == S_OK, "got 0x%08lx\n", hr);
+    ok(Sink->Events != 0, "the posted event did not arrive\n");
+    CheckCancelled(Sink);
+    if (Process)
+        StopChild(Process);
+}
+
+static void
+CancelBusySink(IWbemServices *Services, EVENT_SINK *Sink)
+{
+    DWORD ProcessId;
+    HANDLE Process;
+    HRESULT hr;
+
+    Sink->Resume = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (SUCCEEDED(WatchAsync(Services, CreationQuery, Sink)))
+    {
+        Process = StartChild(&ProcessId);
+        ok(WaitWithCalls(Sink->Arrived), "the event did not arrive\n");
+        hr = IWbemServices_CancelAsyncCall(Services, &Sink->IWbemObjectSink_iface);
+        ok(hr == S_OK, "got 0x%08lx\n", hr);
+        SetEvent(Sink->Resume);
+        CheckCancelled(Sink);
+        ok(WaitWithCalls(Sink->Resumed), "the sink did not return\n");
+        if (Process)
+            StopChild(Process);
+    }
+}
+
+static void
+ReleaseEnumerator(IWbemServices *Services, EVENT_SINK *Sink)
+{
+    IEnumWbemClassObject *Enum;
+    HRESULT hr;
+
+    hr = EventQuery(Services, CreationQuery, &Enum);
+    ok(hr == S_OK, "got 0x%08lx\n", hr);
+    if (SUCCEEDED(hr))
+        IEnumWbemClassObject_Release(Enum);
+}
+
+static void
+LeaveWatch(IWbemServices *Services, EVENT_SINK *Sink)
+{
+    WatchAsync(Services, RegistryQuery, Sink);
+}
+
+typedef struct _CANCEL_TEST
+{
+    const char *Name;
+    void (*Run)(IWbemServices *Services, EVENT_SINK *Sink);
+    DWORD Model;
+    EVENT_SINK Sink;
+} CANCEL_TEST;
+
+static DWORD WINAPI
+CancelThread(void *Parameter)
+{
+    CANCEL_TEST *Test = Parameter;
+    IWbemServices *Services;
+    HRESULT hr;
+
+    hr = CoInitializeEx(NULL, Test->Model);
+    ok(hr == S_OK, "got 0x%08lx\n", hr);
+    Services = WmiConnect(L"ROOT\\CIMV2", &hr);
+    ok(Services != NULL, "cannot connect: 0x%08lx\n", hr);
+    if (Services)
+    {
+        Test->Run(Services, &Test->Sink);
+        IWbemServices_Release(Services);
+    }
+    CoUninitialize();
+    return 0;
+}
+
+static void
+TestCancel(void)
+{
+    static CANCEL_TEST Tests[] =
+    {
+        { "idle, MTA", CancelIdle, COINIT_MULTITHREADED },
+        { "idle, STA", CancelIdle, COINIT_APARTMENTTHREADED },
+        { "from the sink, MTA", CancelFromSink, COINIT_MULTITHREADED },
+        { "from the sink, STA", CancelFromSink, COINIT_APARTMENTTHREADED },
+        { "posted event, STA", CancelPostedEvent, COINIT_APARTMENTTHREADED },
+        { "busy sink, MTA", CancelBusySink, COINIT_MULTITHREADED },
+        { "enumerator, MTA", ReleaseEnumerator, COINIT_MULTITHREADED },
+        { "enumerator, STA", ReleaseEnumerator, COINIT_APARTMENTTHREADED },
+        { "not cancelled, STA", LeaveWatch, COINIT_APARTMENTTHREADED },
+    };
+    HANDLE Threads[_countof(Tests)];
+    ULONG Index;
+    DWORD Wait;
+
+    StringCchPrintfW(CreationQuery, _countof(CreationQuery), L"SELECT * FROM __InstanceCreationEvent WITHIN 1 WHERE "
+                     L"TargetInstance ISA 'Win32_Process' AND TargetInstance.Name = '%ls'", ChildName);
+    for (Index = 0; Index < _countof(Tests); Index++)
+    {
+        EVENT_SINK *Sink = &Tests[Index].Sink;
+
+        Sink->IWbemObjectSink_iface.lpVtbl = &SinkVtbl;
+        Sink->Refs = 1;
+        Sink->Status = Sink->Cancelled = UNTOUCHED_HR;
+        Sink->Arrived = CreateEventW(NULL, TRUE, FALSE, NULL);
+        Sink->Finished = CreateEventW(NULL, TRUE, FALSE, NULL);
+        Sink->Resumed = CreateEventW(NULL, TRUE, FALSE, NULL);
+        Sink->Released = CreateEventW(NULL, TRUE, FALSE, NULL);
+        Threads[Index] = CreateThread(NULL, 0, CancelThread, &Tests[Index], 0, NULL);
+        ok(Threads[Index] != NULL, "%s: CreateThread failed with %lu\n", Tests[Index].Name, GetLastError());
+    }
+    WaitForMultipleObjects(_countof(Threads), Threads, TRUE, LOST_EVENT);
+    for (Index = 0; Index < _countof(Tests); Index++)
+    {
+        EVENT_SINK *Sink = &Tests[Index].Sink;
+
+        Wait = WaitForSingleObject(Threads[Index], 0);
+        ok(Wait == WAIT_OBJECT_0, "%s: the thread is blocked\n", Tests[Index].Name);
+        CloseHandle(Threads[Index]);
+        if (Wait != WAIT_OBJECT_0)
+            continue;
+        if (Tests[Index].Model == COINIT_APARTMENTTHREADED)
+            ok(Sink->Refs == 1, "%s: got %ld references\n", Tests[Index].Name, Sink->Refs);
+        if (Sink->Event)
+            IWbemClassObject_Release(Sink->Event);
+        CloseHandle(Sink->Arrived);
+        CloseHandle(Sink->Finished);
+        CloseHandle(Sink->Resumed);
+        CloseHandle(Sink->Released);
+        if (Sink->Resume)
+            CloseHandle(Sink->Resume);
+    }
 }
 
 START_TEST(InstanceEvent)
@@ -336,6 +573,7 @@ START_TEST(InstanceEvent)
         TestEnumerator(Services);
         TestSink(Services, L"__InstanceCreationEvent", FALSE);
         TestSink(Services, L"__InstanceDeletionEvent", TRUE);
+        TestCancel();
     }
     if (Services)
         IWbemServices_Release(Services);
