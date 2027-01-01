@@ -23,6 +23,7 @@ list(APPEND SOURCE
     FileInformationClasses.c
     FileOperations.c
     FinalPathDevices.c
+    FindNLSStringEx.c
     FormatLimits.c
     MemoryAndTopology.c
     FileMappingAccess.c
