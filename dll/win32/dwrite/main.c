@@ -2396,7 +2396,7 @@ static DWRITE_CONTAINER_TYPE WINAPI dwritefactory5_AnalyzeContainerType(IDWriteF
 static HRESULT WINAPI dwritefactory5_UnpackFontFile(IDWriteFactory7 *iface, DWRITE_CONTAINER_TYPE container_type, void const *data,
         UINT32 data_size, IDWriteFontFileStream **stream)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UINT32 unpacked_size;
     void *unpacked;
     HRESULT hr;

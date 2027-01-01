@@ -408,7 +408,7 @@ static NTSTATUS create_font_object(void *args)
     return STATUS_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT freetype_unpack_font(const void *data, UINT32 size, void **unpacked, UINT32 *unpacked_size)
 {
     HRESULT hr = DWRITE_E_FILEFORMAT;

@@ -9201,7 +9201,7 @@ static HRESULT create_inmemory_filestream(struct dwrite_inmemory_stream_data *da
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT create_unpacked_fontfilestream(void *data, UINT32 size, IDWriteFontFileStream **stream)
 {
     struct dwrite_inmemory_stream_data *stream_data;
