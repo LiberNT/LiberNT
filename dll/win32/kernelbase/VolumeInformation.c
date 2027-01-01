@@ -1,5 +1,5 @@
 /*
- * PROJECT:     ReactOS KernelBase
+ * PROJECT:     LiberNT KernelBase
  * PURPOSE:     Volume information query by handle
  *
  * Copyright 1993 Erik Bos
@@ -48,8 +48,9 @@ GetVolumeInformationByHandleW(
     _In_ DWORD FileSystemNameSize)
 {
     IO_STATUS_BLOCK IoStatusBlock;
+    BOOL ShortFileSystemName = FileSystemNameBuffer && FileSystemNameSize < 2;
 
-    if (VolumeNameBuffer || VolumeSerialNumber)
+    if (!ShortFileSystemName && (VolumeNameBuffer || VolumeSerialNumber))
     {
         BYTE Buffer[sizeof(FILE_FS_VOLUME_INFORMATION) + MAX_PATH * sizeof(WCHAR)];
         PFILE_FS_VOLUME_INFORMATION VolumeInformation = (PFILE_FS_VOLUME_INFORMATION)Buffer;
@@ -94,6 +95,12 @@ GetVolumeInformationByHandleW(
                                                        sizeof(Buffer),
                                                        FileFsAttributeInformation)))
         {
+            return FALSE;
+        }
+
+        if (ShortFileSystemName)
+        {
+            SetLastError(ERROR_MORE_DATA);
             return FALSE;
         }
 

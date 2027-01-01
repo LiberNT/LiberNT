@@ -270,6 +270,37 @@ DwmDxRetireRemovedDevice(ULONG DeviceIndex)
     DwmDxCloseDevice(&g_Devices[DeviceIndex]);
 }
 
+BOOL
+DwmDxGetShareAdapter(ULONG GlobalShare, LUID *AdapterLuid)
+{
+    DWM_D3DKMT_GETSHAREDRESOURCEADAPTERLUID QueryLuid;
+    NTSTATUS Status;
+
+    if (!g_GetSharedResourceAdapterLuidResolved)
+    {
+        HMODULE Gdi32 = GetModuleHandleW(L"gdi32.dll");
+
+        if (Gdi32 != NULL)
+        {
+            g_GetSharedResourceAdapterLuid =
+                (PFN_DWM_D3DKMT_GETSHAREDRESOURCEADAPTERLUID)
+                    GetProcAddress(Gdi32,
+                                   "D3DKMTGetSharedResourceAdapterLuid");
+        }
+        g_GetSharedResourceAdapterLuidResolved = TRUE;
+    }
+    if (g_GetSharedResourceAdapterLuid == NULL)
+        return FALSE;
+
+    RtlZeroMemory(&QueryLuid, sizeof(QueryLuid));
+    QueryLuid.hGlobalShare = GlobalShare;
+    Status = g_GetSharedResourceAdapterLuid(&QueryLuid);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    *AdapterLuid = QueryLuid.AdapterLuid;
+    return TRUE;
+}
+
 static BOOL
 DwmDxOpenView(const DWM_DX_SOURCE *Source, DWM_DX_VIEW *View)
 {
@@ -287,32 +318,9 @@ DwmDxOpenView(const DWM_DX_SOURCE *Source, DWM_DX_VIEW *View)
     {
         AdapterLuid = *Source->AdapterLuid;
     }
-    else
+    else if (!DwmDxGetShareAdapter(Source->GlobalShare, &AdapterLuid))
     {
-        DWM_D3DKMT_GETSHAREDRESOURCEADAPTERLUID QueryLuid;
-
-        if (!g_GetSharedResourceAdapterLuidResolved)
-        {
-            HMODULE Gdi32 = GetModuleHandleW(L"gdi32.dll");
-
-            if (Gdi32 != NULL)
-            {
-                g_GetSharedResourceAdapterLuid =
-                    (PFN_DWM_D3DKMT_GETSHAREDRESOURCEADAPTERLUID)
-                        GetProcAddress(Gdi32,
-                                       "D3DKMTGetSharedResourceAdapterLuid");
-            }
-            g_GetSharedResourceAdapterLuidResolved = TRUE;
-        }
-        if (g_GetSharedResourceAdapterLuid == NULL)
-            return FALSE;
-
-        RtlZeroMemory(&QueryLuid, sizeof(QueryLuid));
-        QueryLuid.hGlobalShare = Source->GlobalShare;
-        Status = g_GetSharedResourceAdapterLuid(&QueryLuid);
-        if (!NT_SUCCESS(Status))
-            return FALSE;
-        AdapterLuid = QueryLuid.AdapterLuid;
+        return FALSE;
     }
 
     Status = DwmDxGetDevice(&AdapterLuid, &DeviceIndex);
@@ -472,7 +480,7 @@ DwmDxMapRedirection(const DWM_DX_SOURCE *Source, DWM_DX_VIEW *View)
     if (Source->UpdateId != View->LastUpdateId)
     {
         if (!NT_SUCCESS(DwmDxInvalidateView(View)))
-            return View->LastUpdateId != 0 ? View->Mapped : NULL;
+            return NULL;
         View->LastUpdateId = Source->UpdateId;
     }
     return View->Mapped;
@@ -555,7 +563,7 @@ DwmDxGetSnapshot(const DWM_DX_SOURCE *Source)
             return NULL;
         }
         if (!NT_SUCCESS(Status) || Lock.pData == NULL)
-            return View->LastUpdateId != 0 ? View->Snapshot : NULL;
+            return NULL;
 
         if (!g_InvalidateCacheResolved)
         {
@@ -590,7 +598,7 @@ DwmDxGetSnapshot(const DWM_DX_SOURCE *Source)
         (void)D3DKMTUnlock(&Unlock);
     }
 
-    return View->LastUpdateId != 0 ? View->Snapshot : NULL;
+    return View->LastUpdateId == Source->UpdateId ? View->Snapshot : NULL;
 }
 
 const BYTE *
@@ -706,8 +714,8 @@ typedef struct _DWM_DX_HELD_FRAME
     BOOL Scanout; /* shown on an overlay plane by the last present */
 } DWM_DX_HELD_FRAME;
 
-/* Indexed by SurfaceId. A slot left by a torn-down window keeps a tuple that
- * win32k already released; releasing it again when the slot is reused is a
+/* Indexed by SurfaceId. A slot left by a torn-down window keeps its tuple;
+ * once win32k released it, releasing it again when the slot is reused is a
  * harmless STATUS_NOT_FOUND, since update IDs are never reused. */
 static DWM_DX_HELD_FRAME g_HeldFrames[DWM_MAX_SURFACES];
 /* Frames replaced while the display still scanned them out: released once
@@ -735,8 +743,8 @@ DwmDxReleaseFrame(const DWM_DX_HELD_FRAME *Held)
  * without one. DWM fetches a frame only after the GPU finished reading the
  * previous one, so the older frame is released here, whether or not any
  * compositor path sampled it. A window that is merely absent from this frame
- * keeps its frame: it can reappear without a new present, and window
- * teardown releases it in win32k.
+ * keeps its frame: it can reappear without a new present. After a window
+ * teardown win32k releases it, or DwmDxIdleFrames once no plane shows it.
  */
 /* A replaced frame is released now, or after the next present latches if
  * the display still shows it as an overlay plane. */
@@ -781,9 +789,6 @@ DwmDxHoldFrames(const DWM_WIN *Windows, ULONG Count)
 
     if ((Count != 0 && Windows == NULL) || Count > DWM_MAX_WINDOWS)
         return;
-
-    /* Left by a frame that did not present: its output was occluded or lost. */
-    DwmDxReleaseRetiredFrames();
 
     for (Index = 0; Index < Count; ++Index)
     {
@@ -849,6 +854,14 @@ DwmDxSetScanoutSurfaces(const ULONG *SurfaceIds, ULONG Count)
         if (SurfaceIds[Index] < ARRAYSIZE(g_HeldFrames))
             g_HeldFrames[SurfaceIds[Index]].Scanout = TRUE;
     }
+}
+
+/* No plane of the compositor is on the display any more: its output is occluded or gone. */
+void
+DwmDxScanoutStopped(void)
+{
+    DwmDxReleaseRetiredFrames();
+    DwmDxSetScanoutSurfaces(NULL, 0);
 }
 
 void

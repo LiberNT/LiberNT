@@ -1,16 +1,14 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS System Libraries
- * FILE:            lib/rtl/rtl.h
- * PURPOSE:         Run-Time Libary Header
- * PROGRAMMER:      Alex Ionescu
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Waits of the runtime library that only user mode has
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #ifndef RTL_NATIVE_H
 #define RTL_NATIVE_H
 
-/* Main RTL Header */
-#include "rtl.h"
+#include <rtl.h>
 
 NTSTATUS
 NTAPI

@@ -32,6 +32,7 @@ STRINGTABLE
     VBSE_ARRAY_LOCKED                  "This array is fixed or temporarily locked"
     VBSE_DIVISION_BY_ZERO              "Division by zero"
     VBSE_TYPE_MISMATCH                 "Type mismatch"
+    VBSE_OUT_OF_STRING_SPACE           "Out of string space"
     VBSE_OUT_OF_STACK                  "Out of stack space"
     VBSE_FILE_NOT_FOUND                "File not found"
     VBSE_IO_ERROR                      "Device I/O error"
@@ -122,7 +123,7 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 /* @makedep: vbscript.rgs */
 2 WINE_REGISTRY vbscript.rgs
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 #define WINE_FILEDESCRIPTION_STR "Wine VBScript"
 #define WINE_FILENAME_STR "vbscript.dll"
@@ -133,4 +134,4 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
 #include "wine/wine_common_ver.rc"
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

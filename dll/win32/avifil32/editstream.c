@@ -163,6 +163,89 @@ static LPVOID AVIFILE_ReadFrame(IAVIEditStreamImpl* const This,
   return This->lpFrame;
 }
 
+#ifdef __LIBERNT__
+static void AVIFILE_StartDecompress(IAVIEditStreamImpl *This)
+{
+  This->bDecompress = TRUE;
+  This->sInfo.fccHandler = 0;
+  This->sInfo.dwFormatChangeCount++;
+}
+
+static HRESULT AVIFILE_GrowTable(IAVIEditStreamImpl *This, DWORD count)
+{
+  EditStreamTable *table;
+
+  if (This->nStreams + count <= This->nTableSize)
+    return AVIERR_OK;
+
+  table = _recalloc(This->pStreams, This->nStreams + count + 32, sizeof(EditStreamTable));
+  if (table == NULL)
+    return AVIERR_MEMORY;
+  This->pStreams   = table;
+  This->nTableSize = This->nStreams + count + 32;
+
+  return AVIERR_OK;
+}
+
+/* let a part start at the position */
+static HRESULT AVIFILE_SplitPart(IAVIEditStreamImpl *This, DWORD pos, DWORD *streamNr)
+{
+  HRESULT hr;
+  DWORD   n;
+
+  pos -= This->sInfo.dwStart;
+  for (n = 0; n < This->nStreams && pos >= This->pStreams[n].dwLength; n++)
+    pos -= This->pStreams[n].dwLength;
+  *streamNr = n;
+  if (pos == 0)
+    return AVIERR_OK;
+  if (n == This->nStreams)
+    return AVIERR_BADPARAM;
+
+  hr = AVIFILE_GrowTable(This, 1);
+  if (FAILED(hr))
+    return hr;
+  memmove(&This->pStreams[n + 1], &This->pStreams[n], (This->nStreams - n) * sizeof(EditStreamTable));
+  IAVIStream_AddRef(This->pStreams[n].pStream);
+  This->pStreams[n].dwLength      = pos;
+  This->pStreams[n + 1].dwStart  += pos;
+  This->pStreams[n + 1].dwLength -= pos;
+  This->nStreams++;
+  *streamNr = n + 1;
+
+  return AVIERR_OK;
+}
+
+/* join the part with the one before it when it continues it */
+static void AVIFILE_JoinPart(IAVIEditStreamImpl *This, DWORD nr)
+{
+  if (nr == 0 || nr >= This->nStreams ||
+      This->pStreams[nr - 1].pStream != This->pStreams[nr].pStream ||
+      EditStreamEnd(This, nr - 1) != This->pStreams[nr].dwStart)
+    return;
+
+  This->pStreams[nr - 1].dwLength += This->pStreams[nr].dwLength;
+  IAVIStream_Release(This->pStreams[nr].pStream);
+  This->nStreams--;
+  memmove(&This->pStreams[nr], &This->pStreams[nr + 1], (This->nStreams - nr) * sizeof(EditStreamTable));
+}
+
+/* formats with a palette always count as different */
+static BOOL AVIFILE_VideoFormatsEqual(PAVISTREAM avi1, PAVISTREAM avi2)
+{
+  BITMAPINFOHEADER bi1, bi2;
+  LONG size1 = sizeof(bi1), size2 = sizeof(bi2);
+
+  if (FAILED(AVIStreamReadFormat(avi1, AVIStreamStart(avi1), &bi1, &size1)) ||
+      FAILED(AVIStreamReadFormat(avi2, AVIStreamStart(avi2), &bi2, &size2)))
+    return FALSE;
+
+  return size1 == sizeof(bi1) && size2 == sizeof(bi2) &&
+         bi1.biCompression == bi2.biCompression && bi1.biSize == bi2.biSize &&
+         bi1.biWidth == bi2.biWidth && bi1.biHeight == bi2.biHeight &&
+         bi1.biBitCount == bi2.biBitCount;
+}
+#else
 static HRESULT AVIFILE_RemoveStream(IAVIEditStreamImpl* const This, DWORD nr)
 {
   assert(This != NULL);
@@ -189,6 +272,7 @@ static HRESULT AVIFILE_RemoveStream(IAVIEditStreamImpl* const This, DWORD nr)
 
   return AVIERR_OK;
 }
+#endif
 
 static BOOL AVIFILE_FormatsEqual(PAVISTREAM avi1, PAVISTREAM avi2)
 {
@@ -289,6 +373,60 @@ static ULONG   WINAPI IAVIEditStream_fnRelease(IAVIEditStream*iface)
 static HRESULT WINAPI IAVIEditStream_fnCut(IAVIEditStream*iface,LONG*plStart,
                                            LONG*plLength,PAVISTREAM*ppResult)
 {
+#ifdef __LIBERNT__
+  IAVIEditStreamImpl *This = impl_from_IAVIEditStream(iface);
+  DWORD      end, streamEnd, first, last, n;
+  HRESULT    hr;
+
+  TRACE("(%p,%p,%p,%p)\n",iface,plStart,plLength,ppResult);
+
+  if (ppResult != NULL)
+    *ppResult = NULL;
+  if (plStart == NULL || plLength == NULL || *plStart < 0 ||
+      (DWORD)*plStart < This->sInfo.dwStart)
+    return AVIERR_BADPARAM;
+
+  streamEnd = This->sInfo.dwStart + This->sInfo.dwLength;
+  if (*plLength < 0 || (DWORD)*plStart + (DWORD)*plLength > streamEnd) {
+    if ((DWORD)*plStart >= streamEnd)
+      return AVIERR_BADPARAM;
+    *plLength = streamEnd - *plStart;
+  }
+  end = *plStart + *plLength;
+
+  /* if asked for cut part copy it before deleting */
+  if (ppResult != NULL) {
+    hr = IAVIEditStream_Copy(iface, plStart, plLength, ppResult);
+    if (FAILED(hr))
+      return hr;
+  }
+
+  if (!This->bDecompress && This->sInfo.fccType == streamtypeVIDEO && end < streamEnd &&
+      AVIStreamNearestKeyFrame(&This->IAVIStream_iface, end) != (LONG)end)
+    AVIFILE_StartDecompress(This);
+
+  hr = AVIFILE_SplitPart(This, *plStart, &first);
+  if (SUCCEEDED(hr))
+    hr = AVIFILE_SplitPart(This, end, &last);
+  if (FAILED(hr)) {
+    if (ppResult != NULL) {
+      IAVIStream_Release(*ppResult);
+      *ppResult = NULL;
+    }
+    return hr;
+  }
+
+  for (n = first; n < last; n++)
+    IAVIStream_Release(This->pStreams[n].pStream);
+  memmove(&This->pStreams[first], &This->pStreams[last], (This->nStreams - last) * sizeof(EditStreamTable));
+  This->nStreams -= last - first;
+  AVIFILE_JoinPart(This, first);
+
+  This->sInfo.dwLength -= *plLength;
+  This->sInfo.dwEditCount++;
+
+  return AVIERR_OK;
+#else
   IAVIEditStreamImpl *This = impl_from_IAVIEditStream(iface);
   PAVISTREAM stream;
   DWORD      start, len, streamPos, streamNr;
@@ -367,11 +505,71 @@ static HRESULT WINAPI IAVIEditStream_fnCut(IAVIEditStream*iface,LONG*plStart,
   This->sInfo.dwEditCount++;
 
   return AVIERR_OK;
+#endif
 }
 
 static HRESULT WINAPI IAVIEditStream_fnCopy(IAVIEditStream*iface,LONG*plStart,
                                             LONG*plLength,PAVISTREAM*ppResult)
 {
+#ifdef __LIBERNT__
+  IAVIEditStreamImpl *This = impl_from_IAVIEditStream(iface);
+  IAVIEditStreamImpl *pEdit;
+  DWORD   first, last, n;
+  LONG    streamEnd;
+  HRESULT hr;
+
+  TRACE("(%p,%p,%p,%p)\n",iface,plStart,plLength,ppResult);
+
+  if (ppResult == NULL)
+    return AVIERR_BADPARAM;
+  *ppResult = NULL;
+  if (plStart == NULL || plLength == NULL)
+    return AVIERR_BADPARAM;
+
+  streamEnd = This->sInfo.dwStart + This->sInfo.dwLength;
+  if (*plStart < (LONG)This->sInfo.dwStart)
+    *plStart = This->sInfo.dwStart;
+  if (*plStart > streamEnd)
+    return AVIERR_BADPARAM;
+  if (*plLength < 0 || *plLength > streamEnd - *plStart)
+    *plLength = streamEnd - *plStart;
+
+  hr = AVIFILE_SplitPart(This, *plStart, &first);
+  if (SUCCEEDED(hr))
+    hr = AVIFILE_SplitPart(This, *plStart + *plLength, &last);
+  if (FAILED(hr))
+    return hr;
+
+  pEdit = AVIFILE_CreateEditStream(NULL);
+  if (pEdit == NULL)
+    return AVIERR_MEMORY;
+  hr = AVIFILE_GrowTable(pEdit, last - first);
+  if (FAILED(hr)) {
+    IAVIEditStream_Release(&pEdit->IAVIEditStream_iface);
+    return hr;
+  }
+
+  for (n = first; n < last; n++) {
+    pEdit->pStreams[pEdit->nStreams++] = This->pStreams[n];
+    IAVIStream_AddRef(This->pStreams[n].pStream);
+  }
+  AVIFILE_JoinPart(This, last);
+  AVIFILE_JoinPart(This, first);
+  pEdit->sInfo = This->sInfo;
+  pEdit->sInfo.dwStart             = 0;
+  pEdit->sInfo.dwLength            = *plLength;
+  pEdit->sInfo.dwEditCount         = 0;
+  pEdit->sInfo.dwFormatChangeCount = 0;
+  if (This->sInfo.fccType == streamtypeVIDEO && pEdit->nStreams > 0 &&
+      AVIStreamNearestKeyFrame(pEdit->pStreams[0].pStream, pEdit->pStreams[0].dwStart) !=
+      (LONG)pEdit->pStreams[0].dwStart) {
+    pEdit->bDecompress      = TRUE;
+    pEdit->sInfo.fccHandler = 0;
+  }
+  *ppResult = &pEdit->IAVIStream_iface;
+
+  return AVIERR_OK;
+#else
   IAVIEditStreamImpl *This = impl_from_IAVIEditStream(iface);
   IAVIEditStreamImpl* pEdit;
   HRESULT hr;
@@ -411,12 +609,132 @@ static HRESULT WINAPI IAVIEditStream_fnCopy(IAVIEditStream*iface,LONG*plStart,
     *ppResult = &This->IAVIStream_iface;
 
   return hr;
+#endif
 }
 
 static HRESULT WINAPI IAVIEditStream_fnPaste(IAVIEditStream*iface,LONG*plStart,
                                              LONG*plLength,PAVISTREAM pSource,
                                              LONG lStart,LONG lLength)
 {
+#ifdef __LIBERNT__
+  IAVIEditStreamImpl *This = impl_from_IAVIEditStream(iface);
+  AVISTREAMINFOW      srcInfo;
+  IAVIEditStreamImpl *pEdit = NULL;
+  EditStreamTable     single, *parts = &single;
+  DWORD               first, last, nParts = 1, streamNr, n;
+  HRESULT             hr;
+
+  TRACE("(%p,%p,%p,%p,%ld,%ld)\n",iface,plStart,plLength,
+	pSource,lStart,lLength);
+
+  if (pSource == NULL)
+    return AVIERR_BADHANDLE;
+  if (plStart == NULL || *plStart < 0)
+    return AVIERR_BADPARAM;
+  if (This->sInfo.dwStart + This->sInfo.dwLength < (DWORD)*plStart)
+    return AVIERR_BADPARAM; /* Can't paste with holes */
+  if (FAILED(IAVIStream_Info(pSource, &srcInfo, sizeof(srcInfo))))
+    return AVIERR_ERROR;
+  if (lStart < (LONG)srcInfo.dwStart || (DWORD)lStart >= srcInfo.dwStart + srcInfo.dwLength)
+    return AVIERR_BADPARAM;
+  if (This->sInfo.fccType == 0) {
+    /* This stream is empty */
+    This->sInfo = srcInfo;
+    This->sInfo.dwStart  = *plStart;
+    This->sInfo.dwLength = 0;
+  }
+  if (This->sInfo.fccType != srcInfo.fccType)
+    return AVIERR_UNSUPPORTED; /* different stream types */
+  if (lLength <= 0 || (DWORD)lLength > srcInfo.dwStart + srcInfo.dwLength - lStart)
+    lLength = srcInfo.dwStart + srcInfo.dwLength - lStart;
+  if ((DWORD)lLength + (DWORD)*plStart >= 0x80000000)
+    return AVIERR_MEMORY;
+
+  /* streamtype specific tests */
+  if (srcInfo.fccType == streamtypeVIDEO) {
+    /* TODO: convert frames of another size */
+    if (srcInfo.rcFrame.right - srcInfo.rcFrame.left !=
+	This->sInfo.rcFrame.right - This->sInfo.rcFrame.left ||
+	srcInfo.rcFrame.bottom - srcInfo.rcFrame.top !=
+	This->sInfo.rcFrame.bottom - This->sInfo.rcFrame.top)
+      return AVIERR_UNSUPPORTED;
+  } else if (srcInfo.fccType == streamtypeAUDIO) {
+    if (This->nStreams > 0 && !AVIFILE_FormatsEqual(&This->IAVIStream_iface, pSource))
+      return AVIERR_UNSUPPORTED;
+  } else {
+    /* TODO: paste MIDI and text streams */
+    return AVIERR_UNSUPPORTED;
+  }
+
+  /* insert the parts of an editable stream instead of itself */
+  if (SUCCEEDED(IAVIStream_QueryInterface(pSource, &IID_IEditStreamInternal, (LPVOID*)&pEdit))) {
+    IAVIEditStream_Release(&pEdit->IAVIEditStream_iface);  /* pSource holds a reference */
+    hr = AVIFILE_SplitPart(pEdit, lStart, &first);
+    if (SUCCEEDED(hr))
+      hr = AVIFILE_SplitPart(pEdit, lStart + lLength, &last);
+    if (FAILED(hr))
+      return hr;
+    nParts = last - first;
+    parts  = malloc(nParts * sizeof(EditStreamTable));
+    if (parts == NULL)
+      return AVIERR_MEMORY;
+    memcpy(parts, &pEdit->pStreams[first], nParts * sizeof(EditStreamTable));
+    AVIFILE_JoinPart(pEdit, last);
+    AVIFILE_JoinPart(pEdit, first);
+  } else {
+    single.pStream  = pSource;
+    single.dwStart  = lStart;
+    single.dwLength = lLength;
+  }
+
+  hr = AVIERR_OK;
+  if (This->sInfo.fccType == streamtypeVIDEO) {
+    BOOL bStart = !This->bDecompress &&
+      ((pEdit != NULL && pEdit->bDecompress) ||
+       AVIStreamNearestKeyFrame(pSource, lStart) != lStart ||
+       ((DWORD)*plStart < This->sInfo.dwStart + This->sInfo.dwLength &&
+	AVIStreamNearestKeyFrame(&This->IAVIStream_iface, *plStart) != *plStart) ||
+       (This->nStreams > 0 && !AVIFILE_VideoFormatsEqual(&This->IAVIStream_iface, pSource)));
+
+    if (bStart || This->bDecompress) {
+      /* the first part gives the format to convert everything to */
+      if (bStart && This->nStreams > 0)
+	AVIFILE_ReadFrame(This, This->pStreams[0].pStream, This->pStreams[0].dwStart);
+      for (n = 0; n < nParts && SUCCEEDED(hr); n++) {
+	if (AVIFILE_ReadFrame(This, parts[n].pStream, parts[n].dwStart) == NULL)
+	  hr = AVIERR_BADFORMAT;
+      }
+      if (bStart && SUCCEEDED(hr))
+	AVIFILE_StartDecompress(This);
+    }
+    if (SUCCEEDED(hr))
+      This->sInfo.dwFlags |= AVISTREAMINFO_FORMATCHANGES;
+  }
+
+  if (SUCCEEDED(hr))
+    hr = AVIFILE_SplitPart(This, *plStart, &streamNr);
+  if (SUCCEEDED(hr))
+    hr = AVIFILE_GrowTable(This, nParts);
+  if (SUCCEEDED(hr)) {
+    memmove(&This->pStreams[streamNr + nParts], &This->pStreams[streamNr],
+	    (This->nStreams - streamNr) * sizeof(EditStreamTable));
+    memcpy(&This->pStreams[streamNr], parts, nParts * sizeof(EditStreamTable));
+    for (n = 0; n < nParts; n++)
+      IAVIStream_AddRef(parts[n].pStream);
+    This->nStreams += nParts;
+    AVIFILE_JoinPart(This, streamNr + nParts);
+    AVIFILE_JoinPart(This, streamNr);
+
+    if (plLength != NULL)
+      *plLength = lLength;
+    This->sInfo.dwEditCount++;
+    This->sInfo.dwLength += lLength;
+  }
+  if (parts != &single)
+    free(parts);
+
+  return hr;
+#else
   IAVIEditStreamImpl *This = impl_from_IAVIEditStream(iface);
   AVISTREAMINFOW      srcInfo;
   IAVIEditStreamImpl *pEdit = NULL;
@@ -599,6 +917,7 @@ static HRESULT WINAPI IAVIEditStream_fnPaste(IAVIEditStream*iface,LONG*plStart,
   This->nStreams += nStreams;
 
   return AVIERR_OK;
+#endif
 }
 
 static HRESULT WINAPI IAVIEditStream_fnClone(IAVIEditStream*iface,
@@ -632,7 +951,12 @@ static HRESULT WINAPI IAVIEditStream_fnClone(IAVIEditStream*iface,
       IAVIStream_AddRef(pEdit->pStreams[i].pStream);
   }
 
+#ifdef __LIBERNT__
+  pEdit->bDecompress = This->bDecompress;
+  *ppResult = &pEdit->IAVIStream_iface;
+#else
   *ppResult = &This->IAVIStream_iface;
+#endif
 
   return AVIERR_OK;
 }
@@ -745,6 +1069,9 @@ static LONG    WINAPI IEditAVIStream_fnFindSample(IAVIStream*iface,LONG pos,
   IAVIEditStreamImpl *This = impl_from_IAVIStream( iface );
   PAVISTREAM stream;
   DWORD      streamPos, streamNr;
+#ifdef __LIBERNT__
+  LONG       found;
+#endif
 
   TRACE("(%p,%ld,0x%08lX)\n",iface,pos,flags);
 
@@ -761,6 +1088,17 @@ static LONG    WINAPI IEditAVIStream_fnFindSample(IAVIStream*iface,LONG pos,
                                 &streamNr, TRUE) != S_OK)
     return -1; /* doesn't exist */
 
+#ifdef __LIBERNT__
+  if (flags & FIND_FORMAT)
+    return (flags & FIND_PREV) ? 0 : -1;
+  if (This->bDecompress)
+    return pos;
+
+  found = IAVIStream_FindSample(stream, streamPos, flags);
+  if (found == -1 || (flags & FIND_RET))
+    return found;
+  return found + pos - (LONG)streamPos;
+#else
   if (This->bDecompress) {
     /* only one stream -- format changes only at start */
     if (flags & FIND_FORMAT)
@@ -772,6 +1110,7 @@ static LONG    WINAPI IEditAVIStream_fnFindSample(IAVIStream*iface,LONG pos,
     /* assume change of format every frame */
     return pos;
   }
+#endif
 }
 
 static HRESULT WINAPI IEditAVIStream_fnReadFormat(IAVIStream*iface,LONG pos,

@@ -70,12 +70,19 @@ PsSuspendThread(
 
     PAGED_CODE();
 
-    if (!Self && !ExAcquireRundownProtection(&Thread->RundownProtect))
-        return STATUS_THREAD_IS_TERMINATING;
+    /* A caller stopped halfway would keep an ending thread from its exit */
+    KeEnterCriticalRegion();
 
-    if (Thread->Terminated)
+    if (!Self && !ExAcquireRundownProtection(&Thread->RundownProtect))
+    {
+        KeLeaveCriticalRegion();
+        return STATUS_THREAD_IS_TERMINATING;
+    }
+
+    if (PspThreadTerminationCommitted(Thread))
     {
         if (!Self) ExReleaseRundownProtection(&Thread->RundownProtect);
+        KeLeaveCriticalRegion();
         return STATUS_THREAD_IS_TERMINATING;
     }
 
@@ -89,7 +96,15 @@ PsSuspendThread(
     }
     _SEH2_END;
 
+    /* Told to end since the check above: that end released the thread only once */
+    if (PspThreadTerminationCommitted(Thread))
+    {
+        KeForceResumeThread(&Thread->Tcb);
+        Status = STATUS_THREAD_IS_TERMINATING;
+    }
+
     if (!Self) ExReleaseRundownProtection(&Thread->RundownProtect);
+    KeLeaveCriticalRegion();
 
     if (NT_SUCCESS(Status) && PreviousCount != NULL) *PreviousCount = Count;
     return Status;
@@ -348,11 +363,7 @@ NtAlertThread(
                                        NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /*
-     * A caller in the kernel alerting on behalf of user mode still alerts the
-     * user-mode side, which is the side a thread waits alertably on.
-     */
-    KeAlertThread(&Thread->Tcb, UserMode);
+    KeAlertThread(&Thread->Tcb, PreviousMode);
     ObDereferenceObject(Thread);
 
     return STATUS_SUCCESS;

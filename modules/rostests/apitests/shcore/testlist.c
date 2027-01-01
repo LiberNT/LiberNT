@@ -7,6 +7,7 @@ extern void func_FeatureStaging(void);
 extern void func_ForwardedOrdinals(void);
 extern void func_IsOSDomainMember(void);
 
+extern void func_RandomAccessStreams(void);
 extern void func_RegistryHelpers(void);
 extern void func_StreamWinRtContract(void);
 extern void func_StringStreamsThreads(void);
@@ -19,6 +20,7 @@ const struct test winetest_testlist[] =
     { "FeatureStaging", func_FeatureStaging },
     { "ForwardedOrdinals", func_ForwardedOrdinals },
     { "IsOSDomainMember", func_IsOSDomainMember },
+    { "RandomAccessStreams", func_RandomAccessStreams },
     { "RegistryHelpers", func_RegistryHelpers },
     { "StreamWinRtContract", func_StreamWinRtContract },
     { "StringStreamsThreads", func_StringStreamsThreads },

@@ -6,17 +6,12 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #include <libernt/hal/halext.h>
-#include <libernt/arm64/sysreg.h>
 #define NDEBUG
 #include <debug.h>
 
 #define KI_ARM_INTERRUPT_VECTORS 1020
-
-/* Generic timer (ARM ARM B8): the virtual timer, which interrupt controllers present as PPI 27. */
-#define KI_ARM_CLOCK_VECTOR 27
-#define CNT_CTL_ENABLE  0x1
-#define CNT_CTL_ISTATUS 0x4
 
 #define KI_ARM_INTERRUPT_TABLE_TAG 'tnIK'
 
@@ -29,19 +24,11 @@
 static PKINTERRUPT *KiArmInterruptTable[MAXIMUM_PROCESSORS];
 static USHORT KiArmInterruptConnections[KI_ARM_INTERRUPT_VECTORS];
 static KSPIN_LOCK KiArmInterruptLock;
+static const HAL_ARM64_TIMER *KiArmTimer;
 static ULONG KiArmTimerReload;
 static ULONGLONG KiArmClockDeadline[MAXIMUM_PROCESSORS];
+static ULONG KiArmClockVector[MAXIMUM_PROCESSORS];
 static BOOLEAN KiArmSecondaryInterruptServices;
-
-static
-VOID
-KiArmProgramTimer(
-    _In_ ULONGLONG Deadline)
-{
-    ARM64_WRITE_SYSREG(CNTV_CVAL_EL0, Deadline);
-    ARM64_WRITE_SYSREG(CNTV_CTL_EL0, CNT_CTL_ENABLE);
-    KiArmIsb();
-}
 
 static
 BOOLEAN
@@ -52,14 +39,15 @@ KiArmClockInterrupt(
     ULONG Number = KeGetCurrentProcessorNumber();
     ULONGLONG Now, Deadline, Periods;
 
-    if (!(KiArmReadCp15(14, 0, 3, 1) & CNT_CTL_ISTATUS))
-        return FALSE;
-
     ASSERT(Number < MAXIMUM_PROCESSORS);
+    ASSERT(KiArmTimer != NULL);
     ASSERT(KiArmTimerReload != 0);
 
+    if (!KiArmTimer->AcknowledgeClock())
+        return FALSE;
+
     /* The deadlines stay on the counter's own grid, so a late interrupt loses no time: it reports every period that passed. */
-    Now = ARM64_READ_SYSREG(CNTVCT_EL0);
+    Now = KiArmTimer->ReadCounter();
     Deadline = KiArmClockDeadline[Number];
     ASSERT(Now >= Deadline);
     Periods = min((Now - Deadline) / KiArmTimerReload + 1, MAXULONG / KeMaximumIncrement);
@@ -67,7 +55,7 @@ KiArmClockInterrupt(
     if (Deadline <= Now)
         Deadline = Now + KiArmTimerReload;
     KiArmClockDeadline[Number] = Deadline;
-    KiArmProgramTimer(Deadline);
+    KiArmTimer->SetClockDeadline(Deadline);
 
     if (Number == 0)
         KeUpdateSystemTime(TrapFrame, (ULONG)Periods * KeMaximumIncrement, OldIrql);
@@ -116,7 +104,7 @@ KiArmServiceInterruptVector(
     do
     {
         KeAcquireSpinLockAtDpcLevel(Interrupt->ActualLock);
-        Handled = Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+        Handled = KiCallInterruptServiceRoutine(Interrupt);
         KeReleaseSpinLockFromDpcLevel(Interrupt->ActualLock);
         Interrupt->ServiceCount++;
         if (Handled && (Interrupt->Mode == Latched))
@@ -155,7 +143,7 @@ KiArmInterruptDispatch(
         {
             Irql = IPI_LEVEL;
         }
-        else if (Vector == KI_ARM_CLOCK_VECTOR)
+        else if ((Vector >= 16) && (Vector == KiArmClockVector[Pcr->Prcb.Number]))
         {
             Irql = CLOCK_LEVEL;
         }
@@ -172,7 +160,7 @@ KiArmInterruptDispatch(
             Pcr->Prcb.InterruptCount++;
             if (Vector == HAL_ARM64_SGI_IPI)
                 KiArmServiceIpi(TrapFrame);
-            else if ((Vector >= 16) && ((Vector != KI_ARM_CLOCK_VECTOR) || !KiArmClockInterrupt(TrapFrame, OldIrql)))
+            else if ((Vector >= 16) && ((Vector != KiArmClockVector[Pcr->Prcb.Number]) || !KiArmClockInterrupt(TrapFrame, OldIrql)))
                 KiArmServiceInterruptVector(Vector, TrapFrame);
             HalEndSystemInterrupt(OldIrql, TrapFrame);
         }
@@ -360,21 +348,37 @@ VOID
 NTAPI
 KiArmStartClock(VOID)
 {
-    ULONG Frequency = KiArmReadCp15(14, 0, 0, 0);
-    ULONGLONG Deadline;
+    const HAL_ARM64_TIMER *Timer = HalArm64GetTimer();
+    PKPRCB Prcb = KeGetCurrentPrcb();
+    ULONG Number = Prcb->Number;
+    ULONGLONG Frequency, Deadline;
+    ULONG Vector;
 
     ASSERT(KiArmHalInitialized);
     ASSERT(KeMaximumIncrement != 0);
-    if (!Frequency)
-        KeBugCheckEx(HAL_INITIALIZATION_FAILED, 0x41524D03, 0, 0, 0);
+    ASSERT(Number < MAXIMUM_PROCESSORS);
+    ASSERT(Timer != NULL);
+    ASSERT(KiArmTimer == NULL || KiArmTimer == Timer);
+    ASSERT(KiArmClockVector[Number] == 0);
 
-    KiArmTimerReload = (ULONG)(((ULONGLONG)Frequency * KeMaximumIncrement) / 10000000ULL);
+    Frequency = Timer->QueryFrequency();
+    if (!Frequency || (Frequency > MAXULONG))
+        KeBugCheckEx(HAL_INITIALIZATION_FAILED, 0x41524D03, (ULONG_PTR)Frequency, 0, 0);
+
+    KiArmTimer = Timer;
+    Prcb->CycleCounterFrequency = (ULONG)Frequency;
+    KiArmTimerReload = (ULONG)((Frequency * KeMaximumIncrement) / 10000000ULL);
     ASSERT(KiArmTimerReload != 0);
-    if (!HalEnableSystemInterrupt(KI_ARM_CLOCK_VECTOR, CLOCK_LEVEL, LevelSensitive))
-        KeBugCheckEx(HAL_INITIALIZATION_FAILED, 0x41524D04, KI_ARM_CLOCK_VECTOR, 0, 0);
-    Deadline = ARM64_READ_SYSREG(CNTVCT_EL0) + KiArmTimerReload;
-    KiArmClockDeadline[KeGetCurrentProcessorNumber()] = Deadline;
-    KiArmProgramTimer(Deadline);
+    if (!Timer->StartClock(Number, &Vector))
+        KeBugCheckEx(HAL_INITIALIZATION_FAILED, 0x41524D04, MAXULONG, Number, 0);
+    ASSERT(Vector >= 16);
+    ASSERT(Vector < KI_ARM_INTERRUPT_VECTORS);
+    KiArmClockVector[Number] = Vector;
+    if (!HalEnableSystemInterrupt(Vector, CLOCK_LEVEL, LevelSensitive))
+        KeBugCheckEx(HAL_INITIALIZATION_FAILED, 0x41524D04, Vector, Number, 0);
+    Deadline = Timer->ReadCounter() + KiArmTimerReload;
+    KiArmClockDeadline[Number] = Deadline;
+    Timer->SetClockDeadline(Deadline);
 }
 
 /* HAL phase 1 moved the interrupt controller to its kernel mappings: IRQL now reaches it, and interrupts open. */
@@ -412,11 +416,14 @@ KeDispatchSecondaryInterrupt(
     UNREFERENCED_PARAMETER(Flags);
     UNREFERENCED_PARAMETER(Reserved);
 
-    if (!KiArmSecondaryInterruptServices || (Vector >= KI_ARM_INTERRUPT_VECTORS))
+    if (!KiArmSecondaryInterruptServices)
         return FALSE;
 
     if (KiDispatchPassiveInterrupt(Vector, &IsLevel))
         return !IsLevel;
+
+    if (Vector >= KI_ARM_INTERRUPT_VECTORS)
+        return FALSE;
 
     if (KeGetCurrentIrql() < DISPATCH_LEVEL)
     {

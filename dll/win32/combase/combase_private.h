@@ -43,12 +43,15 @@ struct apartment
     LONG calls;              /* incoming calls being dispatched (CS apt_cs) */
     CONDITION_VARIABLE call_done; /* woken when an incoming call ends (CS apt_cs) */
     BOOL being_destroyed;    /* is currently being destroyed */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL leaving;
+    BOOL neutral;            /* the process-wide apartment of the free-threaded objects (RO) */
 #endif
 
     /* FIXME: OIDs should be given out by RPCSS */
+#ifndef __LIBERNT__
     OID oidc;                /* object ID counter, starts at 1, zero is invalid OID (CS cs) */
+#endif
 
     /* STA-only fields */
     HWND win;                /* message window (LOCK) */
@@ -57,7 +60,7 @@ struct apartment
 
     /* MTA-only */
     struct list usage_cookies; /* Used for refcount control with CoIncrementMTAUsage()/CoDecrementMTAUsage(). */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UINT64 identifier;       /* RoGetApartmentIdentifier value (RO) */
     struct list shutdown_registrations; /* RoRegisterForApartmentShutdown callbacks (CS cs) */
 #endif
@@ -65,7 +68,7 @@ struct apartment
 
 HRESULT open_key_for_clsid(REFCLSID clsid, const WCHAR *keyname, REGSAM access, HKEY *subkey);
 HRESULT open_appidkey_from_clsid(REFCLSID clsid, REGSAM access, HKEY *subkey);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 ULONG_PTR get_global_option(GLOBALOPT_PROPERTIES property);
 #endif
 
@@ -107,6 +110,11 @@ struct tlsdata
     DWORD             spies_lock;
     DWORD             cancelcount;
     CO_MTA_USAGE_COOKIE implicit_mta_cookie; /* mta referenced by roapi from sta thread */
+#ifdef __LIBERNT__
+    BOOL              in_activation_filter;
+    BOOL              hosting;       /* runs objects for apartments of another threading model */
+    struct server_launch *launches;  /* server launches that this thread waits for, the innermost first */
+#endif
 };
 
 extern HRESULT WINAPI InternalTlsAllocData(struct tlsdata **data);
@@ -131,6 +139,14 @@ void apartment_freeunusedlibraries(struct apartment *apt, DWORD unload_delay);
 void apartment_global_cleanup(void);
 OXID apartment_getoxid(const struct apartment *apt);
 HRESULT apartment_disconnectproxies(struct apartment *apt);
+#ifdef __LIBERNT__
+#define NEUTRAL_APARTMENT_OXID_LOW 0xcafd
+BOOL object_is_free_threaded(IUnknown *object);
+struct apartment *apartment_get_neutral(void);
+struct apartment *apartment_for_object(struct apartment *apt, IUnknown *object);
+void retire_free_threaded_proxies(void);
+void disconnect_free_threaded_proxies(void);
+#endif
 
 /* RpcSs interface */
 HRESULT rpcss_get_next_seqid(DWORD *id);
@@ -140,8 +156,9 @@ HRESULT rpc_revoke_local_server(unsigned int cookie);
 HRESULT rpc_create_clientchannel(const OXID *oxid, const IPID *ipid, const OXID_INFO *oxid_info, const IID *iid,
         DWORD dest_context, void *dest_context_data, IRpcChannelBuffer **chan, struct apartment *apt);
 HRESULT rpc_create_serverchannel(DWORD dest_context, void *dest_context_data, IRpcChannelBuffer **chan);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern DWORD com_default_imp_level;
+DWORD *rpc_client_imp_level(IRpcChannelBuffer *iface);
 #endif
 HRESULT rpc_register_interface(REFIID riid);
 void rpc_unregister_interface(REFIID riid);
@@ -177,12 +194,16 @@ struct class_reg_data
 HRESULT enter_apartment(struct tlsdata *data, DWORD model);
 void leave_apartment(struct tlsdata *data);
 void apartment_release(struct apartment *apt);
+#ifdef __LIBERNT__
+void apartment_leave(struct apartment *apt, BOOL wait, BOOL hosting);
+#else
 void apartment_leave(struct apartment *apt, BOOL wait);
+#endif
 BOOL apartment_enter_call(struct apartment *apt);
 void apartment_leave_call(struct apartment *apt);
 BOOL apartment_attach_call_thread(struct tlsdata *data, struct apartment *apt);
 void apartment_detach_call_thread(struct tlsdata *data);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void apartment_notify_shutdown(struct apartment *apt);
 #endif
 struct apartment * apartment_get_current_or_mta(void);
@@ -193,10 +214,10 @@ struct apartment * apartment_get_mta(void);
 HRESULT apartment_get_inproc_class_object(struct apartment *apt, const struct class_reg_data *regdata,
         REFCLSID rclsid, REFIID riid, DWORD class_context, void **ppv);
 HRESULT apartment_get_local_server_stream(struct apartment *apt, IStream **ret);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT apartment_track_dll(struct apartment *apt, const WCHAR *dllpath);
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 IUnknown *com_get_registered_class_object_ex(const struct apartment *apt, REFCLSID rclsid, DWORD clscontext,
         BOOL include_suspended, BOOL *suspended);
 #endif
@@ -210,6 +231,11 @@ struct apartment * apartment_findfromtid(DWORD tid);
  * when the proxy disconnects or is destroyed */
 #define SORFP_NOLIFETIMEMGMT SORF_OXRES2
 
+#ifdef __LIBERNT__
+struct stub_manager;
+HRESULT marshal_managed_object(struct stub_manager *manager, STDOBJREF *stdobjref, REFIID riid,
+        DWORD dest_context, void *dest_context_data, MSHLFLAGS mshlflags);
+#endif
 HRESULT marshal_object(struct apartment *apt, STDOBJREF *stdobjref, REFIID riid, IUnknown *object,
         DWORD dest_context, void *dest_context_data, MSHLFLAGS mshlflags);
 HRESULT unmarshal_object(const STDOBJREF *stdobjref, struct apartment *apt, MSHCTX dest_context,
@@ -252,7 +278,7 @@ struct ifstub
     IUnknown         *iface;      /* RO */
     MSHLFLAGS         flags;      /* so we can enforce process-local marshalling rules (RO) */
     IRpcChannelBuffer*chan;       /* channel passed to IRpcStubBuffer::Invoke (RO) */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG             extrefs;
 #endif
 };
@@ -266,7 +292,7 @@ struct stub_manager
     struct apartment *apt;        /* owning apt (RO) */
 
     ULONG             extrefs;    /* number of 'external' references (CS lock) */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG             lockrefs;
 #endif
     ULONG             refs;       /* internal reference count (CS apt->cs) */
@@ -286,20 +312,33 @@ struct stub_manager
 
     ULONG             norm_refs;  /* refcount of normal marshals (CS lock) */
     BOOL              disconnected; /* CoDisconnectObject has been called (CS lock) */
+#ifdef __LIBERNT__
+    BOOL              free_threaded; /* the object aggregates the free-threaded marshaler (RO) */
+    BOOL              apartment_ref; /* refs includes the reference of the apartment (CS apt->cs) */
+#endif
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT WINAPI ComCat_CreateInstance(IClassFactory *iface, IUnknown *pUnk, REFIID riid, void **ppv);
 LSTATUS create_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *retkey);
 LSTATUS open_classes_key(HKEY hkey, const WCHAR *name, REGSAM access, HKEY *retkey);
 #endif
 
+#ifdef __LIBERNT__
+void surrogate_class_ready(void);
+void surrogate_object_exported(void);
+void surrogate_object_removed(void);
+#endif
+
 ULONG stub_manager_int_release(struct stub_manager *stub_manager);
 struct stub_manager * get_stub_manager_from_object(struct apartment *apt, IUnknown *object, BOOL alloc);
 void stub_manager_disconnect(struct stub_manager *m);
+#ifdef __LIBERNT__
+void stub_manager_release_apartment_ref(struct stub_manager *m);
+#endif
 ULONG stub_manager_ext_addref(struct stub_manager *m, ULONG refs, BOOL tableweak);
 ULONG stub_manager_ext_release(struct stub_manager *m, ULONG refs, BOOL tableweak, BOOL last_unlock_releases);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 ULONG stub_manager_ext_addref_ex(struct stub_manager *m, struct ifstub *ifstub, ULONG refs, BOOL tableweak);
 ULONG stub_manager_ext_release_ex(struct stub_manager *m, struct ifstub *ifstub, ULONG refs, BOOL tableweak,
                                   BOOL last_unlock_releases);

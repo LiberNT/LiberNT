@@ -544,7 +544,8 @@ KdSessionTimer(
     if (KdNetBroadcasting)
     {
         KdpSendBroadcastOutput(Now);
-        return;
+        if (KdNetOptions.Broadcast)
+            return;
     }
 
     if (!KdNetReady || !KdIpAddress)

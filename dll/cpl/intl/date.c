@@ -22,593 +22,410 @@
  * PURPOSE:         Date property page
  * PROGRAMMERS:     Eric Kohl
  *                  Katayama Hirofumi MZ (katayama.hirofumi.mz@gmail.com)
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include "intl.h"
 
-/* GLOBALS ******************************************************************/
+#define CENTURY_SPAN    99
+#define LAST_YEAR       9999
+#define YEAR_TEXT_SIZE  12
 
-#define YEAR_STR_MAX_SIZE        5
-#define MAX_SHRT_DATE_SEPARATORS 3
-#define STD_DATE_SEP             L"."
-#define YEAR_DIFF                (99)
-#define MAX_YEAR                 (9999)
-
-static HWND hwndEnum = NULL;
-
-/* FUNCTIONS ****************************************************************/
-
-/* If char is 'y' or 'M' or 'd' return TRUE, else FALSE */
+static
 BOOL
-isDateCompAl(WCHAR alpha)
+IsDatePart(
+    _In_ WCHAR Char)
 {
-    if ((alpha == L'y') || (alpha == L'M') || (alpha == L'd') || (alpha == L' '))
-        return TRUE;
-    else
-        return FALSE;
+    return Char == L'd' || Char == L'M' || Char == L'y' || Char == L' ';
 }
 
-/* Find first date separator in string */
-LPTSTR
-FindDateSep(const WCHAR *szSourceStr)
+static
+BOOL
+IsDateFormatValid(
+    _In_ PCWSTR Format)
 {
-    PWSTR pszFoundSep;
-    UINT nDateCompCount=0;
-    UINT nDateSepCount=0;
+    BOOL Quoted = FALSE;
+    PCWSTR Char;
 
-    pszFoundSep = (LPWSTR)HeapAlloc(GetProcessHeap(), 0, MAX_SAMPLES_STR_SIZE * sizeof(WCHAR));
-    if (pszFoundSep == NULL)
-        return NULL;
-
-    wcscpy(pszFoundSep,STD_DATE_SEP);
-
-    while (nDateCompCount < wcslen(szSourceStr))
+    for (Char = Format; *Char; Char++)
     {
-        if (!isDateCompAl(szSourceStr[nDateCompCount]) && (szSourceStr[nDateCompCount] != L'\''))
-        {
-            while (!isDateCompAl(szSourceStr[nDateCompCount]) && (szSourceStr[nDateCompCount] != L'\''))
-            {
-                pszFoundSep[nDateSepCount++] = szSourceStr[nDateCompCount];
-                nDateCompCount++;
-            }
-
-            pszFoundSep[nDateSepCount] = L'\0';
-            return pszFoundSep;
-        }
-
-        nDateCompCount++;
-    }
-
-    return pszFoundSep;
-}
-
-/* Replace given template in source string with string to replace and return received string */
-
-
-/* Setted up short date separator to registry */
-static BOOL
-SetShortDateSep(HWND hwndDlg, PWSTR pszShortDateSep)
-{
-    INT nSepStrSize;
-    INT nSepCount;
-
-    /* Get separator */
-    SendDlgItemMessageW(hwndDlg, IDC_SHRTDATESEP_COMBO,
-                        WM_GETTEXT,
-                        (WPARAM)MAX_SAMPLES_STR_SIZE,
-                        (LPARAM)pszShortDateSep);
-
-    /* Get separator string size */
-    nSepStrSize = wcslen(pszShortDateSep);
-
-    /* Check date components */
-    for (nSepCount = 0; nSepCount < nSepStrSize; nSepCount++)
-    {
-        if (iswalnum(pszShortDateSep[nSepCount]) || (pszShortDateSep[nSepCount] == L'\''))
-        {
-            PrintErrorMsgBox(IDS_ERROR_SYMBOL_SEPARATE);
+        if (*Char == L'\'')
+            Quoted = !Quoted;
+        else if (!Quoted && iswalnum(*Char) && !IsDatePart(*Char))
             return FALSE;
-        }
     }
 
-    if (nSepStrSize == 0)
+    return !Quoted && Char != Format;
+}
+
+static
+BOOL
+IsDateSeparatorValid(
+    _In_ PCWSTR Separator)
+{
+    PCWSTR Char;
+
+    for (Char = Separator; *Char; Char++)
     {
-        PrintErrorMsgBox(IDS_ERROR_SYMBOL_SEPARATE);
-        return FALSE;
+        if (*Char == L'\'' || iswalnum(*Char))
+            return FALSE;
     }
 
+    return Char != Separator;
+}
+
+/* The first run of characters outside quotes that are no part of the date */
+static
+PCWSTR
+FindDateSeparator(
+    _In_ PCWSTR Format,
+    _Out_ PSIZE_T Length)
+{
+    BOOL Quoted = FALSE;
+    PCWSTR Char, End;
+
+    for (Char = Format; *Char; Char++)
+    {
+        if (*Char == L'\'')
+            Quoted = !Quoted;
+        else if (!Quoted && !IsDatePart(*Char))
+            break;
+    }
+
+    for (End = Char; *End && *End != L'\'' && !IsDatePart(*End); End++)
+        ;
+
+    *Length = End - Char;
+    return Char;
+}
+
+static
+BOOL
+ReplaceDateSeparator(
+    _In_ PCWSTR Format,
+    _In_ PCWSTR Separator,
+    _Out_writes_(Size) PWSTR Result,
+    _In_ SIZE_T Size)
+{
+    BOOL Quoted = FALSE;
+    PCWSTR Old, Part;
+    SIZE_T OldLength, PartLength, Used = 0;
+
+    Old = FindDateSeparator(Format, &OldLength);
+
+    while (*Format)
+    {
+        if (*Format == L'\'')
+            Quoted = !Quoted;
+
+        if (!Quoted && OldLength && !wcsncmp(Format, Old, OldLength))
+        {
+            Part = Separator;
+            PartLength = wcslen(Separator);
+            Format += OldLength;
+        }
+        else
+        {
+            Part = Format++;
+            PartLength = 1;
+        }
+
+        if (PartLength >= Size - Used)
+            return FALSE;
+
+        CopyMemory(&Result[Used], Part, PartLength * sizeof(WCHAR));
+        Used += PartLength;
+    }
+
+    Result[Used] = UNICODE_NULL;
     return TRUE;
 }
 
-/* Setted up short date format to registry */
-static BOOL
-SetShortDateFormat(HWND hwndDlg, PWSTR pszShortDateFmt)
+static
+VOID
+ReadText(
+    _In_ HWND hwndDlg,
+    _In_ INT Id,
+    _Out_writes_z_(Size) PWSTR Text,
+    _In_ UINT Size)
 {
-    WCHAR szShortDateSep[MAX_SAMPLES_STR_SIZE];
-    WCHAR szFoundDateSep[MAX_SAMPLES_STR_SIZE];
-    PWSTR pszResultStr;
-    PWSTR pszFoundSep;
-    BOOL OpenApostFlg = FALSE;
-    INT nFmtStrSize;
-    INT nDateCompCount;
-
-    /* Get format */
-    SendDlgItemMessageW(hwndDlg, IDC_SHRTDATEFMT_COMBO,
-                        WM_GETTEXT,
-                        (WPARAM)MAX_SAMPLES_STR_SIZE,
-                        (LPARAM)pszShortDateFmt);
-
-    /* Get separator */
-    SendDlgItemMessageW(hwndDlg, IDC_SHRTDATESEP_COMBO,
-                        WM_GETTEXT,
-                        (WPARAM)MAX_SAMPLES_STR_SIZE,
-                        (LPARAM)szShortDateSep);
-
-    /* Get format-string size */
-    nFmtStrSize = wcslen(pszShortDateFmt);
-
-    /* Check date components */
-    for (nDateCompCount = 0; nDateCompCount < nFmtStrSize; nDateCompCount++)
-    {
-        if (pszShortDateFmt[nDateCompCount] == L'\'')
-        {
-            OpenApostFlg = !OpenApostFlg;
-        }
-
-        if (iswalnum(pszShortDateFmt[nDateCompCount]) &&
-            !isDateCompAl(pszShortDateFmt[nDateCompCount]) &&
-            !OpenApostFlg)
-        {
-            PrintErrorMsgBox(IDS_ERROR_SYMBOL_FORMAT_SHORT);
-            return FALSE;
-        }
-    }
-
-    if (OpenApostFlg || nFmtStrSize == 0)
-    {
-        PrintErrorMsgBox(IDS_ERROR_SYMBOL_FORMAT_SHORT);
-        return FALSE;
-    }
-
-    pszFoundSep = FindDateSep(pszShortDateFmt);
-    if (pszFoundSep != NULL)
-    {
-        /* Substring replacement of separator */
-        wcscpy(szFoundDateSep, pszFoundSep);
-        pszResultStr = ReplaceSubStr(pszShortDateFmt, szShortDateSep, szFoundDateSep);
-        if (pszResultStr != NULL)
-        {
-            wcscpy(pszShortDateFmt, pszResultStr);
-            HeapFree(GetProcessHeap(), 0, pszResultStr);
-        }
-
-        HeapFree(GetProcessHeap(), 0, pszFoundSep);
-    }
-
-    return TRUE;
+    Text[0] = UNICODE_NULL;
+    SendDlgItemMessageW(hwndDlg, Id, WM_GETTEXT, Size, (LPARAM)Text);
 }
 
-/* Setted up long date format to registry */
-static BOOL
-SetLongDateFormat(HWND hwndDlg, PWSTR pszLongDateFmt)
+static
+BOOL
+GetDateSetting(
+    _In_ HWND hwndDlg,
+    _Inout_ PGLOBALDATA pGlobalData)
 {
-    BOOL OpenApostFlg = FALSE;
-    INT nFmtStrSize;
-    INT nDateCompCount;
+    WCHAR LongFormat[MAX_LONGDATEFORMAT];
+    WCHAR TypedFormat[MAX_SHORTDATEFORMAT];
+    WCHAR ShortFormat[MAX_SHORTDATEFORMAT];
+    WCHAR Separator[MAX_DATESEPARATOR];
 
-    /* Get format */
-    SendDlgItemMessageW(hwndDlg, IDC_LONGDATEFMT_COMBO,
-                        WM_GETTEXT,
-                        (WPARAM)MAX_SAMPLES_STR_SIZE,
-                        (LPARAM)pszLongDateFmt);
-
-    /* Get format string size */
-    nFmtStrSize = wcslen(pszLongDateFmt);
-
-    /* Check date components */
-    for (nDateCompCount = 0; nDateCompCount < nFmtStrSize; nDateCompCount++)
-    {
-        if (pszLongDateFmt[nDateCompCount] == L'\'')
-        {
-            OpenApostFlg = !OpenApostFlg;
-        }
-
-        if (iswalnum(pszLongDateFmt[nDateCompCount]) &&
-            !isDateCompAl(pszLongDateFmt[nDateCompCount]) &&
-            !OpenApostFlg)
-        {
-            PrintErrorMsgBox(IDS_ERROR_SYMBOL_FORMAT_LONG);
-            return FALSE;
-        }
-    }
-
-    if (OpenApostFlg || nFmtStrSize == 0)
+    ReadText(hwndDlg, IDC_LONGDATEFMT_COMBO, LongFormat, _countof(LongFormat));
+    if (!IsDateFormatValid(LongFormat))
     {
         PrintErrorMsgBox(IDS_ERROR_SYMBOL_FORMAT_LONG);
         return FALSE;
     }
 
-    return TRUE;
-}
-
-/* Init short date separator control box */
-static VOID
-InitShortDateSepSamples(HWND hwndDlg, PGLOBALDATA pGlobalData)
-{
-    PWSTR ShortDateSepSamples[MAX_SHRT_DATE_SEPARATORS] =
+    ReadText(hwndDlg, IDC_SHRTDATESEP_COMBO, Separator, _countof(Separator));
+    if (!IsDateSeparatorValid(Separator))
     {
-        L".",
-        L"/",
-        L"-"
-    };
-    INT nCBIndex;
-    INT nRetCode;
-
-    /* Clear all box content */
-    SendDlgItemMessageW(hwndDlg, IDC_SHRTDATESEP_COMBO,
-                        CB_RESETCONTENT,
-                        (WPARAM)0,
-                        (LPARAM)0);
-
-    /* Create standard list of separators */
-    for (nCBIndex = 0; nCBIndex < MAX_SHRT_DATE_SEPARATORS; nCBIndex++)
-    {
-        SendDlgItemMessageW(hwndDlg, IDC_SHRTDATESEP_COMBO,
-                            CB_ADDSTRING,
-                            0,
-                            (LPARAM)ShortDateSepSamples[nCBIndex]);
-    }
-
-    /* Set current item to value from registry */
-    nRetCode = SendDlgItemMessageW(hwndDlg, IDC_SHRTDATESEP_COMBO,
-                                   CB_SELECTSTRING,
-                                   -1,
-                                   (LPARAM)pGlobalData->szDateSep);
-
-    /* If it is not successful, add new value to list and select them */
-    if (nRetCode == CB_ERR)
-    {
-        SendDlgItemMessageW(hwndDlg, IDC_SHRTDATESEP_COMBO,
-                            CB_ADDSTRING,
-                            0,
-                            (LPARAM)pGlobalData->szDateSep);
-        SendDlgItemMessageW(hwndDlg, IDC_SHRTDATESEP_COMBO,
-                            CB_SELECTSTRING,
-                            -1,
-                            (LPARAM)pGlobalData->szDateSep);
-    }
-}
-
-static BOOL CALLBACK
-ShortDateFormatEnumProc(PWSTR lpTimeFormatString)
-{
-    SendMessageW(hwndEnum,
-                 CB_ADDSTRING,
-                 0,
-                 (LPARAM)lpTimeFormatString);
-
-    return TRUE;
-}
-
-/* Init short date control box */
-VOID
-InitShortDateCB(HWND hwndDlg, PGLOBALDATA pGlobalData)
-{
-    INT nRetCode;
-
-    /* Limit text lengths */
-    SendDlgItemMessageW(hwndDlg, IDC_SHRTDATEFMT_COMBO,
-                        CB_LIMITTEXT,
-                        MAX_SHORTDATEFORMAT,
-                        0);
-    SendDlgItemMessageW(hwndDlg, IDC_SHRTDATESEP_COMBO,
-                        CB_LIMITTEXT,
-                        MAX_DATESEPARATOR,
-                        0);
-
-    /* Clear all box content */
-    SendDlgItemMessageW(hwndDlg, IDC_SHRTDATEFMT_COMBO,
-                        CB_RESETCONTENT,
-                        (WPARAM)0,
-                        (LPARAM)0);
-
-    /* Enumerate short date formats */
-    hwndEnum = GetDlgItem(hwndDlg, IDC_SHRTDATEFMT_COMBO);
-    EnumDateFormatsW(ShortDateFormatEnumProc, pGlobalData->UserLCID, DATE_SHORTDATE);
-
-    /* Set current item to value from registry */
-    nRetCode = SendDlgItemMessageW(hwndDlg, IDC_SHRTDATEFMT_COMBO,
-                                   CB_SELECTSTRING,
-                                   -1,
-                                   (LPARAM)pGlobalData->szShortDateFormat);
-
-    /* If it is not successful, add new value to list and select them */
-    if (nRetCode == CB_ERR)
-    {
-        SendDlgItemMessageW(hwndDlg, IDC_SHRTDATEFMT_COMBO,
-                            CB_ADDSTRING,
-                            0,
-                            (LPARAM)pGlobalData->szShortDateFormat);
-        SendDlgItemMessageW(hwndDlg, IDC_SHRTDATEFMT_COMBO,
-                            CB_SELECTSTRING,
-                            -1,
-                            (LPARAM)pGlobalData->szShortDateFormat);
-    }
-}
-
-/* Init long date control box */
-static VOID
-InitLongDateCB(HWND hwndDlg, PGLOBALDATA pGlobalData)
-{
-    INT nRetCode;
-
-    /* Limit text length */
-    SendDlgItemMessageW(hwndDlg, IDC_LONGDATEFMT_COMBO,
-                        CB_LIMITTEXT,
-                        MAX_LONGDATEFORMAT,
-                        0);
-
-    /* Clear all box content */
-    SendDlgItemMessageW(hwndDlg, IDC_LONGDATEFMT_COMBO,
-                        CB_RESETCONTENT,
-                        (WPARAM)0,
-                        (LPARAM)0);
-
-    /* Enumerate short long formats */
-    hwndEnum = GetDlgItem(hwndDlg, IDC_LONGDATEFMT_COMBO);
-    EnumDateFormatsW(ShortDateFormatEnumProc, pGlobalData->UserLCID, DATE_LONGDATE);
-
-    /* Set current item to value from registry */
-    nRetCode = SendDlgItemMessageW(hwndDlg, IDC_LONGDATEFMT_COMBO,
-                                   CB_SELECTSTRING,
-                                   -1,
-                                   (LPARAM)pGlobalData->szLongDateFormat);
-
-    /* If it is not successful, add new value to list and select them */
-    if (nRetCode == CB_ERR)
-    {
-        SendDlgItemMessageW(hwndDlg, IDC_LONGDATEFMT_COMBO,
-                            CB_ADDSTRING,
-                            0,
-                            (LPARAM)pGlobalData->szLongDateFormat);
-        SendDlgItemMessageW(hwndDlg, IDC_LONGDATEFMT_COMBO,
-                            CB_SELECTSTRING,
-                            -1,
-                            (LPARAM)pGlobalData->szLongDateFormat);
-    }
-}
-
-/* Set up max date value to registry */
-static VOID
-SetMaxDate(HWND hwndDlg, LCID lcid)
-{
-    WCHAR szMaxDateVal[YEAR_STR_MAX_SIZE];
-    HWND hWndYearSpin;
-    INT nSpinVal;
-
-    hWndYearSpin = GetDlgItem(hwndDlg, IDC_SCR_MAX_YEAR);
-
-    /* Get spin value */
-    nSpinVal = LOWORD(SendMessageW(hWndYearSpin,
-                                   UDM_GETPOS,
-                                   0,
-                                   0));
-
-    /* convert to wide char */
-    _itow(nSpinVal, szMaxDateVal, DECIMAL_RADIX);
-
-    /* Save max date value */
-    SetCalendarInfoW(lcid,
-                     CAL_GREGORIAN,
-                     48 , /* CAL_ITWODIGITYEARMAX */
-                     (PCWSTR)szMaxDateVal);
-}
-
-/* Get max date value from registry set */
-static INT
-GetMaxDate(LCID lcid)
-{
-    INT nMaxDateVal = 0;
-
-    GetCalendarInfoW(lcid,
-                     CAL_GREGORIAN,
-                     CAL_ITWODIGITYEARMAX | CAL_RETURN_NUMBER,
-                     NULL,
-                     0, /* ret type - number */
-                     (LPDWORD)&nMaxDateVal);
-
-    return nMaxDateVal;
-}
-
-/* Set's MIN data edit control value to MAX-99 */
-static VOID
-SetMinDate(HWND hwndDlg)
-{
-    WCHAR OutBuffer[YEAR_STR_MAX_SIZE];
-    HWND hWndYearSpin;
-    INT nSpinVal;
-
-    hWndYearSpin = GetDlgItem(hwndDlg, IDC_SCR_MAX_YEAR);
-
-    /* Get spin value */
-    nSpinVal = LOWORD(SendMessageW(hWndYearSpin,
-                                   UDM_GETPOS,
-                                   0,
-                                   0));
-
-    /* Set min year value */
-    wsprintf(OutBuffer, L"%d", (DWORD)nSpinVal - YEAR_DIFF);
-    SendDlgItemMessageW(hwndDlg, IDC_FIRSTYEAR_EDIT,
-                        WM_SETTEXT,
-                        0,
-                        (LPARAM)OutBuffer);
-}
-
-/* Init spin control */
-static VOID
-InitMinMaxDateSpin(HWND hwndDlg, PGLOBALDATA pGlobalData)
-{
-    WCHAR OutBuffer[YEAR_STR_MAX_SIZE];
-    HWND hWndYearSpin;
-
-    /* Limit text lengths */
-    SendDlgItemMessageW(hwndDlg, IDC_FIRSTYEAR_EDIT,
-                        EM_LIMITTEXT,
-                        MAX_YEAR_EDIT,
-                        0);
-    SendDlgItemMessageW(hwndDlg, IDC_SECONDYEAR_EDIT,
-                        EM_LIMITTEXT,
-                        MAX_YEAR_EDIT,
-                        0);
-
-    hWndYearSpin = GetDlgItem(hwndDlg, IDC_SCR_MAX_YEAR);
-
-    /* Init max date value */
-    wsprintf(OutBuffer, L"%04d", (DWORD)GetMaxDate(pGlobalData->UserLCID));
-    SendDlgItemMessageW(hwndDlg, IDC_SECONDYEAR_EDIT,
-                        WM_SETTEXT,
-                        0,
-                        (LPARAM)OutBuffer);
-
-    /* Init min date value */
-    wsprintf(OutBuffer, L"%04d", (DWORD)GetMaxDate(pGlobalData->UserLCID) - YEAR_DIFF);
-    SendDlgItemMessageW(hwndDlg, IDC_FIRSTYEAR_EDIT,
-                        WM_SETTEXT,
-                        0,
-                        (LPARAM)OutBuffer);
-
-    /* Init updown control */
-    /* Set bounds */
-    SendMessageW(hWndYearSpin,
-                 UDM_SETRANGE,
-                 0,
-                 MAKELONG(MAX_YEAR,YEAR_DIFF));
-
-    /* Set current value */
-    SendMessageW(hWndYearSpin,
-                 UDM_SETPOS,
-                 0,
-                 MAKELONG(GetMaxDate(pGlobalData->UserLCID),0));
-}
-
-/* Update all date locale samples */
-static VOID
-UpdateDateLocaleSamples(HWND hwndDlg,
-                        PGLOBALDATA pGlobalData)
-{
-    WCHAR OutBuffer[MAX_SAMPLES_STR_SIZE];
-
-    /* Get short date format sample */
-    GetDateFormatW(pGlobalData->UserLCID, 0, NULL,
-                   pGlobalData->szShortDateFormat, OutBuffer,
-                   MAX_SAMPLES_STR_SIZE);
-    SendDlgItemMessageW(hwndDlg, IDC_SHRTDATESAMPLE_EDIT, WM_SETTEXT,
-                        0, (LPARAM)OutBuffer);
-
-    /* Get long date sample */
-    GetDateFormatW(pGlobalData->UserLCID, 0, NULL,
-                   pGlobalData->szLongDateFormat, OutBuffer,
-                   MAX_SAMPLES_STR_SIZE);
-    SendDlgItemMessageW(hwndDlg, IDC_LONGDATESAMPLE_EDIT,
-                        WM_SETTEXT, 0, (LPARAM)OutBuffer);
-}
-
-
-static
-BOOL
-GetDateSetting(
-    HWND hwndDlg,
-    PGLOBALDATA pGlobalData)
-{
-    WCHAR szLongDateFormat[MAX_LONGDATEFORMAT];
-    WCHAR szShortDateFormat[MAX_SHORTDATEFORMAT];
-    WCHAR szDateSeparator[MAX_DATESEPARATOR];
-
-    if (!SetLongDateFormat(hwndDlg, szLongDateFormat) ||
-        !SetShortDateFormat(hwndDlg, szShortDateFormat) ||
-        !SetShortDateSep(hwndDlg, szDateSeparator))
-    {
+        PrintErrorMsgBox(IDS_ERROR_SYMBOL_SEPARATE);
         return FALSE;
     }
 
-    /* Store settings in global data */
-    wcscpy(pGlobalData->szLongDateFormat, szLongDateFormat);
-    wcscpy(pGlobalData->szShortDateFormat, szShortDateFormat);
-    wcscpy(pGlobalData->szDateSep, szDateSeparator);
+    ReadText(hwndDlg, IDC_SHRTDATEFMT_COMBO, TypedFormat, _countof(TypedFormat));
+    if (!IsDateFormatValid(TypedFormat) ||
+        !ReplaceDateSeparator(TypedFormat, Separator, ShortFormat, _countof(ShortFormat)))
+    {
+        PrintErrorMsgBox(IDS_ERROR_SYMBOL_FORMAT_SHORT);
+        return FALSE;
+    }
 
+    wcscpy(pGlobalData->szLongDateFormat, LongFormat);
+    wcscpy(pGlobalData->szShortDateFormat, ShortFormat);
+    wcscpy(pGlobalData->szDateSep, Separator);
     return TRUE;
 }
 
-/* Property page dialog callback */
-INT_PTR CALLBACK
-DatePageProc(HWND hwndDlg,
-             UINT uMsg,
-             WPARAM wParam,
-             LPARAM lParam)
+static
+VOID
+SelectOrAddText(
+    _In_ HWND hwndCombo,
+    _In_ PCWSTR Text)
 {
-    PGLOBALDATA pGlobalData;
+    if (SendMessageW(hwndCombo, CB_SELECTSTRING, -1, (LPARAM)Text) != CB_ERR)
+        return;
 
-    pGlobalData = (PGLOBALDATA)GetWindowLongPtr(hwndDlg, DWLP_USER);
+    SendMessageW(hwndCombo, CB_ADDSTRING, 0, (LPARAM)Text);
+    SendMessageW(hwndCombo, CB_SELECTSTRING, -1, (LPARAM)Text);
+}
+
+static HWND hwndFormats;
+
+static
+BOOL
+CALLBACK
+AddDateFormat(
+    _In_ PWSTR Format)
+{
+    SendMessageW(hwndFormats, CB_ADDSTRING, 0, (LPARAM)Format);
+    return TRUE;
+}
+
+static
+VOID
+InitFormatBox(
+    _In_ HWND hwndCombo,
+    _In_ LCID Locale,
+    _In_ DWORD Formats,
+    _In_ UINT Size,
+    _In_ PCWSTR Current)
+{
+    SendMessageW(hwndCombo, CB_LIMITTEXT, Size - 1, 0);
+    SendMessageW(hwndCombo, CB_RESETCONTENT, 0, 0);
+
+    hwndFormats = hwndCombo;
+    EnumDateFormatsW(AddDateFormat, Locale, Formats);
+
+    SelectOrAddText(hwndCombo, Current);
+}
+
+static
+VOID
+InitSeparatorBox(
+    _In_ HWND hwndCombo,
+    _In_ PCWSTR Current)
+{
+    static const PCWSTR Separators[] = { L".", L"/", L"-" };
+    UINT i;
+
+    SendMessageW(hwndCombo, CB_LIMITTEXT, MAX_DATESEPARATOR - 1, 0);
+    SendMessageW(hwndCombo, CB_RESETCONTENT, 0, 0);
+
+    for (i = 0; i < _countof(Separators); i++)
+        SendMessageW(hwndCombo, CB_ADDSTRING, 0, (LPARAM)Separators[i]);
+
+    SelectOrAddText(hwndCombo, Current);
+}
+
+static
+INT
+GetLastYear(
+    _In_ LCID Locale)
+{
+    DWORD Year = 0;
+
+    GetCalendarInfoW(Locale, CAL_GREGORIAN, CAL_ITWODIGITYEARMAX | CAL_RETURN_NUMBER, NULL, 0, &Year);
+    return (INT)min(max(Year, CENTURY_SPAN), LAST_YEAR);
+}
+
+static
+VOID
+ShowYear(
+    _In_ HWND hwndDlg,
+    _In_ INT Id,
+    _In_ PCWSTR Format,
+    _In_ INT Year)
+{
+    WCHAR Text[YEAR_TEXT_SIZE];
+
+    wsprintfW(Text, Format, Year);
+    SendDlgItemMessageW(hwndDlg, Id, WM_SETTEXT, 0, (LPARAM)Text);
+}
+
+static
+INT
+GetSpinYear(
+    _In_ HWND hwndDlg)
+{
+    return LOWORD(SendDlgItemMessageW(hwndDlg, IDC_SCR_MAX_YEAR, UDM_GETPOS, 0, 0));
+}
+
+static
+VOID
+SaveLastYear(
+    _In_ HWND hwndDlg,
+    _In_ LCID Locale)
+{
+    WCHAR Text[YEAR_TEXT_SIZE];
+
+    _itow(GetSpinYear(hwndDlg), Text, DECIMAL_RADIX);
+    SetCalendarInfoW(Locale, CAL_GREGORIAN, CAL_ITWODIGITYEARMAX, Text);
+}
+
+static
+VOID
+InitYears(
+    _In_ HWND hwndDlg,
+    _In_ LCID Locale)
+{
+    INT Year = GetLastYear(Locale);
+
+    SendDlgItemMessageW(hwndDlg, IDC_FIRSTYEAR_EDIT, EM_LIMITTEXT, MAX_YEAR_EDIT, 0);
+    SendDlgItemMessageW(hwndDlg, IDC_SECONDYEAR_EDIT, EM_LIMITTEXT, MAX_YEAR_EDIT, 0);
+
+    ShowYear(hwndDlg, IDC_SECONDYEAR_EDIT, L"%04d", Year);
+    ShowYear(hwndDlg, IDC_FIRSTYEAR_EDIT, L"%04d", Year - CENTURY_SPAN);
+
+    SendDlgItemMessageW(hwndDlg, IDC_SCR_MAX_YEAR, UDM_SETRANGE, 0, MAKELONG(LAST_YEAR, CENTURY_SPAN));
+    SendDlgItemMessageW(hwndDlg, IDC_SCR_MAX_YEAR, UDM_SETPOS, 0, MAKELONG(Year, 0));
+}
+
+static
+VOID
+ShowSample(
+    _In_ HWND hwndDlg,
+    _In_ INT Id,
+    _In_ LCID Locale,
+    _In_ PCWSTR Format)
+{
+    WCHAR Text[MAX_STR_SIZE];
+
+    if (!GetDateFormatW(Locale, 0, NULL, Format, Text, _countof(Text)))
+        Text[0] = UNICODE_NULL;
+
+    SendDlgItemMessageW(hwndDlg, Id, WM_SETTEXT, 0, (LPARAM)Text);
+}
+
+static
+VOID
+ShowSamples(
+    _In_ HWND hwndDlg,
+    _In_ PGLOBALDATA pGlobalData)
+{
+    ShowSample(hwndDlg, IDC_SHRTDATESAMPLE_EDIT, pGlobalData->UserLCID, pGlobalData->szShortDateFormat);
+    ShowSample(hwndDlg, IDC_LONGDATESAMPLE_EDIT, pGlobalData->UserLCID, pGlobalData->szLongDateFormat);
+}
+
+static
+VOID
+OnInitDialog(
+    _In_ HWND hwndDlg,
+    _Inout_ PGLOBALDATA pGlobalData)
+{
+    SetWindowLongPtrW(hwndDlg, DWLP_USER, (LONG_PTR)pGlobalData);
+
+    InitYears(hwndDlg, pGlobalData->UserLCID);
+    ShowSamples(hwndDlg, pGlobalData);
+    InitFormatBox(GetDlgItem(hwndDlg, IDC_SHRTDATEFMT_COMBO),
+                  pGlobalData->UserLCID,
+                  DATE_SHORTDATE,
+                  MAX_SHORTDATEFORMAT,
+                  pGlobalData->szShortDateFormat);
+    InitFormatBox(GetDlgItem(hwndDlg, IDC_LONGDATEFMT_COMBO),
+                  pGlobalData->UserLCID,
+                  DATE_LONGDATE,
+                  MAX_LONGDATEFORMAT,
+                  pGlobalData->szLongDateFormat);
+    InitSeparatorBox(GetDlgItem(hwndDlg, IDC_SHRTDATESEP_COMBO), pGlobalData->szDateSep);
+
+    /* TODO: other calendar types */
+    pGlobalData->bEnableYearNotification = TRUE;
+}
+
+static
+VOID
+OnCommand(
+    _In_ HWND hwndDlg,
+    _In_opt_ PGLOBALDATA pGlobalData,
+    _In_ WORD Id,
+    _In_ WORD Code)
+{
+    switch (Id)
+    {
+        case IDC_SECONDYEAR_EDIT:
+            if (Code == EN_CHANGE && pGlobalData != NULL && pGlobalData->bEnableYearNotification)
+            {
+                ShowYear(hwndDlg, IDC_FIRSTYEAR_EDIT, L"%d", GetSpinYear(hwndDlg) - CENTURY_SPAN);
+                PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
+            }
+            break;
+
+        case IDC_CALTYPE_COMBO:
+        case IDC_HIJCHRON_COMBO:
+        case IDC_SHRTDATEFMT_COMBO:
+        case IDC_LONGDATEFMT_COMBO:
+        case IDC_SHRTDATESEP_COMBO:
+            if (Code == CBN_SELCHANGE || Code == CBN_EDITCHANGE)
+                PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
+            break;
+    }
+}
+
+INT_PTR
+CALLBACK
+DatePageProc(
+    _In_ HWND hwndDlg,
+    _In_ UINT uMsg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    PGLOBALDATA pGlobalData = (PGLOBALDATA)GetWindowLongPtrW(hwndDlg, DWLP_USER);
 
     switch (uMsg)
     {
         case WM_INITDIALOG:
-            pGlobalData = (PGLOBALDATA)((LPPROPSHEETPAGE)lParam)->lParam;
-            SetWindowLongPtr(hwndDlg, DWLP_USER, (LONG_PTR)pGlobalData);
-
-            InitMinMaxDateSpin(hwndDlg, pGlobalData);
-            UpdateDateLocaleSamples(hwndDlg, pGlobalData);
-            InitShortDateCB(hwndDlg, pGlobalData);
-            InitLongDateCB(hwndDlg, pGlobalData);
-            InitShortDateSepSamples(hwndDlg, pGlobalData);
-            /* TODO: Add other calendar types */
-            pGlobalData->bEnableYearNotification = TRUE;
+            OnInitDialog(hwndDlg, (PGLOBALDATA)((LPPROPSHEETPAGEW)lParam)->lParam);
             break;
 
         case WM_COMMAND:
-            switch (LOWORD(wParam))
-            {
-                case IDC_SECONDYEAR_EDIT:
-                    if (HIWORD(wParam) == EN_CHANGE &&
-                        pGlobalData != NULL &&
-                        pGlobalData->bEnableYearNotification == TRUE)
-                    {
-                        SetMinDate(hwndDlg);
-
-                        /* Enable the Apply button */
-                        PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
-                    }
-                    break;
-
-                case IDC_CALTYPE_COMBO:
-                case IDC_HIJCHRON_COMBO:
-                case IDC_SHRTDATEFMT_COMBO:
-                case IDC_LONGDATEFMT_COMBO:
-                case IDC_SHRTDATESEP_COMBO:
-                    if (HIWORD(wParam) == CBN_SELCHANGE ||
-                        HIWORD(wParam) == CBN_EDITCHANGE)
-                    {
-                        /* Enable the Apply button */
-                        PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
-                    }
-                    break;
-            }
+            OnCommand(hwndDlg, pGlobalData, LOWORD(wParam), HIWORD(wParam));
             break;
 
         case WM_NOTIFY:
-            if (((LPNMHDR)lParam)->code == (UINT)PSN_APPLY)
+            if (((LPNMHDR)lParam)->code == (UINT)PSN_APPLY && GetDateSetting(hwndDlg, pGlobalData))
             {
-                if (GetDateSetting(hwndDlg, pGlobalData))
-                {
-                    pGlobalData->bUserLocaleChanged = TRUE;
-                    SetMaxDate(hwndDlg, pGlobalData->UserLCID);
-                    UpdateDateLocaleSamples(hwndDlg, pGlobalData);
-                }
+                pGlobalData->bUserLocaleChanged = TRUE;
+                SaveLastYear(hwndDlg, pGlobalData->UserLCID);
+                ShowSamples(hwndDlg, pGlobalData);
             }
             break;
     }
 
     return FALSE;
 }
-
-/* EOF */

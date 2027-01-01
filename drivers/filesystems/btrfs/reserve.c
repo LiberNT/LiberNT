@@ -106,6 +106,7 @@ BtrfsHeldWithin(
 NTSTATUS
 BtrfsReserveCachedWrite(
     _In_ PBTRFS_FCB Fcb,
+    _In_opt_ const BTRFS_CCB *Ccb,
     _In_ ULONGLONG Offset,
     _In_ ULONG Length)
 {
@@ -124,7 +125,11 @@ BtrfsReserveCachedWrite(
     Status = BtrfsStartTransaction(Vcb);
     if (NT_SUCCESS(Status) && Wanted != 0) Status = BtrfsReserveSpace(Vcb, BTRFS_BLOCK_GROUP_DATA, Vcb->DelallocBytes + Wanted);
     if (NT_SUCCESS(Status) && Wanted != 0) Status = BtrfsCutRanges(Fcb, Start, End, TRUE, &Merged);
-    if (NT_SUCCESS(Status)) Vcb->DelallocBytes += Wanted;
+    if (NT_SUCCESS(Status))
+    {
+        Vcb->DelallocBytes += Wanted;
+        BtrfsNoteModified(Fcb, Ccb);
+    }
 
     Status = BtrfsFinishChange(Vcb, Status, Sequence);
     BtrfsReleaseTree(Vcb);

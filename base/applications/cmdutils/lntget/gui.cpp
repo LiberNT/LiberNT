@@ -21,6 +21,7 @@
 #include "manifest.hpp"
 #include "opqueue.hpp"
 #include "resource.h"
+#include "scrollclip.hpp"
 #include "util.hpp"
 
 #include <algorithm>
@@ -1171,6 +1172,89 @@ void DrawGlyph(HDC dc, const GlyphImage &glyph, int centerX, int centerY, COLORR
     DeleteObject(bitmap);
 }
 
+void FillSolid(HDC dc, const RECT &rect, COLORREF color)
+{
+    const COLORREF previous = SetBkColor(dc, color);
+    ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &rect, nullptr, 0, nullptr);
+    SetBkColor(dc, previous);
+}
+
+unsigned CircleCoverage(int x, int y, int center, int radius)
+{
+    const int limit = radius * 16;
+    unsigned covered = 0;
+    for (int row = 0; row < 8; ++row)
+    {
+        const int dy = (y - center) * 16 + row * 2 + 1;
+        for (int column = 0; column < 8; ++column)
+        {
+            const int dx = (x - center) * 16 + column * 2 + 1;
+            if (dx * dx + dy * dy <= limit * limit)
+                ++covered;
+        }
+    }
+    return covered;
+}
+
+void FillRound(HDC dc, const RECT &rect, int radius, COLORREF fill, COLORREF border)
+{
+    const int width = rect.right - rect.left;
+    const int height = rect.bottom - rect.top;
+    if (width <= 0 || height <= 0)
+        return;
+    radius = std::max(0, std::min(radius, std::min(width, height) / 2));
+
+    FillSolid(dc, RECT{rect.left + radius, rect.top, rect.right - radius, rect.top + 1}, border);
+    FillSolid(dc, RECT{rect.left + radius, rect.bottom - 1, rect.right - radius, rect.bottom}, border);
+    FillSolid(dc, RECT{rect.left, rect.top + radius, rect.left + 1, rect.bottom - radius}, border);
+    FillSolid(dc, RECT{rect.right - 1, rect.top + radius, rect.right, rect.bottom - radius}, border);
+    const int inset = std::max(1, radius);
+    FillSolid(dc, RECT{rect.left + inset, rect.top + 1, rect.right - inset, rect.top + inset}, fill);
+    FillSolid(dc, RECT{rect.left + 1, rect.top + inset, rect.right - 1, rect.bottom - inset}, fill);
+    FillSolid(dc, RECT{rect.left + inset, rect.bottom - inset, rect.right - inset, rect.bottom - 1}, fill);
+    if (!radius)
+        return;
+
+    const int size = radius * 2;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = size;
+    info.bmiHeader.biHeight = -size;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void *bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap)
+        return;
+    uint8_t *out = static_cast<uint8_t *>(bits);
+    for (int y = 0; y < size; ++y)
+    {
+        for (int x = 0; x < size; ++x, out += 4)
+        {
+            const unsigned outer = CircleCoverage(x, y, radius, radius);
+            const unsigned inner = CircleCoverage(x, y, radius, radius - 1);
+            const unsigned edge = outer - inner;
+            out[0] = static_cast<uint8_t>((GetBValue(fill) * inner + GetBValue(border) * edge) / 64);
+            out[1] = static_cast<uint8_t>((GetGValue(fill) * inner + GetGValue(border) * edge) / 64);
+            out[2] = static_cast<uint8_t>((GetRValue(fill) * inner + GetRValue(border) * edge) / 64);
+            out[3] = static_cast<uint8_t>(255 * outer / 64);
+        }
+    }
+    HDC memory = CreateCompatibleDC(dc);
+    HGDIOBJ previous = SelectObject(memory, bitmap);
+    const BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    const int right = rect.right - radius;
+    const int bottom = rect.bottom - radius;
+    GdiAlphaBlend(dc, rect.left, rect.top, radius, radius, memory, 0, 0, radius, radius, blend);
+    GdiAlphaBlend(dc, right, rect.top, radius, radius, memory, radius, 0, radius, radius, blend);
+    GdiAlphaBlend(dc, rect.left, bottom, radius, radius, memory, 0, radius, radius, radius, blend);
+    GdiAlphaBlend(dc, right, bottom, radius, radius, memory, radius, radius, radius, radius, blend);
+    SelectObject(memory, previous);
+    DeleteDC(memory);
+    DeleteObject(bitmap);
+}
+
 int Luminance(COLORREF color)
 {
     return (GetRValue(color) * 299 + GetGValue(color) * 587 + GetBValue(color) * 114) / 1000;
@@ -1225,6 +1309,8 @@ struct Theme
     COLORREF dockRow = 0;
     COLORREF success = 0;
     COLORREF danger = 0;
+    COLORREF thumb = 0;
+    COLORREF thumbHot = 0;
     COLORREF closeHover = RGB(0xC4, 0x2B, 0x1C);
 
     int Px(int value) const { return MulDiv(value, scale, 100); }
@@ -1297,6 +1383,8 @@ struct Theme
         pill = Blend(text, window, 14);
         pillBorder = Blend(text, window, 34);
         hover = Blend(text, window, 22);
+        thumb = Blend(text, window, 110);
+        thumbHot = Blend(text, window, 150);
         railActive = Blend(text, window, 16);
         onAccent = Luminance(accent) > 140 ? RGB(0, 0, 0) : RGB(255, 255, 255);
         accentText = dark ? Blend(accent, RGB(255, 255, 255), 150) : accent;
@@ -1340,9 +1428,22 @@ struct Theme
     }
 };
 
+struct ScrollStrip
+{
+    HWND window = nullptr;
+    HWND target = nullptr;
+    const Theme *theme = nullptr;
+    SCROLLINFO shown{};
+    bool active = false;
+    bool hot = false;
+    bool dragging = false;
+    int grip = 0;
+};
+
 struct InfoPane
 {
     HWND window = nullptr;
+    ScrollStrip strip;
     Theme *theme = nullptr;
     std::vector<InfoBlock> blocks;
     std::vector<std::pair<RECT, std::wstring>> links;
@@ -1448,13 +1549,7 @@ int RenderInfo(HDC dc, InfoPane &pane, int width, int originY, bool draw)
                         const bool coloured = chipIndex < block.chipAccents.size();
                         const COLORREF tint = coloured ? block.chipAccents[chipIndex] : block.accent;
                         const COLORREF fill = coloured || block.useAccent ? Blend(tint, theme.window, 55) : theme.chip;
-                        HBRUSH brush = CreateSolidBrush(fill);
-                        HGDIOBJ oldBrush = SelectObject(dc, brush);
-                        HGDIOBJ oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
-                        RoundRect(dc, x, y, x + chipWidth + 1, y + chipHeight + 1, theme.Px(8), theme.Px(8));
-                        SelectObject(dc, oldPen);
-                        SelectObject(dc, oldBrush);
-                        DeleteObject(brush);
+                        FillRound(dc, RECT{x, y, x + chipWidth, y + chipHeight}, theme.Px(4), fill, fill);
                         RECT rect{x + theme.Px(8), y, x + chipWidth - theme.Px(8), y + chipHeight};
                         SetTextColor(dc, coloured || block.useAccent ? Blend(tint, theme.text, 150) : Blend(theme.text, theme.window, 210));
                         DrawTextW(dc, chip.c_str(), -1, &rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
@@ -1547,6 +1642,170 @@ int RenderInfo(HDC dc, InfoPane &pane, int width, int originY, bool draw)
     return y - originY + pad;
 }
 
+SCROLLINFO ReadScroll(HWND target)
+{
+    SCROLLINFO info{};
+    info.cbSize = sizeof(info);
+    info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    GetScrollInfo(target, SB_VERT, &info);
+    return info;
+}
+
+int ScrollRoom(const SCROLLINFO &info)
+{
+    return info.nMax - info.nMin + 1 - static_cast<int>(info.nPage);
+}
+
+RECT ThumbRect(const ScrollStrip &strip, const SCROLLINFO &info)
+{
+    RECT client{};
+    GetClientRect(strip.window, &client);
+    const int room = ScrollRoom(info);
+    if (room <= 0 || !info.nPage)
+        return RECT{};
+    const int length = std::min(static_cast<int>(client.bottom),
+                                std::max(strip.theme->Px(28), MulDiv(client.bottom, info.nPage, info.nMax - info.nMin + 1)));
+    const int top = MulDiv(client.bottom - length, std::min(info.nPos - info.nMin, room), room);
+    const int width = strip.theme->Px(strip.hot || strip.dragging ? 8 : 4);
+    const int left = (client.right - width) / 2;
+    return RECT{left, top, left + width, top + length};
+}
+
+void UpdateStrip(ScrollStrip &strip)
+{
+    if (!strip.window)
+        return;
+    const SCROLLINFO info = ReadScroll(strip.target);
+    const bool visible = strip.active && (GetWindowLongPtrW(strip.target, GWL_STYLE) & WS_VISIBLE) && ScrollRoom(info) > 0;
+    const bool shown = (GetWindowLongPtrW(strip.window, GWL_STYLE) & WS_VISIBLE) != 0;
+    if (visible != shown)
+        ShowWindow(strip.window, visible ? SW_SHOWNA : SW_HIDE);
+    if (info.nMin != strip.shown.nMin || info.nMax != strip.shown.nMax || info.nPage != strip.shown.nPage || info.nPos != strip.shown.nPos)
+    {
+        strip.shown = info;
+        InvalidateRect(strip.window, nullptr, FALSE);
+    }
+}
+
+void ScrollTarget(ScrollStrip &strip, int position)
+{
+    const SCROLLINFO info = ReadScroll(strip.target);
+    position = std::max(info.nMin, std::min(position, info.nMin + std::max(0, ScrollRoom(info))));
+    if (position == info.nPos)
+        return;
+    const int id = GetDlgCtrlID(strip.target);
+    if (id == IdList)
+    {
+        RECT item{};
+        ListView_GetItemRect(strip.target, info.nPos, &item, LVIR_BOUNDS);
+        SendMessageW(strip.target, LVM_SCROLL, 0, (position - info.nPos) * (item.bottom - item.top));
+    }
+    else if (id == IdTree)
+    {
+        SendMessageW(strip.target, LB_SETTOPINDEX, position, 0);
+    }
+    else
+    {
+        SendMessageW(strip.target, WM_VSCROLL, MAKEWPARAM(SB_THUMBTRACK, position), 0);
+    }
+    UpdateStrip(strip);
+}
+
+LRESULT CALLBACK StripProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    ScrollStrip *strip = reinterpret_cast<ScrollStrip *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (!strip)
+        return DefWindowProcW(window, message, wParam, lParam);
+    const int y = static_cast<short>(HIWORD(lParam));
+    switch (message)
+    {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT:
+        {
+            PAINTSTRUCT paint{};
+            HDC dc = BeginPaint(window, &paint);
+            RECT client{};
+            GetClientRect(window, &client);
+            HDC memory = CreateCompatibleDC(dc);
+            HBITMAP bitmap = CreateCompatibleBitmap(dc, std::max(1L, client.right), std::max(1L, client.bottom));
+            HGDIOBJ previous = SelectObject(memory, bitmap);
+            FillSolid(memory, client, strip->theme->window);
+            const RECT thumb = ThumbRect(*strip, ReadScroll(strip->target));
+            const COLORREF color = strip->hot || strip->dragging ? strip->theme->thumbHot : strip->theme->thumb;
+            FillRound(memory, thumb, (thumb.right - thumb.left) / 2, color, color);
+            BitBlt(dc, 0, 0, client.right, client.bottom, memory, 0, 0, SRCCOPY);
+            SelectObject(memory, previous);
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            EndPaint(window, &paint);
+            return 0;
+        }
+        case WM_LBUTTONDOWN:
+        {
+            const SCROLLINFO info = ReadScroll(strip->target);
+            const RECT thumb = ThumbRect(*strip, info);
+            if (y >= thumb.top && y < thumb.bottom)
+            {
+                strip->dragging = true;
+                strip->grip = y - thumb.top;
+                SetCapture(window);
+            }
+            else
+            {
+                const int page = std::max(1, static_cast<int>(info.nPage) - 1);
+                ScrollTarget(*strip, info.nPos + (y < thumb.top ? -page : page));
+            }
+            InvalidateRect(window, nullptr, FALSE);
+            return 0;
+        }
+        case WM_MOUSEMOVE:
+            if (!strip->hot)
+            {
+                TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, 0};
+                strip->hot = TrackMouseEvent(&track) != FALSE;
+                InvalidateRect(window, nullptr, FALSE);
+            }
+            if (strip->dragging)
+            {
+                const SCROLLINFO info = ReadScroll(strip->target);
+                const RECT thumb = ThumbRect(*strip, info);
+                RECT client{};
+                GetClientRect(window, &client);
+                const int travel = client.bottom - (thumb.bottom - thumb.top);
+                if (travel > 0)
+                    ScrollTarget(*strip, info.nMin + MulDiv(std::max(0, std::min(y - strip->grip, travel)), ScrollRoom(info), travel));
+            }
+            return 0;
+        case WM_MOUSELEAVE:
+            strip->hot = false;
+            InvalidateRect(window, nullptr, FALSE);
+            return 0;
+        case WM_LBUTTONUP:
+            if (strip->dragging)
+                ReleaseCapture();
+            return 0;
+        case WM_CAPTURECHANGED:
+            strip->dragging = false;
+            InvalidateRect(window, nullptr, FALSE);
+            return 0;
+        case WM_MOUSEWHEEL:
+            return SendMessageW(strip->target, message, wParam, lParam);
+        default:
+            break;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+bool PlaceScrolled(ScrollStrip &strip, const RECT &rect, int stripLeft)
+{
+    strip.active = PlaceWithoutScrollBar(strip.target, strip.window, rect);
+    if (strip.window)
+        MoveWindow(strip.window, stripLeft, rect.top, strip.theme->Px(12), rect.bottom - rect.top, TRUE);
+    UpdateStrip(strip);
+    return strip.active;
+}
+
 void UpdateInfoScroll(InfoPane &pane)
 {
     RECT client{};
@@ -1558,12 +1817,13 @@ void UpdateInfoScroll(InfoPane &pane)
         pane.scroll = 0;
     SCROLLINFO info{};
     info.cbSize = sizeof(info);
-    info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL;
     info.nMin = 0;
     info.nMax = pane.content > 0 ? pane.content - 1 : 0;
     info.nPage = static_cast<UINT>(page > 0 ? page : 1);
     info.nPos = pane.scroll;
     SetScrollInfo(pane.window, SB_VERT, &info, TRUE);
+    UpdateStrip(pane.strip);
 }
 
 void PaintInfo(InfoPane &pane)
@@ -1724,6 +1984,9 @@ struct CatalogWindow
     HWND search = nullptr;
     HWND list = nullptr;
     HWND cats = nullptr;
+    ScrollStrip listStrip;
+    ScrollStrip catsStrip;
+    int listWidth = 0;
     HWND install = nullptr;
     HWND download = nullptr;
     HWND refresh = nullptr;
@@ -1779,6 +2042,7 @@ struct CatalogWindow
 
 WNDPROC OriginalSearchProc = nullptr;
 WNDPROC OriginalListProc = nullptr;
+WNDPROC OriginalCatsProc = nullptr;
 
 void UpdateActionButtons(CatalogWindow &state);
 void StopSpinner(CatalogWindow &state);
@@ -1844,38 +2108,16 @@ Metrics GetMetrics(const Theme &theme)
     return Metrics{theme.Px(40), theme.Px(72), theme.Px(210), theme.Px(64), theme.Px(58)};
 }
 
-void FillRound(HDC dc, const RECT &rect, int radius, COLORREF fill, COLORREF border)
-{
-    HBRUSH brush = CreateSolidBrush(fill);
-    HPEN pen = CreatePen(PS_SOLID, 1, border);
-    HGDIOBJ oldBrush = SelectObject(dc, brush);
-    HGDIOBJ oldPen = SelectObject(dc, pen);
-    RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, radius * 2, radius * 2);
-    SelectObject(dc, oldPen);
-    SelectObject(dc, oldBrush);
-    DeleteObject(pen);
-    DeleteObject(brush);
-}
-
-void FillSolid(HDC dc, const RECT &rect, COLORREF color)
-{
-    const COLORREF previous = SetBkColor(dc, color);
-    ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &rect, nullptr, 0, nullptr);
-    SetBkColor(dc, previous);
-}
-
 /* Fills the left fraction of a rounded rectangle, keeping its corners. */
 void FillRoundFraction(HDC dc, const RECT &rect, int radius, unsigned permille, COLORREF color)
 {
     if (!permille)
         return;
-    HRGN region = CreateRoundRectRgn(rect.left, rect.top, rect.right + 1, rect.bottom + 1, radius * 2, radius * 2);
-    SelectClipRgn(dc, region);
-    RECT part = rect;
-    part.right = rect.left + MulDiv(rect.right - rect.left, static_cast<int>(std::min(permille, 1000u)), 1000);
-    FillSolid(dc, part, color);
-    SelectClipRgn(dc, nullptr);
-    DeleteObject(region);
+    const int saved = SaveDC(dc);
+    IntersectClipRect(dc, rect.left, rect.top,
+                      rect.left + MulDiv(rect.right - rect.left, static_cast<int>(std::min(permille, 1000u)), 1000), rect.bottom);
+    FillRound(dc, rect, radius, color, color);
+    RestoreDC(dc, saved);
 }
 
 int TextWidth(HDC dc, HFONT font, const std::wstring &text)
@@ -1978,6 +2220,12 @@ void DrawIconButton(HDC dc, const Theme &theme, const RECT &rect, Glyph glyph, b
     DrawGlyph(dc, theme.smallGlyphs[glyph], (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2, enabled ? theme.text : theme.dim);
 }
 
+/* The painted row, the buttons over it and the hit test share this rectangle. */
+RECT RowRect(const CatalogWindow &state, const RECT &item)
+{
+    return RECT{0, item.top, state.listWidth, item.bottom};
+}
+
 void DrawPackageRow(CatalogWindow &state, const DRAWITEMSTRUCT &draw)
 {
     const Theme &theme = state.theme;
@@ -1988,7 +2236,7 @@ void DrawPackageRow(CatalogWindow &state, const DRAWITEMSTRUCT &draw)
     const GuiPackage &package = state.catalog.packages[state.filtered[draw.itemID]];
     const bool selected = (draw.itemState & ODS_SELECTED) != 0;
     const std::wstring label = InstallLabel(state, package);
-    const RowParts parts = GetRowParts(state, dc, draw.rcItem, label);
+    const RowParts parts = GetRowParts(state, dc, RowRect(state, draw.rcItem), label);
     SetBkMode(dc, TRANSPARENT);
     FillRound(dc, parts.card, theme.Px(8), selected ? theme.selectedCard : theme.card, selected ? theme.selectedBorder : theme.cardBorder);
     DrawTile(dc, theme, parts.tile, TileColor(theme, package.categories), TileLetter(package.name), theme.tile);
@@ -2245,10 +2493,8 @@ RECT DockRect(const CatalogWindow &state, int width, int height)
 
 void FitListColumn(CatalogWindow &state)
 {
-    RECT client{};
-    GetClientRect(state.list, &client);
-    if (ListView_GetColumnWidth(state.list, 0) != client.right)
-        ListView_SetColumnWidth(state.list, 0, client.right);
+    if (state.listWidth && ListView_GetColumnWidth(state.list, 0) != state.listWidth)
+        ListView_SetColumnWidth(state.list, 0, state.listWidth);
 }
 
 void LayoutWindow(CatalogWindow &state)
@@ -2284,16 +2530,25 @@ void LayoutWindow(CatalogWindow &state)
     const int listLeft = contentLeft + metrics.categories + theme.Px(8);
     const int listRight = width - theme.Px(20);
     const int headerTop = contentTop + theme.Px(16);
-    MoveWindow(state.cats, contentLeft + theme.Px(12), headerTop + theme.Px(22), metrics.categories - theme.Px(20),
-               std::max(theme.Px(60), height - headerTop - theme.Px(22) - theme.Px(8)), TRUE);
+    const int catsLeft = contentLeft + theme.Px(12);
+    const int catsTop = headerTop + theme.Px(22);
+    const int catsRight = contentLeft + metrics.categories - theme.Px(8);
+    PlaceScrolled(state.catsStrip, RECT{catsLeft, catsTop, catsRight, std::max(catsTop + theme.Px(60), height - theme.Px(8))},
+                  catsRight + theme.Px(1));
     MoveWindow(state.refresh, listRight - theme.Px(32), headerTop + theme.Px(2), theme.Px(32), theme.Px(32), TRUE);
     const int listTop = headerTop + theme.Px(36) + theme.Px(12);
-    MoveWindow(state.list, listLeft, listTop, std::max(theme.Px(120), listRight - listLeft), std::max(theme.Px(60), height - listTop), TRUE);
+    state.listWidth = std::max(theme.Px(120), listRight - listLeft);
+    if (!PlaceScrolled(state.listStrip, RECT{listLeft, listTop, listLeft + state.listWidth, std::max(listTop + theme.Px(60), height)},
+                       listLeft + state.listWidth + theme.Px(5)))
+        state.listWidth -= GetSystemMetrics(SM_CXVSCROLL);
     FitListColumn(state);
 
     MoveWindow(state.back, contentLeft + theme.Px(16), headerTop, theme.Px(88), theme.Px(32), TRUE);
-    MoveWindow(state.info.window, contentLeft + theme.Px(12), headerTop + theme.Px(44), std::max(theme.Px(120), width - contentLeft - theme.Px(24)),
-               std::max(theme.Px(80), height - headerTop - theme.Px(44) - theme.Px(12)), TRUE);
+    const int infoLeft = contentLeft + theme.Px(12);
+    const int infoTop = headerTop + theme.Px(44);
+    const int infoRight = std::max(infoLeft + theme.Px(120), listRight);
+    PlaceScrolled(state.info.strip, RECT{infoLeft, infoTop, infoRight, std::max(infoTop + theme.Px(80), height - theme.Px(12))},
+                  infoRight + theme.Px(5));
     if (state.page == Page::Details)
     {
         HDC measure = GetDC(state.window);
@@ -2339,7 +2594,7 @@ void PlaceRowButtons(CatalogWindow &state)
         GetClientRect(state.list, &client);
         if (ListView_GetItemRect(state.list, state.selected, &item, LVIR_BOUNDS))
         {
-            item.right = client.right;
+            item = RowRect(state, item);
             HDC dc = GetDC(state.list);
             const GuiPackage &package = state.catalog.packages[state.filtered[state.selected]];
             const RowParts parts = GetRowParts(state, dc, item, InstallLabel(state, package));
@@ -2392,6 +2647,9 @@ void SetPage(CatalogWindow &state, Page page)
     ShowWindow(state.homeRefresh, page == Page::Home ? SW_SHOW : SW_HIDE);
     ShowWindow(state.queuePage, page == Page::Queue ? SW_SHOW : SW_HIDE);
     ShowWindow(state.queueClear, page == Page::Queue ? SW_SHOW : SW_HIDE);
+    UpdateStrip(state.listStrip);
+    UpdateStrip(state.catsStrip);
+    UpdateStrip(state.info.strip);
     if (page == Page::Queue)
         state.queueScroll = 0;
     LayoutWindow(state);
@@ -3590,8 +3848,18 @@ LRESULT CALLBACK ListProc(HWND window, UINT message, WPARAM wParam, LPARAM lPara
             if (message == WM_SIZE)
                 FitListColumn(*state);
             PlaceRowButtons(*state);
+            UpdateStrip(state->listStrip);
         }
     }
+    return result;
+}
+
+LRESULT CALLBACK CatsProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    const LRESULT result = CallWindowProcW(OriginalCatsProc, window, message, wParam, lParam);
+    CatalogWindow *state = reinterpret_cast<CatalogWindow *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (state && message == WM_PAINT)
+        UpdateStrip(state->catsStrip);
     return result;
 }
 
@@ -3625,6 +3893,15 @@ HWND CreateChild(CatalogWindow &state, DWORD exStyle, const wchar_t *className, 
     return child;
 }
 
+void CreateStrip(CatalogWindow &state, ScrollStrip &strip, HWND target)
+{
+    strip.target = target;
+    strip.theme = &state.theme;
+    strip.window = CreateChild(state, 0, L"LntGetScrollStrip", L"", WS_CLIPSIBLINGS, 0);
+    if (strip.window)
+        SetWindowLongPtrW(strip.window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&strip));
+}
+
 void CreateChildren(CatalogWindow &state)
 {
     const DWORD button = WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW;
@@ -3639,8 +3916,12 @@ void CreateChildren(CatalogWindow &state)
     OriginalSearchProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(state.search, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(SearchProc)));
 
     state.cats = CreateChild(state, 0, L"LISTBOX", L"Categories",
-                             WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WS_CLIPSIBLINGS | LBS_OWNERDRAWFIXED | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                             WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WS_CLIPSIBLINGS | LBS_OWNERDRAWFIXED | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT |
+                                 LBS_DISABLENOSCROLL,
                              IdTree);
+    SetWindowLongPtrW(state.cats, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
+    OriginalCatsProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(state.cats, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(CatsProc)));
+    CreateStrip(state, state.catsStrip, state.cats);
     state.refresh = CreateChild(state, 0, L"BUTTON", L"Refresh", button, IdRefresh);
 
     state.list = CreateChild(state, 0, WC_LISTVIEWW, L"Packages",
@@ -3655,11 +3936,13 @@ void CreateChildren(CatalogWindow &state)
     ListView_InsertColumn(state.list, 0, &column);
     SetWindowLongPtrW(state.list, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
     OriginalListProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(state.list, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(ListProc)));
+    CreateStrip(state, state.listStrip, state.list);
 
     state.back = CreateChild(state, 0, L"BUTTON", L"Back", WS_TABSTOP | BS_OWNERDRAW, IdBack);
     state.info.theme = &state.theme;
     state.info.window = CreateChild(state, 0, L"LntGetInfoPane", L"", WS_VSCROLL | WS_CLIPSIBLINGS, IdInfo);
     SetWindowLongPtrW(state.info.window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state.info));
+    CreateStrip(state, state.info.strip, state.info.window);
 
     state.home = CreateChild(state, 0, L"LntGetHome", L"Home", WS_CLIPSIBLINGS, IdHomePage);
     SetWindowLongPtrW(state.home, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
@@ -3713,10 +3996,8 @@ LRESULT HandleNotify(CatalogWindow &state, LPARAM lParam)
         if (activate->iItem < 0 || static_cast<std::size_t>(activate->iItem) >= state.filtered.size())
             return 0;
         RECT item{};
-        RECT client{};
-        GetClientRect(state.list, &client);
         ListView_GetItemRect(state.list, activate->iItem, &item, LVIR_BOUNDS);
-        item.right = client.right;
+        item = RowRect(state, item);
         HDC dc = GetDC(state.list);
         const GuiPackage &package = state.catalog.packages[state.filtered[activate->iItem]];
         const RowParts parts = GetRowParts(state, dc, item, InstallLabel(state, package));
@@ -4193,6 +4474,7 @@ Status RunCatalogGui(SourceManager &source, const std::string &initialQuery)
         WNDPROC procedure;
     } Classes[] = {
         {L"LntGetInfoPane", InfoPaneProc},
+        {L"LntGetScrollStrip", StripProc},
         {L"LntGetDock", DockProc},
         {L"LntGetQueuePage", QueuePageProc},
         {L"LntGetHome", HomeProc},

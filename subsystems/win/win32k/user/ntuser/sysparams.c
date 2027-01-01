@@ -148,7 +148,6 @@ SpiUnscaleFromSystemDpi(INT Value)
 #define SPI_MIN_EFFECTIVE_WIDTH     1280
 #define SPI_MIN_EFFECTIVE_HEIGHT    1000
 
-static
 BOOLEAN
 SpiIsPortableChassis(VOID)
 {
@@ -556,6 +555,7 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.uiSystemDpi = SpiLoadSystemDpi();
     if (gpsi)
         gpsi->dmLogPixels = (USHORT)gspv.uiSystemDpi;
+    UserLoadMonitorDpis();
 
     /* Load mouse settings */
     gspv.caiMouse.FirstThreshold = SpiLoadMouse(VAL_MOUSE1, 6);
@@ -2612,7 +2612,16 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             return SpiGetInt(pvParam, &gspv.uiFontSmoothingType, fl);
 
         case SPI_SETFONTSMOOTHINGTYPE:
-            return SpiSetDWord(&gspv.uiFontSmoothingType, PtrToUlong(pvParam), KEY_DESKTOP, VAL_FONTSMOOTHINGTYPE, fl);
+        {
+            ULONG Type = PtrToUlong(pvParam);
+            if (Type > (FE_FONTSMOOTHINGSTANDARD | FE_FONTSMOOTHINGCLEARTYPE))
+            {
+                if (SpiCallerMayWrite(fl))
+                    EngSetLastError(ERROR_INVALID_PARAMETER);
+                return 0;
+            }
+            return SpiSetDWord(&gspv.uiFontSmoothingType, Type, KEY_DESKTOP, VAL_FONTSMOOTHINGTYPE, fl);
+        }
 
         case SPI_GETFONTSMOOTHINGCONTRAST:
             return SpiGetInt(pvParam, &gspv.uiFontSmoothingContrast, fl);
@@ -2636,7 +2645,17 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             return SpiGetInt(pvParam, &gspv.uiFontSmoothingOrientation, fl);
 
         case SPI_SETFONTSMOOTHINGORIENTATION:
-            return SpiSetDWord(&gspv.uiFontSmoothingOrientation, PtrToUlong(pvParam), KEY_DESKTOP, VAL_FONTSMOOTHINGORIENTATION, fl);
+        {
+            ULONG Orientation = PtrToUlong(pvParam);
+            if (Orientation > FE_FONTSMOOTHINGORIENTATIONRGB)
+            {
+                if (SpiCallerMayWrite(fl))
+                    EngSetLastError(ERROR_INVALID_PARAMETER);
+                return 0;
+            }
+            return SpiSetDWord(&gspv.uiFontSmoothingOrientation, Orientation, KEY_DESKTOP,
+                               VAL_FONTSMOOTHINGORIENTATION, fl);
+        }
 
         case SPI_GETWINARRANGING:
             return SpiGetInt(pvParam, &g_bWindowSnapEnabled, fl);

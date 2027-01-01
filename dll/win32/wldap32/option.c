@@ -111,7 +111,7 @@ ULONG CDECL ldap_get_optionA( LDAP *ld, int option, void *value )
         char *host;
 
         ret = ldap_get_optionW( ld, option, &hostW );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!ret && !hostW)
         {
             *(char **)value = NULL;
@@ -254,14 +254,14 @@ ULONG CDECL ldap_get_optionW( LDAP *ld, int option, void *value )
     case WLDAP32_LDAP_OPT_DESC:
     case WLDAP32_LDAP_OPT_ERROR_NUMBER:
     case WLDAP32_LDAP_OPT_PROTOCOL_VERSION:
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     case WLDAP32_LDAP_OPT_REFERRALS:
 #endif
     case WLDAP32_LDAP_OPT_SIZELIMIT:
     case WLDAP32_LDAP_OPT_TIMELIMIT:
         return map_error( ldap_get_option( CTX(ld), option, value ) );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WLDAP32_LDAP_OPT_REFERRALS:
     {
         int on;
@@ -279,7 +279,7 @@ ULONG CDECL ldap_get_optionW( LDAP *ld, int option, void *value )
         WCHAR *hostW;
         char *host;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!ld->ld_host)
         {
             *(WCHAR **)value = NULL;
@@ -503,7 +503,7 @@ static BOOL is_supported_server_ctrls( LDAP *ld, LDAPControl **ctrls )
     return supported == user_count;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static char *uri_without_ssl( const char *uri )
 {
     char *copy, *ret, *p, *tok, *next;
@@ -524,7 +524,7 @@ static char *uri_without_ssl( const char *uri )
         if ((next = strchr( tok, ' ' ))) *next++ = 0;
         if (!_strnicmp( tok, "ldaps://", 8 ) && !ldap_url_parse( tok, &desc ))
         {
-            keep = desc->lud_port == LDAPS_PORT;
+            keep = is_secure_port( desc->lud_port );
             ldap_free_urldesc( desc );
         }
         if (p != ret) *p++ = ' ';
@@ -656,13 +656,16 @@ ULONG CDECL ldap_set_optionW( LDAP *ld, int option, void *value )
         if (turn_on)
             new_uri = strreplace( uri, "ldap://", "ldaps://" );
         else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             new_uri = uri_without_ssl( uri );
 #else
             new_uri = strreplace( uri, "ldaps://", "ldap://" );
 #endif
 
         ret = map_error( ldap_set_option( CTX(ld), LDAP_OPT_URI, new_uri ) );
+#ifdef __LIBERNT__
+        if (ret == WLDAP32_LDAP_SUCCESS) SECURE(ld) = turn_on;
+#endif
         ldap_memfree(uri);
         free(new_uri);
         return ret;
@@ -672,13 +675,25 @@ ULONG CDECL ldap_set_optionW( LDAP *ld, int option, void *value )
     {
         WCHAR **hostW = value;
         char *host;
+#ifdef __LIBERNT__
+        char *url;
+#endif
 
         host = strWtoU( *hostW );
         if (!host) return WLDAP32_LDAP_NO_MEMORY;
 
+#ifdef __LIBERNT__
+        url = urlify_hostnames( SECURE(ld) ? "ldaps://" : "ldap://", host, PORT(ld) );
+        free( host );
+        if (!url) return WLDAP32_LDAP_NO_MEMORY;
+
+        ret = ldap_set_option( CTX(ld), LDAP_OPT_URI, url );
+        free( url );
+#else
         ret = ldap_set_option( CTX(ld), LDAP_OPT_HOST_NAME, host );
         free( host );
-#ifdef __REACTOS__
+#endif
+#ifdef __LIBERNT__
         if (!ret)
         {
             WCHAR *copy = wcsdup( *hostW );

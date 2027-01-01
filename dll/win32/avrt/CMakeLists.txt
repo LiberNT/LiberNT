@@ -9,4 +9,4 @@ list(APPEND SOURCE
 add_library(avrt MODULE ${SOURCE})
 set_module_type(avrt win32dll)
 add_importlibs(avrt msvcrt kernel32 ntdll)
-add_cd_file(TARGET avrt DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET avrt DESTINATION libernt/system32 FOR all)

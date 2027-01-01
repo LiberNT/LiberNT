@@ -55,6 +55,7 @@ BOOL APIENTRY IntDdeGetMessageHook(PMSG,LONG_PTR);
 
 NTSTATUS NTAPI InitThreadCallback(PETHREAD Thread);
 VOID UserSyncWow64ClientInfo(PTHREADINFO pti);
+VOID UserSetMessageSource(_In_ PTHREADINFO pti, _In_ INPUT_MESSAGE_SOURCE Source);
 
 /*************** WINSTA.C ***************/
 
@@ -114,8 +115,6 @@ UserSystemParametersInfo(
   PVOID pvParam,
   UINT fWinIni);
 
-VOID FASTCALL IntSetWindowState(PWND, UINT);
-VOID FASTCALL IntClearWindowState(PWND, UINT);
 BOOLEAN FASTCALL IntIsThreadInCurrentSession(PETHREAD);
 BOOLEAN FASTCALL IntIsGuiThreadIdInOtherSession(HANDLE);
 PTHREADINFO FASTCALL IntTID2PTI(HANDLE);
@@ -154,6 +153,7 @@ BOOL FASTCALL UserDestroyMenu(HMENU hMenu);
 VOID FASTCALL DefWndDoSizeMove(PWND pwnd, WORD wParam);
 LRESULT NC_DoNCPaint(PWND,HDC,INT);
 void FASTCALL NC_GetSysPopupPos(PWND, RECT *);
+VOID FASTCALL NC_GetSysMenuButtonRect(PWND Wnd, RECT *Rect);
 LRESULT NC_HandleNCActivate( PWND Wnd, WPARAM wParam, LPARAM lParam );
 LRESULT NC_HandleNCCalcSize( PWND wnd, WPARAM wparam, RECTL *winRect, BOOL Suspended );
 VOID NC_DrawFrame(PWND pWnd, HDC hDC, RECT *CurrentRect, BOOL Active, DWORD Style, DWORD ExStyle);
@@ -187,11 +187,13 @@ BOOL FASTCALL IntLayeredDraw(PWND pWnd);
 PWND FASTCALL IntLayeredGetAside(PWND pWnd);
 BOOL FASTCALL IntLayeredPrintAside(PWND pWnd, HDC hdcDest, const RECTL *Part);
 BOOL FASTCALL IntLayeredMergePrint(PWND pWnd);
+VOID FASTCALL IntLayeredKeepPicture(PWND pWnd, PSURFACE psurf);
+VOID FASTCALL IntLayeredRestorePictures(VOID);
 VOID FASTCALL IntLayeredPaintBegin(PWND pWnd);
 VOID FASTCALL IntLayeredPaintEnd(HWND hWnd);
 VOID FASTCALL IntLayeredOnWindowDestroy(PWND pWnd);
 VOID FASTCALL IntLayeredOnStyleChange(PWND pWnd);
-BOOL FASTCALL IntLayeredIsInputTransparent(PWND pWnd);
+BOOL FASTCALL IntLayeredIsInputTransparent(PWND pWnd, LONG x, LONG y);
 
 /************** INPUT CONTEXT **************/
 

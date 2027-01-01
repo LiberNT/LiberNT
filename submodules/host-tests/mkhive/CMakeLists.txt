@@ -3,7 +3,7 @@
 # PURPOSE:     Registry hive maker host-test build configuration
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-set(MKHIVE_ROOT ${REACTOS_HOST_SOURCE_ROOT})
+set(MKHIVE_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
 set(MKHIVE_HOST_INCLUDE ${MKHIVE_ROOT}/sdk/include/host)
 
 set(MKHIVE_UNICODE_SOURCES
@@ -90,7 +90,7 @@ set(MKHIVE_UNICODE_SOURCES
     wctype.c)
 list(TRANSFORM MKHIVE_UNICODE_SOURCES PREPEND ${MKHIVE_ROOT}/sdk/tools/unicode/)
 add_library(mkhive_unicode STATIC ${MKHIVE_UNICODE_SOURCES})
-target_compile_definitions(mkhive_unicode PRIVATE DECLSPEC_HIDDEN= TARGET_amd64 __REACTOS__)
+target_compile_definitions(mkhive_unicode PRIVATE DECLSPEC_HIDDEN= TARGET_amd64 __LIBERNT__)
 target_include_directories(mkhive_unicode PRIVATE ${MKHIVE_ROOT}/sdk/tools/unicode ${MKHIVE_HOST_INCLUDE})
 target_compile_options(mkhive_unicode PRIVATE -g -std=gnu99 -w)
 
@@ -104,12 +104,13 @@ add_library(mkhive_inflib STATIC
     ${MKHIVE_INFLIB}/infhostput.c
     ${MKHIVE_INFLIB}/infhostrtl.c)
 target_compile_definitions(mkhive_inflib PRIVATE
-    INFLIB_HOST TARGET_amd64 _CRT_SECURE_NO_WARNINGS __NO_CTYPE_INLINES __REACTOS__)
+    INFLIB_HOST TARGET_amd64 _CRT_SECURE_NO_WARNINGS __NO_CTYPE_INLINES __LIBERNT__)
 target_include_directories(mkhive_inflib PRIVATE ${MKHIVE_INFLIB} ${MKHIVE_HOST_INCLUDE})
 target_compile_options(mkhive_inflib PRIVATE -g -std=gnu99 -fshort-wchar -w)
 
 set(MKHIVE_CMLIB ${MKHIVE_ROOT}/sdk/lib/cmlib)
 add_library(mkhive_cmlib STATIC
+    ${MKHIVE_CMLIB}/cmbigvalue.c
     ${MKHIVE_CMLIB}/cmcheck.c
     ${MKHIVE_CMLIB}/cmheal.c
     ${MKHIVE_CMLIB}/cmindex.c
@@ -125,7 +126,7 @@ add_library(mkhive_cmlib STATIC
     ${MKHIVE_CMLIB}/hivesum.c
     ${MKHIVE_CMLIB}/hivewrt.c)
 target_compile_definitions(mkhive_cmlib PRIVATE
-    CMLIB_HOST NASSERT NTDDI_VERSION=0x0A000010 TARGET_amd64 _NTSYSTEM_ __NO_CTYPE_INLINES __REACTOS__)
+    CMLIB_HOST NASSERT NTDDI_VERSION=0x0A000010 TARGET_amd64 _NTSYSTEM_ __NO_CTYPE_INLINES __LIBERNT__)
 target_include_directories(mkhive_cmlib PRIVATE ${MKHIVE_CMLIB} ${MKHIVE_HOST_INCLUDE})
 target_compile_options(mkhive_cmlib PRIVATE -g -std=gnu99 -fshort-wchar -Wno-multichar -w)
 
@@ -137,7 +138,7 @@ add_executable(mkhive_tool
     ${MKHIVE_SOURCE_DIR}/reginf.c
     ${MKHIVE_SOURCE_DIR}/registry.c
     ${MKHIVE_SOURCE_DIR}/rtl.c)
-target_compile_definitions(mkhive_tool PRIVATE MKHIVE_HOST TARGET_amd64 __REACTOS__)
+target_compile_definitions(mkhive_tool PRIVATE MKHIVE_HOST TARGET_amd64 __LIBERNT__)
 target_include_directories(mkhive_tool PRIVATE
     ${MKHIVE_SOURCE_DIR} ${MKHIVE_ROOT}/sdk/lib/rtl ${MKHIVE_HOST_INCLUDE} ${MKHIVE_CMLIB} ${MKHIVE_INFLIB})
 target_compile_options(mkhive_tool PRIVATE -g -std=gnu99 -fshort-wchar -w)

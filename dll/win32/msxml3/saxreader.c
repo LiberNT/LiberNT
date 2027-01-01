@@ -473,7 +473,7 @@ struct saxreader
     int max_element_depth;
     BSTR empty_bstr;
     MSXML_VERSION version;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ISAXLocator ISAXLocator_iface;
     struct saxlocator *locator;
     int line;
@@ -818,7 +818,7 @@ struct input_buffer
     struct encoded_buffer raw;
     enum xmlencoding encoding;
     bool switched_encoding;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     bool bom;
     bool attvalue;
     bool after_high;
@@ -918,8 +918,9 @@ struct saxlocator
 
     ISequentialStream *stream;
     bool eos;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     bool duplicate_attribute;
+    bool text_has_reference;
     bool error_position_set;
     struct text_position error_position;
 #endif
@@ -1555,7 +1556,7 @@ static const struct IVBSAXAttributesVtbl ivbsaxattributes_vtbl =
 static HRESULT WINAPI isaxattributes_QueryInterface(ISAXAttributes *iface, REFIID riid, void **obj)
 {
     struct saxlocator *locator = impl_from_ISAXAttributes(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     MSXML_VERSION version = locator->saxreader->version;
 
     if (IsEqualGUID(riid, &IID_ISAXLocator) && version < MSXML4)
@@ -1762,7 +1763,7 @@ static HRESULT WINAPI isaxattributes_getValueFromQName(ISAXAttributes *iface,
     TRACE("%p, %s, %d, %p, %p.\n", iface, debugstr_w(name), name_length, value, length);
 
     if (!name)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return locator->saxreader->version == MSXML4 ? E_INVALIDARG : E_POINTER;
 #else
         return E_POINTER;
@@ -2301,7 +2302,7 @@ static void saxreader_shrink(struct saxlocator *locator)
         size = buffer->written - buffer->cur * sizeof(WCHAR);
         if (size)
             memmove(buffer->data, (WCHAR *)buffer->data + buffer->cur, size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         *(WCHAR *)(buffer->data + size) = 0;
 #endif
 
@@ -2335,7 +2336,7 @@ static void saxreader_update_position(struct saxlocator *locator, WCHAR ch)
 {
     struct input_buffer *input = &locator->buffer;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (input->attvalue)
     {
         if (ch == '\n')
@@ -2401,7 +2402,7 @@ static void saxreader_string_append(struct saxlocator *locator, struct string_bu
     buffer->count += len;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static bool saxreader_valid_input_char(struct input_buffer *input, WCHAR ch)
 {
     bool after_high = input->after_high;
@@ -2428,7 +2429,7 @@ static void saxreader_skip(struct saxlocator *locator, int n)
 
     while (locator->status == S_OK && (ch = *saxreader_get_ptr(locator)) && n--)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!saxreader_valid_input_char(input, ch))
         {
             saxreader_set_error(locator, E_SAX_BADCHARDATA);
@@ -3237,7 +3238,7 @@ static void saxlocator_enddtd(struct saxlocator *locator)
     locator->status = saxlocator_callback_result(locator, hr);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void saxlocator_extension_endtag(struct saxlocator *locator)
 {
     struct saxextensionhandler_iface *handler = saxreader_get_extensionhandler(locator->saxreader);
@@ -3416,7 +3417,7 @@ static void saxreader_parse_encdecl(struct saxlocator *locator, const struct par
 
     /* Switch encoding only in UTF-8 -> mbtowc-able direction. */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (locator->buffer.encoding == XML_ENCODING_UTF8 && locator->buffer.bom &&
             locator->saxreader->version < MSXML4 && !wcsicmp(value, L"UTF-16"))
         return saxreader_set_error(locator, E_SAX_INVALIDSWITCH);
@@ -3919,7 +3920,7 @@ static void saxreader_add_attribute(struct saxlocator *locator, const struct par
         return;
 
     if (saxreader_has_attribute(locator, name->qname))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         locator->duplicate_attribute = true;
         return;
@@ -4145,7 +4146,7 @@ static void saxreader_stringify_entity(struct saxlocator *locator, struct string
 
 /* [10] AttValue ::= '"' ([^<&"] | Reference)* '"'
         |  "'" ([^<&'] | Reference)* "'" */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BSTR saxreader_parse_attvalue_eof(struct saxlocator *locator, HRESULT eof_error)
 #else
 static BSTR saxreader_parse_attvalue(struct saxlocator *locator)
@@ -4166,7 +4167,7 @@ static BSTR saxreader_parse_attvalue(struct saxlocator *locator)
 
     /* All references are resolved */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     locator->buffer.attvalue = locator->saxreader->version < MSXML4;
 #endif
     while (locator->status == S_OK)
@@ -4225,7 +4226,7 @@ static BSTR saxreader_parse_attvalue(struct saxlocator *locator)
                 ch = *saxreader_get_ptr_noread(locator);
                 if (!ch)
                 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     saxreader_set_error(locator, eof_error);
 #else
                     saxreader_set_error(locator, E_SAX_BADCHARINSTRING);
@@ -4238,14 +4239,14 @@ static BSTR saxreader_parse_attvalue(struct saxlocator *locator)
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     locator->buffer.attvalue = false;
 #endif
     if (locator->status != S_OK) return NULL;
 
     return saxreader_string_to_bstr(locator, &buffer);
 }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BSTR saxreader_parse_attvalue(struct saxlocator *locator)
 {
     return saxreader_parse_attvalue_eof(locator, E_SAX_BADCHARINSTRING);
@@ -4277,7 +4278,7 @@ static void saxreader_parse_attribute(struct saxlocator *locator, struct element
     if (!saxreader_cmp(locator, L"="))
         saxreader_set_error(locator, E_SAX_MISSINGEQUALS);
     saxreader_skipspaces(locator);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     value = saxreader_parse_attvalue_eof(locator, E_SAX_UNCLOSEDSTRING);
 #else
     value = saxreader_parse_attvalue(locator);
@@ -4398,7 +4399,7 @@ static void saxreader_parse_starttag(struct saxlocator *locator)
     struct element *element;
     struct parsed_name name;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!*saxreader_get_ptr(locator))
         return saxreader_set_error(locator, E_SAX_MISSINGROOT);
 
@@ -4426,7 +4427,7 @@ static void saxreader_parse_starttag(struct saxlocator *locator)
     {
         saxreader_skipspaces(locator);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!*saxreader_get_ptr(locator))
         {
             saxreader_set_error(locator, E_SAX_UNCLOSEDSTARTTAG);
@@ -4449,7 +4450,7 @@ static void saxreader_parse_starttag(struct saxlocator *locator)
         saxreader_parse_attribute(locator, element);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (locator->duplicate_attribute)
     {
         locator->duplicate_attribute = false;
@@ -4500,7 +4501,7 @@ static void saxreader_parse_endtag(struct saxlocator *locator)
     {
         element = LIST_ENTRY(list_head(&locator->elements), struct element, entry);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!wcscmp(element->name.qname, name.qname))
         {
             saxlocator_extension_endtag(locator);
@@ -4511,7 +4512,7 @@ static void saxreader_parse_endtag(struct saxlocator *locator)
             saxlocator_end_element(locator, &position, element);
 #endif
         else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             hr = E_SAX_ENDTAGMISMATCH;
             locator->error_position = position;
@@ -4620,7 +4621,7 @@ static void saxreader_parse_comment(struct saxlocator *locator)
         }
         else
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (locator->saxreader->features & NormalizeLineBreaks && saxreader_has_handler(locator, SAXExtensionHandler)
                     && (saxreader_cmp(locator, L"\r\n") || saxreader_cmp(locator, L"\r")))
             {
@@ -4663,7 +4664,7 @@ static void saxreader_parse_comment(struct saxlocator *locator)
     }
 
     free(buffer.data);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     saxreader_set_error(locator, E_SAX_UNCLOSEDCOMMENT);
 #else
     saxreader_set_error(locator, E_SAX_UNEXPECTED_EOF);
@@ -4747,6 +4748,9 @@ static void saxreader_parse_reference(struct saxlocator *locator)
     if (saxreader_peek(locator, L"&#", 2))
     {
         saxreader_parse_charref(locator, &buffer, &position);
+#ifdef __LIBERNT__
+        locator->text_has_reference = true;
+#endif
         str = saxreader_string_to_bstr(locator, &buffer);
         saxlocator_characters(locator, &position, str);
     }
@@ -4757,7 +4761,7 @@ static void saxreader_parse_reference(struct saxlocator *locator)
         position = locator->buffer.position;
 
         saxreader_parse_name(locator, &str);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!*saxreader_get_ptr(locator))
             saxreader_set_error(locator, E_SAX_UNEXPECTED_EOF);
         else
@@ -4841,7 +4845,7 @@ static void saxreader_parse_characters_newparser(struct saxlocator *locator, str
     if (ctxt->ch == '\r')
     {
         bool move_position = false;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         struct text_position block_position = locator->buffer.position;
 #endif
 
@@ -4854,7 +4858,7 @@ static void saxreader_parse_characters_newparser(struct saxlocator *locator, str
 
         /* Flush current block first, then new line separately */
         chars = saxreader_string_to_bstr(locator, &ctxt->buffer);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         saxlocator_characters(locator, &block_position, chars);
 #else
         saxlocator_characters(locator, &ctxt->position, chars);
@@ -4941,7 +4945,7 @@ static void saxreader_parse_chardata(struct saxlocator *locator)
     }
 
     free(context.buffer.data);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     saxreader_set_error(locator, E_SAX_UNCLOSEDTAG);
 #else
     saxreader_set_error(locator, E_SAX_UNEXPECTED_EOF);
@@ -6128,7 +6132,7 @@ static void saxreader_detect_encoding(struct saxlocator *locator, bool force_utf
     raw->written = read;
 
     encoding = force_utf16 ? XML_ENCODING_UTF16LE : saxreader_match_encoding(raw->data, read, &bom);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (locator->saxreader->version == MSXML4 &&
             (encoding == XML_ENCODING_UCS4BE || encoding == XML_ENCODING_UCS4LE))
         encoding = XML_ENCODING_UTF8;
@@ -6143,7 +6147,7 @@ static void saxreader_detect_encoding(struct saxlocator *locator, bool force_utf
     locator->buffer.encoding = encoding;
     locator->buffer.converter = convert_get_converter(encoding);
     locator->buffer.code_page = convert_get_codepage(encoding);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     locator->buffer.bom = bom != 0;
 #endif
 
@@ -6169,7 +6173,18 @@ static void saxreader_detect_encoding(struct saxlocator *locator, bool force_utf
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+bool saxreader_take_text_reference(ISAXXMLReader *iface)
+{
+    struct saxlocator *locator = impl_from_ISAXXMLReader(iface)->locator;
+
+    if (!locator || !locator->text_has_reference)
+        return false;
+
+    locator->text_has_reference = false;
+    return true;
+}
+
 void saxreader_get_error_position(ISAXXMLReader *iface, int *line, int *column)
 {
     struct saxreader *reader = impl_from_ISAXXMLReader(iface);
@@ -6188,7 +6203,7 @@ static HRESULT saxreader_parse_stream(struct saxreader *reader, ISequentialStrea
     if (FAILED(hr = saxlocator_create(reader, stream, vbInterface, &locator)))
         return hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     reader->locator = locator;
     reader->error_line = 0;
     reader->error_column = 0;
@@ -6198,7 +6213,7 @@ static HRESULT saxreader_parse_stream(struct saxreader *reader, ISequentialStrea
     {
         if (locator->status != S_OK)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             reader->error_line = locator->error_position_set ? locator->error_position.line : locator->buffer.position.line;
             reader->error_column = locator->error_position_set ? locator->error_position.column : locator->buffer.position.column;
 #endif
@@ -6249,7 +6264,7 @@ static HRESULT saxreader_parse_stream(struct saxreader *reader, ISequentialStrea
 
                 if (locator->state == SAX_PARSER_EPILOG)
                 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     if (saxreader_peek(locator, L"<!DOCTYPE", 9))
                     {
                         saxreader_set_error(locator, E_SAX_DOCTYPE_OUTSIDE_PROLOG);
@@ -6335,7 +6350,7 @@ static HRESULT saxreader_parse_stream(struct saxreader *reader, ISequentialStrea
     }
 
     hr = locator->status;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     reader->line = locator->line;
     reader->column = locator->column;
     reader->locator = NULL;
@@ -6659,7 +6674,7 @@ static HRESULT saxreader_get_property(const struct saxreader *reader, const WCHA
     if (!wcscmp(prop, L"xmldecl-standalone"))
     {
         V_VT(value) = VT_BSTR;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return return_bstr(reader->xmldecl_standalone, &V_BSTR(value));
 #else
         return return_bstr(reader->xmldecl_encoding, &V_BSTR(value));
@@ -6680,7 +6695,7 @@ static HRESULT saxreader_get_property(const struct saxreader *reader, const WCHA
         return S_OK;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!wcscmp(prop, L"charset"))
     {
         V_VT(value) = VT_BSTR;
@@ -6702,7 +6717,7 @@ static HRESULT WINAPI saxxmlreader_QueryInterface(IVBSAXXMLReader *iface, REFIID
 
     *obj = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (reader->no_dispatch && (IsEqualGUID(riid, &IID_IDispatch) ||
             IsEqualGUID(riid, &IID_IDispatchEx) || IsEqualGUID(riid, &IID_IVBSAXXMLReader)))
         return E_NOINTERFACE;
@@ -6722,7 +6737,7 @@ static HRESULT WINAPI saxxmlreader_QueryInterface(IVBSAXXMLReader *iface, REFIID
     {
         *obj = &reader->ISAXXMLReaderExtension_iface;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualGUID(riid, &IID_ISAXLocator) && reader->version >= MSXML4)
     {
         *obj = &reader->ISAXLocator_iface;
@@ -7008,13 +7023,13 @@ static HRESULT WINAPI isaxxmlreader_putFeature(ISAXXMLReader *iface, const WCHAR
 
     if (feature == NormalizeLineBreaks && reader->version >= MSXML4)
         return E_INVALIDARG;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (feature == ExhaustiveErrors && reader->version < MSXML4)
         return E_INVALIDARG;
 #endif
 
     /* accepted cases */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((feature == ExhaustiveErrors && (value == VARIANT_FALSE || reader->version >= MSXML4)) ||
 #else
     if ((feature == ExhaustiveErrors && value == VARIANT_FALSE) ||
@@ -7172,7 +7187,7 @@ static const struct ISAXXMLReaderVtbl saxxmlreadervtbl =
     isaxxmlreader_parseURL
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline struct saxreader *impl_reader_from_ISAXLocator(ISAXLocator *iface)
 {
     return CONTAINING_RECORD(iface, struct saxreader, ISAXLocator_iface);
@@ -7323,7 +7338,7 @@ static HRESULT saxreader_create(MSXML_VERSION version, struct saxreader **reader
     object->version = version;
     object->empty_bstr = SysAllocString(L"");
     object->max_element_depth = version > MSXML3 ? 256 : 5000;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     object->ISAXLocator_iface.lpVtbl = &saxreader_locator_vtbl;
     object->line = version < MSXML4 ? 0 : 1;
 #endif
@@ -7352,7 +7367,7 @@ HRESULT SAXXMLReader_create(MSXML_VERSION version, void **obj)
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT SAXXMLReader_create_iid(MSXML_VERSION version, REFIID riid, void **obj)
 {
     struct saxreader *reader;

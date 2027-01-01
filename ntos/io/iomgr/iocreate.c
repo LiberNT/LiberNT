@@ -36,6 +36,7 @@ IopCheckBackupRestorePrivilege(
         AccessState->PreviouslyGrantedAccess |=
             AccessState->RemainingDesiredAccess & Backup;
         AccessState->RemainingDesiredAccess &= ~Backup;
+        AccessState->Flags |= TOKEN_HAS_BACKUP_PRIVILEGE;
         Granted = TRUE;
     }
 
@@ -44,6 +45,7 @@ IopCheckBackupRestorePrivilege(
         AccessState->PreviouslyGrantedAccess |=
             AccessState->RemainingDesiredAccess & Restore;
         AccessState->RemainingDesiredAccess &= ~Restore;
+        AccessState->Flags |= TOKEN_HAS_RESTORE_PRIVILEGE;
         Granted = TRUE;
     }
 
@@ -657,7 +659,10 @@ NtCreateNamedPipeFile(
         Parameters.TimeoutSpecified = TRUE;
     }
 
-    if (NamedPipeType > FILE_PIPE_MESSAGE_TYPE) return STATUS_INVALID_PARAMETER;
+    if (NamedPipeType & ~(FILE_PIPE_MESSAGE_TYPE | FILE_PIPE_REJECT_REMOTE_CLIENTS))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
     if (ReadMode > FILE_PIPE_MESSAGE_MODE) return STATUS_INVALID_PARAMETER;
     if (CompletionMode > FILE_PIPE_COMPLETE_OPERATION)
     {
@@ -675,7 +680,8 @@ NtCreateNamedPipeFile(
         return STATUS_INVALID_PARAMETER;
     }
 
-    Parameters.NamedPipeType = NamedPipeType;
+    /* TODO: FILE_PIPE_REJECT_REMOTE_CLIENTS is dropped; no remote client reaches a pipe yet */
+    Parameters.NamedPipeType = NamedPipeType & FILE_PIPE_MESSAGE_TYPE;
     Parameters.ReadMode = ReadMode;
     Parameters.CompletionMode = CompletionMode;
     Parameters.MaximumInstances = MaximumInstances;

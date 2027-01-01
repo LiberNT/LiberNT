@@ -1,424 +1,414 @@
 /*
- * COPYRIGHT:         See COPYING in the top level directory
- * PROJECT:           ReactOS system libraries
- * PURPOSE:           Security manager
- * FILE:              lib/rtl/sid.c
- * PROGRAMER:         David Welch <welch@cwcom.net>
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Security identifiers
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* INCLUDES *****************************************************************/
-
 #include <rtl.h>
+
 #define NDEBUG
 #include <debug.h>
 
 #define TAG_SID 'diSp'
+#define RTLP_SID_REVISION_MASK 0xF
+#define RTLP_SID_LARGE_AUTHORITY_CHARS 14
+#define RTLP_MAX_DIGITS 20
+#define RTLP_SID_CHARS (sizeof("S-1-0x") - 1 + 12 + SID_MAX_SUB_AUTHORITIES * (sizeof("-4294967295") - 1))
 
-/* FUNCTIONS ***************************************************************/
+C_ASSERT(FIELD_OFFSET(SID, SubAuthority) == 8);
+C_ASSERT(SID_MAX_SUB_AUTHORITIES == 15);
+
+static
+ULONG
+RtlpSidSize(
+    _In_ ULONG SubAuthorityCount)
+{
+    return FIELD_OFFSET(SID, SubAuthority) + SubAuthorityCount * sizeof(ULONG);
+}
 
 BOOLEAN
 NTAPI
-RtlValidSid(IN PSID Sid_)
+RtlValidSid(
+    _In_ PSID Sid)
 {
-    PISID Sid = Sid_;
-    PAGED_CODE_RTL();
+    BOOLEAN Valid;
 
-    /* Use SEH in case any pointer is invalid */
+    if (Sid == NULL)
+        return FALSE;
+
     _SEH2_TRY
     {
-        /* Validate the revision and subauthority count */
-        if (!Sid ||
-            ((Sid->Revision & 0xF) != SID_REVISION) ||
-            (Sid->SubAuthorityCount > SID_MAX_SUB_AUTHORITIES))
-        {
-            /* It's not, fail */
-            _SEH2_YIELD(return FALSE);
-        }
+        Valid = (((PISID)Sid)->Revision & RTLP_SID_REVISION_MASK) == SID_REVISION &&
+                ((PISID)Sid)->SubAuthorityCount <= SID_MAX_SUB_AUTHORITIES;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        /* Access violation, SID is not valid */
-        _SEH2_YIELD(return FALSE);
+        Valid = FALSE;
     }
     _SEH2_END;
 
-    /* All good */
-    return TRUE;
+    return Valid;
 }
 
-/*
- * @implemented
- */
 ULONG
 NTAPI
-RtlLengthRequiredSid(IN ULONG SubAuthorityCount)
+RtlLengthRequiredSid(
+    _In_ ULONG SubAuthorityCount)
 {
-    PAGED_CODE_RTL();
-
-    /* Return the required length */
-    return (ULONG)FIELD_OFFSET(SID,
-                               SubAuthority[SubAuthorityCount]);
+    if (SubAuthorityCount > (MAXULONG - FIELD_OFFSET(SID, SubAuthority)) / sizeof(ULONG))
+        return MAXULONG;
+    return RtlpSidSize(SubAuthorityCount);
 }
 
-/*
- * @implemented
- */
+ULONG
+NTAPI
+RtlLengthSid(
+    _In_ PSID Sid)
+{
+    return RtlpSidSize(((PISID)Sid)->SubAuthorityCount);
+}
+
 NTSTATUS
 NTAPI
-RtlInitializeSid(IN PSID Sid_,
-                 IN PSID_IDENTIFIER_AUTHORITY IdentifierAuthority,
-                 IN UCHAR SubAuthorityCount)
+RtlInitializeSid(
+    _Out_ PSID Sid,
+    _In_ PSID_IDENTIFIER_AUTHORITY IdentifierAuthority,
+    _In_ UCHAR SubAuthorityCount)
 {
-    PISID Sid = Sid_;
-    PAGED_CODE_RTL();
+    PISID Header = Sid;
 
     if (SubAuthorityCount > SID_MAX_SUB_AUTHORITIES)
         return STATUS_INVALID_PARAMETER;
 
-    /* Fill out the header */
-    Sid->Revision = SID_REVISION;
-    Sid->SubAuthorityCount = SubAuthorityCount;
-    Sid->IdentifierAuthority = *IdentifierAuthority;
-
-    /* All good */
+    Header->Revision = SID_REVISION;
+    Header->SubAuthorityCount = SubAuthorityCount;
+    Header->IdentifierAuthority = *IdentifierAuthority;
     return STATUS_SUCCESS;
 }
 
-/*
- * @implemented
- */
+NTSTATUS
+__cdecl
+RtlInitializeSidEx(
+    _Out_writes_bytes_(SECURITY_SID_SIZE(SubAuthorityCount)) PSID Sid,
+    _In_ PSID_IDENTIFIER_AUTHORITY IdentifierAuthority,
+    _In_ UCHAR SubAuthorityCount,
+    ...)
+{
+    NTSTATUS Status;
+    va_list Arguments;
+    ULONG Index;
+
+    Status = RtlInitializeSid(Sid, IdentifierAuthority, SubAuthorityCount);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wvarargs"
+#endif
+    va_start(Arguments, SubAuthorityCount);
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+    for (Index = 0; Index < SubAuthorityCount; Index++)
+        ((PISID)Sid)->SubAuthority[Index] = va_arg(Arguments, ULONG);
+    va_end(Arguments);
+    return STATUS_SUCCESS;
+}
+
 PULONG
 NTAPI
-RtlSubAuthoritySid(IN PSID Sid_,
-                   IN ULONG SubAuthority)
+RtlSubAuthoritySid(
+    _In_ PSID Sid,
+    _In_ ULONG SubAuthority)
 {
-    PISID Sid = Sid_;
-    PAGED_CODE_RTL();
-
-    /* Return the offset */
-    return (PULONG)&Sid->SubAuthority[SubAuthority];
+    return &((PISID)Sid)->SubAuthority[SubAuthority];
 }
 
-/*
- * @implemented
- */
 PUCHAR
 NTAPI
-RtlSubAuthorityCountSid(IN PSID Sid_)
+RtlSubAuthorityCountSid(
+    _In_ PSID Sid)
 {
-    PISID Sid =  Sid_;
-    PAGED_CODE_RTL();
-
-    /* Return the offset to the count */
-    return &Sid->SubAuthorityCount;
+    return &((PISID)Sid)->SubAuthorityCount;
 }
 
-/*
- * @implemented
- */
 PSID_IDENTIFIER_AUTHORITY
 NTAPI
-RtlIdentifierAuthoritySid(IN PSID Sid_)
+RtlIdentifierAuthoritySid(
+    _In_ PSID Sid)
 {
-    PISID Sid =  Sid_;
-    PAGED_CODE_RTL();
-
-    /* Return the offset to the identifier authority */
-    return &Sid->IdentifierAuthority;
+    return &((PISID)Sid)->IdentifierAuthority;
 }
 
-/*
- * @implemented
- */
+static
+BOOLEAN
+RtlpSameSidShape(
+    _In_ PISID First,
+    _In_ PISID Second)
+{
+    return First->Revision == Second->Revision &&
+           First->SubAuthorityCount == Second->SubAuthorityCount;
+}
+
 BOOLEAN
 NTAPI
-RtlEqualSid(IN PSID Sid1_,
-            IN PSID Sid2_)
+RtlEqualSid(
+    _In_ PSID Sid1,
+    _In_ PSID Sid2)
 {
-    PISID Sid1 = Sid1_, Sid2 = Sid2_;
-    PAGED_CODE_RTL();
-
-    /* Quick compare of the revision and the count */
-    if (*(PUSHORT)&Sid1->Revision != *(PUSHORT)&Sid2->Revision) return FALSE;
-
-    /* Get the length and compare it the long way */
-    return (RtlCompareMemory(Sid1, Sid2, RtlLengthSid(Sid1)) == RtlLengthSid(Sid1)) ? TRUE : FALSE;
+    return RtlpSameSidShape(Sid1, Sid2) && RtlEqualMemory(Sid1, Sid2, RtlLengthSid(Sid1));
 }
 
-/*
- * @implemented
- */
-ULONG
+BOOLEAN
 NTAPI
-RtlLengthSid(IN PSID Sid_)
+RtlEqualPrefixSid(
+    _In_ PSID Sid1,
+    _In_ PSID Sid2)
 {
-    PISID Sid = Sid_;
-    PAGED_CODE_RTL();
+    ULONG Count = ((PISID)Sid1)->SubAuthorityCount;
 
-    /* The offset to the last index + 1 (since it's a count) is the length */
-    return (ULONG)FIELD_OFFSET(SID,
-                               SubAuthority[Sid->SubAuthorityCount]);
+    return RtlpSameSidShape(Sid1, Sid2) && RtlEqualMemory(Sid1, Sid2, RtlpSidSize(Count ? Count - 1 : 0));
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlCopySid(IN ULONG BufferLength,
-           IN PSID Dest,
-           IN PSID Src)
+RtlCopySid(
+    _In_ ULONG BufferLength,
+    _Out_writes_bytes_(BufferLength) PSID Dest,
+    _In_ PSID Src)
 {
-    ULONG SidLength;
-    PAGED_CODE_RTL();
+    ULONG Length = RtlLengthSid(Src);
 
-    /* Make sure the buffer is large enough*/
-    SidLength = RtlLengthSid(Src);
-    if (SidLength > BufferLength) return STATUS_BUFFER_TOO_SMALL;
+    if (Length > BufferLength)
+        return STATUS_BUFFER_TOO_SMALL;
 
-    /* And then copy the SID */
-    RtlMoveMemory(Dest, Src, SidLength);
+    RtlMoveMemory(Dest, Src, Length);
     return STATUS_SUCCESS;
 }
 
-/*
- * @implemented
- */
-PVOID
-NTAPI
-RtlFreeSid(IN PSID Sid)
-{
-    PAGED_CODE_RTL();
-
-    /* Free the SID and always return NULL */
-    RtlpFreeMemory(Sid, TAG_SID);
-    return NULL;
-}
-
-/*
- * @implemented
- */
-BOOLEAN
-NTAPI
-RtlEqualPrefixSid(IN PSID Sid1_,
-                  IN PSID Sid2_)
-{
-    PISID Sid1 = Sid1_, Sid2 = Sid2_;
-    ULONG i;
-    PAGED_CODE_RTL();
-
-    /* Revisions have to match */
-    if (Sid1->Revision != Sid2->Revision) return FALSE;
-
-    /* The identifier authorities have to match */
-    if ((Sid1->IdentifierAuthority.Value[0] == Sid2->IdentifierAuthority.Value[0]) &&
-        (Sid1->IdentifierAuthority.Value[1] == Sid2->IdentifierAuthority.Value[1]) &&
-        (Sid1->IdentifierAuthority.Value[2] == Sid2->IdentifierAuthority.Value[2]) &&
-        (Sid1->IdentifierAuthority.Value[3] == Sid2->IdentifierAuthority.Value[3]) &&
-        (Sid1->IdentifierAuthority.Value[4] == Sid2->IdentifierAuthority.Value[4]) &&
-        (Sid1->IdentifierAuthority.Value[5] == Sid2->IdentifierAuthority.Value[5]))
-    {
-        /* The subauthority counts have to match */
-        if (Sid1->SubAuthorityCount == Sid2->SubAuthorityCount)
-        {
-            /* If there aren't any in SID1, means none in SID2 either, so equal */
-            if (!Sid1->SubAuthorityCount) return TRUE;
-
-            /* Now compare all the subauthority values BUT the last one */
-            for (i = 0; (i + 1) < Sid1->SubAuthorityCount; i++)
-            {
-                /* Does any mismatch? */
-                if (Sid1->SubAuthority[i] != Sid2->SubAuthority[i])
-                {
-                    /* Prefix doesn't match, fail */
-                    return FALSE;
-                }
-            }
-
-            /* Everything that should matches, does, return success */
-            return TRUE;
-        }
-    }
-
-    /* Identifiers don't match, fail */
-    return FALSE;
-}
-
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlCopySidAndAttributesArray(IN ULONG Count,
-                             IN PSID_AND_ATTRIBUTES Src,
-                             IN ULONG SidAreaSize,
-                             IN PSID_AND_ATTRIBUTES Dest,
-                             IN PSID SidArea,
-                             OUT PSID* RemainingSidArea,
-                             OUT PULONG RemainingSidAreaSize)
+RtlCopySidAndAttributesArray(
+    _In_ ULONG Count,
+    _In_ PSID_AND_ATTRIBUTES Src,
+    _In_ ULONG SidAreaSize,
+    _Out_ PSID_AND_ATTRIBUTES Dest,
+    _Out_ PSID SidArea,
+    _Out_ PSID *RemainingSidArea,
+    _Out_ PULONG RemainingSidAreaSize)
 {
-    ULONG SidLength, i;
-    PAGED_CODE_RTL();
+    ULONG Index, Length;
 
-    /* Loop all the attributes */
-    for (i = 0; i < Count; i++)
+    for (Index = 0; Index < Count; Index++)
     {
-        /* Make sure this SID can fit in the buffer */
-        SidLength = RtlLengthSid(Src[i].Sid);
-        if (SidLength > SidAreaSize) return STATUS_BUFFER_TOO_SMALL;
+        Length = RtlLengthSid(Src[Index].Sid);
+        if (Length > SidAreaSize)
+            return STATUS_BUFFER_TOO_SMALL;
 
-        /* Consume remaining buffer space for this SID */
-        SidAreaSize -= SidLength;
-
-        /* Copy the SID and attributes */
-        Dest[i].Sid = SidArea;
-        Dest[i].Attributes = Src[i].Attributes;
-        RtlCopySid(SidLength, SidArea, Src[i].Sid);
-
-        /* Push the buffer area where the SID will reset */
-        SidArea = (PSID)((ULONG_PTR)SidArea + SidLength);
+        RtlMoveMemory(SidArea, Src[Index].Sid, Length);
+        Dest[Index].Sid = SidArea;
+        Dest[Index].Attributes = Src[Index].Attributes;
+        SidArea = (PUCHAR)SidArea + Length;
+        SidAreaSize -= Length;
     }
 
-    /* Return how much space is left, and where the buffer is at now */
     *RemainingSidArea = SidArea;
     *RemainingSidAreaSize = SidAreaSize;
     return STATUS_SUCCESS;
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlAllocateAndInitializeSid(IN PSID_IDENTIFIER_AUTHORITY IdentifierAuthority,
-                            IN UCHAR SubAuthorityCount,
-                            IN ULONG SubAuthority0,
-                            IN ULONG SubAuthority1,
-                            IN ULONG SubAuthority2,
-                            IN ULONG SubAuthority3,
-                            IN ULONG SubAuthority4,
-                            IN ULONG SubAuthority5,
-                            IN ULONG SubAuthority6,
-                            IN ULONG SubAuthority7,
-                            OUT PSID *Sid)
+RtlAllocateAndInitializeSidEx(
+    _In_ PSID_IDENTIFIER_AUTHORITY IdentifierAuthority,
+    _In_ UCHAR SubAuthorityCount,
+    _In_reads_(SubAuthorityCount) PULONG SubAuthorities,
+    _Outptr_ PSID *Sid)
 {
-    PISID pSid;
-    PULONG SubAuthority;
+    PSID Result;
+
     PAGED_CODE_RTL();
+    if (SubAuthorityCount > SID_MAX_SUB_AUTHORITIES)
+        return STATUS_INVALID_PARAMETER;
 
-    /* SIDs can only have up to 8 subauthorities */
-    if (SubAuthorityCount > 8) return STATUS_INVALID_SID;
+    Result = RtlpAllocateMemory(RtlpSidSize(SubAuthorityCount), TAG_SID);
+    if (Result == NULL)
+        return STATUS_NO_MEMORY;
 
-    /* Allocate memory to hold the SID */
-    pSid = RtlpAllocateMemory(RtlLengthRequiredSid(SubAuthorityCount), TAG_SID);
-    if (!pSid) return STATUS_NO_MEMORY;
-
-    /* Fill out the header */
-    pSid->Revision = SID_REVISION;
-    pSid->SubAuthorityCount = SubAuthorityCount;
-    pSid->IdentifierAuthority = *IdentifierAuthority;
-    SubAuthority = (PULONG)((ULONG_PTR)pSid + FIELD_OFFSET(SID, SubAuthority));
-
-    /* Iteraratively drop into each successive lower count */
-    switch (SubAuthorityCount)
-    {
-        /* And copy the needed subahority */
-        case 8: SubAuthority[7] = SubAuthority7;
-        case 7: SubAuthority[6] = SubAuthority6;
-        case 6: SubAuthority[5] = SubAuthority5;
-        case 5: SubAuthority[4] = SubAuthority4;
-        case 4: SubAuthority[3] = SubAuthority3;
-        case 3: SubAuthority[2] = SubAuthority2;
-        case 2: SubAuthority[1] = SubAuthority1;
-        case 1: SubAuthority[0] = SubAuthority0;
-        default: break;
-    }
-
-    /* Return the allocated SID */
-    *Sid = pSid;
+    RtlInitializeSid(Result, IdentifierAuthority, SubAuthorityCount);
+    RtlCopyMemory(((PISID)Result)->SubAuthority, SubAuthorities, SubAuthorityCount * sizeof(ULONG));
+    ASSERT(RtlValidSid(Result));
+    *Sid = Result;
     return STATUS_SUCCESS;
 }
 
-/*
- * @implemented
- */
 NTSTATUS
 NTAPI
-RtlConvertSidToUnicodeString(IN PUNICODE_STRING String,
-                             IN PSID Sid_,
-                             IN BOOLEAN AllocateBuffer)
+RtlAllocateAndInitializeSid(
+    _In_ PSID_IDENTIFIER_AUTHORITY IdentifierAuthority,
+    _In_ UCHAR SubAuthorityCount,
+    _In_ ULONG SubAuthority0,
+    _In_ ULONG SubAuthority1,
+    _In_ ULONG SubAuthority2,
+    _In_ ULONG SubAuthority3,
+    _In_ ULONG SubAuthority4,
+    _In_ ULONG SubAuthority5,
+    _In_ ULONG SubAuthority6,
+    _In_ ULONG SubAuthority7,
+    _Outptr_ PSID *Sid)
 {
-    WCHAR Buffer[256];
-    PWSTR wcs;
-    SIZE_T Length;
-    ULONG i;
-    PISID Sid = Sid_;
-    PAGED_CODE_RTL();
-
-    if (!RtlValidSid(Sid)) return STATUS_INVALID_SID;
-
-    wcs = Buffer;
-    wcs += _swprintf(wcs, L"S-1-");
-
-    if ((Sid->IdentifierAuthority.Value[0] == 0) &&
-        (Sid->IdentifierAuthority.Value[1] == 0))
+    ULONG SubAuthorities[] =
     {
-        wcs += _swprintf(wcs,
-                         L"%lu",
-                         (ULONG)Sid->IdentifierAuthority.Value[2] << 24 |
-                         (ULONG)Sid->IdentifierAuthority.Value[3] << 16 |
-                         (ULONG)Sid->IdentifierAuthority.Value[4] << 8 |
-                         (ULONG)Sid->IdentifierAuthority.Value[5]);
-    }
-    else
-    {
-        wcs += _swprintf(wcs,
-                         L"0x%02hx%02hx%02hx%02hx%02hx%02hx",
-                         Sid->IdentifierAuthority.Value[0],
-                         Sid->IdentifierAuthority.Value[1],
-                         Sid->IdentifierAuthority.Value[2],
-                         Sid->IdentifierAuthority.Value[3],
-                         Sid->IdentifierAuthority.Value[4],
-                         Sid->IdentifierAuthority.Value[5]);
-    }
+        SubAuthority0, SubAuthority1, SubAuthority2, SubAuthority3,
+        SubAuthority4, SubAuthority5, SubAuthority6, SubAuthority7
+    };
 
-    for (i = 0; i < Sid->SubAuthorityCount; i++)
-    {
-        wcs += _swprintf(wcs, L"-%u", Sid->SubAuthority[i]);
-    }
-
-    if (AllocateBuffer)
-    {
-        if (!RtlCreateUnicodeString(String, Buffer)) return STATUS_NO_MEMORY;
-    }
-    else
-    {
-        Length = (wcs - Buffer) * sizeof(WCHAR);
-
-        if (Length > String->MaximumLength) return STATUS_BUFFER_TOO_SMALL;
-
-        String->Length = (USHORT)Length;
-        RtlCopyMemory(String->Buffer, Buffer, Length);
-
-        if (Length < String->MaximumLength)
-        {
-            String->Buffer[Length / sizeof(WCHAR)] = UNICODE_NULL;
-        }
-    }
-
-    return STATUS_SUCCESS;
+    if (SubAuthorityCount > RTL_NUMBER_OF(SubAuthorities))
+        return STATUS_INVALID_SID;
+    return RtlAllocateAndInitializeSidEx(IdentifierAuthority, SubAuthorityCount, SubAuthorities, Sid);
 }
 
-/* EOF */
+PVOID
+NTAPI
+RtlFreeSid(
+    _In_ _Post_invalid_ PSID Sid)
+{
+    PAGED_CODE_RTL();
+    RtlpFreeMemory(Sid, TAG_SID);
+    return NULL;
+}
 
 static
 BOOLEAN
-RtlpIsAppPackageAuthority(
+RtlpHasLargeAuthority(
+    _In_ PISID Sid)
+{
+    return Sid->IdentifierAuthority.Value[0] != 0 || Sid->IdentifierAuthority.Value[1] != 0;
+}
+
+static
+PWSTR
+RtlpAppendSidNumber(
+    _Out_ PWSTR Target,
+    _In_ ULONGLONG Value,
+    _In_ ULONG Base)
+{
+    WCHAR Digits[RTLP_MAX_DIGITS];
+    ULONG Count = 0;
+
+    do
+    {
+        Digits[Count++] = L"0123456789ABCDEF"[Value % Base];
+        Value /= Base;
+    } while (Value != 0);
+
+    ASSERT(Count <= RTL_NUMBER_OF(Digits));
+    while (Count != 0)
+        *Target++ = Digits[--Count];
+    return Target;
+}
+
+NTSTATUS
+NTAPI
+RtlLengthSidAsUnicodeString(
+    _In_ PSID Sid,
+    _Out_ PULONG StringLength)
+{
+    ULONG Chars;
+
+    if (!RtlValidSid(Sid))
+        return STATUS_INVALID_SID;
+
+    Chars = RTLP_SID_LARGE_AUTHORITY_CHARS + ((PISID)Sid)->SubAuthorityCount * (sizeof("-4294967295") - 1);
+    if (RtlpHasLargeAuthority(Sid))
+        Chars += 4;
+    *StringLength = Chars * sizeof(WCHAR);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+RtlConvertSidToUnicodeString(
+    _Inout_ PUNICODE_STRING String,
+    _In_ PSID Sid,
+    _In_ BOOLEAN AllocateBuffer)
+{
+    PISID Source = Sid;
+    WCHAR Buffer[RTLP_SID_CHARS];
+    ULONGLONG Authority = 0;
+    PWSTR End = Buffer;
+    ULONG Index, Length;
+
+    PAGED_CODE_RTL();
+    if (!RtlValidSid(Sid) || Source->Revision != SID_REVISION)
+        return STATUS_INVALID_SID;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Source->IdentifierAuthority.Value); Index++)
+        Authority = (Authority << 8) | Source->IdentifierAuthority.Value[Index];
+
+    *End++ = L'S';
+    *End++ = L'-';
+    End = RtlpAppendSidNumber(End, Source->Revision, 10);
+    *End++ = L'-';
+    if (RtlpHasLargeAuthority(Source))
+    {
+        *End++ = L'0';
+        *End++ = L'x';
+        End = RtlpAppendSidNumber(End, Authority, 16);
+    }
+    else
+    {
+        End = RtlpAppendSidNumber(End, Authority, 10);
+    }
+    for (Index = 0; Index < Source->SubAuthorityCount; Index++)
+    {
+        *End++ = L'-';
+        End = RtlpAppendSidNumber(End, Source->SubAuthority[Index], 10);
+    }
+
+    ASSERT(End <= Buffer + RTL_NUMBER_OF(Buffer));
+    Length = (ULONG)(End - Buffer) * sizeof(WCHAR);
+    if (AllocateBuffer)
+    {
+        String->Buffer = RtlpAllocateStringMemory(Length + sizeof(UNICODE_NULL), TAG_USTR);
+        if (String->Buffer == NULL)
+            return STATUS_NO_MEMORY;
+        String->MaximumLength = (USHORT)(Length + sizeof(UNICODE_NULL));
+    }
+    else if (Length >= String->MaximumLength)
+    {
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    String->Length = (USHORT)Length;
+    RtlCopyMemory(String->Buffer, Buffer, Length);
+    if (String->MaximumLength - Length >= sizeof(UNICODE_NULL))
+        String->Buffer[Length / sizeof(WCHAR)] = UNICODE_NULL;
+    return STATUS_SUCCESS;
+}
+
+static
+BOOLEAN
+RtlpIsAppPackageSid(
+    _In_ PSID Sid,
+    _In_ ULONG BaseRid)
+{
+    static const SID_IDENTIFIER_AUTHORITY PackageAuthority = { SECURITY_APP_PACKAGE_AUTHORITY };
+
+    return RtlValidSid(Sid) &&
+           ((PISID)Sid)->SubAuthorityCount >= 2 &&
+           ((PISID)Sid)->SubAuthority[0] == BaseRid &&
+           RtlEqualMemory(&((PISID)Sid)->IdentifierAuthority, &PackageAuthority, sizeof(PackageAuthority));
+}
+
+BOOLEAN
+NTAPI
+RtlIsPackageSid(
     _In_ PSID Sid)
 {
-    static const SID_IDENTIFIER_AUTHORITY PackageAuthority = {SECURITY_APP_PACKAGE_AUTHORITY};
-    return RtlValidSid(Sid) &&
-           RtlEqualMemory(RtlIdentifierAuthoritySid(Sid), &PackageAuthority, sizeof(PackageAuthority));
+    return RtlpIsAppPackageSid(Sid, SECURITY_APP_PACKAGE_BASE_RID);
 }
 
 BOOLEAN
@@ -426,9 +416,7 @@ NTAPI
 RtlIsCapabilitySid(
     _In_ PSID Sid)
 {
-    return RtlpIsAppPackageAuthority(Sid) &&
-           *RtlSubAuthorityCountSid(Sid) >= 2 &&
-           *RtlSubAuthoritySid(Sid, 0) == SECURITY_CAPABILITY_BASE_RID;
+    return RtlpIsAppPackageSid(Sid, SECURITY_CAPABILITY_BASE_RID);
 }
 
 NTSTATUS
@@ -437,62 +425,38 @@ RtlGetAppContainerSidType(
     _In_ PSID AppContainerSid,
     _Out_ PULONG AppContainerSidType)
 {
-    UCHAR Count;
-
-    if (!AppContainerSidType)
-        return STATUS_INVALID_PARAMETER;
     *AppContainerSidType = NotAppContainerSidType;
-    if (!RtlValidSid(AppContainerSid))
-        return STATUS_INVALID_SID;
-    if (!RtlpIsAppPackageAuthority(AppContainerSid) ||
-        *RtlSubAuthoritySid(AppContainerSid, 0) != SECURITY_APP_PACKAGE_BASE_RID)
-    {
+    if (!RtlIsPackageSid(AppContainerSid))
         return STATUS_NOT_APPCONTAINER;
-    }
 
-    Count = *RtlSubAuthorityCountSid(AppContainerSid);
-    if (Count == SECURITY_APP_PACKAGE_RID_COUNT)
-        *AppContainerSidType = ParentAppContainerSidType;
-    else if (Count == SECURITY_CHILD_PACKAGE_RID_COUNT)
-        *AppContainerSidType = ChildAppContainerSidType;
-    else
+    switch (((PISID)AppContainerSid)->SubAuthorityCount)
     {
-        *AppContainerSidType = InvalidAppContainerSidType;
-        return STATUS_NOT_APPCONTAINER;
+        case SECURITY_APP_PACKAGE_RID_COUNT:
+            *AppContainerSidType = ParentAppContainerSidType;
+            return STATUS_SUCCESS;
+        case SECURITY_CHILD_PACKAGE_RID_COUNT:
+            *AppContainerSidType = ChildAppContainerSidType;
+            return STATUS_SUCCESS;
+        default:
+            *AppContainerSidType = InvalidAppContainerSidType;
+            return STATUS_NOT_APPCONTAINER;
     }
-    return STATUS_SUCCESS;
 }
 
 NTSTATUS
 NTAPI
 RtlGetAppContainerParent(
     _In_ PSID AppContainerSid,
-    _Out_ PSID *AppContainerSidParent)
+    _Outptr_ PSID *AppContainerSidParent)
 {
     ULONG Type;
-    NTSTATUS Status;
-    PSID Parent;
-    ULONG Index;
 
-    if (!AppContainerSidParent)
-        return STATUS_INVALID_PARAMETER;
     *AppContainerSidParent = NULL;
-
-    Status = RtlGetAppContainerSidType(AppContainerSid, &Type);
-    if (!NT_SUCCESS(Status)) return Status;
-    if (Type != ChildAppContainerSidType)
+    if (!NT_SUCCESS(RtlGetAppContainerSidType(AppContainerSid, &Type)) || Type != ChildAppContainerSidType)
         return STATUS_INVALID_PARAMETER;
 
-    Parent = RtlpAllocateMemory(RtlLengthRequiredSid(SECURITY_APP_PACKAGE_RID_COUNT), TAG_SID);
-    if (!Parent)
-        return STATUS_NO_MEMORY;
-
-    RtlInitializeSid(Parent, RtlIdentifierAuthoritySid(AppContainerSid), SECURITY_APP_PACKAGE_RID_COUNT);
-    for (Index = 0; Index < SECURITY_APP_PACKAGE_RID_COUNT; Index++)
-        *RtlSubAuthoritySid(Parent, Index) = *RtlSubAuthoritySid(AppContainerSid, Index);
-
-    *AppContainerSidParent = Parent;
-    return STATUS_SUCCESS;
+    return RtlAllocateAndInitializeSidEx(RtlIdentifierAuthoritySid(AppContainerSid), SECURITY_APP_PACKAGE_RID_COUNT,
+                                         ((PISID)AppContainerSid)->SubAuthority, AppContainerSidParent);
 }
 
 BOOLEAN
@@ -501,20 +465,12 @@ RtlIsParentOfChildAppContainer(
     _In_ PSID ParentAppContainerSid,
     _In_ PSID ChildAppContainerSid)
 {
-    ULONG ParentType, ChildType, Index;
-    NTSTATUS Status;
+    ULONG ParentType, ChildType;
 
-    Status = RtlGetAppContainerSidType(ParentAppContainerSid, &ParentType);
-    if (!NT_SUCCESS(Status)) return FALSE;
-    Status = RtlGetAppContainerSidType(ChildAppContainerSid, &ChildType);
-    if (!NT_SUCCESS(Status)) return FALSE;
-    if (ParentType != ParentAppContainerSidType || ChildType != ChildAppContainerSidType)
-        return FALSE;
-
-    for (Index = 0; Index < SECURITY_APP_PACKAGE_RID_COUNT; Index++)
-    {
-        if (*RtlSubAuthoritySid(ParentAppContainerSid, Index) != *RtlSubAuthoritySid(ChildAppContainerSid, Index))
-            return FALSE;
-    }
-    return TRUE;
+    return NT_SUCCESS(RtlGetAppContainerSidType(ParentAppContainerSid, &ParentType)) &&
+           NT_SUCCESS(RtlGetAppContainerSidType(ChildAppContainerSid, &ChildType)) &&
+           ParentType == ParentAppContainerSidType &&
+           ChildType == ChildAppContainerSidType &&
+           RtlEqualMemory(((PISID)ParentAppContainerSid)->SubAuthority, ((PISID)ChildAppContainerSid)->SubAuthority,
+                          SECURITY_APP_PACKAGE_RID_COUNT * sizeof(ULONG));
 }

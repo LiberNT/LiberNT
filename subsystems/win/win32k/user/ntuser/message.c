@@ -162,6 +162,7 @@ static MSGMEMORY g_MsgMemory[] =
     { WM_COPYGLOBALDATA, MMS_SIZE_WPARAM, MMS_FLAG_READ },
     { WM_WINDOWPOSCHANGED, sizeof(WINDOWPOS), MMS_FLAG_READ },
     { WM_WINDOWPOSCHANGING, sizeof(WINDOWPOS), MMS_FLAG_READWRITE },
+    { WM_DPICHANGED, sizeof(RECT), MMS_FLAG_READ },
     { WM_SIZING, sizeof(RECT), MMS_FLAG_READWRITE },
     { WM_MOVING, sizeof(RECT), MMS_FLAG_READWRITE },
     { WM_MEASUREITEM, sizeof(MEASUREITEMSTRUCT), MMS_FLAG_READWRITE },
@@ -1119,7 +1120,7 @@ CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize, SIZE_T
 // Wakeup any thread/process waiting on idle input.
 //
 VOID FASTCALL
-IdlePing(VOID)
+IdlePing(_In_ BOOL Waiting)
 {
    PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
    PTHREADINFO pti;
@@ -1149,7 +1150,11 @@ IdlePing(VOID)
    if ( ppi && ppi->InputIdleEvent )
    {
       TRACE("InputIdleEvent\n");
-      KeSetEvent( ppi->InputIdleEvent, IO_NO_INCREMENT, FALSE);
+      ASSERT(UserIsEnteredExclusive());
+      if (Waiting)
+         KeSetEvent( ppi->InputIdleEvent, IO_NO_INCREMENT, FALSE);
+      else if (!KeReadStateEvent(ppi->InputIdleEvent))
+         KePulseEvent( ppi->InputIdleEvent, IO_NO_INCREMENT, FALSE);
    }
 }
 
@@ -1161,6 +1166,7 @@ IdlePong(VOID)
    TRACE("IdlePong ppi %p\n", ppi);
    if ( ppi && ppi->InputIdleEvent )
    {
+      ASSERT(UserIsEnteredExclusive());
       KeClearEvent(ppi->InputIdleEvent);
    }
 }
@@ -1411,9 +1417,16 @@ static LRESULT handle_internal_message( PWND pWnd, UINT msg, WPARAM wparam, LPAR
           return lRes;
        }
        case WM_ASYNC_UPDATEMAXIMIZED:
-          return co_WinPosUpdateMaximized(pWnd);
+          return wparam ? co_WinPosMoveOntoMonitor(pWnd) : co_WinPosUpdateMaximized(pWnd, 0);
        case WM_ASYNC_UPDATEFRAME:
           return co_WinPosUpdateFrame(pWnd, (SHORT)LOWORD(wparam), (SHORT)HIWORD(wparam), (INT)lparam);
+       case WM_ASYNC_UPDATEDPI:
+          co_UserDpiFollowMonitor(pWnd);
+          return 0;
+       case WM_ASYNC_FOLLOWMONITOR:
+          return co_WinPosFollowMonitor(pWnd, (LONG)wparam, (LONG)lparam);
+       case WM_ASYNC_RETURNTOMONITOR:
+          return co_UserReturnWindowToMonitor(pWnd);
        case WM_ASYNC_DESTROYWINDOW:
        {
           TRACE("WM_ASYNC_DESTROYWINDOW\n");
@@ -1618,6 +1631,10 @@ co_IntPeekMessage( PMSG Msg,
     BOOL RemoveMessages;
     UINT ProcessMask;
     BOOL Hit = FALSE;
+    BOOL RunEvents;
+    PUSER_MESSAGE Delegated;
+    BOOLEAN Passed;
+    const INPUT_MESSAGE_SOURCE NoSource = { IMDT_UNAVAILABLE, IMO_UNAVAILABLE };
 
     pti = PsGetCurrentThreadWin32Thread();
 
@@ -1630,7 +1647,8 @@ co_IntPeekMessage( PMSG Msg,
     all available messages (that is, no range filtering is performed)".        */
     if (!ProcessMask) ProcessMask = (QS_ALLPOSTMESSAGE|QS_ALLINPUT);
 
-    IdlePong();
+    RunEvents = Window != PWND_BOTTOM &&
+                (bGMSG || ((ProcessMask & QS_SENDMESSAGE) && (ProcessMask & QS_INPUT)));
 
     do
     {
@@ -1650,6 +1668,9 @@ co_IntPeekMessage( PMSG Msg,
            if (HIWORD(RemoveMsg) && !bGMSG) Hit = TRUE; // wine does this; ProcessMask = QS_SENDMESSAGE;
         }
         if (Hit) return FALSE;
+
+        if (bGMSG ? RemoveMessages : (Window || pti->pcti->fsWakeBits != 0 || CoreMsgHasRecord()))
+            co_CoreMsgDrainCompletions(pti);
 
         /* Clear changed bits so we can wait on them if we don't find a message */
         if (ProcessMask & QS_POSTMESSAGE)
@@ -1676,14 +1697,18 @@ co_IntPeekMessage( PMSG Msg,
                                Window,
                                0,
                                0,
-                               QS_EVENT,
+                               RunEvents ? QS_EVENT | QS_SENDMESSAGE : QS_EVENT,
                               &eExtraInfo,
                               &dwQEvent,
-                              &eMsg ))
+                              &eMsg,
+                              &Delegated,
+                              &Passed ))
            {
               handle_internal_events( pti, Window, dwQEvent, eExtraInfo, &eMsg);
               continue;
            }
+           if (!RunEvents && (Window || (ProcessMask & (QS_INPUT | QS_SENDMESSAGE))))
+              MsqForgetEvents(pti);
         }
 
         /* Now check for normal messages. */
@@ -1698,9 +1723,21 @@ co_IntPeekMessage( PMSG Msg,
                             ProcessMask,
                             ExtraInfo,
                             0,
-                            Msg ))
+                            Msg,
+                            &Delegated,
+                            &Passed ))
         {
+            if (Delegated)
+            {
+                if (co_DelegateRetrieve(pti, Delegated, RemoveMessages))
+                    goto GotMessage;
+                continue;
+            }
+            if (Passed && !PointerSeenByWindow(pti, Msg, *ExtraInfo, RemoveMessages))
+                continue;
             co_PointerRouteMessage(pti, Msg, *ExtraInfo);
+            if (RemoveMessages)
+                co_CoreMsgPostedRetrieved(pti, Msg);
             goto GotMessage;
         }
 
@@ -1745,6 +1782,11 @@ co_IntPeekMessage( PMSG Msg,
         }
         if (Hit) return FALSE;
 
+        if ((bGMSG || !HIWORD(RemoveMsg)) && Window != (PWND)HWND_BOTTOM)
+            co_CoreMsgDispatchNotifications(pti);
+        else if (Window == (PWND)HWND_BOTTOM && IsListEmpty(&pti->SentMessagesListHead))
+            pti->pcti->fsWakeBits &= ~QS_SENDMESSAGE, pti->pcti->fsChangeBits &= ~QS_SENDMESSAGE;
+
         /* Check for paint messages. */
         if ((ProcessMask & QS_PAINT) &&
             pti->cPaintsReady &&
@@ -1772,11 +1814,7 @@ co_IntPeekMessage( PMSG Msg,
     while (TRUE);
 
 GotMessage:
-    if (pti->pClientInfo)
-    {
-        pti->pClientInfo->MsgSource.deviceType = IMDT_UNAVAILABLE;
-        pti->pClientInfo->MsgSource.originId = IMO_UNAVAILABLE;
-    }
+    UserSetMessageSource(pti, NoSource);
 GotHardwareMessage:
     /* Update the last message-queue access time */
     pti->pcti->timeLastRead = EngGetTickCount32();
@@ -1797,6 +1835,10 @@ co_IntWaitMessage( PWND Window,
 
     do
     {
+        /* New input ends the wait and stays for the caller, sent messages included */
+        if (pti->pcti->fsChangeBits & GetWakeMask(MsgFilterMin, MsgFilterMax))
+            return TRUE;
+
         if ( co_IntPeekMessage( &Msg,       // Dont reenter!
                                  Window,
                                  MsgFilterMin,
@@ -1943,13 +1985,12 @@ co_IntGetPeekMessage( PMSG pMsg,
         {
            if (!(RemoveMsg & PM_NOYIELD))
            {
-              IdlePing();
+              IdlePing(FALSE);
               // Yield this thread!
               UserLeave();
               ZwYieldExecution();
               UserEnterExclusive();
               // Fall through to exit.
-              IdlePong();
            }
            break;
         }
@@ -3111,7 +3152,7 @@ IntUipiIsAllowed(PPROCESSINFO ppiSender, PPROCESSINFO ppiTarget, PWND Window, UI
         return TRUE;
     if (IntGetProcessIntegrity(ppiSender->peProcess) >= IntUipiGetTargetIntegrity(ppiTarget, Window))
         return TRUE;
-    if (Window && Window->fnid == FNID_DESKTOP)
+    if (Window && Window == Window->head.rpdesk->pDeskInfo->spwnd)
         return TRUE;
 
     for (i = 0; i < RTL_NUMBER_OF(gUipiAllowedMessages); i++)
@@ -3933,6 +3974,16 @@ co_IntCallDefWindowProc(PWND Window, UINT Msg, WPARAM wParam, LPARAM lParam, BOO
     return Result;
 }
 
+static PWND
+IntGetOwnWindowObject(HWND hWnd)
+{
+    PWND Window = UserGetWindowObject(hWnd);
+
+    if (Window && Window->head.pti->ppi != PsGetCurrentProcessWin32Process())
+        return NULL;
+    return Window;
+}
+
 LRESULT APIENTRY
 NtUserMessageCall( HWND hWnd,
                    UINT Msg,
@@ -4014,30 +4065,36 @@ NtUserMessageCall( HWND hWnd,
         }
     case FNID_DESKTOP:
         {
-           Window = UserGetWindowObject(hWnd);
+           Window = IntGetOwnWindowObject(hWnd);
            if (Window)
            {
               //ERR("FNID_DESKTOP IN\n");
+              UserRefObjectCo(Window, &Ref);
               Ret = DesktopWindowProc(Window, Msg, wParam, lParam, &lResult);
+              UserDerefObjectCo(Window);
               //ERR("FNID_DESKTOP OUT\n");
            }
            break;
         }
    case FNID_MENU:
        {
-          Window = UserGetWindowObject(hWnd);
+          Window = IntGetOwnWindowObject(hWnd);
           if (Window)
           {
+              UserRefObjectCo(Window, &Ref);
               Ret = PopupMenuWndProc( Window, Msg, wParam, lParam, &lResult);
+              UserDerefObjectCo(Window);
           }
           break;
        }
    case FNID_MESSAGEWND:
        {
-           Window = UserGetWindowObject(hWnd);
+           Window = IntGetOwnWindowObject(hWnd);
            if (Window)
            {
+                UserRefObjectCo(Window, &Ref);
                 Ret = !UserMessageWindowProc(Window, Msg, wParam, lParam, &lResult);
+                UserDerefObjectCo(Window);
            }
            break;
        }
@@ -4194,24 +4251,20 @@ NtUserMessageCall( HWND hWnd,
         {
             PTHREADINFO pti;
             PCLIENTINFO ClientInfo;
-            PHOOK NextObj, Hook;
+            PHOOK NextObj;
+            HOOK_CALL Call;
             PMSGMEMORY MsgMemoryEntry;
             LPARAM HookLParam = lParam;
             INT cbSaved;
 
             pti = GetW32ThreadInfo();
 
-            Hook = pti->sphkCurrent;
+            if (!pti->sphkCurrent) break;
 
-            if (!Hook) break;
-
-            NextObj = Hook->phkNext;
+            NextObj = IntGetNextHookToCall(pti);
+            if (!NextObj) break;
             ClientInfo = pti->pClientInfo;
 
-            /* Advance both the kernel and client views of the current hook.
-             * CallNextHookEx may recurse again from NextObj, so leaving the
-             * kernel view on Hook would re-enter the first hook forever. */
-            pti->sphkCurrent = NextObj;
             _SEH2_TRY
             {
                 ClientInfo->phkCurrent = NextObj;
@@ -4222,9 +4275,12 @@ NtUserMessageCall( HWND hWnd,
             }
             _SEH2_END;
 
-            if (!ClientInfo || !NextObj) break;
+            if (!ClientInfo) break;
 
-            NextObj->phkNext = IntGetNextHook(NextObj);
+            /* Advance both the kernel and client views of the current hook.
+             * CallNextHookEx may recurse again from NextObj, so leaving the
+             * kernel view on the first hook would re-enter it forever. */
+            IntBeginHookCall(&Call, NextObj);
 
             cbSaved = pti->cbCwpHookLParam;
             MsgMemoryEntry = FindMsgMemory(Msg);
@@ -4243,7 +4299,7 @@ NtUserMessageCall( HWND hWnd,
                 CWP.message = Msg;
                 CWP.wParam  = wParam;
                 CWP.lParam  = HookLParam;
-                TRACE("WH_CALLWNDPROC: Hook %p NextHook %p\n", Hook, NextObj);
+                TRACE("WH_CALLWNDPROC: Hook %p NextHook %p\n", Call.Previous, NextObj);
 
                 lResult = co_IntCallHookProc( NextObj->HookId,
                                               HC_ACTION,
@@ -4275,6 +4331,16 @@ NtUserMessageCall( HWND hWnd,
                                               &NextObj->ModuleName);
             }
             pti->cbCwpHookLParam = cbSaved;
+            IntEndHookCall(&Call);
+            _SEH2_TRY
+            {
+                ClientInfo->phkCurrent = pti->sphkCurrent;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                (void)0;
+            }
+            _SEH2_END;
         }
         break;
     }

@@ -20,7 +20,7 @@
 
 #define COBJMACROS
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <oleauto.h>
 #endif
 #include <assert.h>
@@ -1896,7 +1896,7 @@ static void ok_method_sequence_(const struct prov_method_sequence *expected_list
     }
 
     /* Handle trailing optional/todo_wine methods. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     while (expected->prov && (expected->flags & (METHOD_OPTIONAL | METHOD_TODO)))
 #else
     while (expected->prov && ((expected->flags & METHOD_OPTIONAL) ||
@@ -3400,6 +3400,13 @@ static void test_UiaHostProviderFromHwnd(void)
 
     /* Test behavior post Window destruction. */
     DestroyWindow(hwnd);
+
+#ifdef __LIBERNT__
+    p2 = (void *)0xdeadbeef;
+    hr = UiaHostProviderFromHwnd(hwnd, &p2);
+    ok(hr == UIA_E_ELEMENTNOTAVAILABLE, "Unexpected hr %#lx.\n", hr);
+    ok(!p2, "Unexpected provider %p.\n", p2);
+#endif
 
     hr = IRawElementProviderSimple_GetPropertyValue(p, UIA_NativeWindowHandlePropertyId, &v);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -8477,7 +8484,7 @@ static void test_UiaNodeFromHandle(const char *name)
         Sleep(10);
         hr = CoGetApartmentType(&apt_type, &apt_qualifier);
     }
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     todo_wine ok(hr == S_OK || broken(hr == CO_E_NOTINITIALIZED), "Unexpected hr %#lx\n", hr);
 #else
     ok(hr == S_OK || broken(hr == CO_E_NOTINITIALIZED), "Unexpected hr %#lx\n", hr);
@@ -8776,7 +8783,7 @@ static SAFEARRAY *get_safearray_for_elprov(IRawElementProviderSimple *elprov)
 }
 
 static IRawElementProviderSimple *base_hwnd_prov, *proxy_prov, *parent_proxy_prov, *nc_prov;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static SAFEARRAY* WINAPI test_uia_provider_callback(HWND hwnd, enum ProviderType prov_type)
 #else
 static SAFEARRAY WINAPI *test_uia_provider_callback(HWND hwnd, enum ProviderType prov_type)
@@ -8972,7 +8979,7 @@ static CONDITION_VARIABLE *clientside_provider_callback_cv;
  * if we can match one by HWND. This is necessary due to certain versions of
  * Windows 10 unpredictably attempting to create elements in the background.
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static SAFEARRAY* WINAPI uia_com_win_event_clientside_provider_callback(HWND hwnd, enum ProviderType prov_type)
 #else
 static SAFEARRAY WINAPI *uia_com_win_event_clientside_provider_callback(HWND hwnd, enum ProviderType prov_type)
@@ -18651,7 +18658,7 @@ static void launch_test_process(const char *name, const char *test_name)
     memset(&startup, 0, sizeof(startup));
     startup.cb = sizeof(startup);
     CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &proc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     wait_child_process(proc.hProcess);
 #else
     wait_child_process(&proc);

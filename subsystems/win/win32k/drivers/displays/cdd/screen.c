@@ -8,7 +8,9 @@
 #include "cdd.h"
 #include <libernt/drivers/directx/dxgkdispbridge.h>
 
+C_ASSERT(DXGK_DISP_DRIVERSPEC_ORIENTATION(DXGK_DISP_DRIVERSPEC_ORIENTATION_90) == DMDO_90);
 C_ASSERT(DXGK_DISP_DRIVERSPEC_ORIENTATION(DXGK_DISP_DRIVERSPEC_ORIENTATION_180) == DMDO_180);
+C_ASSERT(DXGK_DISP_DRIVERSPEC_ORIENTATION(DXGK_DISP_DRIVERSPEC_ORIENTATION_270) == DMDO_270);
 
 static ULONG
 RcddModeOrientation(
@@ -58,7 +60,14 @@ RcddGetAvailableModes(
       return 0;
    }
 
-   if (Modes.NumModes == 0 || Modes.ModeInformationLength < sizeof(VIDEO_MODE_INFORMATION))
+   if (Modes.NumModes == 0)
+   {
+      /* Only an empty list has a size without modes, a failed query has none */
+      *ModeInfoSize = sizeof(VIDEO_MODE_INFORMATION);
+      return 0;
+   }
+
+   if (Modes.ModeInformationLength < sizeof(VIDEO_MODE_INFORMATION))
    {
       return 0;
    }
@@ -69,7 +78,6 @@ RcddGetAvailableModes(
    }
 
    ModeBufferSize = Modes.NumModes * Modes.ModeInformationLength;
-   *ModeInfoSize = Modes.ModeInformationLength;
 
    *ModeInfo = (PVIDEO_MODE_INFORMATION)EngAllocMem(0, ModeBufferSize, ALLOC_TAG);
    if (*ModeInfo == NULL)
@@ -86,6 +94,7 @@ RcddGetAvailableModes(
       return 0;
    }
 
+   *ModeInfoSize = Modes.ModeInformationLength;
    ulTemp = Modes.NumModes;
    ModeInfoPtr = *ModeInfo;
 
@@ -347,7 +356,9 @@ RcddInitScreenInfo(
       }
    }
 
-   RcddInitHardwarePointer(ppdev);
+   /* A turned display refuses the shape for the hardware pointer, so the compositor or GDI has to draw it */
+   if (ppdev->Orientation == DMDO_DEFAULT)
+      RcddInitHardwarePointer(ppdev);
    if (ppdev->HwPointerSupported)
       pDevInfo->flGraphicsCaps |= GCAPS_ASYNCMOVE;
 
@@ -436,7 +447,8 @@ RcddGetModes(
 
 static BOOL
 RcddRefreshModeIndex(
-   PRCDD_PDEV ppdev)
+   PRCDD_PDEV ppdev,
+   PBOOL ModeGone)
 {
    ULONG ModeCount;
    ULONG ModeInfoSize;
@@ -444,6 +456,7 @@ RcddRefreshModeIndex(
    BOOL Found = FALSE;
 
    ModeCount = RcddGetAvailableModes(ppdev->hDriver, &ModeInfo, &ModeInfoSize);
+   *ModeGone = ModeCount == 0 && ModeInfoSize != 0;
    if (ModeCount == 0)
    {
       return FALSE;
@@ -468,6 +481,7 @@ RcddRefreshModeIndex(
    }
 
    EngFreeMem(ModeInfo);
+   *ModeGone = !Found;
    return Found;
 }
 
@@ -485,6 +499,7 @@ RcddAssertMode(
 {
    PRCDD_PDEV ppdev = (PRCDD_PDEV)dhpdev;
    ULONG ulTemp;
+   BOOL ModeGone;
 
    if (ppdev->DxgkAdapter != NULL)
    {
@@ -498,13 +513,17 @@ RcddAssertMode(
    {
       if (EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_SET_CURRENT_MODE,
                              &(ppdev->ModeIndex), sizeof(ULONG), NULL, 0,
-                             &ulTemp) &&
-          (!RcddRefreshModeIndex(ppdev) ||
-           EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_SET_CURRENT_MODE,
-                              &(ppdev->ModeIndex), sizeof(ULONG), NULL, 0,
-                              &ulTemp)))
+                             &ulTemp))
       {
-         return FALSE;
+         /* Retrying cannot bring back a mode that left the list; the display change that removed it selects another one */
+         if (!RcddRefreshModeIndex(ppdev, &ModeGone))
+            return ModeGone;
+         if (EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_SET_CURRENT_MODE,
+                                &(ppdev->ModeIndex), sizeof(ULONG), NULL, 0,
+                                &ulTemp))
+         {
+            return FALSE;
+         }
       }
       if (ppdev->BitsPerPixel == 8)
       {

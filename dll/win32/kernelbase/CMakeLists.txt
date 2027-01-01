@@ -1,12 +1,14 @@
 
-remove_definitions(-D_WIN32_WINNT=${REACTOS_TARGET_NT} -DWINVER=${REACTOS_TARGET_NT})
+remove_definitions(-D_WIN32_WINNT=${LIBERNT_TARGET_NT} -DWINVER=${LIBERNT_TARGET_NT})
+
+add_subdirectory(loader)
 
 add_definitions(
     -D__WINESRC__
     -D_WINE
     -D_KERNELBASE_)
 
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 
 add_subdirectory(wine)
 
@@ -14,6 +16,7 @@ spec2def(kernelbase.dll kernelbase.spec ADD_IMPORTLIB)
 
 add_library(kernelbase MODULE
     ApiSetQuery.c
+    AppCompat.c
     AppContainer.c
     AppInitDlls.c
     CancelSynchronousIo.c
@@ -21,35 +24,48 @@ add_library(kernelbase MODULE
     CpuSets.c
     DllMain.c
     AppModelToken.c
+    FileApis.c
+    FileInformation.c
     IntegratedDisplay.c
     MemoryApi.c
     NlsScripts.c
     OfferMemory.c
     PackageFamily.c
+    PackageIndex.c
     PackageInfo.c
+    PackageNames.c
     PssSnapshot.c
     Security.c
     StringReference.c
     SyncObjects.c
+    UnknownLocale.c
     VirtualAlloc2.c
     VolumeInformation.c
     WerRegistration.c
     WerRuntime.c
     Wow64Directory.c
     XState.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/wcsnlen.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant/rsna_sha256.c
-    ${REACTOS_SOURCE_DIR}/dll/win32/dwrite/scripts.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/wcsnlen.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant/rsna_sha256.c
+    ${LIBERNT_SOURCE_DIR}/dll/win32/dwrite/scripts.c
     kernelbase.rc
     ${CMAKE_CURRENT_BINARY_DIR}/kernelbase_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/kernelbase.def)
 
-target_include_directories(kernelbase PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
+target_include_directories(kernelbase PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
 set_module_type(kernelbase win32dll ENTRYPOINT DllMain 12)
-target_link_libraries(kernelbase psapi_static kernelbase_static kernel32_shared win32_registry_hkcr wine chkstk uuid)
+target_link_libraries(kernelbase appxindex_kernelbase psapi_static kernelbase_static kernelbase_loader kernel32_shared win32_registry_hkcr wine chkstk uuid)
 add_importlibs(kernelbase kernel32 ntdll)
-add_dependencies(kernelbase psdk errcodes)
-add_cd_file(TARGET kernelbase DESTINATION reactos/system32 FOR all)
+add_dependencies(kernelbase psdk errcodes
+    errcodes_bg_message_resources
+    errcodes_de_message_resources
+    errcodes_ja_message_resources
+    errcodes_pl_message_resources
+    errcodes_ro_message_resources
+    errcodes_ru_message_resources
+    errcodes_zh_cn_message_resources
+    errcodes_zh_tw_message_resources)
+add_cd_file(TARGET kernelbase DESTINATION libernt/system32 FOR all)
 
 spec2def(kernelbase_ros.dll kernelbase_ros.spec ADD_IMPORTLIB)
 add_library(kernelbase_ros MODULE
@@ -57,4 +73,4 @@ add_library(kernelbase_ros MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/kernelbase_ros.def)
 set_module_type(kernelbase_ros win32dll ENTRYPOINT 0)
 add_dependencies(kernelbase_ros kernelbase)
-add_cd_file(TARGET kernelbase_ros DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET kernelbase_ros DESTINATION libernt/system32 FOR all)

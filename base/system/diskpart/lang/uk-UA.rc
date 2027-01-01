@@ -1,0 +1,378 @@
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+/* Basic application information */
+STRINGTABLE
+BEGIN
+    IDS_APP_HEADER "LiberNT DiskPart"
+    IDS_APP_USAGE "\nІнтерпретатор керування розділами диска.\n\n\
+Використання: DISKPART [/S ім'я_файлу] [/T тайм-аут] [/?]\n\n\
+/S ім'я_файлу\tВиконує вказаний сценарій.\n\
+/T тайм-аут\tЧас очікування в секундах для запобігання одночасному використанню DiskPart.\n\
+/?\t\tВідображає цю довідку.\n\n"
+    IDS_APP_LICENSE "Ліцензовано за умовами GNU GPLv2\n"
+    IDS_APP_CURR_COMPUTER "На комп'ютері: %s\n\n"
+    IDS_APP_LEAVING "\nВихід із DiskPart...\n"
+    IDS_APP_PROMPT "DISKPART> "
+END
+
+/* ACTIVE command strings */
+STRINGTABLE
+BEGIN
+    IDS_ACTIVE_FAIL "\nDiskPart не вдалося позначити розділ як активний.\nПереконайтеся, що розділ є припустимим.\n"
+    IDS_ACTIVE_SUCCESS "\nDiskPart позначив поточний розділ як активний.\n"
+    IDS_ACTIVE_ALREADY "\nПоточний розділ уже позначено як активний.\n"
+    IDS_ACTIVE_NO_MBR "\nВибраний диск не є диском MBR.\nКоманду ACTIVE можна використовувати лише на диску MBR.\n"
+END
+
+/* ASSIGN command strings */
+STRINGTABLE
+BEGIN
+    IDS_ASSIGN_FAIL "\nDiskPart не вдалося призначити літеру диска або точку монтування.\nПереконайтеся, що літера диска або точка монтування є припустимою.\n"
+    IDS_ASSIGN_SUCCESS "\nDiskPart успішно призначив літеру диска або точку монтування.\n"
+    IDS_ASSIGN_ALREADY_ASSIGNED "\nУказану літеру вже призначено цьому диску.\n"
+    IDS_ASSIGN_INVALID_LETTER "\nУказана літера не є припустимою літерою тому.\n"
+    IDS_ASSIGN_NO_MORE_LETTER "\nНемає вільних літер дисків для призначення цьому тому.\nЗвільніть літеру диска та повторіть спробу.\n"
+    IDS_ASSIGN_SYSTEM_VOLUME "\nDiskPart не може перепризначити літеру системного тому, завантажувального тому або тому з файлом підкачки.\n"
+END
+
+/* AUTOMOUNT command strings */
+STRINGTABLE
+BEGIN
+    IDS_AUTOMOUNT_ENABLED "\nАвтоматичне монтування нових томів увімкнено.\n"
+    IDS_AUTOMOUNT_DISABLED "\nАвтоматичне монтування нових томів вимкнено.\n"
+    IDS_AUTOMOUNT_SCRUBBED "\nDiskPart успішно очистив параметри точок монтування в системі.\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_CLEAN_FAIL "\nDiskPart не вдалося очистити диск.\nДані на цьому диску можуть бути невідновлюваними.\n"
+    IDS_CLEAN_SUCCESS "\nDiskPart успішно очистив диск.\n"
+    IDS_CLEAN_SYSTEM "\nВибраний диск необхідний для роботи комп'ютера, тому його не можна очистити.\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_CONVERT_GPT_ALREADY "\nВибраний диск не можна перетворити, оскільки він уже має формат GPT.\n"
+    IDS_CONVERT_GPT_NOT_EMPTY "\nВибраний диск не можна перетворити на формат GPT.\nДля перетворення виберіть порожній диск.\n"
+    IDS_CONVERT_GPT_SUCCESS "\nВибраний диск успішно перетворено на формат GPT.\n"
+    IDS_CONVERT_MBR_ALREADY "\nВибраний диск не можна перетворити, оскільки він уже має формат MBR.\n"
+    IDS_CONVERT_MBR_NOT_EMPTY "\nВибраний диск не можна перетворити на формат MBR.\nДля перетворення виберіть порожній диск.\n"
+    IDS_CONVERT_MBR_SUCCESS "\nВибраний диск успішно перетворено на формат MBR.\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_CREATE_PARTITION_FAIL "\nDiskPart не вдалося створити вказаний розділ.\n"
+    IDS_CREATE_PARTITION_SUCCESS "\nDiskPart успішно створив указаний розділ.\n"
+    IDS_CREATE_PARTITION_INVALID_STYLE "\nНа диску GPT не можна створювати логічні або розширені розділи.\nНатомість створіть на диску GPT основний розділ.\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DELETE_PARTITION_FAIL "\nDiskPart не вдалося видалити вибраний розділ.\nПереконайтеся, що вибраний розділ придатний для видалення.\n"
+    IDS_DELETE_PARTITION_SUCCESS "\nDiskPart успішно видалив вибраний розділ.\n"
+    IDS_DELETE_PARTITION_SYSTEM "\nВибраний розділ може бути необхідним для роботи комп'ютера, тому його не можна видалити.\n"
+END
+
+/* Disk Information Labels */
+STRINGTABLE
+BEGIN
+    IDS_DETAIL_DISK_DESCRIPTION "%s\n"
+    IDS_DETAIL_DISK_ID "ІД диска: %s\n"
+    IDS_DETAIL_DISK_TYPE "Тип     : %s\n"
+    IDS_DETAIL_DISK_STATUS "Стан    : %s\n"
+    IDS_DETAIL_INFO_PATH   "Шлях    : %hu\n"
+    IDS_DETAIL_INFO_TARGET "Ціль    : %hu\n"
+    IDS_DETAIL_INFO_LUN_ID "ІД LUN  : %hu\n"
+    IDS_DETAIL_INFO_LOC_PATH "Шлях розташування"
+    IDS_DETAIL_INFO_CURR_RO_STATE "Поточний стан ""лише для читання"": %s\n"
+    IDS_DETAIL_INFO_RO "Лише для читання: %s\n"
+    IDS_DETAIL_INFO_BOOT_DSK "Завантажувальний диск: %s\n"
+    IDS_DETAIL_INFO_PAGE_FILE_DSK "Диск файлу підкачки: %s\n"
+    IDS_DETAIL_INFO_HIBER_FILE_DSK "Диск файлу глибокого сну: %s\n"
+    IDS_DETAIL_INFO_CRASH_DSK "Диск аварійного дампа: %s\n"
+    IDS_DETAIL_INFO_CLST_DSK "Кластерний диск: %s\n"
+    IDS_DETAIL_PARTITION_NUMBER "Розділ %lu\n"
+    IDS_DETAIL_PARTITION_TYPE   "Тип            : %s\n"
+    IDS_DETAIL_PARTITION_HIDDEN "Прихований     : %s\n"
+    IDS_DETAIL_PARTITION_ACTIVE "Активний       : %s\n"
+    IDS_DETAIL_PARTITION_OFFSET "Зсув у байтах  : %I64u\n"
+    IDS_DETAIL_PARTITION_REQUIRED "Обов'язковий   : %s\n"
+    IDS_DETAIL_PARTITION_ATTRIBUTE "Атрибути       : %016I64x\n"
+    IDS_DETAIL_NO_DISKS "\nДо цього тому не підключено жодного диска.\n"
+    IDS_DETAIL_NO_VOLUME "\nІз цим розділом не пов'язано жодного тому.\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_FILESYSTEMS_CURRENT "Поточна файлова система\n"
+    IDS_FILESYSTEMS_FORMATTING "Файлові системи, доступні для форматування\n"
+    IDS_FILESYSTEMS_TYPE "  Тип              : %s\n"
+    IDS_FILESYSTEMS_CLUSTERSIZE "  Розмір кластера  : %s\n"
+    IDS_FILESYSTEMS_SERIAL_NUMBER "  Серійний номер   : %08lx\n"
+    IDS_FILESYSTEMS_DEFAULT " (за замовчуванням)"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_FORMAT_FAIL "\nDiskPart не вдалося відформатувати вибраний том.\n"
+    IDS_FORMAT_SUCCESS "\nDiskPart успішно відформатував вибраний том.\n"
+    IDS_FORMAT_PROGRESS "\r  Виконано %3lu відс."
+END
+
+STRINGTABLE
+BEGIN
+    IDS_GPT_FAIL "\nDiskPart не вдалося призначити атрибути вибраному розділу GPT.\n"
+    IDS_GPT_SUCCESS "\nDiskPart успішно призначив атрибути вибраному розділу GPT.\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_HELP_FORMAT_STRING "%-11.11s - %s"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_INACTIVE_FAIL "\nDiskPart не вдалося позначити розділ як неактивний.\nПереконайтеся, що розділ є припустимим.\n"
+    IDS_INACTIVE_SUCCESS "\nDiskPart позначив поточний розділ як неактивний.\n"
+    IDS_INACTIVE_ALREADY "\nПоточний розділ уже позначено як неактивний.\n"
+    IDS_INACTIVE_NO_MBR "\nВибраний диск не є диском MBR.\nКоманду INACTIVE можна використовувати лише на диску MBR.\n"
+END
+
+/* Detail header titles */
+STRINGTABLE
+BEGIN
+    IDS_LIST_DISK_HEAD "  Диск ###  Стан        Розмір   Вільно   Дин  Gpt\n"
+    IDS_LIST_DISK_LINE "  --------  ----------  -------  -------  ---  ---\n"
+    IDS_LIST_DISK_FORMAT "%c Диск %-3lu  %-10s  %-7s  %-7s   %1s    %1s\n"
+    IDS_LIST_PARTITION_HEAD "  Розділ ###     Тип               Розмір   Зсув\n"
+    IDS_LIST_PARTITION_LINE "  -------------  ----------------  -------  -------\n"
+    IDS_LIST_PARTITION_FORMAT "%c Розділ %-3lu     %-16s  %-7s  %-7s\n"
+    IDS_LIST_PARTITION_NO_DISK "\nНе вибрано диск для перегляду розділів.\nВиберіть диск і повторіть спробу.\n\n"
+    IDS_LIST_PARTITION_NONE "\nНа цьому диску немає розділів для відображення.\n"
+    IDS_LIST_VOLUME_HEAD "  Том ###     Лтр  Мітка        ФС     Тип         Розмір   Стан       Відомості\n"
+    IDS_LIST_VOLUME_LINE "  ----------  ---  -----------  -----  ----------  -------  ---------  --------\n"
+    IDS_LIST_VOLUME_FORMAT "%c Том %-3lu     %c   %-11.11s  %-5.5s  %-10.10s  %-7.7s  %-9.9s  %-8.8s\n"
+END
+
+/* REMOVE command strings */
+STRINGTABLE
+BEGIN
+    IDS_REMOVE_FAIL "\nDiskPart не вдалося видалити літеру диска або точку монтування.\nПереконайтеся, що літера диска або точка монтування є припустимою.\n"
+    IDS_REMOVE_SUCCESS "\nDiskPart успішно видалив літеру диска або точку монтування.\n"
+    IDS_REMOVE_NO_LETTER "\nВибраний том не має літери або точки монтування для видалення.\n"
+    IDS_REMOVE_WRONG_LETTER "\nУказану літеру не призначено цьому тому.\n"
+END
+
+/* RESCAN command strings */
+STRINGTABLE
+BEGIN
+    IDS_RESCAN_START "\nЗачекайте, поки DiskPart перевіряє конфігурацію...\n"
+    IDS_RESCAN_END "\nDiskPart завершив перевірку конфігурації.\n\n"
+END
+
+/* Select command strings */
+STRINGTABLE
+BEGIN
+    IDS_SHRINK_QUERYMAX "\nМаксимальна кількість байтів, яку можна вивільнити: %4I64u %s\n"
+    IDS_SHRINK_SUCCESS "\nDiskPart успішно стиснув том на: %4I64u %s\n"
+    IDS_SHRINK_FS_NOT_SUPPORTED "\nПомилка служби віртуальних дисків:\nТом не можна стиснути, оскільки файлова система не підтримує цю операцію.\n\n"
+    IDS_SHRINK_TOO_BIG "\nПомилка служби віртуальних дисків:\nУказаний розмір стиснення завеликий і зробить том\nменшим за мінімально допустимий розмір.\n\n"
+    IDS_SHRINK_TOO_SMALL "\nПомилка служби віртуальних дисків:\nУказаний розмір стиснення менший за мінімально допустимий розмір.\n\n"
+    IDS_SHRINK_NO_VOLUME "\nНе вибрано жодного тому.\nВиберіть том і повторіть спробу.\n"
+    IDS_EXTEND_SUCCESS "\nDiskPart успішно розширив том.\n"
+    IDS_EXTEND_FS_SUCCESS "\nDiskPart успішно розширив файлову систему на томі.\n"
+    IDS_EXTEND_NO_SPACE "\nНа вказаних дисках недостатньо вільного простору для розширення\nтому.\n"
+    IDS_EXTEND_NOT_ENOUGH "\nПомилка служби віртуальних дисків:\nНедостатньо придатного простору для цієї операції.\n\n"
+    IDS_EXTEND_FS_NOT_SUPPORTED "\nПомилка служби віртуальних дисків:\nТом не можна розширити, оскільки файлова система не підтримує цю операцію.\n\n"
+    IDS_RESIZE_INVALID_PARAMETER "\nСталася помилка DiskPart: неправильний параметр.\nДокладніші відомості дивіться в журналі системних подій.\n\n"
+    IDS_SELECT_NO_DISK "\nНаразі не вибрано жодного диска.\nВиберіть диск і повторіть спробу.\n\n"
+    IDS_SELECT_DISK "\nВибрано диск %lu.\n\n"
+    IDS_SELECT_DISK_INVALID "\nНеприпустимий диск.\n\n"
+    IDS_SELECT_DISK_ENUM_NO_START "\nПерелічення дисків ще не розпочато.\n\nНаразі не вибрано жодного диска.\n\n"
+    IDS_SELECT_DISK_ENUM_FINISHED "\nОстанній диск уже перелічено.\n\nНаразі не вибрано жодного диска.\n\n"
+    IDS_SELECT_NO_PARTITION "\nНаразі не вибрано жодного розділу.\nВиберіть розділ і повторіть спробу.\n\n"
+    IDS_SELECT_PARTITION "\nВибрано розділ %lu.\n\n"
+    IDS_SELECT_PARTITION_NO_DISK "\nНемає диска для вибору розділу.\nВиберіть диск і повторіть спробу.\n\n"
+    IDS_SELECT_PARTITION_INVALID "\nНеприпустимий розділ.\n\n"
+    IDS_SELECT_NO_VOLUME "\nНаразі не вибрано жодного тому.\nВиберіть том і повторіть спробу.\n\n"
+    IDS_SELECT_VOLUME "\nВибрано том %lu.\n\n"
+    IDS_SELECT_VOLUME_INVALID "\nНеприпустимий том.\n\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_SETID_FAIL "\nDiskPart не вдалося змінити тип розділу.\n"
+    IDS_SETID_SUCCESS "\nТип розділу успішно змінено.\n"
+    IDS_SETID_INVALID_FORMAT "\nНеправильний формат типу розділу.\n"
+    IDS_SETID_INVALID_TYPE "\nНеприпустимий тип розділу.\n"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_UNIQUID_DISK_INVALID_STYLE "\nВибраний диск не є ні диском GPT, ні диском MBR.\nВиберіть диск GPT або MBR.\n"
+END
+
+/* Disk Status */
+STRINGTABLE
+BEGIN
+    IDS_STATUS_YES "Так"
+    IDS_STATUS_NO "Ні"
+    IDS_STATUS_DISK_HEALTHY "Справний"
+    IDS_STATUS_DISK_SICK "Пошкодж."
+    IDS_STATUS_UNAVAILABLE "НЕДОСТУПНО"
+    IDS_STATUS_ONLINE "У мережі"
+    IDS_STATUS_OFFLINE "Поза мер."
+    IDS_STATUS_NO_MEDIA "Немає нос."
+    IDS_INFO_BOOT "Завантаж."
+    IDS_INFO_SYSTEM "Система"
+END
+
+/* CMD Messages for commands */
+STRINGTABLE
+BEGIN
+    IDS_MSG_ARG_SYNTAX_ERROR "Указані аргументи цієї команди недійсні.\nЩоб отримати докладніші відомості про команду, введіть:"
+END
+
+/* Help Command Descriptions */
+STRINGTABLE
+BEGIN
+    IDS_HELP_ACTIVE                    "Позначає вибраний розділ як активний.\n"
+    IDS_HELP_ADD                       "Додає дзеркало до простого тому.\n"
+    IDS_HELP_ASSIGN                    "Призначає літеру диска або точку монтування вибраному тому.\n"
+    IDS_HELP_ATTACH                    "Підключає файл віртуального диска.\n"
+    IDS_HELP_ATTRIBUTES                "Керує атрибутами тому або диска.\n"
+    IDS_HELP_AUTOMOUNT                 "Вмикає та вимикає автоматичне монтування базових томів.\n"
+    IDS_HELP_BREAK                     "Розриває дзеркальний набір.\n"
+    IDS_HELP_CLEAN                     "Видаляє відомості про конфігурацію або всі дані з диска.\n"
+    IDS_HELP_COMPACT                   "Намагається зменшити фізичний розмір файлу.\n"
+
+    IDS_HELP_CONVERT                   "Перетворює диск між різними форматами.\n"
+    IDS_HELP_CONVERT_GPT               "Перетворює диск MBR на формат GPT.\n"
+    IDS_HELP_CONVERT_MBR               "Перетворює диск GPT на формат MBR.\n"
+
+    IDS_HELP_CREATE                    "Створює том, розділ або віртуальний диск.\n"
+    IDS_HELP_CREATE_PARTITION          "Створює розділ.\n"
+    IDS_HELP_CREATE_PARTITION_EFI      "Створює системний розділ EFI.\n"
+    IDS_HELP_CREATE_PARTITION_EXTENDED "Створює розширений розділ.\n"
+    IDS_HELP_CREATE_PARTITION_LOGICAL  "Створює логічний диск.\n"
+    IDS_HELP_CREATE_PARTITION_MSR      "Створює розділ MSR.\n"
+    IDS_HELP_CREATE_PARTITION_PRIMARY  "Створює основний розділ.\n"
+    IDS_HELP_CREATE_VOLUME             "Створює том.\n"
+    IDS_HELP_CREATE_VDISK              "Створює файл віртуального диска.\n"
+
+    IDS_HELP_DELETE                    "Видаляє об'єкт.\n"
+    IDS_HELP_DELETE_DISK               "Видаляє диск.\n"
+    IDS_HELP_DELETE_PARTITION          "Видаляє розділ.\n"
+    IDS_HELP_DELETE_VOLUME             "Видаляє том.\n"
+
+    IDS_HELP_DETACH                    "Відключає файл віртуального диска.\n"
+
+    IDS_HELP_DETAIL                    "Відображає відомості про об'єкт.\n"
+    IDS_HELP_DETAIL_DISK               "Виводить відомості про диск.\n"
+    IDS_HELP_DETAIL_PARTITION          "Виводить відомості про розділ.\n"
+    IDS_HELP_DETAIL_VOLUME             "Виводить відомості про том.\n"
+
+    IDS_HELP_EXIT                      "Вихід із DiskPart.\n"
+    IDS_HELP_EXPAND                    "Збільшує максимальний розмір віртуального диска.\n"
+    IDS_HELP_EXTEND                    "Розширює том.\n"
+    IDS_HELP_FILESYSTEMS               "Відображає поточну та підтримувані файлові системи тому.\n"
+    IDS_HELP_FORMAT                    "Форматує том або розділ.\n"
+    IDS_HELP_GPT                       "Призначає атрибути вибраному розділу GPT.\n"
+    IDS_HELP_HELP                      "Відображає список команд.\n"
+    IDS_HELP_IMPORT                    "Імпортує групу дисків.\n"
+    IDS_HELP_INACTIVE                  "Позначає вибраний розділ як неактивний.\n"
+
+    IDS_HELP_LIST                      "Відображає список об'єктів.\n"
+    IDS_HELP_LIST_DISK                 "Виводить список дисків.\n"
+    IDS_HELP_LIST_PARTITION            "Виводить список розділів.\n"
+    IDS_HELP_LIST_VOLUME               "Виводить список томів.\n"
+    IDS_HELP_LIST_VDISK                "Виводить список файлів віртуальних дисків.\n"
+
+    IDS_HELP_MERGE                     "Об'єднує дочірній диск із батьківськими.\n"
+    IDS_HELP_OFFLINE                   "Переводить об'єкт, що перебуває в мережі, в автономний режим.\n"
+    IDS_HELP_ONLINE                    "Переводить об'єкт з автономного режиму в режим у мережі.\n"
+    IDS_HELP_RECOVER                   "Оновлює стан усіх дисків у неприпустимому пакеті та повторно\n              синхронізує дзеркальні томи й томи RAID5 із застарілими\n              даними парності або дзеркала.\n"
+    IDS_HELP_REM                       "Нічого не робить. Використовується для коментарів у сценаріях.\n"
+    IDS_HELP_REMOVE                    "Видаляє літеру диска або точку монтування.\n"
+    IDS_HELP_REPAIR                    "Відновлює том RAID-5 із пошкодженим учасником.\n"
+    IDS_HELP_RESCAN                    "Повторно сканує комп'ютер для пошуку дисків і томів.\n"
+    IDS_HELP_RETAIN                    "Розміщує збережений розділ під простим томом.\n"
+    IDS_HELP_SAN                       "Відображає або задає політику SAN для поточної ОС.\n"
+
+    IDS_HELP_SELECT                    "Переміщує фокус на об'єкт.\n"
+    IDS_HELP_SELECT_DISK               "Переміщує фокус на диск.\n"
+    IDS_HELP_SELECT_PARTITION          "Переміщує фокус на розділ.\n"
+    IDS_HELP_SELECT_VOLUME             "Переміщує фокус на том.\n"
+    IDS_HELP_SELECT_VDISK              "Переміщує фокус на віртуальний диск.\n"
+
+    IDS_HELP_SETID                     "Змінює тип розділу.\n"
+    IDS_HELP_SHRINK                    "Зменшує розмір вибраного тому.\n"
+
+    IDS_HELP_UNIQUEID                  "Відображає або задає ідентифікатор таблиці розділів GUID (GPT)\n              або підпис головного завантажувального запису (MBR) диска.\n"
+    IDS_HELP_UNIQUEID_DISK             "Відображає або задає ідентифікатор таблиці розділів GUID (GPT)\n              або підпис головного завантажувального запису (MBR) диска.\n"
+END
+
+/* Common Error Messages */
+STRINGTABLE
+BEGIN
+    IDS_ERROR_MSG_NO_SCRIPT "Помилка відкриття сценарію: %s\n"
+    IDS_ERROR_MSG_BAD_ARG "Помилка обробки аргументу: %s\n"
+    IDS_ERROR_INVALID_ARGS "Неприпустимі аргументи\n"
+    IDS_ERROR_NO_MEDIUM "У пристрої немає носія.\n"
+END
+
+/* Bus type */
+STRINGTABLE
+BEGIN
+    IDS_BUSTYPE_UNKNOWN "Невідомо"
+    IDS_BUSTYPE_SCSI    "SCSI"
+    IDS_BUSTYPE_ATAPI   "ATAPI"
+    IDS_BUSTYPE_ATA     "ATA"
+    IDS_BUSTYPE_1394    "1394"
+    IDS_BUSTYPE_SSA     "SSA"
+    IDS_BUSTYPE_FIBRE   "FibreChannel"
+    IDS_BUSTYPE_USB     "USB"
+    IDS_BUSTYPE_RAID    "RAID"
+    IDS_BUSTYPE_ISCSI   "iSCSI"
+    IDS_BUSTYPE_SAS     "SAS"
+    IDS_BUSTYPE_SATA    "SATA"
+    IDS_BUSTYPE_SD      "SD"
+    IDS_BUSTYPE_MMC     "MMC"
+    IDS_BUSTYPE_VIRTUAL "Virtual"
+    IDS_BUSTYPE_FBV     "FileBackedVirtual"
+    IDS_BUSTYPE_SPACES  "StorageSpaces"
+    IDS_BUSTYPE_NVME    "NVME"
+    IDS_BUSTYPE_SCM     "SCM"
+    IDS_BUSTYPE_UFS     "UFS"
+    IDS_BUSTYPE_NVMEOF  "NVMEOF"
+    IDS_BUSTYPE_OTHER   "Інше"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_PARTITION_TYPE_EXTENDED "Розширений"
+    IDS_PARTITION_TYPE_LOGICAL "Логічний"
+    IDS_PARTITION_TYPE_PRIMARY "Основний"
+    IDS_PARTITION_TYPE_RESERVED "Зарезервовано"
+    IDS_PARTITION_TYPE_SYSTEM "Системний"
+    IDS_PARTITION_TYPE_UNKNOWN "Невідомий"
+    IDS_PARTITION_TYPE_UNUSED "Невикористаний"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_VOLUME_TYPE_DVD "DVD"
+    IDS_VOLUME_TYPE_PARTITION "Розділ"
+    IDS_VOLUME_TYPE_REMOVABLE "Знімний"
+    IDS_VOLUME_TYPE_UNKNOWN "Невідомий"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_UNIT_TB    "ТБ"
+    IDS_UNIT_GB    "ГБ"
+    IDS_UNIT_MB    "МБ"
+    IDS_UNIT_KB    "КБ"
+    IDS_UNIT_B     "Б"
+END

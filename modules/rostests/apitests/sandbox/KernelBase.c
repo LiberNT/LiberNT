@@ -506,6 +506,76 @@ Cleanup:
     FreeSid(Package);
 }
 
+/* Whom CheckTokenMembershipEx counts for every kind of token and flag */
+static void
+TestMembershipRules(PFN_CheckTokenMembershipEx Check, HANDLE Process, HANDLE Container)
+{
+    static const struct { SECURITY_IMPERSONATION_LEVEL Level; DWORD Error, ThreadError; } Levels[] =
+    {
+        { SecurityAnonymous, ERROR_BAD_IMPERSONATION_LEVEL, ERROR_CANT_OPEN_ANONYMOUS },
+        { SecurityIdentification, ERROR_SUCCESS, ERROR_BAD_IMPERSONATION_LEVEL },
+        { SecurityImpersonation, ERROR_SUCCESS, ERROR_SUCCESS },
+        { SecurityDelegation, ERROR_SUCCESS, ERROR_SUCCESS },
+    };
+    SID_IDENTIFIER_AUTHORITY WorldAuthority = {SECURITY_WORLD_SID_AUTHORITY};
+    SID_AND_ATTRIBUTES Entry = {NULL, 0};
+    HANDLE Token, Copy;
+    PSID World = NULL;
+    DWORD Flags, Error, i;
+    BOOL Result, Member;
+
+    AllocateAndInitializeSid(&WorldAuthority, 1, SECURITY_WORLD_RID, 0, 0, 0, 0, 0, 0, 0, &World);
+    Entry.Sid = World;
+
+    for (Flags = 0; Flags <= CTMF_VALID_FLAGS && Container; Flags++)
+    {
+        Member = 0x55;
+        Result = Check(Container, World, Flags, &Member);
+        ok(Result && Member == (Flags != 0), "container, flags %lu: %d, member %d (%lu)\n", Flags, Result, Member, GetLastError());
+    }
+
+    for (i = 0; i < ARRAYSIZE(Levels); i++)
+    {
+        Result = DuplicateTokenEx(Process, TOKEN_QUERY | TOKEN_IMPERSONATE, NULL, Levels[i].Level, TokenImpersonation, &Token);
+        ok(Result, "level %lu: DuplicateTokenEx %lu\n", i, GetLastError());
+        if (!Result) continue;
+        Member = 0x55;
+        SetLastError(ERROR_SUCCESS);
+        Result = Check(Token, World, 0, &Member);
+        Error = GetLastError();
+        ok(Result == (Levels[i].Error == ERROR_SUCCESS) && Error == Levels[i].Error, "level %lu: %d (%lu)\n", i, Result, Error);
+        ok(Member == Result, "level %lu: member %d\n", i, Member);
+
+        ok(SetThreadToken(NULL, Token), "level %lu: SetThreadToken %lu\n", i, GetLastError());
+        Member = 0x55;
+        SetLastError(ERROR_SUCCESS);
+        Result = Check(NULL, World, 0, &Member);
+        Error = GetLastError();
+        SetThreadToken(NULL, NULL);
+        ok(Result == (Levels[i].ThreadError == ERROR_SUCCESS) && Error == Levels[i].ThreadError, "thread at level %lu: %d (%lu)\n", i, Result, Error);
+        ok(Member == Result, "thread at level %lu: member %d\n", i, Member);
+        CloseHandle(Token);
+    }
+
+    for (i = 0; i < 2; i++)
+    {
+        Result = CreateRestrictedToken(Process, 0, i == 0, &Entry, 0, NULL, i == 1, &Entry, &Copy);
+        ok(Result || GetLastError() == ERROR_ACCESS_DENIED, "%lu: CreateRestrictedToken %lu\n", i, GetLastError());
+        if (!Result) continue;
+        Result = DuplicateTokenEx(Copy, TOKEN_QUERY, NULL, SecurityImpersonation, TokenImpersonation, &Token);
+        ok(Result, "%lu: DuplicateTokenEx %lu\n", i, GetLastError());
+        if (Result)
+        {
+            Member = 0x55;
+            Result = Check(Token, World, 0, &Member);
+            ok(Result && Member == (i == 1), "%s: %d, member %d (%lu)\n", i ? "restricted to it" : "deny only", Result, Member, GetLastError());
+            CloseHandle(Token);
+        }
+        CloseHandle(Copy);
+    }
+    if (World) FreeSid(World);
+}
+
 static void
 TestTokenHelpers(void)
 {
@@ -533,7 +603,7 @@ TestTokenHelpers(void)
         return;
     }
 
-    Process = SbxOpenToken(TOKEN_QUERY | TOKEN_DUPLICATE);
+    Process = SbxOpenToken(TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY);
     ok(Process != NULL, "OpenProcessToken failed %lu\n", GetLastError());
     if (!Process) return;
     ok(DuplicateTokenEx(Process, TOKEN_QUERY, NULL, SecurityImpersonation, TokenImpersonation, &Impersonation), "DuplicateTokenEx failed %lu\n", GetLastError());
@@ -627,6 +697,8 @@ TestTokenHelpers(void)
         ok(!pGetPath(Process, NULL, ARRAYSIZE(Path), Path, &Returned), "non-AppContainer token produced a path\n");
         if (PackageString) LocalFree(PackageString);
     }
+
+    TestMembershipRules(pCheckTokenMembershipEx, Process, LowImpersonation);
 
     if (LowImpersonation) CloseHandle(LowImpersonation);
     if (LowBox) CloseHandle(LowBox);

@@ -11,13 +11,8 @@
 
 /* GLOBALS ********************************************************************/
 
-/*
- * How much paged pool the registry may take and how much it has taken. The
- * configuration manager does not publish these, so the figure a caller sets is
- * the figure it is given back.
- */
-ULONG ExpRegistryQuotaAllowed = 0;
-ULONG ExpRegistryQuotaUsed = 0;
+/* Without a limit until a caller sets one; the registry does not enforce it */
+ULONG ExpRegistryQuotaAllowed = MAXULONG;
 
 /* TODO: the memory manager does not hold the system cache working set to these limits */
 EX_PUSH_LOCK ExpFileCacheLock;
@@ -86,11 +81,11 @@ ExpSumProcessorCounters(
         Info->MappedWriteIoCount += Prcb->MmMappedWriteIoCount;
 
         Info->CcFastReadNoWait += Prcb->CcFastReadNoWait;
-        Info->CcFastReadWait += Prcb->CcFastReadWait;
+        Info->CcFastReadWait += ReadULongNoFence(&Prcb->CcFastReadWait);
         Info->CcFastReadNotPossible += Prcb->CcFastReadNotPossible;
-        Info->CcCopyReadNoWait += Prcb->CcCopyReadNoWait;
-        Info->CcCopyReadWait += Prcb->CcCopyReadWait;
-        Info->CcCopyReadNoWaitMiss += Prcb->CcCopyReadNoWaitMiss;
+        Info->CcCopyReadNoWait += ReadULongNoFence(&Prcb->CcCopyReadNoWait);
+        Info->CcCopyReadWait += ReadULongNoFence(&Prcb->CcCopyReadWait);
+        Info->CcCopyReadNoWaitMiss += ReadULongNoFence(&Prcb->CcCopyReadNoWaitMiss);
 
         Info->ContextSwitches += KeGetContextSwitches(Prcb);
         Info->SystemCalls += Prcb->KeSystemCalls;
@@ -170,6 +165,10 @@ ExpQueryPerformanceInformation(
 
     CcNtQueryDirtyPages(&DirtyPages, &DirtyPageThreshold);
 
+    Info->CcMapDataNoWait = ReadULongNoFence(&CcMapDataNoWait);
+    Info->CcMapDataWait = ReadULongNoFence(&CcMapDataWait);
+    Info->CcPinMappedDataCount = ReadULongNoFence(&CcPinMappedDataCount);
+    Info->CcPinReadWait = ReadULongNoFence(&CcPinReadWait);
     Info->CcTotalDirtyPages = DirtyPages;
     Info->CcDirtyPageThreshold = DirtyPageThreshold;
 
@@ -351,17 +350,17 @@ ExpQueryTimeAdjustment(
     _In_ ULONG Length)
 {
     ULONG Adjustment;
-    BOOLEAN Enabled;
+    BOOLEAN Disabled;
 
     if (Length != sizeof(SYSTEM_QUERY_TIME_ADJUST_INFORMATION))
     {
         return STATUS_INFO_LENGTH_MISMATCH;
     }
 
-    KiQueryTimeAdjustment(&Adjustment, &Enabled);
+    KiQueryTimeAdjustment(&Adjustment, &Disabled);
     Info->TimeAdjustment = Adjustment;
     Info->TimeIncrement = KeMaximumIncrement;
-    Info->Enable = !Enabled;
+    Info->Enable = Disabled;
 
     return STATUS_SUCCESS;
 }
@@ -785,7 +784,6 @@ ExpQueryBootGraphicsInformation(
         return STATUS_INFO_LENGTH_MISMATCH;
     }
 
-    /* TODO: INFO_NEEDED: what Windows reports when the firmware left no framebuffer */
     if (!InbvGetGopFrameBufferInfo(&FrameBuffer))
     {
         return STATUS_UNSUCCESSFUL;
@@ -818,7 +816,7 @@ ExpQueryRegistryQuota(
     }
 
     Info->RegistryQuotaAllowed = ExpRegistryQuotaAllowed;
-    Info->RegistryQuotaUsed = ExpRegistryQuotaUsed;
+    Info->RegistryQuotaUsed = CmpQueryGlobalQuotaUsed();
     Info->PagedPoolSize = (SIZE_T)MmPagedPoolCommit << PAGE_SHIFT;
 
     return STATUS_SUCCESS;

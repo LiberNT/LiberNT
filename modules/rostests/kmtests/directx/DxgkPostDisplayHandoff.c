@@ -335,7 +335,10 @@ DxgkPostDisplayTestClaim(VOID)
 
     ok_eq_int(DxgkPostDisplayCoreClaim(TRUE, Miniport, FALSE, FALSE, None), DxgkPostDisplayClaimFramebuffer);
     ok_eq_int(DxgkPostDisplayCoreClaim(TRUE, Basic, TRUE, FALSE, Fallback), DxgkPostDisplayClaimFramebuffer);
-    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Basic), DxgkPostDisplayClaimTakeOver);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Basic), DxgkPostDisplayClaimEmpty);
+    ok_bool_false(DxgkPostDisplayCoreTakesOverFrom(Miniport, Basic), "a full miniport of another device leaves Basic Display its controller");
+    ok_bool_true(DxgkPostDisplayCoreTakesOverFrom(Miniport, Fallback), "a full miniport replaces the root fallback");
+    ok_bool_false(DxgkPostDisplayCoreTakesOverFrom(Basic, Fallback), "only a full miniport takes the desktop over");
     ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Fallback), DxgkPostDisplayClaimTakeOver);
     ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Miniport), DxgkPostDisplayClaimEmpty);
     ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, FALSE, FALSE, None), DxgkPostDisplayClaimEmpty);
@@ -398,16 +401,13 @@ DxgkPostDisplayTestDesktopSourceSize(VOID)
 {
     UINT Width, Height;
 
-    DxgkPostDisplayCoreDesktopSourceSize(1920, 1080, FALSE, 800, 600, &Width, &Height);
+    DxgkPostDisplayCoreDesktopSourceSize(1920, 1080, 800, 600, &Width, &Height);
     ok_eq_ulong(Width, 1920UL);
     ok_eq_ulong(Height, 1080UL);
-    DxgkPostDisplayCoreDesktopSourceSize(1920, 1080, TRUE, 800, 600, &Width, &Height);
-    ok_eq_ulong(Width, 1080UL);
-    ok_eq_ulong(Height, 1920UL);
-    DxgkPostDisplayCoreDesktopSourceSize(0, 0, FALSE, 800, 600, &Width, &Height);
+    DxgkPostDisplayCoreDesktopSourceSize(0, 0, 800, 600, &Width, &Height);
     ok_eq_ulong(Width, 800UL);
     ok_eq_ulong(Height, 600UL);
-    DxgkPostDisplayCoreDesktopSourceSize(1920, 0, FALSE, 800, 600, &Width, &Height);
+    DxgkPostDisplayCoreDesktopSourceSize(1920, 0, 800, 600, &Width, &Height);
     ok_eq_ulong(Width, 800UL);
     ok_eq_ulong(Height, 600UL);
     ok_bool_false(DxgkPostDisplayCoreKeepsFirmwareTiming(800, 600, 1920, 1080), "a firmware raster below the monitor's preferred one is replaced");

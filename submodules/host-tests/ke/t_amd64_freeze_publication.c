@@ -64,6 +64,7 @@ LARGE_INTEGER NTAPI KeQueryPerformanceCounter(PLARGE_INTEGER PerformanceFrequenc
 KCONTINUE_STATUS NTAPI KdReportProcessorChange(VOID) { return ContinueSuccess; }
 VOID MiAmd64ProcessTlbRequest(ULONG Source) { (void)Source; }
 VOID NTAPI KiSaveProcessorControlState(PKPROCESSOR_STATE ProcessorState) { (void)ProcessorState; }
+VOID NTAPI KiRestoreProcessorControlState(PKPROCESSOR_STATE ProcessorState) { (void)ProcessorState; }
 
 VOID __cpuidex(int CpuInfo[4], int Function, int SubFunction)
 {
@@ -120,7 +121,7 @@ PVOID _InterlockedExchangePointer(PVOID volatile *Target, PVOID Value)
 }
 
 /* A processor that takes the freeze NMI is frozen at once, unless the scenario leaves processor 1 to freeze itself */
-VOID FASTCALL KiIpiSendProcessor(ULONG Number, ULONG IpiRequest)
+VOID FASTCALL (KiIpiSendProcessor)(ULONG Number, ULONG IpiRequest)
 {
     HOST_CHECK(Number == 1 - CurrentCpu && IpiRequest == IPI_FREEZE);
     __atomic_add_fetch(&Requests, 1, __ATOMIC_SEQ_CST);
@@ -173,7 +174,7 @@ int main(void)
 
     for (i = 0; i < 2; i++)
     {
-        Pcr[i].Self = (PKPCR)&Pcr[i];
+        Pcr[i].Self = (PVOID)&Pcr[i];
         Pcr[i].CurrentPrcb = &Pcr[i].Prcb;
         Pcr[i].Prcb.Number = i;
         Pcr[i].Prcb.SetMember = AFFINITY_MASK(i);

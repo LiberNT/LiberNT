@@ -18,7 +18,7 @@ endif()
 
 spec2def(kdnet.dll kdnet.spec)
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/symcrypt/lib)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/symcrypt/lib)
 
 list(APPEND SOURCE
     ../kdcom/kdlink.c
@@ -29,7 +29,8 @@ list(APPEND SOURCE
     kdnet.c
     kdnic.c
     kdplatform.c
-    kdsession.c)
+    kdsession.c
+    kdshare.c)
 
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     list(APPEND SOURCE x86/kdarch.c)
@@ -58,4 +59,4 @@ set_subsystem(kdnet native)
 target_link_libraries(kdnet symcrypt_km)
 add_importlibs(kdnet ntoskrnl hal)
 add_dependencies(kdnet psdk xdk bugcodes)
-add_cd_file(TARGET kdnet DESTINATION reactos/system32 NO_CAB FOR all)
+add_cd_file(TARGET kdnet DESTINATION libernt/system32 NO_CAB FOR all)

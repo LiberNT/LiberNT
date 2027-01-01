@@ -238,8 +238,7 @@ IopCheckVpbMounted(
 
         if (RemainingName->Length == 0 &&
             OpenPacket->RelatedFileObject == NULL &&
-            (OpenPacket->DeleteOnly ||
-             (OpenPacket->CreateOptions & FILE_NO_INTERMEDIATE_BUFFERING)))
+            OpenPacket->DeleteOnly)
         {
             return NULL;
         }
@@ -625,7 +624,7 @@ IoRegisterFileSystem(
 
     ExReleaseResourceLite(&IopDatabaseResource);
 
-    DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
 
     Entry = IopFsRegistrationOps.Flink;
     while (Entry != &IopFsRegistrationOps)

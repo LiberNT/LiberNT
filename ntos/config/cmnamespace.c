@@ -824,6 +824,7 @@ CmpParseKeyWorker(
     BOOLEAN OpenLink;
     BOOLEAN Last;
     NTSTATUS Status;
+    ULONG Length;
 
     UNREFERENCED_PARAMETER(SecurityQos);
     UNREFERENCED_PARAMETER(ExtendedParameters);
@@ -948,6 +949,14 @@ CmpParseKeyWorker(
             }
 
             if (Current->TotalLevels >= CMP_KEY_DEPTH_MAX)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+
+            Length = CmpGetNameLength(Current);
+            if (Length > CMP_KEY_PATH_MAX - sizeof(WCHAR) ||
+                Component.Length > CMP_KEY_PATH_MAX - sizeof(WCHAR) - Length)
             {
                 Status = STATUS_INVALID_PARAMETER;
                 break;
@@ -1179,15 +1188,10 @@ CmpParseKeyEx(
 
     Final = CmpPostCallbacks(&Call, Status);
 
-    /* A filter has made the call end otherwise than the registry did */
+    /* A filter that turns success into a failure releases the key itself */
     if (!NT_SUCCESS(Final) || Final == STATUS_REPARSE)
     {
-        if (*Object != NULL && Final != Status)
-        {
-            ObDereferenceObject(*Object);
-            *Object = NULL;
-        }
-
+        *Object = NULL;
         return Final;
     }
 
