@@ -13,8 +13,6 @@
 #include <strsafe.h>
 
 #define TITLE L"msi_apitest hyperlink"
-#define SCHEME_KEY L"Software\\Classes\\msiapitestlink"
-#define COUNTER L"msi_apitest_hyperlink_opened"
 
 static const PCWSTR Queries[] =
 {
@@ -32,7 +30,6 @@ static const PCWSTR Queries[] =
     L"CREATE TABLE `Dialog` (`Dialog` CHAR(72) NOT NULL, `HCentering` SHORT NOT NULL, `VCentering` SHORT NOT NULL, `Width` SHORT NOT NULL, `Height` SHORT NOT NULL, `Attributes` LONG, `Title` CHAR(128), `Control_First` CHAR(50) NOT NULL, `Control_Default` CHAR(50), `Control_Cancel` CHAR(50) PRIMARY KEY `Dialog`)",
     L"INSERT INTO `Dialog` (`Dialog`, `HCentering`, `VCentering`, `Width`, `Height`, `Attributes`, `Title`, `Control_First`, `Control_Default`, `Control_Cancel`) VALUES ('Probe', 50, 50, 360, 100, 3, 'msi_apitest hyperlink', 'Cancel', 'Cancel', 'Cancel')",
     L"CREATE TABLE `Control` (`Dialog_` CHAR(72) NOT NULL, `Control` CHAR(50) NOT NULL, `Type` CHAR(20) NOT NULL, `X` SHORT NOT NULL, `Y` SHORT NOT NULL, `Width` SHORT NOT NULL, `Height` SHORT NOT NULL, `Attributes` LONG, `Property` CHAR(50), `Text` CHAR(0), `Control_Next` CHAR(50), `Help` CHAR(255) PRIMARY KEY `Dialog_`, `Control`)",
-    L"INSERT INTO `Control` (`Dialog_`, `Control`, `Type`, `X`, `Y`, `Width`, `Height`, `Attributes`, `Text`, `Control_Next`) VALUES ('Probe', 'Link', 'Hyperlink', 12, 8, 260, 20, 3, '<a href=\"msiapitestlink:open\">MMMMMMMMMMMM</a>', 'Cancel')",
     L"INSERT INTO `Control` (`Dialog_`, `Control`, `Type`, `X`, `Y`, `Width`, `Height`, `Attributes`, `Text`, `Control_Next`) VALUES ('Probe', 'Cancel', 'PushButton', 280, 72, 70, 18, 3, 'Cancel', 'Link')",
     L"CREATE TABLE `ControlEvent` (`Dialog_` CHAR(72) NOT NULL, `Control_` CHAR(50) NOT NULL, `Event` CHAR(50) NOT NULL, `Argument` CHAR(255) NOT NULL, `Condition` CHAR(255), `Ordering` SHORT PRIMARY KEY `Dialog_`, `Control_`, `Event`, `Argument`, `Condition`)",
     L"INSERT INTO `ControlEvent` (`Dialog_`, `Control_`, `Event`, `Argument`, `Condition`, `Ordering`) VALUES ('Probe', 'Cancel', 'EndDialog', 'Exit', '1', 1)"
@@ -50,25 +47,48 @@ static const struct
     { "enter", 1 }
 };
 
+struct setup
+{
+    WCHAR key[64];
+    BOOL created;
+    HANDLE counter;
+};
+
 static HWND Dialog;
 
-static UINT create_package(PCWSTR path)
+static UINT run_query(MSIHANDLE db, PCWSTR query)
 {
-    MSIHANDLE db, summary, view;
+    MSIHANDLE view;
+    UINT r;
+
+    r = MsiDatabaseOpenViewW(db, query, &view);
+    if (r == ERROR_SUCCESS)
+    {
+        r = MsiViewExecute(view, 0);
+        MsiCloseHandle(view);
+    }
+    return r;
+}
+
+static UINT create_package(PCWSTR path, PCWSTR scheme)
+{
+    WCHAR query[400];
+    MSIHANDLE db, summary;
     UINT i, r;
 
     r = MsiOpenDatabaseW(path, (LPCWSTR)MSIDBOPEN_CREATE, &db);
     if (r != ERROR_SUCCESS)
         return r;
     for (i = 0; i < ARRAYSIZE(Queries) && r == ERROR_SUCCESS; i++)
+        r = run_query(db, Queries[i]);
+    if (r == ERROR_SUCCESS && FAILED(StringCchPrintfW(query, ARRAYSIZE(query),
+        L"INSERT INTO `Control` (`Dialog_`, `Control`, `Type`, `X`, `Y`, `Width`, `Height`, `Attributes`, `Text`, `Control_Next`)"
+        L" VALUES ('Probe', 'Link', 'Hyperlink', 12, 8, 260, 20, 3, '<a href=\"%ls:open\">MMMMMMMMMMMM</a>', 'Cancel')", scheme)))
     {
-        r = MsiDatabaseOpenViewW(db, Queries[i], &view);
-        if (r == ERROR_SUCCESS)
-        {
-            r = MsiViewExecute(view, 0);
-            MsiCloseHandle(view);
-        }
+        r = ERROR_INSUFFICIENT_BUFFER;
     }
+    if (r == ERROR_SUCCESS)
+        r = run_query(db, query);
     if (r == ERROR_SUCCESS)
         r = MsiGetSummaryInformationW(db, NULL, 3, &summary);
     if (r == ERROR_SUCCESS)
@@ -175,28 +195,139 @@ static void run_dialog(PCSTR action, PCSTR path)
         if (!link || !cancel)
             ExitProcess(ERROR_NOT_FOUND);
         act(action, link);
-        PostMessageW(cancel, BM_CLICK, 0, 0);
+        if (!PostMessageW(cancel, BM_CLICK, 0, 0))
+            ExitProcess(GetLastError());
     }
     WaitForSingleObject(thread, INFINITE);
     GetExitCodeThread(thread, &result);
     ExitProcess(result);
 }
 
-static void count_opening(void)
+static void count_opening(PCSTR name)
 {
-    HANDLE counter = OpenSemaphoreW(SEMAPHORE_MODIFY_STATE, FALSE, COUNTER);
+    HANDLE counter = OpenSemaphoreA(SEMAPHORE_MODIFY_STATE, FALSE, name);
 
     ExitProcess(counter && ReleaseSemaphore(counter, 1, NULL) ? 0 : 1);
 }
 
-static BOOL register_scheme(PCWSTR executable)
+static BOOL create_name(PWSTR name, UINT size)
 {
-    WCHAR command[MAX_PATH + 32];
+    GUID guid;
 
-    return SUCCEEDED(StringCchPrintfW(command, ARRAYSIZE(command), L"\"%ls\" hyperlink opened", executable)) &&
-           RegSetKeyValueW(HKEY_CURRENT_USER, SCHEME_KEY, L"URL Protocol", REG_SZ, L"", sizeof(WCHAR)) == ERROR_SUCCESS &&
-           RegSetKeyValueW(HKEY_CURRENT_USER, SCHEME_KEY L"\\shell\\open\\command", NULL, REG_SZ, command,
-                           (lstrlenW(command) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS;
+    return SUCCEEDED(CoCreateGuid(&guid)) &&
+           SUCCEEDED(StringCchPrintfW(name, size, L"msiapitest%08lx%02x%02x%02x%02x%02x%02x", guid.Data1, guid.Data4[2],
+                                      guid.Data4[3], guid.Data4[4], guid.Data4[5], guid.Data4[6], guid.Data4[7]));
+}
+
+static BOOL create_setup(struct setup *setup, PCWSTR executable, PCWSTR scheme, PCWSTR counter)
+{
+    WCHAR command[MAX_PATH + 80];
+    DWORD disposition;
+    HKEY key;
+    BOOL ret;
+
+    ZeroMemory(setup, sizeof(*setup));
+    if (FAILED(StringCchPrintfW(setup->key, ARRAYSIZE(setup->key), L"Software\\Classes\\%ls", scheme)) ||
+        FAILED(StringCchPrintfW(command, ARRAYSIZE(command), L"\"%ls\" hyperlink opened %ls", executable, counter)) ||
+        RegCreateKeyExW(HKEY_CURRENT_USER, setup->key, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &key, &disposition) != ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+    setup->created = disposition == REG_CREATED_NEW_KEY;
+    ret = setup->created &&
+          RegSetValueExW(key, L"URL Protocol", 0, REG_SZ, (const BYTE *)L"", sizeof(WCHAR)) == ERROR_SUCCESS &&
+          RegSetKeyValueW(key, L"shell\\open\\command", NULL, REG_SZ, command,
+                          (lstrlenW(command) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS;
+    RegCloseKey(key);
+    if (!ret)
+        return FALSE;
+    SetLastError(ERROR_SUCCESS);
+    setup->counter = CreateSemaphoreW(NULL, 0, MAXLONG, counter);
+    if (setup->counter && GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        CloseHandle(setup->counter);
+        setup->counter = NULL;
+    }
+    return setup->counter != NULL;
+}
+
+static void delete_setup(struct setup *setup)
+{
+    LONG error;
+
+    if (setup->created)
+    {
+        error = RegDeleteTreeW(HKEY_CURRENT_USER, setup->key);
+        ok(error == ERROR_SUCCESS, "Cannot delete %ls: %ld\n", setup->key, error);
+    }
+    if (setup->counter)
+        CloseHandle(setup->counter);
+}
+
+static void check_existing(PCSTR step, HKEY key)
+{
+    DWORD size, keys = 1, values = 0;
+    WCHAR value[16] = L"";
+    LONG error;
+
+    size = sizeof(value);
+    error = RegGetValueW(key, NULL, L"URL Protocol", RRF_RT_REG_SZ, NULL, value, &size);
+    ok(error == ERROR_SUCCESS && !wcscmp(value, L"existing"), "%s: error %ld, value '%ls'\n", step, error, value);
+    error = RegQueryInfoKeyW(key, NULL, NULL, NULL, &keys, NULL, NULL, &values, NULL, NULL, NULL, NULL);
+    ok(error == ERROR_SUCCESS && keys == 0 && values == 1, "%s: error %ld, %lu keys, %lu values\n", step, error, keys, values);
+}
+
+static void test_existing(PCWSTR executable)
+{
+    WCHAR existing[32], fresh[32], path[64];
+    struct setup setup;
+    DWORD disposition;
+    HANDLE counter;
+    LONG error;
+    HKEY key;
+    BOOL ret;
+
+    ret = create_name(existing, ARRAYSIZE(existing)) && create_name(fresh, ARRAYSIZE(fresh)) &&
+          SUCCEEDED(StringCchPrintfW(path, ARRAYSIZE(path), L"Software\\Classes\\%ls", existing));
+    ok(ret, "Cannot create the names\n");
+    if (!ret)
+        return;
+    error = RegCreateKeyExW(HKEY_CURRENT_USER, path, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &key, &disposition);
+    ok(error == ERROR_SUCCESS, "Cannot create the existing key: %ld\n", error);
+    if (error != ERROR_SUCCESS)
+        return;
+    ok(disposition == REG_CREATED_NEW_KEY, "The key is not new\n");
+    if (disposition != REG_CREATED_NEW_KEY)
+    {
+        RegCloseKey(key);
+        return;
+    }
+    error = RegSetValueExW(key, L"URL Protocol", 0, REG_SZ, (const BYTE *)L"existing", sizeof(L"existing"));
+    ok(error == ERROR_SUCCESS, "Cannot set the existing value: %ld\n", error);
+    SetLastError(ERROR_SUCCESS);
+    counter = CreateSemaphoreW(NULL, 0, MAXLONG, existing);
+    ret = counter && GetLastError() != ERROR_ALREADY_EXISTS;
+    ok(ret, "Cannot create the existing counter: %lu\n", GetLastError());
+    if (error == ERROR_SUCCESS && ret)
+    {
+        ret = create_setup(&setup, executable, existing, fresh);
+        ok(!ret && !setup.created, "The existing key was accepted\n");
+        delete_setup(&setup);
+        check_existing("existing key", key);
+
+        ret = create_setup(&setup, executable, fresh, existing);
+        ok(!ret && setup.created && !setup.counter, "The existing counter was accepted\n");
+        delete_setup(&setup);
+        check_existing("existing counter", key);
+        error = RegGetValueW(HKEY_CURRENT_USER, setup.key, L"URL Protocol", RRF_RT_ANY, NULL, NULL, NULL);
+        ok(error == ERROR_FILE_NOT_FOUND, "The new key was left behind: %ld\n", error);
+        ok(WaitForSingleObject(counter, 0) == WAIT_TIMEOUT, "The existing counter changed\n");
+    }
+    if (counter)
+        CloseHandle(counter);
+    RegCloseKey(key);
+    error = RegDeleteTreeW(HKEY_CURRENT_USER, path);
+    ok(error == ERROR_SUCCESS, "Cannot delete the existing key: %ld\n", error);
 }
 
 static void test_action(PCWSTR executable, PCWSTR package, HANDLE counter, PCSTR action, LONG expected)
@@ -268,15 +399,15 @@ done:
 
 START_TEST(hyperlink)
 {
-    WCHAR executable[MAX_PATH], temp[MAX_PATH], package[MAX_PATH];
-    HANDLE counter;
+    WCHAR executable[MAX_PATH], temp[MAX_PATH], package[MAX_PATH], name[32];
+    struct setup setup;
     char **argv;
     int argc;
     UINT i, r;
 
     argc = winetest_get_mainargs(&argv);
-    if (argc >= 3 && !strcmp(argv[2], "opened"))
-        count_opening();
+    if (argc >= 4 && !strcmp(argv[2], "opened"))
+        count_opening(argv[3]);
     if (argc >= 4)
         run_dialog(argv[2], argv[3]);
 
@@ -284,27 +415,28 @@ START_TEST(hyperlink)
     ok(r && r < ARRAYSIZE(executable), "GetModuleFileNameW returned %u\n", r);
     if (!r || r >= ARRAYSIZE(executable))
         return;
+    test_existing(executable);
+
+    r = create_name(name, ARRAYSIZE(name));
+    ok(r, "Cannot create the name\n");
+    if (!r)
+        return;
     r = GetTempPathW(ARRAYSIZE(temp), temp) && GetTempFileNameW(temp, L"mhl", 0, package);
     ok(r, "Cannot create a temporary file: %lu\n", GetLastError());
     if (!r)
         return;
-    r = create_package(package);
+    r = create_package(package, name);
     ok(r == ERROR_SUCCESS, "Cannot create the package: %u\n", r);
-    if (r != ERROR_SUCCESS)
-        goto delete_package;
-    counter = CreateSemaphoreW(NULL, 0, MAXLONG, COUNTER);
-    ok(counter != NULL, "CreateSemaphoreW failed with %lu\n", GetLastError());
-    if (!counter)
-        goto delete_package;
-    r = register_scheme(executable);
-    ok(r, "Cannot register the address scheme\n");
-    if (r)
+    if (r == ERROR_SUCCESS)
     {
-        for (i = 0; i < ARRAYSIZE(Actions); i++)
-            test_action(executable, package, counter, Actions[i].Name, Actions[i].Opened);
+        r = create_setup(&setup, executable, name, name);
+        ok(r, "Cannot create the address scheme and the counter\n");
+        if (r)
+        {
+            for (i = 0; i < ARRAYSIZE(Actions); i++)
+                test_action(executable, package, setup.counter, Actions[i].Name, Actions[i].Opened);
+        }
+        delete_setup(&setup);
     }
-    RegDeleteTreeW(HKEY_CURRENT_USER, SCHEME_KEY);
-    CloseHandle(counter);
-delete_package:
     DeleteFileW(package);
 }
