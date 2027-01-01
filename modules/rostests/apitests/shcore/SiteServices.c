@@ -24,6 +24,9 @@ typedef HRESULT (WINAPI *PROFFER)(IUnknown *, REFGUID, IServiceProvider *, DWORD
 typedef HRESULT (WINAPI *BROWSER)(IUnknown *, REFIID, void **);
 typedef HRESULT (WINAPI *GET_SITE)(IUnknown *, REFIID, void **);
 typedef HRESULT (WINAPI *SET_SITE)(IUnknown *, IUnknown *);
+typedef HRESULT (WINAPI *TRANSLATE_KEY)(IUnknown *, MSG *);
+typedef HRESULT (WINAPI *ACTIVATE)(IUnknown *, BOOL, MSG *);
+typedef HRESULT (WINAPI *HAS_FOCUS)(IUnknown *);
 
 #define ANSWER ((HRESULT)0x80041234)
 
@@ -65,9 +68,28 @@ static HRESULT WINAPI GetSite(IObjectWithSite *Object, REFIID Interface, void **
     return ANSWER;
 }
 
+static HRESULT WINAPI UIActivateIO(IInputObject *Object, BOOL Activate, MSG *Message)
+{
+    Asked++;
+    ok(Activate == TRUE && !Message, "%u: activation %d, %p\n", Asked, Activate, Message);
+    return ANSWER;
+}
+static HRESULT WINAPI HasFocusIO(IInputObject *Object)
+{
+    Asked++;
+    return ANSWER;
+}
+static HRESULT WINAPI TranslateAcceleratorIO(IInputObject *Object, MSG *Message)
+{
+    Asked++;
+    ok(Message && Message->message == WM_KEYDOWN, "%u: another key\n", Asked);
+    return ANSWER;
+}
+
+static IInputObjectVtbl InputTable = { (void *)QueryInterface, (void *)AddRef, (void *)Release, UIActivateIO, HasFocusIO, TranslateAcceleratorIO };
 static IServiceProviderVtbl ProviderTable = { (void *)QueryInterface, (void *)AddRef, (void *)Release, QueryService };
 static IObjectWithSiteVtbl SiteTable = { (void *)QueryInterface, (void *)AddRef, (void *)Release, SetSite, GetSite };
-static struct { const void *Table; } Provider = { &ProviderTable }, Sited = { &SiteTable };
+static struct { const void *Table; } Provider = { &ProviderTable }, Sited = { &SiteTable }, Input = { &InputTable };
 
 static void Offer(const IID *Interface, HRESULT Error)
 {
@@ -75,6 +97,35 @@ static void Offer(const IID *Interface, HRESULT Error)
     Refusal = Error;
     References = 1;
     Asked = 0;
+}
+
+static void TestInput(HMODULE Module)
+{
+    static const HRESULT Errors[] = { E_NOINTERFACE, E_ACCESSDENIED };
+    TRANSLATE_KEY Translate = (TRANSLATE_KEY)(PVOID)GetProcAddress(Module, MAKEINTRESOURCEA(478));
+    ACTIVATE Activate = (ACTIVATE)(PVOID)GetProcAddress(Module, MAKEINTRESOURCEA(479));
+    HAS_FOCUS HasFocus = (HAS_FOCUS)(PVOID)GetProcAddress(Module, MAKEINTRESOURCEA(481));
+    IUnknown *Object = (IUnknown *)&Input;
+    MSG Key = { NULL, WM_KEYDOWN, VK_TAB };
+    UINT i;
+
+    ok_hex(Translate(NULL, &Key), E_FAIL);
+    ok_hex(Activate(NULL, TRUE, NULL), E_FAIL);
+    ok_hex(HasFocus(NULL), E_FAIL);
+    for (i = 0; i < _countof(Errors); i++)
+    {
+        Offer(NULL, Errors[i]);
+        ok_hex(Translate(Object, &Key), Errors[i]);
+        ok_hex(Activate(Object, TRUE, NULL), Errors[i]);
+        ok_hex(HasFocus(Object), Errors[i]);
+    }
+
+    Offer(&IID_IInputObject, E_NOINTERFACE);
+    ok_hex(Translate(Object, &Key), ANSWER);
+    ok_hex(Activate(Object, TRUE, NULL), ANSWER);
+    ok_hex(HasFocus(Object), ANSWER);
+    ok(Asked == 3, "%u calls\n", Asked);
+    ok(References == 1, "%ld references\n", References);
 }
 
 START_TEST(SiteServices)
@@ -152,4 +203,6 @@ START_TEST(SiteServices)
     hr = Set(WithSite, NULL);
     ok(hr == ANSWER && Asked == 2, "new site: %#lx, %u calls\n", hr, Asked);
     ok(References == 1, "%ld references\n", References);
+
+    TestInput(Module);
 }
