@@ -110,25 +110,30 @@ SelectInterface(
     _In_ ULONG Choice,
     _Out_ PULONG Index)
 {
-    const ULONG Wanted = ntohl(Choice);
-    const BOOLEAN ByAddress = Wanted >= FIRST_ADDRESS;
+    MIB_IPINTERFACE_ROW Interface = { .Family = AF_INET, .InterfaceIndex = ntohl(Choice) };
     PMIB_UNICASTIPADDRESS_TABLE Table;
     ULONG i;
 
     *Index = 0;
     if (!Choice)
         return NO_ERROR;
+    /* DHCP selects an interface that has no address yet */
+    if (Interface.InterfaceIndex < FIRST_ADDRESS)
+    {
+        if (GetIpInterfaceEntry(&Interface) != NO_ERROR)
+            return WSAEINVAL;
+        *Index = Interface.InterfaceIndex;
+        return NO_ERROR;
+    }
     if (GetUnicastIpAddressTable(AF_INET, &Table) != NO_ERROR)
         return WSAENETDOWN;
     for (i = 0; i < Table->NumEntries && !*Index; i++)
     {
         const MIB_UNICASTIPADDRESS_ROW *Row = &Table->Table[i];
 
-        if (IsUsable(Row) && Wanted == (ByAddress ? ntohl(Row->Address.Ipv4.sin_addr.s_addr) : Row->InterfaceIndex))
+        if (IsUsable(Row) && Row->Address.Ipv4.sin_addr.s_addr == Choice)
             *Index = Row->InterfaceIndex;
     }
     FreeMibTable(Table);
-    if (*Index)
-        return NO_ERROR;
-    return ByAddress ? WSAEADDRNOTAVAIL : WSAEINVAL;
+    return *Index ? NO_ERROR : WSAEADDRNOTAVAIL;
 }

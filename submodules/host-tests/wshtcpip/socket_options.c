@@ -412,6 +412,9 @@ static void CheckInterfaces(void)
     HOST_CHECK(SetBound(Context, NULL, IPPROTO_IP, IP_UNICAST_IF, htonl(3)) == NO_ERROR);
     HOST_CHECK(WasSentValue(0, ADDRESS_HANDLE, OF_ADDRESS, AO_OPTION_IP_UCASTIF, htonl(3)));
     HOST_CHECK(Get(Context, IPPROTO_IP, IP_UNICAST_IF) == 3);
+    HOST_CHECK(SetBound(Context, NULL, IPPROTO_IP, IP_UNICAST_IF, htonl(4)) == NO_ERROR);
+    HOST_CHECK(WasSentValue(1, ADDRESS_HANDLE, OF_ADDRESS, AO_OPTION_IP_UCASTIF, htonl(4)));
+    HOST_CHECK(Get(Context, IPPROTO_IP, IP_UNICAST_IF) == 4);
     HOST_CHECK(SetBound(Context, NULL, IPPROTO_IP, IP_UNICAST_IF, NET4(127u, 0, 0, 1)) == NO_ERROR);
     HOST_CHECK(Get(Context, IPPROTO_IP, IP_UNICAST_IF) == 1);
     HOST_CHECK(SetBound(Context, NULL, IPPROTO_IP, IP_UNICAST_IF, htonl(77)) == WSAEINVAL);

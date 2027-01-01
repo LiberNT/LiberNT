@@ -15,6 +15,7 @@ list(APPEND SOURCE
     BusyLoopback.c
     CloseCompletion.c
     UdpDisconnect.c
+    UnicastInterface.c
     DuplicateSocketInherit.c
     GetAddrInfoEx.c
     MulticastInterface.c
