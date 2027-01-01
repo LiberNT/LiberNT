@@ -20,9 +20,15 @@ typedef BOOL (CALLBACK *LNTWEB_REQUEST_ROUTINE)(PVOID Context, PCSTR Method, PCS
                                                 SIZE_T *Length);
 /* The first call brings the status and the headers, the later ones the data; FALSE ends the request */
 typedef BOOL (CALLBACK *LNTWEB_RECEIVE_ROUTINE)(PVOID Receiver, ULONG Status, PCSTR Headers, PCSTR Data, SIZE_T Length);
-/* Returns when the request has ended, with TRUE for a complete answer; every call comes from a thread of its own */
+/* The request must not send or keep cookies or other credentials */
+#define LNTWEB_REQUEST_NO_COOKIES 0x1
+
+/* Returns when the request has ended, with TRUE for a complete answer. A synchronous request is
+   sent from the thread of the scripts, every other one from a thread of its own.
+   A redirect is received like any other answer: the host must not follow it, because the view checks its target first */
 typedef BOOL (CALLBACK *LNTWEB_STREAM_ROUTINE)(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body,
-                                               SIZE_T BodyLength, LNTWEB_RECEIVE_ROUTINE Receive, PVOID Receiver);
+                                               SIZE_T BodyLength, ULONG Flags, LNTWEB_RECEIVE_ROUTINE Receive,
+                                               PVOID Receiver);
 typedef VOID (CALLBACK *LNTWEB_HOVER_ROUTINE)(PVOID Context, PCSTR Url);
 typedef VOID (CALLBACK *LNTWEB_SAVE_ROUTINE)(PVOID Context, PCSTR Url, PCSTR Name);
 typedef VOID (CALLBACK *LNTWEB_MENU_ROUTINE)(PVOID Context, PCSTR Link, PCSTR Image);

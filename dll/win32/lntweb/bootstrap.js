@@ -2456,6 +2456,10 @@
         const xhrStateError = () => { const e = new Error("InvalidStateError"); e.name = "InvalidStateError"; return e; };
         const XHR_TYPES = ["", "text", "document", "arraybuffer", "blob", "ms-stream"];
         const XHR_PROGRESS = ["loadstart", "progress", "load", "loadend", "abort", "error", "timeout"];
+        /* A request without a mode is not checked, so the mode of a page must not depend on functions the page can replace */
+        const xhrRequest = (xhr, headers, data, id) => browserPage ?
+            N.request(xhr.method, xhr.url, headers, data, id, false, false, "cors", xhr.withCredentials ? "include" : "same-origin") :
+            id ? N.request(xhr.method, xhr.url, headers, data, id) : N.request(xhr.method, xhr.url, headers, data);
         const xhrInternal = {
         _state(n) { this.readyState = n; xhrInternal._emit.call(this, "readystatechange"); },
         _emit(type, loaded, total) {
@@ -2487,7 +2491,7 @@
                     this.status = result.status;
                     this.statusText = statusLine ? statusLine[1] : (result.status === 200 ? "OK" : String(result.status));
                     this._responseHeaders = (statusLine ? raw.slice(statusLine[0].length) : raw).replace(/(\r?\n)+$/, "\r\n");
-                    this.responseURL = this.url;
+                    this.responseURL = result.url ?? this.url;
                     if (xhrMode() < 10 || this.async) xhrInternal._state.call(this, 2);
                     if (!live()) return;
                     const text = String(result.body);
@@ -2511,11 +2515,11 @@
                 xhrInternal._emit.call(this, "loadstart");
                 if (!live()) return;
                 if (!this.async) {
-                    finish(this.url ? N.request(this.method, this.url, headers, data) : null);
+                    finish(this.url ? xhrRequest(this, headers, data, 0) : null);
                     return;
                 }
                 xhrPending.set(token, finish);
-                if (!this.url || N.request(this.method, this.url, headers, data, token) !== true) {
+                if (!this.url || xhrRequest(this, headers, data, token) !== true) {
                     xhrPending.delete(token);
                     g.setTimeout(() => finish(null), 0);
                 }
@@ -6202,6 +6206,10 @@
                     this.signal = init.signal ?? (from ? from.signal : new Signal(MAKE));
                     this.credentials = init.credentials ?? (from ? from.credentials : "same-origin");
                     this.mode = init.mode ?? (from ? from.mode : "cors");
+                    if (!["cors", "no-cors", "same-origin"].includes(this.mode))
+                        throw new TypeError("Cannot construct a Request with the mode '" + this.mode + "'");
+                    if (!["omit", "same-origin", "include"].includes(this.credentials))
+                        throw new TypeError("'" + this.credentials + "' is not a valid value of RequestCredentials");
                     const given = init.body ?? null;
                     if (given !== null && /^(GET|HEAD)$/.test(this.method))
                         throw new TypeError("Request with GET/HEAD method cannot have body");
@@ -6262,10 +6270,14 @@
                     if (at > 0 && !/^HTTP\//i.test(text) && /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(text.slice(0, at)))
                         headers.append(text.slice(0, at), text.slice(at + 1));
                 }
-                const response = new PageResponse(null, { status: result.status, statusText: line ? line[1] : "", headers });
-                bodies.set(response, bodyState([204, 205, 304].includes(result.status) || request.method === "HEAD" ? null : body));
-                response.url = request.url;
-                response.type = "basic";
+                const opaque = result.type === "opaque";
+                const response = new PageResponse(null, { status: opaque ? 200 : result.status, statusText: line ? line[1] : "", headers });
+                if (opaque)
+                    response.status = 0;
+                bodies.set(response, bodyState(opaque || [204, 205, 304].includes(result.status) || request.method === "HEAD" ? null : body));
+                response.url = result.url ?? request.url;
+                response.type = result.type ?? "basic";
+                response.redirected = result.redirected === true;
                 return response;
             };
             g.fetch = async (input, init) => {
@@ -6319,7 +6331,8 @@
                                 end(new TypeError(controller ? "network error" : "Failed to fetch"));
                         }
                     });
-                    if (N.request(request.method, request.url, [...request.headers].map(([name, value]) => name + ": " + value).join("\r\n"), data, id, false, true) !== true) {
+                    if (N.request(request.method, request.url, [...request.headers].map(([name, value]) => name + ": " + value).join("\r\n"), data, id, false, true,
+                                  "" + request.mode, "" + request.credentials) !== true) {
                         requestParts.delete(id);
                         xhrPending.delete(id);
                         fail(new TypeError("Failed to fetch"));

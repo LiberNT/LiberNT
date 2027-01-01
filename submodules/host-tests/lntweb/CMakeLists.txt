@@ -66,6 +66,12 @@ target_compile_features(lntweb_address PRIVATE cxx_std_17)
 target_compile_options(lntweb_address PRIVATE -Wall -Wextra)
 add_test(NAME lntweb.address COMMAND lntweb_address)
 
+add_executable(lntweb_request request-test.cpp)
+target_include_directories(lntweb_request PRIVATE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/lntweb)
+target_compile_features(lntweb_request PRIVATE cxx_std_17)
+target_compile_options(lntweb_request PRIVATE -Wall -Wextra)
+add_test(NAME lntweb.request COMMAND lntweb_request)
+
 add_executable(lntweb_pace pace-test.cpp)
 target_include_directories(lntweb_pace PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/lntweb)
 target_compile_features(lntweb_pace PRIVATE cxx_std_17)

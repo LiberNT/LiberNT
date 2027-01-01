@@ -7,6 +7,7 @@
 
 #include "lntwebp.h"
 #include "messagegate.h"
+#include "pagerequest.h"
 #include "pagetimers.h"
 #include "renderpace.h"
 #include "resource.h"
@@ -62,6 +63,10 @@ struct RequestJob
     HANDLE Started = nullptr;
     std::string Text;
     RequestPart Part = RequestPart::Whole;
+    /* Set for a request of a page script, which may not read every answer */
+    std::unique_ptr<PageRequest> Page;
+    PageAnswer Answer;
+    std::string Refused;
 
     ~RequestJob()
     {
@@ -658,6 +663,108 @@ IsUtf8(const char *Data, size_t Length)
     return !Length || (Length <= INT_MAX && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, Data, (int)Length, nullptr, 0) > 0);
 }
 
+static void
+AddAnswer(JSContext *Context, JSValueConst Result, const PageAnswer &Answer)
+{
+    JS_SetPropertyStr(Context, Result, "status", JS_NewInt32(Context, (int32_t)Answer.Status));
+    JS_SetPropertyStr(Context, Result, "headers", JS_NewStringLen(Context, Answer.Headers.data(), Answer.Headers.size()));
+    JS_SetPropertyStr(Context, Result, "url", JS_NewStringLen(Context, Answer.Url.data(), Answer.Url.size()));
+    JS_SetPropertyStr(Context, Result, "type", JS_NewString(Context, Answer.Type));
+    JS_SetPropertyStr(Context, Result, "redirected", JS_NewBool(Context, Answer.Redirected));
+}
+
+static JSValue
+PageRequestResult(JSContext *Context, const PageAnswer &Answer, const std::string &Body)
+{
+    JSValue Result = JS_NewObject(Context);
+
+    AddAnswer(Context, Result, Answer);
+    JS_SetPropertyStr(Context, Result, "body", JS_NewStringLen(Context, Body.data(), Body.size()));
+    if (!IsUtf8(Body.data(), Body.size()))
+        JS_SetPropertyStr(Context, Result, "bytes", JS_NewArrayBufferCopy(Context, (const uint8_t *)Body.data(), Body.size()));
+    return Result;
+}
+
+static void
+ReportRefused(Script *Self, const PageRequest &Request, const std::string &Refused)
+{
+    if (!Refused.empty() && Self->Host.Console)
+    {
+        Self->Host.Console(Self->Host.Context, LNTWEB_CONSOLE_ERROR,
+                           ("The request of " + WebOrigin(Request.Page) + " for " + Request.Url + " was blocked: " + Refused).c_str());
+    }
+}
+
+static BOOL CALLBACK
+ReceiveNetwork(PVOID Receiver, ULONG Status, PCSTR Headers, PCSTR Data, SIZE_T Length)
+{
+    try
+    {
+        return (*(const NetworkReceiver *)Receiver)(Status, Headers, Data, Length);
+    }
+    catch (const std::bad_alloc &)
+    {
+        return FALSE;
+    }
+}
+
+static bool
+SendToHost(const LNTWEB_HOST &Host, const PageRequest &Page, const NetworkRequest &Request, const NetworkReceiver &Receive)
+{
+    PCSTR Body = Request.HasBody ? Request.Body.c_str() : nullptr;
+    ULONG Status = 0;
+    PSTR Headers = nullptr, Data = nullptr;
+    SIZE_T Length = 0;
+    bool Done;
+
+    if (Host.Stream)
+    {
+        return Host.Stream(Host.Context, Request.Method.c_str(), Request.Url.c_str(), Request.Headers.c_str(), Body, Request.Body.size(),
+                           Request.Cookies ? 0 : LNTWEB_REQUEST_NO_COOKIES, ReceiveNetwork, (PVOID)&Receive) != FALSE;
+    }
+    /* This routine follows redirects and sends cookies */
+    if (!Host.Request || !SameOrigin(Page.Page, Request.Url))
+        return false;
+    Done = Host.Request(Host.Context, Request.Method.c_str(), Request.Url.c_str(), Request.Headers.c_str(), Body, Request.Body.size(),
+                        &Status, &Headers, &Data, &Length) != FALSE;
+    Done = Done && ReceiveNetwork((PVOID)&Receive, Status, Headers ? Headers : "", nullptr, 0) &&
+           (!Data || !Length || ReceiveNetwork((PVOID)&Receive, Status, nullptr, Data, Length));
+    if (Host.Free && Headers)
+        Host.Free(Host.Context, Headers);
+    if (Host.Free && Data)
+        Host.Free(Host.Context, Data);
+    return Done;
+}
+
+static bool
+RunPageRequest(const LNTWEB_HOST &Host, const PageRequest &Request, std::function<bool(const PageAnswer &)> Head,
+               std::function<bool(const char *, size_t)> Data, std::string &Refused)
+{
+    try
+    {
+        PageRequestRunner Runner;
+        Runner.Send = [&](const NetworkRequest &Next, const NetworkReceiver &Receive) { return SendToHost(Host, Request, Next, Receive); };
+        Runner.Resolve = ResolveUrl;
+        Runner.Head = std::move(Head);
+        Runner.Data = std::move(Data);
+        bool Done = Runner.Run(Request);
+        Refused = std::move(Runner.Refused);
+        return Done;
+    }
+    catch (const std::bad_alloc &)
+    {
+        return false;
+    }
+}
+
+/* Reads the whole answer */
+static bool
+RunPageRequest(const LNTWEB_HOST &Host, const PageRequest &Request, PageAnswer &Answer, std::string &Body, std::string &Refused)
+{
+    return RunPageRequest(Host, Request, [&Answer](const PageAnswer &Head) { Answer = Head; return true; },
+                          [&Body](const char *Data, size_t Length) { Body.append(Data, Length); return true; }, Refused);
+}
+
 static JSValue
 RequestResult(Script *Self, JSContext *Context, ULONG Status, PSTR &Headers, PSTR &Data, SIZE_T Length)
 {
@@ -708,12 +815,19 @@ RequestThread(LPVOID Parameter)
     std::shared_ptr<RequestQueue> Queue = std::move(Job->Queue);
     HRESULT Com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
-    assert(Queue && Job->Host.Request);
+    assert(Queue && (Job->Page || Job->Host.Request));
     if (Job->Started && RequestStartedSlot != TLS_OUT_OF_INDEXES)
         TlsSetValue(RequestStartedSlot, Job->Started);
-    Job->Done = Job->Host.Request(Job->Host.Context, Job->Method.c_str(), Job->Url.c_str(), Job->Headers.c_str(),
-                                  Job->HasBody ? Job->Body.c_str() : nullptr, Job->Body.size(), &Job->Status,
-                                  &Job->ResponseHeaders, &Job->Data, &Job->Length);
+    if (Job->Page)
+    {
+        Job->Done = RunPageRequest(Job->Host, *Job->Page, Job->Answer, Job->Text, Job->Refused);
+    }
+    else
+    {
+        Job->Done = Job->Host.Request(Job->Host.Context, Job->Method.c_str(), Job->Url.c_str(), Job->Headers.c_str(),
+                                      Job->HasBody ? Job->Body.c_str() : nullptr, Job->Body.size(), &Job->Status,
+                                      &Job->ResponseHeaders, &Job->Data, &Job->Length);
+    }
     NotifyRequestStarted();
     Job->Started = nullptr;
     if (Job->ScriptText && Job->Done && Job->Data)
@@ -724,33 +838,24 @@ RequestThread(LPVOID Parameter)
     return 0;
 }
 
-static BOOL CALLBACK
-ReceivePart(PVOID Receiver, ULONG Status, PCSTR Headers, PCSTR Data, SIZE_T Length)
+/* Hands the next part of an answer to the script thread, false when the page does not want it anymore */
+static bool
+PassPart(const RequestJob &Request, RequestPart Part, const PageAnswer *Answer, const char *Data, size_t Length)
 {
-    const RequestJob *Request = (const RequestJob *)Receiver;
+    assert(Request.Queue && Request.Id > 0);
+    if (!Request.Queue->Wants(Request.Id))
+        return false;
+    std::unique_ptr<RequestJob> Job(new RequestJob);
 
-    assert(Request && Request->Queue && Request->Id > 0);
-    if (!Request->Queue->Wants(Request->Id))
-        return FALSE;
-    try
-    {
-        std::unique_ptr<RequestJob> Job(new RequestJob);
-
-        Job->Id = Request->Id;
-        Job->Part = Headers ? RequestPart::Head : RequestPart::Data;
-        Job->Status = Status;
-        if (Headers)
-            Job->Text = Headers;
-        else
-            Job->Text.assign(Data, Length);
-        Request->Queue->Add(Job.get());
-        (void)Job.release();
-    }
-    catch (const std::bad_alloc &)
-    {
-        return FALSE;
-    }
-    return TRUE;
+    Job->Id = Request.Id;
+    Job->Part = Part;
+    if (Answer)
+        Job->Answer = *Answer;
+    else
+        Job->Text.assign(Data, Length);
+    Request.Queue->Add(Job.get());
+    (void)Job.release();
+    return true;
 }
 
 static DWORD WINAPI
@@ -760,9 +865,11 @@ StreamThread(LPVOID Parameter)
     std::shared_ptr<RequestQueue> Queue = Job->Queue;
     HRESULT Com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
-    assert(Queue && Job->Host.Stream && Job->Part == RequestPart::End);
-    Job->Done = Job->Host.Stream(Job->Host.Context, Job->Method.c_str(), Job->Url.c_str(), Job->Headers.c_str(),
-                                 Job->HasBody ? Job->Body.c_str() : nullptr, Job->Body.size(), ReceivePart, Job);
+    assert(Queue && Job->Page && Job->Part == RequestPart::End);
+    Job->Done = RunPageRequest(Job->Host, *Job->Page,
+                               [Job](const PageAnswer &Answer) { return PassPart(*Job, RequestPart::Head, &Answer, nullptr, 0); },
+                               [Job](const char *Data, size_t Length) { return PassPart(*Job, RequestPart::Data, nullptr, Data, Length); },
+                               Job->Refused);
     if (SUCCEEDED(Com))
         CoUninitialize();
     Job->Queue.reset();
@@ -868,6 +975,8 @@ NativeLoadImage(JSContext *Context, JSValueConst, int Count, JSValueConst *Argum
     return JS_NewBool(Context, StartImage(Owner(Context), ToString(Context, Arguments[0]), Id));
 }
 
+/* Arguments: method, address, headers, body, id, is a script, in parts, mode, cookies. Only the requests that a script of
+   the page makes have a mode: a page may load the scripts and styles of other sites, but not read them */
 static JSValue
 NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
@@ -900,13 +1009,29 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
 
     if (!IsWebUrl(Url))
         return JS_NULL;
+    std::unique_ptr<PageRequest> Page;
+    if (Count > 8 && JS_IsString(Arguments[7]))
+    {
+        std::string Mode = ToString(Context, Arguments[7]), Cookies = ToString(Context, Arguments[8]);
+
+        Page.reset(new PageRequest);
+        Page->Page = Self->Url;
+        Page->Method = Method;
+        Page->Url = Url;
+        Page->Headers = RequestHeaders;
+        Page->Body = Body;
+        Page->HasBody = HasBody;
+        Page->Mode = Mode == "no-cors" ? RequestMode::NoCors : Mode == "cors" ? RequestMode::Cors : RequestMode::SameOrigin;
+        Page->Cookies = Cookies == "include" ? RequestCookies::Include
+                                             : Cookies == "same-origin" ? RequestCookies::SameOrigin : RequestCookies::Omit;
+    }
     if (Count > 4 && JS_IsNumber(Arguments[4]) && JS_ToInt32(Context, &Id, Arguments[4]) == 0 && Id > 0)
     {
         RequestJob *Job;
         HANDLE Thread;
 
-        bool Stream = Self->Host.Stream && Count > 6 && JS_ToBool(Context, Arguments[6]) > 0;
-        if (!Stream && !Self->Host.Request)
+        bool Stream = Self->Host.Stream && Page && JS_ToBool(Context, Arguments[6]) > 0;
+        if (!Self->Host.Request && !(Page && Self->Host.Stream))
             return JS_NULL;
         if (!OpenRequestQueue(Self))
             return JS_NULL;
@@ -922,6 +1047,7 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
         Job->Id = Id;
         Job->Queue = Self->Requests;
         Job->ScriptText = Count > 5 && JS_ToBool(Context, Arguments[5]) > 0;
+        Job->Page = std::move(Page);
         if (Stream)
             Job->Part = RequestPart::End;
         /* The requests of the MSHTML document start in the order of the calls, those of a browser page do not wait */
@@ -945,6 +1071,18 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
     }
     DWORD Thread = Self->HostThread;
 
+    if (Page)
+    {
+        PageAnswer Answer;
+        std::string Text, Refused;
+
+        BeginSyncRequest(Thread, Self->View);
+        Done = RunPageRequest(Self->Host, *Page, Answer, Text, Refused);
+        EndSyncRequest(Thread);
+        Restart(Self);
+        ReportRefused(Self, *Page, Refused);
+        return Done ? PageRequestResult(Context, Answer, Text) : JS_NULL;
+    }
     BeginSyncRequest(Thread, Self->View);
     if (Self->Host.Request)
     {
@@ -2679,8 +2817,7 @@ Script::ReceiveRequest(const RequestJob &Job)
     if (Job.Part == RequestPart::Head)
     {
         Arguments[1] = JS_NewObject(Context);
-        JS_SetPropertyStr(Context, Arguments[1], "status", JS_NewInt32(Context, (int32_t)Job.Status));
-        JS_SetPropertyStr(Context, Arguments[1], "headers", JS_NewStringLen(Context, Job.Text.data(), Job.Text.size()));
+        AddAnswer(Context, Arguments[1], Job.Answer);
     }
     else if (Job.Part == RequestPart::Data)
     {
@@ -2689,6 +2826,7 @@ Script::ReceiveRequest(const RequestJob &Job)
     else
     {
         Arguments[1] = JS_NewBool(Context, Job.Done);
+        ReportRefused(this, *Job.Page, Job.Refused);
         AcquireSRWLockExclusive(&Requests->Lock);
         Requests->Stopped.erase(Job.Id);
         ReleaseSRWLockExclusive(&Requests->Lock);
@@ -2725,10 +2863,13 @@ Script::FinishRequests()
         else if (!Stopping)
         {
             Task.Start(Clock());
-            JSValue Arguments[2] = { JS_NewInt32(Context, Job->Id),
-                                     Job->Done ? RequestResult(this, Context, Job->Status, Job->ResponseHeaders,
-                                                               Job->Data, Job->Length)
-                                               : JS_NULL };
+            JSValue Arguments[2] = { JS_NewInt32(Context, Job->Id), JS_NULL };
+            if (Job->Page)
+                ReportRefused(this, *Job->Page, Job->Refused);
+            if (Job->Done && Job->Page)
+                Arguments[1] = PageRequestResult(Context, Job->Answer, Job->Text);
+            else if (Job->Done)
+                Arguments[1] = RequestResult(this, Context, Job->Status, Job->ResponseHeaders, Job->Data, Job->Length);
             if (Job->Done && Job->Cache)
             {
                 JS_SetPropertyStr(Context, Arguments[1], "width", JS_NewInt32(Context, Job->Width));

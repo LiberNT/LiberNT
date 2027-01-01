@@ -59,6 +59,7 @@ list(APPEND SOURCE
     ViewFontReady.c
     ViewFonts.c
     ViewObservers.c
+    ViewOrigins.c
     ViewParallel.c
     ViewRepaint.c
     ViewReply.c

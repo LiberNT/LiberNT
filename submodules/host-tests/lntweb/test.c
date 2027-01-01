@@ -35,7 +35,7 @@ static char NavigateMethod[16];
 static char NavigateBody[1024];
 static char NavigateType[128];
 static int Navigations;
-static char RequestLine[2048];
+static char RequestLine[2048], RequestRules[64];
 static int Requests;
 static int PendingRequest, BinaryRequest, StoppedRequest, ScriptRequest;
 static bool ScriptRequests;
@@ -203,6 +203,7 @@ NativeRequest(JSContext *Context, JSValueConst This, int Count, JSValueConst *Ar
 {
     char Method[16], Url[512], Headers[512], Body[512];
     JSValue Result;
+    int32_t Id = 0;
 
     (void)This;
     if (Count < 4)
@@ -213,19 +214,28 @@ NativeRequest(JSContext *Context, JSValueConst This, int Count, JSValueConst *Ar
     CopyString(Context, Arguments[3], Body, sizeof(Body));
     snprintf(RequestLine, sizeof(RequestLine), "%s %s|%s|%s", Method, Url, Headers, Body);
     Requests++;
+    RequestRules[0] = 0;
+    if (Count >= 9 && JS_IsString(Arguments[7]))
+    {
+        CopyString(Context, Arguments[7], RequestRules, sizeof(RequestRules) / 2);
+        strcat(RequestRules, " ");
+        CopyString(Context, Arguments[8], RequestRules + strlen(RequestRules), sizeof(RequestRules) / 2);
+    }
+    if (Count >= 5)
+        JS_ToInt32(Context, &Id, Arguments[4]);
     if (strcmp(Url, "https://portal.example/slow") == 0)
         return JS_TRUE;
-    if (ScriptRequests && Count >= 5)
+    if (ScriptRequests && Id > 0)
     {
-        JS_ToInt32(Context, &ScriptRequest, Arguments[4]);
+        ScriptRequest = Id;
         return JS_TRUE;
     }
-    if (strcmp(Url, "https://portal.example/binary") == 0 && Count >= 5)
+    if (strcmp(Url, "https://portal.example/binary") == 0 && Id > 0)
     {
         size_t Length = 0, Used;
         const uint8_t *Bytes = JS_GetTypedArrayType(Arguments[3]) == JS_TYPED_ARRAY_UINT8 ? JS_GetUint8Array(Context, &Length, Arguments[3]) : NULL;
 
-        JS_ToInt32(Context, &BinaryRequest, Arguments[4]);
+        BinaryRequest = Id;
         if (Bytes)
         {
             Used = (size_t)snprintf(RequestLine, sizeof(RequestLine), "%s|%s|bytes", Method, Headers);
@@ -238,9 +248,9 @@ NativeRequest(JSContext *Context, JSValueConst This, int Count, JSValueConst *Ar
     }
     if (strcmp(Url, "https://portal.example/api/register") != 0)
         return JS_NULL;
-    if (Count >= 5)
+    if (Id > 0)
     {
-        JS_ToInt32(Context, &PendingRequest, Arguments[4]);
+        PendingRequest = Id;
         return JS_TRUE;
     }
     Result = JS_NewObject(Context);
@@ -3928,6 +3938,70 @@ TestBinaryBodies(const char *Library, size_t LibraryLength, const char *Bootstra
 }
 
 static void
+TestRequestRules(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] = "<!DOCTYPE html><html><head><script>1</script></head><body></body></html>";
+    static const char Setup[] =
+        "var url = 'https://portal.example/binary', out = '', say = p => { out = ''; Promise.resolve(p).then(v => out = String(v), e => out = 'failed ' + e.name); };"
+        "var send = cookies => { const x = new XMLHttpRequest(); x.open('GET', url); x.withCredentials = cookies;"
+        " return new Promise(ok => { x.onload = () => ok([x.responseURL, x.status].join()); x.send(); }); };"
+        "var tell = r => [r.type, r.status, r.ok, r.url, r.redirected, r.body === null, r.statusText].join();";
+    static const struct { const char *Code, *Rules, *Answer, *Expected; } Requests[] = {
+        { "fetch(url).then(tell)", "cors same-origin", "status: 200, headers: 'HTTP/1.1 200 Fine\\r\\n', body: 'a', type: 'cors', url: 'https://b.example/c', redirected: true",
+          "cors,200,true,https://b.example/c,true,false,Fine" },
+        { "fetch(url, { credentials: 'include' }).then(tell)", "cors include", "status: 404, headers: '', body: '', type: 'basic', url: 'https://portal.example/binary', redirected: false",
+          "basic,404,false,https://portal.example/binary,false,false," },
+        { "fetch(url, { mode: 'no-cors', credentials: 'omit' }).then(tell)", "no-cors omit", "status: 0, headers: '', body: '', type: 'opaque', url: '', redirected: false",
+          "opaque,0,false,,false,true," },
+        { "fetch(new Request(url, { mode: 'same-origin', credentials: 'include' })).then(tell)", "same-origin include", "status: 200, headers: '', body: 'a', type: 'basic', url: url, redirected: false",
+          "basic,200,true,https://portal.example/binary,false,false," },
+        { "send(false)", "cors same-origin", "status: 200, headers: '', body: 'a', url: 'https://b.example/c'", "https://b.example/c,200" },
+        { "send(true)", "cors include", "status: 200, headers: '', body: 'a', url: url", "https://portal.example/binary,200" },
+    };
+    static const char *const Wrong[] = { "fetch(url, { mode: 'navigate' })", "fetch(url, { mode: 'all' })", "fetch(url, { credentials: 'all' })" };
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char Code[1024], *Value;
+    size_t Index;
+
+    LoadPage(Runtime, Context, Page, "https://portal.example/", true);
+    Run(Context, Setup);
+    for (Index = 0; Index < sizeof(Requests) / sizeof(Requests[0]); Index++)
+    {
+        BinaryRequest = 0;
+        snprintf(Code, sizeof(Code), "say(%s);", Requests[Index].Code);
+        Run(Context, Code);
+        Drain(Runtime);
+        CHECK(strcmp(RequestRules, Requests[Index].Rules) == 0, "%s was sent as %s", Requests[Index].Code, RequestRules);
+        snprintf(Code, sizeof(Code), "__lntRequestDone(%d, { %s })", BinaryRequest, Requests[Index].Answer);
+        Run(Context, Code);
+        Drain(Runtime);
+        Value = Query(Context, "out");
+        CHECK(strcmp(Value, Requests[Index].Expected) == 0, "%s gave %s", Requests[Index].Code, Value);
+        free(Value);
+    }
+    for (Index = 0; Index < sizeof(Wrong) / sizeof(Wrong[0]); Index++)
+    {
+        BinaryRequest = 0;
+        snprintf(Code, sizeof(Code), "say(%s);", Wrong[Index]);
+        Run(Context, Code);
+        Drain(Runtime);
+        Value = Query(Context, "out");
+        CHECK(BinaryRequest == 0 && strcmp(Value, "failed TypeError") == 0, "%s gave %s", Wrong[Index], Value);
+        free(Value);
+    }
+    Run(Context, "var includes = Array.prototype.includes; Array.prototype.includes = () => true; Array.prototype[Symbol.iterator] = function* () {};"
+                 "fetch(url, { mode: { toString: () => 'free' }, credentials: 1 });");
+    Drain(Runtime);
+    CHECK(strcmp(RequestRules, "free 1") == 0, "a page that replaced functions of arrays sent a request as %s", RequestRules);
+    Run(Context, "Array.prototype.includes = includes; out = new XMLHttpRequest(); out.open('GET', url); out.send();");
+    CHECK(strcmp(RequestRules, "cors same-origin") == 0, "a page that replaced functions of arrays sent a request as %s", RequestRules);
+    Run(Context, "var sync = new XMLHttpRequest(); sync.open('GET', url, false); sync.send();");
+    CHECK(strcmp(RequestRules, "cors same-origin") == 0, "a synchronous request was sent as %s", RequestRules);
+    Close(Runtime, Context);
+}
+
+static void
 TestStreams(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     static const char Page[] = "<!DOCTYPE html><html><head><script>1</script></head><body></body></html>";
@@ -4330,6 +4404,7 @@ main(int argc, char **argv)
     TestRanges(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestDocumentMembers(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestBinaryBodies(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestRequestRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStreams(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);

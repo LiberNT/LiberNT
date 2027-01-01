@@ -103,6 +103,7 @@ typedef struct _WB_RESPONSE
     BOOL WantHeaders;
     LNTWEB_RECEIVE_ROUTINE Receive;
     PVOID Receiver;
+    DWORD Disabled;
     char *Headers;
     BOOL Download;
     BOOL Source;
@@ -557,6 +558,12 @@ HttpFetch(PCWSTR Url, PCWSTR Method, const char *Body, DWORD BodyLength, PCWSTR 
     WinHttpSetOption(Request, WINHTTP_OPTION_REDIRECT_POLICY, &Option, sizeof(Option));
     Option = WINHTTP_DECOMPRESSION_FLAG_ALL;
     WinHttpSetOption(Request, WINHTTP_OPTION_DECOMPRESSION, &Option, sizeof(Option));
+    if (Response->Disabled &&
+        !WinHttpSetOption(Request, WINHTTP_OPTION_DISABLE_FEATURE, &Response->Disabled, sizeof(Response->Disabled)))
+    {
+        Error = GetLastError();
+        goto Cleanup;
+    }
     if (!WinHttpSendRequest(Request, Headers && Headers[0] ? Headers : WINHTTP_NO_ADDITIONAL_HEADERS,
                             Headers && Headers[0] ? (DWORD)-1 : 0, (LPVOID)Body, BodyLength, BodyLength, 0) ||
         !WinHttpReceiveResponse(Request, NULL))
@@ -1376,7 +1383,7 @@ HostRequest(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body, S
 }
 
 static BOOL CALLBACK
-HostStream(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body, SIZE_T BodyLength,
+HostStream(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body, SIZE_T BodyLength, ULONG Flags,
            LNTWEB_RECEIVE_ROUTINE Receive, PVOID Receiver)
 {
     WB_RESPONSE *Response = calloc(1, sizeof(*Response));
@@ -1388,6 +1395,9 @@ HostStream(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body, SI
     {
         Response->Receive = Receive;
         Response->Receiver = Receiver;
+        Response->Disabled = WINHTTP_DISABLE_REDIRECTS;
+        if (Flags & LNTWEB_REQUEST_NO_COOKIES)
+            Response->Disabled |= WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
     }
     Done = Response && RunRequest(Method, Url, Headers, Body, BodyLength, Response);
     FreeResponse(Response);

@@ -17,7 +17,7 @@ static char Lines[256];
 
 static BOOL CALLBACK
 Stream(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body, SIZE_T BodyLength,
-       LNTWEB_RECEIVE_ROUTINE Receive, PVOID Receiver)
+       ULONG Flags, LNTWEB_RECEIVE_ROUTINE Receive, PVOID Receiver)
 {
     ULONGLONG End;
 
