@@ -123,6 +123,10 @@ if(TARGET windows_gaming_input_private_idl)
     add_dependencies(host_tests_build windows_gaming_input_private_idl)
 endif()
 
+if(TARGET dxsdk)
+    add_dependencies(host_tests_build dxsdk)
+endif()
+
 if(TARGET wineheaders)
     add_dependencies(host_tests_build wineheaders)
 endif()
