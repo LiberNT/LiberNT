@@ -1150,6 +1150,7 @@ typedef struct _SOURCE
     const GUID *Format;
     ULONG Requests;
     BOOL Overrun;
+    BOOL Wide;
 } SOURCE;
 
 static HRESULT WINAPI Source_QueryInterface(IWICBitmapSource *Interface, REFIID Iid, void **Object)
@@ -1211,7 +1212,7 @@ static HRESULT WINAPI Source_CopyPixels(IWICBitmapSource *Interface, const WICRe
         Source->Overrun = TRUE;
         return E_INVALIDARG;
     }
-    if ((Source->Width > 1024 || Source->Height > 1024))
+    if (!Source->Wide && (Source->Width > 1024 || Source->Height > 1024))
         return E_ABORT;
     for (y = 0; y < Height; y++)
         memset(Data + y * Stride, FILL, (SIZE_T)Row);
@@ -1325,6 +1326,38 @@ static void Test_LargeConversion(void)
         ok(FAILED(hr), "%u: returned %#lx\n", i, hr);
         ok(!Source.Overrun, "%u: asked for more than the buffer holds\n", i);
     }
+    VirtualFree(Pixels, 0, MEM_RELEASE);
+    CheckHeaps();
+}
+
+static void Test_WideRow(void)
+{
+    const UINT Width = 0x10000000;
+    IWICBitmapSource *Converted;
+    SOURCE Source;
+    BYTE *Pixels;
+    HRESULT hr;
+
+    Pixels = VirtualAlloc(NULL, Width / 2, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!Pixels)
+    {
+        skip("%u bytes are not available\n", Width / 2);
+        return;
+    }
+    InitSource(&Source, &GUID_WICPixelFormatBlackWhite, 1, Width, 1);
+    Source.Wide = TRUE;
+    hr = WICConvertBitmapSource(&GUID_WICPixelFormat4bppGray, &Source.Interface, &Converted);
+    if (hr == S_OK)
+    {
+        hr = IWICBitmapSource_CopyPixels(Converted, NULL, Width / 2, Width / 2, Pixels);
+        IWICBitmapSource_Release(Converted);
+    }
+    /* A row of four floats for each pixel does not fit in a 32-bit address space */
+    if (sizeof(void *) == 4)
+        ok(hr == WINCODEC_ERR_VALUEOVERFLOW, "returned %#lx\n", hr);
+    else
+        ok(hr == S_OK || hr == E_OUTOFMEMORY, "returned %#lx\n", hr);
+    ok(!Source.Overrun, "asked for more than the buffer holds\n");
     VirtualFree(Pixels, 0, MEM_RELEASE);
     CheckHeaps();
 }
@@ -1474,6 +1507,7 @@ static const struct
     { "BmpRow", Test_BmpRow },
     { "ConverterBuffer", Test_ConverterBuffer },
     { "LargeConversion", Test_LargeConversion },
+    { "WideRow", Test_WideRow },
     { "LargeBitmap", Test_LargeBitmap },
     { "LargeWrite", Test_LargeWrite },
     { "InterlacedPng", Test_InterlacedPng },
