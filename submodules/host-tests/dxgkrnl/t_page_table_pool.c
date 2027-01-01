@@ -237,6 +237,8 @@ DxgkPagingExecuteBatch(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE d, CONST DXGKRNL_PAGI
     if (Batches == StopBatch)
         DxgkGpuVaReleasePageTablePool(a);
     *OutFenceId = CardIsLate ? ++NextFence : 0;
+    if (OutQueued != NULL)
+        *OutQueued = CardIsLate;
     return STATUS_SUCCESS;
 }
 

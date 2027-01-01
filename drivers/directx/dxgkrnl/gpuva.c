@@ -2644,12 +2644,12 @@ GpuVaExecutePageTableBatch(
     PDXGKRNL_PAGING_OP Chunk;
     ULONG UpdateCount = OperationCount;
     ULONG ChunkLimit = PAGE_SIZE;
-    ULONG ChunkFenceId;
+    ULONG ChunkFenceId = 0;
     ULONG FenceId = 0;
     ULONG Index;
     D3DKMT_HANDLE SyncObject = Signal != NULL ? Signal->SyncObject : 0;
     ULONGLONG FenceValue = 0;
-    BOOLEAN SignalQueued;
+    BOOLEAN SignalQueued = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -2685,10 +2685,7 @@ GpuVaExecutePageTableBatch(
                                         FenceValue,
                                         Signal != NULL ? Signal->Device : NULL,
                                         &FenceId,
-                                        NULL);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        SignalQueued = FenceId != 0;
+                                        &SignalQueued);
     }
     else
     {
@@ -2696,7 +2693,6 @@ GpuVaExecutePageTableBatch(
         if (Chunk == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
 
-        SignalQueued = FALSE;
         for (Index = 0; Index < UpdateCount; Index += ChunkLimit)
         {
             ULONG Count = min(ChunkLimit, UpdateCount - Index);
@@ -2715,28 +2711,27 @@ GpuVaExecutePageTableBatch(
                                             Last ? FenceValue : 0,
                                             Last && Signal != NULL ? Signal->Device : NULL,
                                             &ChunkFenceId,
-                                            NULL);
+                                            &SignalQueued);
+            if (ChunkFenceId != 0)
+                FenceId = ChunkFenceId;
             if (!NT_SUCCESS(Status))
                 break;
-            SignalQueued = ChunkFenceId != 0;
-            if (SignalQueued)
-                FenceId = ChunkFenceId;
         }
 
         ExFreePoolWithTag(Chunk, TAG_DXGK_GPUVA_PT);
-        if (!NT_SUCCESS(Status))
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        if (FenceId != 0)
         {
-            if (FenceId != 0)
-            {
-                if (HeldProcess != NULL)
-                    VidSchOpenAddressSpaceEngine(Adapter, HeldProcess, DxgkpPagingNode(Adapter, Operations[0].NodeOrdinal));
-                DxgkEndKmdTransaction(Adapter);
-                *TransactionHeld = FALSE;
-                if (!NT_SUCCESS(DxgkPagingWaitForFence(Adapter, FenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS)))
-                    *QueuedFenceId = FenceId;
-            }
-            return Status;
+            if (HeldProcess != NULL)
+                VidSchOpenAddressSpaceEngine(Adapter, HeldProcess, DxgkpPagingNode(Adapter, Operations[0].NodeOrdinal));
+            DxgkEndKmdTransaction(Adapter);
+            *TransactionHeld = FALSE;
+            if (!NT_SUCCESS(DxgkPagingWaitForFence(Adapter, FenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS)))
+                *QueuedFenceId = FenceId;
         }
+        return Status;
     }
 
     if (HeldProcess != NULL)
@@ -3924,9 +3919,9 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
         goto Requeue;
     }
 
-    /* Build every operation before admitting the single combined packet. This
-     * preserves update order, avoids one DMA allocation and fence wait per PTE
-     * span, and ensures a BuildPagingBuffer failure submits none of the batch. */
+    /* Packing the operations preserves update order and avoids one DMA
+     * allocation and fence wait per PTE span. After a failure the tables are
+     * sent again, since some of the packets can have been queued. */
     Status = GpuVaExecutePageTableBatch(Adapter,
                                         AddressSpaceHeld ? Process : NULL,
                                           Operations,
