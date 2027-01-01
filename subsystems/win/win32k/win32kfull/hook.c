@@ -93,6 +93,28 @@ W32kInitializeHooks(VOID)
     W32kRegisterUserCleanup(W32kUserHook, W32kHookCleanup);
 }
 
+/* A 32-bit process cannot load the module of a 64-bit hook, nor the other way round */
+static
+BOOLEAN
+W32kIsOtherBitnessHook(
+    _In_ PW32K_HOOK Hook,
+    _In_ PW32K_THREAD W32Thread)
+{
+    if (Hook->Module.Length == 0 || Hook->Thread->Process == W32Thread->Process)
+        return FALSE;
+    return (PsGetProcessWow64Process(PsGetThreadProcess(Hook->Thread->Thread)) == NULL) !=
+           (PsGetProcessWow64Process(PsGetThreadProcess(W32Thread->Thread)) == NULL);
+}
+
+static
+BOOLEAN
+W32kRunsOnHookThread(
+    _In_ PW32K_HOOK Hook,
+    _In_ PW32K_THREAD W32Thread)
+{
+    return W32kIsLowLevelHook(Hook->Id) || W32kIsOtherBitnessHook(Hook, W32Thread);
+}
+
 static
 BOOLEAN
 W32kHookApplies(
@@ -103,6 +125,8 @@ W32kHookApplies(
     if (Hook->Unhooked || Hook->Global != Global)
         return FALSE;
     if (Hook->Id == WH_KEYBOARD_LL && W32kRawKeyboardReceiver(Hook->Thread->Process))
+        return FALSE;
+    if (Hook->Id != WH_KEYBOARD && Hook->Id != WH_MOUSE && W32kIsOtherBitnessHook(Hook, W32Thread))
         return FALSE;
     if (Global)
         return Hook->Desktop == W32Thread->Desktop &&
@@ -428,7 +452,7 @@ W32kCallHook(
         Result = 0;
     }
 
-    if (!W32kIsLowLevelHook(Hook->Id) || Hook->Thread == W32Thread)
+    if (!W32kRunsOnHookThread(Hook, W32Thread) || Hook->Thread == W32Thread)
     {
         Status = W32kEnsureThreadState(W32Thread);
         if (!NT_SUCCESS(Status))
@@ -436,17 +460,18 @@ W32kCallHook(
         return W32kCallHookHere(Hook, Code, WParam, LParam, Data, Size, DataUnicode, Reply, ReplySize);
     }
 
-    ASSERT(Data != NULL);
+    ASSERT(Data != NULL || !W32kIsLowLevelHook(Hook->Id));
     Status = W32kEnsureThreadState(W32Thread);
     if (!NT_SUCCESS(Status) || Owner == NULL || Owner->Exiting)
         return W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size, DataUnicode, NULL, 0);
     W32kThreadLock(Hook, &HookLock);
-    Status = W32kSendHookRequest(Owner, Hook, Code, WParam, Data, Size, W32kGetLowLevelHooksTimeout(), &Result);
+    Status = W32kSendHookRequest(Owner, Hook, Code, WParam, LParam, Data, Size, W32kGetLowLevelHooksTimeout(), &Result);
     if (Status == STATUS_TIMEOUT && !Hook->Unhooked)
     {
         /* A low-level hook that does not answer in time is removed and the event goes to the next hook */
         Result = W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size, DataUnicode, NULL, 0);
-        W32kUnhook(Hook);
+        if (W32kIsLowLevelHook(Hook->Id))
+            W32kUnhook(Hook);
     }
     else if (!NT_SUCCESS(Status))
     {
@@ -461,18 +486,21 @@ W32kRunHookRequest(
     _In_ PVOID Object,
     _In_ INT Code,
     _In_ WPARAM WParam,
-    _In_reads_bytes_(Size) PVOID Data,
+    _In_ LPARAM LParam,
+    _In_reads_bytes_opt_(Size) PVOID Data,
     _In_ ULONG Size)
 {
     PW32K_HOOK Hook = Object;
 
     ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(W32kIsLowLevelHook(Hook->Id));
+    ASSERT(W32kIsLowLevelHook(Hook->Id) || Hook->Id == WH_KEYBOARD || Hook->Id == WH_MOUSE);
     ASSERT(Hook->Thread == W32kGetCurrentThread());
 
+    if (Data != NULL)
+        LParam = (LPARAM)Data;
     if (Hook->Unhooked)
-        return W32kCallNextHook(Hook, Code, WParam, (LPARAM)Data, Data, Size, TRUE, NULL, 0);
-    return W32kCallHookHere(Hook, Code, WParam, (LPARAM)Data, Data, Size, TRUE, NULL, 0);
+        return W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size, TRUE, NULL, 0);
+    return W32kCallHookHere(Hook, Code, WParam, LParam, Data, Size, TRUE, NULL, 0);
 }
 
 VOID

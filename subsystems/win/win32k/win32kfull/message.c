@@ -594,7 +594,8 @@ W32kDispatchOneSentMessage(
 
     if (Sent->Hook != NULL)
     {
-        Result = W32kRunHookRequest(Sent->Hook, (INT)Sent->Message, Sent->WParam, Sent->Copy, (ULONG)Sent->CopySize);
+        Result = W32kRunHookRequest(Sent->Hook, (INT)Sent->Message, Sent->WParam, Sent->LParam, Sent->Copy,
+                                    (ULONG)Sent->CopySize);
     }
     else
     {
@@ -824,7 +825,8 @@ W32kSendHookRequest(
     _In_ PVOID Hook,
     _In_ INT Code,
     _In_ WPARAM WParam,
-    _In_reads_bytes_(Size) PVOID Data,
+    _In_ LPARAM LParam,
+    _In_reads_bytes_opt_(Size) PVOID Data,
     _In_ ULONG Size,
     _In_ ULONG Timeout,
     _Out_ LRESULT *Result)
@@ -837,20 +839,23 @@ W32kSendHookRequest(
     ASSERT(Sender != NULL);
     ASSERT(Receiver != Sender);
     ASSERT(!Receiver->Exiting);
-    ASSERT(Size != 0);
+    ASSERT((Data != NULL) == (Size != 0));
 
     *Result = 0;
     Sent = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Sent), W32K_TAG_MESSAGE);
     if (Sent == NULL)
         return STATUS_NO_MEMORY;
-    Sent->Copy = ExAllocatePoolWithTag(PagedPool, Size, W32K_TAG_MESSAGE);
-    if (Sent->Copy == NULL)
+    if (Data != NULL)
     {
-        ExFreePoolWithTag(Sent, W32K_TAG_MESSAGE);
-        return STATUS_NO_MEMORY;
+        Sent->Copy = ExAllocatePoolWithTag(PagedPool, Size, W32K_TAG_MESSAGE);
+        if (Sent->Copy == NULL)
+        {
+            ExFreePoolWithTag(Sent, W32K_TAG_MESSAGE);
+            return STATUS_NO_MEMORY;
+        }
+        RtlCopyMemory(Sent->Copy, Data, Size);
+        Sent->CopySize = Size;
     }
-    RtlCopyMemory(Sent->Copy, Data, Size);
-    Sent->CopySize = Size;
 
     InitializeListHead(&Sent->SenderLink);
     KeInitializeEvent(&Sent->Done, NotificationEvent, FALSE);
@@ -860,6 +865,7 @@ W32kSendHookRequest(
     Sent->Receiver = Receiver;
     Sent->Message = (UINT)Code;
     Sent->WParam = WParam;
+    Sent->LParam = LParam;
     W32kReferenceUserObject(Hook);
     Sent->Hook = Hook;
     Sent->Sender = Sender;

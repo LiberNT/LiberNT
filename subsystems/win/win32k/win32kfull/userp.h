@@ -1271,7 +1271,7 @@ VOID W32kQueueDpiFollow(_In_ PW32K_WINDOW Window);
 ULONG W32kSnapshotDescendants(_In_ PW32K_WINDOW Parent, _Outptr_result_maybenull_ HWND **Handles, _Out_ PW32K_POOL_LOCK Lock);
 ULONG W32kSnapshotChildren(_In_opt_ PW32K_WINDOW Parent, _Outptr_result_maybenull_ HWND **Handles, _Out_ PW32K_POOL_LOCK Lock);
 VOID W32kFreeSnapshot(_In_ HWND *Handles, _Inout_ PW32K_POOL_LOCK Lock);
-NTSTATUS W32kSendHookRequest(_Inout_ PW32K_QUEUE Receiver, _In_ PVOID Hook, _In_ INT Code, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size, _In_ ULONG Timeout, _Out_ LRESULT *Result);
+NTSTATUS W32kSendHookRequest(_Inout_ PW32K_QUEUE Receiver, _In_ PVOID Hook, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _In_ ULONG Timeout, _Out_ LRESULT *Result);
 
 /* hook.c */
 VOID W32kInitializeHooks(VOID);
@@ -1352,7 +1352,8 @@ BOOLEAN W32kIsHooked(_In_ INT Id);
 LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);
 VOID W32kCallWndProcHooks(_In_ INT Id, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ SIZE_T Packed, _In_ BOOLEAN OtherThread, _In_ LRESULT Result);
 LRESULT W32kCallLowLevelHook(_In_ INT Id, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
-LRESULT W32kRunHookRequest(_In_ PVOID Object, _In_ INT Code, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
+LRESULT W32kRunHookRequest(_In_ PVOID Object, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam,
+                           _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size);
 VOID W32kReleaseHookRequest(_In_ PVOID Object);
 
 /* rawinput.c */
