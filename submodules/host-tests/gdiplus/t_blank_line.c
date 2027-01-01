@@ -151,6 +151,12 @@ BOOL WINAPI GetTextExtentExPointW(HDC Dc, LPCWSTR Text, INT Count, INT Room, LPI
     return TRUE;
 }
 
+HRESULT WINAPI ScriptIsComplex(const WCHAR *Text, int Count, DWORD Flags)
+{
+    (void)Text; (void)Count; (void)Flags;
+    return S_FALSE;
+}
+
 GpStatus WINGDIPAPI GdipGetFontStyle(GpFont *Font, INT *Style)
 {
     (void)Font; (void)Style;

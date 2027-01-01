@@ -5,6 +5,7 @@ list(APPEND SOURCE
     ClearTypeText.c
     EncoderParameters.c
     FontFamilyName.c
+    LongText.c
     MetafileRecordCount.c
     SourceCopyLines.c
     testlist.c)

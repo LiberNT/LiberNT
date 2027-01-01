@@ -34,6 +34,9 @@
 
 #include "winreg.h"
 #include "shlwapi.h"
+#ifdef __LIBERNT__
+#include "usp10.h"
+#endif
 
 #include "mlang.h"
 #include "gdiplus.h"
@@ -6837,6 +6840,43 @@ static void font_link_get_text_extent_point(struct gdip_format_string_info *info
     }
 }
 
+#ifdef __LIBERNT__
+#define FIRST_FIT_LENGTH 128
+
+static int get_paragraph_end(const WCHAR *string, int index, int length)
+{
+    while (index < length && string[index++] != '\n');
+    return index;
+}
+
+static int font_link_get_section_end(struct gdip_format_string_info *info, int index)
+{
+    struct gdip_font_link_section *section;
+
+    LIST_FOR_EACH_ENTRY(section, &info->font_link_info.sections, struct gdip_font_link_section, entry)
+        if (index < section->end)
+            return section->end;
+    return index;
+}
+
+static void font_link_get_line_fit(struct gdip_format_string_info *info, INT index, int length,
+                                   REAL max_ext, LPINT fit, REAL *width)
+{
+    int chunk, to_measure;
+
+    for (chunk = FIRST_FIT_LENGTH;; chunk *= 2)
+    {
+        to_measure = min(chunk, length);
+        while (to_measure < length && IS_HIGH_SURROGATE(info->string[index + to_measure - 1]))
+            to_measure++;
+
+        font_link_get_text_extent_point(info, index, to_measure, max_ext, fit, width);
+        if (*fit < to_measure || to_measure == length)
+            break;
+    }
+}
+#endif
+
 static void release_font_link_info(struct gdip_font_link_info *font_link_info)
 {
     struct list *entry;
@@ -6887,6 +6927,10 @@ GpStatus gdip_format_string(GpGraphics *graphics, HDC hdc,
     INT hotkeyprefix_pos=0, hotkeyprefix_end_pos=0;
     BOOL seen_prefix = FALSE, unixstyle_newline = TRUE;
     struct gdip_format_string_info info;
+#ifdef __LIBERNT__
+    int paragraph_end = 0, complex_end = 0, control_end = 0, wide_end = 0, wide = 0, next = 0, section_end;
+    WCHAR replaced;
+#endif
 
     info.graphics = graphics;
     info.hdc = hdc;
@@ -6967,12 +7011,55 @@ GpStatus gdip_format_string(GpGraphics *graphics, HDC hdc,
 
     generate_font_link_info(&info, length, font);
 
-    while(sum < length){
-        font_link_get_text_extent_point(&info, sum, length - sum, nwidth, &fit, &line_width);
 #ifdef __LIBERNT__
+    if (length <= FIRST_FIT_LENGTH)
+        complex_end = control_end = wide_end = length;
+
+    for (i = wide_end; i < length; i = j)
+    {
+        j = get_paragraph_end(stringdup, i, length);
+        for (fit = j; fit > i && (stringdup[fit - 1] == '\n' || stringdup[fit - 1] == '\r'); fit--);
+        if (ScriptIsComplex(stringdup + i, fit - i, SIC_COMPLEX) == S_OK)
+            complex_end = control_end = j;
+        else if (fit < j)
+            control_end = j;
+        for (; i < j; i++)
+            if (stringdup[i] > 0x7f)
+                wide_end = i + 1;
+    }
+#endif
+
+    while(sum < length){
+#ifdef __LIBERNT__
+        if (sum >= paragraph_end)
+            paragraph_end = get_paragraph_end(stringdup, sum, length);
+
+        section_end = font_link_get_section_end(&info, sum);
+        for (wide = max(wide, sum); wide < wide_end && stringdup[wide] <= 0x7f; wide++);
+        for (next = max(next, paragraph_end); next < length && (stringdup[next] == '\n' || stringdup[next] == '\r'); next++);
+
+        if (sum >= control_end || sum >= wide_end ||
+            (sum >= complex_end && paragraph_end <= section_end && wide >= section_end))
+        {
+            font_link_get_line_fit(&info, sum, paragraph_end - sum, nwidth, &fit, &line_width);
+        }
+        else if (sum >= complex_end && next + 1 < section_end)
+        {
+            replaced = stringdup[next + 1];
+            stringdup[next + 1] = 0xe9;
+            font_link_get_text_extent_point(&info, sum, next + 2 - sum, nwidth, &fit, &line_width);
+            stringdup[next + 1] = replaced;
+        }
+        else
+        {
+            font_link_get_text_extent_point(&info, sum, length - sum, nwidth, &fit, &line_width);
+        }
+
         /* A line holds at least its first character, even when the layout is narrower than it */
         if (fit == 0 && rect->Width > 0.0f)
             fit = (IS_HIGH_SURROGATE(stringdup[sum]) && sum + 1 < length && IS_LOW_SURROGATE(stringdup[sum + 1])) ? 2 : 1;
+#else
+        font_link_get_text_extent_point(&info, sum, length - sum, nwidth, &fit, &line_width);
 #endif
         fitcpy = fit;
 
