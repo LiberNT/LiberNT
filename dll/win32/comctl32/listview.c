@@ -14773,7 +14773,6 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
 #ifdef __LIBERNT__
   case LVM_GETITEMINDEXRECT:
-    /* TODO: an owner data item that is in several groups has one rectangle per group */
     if (!wParam) return FALSE;
     return LISTVIEW_GetSubItemRect(infoPtr, ((const LVITEMINDEX *)wParam)->iItem, (LPRECT)lParam);
 
