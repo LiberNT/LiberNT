@@ -531,18 +531,13 @@ ThemeSetResizeOnlyFrame(HWND hWnd, PWND_DATA pwndData, BOOL ResizeOnly)
 
 /* A client area in the place of the caption covers the buttons: a part over the resize border would stay visible */
 static VOID
-ThemeKeepButtonOffResizeBorder(const WINDOWINFO *wi, BOOL Left, RECT *Button)
+ThemeKeepButtonOffResizeBorder(const WINDOWINFO *wi, RECT *Button)
 {
-    LONG Near = wi->cxWindowBorders;
     LONG Far = wi->rcWindow.right - wi->rcWindow.left - (LONG)wi->cxWindowBorders;
 
     ASSERT(Button->left <= Button->right);
-    if (wi->rcClient.top - wi->rcWindow.top >= Button->bottom)
-        return;
-    if (!Left && Button->right > Far)
+    if (wi->rcClient.top - wi->rcWindow.top < Button->bottom && Button->right > Far)
         OffsetRect(Button, Far - Button->right, 0);
-    else if (Left && Button->left < Near)
-        OffsetRect(Button, Near - Button->left, 0);
 }
 
 static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME htheme, INT buttonHeight)
@@ -694,7 +689,8 @@ static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME 
                        topOverhang - pwndData->rcCaptionButtons[i].top);
         }
 
-        ThemeKeepButtonOffResizeBorder(wi, buttonLeft, &pwndData->rcCaptionButtons[i]);
+        if (!buttonLeft)
+            ThemeKeepButtonOffResizeBorder(wi, &pwndData->rcCaptionButtons[i]);
 
         pwndData->CaptionButtonLeft[i] = buttonLeft;
         rcLastButton = pwndData->rcCaptionButtons[i];
