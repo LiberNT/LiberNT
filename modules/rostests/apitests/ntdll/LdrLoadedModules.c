@@ -125,7 +125,7 @@ static void TestUnknownModule(void)
     ok(Status == STATUS_DLL_NOT_FOUND, "LdrGetDllFullName gave 0x%lx\n", Status);
 
     Status = LdrGetDllFullName(NULL, &Name);
-    ok(Status == STATUS_SUCCESS && Name.Length > 4 * sizeof(WCHAR), "LdrGetDllFullName(NULL) gave 0x%lx, %wZ\n", Status, &Name);
+    ok(Status == STATUS_SUCCESS && Name.Length > 4 * sizeof(WCHAR), "LdrGetDllFullName(NULL) gave 0x%lx, %u bytes\n", Status, Name.Length);
     Name.MaximumLength = 8;
     Status = LdrGetDllFullName(NULL, &Name);
     ok(Status == STATUS_BUFFER_TOO_SMALL && Name.Length == 8, "small buffer: 0x%lx, %u bytes\n", Status, Name.Length);
