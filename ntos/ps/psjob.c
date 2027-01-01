@@ -2066,6 +2066,7 @@ NtQueryInformationJobObject(
             /* A job without an affinity limit names no group, as on Windows */
             if (JobInformationLength < sizeof(Group))
             {
+                ReturnLength = NULL;
                 Status = STATUS_INFO_LENGTH_MISMATCH;
                 break;
             }
@@ -2114,6 +2115,7 @@ NtQueryInformationJobObject(
             Length = PspJobUnsetInformationLength(JobInformationClass, JobInformationLength);
             if (JobInformationLength != Length)
             {
+                ReturnLength = NULL;
                 Status = STATUS_INFO_LENGTH_MISMATCH;
                 break;
             }

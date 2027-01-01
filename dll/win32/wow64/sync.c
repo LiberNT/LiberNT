@@ -1328,20 +1328,21 @@ NTSTATUS WINAPI wow64_NtQueryInformationJobObject( UINT *args )
 
 #ifdef __LIBERNT__
     case JobObjectGroupInformation:   /* USHORT[] */
-    case JobObjectLimitViolationInformation:   /* JOBOBJECT_LIMIT_VIOLATION_INFORMATION */
     case JobObjectCpuRateControlInformation:   /* JOBOBJECT_CPU_RATE_CONTROL_INFORMATION */
         return NtQueryInformationJobObject( handle, class, ptr, len, retlen );
 
     case JobObjectNotificationLimitInformation:   /* JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION */
+    case JobObjectLimitViolationInformation:   /* JOBOBJECT_LIMIT_VIOLATION_INFORMATION */
     case JobObjectNetRateControlInformation:   /* JOBOBJECT_NET_RATE_CONTROL_INFORMATION */
     {
         /* Windows copies the fields only, and leaves the padding after the last one alone */
-        ULONG padding = (class == JobObjectNetRateControlInformation) ? 3 : 4;
-        ULONGLONG info[7];
+        ULONG padding = (class == JobObjectNetRateControlInformation) ? 3 :
+                        (class == JobObjectNotificationLimitInformation) ? 4 : 0;
+        ULONGLONG info[10] = { 0 };
 
-        if (!ptr || len > sizeof(info)) return NtQueryInformationJobObject( handle, class, ptr, len, retlen );
-        status = NtQueryInformationJobObject( handle, class, info, len, retlen );
+        status = NtQueryInformationJobObject( handle, class, len > sizeof(info) ? ptr : info, len, NULL );
         if (!status) memcpy( ptr, info, len - padding );
+        if (retlen) *retlen = status ? 0 : len;
         return status;
     }
 
@@ -1349,14 +1350,15 @@ NTSTATUS WINAPI wow64_NtQueryInformationJobObject( UINT *args )
     {
         GROUP_AFFINITY info;
 
-        if (retlen) *retlen = sizeof(GROUP_AFFINITY32);
-        if (len < sizeof(GROUP_AFFINITY32)) return STATUS_BUFFER_TOO_SMALL;
         status = NtQueryInformationJobObject( handle, class, &info, sizeof(info), NULL );
-        if (!status)
+        if (status) return status;
+        if (len < sizeof(GROUP_AFFINITY32)) status = STATUS_BUFFER_TOO_SMALL;
+        else
         {
             GROUP_AFFINITY32 info32 = { info.Mask, info.Group };
             memcpy( ptr, &info32, sizeof(info32) );
         }
+        if (retlen) *retlen = sizeof(GROUP_AFFINITY32);
         return status;
     }
 #endif
