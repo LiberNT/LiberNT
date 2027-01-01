@@ -114,6 +114,7 @@ list(APPEND SOURCE
     FindWindowExBadName.c
     FontSmoothingSettings.c
     ForegroundConsoleMessageBox.c
+    ForegroundEventWake.c
     ForegroundHideLaunch.c
     ForegroundRetake.c
     ForegroundRight.c
