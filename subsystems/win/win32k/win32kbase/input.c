@@ -978,18 +978,43 @@ W32kGetKeyState(
 
 VOID
 NTAPI
+W32kGetKeyChange(
+    _In_ UCHAR Vk,
+    _In_ UCHAR Specific,
+    _Out_ PW32K_KEY_CHANGE Change)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Specific == 0 || Specific != Vk);
+
+    Change->Keys[0] = Vk;
+    Change->Keys[1] = Specific;
+    Change->States[0] = W32kAsyncKeyState[Vk];
+    Change->States[1] = W32kAsyncKeyState[Specific];
+}
+
+VOID
+NTAPI
 W32kUpdateKeyStateForMessage(
     _Inout_ PW32K_INPUT_QUEUE Queue,
     _In_ UINT Message,
     _In_ WPARAM WParam,
-    _In_ UCHAR Specific)
+    _In_ UCHAR Specific,
+    _In_ const W32K_KEY_CHANGE *Change)
 {
     UCHAR Vk = (UCHAR)WParam;
     BOOLEAN Down;
+    ULONG Index;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Queue != NULL);
     ASSERT(Queue->Threads > 0);
+
+    /* The queue has followed the keyboard up to this event: W32kSyncKeyState only takes what comes after it */
+    for (Index = 0; Index < RTL_NUMBER_OF(Change->Keys); Index++)
+    {
+        if (Change->Keys[Index] != 0)
+            Queue->KeyStateSync[Change->Keys[Index]] = Change->States[Index];
+    }
 
     switch (Message)
     {

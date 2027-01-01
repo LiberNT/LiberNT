@@ -2357,6 +2357,13 @@ W32kInputHookDiscards(
         Result = W32kCallHooks(WH_MOUSE, Code, Message, (LPARAM)&Mouse, &Mouse, sizeof(Mouse), NULL, 0);
     }
     W32kPopAndFreePoolLock(&EntryLock);
+    if (Result != 0 && !Entry->ToSink)
+    {
+        W32kFollowLostButton(Input, Entry);
+        /* A click the hook takes is not the first half of a double click */
+        if (!Entry->Dead && W32kIsButtonDown(Entry->RawMessage))
+            Queue->LastClick.message = 0;
+    }
     W32kUnlockInputQueue(&InputLock);
 
     if (!Entry->Dead && Result == 0)
@@ -2495,7 +2502,8 @@ W32kPeekInput(
             if (Entry->Silent)
             {
                 ASSERT(Entry->WakeBit == QS_KEY);
-                W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam, Entry->SpecificKey);
+                W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam, Entry->SpecificKey,
+                                             &Entry->KeyChange);
                 W32kFreeInputMessage(Entry);
                 Translated = TRUE;
                 break;
@@ -2505,7 +2513,8 @@ W32kPeekInput(
             /* The keyboard hook already sees the state that the key leaves */
             if (Entry->WakeBit == QS_KEY && (Filter->Flags & PM_REMOVE))
             {
-                W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam, Entry->SpecificKey);
+                W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam, Entry->SpecificKey,
+                                             &Entry->KeyChange);
                 if (Entry->ModeEnds)
                     W32kEndKeyMode(Input, (UCHAR)Entry->Message.wParam);
             }
@@ -2561,7 +2570,7 @@ W32kPeekInput(
                     W32kRecordMousePointer(Queue, Entry);
                 if (Entry->WakeBit != QS_KEY && Entry->WakeBit != QS_POINTER)
                 {
-                    W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam, 0);
+                    W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam, 0, &Entry->KeyChange);
                 }
                 if (Entry->WakeBit == QS_KEY && Entry->Message.wParam == VK_PACKET)
                     Queue->PacketChar = Entry->Packet;

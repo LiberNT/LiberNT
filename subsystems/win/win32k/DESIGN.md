@@ -446,6 +446,12 @@ share: the USER handle table, object references and the thread lock chain.
   moved (`base/system/dwm/gpumoves.h`). It is a hint: the frame's dirty
   rectangles cover that area as well, and no area is told unless the frame
   before was recorded, the canvas is the same and nothing covered either place.
+- An input queue keeps its own key states. They follow the key and button
+  messages its threads remove, also one that no window gets because a hook, a
+  hit test or an activation took it. Each message carries what the keyboard
+  held after its event (`W32K_KEY_CHANGE`), so `W32kSyncKeyState` copies only
+  the changes that went to another queue, and a toggle the thread has read
+  stays its own.
 - A program that does not know about display scaling lives in logical pixels of
   96 DPI while the compositor runs (`win32kfull/dpivirt.c`). The window
   manager keeps every window, message and region in display pixels and converts

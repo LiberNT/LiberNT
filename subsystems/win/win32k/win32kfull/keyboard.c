@@ -478,6 +478,7 @@ W32kSendKey(
     if (Entry != NULL)
     {
         Entry->SpecificKey = Specific;
+        W32kGetKeyChange(Vk, Specific, &Entry->KeyChange);
         Entry->Silent = Up && Specific != 0 && W32kIsAsyncKeyDown(Vk);
         Entry->ModeEnds = ModeEnds;
         Entry->WithoutFocus = WithoutFocus;

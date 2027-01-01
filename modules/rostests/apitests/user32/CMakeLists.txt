@@ -194,6 +194,7 @@ list(APPEND SOURCE
     JobUiWindowAccess.c
     KbdLayout.c
     KeepLastError.c
+    KeyStateRepeat.c
     KeyboardInput.c
     KeyboardLayout.c
     WindowEnumeration.c

@@ -403,6 +403,7 @@ typedef struct _W32K_INPUT_MESSAGE
     WCHAR Packet;
     /* The left or right key behind VK_SHIFT, VK_CONTROL or VK_MENU, else 0 */
     UCHAR SpecificKey;
+    W32K_KEY_CHANGE KeyChange;
     ULONG WakeBit;
     BOOLEAN Translated;
     BOOLEAN Busy;
@@ -1266,6 +1267,8 @@ VOID W32kPassForegroundOn(_In_ PW32K_DESKTOP Desktop, _In_opt_ HWND Next);
 VOID W32kMoveForegroundToDesktop(_In_ PW32K_DESKTOP Desktop);
 VOID W32kNotifyStillMouse(_In_opt_ PW32K_DESKTOP Desktop);
 VOID W32kReplayMenuMouse(_Inout_ PW32K_QUEUE Queue, _In_ HWND Owner);
+BOOLEAN W32kIsButtonDown(_In_ UINT Message);
+VOID W32kFollowLostButton(_Inout_ PW32K_INPUT_QUEUE Input, _In_ const W32K_INPUT_MESSAGE *Entry);
 BOOLEAN W32kDeliverMouseInput(_Inout_ PW32K_QUEUE Queue, _Inout_ PW32K_INPUT_MESSAGE Entry, _In_ BOOLEAN Remove);
 BOOLEAN W32kTranslateMouseInput(_Inout_ PW32K_QUEUE Queue, _Inout_ PW32K_INPUT_MESSAGE Entry);
 BOOLEAN W32kTranslateKeyMessage(_In_ const MSG *Message);

@@ -384,7 +384,10 @@ W32kMouseButton(
         Entry = W32kPostInputMessage(Target, Message, MAKEWPARAM(W32kMouseKeyFlags(), XButton), 0, Time, Point, ExtraInfo, 0,
                                      QS_MOUSEBUTTON, Source);
         if (Entry != NULL)
+        {
             Entry->Held = Held;
+            W32kGetKeyChange(Vk, 0, &Entry->KeyChange);
+        }
     }
 }
 
@@ -688,7 +691,6 @@ W32kPromotedTouchEvent(
     }
 }
 
-static
 BOOLEAN
 W32kIsButtonDown(
     _In_ UINT Message)
@@ -936,6 +938,19 @@ W32kFinishMouseTranslation(
     return TRUE;
 }
 
+/* No window gets this button message: the key state of the queue follows it all the same */
+VOID
+W32kFollowLostButton(
+    _Inout_ PW32K_INPUT_QUEUE Input,
+    _In_ const W32K_INPUT_MESSAGE *Entry)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Input != NULL);
+
+    if (Entry->WakeBit == QS_MOUSEBUTTON && !Entry->Dead)
+        W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam, 0, &Entry->KeyChange);
+}
+
 static
 BOOLEAN
 W32kTranslateInputLocked(
@@ -1024,6 +1039,7 @@ W32kTranslateInputLocked(
             if (BelowQueue == NULL || BelowQueue->Exiting || BelowQueue->Input != Input)
             {
                 /* The message does not leave the input queue: it ends here when the window below reads from another one */
+                W32kFollowLostButton(Input, Entry);
                 W32kFinishMouseTranslation(Entry, Window, TRUE, &BusyLock);
                 W32kThreadUnlock(&WindowLock);
                 return FALSE;
@@ -1134,7 +1150,10 @@ W32kDeliverMouseInput(
     W32kPopAndFreePoolLock(&BusyLock);
     Result = !Entry->Dead && !Eat && !Refused && W32kWindowAlive(Window);
     if (!Result)
+    {
+        W32kFollowLostButton(Input, Entry);
         W32kFreeInputMessage(Entry);
+    }
     W32kThreadUnlock(&WindowLock);
     W32kUnlockInputQueue(&InputLock);
     return Result;

@@ -389,6 +389,13 @@ typedef struct _W32K_INPUT_QUEUE
     UCHAR KeyStateSync[256];
 } W32K_INPUT_QUEUE, *PW32K_INPUT_QUEUE;
 
+/* The keyboard after the event of an input message, for the keys the event moved; 0 is no key */
+typedef struct _W32K_KEY_CHANGE
+{
+    UCHAR Keys[2];
+    UCHAR States[2];
+} W32K_KEY_CHANGE, *PW32K_KEY_CHANGE;
+
 #define W32K_KEY_DOWN 0x80
 #define W32K_KEY_TOGGLED 0x01
 
@@ -417,7 +424,8 @@ W32KBASEAPI INT NTAPI W32kToUnicode(_In_ PW32K_THREAD W32Thread, _In_ UINT Virtu
 W32KBASEAPI UCHAR NTAPI W32kNlsKeyFunction(_In_opt_ PW32K_THREAD W32Thread, _In_ UCHAR Vk, _In_ BOOLEAN Down, _Out_ PUCHAR Param);
 W32KBASEAPI UCHAR NTAPI W32kVkFromScan(_In_opt_ PW32K_THREAD W32Thread, _In_ USHORT Scan, _In_ BOOLEAN Extended);
 W32KBASEAPI BOOLEAN NTAPI W32kGetThreadLayoutName(_In_ PW32K_THREAD W32Thread, _Out_writes_(KL_NAMELENGTH) PWCHAR Name);
-W32KBASEAPI VOID NTAPI W32kUpdateKeyStateForMessage(_Inout_ PW32K_INPUT_QUEUE Queue, _In_ UINT Message, _In_ WPARAM WParam, _In_ UCHAR Specific);
+W32KBASEAPI VOID NTAPI W32kGetKeyChange(_In_ UCHAR Vk, _In_ UCHAR Specific, _Out_ PW32K_KEY_CHANGE Change);
+W32KBASEAPI VOID NTAPI W32kUpdateKeyStateForMessage(_Inout_ PW32K_INPUT_QUEUE Queue, _In_ UINT Message, _In_ WPARAM WParam, _In_ UCHAR Specific, _In_ const W32K_KEY_CHANGE *Change);
 W32KBASEAPI VOID NTAPI W32kSetForegroundInputQueue(_In_opt_ PW32K_INPUT_QUEUE Queue);
 W32KBASEAPI PVOID NTAPI W32kGetSystemCursor(_In_ W32K_SYSTEM_CURSOR Index);
 W32KBASEAPI BOOLEAN NTAPI W32kInstallSystemCursor(_In_ W32K_SYSTEM_CURSOR Index, _In_ PVOID Cursor);
