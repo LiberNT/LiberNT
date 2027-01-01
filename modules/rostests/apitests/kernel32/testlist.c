@@ -30,6 +30,7 @@ extern void func_NlsEnumerations(void);
 extern void func_OfferVirtualMemory(void);
 extern void func_MemoryAndTopology(void);
 extern void func_NamedPipeParameters(void);
+extern void func_PipeInstances(void);
 extern void func_ProcessCertification(void);
 extern void func_ProcessFunctions(void);
 extern void func_ProcessImageAlias(void);
@@ -463,6 +464,7 @@ const struct test winetest_testlist[] =
     { "GlobalMemoryStatusVirtual", func_GlobalMemoryStatusVirtual },
     { "ApiSetHosts", func_ApiSetHosts },
     { "FileSecurityCache",                  func_FileSecurityCache },
+    { "PipeInstances", func_PipeInstances },
     { "ProcessCertification", func_ProcessCertification },
     { "ProcessFunctions", func_ProcessFunctions },
     { "ProcessImageAlias", func_ProcessImageAlias },

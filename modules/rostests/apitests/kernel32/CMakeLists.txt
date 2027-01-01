@@ -32,6 +32,7 @@ list(APPEND SOURCE
     InformationClasses.c
     NameErrors.c
     NlsEnumerations.c
+    PipeInstances.c
     ProcessCertification.c
     ProcessFunctions.c
     ProcessImageAlias.c
