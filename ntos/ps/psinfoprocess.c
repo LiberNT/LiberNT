@@ -354,6 +354,8 @@ PspQueryImageFileName(
     Name = Process->SeAuditProcessCreationInfo.ImageFileName;
     if (Name == NULL || Name->Name.Buffer == NULL)
     {
+        if (Win32Form)
+            return STATUS_UNSUCCESSFUL;
         RtlInitEmptyUnicodeString(&Empty, NULL, 0);
         return PspReturnString(&Empty, Buffer, Length, ReturnLength);
     }
@@ -862,6 +864,8 @@ NtQueryInformationProcess(
         ProcessInformationClass == ProcessImageFileNameWin32 ||
         ProcessInformationClass == ProcessSessionInformation ||
         ProcessInformationClass == ProcessPriorityClass ||
+        ProcessInformationClass == ProcessPriorityBoost ||
+        ProcessInformationClass == ProcessQuotaLimits ||
         ProcessInformationClass == ProcessIoCounters ||
         ProcessInformationClass == ProcessHandleCount ||
         ProcessInformationClass == ProcessVmCounters ||

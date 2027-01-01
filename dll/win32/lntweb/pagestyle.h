@@ -25,6 +25,7 @@
 #define LNTWEB_PAGE_CSS \
     "noscript { display: none !important }\n" \
     "[hidden], input[type=hidden] { display: none }\n" \
+    "[data-lnt-scroll] { overflow: scroll; }\n" \
     "input, input[type=text], input[type=password], input[type=search], input[type=number], select, textarea { width: auto; height: auto; border: 1px solid " LNTWEB_CSS_COLOR(LNTWEB_FIELD_BORDER) "; border-radius: 0; padding: 1px 2px; background-color: " LNTWEB_CSS_COLOR(LNTWEB_FIELD_BACK) "; }\n" \
     "input[type=checkbox], input[type=radio], input[type=checkbox]:checked, input[type=radio]:checked { width: auto; height: auto; " \
     "border: none; padding: 0; margin: 3px 3px 3px 4px; background-color: transparent; }\n" \

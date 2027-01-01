@@ -18,6 +18,7 @@ extern void func_ThemeChangePlates(void);
 extern void func_ThemeChangeOrder(void);
 extern void func_MirroredCaption(void);
 extern void func_CloseThemeData(void);
+extern void func_CompositedText(void);
 extern void func_ColorPreference(void);
 extern void func_CurrentThemeName(void);
 extern void func_DarkModeSubApp(void);
@@ -25,6 +26,7 @@ extern void func_DrawThemeParentBackground(void);
 extern void func_DrawThemeParentBackgroundEx(void);
 extern void func_DwmCaptionButton(void);
 extern void func_FrameMica(void);
+extern void func_GetThemeBackgroundRegion(void);
 extern void func_GetThemeMargins(void);
 extern void func_GetThemeParseErrorInfo(void);
 extern void func_CustomCaptionInset(void);
@@ -40,6 +42,7 @@ extern void func_NonClientContentBackdrop(void);
 extern void func_NonClientHitTest(void);
 extern void func_ContextHelpCaption(void);
 extern void func_PreferredAppMode(void);
+extern void func_ScrollBarParent(void);
 extern void func_SettingsBorderPaint(void);
 extern void func_SettingsFrameSteady(void);
 extern void func_TaskManagerFrameOptIn(void);
@@ -78,6 +81,7 @@ const struct test winetest_testlist[] =
     { "ThemeChangeOrder", func_ThemeChangeOrder },
     { "MirroredCaption", func_MirroredCaption },
     { "CloseThemeData", func_CloseThemeData },
+    { "CompositedText", func_CompositedText },
     { "ColorPreference", func_ColorPreference },
     { "CurrentThemeName", func_CurrentThemeName },
     { "DarkModeSubApp", func_DarkModeSubApp },
@@ -85,6 +89,7 @@ const struct test winetest_testlist[] =
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },
     { "DrawThemeParentBackgroundEx", func_DrawThemeParentBackgroundEx },
     { "DwmCaptionButton", func_DwmCaptionButton },
+    { "GetThemeBackgroundRegion", func_GetThemeBackgroundRegion },
     { "GetThemeMargins", func_GetThemeMargins },
     { "GetThemeParseErrorInfo", func_GetThemeParseErrorInfo },
     { "CustomCaptionInset", func_CustomCaptionInset },
@@ -100,6 +105,7 @@ const struct test winetest_testlist[] =
     { "NonClientHitTest", func_NonClientHitTest },
     { "ContextHelpCaption", func_ContextHelpCaption },
     { "PreferredAppMode", func_PreferredAppMode },
+    { "ScrollBarParent", func_ScrollBarParent },
     { "SettingsBorderPaint", func_SettingsBorderPaint },
     { "SettingsFrameSteady", func_SettingsFrameSteady },
     { "TaskManagerFrameOptIn", func_TaskManagerFrameOptIn },

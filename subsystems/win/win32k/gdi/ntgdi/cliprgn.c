@@ -760,29 +760,32 @@ static
 VOID
 CLIPPING_vLimitToSurface(
     _Inout_ PREGION prgn,
-    _In_ const SURFOBJ *pso)
+    _In_ const SIZEL *psizl)
 {
     const RECTL *prclBound = &prgn->rdh.rcBound;
     PREGION prgnSurface;
 
     if (prclBound->left >= 0 && prclBound->top >= 0 &&
-        prclBound->right <= pso->sizlBitmap.cx && prclBound->bottom <= pso->sizlBitmap.cy)
+        prclBound->right <= psizl->cx && prclBound->bottom <= psizl->cy)
     {
         return;
     }
-    prgnSurface = IntSysCreateRectpRgn(0, 0, pso->sizlBitmap.cx, pso->sizlBitmap.cy);
+    prgnSurface = IntSysCreateRectpRgn(0, 0, psizl->cx, psizl->cy);
     if (prgnSurface == NULL || !REGION_bIntersectRegion(prgn, prgn, prgnSurface))
         REGION_SetRectRgn(prgn, 0, 0, 0, 0);
     if (prgnSurface != NULL)
         REGION_Delete(prgnSurface);
     ASSERT(prgn->rdh.rcBound.left >= 0 && prgn->rdh.rcBound.top >= 0 &&
-           prgn->rdh.rcBound.right <= pso->sizlBitmap.cx && prgn->rdh.rcBound.bottom <= pso->sizlBitmap.cy);
+           prgn->rdh.rcBound.right <= psizl->cx && prgn->rdh.rcBound.bottom <= psizl->cy);
 }
 
 VOID
 FASTCALL
 CLIPPING_UpdateGCRegion(PDC pDC)
 {
+    BOOL bCurrent = TRUE;
+    SIZEL sizl;
+
     // Moved from Release Rao. Though it still gets over written.
     RECTL_vSetEmptyRect(&pDC->erclClip);
 
@@ -875,14 +878,29 @@ CLIPPING_UpdateGCRegion(PDC pDC)
 
     REGION_bOffsetRgn(pDC->prgnRao, pDC->ptlDCOrig.x, pDC->ptlDCOrig.y);
 
-    if (pDC->dctype == DCTYPE_DIRECT && !(pDC->fs & DC_REDIRECTION) && pDC->dclevel.pSurface != NULL)
-        CLIPPING_vLimitToSurface(pDC->prgnRao, &pDC->dclevel.pSurface->SurfObj);
+    if (DC_bIsScreen(pDC))
+    {
+        /* After a display change the DC keeps the old surface until it draws, but its clipping is for the new one.
+         * A mode change exchanges the surface and the size under this lock, and nobody locks a DC while holding it. */
+        EngAcquireSemaphore(pDC->ppdev->hsemPointer);
+        bCurrent = pDC->dclevel.pSurface == pDC->ppdev->pSurface;
+        if (bCurrent)
+            sizl = pDC->dclevel.pSurface->SurfObj.sizlBitmap;
+        else
+            PDEVOBJ_sizl(pDC->ppdev, &sizl);
+        EngReleaseSemaphore(pDC->ppdev->hsemPointer);
+        CLIPPING_vLimitToSurface(pDC->prgnRao, &sizl);
+    }
 
     RtlCopyMemory(&pDC->erclClip,
                   &pDC->prgnRao->rdh.rcBound,
                   sizeof(RECTL));
 
-    pDC->fs &= ~DC_DIRTY_RAO;
+    /* The display can still return to the old surface, which this clipping may not fit */
+    if (bCurrent)
+        pDC->fs &= ~DC_DIRTY_RAO;
+    else
+        pDC->fs |= DC_DIRTY_RAO;
     UpdateVisRgn(pDC);
 
     // pDC->co should be used. Example, CLIPOBJ_cEnumStart uses XCLIPOBJ to build

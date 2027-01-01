@@ -5,70 +5,45 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
+#include "dll/win32/uxtheme/nonclient.c"
+#include <hostcheck.h>
+#include <hostuser32.h>
 
-typedef int BOOL, INT, HWND;
-typedef int32_t LONG, LRESULT;
-typedef int64_t LONGLONG;
-typedef uintptr_t ULONG_PTR;
-typedef void VOID;
-typedef struct { LONG x, y; } POINT;
-typedef struct { LONG left, top, right, bottom; } RECT;
-typedef struct
-{
-    RECT rcWindow, rcClient;
-    unsigned dwStyle, dwExStyle, cxWindowBorders, cyWindowBorders;
-} WINDOWINFO;
-typedef struct { RECT rcCaptionButtons[4]; } WND_DATA, *PWND_DATA;
+#define WINDOW ((HWND)(ULONG_PTR)1)
 
-enum { FALSE, TRUE };
-enum { CLOSEBUTTON, MAXBUTTON, MINBUTTON, HELPBUTTON };
-enum { HTNOWHERE, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTHELP };
-enum { DWM_PROP_FRAME_ALPHA, DWM_PROP_BACKDROP_NC_EXTEND };
-enum { SM_CXSIZE, SM_CYSIZE, SM_CXSMSIZE, SM_CYSMSIZE, SM_CYCAPTION, SM_CYSMCAPTION };
-enum
-{
-    WS_CAPTION = 1, WS_SYSMENU = 2, WS_CHILD = 4, WS_MINIMIZE = 8,
-    WS_MINIMIZEBOX = 16, WS_MAXIMIZEBOX = 32, WS_EX_NOREDIRECTIONBITMAP = 64,
-    WS_EX_TOOLWINDOW = 128, WS_EX_LAYOUTRTL = 256, STAP_ALLOW_NONCLIENT = 512
-};
-
+BOOL g_bThemeHooksActive = TRUE;
 static WND_DATA Data;
-static BOOL Themed, Alpha = TRUE, g_bThemeHooksActive = TRUE;
-static unsigned Top, Cases, Failures;
-#define IsThemeActive() Themed
-#define UXTHEME_IsAppThemed() Themed
-#define GetThemeAppProperties() STAP_ALLOW_NONCLIENT
-#define ThemeHasCompositedFrame() Themed
-#define ThemeGetWndData(hwnd) (&Data)
-#define ThemeCalculateCaptionButtonsPosEx(wi, hwnd, theme, height) ((void)(height))
-#define GetPropW(hwnd, prop) ((prop) == DWM_PROP_FRAME_ALPHA ? (unsigned)Alpha : Top)
-#define GetSystemMetrics(metric) ((metric) == SM_CXSMSIZE || (metric) == SM_CYSMSIZE ? 16 : 20)
-#define ZeroMemory(ptr, size) memset(ptr, 0, size)
-#define SetRect(r, l, t, x, y) (*(r) = (RECT){(l), (t), (x), (y)})
-#define IsRectEmpty(r) ((r)->right <= (r)->left || (r)->bottom <= (r)->top)
-#define PtInRect(r, p) ((p).x >= (r)->left && (p).x < (r)->right && (p).y >= (r)->top && (p).y < (r)->bottom)
+static BOOL Themed, Alpha = TRUE;
+static ULONG_PTR Top;
 
-#include "classic_caption.h"
+BOOL WINAPI IsThemeActive(void) { return Themed; }
+BOOL UXTHEME_IsAppThemed(void) { return Themed; }
+DWORD WINAPI GetThemeAppProperties(void) { return STAP_ALLOW_NONCLIENT; }
+PTHEME_CLASS MSSTYLES_OpenThemeClass(LPCWSTR App, LPCWSTR Classes, UINT Dpi) { return Themed ? (PTHEME_CLASS)&Data : NULL; }
+HRESULT MSSTYLES_CloseThemeClass(PTHEME_CLASS Class) { HOST_CHECK(Class == (PTHEME_CLASS)&Data); return S_OK; }
+HRESULT WINAPI GetThemeBool(HTHEME Theme, int Part, int State, int Property, BOOL *Value) { HOST_CHECK(Property == TMT_COMPOSITED); *Value = TRUE; return S_OK; }
+PWND_DATA ThemeGetWndData(HWND Window) { return &Data; }
 
-static void
-Check(BOOL Match, const char *Name)
+HANDLE WINAPI
+GetPropW(HWND Window, LPCWSTR Name)
 {
-    Cases++;
-    if (!Match)
-    {
-        fprintf(stderr, "%s (themed %d, encoded margin %u)\n", Name, Themed, Top);
-        Failures++;
-    }
+    HOST_CHECK(!wcscmp(Name, DWM_PROP_FRAME_ALPHA) || !wcscmp(Name, DWM_PROP_BACKDROP_NC_EXTEND));
+    return (HANDLE)(wcscmp(Name, DWM_PROP_FRAME_ALPHA) ? Top : (ULONG_PTR)Alpha);
 }
+
+int WINAPI
+GetSystemMetrics(int Metric)
+{
+    return Metric == SM_CXSMSIZE || Metric == SM_CYSMSIZE ? 16 : 20;
+}
+
+#define Check(Match, Name) HOST_CHECK_MSG(Match, "%s (themed %d, encoded margin %u)", Name, Themed, (unsigned)Top)
 
 int
 main(void)
 {
-    WINDOWINFO wi = {{100, 100, 580, 420}, {100, 100, 580, 420},
-                     WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX, 0, 4, 4};
+    WINDOWINFO wi = {sizeof(wi), {100, 100, 580, 420}, {100, 100, 580, 420},
+                     WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX, 0, 0, 4, 4};
     const RECT Styled = {434, 0, 480, 40};
     LONG Bottom;
 
@@ -78,36 +53,35 @@ main(void)
         g_bThemeHooksActive = Themed;
         Bottom = Themed ? 40 : 22;
         Top = 0;
-        Check(!ThemeDwmHasCaptionButtons(1, &wi), "no extension");
+        Check(!ThemeDwmHasCaptionButtons(WINDOW, &wi), "no extension");
         Top = 2;
-        Check(!ThemeDwmHasCaptionButtons(1, &wi), "one pixel");
+        Check(!ThemeDwmHasCaptionButtons(WINDOW, &wi), "one pixel");
         Top = Bottom;
-        Check(!ThemeDwmHasCaptionButtons(1, &wi), "one pixel short");
+        Check(!ThemeDwmHasCaptionButtons(WINDOW, &wi), "one pixel short");
         Top = Bottom + 1;
-        Check(ThemeDwmHasCaptionButtons(1, &wi), "exact fit");
+        Check(ThemeDwmHasCaptionButtons(WINDOW, &wi), "exact fit");
         Top = 49;
-        Check(ThemeDwmHasCaptionButtons(1, &wi), "extra space");
+        Check(ThemeDwmHasCaptionButtons(WINDOW, &wi), "extra space");
         wi.dwStyle |= WS_CHILD;
-        Check(!ThemeDwmHasCaptionButtons(1, &wi), "child");
+        Check(!ThemeDwmHasCaptionButtons(WINDOW, &wi), "child");
         wi.dwStyle &= ~WS_CHILD;
         Alpha = FALSE;
-        Check(!ThemeDwmHasCaptionButtons(1, &wi), "no alpha");
+        Check(!ThemeDwmHasCaptionButtons(WINDOW, &wi), "no alpha");
         Alpha = TRUE;
         wi.rcClient.top += 40;
         Top = 0;
-        Check(ThemeDwmHasCaptionButtons(1, &wi) == Themed, "ordinary caption");
+        Check(ThemeDwmHasCaptionButtons(WINDOW, &wi) == Themed, "ordinary caption");
         wi.rcClient.top -= 40;
     }
     Themed = g_bThemeHooksActive = FALSE;
     Top = 49;
-    Check(ThemeHitTestCaptionButtons(1, &wi, (POINT){566, 112}) == HTCLOSE, "close");
-    Check(ThemeHitTestCaptionButtons(1, &wi, (POINT){546, 112}) == HTMAXBUTTON, "maximize");
-    Check(ThemeHitTestCaptionButtons(1, &wi, (POINT){528, 112}) == HTMINBUTTON, "minimize");
+    Check(ThemeHitTestCaptionButtons(WINDOW, &wi, (POINT){566, 112}) == HTCLOSE, "close");
+    Check(ThemeHitTestCaptionButtons(WINDOW, &wi, (POINT){546, 112}) == HTMAXBUTTON, "maximize");
+    Check(ThemeHitTestCaptionButtons(WINDOW, &wi, (POINT){528, 112}) == HTMINBUTTON, "minimize");
     wi.dwExStyle = WS_EX_LAYOUTRTL;
-    Check(ThemeHitTestCaptionButtons(1, &wi, (POINT){113, 112}) == HTCLOSE, "mirrored close");
+    Check(ThemeHitTestCaptionButtons(WINDOW, &wi, (POINT){113, 112}) == HTCLOSE, "mirrored close");
     wi.dwExStyle = WS_EX_TOOLWINDOW;
-    Check(ThemeHitTestCaptionButtons(1, &wi, (POINT){546, 112}) == HTNOWHERE, "tool window");
+    Check(ThemeHitTestCaptionButtons(WINDOW, &wi, (POINT){546, 112}) == HTNOWHERE, "tool window");
     Check(!memcmp(&Styled, &Data.rcCaptionButtons[CLOSEBUTTON], sizeof(Styled)), "preserve themed cache");
-    printf("%u cases, %u failures\n", Cases, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

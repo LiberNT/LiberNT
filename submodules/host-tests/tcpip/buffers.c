@@ -5,161 +5,80 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#undef NDEBUG
-#include <assert.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
+#include "drivers/network/tcpip/ip/packet.c"
+#include "ndis-packets.h"
 
-typedef void VOID, *PVOID;
-typedef char *PCHAR;
-typedef uint32_t ULONG, UINT, *PUINT;
-typedef int LONG, BOOLEAN, NDIS_STATUS, NTSTATUS;
-#define STATUS_SUCCESS 0
-#define STATUS_INVALID_BUFFER_SIZE (-3)
-#define STATUS_INSUFFICIENT_RESOURCES (-4)
-typedef size_t NPAGED_LOOKASIDE_LIST;
-typedef struct _MDL { struct _MDL *Next; PCHAR Base; UINT Length; } MDL, *PNDIS_BUFFER;
-typedef struct { PNDIS_BUFFER Head; unsigned Context; } NDIS_PACKET, *PNDIS_PACKET;
-
-#define ASSERT assert
-#define C_ASSERT(x) _Static_assert(x, #x)
-#define min(a,b) ((a) < (b) ? (a) : (b))
-#define MAXULONG UINT32_MAX
-#define DISPATCH_LEVEL 2
-#define KeGetCurrentIrql() DISPATCH_LEVEL
-#define RtlCopyMemory memcpy
-#define RtlZeroMemory(p,n) memset(p, 0, n)
-#define ReadAcquire(p) (*(p))
-#define MmGetMdlByteCount(m) ((m)->Length)
-#define MmGetMdlVirtualAddress(m) ((m)->Base)
-#define MmGetSystemAddressForMdlSafe(m,p) ((m)->Base)
-#define PC(f) (&(f)->Context)
-#define NdisQueryPacket(p,a,b,m,n) (*(m) = (p)->Head)
-#define NdisChainBufferAtFront(p,m) ((p)->Head = (m))
-#define NdisUnchainBufferAtFront(p,m) do { *(m) = (p)->Head; if (*(m)) (p)->Head = (*(m))->Next; } while (0)
-#define NdisFreePacket(p) Release(p)
-#define NdisFreeBuffer(m) Release(m)
-#define NDIS_STATUS_SUCCESS 0
-#define NDIS_STATUS_RESOURCES (-1)
-#define NDIS_STATUS_INVALID_LENGTH (-2)
-#define GlobalPacketPool 1
-#define GlobalBufferPool 2
-#define ExInitializeNPagedLookasideList(l,a,b,f,s,t,d) (*(l) = (s))
-#define ExDeleteNPagedLookasideList(l) (*(l) = 0)
-#define ExAllocateFromNPagedLookasideList(l) Allocate(*(l))
-#define ExFreeToNPagedLookasideList(l,p) Release(p)
-#define ExAllocatePoolWithTag(t,s,g) Allocate(s)
-#define ExFreePoolWithTag(p,t) Release(p)
-
-static unsigned Step, Fail, Live;
-
-static LONG InterlockedExchange(volatile LONG *Value, LONG Next)
+PVOID NTAPI
+MmMapLockedPagesSpecifyCache(PMDL Mdl, KPROCESSOR_MODE Mode, MEMORY_CACHING_TYPE Type, PVOID Address, ULONG BugCheck, ULONG Priority)
 {
-    LONG Old = *Value;
-
-    *Value = Next;
-    return Old;
+    HOST_CHECK(Mode == KernelMode && !BugCheck);
+    return NULL;
 }
 
-static PVOID Allocate(size_t Size)
+static BOOLEAN Balanced(VOID) { return HostPoolAllocations == HostPoolFrees; }
+
+static PMDL Describe(PMDL Mdl, PMDL Next, PVOID Data, ULONG Length)
 {
-    PVOID Block;
-
-    if (++Step == Fail)
-        return NULL;
-    Block = malloc(Size);
-    ASSERT(Block);
-    ++Live;
-    return Block;
+    MmInitializeMdl(Mdl, Data, Length);
+    Mdl->Next = Next;
+    MmBuildMdlForNonPagedPool(Mdl);
+    return Mdl;
 }
-
-static void Release(PVOID Block)
-{
-    ASSERT(Live && Block);
-    --Live;
-    free(Block);
-}
-
-static VOID NdisAllocatePacket(NDIS_STATUS *Status, PNDIS_PACKET *Packet, int Pool)
-{
-    ASSERT(Pool == GlobalPacketPool);
-    *Packet = Allocate(sizeof(**Packet));
-    *Status = *Packet ? NDIS_STATUS_SUCCESS : NDIS_STATUS_RESOURCES;
-}
-
-static VOID NdisAllocateBuffer(NDIS_STATUS *Status, PNDIS_BUFFER *Buffer, int Pool, PCHAR Data, UINT Length)
-{
-    ASSERT(Pool == GlobalBufferPool);
-    *Buffer = Allocate(sizeof(**Buffer));
-    if (*Buffer)
-        **Buffer = (MDL){NULL, Data, Length};
-    *Status = *Buffer ? NDIS_STATUS_SUCCESS : NDIS_STATUS_RESOURCES;
-}
-
-#include <packet.c>
 
 static VOID CheckAllocation(UINT Length)
 {
     PNDIS_PACKET Frame;
-    NDIS_STATUS Status;
-    char Bytes[4096] = {1, 2, 3};
+    CHAR Bytes[4096] = {1, 2, 3};
     PCHAR Data;
+    LONG Fail;
     UINT Size;
 
-    for (Fail = 1; Fail <= 3; ++Fail)
+    for (Fail = 0; Fail < 3; ++Fail)
     {
-        Step = 0;
-        Status = AllocatePacketWithBuffer(&Frame, Bytes, Length);
-        ASSERT(Status == NDIS_STATUS_RESOURCES);
-        ASSERT(!Live && !Frame && Step == Fail);
+        HostPoolFailAfter = Fail;
+        HOST_CHECK(AllocatePacketWithBuffer(&Frame, Bytes, Length) == NDIS_STATUS_RESOURCES);
+        HOST_CHECK(Balanced() && !Frame && HostPoolFailAfter == -1);
     }
-    Fail = 0;
-    Status = AllocatePacketWithBuffer(&Frame, Bytes, Length);
-    ASSERT(Status == NDIS_STATUS_SUCCESS);
-    ASSERT(Frame && !Frame->Context);
+    HOST_CHECK(AllocatePacketWithBuffer(&Frame, Bytes, Length) == NDIS_STATUS_SUCCESS);
+    HOST_CHECK(Frame && !PC(Frame)->DLComplete && !PC(Frame)->Context && !PC(Frame)->PacketType);
     GetDataPtr(Frame, 0, &Data, &Size);
-    ASSERT(Size == Length && Data != Bytes && !memcmp(Data, Bytes, Length));
+    HOST_CHECK(Size == Length && Data != Bytes && !memcmp(Data, Bytes, Length));
     GetDataPtr(Frame, Length, &Data, &Size);
-    ASSERT(!Data && !Size);
+    HOST_CHECK(!Data && !Size);
     FreeNdisPacket(Frame);
-    ASSERT(!Live);
+    HOST_CHECK(Balanced());
 }
 
 int main(void)
 {
-    char Output[8] = ".......";
-    MDL End = {NULL, "cde", 3}, Empty = {&End, NULL, 0}, Start = {&Empty, "ab", 2};
-    MDL Tail = {NULL, Output + 3, 4}, Target = {&Tail, Output, 3};
-    NDIS_PACKET Source = {&Start, 0};
-    UINT Count;
-
+    CHAR Output[8] = ".......", First[] = "ab", Last[] = "cde";
+    MDL Start, Empty, End, Target, Tail;
+    NDIS_PACKET Source = {0};
     PCHAR Data;
-    NTSTATUS Status;
 
-    Status = MapTransferBuffer(NULL, 0, &Data);
-    ASSERT(Status == STATUS_SUCCESS && !Data);
-    Status = MapTransferBuffer(NULL, 1, &Data);
-    ASSERT(Status == STATUS_INVALID_BUFFER_SIZE && !Data);
-    Status = MapTransferBuffer(&Start, 3, &Data);
-    ASSERT(Status == STATUS_INVALID_BUFFER_SIZE && !Data);
-    Status = MapTransferBuffer(&Start, 2, &Data);
-    ASSERT(Status == STATUS_SUCCESS && Data == Start.Base);
+    Describe(&End, NULL, Last, 3);
+    Describe(&Empty, &End, Last, 0);
+    Describe(&Start, &Empty, First, 2);
+    Describe(&Tail, NULL, Output + 3, 4);
+    Describe(&Target, &Tail, Output, 3);
+    Source.Private.Head = &Start;
+
+    HOST_CHECK(MapTransferBuffer(NULL, 0, &Data) == STATUS_SUCCESS && !Data);
+    HOST_CHECK(MapTransferBuffer(NULL, 1, &Data) == STATUS_INVALID_BUFFER_SIZE && !Data);
+    HOST_CHECK(MapTransferBuffer(&Start, 3, &Data) == STATUS_INVALID_BUFFER_SIZE && !Data);
+    HOST_CHECK(MapTransferBuffer(&Start, 2, &Data) == STATUS_SUCCESS && Data == First);
     PacketDataInitialize();
     CheckAllocation(32);
     CheckAllocation(4096);
-    Count = CopyPacketToBufferChain(&Target, 1, &Source, 1, MAXULONG);
-    ASSERT(Count == 4 && !strcmp(Output, ".bcde.."));
-    Count = CopyBufferToBufferChain(&Target, 2, "0123456", 7);
-    ASSERT(Count == 5 && !strcmp(Output, ".b01234"));
-    Count = CopyPacketToBuffer(Output, &Source, MAXULONG, 7);
-    ASSERT(!Count && !strcmp(Output, ".b01234"));
-    End.Base = NULL;
-    Status = MapTransferBuffer(&End, 2, &Data);
-    ASSERT(Status == STATUS_INSUFFICIENT_RESOURCES && !Data);
-    Count = CopyPacketToBuffer(Output, &Source, 0, 7);
-    ASSERT(Count == 2 && !strcmp(Output, "ab01234"));
+    HOST_CHECK(CopyPacketToBufferChain(&Target, 1, &Source, 1, MAXULONG) == 4 && !strcmp(Output, ".bcde.."));
+    HOST_CHECK(CopyBufferToBufferChain(&Target, 2, "0123456", 7) == 5 && !strcmp(Output, ".b01234"));
+    HOST_CHECK(CopyPacketToBuffer(Output, &Source, MAXULONG, 7) == 0 && !strcmp(Output, ".b01234"));
+
+    /* A buffer that cannot be mapped ends the copy */
+    End.MdlFlags = 0;
+    HOST_CHECK(MapTransferBuffer(&End, 2, &Data) == STATUS_INSUFFICIENT_RESOURCES && !Data);
+    HOST_CHECK(CopyPacketToBuffer(Output, &Source, 0, 7) == 2 && !strcmp(Output, "ab01234"));
     PacketDataShutdown();
-    ASSERT(!Live);
-    return 0;
+    HOST_CHECK(Balanced());
+    return HOST_CHECK_DONE();
 }

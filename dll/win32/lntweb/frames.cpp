@@ -26,10 +26,16 @@
 namespace lntweb
 {
 
-class FrameSite : public IOleClientSite, public IOleInPlaceSite
+class FrameNotify;
+
+class FrameSite : public IOleClientSite, public IOleInPlaceSite, public IFrameAddress
 {
 public:
-    explicit FrameSite(HWND View) : m_View(View) {}
+    FrameSite(HWND View, ViewSink *Sink, const std::string &Name) : m_View(View), m_Sink(Sink), m_Name(Name) {}
+    void Attach(IUnknown *Window, FrameNotify *Notify);
+    void Detach();
+    STDMETHODIMP Navigating(std::string &Url) override;
+    STDMETHODIMP_(void) LoadFires(bool Done) override;
 
     STDMETHODIMP QueryInterface(REFIID Iid, void **Object) override
     {
@@ -39,6 +45,8 @@ public:
             *Object = static_cast<IOleClientSite *>(this);
         else if (IsEqualIID(Iid, IID_IOleWindow) || IsEqualIID(Iid, IID_IOleInPlaceSite))
             *Object = static_cast<IOleInPlaceSite *>(this);
+        else if (IsEqualIID(Iid, IID_IFrameAddress))
+            *Object = static_cast<IFrameAddress *>(this);
         else
         {
             *Object = nullptr;
@@ -111,6 +119,10 @@ private:
 
     LONG m_Refs = 1;
     HWND m_View;
+    ViewSink *m_Sink;
+    std::string m_Name;
+    IUnknown *m_Window = nullptr;
+    FrameNotify *m_Notify = nullptr;
 };
 
 class FrameNotify final : public IPropertyNotifySink
@@ -179,6 +191,14 @@ public:
         m_Loaded = false;
     }
     void Untrack() { m_Tracked = false; }
+    void LoadFires(bool Done)
+    {
+        bool Pending = m_LoadPending;
+
+        m_LoadPending = !Done;
+        if (Done && Pending && m_Sink)
+            m_Sink->FrameState(m_Id, "loaded");
+    }
 
     STDMETHODIMP QueryInterface(REFIID Iid, void **Object) override
     {
@@ -229,6 +249,8 @@ public:
         }
         if (m_Sink)
             m_Sink->FrameState(m_Id, Text);
+        if (m_Sink && Text == "complete" && !m_LoadPending)
+            m_Sink->FrameState(m_Id, "loaded");
         Release();
         return S_OK;
     }
@@ -248,7 +270,66 @@ private:
     bool m_Tracked = false;
     bool m_Navigated = false;
     bool m_Loaded = false;
+    bool m_LoadPending = false;
 };
+
+void
+FrameSite::Attach(IUnknown *Window, FrameNotify *Notify)
+{
+    assert(!m_Window && !m_Notify && Window);
+    m_Window = Window;
+    m_Window->AddRef();
+    m_Notify = Notify;
+    if (m_Notify)
+        m_Notify->AddRef();
+}
+
+void
+FrameSite::Detach()
+{
+    if (m_Window)
+        m_Window->Release();
+    m_Window = nullptr;
+    if (m_Notify)
+        m_Notify->Release();
+    m_Notify = nullptr;
+    m_Sink = nullptr;
+}
+
+STDMETHODIMP
+FrameSite::Navigating(std::string &Url)
+{
+    IUnknown *Window = m_Window;
+    FrameNotify *Notify = m_Notify;
+    HRESULT hr = S_OK;
+
+    if (!m_Sink || !Window || !Notify)
+        return S_OK;
+    AddRef();
+    Window->AddRef();
+    Notify->AddRef();
+    m_Sink->FrameAddress(Url);
+    if (!m_Sink->FrameNavigating(Window, m_Name, Url, false))
+        hr = S_FALSE;
+    else if (m_Sink)
+        Notify->Track(Window, Url);
+    Notify->Release();
+    Window->Release();
+    Release();
+    return hr;
+}
+
+STDMETHODIMP_(void)
+FrameSite::LoadFires(bool Done)
+{
+    FrameNotify *Notify = m_Notify;
+
+    if (!Notify)
+        return;
+    Notify->AddRef();
+    Notify->LoadFires(Done);
+    Notify->Release();
+}
 
 struct ChildFrame
 {
@@ -258,6 +339,7 @@ struct ChildFrame
     IOleInPlaceObject *InPlace = nullptr;
     IHTMLWindow2 *Window = nullptr;
     double Handle = -1;
+    bool Loaded = false;
 };
 
 class ChildFrames
@@ -312,7 +394,10 @@ ReleaseFrame(ChildFrame &Frame)
     if (Frame.Window)
         Frame.Window->Release();
     if (Frame.Site)
+    {
+        Frame.Site->Detach();
         Frame.Site->Release();
+    }
     Frame = ChildFrame();
 }
 
@@ -347,12 +432,12 @@ LoadFrame(IOleObject *Object, const std::string &Url)
 }
 
 static HRESULT
-NavigateFrame(ChildFrames *Frames, ChildFrame &Frame, ViewSink *Sink, std::string Url)
+NavigateFrame(ChildFrames *Frames, ChildFrame &Frame, ViewSink *Sink, const std::string &Name, std::string Url)
 {
     FrameNotify *Notify = Frame.Notify;
     IOleObject *Object = Frame.Object;
     IHTMLWindow2 *Window = Frame.Window;
-    bool First;
+    bool First, Kept;
     HRESULT hr;
 
     assert(Frames && Sink && Object && Window);
@@ -365,11 +450,16 @@ NavigateFrame(ChildFrames *Frames, ChildFrame &Frame, ViewSink *Sink, std::strin
     Window->AddRef();
     First = !Frames->Navigated;
     Frames->Navigated = true;
-    if (Sink->FrameNavigating(Window, Url, First))
+    Sink->FrameAddress(Url);
+    Kept = Frame.Loaded;
+    if (Sink->FrameNavigating(Window, Name, Url, First))
+    {
         Notify->Track(Window, Url);
+        Kept = false;
+    }
     else
         Url = "about:blank";
-    hr = Frames->Closed ? E_ABORT : LoadFrame(Object, Url);
+    hr = Frames->Closed ? E_ABORT : Kept ? S_OK : LoadFrame(Object, Url);
     Window->Release();
     Object->Release();
     Notify->Release();
@@ -437,7 +527,7 @@ AttachChildFrame(ChildFrames *Frames, HWND View, ViewSink *Sink, FrameRequest &R
     {
         Request.Handle = Found->second.Handle;
         if (Request.Reload)
-            NavigateFrame(Frames, Found->second, Sink, Request.Url);
+            NavigateFrame(Frames, Found->second, Sink, Request.Name, Request.Url);
         return;
     }
     Owner = Sink->FrameOwner();
@@ -446,7 +536,7 @@ AttachChildFrame(ChildFrames *Frames, HWND View, ViewSink *Sink, FrameRequest &R
         Owner->Release();
     if (FAILED(hr) || !Frame.Object)
         return;
-    Frame.Site = new (std::nothrow) FrameSite(View);
+    Frame.Site = new (std::nothrow) FrameSite(View, Sink, Request.Name);
     if (!Frame.Site)
     {
         ReleaseFrame(Frame);
@@ -474,13 +564,15 @@ AttachChildFrame(ChildFrames *Frames, HWND View, ViewSink *Sink, FrameRequest &R
         ReleaseFrame(Frame);
         return;
     }
+    Frame.Site->Attach(Frame.Window, Frame.Notify);
     /* The load calls the host and the script, which may ask for this frame again or close the page: it is listed first */
     Found = Frames->Items.emplace(Request.Id, Frame).first;
     Object = Frame.Object;
     Site = Frame.Site;
     Object->AddRef();
     Site->AddRef();
-    hr = NavigateFrame(Frames, Frame, Sink, Request.Url);
+    Found->second.Loaded = true;
+    hr = NavigateFrame(Frames, Frame, Sink, Request.Name, Request.Url);
     if (SUCCEEDED(hr) && !Frames->Closed)
         hr = Object->DoVerb(OLEIVERB_INPLACEACTIVATE, nullptr, Site, 0, View, &Empty);
     if (SUCCEEDED(hr) && !Frames->Closed)

@@ -28,7 +28,6 @@ PUCHAR NTAPI RtlSubAuthorityCountSid(PSID Sid) { return &((PISID)Sid)->SubAuthor
 PSID_IDENTIFIER_AUTHORITY NTAPI RtlIdentifierAuthoritySid(PSID Sid) { return &((PISID)Sid)->IdentifierAuthority; }
 ULONG NTAPI RtlLengthSid(PSID Sid) { return (ULONG)FIELD_OFFSET(SID, SubAuthority[((PISID)Sid)->SubAuthorityCount]); }
 BOOLEAN NTAPI RtlValidSid(PSID Sid) { return ((PISID)Sid)->Revision == SID_REVISION; }
-KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return UserMode; }
 VOID NTAPI ExAllocateLocallyUniqueId(PLUID Luid) { Luid->LowPart = ++Identities; }
 VOID SepAcquireTokenLockShared(PTOKEN Subject) { HOST_CHECK(Locked++ == 0); }
 VOID SepAcquireTokenLockExclusive(PTOKEN Subject) { HOST_CHECK(Locked++ == 0); }
@@ -106,6 +105,7 @@ int main(void)
     TOKEN_ORIGIN Origin = {{1, 0}};
     ULONG Value = 1, i;
 
+    KeGetCurrentThread()->PreviousMode = UserMode;
     Low.Sid = Medium.Sid;
     Groups[0].Sid = &User;
     Groups[1].Sid = &Low;

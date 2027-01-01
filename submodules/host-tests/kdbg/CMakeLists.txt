@@ -3,4 +3,4 @@
 # PURPOSE:     Interactive kernel debugger tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-host_c_test(NAME kd.user_breakpoint SOURCE t_breakpoint.c COMPONENT ntoskrnl)
+host_c_test(NAME kd.user_breakpoint SOURCE t_breakpoint.c COMPONENT ntoskrnl ARCH amd64)

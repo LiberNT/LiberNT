@@ -3,7 +3,6 @@ spec2def(userenv.dll userenv.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     appcontainer.c
-    desktop.c
     directory.c
     environment.c
     gpolicy.c
@@ -28,4 +27,4 @@ set_module_type(userenv win32dll)
 target_link_libraries(userenv uuid)
 add_importlibs(userenv advapi32 user32 ole32 msvcrt kernel32 ntdll)
 add_pch(userenv precomp.h "${PCH_SKIP_SOURCE}")
-add_cd_file(TARGET userenv DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET userenv DESTINATION libernt/system32 FOR all)

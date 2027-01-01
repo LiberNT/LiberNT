@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that a screen DC held across a change to a smaller mode stays within the new screen
+ * PURPOSE:     Test that a screen DC held across a mode change covers the new screen and nothing else
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
@@ -55,6 +55,24 @@ CheckHeldDc(
     ok(GetPixel(Dc, 0, Height - 1) != CLR_INVALID, "%s: the last row of the screen cannot be read\n", Tag);
 }
 
+static
+VOID
+CheckGrownDc(
+    _In_ PCSTR Tag,
+    _In_ HDC Dc,
+    _In_ LONG SmallHeight)
+{
+    LONG Width = GetSystemMetrics(SM_CXSCREEN), Height = GetSystemMetrics(SM_CYSCREEN);
+    RECT Clip = { 0 };
+
+    ok(Height > SmallHeight, "%s: the screen is still %ld high\n", Tag, Height);
+    GetClipBox(Dc, &Clip);
+    ok(Clip.left <= 0 && Clip.top <= 0 && Clip.right >= Width && Clip.bottom >= Height,
+       "%s: the clip box is %ld,%ld-%ld,%ld on a screen of %ldx%ld\n",
+       Tag, Clip.left, Clip.top, Clip.right, Clip.bottom, Width, Height);
+    ok(RectVisible(Dc, &(RECT){ 0, SmallHeight, ICON_SIZE, Height }), "%s: the new rows are not visible\n", Tag);
+}
+
 START_TEST(ScreenDcShrink)
 {
     BITMAPINFO Info = { { sizeof(Info.bmiHeader), ICON_SIZE, -ICON_SIZE, 1, 32, BI_RGB } };
@@ -96,6 +114,8 @@ START_TEST(ScreenDcShrink)
             CheckHeldDc("GetDC", Screen, Source, Current.dmPelsHeight);
             Result = ChangeDisplaySettingsW(NULL, 0);
             ok(Result == DISP_CHANGE_SUCCESSFUL, "Restoring the mode returned %ld\n", Result);
+            CheckGrownDc("CreateDC", Created, Smaller.dmPelsHeight);
+            CheckGrownDc("GetDC", Screen, Smaller.dmPelsHeight);
         }
         SelectObject(Source, Old);
     }

@@ -207,7 +207,11 @@ static INT_PTR CDECL fdi_notify_extract(FDINOTIFICATIONTYPE fdint, PFDINOTIFICAT
                 fileList->DoExtract = TRUE;
                 fileList->next = pDestination->FileList;
                 pDestination->FileList = fileList;
+#ifdef __LIBERNT__
+                lstrcpynA(pDestination->CurrentFile, szFullPath, sizeof(pDestination->CurrentFile));
+#else
                 lstrcpyA(pDestination->CurrentFile, szFullPath);
+#endif
                 pDestination->FileCount++;
             }
 
@@ -270,6 +274,11 @@ static INT_PTR CDECL fdi_notify_extract(FDINOTIFICATIONTYPE fdint, PFDINOTIFICAT
             CloseHandle(handle);
             return TRUE;
         }
+
+#ifdef __LIBERNT__
+        case fdintNEXT_CABINET:
+            return pfdin->fdie == FDIERROR_NONE ? 0 : -1;
+#endif
 
         default:
             return 0;
@@ -373,7 +382,15 @@ HRESULT WINAPI Extract(SESSION *dest, LPCSTR szCabName)
 
     if (!FDICopy(hfdi, name, path, 0,
          fdi_notify_extract, NULL, dest))
+    {
+#ifdef __LIBERNT__
         res = HRESULT_FROM_WIN32(GetLastError());
+        if (dest->Error.erfOper == FDIERROR_CORRUPT_CABINET || SUCCEEDED(res))
+            res = E_FAIL;
+#else
+        res = HRESULT_FROM_WIN32(GetLastError());
+#endif
+    }
 
 end:
     HeapFree(GetProcessHeap(), 0, path);

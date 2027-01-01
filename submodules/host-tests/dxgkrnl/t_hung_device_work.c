@@ -7,6 +7,8 @@
 
 #include "drivers/directx/dxgkrnl/adapter.c"
 #include "drivers/directx/dxgkrnl/device_work_core.c"
+
+VOID DxgkPresentSubmissionsOpened(PDXGKRNL_ADAPTER Target) { }
 #include <hostrt.h>
 #include <setjmp.h>
 

@@ -1,5 +1,5 @@
 
-set(SUDOKU_DIR ${REACTOS_SOURCE_DIR}/base/applications/sudoku)
+set(SUDOKU_DIR ${LIBERNT_SOURCE_DIR}/base/applications/sudoku)
 
 include_directories(${SUDOKU_DIR})
 

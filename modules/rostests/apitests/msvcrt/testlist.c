@@ -222,6 +222,7 @@ extern void func_ProcessHeap(void);
 extern void func_AlignedSize(void);
 extern void func_splitpath(void);
 extern void func_StartupHostCheck(void);
+extern void func_TimeZoneNames(void);
 
 extern void func_legacy_exports(void);
 const struct test winetest_testlist[] =
@@ -442,6 +443,7 @@ const struct test winetest_testlist[] =
     { "AlignedSize", func_AlignedSize },
     { "splitpath", func_splitpath },
     { "StartupHostCheck", func_StartupHostCheck },
+    { "TimeZoneNames", func_TimeZoneNames },
     { "_mbstrnlen", func__mbstrnlen },
     { "_mbsstr_l", func__mbsstr_l },
     { "_mbsset_s", func__mbsset_s },

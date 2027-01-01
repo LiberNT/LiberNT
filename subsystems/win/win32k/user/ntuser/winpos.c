@@ -4646,6 +4646,22 @@ IntChildWindowFromPointEx(PWND Parent, LONG x, LONG y, UINT uiFlags)
    return pwndHit ? pwndHit : Parent;
 }
 
+/* EndDeferWindowPos keeps its list until the last message, but nobody else may use it any more */
+static
+PSMWP
+IntGetWindowPosList(
+    _In_ HDWP hdwp)
+{
+    PSMWP pDWP = UserGetObject(gHandleTable, hdwp, TYPE_SETWINDOWPOS);
+
+    if (!pDWP || UserObjectInDestroy(hdwp))
+    {
+        EngSetLastError(ERROR_INVALID_DWP_HANDLE);
+        return NULL;
+    }
+    return pDWP;
+}
+
 HDWP
 FASTCALL
 IntDeferWindowPos( HDWP hdwp,
@@ -4674,9 +4690,8 @@ IntDeferWindowPos( HDWP hdwp,
        return NULL;
     }
 
-    if (!(pDWP = (PSMWP)UserGetObject(gHandleTable, hdwp, TYPE_SETWINDOWPOS)))
+    if (!(pDWP = IntGetWindowPosList(hdwp)))
     {
-       EngSetLastError(ERROR_INVALID_DWP_HANDLE);
        return NULL;
     }
 
@@ -4736,6 +4751,26 @@ END:
     return retvalue;
 }
 
+BOOLEAN
+UserDestroySetWindowPos(PVOID Object)
+{
+    PSMWP pDWP = Object;
+
+    UserDereferenceObject(pDWP);
+    return UserDeleteObject(UserHMGetHandle(pDWP), TYPE_SETWINDOWPOS);
+}
+
+VOID
+UserFreeSetWindowPos(
+    _In_ PVOID Object)
+{
+    PSMWP pDWP = Object;
+
+    if (pDWP->acvr)
+        ExFreePoolWithTag(pDWP->acvr, USERTAG_SWP);
+    UserHeapFree(pDWP);
+}
+
 BOOL FASTCALL IntEndDeferWindowPosEx(HDWP hdwp, BOOL bAsync)
 {
     PSMWP pDWP;
@@ -4743,15 +4778,19 @@ BOOL FASTCALL IntEndDeferWindowPosEx(HDWP hdwp, BOOL bAsync)
     BOOL res = TRUE;
     BOOL bActivate = TRUE;
     WINPOS_BATCH Batch;
+    USER_REFERENCE_ENTRY Ref;
     int i;
 
     TRACE("%p\n", hdwp);
 
-    if (!(pDWP = (PSMWP)UserGetObject(gHandleTable, hdwp, TYPE_SETWINDOWPOS)))
+    if (!(pDWP = IntGetWindowPosList(hdwp)))
     {
-       EngSetLastError(ERROR_INVALID_DWP_HANDLE);
        return FALSE;
     }
+
+    /* Messages release the USER lock, and the thread that owns the list may end meanwhile */
+    UserRefObjectCo(pDWP, &Ref);
+    UserDestroySetWindowPos(pDWP);
 
     WinPosBatchInit(&Batch);
     Batch.bDeferred = TRUE;
@@ -4821,9 +4860,7 @@ BOOL FASTCALL IntEndDeferWindowPosEx(HDWP hdwp, BOOL bAsync)
     }
     WinPosBatchFree(&Batch);
 
-    ExFreePoolWithTag(pDWP->acvr, USERTAG_SWP);
-    UserDereferenceObject(pDWP);
-    UserDeleteObject(hdwp, TYPE_SETWINDOWPOS);
+    UserDerefObjectCo(pDWP);
     return res;
 }
 

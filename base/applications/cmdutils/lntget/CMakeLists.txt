@@ -1,6 +1,6 @@
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib
-    ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/zlib/contrib)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/zlib/contrib)
 
 list(APPEND SOURCE
     arp.cpp
@@ -47,5 +47,5 @@ if(MSVC)
 endif()
 target_link_libraries(lntget cppstl cpprt minizip zlib)
 add_importlibs(lntget advapi32 bcrypt comctl32 crypt32 gdi32 shell32 user32 wininet msvcrt kernel32 ntdll)
-add_cd_file(TARGET lntget DESTINATION reactos/system32 FOR all)
-add_cd_file(TARGET lntget DESTINATION reactos/LntGetAliases NAME_ON_CD winget.exe FOR all)
+add_cd_file(TARGET lntget DESTINATION libernt/system32 FOR all)
+add_cd_file(TARGET lntget DESTINATION libernt/LntGetAliases NAME_ON_CD winget.exe FOR all)

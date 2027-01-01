@@ -1,0 +1,25 @@
+/*
+ * PROJECT:     LiberNT Calculator
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Russian resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ * COPYRIGHT:   Copyright 2026 Armen Mkrtchyan <mkrtchyanarmen200@gmail.com>
+ */
+
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "Калькулятор"
+    IDS_DIVIDE_BY_ZERO "Нельзя делить на ноль"
+    IDS_INVALID_INPUT "Неправильный ввод"
+    IDS_OVERFLOW "Переполнение"
+    IDS_UNDEFINED "Результат не определен"
+    IDS_STANDARD "Стандартный"
+    IDS_SCIENTIFIC "Научный"
+    IDS_PROGRAMMER "Программист"
+    IDS_ABOUT "О программе"
+    IDS_COPY "Копировать"
+    IDS_PASTE "Вставить"
+    IDS_NO_HISTORY "Истории еще нет"
+END

@@ -61,6 +61,7 @@ ALIASES = {
     "RtlUnicodeStringToAnsiSize": "RtlxUnicodeStringToAnsiSize",
     "RtlUnicodeStringToOemSize": "RtlxUnicodeStringToOemSize",
     "RtlCopyMemory": "memmove",
+    "RtlCopyMemoryNonTemporal": "memmove",
 }
 
 # These syscall declarations are absent from the user-mode NDK. The native
@@ -69,7 +70,7 @@ SPEC_TYPED_SYSCALLS = {
     "NtAccessCheckByTypeAndAuditAlarm",
     "NtAccessCheckByTypeResultListAndAuditAlarm",
     "NtAccessCheckByTypeResultListAndAuditAlarmByHandle",
-    "NtCreateWnfStateName", "NtDeleteWnfStateData", "NtDeleteWnfStateName",
+    "NtCreateSectionEx", "NtCreateWnfStateName", "NtDeleteWnfStateData", "NtDeleteWnfStateName",
     "NtQueryDebugFilterState", "NtQueryWnfStateData",
     "NtQueryWnfStateNameInformation", "NtSetDebugFilterState",
     "NtSubscribeWnfStateChange", "NtSystemDebugControl",
@@ -347,12 +348,12 @@ def source_wrapper(name, spec, declaration):
         return None
     if result_type in ("TRACEHANDLE", "ULONG64"):
         result_type = "ULONGLONG"
-    elif result_type.startswith("P") and result_type != "PVOID":
+    elif result_type == "HANDLE" or result_type.startswith("P"):
         result_type = "PVOID"
     if result_type == "void":
         result_type = "VOID"
     if result_type not in ("VOID", "PVOID", "NTSTATUS", "BOOLEAN", "BOOL",
-                           "ULONG", "LONG", "UCHAR", "ULONGLONG"):
+                           "ULONG", "LONG", "UCHAR", "USHORT", "ULONGLONG"):
         return None
     scalar = {"BOOLEAN", "BOOL", "UCHAR", "USHORT", "SHORT", "ULONG", "LONG",
               "UINT", "DWORD", "NTSTATUS", "SIZE_T", "ULONG_PTR", "ULONGLONG",

@@ -210,7 +210,11 @@ NTSTATUS NHLTQueryTableAddress(_In_ WDFDEVICE FxDevice, UINT64 *nhltAddr, UINT64
 	parseACPI(res, 0, sz, nhltAddr, nhltSz);
 	}
 
+#ifdef __LIBERNT__
+	if (*nhltAddr == 0 || *nhltSz == 0) {
+#else
 	if (nhltAddr == 0 || nhltSz == 0) {
+#endif
 		status = STATUS_UNSUCCESSFUL;
 	}
 
@@ -252,7 +256,11 @@ typedef struct aml_resource_address64
 #include <poppack.h>
 
 void parseACPIMemory64(UINT8* res, UINT32 offset, UINT32 sz, UINT64 *nhltAddr, UINT64 *nhltSz) {
+#ifdef __LIBERNT__
+	if (offset + sizeof(AML_RESOURCE_ADDRESS64) > sz)
+#else
 	if (offset + 3 > sz)
+#endif
 		return;
 
 	UINT8 opcode = res[offset];

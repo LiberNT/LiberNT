@@ -18,7 +18,7 @@ if(RV64X_COMPILER_LAUNCHER)
         target_compile_options(rv64xhost PRIVATE -mllvm -riscv-rv64x)
     endif()
     add_importlibs(rv64xhost amd64emu ntdll)
-    add_cd_file(TARGET rv64xhost DESTINATION reactos/system32 FOR all)
+    add_cd_file(TARGET rv64xhost DESTINATION libernt/system32 FOR all)
 
     add_executable(emulation_test_rv64x EXCLUDE_FROM_ALL main.c cxx.cpp)
     set_target_cpp_properties(emulation_test_rv64x WITH_EXCEPTIONS WITH_RTTI)

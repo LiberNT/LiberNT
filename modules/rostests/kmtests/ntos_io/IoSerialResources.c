@@ -14,6 +14,9 @@
 #define NDEBUG
 #include <debug.h>
 
+#define SERIAL_LIST_SIZE (FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors) + \
+                          2 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR))
+
 static VOID
 CheckTransmit(PCWSTR Path)
 {
@@ -48,7 +51,7 @@ Resources(PCM_RESOURCE_LIST List, ULONG Size, ULONGLONG Base, ULONG Vector)
 {
     PCM_PARTIAL_RESOURCE_DESCRIPTOR D = List->List->PartialResourceList.PartialDescriptors;
 
-    return Size >= FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors[2]) &&
+    return Size >= SERIAL_LIST_SIZE &&
            List->Count == 1 && List->List->InterfaceType == PNPBus && List->List->PartialResourceList.Count == 2 &&
            D[0].Type == CmResourceTypeMemory && D[0].ShareDisposition == CmResourceShareDeviceExclusive &&
            D[0].u.Memory.Start.QuadPart == Base && D[0].u.Memory.Length == 8 &&
@@ -130,7 +133,7 @@ START_TEST(IoSerialResources)
                 CheckPort(Device, Id, Empty ? 0xcf690000 : 0xcf680000, Empty ? 21 : 20, Empty, !Empty && KmtIsVirtualMachine);
             }
             else if (NT_SUCCESS(IoGetDeviceProperty(Device, DevicePropertyBootConfiguration, sizeof(Buffer), Boot, &Size)) &&
-                     Size >= FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors[2]) &&
+                     Size >= SERIAL_LIST_SIZE &&
                      Boot->Count == 1 && Boot->List->PartialResourceList.Count == 2 && D[0].Type == CmResourceTypeMemory &&
                      D[0].u.Memory.Length == 8 && D[1].Type == CmResourceTypeInterrupt &&
                      D[1].ShareDisposition == CmResourceShareShared && !D[1].Flags)

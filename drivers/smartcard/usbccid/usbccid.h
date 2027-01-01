@@ -60,6 +60,7 @@
 #define CCID_VOLTAGE_1V8                0x04
 
 #define CCID_TRANSFER_TIMEOUT_MS        10000
+#define CCID_INTERRUPT_RETRIES          3
 
 typedef struct _READER_EXTENSION
 {
@@ -77,6 +78,8 @@ typedef struct _READER_EXTENSION
     PUCHAR Command;
     PUCHAR Response;
     PIRP InterruptIrp;
+    PIO_WORKITEM InterruptWork;
+    ULONG InterruptFailures;
     URB InterruptUrb;
     UCHAR InterruptBuffer[8];
     KEVENT InterruptStopped;

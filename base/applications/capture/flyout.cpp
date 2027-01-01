@@ -10,16 +10,12 @@
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <strsafe.h>
 #include <windowsx.h>
 
 namespace Capture
 {
-
-static const wchar_t *SourceName(Source from)
-{
-    return Str(from == Source::Region ? IDS_REGION : from == Source::Window ? IDS_WINDOW : IDS_SCREEN);
-}
 
 static RECT TaskbarArea()
 {
@@ -31,21 +27,107 @@ static RECT TaskbarArea()
     return area;
 }
 
+bool DrawMode(UI &ui, const Box &row)
+{
+    static const int names[2] = { IDS_VIDEO, IDS_PHOTO };
+    int chosen = Options.Video ? 0 : 1;
+
+    if (!ui.Tabs(1, row, names, 2, chosen))
+        return false;
+    Options.Video = !chosen;
+    Options.Save();
+    return true;
+}
+
+bool DrawSource(UI &ui, int id, const Box &box, Source &from)
+{
+    static const Icon icons[3] = { Icon::Region, Icon::Window, Icon::Screen };
+    static const int names[3] = { IDS_REGION, IDS_WINDOW, IDS_SCREEN };
+    bool changed = false;
+
+    ui.Round(box, ui.S(3) * 1.0f, Colors.Field);
+    for (int i = 0; i < 3; i++)
+    {
+        Box one = { box.Left + box.Width() * i / 3, box.Top, box.Left + box.Width() * (i + 1) / 3, box.Bottom };
+        if (ui.Button(id + i, one, icons[i], Str(names[i]), from == (Source)i ? Look::Chosen : Look::Clear))
+        {
+            from = (Source)i;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+Asked DrawRecorder(UI &ui, Box *row, const Meters &meters, bool enabled)
+{
+    bool busy = Program->Recorder.Now() != State::Idle, value;
+    int left = row->Left, width = row->Width(), height = ui.S(24), seconds = Program->Recorder.Seconds();
+    Asked asked = Asked::Nothing;
+    wchar_t text[64];
+
+    for (int i = 0; Options.Video && i < 3; i++, row->Top += height)
+    {
+        static const int names[3] = { IDS_SYSTEM, IDS_MICROPHONE, IDS_POINTER_AND_CLICKS };
+        DWORD *options[3] = { &Options.System, &Options.Microphone, &Options.Pointer };
+        value = *options[i] != 0;
+        if (ui.Toggle(10 + i, MakeBox(left, row->Top, width, height), Str(names[i]), value))
+        {
+            *options[i] = value;
+            if (i == 2)
+                Options.Clicks = value;
+            Options.Save();
+        }
+        if (i < 2)
+            ui.Meter(MakeBox(row->Right - ui.S(96), row->Top + height / 2 - ui.S(2), ui.S(96), ui.S(4)), meters.Levels[i]);
+    }
+    if (Options.Video)
+    {
+        StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_QUALITY_RATE), Str(IDS_LOW + (int)Min<DWORD>(3, Options.Quality / 26)),
+                         Options.Rate);
+        if (ui.Pick(13, MakeBox(left, row->Top, width, height), Str(IDS_QUALITY), text))
+            asked = Asked::Quality;
+        row->Top += height;
+    }
+    row->Top += ui.S(8);
+    if (busy)
+        StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_STOP_AT), seconds / 60, seconds % 60);
+    else
+        StringCchCopyW(text, ARRAYSIZE(text), Str(Options.Video ? IDS_RECORD : IDS_SHOOT));
+    ui.Label(MakeBox(left, row->Top, width, ui.S(28)), Str(Options.Video ? IDS_HOTKEY : IDS_HOTKEY_PHOTO), Align::Left, true);
+    int wide = ui.ButtonWidth(Icon::Record, text) + ui.S(8);
+    if (ui.Button(14, MakeBox(row->Right - wide, row->Top, wide, ui.S(28)), busy ? Icon::Stop : Options.Video ? Icon::Record :
+                  Icon::Camera, text, Look::Danger, busy || enabled))
+    {
+        if (busy)
+            Program->StopRecording();
+        else
+            asked = Asked::Begin;
+    }
+    row->Top += ui.S(28);
+    return asked;
+}
+
+RECT Flyout::Place(float scale) const
+{
+    RECT work = WorkArea(m_Window), place;
+    int gap = (int)(12 * scale);
+
+    place.right = work.right - gap;
+    place.bottom = work.bottom - gap;
+    place.left = place.right - (int)(300 * scale);
+    place.top = Max(work.top, place.bottom - (int)((Options.Video ? 358 : 262) * scale));
+    return place;
+}
+
 bool Flyout::Open()
 {
     HDC screen = GetDC(NULL);
     float scale = GetDeviceCaps(screen, LOGPIXELSX) / 96.0f;
-    int width = (int)(342 * scale), height = (int)(446 * scale), gap = (int)(12 * scale);
-    RECT work = WorkArea(NULL), place;
     DWORD round = DWMWCP_ROUND;
 
     ReleaseDC(NULL, screen);
     m_Menu = false;
-    place.right = work.right - gap;
-    place.bottom = work.bottom - gap;
-    place.left = place.right - width;
-    place.top = Max(work.top, place.bottom - height);
-    if (!Create(Str(IDS_APP), WS_POPUP, WS_EX_TOPMOST | WS_EX_TOOLWINDOW, place, NULL))
+    if (!Create(Str(IDS_APP), WS_POPUP, WS_EX_TOPMOST | WS_EX_TOOLWINDOW, Place(scale), NULL))
         return false;
     DwmSetWindowAttribute(m_Window, DWMWA_WINDOW_CORNER_PREFERENCE, &round, sizeof(round));
     SetHidden();
@@ -85,17 +167,21 @@ bool Flyout::Message(UINT message, WPARAM wParam, LPARAM, LRESULT *result)
     return false;
 }
 
-enum { DoMenu = 1, DoBegin, DoFolder, DoOpen };
+enum { DoMenu = 1, DoMode, DoBegin, DoFolder, DoOpen };
 
 void Flyout::Act(int action, int index)
 {
     if (action == DoMenu)
     {
-        RECT place = { m_Gear.Left, m_Gear.Top, m_Gear.Right, m_Gear.Bottom };
         m_Menu = true;
-        MapWindowPoints(m_Window, NULL, (POINT *)&place, 2);
-        Program->Menu(m_Window, place);
+        Program->Menu(m_Window, m_Ui.PickBox, index != 0);
         m_Menu = false;
+    }
+    else if (action == DoMode)
+    {
+        RECT place = Place(Scale());
+        SetWindowPos(m_Window, NULL, place.left, place.top, place.right - place.left, place.bottom - place.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
     }
     else if (action == DoBegin)
         Program->Begin(Options.Video != 0, NULL, false);
@@ -107,114 +193,58 @@ void Flyout::Act(int action, int index)
 
 void Flyout::Draw(UI &ui)
 {
-    static const Icon icons[3] = { Icon::Region, Icon::Window, Icon::Screen };
-    int pad = ui.S(10), left = pad, width = m_Back.Width - 2 * pad, y = ui.S(8), third = (width - 2 * ui.S(4)) / 3;
-    bool busy = Program->Recorder.Now() != State::Idle, value;
+    int pad = ui.S(10), size = ui.S(28), height = ui.S(34);
+    Box row = { pad, ui.S(4), m_Back.Width - pad, m_Back.Height }, box;
     wchar_t text[96];
-    Box box;
 
     ui.Frame(m_Back.Bounds(), 0, 1, Colors.Line);
-    ui.Label(MakeBox(left, y, width, ui.S(32)), Str(IDS_APP), Align::Left, false, true, 15);
-    box = MakeBox(left + width - ui.S(32), y, ui.S(32), ui.S(32));
-    if (ui.Button(1, box, Icon::Settings, NULL, Look::Plain, true, Str(IDS_SETTINGS)))
+    if (DrawMode(ui, MakeBox(row.Left, row.Top, row.Width(), size)))
+        Later(DoMode);
+    box = MakeBox(row.Right - size, row.Top, size, size);
+    if (ui.Button(4, box, Icon::Settings, NULL, Look::Plain, true, Str(IDS_SETTINGS)))
     {
-        m_Gear = box;
+        ui.PickBox = box;
         Later(DoMenu);
     }
-    y += ui.S(38);
-    ui.Round(MakeBox(left, y, width, ui.S(34)), ui.S(4) * 1.0f, Colors.Deep);
-    for (int i = 0; i < 2; i++)
-    {
-        if (ui.Button(2 + i, MakeBox(left + i * width / 2, y, width / 2, ui.S(34)), i ? Icon::Video : Icon::Camera,
-                      Str(i ? IDS_VIDEO : IDS_PHOTO), Options.Video == (DWORD)i ? Look::Chosen : Look::Plain))
-        {
-            Options.Video = (DWORD)i;
-            Options.Save();
-        }
-    }
-    y += ui.S(40);
-    for (int i = 0; i < 3; i++)
-    {
-        bool chosen = Options.From == (Source)i;
-        box = MakeBox(left + i * (third + ui.S(4)), y, third, ui.S(68));
-        if (ui.Click(5 + i, box))
-        {
-            Options.From = (Source)i;
-            Options.Save();
-        }
-        ui.Round(box, ui.S(4) * 1.0f, chosen ? Colors.Selected : ui.Hot == 5 + i ? Colors.Hover : Colors.Field);
-        ui.Frame(box, ui.S(4) * 1.0f, 1, chosen ? Colors.Accent : Colors.Line);
-        ui.Glyph(icons[i], MakeBox(box.Left, box.Top + ui.S(8), third, ui.S(28)), ui.S(24) * 1.0f, Colors.Text);
-        ui.Label(MakeBox(box.Left, box.Top + ui.S(38), third, ui.S(22)), SourceName((Source)i), Align::Center);
-    }
-    y += ui.S(76);
-    for (int i = 0; i < 2; i++)
-    {
-        DWORD &option = i ? Options.Microphone : Options.System;
-        value = option != 0;
-        if (ui.Toggle(10 + i, MakeBox(left, y, width, ui.S(28)), Str(i ? IDS_MICROPHONE : IDS_SYSTEM), value))
-        {
-            option = value;
-            Options.Save();
-        }
-        ui.Meter(MakeBox(left, y + ui.S(32), width, ui.S(8)), m_Meters.Levels[i]);
-        y += ui.S(48);
-    }
-    value = Options.Pointer != 0;
-    if (ui.Toggle(12, MakeBox(left, y, width, ui.S(28)), Str(IDS_POINTER), value))
-    {
-        Options.Pointer = value;
-        Options.Save();
-    }
-    y += ui.S(36);
-    if (busy)
-    {
-        int seconds = Program->Recorder.Seconds();
-        StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_STOP_AT), seconds / 60, seconds % 60);
-    }
-    else
-        StringCchPrintfW(text, ARRAYSIZE(text), Str(Options.Video ? IDS_RECORD_WHAT : IDS_SHOOT_WHAT),
-                         Str(IDS_THE_REGION + (int)Options.From));
-    if (ui.Button(13, MakeBox(left, y, width, ui.S(40)), busy ? Icon::Stop : Options.Video ? Icon::Record : Icon::Camera,
-                  text, Look::Danger))
-    {
-        if (busy)
-            Program->StopRecording();
-        else
-            Later(DoBegin);
-        return;
-    }
-    y += ui.S(46);
-    ui.Label(MakeBox(left, y, width / 2, ui.S(28)), Str(IDS_LATEST));
-    int across = ui.ButtonWidth(Icon::Folder, Str(IDS_OPEN_FOLDER));
-    if (ui.Button(14, MakeBox(left + width - across, y, across, ui.S(28)), Icon::Folder, Str(IDS_OPEN_FOLDER), Look::Plain))
+    if (ui.Button(5, MakeBox(box.Left - size - ui.S(4), row.Top, size, size), Icon::Folder, NULL, Look::Plain, true,
+                  Str(IDS_OPEN_FOLDER)))
         Later(DoFolder);
-    y += ui.S(34);
-    for (int i = 0; i < Shelf::Count; i++)
+    row.Top += size + ui.S(6);
+    if (DrawSource(ui, 6, MakeBox(row.Left, row.Top, row.Width(), size), Options.From))
+        Options.Save();
+    row.Top += size + ui.S(6);
+    Asked asked = DrawRecorder(ui, &row, m_Meters, true);
+    if (asked == Asked::Quality)
+        Later(DoMenu, 1);
+    else if (asked == Asked::Begin)
+        Later(DoBegin);
+    row.Top += ui.S(8);
+    ui.Rule(MakeBox(0, row.Top, m_Back.Width, 1));
+    row.Top += ui.S(6);
+    ui.Label(MakeBox(row.Left, row.Top, row.Width(), ui.S(24)), Str(IDS_LATEST), Align::Left, false, true);
+    row.Top += ui.S(24);
+    for (int i = 0; i < Shelf::Count && m_Shelf.Items[i].Path[0]; i++, row.Top += height)
     {
         const ShelfItem &item = m_Shelf.Items[i];
-        box = MakeBox(left + i * (third + ui.S(4)), y, third, Min(ui.S(60), m_Back.Height - y - pad));
-        ui.Round(box, ui.S(3) * 1.0f, Colors.Deep);
-        if (item.Path[0])
+        const wchar_t *name = PathFindFileNameW(item.Path);
+        int wide = 0;
+        box = MakeBox(row.Left, row.Top, row.Width(), height);
+        if (ui.Click(20 + i, box))
+            Later(DoOpen, i);
+        if (ui.Hot == 20 + i)
+            ui.Round(box, ui.S(3) * 1.0f, Colors.Hover);
+        Box picture = MakeBox(box.Left, box.Top + ui.S(3), ui.S(46), height - ui.S(6));
+        ui.Fill(picture, Colors.Deep);
+        if (item.Picture.Data)
+            ui.Image(item.Picture, Fit(picture, item.Picture.Width, item.Picture.Height));
+        if (item.Seconds)
         {
-            bool clicked = ui.Click(20 + i, box);
-            if (item.Picture.Data)
-                ui.Image(item.Picture, Fit(Inset(box, 1), item.Picture.Width, item.Picture.Height));
-            if (item.Seconds)
-            {
-                FormatTime(text, ARRAYSIZE(text), item.Seconds, false);
-                int wide = ui.TextWidth(text, 12 * ui.Scale, true) + ui.S(10);
-                Box tag = MakeBox(box.Left + ui.S(4), box.Bottom - ui.S(22), wide, ui.S(18));
-                ui.Round(tag, ui.S(3) * 1.0f, 0xFF000000u, 0.7f);
-                ui.Label(tag, text, Align::Center, false, true, 12);
-            }
-            if (clicked)
-            {
-                Later(DoOpen, i);
-                return;
-            }
+            FormatTime(text, ARRAYSIZE(text), item.Seconds, false);
+            wide = ui.Wide(text) + ui.S(8);
+            ui.Label(box, text, Align::Right, true);
         }
-        ui.Frame(box, ui.S(3) * 1.0f, 1, ui.Hot == 20 + i ? Colors.Accent : Colors.Line);
+        StringCchCopyNW(text, ARRAYSIZE(text), name, (size_t)(PathFindExtensionW(name) - name));
+        ui.Label(MakeBox(picture.Right + ui.S(8), box.Top, box.Right - wide - picture.Right - ui.S(8), height), text);
     }
 }
 
@@ -554,15 +584,13 @@ bool Picker::Message(UINT message, WPARAM wParam, LPARAM, LRESULT *result)
 
 void Picker::Draw(UI &ui)
 {
-    int x = ui.In.X, y = ui.In.Y, width = 0;
+    int x = ui.In.X, y = ui.In.Y;
     Box pick = { 0, 0, 0, 0 }, bar;
     const TopWindow *over = NULL;
     wchar_t text[64];
 
     CopyMemory(m_Back.Data, m_Dim.Data, (size_t)m_Dim.Width * (size_t)m_Dim.Height * sizeof(Pixel));
-    for (int i = 0; i < 3; i++)
-        width += ui.ButtonWidth(Icon::Region, SourceName((Source)i)) + ui.S(4);
-    bar = MakeBox((m_Back.Width - width - ui.S(8)) / 2, ui.S(16), width + ui.S(8), ui.S(46));
+    bar = MakeBox((m_Back.Width - ui.S(312)) / 2, ui.S(16), ui.S(312), ui.S(40));
     if (!m_Dragging && x >= 0 && !bar.Holds(x, y))
     {
         for (size_t i = 0; i < m_Windows.size() && !over; i++)
@@ -592,8 +620,8 @@ void Picker::Draw(UI &ui)
         Stretch(m_Back, pick, m_Back.Bounds(), m_Frozen, from);
         ui.Frame(pick, 0, ui.S(2) * 1.0f, Colors.Accent);
         StringCchPrintfW(text, ARRAYSIZE(text), L"%d x %d", pick.Width(), pick.Height());
-        width = ui.TextWidth(text, 13 * ui.Scale, false) + ui.S(16);
-        Box tag = MakeBox(pick.Left, pick.Top >= ui.S(30) ? pick.Top - ui.S(28) : pick.Top + ui.S(4), width, ui.S(24));
+        Box tag = MakeBox(pick.Left, pick.Top >= ui.S(30) ? pick.Top - ui.S(28) : pick.Top + ui.S(4), ui.Wide(text) + ui.S(16),
+                          ui.S(24));
         ui.Round(tag, ui.S(4) * 1.0f, Colors.Base, 0.9f);
         ui.Label(tag, text, Align::Center);
     }
@@ -611,22 +639,10 @@ void Picker::Draw(UI &ui)
     }
     ui.Round(bar, ui.S(6) * 1.0f, Colors.Base);
     ui.Frame(bar, ui.S(6) * 1.0f, 1, Colors.Line);
-    int at = bar.Left + ui.S(6);
-    for (int i = 0; i < 3; i++)
+    if (DrawSource(ui, 1, Inset(bar, ui.S(6)), m_Source) && m_Source == Source::Screen)
     {
-        static const Icon icons[3] = { Icon::Region, Icon::Window, Icon::Screen };
-        int wide = ui.ButtonWidth(icons[i], SourceName((Source)i));
-        if (ui.Button(1 + i, MakeBox(at, bar.Top + ui.S(6), wide, ui.S(34)), icons[i], SourceName((Source)i),
-                      m_Source == (Source)i ? Look::Chosen : Look::Plain))
-        {
-            m_Source = (Source)i;
-            if (m_Source == Source::Screen)
-            {
-                Finish(m_Screen, NULL);
-                return;
-            }
-        }
-        at += wide + ui.S(4);
+        Finish(m_Screen, NULL);
+        return;
     }
     Box hint = MakeBox((m_Back.Width - ui.S(460)) / 2, bar.Bottom + ui.S(8), ui.S(460), ui.S(26));
     ui.Round(hint, ui.S(4) * 1.0f, Colors.Base, 0.85f);

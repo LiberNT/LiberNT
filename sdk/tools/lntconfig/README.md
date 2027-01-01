@@ -246,7 +246,7 @@ Visibility follows the build path that actually consumes each setting:
 
 Builds use the WDDM/dxgkrnl display stack; the menu offers no other driver
 model. They target the Windows 11 24H2 (WDDM 3.2) contract; `config.cmake`
-fixes `REACTOS_WDDM_LEVEL` to 3.2, so there is no selectable level. Individual
+fixes `LIBERNT_WDDM_LEVEL` to 3.2, so there is no selectable level. Individual
 features still report only what is implemented end to end.
 
 ## Tool CLI (used by the scripts)

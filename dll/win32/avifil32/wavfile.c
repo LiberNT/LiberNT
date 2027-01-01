@@ -235,15 +235,22 @@ static HRESULT WINAPI IAVIFile_fnInfo(IAVIFile *iface, AVIFILEINFOW *afi, LONG s
   This->fInfo.dwFlags = 0;
   This->fInfo.dwCaps  = AVIFILECAPS_CANREAD|AVIFILECAPS_CANWRITE;
   if (This->lpFormat != NULL) {
+#ifndef __LIBERNT__
     assert(This->sInfo.dwScale != 0);
 
+#endif
     This->fInfo.dwStreams             = 1;
     This->fInfo.dwScale               = This->sInfo.dwScale;
     This->fInfo.dwRate                = This->sInfo.dwRate;
     This->fInfo.dwLength              = This->sInfo.dwLength;
     This->fInfo.dwSuggestedBufferSize = This->ckData.cksize;
+#ifdef __LIBERNT__
+    This->fInfo.dwMaxBytesPerSec = This->sInfo.dwScale == 0 ? 0 :
+      MulDiv(This->sInfo.dwSampleSize,This->sInfo.dwRate,This->sInfo.dwScale);
+#else
     This->fInfo.dwMaxBytesPerSec =
       MulDiv(This->sInfo.dwSampleSize,This->sInfo.dwRate,This->sInfo.dwScale);
+#endif
   }
 
   memcpy(afi, &This->fInfo, min((DWORD)size, sizeof(This->fInfo)));
@@ -524,8 +531,15 @@ static HRESULT WINAPI IPersistFile_fnLoad(IPersistFile *iface, LPCOLESTR pszFile
 	      ARRAY_SIZE(This->fInfo.szFileType));
   if (LoadStringW(AVIFILE_hModule, IDS_WAVESTREAMFORMAT,
 		  wszStreamFmt, ARRAY_SIZE(wszStreamFmt)) > 0) {
+#ifdef __LIBERNT__
+    WCHAR szName[1024];
+
+    wsprintfW(szName, wszStreamFmt, AVIFILE_BasenameW(This->szFileName));
+    lstrcpynW(This->sInfo.szName, szName, ARRAY_SIZE(This->sInfo.szName));
+#else
     wsprintfW(This->sInfo.szName, wszStreamFmt,
 	      AVIFILE_BasenameW(This->szFileName));
+#endif
   }
 
   /* should we create a new file? */
@@ -719,8 +733,13 @@ static HRESULT WINAPI IAVIStream_fnSetFormat(IAVIStream *iface, LONG pos, void *
   TRACE("(%p,%ld,%p,%ld)\n", iface, pos, format, formatsize);
 
   /* check parameters */
+#ifdef __LIBERNT__
+  if (format == NULL || formatsize < (LONG)sizeof(PCMWAVEFORMAT))
+    return AVIERR_BADPARAM;
+#else
   if (format == NULL || formatsize <= sizeof(PCMWAVEFORMAT))
     return AVIERR_BADPARAM;
+#endif
 
   /* We can only do this to an empty wave file, but ignore call
    * if still same format */
@@ -752,9 +771,11 @@ static HRESULT WINAPI IAVIStream_fnSetFormat(IAVIStream *iface, LONG pos, void *
   This->ckData.dwDataOffset = formatsize + 7 * sizeof(DWORD);
   This->ckData.cksize       = 0;
 
+#ifndef __LIBERNT__
   /* for non-pcm format we need also a 'fact' chunk */
   if (This->lpFormat->wFormatTag != WAVE_FORMAT_PCM)
     This->ckData.dwDataOffset += 3 * sizeof(DWORD);
+#endif
 
   /* update stream and file info */
   This->sInfo.dwSampleSize = This->lpFormat->nBlockAlign;
@@ -863,9 +884,11 @@ static HRESULT WINAPI IAVIStream_fnWrite(IAVIStream *iface, LONG start, LONG sam
   if (start < 0)
     start = This->sInfo.dwStart + This->sInfo.dwLength;
 
+#ifndef __LIBERNT__
   /* check buffersize -- must multiple of samplesize */
   if (buffersize & ~(This->sInfo.dwSampleSize - 1))
     return AVIERR_BADSIZE;
+#endif
 
   /* do we have anything to write? */
   if (buffer != NULL && buffersize > 0) {
@@ -1035,6 +1058,16 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 
   if (mmioRead(This->hmmio, (HPSTR)This->lpFormat, ck.cksize) != ck.cksize)
     return AVIERR_FILEREAD;
+#ifdef __LIBERNT__
+  if (ck.cksize < sizeof(PCMWAVEFORMAT))
+    return AVIERR_FILEREAD;
+  if (This->lpFormat->wFormatTag != WAVE_FORMAT_PCM &&
+      (ck.cksize < sizeof(WAVEFORMATEX) ||
+       ck.cksize - sizeof(WAVEFORMATEX) < This->lpFormat->cbSize))
+    return AVIERR_FILEREAD;
+  if (This->lpFormat->nBlockAlign == 0)
+    return AVIERR_FILEREAD;
+#endif
   if (mmioAscend(This->hmmio, &ck, 0) != S_OK)
     return AVIERR_FILEREAD;
 
@@ -1048,7 +1081,9 @@ static HRESULT AVIFILE_LoadFile(IAVIFileImpl *This)
 			     &ckRIFF, MMIO_FINDCHUNK) != S_OK)
     return AVIERR_FILEREAD;
 
+#ifndef __LIBERNT__
   memset(&This->sInfo, 0, sizeof(This->sInfo));
+#endif
   This->sInfo.fccType      = streamtypeAUDIO;
   This->sInfo.dwRate       = This->lpFormat->nAvgBytesPerSec;
   This->sInfo.dwSampleSize =
@@ -1170,7 +1205,11 @@ static HRESULT AVIFILE_LoadSunFile(IAVIFileImpl *This)
 
   This->lpFormat->nBlockAlign =
     (This->lpFormat->nChannels * This->lpFormat->wBitsPerSample) / 8;
+#ifdef __LIBERNT__
+  if (This->lpFormat->nBlockAlign == 0)
+#else
   if (This->lpFormat->nBlockAlign == 0 && This->lpFormat->wBitsPerSample < 8)
+#endif
     This->lpFormat->nBlockAlign++;
   This->lpFormat->nAvgBytesPerSec =
     This->lpFormat->nBlockAlign * This->lpFormat->nSamplesPerSec;
@@ -1226,6 +1265,7 @@ static HRESULT AVIFILE_SaveFile(const IAVIFileImpl *This)
   if (mmioAscend(This->hmmio, &ck, 0) != S_OK)
     return AVIERR_FILEWRITE;
 
+#ifndef __LIBERNT__
   /* fact chunk is needed for non-pcm waveforms */
   if (This->lpFormat != NULL && This->cbFormat > sizeof(PCMWAVEFORMAT) &&
       This->lpFormat->wFormatTag != WAVE_FORMAT_PCM) {
@@ -1262,6 +1302,7 @@ static HRESULT AVIFILE_SaveFile(const IAVIFileImpl *This)
     } else
       ERR(": fact chunk is needed for non-pcm files -- currently no codec found, so skipped!\n");
   }
+#endif
 
   /* if there was extra stuff, we need to fill it with JUNK */
   if (mmioSeek(This->hmmio, 0, SEEK_CUR) + 2 * sizeof(DWORD) < This->ckData.dwDataOffset) {

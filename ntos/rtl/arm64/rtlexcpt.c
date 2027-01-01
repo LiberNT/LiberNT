@@ -133,8 +133,8 @@ RtlWalkFrameChain(OUT PVOID *Callers,
 
     if (!Callers || Count == 0) return 0;
 
-    /* User-mode walking is not implemented on ARM64 yet */
-    if (Flags == 1) return 0;
+    /* TODO: walk the user stack for RTL_WALK_USER_MODE_STACK */
+    if (Flags & 0xFF) return 0;
 
     /*
      * CRITICAL: Reentrancy guard to prevent infinite recursion.
@@ -185,7 +185,7 @@ RtlWalkFrameChain(OUT PVOID *Callers,
         StackEnd = Context.Sp + KERNEL_STACK_SIZE;
     }
 
-    for (i = 0; i < FramesToSkip + Count; i++)
+    for (i = 0; i < Count; i++)
     {
         ULONG64 NewFp, NewPc;
 
@@ -225,9 +225,11 @@ RtlWalkFrameChain(OUT PVOID *Callers,
         /* If we hit end of FP chain, stop */
         if (NewFp == 0)
         {
-            if (i >= FramesToSkip && NewPc >= MinKernelAddress)
+            if (NewPc >= MinKernelAddress)
             {
-                Callers[Captured++] = (PVOID)NewPc;
+                if (i >= FramesToSkip)
+                    Callers[i - FramesToSkip] = (PVOID)NewPc;
+                Captured++;
             }
             break;
         }
@@ -236,9 +238,8 @@ RtlWalkFrameChain(OUT PVOID *Callers,
         if (ControlPc < MinKernelAddress)
             break;
         if (i >= FramesToSkip)
-        {
-            Callers[Captured++] = (PVOID)ControlPc;
-        }
+            Callers[i - FramesToSkip] = (PVOID)ControlPc;
+        Captured++;
     }
 
     /* Release reentrancy guard */

@@ -8,7 +8,7 @@
 #pragma once
 #include <libernt/dwmflip.h>
 
-/* A game that stops right after its grant shows its last picture through dwm again */
+/* A game that delivers nothing for this long shows its last picture through dwm */
 #define FLIP_BEHIND_MS 100
 
 typedef enum
@@ -91,13 +91,15 @@ static BOOL
 IntFlipMonitor(ULONG Output, RECTL *Monitor)
 {
     const DWM_GPU_OUTPUT_SLOT *Slot = &g_DwmGpuOutputs[Output];
+    SIZEL Size = {Slot->Width, Slot->Height};
 
     if (!Slot->Window || !Slot->Owner.Generation)
         return FALSE;
+    DisplayTurnSize(Slot->Orientation, &Size, &Size);
     Monitor->left = Slot->X;
     Monitor->top = Slot->Y;
-    Monitor->right = Slot->X + Slot->Width;
-    Monitor->bottom = Slot->Y + Slot->Height;
+    Monitor->right = Slot->X + Size.cx;
+    Monitor->bottom = Slot->Y + Size.cy;
     return TRUE;
 }
 
@@ -145,7 +147,8 @@ IntFlipChoose(DWM_FRAME_HEADER *Frame, PWND const *Windows, ULONG Count)
     Frame->FlipWindow = 0;
     for (Output = 0; Output < DWM_MAX_GPU_OUTPUTS; ++Output)
     {
-        if (!IntFlipMonitor(Output, &Monitor))
+        /* A rotated display shows only what dwm turns for it */
+        if (!IntFlipMonitor(Output, &Monitor) || g_DwmGpuOutputs[Output].Orientation != DMDO_DEFAULT)
             continue;
         for (Index = 0; Index < DWM_MAX_GPU_OUTPUTS; ++Index)
             if (Index != Output && IntFlipMonitor(Index, &Other) && IntFlipOverlaps(&Monitor, &Other))
@@ -217,7 +220,7 @@ IntFlipGrant(VOID)
         return;
     }
     Behind = IntFlipBehind();
-    if (!Behind && !Publication->Idle)
+    if (Behind ? KeQueryInterruptTime() - Publication->Published >= FLIP_BEHIND_MS * 10000ULL : !Publication->Idle)
         return;
 
     Request.Adapter = Slot->Owner.AdapterLuid;
@@ -234,7 +237,8 @@ IntFlipGrant(VOID)
         Request.Process = Request.Wake = 0;
         g_Flip.Grant = Request;
         g_Flip.Stats.Scanout = TRUE;
-        g_Flip.BehindSince = Behind ? KeQueryInterruptTime() : 0;
+        ASSERT(!Behind || Publication->Published);
+        g_Flip.BehindSince = Behind ? Publication->Published : 0;
         IntFlipReason(Behind ? "granted, a newer picture waits" : "granted");
     }
     else
