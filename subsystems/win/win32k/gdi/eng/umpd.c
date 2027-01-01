@@ -43,6 +43,18 @@ InitUMPDImpl(VOID)
     return STATUS_SUCCESS;
 }
 
+VOID
+NTAPI
+FreeUMPDImpl(VOID)
+{
+    if (ghsemUmpd)
+    {
+        ASSERT(IsListEmpty(&gleUmpdContexts));
+        EngDeleteSemaphore(ghsemUmpd);
+        ghsemUmpd = NULL;
+    }
+}
+
 static
 PUMPD_CONTEXT
 UMPD_pctxFindLocked(
