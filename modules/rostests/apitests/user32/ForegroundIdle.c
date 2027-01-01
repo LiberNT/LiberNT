@@ -7,8 +7,14 @@
 
 #include "precomp.h"
 
+#define WM_RELEASE (WM_APP + 1)
+#define WM_WATCHDOG (WM_APP + 2)
+#define LONG_WAIT 30000
+
 static UINT IdleCalls, Paints;
 static BOOL PostFromHook;
+static HANDLE SignalFromHook;
+static DWORD WaitingThread;
 
 static
 LRESULT
@@ -22,7 +28,9 @@ IdleProc(
     {
         IdleCalls++;
         if (PostFromHook)
-            PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+            PostThreadMessageW(GetCurrentThreadId(), WM_RELEASE, 0, 0);
+        if (SignalFromHook)
+            SetEvent(SignalFromHook);
     }
     return CallNextHookEx(NULL, Code, wParam, lParam);
 }
@@ -58,17 +66,32 @@ Drain(void)
 static
 DWORD
 WINAPI
+WatchdogThread(
+    PVOID Parameter)
+{
+    while (WaitForSingleObject(Parameter, LONG_WAIT) == WAIT_TIMEOUT)
+        PostThreadMessageW(WaitingThread, WM_WATCHDOG, 0, 0);
+    return 0;
+}
+
+static
+DWORD
+WINAPI
 BackgroundThread(
     PVOID Parameter)
 {
     UINT *Calls = Parameter;
+    DWORD Result;
     HHOOK Hook;
 
     Drain();
     Hook = SetWindowsHookExW(WH_FOREGROUNDIDLE, IdleProc, NULL, GetCurrentThreadId());
     ok(Hook != NULL, "SetWindowsHookExW failed, error %lu\n", GetLastError());
+    if (!Hook)
+        return 0;
     IdleCalls = 0;
-    MsgWaitForMultipleObjects(0, NULL, FALSE, 10, QS_ALLINPUT);
+    Result = MsgWaitForMultipleObjects(0, NULL, FALSE, 0, QS_POSTMESSAGE);
+    ok(Result == WAIT_TIMEOUT, "MsgWaitForMultipleObjects returned %lu\n", Result);
     *Calls = IdleCalls;
     UnhookWindowsHookEx(Hook);
     return 0;
@@ -101,69 +124,68 @@ TestWaits(void)
 {
     MSG Message;
     HANDLE Event;
-    UINT_PTR Timer;
     DWORD Result;
 
     Drain();
     IdleCalls = 0;
-    PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0);
-    ok(GetMessageW(&Message, NULL, WM_APP, WM_APP) > 0, "GetMessageW failed\n");
+    ok(PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0), "PostThreadMessageW failed, error %lu\n", GetLastError());
+    ok(GetMessageW(&Message, NULL, WM_APP, WM_WATCHDOG) > 0 && Message.message == WM_APP, "GetMessage got message %x\n", Message.message);
     ok(IdleCalls == 0, "%u calls when GetMessage does not wait\n", IdleCalls);
 
-    Drain();
-    IdleCalls = 0;
-    Timer = SetTimer(NULL, 0, 100, NULL);
-    ok(GetMessageW(&Message, NULL, WM_TIMER, WM_TIMER) > 0, "GetMessageW failed\n");
-    KillTimer(NULL, Timer);
+    PostFromHook = TRUE;
+    Result = GetMessageW(&Message, NULL, WM_RELEASE, WM_WATCHDOG);
+    PostFromHook = FALSE;
+    ok((INT)Result > 0 && Message.message == WM_RELEASE, "GetMessage returned %ld with message %x\n", Result, Message.message);
     ok(IdleCalls != 0, "No call when GetMessage waits\n");
 
     Drain();
     IdleCalls = 0;
-    Timer = SetTimer(NULL, 0, 100, NULL);
+    PostFromHook = TRUE;
     ok(WaitMessage(), "WaitMessage failed, error %lu\n", GetLastError());
-    KillTimer(NULL, Timer);
+    PostFromHook = FALSE;
+    ok(PeekMessageW(&Message, NULL, WM_RELEASE, WM_WATCHDOG, PM_REMOVE) && Message.message == WM_RELEASE,
+       "WaitMessage did not return for the message from the hook\n");
     ok(IdleCalls != 0, "No call when WaitMessage waits\n");
 
     Drain();
     IdleCalls = 0;
-    Result = MsgWaitForMultipleObjects(0, NULL, FALSE, 0, QS_ALLINPUT);
+    Result = MsgWaitForMultipleObjects(0, NULL, FALSE, 0, QS_POSTMESSAGE);
     ok(Result == WAIT_TIMEOUT, "MsgWaitForMultipleObjects returned %lu\n", Result);
     ok(IdleCalls != 0, "No call when MsgWaitForMultipleObjects has no time to wait\n");
 
     Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Event != NULL, "CreateEventW failed, error %lu\n", GetLastError());
+    if (!Event)
+        return;
+
     Drain();
     IdleCalls = 0;
-    Result = MsgWaitForMultipleObjects(1, &Event, FALSE, 10, QS_ALLINPUT);
-    ok(Result == WAIT_TIMEOUT, "MsgWaitForMultipleObjects returned %lu\n", Result);
-    ok(IdleCalls != 0, "No call when MsgWaitForMultipleObjects waits\n");
+    SignalFromHook = Event;
+    Result = MsgWaitForMultipleObjects(1, &Event, FALSE, LONG_WAIT, QS_POSTMESSAGE);
+    SignalFromHook = NULL;
+    ok(Result == WAIT_OBJECT_0, "MsgWaitForMultipleObjects returned %lu, expected the event\n", Result);
+    ok(IdleCalls != 0, "No call when MsgWaitForMultipleObjects waits for an event\n");
+
+    ResetEvent(Event);
+    Drain();
+    IdleCalls = 0;
+    PostFromHook = TRUE;
+    Result = MsgWaitForMultipleObjects(1, &Event, FALSE, LONG_WAIT, QS_POSTMESSAGE);
+    PostFromHook = FALSE;
+    ok(Result == WAIT_OBJECT_0 + 1, "MsgWaitForMultipleObjects returned %lu, expected a message\n", Result);
+    ok(PeekMessageW(&Message, NULL, WM_RELEASE, WM_WATCHDOG, PM_REMOVE) && Message.message == WM_RELEASE,
+       "MsgWaitForMultipleObjects did not return for the message from the hook\n");
+    ok(IdleCalls != 0, "No call when MsgWaitForMultipleObjects waits for a message\n");
     CloseHandle(Event);
 }
 
 static
 void
-TestPostFromHook(
+TestPaint(
     HWND Window)
 {
     MSG Message;
-    UINT_PTR Timer;
-    DWORD Result;
     UINT i;
-
-    /* The timer only keeps a lost message from blocking the test */
-    Drain();
-    Timer = SetTimer(NULL, 0, 5000, NULL);
-    PostFromHook = TRUE;
-    ok(WaitMessage(), "WaitMessage failed, error %lu\n", GetLastError());
-    PostFromHook = FALSE;
-    ok(PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE) && Message.message == WM_NULL,
-       "WaitMessage did not return for the message from the hook\n");
-    KillTimer(NULL, Timer);
-
-    Drain();
-    PostFromHook = TRUE;
-    Result = MsgWaitForMultipleObjects(0, NULL, FALSE, 5000, QS_ALLINPUT);
-    PostFromHook = FALSE;
-    ok(Result == WAIT_OBJECT_0, "MsgWaitForMultipleObjects returned %lu\n", Result);
 
     Drain();
     Paints = 0;
@@ -183,7 +205,7 @@ START_TEST(ForegroundIdle)
     WNDCLASSW Class = { 0 };
     HWND Window;
     HHOOK Hook;
-    HANDLE Thread;
+    HANDLE Thread, Done;
     UINT BackgroundCalls = ~0U;
 
     Class.lpfnWndProc = WindowProc;
@@ -199,18 +221,37 @@ START_TEST(ForegroundIdle)
 
     Thread = CreateThread(NULL, 0, BackgroundThread, &BackgroundCalls, 0, NULL);
     ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
-    WaitForSingleObject(Thread, INFINITE);
-    CloseHandle(Thread);
-    ok(BackgroundCalls == 0, "%u calls in a thread that is not in the foreground\n", BackgroundCalls);
+    if (Thread)
+    {
+        WaitForSingleObject(Thread, INFINITE);
+        CloseHandle(Thread);
+        ok(BackgroundCalls == 0, "%u calls in a thread that is not in the foreground\n", BackgroundCalls);
+    }
 
+    WaitingThread = GetCurrentThreadId();
+    Done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Thread = Done ? CreateThread(NULL, 0, WatchdogThread, Done, 0, NULL) : NULL;
+    ok(Thread != NULL, "The watchdog did not start, error %lu\n", GetLastError());
     Hook = SetWindowsHookExW(WH_FOREGROUNDIDLE, IdleProc, NULL, GetCurrentThreadId());
     ok(Hook != NULL, "SetWindowsHookExW failed, error %lu\n", GetLastError());
 
-    TestPeekMessage();
-    TestWaits();
-    TestPostFromHook(Window);
+    if (Thread && Hook)
+    {
+        TestPeekMessage();
+        TestWaits();
+        TestPaint(Window);
+    }
 
-    UnhookWindowsHookEx(Hook);
+    if (Hook)
+        UnhookWindowsHookEx(Hook);
+    if (Thread)
+    {
+        SetEvent(Done);
+        WaitForSingleObject(Thread, INFINITE);
+        CloseHandle(Thread);
+    }
+    if (Done)
+        CloseHandle(Done);
     DestroyWindow(Window);
     Drain();
 }
