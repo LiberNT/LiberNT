@@ -22,6 +22,8 @@ extern void func_NextPath(void);
 extern void func_StrCmpNCW(void);
 extern void func_PathFileExistsDefExtAndAttributesW(void);
 extern void func_PathIsPrefixW(void);
+extern void func_PathCchRules(void);
+extern void func_PathCombineNames(void);
 extern void func_PathFindOnPath(void);
 extern void func_PathGetDriveNumberA(void);
 extern void func_PathGetDriveNumberW(void);
@@ -95,6 +97,8 @@ const struct test winetest_testlist[] =
     { "StrCmpNCW", func_StrCmpNCW },
     { "PathFileExistsDefExtAndAttributesW", func_PathFileExistsDefExtAndAttributesW },
     { "PathIsPrefixW", func_PathIsPrefixW },
+    { "PathCchRules", func_PathCchRules },
+    { "PathCombineNames", func_PathCombineNames },
     { "PathFindOnPath", func_PathFindOnPath },
     { "PathGetDriveNumberA", func_PathGetDriveNumberA },
     { "PathGetDriveNumberW", func_PathGetDriveNumberW },

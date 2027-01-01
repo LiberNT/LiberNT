@@ -2126,7 +2126,7 @@ DWORD WINAPI ParseFieldA(
 	}
 
 	/* copy part till the next ',' to dst */
-	while ( *src!='\0' && *src!=',' && (len--)>0 ) *(dst++)=*(src++);
+	while ( *src!='\0' && *src!=',' && --len > 0 ) *(dst++)=*(src++);
 
 	/* finalize the string */
 	*dst=0x0;
@@ -2156,7 +2156,7 @@ DWORD WINAPI ParseFieldW(LPCWSTR src, DWORD nField, LPWSTR dst, DWORD len)
 	}
 
 	/* copy part till the next ',' to dst */
-	while ( *src != 0x0 && *src != ',' && (len--)>0 ) *(dst++) = *(src++);
+	while ( *src != 0x0 && *src != ',' && --len > 0 ) *(dst++) = *(src++);
 
 	/* finalize the string */
 	*dst = 0x0;

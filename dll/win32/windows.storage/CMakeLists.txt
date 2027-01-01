@@ -64,7 +64,16 @@ list(APPEND SHELL_SOURCE
     CStructuredQuery.cpp
     folders/CDesktopFolder.cpp
     folders/CDrivesFolder.cpp
-    folders/CFSFolder.cpp
+    folders/FSFolder.cpp
+    folders/FSFolderAttributes.cpp
+    folders/FSFolderBind.cpp
+    folders/FSFolderColumns.cpp
+    folders/FSFolderEnum.cpp
+    folders/FSFolderIcon.cpp
+    folders/FSFolderName.cpp
+    folders/FSFolderStorage.cpp
+    folders/FSFolderType.cpp
+    folders/FSFolderView.cpp
     folders/CFSPropertyStore.cpp
     folders/CRegFolder.cpp
     folders/CQuickAccessFolder.cpp
