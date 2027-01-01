@@ -10,7 +10,7 @@
 #include <hostrt.h>
 #include <sys/mman.h>
 
-#define PAGE 0x1000
+#define PAGE 0x4000
 #define THREAD_BYTES (4 * PAGE)
 #define FLAGS_END ((FIELD_OFFSET(KTHREAD, MiscFlags) + sizeof(LONG) + 15) & ~15)
 #define OTHER_FLAG 0x20000000
@@ -58,7 +58,7 @@ int main(void)
     Pages = mmap(NULL, THREAD_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     HOST_CHECK(Pages != MAP_FAILED && sizeof(*Thread) <= THREAD_BYTES - PAGE);
     Thread = (PKTHREAD)(Pages + PAGE - FLAGS_END);
-    Pcr.Self = (PKPCR)&Pcr;
+    Pcr.Self = (PVOID)&Pcr;
     Pcr.CurrentPrcb = &Pcr.Prcb;
     Pcr.Prcb.CurrentThread = Thread;
     KiProcessorBlock[0] = &Pcr.Prcb;

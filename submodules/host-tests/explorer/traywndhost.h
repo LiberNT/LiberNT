@@ -8,85 +8,13 @@
 #ifndef EXPLORER_TRAYWNDHOST_H
 #define EXPLORER_TRAYWNDHOST_H
 
-#include <math.h>
-#include <wctype.h>
-#include <ctype.h>
-#include <type_traits>
-#include <limits.h>
+#define _WINSOCKAPI_
+#define _WINSOCK2API_
 #include <sys/types.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
-#define NOMINMAX
-#define _WINSOCKAPI_
-#define _WINSOCK2API_
-
-#include <specstrings.h>
-
-#undef __null
-#undef NULL
-#define NULL 0LL
-#ifndef __MINGW_ATTRIB_UNUSED
-#define __MINGW_ATTRIB_UNUSED __attribute__((unused))
-#endif
-#ifndef __MINGW_ATTRIB_PURE
-#define __MINGW_ATTRIB_PURE
-#endif
-
-static int HostMemicmp(const void *Left, const void *Right, size_t Count)
-{
-    const unsigned char *LeftBytes = (const unsigned char *)Left;
-    const unsigned char *RightBytes = (const unsigned char *)Right;
-
-    while (Count--)
-    {
-        int Difference = tolower(*LeftBytes++) - tolower(*RightBytes++);
-        if (Difference)
-            return Difference;
-    }
-    return 0;
-}
-
-#define _memicmp HostMemicmp
-#define _tcslen wcslen
-#define _tcscmp wcscmp
-
-inline int HostIntrinsic_InterlockedIncrement(long volatile *Addend)
-{
-    return __atomic_add_fetch(Addend, 1, __ATOMIC_SEQ_CST);
-}
-
-inline int HostIntrinsic_InterlockedDecrement(long volatile *Addend)
-{
-    return __atomic_sub_fetch(Addend, 1, __ATOMIC_SEQ_CST);
-}
-
-static int HostVscwprintf(const wchar_t *, va_list) { return -1; }
-static int HostVscprintf(const char *, va_list) { return -1; }
-static int HostVswprintf(wchar_t *Buffer, const wchar_t *Format, va_list Arguments)
-{
-    return _vsnwprintf(Buffer, 0x10000, Format, Arguments);
-}
-
-#define _vscwprintf HostVscwprintf
-#define _vscprintf HostVscprintf
-#define _vswprintf HostVswprintf
-
-template<class Left, class Right>
-static constexpr typename std::common_type<Left, Right>::type HostMin(Left A, Right B)
-{
-    return A < B ? A : B;
-}
-
-template<class Left, class Right>
-static constexpr typename std::common_type<Left, Right>::type HostMax(Left A, Right B)
-{
-    return A > B ? A : B;
-}
-
-#define min HostMin
-#define max HostMax
+#include <hostatl.h>
 
 #include "base/shell/explorer/precomp.h"
 #include "base/shell/explorer/appbar.cpp"
@@ -136,7 +64,7 @@ extern "C" LPVOID WINAPI VirtualAlloc(LPVOID Address, SIZE_T Size, DWORD Allocat
     (void)Address;
     (void)AllocationType;
     (void)Protect;
-    Memory = mmap(NULL, Size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    Memory = mmap(NULL, Size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     return Memory == MAP_FAILED ? NULL : Memory;
 }
 

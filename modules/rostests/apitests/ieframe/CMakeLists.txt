@@ -1,6 +1,6 @@
 
 list(APPEND SOURCE
-    InternetShortcutIcon.c
+    BrowserEvents.c InternetShortcutIcon.c
     InternetShortcutSave.c
     WebBrowserNavigate.c
     testlist.c)

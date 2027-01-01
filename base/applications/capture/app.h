@@ -48,11 +48,12 @@ public:
     void Show(int width, int height, bool whole);
     void Go(int frame);
     void Step(int by);
+    void SetSpeed(float speed);
     void Play();
     void Played();
-    bool Export(const wchar_t *path);
+    bool Export(const wchar_t *path, bool still = false);
     bool SaveBeside();
-    bool SaveFrame();
+    void CopyFrame();
     void Copy();
     void Exported();
     int Source() const { return Edit.At(Position).Source; }
@@ -93,6 +94,7 @@ public:
     bool Typing(const Document &document) const;
 
     Capture::Tool Tool;
+    Figure Form;
     int Selected;
 
 private:
@@ -146,11 +148,24 @@ private:
     bool m_Open, m_Tried[2];
 };
 
-void FormatTime(wchar_t *text, size_t size, double seconds, bool hundredths);
+void FormatTime(wchar_t *text, size_t size, double seconds, bool tenths);
 void DrawHatch(UI &ui, const Box &box);
 bool DrawSaved(UI &ui, const Document &document, int center, int bottom);
+void DrawProgress(UI &ui, Document &document, const Box &box);
+
+enum class Asked
+{
+    Nothing,
+    Quality,
+    Begin
+};
+
+bool DrawMode(UI &ui, const Box &row);
+bool DrawSource(UI &ui, int id, const Box &box, Source &from);
+Asked DrawRecorder(UI &ui, Box *row, const Meters &meters, bool enabled);
 void DrawStrip(UI &ui, const Box &box, Document &document, int from, int to, int tile);
-void DrawWave(UI &ui, const Box &box, const Film &film, int track, double from, double to, Pixel color);
+std::vector<uint8_t> WaveOf(const std::vector<short> &voice);
+void DrawWave(UI &ui, const Box &box, const std::vector<uint8_t> &peaks, int count, double from, double to, Pixel color);
 void CopyPicture(HWND window, const Bitmap &picture);
 void CopyFileName(HWND window, const wchar_t *path);
 
@@ -182,7 +197,7 @@ public:
     void OpenStudio();
     void Closed(Window *window);
     void OpenFolder();
-    void Menu(HWND window, const RECT &place);
+    void Menu(HWND window, const Box &place, bool quality);
     const Target &Current() const { return m_Target; }
 
     Capture::Recorder Recorder;
@@ -218,9 +233,9 @@ private:
     void Draw(UI &ui);
     void Act(int action, int index);
     bool Message(UINT message, WPARAM wParam, LPARAM lParam, LRESULT *result);
+    RECT Place(float scale) const;
     Shelf m_Shelf;
     Meters m_Meters;
-    Box m_Gear;
     bool m_Menu;
 };
 

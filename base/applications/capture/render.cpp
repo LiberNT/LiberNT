@@ -16,7 +16,8 @@ namespace Capture
 
 void OutputSize(const Film &film, const Cut &cut, int *width, int *height)
 {
-    float wide = Max(1.0f, (cut.Crop[2] - cut.Crop[0]) * film.Width), high = Max(1.0f, (cut.Crop[3] - cut.Crop[1]) * film.Height);
+    float part = cut.Saved.Size / 100.0f, wide = Max(1.0f, (cut.Crop[2] - cut.Crop[0]) * film.Width * part);
+    float high = Max(1.0f, (cut.Crop[3] - cut.Crop[1]) * film.Height * part);
     float scale = Max(1.0f, SmallestFilm / Min(wide, high));
 
     *width = (int)(wide + 0.5f);
@@ -26,6 +27,11 @@ void OutputSize(const Film &film, const Cut &cut, int *width, int *height)
         *width = Clamp((int)(wide * scale + 0.5f) & ~1, SmallestFilm, LargestFilm);
         *height = Clamp((int)(high * scale + 0.5f) & ~1, SmallestFilm, LargestFilm);
     }
+}
+
+float OutputRate(const Film &film, const Cut &cut)
+{
+    return cut.Saved.Rate && cut.Saved.Rate < film.Rate ? (float)cut.Saved.Rate : film.Rate;
 }
 
 static float JoinVolume(const Edit &edit, int index, double into)
@@ -67,20 +73,38 @@ void MixSound(const Film &film, const Edit &edit, const VoiceList &voices, LONGL
                 for (int c = 0; c < 2; c++)
                     sum[c] += data[c] + (data[c + 2] - data[c]) * part;
             }
-            for (const Item &item : edit.Now.Items)
-            {
-                LONGLONG place = one - (LONGLONG)(item.Start * perFrame);
-                if (item.What != Kind::Voice || item.Sound < 0 || item.Sound >= (int)voices.size() || place < 0 ||
-                    place * 2 + 1 >= (LONGLONG)voices[(size_t)item.Sound].size() || one >= item.End * perFrame)
-                    continue;
-                sum[0] += voices[(size_t)item.Sound][(size_t)place * 2];
-                sum[1] += voices[(size_t)item.Sound][(size_t)place * 2 + 1];
-            }
             volume = clip.Volume * JoinVolume(edit, index, into / perFrame);
             out[2 * done] = (short)Clamp((int)(sum[0] * volume), -32768, 32767);
             out[2 * done + 1] = (short)Clamp((int)(sum[1] * volume), -32768, 32767);
         }
         start = end;
+    }
+    for (const Item &item : edit.Now.Items)
+    {
+        int from, to, skipped;
+        if (item.What != Kind::Voice || item.Sound < 0 || item.Sound >= (int)voices.size() || edit.Now.Quiet[1] ||
+            !edit.VoiceAt(item, &from, &to, &skipped))
+            continue;
+        const std::vector<short> &voice = voices[(size_t)item.Sound];
+        LONGLONG first = (LONGLONG)(from * perFrame), last = Min((LONGLONG)(to * perFrame), at + count);
+        LONGLONG shift = (LONGLONG)(skipped * perFrame + item.X0 * (double)SoundRate) - first;
+        last = Min(last, (LONGLONG)voice.size() / 2 - shift);
+        for (LONGLONG place = Max(first, at); place < last; place++)
+        {
+            for (int c = 0; c < 2; c++)
+            {
+                short *sample = &out[2 * (place - at) + c];
+                *sample = (short)Clamp((int)(*sample + voice[(size_t)(2 * (place + shift) + c)] * item.Amount), -32768, 32767);
+            }
+        }
+    }
+    if (!edit.Now.Fade[0] && !edit.Now.Fade[1])
+        return;
+    for (int i = 0; i < count; i++)
+    {
+        float part = edit.FadeAt((at + i) / perFrame);
+        out[2 * i] = (short)(out[2 * i] * part);
+        out[2 * i + 1] = (short)(out[2 * i + 1] * part);
     }
 }
 
@@ -95,23 +119,29 @@ bool Renderer::Open(Film &film)
     return m_Decoder.Open(film);
 }
 
+void Renderer::Restore(int layer, int source)
+{
+    const Patch *patch = m_Film->PatchAt(source, layer);
+
+    if (!patch || !m_Film->LoadPatch(*patch, &m_Pixels))
+        return;
+    for (int y = 0; y < patch->Head.Height && patch->Head.Y + y < m_Work.Height; y++)
+    {
+        int width = Min(patch->Head.Width, m_Work.Width - patch->Head.X);
+        if (width > 0)
+            CopyMemory(m_Work.Row(patch->Head.Y + y) + patch->Head.X, &m_Pixels[(size_t)y * (size_t)patch->Head.Width],
+                       (size_t)width * sizeof(Pixel));
+    }
+}
+
 void Renderer::RedrawPointer(const Clip &clip, int source)
 {
     const PointerState *state = m_Film->PointerAt(source);
-    const Patch *patch = m_Film->PatchAt(source);
 
     if (!state || state->Shape < 0)
         return;
-    if (m_Film->PointerBurned() && patch && m_Film->LoadPatch(*patch, &m_Pixels))
-    {
-        for (int y = 0; y < patch->Head.Height && patch->Head.Y + y < m_Work.Height; y++)
-        {
-            int width = Min(patch->Head.Width, m_Work.Width - patch->Head.X);
-            if (width > 0)
-                CopyMemory(m_Work.Row(patch->Head.Y + y) + patch->Head.X,
-                           &m_Pixels[(size_t)y * (size_t)patch->Head.Width], (size_t)width * sizeof(Pixel));
-        }
-    }
+    if (m_Film->PointerBurned())
+        Restore(0, source);
     if (clip.Marks && state->Buttons)
         DrawClick(m_Work, state->X, state->Y, state->Buttons, clip.PointerSize);
     if (clip.Pointer)
@@ -154,6 +184,7 @@ bool Renderer::DrawPlain(const Edit &edit, int frame, Bitmap &out)
     const Clip &clip = edit.Now.Clips[(size_t)place.Clip];
     const Bitmap *picture = &m_Source;
     float x, y, zoom, width, height;
+    const wchar_t *keys;
     bool pointer, change;
     Area from;
 
@@ -174,7 +205,8 @@ bool Renderer::DrawPlain(const Edit &edit, int frame, Bitmap &out)
     }
     pointer = !m_Film->Pointers.empty() && (clip.Pointer != m_Film->PointerBurned() ||
               (clip.Pointer && (clip.PointerSize != 1 || clip.Marks != m_Film->MarksBurned())));
-    change = pointer;
+    keys = m_Film->KeysAt(place.Source);
+    change = pointer || (keys && !clip.Keys);
     for (const Item &item : edit.Now.Items)
         change = change || ((item.What == Kind::Blur || item.What == Kind::Arrow) && place.Source >= item.Start &&
                             place.Source < item.End);
@@ -182,8 +214,12 @@ bool Renderer::DrawPlain(const Edit &edit, int frame, Bitmap &out)
     {
         CopyMemory(m_Work.Data, m_Source.Data, (size_t)m_Source.Width * (size_t)m_Source.Height * sizeof(Pixel));
         picture = &m_Work;
+        if (keys && (pointer || !clip.Keys))
+            Restore(1, place.Source);
         if (pointer)
             RedrawPointer(clip, place.Source);
+        if (keys && pointer && clip.Keys)
+            DrawKeyText(m_Canvas, m_Work, keys);
         for (const Item &item : edit.Now.Items)
         {
             if (place.Source < item.Start || place.Source >= item.End)
@@ -198,7 +234,16 @@ bool Renderer::DrawPlain(const Edit &edit, int frame, Bitmap &out)
             else if (item.What == Kind::Arrow)
             {
                 m_Canvas.Begin(m_Work);
-                m_Canvas.Arrow(x0, y0, x1, y1, Max(2.0f, item.Amount * m_Work.Height), item.Color);
+                float wide = Max(2.0f, item.Amount * m_Work.Height);
+                Box area = { (int)Min(x0, x1), (int)Min(y0, y1), (int)Max(x0, x1), (int)Max(y0, y1) };
+                if (item.Form == Figure::Arrow)
+                    m_Canvas.Arrow(x0, y0, x1, y1, wide, item.Color);
+                else if (item.Form == Figure::Line)
+                    m_Canvas.Line(x0, y0, x1, y1, wide, item.Color);
+                else if (item.Form == Figure::Box)
+                    m_Canvas.Frame(area, wide, wide, item.Color);
+                else
+                    m_Canvas.Fill(area, item.Color, 0.35f);
                 m_Canvas.End();
             }
         }
@@ -237,6 +282,20 @@ bool Renderer::DrawPlain(const Edit &edit, int frame, Bitmap &out)
 }
 
 bool Renderer::Draw(const Edit &edit, int frame, Bitmap &out)
+{
+    float part = edit.FadeAt(frame);
+    bool good = DrawJoined(edit, frame, out);
+
+    if (good && part < 1)
+    {
+        m_Canvas.Begin(out);
+        m_Canvas.Fill(out.Bounds(), Rgb(0, 0, 0), 1 - part);
+        m_Canvas.End();
+    }
+    return good;
+}
+
+bool Renderer::DrawJoined(const Edit &edit, int frame, Bitmap &out)
 {
     Place place = edit.At(frame);
     const std::vector<Clip> &clips = edit.Now.Clips;
@@ -682,7 +741,7 @@ void Exporter::Wait()
 }
 
 bool Exporter::Start(const wchar_t *film, const Edit &edit, const VoiceList &voices, const wchar_t *path, UINT32 bitRate,
-                     HWND notify, UINT message)
+                     HWND notify, UINT message, int still)
 {
     if (m_Running)
         return false;
@@ -692,10 +751,10 @@ bool Exporter::Start(const wchar_t *film, const Edit &edit, const VoiceList &voi
     m_Edit = edit;
     m_Voices = voices;
     m_BitRate = bitRate;
+    m_Still = still;
     m_Notify = notify;
     m_Message = message;
-    m_Cancel = m_Done = 0;
-    m_Total = Max(1, edit.Length());
+    m_Cancel = m_Done = m_Total = 0;
     InterlockedExchange(&m_Running, 1);
     m_Thread = CreateThread(NULL, 0, Thread, this, 0, NULL);
     if (!m_Thread)
@@ -723,24 +782,28 @@ HRESULT Exporter::Run()
     FilmWriter writer;
     Bitmap picture;
     LONGLONG sent = 0;
-    int width, height, length = m_Edit.Length();
+    int width, height, length;
+    float rate;
     bool sound;
     HRESULT hr;
 
     if (!film.Open(m_Film) || !renderer.Open(film))
         return E_FAIL;
     OutputSize(film, m_Edit.Now, &width, &height);
+    rate = OutputRate(film, m_Edit.Now);
+    length = Max(1, (int)(m_Edit.Length() * (double)rate / film.Rate + 0.5));
+    InterlockedExchange(&m_Total, length);
     if (!picture.Resize(width, height))
         return E_OUTOFMEMORY;
-    if (film.Picture)
+    if (film.Picture || m_Still >= 0)
     {
         InterlockedExchange(&m_Done, 1);
-        return renderer.Draw(m_Edit, 0, picture) && SavePicture(m_Path, picture) ? S_OK : E_FAIL;
+        return renderer.Draw(m_Edit, Max(0, m_Still), picture) && SavePicture(m_Path, picture) ? S_OK : E_FAIL;
     }
     while (!film.SoundDone && !m_Cancel)
         Sleep(10);
     sound = film.Tracks[0].Count() || film.Tracks[1].Count() || !m_Voices.empty();
-    hr = writer.Open(m_Path, width, height, (DWORD)(film.Rate + 0.5f), m_BitRate, sound);
+    hr = writer.Open(m_Path, width, height, (DWORD)(rate + 0.5f), m_BitRate, sound);
     for (int frame = 0; frame < length && SUCCEEDED(hr); frame++)
     {
         if (m_Cancel)
@@ -748,9 +811,9 @@ HRESULT Exporter::Run()
             hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
             break;
         }
-        renderer.Draw(m_Edit, frame, picture);
+        renderer.Draw(m_Edit, Min(m_Edit.Length() - 1, (int)(frame * (double)film.Rate / rate)), picture);
         hr = writer.Picture(picture, frame);
-        for (LONGLONG until = (LONGLONG)((frame + 1) * (double)SoundRate / film.Rate);
+        for (LONGLONG until = (LONGLONG)((frame + 1) * (double)SoundRate / rate);
              SUCCEEDED(hr) && sound && sent < until; sent += 1024)
         {
             MixSound(film, m_Edit, m_Voices, sent, block, 1024);

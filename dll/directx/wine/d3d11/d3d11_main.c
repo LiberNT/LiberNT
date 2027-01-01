@@ -25,7 +25,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d11);
 
-#if defined(__LIBERNT__) && defined(REACTOS_D3D11_NATIVE_UMD)
+#if defined(__LIBERNT__) && defined(LIBERNT_D3D11_NATIVE_UMD)
 HRESULT d3d11_native_on12_create_device(IUnknown *device, UINT flags,
         const D3D_FEATURE_LEVEL *feature_levels, UINT feature_level_count, IUnknown * const *queues,
         UINT queue_count, UINT node_mask, ID3D11Device **d3d11_device, ID3D11DeviceContext **d3d11_context,
@@ -52,7 +52,7 @@ static const char *debug_d3d_driver_type(D3D_DRIVER_TYPE driver_type)
     }
 }
 
-#if defined(__LIBERNT__) && defined(REACTOS_D3D11_NATIVE_UMD)
+#if defined(__LIBERNT__) && defined(LIBERNT_D3D11_NATIVE_UMD)
 HRESULT WINAPI D3D11CoreRegisterLayers(void)
 {
     return S_OK;
@@ -369,7 +369,7 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
         feature_levels = default_feature_levels;
         levels = ARRAY_SIZE(default_feature_levels);
     }
-#if defined(__LIBERNT__) && defined(REACTOS_D3D11_NATIVE_UMD)
+#if defined(__LIBERNT__) && defined(LIBERNT_D3D11_NATIVE_UMD)
     if (driver_type == D3D_DRIVER_TYPE_HARDWARE || driver_type == D3D_DRIVER_TYPE_UNKNOWN
             || driver_type == D3D_DRIVER_TYPE_WARP || driver_type == D3D_DRIVER_TYPE_NULL
             || driver_type == D3D_DRIVER_TYPE_SOFTWARE)
@@ -509,7 +509,7 @@ HRESULT WINAPI D3D11On12CreateDevice(IUnknown *device, UINT flags,
         D3D_FEATURE_LEVEL *obtained_feature_level)
 {
 #ifdef __LIBERNT__
-#ifdef REACTOS_D3D11_NATIVE_UMD
+#ifdef LIBERNT_D3D11_NATIVE_UMD
     return d3d11_native_on12_create_device(device, flags, feature_levels, feature_level_count, queues,
             queue_count, node_mask, d3d11_device, d3d11_immediate_context, obtained_feature_level);
 #else

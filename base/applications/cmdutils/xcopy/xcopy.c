@@ -691,7 +691,8 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
                 if (flags & OPT_SIMULATE || flags & OPT_NOCOPY) {
                     if (flags & OPT_SIMULATE)
                         filesCopied++;
-                } else if (CopyFileW(copyFrom, copyTo, FALSE) == 0) {
+                } else if (CopyFileExW(copyFrom, copyTo, NULL, NULL, NULL,
+                                       (flags & OPT_RESTARTABLE) ? COPY_FILE_RESTARTABLE : 0) == 0) {
                     DWORD error = GetLastError();
 
                     if (XCOPY_IsSameFile(copyFrom, copyTo)) {
@@ -997,6 +998,9 @@ static int XCOPY_ParseCommandLine(WCHAR *suppliedsource,
                 case 'U': flags |= OPT_MUSTEXIST;     break;
                 case 'R': flags |= OPT_REPLACEREAD;   break;
                 case 'K': flags |= OPT_KEEPATTRS;     break;
+#ifdef __LIBERNT__
+                case 'Z': flags |= OPT_RESTARTABLE;   break;
+#endif
                 case 'H': flags |= OPT_COPYHIDSYS;    break;
                 case 'C': flags |= OPT_IGNOREERRORS;  break;
                 case 'P': flags |= OPT_SRCPROMPT;     break;

@@ -816,7 +816,7 @@ void litehtml::render_item::draw_children(uint_ptr hdc, pixel_t x, pixel_t y, co
 
     document::ptr doc = src_el()->get_document();
 
-    if (src_el()->css().get_overflow() > overflow_visible)
+    if (src_el()->clips_children(flag))
     {
         // TODO: Process overflow for inline elements
         if(src_el()->css().get_display() != display_inline)
@@ -913,7 +913,7 @@ void litehtml::render_item::draw_children(uint_ptr hdc, pixel_t x, pixel_t y, co
         }
     }
 
-    if (src_el()->css().get_overflow() > overflow_visible)
+    if (src_el()->clips_children(flag))
     {
         doc->container()->del_clip();
     }
@@ -921,7 +921,7 @@ void litehtml::render_item::draw_children(uint_ptr hdc, pixel_t x, pixel_t y, co
 
 std::shared_ptr<litehtml::element>  litehtml::render_item::get_child_by_point(pixel_t x, pixel_t y, pixel_t client_x, pixel_t client_y, draw_flag flag, int zindex, const std::function<bool(const std::shared_ptr<render_item>&)>& check)
 {
-    if(src_el()->css().get_overflow() > overflow_visible)
+    if(src_el()->clips_children(flag))
     {
         if(!m_pos.is_point_inside(x, y))
         {

@@ -885,7 +885,8 @@ NtfsTxfDeleteTree(_In_ PVolumeContextBlock VolCB,
 
 static
 NTSTATUS
-NtfsTxfCopySecurity(_In_ HANDLE Source,
+NtfsTxfCopySecurity(_In_ PVolumeContextBlock VolCB,
+                    _In_ HANDLE Source,
                     _In_ HANDLE Target)
 {
     SECURITY_INFORMATION Information = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
@@ -902,7 +903,7 @@ NtfsTxfCopySecurity(_In_ HANDLE Source,
         return STATUS_INSUFFICIENT_RESOURCES;
     Status = ZwQuerySecurityObject(Source, Information, Descriptor, Needed, &Needed);
     if (NT_SUCCESS(Status))
-        Status = ZwSetSecurityObject(Target, Information, Descriptor);
+        Status = NtfsSetInternalFileSecurity(VolCB, Target, Information, Descriptor);
     ExFreePoolWithTag(Descriptor, TAG_NTFS_TXF);
     return Status;
 }
@@ -1181,7 +1182,7 @@ NtfsTxfCopyData(_In_ PVolumeContextBlock VolCB,
                              FILE_ATTRIBUTE_NORMAL, FILE_CREATE, FILE_NON_DIRECTORY_FILE, &TargetHandle);
         if (NT_SUCCESS(Status))
         {
-            Status = NtfsTxfCopySecurity(SourceHandle, TargetHandle);
+            Status = NtfsTxfCopySecurity(VolCB, SourceHandle, TargetHandle);
             if (!NT_SUCCESS(Status))
                 ZwClose(TargetHandle);
         }
@@ -1290,7 +1291,8 @@ NtfsTxfOpenStaging(_In_ PVolumeContextBlock VolCB,
                                &Information);
     if (NT_SUCCESS(Status) && Information != FILE_CREATED)
     {
-        Status = ZwSetSecurityObject(*Handle, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, Descriptor);
+        Status = NtfsSetInternalFileSecurity(VolCB, *Handle, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                                             Descriptor);
         if (!NT_SUCCESS(Status))
         {
             ZwClose(*Handle);

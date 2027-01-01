@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AssocGetPerceivedType(void);
 extern void func_AssocQueryKey(void);
 extern void func_StrCmpCW(void);
 extern void func_AssocQueryString(void);
@@ -21,6 +22,8 @@ extern void func_NextPath(void);
 extern void func_StrCmpNCW(void);
 extern void func_PathFileExistsDefExtAndAttributesW(void);
 extern void func_PathIsPrefixW(void);
+extern void func_PathCchRules(void);
+extern void func_PathCombineNames(void);
 extern void func_PathFindOnPath(void);
 extern void func_PathGetDriveNumberA(void);
 extern void func_PathGetDriveNumberW(void);
@@ -73,6 +76,7 @@ extern void func_UrlUnescapeW(void);
 extern void func_StrChrNIW(void);
 const struct test winetest_testlist[] =
 {
+    { "AssocGetPerceivedType", func_AssocGetPerceivedType },
     { "AssocQueryKey", func_AssocQueryKey },
     { "StrCmpCW", func_StrCmpCW },
     { "AssocQueryString", func_AssocQueryString },
@@ -93,6 +97,8 @@ const struct test winetest_testlist[] =
     { "StrCmpNCW", func_StrCmpNCW },
     { "PathFileExistsDefExtAndAttributesW", func_PathFileExistsDefExtAndAttributesW },
     { "PathIsPrefixW", func_PathIsPrefixW },
+    { "PathCchRules", func_PathCchRules },
+    { "PathCombineNames", func_PathCombineNames },
     { "PathFindOnPath", func_PathFindOnPath },
     { "PathGetDriveNumberA", func_PathGetDriveNumberA },
     { "PathGetDriveNumberW", func_PathGetDriveNumberW },

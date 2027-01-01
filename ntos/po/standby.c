@@ -12,6 +12,7 @@
 
 #define POP_FADT_LOW_POWER_S0_IDLE  (1UL << 21)
 #define POP_STANDBY_TAG             'bSoP'
+#define POP_DISPLAY_CHANGE_SLOW_MS  5000
 
 typedef struct _POP_STANDBY_PROCESS
 {
@@ -36,6 +37,11 @@ static WORK_QUEUE_ITEM PopDisplayIdleWorkItem;
 static PVOID PopVideoTimeoutWatch;
 static volatile LONG PopDisplayIdleQueued;
 static volatile LONG PopDisplayActivityTick;
+static volatile LONG PopDisplayActivityCount;
+static volatile LONG PopDisplayChangeRuns;
+static volatile LONG PopDisplayChangeTick;
+static volatile PVOID PopDisplayCallback;
+static ULONG PopDisplaySlowTick;
 
 static
 ULONG
@@ -172,6 +178,9 @@ PopPublishDisplayState(
         PopSetPowerSettingValue(&GUID_MONITOR_POWER_ON, (SYSTEM_POWER_CONDITION)Condition, &MonitorOn, sizeof(MonitorOn));
     }
 
+    /* The monitors follow the state before win32k hears of it */
+    PopWaitForSettingCalls();
+
     if (PopAoAc && State == PowerMonitorOff)
     {
         PopSleepCallWin32(PowerState_MonitorOff, PowerActionSleep, PowerSystemWorking, 0);
@@ -203,6 +212,8 @@ PopApplyDisplayState(
     if (State != Previous)
     {
         PopDisplayState = State;
+        InterlockedExchange(&PopDisplayChangeTick, (LONG)PopTickMilliseconds());
+        InterlockedExchange(&PopDisplayChangeRuns, TRUE);
         DPRINT1("The console display is now %s\n",
                 State == PowerMonitorOff ? "off" : State == PowerMonitorDim ? "dimmed" : "on");
 
@@ -214,6 +225,9 @@ PopApplyDisplayState(
         }
 
         PopPublishDisplayState(State);
+        InterlockedExchange(&PopDisplayChangeRuns, FALSE);
+        DPRINT1("The console display change took %lu ms\n",
+                PopTickMilliseconds() - (ULONG)InterlockedCompareExchange(&PopDisplayChangeTick, 0, 0));
     }
 
     if (Standby && !PopStandbyActive)
@@ -316,13 +330,55 @@ PopQueryPlatformInformation(
     return STATUS_SUCCESS;
 }
 
+/* Input reports here on its own: win32k learns the display state only after every driver did */
 VOID
 NTAPI
-PopNoteDisplayActivity(VOID)
+PopNoteDisplayActivity(
+    _In_ EXECUTION_STATE Reason)
 {
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Reason & (ES_DISPLAY_REQUIRED | ES_USER_PRESENT));
+
     InterlockedExchange(&PopDisplayActivityTick, (LONG)PopTickMilliseconds());
+    InterlockedIncrement(&PopDisplayActivityCount);
     if (PopGetDisplayState() != PowerMonitorOn)
+    {
+        DPRINT1("The console display is asked on by %s\n", (Reason & ES_USER_PRESENT) ? "input" : "a display requirement");
         PopRequestDisplayState(PowerMonitorOn);
+    }
+}
+
+VOID
+NTAPI
+PopNoteDisplayCallback(
+    _In_opt_ PVOID Callback)
+{
+    InterlockedExchangePointer(&PopDisplayCallback, Callback);
+}
+
+static
+VOID
+PopCheckDisplayChange(VOID)
+{
+    ULONG Started;
+    ULONG Elapsed;
+    PVOID Callback;
+    PVOID Base = NULL;
+
+    if (InterlockedCompareExchange(&PopDisplayChangeRuns, 0, 0) == FALSE)
+        return;
+
+    Started = (ULONG)InterlockedCompareExchange(&PopDisplayChangeTick, 0, 0);
+    Elapsed = PopTickMilliseconds() - Started;
+    if (Elapsed < POP_DISPLAY_CHANGE_SLOW_MS || PopDisplaySlowTick == Started)
+        return;
+
+    PopDisplaySlowTick = Started;
+    Callback = InterlockedCompareExchangePointer(&PopDisplayCallback, NULL, NULL);
+    if (Callback != NULL)
+        RtlPcToFileHeader(Callback, &Base);
+    DPRINT1("The console display change still runs after %lu ms, in %s %p of the image at %p\n",
+            Elapsed, Callback != NULL ? "callback" : "no driver callback", Callback, Base);
 }
 
 static
@@ -332,11 +388,13 @@ PopCheckDisplayIdle(VOID)
     ULONG Timeout;
     ULONG Now;
     ULONG Idle;
+    LONG Activity;
 
     Timeout = PopGetVideoTimeout();
     if (Timeout == 0 || PopGetDisplayState() != PowerMonitorOn || PopIsDisplayRequired())
         return;
 
+    Activity = InterlockedCompareExchange(&PopDisplayActivityCount, 0, 0);
     Now = PopTickMilliseconds();
     Idle = min(Now - SharedUserData->LastSystemRITEventTickCount,
                Now - (ULONG)InterlockedCompareExchange(&PopDisplayActivityTick, 0, 0));
@@ -346,6 +404,10 @@ PopCheckDisplayIdle(VOID)
     DPRINT1("The display idled out after %lu seconds\n", Timeout);
     /* TODO: the sleep idle timeout (GUID_STANDBY_TIMEOUT), which enters modern standby on AoAc systems */
     PopRequestDisplayState(PowerMonitorOff);
+
+    /* Activity since the idle time was read may have seen the display on and asked for nothing */
+    if (InterlockedCompareExchange(&PopDisplayActivityCount, 0, 0) != Activity || PopIsDisplayRequired())
+        PopRequestDisplayState(PowerMonitorOn);
 }
 
 static
@@ -357,6 +419,7 @@ PopDisplayIdleWorker(
     UNREFERENCED_PARAMETER(Context);
 
     InterlockedExchange(&PopDisplayIdleQueued, 0);
+    PopCheckDisplayChange();
     PopCheckDisplayIdle();
 }
 

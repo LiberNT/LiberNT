@@ -15,6 +15,7 @@
 #define PORT_FIRST      45811
 #define PORT_SECOND     45812
 #define PORT_CLOSED     45813
+#define PORT_STREAM     45814
 
 typedef struct _REQUEST
 {
@@ -79,18 +80,122 @@ Finish(
 }
 
 static
-PWSK_SOCKET
-Open(
-    _In_ USHORT Port)
+VOID
+Close(
+    _In_ PWSK_SOCKET Socket,
+    _In_ KIRQL Irql)
+{
+    const WSK_PROVIDER_BASIC_DISPATCH *Dispatch = Socket->Dispatch;
+    KIRQL OldIrql;
+
+    Prepare(&Send);
+    KeRaiseIrql(Irql, &OldIrql);
+    Send.Returned = Dispatch->WskCloseSocket(Socket, Send.Irp);
+    ok_irql(Irql);
+    KeLowerIrql(OldIrql);
+    ok_eq_hex(Finish(&Send), STATUS_SUCCESS);
+}
+
+static
+VOID
+TestStream(
+    _In_ ULONG Flags,
+    _In_ KIRQL Irql)
+{
+    const WSK_PROVIDER_CONNECTION_DISPATCH *Dispatch;
+    SOCKADDR_IN Address = { AF_INET };
+    PWSK_SOCKET Socket;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    Prepare(&Send);
+    KeRaiseIrql(Irql, &OldIrql);
+    Send.Returned = Provider.Dispatch->WskSocket(Provider.Client, AF_INET, SOCK_STREAM, IPPROTO_TCP,
+                                                 Flags, NULL, NULL, NULL, NULL, NULL, Send.Irp);
+    ok_irql(Irql);
+    KeLowerIrql(OldIrql);
+    Status = Finish(&Send);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Socket = (PWSK_SOCKET)Send.Irp->IoStatus.Information;
+    if (Flags == WSK_FLAG_CONNECTION_SOCKET)
+    {
+        Dispatch = Socket->Dispatch;
+        Address.sin_port = RtlUshortByteSwap(PORT_STREAM);
+        Address.sin_addr.s_addr = RtlUlongByteSwap(LOOPBACK);
+        Prepare(&Send);
+        KeRaiseIrql(Irql, &OldIrql);
+        Send.Returned = Dispatch->WskBind(Socket, (PSOCKADDR)&Address, 0, Send.Irp);
+        ok_irql(Irql);
+        KeLowerIrql(OldIrql);
+        ok_eq_hex(Finish(&Send), STATUS_SUCCESS);
+
+        /* Nobody listens there */
+        Address.sin_port = RtlUshortByteSwap(PORT_CLOSED);
+        Prepare(&Send);
+        KeRaiseIrql(Irql, &OldIrql);
+        Send.Returned = Dispatch->WskConnect(Socket, (PSOCKADDR)&Address, 0, Send.Irp);
+        ok_irql(Irql);
+        KeLowerIrql(OldIrql);
+        ok_eq_hex(Finish(&Send), STATUS_CONNECTION_REFUSED);
+    }
+    Close(Socket, Irql);
+}
+
+static
+VOID
+TestCloseDuringBind(
+    _In_ KIRQL Irql)
 {
     const WSK_PROVIDER_DATAGRAM_DISPATCH *Dispatch;
     SOCKADDR_IN Local = { AF_INET };
     PWSK_SOCKET Socket;
     NTSTATUS Status;
+    KIRQL OldIrql;
 
     Prepare(&Send);
     Send.Returned = Provider.Dispatch->WskSocket(Provider.Client, AF_INET, SOCK_DGRAM, IPPROTO_UDP,
                                                  WSK_FLAG_DATAGRAM_SOCKET, NULL, NULL, NULL, NULL, NULL, Send.Irp);
+    Status = Finish(&Send);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Socket = (PWSK_SOCKET)Send.Irp->IoStatus.Information;
+    Dispatch = Socket->Dispatch;
+    Local.sin_port = RtlUshortByteSwap(PORT_FIRST);
+    Local.sin_addr.s_addr = RtlUlongByteSwap(LOOPBACK);
+    Prepare(&Receive);
+    Prepare(&Send);
+    KeRaiseIrql(Irql, &OldIrql);
+    Receive.Returned = Dispatch->WskBind(Socket, (PSOCKADDR)&Local, 0, Receive.Irp);
+    Send.Returned = Dispatch->WskCloseSocket(Socket, Send.Irp);
+    KeLowerIrql(OldIrql);
+    ok_eq_hex(Finish(&Send), STATUS_SUCCESS);
+    ok_eq_long(Receive.Completions, 1L);
+    Finish(&Receive);
+}
+
+static
+PWSK_SOCKET
+Open(
+    _In_ USHORT Port,
+    _In_ KIRQL Irql)
+{
+    const WSK_PROVIDER_DATAGRAM_DISPATCH *Dispatch;
+    SOCKADDR_IN Local = { AF_INET };
+    PWSK_SOCKET Socket;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    Prepare(&Send);
+    KeRaiseIrql(Irql, &OldIrql);
+    Send.Returned = Provider.Dispatch->WskSocket(Provider.Client, AF_INET, SOCK_DGRAM, IPPROTO_UDP,
+                                                 WSK_FLAG_DATAGRAM_SOCKET, NULL, NULL, NULL, NULL, NULL, Send.Irp);
+    ok_irql(Irql);
+    KeLowerIrql(OldIrql);
     Status = Finish(&Send);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
@@ -101,21 +206,12 @@ Open(
     Local.sin_port = RtlUshortByteSwap(Port);
     Local.sin_addr.s_addr = RtlUlongByteSwap(LOOPBACK);
     Prepare(&Send);
+    KeRaiseIrql(Irql, &OldIrql);
     Send.Returned = Dispatch->WskBind(Socket, (PSOCKADDR)&Local, 0, Send.Irp);
+    ok_irql(Irql);
+    KeLowerIrql(OldIrql);
     ok_eq_hex(Finish(&Send), STATUS_SUCCESS);
     return Socket;
-}
-
-static
-VOID
-Close(
-    _In_ PWSK_SOCKET Socket)
-{
-    const WSK_PROVIDER_DATAGRAM_DISPATCH *Dispatch = Socket->Dispatch;
-
-    Prepare(&Send);
-    Send.Returned = Dispatch->WskCloseSocket(Socket, Send.Irp);
-    ok_eq_hex(Finish(&Send), STATUS_SUCCESS);
 }
 
 static
@@ -220,6 +316,7 @@ VOID
 TestRun(VOID)
 {
     static const WSK_CLIENT_DISPATCH Dispatch = { MAKE_WSK_VERSION(1, 0), 0, NULL };
+    static const KIRQL Irqls[] = { PASSIVE_LEVEL, APC_LEVEL, DISPATCH_LEVEL };
     WSK_CLIENT_NPI Npi = { NULL, &Dispatch };
     PWSK_SOCKET First, Second;
     NTSTATUS Status;
@@ -240,24 +337,31 @@ TestRun(VOID)
     for (i = 0; i < sizeof(SendData); i++)
         SendData[i] = (UCHAR)(i + 1);
 
-    First = Open(PORT_FIRST);
-    Second = Open(PORT_SECOND);
-    if (!skip(First != NULL && Second != NULL, "No sockets\n"))
+    for (i = 0; i < RTL_NUMBER_OF(Irqls); i++)
     {
-        TestDatagrams(First, Second);
+        First = Open(PORT_FIRST, Irqls[i]);
+        Second = Open(PORT_SECOND, Irqls[i]);
+        if (!skip(First != NULL && Second != NULL, "No sockets\n"))
+        {
+            TestDatagrams(First, Second);
 
-        /* The receive ends before the socket does */
-        StartReceive(Second, 32, NULL, NULL);
-        Close(Second);
-        ok_eq_long(Receive.Completions, 1L);
-        ok_eq_hex(Finish(&Receive), STATUS_CANCELLED);
-        Second = NULL;
+            /* The receive ends before the socket does */
+            StartReceive(Second, 32, NULL, NULL);
+            Close(Second, Irqls[i]);
+            ok_eq_long(Receive.Completions, 1L);
+            ok_eq_hex(Finish(&Receive), STATUS_CANCELLED);
+            Second = NULL;
+        }
+
+        if (First)
+            Close(First, Irqls[i]);
+        if (Second)
+            Close(Second, Irqls[i]);
+
+        TestStream(WSK_FLAG_CONNECTION_SOCKET, Irqls[i]);
+        TestStream(WSK_FLAG_LISTEN_SOCKET, Irqls[i]);
+        TestCloseDuringBind(Irqls[i]);
     }
-
-    if (First)
-        Close(First);
-    if (Second)
-        Close(Second);
 }
 
 static

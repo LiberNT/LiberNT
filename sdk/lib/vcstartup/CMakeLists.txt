@@ -1,9 +1,9 @@
 
 # Replace the old CRT include directory with the UCRT include directory
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
-list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
+list(REMOVE_ITEM INCLUDE_DIRS "${LIBERNT_SOURCE_DIR}/sdk/include/crt")
 set_property(DIRECTORY . PROPERTY INCLUDE_DIRECTORIES ${INCLUDE_DIRS})
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/ucrt)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/ucrt)
 
 include_directories(inc)
 
@@ -54,7 +54,7 @@ list(APPEND VCSTARTUP_SOURCES
     WinMainCRTStartup.cpp
     wmainCRTStartup.cpp
     wWinMainCRTStartup.cpp
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/startup/hostcheck.c
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/startup/hostcheck.c
 )
 
 # Startup library (linked into executables, linking to ucrtbase)

@@ -26,7 +26,7 @@
 #define VKD3D_NO_WIN32_TYPES
 #include "wine/vulkan.h"
 #include <vkd3d.h>
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 #if !defined(DXGKDDI_INTERFACE_VERSION) || DXGKDDI_INTERFACE_VERSION < 0xF003
 #undef DXGKDDI_INTERFACE_VERSION
 #define DXGKDDI_INTERFACE_VERSION 0xF003
@@ -40,7 +40,7 @@ DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
 WINE_DECLARE_DEBUG_CHANNEL(winediag);
 
-#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 static DXGI_SWAP_EFFECT dxgi_swap_effect_from_wined3d(enum wined3d_swap_effect swap_effect)
 {
     switch (swap_effect)
@@ -223,7 +223,7 @@ static HRESULT dxgi_validate_hdr_metadata(DXGI_HDR_METADATA_TYPE type, UINT size
 }
 #endif
 
-#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 static HRESULT dxgi_swapchain_resize_target(struct wined3d_swapchain_state *state,
         const DXGI_MODE_DESC *target_mode_desc)
 {
@@ -1897,7 +1897,7 @@ struct d3d12_swapchain
     LONG refcount;
     struct dxgi_private_store private_store;
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     BOOL windowed;
     RECT saved_window_rect;
     LONG saved_style;
@@ -2254,7 +2254,7 @@ static HRESULT d3d12_swapchain_create_user_buffers(struct d3d12_swapchain *swapc
     VkResult vr;
     HRESULT hr;
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     if (swapchain->use_kmt_flip)
     {
         VkExternalMemoryImageCreateInfo ext_info;
@@ -2678,7 +2678,7 @@ static HRESULT d3d12_swapchain_create_image_resources(struct d3d12_swapchain *sw
     resource_info.desc.SampleDesc.Quality = 0;
     resource_info.desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
     resource_info.desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     if (swapchain->use_kmt_flip)
     {
         resource_info.flags = VKD3D_RESOURCE_INITIAL_STATE_TRANSITION;
@@ -2781,7 +2781,7 @@ static void d3d12_swapchain_destroy_d3d12_resources(struct d3d12_swapchain *swap
             vk_funcs->p_vkDestroyImage(swapchain->vk_device, swapchain->vk_images[i], NULL);
             swapchain->vk_images[i] = VK_NULL_HANDLE;
         }
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
         if (swapchain->kmt_buffers[i].release_event)
         {
             (void)WaitForSingleObject(swapchain->kmt_buffers[i].release_event, 100);
@@ -3073,7 +3073,7 @@ static void d3d12_swapchain_destroy(struct d3d12_swapchain *swapchain)
 
     dxgi_private_store_cleanup(&swapchain->private_store);
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     if (swapchain->present_done_event)
         CloseHandle(swapchain->present_done_event);
     if (swapchain->kmt_device)
@@ -3113,7 +3113,7 @@ static void d3d12_swapchain_destroy(struct d3d12_swapchain *swapchain)
 
     FreeLibrary(vulkan_module);
 
-#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     wined3d_swapchain_state_destroy(swapchain->state);
 #endif
 }
@@ -3380,7 +3380,7 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
     if (flags & DXGI_PRESENT_ALLOW_TEARING)
     {
         if (sync_interval || !(swapchain->desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
                 || !swapchain->windowed
 #endif
                 )
@@ -3392,7 +3392,7 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
     if (flags & DXGI_PRESENT_TEST)
         return S_OK;
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     if (swapchain->use_kmt_flip)
     {
         unsigned int idx = swapchain->current_buffer_index;
@@ -3552,7 +3552,7 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d12_swapchain_SetFullscreen
 {
     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc = &swapchain->fullscreen_desc;
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     LONG in_set_fullscreen_state;
     HRESULT hr;
 
@@ -3684,7 +3684,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFullscreenState(IDXGISwapCha
 
     if (fullscreen || target)
     {
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
         dxgi_lock();
         windowed = swapchain->windowed;
         dxgi_unlock();
@@ -3733,7 +3733,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetDesc(IDXGISwapChain4 *iface,
         return E_INVALIDARG;
     }
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     dxgi_lock();
     windowed = swapchain->windowed;
     dxgi_unlock();
@@ -3836,7 +3836,7 @@ static HRESULT d3d12_swapchain_resize_buffers(struct d3d12_swapchain *swapchain,
         return S_OK;
     }
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     if (swapchain->use_kmt_flip)
     {
         VkQueue vk_queue;
@@ -3900,7 +3900,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeTarget(IDXGISwapChain4 *i
 
     TRACE("iface %p, target_mode_desc %p.\n", iface, target_mode_desc);
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     if (!target_mode_desc)
         return DXGI_ERROR_INVALID_CALL;
     if (swapchain->windowed && swapchain->window)
@@ -4007,7 +4007,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFullscreenDesc(IDXGISwapChai
         return E_INVALIDARG;
     }
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     dxgi_lock();
     windowed = swapchain->windowed;
     dxgi_unlock();
@@ -4429,7 +4429,7 @@ static BOOL init_vk_funcs(struct dxgi_vk_funcs *dxgi, VkInstance vk_instance, Vk
     return TRUE;
 }
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
 static void d3d12_swapchain_try_init_kmt(struct d3d12_swapchain *swapchain)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open_adp = {0};
@@ -4523,7 +4523,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
         const DXGI_SWAP_CHAIN_DESC1 *swapchain_desc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc)
 {
     const struct dxgi_vk_funcs *vk_funcs = &swapchain->vk_funcs;
-#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     struct wined3d_swapchain_desc wined3d_desc;
     struct dxgi_factory *dxgi_factory;
 #endif
@@ -4552,7 +4552,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
 #endif
 
     swapchain->IDXGISwapChain4_iface.lpVtbl = &d3d12_swapchain_vtbl;
-#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     swapchain->state_parent.ops = &d3d12_swapchain_state_parent_ops;
 #endif
     swapchain->refcount = 1;
@@ -4580,7 +4580,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
         return hr;
     }
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     fullscreen = fullscreen_desc && !fullscreen_desc->Windowed;
     if (fullscreen && (swapchain_desc->Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING))
     {
@@ -4676,7 +4676,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
 
     if (!init_vk_funcs(&swapchain->vk_funcs, vk_instance, vk_device))
     {
-#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
         wined3d_swapchain_state_destroy(swapchain->state);
 #endif
         return E_FAIL;
@@ -4689,7 +4689,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
     swapchain->worker_running = true;
     list_init(&swapchain->worker_ops);
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     d3d12_swapchain_try_init_kmt(swapchain);
     if (!swapchain->use_kmt_flip)
 #endif
@@ -4726,7 +4726,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
         return hr;
     }
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     if (!swapchain->use_kmt_flip)
 #endif
     {
@@ -4773,7 +4773,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
 
     IWineDXGIFactory_AddRef(swapchain->factory = factory);
 
-#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     if (!swapchain->use_kmt_flip)
 #endif
     {

@@ -846,6 +846,11 @@ IoCancelThreadIo(
     _In_ PETHREAD Thread);
 
 VOID
+NTAPI
+IoCancelThreadOpens(
+    _In_ PETHREAD Thread);
+
+VOID
 IoInitCancelHandling(VOID);
 
 VOID

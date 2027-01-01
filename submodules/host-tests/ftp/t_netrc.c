@@ -5,31 +5,15 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <ctype.h>
-#include <errno.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <strings.h>
-#include <sys/stat.h>
-#include <unistd.h>
+#define main ftp_main
+#include "ftphost.h"
+#include "base/applications/network/ftp/main.c"
+#undef main
+#include "base/applications/network/ftp/domacro.c"
+#include "base/applications/network/ftp/ruserpass.c"
+#include <hostcheck.h>
 
-#define register
-#define MAXPATHLEN 255
-
-struct macel { char mac_name[9]; char *mac_start; char *mac_end; };
-struct cmd { const char *c_name; const char *c_help; char c_bell, c_conn, c_proxy; void (*c_handler)(int, const char **); };
-
-#define CHECK(condition) do { if (!(condition)) { failures++; \
-    fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #condition); } } while (0)
-
-static int failures;
-int code, verbose, bell, connected = 1, proxy, macnum, slrflag, margc;
-char line[200], argbuf[200], macbuf[4096];
-char *stringbase, *argbase, *altarg, *hostname = "server.test";
-const char *margv[20];
-struct macel macros[16];
-
+char *hostname = "server.test";
 static int handled, handled_arguments;
 static char handled_line[400];
 static void handler(int argc, const char **argv)
@@ -39,14 +23,8 @@ static void handler(int argc, const char **argv)
     handled_arguments = argc;
     strcpy(handled_line, line);
 }
-static struct cmd command_entry = { "test", "", 0, 0, 0, handler };
-static struct cmd *getcmd(const char *name) { (void)name; return &command_entry; }
-static int ftp_gets(char *buffer, int size) { (void)size; *buffer = 0; return 0; }
-
-#include "arguments.h"
-#include "macros.h"
-#include "netrc.h"
-
+static char long_name[201];
+struct cmd cmdtab[] = { { "get", "", 0, 0, 0, handler }, { "append", "", 0, 0, 0, handler }, { long_name, "", 0, 0, 0, handler }, { NULL } };
 static void run_macro(const char *body)
 {
     static const char *arguments[] = { "$", "init", NULL };
@@ -67,22 +45,23 @@ static void test_macros(void)
     char body[3000];
     int i;
 
+    memset(long_name, 'b', sizeof(long_name) - 1);
     run_macro("get one two");
-    CHECK(handled == 1 && handled_arguments == 3 && !strcmp(handled_line, "get one two"));
+    HOST_CHECK(handled == 1 && handled_arguments == 3 && !strcmp(handled_line, "get one two"));
     memset(body, 'b', sizeof(body));
     body[2999] = 0;
     run_macro(body);
-    CHECK(!handled);
+    HOST_CHECK(!handled);
     body[197] = 0;
     run_macro(body);
-    CHECK(handled == 1 && strlen(handled_line) == 197);
+    HOST_CHECK(handled == 1 && strlen(handled_line) == 197);
     for (i = 0; i < 95; i++)
         strcpy(body + 2 * i, "a ");
     run_macro(body);
-    CHECK(handled == 1 && handled_arguments == 19 && !margv[19]);
+    HOST_CHECK(handled == 1 && handled_arguments == 19 && !margv[19]);
 }
 
-static char *user, *password, *account;
+static char *name, *password, *extra;
 
 static int read_netrc(const char *directory, const char *text)
 {
@@ -95,12 +74,12 @@ static int read_netrc(const char *directory, const char *text)
     fputs(text, file);
     fclose(file);
     chmod(path, 0600);
-    free(user);
+    free(name);
     free(password);
-    free(account);
-    user = password = account = NULL;
+    free(extra);
+    name = password = extra = NULL;
     macnum = 0;
-    result = ruserpass("server.test", &user, &password, &account);
+    result = ruserpass("server.test", &name, &password, &extra);
     unlink(path);
     return result;
 }
@@ -111,32 +90,32 @@ static void test_netrc(const char *directory)
     int length;
 
     setenv("HOME", directory, 1);
-    CHECK(read_netrc(directory, "machine server.test login me password secret\n") == 0);
-    CHECK(user && !strcmp(user, "me") && password && !strcmp(password, "secret"));
-    CHECK(read_netrc(directory, "machine server.test password secret login me\n") == 0);
-    CHECK(password && !strcmp(password, "secret"));
-    CHECK(read_netrc(directory, "machine server.test login me macdef longername1\nget x\n\n") == 0);
-    CHECK(macnum == 1 && strlen(macros[0].mac_name) == 8);
+    HOST_CHECK(read_netrc(directory, "machine server.test login me password secret\n") == 0);
+    HOST_CHECK(name && !strcmp(name, "me") && password && !strcmp(password, "secret"));
+    HOST_CHECK(read_netrc(directory, "machine server.test password secret login me\n") == 0);
+    HOST_CHECK(password && !strcmp(password, "secret"));
+    HOST_CHECK(read_netrc(directory, "machine server.test login me macdef longername1\nget x\n\n") == 0);
+    HOST_CHECK(macnum == 1 && strlen(macros[0].mac_name) == 8);
     for (length = 98; length <= 5000; length += length < 102 ? 1 : 1633)
     {
         memset(word, 'w', length);
         word[length] = 0;
         sprintf(text, "machine server.test login %s password secret\n", word);
         read_netrc(directory, text);
-        CHECK(length < 100 ? user && strlen(user) == (size_t)length : !user);
+        HOST_CHECK(length < 100 ? name && strlen(name) == (size_t)length : !name);
         sprintf(text, "machine server.test login \"%s\" password secret\n", word);
         read_netrc(directory, text);
-        CHECK(length < 100 ? user && strlen(user) == (size_t)length : !user);
+        HOST_CHECK(length < 100 ? name && strlen(name) == (size_t)length : !name);
     }
 
     unsetenv("HOME");
     unsetenv("USERPROFILE");
-    CHECK(chdir(directory) == 0);
+    HOST_CHECK(chdir(directory) == 0);
     read_netrc(directory, "machine server.test login me macdef init\n!run\n\n");
-    CHECK(!user && !macnum);
+    HOST_CHECK(!name && !macnum);
     setenv("USERPROFILE", directory, 1);
     read_netrc(directory, "machine server.test login me macdef init\n!run\n\n");
-    CHECK(user && macnum == 1);
+    HOST_CHECK(name && macnum == 1);
 }
 
 int main(void)
@@ -144,11 +123,11 @@ int main(void)
     char directory[] = "/tmp/ftpnetrcXXXXXX";
 
     test_macros();
-    CHECK(mkdtemp(directory) != NULL);
+    HOST_CHECK(mkdtemp(directory) != NULL);
     test_netrc(directory);
-    CHECK(rmdir(directory) == 0);
-    free(user);
+    HOST_CHECK(rmdir(directory) == 0);
+    free(name);
     free(password);
-    free(account);
-    return failures != 0;
+    free(extra);
+    return HOST_CHECK_DONE();
 }

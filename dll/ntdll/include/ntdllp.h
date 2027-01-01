@@ -191,7 +191,7 @@ LdrpReferenceLoadedDll(
     _In_ BOOLEAN Redirected,
     _Out_ PVOID *BaseAddress);
 
-/* libsupp.c */
+/* dllredirect.c */
 NTSYSAPI
 NTSTATUS
 NTAPI
@@ -389,9 +389,6 @@ LdrpFreeUnicodeString(PUNICODE_STRING String);
 VOID NTAPI
 LdrpRecordUnloadEvent(_In_ PLDR_DATA_TABLE_ENTRY LdrEntry);
 
-VOID NTAPI
-LdrpGetShimEngineInterface(VOID);
-
 VOID
 NTAPI
 LdrpLoadShimEngine(IN PWSTR ImageName,
@@ -515,6 +512,30 @@ NTAPI
 ChpeInitializeThread(
     VOID);
 
+typedef enum _CHPE_PATCHABLE_CALL
+{
+    ChpePatchableNtOpenFile,
+    ChpePatchableNtQueryAttributesFile,
+    ChpePatchableNtClose,
+    ChpePatchableCallMaximum
+} CHPE_PATCHABLE_CALL;
+
+PVOID
+NTAPI
+ChpeGetPatchedCall(
+    CHPE_PATCHABLE_CALL Call);
+
+ULONG_PTR
+NTAPI
+ChpeCallPatchedCall(
+    PVOID Entry,
+    ULONG_PTR Arg0,
+    ULONG_PTR Arg1,
+    ULONG_PTR Arg2,
+    ULONG_PTR Arg3,
+    ULONG_PTR Arg4,
+    ULONG_PTR Arg5);
+
 VOID
 NTAPI
 ChpeCleanupThread(
@@ -533,12 +554,6 @@ ChpeNotifyProcessTermination(
     HANDLE ProcessHandle,
     BOOLEAN After,
     NTSTATUS Status);
-
-VOID
-NTAPI
-ChpeCleanupProcess(
-    HANDLE ProcessHandle,
-    NTSTATUS ExitStatus);
 
 BOOLEAN
 NTAPI
@@ -792,13 +807,22 @@ BOOLEAN
 RtlpArchQueryPerformanceFrequency(
     _Out_ PLARGE_INTEGER Frequency);
 
+#define RTLP_MAX_RESOURCE_LANGUAGES 20
+
+ULONG
+RtlpAddResourceLanguage(
+    _Inout_updates_(RTLP_MAX_RESOURCE_LANGUAGES) PUSHORT Languages,
+    _In_ ULONG Count,
+    _In_ USHORT Language);
+
 NTSTATUS
 LdrpFindModuleResourceEntry(
-    PVOID BaseAddress,
-    LDR_RESOURCE_INFO *Info,
-    ULONG Level,
-    PVOID *Entry,
-    BOOLEAN WantDirectory);
+    _In_ PVOID BaseAddress,
+    _In_ PLDR_RESOURCE_INFO Info,
+    _In_ ULONG Level,
+    _Out_ PVOID *Resource,
+    _In_ BOOLEAN WantDirectory,
+    _Out_opt_ PULONG Language);
 
 NTSTATUS
 NTAPI

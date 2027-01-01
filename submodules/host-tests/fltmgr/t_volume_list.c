@@ -5,10 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <ntifs.h>
+#include "drivers/filters/fltmgr/volume.c"
 #include <hostrt.h>
-
-#define FLT_TAG_GENERAL 'eGlF'
 
 static DRIVER_OBJECT Driver;
 static DEVICE_OBJECT Devices[16];
@@ -44,9 +42,6 @@ IoGetDiskDeviceObject(PDEVICE_OBJECT Volume, PDEVICE_OBJECT *Disk)
     UNREFERENCED_PARAMETER(Disk);
     return STATUS_NOT_FOUND;
 }
-
-#define FltpAttachToVolumeDevice(Volume, Storage, Filter, Mounted) HOST_CHECK(FALSE)
-#include "volume_list.inc"
 
 int main(void)
 {

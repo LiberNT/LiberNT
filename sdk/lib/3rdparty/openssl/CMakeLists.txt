@@ -3,7 +3,7 @@
 # PURPOSE:     Build libcrypto and libssl for the RDP server from the openssl feed
 # COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
 
-set(OPENSSL_SOURCE_DIR "${REACTOS_SOURCE_DIR}/submodules/openssl")
+set(OPENSSL_SOURCE_DIR "${LIBERNT_SOURCE_DIR}/submodules/openssl")
 if(NOT EXISTS "${OPENSSL_SOURCE_DIR}/Configure")
     message(FATAL_ERROR "OpenSSL: the openssl feed is not checked out. "
         "Run scripts/feeds update openssl, or use -DRDPSERVER_FROM_SOURCE=OFF.")

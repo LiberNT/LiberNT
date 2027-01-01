@@ -259,7 +259,6 @@ KdpDprintf(
 extern ULONGLONG KdpTimeStampOffsetMicroseconds;
 
 extern BOOLEAN KdDebuggerNotPresent;
-extern BOOLEAN RtlpUse16ByteSLists;
 extern VOID NTAPI ExInitPoolLookasidePointers(VOID);
 extern PVOID KiArm64P0BootStack;
 extern PVOID KiArm64P0BootStackLimit;
@@ -570,8 +569,6 @@ KiInitializeKernel(_Inout_ PKPROCESS InitProcess,
         KeProcessorLevel = 0;
         KeProcessorRevision = 0;
 
-        /* ARM64 uses 16-byte SLIST headers and 128-bit CAS */
-        RtlpUse16ByteSLists = TRUE;
         MmWriteableSharedUserData->ProcessorFeatures[PF_COMPARE_EXCHANGE128] = TRUE;
         MmWriteableSharedUserData->NXSupportPolicy = NX_SUPPORT_POLICY_OPTIN;
 

@@ -5,97 +5,92 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include "hostcheck.h"
+#include "pages.h"
 
-unsigned int HostChecks, HostCheckFailures;
+static ULONG Ended, Efficiency, Priority, Queried, Affinity;
+static DWORD_PTR AppliedMask;
+static BOOL Tree, CanQuery;
 
-typedef int BOOL;
-typedef uint32_t ULONG, UINT, DWORD;
-typedef int32_t LONG;
-typedef int64_t LONGLONG;
-typedef uint64_t ULONGLONG;
-typedef uintptr_t DWORD_PTR;
-typedef wchar_t WCHAR;
-typedef void *HWND, *HICON;
-typedef intptr_t LPARAM;
-struct POINT { LONG x, y; };
-#define TRUE 1
-#define FALSE 0
-#define MAX_PATH 260
-#ifndef _countof
-#define _countof(a) (sizeof(a) / sizeof((a)[0]))
-#endif
+#define CHILD 300
 
-#include "types.inc"
-#include "priority.inc"
-
-enum Change { Stable, Reorder, Exit, Reuse };
-static Change InMenu, InDialog;
-static ULONG Ended, Efficiency, Priority;
-static ULONG Queried, Affinity;
-static DWORD_PTR ChosenMask, AppliedMask;
-static UINT Command;
-static int Calls, Dialogs;
-static BOOL Confirm, Tree, CanQuery;
-static HWND hwnd;
-static struct { struct { BOOL noEffPrompt; } st; HWND hFrame; } g_app;
-
-namespace Data
+static void
+Refresh(Change change)
 {
-    static struct
-    {
-        struct
-        {
-            ProcRow rows[2];
-            int n;
-            ProcRow& operator[](int i) { return rows[i]; }
-        } procs;
-    } g;
+    Vec<ProcRow>& rows = Data::g.procs;
 
-#include "lookup.inc"
-
-    static BOOL KillProcess(ULONG pid, BOOL tree)
+    if (change == Reorder)
     {
-        ++Calls;
-        Ended = pid;
-        Tree = tree;
-        return TRUE;
+        ProcRow first = rows[0];
+        rows[0] = rows[1];
+        rows[1] = first;
     }
-
-    static void SetEfficiency(ULONG pid, BOOL) { ++Calls; Efficiency = pid; }
-    static DWORD GetPriClass(ULONG) { return NORMAL_PRIORITY_CLASS; }
-    static BOOL SetPriClass(ULONG pid, DWORD) { ++Calls; Priority = pid; return TRUE; }
-    static BOOL GetAffinity(ULONG pid, DWORD_PTR* mask, DWORD_PTR* sysMask)
-    {
-        Queried = pid;
-        if (!CanQuery) return FALSE;
-        *mask = *sysMask = 3;
-        return TRUE;
-    }
-
-    static BOOL SetAffinity(ULONG pid, DWORD_PTR mask)
-    {
-        ++Calls;
-        Affinity = pid;
-        AppliedMask = mask;
-        return TRUE;
-    }
-
-    static void OpenFileLocation(const ProcRow&) { abort(); }
-    static void ShowFileProperties(const ProcRow&) { abort(); }
-    static void SearchOnline(const WCHAR*) { abort(); }
+    else if (change == Leave)
+        rows.RemoveAt(0);
+    else if (change == Reuse)
+        ++rows[0].createTime;
 }
 
-static ProcRow* Reset()
+extern "C" {
+
+HANDLE WINAPI OpenProcess(DWORD, BOOL, DWORD Pid) { return (HANDLE)(ULONG_PTR)Pid; }
+BOOL WINAPI CloseHandle(HANDLE) { return TRUE; }
+DWORD WINAPI GetPriorityClass(HANDLE) { return NORMAL_PRIORITY_CLASS; }
+NTSTATUS NTAPI NtSetInformationProcess(HANDLE, PROCESSINFOCLASS, PVOID, ULONG) { return STATUS_SUCCESS; }
+
+BOOL WINAPI
+TerminateProcess(HANDLE Process, UINT)
 {
-    auto& rows = Data::g.procs;
-    rows.n = 2;
-    rows[0] = rows[1] = {};
-    rows[0].pid = 100;
-    rows[0].createTime = 10;
-    rows[1].pid = 200;
-    rows[1].createTime = 20;
+    ++Calls;
+    if ((ULONG_PTR)Process == CHILD)
+        Tree = TRUE;
+    else
+        Ended = (ULONG)(ULONG_PTR)Process;
+    return TRUE;
+}
+
+BOOL WINAPI
+SetPriorityClass(HANDLE Process, DWORD Class)
+{
+    ++Calls;
+    (Class == IDLE_PRIORITY_CLASS ? Efficiency : Priority) = (ULONG)(ULONG_PTR)Process;
+    return TRUE;
+}
+
+BOOL WINAPI
+GetProcessAffinityMask(HANDLE Process, PDWORD_PTR Mask, PDWORD_PTR SystemMask)
+{
+    Queried = (ULONG)(ULONG_PTR)Process;
+    if (!CanQuery)
+        return FALSE;
+    *Mask = *SystemMask = 3;
+    return TRUE;
+}
+
+BOOL WINAPI
+SetProcessAffinityMask(HANDLE Process, DWORD_PTR Mask)
+{
+    ++Calls;
+    Affinity = (ULONG)(ULONG_PTR)Process;
+    AppliedMask = Mask;
+    return TRUE;
+}
+
+}
+
+static ProcRow*
+Reset()
+{
+    Vec<ProcRow>& rows = Data::g.procs;
+
+    rows.Clear();
+    for (int i = 1; i <= 3; ++i)
+    {
+        ProcRow* row = rows.Add();
+        row->pid = i * 100;
+        row->createTime = i * 10;
+        row->category = CAT_APP;
+    }
+    rows[2].ppid = 100;
     InMenu = InDialog = Stable;
     Ended = Efficiency = Priority = Calls = Dialogs = 0;
     Queried = Affinity = 0;
@@ -108,110 +103,31 @@ static ProcRow* Reset()
     return &rows[0];
 }
 
-static void Refresh(Change change)
+int
+main(void)
 {
-    auto& rows = Data::g.procs;
-    if (change == Reorder)
-    {
-        ProcRow first = rows[0];
-        rows[0] = rows[1];
-        rows[1] = first;
-    }
-    else if (change == Exit)
-    {
-        rows[0] = rows[1];
-        rows.n = 1;
-    }
-    else if (change == Reuse)
-        ++rows[0].createTime;
-}
-
-static UINT Menu_Show(HWND, POINT, const MItem*, int)
-{
-    Refresh(InMenu);
-    return Command;
-}
-
-static BOOL Dlg_Confirm(HWND, const ConfirmOpts&)
-{
-    ++Dialogs;
-    Refresh(InDialog);
-    return Confirm;
-}
-
-static void StringCchPrintfW(WCHAR*, size_t, const WCHAR*, ...) {}
-static void StringCchCopyW(WCHAR*, size_t, const WCHAR*) {}
-static void Settings_Save() { abort(); }
-static void Frame_UpdateCommandStates() {}
-static void Frame_SwitchToDetails(ULONG) { abort(); }
-static void DisplayName(const ProcRow&, WCHAR*, int) { abort(); }
-static ProcRow* RowProc(LPARAM data) { return reinterpret_cast<ProcRow*>(data); }
-static ProcRow* PR(LPARAM data) { return RowProc(data); }
-
-struct AffinityDlg
-{
-    ULONG pid; /* Also build the same fixture with the original Dlg_Affinity. */
-    DWORD_PTR mask, sysMask;
-    int nCpu;
-    WCHAR title[96];
-    int TitleH() { return 0; }
-    int BodyHeight() { return 0; }
-};
-
-static int S(int size) { return size; }
-
-static UINT RunDlg(AffinityDlg* dlg, HWND, int, int)
-{
-    ++Dialogs;
-    Refresh(InDialog);
-    dlg->mask = ChosenMask;
-    return Confirm ? 1 : 0;
-}
-
-#include "target.inc"
-#include "actions.inc"
-#include "affinity.inc"
-namespace Processes
-{
-#include "processes.inc"
-}
-namespace Details
-{
-#include "details.inc"
-}
-namespace Users
-{
-    static UserRow* User(LPARAM) { return NULL; }
-    inline BOOL SessionPresent(const UserRow&) { abort(); }
-    static BOOL IsExpanded(DWORD) { abort(); }
-    static void SetExpanded(DWORD, BOOL) { abort(); }
-    static void Rebuild() { abort(); }
-    static void DoDisconnect(UserRow*) { abort(); }
-    static void DoLogoff(UserRow*) { abort(); }
-#include "users.inc"
-}
-
-int main()
-{
-    const Change changes[] = { Stable, Reorder, Exit, Reuse };
+    ProcessesPage processes;
+    DetailsPage details;
+    UsersPage users;
+    const Change changes[] = { Stable, Reorder, Leave, Reuse };
     for (Change change : changes)
     {
         const int expected = change == Stable || change == Reorder;
         const auto pid = expected ? 100u : 0u;
-        void (*menus[])(LPARAM, POINT) = {Processes::TLOnContext, Details::TLOnContext, Users::TLOnContext};
-        for (auto menu : menus)
+        ITreeListOwner* menus[] = { &processes, &details, &users };
+        for (ITreeListOwner* menu : menus)
         {
             ProcRow* row = Reset();
             InMenu = change;
-            menu(reinterpret_cast<LPARAM>(row), {});
+            menu->TLOnContext(reinterpret_cast<LPARAM>(row), {});
             HOST_CHECK(Calls == expected);
             HOST_CHECK(Ended == pid && !Tree);
-            HOST_CHECK(Dialogs == (expected && menu == Details::TLOnContext));
+            HOST_CHECK(Dialogs == (expected && menu == &details));
         }
 
         ProcRow* row = Reset();
         InDialog = change;
-        Action_EndTask(hwnd, row, TRUE);
+        Action_EndTask(NULL, row, TRUE);
         HOST_CHECK(Dialogs == 1);
         HOST_CHECK(Calls == expected);
         HOST_CHECK(Ended == pid && !Tree);
@@ -219,14 +135,14 @@ int main()
         row = Reset();
         InDialog = change;
         row->flags = PF_CRITICAL;
-        Action_EndTask(hwnd, row, FALSE);
+        Action_EndTask(NULL, row, FALSE);
         HOST_CHECK(Dialogs == 1);
         HOST_CHECK(Calls == expected);
         HOST_CHECK(Ended == pid && !Tree);
 
         row = Reset();
         InDialog = change;
-        Action_ToggleEfficiency(hwnd, row);
+        Action_ToggleEfficiency(NULL, row);
         HOST_CHECK(Dialogs == 1);
         HOST_CHECK(Calls == expected);
         HOST_CHECK(Efficiency == pid);
@@ -234,15 +150,15 @@ int main()
         row = Reset();
         InDialog = change;
         Command = 2;
-        Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+        details.TLOnContext(reinterpret_cast<LPARAM>(row), {});
         HOST_CHECK(Dialogs == 1);
-        HOST_CHECK(Calls == expected);
+        HOST_CHECK(Calls == 2 * expected);
         HOST_CHECK(Ended == pid && Tree == expected);
 
         row = Reset();
         InDialog = change;
         Command = 21;
-        Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+        details.TLOnContext(reinterpret_cast<LPARAM>(row), {});
         HOST_CHECK(Dialogs == 1);
         HOST_CHECK(Calls == expected);
         HOST_CHECK(Priority == pid);
@@ -250,7 +166,7 @@ int main()
         row = Reset();
         Command = 4;
         InMenu = change;
-        Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+        details.TLOnContext(reinterpret_cast<LPARAM>(row), {});
         HOST_CHECK(Queried == pid);
         HOST_CHECK(Dialogs == expected);
         HOST_CHECK(Calls == expected);
@@ -259,7 +175,7 @@ int main()
         row = Reset();
         Command = 4;
         InDialog = change;
-        Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+        details.TLOnContext(reinterpret_cast<LPARAM>(row), {});
         HOST_CHECK(Queried == 100 && Dialogs == 1);
         HOST_CHECK(Calls == expected);
         HOST_CHECK(Affinity == pid && AppliedMask == (expected ? ChosenMask : 0));
@@ -267,7 +183,7 @@ int main()
         row = Reset();
         InDialog = change;
         Confirm = FALSE;
-        Action_EndTask(hwnd, row, TRUE);
+        Action_EndTask(NULL, row, TRUE);
         HOST_CHECK(Dialogs == 1);
         HOST_CHECK(!Calls);
     }
@@ -275,35 +191,35 @@ int main()
     ProcRow* row = Reset();
     Command = 4;
     Confirm = FALSE;
-    Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    details.TLOnContext(reinterpret_cast<LPARAM>(row), {});
     HOST_CHECK(Dialogs == 1 && !Calls);
 
     row = Reset();
     Command = 4;
     ChosenMask = 0;
-    Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    details.TLOnContext(reinterpret_cast<LPARAM>(row), {});
     HOST_CHECK(Dialogs == 1 && !Calls);
 
     row = Reset();
     Command = 4;
     CanQuery = FALSE;
-    Details::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    details.TLOnContext(reinterpret_cast<LPARAM>(row), {});
     HOST_CHECK(Queried == 100 && !Dialogs && !Calls);
 
     row = Reset();
     row->category = CAT_WINDOWS;
     InMenu = InDialog = Reorder;
-    Processes::TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    processes.TLOnContext(reinterpret_cast<LPARAM>(row), {});
     HOST_CHECK(Dialogs == 1);
     HOST_CHECK(Calls == 1);
     HOST_CHECK(Ended == 100);
 
     row = Reset();
-    Action_EndTask(hwnd, row, FALSE);
+    Action_EndTask(NULL, row, FALSE);
     HOST_CHECK(!Dialogs && Calls == 1 && Ended == 100);
     row = Reset();
     row->pid = 4;
-    Action_EndTask(hwnd, row, TRUE);
+    Action_EndTask(NULL, row, TRUE);
     HOST_CHECK(!Calls && !Dialogs);
     return HOST_CHECK_DONE();
 }

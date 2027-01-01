@@ -19,9 +19,9 @@ if(NOT "${LIBERPY_FULL_DICTIONARY}" STREQUAL "")
         message(FATAL_ERROR "Unexpected dictionary digest. See base/ctf/liberpy/DICTIONARY.md")
     endif()
     add_cd_file(FILE "${LIBERPY_FULL_DICTIONARY}" NAME_ON_CD liberpy.dat
-                DESTINATION reactos/system32 NO_CAB FOR all)
+                DESTINATION libernt/system32 NO_CAB FOR all)
     add_cd_file(FILE "${CMAKE_CURRENT_LIST_DIR}/DICTIONARY.md" NAME_ON_CD LiberPy-Dictionary.txt
-                DESTINATION reactos NO_CAB FOR all)
-    add_cd_file(FILE "${REACTOS_SOURCE_DIR}/COPYING.LIB" NAME_ON_CD LiberPy-LGPL-2.1.txt
-                DESTINATION reactos NO_CAB FOR all)
+                DESTINATION libernt NO_CAB FOR all)
+    add_cd_file(FILE "${LIBERNT_SOURCE_DIR}/COPYING.LIB" NAME_ON_CD LiberPy-LGPL-2.1.txt
+                DESTINATION libernt NO_CAB FOR all)
 endif()

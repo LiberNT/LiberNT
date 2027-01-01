@@ -3,14 +3,13 @@
  * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
  * PURPOSE:     USBEHCI declarations
  * COPYRIGHT:   Copyright 2017-2018 Vadim Galyant <vgal@rambler.ru>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#ifndef USBEHCI_H__
-#define USBEHCI_H__
+#pragma once
 
 #include <ntddk.h>
 #include <windef.h>
-#include <stdio.h>
 #include <hubbusif.h>
 #include <usbbusif.h>
 #include <usbdlib.h>
@@ -18,359 +17,489 @@
 #include "hardware.h"
 #include "tdi.h"
 
-extern USBPORT_REGISTRATION_PACKET RegPacket;
+#define EHCI_MAX_CONTROL_TRANSFER   0x10000
+#define EHCI_MAX_INTERRUPT_TRANSFER 0x10000
+#define EHCI_MAX_BULK_TRANSFER      0x400000
 
-#define EHCI_MAX_CONTROL_TRANSFER_SIZE    0x10000
-#define EHCI_MAX_INTERRUPT_TRANSFER_SIZE  0x1000
-#define EHCI_MAX_BULK_TRANSFER_SIZE       0x400000
-#define EHCI_MAX_FS_ISO_TRANSFER_SIZE     0x40000
-#define EHCI_MAX_HS_ISO_TRANSFER_SIZE     0x180000
+/* A block of the memory that the port driver gives to an endpoint: the queue head, and behind it the descriptors */
+#define EHCI_BLOCK_SIZE 0x80
 
-#define EHCI_MAX_FS_ISO_HEADER_BUFFER_SIZE  0x1000
-#define EHCI_MAX_HS_ISO_HEADER_BUFFER_SIZE  0x40000
+/* Including the one behind the last transfer. A descriptor carries 15 KB at least, at any offset and packet size */
+#define EHCI_SHORT_QUEUE_TDS 15
+#define EHCI_BULK_QUEUE_TDS  319
 
-#define EHCI_MAX_CONTROL_TD_COUNT    6
-#define EHCI_MAX_INTERRUPT_TD_COUNT  4
-#define EHCI_MAX_BULK_TD_COUNT       209
+C_ASSERT(EHCI_BULK_QUEUE_TDS > EHCI_MAX_BULK_TRANSFER / 0x3C00 + 1);
+C_ASSERT(EHCI_SHORT_QUEUE_TDS > EHCI_MAX_CONTROL_TRANSFER / 0x3C00 + 3);
 
-#define EHCI_FRAMES       32
-#define EHCI_MICROFRAMES  8
+/* The controller reads the hardware part, the rest is that of the driver */
+typedef union _EHCI_TD
+{
+    struct
+    {
+        EHCI_QUEUE_TD Hw;
+        ULONG PhysicalAddress;
+        union _EHCI_TD *Next;
+        ULONG Length;
+        USB_DEFAULT_PIPE_SETUP_PACKET SetupPacket;
+    };
+    UCHAR Block[EHCI_BLOCK_SIZE];
+} EHCI_TD, *PEHCI_TD;
 
-#define EHCI_MAX_HC_SYSTEM_ERRORS  256
+C_ASSERT(sizeof(EHCI_TD) == EHCI_BLOCK_SIZE);
 
-typedef struct _EHCI_PERIOD {
-  UCHAR Period;
-  UCHAR PeriodIdx;
-  UCHAR ScheduleMask;
-} EHCI_PERIOD, *PEHCI_PERIOD;
+typedef union _EHCI_QH
+{
+    struct
+    {
+        EHCI_QUEUE_HEAD Hw;
+        ULONG PhysicalAddress;
+        union _EHCI_QH *Next;
+        union _EHCI_QH *Previous;
+        struct _EHCI_ENDPOINT *Endpoint;
+    };
+    UCHAR Block[EHCI_BLOCK_SIZE];
+} EHCI_QH, *PEHCI_QH;
 
-/* Transfer Descriptor */
-#define EHCI_HCD_TD_FLAG_ALLOCATED 0x01
-#define EHCI_HCD_TD_FLAG_PROCESSED 0x02
-#define EHCI_HCD_TD_FLAG_DONE      0x08
-#define EHCI_HCD_TD_FLAG_ACTIVE    0x10
-#define EHCI_HCD_TD_FLAG_DUMMY     0x20
+C_ASSERT(sizeof(EHCI_QH) == EHCI_BLOCK_SIZE);
 
-struct _EHCI_HCD_QH;
-struct _EHCI_ENDPOINT;
-struct _EHCI_TRANSFER;
+/* The periodic schedule is a tree: a frame starts at one of the 32 leaves, and twice as many share every level up */
+#define EHCI_PERIODIC_LEAVES 32
+#define EHCI_PERIODIC_HEADS  (2 * EHCI_PERIODIC_LEAVES - 1)
 
-typedef struct _EHCI_HCD_TD {
-  /* Hardware*/
-  EHCI_QUEUE_TD HwTD;
-  /* Software */
-  ULONG PhysicalAddress;
-  ULONG TdFlags;
-  struct _EHCI_ENDPOINT * EhciEndpoint;
-  struct _EHCI_TRANSFER * EhciTransfer;
-  struct _EHCI_HCD_TD * NextHcdTD;
-  struct _EHCI_HCD_TD * AltNextHcdTD;
-  USB_DEFAULT_PIPE_SETUP_PACKET SetupPacket;
-  ULONG LengthThisTD;
-  LIST_ENTRY DoneLink;
-#ifdef _WIN64
-  ULONG Pad[31];
-#else
-  ULONG Pad[40];
-#endif
-} EHCI_HCD_TD, *PEHCI_HCD_TD;
-
-C_ASSERT(sizeof(EHCI_HCD_TD) == 0x100);
-
-/* Queue Head */
-#define EHCI_QH_FLAG_IN_SCHEDULE  0x01
-#define EHCI_QH_FLAG_CLOSED       0x02
-#define EHCI_QH_FLAG_STATIC       0x04
-#define EHCI_QH_FLAG_STATIC_FAST  0x08
-#define EHCI_QH_FLAG_UPDATING     0x10
-#define EHCI_QH_FLAG_NUKED        0x20
-#define EHCI_QH_FLAG_RECLAIM      0x40
-
-typedef struct _EHCI_STATIC_QH {
-  /* Hardware part */
-  EHCI_QUEUE_HEAD HwQH;
-  /* Software part */
-  ULONG QhFlags;
-  ULONG PhysicalAddress;
-  struct _EHCI_HCD_QH * PrevHead;
-#ifndef _WIN64
-  ULONG Pad2;
-#endif
-  struct _EHCI_HCD_QH * NextHead;
-#ifndef _WIN64
-  ULONG Pad3;
-#endif
-  struct _EHCI_STATIC_QH * StaticQH;
-#ifndef _WIN64
-  ULONG Pad4;
-#endif
-  ULONG Period;
-  ULONG Ordinal;
-#ifdef _WIN64
-  ULONG Pad[11];
-#else
-  ULONG Pad[13];
-#endif
-} EHCI_STATIC_QH, *PEHCI_STATIC_QH;
-
-C_ASSERT(sizeof(EHCI_STATIC_QH) == 0xA0);
-
-#define EHCI_DUMMYQH_MAX_PACKET_LENGTH  64
-
-typedef struct _EHCI_HCD_QH {
-  EHCI_STATIC_QH sqh;
-  ULONG ReclaimGeneration;
-  ULONG TransferType;
-#ifdef _WIN64
-  ULONG Pad[21];
-#else
-  ULONG Pad[22];
-#endif
-} EHCI_HCD_QH, *PEHCI_HCD_QH;
-
-C_ASSERT(sizeof(EHCI_HCD_QH) == 0x100);
-
-/* EHCI Endpoint follows USBPORT Endpoint */
-typedef struct _EHCI_ENDPOINT {
-  ULONG Reserved;
-  ULONG EndpointStatus;
-  ULONG EndpointState;
-  ULONG RequestedState;
-  USBPORT_ENDPOINT_PROPERTIES EndpointProperties;
-  PVOID DmaBufferVA;
-  ULONG DmaBufferPA;
-  PEHCI_HCD_TD FirstTD;
-  ULONG MaxTDs;
-  ULONG PendingTDs;
-  ULONG RemainTDs;
-  PEHCI_HCD_QH QH;
-  PEHCI_HCD_TD HcdHeadP;
-  PEHCI_HCD_TD HcdTailP;
-  LIST_ENTRY ListTDs;
-  const EHCI_PERIOD * PeriodTable;
-  PEHCI_STATIC_QH StaticQH;
-  ULONG NextDataToggle;
-} EHCI_ENDPOINT, *PEHCI_ENDPOINT;
-
-/* EHCI Transfer follows USBPORT Transfer */
-typedef struct _EHCI_TRANSFER {
-  ULONG Reserved;
-  PUSBPORT_TRANSFER_PARAMETERS TransferParameters;
-  ULONG USBDStatus;
-  ULONG TransferLen;
-  PEHCI_ENDPOINT EhciEndpoint;
-  ULONG PendingTDs;
-  ULONG TransferOnAsyncList;
-} EHCI_TRANSFER, *PEHCI_TRANSFER;
-
-typedef struct _EHCI_HC_RESOURCES {
-  ULONG PeriodicFrameList[EHCI_FRAME_LIST_MAX_ENTRIES]; // 4K-page aligned array
-  EHCI_STATIC_QH AsyncHead;
-  EHCI_STATIC_QH PeriodicHead[64];
-  UCHAR Padded[0x160];
-  EHCI_HCD_QH IsoDummyQH[EHCI_FRAME_LIST_MAX_ENTRIES];
+typedef struct _EHCI_HC_RESOURCES
+{
+    ULONG FrameList[EHCI_FRAME_LIST_LENGTH];
+    EHCI_QH AsyncHead;
+    EHCI_QH PeriodicHeads[EHCI_PERIODIC_HEADS];
 } EHCI_HC_RESOURCES, *PEHCI_HC_RESOURCES;
 
-#define EHCI_FLAGS_CONTROLLER_SUSPEND 0x01
-#define EHCI_FLAGS_IDLE_SUPPORT       0x20
-#define EHCI_FLAGS_INTEGRATED_TT      0x40
-#define EHCI_FLAGS_TDI_HOSTPC         0x80
+C_ASSERT(FIELD_OFFSET(EHCI_HC_RESOURCES, AsyncHead) == PAGE_SIZE);
 
-/* EHCI Extension follows USBPORT Extension */
-typedef struct _EHCI_EXTENSION {
-  ULONG Reserved;
-  ULONG Flags;
-  PHYSICAL_ADDRESS RegisterBase;
-  PEHCI_HC_CAPABILITY_REGISTERS CapabilityRegisters;
-  PEHCI_HW_REGISTERS OperationalRegs;
-  EHCI_HC_STRUCTURAL_PARAMS StructuralParameters;
-  UCHAR FrameLengthAdjustment;
-  BOOLEAN IsStarted;
-  USHORT HcSystemErrors;
-  ULONG PortRoutingControl;
-  USHORT NumberOfPorts;
-  USHORT PortPowerControl;
-  EHCI_INTERRUPT_ENABLE InterruptMask;
-  EHCI_INTERRUPT_ENABLE InterruptStatus;
-  /* Schedule */
-  PEHCI_HC_RESOURCES HcResourcesVA;
-  ULONG HcResourcesPA;
-  PEHCI_STATIC_QH AsyncHead;
-  PEHCI_STATIC_QH PeriodicHead[64];
-  PEHCI_HCD_QH IsoDummyQHListVA;
-  ULONG IsoDummyQHListPA;
-  ULONG FrameIndex;
-  ULONG FrameHighPart;
-  /* Root Hub Bits */
-  ULONG ConnectPortBits;
-  ULONG SuspendPortBits;
-  ULONG ResetPortBits;
-  ULONG FinishResetPortBits;
-  /* Cached per-port connect state (bit per port) */
-  ULONG LastConnectStatusBits;
-  /* Transfers */
-  ULONG PendingTransfers;
-  /* Lock Queue */
-  PEHCI_HCD_QH PrevQH;
-  PEHCI_HCD_QH LockQH;
-  PEHCI_HCD_QH NextQH;
-  /* Registers Copy Backup */
-  ULONG BackupPeriodiclistbase;
-  ULONG BackupAsynclistaddr;
-  ULONG BackupCtrlDSSegment;
-  ULONG BackupUSBCmd;
-  /* Serialized by USBPORT's MiniportSpinLock; no hardware-visible pointers. */
-  ULONG AsyncReclaimRequested;
-  ULONG AsyncReclaimIssued;
-  ULONG AsyncReclaimCompleted;
-  ULONG AsyncReclaimState;
-  ULONGLONG AsyncReclaimDeadline;
-  BOOLEAN AsyncReclaimRestoreEnable;
-  BOOLEAN AsyncReclaimFailed;
+/* How far the controller is with the queue heads that were taken out of the asynchronous schedule */
+typedef enum _EHCI_RECLAIM_STATE
+{
+    EhciReclaimIdle,
+    EhciReclaimWaiting,
+    EhciReclaimDoorbell,
+    EhciReclaimStopping
+} EHCI_RECLAIM_STATE;
+
+/* The hold of the port driver's miniport lock covers everything but what the interrupt service routine changes */
+typedef struct _EHCI_EXTENSION
+{
+    PEHCI_CAPABILITY_REGISTERS CapabilityRegisters;
+    PEHCI_OPERATIONAL_REGISTERS Registers;
+    PHYSICAL_ADDRESS RegisterBase;
+    ULONG Structure;
+    USHORT NumberOfPorts;
+    BOOLEAN IsStarted;
+    BOOLEAN IsSuspended;
+    BOOLEAN HasIntegratedTt;
+    BOOLEAN HasHostPc;
+    BOOLEAN StopsIdleSchedule;
+    UCHAR FrameLengthAdjustment;
+    ULONG InterruptMask;
+
+    /* The interrupt service routine */
+    volatile LONG InterruptStatus;
+    volatile LONG IsResetNeeded;
+    ULONG FrameHighPart;
+
+    /* Schedules. The enable bits of the command register that are wanted, and the queue heads in each schedule */
+    PEHCI_HC_RESOURCES Resources;
+    ULONG ResourcesPA;
+    ULONG WantedSchedules;
+    BOOLEAN IsScheduleLate;
+    ULONG AsyncEndpoints;
+    ULONG PeriodicEndpoints;
+    EHCI_RECLAIM_STATE ReclaimState;
+    ULONG ReclaimRequested;
+    ULONG ReclaimRung;
+    ULONG ReclaimDone;
+    ULONGLONG ReclaimDeadline;
+
+    /* Ports, a bit for each. Requests and callbacks change them side by side */
+    volatile LONG ConnectChanges;
+    volatile LONG ResetChanges;
+    volatile LONG SuspendChanges;
+    volatile LONG LastConnected;
+    volatile LONG PortsChirped;
+    volatile LONG PortsInReset;
+    volatile LONG PortsInResume;
+    volatile LONG PortsSuspended;
+
+    /* What EHCI_SuspendController has found and done */
+    BOOLEAN IsHaltedBySuspend;
+    ULONG PortsAtCompanion;
+    ULONG PortsToResume;
 } EHCI_EXTENSION, *PEHCI_EXTENSION;
 
-/* debug.c */
+typedef struct _EHCI_ENDPOINT EHCI_ENDPOINT, *PEHCI_ENDPOINT;
+struct _EHCI_ENDPOINT
+{
+    USBPORT_ENDPOINT_PROPERTIES Properties;
+    PEHCI_QH QH;
+    PEHCI_QH PeriodicHead;
+
+    /* The queue ends with a descriptor that is not active. The next transfer starts with it and brings a new one */
+    LIST_ENTRY Transfers;
+    PEHCI_TD EndTD;
+    PEHCI_TD FreeTDs;
+
+    ULONG State;
+    ULONG WantedState;
+    ULONG ReclaimTicket;
+    BOOLEAN IsInSchedule;
+    BOOLEAN IsHalted;
+};
+
+/* CurrentTD is the first one that is not known to be done, CompletedLength counts those before it */
+typedef struct _EHCI_TRANSFER EHCI_TRANSFER, *PEHCI_TRANSFER;
+struct _EHCI_TRANSFER
+{
+    LIST_ENTRY Link;
+    PUSBPORT_TRANSFER_PARAMETERS Parameters;
+    PEHCI_TD FirstTD;
+    PEHCI_TD CurrentTD;
+    PEHCI_TD LastTD;
+    ULONG CompletedLength;
+};
+
+extern USBPORT_REGISTRATION_PACKET EHCI_Port;
+
+FORCEINLINE
+BOOLEAN
+EHCI_IsPeriodicEndpoint(
+    _In_ PEHCI_ENDPOINT Endpoint)
+{
+    return Endpoint->Properties.TransferType == USBPORT_TRANSFER_TYPE_INTERRUPT;
+}
+
+FORCEINLINE
+BOOLEAN
+EHCI_IsControlEndpoint(
+    _In_ PEHCI_ENDPOINT Endpoint)
+{
+    return Endpoint->Properties.TransferType == USBPORT_TRANSFER_TYPE_CONTROL;
+}
+
+FORCEINLINE
+ULONG
+EHCI_ReverseBits(
+    _In_ ULONG Value,
+    _In_ ULONG Count)
+{
+    ULONG Result = 0;
+
+    while (Count--)
+    {
+        Result = (Result << 1) | (Value & 1);
+        Value >>= 1;
+    }
+
+    return Result;
+}
+
+/* A register of a controller that is gone reads as ones */
+FORCEINLINE
+BOOLEAN
+EHCI_IsPresent(
+    _In_ PEHCI_EXTENSION Extension)
+{
+    return READ_REGISTER_ULONG(&Extension->Registers->Command) != MAXULONG;
+}
+
+FORCEINLINE
 VOID
-NTAPI
-EHCI_DumpHwTD(
-  IN PEHCI_HCD_TD TD);
+EHCI_RequestSoftInterrupt(
+    _In_ PEHCI_EXTENSION Extension)
+{
+    EHCI_Port.UsbPortInvalidateController(Extension, USBPORT_INVALIDATE_CONTROLLER_SOFT_INTERRUPT);
+}
 
+#define EHCI_PORT_BIT(Port) ((LONG)(1u << ((Port) - 1)))
+
+FORCEINLINE
+PULONG
+EHCI_GetPortRegister(
+    _In_ PEHCI_EXTENSION Extension,
+    _In_ USHORT Port)
+{
+    return &Extension->Registers->PortControl[Port - 1];
+}
+
+/* Returns the value that was read. A change bit is only written back, which clears it, when it is among the set ones */
+FORCEINLINE
+ULONG
+EHCI_ChangePort(
+    _In_ PEHCI_EXTENSION Extension,
+    _In_ USHORT Port,
+    _In_ ULONG ClearBits,
+    _In_ ULONG SetBits)
+{
+    PULONG Register = EHCI_GetPortRegister(Extension, Port);
+    ULONG Value = READ_REGISTER_ULONG(Register);
+
+    if (Value != MAXULONG)
+        WRITE_REGISTER_ULONG(Register, (Value & ~(EHCI_PORT_CHANGES | ClearBits)) | SetBits);
+
+    return Value;
+}
+
+/* start.c */
 VOID
-NTAPI
-EHCI_DumpHwQH(
-  IN PEHCI_HCD_QH QH);
-
-/* roothub.c */
-MPSTATUS
-NTAPI
-EHCI_RH_ChirpRootPort(
-  IN PVOID ehciExtension,
-  IN USHORT Port);
-
-VOID
-NTAPI
-EHCI_RH_GetRootHubData(
-  IN PVOID ohciExtension,
-  IN PVOID rootHubData);
-
-MPSTATUS
-NTAPI
-EHCI_RH_GetStatus(
-  IN PVOID ohciExtension,
-  IN PUSHORT Status);
-
-MPSTATUS
-NTAPI
-EHCI_RH_GetPortStatus(
-  IN PVOID ohciExtension,
-  IN USHORT Port,
-  IN PUSB_PORT_STATUS_AND_CHANGE PortStatus);
-
-MPSTATUS
-NTAPI
-EHCI_RH_GetHubStatus(
-  IN PVOID ohciExtension,
-  IN PUSB_HUB_STATUS_AND_CHANGE HubStatus);
-
-MPSTATUS
-NTAPI
-EHCI_RH_SetFeaturePortReset(
-  IN PVOID ohciExtension,
-  IN USHORT Port);
-
-MPSTATUS
-NTAPI
-EHCI_RH_SetFeaturePortPower(
-  IN PVOID ohciExtension,
-  IN USHORT Port);
-
-MPSTATUS
-NTAPI
-EHCI_RH_SetFeaturePortEnable(
-  IN PVOID ohciExtension,
-  IN USHORT Port);
-
-MPSTATUS
-NTAPI
-EHCI_RH_SetFeaturePortSuspend(
-  IN PVOID ohciExtension,
-  IN USHORT Port);
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortEnable(
-  IN PVOID ohciExtension,
-  IN USHORT Port);
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortPower(
-  IN PVOID ohciExtension,
-  IN USHORT Port);
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortSuspend(
-  IN PVOID ohciExtension,
-  IN USHORT Port);
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortEnableChange(
-  IN PVOID ohciExtension,
-  IN USHORT Port);
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortConnectChange(
-  IN PVOID ohciExtension,
-  IN USHORT Port);
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortResetChange(
-  IN PVOID ohciExtension,
-  IN USHORT Port);
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortSuspendChange(
-  IN PVOID ohciExtension,
-  IN USHORT Port);
-
-MPSTATUS
-NTAPI
-EHCI_RH_ClearFeaturePortOvercurrentChange(
-  IN PVOID ohciExtension,
-  IN USHORT Port);
-
-VOID
-NTAPI
-EHCI_RH_DisableIrq(
-  IN PVOID ohciExtension);
+EHCI_HaltController(
+    _In_ PEHCI_EXTENSION Extension);
 
 VOID
+EHCI_RunController(
+    _Inout_ PEHCI_EXTENSION Extension);
+
+MPSTATUS
 NTAPI
-EHCI_RH_EnableIrq(
-  IN PVOID ohciExtension);
+EHCI_StartController(
+    _In_ PVOID MiniportExtension,
+    _In_ PUSBPORT_RESOURCES Resources);
 
 VOID
 NTAPI
-EHCI_TakePortControl(
-  IN PVOID EhciExtension);
+EHCI_StopController(
+    _In_ PVOID MiniportExtension,
+    _In_ BOOLEAN DisableInterrupts);
 
+VOID
+NTAPI
+EHCI_ResetController(
+    _In_ PVOID MiniportExtension);
+
+/* power.c */
+VOID
+NTAPI
+EHCI_SuspendController(
+    _In_ PVOID MiniportExtension);
+
+MPSTATUS
+NTAPI
+EHCI_ResumeController(
+    _In_ PVOID MiniportExtension);
+
+/* schedule.c */
+VOID
+EHCI_InitializeSchedule(
+    _Inout_ PEHCI_EXTENSION Extension);
+
+VOID
+EHCI_WriteScheduleRegisters(
+    _In_ PEHCI_EXTENSION Extension);
+
+VOID
+EHCI_UpdateSchedules(
+    _Inout_ PEHCI_EXTENSION Extension);
+
+/* The endpoints can be closed in any order after it, the controller must be halted */
+VOID
+EHCI_EmptySchedule(
+    _Inout_ PEHCI_EXTENSION Extension);
+
+VOID
+EHCI_InsertEndpoint(
+    _Inout_ PEHCI_EXTENSION Extension,
+    _Inout_ PEHCI_ENDPOINT Endpoint);
+
+VOID
+EHCI_RemoveEndpoint(
+    _Inout_ PEHCI_EXTENSION Extension,
+    _Inout_ PEHCI_ENDPOINT Endpoint);
+
+VOID
+EHCI_ContinueReclaim(
+    _Inout_ PEHCI_EXTENSION Extension);
+
+BOOLEAN
+EHCI_IsReclaimed(
+    _Inout_ PEHCI_EXTENSION Extension,
+    _In_ PEHCI_ENDPOINT Endpoint);
+
+/* endpoint.c */
+VOID
+NTAPI
+EHCI_QueryEndpointRequirements(
+    _In_ PVOID MiniportExtension,
+    _In_ PUSBPORT_ENDPOINT_PROPERTIES Properties,
+    _Out_ PUSBPORT_ENDPOINT_REQUIREMENTS Requirements);
+
+MPSTATUS
+NTAPI
+EHCI_OpenEndpoint(
+    _In_ PVOID MiniportExtension,
+    _In_ PUSBPORT_ENDPOINT_PROPERTIES Properties,
+    _Out_ PVOID MiniportEndpoint);
+
+MPSTATUS
+NTAPI
+EHCI_ReopenEndpoint(
+    _In_ PVOID MiniportExtension,
+    _In_ PUSBPORT_ENDPOINT_PROPERTIES Properties,
+    _Inout_ PVOID MiniportEndpoint);
+
+VOID
+NTAPI
+EHCI_CloseEndpoint(
+    _In_ PVOID MiniportExtension,
+    _Inout_ PVOID MiniportEndpoint,
+    _In_ BOOLEAN DisablePeriodic);
+
+VOID
+NTAPI
+EHCI_RebalanceEndpoint(
+    _In_ PVOID MiniportExtension,
+    _In_ PUSBPORT_ENDPOINT_PROPERTIES Properties,
+    _Inout_ PVOID MiniportEndpoint);
+
+ULONG
+NTAPI
+EHCI_GetEndpointState(
+    _In_ PVOID MiniportExtension,
+    _Inout_ PVOID MiniportEndpoint);
+
+VOID
+NTAPI
+EHCI_SetEndpointState(
+    _In_ PVOID MiniportExtension,
+    _Inout_ PVOID MiniportEndpoint,
+    _In_ ULONG State);
+
+ULONG
+NTAPI
+EHCI_GetEndpointStatus(
+    _In_ PVOID MiniportExtension,
+    _In_ PVOID MiniportEndpoint);
+
+VOID
+NTAPI
+EHCI_SetEndpointStatus(
+    _In_ PVOID MiniportExtension,
+    _Inout_ PVOID MiniportEndpoint,
+    _In_ ULONG Status);
+
+VOID
+NTAPI
+EHCI_SetEndpointDataToggle(
+    _In_ PVOID MiniportExtension,
+    _Inout_ PVOID MiniportEndpoint,
+    _In_ ULONG DataToggle);
+
+/* queue.c */
+VOID
+EHCI_InitializeQueue(
+    _Inout_ PEHCI_ENDPOINT Endpoint,
+    _In_ ULONG TdCount);
+
+VOID
+EHCI_RestartQueue(
+    _Inout_ PEHCI_ENDPOINT Endpoint);
+
+MPSTATUS
+NTAPI
+EHCI_SubmitTransfer(
+    _In_ PVOID MiniportExtension,
+    _Inout_ PVOID MiniportEndpoint,
+    _In_ PUSBPORT_TRANSFER_PARAMETERS Parameters,
+    _Out_ PVOID MiniportTransfer,
+    _In_ PUSBPORT_SCATTER_GATHER_LIST SgList);
+
+VOID
+NTAPI
+EHCI_AbortTransfer(
+    _In_ PVOID MiniportExtension,
+    _Inout_ PVOID MiniportEndpoint,
+    _Inout_ PVOID MiniportTransfer,
+    _Out_ PULONG CompletedLength);
+
+VOID
+NTAPI
+EHCI_PollEndpoint(
+    _In_ PVOID MiniportExtension,
+    _Inout_ PVOID MiniportEndpoint);
+
+/* interrupt.c */
+BOOLEAN
+NTAPI
+EHCI_InterruptService(
+    _In_ PVOID MiniportExtension);
+
+VOID
+NTAPI
+EHCI_InterruptDpc(
+    _In_ PVOID MiniportExtension,
+    _In_ BOOLEAN EnableInterrupts);
+
+VOID
+NTAPI
+EHCI_EnableInterrupts(
+    _In_ PVOID MiniportExtension);
+
+VOID
+NTAPI
+EHCI_DisableInterrupts(
+    _In_ PVOID MiniportExtension);
+
+VOID
+NTAPI
+EHCI_FlushInterrupts(
+    _In_ PVOID MiniportExtension);
+
+VOID
+NTAPI
+EHCI_InterruptNextSOF(
+    _In_ PVOID MiniportExtension);
+
+ULONG
+NTAPI
+EHCI_Get32BitFrameNumber(
+    _In_ PVOID MiniportExtension);
+
+VOID
+NTAPI
+EHCI_CheckController(
+    _In_ PVOID MiniportExtension);
+
+VOID
+NTAPI
+EHCI_PollController(
+    _In_ PVOID MiniportExtension);
+
+/* companion.c */
 BOOLEAN
 NTAPI
 EHCI_QueryCompanionPortInfo(
-  IN PVOID EhciExtension,
-  IN USHORT Port,
-  OUT PUSBPORT_COMPANION_PORT_INFO PortInfo);
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port,
+    _Out_ PUSBPORT_COMPANION_PORT_INFO PortInfo);
 
 BOOLEAN
 NTAPI
 EHCI_QueryPortAttributes(
-  IN PVOID EhciExtension,
-  IN USHORT Port,
-  OUT PULONG Attributes);
+    _In_ PVOID MiniportExtension,
+    _In_ USHORT Port,
+    _Out_ PULONG Attributes);
 
-#endif /* USBEHCI_H__ */
+VOID
+NTAPI
+EHCI_TakePortControl(
+    _In_ PVOID MiniportExtension);
+
+/* roothub.c */
+VOID
+EHCI_RegisterRootHub(
+    _Out_ PUSBPORT_REGISTRATION_PACKET Packet);
+
+/* A device that wakes up has begun to resume its port */
+VOID
+EHCI_RH_NoticeResume(
+    _Inout_ PEHCI_EXTENSION Extension);
+
+/* Finds out which devices are not for this controller, the caller waits at PASSIVE_LEVEL */
+VOID
+EHCI_RH_ChirpAllPorts(
+    _Inout_ PEHCI_EXTENSION Extension);

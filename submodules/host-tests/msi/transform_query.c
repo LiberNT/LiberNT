@@ -5,99 +5,34 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <hostcrt.h>
 
-typedef unsigned int UINT;
-typedef unsigned int DWORD;
-typedef unsigned short WCHAR;
+static void *TestMalloc(size_t Size);
 
-#define ERROR_SUCCESS 0
-#define ERROR_OUTOFMEMORY 14
-#define ERROR_MORE_DATA 234
-#define ERROR_INSTALL_TRANSFORM_FAILURE 1624
-#define MSITYPE_KEY 0x2000
-#define ARRAY_SIZE(Array) (sizeof(Array) / sizeof((Array)[0]))
-#define ERR(...) ((void)0)
-#define TRACE(...) ((void)0)
+#define malloc TestMalloc
+#include "dll/win32/msi/table.c"
+#undef malloc
+#include <hostwine.h>
 
-#define CHECK(Condition)                                                                                               \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        if (!(Condition))                                                                                              \
-        {                                                                                                              \
-            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #Condition);                                            \
-            Failures++;                                                                                                \
-        }                                                                                                              \
-    } while (0)
-
-typedef struct
-{
-    int refs;
-} MSIOBJECTHDR;
-
-typedef struct
-{
-    MSIOBJECTHDR hdr;
-    const WCHAR *fields[4];
-} MSIRECORD;
-
-typedef struct
-{
-    MSIOBJECTHDR hdr;
-} MSIQUERY;
-
-typedef struct
-{
-    int unused;
-} MSIDATABASE, MSIVIEW;
-
-struct column_info
-{
-    UINT type;
-};
-
-struct table_view
-{
-    MSIVIEW view;
-    MSIDATABASE *db;
-    struct column_info *columns;
-    UINT num_cols;
-    WCHAR name[1];
-};
-
-static int FailAt, Failures;
+static int FailAt;
 static WCHAR Captured[8192];
-static MSIRECORD Record;
+static const WCHAR *Fields[4];
+static MSIRECORD QueryRecord;
 static MSIQUERY Query;
 
-static UINT Length(const WCHAR *Text)
-{
-    UINT Count = 0;
-
-    while (Text[Count])
-        Count++;
-    return Count;
-}
-
-static int Compare(const WCHAR *Left, const WCHAR *Right)
-{
-    while (*Left && *Left == *Right)
-        Left++, Right++;
-    return *Left - *Right;
-}
-
-static void *TestMalloc(size_t Size)
+static void *
+TestMalloc(size_t Size)
 {
     return FailAt && !--FailAt ? NULL : malloc(Size);
 }
 
-static UINT MSI_RecordGetStringW(MSIRECORD *Source, UINT Field, WCHAR *Buffer, DWORD *Size)
+UINT
+MSI_RecordGetStringW(MSIRECORD *Source, UINT Field, LPWSTR Buffer, LPDWORD Size)
 {
-    const WCHAR *Text = Source->fields[Field - 1];
-    UINT Count = Length(Text), Room = *Size;
+    const WCHAR *Text = Fields[Field - 1];
+    DWORD Count = (DWORD)wcslen(Text), Room = *Size;
 
+    HOST_CHECK(Source == &QueryRecord);
     *Size = Count;
     if (!Buffer)
         return ERROR_SUCCESS;
@@ -109,47 +44,23 @@ static UINT MSI_RecordGetStringW(MSIRECORD *Source, UINT Field, WCHAR *Buffer, D
     return Count == *Size ? ERROR_SUCCESS : ERROR_MORE_DATA;
 }
 
-static UINT MSI_DatabaseOpenViewW(MSIDATABASE *Database, const WCHAR *Text, MSIQUERY **View)
+UINT
+MSI_DatabaseOpenViewW(MSIDATABASE *Database, LPCWSTR Text, MSIQUERY **View)
 {
-    (void)Database;
-    memcpy(Captured, Text, (Length(Text) + 1) * sizeof(WCHAR));
+    wcscpy(Captured, Text);
     *View = &Query;
     return ERROR_SUCCESS;
 }
 
-static UINT MSI_ViewExecute(MSIQUERY *View, MSIRECORD *Parameters)
+UINT MSI_ViewExecute(MSIQUERY *View, MSIRECORD *Parameters) { return ERROR_SUCCESS; }
+int msiobj_release(MSIOBJECTHDR *Object) { return 0; }
+
+UINT
+msi_view_get_row(MSIDATABASE *Database, MSIVIEW *View, UINT Row, MSIRECORD **Result)
 {
-    (void)View;
-    (void)Parameters;
+    *Result = &QueryRecord;
     return ERROR_SUCCESS;
 }
-
-static void msiobj_release(MSIOBJECTHDR *Object)
-{
-    (void)Object;
-}
-
-static UINT msi_view_get_row(MSIDATABASE *Database, MSIVIEW *View, UINT Row, MSIRECORD **Result)
-{
-    (void)Database;
-    (void)View;
-    (void)Row;
-    *Result = &Record;
-    return ERROR_SUCCESS;
-}
-
-static UINT TransformView_drop_table(struct table_view *View, UINT Row)
-{
-    (void)View;
-    (void)Row;
-    return ERROR_SUCCESS;
-}
-
-#define malloc TestMalloc
-#define wcslen Length
-#define wcscmp Compare
-#include "msi_transform_code.h"
-#undef malloc
 
 static WCHAR *Text(char Letter, UINT Count)
 {
@@ -164,7 +75,7 @@ static WCHAR *Text(char Letter, UINT Count)
 
 static UINT Append(WCHAR *Buffer, UINT Position, const WCHAR *Part)
 {
-    UINT Count = Length(Part);
+    UINT Count = (UINT)wcslen(Part);
 
     memcpy(Buffer + Position, Part, (Count + 1) * sizeof(WCHAR));
     return Position + Count;
@@ -172,7 +83,7 @@ static UINT Append(WCHAR *Buffer, UINT Position, const WCHAR *Part)
 
 static struct table_view *CreateView(const WCHAR *Name, struct column_info *Column)
 {
-    UINT Count = Length(Name);
+    UINT Count = (UINT)wcslen(Name);
     struct table_view *View = calloc(1, sizeof(*View) + Count * sizeof(WCHAR));
 
     memcpy(View->name, Name, Count * sizeof(WCHAR));
@@ -188,20 +99,20 @@ static void TestAddColumn(UINT NameLength, UINT ColumnLength)
     WCHAR *Name = Text('n', NameLength), *Column = Text('c', ColumnLength);
     UINT Index, Position;
 
-    Record.fields[0] = Name;
-    Record.fields[1] = L"12";
-    Record.fields[2] = Column;
-    Record.fields[3] = L"3332";
+    Fields[0] = Name;
+    Fields[1] = L"12";
+    Fields[2] = Column;
+    Fields[3] = L"3332";
     Position = Append(Expected, 0,
                       L"INSERT INTO `_TransformView` (`new`, `Table`, `Current`, `Column`, `Data`) VALUES (1, '");
     for (Index = 0; Index < 4; Index++)
     {
-        Position = Append(Expected, Position, Record.fields[Index]);
+        Position = Append(Expected, Position, Fields[Index]);
         Position = Append(Expected, Position, Index < 3 ? L"','" : L"')");
     }
     Captured[0] = 0;
-    CHECK(TransformView_add_column(View, &Record) == ERROR_SUCCESS);
-    CHECK(!Compare(Captured, Expected));
+    HOST_CHECK(TransformView_add_column(View, &QueryRecord) == ERROR_SUCCESS);
+    HOST_CHECK(!wcscmp(Captured, Expected));
     free(Name);
     free(Column);
     free(View);
@@ -210,26 +121,27 @@ static void TestAddColumn(UINT NameLength, UINT ColumnLength)
 static void TestDeleteRow(UINT KeyLength, int Fail)
 {
     static WCHAR Expected[8192];
-    struct column_info Column = {MSITYPE_KEY};
+    struct column_info Column = { .type = MSITYPE_KEY };
     struct table_view *View = CreateView(L"table", &Column);
     WCHAR *Key = Text('k', KeyLength);
     UINT Position;
 
-    Record.fields[0] = Key;
+    Fields[0] = Key;
     Position = Append(Expected, 0, L"INSERT INTO `_TransformView` ( `new`, `Table`, `Column`, `Row`) VALUES ( 1, 'table', 'DELETE', '");
     Position = Append(Expected, Position, Key);
     Append(Expected, Position, L"')");
     Captured[0] = 0;
     FailAt = Fail;
-    CHECK(TransformView_delete_row(&View->view, 0) == (Fail ? ERROR_OUTOFMEMORY : ERROR_SUCCESS));
+    HOST_CHECK(TransformView_delete_row(&View->view, 0) == (Fail ? ERROR_OUTOFMEMORY : ERROR_SUCCESS));
     FailAt = 0;
-    CHECK(Fail ? !Captured[0] : !Compare(Captured, Expected));
-    CHECK(View->num_cols == 1);
+    HOST_CHECK(Fail ? !Captured[0] : !wcscmp(Captured, Expected));
+    HOST_CHECK(View->num_cols == 1);
     free(Key);
     free(View);
 }
 
-int main(int argc, char **argv)
+int
+main(int argc, char **argv)
 {
     static const UINT Lengths[] = {1, 40, 64, 72, 73, 74, 75, 76, 77, 78, 79, 80, 150, 255, 2000};
     UINT Index;
@@ -238,7 +150,7 @@ int main(int argc, char **argv)
         return 2;
     for (Index = 0; Index < ARRAY_SIZE(Lengths); Index++)
     {
-        if (!strcmp(argv[1], "add"))
+        if (!strcmp(argv[1], "add_column"))
         {
             TestAddColumn(Lengths[Index], Lengths[Index]);
             TestAddColumn(1, Lengths[Index]);
@@ -250,7 +162,7 @@ int main(int argc, char **argv)
             TestDeleteRow(Lengths[Index], 1);
         }
     }
-    if (strcmp(argv[1], "add"))
+    if (strcmp(argv[1], "add_column"))
         TestDeleteRow(2000, 2);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }
