@@ -13,6 +13,10 @@
 static BOOL Answer;
 static DWORD MarkupFlags = EMF_CENTERED;
 static UINT Asked;
+static LPCWSTR MarkupText = L"Nothing to show here";
+static BOOL RedrawInAnswer, ResetInAnswer, PaintInAnswer, DestroyInAnswer;
+
+#define LVM_RESETEMPTYTEXT (LVM_FIRST + 84)
 
 static
 LRESULT
@@ -28,10 +32,18 @@ ParentProc(
         NMLVEMPTYMARKUP *Markup = (NMLVEMPTYMARKUP *)lParam;
 
         Asked++;
+        if (RedrawInAnswer)
+            InvalidateRect(Markup->hdr.hwndFrom, NULL, TRUE);
+        if (ResetInAnswer)
+            SendMessageW(Markup->hdr.hwndFrom, LVM_RESETEMPTYTEXT, 0, 0);
+        if (PaintInAnswer && Asked < 5)
+            UpdateWindow(Markup->hdr.hwndFrom);
+        if (DestroyInAnswer)
+            DestroyWindow(Markup->hdr.hwndFrom);
         if (!Answer)
             return FALSE;
         Markup->dwFlags = MarkupFlags;
-        lstrcpynW(Markup->szMarkup, L"Nothing to show here", ARRAYSIZE(Markup->szMarkup));
+        lstrcpynW(Markup->szMarkup, MarkupText, ARRAYSIZE(Markup->szMarkup));
         return TRUE;
     }
     return DefWindowProcW(Window, Message, wParam, lParam);
@@ -145,6 +157,139 @@ CheckMarkupPosition(
     DestroyWindow(List);
 }
 
+static
+UINT
+CountPaints(
+    _In_ HWND List)
+{
+    UINT Paints = 0;
+
+    while (Paints < 10 && GetUpdateRect(List, NULL, FALSE))
+    {
+        UpdateWindow(List);
+        Paints++;
+    }
+    return Paints;
+}
+
+static
+void
+CheckKeptMarkup(
+    _In_ HWND Parent,
+    _In_ DWORD ExStyle)
+{
+    LVITEMW Item = { LVIF_TEXT, 0, 0, 0, 0, (LPWSTR)L"item" };
+    INK First, Ink;
+    UINT Paints;
+    HWND List;
+
+    winetest_push_context("Extended style %#lx", ExStyle);
+    MarkupFlags = EMF_CENTERED;
+    MarkupText = L"Hi";
+    Answer = TRUE;
+    List = CreateEmptyList(Parent);
+    if (!List)
+    {
+        winetest_pop_context();
+        return;
+    }
+    SendMessageW(List, LVM_SETEXTENDEDLISTVIEWSTYLE, ExStyle, ExStyle);
+
+    Asked = 0;
+    RedrawInAnswer = TRUE;
+    Paints = CountPaints(List);
+    RedrawInAnswer = FALSE;
+    ok(Asked == 1, "The list asked %u times while its parent redrew it\n", Asked);
+    ok(Paints == 2, "The list painted %u times\n", Paints);
+    First = ListInk(List, TRUE);
+    ok(First.Count > 0, "The list did not draw the markup\n");
+
+    Asked = 0;
+    MarkupText = L"A much longer message";
+    InvalidateRect(List, NULL, TRUE);
+    UpdateWindow(List);
+    Ink = ListInk(List, TRUE);
+    ok(Asked == 0, "A redraw asked %u times\n", Asked);
+    ok(Ink.Left == First.Left && Ink.Right == First.Right, "The markup moved from %ld-%ld to %ld-%ld\n",
+       First.Left, First.Right, Ink.Left, Ink.Right);
+
+    SetWindowPos(List, NULL, 0, 0, 280, 180, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    UpdateWindow(List);
+    SetWindowPos(List, NULL, 0, 0, 300, 200, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    UpdateWindow(List);
+    ok(Asked == 0, "Resizing the list asked %u times\n", Asked);
+
+    SendMessageW(List, LVM_INSERTITEMW, 0, (LPARAM)&Item);
+    UpdateWindow(List);
+    SendMessageW(List, LVM_DELETEALLITEMS, 0, 0);
+    UpdateWindow(List);
+    Ink = ListInk(List, TRUE);
+    ok(Asked == 0, "Emptying the list asked %u times\n", Asked);
+    ok(Ink.Left == First.Left && Ink.Right == First.Right, "The markup moved from %ld-%ld to %ld-%ld\n",
+       First.Left, First.Right, Ink.Left, Ink.Right);
+
+    ok(SendMessageW(List, LVM_RESETEMPTYTEXT, 0, 0) == TRUE, "LVM_RESETEMPTYTEXT failed\n");
+    ok(GetUpdateRect(List, NULL, FALSE), "The reset did not invalidate an empty list\n");
+    UpdateWindow(List);
+    Ink = ListInk(List, TRUE);
+    ok(Asked == 1, "The list asked %u times after the reset\n", Asked);
+    ok(Ink.Right - Ink.Left > First.Right - First.Left, "The new markup spans %ld-%ld, the old one %ld-%ld\n",
+       Ink.Left, Ink.Right, First.Left, First.Right);
+
+    Asked = 0;
+    Answer = FALSE;
+    SendMessageW(List, LVM_RESETEMPTYTEXT, 0, 0);
+    Ink = ListInk(List, TRUE);
+    ok(Asked == 1, "The list asked %u times after the second reset\n", Asked);
+    ok(Ink.Count == 0, "Refused markup left %ld pixels\n", Ink.Count);
+    Answer = TRUE;
+    InvalidateRect(List, NULL, TRUE);
+    UpdateWindow(List);
+    Ink = ListInk(List, TRUE);
+    ok(Asked == 1, "The list asked %u times after a refusal\n", Asked);
+    ok(Ink.Count == 0, "Refused markup drew %ld pixels\n", Ink.Count);
+
+    SendMessageW(List, LVM_INSERTITEMW, 0, (LPARAM)&Item);
+    UpdateWindow(List);
+    ok(SendMessageW(List, LVM_RESETEMPTYTEXT, 0, 0) == TRUE, "LVM_RESETEMPTYTEXT failed with an item\n");
+    ok(!GetUpdateRect(List, NULL, FALSE), "The reset invalidated a list with an item\n");
+    Asked = 0;
+    SendMessageW(List, LVM_DELETEALLITEMS, 0, 0);
+    UpdateWindow(List);
+    Ink = ListInk(List, TRUE);
+    ok(Asked == 1, "The emptied list asked %u times\n", Asked);
+    ok(Ink.Count > 0, "The emptied list did not draw the markup\n");
+
+    Asked = 0;
+    SendMessageW(List, LVM_RESETEMPTYTEXT, 0, 0);
+    ResetInAnswer = TRUE;
+    Paints = CountPaints(List);
+    ResetInAnswer = FALSE;
+    ok(Asked == 1, "The list asked %u times with a reset in the answer\n", Asked);
+    ok(Paints == 2, "The list painted %u times with a reset in the answer\n", Paints);
+
+    Asked = 0;
+    SendMessageW(List, LVM_RESETEMPTYTEXT, 0, 0);
+    ResetInAnswer = PaintInAnswer = TRUE;
+    UpdateWindow(List);
+    ResetInAnswer = PaintInAnswer = FALSE;
+    ok(Asked == 1, "The list asked %u times with a reset and a paint in the answer\n", Asked);
+    DestroyWindow(List);
+
+    List = CreateEmptyList(Parent);
+    if (List)
+    {
+        SendMessageW(List, LVM_SETEXTENDEDLISTVIEWSTYLE, ExStyle, ExStyle);
+        Asked = 0;
+        DestroyInAnswer = TRUE;
+        UpdateWindow(List);
+        DestroyInAnswer = FALSE;
+        ok(Asked == 1, "The destroyed list asked %u times\n", Asked);
+        ok(!IsWindow(List), "The list is still there\n");
+    }
+    winetest_pop_context();
+}
+
 START_TEST(ListViewEmptyMarkup)
 {
     INITCOMMONCONTROLSEX Init = { sizeof(Init), ICC_LISTVIEW_CLASSES };
@@ -158,7 +303,7 @@ START_TEST(ListViewEmptyMarkup)
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = L"ListViewEmptyMarkupParent";
     RegisterClassW(&Class);
-    Parent = CreateWindowExW(0, Class.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 400, 300, NULL, NULL,
+    Parent = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 400, 300, NULL, NULL,
                              Class.hInstance, NULL);
     ok(Parent != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
     if (Parent == NULL)
@@ -201,6 +346,8 @@ START_TEST(ListViewEmptyMarkup)
     Answer = TRUE;
     CheckMarkupPosition(Parent, EMF_CENTERED, 40);
     CheckMarkupPosition(Parent, 0, 0);
+    CheckKeptMarkup(Parent, 0);
+    CheckKeptMarkup(Parent, LVS_EX_DOUBLEBUFFER);
     DestroyWindow(Parent);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
