@@ -29,6 +29,7 @@ typedef struct _FIXTURE_CHILD
 {
     FIXTURE_COMMON Common;
     ULONG Index;
+    volatile LONG Queries;
     BOOLEAN Present;
     BOOLEAN Deleted;
 } FIXTURE_CHILD, *PFIXTURE_CHILD;
@@ -129,6 +130,7 @@ static NTSTATUS FixtureChildBusRelations(PFIXTURE_CHILD Child, PIRP Irp)
     LONG Order = InterlockedIncrement(&Bus->Enumerations);
 
     FixtureRecord(Bus, Child->Index ? L"Child1Enumerated" : L"Child0Enumerated", 1);
+    FixtureRecord(Bus, Child->Index ? L"Child1Queries" : L"Child0Queries", InterlockedIncrement(&Child->Queries));
     if (Order != 1)
         return FixtureComplete(Irp, Irp->IoStatus.Status);
 

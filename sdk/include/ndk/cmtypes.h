@@ -481,6 +481,9 @@ typedef struct _PLUGPLAY_EVENT_BLOCK
 //
 
 // PlugPlayControlEnumerateDevice (0x00)
+/* LiberNT private, Windows 11 does not implement this control class: the started devices below the device are enumerated too */
+#define PLUGPLAY_ENUMERATE_SUBTREE 0x00000001
+
 typedef struct _PLUGPLAY_CONTROL_ENUMERATE_DEVICE_DATA
 {
     UNICODE_STRING DeviceInstance;

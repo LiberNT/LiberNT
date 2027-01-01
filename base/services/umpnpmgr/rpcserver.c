@@ -3771,7 +3771,7 @@ ReenumerateDeviceInstanceNow(
 
     RtlInitUnicodeString(&EnumerateDeviceData.DeviceInstance,
                          pszDeviceInstance);
-    EnumerateDeviceData.Flags = 0;
+    EnumerateDeviceData.Flags = PLUGPLAY_ENUMERATE_SUBTREE;
 
     Status = NtPlugPlayControl(PlugPlayControlEnumerateDevice,
                                &EnumerateDeviceData,
