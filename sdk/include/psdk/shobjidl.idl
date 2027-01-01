@@ -4588,6 +4588,62 @@ interface IApplicationAssociationRegistration : IUnknown
 }
 
 [
+    uuid(226C537B-1E76-4D9E-A760-33DB29922F18),
+    object
+]
+interface IFrameworkInputPaneHandler : IUnknown
+{
+    HRESULT Showing(
+        [in] RECT *prcInputPaneScreenLocation,
+        [in] BOOL fEnsureFocusedElementInView);
+
+    HRESULT Hiding(
+        [in] BOOL fEnsureFocusedElementInView);
+}
+
+[
+    uuid(5752238B-24F0-495A-82F1-2FD593056796),
+    object
+]
+interface IFrameworkInputPane : IUnknown
+{
+    HRESULT Advise(
+        [in] IUnknown *pWindow,
+        [in] IFrameworkInputPaneHandler *pHandler,
+        [out] DWORD *pdwCookie);
+
+    HRESULT AdviseWithHWND(
+        [in] HWND hwnd,
+        [in] IFrameworkInputPaneHandler *pHandler,
+        [out] DWORD *pdwCookie);
+
+    HRESULT Unadvise(
+        [in] DWORD dwCookie);
+
+    HRESULT Location(
+        [out] RECT *prcInputPaneScreenLocation);
+}
+
+[
+    uuid(A5CD92FF-29BE-454C-8D04-D82879FB3F1B),
+    object
+]
+interface IVirtualDesktopManager : IUnknown
+{
+    HRESULT IsWindowOnCurrentVirtualDesktop(
+        [in] HWND topLevelWindow,
+        [out] BOOL *onCurrentDesktop);
+
+    HRESULT GetWindowDesktopId(
+        [in] HWND topLevelWindow,
+        [out] GUID *desktopId);
+
+    HRESULT MoveWindowToDesktop(
+        [in] HWND topLevelWindow,
+        [in] REFGUID desktopId);
+}
+
+[
     uuid(B92B56A9-8B55-4E14-9A89-0199BBB6F93B),
     object
 ]
@@ -5116,6 +5172,22 @@ library ShellObjects
     coclass DesktopWallpaper
     {
         interface IDesktopWallpaper;
+    }
+
+    [
+        uuid(D5120AA3-46BA-44C5-822D-CA8092C1FC72)
+    ]
+    coclass FrameworkInputPane
+    {
+        interface IFrameworkInputPane;
+    }
+
+    [
+        uuid(AA509086-5CA9-4C25-8F95-589D3C07B48A)
+    ]
+    coclass VirtualDesktopManager
+    {
+        interface IVirtualDesktopManager;
     }
 
 #ifdef __LIBERNT__
@@ -6240,8 +6312,6 @@ cpp_quote("typedef struct TrayBandSiteService TrayBandSiteService;")
 cpp_quote("")
 cpp_quote("typedef struct TrayDeskBand TrayDeskBand;")
 cpp_quote("")
-cpp_quote("typedef struct VirtualDesktopManager VirtualDesktopManager;")
-cpp_quote("")
 cpp_quote("typedef struct WebWizardHost WebWizardHost;")
 cpp_quote("")
 cpp_quote("#ifdef __cplusplus")
@@ -6747,8 +6817,6 @@ cpp_quote("")
 cpp_quote("typedef struct TrayBandSiteService TrayBandSiteService;")
 cpp_quote("")
 cpp_quote("typedef struct TrayDeskBand TrayDeskBand;")
-cpp_quote("")
-cpp_quote("typedef struct VirtualDesktopManager VirtualDesktopManager;")
 cpp_quote("")
 cpp_quote("typedef struct WebWizardHost WebWizardHost;")
 cpp_quote("")
