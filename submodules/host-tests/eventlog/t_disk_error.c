@@ -113,6 +113,10 @@ static void Deliver(unsigned Count)
 
 int main(void)
 {
+    static const NTSTATUS OtherFailures[] = { STATUS_LOG_FILE_FULL, STATUS_NO_MEMORY, STATUS_ACCESS_DENIED,
+                                              STATUS_INVALID_PARAMETER };
+    unsigned Index;
+
     Case = "working disk";
     Clock = 5000;
     DiskStatus = STATUS_SUCCESS;
@@ -147,14 +151,17 @@ int main(void)
     CHECK(Writes == 4);
     CHECK(Written == 4);
 
-    Case = "full log";
-    DiskStatus = STATUS_LOG_FILE_FULL;
+    Case = "failure without a disk error";
     DiskReports = FALSE;
-    Deliver(2);
-    CHECK(Writes == 2);
-    DiskStatus = STATUS_SUCCESS;
-    Deliver(1);
-    CHECK(Written == 1);
+    for (Index = 0; Index < sizeof(OtherFailures) / sizeof(OtherFailures[0]); Index++)
+    {
+        DiskStatus = OtherFailures[Index];
+        Deliver(2);
+        CHECK(Writes == 2);
+        DiskStatus = STATUS_SUCCESS;
+        Deliver(1);
+        CHECK(Written == 1);
+    }
 
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;

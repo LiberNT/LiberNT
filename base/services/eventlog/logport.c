@@ -182,6 +182,18 @@ ParseIoErrorMessage(
     return TRUE;
 }
 
+/* The other failures of LogfWriteRecord come from the log itself and report no I/O error */
+static BOOLEAN
+IsFileFailure(
+    _In_ NTSTATUS Status)
+{
+    return !NT_SUCCESS(Status) &&
+           Status != STATUS_LOG_FILE_FULL &&
+           Status != STATUS_NO_MEMORY &&
+           Status != STATUS_ACCESS_DENIED &&
+           Status != STATUS_INVALID_PARAMETER;
+}
+
 NTSTATUS ProcessPortMessage(VOID)
 {
     NTSTATUS Status;
@@ -328,7 +340,7 @@ NTSTATUS ProcessPortMessage(VOID)
                 {
                     DPRINT1("ERROR writing to event log `%S' (Status 0x%08lx)\n",
                             SystemLog->LogName, Status);
-                    if (Status != STATUS_LOG_FILE_FULL)
+                    if (IsFileFailure(Status))
                         WriteRetryTime = GetTickCount64() + WRITE_RETRY_DELAY;
                 }
             }
