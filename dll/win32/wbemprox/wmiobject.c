@@ -293,6 +293,13 @@ WmiCopyVariant(VARIANT *Destination, const VARIANT *Source)
             return S_OK;
         }
     }
+    if (V_VT(Source) == VT_BSTR && V_BSTR(Source))
+    {
+        if (!(V_BSTR(Destination) = SysAllocString(V_BSTR(Source))))
+            return WBEM_E_OUT_OF_MEMORY;
+        V_VT(Destination) = VT_BSTR;
+        return S_OK;
+    }
     return VariantCopy(Destination, (VARIANT *)Source);
 }
 
