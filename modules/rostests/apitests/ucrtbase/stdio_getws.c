@@ -64,6 +64,7 @@ START_TEST(stdio_getws)
             Terminated1 = WideTerminated(Buffer, ARRAYSIZE(Buffer));
             if (Terminated1)
                 wcscpy(First, Buffer);
+            memset(Buffer, 'x', sizeof(Buffer));
             errno = 7;
             Result2 = p_getws(Buffer);
             Error2 = errno;

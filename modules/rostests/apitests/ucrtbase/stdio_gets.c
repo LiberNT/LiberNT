@@ -51,6 +51,7 @@ START_TEST(stdio_gets)
             Terminated1 = NarrowTerminated(Buffer, sizeof(Buffer));
             if (Terminated1)
                 strcpy(First, Buffer);
+            memset(Buffer, 'x', sizeof(Buffer));
             errno = 7;
             Result2 = p_gets(Buffer);
             Error2 = errno;
