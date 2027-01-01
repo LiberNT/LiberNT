@@ -61,6 +61,21 @@ static BOOLEAN Signalled(VOID)
     return (TimerControl & (TIMER_ENABLE | TIMER_IMASK)) == TIMER_ENABLE;
 }
 
+ULONG NTAPI HalpArm64TranslateGsiToIntId(ULONG Gsi, PUCHAR Polarity, PUCHAR TriggerMode)
+{
+    *Polarity = *TriggerMode = 0;
+    return Gsi;
+}
+
+static KIRQL VectorIrql(ULONG IntId)
+{
+    KAFFINITY Affinity;
+    KIRQL Irql;
+
+    HOST_CHECK(HalpGetRootInterruptVector(IntId, IntId, &Irql, &Affinity) == IntId && Affinity == 1);
+    return Irql;
+}
+
 static BOOLEAN Take(ULONG IntId)
 {
     KIRQL OldIrql;
@@ -135,6 +150,9 @@ int main(void)
     /* The firmware may give the virtual timer another PPI, and INTID 27 is then something else */
     HalpArm64GtdtInfo.Present = TRUE;
     HalpArm64GtdtInfo.VirtualTimerInterrupt = 20;
+    HOST_CHECK(VectorIrql(20) == CLOCK_LEVEL);
+    HOST_CHECK(VectorIrql(VIRTUAL_TIMER) == CLOCK_LEVEL - 1);
+    HOST_CHECK(VectorIrql(PHYSICAL_TIMER) == CLOCK_LEVEL);
     HalDisableSystemInterrupt(VIRTUAL_TIMER, CLOCK_LEVEL);
     HOST_CHECK(TimerAccesses == 0);
     TimerControl = TIMER_ENABLE;
@@ -146,6 +164,9 @@ int main(void)
     HOST_CHECK(Signalled());
     HOST_CHECK(DisabledAgain(20) == 1u << 20 && DisabledAgain(VIRTUAL_TIMER) == 0);
     RtlZeroMemory(&HalpArm64GtdtInfo, sizeof(HalpArm64GtdtInfo));
+    HOST_CHECK(VectorIrql(20) == CLOCK_LEVEL - 1);
+    HOST_CHECK(VectorIrql(VIRTUAL_TIMER) == CLOCK_LEVEL);
+    HOST_CHECK(VectorIrql(PHYSICAL_TIMER) == CLOCK_LEVEL);
     TimerAccesses = 0;
 
     HOST_CHECK(DisabledAgain(VIRTUAL_TIMER) == 1u << VIRTUAL_TIMER);
