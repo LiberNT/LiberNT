@@ -261,7 +261,7 @@ WriteTicket(PRINT_BUFFER *Out, const char *Paper, unsigned int StripHeight)
 
 /* Every source pixel becomes two equal samples, so each run can use repeat mode. */
 static unsigned int
-EncodeRle(RASTER_JOB *Job, unsigned int Width, unsigned int Lines, int *White)
+EncodeRle(RASTER_JOB *Job, unsigned int Lines, int *White)
 {
     unsigned int X, Y, Repeat, Run, Length = 0;
     *White = 1;
@@ -269,9 +269,9 @@ EncodeRle(RASTER_JOB *Job, unsigned int Width, unsigned int Lines, int *White)
     {
         const unsigned char *Row = Job->Pixels + (size_t)(Y * Job->Width);
         unsigned int Start = Length;
-        for (X = 0; X < Width; X += Run)
+        for (X = 0; X < Job->Width; X += Run)
         {
-            for (Run = 1; Run < 64 && X + Run < Width && Row[X] == Row[X + Run]; ++Run)
+            for (Run = 1; Run < 64 && X + Run < Job->Width && Row[X] == Row[X + Run]; ++Run)
                 ;
             if (Row[X] != 255)
                 *White = 0;
@@ -291,14 +291,14 @@ WriteTicketPage(RASTER_JOB *Job, PRINT_BUFFER *Out, unsigned int StripHeight)
 {
     const char *Name = PaperName(Job->Width, Job->Height);
     unsigned int Page = Job->Objects, I, Lines, Bytes;
-    unsigned int W = (Job->Width * 24 + 50) / 100, H = (Job->Height * 24 + 50) / 100;
-    unsigned int Width = W * 25 / 3;
+    unsigned int W = Job->Width * 24, H = Job->Height * 24;
+    unsigned int Width = Job->Width * 2;
     unsigned int Rows = StripHeight / 2;
     unsigned int Strips = (Job->Height + Rows - 1) / Rows;
     PRINT_BUFFER Commands = {0};
     int White, Ok = 0;
 
-    if (!Name || Width > Job->Width * 2 || Width % 2)
+    if (!Name)
         return 0;
     if (!Job->Count)
     {
@@ -324,8 +324,9 @@ WriteTicketPage(RASTER_JOB *Job, PRINT_BUFFER *Out, unsigned int StripHeight)
                        Width, Lines * 2, 2 * (Job->Height - I * Rows - Lines), I))
             goto Done;
     }
-    if (!WriteText(Out, ">>\n>>\n/MediaBox [ 0 0 %u %u ]\n/Contents [ %u 0 R ]\n>>\nendobj\n",
-                   W, H, Page + 1) || !BeginObject(Job, Out, Page + 1) ||
+    if (!WriteText(Out, ">>\n>>\n/MediaBox [ 0 0 %u.%02u %u.%02u ]\n/Contents [ %u 0 R ]\n>>\nendobj\n",
+                   W / 100, W % 100, H / 100, H % 100, Page + 1) ||
+        !BeginObject(Job, Out, Page + 1) ||
         !WriteText(Out, "<<\n/Length %u\n>>\nstream\n", (unsigned int)Commands.Length) ||
         !PrintAppend(Out, Commands.Data, Commands.Length) || !WriteText(Out, "endstream\nendobj\n"))
         goto Done;
@@ -336,7 +337,7 @@ WriteTicketPage(RASTER_JOB *Job, PRINT_BUFFER *Out, unsigned int StripHeight)
             Lines = Rows;
         if (!DecodeStrip(Job, Lines))
             goto Done;
-        Bytes = EncodeRle(Job, Width / 2, Lines, &White);
+        Bytes = EncodeRle(Job, Lines, &White);
         if (!BeginObject(Job, Out, Page + 2 + I * 2) ||
             !WriteText(Out, "<<\n/Width %u\n/ColorSpace /DeviceGray\n/Height %u\n"
                        "/Filter /RunLengthDecode\n/Subtype /Image\n/Length %u\n"
