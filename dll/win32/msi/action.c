@@ -709,7 +709,11 @@ static UINT ITERATE_CreateFolders(MSIRECORD *row, LPVOID param)
     TRACE("folder is %s\n", debugstr_w(full_path));
 
     folder = msi_get_loaded_folder( package, dir );
+#ifdef __LIBERNT__
+    if (folder->State == FOLDER_STATE_UNINITIALIZED) msi_create_folder( package, full_path, TRUE );
+#else
     if (folder->State == FOLDER_STATE_UNINITIALIZED) msi_create_full_path( package, full_path );
+#endif
     folder->State = FOLDER_STATE_CREATED;
 
     return ERROR_SUCCESS;
@@ -732,6 +736,7 @@ static UINT ACTION_CreateFolders(MSIPACKAGE *package)
     return rc;
 }
 
+#ifndef __LIBERNT__
 static void remove_persistent_folder( MSIFOLDER *folder )
 {
     FolderList *fl;
@@ -745,13 +750,16 @@ static void remove_persistent_folder( MSIFOLDER *folder )
         if (RemoveDirectoryW( folder->ResolvedTarget )) folder->State = FOLDER_STATE_REMOVED;
     }
 }
+#endif
 
 static UINT ITERATE_RemoveFolders( MSIRECORD *row, LPVOID param )
 {
     MSIPACKAGE *package = param;
     LPCWSTR dir, component, full_path;
     MSIRECORD *uirow;
+#ifndef __LIBERNT__
     MSIFOLDER *folder;
+#endif
     MSICOMPONENT *comp;
 
     component = MSI_RecordGetString(row, 2);
@@ -789,8 +797,12 @@ static UINT ITERATE_RemoveFolders( MSIRECORD *row, LPVOID param )
     MSI_ProcessMessage(package, INSTALLMESSAGE_ACTIONDATA, uirow);
     msiobj_release( &uirow->hdr );
 
+#ifdef __LIBERNT__
+    msi_remove_folder( package, full_path, TRUE );
+#else
     folder = msi_get_loaded_folder( package, dir );
     remove_persistent_folder( folder );
+#endif
     return ERROR_SUCCESS;
 }
 
@@ -3936,7 +3948,11 @@ static WCHAR *get_link_file( MSIPACKAGE *package, MSIRECORD *row )
         return NULL;
     }
     /* may be needed because of a bug somewhere else */
+#ifdef __LIBERNT__
+    msi_create_folder( package, link_folder, FALSE );
+#else
     msi_create_full_path( package, link_folder );
+#endif
 
     filename = msi_dup_record_field( row, 3 );
     if (!filename) return NULL;
@@ -4140,6 +4156,9 @@ static UINT ITERATE_RemoveShortcuts( MSIRECORD *row, LPVOID param )
     TRACE("Removing shortcut file %s\n", debugstr_w( link_file ));
     if (!msi_delete_file( package, link_file )) WARN( "failed to remove shortcut file %lu\n", GetLastError() );
     free( link_file );
+#ifdef __LIBERNT__
+    msi_remove_folder( package, msi_get_target_folder( package, MSI_RecordGetString( row, 2 ) ), FALSE );
+#endif
 
     return ERROR_SUCCESS;
 }

@@ -3,6 +3,7 @@
 
 extern void func_basicui(void);
 extern void func_columnsize(void);
+extern void func_createdfolder(void);
 extern void func_database(void);
 extern void func_estimatedsize(void);
 extern void func_exeaction(void);
@@ -24,6 +25,7 @@ const struct test winetest_testlist[] =
 {
     { "basicui", func_basicui },
     { "columnsize", func_columnsize },
+    { "createdfolder", func_createdfolder },
     { "database", func_database },
     { "estimatedsize", func_estimatedsize },
     { "exeaction", func_exeaction },
