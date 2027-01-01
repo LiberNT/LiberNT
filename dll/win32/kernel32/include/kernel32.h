@@ -161,13 +161,13 @@ BasepInheritDllDirectory(VOID);
 
 LPWSTR
 WINAPI
-    BaseComputeProcessDllPath(
+BaseComputeProcessDllPath(
     _In_opt_ LPWSTR FullPath,
     _In_opt_ PVOID Environment);
 
 LPWSTR
 WINAPI
-    BaseComputeProcessExePath(
+BaseComputeProcessExePath(
     _In_opt_ LPWSTR FullPath);
 
 NTSTATUS
@@ -196,13 +196,13 @@ BasepBuildShimData(
 
 VOID
 WINAPI
-    BasepFreeAppCompatData(
+BasepFreeAppCompatData(
     _In_opt_ PVOID ShimData,
     _In_opt_ PVOID SxsData);
 
 NTSTATUS
 WINAPI
-    BasepCheckWinSaferRestrictions(
+BasepCheckWinSaferRestrictions(
     _In_opt_ HANDLE UserToken,
     _In_ PWSTR ApplicationName,
     _In_opt_ HANDLE FileHandle,

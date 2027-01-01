@@ -169,7 +169,7 @@ RXactpCommit(
 
 NTSTATUS
 NTAPI
-    RtlStartRXact(
+RtlStartRXact(
     _Inout_ PRXACT_CONTEXT Context)
 {
     PRXACT_LOG Log;
@@ -191,7 +191,7 @@ NTAPI
 
 NTSTATUS
 NTAPI
-    RtlAbortRXact(
+RtlAbortRXact(
     _Inout_ PRXACT_CONTEXT Context)
 {
     if (Context->Log == NULL)
@@ -249,7 +249,7 @@ RXactpAppend(
 
 NTSTATUS
 NTAPI
-    RtlAddAttributeActionToRXact(
+RtlAddAttributeActionToRXact(
     _Inout_ PRXACT_CONTEXT Context,
     _In_ ULONG Operation,
     _In_ PUNICODE_STRING SubKeyName,
@@ -304,7 +304,7 @@ NTAPI
 
 NTSTATUS
 NTAPI
-    RtlAddActionToRXact(
+RtlAddActionToRXact(
     _Inout_ PRXACT_CONTEXT Context,
     _In_ ULONG Operation,
     _In_ PUNICODE_STRING SubKeyName,
@@ -354,7 +354,7 @@ RXactpApply(
 
 NTSTATUS
 NTAPI
-    RtlApplyRXactNoFlush(
+RtlApplyRXactNoFlush(
     _Inout_ PRXACT_CONTEXT Context)
 {
     return RXactpApply(Context, FALSE);

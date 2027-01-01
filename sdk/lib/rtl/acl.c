@@ -707,7 +707,7 @@ RtlQueryInformationAcl(
             return STATUS_SUCCESS;
 
         default:
-        return STATUS_INVALID_INFO_CLASS;
+            return STATUS_INVALID_INFO_CLASS;
     }
 }
 

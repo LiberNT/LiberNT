@@ -551,7 +551,7 @@ Exit:
 
 NTSTATUS
 NTAPI
-    RtlGetFullPathName_UEx(
+RtlGetFullPathName_UEx(
     _In_ PCWSTR FileName,
     _In_ ULONG BufferLength,
     _Out_writes_bytes_(BufferLength) PWSTR Buffer,
@@ -593,9 +593,9 @@ NTAPI
 
 ULONG
 NTAPI
-    RtlGetFullPathName_U(
-        _In_ PCWSTR FileName,
-        _In_ ULONG Size,
+RtlGetFullPathName_U(
+    _In_ PCWSTR FileName,
+    _In_ ULONG Size,
     _Out_writes_bytes_(Size) PWSTR Buffer,
     _Out_opt_ PWSTR *ShortName)
 {
@@ -857,8 +857,8 @@ RtlReleaseRelativeName(
 
 ULONG
 NTAPI
-    RtlGetCurrentDirectory_U(
-        _In_ ULONG MaximumLength,
+RtlGetCurrentDirectory_U(
+    _In_ ULONG MaximumLength,
     _Out_writes_bytes_opt_(MaximumLength) PWSTR Buffer)
 {
     PUNICODE_STRING Current;

@@ -270,8 +270,8 @@ RtlpKeepPrivilege(
 
 NTSTATUS
 NTAPI
-    RtlRemovePrivileges(
-        _In_ HANDLE TokenHandle,
+RtlRemovePrivileges(
+    _In_ HANDLE TokenHandle,
     _In_reads_opt_(PrivilegeCount) PULONG PrivilegesToKeep,
     _In_ ULONG PrivilegeCount)
 {

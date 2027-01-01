@@ -129,7 +129,7 @@ GetTapeParameters(HANDLE hDevice, DWORD dwOperation, LPDWORD lpdwSize, LPVOID lp
             break;
 
         default:
-        return ERROR_INVALID_FUNCTION;
+            return ERROR_INVALID_FUNCTION;
     }
 
     if (*lpdwSize < Length)
@@ -155,6 +155,6 @@ SetTapeParameters(HANDLE hDevice, DWORD dwOperation, LPVOID lpTapeInformation)
                                     NULL, 0);
 
         default:
-        return ERROR_INVALID_FUNCTION;
+            return ERROR_INVALID_FUNCTION;
     }
 }
