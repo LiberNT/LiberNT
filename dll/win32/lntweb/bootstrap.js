@@ -2342,10 +2342,10 @@
         const animated = new WeakMap();
         let matchedText = null, matchedRules = null;
         const animationMatcher = () => {
-            const text = activeSheets(document).filter(el => !unloadedSheets.has(el)).map(sheetSource).join("\n").replace(/\/\*[^]*?\*\//g, "");
+            const text = activeSheets(document).filter(el => !unloadedSheets.has(el)).map(sheetSource).join("\n");
             if (text !== matchedText) {
                 matchedText = text;
-                matchedRules = parseAnimations(text);
+                matchedRules = parseAnimations(text.replace(/\/\*[^]*?\*\//g, ""));
             }
             return matchedRules;
         };
@@ -2354,7 +2354,8 @@
             const frames = new Set();
             let m;
             for (const kf = /@keyframes\s+([\w-]+)\s*\{/gi; (m = kf.exec(text));) frames.add(m[1]);
-            const rules = [];
+            const byKey = new Map();
+            let order = 0;
             for (const rule = /([^{}]+)\{([^{}]*)\}/g; (m = rule.exec(text));) {
                 const decl = m[2];
                 let name = /animation-name\s*:\s*([\w-]+)/i.exec(decl), time = /animation-duration\s*:\s*([\d.]+)(m?s)/i.exec(decl);
@@ -2364,12 +2365,20 @@
                     if (!name) { const t = tokens.find(t => frames.has(t)); if (t) name = [null, t]; }
                     if (!time) { const t = tokens.map(t => /^([\d.]+)(m?s)$/.exec(t)).find(Boolean); if (t) time = t; }
                 }
-                if (name || time)
-                    rules.push({ selector: m[1].trim(), name: name?.[1], ms: time && parseFloat(time[1]) * (time[2] === "s" ? 1000 : 1) });
+                if (!name && !time)
+                    continue;
+                const selector = m[1].trim();
+                const entry = { selector, order: order++, name: name?.[1], ms: time && parseFloat(time[1]) * (time[2] === "s" ? 1000 : 1) };
+                for (const key of new Set(selectorParts(selector).flatMap(part => selectorKeys(part.trim())))) {
+                    if (!byKey.has(key))
+                        byKey.set(key, []);
+                    byKey.get(key).push(entry);
+                }
             }
             return el => {
                 let name, ms = 0;
-                for (const rule of rules) {
+                const rules = new Set([...ruleKeys(el)].flatMap(key => byKey.get(key) || []));
+                for (const rule of [...rules].sort((a, b) => a.order - b.order)) {
                     try {
                         if (!elementMatches.call(el, rule.selector)) continue;
                     } catch (e) { continue; }
@@ -2399,18 +2408,19 @@
         if (window.MutationObserver) {
             try {
                 new window.MutationObserver(records => {
+                    const changed = new Set();
+                    for (const r of records) {
+                        if (r.type === "attributes") { if (r.attributeName === "class" || r.attributeName === "style") changed.add(r.target); }
+                        else for (const n of r.addedNodes || []) {
+                            changed.add(n);
+                            if (n.querySelectorAll) for (const c of n.querySelectorAll("[class]")) changed.add(c);
+                        }
+                    }
                     let match;
-                    const checkAnimation = el => {
-                        if (!el || el.nodeType !== 1 || !el.isConnected) return;
+                    for (const el of changed) {
+                        if (el.nodeType !== 1 || !el.isConnected) continue;
                         if (!match) match = animationMatcher();
                         updateAnimation(el, match(el));
-                    };
-                    for (const r of records) {
-                        if (r.type === "attributes") { if (r.attributeName === "class" || r.attributeName === "style") checkAnimation(r.target); }
-                        else for (const n of r.addedNodes || []) {
-                            checkAnimation(n);
-                            if (n.querySelectorAll) for (const c of n.querySelectorAll("[class]")) checkAnimation(c);
-                        }
                     }
                 }).observe(document, { attributes: true, childList: true, subtree: true });
             } catch (e) {}
@@ -13812,6 +13822,44 @@
         parts.push(text.slice(start));
         return parts;
     };
+    /* the empty key stands for a selector that any element may match */
+    const selectorKeys = selector => {
+        const plain = /^(?:[^"'\\[\]():|]*[\s>+~])?([a-z][\w-]*)?(\.[\w-]+)?[.\w-]*$/i.exec(selector);
+        if (plain && (plain[1] || plain[2]))
+            return [(plain[2] || plain[1]).toLowerCase()];
+        const bare = selector.trim().replace(/\[\s*([\w-]+)\s*(?:[~|^$*]?=[^\]]*)?\]/g, "[$1]");
+        if (/["'\\]|\[(?![\w-]+\])/.test(bare))
+            return [""];
+        let depth = 0, last = "", inner = "", lists = [];
+        for (const c of bare) {
+            if (c === ")" && !--depth && /:(is|where)$/i.test(last))
+                lists.push(inner);
+            if (depth)
+                inner += c;
+            else if (/[\s>+~|]/.test(c)) {
+                last = "";
+                lists = [];
+            } else if (c !== "(" && c !== ")")
+                last += c;
+            if (c === "(" && !depth++)
+                inner = "";
+        }
+        const named = /#[^.#:[\]]+/.exec(last) || /\.[^.#:[\]]+/.exec(last) || /\[(?!(?:class|id|style)\])[\w-]+\]/i.exec(last);
+        if (depth || named)
+            return [depth ? "" : named[0].toLowerCase()];
+        for (const list of lists) {
+            const keys = selectorParts(list).flatMap(part => selectorKeys(part.trim()));
+            if (!keys.includes(""))
+                return [...new Set(keys)];
+        }
+        return [(/^[a-z][\w-]*/i.exec(last) || [""])[0].toLowerCase()];
+    };
+    /* the keys of the selectors that may match an element */
+    const ruleKeys = el => {
+        const id = rawAttribute(el, "id"), names = (rawAttribute(el, "class") || "").toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
+        return new Set(["", String(el.localName || "").toLowerCase(), ...(id ? ["#" + id.toLowerCase()] : []), ...names.map(name => "." + name),
+                        ...[...realAttributes(el)].map(a => "[" + a.name.toLowerCase() + "]")]);
+    };
     const checkedSelectors = new Set();
     g.__lntCheckSelector = (node, text) => {
         if (checkedSelectors.has(text))
@@ -17049,38 +17097,6 @@
                 parsedSheets.set(text, { rules: parseRules(text.replace(/\/\*[^]*?\*\/|<!--|-->/g, "")), byName: new Map() });
             return parsedSheets.get(text);
         };
-        /* the empty key stands for a selector that any element may match */
-        const selectorKeys = selector => {
-            const plain = /^(?:[^"'\\[\]():|]*[\s>+~])?([a-z][\w-]*)?(\.[\w-]+)?[.\w-]*$/i.exec(selector);
-            if (plain && (plain[1] || plain[2]))
-                return [(plain[2] || plain[1]).toLowerCase()];
-            const bare = selector.trim().replace(/\[\s*([\w-]+)\s*(?:[~|^$*]?=[^\]]*)?\]/g, "[$1]");
-            if (/["'\\]|\[(?![\w-]+\])/.test(bare))
-                return [""];
-            let depth = 0, last = "", inner = "", lists = [];
-            for (const c of bare) {
-                if (c === ")" && !--depth && /:(is|where)$/i.test(last))
-                    lists.push(inner);
-                if (depth)
-                    inner += c;
-                else if (/[\s>+~|]/.test(c)) {
-                    last = "";
-                    lists = [];
-                } else if (c !== "(" && c !== ")")
-                    last += c;
-                if (c === "(" && !depth++)
-                    inner = "";
-            }
-            const named = /#[^.#:[\]]+/.exec(last) || /\.[^.#:[\]]+/.exec(last) || /\[(?!(?:class|id|style)\])[\w-]+\]/i.exec(last);
-            if (depth || named)
-                return [depth ? "" : named[0].toLowerCase()];
-            for (const list of lists) {
-                const keys = list.includes("(") ? [""] : list.split(",").flatMap(selectorKeys);
-                if (!keys.includes(""))
-                    return [...new Set(keys)];
-            }
-            return [(/^[a-z][\w-]*/i.exec(last) || [""])[0].toLowerCase()];
-        };
         const rulesFor = (sheet, k) => {
             let index = sheet.byName.get(k);
             if (!index) {
@@ -17098,11 +17114,6 @@
                 sheet.byName.set(k, index);
             }
             return index;
-        };
-        const ruleKeys = el => {
-            const id = el.getAttribute("id"), names = (el.getAttribute("class") || "").toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
-            return new Set(["", tag(el), ...(id ? ["#" + id.toLowerCase()] : []), ...names.map(name => "." + name),
-                            ...el.getAttributeNames().map(name => "[" + name.toLowerCase() + "]")]);
         };
         /* what the tree alone decides, until the tree or the address of the page changes */
         const treeStyles = new WeakMap();

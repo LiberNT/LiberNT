@@ -4117,6 +4117,66 @@ TestLinkedAnimation(const char *Library, size_t LibraryLength, const char *Boots
 }
 
 static void
+TestAnimationRules(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] =
+        "<!DOCTYPE html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"><style id=\"rules\"></style><style>"
+        "@keyframes one { from { left: 0 } to { left: 1px } } @keyframes two { from { left: 0 } to { left: 2px } }"
+        ".byclass, .listed > b { animation: one 1s } #byid { animation: one 1s } u { animation: one 1s }"
+        ":is(:is(.outer, .other) .nested, .never) { animation: one 1s } [data-move] { animation: one 1s } .outer .inner { animation: one 1s } i:not(.still) { animation: one 1s }"
+        ".first { animation: one 1s } .second { animation: two 1s } .second.off { animation-name: none }"
+        "</style></head><body><div id=\"host\"></div><script>"
+        "var started = [], host = document.getElementById('host');"
+        "document.addEventListener('animationstart', function (e) { started.push(e.target.title + ':' + e.animationName); });"
+        "</script></body></html>";
+    static const char Moving[] =
+        "host.innerHTML = '<p class=\"byclass\" title=\"class\"></p><p class=\"x\" id=\"byid\" title=\"id\"></p><u class=\"x\" title=\"tag\"></u>"
+        "<p class=\"x\" data-move=\"1\" title=\"attribute\"></p><p class=\"listed\"><b class=\"x\" title=\"list\"></b></p>"
+        "<p class=\"outer\"><b class=\"inner\" title=\"inside\"></b><b class=\"nested\" title=\"nested\"></b></p><b class=\"inner\" title=\"outside\"></b>"
+        "<i class=\"x\" title=\"not\"></i><i class=\"still\" title=\"still\"></i>"
+        "<p class=\"second first\" title=\"last\"></p><p class=\"second off\" title=\"none\"></p>';";
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Text;
+
+    Run(Context, "var tried = 0, check = __lntCheckSelector;"
+                 "__lntCheckSelector = (node, text) => { if (/unused/.test(text)) tried++; return check(node, text); };");
+    Load(Runtime, Context, Page, "https://portal.example/moving");
+    Run(Context, "var text = ''; for (var i = 0; i < 50; i++) text += '.unused' + i + ' { animation: one 1s } ';"
+                 "text += ':is(:is(.unused, .x) .unused, .unused:is(b, i)) { animation: one 1s }';"
+                 "document.getElementById('rules').textContent = text;"
+                 "host.innerHTML = new Array(21).join('<p class=\"plain\">text</p>');");
+    Drain(Runtime);
+    Text = Query(Context, "host.childNodes.length + '|' + tried");
+    CHECK(strcmp(Text, "20|0") == 0, "elements and animation rules tried that cannot match them: %s", Text);
+    free(Text);
+    Run(Context, "host.firstChild.className = 'plain unused7';");
+    Drain(Runtime);
+    Text = Query(Context, "tried");
+    CHECK(strcmp(Text, "1") == 0, "animation rules tried for a class with one rule: %s", Text);
+    free(Text);
+    Run(Context, "tried = 0; var outer = document.createElement('div'), middle = document.createElement('div'), inner = document.createElement('div');"
+                 "outer.className = middle.className = 'plain'; inner.className = 'unused9';"
+                 "host.appendChild(outer); outer.appendChild(middle); middle.appendChild(inner); inner.className = 'unused8';");
+    Drain(Runtime);
+    Text = Query(Context, "tried");
+    CHECK(strcmp(Text, "1") == 0, "animation rules tried for one element that changed four times: %s", Text);
+    free(Text);
+    FireTimers(Runtime, Context);
+    Text = Query(Context, "started.join()");
+    CHECK(strcmp(Text, ":one,:one") == 0, "the animations of changed classes: %s", Text);
+    free(Text);
+    Run(Context, "started = [];");
+    Run(Context, Moving);
+    Drain(Runtime);
+    FireTimers(Runtime, Context);
+    Text = Query(Context, "started.sort().join()");
+    CHECK(strcmp(Text, "attribute:one,class:one,id:one,inside:one,last:two,list:one,nested:one,not:one,tag:one") == 0, "the animations that started: %s", Text);
+    free(Text);
+    Close(Runtime, Context);
+}
+
+static void
 TestRuleClasses(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
     JSRuntime *Runtime;
@@ -4207,6 +4267,7 @@ main(int argc, char **argv)
     TestInsertedRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestRuleClasses(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestLinkedAnimation(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestAnimationRules(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestSupportedLocales(Library, LibraryLength, Bootstrap, BootstrapLength);
     free(Library);
     free(Bootstrap);
