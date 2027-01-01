@@ -198,7 +198,22 @@ PUBLIC _seed_x87_probe
 _seed_x87_probe:
     fninit
     fldcw [esp + 4]
-    fld qword ptr [esp + 8]
+    mov edx, [esp + 8]
+    fld qword ptr [edx]
+    ret
+
+/* cdecl: 108-byte x87 save buffer pointer. */
+PUBLIC _save_x87_probe
+_save_x87_probe:
+    mov edx, [esp + 4]
+    fnsave [edx]
+    ret
+
+/* cdecl: 108-byte x87 save buffer pointer. */
+PUBLIC _restore_x87_probe
+_restore_x87_probe:
+    mov edx, [esp + 4]
+    frstor [edx]
     ret
 
 /* cdecl: probe state output pointer. */

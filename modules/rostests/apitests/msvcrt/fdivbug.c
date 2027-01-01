@@ -42,6 +42,8 @@ struct x87_probe_state {
 
 extern void seed_x87_probe(u16 control, const u64 *input);
 extern void probe_x87_state(struct x87_probe_state *out);
+extern void save_x87_probe(void *state);
+extern void restore_x87_probe(const void *state);
 extern void call_adj_mem4cw(struct mem_result *out, FARPROC proc, const u64 *input, u32 operand, u16 control);
 extern void call_adj_mem8cw(struct mem_result *out, FARPROC proc, const u64 *input, u64 operand, u16 control);
 extern void call_adj_regncw(struct regn_result *out, FARPROC proc, const u64 *inputs, u32 count, u16 control, u32 selector);
@@ -200,11 +202,16 @@ TestRegisterForms(void)
         static const u64 Seed = 0x3ff4000000000000ULL;
         struct x87_probe_state Before;
         struct x87_probe_state After;
+        u64 Saved[14];
 
+        save_x87_probe(Saved);
         seed_x87_probe(CW_DEFAULT, &Seed);
         probe_x87_state(&Before);
+        ok(Before.st0 == Seed,
+           "seeded st(0) 0x%I64x, expected 0x%I64x\n", Before.st0, Seed);
         call_adj_regncw(&r, Proc, Chain, 8, CW_DEFAULT, 7);
         probe_x87_state(&After);
+        restore_x87_probe(Saved);
         ok(After.control == Before.control,
            "selector 7 restored control word 0x%x, expected 0x%x\n", After.control, Before.control);
         ok(After.status == Before.status,
