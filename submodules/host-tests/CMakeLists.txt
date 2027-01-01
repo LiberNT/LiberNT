@@ -218,6 +218,7 @@ option(HOST_TEST_AFUNIX "Build native local stream transport tests" ON)
 option(HOST_TEST_WS2_32 "Build native Windows Sockets library tests" ON)
 option(HOST_TEST_AFD "Build native socket driver tests" ON)
 option(HOST_TEST_SYSSETUP "Build native system setup tests" ON)
+option(HOST_TEST_INTL "Build native regional settings panel tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -987,4 +988,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SYSSETUP)
     add_subdirectory(syssetup)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_INTL)
+    add_subdirectory(intl)
 endif()
