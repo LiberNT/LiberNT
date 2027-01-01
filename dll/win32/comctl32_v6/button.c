@@ -100,6 +100,7 @@ typedef struct _BUTTON_INFO
 #ifdef __LIBERNT__
     int              last_draw_state;
 #endif
+    HTHEME           theme;
 } BUTTON_INFO;
 
 static UINT BUTTON_CalcLayoutRects( const BUTTON_INFO *infoPtr, HDC hdc, RECT *labelRc, RECT *imageRc, RECT *textRc );
@@ -468,7 +469,7 @@ static void BUTTON_SetHot( BUTTON_INFO *infoPtr, BOOL hot )
     nmhot.dwFlags = (hot ? HICF_ENTERING : HICF_LEAVING) | HICF_MOUSE;
     SendMessageW( GetParent( infoPtr->hwnd ), WM_NOTIFY, nmhot.hdr.idFrom, (LPARAM)&nmhot );
 
-    if (GetWindowTheme( infoPtr->hwnd ))
+    if (infoPtr->theme)
         InvalidateRect( infoPtr->hwnd, NULL, TRUE );
 }
 
@@ -609,7 +610,7 @@ static void BUTTON_Repaint( BUTTON_INFO *infoPtr, UINT btn_type )
     SetBkMode( hdc, OPAQUE );
     SendMessageW( parent, message, (WPARAM)hdc, (LPARAM)infoPtr->hwnd );
 
-    theme = GetWindowTheme( infoPtr->hwnd );
+    theme = infoPtr->theme;
     if (is_themed_paint_supported( theme, btn_type ))
         BUTTON_ThemedPaint( infoPtr, theme, hdc, btn_type, TRUE );
     else if (btnPaintFunc[btn_type])
@@ -660,7 +661,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
 #ifdef __LIBERNT__
         BUTTON_Repaint( infoPtr, btn_type );
 #else
-        theme = GetWindowTheme( hWnd );
+        theme = infoPtr->theme;
         if (theme)
             RedrawWindow( hWnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW );
         else
@@ -711,7 +712,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
             SetWindowLongW( hWnd, GWL_STYLE, style );
         }
         infoPtr->state = BST_UNCHECKED;
-        COMCTL32_OpenThemeForWindow( hWnd, WC_BUTTONW );
+        infoPtr->theme = OpenThemeData( hWnd, WC_BUTTONW );
 
         parent = GetParent( hWnd );
         if (parent)
@@ -720,10 +721,13 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
     }
 
     case WM_DESTROY:
-        COMCTL32_CloseThemeForWindow( hWnd );
+        CloseThemeData( infoPtr->theme );
+        infoPtr->theme = NULL;
         break;
 
     case WM_THEMECHANGED:
+        CloseThemeData( infoPtr->theme );
+        infoPtr->theme = OpenThemeData( hWnd, WC_BUTTONW );
 #ifdef __LIBERNT__
     {
         NMHDR nmhdr;
@@ -734,7 +738,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         SendMessageW( GetParent( hWnd ), WM_NOTIFY, nmhdr.idFrom, (LPARAM)&nmhdr );
     }
 #endif
-        return COMCTL32_ThemeChanged( hWnd, WC_BUTTONW, TRUE, TRUE );
+        return COMCTL32_ThemeChanged( hWnd, NULL, TRUE, TRUE );
 
     case WM_ERASEBKGND:
         if (btn_type == BS_OWNERDRAW)
@@ -759,7 +763,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         PAINTSTRUCT ps;
         HDC hdc;
 
-        theme = GetWindowTheme( hWnd );
+        theme = infoPtr->theme;
         hdc = wParam ? (HDC)wParam : BeginPaint( hWnd, &ps );
 
         if (is_themed_paint_supported(theme, btn_type))
@@ -992,7 +996,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         DefWindowProcW( hWnd, WM_SETTEXT, wParam, lParam );
         if (btn_type == BS_GROUPBOX) /* Yes, only for BS_GROUPBOX */
             InvalidateRect( hWnd, NULL, TRUE );
-        else if (GetWindowTheme( hWnd ))
+        else if (infoPtr->theme)
             RedrawWindow( hWnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW );
         else
             paint_button( infoPtr, btn_type, ODA_DRAWENTIRE );
@@ -1652,7 +1656,7 @@ static BOOL CB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
 #ifdef __LIBERNT__
     size->cy = labelSize.cy;
     /* Without a theme the label is measured inside edge margins */
-    if (!GetWindowTheme(infoPtr->hwnd))
+    if (!infoPtr->theme)
     {
         UINT dpi = GetDpiForWindow(infoPtr->hwnd);
         size->cx += 2 * GetSystemMetricsForDpi(SM_CXEDGE, dpi) + GetSystemMetricsForDpi(SM_CXBORDER, dpi);
@@ -1680,7 +1684,7 @@ static BOOL PB_GetIdealSizeReactOS(BUTTON_INFO *infoPtr, SIZE *size)
     int imageHeight;
     HFONT themeFont = NULL;
     HFONT oldFont = NULL;
-    HTHEME theme = GetWindowTheme(infoPtr->hwnd);
+    HTHEME theme = infoPtr->theme;
     WCHAR *text = get_button_text(infoPtr);
     HDC hdc = GetDC(infoPtr->hwnd);
     BOOL success = FALSE;
@@ -1824,7 +1828,7 @@ static BOOL SB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
 
 static BOOL CL_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
 {
-    HTHEME theme = GetWindowTheme(infoPtr->hwnd);
+    HTHEME theme = infoPtr->theme;
     HDC hdc = GetDC(infoPtr->hwnd);
     LONG w, text_w = 0, text_h = 0;
     UINT flags = DT_TOP | DT_LEFT;
@@ -2007,7 +2011,7 @@ static UINT BUTTON_CalcLayoutRects(const BUTTON_INFO *infoPtr, HDC hdc, RECT *la
 
    /* Group boxes are top aligned unless BS_PUSHLIKE is set and it's not themed */
    if (get_button_type(style) == BS_GROUPBOX
-       && (!(style & BS_PUSHLIKE) || GetWindowTheme(infoPtr->hwnd)))
+       && (!(style & BS_PUSHLIKE) || infoPtr->theme))
        style &= ~BS_VCENTER | BS_TOP;
 
    SetRect(&imageRect, 0, 0, imageSize.cx, imageSize.cy);

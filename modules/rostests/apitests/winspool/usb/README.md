@@ -90,3 +90,12 @@ Run the same Notepad test and compare against the host output.
 ./pclm_test --pclms < pages.pdf > converted.pclms
 cmp converted.pclms pages.pclms
 ~~~
+
+The registered host test `printing.pclm_edge` generates A4, Letter and Legal
+pages with a black mark at the right edge. It decodes the 64- and 128-row
+output strips and checks every row, including the final partial strip.
+
+For fault injection, use `--fault paper` or `--fault stall` on the fixture.
+The failed job must retain its error. Submit a second job to verify recovery
+without replaying bytes from the first job. For a disconnect, pass both
+`--fault disconnect` and `--recovery-capture next.pdf`.

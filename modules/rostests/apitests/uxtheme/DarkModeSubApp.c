@@ -163,6 +163,34 @@ static LONG ButtonLuma(HWND Window, LPCWSTR ClassList)
     return Luma;
 }
 
+static const struct
+{
+    LPCWSTR ClassList;
+    BOOL Dark;
+} QualifiedButtons[] =
+{
+    { L"Button", FALSE },
+    { L"Explorer::Button", FALSE },
+    { L"DarkMode_Explorer::Button", TRUE },
+    { L"DarkMode_Explorer::Button;Header", TRUE },
+};
+
+static void TestQualifiedButtons(HWND Window)
+{
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(QualifiedButtons); i++)
+    {
+        LONG Luma = ButtonLuma(Window, QualifiedButtons[i].ClassList);
+
+        trace("%ls luma %ld\n", QualifiedButtons[i].ClassList, Luma);
+        if (QualifiedButtons[i].Dark)
+            ok(Luma >= 0 && Luma < 96, "%ls is not dark: luma %ld\n", QualifiedButtons[i].ClassList, Luma);
+        else
+            ok(Luma > 160, "%ls is not light: luma %ld\n", QualifiedButtons[i].ClassList, Luma);
+    }
+}
+
 START_TEST(DarkModeSubApp)
 {
     INITCOMMONCONTROLSEX Controls = { sizeof(Controls), ICC_LISTVIEW_CLASSES };
@@ -211,6 +239,8 @@ START_TEST(DarkModeSubApp)
             ok(UnknownButton == Button, "NoSuchClass;Button drew luma %ld, Button drew %ld\n", UnknownButton, Button);
             DestroyWindow(Child);
         }
+        TestQualifiedButtons(NULL);
+        TestQualifiedButtons(Parent);
         DestroyWindow(Parent);
     }
 

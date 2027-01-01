@@ -7,6 +7,7 @@ list(APPEND SOURCE
     ButtonClickPoint.c
     ButtonIdealFont.c
     ButtonImeContext.c
+    ButtonThemeHandle.c
     ClassModule.c
     ComboCloseSelect.c
     ControlBackground.c
@@ -23,6 +24,7 @@ list(APPEND SOURCE
     ListViewArrangeScroll.c
     ListViewFirstPaint.c
     ListViewFocusCues.c
+    MonthCalGridInfo.c
     StatusBarHeight.c
     ListViewGroupCells.c
     ListViewGroups.c
