@@ -649,6 +649,69 @@ W32kBlendPixel(
 }
 
 static
+ULONG
+W32kDividePair(
+    _In_ ULONG Pair)
+{
+    ULONG Value = Pair + 0x007F007F;
+
+    return ((Value + 0x00010001 + ((Value >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
+}
+
+static
+ULONG
+W32kBlendPair(
+    _In_ ULONG Source,
+    _In_ ULONG Target,
+    _In_ ULONG Inverse)
+{
+    ULONG Value = Source + W32kDividePair(Target * Inverse);
+
+    Value |= 0x01000100 - ((Value >> 8) & 0x00010001);
+    return Value & 0x00FF00FF;
+}
+
+static
+VOID
+W32kBlendRow(
+    _Inout_updates_(Count) PULONG Target,
+    _In_reads_(Count) const ULONG *Source,
+    _In_ LONG Count,
+    _In_ const BLENDFUNCTION *Function)
+{
+    ULONG Constant = Function->SourceConstantAlpha, Low, High, Inverse;
+    LONG Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        ULONG TargetLow = Target[Index] & 0x00FF00FF, TargetHigh = (Target[Index] >> 8) & 0x00FF00FF;
+
+        Low = Source[Index] & 0x00FF00FF;
+        High = (Source[Index] >> 8) & 0x00FF00FF;
+        if (!(Function->AlphaFormat & AC_SRC_ALPHA))
+        {
+            Low = W32kDividePair(Low * Constant + TargetLow * (255 - Constant));
+            High = W32kDividePair(High * Constant + TargetHigh * (255 - Constant));
+        }
+        else
+        {
+            if (Constant != 255)
+            {
+                Low = W32kDividePair(Low * Constant);
+                High = W32kDividePair(High * Constant);
+            }
+            Inverse = 255 - (High >> 16);
+            if (Inverse != 0)
+            {
+                Low = W32kBlendPair(Low, TargetLow, Inverse);
+                High = W32kBlendPair(High, TargetHigh, Inverse);
+            }
+        }
+        Target[Index] = Low | (High << 8);
+    }
+}
+
+static
 BOOLEAN
 W32kIsBgrPalette(
     _In_ const W32K_PALETTE *Palette)
@@ -675,8 +738,8 @@ EngAlphaBlend(
     PW32K_XLATE Palettes = NULL;
     RECTL Bounds, Rect;
     ULONG State = 0;
-    LONG X, Y, Shift = 0;
-    BOOLEAN Direct, Coarse;
+    LONG X, Y, OffsetX, OffsetY, Shift = 0;
+    BOOLEAN Direct, Coarse, Rows;
 
     if (!W32kIsDrawable(Target) || !W32kIsDrawable(Source) || TargetRect == NULL || SourceRect == NULL || Blend == NULL)
         return FALSE;
@@ -705,6 +768,15 @@ EngAlphaBlend(
         Shift = Stretch.Target.left & 7;
     }
 
+    OffsetX = Stretch.SourceLeft - Stretch.Target.left;
+    OffsetY = Stretch.SourceTop - Stretch.Target.top;
+    Rows = Direct && Target->iBitmapFormat == BMF_32BPP && Source->iBitmapFormat == BMF_32BPP &&
+           (Xlate == NULL || (Xlate->flXlate & XO_TRIVIAL)) && !Stretch.MirrorX && !Stretch.MirrorY &&
+           Stretch.SourceWidth == Stretch.Target.right - Stretch.Target.left &&
+           Stretch.SourceHeight == Stretch.Target.bottom - Stretch.Target.top &&
+           Bounds.left + OffsetX >= 0 && Bounds.right + OffsetX <= Source->sizlBitmap.cx &&
+           Bounds.top + OffsetY >= 0 && Bounds.bottom + OffsetY <= Source->sizlBitmap.cy;
+
     while (W32kEngClipNext(Clip, &Bounds, CD_RIGHTDOWN, &State, &Rect))
     {
         LONG Left = min(Shift, Rect.left);
@@ -712,6 +784,14 @@ EngAlphaBlend(
         ASSERT(Left >= 0);
         for (Y = Rect.top; Y < Rect.bottom; Y++)
         {
+            if (Rows)
+            {
+                W32kBlendRow((PULONG)((PUCHAR)Target->pvScan0 + (LONG_PTR)Y * Target->lDelta) + Rect.left,
+                             (const ULONG *)((PUCHAR)Source->pvScan0 + (LONG_PTR)(Y + OffsetY) * Source->lDelta) +
+                                 Rect.left + OffsetX,
+                             Rect.right - Rect.left, &Blend->BlendFunction);
+                continue;
+            }
             for (X = Rect.left; X < Rect.right; X++)
             {
                 LONG SourceX, SourceY;
