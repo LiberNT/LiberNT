@@ -62,8 +62,17 @@ START_TEST(heap_base)
     ok(ZeroB != NULL, "second _malloc_base(0) returned null\n");
     ok(ZeroA != ZeroB, "_malloc_base(0) allocations are not distinct\n");
     CheckErrno7("second _malloc_base(0)", Error);
-    p_free_base(ZeroA);
-    p_free_base(ZeroB);
+    if (ZeroA != ZeroB)
+    {
+        if (ZeroA)
+            p_free_base(ZeroA);
+        if (ZeroB)
+            p_free_base(ZeroB);
+    }
+    else if (ZeroA)
+    {
+        p_free_base(ZeroA);
+    }
 
     errno = 7;
     Block = (unsigned char *)p_malloc_base(17);
@@ -118,6 +127,8 @@ START_TEST(heap_base)
     Error = errno;
     ok(Result == NULL, "_realloc_base(block,0) result %p\n", Result);
     CheckErrno7("_realloc_base(block,0)", Error);
+    if (Result)
+        p_free_base(Result);
 
     errno = 7;
     ReallocZeroMalloc = (unsigned char *)p_realloc_base(NULL, 0);
@@ -163,6 +174,8 @@ START_TEST(heap_base)
     Error = errno;
     ok(Result == NULL, "huge _malloc_base result %p\n", Result);
     ok(Error == ENOMEM, "huge _malloc_base errno %d expected %d\n", Error, ENOMEM);
+    if (Result)
+        p_free_base(Result);
 
     OverflowCount = ((size_t)-1 / 2) + 1;
     errno = 7;
@@ -170,6 +183,8 @@ START_TEST(heap_base)
     Error = errno;
     ok(Result == NULL, "overflowing _calloc_base result %p\n", Result);
     ok(Error == ENOMEM, "overflowing _calloc_base errno %d expected %d\n", Error, ENOMEM);
+    if (Result)
+        p_free_base(Result);
 
     HugeOriginal = (unsigned char *)p_malloc_base(13);
     ok(HugeOriginal != NULL, "small allocation before huge realloc failed\n");
