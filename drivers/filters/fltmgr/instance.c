@@ -193,7 +193,12 @@ FltpCreateInstance(
     ExAcquireResourceExclusiveLite(&FltGlobals.Lock, TRUE);
     ExAcquirePushLockExclusive(&Volume->InstanceLock);
 
-    for (Link = Volume->InstanceList.Flink; Link != &Volume->InstanceList; Link = Link->Flink)
+    if ((Filter->Flags & FLTP_FILTER_UNREGISTERING) || (Volume->Flags & FLTP_VOLUME_DISMOUNTED))
+    {
+        Status = STATUS_FLT_DELETING_OBJECT;
+    }
+
+    for (Link = Volume->InstanceList.Flink; NT_SUCCESS(Status) && Link != &Volume->InstanceList; Link = Link->Flink)
     {
         Other = CONTAINING_RECORD(Link, FLT_INSTANCE, VolumeLink);
         if (FltpCompareAltitude(&Other->Altitude, &Instance->Altitude) == 0)
@@ -254,19 +259,23 @@ FltpCreateInstance(
 
     if (!NT_SUCCESS(Status))
     {
-        KeEnterCriticalRegion();
-        ExAcquireResourceExclusiveLite(&FltGlobals.Lock, TRUE);
-        ExAcquirePushLockExclusive(&Volume->InstanceLock);
-        RemoveEntryList(&Instance->VolumeLink);
-        Volume->InstanceCount--;
-        RemoveEntryList(&Instance->FilterLink);
-        ExReleasePushLockExclusive(&Volume->InstanceLock);
-        ExReleaseResourceLite(&FltGlobals.Lock);
-        KeLeaveCriticalRegion();
+        if (!(InterlockedOr((PLONG)&Instance->Flags, FLTP_INSTANCE_DETACHING) & FLTP_INSTANCE_DETACHING))
+        {
+            KeEnterCriticalRegion();
+            ExAcquireResourceExclusiveLite(&FltGlobals.Lock, TRUE);
+            ExAcquirePushLockExclusive(&Volume->InstanceLock);
+            RemoveEntryList(&Instance->VolumeLink);
+            Volume->InstanceCount--;
+            RemoveEntryList(&Instance->FilterLink);
+            ExReleasePushLockExclusive(&Volume->InstanceLock);
+            ExReleaseResourceLite(&FltGlobals.Lock);
+            KeLeaveCriticalRegion();
 
-        FltpDeleteInstanceEnlistments(Instance);
-        FltpDeleteInstanceContexts(Instance);
-        FltpDereferencePointer(&Instance->Base);
+            FltpDeleteInstanceEnlistments(Instance);
+            FltpDeleteInstanceContexts(Instance);
+            FltpDereferencePointer(&Instance->Base);
+        }
+
         FltpDereferencePointer(&Instance->Base);
         return Status;
     }
