@@ -1181,8 +1181,7 @@
         const document = dom.document;
         if (documentMode(document) >= 10) {
             __lntParseHTML.lowerNames = true;
-            if (/<[a-z][^>]*?\s[\w:-]*[A-Z]/.test(html) || /<[A-Z]/.test(html))
-                lowerAttributes(document);
+            lowerAttributes(document);
         }
         conditionalComments(document);
         rawNoscript(document);
@@ -4631,7 +4630,7 @@
             if (listDesc && listDesc.get && listDesc.configurable && !plainAttributes) {
                 plainAttributes = listDesc.get;
                 Object.defineProperty(listOwner, "attributes", { configurable: true, enumerable: listDesc.enumerable, set: listDesc.set,
-                    get() { return this.nodeType === 1 && documentMode(this.ownerDocument || g.document) < 9 ? attrCollection(this) : plainAttributes.call(this); } });
+                    get() { return this.nodeType === 1 && documentMode(this.ownerDocument || g.document) < 9 ? attrCollection(this) : listedAttributes(plainAttributes.call(this)); } });
             }
             let nodeOwner = document.createElement("div");
             while (nodeOwner && !Object.prototype.hasOwnProperty.call(nodeOwner, "getAttributeNode"))
@@ -4669,8 +4668,8 @@
                 }
                 Object.defineProperty(nodeOwner, "getAttributeNode", { configurable: true, enumerable: true, writable: true, value: function getAttributeNode(name) {
                     if (plainAttrDepth || name === "class" || name === "style" || this.nodeType !== 1 || documentMode(this.ownerDocument || g.document) >= 9)
-                        return plainAttrNode.call(this, name);
-                    return namedAttr(attrCollection(this), String(name));
+                        return plainAttrDepth ? plainAttrNode.call(this, name) : askedAttribute(this, plainAttrNode.call(this, name), String(name));
+                    return askedAttribute(this, namedAttr(attrCollection(this), String(name)), String(name));
                 } });
             }
             liveGetter(document, "childNodes");
@@ -6946,13 +6945,37 @@
             slots.push(node), i = slots.length - 1;
         return "#attr" + i;
     };
+    const namedAttributes = new WeakSet();
+    const listedAttribute = a => {
+        if (a)
+            namedAttributes.add(a);
+        return a;
+    };
+    const listedAttributes = list => {
+        for (const a of list || [])
+            namedAttributes.add(a);
+        return list;
+    };
+    /* A made-up name is spelled the way the page first asks for it. The markup keeps its own spelling. */
+    const askedAttribute = (el, a, name) => {
+        if (!a || namedAttributes.has(a) || a.ownerElement !== el || "ownerSVGElement" in el)
+            return a;
+        namedAttributes.add(a);
+        const source = a.name, lower = name.toLowerCase();
+        if (name === source || lower !== source.toLowerCase() || /^(id|class|style|title|on[a-z]+)$/.test(lower) ||
+            builtinNames(el).some(n => n.toLowerCase() === lower))
+            return a;
+        a.name = name;
+        Object.defineProperty(a, "toString", { configurable: true, value() { return source + Object.getPrototypeOf(a).toString.call(a).slice(source.length); } });
+        return a;
+    };
     const attrCollection = el => {
         let c = attrCollections.get(el);
         if (c)
             return c;
         const target = {
-            getNamedItem: name => namedAttr(c, String(name)),
-            item: i => typeof i === "string" && !/^\d+$/.test(i) && documentMode(el.ownerDocument) < 9 ? namedAttr(c, i) : attrList(c)[i] ?? null,
+            getNamedItem: name => askedAttribute(el, namedAttr(c, String(name)), String(name)),
+            item: i => typeof i === "string" && !/^\d+$/.test(i) && documentMode(el.ownerDocument) < 9 ? namedAttr(c, i) : listedAttribute(attrList(c)[i]) ?? null,
         };
         const index = k => typeof k === "string" && /^\d+$/.test(k);
         const slot = k => {
@@ -6961,7 +6984,7 @@
         };
         c = new Proxy(target, {
             has: (t, k) => k in t || k === "length" || !!slot(k) || (index(k) ? +k < attrList(c).length : typeof k === "string" && !!(documentMode(el.ownerDocument) === 8 ? namedAttr(c, k) : realAttrNode(el, k))),
-            get: (t, k) => k in t ? t[k] : k === "length" ? attrList(c).length : slot(k) ? slot(k) : index(k) ? attrList(c)[+k] : typeof k === "string" ? (documentMode(el.ownerDocument) === 8 ? namedAttr(c, k) : realAttrNode(el, k)) ?? undefined : undefined,
+            get: (t, k) => k in t ? t[k] : k === "length" ? attrList(c).length : slot(k) ? slot(k) : index(k) ? listedAttribute(attrList(c)[+k]) : typeof k === "string" ? (documentMode(el.ownerDocument) === 8 ? namedAttr(c, k) : realAttrNode(el, k)) ?? undefined : undefined,
             ownKeys: () => attrList(c).map((a, i) => String(i)),
             getOwnPropertyDescriptor: (t, k) => index(k) && +k < attrList(c).length ? { configurable: true, enumerable: true, value: attrList(c)[+k] } : undefined,
         });
@@ -7349,7 +7372,7 @@
         for (const el of d.querySelectorAll("*")) {
             if ("ownerSVGElement" in el)
                 continue;
-            for (const { name, value } of [...el.attributes]) {
+            for (const { name, value } of [...realAttributes(el)]) {
                 const lower = name.toLowerCase();
                 if (name === lower)
                     continue;
