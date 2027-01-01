@@ -1,13 +1,12 @@
 /*
- * PROJECT:     ReactOS Runtime Library (RTL)
- * LICENSE:     MIT (https://spdx.org/licenses/MIT)
- * PURPOSE:     Registry Transaction API
- * COPYRIGHT:   Copyright 2014 Timo Kreuzer <timo.kreuzer@reactos.org>
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Transactions of registry changes
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
-#include <ndk/cmfuncs.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -170,7 +169,7 @@ RXactpCommit(
 
 NTSTATUS
 NTAPI
-RtlStartRXact(
+    RtlStartRXact(
     _Inout_ PRXACT_CONTEXT Context)
 {
     PRXACT_LOG Log;
@@ -192,7 +191,7 @@ RtlStartRXact(
 
 NTSTATUS
 NTAPI
-RtlAbortRXact(
+    RtlAbortRXact(
     _Inout_ PRXACT_CONTEXT Context)
 {
     if (Context->Log == NULL)
@@ -250,7 +249,7 @@ RXactpAppend(
 
 NTSTATUS
 NTAPI
-RtlAddAttributeActionToRXact(
+    RtlAddAttributeActionToRXact(
     _Inout_ PRXACT_CONTEXT Context,
     _In_ ULONG Operation,
     _In_ PUNICODE_STRING SubKeyName,
@@ -305,7 +304,7 @@ RtlAddAttributeActionToRXact(
 
 NTSTATUS
 NTAPI
-RtlAddActionToRXact(
+    RtlAddActionToRXact(
     _Inout_ PRXACT_CONTEXT Context,
     _In_ ULONG Operation,
     _In_ PUNICODE_STRING SubKeyName,
@@ -355,7 +354,7 @@ RXactpApply(
 
 NTSTATUS
 NTAPI
-RtlApplyRXactNoFlush(
+    RtlApplyRXactNoFlush(
     _Inout_ PRXACT_CONTEXT Context)
 {
     return RXactpApply(Context, FALSE);

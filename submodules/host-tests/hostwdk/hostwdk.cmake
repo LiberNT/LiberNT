@@ -138,6 +138,7 @@ function(hostwdk_flags TARGET)
         set(Width HOST_32BIT_SOURCE)
     endif()
     target_include_directories(${TARGET} BEFORE PRIVATE ${HOSTWDK_DIR}/include ${ArchDirs} ${HOSTWDK_MIRROR})
+    target_include_directories(${TARGET} PRIVATE ${Root}/sdk/lib/rtl/${ARCH})
     target_compile_definitions(${TARGET} PRIVATE __LIBERNT__ ${HOSTWDK_${ARCH}_DEFINES} ${Width} DBG=1 NTDDI_VERSION=${HOSTWDK_TARGET_NTDDI})
     # -O0: a guarded block returns through sigsetjmp, so every local its handler reads must live in memory
     if(HOSTWDK_ARCH STREQUAL amd64)

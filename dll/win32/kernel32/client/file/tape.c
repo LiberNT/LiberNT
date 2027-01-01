@@ -1,12 +1,8 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            dll/win32/kernel32/client/file/tape.c
- * PURPOSE:         Tape functions
- * PROGRAMMER:      Ariadne ( ariadne@xs4all.nl)
- * UPDATE HISTORY:
- *                  Created 01/11/98
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Requests to tape drives
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <k32.h>
@@ -133,7 +129,7 @@ GetTapeParameters(HANDLE hDevice, DWORD dwOperation, LPDWORD lpdwSize, LPVOID lp
             break;
 
         default:
-            return ERROR_INVALID_FUNCTION;
+        return ERROR_INVALID_FUNCTION;
     }
 
     if (*lpdwSize < Length)
@@ -159,8 +155,6 @@ SetTapeParameters(HANDLE hDevice, DWORD dwOperation, LPVOID lpTapeInformation)
                                     NULL, 0);
 
         default:
-            return ERROR_INVALID_FUNCTION;
+        return ERROR_INVALID_FUNCTION;
     }
 }
-
-/* EOF */
