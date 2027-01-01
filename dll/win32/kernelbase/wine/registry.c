@@ -2046,7 +2046,6 @@ static DWORD collect_data(struct perf_provider *provider, const WCHAR *query, vo
 #define MAX_SERVICE_NAME 260
 
 #ifdef __LIBERNT__
-/* The name may be followed by a language identifier in hexadecimal, English is the default. */
 static BOOL is_perf_text( const WCHAR *query, const WCHAR *name, BOOL *found )
 {
     DWORD len = lstrlenW( name ), lang;
