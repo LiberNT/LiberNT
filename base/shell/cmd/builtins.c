@@ -396,7 +396,11 @@ static BOOL WCMD_cls_unquoted_slash(const WCHAR *args)
  * Clear the terminal screen.
  */
 
+#ifdef __LIBERNT__
 RETURN_CODE WCMD_clear_screen(WCHAR *args)
+#else
+RETURN_CODE WCMD_clear_screen(void)
+#endif
 {
   /* Emulate by filling the screen from the top left to bottom right with
         spaces, then moving the cursor to the top left afterwards */

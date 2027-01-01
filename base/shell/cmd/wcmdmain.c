@@ -2734,7 +2734,11 @@ RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd)
         return_code = WCMD_setshow_default(parms_start);
         break;
     case WCMD_CLS:
+#ifdef __LIBERNT__
         return_code = WCMD_clear_screen(parms_start);
+#else
+        return_code = WCMD_clear_screen();
+#endif
         break;
     case WCMD_COPY:
         return_code = WCMD_copy(parms_start);
