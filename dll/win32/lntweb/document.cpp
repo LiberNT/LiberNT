@@ -3162,6 +3162,8 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
     }
     std::string Url = WideToUtf8(Name);
     StopLoading();
+    m_Tentative = m_BindMode == BindMode::Navigated && !IsWebAddress(Name);
+    m_KeptInfo = m_Tentative ? m_Info : DocumentInfo();
     m_Info = DocumentInfo();
     m_Info.MimeName = MimeDisplayName(L"text/html");
     m_Info.Referrer = std::move(m_NextReferrer);
@@ -3176,7 +3178,8 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
         Moniker->AddRef();
         m_CommitMoniker = Moniker;
         m_CommitUrl = Url;
-        m_State = READYSTATE_UNINITIALIZED;
+        if (!m_Tentative)
+            m_State = READYSTATE_UNINITIALIZED;
     }
     else
     {
@@ -3205,9 +3208,12 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
             m_Url = Url;
     }
     m_AddressUrl.clear();
-    SetState(READYSTATE_LOADING);
-    LockContainer(true);
-    QueueDownload(Name, true);
+    if (!m_Tentative)
+    {
+        SetState(READYSTATE_LOADING);
+        LockContainer(true);
+        QueueDownload(Name, true);
+    }
     Callback = new (std::nothrow) LoadCallback(this, Url);
     if (!Callback)
     {
@@ -3382,6 +3388,16 @@ Document::StateChanged(const std::string &State)
         SetState(READYSTATE_INTERACTIVE);
     else if (State == "complete")
         SetState(READYSTATE_COMPLETE);
+    else if ((State == "loadfires" || State == "loadfired") && m_FrameParent)
+    {
+        IFrameAddress *Parent = nullptr;
+
+        if (m_Site && SUCCEEDED(m_Site->QueryInterface(IID_IFrameAddress, (void **)&Parent)))
+        {
+            Parent->LoadFires(State == "loadfired");
+            Parent->Release();
+        }
+    }
     else if (State == "designmode")
         PostMessageW(m_Parking, WM_LNTWEB_DESIGNMODE, 0, 0);
     else if (State == "reload")
@@ -3636,6 +3652,14 @@ OriginOf(const std::string &Url)
     size_t Scheme = Url.find("://");
     size_t End;
 
+    if (!_strnicmp(Url.c_str(), "file:", 5))
+    {
+        size_t Host = Url.find_first_not_of("/\\", 5);
+
+        if (Host == std::string::npos || (Host + 1 < Url.size() && (Url[Host + 1] == ':' || Url[Host + 1] == '|')))
+            return "file:";
+        return "file://" + Url.substr(Host, Url.find_first_of("/\\?#", Host) - Host);
+    }
     if (Scheme == std::string::npos)
         return Url.substr(0, Url.find(':'));
     End = Url.find_first_of("/?#", Scheme + 3);
@@ -5860,6 +5884,17 @@ Document::LoadFinished(LoadCallback *Callback, HRESULT Result, const std::string
 {
     if (Callback != m_Loading)
         return;
+    if (m_Tentative && m_CommitMoniker && (Result == INET_E_UNKNOWN_PROTOCOL || Result == MK_E_SYNTAX))
+    {
+        Trace("no protocol for " + Url);
+        m_Loading = nullptr;
+        Callback->Release();
+        DropNavigation();
+        m_Tentative = false;
+        m_Info = std::move(m_KeptInfo);
+        ReportUnknownProtocol(Url);
+        return;
+    }
     CommitNavigation(Callback);
     m_Loading = nullptr;
     Callback->Release();

@@ -58,6 +58,11 @@ extern void func_Wow64Transition(void);
 extern void func_wow64_native_process(void);
 extern void func_KnownDlls(void);
 extern void func_FilterManagerErrors(void);
+extern void func_ImpersonationPrivilege(void);
+extern void func_CreatorSacl(void);
+extern void func_JobAffinity(void);
+extern void func_JobLimits(void);
+extern void func_TraceControl(void);
 extern void func_LdrBaseAddressIndex(void);
 extern void func_LdrBoundImports(void);
 extern void func_LdrEnumResources(void);
@@ -72,9 +77,14 @@ extern void func_LdrImageFileOptions(void);
 extern void func_LdrLoadDll(void);
 extern void func_LdrLoadILonlyEntryPoint(void);
 extern void func_LdrLoadILonlyLegacyStamp(void);
+extern void func_LdrArguments(void);
+extern void func_LdrLoadedModules(void);
+extern void func_LdrLongNames(void);
 extern void func_LdrModuleLockFileOpen(void);
 extern void func_LdrModuleEntry(void);
+extern void func_LdrOptionValues(void);
 extern void func_LdrQueryProcessModuleInformation(void);
+extern void func_LdrTlsSlots(void);
 extern void func_load_notifications(void);
 extern void func_LegacyDisplayDrivers(void);
 extern void func_LoadAppHive(void);
@@ -533,6 +543,11 @@ const struct test winetest_testlist[] =
     { "arm64ec_stack_probe",             func_arm64ec_stack_probe },
     { "KnownDlls",                      func_KnownDlls },
     { "FilterManagerErrors",            func_FilterManagerErrors },
+    { "ImpersonationPrivilege",         func_ImpersonationPrivilege },
+    { "CreatorSacl",                    func_CreatorSacl },
+    { "JobAffinity",                    func_JobAffinity },
+    { "JobLimits",                      func_JobLimits },
+    { "TraceControl",                   func_TraceControl },
     { "LdrBaseAddressIndex",            func_LdrBaseAddressIndex },
     { "LdrBoundImports",                func_LdrBoundImports },
     { "LdrEnumResources",               func_LdrEnumResources },
@@ -547,9 +562,14 @@ const struct test winetest_testlist[] =
     { "LdrLoadDll",                     func_LdrLoadDll },
     { "LdrLoadILonlyEntryPoint",         func_LdrLoadILonlyEntryPoint },
     { "LdrLoadILonlyLegacyStamp",        func_LdrLoadILonlyLegacyStamp },
+    { "LdrArguments",                   func_LdrArguments },
+    { "LdrLoadedModules",               func_LdrLoadedModules },
+    { "LdrLongNames",                   func_LdrLongNames },
     { "LdrModuleLockFileOpen",          func_LdrModuleLockFileOpen },
     { "LdrModuleEntry",                 func_LdrModuleEntry },
+    { "LdrOptionValues",                func_LdrOptionValues },
     { "LdrQueryProcessModuleInformation", func_LdrQueryProcessModuleInformation },
+    { "LdrTlsSlots",                    func_LdrTlsSlots },
     { "load_notifications",             func_load_notifications },
     { "LegacyDisplayDrivers",           func_LegacyDisplayDrivers },
     { "LoadAppHive",                    func_LoadAppHive },

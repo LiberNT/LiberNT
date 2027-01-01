@@ -151,6 +151,7 @@ host_c_test(NAME kd.dump_registry_type SOURCE t_registry_value_type.c COMPONENT 
 host_c_test(NAME ex.sysinfo_registry_type SOURCE t_registry_value_type.c COMPONENT ntoskrnl DEFINES CASE_SYSINFO)
 host_c_test(NAME io.interface_name SOURCE t_io_interface_name.c COMPONENT ntoskrnl)
 host_c_test(NAME ob.rollback_handle_count SOURCE t_ob_rollback_handle_count.c COMPONENT ntoskrnl)
+host_c_test(NAME ob.creator_access SOURCE t_ob_creator_access.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.shared_flag_words SOURCE t_shared_flag_words.c COMPONENT ntoskrnl)
 host_c_test(NAME dbgk.queue_message SOURCE t_dbgk_queue_message.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_attributes SOURCE t_se_token_attributes.c COMPONENT ntoskrnl)
@@ -164,6 +165,27 @@ host_c_test(NAME se.access_filter_lock SOURCE t_se_access_filter_lock.c COMPONEN
 host_c_test(NAME se.token_adjust_write SOURCE t_se_token_adjust_write.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_dynamic_part SOURCE t_se_token_dynamic_part.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_set_lock SOURCE t_se_token_set_lock.c COMPONENT ntoskrnl)
+host_c_test(NAME se.privilege_level SOURCE t_se_privilege_level.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+        ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
+host_c_test(NAME se.process_token SOURCE t_se_process_token.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables> -Wl,--gc-sections
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+        ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
+    OPTIONS -ffunction-sections -fdata-sections)
+host_c_test(NAME ob.token_label SOURCE t_ob_token_label.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+        ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
+host_c_test(NAME se.creator_sacl SOURCE t_se_creator_sacl.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+        ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
+host_c_test(NAME se.audit_client SOURCE t_se_audit_client.c COMPONENT ntoskrnl)
+host_c_test(NAME se.token_admin SOURCE t_se_token_admin.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sidhash.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
 host_c_test(NAME fsrtl.notify_name SOURCE t_fsrtl_notify_name.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.display_release SOURCE t_inbv_display_release.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.stop_screen SOURCE t_kd_stop_screen.c COMPONENT ntoskrnl)

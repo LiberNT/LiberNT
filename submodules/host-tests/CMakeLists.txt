@@ -218,6 +218,7 @@ option(HOST_TEST_WS2_32 "Build native Windows Sockets library tests" ON)
 option(HOST_TEST_AFD "Build native socket driver tests" ON)
 option(HOST_TEST_SYSSETUP "Build native system setup tests" ON)
 option(HOST_TEST_INTL "Build native regional settings panel tests" ON)
+option(HOST_TEST_PS "Build native process manager tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -983,4 +984,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_INTL)
     add_subdirectory(intl)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_PS)
+    add_subdirectory(ps)
 endif()

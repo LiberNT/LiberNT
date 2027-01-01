@@ -864,6 +864,63 @@ PspCreateWow64Process(
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+NTAPI
+PspInsertNewObject(
+    _In_ PVOID Object,
+    _In_ POBJECT_TYPE ObjectType,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Out_ PPSP_CREATOR_ACCESS Access)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Access->HandleAttributes = OBJECT_TO_OBJECT_HEADER(Object)->ObjectCreateInfo->Attributes;
+    Access->AccessMode = AccessMode;
+
+    Status = SeCreateAccessState(&Access->State,
+                                 &Access->AuxData,
+                                 DesiredAccess,
+                                 &ObjectType->TypeInfo.GenericMapping);
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(Object);
+        return Status;
+    }
+
+    Status = ObInsertObject(Object, &Access->State, DesiredAccess, 0, NULL, NULL);
+    if (!NT_SUCCESS(Status)) SeDeleteAccessState(&Access->State);
+
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+PspOpenNewObject(
+    _In_ PVOID Object,
+    _In_ POBJECT_TYPE ObjectType,
+    _Inout_ PPSP_CREATOR_ACCESS Access,
+    _Out_ PHANDLE Handle)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Access->State.RemainingDesiredAccess == 0);
+
+    Status = ObOpenObjectByPointer(Object,
+                                   Access->HandleAttributes,
+                                   &Access->State,
+                                   0,
+                                   ObjectType,
+                                   Access->AccessMode,
+                                   Handle);
+    SeDeleteAccessState(&Access->State);
+
+    return Status;
+}
+
 /*
  * The whole of making a process from what is already held. Up to the point
  * the process is inserted a failure drops it; after that a caller can already
@@ -873,7 +930,8 @@ PspCreateWow64Process(
 static
 NTSTATUS
 PspCreateProcessFromOperands(
-    _Out_ PHANDLE ProcessHandle,
+    _Outptr_ PEPROCESS *NewProcess,
+    _Out_ PPSP_CREATOR_ACCESS Access,
     _In_ ACCESS_MASK DesiredAccess,
     _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ ULONG Flags,
@@ -883,8 +941,8 @@ PspCreateProcessFromOperands(
     _In_ SIZE_T HandleCount)
 {
     INITIAL_PEB InitialPeb;
+    KAFFINITY ImageAffinity;
     PEPROCESS Process;
-    HANDLE Handle;
     NTSTATUS Status;
     PPEB Peb;
 
@@ -936,21 +994,24 @@ PspCreateProcessFromOperands(
         InitialPeb.ImageUsesLargePages =
             ((Flags & PROCESS_CREATE_FLAGS_LARGE_PAGES) != 0);
 
-        Status = MmCreatePeb(Process, &InitialPeb, &Peb);
+        Status = MmCreatePeb(Process, &InitialPeb, &Peb, &ImageAffinity);
         if (NT_SUCCESS(Status)) Process->Peb = Peb;
         if (NT_SUCCESS(Status)) Status = PspCreateWow64Process(Process, Operands->Section, &InitialPeb);
+        if (NT_SUCCESS(Status) && ImageAffinity != 0) PspSetProcessAffinity(Process, ImageAffinity);
+        if (NT_SUCCESS(Status)) PspUpdatePebAffinity(Process);
         if (NT_SUCCESS(Status)) Status = PspMapApiSetSchema(Process);
     }
 
     /*
-     * Inserting the object gives it the descriptor it is created with and the
-     * caller its handle. The creation reference goes to the handle, so one is
-     * taken here for what follows.
+     * Inserting the object gives it the descriptor it is created with. A
+     * failure takes the creation reference, so one is taken here for the
+     * termination that follows.
      */
     if (NT_SUCCESS(Status))
     {
         ObReferenceObject(Process);
-        Status = ObInsertObject(Process, NULL, DesiredAccess, 0, NULL, &Handle);
+        Status = PspInsertNewObject(Process, PsProcessType, DesiredAccess, PreviousMode, Access);
+        if (NT_SUCCESS(Status)) ObDereferenceObject(Process);
     }
 
     PspReleaseCreateOperands(Operands);
@@ -964,8 +1025,7 @@ PspCreateProcessFromOperands(
 
     PspLabelWithPrimaryToken(Process, Process);
 
-    *ProcessHandle = Handle;
-    ObDereferenceObject(Process);
+    *NewProcess = Process;
     return STATUS_SUCCESS;
 }
 
@@ -989,6 +1049,8 @@ PspCreateProcess(
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     PSP_CREATE_OPERANDS Operands;
+    PSP_CREATOR_ACCESS Access;
+    PEPROCESS Process;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1025,14 +1087,22 @@ PspCreateProcess(
                                       &Operands);
     if (!NT_SUCCESS(Status)) return Status;
 
-    return PspCreateProcessFromOperands(ProcessHandle,
-                                        DesiredAccess,
-                                        ObjectAttributes,
-                                        Flags,
-                                        PreviousMode,
-                                        &Operands,
-                                        HandleList,
-                                        HandleCount);
+    Status = PspCreateProcessFromOperands(&Process,
+                                          &Access,
+                                          DesiredAccess,
+                                          ObjectAttributes,
+                                          Flags,
+                                          PreviousMode,
+                                          &Operands,
+                                          HandleList,
+                                          HandleCount);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = PspOpenNewObject(Process, PsProcessType, &Access, ProcessHandle);
+    if (!NT_SUCCESS(Status)) PspTerminateProcess(Process, Status);
+
+    ObDereferenceObject(Process);
+    return Status;
 }
 
 /*
@@ -1042,7 +1112,8 @@ PspCreateProcess(
 NTSTATUS
 NTAPI
 PspCreateImageProcess(
-    _Out_ PHANDLE ProcessHandle,
+    _Outptr_ PEPROCESS *NewProcess,
+    _Out_ PPSP_CREATOR_ACCESS Access,
     _In_ ACCESS_MASK DesiredAccess,
     _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ HANDLE ParentProcess,
@@ -1077,7 +1148,8 @@ PspCreateImageProcess(
     Operands.ImageFile = ImageFile;
     Operands.MitigationOptions = MitigationOptions;
 
-    return PspCreateProcessFromOperands(ProcessHandle,
+    return PspCreateProcessFromOperands(NewProcess,
+                                        Access,
                                         DesiredAccess,
                                         ObjectAttributes,
                                         Flags,
@@ -1208,7 +1280,7 @@ NtCreateProcessEx(
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
-            Status = _SEH2_GetExceptionCode();
+            NOTHING;
         }
         _SEH2_END;
     }

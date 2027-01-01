@@ -12,6 +12,7 @@ list(APPEND SOURCE
     IframeMessages.c
     IframeLocation.c
     DetachedDocument.c
+    FrameLoadOrder.c
     FrameObjects.c
     FrameOrigin.c
     FrameWindowReads.c

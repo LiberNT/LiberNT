@@ -6,6 +6,7 @@
  */
 
 #include <ntdll.h>
+#include <ldrname.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -24,7 +25,7 @@ typedef struct _LDRP_MODULE_NAME
     UNICODE_STRING Wow64Suffix;
     BOOLEAN FullPath;
     BOOLEAN HasWow64Suffix;
-    WCHAR Buffer[266];
+    LDRP_NAME_BUFFER Path;
 } LDRP_MODULE_NAME, *PLDRP_MODULE_NAME;
 
 typedef struct _LDRP_MODULE_FILE
@@ -37,22 +38,16 @@ typedef struct _LDRP_MODULE_FILE
 /* PRIVATE FUNCTIONS *********************************************************/
 
 static
-BOOLEAN
-LdrpHasPath(
-    _In_ PCUNICODE_STRING Name)
+VOID
+LdrpReleaseModuleName(
+    _Inout_ PLDRP_MODULE_NAME Module)
 {
-    ULONG i;
-
-    for (i = 0; i < Name->Length / sizeof(WCHAR) && Name->Buffer[i] != UNICODE_NULL; i++)
-    {
-        if (Name->Buffer[i] == L'\\' || Name->Buffer[i] == L'/') return TRUE;
-    }
-    return FALSE;
+    LdrpFreeNameBuffer(&Module->Path);
 }
 
-/* Looks at the file system for a relative path: never called with the module list locked */
+/* Looks at the file system for a relative path: never called with the module list locked. The caller releases the name. */
 static
-BOOLEAN
+NTSTATUS
 LdrpResolveModuleName(
     _In_opt_ PWSTR DllPath,
     _In_ PUNICODE_STRING DllName,
@@ -60,40 +55,28 @@ LdrpResolveModuleName(
     _In_ BOOLEAN Redirected,
     _Out_ PLDRP_MODULE_NAME Resolved)
 {
-    /* FIXME: a full path longer than Buffer is never matched against the loaded modules */
-    const ULONG Space = sizeof(Resolved->Buffer) - sizeof(UNICODE_NULL);
-    ULONG Length;
+    PCWSTR SearchPath = DllPath != NULL ? DllPath : LdrpDefaultPath.Buffer;
+    NTSTATUS Status;
 
+    LdrpInitializeNameBuffer(&Resolved->Path);
     Resolved->Name = *DllName;
     Resolved->FullPath = FALSE;
     Resolved->HasWow64Suffix = FALSE;
 
-    if (DllName->Buffer == NULL || DllName->Buffer[0] == UNICODE_NULL) return FALSE;
+    if (DllName->Buffer == NULL || DllName->Buffer[0] == UNICODE_NULL) return STATUS_DLL_NOT_FOUND;
+    if (!Redirected && (BaseNameOnly || !LdrpHasSeparator(DllName))) return STATUS_SUCCESS;
 
-    if (!Redirected)
-    {
-        if (BaseNameOnly || !LdrpHasPath(DllName)) return TRUE;
-
-        if (RtlDetermineDosPathNameType_U(DllName->Buffer) != RtlPathTypeRelative)
-        {
-            Length = RtlGetFullPathName_U(DllName->Buffer, Space, Resolved->Buffer, NULL);
-        }
-        else
-        {
-            Length = RtlDosSearchPath_U(DllPath ? DllPath : LdrpDefaultPath.Buffer, DllName->Buffer, NULL, Space,
-                                        Resolved->Buffer, NULL);
-        }
-        if (Length == 0 || Length > Space) return FALSE;
-
-        Resolved->Name.Buffer = Resolved->Buffer;
-        Resolved->Name.Length = (USHORT)Length;
-        Resolved->Name.MaximumLength = (USHORT)(Length + sizeof(UNICODE_NULL));
-    }
+    if (RtlDetermineDosPathNameType_U(DllName->Buffer) != RtlPathTypeRelative)
+        Status = LdrpGetFullDllPath(DllName->Buffer, &Resolved->Path);
+    else
+        Status = LdrpSearchDll(&SearchPath, DllName, &Resolved->Path);
+    if (!NT_SUCCESS(Status)) return Status;
 
     /* FIXME: the activation context of a redirected name is not compared */
+    Resolved->Name = Resolved->Path.Name;
     Resolved->FullPath = TRUE;
     Resolved->HasWow64Suffix = LdrpGetWow64SystemDllSuffix(&Resolved->Name, &LdrpWow64Directory, &Resolved->Wow64Suffix);
-    return TRUE;
+    return STATUS_SUCCESS;
 }
 
 /* The caller holds the loader lock or LdrpModuleDatatableLock */
@@ -145,34 +128,40 @@ LdrpFindModuleByName(
     return NULL;
 }
 
-/* Opens and maps the file: never called with the module list locked */
+/* Opens and maps the file of a full path: never called with the module list locked */
 static
-BOOLEAN
+NTSTATUS
 LdrpMapModuleFile(
     _In_ PLDRP_MODULE_NAME Module,
     _Out_ PLDRP_MODULE_FILE Mapped)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
     HANDLE File, Section;
+    PIMAGE_DOS_HEADER DosHeader;
     PIMAGE_NT_HEADERS Headers;
     IO_STATUS_BLOCK IoStatus;
-    UNICODE_STRING NtPath;
+    LDRP_NAME_BUFFER NativeName;
     SIZE_T ViewSize = 0;
     NTSTATUS Status;
 
-    Mapped->View = NULL;
-    if (!Module->FullPath || !RtlDosPathNameToNtPathName_U(Module->Name.Buffer, &NtPath, NULL, NULL)) return FALSE;
+    ASSERT(Module->FullPath);
 
-    InitializeObjectAttributes(&ObjectAttributes, &NtPath, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    Status = NtOpenFile(&File, SYNCHRONIZE | FILE_EXECUTE, &ObjectAttributes, &IoStatus,
-                        FILE_SHARE_READ | FILE_SHARE_DELETE, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
-    RtlFreeHeap(RtlGetProcessHeap(), 0, NtPath.Buffer);
-    if (!NT_SUCCESS(Status)) return FALSE;
+    Mapped->View = NULL;
+    LdrpInitializeNameBuffer(&NativeName);
+    Status = LdrpGetNativeName(&Module->Name, &NativeName);
+    if (NT_SUCCESS(Status))
+    {
+        InitializeObjectAttributes(&ObjectAttributes, &NativeName.Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+        Status = NtOpenFile(&File, SYNCHRONIZE | FILE_EXECUTE, &ObjectAttributes, &IoStatus,
+                            FILE_SHARE_READ | FILE_SHARE_DELETE, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    }
+    LdrpFreeNameBuffer(&NativeName);
+    if (!NT_SUCCESS(Status)) return LdrpDllStatusFromFileStatus(Status);
 
     Status = NtCreateSection(&Section, SECTION_MAP_READ | SECTION_MAP_EXECUTE | SECTION_MAP_WRITE, NULL, NULL,
                              PAGE_EXECUTE, SEC_COMMIT, File);
     NtClose(File);
-    if (!NT_SUCCESS(Status)) return FALSE;
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = NtMapViewOfSection(Section, NtCurrentProcess(), &Mapped->View, 0, 0, NULL, &ViewSize, ViewShare, 0,
                                 PAGE_EXECUTE);
@@ -180,13 +169,17 @@ LdrpMapModuleFile(
     if (!NT_SUCCESS(Status))
     {
         Mapped->View = NULL;
-        return FALSE;
+        return Status;
     }
 
     /* The contents of the file are untrusted, and reading them can fail */
     _SEH2_TRY
     {
-        Status = RtlImageNtHeaderEx(0, Mapped->View, ViewSize, &Headers);
+        DosHeader = Mapped->View;
+        if (ViewSize < sizeof(*DosHeader) || DosHeader->e_magic != IMAGE_DOS_SIGNATURE)
+            Status = STATUS_INVALID_IMAGE_NOT_MZ;
+        else
+            Status = RtlImageNtHeaderEx(0, Mapped->View, ViewSize, &Headers);
         if (NT_SUCCESS(Status))
         {
             Mapped->TimeDateStamp = Headers->FileHeader.TimeDateStamp;
@@ -202,9 +195,8 @@ LdrpMapModuleFile(
     {
         NtUnmapViewOfSection(NtCurrentProcess(), Mapped->View);
         Mapped->View = NULL;
-        return FALSE;
     }
-    return TRUE;
+    return Status;
 }
 
 static
@@ -241,41 +233,6 @@ LdrpFindModuleByFile(
     return NULL;
 }
 
-/* Gives the name an extension, or takes the period away that asks for none. The caller frees the new name. */
-static
-NTSTATUS
-LdrpCompleteModuleName(
-    _In_ PCUNICODE_STRING DllName,
-    _Out_ PUNICODE_STRING Complete)
-{
-    UNICODE_STRING Name = *DllName;
-    BOOLEAN HasExtension = FALSE;
-    ULONG Length, i;
-
-    for (i = Name.Length / sizeof(WCHAR); i > 0 && Name.Buffer[i - 1] != L'\\'; i--)
-    {
-        if (Name.Buffer[i - 1] != L'.') continue;
-        HasExtension = i == Name.Length / sizeof(WCHAR) || Name.Buffer[i] != L'/';
-        break;
-    }
-    if (HasExtension && Name.Buffer[Name.Length / sizeof(WCHAR) - 1] == L'.') Name.Length -= sizeof(WCHAR);
-
-    Length = Name.Length + sizeof(UNICODE_NULL);
-    if (!HasExtension) Length += LdrApiDefaultExtension.Length;
-    if (Length >= UNICODE_STRING_MAX_BYTES) return STATUS_NAME_TOO_LONG;
-
-    Complete->Length = 0;
-    Complete->MaximumLength = (USHORT)Length;
-    Complete->Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
-    if (Complete->Buffer == NULL) return STATUS_NO_MEMORY;
-
-    RtlCopyUnicodeString(Complete, &Name);
-    if (!HasExtension) RtlAppendUnicodeStringToString(Complete, &LdrApiDefaultExtension);
-    ASSERT(Complete->Length + sizeof(UNICODE_NULL) == Length);
-    ASSERT(Complete->Buffer[Complete->Length / sizeof(WCHAR)] == UNICODE_NULL);
-    return STATUS_SUCCESS;
-}
-
 /* One look at the module list, by name or, with a mapped file, by file */
 static
 NTSTATUS
@@ -284,12 +241,11 @@ LdrpGetHandleFromList(
     _In_ BOOLEAN LockList,
     _In_ PLDRP_MODULE_NAME Module,
     _In_opt_ PLDRP_MODULE_FILE Mapped,
-    _Out_opt_ PVOID *DllHandle)
+    _Out_ PVOID *DllBase)
 {
     const BOOLEAN KeepCount = (Flags & LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT) != 0;
     const BOOLEAN Pin = (Flags & LDR_GET_DLL_HANDLE_EX_PIN) != 0;
     PLDR_DATA_TABLE_ENTRY Entry;
-    PVOID DllBase = NULL;
     BOOLEAN Found;
 
     if (LockList && KeepCount)
@@ -317,14 +273,13 @@ LdrpGetHandleFromList(
     Found = Entry != NULL && (!LockList || LdrpIsModuleReady(Entry));
     if (Found && !KeepCount)
         Found = LockList ? LdrpReferenceModuleLocked(Entry, Pin) : LdrpReferenceModule(Entry, Pin);
-    if (Found) DllBase = Entry->DllBase;
+    if (Found) *DllBase = Entry->DllBase;
 
     if (LockList && KeepCount)
         RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
     else if (LockList)
         RtlReleaseSRWLockExclusive(&LdrpModuleDatatableLock);
 
-    if (Found && DllHandle != NULL) *DllHandle = DllBase;
     return Found ? STATUS_SUCCESS : STATUS_DLL_NOT_FOUND;
 }
 
@@ -336,63 +291,72 @@ LdrpGetHandleByName(
     _In_opt_ PWSTR DllPath,
     _In_ PUNICODE_STRING DllName,
     _In_ BOOLEAN Redirected,
-    _Out_opt_ PVOID *DllHandle)
+    _Out_ PVOID *DllBase)
 {
     const BOOLEAN BaseNameOnly = (ULONG_PTR)DllPath == 1;
     LDRP_MODULE_NAME Module;
     LDRP_MODULE_FILE Mapped;
-    UNICODE_STRING Complete;
+    LDRP_NAME_BUFFER Complete;
     NTSTATUS Status;
 
-    Status = LdrpCompleteModuleName(DllName, &Complete);
+    LdrpInitializeNameBuffer(&Complete);
+    Status = LdrpCompleteDllName(DllName, &Complete);
     if (!NT_SUCCESS(Status)) return Status;
 
     if (ShowSnaps)
     {
-        DPRINT1("LDR: LdrGetDllHandleEx, searching for %wZ from %ws\n", &Complete,
+        DPRINT1("LDR: LdrGetDllHandleEx, searching for %wZ from %ws\n", &Complete.Name,
                 DllPath && !BaseNameOnly ? DllPath : L"");
     }
 
-    Status = STATUS_DLL_NOT_FOUND;
-    if (LdrpResolveModuleName(BaseNameOnly ? NULL : DllPath, &Complete, BaseNameOnly, Redirected, &Module))
+    Status = LdrpResolveModuleName(BaseNameOnly ? NULL : DllPath, &Complete.Name, BaseNameOnly, Redirected, &Module);
+    if (NT_SUCCESS(Status))
     {
-        Status = LdrpGetHandleFromList(Flags, LockList, &Module, NULL, DllHandle);
-        if (Status == STATUS_DLL_NOT_FOUND && LdrpMapModuleFile(&Module, &Mapped))
+        Status = LdrpGetHandleFromList(Flags, LockList, &Module, NULL, DllBase);
+        if (Status == STATUS_DLL_NOT_FOUND && Module.FullPath)
         {
-            Status = LdrpGetHandleFromList(Flags, LockList, &Module, &Mapped, DllHandle);
+            Status = LdrpMapModuleFile(&Module, &Mapped);
+            if (NT_SUCCESS(Status)) Status = LdrpGetHandleFromList(Flags, LockList, &Module, &Mapped, DllBase);
             LdrpUnmapModuleFile(&Mapped);
         }
     }
 
-    RtlFreeHeap(RtlGetProcessHeap(), 0, Complete.Buffer);
+    LdrpReleaseModuleName(&Module);
+    LdrpFreeNameBuffer(&Complete);
     return Status;
 }
 
+/* On success the caller releases both names */
 static
 BOOLEAN
 LdrpResolveLoadedName(
     _In_opt_ PWSTR DllPath,
     _In_ PUNICODE_STRING DllName,
     _In_ BOOLEAN Redirected,
-    _Out_ PUNICODE_STRING Complete,
+    _Out_ PLDRP_NAME_BUFFER Complete,
     _Out_ PLDRP_MODULE_NAME Module)
 {
-    BOOLEAN Resolved = FALSE;
+    NTSTATUS Status;
 
-    if (!NT_SUCCESS(LdrpCompleteModuleName(DllName, Complete))) return FALSE;
+    LdrpInitializeNameBuffer(Complete);
+    LdrpInitializeNameBuffer(&Module->Path);
 
     /* The search path comes from the caller: the serialized lookup reports a bad one */
     _SEH2_TRY
     {
-        Resolved = LdrpResolveModuleName(DllPath, Complete, FALSE, Redirected, Module);
+        Status = LdrpCompleteDllName(DllName, Complete);
+        if (NT_SUCCESS(Status)) Status = LdrpResolveModuleName(DllPath, &Complete->Name, FALSE, Redirected, Module);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        Resolved = FALSE;
+        Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
-    if (!Resolved) RtlFreeHeap(RtlGetProcessHeap(), 0, Complete->Buffer);
-    return Resolved;
+    if (NT_SUCCESS(Status)) return TRUE;
+
+    LdrpReleaseModuleName(Module);
+    LdrpFreeNameBuffer(Complete);
+    return FALSE;
 }
 
 static
@@ -425,14 +389,19 @@ LdrpCheckForLoadedDll(
 
     ASSERT(LdrpInLdrInit || LdrpOwnsLoaderLock());
 
-    if (!LdrpResolveModuleName(DllPath, DllName, BaseNameOnly, Redirected, &Module)) return FALSE;
+    if (!NT_SUCCESS(LdrpResolveModuleName(DllPath, DllName, BaseNameOnly, Redirected, &Module)))
+    {
+        LdrpReleaseModuleName(&Module);
+        return FALSE;
+    }
 
     Entry = LdrpFindModuleByName(&Module);
-    if (Entry == NULL && LdrpMapModuleFile(&Module, &Mapped))
+    if (Entry == NULL && Module.FullPath && NT_SUCCESS(LdrpMapModuleFile(&Module, &Mapped)))
     {
         Entry = LdrpFindModuleByFile(&Mapped);
         LdrpUnmapModuleFile(&Mapped);
     }
+    LdrpReleaseModuleName(&Module);
     if (Entry == NULL) return FALSE;
 
     *LdrEntry = Entry;
@@ -450,14 +419,15 @@ LdrpFindForwarderTarget(
     _Out_ PVOID *TargetBase)
 {
     PLDR_DATA_TABLE_ENTRY Entry;
-    UNICODE_STRING Complete;
+    LDRP_NAME_BUFFER Complete;
     BOOLEAN Found;
 
-    if (!NT_SUCCESS(LdrpCompleteModuleName(DllName, &Complete))) return FALSE;
-    Found = LdrpCheckForLoadedDll(DllPath, &Complete, FALSE, Redirected, &Entry) &&
+    LdrpInitializeNameBuffer(&Complete);
+    if (!NT_SUCCESS(LdrpCompleteDllName(DllName, &Complete))) return FALSE;
+    Found = LdrpCheckForLoadedDll(DllPath, &Complete.Name, FALSE, Redirected, &Entry) &&
             LdrpIsForwarderReferenced(OwnerBase, Entry);
     if (Found) *TargetBase = Entry->DllBase;
-    RtlFreeHeap(RtlGetProcessHeap(), 0, Complete.Buffer);
+    LdrpFreeNameBuffer(&Complete);
     return Found;
 }
 
@@ -473,11 +443,11 @@ LdrpFindReferencedForwarder(
 {
     PLDR_DATA_TABLE_ENTRY Entry;
     LDRP_MODULE_NAME Module;
-    UNICODE_STRING Complete;
+    LDRP_NAME_BUFFER Complete;
     NTSTATUS Status = STATUS_RETRY;
 
     /* The load path of the owner decides where a relative path leads, and only the loader lock keeps that path */
-    if (DllPath == NULL && !Redirected && LdrpHasPath(DllName)) return STATUS_RETRY;
+    if (DllPath == NULL && !Redirected && LdrpHasSeparator(DllName)) return STATUS_RETRY;
     if (!LdrpResolveLoadedName(DllPath, DllName, Redirected, &Complete, &Module)) return STATUS_RETRY;
 
     RtlAcquireSRWLockShared(&LdrpModuleDatatableLock);
@@ -489,7 +459,8 @@ LdrpFindReferencedForwarder(
     }
     RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
 
-    RtlFreeHeap(RtlGetProcessHeap(), 0, Complete.Buffer);
+    LdrpReleaseModuleName(&Module);
+    LdrpFreeNameBuffer(&Complete);
     return Status;
 }
 
@@ -504,7 +475,7 @@ LdrpReferenceLoadedDll(
 {
     PLDR_DATA_TABLE_ENTRY Entry;
     LDRP_MODULE_NAME Module;
-    UNICODE_STRING Complete;
+    LDRP_NAME_BUFFER Complete;
     PVOID DllBase = NULL;
     BOOLEAN Referenced = FALSE;
 
@@ -521,7 +492,8 @@ LdrpReferenceLoadedDll(
     if (Referenced) DllBase = Entry->DllBase;
     RtlReleaseSRWLockExclusive(&LdrpModuleDatatableLock);
 
-    RtlFreeHeap(RtlGetProcessHeap(), 0, Complete.Buffer);
+    LdrpReleaseModuleName(&Module);
+    LdrpFreeNameBuffer(&Complete);
     if (Referenced) *BaseAddress = DllBase;
     return Referenced;
 }
@@ -538,14 +510,13 @@ LdrGetDllHandleEx(
     _Out_opt_ PVOID *DllHandle)
 {
     UNICODE_STRING Name = *DllName, Redirection;
-    PUNICODE_STRING Target = &Name;
-    BOOLEAN Redirected = FALSE, LockList, Locked = FALSE;
+    PUNICODE_STRING Target;
+    BOOLEAN Redirected, ApiSetRedirected, LockList, Locked = FALSE;
     ULONG_PTR Cookie = 0;
+    PVOID DllBase;
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(DllCharacteristics);
-
-    if (DllHandle != NULL) *DllHandle = NULL;
 
     /* TODO: flag 4 is accepted without effect */
     if ((Flags & ~(LDR_GET_DLL_HANDLE_EX_PIN | LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT | 0x00000004)) ||
@@ -555,20 +526,25 @@ LdrGetDllHandleEx(
         return STATUS_INVALID_PARAMETER;
     }
 
+    Status = LdrpRedirectDllName(&Name, &Redirection, &Target, &Redirected, &ApiSetRedirected);
     LockList = !LdrpInLdrInit && !ShowSnaps && !LdrpOwnsLoaderLock();
-    if (!LdrpInLdrInit && !LockList)
+    _SEH2_TRY
     {
-        Status = LdrLockLoaderLock(0, NULL, &Cookie);
-        if (!NT_SUCCESS(Status)) return Status;
-        Locked = TRUE;
+        if (NT_SUCCESS(Status) && !LdrpInLdrInit && !LockList)
+        {
+            Status = LdrLockLoaderLock(0, NULL, &Cookie);
+            Locked = NT_SUCCESS(Status);
+        }
+        if (NT_SUCCESS(Status)) Status = LdrpGetHandleByName(Flags, LockList, DllPath, Target, Redirected, &DllBase);
     }
+    _SEH2_FINALLY
+    {
+        if (Locked) LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, Cookie);
+        if (Redirection.Buffer != NULL) RtlFreeUnicodeString(&Redirection);
+    }
+    _SEH2_END;
 
-    RtlInitEmptyUnicodeString(&Redirection, NULL, 0);
-    Status = LdrpApplyFileNameRedirection(Target, &LdrApiDefaultExtension, NULL, &Redirection, &Target, &Redirected, NULL);
-    if (NT_SUCCESS(Status)) Status = LdrpGetHandleByName(Flags, LockList, DllPath, Target, Redirected, DllHandle);
-    if (Redirection.Buffer != NULL) RtlFreeUnicodeString(&Redirection);
-
-    if (Locked) LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, Cookie);
+    if (NT_SUCCESS(Status) && DllHandle != NULL) *DllHandle = DllBase;
     return Status;
 }
 
