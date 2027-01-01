@@ -401,6 +401,12 @@ Fat32Format(IN HANDLE FileHandle,
     ULONG FirstDataSector;
     ULONG DataClusters;
 
+    if (PartitionInfo->PartitionLength.QuadPart < FAT32_MIN_VOLUME_SIZE)
+    {
+        DPRINT1("%I64d bytes are too few for FAT32\n", PartitionInfo->PartitionLength.QuadPart);
+        return STATUS_INVALID_PARAMETER;
+    }
+
     /* Calculate cluster size */
     if (ClusterSize == 0)
     {

@@ -102,6 +102,9 @@ typedef struct _FAT32_FSINFO
 
 #define FAT16_MAX_CLUSTERS              65524
 
+/* Windows 11 formats no smaller volume as FAT32, measured with 512-byte sectors */
+#define FAT32_MIN_VOLUME_SIZE           (73719 * 512)
+
 typedef struct _FORMAT_CONTEXT
 {
     PFMIFSCALLBACK Callback;
