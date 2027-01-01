@@ -858,6 +858,19 @@ PlaceFields(View *Self)
     }
 }
 
+/* The window still shows the page before until the new one is ready */
+static bool
+ShowsLoadedPage(const View *Self)
+{
+    return Self->Adopted == Self->Sequence;
+}
+
+static int
+LoadedPageScroll(const View *Self)
+{
+    return ShowsLoadedPage(Self) ? Self->ScrollY : 0;
+}
+
 static void
 UpdateScroll(View *Self)
 {
@@ -871,7 +884,7 @@ UpdateScroll(View *Self)
     Info.nPage = Client.bottom;
     Info.nPos = Self->ScrollY;
     SetScrollInfo(Self->Hwnd, SB_VERT, &Info, TRUE);
-    if (Self->Snapshot)
+    if (Self->Snapshot && ShowsLoadedPage(Self))
     {
         AcquireSRWLockExclusive(&Self->Snapshot->Lock);
         Self->Snapshot->ScrollX = 0;
@@ -890,7 +903,7 @@ PlaceLayout(View *Self)
 {
     Self->LayoutGeneration = Self->Document->layout_generation();
     Self->Places.Save(Self->Document);
-    if (Self->Snapshot)
+    if (Self->Snapshot && ShowsLoadedPage(Self))
         RecordLayout(*Self->Snapshot, Self->Document, Self->Html, Self->Places);
     for (const std::string &Id : Self->Places.TakeMoved())
         PostInput(Self, InputTask(Self, ScriptEvent::Window, "scroll", Id, 0, 0));
@@ -1996,7 +2009,7 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                         ScrollBox(Self, *Request);
                 }
                 Request->X = 0;
-                Request->Y = Self->ScrollY;
+                Request->Y = LoadedPageScroll(Self);
             }
             return 0;
 
@@ -2480,7 +2493,7 @@ GetViewScroll(HWND Window)
 {
     View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
 
-    return Self ? Self->ScrollY : 0;
+    return Self ? LoadedPageScroll(Self) : 0;
 }
 
 void
