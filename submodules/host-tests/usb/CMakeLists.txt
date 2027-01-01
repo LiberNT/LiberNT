@@ -6,6 +6,7 @@
 host_c_test(NAME usb.xhci_dma_mapping SOURCE t_xhci_dma_mapping.c COMPONENT usbxhci)
 host_c_test(NAME usb.usbport_dump_context SOURCE t_usbport_dump_context.c COMPONENT usbport)
 host_c_test(NAME usb.lntuas_dump SOURCE t_lntuas_dump.c COMPONENT lntuas)
+host_c_test(NAME usb.lntuas_reset_race SOURCE t_lntuas_reset_race.c COMPONENT lntuas)
 host_c_test(NAME usb.xhci_isoch_endpoint SOURCE t_xhci_isoch_endpoint.c COMPONENT usbxhci)
 host_c_test(NAME usb.xhci_event_ring SOURCE t_xhci_event_ring.c COMPONENT usbxhci)
 host_c_test(NAME usb.rndis_ncm_ntb_size SOURCE t_rndis_ncm_ntb_size.c COMPONENT usbrndis)
