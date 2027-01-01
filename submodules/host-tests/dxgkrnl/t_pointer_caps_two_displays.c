@@ -24,6 +24,8 @@ static NTSTATUS CapsStatus;
 static ULONG Color, Queries, Width, Height;
 static BOOLEAN OtherAsks, ChangeInQuery, OtherAsksAfterChange;
 
+ULONG DxgkVidPnGetSourceOrientation(PDXGKRNL_ADAPTER Target, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source) { return 0; }
+
 static NTSTATUS Ask(ULONG Source, PVIDEO_POINTER_CAPABILITIES Caps)
 {
     ULONG_PTR Returned;
@@ -83,6 +85,19 @@ static VOID Start(NTSTATUS Status, ULONG HasColor)
     Width = 64;
     Height = 48;
     OtherAsks = FALSE;
+}
+
+static VOID TestShapeSize(VOID)
+{
+    VIDEO_POINTER_ATTRIBUTES Shape = { 0 };
+    ULONG_PTR Returned;
+
+    Start(STATUS_SUCCESS, 1);
+    Shape.Flags = VIDEO_MODE_COLOR_POINTER;
+    Shape.Width = 128;
+    Shape.Height = 96;
+    Shape.WidthInBytes = 128 * sizeof(ULONG);
+    HOST_CHECK(DxgkpPointerControl(&Adapter, 0, IOCTL_VIDEO_SET_POINTER_ATTR, &Shape, sizeof(Shape), 0, &Returned) == STATUS_INVALID_PARAMETER);
 }
 
 /* The driver says that its pointer has changed: the next question asks it again, the one after that does not */
@@ -300,6 +315,7 @@ int main(void)
     OtherAsks = TRUE;
     HOST_CHECK(Ask(0, &Caps) == STATUS_SUCCESS && Caps.MaxWidth == 64);
     HOST_CHECK(!OtherAsks && Ask(1, &Caps) == STATUS_SUCCESS);
+    TestShapeSize();
     TestSupportChange();
     TestChangeInQuery(FALSE);
     TestChangeInQuery(TRUE);

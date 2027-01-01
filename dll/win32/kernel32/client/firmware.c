@@ -210,20 +210,16 @@ DWORD
 WINAPI
 GetFirmwareEnvironmentVariableExW(LPCWSTR lpName, LPCWSTR lpGuid, PVOID pBuffer, DWORD nSize, PDWORD pdwAttribubutes)
 {
-    UNICODE_STRING Name;
     ULONG Length = nSize;
-    NTSTATUS Status;
+    UNICODE_STRING Name;
     GUID Vendor;
 
-    if (!BasepFirmwareName(lpName, lpGuid, &Name, &Vendor))
-        return 0;
-    Status = NtQuerySystemEnvironmentValueEx(&Name, &Vendor, pBuffer, &Length, pdwAttribubutes);
-    if (!NT_SUCCESS(Status))
+    if (BasepFirmwareName(lpName, lpGuid, &Name, &Vendor) &&
+        BasepStatusResult(NtQuerySystemEnvironmentValueEx(&Name, &Vendor, pBuffer, &Length, pdwAttribubutes)))
     {
-        BaseSetLastNTError(Status);
-        return 0;
+        return Length;
     }
-    return Length;
+    return 0;
 }
 
 DWORD

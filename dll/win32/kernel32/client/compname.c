@@ -362,15 +362,20 @@ GetComputerNameW(LPWSTR lpBuffer, LPDWORD lpnSize)
     return Result;
 }
 
+static BOOL
+BasepGetNetBiosName(ULONG_PTR Context, PWSTR Buffer, PDWORD Size)
+{
+    UNREFERENCED_PARAMETER(Context);
+    return GetComputerNameW(Buffer, Size);
+}
+
 BOOL
 WINAPI
 GetComputerNameA(LPSTR lpBuffer, LPDWORD lpnSize)
 {
-    if (GetComputerNameExA(ComputerNameNetBIOS, lpBuffer, lpnSize))
-        return TRUE;
-    if (GetLastError() == ERROR_MORE_DATA)
-        SetLastError(ERROR_BUFFER_OVERFLOW);
-    return FALSE;
+    if (!lpnSize)
+        return BasepFailure(ERROR_INVALID_PARAMETER);
+    return BasepGetAnsiName(BasepGetNetBiosName, 0, lpBuffer, lpnSize, ERROR_BUFFER_OVERFLOW);
 }
 
 BOOL

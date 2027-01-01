@@ -69,13 +69,13 @@ CHECK_PAGED_CODE_RTL(
 
 PVOID
 NTAPI
-    RtlpAllocateMemory(
+RtlpAllocateMemory(
     _In_ SIZE_T Bytes,
     _In_ ULONG Tag);
 
 VOID
 NTAPI
-    RtlpFreeMemory(
+RtlpFreeMemory(
     _In_ PVOID Memory,
     _In_ ULONG Tag);
 
@@ -378,13 +378,13 @@ RtlpCallWorkItemCallback(
 /* vectoredhandlers.c */
 BOOLEAN
 NTAPI
-    RtlCallVectoredExceptionHandlers(
+RtlCallVectoredExceptionHandlers(
     _In_ PEXCEPTION_RECORD ExceptionRecord,
     _In_ PCONTEXT Context);
 
 VOID
 NTAPI
-    RtlCallVectoredContinueHandlers(
+RtlCallVectoredContinueHandlers(
     _In_ PEXCEPTION_RECORD ExceptionRecord,
     _In_ PCONTEXT Context);
 

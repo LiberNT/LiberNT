@@ -7,6 +7,48 @@
 
 #include "precomp.h"
 
+static
+ULONG
+NTAPI
+InitOnce(
+    _Inout_ PRTL_RUN_ONCE RunOnce,
+    _Inout_opt_ PVOID Parameter,
+    _Inout_opt_ PVOID *Context)
+{
+    PULONG Calls = Parameter;
+
+    UNREFERENCED_PARAMETER(RunOnce);
+    if (Context)
+        *Context = (PVOID)8;
+    return ++*Calls >= 2 ? 2 : 0;
+}
+
+static
+VOID
+TestExecuteOnce(VOID)
+{
+    RTL_RUN_ONCE Once;
+    PVOID Context;
+    ULONG Calls, WithContext, Round;
+    NTSTATUS Status;
+
+    for (WithContext = 0; WithContext < 2; ++WithContext)
+    {
+        RtlRunOnceInitialize(&Once);
+        Calls = 0;
+        for (Round = 0; Round < 4; ++Round)
+        {
+            Context = NULL;
+            Status = RtlRunOnceExecuteOnce(&Once, InitOnce, &Calls, WithContext ? &Context : NULL);
+            ok(Status == (Round == 0 ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS), "Round %lu returned 0x%lx\n", Round, Status);
+            ok(Calls == min(Round + 1, 2), "Round %lu: %lu calls\n", Round, Calls);
+            ok(Context == (WithContext ? (PVOID)8 : NULL), "Round %lu gave context %p\n", Round, Context);
+            if (Round == 0)
+                ok(Once.Ptr == NULL, "A failure left %p\n", Once.Ptr);
+        }
+    }
+}
+
 START_TEST(RtlRunOnce)
 {
     RTL_RUN_ONCE Once;
@@ -78,4 +120,6 @@ START_TEST(RtlRunOnce)
         ok(Status == Expected, "Begin when done with flags %lu returned 0x%lx\n", Flags, Status);
         ok(Context == (Flags <= RTL_RUN_ONCE_ASYNC ? (PVOID)8 : NULL), "Flags %lu gave context %p\n", Flags, Context);
     }
+
+    TestExecuteOnce();
 }
