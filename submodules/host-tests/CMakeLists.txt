@@ -847,6 +847,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_CRYPT32)
     add_subdirectory(crypt32)
+    add_subdirectory(cryptnet)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSRLE32)
