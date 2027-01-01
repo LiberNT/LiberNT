@@ -16,10 +16,6 @@
 
 #include <ntddk.h>
 
-/* Private runtime data travels with the mutex so a process that opens it later
- * sees what the creator published.  Windows caps this; the cap is ours. */
-#define DXGK_KEYED_MUTEX_MAX_PRIVATE_DATA 1024U
-
 typedef struct _DXGK_KEYED_MUTEX_STATE
 {
     UINT64  CurrentKey;
@@ -72,9 +68,23 @@ DxgkKeyedMutexCoreAbandon(
 VOID DxgkKeyedMutexCoreAddWaiter(_Inout_ PDXGK_KEYED_MUTEX_STATE State);
 VOID DxgkKeyedMutexCoreRemoveWaiter(_Inout_ PDXGK_KEYED_MUTEX_STATE State);
 
-/* TRUE if the private-data size is one the mutex will carry. */
+/* The size and the pointer of private runtime data a caller gives, as Windows accepts them.  The size is
+ * fixed by the creator, or by the first opener with data when the creator gave none. */
 BOOLEAN
-DxgkKeyedMutexCorePrivateDataSizeValid(
+DxgkKeyedMutexCoreCreateDataValid(
+    _In_ ULONG Size,
+    _In_ BOOLEAN HasBuffer);
+
+BOOLEAN
+DxgkKeyedMutexCoreOpenDataValid(
+    _In_ ULONG StoredSize,
+    _In_ ULONG Size,
+    _In_ BOOLEAN HasBuffer);
+
+/* Acquire and release */
+BOOLEAN
+DxgkKeyedMutexCoreTransferDataValid(
+    _In_ ULONG StoredSize,
     _In_ ULONG Size,
     _In_ BOOLEAN HasBuffer);
 

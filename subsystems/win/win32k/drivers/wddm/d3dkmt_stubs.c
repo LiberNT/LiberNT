@@ -5256,6 +5256,9 @@ WddmBridgeCaptureRuntimeData(
     SIZE_T CapturedSize;
     NTSTATUS Status;
 
+    *Captured = NULL;
+    if (Size == 0 && UserBuffer != NULL)
+        return STATUS_INVALID_PARAMETER;
     Status = WddmBridgeCaptureArray(UserBuffer, Size, sizeof(UCHAR), D3DKMT_BRIDGE_MAX_PRIVATE_BYTES, TRUE, FALSE, Captured, &CapturedSize);
     ASSERT(!NT_SUCCESS(Status) || (*Captured == NULL) == (Size == 0));
     return WddmBridgeRejectBadBuffer(Status);
@@ -5327,14 +5330,16 @@ D3DKMTOpenKeyedMutex2(
     if (!NT_SUCCESS(Status))
         return Status;
     UserPrivateData = Captured.pPrivateRuntimeData;
+    if (Captured.PrivateRuntimeDataSize == 0 && UserPrivateData != NULL)
+        return STATUS_INVALID_PARAMETER;
     Status = WddmBridgeCaptureRuntimeData(UserPrivateData, Captured.PrivateRuntimeDataSize, &PrivateData);
     if (Status == STATUS_INSUFFICIENT_RESOURCES)
         return Status;
-    /* Windows reads the opener's data only for a mutex created without any, so an unreadable buffer is dxgkrnl's call. */
-    if (!NT_SUCCESS(Status))
-        PrivateData = NULL;
-
-    Captured.pPrivateRuntimeData = PrivateData;
+    /* Windows reads the opener's data only for a mutex created without any, so dxgkrnl gets an unreadable address. */
+    if (!NT_SUCCESS(Status) && UserPrivateData != NULL)
+        Captured.pPrivateRuntimeData = (PVOID)MmUserProbeAddress;
+    else
+        Captured.pPrivateRuntimeData = PrivateData;
     Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_OPENKEYEDMUTEX2, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
     if (PrivateData != NULL)
         ExFreePoolWithTag(PrivateData, TAG_WDDM_BRIDGE);
@@ -5451,9 +5456,7 @@ D3DKMTAcquireKeyedMutex2(
     Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeCopyFrom(&Captured, pData, sizeof(Captured)));
     if (!NT_SUCCESS(Status))
         return Status;
-    if (Captured.PrivateRuntimeDataSize != 0 && Captured.pPrivateRuntimeData == NULL)
-        return STATUS_INVALID_PARAMETER;
-    if (Captured.PrivateRuntimeDataSize > D3DKMT_BRIDGE_MAX_PRIVATE_BYTES)
+    if ((Captured.PrivateRuntimeDataSize != 0) != (Captured.pPrivateRuntimeData != NULL))
         return STATUS_INVALID_PARAMETER;
     if (Captured.pTimeout != NULL)
     {
@@ -5464,9 +5467,10 @@ D3DKMTAcquireKeyedMutex2(
     }
     if (Captured.PrivateRuntimeDataSize != 0)
     {
-        Status = WddmBridgeRejectBadBuffer(WddmBridgeSafeProbeForWrite(Captured.pPrivateRuntimeData, Captured.PrivateRuntimeDataSize));
+        /* Windows takes the mutex before it finds out that it cannot write the data. */
+        Status = WddmBridgeSafeProbeForWrite(Captured.pPrivateRuntimeData, Captured.PrivateRuntimeDataSize);
         if (!NT_SUCCESS(Status))
-            return Status;
+            Captured.pPrivateRuntimeData = (PVOID)MmUserProbeAddress;
     }
 
     Status = WddmBridgeSendIoctlWithInformation(IOCTL_D3DKMT_ACQUIREKEYEDMUTEX2, &Captured, sizeof(Captured), &Captured, sizeof(Captured), &Information);
