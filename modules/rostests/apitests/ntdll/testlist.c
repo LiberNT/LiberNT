@@ -48,6 +48,7 @@ extern void func_DebugRegisters(void);
 extern void func_DllLoadNotification(void);
 extern void func_DpcBehaviorRegistry(void);
 extern void func_ExFatRename(void);
+extern void func_CutCachedFile(void);
 extern void func_ExFatOverwrite(void);
 extern void func_FileStatInformation(void);
 extern void func_arm64_chpe(void);
@@ -78,6 +79,7 @@ extern void func_load_notifications(void);
 extern void func_LegacyDisplayDrivers(void);
 extern void func_LoadAppHive(void);
 extern void func_LoadKeyTarget(void);
+extern void func_LoaderLockTerminatedThread(void);
 extern void func_memmove(void);
 extern void func_memset(void);
 extern void func_Breakpoint(void);
@@ -116,6 +118,7 @@ extern void func_NullGsSelector(void);
 extern void func_RtlAceHelpers(void);
 extern void func_RtlRestoreContextConsolidate(void);
 extern void func_RtlLookupFunctionEntryIndirect(void);
+extern void func_RtlVirtualUnwindEpilog(void);
 extern void func_RtlVirtualUnwindFragment(void);
 extern void func_RtlVirtualUnwindTailJump(void);
 extern void func_SyscallDirectCall(void);
@@ -394,6 +397,7 @@ extern void func_NtWaitForObjects(void);
 extern void func_SatisfiedWait(void);
 extern void func_SharedUserData(void);
 extern void func_StackOverflow(void);
+extern void func_SuspendedPageWriter(void);
 extern void func_SystemProcessAccess(void);
 extern void func_SystemProcessCounters(void);
 extern void func_SystemProcessProtection(void);
@@ -418,6 +422,7 @@ extern void func_WorkingSetWatchRecords(void);
 extern void func_ViewCommitCharge(void);
 extern void func_Wow64ProcessParameters(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
+extern void func_RtlInitializeContext(void);
 extern void func_UserModeException(void);
 #endif
 
@@ -521,6 +526,7 @@ const struct test winetest_testlist[] =
     { "DllLoadNotification",            func_DllLoadNotification },
     { "DpcBehaviorRegistry",            func_DpcBehaviorRegistry },
     { "ExFatRename",                    func_ExFatRename },
+    { "CutCachedFile",                  func_CutCachedFile },
     { "ExFatOverwrite",                 func_ExFatOverwrite },
     { "FileStatInformation",            func_FileStatInformation },
     { "arm64_chpe",                     func_arm64_chpe },
@@ -548,6 +554,7 @@ const struct test winetest_testlist[] =
     { "LegacyDisplayDrivers",           func_LegacyDisplayDrivers },
     { "LoadAppHive",                    func_LoadAppHive },
     { "LoadKeyTarget",                  func_LoadKeyTarget },
+    { "LoaderLockTerminatedThread",     func_LoaderLockTerminatedThread },
     { "memmove",                        func_memmove },
     { "memset",                         func_memset },
     { "ApiSetMap",                      func_ApiSetMap },
@@ -587,6 +594,7 @@ const struct test winetest_testlist[] =
     { "RtlAceHelpers", func_RtlAceHelpers },
     { "RtlRestoreContextConsolidate",   func_RtlRestoreContextConsolidate },
     { "RtlLookupFunctionEntryIndirect", func_RtlLookupFunctionEntryIndirect },
+    { "RtlVirtualUnwindEpilog",         func_RtlVirtualUnwindEpilog },
     { "RtlVirtualUnwindFragment",       func_RtlVirtualUnwindFragment },
     { "RtlVirtualUnwindTailJump",       func_RtlVirtualUnwindTailJump },
     { "SyscallDirectCall",              func_SyscallDirectCall },
@@ -864,6 +872,7 @@ const struct test winetest_testlist[] =
     { "SatisfiedWait",                  func_SatisfiedWait },
     { "SharedUserData",                 func_SharedUserData },
     { "StackOverflow",                  func_StackOverflow },
+    { "SuspendedPageWriter",            func_SuspendedPageWriter },
     { "SystemProcessAccess",            func_SystemProcessAccess },
     { "SystemProcessCounters",          func_SystemProcessCounters },
     { "SystemProcessProtection",        func_SystemProcessProtection },
@@ -887,6 +896,7 @@ const struct test winetest_testlist[] =
     { "ViewCommitCharge",               func_ViewCommitCharge },
     { "Wow64ProcessParameters",         func_Wow64ProcessParameters },
 #if defined(_M_IX86) || defined(_M_AMD64)
+    { "RtlInitializeContext",           func_RtlInitializeContext },
     { "UserModeException",              func_UserModeException },
 #endif
 #ifdef _M_IX86

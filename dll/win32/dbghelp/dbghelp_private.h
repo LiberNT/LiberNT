@@ -614,6 +614,9 @@ struct process
     BOOL                        is_host_64bit;
     BOOL (*read_memory)(void *, ULONG64, void *, SIZE_T);
     void                       *read_memory_user;
+#ifdef __LIBERNT__
+    unsigned                    sessions;
+#endif
 };
 
 static inline BOOL read_process_memory(const struct process *process, UINT64 addr, void *buf, size_t size)

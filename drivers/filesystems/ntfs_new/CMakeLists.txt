@@ -1,25 +1,48 @@
 list(APPEND SOURCE
+     allocation.c
      close.c
      create.c
+     createaccess.c
+     createhandle.c
+     createlookup.c
+     createname.c
+     createnew.c
+     directory.c
      dismount.c
+     disposition.c
      ea.c
      fastio.c
      fileinfo.c
+     filesizes.c
      flush.c
+     flushvolume.c
      fsctrl.c
      ntblockio.c
      ntfsinit.c
+     objectid.c
      openindex.c
+     openlink.c
+     overwrite.c
      pagingfile.c
      pathname.c
      pnp.c
+     queryinfo.c
+     queryopen.c
      read.c
+     reparse.c
+     resize.c
+     setinfo.c
      settings.c
      security.c
+     streamcontext.c
+     streamopen.c
+     tunnel.c
      txf.c
      usn.c
      vol.c
+     volumedata.c
      volumelock.c
+     volumeopen.c
      write.c
 )
 

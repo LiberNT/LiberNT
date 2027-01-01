@@ -271,10 +271,14 @@ NtfsFsdWrite (_In_    PDEVICE_OBJECT VolumeDeviceObject,
 struct _FCB;
 struct _VolumeContextBlock;
 
-VOID
+NTSTATUS
+NtfsSetCacheSizes(_In_ PFILE_OBJECT FileObject,
+                  _In_ PFSRTL_ADVANCED_FCB_HEADER Header);
+
+NTSTATUS
 NtfsRefreshFileSizes(_In_ struct _VolumeContextBlock* VolCB,
                      _In_ struct _FCB* FileCB,
-                     _In_opt_ PFILE_OBJECT FileObject);
+                     _In_ PFILE_OBJECT FileObject);
 
 VOID
 NtfsInitializeStreamCache(_In_ struct _FCB* FileCB,

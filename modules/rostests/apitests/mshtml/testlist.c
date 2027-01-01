@@ -58,9 +58,12 @@ extern void func_DocumentExternal(void);
 extern void func_DocumentFactoryNavigate(void);
 extern void func_DocumentHandlers(void);
 extern void func_DocumentIndirectEval(void);
+extern void func_DocumentFileFolders(void);
 extern void func_DocumentFileStyle(void);
 extern void func_DocumentResourceScript(void);
 extern void func_DocumentDeferredScript(void);
+extern void func_DocumentEncodedResource(void);
+extern void func_DocumentPageOverflow(void);
 extern void func_DocumentImageLoad(void);
 extern void func_DocumentLoad(void);
 extern void func_DocumentMembers(void);
@@ -94,6 +97,7 @@ extern void func_HTMLDocumentInterfaces(void);
 extern void func_HTMLDocumentReentry(void);
 extern void func_WebBrowserEmbed(void);
 extern void func_StorageEvent(void);
+extern void func_StylesheetRelation(void);
 extern void func_TextareaInForm(void);
 extern void func_XMLHttpRequestSync(void);
 
@@ -156,9 +160,12 @@ const struct test winetest_testlist[] =
     { "DocumentFactoryNavigate", func_DocumentFactoryNavigate },
     { "DocumentHandlers", func_DocumentHandlers },
     { "DocumentIndirectEval", func_DocumentIndirectEval },
+    { "DocumentFileFolders", func_DocumentFileFolders },
     { "DocumentFileStyle", func_DocumentFileStyle },
     { "DocumentResourceScript", func_DocumentResourceScript },
     { "DocumentDeferredScript", func_DocumentDeferredScript },
+    { "DocumentEncodedResource", func_DocumentEncodedResource },
+    { "DocumentPageOverflow", func_DocumentPageOverflow },
     { "DocumentImageLoad", func_DocumentImageLoad },
     { "DocumentLoad", func_DocumentLoad },
     { "DocumentMembers", func_DocumentMembers },
@@ -192,6 +199,7 @@ const struct test winetest_testlist[] =
     { "HTMLDocumentReentry", func_HTMLDocumentReentry },
     { "WebBrowserEmbed", func_WebBrowserEmbed },
     { "StorageEvent", func_StorageEvent },
+    { "StylesheetRelation", func_StylesheetRelation },
     { "TextareaInForm", func_TextareaInForm },
     { "XMLHttpRequestSync", func_XMLHttpRequestSync },
     { 0, 0 }

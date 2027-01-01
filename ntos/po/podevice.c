@@ -163,6 +163,59 @@ PopReleaseAskedPower(
 }
 
 static
+PPOP_POWER_TURN
+PopFindPowerTurn(
+    _In_ PLIST_ENTRY After,
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    PPOP_POWER_TURN Turn;
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    for (Entry = After->Flink; Entry != &PopPowerTurns; Entry = Entry->Flink)
+    {
+        Turn = CONTAINING_RECORD(Entry, POP_POWER_TURN, Entry);
+        ASSERT(Turn->DeviceObject != NULL);
+        if (Turn->DeviceObject == DeviceObject) return Turn;
+    }
+
+    return NULL;
+}
+
+/* The stack can take its next request */
+static
+VOID
+PopEndPowerTurn(
+    _Inout_ PPOP_ASKED_POWER Asked)
+{
+    PPOP_ASKED_POWER NextAsked = NULL;
+    PPOP_POWER_TURN Next;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&PopPowerTurnLock, &OldIrql);
+
+    ASSERT(Asked->Turn.State == PopPowerTurnDelivering);
+    ASSERT(PopFindPowerTurn(&PopPowerTurns, Asked->DeviceObject) == &Asked->Turn);
+
+    Next = PopFindPowerTurn(&Asked->Turn.Entry, Asked->DeviceObject);
+    RemoveEntryList(&Asked->Turn.Entry);
+    Asked->Turn.State = PopPowerTurnDone;
+
+    if (Next != NULL)
+    {
+        ASSERT(Next->State == PopPowerTurnWaiting);
+        ASSERT(Next->Sequence > Asked->Turn.Sequence);
+        Next->State = PopPowerTurnQueued;
+        NextAsked = CONTAINING_RECORD(Next, POP_ASKED_POWER, Turn);
+    }
+
+    KeReleaseSpinLock(&PopPowerTurnLock, OldIrql);
+
+    if (NextAsked != NULL) ExQueueWorkItem(&NextAsked->WorkItem, CriticalWorkQueue);
+}
+
+static
 IO_COMPLETION_ROUTINE PopAskedPowerComplete;
 
 static
@@ -194,6 +247,8 @@ PopAskedPowerComplete(
                                   &Irp->IoStatus);
     }
 
+    if (Asked->MinorFunction != IRP_MN_WAIT_WAKE) PopEndPowerTurn(Asked);
+
     IoFreeIrp(Irp);
 
     PopReleaseAskedPower(Asked);
@@ -203,35 +258,12 @@ PopAskedPowerComplete(
 }
 
 static
-PPOP_POWER_TURN
-PopFindPowerTurn(
-    _In_ PLIST_ENTRY After,
-    _In_ PDEVICE_OBJECT DeviceObject)
-{
-    PPOP_POWER_TURN Turn;
-    PLIST_ENTRY Entry;
-
-    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
-
-    for (Entry = After->Flink; Entry != &PopPowerTurns; Entry = Entry->Flink)
-    {
-        Turn = CONTAINING_RECORD(Entry, POP_POWER_TURN, Entry);
-        ASSERT(Turn->DeviceObject != NULL);
-        if (Turn->DeviceObject == DeviceObject) return Turn;
-    }
-
-    return NULL;
-}
-
-static
 VOID
 NTAPI
 PopDeliverAskedPower(
     _In_ PVOID Parameter)
 {
     PPOP_ASKED_POWER Asked = Parameter;
-    PPOP_ASKED_POWER NextAsked = NULL;
-    PPOP_POWER_TURN Next;
     PIO_STACK_LOCATION Stack;
     PDEVICE_OBJECT Top;
     KIRQL OldIrql;
@@ -268,26 +300,9 @@ PopDeliverAskedPower(
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
-    KeAcquireSpinLock(&PopPowerTurnLock, &OldIrql);
-
-    ASSERT(Asked->Turn.State == PopPowerTurnDelivering);
-    ASSERT(PopFindPowerTurn(&PopPowerTurns, Top) == &Asked->Turn);
-
-    Next = PopFindPowerTurn(&Asked->Turn.Entry, Top);
-    RemoveEntryList(&Asked->Turn.Entry);
-    Asked->Turn.State = PopPowerTurnDone;
-
-    if (Next != NULL)
-    {
-        ASSERT(Next->State == PopPowerTurnWaiting);
-        ASSERT(Next->Sequence > Asked->Turn.Sequence);
-        Next->State = PopPowerTurnQueued;
-        NextAsked = CONTAINING_RECORD(Next, POP_ASKED_POWER, Turn);
-    }
-
-    KeReleaseSpinLock(&PopPowerTurnLock, OldIrql);
-
-    if (NextAsked != NULL) ExQueueWorkItem(&NextAsked->WorkItem, CriticalWorkQueue);
+    /* A device waits for its wake signal while its power changes */
+    /* FIXME: A wait-wake request still waits for a change that was asked for before it */
+    if (Asked->MinorFunction == IRP_MN_WAIT_WAKE) PopEndPowerTurn(Asked);
 
     PopReleaseAskedPower(Asked);
 }

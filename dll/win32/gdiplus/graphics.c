@@ -6868,8 +6868,12 @@ GpStatus gdip_format_string(GpGraphics *graphics, HDC hdc,
                     }
                 }
             lineend = fit;
+#ifdef __LIBERNT__
+            while (lineend > 0 && (stringdup[sum + lineend - 1] == ' ' || stringdup[sum + lineend - 1] == '\t'))
+#else
             while(*(stringdup + sum + lineend - 1) == ' ' ||
                   *(stringdup + sum + lineend - 1) == '\t')
+#endif
                 lineend--;
         }
         else

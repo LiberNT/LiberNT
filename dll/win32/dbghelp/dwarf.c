@@ -949,6 +949,72 @@ static unsigned dwarf2_map_register(int regno, const struct module* module)
     return module->cpu->map_dwarf_register(regno, module, FALSE);
 }
 
+#ifdef __LIBERNT__
+static BOOL dwarf2_stack_fits(unsigned char op, const unsigned char* data, unsigned depth, unsigned size)
+{
+    unsigned needed = 0;
+
+    switch (op)
+    {
+    case DW_OP_dup:
+    case DW_OP_drop:
+    case DW_OP_abs:
+    case DW_OP_neg:
+    case DW_OP_not:
+    case DW_OP_plus_uconst:
+    case DW_OP_bra:
+    case DW_OP_deref:
+    case DW_OP_deref_size:
+        needed = 1;
+        break;
+    case DW_OP_over:
+    case DW_OP_swap:
+    case DW_OP_and:
+    case DW_OP_or:
+    case DW_OP_minus:
+    case DW_OP_mul:
+    case DW_OP_plus:
+    case DW_OP_xor:
+    case DW_OP_shl:
+    case DW_OP_shr:
+    case DW_OP_shra:
+    case DW_OP_div:
+    case DW_OP_mod:
+    case DW_OP_ge:
+    case DW_OP_gt:
+    case DW_OP_le:
+    case DW_OP_lt:
+    case DW_OP_eq:
+    case DW_OP_ne:
+        needed = 2;
+        break;
+    case DW_OP_rot:
+        needed = 3;
+        break;
+    case DW_OP_pick:
+        needed = dwarf2_get_byte(data) + 1;
+        break;
+    default:
+        break;
+    }
+    return depth >= needed && depth < size;
+}
+
+#define DWARF2_MAX_JUMPS 0x10000
+
+static BOOL dwarf2_jump(dwarf2_traverse_context_t* ctx, const unsigned char* start, BOOL taken, unsigned* jumps)
+{
+    short offset;
+
+    if (ctx->end_data - ctx->data < 2) return FALSE;
+    offset = (short)dwarf2_parse_u2(ctx);
+    if (!taken) return TRUE;
+    if (offset < start - ctx->data || offset > ctx->end_data - ctx->data || ++*jumps > DWARF2_MAX_JUMPS) return FALSE;
+    ctx->data += offset;
+    return TRUE;
+}
+#endif
+
 static enum location_error
 compute_location(const struct module *module, const dwarf2_cuhead_t* head,
                  dwarf2_traverse_context_t* ctx, struct location* loc,
@@ -958,6 +1024,10 @@ compute_location(const struct module *module, const dwarf2_cuhead_t* head,
     unsigned stk;
     unsigned char op;
     BOOL piece_found = FALSE;
+#ifdef __LIBERNT__
+    const unsigned char* start = ctx->data;
+    unsigned jumps = 0;
+#endif
 
     stack[stk = 0] = 0;
 
@@ -968,6 +1038,10 @@ compute_location(const struct module *module, const dwarf2_cuhead_t* head,
     {
         op = dwarf2_parse_byte(ctx);
 
+#ifdef __LIBERNT__
+        if (!dwarf2_stack_fits(op, ctx->data, stk + 1, ARRAY_SIZE(stack)))
+            return loc_err_internal;
+#endif
         if (op >= DW_OP_lit0 && op <= DW_OP_lit31)
             stack[++stk] = op - DW_OP_lit0;
         else if (op >= DW_OP_reg0 && op <= DW_OP_reg31)
@@ -1010,11 +1084,19 @@ compute_location(const struct module *module, const dwarf2_cuhead_t* head,
         case DW_OP_nop:         break;
         case DW_OP_addr:        stack[++stk] = dwarf2_parse_addr_head(ctx, head); break;
         case DW_OP_const1u:     stack[++stk] = dwarf2_parse_byte(ctx); break;
+#ifdef __LIBERNT__
+        case DW_OP_const1s:     stack[++stk] = (signed char)dwarf2_parse_byte(ctx); break;
+        case DW_OP_const2u:     stack[++stk] = dwarf2_parse_u2(ctx); break;
+        case DW_OP_const2s:     stack[++stk] = (short)dwarf2_parse_u2(ctx); break;
+        case DW_OP_const4u:     stack[++stk] = dwarf2_parse_u4(ctx); break;
+        case DW_OP_const4s:     stack[++stk] = (int)dwarf2_parse_u4(ctx); break;
+#else
         case DW_OP_const1s:     stack[++stk] = dwarf2_parse_byte(ctx); break;
         case DW_OP_const2u:     stack[++stk] = dwarf2_parse_u2(ctx); break;
         case DW_OP_const2s:     stack[++stk] = dwarf2_parse_u2(ctx); break;
         case DW_OP_const4u:     stack[++stk] = dwarf2_parse_u4(ctx); break;
         case DW_OP_const4s:     stack[++stk] = dwarf2_parse_u4(ctx); break;
+#endif
         case DW_OP_const8u:     stack[++stk] = dwarf2_parse_u8(ctx); break;
         case DW_OP_const8s:     stack[++stk] = dwarf2_parse_u8(ctx); break;
         case DW_OP_constu:      stack[++stk] = dwarf2_leb128_as_unsigned(ctx); break;
@@ -1062,11 +1144,20 @@ compute_location(const struct module *module, const dwarf2_cuhead_t* head,
         case DW_OP_lt:          stack[stk-1] = ((LONG_PTR)stack[stk-1] <  (LONG_PTR)stack[stk]); stk--; break;
         case DW_OP_eq:          stack[stk-1] = (stack[stk-1] == stack[stk]); stk--; break;
         case DW_OP_ne:          stack[stk-1] = (stack[stk-1] != stack[stk]); stk--; break;
+#ifdef __LIBERNT__
+        case DW_OP_skip:
+            if (!dwarf2_jump(ctx, start, TRUE, &jumps)) return loc_err_internal;
+            break;
+        case DW_OP_bra:
+            if (!dwarf2_jump(ctx, start, stack[stk--] != 0, &jumps)) return loc_err_internal;
+            break;
+#else
         case DW_OP_skip:        tmp = dwarf2_parse_u2(ctx); ctx->data += tmp; break;
         case DW_OP_bra:
             tmp = dwarf2_parse_u2(ctx);
             if (!stack[stk--]) ctx->data += tmp;
             break;
+#endif
         case DW_OP_regx:
             tmp = dwarf2_leb128_as_unsigned(ctx);
             if (!piece_found)
@@ -1133,6 +1224,9 @@ compute_location(const struct module *module, const dwarf2_cuhead_t* head,
                 DWORD_PTR addr = stack[stk--];
                 DWORD_PTR deref = 0;
 
+#ifdef __LIBERNT__
+                if (head->word_size > sizeof(deref)) return loc_err_internal;
+#endif
                 if (!ReadProcessMemory(hproc, (void*)addr, &deref, head->word_size, NULL))
                 {
                     WARN("Couldn't read memory at %Ix\n", addr);
@@ -1162,6 +1256,9 @@ compute_location(const struct module *module, const dwarf2_cuhead_t* head,
                 BYTE derefsize = dwarf2_parse_byte(ctx);
                 DWORD64 deref;
 
+#ifdef __LIBERNT__
+                if (derefsize > sizeof(deref)) return loc_err_internal;
+#endif
                 if (!ReadProcessMemory(hproc, (void*)addr, &deref, derefsize, NULL))
                 {
                     WARN("Couldn't read memory at %Ix\n", addr);
@@ -1193,6 +1290,9 @@ compute_location(const struct module *module, const dwarf2_cuhead_t* head,
             return loc_err_internal;
         }
     }
+#ifdef __LIBERNT__
+    if (stk >= ARRAY_SIZE(stack)) return loc_err_internal;
+#endif
     loc->offset = stack[stk];
     return 0;
 }
@@ -1721,6 +1821,24 @@ static struct symt* dwarf2_parse_subrange_type(dwarf2_debug_info_t* di)
     return di->symt;
 }
 
+#ifdef __LIBERNT__
+static LONG_PTR dwarf2_get_enumerator_value(const VARIANT* v)
+{
+    switch (V_VT(v))
+    {
+    case VT_I1:  return V_I1(v);
+    case VT_I2:  return V_I2(v);
+    case VT_I4:  return V_I4(v);
+    case VT_I8:  return V_I8(v);
+    case VT_UI1: return V_UI1(v);
+    case VT_UI2: return V_UI2(v);
+    case VT_UI4: return V_UI4(v);
+    case VT_UI8: return V_UI8(v);
+    default:     return 0;
+    }
+}
+#endif
+
 static struct symt* dwarf2_parse_array_type(dwarf2_debug_info_t* di)
 {
     struct symt* ref_type;
@@ -1732,6 +1850,11 @@ static struct symt* dwarf2_parse_array_type(dwarf2_debug_info_t* di)
     const struct vector* children;
 
     if (di->symt) return di->symt;
+
+#ifdef __LIBERNT__
+    min.u.uvalue = 0;
+    cnt.u.uvalue = 0;
+#endif
 
     TRACE("%s\n", dwarf2_debug_di(di));
 
@@ -1766,6 +1889,21 @@ static struct symt* dwarf2_parse_array_type(dwarf2_debug_info_t* di)
             {
                 struct symt_enum* enum_symt = (struct symt_enum*)symt;
                 idx_type = enum_symt->base_type;
+#ifdef __LIBERNT__
+                min.u.svalue = 0;
+                cnt.u.uvalue = 0;
+                for (j = 0; j < vector_length(&enum_symt->vchildren); ++j)
+                {
+                    struct symt** pc = vector_at(&enum_symt->vchildren, j);
+                    LONG_PTR value;
+
+                    if (!symt_check_tag(*pc, SymTagData)) continue;
+                    value = dwarf2_get_enumerator_value(&((struct symt_data*)*pc)->u.value);
+                    if (!cnt.u.uvalue || value < min.u.svalue) min.u.svalue = value;
+                    if (!cnt.u.uvalue || value > max.u.svalue) max.u.svalue = value;
+                    cnt.u.uvalue = max.u.uvalue + 1 - min.u.uvalue;
+                }
+#else
                 min.u.uvalue = ~0U;
                 max.u.uvalue = ~0U;
                 for (j = 0; j < enum_symt->vchildren.num_elts; ++j)
@@ -1774,19 +1912,13 @@ static struct symt* dwarf2_parse_array_type(dwarf2_debug_info_t* di)
                     if (pc && symt_check_tag(*pc, SymTagData))
                     {
                         struct symt_data* elt = (struct symt_data*)(*pc);
-#if defined(__LIBERNT__) && defined(DBGHELP_STATIC_LIB)
-                        if (V_I4(&elt->u.value) < min.u.uvalue)
-                            min.u.uvalue = V_I4(&elt->u.value);
-                        if (V_I4(&elt->u.value) > max.u.uvalue)
-                            max.u.uvalue = V_I4(&elt->u.value);
-#else
                         if (elt->u.value.lVal < min.u.uvalue)
                             min.u.uvalue = elt->u.value.lVal;
                         if (elt->u.value.lVal > max.u.uvalue)
                             max.u.uvalue = elt->u.value.lVal;
-#endif
                     }
                 }
+#endif
             }
             break;
         default:
@@ -3765,19 +3897,26 @@ static ULONG_PTR eval_expression(const struct module* module, struct cpu_stack_w
     DWORD64 stack[64];
     int sp = -1;
     ULONG_PTR len;
+#ifdef __LIBERNT__
+    const unsigned char* start;
+    unsigned jumps = 0;
+#endif
 
     if (csw->cpu != module->cpu) FIXME("mismatch in cpu\n");
     ctx.data = zp;
     ctx.end_data = zp + 4;
     len = dwarf2_leb128_as_unsigned(&ctx);
     ctx.end_data = ctx.data + len;
+#ifdef __LIBERNT__
+    start = ctx.data;
+#endif
 
     while (ctx.data < ctx.end_data)
     {
         unsigned char opcode = dwarf2_parse_byte(&ctx);
 
 #ifdef __LIBERNT__
-        if (sp < -1 || sp >= (int)ARRAY_SIZE(stack) - 1)
+        if (!dwarf2_stack_fits(opcode, ctx.data, sp + 1, ARRAY_SIZE(stack)))
         {
             ERR("DWARF expression stack out of range (%d)\n", sp);
             return 0;
@@ -3856,8 +3995,17 @@ static ULONG_PTR eval_expression(const struct module* module, struct cpu_stack_w
         case DW_OP_lt:          stack[sp-1] = ((LONG_PTR)stack[sp-1] <  (LONG_PTR)stack[sp]); sp--; break;
         case DW_OP_eq:          stack[sp-1] = (stack[sp-1] == stack[sp]); sp--; break;
         case DW_OP_ne:          stack[sp-1] = (stack[sp-1] != stack[sp]); sp--; break;
+#ifdef __LIBERNT__
+        case DW_OP_skip:
+            if (!dwarf2_jump(&ctx, start, TRUE, &jumps)) return 0;
+            break;
+        case DW_OP_bra:
+            if (!dwarf2_jump(&ctx, start, stack[sp--] != 0, &jumps)) return 0;
+            break;
+#else
         case DW_OP_skip:        tmp = (short)dwarf2_parse_u2(&ctx); ctx.data += tmp; break;
         case DW_OP_bra:         tmp = (short)dwarf2_parse_u2(&ctx); if (!stack[sp--]) ctx.data += tmp; break;
+#endif
         case DW_OP_GNU_encoded_addr:
             tmp = dwarf2_parse_byte(&ctx);
             stack[++sp] = dwarf2_parse_augmentation_ptr(&ctx, tmp, module->format_info[DFI_DWARF]->u.dwarf2_info->word_size);
@@ -3872,6 +4020,9 @@ static ULONG_PTR eval_expression(const struct module* module, struct cpu_stack_w
             break;
         case DW_OP_deref_size:
             sz = dwarf2_parse_byte(&ctx);
+#ifdef __LIBERNT__
+            if (sz > sizeof(tmp)) return 0;
+#endif
             if (!sw_read_mem(csw, stack[sp], &tmp, sz))
             {
                 ERR("Couldn't read memory at %I64x\n", stack[sp]);

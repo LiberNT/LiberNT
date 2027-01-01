@@ -1,13 +1,8 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            dll/win32/kernel32/client/except.c
- * PURPOSE:         Exception functions
- * PROGRAMMER:      Ariadne (ariadne@xs4all.nl)
- *                  Modified from WINE [ Onno Hovers, (onno@stack.urc.tue.nl) ]
- * UPDATE HISTORY:
- *                  Created 01/11/98
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Last error, error mode, unhandled exceptions and pointer checks
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <k32.h>

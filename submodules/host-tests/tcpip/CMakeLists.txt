@@ -19,6 +19,8 @@ host_c_test(NAME tcpip.join_wire SOURCE join-wire.c COMPONENT ip SOURCES ${join_
 
 host_c_test(NAME tcpip.connect_refused SOURCE connect-refused.c COMPONENT ip SOURCES ${wire})
 
+host_c_test(NAME tcpip.timers SOURCE t_timers.c COMPONENT ip SOURCES "${core}/mem.c" "${core}/memp.c" "${core}/def.c")
+
 set(routes ipv4/route-fixture.c "${tcpip}/ip/ipv4/route.c" "${tcpip}/ip/ipv4/source.c")
 set(sums "${tcpip}/ip/ipv4/checksum.c" "${tcpip}/tcpip/chksum.c" "${core}/inet_chksum.c" "${core}/def.c")
 host_c_test(NAME tcpip.path SOURCE ipv4/path.c COMPONENT ip SOURCES ${routes} "${core}/def.c")

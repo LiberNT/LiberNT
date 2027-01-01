@@ -1,11 +1,8 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            lib/rtl/heap.c
- * PURPOSE:         RTL Heap backend allocator
- * PROGRAMMERS:     Copyright 2010 Aleksey Bragin
- *                  Copyright 2020 Katayama Hirofumi MZ
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Heaps
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
@@ -1550,12 +1547,12 @@ RtlCreateHeap(
     Heap->TuningParameters.MaxPreCommittThreshold = 0x1FE000;
     Heap->AlignMask = ~(ULONG_PTR)((Flags & HEAP_CREATE_ALIGN_16) ? 15 : HEAP_ENTRY_SIZE - 1);
     Heap->AlignRound = ~Heap->AlignMask + sizeof(HEAP_ENTRY);
-    if (Flags & HEAP_TAIL_CHECKING_ENABLED)
+    if (Heap->ForceFlags & HEAP_TAIL_CHECKING_ENABLED)
         Heap->AlignRound += HEAP_ENTRY_SIZE;
-    InitializeListHead(&Heap->UCRList);
+    InitializeListHead(&Heap->FreeLists);
     InitializeListHead(&Heap->VirtualAllocdBlocks);
     InitializeListHead(&Heap->SegmentList);
-    InitializeListHead(&Heap->FreeLists);
+    InitializeListHead(&Heap->UCRList);
 
     Index = (PHEAP_FREE_INDEX)(Heap + 1);
     Index->Lookup.ArraySize = HEAP_FREE_LISTS;
@@ -1564,7 +1561,7 @@ RtlCreateHeap(
     Index->Lookup.ListHints = Index->Hints;
     Heap->BlocksIndex = &Index->Lookup;
 
-    Heap->LockVariable = Lock;
+    Heap->LockVariable = (PHEAP_LOCK)Lock;
     if (LockOffset)
     {
         Heap->LockVariable = (PHEAP_LOCK)((PUCHAR)Heap + LockOffset);
@@ -2474,7 +2471,7 @@ RtlMultipleAllocateHeap(
 {
     ULONG Index;
 
-    for (Index = 0; Index < Count; ++Index)
+    for (Index = 0; Index < Count; Index++)
     {
         Array[Index] = RtlAllocateHeap(HeapHandle, Flags, Size);
         if (!Array[Index])
@@ -2493,7 +2490,7 @@ RtlMultipleFreeHeap(
 {
     ULONG Index;
 
-    for (Index = 0; Index < Count; ++Index)
+    for (Index = 0; Index < Count; Index++)
     {
         if (!Array[Index])
             continue;

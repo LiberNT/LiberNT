@@ -173,6 +173,7 @@
 1329 stdcall RtlUnwind(ptr ptr ptr ptr) ChpeRtlUnwind
 1330 stdcall RtlUnwindEx(ptr ptr ptr ptr ptr ptr) ChpeRtlUnwindEx
 1354 stdcall RtlVirtualUnwind(long int64 int64 ptr ptr ptr ptr ptr) ChpeRtlVirtualUnwind
+1355 stdcall RtlVirtualUnwind2(long int64 int64 ptr ptr ptr ptr ptr ptr ptr ptr ptr long) ChpeRtlVirtualUnwind2
 1356 stdcall -version=0x602+ RtlWaitOnAddress(ptr ptr long ptr) ChpeRtlWaitOnAddress
 1358 stdcall -version=0x602+ RtlWakeAddressAll(ptr) ChpeRtlWakeAddressAll
 1359 stdcall -version=0x602+ RtlWakeAddressSingle(ptr) ChpeRtlWakeAddressSingle
@@ -1431,7 +1432,6 @@
 1351 stdcall RtlValidateProcessHeaps() ChpeAutoRtlValidateProcessHeaps
 1352 stdcall RtlValidateUnicodeString(long ptr) ChpeAutoRtlValidateUnicodeString
 1353 stdcall RtlVerifyVersionInfo(ptr long double) ChpeAutoRtlVerifyVersionInfo
-1355 stdcall RtlVirtualUnwind2(long int64 int64 ptr ptr ptr ptr ptr ptr ptr ptr ptr long) ChpeAutoRtlVirtualUnwind2
 1361 stdcall RtlWalkFrameChain(ptr long long) ChpeAutoRtlWalkFrameChain
 1362 stdcall RtlWeaklyEnumerateEntryHashTable(ptr ptr) ChpeAutoRtlWeaklyEnumerateEntryHashTable
 1363 stdcall RtlWalkHeap(long ptr) ChpeAutoRtlWalkHeap

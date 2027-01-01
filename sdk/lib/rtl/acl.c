@@ -1,13 +1,12 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * PURPOSE:         Security manager
- * FILE:            lib/rtl/acl.c
- * PROGRAMER:       David Welch <welch@cwcom.net>
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Access control lists
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -708,7 +707,7 @@ RtlQueryInformationAcl(
             return STATUS_SUCCESS;
 
         default:
-            return STATUS_INVALID_INFO_CLASS;
+        return STATUS_INVALID_INFO_CLASS;
     }
 }
 

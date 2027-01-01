@@ -249,6 +249,24 @@ static void MCICDA_Notify(DWORD_PTR hWndCallBack, WINE_MCICDAUDIO* wmcda, UINT w
     mciDriverNotify(HWND_32(LOWORD(hWndCallBack)), wDevID, wStatus);
 }
 
+#ifdef __LIBERNT__
+static BOOL MCICDA_CheckTOC(CDROM_TOC *toc)
+{
+    UINT track;
+
+    if (toc->LastTrack >= MAXIMUM_NUMBER_TRACKS)
+        toc->LastTrack = MAXIMUM_NUMBER_TRACKS - 1;
+    if (!toc->FirstTrack || toc->FirstTrack > toc->LastTrack)
+        return FALSE;
+
+    for (track = toc->FirstTrack; track <= toc->LastTrack; track++) {
+        if (toc->TrackData[track - toc->FirstTrack].TrackNumber != track)
+            return FALSE;
+    }
+    return TRUE;
+}
+#endif
+
 /**************************************************************************
  * 				MCICDA_ReadTOC		[internal]
  */
@@ -258,6 +276,12 @@ static BOOL MCICDA_ReadTOC(WINE_MCICDAUDIO* wmcda, CDROM_TOC *toc, DWORD *br)
         WARN("error reading TOC !\n");
         return FALSE;
     }
+#ifdef __LIBERNT__
+    if (!MCICDA_CheckTOC(toc)) {
+        SetLastError(ERROR_INVALID_DATA);
+        return FALSE;
+    }
+#endif
     return TRUE;
 }
 
@@ -315,6 +339,9 @@ static	int	MCICDA_GetError(WINE_MCICDAUDIO* wmcda)
     switch (GetLastError())
     {
     case ERROR_NOT_READY:     return MCIERR_DEVICE_NOT_READY;
+#ifdef __LIBERNT__
+    case ERROR_INVALID_DATA:
+#endif
     case ERROR_NOT_SUPPORTED:
     case ERROR_IO_DEVICE:     return MCIERR_HARDWARE;
     default:
@@ -351,8 +378,12 @@ static DWORD MCICDA_CalcFrame(WINE_MCICDAUDIO* wmcda, DWORD dwTime)
     case MCI_FORMAT_TMSF:
     default: /* unknown format ! force TMSF ! ... */
 	wTrack = MCI_TMSF_TRACK(dwTime);
+#ifdef __LIBERNT__
+        if (!MCICDA_ReadTOC(wmcda, &toc, &br))
+#else
         if (!device_io(wmcda->handle, IOCTL_CDROM_READ_TOC, NULL, 0,
                              &toc, sizeof(toc), &br, NULL))
+#endif
             return 0;
         if (wTrack < toc.FirstTrack || wTrack > toc.LastTrack)
             return 0;
@@ -402,8 +433,12 @@ static DWORD MCICDA_CalcTime(WINE_MCICDAUDIO* wmcda, DWORD tf, DWORD dwFrame, LP
 	break;
     case MCI_FORMAT_TMSF:
     default:	/* unknown format ! force TMSF ! ... */
+#ifdef __LIBERNT__
+        if (!MCICDA_ReadTOC(wmcda, &toc, &br))
+#else
         if (!device_io(wmcda->handle, IOCTL_CDROM_READ_TOC, NULL, 0,
                              &toc, sizeof(toc), &br, NULL))
+#endif
             return 0;
 	if (dwFrame < FRAME_OF_TOC(toc, toc.FirstTrack) ||
             dwFrame > FRAME_OF_TOC(toc, toc.LastTrack + 1)) {
@@ -672,8 +707,12 @@ static DWORD MCICDA_Info(UINT wDevID, DWORD dwFlags, LPMCI_INFO_PARMSW lpParms)
         CDROM_TOC   toc;
         DWORD       br;
 
+#ifdef __LIBERNT__
+        if (!MCICDA_ReadTOC(wmcda, &toc, &br)) {
+#else
         if (!device_io(wmcda->handle, IOCTL_CDROM_READ_TOC, NULL, 0,
                              &toc, sizeof(toc), &br, NULL)) {
+#endif
 	    return MCICDA_GetError(wmcda);
 	}
 

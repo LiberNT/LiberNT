@@ -25,9 +25,13 @@ list(APPEND SOURCE
     InvalidLeafName.c
     OverwriteAttributes.c
     OverwriteStreams.c
+    OpenDispositions.c
     UsnJournal.c
     StreamAfterChange.c
     StreamGrowth.c
+    WriteLimit.c
+    FileControls.c
+    FileInformation.c
     testlist.c)
 
 add_executable(ntfs_apitest ${SOURCE})
