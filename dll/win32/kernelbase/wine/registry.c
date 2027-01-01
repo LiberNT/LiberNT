@@ -2045,19 +2045,50 @@ static DWORD collect_data(struct perf_provider *provider, const WCHAR *query, vo
 
 #define MAX_SERVICE_NAME 260
 
+#ifdef __LIBERNT__
+/* The name may be followed by a language identifier in hexadecimal, English is the default. */
+static BOOL is_perf_text( const WCHAR *query, const WCHAR *name, BOOL *found )
+{
+    DWORD len = lstrlenW( name ), lang;
+
+    if (wcsnicmp( query, name, len )) return FALSE;
+    lang = wcstoul( query + len, NULL, 16 );
+    *found = !lang || lang == LANG_ENGLISH;
+    return TRUE;
+}
+#endif
+
 static DWORD query_perf_data( const WCHAR *query, DWORD *type, void *data, DWORD *ret_size, BOOL unicode )
 {
     DWORD err, i, data_size;
     HKEY root;
     PERF_DATA_BLOCK *pdb;
+#ifdef __LIBERNT__
+    BOOL found;
+#endif
 
     if (!ret_size)
         return ERROR_INVALID_PARAMETER;
 
+#ifdef __LIBERNT__
+    if (is_perf_text( query, L"counter", &found ))
+    {
+        if (found) return query_perf_names( type, data, ret_size, unicode );
+        if (type) *type = REG_MULTI_SZ;
+        return ERROR_FILE_NOT_FOUND;
+    }
+    if (is_perf_text( query, L"explain", &found ) || is_perf_text( query, L"help", &found ))
+    {
+        if (found) return query_perf_help( type, data, ret_size, unicode );
+        if (type) *type = REG_MULTI_SZ;
+        return ERROR_FILE_NOT_FOUND;
+    }
+#else
     if (!wcsnicmp( query, L"counter", 7 ))
         return query_perf_names( type, data, ret_size, unicode );
     if (!wcsnicmp( query, L"help", 4 ))
         return query_perf_help( type, data, ret_size, unicode );
+#endif
 
     data_size = *ret_size;
 

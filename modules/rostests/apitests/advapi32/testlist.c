@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_PerfText(void);
 extern void func_TraceCallback(void);
 extern void func_TraceClassDelivery(void);
 extern void func_BcdStoreAccess(void);
@@ -145,6 +146,7 @@ extern void func_SetSecurityInfoKey(void);
 extern void func_TokenRegLsaAppMgmt(void);
 const struct test winetest_testlist[] =
 {
+    { "PerfText", func_PerfText },
     { "TraceCallback", func_TraceCallback },
     { "TraceClassDelivery", func_TraceClassDelivery },
     { "BcdStoreAccess", func_BcdStoreAccess },
