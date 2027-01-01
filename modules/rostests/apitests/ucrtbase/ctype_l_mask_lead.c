@@ -42,22 +42,25 @@ START_TEST(ctype_l_mask_lead)
     ok(CLocale != NULL, "C locale creation failed\n");
     ok(Japanese != NULL, "CP932 locale creation failed\n");
 
-    RunMask('A', 1, CLocale, 1, "c-mask-A-upper");
-    RunMask('A', 2, CLocale, 0, "c-mask-A-lower");
-    RunMask('A', 0x103, CLocale, 1, "c-mask-A-alpha");
-    RunMask('a', 0x103, CLocale, 2, "c-mask-a-alpha");
-    RunMask('0', 4, CLocale, 4, "c-mask-0-digit");
-    RunMask('0', 0x84, CLocale, 132, "c-mask-0-digit-hex");
-    RunMask('\t', 8, CLocale, 8, "c-mask-tab-space");
-    RunMask('!', 16, CLocale, 16, "c-mask-bang-punct");
-    RunMask(EOF, 0xffff, CLocale, 0, "c-mask-eof");
-    RunMask(256, 0xffff, CLocale, 544, "c-mask-256");
-    RunMask('A', 0, CLocale, 0, "c-mask-zero");
-    RunMask('A', 1, NULL, 1, "null-mask-A-upper");
+    if (CLocale != NULL)
+    {
+        RunMask('A', 1, CLocale, 1, "c-mask-A-upper");
+        RunMask('A', 2, CLocale, 0, "c-mask-A-lower");
+        RunMask('A', 0x103, CLocale, 1, "c-mask-A-alpha");
+        RunMask('a', 0x103, CLocale, 2, "c-mask-a-alpha");
+        RunMask('0', 4, CLocale, 4, "c-mask-0-digit");
+        RunMask('0', 0x84, CLocale, 132, "c-mask-0-digit-hex");
+        RunMask('\t', 8, CLocale, 8, "c-mask-tab-space");
+        RunMask('!', 16, CLocale, 16, "c-mask-bang-punct");
+        RunMask(EOF, 0xffff, CLocale, 0, "c-mask-eof");
+        RunMask(256, 0xffff, CLocale, 544, "c-mask-256");
+        RunMask('A', 0, CLocale, 0, "c-mask-zero");
 
-    RunLead(0x81, CLocale, 0, "c-lead-81");
-    RunLead('A', CLocale, 0, "c-lead-A");
-    RunLead(EOF, CLocale, 0, "c-lead-eof");
+        RunLead(0x81, CLocale, 0, "c-lead-81");
+        RunLead('A', CLocale, 0, "c-lead-A");
+        RunLead(EOF, CLocale, 0, "c-lead-eof");
+    }
+    RunMask('A', 1, NULL, 1, "null-mask-A-upper");
 
     if (Japanese != NULL)
     {
