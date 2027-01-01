@@ -168,7 +168,7 @@ static HRESULT WINAPI dinput7_QueryInterface( IDirectInput7W *iface, REFIID iid,
         *out = &impl->IDirectInput8W_iface;
 #endif
 
-#if !defined(__REACTOS__) || DIRECTINPUT_VERSION != 0x0700
+#if !defined(__LIBERNT__) || DIRECTINPUT_VERSION != 0x0700
     if (IsEqualGUID( &IID_IDirectInputJoyConfig8, iid ))
         *out = &impl->IDirectInputJoyConfig8_iface;
 #endif
@@ -200,7 +200,7 @@ static HRESULT WINAPI dinput7_Initialize( IDirectInput7W *iface, HINSTANCE hinst
 
     TRACE( "iface %p, hinst %p, version %#lx.\n", iface, hinst, version );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Version 3 predates the instance check: Windows 11 takes it without a module handle */
     if (!hinst && version != DIRECTINPUT_VERSION_300)
 #else
@@ -237,7 +237,7 @@ static HRESULT WINAPI dinput7_GetDeviceStatus( IDirectInput7W *iface, const GUID
     if (!guid) return E_POINTER;
     if (!impl->dwVersion) return DIERR_NOTINITIALIZED;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = IDirectInput7_CreateDeviceEx( iface, guid, &IID_IUnknown, (void **)&device, NULL );
     if (hr == DIERR_DEVICENOTREG) return hr;
 #else
@@ -271,9 +271,16 @@ static HRESULT WINAPI dinput7_RunControlPanel( IDirectInput7W *iface, HWND owner
 
 static HRESULT WINAPI dinput7_FindDevice( IDirectInput7W *iface, const GUID *guid, const WCHAR *name, GUID *instance_guid )
 {
+#ifdef __LIBERNT__
+    if (!name) return DIERR_INVALIDPARAM;
+    if (!guid || !instance_guid) return E_POINTER;
+
+    return hid_joystick_find_device( guid, name, instance_guid );
+#else
     FIXME( "iface %p, guid %s, name %s, instance_guid %s stub!\n", iface, debugstr_guid( guid ),
            debugstr_w(name), debugstr_guid( instance_guid ) );
     return DI_OK;
+#endif
 }
 
 static HRESULT WINAPI dinput7_CreateDeviceEx( IDirectInput7W *iface, const GUID *guid,
@@ -355,7 +362,7 @@ static BOOL try_enum_device( DWORD type, LPDIENUMDEVICESCALLBACKW callback,
     return enum_callback_wrapper( callback, instance, context );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The system mouse and keyboard are also enumerated through the GUIDs of their two emulated aliases. */
 static BOOL try_enum_device_aliases( DWORD type, LPDIENUMDEVICESCALLBACKW callback, DIDEVICEINSTANCEW *instance,
                                      void *context, DWORD flags, const GUID *alias, const GUID *alias2 )
@@ -398,7 +405,7 @@ static HRESULT WINAPI dinput8_EnumDevices( IDirectInput8W *iface, DWORD type, LP
         hr = mouse_enum_device( type, flags, &instance, impl->dwVersion );
         if (hr == DI_OK && try_enum_device( device_type, callback, &instance, context, flags ) == DIENUM_STOP)
             return DI_OK;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (hr == DI_OK && try_enum_device_aliases( device_type, callback, &instance, context, flags,
                                                     &GUID_SysMouseEm, &GUID_SysMouseEm2 ) == DIENUM_STOP)
             return DI_OK;
@@ -410,7 +417,7 @@ static HRESULT WINAPI dinput8_EnumDevices( IDirectInput8W *iface, DWORD type, LP
         hr = keyboard_enum_device( type, flags, &instance, impl->dwVersion );
         if (hr == DI_OK && try_enum_device( device_type, callback, &instance, context, flags ) == DIENUM_STOP)
             return DI_OK;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (hr == DI_OK && try_enum_device_aliases( device_type, callback, &instance, context, flags,
                                                     &GUID_SysKeyboardEm, &GUID_SysKeyboardEm2 ) == DIENUM_STOP)
             return DI_OK;
@@ -577,7 +584,7 @@ static HRESULT WINAPI dinput8_EnumDevicesBySemantics( IDirectInput8W *iface, con
            iface, debugstr_w(username), action_format, callback, context, flags );
 
     if (!action_format) return DIERR_INVALIDPARAM;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID( &action_format->guidActionMap, &GUID_NULL )) return E_INVALIDARG;
 #endif
 
@@ -709,15 +716,33 @@ static HRESULT WINAPI joy_config_DeleteType( IDirectInputJoyConfig8 *iface, cons
 struct find_device_from_index_params
 {
     UINT index;
+#ifdef __LIBERNT__
+    BOOL found;
+    GUID guid;
+#else
     DIDEVICEINSTANCEW instance;
+#endif
 };
 
 static BOOL CALLBACK find_device_from_index( const DIDEVICEINSTANCEW *instance, void *context )
 {
     struct find_device_from_index_params *params = context;
+#ifdef __LIBERNT__
+
+    if (params->index)
+    {
+        --params->index;
+        return DIENUM_CONTINUE;
+    }
+
+    params->guid = instance->guidInstance;
+    params->found = TRUE;
+    return DIENUM_STOP;
+#else
     params->instance = *instance;
     if (!params->index--) return DIENUM_STOP;
     return DIENUM_CONTINUE;
+#endif
 }
 
 static HRESULT WINAPI joy_config_GetConfig( IDirectInputJoyConfig8 *iface, UINT id, DIJOYCONFIG *info, DWORD flags )
@@ -725,6 +750,14 @@ static HRESULT WINAPI joy_config_GetConfig( IDirectInputJoyConfig8 *iface, UINT 
     struct dinput *impl = impl_from_IDirectInputJoyConfig8( iface );
     struct find_device_from_index_params params = {.index = id};
     HRESULT hr;
+#ifdef __LIBERNT__
+
+    if (!info) return E_POINTER;
+    if (info->dwSize != sizeof(*info) && info->dwSize != sizeof(DIJOYCONFIG_DX5)) return DIERR_INVALIDPARAM;
+    if (flags & ~(DIJC_GUIDINSTANCE | DIJC_REGHWCONFIGTYPE | DIJC_GAIN | DIJC_CALLOUT | DIJC_WDMGAMEPORT))
+        return DIERR_INVALIDPARAM;
+    if ((flags & DIJC_WDMGAMEPORT) && info->dwSize == sizeof(DIJOYCONFIG_DX5)) return DIERR_INVALIDPARAM;
+#endif
 
     FIXME( "iface %p, id %u, info %p, flags %#lx stub!\n", iface, id, info, flags );
 
@@ -738,8 +771,13 @@ static HRESULT WINAPI joy_config_GetConfig( IDirectInputJoyConfig8 *iface, UINT 
     hr = IDirectInput8_EnumDevices( &impl->IDirectInput8W_iface, DI8DEVCLASS_GAMECTRL,
                                     find_device_from_index, &params, 0 );
     if (FAILED(hr)) return hr;
+#ifdef __LIBERNT__
+    if (!params.found) return DIERR_NOMOREITEMS;
+    if (flags & DIJC_GUIDINSTANCE) info->guidInstance = params.guid;
+#else
     if (params.index != ~0) return DIERR_NOMOREITEMS;
     if (flags & DIJC_GUIDINSTANCE) info->guidInstance = params.instance.guidInstance;
+#endif
     return DI_OK;
 }
 

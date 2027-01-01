@@ -1,10 +1,17 @@
 spec2def(windows.globalization.dll windows.globalization.spec)
 
 list(APPEND SOURCE
+    calendar.c
+    datetime_formatter.c
     geographic_region.c
+    globalization.h
+    language_list.c
     language_statics.c
     main.c
-    private.h)
+    number_formatter.c
+    number_rounder.c
+    private.h
+    time_zone_names.h)
 
 add_library(windows_globalization MODULE
     ${SOURCE}
@@ -17,5 +24,5 @@ set_module_type(windows_globalization win32dll)
 target_compile_definitions(windows_globalization PRIVATE __WINESRC__)
 target_link_libraries(windows_globalization uuid wine wine_dll_canunload)
 add_importlibs(windows_globalization combase user32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET windows_globalization DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET windows_globalization DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(windows_globalization)

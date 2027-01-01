@@ -19,7 +19,8 @@ list(APPEND SOURCE
     cmdStop.c
     cmdUse.c
     cmdUser.c
-    net.h)
+    net.h
+    startwait.h)
 
 add_executable(net ${SOURCE} net.rc)
 add_pch(net net.h SOURCE)
@@ -27,4 +28,4 @@ set_module_type(net win32cui UNICODE)
 target_link_libraries(net conutils)
 add_dependencies(net net_msg)
 add_importlibs(net advapi32 netapi32 mpr msvcrt kernel32 ntdll)
-add_cd_file(TARGET net DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET net DESTINATION libernt/system32 FOR all)

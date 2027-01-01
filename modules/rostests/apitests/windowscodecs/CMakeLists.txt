@@ -1,6 +1,8 @@
 
 list(APPEND SOURCE
     DecoderStream.c
+    ImageSizes.c
+    LargePalette.c
     testlist.c)
 
 add_executable(windowscodecs_apitest ${SOURCE})

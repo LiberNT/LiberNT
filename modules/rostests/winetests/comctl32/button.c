@@ -448,7 +448,7 @@ static const struct message lbuttondown_seq[] =
     { EVENT_OBJECT_FOCUS, winevent_hook|wparam|lparam, OBJID_CLIENT, 0 },
     { BM_GETSTATE, sent|defwinproc|optional }, /* when touchscreen is present */
     { WM_SETFOCUS, sent|wparam|defwinproc, 0 },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The button of this test is a captioned window 14 pixels high, with no client area: the point is not
        on it, so Windows 11 does not push it and the release ends the capture without a click */
     { BM_SETSTATE, sent|wparam|defwinproc, FALSE },
@@ -462,12 +462,12 @@ static const struct message lbuttondown_seq[] =
 static const struct message lbuttonup_seq[] =
 {
     { WM_LBUTTONUP, sent|wparam|lparam, 0, 0 },
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     { BM_SETSTATE, sent|wparam|defwinproc, FALSE },
     { EVENT_OBJECT_STATECHANGE, winevent_hook|wparam|lparam, OBJID_CLIENT, 0 },
 #endif
     { WM_CAPTURECHANGED, sent|wparam|defwinproc, 0 },
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     { EVENT_OBJECT_INVOKED, winevent_hook|wparam|lparam, OBJID_CLIENT, 0 },
     { WM_COMMAND, sent|wparam|defwinproc, 0 },
 #endif
@@ -902,7 +902,7 @@ static void test_button_messages(void)
         SendMessageA(hwnd, WM_APP, 0, 0); /* place a separator mark here */
         while (PeekMessageA(&msg, 0, 0, 0, PM_REMOVE)) DispatchMessageA(&msg);
         todo = button[i].style == BS_OWNERDRAW;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         todo = FALSE;
 #endif
         ok_sequence(sequences, COMBINED_SEQ_INDEX, button[i].setstyle, "BM_SETSTYLE on a button", todo);
@@ -1102,7 +1102,7 @@ static void test_button_messages(void)
     ok_sequence(sequences, COMBINED_SEQ_INDEX, lbuttondown_seq, "WM_LBUTTONDOWN on a button", FALSE);
 
     SendMessageA(hwnd, WM_LBUTTONUP, 0, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok_sequence(sequences, COMBINED_SEQ_INDEX, lbuttonup_seq, "WM_LBUTTONUP on a button", FALSE);
 #else
     ok_sequence(sequences, COMBINED_SEQ_INDEX, lbuttonup_seq, "WM_LBUTTONUP on a button", TRUE);
@@ -1349,7 +1349,7 @@ static void test_bm_get_set_image(void)
     hbmp2x2 = CreateCompatibleBitmap(hdc, 2, 2);
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(hbmp1x1, sizeof(bm), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 1 && bm.bmHeight == 1, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 1, 1,
        bm.bmWidth, bm.bmHeight);
 #else
@@ -1358,7 +1358,7 @@ static void test_bm_get_set_image(void)
 #endif
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(hbmp2x2, sizeof(bm), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 2 && bm.bmHeight == 2, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 2, 2,
        bm.bmWidth, bm.bmHeight);
 #else
@@ -1378,7 +1378,7 @@ static void test_bm_get_set_image(void)
     ok(GetIconInfo(hicon2x2, &icon_info), "Expect GetIconInfo() success\n");
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(icon_info.hbmColor, sizeof(bm), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 2 && bm.bmHeight == 2, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 2, 2,
        bm.bmWidth, bm.bmHeight);
 #else
@@ -1416,7 +1416,7 @@ static void test_bm_get_set_image(void)
     ok(hbmp != 0, "Expect hbmp != 0\n");
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(hbmp, sizeof(bm), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 1 && bm.bmHeight == 1, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 1, 1,
        bm.bmWidth, bm.bmHeight);
 #else
@@ -1441,7 +1441,7 @@ static void test_bm_get_set_image(void)
     ok(hbmp != 0, "Expect hbmp != 0\n");
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(hbmp, sizeof(bm), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 1 && bm.bmHeight == 1, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 1, 1,
        bm.bmWidth, bm.bmHeight);
 #else
@@ -1462,7 +1462,7 @@ static void test_bm_get_set_image(void)
     ok(GetIconInfo(hicon, &icon_info), "Expect GetIconInfo() success\n");
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(icon_info.hbmColor, sizeof(bm), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 2 && bm.bmHeight == 2, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 2, 2,
        bm.bmWidth, bm.bmHeight);
 #else
@@ -1484,7 +1484,7 @@ static void test_bm_get_set_image(void)
     ok(GetIconInfo(hicon, &icon_info), "Expect GetIconInfo() success\n");
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(icon_info.hbmColor, sizeof(bm), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 2 && bm.bmHeight == 2, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 2, 2,
        bm.bmWidth, bm.bmHeight);
 #else
@@ -1507,7 +1507,7 @@ static void test_bm_get_set_image(void)
     ok(GetIconInfo(hicon, &icon_info), "Expect GetIconInfo() success\n");
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(icon_info.hbmColor, sizeof(bm), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 2 && bm.bmHeight == 2, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 2, 2,
        bm.bmWidth, bm.bmHeight);
 #else
@@ -1528,7 +1528,7 @@ static void test_bm_get_set_image(void)
     ok(hbmp != 0, "Expect hbmp != 0\n");
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(hbmp, sizeof(bm), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 1 && bm.bmHeight == 1, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 1, 1,
        bm.bmWidth, bm.bmHeight);
 #else
@@ -1547,7 +1547,7 @@ static void test_bm_get_set_image(void)
     ok(hbmp != 0, "Expect hbmp != 0\n");
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(hbmp, sizeof(bm), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 1 && bm.bmHeight == 1, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 1, 1,
        bm.bmWidth, bm.bmHeight);
 #else
@@ -1568,7 +1568,7 @@ static void test_bm_get_set_image(void)
     ok(GetIconInfo(hicon, &icon_info), "Expect GetIconInfo() success\n");
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(icon_info.hbmColor, sizeof(BITMAP), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 2 && bm.bmHeight == 2, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 2, 2,
        bm.bmWidth, bm.bmHeight);
 #else
@@ -1588,7 +1588,7 @@ static void test_bm_get_set_image(void)
     ok(hbmp != 0, "Expect hbmp != 0\n");
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(hbmp, sizeof(bm), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 1 && bm.bmHeight == 1, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 1, 1,
        bm.bmWidth, bm.bmHeight);
 #else
@@ -1608,7 +1608,7 @@ static void test_bm_get_set_image(void)
     ok(GetIconInfo(hicon, &icon_info), "Expect GetIconInfo() success\n");
     ZeroMemory(&bm, sizeof(bm));
     ok(GetObjectW(icon_info.hbmColor, sizeof(BITMAP), &bm), "Expect GetObjectW() success\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bm.bmWidth == 2 && bm.bmHeight == 2, "Expect bitmap size: %d,%d, got: %ld,%ld\n", 2, 2,
        bm.bmWidth, bm.bmHeight);
 #else

@@ -1,30 +1,17 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS kernel
- * FILE:            include/libernt/chew/chew.h
- * PURPOSE:         Common Highlevel Executive Worker
+ * PROJECT:     LiberNT TCP/IP protocol driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Network worker interfaces
+ * COPYRIGHT:   Copyright 2026 LiberNT
  *
+ * Original file: drivers/network/tcpip/include/chew.h
+ * COPYRIGHT:       See COPYING in the top level directory
  * PROGRAMMERS:     arty (ayerkes@speakeasy.net)
  */
 
-#ifndef _REACTOS_CHEW_H
-#define _REACTOS_CHEW_H
+#pragma once
 
-/**
- * Initialize CHEW, given a device object (since IoAllocateWorkItem relies on
- * it).
- */
-VOID ChewInit(PDEVICE_OBJECT DeviceObject);
-
-/**
- * Shutdown CHEW, waits for remaining work items.
- */
+NTSTATUS ChewInit(PDEVICE_OBJECT Device);
 VOID ChewShutdown(VOID);
-
-/**
- * Creates and queues a work item.
- */
-BOOLEAN ChewCreate(VOID (*Worker)(PVOID), PVOID WorkerContext);
-BOOLEAN ChewCreateHighPriority(VOID (*Worker)(PVOID), PVOID WorkerContext);
-
-#endif/*_REACTOS_CHEW_H*/
+BOOLEAN ChewCreate(VOID (*Run)(PVOID), PVOID Context);
+BOOLEAN ChewCreateHighPriority(VOID (*Run)(PVOID), PVOID Context);

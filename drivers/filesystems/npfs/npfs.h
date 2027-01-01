@@ -503,6 +503,10 @@ NpFsdCreateNamedPipe(IN PDEVICE_OBJECT DeviceObject,
 
 NTSTATUS
 NTAPI
+NpTranslateAlias(PUNICODE_STRING PipeName);
+
+NTSTATUS
+NTAPI
 NpFsdCreate(IN PDEVICE_OBJECT DeviceObject,
             IN PIRP Irp);
 

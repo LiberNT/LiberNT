@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "description": "Dry-run sample configuration. Copy it, replace null machines with real adapters, and supply local paths, versions and target identities before collecting evidence.",
+  "results_dir": "results",
+  "kit_dir": "kit",
+  "defaults": {
+    "timeout": 120
+  },
+  "machines": {
+    "dryrun-libernt": {
+      "type": "null",
+      "os": "libernt",
+      "arch": "amd64",
+      "version": "replace-with-libernt-commit-or-build",
+      "disposable": true,
+      "description": "LiberNT VM placeholder; the null adapter only records jobs",
+      "tools": {
+        "sqlite": {"version": "example-only", "path": "mptester.exe"},
+        "fs": {"version": "example-only", "path": "FileSystemTest.exe"},
+        "traffic": {"version": "example-only", "path": "ctsTraffic.exe"},
+        "fio": {"version": "example-only", "path": "fio.exe"}
+      }
+    },
+    "dryrun-windows": {
+      "type": "null",
+      "os": "win11",
+      "arch": "amd64",
+      "version": "replace-with-windows-build",
+      "disposable": true,
+      "description": "Windows 11 VM placeholder; the null adapter only records jobs",
+      "tools": {
+        "driver": {"version": "example-only", "path": "verifier.exe"},
+        "app": {"version": "example-only", "path": "appverif.exe"},
+        "heap": {"version": "example-only", "path": "umdh.exe"},
+        "power": {"version": "example-only", "path": "pwrtest.exe"}
+      }
+    },
+    "dryrun-host": {
+      "type": "null",
+      "os": "host",
+      "description": "QEMU host placeholder for blkdebug resolution"
+    }
+  },
+  "targets": {
+    "libernt": {
+      "machine": "dryrun-libernt",
+      "description": "LiberNT guest target"
+    },
+    "windows11": {
+      "machine": "dryrun-windows",
+      "description": "Disposable Windows 11 guest target"
+    },
+    "usb-controller": {
+      "machine": "dryrun-windows",
+      "description": "Example device identity for HLK targeting",
+      "device": "replace-with-device-instance-or-hardware-id"
+    },
+    "qemu-host": {
+      "machine": "dryrun-host",
+      "description": "Host-side QEMU blkdebug execution point"
+    }
+  },
+  "tools": {
+    "driver": {
+      "target": "windows11",
+      "profiles": {
+        "standard": {"arguments": {"file": "sample.sys"}},
+        "systematic": {"arguments": {"file": "sample.sys"}}
+      }
+    },
+    "app": {
+      "target": "windows11",
+      "profiles": {
+        "basics": {"arguments": {"file": "probe.exe"}},
+        "lowres": {"arguments": {"file": "probe.exe"}},
+        "cuzz": {"arguments": {"file": "probe.exe"}}
+      }
+    },
+    "blkdebug": {
+      "target": "libernt",
+      "profiles": {
+        "read": {},
+        "write": {},
+        "flush": {},
+        "sector": {},
+        "second": {}
+      }
+    },
+    "sqlite": {
+      "target": "libernt",
+      "profiles": {
+        "wal": {"timeout": 120},
+        "crash": {"timeout": 120}
+      }
+    },
+    "fs": {
+      "target": "libernt",
+      "profiles": {
+        "quiet": {},
+        "case": {"arguments": {"case": 1}}
+      }
+    },
+    "hlk": {
+      "target": "usb-controller",
+      "profiles": {
+        "device-fundamentals": {}
+      }
+    },
+    "traffic": {
+      "target": "libernt",
+      "profiles": {
+        "duplex": {"arguments": {"peer": "192.168.50.2"}}
+      }
+    },
+    "heap": {
+      "target": "windows11",
+      "profiles": {
+        "snapshots": {"arguments": {"pid": 1234}}
+      }
+    },
+    "power": {
+      "target": "windows11",
+      "profiles": {
+        "sleep-resume": {}
+      }
+    },
+    "fio": {
+      "target": "libernt",
+      "profiles": {
+        "persist": {"timeout": 300}
+      }
+    }
+  }
+}

@@ -388,7 +388,7 @@ struct dwrite_fontcollection
     LONG refcount;
 
     IDWriteFactory7 *factory;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL com_factory_ref; /* a system collection also holds a COM reference on the factory */
 #endif
     struct font_expiration *expiration;
@@ -592,12 +592,12 @@ struct dwrite_fontset
     BOOL is_system;
     BOOL factory_cached;
     LONG factory_refs;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL internal_ref;  /* keeps the factory alive without a COM reference */
 #endif
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void fontset_use_internal_factory_ref(IDWriteFontSet1 *iface);
 #endif
 
@@ -2983,7 +2983,7 @@ static HRESULT WINAPI dwritefontface5_GetFontAxisValues(IDWriteFontFace7 *iface,
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL WINAPI dwritefontface5_HasVariations(IDWriteFontFace7 *iface)
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
@@ -4579,7 +4579,7 @@ static ULONG WINAPI dwritefontcollection_Release(IDWriteFontCollection3 *iface)
 
     if (!refcount)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         BOOL com_factory_ref = collection->com_factory_ref;
 #endif
 
@@ -4591,7 +4591,7 @@ static ULONG WINAPI dwritefontcollection_Release(IDWriteFontCollection3 *iface)
         free(collection->family_data);
         release_font_expiration(collection->expiration);
         free(collection);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (com_factory_ref)
             IDWriteFactory7_Release(factory);
         factory_internal_release(factory);
@@ -4654,7 +4654,7 @@ static UINT32 collection_find_family(struct dwrite_fontcollection *collection, c
     return ~0u;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const WCHAR *reactos_family_substitute(const WCHAR *name)
 {
     static const struct { const WCHAR *from; const WCHAR *to; } map[] =
@@ -4683,6 +4683,45 @@ static const WCHAR *reactos_family_substitute(const WCHAR *name)
     }
     return NULL;
 }
+
+static const struct dwrite_font_data *collection_family_get_regular(const struct dwrite_fontcollection *collection,
+        UINT32 index)
+{
+    const struct dwrite_fontfamily_data *family;
+    size_t i;
+
+    assert(index < collection->count);
+
+    family = collection->family_data[index];
+    for (i = 0; i < family->count; i++)
+    {
+        const struct dwrite_font_data *font = family->fonts[i];
+
+        if (font->weight == DWRITE_FONT_WEIGHT_NORMAL && font->style == DWRITE_FONT_STYLE_NORMAL &&
+                font->stretch == DWRITE_FONT_STRETCH_NORMAL && font->simulations == DWRITE_FONT_SIMULATIONS_NONE)
+            return font;
+    }
+    return NULL;
+}
+
+/* A family that lacks its regular face gives way to a substitute with the same metrics */
+static BOOL collection_family_is_replaced(const struct dwrite_fontcollection *collection, UINT32 index,
+        UINT32 substitute)
+{
+    const struct dwrite_font_data *regular, *font;
+
+    if (index == ~0u)
+        return TRUE;
+    if (substitute == ~0u || collection_family_get_regular(collection, index) ||
+            !(regular = collection_family_get_regular(collection, substitute)))
+        return FALSE;
+
+    assert(collection->family_data[index]->count > 0);
+    font = collection->family_data[index]->fonts[0];
+    return font->metrics.designUnitsPerEm == regular->metrics.designUnitsPerEm &&
+            font->metrics.ascent == regular->metrics.ascent && font->metrics.descent == regular->metrics.descent &&
+            font->metrics.lineGap == regular->metrics.lineGap;
+}
 #endif
 
 static HRESULT WINAPI dwritefontcollection_FindFamilyName(IDWriteFontCollection3 *iface, const WCHAR *name,
@@ -4693,16 +4732,14 @@ static HRESULT WINAPI dwritefontcollection_FindFamilyName(IDWriteFontCollection3
     TRACE("%p, %s, %p, %p.\n", iface, debugstr_w(name), index, exists);
 
     *index = collection_find_family(collection, name);
-#ifdef __REACTOS__
-    if (*index == ~0u)
+#ifdef __LIBERNT__
+    if (collection->com_factory_ref)
     {
-        const WCHAR *substitute = reactos_family_substitute(name);
-        if (substitute)
-        {
-            *index = collection_find_family(collection, substitute);
-            if (*index != ~0u && !wcsicmp(name, L"Segoe UI") && !collection->family_data[*index]->system_alias)
-                *index = ~0u;
-        }
+        const WCHAR *name_to = reactos_family_substitute(name);
+        UINT32 substitute = name_to ? collection_find_family(collection, name_to) : ~0u;
+
+        if (collection_family_is_replaced(collection, *index, substitute))
+            *index = substitute;
     }
 #endif
     *exists = *index != ~0u;
@@ -4823,7 +4860,7 @@ static HRESULT fontset_create_from_font_collection(struct dwrite_fontcollection 
     {
         hr = fontset_create_from_set(collection->factory, collection->set.entries,
                 collection->set.count, FALSE, collection->expiration, (IDWriteFontSet **)fontset);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (SUCCEEDED(hr))
             fontset_use_internal_factory_ref(*fontset);
 #endif
@@ -4841,7 +4878,7 @@ static HRESULT fontset_create_from_font_collection(struct dwrite_fontcollection 
             fonts[k++] = collection->family_data[i]->fonts[j];
 
     hr = fontset_create_from_font_data(collection->factory, fonts, count, collection->expiration, fontset);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr))
         fontset_use_internal_factory_ref(*fontset);
 #endif
@@ -5031,7 +5068,7 @@ static void init_font_collection(struct dwrite_fontcollection *collection, IDWri
     collection->IDWriteFontCollection3_iface.lpVtbl = &fontcollectionvtbl;
     collection->refcount = 1;
     collection->factory = factory;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     factory_internal_addref(collection->factory);
 #else
     IDWriteFactory7_AddRef(collection->factory);
@@ -5587,7 +5624,7 @@ static void fontname_tokenize(struct list *tokens, const WCHAR *nameW)
     while (*ptr)
     {
         struct name_token *token = malloc(sizeof(*token));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!token)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -5835,7 +5872,7 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
     opentype_get_font_properties(&stream_desc, &props);
     opentype_get_font_metrics(&stream_desc, &data->metrics, NULL, NULL, NULL);
     opentype_get_font_facename(&stream_desc, props.lf.lfFaceName, &data->names);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!data->names && FAILED(hr = create_localizedstrings(&data->names)))
     {
         release_font_data(data);
@@ -6290,7 +6327,6 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
     struct list scannedfiles;
     IDWriteFontSetBuilder1 *builder;
     IDWriteFontSet *fontset = NULL;
-    BOOL current = FALSE;
     HRESULT hr;
 
     *ret = NULL;
@@ -6302,16 +6338,18 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
 
     list_init(&scannedfiles);
 
-    while (IDWriteFontFileEnumerator_MoveNext(enumerator, &current) == S_OK && current)
+    for (;;)
     {
         IDWriteFontFile *file;
-        BOOL same = FALSE;
+        BOOL current = FALSE, same = FALSE;
 
-        current = FALSE;
+        hr = IDWriteFontFileEnumerator_MoveNext(enumerator, &current);
+        if (hr != S_OK || !current)
+            break;
 
         hr = IDWriteFontFileEnumerator_GetCurrentFontFile(enumerator, &file);
         if (FAILED(hr))
-            break;
+            continue;
 
         /* check if we've scanned this file already */
         LIST_FOR_EACH_ENTRY(fileenum, &scannedfiles, struct fontfile_enum, entry) {
@@ -6326,7 +6364,7 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
 
         /* add to scanned list */
         fileenum = malloc(sizeof(*fileenum));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!fileenum)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -6359,7 +6397,7 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
 }
 
 static HRESULT collection_add_font_entry(struct dwrite_fontcollection *collection, const struct fontface_desc *desc
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         , IDWriteLocalizedStrings *family_names
 #endif
         )
@@ -6372,7 +6410,7 @@ static HRESULT collection_add_font_entry(struct dwrite_fontcollection *collectio
     if (FAILED(hr = init_font_data(desc, collection->family_model, FALSE, &font_data)))
         return hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A family name given to a font set entry wins over the one in the file */
     if (family_names)
     {
@@ -6440,7 +6478,7 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
     }
 
     init_font_collection(collection, factory, family_model);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (system)
     {
         IDWriteFactory7_AddRef(factory);
@@ -6472,7 +6510,7 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
         desc.simulations = entry->simulations;
         desc.fontset_entry = entry;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hr = collection_add_font_entry(collection, &desc,
                 (family_model == DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE &&
                  entry->props[DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME] &&
@@ -6503,12 +6541,12 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
     {
         fontcollection_add_replacements(collection);
 #ifdef __LIBERNT__
-        /* Keep the original lookup key. Only the system fallback presents
-         * Selawik as Segoe UI, and a real Segoe UI family takes precedence. */
-        if (collection_find_family(collection, L"Segoe UI") == ~0u)
+        /* Keep the Selawik lookup key. Present it as Segoe UI only when
+         * the system collection would select it for that family. */
         {
             UINT32 index = collection_find_family(collection, L"Selawik");
-            if (index != ~0u)
+            if (index != ~0u && collection_family_is_replaced(collection,
+                    collection_find_family(collection, L"Segoe UI"), index))
             {
                 IDWriteLocalizedStrings **alias = &collection->family_data[index]->system_alias;
                 if (FAILED(hr = create_localizedstrings(alias)) ||
@@ -6651,7 +6689,7 @@ HRESULT get_eudc_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3
         return E_OUTOFMEMORY;
 
     init_font_collection(collection, factory, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The EUDC collection holds a COM reference on the factory like the system collection */
     IDWriteFactory7_AddRef(factory);
     collection->com_factory_ref = TRUE;
@@ -6923,7 +6961,7 @@ static UINT64 dwrite_fontface_get_font_object(struct dwrite_fontface *fontface)
             create_params.axis_values = fontface->axis_values;
             create_params.axis_value_count = fontface->axis_value_count;
             create_params.object = &font_object;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             font_object = 0;
 #endif
 
@@ -7089,7 +7127,7 @@ HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_li
     IDWriteFontFileStream_AddRef(fontface->cmap.stream);
     release_font_data(font_data);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     fontface->get_font_object = dwrite_fontface_get_font_object;
     if (!fontface->get_font_object(fontface))
     {
@@ -7400,7 +7438,7 @@ static HRESULT create_local_cached_stream(const void *key, UINT32 key_size, stru
             NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE) {
         WARN_(dwrite_file)("Failed to open the file %s, error %ld.\n", debugstr_w(refkey->name), GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)
             return DWRITE_E_FILENOTFOUND;
 #endif
@@ -7572,7 +7610,7 @@ HRESULT get_local_refkey(const WCHAR *path, const FILETIME *writetime, void **ke
 
     refkey->writetime = *writetime;
     memcpy(refkey->name, path, len * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* File names that differ only in case name the same file, so they share a key */
     {
         size_t i;
@@ -7635,14 +7673,18 @@ static ULONG WINAPI glyphrunanalysis_Release(IDWriteGlyphRunAnalysis *iface)
     return refcount;
 }
 
+static BOOL is_gdi_rendering_mode(DWRITE_RENDERING_MODE1 mode)
+{
+    return mode == DWRITE_RENDERING_MODE1_GDI_CLASSIC || mode == DWRITE_RENDERING_MODE1_GDI_NATURAL;
+}
+
 static void glyphrunanalysis_get_glyph_origin(const struct dwrite_glyphrunanalysis *analysis, UINT32 i,
         struct dwrite_glyphbitmap *bitmap, POINT *origin)
 {
     float x = analysis->origins[i].x, y = analysis->origins[i].y;
-    BOOL snap_x = analysis->rendering_mode == DWRITE_RENDERING_MODE1_ALIASED ||
-            analysis->rendering_mode == DWRITE_RENDERING_MODE1_GDI_CLASSIC ||
-            analysis->rendering_mode == DWRITE_RENDERING_MODE1_GDI_NATURAL;
-    BOOL snap_y = analysis->gridfit && !analysis->sampling;
+    BOOL gdi_mode = is_gdi_rendering_mode(analysis->rendering_mode);
+    BOOL snap_x = gdi_mode || analysis->rendering_mode == DWRITE_RENDERING_MODE1_ALIASED;
+    BOOL snap_y = analysis->sampling ? gdi_mode : analysis->gridfit;
 
     origin->x = (LONG)floorf(snap_x ? x + 0.5f : x);
     origin->y = (LONG)floorf(snap_y ? y + 0.5f : y);
@@ -8001,7 +8043,7 @@ static HRESULT WINAPI glyphrunanalysis_CreateAlphaTexture(IDWriteGlyphRunAnalysi
     if (!bounds || !bitmap || (UINT32)type > DWRITE_TEXTURE_CLEARTYPE_3x1 || IsRectEmpty(bounds))
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A ClearType texture from an analysis that has none fails before the buffer size is checked */
     if (type == DWRITE_TEXTURE_CLEARTYPE_3x1 && analysis->texture_type != type)
         return DWRITE_E_UNSUPPORTEDOPERATION;
@@ -8020,7 +8062,7 @@ static HRESULT WINAPI glyphrunanalysis_CreateAlphaTexture(IDWriteGlyphRunAnalysi
     if (size < required)
         return E_NOT_SUFFICIENT_BUFFER;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (analysis->texture_type != type)
         return DWRITE_E_UNSUPPORTEDOPERATION;
 #endif
@@ -8197,6 +8239,7 @@ float fontface_get_scaled_design_advance(struct dwrite_fontface *fontface, DWRIT
 HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWriteGlyphRunAnalysis **ret)
 {
     struct dwrite_glyphrunanalysis *analysis;
+    BOOL gdi_cleartype;
     unsigned int i;
 
     *ret = NULL;
@@ -8245,19 +8288,30 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
     else
         analysis->texture_type = DWRITE_TEXTURE_CLEARTYPE_3x1;
 
-    if ((!analysis->gridfit || analysis->aa_mode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE) &&
+    gdi_cleartype = is_gdi_rendering_mode(analysis->rendering_mode) &&
+            analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1;
+    if ((gdi_cleartype || !analysis->gridfit || analysis->aa_mode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE) &&
             (unsafe_impl_from_IDWriteFontFace(desc->run->fontFace)->glyph_image_formats &
                     (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF)))
     {
-        if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED)
+        if (gdi_cleartype)
+            analysis->sampling = DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL;
+        else if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED)
             analysis->sampling = desc->run->glyphCount > 1 ? DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED_RUN :
                     DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED;
-        else if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL)
-            analysis->sampling = analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1 ?
-                    DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL : DWRITE_GLYPH_BBOX_GRAYSCALE_NATURAL;
-        else if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC)
-            analysis->sampling = analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1 ?
-                    DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC : DWRITE_GLYPH_BBOX_GRAYSCALE_SYMMETRIC;
+    }
+
+    if ((analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL ||
+            analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC) &&
+            (unsafe_impl_from_IDWriteFontFace(desc->run->fontFace)->glyph_image_formats &
+                    (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF)))
+    {
+        BOOL symmetric = analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+
+        if (analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1)
+            analysis->sampling = symmetric ? DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC : DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL;
+        else
+            analysis->sampling = symmetric ? DWRITE_GLYPH_BBOX_GRAYSCALE_SYMMETRIC : DWRITE_GLYPH_BBOX_GRAYSCALE_NATURAL;
     }
 
     analysis->run = *desc->run;
@@ -8807,7 +8861,7 @@ static HRESULT WINAPI fontfacereference_CreateFontFaceWithSimulations(IDWriteFon
     if (FAILED(hr))
         return hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A reference to a face the file does not hold names no font in it */
     if (!is_supported || reference->index >= face_num)
         return DWRITE_E_FILEFORMAT;
@@ -9853,14 +9907,14 @@ static ULONG WINAPI dwritefontset_Release(IDWriteFontSet4 *iface)
     BOOL factory_cached = set->factory_cached;
     ULONG client_refs = factory_cached ? InterlockedDecrement(&set->factory_refs) : 0;
     BOOL release_factory = factory_cached && !client_refs;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL internal_ref = set->internal_ref;
 #endif
     ULONG refcount = fontset_release(set);
 
     if (release_factory || (!factory_cached && !refcount))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (internal_ref)
             factory_internal_release(factory);
         else
@@ -11553,7 +11607,7 @@ static void init_fontset(struct dwrite_fontset *object, IDWriteFactory7 *factory
     object->factory_cached = owner == FONTSET_FACTORY;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* A font set made from a collection keeps the factory alive without a COM reference */
 static void fontset_use_internal_factory_ref(IDWriteFontSet1 *iface)
 {

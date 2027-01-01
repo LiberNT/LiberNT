@@ -17,6 +17,48 @@
 #define PspClearProcessFlag(Process, Flag) InterlockedAnd((PLONG)&(Process)->Flags, ~(Flag))
 #define PspSetProcessFlag2(Process, Flag) InterlockedOr((PLONG)&(Process)->Flags2, (Flag))
 #define PspClearProcessFlag2(Process, Flag) InterlockedAnd((PLONG)&(Process)->Flags2, ~(Flag))
+#define PspSetProcessFlag3(Process, Flag) InterlockedOr((PLONG)&(Process)->Flags3, (Flag))
+#define PspClearProcessFlag3(Process, Flag) InterlockedAnd((PLONG)&(Process)->Flags3, ~(Flag))
+#define PspSetJobFlag(Job, Flag) InterlockedOr((PLONG)&(Job)->JobFlags, (Flag))
+#define PspClearJobFlag(Job, Flag) InterlockedAnd((PLONG)&(Job)->JobFlags, ~(Flag))
+
+FORCEINLINE
+BOOLEAN
+PspThreadTerminationCommitted(
+    _Inout_ PETHREAD Thread)
+{
+    BOOLEAN Committed;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    if (!(ReadAcquire((PLONG)&Thread->CrossThreadFlags) & CT_TERMINATED_BIT))
+        return FALSE;
+
+    /* Wait until the terminator has queued its APC before undoing a suspension. */
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&Thread->ThreadLock);
+    Committed = (ReadAcquire((PLONG)&Thread->CrossThreadFlags) & CT_TERMINATED_BIT) != 0;
+    ExReleasePushLockShared(&Thread->ThreadLock);
+    KeLeaveCriticalRegion();
+    return Committed;
+}
+
+#define PSF2_PICO_CREATED_BIT 0x400
+
+#define PSF_ADDRESS_SPACE_READY_BIT (PSF_ADDRESS_SPACE_INITIALIZED_BIT << 1)
+
+#define PSF3_MINIMAL_BIT 0x1
+#define PSF3_CRASHED_BIT 0x4
+#define PSF3_SUBSYSTEM_PROCESS_BIT 0x40
+#define PSF3_HIGH_GRAPHICS_PRIORITY_BIT 0x200
+#define PSF3_SYSTEM_PROCESS_BIT 0x1000
+
+#define PSP_MITIGATION_HIGH_ENTROPY_ASLR_BIT 0x20
+#define PSP_MITIGATION_NO_STACK_RANDOMIZATION_BIT 0x40
+
+#define PSP_SAME_THREAD_MEMORY_MAKER_BIT 0x4
+
+#define PSP_JOB_CLOSE_DONE_BIT 0x1
+#define PSP_JOB_TERMINATING_BIT 0x80
 
 FORCEINLINE
 ULONG
@@ -83,8 +125,12 @@ _PsGetCurrentProcess(VOID)
     return (PEPROCESS)KeGetCurrentThread()->ApcState.Process;
 }
 
-/* The context of a routine that is called on the thread it is told about */
-#define PSP_THREAD_NOTIFY_NEW_THREAD ((PVOID)1)
+/* What the context of a registered notify routine says about it */
+#define PSP_PROCESS_NOTIFY_EXTENDED    0x1
+#define PSP_PROCESS_NOTIFY_SUBSYSTEMS  0x2
+#define PSP_THREAD_NOTIFY_NEW_THREAD   0x1
+#define PSP_THREAD_NOTIFY_SUBSYSTEMS   0x2
+#define PSP_NOTIFY_ANY_FLAGS           MAXULONG
 
 FORCEINLINE
 VOID
@@ -94,6 +140,8 @@ PspRunCreateThreadNotifyRoutines(
 {
     PEX_CALLBACK_ROUTINE_BLOCK Block;
     BOOLEAN OnNewThread = (BOOLEAN)(Thread == PsGetCurrentThread());
+    BOOLEAN Pico = (BOOLEAN)Thread->PicoNotifyExit;
+    ULONG Flags;
     ULONG Slot;
 
     ASSERT(Create || OnNewThread);
@@ -107,8 +155,10 @@ PspRunCreateThreadNotifyRoutines(
         if (Block == NULL)
             continue;
 
-        /* A creation is told to the plain routines by the creator, and to the others by the new thread */
-        if (!Create || (ExGetCallBackBlockContext(Block) == PSP_THREAD_NOTIFY_NEW_THREAD) == OnNewThread)
+        /* The new thread tells its own creation to the routines that asked for that, the creator tells the others */
+        Flags = PtrToUlong(ExGetCallBackBlockContext(Block));
+        if ((!Pico || (Flags & PSP_THREAD_NOTIFY_SUBSYSTEMS) != 0) &&
+            (!Create || ((Flags & PSP_THREAD_NOTIFY_NEW_THREAD) != 0) == OnNewThread))
         {
             ((PCREATE_THREAD_NOTIFY_ROUTINE)(PVOID)ExGetCallBackBlockRoutine(Block))(Thread->Cid.UniqueProcess,
                                                                                      Thread->Cid.UniqueThread,
@@ -127,7 +177,10 @@ PspRunCreateProcessNotifyRoutines(
 {
     PEX_CALLBACK_ROUTINE_BLOCK Block;
     PVOID Routine;
+    ULONG Flags;
     ULONG Slot;
+
+    ASSERT(Info == NULL || Info->IsSubsystemProcess == Process->PicoCreated);
 
     if (PspProcessNotifyRoutineCount == 0)
         return;
@@ -138,8 +191,15 @@ PspRunCreateProcessNotifyRoutines(
         if (Block == NULL)
             continue;
 
+        Flags = PtrToUlong(ExGetCallBackBlockContext(Block));
+        if (Process->PicoCreated && (Flags & PSP_PROCESS_NOTIFY_SUBSYSTEMS) == 0)
+        {
+            ExDereferenceCallBackBlock(&PspProcessNotifyRoutine[Slot], Block);
+            continue;
+        }
+
         Routine = (PVOID)ExGetCallBackBlockRoutine(Block);
-        if (ExGetCallBackBlockContext(Block) != NULL)
+        if ((Flags & PSP_PROCESS_NOTIFY_EXTENDED) != 0)
             ((PCREATE_PROCESS_NOTIFY_ROUTINE_EX)Routine)(Process, Process->UniqueProcessId, Info);
         else
             ((PCREATE_PROCESS_NOTIFY_ROUTINE)Routine)(Process->InheritedFromUniqueProcessId, Process->UniqueProcessId,

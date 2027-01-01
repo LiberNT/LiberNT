@@ -38,7 +38,7 @@ RtlFailFast(
 #define NO_KERNEL_LIST_ENTRY_CHECKS
 #endif
 
-#if !defined(EXTRA_KERNEL_LIST_ENTRY_CHECKS) && defined(__REACTOS__)
+#if !defined(EXTRA_KERNEL_LIST_ENTRY_CHECKS) && defined(__LIBERNT__)
 #define EXTRA_KERNEL_LIST_ENTRY_CHECKS
 #endif
 
@@ -3086,11 +3086,13 @@ RtlExtendedLargeIntegerDivide(
   _In_ ULONG Divisor,
   _Out_opt_ PULONG Remainder)
 {
-  LARGE_INTEGER ret;
-  ret.QuadPart = (ULONG64)Dividend.QuadPart / Divisor;
+  ULONGLONG Value = (ULONGLONG)Dividend.QuadPart;
+  LARGE_INTEGER Quotient;
+
+  Quotient.QuadPart = (LONGLONG)(Value / Divisor);
   if (Remainder)
-    *Remainder = (ULONG)(Dividend.QuadPart % Divisor);
-  return ret;
+    *Remainder = (ULONG)(Value % Divisor);
+  return Quotient;
 }
 
 $endif (_WDMDDK_)
@@ -3392,7 +3394,7 @@ RtlCheckBit(
 # define NT_ASSERTMSGW NT_ASSERTMSGW_NOASSUME
 #endif /* NT_ASSERT_ALWAYS_ASSUMES */
 
-#if defined(_MSC_VER) && (defined(__REACTOS__) || defined(ASSERT_ALWAYS_NT_ASSERT)) && !defined(_BLDR_)
+#if defined(_MSC_VER) && (defined(__LIBERNT__) || defined(ASSERT_ALWAYS_NT_ASSERT)) && !defined(_BLDR_)
 #undef ASSERT
 #define ASSERT NT_ASSERT
 #undef ASSERTMSG

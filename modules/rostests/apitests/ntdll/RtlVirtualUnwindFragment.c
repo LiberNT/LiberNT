@@ -109,16 +109,6 @@ CheckCaller(PUCHAR Pc, ULONG64 *Stack, ULONG StackSlot, ULONG64 Rsi, const char 
 }
 
 static VOID
-CheckTailCall(PUCHAR Pc, ULONG64 *Stack, const char *Name)
-{
-    CONTEXT Context;
-
-    Unwind(Pc, Stack, 0, &Context, Name);
-    ok(Context.Rip == LOCAL_VALUE, "%s: Rip %I64x\n", Name, Context.Rip);
-    ok(Context.Rsp == (ULONG64)&Stack[1], "%s: Rsp %I64x, expected %p\n", Name, Context.Rsp, &Stack[1]);
-}
-
-static VOID
 SetEntry(PRUNTIME_FUNCTION Entry, ULONG Begin, ULONG End, ULONG UnwindData)
 {
     Entry->BeginAddress = Begin;
@@ -151,8 +141,8 @@ TestDynamicTable(PUCHAR Code, ULONG64 *Stack)
     ok(RtlAddFunctionTable(Table, 3, (ULONG64)Base), "RtlAddFunctionTable failed\n");
 
     Code = Base + DYNAMIC_CODE_RVA;
-    CheckTailCall(Code + PRIMARY_TO_FRAGMENT, Stack, "dynamic primary to fragment");
-    CheckTailCall(Code + FRAGMENT_TO_PRIMARY, Stack, "dynamic fragment to primary");
+    CheckCaller(Code + PRIMARY_TO_FRAGMENT, Stack, 0, INITIAL_RSI, "dynamic primary to fragment");
+    CheckCaller(Code + FRAGMENT_TO_PRIMARY, Stack, 0, SAVED_RSI, "dynamic fragment to primary");
     CheckCaller(Code + PRIMARY_TAIL_CALL, Stack, 4, INITIAL_RSI, "dynamic tail call");
     CheckCaller(Code + FRAGMENT_RECURSION, Stack, 4, INITIAL_RSI, "dynamic recursive tail call");
 

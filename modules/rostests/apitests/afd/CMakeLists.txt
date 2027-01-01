@@ -1,14 +1,18 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers)
 
 list(APPEND SOURCE
     accepthandle.c
     AfdHelpers.c
+    bind.c
+    connect.c
     gracefulclose.c
     udpdelivery.c
     poll.c
+    receive.c
     send.c
+    socketevents.c
     windowsize.c)
 
 list(APPEND PCH_SKIP_SOURCE

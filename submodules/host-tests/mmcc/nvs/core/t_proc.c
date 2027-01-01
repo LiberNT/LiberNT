@@ -9,6 +9,66 @@
 
 #include "mmharness.h"
 #include <mm/include/miproc.h>
+#include <pthread.h>
+
+typedef struct _SIZE_READER
+{
+    PMI_PROCESS Process;
+    ULONG64 Size;
+    ULONG64 Peak;
+    volatile LONG Waits;
+    volatile LONG Done;
+    pthread_t Thread;
+} SIZE_READER;
+
+static _Thread_local SIZE_READER *InsertReader;
+
+BOOLEAN __real_MiVadInsert(PMI_VAD_ROOT Tree, PMI_VAD_NODE Node);
+BOOLEAN __wrap_MiVadInsert(PMI_VAD_ROOT Tree, PMI_VAD_NODE Node);
+
+static
+VOID
+SizeReaderPause(PVOID Context)
+{
+    SIZE_READER *Reader = Context;
+
+    MI_ATOMIC_WRITE32(&Reader->Waits, 1);
+    sched_yield();
+}
+
+static
+void *
+SizeReaderThread(void *Argument)
+{
+    SIZE_READER *Reader = Argument;
+
+    MiHostPauseHookContext = Reader;
+    MiHostPauseHook = SizeReaderPause;
+    MiProcessQueryVirtualSize(Reader->Process, &Reader->Size, &Reader->Peak);
+    MiHostPauseHook = NULL;
+    MI_ATOMIC_WRITE32(&Reader->Done, 1);
+    return NULL;
+}
+
+static
+void
+SizeReaderStart(SIZE_READER *Reader)
+{
+    MI_ASSERT(pthread_create(&Reader->Thread, NULL, SizeReaderThread, Reader) == 0);
+    while (!MI_ATOMIC_READ32(&Reader->Waits) && !MI_ATOMIC_READ32(&Reader->Done))
+        sched_yield();
+}
+
+BOOLEAN
+__wrap_MiVadInsert(PMI_VAD_ROOT Tree, PMI_VAD_NODE Node)
+{
+    SIZE_READER *Reader = InsertReader;
+
+    InsertReader = NULL;
+    if (Reader != NULL)
+        SizeReaderStart(Reader);
+    return __real_MiVadInsert(Tree, Node);
+}
 
 static
 NTSTATUS
@@ -804,6 +864,73 @@ ProcCopyGuard(void)
 
 static
 void
+ProcEmptyWorkingSets(void)
+{
+    static TEST_WORLD World;
+    MI_PROCESS_MANAGER Manager;
+    MI_PROCESS Process[2];
+    ULONG64 Base[2] = {0, 0};
+    ULONG64 Size;
+    NTSTATUS Status;
+    ULONG i;
+
+    WorldCreate(&World, 1024, 2, 1000000);
+    WorldAttachPageFile(&World, 1024);
+    CHECK(NT_SUCCESS(MiSystemPtesInitialize(&World.System, 1024, 2)));
+    CHECK(NT_SUCCESS(MiProcessManagerInitialize(&World.System, &Manager)));
+    MiEmptyWorkingSets(&Manager);
+    CHECK(Manager.PagesTrimmed == 0);
+
+    for (i = 0; i < RTL_NUMBER_OF(Process); i++)
+    {
+        CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, TRUE, &Process[i])));
+        WorldAttach(&World, i, &Process[i].Space);
+        Size = 2 * PAGE_SIZE;
+        CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Process[i].Space,
+                                                &Base[i],
+                                                &Size,
+                                                MI_MEM_RESERVE | MI_MEM_COMMIT,
+                                                MI_PROT_READWRITE)));
+        CHECK(NT_SUCCESS(UserWrite64(&World, i, Base[i], 100 + i)));
+        CHECK(NT_SUCCESS(UserWrite64(&World, i, Base[i] + PAGE_SIZE, 200 + i)));
+    }
+    MiProcessSetCritical(&Process[1], TRUE);
+    MI_RW_ACQUIRE_EXCLUSIVE(&Process[0].Space.Lock);
+    CHECK(NT_SUCCESS(MiLockRangeAdd(&Process[0].Space, Base[0], Base[0] + PAGE_SIZE)));
+    MI_RW_RELEASE_EXCLUSIVE(&Process[0].Space.Lock);
+
+    MiEmptyWorkingSets(&Manager);
+    CHECK(Process[0].Space.ResidentPages == 1);
+    CHECK(Process[1].Space.ResidentPages == 0);
+    CHECK(Manager.PagesTrimmed == 3);
+    CHECK(Manager.TrimCursor == &Manager.ProcessList);
+    MiEmptyWorkingSets(&Manager);
+    CHECK(Manager.PagesTrimmed == 3);
+    MI_RW_ACQUIRE_EXCLUSIVE(&Process[0].Space.Lock);
+    CHECK(NT_SUCCESS(MiLockRangeRemove(&Process[0].Space, Base[0], Base[0] + PAGE_SIZE)));
+    MI_RW_RELEASE_EXCLUSIVE(&Process[0].Space.Lock);
+    MiEmptyWorkingSets(&Manager);
+    CHECK(Manager.PagesTrimmed == 4);
+    CHECK(MiWriteModifiedPages(&World.System, 4) == 4);
+    CHECK(MiPfnPurgeStandby(&World.System.Pfn) == 4);
+    for (i = 0; i < RTL_NUMBER_OF(Process); i++)
+    {
+        CHECK(Process[i].PeakWorkingSet == 2);
+        CHECK(UserRead64(&World, i, Base[i], &Status) == 100 + i);
+        CHECK(NT_SUCCESS(Status));
+        CHECK(UserRead64(&World, i, Base[i] + PAGE_SIZE, &Status) == 200 + i);
+        CHECK(NT_SUCCESS(Status));
+        WorldAttach(&World, i, NULL);
+        MiProcessDelete(&Manager, &Process[i]);
+    }
+    MiProcessManagerUninitialize(&World.System, &Manager);
+    MiSystemPtesUninitialize(&World.System);
+    WorldExpectClean(&World, 1024);
+    WorldDestroy(&World);
+}
+
+static
+void
 ProcFragmentationRelief(void)
 {
     static TEST_WORLD World;
@@ -1044,6 +1171,116 @@ ProcCfgBitmap(void)
     WorldDestroy(&World);
 }
 
+static
+void
+ProcLowVirtualSize(PMI_PROCESS Process, ULONG64 Limit)
+{
+    const ULONG64 Half = MI_ALLOCATION_GRANULARITY;
+    ULONG64 Base = Limit - Half, Bytes = 2 * Half;
+    ULONG64 Low, Total, Size, Peak;
+
+    if (Limit + Half - 1 > Process->Space.HighestVa)
+        return;
+
+    MiProcessSetLowEnd(Process, Limit);
+    MiProcessQueryLowVirtualSize(Process, &Low, &Peak);
+    MiProcessQueryVirtualSize(Process, &Total, &Peak);
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Process->Space, &Base, &Bytes, MI_MEM_RESERVE | MI_MEM_RESERVE_PLACEHOLDER,
+                                             MI_PROT_NOACCESS)));
+    MiProcessQueryVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Total + 2 * Half);
+    MiProcessQueryLowVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Low + Half && Peak == Size);
+
+    MiProcessSetLowEnd(Process, Limit);
+    MiProcessQueryLowVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Low + Half && Peak == Size);
+
+    Bytes = Half;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&Process->Space, &Base, &Bytes, MI_MEM_RELEASE | MI_MEM_PRESERVE_PLACEHOLDER)));
+    MiProcessQueryVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Total + 2 * Half);
+    MiProcessQueryLowVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Low + Half && Peak == Size);
+
+    Base = Limit;
+    Bytes = 0;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&Process->Space, &Base, &Bytes, MI_MEM_RELEASE)));
+    MiProcessQueryLowVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Low + Half && Peak == Size);
+
+    Base = Limit - Half;
+    Bytes = 0;
+    CHECK(NT_SUCCESS(MiFreeVirtualMemory(&Process->Space, &Base, &Bytes, MI_MEM_RELEASE)));
+    MiProcessQueryLowVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Low && Peak == Low + Half);
+    MiProcessQueryVirtualSize(Process, &Size, &Peak);
+    CHECK(Size == Total);
+}
+
+static
+void
+ProcVirtualSize(void)
+{
+    static TEST_WORLD World;
+    static MI_PROCESS_MANAGER Manager;
+    static MI_PROCESS Process;
+    const ULONG64 Range = 16 * PAGE_SIZE;
+    SIZE_READER Replace = { .Process = &Process }, Insert = { .Process = &Process };
+    ULONG64 Start, StartPeak, Size, Peak, Bytes = Range, Base = 0, Page = 0;
+    PMI_SEGMENT Segment;
+
+    WorldCreate(&World, 1024, 1, 1000000);
+    CHECK(NT_SUCCESS(MiSystemPtesInitialize(&World.System, 4096, 1)));
+    CHECK(NT_SUCCESS(MiProcessManagerInitialize(&World.System, &Manager)));
+    CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, TRUE, &Process)));
+    CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentPageFileBacked, Range, MI_PROT_READWRITE, NULL, NULL,
+                                     NULL, 0, &Segment)));
+    MiProcessQueryVirtualSize(&Process, &Start, &StartPeak);
+    CHECK(StartPeak >= Start);
+
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Process.Space, &Base, &Bytes, MI_MEM_RESERVE | MI_MEM_RESERVE_PLACEHOLDER,
+                                             MI_PROT_NOACCESS)));
+    MiProcessQueryVirtualSize(&Process, &Size, &Peak);
+    CHECK(Size == Start + Range && Peak == ((Size > StartPeak) ? Size : StartPeak));
+
+    InsertReader = &Replace;
+    CHECK(NT_SUCCESS(MiMapViewEx(&Process.Space, Segment, &Base, 0, &Bytes, MI_PROT_READWRITE,
+                                 MI_MEM_REPLACE_PLACEHOLDER, ~0ULL, 0, FALSE)));
+    MI_ASSERT(InsertReader == NULL);
+    MI_ASSERT(pthread_join(Replace.Thread, NULL) == 0);
+    CHECK(Replace.Waits == 1);
+    CHECK(Replace.Size == Start + Range && Replace.Peak == Peak);
+
+    MI_RW_ACQUIRE_EXCLUSIVE(&Process.Space.Lock);
+    Process.Space.VadRoot.PageCount += StartPeak >> PAGE_SHIFT;
+    SizeReaderStart(&Insert);
+    Process.Space.VadRoot.PageCount -= StartPeak >> PAGE_SHIFT;
+    MI_RW_RELEASE_EXCLUSIVE(&Process.Space.Lock);
+    MI_ASSERT(pthread_join(Insert.Thread, NULL) == 0);
+    CHECK(Insert.Waits == 1);
+    CHECK(Insert.Size == Start + Range && Insert.Peak == Peak);
+
+    Bytes = PAGE_SIZE;
+    CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Process.Space, &Page, &Bytes, MI_MEM_RESERVE, MI_PROT_NOACCESS)));
+    MiProcessQueryVirtualSize(&Process, &Size, &Peak);
+    CHECK(Size > Insert.Size && Peak >= Size);
+    CHECK(NT_SUCCESS(MiUnmapView(&Process.Space, Base)));
+    MiProcessQueryVirtualSize(&Process, &Bytes, &Base);
+    CHECK(Bytes == Size - Range && Base == Peak);
+
+    ProcLowVirtualSize(&Process, 0x80000000ULL);
+    ProcLowVirtualSize(&Process, 0x100000000ULL);
+
+    MiProcessDelete(&Manager, &Process);
+    CHECK(MiSegmentDereferenceAndClose(Segment));
+    MiProcessManagerUninitialize(&World.System, &Manager);
+    MiSystemPtesUninitialize(&World.System);
+    CHECK(WorldCheck(&World) == 0);
+    WorldExpectClean(&World, 1024);
+    WorldDestroy(&World);
+}
+
 void
 TestProcess(void)
 {
@@ -1057,6 +1294,7 @@ TestProcess(void)
     ProcLifecycle();
     ProcBalanceAndCopy();
     ProcCommitOwner();
+    ProcVirtualSize();
 }
 
 static
@@ -1147,6 +1385,7 @@ void
 TestReclaim(void)
 {
     ProcBalanceClasses();
+    ProcEmptyWorkingSets();
     ProcWriteBackPolicy();
     if (MiArchDescribe()->SupportsLargePages)
         ProcFragmentationRelief();

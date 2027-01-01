@@ -1,33 +1,36 @@
+/*
+ * PROJECT:     LiberNT Timeout Utility
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
-    IDS_USAGE "LiberNT Timeout Utility\n\
+    IDS_HELP "\n\
+TIMEOUT [/T] seconds [/NOBREAK]\n\
 \n\
-TIMEOUT [/?] [/T] delay [/NOBREAK]\n\
+Pause for a number of seconds, or until a key is pressed.\n\
 \n\
-Description:\n\
-    This tool waits until a specified time period (in seconds) has elapsed,\n\
-    or until any key is pressed. A parameter to ignore the key press is also\n\
-    accepted.\n\
+  /T seconds  The number of seconds, from -1 to 99999. -1 waits for a\n\
+              key without a time limit. The /T itself may be left out.\n\
+  /NOBREAK    Ignore key presses; only CTRL+C ends the pause early.\n\
+  /?          Show this help.\n\
 \n\
-Parameters:\n\
-    /?        Display this help screen.\n\
-\n\
-    /T delay  Specify the number of seconds to wait (-1 to 99999).\n\
-              A value of -1 means the program will wait until a key is pressed.\n\
-              Note that the ""/T"" specification is optional, you can just\n\
-              specify the delay value without it.\n\
-\n\
-    /NOBREAK  Ignore all keyboard input except for Ctrl+C.\n\
-"
-    IDS_ERROR_OUT_OF_RANGE "ERROR: The timer value must be within range (-1 to 99999).\n"
-    IDS_ERROR_INVALID_HANDLE_VALUE "ERROR: Unable to get the standard handle for the console (error %lu).\n"
-    IDS_ERROR_READ_INPUT "ERROR: Unable to read the console input (error %lu).\n"
-    IDS_ERROR_NO_TIMER_VALUE "ERROR: The timer value must be specified (-1 to 99999).\n"
-    IDS_ERROR_ONE_TIME "ERROR: Only one timer value is needed.\n"
-    IDS_NOBREAK_INPUT "Press Ctrl+C to quit..."
-    IDS_USER_INPUT "Press any key to continue..."
-    IDS_NOBREAK_INPUT_COUNT "Waiting for %d second(s), press Ctrl+C to quit..."
-    IDS_USER_INPUT_COUNT "Waiting for %d second(s), press any key to continue..."
+The standard input has to be the console.\n"
+    IDS_BAD_VALUE        "ERROR: Invalid value for timeout (/T) specified. Valid range is -1 to 99999.\n"
+    IDS_REDIRECTED       "ERROR: Input redirection is not supported, exiting the process immediately.\n"
+    IDS_REPEATED         "ERROR: Invalid syntax. '%.*s' option is not allowed more than '1' time(s).\n"
+    IDS_DEFAULT_REPEATED "ERROR: Invalid syntax. Default option is not allowed more than '1' time(s).\n"
+    IDS_VALUE_EXPECTED   "ERROR: Invalid syntax. Value expected for '%.*s'.\n"
+    IDS_VALUE_EMPTY      "ERROR: Value for '%.*s' option cannot be empty.\n"
+    IDS_DEFAULT_EMPTY    "ERROR: Value for default option cannot be empty.\n"
+    IDS_VALUE_UNEXPECTED "ERROR: Invalid syntax. Value cannot be specified with '%.*s' option.\n"
+    IDS_WAITING          "Waiting for "
+    IDS_SECONDS_KEY      " seconds, press a key to continue ..."
+    IDS_SECONDS_CTRL_C   " seconds, press CTRL+C to quit ..."
+    IDS_PRESS_KEY        "Press any key to continue ..."
+    IDS_PRESS_CTRL_C     "Press CTRL+C to quit ..."
 END

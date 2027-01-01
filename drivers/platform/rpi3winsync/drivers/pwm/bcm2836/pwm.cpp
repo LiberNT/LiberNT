@@ -1343,7 +1343,7 @@ Return Value:
 
     deviceContext = GetContext(Device);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (deviceContext->bcm2711)
     {
         if (PWM_CHANNEL1_IS_RUNNING(deviceContext) || PWM_CHANNEL2_IS_RUNNING(deviceContext))
@@ -1382,7 +1382,7 @@ Return Value:
         deviceContext->pwmClockConfig = deviceContext->pwmSavedClockConfig;
         deviceContext->pwmChannel1Config = deviceContext->pwmSavedChannel1Config;
         deviceContext->pwmChannel2Config = deviceContext->pwmSavedChannel2Config;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!deviceContext->bcm2711)
 #endif
             SetClockConfig(deviceContext);

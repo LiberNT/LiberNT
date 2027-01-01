@@ -98,7 +98,7 @@ static void add_cert_to_view(HWND lv, PCCERT_CONTEXT cert, DWORD *allocatedLen,
     WCHAR dateFmt[80]; /* sufficient for LOCALE_SSHORTDATE */
     WCHAR date[80];
     SYSTEMTIME sysTime;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LPWSTR none = L"";
 #else
     LPWSTR none;
@@ -166,12 +166,12 @@ static void add_cert_to_view(HWND lv, PCCERT_CONTEXT cert, DWORD *allocatedLen,
     {
         if (!CertGetCertificateContextProperty(cert, CERT_FRIENDLY_NAME_PROP_ID,
          *str, &len))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             LoadStringW(hInstance, IDS_FRIENDLY_NAME_NONE, (LPWSTR)&none, 0);
 #endif
             item.pszText = none;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         }
 #endif
         else
@@ -373,11 +373,11 @@ static void show_store_certs(HWND hwnd, HCERTSTORE store)
         }
     }
     if (filter == PurposeFilterShowAdvanced)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
 #endif
         advanced = create_advanced_filter();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!advanced) return;
     }
 #endif
@@ -681,7 +681,7 @@ static void save_cert_mgr_usages(HWND hwnd)
                     str = malloc(strlen(info->pszOID) + 1);
                 else
                 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     LPSTR new_str = realloc(str, strlen(str) + 1 + strlen(info->pszOID) + 1);
                     if (!new_str)
                     {
@@ -694,7 +694,7 @@ static void save_cert_mgr_usages(HWND hwnd)
 #endif
                     firstString = FALSE;
                 }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!str) return;
 #endif
                 if (str)
@@ -2246,6 +2246,13 @@ static WCHAR *get_user_notice_from_qualifier(const CRYPT_OBJID_BLOB *qualifier)
     return str;
 }
 
+#ifdef __LIBERNT__
+static BOOL is_web_address(const WCHAR *address)
+{
+    return !wcsnicmp(address, L"http://", 7) || !wcsnicmp(address, L"https://", 8);
+}
+#endif
+
 struct IssuerStatement
 {
     LPWSTR cps;
@@ -2275,6 +2282,13 @@ static void set_issuer_statement(HWND hwnd,
             if ((qualifier = find_policy_qualifier(policies,
              szOID_PKIX_POLICY_QUALIFIER_CPS)))
                 cps = get_cps_str_from_qualifier(qualifier);
+#ifdef __LIBERNT__
+            if (cps && !is_web_address(cps))
+            {
+                free(cps);
+                cps = NULL;
+            }
+#endif
             if ((qualifier = find_policy_qualifier(policies,
              szOID_PKIX_POLICY_QUALIFIER_USERNOTICE)))
                 userNotice = get_user_notice_from_qualifier(qualifier);
@@ -2290,7 +2304,7 @@ static void set_issuer_statement(HWND hwnd,
                     SetWindowLongPtrW(hwnd, DWLP_USER,
                      (ULONG_PTR)issuerStatement);
                 }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 else
                 {
                     free(cps);
@@ -2321,7 +2335,13 @@ static void set_cert_info(HWND hwnd,
      (provSigner->pChainContext->TrustStatus.dwErrorStatus &
      CERT_TRUST_IS_PARTIAL_CHAIN))
         add_icon_to_control(icon, IDB_CERT_WARNING);
+#ifdef __LIBERNT__
+    else if (!root->fTrustedRoot ||
+     (provSigner->pChainContext->TrustStatus.dwErrorStatus &
+     CERT_TRUST_IS_NOT_SIGNATURE_VALID))
+#else
     else if (!root->fTrustedRoot)
+#endif
         add_icon_to_control(icon, IDB_CERT_ERROR);
     else
         add_icon_to_control(icon, IDB_CERT);
@@ -2340,7 +2360,14 @@ static void set_cert_info(HWND hwnd,
 
     text = GetDlgItem(hwnd, IDC_CERTIFICATE_STATUS);
     SendMessageW(text, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&charFmt);
+#ifdef __LIBERNT__
+    if (provSigner->dwError == TRUST_E_CERT_SIGNATURE ||
+     (provSigner->pChainContext &&
+     (provSigner->pChainContext->TrustStatus.dwErrorStatus &
+     CERT_TRUST_IS_NOT_SIGNATURE_VALID)))
+#else
     if (provSigner->dwError == TRUST_E_CERT_SIGNATURE)
+#endif
         add_string_resource_with_paraformat_to_control(text,
          IDS_CERT_INFO_BAD_SIG, &parFmt);
     else if (!provSigner->pChainContext ||
@@ -3558,17 +3585,17 @@ static void apply_general_changes(HWND hwnd)
                 if (state == CheckBitmapIndexChecked)
                 {
                     CRYPT_OID_INFO *info = (CRYPT_OID_INFO *)item.lParam;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     LPSTR *identifiers;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     identifiers = realloc(usage.rgpszUsageIdentifier,
 #else
                     usage.rgpszUsageIdentifier = realloc(usage.rgpszUsageIdentifier,
 #endif
                      (usage.cUsageIdentifier + 1) * sizeof(char *));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     if (!identifiers)
                     {
                         free(usage.rgpszUsageIdentifier);
@@ -7006,7 +7033,7 @@ static void add_cert_to_list(HWND lv, PCCERT_CONTEXT cert, DWORD flags, DWORD *a
     WCHAR dateFmt[80]; /* sufficient for LOCALE_SSHORTDATE */
     WCHAR buf[80];
     SYSTEMTIME sysTime;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LPWSTR none = L"", usages;
 #else
     LPWSTR none, usages;
@@ -7095,12 +7122,12 @@ static void add_cert_to_list(HWND lv, PCCERT_CONTEXT cert, DWORD flags, DWORD *a
         if (*str)
         {
             if (!CertGetCertificateContextProperty(cert, CERT_FRIENDLY_NAME_PROP_ID, *str, &len))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 LoadStringW(hInstance, IDS_FRIENDLY_NAME_NONE, (LPWSTR)&none, 0);
 #endif
                 item.pszText = none;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             }
 #endif
             else
@@ -7417,14 +7444,14 @@ static void free_prop_sheet_pages(PROPSHEETPAGEW *pages, DWORD num)
 static PROPSHEETPAGEW *prop_sheet_pages_AtoW(LPCPROPSHEETPAGEA pages, DWORD num)
 {
     PROPSHEETPAGEW *psp;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD i;
     SIZE_T size;
 #else
     DWORD i, size = sizeof(*psp) * num;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((SIZE_T)num > ~(SIZE_T)0 / sizeof(*psp))
         return NULL;
     size = sizeof(*psp) * num;
@@ -7518,7 +7545,7 @@ PCCERT_CONTEXT WINAPI CryptUIDlgSelectCertificateA(PCCRYPTUI_SELECTCERTIFICATE_S
 error:
     free(title);
     free(display_str);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (pages)
 #else
     if (pcsc->cPropSheetPages)
@@ -7547,6 +7574,7 @@ PCCERT_CONTEXT WINAPI CryptUIDlgSelectCertificateFromStore(HCERTSTORE hCertStore
     sc.rghDisplayStores = &hCertStore;
     return CryptUIDlgSelectCertificateW(&sc);
 }
+#ifndef __LIBERNT__
 
 BOOL WINAPI CryptUIWizDigitalSign(DWORD flags, HWND parent, LPCWSTR title, PCCRYPTUI_WIZ_DIGITAL_SIGN_INFO info,
                                   PCCRYPTUI_WIZ_DIGITAL_SIGN_CONTEXT *context)
@@ -7554,3 +7582,4 @@ BOOL WINAPI CryptUIWizDigitalSign(DWORD flags, HWND parent, LPCWSTR title, PCCRY
     FIXME("%ld %p %s %p %p: stub\n", flags, parent, debugstr_w(title), info, context);
     return FALSE;
 }
+#endif

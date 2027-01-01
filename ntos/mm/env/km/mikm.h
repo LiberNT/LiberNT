@@ -14,6 +14,10 @@
 #define MI_CORE_TAG                     'rCmM'
 
 PVOID MiKmAllocate(_In_ SIZE_T Bytes);
+struct _MI_SEGMENT;
+struct _MI_PAGEFILE;
+PVOID MiKmSegmentFile(_In_ struct _MI_SEGMENT *Segment);
+PVOID MiKmPagingFile(_In_ struct _MI_PAGEFILE *PageFile);
 PVOID MiKmAllocatePaged(_In_ SIZE_T Bytes);
 VOID MiKmFree(_In_ PVOID Block);
 
@@ -72,6 +76,8 @@ MiKmAcquireExclusive(PMI_RWLOCK Lock)
 #define MI_MUTEX_ACQUIRE(m)             KeAcquireGuardedMutex(m)
 #define MI_MUTEX_TRY_ACQUIRE(m)         KeTryToAcquireGuardedMutex(m)
 #define MI_MUTEX_RELEASE(m)             KeReleaseGuardedMutex(m)
+#define MI_BLOCK_SUSPEND()              KeEnterCriticalRegion()
+#define MI_ALLOW_SUSPEND()              KeLeaveCriticalRegion()
 #define MI_RW_INIT(l)                   do { ExInitializePushLock(&(l)->Readers); KeInitializeGuardedMutex(&(l)->Writers); } while (0)
 #define MI_RW_ACQUIRE_SHARED(l)         do { KeEnterCriticalRegion(); ExAcquirePushLockShared(&(l)->Readers); } while (0)
 #define MI_RW_RELEASE_SHARED(l)         do { ExReleasePushLockShared(&(l)->Readers); KeLeaveCriticalRegion(); } while (0)

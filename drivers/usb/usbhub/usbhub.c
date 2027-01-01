@@ -5114,6 +5114,7 @@ USBH_PdoSetCapabilities(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension)
     PortExtension->Capabilities.Version = 1;
 
     PortExtension->Capabilities.Removable = 1;
+    PortExtension->Capabilities.SurpriseRemovalOK = 1;
     PortExtension->Capabilities.Address = PortExtension->PortNumber;
 
     if (PortExtension->SerialNumber)
@@ -6917,10 +6918,6 @@ Exit:
     return Status;
 }
 
-#define USBH_REATTACH_POLL_MS       100
-#define USBH_REATTACH_WINDOW_MS     3000
-#define USBH_REATTACH_DEBOUNCE_MS   100
-
 static
 NTSTATUS
 USBH_ResetAndEnumeratePort(
@@ -6971,35 +6968,67 @@ USBH_ResetAndEnumeratePort(
     return Status;
 }
 
-/* A device may drop off the port right after a reset and attach again once its firmware restarts */
-static
-BOOLEAN
-USBH_WaitForPortReattach(
+NTSTATUS
+NTAPI
+USBH_CyclePort(
     _In_ PUSBHUB_FDO_EXTENSION HubExtension,
     _In_ USHORT Port)
 {
-    USB_PORT_STATUS_AND_CHANGE PortStatus;
-    ULONG Waited;
+    PUSBHUB_PORT_PDO_EXTENSION PortExtension = NULL;
+    PUSBHUB_PORT_DATA PortData;
+    PDEVICE_OBJECT PortDevice;
+    PVOID DeviceHandle;
+    LONG Pending;
+    KIRQL Irql;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(HubExtension->HubDescriptor != NULL);
 
-    /* TODO: a boot device that leaves the port is held for up to 60 seconds before it is given up */
-    for (Waited = 0; Waited < USBH_REATTACH_WINDOW_MS; Waited += USBH_REATTACH_POLL_MS)
+    if (Port == 0 || Port > HubExtension->HubDescriptor->bNumberOfPorts)
+        return STATUS_INVALID_PARAMETER;
+
+    Pending = InterlockedIncrement(&HubExtension->PendingRequestCount);
+    ASSERT(Pending > 0);
+    KeWaitForSingleObject(&HubExtension->HubSemaphore, Executive, KernelMode, FALSE, NULL);
+    KeWaitForSingleObject(&HubExtension->ResetDeviceSemaphore, Executive, KernelMode, FALSE, NULL);
+
+    PortData = &HubExtension->PortData[Port - 1];
+    KeAcquireSpinLock(&HubExtension->RelationsWorkerSpinLock, &Irql);
+    PortDevice = PortData->DeviceObject;
+    if (PortDevice)
     {
-        if (NT_SUCCESS(USBH_SyncGetPortStatus(HubExtension,
-                                              Port,
-                                              &PortStatus,
-                                              sizeof(USB_PORT_STATUS_AND_CHANGE))) &&
-            USBH_PortStatusIsConnected(&PortStatus))
-        {
-            USBH_Wait(USBH_REATTACH_DEBOUNCE_MS);
-            return TRUE;
-        }
+        PortExtension = PortDevice->DeviceExtension;
+        ASSERT(PortExtension->PortNumber == Port);
+        PortData->DeviceObject = NULL;
+        PortData->ConnectionStatus = DeviceConnected;
+        PortData->SynthConnectPending = FALSE;
+        HubExtension->HubFlags |= USBHUB_FDO_FLAG_STATE_CHANGING;
+        InsertTailList(&HubExtension->PdoList, &PortExtension->PortLink);
+    }
+    KeReleaseSpinLock(&HubExtension->RelationsWorkerSpinLock, Irql);
 
-        USBH_Wait(USBH_REATTACH_POLL_MS);
+    if (PortDevice)
+    {
+        USBH_ReleaseSerialNumber(PortExtension);
+        USBH_FreeCachedStrings(PortExtension);
+        DeviceHandle = InterlockedExchangePointer(&PortExtension->DeviceHandle, NULL);
+        if (DeviceHandle)
+        {
+            USBD_RemoveDeviceEx(HubExtension, DeviceHandle, 0);
+            USBH_SyncDisablePort(HubExtension, Port);
+        }
+        HubExtension->HubFlags |= USBHUB_FDO_FLAG_DO_ENUMERATION;
+        IoInvalidateDeviceRelations(HubExtension->LowerPDO, BusRelations);
     }
 
-    return FALSE;
+    KeReleaseSemaphore(&HubExtension->ResetDeviceSemaphore, LOW_REALTIME_PRIORITY, 1, FALSE);
+    KeReleaseSemaphore(&HubExtension->HubSemaphore, LOW_REALTIME_PRIORITY, 1, FALSE);
+    Pending = InterlockedDecrement(&HubExtension->PendingRequestCount);
+    ASSERT(Pending >= 0);
+    if (Pending == 0)
+        KeSetEvent(&HubExtension->PendingRequestEvent, EVENT_INCREMENT, FALSE);
+
+    return PortDevice ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 }
 
 NTSTATUS
@@ -7096,7 +7125,7 @@ USBH_ResetDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
     }
 
     Status = USBH_ResetAndEnumeratePort(HubExtension, Port, PortExtension, DeviceHandle, IsWait);
-    if (!NT_SUCCESS(Status) && (*DeviceHandle == NULL) && USBH_WaitForPortReattach(HubExtension, Port))
+    if (!NT_SUCCESS(Status) && (*DeviceHandle == NULL) && USBH_WaitForPortReattach(HubExtension, PortExtension))
     {
         DPRINT1("USBH_ResetDevice: port %u device attached again after its reset (0x%08lx), enumerating it again\n",
                 Port, Status);

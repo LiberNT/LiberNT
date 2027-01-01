@@ -9,8 +9,8 @@ list(APPEND MINI_HAL_SOURCE
     ../legacy/bus/cmosbus.c
     ../legacy/bus/isabus.c
     ../legacy/bus/pcibus.c
+    ../legacy/bus/pciroot.c
     ../legacy/bussupp.c
-    ../generic/dma.c
     ../generic/drive.c
     ../generic/misc.c
     ../generic/nmi.c

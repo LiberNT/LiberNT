@@ -6330,14 +6330,16 @@ static void d3d12_device_init_format_support(struct d3d12_device *device)
 {
     unsigned int format;
 
-    for (format = DXGI_FORMAT_UNKNOWN + 1; format < ARRAY_SIZE(device->validation.format_support); ++format)
+    memset(&device->validation_formats, 0, sizeof(device->validation_formats));
+    for (format = DXGI_FORMAT_UNKNOWN + 1; format < ARRAY_SIZE(device->validation_formats.support1); ++format)
     {
         D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {format};
 
         if (SUCCEEDED(d3d12_device_CheckFeatureSupport(&device->ID3D12Device14_iface,
                 D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))))
-            device->validation.format_support[format] = support.Support1;
+            device->validation_formats.support1[format] = support.Support1;
     }
+    d3d12_runtime_set_formats(&device->validation, &device->validation_formats);
 }
 
 static HRESULT d3d12_device_init(struct d3d12_device *device,

@@ -169,8 +169,9 @@ RawCompletionRoutine(
 
     if (NT_SUCCESS(Irp->IoStatus.Status))
     {
-        StackPtr->FileObject->CurrentByteOffset.QuadPart =
-            StackPtr->Parameters.Read.ByteOffset.QuadPart + Irp->IoStatus.Information;
+        ASSERT(StackPtr->FileObject != NULL);
+        ASSERT(StackPtr->FileObject->Flags & FO_SYNCHRONOUS_IO);
+        StackPtr->FileObject->CurrentByteOffset.QuadPart += Irp->IoStatus.Information;
     }
 
     if (Irp->PendingReturned) IoMarkIrpPending(Irp);
@@ -837,7 +838,7 @@ RawMountVolume(
         StackPtr->Parameters.MountVolume.DeviceObject->SectorSize;
     VolumeDeviceObject->AlignmentRequirement =
         StackPtr->Parameters.MountVolume.DeviceObject->AlignmentRequirement;
-    VolumeDeviceObject->Flags |= DO_DIRECT_IO;
+    InterlockedOr((PLONG)&VolumeDeviceObject->Flags, DO_DIRECT_IO);
 
     Vcb = VolumeDeviceObject->DeviceExtension;
 
@@ -861,7 +862,7 @@ RawMountVolume(
     StackPtr->Parameters.MountVolume.Vpb->SerialNumber = 0;
     StackPtr->Parameters.MountVolume.Vpb->VolumeLabelLength = 0;
 
-    VolumeDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedAnd((PLONG)&VolumeDeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
 
     return STATUS_SUCCESS;
 }
@@ -1188,9 +1189,9 @@ RawFsDriverEntry(
         return Status;
     }
 
-    RawDiskDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
-    RawCdromDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
-    RawTapeDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedAnd((PLONG)&RawDiskDeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
+    InterlockedAnd((PLONG)&RawCdromDeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
+    InterlockedAnd((PLONG)&RawTapeDeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
 
     IoRegisterFileSystem(RawDiskDeviceObject);
     IoRegisterFileSystem(RawCdromDeviceObject);

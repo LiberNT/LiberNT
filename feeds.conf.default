@@ -42,7 +42,7 @@ src-git openh264 https://github.com/cisco/openh264.git;v2.6.0
 
 # Pinned to a release tag. Only the library sources are built, for the RDP server
 # to unpack the OpenH264 binary Cisco publishes as .bz2.
-src-git bzip2 https://sourceware.org/git/bzip2.git;bzip2-1.0.8
+src-git bzip2 https://github.com/libarchive/bzip2.git;bzip2-1.0.8
 
 # Pinned to a commit of main: the release tags leave out dxaml, the XAML core.
 # Source of WinUI 3 for Windows App SDK 2.7.2; nothing in the build uses it yet.

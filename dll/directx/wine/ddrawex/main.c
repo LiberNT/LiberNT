@@ -81,7 +81,7 @@ static ULONG WINAPI ddrawex_class_factory_Release(IClassFactory *iface)
 
     TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (!refcount)
         free(factory);
 
@@ -206,7 +206,7 @@ static HRESULT ddrawex_factory_create(IUnknown *outer_unknown, REFIID riid, void
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Windows 11 has one class object the library keeps a reference to: a caller's last Release returns 1 */
 static struct ddrawex_class_factory ddrawex_class_object =
 {
@@ -219,7 +219,7 @@ static struct ddrawex_class_factory ddrawex_class_object =
  */
 HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void **out)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     struct ddrawex_class_factory *factory;
 #endif
 
@@ -235,7 +235,7 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void **out)
         return CLASS_E_CLASSNOTAVAILABLE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IClassFactory_AddRef(&ddrawex_class_object.IClassFactory_iface);
     *out = &ddrawex_class_object.IClassFactory_iface;
 #else

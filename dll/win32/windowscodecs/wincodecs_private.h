@@ -160,6 +160,16 @@ extern HRESULT BitmapClipper_Create(IWICBitmapClipper **clipper);
 
 extern HRESULT create_stream_wrapper(IStream *input, ULONG offset, IStream **wrapper);
 
+#ifdef __LIBERNT__
+static inline BOOL pixel_buffer_fits(UINT bpp, const WICRect *rect, UINT stride, UINT size)
+{
+    ULONGLONG row = ((ULONGLONG)(UINT)rect->Width * bpp + 7) / 8;
+
+    return rect->Width >= 0 && rect->Height > 0 && row <= stride &&
+            (ULONGLONG)stride * (rect->Height - 1) + row <= size;
+}
+
+#endif
 extern HRESULT copy_pixels(UINT bpp, const BYTE *srcbuffer,
     UINT srcwidth, UINT srcheight, INT srcstride,
     const WICRect *rc, UINT dststride, UINT dstbuffersize, BYTE *dstbuffer);
@@ -182,7 +192,7 @@ extern HRESULT CreatePropertyBag2(const PROPBAG2 *options, UINT count,
                                   IPropertyBag2 **property);
 
 extern HRESULT CreateComponentInfo(REFCLSID clsid, IWICComponentInfo **ppIInfo);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern HRESULT GetCachedComponentInfo(REFCLSID clsid, IWICComponentInfo **ppIInfo);
 #endif
 extern void ReleaseComponentInfos(void);
@@ -236,7 +246,7 @@ typedef struct _MetadataHandlerVtbl
     HRESULT (*fnLoad)(MetadataHandler *handler, IStream *stream, const GUID *preferred_vendor,
         DWORD persist_options);
     HRESULT (*fnCreate)(MetadataHandler *handler);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT empty_value_error;
     HRESULT invalid_index_error;
 #endif
@@ -281,7 +291,7 @@ extern HRESULT App0MetadataReader_CreateInstance(REFIID iid, void **ppv);
 extern HRESULT App1MetadataReader_CreateInstance(REFIID iid, void **ppv);
 extern HRESULT App0MetadataWriter_CreateInstance(REFIID iid, void **ppv);
 extern HRESULT App1MetadataWriter_CreateInstance(REFIID iid, void **ppv);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern HRESULT JpegLuminanceReader_CreateInstance(REFIID iid, void **ppv);
 extern HRESULT JpegChrominanceReader_CreateInstance(REFIID iid, void **ppv);
 extern HRESULT JpegLuminanceWriter_CreateInstance(REFIID iid, void **ppv);
@@ -520,7 +530,7 @@ extern HRESULT CommonEncoder_CreateInstance(struct encoder *encoder,
 HRESULT WmpEncoder_CreateInstance(REFIID iid, void **result);
 HRESULT WmpDecoder_CreateInstance(REFIID iid, void **result);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT decoder_info_matches_pattern(IWICBitmapDecoderInfo *iface, IStream *stream,
     BOOL from_current, BOOL *matches);
 

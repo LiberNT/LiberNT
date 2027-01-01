@@ -1,8 +1,9 @@
 /*
- * PROJECT:     ReactOS Win32 Base API
+ * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     Get/SetProcessMitigationPolicy
  * COPYRIGHT:   Adapted from Wine dlls/kernelbase/process.c
+ *              Copyright 1996, 1998 Alexandre Julliard
  */
 
 #include "k32_api.h"
@@ -20,6 +21,7 @@ typedef struct _K32_PROCESS_MITIGATION_INFORMATION
 } K32_PROCESS_MITIGATION_INFORMATION;
 
 #define K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY ((PROCESS_MITIGATION_POLICY)14)
+#define K32_PROCESS_REDIRECTION_TRUST_POLICY ((PROCESS_MITIGATION_POLICY)16)
 
 /* AMD64 supports both CFG creation policy bits, including export suppression. */
 #ifdef _M_AMD64
@@ -75,7 +77,8 @@ GetProcessMitigationPolicy(
     BOOL Permanent;
 #endif
 
-    if ((ULONG)MitigationPolicy > (ULONG)K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY || !lpBuffer)
+    if (((ULONG)MitigationPolicy > (ULONG)K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY &&
+         MitigationPolicy != K32_PROCESS_REDIRECTION_TRUST_POLICY) || !lpBuffer)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -121,7 +124,8 @@ GetProcessMitigationPolicy(
         MitigationPolicy == ProcessImageLoadPolicy ||
         MitigationPolicy == ProcessSystemCallFilterPolicy ||
         MitigationPolicy == ProcessPayloadRestrictionPolicy ||
-        MitigationPolicy == K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY)
+        MitigationPolicy == K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY ||
+        MitigationPolicy == K32_PROCESS_REDIRECTION_TRUST_POLICY)
     {
         K32_PROCESS_MITIGATION_INFORMATION Information = {MitigationPolicy, 0};
         NTSTATUS Status;
@@ -172,7 +176,8 @@ SetProcessMitigationPolicy(
 {
     PK32_PROCESS_MITIGATION_DEP_POLICY DepPolicy;
 
-    if ((ULONG)MitigationPolicy > (ULONG)K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY)
+    if ((ULONG)MitigationPolicy > (ULONG)K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY &&
+        MitigationPolicy != K32_PROCESS_REDIRECTION_TRUST_POLICY)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -190,7 +195,8 @@ SetProcessMitigationPolicy(
         MitigationPolicy == ProcessImageLoadPolicy ||
         MitigationPolicy == ProcessSystemCallFilterPolicy ||
         MitigationPolicy == ProcessPayloadRestrictionPolicy ||
-        MitigationPolicy == K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY)
+        MitigationPolicy == K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY ||
+        MitigationPolicy == K32_PROCESS_REDIRECTION_TRUST_POLICY)
     {
         K32_PROCESS_MITIGATION_INFORMATION Information = {MitigationPolicy, 0};
         NTSTATUS Status;

@@ -9,6 +9,23 @@
 
 #include "ccnt.h"
 
+static
+BOOLEAN
+CcPurgeSegment(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 Bytes)
+{
+    BOOLEAN Purged;
+
+    if (MI_ATOMIC_READ32(&Segment->TruncationViews) == 0)
+        return MiSegmentPurge(Segment, Offset, Bytes);
+
+    MiVisitSegment(Segment, Offset, Bytes, TRUE);
+    Purged = MiSegmentPurgeUnmodified(Segment, Offset, Bytes);
+    return (BOOLEAN)(Purged && (Offset != 0 || Bytes != 0));
+}
+
 VOID
 NTAPI
 CcFlushCache(
@@ -31,6 +48,8 @@ CcFlushCache(
         {
             ULONG64 Size = (ULONG64)MI_ATOMIC_READ64(&NtMap->Control->Segment->SizeInBytes);
 
+            if (Bytes != 0)
+                MiVisitSegment(NtMap->Control->Segment, Offset, (Bytes == (ULONG64)-1) ? 0 : Bytes, FALSE);
             if (Bytes != (ULONG64)-1)
                 Status = MiSegmentFlush(NtMap->Control->Segment, Offset, Bytes);
             else if (Offset < Size)
@@ -47,6 +66,8 @@ CcFlushCache(
         {
             ULONG64 Size = (ULONG64)MI_ATOMIC_READ64(&Control->Segment->SizeInBytes);
 
+            if (Bytes != 0)
+                MiVisitSegment(Control->Segment, Offset, (Bytes == (ULONG64)-1) ? 0 : Bytes, FALSE);
             if (Offset < Size)
                 Status = MiSegmentFlush(Control->Segment, Offset, (Bytes == (ULONG64)-1) ? Size - Offset : Bytes);
 
@@ -101,14 +122,14 @@ CcPurgeCacheSection(
 
         CcDirtyDiscard(&NtMap->Map, Offset, (Bytes == 0) ? (ULONG64)-1 : Bytes);
         CcMapDetachViews(&NtMap->Map, Offset, (Bytes == 0) ? (ULONG64)-1 : Bytes);
-        Purged = MiSegmentPurge(NtMap->Control->Segment, Offset, Bytes);
+        Purged = CcPurgeSegment(NtMap->Control->Segment, Offset, Bytes);
         if (Purged && Offset == 0 && Bytes == 0 && (Flags & UNINITIALIZE_CACHE_MAPS))
             NtMap->PurgeOnClose = TRUE;
         CcNtDereferenceMap(NtMap);
     }
     else if (Control != NULL)
     {
-        Purged = MiSegmentPurge(Control->Segment, Offset, Bytes);
+        Purged = CcPurgeSegment(Control->Segment, Offset, Bytes);
         if (Purged && Offset == 0 && Bytes == 0)
             MiSegmentDereferenceAndClose(Control->Segment);
         else

@@ -122,7 +122,7 @@ BthConnSaveDevice(
 }
 
 static
-VOID
+NTSTATUS
 BthConnSaveKey(
     _In_ PBTHMINI_DEVICE Dev,
     _In_ PBTHMINI_REMOTE Remote)
@@ -130,16 +130,20 @@ BthConnSaveKey(
     UNICODE_STRING ValueName;
     WCHAR Radio[13], Device[13];
     HANDLE Key;
+    NTSTATUS Status;
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     BthFormatAddress(Dev->Address, Radio);
     BthFormatAddress(Remote->Address, Device);
-    if (NT_SUCCESS(BthOpenParameters(L"Keys", Radio, &Key)))
-    {
-        RtlInitUnicodeString(&ValueName, Device);
-        ZwSetValueKey(Key, &ValueName, 0, REG_BINARY, Remote->LinkKey, sizeof(Remote->LinkKey));
-        ZwClose(Key);
-    }
-    BthConnSaveDevice(Remote);
+    Status = BthOpenParameters(L"Keys", Radio, &Key);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlInitUnicodeString(&ValueName, Device);
+    Status = ZwSetValueKey(Key, &ValueName, 0, REG_BINARY, Remote->LinkKey, sizeof(Remote->LinkKey));
+    ZwClose(Key);
+    if (NT_SUCCESS(Status))
+        BthConnSaveDevice(Remote);
+    return Status;
 }
 
 static
@@ -235,6 +239,26 @@ BthConnLoadPaired(
     ZwClose(Key);
 }
 
+VOID
+BthConnCompletePairing(
+    _In_ PBTHMINI_REMOTE Remote,
+    _In_ WDFREQUEST Request,
+    _In_ NTSTATUS Status)
+{
+    PBTH_DEVICE_INFO Info;
+
+    ASSERT(Request != NULL);
+    ASSERT(Status != STATUS_PENDING);
+    if (NT_SUCCESS(Status) && NT_SUCCESS(WdfRequestRetrieveOutputBuffer(Request, sizeof(*Info), (PVOID *)&Info, NULL)))
+    {
+        ASSERT(Remote->Flags & (BDIF_PAIRED | BDIF_LE_PAIRED));
+        BthRadioFillInfo(Remote, Info);
+        WdfRequestCompleteWithInformation(Request, Status, sizeof(*Info));
+    }
+    else
+        WdfRequestComplete(Request, Status);
+}
+
 static
 VOID
 BthConnFinishAuthentication(
@@ -243,13 +267,20 @@ BthConnFinishAuthentication(
 {
     WDFREQUEST Request = Remote->AuthRequest;
 
+    if (Remote->PendingLinkKey)
+    {
+        ASSERT(Remote->Pairing);
+        ASSERT(!Remote->HasLinkKey);
+        Remote->PendingLinkKey = FALSE;
+        RtlSecureZeroMemory(Remote->LinkKey, sizeof(Remote->LinkKey));
+    }
     Remote->Pairing = FALSE;
     Remote->AuthRequest = NULL;
     if (Request)
     {
         if (!NT_SUCCESS(Status))
             DPRINT1("BTHMINI: pairing with %012I64x failed 0x%08lx\n", Remote->Address, Status);
-        WdfRequestComplete(Request, Status);
+        BthConnCompletePairing(Remote, Request, Status);
     }
 }
 
@@ -354,6 +385,7 @@ BthConnConnect(
     _In_ PBTHMINI_REMOTE Remote)
 {
     UCHAR Parameters[13];
+    NTSTATUS Status;
     BOOLEAN Seen = (Remote->Flags & BDIF_VISIBLE) != 0;
 
     if (Dev->Inquiring)
@@ -369,8 +401,9 @@ BthConnConnect(
     Parameters[10] = Seen ? (UCHAR)Remote->ClockOffset : 0;
     Parameters[11] = Seen ? (UCHAR)((Remote->ClockOffset >> 8) | 0x80) : 0;
     Parameters[12] = 0x01;
-    Remote->Connecting = TRUE;
-    return BthHciQueueCommand(Dev, HCI_CREATE_CONNECTION, Parameters, sizeof(Parameters));
+    Status = BthHciQueueCommand(Dev, HCI_CREATE_CONNECTION, Parameters, sizeof(Parameters));
+    Remote->Connecting = NT_SUCCESS(Status);
+    return Status;
 }
 
 NTSTATUS
@@ -424,7 +457,7 @@ BthConnStartAuthentication(
     }
     if (Remote->Flags & BDIF_PAIRED)
         return STATUS_NO_MORE_ENTRIES;
-    if (Remote->AuthRequest)
+    if (Remote->AuthRequest || (Remote->PairingAborted && (Remote->Flags & BDIF_CONNECTED)))
         return STATUS_DEVICE_BUSY;
 
     Remote->Pairing = TRUE;
@@ -528,8 +561,20 @@ BthConnTick(
     {
         PBTHMINI_REMOTE Remote = CONTAINING_RECORD(Entry, BTHMINI_REMOTE, Link);
 
-        if (Remote->AuthRequest && Now >= Remote->AuthDeadline)
-            BthConnFinishAuthentication(Remote, STATUS_IO_TIMEOUT);
+        BOOLEAN Cancelled = Remote->AuthRequest && WdfRequestIsCanceled(Remote->AuthRequest);
+
+        if (Remote->AuthRequest && (Cancelled || Now >= Remote->AuthDeadline))
+        {
+            if (Remote->Flags & BDIF_CONNECTED)
+            {
+                UCHAR Disconnect[] = { (UCHAR)Remote->Handle, (UCHAR)(Remote->Handle >> 8), HCI_REMOTE_USER_TERMINATED };
+
+                BthHciQueueCommand(Dev, HCI_DISCONNECT, Disconnect, sizeof(Disconnect));
+            }
+            Remote->PairingAborted = TRUE;
+            BthConnFinishPrompt(Remote, FALSE);
+            BthConnFinishAuthentication(Remote, Cancelled ? STATUS_CANCELLED : STATUS_IO_TIMEOUT);
+        }
         if ((Remote->Prompting || Remote->PromptResponse) && Now >= Remote->PromptDeadline)
         {
             if (Remote->Prompting && !Remote->PromptResponse)
@@ -613,6 +658,30 @@ BthConnReplyAddress(
     BthHciQueueCommand(Dev, Opcode, Parameters, Opcode == HCI_IO_CAPABILITY_NEG_REPLY ? 7 : 6);
 }
 
+static
+NTSTATUS
+BthConnPublishKey(PBTHMINI_DEVICE Dev, PBTHMINI_REMOTE Remote)
+{
+    ULONG Previous = Remote->Flags;
+    NTSTATUS Status = BthConnSaveKey(Dev, Remote);
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Remote->PendingLinkKey = FALSE;
+    Remote->HasLinkKey = TRUE;
+    BthTdiRemoteKeyed(Dev, Remote->Address, TRUE);
+    Remote->Flags |= BDIF_PAIRED | BDIF_PERSONAL;
+    if (Remote->LinkKeyType >= 0x04)
+        Remote->Flags |= BDIF_SSP_PAIRED;
+    if (Remote->LinkKeyType == 0x05 || Remote->LinkKeyType == 0x08)
+        Remote->Flags |= BDIF_SSP_MITM_PROTECTED;
+    BthRadioReportInRange(Dev, Remote, Previous);
+    DPRINT("BTHMINI: paired with %012I64x, key type %u\n", Remote->Address, Remote->LinkKeyType);
+    if (!(Previous & BDIF_PAIRED))
+        BthEnumDiscover(Dev, Remote);
+    return STATUS_SUCCESS;
+}
+
 BOOLEAN
 BthConnEvent(
     _In_ PBTHMINI_DEVICE Dev,
@@ -667,6 +736,7 @@ BthConnEvent(
             }
             Previous = Remote->Flags;
             Remote->Handle = (USHORT)((Parameters[1] | (Parameters[2] << 8)) & 0x0FFF);
+            Remote->PairingAborted = FALSE;
             Remote->Encrypted = Parameters[10] != 0;
             Remote->Flags |= BDIF_CONNECTED;
             BthRadioReportInRange(Dev, Remote, Previous);
@@ -739,8 +809,12 @@ BthConnEvent(
             }
             if (Remote->Pairing)
             {
-                BthConnFinishAuthentication(Remote, BthConnStatus(Parameters[0]));
-                if (!Parameters[0])
+                NTSTATUS Status = BthConnStatus(Parameters[0]);
+
+                if (NT_SUCCESS(Status))
+                    Status = Remote->PendingLinkKey ? BthConnPublishKey(Dev, Remote) : STATUS_ACCESS_DENIED;
+                BthConnFinishAuthentication(Remote, Status);
+                if (NT_SUCCESS(Status))
                     BthComDevicePaired(Dev, Remote);
             }
             if (Parameters[0])
@@ -793,23 +867,19 @@ BthConnEvent(
             if (ParameterLength < 23)
                 return TRUE;
             Remote = BthRadioGetRemote(Dev, BthReadAddress(Parameters));
-            if (!Remote)
+            if (!Remote || Remote->PairingAborted)
                 return TRUE;
-            Previous = Remote->Flags;
             RtlCopyMemory(Remote->LinkKey, Parameters + 6, sizeof(Remote->LinkKey));
             Remote->LinkKeyType = Parameters[22];
-            Remote->HasLinkKey = TRUE;
-            BthTdiRemoteKeyed(Dev, Remote->Address, TRUE);
-            Remote->Flags |= BDIF_PAIRED | BDIF_PERSONAL;
-            if (Remote->LinkKeyType >= 0x04)
-                Remote->Flags |= BDIF_SSP_PAIRED;
-            if (Remote->LinkKeyType == 0x05 || Remote->LinkKeyType == 0x08)
-                Remote->Flags |= BDIF_SSP_MITM_PROTECTED;
-            BthConnSaveKey(Dev, Remote);
-            BthRadioReportInRange(Dev, Remote, Previous);
-            DPRINT("BTHMINI: paired with %012I64x, key type %u\n", Remote->Address, Remote->LinkKeyType);
-            if (!(Previous & BDIF_PAIRED))
-                BthEnumDiscover(Dev, Remote);
+            if (Remote->Pairing)
+            {
+                ASSERT(!Remote->HasLinkKey);
+                Remote->PendingLinkKey = TRUE;
+            }
+            else if (!NT_SUCCESS(BthConnPublishKey(Dev, Remote)))
+            {
+                DPRINT1("BTHMINI: could not store link key\n");
+            }
             return TRUE;
 
         case HCI_EV_IO_CAPABILITY_REQUEST:

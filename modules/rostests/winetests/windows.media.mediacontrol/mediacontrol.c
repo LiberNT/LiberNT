@@ -35,7 +35,7 @@
 
 #include "wine/test.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winuser.h"
 #include <libernt/mediasession.h>
 #endif
@@ -62,7 +62,7 @@ static void check_interface_GetForWindow( void *media_control_interop_statics, H
     if (media_control_statics) ISystemMediaTransportControls_Release( media_control_statics );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct request_handler_test
 {
     ITypedEventHandler_SystemMediaTransportControls_ShuffleEnabledChangeRequestedEventArgs iface;
@@ -485,7 +485,7 @@ static void test_MediaControlStatics(void)
     IMusicDisplayProperties2_Release( music_properties2 );
     IMusicDisplayProperties_Release( music_properties );
     ISystemMediaTransportControlsDisplayUpdater_Release( display_updater );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_TransportControls2( media_control_statics );
 #endif
     ISystemMediaTransportControls_Release( media_control_statics );

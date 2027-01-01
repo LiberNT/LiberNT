@@ -27,19 +27,9 @@ static const GUID IspFilterCategories[] =
     { 0xe5323777L, 0xf976, 0x4f5b, { 0x9b, 0x55, 0xb9, 0x46, 0x99, 0xc4, 0x6e, 0x44 } },
 };
 
-static const KSPIN_INTERFACE IspStandardInterface =
-{
-    { 0x1a8766a0L, 0x62ce, 0x11cf, { 0xa5, 0xd6, 0x28, 0xdb, 0x04, 0xc1, 0x00, 0x00 } },
-    KSINTERFACE_STANDARD_STREAMING,
-    0
-};
+static const KSPIN_INTERFACE IspStandardInterface = DEFINE_KSPIN_INTERFACE_ITEM(KSINTERFACESETID_Standard, KSINTERFACE_STANDARD_STREAMING);
 
-static const KSPIN_MEDIUM IspStandardMedium =
-{
-    { 0x4747b320L, 0x62ce, 0x11cf, { 0xa5, 0xd6, 0x28, 0xdb, 0x04, 0xc1, 0x00, 0x00 } },
-    KSMEDIUM_TYPE_ANYINSTANCE,
-    0
-};
+static const KSPIN_MEDIUM IspStandardMedium = DEFINE_KSPIN_MEDIUM_ITEM(KSMEDIUMSETID_Standard, KSMEDIUM_TYPE_ANYINSTANCE);
 
 static
 PVOID

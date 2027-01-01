@@ -204,6 +204,12 @@ static LRESULT MPEG3_StreamOpen(ACMDRVSTREAMINSTANCE *instance)
             || instance->pwfxDst->wBitsPerSample != 16)
         return MMSYSERR_NOTSUPPORTED;
 
+#ifdef __LIBERNT__
+    if (instance->pwfxDst->nBlockAlign != instance->pwfxDst->nChannels * 2
+            || instance->pwfxDst->nAvgBytesPerSec != instance->pwfxDst->nSamplesPerSec * instance->pwfxDst->nBlockAlign)
+        return ACMERR_NOTPOSSIBLE;
+#endif
+
     handle = mpg123_new(NULL, &err);
     instance->dwDriver = (DWORD_PTR)handle;
     mpg123_open_feed(handle);
@@ -378,7 +384,7 @@ static	LRESULT	MPEG3_FormatSuggest(PACMDRVFORMATSUGGEST adfs)
     if (adfs->cbwfxSrc < sizeof(PCMWAVEFORMAT) ||
 	adfs->cbwfxDst < sizeof(PCMWAVEFORMAT) ||
 	MPEG3_GetFormatIndex(adfs->pwfxSrc) == 0xFFFFFFFF) return ACMERR_NOTPOSSIBLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((adfs->fdwSuggest & ACM_FORMATSUGGESTF_WFORMATTAG) &&
         adfs->pwfxDst->wFormatTag == adfs->pwfxSrc->wFormatTag)
         return ACMERR_NOTPOSSIBLE;
@@ -434,6 +440,11 @@ static	LRESULT MPEG3_StreamSize(PACMDRVSTREAMINSTANCE adsi, PACMDRVSTREAMSIZE ad
 {
     DWORD nblocks;
 
+#ifdef __LIBERNT__
+    if (adsi->pwfxSrc->wFormatTag != WAVE_FORMAT_PCM &&
+        !(DWORD)(adsi->pwfxSrc->nAvgBytesPerSec * 1152 / adsi->pwfxSrc->nSamplesPerSec))
+        return ACMERR_NOTPOSSIBLE;
+#endif
     switch (adss->fdwSize)
     {
     case ACM_STREAMSIZEF_DESTINATION:

@@ -11,6 +11,7 @@
 #include <audioclient.h>
 #include <ks.h>
 #include <ksmedia.h>
+#include <tlhelp32.h>
 #include <stdio.h>
 
 #define BUFFER_DURATION 5000000
@@ -457,6 +458,257 @@ done:
         CloseHandle(event);
 }
 
+#define ALONE_EVENTS 50
+#define ALONE_MAX_THREADS 128
+#define ALONE_MAPPING L"capturestream_alone"
+
+struct alone_result
+{
+    REFERENCE_TIME period;
+    DWORD rate;
+    UINT32 frames;
+    UINT64 frequency;
+    unsigned threads, suspended, events, packets;
+    DWORD wait;
+    HRESULT read, clock;
+    UINT64 position[2];
+    UINT64 time[2];
+    BOOL resumed;
+};
+
+static HRESULT open_exclusive(const WAVEFORMATEX *format, REFERENCE_TIME *period, IAudioClient **client, UINT32 *frames)
+{
+    HRESULT hr;
+    int i;
+
+    for (i = 0; i < 2; ++i)
+    {
+        hr = IMMDevice_Activate(capture_device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)client);
+        if (FAILED(hr))
+            return hr;
+        hr = IAudioClient_Initialize(*client, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, *period, *period, format, NULL);
+        if (SUCCEEDED(hr))
+            return IAudioClient_GetBufferSize(*client, frames);
+        if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED && SUCCEEDED(IAudioClient_GetBufferSize(*client, frames)))
+            *period = (REFERENCE_TIME)(10000000.0 * *frames / format->nSamplesPerSec + 0.5);
+        IAudioClient_Release(*client);
+        *client = NULL;
+    }
+    return hr;
+}
+
+static unsigned open_other_threads(HANDLE *threads)
+{
+    THREADENTRY32 entry = { sizeof(entry) };
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    unsigned count = 0;
+    BOOL more;
+
+    if (snapshot == INVALID_HANDLE_VALUE)
+        return 0;
+    for (more = Thread32First(snapshot, &entry); more && count < ALONE_MAX_THREADS; more = Thread32Next(snapshot, &entry))
+    {
+        if (entry.th32OwnerProcessID != GetCurrentProcessId() || entry.th32ThreadID == GetCurrentThreadId())
+            continue;
+        threads[count] = OpenThread(THREAD_SUSPEND_RESUME, FALSE, entry.th32ThreadID);
+        if (threads[count])
+            ++count;
+    }
+    CloseHandle(snapshot);
+    return count;
+}
+
+static HRESULT take_packet(IAudioCaptureClient *capture)
+{
+    UINT32 frames;
+    DWORD flags;
+    BYTE *data;
+    HRESULT hr;
+
+    hr = IAudioCaptureClient_GetBuffer(capture, &data, &frames, &flags, NULL, NULL);
+    if (hr != S_OK)
+        return hr;
+    return IAudioCaptureClient_ReleaseBuffer(capture, frames);
+}
+
+/* A suspended thread can hold any lock: nothing here may need the heap, the loader or the C runtime until the resumption */
+static void run_alone(IAudioCaptureClient *capture, IAudioClock *clock, HANDLE event, struct alone_result *result)
+{
+    HANDLE threads[ALONE_MAX_THREADS];
+    unsigned i;
+
+    result->threads = open_other_threads(threads);
+    for (i = 0; i < result->threads; ++i)
+    {
+        if (SuspendThread(threads[i]) != (DWORD)-1)
+            ++result->suspended;
+    }
+
+    /* The event can still be set from before the suspension */
+    ResetEvent(event);
+    result->wait = WaitForSingleObject(event, 1000);
+    if (result->wait == WAIT_OBJECT_0)
+        take_packet(capture);
+    result->clock = IAudioClock_GetPosition(clock, &result->position[0], &result->time[0]);
+    while (result->wait == WAIT_OBJECT_0 && result->events < ALONE_EVENTS)
+    {
+        result->wait = WaitForSingleObject(event, 1000);
+        if (result->wait != WAIT_OBJECT_0)
+            break;
+        ++result->events;
+        result->read = take_packet(capture);
+        if (result->read == S_OK)
+            ++result->packets;
+    }
+    if (SUCCEEDED(result->clock))
+        result->clock = IAudioClock_GetPosition(clock, &result->position[1], &result->time[1]);
+
+    for (i = 0; i < result->threads; ++i)
+    {
+        ResumeThread(threads[i]);
+        CloseHandle(threads[i]);
+    }
+    result->resumed = TRUE;
+}
+
+static HRESULT alone_child(const WAVEFORMATEX *format, struct alone_result *result)
+{
+    IAudioClient *client = NULL;
+    IAudioCaptureClient *capture = NULL;
+    IAudioClock *clock = NULL;
+    HANDLE event;
+    unsigned i;
+    HRESULT hr;
+
+    event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    hr = open_exclusive(format, &result->period, &client, &result->frames);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_SetEventHandle(client, event);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_GetService(client, &IID_IAudioCaptureClient, (void **)&capture);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_GetService(client, &IID_IAudioClock, (void **)&clock);
+    if (SUCCEEDED(hr))
+        hr = IAudioClock_GetFrequency(clock, &result->frequency);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_Start(client);
+    for (i = 0; SUCCEEDED(hr) && i < 10; ++i)
+        hr = WaitForSingleObject(event, WAIT_MILLISECONDS) == WAIT_OBJECT_0 ? take_packet(capture) : E_FAIL;
+    if (SUCCEEDED(hr))
+        run_alone(capture, clock, event, result);
+    if (SUCCEEDED(hr))
+        hr = IAudioClient_Stop(client);
+    if (clock)
+        IAudioClock_Release(clock);
+    if (capture)
+        IAudioCaptureClient_Release(capture);
+    if (client)
+        IAudioClient_Release(client);
+    CloseHandle(event);
+    return hr;
+}
+
+static void exclusive_format(const WAVEFORMATEX *mix, WAVEFORMATEX *format)
+{
+    *format = *mix;
+    format->wFormatTag = WAVE_FORMAT_PCM;
+    format->wBitsPerSample = 16;
+    format->nBlockAlign = format->nChannels * 2;
+    format->nAvgBytesPerSec = format->nSamplesPerSec * format->nBlockAlign;
+    format->cbSize = 0;
+}
+
+static HRESULT alone_main(const WAVEFORMATEX *mix)
+{
+    struct alone_result *result;
+    WAVEFORMATEX format;
+    HANDLE mapping;
+    HRESULT hr;
+
+    exclusive_format(mix, &format);
+    mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, ALONE_MAPPING);
+    if (!mapping)
+        return HRESULT_FROM_WIN32(GetLastError());
+    result = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(*result));
+    hr = result ? alone_child(&format, result) : HRESULT_FROM_WIN32(GetLastError());
+    if (result)
+        UnmapViewOfFile(result);
+    CloseHandle(mapping);
+    return hr;
+}
+
+static DWORD run_alone_child(void)
+{
+    WCHAR path[MAX_PATH], command[MAX_PATH * 2];
+    PROCESS_INFORMATION process = { 0 };
+    STARTUPINFOW startup = { sizeof(startup) };
+    DWORD code = 0xdead, wait;
+
+    GetModuleFileNameW(NULL, path, MAX_PATH);
+    swprintf(command, ARRAYSIZE(command), L"\"%s\" capturestream alone", path);
+    ok(CreateProcessW(path, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process), "CreateProcess: %lu\n", GetLastError());
+    if (!process.hProcess)
+        return code;
+    wait = WaitForSingleObject(process.hProcess, CHILD_TIMEOUT_MILLISECONDS);
+    ok(wait == WAIT_OBJECT_0, "the child did not finish\n");
+    if (wait != WAIT_OBJECT_0)
+    {
+        TerminateProcess(process.hProcess, WAIT_TIMEOUT);
+        WaitForSingleObject(process.hProcess, INFINITE);
+    }
+    GetExitCodeProcess(process.hProcess, &code);
+    CloseHandle(process.hProcess);
+    CloseHandle(process.hThread);
+    return code;
+}
+
+/* The events, packets and clock of a stream come from the device, not from another thread of the process */
+static void test_exclusive_alone(DWORD rate, REFERENCE_TIME period)
+{
+    struct alone_result *result;
+    HANDLE mapping;
+    UINT64 advanced;
+    DWORD code;
+
+    mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(*result), ALONE_MAPPING);
+    ok(mapping != NULL, "CreateFileMapping: %lu\n", GetLastError());
+    if (!mapping)
+        return;
+    result = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(*result));
+    ok(result != NULL, "MapViewOfFile: %lu\n", GetLastError());
+    if (!result)
+    {
+        CloseHandle(mapping);
+        return;
+    }
+    result->period = period;
+    result->rate = rate;
+    code = run_alone_child();
+    if (code == AUDCLNT_E_INVALID_DEVICE_PERIOD)
+    {
+        skip("period %I64d is too short to capture\n", period);
+    }
+    else
+    {
+        ok(code == S_OK, "%u frames: child %#lx\n", result->frames, code);
+        trace("%u frames: %u of %u other threads suspended\n", result->frames, result->suspended, result->threads);
+        ok(result->resumed, "%u frames: the stream did not come back from its calls\n", result->frames);
+        ok(result->suspended == result->threads, "%u of %u threads suspended\n", result->suspended, result->threads);
+        ok(result->events == ALONE_EVENTS, "%u frames: %u events of %u without the other threads, wait %lu\n",
+           result->frames, result->events, ALONE_EVENTS, result->wait);
+        ok(result->packets == ALONE_EVENTS, "%u frames: %u packets of %u without the other threads, %#lx\n",
+           result->frames, result->packets, ALONE_EVENTS, result->read);
+        ok(result->clock == S_OK, "%u frames: GetPosition %#lx\n", result->frames, result->clock);
+        advanced = result->frequency ? (result->position[1] - result->position[0]) * result->rate / result->frequency : 0;
+        ok(advanced >= (ALONE_EVENTS - 1) * (UINT64)result->frames, "%u frames: the clock advanced %I64u frames without the other threads\n",
+           result->frames, advanced);
+        ok(result->time[1] > result->time[0], "%u frames: the time of the clock went from %I64u to %I64u\n",
+           result->frames, result->time[0], result->time[1]);
+    }
+    UnmapViewOfFile(result);
+    CloseHandle(mapping);
+}
+
 static void test_shared_blocks_exclusive(const WAVEFORMATEX *mix)
 {
     struct capture_client client;
@@ -712,6 +964,7 @@ done:
 START_TEST(capturestream)
 {
     IAudioClient *client;
+    REFERENCE_TIME default_period = 0, minimum_period = 0;
     WAVEFORMATEX *format;
     char **argv;
     int argc;
@@ -731,12 +984,15 @@ START_TEST(capturestream)
         return;
     hr = IAudioClient_GetMixFormat(client, &format);
     ok(hr == S_OK, "GetMixFormat: %#lx\n", hr);
+    IAudioClient_GetDevicePeriod(client, &default_period, &minimum_period);
     IAudioClient_Release(client);
     if (FAILED(hr))
         return;
 
     if (argc >= 4 && !strcmp(argv[2], "child"))
         ExitProcess(child_main(format, strtoul(argv[3], NULL, 10)));
+    if (argc >= 3 && !strcmp(argv[2], "alone"))
+        ExitProcess(alone_main(format));
 
     test_mix_format(format);
     test_packets(format);
@@ -745,6 +1001,8 @@ START_TEST(capturestream)
     test_loopback();
     test_shared_blocks_exclusive(format);
     test_exclusive_event(format);
+    test_exclusive_alone(format->nSamplesPerSec, default_period);
+    test_exclusive_alone(format->nSamplesPerSec, minimum_period);
 
     CoTaskMemFree(format);
     IMMDevice_Release(capture_device);

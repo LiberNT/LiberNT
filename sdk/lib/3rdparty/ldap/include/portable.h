@@ -837,7 +837,11 @@
 /* #undef LDAP_LIBS_DYNAMIC */
 
 /* define to support PF_INET6 */
+#ifdef __LIBERNT__
+#define LDAP_PF_INET6 1
+#else
 /* #undef LDAP_PF_INET6 */
+#endif
 
 /* define to support PF_LOCAL */
 /* #undef LDAP_PF_LOCAL */
