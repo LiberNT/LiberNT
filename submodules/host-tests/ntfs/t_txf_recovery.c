@@ -182,7 +182,7 @@ NTSTATUS NTAPI RtlAddAccessAllowedAceEx(PACL Acl, ULONG Revision, ULONG Flags, A
 NTSTATUS NTAPI RtlSetDaclSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor, BOOLEAN Present, PACL Dacl, BOOLEAN Defaulted) { return STATUS_SUCCESS; }
 NTSTATUS NTAPI RtlSetOwnerSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor, PSID Owner, BOOLEAN Defaulted) { return STATUS_SUCCESS; }
 NTSTATUS NTAPI RtlSetControlSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor, SECURITY_DESCRIPTOR_CONTROL Mask, SECURITY_DESCRIPTOR_CONTROL Bits) { return STATUS_SUCCESS; }
-NTSTATUS NTAPI ZwSetSecurityObject(HANDLE Handle, SECURITY_INFORMATION Information, PSECURITY_DESCRIPTOR Descriptor) { return Fails() ? FAILURE : STATUS_SUCCESS; }
+NTSTATUS NtfsSetInternalFileSecurity(PVolumeContextBlock VolCB, HANDLE Handle, SECURITY_INFORMATION Information, PSECURITY_DESCRIPTOR Descriptor) { return Fails() ? FAILURE : STATUS_SUCCESS; }
 
 NTSTATUS NTAPI IoCreateFile(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Object, PIO_STATUS_BLOCK Io,
                             PLARGE_INTEGER Allocation, ULONG Attributes, ULONG Share, ULONG Disposition, ULONG Options,

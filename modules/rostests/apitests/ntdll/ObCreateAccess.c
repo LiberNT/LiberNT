@@ -215,6 +215,199 @@ TestTraverse(VOID)
     NtClose(Token);
 }
 
+static
+ACCESS_MASK
+GrantedAccess(
+    _In_ HANDLE Handle)
+{
+    OBJECT_BASIC_INFORMATION Basic;
+
+    RtlZeroMemory(&Basic, sizeof(Basic));
+    ok_hex(NtQueryObject(Handle, ObjectBasicInformation, &Basic, sizeof(Basic), NULL), STATUS_SUCCESS);
+    return Basic.GrantedAccess;
+}
+
+static
+VOID
+CheckEvent(
+    _In_ ACCESS_MASK Access,
+    _In_opt_ PCWSTR Name,
+    _In_ NTSTATUS Expected,
+    _In_ ACCESS_MASK Granted)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING String;
+    HANDLE Event = NULL;
+    NTSTATUS Status;
+
+    RtlInitUnicodeString(&String, Name);
+    InitializeObjectAttributes(&ObjectAttributes, Name ? &String : NULL, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtCreateEvent(&Event, Access, &ObjectAttributes, NotificationEvent, FALSE);
+    ok(Status == Expected, "Access 0x%lx, name %S: 0x%lx, expected 0x%lx\n", Access, Name ? Name : L"none", Status, Expected);
+    if (NT_SUCCESS(Status))
+    {
+        ok_hex(GrantedAccess(Event), Granted);
+        NtClose(Event);
+    }
+    else
+    {
+        ok_ptr(Event, NULL);
+    }
+}
+
+/* The process holds the privilege, but a client that may only be identified does not lend its own */
+static
+VOID
+TestIdentification(VOID)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    SECURITY_QUALITY_OF_SERVICE Qos;
+    HANDLE ProcessToken, Token, Job, NoToken = NULL;
+    SECURITY_IMPERSONATION_LEVEL Level;
+    NTSTATUS Status, Created;
+
+    Status = NtOpenProcessToken(NtCurrentProcess(), TOKEN_DUPLICATE, &ProcessToken);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status)) return;
+
+    for (Level = SecurityIdentification; Level <= SecurityImpersonation; Level++)
+    {
+        Qos.Length = sizeof(Qos);
+        Qos.ImpersonationLevel = Level;
+        Qos.ContextTrackingMode = SECURITY_STATIC_TRACKING;
+        Qos.EffectiveOnly = FALSE;
+        InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+        ObjectAttributes.SecurityQualityOfService = &Qos;
+        Status = NtDuplicateToken(ProcessToken, TOKEN_ALL_ACCESS, &ObjectAttributes, FALSE, TokenImpersonation, &Token);
+        ok_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status)) break;
+
+        Job = NULL;
+        Status = NtSetInformationThread(NtCurrentThread(), ThreadImpersonationToken, &Token, sizeof(Token));
+        Created = NtCreateJobObject(&Job, JOB_OBJECT_ALL_ACCESS | ACCESS_SYSTEM_SECURITY, NULL);
+        NtSetInformationThread(NtCurrentThread(), ThreadImpersonationToken, &NoToken, sizeof(NoToken));
+        ok_hex(Status, STATUS_SUCCESS);
+        ok_hex(Created, Level < SecurityImpersonation ? STATUS_PRIVILEGE_NOT_HELD : STATUS_SUCCESS);
+        if (NT_SUCCESS(Created)) NtClose(Job);
+        NtClose(Token);
+    }
+    NtClose(ProcessToken);
+}
+
+/* A system ACL that audits makes its creator ask for the access to it */
+static
+VOID
+CheckAudited(
+    _In_opt_ PCWSTR Name,
+    _In_ NTSTATUS Expected)
+{
+    ULONG AclBuffer[64 / sizeof(ULONG)];
+    PACL Acl = (PACL)AclBuffer;
+    SECURITY_DESCRIPTOR Descriptor;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING String;
+    HANDLE Event = NULL;
+    NTSTATUS Status;
+
+    RtlCreateAcl(Acl, sizeof(AclBuffer), ACL_REVISION);
+    ok_hex(RtlAddAuditAccessAce(Acl, ACL_REVISION, EVENT_MODIFY_STATE, World, TRUE, FALSE), STATUS_SUCCESS);
+    RtlCreateSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION);
+    RtlSetSaclSecurityDescriptor(&Descriptor, TRUE, Acl, FALSE);
+    RtlInitUnicodeString(&String, Name);
+    InitializeObjectAttributes(&ObjectAttributes, Name ? &String : NULL, OBJ_CASE_INSENSITIVE, NULL, &Descriptor);
+    Status = NtCreateEvent(&Event, EVENT_ALL_ACCESS, &ObjectAttributes, NotificationEvent, FALSE);
+    ok(Status == Expected, "Name %S: 0x%lx, expected 0x%lx\n", Name ? Name : L"none", Status, Expected);
+    if (NT_SUCCESS(Status))
+    {
+        ok_hex(GrantedAccess(Event), EVENT_ALL_ACCESS | ACCESS_SYSTEM_SECURITY);
+        NtClose(Event);
+    }
+}
+
+/*
+ * The creator of an object that is secured, by a name, a descriptor or its type, needs the privilege for the audit list.
+ * Nothing is checked for one that is not.
+ */
+static
+VOID
+TestSystemSecurity(VOID)
+{
+    static const WCHAR Name[] = L"\\BaseNamedObjects\\ObCreateAccessAudit";
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    LARGE_INTEGER Size;
+    SECURITY_DESCRIPTOR Descriptor;
+    UNICODE_STRING String;
+    HANDLE Handle;
+    BOOLEAN Before, Unused;
+    NTSTATUS Status;
+
+    Status = RtlAdjustPrivilege(SE_SECURITY_PRIVILEGE, FALSE, FALSE, &Before);
+    if (!NT_SUCCESS(Status)) Before = FALSE;
+
+    CheckEvent(EVENT_ALL_ACCESS | ACCESS_SYSTEM_SECURITY, NULL, STATUS_SUCCESS, EVENT_ALL_ACCESS | ACCESS_SYSTEM_SECURITY);
+    CheckEvent(ACCESS_SYSTEM_SECURITY | 0x8000, NULL, STATUS_SUCCESS, ACCESS_SYSTEM_SECURITY);
+    CheckEvent(MAXIMUM_ALLOWED | ACCESS_SYSTEM_SECURITY, NULL, STATUS_SUCCESS, EVENT_ALL_ACCESS | ACCESS_SYSTEM_SECURITY);
+    CheckEvent(EVENT_ALL_ACCESS | ACCESS_SYSTEM_SECURITY, Name, STATUS_PRIVILEGE_NOT_HELD, 0);
+    CheckEvent(MAXIMUM_ALLOWED | ACCESS_SYSTEM_SECURITY, Name, STATUS_PRIVILEGE_NOT_HELD, 0);
+    CheckEvent(MAXIMUM_ALLOWED, Name, STATUS_SUCCESS, EVENT_ALL_ACCESS);
+
+    /* Nothing is left of the object that was refused */
+    RtlInitUnicodeString(&String, Name);
+    InitializeObjectAttributes(&ObjectAttributes, &String, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenEvent(&Handle, EVENT_QUERY_STATE, &ObjectAttributes);
+    ok_hex(Status, STATUS_OBJECT_NAME_NOT_FOUND);
+    if (NT_SUCCESS(Status)) NtClose(Handle);
+
+    /* The privilege is asked for before the name is looked up */
+    Status = NtCreateEvent(&Handle, EVENT_ALL_ACCESS, &ObjectAttributes, NotificationEvent, FALSE);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        CheckEvent(EVENT_ALL_ACCESS, Name, STATUS_OBJECT_NAME_COLLISION, 0);
+        CheckEvent(EVENT_ALL_ACCESS | ACCESS_SYSTEM_SECURITY, Name, STATUS_PRIVILEGE_NOT_HELD, 0);
+        NtClose(Handle);
+    }
+    CheckAudited(Name, STATUS_PRIVILEGE_NOT_HELD);
+    CheckAudited(NULL, STATUS_PRIVILEGE_NOT_HELD);
+
+    RtlCreateSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION);
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, &Descriptor);
+    Handle = NULL;
+    ok_hex(NtCreateEvent(&Handle, EVENT_ALL_ACCESS | ACCESS_SYSTEM_SECURITY, &ObjectAttributes, NotificationEvent, FALSE),
+           STATUS_PRIVILEGE_NOT_HELD);
+    ok_ptr(Handle, NULL);
+    ok_hex(NtCreateDirectoryObject(&Handle, DIRECTORY_ALL_ACCESS | ACCESS_SYSTEM_SECURITY, NULL), STATUS_PRIVILEGE_NOT_HELD);
+    ok_ptr(Handle, NULL);
+    ok_hex(NtCreateJobObject(&Handle, JOB_OBJECT_ALL_ACCESS | ACCESS_SYSTEM_SECURITY, NULL), STATUS_PRIVILEGE_NOT_HELD);
+    ok_ptr(Handle, NULL);
+    Size.QuadPart = 0x1000;
+    Status = NtCreateSection(&Handle, SECTION_ALL_ACCESS | ACCESS_SYSTEM_SECURITY, NULL, &Size, PAGE_READWRITE, SEC_COMMIT, NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status)) NtClose(Handle);
+
+    Status = RtlAdjustPrivilege(SE_SECURITY_PRIVILEGE, TRUE, FALSE, &Unused);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("The security privilege is not held\n");
+        return;
+    }
+    CheckEvent(EVENT_ALL_ACCESS | ACCESS_SYSTEM_SECURITY, Name, STATUS_SUCCESS, EVENT_ALL_ACCESS | ACCESS_SYSTEM_SECURITY);
+    CheckEvent(MAXIMUM_ALLOWED, Name, STATUS_SUCCESS, EVENT_ALL_ACCESS);
+    CheckEvent(MAXIMUM_ALLOWED | ACCESS_SYSTEM_SECURITY, Name, STATUS_SUCCESS, EVENT_ALL_ACCESS | ACCESS_SYSTEM_SECURITY);
+    Handle = NULL;
+    Status = NtCreateDirectoryObject(&Handle, DIRECTORY_ALL_ACCESS | ACCESS_SYSTEM_SECURITY, NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok_hex(GrantedAccess(Handle), DIRECTORY_ALL_ACCESS | ACCESS_SYSTEM_SECURITY);
+        NtClose(Handle);
+    }
+    CheckAudited(Name, STATUS_SUCCESS);
+    CheckAudited(NULL, STATUS_SUCCESS);
+    TestIdentification();
+    RtlAdjustPrivilege(SE_SECURITY_PRIVILEGE, Before, FALSE, &Unused);
+}
+
 START_TEST(ObCreateAccess)
 {
     SID_IDENTIFIER_AUTHORITY WorldAuthority = { SECURITY_WORLD_SID_AUTHORITY };
@@ -226,6 +419,7 @@ START_TEST(ObCreateAccess)
 
     TestCreateRights();
     TestTraverse();
+    TestSystemSecurity();
 
     RtlFreeSid(World);
 }

@@ -82,6 +82,11 @@ list(APPEND SOURCE
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    ImpersonationPrivilege.c
+    CreatorSacl.c
+    JobAffinity.c
+    JobLimits.c
+    TraceControl.c
     KernelDebuggerSwitch.c
     ExFatRename.c
     CutCachedFile.c
