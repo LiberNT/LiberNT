@@ -1,68 +1,65 @@
 /*
- * COPYRIGHT:         See COPYING in the top level directory
- * PROJECT:           ReactOS Run-Time Library
- * PURPOSE:           Debug Routines
- * FILE:              lib/rtl/amd64/debug_asm.S
- * PROGRAMER:         Timo Kreuzer (timo.kreuzer@reactos.org)
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Breakpoints and requests to the kernel debugger on x64
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <asm.inc>
+#include <ksamd64.inc>
 
-/* FUNCTIONS ***************************************************************/
+/* The kernel steps over the breakpoint that follows a request */
+#define DEBUG_SERVICE_INTERRUPT HEX(2D)
 
 .code64
 
-PUBLIC DbgUserBreakPoint
-DbgUserBreakPoint:
 PUBLIC DbgBreakPoint
-.PROC DbgBreakPoint
-    .endprolog
+FUNC DbgBreakPoint
+    .ENDPROLOG
     int 3
     ret
-.ENDP
+ENDFUNC
 
-PUBLIC RtlpBreakWithStatusInstruction
-RtlpBreakWithStatusInstruction:
+PUBLIC DbgUserBreakPoint
+FUNC DbgUserBreakPoint
+    .ENDPROLOG
+    int 3
+    ret
+ENDFUNC
+
+/* VOID NTAPI DbgBreakPointWithStatus(ULONG Status) */
 PUBLIC DbgBreakPointWithStatus
-.PROC DbgBreakPointWithStatus
-    .endprolog
+PUBLIC RtlpBreakWithStatusInstruction
+FUNC DbgBreakPointWithStatus
+    .ENDPROLOG
+    mov eax, ecx
+GLOBAL_LABEL RtlpBreakWithStatusInstruction
     int 3
     ret
-.ENDP
+ENDFUNC
 
-PUBLIC DebugService2
-DebugService2:
-
-    /* Pass the service number in eax */
-    mov rax, r8
-    int HEX(2D)
-    int 3
-    ret
-
-
-/******************************************************************************
- * NTSTATUS NTAPI DebugService(
- *     IN ULONG Service,    // <rcx> = [rsp + 8]
- *     IN PVOID Buffer,     // <rdx> = [rsp + 16]
- *     IN ULONG Length,     // <r8>  = [rsp + 24]
- *     IN PVOID Argument1,  // <r9>  = [rsp + 32]
- *     IN PVOID Argument2); //         [rsp + 40]
- */
+/* ULONG NTAPI DebugService(ULONG Service, PVOID Argument1, PVOID Argument2, PVOID Argument3, PVOID Argument4) */
 PUBLIC DebugService
-DebugService:
-
-    /* Prepare registers for interrupt */
-    mov eax, ecx       // Service
-    mov rcx, rdx       // Buffer
-    mov edx, r8d       // Length
-    mov r8, r9         // Argument1
-    mov r9, [rsp + 40] // Argument2
-
-    /* Call the Interrupt */
-    int HEX(2D)
+FUNC DebugService
+    .ENDPROLOG
+    mov eax, ecx
+    mov rcx, rdx
+    mov rdx, r8
+    mov r8, r9
+    mov r9, [rsp + 40]
+    int DEBUG_SERVICE_INTERRUPT
     int 3
-
-   /* Return */
     ret
+ENDFUNC
+
+/* VOID NTAPI DebugService2(PVOID Argument1, PVOID Argument2, ULONG Service) */
+PUBLIC DebugService2
+FUNC DebugService2
+    .ENDPROLOG
+    mov eax, r8d
+    int DEBUG_SERVICE_INTERRUPT
+    int 3
+    ret
+ENDFUNC
 
 END

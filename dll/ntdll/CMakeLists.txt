@@ -16,11 +16,27 @@ add_definitions(
 include_directories(
     BEFORE include
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/cryptlib
     ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/symcrypt/inc)
 
+# The other architectures unwind the stack in the shared runtime library
+if(ARCH MATCHES "^(i386|arm|arm64)$")
+    set(FRAME_CHAIN_SOURCE rtl/framechain.c)
+endif()
+
 add_library(rtl_um OBJECT
-    rtl/libsupp.c
+    ${FRAME_CHAIN_SOURCE}
+    rtl/bootstatus.c
+    rtl/atomhandles.c
+    rtl/dllredirect.c
+    rtl/heapsupp.c
+    rtl/importhash.c
+    rtl/imageheader.c
+    rtl/resourcesearch.c
+    rtl/usersupp.c
+    rtl/nlstables.c
     rtl/tokenmembership.c
+    rtl/tracememory.c
     rtl/uilist.c
     rtl/version.c)
 target_link_libraries(rtl_um apisets ${PSEH_LIB})
@@ -37,19 +53,43 @@ list(APPEND SOURCE
     alpc.c
     rtl/capability.c
     dbg/dbgui.c
-    ldr/ldrapi.c
+    ldr/dllname.c
+    ldr/ldrattach.c
+    ldr/ldrcall.c
+    ldr/ldrchecksum.c
     ldr/ldrcfg.c
+    ldr/ldrcompat.c
+    ldr/ldrcookie.c
+    ldr/ldrcor.c
+    ldr/ldrdelay.c
+    ldr/ldrdll.c
     ldr/ldremul.c
+    ldr/ldrentry.c
     ldr/ldrfind.c
     ldr/ldrguard.c
     ldr/ldrimgidx.c
-    ldr/ldrinit.c
+    ldr/ldrload.c
+    ldr/ldrlock.c
+    ldr/ldrmap.c
+    ldr/ldrname.c
     ldr/ldrnotify.c
     ldr/ldrmui.c
+    ldr/ldroptions.c
+    ldr/ldrparams.c
     ldr/ldrpath.c
     ldr/ldrpe.c
+    ldr/ldrproc.c
+    ldr/ldrprocess.c
+    ldr/ldrquery.c
+    ldr/ldrrelease.c
     ldr/ldrddag.c
-    ldr/ldrutils.c
+    ldr/ldrunload.c
+    ldr/ldrshim.c
+    ldr/ldrshimdata.c
+    ldr/ldrstart.c
+    ldr/ldrthread.c
+    ldr/ldrtls.c
+    ldr/ldrwow64.c
     ldr/verifier.c
     rtl/barrier.c
     rtl/exit.c
@@ -62,6 +102,11 @@ list(APPEND SOURCE
     rtl/telemetry.c
     rtl/transaction.c
     rtl/userpfn.c
+    rtl/debugprint.c
+    rtl/encodepointer.c
+    rtl/processparams.c
+    rtl/userstack.c
+    rtl/userthread.c
     rtl/wnf.c
     rtl/time.c
     rtl/virtual.c
@@ -120,6 +165,12 @@ elseif(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE rtl/riscv64/perfctr.c)
 else()
     list(APPEND SOURCE rtl/noperfctr.c)
+endif()
+
+if(ARCH STREQUAL "arm64")
+    list(APPEND SOURCE rtl/arm64/remotecall.c)
+else()
+    list(APPEND SOURCE rtl/noremotecall.c)
 endif()
 
 if(MSVC AND ARCH STREQUAL "arm64")

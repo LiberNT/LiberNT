@@ -2373,6 +2373,38 @@ RPC_STATUS WINAPI RpcMgmtWaitServerListen( void )
   WaitForSingleObject( event, INFINITE );
   TRACE( "done waiting\n" );
 
+#ifdef __LIBERNT__
+  do
+  {
+      wait_thread = NULL;
+      EnterCriticalSection(&server_cs);
+      EnterCriticalSection(&listen_cs);
+      if (!listen_count)
+      {
+          LIST_FOR_EACH_ENTRY(protseq, &protseqs, RpcServerProtseq, entry)
+          {
+              if ((wait_thread = protseq->server_thread))
+              {
+                  protseq->server_thread = NULL;
+                  break;
+              }
+          }
+      }
+      if (!wait_thread && listen_done_event == event)
+      {
+          listen_done_event = NULL;
+          CloseHandle( event );
+      }
+      LeaveCriticalSection(&listen_cs);
+      LeaveCriticalSection(&server_cs);
+      if (wait_thread)
+      {
+          TRACE("waiting for thread %lu\n", GetThreadId(wait_thread));
+          WaitForSingleObject(wait_thread, INFINITE);
+          CloseHandle(wait_thread);
+      }
+  } while (wait_thread);
+#else
   EnterCriticalSection(&listen_cs);
   /* wait for server threads to finish */
   while(1)
@@ -2406,6 +2438,7 @@ RPC_STATUS WINAPI RpcMgmtWaitServerListen( void )
       CloseHandle( event );
   }
   LeaveCriticalSection(&listen_cs);
+#endif
   return RPC_S_OK;
 }
 

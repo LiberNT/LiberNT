@@ -1,0 +1,29 @@
+/*
+ * PROJECT:     LiberNT KernelBase
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Names of language groups, eo-AA
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE 0x8f, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    1 "Okcidenta eŭropo kaj Usono"
+    2 "Centra eŭropo"
+    3 "Balta"
+    4 "Greka"
+    5 "Cirila"
+    6 "Turklingva"
+    7 "Japenese"
+    8 "Korea"
+    9 "Tradicia ĉino"
+    10 "Simpligita ĉino"
+    11 "Taja"
+    12 "Hebrea"
+    13 "Araba"
+    14 "Vjetnama"
+    15 "Hindiaj"
+    16 "Georgian"
+    17 "Armenian"
+END

@@ -429,8 +429,13 @@ static void put_ps_attributes( PS_ATTRIBUTE_LIST32 *attr32, const PS_ATTRIBUTE_L
 
 void put_vm_counters( VM_COUNTERS_EX32 *info32, const VM_COUNTERS_EX *info, ULONG size )
 {
+#ifdef __LIBERNT__
+    info32->PeakVirtualSize            = min( info->PeakVirtualSize, ~0u );
+    info32->VirtualSize                = min( info->VirtualSize, ~0u );
+#else
     info32->PeakVirtualSize            = info->PeakVirtualSize;
     info32->VirtualSize                = info->VirtualSize;
+#endif
     info32->PageFaultCount             = info->PageFaultCount;
     info32->PeakWorkingSetSize         = info->PeakWorkingSetSize;
     info32->WorkingSetSize             = info->WorkingSetSize;

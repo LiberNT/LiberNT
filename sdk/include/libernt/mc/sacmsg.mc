@@ -139,13 +139,13 @@ Language=Taiwanese
 MessageId=11
 SymbolicName=SAC_OUT_OF_MEMORY_PROMPT
 Language=English
-THIS LOOKS LIKE A BUG???
+Error: Out of memory!
 .
 Language=Chinese
-这看起来像是一个 Bug？？？
+错误：内存不足！
 .
 Language=Taiwanese
-這看起來像是一個 Bug？？？
+錯誤：記憶體不足！
 .
 
 MessageId=12

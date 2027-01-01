@@ -304,7 +304,8 @@ static NTSTATUS
 NtfsSetSecurityDescriptor(
     _In_ PFileContextBlock FileCB,
     _In_ SECURITY_INFORMATION SecurityInformation,
-    _In_ PSECURITY_DESCRIPTOR ModificationDescriptor)
+    _In_ PSECURITY_DESCRIPTOR ModificationDescriptor,
+    _In_ ULONG AutoInheritFlags)
 {
     PSECURITY_DESCRIPTOR SecurityDescriptor = NULL;
     SECURITY_DESCRIPTOR NormalizedDescriptor;
@@ -338,12 +339,13 @@ NtfsSetSecurityDescriptor(
         return Status;
 
     SecurityDescriptor = RawDescriptor;
-    Status = SeSetSecurityDescriptorInfo(NULL,
-                                         &SecurityInformation,
-                                         ModificationDescriptor,
-                                         &SecurityDescriptor,
-                                         PagedPool,
-                                         IoGetFileObjectGenericMapping());
+    Status = SeSetSecurityDescriptorInfoEx(NULL,
+                                           &SecurityInformation,
+                                           ModificationDescriptor,
+                                           &SecurityDescriptor,
+                                           AutoInheritFlags,
+                                           PagedPool,
+                                           IoGetFileObjectGenericMapping());
     if (!NT_SUCCESS(Status))
     {
         SecurityDescriptor = NULL;
@@ -358,6 +360,65 @@ Done:
     if (SecurityDescriptor && SecurityDescriptor != RawDescriptor)
         ExFreePool(SecurityDescriptor);
     ExFreePoolWithTag(RawDescriptor, TAG_NTFS);
+    return Status;
+}
+
+static
+NTSTATUS
+NtfsChangeSecurity(_In_ PVolumeContextBlock VolCB,
+                   _In_ PFileContextBlock FileCB,
+                   _In_ SECURITY_INFORMATION SecurityInformation,
+                   _In_ PSECURITY_DESCRIPTOR ModificationDescriptor,
+                   _In_ ULONG AutoInheritFlags)
+{
+    NTSTATUS Status;
+
+    if (NtfsVolumeIsReadOnly(VolCB->DiskVolume))
+        return STATUS_MEDIA_WRITE_PROTECTED;
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+    NtfsAcquireMetadata(VolCB);
+    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtfsSetSecurityDescriptor(FileCB, SecurityInformation, ModificationDescriptor, AutoInheritFlags);
+        if (NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY)
+            InterlockedIncrement(&VolCB->DirGeneration);
+    }
+    NtfsReleaseMetadata(VolCB);
+    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+    KeLeaveCriticalRegion();
+    if (NT_SUCCESS(Status))
+        NtfsUsnPostChange(VolCB, FileCB, USN_REASON_SECURITY_CHANGE, NULL);
+    return Status;
+}
+
+/*
+ * Protects a file the driver made for itself. Its owner is not the choice of
+ * whoever the thread acts for, so nobody is asked whether it may name that one.
+ */
+NTSTATUS
+NtfsSetInternalFileSecurity(_In_ PVolumeContextBlock VolCB,
+                            _In_ HANDLE FileHandle,
+                            _In_ SECURITY_INFORMATION SecurityInformation,
+                            _In_ PSECURITY_DESCRIPTOR SecurityDescriptor)
+{
+    PFileContextBlock FileCB;
+    PFILE_OBJECT FileObject;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ObReferenceObjectByHandle(FileHandle, 0, *IoFileObjectType, KernelMode, (PVOID*)&FileObject, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    FileCB = NtfsGetFileContext(FileObject);
+    if (FileCB && FileCB->FileRec)
+        Status = NtfsChangeSecurity(VolCB, FileCB, SecurityInformation, SecurityDescriptor, SEF_AVOID_PRIVILEGE_CHECK);
+    else
+        Status = STATUS_INVALID_PARAMETER;
+    ObDereferenceObject(FileObject);
     return Status;
 }
 
@@ -421,29 +482,11 @@ NtfsFsdSetSecurity(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         }
     }
 
-    if (NtfsVolumeIsReadOnly(VolCB->DiskVolume))
-    {
-        Status = STATUS_MEDIA_WRITE_PROTECTED;
-        goto Done;
-    }
-
-    KeEnterCriticalRegion();
-    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
-    NtfsAcquireMetadata(VolCB);
-    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
-    if (NT_SUCCESS(Status))
-    {
-        Status = NtfsSetSecurityDescriptor(FileCB,
-                                           SecurityInformation,
-                                           IrpSp->Parameters.SetSecurity.SecurityDescriptor);
-        if (NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY)
-            InterlockedIncrement(&VolCB->DirGeneration);
-    }
-    NtfsReleaseMetadata(VolCB);
-    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
-    KeLeaveCriticalRegion();
-    if (NT_SUCCESS(Status))
-        NtfsUsnPostChange(VolCB, FileCB, USN_REASON_SECURITY_CHANGE, NULL);
+    Status = NtfsChangeSecurity(VolCB,
+                                FileCB,
+                                SecurityInformation,
+                                IrpSp->Parameters.SetSecurity.SecurityDescriptor,
+                                0);
 
 Done:
     Irp->IoStatus.Status = Status;

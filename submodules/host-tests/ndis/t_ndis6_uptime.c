@@ -6,36 +6,23 @@
  *
  * NdisGetSystemUpTimeEx is documented to give the milliseconds that elapsed since the computer restarted.
  */
-#include <stdio.h>
-#include <stddef.h>
 
-#define VOID void
-#define NTAPI
-#define _Out_
-typedef unsigned int ULONG;
-typedef union { long long QuadPart; } LARGE_INTEGER, *PLARGE_INTEGER;
+#include "drivers/network/ndis/ndis/60util.c"
+#include <hostrt.h>
 
-static long long Ticks;
 static ULONG Increment;
-static VOID KeQueryTickCount(PLARGE_INTEGER Count) { Count->QuadPart = Ticks; }
-static ULONG KeQueryTimeIncrement(VOID) { return Increment; }
 
-static int Failures;
-static int Checks;
+ULONG NTAPI KeQueryTimeIncrement(VOID) { return Increment; }
 
-#include "ndis_uptime_code.h"
-
-static VOID Check(const char *Name, long long TickCount, ULONG TimeIncrement, long long Milliseconds)
+static VOID
+Check(PCSTR Name, LONG64 TickCount, ULONG TimeIncrement, LONG64 Milliseconds)
 {
-    LARGE_INTEGER UpTime = {-1};
+    LARGE_INTEGER UpTime = {{-1, -1}};
 
-    Ticks = TickCount;
+    SharedUserData->TickCountQuad = TickCount;
     Increment = TimeIncrement;
     NdisGetSystemUpTimeEx(&UpTime);
-    Checks++;
-    if (UpTime.QuadPart != Milliseconds)
-        Failures++;
-    printf("%s %s: %lld ms, expected %lld\n", UpTime.QuadPart == Milliseconds ? "ok  " : "FAIL", Name, UpTime.QuadPart, Milliseconds);
+    HOST_CHECK_MSG(UpTime.QuadPart == Milliseconds, "%s: %lld ms, expected %lld", Name, (long long)UpTime.QuadPart, (long long)Milliseconds);
 }
 
 int main(void)
@@ -47,6 +34,5 @@ int main(void)
     Check("one_second_at_100_hz", 100, 100000, 1000);
     Check("result_above_32_bits", 552960000LL, 156250, 8640000000LL);
     Check("tick_count_above_32_bits", 0x100000001LL, 156250, 67108864015LL);
-    printf("ndis uptime: %d checks, %d failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

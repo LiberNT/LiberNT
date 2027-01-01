@@ -8,6 +8,7 @@ list(APPEND SOURCE
     factory.c
     file.c
     job.c
+    notify.c
     qmgr.c
     service.c
     precomp.h

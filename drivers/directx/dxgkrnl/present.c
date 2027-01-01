@@ -55,6 +55,7 @@
 #include "present_queue_core.h"
 #include "present_list_core.h"
 #include "display_core.h"
+#include <libernt/displayrotate.h>
 #include <libernt/dwmframe.h>
 
 #define DXGK_PRESENT_EXEC_LOG_LIMIT  32
@@ -1686,6 +1687,10 @@ DxgkpCaptureSharedSurface(
     Snapshot->ShadowFbPoolOwned = Adapter->ShadowFbPoolOwned;
     Snapshot->CommittedWidth = Adapter->CommittedWidth;
     Snapshot->CommittedHeight = Adapter->CommittedHeight;
+    Snapshot->Orientation = Adapter->VidPnCommitted ? DxgkVidPnGetSourceOrientation(Adapter, Adapter->SharedPrimaryVidPnSourceId) : 0;
+    Snapshot->DesktopSize.cx = (LONG)Adapter->CommittedWidth;
+    Snapshot->DesktopSize.cy = (LONG)Adapter->CommittedHeight;
+    DisplayTurnSize(Snapshot->Orientation, &Snapshot->DesktopSize, &Snapshot->DesktopSize);
     Snapshot->PostDisplayVirtualAddress = Adapter->PostDisplayVirtualAddress;
     Snapshot->PostDisplayMappingSize = Adapter->PostDisplayMappingSize;
     Snapshot->PostDisplayPitch = Adapter->PostDisplayPitch;
@@ -1953,6 +1958,14 @@ DxgkpCopyShadowToSharedPrimary(
     if (SharedSurface->ShadowHeight != 0 && SharedSurface->ShadowHeight < Height)
         Height = SharedSurface->ShadowHeight;
 
+    if (SharedSurface->Orientation != 0)
+    {
+        Width = (ULONG)SharedSurface->DesktopSize.cx;
+        Height = (ULONG)SharedSurface->DesktopSize.cy;
+        if (SharedSurface->PrimaryWidth < SharedSurface->CommittedWidth || SharedSurface->PrimaryHeight < SharedSurface->CommittedHeight)
+            return STATUS_INVALID_PARAMETER;
+    }
+
     if (Width == 0 || Height == 0 || Width > (MAXULONG / sizeof(ULONG)))
         return STATUS_INVALID_PARAMETER;
 
@@ -1966,10 +1979,24 @@ DxgkpCopyShadowToSharedPrimary(
         return Status;
 
     DestinationPitch = DxgkpSurfaceCopyPitch(PrimaryAllocation, SharedSurface->PrimaryWidth, SharedSurface->PrimaryHeight, 0);
+    SourceVa = (PBYTE)SharedSurface->ShadowFb;
+    if (SharedSurface->Orientation != 0)
+    {
+        RECTL Desktop = {0, 0, SharedSurface->DesktopSize.cx, SharedSurface->DesktopSize.cy};
+
+        if (DestinationPitch < SharedSurface->CommittedWidth * sizeof(ULONG) ||
+            PrimaryAllocation->Size < ((SIZE_T)(SharedSurface->CommittedHeight - 1) * DestinationPitch) +
+                                          SharedSurface->CommittedWidth * sizeof(ULONG))
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+        DisplayTurnBits(SharedSurface->Orientation, &SharedSurface->DesktopSize, SourceVa, (LONG)SourcePitch,
+                        DestinationVa, (LONG)DestinationPitch, &Desktop);
+        return STATUS_SUCCESS;
+    }
     if (DestinationPitch < RowBytes || PrimaryAllocation->Size < ((SIZE_T)(Height - 1) * DestinationPitch) + RowBytes)
         return STATUS_INVALID_PARAMETER;
 
-    SourceVa = (PBYTE)SharedSurface->ShadowFb;
     for (Row = 0; Row < Height; ++Row)
         RtlCopyMemory(DestinationVa + ((SIZE_T)Row * DestinationPitch), SourceVa + ((SIZE_T)Row * SourcePitch), RowBytes);
 
@@ -2299,6 +2326,11 @@ DxgkpGetSourceScanoutSize(
         SourceSizeKnown = NT_SUCCESS(DxgkVidPnQueryCurrentDisplayMode(Adapter, &Current));
         SourceWidth = Current.DisplayMode.Width;
         SourceHeight = Current.DisplayMode.Height;
+        if (SourceSizeKnown && DisplayTurnSwapsSize(Current.DisplayMode.DisplayOrientation - D3DDDI_ROTATION_IDENTITY))
+        {
+            SourceWidth = Current.DisplayMode.Height;
+            SourceHeight = Current.DisplayMode.Width;
+        }
     }
     return DxgkPresentCoreScanoutSize(DesktopSource, CompositorGeneration != 0, Adapter->CommittedWidth, Adapter->CommittedHeight,
                                       SourceSizeKnown, SourceWidth, SourceHeight, Width, Height);
@@ -3086,6 +3118,12 @@ DxgkpCaptureDesktop(
     if (Adapter->MiniportContext->IsDisplayOnlyDriver)
     {
         /* A display-only miniport has no engine to copy the presented frame back. */
+        Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
+        goto Cleanup;
+    }
+    if (SharedSurface.Orientation != 0)
+    {
+        /* The scanned-out frame is turned; the compositor has it the way the desktop is. */
         Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
         goto Cleanup;
     }
@@ -4037,6 +4075,8 @@ DxgkpExecuteDodPresent(
      * every other present on such an adapter already reaches the panel.
      * Refusing here made D3DKMTPresent fail on exactly those adapters.
      */
+    if (Entry->SharedSurface.Orientation != 0)
+        return DxgkDisplayPresentRect(Adapter, NULL);
     if (PfnPresent == NULL)
     {
         return DxgkDisplayPresentRect(Adapter,

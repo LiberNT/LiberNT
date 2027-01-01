@@ -11,7 +11,6 @@
 #include <debug.h>
 
 /* The longest name a thread may be given, in characters */
-#define PSP_MAX_THREAD_NAME 512
 
 /* What ThreadDynamicCodePolicyInfo carries */
 #define PSP_THREAD_DYNAMIC_CODE_ALLOW 0x1
@@ -49,7 +48,7 @@ static const PSP_INFORMATION_CLASS PspSetThreadClasses[MaxThreadInfoClass] =
     [ThreadIoPriority] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ThreadCycleTime] = PSP_INFO_WRONG_DIRECTION,
     [ThreadPagePriority] = PSP_INFO_EXACT(sizeof(PAGE_PRIORITY_INFORMATION)),
-    [ThreadActualBasePriority] = PSP_INFO_WRONG_DIRECTION,
+    [ThreadActualBasePriority] = PSP_INFO_EXACT(sizeof(LONG)),
     [ThreadTebInformation] = PSP_INFO_WRONG_DIRECTION,
     [ThreadCSwitchMon] = PSP_INFO_WRONG_DIRECTION,
     [ThreadCSwitchPmu] = PSP_INFO_WRONG_DIRECTION,
@@ -143,7 +142,7 @@ PspSetThreadName(
     if (!NT_SUCCESS(Status)) return Status;
 
     if ((Safe.ThreadName.Length % sizeof(WCHAR)) != 0 ||
-        Safe.ThreadName.Length > PSP_MAX_THREAD_NAME * sizeof(WCHAR))
+        Safe.ThreadName.Length > Safe.ThreadName.MaximumLength)
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -396,7 +395,11 @@ NtSetInformationThread(
     if (ThreadInformationClass == ThreadImpersonationToken)
         Access = THREAD_SET_THREAD_TOKEN;
     else if (ThreadInformationClass == ThreadNameInformation ||
-             ThreadInformationClass == ThreadPowerThrottlingState ||
+             ThreadInformationClass == ThreadPriority ||
+             ThreadInformationClass == ThreadBasePriority ||
+             ThreadInformationClass == ThreadActualBasePriority ||
+             ThreadInformationClass == ThreadAffinityMask ||
+             ThreadInformationClass == ThreadPriorityBoost ||
              ThreadInformationClass == ThreadSelectedCpuSets)
     {
         Access = THREAD_SET_LIMITED_INFORMATION;
@@ -428,6 +431,7 @@ NtSetInformationThread(
     switch (ThreadInformationClass)
     {
         case ThreadPriority:
+        case ThreadActualBasePriority:
             Status = PspCaptureThreadSetInformation(ThreadInformation,
                                                     ThreadInformationLength,
                                                     PreviousMode,
@@ -465,18 +469,15 @@ NtSetInformationThread(
              * A thread steps at most two levels from its class's base, or
              * saturates at either edge of the class, which is what the
              * time-critical and idle levels ask for and needs no privilege.
-             * Only a real-time process may step further inside its band.
+             * Only a real-time process may step further, and is held to its band.
              */
             if (Priority != THREAD_BASE_PRIORITY_LOWRT + 1 &&
                 Priority != THREAD_BASE_PRIORITY_IDLE - 1 &&
                 (Priority > THREAD_BASE_PRIORITY_MAX ||
                  Priority < THREAD_BASE_PRIORITY_MIN))
             {
-                /* FIXME: SetThreadPriority documents -7..6 for real-time; the whole band is accepted and clamped */
                 if (THREAD_TO_PROCESS(Thread)->PriorityClass !=
-                        PROCESS_PRIORITY_CLASS_REALTIME ||
-                    Priority > THREAD_BASE_PRIORITY_LOWRT ||
-                    Priority < THREAD_BASE_PRIORITY_IDLE)
+                        PROCESS_PRIORITY_CLASS_REALTIME)
                 {
                     Status = STATUS_INVALID_PARAMETER;
                     break;
@@ -495,23 +496,20 @@ NtSetInformationThread(
                                                     sizeof(Pointer));
             if (!NT_SUCCESS(Status)) break;
 
-            /* Bits naming processors the machine lacks are dropped: an all-ones mask means every processor */
-            Pointer &= KeQueryGroupAffinity(KeQueryPrimaryGroupThread(&Thread->Tcb));
-
-            /*
-             * A thread may only be narrowed to processors its process is
-             * already allowed to run on.
-             */
-            if (Pointer == 0 ||
-                (Pointer & ~KeQueryGroupAffinityProcess(&THREAD_TO_PROCESS(Thread)->Pcb,
-                                                        KeQueryPrimaryGroupThread(&Thread->Tcb))) != 0)
+            if (Pointer == 0)
             {
                 Status = STATUS_INVALID_PARAMETER;
                 break;
             }
 
-            KeSetAffinityThread(&Thread->Tcb, (KAFFINITY)Pointer);
-            Status = STATUS_SUCCESS;
+            if (!ExAcquireRundownProtection(&THREAD_TO_PROCESS(Thread)->RundownProtect))
+            {
+                Status = STATUS_PROCESS_IS_TERMINATING;
+                break;
+            }
+
+            if (!KeSetLegacyAffinityThread(&Thread->Tcb, (KAFFINITY)Pointer)) Status = STATUS_INVALID_PARAMETER;
+            ExReleaseRundownProtection(&THREAD_TO_PROCESS(Thread)->RundownProtect);
             break;
 
         case ThreadGroupInformation:
@@ -536,16 +534,19 @@ NtSetInformationThread(
                 break;
             }
 
-            if ((Affinity.Mask & KeQueryGroupAffinity(Affinity.Group)) == 0 ||
-                (Affinity.Mask &
-                 ~KeQueryGroupAffinityProcess(&THREAD_TO_PROCESS(Thread)->Pcb, Affinity.Group)) != 0)
+            if ((Affinity.Mask & ~KeQueryGroupAffinity(Affinity.Group)) != 0)
             {
                 Status = STATUS_INVALID_PARAMETER;
                 break;
             }
 
-            KeSetGroupAffinityThread(&Thread->Tcb, Affinity.Group, Affinity.Mask);
-            Status = STATUS_SUCCESS;
+            /* The job of the process is held to its limits until the thread is placed */
+            PspAcquireJobLimits();
+            if ((Affinity.Mask & ~PspQueryJobGroupAffinity(THREAD_TO_PROCESS(Thread), Affinity.Group)) != 0)
+                Status = STATUS_UNSUCCESSFUL;
+            else
+                KeSetGroupAffinityThread(&Thread->Tcb, Affinity.Group, Affinity.Mask);
+            PspReleaseJobLimits();
             break;
 
         case ThreadIdealProcessor:
@@ -715,7 +716,7 @@ NtSetInformationThread(
                                                     sizeof(Value));
             if (!NT_SUCCESS(Status)) break;
 
-            if (Value > MEMORY_PRIORITY_FOREGROUND + 3)
+            if (Value == 0 || Value > MEMORY_PRIORITY_FOREGROUND + 3)
             {
                 Status = STATUS_INVALID_PARAMETER;
                 break;
@@ -1022,7 +1023,6 @@ NtSetInformationThread(
         case ThreadIsTerminated:
         case ThreadLastSystemCall:
         case ThreadCycleTime:
-        case ThreadActualBasePriority:
         case ThreadTebInformation:
         case ThreadSuspendCount:
         case ThreadContainerId:

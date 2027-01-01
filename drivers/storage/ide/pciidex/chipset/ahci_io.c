@@ -1,488 +1,327 @@
 /*
- * PROJECT:     ReactOS ATA Bus Driver
+ * PROJECT:     LiberNT ATA Bus Driver
  * LICENSE:     MIT (https://spdx.org/licenses/MIT)
  * PURPOSE:     AHCI I/O request handling
  * COPYRIGHT:   Copyright 2026 Dmitry Borisov <di.sean@protonmail.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/* INCLUDES *******************************************************************/
 
 #include "pciidex.h"
 
-/* FUNCTIONS ******************************************************************/
+/* 1 ms, relative to now */
+#define POLLING_INTERVAL    (-10 * 1000LL)
 
-static
-VOID
-AtaAhciQueuePollingTimer(
-    _In_ PCHANNEL_DATA_AHCI ChanData)
-{
-    LARGE_INTEGER DueTime;
+/* SLOTS **********************************************************************/
 
-    if (KeGetCurrentIrql() > DISPATCH_LEVEL)
-    {
-        KeInsertQueueDpc(&ChanData->PollingTimerDpc, NULL, NULL);
-        return;
-    }
-
-    DueTime.QuadPart = -10 * 1000LL;
-    KeSetTimer(&ChanData->PollingTimer, DueTime, &ChanData->PollingTimerDpc);
-}
-
-static
-VOID
-AtaAhciBeginHostToDeviceFis(
-    _In_ ATA_DEVICE_REQUEST* __restrict Request,
-    _Out_ AHCI_FIS_HOST_TO_DEVICE* __restrict Fis)
-{
-    RtlZeroMemory(Fis, sizeof(*Fis));
-
-    Fis->Type = AHCI_FIS_REGISTER_HOST_TO_DEVICE;
-    Fis->Flags = UPDATE_COMMAND | DEV_NUMBER(Request->Device);
-
-    if (Request->Flags & REQUEST_FLAG_SET_DEVICE_REGISTER)
-        Fis->Device = Request->TaskFile.DriveSelect;
-    else
-        Fis->Device = IDE_DRIVE_SELECT;
-
-    Fis->Control = IDE_DC_ALWAYS;
-}
-
-static
-VOID
-AtaAhciBuildPacketCommandFis(
-    _In_ ATA_DEVICE_REQUEST* __restrict Request,
-    _Out_ AHCI_FIS_HOST_TO_DEVICE* __restrict Fis)
-{
-    Fis->Command = IDE_COMMAND_ATAPI_PACKET;
-
-    if (Request->Flags & REQUEST_FLAG_DMA)
-    {
-        /* DMA transfer */
-        if ((Request->Device->TransportFlags & DEVICE_NEED_DMA_DIRECTION) &&
-            (Request->Flags & REQUEST_FLAG_DATA_IN))
-        {
-            /* Some SATA-to-PATA bridges require the DMADIR bit to be set */
-            Fis->Features = IDE_FEATURE_DMA | IDE_FEATURE_DMADIR;
-        }
-        else
-        {
-            Fis->Features = IDE_FEATURE_DMA;
-        }
-    }
-    else
-    {
-        USHORT ByteCount;
-
-        /* PIO transfer */
-        ByteCount = min(Request->DataTransferLength, ATAPI_MAX_DRQ_DATA_BLOCK);
-        Fis->LbaMid = (UCHAR)ByteCount;
-        Fis->LbaHigh = ByteCount >> 8;
-    }
-}
-
-static
-VOID
-AtaAhciBuildAtaCommandFis(
-    _In_ ATA_DEVICE_REQUEST* __restrict Request,
-    _Out_ AHCI_FIS_HOST_TO_DEVICE* __restrict Fis)
-{
-    PATA_TASKFILE TaskFile = &Request->TaskFile;
-
-    Fis->Command = TaskFile->Command;
-    Fis->Features = TaskFile->Feature;
-    Fis->LbaLow = TaskFile->LowLba;
-    Fis->LbaMid = TaskFile->MidLba;
-    Fis->LbaHigh = TaskFile->HighLba;
-    Fis->SectorCount = TaskFile->SectorCount;
-
-    /* Unique queue tag */
-    if (Request->Flags & REQUEST_FLAG_NCQ)
-        Fis->SectorCount |= Request->Slot << 3;
-
-    if (Request->Flags & REQUEST_FLAG_LBA48)
-    {
-        Fis->LbaLowEx = TaskFile->LowLbaEx;
-        Fis->LbaMidEx = TaskFile->MidLbaEx;
-        Fis->LbaHighEx = TaskFile->HighLbaEx;
-        Fis->FeaturesEx = TaskFile->FeatureEx;
-        Fis->SectorCountEx = TaskFile->SectorCountEx;
-    }
-
-    if (Request->Flags & REQUEST_FLAG_SET_ICC_FIELD)
-        Fis->Icc = TaskFile->Icc;
-
-    if (Request->Flags & REQUEST_FLAG_SET_AUXILIARY_FIELD)
-        Fis->Auxiliary = TaskFile->Auxiliary;
-}
-
-/** Copy the CDB bytes (12 or 16 bytes) */
-static
-VOID
-AtaAhciTransferACMDRegion(
-    _In_ VOID* __restrict Destination,
-    _In_ VOID* __restrict Source,
-    _In_ ATA_IO_CONTEXT_COMMON* __restrict Device)
-{
-    /* Both addresses are 8-byte aligned */
-#if defined(_WIN64)
-    PULONG64 Dest = Destination, Src = Source;
-
-    *Dest++ = *Src++;
-
-    if ((Device->CdbSize & (sizeof(ULONG64) - 1)) == 0)
-        *Dest = *Src;
-    else
-        *(PULONG)Dest = *(PULONG)Src;
-#else
-    PULONG Dest = Destination, Src = Source;
-
-    *Dest++ = *Src++;
-    *Dest++ = *Src++;
-    *Dest++ = *Src++;
-
-    if ((Device->CdbSize & (sizeof(ULONG64) - 1)) == 0)
-        *Dest = *Src;
-#endif
-}
-C_ASSERT(FIELD_OFFSET(ATA_DEVICE_REQUEST, Cdb) % sizeof(ULONG64) == 0);
-C_ASSERT(FIELD_OFFSET(AHCI_COMMAND_TABLE, AtapiCommand) % sizeof(ULONG64) == 0);
-
-BOOLEAN
-AtaAhciStartIo(
-    _In_ PVOID ChannelContext,
-    _In_ PATA_DEVICE_REQUEST Request)
-{
-    PCHANNEL_DATA_AHCI ChanData = ChannelContext;
-    PULONG IoBase = ChanData->IoBase;
-    ULONG IssueSlot;
-
-    IssueSlot = 1UL << Request->Slot;
-
-    ChanData->ActiveSlotsBitmap |= IssueSlot;
-
-    if (Request->Flags & REQUEST_FLAG_NCQ)
-    {
-        ChanData->ActiveQueuedSlotsBitmap |= IssueSlot;
-        AHCI_PORT_WRITE(IoBase, PxSataActive, IssueSlot);
-    }
-
-    if ((ChanData->ChanInfo & CHANNEL_FLAG_FBS_ENABLED) &&
-        (ChanData->LastFbsDeviceNumber != DEV_NUMBER(Request->Device)))
-    {
-        ULONG Control;
-
-        ChanData->LastFbsDeviceNumber = DEV_NUMBER(Request->Device);
-
-        Control = AHCI_FBS_ENABLE;
-        Control |= DEV_NUMBER(Request->Device) << AHCI_FBS_ISSUE_SHIFT;
-        AHCI_PORT_WRITE(IoBase, PxFisSwitchingControl, Control);
-    }
-
-    /*
-     * The HBA fetches the command header/table from system memory after PxCI
-     * is written. On weakly ordered architectures the normal-memory writes in
-     * AtaAhciPrepareIo() must be ordered before the MMIO doorbell.
-     */
-    KeMemoryBarrier();
-
-    AHCI_PORT_WRITE(IoBase, PxCommandIssue, IssueSlot);
-
-    AtaAhciQueuePollingTimer(ChanData);
-
-    return FALSE;
-}
-
-VOID
-AtaAhciPrepareIo(
-    _In_ PVOID ChannelContext,
-    _In_ PATA_DEVICE_REQUEST Request)
-{
-    PCHANNEL_DATA_AHCI ChanData = ChannelContext;
-    PAHCI_COMMAND_TABLE CommandTable;
-    PAHCI_COMMAND_HEADER CommandHeader;
-    PAHCI_FIS_HOST_TO_DEVICE Fis;
-    ULONG Control;
-
-    Control = sizeof(*Fis) / sizeof(ULONG);
-    Control |= DEV_NUMBER(Request->Device) << AHCI_COMMAND_HEADER_PMP_SHIFT;
-
-    if (Request->Flags & (REQUEST_FLAG_DATA_IN | REQUEST_FLAG_DATA_OUT))
-    {
-        ASSERT(Request->Flags & REQUEST_FLAG_HAS_SG_LIST);
-
-        Control |= Request->SgList->NumberOfElements << AHCI_COMMAND_HEADER_PRDT_LENGTH_SHIFT;
-
-        if (Request->Flags & REQUEST_FLAG_DATA_OUT)
-        {
-            Control |= AHCI_COMMAND_HEADER_WRITE;
-        }
-    }
-
-    CommandTable = ChanData->CommandTable[Request->Slot];
-
-    Fis = &CommandTable->HostToDeviceFis;
-
-    AtaAhciBeginHostToDeviceFis(Request, Fis);
-
-    if (Request->Flags & REQUEST_FLAG_PACKET_COMMAND)
-    {
-        AtaAhciBuildPacketCommandFis(Request, Fis);
-        AtaAhciTransferACMDRegion(CommandTable->AtapiCommand,
-                                  Request->Cdb,
-                                  Request->Device);
-
-        Control |= AHCI_COMMAND_HEADER_ATAPI;
-    }
-    else
-    {
-        AtaAhciBuildAtaCommandFis(Request, Fis);
-    }
-
-    CommandHeader = &ChanData->CommandList->CommandHeader[Request->Slot];
-    CommandHeader->Control = Control;
-    CommandHeader->PrdByteCount = 0;
-
-    KeFlushIoBuffers(Request->Mdl, !!(Request->Flags & REQUEST_FLAG_DATA_IN), TRUE);
-}
-
-VOID
-AtaAhciPreparePrdTable(
-    _In_ PVOID ChannelContext,
-    _In_ PATA_DEVICE_REQUEST Request,
-    _In_ SCATTER_GATHER_LIST* __restrict SgList)
-{
-    PCHANNEL_DATA_AHCI ChanData = ChannelContext;
-    PAHCI_PRD_TABLE_ENTRY PrdTableEntry;
-    ULONG i;
-#if DBG
-    BOOLEAN Is64BitDma = !!(ChanData->Controller->AhciCapabilities & AHCI_CAP_S64A);
-#endif
-
-    ASSUME(SgList->NumberOfElements > 0);
-    ASSERT(SgList->NumberOfElements < AHCI_MAX_PRDT_ENTRIES);
-
-    PrdTableEntry = ChanData->CommandTable[Request->Slot]->PrdTable;
-
-    for (i = 0; i < SgList->NumberOfElements; ++i)
-    {
-        ASSERT(SgList->Elements[i].Length != 0);
-        ASSERT(SgList->Elements[i].Length < AHCI_MAX_PRD_LENGTH);
-        ASSERT((SgList->Elements[i].Length & ATA_MIN_BUFFER_ALIGNMENT) == 0);
-        ASSERT(Is64BitDma || (SgList->Elements[i].Address.HighPart == 0));
-        ASSERT(i < ChanData->MaximumPhysicalPages);
-
-        PrdTableEntry->DataBaseLow = SgList->Elements[i].Address.LowPart;
-        PrdTableEntry->DataBaseHigh = SgList->Elements[i].Address.HighPart;
-        PrdTableEntry->ByteCount = SgList->Elements[i].Length - 1;
-
-        ++PrdTableEntry;
-    }
-
-    /* Enable IRQ on last entry */
-    --PrdTableEntry;
-    PrdTableEntry->ByteCount |= AHCI_PRD_INTERRUPT_ON_COMPLETION;
-}
-
+/* The port driver calls this with its queue lock held, so its slots stay as they are */
 BOOLEAN
 AtaAhciAllocateSlot(
-    _In_ PVOID ChannelContext,
+    _In_ PVOID Context,
     _In_ PATA_DEVICE_REQUEST Request,
-    _In_ BOOLEAN Allocate)
+    _In_ BOOLEAN IsStarting)
 {
-    PCHANNEL_DATA_AHCI ChanData = ChannelContext;
+    PCHANNEL_DATA_AHCI ChanData = Context;
+    PATA_DEVICE_REQUEST Other;
+    ULONG Slot;
 
-    if (Allocate)
+    /* Without FIS-based switching only one device behind a port multiplier may have commands under way */
+    if (!IsStarting || (ChanData->ChanInfo & (CHANNEL_FLAG_IS_PMP | CHANNEL_FLAG_FBS_ENABLED)) != CHANNEL_FLAG_IS_PMP)
+        return TRUE;
+
+    for (Slot = 0; Slot < AHCI_MAX_COMMAND_SLOTS; Slot++)
     {
-        /*
-         * We cannot issue commands to more than one device behind the Port Multiplier
-         * that supports only command-based switching.
-         */
-        if ((ChanData->ChanInfo & CHANNEL_FLAG_IS_PMP) &&
-            !(ChanData->ChanInfo & CHANNEL_FLAG_FBS_ENABLED))
-        {
-            if ((ChanData->LastPmpDeviceNumber != 0xFF) &&
-                (ChanData->LastPmpDeviceNumber != DEV_NUMBER(Request->Device)))
-            {
-                return FALSE;
-            }
-
-            ChanData->LastPmpDeviceNumber = DEV_NUMBER(Request->Device);
-
-            Request->Flags |= REQUEST_FLAG_DEVICE_EXCLUSIVE_ACCESS;
-        }
-    }
-    else
-    {
-        if (Request->Flags & REQUEST_FLAG_DEVICE_EXCLUSIVE_ACCESS)
-        {
-            ChanData->LastPmpDeviceNumber = 0xFF;
-        }
+        Other = ChanData->Slots[Slot];
+        if (Other && DEV_NUMBER(Other->Device) != DEV_NUMBER(Request->Device))
+            return FALSE;
     }
 
     return TRUE;
 }
 
+/* COMMAND TABLES *************************************************************/
+
+/* A PACKET command has no parameters of its own: the drive takes them from the CDB, which the adapter sends after it */
 static
 VOID
-AtaAhciPortCompleteCommands(
-    _In_ PCHANNEL_DATA_AHCI ChanData,
-    _In_ ULONG CommandsCompleted)
+AtaAhciBuildPacketFis(
+    _In_ PATA_DEVICE_REQUEST Request,
+    _Inout_ PAHCI_FIS_HOST_TO_DEVICE Frame)
 {
-    ULONG Slot;
+    USHORT BlockSize;
 
-    while (_BitScanForward(&Slot, CommandsCompleted) != 0)
+    Frame->Command = IDE_COMMAND_ATAPI_PACKET;
+
+    if (!(Request->Flags & REQUEST_FLAG_DMA))
     {
-        PATA_DEVICE_REQUEST Request;
-        UCHAR SrbStatus;
-
-        CommandsCompleted &= ~(1UL << Slot);
-
-        Request = ChanData->Slots[Slot];
-        ASSERT(Request);
-        ASSERT(Request->Slot == Slot);
-
-        SrbStatus = SRB_STATUS_SUCCESS;
-
-        if (!(Request->Flags & REQUEST_FLAG_NCQ) &&
-            Request->Flags & (REQUEST_FLAG_DATA_IN | REQUEST_FLAG_DATA_OUT))
-        {
-            PAHCI_COMMAND_HEADER CommandHeader = &ChanData->CommandList->CommandHeader[Slot];
-
-            /* This indicates a residual underrun */
-            if (CommandHeader->PrdByteCount < Request->DataTransferLength)
-            {
-                Request->DataTransferLength = CommandHeader->PrdByteCount;
-                SrbStatus = SRB_STATUS_DATA_OVERRUN;
-            }
-        }
-        Request->SrbStatus = SrbStatus;
-
-        /* Save the latest copy of the task file registers */
-        if (Request->Flags & REQUEST_FLAG_SAVE_TASK_FILE)
-        {
-            AtaAhciSaveTaskFile(ChanData, Request, FALSE);
-        }
+        /* The drive hands its data out in pieces of this size */
+        BlockSize = (USHORT)min(Request->DataTransferLength, ATAPI_MAX_DRQ_DATA_BLOCK);
+        Frame->LbaMid = (UCHAR)BlockSize;
+        Frame->LbaHigh = (UCHAR)(BlockSize >> 8);
+        return;
     }
+
+    /* Some bridges to parallel ATA must be told the direction */
+    Frame->Features = IDE_FEATURE_DMA;
+    if ((Request->Flags & REQUEST_FLAG_DATA_IN) && (Request->Device->TransportFlags & DEVICE_NEED_DMA_DIRECTION))
+        Frame->Features |= IDE_FEATURE_DMADIR;
 }
 
+/* The FIS has zeroes where a command has no such register. A 28-bit command leaves the high order bytes out */
 static
 VOID
-AtaAhciPortHandleInterrupt(
-    _In_ PCHANNEL_DATA_AHCI ChanData)
+AtaAhciBuildCommandFis(
+    _In_ PATA_DEVICE_REQUEST Request,
+    _Inout_ PAHCI_FIS_HOST_TO_DEVICE Fis)
 {
-    ULONG InterruptStatus, CommandsIssued, CommandsCompleted;
-    AHCI_PORT_REGISTER CommandRegister;
+    const ATA_TASKFILE *Registers = &Request->TaskFile;
+    const ULONG Flags = Request->Flags;
 
-    /* Clear all pending events */
-    InterruptStatus = AHCI_PORT_READ(ChanData->IoBase, PxInterruptStatus);
-    AHCI_PORT_WRITE(ChanData->IoBase, PxInterruptStatus, InterruptStatus);
+    /* The tag of a queued command is its slot, and in the place of the sector count */
+    const UCHAR Tag = (Flags & REQUEST_FLAG_NCQ) ? (UCHAR)(Request->Slot << 3) : 0;
 
-    TRACE("CH %lu: Intr %08lx\n", ChanData->Channel, InterruptStatus);
+    if (Flags & REQUEST_FLAG_SET_AUXILIARY_FIELD)
+        Fis->Auxiliary = Registers->Auxiliary;
+    if (Flags & REQUEST_FLAG_SET_ICC_FIELD)
+        Fis->Icc = Registers->Icc;
 
-    /* Clear interface errors */
-    AHCI_PORT_WRITE(ChanData->IoBase, PxSataError,
-                    AHCI_PORT_READ(ChanData->IoBase, PxSataError));
+    /* Each register, with the byte that was written to it before */
+    Fis->SectorCount = Registers->SectorCount | Tag;
+    Fis->SectorCountEx = (Flags & REQUEST_FLAG_LBA48) ? Registers->SectorCountEx : 0;
+    Fis->LbaLow = Registers->LowLba;
+    Fis->LbaLowEx = (Flags & REQUEST_FLAG_LBA48) ? Registers->LowLbaEx : 0;
+    Fis->LbaMid = Registers->MidLba;
+    Fis->LbaMidEx = (Flags & REQUEST_FLAG_LBA48) ? Registers->MidLbaEx : 0;
+    Fis->LbaHigh = Registers->HighLba;
+    Fis->LbaHighEx = (Flags & REQUEST_FLAG_LBA48) ? Registers->HighLbaEx : 0;
+    Fis->Features = Registers->Feature;
+    Fis->FeaturesEx = (Flags & REQUEST_FLAG_LBA48) ? Registers->FeatureEx : 0;
+    Fis->Command = Registers->Command;
+}
 
-    /* Determine commands that have completed */
-    if (ChanData->ActiveQueuedSlotsBitmap != 0)
-        CommandRegister = PxSataActive;
+/* What the header of a command says about its data */
+static
+ULONG
+AtaAhciDataControl(
+    _In_ const ATA_DEVICE_REQUEST *Request)
+{
+    const ULONG Direction = Request->Flags & (REQUEST_FLAG_DATA_IN | REQUEST_FLAG_DATA_OUT);
+    ULONG Entries;
+
+    if (!Direction)
+        return 0;
+
+    Entries = Request->SgList->NumberOfElements << AHCI_COMMAND_HEADER_PRDT_LENGTH_SHIFT;
+    return (Direction & REQUEST_FLAG_DATA_OUT) ? Entries | AHCI_COMMAND_HEADER_WRITE : Entries;
+}
+
+VOID
+AtaAhciPrepareIo(
+    _In_ PVOID Context,
+    _In_ PATA_DEVICE_REQUEST Request)
+{
+    PCHANNEL_DATA_AHCI ChanData = Context;
+    PAHCI_COMMAND_TABLE Table = ChanData->CommandTable[Request->Slot];
+    PAHCI_COMMAND_HEADER Header = &ChanData->CommandList->CommandHeader[Request->Slot];
+    PAHCI_FIS_HOST_TO_DEVICE Fis = &Table->HostToDeviceFis;
+    ULONG DeviceNumber = DEV_NUMBER(Request->Device);
+    ULONG Control = sizeof(*Fis) / sizeof(ULONG);
+
+    RtlZeroMemory(Fis, sizeof(*Fis));
+    Fis->Type = AHCI_FIS_REGISTER_HOST_TO_DEVICE;
+    Fis->Flags = (UCHAR)(UPDATE_COMMAND | DeviceNumber);
+    Fis->Device = (Request->Flags & REQUEST_FLAG_SET_DEVICE_REGISTER) ? Request->TaskFile.DriveSelect : IDE_DRIVE_SELECT;
+    Fis->Control = IDE_DC_ALWAYS;
+
+    Control |= DeviceNumber << AHCI_COMMAND_HEADER_PMP_SHIFT;
+
+    if (Request->Flags & REQUEST_FLAG_PACKET_COMMAND)
+    {
+        AtaAhciBuildPacketFis(Request, Fis);
+        RtlCopyMemory(Table->AtapiCommand, Request->Cdb, Request->Device->CdbSize * sizeof(USHORT));
+        Control |= AHCI_COMMAND_HEADER_ATAPI;
+    }
     else
-        CommandRegister = PxCommandIssue;
-    CommandsIssued = AHCI_PORT_READ(ChanData->IoBase, CommandRegister);
-    CommandsCompleted = ~CommandsIssued & ChanData->ActiveSlotsBitmap;
-
-    /* Complete processed commands */
-    if (CommandsCompleted != 0)
     {
-        ChanData->ActiveSlotsBitmap &= ~CommandsCompleted;
-        ChanData->ActiveQueuedSlotsBitmap &= ~CommandsCompleted;
-
-        AtaAhciPortCompleteCommands(ChanData, CommandsCompleted);
-        ChanData->PortNotification(AtaRequestComplete, ChanData->PortContext, CommandsCompleted);
+        AtaAhciBuildCommandFis(Request, Fis);
     }
 
-    /* Asynchronous notification received */
-    if (InterruptStatus & AHCI_PXIRQ_SDBS)
-    {
-        ULONG Message = AHCI_PORT_READ(ChanData->IoBase, PxSataNotification);
+    /* The descriptor table was made before */
+    Header->Control = Control | AtaAhciDataControl(Request);
+    Header->PrdByteCount = 0;
 
-        if (Message != 0)
-        {
-            AHCI_PORT_WRITE(ChanData->IoBase, PxSataNotification, Message);
-
-            WARN("CH %lu: Notification %08lx arrived\n", ChanData->Channel, Message);
-
-            ChanData->PortNotification(AtaAsyncNotificationDetected, ChanData->PortContext, 0x1);
-        }
-    }
-
-    /* Handle various errors and link change events */
-    if (InterruptStatus & AHCI_PXIRQ_PORT_STATUS)
-    {
-        AtaAhciHandlePortStateChange(ChanData, InterruptStatus);
-    }
-
-    if (InterruptStatus & AHCI_PXIRQ_FATAL_ERROR)
-    {
-        AtaAhciHandleFatalError(ChanData);
-    }
+    KeFlushIoBuffers(Request->Mdl, (Request->Flags & REQUEST_FLAG_DATA_IN) != 0, TRUE);
 }
 
 VOID
-NTAPI
-AtaAhciPollingTimerDpc(
-    _In_ PKDPC Dpc,
-    _In_opt_ PVOID DeferredContext,
-    _In_opt_ PVOID SystemArgument1,
-    _In_opt_ PVOID SystemArgument2)
+AtaAhciPreparePrdTable(
+    _In_ PVOID Context,
+    _In_ PATA_DEVICE_REQUEST Request,
+    _In_ SCATTER_GATHER_LIST *__restrict SgList)
 {
-    PCHANNEL_DATA_AHCI ChanData = DeferredContext;
-    ULONG ActiveSlots;
-    KIRQL OldIrql;
-    BOOLEAN Requeue = FALSE;
+    PCHANNEL_DATA_AHCI ChanData = Context;
+    PAHCI_PRD_TABLE_ENTRY Entry = ChanData->CommandTable[Request->Slot]->PrdTable;
+    PSCATTER_GATHER_ELEMENT Element = SgList->Elements;
+    ULONG i;
 
-    UNREFERENCED_PARAMETER(Dpc);
-    UNREFERENCED_PARAMETER(SystemArgument1);
-    UNREFERENCED_PARAMETER(SystemArgument2);
+    ASSERT(SgList->NumberOfElements > 0 && SgList->NumberOfElements <= ChanData->MaximumPhysicalPages);
 
-    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
-
-    OldIrql = KeAcquireInterruptSpinLock(ChanData->Controller->InterruptObject);
-
-    ActiveSlots = ChanData->ActiveSlotsBitmap;
-
-    if (ActiveSlots != 0)
+    for (i = 0; i < SgList->NumberOfElements; i++)
     {
-        ULONG PortIS = AHCI_PORT_READ(ChanData->IoBase, PxInterruptStatus);
-        ULONG HbaIS = AHCI_HBA_READ(ChanData->Controller->IoBase, HbaInterruptStatus);
+        ASSERT(Element[i].Length > 0 && Element[i].Length < AHCI_MAX_PRD_LENGTH);
+        ASSERT(!(Element[i].Length & ATA_MIN_BUFFER_ALIGNMENT));
+        ASSERT(!Element[i].Address.HighPart || (ChanData->Controller->AhciCapabilities & AHCI_CAP_S64A));
 
-        if (PortIS != 0 || (HbaIS & (1UL << ChanData->Channel)) != 0)
-        {
-            AtaAhciPortHandleInterrupt(ChanData);
-            AHCI_HBA_WRITE(ChanData->Controller->IoBase,
-                           HbaInterruptStatus,
-                           1UL << ChanData->Channel);
-        }
-
-        Requeue = !ChanData->IsPollingStopped && (ChanData->ActiveSlotsBitmap != 0);
+        Entry[i].DataBaseLow = Element[i].Address.LowPart;
+        Entry[i].DataBaseHigh = Element[i].Address.HighPart;
+        Entry[i].ByteCount = Element[i].Length - 1;
     }
 
-    KeReleaseInterruptSpinLock(ChanData->Controller->InterruptObject, OldIrql);
-
-    if (Requeue)
-        AtaAhciQueuePollingTimer(ChanData);
+    Entry[SgList->NumberOfElements - 1].ByteCount |= AHCI_PRD_INTERRUPT_ON_COMPLETION;
 }
 
-DECLSPEC_NOINLINE_FROM_PAGED
+/* START **********************************************************************/
+
+/* The port is polled while commands run, for an interrupt that does not arrive */
+static
 VOID
-AtaAhciStopPollingTimer(
+AtaAhciQueuePollingTimer(
     _In_ PCHANNEL_DATA_AHCI ChanData)
 {
-    KIRQL OldIrql;
+    const LARGE_INTEGER Interval = { .QuadPart = POLLING_INTERVAL };
 
-    OldIrql = KeAcquireInterruptSpinLock(ChanData->Controller->InterruptObject);
-    ChanData->IsPollingStopped = TRUE;
-    KeReleaseInterruptSpinLock(ChanData->Controller->InterruptObject, OldIrql);
+    /* A timer cannot be set with the interrupt lock held. The DPC comes back here if there is still something to do */
+    if (KeGetCurrentIrql() <= DISPATCH_LEVEL)
+        KeSetTimer(&ChanData->PollingTimer, Interval, &ChanData->PollingTimerDpc);
+    else
+        KeInsertQueueDpc(&ChanData->PollingTimerDpc, NULL, NULL);
+}
+
+/* Called with the interrupt lock held */
+BOOLEAN
+AtaAhciStartIo(
+    _In_ PVOID Context,
+    _In_ PATA_DEVICE_REQUEST Request)
+{
+    PCHANNEL_DATA_AHCI ChanData = Context;
+    UCHAR DeviceNumber = (UCHAR)DEV_NUMBER(Request->Device);
+    ULONG SlotBit = 1UL << Request->Slot;
+
+    ChanData->ActiveSlotsBitmap |= SlotBit;
+
+    if (Request->Flags & REQUEST_FLAG_NCQ)
+    {
+        ChanData->ActiveQueuedSlotsBitmap |= SlotBit;
+        AHCI_PORT_WRITE(ChanData->IoBase, PxSataActive, SlotBit);
+    }
+
+    if ((ChanData->ChanInfo & CHANNEL_FLAG_FBS_ENABLED) && ChanData->LastFbsDeviceNumber != DeviceNumber)
+    {
+        ChanData->LastFbsDeviceNumber = DeviceNumber;
+        AHCI_PORT_WRITE(ChanData->IoBase,
+                        PxFisSwitchingControl,
+                        AHCI_FBS_ENABLE | (DeviceNumber << AHCI_FBS_ISSUE_SHIFT));
+    }
+
+    /* The adapter reads the command table as soon as it sees the command */
+    KeMemoryBarrier();
+    AHCI_PORT_WRITE(ChanData->IoBase, PxCommandIssue, SlotBit);
+
+    AtaAhciQueuePollingTimer(ChanData);
+    return FALSE;
+}
+
+/* COMPLETION *****************************************************************/
+
+static
+VOID
+AtaAhciFinishCommand(
+    _In_ PCHANNEL_DATA_AHCI ChanData,
+    _In_ ULONG Slot)
+{
+    PATA_DEVICE_REQUEST Done = ChanData->Slots[Slot];
+    ULONG Transferred = ChanData->CommandList->CommandHeader[Slot].PrdByteCount;
+
+    ASSERT(Done && Done->Slot == Slot);
+
+    Done->SrbStatus = SRB_STATUS_SUCCESS;
+
+    /* The byte count is not valid for queued commands */
+    if ((Done->Flags & (REQUEST_FLAG_DATA_IN | REQUEST_FLAG_DATA_OUT)) &&
+        !(Done->Flags & REQUEST_FLAG_NCQ) &&
+        Transferred < Done->DataTransferLength)
+    {
+        Done->DataTransferLength = Transferred;
+        Done->SrbStatus = SRB_STATUS_DATA_OVERRUN;
+    }
+
+    if (Done->Flags & REQUEST_FLAG_SAVE_TASK_FILE)
+        AtaAhciSaveTaskFile(ChanData, Done, FALSE);
+}
+
+static
+VOID
+AtaAhciFinishCommands(
+    _In_ PCHANNEL_DATA_AHCI ChanData)
+{
+    ULONG Running, Finished, Slots, Slot;
+
+    /* A device clears the active bit of a queued command, the adapter the issue bit of any other one */
+    Running = AHCI_PORT_READ(ChanData->IoBase, ChanData->ActiveQueuedSlotsBitmap ? PxSataActive : PxCommandIssue);
+
+    Finished = ChanData->ActiveSlotsBitmap & ~Running;
+    if (!Finished)
+        return;
+
+    ChanData->ActiveSlotsBitmap &= ~Finished;
+    ChanData->ActiveQueuedSlotsBitmap &= ~Finished;
+
+    for (Slots = Finished; Slots != 0; Slots &= Slots - 1)
+    {
+        _BitScanForward(&Slot, Slots);
+        AtaAhciFinishCommand(ChanData, Slot);
+    }
+
+    ChanData->PortNotification(AtaRequestComplete, ChanData->PortContext, Finished);
+}
+
+static
+VOID
+AtaAhciForwardNotification(
+    _In_ PCHANNEL_DATA_AHCI ChanData)
+{
+    ULONG Devices = AHCI_PORT_READ(ChanData->IoBase, PxSataNotification);
+
+    if (!Devices)
+        return;
+
+    AHCI_PORT_WRITE(ChanData->IoBase, PxSataNotification, Devices);
+
+    /* TODO: tell the port which devices behind a port multiplier have sent the notification */
+    ChanData->PortNotification(AtaAsyncNotificationDetected, ChanData->PortContext, 1UL);
+}
+
+/* Called with the interrupt lock held */
+static
+VOID
+AtaAhciServicePort(
+    _In_ PCHANNEL_DATA_AHCI ChanData)
+{
+    ULONG Status = AHCI_PORT_READ(ChanData->IoBase, PxInterruptStatus);
+
+    /* Clear what is handled now, before the state is read that it reports */
+    AHCI_PORT_WRITE(ChanData->IoBase, PxInterruptStatus, Status);
+    AHCI_PORT_WRITE(ChanData->IoBase, PxSataError, AHCI_PORT_READ(ChanData->IoBase, PxSataError));
+
+    AtaAhciFinishCommands(ChanData);
+
+    if (Status & AHCI_PXIRQ_SDBS)
+        AtaAhciForwardNotification(ChanData);
+
+    if (Status & AHCI_PXIRQ_PORT_STATUS)
+        AtaAhciHandlePortStateChange(ChanData, Status);
+
+    if (Status & AHCI_PXIRQ_FATAL_ERROR)
+        AtaAhciHandleFatalError(ChanData);
 }
 
 BOOLEAN
@@ -491,23 +330,70 @@ AtaAhciHbaIsr(
     _In_ PKINTERRUPT Interrupt,
     _In_ PVOID Context)
 {
-    PATA_CONTROLLER Controller = Context;
-    ULONG Port, InterruptStatus, PortInterruptBitmap;
+    PATA_CONTROLLER Adapter = Context;
+    ULONG Status, Ports, Port;
 
-    InterruptStatus = AHCI_HBA_READ(Controller->IoBase, HbaInterruptStatus);
-    if (InterruptStatus == 0)
+    UNREFERENCED_PARAMETER(Interrupt);
+
+    Status = AHCI_HBA_READ(Adapter->IoBase, HbaInterruptStatus);
+    if (!Status)
         return FALSE;
 
-    PortInterruptBitmap = InterruptStatus & Controller->ChannelBitmap;
-    while (_BitScanForward(&Port, PortInterruptBitmap) != 0)
+    for (Ports = Status & Adapter->ChannelBitmap; Ports != 0; Ports &= Ports - 1)
     {
-        PortInterruptBitmap &= ~(1UL << Port);
-
-        AtaAhciPortHandleInterrupt(Controller->Channels[Port]);
+        _BitScanForward(&Port, Ports);
+        AtaAhciServicePort(Adapter->Channels[Port]);
     }
 
-    /* Clear pending HBA interrupts */
-    AHCI_HBA_WRITE(Controller->IoBase, HbaInterruptStatus, InterruptStatus);
-
+    AHCI_HBA_WRITE(Adapter->IoBase, HbaInterruptStatus, Status);
     return TRUE;
+}
+
+VOID
+NTAPI
+AtaAhciPollingTimerDpc(
+    _In_ PKDPC Dpc,
+    _In_opt_ PVOID Context,
+    _In_opt_ PVOID Unused1,
+    _In_opt_ PVOID Unused2)
+{
+    PCHANNEL_DATA_AHCI ChanData = Context;
+    PATA_CONTROLLER Controller = ChanData->Controller;
+    ULONG PortBit = 1UL << ChanData->Channel;
+    BOOLEAN IsNeeded;
+    KIRQL OldIrql;
+
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(Unused1);
+    UNREFERENCED_PARAMETER(Unused2);
+
+    OldIrql = KeAcquireInterruptSpinLock(Controller->InterruptObject);
+
+    if (ChanData->ActiveSlotsBitmap &&
+        (AHCI_PORT_READ(ChanData->IoBase, PxInterruptStatus) ||
+         (AHCI_HBA_READ(Controller->IoBase, HbaInterruptStatus) & PortBit)))
+    {
+        AtaAhciServicePort(ChanData);
+        AHCI_HBA_WRITE(Controller->IoBase, HbaInterruptStatus, PortBit);
+    }
+
+    IsNeeded = ChanData->ActiveSlotsBitmap && !ChanData->IsPollingStopped;
+
+    KeReleaseInterruptSpinLock(Controller->InterruptObject, OldIrql);
+
+    if (IsNeeded)
+        AtaAhciQueuePollingTimer(ChanData);
+}
+
+DECLSPEC_NOINLINE_FROM_PAGED
+VOID
+AtaAhciStopPollingTimer(
+    _In_ PCHANNEL_DATA_AHCI ChanData)
+{
+    PKINTERRUPT InterruptObject = ChanData->Controller->InterruptObject;
+    KIRQL OldIrql;
+
+    OldIrql = KeAcquireInterruptSpinLock(InterruptObject);
+    ChanData->IsPollingStopped = TRUE;
+    KeReleaseInterruptSpinLock(InterruptObject, OldIrql);
 }

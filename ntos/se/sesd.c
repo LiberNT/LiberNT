@@ -355,7 +355,7 @@ SepInheritAcl(
 
 /* The parts of a SACL that are read and set on their own, apart from its audit entries */
 #define SEP_SACL_PARTS (LABEL_SECURITY_INFORMATION | ATTRIBUTE_SECURITY_INFORMATION | \
-                        SCOPE_SECURITY_INFORMATION)
+                        SCOPE_SECURITY_INFORMATION | PROCESS_TRUST_LABEL_SECURITY_INFORMATION)
 
 /* Which part of a SACL an entry belongs to */
 static
@@ -368,6 +368,7 @@ SepSaclPartOf(
         case SYSTEM_MANDATORY_LABEL_ACE_TYPE: return LABEL_SECURITY_INFORMATION;
         case SYSTEM_RESOURCE_ATTRIBUTE_ACE_TYPE: return ATTRIBUTE_SECURITY_INFORMATION;
         case SYSTEM_SCOPED_POLICY_ID_ACE_TYPE: return SCOPE_SECURITY_INFORMATION;
+        case SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE: return PROCESS_TRUST_LABEL_SECURITY_INFORMATION;
         default: return SACL_SECURITY_INFORMATION;
     }
 }
@@ -393,46 +394,44 @@ SepAclHasParts(
     return FALSE;
 }
 
-/* An ACL holding the entries of the named parts of one list and every other entry of another */
+/* An ACL holding the entries of the named parts of one list and every other entry of another, each part behind the audit entries */
 static
 NTSTATUS
 SepBuildPartSacl(
     _In_opt_ PACL Parts,
     _In_ SECURITY_INFORMATION Which,
     _In_opt_ PACL Others,
-    _In_ BOOLEAN PartsLast,
     _Out_ PACL *NewSacl)
 {
-    UCHAR Revision = ACL_REVISION;
+    static const SECURITY_INFORMATION Order[] =
+    {
+        SACL_SECURITY_INFORMATION,
+        LABEL_SECURITY_INFORMATION,
+        ATTRIBUTE_SECURITY_INFORMATION,
+        SCOPE_SECURITY_INFORMATION,
+        PROCESS_TRUST_LABEL_SECURITY_INFORMATION,
+    };
+    UCHAR Revision = Parts ? max(Parts->AclRevision, ACL_REVISION) : ACL_REVISION;
     ULONG Length = sizeof(ACL);
-    BOOLEAN PartPass;
-    BOOLEAN Part;
     PACE_HEADER Ace;
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS Status;
     PACL Source;
     PACL Sacl;
-    ULONG Pass;
+    ULONG Part;
     ULONG Index;
 
     *NewSacl = NULL;
 
-    for (Pass = 0; Pass < 2; Pass++)
+    for (Part = 0; Part < RTL_NUMBER_OF(Order); Part++)
     {
-        PartPass = ((Pass == 0) != PartsLast);
-        Source = PartPass ? Parts : Others;
-        if (Source == NULL) continue;
-
-        if (PartPass && Source->AclRevision > Revision) Revision = Source->AclRevision;
-
-        for (Index = 0; Index < Source->AceCount; Index++)
+        Source = (Which & Order[Part]) ? Parts : Others;
+        for (Index = 0; Source != NULL && Index < Source->AceCount; Index++)
         {
             if (!NT_SUCCESS(RtlGetAce(Source, Index, (PVOID *)&Ace))) return STATUS_INVALID_ACL;
-
-            Part = (SepSaclPartOf(Ace->AceType) & Which) != 0;
-            if (Part != PartPass) continue;
+            if (SepSaclPartOf(Ace->AceType) != Order[Part]) continue;
 
             Length += Ace->AceSize;
-            if (Source->AclRevision > Revision) Revision = Source->AclRevision;
+            Revision = max(Revision, Source->AclRevision);
         }
     }
 
@@ -443,21 +442,14 @@ SepBuildPartSacl(
 
     Status = RtlCreateAcl(Sacl, Length, Revision);
 
-    for (Pass = 0; NT_SUCCESS(Status) && Pass < 2; Pass++)
+    for (Part = 0; Part < RTL_NUMBER_OF(Order); Part++)
     {
-        PartPass = ((Pass == 0) != PartsLast);
-        Source = PartPass ? Parts : Others;
-        if (Source == NULL) continue;
-
-        for (Index = 0; NT_SUCCESS(Status) && Index < Source->AceCount; Index++)
+        Source = (Which & Order[Part]) ? Parts : Others;
+        for (Index = 0; NT_SUCCESS(Status) && Source != NULL && Index < Source->AceCount; Index++)
         {
             Status = RtlGetAce(Source, Index, (PVOID *)&Ace);
-            if (!NT_SUCCESS(Status)) break;
-
-            Part = (SepSaclPartOf(Ace->AceType) & Which) != 0;
-            if (Part != PartPass) continue;
-
-            Status = RtlAddAce(Sacl, Revision, MAXULONG, Ace, Ace->AceSize);
+            if (NT_SUCCESS(Status) && SepSaclPartOf(Ace->AceType) == Order[Part])
+                Status = RtlAddAce(Sacl, Revision, MAXULONG, Ace, Ace->AceSize);
         }
     }
 
@@ -491,32 +483,159 @@ SepTokenCanOwn(
     return FALSE;
 }
 
+/* What is created for a client that may only be identified belongs to the process */
+static
+PTOKEN
+SepTokenOfNewOwner(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject)
+{
+    /* TODO: SE_SERVER_SECURITY in a given descriptor asks for the process as well */
+    if (Subject->ClientToken != NULL && Subject->ImpersonationLevel == SecurityIdentification)
+        return (PTOKEN)Subject->PrimaryToken;
+
+    return (PTOKEN)SeQuerySubjectContextToken(Subject);
+}
+
+/* Whether the caller holds a privilege, which a client that may only be identified does not lend */
+static
+BOOLEAN
+SepSubjectHolds(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject,
+    _In_ const LUID *Privilege)
+{
+    LUID_AND_ATTRIBUTES Wanted;
+
+    Wanted.Luid = *Privilege;
+    Wanted.Attributes = 0;
+
+    /* TODO: write down that the privilege was used */
+    return SepCanActForClient(Subject) &&
+           SepPrivilegeCheck((PTOKEN)SeQuerySubjectContextToken(Subject),
+                             &Wanted,
+                             1,
+                             PRIVILEGE_SET_ALL_NECESSARY,
+                             UserMode);
+}
+
+/* A system list says what is audited, unless all it holds are entries that say something else */
+static
+BOOLEAN
+SepIsAuditList(
+    _In_opt_ PACL Sacl)
+{
+    PACE_HEADER Ace;
+    ULONG Index;
+
+    if (Sacl == NULL || Sacl->AceCount == 0) return TRUE;
+
+    for (Index = 0; Index < Sacl->AceCount; Index++)
+    {
+        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace))) return TRUE;
+
+        switch (Ace->AceType)
+        {
+            case SYSTEM_MANDATORY_LABEL_ACE_TYPE:
+            case SYSTEM_RESOURCE_ATTRIBUTE_ACE_TYPE:
+            case SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE:
+            case SYSTEM_ACCESS_FILTER_ACE_TYPE:
+                break;
+
+            default:
+                return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+/* Whether a caller outside the kernel may give a new object this system list, Asked being what it named itself */
+static
+NTSTATUS
+SepCheckNewSacl(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject,
+    _In_ const SEP_SD_PARTS *Asked,
+    _In_ const SEP_SD_PARTS *Settled,
+    _In_ ULONG AutoInheritFlags)
+{
+    static const SID_IDENTIFIER_AUTHORITY LabelAuthority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
+    PTOKEN Token = (PTOKEN)SeQuerySubjectContextToken(Subject);
+    PACE_HEADER Ace;
+    ULONG Index;
+    PISID Label;
+
+    if (AutoInheritFlags & SEF_AVOID_PRIVILEGE_CHECK) return STATUS_SUCCESS;
+
+    if (Asked->SaclPresent && SepIsAuditList(Asked->Sacl) && !SepSubjectHolds(Subject, &SeSecurityPrivilege))
+        return STATUS_PRIVILEGE_NOT_HELD;
+
+    if (!Settled->SaclPresent || Settled->Sacl == NULL) return STATUS_SUCCESS;
+
+    /* The first label is the one that counts, whether it was named or handed down */
+    for (Index = 0; Index < Settled->Sacl->AceCount; Index++)
+    {
+        if (!NT_SUCCESS(RtlGetAce(Settled->Sacl, Index, (PVOID *)&Ace))) return STATUS_INVALID_ACL;
+        if (Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE) continue;
+
+        Label = (PISID)&((PSYSTEM_MANDATORY_LABEL_ACE)Ace)->SidStart;
+        if (!RtlEqualMemory(&Label->IdentifierAuthority, &LabelAuthority, sizeof(LabelAuthority)))
+            return STATUS_INVALID_PARAMETER;
+        if (Token == NULL) return STATUS_NO_TOKEN;
+
+        if (Label->SubAuthorityCount != 0 &&
+            Label->SubAuthority[Label->SubAuthorityCount - 1] > SepGetTokenIntegrityRid(Token) &&
+            !SepSubjectHolds(Subject, &SeRelabelPrivilege))
+        {
+            return STATUS_PRIVILEGE_NOT_HELD;
+        }
+
+        break;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/* The process and the client are trusted as far as the lower one of them; whoever has no trust level names none */
+static
+NTSTATUS
+SepCheckTrustLabels(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject,
+    _In_opt_ PACL Sacl)
+{
+    PTOKEN Primary = (PTOKEN)Subject->PrimaryToken;
+    PTOKEN Client = (PTOKEN)Subject->ClientToken;
+    PSID Own = Primary ? Primary->TrustLevelSid : NULL;
+    PACE_HEADER Ace;
+    ULONG Index;
+
+    if (Client != NULL && SepTrustSidDominates(Own, Client->TrustLevelSid)) Own = Client->TrustLevelSid;
+    if (Own == NULL) return STATUS_ACCESS_DENIED;
+
+    for (Index = 0; Sacl != NULL && Index < Sacl->AceCount; Index++)
+    {
+        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace))) return STATUS_INVALID_ACL;
+        if (Ace->AceType == SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE &&
+            !SepTrustSidDominates(Own, SepGetSidFromAce((PACE)Ace)))
+        {
+            return STATUS_ACCESS_DENIED;
+        }
+    }
+
+    return STATUS_SUCCESS;
+}
+
+/* Whether a caller may name this owner, Token being the one that would own by itself */
 static
 NTSTATUS
 SepCheckNewOwner(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject,
     _In_opt_ PTOKEN Token,
-    _In_ PSID Owner,
-    _In_ ULONG AutoInheritFlags)
+    _In_ PSID Owner)
 {
-    LUID_AND_ATTRIBUTES Restore;
-
-    if (AutoInheritFlags & (SEF_AVOID_PRIVILEGE_CHECK | SEF_AVOID_OWNER_CHECK)) return STATUS_SUCCESS;
     if (Token == NULL) return STATUS_INVALID_OWNER;
+    if (Token == Subject->ClientToken && !SepCanActForClient(Subject)) return STATUS_INVALID_OWNER;
     if (SepTokenCanOwn(Token, Owner)) return STATUS_SUCCESS;
 
-    Restore.Luid = SeRestorePrivilege;
-    Restore.Attributes = 0;
-
-    if (SepPrivilegeCheck(Token,
-                          &Restore,
-                          1,
-                          PRIVILEGE_SET_ALL_NECESSARY,
-                          ExGetPreviousMode()))
-    {
-        return STATUS_SUCCESS;
-    }
-
-    return STATUS_INVALID_OWNER;
+    return SepSubjectHolds(Subject, &SeRestorePrivilege) ? STATUS_SUCCESS : STATUS_INVALID_OWNER;
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -735,11 +854,12 @@ SeValidSecurityDescriptor(
     return TRUE;
 }
 
-/* A creator below medium integrity marks what it makes with its own level */
+/* A creator below medium integrity marks what it makes with its own level, any other one where a policy is asked for */
 static
 NTSTATUS
 SepAddCreatorLabel(
     _In_opt_ PTOKEN Token,
+    _In_ ACCESS_MASK Policy,
     _Inout_ PSEP_SD_PARTS Settled)
 {
     ULONG SidBuffer[(FIELD_OFFSET(SID, SubAuthority) + sizeof(ULONG)) / sizeof(ULONG) + 1];
@@ -753,7 +873,7 @@ SepAddCreatorLabel(
     if (Token == NULL) return STATUS_SUCCESS;
 
     Rid = SepGetTokenIntegrityRid(Token);
-    if (Rid >= SECURITY_MANDATORY_MEDIUM_RID) return STATUS_SUCCESS;
+    if (Policy == 0 && Rid >= SECURITY_MANDATORY_MEDIUM_RID) return STATUS_SUCCESS;
     if (Settled->SaclPresent && SepAclHasParts(Settled->Sacl, LABEL_SECURITY_INFORMATION)) return STATUS_SUCCESS;
 
     RtlInitializeSid(LabelSid, &SeMandatoryLabelAuthority, 1);
@@ -771,12 +891,12 @@ SepAddCreatorLabel(
                                     0,
                                     LabelSid,
                                     SYSTEM_MANDATORY_LABEL_ACE_TYPE,
-                                    SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
+                                    Policy ? Policy : SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
     }
 
     if (NT_SUCCESS(Status))
         Status = SepBuildPartSacl(Label, LABEL_SECURITY_INFORMATION,
-                                  Settled->SaclPresent ? Settled->Sacl : NULL, FALSE, &Sacl);
+                                  Settled->SaclPresent ? Settled->Sacl : NULL, &Sacl);
 
     ExFreePoolWithTag(Label, TAG_ACL);
     if (!NT_SUCCESS(Status)) return Status;
@@ -813,8 +933,10 @@ SeAssignSecurityEx(
     BOOLEAN SaclInherited = FALSE;
     BOOLEAN DaclDefaulted = FALSE;
     BOOLEAN SaclDefaulted = FALSE;
+    BOOLEAN OwnerDefaulted = FALSE;
     ULONG Control = 0;
     PTOKEN Token;
+    PTOKEN Owning;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -828,6 +950,17 @@ SeAssignSecurityEx(
     SeLockSubjectContext(SubjectContext);
 
     Token = (PTOKEN)SeQuerySubjectContextToken(SubjectContext);
+    Owning = SepTokenOfNewOwner(SubjectContext);
+
+    if (Asked.SaclPresent && SepAclHasParts(Asked.Sacl, PROCESS_TRUST_LABEL_SECURITY_INFORMATION))
+    {
+        Status = SepCheckTrustLabels(SubjectContext, Asked.Sacl);
+        if (!NT_SUCCESS(Status))
+        {
+            SeUnlockSubjectContext(SubjectContext);
+            return Status;
+        }
+    }
 
     /* Whoever was named, else whoever holds the container, else the caller */
     Settled.Owner = Asked.Owner;
@@ -835,25 +968,16 @@ SeAssignSecurityEx(
     if (Settled.Owner == NULL && (AutoInheritFlags & SEF_DEFAULT_OWNER_FROM_PARENT))
         Settled.Owner = Above.Owner;
 
-    if (Settled.Owner != NULL)
+    if (Settled.Owner == NULL)
     {
-        Status = SepCheckNewOwner(Token, Settled.Owner, AutoInheritFlags);
-        if (!NT_SUCCESS(Status))
-        {
-            SeUnlockSubjectContext(SubjectContext);
-            return Status;
-        }
-    }
-    else
-    {
-        if (Token == NULL)
+        if (Owning == NULL)
         {
             SeUnlockSubjectContext(SubjectContext);
             return STATUS_INVALID_OWNER;
         }
 
-        Settled.Owner = Token->UserAndGroups[Token->DefaultOwnerIndex].Sid;
-        Control |= SE_OWNER_DEFAULTED;
+        Settled.Owner = Owning->UserAndGroups[Owning->DefaultOwnerIndex].Sid;
+        OwnerDefaulted = TRUE;
     }
 
     Settled.Group = Asked.Group;
@@ -861,11 +985,7 @@ SeAssignSecurityEx(
     if (Settled.Group == NULL && (AutoInheritFlags & SEF_DEFAULT_GROUP_FROM_PARENT))
         Settled.Group = Above.Group;
 
-    if (Settled.Group == NULL && Token != NULL)
-    {
-        Settled.Group = Token->PrimaryGroup;
-        Control |= SE_GROUP_DEFAULTED;
-    }
+    if (Settled.Group == NULL && Owning != NULL) Settled.Group = Owning->PrimaryGroup;
 
     /* TODO: automatic inheritance does not add the container's ACEs to an explicit list, it only replaces a missing one */
     Status = SepInheritAcl(IsDirectoryObject,
@@ -903,7 +1023,15 @@ SeAssignSecurityEx(
                                &SaclDefaulted);
     }
 
-    if (NT_SUCCESS(Status)) Status = SepAddCreatorLabel(Token, &Settled);
+    if (NT_SUCCESS(Status)) Status = SepAddCreatorLabel(Token, (AutoInheritFlags & SEF_MACL_VALID_FLAGS) >> 8, &Settled);
+
+    if (NT_SUCCESS(Status) && ExGetPreviousMode() != KernelMode)
+    {
+        Status = SepCheckNewSacl(SubjectContext, &Asked, &Settled, AutoInheritFlags);
+
+        if (NT_SUCCESS(Status) && !OwnerDefaulted && !(AutoInheritFlags & SEF_AVOID_OWNER_CHECK))
+            Status = SepCheckNewOwner(SubjectContext, Owning, Settled.Owner);
+    }
 
     if (NT_SUCCESS(Status))
     {
@@ -1024,7 +1152,7 @@ SeQuerySecurityDescriptorInfo(
         /* Asking for the label, the resource attributes or the scoped policies shows those entries of the SACL and nothing else */
         if (Held.Sacl != NULL)
         {
-            Status = SepBuildPartSacl(Held.Sacl, Wanted & SEP_SACL_PARTS, NULL, FALSE, &PartSacl);
+            Status = SepBuildPartSacl(Held.Sacl, Wanted & SEP_SACL_PARTS, NULL, &PartSacl);
             if (!NT_SUCCESS(Status)) return Status;
         }
 
@@ -1164,6 +1292,15 @@ SeSetSecurityDescriptorInfoEx(
         }
     }
 
+    if (NT_SUCCESS(Status) && (Wanted & PROCESS_TRUST_LABEL_SECURITY_INFORMATION))
+    {
+        SECURITY_SUBJECT_CONTEXT Subject;
+
+        SeCaptureSubjectContext(&Subject);
+        Status = SepCheckTrustLabels(&Subject, Given.SaclPresent ? Given.Sacl : NULL);
+        SeReleaseSubjectContext(&Subject);
+    }
+
     if (NT_SUCCESS(Status) && (Wanted & SACL_SECURITY_INFORMATION))
     {
         Next.Sacl = NULL;
@@ -1194,13 +1331,14 @@ SeSetSecurityDescriptorInfoEx(
             Next.Sacl = ReadSacl;
         }
 
-        /* Setting the SACL keeps the object's label, resource attributes and scoped policies unless they are set as well */
-        if (NT_SUCCESS(Status) && Held.SaclPresent &&
-            SepAclHasParts(Held.Sacl, SEP_SACL_PARTS & ~Wanted))
+        /* The parts of the SACL that are not set as well stay as the object holds them, whatever the new list says */
+        if (NT_SUCCESS(Status) &&
+            (SepAclHasParts(ReadSacl, SEP_SACL_PARTS & ~Wanted) ||
+             (Held.SaclPresent && SepAclHasParts(Held.Sacl, SEP_SACL_PARTS & ~Wanted))))
         {
             PACL Merged = NULL;
 
-            Status = SepBuildPartSacl(Held.Sacl, SEP_SACL_PARTS & ~Wanted, ReadSacl, TRUE, &Merged);
+            Status = SepBuildPartSacl(Held.SaclPresent ? Held.Sacl : NULL, SEP_SACL_PARTS & ~Wanted, ReadSacl, &Merged);
             if (NT_SUCCESS(Status))
             {
                 if (ReadSacl != NULL) ExFreePoolWithTag(ReadSacl, TAG_ACL);
@@ -1216,7 +1354,6 @@ SeSetSecurityDescriptorInfoEx(
         Status = SepBuildPartSacl(Given.SaclPresent ? Given.Sacl : NULL,
                                   Wanted & SEP_SACL_PARTS,
                                   Held.SaclPresent ? Held.Sacl : NULL,
-                                  FALSE,
                                   &ReadSacl);
         Next.Sacl = ReadSacl;
         Next.SaclPresent = TRUE;
@@ -1231,15 +1368,15 @@ SeSetSecurityDescriptorInfoEx(
     }
 
     if (NT_SUCCESS(Status) && (Wanted & OWNER_SECURITY_INFORMATION) &&
-        ExGetPreviousMode() != KernelMode)
+        !(AutoInheritFlags & SEF_AVOID_PRIVILEGE_CHECK))
     {
         SECURITY_SUBJECT_CONTEXT Subject;
 
         SeCaptureSubjectContext(&Subject);
         SeLockSubjectContext(&Subject);
-        Status = SepCheckNewOwner((PTOKEN)SeQuerySubjectContextToken(&Subject),
-                                  Next.Owner,
-                                  AutoInheritFlags);
+        Status = SepCheckNewOwner(&Subject,
+                                  (PTOKEN)SeQuerySubjectContextToken(&Subject),
+                                  Next.Owner);
         SeUnlockSubjectContext(&Subject);
         SeReleaseSubjectContext(&Subject);
     }

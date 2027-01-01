@@ -12,6 +12,7 @@ extern void func_logfile(void);
 extern void func_logpolicy(void);
 extern void func_msgbox(void);
 extern void func_multisz(void);
+extern void func_packageshare(void);
 extern void func_protectedfile(void);
 extern void func_reboot(void);
 extern void func_shareddll(void);
@@ -32,6 +33,7 @@ const struct test winetest_testlist[] =
     { "logpolicy", func_logpolicy },
     { "msgbox", func_msgbox },
     { "multisz", func_multisz },
+    { "packageshare", func_packageshare },
     { "protectedfile", func_protectedfile },
     { "reboot", func_reboot },
     { "shareddll", func_shareddll },

@@ -8806,6 +8806,7 @@ DxgkCbNotifyCursorSupportChange(
     IN_CONST_PDXGKARGCB_NOTIFYCURSORSUPPORTCHANGE Args)
 {
     PDXGKRNL_ADAPTER Adapter;
+    KIRQL OldIrql;
 
     PAGED_CODE();
     DXGKRNL_TRACE("DxgkCbNotifyCursorSupportChange: pointer capabilities invalidated\n");
@@ -8821,7 +8822,10 @@ DxgkCbNotifyCursorSupportChange(
         return STATUS_INVALID_PARAMETER;
     }
 
+    KeAcquireSpinLock(&Adapter->PointerCapsLock, &OldIrql);
+    Adapter->PointerCapsChanges++;
     Adapter->PointerCapsQueried = FALSE;
+    KeReleaseSpinLock(&Adapter->PointerCapsLock, OldIrql);
     ExReleaseRundownProtection(&Adapter->ReverseCallbackRundownRef);
     /* FIXME: win32k is not told to re-query pointer capabilities; the next pointer request re-reads them */
     return STATUS_SUCCESS;
@@ -19366,6 +19370,7 @@ DxgkpAddDeviceRegistered(
     KeInitializeMutex(&Adapter->SwizzlingRangeLock, 0);
     KeInitializeSpinLock(&Adapter->CommittedMultisampleLock);
     KeInitializeSpinLock(&Adapter->AdvancedColorLock);
+    KeInitializeSpinLock(&Adapter->PointerCapsLock);
     KeInitializeMutex(&Adapter->CddPresentMutex, 0);
     KeInitializeSpinLock(&Adapter->SubmitDmaLock);
     KeInitializeSpinLock(&Adapter->DmaBufferCacheLock);
@@ -19523,9 +19528,23 @@ DxgkpAddDeviceRegistered(
     /* Call DxgkDdiAddDevice to obtain the miniport's device context. */
     Status = MpCtx->InitData.s.DxgkDdiAddDevice(PhysicalDeviceObject,
                                                &Adapter->MiniportDeviceContext);
+    if (NT_SUCCESS(Status) && !MpCtx->UseDodLayout && MpCtx->InitData.s.DxgkDdiLinkDevice != NULL)
+    {
+        LINKED_DEVICE LinkedDevice;
+
+        /* TODO: adapters that report a chain are still started as independent ones */
+        RtlZeroMemory(&LinkedDevice, sizeof(LinkedDevice));
+        Status = MpCtx->InitData.s.DxgkDdiLinkDevice(PhysicalDeviceObject, Adapter->MiniportDeviceContext, &LinkedDevice);
+        if (!NT_SUCCESS(Status))
+        {
+            MiniportDeviceContext = Adapter->MiniportDeviceContext;
+            Adapter->MiniportDeviceContext = NULL;
+            (VOID)DxgkpRemoveMiniportDevice(Adapter, MiniportDeviceContext);
+        }
+    }
     if (!NT_SUCCESS(Status))
     {
-        DXGKRNL_ERR("DxgkpAddDevice: DxgkDdiAddDevice failed 0x%08lX\n",
+        DXGKRNL_ERR("DxgkpAddDevice: DxgkDdiAddDevice or DxgkDdiLinkDevice failed 0x%08lX\n",
                     Status);
         (VOID)DxgkpCollectAdapterDiagnosticInfo(
                   Adapter,
