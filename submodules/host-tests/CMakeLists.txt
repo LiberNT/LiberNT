@@ -101,6 +101,8 @@ option(HOST_TEST_IEXPLORE "Build native web browser helper tests" ON)
 option(HOST_TEST_EXPLORER "Run native shell taskbar tests" ON)
 option(HOST_TEST_DISKMGMT "Build native Disk Management theme tests" ON)
 option(HOST_TEST_GDIPLUS "Build native GDI+ tests" ON)
+option(HOST_TEST_MFPLAT "Build native Media Foundation platform tests" ON)
+option(HOST_TEST_DXVA2 "Build native Direct3D 9 video acceleration tests" ON)
 option(HOST_TEST_CDD "Build native display driver tests" ON)
 option(HOST_TEST_NTFS "Run native NTFS metadata and paging tests" ON)
 option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
@@ -205,6 +207,14 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_GDIPLUS)
     add_subdirectory(gdiplus)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MFPLAT)
+    add_subdirectory(mfplat)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_DXVA2)
+    add_subdirectory(dxva2)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_SHELL32)
