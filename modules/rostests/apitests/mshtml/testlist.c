@@ -97,6 +97,7 @@ extern void func_HTMLDocumentInterfaces(void);
 extern void func_HTMLDocumentReentry(void);
 extern void func_WebBrowserEmbed(void);
 extern void func_StorageEvent(void);
+extern void func_StylesheetRelation(void);
 extern void func_TextareaInForm(void);
 extern void func_XMLHttpRequestSync(void);
 
@@ -198,6 +199,7 @@ const struct test winetest_testlist[] =
     { "HTMLDocumentReentry", func_HTMLDocumentReentry },
     { "WebBrowserEmbed", func_WebBrowserEmbed },
     { "StorageEvent", func_StorageEvent },
+    { "StylesheetRelation", func_StylesheetRelation },
     { "TextareaInForm", func_TextareaInForm },
     { "XMLHttpRequestSync", func_XMLHttpRequestSync },
     { 0, 0 }

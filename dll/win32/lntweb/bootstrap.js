@@ -5891,7 +5891,7 @@
         fire(document, "DOMContentLoaded");
         const base = document.querySelector("base[href]");
         for (const link of [...document.querySelectorAll("link[href]")]) {
-            if (/(^|\s)stylesheet(\s|$)/i.test(link.getAttribute("rel") || ""))
+            if (linksStyles(link))
                 N.stylesheet(link.getAttribute("href"), base ? base.getAttribute("href") : "");
         }
         g.__lntLoadFrames(() => (g.__lntWhenScriptsLoaded || (fn => fn()))(() => {
@@ -7760,8 +7760,12 @@
         } catch (e) {}
         return false;
     };
+    const linksStyles = el => {
+        const rel = String(rawAttribute(el, "rel") || "").toLowerCase(), words = rel.split(/[\t\n\f\r ]+/);
+        return documentMode(g.document) < 8 ? rel === "stylesheet" : words.includes("stylesheet") && !words.includes("alternate");
+    };
     const loadStylesheet = el => {
-        if (!/(^|\s)stylesheet(\s|$)/i.test(el.getAttribute("rel") || ""))
+        if (!linksStyles(el))
             return;
         const href = el.getAttribute("href");
         const url = href ? absoluteUrl(href) : "";
@@ -12126,7 +12130,7 @@
     };
     const activeSheets = d => [...d.querySelectorAll("style,link")].filter(el => {
         const media = rawAttribute(el, "media");
-        return (el.localName === "style" || /(^|\s)stylesheet(\s|$)/i.test(rawAttribute(el, "rel") || "")) && el.disabled !== true && (!media || mediaHolds(media));
+        return (el.localName === "style" || linksStyles(el)) && el.disabled !== true && (!media || mediaHolds(media));
     });
     /* [object CSSStyleSheet], measured on Windows 11 on 2026-12-13 */
     const sheetTag = Object.create(Object.prototype);
@@ -13131,6 +13135,8 @@
             if (!lntIds.has(el)) lntIds.set(el, String(nextId++));
             rendered.set(lntIds.get(el), el);
             rawSet(el, "data-lntid", lntIds.get(el));
+            if (el.localName === "link" && /stylesheet/i.test(rawGet(el, "rel") || ""))
+                stateAttr(el, "rel", linksStyles(el) ? "stylesheet" : "alternate");
             if (el.localName === "input") {
                 const type = (rawGet(el, "type") || "text").toLowerCase();
                 if (type === "checkbox" || type === "radio")
