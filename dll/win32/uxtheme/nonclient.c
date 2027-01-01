@@ -918,8 +918,7 @@ ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
     PWND_DATA pwndData;
     LONG ClientTop = wi->rcClient.top - wi->rcWindow.top;
     ULONG_PTR ExtendTop = 0;
-    BOOL OwnCaption = !(wi->dwExStyle & WS_EX_NOREDIRECTIONBITMAP) && !(wi->dwStyle & WS_MINIMIZE) &&
-                      ClientTop <= (LONG)wi->cyWindowBorders;
+    BOOL OwnCaption = !(wi->dwStyle & WS_MINIMIZE) && ClientTop <= (LONG)wi->cyWindowBorders;
     BOOL UseStyle = IsThemeActive();
 
     if (UseStyle && (!g_bThemeHooksActive || !UXTHEME_IsAppThemed() ||
