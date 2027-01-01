@@ -8240,16 +8240,18 @@ GetFontPenalty(const LOGFONTW *               LogFont,
 
 #undef GOT_PENALTY
 
-/* Faces that tie on penalty go to the face of the ANSI_VAR_FONT stock font */
+/* Faces that tie on penalty go to the face of the ANSI_VAR_FONT stock font, fixed-pitch faces to Courier New */
 static BOOL
 IntIsDefaultMappingFace(_In_ const LOGFONTW *LogFont, _In_ PFONTGDI FontGDI)
 {
     FT_Face Face = FontGDI->SharedFace->Face;
 
-    /* FIXME: only observed for requests that leave the weight to the mapper; a given weight lets the tie stand */
-    if (LogFont->lfWeight != FW_DONTCARE)
+    if (!Face->family_name)
         return FALSE;
-    return Face->family_name && _stricmp(Face->family_name, "MS Sans Serif") == 0;
+    /* FIXME: Windows 11 also prefers Arial and Times New Roman if the weight is given */
+    if (LogFont->lfWeight != FW_DONTCARE)
+        return _stricmp(Face->family_name, "Courier New") == 0;
+    return _stricmp(Face->family_name, "MS Sans Serif") == 0;
 }
 
 

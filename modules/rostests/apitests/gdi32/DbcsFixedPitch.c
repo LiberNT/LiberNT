@@ -96,6 +96,51 @@ static ULONG TestEnum(PCWSTR pszFace)
     return cFonts;
 }
 
+static void TestMissingFace(BYTE bCharSet, LONG lfWeight, BYTE bPitchAndFamily)
+{
+    HDC hdc = CreateCompatibleDC(NULL);
+    HFONT hFont = CreateFontW(16, 0, 0, 0, lfWeight, FALSE, FALSE, FALSE, bCharSet, OUT_DEFAULT_PRECIS,
+                              CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, bPitchAndFamily, L"No such font");
+    HGDIOBJ hOld = SelectObject(hdc, hFont);
+    WCHAR szFace[LF_FACESIZE] = L"";
+    TEXTMETRICW tm = { 0 };
+
+    winetest_push_context("charset %u weight %ld pitch and family 0x%x", bCharSet, lfWeight, bPitchAndFamily);
+    ok(GetTextFaceW(hdc, _countof(szFace), szFace) != 0, "GetTextFaceW failed\n");
+    ok(GetTextMetricsW(hdc, &tm), "GetTextMetricsW failed\n");
+    ok(!(tm.tmPitchAndFamily & TMPF_FIXED_PITCH), "pitch and family 0x%x\n", tm.tmPitchAndFamily);
+    ok_int(tm.tmCharSet, bCharSet);
+    if (bCharSet == ANSI_CHARSET)
+        ok_wstr(szFace, L"Courier New");
+    else
+        ok(wcscmp(szFace, L"Courier New") != 0, "got Courier New\n");
+    winetest_pop_context();
+
+    SelectObject(hdc, hOld);
+    DeleteObject(hFont);
+    DeleteDC(hdc);
+}
+
+static void TestConsolas(void)
+{
+    HDC hdc = CreateCompatibleDC(NULL);
+    HFONT hFont = CreateFontW(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET, OUT_DEFAULT_PRECIS,
+                              CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+    HGDIOBJ hOld = SelectObject(hdc, hFont);
+    BYTE ab[1024] = { 0 };
+    OUTLINETEXTMETRICW *potm = (OUTLINETEXTMETRICW *)ab;
+
+    ok(GetOutlineTextMetricsW(hdc, sizeof(ab), potm) != 0, "GetOutlineTextMetricsW failed\n");
+    ok(!(potm->otmTextMetrics.tmPitchAndFamily & TMPF_FIXED_PITCH), "pitch and family 0x%x\n",
+       potm->otmTextMetrics.tmPitchAndFamily);
+    ok(wcscmp((PCWSTR)(ab + (ULONG_PTR)potm->otmpFamilyName), L"Courier New") != 0, "got Courier New\n");
+    ok_long(GetWidth(hdc, L'i'), GetWidth(hdc, L'W'));
+
+    SelectObject(hdc, hOld);
+    DeleteObject(hFont);
+    DeleteDC(hdc);
+}
+
 START_TEST(DbcsFixedPitch)
 {
     static const PCWSTR s_faces[] = { L"MS Gothic", L"BIZ UDGothic" };
@@ -120,4 +165,12 @@ START_TEST(DbcsFixedPitch)
             TestSize(s_faces[i], s_sizes[k][0], s_sizes[k][1]);
     }
     TestAverage(L"Arial");
+    TestConsolas();
+    for (UINT i = 0; i < 2; i++)
+    {
+        BYTE bCharSet = i ? SHIFTJIS_CHARSET : ANSI_CHARSET;
+        TestMissingFace(bCharSet, FW_NORMAL, FIXED_PITCH);
+        TestMissingFace(bCharSet, FW_NORMAL, FIXED_PITCH | FF_MODERN);
+        TestMissingFace(bCharSet, FW_BOLD, FIXED_PITCH);
+    }
 }
