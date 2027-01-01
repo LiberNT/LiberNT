@@ -189,7 +189,12 @@ START_TEST(featurestate)
         ok(FALSE, "Cannot create the package and its source files\n");
         goto Cleanup;
     }
-    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+    Status = MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+    if (Status != ERROR_SUCCESS && Status != ERROR_UNKNOWN_PRODUCT)
+    {
+        ok(FALSE, "Cannot remove the product, error %u\n", Status);
+        goto Cleanup;
+    }
 
     Status = MsiInstallProductW(Package, L"ADDLOCAL=machine,user,file,both ADDSOURCE=source");
     ok(Status == ERROR_SUCCESS, "Cannot install the package, error %u\n", Status);
