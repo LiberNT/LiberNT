@@ -63,6 +63,7 @@ list(APPEND SOURCE
     GetFontResourceInfoW.c
     GetGlyphIndices.c
     GetGlyphOutline.c
+    GetGlyphOutlineContours.c
     GetObject.c
     GetRandomRgn.c
     GetPixel.c

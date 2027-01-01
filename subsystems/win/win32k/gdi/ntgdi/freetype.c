@@ -5175,6 +5175,12 @@ static unsigned int get_bezier_glyph_outline(FT_Outline *outline, unsigned int b
 
     for (contour = 0; contour < outline->n_contours; contour++)
     {
+        if (point == outline->contours[contour])
+        {
+            point++;
+            continue;
+        }
+
         pph_start = needed;
         pph = buf ? (TTPOLYGONHEADER *)(buf + needed) : NULL;
         first_pt = point;
