@@ -325,6 +325,17 @@ W32kClearQueueBits(
 }
 
 static
+ULONGLONG
+W32kTimerDue(
+    _In_ ULONG Rate)
+{
+    ULONGLONG Due = KeQueryInterruptTime();
+
+    Due = Due - Due % W32K_USER_TIMER_TICK + (ULONGLONG)Rate * 10000 + W32K_USER_TIMER_TICK - 1;
+    return Due - Due % W32K_USER_TIMER_TICK;
+}
+
+static
 BOOLEAN
 W32kTimerExpired(
     _In_ PW32K_QUEUE Queue,
@@ -359,7 +370,7 @@ W32kRefreshQueueBits(
         Queue->WakeBits &= ~QS_HOTKEY;
     if (IsListEmpty(&Queue->Sent) && IsListEmpty(&Queue->Results) && IsListEmpty(&Queue->WinEvents))
         Queue->WakeBits &= ~QS_SENDMESSAGE;
-    if (W32kTimerExpired(Queue, W32kGetTickCount64()))
+    if (W32kTimerExpired(Queue, KeQueryInterruptTime()))
     {
         if (!(Queue->WakeBits & QS_TIMER))
             Queue->ChangedBits |= QS_TIMER;
@@ -688,7 +699,8 @@ W32kNextTimerDelay(
 {
     PW32K_TIMER Timer;
     PLIST_ENTRY Entry;
-    ULONGLONG Now = W32kGetTickCount64();
+    ULONGLONG Performance;
+    ULONGLONG Now = KeQueryInterruptTimePrecise(&Performance);
     ULONGLONG Next = MAXULONGLONG;
 
     for (Entry = Queue->Timers.Flink; Entry != &Queue->Timers; Entry = Entry->Flink)
@@ -699,7 +711,7 @@ W32kNextTimerDelay(
     }
     if (Next == MAXULONGLONG)
         return -1;
-    return (Next <= Now) ? 0 : (LONGLONG)(Next - Now);
+    return (Next <= Now) ? 1 : (LONGLONG)(Next - Now);
 }
 
 /* Waits for the receiver to answer; any status but STATUS_SUCCESS means the message was given up and released */
@@ -2576,7 +2588,7 @@ W32kPeekTimer(
     _In_ PW32K_MESSAGE_FILTER Filter,
     _Out_ PMSG Message)
 {
-    ULONGLONG Now = W32kGetTickCount64();
+    ULONGLONG Now = KeQueryInterruptTime();
     PW32K_TIMER Timer;
     PLIST_ENTRY Entry;
 
@@ -2600,7 +2612,7 @@ W32kPeekTimer(
         if ((Filter->Flags & PM_REMOVE) ||
             (Timer->Message == WM_TIMER && W32kPostSeenTimer(Queue, Timer, Message)))
         {
-            Timer->Due = Now + Timer->Rate;
+            Timer->Due = W32kTimerDue(Timer->Rate);
             RemoveEntryList(Entry);
             InsertTailList(&Queue->Timers, Entry);
         }
@@ -2900,7 +2912,7 @@ W32kGetMessageLocked(
         Delay = W32kNextTimerDelay(Queue);
         if (Delay >= 0)
         {
-            Timeout.QuadPart = -Delay * 10000;
+            Timeout.QuadPart = -Delay;
             Status = W32kWaitQueue(Queue, W32kCompletionWaitObject(Queue), &Timeout);
         }
         else
@@ -3134,7 +3146,7 @@ NtUserWaitMessage(VOID)
         Idle = FALSE;
         Queue->ChangedMask = QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT;
         Delay = W32kNextTimerDelay(Queue);
-        Timeout.QuadPart = -Delay * 10000;
+        Timeout.QuadPart = -Delay;
         Status = W32kWaitQueue(Queue, W32kCompletionWaitObject(Queue), Delay >= 0 ? &Timeout : NULL);
         Queue->ChangedMask = 0;
         W32kClearThreadIdle(W32Thread);
@@ -3299,10 +3311,10 @@ NtUserMsgWaitForMultipleObjectsEx(
             LONGLONG Left = (LONGLONG)Deadline - (LONGLONG)W32kGetTickCount64();
             if (Left < 0)
                 Left = 0;
-            if (Delay < 0 || Left < Delay)
-                Delay = Left;
+            if (Delay < 0 || Left * 10000 < Delay)
+                Delay = Left * 10000;
         }
-        Timeout.QuadPart = -Delay * 10000;
+        Timeout.QuadPart = -Delay;
 
         Depth = W32kLeaveUserForCallout();
         Status = ObWaitForMultipleObjects(WaitCount, Handles, (Flags & MWMO_WAITALL) ? WaitAll : WaitAny, WrUserRequest,
@@ -3697,7 +3709,7 @@ W32kSetTimerLocked(
 
     Timer->Rate = min(max(Elapse, W32K_USER_TIMER_MINIMUM), W32K_USER_TIMER_MAXIMUM);
     Timer->Proc = Proc;
-    Timer->Due = W32kGetTickCount64() + Timer->Rate;
+    Timer->Due = W32kTimerDue(Timer->Rate);
     KeSetEvent(Queue->Event, IO_NO_INCREMENT, FALSE);
     return Id != 0 ? Id : 1;
 }
