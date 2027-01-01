@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include "jobstate.h"
 
 // Global Variables
 HKEY hPrintKey = NULL;
@@ -237,6 +238,7 @@ DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
     {
         case DLL_PROCESS_ATTACH:
             DisableThreadLibraryCalls(hinstDLL);
+            LntInitializeJobState();
             InitializeNotifications();
             return _InitializeLocalSpooler();
 
