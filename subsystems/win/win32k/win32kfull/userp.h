@@ -1346,6 +1346,7 @@ BOOLEAN W32kOwnsKeyboardInput(_In_ PW32K_THREAD W32Thread);
 VOID W32kForegroundBoostWindowGone(_In_ PW32K_WINDOW Window);
 ULONG W32kQueryProcessIntegrity(_In_ PEPROCESS Process);
 BOOLEAN W32kMenuDragHitTest(_In_ POINT Point, _Out_ HMENU *MenuHandle, _Out_ PUINT Position, _Out_ HWND *Owner, _Out_ PUINT Style);
+BOOLEAN W32kGuardsPassword(_In_ PW32K_WINDOW Window, _In_opt_ PW32K_PROCESS Caller);
 BOOLEAN W32kMessageFilterAllows(_In_opt_ PW32K_THREAD Sender, _In_ PW32K_WINDOW Window, _In_ UINT Message);
 BOOLEAN W32kIsLowerIntegrity(_In_ PW32K_THREAD W32Thread, _In_ PW32K_THREAD Other);
 BOOLEAN W32kThreadMessageFilterAllows(_In_opt_ PW32K_THREAD Sender, _In_ PW32K_THREAD Receiver, _In_ UINT Message);

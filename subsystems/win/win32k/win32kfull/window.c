@@ -1153,18 +1153,33 @@ W32kDefaultHeightMargin(
     return W32kGetSystemMetric(SM_CYSMICON) + 5;
 }
 
-/* The button of common controls version 6 has a class of its own under the same name */
+/* A control of common controls version 6 has a class of its own under the same name */
 static
 BOOLEAN
-W32kIsButtonClass(
-    _In_ PW32K_CLASS Class)
+W32kIsClassNamed(
+    _In_ PW32K_CLASS Class,
+    _In_ PCWSTR ClassName)
 {
-    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"Button");
+    UNICODE_STRING Name;
     RTL_ATOM Atom;
 
     ASSERT(W32kIsUserLocked());
     ASSERT(Class->NameAtom != 0);
+    RtlInitUnicodeString(&Name, ClassName);
     return NT_SUCCESS(W32kLookupClassAtom(&Name, &Atom)) && Class->NameAtom == Atom;
+}
+
+/* Another process neither reads a password nor makes its field show it */
+BOOLEAN
+W32kGuardsPassword(
+    _In_ PW32K_WINDOW Window,
+    _In_opt_ PW32K_PROCESS Caller)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    return (Window->Style & ES_PASSWORD) && Caller != NULL && Window->Thread != NULL &&
+           Window->Thread->Process != Caller && Window->Class != NULL && W32kIsClassNamed(Window->Class, L"Edit");
 }
 
 /* The default place and size are chosen in the view of the calling thread */
@@ -1699,7 +1714,7 @@ W32kCreateWindowLocked(
         Window->Id = (ULONG_PTR)Create->hMenu;
     else if (Create->hMenu != NULL)
         W32kAttachCreateMenu(Window, Create->hMenu);
-    Window->InputContext = !W32kIsButtonClass(Class) ? W32kDefaultInputContext(W32Thread) : NULL;
+    Window->InputContext = !W32kIsClassNamed(Class, L"Button") ? W32kDefaultInputContext(W32Thread) : NULL;
 
     if (ClientClass != NULL && IS_INTRESOURCE(ClientClass))
     {
@@ -2028,6 +2043,11 @@ W32kSetWindowLongLocked(
     {
         case GWL_STYLE:
         case GWL_EXSTYLE:
+            if (Offset == GWL_STYLE && !(Value & ES_PASSWORD) && W32kGuardsPassword(Window, W32kGetCurrentProcess()))
+            {
+                W32kSetLastError(ERROR_ACCESS_DENIED);
+                return 0;
+            }
             if (Offset == GWL_EXSTYLE && (((ULONG)Value ^ Window->ExStyle) & WS_EX_NOREDIRECTIONBITMAP))
             {
                 W32kSetLastError(ERROR_INVALID_PARAMETER);
