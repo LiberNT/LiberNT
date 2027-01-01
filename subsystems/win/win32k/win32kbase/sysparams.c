@@ -2373,6 +2373,7 @@ W32kSystemParametersLocked(
         case SPI_SETNONCLIENTMETRICS:
         {
             const NONCLIENTMETRICSW *Nc = &Buffer->NonClient;
+            LONG Border, Padded;
 
             if (!HasBuffer || (Nc->cbSize != sizeof(NONCLIENTMETRICSW) &&
                                Nc->cbSize != FIELD_OFFSET(NONCLIENTMETRICSW, iPaddedBorderWidth)))
@@ -2380,12 +2381,21 @@ W32kSystemParametersLocked(
                 W32kSetLastError(ERROR_INVALID_PARAMETER);
                 return FALSE;
             }
-            if (Nc->cbSize == sizeof(NONCLIENTMETRICSW) &&
-                !W32kSetPixels(W32kSpiPaddedBorderWidth, Nc->iPaddedBorderWidth, Dpi, Flags))
+            Border = max(Nc->iBorderWidth, W32K_MIN_BORDER);
+            Padded = (Nc->cbSize == sizeof(NONCLIENTMETRICSW)) ? Nc->iPaddedBorderWidth : 0;
+            if (W32kIsLegacyImage())
             {
-                return FALSE;
+                Border = (LONG)((ULONG)Border + (ULONG)Padded);
+                Padded = 0;
             }
-            return W32kSetPixels(W32kSpiBorder, Nc->iBorderWidth, Dpi, Flags) &&
+            else if (Nc->cbSize != sizeof(NONCLIENTMETRICSW))
+            {
+                /* The short structure has both in one width */
+                Padded = min(max(W32kPaddedBorderWidth(Dpi), 0), Border - W32K_MIN_BORDER);
+                Border -= Padded;
+            }
+            return W32kSetPixels(W32kSpiPaddedBorderWidth, Padded, Dpi, Flags) &&
+                   W32kSetPixels(W32kSpiBorder, Border, Dpi, Flags) &&
                    W32kSetPixels(W32kSpiScrollWidth, Nc->iScrollWidth, Dpi, Flags) &&
                    W32kSetPixels(W32kSpiScrollHeight, Nc->iScrollHeight, Dpi, Flags) &&
                    W32kSetPixels(W32kSpiCaptionWidth, Nc->iCaptionWidth, Dpi, Flags) &&

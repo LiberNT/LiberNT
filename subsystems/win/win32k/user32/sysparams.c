@@ -289,7 +289,8 @@ BOOL WINAPI RealSystemParametersInfoA( UINT uiAction, UINT uiParam,
         if (lpnmA && (lpnmA->cbSize == sizeof(NONCLIENTMETRICSA) ||
                       lpnmA->cbSize == FIELD_OFFSET(NONCLIENTMETRICSA, iPaddedBorderWidth)))
         {
-            tmp.cbSize = sizeof(NONCLIENTMETRICSW);
+            tmp.cbSize = (lpnmA->cbSize == sizeof(NONCLIENTMETRICSA)) ? sizeof(NONCLIENTMETRICSW)
+                                                                      : FIELD_OFFSET(NONCLIENTMETRICSW, iPaddedBorderWidth);
             SYSPARAMS_NonClientMetrics32ATo32W( lpnmA, &tmp );
             ret = RealSystemParametersInfoW( uiAction, uiParam, &tmp, fuWinIni );
         }
