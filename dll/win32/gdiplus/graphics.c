@@ -6849,6 +6849,16 @@ static int get_paragraph_end(const WCHAR *string, int index, int length)
     return index;
 }
 
+static BOOL needs_whole_text(const WCHAR *string, int length)
+{
+    int i;
+
+    for (i = 0; i < length; i++)
+        if (string[i] >= 0x800 && string[i] <= 0x8ff)
+            return TRUE;
+    return ScriptIsComplex(string, length, SIC_COMPLEX) == S_OK;
+}
+
 static int font_link_get_section_end(struct gdip_format_string_info *info, int index)
 {
     struct gdip_font_link_section *section;
@@ -7019,7 +7029,7 @@ GpStatus gdip_format_string(GpGraphics *graphics, HDC hdc,
     {
         j = get_paragraph_end(stringdup, i, length);
         for (fit = j; fit > i && (stringdup[fit - 1] == '\n' || stringdup[fit - 1] == '\r'); fit--);
-        if (ScriptIsComplex(stringdup + i, fit - i, SIC_COMPLEX) == S_OK)
+        if (needs_whole_text(stringdup + i, fit - i))
             complex_end = control_end = j;
         else if (fit < j)
             control_end = j;

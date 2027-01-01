@@ -11,6 +11,7 @@
 #include <gdiplus.h>
 
 #define LONG_LENGTH 16000
+#define MAX_LINES 100
 
 typedef BOOL (WINAPI *PGET_TEXT_EXTENT_EX_POINT)(HDC, LPCWSTR, INT, INT, LPINT, LPINT, LPSIZE);
 
@@ -116,6 +117,7 @@ static void TestWork(PWSTR Text, BOOL Counted)
         ok(Fitted == LONG_LENGTH, "Test %d: %d characters fitted\n", i, Fitted);
         if (!Counted)
             continue;
+        trace("Test %d: %d characters were measured\n", i, (INT)min(Measured, MAXLONG));
         ok(Measured >= LONG_LENGTH, "Test %d: only %d characters were measured\n", i, (INT)Measured);
         ok(Measured <= 4 * (LONGLONG)LONG_LENGTH, "Test %d: %d characters were measured for a text of %d\n",
            i, (INT)min(Measured, MAXLONG), LONG_LENGTH);
@@ -150,20 +152,45 @@ static void TestLineLength(PWSTR Text)
     }
 }
 
+static BOOL GetBreaks(PCWSTR Text, INT Length, REAL Width, INT *Breaks, INT *Count)
+{
+    RectF Layout = { 0.0f, 0.0f, Width, 0.0f }, Bounds;
+    INT i, Lines;
+    GpStatus Status;
+    REAL Height;
+
+    Status = GdipMeasureString(Graphics, Text, Length, Font, &Layout, Format, &Bounds, NULL, Count);
+    ok(Status == Ok && *Count > 0 && *Count <= MAX_LINES, "%d characters: status %d, %d lines\n",
+       Length, Status, *Count);
+    if (Status != Ok || *Count <= 0 || *Count > MAX_LINES)
+        return FALSE;
+
+    Height = Bounds.Height / *Count;
+    for (i = 0; i < *Count; i++)
+    {
+        Layout.Height = Height * (i + 1.5f);
+        Status = GdipMeasureString(Graphics, Text, Length, Font, &Layout, Format, &Bounds, &Breaks[i], &Lines);
+        ok(Status == Ok && Lines == i + 1, "Line %d of %d: status %d, %d lines\n", i, *Count, Status, Lines);
+        if (Status != Ok || Lines != i + 1)
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static void TestParagraphs(PWSTR Text)
 {
     static const PCWSTR Words[] = { L"abcdef ", L"\x00e9t\x00e9 \x00e0 ", L"\xd83d\xde00", L"\x4e2d\x6587" };
     static const REAL Widths[] = { 600.0f, 100000.0f };
-    INT i, j, k, Length, Start, Size, Fitted, Lines, AllFitted, AllLines;
+    INT i, j, k, Length, Start, Size, Newline, Lines, AllLines, Breaks[MAX_LINES], Expected[MAX_LINES], Ends[MAX_LINES];
     BOOL Success;
 
     for (i = 0; i < ARRAYSIZE(Words); i++)
     {
         for (j = 0; j < ARRAYSIZE(Widths); j++)
         {
-            Length = AllFitted = AllLines = 0;
+            Length = AllLines = 0;
             Success = TRUE;
-            for (Size = 127; Size <= 130; Size++)
+            for (Size = 127; Size <= 130 && Success; Size++)
             {
                 Start = Length;
                 Text[Length++] = L'x';
@@ -171,23 +198,172 @@ static void TestParagraphs(PWSTR Text)
                     Text[Length++] = Words[i][k % lstrlenW(Words[i])];
                 if (IS_HIGH_SURROGATE(Text[Length - 1]))
                     Length--;
-                Success &= Measure(Text + Start, Length - Start, Widths[j], &Fitted, &Lines);
-                AllFitted += Fitted;
-                AllLines += Lines;
+                Success = GetBreaks(Text + Start, Length - Start, Widths[j], Breaks, &Lines);
+                ok(AllLines + Lines <= MAX_LINES, "%d lines are too many\n", AllLines + Lines);
+                if (!Success || AllLines + Lines > MAX_LINES)
+                {
+                    Success = FALSE;
+                    break;
+                }
+                Newline = Length;
                 if (Size < 130)
                 {
                     if (Size & 1)
-                        Text[Length++] = L'\r', AllFitted++;
-                    Text[Length++] = L'\n', AllFitted++;
+                        Text[Length++] = L'\r';
+                    Text[Length++] = L'\n';
+                }
+                for (k = 0; k < Lines; k++)
+                {
+                    Expected[AllLines] = Start + Breaks[k];
+                    Ends[AllLines++] = Start + Breaks[k] + (k == Lines - 1 ? Length - Newline : 0);
                 }
             }
-            if (!Measure(Text, Length, Widths[j], &Fitted, &Lines) || !Success)
+            if (!Success || !GetBreaks(Text, Length, Widths[j], Breaks, &Lines))
                 continue;
-            ok(Fitted == AllFitted && Lines == AllLines,
-               "Text %d, width %d: %d characters on %d lines, its paragraphs have %d on %d\n",
-               i, (INT)Widths[j], Fitted, Lines, AllFitted, AllLines);
+            ok(Lines == AllLines, "Text %d, width %d: %d lines, its paragraphs have %d\n",
+               i, (INT)Widths[j], Lines, AllLines);
+            for (k = 0; k < min(Lines, AllLines); k++)
+                ok(Breaks[k] >= Expected[k] && Breaks[k] <= Ends[k],
+                   "Text %d, width %d: line %d ends at %d, in its paragraph at %d to %d\n",
+                   i, (INT)Widths[j], k, Breaks[k], Expected[k], Ends[k]);
         }
     }
+}
+
+static BOOL GetFirstBreak(PCWSTR Text, INT Length, REAL Width, INT *Fitted, RectF Edges[2])
+{
+    RectF Layout = { 0.0f, 0.0f, Width, 0.0f }, Bounds;
+    GpRegion *Regions[2] = { NULL, NULL };
+    CharacterRange Ranges[2];
+    GpStatus Status;
+    INT i, Lines;
+
+    Status = GdipMeasureString(Graphics, L"x", 1, Font, &Layout, Format, &Bounds, NULL, NULL);
+    ok(Status == Ok, "Measuring the line height returned %d\n", Status);
+    if (Status != Ok)
+        return FALSE;
+    Layout.Height = Bounds.Height * 1.5f;
+    Status = GdipMeasureString(Graphics, Text, Length, Font, &Layout, Format, &Bounds, Fitted, &Lines);
+    ok(Status == Ok && Lines == 1 && *Fitted > 0 && *Fitted < Length,
+       "One line of %d: status %d, %d fitted on %d lines\n", (INT)Width, Status, *Fitted, Lines);
+    if (Status != Ok || Lines != 1 || *Fitted <= 0 || *Fitted >= Length)
+        return FALSE;
+
+    Ranges[0].First = *Fitted - 1;
+    Ranges[1].First = *Fitted;
+    while (Ranges[0].First > 0 && Text[Ranges[0].First] <= L' ')
+        Ranges[0].First--;
+    while (Ranges[1].First < Length - 1 && Text[Ranges[1].First] <= L' ')
+        Ranges[1].First++;
+    Ranges[0].Length = Ranges[1].Length = 1;
+
+    for (i = 0; i < 2; i++)
+    {
+        Status = GdipCreateRegion(&Regions[i]);
+        ok(Status == Ok, "GdipCreateRegion returned %d\n", Status);
+        if (Status != Ok)
+            goto Exit;
+    }
+    Status = GdipSetStringFormatMeasurableCharacterRanges(Format, 2, Ranges);
+    ok(Status == Ok, "Setting the character ranges returned %d\n", Status);
+    if (Status != Ok)
+        goto Exit;
+    Layout.Height = 10000.0f;
+    Status = GdipMeasureCharacterRanges(Graphics, Text, Length, Font, &Layout, Format, 2, Regions);
+    ok(Status == Ok, "GdipMeasureCharacterRanges returned %d\n", Status);
+    for (i = 0; i < 2 && Status == Ok; i++)
+    {
+        Status = GdipGetRegionBounds(Regions[i], Graphics, &Edges[i]);
+        ok(Status == Ok, "GdipGetRegionBounds returned %d\n", Status);
+    }
+
+Exit:
+    for (i = 0; i < 2; i++)
+        if (Regions[i])
+            GdipDeleteRegion(Regions[i]);
+    return Status == Ok;
+}
+
+static void TestBrackets(PWSTR Text)
+{
+    static const PCWSTR Fonts[] = { L"Cascadia Code", L"Segoe UI" };
+    static const struct
+    {
+        PCWSTR Name;
+        PCWSTR Start;
+    } Tests[] =
+    {
+        { L"different lines", L"\x08a0 (\x08a1\x00e9 (ab cd) ef\n\x08a2) gh ij kl" },
+        { L"the same line", L"\x08a0 (\x08a1) \x00e9 (ab cd) ef\n\x08a2 gh ij kl" },
+    };
+    static const WCHAR Filler[] = L" mnop qrst";
+    INT i, j, Width, Length, Fitted, FarFitted;
+    GpFontFamily *Family = NULL;
+    GpStringFormat *OldFormat = Format, *NewFormat;
+    GpFont *OldFont = Font, *NewFont;
+    RectF Edges[2], FarEdges[2];
+    GpStatus Status;
+
+    for (i = 0; i < ARRAYSIZE(Fonts); i++)
+        if (GdipCreateFontFamilyFromName(Fonts[i], NULL, &Family) == Ok)
+            break;
+    ok(i < ARRAYSIZE(Fonts), "No font has the characters\n");
+    if (i == ARRAYSIZE(Fonts))
+        return;
+    Status = GdipCreateFont(Family, 16.0f, FontStyleRegular, UnitPixel, &NewFont);
+    ok(Status == Ok, "GdipCreateFont returned %d\n", Status);
+    if (Status != Ok)
+    {
+        GdipDeleteFontFamily(Family);
+        return;
+    }
+    Status = GdipCloneStringFormat(OldFormat, &NewFormat);
+    ok(Status == Ok, "GdipCloneStringFormat returned %d\n", Status);
+    if (Status != Ok)
+    {
+        GdipDeleteFont(NewFont);
+        GdipDeleteFontFamily(Family);
+        return;
+    }
+    Font = NewFont;
+    Format = NewFormat;
+    trace("The brackets use %S\n", Fonts[i]);
+
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        lstrcpyW(Text, Tests[i].Start);
+        for (Length = lstrlenW(Text), j = 0; Length < 160; j++)
+            Text[Length++] = Filler[j % (ARRAYSIZE(Filler) - 1)];
+        Text[Length] = L' ';
+        Text[Length + 1] = L'\x05d0';
+
+        for (Width = 20; Width <= 140; Width += 10)
+        {
+            if (!GetFirstBreak(Text, Length, (REAL)Width, &Fitted, Edges) ||
+                !GetFirstBreak(Text, Length + 2, (REAL)Width, &FarFitted, FarEdges))
+                continue;
+            trace("Brackets on %S, width %d: %d fit, %.2f to %.2f at %.2f, then %.2f to %.2f at %.2f\n",
+                  Tests[i].Name, Width, Fitted, Edges[0].X, Edges[0].X + Edges[0].Width, Edges[0].Y,
+                  Edges[1].X, Edges[1].X + Edges[1].Width, Edges[1].Y);
+            ok(Edges[0].Width > 0.0f && Edges[1].Width > 0.0f && Edges[1].Y > Edges[0].Y,
+               "Brackets on %S, width %d: no letter on each side of the break\n", Tests[i].Name, Width);
+            ok(Fitted == FarFitted, "Brackets on %S, width %d: %d fit, %d with a letter after the text\n",
+               Tests[i].Name, Width, Fitted, FarFitted);
+            for (j = 0; j < 2; j++)
+                ok(Edges[j].X == FarEdges[j].X && Edges[j].Y == FarEdges[j].Y &&
+                   Edges[j].Width == FarEdges[j].Width && Edges[j].Height == FarEdges[j].Height,
+                   "Brackets on %S, width %d: the letter %s the break is at %.2f, %.2f and %.2f wide, "
+                   "with a letter after the text at %.2f, %.2f and %.2f wide\n",
+                   Tests[i].Name, Width, j ? "after" : "before", Edges[j].X, Edges[j].Y,
+                   Edges[j].Width, FarEdges[j].X, FarEdges[j].Y, FarEdges[j].Width);
+        }
+    }
+
+    Font = OldFont;
+    Format = OldFormat;
+    GdipDeleteStringFormat(NewFormat);
+    GdipDeleteFont(NewFont);
+    GdipDeleteFontFamily(Family);
 }
 
 static BOOL CreateObjects(HDC Dc, GpFontFamily **Family)
@@ -258,6 +434,7 @@ START_TEST(LongText)
     {
         TestLineLength(Text);
         TestParagraphs(Text);
+        TestBrackets(Text);
         TestCountedWork(Text);
     }
 
