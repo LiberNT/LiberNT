@@ -12,7 +12,7 @@
 #include <msiquery.h>
 #include <strsafe.h>
 
-#define PRODUCT_CODE L"{B16E0C94-83D7-4A2F-A5E8-4F7D92C3601B}"
+#define LONGEST_NAME 40
 
 static const PCWSTR Tables[] =
 {
@@ -21,7 +21,7 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductVersion', '1.0.0')",
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductLanguage', '1033')",
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('Manufacturer', 'LiberNT')",
-    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '{B16E0C94-83D7-4A2F-A5E8-4F7D92C3601B}')",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '%ls00}')",
     L"CREATE TABLE `Directory` (`Directory` CHAR(72) NOT NULL, `Directory_Parent` CHAR(72), `DefaultDir` CHAR(255) NOT NULL LOCALIZABLE PRIMARY KEY `Directory`)",
     L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('TARGETDIR', '', 'SourceDir')",
     L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('PARENTDIR', 'TARGETDIR', 'parent:.')",
@@ -43,10 +43,10 @@ static const PCWSTR Tables[] =
     L"CREATE TABLE `Feature` (`Feature` CHAR(38) NOT NULL, `Feature_Parent` CHAR(38), `Title` CHAR(64), `Description` CHAR(255), `Display` SHORT, `Level` SHORT NOT NULL, `Directory_` CHAR(72), `Attributes` SHORT NOT NULL PRIMARY KEY `Feature`)",
     L"INSERT INTO `Feature` (`Feature`, `Feature_Parent`, `Title`, `Description`, `Display`, `Level`, `Directory_`, `Attributes`) VALUES ('main', '', '', '', 0, 1, '', 0)",
     L"CREATE TABLE `Component` (`Component` CHAR(72) NOT NULL, `ComponentId` CHAR(38), `Directory_` CHAR(72) NOT NULL, `Attributes` SHORT NOT NULL, `Condition` CHAR(255), `KeyPath` CHAR(72) PRIMARY KEY `Component`)",
-    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('file', '{61D8A3F5-27B9-4E0C-9C14-D5B8E07A2F01}', 'FILEDIR', 0, '', 'file.txt')",
-    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('old', '{61D8A3F5-27B9-4E0C-9C14-D5B8E07A2F02}', 'OLDFILEDIR', 0, '', 'old.txt')",
-    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('sub', '{61D8A3F5-27B9-4E0C-9C14-D5B8E07A2F03}', 'SUBDIR', 0, '', 'sub.txt')",
-    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('move', '{61D8A3F5-27B9-4E0C-9C14-D5B8E07A2F04}', 'MOVEDIR', 0, '', 'move.txt')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('file', '%ls01}', 'FILEDIR', 0, '', 'file.txt')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('old', '%ls02}', 'OLDFILEDIR', 0, '', 'old.txt')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('sub', '%ls03}', 'SUBDIR', 0, '', 'sub.txt')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('move', '%ls04}', 'MOVEDIR', 0, '', 'move.txt')",
     L"CREATE TABLE `FeatureComponents` (`Feature_` CHAR(38) NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Feature_`, `Component_`)",
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'file')",
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'old')",
@@ -92,15 +92,64 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallFinalize', 700)",
 };
 
-static WCHAR Root[MAX_PATH];
+static WCHAR RunId[39], ProductCode[39], Root[MAX_PATH];
 
 static BOOL
-Query(MSIHANDLE Database, PCWSTR Text)
+CreateIdentifiers(void)
 {
-    MSIHANDLE View;
-    UINT Error = MsiDatabaseOpenViewW(Database, Text, &View);
+    GUID Guid;
+    BOOL Result;
 
-    if (Error)
+    Result = SUCCEEDED(CoCreateGuid(&Guid)) && StringFromGUID2(&Guid, RunId, _countof(RunId));
+    ok(Result, "Cannot create the identifiers\n");
+    if (!Result)
+        return FALSE;
+    RunId[35] = UNICODE_NULL;
+    Result = SUCCEEDED(StringCchPrintfW(ProductCode, _countof(ProductCode), L"%ls00}", RunId)) &&
+             MsiQueryProductStateW(ProductCode) == INSTALLSTATE_UNKNOWN;
+    ok(Result, "The product is already there\n");
+    return Result;
+}
+
+static BOOL
+CreateRoot(void)
+{
+    DWORD Length = GetTempPathW(_countof(Root), Root);
+    BOOL Result;
+
+    Result = Length && Length < _countof(Root) - LONGEST_NAME &&
+             SUCCEEDED(StringCchPrintfW(Root + Length, _countof(Root) - LONGEST_NAME - Length, L"msi_createdfolder%ls\\", RunId + 1)) &&
+             CreateDirectoryW(Root, NULL);
+    ok(Result, "Cannot create the root folder: %lu\n", GetLastError());
+    return Result;
+}
+
+static UINT
+RunInstaller(PCWSTR Package, PCWSTR CommandLine)
+{
+    UINT Error = ERROR_SUCCESS, i;
+
+    for (i = 0; i < 120; i++)
+    {
+        if (Package)
+            Error = MsiInstallProductW(Package, CommandLine);
+        else
+            Error = MsiConfigureProductExW(ProductCode, 0, INSTALLSTATE_ABSENT, CommandLine);
+        if (Error != ERROR_INSTALL_ALREADY_RUNNING)
+            break;
+        Sleep(500);
+    }
+    return Error;
+}
+
+static BOOL
+Query(MSIHANDLE Database, PCWSTR Format, PCWSTR Argument)
+{
+    WCHAR Text[600];
+    MSIHANDLE View;
+    UINT Error;
+
+    if (FAILED(StringCchPrintfW(Text, _countof(Text), Format, Argument)) || MsiDatabaseOpenViewW(Database, Text, &View))
         return FALSE;
     Error = MsiViewExecute(View, 0);
     MsiViewClose(View);
@@ -113,19 +162,19 @@ CreatePackage(PCWSTR Package)
 {
     MSIHANDLE Database, Summary;
     BOOL Result = TRUE;
-    WCHAR Text[MAX_PATH + 100];
+    WCHAR PackageCode[39];
     UINT i;
 
     if (MsiOpenDatabaseW(Package, (LPCWSTR)MSIDBOPEN_CREATE, &Database))
         return FALSE;
     for (i = 0; Result && i < _countof(Tables); i++)
-        Result = Query(Database, Tables[i]);
-    StringCchPrintfW(Text, _countof(Text), L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('TARGETDIR', '%ls')", Root);
-    Result = Result && Query(Database, Text);
+        Result = Query(Database, Tables[i], RunId);
+    Result = Result && Query(Database, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('TARGETDIR', '%ls')", Root);
+    Result = Result && SUCCEEDED(StringCchPrintfW(PackageCode, _countof(PackageCode), L"%lsFF}", RunId));
     if (Result && !MsiGetSummaryInformationW(Database, NULL, 4, &Summary))
     {
         Result = !MsiSummaryInfoSetPropertyW(Summary, PID_TEMPLATE, VT_LPSTR, 0, NULL, L"Intel;1033") &&
-                 !MsiSummaryInfoSetPropertyW(Summary, PID_REVNUMBER, VT_LPSTR, 0, NULL, L"{2F5C71D8-B04E-4963-8A7F-E19D36C4B052}") &&
+                 !MsiSummaryInfoSetPropertyW(Summary, PID_REVNUMBER, VT_LPSTR, 0, NULL, PackageCode) &&
                  !MsiSummaryInfoSetPropertyW(Summary, PID_PAGECOUNT, VT_I4, 200, NULL, NULL) &&
                  !MsiSummaryInfoSetPropertyW(Summary, PID_WORDCOUNT, VT_I4, 8, NULL, NULL) && !MsiSummaryInfoPersist(Summary);
         MsiCloseHandle(Summary);
@@ -157,11 +206,12 @@ CreateFolder(PCWSTR Name)
 static BOOL
 RemoveProduct(void)
 {
-    UINT Error = MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+    UINT Error = RunInstaller(NULL, NULL);
 
     ok(Error == ERROR_SUCCESS || Error == ERROR_UNKNOWN_PRODUCT, "Cannot remove the product: %u\n", Error);
     return Error == ERROR_SUCCESS || Error == ERROR_UNKNOWN_PRODUCT;
 }
+
 
 static BOOL
 CreateOldFolders(void)
@@ -232,14 +282,14 @@ TestFolders(PCWSTR Package)
     if (!RemoveProduct() || !CreateOldFolders())
         return;
 
-    ok_int(MsiInstallProductW(Package, L"FAIL=1"), ERROR_INSTALL_FAILURE);
+    ok_int(RunInstaller(Package, L"FAIL=1"), ERROR_INSTALL_FAILURE);
     CheckOldFolders("failed");
     CheckExists("failed", L"parent", FALSE);
     CheckExists("failed", L"outer", FALSE);
 
     if (!CreateOldFolders())
         return;
-    ok_int(MsiInstallProductW(Package, NULL), ERROR_SUCCESS);
+    ok_int(RunInstaller(Package, NULL), ERROR_SUCCESS);
     for (i = 0; i < 6; i++)
         CheckExists("installed", Files[i], TRUE);
     CheckExists("installed", L"outer\\empty", TRUE);
@@ -248,7 +298,7 @@ TestFolders(PCWSTR Package)
     CheckRecord("installed", L"outer\\", L"1");
     CheckRecord("installed", L"old\\empty\\", L"none");
 
-    ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
+    ok_int(RunInstaller(NULL, NULL), ERROR_SUCCESS);
     CheckOldFolders("uninstalled");
     CheckExists("uninstalled", L"parent\\middle", FALSE);
     CheckExists("uninstalled", L"parent\\copy", FALSE);
@@ -266,18 +316,14 @@ START_TEST(createdfolder)
     static const PCWSTR Folders[] =
     {
         L"parent\\middle\\file", L"parent\\middle", L"parent\\copy", L"parent\\link", L"parent\\move", L"parent", L"outer\\empty", L"outer",
-        L"old\\file", L"old\\empty", L"old", L"shared\\sub", L"shared", L""
+        L"old\\file", L"old\\empty", L"old", L"shared\\sub", L"shared"
     };
     WCHAR Package[MAX_PATH];
     INSTALLUILEVEL Level;
     BOOL Ready;
     UINT i;
 
-    GetTempPathW(_countof(Root), Root);
-    StringCchCatW(Root, _countof(Root), L"msi_createdfolder\\");
-    Ready = CreateFolder(L"");
-    ok(Ready, "Cannot create the root folder: %lu\n", GetLastError());
-    if (!Ready)
+    if (!CreateIdentifiers() || !CreateRoot())
         return;
     StringCchCopyW(Package, _countof(Package), InRoot(L"package.msi"));
     Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
@@ -285,11 +331,15 @@ START_TEST(createdfolder)
             CreateSourceFile(L"sub.txt") && CreateSourceFile(L"move.txt");
     ok(Ready, "Cannot create the package and its files\n");
     if (Ready)
+    {
         TestFolders(Package);
+        RemoveProduct();
+    }
 
     MsiSetInternalUI(Level, NULL);
     for (i = 0; i < _countof(Files); i++)
         DeleteFileW(InRoot(Files[i]));
     for (i = 0; i < _countof(Folders); i++)
         RemoveDirectoryW(InRoot(Folders[i]));
+    ok(RemoveDirectoryW(Root), "Cannot remove the root folder: %lu\n", GetLastError());
 }
