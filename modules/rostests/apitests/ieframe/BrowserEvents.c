@@ -443,27 +443,87 @@ SiteQueryInterface(REFIID Iid, void **Object)
 }
 
 static VOID
-WaitForPage(const WCHAR *Page)
+EmptyQueue(VOID)
 {
-    DWORD Start = GetTickCount(), Done = 0;
-    INT i;
     MSG Msg;
 
-    while (GetTickCount() - Start < 15000 && (!Done || GetTickCount() - Done < 500))
+    while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
     {
-        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-        {
-            TranslateMessage(&Msg);
-            DispatchMessageW(&Msg);
-        }
-        for (i = 0; !Done && i < s_EventCount; i++)
-        {
-            if (s_Events[i].Id == DISPID_DOCUMENTCOMPLETE && !wcscmp(s_Events[i].Page, Page))
-                Done = GetTickCount();
-        }
-        Sleep(5);
+        TranslateMessage(&Msg);
+        DispatchMessageW(&Msg);
     }
-    ok(Done != 0, "%ls did not complete\n", Page);
+}
+
+static BOOL
+NextMessage(VOID)
+{
+    MSG Msg;
+
+    if (GetMessageW(&Msg, NULL, 0, 0) <= 0)
+        return FALSE;
+    TranslateMessage(&Msg);
+    DispatchMessageW(&Msg);
+    return TRUE;
+}
+
+static BOOL
+IsComplete(const WCHAR *Page)
+{
+    INT i;
+
+    for (i = 0; i < s_EventCount; i++)
+    {
+        if (s_Events[i].Id == DISPID_DOCUMENTCOMPLETE && !wcscmp(s_Events[i].Page, Page))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static VOID
+WaitForPage(const WCHAR *Page)
+{
+    while (!IsComplete(Page) && NextMessage())
+        ;
+    EmptyQueue();
+    ok(IsComplete(Page), "%ls did not complete\n", Page);
+}
+
+static BSTR
+PageTitle(IWebBrowser2 *Browser)
+{
+    IHTMLDocument2 *Document = NULL;
+    IDispatch *Dispatch = NULL;
+    BSTR Title = NULL;
+
+    IWebBrowser2_get_Document(Browser, &Dispatch);
+    if (Dispatch)
+    {
+        IDispatch_QueryInterface(Dispatch, &IID_IHTMLDocument2, (void **)&Document);
+        IDispatch_Release(Dispatch);
+    }
+    if (Document)
+    {
+        IHTMLDocument2_get_title(Document, &Title);
+        IHTMLDocument2_Release(Document);
+    }
+    return Title;
+}
+
+/* The title, once it is one of the two */
+static BSTR
+WaitForTitle(IWebBrowser2 *Browser, const WCHAR *First, const WCHAR *Second)
+{
+    BSTR Title = PageTitle(Browser);
+
+    while (!Title || (wcscmp(Title, First) && wcscmp(Title, Second)))
+    {
+        SysFreeString(Title);
+        if (!NextMessage())
+            return NULL;
+        Title = PageTitle(Browser);
+    }
+    EmptyQueue();
+    return Title;
 }
 
 static VOID
@@ -565,7 +625,7 @@ START_TEST(FrameEvents)
     GetTempPathA(MAX_PATH - 16, s_Folder);
     strcat(s_Folder, "FrameEvents");
     CreateDirectoryA(s_Folder, NULL);
-    SavePage("main.htm", "<html><head><title>main</title></head><body><iframe id=i1 name=one src=f1.htm></iframe>"
+    SavePage("main.htm", "<html><head><title>main</title><script>var loads=0;</script></head><body><iframe id=i1 name=one src=f1.htm onload=\"document.title='frame '+(++loads)\"></iframe>"
                          "<iframe id=i2 src=f2.htm></iframe></body></html>");
     SavePage("f1.htm", "<html><head><title>title of f1</title></head><body>1</body></html>");
     SavePage("f2.htm", "<html><head><title>title of f2</title></head><body>2</body></html>");
@@ -623,7 +683,7 @@ START_TEST(FrameEvents)
         ok_hex(IHTMLFrameBase_put_src(Frame, Text), S_OK);
         SysFreeString(Text);
         IHTMLFrameBase_Release(Frame);
-        WaitForPage(L"f3.htm");
+        SysFreeString(WaitForTitle(s_Top, L"frame 2", L"frame 2"));
         ok_int(CheckPage(L"f3.htm", L"one"), First);
         ok(s_EventCount == 3, "%d events\n", s_EventCount);
     }
@@ -664,35 +724,18 @@ START_TEST(FrameEvents)
 }
 
 static VOID
-Pump(DWORD Time)
-{
-    DWORD Start = GetTickCount();
-    MSG Msg;
-
-    while (GetTickCount() - Start < Time)
-    {
-        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-        {
-            TranslateMessage(&Msg);
-            DispatchMessageW(&Msg);
-        }
-        Sleep(10);
-    }
-}
-
-static VOID
 TestAddress(IWebBrowser2 *Browser, const CHAR *Body, const CHAR *Run, const WCHAR *Address, BOOL FromTop, BOOL Cancel)
 {
     static CHAR Page[2048];
-    IHTMLDocument2 *Document;
-    IDispatch *Dispatch;
-    BSTR Title = NULL, Place = NULL;
-    DWORD Start;
-    MSG Msg;
-    INT i;
+    static INT Number;
+    WCHAR After[32], Failed[32];
+    BSTR Title, Place = NULL;
 
-    sprintf(Page, "<html><head><title>loading</title></head><body onload=\"setTimeout(function(){try{run();document.title='after';}"
-                  "catch(e){document.title='failed';}},50)\">%s<script>function run(){%s}</script></body></html>", Body, Run);
+    Number++;
+    swprintf(After, ARRAYSIZE(After), L"after %d", Number);
+    swprintf(Failed, ARRAYSIZE(Failed), L"failed %d", Number);
+    sprintf(Page, "<html><head><title>loading</title></head><body onload=\"setTimeout(function(){try{run();document.title='after %d';}"
+                  "catch(e){document.title='failed %d';}},0)\">%s<script>function run(){%s}</script></body></html>", Number, Number, Body, Run);
     SavePage("page.htm", Page);
     s_Cancel = Cancel;
     s_AddressCount = 0;
@@ -700,38 +743,10 @@ TestAddress(IWebBrowser2 *Browser, const CHAR *Body, const CHAR *Run, const WCHA
     s_Address[0] = UNICODE_NULL;
     Navigate("page.htm");
     s_AddressCount = 0;
-    Start = GetTickCount();
-    for (i = 0; i < 200 && GetTickCount() - Start < 8000; i++)
-    {
-        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
-        {
-            TranslateMessage(&Msg);
-            DispatchMessageW(&Msg);
-        }
-        if (Title && (!wcscmp(Title, L"after") || !wcscmp(Title, L"failed")) && i < 170)
-            i = 170;
-        Sleep(10);
-        SysFreeString(Title);
-        Title = NULL;
-        Dispatch = NULL;
-        Document = NULL;
-        IWebBrowser2_get_Document(Browser, &Dispatch);
-        if (Dispatch)
-        {
-            IDispatch_QueryInterface(Dispatch, &IID_IHTMLDocument2, (void **)&Document);
-            IDispatch_Release(Dispatch);
-        }
-        if (Document)
-        {
-            IHTMLDocument2_get_title(Document, &Title);
-            IHTMLDocument2_Release(Document);
-        }
-        if (i < 170)
-            i = 0;
-    }
+    Title = WaitForTitle(Browser, After, Failed);
     ok(s_AddressCount == 1 && !wcscmp(s_Address, Address) && s_FromTop == FromTop,
        "%s, cancel %d: %d events, the last for %ls from the %s\n", Run, Cancel, s_AddressCount, s_Address, s_FromTop ? "page" : "frame");
-    ok(Title && !wcscmp(Title, L"after"), "%s, cancel %d: title %ls\n", Run, Cancel, Title ? Title : L"(null)");
+    ok(Title && !wcscmp(Title, After), "%s, cancel %d: title %ls\n", Run, Cancel, Title ? Title : L"(null)");
     IWebBrowser2_get_LocationURL(Browser, &Place);
     ok(Place && !wcscmp(FileOf(Place), L"page.htm"), "%s, cancel %d: the browser is at %ls\n", Run, Cancel, Place ? Place : L"(null)");
     ok(s_Status == (Cancel ? 0 : INET_E_UNKNOWN_PROTOCOL), "%s, cancel %d: status %08lx\n", Run, Cancel, s_Status);
@@ -756,7 +771,7 @@ TestHostNavigation(IWebBrowser2 *Browser, BOOL Cancel)
     V_BSTR(&Url) = SysAllocString(L"foo://Host");
     hr = IWebBrowser2_Navigate2(Browser, &Url, &Empty, &Empty, &Empty, &Empty);
     VariantClear(&Url);
-    Pump(1500);
+    EmptyQueue();
     IWebBrowser2_get_LocationURL(Browser, &Place);
     ok(hr == S_OK && s_AddressCount == 1 && s_FromTop, "host, cancel %d: %08lx, %d events\n", Cancel, hr, s_AddressCount);
     ok(s_Status == (Cancel ? 0 : INET_E_UNKNOWN_PROTOCOL), "host, cancel %d: status %08lx\n", Cancel, s_Status);
