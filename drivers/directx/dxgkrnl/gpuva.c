@@ -122,6 +122,16 @@ GpuVaPoolFree(
     _In_ ULONGLONG SegmentOffset,
     _In_ ULONG Bytes);
 
+static NTSTATUS
+GpuVaMapSegmentWindow(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ ULONG SegmentId,
+    _In_ ULONGLONG SegmentOffset,
+    _In_ ULONGLONG MapBytes,
+    _In_ ULONGLONG SizeInBytes,
+    _In_ BOOLEAN Use64KPages,
+    _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
+
 /* A range of the page-table segment, mapped in the paging process. A pool stays until the adapter stops. */
 typedef struct _DXGKP_GPUVA_TABLE_POOL
 {
@@ -2154,8 +2164,9 @@ GpuVaFreePageTable(
 {
     BOOLEAN HostApertureMapped = Table->HostApertureRun.PageCount != 0;
 
-    if (Table->PagingVa != 0)
+    if (Table->FromPool)
     {
+        ASSERT(Table->PagingVa != 0);
         GpuVaPoolFree(Adapter, Table->SegmentOffset, Table->Bytes);
     }
     else if (Table->SegmentId != 0 && !Table->PlacementPending)
@@ -2753,6 +2764,62 @@ GpuVaExecutePageTableBatch(
     return Status;
 }
 
+/* After its initialization the paging process changes its own tables with the GPU too, so each of them needs an address there. */
+static BOOLEAN
+GpuVaTableNeedsPagingVa(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PDXGKRNL_GPUVA_PAGE_TABLE Table)
+{
+    return Process->PagingProcess &&
+           Adapter->GpuMmuCaps.PageTableUpdateMode == DXGK_PAGETABLEUPDATE_GPU_VIRTUAL &&
+           (Adapter->PagingProcessInitializing || InterlockedCompareExchange(&Adapter->PagingVirtualReady, 0, 0) != 0) &&
+           !Table->PlacementPending &&
+           Table->PagingVa == 0;
+}
+
+static NTSTATUS
+GpuVaMapPagingProcessTable(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process,
+    _Out_ PBOOLEAN Mapped)
+{
+    PDXGKRNL_GPUVA_PAGE_TABLE Table;
+    D3DGPU_VIRTUAL_ADDRESS PagingVa;
+    ULONGLONG SegmentOffset = 0;
+    ULONGLONG Bytes = 0;
+    ULONG SegmentId = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    *Mapped = FALSE;
+    if (!Process->PagingProcess)
+        return STATUS_SUCCESS;
+
+    ExAcquireFastMutex(&Process->GpuVaLock);
+    for (Table = GpuVaNextTable(Process, TRUE, NULL); Table != NULL && !GpuVaTableNeedsPagingVa(Adapter, Process, Table); Table = GpuVaNextTable(Process, TRUE, Table)) ;
+    if (Table != NULL)
+    {
+        SegmentId = Table->SegmentId;
+        SegmentOffset = GpuVaTableSegmentOffset(Table);
+        Bytes = ROUND_TO_PAGES((ULONGLONG)Table->Bytes);
+    }
+    ExReleaseFastMutex(&Process->GpuVaLock);
+    if (Table == NULL)
+        return STATUS_SUCCESS;
+
+    Status = GpuVaMapSegmentWindow(Process, SegmentId, SegmentOffset, Bytes, GpuVaAlignUp(Bytes, GPUVA_RESERVATION_ALIGNMENT), FALSE, &PagingVa);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ExAcquireFastMutex(&Process->GpuVaLock);
+    ASSERT(Table->PagingVa == 0);
+    ASSERT(!Table->FromPool);
+    Table->PagingVa = PagingVa;
+    ExReleaseFastMutex(&Process->GpuVaLock);
+    *Mapped = TRUE;
+    return STATUS_SUCCESS;
+}
+
 /*
  * DxgkGpuVaPlacePendingPageTables
  *
@@ -2803,8 +2870,14 @@ DxgkGpuVaPlacePendingPageTables(
         } while (Table != NULL && !Table->PlacementPending);
         if (Table == NULL)
         {
+            BOOLEAN Mapped;
+
             ExReleaseFastMutex(&Process->GpuVaLock);
-            break;
+            /* The address of one table can need another table. */
+            Status = GpuVaMapPagingProcessTable(Adapter, Process, &Mapped);
+            if (!NT_SUCCESS(Status) || !Mapped)
+                break;
+            continue;
         }
         SegmentId = Table->SegmentId;
         Bytes = Table->Bytes;
@@ -2870,6 +2943,7 @@ DxgkGpuVaPlacePendingPageTables(
         Table->HostApertureRun = Run;
         Table->MiniportDeviceHandle = MiniportDeviceHandle;
         Table->PagingVa = PagingVa;
+        Table->FromPool = PagingVa != 0;
         Table->PlacementPending = FALSE;
         GpuVaSettleTable(Process, Table);
         if (Table->Parent != NULL)
@@ -2962,8 +3036,12 @@ GpuVaDescribeTable(
     _In_ PDXGKRNL_GPUVA_PAGE_TABLE Table,
     _In_ HANDLE PagingMiniportDevice,
     _In_ BOOLEAN PagingProcessInit,
+    _In_ BOOLEAN InitialUpdate,
     _Out_ PDXGKRNL_PAGING_OP Op)
 {
+    /* A new table of the paging process is initialized with the CPU: its address there can depend on its own entries. */
+    BOOLEAN HasPagingVa = (BOOLEAN)(Table->PagingVa != 0 && !(Process->PagingProcess && InitialUpdate));
+
     RtlZeroMemory(Op, sizeof(*Op));
     Op->Type = DxgkPagingOpUpdatePageTable;
     Op->hMiniportDevice = PagingMiniportDevice;
@@ -2971,7 +3049,7 @@ GpuVaDescribeTable(
     Op->PageTableLevel = Table->Level;
     Op->Use64KBPages = Table->Is64KTable;
     Op->UpdateMode = (DXGK_PAGETABLEUPDATEMODE)DxgkGpuVaCoreTableUpdateMode(Process->Adapter->GpuMmuCaps.PageTableUpdateMode,
-                                                                            Table->PagingVa != 0,
+                                                                            HasPagingVa,
                                                                             PagingProcessInit);
     if (Op->UpdateMode == DXGK_PAGETABLEUPDATE_GPU_PHYSICAL)
     {
@@ -3099,7 +3177,7 @@ GpuVaAppendDualTable(
     NTSTATUS Status = STATUS_SUCCESS;
 
     ASSERT((Table->Level == 0) == (Pass != GpuVaPassDirectories));
-    GpuVaDescribeTable(Process, Table, PagingMiniportDevice, PagingProcessInit, &Template);
+    GpuVaDescribeTable(Process, Table, PagingMiniportDevice, PagingProcessInit, Snapshot->InitialUpdatePending, &Template);
     if (Snapshot->InitialUpdatePending)
     {
         if (Pass == GpuVaPassLeafCleared)
@@ -3402,7 +3480,8 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
                                                         Table->InitialUpdatePending,
                                                         ResendSpan,
                                                         Table->DirtyEndIndex > Table->DirtyStartIndex) ==
-                             DxgkGpuVaTableSnapshotAwaitPlacement;
+                             DxgkGpuVaTableSnapshotAwaitPlacement ||
+                             GpuVaTableNeedsPagingVa(Adapter, Process, Table);
         }
         if (AwaitPlacement || GpuVaSnapshotCapacity(Process) > TableCapacity)
         {
@@ -3675,7 +3754,7 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
 
         EntryCoverage = 1ULL << GpuVaLevelShift(Adapter, Table->Level);
 
-        GpuVaDescribeTable(Process, Table, PagingMiniportDevice, PagingProcessInit, &Op);
+        GpuVaDescribeTable(Process, Table, PagingMiniportDevice, PagingProcessInit, Snapshot->InitialUpdatePending, &Op);
         if (Snapshot->InitialUpdatePending)
         {
             /* InitialUpdate describes the whole implicit table and cannot
