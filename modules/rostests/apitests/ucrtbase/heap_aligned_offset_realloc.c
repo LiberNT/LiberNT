@@ -71,10 +71,6 @@ static void QueryHeapMode(void)
     ULONG Compatibility = 0;
     HANDLE CrtHeap = (HANDLE)_get_heap_handle();
 
-    /* The exact size a shrunk block reports depends on the heap implementation,
-     * so the shrink rows assert it only when the heap mode is the one Windows 11
-     * uses for the process heap. Windows 11 reports compatibility 2 on both
-     * amd64 and WoW64 before and after any allocation pattern. */
     HeapModeKnown = HeapQueryInformation(CrtHeap, HeapCompatibilityInformation,
                                          &Compatibility, sizeof(Compatibility), NULL) != 0;
     HeapMode = Compatibility;
@@ -125,8 +121,6 @@ static void RunReallocRows(void)
 {
     size_t Index;
 
-    /* Shrinking with offset 7 to size 8 reports the original size in a 32-bit
-     * heap (the block is kept) and the resized block in a 64-bit heap. */
     ReallocRows[6].MSize = sizeof(void *) == 8 ? 21 : 17;
 
     for (Index = 0; Index < ARRAYSIZE(ReallocRows); ++Index)
@@ -153,10 +147,6 @@ static void RunReallocRows(void)
                            : CountHeapFilled(Original, ReallocRows[Index].Preserve);
         Alignment = Result ? OffsetAlignmentRemainder(Result, ReallocRows[Index].Alignment, ReallocRows[Index].Offset) : 9999;
         MSize = Result ? _aligned_msize(Result, ReallocRows[Index].Alignment, ReallocRows[Index].Offset) : 9999;
-        /* A shrink reports the original or the resized size depending on the
-         * heap implementation. Pin the exact value only for the heap mode
-         * observed on Windows 11; otherwise hold the documented invariant
-         * that the block covers at least the requested size. */
         if (ReallocRows[Index].NonNull && ReallocRows[Index].Size < 17 &&
             !(HeapModeKnown && HeapMode == 2))
             MSizeOk = (MSize != (size_t)-1 && MSize >= ReallocRows[Index].Size);
