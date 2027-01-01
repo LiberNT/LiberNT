@@ -228,6 +228,58 @@ BtrfsOverwrite(
 
 static
 NTSTATUS
+BtrfsOpenById(
+    _In_ PBTRFS_VCB Vcb,
+    _In_ PFILE_OBJECT FileObject,
+    _In_opt_ PFILE_OBJECT Related,
+    _Out_ PBTRFS_ROOT Root,
+    _Out_ PULONGLONG Inode)
+{
+    ULONGLONG Id, RootId;
+
+    if (FileObject->FileName.Buffer == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    if (FileObject->FileName.Length == sizeof(ULONGLONG))
+    {
+        *Root = Vcb->DefaultRoot;
+        if (Related != NULL)
+        {
+            PBTRFS_FCB RelatedFcb = Related->FsContext;
+
+            if (RelatedFcb == NULL || RelatedFcb->Signature != BTRFS_FCB_SIGNATURE)
+                return STATUS_INVALID_PARAMETER;
+            if (!RelatedFcb->Volume) *Root = RelatedFcb->Root;
+        }
+        RtlCopyMemory(&Id, FileObject->FileName.Buffer, sizeof(Id));
+        if (Id == 0) return STATUS_OBJECT_NAME_NOT_FOUND;
+        *Inode = (Root->Id == BTRFS_FS_TREE_OBJECTID) ? Id : (Id ^ (Root->Id << 48));
+        return (*Inode == 0) ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_SUCCESS;
+    }
+
+    if (FileObject->FileName.Length == 2 * sizeof(ULONGLONG))
+    {
+        RtlCopyMemory(&Id, FileObject->FileName.Buffer, sizeof(Id));
+        RtlCopyMemory(&RootId, (const UCHAR *)FileObject->FileName.Buffer + sizeof(ULONGLONG), sizeof(RootId));
+        if (Id == 0 || RootId == 0) return STATUS_OBJECT_NAME_NOT_FOUND;
+        if (RootId == Vcb->DefaultRoot.Id)
+        {
+            *Root = Vcb->DefaultRoot;
+        }
+        else
+        {
+            NTSTATUS Status = BtrfsFindRoot(Vcb, RootId, Root);
+            if (!NT_SUCCESS(Status)) return Status;
+        }
+        *Inode = Id;
+        return STATUS_SUCCESS;
+    }
+
+    return STATUS_INVALID_PARAMETER;
+}
+
+static
+NTSTATUS
 BtrfsCreateWorker(
     _In_ PBTRFS_VCB Vcb,
     _In_ PIRP Irp,
@@ -243,6 +295,7 @@ BtrfsCreateWorker(
     ULONG CreateAttributes = Stack->Parameters.Create.FileAttributes & FILE_ATTRIBUTE_VALID_SET_FLAGS;
     BOOLEAN IgnoreCase = !(Stack->Flags & SL_CASE_SENSITIVE);
     BOOLEAN TargetDirectory = BooleanFlagOn(Stack->Flags, SL_OPEN_TARGET_DIRECTORY);
+    BOOLEAN ById = BooleanFlagOn(Options, FILE_OPEN_BY_FILE_ID);
     UNICODE_STRING Remaining = FileObject->FileName;
     UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"");
     UNICODE_STRING Component, LastName = RTL_CONSTANT_STRING(L""), OpenedName;
@@ -264,17 +317,23 @@ BtrfsCreateWorker(
     *Information = 0;
 
     if (Stack->Flags & SL_OPEN_PAGING_FILE) return STATUS_ACCESS_DENIED;
-    if (Options & FILE_OPEN_BY_FILE_ID) return STATUS_NOT_IMPLEMENTED;
     if (TargetDirectory && !Vcb->Writable) return STATUS_MEDIA_WRITE_PROTECTED;
 
-    if (Related != NULL && Related->FsContext != NULL &&
+    if (Related != NULL && Related->FsContext != NULL && !ById &&
         ((PBTRFS_FCB)Related->FsContext)->Volume && Remaining.Length == 0)
     {
         return BtrfsOpenVolume(Vcb, Stack, FileObject, Information);
     }
-    if (Related == NULL && Remaining.Length == 0) return BtrfsOpenVolume(Vcb, Stack, FileObject, Information);
+    if (Related == NULL && !ById && Remaining.Length == 0) return BtrfsOpenVolume(Vcb, Stack, FileObject, Information);
 
-    if (Related != NULL)
+    if (ById)
+    {
+        if (TargetDirectory || Disposition != FILE_OPEN) return STATUS_INVALID_PARAMETER;
+        Status = BtrfsOpenById(Vcb, FileObject, Related, &Root, &Inode);
+        if (!NT_SUCCESS(Status)) return Status;
+        Remaining.Length = 0;
+    }
+    else if (Related != NULL)
     {
         PBTRFS_FCB RelatedFcb = Related->FsContext;
         PBTRFS_CCB RelatedCcb = Related->FsContext2;
@@ -390,7 +449,7 @@ BtrfsCreateWorker(
         LastName = Component;
     }
 
-    Status = BtrfsGetFcb(Vcb, &Root, Inode, TargetDirectory ? NULL : &LastName, &Fcb);
+    Status = BtrfsGetFcb(Vcb, &Root, Inode, (TargetDirectory || ById) ? NULL : &LastName, &Fcb);
     if (!NT_SUCCESS(Status)) return Status;
 
 #define BTRFS_FAIL(s) do { Status = (s); goto Fail; } while (0)
@@ -466,7 +525,12 @@ BtrfsCreateWorker(
     }
 
     OpenedName = FileObject->FileName;
-    if (TargetDirectory)
+    if (ById)
+    {
+        OpenedName.Length = 0;
+        Prefix.Length = 0;
+    }
+    else if (TargetDirectory)
     {
         USHORT Keep = (USHORT)(LastName.Buffer - FileObject->FileName.Buffer);
 
