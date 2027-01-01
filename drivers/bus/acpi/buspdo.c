@@ -3752,7 +3752,7 @@ Bus_PDO_QueryDeviceCaps(
        deviceCapabilities->SurpriseRemovalOK = device->flags.surprise_removal_ok;
        deviceCapabilities->UniqueID = device->flags.unique_id;
        deviceCapabilities->NoDisplayInUI = !device->status.show_in_ui;
-       deviceCapabilities->Address = device->pnp.bus_address;
+       deviceCapabilities->Address = (ULONG)device->pnp.bus_address;
     }
 
     if (DeviceData->DockDevice)

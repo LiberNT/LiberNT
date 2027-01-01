@@ -3923,7 +3923,7 @@ PdoQueryResources(
                                     CM_RESOURCE_PORT_POSITIVE_DECODE |
                                     CM_RESOURCE_PORT_BAR;
                 Descriptor->u.Port.Start.QuadPart = (ULONGLONG)Base;
-                Descriptor->u.Port.Length = Length;
+                Descriptor->u.Port.Length = (ULONG)Length;
 
                 /* Enable IO space access */
                 DeviceExtension->PciDevice->EnableIoSpace = TRUE;
@@ -3999,7 +3999,7 @@ PdoQueryResources(
                                     CM_RESOURCE_PORT_POSITIVE_DECODE |
                                     CM_RESOURCE_PORT_BAR;
                 Descriptor->u.Port.Start.QuadPart = (ULONGLONG)Base;
-                Descriptor->u.Port.Length = Length;
+                Descriptor->u.Port.Length = (ULONG)Length;
 
                 /* Enable IO space access */
                 DeviceExtension->PciDevice->EnableIoSpace = TRUE;

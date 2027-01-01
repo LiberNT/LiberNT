@@ -85,7 +85,9 @@ acpi_extract_package (
 		return_ACPI_STATUS(AE_BAD_PARAMETER);
 	}
 
-	format_count = (format->Length/sizeof(char)) - 1;
+	if (format->Length - 1 > ACPI_UINT32_MAX)
+		return_ACPI_STATUS(AE_BAD_DATA);
+	format_count = (UINT32)(format->Length - 1);
 	if (format_count > package->Package.Count) {
 		ACPI_DEBUG_PRINT((ACPI_DB_WARN, "Format specifies more objects [%d] than exist in package [%d].", format_count, package->package.count));
 		return_ACPI_STATUS(AE_BAD_DATA);
