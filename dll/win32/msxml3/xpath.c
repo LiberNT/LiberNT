@@ -6445,8 +6445,20 @@ static void xpath_builtin_id(struct xpath_parser_context *ctxt, int nargs)
         xpath_push_value(ctxt, xpath_wrap_nodeset(ctxt, ret));
         return;
     }
+#ifdef __LIBERNT__
+    /* FIXME: before version 6 a predicate that takes id() of a number selects nothing */
+    if (obj->type == _XPATH_NUMBER && ctxt->context->properties->version == MSXML6)
+    {
+        xpath_object_release(ctxt->context, obj);
+        return xpath_parser_context_set_error(ctxt, XPATH_INVALID_TYPE);
+    }
+#endif
     obj = xpath_convert_string(ctxt, obj);
+#ifdef __LIBERNT__
+    if (!obj) return;
+#else
     if (obj) return;
+#endif
 
     ret = xpath_get_elements_by_id(ctxt->context->root, obj->stringval);
     xpath_push_value(ctxt, xpath_wrap_nodeset(ctxt, ret));

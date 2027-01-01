@@ -14,7 +14,6 @@ typedef struct _CC_NT_MOVE
     PUCHAR Buffer;
     ULONG64 BaseOffset;
     BOOLEAN ToCache;
-    BOOLEAN Zero;
 } CC_NT_MOVE, *PCC_NT_MOVE;
 
 static
@@ -28,14 +27,12 @@ CcNtMove(
     PCC_NT_MOVE Move = Context;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    if (!Move->Zero && Move->Buffer == NULL)
+    if (Move->Buffer == NULL)
         return STATUS_INVALID_USER_BUFFER;
 
     _SEH2_TRY
     {
-        if (Move->Zero)
-            RtlZeroMemory(CacheAddress, Length);
-        else if (Move->ToCache)
+        if (Move->ToCache)
             RtlCopyMemory(CacheAddress, Move->Buffer + (FileOffset - Move->BaseOffset), Length);
         else
             RtlCopyMemory(Move->Buffer + (FileOffset - Move->BaseOffset), CacheAddress, Length);
@@ -82,7 +79,7 @@ CcCopyRead(
 {
     PCC_NT_MAP NtMap;
     ULONG64 Offset;
-    CC_NT_MOVE Move = { Buffer, 0, FALSE, FALSE };
+    CC_NT_MOVE Move = { Buffer, 0, FALSE };
     ULONG64 Moved = 0;
     NTSTATUS Status;
 
@@ -153,7 +150,7 @@ CcCopyWrite(
 {
     PCC_NT_MAP NtMap;
     ULONG64 Offset;
-    CC_NT_MOVE Move = { Buffer, 0, TRUE, FALSE };
+    CC_NT_MOVE Move = { Buffer, 0, TRUE };
     IO_STATUS_BLOCK FlushStatus;
     BOOLEAN WriteThrough;
     NTSTATUS Status;
@@ -330,15 +327,13 @@ CcZeroData(
 
     if (NtMap != NULL)
     {
-        CC_NT_MOVE Move = { NULL, Start, TRUE, TRUE };
-
         if (!Wait)
         {
             CcNtDereferenceMap(NtMap);
             return FALSE;
         }
 
-        Status = CcCopyRange(&NtMap->Map, Start, End - Start, TRUE, CcNtMove, &Move, NULL);
+        Status = CcZeroRange(&NtMap->Map, Start, End - Start);
         CcNtDereferenceMap(NtMap);
     }
     else

@@ -205,14 +205,9 @@ WINAPI
 SetComPlusPackageInstallStatus(
     _In_ ULONG ComPlusPackage)
 {
-    NTSTATUS Status = STATUS_INVALID_PARAMETER;
-
-    if (ComPlusPackage <= 1)
-        Status = NtSetSystemInformation(SystemComPlusPackage, &ComPlusPackage, sizeof(ComPlusPackage));
-    if (NT_SUCCESS(Status))
-        return TRUE;
-    BaseSetLastNTError(Status);
-    return FALSE;
+    if (ComPlusPackage > 1)
+        return BasepStatusResult(STATUS_INVALID_PARAMETER);
+    return BasepStatusResult(NtSetSystemInformation(SystemComPlusPackage, &ComPlusPackage, sizeof(ComPlusPackage)));
 }
 
 /* A system without the Remote Desktop Session Host role is always in execute mode */

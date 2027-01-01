@@ -43,3 +43,20 @@ add_test(NAME ext4.dosattrib COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/dosattrib.sh $<
 set_tests_properties(ext4.dosattrib PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 
 host_c_test(NAME ext4.verify_flag SOURCE t_verify_flag.c COMPONENT ext4)
+
+# The driver's own read and write path over the core, on volumes whose free blocks hold old data
+host_c_test(NAME ext4.cut_grow SOURCE t_cut_grow.c COMPONENT ext4 TIMEOUT 300
+    SOURCES ${EXT4_CORE_DIR}/e4core.c ${EXT4_CORE_DIR}/e4resize.c ${EXT4_CORE_DIR}/e4stage.c ${LWEXT4_SOURCE}
+    OPTIONS -w)
+if(TARGET ext4_cut_grow)
+    set_tests_properties(ext4.cut_grow PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+# The undo of a write on a full volume, while the cache manager writes the pages of the file
+host_c_test(NAME ext4.full_volume SOURCE t_full_volume.c COMPONENT ext4 TIMEOUT 300
+    SOURCES ${EXT4_CORE_DIR}/e4core.c ${EXT4_CORE_DIR}/e4resize.c ${EXT4_CORE_DIR}/e4stage.c ${LWEXT4_SOURCE}
+    OPTIONS -w
+    LIBS -Wl,--wrap=ExAcquireResourceExclusiveLite)
+if(TARGET ext4_full_volume)
+    set_tests_properties(ext4.full_volume PROPERTIES SKIP_RETURN_CODE 77)
+endif()

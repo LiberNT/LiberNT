@@ -16,16 +16,6 @@ C_ASSERT(FIELD_OFFSET(OVERLAPPED_ENTRY, dwNumberOfBytesTransferred) ==
          FIELD_OFFSET(FILE_IO_COMPLETION_INFORMATION, IoStatusBlock.Information));
 
 static BOOL
-BasepCompletionResult(NTSTATUS Status)
-{
-    if (NT_SUCCESS(Status))
-        return TRUE;
-
-    BaseSetLastNTError(Status);
-    return FALSE;
-}
-
-static BOOL
 BasepDequeueResult(NTSTATUS Status)
 {
     switch (Status)
@@ -60,7 +50,7 @@ CreateIoCompletionPort(HANDLE File, HANDLE Existing, ULONG_PTR Key, DWORD Concur
     if (!Existing)
     {
         Status = NtCreateIoCompletion(&Port, IO_COMPLETION_ALL_ACCESS, NULL, Concurrency);
-        if (!BasepCompletionResult(Status))
+        if (!BasepStatusResult(Status))
             return NULL;
         ASSERT(Port != NULL);
         if (File == INVALID_HANDLE_VALUE)
@@ -89,7 +79,7 @@ BOOL
 WINAPI
 PostQueuedCompletionStatus(HANDLE Port, DWORD Bytes, ULONG_PTR Key, LPOVERLAPPED Request)
 {
-    return BasepCompletionResult(NtSetIoCompletion(Port, (PVOID)Key, Request, STATUS_SUCCESS, Bytes));
+    return BasepStatusResult(NtSetIoCompletion(Port, (PVOID)Key, Request, STATUS_SUCCESS, Bytes));
 }
 
 BOOL
@@ -115,7 +105,7 @@ GetQueuedCompletionStatus(HANDLE Port,
     *Request = Context;
     *Key = (ULONG_PTR)PacketKey;
     *Bytes = (DWORD)Result.Information;
-    return BasepCompletionResult(Result.Status);
+    return BasepStatusResult(Result.Status);
 }
 
 BOOL
@@ -175,28 +165,20 @@ BOOL
 WINAPI
 BindIoCompletionCallback(HANDLE File, LPOVERLAPPED_COMPLETION_ROUTINE Callback, ULONG Flags)
 {
-    return BasepCompletionResult(RtlSetIoCompletionCallback(File, (PIO_APC_ROUTINE)Callback, Flags));
+    return BasepStatusResult(RtlSetIoCompletionCallback(File, (PIO_APC_ROUTINE)Callback, Flags));
 }
 
 BOOL
 WINAPI
 SetFileCompletionNotificationModes(HANDLE File, UCHAR Modes)
 {
-    FILE_IO_COMPLETION_NOTIFICATION_INFORMATION Settings;
-    IO_STATUS_BLOCK Result;
-    NTSTATUS Status;
+    FILE_IO_COMPLETION_NOTIFICATION_INFORMATION Settings = { .Flags = Modes };
+    IO_STATUS_BLOCK Io;
 
-    if (!Modes)
-        return TRUE;
     if (Modes & ~(FILE_SKIP_COMPLETION_PORT_ON_SUCCESS | FILE_SKIP_SET_EVENT_ON_HANDLE))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    Settings.Flags = Modes;
-    Status = NtSetInformationFile(File, &Result, &Settings, sizeof(Settings), FileIoCompletionNotificationInformation);
-    return BasepCompletionResult(Status);
+        return BasepFailure(ERROR_INVALID_PARAMETER);
+    return !Modes || BasepStatusResult(NtSetInformationFile(File, &Io, &Settings, sizeof(Settings),
+                                                            FileIoCompletionNotificationInformation));
 }
 
 BOOL
@@ -210,5 +192,5 @@ SetFileIoOverlappedRange(HANDLE File, PUCHAR Start, ULONG Length)
     Range.IoStatusBlockRange = Start;
     Range.Length = Length;
     Status = NtSetInformationFile(File, &Result, &Range, sizeof(Range), FileIoStatusBlockRangeInformation);
-    return BasepCompletionResult(Status);
+    return BasepStatusResult(Status);
 }

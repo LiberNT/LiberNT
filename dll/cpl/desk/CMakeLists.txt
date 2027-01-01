@@ -9,8 +9,8 @@ list(APPEND SOURCE
     classinst.c
     desk.c
     desktop.c
-    devsett.c
     dibitmap.c
+    displaydata.c
     misc.c
     preview.c
     screensaver.c

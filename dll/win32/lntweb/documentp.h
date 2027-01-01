@@ -1603,7 +1603,8 @@ public:
 
         return SUCCEEDED(get_parentWindow(&Window)) ? Window : nullptr;
     }
-    bool FrameNavigating(IUnknown *Frame, std::string &Url, bool First) override;
+    void FrameAddress(std::string &Url) override;
+    bool FrameNavigating(IUnknown *Frame, const std::string &Name, std::string &Url, bool First) override;
     void FrameNavigated(IUnknown *Frame) override;
     void FrameLoaded(IUnknown *Frame, const std::string &Url) override;
     void FrameState(const std::string &Id, const std::string &State) override
@@ -1680,6 +1681,7 @@ public:
 
     bool Evaluate(const std::string &Code, ScriptValue &Result, bool Report = false);
     HRESULT HostSecurity(REFIID Iid, void **Object);
+    HRESULT CreateActiveX(const std::string &ProgId, IDispatch **Result);
     HRESULT DynamicIds(const std::string &Target, LPOLESTR *Names, UINT Count, DISPID *Ids);
     HRESULT DynamicId(const std::string &Target, const std::string &Name, bool Ensure, DISPID *Id);
     HRESULT DynamicNext(const std::string &Target, DISPID Id, DISPID *Next);
@@ -1763,6 +1765,7 @@ private:
                         bool Replace, bool FromHistory = false);
     void UpdateHistory();
     void NavigateTask();
+    void ReportUnknownProtocol(const std::string &Url);
     void ExecDocView37();
     void QueryPendingUrl();
     void QueueDownload(const std::wstring &Url, bool SetDownload);
@@ -1906,6 +1909,8 @@ private:
     std::string m_AddressUrl;
     std::string m_PendingAddress;
     IMoniker *m_PendingNavigate = nullptr;
+    bool m_Tentative = false;
+    DocumentInfo m_KeptInfo;
     bool m_PendingPost = false;
     std::string m_PendingBody;
     std::string m_PendingContentType;

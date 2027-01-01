@@ -103,6 +103,27 @@ FileMakeResident(PVOID Context, ULONG64 Offset, ULONG Length, ULONG64 ValidDataL
 
 static
 NTSTATUS
+FileZeroAbsent(PVOID Context, ULONG64 Offset, ULONG Length)
+{
+    TEST_FILE *File = Context;
+    ULONG64 Page;
+
+    for (Page = Offset >> PAGE_SHIFT; Page <= (Offset + Length - 1) >> PAGE_SHIFT && Page < File->PageCount; Page++)
+    {
+        ULONG64 Start = Page << PAGE_SHIFT;
+        ULONG64 i;
+
+        if (File->Resident[Page] == 2)
+            continue;
+        for (i = Start; i < Start + PAGE_SIZE; i++)
+            File->Pages[i] = (i < Offset || i >= Offset + Length) ? File->Disk[i] : 0;
+        File->Resident[Page] = 2;
+    }
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 FileMarkDirty(PVOID Context, ULONG64 Offset, ULONG Length)
 {
     TEST_FILE *File = Context;
@@ -225,6 +246,7 @@ FileCreate(TEST_FILE *File, ULONG64 Size)
     File->Ops.Flush = FileFlush;
     File->Ops.Purge = FilePurge;
     File->Ops.Prefetch = FilePrefetch;
+    File->Ops.ZeroAbsent = FileZeroAbsent;
 }
 
 void

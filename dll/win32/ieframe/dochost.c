@@ -1451,4 +1451,7 @@ void DocHost_Release(DocHost *This)
     free(This->travellog.log);
 
     free(This->url);
+#ifdef __LIBERNT__
+    free(This->left_url);
+#endif
 }

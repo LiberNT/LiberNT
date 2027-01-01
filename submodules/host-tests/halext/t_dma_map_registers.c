@@ -5,103 +5,17 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "hal/halx86/generic/dma.c"
-#include <hostrt.h>
+#include "../hal/dmastubs.h"
 
 /* A failed step leaves nothing for the next ones to check */
 #define REQUIRE(e) do { BOOLEAN Passed = !!(e); HOST_CHECK_MSG(Passed, "%s", #e); if (!Passed) exit(HOST_CHECK_DONE()); } while (0)
 
-static BOOLEAN NoMemory;
-static ULONG NextPhysical = 0x1000000;
-static PWORK_QUEUE_ITEM Work[8];
-static ULONG WorkCount;
-static ADAPTER_OBJECT FreedMaster;
-static PADAPTER_OBJECT Thief;
-static ULONG Stolen = MAXULONG;
-
-VOID NTAPI ExQueueWorkItem(PWORK_QUEUE_ITEM Item, WORK_QUEUE_TYPE QueueType)
-{
-    REQUIRE(WorkCount < 8);
-    Work[WorkCount++] = Item;
-}
-
-KIRQL KeAcquireSpinLockRaiseToDpc(PKSPIN_LOCK Lock)
-{
-    KIRQL OldIrql = KfRaiseIrql(DISPATCH_LEVEL);
-
-    REQUIRE(Lock != &FreedMaster.SpinLock);
-    KeAcquireSpinLockAtDpcLevel(Lock);
-    return OldIrql;
-}
-
-/* Another processor takes the first free pair as soon as the pool lock is free */
-VOID KeReleaseSpinLock(PKSPIN_LOCK Lock, KIRQL OldIrql)
-{
-    if (Thief && Stolen == MAXULONG)
-        Stolen = RtlFindClearBitsAndSet(Thief->MapRegisters, 2, 0);
-    KeReleaseSpinLockFromDpcLevel(Lock);
-    KeLowerIrql(OldIrql);
-}
-
-static struct
-{
-    char *Virtual;
-    ULONG Bytes, Physical;
-} Blocks[1024];
-static ULONG BlockCount;
-
-PVOID NTAPI MmAllocateContiguousMemorySpecifyCache(SIZE_T Bytes, PHYSICAL_ADDRESS Low, PHYSICAL_ADDRESS High,
-                                                   PHYSICAL_ADDRESS Boundary, MEMORY_CACHING_TYPE CacheType)
-{
-    REQUIRE(KeGetCurrentIrql() <= DISPATCH_LEVEL);
-    REQUIRE(Low.QuadPart <= High.QuadPart);
-    REQUIRE(BlockCount < 1024);
-    if (NoMemory)
-        return NULL;
-    Blocks[BlockCount].Virtual = aligned_alloc(PAGE_SIZE, Bytes);
-    Blocks[BlockCount].Bytes = Bytes;
-    Blocks[BlockCount].Physical = NextPhysical;
-    NextPhysical += Bytes + 0x5000;
-    return Blocks[BlockCount++].Virtual;
-}
-
-PHYSICAL_ADDRESS NTAPI MmGetPhysicalAddress(PVOID Virtual)
-{
-    PHYSICAL_ADDRESS Physical;
-    ULONG i;
-
-    Physical.QuadPart = 0;
-    for (i = 0; i < BlockCount; i++)
-    {
-        if ((char *)Virtual >= Blocks[i].Virtual && (char *)Virtual < Blocks[i].Virtual + Blocks[i].Bytes)
-            Physical.QuadPart = Blocks[i].Physical + ((char *)Virtual - Blocks[i].Virtual);
-    }
-    REQUIRE(Physical.QuadPart != 0);
-    return Physical;
-}
-
-/* Another processor grows the same pool while this one maps the reserved buffer */
-static ULONG ReservedMaps;
-static PADAPTER_OBJECT OtherGrower;
-PVOID NTAPI MmMapIoSpace(PHYSICAL_ADDRESS Physical, SIZE_T Bytes, MEMORY_CACHING_TYPE CacheType)
-{
-    PADAPTER_OBJECT Other = OtherGrower;
-
-    ReservedMaps++;
-    OtherGrower = NULL;
-    if (Other)
-        REQUIRE(HalpGrowMapBuffers(Other, (ULONG)Bytes));
-    REQUIRE(BlockCount < 1024);
-    Blocks[BlockCount].Virtual = aligned_alloc(PAGE_SIZE, Bytes);
-    Blocks[BlockCount].Bytes = Bytes;
-    Blocks[BlockCount].Physical = Physical.LowPart;
-    return Blocks[BlockCount++].Virtual;
-}
-
 #define REGISTERS 2
-static ADAPTER_OBJECT Adapter;
-static WAIT_CONTEXT_BLOCK Wcb;
-static PVOID Bases[1024];
+
+static PDMA_ADAPTER Adapter, Other;
+static PMAP_REGISTER_POOL Pool;
+static WAIT_CONTEXT_BLOCK Wcb, OtherWcb;
+static PVOID Bases[1024], OtherBase;
 static ULONG Callbacks;
 static IO_ALLOCATION_ACTION Action = DeallocateObjectKeepRegisters;
 
@@ -113,135 +27,137 @@ static IO_ALLOCATION_ACTION NTAPI Callback(PDEVICE_OBJECT Device, PIRP Irp, PVOI
     return Action;
 }
 
-static void InitializeAdapter(PADAPTER_OBJECT Child, PADAPTER_OBJECT Master)
-{
-    memset(Child, 0, sizeof(*Child));
-    Child->MasterAdapter = Master;
-    Child->NeedsMapRegisters = Child->MasterDevice = TRUE;
-    Child->Dma32BitAddresses = Child->Dma64BitAddresses = TRUE;
-    Child->MapRegistersPerChannel = REGISTERS;
-    KeInitializeDeviceQueue(&Child->ChannelWaitQueue);
-}
-
-static BOOLEAN Request(PADAPTER_OBJECT Child, PWAIT_CONTEXT_BLOCK Block, PVOID *Base)
+static BOOLEAN Request(PVOID *Base)
 {
     ULONG Before = Callbacks;
 
-    Block->DeviceContext = Base;
-    REQUIRE(HalAllocateAdapterChannel(Child, Block, REGISTERS, Callback) == STATUS_SUCCESS);
+    Wcb.DeviceContext = Base;
+    REQUIRE(HalAllocateAdapterChannel((PADAPTER_OBJECT)Adapter, &Wcb, REGISTERS, Callback) == STATUS_SUCCESS);
     REQUIRE(KeGetCurrentIrql() == DISPATCH_LEVEL);
     return Callbacks == Before + 1;
 }
 
-static ULONG FreeRegisters(PADAPTER_OBJECT Master)
+static void FreeBase(PVOID Base)
 {
-    ULONG Bit, Count = 0;
+    Adapter->DmaOperations->FreeMapRegisters(Adapter, Base, REGISTERS);
+}
 
-    for (Bit = 0; Bit < Master->MapRegisters->SizeOfBitMap; Bit++)
-        Count += !RtlTestBit(Master->MapRegisters, Bit);
-    return Count;
+/* Another processor takes a pair as soon as the lock of the pool is free */
+static IO_ALLOCATION_ACTION NTAPI Keep(PDEVICE_OBJECT Device, PIRP Irp, PVOID MapRegisterBase, PVOID Context)
+{
+    OtherBase = MapRegisterBase;
+    return DeallocateObjectKeepRegisters;
+}
+
+static void Steal(void)
+{
+    REQUIRE(HalAllocateAdapterChannel((PADAPTER_OBJECT)Other, &OtherWcb, REGISTERS, Keep) == STATUS_SUCCESS);
+}
+
+/* Another processor grows the same pool while this one maps the reserved buffer */
+static void GrowToo(void)
+{
+    REQUIRE(HalpGrowPool(Pool, 4));
 }
 
 static void RunWorkers(void)
 {
-    while (WorkCount)
-    {
-        PWORK_QUEUE_ITEM Item = Work[--WorkCount];
-
-        KfLowerIrql(PASSIVE_LEVEL);
-        Item->WorkerRoutine(Item->Parameter);
-        REQUIRE(KeGetCurrentIrql() == PASSIVE_LEVEL);
-        KfRaiseIrql(DISPATCH_LEVEL);
-    }
+    KeLowerIrql(PASSIVE_LEVEL);
+    HostRunWorkItems();
+    REQUIRE(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KfRaiseIrql(DISPATCH_LEVEL);
 }
 
 static ULONG FillPool(void)
 {
     ULONG Count = 0;
 
-    NoMemory = TRUE;
-    while (Request(&Adapter, &Wcb, &Bases[Count]))
+    ContiguousFailAfter = 0;
+    while (Request(&Bases[Count]))
         Count++;
-    REQUIRE(WorkCount == 1);
+    REQUIRE(HostQueuedWorkItems() == 1);
     return Count;
 }
 
 int main(int argc, char **argv)
 {
-    PADAPTER_OBJECT Master;
-    ULONG i, Round, Count, Pages = 0;
+    ULONG i, Round, Count, Buffers = 0;
 
     REQUIRE(argc == 2);
-    KeInitializeEvent(&HalpDmaLock, SynchronizationEvent, TRUE);
-    Master = HalpDmaAllocateMasterAdapter(TRUE);
-    REQUIRE(Master != NULL);
-    InitializeAdapter(&Adapter, Master);
+    LoaderBuffer = 0x40000;
+    HalpReserveMapBuffers(NULL);
+    IoMappingFails = TRUE;
+    InitializeDma();
+    IoMappingFails = FALSE;
+    Adapter = GetAdapter(MasterDescription(32, FALSE, PAGE_SIZE), NULL);
+    Other = GetAdapter(MasterDescription(32, FALSE, PAGE_SIZE), NULL);
+    REQUIRE(Adapter != NULL && Other != NULL);
+    Pool = ((PADAPTER_OBJECT)Adapter)->Pool;
     KfRaiseIrql(DISPATCH_LEVEL);
 
     if (!strcmp(argv[1], "grow"))
     {
         for (Round = 0; Round < 3; Round++)
         {
-            Pages = BlockCount;
+            Buffers = ContiguousBlocks();
             Count = Round ? 1024 : 32;
             for (i = 0; i < Count; i++)
-                REQUIRE(Request(&Adapter, &Wcb, &Bases[i]));
+                REQUIRE(Request(&Bases[i]));
             for (i = 0; i < Count; i++)
-                IoFreeMapRegisters(&Adapter, Bases[i], REGISTERS);
-            REQUIRE(WorkCount == 0);
+                FreeBase(Bases[i]);
+            REQUIRE(HostQueuedWorkItems() == 0);
         }
-        REQUIRE(Pages == BlockCount);
+        REQUIRE(Buffers == ContiguousBlocks());
     }
     else if (!strcmp(argv[1], "parked"))
     {
         Count = FillPool();
         REQUIRE(Count == 8);
         REQUIRE(Callbacks == Count);
-        NoMemory = FALSE;
+        ContiguousFailAfter = -1;
         RunWorkers();
         REQUIRE(Callbacks == Count + 1);
         for (i = 0; i <= Count; i++)
-            IoFreeMapRegisters(&Adapter, Bases[i], REGISTERS);
-        REQUIRE(FreeRegisters(Master) >= 16 + REGISTERS);
+            FreeBase(Bases[i]);
+        REQUIRE(RtlNumberOfClearBits(&Pool->RegistersInUse) >= 16 + REGISTERS);
     }
     else if (!strcmp(argv[1], "reserved_buffer"))
     {
-        Master = HalpDmaAllocateMasterAdapter(FALSE);
-        REQUIRE(Master != NULL && ReservedMaps == 0);
-        HalpMapBufferPhysicalAddress.QuadPart = 0x10000;
-        HalpMapBufferSize = 0x4000;
-        OtherGrower = Master;
-        REQUIRE(HalpGrowMapBuffers(Master, 0x4000));
-        REQUIRE(ReservedMaps == 1);
-        REQUIRE(HalpMapBufferSize == 0);
+        Adapter = GetAdapter(MasterDescription(24, FALSE, PAGE_SIZE), NULL);
+        REQUIRE(Adapter != NULL && IoMappings == 0);
+        Pool = ((PADAPTER_OBJECT)Adapter)->Pool;
+        Count = RtlNumberOfClearBits(&Pool->RegistersInUse);
+        OnIoMapping = GrowToo;
+        REQUIRE(HalpGrowPool(Pool, 4));
+        REQUIRE(OnIoMapping == NULL);
+        REQUIRE(IoMappings == 1);
+        REQUIRE(HalpReservedBufferSize == 0);
+        REQUIRE(RtlNumberOfClearBits(&Pool->RegistersInUse) == Count + 8);
     }
     else if (!strcmp(argv[1], "adapter_gone"))
     {
         Count = FillPool();
         for (i = 0; i < Count; i++)
-            IoFreeMapRegisters(&Adapter, Bases[i], REGISTERS);
+            FreeBase(Bases[i]);
         REQUIRE(Callbacks == Count + 1);
-        IoFreeMapRegisters(&Adapter, Bases[Count], REGISTERS);
-        InitializeAdapter(&FreedMaster, NULL);
-        FreedMaster.MapRegisters = Master->MapRegisters;
-        FreedMaster.NumberOfMapRegisters = Master->NumberOfMapRegisters;
-        FreedMaster.MapRegisterBase = Master->MapRegisterBase;
-        InitializeListHead(&FreedMaster.AdapterQueue);
-        Adapter.MasterAdapter = &FreedMaster;
-        NoMemory = FALSE;
+        FreeBase(Bases[Count]);
+        Count = LiveObjects();
+        Adapter->DmaOperations->PutDmaAdapter(Adapter);
+        REQUIRE(LiveObjects() == Count - 1);
+        ContiguousFailAfter = -1;
         RunWorkers();
+        REQUIRE(IsListEmpty(&Pool->WaitingAdapters));
     }
     else
     {
         REQUIRE(!strcmp(argv[1], "free_once"));
         Count = FillPool();
         Action = DeallocateObject;
-        Thief = Master;
-        IoFreeMapRegisters(&Adapter, Bases[0], REGISTERS);
+        OnLockReleased = Steal;
+        FreeBase(Bases[0]);
         REQUIRE(Callbacks == Count + 1);
-        REQUIRE(Stolen != MAXULONG);
-        REQUIRE(RtlAreBitsSet(Master->MapRegisters, Stolen, REGISTERS));
-        REQUIRE(FreeRegisters(Master) == 0);
+        REQUIRE(OtherBase != NULL);
+        REQUIRE(RtlNumberOfClearBits(&Pool->RegistersInUse) == 0);
     }
     return HOST_CHECK_DONE();
 }

@@ -267,6 +267,31 @@ RtlCreateRegistryKey(
     return Status;
 }
 
+/* Writing a value creates its key, deleting one does not */
+static
+NTSTATUS
+RtlpChangeRegistryValue(
+    _In_ ULONG RelativeTo,
+    _In_ PCWSTR Path,
+    _In_z_ PCWSTR ValueName,
+    _In_ BOOLEAN Write,
+    _In_ ULONG Type,
+    _In_reads_bytes_opt_(Length) PVOID Data,
+    _In_ ULONG Length)
+{
+    UNICODE_STRING Name;
+    HANDLE Key;
+    NTSTATUS Status = RtlpOpenRegistryKey(RelativeTo, Path, KEY_SET_VALUE, Write, &Key);
+
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(&Name, ValueName);
+        Status = Write ? ZwSetValueKey(Key, &Name, 0, Type, Data, Length) : ZwDeleteValueKey(Key, &Name);
+        RtlpCloseRegistryKey(RelativeTo, Key);
+    }
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 RtlWriteRegistryValue(
@@ -277,18 +302,7 @@ RtlWriteRegistryValue(
     _In_reads_bytes_opt_(ValueLength) PVOID ValueData,
     _In_ ULONG ValueLength)
 {
-    UNICODE_STRING Name;
-    HANDLE Key;
-    NTSTATUS Status;
-
-    Status = RtlpOpenRegistryKey(RelativeTo, Path, KEY_SET_VALUE, TRUE, &Key);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    RtlInitUnicodeString(&Name, ValueName);
-    Status = ZwSetValueKey(Key, &Name, 0, ValueType, ValueData, ValueLength);
-    RtlpCloseRegistryKey(RelativeTo, Key);
-    return Status;
+    return RtlpChangeRegistryValue(RelativeTo, Path, ValueName, TRUE, ValueType, ValueData, ValueLength);
 }
 
 NTSTATUS
@@ -298,18 +312,7 @@ RtlDeleteRegistryValue(
     _In_ PCWSTR Path,
     _In_z_ PCWSTR ValueName)
 {
-    UNICODE_STRING Name;
-    HANDLE Key;
-    NTSTATUS Status;
-
-    Status = RtlpOpenRegistryKey(RelativeTo, Path, KEY_SET_VALUE, FALSE, &Key);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    RtlInitUnicodeString(&Name, ValueName);
-    Status = ZwDeleteValueKey(Key, &Name);
-    RtlpCloseRegistryKey(RelativeTo, Key);
-    return Status;
+    return RtlpChangeRegistryValue(RelativeTo, Path, ValueName, FALSE, REG_NONE, NULL, 0);
 }
 
 NTSTATUS
@@ -366,6 +369,16 @@ RtlSetPortableOperatingSystem(
                                  sizeof(Value));
 }
 
+static
+POBJECT_ATTRIBUTES
+RtlpDropKeyAttributes(
+    _Inout_opt_ POBJECT_ATTRIBUTES ObjectAttributes)
+{
+    if (ObjectAttributes)
+        ObjectAttributes->Attributes &= ~(OBJ_PERMANENT | OBJ_EXCLUSIVE);
+    return ObjectAttributes;
+}
+
 NTSTATUS
 NTAPI
 RtlpNtCreateKey(
@@ -376,12 +389,11 @@ RtlpNtCreateKey(
     _In_ PUNICODE_STRING Class,
     _Out_ PULONG Disposition)
 {
-    UNREFERENCED_PARAMETER(TitleIndex);
     UNREFERENCED_PARAMETER(Class);
+    UNREFERENCED_PARAMETER(TitleIndex);
 
-    if (ObjectAttributes != NULL)
-        ObjectAttributes->Attributes &= ~(OBJ_PERMANENT | OBJ_EXCLUSIVE);
-    return ZwCreateKey(KeyHandle, DesiredAccess, ObjectAttributes, 0, NULL, REG_OPTION_NON_VOLATILE, Disposition);
+    return ZwCreateKey(KeyHandle, DesiredAccess, RtlpDropKeyAttributes(ObjectAttributes), 0, NULL, REG_OPTION_NON_VOLATILE,
+                       Disposition);
 }
 
 NTSTATUS
@@ -394,9 +406,7 @@ RtlpNtOpenKey(
 {
     UNREFERENCED_PARAMETER(Unused);
 
-    if (ObjectAttributes != NULL)
-        ObjectAttributes->Attributes &= ~(OBJ_PERMANENT | OBJ_EXCLUSIVE);
-    return ZwOpenKey(KeyHandle, DesiredAccess, ObjectAttributes);
+    return ZwOpenKey(KeyHandle, DesiredAccess, RtlpDropKeyAttributes(ObjectAttributes));
 }
 
 NTSTATUS

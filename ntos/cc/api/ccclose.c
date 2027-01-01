@@ -269,15 +269,14 @@ CcNtCompleteDestroyMap(
         }
     }
 
+    /* FIXME: the lazy writer writes a BCB that is dirty without marked pages here without the lock of the file */
     if (FlushSize != 0)
         CcNtFlushMap(NtMap, 0, FlushSize, ~0u, NULL);
 
     Uninitialized = CcMapUninitialize(&NtMap->Map);
     ASSERT(Uninitialized);
-    MiSegmentPurge(Segment, ROUND_UP(FileSize, (ULONG64)PAGE_SIZE), 0);
-    MiSegmentFlush(Segment, 0, FileSize);
     if (Event != NULL || FileSize == 0 || NtMap->PurgeOnClose)
-        MiSegmentDereferenceAndClose(Segment);
+        MiSegmentDereferenceAndCut(Segment, ROUND_UP(FileSize, (ULONG64)PAGE_SIZE));
     else
         MiSegmentDereference(Segment);
 

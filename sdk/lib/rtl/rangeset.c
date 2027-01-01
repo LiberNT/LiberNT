@@ -483,10 +483,16 @@ NTAPI
 RtlFreeRangeList(
     _In_ PRTL_RANGE_LIST RangeList)
 {
-    RangeList->Flags = 0;
+    PLIST_ENTRY Link = RangeList->ListHead.Flink, Next;
+
+    for (; Link != &RangeList->ListHead; Link = Next)
+    {
+        Next = Link->Flink;
+        RtlpFreeRange(RangeEntry(Link));
+    }
+    InitializeListHead(&RangeList->ListHead);
     RangeList->Count = 0;
-    while (!IsListEmpty(&RangeList->ListHead))
-        RtlpFreeRange(RangeEntry(RemoveHeadList(&RangeList->ListHead)));
+    RangeList->Flags = 0;
 }
 
 NTSTATUS

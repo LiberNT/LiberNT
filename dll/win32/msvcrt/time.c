@@ -141,8 +141,13 @@ void CDECL _tzset(void)
         memset(&tzi, 0, sizeof(tzi));
 
         /* Parse timezone information: tzn[+|-]hh[:mm[:ss]][dzn] */
+#ifdef __LIBERNT__
+        lstrcpynA(MSVCRT__tzname[0], tz, 4);
+        tz += strlen(MSVCRT__tzname[0]);
+#else
         lstrcpynA(MSVCRT__tzname[0], tz, 3);
         tz += 3;
+#endif
 
         if(*tz == '-') {
             neg_zone = TRUE;
@@ -160,7 +165,11 @@ void CDECL _tzset(void)
             MSVCRT___timezone = -MSVCRT___timezone;
 
         MSVCRT___daylight = *tz;
+#ifdef __LIBERNT__
+        lstrcpynA(MSVCRT__tzname[1], tz, 4);
+#else
         lstrcpynA(MSVCRT__tzname[1], tz, 3);
+#endif
     }else if(GetTimeZoneInformation(&tzi) != TIME_ZONE_ID_INVALID) {
         MSVCRT___timezone = tzi.Bias*60;
         if(tzi.StandardDate.wMonth)
@@ -179,7 +188,11 @@ void CDECL _tzset(void)
             *MSVCRT__tzname[0] = 0;
         if(!WideCharToMultiByte(CP_ACP, 0, tzi.DaylightName, -1, MSVCRT__tzname[1],
                     sizeof(tzname_dst), NULL, &error) || error)
+#ifdef __LIBERNT__
+            *MSVCRT__tzname[1] = 0;
+#else
             *MSVCRT__tzname[0] = 0;
+#endif
     }
     _unlock(_TIME_LOCK);
 }

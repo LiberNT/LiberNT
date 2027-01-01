@@ -139,7 +139,8 @@ SepListPrivileges(
 /*
  * Decides a set of privileges against a token and marks the ones that carried
  * the decision, so a caller can audit what it used. A set that must be held in
- * full fails on the first one missing; otherwise one is enough.
+ * full fails when one is missing; otherwise one is enough. The kernel is
+ * trusted with every privilege, and used none of those it was asked about.
  */
 BOOLEAN
 NTAPI
@@ -155,21 +156,11 @@ SepPrivilegeCheck(
 
     PAGED_CODE();
 
+    if (PreviousMode == KernelMode) return TRUE;
+
     for (Index = 0; Index < PrivilegeCount; Index++)
     {
-        BOOLEAN Counts;
-
-        /* The kernel is trusted with every privilege there is */
-        if (PreviousMode == KernelMode)
-        {
-            Counts = TRUE;
-        }
-        else
-        {
-            Counts = Token != NULL && (Token->Privileges.Enabled & SepPrivilegeBit(&Privileges[Index].Luid)) != 0;
-        }
-
-        if (Counts)
+        if (Token != NULL && (Token->Privileges.Enabled & SepPrivilegeBit(&Privileges[Index].Luid)) != 0)
         {
             Privileges[Index].Attributes |= SE_PRIVILEGE_USED_FOR_ACCESS;
             Held++;
@@ -186,6 +177,41 @@ SepPrivilegeCheck(
     return (Held != 0);
 }
 
+/*
+ * A thread acts with the privileges of the client whose token it wears. A
+ * client that may only be identified lends it none, and those of the process
+ * behind it do not count either.
+ */
+static
+BOOLEAN
+SepSubjectPrivilegeCheck(
+    _In_ PSECURITY_SUBJECT_CONTEXT Subject,
+    _Inout_updates_(PrivilegeCount) PLUID_AND_ATTRIBUTES Privileges,
+    _In_ ULONG PrivilegeCount,
+    _In_ ULONG PrivilegeControl,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    if (PreviousMode != KernelMode && !SepCanActForClient(Subject)) return FALSE;
+
+    return SepPrivilegeCheck((PTOKEN)SeQuerySubjectContextToken(Subject),
+                             Privileges,
+                             PrivilegeCount,
+                             PrivilegeControl,
+                             PreviousMode);
+}
+
+static
+BOOLEAN
+SepHoldsPrivilege(
+    _In_opt_ PTOKEN Token,
+    _In_ LUID Privilege,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    LUID_AND_ATTRIBUTES Wanted = {Privilege, 0};
+
+    return SepPrivilegeCheck(Token, &Wanted, 1, PRIVILEGE_SET_ALL_NECESSARY, PreviousMode);
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 BOOLEAN
@@ -198,11 +224,11 @@ SePrivilegeCheck(
     PAGED_CODE();
 
     /* The caller holds the context still, so what it reports is used as is */
-    return SepPrivilegeCheck((PTOKEN)SeQuerySubjectContextToken(SubjectContext),
-                             RequiredPrivileges->Privilege,
-                             RequiredPrivileges->PrivilegeCount,
-                             RequiredPrivileges->Control,
-                             AccessMode);
+    return SepSubjectPrivilegeCheck(SubjectContext,
+                                    RequiredPrivileges->Privilege,
+                                    RequiredPrivileges->PrivilegeCount,
+                                    RequiredPrivileges->Control,
+                                    AccessMode);
 }
 
 BOOLEAN
@@ -223,11 +249,11 @@ SeSinglePrivilegeCheck(
     SeCaptureSubjectContext(&SubjectContext);
     SeLockSubjectContext(&SubjectContext);
 
-    Result = SepPrivilegeCheck((PTOKEN)SeQuerySubjectContextToken(&SubjectContext),
-                               &Privilege,
-                               1,
-                               PRIVILEGE_SET_ALL_NECESSARY,
-                               PreviousMode);
+    Result = SepSubjectPrivilegeCheck(&SubjectContext,
+                                      &Privilege,
+                                      1,
+                                      PRIVILEGE_SET_ALL_NECESSARY,
+                                      PreviousMode);
 
     SeUnlockSubjectContext(&SubjectContext);
     SeReleaseSubjectContext(&SubjectContext);
@@ -235,24 +261,16 @@ SeSinglePrivilegeCheck(
     return Result;
 }
 
+/* The process is asked, so that it may impersonate the client it audits for */
 BOOLEAN
 NTAPI
 SeCheckAuditPrivilege(
     _In_ PSECURITY_SUBJECT_CONTEXT SubjectContext,
     _In_ KPROCESSOR_MODE PreviousMode)
 {
-    LUID_AND_ATTRIBUTES Privilege;
-
     PAGED_CODE();
 
-    Privilege.Luid = SeAuditPrivilege;
-    Privilege.Attributes = 0;
-
-    return SepPrivilegeCheck((PTOKEN)SeQuerySubjectContextToken(SubjectContext),
-                             &Privilege,
-                             1,
-                             PRIVILEGE_SET_ALL_NECESSARY,
-                             PreviousMode);
+    return SepHoldsPrivilege((PTOKEN)SubjectContext->PrimaryToken, SeAuditPrivilege, PreviousMode);
 }
 
 /* TODO: the use of the privilege against the object is not audited */
@@ -275,8 +293,9 @@ SeCheckPrivilegedObject(
 /*
  * Two kinds of access are not decided by a descriptor at all: reading or
  * writing a system ACL takes the security privilege, and taking ownership of
- * something takes the privilege for it. What is allowed that way moves out of
- * what is still wanted and into what has been granted.
+ * something takes the privilege for it or the one to relabel. What is allowed
+ * that way moves out of what is still wanted and into what has been granted.
+ * Whether the thread may act for its client at all is the caller's to check.
  */
 NTSTATUS
 NTAPI
@@ -288,7 +307,8 @@ SePrivilegePolicyCheck(
     _Out_opt_ PPRIVILEGE_SET *OutPrivilegeSet,
     _In_ KPROCESSOR_MODE PreviousMode)
 {
-    LUID_AND_ATTRIBUTES Used[2];
+    BOOLEAN Security = FALSE, TakeOwnership = FALSE, Relabel = FALSE;
+    LUID Used[2];
     PPRIVILEGE_SET Set;
     PTOKEN Subject = Token;
     ULONG Count = 0;
@@ -303,34 +323,31 @@ SePrivilegePolicyCheck(
 
     if (*DesiredAccess & ACCESS_SYSTEM_SECURITY)
     {
-        Used[Count].Luid = SeSecurityPrivilege;
-        Used[Count].Attributes = 0;
-
-        if (!SepPrivilegeCheck(Subject, &Used[Count], 1,
-                               PRIVILEGE_SET_ALL_NECESSARY, PreviousMode))
-        {
-            return STATUS_PRIVILEGE_NOT_HELD;
-        }
+        Security = SepHoldsPrivilege(Subject, SeSecurityPrivilege, PreviousMode);
+        if (!Security) return STATUS_PRIVILEGE_NOT_HELD;
 
         *DesiredAccess &= ~ACCESS_SYSTEM_SECURITY;
         *GrantedAccess |= ACCESS_SYSTEM_SECURITY;
-        Count++;
     }
 
     if (*DesiredAccess & WRITE_OWNER)
     {
-        Used[Count].Luid = SeTakeOwnershipPrivilege;
-        Used[Count].Attributes = 0;
+        TakeOwnership = SepHoldsPrivilege(Subject, SeTakeOwnershipPrivilege, PreviousMode);
+        if (!TakeOwnership) Relabel = SepHoldsPrivilege(Subject, SeRelabelPrivilege, PreviousMode);
 
-        /* Not holding it is no refusal: the descriptor may allow it anyway */
-        if (SepPrivilegeCheck(Subject, &Used[Count], 1,
-                              PRIVILEGE_SET_ALL_NECESSARY, PreviousMode))
+        /* Holding neither is no refusal: the descriptor may allow it anyway */
+        if (TakeOwnership || Relabel)
         {
             *DesiredAccess &= ~WRITE_OWNER;
             *GrantedAccess |= WRITE_OWNER;
-            Count++;
         }
     }
+
+    /* The caller is told of them in this order */
+    if (TakeOwnership) Used[Count++] = SeTakeOwnershipPrivilege;
+    if (Security) Used[Count++] = SeSecurityPrivilege;
+    if (Relabel) Used[Count++] = SeRelabelPrivilege;
+    ASSERT(Count <= RTL_NUMBER_OF(Used));
 
     if (Count == 0 || OutPrivilegeSet == NULL) return STATUS_SUCCESS;
 
@@ -342,7 +359,12 @@ SePrivilegePolicyCheck(
 
     Set->PrivilegeCount = Count;
     Set->Control = 0;
-    RtlCopyMemory(Set->Privilege, Used, Count * sizeof(LUID_AND_ATTRIBUTES));
+
+    while (Count-- != 0)
+    {
+        Set->Privilege[Count].Luid = Used[Count];
+        Set->Privilege[Count].Attributes = SE_PRIVILEGE_USED_FOR_ACCESS;
+    }
 
     *OutPrivilegeSet = Set;
 

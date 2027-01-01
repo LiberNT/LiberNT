@@ -101,6 +101,20 @@ RtlpWaitForExclusiveResource(
     RtlLeaveCriticalSection(&Resource->Lock);
 }
 
+/* Everything but the lock and the semaphores */
+static
+VOID
+RtlpResetResource(
+    _Inout_ PRTL_RESOURCE Resource,
+    _In_opt_ PVOID DebugInfo)
+{
+    Resource->NumberActive = 0;
+    Resource->OwningThread = NULL;
+    Resource->SharedWaiters = Resource->ExclusiveWaiters = 0;
+    Resource->TimeoutBoost = 0;
+    Resource->DebugInfo = DebugInfo;
+}
+
 /*
  * @implemented
  */
@@ -109,35 +123,27 @@ NTAPI
 RtlInitializeResource(
     _Out_ PRTL_RESOURCE Resource)
 {
+    PHANDLE Semaphores[] = { &Resource->SharedSemaphore, &Resource->ExclusiveSemaphore };
+    ULONG Created = 0;
     NTSTATUS Status;
 
-    Status = RtlInitializeCriticalSectionEx(&Resource->Lock,
-                                            0,
-                                            RTL_CRITICAL_SECTION_FLAG_RESOURCE_TYPE |
-                                            RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+    Status = RtlInitializeCriticalSectionEx(&Resource->Lock, 0,
+                                            RTL_CRITICAL_SECTION_FLAG_RESOURCE_TYPE | RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
     if (!NT_SUCCESS(Status))
         RtlRaiseStatus(Status);
 
-    Resource->SharedWaiters = 0;
-    Resource->ExclusiveWaiters = 0;
-    Resource->NumberActive = 0;
-    Resource->OwningThread = NULL;
-    Resource->TimeoutBoost = 0;
-    Resource->DebugInfo = &RtlpResourceDebugInfo;
-
-    Status = NtCreateSemaphore(&Resource->SharedSemaphore, SEMAPHORE_ALL_ACCESS, NULL, 0, MAXLONG);
-    if (!NT_SUCCESS(Status))
+    RtlpResetResource(Resource, &RtlpResourceDebugInfo);
+    while (Created < RTL_NUMBER_OF(Semaphores))
     {
-        RtlDeleteCriticalSection(&Resource->Lock);
-        RtlRaiseStatus(Status);
-    }
-
-    Status = NtCreateSemaphore(&Resource->ExclusiveSemaphore, SEMAPHORE_ALL_ACCESS, NULL, 0, MAXLONG);
-    if (!NT_SUCCESS(Status))
-    {
-        NtClose(Resource->SharedSemaphore);
-        RtlDeleteCriticalSection(&Resource->Lock);
-        RtlRaiseStatus(Status);
+        Status = NtCreateSemaphore(Semaphores[Created], SEMAPHORE_ALL_ACCESS, NULL, 0, MAXLONG);
+        if (!NT_SUCCESS(Status))
+        {
+            while (Created != 0)
+                NtClose(*Semaphores[--Created]);
+            RtlDeleteCriticalSection(&Resource->Lock);
+            RtlRaiseStatus(Status);
+        }
+        Created++;
     }
 }
 
@@ -149,18 +155,13 @@ NTAPI
 RtlDeleteResource(
     _Inout_ PRTL_RESOURCE Resource)
 {
-    RtlDeleteCriticalSection(&Resource->Lock);
-    NtClose(Resource->SharedSemaphore);
-    NtClose(Resource->ExclusiveSemaphore);
+    HANDLE Shared = Resource->SharedSemaphore, Exclusive = Resource->ExclusiveSemaphore;
 
-    Resource->SharedSemaphore = NULL;
-    Resource->SharedWaiters = 0;
-    Resource->ExclusiveSemaphore = NULL;
-    Resource->ExclusiveWaiters = 0;
-    Resource->NumberActive = 0;
-    Resource->OwningThread = NULL;
-    Resource->TimeoutBoost = 0;
-    Resource->DebugInfo = NULL;
+    RtlDeleteCriticalSection(&Resource->Lock);
+    Resource->SharedSemaphore = Resource->ExclusiveSemaphore = NULL;
+    RtlpResetResource(Resource, NULL);
+    NtClose(Exclusive);
+    NtClose(Shared);
 }
 
 /*
@@ -243,23 +244,23 @@ NTAPI
 RtlReleaseResource(
     _Inout_ PRTL_RESOURCE Resource)
 {
-    RtlEnterCriticalSection(&Resource->Lock);
-    if (Resource->NumberActive == 0)
-    {
-        DPRINT1("Resource %p is released without an owner\n", Resource);
-    }
-    else
-    {
-        if (Resource->NumberActive > 0)
-            --Resource->NumberActive;
-        else
-            ++Resource->NumberActive;
+    LONG Active;
 
+    RtlEnterCriticalSection(&Resource->Lock);
+    Active = Resource->NumberActive;
+    if (Active != 0)
+    {
+        /* Shared owners count upwards and the exclusive one downwards */
+        Resource->NumberActive = Active - (Active > 0 ? 1 : -1);
         if (Resource->NumberActive == 0)
         {
             Resource->OwningThread = NULL;
             RtlpGrantFreeResource(Resource);
         }
+    }
+    else
+    {
+        DPRINT1("Resource %p is released without an owner\n", Resource);
     }
     RtlLeaveCriticalSection(&Resource->Lock);
 }

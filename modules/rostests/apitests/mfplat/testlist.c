@@ -4,6 +4,7 @@
 extern void func_AacEncoder(void);
 extern void func_ByteStreamClose(void);
 extern void func_D3D12Surface(void);
+extern void func_DeviceHandles(void);
 extern void func_DxgiSurfaceLength(void);
 extern void func_EngineEvents(void);
 extern void func_FileByteStream(void);
@@ -19,6 +20,7 @@ const struct test winetest_testlist[] =
     { "AacEncoder", func_AacEncoder },
     { "ByteStreamClose", func_ByteStreamClose },
     { "D3D12Surface", func_D3D12Surface },
+    { "DeviceHandles", func_DeviceHandles },
     { "DxgiSurfaceLength", func_DxgiSurfaceLength },
     { "EngineEvents", func_EngineEvents },
     { "FileByteStream", func_FileByteStream },

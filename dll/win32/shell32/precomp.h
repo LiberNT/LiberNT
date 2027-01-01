@@ -66,7 +66,7 @@
 #include "CEnumIDListBase.h"
 #include "shfldr.h"
 #include "CShellItem.h"
-#include "CShellLink.h"
+#include "linkobject.h"
 #include "CFolderItemVerbs.h"
 #include "CFolderItems.h"
 #include "CFolder.h"
@@ -379,6 +379,8 @@ struct FILEOP_PROGRESS
 };
 int SHELL32_FileOperation(LPSHFILEOPSTRUCTW lpFileOp, FILEOPCALLBACK Callback, void *CallerData, FILEOP_PROGRESS *Progress = NULL);
 HRESULT SHELL32_CountFileOperation(PCWSTR Path, ULONGLONG *Bytes, ULONGLONG *Items, IOperationsProgressDialog *Dialog = NULL);
+int SHELL_ConfirmOverwriteFile(HWND hWnd, LPCWSTR pszPath, BOOL bYesToAll);
+HRESULT SHELL_SaveDataObjectFile(IDataObject *pDataObject, LPCWSTR pszPath, FILEOP_PROGRESS *pProgress);
 EXTERN_C HRESULT SHELL_SingleFileOperation(HWND hWnd, UINT Op, PCWSTR Src, PCWSTR Dest, UINT Flags, PWSTR *ppNewName);
 
 #include "CFileOperation.h"

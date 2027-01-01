@@ -838,6 +838,8 @@ typedef struct _PSP_PROCESS_SOURCE
 } PSP_PROCESS_SOURCE;
 typedef const PSP_PROCESS_SOURCE *PCPSP_PROCESS_SOURCE;
 
+struct _PSP_CREATE_ATTRIBUTES;
+
 NTSTATUS
 NTAPI
 PspCreateThread(
@@ -854,7 +856,8 @@ PspCreateThread(
     _In_opt_ PKSTART_ROUTINE StartRoutine,
     _In_opt_ PVOID StartContext,
     _In_opt_ PVOID Win32StartAddress,
-    _In_opt_ PCPSP_PROCESS_SOURCE ProcessSource);
+    _In_opt_ PCPSP_PROCESS_SOURCE ProcessSource,
+    _In_opt_ const struct _PSP_CREATE_ATTRIBUTES *Attributes);
 
 VOID
 NTAPI

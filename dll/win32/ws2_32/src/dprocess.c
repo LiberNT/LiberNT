@@ -4,337 +4,201 @@
  * FILE:        dll/win32/ws2_32/src/dprocess.c
  * PURPOSE:     Process Object
  * PROGRAMMER:  Alex Ionescu (alex@relsoft.net)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/* INCLUDES ******************************************************************/
 
 #include <ws2_32.h>
 
-/* DATA **********************************************************************/
-
 PWSPROCESS CurrentWsProcess;
 
-#define WsProcLock()        EnterCriticalSection(&Process->ThreadLock)
-#define WsProcUnlock()      LeaveCriticalSection(&Process->ThreadLock)
-
-/* FUNCTIONS *****************************************************************/
-
-INT
-WSAAPI
-WsProcInitialize(IN PWSPROCESS Process)
+static INT
+OpenCatalogs(PWSPROCESS Program, HKEY Root)
 {
-    INT ErrorCode = WSAEFAULT;
-    HKEY RootKey = NULL;
+    Program->ProtocolCatalogEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!Program->ProtocolCatalogEvent)
+        return GetLastError();
 
-    /* Initialize the thread list lock */
-    InitializeCriticalSection(&Process->ThreadLock);
-    Process->LockReady = TRUE;
+    Program->ProtocolCatalog = WsTcAllocate();
+    if (!Program->ProtocolCatalog)
+        return WSA_NOT_ENOUGH_MEMORY;
 
-    /* Open the Winsock Key */
-    RootKey = WsOpenRegistryRoot();
+    /* FIXME: a protocol catalog that cannot be read must fail the start, now the first use of the empty catalog reads it again */
+    WsTcInitializeFromRegistry(Program->ProtocolCatalog, Root, Program->ProtocolCatalogEvent);
 
-    /* Create the LP Catalog change event and catalog */
-    Process->ProtocolCatalogEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
-    Process->ProtocolCatalog = WsTcAllocate();
+    Program->NamespaceCatalogEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!Program->NamespaceCatalogEvent)
+        return GetLastError();
 
-    // FIXME: Check for Process->ProtocolCatalog == NULL
+    Program->NamespaceCatalog = WsNcAllocate();
+    if (!Program->NamespaceCatalog)
+        return WSA_NOT_ENOUGH_MEMORY;
 
-    /* Initialize it */
-    WsTcInitializeFromRegistry(Process->ProtocolCatalog,
-                               RootKey,
-                               Process->ProtocolCatalogEvent);
-
-    /* Create the NS Catalog change event and catalog */
-    Process->NamespaceCatalogEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
-    Process->NamespaceCatalog = WsNcAllocate();
-
-    // FIXME: Check for Process->NamespaceCatalog == NULL
-
-    /* Initialize it */
-    ErrorCode = WsNcInitializeFromRegistry(Process->NamespaceCatalog,
-                                           RootKey,
-                                           Process->NamespaceCatalogEvent);
-
-    /* Close the root key */
-    RegCloseKey(RootKey);
-    return ErrorCode;
+    return WsNcInitializeFromRegistry(Program->NamespaceCatalog, Root, Program->NamespaceCatalogEvent);
 }
 
-PWSPROCESS
-WSAAPI
-WsProcAllocate(VOID)
-{
-    PWSPROCESS Process;
-
-    /* Allocate the structure */
-    Process = HeapAlloc(WsSockHeap, HEAP_ZERO_MEMORY, sizeof(*Process));
-    if (Process)
-    {
-        /* Set default non-zero values */
-        Process->Version = MAKEWORD(2,2);
-    }
-
-    /* Return it */
-    return Process;
-}
-
-INT
-WSAAPI
-WsProcOpenAsyncHelperDevice(IN PWSPROCESS Process,
-                            OUT PHANDLE Handle)
-{
-    INT ErrorCode = WSASYSCALLFAILURE;
-
-    /* Lock the process */
-    WsProcLock();
-
-    /* Check if we have a handle, and if not, create one */
-    if ((Process->ApcHelper) ||
-        (WahOpenApcHelper(&Process->ApcHelper) == ERROR_SUCCESS))
-    {
-        /* Return the handle */
-        *Handle = Process->ApcHelper;
-        ErrorCode = ERROR_SUCCESS;
-    }
-
-    /* Unload the process and return */
-    WsProcUnlock();
-    return ErrorCode;
-}
-
-INT
-WSAAPI
-WsProcGetAsyncHelper(IN PWSPROCESS Process,
-                     OUT PHANDLE Handle)
-{
-    /* Check if we have it already set up */
-    if (Process->ApcHelper)
-    {
-        /* Just return it */
-        *Handle = Process->ApcHelper;
-        return ERROR_SUCCESS;
-    }
-    else
-    {
-        /* Open it for the first time */
-        return WsProcOpenAsyncHelperDevice(Process, Handle);
-    }
-}
-
+/* The process is published when it is complete, other threads use it without a lock */
 INT
 WSAAPI
 WsProcStartup(VOID)
 {
-    INT ErrorCode = WSAEFAULT;
-    PWSPROCESS Process;
+    PWSPROCESS Program;
+    INT Error;
+    HKEY Root;
 
-    /* Create a new process */
-    Process = WsProcAllocate();
+    Program = HeapAlloc(WsSockHeap, HEAP_ZERO_MEMORY, sizeof(*Program));
+    if (!Program)
+        return WSA_NOT_ENOUGH_MEMORY;
 
-    /* Initialize it */
-    if (Process)
+    Program->Version = MAKEWORD(2, 2);
+    InitializeCriticalSection(&Program->ThreadLock);
+
+    Root = WsOpenRegistryRoot();
+    if (Root)
     {
-        CurrentWsProcess = Process;
-
-        /* Initialize the process */
-        ErrorCode = WsProcInitialize(Process);
-        if (ErrorCode != ERROR_SUCCESS)
-        {
-            WsProcDelete(Process);
-            CurrentWsProcess = NULL;
-        }
+        Error = OpenCatalogs(Program, Root);
+        RegCloseKey(Root);
     }
     else
     {
-        /* No memory for the process object */
-        ErrorCode = WSA_NOT_ENOUGH_MEMORY;
+        Error = WSASYSCALLFAILURE;
     }
 
-    return ErrorCode;
+    if (Error != ERROR_SUCCESS)
+    {
+        WsProcDelete(Program);
+        return Error;
+    }
+
+    InterlockedExchangePointer((PVOID *)&CurrentWsProcess, Program);
+    return ERROR_SUCCESS;
 }
 
-PTCATALOG
+INT
 WSAAPI
-WsProcGetTCatalog(IN PWSPROCESS Process)
+WsProcGetAsyncHelper(IN PWSPROCESS Program, OUT PHANDLE Handle)
 {
-    /* Check if the catalogs have been modified */
-    if (!Process->ProtocolCatalog->ItemCount ||
-        WsCheckCatalogState(Process->ProtocolCatalogEvent))
+    INT Error = ERROR_SUCCESS;
+
+    if (!Program->ApcHelper)
     {
-        /* Modification happened, reload them */
-        WsTcRefreshFromRegistry(Process->ProtocolCatalog,
-                                Process->ProtocolCatalogEvent);
+        EnterCriticalSection(&Program->ThreadLock);
+        if (!Program->ApcHelper && WahOpenApcHelper(&Program->ApcHelper) != ERROR_SUCCESS)
+            Error = WSASYSCALLFAILURE;
+
+        LeaveCriticalSection(&Program->ThreadLock);
     }
 
-    /* Return it */
-    return Process->ProtocolCatalog;
+    if (Error == ERROR_SUCCESS)
+        *Handle = Program->ApcHelper;
+
+    return Error;
+}
+
+/* An empty catalog is read again: a process may start before the providers are registered */
+PTCATALOG
+WSAAPI
+WsProcGetTCatalog(IN PWSPROCESS Program)
+{
+    if (!Program->ProtocolCatalog->ItemCount || WsCheckCatalogState(Program->ProtocolCatalogEvent))
+        WsTcRefreshFromRegistry(Program->ProtocolCatalog, Program->ProtocolCatalogEvent);
+
+    return Program->ProtocolCatalog;
 }
 
 PNSCATALOG
 WSAAPI
-WsProcGetNsCatalog(IN PWSPROCESS Process)
+WsProcGetNsCatalog(IN PWSPROCESS Program)
 {
-    /* Check if the catalogs have been modified */
-    if (!Process->NamespaceCatalog->ItemCount ||
-        WsCheckCatalogState(Process->NamespaceCatalogEvent))
-    {
-        /* Modification happened, reload them */
-        WsNcRefreshFromRegistry(Process->NamespaceCatalog,
-                                Process->NamespaceCatalogEvent);
-    }
+    if (!Program->NamespaceCatalog->ItemCount || WsCheckCatalogState(Program->NamespaceCatalogEvent))
+        WsNcRefreshFromRegistry(Program->NamespaceCatalog, Program->NamespaceCatalogEvent);
 
-    /* Return it */
-    return Process->NamespaceCatalog;
-}
-
-BOOL
-WSAAPI
-WsProcDetachSocket(IN PWSPROCESS Process,
-                   IN PWAH_HANDLE Handle)
-{
-    PWSSOCKET Socket = (PWSSOCKET)Handle;
-
-    /* Disassociate this socket from the table */
-    WahRemoveHandleContext(WsSockHandleTable, Handle);
-
-    /* If this is isn't an IFS socket */
-    if (!Socket->Provider)
-    {
-        /* Check if we have an active handle helper */
-        if (Process->HandleHelper)
-        {
-            /* Close it */
-            WahCloseSocketHandle(Process->HandleHelper, (SOCKET)Socket->Handle);
-        }
-    }
-
-    /* Remove a reference and return */
-    WsSockDereference(Socket);
-    return TRUE;
-}
-
-BOOL
-WSAAPI
-CleanupNamespaceProviders(IN PVOID Callback,
-                          IN PNSCATALOG_ENTRY Entry)
-{
-    PNS_PROVIDER Provider;
-
-    /* Get the provider */
-    Provider = Entry->Provider;
-    if (Provider)
-    {
-        /* Do cleanup */
-        WsNpNSPCleanup(Provider);
-    }
-
-    /* Return success */
-    return TRUE;
-}
-
-BOOL
-WSAAPI
-CleanupProtocolProviders(IN PVOID Callback,
-                         IN PTCATALOG_ENTRY Entry)
-{
-    PTPROVIDER Provider;
-    INT ErrorCode;
-
-    /* Get the provider */
-    Provider = Entry->Provider;
-    if (Provider)
-    {
-        /* Do cleanup */
-        WsTpWSPCleanup(Provider, &ErrorCode);
-    }
-
-    /* Return success */
-    return TRUE;
+    return Program->NamespaceCatalog;
 }
 
 VOID
 WSAAPI
-WsProcDelete(IN PWSPROCESS Process)
+WsProcSetVersion(IN PWSPROCESS Program, IN WORD VersionRequested)
 {
-    /* Check if we didn't even initialize yet */
-    if (!Process->LockReady) return;
+    WORD Current = LOWORD(Program->Version);
 
-    /* No more current process */
-    CurrentWsProcess = NULL;
+    /* The lowest version that was asked for counts */
+    if (MAKEWORD(HIBYTE(VersionRequested), LOBYTE(VersionRequested)) < MAKEWORD(HIBYTE(Current), LOBYTE(Current)))
+        Program->Version = VersionRequested;
+}
 
-    /* If we have a socket table */
+BOOL
+WSAAPI
+WsProcDetachSocket(IN PWSPROCESS Program, IN PWAH_HANDLE Context)
+{
+    PWSSOCKET Closed = (PWSSOCKET)Context;
+
+    WahRemoveHandleContext(WsSockHandleTable, Context);
+
+    /* The handle of a provider without handles of its own comes from the helper */
+    if (!Closed->IsProvider && Program->HandleHelper)
+        WahCloseSocketHandle(Program->HandleHelper, (SOCKET)Closed->Handle);
+
+    WsSockDereference(Closed);
+    return TRUE;
+}
+
+static BOOL WSAAPI
+CleanupProtocolProvider(PVOID Context, PTCATALOG_ENTRY Entry)
+{
+    INT Error;
+
+    if (Entry->Provider)
+        WsTpWSPCleanup(Entry->Provider, &Error);
+
+    return TRUE;
+}
+
+static BOOL WSAAPI
+CleanupNamespaceProvider(PVOID Context, PNSCATALOG_ENTRY Entry)
+{
+    if (Entry->Provider)
+        WsNpNSPCleanup(Entry->Provider);
+
+    return TRUE;
+}
+
+/* Also takes a process whose start has failed half way */
+VOID
+WSAAPI
+WsProcDelete(IN PWSPROCESS Program)
+{
+    InterlockedExchangePointer((PVOID *)&CurrentWsProcess, NULL);
+
     if (WsSockHandleTable)
+        WahEnumerateHandleContexts(WsSockHandleTable, WsSockDeleteSockets, Program);
+
+    if (Program->ApcHelper)
+        WahCloseApcHelper(Program->ApcHelper);
+
+    if (Program->HandleHelper)
+        WahCloseHandleHelper(Program->HandleHelper);
+
+    if (Program->NotificationHelper)
+        WahCloseNotificationHandleHelper(Program->NotificationHelper);
+
+    if (Program->ProtocolCatalog)
     {
-        /* Enumerate the sockets with a delete callback */
-        WahEnumerateHandleContexts(WsSockHandleTable,
-                                   WsSockDeleteSockets,
-                                   Process);
+        WsTcEnumerateCatalogItems(Program->ProtocolCatalog, CleanupProtocolProvider, NULL);
+        WsTcDelete(Program->ProtocolCatalog);
     }
 
-    /* Close APC Helper */
-    if (Process->ApcHelper) WahCloseApcHelper(Process->ApcHelper);
+    if (Program->ProtocolCatalogEvent)
+        CloseHandle(Program->ProtocolCatalogEvent);
 
-    /* Close handle helper */
-    if (Process->HandleHelper) WahCloseHandleHelper(Process->HandleHelper);
-
-    /* Check for notification helper */
-    if (Process->NotificationHelper)
+    if (Program->NamespaceCatalog)
     {
-        /* Close notification helper */
-        WahCloseNotificationHandleHelper(Process->NotificationHelper);
+        WsNcEnumerateCatalogItems(Program->NamespaceCatalog, CleanupNamespaceProvider, NULL);
+        WsNcDelete(Program->NamespaceCatalog);
     }
 
-    /* Check if we have a protocol catalog*/
-    if (Process->ProtocolCatalog)
-    {
-        /* Enumerate it to clean it up */
-        WsTcEnumerateCatalogItems(Process->ProtocolCatalog,
-                                  CleanupProtocolProviders,
-                                  NULL);
+    if (Program->NamespaceCatalogEvent)
+        CloseHandle(Program->NamespaceCatalogEvent);
 
-        /* Delete it */
-        WsTcDelete(Process->ProtocolCatalog);
-        Process->ProtocolCatalog = NULL;
-    }
-
-    /* Check if we have a namespace catalog*/
-    if (Process->NamespaceCatalog)
-    {
-        /* Enumerate it to clean it up */
-        WsNcEnumerateCatalogItems(Process->NamespaceCatalog,
-                                  CleanupNamespaceProviders,
-                                  NULL);
-
-        /* Delete it */
-        WsNcDelete(Process->NamespaceCatalog);
-        Process->NamespaceCatalog = NULL;
-    }
-
-    /* Delete the thread lock */
-    DeleteCriticalSection(&Process->ThreadLock);
-
-    /* Delete us */
-    HeapFree(WsSockHeap, 0, Process);
-}
-
-VOID
-WSAAPI
-WsProcSetVersion(IN PWSPROCESS Process,
-                 IN WORD VersionRequested)
-{
-    WORD Major, Minor;
-    WORD OldMajor, OldMinor;
-
-    /* Get the version data */
-    Major = LOBYTE(VersionRequested);
-    Minor = HIBYTE(VersionRequested);
-    OldMajor = LOBYTE(Process->Version);
-    OldMinor = HIBYTE(Process->Version);
-
-    /* Check if we're going lower */
-    if ((Major < OldMajor) || ((Major == OldMajor) && (Minor < OldMinor)))
-    {
-        /* Set the new version */
-        Process->Version = VersionRequested;
-    }
+    DeleteCriticalSection(&Program->ThreadLock);
+    HeapFree(WsSockHeap, 0, Program);
 }
