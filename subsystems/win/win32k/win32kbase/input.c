@@ -564,6 +564,7 @@ W32kClampCursorPosition(
     _Inout_ PPOINT Point)
 {
     RECT Bounds;
+    POINT Shown;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -573,6 +574,14 @@ W32kClampCursorPosition(
     /* In a bound without width the pointer jumps from its left edge to the pixel before it and back */
     Point->x = (Point->x < Bounds.left) ? Bounds.left : min(Point->x, Bounds.right - 1);
     Point->y = (Point->y < Bounds.top) ? Bounds.top : min(Point->y, Bounds.bottom - 1);
+    /* FIXME: a clip rectangle that lies between the monitors keeps the pointer where no monitor shows it */
+    Shown = *Point;
+    W32kMovePointToMonitorLocked(&Shown);
+    if (Shown.x >= Bounds.left && Shown.x < max(Bounds.right, Bounds.left + 1) && Shown.y >= Bounds.top &&
+        Shown.y < max(Bounds.bottom, Bounds.top + 1))
+    {
+        *Point = Shown;
+    }
 }
 
 BOOLEAN

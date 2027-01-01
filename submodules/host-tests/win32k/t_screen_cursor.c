@@ -21,6 +21,7 @@ static ULONG Moves;
 static ULONG DisplayMoves;
 
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
+VOID W32kMovePointToMonitorLocked(PPOINT Point) { (VOID)Point; }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 VOID NTAPI W32kReferenceUserObject(PVOID Object) { ((PW32K_USER_OBJECT)Object)->References++; }
 

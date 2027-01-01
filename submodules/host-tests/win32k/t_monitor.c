@@ -465,6 +465,40 @@ static VOID TestEnumerate(VOID)
     SystemThread = FALSE;
 }
 
+static VOID TestMovePoint(VOID)
+{
+    static const RECT Bounds[] = { { 0, 0, 800, 600 }, { 800, 200, 1800, 900 }, { -500, -400, 0, -100 } };
+    static const POINT Points[][2] =
+    {
+        { { 5, 5 }, { 5, 5 } }, { { 1799, 899 }, { 1799, 899 } }, { { 900, 100 }, { 900, 200 } }, { { 810, 20 }, { 799, 20 } },
+        { { 700, 800 }, { 800, 800 } }, { { -10, 50 }, { 0, 50 } }, { { -300, -50 }, { -300, -101 } }, { { 5000, 5000 }, { 1799, 899 } },
+        { { -32768, -32768 }, { -500, -400 } },
+    };
+    W32K_MONITOR_VIEW Saved[RTL_NUMBER_OF(Bounds)];
+    ULONG SavedCount = W32kMonitorCount, Index;
+    POINT Point;
+
+    RtlCopyMemory(Saved, W32kMonitorViews, sizeof(Saved));
+    for (Index = 0; Index < RTL_NUMBER_OF(Bounds); Index++)
+        W32kMonitorViews[Index].Monitor = W32kMonitorViews[Index].Work = Bounds[Index];
+    W32kMonitorCount = RTL_NUMBER_OF(Bounds);
+    LockDepth++;
+    for (Index = 0; Index < RTL_NUMBER_OF(Points); Index++)
+    {
+        Point = Points[Index][0];
+        W32kMovePointToMonitorLocked(&Point);
+        HOST_CHECK_MSG(Point.x == Points[Index][1].x && Point.y == Points[Index][1].y, "point %u goes to %ld,%ld",
+                       (unsigned)Index, (long)Point.x, (long)Point.y);
+    }
+    W32kMonitorCount = 0;
+    Point.x = Point.y = 7;
+    W32kMovePointToMonitorLocked(&Point);
+    HOST_CHECK(Point.x == 7 && Point.y == 7);
+    LockDepth--;
+    W32kMonitorCount = SavedCount;
+    RtlCopyMemory(W32kMonitorViews, Saved, sizeof(Saved));
+}
+
 static VOID TestNoMonitors(VOID)
 {
     W32kMonitorCount = 0;
@@ -484,6 +518,7 @@ int main(void)
     TestEnumerate();
     TestTurnedMode();
     TestReplace();
+    TestMovePoint();
     TestNoMonitors();
     HOST_CHECK_MSG(PdevReferences == 0, "%ld references to a display are left", (long)PdevReferences);
     HOST_CHECK(FileReferences == 0);

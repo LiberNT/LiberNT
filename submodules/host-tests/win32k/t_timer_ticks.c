@@ -7,12 +7,44 @@
 
 #include <ntifs.h>
 #undef KeQueryInterruptTime
+#undef KeQueryInterruptTimePrecise
 static ULONGLONG Clock;
 #define KeQueryInterruptTime() Clock
+#define KeQueryInterruptTimePrecise(Performance) (*(Performance) = Clock)
 #include "subsystems/win/win32k/win32kfull/message.c"
 #include <hostrt.h>
 
 #define MILLISECOND 10000ULL
+
+BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return TRUE; }
+BOOLEAN NTAPI W32kIsUserLocked(VOID) { return TRUE; }
+
+/* A thread sleeps until a timer fires that its wait can take, and never wakes for one that stays in the queue */
+static VOID TestDelay(ULONGLONG Start)
+{
+    W32K_QUEUE Queue = { 0 };
+    W32K_TIMER Late = { 0 }, Soon = { 0 };
+    W32K_MESSAGE_FILTER Filter = { 0 };
+
+    Clock = Start;
+    InitializeListHead(&Queue.Timers);
+    HOST_CHECK(W32kNextTimerDelay(&Queue, NULL) == -1);
+    Soon.Message = WM_TIMER;
+    Soon.Due = Start - 1;
+    Late.Message = WM_SYSTIMER;
+    Late.Due = Start + 50 * MILLISECOND;
+    InsertTailList(&Queue.Timers, &Soon.Link);
+    InsertTailList(&Queue.Timers, &Late.Link);
+    HOST_CHECK(W32kNextTimerDelay(&Queue, NULL) == 1);
+    Queue.WakeBits = QS_TIMER;
+    HOST_CHECK(W32kNextTimerDelay(&Queue, NULL) == (LONGLONG)(50 * MILLISECOND));
+    Filter.First = Filter.Last = WM_TIMER;
+    HOST_CHECK(W32kNextTimerDelay(&Queue, &Filter) == 1);
+    Filter.First = Filter.Last = WM_SYSTIMER;
+    HOST_CHECK(W32kNextTimerDelay(&Queue, &Filter) == (LONGLONG)(50 * MILLISECOND));
+    Filter.First = Filter.Last = WM_USER;
+    HOST_CHECK(W32kNextTimerDelay(&Queue, &Filter) == -1);
+}
 
 int main(void)
 {
@@ -52,5 +84,6 @@ int main(void)
         Clock += 10 * MILLISECOND;
         HOST_CHECK_MSG(!W32kTimerExpired(&Queue, Clock), "timer %u is due again as soon as its work is done", Fired + 1);
     }
+    TestDelay(Start);
     return HOST_CHECK_DONE();
 }

@@ -1025,8 +1025,9 @@ W32kScrollEvent(
 }
 
 /* Point is in client coordinates for SB_CTL and in window coordinates for SB_HORZ and SB_VERT */
+static
 VOID
-W32kHandleScrollEvent(
+W32kHandleScrollEventLocked(
     _Inout_ PW32K_WINDOW Window,
     _In_ INT Bar,
     _In_ UINT Message,
@@ -1071,9 +1072,31 @@ W32kHandleScrollEvent(
     W32kThreadUnlock(&WindowLock);
 }
 
-/* Point is in screen coordinates for SB_HORZ and SB_VERT and in client coordinates for SB_CTL */
 VOID
-W32kTrackScrollBar(
+W32kHandleScrollEvent(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ INT Bar,
+    _In_ UINT Message,
+    _In_ POINT Point)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_QUEUE Input = (W32Thread != NULL) ? W32kThreadInput(W32Thread) : NULL;
+    W32K_POOL_LOCK InputLock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Input == NULL)
+        return;
+    /* AttachThreadInput during a callback takes the thread to another queue */
+    W32kLockInputQueue(Input, &InputLock);
+    W32kHandleScrollEventLocked(Window, Bar, Message, Point);
+    W32kUnlockInputQueue(&InputLock);
+}
+
+/* Point is in screen coordinates for SB_HORZ and SB_VERT and in client coordinates for SB_CTL */
+static
+VOID
+W32kTrackScrollBarLocked(
     _Inout_ PW32K_WINDOW Window,
     _In_ INT Bar,
     _In_ POINT Point)
@@ -1137,6 +1160,26 @@ W32kTrackScrollBar(
         }
     } while (Message.message != WM_LBUTTONUP && (PW32K_WINDOW)Input->Capture == Window);
     W32kThreadUnlock(&Lock);
+}
+
+VOID
+W32kTrackScrollBar(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ INT Bar,
+    _In_ POINT Point)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_QUEUE Input = (W32Thread != NULL) ? W32kThreadInput(W32Thread) : NULL;
+    W32K_POOL_LOCK InputLock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Input == NULL)
+        return;
+    /* AttachThreadInput during a callback takes the thread to another queue */
+    W32kLockInputQueue(Input, &InputLock);
+    W32kTrackScrollBarLocked(Window, Bar, Point);
+    W32kUnlockInputQueue(&InputLock);
 }
 
 static

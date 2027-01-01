@@ -2208,7 +2208,7 @@ NtUserFillWindow(
         Parent = W32kNcServiceWindow(ParentHandle);
     if (Window != NULL && (ParentHandle == NULL || Parent != NULL))
     {
-        if ((ULONG_PTR)Brush <= CTLCOLOR_MAX)
+        if ((ULONG_PTR)Brush < CTLCOLOR_MAX)
         {
             if (Parent == NULL)
                 Parent = W32kControlColorTarget(Window);

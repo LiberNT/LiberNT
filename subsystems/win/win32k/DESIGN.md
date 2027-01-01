@@ -638,6 +638,22 @@ share: the USER handle table, object references and the thread lock chain.
 - All window stations of a session share one global atom table. Windows keeps
   an atom when a process changes its window station. A desktop carries its name
   as an object, one level below the root, and is found through its window station.
+- Limits of Windows 11: a window tree is 50 levels deep (`W32K_MAX_WINDOW_LEVELS`,
+  counted when a window is created and when its parent changes), and a queue holds
+  10000 posted messages (`W32K_MAX_POSTED_MESSAGES`). Only `W32kLinkPosted` and
+  `W32kUnlinkPosted` change the list of posted messages, so its count stays right.
+- A walk through menus marks the menus it has seen (`W32kVisitMenu`), so menus that
+  hold each other in many ways are each looked at once.
+- After a call into a program, a window that was locked for it may be gone: code
+  reads `W32kWindowAlive` before it unlocks the window, never after. A parent, an
+  owner or an insert-after window that went away during the call fails the service.
+- An input queue may go with its last thread during a call into a program. Code that
+  uses it afterwards pins it with `W32kLockInputQueue`, before it locks any window.
+- A class lives as long as its windows: one whose process ends while another thread
+  is still in a call with a window leaves the list of classes
+  (`W32K_CLASS_ORPHANED`) and is freed with that window (`W32kReleaseWindowClass`).
+- A wait for messages ends for a timer only when the filter of the wait takes its
+  message, and only once for a timer that the queue status already reports.
 
 ### Fonts
 
@@ -686,6 +702,11 @@ The split is the Windows 11 one:
   world-to-device transform changed since the last realization. Code that runs
   with the DC locked reads its device caps through `W32kDcGetDeviceCaps`, never
   through a service that locks the DC again.
+- The font host trusts no offset, length or count of a font file: every table, name
+  record and kerning pair is checked against the bytes of the file.
+- `SetTextJustification` keeps the extra width of one break in sixteenths of a pixel.
+  It is summed over the breaks and the sum is rounded, and a break never gets
+  narrower than nothing.
 
 ## Evidence
 

@@ -3397,8 +3397,8 @@ NtGdiGetDeviceWidth(
         return 0;
     W32kDcReadAttr(Dc, &Attr);
     W32kUnlockDc(Dc);
-    ASSERT(Attr.VisRect.right >= Attr.VisRect.left);
-    return Attr.VisRect.right - Attr.VisRect.left;
+    /* The program can write the rectangle */
+    return (Attr.VisRect.right > Attr.VisRect.left) ? (INT)((ULONG)Attr.VisRect.right - (ULONG)Attr.VisRect.left) : 0;
 }
 
 INT

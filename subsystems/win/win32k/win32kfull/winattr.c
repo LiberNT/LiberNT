@@ -1010,6 +1010,7 @@ NtUserDragDetect(
 {
     PW32K_THREAD W32Thread;
     PW32K_INPUT_QUEUE Input;
+    W32K_POOL_LOCK InputLock;
     W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Window;
     BOOL Result = FALSE;
@@ -1034,7 +1035,8 @@ NtUserDragDetect(
             W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
-    if (!(W32kReadKeyState(Input, VK_LBUTTON) & 0x8000))
+    /* Only a window of this queue can take the capture, and the desktop window has none */
+    if (W32kWindowInput(Window) != Input || !(W32kReadKeyState(Input, VK_LBUTTON) & 0x8000))
     {
         W32kLeaveUser();
         return FALSE;
@@ -1053,6 +1055,7 @@ NtUserDragDetect(
     Rect.right = Point.x + Width;
     Rect.bottom = Point.y + Height;
 
+    W32kLockInputQueue(Input, &InputLock);
     W32kThreadLock(Window, &Lock);
     W32kSetCaptureLocked(Input, Window);
     for (;;)
@@ -1075,6 +1078,7 @@ NtUserDragDetect(
     if ((PW32K_WINDOW)Input->Capture == Window)
         W32kSetCaptureLocked(Input, NULL);
     W32kThreadUnlock(&Lock);
+    W32kUnlockInputQueue(&InputLock);
     W32kLeaveUser();
     return Result;
 }

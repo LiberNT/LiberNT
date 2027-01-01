@@ -149,6 +149,10 @@ struct font_dc_attr
     POINT cur_pos;
 };
 
+#define W32K_BREAK_SHIFT 4
+#define W32K_BREAK_UNITS (1 << W32K_BREAK_SHIFT)
+#define W32K_BREAK_LIMIT (1LL << (32 - W32K_BREAK_SHIFT))
+
 typedef struct font_dc
 {
     HDC hSelf;
@@ -160,8 +164,8 @@ typedef struct font_dc
     XFORM xformWorld2Vport;
     XFORM xformVport2World;
     BOOL vport2WorldValid;
+    /* The justification of one break in W32K_BREAK_UNITS of a pixel */
     INT breakExtra;
-    INT breakRem;
     UINT aa_flags;
     const struct font_gamma_ramp *font_gamma_ramp;
     struct gdi_physdev null_dev;

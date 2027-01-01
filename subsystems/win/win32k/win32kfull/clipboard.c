@@ -275,8 +275,8 @@ W32kNotifyListeners(
     for (Index = 0; Index < Clipboard->ListenCount; Index++)
     {
         Window = W32kValidateWindow(Clipboard->Listeners[Index]);
-        if (Window != NULL && W32kThreadQueue(Window->Thread) != NULL)
-            W32kPostMessage(W32kThreadQueue(Window->Thread), Clipboard->Listeners[Index], WM_CLIPBOARDUPDATE, 0, 0);
+        if (Window != NULL && W32kWindowQueue(Window) != NULL)
+            W32kPostMessage(W32kWindowQueue(Window), Clipboard->Listeners[Index], WM_CLIPBOARDUPDATE, 0, 0);
     }
     return Clipboard->Viewer;
 }

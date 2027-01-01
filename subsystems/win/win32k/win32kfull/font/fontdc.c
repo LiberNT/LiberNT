@@ -388,7 +388,6 @@ W32kFontInitDc(
     Dc->attr_data.cur_pos = Dc->Attr.CurrentPosition;
     W32kFontDcTransform(&Dc->Attr, &Object->World, &Dc->xformWorld2Vport, &Dc->xformVport2World, &Dc->vport2WorldValid);
     Dc->breakExtra = State->BreakExtra;
-    Dc->breakRem = State->BreakRem;
     Dc->aa_flags = State->AaFlags;
     Dc->null_dev.funcs = &null_font_driver;
     Dc->null_dev.hdc = Dc->hSelf;
@@ -423,7 +422,6 @@ W32kFontFinishDc(
     State->Realized = Dc->font_dev.font;
     State->AaFlags = Dc->aa_flags;
     State->BreakExtra = Dc->breakExtra;
-    State->BreakRem = Dc->breakRem;
     if (Dc->attr_data.font_code_page != Dc->Attr.FontCodePage ||
         Dc->attr_data.cur_pos.x != Dc->Attr.CurrentPosition.x ||
         Dc->attr_data.cur_pos.y != Dc->Attr.CurrentPosition.y)

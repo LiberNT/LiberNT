@@ -387,6 +387,7 @@ list(APPEND SOURCE
     WindowCreateTerminate.c
     WindowOrderEvents.c
     WndProc.c
+    WindowLimits.c
     wsprintf.c)
 
 list(APPEND PCH_SKIP_SOURCE

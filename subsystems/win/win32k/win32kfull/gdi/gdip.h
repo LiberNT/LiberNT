@@ -107,7 +107,6 @@ typedef struct _W32K_DC_FONT
     LONG GraphicsMode;
     ULONG AaFlags;
     LONG BreakExtra;
-    LONG BreakRem;
     PKTHREAD Owner;
     PVOID Engine;
     ULONG Nesting;

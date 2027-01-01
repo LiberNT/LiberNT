@@ -75,6 +75,7 @@ VOID NTAPI W32kLeaveUser(VOID)
     LockDepth--;
 }
 BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
+BOOLEAN W32kWindowAlive(PW32K_WINDOW Window) { return Window != NULL && !(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED); }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 VOID NTAPI W32kSetLastError(ULONG Error) { LastError = Error; }
 VOID W32kResetScrollPainted(PW32K_WINDOW Window) { (VOID)Window; }

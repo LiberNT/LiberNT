@@ -165,7 +165,7 @@ NtUserDragObject(
             W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
     }
-    if (W32kGetSystemCursor(W32kSystemCursorNo) == NULL)
+    if (W32kGetSystemCursor(W32kSystemCursorNo) == NULL || W32kWindowInput(Window) != Input)
     {
         W32kLeaveUser();
         return 0;

@@ -2481,9 +2481,9 @@ static BOOL get_face_enum_data( struct gdi_font_face *face, ENUMLOGFONTEXW *elf,
         UINT cell_height;
 
 #define TM font->otm.otmTextMetrics
-#define SCALE_NTM(value) (muldiv( ntm->ntmTm.tmHeight, (value), TM.tmHeight ))
-        cell_height = TM.tmHeight / ( -lf.lfHeight / font->otm.otmEMSquare );
-        ntm->ntmTm.tmHeight = muldiv( ntm_ppem, cell_height, font->otm.otmEMSquare );
+#define SCALE_NTM(value) (muldiv( ntm->ntmTm.tmHeight, (value), max( TM.tmHeight, 1 ) ))
+        cell_height = TM.tmHeight / max( -lf.lfHeight / (LONG)max( font->otm.otmEMSquare, 1 ), 1 );
+        ntm->ntmTm.tmHeight = muldiv( ntm_ppem, cell_height, max( font->otm.otmEMSquare, 1 ) );
         ntm->ntmTm.tmAscent = SCALE_NTM( TM.tmAscent );
         ntm->ntmTm.tmDescent = ntm->ntmTm.tmHeight - ntm->ntmTm.tmAscent;
         ntm->ntmTm.tmInternalLeading = SCALE_NTM( TM.tmInternalLeading );
@@ -3202,7 +3202,7 @@ static void scale_outline_font_metrics( const struct gdi_font *font, OUTLINETEXT
     if (font->aveWidth)
     {
         scale_x = (double)font->aveWidth;
-        scale_x /= (double)font->otm.otmTextMetrics.tmAveCharWidth;
+        scale_x /= (double)max( font->otm.otmTextMetrics.tmAveCharWidth, 1 );
     }
     else
         scale_x = font->scale_y;
@@ -3408,7 +3408,7 @@ static void scale_font_metrics( struct gdi_font *font, TEXTMETRICW *tm )
     double scale_x, scale_y;
 
     /* Make sure that the font has sane width/height ratio */
-    if (font->aveWidth && (font->aveWidth + tm->tmHeight - 1) / tm->tmHeight > 100)
+    if (font->aveWidth && (tm->tmHeight <= 0 || (font->aveWidth + tm->tmHeight - 1) / tm->tmHeight > 100))
     {
         WARN( "Ignoring too large font->aveWidth %d\n", font->aveWidth );
         font->aveWidth = 0;
@@ -3417,7 +3417,7 @@ static void scale_font_metrics( struct gdi_font *font, TEXTMETRICW *tm )
     if (font->aveWidth)
     {
         scale_x = (double)font->aveWidth;
-        scale_x /= (double)font->otm.otmTextMetrics.tmAveCharWidth;
+        scale_x /= (double)max( font->otm.otmTextMetrics.tmAveCharWidth, 1 );
     }
     else
         scale_x = font->scale_y;
@@ -3833,6 +3833,19 @@ static UINT init_font_options(void)
 }
 
 
+/* Adds the justification of the breaks up to and including character i; a break never gets narrower than nothing */
+static void add_break_extra( const DC *dc, INT *dx, int i, INT natural, BOOL is_break, UINT *total )
+{
+    LONGLONG width;
+
+    if (is_break)
+    {
+        width = (LONGLONG)dx[i] - natural;
+        *total += (UINT)(INT)max( dc->breakExtra, -max( width, 0 ) * W32K_BREAK_UNITS );
+    }
+    dx[i] = (INT)((UINT)dx[i] * W32K_BREAK_UNITS + *total + W32K_BREAK_UNITS / 2) >> W32K_BREAK_SHIFT;
+}
+
 /* compute positions for text rendering, in device coords */
 static BOOL get_char_positions( DC *dc, const WCHAR *str, INT count, INT *dx, SIZE *size )
 {
@@ -3848,22 +3861,15 @@ static BOOL get_char_positions( DC *dc, const WCHAR *str, INT count, INT *dx, SI
     dev = GET_DC_PHYSDEV( dc, pGetTextExtentExPoint );
     if (!dev->funcs->pGetTextExtentExPoint( dev, str, count, dx )) return FALSE;
 
-    if (dc->breakExtra || dc->breakRem)
+    if (dc->breakExtra)
     {
-        int i, space = 0, rem = dc->breakRem;
+        INT i, before = 0, next;
+        UINT total = 0;
 
-        for (i = 0; i < count; i++)
+        for (i = 0; i < count; i++, before = next)
         {
-            if (str[i] == tm.tmBreakChar)
-            {
-                space += dc->breakExtra;
-                if (rem > 0)
-                {
-                    space++;
-                    rem--;
-                }
-            }
-            dx[i] += space;
+            next = dx[i];
+            add_break_extra( dc, dx, i, before, str[i] == tm.tmBreakChar, &total );
         }
     }
     size->cx = dx[count - 1];
@@ -3886,26 +3892,19 @@ static BOOL get_char_positions_indices( DC *dc, const WORD *indices, INT count, 
     dev = GET_DC_PHYSDEV( dc, pGetTextExtentExPointI );
     if (!dev->funcs->pGetTextExtentExPointI( dev, indices, count, dx )) return FALSE;
 
-    if (dc->breakExtra || dc->breakRem)
+    if (dc->breakExtra)
     {
         WORD space_index;
-        int i, space = 0, rem = dc->breakRem;
+        INT i, before = 0, next;
+        UINT total = 0;
 
         dev = GET_DC_PHYSDEV( dc, pGetGlyphIndices );
         dev->funcs->pGetGlyphIndices( dev, &tm.tmBreakChar, 1, &space_index, 0 );
 
-        for (i = 0; i < count; i++)
+        for (i = 0; i < count; i++, before = next)
         {
-            if (indices[i] == space_index)
-            {
-                space += dc->breakExtra;
-                if (rem > 0)
-                {
-                    space++;
-                    rem--;
-                }
-            }
-            dx[i] += space;
+            next = dx[i];
+            add_break_extra( dc, dx, i, before, indices[i] == space_index, &total );
         }
     }
     size->cx = dx[count - 1];
@@ -4119,23 +4118,24 @@ BOOL GreEnumFonts( HDC hdc, ULONG type, ULONG win32_compat, ULONG face_name_len,
  */
 BOOL GreSetTextJustification( HDC hdc, INT extra, INT breaks )
 {
+    LONG window, viewport;
+    LONGLONG scaled, units = 0;
     DC *dc;
 
     if (!(dc = get_dc_ptr( hdc ))) return FALSE;
 
-    extra = abs( (extra * dc->attr->vport_ext.cx + dc->attr->wnd_ext.cx / 2) /
-                 dc->attr->wnd_ext.cx );
-    if (!extra) breaks = 0;
-    if (breaks)
+    /* The program can write the attributes at any time */
+    window = ReadNoFence( (volatile LONG *)&dc->attr->wnd_ext.cx );
+    viewport = ReadNoFence( (volatile LONG *)&dc->attr->vport_ext.cx );
+    if (window)
     {
-        dc->breakExtra = extra / breaks;
-        dc->breakRem   = extra - (breaks * dc->breakExtra);
+        window = (window == MINLONG) ? MAXLONG : abs( window );
+        scaled = (LONGLONG)extra * ((viewport == MINLONG) ? MAXLONG : abs( viewport ));
+        /* The units wrap at 32 bits, so a justification of this size leaves nothing */
+        if (scaled / window > -W32K_BREAK_LIMIT && scaled / window < W32K_BREAK_LIMIT)
+            units = scaled / window * W32K_BREAK_UNITS + scaled % window * W32K_BREAK_UNITS / window;
     }
-    else
-    {
-        dc->breakExtra = 0;
-        dc->breakRem   = 0;
-    }
+    dc->breakExtra = breaks ? (INT)((LONGLONG)(INT)units / breaks) : 0;
 
     release_dc_ptr( dc );
     return TRUE;
@@ -4580,7 +4580,6 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
     POINT *deltas = NULL, width = {0, 0}, column_start = {0, 0};
     BOOL column = FALSE, up, no_path;
     DC * dc = get_dc_ptr( hdc );
-    INT breakRem;
     static int quietfixme = 0;
 
     if (!dc) return FALSE;
@@ -4591,7 +4590,6 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
     }
 
     align = dc->attr->text_align;
-    breakRem = dc->breakRem;
     layout = dc->attr->layout;
 
     if (quietfixme == 0 && flags & (ETO_NUMERICSLOCAL | ETO_NUMERICSLATIN))
@@ -4685,7 +4683,7 @@ BOOL GreExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lprect,
         column = TRUE;
         flags |= ETO_PDY;
     }
-    else if(char_extra || dc->breakExtra || breakRem || lpDx || lf.lfEscapement != 0)
+    else if(char_extra || dc->breakExtra || lpDx || lf.lfEscapement != 0)
     {
         UINT i;
         POINT total = {0, 0}, desired[2];

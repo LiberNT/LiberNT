@@ -11,6 +11,7 @@
 
 #define W32K_ROP_FLAGS (NOMIRRORBITMAP | CAPTUREBLT)
 #define W32K_MAX_STRETCH_EXTENT 127999999
+#define W32K_MAX_SCALED_EXTENT 32768
 
 static
 BOOLEAN
@@ -407,6 +408,11 @@ W32kStretchBltLocked(
     if (Dst.width == 0 || Dst.height == 0 || Src.width == 0 || Src.height == 0)
         return TRUE;
     if (!W32kBltInDeviceSpace(&Dst) || !W32kBltInDeviceSpace(&Src))
+        return TRUE;
+    /* A picture that changes its size is not drawn when it is this large before or after */
+    if ((Dst.width != Src.width || Dst.height != Src.height) &&
+        (abs(Dst.width) >= W32K_MAX_SCALED_EXTENT || abs(Dst.height) >= W32K_MAX_SCALED_EXTENT ||
+         abs(Src.width) >= W32K_MAX_SCALED_EXTENT || abs(Src.height) >= W32K_MAX_SCALED_EXTENT))
         return TRUE;
     if (!W32kBltTargetVisible(Target, &Dst))
         return TRUE;
@@ -1907,6 +1913,11 @@ NtGdiTransparentBlt(
     if (!W32kBltSourceInside(&Source, &Src))
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
+        Result = FALSE;
+    }
+    else if (TargetDc == SourceDc && SourceRect.left < TargetRect.right && TargetRect.left < SourceRect.right &&
+             SourceRect.top < TargetRect.bottom && TargetRect.top < SourceRect.bottom)
+    {
         Result = FALSE;
     }
     else if (TargetRect.left < TargetRect.right && TargetRect.top < TargetRect.bottom && Src.width != 0 &&

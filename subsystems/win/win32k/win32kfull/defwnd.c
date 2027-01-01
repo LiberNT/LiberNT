@@ -711,7 +711,7 @@ W32kDefDropInZone(
 
 static
 VOID
-W32kDefSizeMove(
+W32kDefSizeMoveLocked(
     _Inout_ PW32K_WINDOW Window,
     _In_ WPARAM WParam)
 {
@@ -1042,7 +1042,27 @@ W32kDefSizeMove(
 
 static
 VOID
-W32kDefTrackCaptionButton(
+W32kDefSizeMove(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ WPARAM WParam)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_QUEUE Input = (W32Thread != NULL) ? W32kThreadInput(W32Thread) : NULL;
+    W32K_POOL_LOCK InputLock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Input == NULL)
+        return;
+    /* AttachThreadInput during a callback takes the thread to another queue */
+    W32kLockInputQueue(Input, &InputLock);
+    W32kDefSizeMoveLocked(Window, WParam);
+    W32kUnlockInputQueue(&InputLock);
+}
+
+static
+VOID
+W32kDefTrackCaptionButtonLocked(
     _Inout_ PW32K_WINDOW Window,
     _In_ UINT HitTest,
     _In_ LPARAM LParam)
@@ -1137,8 +1157,29 @@ W32kDefTrackCaptionButton(
 }
 
 static
+VOID
+W32kDefTrackCaptionButton(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ UINT HitTest,
+    _In_ LPARAM LParam)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_QUEUE Input = (W32Thread != NULL) ? W32kThreadInput(W32Thread) : NULL;
+    W32K_POOL_LOCK InputLock;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Input == NULL)
+        return;
+    /* AttachThreadInput during a callback takes the thread to another queue */
+    W32kLockInputQueue(Input, &InputLock);
+    W32kDefTrackCaptionButtonLocked(Window, HitTest, LParam);
+    W32kUnlockInputQueue(&InputLock);
+}
+
+static
 LRESULT
-W32kDefNcRButtonDown(
+W32kDefNcRButtonDownLocked(
     _Inout_ PW32K_WINDOW Window,
     _In_ WPARAM WParam,
     _In_ LPARAM LParam)
@@ -1178,6 +1219,29 @@ W32kDefNcRButtonDown(
                         MAKELPARAM(Message.pt.x, Message.pt.y), FALSE);
     W32kThreadUnlock(&Lock);
     return 0;
+}
+
+static
+LRESULT
+W32kDefNcRButtonDown(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_QUEUE Input = (W32Thread != NULL) ? W32kThreadInput(W32Thread) : NULL;
+    W32K_POOL_LOCK InputLock;
+    LRESULT Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Input == NULL)
+        return 0;
+    /* AttachThreadInput during a callback takes the thread to another queue */
+    W32kLockInputQueue(Input, &InputLock);
+    Result = W32kDefNcRButtonDownLocked(Window, WParam, LParam);
+    W32kUnlockInputQueue(&InputLock);
+    return Result;
 }
 
 static

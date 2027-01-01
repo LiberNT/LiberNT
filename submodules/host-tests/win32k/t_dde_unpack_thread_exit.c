@@ -16,6 +16,7 @@ static BOOLEAN DieInCallback;
 static jmp_buf ThreadDeath;
 
 static W32K_THREAD Thread;
+static W32K_QUEUE Queue;
 static W32K_POSTED_MESSAGE Posted;
 static UCHAR DdeData[16];
 
@@ -62,23 +63,21 @@ static DECLSPEC_NOINLINE VOID UnpackBelowPad(VOID)
     volatile UCHAR Pad[64 * 1024];
 
     Pad[0] = 0;
-    W32kUnpackPostedDde(&Posted);
+    W32kUnpackPostedDde(&Queue, &Posted);
     HOST_CHECK_MSG(FALSE, "the unpack call returned from a dead thread");
 }
 
 static VOID TestThreadDeathInUnpack(VOID)
 {
-    LIST_ENTRY Posts;
-
-    InitializeListHead(&Posts);
+    InitializeListHead(&Queue.Posted);
     Posted.Message.message = WM_DDE_DATA;
     Posted.DdeData = DdeData;
     Posted.DdeSize = sizeof(DdeData);
     Posted.DdePacked = TRUE;
-    InsertTailList(&Posts, &Posted.Link);
 
     DieInCallback = TRUE;
     W32kEnterUserExclusive();
+    W32kLinkPosted(&Queue, &Posted);
     if (!setjmp(ThreadDeath))
         UnpackBelowPad();
     HOST_CHECK(!DieInCallback);
@@ -93,7 +92,8 @@ static VOID TestThreadDeathInUnpack(VOID)
     HOST_CHECK_MSG(ParamsFrees == 1, "the thread cleanup frees %lu unpack parameter blocks", (unsigned long)ParamsFrees);
     HOST_CHECK_MSG(!Posted.Busy, "a thread that dies in the DDE unpack call leaves its posted message busy");
     HOST_CHECK(Posted.DdePacked);
-    HOST_CHECK(Posts.Flink == &Posted.Link);
+    HOST_CHECK(Queue.Posted.Flink == &Posted.Link);
+    HOST_CHECK(Queue.PostedCount == 1);
 }
 
 int main(void)

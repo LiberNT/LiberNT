@@ -279,17 +279,20 @@ static BOOL opentype_get_table_ptr( const void *data, size_t size, const struct 
     const struct tt_tablerecord *table_record;
     UINT16 i, table_count;
     UINT32 offset, length;
+    size_t start;
 
     if (!ttc_sfnt_v1) return FALSE;
 
     table_record = (const struct tt_tablerecord *)(ttc_sfnt_v1 + 1);
     table_count = GET_BE_WORD( ttc_sfnt_v1->numTables );
+    start = (const char *)table_record - (const char *)data;
+    if (start > size || table_count > (size - start) / sizeof(*table_record)) return FALSE;
     for (i = 0; i < table_count; i++, table_record++)
     {
         if (table_record->tag != table_tag) continue;
         offset = GET_BE_DWORD( table_record->offset );
         length = GET_BE_DWORD( table_record->length );
-        if (size < offset + length) return FALSE;
+        if (offset > size || length > size - offset) return FALSE;
         if (table_size && length < *table_size) return FALSE;
 
         if (table_ptr) *table_ptr = (const char *)data + offset;
@@ -564,12 +567,13 @@ static LANGID get_name_record_langid( enum OPENTYPE_PLATFORM_ID platform, USHORT
     return MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL);
 }
 
-static BOOL opentype_enum_font_names( const struct tt_name_v0 *header, enum OPENTYPE_PLATFORM_ID platform,
+static BOOL opentype_enum_font_names( const struct tt_name_v0 *header, size_t size, enum OPENTYPE_PLATFORM_ID platform,
                                       enum OPENTYPE_NAME_ID name, opentype_enum_names_cb callback, void *user )
 {
     const char *name_data;
     USHORT i, name_count, encoding, language, length, offset;
     USHORT platform_id = GET_BE_WORD( platform ), name_id = GET_BE_WORD( name );
+    size_t name_offset;
     LANGID langid;
     BOOL ret = FALSE;
 
@@ -583,8 +587,11 @@ static BOOL opentype_enum_font_names( const struct tt_name_v0 *header, enum OPEN
         return FALSE;
     }
 
-    name_data = (const char *)header + GET_BE_WORD( header->stringOffset );
+    name_offset = GET_BE_WORD( header->stringOffset );
+    name_data = (const char *)header + name_offset;
     name_count = GET_BE_WORD( header->count );
+    if (size < offsetof( struct tt_name_v0, nameRecord ) || name_offset > size) return FALSE;
+    name_count = min( name_count, (size - offsetof( struct tt_name_v0, nameRecord )) / sizeof(header->nameRecord[0]) );
     for (i = 0; i < name_count; i++)
     {
         const struct tt_namerecord *record = &header->nameRecord[i];
@@ -603,6 +610,7 @@ static BOOL opentype_enum_font_names( const struct tt_name_v0 *header, enum OPEN
         encoding = GET_BE_WORD( record->encodingID );
         offset = GET_BE_WORD( record->offset );
         length = GET_BE_WORD( record->length );
+        if ((size_t)offset + length > size - name_offset) continue;
         langid = get_name_record_langid( platform, encoding, language );
 
         opentype_name.codepage = get_name_record_codepage( platform, encoding );
@@ -633,8 +641,9 @@ BOOL opentype_get_ttc_sfnt_v1( const void *data, size_t size, DWORD index, DWORD
         WARN( "unsupported font format %x\n", fourcc );
         return FALSE;
     case MS_TTCF_TAG:
-        if (size < sizeof(ttc_header_v1)) return FALSE;
+        if (size < sizeof(*ttc_header_v1)) return FALSE;
         if (index >= (*count = GET_BE_DWORD( ttc_header_v1->numFonts ))) return FALSE;
+        if (index >= (size - offsetof( struct ttc_header_v1, OffsetTable )) / sizeof(ttc_header_v1->OffsetTable[0])) return FALSE;
         offset = GET_BE_DWORD( ttc_header_v1->OffsetTable[index] );
         break;
     case 0x00000100:
@@ -643,7 +652,7 @@ BOOL opentype_get_ttc_sfnt_v1( const void *data, size_t size, DWORD index, DWORD
         break;
     }
 
-    if (size < offset + sizeof(**ttc_sfnt_v1)) return FALSE;
+    if (size < sizeof(**ttc_sfnt_v1) || offset > size - sizeof(**ttc_sfnt_v1)) return FALSE;
     *ttc_sfnt_v1 = (const struct ttc_sfnt_v1 *)((const char *)data + offset);
 
     if (!opentype_get_table_ptr( data, size, *ttc_sfnt_v1, MS_HEAD_TAG, NULL, NULL ))
@@ -684,41 +693,41 @@ BOOL opentype_get_ttc_sfnt_v1( const void *data, size_t size, DWORD index, DWORD
 }
 
 BOOL opentype_get_tt_name_v0( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1,
-                              const struct tt_name_v0 **tt_name_v0 )
+                              const struct tt_name_v0 **tt_name_v0, UINT32 *name_size )
 {
-    UINT32 table_size = sizeof(**tt_name_v0);
-    return opentype_get_table_ptr( data, size, ttc_sfnt_v1, MS_NAME_TAG, (const void **)tt_name_v0, &table_size );
+    *name_size = sizeof(**tt_name_v0);
+    return opentype_get_table_ptr( data, size, ttc_sfnt_v1, MS_NAME_TAG, (const void **)tt_name_v0, name_size );
 }
 
-BOOL opentype_enum_family_names( const struct tt_name_v0 *header, opentype_enum_names_cb callback, void *user )
+BOOL opentype_enum_family_names( const struct tt_name_v0 *header, size_t size, opentype_enum_names_cb callback, void *user )
 {
-    if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_WIN, OPENTYPE_NAME_FAMILY, callback, user ))
+    if (opentype_enum_font_names( header, size, OPENTYPE_PLATFORM_WIN, OPENTYPE_NAME_FAMILY, callback, user ))
         return TRUE;
-    if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_MAC, OPENTYPE_NAME_FAMILY, callback, user ))
+    if (opentype_enum_font_names( header, size, OPENTYPE_PLATFORM_MAC, OPENTYPE_NAME_FAMILY, callback, user ))
         return TRUE;
-    if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_UNICODE, OPENTYPE_NAME_FAMILY, callback, user ))
+    if (opentype_enum_font_names( header, size, OPENTYPE_PLATFORM_UNICODE, OPENTYPE_NAME_FAMILY, callback, user ))
         return TRUE;
     return FALSE;
 }
 
-BOOL opentype_enum_style_names( const struct tt_name_v0 *header, opentype_enum_names_cb callback, void *user )
+BOOL opentype_enum_style_names( const struct tt_name_v0 *header, size_t size, opentype_enum_names_cb callback, void *user )
 {
-    if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_WIN, OPENTYPE_NAME_SUBFAMILY, callback, user ))
+    if (opentype_enum_font_names( header, size, OPENTYPE_PLATFORM_WIN, OPENTYPE_NAME_SUBFAMILY, callback, user ))
         return TRUE;
-    if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_MAC, OPENTYPE_NAME_SUBFAMILY, callback, user ))
+    if (opentype_enum_font_names( header, size, OPENTYPE_PLATFORM_MAC, OPENTYPE_NAME_SUBFAMILY, callback, user ))
         return TRUE;
-    if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_UNICODE, OPENTYPE_NAME_SUBFAMILY, callback, user ))
+    if (opentype_enum_font_names( header, size, OPENTYPE_PLATFORM_UNICODE, OPENTYPE_NAME_SUBFAMILY, callback, user ))
         return TRUE;
     return FALSE;
 }
 
-BOOL opentype_enum_full_names( const struct tt_name_v0 *header, opentype_enum_names_cb callback, void *user )
+BOOL opentype_enum_full_names( const struct tt_name_v0 *header, size_t size, opentype_enum_names_cb callback, void *user )
 {
-    if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_WIN, OPENTYPE_NAME_FULLNAME, callback, user ))
+    if (opentype_enum_font_names( header, size, OPENTYPE_PLATFORM_WIN, OPENTYPE_NAME_FULLNAME, callback, user ))
         return TRUE;
-    if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_MAC, OPENTYPE_NAME_FULLNAME, callback, user ))
+    if (opentype_enum_font_names( header, size, OPENTYPE_PLATFORM_MAC, OPENTYPE_NAME_FULLNAME, callback, user ))
         return TRUE;
-    if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_UNICODE, OPENTYPE_NAME_FULLNAME, callback, user ))
+    if (opentype_enum_font_names( header, size, OPENTYPE_PLATFORM_UNICODE, OPENTYPE_NAME_FULLNAME, callback, user ))
         return TRUE;
     return FALSE;
 }

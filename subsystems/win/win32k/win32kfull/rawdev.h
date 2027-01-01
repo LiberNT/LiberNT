@@ -28,6 +28,8 @@ typedef struct _W32K_RAW_DEVICE
     /* The device instance of the parent: the collections of one physical device share it */
     UNICODE_STRING Parent;
     BOOLEAN MonitorMapped;
+    /* The next record ends the two-part sequence of the Pause key */
+    BOOLEAN PauseLead;
     PVOID ExtendedProperty;
     ULONG ExtendedPropertySize;
     /* A collection an injection service made: it has no reader, the process owns it */

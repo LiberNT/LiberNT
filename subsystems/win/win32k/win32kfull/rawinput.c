@@ -437,6 +437,8 @@ DWORD
 W32kCheckRegistration(
     _In_ const RAWINPUTDEVICE *Device)
 {
+    PW32K_WINDOW Target;
+
     ASSERT(W32kIsUserLocked());
 
     if (Device->dwFlags & ~W32K_RIDEV_VALID)
@@ -445,7 +447,9 @@ W32kCheckRegistration(
         return (Device->hwndTarget != NULL) ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS;
     if ((Device->dwFlags & (RIDEV_INPUTSINK | RIDEV_EXINPUTSINK)) && Device->hwndTarget == NULL)
         return ERROR_INVALID_PARAMETER;
-    if (Device->hwndTarget != NULL && W32kValidateWindow(Device->hwndTarget) == NULL)
+    /* The desktop window has no thread that could take the input */
+    Target = W32kValidateWindow(Device->hwndTarget);
+    if (Device->hwndTarget != NULL && (Target == NULL || Target->Thread == NULL))
         return ERROR_INVALID_PARAMETER;
     /* FIXME: the last error of the combinations the RAWINPUTDEVICE documentation forbids stands in until measured */
     if ((Device->dwFlags & RIDEV_EXMODEMASK) == RIDEV_PAGEONLY && Device->usUsage != 0)
@@ -939,8 +943,8 @@ W32kNotifyRawDevice(
         if (Registration == NULL || !(Registration->dwFlags & RIDEV_DEVNOTIFY))
             continue;
         Target = W32kValidateWindow(Registration->hwndTarget);
-        if (Target != NULL && W32kThreadQueue(Target->Thread) != NULL)
-            W32kPostMessage(W32kThreadQueue(Target->Thread), W32kWindowHandle(Target), WM_INPUT_DEVICE_CHANGE, Change,
+        if (Target != NULL && W32kWindowQueue(Target) != NULL)
+            W32kPostMessage(W32kWindowQueue(Target), W32kWindowHandle(Target), WM_INPUT_DEVICE_CHANGE, Change,
                             (LPARAM)Device);
     }
 }

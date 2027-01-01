@@ -304,13 +304,35 @@ W32kDestroyOwnedMenu(
     return TRUE;
 }
 
+static volatile LONG64 W32kMenuWalks;
+
+/* A walk comes to a menu again only with a lower rank: menus that many others share do not multiply the work */
+static
+BOOLEAN
+W32kVisitMenu(
+    _Inout_ PW32K_MENU Menu,
+    _In_ LONG64 Walk,
+    _In_ ULONG Rank)
+{
+    LONG64 Visit = ReadNoFence64(&Menu->Visit);
+
+    ASSERT(W32kIsUserLocked());
+    ASSERT(Walk > 0);
+    ASSERT(Rank <= W32K_MAX_MENU_DEPTH + 1);
+
+    if ((Visit >> 8) == Walk && (ULONG)(Visit & 0xFF) <= Rank)
+        return FALSE;
+    WriteNoFence64(&Menu->Visit, (Walk << 8) | Rank);
+    return TRUE;
+}
+
 static
 PW32K_MENU
-W32kFindMenuItem(
+W32kFindItemInMenus(
     _In_opt_ HMENU Handle,
     _In_ UINT Id,
-    _In_ UINT Flags,
     _Out_opt_ PUINT Position,
+    _In_ LONG64 Walk,
     _In_ ULONG Depth)
 {
     PW32K_MENU Menu;
@@ -322,17 +344,8 @@ W32kFindMenuItem(
     ASSERT(W32kIsUserLocked());
 
     Menu = (Depth == 0) ? W32kValidateMenu(Handle) : W32kUsedMenu(Handle);
-    if (Menu == NULL)
+    if (Menu == NULL || !W32kVisitMenu(Menu, Walk, Depth))
         return NULL;
-
-    if (Flags & MF_BYPOSITION)
-    {
-        if (Id >= Menu->ItemCount)
-            return NULL;
-        if (Position != NULL)
-            *Position = Id;
-        return Menu;
-    }
 
     for (Index = 0; Index < Menu->ItemCount; Index++)
     {
@@ -341,7 +354,7 @@ W32kFindMenuItem(
         {
             SubMenu = NULL;
             if (Depth < W32K_MAX_MENU_DEPTH)
-                SubMenu = W32kFindMenuItem(Item->SubMenu, Id, Flags, Position, Depth + 1);
+                SubMenu = W32kFindItemInMenus(Item->SubMenu, Id, Position, Walk, Depth + 1);
             if (SubMenu != NULL)
                 return SubMenu;
             if (Item->Id == Id)
@@ -363,9 +376,33 @@ W32kFindMenuItem(
 }
 
 static
+PW32K_MENU
+W32kFindMenuItem(
+    _In_opt_ HMENU Handle,
+    _In_ UINT Id,
+    _In_ UINT Flags,
+    _Out_opt_ PUINT Position)
+{
+    PW32K_MENU Menu;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (!(Flags & MF_BYPOSITION))
+        return W32kFindItemInMenus(Handle, Id, Position, InterlockedIncrement64(&W32kMenuWalks), 0);
+
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL || Id >= Menu->ItemCount)
+        return NULL;
+    if (Position != NULL)
+        *Position = Id;
+    return Menu;
+}
+
+static
 UINT
 W32kMenuDepth(
     _In_ PW32K_MENU Menu,
+    _In_ LONG64 Walk,
     _In_ UINT Depth)
 {
     PW32K_MENU SubMenu;
@@ -376,7 +413,7 @@ W32kMenuDepth(
     ASSERT(W32kIsUserLocked());
 
     Depth++;
-    if (Depth > W32K_MAX_MENU_DEPTH)
+    if (Depth > W32K_MAX_MENU_DEPTH || !W32kVisitMenu(Menu, Walk, W32K_MAX_MENU_DEPTH - Depth))
         return Depth;
     SubDepth = Depth;
     for (Index = 0; Index < Menu->ItemCount && SubDepth <= W32K_MAX_MENU_DEPTH; Index++)
@@ -384,7 +421,7 @@ W32kMenuDepth(
         SubMenu = Menu->Items[Index].SubMenu != NULL ? W32kUsedMenu(Menu->Items[Index].SubMenu) : NULL;
         if (SubMenu == NULL)
             continue;
-        Branch = W32kMenuDepth(SubMenu, Depth);
+        Branch = W32kMenuDepth(SubMenu, Walk, Depth);
         if (Branch > SubDepth)
             SubDepth = Branch;
     }
@@ -396,6 +433,7 @@ UINT
 W32kFindSubMenu(
     _Inout_ HMENU *Handle,
     _In_ HMENU Target,
+    _In_ LONG64 Walk,
     _In_ ULONG Depth)
 {
     PW32K_MENU Menu;
@@ -409,7 +447,7 @@ W32kFindSubMenu(
     if (*Handle == (HMENU)0xFFFF)
         return W32K_NO_SELECTED_ITEM;
     Menu = W32kUsedMenu(*Handle);
-    if (Menu == NULL)
+    if (Menu == NULL || !W32kVisitMenu(Menu, Walk, Depth))
         return W32K_NO_SELECTED_ITEM;
 
     for (Index = 0; Index < Menu->ItemCount; Index++)
@@ -422,7 +460,7 @@ W32kFindSubMenu(
         if (Depth >= W32K_MAX_MENU_DEPTH)
             continue;
         SubHandle = Item->SubMenu;
-        Position = W32kFindSubMenu(&SubHandle, Target, Depth + 1);
+        Position = W32kFindSubMenu(&SubHandle, Target, Walk, Depth + 1);
         if (Position != W32K_NO_SELECTED_ITEM)
         {
             *Handle = SubHandle;
@@ -446,7 +484,7 @@ W32kInsertMenuSlot(
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position, 0);
+    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position);
     if (Menu == NULL)
     {
         Menu = W32kValidateMenu(Handle);
@@ -527,7 +565,7 @@ W32kRemoveMenu(
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position, 0);
+    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position);
     if (Menu == NULL)
         return FALSE;
     W32kRemoveMenuSlot(Menu, Position);
@@ -548,7 +586,7 @@ W32kDeleteMenu(
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position, 0);
+    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position);
     if (Menu == NULL)
         return FALSE;
     W32kThreadLock(Menu, &MenuLock);
@@ -610,7 +648,7 @@ W32kSetMenuItemInfo(
         W32kUseMenu(&Item->UsedMenu, SubMenu);
         if (SubMenu != NULL)
         {
-            if (W32kMenuDepth(SubMenu, 0) > W32K_MAX_MENU_DEPTH)
+            if (W32kMenuDepth(SubMenu, InterlockedIncrement64(&W32kMenuWalks), 0) > W32K_MAX_MENU_DEPTH)
             {
                 Item->SubMenu = NULL;
                 W32kUseMenu(&Item->UsedMenu, NULL);
@@ -683,7 +721,7 @@ W32kModifyMenuItem(
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position, 0);
+    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position);
     if (Menu == NULL)
     {
         if (Text != NULL)
@@ -701,6 +739,7 @@ BOOLEAN
 W32kSetMenuInfo(
     _In_opt_ HMENU Handle,
     _In_ const MENUINFO *Info,
+    _In_ LONG64 Walk,
     _In_ ULONG Depth)
 {
     PW32K_MENU Menu;
@@ -709,7 +748,7 @@ W32kSetMenuInfo(
     ASSERT(W32kIsUserLockedExclusive());
 
     Menu = (Depth == 0) ? W32kValidateMenu(Handle) : W32kUsedMenu(Handle);
-    if (Menu == NULL)
+    if (Menu == NULL || !W32kVisitMenu(Menu, Walk, Depth))
         return FALSE;
 
     if (Info->fMask & MIM_BACKGROUND)
@@ -729,7 +768,7 @@ W32kSetMenuInfo(
         for (Index = 0; Index < Menu->ItemCount; Index++)
         {
             if (Menu->Items[Index].Type & MF_POPUP)
-                W32kSetMenuInfo(Menu->Items[Index].SubMenu, Info, Depth + 1);
+                W32kSetMenuInfo(Menu->Items[Index].SubMenu, Info, Walk, Depth + 1);
         }
     }
     return TRUE;
@@ -748,7 +787,7 @@ W32kGetMenuState(
 
     ASSERT(W32kIsUserLocked());
 
-    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position, 0);
+    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position);
     if (Menu == NULL)
         return ~0u;
     Item = &Menu->Items[Position];
@@ -771,7 +810,7 @@ W32kGetSubMenu(
 
     ASSERT(W32kIsUserLocked());
 
-    Menu = W32kFindMenuItem(Handle, Position, MF_BYPOSITION, &Index, 0);
+    Menu = W32kFindMenuItem(Handle, Position, MF_BYPOSITION, &Index);
     if (Menu == NULL || !(Menu->Items[Index].Type & MF_POPUP))
         return NULL;
     return Menu->Items[Index].SubMenu;
@@ -857,6 +896,42 @@ W32kSetMenuDefaultItem(
     return Done;
 }
 
+/* The lowest identifier from First on that an item of the menus has */
+static
+BOOLEAN
+W32kNextMenuId(
+    _In_opt_ HMENU Handle,
+    _In_ UINT First,
+    _Inout_ PUINT Next,
+    _In_ LONG64 Walk,
+    _In_ ULONG Depth)
+{
+    PW32K_MENU Menu;
+    PW32K_MENU_ITEM Item;
+    BOOLEAN Found = FALSE;
+    UINT Index;
+
+    ASSERT(W32kIsUserLocked());
+
+    Menu = (Depth == 0) ? W32kValidateMenu(Handle) : W32kUsedMenu(Handle);
+    if (Menu == NULL || !W32kVisitMenu(Menu, Walk, Depth))
+        return FALSE;
+
+    for (Index = 0; Index < Menu->ItemCount; Index++)
+    {
+        Item = &Menu->Items[Index];
+        if (Item->Id >= First && Item->Id <= *Next)
+        {
+            *Next = (UINT)Item->Id;
+            Found = TRUE;
+        }
+        if ((Item->Type & MF_POPUP) && Depth < W32K_MAX_MENU_DEPTH &&
+            W32kNextMenuId(Item->SubMenu, First, Next, Walk, Depth + 1))
+            Found = TRUE;
+    }
+    return Found;
+}
+
 static
 BOOLEAN
 W32kCheckMenuRadioItem(
@@ -872,12 +947,23 @@ W32kCheckMenuRadioItem(
     BOOLEAN Done = FALSE;
     UINT Position;
     UINT Index;
+    UINT Next;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     for (Index = First; Index <= Last; Index++)
     {
-        CheckMenu = W32kFindMenuItem(Handle, Index, Flags, &Position, 0);
+        /* The range comes from the caller: only the items that are there count */
+        if (!(Flags & MF_BYPOSITION))
+        {
+            Next = Last;
+            if (!W32kNextMenuId(Handle, Index, &Next, InterlockedIncrement64(&W32kMenuWalks), 0))
+                break;
+            Index = Next;
+        }
+        CheckMenu = W32kFindMenuItem(Handle, Index, Flags, &Position);
+        if (CheckMenu == NULL && (Flags & MF_BYPOSITION))
+            break;
         if (CheckMenu != NULL)
         {
             if (FirstMenu == NULL)
@@ -1005,7 +1091,7 @@ W32kGetMenuItemInfo(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position, 0);
+    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position);
     if (Menu == NULL)
     {
         W32kSetLastError(ERROR_MENU_ITEM_NOT_FOUND);
@@ -1234,7 +1320,7 @@ W32kCopySysPopup(
     MenuInfo.cbSize = sizeof(MenuInfo);
     MenuInfo.fMask = MIM_STYLE;
     MenuInfo.dwStyle = MNS_CHECKORBMP;
-    W32kSetMenuInfo(Handle, &MenuInfo, 0);
+    W32kSetMenuInfo(Handle, &MenuInfo, InterlockedIncrement64(&W32kMenuWalks), 0);
     W32kSetSysPopupBitmap(Handle, SC_CLOSE, HBMMENU_POPUP_CLOSE);
     W32kSetSysPopupBitmap(Handle, SC_RESTORE, HBMMENU_POPUP_RESTORE);
     W32kSetSysPopupBitmap(Handle, SC_MAXIMIZE, HBMMENU_POPUP_MAXIMIZE);
@@ -1886,7 +1972,8 @@ W32kCalcMenuBarSize(
         return;
     Menu->ItemsRect.left = 0;
     Menu->ItemsRect.top = 0;
-    Menu->ItemsRect.right = Rect->right - Rect->left;
+    /* The frame of a very narrow window leaves less than nothing for the bar */
+    Menu->ItemsRect.right = max(Rect->right - Rect->left, 0);
     Menu->ItemsRect.bottom = W32K_MENU_BAR_TOP_ROW;
     Start = 0;
     HelpPosition = MAXUINT;
@@ -2647,7 +2734,7 @@ W32kEnableMenuItemLocked(
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position, 0);
+    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position);
     if (Menu == NULL)
         return ~0u;
     Item = &Menu->Items[Position];
@@ -2728,7 +2815,7 @@ W32kGetMenuItemRectLocked(
     ASSERT(W32kIsUserLocked());
 
     RtlZeroMemory(Rect, sizeof(*Rect));
-    Menu = W32kFindMenuItem(MenuHandle, ItemPosition, MF_BYPOSITION, &Position, 0);
+    Menu = W32kFindMenuItem(MenuHandle, ItemPosition, MF_BYPOSITION, &Position);
     if (Menu == NULL)
         return FALSE;
     if (Handle == NULL)
@@ -3046,6 +3133,12 @@ W32kDestroyPopupMenuWindow(
 
     if (Popup != NULL && !W32kIsPopupMenuWindow(Popup))
         return;
+    /* A popup window that is going away takes its menu along and is destroyed by whoever began it */
+    if (Popup != NULL && (Popup->Flags & W32K_WINDOW_DESTROYING))
+    {
+        Menu->Window = NULL;
+        return;
+    }
     if (Popup != NULL && (Popup->Style & WS_VISIBLE))
     {
         W32kNotifyMenuEvent(EVENT_SYSTEM_MENUPOPUPEND, Menu->Window, OBJID_CLIENT, CHILDID_SELF);
@@ -3715,7 +3808,7 @@ W32kSelectMenuItem(
         }
         else if (SendSelect && TopHandle != NULL)
         {
-            Position = W32kFindSubMenu(&TopHandle, Handle, 0);
+            Position = W32kFindSubMenu(&TopHandle, Handle, InterlockedIncrement64(&W32kMenuWalks), 0);
             Top = (Position != W32K_NO_SELECTED_ITEM) ? W32kUsedMenu(TopHandle) : NULL;
             if (Top != NULL && Position < Top->ItemCount && Owner != NULL && W32kWindowAlive(Owner))
             {
@@ -5721,7 +5814,7 @@ W32kAcceleratorCommand(
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    Menu = W32kFindMenuItem(SystemMenu, Command, MF_BYCOMMAND, NULL, 0);
+    Menu = W32kFindMenuItem(SystemMenu, Command, MF_BYCOMMAND, NULL);
     if (Menu != NULL)
     {
         SubMenu = W32kMenuHandle(Menu);
@@ -5738,7 +5831,7 @@ W32kAcceleratorCommand(
                 return 0;
             if (SubMenu != SystemMenu)
             {
-                Position = W32kFindSubMenu(&SystemMenu, SubMenu, 0);
+                Position = W32kFindSubMenu(&SystemMenu, SubMenu, InterlockedIncrement64(&W32kMenuWalks), 0);
                 W32kSendMessage(Window, WM_INITMENUPOPUP, (WPARAM)SubMenu, MAKELPARAM(Position, TRUE), FALSE);
                 if (!W32kWindowAlive(Window))
                     return 0;
@@ -5748,7 +5841,7 @@ W32kAcceleratorCommand(
     }
     else
     {
-        Menu = W32kFindMenuItem(MenuHandle, Command, MF_BYCOMMAND, NULL, 0);
+        Menu = W32kFindMenuItem(MenuHandle, Command, MF_BYCOMMAND, NULL);
         if (Menu != NULL)
         {
             SubMenu = W32kMenuHandle(Menu);
@@ -5765,7 +5858,7 @@ W32kAcceleratorCommand(
                     return 0;
                 if (SubMenu != MenuHandle)
                 {
-                    Position = W32kFindSubMenu(&MenuHandle, SubMenu, 0);
+                    Position = W32kFindSubMenu(&MenuHandle, SubMenu, InterlockedIncrement64(&W32kMenuWalks), 0);
                     W32kSendMessage(Window, WM_INITMENUPOPUP, (WPARAM)SubMenu, MAKELPARAM(Position, FALSE), FALSE);
                     if (!W32kWindowAlive(Window))
                         return 0;
@@ -5910,7 +6003,7 @@ NtUserCheckMenuItem(
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position, 0);
+    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position);
     if (Menu == NULL)
     {
         W32kLeaveUser();
@@ -6065,7 +6158,7 @@ NtUserThunkedMenuInfo(
     }
 
     W32kEnterUserExclusive();
-    Done = W32kSetMenuInfo(Handle, &Info, 0);
+    Done = W32kSetMenuInfo(Handle, &Info, InterlockedIncrement64(&W32kMenuWalks), 0);
     W32kLeaveUser();
     if (!Done)
     {
@@ -6230,7 +6323,7 @@ NtUserThunkedMenuItemInfo(
 
     case W32K_MENU_GET_ITEM_ID:
         W32kEnterUserShared();
-        Menu = W32kFindMenuItem(Handle, Position, Flags, &Index, 0);
+        Menu = W32kFindMenuItem(Handle, Position, Flags, &Index);
         if (Menu == NULL)
             Result = ~0u;
         else
@@ -6842,11 +6935,11 @@ NtUserHiliteMenuItem(
     }
 
     /* The highlight is a state of the item, set or cleared whether the menu is shown or not; a missing item is no error */
-    Menu = W32kFindMenuItem(MenuHandle, Item, Hilite, &Position, 0);
+    Menu = W32kFindMenuItem(MenuHandle, Item, Hilite, &Position);
     if (Menu != NULL)
     {
         W32kUpdateInvalidMenuBarLayout(Menu);
-        Menu = W32kFindMenuItem(MenuHandle, Item, Hilite, &Position, 0);
+        Menu = W32kFindMenuItem(MenuHandle, Item, Hilite, &Position);
     }
     if (Menu != NULL && (Menu->Items[Position].State & MF_HILITE) != (Hilite & MF_HILITE))
     {
@@ -6953,6 +7046,8 @@ NtUserGetMenuBarInfo(
         WindowRect = Window->WindowRect;
         Info.rcBar.right = WindowRect.right - (Info.rcBar.left - WindowRect.left);
         Info.rcBar.bottom = Info.rcBar.top + Menu->Height - W32K_MENU_BAR_TOP_ROW;
+        if (Info.rcBar.right <= Info.rcBar.left)
+            RtlZeroMemory(&Info.rcBar, sizeof(Info.rcBar));
     }
     else if (Menu->Height != 0)
     {

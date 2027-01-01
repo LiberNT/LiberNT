@@ -397,6 +397,7 @@ extern void func_WindowCreateTerminate(void);
 extern void func_CallWindowProc(void);
 extern void func_WindowOrderEvents(void);
 extern void func_WndProc(void);
+extern void func_WindowLimits(void);
 extern void func_wsprintfApi(void);
 
 const struct test winetest_testlist[] =
@@ -796,6 +797,7 @@ const struct test winetest_testlist[] =
     { "ClassicRadioButton", func_ClassicRadioButton },
     { "WindowOrderEvents", func_WindowOrderEvents },
     { "WndProc", func_WndProc },
+    { "WindowLimits", func_WindowLimits },
     { "wsprintfApi", func_wsprintfApi },
     { 0, 0 }
 };

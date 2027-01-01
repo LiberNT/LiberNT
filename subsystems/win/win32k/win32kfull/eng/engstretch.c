@@ -382,8 +382,9 @@ W32kStretchCopyRow(
     return TRUE;
 }
 
+static
 BOOL
-W32kEngStretch(
+W32kEngStretchFrom(
     _In_ SURFOBJ *Target,
     _In_opt_ SURFOBJ *Source,
     _In_opt_ SURFOBJ *Mask,
@@ -514,6 +515,80 @@ W32kEngStretch(
     ExFreePoolWithTag(Columns, W32K_TAG_DRAW);
     Target->iUniq++;
     return TRUE;
+}
+
+BOOL
+W32kEngStretch(
+    _In_ SURFOBJ *Target,
+    _In_opt_ SURFOBJ *Source,
+    _In_opt_ SURFOBJ *Mask,
+    _In_opt_ CLIPOBJ *Clip,
+    _In_opt_ XLATEOBJ *Xlate,
+    _In_ const RECTL *TargetRect,
+    _In_ const RECTL *SourceRect,
+    _In_opt_ const POINTL *MaskPoint,
+    _In_ ULONG Mode,
+    _In_opt_ BRUSHOBJ *Brush,
+    _In_opt_ const POINTL *BrushOrigin,
+    _In_ ROP4 Rop4,
+    _In_ BOOLEAN Dib)
+{
+    W32K_STRETCH Stretch;
+    RECTL Used, Whole, Overlap, Moved;
+    SURFOBJ *Copy;
+    POINTL Origin;
+    HBITMAP Handle;
+    SIZEL Size;
+    BOOL Result = FALSE;
+
+    if (!W32kIsDrawable(Target) || !W32kIsDrawable(Source) || Target->pvScan0 != Source->pvScan0 || TargetRect == NULL ||
+        SourceRect == NULL || !W32kPrepareStretch(TargetRect, SourceRect, &Stretch))
+    {
+        return W32kEngStretchFrom(Target, Source, Mask, Clip, Xlate, TargetRect, SourceRect, MaskPoint, Mode, Brush,
+                                  BrushOrigin, Rop4, Dib);
+    }
+    Whole.left = 0;
+    Whole.top = 0;
+    Whole.right = Source->sizlBitmap.cx;
+    Whole.bottom = Source->sizlBitmap.cy;
+    Used.left = Stretch.SourceLeft;
+    Used.top = Stretch.SourceTop;
+    Used.right = Stretch.SourceLeft + Stretch.SourceWidth;
+    Used.bottom = Stretch.SourceTop + Stretch.SourceHeight;
+    if (!W32kEngIntersectRect(&Used, &Used, &Whole) || !W32kEngIntersectRect(&Overlap, &Used, &Stretch.Target))
+    {
+        return W32kEngStretchFrom(Target, Source, Mask, Clip, Xlate, TargetRect, SourceRect, MaskPoint, Mode, Brush,
+                                  BrushOrigin, Rop4, Dib);
+    }
+
+    /* What a stretch has drawn must not be read again as its source */
+    Size.cx = Used.right - Used.left;
+    Size.cy = Used.bottom - Used.top;
+    Origin.x = Used.left;
+    Origin.y = Used.top;
+    Whole.right = Size.cx;
+    Whole.bottom = Size.cy;
+    Moved.left = SourceRect->left - Origin.x;
+    Moved.top = SourceRect->top - Origin.y;
+    Moved.right = SourceRect->right - Origin.x;
+    Moved.bottom = SourceRect->bottom - Origin.y;
+    Handle = EngCreateBitmap(Size, (LONG)W32kEngStride(Source->iBitmapFormat, Size.cx), Source->iBitmapFormat, BMF_TOPDOWN,
+                             NULL);
+    Copy = (Handle != NULL) ? EngLockSurface((HSURF)Handle) : NULL;
+    if (Copy != NULL)
+    {
+        Result = EngCopyBits(Copy, Source, NULL, NULL, &Whole, &Origin) &&
+                 W32kEngStretchFrom(Target, Copy, Mask, Clip, Xlate, TargetRect, &Moved, MaskPoint, Mode, Brush, BrushOrigin,
+                                    Rop4, Dib);
+        EngUnlockSurface(Copy);
+    }
+    else
+    {
+        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    }
+    if (Handle != NULL)
+        EngDeleteSurface((HSURF)Handle);
+    return Result;
 }
 
 ENGAPI

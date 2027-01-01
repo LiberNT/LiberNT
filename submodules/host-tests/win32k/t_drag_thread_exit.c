@@ -44,6 +44,7 @@ BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
 BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
 PW32K_THREAD NTAPI W32kGetCurrentThread(VOID) { return &Thread; }
 PW32K_INPUT_QUEUE W32kThreadInput(PW32K_THREAD Target) { HOST_CHECK(Target == &Thread); return &Input; }
+PW32K_INPUT_QUEUE W32kWindowInput(PW32K_WINDOW Target) { HOST_CHECK(Target == &Window); return &Input; }
 BOOLEAN W32kWindowAlive(PW32K_WINDOW Target) { return Target == &Window || Target == &Scope; }
 BOOLEAN NTAPI PsIsThreadTerminating(PETHREAD Target) { (VOID)Target; return Dying; }
 VOID W32kScreenToClientPoint(PW32K_WINDOW Target, PPOINT Point) { (VOID)Target; (VOID)Point; }
@@ -107,6 +108,7 @@ static LONG *ReferencesOf(PVOID Object)
     HOST_CHECK_MSG(Object == &OldCursor, "an unexpected object is referenced");
     return &References[2];
 }
+
 
 VOID NTAPI W32kReferenceUserObject(PVOID Object) { (*ReferencesOf(Object))++; }
 

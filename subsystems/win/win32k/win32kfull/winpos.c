@@ -658,6 +658,14 @@ W32kComputeValidRects(
     return TRUE;
 }
 
+/* WM_NCCALCSIZE reaches another thread as one block with the position right behind the rectangles */
+typedef struct _W32K_CALC_SIZE
+{
+    NCCALCSIZE_PARAMS Params;
+    WINDOWPOS Pos;
+} W32K_CALC_SIZE;
+C_ASSERT(FIELD_OFFSET(W32K_CALC_SIZE, Pos) == sizeof(NCCALCSIZE_PARAMS));
+
 /* Asks the window: WM_WINDOWPOSCHANGING, then WM_NCCALCSIZE. The new rectangles stay relative to the parent */
 static
 VOID
@@ -667,8 +675,7 @@ W32kAskPlacement(
     PW32K_WINDOW Window = Item->Window;
     PWINDOWPOS Pos = &Item->Pos;
     HWND AskedAfter = Pos->hwndInsertAfter;
-    NCCALCSIZE_PARAMS Calc;
-    WINDOWPOS CalcPos;
+    W32K_CALC_SIZE Calc;
     RECT OldWindow;
     RECT OldClient;
     LRESULT Result;
@@ -789,28 +796,28 @@ W32kAskPlacement(
 
     if ((Pos->flags & (SWP_FRAMECHANGED | SWP_NOSIZE)) != SWP_NOSIZE)
     {
-        Calc.rgrc[0] = Item->NewWindow;
-        Calc.rgrc[1] = OldWindow;
-        Calc.rgrc[2] = OldClient;
+        Calc.Params.rgrc[0] = Item->NewWindow;
+        Calc.Params.rgrc[1] = OldWindow;
+        Calc.Params.rgrc[2] = OldClient;
         /* The message has offsets from the left of the parent, also when the parent is mirrored */
-        for (i = 0; i < RTL_NUMBER_OF(Calc.rgrc) && Window->Parent != NULL; i++)
-            W32kMirrorClientRect(Window->Parent, &Calc.rgrc[i]);
-        CalcPos = *Pos;
+        for (i = 0; i < RTL_NUMBER_OF(Calc.Params.rgrc) && Window->Parent != NULL; i++)
+            W32kMirrorClientRect(Window->Parent, &Calc.Params.rgrc[i]);
+        Calc.Pos = *Pos;
         if (Pos->flags & SWP_NOMOVE)
-            CalcPos.x = Calc.rgrc[0].left;
-        Calc.lppos = &CalcPos;
+            Calc.Pos.x = Calc.Params.rgrc[0].left;
+        Calc.Params.lppos = &Calc.Pos;
         Result = W32kSendMessage(Window, WM_NCCALCSIZE, TRUE, (LPARAM)&Calc, TRUE);
         if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
             return;
-        for (i = 0; i < RTL_NUMBER_OF(Calc.rgrc) && Window->Parent != NULL; i++)
-            W32kMirrorClientRect(Window->Parent, &Calc.rgrc[i]);
-        Item->NewClient = Calc.rgrc[0];
+        for (i = 0; i < RTL_NUMBER_OF(Calc.Params.rgrc) && Window->Parent != NULL; i++)
+            W32kMirrorClientRect(Window->Parent, &Calc.Params.rgrc[i]);
+        Item->NewClient = Calc.Params.rgrc[0];
         if (Item->NewClient.left != OldClient.left || Item->NewClient.top != OldClient.top)
             Pos->flags &= ~W32K_SWP_NOCLIENTMOVE;
         if (Item->NewClient.right - Item->NewClient.left != OldClient.right - OldClient.left ||
             Item->NewClient.bottom - Item->NewClient.top != OldClient.bottom - OldClient.top)
             Pos->flags &= ~W32K_SWP_NOCLIENTSIZE;
-        Item->KeepsBits = W32kComputeValidRects(Window, &Item->NewClient, &OldClient, &Calc, Result, Item->Valid);
+        Item->KeepsBits = W32kComputeValidRects(Window, &Item->NewClient, &OldClient, &Calc.Params, Result, Item->Valid);
     }
     else if (!(Pos->flags & SWP_NOMOVE) &&
              (Item->NewClient.left != OldClient.left || Item->NewClient.top != OldClient.top))

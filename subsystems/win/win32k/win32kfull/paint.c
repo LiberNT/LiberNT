@@ -984,6 +984,7 @@ W32kEraseNow(
     PW32K_WINDOW Child = NULL;
     PW32K_WINDOW Probe;
     BOOLEAN NeedErase = FALSE;
+    BOOLEAN Gone;
     W32K_RGN Client;
     ULONG Flags;
     ULONG ProbeFlags;
@@ -1017,8 +1018,9 @@ W32kEraseNow(
             break;
         W32kThreadLock(Child, &ChildLock);
         NeedErase = W32kSendErase(Child, Flags, &Client, NULL, NULL, NULL);
+        Gone = !W32kWindowAlive(Child);
         W32kThreadUnlock(&ChildLock);
-        if (Child->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        if (Gone)
             break;
         if (Flags == 0)
             break;
@@ -1037,6 +1039,7 @@ W32kUpdateNow(
     W32K_THREAD_LOCK WindowLock;
     W32K_THREAD_LOCK ChildLock;
     PW32K_WINDOW Child = NULL;
+    BOOLEAN Gone;
     ULONG Flags;
 
     ASSERT(W32kIsUserLockedExclusive());
@@ -1055,8 +1058,9 @@ W32kUpdateNow(
         W32kSendMessage(Child, WM_PAINT, 0, 0, FALSE);
         if (W32kIsPaintThread(Child))
             W32kPaintAfterDispatch(Child);
+        Gone = !W32kWindowAlive(Child);
         W32kThreadUnlock(&ChildLock);
-        if ((RdwFlags & RDW_NOCHILDREN) || (Child->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        if ((RdwFlags & RDW_NOCHILDREN) || Gone)
             break;
     }
     W32kThreadUnlock(&WindowLock);
@@ -2462,8 +2466,8 @@ W32kPrintWindowContent(
         Width = Logical.right - Logical.left;
         Height = Logical.bottom - Logical.top;
     }
-    ASSERT(Width >= 0);
-    ASSERT(Height >= 0);
+    Width = max(Width, 0);
+    Height = max(Height, 0);
 
     if (!NtGdiPatBlt(Target, 0, 0, Width, Height, BLACKNESS))
         return FALSE;
@@ -2525,10 +2529,9 @@ NtUserPrintWindow(
     }
     W32kThreadLock(Window, &WindowLock);
     Area = (Flags & PW_CLIENTONLY) ? &Window->ClientRect : &Window->WindowRect;
-    Width = Area->right - Area->left;
-    Height = Area->bottom - Area->top;
-    ASSERT(Width >= 0);
-    ASSERT(Height >= 0);
+    /* The program answers WM_NCCALCSIZE, so its client area can be turned around */
+    Width = max(Area->right - Area->left, 0);
+    Height = max(Area->bottom - Area->top, 0);
     Root = W32kRedirectionTopLevel(Window);
     Shown = W32kIsWindowShown(Window);
     Protected = Root != NULL && Root->DisplayAffinity != WDA_NONE;

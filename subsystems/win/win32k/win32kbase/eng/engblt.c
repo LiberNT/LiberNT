@@ -380,11 +380,12 @@ EngBitBlt(
 
     if (Source != NULL && Source->pvScan0 == Target->pvScan0)
     {
-        if (Ordered.top > SourcePoint->y)
-            BottomUp = TRUE;
-        else if (Ordered.top == SourcePoint->y && Ordered.left > SourcePoint->x)
-            RightToLeft = TRUE;
-        Direction = BottomUp ? CD_RIGHTUP : RightToLeft ? CD_LEFTDOWN : CD_RIGHTDOWN;
+        BottomUp = Ordered.top > SourcePoint->y;
+        RightToLeft = Ordered.top == SourcePoint->y && Ordered.left > SourcePoint->x;
+        /* The pieces of a clip region are copied in an order in which none overwrites what another one still reads */
+        Direction = (BottomUp ? CD_RIGHTUP : CD_RIGHTDOWN) | (Ordered.left > SourcePoint->x ? CD_LEFTDOWN : CD_RIGHTDOWN);
+        C_ASSERT((CD_RIGHTUP | CD_LEFTDOWN) == CD_LEFTUP);
+        C_ASSERT(CD_RIGHTDOWN == 0);
     }
 
     while (W32kEngClipNext(Clip, &Bounds, Direction, &State, &Rect))

@@ -77,6 +77,10 @@ typedef struct _W32K_RAW_SIGNALS
     LONG Shutdown;
 } W32K_RAW_SIGNALS;
 
+/* Pause sends E1 1D 45, and Num Lock 45 alone */
+#define W32K_SCAN_PAUSE_LEAD 0x1D
+#define W32K_SCAN_NUMLOCK 0x45
+
 typedef struct _W32K_RAW_DEVICE_SESSION
 {
     PDRIVER_OBJECT W32kRawDriverObject;
@@ -709,11 +713,17 @@ W32kRawKeyboardRecord(
     if (Data->MakeCode == KEYBOARD_OVERRUN_MAKE_CODE)
         return;
     if (Data->Flags & KEY_E1)
-        /* TODO: the E1 sequences of the Pause key */
+    {
+        Device->PauseLead = Data->MakeCode == W32K_SCAN_PAUSE_LEAD;
         return;
+    }
     RtlZeroMemory(&Key, sizeof(Key));
     Key.wScan = Data->MakeCode;
-    Key.dwFlags = KEYEVENTF_SCANCODE;
+    if (Device->PauseLead && Data->MakeCode == W32K_SCAN_NUMLOCK)
+        Key.wVk = VK_PAUSE;
+    else
+        Key.dwFlags = KEYEVENTF_SCANCODE;
+    Device->PauseLead = FALSE;
     if (Data->Flags & KEY_E0)
         Key.dwFlags |= KEYEVENTF_EXTENDEDKEY;
     if (Data->Flags & KEY_BREAK)

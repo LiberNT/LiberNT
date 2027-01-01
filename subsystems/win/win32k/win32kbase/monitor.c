@@ -268,6 +268,28 @@ W32kLoadMonitorScales(
     W32kUnlockTopology();
 }
 
+/* Moves a point between the monitors onto the nearest one */
+VOID
+W32kMovePointToMonitorLocked(
+    _Inout_ PPOINT Point)
+{
+    RECT Probe = { Point->x, Point->y, Point->x, Point->y };
+    const RECT *Bounds;
+    ULONG Index;
+
+    ASSERT(W32kIsUserLocked());
+
+    Index = W32kPickMonitor(W32kMonitorViews, W32kMonitorCount, &Probe, W32K_MONITOR_DEFAULT_NEAREST);
+    if (Index == W32K_NO_MONITOR)
+        return;
+    ASSERT(Index < W32kMonitorCount);
+    Bounds = &W32kMonitorViews[Index].Monitor;
+    ASSERT(Bounds->left < Bounds->right);
+    ASSERT(Bounds->top < Bounds->bottom);
+    Point->x = min(max(Point->x, Bounds->left), Bounds->right - 1);
+    Point->y = min(max(Point->y, Bounds->top), Bounds->bottom - 1);
+}
+
 BOOLEAN
 W32kGetDisplayScale(
     _In_ PW32K_PDEV Pdev,

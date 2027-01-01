@@ -1952,9 +1952,12 @@ void resolve_default_fbo( TEB *teb, BOOL read )
     }
 }
 
-static GLenum *set_default_fbo_draw_buffers( struct context *ctx, struct opengl_drawable *draw,
-                                             GLsizei count, const GLenum *src, GLenum *dst )
+static const GLenum *set_default_fbo_draw_buffers( struct context *ctx, struct opengl_drawable *draw,
+                                                   GLsizei count, const GLenum *src, GLenum *dst )
 {
+    /* the driver refuses the call */
+    if (count < 0 || count > MAX_DRAW_BUFFERS) return src;
+
     memset( ctx->color_buffer.draw_buffers, 0, sizeof(ctx->color_buffer.draw_buffers) );
 
     for (GLsizei i = 0; i < count; i++)
@@ -1967,8 +1970,7 @@ static GLenum *set_default_fbo_draw_buffers( struct context *ctx, struct opengl_
             continue;
         }
 
-        if (i >= MAX_DRAW_BUFFERS) FIXME( "Needs %u draw buffers\n", i );
-        else ctx->color_buffer.draw_buffers[i] = src[i];
+        ctx->color_buffer.draw_buffers[i] = src[i];
     }
 
     return dst;

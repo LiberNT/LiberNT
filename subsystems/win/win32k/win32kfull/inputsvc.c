@@ -235,6 +235,12 @@ NtUserSendEventMessage(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
+    if (!W32kMessageFilterAllows(W32kGetCurrentThread(), Window, Message))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
     Posted = W32kPostMessage(W32kThreadQueue(Window->Thread), Handle, Message, WParam, LParam);
     W32kLeaveUser();
     if (!Posted)

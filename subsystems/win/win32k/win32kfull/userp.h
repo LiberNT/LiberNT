@@ -73,6 +73,8 @@
 
 #define W32K_MAX_CLASS_EXTRA 40
 #define W32K_MAX_WINDOW_EXTRA 0x10000
+#define W32K_MAX_WINDOW_LEVELS 50
+#define W32K_MAX_POSTED_MESSAGES 10000
 #define W32K_MAX_WINPROC_RECURSION 64
 #define W32K_USER_TIMER_MINIMUM 0x0000000AUL
 #define W32K_USER_TIMER_TICK 156250
@@ -143,6 +145,8 @@ typedef struct _W32K_CLASS
 } W32K_CLASS, *PW32K_CLASS;
 
 #define W32K_CLASS_SERVER_PROC 0x0100
+/* The process that registered the class is gone */
+#define W32K_CLASS_ORPHANED 0x0200
 
 typedef struct _W32K_CLASS_DESKTOP_VIEW
 {
@@ -548,6 +552,7 @@ struct _W32K_QUEUE
     PKEVENT Event;
     HANDLE EventHandle;
     LIST_ENTRY Posted;
+    ULONG PostedCount;
     LIST_ENTRY Sent;
     /* Queued out-of-context WinEvents; they show as QS_SENDMESSAGE until a peek passes them over */
     LIST_ENTRY WinEvents;
@@ -905,6 +910,7 @@ PW32K_CLASS W32kFindClass(_In_ PW32K_PROCESS W32Process, _In_ RTL_ATOM Atom, _In
 NTSTATUS W32kLookupClassAtom(_In_ PUNICODE_STRING Name, _Out_ PRTL_ATOM Atom);
 PW32K_CLASS_VIEW W32kGetClassView(_Inout_ PW32K_CLASS Class, _In_ PW32K_DESKTOP Desktop);
 VOID W32kDestroyProcessClasses(_Inout_ PW32K_PROCESS W32Process);
+VOID W32kReleaseWindowClass(_Inout_ PW32K_CLASS Class);
 ULONG W32kCopyAtomNameToUser(_In_ RTL_ATOM Atom, _Out_writes_(MaxCount) PWSTR UserBuffer, _In_ ULONG MaxCount);
 VOID W32kReleaseDesktopClassViews(_In_ PW32K_DESKTOP Desktop);
 NTSTATUS W32kEnsureBuiltinClasses(_In_ PW32K_THREAD W32Thread);

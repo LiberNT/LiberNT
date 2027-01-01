@@ -256,7 +256,8 @@ W32kFreeClass(
     ASSERT(IsListEmpty(&Class->Views));
     W32kFreeCallProcs(Class);
     ASSERT(IsListEmpty(&Class->CallProcs));
-    RemoveEntryList(&Class->Link);
+    if (!IsListEmpty(&Class->Link))
+        RemoveEntryList(&Class->Link);
     if (Class->Atom >= MAXINTATOM)
     {
         Status = RtlDeleteAtomFromAtomTable(W32kUserAtomTable, Class->Atom);
@@ -303,9 +304,33 @@ W32kDestroyProcessClasses(
     {
         Class = CONTAINING_RECORD(FullProcess->Classes.Flink, W32K_CLASS, Link);
         ASSERT(Class->Owner == W32Process);
-        ASSERT(Class->Windows == 0);
-        W32kFreeClass(Class);
+        ASSERT(Class->Windows >= 0);
+        if (Class->Windows == 0)
+        {
+            W32kFreeClass(Class);
+            continue;
+        }
+        /* Another thread is still in a call with a window that is gone: the class goes with that window */
+        RemoveEntryList(&Class->Link);
+        InitializeListHead(&Class->Link);
+        Class->Owner = NULL;
+        Class->Flags |= W32K_CLASS_ORPHANED;
+        W32kDestroyClassSmallIcon(Class);
+        W32kReleaseClassViewsOn(Class, NULL);
+        W32kFreeCallProcs(Class);
     }
+}
+
+VOID
+W32kReleaseWindowClass(
+    _Inout_ PW32K_CLASS Class)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Class->Windows > 0);
+
+    Class->Windows--;
+    if (Class->Windows == 0 && (Class->Flags & W32K_CLASS_ORPHANED))
+        W32kFreeClass(Class);
 }
 
 NTSTATUS

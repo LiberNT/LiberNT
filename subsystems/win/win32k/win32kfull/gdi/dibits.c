@@ -797,7 +797,8 @@ W32kDecodeRle(
     ASSERT(BitCount == 4 || BitCount == 8);
     ASSERT(Width > 0 && Height > 0);
     ASSERT((ULONGLONG)Stride * (ULONG)Height <= OutputSize);
-    UNREFERENCED_PARAMETER(OutputSize);
+    if ((ULONGLONG)Stride * (ULONG)Height > OutputSize)
+        return FALSE;
     RtlZeroMemory(Output, OutputSize);
     if (InputSize < 2)
         return TRUE;
@@ -809,7 +810,7 @@ W32kDecodeRle(
         Index += 2;
         if (Count != 0)
         {
-            if (X + Count > Width)
+            if (Count > Width - X)
                 Count = (UCHAR)(Width - X);
             if (Count != 0)
             {
@@ -852,9 +853,7 @@ W32kDecodeRle(
             }
             if (Index >= InputSize - 1)
                 return TRUE;
-            X += Input[Index];
-            if (X > Width)
-                X = Width;
+            X += min(Input[Index], Width - X);
             Left = Right = X;
             Y -= Input[Index + 1];
             if (Y < 0)
@@ -868,7 +867,7 @@ W32kDecodeRle(
             return TRUE;
         Source = Input + Index;
         Skip = (Skip + 1) & ~1UL;
-        if (X + Count > Width)
+        if (Count > Width - X)
             Count = (UCHAR)(Width - X);
         if (Count != 0)
         {
@@ -1352,6 +1351,8 @@ NtGdiCreateDIBitmapInternal(
         }
         W32kUnlockDc(Dc);
         Handle = NtGdiCreateCompatibleBitmap(hdc, cx, cy);
+        if (Handle == NULL)
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
     }
     if (Handle == NULL || !(fInit & CBM_INIT) || pjInit == NULL)
         return Handle;

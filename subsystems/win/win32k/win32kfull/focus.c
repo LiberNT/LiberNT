@@ -1275,6 +1275,7 @@ W32kSetForegroundLocked(
     DWORD PreviousThreadId = 0;
     W32K_PROCESS_MARK Locked = W32kForegroundLock;
     PW32K_WINDOW Foreground = W32kGetForegroundWindow();
+    W32K_POOL_LOCK InputLock;
     W32K_THREAD_LOCK Lock;
     BOOLEAN Result;
 
@@ -1282,6 +1283,7 @@ W32kSetForegroundLocked(
     ASSERT(Input != NULL);
     ASSERT(Window == NULL || W32kWindowInput(Window) == Input);
 
+    W32kLockInputQueue(Input, &InputLock);
     if (Window != NULL)
         W32kThreadLock(Window, &Lock);
 
@@ -1305,6 +1307,7 @@ W32kSetForegroundLocked(
     }
     if (Window != NULL)
         W32kThreadUnlock(&Lock);
+    W32kUnlockInputQueue(&InputLock);
     return Result;
 }
 
@@ -1614,6 +1617,7 @@ W32kActivateOtherWindow(
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_INPUT_QUEUE Input = W32kThreadInput(W32Thread);
+    W32K_POOL_LOCK InputLock;
     PW32K_WINDOW Foreground;
     PW32K_WINDOW Other;
     BOOLEAN Free;
@@ -1642,9 +1646,11 @@ W32kActivateOtherWindow(
         /* The foreground the window held passes to the other queue; otherwise only this queue goes inactive */
         if (Free || Foreground == Window)
         {
+            W32kLockInputQueue(Input, &InputLock);
             W32kSetForegroundOtherQueue(Other);
-            if (Free && (PW32K_WINDOW)Input->Active == Window)
+            if (Free && W32kThreadInput(W32Thread) == Input && (PW32K_WINDOW)Input->Active == Window)
                 W32kActivateLocked(Input, NULL, FALSE, TRUE, 0, NULL);
+            W32kUnlockInputQueue(&InputLock);
             return;
         }
         Other = NULL;
@@ -1928,6 +1934,7 @@ W32kSetInputFocus(
     _In_opt_ PW32K_WINDOW Window)
 {
     W32K_THREAD_LOCK Lock;
+    W32K_THREAD_LOCK TopLock;
     PW32K_WINDOW Top;
     PW32K_WINDOW Parent;
     PW32K_WINDOW Active;
@@ -1979,11 +1986,21 @@ W32kSetInputFocus(
         Top = Parent;
     }
 
+    W32kThreadLock(Top, &TopLock);
     W32kThreadLock(Window, &Lock);
     if (!W32kCbtSetFocusAllowed(Window, (PW32K_WINDOW)Input->Focus) || !W32kWindowAlive(Window) ||
         W32kWindowInput(Window) != Input)
     {
         W32kThreadUnlock(&Lock);
+        W32kThreadUnlock(&TopLock);
+        return NULL;
+    }
+    /* The hook may have moved the window below another top-level window */
+    if (!W32kWindowAlive(Top) || (Top != Window && !W32kIsChildOf(Window, Top)))
+    {
+        W32kThreadUnlock(&Lock);
+        W32kThreadUnlock(&TopLock);
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     Active = (PW32K_WINDOW)Input->Active;
@@ -1991,21 +2008,25 @@ W32kSetInputFocus(
         !W32kSetForegroundLocked(W32Thread, Top, FALSE))
     {
         W32kThreadUnlock(&Lock);
+        W32kThreadUnlock(&TopLock);
         return NULL;
     }
     if (Top != (PW32K_WINDOW)Input->Active &&
         (!W32kActivateLocked(Input, Top, FALSE, FALSE, 0, NULL) || Top != (PW32K_WINDOW)Input->Active))
     {
         W32kThreadUnlock(&Lock);
+        W32kThreadUnlock(&TopLock);
         return NULL;
     }
     if (!W32kWindowAlive(Window))
     {
         W32kThreadUnlock(&Lock);
+        W32kThreadUnlock(&TopLock);
         return NULL;
     }
     Previous = W32kSetFocusWindow(Input, Window, FALSE);
     W32kThreadUnlock(&Lock);
+    W32kThreadUnlock(&TopLock);
     return Previous;
 }
 

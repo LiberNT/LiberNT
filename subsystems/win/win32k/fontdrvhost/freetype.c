@@ -558,7 +558,7 @@ static WCHAR *ft_face_get_family_name( FT_Face ft_face, LANGID langid )
     if ((family_name = get_face_name( ft_face, TT_NAME_ID_FONT_FAMILY, langid )))
         return family_name;
 
-    return towstr( ft_face->family_name );
+    return towstr( ft_face->family_name ? ft_face->family_name : "" );
 }
 
 static WCHAR *ft_face_get_style_name( FT_Face ft_face, LANGID langid )
@@ -568,7 +568,7 @@ static WCHAR *ft_face_get_style_name( FT_Face ft_face, LANGID langid )
     if ((style_name = get_face_name( ft_face, TT_NAME_ID_FONT_SUBFAMILY, langid )))
         return style_name;
 
-    return towstr( ft_face->style_name );
+    return towstr( ft_face->style_name ? ft_face->style_name : "" );
 }
 
 static WCHAR *ft_face_get_full_name( FT_Face ft_face, LANGID langid )
@@ -890,6 +890,8 @@ struct unix_face
     struct bitmap_font_size size;
 };
 
+static void unix_face_destroy( struct unix_face *This );
+
 static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr, UINT data_size,
                                            UINT face_index, UINT flags )
 {
@@ -898,6 +900,7 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
     const struct ttc_sfnt_v1 *ttc_sfnt_v1;
     const struct tt_name_v0 *tt_name_v0;
     struct unix_face *This;
+    UINT32 name_size;
     DWORD face_count;
     int length;
 
@@ -921,7 +924,7 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
     if (!(This = calloc( 1, sizeof(*This) ))) goto done;
 
     if (opentype_get_ttc_sfnt_v1( data_ptr, data_size, face_index, &face_count, &ttc_sfnt_v1 ) &&
-        opentype_get_tt_name_v0( data_ptr, data_size, ttc_sfnt_v1, &tt_name_v0 ) &&
+        opentype_get_tt_name_v0( data_ptr, data_size, ttc_sfnt_v1, &tt_name_v0, &name_size ) &&
         opentype_get_properties( data_ptr, data_size, ttc_sfnt_v1, &This->font_version,
                                  &This->fs, &This->ntm_flags, &This->weight ))
     {
@@ -935,18 +938,18 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
 
         memset( &family_names, 0, sizeof(family_names) );
         family_names.primary_langid = primary_langid;
-        opentype_enum_family_names( tt_name_v0, search_family_names_callback, &family_names );
+        opentype_enum_family_names( tt_name_v0, name_size, search_family_names_callback, &family_names );
         This->family_name = decode_opentype_name( &family_names.family_name );
         This->second_name = decode_opentype_name( &family_names.second_name );
 
         memset( &style_name, 0, sizeof(style_name) );
         style_name.primary_langid = primary_langid;
-        opentype_enum_style_names( tt_name_v0, search_face_name_callback, &style_name );
+        opentype_enum_style_names( tt_name_v0, name_size, search_face_name_callback, &style_name );
         This->style_name = decode_opentype_name( &style_name.face_name );
 
         memset( &full_name, 0, sizeof(full_name) );
         full_name.primary_langid = primary_langid;
-        opentype_enum_full_names( tt_name_v0, search_face_name_callback, &full_name );
+        opentype_enum_full_names( tt_name_v0, name_size, search_face_name_callback, &full_name );
         This->full_name = decode_opentype_name( &full_name.face_name );
 
         TRACE( "parsed font names family_name %s, second_name %s, primary_seen %d, english_seen %d, "
@@ -958,7 +961,12 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
         if (!This->full_name && This->family_name && This->style_name)
         {
             length = lstrlenW( This->family_name ) + lstrlenW( space_w ) + lstrlenW( This->style_name ) + 1;
-            This->full_name = malloc( length * sizeof(WCHAR) );
+            if (!(This->full_name = malloc( length * sizeof(WCHAR) )))
+            {
+                unix_face_destroy( This );
+                This = NULL;
+                goto done;
+            }
             lstrcpyW( This->full_name, This->family_name );
             lstrcatW( This->full_name, space_w );
             lstrcatW( This->full_name, This->style_name );
@@ -977,11 +985,11 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
         This->second_name = ft_face_get_family_name( This->ft_face, MAKELANGID(LANG_ENGLISH, SUBLANG_DEFAULT) );
 
         /* try to find another secondary name, preferring the lowest langids */
-        if (!wcsicmp( This->family_name, This->second_name ))
+        if (This->family_name && This->second_name && !wcsicmp( This->family_name, This->second_name ))
         {
             free( This->second_name );
             This->second_name = ft_face_get_family_name( This->ft_face, MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL) );
-            if (!wcsicmp( This->family_name, This->second_name ))
+            if (This->second_name && !wcsicmp( This->family_name, This->second_name ))
             {
                 free( This->second_name );
                 This->second_name = NULL;
@@ -1023,6 +1031,7 @@ static void unix_face_destroy( struct unix_face *This )
 static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_ptr, SIZE_T data_size,
                           DWORD face_index, DWORD flags, DWORD *num_faces )
 {
+    static const WCHAR empty_w[] = {0};
     struct unix_face *unix_face;
     int ret;
 
@@ -1030,6 +1039,12 @@ static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_p
 
     if (!(unix_face = unix_face_create( unix_name, data_ptr, data_size, face_index, flags )))
         return 0;
+
+    if (!unix_face->family_name)
+    {
+        unix_face_destroy( unix_face );
+        return 0;
+    }
 
     if (unix_face->family_name[0] == '.') /* Ignore fonts with names beginning with a dot */
     {
@@ -1040,7 +1055,9 @@ static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_p
 
     if (!HIWORD( flags )) flags |= ADDFONT_AA_FLAGS( default_aa_flags );
 
-    ret = add_gdi_face( unix_face->family_name, unix_face->second_name, unix_face->style_name, unix_face->full_name,
+    ret = add_gdi_face( unix_face->family_name, unix_face->second_name,
+                        unix_face->style_name ? unix_face->style_name : empty_w,
+                        unix_face->full_name ? unix_face->full_name : empty_w,
                         file, data_ptr, data_size, face_index, unix_face->fs, unix_face->ntm_flags, unix_face->weight,
                         unix_face->font_version, flags, unix_face->scalable ? NULL : &unix_face->size );
 
@@ -2186,6 +2203,7 @@ static BOOL freetype_get_glyph_index( struct gdi_font *font, UINT *glyph, BOOL u
 {
     FT_Face ft_face = get_ft_face( font );
 
+    if (!ft_face->charmap) return FALSE;
     if (!use_encoding ^ (ft_face->charmap->encoding == FT_ENCODING_NONE)) return FALSE;
 
     if (ft_face->charmap->encoding == FT_ENCODING_MS_SYMBOL)
@@ -4005,6 +4023,7 @@ static UINT freetype_get_unicode_ranges( struct gdi_font *font, GLYPHSET *gs )
     FT_Face ft_face = get_ft_face( font );
     UINT num_ranges = 0;
 
+    if (!ft_face->charmap) return 0;
     if (ft_face->charmap->encoding == FT_ENCODING_UNICODE)
     {
         FT_UInt glyph_code;
@@ -4107,7 +4126,7 @@ struct TT_kern_pair
 
 static DWORD parse_format0_kern_subtable(struct gdi_font *font,
                                          const struct TT_format0_kern_subtable *tt_f0_ks,
-                                         const USHORT *glyph_to_char,
+                                         size_t size, const USHORT *glyph_to_char,
                                          KERNINGPAIR *kern_pair, DWORD cPairs)
 {
     FT_Face ft_face = get_ft_face( font );
@@ -4116,7 +4135,9 @@ static DWORD parse_format0_kern_subtable(struct gdi_font *font,
 
     TRACE("font height %d, units_per_EM %d\n", font->ppem, ft_face->units_per_EM);
 
+    if (size < sizeof(*tt_f0_ks) || !ft_face->units_per_EM) return 0;
     nPairs = GET_BE_WORD(tt_f0_ks->nPairs);
+    nPairs = min(nPairs, (size - sizeof(*tt_f0_ks)) / sizeof(*tt_kern_pair));
 
     TRACE("nPairs %u, searchRange %u, entrySelector %u, rangeShift %u\n",
            nPairs, GET_BE_WORD(tt_f0_ks->searchRange),
@@ -4171,7 +4192,7 @@ static UINT freetype_get_kerning_pairs( struct gdi_font *font, KERNINGPAIR **pai
 
     length = freetype_get_font_data(font, MS_KERN_TAG, 0, NULL, 0);
 
-    if (length == GDI_ERROR)
+    if (length == GDI_ERROR || length < sizeof(*tt_kern_table))
     {
         TRACE("no kerning data in the font\n");
         return 0;
@@ -4190,7 +4211,7 @@ static UINT freetype_get_kerning_pairs( struct gdi_font *font, KERNINGPAIR **pai
         return 0;
     }
 
-    if (ft_face->charmap->encoding == FT_ENCODING_UNICODE)
+    if (ft_face->charmap && ft_face->charmap->encoding == FT_ENCODING_UNICODE)
     {
         FT_UInt glyph_code;
         FT_ULong char_code;
@@ -4217,7 +4238,7 @@ static UINT freetype_get_kerning_pairs( struct gdi_font *font, KERNINGPAIR **pai
     }
     else
     {
-        DWORD encoding = RtlUlongByteSwap(ft_face->charmap->encoding);
+        DWORD encoding = ft_face->charmap ? RtlUlongByteSwap(ft_face->charmap->encoding) : 0;
         ULONG n;
 
         FIXME("encoding %s not supported\n", debugstr_fourcc(encoding));
@@ -4235,7 +4256,9 @@ static UINT freetype_get_kerning_pairs( struct gdi_font *font, KERNINGPAIR **pai
     for (i = 0; i < nTables; i++)
     {
         struct TT_kern_subtable tt_kern_subtable_copy;
+        size_t left = length - ((const char *)tt_kern_subtable - (const char *)buf);
 
+        if (left < sizeof(*tt_kern_subtable)) break;
         tt_kern_subtable_copy.version = GET_BE_WORD(tt_kern_subtable->version);
         tt_kern_subtable_copy.length = GET_BE_WORD(tt_kern_subtable->length);
         tt_kern_subtable_copy.coverage.word = GET_BE_WORD(tt_kern_subtable->coverage.word);
@@ -4250,19 +4273,24 @@ static UINT freetype_get_kerning_pairs( struct gdi_font *font, KERNINGPAIR **pai
         if (tt_kern_subtable_copy.coverage.bits.format == 0)
         {
             DWORD new_chunk, old_total = count;
+            KERNINGPAIR *grown;
 
             new_chunk = parse_format0_kern_subtable(font, (const struct TT_format0_kern_subtable *)(tt_kern_subtable + 1),
-                                                    glyph_to_char, NULL, 0);
-            count += new_chunk;
-
-            *pairs = realloc( *pairs, count * sizeof(**pairs));
+                                                    left - sizeof(*tt_kern_subtable), glyph_to_char, NULL, 0);
+            if (new_chunk)
+            {
+                if (!(grown = realloc( *pairs, (count + new_chunk) * sizeof(**pairs) ))) break;
+                *pairs = grown;
+                count += new_chunk;
+            }
 
             parse_format0_kern_subtable(font, (const struct TT_format0_kern_subtable *)(tt_kern_subtable + 1),
-                        glyph_to_char, *pairs + old_total, new_chunk);
+                        left - sizeof(*tt_kern_subtable), glyph_to_char, *pairs + old_total, new_chunk);
         }
         else
             TRACE("skipping kerning table format %u\n", tt_kern_subtable_copy.coverage.bits.format);
 
+        if (tt_kern_subtable_copy.length < sizeof(*tt_kern_subtable) || tt_kern_subtable_copy.length > left) break;
         tt_kern_subtable = (const struct TT_kern_subtable *)((const char *)tt_kern_subtable + tt_kern_subtable_copy.length);
     }
 

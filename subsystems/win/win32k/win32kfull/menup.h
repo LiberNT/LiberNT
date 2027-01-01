@@ -34,6 +34,8 @@ typedef struct _W32K_MENU
     UINT ItemCount;
     /* The items and windows this menu is in */
     ULONG Uses;
+    /* The last walk over menus that came here, with the depth it had: a menu can be in many others */
+    volatile LONG64 Visit;
     USHORT Flags;
     USHORT Width;
     USHORT Height;

@@ -166,6 +166,7 @@ VOID W32kLoadMonitorScales(_In_ BOOLEAN DefaultUser);
 LONG W32kLoadMonitorScale(_In_ BOOLEAN DefaultUser, _In_ PCWSTR Monitor);
 BOOLEAN W32kSaveMonitorScale(_In_ PCWSTR Monitor, _In_ LONG Step);
 ULONG W32kGetMonitorCountLocked(VOID);
+VOID W32kMovePointToMonitorLocked(_Inout_ PPOINT Point);
 BOOLEAN NTAPI W32kGetWindowDisplayName(_In_ HWND Window, _Out_writes_(Count) PWCHAR Device, _In_ ULONG Count);
 BOOLEAN W32kGetPrimaryMonitorLocked(_Out_ PRECT Monitor, _Out_ PRECT Work);
 BOOLEAN W32kSetMonitorWorkAreaLocked(_In_ const RECT *Work);

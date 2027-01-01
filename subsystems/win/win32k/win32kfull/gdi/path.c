@@ -685,8 +685,11 @@ W32kNormalizePoint(
     _Out_ double *X,
     _Out_ double *Y)
 {
-    *X = (Point->x - Corners[0].x) / (Corners[1].x - Corners[0].x) * 2.0 - 1.0;
-    *Y = (Point->y - Corners[0].y) / (Corners[1].y - Corners[0].y) * 2.0 - 1.0;
+    double Width = Corners[1].x - Corners[0].x, Height = Corners[1].y - Corners[0].y;
+
+    /* A mapping can leave the ellipse without an extent along an axis */
+    *X = (Width != 0) ? (Point->x - Corners[0].x) / Width * 2.0 - 1.0 : 0;
+    *Y = (Height != 0) ? (Point->y - Corners[0].y) / Height * 2.0 - 1.0 : 0;
 }
 
 /* Appends the Bezier spline of at most a quarter of an ellipse; with no start type the first control point is the current point */

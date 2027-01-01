@@ -62,8 +62,7 @@ W32kWindowCleanup(
     }
     if (Window->Class != NULL)
     {
-        ASSERT(Window->Class->Windows > 0);
-        Window->Class->Windows--;
+        W32kReleaseWindowClass(Window->Class);
         Window->Class = NULL;
     }
     if (Window->Flags & W32K_WINDOW_DESKTOP_REFERENCED)
@@ -299,7 +298,8 @@ W32kLinkWindow(
     if (InsertAfter != HWND_BOTTOM && InsertAfter != HWND_TOP && InsertAfter != HWND_TOPMOST)
     {
         After = W32kValidateWindow(InsertAfter);
-        if (After == NULL || After->Parent != Parent || After == Window)
+        /* A window that is still being created has its parent already, but no place among the others */
+        if (After == NULL || After->Parent != Parent || After == Window || IsListEmpty(&After->SiblingLink))
         {
             After = NULL;
             InsertAfter = HWND_TOP;
@@ -580,6 +580,7 @@ W32kFreeWindowObject(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(IsListEmpty(&Window->Children));
     ASSERT(!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED));
+    Window->Flags |= W32K_WINDOW_DESTROYING;
 
     for (Other = Window->Owner; Other != NULL; Other = Other->Owner)
     {
@@ -1350,6 +1351,58 @@ W32kCbtCreateAllowed(
     return TRUE;
 }
 
+/* The levels from the top-level window down to this one */
+static
+ULONG
+W32kWindowLevel(
+    _In_ PW32K_WINDOW Window)
+{
+    ULONG Level = 0;
+
+    ASSERT(W32kIsUserLocked());
+
+    for (; Window != NULL && !(Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)); Window = Window->Parent)
+        Level++;
+    return Level;
+}
+
+static
+ULONG
+W32kWindowTreeHeight(
+    _In_ PW32K_WINDOW Window)
+{
+    PLIST_ENTRY Entry;
+    ULONG Height = 0;
+    ULONG Branch;
+
+    ASSERT(W32kIsUserLocked());
+
+    for (Entry = Window->Children.Flink; Entry != &Window->Children; Entry = Entry->Flink)
+    {
+        Branch = W32kWindowTreeHeight(CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink));
+        Height = max(Height, Branch);
+    }
+    ASSERT(Height < W32K_MAX_WINDOW_LEVELS);
+    return Height + 1;
+}
+
+/* A hook or a window procedure may have destroyed the parent of a window that has no place below it yet */
+static
+BOOLEAN
+W32kCreateParentLives(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ PW32K_WINDOW Parent)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->Parent != Parent || W32kWindowAlive(Parent))
+        return TRUE;
+    ASSERT(IsListEmpty(&Window->SiblingLink));
+    Window->Parent = W32kGetDesktopWindow(Window->Desktop);
+    W32kSetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
 static
 BOOLEAN
 W32kCreateSequence(
@@ -1372,7 +1425,7 @@ W32kCreateSequence(
     /* The creation hook still sees the styles as they were asked for, and a window that is not layered yet */
     Window->ExStyle &= ~WS_EX_LAYERED;
     W32kUpdateWindowView(Window);
-    if (!W32kCbtCreateAllowed(Window, Create))
+    if (!W32kCbtCreateAllowed(Window, Create) || !W32kCreateParentLives(Window, Parent))
         return FALSE;
     Window->ExStyle |= Create->dwExStyle & WS_EX_LAYERED;
     W32kUpdateWindowView(Window);
@@ -1392,7 +1445,7 @@ W32kCreateSequence(
     if ((Create->style & WS_THICKFRAME) || !(Create->style & (WS_POPUP | WS_CHILD)))
     {
         MinMax = W32kGetMinMaxInfo(Window);
-        if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        if (!W32kCreateParentLives(Window, Parent) || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
             return FALSE;
         Width = max(min(Width, MinMax.ptMaxTrackSize.x), MinMax.ptMinTrackSize.x);
         Height = max(min(Height, MinMax.ptMaxTrackSize.y), MinMax.ptMinTrackSize.y);
@@ -1402,6 +1455,7 @@ W32kCreateSequence(
     Rect.right = max(min(Width, MAXUSHORT), 0);
     Rect.bottom = max(min(Height, MAXUSHORT), 0);
     W32kOffsetRect(&Rect, Create->x, Create->y);
+    Parent = Window->Parent;
     W32kClientToScreenRect(Parent, &Rect);
     W32kOffsetRect(&Rect, (LONG)((ULONG)max(min(Rect.left, 32767), -32768) - (ULONG)Rect.left),
                    (LONG)((ULONG)max(min(Rect.top, 32767), -32768) - (ULONG)Rect.top));
@@ -1421,7 +1475,7 @@ W32kCreateSequence(
         return FALSE;
     Window->Flags |= W32K_WINDOW_NCCREATED;
 
-    if (!(Parent->Flags & W32K_WINDOW_MESSAGE))
+    if (!(Window->Parent->Flags & W32K_WINDOW_MESSAGE))
         W32kRegisterImeWindow(Window);
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return FALSE;
@@ -1432,9 +1486,9 @@ W32kCreateSequence(
         return FALSE;
     Window->ClientRect = Rect;
     if ((Window->Style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
-        W32kLinkWindow(Window, Parent, HWND_BOTTOM);
+        W32kLinkWindow(Window, Window->Parent, HWND_BOTTOM);
     else
-        W32kLinkCreatedWindow(Window, Parent);
+        W32kLinkCreatedWindow(Window, Window->Parent);
 
     Result = W32kSendMessage(Window, WM_CREATE, 0, (LPARAM)Create, TRUE);
     if ((Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) || Result == -1)
@@ -1472,7 +1526,7 @@ W32kCreateSequence(
 
     if ((Window->Style & WS_CHILD) && !(Window->ExStyle & WS_EX_NOPARENTNOTIFY))
     {
-        W32kSendMessage(Parent, WM_PARENTNOTIFY, MAKEWPARAM(WM_CREATE, (WORD)Window->Id), (LPARAM)Handle, FALSE);
+        W32kSendMessage(Window->Parent, WM_PARENTNOTIFY, MAKEWPARAM(WM_CREATE, (WORD)Window->Id), (LPARAM)Handle, FALSE);
         if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
             return TRUE;
     }
@@ -1489,7 +1543,7 @@ W32kCreateSequence(
         /* ShowWindow does not activate a child, a new MDI child is the active one of its client */
         if (Window->ExStyle & WS_EX_MDICHILD)
         {
-            W32kSendMessage(Parent, WM_MDIREFRESHMENU, 0, 0, FALSE);
+            W32kSendMessage(Window->Parent, WM_MDIREFRESHMENU, 0, 0, FALSE);
             if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
                 return TRUE;
             W32kSetWindowPos(Window, HWND_TOP, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
@@ -1539,7 +1593,7 @@ W32kResolveCreateParent(
     }
     if ((Create->style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
     {
-        if (Parent->NcDestroySent || Parent->GoneParent != NULL)
+        if (Parent->NcDestroySent || Parent->GoneParent != NULL || W32kWindowLevel(Parent) >= W32K_MAX_WINDOW_LEVELS)
         {
             W32kSetLastError(ERROR_INVALID_PARAMETER);
             return NULL;
@@ -1567,6 +1621,7 @@ W32kCreateWindowLocked(
     _In_ BOOLEAN Ansi,
     _Inout_ PW32K_CREATE_CONTEXT Context)
 {
+    W32K_THREAD_LOCK ParentLock;
     W32K_THREAD_LOCK WindowLock;
     CREATESTRUCTW *Create = &Context->Create;
     PW32K_WINDOW Parent;
@@ -1617,6 +1672,7 @@ W32kCreateWindowLocked(
     if (Window == NULL)
         return NULL;
     Handle = W32kWindowHandle(Window);
+    W32kThreadLock(Parent, &ParentLock);
     W32kThreadLock(Window, &WindowLock);
 
     Window->Parent = Parent;
@@ -1668,6 +1724,7 @@ W32kCreateWindowLocked(
     }
 
     W32kThreadUnlock(&WindowLock);
+    W32kThreadUnlock(&ParentLock);
     return Handle;
 }
 
@@ -3125,6 +3182,11 @@ W32kSetParentLocked(
             return NULL;
         }
     }
+    if (W32kWindowLevel(Parent) + W32kWindowTreeHeight(Window) > W32K_MAX_WINDOW_LEVELS)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
 
     W32kThreadLock(Window, &Lock);
     W32kThreadLock(Parent, &ParentLock);
@@ -3136,7 +3198,8 @@ W32kSetParentLocked(
         if (Current == Window)
             break;
     }
-    if (!W32kWindowAlive(Window) || !W32kWindowAlive(Parent) || Current != NULL)
+    if (!W32kWindowAlive(Window) || !W32kWindowAlive(Parent) || Current != NULL ||
+        W32kWindowLevel(Parent) + W32kWindowTreeHeight(Window) > W32K_MAX_WINDOW_LEVELS)
     {
         W32kThreadUnlock(&ParentLock);
         W32kThreadUnlock(&Lock);

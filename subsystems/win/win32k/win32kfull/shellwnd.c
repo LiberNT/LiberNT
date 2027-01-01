@@ -501,6 +501,7 @@ NtUserSetShellWindowEx(
     _In_opt_ HWND ListViewHandle)
 {
     W32K_THREAD_LOCK ShellLock;
+    W32K_THREAD_LOCK ListViewLock;
     PW32K_DESKTOP_INFO Info;
     PW32K_WINDOW ListView = NULL;
     PW32K_WINDOW Shell;
@@ -527,12 +528,16 @@ NtUserSetShellWindowEx(
     }
 
     W32kThreadLock(Shell, &ShellLock);
+    if (ListView != NULL)
+        W32kThreadLock(ListView, &ListViewLock);
     if (ListView != NULL && ListView != Shell)
         W32kMoveToBottom(ListView);
     if (W32kWindowAlive(Shell))
         W32kMoveToBottom(Shell);
     if (!W32kWindowAlive(Shell) || Info->ShellWindow != 0)
     {
+        if (ListView != NULL)
+            W32kThreadUnlock(&ListViewLock);
         W32kThreadUnlock(&ShellLock);
         W32kLeaveUser();
         return FALSE;
@@ -542,6 +547,8 @@ NtUserSetShellWindowEx(
     WriteULongRelease(&Info->ShellWindow, HandleToULong(W32kWindowHandle(Shell)));
     if (W32kGetInputDesktop() != NULL && Shell->Desktop->WindowStation == W32kGetInputDesktop()->WindowStation)
         W32kReleaseBootDisplay();
+    if (ListView != NULL)
+        W32kThreadUnlock(&ListViewLock);
     W32kThreadUnlock(&ShellLock);
     W32kLeaveUser();
     return TRUE;

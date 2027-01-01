@@ -32,7 +32,9 @@ UINT
 W32kDibImageSize(
     _In_ const BITMAPINFOHEADER *Header)
 {
-    return W32kDibStride(Header->biWidth, Header->biBitCount) * W32kDibRows(Header->biHeight);
+    ULONGLONG Size = (ULONGLONG)W32kDibStride(Header->biWidth, Header->biBitCount) * W32kDibRows(Header->biHeight);
+
+    return (Size <= MAXULONG) ? (UINT)Size : 0;
 }
 
 BOOL
@@ -47,7 +49,9 @@ W32kDibValidFormat(
     {
         if (info->biHeight < 0) return FALSE;
         if (!info->biSizeImage && !(flags & W32K_DIB_ANY_RLE_SIZE)) return FALSE;
-        return info->biBitCount == (info->biCompression == BI_RLE4 ? 4 : 8);
+        if (info->biBitCount != (info->biCompression == BI_RLE4 ? 4 : 8)) return FALSE;
+        /* FIXME: a picture that is larger than 4 GB once it is unpacked is refused */
+        return (UINT)info->biWidth <= UINT_MAX / info->biBitCount && W32kDibImageSize(info) != 0;
     }
 
     if (!info->biPlanes && !(flags & W32K_DIB_ANY_PLANES)) return FALSE;
