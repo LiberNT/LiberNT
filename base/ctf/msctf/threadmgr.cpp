@@ -89,7 +89,6 @@ public:
     STDMETHODIMP IsKeystrokeFeedEnabled(int *pfEnabled) override;
     STDMETHODIMP CallImm32HotkeyHandler(UINT vKey, LPARAM lParam, HRESULT *phrResult) override;
 
-    // ** ILntThreadMgrBridge methods **
     STDMETHODIMP OnBridgeDeactivated() override;
 
     void CleanupContextSinks(TfClientId tid);
