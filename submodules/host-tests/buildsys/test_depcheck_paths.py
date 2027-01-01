@@ -25,6 +25,12 @@ class DepcheckPaths(unittest.TestCase):
             "  command = generate\n"
             "build generated.h | ${cmake_ninja_workdir}generated.h: generate\n"
             "build consumer.o | ${cmake_ninja_workdir}consumer.o: phony | ${cmake_ninja_workdir}generated.h\n"
+            "cmake_ninja_workdir-extra = alt\n"
+            "build alt/generated.h: phony\n"
+            "build -extra/generated.h: phony\n"
+            "rule consume\n"
+            "  command = consume $cmake_ninja_workdir-extra ${cmake_ninja_workdir-extra}\n"
+            "build other.o: consume | $cmake_ninja_workdir-extra/generated.h\n"
             "default $cmake_ninja_workdir/consumer.o\n",
             encoding="utf-8")
         self.graph = Graph(str(self.build))
@@ -46,6 +52,23 @@ class DepcheckPaths(unittest.TestCase):
         consumer = str(self.build / "consumer.o")
         edge = self.graph.producer[consumer]
         self.assertEqual(Reachability(self.graph, {generated}).of_edge(edge), 1)
+
+    def test_hyphenated_variable(self):
+        edge = self.graph.producer[str(self.build / "other.o")]
+        unrelated = str(self.build / "-extra" / "generated.h")
+        self.assertEqual(Reachability(self.graph, {unrelated}).of_edge(edge), 0)
+        self.assertEqual(edge.implicit_ins, [str(self.build / "$cmake_ninja_workdir-extra" / "generated.h")])
+
+    def test_hyphenated_command_variable(self):
+        edge = self.graph.producer[str(self.build / "other.o")]
+        self.assertEqual(self.graph.command(edge), "consume alt alt")
+
+    def test_variable_boundaries(self):
+        self.assertEqual(self.graph.path("$cmake_ninja_workdir.suffix"),
+                         str(self.build / ".suffix"))
+        for token in ("${cmake_ninja_workdir-extra}", "$cmake_ninja_workdir2", "$cmake_ninja_workdir_other"):
+            with self.subTest(token=token):
+                self.assertEqual(self.graph.path(token), str(self.build / token))
 
     def test_literal_dollar(self):
         self.assertEqual(self.graph.path("literal$$cmake_ninja_workdir/file"),
