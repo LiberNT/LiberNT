@@ -78,6 +78,8 @@ typedef struct _WFP_IOCTL_GENERAL_CONTEXT
     ULONG DescriptionSize;
     ULONG ProviderSize;
     ULONG DataSize;
+    ULONG Type;
+    ULONG Reserved;
 } WFP_IOCTL_GENERAL_CONTEXT, *PWFP_IOCTL_GENERAL_CONTEXT;
 
 typedef struct _WFP_IOCTL_OPEN
@@ -244,6 +246,7 @@ WfpValidContext(
     if (Length < sizeof(*Data) ||
         (UINT64)sizeof(*Data) + Data->NameSize + Data->DescriptionSize + Data->ProviderSize + Data->DataSize != Length ||
         Data->HasProvider > 1 || !Data->NameSize ||
+        (Data->Type != FWPM_GENERAL_CONTEXT && Data->Type != FWPM_CLASSIFY_OPTIONS_CONTEXT) ||
         (Data->NameSize % sizeof(WCHAR)) || (Data->DescriptionSize % sizeof(WCHAR)))
         return FALSE;
 
