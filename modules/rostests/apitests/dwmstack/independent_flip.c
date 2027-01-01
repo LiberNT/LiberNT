@@ -303,7 +303,7 @@ Events(int Width, int Height)
     if (Active.SoftwarePointer)
     {
         /* Without any mouse input since the start the pointer is suppressed */
-        mouse_event(MOUSEEVENTF_MOVE, 0, 0, 0, 0);
+        mouse_event(MOUSEEVENTF_MOVE, 1, 0, 0, 0);
         SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
         Seen = Observe();
         ok(!Seen.Window && Seen.Pointers > Active.Pointers && Seen.EventRevocations > Active.EventRevocations,
