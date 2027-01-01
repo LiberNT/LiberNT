@@ -6,8 +6,10 @@ add_definitions(
     -D_NTDLLBUILD_
     -DNTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 
+include_directories(${ARCH})
+
 if(WOW64_I386_RUNTIME)
-    set_property(SOURCE processor.c APPEND PROPERTY COMPILE_DEFINITIONS WOW64_I386_RUNTIME)
+    set_property(SOURCE processorinfo.c APPEND PROPERTY COMPILE_DEFINITIONS WOW64_I386_RUNTIME)
 endif()
 
 if (CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
@@ -20,7 +22,6 @@ endif()
 
 list(APPEND RTL_WINE_SOURCE
     actctx.c
-    timerqueue.c
     threadpool.c
 )
 set_source_files_properties(threadpool.c PROPERTIES
@@ -34,125 +35,133 @@ endif()
 
 list(APPEND SOURCE
     ${RTL_WINE_SOURCE}
-    condvar.c
-    name.c
-    product.c
+    conditionvar.c
+    expression.c
+    edition.c
     runonce.c
     srw.c
-    utf8.c
+    utfconvert.c
     utf8string.c
     rtlextras.c
     waitaddr.c
-    wine_debug.c
-    access.c
+    winetrace.c
+    accessmask.c
     aceutil.c
     acl.c
     altitude.c
-    appverifier.c
+    verifierstop.c
     assert.c
-    atom.c
-    avltable.c
+    avltree.c
+    atomtable.c
+    balancedtable.c
     bitset.c
     bitmaprun.c
-    bootdata.c
-    cmresource.c
-    compress.c
-    crc32.c
-    critical.c
+    bootstatus.c
+    calendar.c
+    resourcelength.c
+    compression.c
+    checksum.c
+    criticalsection.c
     dbgbuffer.c
-    debug.c
-    dos8dot3.c
-    encode.c
-    env.c
-    error.c
-    exception.c
+    activeframe.c
+    debugprint.c
+    debugservice.c
+    runencode.c
+    processenv.c
+    statuserror.c
+    raiseexception.c
+    unhandledfilter.c
+    findmessage.c
     fls.c
-    generictable.c
+    formatmessage.c
+    orderedtable.c
     hashtable.c
-    handle.c
+    handles.c
     heap.c
-    heapdbg.c
     heaplfh.c
     heappage.c
     heapuser.c
-    image.c
-    interlck.c
+    imagefile.c
+    exchange64.c
     istextunicode.c
-    largeint.c
-    locale.c
-    luid.c
-    memstream.c
-    message.c
-    network.c
-    nls.c
+    integer.c
+    localename.c
+    localid.c
+    memory.c
+    mappedcopy.c
+    memorystream.c
+    netaddr.c
     path.c
-    ppb.c
-    prefix.c
+    prefixtable.c
     priv.c
-    process.c
-    processor.c
-    propvar.c
-    random.c
-    rangelist.c
+    processorinfo.c
+    randomnumber.c
+    rangeset.c
     rbtree.c
     regquery.c
-    registry.c
-    res.c
-    resource.c
+    registrykeys.c
+    imageresource.c
+    resourcelock.c
     rxact.c
     sd.c
     sectoken.c
     security.c
+    securityobject.c
     sid.c
     sidhash.c
     boundary.c
-    slist.c
-    splaytree.c
+    shortname.c
+    splay.c
     sxsmanifest.c
     sysvol.c
-    thread.c
-    time.c
-    timezone.c
-    trace.c
-    unicode.c
-    unicodeprefix.c
-    vectoreh.c
-    version.c
-    workitem.c
+    xpress.c
+    zoneinfo.c
+    tracedatabase.c
+    codepages.c
+    codepagetable.c
+    computername.c
+    counted.c
+    createprocess.c
+    createthread.c
+    guidtext.c
+    numbertext.c
+    stringbuffer.c
+    textcompare.c
+    vectoredhandlers.c
+    versioncheck.c
     rtl.h)
 
 if(ARCH STREQUAL "i386")
     list(APPEND ASM_SOURCE
+        i386/context_asm.S
         i386/debug_asm.S
-        i386/except_asm.s
-        i386/interlck.S
-        i386/rtlmem.s
-        i386/rtlswap.S
-        i386/res_asm.s)
+        i386/resource_asm.S
+        i386/slist_asm.S)
     list(APPEND SOURCE
+        callers.c
+        i386/context.c
         i386/except.c
-        i386/thread.c)
+        slist.c)
 elseif(ARCH STREQUAL "amd64")
     list(APPEND ASM_SOURCE
+        amd64/context_asm.S
         amd64/debug_asm.S
-        amd64/except_asm.S
-        amd64/slist.S
-        amd64/unwind-asm.s)
+        amd64/slist_asm.S)
     list(APPEND SOURCE
         bitset64.c
-        byteswap.c
-        dynfntbl.c
+        callers.c
+        functiontables.c
+        amd64/context.c
         amd64/except.c
+        amd64/framewalk.c
+        amd64/slist.c
         amd64/unwind.c
-        amd64/stubs.c
-        mem.c
         unwind2.c)
 
-    # RtlWalkFrameChain protects arbitrary stack reads with native SEH. Clang
-    # must model asynchronous faults so those loads remain inside the scope.
+    # A stack walk reads memory that can fault at any load, not only in calls
     if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND NOT USE_DUMMY_PSEH)
-        set_property(SOURCE amd64/unwind.c PROPERTY SKIP_PRECOMPILE_HEADERS ON)
-        set_property(SOURCE amd64/unwind.c APPEND PROPERTY COMPILE_OPTIONS -Xclang -fasync-exceptions)
+        set_property(SOURCE amd64/framewalk.c PROPERTY SKIP_PRECOMPILE_HEADERS ON)
+        set_property(SOURCE amd64/framewalk.c APPEND PROPERTY COMPILE_OPTIONS -Xclang -fasync-exceptions)
     endif()
 elseif(ARCH STREQUAL "arm")
     list(APPEND ASM_SOURCE
@@ -161,38 +170,37 @@ elseif(ARCH STREQUAL "arm")
         arm/except_asm.S)
     list(APPEND SOURCE
         arm/context.c
+        callers.c
         arm/except.c
         arm/unwind.c
-        byteswap.c
-        mem.c)
+        slist.c
+        slistops.c)
 elseif(ARCH STREQUAL "arm64")
     list(APPEND ASM_SOURCE
         arm64/context_asm.S
         arm64/debug_asm.S
-        arm64/except_asm.S)
+        arm64/except_asm.S
+        arm64/slist_asm.S)
     if(MSVC)
         list(APPEND ASM_SOURCE arm64/pacauth_asm.S)
     endif()
     list(APPEND SOURCE
         bitset64.c
         arm64/context.c
+        callers.c
         arm64/except.c
+        arm64/slist.c
         arm64/unwind.c
-        byteswap.c
-        dynfntbl.c
-        mem.c
+        functiontables.c
         unwind2.c)
 elseif(ARCH STREQUAL "riscv64")
-    list(REMOVE_ITEM SOURCE slist.c)
     list(APPEND ASM_SOURCE
         riscv64/context_asm.S
         riscv64/restore_asm.S
         riscv64/except_asm.S)
     list(APPEND SOURCE
         bitset64.c
-        byteswap.c
-        dynfntbl.c
-        mem.c
+        functiontables.c
         riscv64/except.c
         riscv64/context.c
         riscv64/dispatch.c
@@ -202,10 +210,20 @@ elseif(ARCH STREQUAL "ppc")
     list(APPEND ASM_SOURCE
         ppc/context_asm.S)
     list(APPEND SOURCE
-        byteswap.c
-        mem.c
         ppc/except.c
-        ppc/unwind.c)
+        ppc/unwind.c
+        slist.c
+        slistops.c)
+endif()
+
+if(ARCH STREQUAL "arm64")
+    list(APPEND SOURCE arm64/wordmatch.c)
+else()
+    list(APPEND SOURCE wordmatch.c)
+endif()
+# AMD64 uses the WDK inline fill operations.
+if(NOT ARCH STREQUAL "amd64")
+    list(APPEND SOURCE wordfill.c)
 endif()
 
 add_asm_files(rtl_asm ${ASM_SOURCE})

@@ -6,6 +6,7 @@
  */
 
 #include "drivers/storage/ide/pciidex/chipset/pata_io.c"
+#include "drivers/storage/ide/pciidex/channels.h"
 #include <hostrt.h>
 
 static CHANNEL_DATA_PATA Channel;
@@ -67,7 +68,7 @@ int main(void)
     HOST_CHECK_MSG(Requeues == 1, "a busy polled command was queued for polling %d times, expected once", Requeues);
 
     OldIrql = KfRaiseIrql(HIGH_LEVEL);
-    AtaCtrlAbortChannel(&Channel, FALSE);
+    AtaChannelAbort(&Channel, FALSE);
     KeLowerIrql(OldIrql);
     HOST_CHECK_MSG(Channel.ActiveSlotsBitmap == 0, "the abort left the slots 0x%lx active", Channel.ActiveSlotsBitmap);
     RunDpc();

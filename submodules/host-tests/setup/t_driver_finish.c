@@ -5,38 +5,62 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <ctype.h>
-#include <string.h>
-#include <windef.h>
-#include <regstr.h>
+#include <hostcrt.h>
 #include <initguid.h>
-#include <devguid.h>
-#include <hostcheck.h>
-#include "finish_classes.h"
+#include <cguid.h>
+#include "dll/win32/setupapi/driver.c"
+#include <hostwine.h>
+#include <hostkernel32.h>
 
-static DWORD
-InboxFlags(const char *Guid, int Found)
+const GUID GUID_NULL;
+unsigned long InboxFlags(const char *Guid, int CoInstallers);
+
+static BOOL CoInstallerSection;
+static DWORD PackageConfigFlags;
+
+LONG WINAPI
+RegCreateKeyExW(HKEY Key, LPCWSTR Name, DWORD Reserved, LPWSTR Class, DWORD Options, REGSAM Access,
+                LPSECURITY_ATTRIBUTES Security, PHKEY Result, LPDWORD Disposition)
 {
-    char *ClassGuid;
-    DWORD Result;
+    *Result = (HKEY)1;
+    return ERROR_SUCCESS;
+}
 
-#define LineField(...) strdup(Guid)
-#define PutDword(Key, Name, Value) Result = (Value)
-#include "finish_inbox.h"
-    return Result;
+LONG WINAPI
+RegSetValueExW(HKEY Key, LPCWSTR Name, DWORD Reserved, DWORD Type, const BYTE *Data, DWORD Size)
+{
+    if (!wcscmp(Name, L"ConfigFlags"))
+    {
+        HOST_CHECK(Type == REG_DWORD && Size == sizeof(DWORD));
+        memcpy(&PackageConfigFlags, Data, sizeof(DWORD));
+    }
+    return ERROR_SUCCESS;
+}
+
+LONG WINAPI RegCloseKey(HKEY Key) { return ERROR_SUCCESS; }
+LONG WINAPI RegDeleteKeyW(HKEY Key, LPCWSTR Name) { return ERROR_SUCCESS; }
+
+LONG WINAPI
+RegQueryInfoKeyW(HKEY Key, LPWSTR Class, LPDWORD ClassLength, LPDWORD Reserved, LPDWORD SubKeys, LPDWORD LongestSubKey,
+                 LPDWORD LongestClass, LPDWORD Values, LPDWORD LongestName, LPDWORD LongestValue, LPDWORD Security, PFILETIME Time)
+{
+    *SubKeys = *Values = 0;
+    return ERROR_SUCCESS;
+}
+
+BOOL WINAPI
+SetupFindFirstLineW(HINF Inf, PCWSTR Section, PCWSTR Key, PINFCONTEXT Context)
+{
+    return CoInstallerSection && !wcscmp(Section, L"Install.CoInstallers");
 }
 
 static DWORD
-PackageFlags(const GUID *ClassGuid, BOOL CoInstallers)
+PackageFlags(const GUID *Class, BOOL CoInstallers)
 {
-    DWORD Result;
-    WCHAR Included[1];
-
-#define SetupFindFirstLineW(...) CoInstallers
-#define DriverDatabaseSetDword(Key, Name, Value) Result = (Value)
-#include "finish_package.h"
-    (void)Included;
-    return Result;
+    CoInstallerSection = CoInstallers;
+    PackageConfigFlags = MAXDWORD;
+    DriverDatabaseRecordConfiguration((HINF)1, (HKEY)1, L"Install", Class);
+    return PackageConfigFlags;
 }
 
 static void

@@ -4,60 +4,28 @@
  * FILE:        dll/win32/ws2_32/src/qos.c
  * PURPOSE:     QoS Support
  * PROGRAMMER:  Alex Ionescu (alex@relsoft.net)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* INCLUDES ******************************************************************/
+#include "sockcall.h"
 
-#include <ws2_32.h>
-
-#define NDEBUG
-#include <debug.h>
-
-/* FUNCTIONS *****************************************************************/
-
-/*
- * @implemented
- */
+/* The provider answers TRUE for success, and then the last error stays as the provider left it */
 BOOL
 WSAAPI
-WSAGetQOSByName(IN SOCKET s,
-                IN OUT LPWSABUF lpQOSName,
-                OUT LPQOS lpQOS)
+WSAGetQOSByName(
+    _In_ SOCKET s,
+    _Inout_ LPWSABUF lpQOSName,
+    _Out_ LPQOS lpQOS)
 {
-    PWSSOCKET Socket;
-    INT Status;
-    INT ErrorCode;
-    DPRINT("WSAGetQOSByName: %lx, %p\n", s, lpQOSName);
+    INT Error;
+    BOOL Result = FALSE;
+    PWSSOCKET Socket = WsSockBeginCall(s, &Error);
 
-    /* Check for WSAStartup */
-    if ((ErrorCode = WsQuickProlog()) == ERROR_SUCCESS)
-    {
-        /* Get the Socket Context */
-        if ((Socket = WsSockGetSocket(s)))
-        {
-            /* Make the call */
-            Status = Socket->Provider->Service.lpWSPGetQOSByName(s,
-                                                                 lpQOSName,
-                                                                 lpQOS,
-                                                                 &ErrorCode);
-
-            /* Deference the Socket Context */
-            WsSockDereference(Socket);
-
-            /* Return Provider Value */
-            if (Status == ERROR_SUCCESS) return Status;
-
-            /* If everything seemed fine, then the WSP call failed itself */
-            if (ErrorCode == NO_ERROR) ErrorCode = WSASYSCALLFAILURE;
-        }
-        else
-        {
-            /* No Socket Context Found */
-            ErrorCode = WSAENOTSOCK;
-        }
-    }
-
-    /* Return with an Error */
-    SetLastError(ErrorCode);
-    return FALSE;
+    if (Socket)
+        Result = Socket->Provider->Service.lpWSPGetQOSByName(s, lpQOSName, lpQOS, &Error);
+    if (!Result)
+        WsSockEndCall(Socket, TRUE, Error);
+    else
+        WsSockDereference(Socket);
+    return Result;
 }

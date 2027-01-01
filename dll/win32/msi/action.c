@@ -7793,7 +7793,11 @@ static UINT ACTION_InstallAdminPackage( MSIPACKAGE *package )
     GetTempPathW( ARRAY_SIZE(temppath), temppath );
     if (!msi_get_temp_file_name( package, temppath, L"msi", tempfile )) return ERROR_FUNCTION_FAILED;
     if (!msi_copy_file( package, package->localfile, tempfile, FALSE )) goto done;
+#ifdef __LIBERNT__
+    if ((r = MSI_OpenPackageW( tempfile, MSI_OPENPACKAGEFLAGS_WRITABLE, &admin ))) goto done;
+#else
     if ((r = MSI_OpenPackageW( tempfile, 0, &admin ))) goto done;
+#endif
     if ((r = admin_remove_cabinet_streams( admin ))) goto done;
     if ((r = admin_update_package_info( admin ))) goto done;
     if ((r = admin_create_dest_file( package, &filename ))) goto done;

@@ -110,22 +110,7 @@ SetStdHandle(
     _In_ DWORD nStdHandle,
     _In_ HANDLE hHandle)
 {
-    RTL_USER_PROCESS_PARAMETERS *Parameters = NtCurrentTeb()->Peb->ProcessParameters;
-
-    switch (nStdHandle)
-    {
-        case STD_INPUT_HANDLE:
-            Parameters->hStdInput = hHandle;
-            return TRUE;
-        case STD_OUTPUT_HANDLE:
-            Parameters->hStdOutput = hHandle;
-            return TRUE;
-        case STD_ERROR_HANDLE:
-            Parameters->hStdError = hHandle;
-            return TRUE;
-    }
-    SetLastError(ERROR_INVALID_HANDLE);
-    return FALSE;
+    return SetStdHandleEx(nStdHandle, hHandle, NULL);
 }
 
 BOOL
@@ -150,6 +135,8 @@ SetStdHandleEx(
             Slot = &Parameters->hStdError;
             break;
         default:
+            if (phPrevValue)
+                *phPrevValue = NULL;
             SetLastError(ERROR_INVALID_HANDLE);
             return FALSE;
     }

@@ -686,6 +686,14 @@ typedef struct _DXGKRNL_SOURCE_PRIMARY
     BOOLEAN                     ScannedOut;
 } DXGKRNL_SOURCE_PRIMARY, *PDXGKRNL_SOURCE_PRIMARY;
 
+/* What the miniport says about its hardware pointer; the sizes are zero without one */
+typedef struct _DXGKRNL_POINTER_CAPS
+{
+    BOOLEAN                     Supported;
+    ULONG                       MaxWidth;
+    ULONG                       MaxHeight;
+} DXGKRNL_POINTER_CAPS, *PDXGKRNL_POINTER_CAPS;
+
 typedef struct _DXGKRNL_SOURCE_POINTER
 {
     LONG                        X;
@@ -1430,10 +1438,10 @@ struct _DXGKRNL_ADAPTER
      * DxgkDdiQueryAdapterInfo(DXGKQAITYPE_DRIVERCAPS), queried once.
      * All state is written from the display IOCTL dispatch at PASSIVE_LEVEL.
      */
+    KSPIN_LOCK                  PointerCapsLock;        /* guards the next three; never held across a miniport call */
     BOOLEAN                     PointerCapsQueried;
-    BOOLEAN                     PointerHwSupported;
-    ULONG                       PointerMaxWidth;
-    ULONG                       PointerMaxHeight;
+    ULONG                       PointerCapsChanges;     /* counts what DxgkCbNotifyCursorSupportChange reported */
+    DXGKRNL_POINTER_CAPS        PointerCaps;
     /* One pointer per VidPn source, driven by that source's display device */
     DXGKRNL_SOURCE_POINTER      Pointers[DXGKRNL_MAX_SOURCE_PRIMARIES];
 
@@ -4737,8 +4745,13 @@ DxgkPresentScanOutSourcePrimary(
     _In_ ULONG Width,
     _In_ ULONG Height);
 
+ULONG
+DxgkVidPnGetSourceOrientation(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
 BOOLEAN
-DxgkVidPnGetSourcePrimarySize(
+DxgkVidPnGetSourceDesktopSize(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
     _Out_ PULONG Width,

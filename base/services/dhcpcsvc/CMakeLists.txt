@@ -4,6 +4,9 @@ include_directories(include ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
 add_rpc_file(client ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/dhcpcsvc.idl PREFIX_CLIENT Client_ PREFIX_SERVER Server_)
 add_rpc_file(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/dhcpcsvc.idl PREFIX_CLIENT Client_ PREFIX_SERVER Server_)
 
+# Named so the host-native dhcpcsvc tests can order their build against these generated headers
+add_custom_target(dhcpcsvc_rpc_headers DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/dhcpcsvc_c.h ${CMAKE_CURRENT_BINARY_DIR}/dhcpcsvc_s.h)
+
 spec2def(dhcpcsvc.dll dhcpcsvc.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE

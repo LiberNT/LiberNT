@@ -5,14 +5,14 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "../../../bootloader/lib/ntfsvol.c"
-#include "../../../bootloader/lib/ntfstree.c"
-#include "../../../bootloader/lib/ntfsdata.c"
-#include "../../../bootloader/lib/ntfssecurity.c"
-#include "../../../bootloader/lib/ntfsbl.c"
-#include "../../../bootloader/lib/ntfsformat.c"
+#include "bootloader/lib/ntfsvol.c"
+#include "bootloader/lib/ntfstree.c"
+#include "bootloader/lib/ntfsdata.c"
+#include "bootloader/lib/ntfssecurity.c"
+#include "bootloader/lib/ntfsbl.c"
+#include "bootloader/lib/ntfsformat.c"
 
-#include <stdio.h>
+#include <hostcheck.h>
 
 #define MODEL_FILES 700
 
@@ -79,14 +79,14 @@ PVOID FwAllocate(SIZE_T Size)
 
 VOID FwFree(PVOID Memory)
 {
-    assert(Memory);
+    ASSERT(Memory);
     Allocations--;
     free(Memory);
 }
 
 PVOID FwAllocatePages(SIZE_T Size)
 {
-    assert(Size);
+    ASSERT(Size);
     return FwAllocate(Size);
 }
 

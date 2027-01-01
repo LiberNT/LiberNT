@@ -77,6 +77,45 @@ CcCopyRange(
 }
 
 NTSTATUS
+CcZeroRange(
+    _Inout_ PCC_MAP Map,
+    _In_ ULONG64 FileOffset,
+    _In_ ULONG64 Length)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    while (Length != 0 && NT_SUCCESS(Status))
+    {
+        ULONG Chunk = (Length > CC_VIEW_SIZE) ? CC_VIEW_SIZE : (ULONG)Length;
+        CC_VIEW_RANGE Range;
+        ULONG Zeroed;
+
+        Status = CcViewAcquire(Map, FileOffset, Chunk, &Range);
+        if (!NT_SUCCESS(Status))
+            break;
+
+        Chunk = Range.Length;
+        Zeroed = Chunk;
+        if (FileOffset + Chunk >= Map->ValidDataLength)
+            Zeroed += (ULONG)(0 - (FileOffset + Chunk)) & (PAGE_SIZE - 1);
+        if (!Map->Ops.IsResident(Map->Context, FileOffset, Chunk))
+            Status = Map->Ops.ZeroAbsent(Map->Context, FileOffset, Zeroed);
+        if (NT_SUCCESS(Status))
+        {
+            CC_RESOURCE_ACQUIRE_SHARED(&Range.View->IoResource);
+            Status = CcDirtyMark(Map, FileOffset, Chunk);
+            CC_RESOURCE_RELEASE(&Range.View->IoResource);
+        }
+
+        CcViewRelease(&Range);
+        FileOffset += Chunk;
+        Length -= Chunk;
+    }
+
+    return Status;
+}
+
+NTSTATUS
 CcPrefetchRange(
     _Inout_ PCC_MAP Map,
     _In_ ULONG64 FileOffset,

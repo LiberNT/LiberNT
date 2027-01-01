@@ -5,44 +5,13 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-#include <lwip/priv/tcp_priv.h>
-#include <lwip/inet_chksum.h>
-#include "../hostwdk/include/hostcheck.h"
-
-#include "stream/precomp.h"
+#include "tcp-core.h"
 
 #define RETRY_TICKS(Attempt) (500 / TCP_SLOW_INTERVAL + ((Attempt) == 1 ? 2 : 0))
 
-unsigned int HostChecks, HostCheckFailures;
-
-struct ip_globals ip_data;
-const ip_addr_t ip_addr_any = {0};
-static struct netif Link;
 static struct tcp_hdr Sent;
 static unsigned Sends, Connects, Errors;
 static err_t LastError;
-
-struct netif *ip4_route(const ip4_addr_t *Address)
-{
-    return &Link;
-}
-
-struct netif *netif_get_by_index(u8_t Index)
-{
-    return &Link;
-}
-
-u8_t ip4_addr_isbroadcast_u32(u32_t Address, const struct netif *Netif)
-{
-    return 0;
-}
-
-void tcp_timer_needed(void)
-{
-}
 
 err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_addr_t *Destination,
                     u8_t Ttl, u8_t Tos, u8_t Protocol, struct netif *Netif)
@@ -79,7 +48,7 @@ static void Answer(u8_t Flags, u32_t Ack)
     Header->ackno = lwip_htonl(Ack);
     Header->wnd = lwip_htons(8192);
     TCPH_HDRLEN_FLAGS_SET(Header, 5, Flags);
-    Header->chksum = inet_chksum_pseudo(Packet, IP_PROTO_TCP, Packet->tot_len,
+    Header->chksum = ip_chksum_pseudo(Packet, IP_PROTO_TCP, Packet->tot_len,
                                         ip_current_src_addr(), ip_current_dest_addr());
     tcp_input(Packet, &Link);
 }
@@ -114,7 +83,7 @@ static void WaitForRetry(unsigned Attempt)
 
 static void CheckRefused(unsigned Rtt, unsigned Limit, unsigned Attempts, unsigned AnswerDelay)
 {
-    CONNECTION_ENDPOINT Endpoint = {Rtt | (Limit << 16)};
+    CONNECTION_ENDPOINT Endpoint = {.InitialRto = Rtt | (Limit << 16)};
     struct tcp_hdr First;
     unsigned Attempt, Tick;
 
@@ -202,6 +171,8 @@ int main(void)
     memp_init();
     tcp_init();
     Link.flags = NETIF_FLAG_UP | NETIF_FLAG_LINK_UP;
+    Link.mtu = 1500;
+    ip_data.current_netif = ip_data.current_input_netif = &Link;
     IP_ADDR4(ip_current_src_addr(), 127, 0, 0, 2);
     IP_ADDR4(ip_current_dest_addr(), 127, 0, 0, 1);
 

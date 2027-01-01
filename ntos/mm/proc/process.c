@@ -363,6 +363,28 @@ MiProcessQueryVirtualSize(
     MI_RW_RELEASE_SHARED(&Process->Space.Lock);
 }
 
+VOID
+MiProcessSetLowEnd(
+    _Inout_ PMI_PROCESS Process,
+    _In_ ULONG64 LowEnd)
+{
+    MI_RW_ACQUIRE_EXCLUSIVE(&Process->Space.Lock);
+    MiVadSetLowEnd(&Process->Space.VadRoot, LowEnd >> PAGE_SHIFT);
+    MI_RW_RELEASE_EXCLUSIVE(&Process->Space.Lock);
+}
+
+VOID
+MiProcessQueryLowVirtualSize(
+    _Inout_ PMI_PROCESS Process,
+    _Out_ PULONG64 Size,
+    _Out_ PULONG64 Peak)
+{
+    MI_RW_ACQUIRE_SHARED(&Process->Space.Lock);
+    *Size = Process->Space.VadRoot.LowPageCount << PAGE_SHIFT;
+    *Peak = Process->Space.VadRoot.PeakLowPageCount << PAGE_SHIFT;
+    MI_RW_RELEASE_SHARED(&Process->Space.Lock);
+}
+
 ULONG
 MiProcessEmptyWorkingSet(
     _Inout_ PMI_PROCESS Process)
