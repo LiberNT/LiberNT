@@ -35,7 +35,7 @@ static struct
     ULONG HeapCount;
     BOOLEAN NoHeap;
     struct { ULONG Flags; SIZE_T Reserve, Commit; RTL_HEAP_PARAMETERS Limits; } Heap;
-    NTSTATUS DirectoryStatus, LinkStatus, LinkQueryStatus;
+    NTSTATUS DirectoryStatus, LinkStatus, LinkQueryStatus, EventStatus;
     WCHAR Link[300];
     ULONG LinkQueries;
     ULONG LoadPolicy, ExecuteFlags, NewExecuteFlags, ExecuteFlagsSet, AffinitySet;
@@ -113,6 +113,15 @@ NTSTATUS NTAPI RtlSetCurrentDirectory_U(PUNICODE_STRING Path)
     memset(Process.Directory, 0, sizeof(Process.Directory));
     memcpy(Process.Directory, Path->Buffer, Path->Length);
     return Process.DirectorySet;
+}
+#define LOCK_EVENT ((HANDLE)0x1E4)
+NTSTATUS NTAPI NtCreateEvent(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes, EVENT_TYPE Type, BOOLEAN State)
+{
+    HOST_CHECK(Handle == &LdrpLoaderLock.LockSemaphore && *Handle == NULL && Attributes == NULL);
+    HOST_CHECK(Access == EVENT_ALL_ACCESS && Type == SynchronizationEvent && !State);
+    if (NT_SUCCESS(Process.EventStatus))
+        *Handle = LOCK_EVENT;
+    return Process.EventStatus;
 }
 NTSTATUS NTAPI NtOpenDirectoryObject(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
 {
@@ -403,6 +412,7 @@ static void TestStart(void)
     HOST_CHECK(World.Teb.DeallocationStack == Process.StackAllocation && NtDllBase == Process.Ntdll);
     HOST_CHECK(World.Teb.ActivationContextStackPointer != NULL && World.Teb.FlsData != NULL);
     HOST_CHECK(World.Peb.LoaderLock == &LdrpLoaderLock && World.Peb.FastPebLock == &FastPebLock);
+    HOST_CHECK(LdrpLoaderLock.LockSemaphore == LOCK_EVENT);
     HOST_CHECK(World.Peb.ProcessHeap == (PVOID)PROCESS_HEAP && LdrpHeap == World.Peb.ProcessHeap);
     HOST_CHECK(World.Teb.InitialThread && World.Teb.RanProcessInit);
     for (i = 0; i < RTL_NUMBER_OF(Process.Tables); i++)
@@ -877,6 +887,7 @@ static void TestFailure(void)
         case 10: Process.MissingExport = "BaseProcessInitPostImport"; Expected = STATUS_ENTRYPOINT_NOT_FOUND; break;
         case 11: World.Peb.NtGlobalFlag = FLG_APPLICATION_VERIFIER; Process.VerifierStart = Expected; break;
         case 12: World.Peb.NtGlobalFlag = FLG_APPLICATION_VERIFIER; Process.VerifierPackage = Expected; break;
+        case 13: Process.EventStatus = Expected; break;
     }
     HOST_CHECK_MSG(StartThis() == Expected, "failure point %lu", (unsigned long)FailurePoint);
     HOST_CHECK_MSG(World.HardErrors == 1 && World.HardError == STATUS_APP_INIT_FAILURE && World.HardErrorStatus == Expected, "failure point %lu", (unsigned long)FailurePoint);
@@ -1082,7 +1093,7 @@ int main(void)
     RUN(TestWow64MissingExport);
     RUN(TestWow64OptionalExport);
     RUN(TestWow64BlockOutside);
-    for (FailurePoint = 0; FailurePoint <= 12; FailurePoint++) RUN(TestFailure);
+    for (FailurePoint = 0; FailurePoint <= 13; FailurePoint++) RUN(TestFailure);
     for (FailedAllocation = 1; FailedAllocation <= 24; FailedAllocation++) RUN(TestNoMemory);
     RUN(TestException);
     RUN(TestEarlierHardError);
