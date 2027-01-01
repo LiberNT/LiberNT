@@ -19,6 +19,8 @@ class PrinterTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.state = Path(tmp.name) / 'state'
         self.output = io.BytesIO()
+
+    def connect(self, fault=None):
         self.client, peer = socket.socketpair()
         self.client.settimeout(3)
         self.input = self.client.makefile('rb')
@@ -26,7 +28,7 @@ class PrinterTest(unittest.TestCase):
         def run():
             with peer:
                 try:
-                    printer.serve(peer, self.output, self.state)
+                    printer.serve(peer, self.output, self.state, fault)
                 except EOFError:
                     pass
 
@@ -63,6 +65,7 @@ class PrinterTest(unittest.TestCase):
         return self.exchange(101, header + data, 101)
 
     def test_enumerate(self):
+        self.connect()
         self.assertEqual(self.request(128, 6, 256, 8), (0, printer.DEVICE[:8]))
         rc, config = self.request(128, 6, 512, 255)
         self.assertEqual(rc, 0)
@@ -71,6 +74,7 @@ class PrinterTest(unittest.TestCase):
         self.assertEqual(self.request(128, 6, 0x3ee, 18), (4, b''))
 
     def test_class_requests(self):
+        self.connect()
         rc, identity = self.request(0xa1, 0, 0, 1024)
         self.assertEqual(rc, 0)
         self.assertEqual(len(identity), int.from_bytes(identity[:2], 'big'))
@@ -80,6 +84,7 @@ class PrinterTest(unittest.TestCase):
         self.assertEqual(self.request(0xa1, 1, 0, 1), (0, b'\x38'))
 
     def test_stream(self):
+        self.connect()
         self.assertEqual(self.bulk(b'unconfigured')[1], 4)
         self.assertEqual(self.exchange(6, b'\1', 8), b'\0\1')
         self.assertEqual(self.bulk(b'wrong', 2)[1], 4)
@@ -90,6 +95,32 @@ class PrinterTest(unittest.TestCase):
         self.state.unlink()
         self.assertEqual(self.bulk(b'end')[1], 0)
         self.assertEqual(self.output.getvalue(), job + b'end')
+
+
+    def test_paper_fault(self):
+        self.connect('paper')
+        self.assertEqual(self.request(0xa1, 1, 0, 1), (0, b'\x38'))
+        self.assertEqual(self.request(0xa1, 1, 0, 1), (0, b'\x18'))
+        self.assertEqual(self.output.getvalue(), b'')
+
+    def test_stall_fault(self):
+        self.connect('stall')
+        self.assertEqual(self.exchange(6, b'\1', 8), b'\0\1')
+        self.assertEqual(self.bulk(b'')[1], 0)
+        self.assertEqual(self.bulk(b'stalled')[1], 4)
+        self.assertEqual(self.bulk(b'recovered')[1], 0)
+        self.assertEqual(self.output.getvalue(), b'recovered')
+
+    def test_disconnect_fault(self):
+        self.connect('disconnect')
+        self.assertEqual(self.exchange(6, b'\1', 8), b'\0\1')
+        self.assertEqual(self.bulk(b'accepted')[1], 0)
+        self.assertEqual(self.bulk(b'')[1], 0)
+        data = b'not-sent!'
+        packet = struct.pack('<BBHIH', 1, 0, len(data), 0, 0) + data
+        self.client.sendall(struct.pack('<IIQ', 101, len(packet), 1) + packet)
+        self.assertEqual(self.input.read(1), b'')
+        self.assertEqual(self.output.getvalue(), b'accepted')
 
 
 if __name__ == '__main__':

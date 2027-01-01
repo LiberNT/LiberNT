@@ -39,7 +39,7 @@ def control(rt, req, val, idx, status):
     return None
 
 
-def serve(sock, out, state):
+def serve(sock, out, state, fault=None):
     stream = sock.makefile('rb')
 
     def receive(size):
@@ -68,6 +68,7 @@ def serve(sock, out, state):
     send(5, 0, bytes(types) + bytes(64) + struct.pack('<32H', *sizes))
     send(1, 0, struct.pack('<BBBBHHH', 2, 0, 0, 0, VID, PID, 0x100))
     config = 0
+    acknowledged = 0
     print('connected', flush=True)
     while True:
         kind, size, ident = struct.unpack('<IIQ', receive(16))
@@ -86,6 +87,10 @@ def serve(sock, out, state):
             send(11, ident, bytes([0, data[0], 0]))
         elif kind == 100:
             ep, req, rt, _, val, idx, count = struct.unpack_from('<BBBBHHH', data)
+            if fault == 'paper' and (rt, req) == (0xa1, 1) and count:
+                print('fault paper', flush=True)
+                mode = 'paper'
+                fault = None
             reply = control(rt, req, val, idx, 0x38 if mode == 'paper' else 0x18)
             body = (reply or b'')[:count]
             print('control', hex(rt), req, hex(val), idx, count, len(body), flush=True)
@@ -95,14 +100,33 @@ def serve(sock, out, state):
             ep, _, low, sid, high = struct.unpack_from('<BBHIH', data)
             length = low + (high << 16)
             ok = ep == 1 and config == 1 and len(data) == 10 + length and mode == 'ready'
+            if ok and length and fault == 'stall':
+                print('fault stall', flush=True)
+                ok = False
+                fault = None
+            if ok and length and fault == 'disconnect' and acknowledged:
+                print(f'fault disconnect after {acknowledged} before {length}', flush=True)
+                sock.shutdown(socket.SHUT_RDWR)
+                return True
             if ok:
                 out.write(data[10:])
                 out.flush()
             print('bulk', length, 'ok' if ok else 'stall', flush=True)
             send(101, ident, struct.pack('<BBHIH', ep, 0 if ok else 4, low if ok else 0,
                                         sid, high if ok else 0))
+            if ok:
+                acknowledged += length
         elif kind != 21:
             print('other', kind, flush=True)
+
+
+def capture_connection(path, capture, state, fault=None):
+    with socket.socket(socket.AF_UNIX) as conn, open(capture, 'xb') as output:
+        conn.connect(path)
+        try:
+            return serve(conn, output, state, fault)
+        except (EOFError, ConnectionResetError, BrokenPipeError):
+            return False
 
 
 if __name__ == '__main__':
@@ -111,15 +135,19 @@ if __name__ == '__main__':
     parser.add_argument('capture')
     parser.add_argument('--state', type=Path, default=Path('printer.state'))
     parser.add_argument('--device-id', type=Path, help='IEEE 1284 text to advertise')
+    parser.add_argument('--fault', choices=('paper', 'stall', 'disconnect'))
+    parser.add_argument('--recovery-capture', type=Path,
+                        help='new capture after the deliberate mid-transfer disconnect')
     args = parser.parse_args()
+    if bool(args.recovery_capture) != (args.fault == 'disconnect'):
+        parser.error('--recovery-capture is required only with --fault disconnect')
     if args.device_id:
         identity = args.device_id.read_bytes().strip()
         if not 1 <= len(identity) <= 1022:
             parser.error('device ID must contain 1 to 1022 bytes')
         ID_RESPONSE = struct.pack('>H', len(identity) + 2) + identity
-    with socket.socket(socket.AF_UNIX) as conn, open(args.capture, 'xb') as output:
-        conn.connect(args.socket)
-        try:
-            serve(conn, output, args.state)
-        except (EOFError, ConnectionResetError, BrokenPipeError):
-            pass
+    disconnected = capture_connection(args.socket, args.capture, args.state, args.fault)
+    if args.fault == 'disconnect':
+        if not disconnected:
+            parser.exit(1, 'printer disconnected before the injected transfer fault\n')
+        capture_connection(args.socket, args.recovery_capture, args.state)

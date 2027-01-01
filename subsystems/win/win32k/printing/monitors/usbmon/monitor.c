@@ -152,6 +152,9 @@ UsbBulkWrite(HANDLE Handle, PBYTE Data, DWORD Length, PDWORD Written)
             Port->WriteError = GetLastError();
             if (!Port->WriteError)
                 Port->WriteError = ERROR_WRITE_FAULT;
+            /* Clear a halted pipe for the next job while retaining this failure. */
+            if (Port->WriteError == ERROR_GEN_FAILURE)
+                WinUsb_ResetPipe(Port->Device.Usb, Port->Device.Pipe);
             return Fail(Port->WriteError);
         }
         if (!Count || Count > Size)
