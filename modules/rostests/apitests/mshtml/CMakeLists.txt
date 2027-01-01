@@ -21,6 +21,7 @@ list(APPEND SOURCE
     NestedScriptTurn.c
     ListenerMethods.c
     PageResources.c
+    PageStructure.c
     ScriptTypes.c
     ScriptTimeLimit.c
     WindowMembers.c
@@ -31,6 +32,7 @@ list(APPEND SOURCE
     DocumentHandlers.c
     DocumentIndirectEval.c
     DocumentMembers.c
+    DocumentModeRules.c
     DocumentModeLiteral.c
     DocumentOle.c
     DocumentPartialLoad.c

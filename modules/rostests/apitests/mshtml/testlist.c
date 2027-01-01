@@ -26,6 +26,7 @@ extern void func_InterfaceCounts(void);
 extern void func_NestedScriptTurn(void);
 extern void func_ListenerMethods(void);
 extern void func_PageResources(void);
+extern void func_PageStructure(void);
 extern void func_ScriptTypes(void);
 extern void func_ScriptTimeLimit(void);
 extern void func_WindowMembers(void);
@@ -45,6 +46,7 @@ extern void func_DocumentOleObject(void);
 extern void func_DocumentRefresh(void);
 extern void func_DocumentSave(void);
 extern void func_DocumentView(void);
+extern void func_DocumentModeRules(void);
 extern void func_DocumentModeLiteral(void);
 extern void func_DocumentPartialLoad(void);
 extern void func_FieldCover(void);
@@ -134,6 +136,7 @@ const struct test winetest_testlist[] =
     { "NestedScriptTurn", func_NestedScriptTurn },
     { "ListenerMethods", func_ListenerMethods },
     { "PageResources", func_PageResources },
+    { "PageStructure", func_PageStructure },
     { "ScriptTypes", func_ScriptTypes },
     { "ScriptTimeLimit", func_ScriptTimeLimit },
     { "WindowMembers", func_WindowMembers },
@@ -153,6 +156,7 @@ const struct test winetest_testlist[] =
     { "DocumentRefresh", func_DocumentRefresh },
     { "DocumentSave", func_DocumentSave },
     { "DocumentView", func_DocumentView },
+    { "DocumentModeRules", func_DocumentModeRules },
     { "DocumentModeLiteral", func_DocumentModeLiteral },
     { "DocumentPartialLoad", func_DocumentPartialLoad },
     { "FieldCover", func_FieldCover },

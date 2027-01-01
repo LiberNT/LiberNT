@@ -54,11 +54,26 @@ static const char ComputeSource[] =
     "    o.Store(id.x * 4, a + (uint)(g + w.x));\n"
     "}\n";
 
-static const struct
+static const char ArraySource[] =
+    "RWByteAddressBuffer o : register(u0);\n"
+    "ByteAddressBuffer s : register(t0);\n"
+    "Texture2D ta[8] : register(t4);\n"
+    "cbuffer c : register(b0) { uint k; };\n"
+    "[numthreads(16, 1, 1)]\n"
+    "void main(uint3 id : SV_DispatchThreadID)\n"
+    "{\n"
+    "    uint a = id.x; uint r[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };\n"
+    "    ATTRIBUTE for (uint i = 0; i < COUNT; ++i) { BODY }\n"
+    "    o.Store(id.x * 4, a + r[1] * 3 + r[k & 7]);\n"
+    "}\n";
+
+typedef struct _LOOP_TEST
 {
     const char *Body;
     UINT Loops;
-} LoopTests[] =
+} LOOP_TEST;
+
+static const LOOP_TEST LoopTests[] =
 {
     { "a ^= a << 3;", 0 },
     { "a += k * i;", 0 },
@@ -89,6 +104,25 @@ static const struct
     { "g = cos(g);", 1 },
     { "for (uint j = 0; j < 3; ++j) a ^= a << j;", 1 },
     { "for (uint j = 0; j < 3; ++j) a += s.Load(j * 4 + i * 4);", 2 },
+};
+
+static const LOOP_TEST ArrayTests[] =
+{
+    { "r[i] += s.Load(i * 4);", 0 },
+    { "a += r[i] * s.Load(i * 4);", 0 },
+    { "switch (s.Load(i * 4)) { case 0: r[i] = 1; break; case 1: r[i + 1] = 2; break; }", 0 },
+    { "a += r[s.Load(i * 4) & 7];", 1 },
+    { "r[s.Load(i * 4) & 7] += i;", 1 },
+    { "a += r[(i + k) & 7];", 1 },
+    { "r[i] += s.Load(i * 4); a += r[s.Load(i * 4) & 7];", 1 },
+    { "if (i == 0) a += r[s.Load(i * 4) & 7]; else r[i] += s.Load(i * 4);", 1 },
+    { "if (i == 3) { a += r[s.Load(i * 4) & 7]; break; } r[i] += 1;", 1 },
+    { "switch (s.Load(i * 4)) { case 0: r[i] = 1; break; case 1: r[a & 7] = 2; break; }", 1 },
+    { "for (uint j = 0; j < 4; ++j) r[j] += s.Load(i * 4 + j * 4);", 1 },
+    { "for (uint j = 0; j < 4; ++j) r[i] += s.Load(j * 4);", 2 },
+    { "for (uint j = 0; j < k; ++j) r[i] += s.Load(j * 4);", 2 },
+    { "for (uint j = 0; j < k; ++j) r[j & 7] += s.Load(i * 4);", 2 },
+    { "a += (uint)ta[i].Load(int3(0, 0, 0)).x; a += r[s.Load(i * 4) & 7];", 0 },
 };
 
 static const char StrictSource[] =
@@ -338,22 +372,44 @@ static void ReadCode(ID3D10Blob *Code, CODE_FACTS *Facts)
     }
 }
 
-static void TestLoops(void)
+static void CountLoops(const char *Source, const LOOP_TEST *Tests, UINT Count)
 {
-    D3D_SHADER_MACRO Macros[] = { { "BODY" }, { "ATTRIBUTE", "" }, { NULL } };
+    D3D_SHADER_MACRO Macros[] = { { "BODY" }, { "ATTRIBUTE", "" }, { "COUNT", "4" }, { NULL } };
     ID3D10Blob *Code;
     CODE_FACTS Facts;
     UINT i;
 
-    for (i = 0; i < ARRAYSIZE(LoopTests); i++)
+    for (i = 0; i < Count; i++)
     {
-        Macros[0].Definition = LoopTests[i].Body;
-        Code = Compile(ComputeSource, Macros, "cs_5_0", 0);
+        Macros[0].Definition = Tests[i].Body;
+        Code = Compile(Source, Macros, "cs_5_0", 0);
         if (Code == NULL)
             continue;
         ReadCode(Code, &Facts);
-        ok(Facts.Loops == LoopTests[i].Loops, "%s: %u loops, expected %u\n",
-           LoopTests[i].Body, Facts.Loops, LoopTests[i].Loops);
+        ok(Facts.Loops == Tests[i].Loops, "%s: %u loops, expected %u\n", Tests[i].Body, Facts.Loops, Tests[i].Loops);
+        ID3D10Blob_Release(Code);
+    }
+}
+
+static void TestLoops(void)
+{
+    D3D_SHADER_MACRO Macros[] = { { "BODY" }, { "ATTRIBUTE", "" }, { "COUNT" }, { NULL } };
+    ID3D10Blob *Code;
+    CODE_FACTS Facts;
+    UINT i;
+
+    CountLoops(ComputeSource, LoopTests, ARRAYSIZE(LoopTests));
+    CountLoops(ArraySource, ArrayTests, ARRAYSIZE(ArrayTests));
+
+    Macros[0].Definition = "a += r[s.Load(i * 4) & 7];";
+    for (i = 1; i <= 2; i++)
+    {
+        Macros[2].Definition = i == 1 ? "1" : "2";
+        Code = Compile(ArraySource, Macros, "cs_5_0", 0);
+        if (Code == NULL)
+            continue;
+        ReadCode(Code, &Facts);
+        ok(Facts.Loops == i - 1, "%u iterations: %u loops\n", i, Facts.Loops);
         ID3D10Blob_Release(Code);
     }
 
@@ -590,17 +646,21 @@ static void TestResults(void)
 {
     static const struct
     {
+        const char *Source;
         const char *Body;
         UINT First, Last;
     } Tests[] =
     {
-        { "a += s.Load(i * 4);", 47, 62 },
-        { "if (a == k + i) break; a += 5;", 21, 36 },
-        { "for (uint j = 0; j < 3; ++j) a += s.Load(j * 4 + i * 4);", 223, 238 },
-        { "if (i == 2) continue; a += s.Load(i * 4);", 32, 47 },
+        { ComputeSource, "a += s.Load(i * 4);", 47, 62 },
+        { ComputeSource, "if (a == k + i) break; a += 5;", 21, 36 },
+        { ComputeSource, "for (uint j = 0; j < 3; ++j) a += s.Load(j * 4 + i * 4);", 223, 238 },
+        { ComputeSource, "if (i == 2) continue; a += s.Load(i * 4);", 32, 47 },
+        { ArraySource, "r[i] += s.Load(i * 4); a += r[s.Load(i * 4) & 7];", 67, 82 },
+        { ArraySource, "r[(s.Load(i * 4) + a) & 7] += i + 1;", 9, 21 },
+        { ArraySource, "for (uint j = 0; j < 4; ++j) r[i] += s.Load(j * 4) + r[(a + j) & 7];", 1934, 1557 },
     };
     D3D_FEATURE_LEVEL Level = D3D_FEATURE_LEVEL_11_0;
-    D3D_SHADER_MACRO Macros[] = { { "BODY" }, { "ATTRIBUTE" }, { NULL } };
+    D3D_SHADER_MACRO Macros[] = { { "BODY" }, { "ATTRIBUTE" }, { "COUNT", "4" }, { NULL } };
     ID3D11DeviceContext *Context;
     ID3D11Device *Device;
     ID3D10Blob *Code;
@@ -622,7 +682,7 @@ static void TestResults(void)
         for (j = 0; j < 2; j++)
         {
             Macros[1].Definition = j ? "[unroll]" : "";
-            Code = Compile(ComputeSource, Macros, "cs_5_0", 0);
+            Code = Compile(Tests[i].Source, Macros, "cs_5_0", 0);
             if (Code == NULL)
             {
                 Done = FALSE;

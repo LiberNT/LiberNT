@@ -56,6 +56,7 @@ typedef struct _GET_SET_CTX_CONTEXT
     KAPC Apc;
     KEVENT Event;
     KPROCESSOR_MODE Mode;
+    BOOLEAN Immediate;
     NTSTATUS Status;
     PVOID XState;
     CONTEXT Context;
