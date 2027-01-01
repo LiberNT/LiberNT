@@ -25,7 +25,12 @@ static const WCHAR s_Wide[] = { 0x3042, 0x65E5, 0xFF21, 0xAC00 };
 typedef struct
 {
     WCHAR FaceName[LF_FACESIZE];
+    WCHAR SelectedFace[LF_FACESIZE];
+    WCHAR Family[LF_FACESIZE];
     COORD Cell;
+    BOOL Installed;
+    BOOL Selected;
+    BOOL Measured[_countof(s_Ambiguous)];
     SHORT Ambiguous[_countof(s_Ambiguous)];
     INT GlyphWidth[_countof(s_Ambiguous)];
     SHORT Narrow[_countof(s_Narrow)];
@@ -51,10 +56,30 @@ GetCells(HANDLE Output, WCHAR Char)
     return Info.dwCursorPosition.Y == 0 ? Info.dwCursorPosition.X - Position.X : -1;
 }
 
+static int CALLBACK
+FoundFont(const LOGFONTW *LogFont, const TEXTMETRICW *Metrics, DWORD Type, LPARAM Param)
+{
+    *(BOOL *)Param = TRUE;
+    return 0;
+}
+
+static VOID
+GetFamily(HDC Dc, FONT_RESULT *Result)
+{
+    UINT Size = GetOutlineTextMetricsW(Dc, 0, NULL);
+    OUTLINETEXTMETRICW *Metrics = Size ? HeapAlloc(GetProcessHeap(), 0, Size) : NULL;
+
+    if (Metrics && GetOutlineTextMetricsW(Dc, Size, Metrics))
+        StringCchCopyW(Result->Family, _countof(Result->Family),
+                       (PCWSTR)((PBYTE)Metrics + (SIZE_T)Metrics->otmpFamilyName));
+    HeapFree(GetProcessHeap(), 0, Metrics);
+}
+
 static VOID
 MeasureFont(HANDLE Output, PCWSTR Font, FONT_RESULT *Result)
 {
     CONSOLE_FONT_INFOEX Info = { sizeof(Info) };
+    LOGFONTW LogFont = { .lfCharSet = DEFAULT_CHARSET };
     HFONT FontHandle;
     HDC Dc;
     UINT i;
@@ -74,12 +99,16 @@ MeasureFont(HANDLE Output, PCWSTR Font, FONT_RESULT *Result)
     Result->Cell = Info.dwFontSize;
 
     Dc = CreateCompatibleDC(NULL);
+    StringCchCopyW(LogFont.lfFaceName, _countof(LogFont.lfFaceName), Font);
+    EnumFontFamiliesExW(Dc, &LogFont, FoundFont, (LPARAM)&Result->Installed, 0);
     FontHandle = CreateFontW(Info.dwFontSize.Y, 0, 0, 0, Info.FontWeight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FIXED_PITCH, Info.FaceName);
-    SelectObject(Dc, FontHandle);
+    Result->Selected = FontHandle && SelectObject(Dc, FontHandle);
+    GetTextFaceW(Dc, _countof(Result->SelectedFace), Result->SelectedFace);
+    GetFamily(Dc, Result);
     for (i = 0; i < _countof(s_Ambiguous); i++)
     {
-        GetCharWidth32W(Dc, s_Ambiguous[i], s_Ambiguous[i], &Result->GlyphWidth[i]);
+        Result->Measured[i] = GetCharWidth32W(Dc, s_Ambiguous[i], s_Ambiguous[i], &Result->GlyphWidth[i]);
         Result->Ambiguous[i] = GetCells(Output, s_Ambiguous[i]);
     }
     for (i = 0; i < _countof(s_Narrow); i++)
@@ -170,17 +199,32 @@ RunChild(HPCON PseudoConsole, RESULTS *Results)
 static VOID
 CheckResults(const RESULTS *Results, BOOL PseudoConsole)
 {
-    UINT i, j;
+    UINT i, j, WideGlyphs = 0;
 
     for (i = 0; i < _countof(s_szFonts); i++)
     {
         const FONT_RESULT *Font = &Results->Fonts[i];
 
         winetest_push_context("%s, %s", PseudoConsole ? "pseudo console" : "window", wine_dbgstr_w(s_szFonts[i]));
-        trace("font %s, cell %dx%d\n", wine_dbgstr_w(Font->FaceName), Font->Cell.X, Font->Cell.Y);
+        trace("installed %d, console face %s, measured face %s, family %s, cell %dx%d\n", Font->Installed,
+              wine_dbgstr_w(Font->FaceName), wine_dbgstr_w(Font->SelectedFace), wine_dbgstr_w(Font->Family),
+              Font->Cell.X, Font->Cell.Y);
+        if (!PseudoConsole)
+        {
+            ok(Font->Cell.X > 0, "the console has no cell width\n");
+            ok(Font->Selected, "the font was not selected\n");
+            ok(!wcscmp(Font->SelectedFace, Font->FaceName), "another face was measured\n");
+        }
         for (j = 0; j < _countof(s_Ambiguous); j++)
         {
-            SHORT Expected = !PseudoConsole && Font->GlyphWidth[j] > Font->Cell.X ? 2 : 1;
+            BOOL WideGlyph = Font->Measured[j] && Font->GlyphWidth[j] > Font->Cell.X;
+            SHORT Expected = !PseudoConsole && WideGlyph ? 2 : 1;
+
+            if (!PseudoConsole)
+            {
+                ok(Font->Measured[j] && Font->GlyphWidth[j] > 0, "U+%04X was not measured\n", s_Ambiguous[j]);
+                WideGlyphs += WideGlyph;
+            }
             ok(Font->Ambiguous[j] == Expected, "U+%04X takes %d cells, glyph width %d\n", s_Ambiguous[j],
                Font->Ambiguous[j], Font->GlyphWidth[j]);
         }
@@ -189,6 +233,12 @@ CheckResults(const RESULTS *Results, BOOL PseudoConsole)
         for (j = 0; j < _countof(s_Wide); j++)
             ok(Font->Wide[j] == 2, "U+%04X takes %d cells\n", s_Wide[j], Font->Wide[j]);
         winetest_pop_context();
+    }
+    if (!PseudoConsole)
+    {
+        trace("%u wide glyphs\n", WideGlyphs);
+        if (!WideGlyphs)
+            skip("no installed font has wide glyphs for these characters\n");
     }
 }
 

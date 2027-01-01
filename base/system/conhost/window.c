@@ -938,11 +938,16 @@ BOOL is_wide_in_window_font( struct console *console, WCHAR ch )
     if (window->char_widths[ch] != WIDTH_UNKNOWN) return window->char_widths[ch] == WIDTH_WIDE;
 
     if (!(dc = GetDC( console->win ))) return FALSE;
-    old_font = SelectObject( dc, window->font );
-    if (GetCharWidth32W( dc, ch, ch, &width )) wide = width > console->active->font.width;
-    SelectObject( dc, old_font );
+    if ((old_font = SelectObject( dc, window->font )))
+    {
+        if (GetCharWidth32W( dc, ch, ch, &width ))
+        {
+            wide = width > console->active->font.width;
+            window->char_widths[ch] = wide ? WIDTH_WIDE : WIDTH_NARROW;
+        }
+        SelectObject( dc, old_font );
+    }
     ReleaseDC( console->win, dc );
-    window->char_widths[ch] = wide ? WIDTH_WIDE : WIDTH_NARROW;
     return wide;
 }
 #endif
