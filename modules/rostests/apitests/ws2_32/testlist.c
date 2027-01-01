@@ -70,6 +70,7 @@ extern void func_nostartup(void);
 extern void func_open_osfhandle(void);
 extern void func_pollable_event(void);
 extern void func_loopback_pingpong(void);
+extern void func_InterfaceList(void);
 extern void func_LoopbackRange(void);
 extern void func_recv(void);
 extern void func_send(void);
@@ -167,6 +168,7 @@ const struct test winetest_testlist[] =
     { "open_osfhandle", func_open_osfhandle },
     { "pollable_event", func_pollable_event },
     { "loopback_pingpong", func_loopback_pingpong },
+    { "InterfaceList", func_InterfaceList },
     { "LoopbackRange", func_LoopbackRange },
     { "recv", func_recv },
     { "send", func_send },
