@@ -1259,16 +1259,19 @@ extern "C" NTSTATUS APIENTRY DxcD3DKMTUnpinDirectFlipResources(const D3DKMT_UNPI
 }
 
 /* TODO: starting a Miracast display device; its argument structure is not public, the call fails as without a sink */
-extern "C" NTSTATUS APIENTRY DxcD3DKMTNetDispStartMiracastDisplayDevice(void *Args)
+extern "C" NTSTATUS APIENTRY DxcD3DKMTNetDispStartMiracastDisplayDevice(void *Argument1, void *Argument2)
 {
-    UNREFERENCED_PARAMETER(Args);
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
     return (NTSTATUS)0x80000008;
 }
 
 /* TODO: starting a Miracast display device; its argument structure is not public, the call fails as without a sink */
-extern "C" NTSTATUS APIENTRY DxcD3DKMTNetDispStartMiracastDisplayDevice2(void *Args)
+extern "C" NTSTATUS APIENTRY DxcD3DKMTNetDispStartMiracastDisplayDevice2(void *Argument1, void *Argument2, void *Argument3)
 {
-    UNREFERENCED_PARAMETER(Args);
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    UNREFERENCED_PARAMETER(Argument3);
     return (NTSTATUS)0x80000008;
 }
 

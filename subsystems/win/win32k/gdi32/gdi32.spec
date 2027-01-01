@@ -182,7 +182,7 @@
 @ stdcall D3DKMTNetDispGetNextChunkInfo(ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiDdDDINetDispGetNextChunkInfo
 @ stdcall D3DKMTNetDispQueryMiracastDisplayDeviceStatus(ptr ptr) win32u.NtGdiDdDDINetDispQueryMiracastDisplayDeviceStatus
 @ stdcall D3DKMTNetDispQueryMiracastDisplayDeviceSupport(ptr) win32u.NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport
-@ stdcall D3DKMTNetDispStartMiracastDisplayDevice(ptr) dxcore.#95
+@ stdcall D3DKMTNetDispStartMiracastDisplayDevice(ptr ptr) dxcore.#95
 @ stdcall D3DKMTNetDispStartMiracastDisplayDevice2(ptr ptr ptr) dxcore.#96
 @ stdcall D3DKMTNetDispStartMiracastDisplayDeviceEx(ptr) gdi32full.D3DKMTNetDispStartMiracastDisplayDeviceEx
 @ stdcall D3DKMTNetDispStopMiracastDisplayDevice(ptr ptr) win32u.NtGdiDdDDINetDispStopMiracastDisplayDevice

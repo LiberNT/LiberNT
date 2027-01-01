@@ -92,8 +92,8 @@
 92 stdcall -noname -private D3DKMTCacheHybridQueryValue(ptr) win32u.NtGdiDdDDICacheHybridQueryValue
 93 stdcall -noname -private D3DKMTNetDispGetNextChunkInfo(ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiDdDDINetDispGetNextChunkInfo
 94 stdcall -noname -private D3DKMTNetDispQueryMiracastDisplayDeviceSupport(ptr) win32u.NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport
-95 stdcall -noname -private DxcD3DKMTNetDispStartMiracastDisplayDevice(ptr)
-96 stdcall -noname -private DxcD3DKMTNetDispStartMiracastDisplayDevice2(ptr)
+95 stdcall -noname -private DxcD3DKMTNetDispStartMiracastDisplayDevice(ptr ptr)
+96 stdcall -noname -private DxcD3DKMTNetDispStartMiracastDisplayDevice2(ptr ptr ptr)
 97 stdcall -noname -private D3DKMTNetDispStartMiracastDisplayDevice(ptr) win32u.NtGdiDdDDINetDispStartMiracastDisplayDevice
 98 stdcall -noname -private D3DKMTNetDispStopMiracastDisplayDevice(ptr ptr) win32u.NtGdiDdDDINetDispStopMiracastDisplayDevice
 99 stdcall -noname -private D3DKMTNetDispQueryMiracastDisplayDeviceStatus(ptr ptr) win32u.NtGdiDdDDINetDispQueryMiracastDisplayDeviceStatus

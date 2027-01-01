@@ -137,7 +137,7 @@ static void TestEngineHelpers(void)
     Size = 1;
     ok(Find(Module, 0x7777, (INT)(ULONG_PTR)RT_VERSION, &Size) == NULL, "a missing resource was found\n");
     ok_long(Size, 0);
-    ok_int(Free(Module), TRUE);
+    ok(Free(Module), "EngFreeModule failed\n");
     SetLastError(0xbeef);
     ok(LoadEngineModule(L"C:\\missing\\missing.dll") == NULL, "a missing module was loaded\n");
     ok(GetLastError() == ERROR_MOD_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND ||
@@ -201,9 +201,38 @@ static void TestKernelThunks(void)
     }
 }
 
+static DECLSPEC_NOINLINE ULONG_PTR StackDepth(void)
+{
+    volatile CHAR Local = 0;
+
+    return (ULONG_PTR)&Local + Local;
+}
+
+/* A callee that takes off fewer arguments than the SDK library names moves the stack of a 32-bit caller */
+static void TestArgumentSizes(void)
+{
+    LONG (WINAPI *Start)(void *, void *) = EXPORT("D3DKMTNetDispStartMiracastDisplayDevice");
+    LONG (WINAPI *Start2)(void *, void *, void *) = EXPORT("D3DKMTNetDispStartMiracastDisplayDevice2");
+    static BYTE Empty[3][4096];
+    ULONG_PTR Before, After;
+
+    ok(Start && Start2, "an export is missing\n");
+    if (!Start || !Start2)
+        return;
+    Before = StackDepth();
+    Start(Empty[0], Empty[1]);
+    After = StackDepth();
+    ok(Before == After, "the stack moved by %ld bytes\n", (LONG)(Before - After));
+    Before = StackDepth();
+    Start2(Empty[0], Empty[1], Empty[2]);
+    After = StackDepth();
+    ok(Before == After, "the stack moved by %ld bytes\n", (LONG)(Before - After));
+}
+
 START_TEST(PrivateGdiExports)
 {
     TestKernelThunks();
+    TestArgumentSizes();
     TestHandles();
     TestBitmapSize();
     TestDcState();
