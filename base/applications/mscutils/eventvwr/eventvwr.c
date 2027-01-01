@@ -1865,7 +1865,9 @@ GetEventUserName(
     /* Point to the SID */
     pCurrentSid = (PSID)((LPBYTE)pelr + pelr->UserSidOffset);
 
-    if (!IsValidSid(pCurrentSid))
+    if (pelr->UserSidLength < FIELD_OFFSET(SID, SubAuthority) ||
+        !IsValidSid(pCurrentSid) ||
+        GetLengthSid(pCurrentSid) > pelr->UserSidLength)
     {
         *pLastSid = NULL;
         return FALSE;
@@ -2004,6 +2006,42 @@ FilterByString(IN PCWSTR FilterString, // This is a multi-string
     }
 
     /* We have a match */
+    return TRUE;
+}
+
+static BOOL
+IsInRecord(
+    _In_ PEVENTLOGRECORD pevlr,
+    _In_ DWORD Offset,
+    _In_ DWORD Length)
+{
+    DWORD End = pevlr->Length - sizeof(DWORD);
+
+    if (Length == 0)
+        return TRUE;
+
+    return Offset >= sizeof(EVENTLOGRECORD) && Offset <= End && Length <= End - Offset;
+}
+
+static BOOL
+HasStrings(
+    _In_ PEVENTLOGRECORD pevlr,
+    _In_ DWORD Offset,
+    _In_ DWORD Count)
+{
+    DWORD End = pevlr->Length - sizeof(DWORD);
+
+    if (Count != 0 && Offset < sizeof(EVENTLOGRECORD))
+        return FALSE;
+
+    while (Count != 0)
+    {
+        if (Offset > End || End - Offset < sizeof(WCHAR))
+            return FALSE;
+        if (*(PWCHAR)((LPBYTE)pevlr + Offset) == UNICODE_NULL)
+            Count--;
+        Offset += sizeof(WCHAR);
+    }
     return TRUE;
 }
 
@@ -2204,12 +2242,23 @@ EnumEventsThread(IN LPVOID lpParameter)
 
         pEvlrBuffer = (LPBYTE)pEvlr;
         pEvlrEnd = pEvlrBuffer + dwRead;
+        pLastSid = NULL;
 
         while (pEvlrBuffer < pEvlrEnd)
         {
             PEVENTLOGRECORD pEvlrTmp = (PEVENTLOGRECORD)pEvlrBuffer;
             PWSTR lpszUsername, lpszCategoryName;
+
+            if (dwCurrentRecord >= dwTotalRecords)
+                goto Quit;
             g_RecordPtrs[dwCurrentRecord] = NULL;
+
+            if ((SIZE_T)(pEvlrEnd - pEvlrBuffer) < sizeof(EVENTLOGRECORD) + sizeof(DWORD) ||
+                pEvlrTmp->Length < sizeof(EVENTLOGRECORD) + sizeof(DWORD) ||
+                pEvlrTmp->Length > (SIZE_T)(pEvlrEnd - pEvlrBuffer))
+            {
+                break;
+            }
 
             // ProgressBar_StepIt(hwndStatusProgress);
             uStep++;
@@ -2221,6 +2270,14 @@ EnumEventsThread(IN LPVOID lpParameter)
 
            if (WaitForSingleObject(hStopEnumEvent, 0) == WAIT_OBJECT_0)
                 goto Quit;
+
+            if (!HasStrings(pEvlrTmp, sizeof(EVENTLOGRECORD), 2) ||
+                !HasStrings(pEvlrTmp, pEvlrTmp->StringOffset, pEvlrTmp->NumStrings) ||
+                !IsInRecord(pEvlrTmp, pEvlrTmp->UserSidOffset, pEvlrTmp->UserSidLength) ||
+                !IsInRecord(pEvlrTmp, pEvlrTmp->DataOffset, pEvlrTmp->DataLength))
+            {
+                goto SkipEvent;
+            }
 
             /* Filter by event type */
             if (!FilterByType(EventLogFilter, pEvlrTmp))

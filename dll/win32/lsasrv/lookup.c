@@ -870,11 +870,21 @@ LsapSplitNames(DWORD Count,
 {
     PRPC_UNICODE_STRING DomainsBuffer = NULL;
     PRPC_UNICODE_STRING AccountsBuffer = NULL;
+    ULONG NameLength;
     ULONG DomainLength;
     ULONG AccountLength;
     ULONG i;
-    LPWSTR Ptr;
     NTSTATUS Status = STATUS_SUCCESS;
+
+    for (i = 0; i < Count; i++)
+    {
+        if (Names[i].Length % sizeof(WCHAR) != 0 ||
+            Names[i].Length > Names[i].MaximumLength ||
+            (Names[i].Length != 0 && Names[i].Buffer == NULL))
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+    }
 
     DomainsBuffer = MIDL_user_allocate(Count * sizeof(RPC_UNICODE_STRING));
     if (DomainsBuffer == NULL)
@@ -894,14 +904,20 @@ LsapSplitNames(DWORD Count,
     {
 //TRACE("Name: %wZ\n", &Names[i]);
 
-        Ptr = wcschr(Names[i].Buffer, L'\\');
-        if (Ptr == NULL)
+        NameLength = Names[i].Length / sizeof(WCHAR);
+        for (DomainLength = 0; DomainLength < NameLength; DomainLength++)
         {
-            AccountLength = Names[i].Length / sizeof(WCHAR);
+            if (Names[i].Buffer[DomainLength] == L'\\')
+                break;
+        }
+
+        if (DomainLength == NameLength)
+        {
+            AccountLength = NameLength;
 
             AccountsBuffer[i].Length = Names[i].Length;
-            AccountsBuffer[i].MaximumLength = AccountsBuffer[i].Length + sizeof(WCHAR);
-            AccountsBuffer[i].Buffer = MIDL_user_allocate(AccountsBuffer[i].MaximumLength);
+            AccountsBuffer[i].MaximumLength = min(AccountsBuffer[i].Length + sizeof(WCHAR), UNICODE_STRING_MAX_BYTES);
+            AccountsBuffer[i].Buffer = MIDL_user_allocate(AccountsBuffer[i].Length + sizeof(WCHAR));
             if (AccountsBuffer[i].Buffer == NULL)
             {
                 Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -917,8 +933,7 @@ LsapSplitNames(DWORD Count,
         }
         else
         {
-            DomainLength = (ULONG)(ULONG_PTR)(Ptr - Names[i].Buffer);
-            AccountLength = (Names[i].Length / sizeof(WCHAR)) - DomainLength - 1;
+            AccountLength = NameLength - DomainLength - 1;
 //TRACE("DomainLength: %u\n", DomainLength);
 //TRACE("AccountLength: %u\n", AccountLength);
 

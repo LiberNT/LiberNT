@@ -2811,6 +2811,24 @@ static void MSFT_ReadValue( VARIANT * pVar, int offset, TLBContext *pcx )
         V_VT(pVar) = (offset & 0x7c000000 )>> 26;
         V_I4(pVar) = offset & 0x3ffffff;
 #ifdef __LIBERNT__
+        switch (V_VT(pVar))
+        {
+        case VT_BSTR:
+        case VT_DISPATCH:
+        case VT_VARIANT:
+        case VT_UNKNOWN:
+        case VT_PTR:
+        case VT_SAFEARRAY:
+        case VT_CARRAY:
+        case VT_USERDEFINED:
+        case VT_LPSTR:
+        case VT_LPWSTR:
+            if (V_I4(pVar))
+            {
+                V_VT(pVar) = VT_EMPTY;
+                return TYPE_E_CANTLOADLIBRARY;
+            }
+        }
         return S_OK;
 #else
         return;

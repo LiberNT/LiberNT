@@ -59,8 +59,25 @@ typedef struct _LOGHANDLE
     PLOGFILE LogFile;
     ULONG CurrentRecord;
     ULONG Flags;
+    ACCESS_MASK GrantedAccess;
     WCHAR szName[1];
 } LOGHANDLE, *PLOGHANDLE;
+
+
+/* Log access rights */
+#define ELF_LOGFILE_READ    0x0001
+#define ELF_LOGFILE_WRITE   0x0002
+#define ELF_LOGFILE_CLEAR   0x0004
+
+
+/* access.c */
+NTSTATUS
+ElfCheckLogAccess(PLOGFILE LogFile,
+                  ACCESS_MASK DesiredAccess,
+                  PACCESS_MASK GrantedAccess);
+
+NTSTATUS
+ElfCheckBackupAccess(VOID);
 
 
 /* eventlog.c */

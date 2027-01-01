@@ -7068,6 +7068,23 @@ static HRESULT start_schedsvc(void)
     scm = OpenSCManagerW(NULL, NULL, 0);
     if (!scm) return SCHED_E_SERVICE_NOT_INSTALLED;
 
+#ifdef __LIBERNT__
+    service = OpenServiceW(scm, L"Schedule", SERVICE_QUERY_STATUS);
+    if (service)
+    {
+        DWORD size;
+        BOOL running = QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &size) &&
+                       status.dwCurrentState == SERVICE_RUNNING;
+
+        CloseServiceHandle(service);
+        if (running)
+        {
+            CloseServiceHandle(scm);
+            return S_OK;
+        }
+    }
+#endif
+
     service = OpenServiceW(scm, L"Schedule", SERVICE_START | SERVICE_QUERY_STATUS);
     if (service)
     {

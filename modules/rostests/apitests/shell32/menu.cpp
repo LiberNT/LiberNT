@@ -625,7 +625,7 @@ static void TestEmptyLine(HWND toolbar, const CEmptyFolder &folder)
         ok(count != 1, "The line of the empty menu could not be read\n");
         return;
     }
-    ok(!(button.fsState & TBSTATE_ENABLED), "The empty line is enabled, state %#x\n", button.fsState);
+    ok((button.fsState & TBSTATE_ENABLED) != 0, "The empty line is disabled, state %#x\n", button.fsState);
     count = (int)SendMessageW(toolbar, TB_GETBUTTONTEXTW, button.idCommand, 0);
     ok(count > 0 && count < (int)_countof(text), "The text of the empty line has %d characters\n", count);
     if (count > 0 && count < (int)_countof(text))

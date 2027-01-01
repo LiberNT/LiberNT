@@ -15,9 +15,11 @@ class CTrackShellMenu :
     public IObjectWithSite,
     public IServiceProvider
 {
-    CComPtr<IShellMenu> m_pShellMenu;
+    CComPtr<IShellMenu> m_pMenu;
     CComPtr<IUnknown> m_pSite;
     BOOL m_bTracking;
+
+    HRESULT TrackUntilClosed(IMenuPopup *pWindow, HWND hwndOwner, POINTL *ppt, RECTL *prcExclude, MP_POPUPFLAGS dwFlags);
 
 public:
     CTrackShellMenu();

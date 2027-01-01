@@ -130,6 +130,82 @@ Done:
 }
 
 static
+NTSTATUS
+NtfsCheckReplacedReadOnly(_In_ PNtfsFileRecord ReplacedFile,
+                          _In_ ULONG RenameFlags,
+                          _In_ KPROCESSOR_MODE AccessMode)
+{
+    SECURITY_SUBJECT_CONTEXT SubjectContext;
+    NtfsFileBasicInformation Basic;
+    PPRIVILEGE_SET Privileges = NULL;
+    ACCESS_MASK GrantedAccess;
+    NTSTATUS Status;
+
+    Status = NtfsFileRecordGetBasicInformation(ReplacedFile, &Basic);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (!(Basic.FileAttributes & FILE_ATTRIBUTE_READONLY))
+        return STATUS_SUCCESS;
+    if (!(RenameFlags & FILE_RENAME_IGNORE_READONLY_ATTRIBUTE))
+        return STATUS_ACCESS_DENIED;
+    if (AccessMode == KernelMode)
+        return STATUS_SUCCESS;
+
+    SeCaptureSubjectContext(&SubjectContext);
+    Status = NtfsCheckRecordAccess(ReplacedFile, &SubjectContext, FILE_WRITE_ATTRIBUTES, 0,
+                                   AccessMode, &GrantedAccess, &Privileges);
+    if (Privileges)
+        SeFreePrivileges(Privileges);
+    SeReleaseSubjectContext(&SubjectContext);
+    return Status;
+}
+
+static
+NTSTATUS
+NtfsCheckReplacedFile(_In_ PVolumeContextBlock VolCB,
+                      _In_ PFileContextBlock FileCB,
+                      _In_ PUNICODE_STRING ParentName,
+                      _In_ PNtfsFileRecord ReplacedFile,
+                      _In_ ULONG RenameFlags,
+                      _In_ BOOLEAN Link,
+                      _In_ KPROCESSOR_MODE AccessMode)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (Link || !FileCB->RestoreAccess || !(FileCB->CreateOptions & FILE_OPEN_FOR_BACKUP_INTENT))
+        Status = NtfsCheckNamespaceAccess(VolCB, ParentName, NULL, ReplacedFile, FILE_DELETE_CHILD, AccessMode);
+    if (NT_SUCCESS(Status))
+        Status = NtfsCheckReplacedReadOnly(ReplacedFile, RenameFlags, AccessMode);
+    return Status;
+}
+
+NTSTATUS
+NtfsCheckReplacedName(_In_ PVolumeContextBlock VolCB,
+                      _In_ PFileContextBlock FileCB,
+                      _In_ PUNICODE_STRING ParentName,
+                      _In_ PCUNICODE_STRING ReplacedName,
+                      _In_ ULONG RenameFlags,
+                      _In_ BOOLEAN Link,
+                      _In_ KPROCESSOR_MODE AccessMode)
+{
+    PNtfsFileRecord ReplacedFile = NULL;
+    ULONG RemainingNameLength = 0;
+    NTSTATUS Status;
+
+    ASSERT(ExIsResourceAcquiredSharedLite(&VolCB->MetadataResource));
+    Status = NtfsMasterFileTableGetFileRecordFromQueryEx(NtfsVolumeGetMft(VolCB->DiskVolume), ReplacedName->Buffer,
+                                                         ReplacedName->Length / sizeof(WCHAR), TRUE,
+                                                         &RemainingNameLength, &ReplacedFile);
+    if (NT_SUCCESS(Status) && (RemainingNameLength != 0 || !ReplacedFile))
+        Status = STATUS_OBJECT_NAME_NOT_FOUND;
+    if (NT_SUCCESS(Status))
+        Status = NtfsCheckReplacedFile(VolCB, FileCB, ParentName, ReplacedFile, RenameFlags, Link, AccessMode);
+    if (ReplacedFile)
+        NtfsFileRecordDestroy(ReplacedFile);
+    return Status;
+}
+
+static
 VOID
 NtfsTargetLeaf(_Inout_ PUNICODE_STRING Name)
 {
@@ -148,6 +224,40 @@ NtfsTargetLeaf(_Inout_ PUNICODE_STRING Name)
         --Start;
     Name->Buffer += Start;
     Name->Length = Name->MaximumLength = (End - Start) * sizeof(WCHAR);
+}
+
+static
+NTSTATUS
+NtfsSetTransactedName(_In_ PVolumeContextBlock VolCB,
+                      _In_ PFileContextBlock FileCB,
+                      _In_opt_ PFILE_OBJECT TargetFileObject,
+                      _In_opt_ PFileContextBlock TargetFileCB,
+                      _In_ PUNICODE_STRING ParentName,
+                      _In_ PCUNICODE_STRING LeafName,
+                      _In_ ACCESS_MASK AddAccess,
+                      _In_ ULONG RenameFlags,
+                      _In_ BOOLEAN Link,
+                      _In_ KPROCESSOR_MODE AccessMode)
+{
+    UNICODE_STRING LogicalParent = { 0 };
+    NTSTATUS Status;
+
+    if (!TargetFileObject)
+    {
+        Status = NtfsTxfResolveParent(FileCB, &LogicalParent);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        ParentName = &LogicalParent;
+    }
+    Status = NtfsCheckNamespaceAccess(VolCB, ParentName, TargetFileObject, NULL, AddAccess, AccessMode);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NtfsTxfRename(VolCB, FileCB, TargetFileObject ? TargetFileCB : NULL, ParentName, LeafName,
+                               RenameFlags, AccessMode, Link);
+    }
+    if (LogicalParent.Buffer)
+        ExFreePool(LogicalParent.Buffer);
+    return Status;
 }
 
 static
@@ -232,12 +342,15 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
         }
     }
 
+    if (FileCB->Txf)
+    {
+        return NtfsSetTransactedName(VolCB, FileCB, TargetFileObject, TargetFileCB, &ParentName, &LeafName, FILE_ADD_FILE,
+                                     ReplaceIfExists ? FILE_RENAME_REPLACE_IF_EXISTS : 0, TRUE, AccessMode);
+    }
     Status = NtfsCheckNamespaceAccess(VolCB, &ParentName, TargetFileObject,
                                       NULL, FILE_ADD_FILE, AccessMode);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (FileCB->Txf)
-        return NtfsTxfRename(VolCB, FileCB, TargetFileObject ? TargetFileCB : NULL, &LeafName, ReplaceIfExists, TRUE);
 
     RootParent = ParentName.Length == sizeof(WCHAR) && ParentName.Buffer[0] == L'\\';
     if ((ULONG)ParentName.Length + (RootParent ? 0 : sizeof(WCHAR)) + LeafName.Length > MAXUSHORT)
@@ -269,8 +382,7 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
             ExistingRecordNumber != NtfsFileRecordGetNumber(FileCB->FileRec) &&
             !ExistingIsDirectory)
         {
-            Status = NtfsCheckNamespaceAccess(VolCB, &ParentName, NULL,
-                                              ExistingRecord, FILE_DELETE_CHILD, AccessMode);
+            Status = NtfsCheckReplacedFile(VolCB, FileCB, &ParentName, ExistingRecord, 0, TRUE, AccessMode);
             if (!NT_SUCCESS(Status))
             {
                 NtfsFileRecordDestroy(ExistingRecord);
@@ -610,37 +722,6 @@ NtfsReportFileChange(_In_ PVolumeContextBlock VolCB,
     }
     NtfsReleaseMetadata(VolCB);
     KeLeaveCriticalRegion();
-}
-
-static
-NTSTATUS
-NtfsCheckReplacedReadOnly(_In_ PNtfsFileRecord ReplacedFile,
-                          _In_ ULONG RenameFlags,
-                          _In_ KPROCESSOR_MODE AccessMode)
-{
-    SECURITY_SUBJECT_CONTEXT SubjectContext;
-    NtfsFileBasicInformation Basic;
-    PPRIVILEGE_SET Privileges = NULL;
-    ACCESS_MASK GrantedAccess;
-    NTSTATUS Status;
-
-    Status = NtfsFileRecordGetBasicInformation(ReplacedFile, &Basic);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    if (!(Basic.FileAttributes & FILE_ATTRIBUTE_READONLY))
-        return STATUS_SUCCESS;
-    if (!(RenameFlags & FILE_RENAME_IGNORE_READONLY_ATTRIBUTE))
-        return STATUS_ACCESS_DENIED;
-    if (AccessMode == KernelMode)
-        return STATUS_SUCCESS;
-
-    SeCaptureSubjectContext(&SubjectContext);
-    Status = NtfsCheckRecordAccess(ReplacedFile, &SubjectContext, FILE_WRITE_ATTRIBUTES, 0,
-                                   AccessMode, &GrantedAccess, &Privileges);
-    if (Privileges)
-        SeFreePrivileges(Privileges);
-    SeReleaseSubjectContext(&SubjectContext);
-    return Status;
 }
 
 typedef struct _NTFS_STREAM_RENAME
@@ -1238,6 +1319,13 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
         return STATUS_ACCESS_DENIED;
     }
 
+    if (FileCB->Txf)
+    {
+        return NtfsSetTransactedName(VolCB, FileCB, TargetFileObject, TargetFileCB, &ParentName, &LeafName,
+                                     (NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY)
+                                         ? FILE_ADD_SUBDIRECTORY : FILE_ADD_FILE,
+                                     RenameFlags, FALSE, AccessMode);
+    }
     Status = NtfsCheckNamespaceAccess(VolCB, &ParentName, TargetFileObject,
                                       NULL,
                                       (NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY)
@@ -1245,8 +1333,6 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
                                       AccessMode);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (FileCB->Txf)
-        return NtfsTxfRename(VolCB, FileCB, TargetFileObject ? TargetFileCB : NULL, &LeafName, ReplaceIfExists, FALSE);
 
     RootParent = ParentName.Length == sizeof(WCHAR) && ParentName.Buffer[0] == L'\\';
     if ((ULONG)ParentName.Length + (RootParent ? 0 : sizeof(WCHAR)) + LeafName.Length > MAXUSHORT)
@@ -1331,11 +1417,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
             ExistingRecordNumber != NtfsFileRecordGetNumber(FileCB->FileRec) &&
             (!ExistingIsDirectory || (IsDirectory && (RenameFlags & FILE_RENAME_POSIX_SEMANTICS))))
         {
-            Status = FileCB->RestoreAccess && (FileCB->CreateOptions & FILE_OPEN_FOR_BACKUP_INTENT)
-                ? STATUS_SUCCESS
-                : NtfsCheckNamespaceAccess(VolCB, &ParentName, NULL, ExistingRecord, FILE_DELETE_CHILD, AccessMode);
-            if (NT_SUCCESS(Status))
-                Status = NtfsCheckReplacedReadOnly(ExistingRecord, RenameFlags, AccessMode);
+            Status = NtfsCheckReplacedFile(VolCB, FileCB, &ParentName, ExistingRecord, RenameFlags, FALSE, AccessMode);
             if (!NT_SUCCESS(Status))
             {
                 NtfsFileRecordDestroy(ExistingRecord);

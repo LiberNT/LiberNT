@@ -174,17 +174,42 @@ static const IEnumBackgroundCopyJobsVtbl EnumBackgroundCopyJobsVtbl =
     EnumBackgroundCopyJobs_GetCount
 };
 
+#ifdef __LIBERNT__
+HRESULT enum_copy_job_create(BackgroundCopyManagerImpl *qmgr, DWORD flags, IEnumBackgroundCopyJobs **enumjob)
+#else
 HRESULT enum_copy_job_create(BackgroundCopyManagerImpl *qmgr, IEnumBackgroundCopyJobs **enumjob)
+#endif
 {
     EnumBackgroundCopyJobsImpl *This;
     BackgroundCopyJobImpl *job;
     ULONG i;
+#ifdef __LIBERNT__
+    HANDLE caller;
+    HRESULT hr;
+#endif
 
     TRACE("%p, %p)\n", qmgr, enumjob);
 
+#ifdef __LIBERNT__
+    if (FAILED(hr = get_caller_token(&caller)))
+        return hr;
+    if ((flags & BG_JOB_ENUM_ALL_USERS) && !is_administrator(caller))
+    {
+        CloseHandle(caller);
+        return E_ACCESSDENIED;
+    }
+#endif
+
     This = malloc(sizeof(*This));
     if (!This)
+#ifdef __LIBERNT__
+    {
+        CloseHandle(caller);
         return E_OUTOFMEMORY;
+    }
+#else
+        return E_OUTOFMEMORY;
+#endif
     This->IEnumBackgroundCopyJobs_iface.lpVtbl = &EnumBackgroundCopyJobsVtbl;
     This->ref = 1;
 
@@ -201,6 +226,9 @@ HRESULT enum_copy_job_create(BackgroundCopyManagerImpl *qmgr, IEnumBackgroundCop
         {
             LeaveCriticalSection(&qmgr->cs);
             free(This);
+#ifdef __LIBERNT__
+            CloseHandle(caller);
+#endif
             return E_OUTOFMEMORY;
         }
     }
@@ -210,10 +238,20 @@ HRESULT enum_copy_job_create(BackgroundCopyManagerImpl *qmgr, IEnumBackgroundCop
     i = 0;
     LIST_FOR_EACH_ENTRY(job, &qmgr->jobs, BackgroundCopyJobImpl, entryFromQmgr)
     {
+#ifdef __LIBERNT__
+        if (!can_read_job(job, caller) || (!(flags & BG_JOB_ENUM_ALL_USERS) && !is_job_owner(job, caller)))
+            continue;
+#endif
         IBackgroundCopyJob4_AddRef(&job->IBackgroundCopyJob4_iface);
         This->jobs[i++] = &job->IBackgroundCopyJob4_iface;
     }
+#ifdef __LIBERNT__
+    This->numJobs = i;
+#endif
     LeaveCriticalSection(&qmgr->cs);
+#ifdef __LIBERNT__
+    CloseHandle(caller);
+#endif
 
     *enumjob = &This->IEnumBackgroundCopyJobs_iface;
     return S_OK;
