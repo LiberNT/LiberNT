@@ -7,6 +7,7 @@
 
 #include "settings.h"
 #include <algorithm>
+#include <libernt/inputlayout.h>
 #include <msctf.h>
 
 #define USER_PROFILE_KEY L"Control Panel\\International\\User Profile"
@@ -236,6 +237,8 @@ EnabledLanguages()
         size_t index;
 
         if (items[i].dwFlags & LOT_DISABLED)
+            continue;
+        if (items[i].dwProfileType != LOTP_INPUTPROCESSOR && !IsLayoutShownToUser(HKEY_CURRENT_USER, items[i].szId))
             continue;
         entry.Id = items[i].szId;
         entry.Language = items[i].langid;

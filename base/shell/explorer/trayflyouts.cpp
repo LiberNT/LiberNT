@@ -13409,7 +13409,8 @@ public:
                 cRaw = _countof(rawItems);
             for (UINT i = 0; i < cRaw; i++)
             {
-                if (!(rawItems[i].dwFlags & 2))
+                if (!(rawItems[i].dwFlags & 2) &&
+                    (rawItems[i].dwProfileType != 2 || IsLayoutShownToUser(HKEY_CURRENT_USER, rawItems[i].szId)))
                     items[nItems++] = rawItems[i];
             }
         }

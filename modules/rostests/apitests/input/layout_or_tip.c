@@ -554,6 +554,54 @@ static void TestSubstitutesAndUserReg(void)
     }
 }
 
+static void SetPreload(LPCWSTR pszFirst, LPCWSTR pszSecond, LPCWSTR pszSecondPhysical)
+{
+    HKEY hKey;
+
+    RegDeleteTreeW(HKEY_CURRENT_USER, s_szPreload);
+    RegDeleteTreeW(HKEY_CURRENT_USER, s_szSubstitutes);
+    RegCreateKeyExW(HKEY_CURRENT_USER, s_szPreload, 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL);
+    if (pszFirst)
+        RegSetValueExW(hKey, L"1", 0, REG_SZ, (const BYTE *)pszFirst, 9 * sizeof(WCHAR));
+    if (pszSecond)
+        RegSetValueExW(hKey, L"2", 0, REG_SZ, (const BYTE *)pszSecond, 9 * sizeof(WCHAR));
+    RegCloseKey(hKey);
+    if (!pszSecondPhysical)
+        return;
+    RegCreateKeyExW(HKEY_CURRENT_USER, s_szSubstitutes, 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL);
+    RegSetValueExW(hKey, pszSecond, 0, REG_SZ, (const BYTE *)pszSecondPhysical, 9 * sizeof(WCHAR));
+    RegCloseKey(hKey);
+}
+
+static void TestEnumFollowsPreload(void)
+{
+    SetState(L"en-US", L"0409:00000409", L"00000409");
+    SetPreload(L"00000409", L"00000407", NULL);
+    check_str(GetEnum, "0407:00000407/2/0|0409:00000409/2/1");
+    SetPreload(L"00000407", NULL, NULL);
+    check_str(GetEnum, "0407:00000407/2/1");
+    SetPreload(NULL, NULL, NULL);
+    check_str(GetEnum, "");
+    SetPreload(L"00000409", L"d0010409", L"00010409");
+    check_str(GetEnum, "0409:00000409/2/1|0409:00010409/2/0");
+    SetPreload(L"00000409", L"00000407", L"00000409");
+    check_str(GetEnum, "0407:00000409/2/0|0409:00000409/2/1");
+    SetPreload(L"00000409", L"0000abcd", NULL);
+    check_str(GetEnum, "0409:00000409/2/1");
+    SetPreload(L"00000409", L"00000409", NULL);
+    check_str(GetEnum, "0409:00000409/2/1");
+
+    SetState(L"en-US", L"0409:00010409", L"00000409");
+    check_str(GetEnum, "0409:00000409/2/1");
+
+    RegDeleteTreeW(HKEY_CURRENT_USER, s_szUserProfile);
+    check_str(GetEnum, "0409:00000409/2/1");
+    check_install(L"0407:00000407", 0, TRUE);
+    check_str(GetLanguages, "de-DE");
+    check_str(GetPreload, "00000409|00000407");
+    check_str(GetEnum, "0407:00000407/2/0|0409:00000409/2/1");
+}
+
 START_TEST(layout_or_tip)
 {
     HMODULE hInput = LoadLibraryW(L"input.dll");
@@ -665,6 +713,7 @@ START_TEST(layout_or_tip)
     ok_int(ret, FALSE);
     check_str(GetPreload, "00000407");
 
+    TestEnumFollowsPreload();
     TestMore();
     TestDefaultFlags();
     TestSubstitutesAndUserReg();

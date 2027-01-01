@@ -35,3 +35,36 @@ FindInputLayout(const HKL *Layouts, UINT Count, LANGID Language, DWORD Klid)
     }
     return Count;
 }
+
+static inline BOOL
+IsLayoutShownToUser(HKEY UserRoot, PCWSTR LayoutId)
+{
+    HKEY List, Language;
+    WCHAR Name[LOCALE_NAME_MAX_LENGTH + 1], Value[MAX_PATH];
+    DWORD Index, ValueIndex, Length;
+    BOOL LanguageListed = FALSE, Listed = FALSE;
+
+    if (RegOpenKeyExW(UserRoot, L"Control Panel\\International\\User Profile", 0, KEY_READ, &List) != ERROR_SUCCESS)
+        return TRUE;
+    for (Index = 0; !Listed; Index++)
+    {
+        Length = ARRAYSIZE(Name);
+        if (RegEnumKeyExW(List, Index, Name, &Length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        if (RegOpenKeyExW(List, Name, 0, KEY_QUERY_VALUE, &Language) != ERROR_SUCCESS)
+            continue;
+        for (ValueIndex = 0; !Listed; ValueIndex++)
+        {
+            Length = ARRAYSIZE(Value);
+            if (RegEnumValueW(Language, ValueIndex, Value, &Length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+                break;
+            if (_wcsnicmp(Value, LayoutId, 5) != 0)
+                continue;
+            LanguageListed = TRUE;
+            Listed = !_wcsicmp(Value, LayoutId);
+        }
+        RegCloseKey(Language);
+    }
+    RegCloseKey(List);
+    return Listed || !LanguageListed;
+}

@@ -950,7 +950,7 @@ RefreshMenuProfiles(BOOL *pbHasEnum OPTIONAL)
 {
     KBSWITCH_PROFILE rawProfiles[MAX_KLS];
     FN_EnumEnabledLayoutOrTip pEnum = (FN_EnumEnabledLayoutOrTip)GetInputDllProc("EnumEnabledLayoutOrTip");
-    UINT cRaw;
+    UINT cRaw, i;
 
     if (pbHasEnum)
         *pbHasEnum = (pEnum != NULL);
@@ -963,6 +963,11 @@ RefreshMenuProfiles(BOOL *pbHasEnum OPTIONAL)
     cRaw = pEnum(NULL, NULL, NULL, rawProfiles, _countof(rawProfiles));
     if (cRaw > _countof(rawProfiles))
         cRaw = _countof(rawProfiles);
+    for (i = 0; i < cRaw; ++i)
+    {
+        if (rawProfiles[i].dwProfileType != 1 && !IsLayoutShownToUser(HKEY_CURRENT_USER, rawProfiles[i].szId))
+            rawProfiles[i].dwFlags |= KBSWITCH_LOT_DISABLED;
+    }
     g_cMenuProfiles = FilterEnabledProfiles(rawProfiles, cRaw, g_MenuProfiles, _countof(g_MenuProfiles));
     return g_cMenuProfiles;
 }
