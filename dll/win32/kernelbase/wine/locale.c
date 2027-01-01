@@ -8444,7 +8444,11 @@ static WCHAR *format_number( WCHAR *end, const WCHAR *value, const WCHAR *decima
         if (len) end = prepend_str( end, thousand_sep );
     }
     if (round) *(--end) = '1';
+#ifdef __LIBERNT__
+    else if (lzero || !*end) *(--end) = '0';
+#else
     else if (lzero) *(--end) = '0';
+#endif
     return end;
 }
 
