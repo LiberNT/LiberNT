@@ -30,6 +30,7 @@ extern void func_AcceptInherits(void);
 extern void func_AddressStringErrors(void);
 extern void func_BadPointers(void);
 extern void func_ConnectMessages(void);
+extern void func_OverlappedControls(void);
 extern void func_OverlappedIoctl(void);
 extern void func_SocketOptionValues(void);
 extern void func_ProtocolOptions(void);
@@ -128,6 +129,7 @@ const struct test winetest_testlist[] =
     { "AddressStringErrors", func_AddressStringErrors },
     { "BadPointers", func_BadPointers },
     { "ConnectMessages", func_ConnectMessages },
+    { "OverlappedControls", func_OverlappedControls },
     { "OverlappedIoctl", func_OverlappedIoctl },
     { "SocketOptionValues", func_SocketOptionValues },
     { "ProtocolOptions", func_ProtocolOptions },

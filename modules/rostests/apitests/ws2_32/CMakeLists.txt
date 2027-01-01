@@ -28,6 +28,7 @@ list(APPEND SOURCE
     AddressStringErrors.c
     BadPointers.c
     ConnectMessages.c
+    OverlappedControls.c
     OverlappedIoctl.c
     SocketOptionValues.c
     ProtocolOptions.c

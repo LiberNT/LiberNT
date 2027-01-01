@@ -178,6 +178,22 @@ UnknownRequests(VOID)
 }
 
 static VOID
+EndingAtOnce(VOID)
+{
+    PTEST_SOCKET Socket = NewSocket(0);
+    ULONG Bytes = 1234;
+    ULONG_PTR Information = 5;
+
+    HOST_CHECK(Control(Socket, IOCTL_AFD_END_REQUEST, &Bytes, sizeof(Bytes), NULL, 0, &Information) == STATUS_SUCCESS);
+    HOST_CHECK(Information == 1234);
+    HOST_CHECK(Control(Socket, IOCTL_AFD_END_REQUEST, &Bytes, sizeof(Bytes) - 1, NULL, 0, &Information) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(Information == 0);
+    HOST_CHECK(Control(Socket, IOCTL_AFD_END_REQUEST, NULL, 0, NULL, 0, NULL) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(!Events(Socket));
+    CloseSocket(Socket);
+}
+
+static VOID
 LoopbackHint(VOID)
 {
     PTEST_SOCKET Socket = NewSocket(0);
@@ -401,6 +417,7 @@ TestDriver(VOID)
 {
     Creating();
     UnknownRequests();
+    EndingAtOnce();
     LoopbackHint();
     TransportHandles();
     Accepting();
