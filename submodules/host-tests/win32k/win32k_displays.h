@@ -268,7 +268,9 @@ static BOOL Seeded[DISPLAY_COUNT];
 static BOOL Chosen[DISPLAY_COUNT];
 
 BOOL EngpHasSavedDisplayAttach(PGRAPHICS_DEVICE pGraphicsDevice) { return !Seeded[pGraphicsDevice - Devices] || Chosen[pGraphicsDevice - Devices]; }
-BOOL EngpIsSavedOffDesktop(PGRAPHICS_DEVICE pGraphicsDevice) { return FALSE; }
+/* The user took the display off the desktop */
+static BOOL TakenOff[DISPLAY_COUNT];
+BOOL EngpIsSavedOffDesktop(PGRAPHICS_DEVICE pGraphicsDevice) { return TakenOff[pGraphicsDevice - Devices]; }
 /* A device that is freed leaves no primary one, and the next update of the list chooses another */
 static VOID ForgetPrimary(ULONG Index)
 {
@@ -313,7 +315,7 @@ VOID NTAPI PDEVOBJ_vRefreshModeList(PPDEVOBJ ppdev) { }
 
 static ULONG ModeDifference(ULONG Wanted, ULONG Listed) { return Wanted == 0 ? 0 : Wanted > Listed ? Wanted - Listed : Listed - Wanted; }
 
-/* As LDEVOBJ_bGetClosestMode: the size counts first, then the depth, then the refresh rate */
+/* As LDEVOBJ_bGetClosestMode: the size counts first, then the depth, then the refresh rate, the higher of two as close */
 static const DEVMODEW *ClosestMode(PGRAPHICS_DEVICE pGraphicsDevice, const DEVMODEW *Wanted)
 {
     const DEVMODEW *Best = NULL, *Mode;
@@ -325,7 +327,8 @@ static const DEVMODEW *ClosestMode(PGRAPHICS_DEVICE pGraphicsDevice, const DEVMO
         Mode = pGraphicsDevice->pDevModeList[i].pdm;
         Difference = ((ULONG64)(ModeDifference(Wanted->dmPelsWidth, Mode->dmPelsWidth) + ModeDifference(Wanted->dmPelsHeight, Mode->dmPelsHeight)) << 32) +
                      (ModeDifference(Wanted->dmBitsPerPel, Mode->dmBitsPerPel) << 16) + ModeDifference(Wanted->dmDisplayFrequency, Mode->dmDisplayFrequency);
-        if (Best == NULL || Difference <= BestDifference)
+        if (Best == NULL || Difference < BestDifference ||
+            (Difference == BestDifference && (Wanted->dmDisplayFrequency == 0 || Mode->dmDisplayFrequency >= Best->dmDisplayFrequency)))
         {
             Best = Mode;
             BestDifference = Difference;

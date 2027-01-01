@@ -3376,7 +3376,10 @@ UserEnumArrangedDisplaySettings(
         return Status;
     if (ppdev != NULL)
         PDEVOBJ_vRefreshModeList(ppdev);
-    if (EngpHasSavedDisplayAttach(pGraphicsDevice))
+    bNoSize = pdm->dmPelsWidth == 0 || pdm->dmPelsHeight == 0;
+    /* As on Windows 11, a stored place without a size counts as no settings, unless the user took the display off */
+    if (EngpHasSavedDisplayAttach(pGraphicsDevice) &&
+        (ppdev == NULL || !bNoSize || !bDefaultMode || EngpIsSavedOffDesktop(pGraphicsDevice)))
     {
         if (ppdev != NULL)
             UserFitStoredRate(pGraphicsDevice, pdm);
@@ -3390,7 +3393,6 @@ UserEnumArrangedDisplaySettings(
     else if (ppdev->pdmwDev != NULL)
     {
         /* The driver stores no size for an output that was never on. That does not turn a display off that is on */
-        bNoSize = pdm->dmPelsWidth == 0 || pdm->dmPelsHeight == 0;
         if (bNoSize && bDefaultMode && !UserDefaultDisplayMode(pGraphicsDevice, TRUE, pdm))
         {
             RtlCopyMemory(pdm, ppdev->pdmwDev, FIELD_OFFSET(DEVMODEW, dmICMMethod));
