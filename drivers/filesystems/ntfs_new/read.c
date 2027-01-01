@@ -33,7 +33,7 @@ NtfsInitializeStreamCache(_In_ PFileContextBlock FileCB,
                          FALSE,
                          &NtfsCacheManagerCallbacks,
                          FileCB);
-    CcSetFileSizes(FileObject, FileSizes);
+    (VOID)CcSetFileSizesEx(FileObject, FileSizes);
     CcSetReadAheadGranularity(FileObject, 0x40000);
     InterlockedOr((volatile LONG *)&FileObject->Flags, FO_CACHE_SUPPORTED);
 }
