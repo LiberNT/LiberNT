@@ -18,6 +18,7 @@ extern void func_ThemeChangePlates(void);
 extern void func_ThemeChangeOrder(void);
 extern void func_MirroredCaption(void);
 extern void func_CloseThemeData(void);
+extern void func_CompositedText(void);
 extern void func_ColorPreference(void);
 extern void func_CurrentThemeName(void);
 extern void func_DarkModeSubApp(void);
@@ -80,6 +81,7 @@ const struct test winetest_testlist[] =
     { "ThemeChangeOrder", func_ThemeChangeOrder },
     { "MirroredCaption", func_MirroredCaption },
     { "CloseThemeData", func_CloseThemeData },
+    { "CompositedText", func_CompositedText },
     { "ColorPreference", func_ColorPreference },
     { "CurrentThemeName", func_CurrentThemeName },
     { "DarkModeSubApp", func_DarkModeSubApp },

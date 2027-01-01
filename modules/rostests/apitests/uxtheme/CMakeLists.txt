@@ -11,6 +11,7 @@ list(APPEND SOURCE
     ClientCaptionButtons.c
     ClassList.c
     CloseThemeData.c
+    CompositedText.c
     ColorPreference.c
     CurrentThemeName.c
     DarkModeSubApp.c
