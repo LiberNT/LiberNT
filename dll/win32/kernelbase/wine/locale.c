@@ -7381,7 +7381,14 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsDBCSLeadByteEx( UINT codepage, BYTE testchar )
 BOOL WINAPI DECLSPEC_HOTPATCH IsNormalizedString( NORM_FORM form, const WCHAR *str, INT len )
 {
     BOOLEAN res;
+#ifdef __LIBERNT__
+    NTSTATUS status = RtlIsNormalizedString( form, str, len, &res );
+
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND) status = STATUS_INVALID_PARAMETER;
+    if (!set_ntstatus( status )) res = FALSE;
+#else
     if (!set_ntstatus( RtlIsNormalizedString( form, str, len, &res ))) res = FALSE;
+#endif
     return res;
 }
 
@@ -7815,6 +7822,11 @@ INT WINAPI DECLSPEC_HOTPATCH NormalizeString(NORM_FORM form, const WCHAR *src, I
     {
     case STATUS_OBJECT_NAME_NOT_FOUND:
         status = STATUS_INVALID_PARAMETER;
+#ifdef __LIBERNT__
+        /* fall through */
+    case STATUS_INVALID_PARAMETER:
+        dst_len = 0;
+#endif
         break;
     case STATUS_BUFFER_TOO_SMALL:
     case STATUS_NO_UNICODE_TRANSLATION:
