@@ -17,6 +17,7 @@ NTSYSAPI PVOID NTAPI RtlImageDirectoryEntryToData(PVOID, BOOLEAN, USHORT, PULONG
 
 #define LONG_VALUE "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
 #define LONGEST_NAME 40
+#define LOCK_TIMEOUT 120000
 
 static const PCWSTR Tables[] =
 {
@@ -80,6 +81,7 @@ static const PCWSTR Tables[] =
 };
 
 static WCHAR RunId[39], ProductCode[39], Root[MAX_PATH];
+static BOOL InstallerBusy;
 
 /* Allocation that fails in msi.dll, counted from the read of the old value of a file to its change */
 static struct
@@ -127,22 +129,45 @@ CreateRoot(void)
     return Result;
 }
 
-static UINT
-RunInstaller(PCWSTR Package, PCWSTR CommandLine)
+static HANDLE
+LockInstaller(void)
 {
-    UINT Error = ERROR_SUCCESS, i;
+    HANDLE Mutex = CreateMutexW(NULL, FALSE, L"Global\\msi_apitest_installer");
+    DWORD Result;
 
-    for (i = 0; i < 120; i++)
-    {
-        if (Package)
-            Error = MsiInstallProductW(Package, CommandLine);
-        else
-            Error = MsiConfigureProductExW(ProductCode, 0, INSTALLSTATE_ABSENT, CommandLine);
-        if (Error != ERROR_INSTALL_ALREADY_RUNNING)
-            break;
-        Sleep(500);
-    }
-    return Error;
+    ok(Mutex != NULL, "Cannot create the mutex: %lu\n", GetLastError());
+    if (!Mutex)
+        return NULL;
+    Result = WaitForSingleObject(Mutex, LOCK_TIMEOUT);
+    if (Result == WAIT_ABANDONED)
+        trace("Another run ended without releasing the mutex\n");
+    ok(Result == WAIT_OBJECT_0 || Result == WAIT_ABANDONED, "Another run holds the mutex: %lu\n", Result);
+    if (Result == WAIT_OBJECT_0 || Result == WAIT_ABANDONED)
+        return Mutex;
+    CloseHandle(Mutex);
+    return NULL;
+}
+
+static void
+UnlockInstaller(HANDLE Mutex)
+{
+    ok(ReleaseMutex(Mutex), "Cannot release the mutex: %lu\n", GetLastError());
+    CloseHandle(Mutex);
+}
+
+static BOOL
+RunInstaller(PCWSTR Package, PCWSTR CommandLine, UINT *Error)
+{
+    if (InstallerBusy)
+        return FALSE;
+    if (Package)
+        *Error = MsiInstallProductW(Package, CommandLine);
+    else
+        *Error = MsiConfigureProductExW(ProductCode, 0, INSTALLSTATE_ABSENT, CommandLine);
+    InstallerBusy = *Error == ERROR_INSTALL_ALREADY_RUNNING;
+    if (InstallerBusy)
+        ok(FALSE, "Another installation is running, cannot install or remove %ls\n", ProductCode);
+    return !InstallerBusy;
 }
 
 static BOOL
@@ -292,8 +317,10 @@ CheckText(PCSTR Step, PCWSTR Name, PCSTR Expected)
 static BOOL
 RemoveProduct(void)
 {
-    UINT Error = RunInstaller(NULL, NULL);
+    UINT Error;
 
+    if (!RunInstaller(NULL, NULL, &Error))
+        return FALSE;
     ok(Error == ERROR_SUCCESS || Error == ERROR_UNKNOWN_PRODUCT, "Cannot remove the product: %u\n", Error);
     return Error == ERROR_SUCCESS || Error == ERROR_UNKNOWN_PRODUCT;
 }
@@ -339,6 +366,7 @@ CheckMemory(PCWSTR Package, PCWSTR Name, BOOL Uninstall)
 {
     CHAR Step[100];
     UINT Error, FailAt;
+    BOOL Done;
 
     for (FailAt = 1; FailAt < 20; FailAt++)
     {
@@ -347,7 +375,8 @@ CheckMemory(PCWSTR Package, PCWSTR Name, BOOL Uninstall)
             return;
         if (Uninstall)
         {
-            Error = RunInstaller(Package, NULL);
+            if (!RunInstaller(Package, NULL, &Error))
+                return;
             ok(Error == ERROR_SUCCESS, "%s: cannot install the package: %u\n", Step, Error);
             if (Error)
                 return;
@@ -356,9 +385,11 @@ CheckMemory(PCWSTR Package, PCWSTR Name, BOOL Uninstall)
         ZeroMemory(&Memory, sizeof(Memory));
         Memory.FailAt = FailAt;
         Memory.Name = Name;
-        Error = RunInstaller(Uninstall ? NULL : Package, NULL);
+        Done = RunInstaller(Uninstall ? NULL : Package, NULL, &Error);
         Memory.Name = NULL;
         Memory.Active = FALSE;
+        if (!Done)
+            return;
         if (!Memory.Failed)
         {
             ok(Error == ERROR_SUCCESS, "%s: error %u\n", Step, Error);
@@ -386,6 +417,7 @@ TestMemory(PCWSTR Package)
 {
     HMODULE Msi = GetModuleHandleW(L"msi.dll");
     BOOL Ready;
+    UINT Error;
 
     if (!is_reactos())
     {
@@ -400,11 +432,14 @@ TestMemory(PCWSTR Package)
     ok(Ready, "Cannot watch msi.dll\n");
 
     /* LiberNT installs this row without a key and must be able to uninstall it, Windows does not install it */
-    if (Ready && Prepare("skipped"))
+    if (Ready && Prepare("skipped") && RunInstaller(Package, L"SKIPPED=1", &Error))
     {
-        ok_int(RunInstaller(Package, L"SKIPPED=1"), ERROR_SUCCESS);
-        ok_int(RunInstaller(NULL, L"SKIPPED=1"), ERROR_SUCCESS);
-        CheckText("skipped", L"key.ini", "[first]\r\nkept=1\r\n");
+        ok_int(Error, ERROR_SUCCESS);
+        if (RunInstaller(NULL, L"SKIPPED=1", &Error))
+        {
+            ok_int(Error, ERROR_SUCCESS);
+            CheckText("skipped", L"key.ini", "[first]\r\nkept=1\r\n");
+        }
     }
 
     if (Ready)
@@ -431,10 +466,13 @@ static void
 TestFiles(PCWSTR Package)
 {
     BOOL Changed;
+    UINT Error;
 
     if (!Prepare("failed"))
         return;
-    ok_int(RunInstaller(Package, L"FAIL=1"), ERROR_INSTALL_FAILURE);
+    if (!RunInstaller(Package, L"FAIL=1", &Error))
+        return;
+    ok_int(Error, ERROR_INSTALL_FAILURE);
     CheckFailedInstall("failed");
     /* Windows Installer does not put an empty value back */
     CheckText("failed", L"empty.ini", "[first]\r\nkept=1\r\n");
@@ -443,12 +481,16 @@ TestFiles(PCWSTR Package)
     if (!Prepare("no key"))
         return;
     /* A row without a key does not remove the whole section */
-    ok_int(RunInstaller(Package, L"NOKEY=1"), ERROR_INSTALL_FAILURE);
+    if (!RunInstaller(Package, L"NOKEY=1", &Error))
+        return;
+    ok_int(Error, ERROR_INSTALL_FAILURE);
     CheckText("no key", L"key.ini", "[first]\r\nkept=1\r\n");
 
     if (!Prepare("install"))
         return;
-    ok_int(RunInstaller(Package, NULL), ERROR_SUCCESS);
+    if (!RunInstaller(Package, NULL, &Error))
+        return;
+    ok_int(Error, ERROR_SUCCESS);
     CheckText("installed", L"parent\\new\\new.ini", "[first]\r\none=value\r\ntwo=value\r\n[second]\r\none=value\r\n");
     CheckText("installed", L"note.ini", "[first]\r\none=value\r\n");
     CheckText("installed", L"key.ini", "[first]\r\nkept=1\r\none=value\r\n");
@@ -461,7 +503,9 @@ TestFiles(PCWSTR Package)
     ok(Changed, "Cannot change the file: %lu\n", GetLastError());
     if (!Changed)
         return;
-    ok_int(RunInstaller(NULL, NULL), ERROR_SUCCESS);
+    if (!RunInstaller(NULL, NULL, &Error))
+        return;
+    ok_int(Error, ERROR_SUCCESS);
     CheckText("uninstalled", L"parent\\new\\new.ini", NULL);
     CheckText("uninstalled", L"note.ini", NULL);
     CheckText("uninstalled", L"old.ini", NULL);
@@ -469,8 +513,12 @@ TestFiles(PCWSTR Package)
     CheckText("uninstalled", L"section.ini", "[empty]\r\n");
     CheckText("uninstalled", L"other.ini", "[last]\r\nkept=1\r\n");
 
-    ok_int(RunInstaller(Package, NULL), ERROR_SUCCESS);
-    ok_int(RunInstaller(NULL, L"FAIL=1"), ERROR_INSTALL_FAILURE);
+    if (!RunInstaller(Package, NULL, &Error))
+        return;
+    ok_int(Error, ERROR_SUCCESS);
+    if (!RunInstaller(NULL, L"FAIL=1", &Error))
+        return;
+    ok_int(Error, ERROR_INSTALL_FAILURE);
     CheckText("uninstall failed", L"parent\\new\\new.ini", "[second]\r\none=value\r\n[first]\r\ntwo=value\r\none=value\r\n");
     CheckText("uninstall failed", L"note.ini", "[first]\r\none=value\r\n");
     CheckText("uninstall failed", L"key.ini", "[first]\r\nkept=1\r\none=value\r\n");
@@ -486,11 +534,18 @@ START_TEST(inifile)
     static const PCWSTR Folders[] = { L"parent\\new", L"parent" };
     WCHAR Package[MAX_PATH];
     INSTALLUILEVEL Level;
+    HANDLE Mutex;
     BOOL Ready;
     UINT i;
 
-    if (!CreateIdentifiers() || !CreateRoot())
+    Mutex = LockInstaller();
+    if (!Mutex)
         return;
+    if (!CreateIdentifiers() || !CreateRoot())
+    {
+        UnlockInstaller(Mutex);
+        return;
+    }
     StringCchCopyW(Package, _countof(Package), InRoot(L"package.msi"));
     Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
     Ready = CreatePackage(Package);
@@ -499,6 +554,7 @@ START_TEST(inifile)
     {
         TestFiles(Package);
         TestMemory(Package);
+        InstallerBusy = FALSE;
         RemoveProduct();
     }
 
@@ -508,4 +564,5 @@ START_TEST(inifile)
     for (i = 0; i < _countof(Folders); i++)
         RemoveDirectoryW(InRoot(Folders[i]));
     ok(RemoveDirectoryW(Root), "Cannot remove the root folder: %lu\n", GetLastError());
+    UnlockInstaller(Mutex);
 }
