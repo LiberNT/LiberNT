@@ -138,7 +138,7 @@ FetchResource(const std::wstring &Url, PSTR *Data, SIZE_T *Length)
         Type = Module.substr(Slash + 1);
         Module.resize(Slash);
     }
-    if (Module.empty() || Name.empty())
+    if (Module.empty() || Name.empty() || FAILED(UrlUnescapeW(&Module[0], nullptr, nullptr, URL_UNESCAPE_INPLACE)))
         return FALSE;
     Library = LoadLibraryExW(Module.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE);
     if (!Library)
@@ -3162,6 +3162,8 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
     }
     std::string Url = WideToUtf8(Name);
     StopLoading();
+    m_Tentative = m_BindMode == BindMode::Navigated && !IsWebAddress(Name);
+    m_KeptInfo = m_Tentative ? m_Info : DocumentInfo();
     m_Info = DocumentInfo();
     m_Info.MimeName = MimeDisplayName(L"text/html");
     m_Info.Referrer = std::move(m_NextReferrer);
@@ -3176,7 +3178,8 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
         Moniker->AddRef();
         m_CommitMoniker = Moniker;
         m_CommitUrl = Url;
-        m_State = READYSTATE_UNINITIALIZED;
+        if (!m_Tentative)
+            m_State = READYSTATE_UNINITIALIZED;
     }
     else
     {
@@ -3205,9 +3208,12 @@ Document::LoadMoniker(IMoniker *Moniker, LPBC Bind)
             m_Url = Url;
     }
     m_AddressUrl.clear();
-    SetState(READYSTATE_LOADING);
-    LockContainer(true);
-    QueueDownload(Name, true);
+    if (!m_Tentative)
+    {
+        SetState(READYSTATE_LOADING);
+        LockContainer(true);
+        QueueDownload(Name, true);
+    }
     Callback = new (std::nothrow) LoadCallback(this, Url);
     if (!Callback)
     {
@@ -3382,6 +3388,16 @@ Document::StateChanged(const std::string &State)
         SetState(READYSTATE_INTERACTIVE);
     else if (State == "complete")
         SetState(READYSTATE_COMPLETE);
+    else if ((State == "loadfires" || State == "loadfired") && m_FrameParent)
+    {
+        IFrameAddress *Parent = nullptr;
+
+        if (m_Site && SUCCEEDED(m_Site->QueryInterface(IID_IFrameAddress, (void **)&Parent)))
+        {
+            Parent->LoadFires(State == "loadfired");
+            Parent->Release();
+        }
+    }
     else if (State == "designmode")
         PostMessageW(m_Parking, WM_LNTWEB_DESIGNMODE, 0, 0);
     else if (State == "reload")
@@ -3636,6 +3652,14 @@ OriginOf(const std::string &Url)
     size_t Scheme = Url.find("://");
     size_t End;
 
+    if (!_strnicmp(Url.c_str(), "file:", 5))
+    {
+        size_t Host = Url.find_first_not_of("/\\", 5);
+
+        if (Host == std::string::npos || (Host + 1 < Url.size() && (Url[Host + 1] == ':' || Url[Host + 1] == '|')))
+            return "file:";
+        return "file://" + Url.substr(Host, Url.find_first_of("/\\?#", Host) - Host);
+    }
     if (Scheme == std::string::npos)
         return Url.substr(0, Url.find(':'));
     End = Url.find_first_of("/?#", Scheme + 3);
@@ -3879,6 +3903,17 @@ Document::External(ExternalCall &Call)
             Call.Result.Number = RegisterHost(Window);
         if (Top)
             Top->Release();
+        goto Done;
+    }
+    if (Call.Operation == ExternalOperation::ActiveX)
+    {
+        Call.Result = ScriptValue();
+        Call.Result.Type = ScriptValue::Kind::Null;
+        if (SUCCEEDED(CreateActiveX(Call.Name, &Target)))
+        {
+            Call.Result.Type = ScriptValue::Kind::Host;
+            Call.Result.Number = RegisterHost(Target);
+        }
         goto Done;
     }
     if (Call.Operation >= ExternalOperation::Plugin && Call.Operation != ExternalOperation::ClassName)
@@ -5473,6 +5508,62 @@ Document::HostSecurity(REFIID Iid, void **Object)
     return m_ServiceProvider.QueryService(SID_SInternetHostSecurityManager, Iid, Object);
 }
 
+HRESULT
+Document::CreateActiveX(const std::string &ProgId, IDispatch **Result)
+{
+    IInternetHostSecurityManager *Security = nullptr;
+    IUnknown *Created = nullptr;
+    IObjectWithSite *WithSite = nullptr;
+    IHTMLDocument2 *Node = nullptr;
+    CONFIRMSAFETY Safety = {};
+    DWORD Policy = URLPOLICY_DISALLOW, Size = 0;
+    BYTE *Custom = nullptr;
+    CLSID Clsid;
+    HRESULT hr;
+
+    assert(Result);
+    *Result = nullptr;
+    hr = CLSIDFromProgID(Utf8ToWide(ProgId).c_str(), &Clsid);
+    if (FAILED(hr))
+        return hr;
+    hr = HostSecurity(IID_IInternetHostSecurityManager, (void **)&Security);
+    if (FAILED(hr))
+        return hr;
+    hr = Security->ProcessUrlAction(URLACTION_ACTIVEX_RUN, (BYTE *)&Policy, sizeof(Policy), (BYTE *)&Clsid, sizeof(Clsid), 0, 0);
+    if (SUCCEEDED(hr) && Policy != URLPOLICY_ALLOW)
+        hr = E_ACCESSDENIED;
+    if (SUCCEEDED(hr))
+        hr = CoCreateInstance(Clsid, nullptr, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER, IID_IUnknown, (void **)&Created);
+    if (SUCCEEDED(hr))
+    {
+        Safety.clsid = Clsid;
+        Safety.pUnk = Created;
+        hr = Security->QueryCustomPolicy(ConfirmObjectSafetyPolicy, &Custom, &Size, (BYTE *)&Safety, sizeof(Safety), 0);
+    }
+    if (SUCCEEDED(hr))
+    {
+        if (!Custom || Size < sizeof(DWORD) || *(DWORD *)Custom != URLPOLICY_ALLOW)
+            hr = E_ACCESSDENIED;
+        CoTaskMemFree(Custom);
+    }
+    if (SUCCEEDED(hr) && SUCCEEDED(Created->QueryInterface(IID_IObjectWithSite, (void **)&WithSite)))
+    {
+        hr = GetNode(&Node);
+        if (SUCCEEDED(hr))
+        {
+            hr = WithSite->SetSite(Node);
+            Node->Release();
+        }
+        WithSite->Release();
+    }
+    if (SUCCEEDED(hr))
+        hr = Created->QueryInterface(IID_IDispatch, (void **)Result);
+    if (Created)
+        Created->Release();
+    Security->Release();
+    return hr;
+}
+
 STDMETHODIMP
 MarkupContainer::OwningDoc(IHTMLDocument2 **Document)
 {
@@ -5793,6 +5884,17 @@ Document::LoadFinished(LoadCallback *Callback, HRESULT Result, const std::string
 {
     if (Callback != m_Loading)
         return;
+    if (m_Tentative && m_CommitMoniker && (Result == INET_E_UNKNOWN_PROTOCOL || Result == MK_E_SYNTAX))
+    {
+        Trace("no protocol for " + Url);
+        m_Loading = nullptr;
+        Callback->Release();
+        DropNavigation();
+        m_Tentative = false;
+        m_Info = std::move(m_KeptInfo);
+        ReportUnknownProtocol(Url);
+        return;
+    }
     CommitNavigation(Callback);
     m_Loading = nullptr;
     Callback->Release();

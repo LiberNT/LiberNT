@@ -205,7 +205,7 @@ BtrfsOverwrite(
 
     BtrfsAcquireTreeExclusive(Vcb);
     Sequence = Vcb->ChangeSequence;
-    Status = BtrfsTruncate(Fcb, 0);
+    Status = BtrfsTruncate(Fcb, NULL, 0);
     Status = BtrfsFinishChange(Vcb, Status, Sequence);
     BtrfsReleaseTree(Vcb);
 
@@ -214,11 +214,10 @@ BtrfsOverwrite(
         Fcb->Header.FileSize.QuadPart = 0;
         Fcb->Header.ValidDataLength.QuadPart = 0;
         Fcb->Header.AllocationSize.QuadPart = 0;
-        Fcb->Modified = TRUE;
     }
 
     ExReleaseResourceLite(&Fcb->PagingIoResource);
-    if (NT_SUCCESS(Status) && Fcb->SectionObjectPointers.SharedCacheMap != NULL)
+    if (NT_SUCCESS(Status))
     {
         FileObject->SectionObjectPointer = &Fcb->SectionObjectPointers;
         CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);

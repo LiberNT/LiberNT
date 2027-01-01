@@ -32,6 +32,7 @@ add_idl_reg_scripts(dmime registry dmime.idl)
 set_module_type(dmime win32dll)
 target_include_directories(dmime PRIVATE ${LIBERNT_SOURCE_DIR}/dll/directx/wine/dmusic)
 target_link_libraries(dmime dxguid uuid wine wine_dll_register wine_dll_canunload)
+add_delay_importlibs(dmime msacm32)
 add_importlibs(dmime dsound ole32 user32 advapi32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET dmime DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(dmime) # CORE-5743: No CONST_VTABLE

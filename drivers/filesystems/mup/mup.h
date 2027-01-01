@@ -1,159 +1,120 @@
-#ifndef _MUP_PCH_
-#define _MUP_PCH_
+/*
+ * PROJECT:     LiberNT Multiple UNC Provider
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Providers and what the parts of the driver call of each other
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 
-#include <wdm.h>
+#ifndef _MUP_H_
+#define _MUP_H_
+
 #include <ntifs.h>
-#include <pseh/pseh2.h>
 #include <ndk/muptypes.h>
 #include <section_attribs.h>
 
-#define ROUND_UP(N, S) ((((N) + (S) - 1) / (S)) * (S))
-#define IO_METHOD_FROM_CTL_CODE(C) (C & 0x00000003)
-
 #define TAG_MUP ' puM'
 
-#define FILE_SIMPLE_RIGHTS_MASK (FILE_ALL_ACCESS & ~STANDARD_RIGHTS_REQUIRED &~ SYNCHRONIZE)
-
-#define NODE_TYPE_VCB 0x1
-#define NODE_TYPE_UNC 0x2
-#define NODE_TYPE_PFX 0x3
-#define NODE_TYPE_FCB 0x4
-#define NODE_TYPE_CCB 0x5
-#define NODE_TYPE_MIC 0x6
-#define NODE_TYPE_MQC 0x8
-
-#define NODE_STATUS_HEALTHY 0x1
-#define NODE_STATUS_CLEANUP 0x2
-
-typedef struct _MUP_VCB
+typedef enum _MUP_PROVIDER_STATE
 {
-    ULONG NodeType;
-    ULONG NodeStatus;
-    LONG NodeReferences;
-    ULONG NodeSize;
-    SHARE_ACCESS ShareAccess;
-} MUP_VCB, *PMUP_VCB;
+    MupProviderKnown,
+    MupProviderRegistering,
+    MupProviderRegistered,
+    MupProviderLeaving
+} MUP_PROVIDER_STATE;
 
-typedef struct _MUP_FCB
-{
-    ULONG NodeType;
-    ULONG NodeStatus;
-    LONG NodeReferences;
-    ULONG NodeSize;
-    PFILE_OBJECT FileObject;
-    LIST_ENTRY CcbList;
-} MUP_FCB, *PMUP_FCB;
-
-typedef struct _MUP_CCB
-{
-    ULONG NodeType;
-    ULONG NodeStatus;
-    LONG NodeReferences;
-    ULONG NodeSize;
-    PMUP_FCB Fcb;
-    LIST_ENTRY CcbListEntry;
-    PDEVICE_OBJECT DeviceObject;
-    PFILE_OBJECT FileObject;
-} MUP_CCB, *PMUP_CCB;
-
-typedef struct _MUP_MIC
-{
-    ULONG NodeType;
-    ULONG NodeStatus;
-    LONG NodeReferences;
-    ULONG NodeSize;
-    PIRP Irp;
-    NTSTATUS LastSuccess;
-    NTSTATUS LastFailed;
-    PMUP_FCB Fcb;
-} MUP_MIC, *PMUP_MIC;
-
-typedef struct _MUP_UNC
-{
-    ULONG NodeType;
-    ULONG NodeStatus;
-    LONG NodeReferences;
-    ULONG NodeSize;
-    LIST_ENTRY ProviderListEntry;
-    UNICODE_STRING DeviceName;
-    HANDLE DeviceHandle;
-    PDEVICE_OBJECT DeviceObject;
-    PFILE_OBJECT FileObject;
-    ULONG ProviderOrder;
-    ULONG ProviderFlags;        /* FSRTL_UNC_PROVIDER_FLAGS of the registration */
-    BOOLEAN MailslotsSupported;
-    BOOLEAN Registered;
-    BOOLEAN QueryPathEx;        /* registered with its device object (FsRtlRegisterUncProviderEx/Ex2): queried with
-                                   IOCTL_REDIR_QUERY_PATH_EX on DeviceObject, which MUP references; no handle */
-    BOOLEAN LinkCreated;
-} MUP_UNC, *PMUP_UNC;
-
-#define MUP_FORWARD_BUCKETS 64
-
-typedef struct _MUP_FORWARD
+typedef struct _MUP_PROVIDER
 {
     LIST_ENTRY Links;
-    PFILE_OBJECT FileObject;
+    LONG References;
+    MUP_PROVIDER_STATE State;
+    ULONG Order;
+    ULONG Flags;
+    BOOLEAN LinkCreated;
     PDEVICE_OBJECT DeviceObject;
-} MUP_FORWARD, *PMUP_FORWARD;
-
-typedef struct _MUP_PFX
-{
-    ULONG NodeType;
-    ULONG NodeStatus;
-    LONG NodeReferences;
-    ULONG NodeSize;
-    UNICODE_PREFIX_TABLE_ENTRY PrefixTableEntry;
-    UNICODE_STRING AcceptedPrefix;
-    ULONG Reserved;
-    LARGE_INTEGER ValidityTimeout;
-    PMUP_UNC UncProvider;
-    BOOLEAN ExternalAlloc;
-    BOOLEAN InTable;
-    BOOLEAN KeepExtraRef;
-    BOOLEAN Padding;
-    LIST_ENTRY PrefixListEntry;
-} MUP_PFX, *PMUP_PFX;
-
-typedef struct _MUP_MQC
-{
-    ULONG NodeType;
-    ULONG NodeStatus;
-    LONG NodeReferences;
-    ULONG NodeSize;
-    PIRP Irp;
     PFILE_OBJECT FileObject;
-    PMUP_UNC LatestProvider;
-    ERESOURCE QueryPathListLock;
-    KEVENT QueryAnswered;
-    PMUP_PFX Prefix;
-    NTSTATUS LatestStatus;
-    LIST_ENTRY QueryPathList;
-    LIST_ENTRY MQCListEntry;
-    WORK_QUEUE_ITEM CancelWork;
-    BOOLEAN CancelReferenced;   /* MupGlobalLock */
-    BOOLEAN Cancelled;          /* QueryPathListLock */
-} MUP_MQC, *PMUP_MQC;
+    UNICODE_STRING DeviceName;
+    WCHAR Buffer[ANYSIZE_ARRAY];
+} MUP_PROVIDER, *PMUP_PROVIDER;
 
-typedef struct _FORWARDED_IO_CONTEXT
+FORCEINLINE
+NTSTATUS
+MupCompleteRequest(
+    _In_ PIRP Irp,
+    _In_ NTSTATUS Status,
+    _In_ ULONG_PTR Information)
 {
-    PMUP_CCB Ccb;
-    PMUP_MIC MasterIoContext;
-    PIO_WORKITEM WorkItem;
-    PDEVICE_OBJECT DeviceObject;
-    PIRP Irp;
-} FORWARDED_IO_CONTEXT, *PFORWARDED_IO_CONTEXT;
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = Information;
+    IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    return Status;
+}
 
-typedef struct _QUERY_PATH_CONTEXT
-{
-    PMUP_MQC MasterQueryContext;
-    PMUP_UNC UncProvider;
-    PQUERY_PATH_REQUEST QueryPathRequest;
-    LIST_ENTRY QueryPathListEntry;
-    PIRP Irp;
-    BOOLEAN Cancelled;
-} QUERY_PATH_CONTEXT, *PQUERY_PATH_CONTEXT;
+/* provider.c */
 
-#include "dfs.h"
+CODE_SEG("INIT")
+VOID
+MupInitializeProviders(VOID);
 
-#endif /* _MUP_PCH_ */
+NTSTATUS
+MupRegisterProvider(
+    _In_ PDEVICE_OBJECT MupDevice,
+    _In_ PFILE_OBJECT FileObject,
+    _In_reads_bytes_(Length) PMUP_PROVIDER_REGISTRATION Message,
+    _In_ ULONG Length);
+
+VOID
+MupDeregisterProvider(
+    _In_ PMUP_PROVIDER Provider);
+
+VOID
+MupReleaseProvider(
+    _In_ PMUP_PROVIDER Provider);
+
+PMUP_PROVIDER
+MupAcquireNextProvider(
+    _In_opt_ PMUP_PROVIDER Previous);
+
+PMUP_PROVIDER
+MupAcquireMailslotProvider(VOID);
+
+PMUP_PROVIDER
+MupAcquireLinkedProvider(
+    _In_ PCUNICODE_STRING ShortName);
+
+/* forward.c */
+
+CODE_SEG("INIT")
+VOID
+MupInitializeForwarding(VOID);
+
+PMUP_PROVIDER
+MupAcquireForwardedProvider(
+    _In_ PFILE_OBJECT FileObject);
+
+NTSTATUS
+MupForwardCreate(
+    _In_ PMUP_PROVIDER Provider,
+    _In_ PIRP Irp);
+
+NTSTATUS
+MupCreateThroughLink(
+    _In_ PIRP Irp);
+
+NTSTATUS
+MupForwardRequest(
+    _In_ PIRP Irp);
+
+/* redirect.c */
+
+CODE_SEG("INIT")
+VOID
+MupInitializeRedirection(VOID);
+
+VOID
+MupInvalidatePrefixTable(VOID);
+
+NTSTATUS
+MupRedirectCreate(
+    _In_ PIRP Irp);
+
+#endif /* _MUP_H_ */

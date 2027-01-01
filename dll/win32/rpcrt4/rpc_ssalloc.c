@@ -118,6 +118,15 @@ void RPCRT4_SsThreadDetach(void)
     HeapFree(GetProcessHeap(), 0, thread);
 }
 
+/* TODO: free the environments of the other threads */
+void RPCRT4_SsProcessDetach(void)
+{
+    if (ss_tls == TLS_OUT_OF_INDEXES) return;
+    RPCRT4_SsThreadDetach();
+    TlsFree(ss_tls);
+    ss_tls = TLS_OUT_OF_INDEXES;
+}
+
 static RPC_STATUS ss_enable(BOOL from_stub)
 {
     struct ss_thread *thread = ss_get_thread(TRUE);

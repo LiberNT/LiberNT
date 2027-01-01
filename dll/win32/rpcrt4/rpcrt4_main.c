@@ -157,6 +157,10 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
         if (lpvReserved) break; /* do nothing if process is shutting down */
         RPCRT4_destroy_all_protseqs();
         RPCRT4_ServerFreeAllRegisteredAuthInfo();
+#ifdef __LIBERNT__
+        RPCRT4_SsProcessDetach();
+        RPCRT4_EeProcessDetach();
+#endif
         DeleteCriticalSection(&uuid_cs);
         DeleteCriticalSection(&threaddata_cs);
         break;

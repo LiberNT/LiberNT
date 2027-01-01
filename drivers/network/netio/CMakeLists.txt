@@ -13,11 +13,13 @@ include_directories(
 list(APPEND SOURCE
     netio.c
     nmr_stubs.c
+    wfp/context.c
     wfp/device.c
     wfp/engine.c
     wfp/flow.c
     wfp/packet.c
     wfp/state.c
+    wfp/subscribe.c
     wfp/layers.c
     fwp_ipsec.c
     iphlp.c

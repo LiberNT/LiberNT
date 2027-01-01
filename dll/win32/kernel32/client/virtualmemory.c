@@ -10,15 +10,6 @@
 #define NDEBUG
 #include <debug.h>
 
-static BOOL
-BasepStatusResult(NTSTATUS Status)
-{
-    if (NT_SUCCESS(Status))
-        return TRUE;
-    BaseSetLastNTError(Status);
-    return FALSE;
-}
-
 BOOL
 WINAPI
 AddSecureMemoryCacheCallback(PSECURE_MEMORY_CACHE_CALLBACK pfnCallBack)

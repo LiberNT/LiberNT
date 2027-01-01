@@ -1,11 +1,12 @@
 /*
- * COPYRIGHT:   See COPYING in the top level directory
- * PROJECT:     ReactOS WinSock Helper DLL for TCP/IP
- * FILE:        include/wshtcpip.h
- * PURPOSE:     WinSock Helper DLL for TCP/IP header
+ * PROJECT:     LiberNT Winsock helper for TCP/IP
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     What the helper keeps for a socket, and what its files share
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-#ifndef __WSHTCPIP_H
-#define __WSHTCPIP_H
+
+#ifndef _WSHTCPIP_H_
+#define _WSHTCPIP_H_
 
 #define WIN32_NO_STATUS
 #define _INC_WINDOWS
@@ -23,72 +24,37 @@
 #include <rtlfuncs.h>
 #include <mstcpip.h>
 
-#define EXPORT WINAPI
+#define MAX_SOCKET_OPTIONS 56
 
-#define DD_TCP_DEVICE_NAME      L"\\Device\\Tcp"
-#define DD_UDP_DEVICE_NAME      L"\\Device\\Udp"
-#define DD_RAW_IP_DEVICE_NAME   L"\\Device\\RawIp"
-#define DD_TCPV6_DEVICE_NAME    L"\\Device\\Tcp6"
-#define DD_UDPV6_DEVICE_NAME    L"\\Device\\Udp6"
+/* What the transport gets when the socket is bound */
+typedef struct _QUEUED_REQUEST QUEUED_REQUEST, *PQUEUED_REQUEST;
+struct _QUEUED_REQUEST
+{
+    TCP_REQUEST_SET_INFORMATION_EX *Info;
+    struct _QUEUED_REQUEST *Next;
+};
 
-#define TL_INSTANCE 0
-
-typedef enum _SOCKET_STATE {
-    SocketStateCreated,
-    SocketStateBound,
-    SocketStateListening,
-    SocketStateConnected
-} SOCKET_STATE, *PSOCKET_STATE;
-
-typedef struct _QUEUED_REQUEST {
-    PTCP_REQUEST_SET_INFORMATION_EX Info;
-    PVOID Next;
-} QUEUED_REQUEST, *PQUEUED_REQUEST;
-
-typedef struct _SOCKET_CONTEXT {
+typedef struct _SOCKET_CONTEXT SOCKET_CONTEXT, *PSOCKET_CONTEXT;
+struct _SOCKET_CONTEXT
+{
     INT AddressFamily;
     INT SocketType;
     INT Protocol;
-    DWORD Flags;
     DWORD AddrFileEntityType;
     DWORD AddrFileInstance;
-    SOCKET_STATE SocketState;
-    PQUEUED_REQUEST RequestQueue;
-    BOOL DontRoute;
-    BOOL KeepAlive;
-    ULONG KeepAliveTime;
-    ULONG KeepAliveInterval;
-    ULONG KeepAliveCount;
-    BOOLEAN NoDelay;
-    ULONG MulticastInterface;
-    ULONG MulticastTTL;
-    ULONG MulticastLoop;
-    ULONG UnicastInterface;
-    BOOLEAN UdpNoChecksum;
-    ULONG UdpSendMsgSize;
-    ULONG UdpRecvMaxCoalescedSize;
-    ULONG RecvInfoOptions;
-    ULONG Ttl;
-    BOOLEAN DontFragment;
-    BOOLEAN HeaderIncl;
-    BOOL V6Only;
+    BOOLEAN IsBound;
+    QUEUED_REQUEST *RequestQueue; /* For the time before that */
     HANDLE MembershipHandle;
-} SOCKET_CONTEXT, *PSOCKET_CONTEXT;
+    /* A socket for both families keeps the IP options of each apart: IPv4 first, then IPv6 */
+    ULONG Values[2][MAX_SOCKET_OPTIONS];
+    BOOLEAN FragmentRuleSet[2];
+};
 
 INT
 WSHIoctl_GetInterfaceList(
-    IN  LPVOID OutputBuffer,
-    IN  DWORD OutputBufferLength,
-    OUT LPDWORD NumberOfBytesReturned,
-    OUT LPBOOL NeedsCompletion);
+    _Out_writes_bytes_(OutputBufferLength) LPVOID OutputBuffer,
+    _In_ DWORD OutputBufferLength,
+    _Out_ LPDWORD NumberOfBytesReturned,
+    _Out_ LPBOOL NeedsCompletion);
 
-INT
-SendRequest(
-    IN PVOID Request,
-    IN DWORD RequestSize,
-    IN DWORD IOCTL,
-    IN HANDLE TdiAddressObjectHandle);
-
-#endif /* __WSHTCPIP_H */
-
-/* EOF */
+#endif /* _WSHTCPIP_H_ */

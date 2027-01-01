@@ -6,7 +6,7 @@
  */
 
 #include "drivers/filesystems/ntfs_new/write.c"
-#include "drivers/filesystems/ntfs_new/fileinfo.c"
+#include "drivers/filesystems/ntfs_new/queryinfo.c"
 #include <hostrt.h>
 
 #define OLD_BYTES 0x3000
@@ -110,10 +110,10 @@ static VOID OtherReader(VOID) { OtherResult = NtfsPersistPendingSize(&Volume, &F
 static VOID SizeQuery(VOID)
 {
     FILE_STANDARD_INFORMATION Standard = { 0 };
-    ULONG Length = sizeof(Standard);
+    NTFS_QUERY Query = { .VolCB = &Volume, .FileCB = &File, .Buffer = &Standard, .Length = sizeof(Standard) };
 
     NtfsAcquireMetadata(&Volume);
-    OtherResult = GetFileStandardInformation(&Volume, &File, &Standard, &Length);
+    OtherResult = NtfsQueryStandard(&Query);
     NtfsReleaseMetadata(&Volume);
     HOST_CHECK_MSG(Standard.EndOfFile.QuadPart == NEW_BYTES, "a query saw %llx bytes", (unsigned long long)Standard.EndOfFile.QuadPart);
     HOST_CHECK_MSG(Standard.AllocationSize.QuadPart == ALLOCATED, "a query saw %llx allocated", (unsigned long long)Standard.AllocationSize.QuadPart);
