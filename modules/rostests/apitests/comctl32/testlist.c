@@ -13,6 +13,7 @@ extern void func_ComboCloseSelect(void);
 extern void func_ControlBackground(void);
 extern void func_EditCreateNotify(void);
 extern void func_ButtonImeContext(void);
+extern void func_ButtonThemeHandle(void);
 extern void func_EditImeContext(void);
 extern void func_ImageListApi(void);
 extern void func_ImageListOverlay(void);
@@ -91,6 +92,7 @@ const struct test winetest_testlist[] =
     { "ControlBackground", func_ControlBackground },
     { "EditCreateNotify", func_EditCreateNotify },
     { "ButtonImeContext", func_ButtonImeContext },
+    { "ButtonThemeHandle", func_ButtonThemeHandle },
     { "EditImeContext", func_EditImeContext },
     { "ImageListApi", func_ImageListApi },
     { "ImageListOverlay", func_ImageListOverlay },

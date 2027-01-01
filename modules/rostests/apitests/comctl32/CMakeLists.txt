@@ -7,6 +7,7 @@ list(APPEND SOURCE
     ButtonClickPoint.c
     ButtonIdealFont.c
     ButtonImeContext.c
+    ButtonThemeHandle.c
     ClassModule.c
     ComboCloseSelect.c
     ControlBackground.c
