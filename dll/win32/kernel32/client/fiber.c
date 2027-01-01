@@ -81,6 +81,21 @@ CreateFiber(SIZE_T dwStackSize, LPFIBER_START_ROUTINE lpStartAddress, LPVOID lpP
     return CreateFiberEx(dwStackSize, 0, 0, lpStartAddress, lpParameter);
 }
 
+/* SwitchToFiber stores the registers when the thread leaves the fiber */
+static VOID
+BasepCaptureThreadState(
+    _Out_ PFIBER Fiber,
+    _In_ PTEB Teb)
+{
+    Fiber->FlsData = Teb->FlsData;
+    Fiber->ActivationContextStackPointer = Teb->ActivationContextStackPointer;
+    Fiber->GuaranteedStackBytes = Teb->GuaranteedStackBytes;
+    Fiber->DeallocationStack = Teb->DeallocationStack;
+    Fiber->StackLimit = Teb->NtTib.StackLimit;
+    Fiber->StackBase = Teb->NtTib.StackBase;
+    Fiber->ExceptionList = Teb->NtTib.ExceptionList;
+}
+
 LPVOID
 WINAPI
 ConvertThreadToFiberEx(LPVOID lpParameter, DWORD dwFlags)
@@ -95,20 +110,14 @@ ConvertThreadToFiberEx(LPVOID lpParameter, DWORD dwFlags)
         SetLastError(ERROR_ALREADY_FIBER);
         return NULL;
     }
-    Fiber = BasepAllocateFiber(lpParameter, dwFlags);
-    if (!Fiber)
-        return NULL;
 
-    /* SwitchToFiber stores everything else when the thread leaves this fiber */
-    Fiber->StackBase = Teb->NtTib.StackBase;
-    Fiber->StackLimit = Teb->NtTib.StackLimit;
-    Fiber->DeallocationStack = Teb->DeallocationStack;
-    Fiber->GuaranteedStackBytes = Teb->GuaranteedStackBytes;
-    Fiber->ExceptionList = Teb->NtTib.ExceptionList;
-    Fiber->ActivationContextStackPointer = Teb->ActivationContextStackPointer;
-    Fiber->FlsData = Teb->FlsData;
-    Teb->NtTib.FiberData = Fiber;
-    Teb->HasFiberData = TRUE;
+    Fiber = BasepAllocateFiber(lpParameter, dwFlags);
+    if (Fiber)
+    {
+        BasepCaptureThreadState(Fiber, Teb);
+        Teb->NtTib.FiberData = Fiber;
+        Teb->HasFiberData = TRUE;
+    }
     return Fiber;
 }
 

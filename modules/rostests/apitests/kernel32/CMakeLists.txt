@@ -277,6 +277,7 @@ list(APPEND SOURCE
     MapFlush.c
     StarvationBoost.c
     DeleteTimerQueueTimer.c
+    SystemTimeAdjustment.c
     SystemTimeChangeTimers.c
     TzSpecificLocalTimeEx.c
     TimeZoneKeepsTime.c

@@ -141,20 +141,6 @@ RtlpArm64RestoreCollidedFrame(_Inout_ PDISPATCHER_CONTEXT DispatcherContext, _Ou
     *EstablisherFrame = DispatcherContext->EstablisherFrame;
 }
 
-VOID
-NTAPI
-RtlGetCallersAddress(
-    _Out_ PVOID *CallersAddress,
-    _Out_ PVOID *CallersCaller)
-{
-    PVOID Callers[4];
-    ULONG Number;
-
-    Number = RtlWalkFrameChain(Callers, 4, 0);
-    *CallersAddress = (Number >= 3) ? Callers[2] : NULL;
-    *CallersCaller = (Number == 4) ? Callers[3] : NULL;
-}
-
 BOOLEAN
 NTAPI
 RtlDispatchException(

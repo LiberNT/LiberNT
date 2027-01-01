@@ -319,9 +319,61 @@ TestToken(VOID)
     NtClose(Token);
 }
 
+static
+VOID
+TestObjectType(VOID)
+{
+    static GUID Types[] = { { 0x12345678, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 } }, { 0x87654321, 1, 2, { 3, 4, 5, 6, 7, 8, 9, 10 } } };
+    NTSTATUS (NTAPI *NewObject)(PSECURITY_DESCRIPTOR, PSECURITY_DESCRIPTOR, PSECURITY_DESCRIPTOR *, GUID *, BOOLEAN, ULONG,
+                                HANDLE, PGENERIC_MAPPING) = (PVOID)Find("RtlNewSecurityObjectEx");
+    ULONG Buffer[64];
+    PACL Inherited = (PACL)Buffer, Dacl;
+    SECURITY_DESCRIPTOR Parent;
+    PSECURITY_DESCRIPTOR Result;
+    ACL_SIZE_INFORMATION Sizes;
+    BOOLEAN Present, Defaulted;
+    NTSTATUS Status;
+    HANDLE Token;
+    ULONG Index;
+
+    if (!NewObject)
+        return;
+    RtlCreateAcl(Inherited, sizeof(Buffer), ACL_REVISION_DS);
+    Status = RtlAddAccessAllowedObjectAce(Inherited, ACL_REVISION_DS, OBJECT_INHERIT_ACE, FILE_GENERIC_READ, NULL, &Types[0], &World);
+    ok(Status == STATUS_SUCCESS, "Got %lx\n", Status);
+    Status = RtlAddAccessAllowedAceEx(Inherited, ACL_REVISION_DS, OBJECT_INHERIT_ACE, FILE_ALL_ACCESS, &System);
+    ok(Status == STATUS_SUCCESS, "Got %lx\n", Status);
+    RtlCreateSecurityDescriptor(&Parent, SECURITY_DESCRIPTOR_REVISION);
+    RtlSetOwnerSecurityDescriptor(&Parent, &System, FALSE);
+    RtlSetGroupSecurityDescriptor(&Parent, &System, FALSE);
+    RtlSetDaclSecurityDescriptor(&Parent, TRUE, Inherited, FALSE);
+
+    Status = NtOpenProcessToken(NtCurrentProcess(), TOKEN_QUERY, &Token);
+    ok(Status == STATUS_SUCCESS, "Got %lx\n", Status);
+    for (Index = 0; Index < 3; Index++)
+    {
+        Result = NULL;
+        Status = NewObject(&Parent, NULL, &Result, Index ? &Types[Index - 1] : NULL, FALSE, SEF_DACL_AUTO_INHERIT, Token, &Mapping);
+        ok(Status == STATUS_SUCCESS && Result, "Type %lu: %lx\n", Index, Status);
+        if (!NT_SUCCESS(Status))
+            continue;
+        Dacl = NULL;
+        RtlGetDaclSecurityDescriptor(Result, &Present, &Dacl, &Defaulted);
+        ok(Present && Dacl, "Type %lu: no list\n", Index);
+        if (Dacl)
+        {
+            RtlQueryInformationAcl(Dacl, &Sizes, sizeof(Sizes), AclSizeInformation);
+            ok(Sizes.AceCount == (Index == 1 ? 2 : 1), "Type %lu: %lu entries\n", Index, Sizes.AceCount);
+        }
+        RtlDeleteSecurityObject(&Result);
+    }
+    NtClose(Token);
+}
+
 START_TEST(RtlSecurityObjects)
 {
     TestQuery();
     TestAceData();
     TestToken();
+    TestObjectType();
 }

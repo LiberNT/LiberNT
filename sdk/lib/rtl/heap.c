@@ -2469,15 +2469,11 @@ RtlMultipleAllocateHeap(
     _In_ ULONG Count,
     _Out_cap_(Count) _Deref_post_bytecap_(Size) PVOID *Array)
 {
-    ULONG Index;
+    ULONG Done = 0;
 
-    for (Index = 0; Index < Count; Index++)
-    {
-        Array[Index] = RtlAllocateHeap(HeapHandle, Flags, Size);
-        if (!Array[Index])
-            break;
-    }
-    return Index;
+    while (Done < Count && (Array[Done] = RtlAllocateHeap(HeapHandle, Flags, Size)) != NULL)
+        Done++;
+    return Done;
 }
 
 ULONG
@@ -2488,16 +2484,11 @@ RtlMultipleFreeHeap(
     _In_ ULONG Count,
     _In_count_(Count) PVOID *Array)
 {
-    ULONG Index;
+    ULONG Done = 0;
 
-    for (Index = 0; Index < Count; Index++)
-    {
-        if (!Array[Index])
-            continue;
-        if (!RtlFreeHeap(HeapHandle, Flags, Array[Index]))
-            break;
-    }
-    return Index;
+    while (Done < Count && (!Array[Done] || RtlFreeHeap(HeapHandle, Flags, Array[Done])))
+        Done++;
+    return Done;
 }
 
 NTSTATUS
