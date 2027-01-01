@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include "retry.h"
 
 #define IPP_TAG_OPERATION_ATTRIBUTES 0x01
 #define IPP_TAG_JOB_ATTRIBUTES 0x02
@@ -762,7 +763,10 @@ IppMonSendRequest(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
         goto Done;
     }
 
-    if (!WinHttpSetTimeouts(Request, Timeout, Timeout, Timeout, Timeout))
+    /* WinHttpSetTimeouts alone can leave the longer response-header
+     * timeout in effect when the printer accepts the upload but goes silent. */
+    if (!WinHttpSetTimeouts(Request, Timeout, Timeout, Timeout, Timeout) ||
+        !WinHttpSetOption(Request, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &Timeout, sizeof(Timeout)))
     {
         Error = GetLastError();
         goto Done;
@@ -1018,8 +1022,35 @@ IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
     Error = IppMonBuildPrintJobRequest(Address->PrinterUriA, RequestId, JobNameUtf8,
                                        &Request, &RequestLength);
     if (Error == ERROR_SUCCESS)
-        Error = IppMonExchange(Monitor, Address, Request, RequestLength, RequestId,
-                               IPPMON_JOB_TIMEOUT_MS, DocumentFile, DocumentSize, Response);
+    {
+        DWORD Attempt;
+
+        for (Attempt = 0; ; Attempt++)
+        {
+            Error = IppMonExchange(Monitor, Address, Request, RequestLength, RequestId,
+                                   IPPMON_JOB_TIMEOUT_MS, DocumentFile, DocumentSize, Response);
+            if (Error != ERROR_SUCCESS)
+            {
+                /* A transport failure leaves delivery ambiguous: the device may
+                 * have accepted the job, so automatic resubmission could print
+                 * it twice. Never retry without a definitive answer. */
+                break;
+            }
+            if (Response->StatusCode != IPP_STATUS_SERVER_ERROR_BUSY)
+                break;
+            if (Response->JobId || Attempt >= IPPMON_BUSY_RETRY_COUNT)
+                break;
+
+            /* server-error-busy is a definitive rejection: no remote job
+             * exists, so resubmitting the unmodified request cannot duplicate
+             * one. RFC 8011 appendix B.1.5.8 expects the client to try again;
+             * the retry stays bounded so a stuck printer still surfaces a
+             * visible error. The exchange rewinds the document before every
+             * attempt, so the bytes leaving the machine are identical. */
+            IppMonFreeResponse(Response);
+            Sleep(IppMonBusyDelay(Attempt, GetTickCount() ^ GetCurrentThreadId() ^ (RequestId * 2654435761u)));
+        }
+    }
 
     if (Error == ERROR_SUCCESS && Response->StatusCode < 0x0100 && !Response->JobId)
     {
