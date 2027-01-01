@@ -612,7 +612,7 @@ NtSetInformationProcess(
                 break;
             }
 
-            KeSetAffinityProcess(&Process->Pcb, (KAFFINITY)Pointer);
+            PspSetProcessAffinity(Process, (KAFFINITY)Pointer);
             ExReleaseRundownProtection(&Process->RundownProtect);
             Status = STATUS_SUCCESS;
             break;

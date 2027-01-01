@@ -41,6 +41,7 @@ host_c_test(NAME ndis.netkvm_power SOURCE t_dc21x4_power.c DEFINES TEST_NETKVM_P
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/dd/netkvm/Common ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/drivers/virtio)
 enable_language(CXX)
 host_c_test(NAME ndis.netcx_address_type SOURCE t_netcx_address_type.cpp COMPONENT netadaptercx DEFINES __nullptr=nullptr)
+host_c_test(NAME ndis.netcx_dma_transfer SOURCE t_netcx_dma_transfer.cpp COMPONENT netadaptercx DEFINES __nullptr=nullptr)
 host_c_test(NAME ndis.wificx_task_completion SOURCE t_wificx_task_completion.cpp COMPONENT wificx DEFINES __nullptr=nullptr)
 
 host_c_test(NAME ndis.terminal_return_chain SOURCE t_terminal_return.c COMPONENT ndis)

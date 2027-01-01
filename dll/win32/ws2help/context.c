@@ -1,243 +1,169 @@
 /*
- * COPYRIGHT:   See COPYING in the top level directory
- * PROJECT:     ReactOS WinSock 2 DLL
- * FILE:        dll/win32/ws2help/context.c
- * PURPOSE:     WinSock 2 DLL header
+ * PROJECT:     LiberNT Windows Sockets Helper
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The table that finds the context of a socket by its handle
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/* INCLUDES ******************************************************************/
 
 #include "precomp.h"
 
 #include <ws2help.h>
 
-/* DATA **********************************************************************/
+typedef struct _CONTEXT_BUCKET
+{
+    PWAH_HASH_TABLE Contexts;
+    /* Shared to look a context up, exclusive to change what a lookup can see */
+    SRWLOCK LookupLock;
+    /* Owned to change the bucket and to enumerate it, a callback may change the bucket it is called for */
+    CRITICAL_SECTION ChangeLock;
+} CONTEXT_BUCKET, *PCONTEXT_BUCKET;
 
-CRITICAL_SECTION WshHandleTableLock;
+typedef struct _CONTEXT_TABLE
+{
+    DWORD Mask;
+    CONTEXT_BUCKET Buckets[ANYSIZE_ARRAY];
+} CONTEXT_TABLE, *PCONTEXT_TABLE;
+
 HANDLE ghWriterEvent;
-DWORD gdwSpinCount = 0;
+DWORD gdwSpinCount;
 DWORD gHandleToIndexMask;
 
-CONST DWORD SockPrimes[] =
+static const DWORD BucketSizes[] =
 {
-    31, 61, 127, 257, 521, 1031, 2053,
-    4099, 8191, 16381, 32749, 65537, 131071, 261983,
-    -1
+    31, 61, 127, 257, 521, 1031, 2053, 4099, 8191, 16381, 32749, 65537, 131071, 261983
 };
 
-typedef volatile LONG VLONG;
-typedef VLONG *PVLONG;
-
-/* DEFINES *******************************************************************/
-
-/* Yes, we "abuse" the lower bits */
-#define WSH_SEARCH_TABLE_FROM_HANDLE(h, t) \
-    (&t->SearchTables[(((ULONG_PTR)h >> 2) & t->Mask)])
-
-#define WSH_HASH_FROM_HANDLE(h, hs) \
-    (hs->Handles[((ULONG_PTR)h % hs->Size)])
-
-#define AcquireWriteLock(t) \
-    EnterCriticalSection(&t->Lock);
-
-#define ReleaseWriteLock(t) \
-    LeaveCriticalSection(&t->Lock);
-
-/* FUNCTIONS *****************************************************************/
-
-static __inline
-VOID
-AcquireReadLock(IN PWAH_SEARCH_TABLE Table,
-                IN PVLONG *Count)
+static PCONTEXT_BUCKET
+BucketOf(PWAH_HANDLE_TABLE Table, HANDLE Handle)
 {
-    LONG OldCount;
+    PCONTEXT_TABLE Contexts = (PCONTEXT_TABLE)Table;
 
-    /* Start acquire loop */
+    return &Contexts->Buckets[((ULONG_PTR)Handle >> 2) & Contexts->Mask];
+}
+
+static PWAH_HANDLE *
+SlotOf(PWAH_HASH_TABLE Contexts, HANDLE Handle)
+{
+    return &Contexts->Handles[(ULONG_PTR)Handle % Contexts->Size];
+}
+
+static DWORD
+NextSize(DWORD Size)
+{
+    DWORD Index;
+
+    for (Index = 0; Index < ARRAYSIZE(BucketSizes); Index++)
+    {
+        if (BucketSizes[Index] > Size)
+            return BucketSizes[Index];
+    }
+
+    return Size * 2;
+}
+
+/* On return no lookup uses the context that was in the slot */
+static VOID
+SetSlot(PCONTEXT_BUCKET Bucket, PWAH_HANDLE *Slot, PWAH_HANDLE Context)
+{
+    AcquireSRWLockExclusive(&Bucket->LookupLock);
+    *Slot = Context;
+    ReleaseSRWLockExclusive(&Bucket->LookupLock);
+}
+
+static BOOL
+CopyContexts(PWAH_HASH_TABLE To, PWAH_HASH_TABLE From)
+{
+    PWAH_HANDLE *Slot;
+    DWORD Index;
+
+    for (Index = 0; Index < From->Size; Index++)
+    {
+        if (!From->Handles[Index])
+            continue;
+
+        Slot = SlotOf(To, From->Handles[Index]->Handle);
+        if (*Slot)
+            return FALSE;
+
+        *Slot = From->Handles[Index];
+    }
+
+    return TRUE;
+}
+
+/* Gives every context of the bucket and the new one a slot of its own */
+static BOOL
+GrowBucket(PCONTEXT_BUCKET Bucket, PWAH_HANDLE Context)
+{
+    PWAH_HASH_TABLE Old = Bucket->Contexts, New = NULL;
+    DWORD Size = Old ? Old->Size : 0;
+
     do
     {
-        /* Write and save count value */
-        *Count = Table->CurrentCount;
-        OldCount = **Count;
+        if (New)
+            HeapFree(GlobalHeap, 0, New);
 
-        /* Check if it's valid and try to increment it */
-        if ((OldCount > 0) && (InterlockedCompareExchange(*Count,
-                                                          OldCount + 1,
-                                                          OldCount) == OldCount))
-        {
-            /* Everything went OK */
-            break;
-        }
-    } while (TRUE);
+        Size = NextSize(Size);
+        New = HeapAlloc(GlobalHeap, HEAP_ZERO_MEMORY, FIELD_OFFSET(WSH_HASH_TABLE, Handles[Size]));
+        if (!New)
+            return FALSE;
+
+        New->Size = Size;
+        *SlotOf(New, Context->Handle) = Context;
+    } while (Old && !CopyContexts(New, Old));
+
+    AcquireSRWLockExclusive(&Bucket->LookupLock);
+    Bucket->Contexts = New;
+    ReleaseSRWLockExclusive(&Bucket->LookupLock);
+
+    if (Old)
+        HeapFree(GlobalHeap, 0, Old);
+
+    return TRUE;
 }
 
-static __inline
-VOID
-ReleaseReadLock(IN PWAH_SEARCH_TABLE Table,
-                IN PVLONG Count)
+static VOID
+DeleteTable(PCONTEXT_TABLE OldTable, DWORD Buckets)
 {
-    /* Decrement the count. If we went below 0, someone is waiting... */
-    if (InterlockedDecrement(Count) < 0)
+    while (Buckets--)
     {
-        /* We use pulse since this is a shared event */
-        PulseEvent(ghWriterEvent);
-    }
-}
+        if (OldTable->Buckets[Buckets].Contexts)
+            HeapFree(GlobalHeap, 0, OldTable->Buckets[Buckets].Contexts);
 
-VOID
-WINAPI
-DoWaitForReaders(IN PWAH_SEARCH_TABLE Table,
-                 IN PVLONG Counter)
-{
-    HANDLE EventHandle;
-
-    /* Do a context switch */
-    SwitchToThread();
-
-    /* Check if the counter is above one */
-    if (*Counter > 0)
-    {
-        /*
-         * This shouldn't happen unless priorities are messed up. Do a wait so
-         * that the threads with lower priority will get their chance now.
-         */
-        if (!ghWriterEvent)
-        {
-            /* We don't even have an event! Allocate one manually... */
-            EventHandle = CreateEvent(NULL, TRUE, FALSE, NULL);
-            if (EventHandle)
-            {
-                /* Save the event handle atomically */
-                if ((InterlockedCompareExchangePointer((PVOID*)&ghWriterEvent,
-                                                       EventHandle,
-                                                       NULL)))
-                {
-                    /* Someone beat us to it, close ours */
-                    CloseHandle(EventHandle);
-                }
-            }
-            else
-            {
-                /* Things couldn't get worse for us. Do a last-resort hack */
-                while (*Counter > 0) Sleep(10);
-            }
-        }
-
-        /*
-         * Our event is ready. Tell the others to signal us by making sure
-         * that the last counter will be -1, notifying the last thread of our
-         * request.
-         */
-        if (InterlockedDecrement(Counter) >= 0)
-        {
-            /* Keep looping */
-            do
-            {
-                /* Wait in tiny bursts, so we can catch the PulseEvent */
-                WaitForSingleObject(ghWriterEvent, 10);
-            } while (*Counter >= 0);
-        }
-    }
-}
-
-static __inline
-VOID
-TryWaitForReaders(IN PWAH_SEARCH_TABLE Table)
-{
-    PVLONG OldCount = Table->CurrentCount;
-    LONG SpinCount;
-
-    /* See which counter is being used */
-    if (OldCount == &Table->Count1)
-    {
-        /* Use counter 2 now */
-        Table->Count2 = 1;
-        Table->CurrentCount = &Table->Count2;
-    }
-    else
-    {
-        /* Use counter 1 now */
-        Table->Count1 = 1;
-        Table->CurrentCount = &Table->Count1;
+        DeleteCriticalSection(&OldTable->Buckets[Buckets].ChangeLock);
     }
 
-    /* Decrease the old count to block new readers */
-    if (InterlockedDecrement(OldCount) > 0)
-    {
-        /* On an MP machine, spin a bit first */
-        if (Table->SpinCount)
-        {
-            /* Get the spincount and loop it */
-            SpinCount = Table->SpinCount;
-            while (*OldCount > 0)
-            {
-                /* Check if the spin failed */
-                if (--SpinCount <= 0) break;
-            }
-        }
-
-        /* Check one last time if someone is still active */
-        if (*OldCount > 0)
-        {
-            /* Yep, we'll have to do a blocking (slow) wait */
-            DoWaitForReaders(Table, OldCount);
-        }
-    }
+    HeapFree(GlobalHeap, 0, OldTable);
 }
 
 DWORD
 WINAPI
 WahCreateHandleContextTable(OUT PWAH_HANDLE_TABLE *Table)
 {
-    DWORD ErrorCode;
-    PWAH_HANDLE_TABLE LocalTable;
-    DWORD i;
+    PCONTEXT_TABLE New;
+    DWORD ErrorCode, Index;
 
-    /* Enter the prolog, make sure we're initialized */
     ErrorCode = WS2HELP_PROLOG();
-    if (ErrorCode != ERROR_SUCCESS) return ErrorCode;
+    if (ErrorCode != ERROR_SUCCESS)
+        return ErrorCode;
 
-    /* Assume NULL */
-    *Table = NULL;
+    New = HeapAlloc(GlobalHeap, HEAP_ZERO_MEMORY, FIELD_OFFSET(CONTEXT_TABLE, Buckets[gHandleToIndexMask + 1]));
+    if (!New)
+        return WSA_NOT_ENOUGH_MEMORY;
 
-    /* Allocate enough tables */
-    LocalTable = HeapAlloc(GlobalHeap,
-                           0,
-                           FIELD_OFFSET(WSH_HANDLE_TABLE,
-                                        SearchTables[gHandleToIndexMask + 1]));
+    New->Mask = gHandleToIndexMask;
 
-    /* Make sure it was allocated */
-    if (!LocalTable) return WSA_NOT_ENOUGH_MEMORY;
-
-    /* Set the mask for the table */
-    LocalTable->Mask = gHandleToIndexMask;
-
-    /* Now initialize every table */
-    for (i = 0; i <= gHandleToIndexMask; i++)
+    for (Index = 0; Index <= New->Mask; Index++)
     {
-        /* No hash table yet */
-        LocalTable->SearchTables[i].HashTable = NULL;
-
-        /* Set the current count */
-        LocalTable->SearchTables[i].CurrentCount = &LocalTable->SearchTables[i].Count1;
-
-        /* Initialize the counts */
-        LocalTable->SearchTables[i].Count1 = 1;
-        LocalTable->SearchTables[i].Count2 = 0;
-
-        /* Set expanding state and spin count */
-        LocalTable->SearchTables[i].Expanding = FALSE;
-        LocalTable->SearchTables[i].SpinCount = gdwSpinCount;
-
-        /* Initialize the lock */
-        (VOID)InitializeCriticalSectionAndSpinCount(&LocalTable->
-                                                    SearchTables[i].Lock,
-                                                    gdwSpinCount);
+        InitializeSRWLock(&New->Buckets[Index].LookupLock);
+        if (!InitializeCriticalSectionAndSpinCount(&New->Buckets[Index].ChangeLock, gdwSpinCount))
+        {
+            DeleteTable(New, Index);
+            return WSA_NOT_ENOUGH_MEMORY;
+        }
     }
 
-    /* Return pointer */
-    *Table = LocalTable;
-
-    /* Return success */
+    *Table = (PWAH_HANDLE_TABLE)New;
     return ERROR_SUCCESS;
 }
 
@@ -245,359 +171,115 @@ DWORD
 WINAPI
 WahDestroyHandleContextTable(IN PWAH_HANDLE_TABLE Table)
 {
-    DWORD i;
+    PCONTEXT_TABLE Contexts = (PCONTEXT_TABLE)Table;
 
-    /* Make sure the table is valid */
-    if (!Table)
-    {
-        /* No valid table */
+    if (!Contexts)
         return ERROR_INVALID_PARAMETER;
-    }
 
-    /* Loop each search table */
-    for (i = 0; i <= Table->Mask; i++)
-    {
-        /* Check if there's a table here */
-        if (Table->SearchTables[i].HashTable)
-        {
-            /* Free it */
-            HeapFree(GlobalHeap, 0, Table->SearchTables[i].HashTable);
-        }
-
-        /* Delete the lock */
-        DeleteCriticalSection(&Table->SearchTables[i].Lock);
-    }
-
-    /* Delete the table */
-    HeapFree(GlobalHeap, 0, Table);
-
-    /* Return success */
+    DeleteTable(Contexts, Contexts->Mask + 1);
     return ERROR_SUCCESS;
 }
 
+/* Returns what the last callback returned */
 BOOL
 WINAPI
-WahEnumerateHandleContexts(IN PWAH_HANDLE_TABLE Table,
-                           IN PWAH_HANDLE_ENUMERATE_PROC Callback,
-                           IN PVOID Context)
+WahEnumerateHandleContexts(IN PWAH_HANDLE_TABLE Table, IN PWAH_HANDLE_ENUMERATE_PROC Callback, IN PVOID Context)
 {
-    DWORD i, j;
-    PWAH_SEARCH_TABLE SearchTable;
-    PWAH_HASH_TABLE HashTable;
-    PWAH_HANDLE Handle;
-    BOOL GoOn = TRUE;
+    PCONTEXT_TABLE Contexts = (PCONTEXT_TABLE)Table;
+    PCONTEXT_BUCKET Bucket;
+    PWAH_HANDLE Found;
+    DWORD Index, Slot;
+    BOOL Continue = TRUE;
 
-    /* Loop the table */
-    for (i = 0; i <= Table->Mask; i++)
+    for (Index = 0; Continue && Index <= Contexts->Mask; Index++)
     {
-        /* Get the Search table */
-        SearchTable = &Table->SearchTables[i];
+        Bucket = &Contexts->Buckets[Index];
 
-        /* Lock it */
-        AcquireWriteLock(SearchTable);
+        EnterCriticalSection(&Bucket->ChangeLock);
 
-        /* Mark us as expanding and wait for everyone */
-        SearchTable->Expanding = TRUE;
-        TryWaitForReaders(SearchTable);
-
-        /* Get the hash table */
-        HashTable = SearchTable->HashTable;
-
-        /* Make sure it exists */
-        if (HashTable)
+        for (Slot = 0; Continue && Bucket->Contexts && Slot < Bucket->Contexts->Size; Slot++)
         {
-            /* Loop every handle in it */
-            for (j = 0; j < HashTable->Size; j++)
-            {
-                /* Get this handle */
-                Handle = HashTable->Handles[j];
-                if (!Handle) continue;
-
-                /* Call the callback proc */
-                GoOn = Callback(Context, Handle);
-                if (!GoOn) break;
-            }
+            Found = Bucket->Contexts->Handles[Slot];
+            if (Found)
+                Continue = Callback(Context, Found);
         }
 
-        /* Disable the expansion bit and release the lock */
-        SearchTable->Expanding = FALSE;
-        ReleaseWriteLock(SearchTable);
-
-        /* Check again if we should leave */
-        if (!GoOn) break;
+        LeaveCriticalSection(&Bucket->ChangeLock);
     }
 
-    /* return */
-    return GoOn;
+    return Continue;
+}
+
+/* Returns the context itself, the one with the same handle that it replaces, or NULL when there is no memory */
+PWAH_HANDLE
+WINAPI
+WahInsertHandleContext(IN PWAH_HANDLE_TABLE Table, IN PWAH_HANDLE Handle)
+{
+    PCONTEXT_BUCKET Bucket = BucketOf(Table, Handle->Handle);
+    PWAH_HANDLE *Slot = NULL, Result = Handle;
+
+    EnterCriticalSection(&Bucket->ChangeLock);
+
+    if (Bucket->Contexts)
+        Slot = SlotOf(Bucket->Contexts, Handle->Handle);
+
+    if (Slot && (!*Slot || (*Slot)->Handle == Handle->Handle))
+    {
+        if (*Slot)
+            Result = *Slot;
+
+        SetSlot(Bucket, Slot, Handle);
+    }
+    else if (!GrowBucket(Bucket, Handle))
+    {
+        Result = NULL;
+    }
+
+    LeaveCriticalSection(&Bucket->ChangeLock);
+    return Result;
 }
 
 PWAH_HANDLE
 WINAPI
-WahInsertHandleContext(IN PWAH_HANDLE_TABLE Table,
-                       IN PWAH_HANDLE Handle)
+WahReferenceContextByHandle(IN PWAH_HANDLE_TABLE Table, IN HANDLE Handle)
 {
-    PWAH_HANDLE *HashHandle, OldHandle;
-    PVLONG Count;
-    PWAH_HASH_TABLE HashTable, NewHashTable;
-    DWORD HandleCount, i;
-    PWAH_SEARCH_TABLE SearchTable;
+    PCONTEXT_BUCKET Bucket = BucketOf(Table, Handle);
+    PWAH_HANDLE Context = NULL;
 
-    /* Get the current Search Table */
-    SearchTable = WSH_SEARCH_TABLE_FROM_HANDLE(Handle->Handle, Table);
+    AcquireSRWLockShared(&Bucket->LookupLock);
 
-    /* Start loop */
-    do
-    {
-        /* Get reader lock */
-        AcquireReadLock(SearchTable, &Count);
+    if (Bucket->Contexts)
+        Context = *SlotOf(Bucket->Contexts, Handle);
 
-        /* Get the hash table */
-        HashTable = SearchTable->HashTable;
-
-        /* Make sure we are not expanding, and that the table is there */
-        if (!(SearchTable->Expanding) && (HashTable))
-        {
-            /* Get the hash handle */
-            HashHandle = &WSH_HASH_FROM_HANDLE(Handle->Handle, HashTable);
-
-            /* Do the insert */
-            if (InterlockedCompareExchangePointer((PVOID*)HashHandle,
-                                                  Handle,
-                                                  NULL) == NULL)
-            {
-                /* Success, release the reader lock */
-                ReleaseReadLock(SearchTable, Count);
-
-                /* Save old handle */
-                OldHandle = Handle;
-                break;
-            }
-        }
-
-        /* Release the read lock since we're done with it now */
-        ReleaseReadLock(SearchTable, Count);
-
-        /* We need the writer lock to expand/create the table */
-        AcquireWriteLock(SearchTable);
-
-        /* Mark the table in use */
-        SearchTable->Expanding = TRUE;
-
-        /* Wait for all the readers to finish */
-        TryWaitForReaders(SearchTable);
-
-        /* Start loop */
-        do
-        {
-            /* Get the hash table again */
-            HashTable = SearchTable->HashTable;
-
-            /* Check if exists now */
-            if (HashTable)
-            {
-                /* It does! Do what we wanted to do earlier. Get the hash... */
-                HashHandle = &WSH_HASH_FROM_HANDLE(Handle->Handle, HashTable);
-
-                /* Check if it doesn't exist */
-                if (!(*HashHandle))
-                {
-                    /* Write it (no need for interlock, we have the RW lock) */
-                    OldHandle = Handle;
-                    *HashHandle = Handle;
-                    break;
-                }
-                else if ((*HashHandle)->Handle == Handle->Handle)
-                {
-                    /* Handle matches, write it (see comment above) */
-                    OldHandle = *HashHandle;
-                    *HashHandle = Handle;
-                    break;
-                }
-
-                /* No go, we need to expand the table. Remember the size now */
-                HandleCount = HashTable->Size;
-            }
-            else
-            {
-                /* Table is empty, we have to create it */
-                HandleCount = 0;
-            }
-
-ExpandTable:
-            /* Find a free prime */
-            for (i = 0; HandleCount >= SockPrimes[i]; i++);
-
-            /* Check if we found one */
-            if (SockPrimes[i] != 0xFFFFFFFF)
-            {
-                /* Use the prime */
-                HandleCount = SockPrimes[i];
-            }
-            else
-            {
-                /* No primes left. Table is quite large, so simply double it */
-                HandleCount *= 2;
-            }
-
-            /* Allocate the table */
-            NewHashTable = HeapAlloc(GlobalHeap,
-                                     0,
-                                     FIELD_OFFSET(WSH_HASH_TABLE,
-                                                  Handles[HandleCount]));
-
-            /* Hopefully we have one now */
-            if (NewHashTable)
-            {
-                /* Set its size */
-                NewHashTable->Size = HandleCount;
-
-                /* Initialize it */
-                RtlZeroMemory(NewHashTable->Handles, HandleCount * sizeof(PVOID));
-
-                /* Insert us first */
-                WSH_HASH_FROM_HANDLE(Handle->Handle, NewHashTable) = Handle;
-
-                /* Now check if our old table had entries in it */
-                if (HashTable)
-                {
-                    /* We need to move them */
-                    for (i = 0; i < HashTable->Size; i++)
-                    {
-                        /* Make sure the hash handle exists */
-                        if (HashTable->Handles[i])
-                        {
-                            /* Get it */
-                            HashHandle = &WSH_HASH_FROM_HANDLE(HashTable->
-                                                               Handles[i]->Handle,
-                                                               NewHashTable);
-
-                            /* Check if it has a value */
-                            if (!(*HashHandle))
-                            {
-                                /* It's empty, so just write the handle */
-                                *HashHandle = HashTable->Handles[i];
-                            }
-                            else
-                            {
-                                /* Not empty :/... that implies a collision */
-                                HeapFree(GlobalHeap, 0, NewHashTable);
-                                goto ExpandTable;
-                            }
-                        }
-                    }
-
-                    /* Write the new hash table */
-                    SearchTable->HashTable = NewHashTable;
-
-                    /* Wait for everyone to be done with it, then free it */
-                    TryWaitForReaders(SearchTable);
-                    HeapFree(GlobalHeap, 0, HashTable);
-                }
-                else
-                {
-                    /* It was empty, nothing to worry about */
-                    SearchTable->HashTable = NewHashTable;
-                }
-
-                /* Save the old handle */
-                OldHandle = Handle;
-            }
-            else
-            {
-                /* There was no old handle */
-                OldHandle = Handle;
-            }
-        } while (0);
-
-        /* Mark us as free, and release the write lock */
-        SearchTable->Expanding = FALSE;
-        ReleaseWriteLock(SearchTable);
-        break;
-    } while (1);
-
-    /* Return the old handle */
-    return OldHandle;
-}
-
-PWAH_HANDLE
-WINAPI
-WahReferenceContextByHandle(IN PWAH_HANDLE_TABLE Table,
-                            IN HANDLE Handle)
-{
-    PWAH_HANDLE HashHandle;
-    PWAH_SEARCH_TABLE SearchTable;
-    PWAH_HASH_TABLE HashTable;
-    PVLONG Count;
-
-    /* Get the current Search Table */
-    SearchTable = WSH_SEARCH_TABLE_FROM_HANDLE(Handle, Table);
-
-    /* Lock it */
-    AcquireReadLock(SearchTable, &Count);
-
-    /* Get the hash table and handle */
-    HashTable = SearchTable->HashTable;
-
-    /* Check if it's valid, and if it's the one we want */
-    if ((HashTable) &&
-        (HashHandle = WSH_HASH_FROM_HANDLE(Handle, HashTable)) &&
-        (HashHandle->Handle == Handle))
-    {
-        /* Reference the handle */
-        InterlockedIncrement(&HashHandle->RefCount);
-    }
+    if (Context && Context->Handle == Handle)
+        InterlockedIncrement(&Context->RefCount);
     else
-    {
-        /* Invalid handle */
-        HashHandle = NULL;
-    }
+        Context = NULL;
 
-    /* Release the lock */
-    ReleaseReadLock(SearchTable, Count);
-
-    /* Return */
-    return HashHandle;
+    ReleaseSRWLockShared(&Bucket->LookupLock);
+    return Context;
 }
 
+/* On success no lookup uses the context any more, the caller may free it */
 DWORD
 WINAPI
-WahRemoveHandleContext(IN PWAH_HANDLE_TABLE Table,
-                       IN PWAH_HANDLE Handle)
+WahRemoveHandleContext(IN PWAH_HANDLE_TABLE Table, IN PWAH_HANDLE Handle)
 {
-    PWAH_HANDLE *HashHandle;
-    PWAH_SEARCH_TABLE SearchTable;
-    PWAH_HASH_TABLE HashTable;
-    DWORD ErrorCode = ERROR_SUCCESS;
+    PCONTEXT_BUCKET Bucket = BucketOf(Table, Handle->Handle);
+    PWAH_HANDLE *Slot = NULL;
+    DWORD ErrorCode = ERROR_INVALID_PARAMETER;
 
-    /* Get the current Search Table */
-    SearchTable = WSH_SEARCH_TABLE_FROM_HANDLE(Handle->Handle, Table);
+    EnterCriticalSection(&Bucket->ChangeLock);
 
-    /* Lock it */
-    AcquireWriteLock(SearchTable);
+    if (Bucket->Contexts)
+        Slot = SlotOf(Bucket->Contexts, Handle->Handle);
 
-    /* Get the hash table and handle */
-    HashTable = SearchTable->HashTable;
-    HashHandle = &WSH_HASH_FROM_HANDLE(Handle->Handle, HashTable);
-
-    /* Make sure we have a handle, and write the new pointer */
-    if (HashHandle && (InterlockedCompareExchangePointer((PVOID*)HashHandle,
-                                                         NULL,
-                                                         Handle) == Handle))
+    if (Slot && *Slot == Handle)
     {
-        /* Wait for everyone to be done with it */
-        TryWaitForReaders(SearchTable);
-    }
-    else
-    {
-        /* Invalid handle */
-        ErrorCode = ERROR_INVALID_PARAMETER;
+        SetSlot(Bucket, Slot, NULL);
+        ErrorCode = ERROR_SUCCESS;
     }
 
-    /* Release the lock */
-    ReleaseWriteLock(SearchTable);
-
-    /* Return */
+    LeaveCriticalSection(&Bucket->ChangeLock);
     return ErrorCode;
 }
-
-/* EOF */

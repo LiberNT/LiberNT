@@ -6,93 +6,64 @@
  * PROGRAMMER:       Art Yerkes (ayerkes@speakeasy.net)
  * UPDATE HISTORY:
  * 20040708 Created
+ * COPYRIGHT:        Copyright 2026 LiberNT
  */
 
 #include "afd.h"
+#include "endpoint.h"
+#include "usermemory.h"
 
-NTSTATUS NTAPI
-AfdGetContext( PDEVICE_OBJECT DeviceObject, PIRP Irp,
-               PIO_STACK_LOCATION IrpSp ) {
-    NTSTATUS Status = STATUS_INVALID_PARAMETER;
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-    UINT ContextSize = IrpSp->Parameters.DeviceIoControl.OutputBufferLength;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
-
-    if (ContextSize == sizeof(FCB->SharedData))
-    {
-        Status = AfdCopyToUserBuffer(Irp, &FCB->SharedData, ContextSize);
-    }
-    else if (FCB->Context)
-    {
-        ContextSize = min(ContextSize, FCB->ContextSize);
-        Status = AfdCopyToUserBuffer(Irp, FCB->Context, ContextSize);
-    }
-
-    if (!NT_SUCCESS(Status))
-        ContextSize = 0;
-
-    AFD_DbgPrint(MID_TRACE,("Returning %x\n", Status));
-
-    return UnlockAndMaybeComplete( FCB, Status, Irp, ContextSize );
-}
-
-NTSTATUS NTAPI
-AfdGetContextSize( PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                   PIO_STACK_LOCATION IrpSp )
+NTSTATUS
+AfdSetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
+    PAFD_FCB FCB = IrpSp->FileObject->FsContext;
+    PVOID Context;
     NTSTATUS Status;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
+    AfdLock(FCB);
 
-    if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
-
-    if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength < sizeof(ULONG))
+    Status = AfdReadInput(Irp, IrpSp, AFD_TAG_SOCKET_CONTEXT, &Context);
+    if (NT_SUCCESS(Status))
     {
-        AFD_DbgPrint(MIN_TRACE,("Buffer too small\n"));
-        return UnlockAndMaybeComplete(FCB, STATUS_BUFFER_TOO_SMALL, Irp, sizeof(ULONG));
+        if (FCB->Context)
+            ExFreePoolWithTag(FCB->Context, AFD_TAG_SOCKET_CONTEXT);
+        FCB->Context = Context;
+        FCB->ContextSize = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
     }
-
-    Status = AfdCopyToUserBuffer(Irp, &FCB->ContextSize, sizeof(ULONG));
-
-    return UnlockAndMaybeComplete(FCB, Status, Irp, NT_SUCCESS(Status) ? sizeof(ULONG) : 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
 
-NTSTATUS NTAPI
-AfdSetContext( PDEVICE_OBJECT DeviceObject, PIRP Irp,
-               PIO_STACK_LOCATION IrpSp ) {
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-    PVOID Context = LockRequest(Irp, IrpSp, FALSE, NULL);
+/* The library asks for the first part of its context alone when it wants to know the state of the socket, which the driver knows better */
+NTSTATUS
+AfdGetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    const ULONG Room = IrpSp->Parameters.DeviceIoControl.OutputBufferLength;
+    PAFD_FCB FCB = IrpSp->FileObject->FsContext;
+    const VOID *Source;
+    NTSTATUS Status;
+    ULONG Length;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
+    AfdLock(FCB);
 
-    if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
+    Source = Room == sizeof(FCB->SharedData) ? &FCB->SharedData : FCB->Context;
+    Length = Room == sizeof(FCB->SharedData) ? Room : FCB->ContextSize;
+    Status = Source ? AfdWriteOutput(Irp, Source, min(Room, Length)) : STATUS_INVALID_PARAMETER;
+    if (!NT_SUCCESS(Status))
+        Length = 0;
+    else if (Room < Length)
+        Status = STATUS_BUFFER_OVERFLOW;
+    return AfdUnlockAndComplete(FCB, Irp, Status, Length);
+}
 
-    if (!Context)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
+NTSTATUS
+AfdGetContextSize(PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    PAFD_FCB FCB = IrpSp->FileObject->FsContext;
+    NTSTATUS Status = STATUS_BUFFER_TOO_SMALL;
 
-    if( FCB->Context ) {
-        ExFreePoolWithTag(FCB->Context, TAG_AFD_SOCKET_CONTEXT);
-        FCB->ContextSize = 0;
-    }
+    AfdLock(FCB);
 
-    FCB->Context = ExAllocatePoolWithTag(PagedPool,
-                                         IrpSp->Parameters.DeviceIoControl.InputBufferLength,
-                                         TAG_AFD_SOCKET_CONTEXT);
-
-    if( !FCB->Context ) return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY, Irp, 0 );
-
-    FCB->ContextSize = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
-
-    RtlCopyMemory( FCB->Context,
-                   Context,
-                   FCB->ContextSize );
-
-    return UnlockAndMaybeComplete( FCB, STATUS_SUCCESS, Irp, 0 );
+    if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(FCB->ContextSize))
+        Status = AfdWriteOutput(Irp, &FCB->ContextSize, sizeof(FCB->ContextSize));
+    return AfdUnlockAndComplete(FCB, Irp, Status, NT_SUCCESS(Status) ? sizeof(FCB->ContextSize) : 0);
 }

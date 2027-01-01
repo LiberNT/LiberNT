@@ -30,3 +30,7 @@ NtfsTakeDismountVpb(_Inout_ PVolumeContextBlock VolCB,
 VOID
 NtfsCompleteDismount(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                       _Inout_ PVPB NewVpb);
+
+NTSTATUS
+NtfsDismountVolume(_In_ PDEVICE_OBJECT VolumeDeviceObject,
+                   _In_ PFILE_OBJECT FileObject);

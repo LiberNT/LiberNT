@@ -350,17 +350,17 @@ ExpQueryTimeAdjustment(
     _In_ ULONG Length)
 {
     ULONG Adjustment;
-    BOOLEAN Enabled;
+    BOOLEAN Disabled;
 
     if (Length != sizeof(SYSTEM_QUERY_TIME_ADJUST_INFORMATION))
     {
         return STATUS_INFO_LENGTH_MISMATCH;
     }
 
-    KiQueryTimeAdjustment(&Adjustment, &Enabled);
+    KiQueryTimeAdjustment(&Adjustment, &Disabled);
     Info->TimeAdjustment = Adjustment;
     Info->TimeIncrement = KeMaximumIncrement;
-    Info->Enable = !Enabled;
+    Info->Enable = Disabled;
 
     return STATUS_SUCCESS;
 }

@@ -9,5 +9,7 @@
 
 void RPCRT4_SsProcessAttach(void);
 void RPCRT4_SsThreadDetach(void);
+void RPCRT4_SsProcessDetach(void);
 void RPCRT4_EeProcessAttach(void);
 void RPCRT4_EeThreadDetach(void);
+void RPCRT4_EeProcessDetach(void);

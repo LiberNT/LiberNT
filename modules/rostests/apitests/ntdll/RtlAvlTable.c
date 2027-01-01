@@ -109,8 +109,17 @@ START_TEST(RtlAvlTable)
     ULONG Index, Key, Generation;
     PVOID Parent = &State, Cursor, Entry;
     BOOLEAN New;
+    RTL_AVL_TABLE Empty;
 
+    RtlZeroMemory(&Empty, sizeof(Empty));
+    Empty.BalancedRoot.Parent = &Table.BalancedRoot;
+    Empty.CompareRoutine = Compare;
+    Empty.AllocateRoutine = Allocate;
+    Empty.FreeRoutine = Release;
+    Empty.TableContext = &State;
+    RtlFillMemory(&Table, sizeof(Table), 0xCC);
     RtlInitializeGenericTableAvl(&Table, Compare, Allocate, Release, &State);
+    ok(!memcmp(&Table, &Empty, sizeof(Table)), "The new table is not clear\n");
     CheckTable(&Table);
     Key = 0;
     Entry = RtlLookupElementGenericTableFullAvl(&Table, &Key, &Parent, &Result);

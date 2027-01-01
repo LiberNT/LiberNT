@@ -6,11 +6,46 @@
  * PROGRAMMER:       Art Yerkes (ayerkes@speakeasy.net)
  * UPDATE HISTORY:
  * 20040708 Created
+ * COPYRIGHT:        Copyright 2026 LiberNT
  */
 
 #include "afd.h"
+#include "endpoint.h"
+#include "receive.h"
+#include "usermemory.h"
 #include <tdiinfo.h>
 
+#define AFD_DEFAULT_SEND_WINDOW 0x10000
+
+/* What a request must hold, the padding behind it is not part of it */
+#define AFD_INFO_LENGTH FIELD_OFFSET(AFD_INFO, Padding)
+C_ASSERT(AFD_INFO_LENGTH == 16);
+
+static NTSTATUS
+AfdReadInfo(PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_INFO Info)
+{
+    PVOID Source = IrpSp->Parameters.DeviceIoControl.Type3InputBuffer;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < AFD_INFO_LENGTH)
+        return STATUS_BUFFER_TOO_SMALL;
+
+    _SEH2_TRY
+    {
+        if (Irp->RequestorMode != KernelMode)
+            ProbeForRead(Source, AFD_INFO_LENGTH, sizeof(ULONG));
+        RtlCopyMemory(Info, Source, AFD_INFO_LENGTH);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    return Status == STATUS_DATATYPE_MISALIGNMENT ? STATUS_DATATYPE_MISALIGNMENT_ERROR : Status;
+}
+
+/* A transport without the option keeps its own limit */
 NTSTATUS
 AfdApplyDatagramReceiveWindow(PAFD_FCB FCB)
 {
@@ -18,269 +53,234 @@ AfdApplyDatagramReceiveWindow(PAFD_FCB FCB)
     static const UNICODE_STRING Udp6 = RTL_CONSTANT_STRING(L"\\Device\\Udp6");
     NTSTATUS Status;
 
-    if (!FCB->AddressFile.Object ||
-        (!RtlEqualUnicodeString(&FCB->TdiDeviceName, &Udp, TRUE) &&
-         !RtlEqualUnicodeString(&FCB->TdiDeviceName, &Udp6, TRUE)))
+    if (!FCB->AddressFile.Object)
         return STATUS_SUCCESS;
-    Status = TdiSetInformationEx(FCB->AddressFile.Object, CL_TL_ENTITY, 0, INFO_CLASS_PROTOCOL,
-                                 INFO_TYPE_ADDRESS_OBJECT, AO_OPTION_UDP_RECEIVE_WINDOW,
-                                 &FCB->Recv.Size, sizeof(FCB->Recv.Size));
-    if (Status == STATUS_INVALID_PARAMETER || Status == STATUS_INVALID_DEVICE_REQUEST ||
-        Status == STATUS_NOT_IMPLEMENTED || Status == STATUS_NOT_SUPPORTED)
+    if (!RtlEqualUnicodeString(&FCB->TdiDeviceName, &Udp, TRUE) && !RtlEqualUnicodeString(&FCB->TdiDeviceName, &Udp6, TRUE))
         return STATUS_SUCCESS;
-    return Status;
+
+    Status = TdiSetInformationEx(FCB->AddressFile.Object, CL_TL_ENTITY, 0, INFO_CLASS_PROTOCOL, INFO_TYPE_ADDRESS_OBJECT,
+                                 AO_OPTION_UDP_RECEIVE_WINDOW, &FCB->Recv.Size, sizeof(FCB->Recv.Size));
+    switch (Status)
+    {
+        case STATUS_INVALID_PARAMETER:
+        case STATUS_INVALID_DEVICE_REQUEST:
+        case STATUS_NOT_IMPLEMENTED:
+        case STATUS_NOT_SUPPORTED:
+            return STATUS_SUCCESS;
+        default:
+            return Status;
+    }
 }
 
+/* The transport must not be writing to the window. FALSE while more data waits in it than the new size holds */
 BOOLEAN
 AfdTryApplyPendingReceiveWindow(PAFD_FCB FCB)
 {
-    UINT BytesAvailable;
+    UINT Size = FCB->PendingReceiveWindowSize;
+    UINT Unread;
 
-    if (!FCB->PendingReceiveWindowSize)
+    if (!Size)
         return TRUE;
+    ASSERT(!FCB->ReceiveRequest.Irp);
 
-    ASSERT(!FCB->ReceiveIrp.InFlightRequest);
-
-    if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
+    if (!(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS))
     {
-        FCB->Recv.Size = FCB->PendingReceiveWindowSize;
-        FCB->PendingReceiveWindowSize = 0;
-        return TRUE;
+        ASSERT(Size <= FCB->ReceiveWindowAllocationSize);
+        ASSERT(FCB->Recv.BytesUsed <= FCB->Recv.Content && FCB->Recv.Content <= FCB->Recv.Size);
+        Unread = FCB->Recv.Content - FCB->Recv.BytesUsed;
+        if (Unread > Size)
+            return FALSE;
+        if (Unread && FCB->Recv.BytesUsed)
+            RtlMoveMemory(FCB->Recv.Window, FCB->Recv.Window + FCB->Recv.BytesUsed, Unread);
+        FCB->Recv.Content = Unread;
+        FCB->Recv.BytesUsed = 0;
     }
 
-    ASSERT(FCB->PendingReceiveWindowSize <= FCB->ReceiveWindowAllocationSize);
-    ASSERT(FCB->Recv.Content <= FCB->Recv.Size);
-    ASSERT(FCB->Recv.BytesUsed <= FCB->Recv.Content);
-    BytesAvailable = FCB->Recv.Content - FCB->Recv.BytesUsed;
-    if (BytesAvailable > FCB->PendingReceiveWindowSize)
-        return FALSE;
-
-    if (BytesAvailable && FCB->Recv.BytesUsed)
-    {
-        RtlMoveMemory(FCB->Recv.Window,
-                      FCB->Recv.Window + FCB->Recv.BytesUsed,
-                      BytesAvailable);
-    }
-
-    FCB->Recv.Size = FCB->PendingReceiveWindowSize;
-    FCB->Recv.Content = BytesAvailable;
-    FCB->Recv.BytesUsed = 0;
+    FCB->Recv.Size = Size;
     FCB->PendingReceiveWindowSize = 0;
-
     return TRUE;
 }
 
-NTSTATUS NTAPI
-AfdGetInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp,
-            PIO_STACK_LOCATION IrpSp ) {
-    NTSTATUS Status = STATUS_SUCCESS;
-    PAFD_INFO InfoReq = LockRequest(Irp, IrpSp, TRUE, NULL);
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-    PLIST_ENTRY CurrentEntry;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    AFD_DbgPrint(MID_TRACE,("Called %p %x\n", InfoReq,
-                            InfoReq ? InfoReq->InformationClass : 0));
-
-    if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
-
-    if (!InfoReq)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    _SEH2_TRY {
-        switch( InfoReq->InformationClass ) {
-        case AFD_INFO_RECEIVE_WINDOW_SIZE:
-            InfoReq->Information.Ulong = FCB->ReportedReceiveWindowSize;
-            break;
-
-        case AFD_INFO_SEND_WINDOW_SIZE:
-            InfoReq->Information.Ulong = FCB->PendingSendWindowSize ? FCB->PendingSendWindowSize : FCB->Send.Size;
-            AFD_DbgPrint(MID_TRACE,("Send window size %u\n", FCB->Send.Size));
-            break;
-
-        case AFD_INFO_GROUP_ID_TYPE:
-            InfoReq->Information.LargeInteger.u.HighPart = FCB->GroupType;
-            InfoReq->Information.LargeInteger.u.LowPart = FCB->GroupID;
-            AFD_DbgPrint(MID_TRACE, ("Group ID: %u Group Type: %u\n", FCB->GroupID, FCB->GroupType));
-            break;
-
-        case AFD_INFO_BLOCKING_MODE:
-            InfoReq->Information.Boolean = FCB->NonBlocking;
-            break;
-
-    case AFD_INFO_INLINING_MODE:
-        InfoReq->Information.Boolean = FCB->OobInline;
-        break;
-
-    case AFD_INFO_RECEIVE_CONTENT_SIZE:
-        InfoReq->Information.Ulong = FCB->Recv.Content - FCB->Recv.BytesUsed;
-        break;
-
-        case AFD_INFO_SENDS_IN_PROGRESS:
-            InfoReq->Information.Ulong = 0;
-
-            /* Count the queued sends */
-            CurrentEntry = FCB->PendingIrpList[FUNCTION_SEND].Flink;
-            while (CurrentEntry != &FCB->PendingIrpList[FUNCTION_SEND])
-            {
-                 InfoReq->Information.Ulong++;
-                 CurrentEntry = CurrentEntry->Flink;
-            }
-
-        /* This needs to count too because when this is dispatched
-         * the user-mode IRP has already been completed and therefore
-         * will NOT be in our pending IRP list. We count this as one send
-         * outstanding although it could be multiple since we batch sends
-         * when waiting for the in flight request to return, so this number
-         * may not be accurate but it really doesn't matter that much since
-         * it's more or less a zero/non-zero comparison to determine whether
-         * we can shutdown the socket
-         */
-        if (FCB->SendIrp.InFlightRequest)
-            InfoReq->Information.Ulong++;
-        break;
-
-        default:
-            AFD_DbgPrint(MIN_TRACE,("Unknown info id %x\n",
-                                    InfoReq->InformationClass));
-            Status = STATUS_INVALID_PARAMETER;
-            break;
-        }
-    } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-        AFD_DbgPrint(MIN_TRACE,("Exception executing GetInfo\n"));
-        Status = STATUS_INVALID_PARAMETER;
-    } _SEH2_END;
-
-    AFD_DbgPrint(MID_TRACE,("Returning %x\n", Status));
-
-    return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
-}
-
-NTSTATUS NTAPI
-AfdSetInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp,
-            PIO_STACK_LOCATION IrpSp ) {
-    NTSTATUS Status = STATUS_SUCCESS;
-    PAFD_INFO InfoReq = LockRequest(Irp, IrpSp, FALSE, NULL);
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    if (!SocketAcquireStateLock(FCB)) return LostSocket(Irp);
-
-    if (!InfoReq)
-        return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
-
-    _SEH2_TRY {
-        switch (InfoReq->InformationClass) {
-            case AFD_INFO_BLOCKING_MODE:
-                AFD_DbgPrint(MID_TRACE,("Blocking mode set to %u\n", InfoReq->Information.Boolean));
-                FCB->NonBlocking = InfoReq->Information.Boolean;
-                break;
-            case AFD_INFO_INLINING_MODE:
-                FCB->OobInline = InfoReq->Information.Boolean;
-                break;
-            case AFD_INFO_RECEIVE_WINDOW_SIZE:
-                if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
-                {
-                    {
-                        UINT PreviousSize = FCB->Recv.Size;
-                        UINT PreviousReportedSize = FCB->ReportedReceiveWindowSize;
-
-                        FCB->Recv.Size = InfoReq->Information.Ulong;
-                        if (InfoReq->Information.Ulong > 0 && InfoReq->Information.Ulong < 0xFFFF)
-                            FCB->ReportedReceiveWindowSize = InfoReq->Information.Ulong;
-                        Status = AfdRearmDatagram(FCB);
-                        if (NT_SUCCESS(Status))
-                            Status = AfdApplyDatagramReceiveWindow(FCB);
-                        if (!NT_SUCCESS(Status))
-                        {
-                            FCB->Recv.Size = PreviousSize;
-                            FCB->ReportedReceiveWindowSize = PreviousReportedSize;
-                        }
-                    }
-                }
-                else
-                {
-                    /* Windows keeps the AFD stream query independent of
-                     * SO_RCVBUF. Bound working storage to the receive area
-                     * and never resize underneath an outstanding TDI read. */
-                    UINT Size = InfoReq->Information.Ulong;
-
-                    if ((LONG)Size <= 0)
-                        break;
-                    Size = min(Size, AfdReceiveWindowSize);
-                    if (!FCB->Recv.Window)
-                        FCB->Recv.Size = Size;
-                    else if (FCB->SharedData.State == SOCKET_STATE_CONNECTED)
-                    {
-                        ASSERT(Size <= FCB->ReceiveWindowAllocationSize);
-                        if (Size > FCB->ReceiveWindowAllocationSize)
-                        {
-                            Status = STATUS_INVALID_PARAMETER;
-                            break;
-                        }
-                        FCB->PendingReceiveWindowSize = Size == FCB->Recv.Size ? 0 : Size;
-                        if (!FCB->ReceiveIrp.InFlightRequest)
-                            AfdTryApplyPendingReceiveWindow(FCB);
-                    }
-                }
-                break;
-            case AFD_INFO_SEND_WINDOW_SIZE:
-                if (FCB->SharedData.State == SOCKET_STATE_CONNECTED || (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS))
-                    Status = AfdSetSendWindowSize(FCB, InfoReq->Information.Ulong);
-                break;
-            default:
-                AFD_DbgPrint(MIN_TRACE,("Unknown request %u\n", InfoReq->InformationClass));
-                break;
-        }
-    } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-        AFD_DbgPrint(MIN_TRACE,("Exception executing SetInfo\n"));
-        Status = STATUS_INVALID_PARAMETER;
-    } _SEH2_END;
-
-    AFD_DbgPrint(MID_TRACE,("Returning %x\n", Status));
-
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
-}
-
-static
-VOID
-AfdReportConnectedSource(
-    _In_ PAFD_FCB FCB,
-    _In_ PIRP Irp,
-    _In_ PIO_STACK_LOCATION IrpSp)
+static NTSTATUS
+AfdSetDatagramReceiveWindow(PAFD_FCB FCB, ULONG Size)
 {
-    static const USHORT Zero[8];
-    PTDI_ADDRESS_INFO Info = Irp->UserBuffer;
-    ULONG Length = IrpSp->Parameters.DeviceIoControl.OutputBufferLength;
-    PTDI_ADDRESS_IP Ip;
-    PTDI_ADDRESS_IP6 Ip6;
+    UINT Previous = FCB->Recv.Size;
+    NTSTATUS Status;
 
-    if (Length < FIELD_OFFSET(TDI_ADDRESS_INFO, Address.Address[0].Address) + sizeof(TDI_ADDRESS_IP))
+    FCB->Recv.Size = Size;
+    Status = AfdRearmDatagram(FCB);
+    if (NT_SUCCESS(Status))
+        Status = AfdApplyDatagramReceiveWindow(FCB);
+    if (!NT_SUCCESS(Status))
+        FCB->Recv.Size = Previous;
+    return Status;
+}
+
+/* The window never grows beyond its memory, and it does not change while the transport writes to it */
+static VOID
+AfdSetStreamReceiveWindow(PAFD_FCB FCB, ULONG Size)
+{
+    if ((LONG)Size <= 0)
+        return;
+
+    Size = min(Size, AfdReceiveWindowSize);
+    if (!FCB->Recv.Window)
+    {
+        FCB->Recv.Size = Size;
+        return;
+    }
+    if (FCB->SharedData.State != AFD_STATE_CONNECTED)
+        return;
+
+    FCB->PendingReceiveWindowSize = Size == FCB->Recv.Size ? 0 : Size;
+    if (!FCB->ReceiveRequest.Irp)
+        AfdTryApplyPendingReceiveWindow(FCB);
+}
+
+/* The size belongs to a connection: without one it is dropped, with one it is told as it was set */
+static NTSTATUS
+AfdSetSendWindow(PAFD_FCB FCB, ULONG Size)
+{
+    BOOLEAN Datagram = (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) != 0;
+    NTSTATUS Status;
+
+    if (!Datagram && FCB->SharedData.State != AFD_STATE_CONNECTED)
+        return STATUS_SUCCESS;
+
+    /* FIXME: 0 does not turn the buffering of sends off, and a size above the largest window leaves the window as it is */
+    Status = AfdSetSendWindowSize(FCB, Size);
+    if (NT_SUCCESS(Status) && !Datagram)
+    {
+        FCB->ToldSendWindowSize = Size;
+        FCB->SendWindowSet = TRUE;
+    }
+    return Status;
+}
+
+static ULONG
+AfdCountSends(PAFD_FCB FCB)
+{
+    PLIST_ENTRY Head = &FCB->PendingIrpList[AfdSends], Entry;
+    ULONG Count = FCB->SendRequest.Irp ? 1 : 0;
+
+    for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
+        Count++;
+    return Count;
+}
+
+static NTSTATUS
+AfdTellInfo(PAFD_FCB FCB, PAFD_INFO Info)
+{
+    switch (Info->InformationClass)
+    {
+        case AFD_INFO_RECEIVE_CONTENT_SIZE:
+            Info->Information.Ulong = FCB->Recv.Content - FCB->Recv.BytesUsed;
+            return STATUS_SUCCESS;
+        case AFD_INFO_SENDS_IN_PROGRESS:
+            Info->Information.Ulong = AfdCountSends(FCB);
+            return STATUS_SUCCESS;
+        case AFD_INFO_SEND_WINDOW_SIZE:
+            Info->Information.Ulong = FCB->SendWindowSet ? FCB->ToldSendWindowSize : AFD_DEFAULT_SEND_WINDOW;
+            return STATUS_SUCCESS;
+        case AFD_INFO_RECEIVE_WINDOW_SIZE:
+            Info->Information.Ulong = AfdReportedReceiveWindowSize;
+            return STATUS_SUCCESS;
+        case AFD_INFO_GROUP_ID_TYPE:
+            Info->Information.LargeInteger.LowPart = FCB->GroupID;
+            Info->Information.LargeInteger.HighPart = (LONG)FCB->GroupType;
+            return STATUS_SUCCESS;
+    }
+    return STATUS_INVALID_PARAMETER;
+}
+
+NTSTATUS
+AfdGetInfo(PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    PAFD_FCB FCB = IrpSp->FileObject->FsContext;
+    AFD_INFO Info;
+    NTSTATUS Status;
+
+    if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength < AFD_INFO_LENGTH)
+        return AfdComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
+    Status = AfdReadInfo(Irp, IrpSp, &Info);
+    if (!NT_SUCCESS(Status))
+        return AfdComplete(Irp, Status, 0);
+
+    AfdLock(FCB);
+    Status = AfdTellInfo(FCB, &Info);
+    if (NT_SUCCESS(Status))
+        Status = AfdWriteOutput(Irp, &Info, AFD_INFO_LENGTH);
+    return AfdUnlockAndComplete(FCB, Irp, Status, NT_SUCCESS(Status) ? AFD_INFO_LENGTH : 0);
+}
+
+static NTSTATUS
+AfdTakeInfo(PAFD_FCB FCB, const AFD_INFO *Info)
+{
+    const ULONG Value = Info->Information.Ulong;
+
+    switch (Info->InformationClass)
+    {
+        case AFD_INFO_BLOCKING_MODE:
+            FCB->NonBlocking = Info->Information.Boolean;
+            return STATUS_SUCCESS;
+        case AFD_INFO_INLINING_MODE:
+            FCB->OobInline = Info->Information.Boolean;
+            return STATUS_SUCCESS;
+        case AFD_INFO_SEND_WINDOW_SIZE:
+            return AfdSetSendWindow(FCB, Value);
+        case AFD_INFO_RECEIVE_WINDOW_SIZE:
+            if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
+                return AfdSetDatagramReceiveWindow(FCB, Value);
+            AfdSetStreamReceiveWindow(FCB, Value);
+            return STATUS_SUCCESS;
+    }
+    return STATUS_INVALID_PARAMETER;
+}
+
+NTSTATUS
+AfdSetInfo(PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    PAFD_FCB FCB = IrpSp->FileObject->FsContext;
+    AFD_INFO Info;
+    NTSTATUS Status = AfdReadInfo(Irp, IrpSp, &Info);
+
+    if (!NT_SUCCESS(Status))
+        return AfdComplete(Irp, Status, 0);
+
+    AfdLock(FCB);
+    Status = AfdTakeInfo(FCB, &Info);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
+}
+
+/* A datagram socket that is bound to any address tells the one its datagrams to the peer leave from */
+static VOID
+AfdTellConnectedSource(PAFD_FCB FCB, PIRP Irp, ULONG Length)
+{
+    static const USHORT Any[RTL_NUMBER_OF(FCB->ConnectedSource6)];
+    const ULONG Header = FIELD_OFFSET(TDI_ADDRESS_INFO, Address.Address[0].Address);
+    PTDI_ADDRESS_INFO Info = Irp->UserBuffer;
+    PTA_ADDRESS Address = Info->Address.Address;
+    PTDI_ADDRESS_IP Ip = (PTDI_ADDRESS_IP)Address->Address;
+    PTDI_ADDRESS_IP6 Ip6 = (PTDI_ADDRESS_IP6)Address->Address;
+
+    if (Length < Header + sizeof(*Ip))
         return;
 
     _SEH2_TRY
     {
         if (Irp->RequestorMode != KernelMode)
-            ProbeForWrite(Info, Length, 1);
-        if (Info->Address.TAAddressCount != 0 &&
-            Info->Address.Address[0].AddressType == TDI_ADDRESS_TYPE_IP &&
-            Info->Address.Address[0].AddressLength >= sizeof(TDI_ADDRESS_IP))
+            ProbeForWrite(Info, Length, sizeof(UCHAR));
+        if (Info->Address.TAAddressCount == 0)
+            _SEH2_LEAVE;
+
+        if (Address->AddressType == TDI_ADDRESS_TYPE_IP && Address->AddressLength >= sizeof(*Ip))
         {
-            Ip = (PTDI_ADDRESS_IP)Info->Address.Address[0].Address;
             if (Ip->in_addr == 0)
                 Ip->in_addr = FCB->ConnectedSourceAddress;
         }
-        else if (Length >= FIELD_OFFSET(TDI_ADDRESS_INFO, Address.Address[0].Address) + sizeof(TDI_ADDRESS_IP6) &&
-                 Info->Address.TAAddressCount != 0 &&
-                 Info->Address.Address[0].AddressType == TDI_ADDRESS_TYPE_IP6 &&
-                 Info->Address.Address[0].AddressLength >= sizeof(TDI_ADDRESS_IP6))
+        else if (Address->AddressType == TDI_ADDRESS_TYPE_IP6 && Address->AddressLength >= sizeof(*Ip6) && Length >= Header + sizeof(*Ip6))
         {
-            Ip6 = (PTDI_ADDRESS_IP6)Info->Address.Address[0].Address;
-            if (RtlCompareMemory(Ip6->sin6_addr, Zero, sizeof(Zero)) == sizeof(Zero))
+            if (RtlEqualMemory(Ip6->sin6_addr, Any, sizeof(Any)))
             {
                 RtlCopyMemory(Ip6->sin6_addr, FCB->ConnectedSource6, sizeof(Ip6->sin6_addr));
                 Ip6->sin6_scope_id = FCB->ConnectedSourceScope;
@@ -293,101 +293,77 @@ AfdReportConnectedSource(
     _SEH2_END;
 }
 
-static
-NTSTATUS
-AfdQuerySockName(
-    _In_ PFILE_OBJECT FileObject,
-    _In_ PIRP Irp,
-    _In_ PIO_STACK_LOCATION IrpSp)
+/* The request to the transport takes the memory list, so each question needs a new one */
+static NTSTATUS
+AfdAskAddress(PFILE_OBJECT Object, PIRP Irp, ULONG Length)
 {
     NTSTATUS Status = STATUS_SUCCESS;
-    PMDL Mdl;
+    PMDL Answer;
 
-    Mdl = IoAllocateMdl( Irp->UserBuffer,
-                         IrpSp->Parameters.DeviceIoControl.OutputBufferLength,
-                         FALSE,
-                         FALSE,
-                         NULL );
-    if( Mdl == NULL )
+    Answer = IoAllocateMdl(Irp->UserBuffer, Length, FALSE, FALSE, NULL);
+    if (!Answer)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    _SEH2_TRY {
-        MmProbeAndLockPages( Mdl, Irp->RequestorMode, IoModifyAccess );
-    } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-        AFD_DbgPrint(MIN_TRACE, ("MmProbeAndLockPages() failed.\n"));
+    _SEH2_TRY
+    {
+        MmProbeAndLockPages(Answer, Irp->RequestorMode, IoModifyAccess);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
         Status = _SEH2_GetExceptionCode();
-    } _SEH2_END;
+    }
+    _SEH2_END;
 
-    if( !NT_SUCCESS(Status) ) {
-        IoFreeMdl( Mdl );
+    if (!NT_SUCCESS(Status))
+    {
+        IoFreeMdl(Answer);
         return Status;
     }
-
-    return TdiQueryInformation( FileObject, TDI_QUERY_ADDRESS_INFO, Mdl );
+    return TdiQueryInformation(Object, TDI_QUERY_ADDRESS_INFO, Answer);
 }
 
-NTSTATUS NTAPI
-AfdGetSockName( PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                PIO_STACK_LOCATION IrpSp ) {
-    NTSTATUS Status;
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
+NTSTATUS
+AfdGetSocketAddress(PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    PAFD_FCB FCB = IrpSp->FileObject->FsContext;
+    ULONG Length = IrpSp->Parameters.DeviceIoControl.OutputBufferLength;
+    PFILE_OBJECT Connection, Address;
+    NTSTATUS Status = STATUS_INVALID_PARAMETER;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
-    ASSERT(Irp->MdlAddress == NULL);
+    ASSERT(!Irp->MdlAddress);
 
-    if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
+    AfdLock(FCB);
 
-    if( FCB->AddressFile.Object == NULL && FCB->Connection.Object == NULL ) {
-         return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
-    }
-
-    Status = AfdQuerySockName( FCB->Connection.Object
-                                 ? FCB->Connection.Object
-                                 : FCB->AddressFile.Object,
-                               Irp,
-                               IrpSp );
-
-    if( !NT_SUCCESS(Status) && FCB->Connection.Object && FCB->AddressFile.Object ) {
-        Status = AfdQuerySockName( FCB->AddressFile.Object, Irp, IrpSp );
-    }
+    Connection = FCB->Connection.Object;
+    Address = FCB->AddressFile.Object;
+    if (Connection)
+        Status = AfdAskAddress(Connection, Irp, Length);
+    if (!NT_SUCCESS(Status) && Address)
+        Status = AfdAskAddress(Address, Irp, Length);
 
     if (NT_SUCCESS(Status) && (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) && FCB->RemoteAddress &&
         (FCB->ConnectedSourceAddress || FCB->ConnectedSource6[0] || FCB->ConnectedSource6[7]))
-    {
-        AfdReportConnectedSource(FCB, Irp, IrpSp);
-    }
-
-    return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
+        AfdTellConnectedSource(FCB, Irp, Length);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
 
-NTSTATUS NTAPI
-AfdGetPeerName( PDEVICE_OBJECT DeviceObject, PIRP Irp,
-                PIO_STACK_LOCATION IrpSp ) {
+NTSTATUS
+AfdGetPeerAddress(PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     NTSTATUS Status;
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
+    ULONG Length;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
+    AfdLock(FCB);
+    if (!FCB->RemoteAddress)
+        return AfdUnlockAndComplete(FCB, Irp, STATUS_INVALID_PARAMETER, 0);
 
-    if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
-
-    if (FCB->RemoteAddress == NULL) {
-        AFD_DbgPrint(MIN_TRACE,("Invalid parameter\n"));
-        return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
-    }
-
-    if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength >= TaLengthOfTransportAddress(FCB->RemoteAddress))
-    {
-        Status = AfdCopyToUserBuffer(Irp, FCB->RemoteAddress, TaLengthOfTransportAddress(FCB->RemoteAddress));
-    }
-    else
-    {
-        AFD_DbgPrint(MIN_TRACE,("Buffer too small\n"));
+    Length = TaLengthOfTransportAddress(FCB->RemoteAddress);
+    if (IrpSp->Parameters.DeviceIoControl.OutputBufferLength < Length)
         Status = STATUS_BUFFER_TOO_SMALL;
-    }
-
-    return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
+    else
+        Status = AfdWriteOutput(Irp, FCB->RemoteAddress, Length);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
 
 NTSTATUS
@@ -401,48 +377,34 @@ AfdApplyQosMarking(PAFD_FCB FCB)
     ASSERT(Dscp == QOS_MARK_UNMARKED || Dscp <= QOS_MARK_DSCP_LAST);
 
     if (FCB->AddressFile.Object)
-    {
-        Status = TdiSetInformationEx(FCB->AddressFile.Object, CL_TL_ENTITY, 0, INFO_CLASS_PROTOCOL,
-                                     INFO_TYPE_ADDRESS_OBJECT, AO_OPTION_QOS_DSCP, &Dscp, sizeof(Dscp));
-    }
+        Status = TdiSetInformationEx(FCB->AddressFile.Object, CL_TL_ENTITY, 0, INFO_CLASS_PROTOCOL, INFO_TYPE_ADDRESS_OBJECT,
+                                     AO_OPTION_QOS_DSCP, &Dscp, sizeof(Dscp));
     if (NT_SUCCESS(Status) && FCB->Connection.Object)
-    {
-        Status = TdiSetInformationEx(FCB->Connection.Object, CO_TL_ENTITY, 0, INFO_CLASS_PROTOCOL,
-                                     INFO_TYPE_CONNECTION, TCP_SOCKET_QOS_DSCP, &Dscp, sizeof(Dscp));
-    }
+        Status = TdiSetInformationEx(FCB->Connection.Object, CO_TL_ENTITY, 0, INFO_CLASS_PROTOCOL, INFO_TYPE_CONNECTION,
+                                     TCP_SOCKET_QOS_DSCP, &Dscp, sizeof(Dscp));
     return Status;
 }
 
-NTSTATUS NTAPI
-AfdSetQosDscp(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+/* Only other drivers can send this request */
+NTSTATUS
+AfdSetQosDscp(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     NTSTATUS Status;
     ULONG Dscp;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Irp->RequestorMode == KernelMode);
     ASSERT(IrpSp->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL);
 
-    if (!FCB || IrpSp->Parameters.DeviceIoControl.InputBufferLength != sizeof(ULONG))
-    {
-        Irp->IoStatus.Status = STATUS_INVALID_PARAMETER;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_INVALID_PARAMETER;
-    }
+    if (!FCB || IrpSp->Parameters.DeviceIoControl.InputBufferLength != sizeof(Dscp))
+        return AfdComplete(Irp, STATUS_INVALID_PARAMETER, 0);
     Dscp = *(PULONG)Irp->AssociatedIrp.SystemBuffer;
     if (Dscp != QOS_MARK_UNMARKED && Dscp > QOS_MARK_DSCP_LAST)
-    {
-        Irp->IoStatus.Status = STATUS_INVALID_PARAMETER;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_INVALID_PARAMETER;
-    }
+        return AfdComplete(Irp, STATUS_INVALID_PARAMETER, 0);
 
-    if (!SocketAcquireStateLock(FCB))
-        return LostSocket(Irp);
-
+    AfdLock(FCB);
     FCB->QosDscp = Dscp;
     Status = AfdApplyQosMarking(FCB);
-    return UnlockAndMaybeComplete(FCB, Status, Irp, 0);
+    return AfdUnlockAndComplete(FCB, Irp, Status, 0);
 }
