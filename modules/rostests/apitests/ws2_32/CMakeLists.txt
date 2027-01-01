@@ -5,6 +5,7 @@ list(APPEND SOURCE
     EventSelectPending.c
     SocketHandleInherit.c
     OverlappedResultApc.c
+    PeerEnds.c
     RefusedConnectClose.c
     RefusedConnectPoll.c
     ConnectPeerName.c
@@ -20,6 +21,19 @@ list(APPEND SOURCE
     Wsock32Options.c
     SocketCreateFails.c
     SocketTimeouts.c
+    AcceptBuffers.c
+    AcceptInherits.c
+    AddressStringErrors.c
+    BadPointers.c
+    ConnectMessages.c
+    OverlappedIoctl.c
+    SocketOptionValues.c
+    SocketCalls.c
+    SocketMessages.c
+    SocketSelections.c
+    SocketShutdown.c
+    SocketStateErrors.c
+    SocketTransfers.c
     BindSharing.c
     ReuseDelivery.c
     addresslistsort.c
@@ -49,7 +63,9 @@ list(APPEND SOURCE
     open_osfhandle.c
     pollable_event.c
     recv.c
+    SelectManySockets.c
     SendAfterReset.c
+    SendBuffers.c
     send.c
     sendto_neighbor.c
     mptcp.c

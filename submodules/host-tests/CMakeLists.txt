@@ -215,6 +215,8 @@ option(HOST_TEST_WINDOWS_STORAGE "Build native file system folder tests" ON)
 option(HOST_TEST_DESK "Build native display control panel tests" ON)
 option(HOST_TEST_HAL "Build native HAL DMA tests" ON)
 option(HOST_TEST_AFUNIX "Build native local stream transport tests" ON)
+option(HOST_TEST_WS2_32 "Build native Windows Sockets library tests" ON)
+option(HOST_TEST_AFD "Build native socket driver tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -972,4 +974,12 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_AFUNIX)
     add_subdirectory(afunix)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WS2_32)
+    add_subdirectory(ws2_32)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_AFD)
+    add_subdirectory(afd)
 endif()

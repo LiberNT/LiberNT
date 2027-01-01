@@ -4,3 +4,4 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME afunix.cancel SOURCE t_cancel.c)
+host_c_test(NAME afunix.peek SOURCE t_peek.c)

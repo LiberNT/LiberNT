@@ -1,7 +1,7 @@
 /*
- * PROJECT:     LiberNT Ancillary Function Driver
+ * PROJECT:     LiberNT Ancillary Kind Driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Stream state checks for connect and shutdown
+ * PURPOSE:     State of a stream that several files ask for
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -14,40 +14,18 @@ AfdStreamConnected(PAFD_FCB FCB)
     ASSERT(FCB != NULL);
     ASSERT(FCB->Mutex.OwnerThread == KeGetCurrentThread());
 
-    return !(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) && FCB->SharedData.State == SOCKET_STATE_CONNECTED;
+    return !(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) && FCB->SharedData.State == AFD_STATE_CONNECTED;
+}
+
+/* The peer or this side has broken the connection */
+static inline BOOLEAN
+AfdStreamBroken(PAFD_FCB FCB)
+{
+    return (FCB->PollState & AFD_EVENT_ABORT) != 0;
 }
 
 static inline BOOLEAN
-AfdCompleteDisconnectLocally(PAFD_FCB FCB, PAFD_DISCONNECT_INFO Request, ULONG Length, PNTSTATUS Status)
+AfdHasAborted(PAFD_FCB FCB)
 {
-    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
-    ASSERT(FCB != NULL);
-    ASSERT(FCB->Mutex.OwnerThread == KeGetCurrentThread());
-    ASSERT(Request != NULL);
-    ASSERT(Status != NULL);
-
-    if (Length < sizeof(*Request))
-    {
-        *Status = STATUS_INVALID_PARAMETER;
-        return TRUE;
-    }
-    if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
-        return FALSE;
-    if (!AfdStreamConnected(FCB))
-    {
-        *Status = STATUS_INVALID_CONNECTION;
-        return TRUE;
-    }
-
-    /* After a drained reset there is no FIN to send. Keep the reset visible to writers. */
-    if (FCB->TdiReceiveClosed && FCB->LastReceiveStatus == STATUS_CONNECTION_RESET &&
-        FCB->Recv.Content == FCB->Recv.BytesUsed && !(Request->DisconnectType & AFD_DISCONNECT_ABORT))
-    {
-        ASSERT(!FCB->ReceiveIrp.InFlightRequest);
-        if (Request->DisconnectType & AFD_DISCONNECT_RECV)
-            FCB->ReceiveShutdown = TRUE;
-        *Status = STATUS_SUCCESS;
-        return TRUE;
-    }
-    return FALSE;
+    return (FCB->DisconnectFlags & TDI_DISCONNECT_ABORT) != 0;
 }

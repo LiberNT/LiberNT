@@ -6,10 +6,9 @@
  */
 
 #include "drivers/network/afd/afd/transmit.c"
-#include "drivers/network/afd/afd/lock.c"
+#include "drivers/network/afd/afd/requests.c"
 #include <hostrt.h>
 
-DWORD DebugTraceLevel = MIN_TRACE;
 static POBJECT_TYPE FileType;
 POBJECT_TYPE *IoFileObjectType = &FileType;
 
@@ -23,7 +22,7 @@ static UCHAR Sent[16];
 static ULONG SentBytes, Sends, FailAt;
 
 PDEVICE_OBJECT NTAPI IoGetRelatedDeviceObject(PFILE_OBJECT FileObject) { return &Device; }
-VOID PollReeval(PAFD_DEVICE_EXTENSION DeviceExt, PFILE_OBJECT FileObject) { }
+VOID AfdReportEvents(PAFD_FCB FCB) { }
 NTSTATUS NTAPI PsTerminateSystemThread(NTSTATUS Status) { return Status; }
 NTSTATUS NTAPI ZwClose(HANDLE Handle) { return STATUS_SUCCESS; }
 NTSTATUS NTAPI ZwClearEvent(HANDLE Event) { return STATUS_SUCCESS; }
@@ -98,13 +97,13 @@ OpenSocket(BOOLEAN Connectionless)
     Device.StackSize = 1;
     Socket.FsContext = &Fcb;
     Fcb.Flags = Connectionless ? AFD_ENDPOINT_CONNECTIONLESS : 0;
-    Fcb.SharedData.State = Connectionless ? SOCKET_STATE_BOUND : SOCKET_STATE_CONNECTED;
+    Fcb.SharedData.State = Connectionless ? AFD_STATE_BOUND : AFD_STATE_CONNECTED;
     KeInitializeMutex(&Fcb.Mutex, 0);
     SentBytes = Sends = 0;
 }
 
 static IO_STATUS_BLOCK
-Transmit(NTSTATUS (NTAPI *Request)(PDEVICE_OBJECT, PIRP, PIO_STACK_LOCATION), PVOID Info, ULONG Length)
+Transmit(NTSTATUS (*Request)(PIRP, PIO_STACK_LOCATION), PVOID Info, ULONG Length)
 {
     LONG References = HostObjectReferences;
     ULONG Memory = HostPoolAllocations - HostPoolFrees, Completed = HostCompletedIrps;
@@ -119,7 +118,7 @@ Transmit(NTSTATUS (NTAPI *Request)(PDEVICE_OBJECT, PIRP, PIO_STACK_LOCATION), PV
     Irp->AssociatedIrp.SystemBuffer = Info;
     Irp->RequestorMode = UserMode;
     Irp->UserIosb = &Iosb;
-    HOST_CHECK(Request(&Device, Irp, Stack) == STATUS_PENDING);
+    HOST_CHECK(Request(Irp, Stack) == STATUS_PENDING);
     HOST_CHECK(HostCompletedIrps == Completed);
     ThreadRoutine(ThreadContext);
     HOST_CHECK(HostCompletedIrps == Completed + 1);

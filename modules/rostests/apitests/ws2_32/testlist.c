@@ -7,6 +7,7 @@ extern void func_BufferedRecv(void);
 extern void func_EventSelectPending(void);
 extern void func_SocketHandleInherit(void);
 extern void func_OverlappedResultApc(void);
+extern void func_PeerEnds(void);
 extern void func_RefusedConnectClose(void);
 extern void func_RefusedConnectPoll(void);
 extern void func_ConnectPeerName(void);
@@ -22,9 +23,24 @@ extern void func_AcceptNullAddress(void);
 extern void func_Wsock32Options(void);
 extern void func_SocketCreateFails(void);
 extern void func_SocketTimeouts(void);
+extern void func_AcceptBuffers(void);
+extern void func_AcceptInherits(void);
+extern void func_AddressStringErrors(void);
+extern void func_BadPointers(void);
+extern void func_ConnectMessages(void);
+extern void func_OverlappedIoctl(void);
+extern void func_SocketOptionValues(void);
+extern void func_SocketCalls(void);
+extern void func_SocketMessages(void);
+extern void func_SocketSelections(void);
+extern void func_SocketShutdown(void);
+extern void func_SocketStateErrors(void);
+extern void func_SocketTransfers(void);
 extern void func_BindSharing(void);
 extern void func_ReuseDelivery(void);
+extern void func_SelectManySockets(void);
 extern void func_SendAfterReset(void);
+extern void func_SendBuffers(void);
 extern void func_addresslistsort(void);
 extern void func_afunix(void);
 extern void func_bind(void);
@@ -83,6 +99,7 @@ const struct test winetest_testlist[] =
     { "EventSelectPending", func_EventSelectPending },
     { "SocketHandleInherit", func_SocketHandleInherit },
     { "OverlappedResultApc", func_OverlappedResultApc },
+    { "PeerEnds", func_PeerEnds },
     { "RefusedConnectClose", func_RefusedConnectClose },
     { "RefusedConnectPoll", func_RefusedConnectPoll },
     { "ConnectPeerName", func_ConnectPeerName },
@@ -98,9 +115,24 @@ const struct test winetest_testlist[] =
     { "Wsock32Options", func_Wsock32Options },
     { "SocketCreateFails", func_SocketCreateFails },
     { "SocketTimeouts", func_SocketTimeouts },
+    { "AcceptBuffers", func_AcceptBuffers },
+    { "AcceptInherits", func_AcceptInherits },
+    { "AddressStringErrors", func_AddressStringErrors },
+    { "BadPointers", func_BadPointers },
+    { "ConnectMessages", func_ConnectMessages },
+    { "OverlappedIoctl", func_OverlappedIoctl },
+    { "SocketOptionValues", func_SocketOptionValues },
+    { "SocketCalls", func_SocketCalls },
+    { "SocketMessages", func_SocketMessages },
+    { "SocketSelections", func_SocketSelections },
+    { "SocketShutdown", func_SocketShutdown },
+    { "SocketStateErrors", func_SocketStateErrors },
+    { "SocketTransfers", func_SocketTransfers },
     { "BindSharing", func_BindSharing },
     { "ReuseDelivery", func_ReuseDelivery },
+    { "SelectManySockets", func_SelectManySockets },
     { "SendAfterReset", func_SendAfterReset },
+    { "SendBuffers", func_SendBuffers },
     { "addresslistsort", func_addresslistsort },
     { "afunix", func_afunix },
     { "bind", func_bind },
