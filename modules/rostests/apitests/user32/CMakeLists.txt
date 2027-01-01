@@ -124,6 +124,7 @@ list(APPEND SOURCE
     GetProp.c
     SetWindowPlacementMaximized.c
     MdiCreateDelivery.c
+    RepaintingWindow.c
     RetainedDCResize.c
     ScreenDcShrink.c
     WindowRegionDC.c

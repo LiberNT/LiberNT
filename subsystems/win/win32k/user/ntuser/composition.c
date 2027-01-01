@@ -53,6 +53,8 @@ typedef struct _REDIRECT_ENTRY
     BOOL         WindowRectValid;
     LONG         PaintCount;   /* BeginPaint..EndPaint depth on this tree      */
     PTHREADINFO  PaintOwner;   /* thread that opened the outer paint bracket   */
+    ULONG        PaintGeneration;
+    BOOL         PaintDeferred;
     LONG         DcCount;      /* GetDC..ReleaseDC depth on this tree          */
     PTHREADINFO  DcOwner;      /* thread that opened the outer DC bracket      */
     PTHREADINFO  BatchOwner;
@@ -921,6 +923,7 @@ static DWM_DX_PUBLICATION g_DxPublications[2 * COMPOSITION_MAX_WINDOWS];
  * whose present timer signals it every period). */
 
 static BOOL IntCompositionTreeHasPendingPaint(_In_ PWND Root);
+static BOOL IntCompositionTreeHasOtherPendingPaint(_In_ PWND Root, _In_opt_ PWND Painted);
 
 static BOOLEAN
 IntCompositionFrameHidden(_In_ const WND_REDIRECT *Redirect)
@@ -5769,6 +5772,7 @@ IntCompositionPublishHeld(_Inout_ REDIRECT_ENTRY *Entry, _In_ LONGLONG Now,
     if (Redirect->GdiPublishedUpdateId > Redirect->GdiConsumedUpdateId)
         Redirect->GdiConsumedUpdateId = Redirect->GdiPublishedUpdateId;
     InterlockedExchange(&Entry->BackComplete, FALSE);
+    Entry->PaintDeferred = FALSE;
     Entry->Damaged = TRUE;
     return TRUE;
 }
@@ -5780,6 +5784,81 @@ IntCompositionCommitHeld(_Inout_ REDIRECT_ENTRY *Entry)
         return;
     if (IntCompositionPublishHeld(Entry, (LONGLONG)KeQueryInterruptTime(), FALSE))
         IntCompositionMarkDamage(FALSE);
+}
+
+static VOID
+IntCompositionBackPublished(_Inout_ REDIRECT_ENTRY *Entry, _In_ const RECTL *Bounds)
+{
+    PWND_REDIRECT Redirect = &Entry->Redirect;
+
+    Redirect->FrontValid = TRUE;
+    Entry->PaintDeferred = FALSE;
+    IntCompositionHideMergedFrames(Entry);
+    if (Redirect->BasePublishedFrame > g_DwmFrameIssued)
+        RECTL_bUnionRect(&Redirect->BaseDirtyRect, &Redirect->BaseDirtyRect, Bounds);
+    else
+    {
+        Redirect->BasePreviousUpdateId = Redirect->BaseUpdateId;
+        Redirect->BaseDirtyRect = *Bounds;
+    }
+    Redirect->BaseUpdateId = ++g_BaseUpdateSequence;
+    Redirect->BasePublishedFrame = g_DwmFrameIssued + 1;
+    Redirect->BackDirtyValid = FALSE;
+    Redirect->rcFrontClient = Redirect->rcClient;
+    Redirect->FrontClientLogCx = Redirect->ClientLogCx;
+    Redirect->FrontClientLogCy = Redirect->ClientLogCy;
+    if (Redirect->GdiPublishedUpdateId > Redirect->GdiConsumedUpdateId)
+        Redirect->GdiConsumedUpdateId = Redirect->GdiPublishedUpdateId;
+}
+
+static BOOL
+IntCompositionPublishPainted(_Inout_ REDIRECT_ENTRY *Entry, _In_ PWND Painted)
+{
+    PWND_REDIRECT Redirect = &Entry->Redirect;
+    LONGLONG Now = (LONGLONG)KeQueryInterruptTime();
+    RECTL Bounds = {0, 0, Redirect->cx, Redirect->cy};
+    POINTL Origin;
+    PPDEVOBJ ppdev;
+    UINT64 Fence;
+    BOOL Copied;
+
+    if (Redirect->FrontHeld || Redirect->psurf == NULL || Redirect->psurfFront == NULL ||
+        Redirect->BackGeneration != Entry->PaintGeneration || !UserIsEnteredExclusive() ||
+        !InterlockedCompareExchange(&Entry->BackingDrawn, FALSE, FALSE) ||
+        !(Entry->Wnd->style & WS_VISIBLE) || (Entry->Wnd->style & WS_MINIMIZE) ||
+        IntCompositionHasNoRedirectionBitmap(Entry->Wnd) || !IntCompositionIsCompositable(Entry->Wnd) ||
+        IntCompositionPaintOpen(Entry, Now))
+    {
+        return FALSE;
+    }
+    if (Redirect->FrontValid)
+    {
+        if (!Entry->PaintDeferred || !Redirect->BackDirtyValid || g_DwmFramePresented != g_DwmFrameIssued)
+            return FALSE;
+    }
+    else if ((Entry->TreePendingStart == 0 || Now - Entry->TreePendingStart < COMPOSITION_FRAME_HOLD_100NS) &&
+             IntCompositionTreeHasOtherPendingPaint(Entry->Wnd, Painted))
+    {
+        return FALSE;
+    }
+    if (gpmdev != NULL && GreSynchronizeRedirectionBitmaps(gpmdev, &Fence) != 0)
+        return FALSE;
+
+    ppdev = IntCompositionLockDevice();
+    if (Redirect->FrontValid)
+        Bounds = Redirect->BackDirtyRect;
+    Origin.x = Bounds.left;
+    Origin.y = Bounds.top;
+    Copied = ppdev != NULL &&
+             IntEngBitBlt(&Redirect->psurfFront->SurfObj, &Redirect->psurf->SurfObj,
+                          NULL, NULL, NULL, &Bounds, &Origin, NULL, NULL, NULL, ROP4_SRCCOPY);
+    if (Copied)
+    {
+        InterlockedExchange(&Entry->BackComplete, FALSE);
+        IntCompositionBackPublished(Entry, &Bounds);
+    }
+    IntCompositionUnlockDevice(ppdev);
+    return Copied;
 }
 
 VOID
@@ -5795,7 +5874,10 @@ IntCompositionPaintBegin(_In_ PWND Wnd)
         return;
 
     if (InterlockedIncrement(&e->PaintCount) == 1)
+    {
         e->PaintOwner = PsGetCurrentThreadWin32Thread();
+        e->PaintGeneration = e->Redirect.BackGeneration;
+    }
 }
 
 /* A thread that asks for its next message, or exits, has finished the paints
@@ -5848,6 +5930,7 @@ VOID
 IntCompositionPaintEnd(_In_ PWND Wnd)
 {
     REDIRECT_ENTRY *e;
+    BOOL Open;
 
     if (!gbCompositionEnabled)
         return;
@@ -5858,6 +5941,7 @@ IntCompositionPaintEnd(_In_ PWND Wnd)
 
     if (e->PaintCount > 0)
         InterlockedDecrement(&e->PaintCount);
+    Open = e->PaintCount != 0;
     if (e->BatchOwner == PsGetCurrentThreadWin32Thread())
         e->BatchOwner = NULL;
 
@@ -5869,7 +5953,7 @@ IntCompositionPaintEnd(_In_ PWND Wnd)
 
     e->Damaged = TRUE;
     IntCompositionCommitHeld(e);
-    if (!IntCompositionTreeHasPendingPaint(e->Wnd))
+    if ((!Open && IntCompositionPublishPainted(e, Wnd)) || !IntCompositionTreeHasPendingPaint(e->Wnd))
         IntCompositionMarkDamage(FALSE);
 }
 
@@ -5934,7 +6018,7 @@ IntCompositionDcRelease(_In_opt_ PWND Wnd, _In_ UCHAR State)
  * reached the backing. The explicit stack bounds kernel stack use; overflow
  * conservatively means "still pending". */
 static BOOL
-IntCompositionTreeHasPendingPaint(_In_ PWND Root)
+IntCompositionTreeHasOtherPendingPaint(_In_ PWND Root, _In_opt_ PWND Painted)
 {
     PWND Stack[DWM_MAX_TOP_LEVEL_WINDOWS];
     ULONG Count = 0;
@@ -5947,7 +6031,7 @@ IntCompositionTreeHasPendingPaint(_In_ PWND Root)
 
         if (!(Wnd->style & WS_VISIBLE))
             continue;
-        if (Wnd->hrgnUpdate != NULL || (Wnd->state & WNDS_INTERNALPAINT))
+        if (Wnd != Painted && (Wnd->hrgnUpdate != NULL || (Wnd->state & WNDS_INTERNALPAINT)))
             return TRUE;
 
         for (Child = Wnd->spwndChild; Child != NULL; Child = Child->spwndNext)
@@ -5958,6 +6042,12 @@ IntCompositionTreeHasPendingPaint(_In_ PWND Root)
         }
     }
     return FALSE;
+}
+
+static BOOL
+IntCompositionTreeHasPendingPaint(_In_ PWND Root)
+{
+    return IntCompositionTreeHasOtherPendingPaint(Root, NULL);
 }
 
 static BOOL
@@ -6522,23 +6612,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 }
                 if (BackingPublished)
                 {
-                    e->Redirect.FrontValid = TRUE;
-                    IntCompositionHideMergedFrames(e);
-                    e->Redirect.BasePreviousUpdateId = e->Redirect.BaseUpdateId;
-                    e->Redirect.BaseUpdateId = ++g_BaseUpdateSequence;
-                    e->Redirect.BasePublishedFrame = g_DwmFrameIssued + 1;
-                    e->Redirect.BaseDirtyRect = PublishedBounds;
-                    e->Redirect.BackDirtyValid = FALSE;
-                    e->Redirect.rcFrontClient = e->Redirect.rcClient;
-                    e->Redirect.FrontClientLogCx = e->Redirect.ClientLogCx;
-                    e->Redirect.FrontClientLogCy = e->Redirect.ClientLogCy;
-                    BackingChanged = TRUE;
-                    if (e->Redirect.GdiPublishedUpdateId >
-                        e->Redirect.GdiConsumedUpdateId)
-                    {
-                        e->Redirect.GdiConsumedUpdateId =
-                            e->Redirect.GdiPublishedUpdateId;
-                    }
+                    IntCompositionBackPublished(e, &PublishedBounds);
                 }
                 else if (ppdev != NULL)
                 {
@@ -6550,10 +6624,11 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             {
                 if (bBusy || bPaintPending ||
                     e->Redirect.FrontHeld)
-                    PaintDeferred = TRUE;
+                    PaintDeferred = e->PaintDeferred = TRUE;
                 else
                     DeferredDamage = TRUE;
             }
+            BackingChanged = e->Redirect.BasePublishedFrame > g_DwmFrameIssued;
         }
 
         /* A GPU client present cannot wait for its owner to dispatch a

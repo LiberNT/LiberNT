@@ -126,6 +126,7 @@ extern void func_GetDCEx(void);
 extern void func_GetProp(void);
 extern void func_SetWindowPlacementMaximized(void);
 extern void func_MdiCreateDelivery(void);
+extern void func_RepaintingWindow(void);
 extern void func_RetainedDCResize(void);
 extern void func_ScreenDcShrink(void);
 extern void func_WindowRegionDC(void);
@@ -454,6 +455,7 @@ const struct test winetest_testlist[] =
     { "GetProp", func_GetProp },
     { "SetWindowPlacementMaximized", func_SetWindowPlacementMaximized },
     { "MdiCreateDelivery", func_MdiCreateDelivery },
+    { "RepaintingWindow", func_RepaintingWindow },
     { "RetainedDCResize", func_RetainedDCResize },
     { "ScreenDcShrink", func_ScreenDcShrink },
     { "WindowRegionDC", func_WindowRegionDC },
