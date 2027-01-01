@@ -84,6 +84,7 @@ list(APPEND SOURCE
     DebugRegisters.c
     KernelDebuggerSwitch.c
     ExFatRename.c
+    CutCachedFile.c
     ExFatOverwrite.c
     FileStatInformation.c
     arm64_chpe.c
@@ -428,6 +429,7 @@ list(APPEND SOURCE
     WorkingSetWatch.c
     WorkingSetWatchRecords.c
     StackOverflow.c
+    SuspendedPageWriter.c
     StackProbe.c
     UserStackGuard.c
     SystemInfo.c
