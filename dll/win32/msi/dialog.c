@@ -4504,20 +4504,21 @@ static BOOL basic_ui_wanted( MSIPACKAGE *package )
     return level >= INSTALLUILEVEL_REDUCED && !TABLE_Exists( package->db, L"Dialog" );
 }
 
-static void basic_ui_set_string( HWND hwnd, int id, UINT string_id )
+static void basic_ui_set_string( HWND hwnd, int id, UINT string_id, LANGID language )
 {
-    WCHAR text[256];
+    WCHAR *text = msi_dup_string( string_id, language );
 
-    if (LoadStringW( msi_hInstance, string_id, text, ARRAY_SIZE(text) ))
-    {
-        if (id) SetDlgItemTextW( hwnd, id, text );
-        else SetWindowTextW( hwnd, text );
-    }
+    if (!text)
+        return;
+    if (id) SetDlgItemTextW( hwnd, id, text );
+    else SetWindowTextW( hwnd, text );
+    free( text );
 }
 
 void msi_basic_ui_start( MSIPACKAGE *package )
 {
     struct basic_ui *ui;
+    LANGID language = package->num_langids ? package->langids[0] : 0;
     WCHAR *remove;
 
     if (package->basic_ui || !basic_ui_wanted( package ))
@@ -4531,10 +4532,11 @@ void msi_basic_ui_start( MSIPACKAGE *package )
         return;
     }
     remove = msi_dup_property( package->db, L"REMOVE" );
-    basic_ui_set_string( ui->hwnd, 0, IDS_BASIC_UI_TITLE );
+    basic_ui_set_string( ui->hwnd, 0, IDS_BASIC_UI_TITLE, 0 );
     basic_ui_set_string( ui->hwnd, IDC_BASIC_UI_TEXT,
-                         remove && !wcsicmp( remove, L"ALL" ) ? IDS_BASIC_UI_PREPARE_REMOVE : IDS_BASIC_UI_PREPARE );
-    basic_ui_set_string( ui->hwnd, IDCANCEL, IDS_BASIC_UI_CANCEL );
+                         remove && !wcsicmp( remove, L"ALL" ) ? IDS_BASIC_UI_PREPARE_REMOVE : IDS_BASIC_UI_PREPARE,
+                         language );
+    basic_ui_set_string( ui->hwnd, IDCANCEL, IDS_BASIC_UI_CANCEL, language );
     free( remove );
     if (package->ui_level & INSTALLUILEVEL_HIDECANCEL)
         ShowWindow( GetDlgItem( ui->hwnd, IDCANCEL ), SW_HIDE );
@@ -4557,15 +4559,17 @@ void msi_basic_ui_end( MSIPACKAGE *package )
 
 static void basic_ui_set_product( MSIPACKAGE *package, struct basic_ui *ui )
 {
-    WCHAR format[256], *name, *text;
+    LANGID language = msi_get_product_language( package->db );
+    WCHAR *format, *name, *text;
     int len;
 
     ui->named = TRUE;
+    basic_ui_set_string( ui->hwnd, IDCANCEL, IDS_BASIC_UI_CANCEL, language );
     name = msi_dup_property( package->db, L"ProductName" );
     if (!name)
         return;
     SetWindowTextW( ui->hwnd, name );
-    if (LoadStringW( msi_hInstance, IDS_BASIC_UI_CONFIGURE, format, ARRAY_SIZE(format) ))
+    if ((format = msi_dup_string( IDS_BASIC_UI_CONFIGURE, language )))
     {
         len = wcslen( format ) + wcslen( name ) + 1;
         if ((text = malloc( len * sizeof(WCHAR) )))
@@ -4574,11 +4578,12 @@ static void basic_ui_set_product( MSIPACKAGE *package, struct basic_ui *ui )
             SetDlgItemTextW( ui->hwnd, IDC_BASIC_UI_TEXT, text );
             free( text );
         }
+        free( format );
     }
     free( name );
 }
 
-static void basic_ui_progress( struct basic_ui *ui, MSIRECORD *record )
+static void basic_ui_progress( MSIPACKAGE *package, struct basic_ui *ui, MSIRECORD *record )
 {
     HWND bar = GetDlgItem( ui->hwnd, IDC_BASIC_UI_PROGRESS );
     ULONG value = MSI_RecordGetInteger( record, 2 );
@@ -4591,7 +4596,8 @@ static void basic_ui_progress( struct basic_ui *ui, MSIRECORD *record )
         ui->current = ui->backwards ? ui->max : 0;
         ShowWindow( bar, SW_SHOW );
         if (MSI_RecordGetInteger( record, 4 ) == 1)
-            basic_ui_set_string( ui->hwnd, IDC_BASIC_UI_ACTION, IDS_BASIC_UI_GATHER );
+            basic_ui_set_string( ui->hwnd, IDC_BASIC_UI_ACTION, IDS_BASIC_UI_GATHER,
+                                 msi_get_product_language( package->db ) );
         else if (value)
             SetDlgItemTextW( ui->hwnd, IDC_BASIC_UI_ACTION, L"" );
         break;
@@ -4634,7 +4640,7 @@ INT msi_basic_ui_message( MSIPACKAGE *package, INSTALLMESSAGE type, MSIRECORD *r
         break;
     case INSTALLMESSAGE_PROGRESS:
         if (record)
-            basic_ui_progress( ui, record );
+            basic_ui_progress( package, ui, record );
         break;
     case INSTALLMESSAGE_COMMONDATA:
         if (record && MSI_RecordGetInteger( record, 1 ) == 2 && !(package->ui_level & INSTALLUILEVEL_HIDECANCEL))
