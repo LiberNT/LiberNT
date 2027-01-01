@@ -52,7 +52,7 @@ CcReadAheadNote(
     if (State->SequentialHits < CC_SEQUENTIAL_HITS)
         return FALSE;
 
-    Window = (ULONG64)State->Granularity << ((State->SequentialHits > 8) ? 3 : (State->SequentialHits / 3));
+    Window = (ULONG64)State->Granularity << ((State->SequentialHits > 21) ? 7 : (State->SequentialHits / 3));
     if (Window > CC_READ_AHEAD_MAX)
         Window = CC_READ_AHEAD_MAX;
 
