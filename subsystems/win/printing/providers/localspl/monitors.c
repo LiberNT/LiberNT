@@ -48,63 +48,53 @@ FindPrintMonitor(PCWSTR pwszName)
 
 static LONG WINAPI CreateKey(HANDLE hcKey, LPCWSTR pszSubKey, DWORD dwOptions, REGSAM samDesired, PSECURITY_ATTRIBUTES pSecurityAttributes, PHANDLE phckResult, PDWORD pdwDisposition, HANDLE hSpooler)
 {
-    FIXME("stub\n");
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    return RegCreateKeyExW((HKEY)hcKey, pszSubKey, 0, NULL, dwOptions, samDesired, pSecurityAttributes, (PHKEY)phckResult, pdwDisposition);
 }
 
 static LONG WINAPI OpenKey(HANDLE hcKey, LPCWSTR pszSubKey, REGSAM samDesired, PHANDLE phkResult, HANDLE hSpooler)
 {
-    FIXME("stub\n");
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    return RegOpenKeyExW((HKEY)hcKey, pszSubKey, 0, samDesired, (PHKEY)phkResult);
 }
 
 static LONG WINAPI CloseKey(HANDLE hcKey, HANDLE hSpooler)
 {
-    FIXME("stub\n");
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    return RegCloseKey((HKEY)hcKey);
 }
 
 static LONG WINAPI DeleteKey(HANDLE hcKey, LPCWSTR pszSubKey, HANDLE hSpooler)
 {
-    FIXME("stub\n");
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    return RegDeleteKeyW((HKEY)hcKey, pszSubKey);
 }
 
 static LONG WINAPI EnumKey(HANDLE hcKey, DWORD dwIndex, LPWSTR pszName, PDWORD pcchName, PFILETIME pftLastWriteTime, HANDLE hSpooler)
 {
-    FIXME("stub\n");
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    return RegEnumKeyExW((HKEY)hcKey, dwIndex, pszName, pcchName, NULL, NULL, NULL, pftLastWriteTime);
 }
 
 static LONG WINAPI QueryInfoKey(HANDLE hcKey, PDWORD pcSubKeys, PDWORD pcbKey, PDWORD pcValues, PDWORD pcbValue, PDWORD pcbData, PDWORD pcbSecurityDescriptor, PFILETIME pftLastWriteTime,
                 HANDLE hSpooler)
 {
-    FIXME("stub\n");
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    return RegQueryInfoKeyW((HKEY)hcKey, NULL, NULL, NULL, pcSubKeys, pcbKey, NULL, pcValues, pcbValue, pcbData, pcbSecurityDescriptor, pftLastWriteTime);
 }
 
 static LONG WINAPI SetValue(HANDLE hcKey, LPCWSTR pszValue, DWORD dwType, const BYTE* pData, DWORD cbData, HANDLE hSpooler)
 {
-    FIXME("stub\n");
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    return RegSetValueExW((HKEY)hcKey, pszValue, 0, dwType, pData, cbData);
 }
 
 static LONG WINAPI DeleteValue(HANDLE hcKey, LPCWSTR pszValue, HANDLE hSpooler)
 {
-    FIXME("stub\n");
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    return RegDeleteValueW((HKEY)hcKey, pszValue);
 }
 
 static LONG WINAPI EnumValue(HANDLE hcKey, DWORD dwIndex, LPWSTR pszValue, PDWORD pcbValue, PDWORD pType, PBYTE pData, PDWORD pcbData, HANDLE hSpooler)
 {
-    FIXME("stub\n");
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    return RegEnumValueW((HKEY)hcKey, dwIndex, pszValue, pcbValue, NULL, pType, pData, pcbData);
 }
 
 static LONG WINAPI QueryValue(HANDLE hcKey, LPCWSTR pszValue, PDWORD pType, PBYTE pData, PDWORD pcbData, HANDLE hSpooler)
 {
-    FIXME("stub\n");
-    return ERROR_CALL_NOT_IMPLEMENTED;
+    return RegQueryValueExW((HKEY)hcKey, pszValue, NULL, pType, pData, pcbData);
 }
 
 static MONITORREG MonReg =
@@ -181,6 +171,9 @@ InitializePrintMonitorList(void)
 
         if (pPrintMonitor)
         {
+            if (pPrintMonitor->hRegistryKey)
+                RegCloseKey(pPrintMonitor->hRegistryKey);
+
             if (pPrintMonitor->pwszFileName)
                 DllFreeSplMem(pPrintMonitor->pwszFileName);
 
@@ -221,7 +214,7 @@ InitializePrintMonitorList(void)
         }
 
         // Open this Print Monitor's registry key.
-        dwErrorCode = (DWORD)RegOpenKeyExW(hKey, pPrintMonitor->pwszName, 0, KEY_READ, &hSubKey);
+        dwErrorCode = (DWORD)RegOpenKeyExW(hKey, pPrintMonitor->pwszName, 0, KEY_READ | KEY_WRITE, &hSubKey);
         if (dwErrorCode != ERROR_SUCCESS)
         {
             ERR("RegOpenKeyExW failed for Print Provider \"%S\" with status %lu!\n", pPrintMonitor->pwszName, dwErrorCode);
@@ -248,12 +241,13 @@ InitializePrintMonitorList(void)
         if (pfnInitializePrintMonitor2)
         {
             // Prepare a MONITORINIT structure.
+            ZeroMemory(&MonitorInit, sizeof(MonitorInit));
             MonitorInit.cbSize = sizeof(MONITORINIT);
             MonitorInit.bLocal = TRUE;
-
-            // TODO: Fill the other fields.
-            MonitorInit.hckRegistryRoot = hKey;
+            MonitorInit.hckRegistryRoot = hSubKey;
             MonitorInit.pMonitorReg = &MonReg;
+            pPrintMonitor->hRegistryKey = hSubKey;
+            hSubKey = NULL;
 
             // Call the Level 2 initialization routine.
             pPrintMonitor->pMonitor = (PMONITOR2)pfnInitializePrintMonitor2(&MonitorInit, &pPrintMonitor->hMonitor);
@@ -320,6 +314,9 @@ Cleanup:
 
     if (pPrintMonitor)
     {
+        if (pPrintMonitor->hRegistryKey)
+            RegCloseKey(pPrintMonitor->hRegistryKey);
+
         if (pPrintMonitor->pwszFileName)
             DllFreeSplMem(pPrintMonitor->pwszFileName);
 
@@ -477,7 +474,7 @@ AddPrintMonitorList( LPCWSTR pName, LPWSTR DllName )
     StringCbCatW(wszRegRoot, sizeof(wszRegRoot), pName);
 
     // Open the key containing Print Monitors.
-    dwErrorCode = (DWORD)RegOpenKeyW( HKEY_LOCAL_MACHINE, wszRegRoot, &hKey );
+    dwErrorCode = (DWORD)RegOpenKeyExW(HKEY_LOCAL_MACHINE, wszRegRoot, 0, KEY_READ | KEY_WRITE, &hKey);
     if (dwErrorCode != ERROR_SUCCESS)
     {
         ERR("RegOpenKeyExW %S failed with status %lu!\n", wszRegRoot, dwErrorCode);
@@ -547,12 +544,13 @@ AddPrintMonitorList( LPCWSTR pName, LPWSTR DllName )
     if (pfnInitializePrintMonitor2)
     {
         // Prepare a MONITORINIT structure.
+        ZeroMemory(&MonitorInit, sizeof(MonitorInit));
         MonitorInit.cbSize = sizeof(MONITORINIT);
         MonitorInit.bLocal = TRUE;
-
-        // TODO: Fill the other fields.
         MonitorInit.hckRegistryRoot = hKey;
         MonitorInit.pMonitorReg = &MonReg;
+        pPrintMonitor->hRegistryKey = hKey;
+        hKey = NULL;
 
         // Call the Level 2 initialization routine.
         pPrintMonitor->pMonitor = (PMONITOR2)pfnInitializePrintMonitor2(&MonitorInit, &pPrintMonitor->hMonitor);
@@ -615,6 +613,9 @@ Cleanup:
 
     if (pPrintMonitor)
     {
+        if (pPrintMonitor->hRegistryKey)
+            RegCloseKey(pPrintMonitor->hRegistryKey);
+
         if (pPrintMonitor->pwszFileName)
             DllFreeSplMem(pPrintMonitor->pwszFileName);
 
@@ -764,6 +765,9 @@ LocalDeleteMonitor(PWSTR pName, PWSTR pEnvironment, PWSTR pMonitorName)
                pm2->pfnShutdown(pPrintMonitor->hMonitor);
            }
        }
+
+       if (pPrintMonitor->hRegistryKey)
+           RegCloseKey(pPrintMonitor->hRegistryKey);
 
        if ( pPrintMonitor->hModule )
            FreeLibrary(pPrintMonitor->hModule);

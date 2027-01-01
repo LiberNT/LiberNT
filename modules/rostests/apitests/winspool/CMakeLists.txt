@@ -6,6 +6,8 @@ add_rostests_file(TARGET usbprobe)
 list(APPEND SOURCE
     ChangeNotification.c
     ClosePrinter.c
+    DeletePrinter.c
+    XcvData.c
     EnumPrinters.c
     EnumPrintProcessorDatatypes.c
     GetDefaultPrinter.c
@@ -13,6 +15,7 @@ list(APPEND SOURCE
     GetPrinterData.c
     GetPrintProcessorDirectory.c
     IsValidDevmode.c
+    IppPortMonitor.c
     OpenPrinter.c
     OpenPrinter2.c
     PrintJobOutput.c

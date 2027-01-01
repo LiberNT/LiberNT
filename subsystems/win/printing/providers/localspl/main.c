@@ -6,7 +6,6 @@
  */
 
 #include "precomp.h"
-#include "jobstate.h"
 
 // Global Variables
 HKEY hPrintKey = NULL;
@@ -38,7 +37,7 @@ static const PRINTPROVIDOR _PrintProviderFunctions = {
     LocalGetJob,                                // fpGetJob
     LocalEnumJobs,                              // fpEnumJobs
     LocalAddPrinter,                            // fpAddPrinter
-    NULL,                                       // fpDeletePrinter
+    LocalDeletePrinter,                         // fpDeletePrinter
     NULL,                                       // fpSetPrinter
     LocalGetPrinter,                            // fpGetPrinter
     LocalEnumPrinters,                          // fpEnumPrinters
@@ -238,7 +237,6 @@ DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
     {
         case DLL_PROCESS_ATTACH:
             DisableThreadLibraryCalls(hinstDLL);
-            LntInitializeJobState();
             InitializeNotifications();
             return _InitializeLocalSpooler();
 

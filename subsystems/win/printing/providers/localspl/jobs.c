@@ -40,7 +40,6 @@ static DWORD dwJobInfo2Offsets[] = {
     MAXDWORD
 };
 
-
 /**
  * @name _EqualStrings
  *
@@ -59,14 +58,8 @@ static DWORD dwJobInfo2Offsets[] = {
 static __inline BOOL
 _EqualStrings(PCWSTR pwszA, PCWSTR pwszB)
 {
-    if (!pwszA && !pwszB)
-        return TRUE;
-
-    if (pwszA && !pwszB)
-        return FALSE;
-
-    if (!pwszA && pwszB)
-        return FALSE;
+    if (!pwszA || !pwszB)
+        return pwszA == pwszB;
 
     return (wcscmp(pwszA, pwszB) == 0);
 }
@@ -216,11 +209,14 @@ InitializeGlobalJobList(void)
         if (!pJob)
             continue;
 
+        EnterCriticalSection(&PrinterListLock);
+
         // Add it to the Global Job List.
         if (!InsertElementSkiplist(&GlobalJobList, pJob))
         {
             dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
             ERR("InsertElementSkiplist failed for job %lu for the GlobalJobList!\n", pJob->dwJobID);
+            LeaveCriticalSection(&PrinterListLock);
             goto Cleanup;
         }
 
@@ -229,14 +225,28 @@ InitializeGlobalJobList(void)
         {
             dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
             ERR("InsertElementSkiplist failed for job %lu for the Printer's Job List!\n", pJob->dwJobID);
+            DeleteElementSkiplist(&GlobalJobList, pJob);
+            LeaveCriticalSection(&PrinterListLock);
             goto Cleanup;
         }
+
+        // Membership in the two job lists owns one reference. The reference
+        // owned by the caller of ReadJobShadowFile is released below.
+        ReferenceJob(pJob);
+        pJob->bInJobLists = TRUE;
+        LeaveCriticalSection(&PrinterListLock);
+
+        ReleaseJob(pJob);
+        pJob = NULL;
     }
     while (FindNextFileW(hFind, &FindData));
 
     dwErrorCode = ERROR_SUCCESS;
 
 Cleanup:
+    if (pJob)
+        ReleaseJob(pJob);
+
     // Outside the loop
     if (hFind)
         FindClose(hFind);
@@ -253,6 +263,29 @@ InitializePrinterJobList(PLOCAL_PRINTER pPrinter)
     // Initialize an empty list for this printer's jobs.
     // This one is only for sorting the jobs. If you need to lookup a job, search the GlobalJobList by Job ID.
     InitializeSkiplist(&pPrinter->JobList, DllAllocSplMem, _PrinterJobListCompareRoutine, (PSKIPLIST_FREE_ROUTINE)DllFreeSplMem);
+}
+
+BOOL
+IsJobHiddenForDeletion(PLOCAL_JOB pJob)
+{
+    return pJob->pPrinter->bDeletePending &&
+           !InterlockedCompareExchange(&pJob->dwJobHandleCount, 0, 0) &&
+           InterlockedCompareExchange(&pJob->dwDeleteRequested, 0, 0);
+}
+
+DWORD
+CountVisibleJobs(PLOCAL_PRINTER pPrinter)
+{
+    DWORD cJobs = 0;
+    PSKIPLIST_NODE pNode;
+
+    for (pNode = pPrinter->JobList.Head.Next[0]; pNode; pNode = pNode->Next[0])
+    {
+        if (!IsJobHiddenForDeletion((PLOCAL_JOB)pNode->Element))
+            cJobs++;
+    }
+
+    return cJobs;
 }
 
 DWORD WINAPI
@@ -280,15 +313,10 @@ CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle)
         goto Cleanup;
     }
 
-    // Reserve an ID for this job.
-    if (!_GetNextJobID(&pJob->dwJobID))
-    {
-        dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
-        goto Cleanup;
-    }
-
     // Copy over defaults to the LOCAL_JOB structure.
+    pJob->dwReferences = 1;
     pJob->pPrinter = pPrinterHandle->pPrinter;
+    ReferencePrinter(pJob->pPrinter);
     pJob->pPrintProcessor = pPrinterHandle->pPrinter->pPrintProcessor;
     pJob->dwPriority = DEF_PRIORITY;
     pJob->dwStatus = JOB_STATUS_SPOOLING;
@@ -297,9 +325,21 @@ CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle)
     pJob->pDevMode = DuplicateDevMode(pPrinterHandle->pDevMode);
     GetSystemTime(&pJob->stSubmitted);
 
+    if (!pJob->pwszDatatype || !pJob->pwszDocumentName || !pJob->pDevMode)
+    {
+        dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+        goto Cleanup;
+    }
+
     // Get the user name for the Job.
     cchUserName = UNLEN + 1;
     pJob->pwszUserName = DllAllocSplMem(cchUserName * sizeof(WCHAR));
+    if (!pJob->pwszUserName)
+    {
+        dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+        goto Cleanup;
+    }
+
     if (!GetUserNameW(pJob->pwszUserName, &cchUserName))
     {
         dwErrorCode = GetLastError();
@@ -334,14 +374,37 @@ CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle)
 
     cchMachineName = wcslen(pwszMachineName);
     pJob->pwszMachineName = DllAllocSplMem((cchMachineName + cchDoubleBackslash + 1) * sizeof(WCHAR));
+    if (!pJob->pwszMachineName)
+    {
+        dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+        goto Cleanup;
+    }
+
     CopyMemory(pJob->pwszMachineName, wszDoubleBackslash, cchDoubleBackslash * sizeof(WCHAR));
     CopyMemory(&pJob->pwszMachineName[cchDoubleBackslash], pwszMachineName, (cchMachineName + 1) * sizeof(WCHAR));
+
+    EnterCriticalSection(&PrinterListLock);
+    if (pJob->pPrinter->bDeletePending)
+    {
+        dwErrorCode = ERROR_PRINTER_DELETED;
+        LeaveCriticalSection(&PrinterListLock);
+        goto Cleanup;
+    }
+
+    // Reserve an ID while the job namespace is serialized.
+    if (!_GetNextJobID(&pJob->dwJobID))
+    {
+        dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+        LeaveCriticalSection(&PrinterListLock);
+        goto Cleanup;
+    }
 
     // Add the job to the Global Job List.
     if (!InsertElementSkiplist(&GlobalJobList, pJob))
     {
         dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
         ERR("InsertElementSkiplist failed for job %lu for the GlobalJobList!\n", pJob->dwJobID);
+        LeaveCriticalSection(&PrinterListLock);
         goto Cleanup;
     }
 
@@ -351,8 +414,15 @@ CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle)
     {
         dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
         ERR("InsertTailElementSkiplist failed for job %lu for the Printer's Job List!\n", pJob->dwJobID);
+        DeleteElementSkiplist(&GlobalJobList, pJob);
+        LeaveCriticalSection(&PrinterListLock);
         goto Cleanup;
     }
+
+    // Membership in the two job lists owns one reference.
+    ReferenceJob(pJob);
+    pJob->bInJobLists = TRUE;
+    LeaveCriticalSection(&PrinterListLock);
 
     // We were successful!
     pPrinterHandle->bStartedDoc = TRUE;
@@ -364,7 +434,7 @@ CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle)
 
 Cleanup:
     if (pJob)
-        LntFreeJobWithState(pJob);
+        ReleaseJob(pJob);
 
     if (pwszMachineName)
         RpcStringFreeW(&pwszMachineName);
@@ -448,7 +518,6 @@ Cleanup:
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
 }
-
 
 static void
 _LocalGetJobLevel1(PLOCAL_JOB pJob, PJOB_INFO_1W* ppJobInfo, PBYTE* ppJobInfoEnd, PDWORD pcbNeeded)
@@ -676,10 +745,13 @@ LocalGetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pStart, DWORD cbBuf
 
     pPrinterHandle = (PLOCAL_PRINTER_HANDLE)pHandle->pSpecificHandle;
 
+    EnterCriticalSection(&PrinterListLock);
+
     // Get the desired job.
     pJob = LookupElementSkiplist(&GlobalJobList, &JobId, NULL);
-    if (!pJob || pJob->pPrinter != pPrinterHandle->pPrinter)
+    if (!pJob || pJob->pPrinter != pPrinterHandle->pPrinter || IsJobHiddenForDeletion(pJob))
     {
+        LeaveCriticalSection(&PrinterListLock);
         dwErrorCode = ERROR_INVALID_PARAMETER;
         goto Cleanup;
     }
@@ -687,6 +759,7 @@ LocalGetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pStart, DWORD cbBuf
     if (Level > 2)
     {
         // The caller supplied an invalid level for GetJob.
+        LeaveCriticalSection(&PrinterListLock);
         dwErrorCode = ERROR_INVALID_LEVEL;
         goto Cleanup;
     }
@@ -702,6 +775,7 @@ LocalGetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pStart, DWORD cbBuf
     // Check if the supplied buffer is large enough.
     if (cbBuf < *pcbNeeded)
     {
+        LeaveCriticalSection(&PrinterListLock);
         dwErrorCode = ERROR_INSUFFICIENT_BUFFER;
         goto Cleanup;
     }
@@ -715,6 +789,7 @@ LocalGetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pStart, DWORD cbBuf
         _LocalGetJobLevel2(pJob, (PJOB_INFO_2W*)&pStart, &pEnd, NULL);
 
     dwErrorCode = ERROR_SUCCESS;
+    LeaveCriticalSection(&PrinterListLock);
 
 Cleanup:
     SetLastError(dwErrorCode);
@@ -743,7 +818,6 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
-
         *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_DATATYPE);
     }
 
@@ -757,7 +831,6 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
-
         *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_DOCUMENT);
     }
 
@@ -771,7 +844,6 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
-
         *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_STATUS_STRING);
     }
 
@@ -787,7 +859,6 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
-
         *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_USER_NAME);
     }
 
@@ -800,25 +871,28 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
 
         // Remove and reinsert the job in the Printer's Job List.
         // The Compare function will be used to find the right position now considering the new priority.
-        DeleteElementSkiplist(&pJob->pPrinter->JobList, pJob);
-        InsertElementSkiplist(&pJob->pPrinter->JobList, pJob);
+        if (pJob->bInJobLists)
+        {
+            DeleteElementSkiplist(&pJob->pPrinter->JobList, pJob);
+            InsertElementSkiplist(&pJob->pPrinter->JobList, pJob);
+        }
     }
 
     // Check if the status flags have changed.
-    if ((DWORD)InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) != pJobInfo->Status)
+    if (pJob->dwStatus != pJobInfo->Status)
     {
         // Only add status flags that make sense.
         if (pJobInfo->Status & JOB_STATUS_PAUSED)
-            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAUSED);
+            pJob->dwStatus |= JOB_STATUS_PAUSED;
 
         if (pJobInfo->Status & JOB_STATUS_ERROR)
-            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_ERROR);
+            pJob->dwStatus |= JOB_STATUS_ERROR;
 
         if (pJobInfo->Status & JOB_STATUS_OFFLINE)
-            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_OFFLINE);
+            pJob->dwStatus |= JOB_STATUS_OFFLINE;
 
         if (pJobInfo->Status & JOB_STATUS_PAPEROUT)
-            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAPEROUT);
+            pJob->dwStatus |= JOB_STATUS_PAPEROUT;
 
         *pdwFields |= NOTIFY_JOB_STATUS;
     }
@@ -859,7 +933,6 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
-
         *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_DATATYPE);
     }
 
@@ -873,7 +946,6 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
-
         *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_DOCUMENT);
     }
 
@@ -889,7 +961,6 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
-
         *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_NOTIFY_NAME);
     }
 
@@ -903,7 +974,6 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
-
         *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_PARAMETERS);
     }
 
@@ -917,7 +987,6 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
-
         *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_STATUS_STRING);
     }
 
@@ -933,7 +1002,6 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
-
         *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_USER_NAME);
     }
 
@@ -946,25 +1014,28 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
 
         // Remove and reinsert the job in the Printer's Job List.
         // The Compare function will be used to find the right position now considering the new priority.
-        DeleteElementSkiplist(&pJob->pPrinter->JobList, pJob);
-        InsertElementSkiplist(&pJob->pPrinter->JobList, pJob);
+        if (pJob->bInJobLists)
+        {
+            DeleteElementSkiplist(&pJob->pPrinter->JobList, pJob);
+            InsertElementSkiplist(&pJob->pPrinter->JobList, pJob);
+        }
     }
 
     // Check if the status flags have changed.
-    if ((DWORD)InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) != pJobInfo->Status)
+    if (pJob->dwStatus != pJobInfo->Status)
     {
         // Only add status flags that make sense.
         if (pJobInfo->Status & JOB_STATUS_PAUSED)
-            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAUSED);
+            pJob->dwStatus |= JOB_STATUS_PAUSED;
 
         if (pJobInfo->Status & JOB_STATUS_ERROR)
-            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_ERROR);
+            pJob->dwStatus |= JOB_STATUS_ERROR;
 
         if (pJobInfo->Status & JOB_STATUS_OFFLINE)
-            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_OFFLINE);
+            pJob->dwStatus |= JOB_STATUS_OFFLINE;
 
         if (pJobInfo->Status & JOB_STATUS_PAPEROUT)
-            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAPEROUT);
+            pJob->dwStatus |= JOB_STATUS_PAPEROUT;
 
         *pdwFields |= NOTIFY_JOB_STATUS;
     }
@@ -978,11 +1049,12 @@ Cleanup:
 BOOL WINAPI
 LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Command)
 {
-    BOOL bJobStateLockHeld = FALSE;
+    BOOL bJobReferenced = FALSE;
+    BOOL bLockHeld = FALSE;
     DWORD dwErrorCode = ERROR_SUCCESS;
     DWORD dwFields = 0;
     PLOCAL_HANDLE pHandle;
-    PLOCAL_JOB pJob;
+    PLOCAL_JOB pJob = NULL;
     PLOCAL_PRINTER_HANDLE pPrinterHandle;
     WCHAR wszFullPath[MAX_PATH];
 
@@ -998,16 +1070,20 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
 
     pPrinterHandle = (PLOCAL_PRINTER_HANDLE)pHandle->pSpecificHandle;
 
-    LntEnterJobStateLock();
-    bJobStateLockHeld = TRUE;
+    // Serialize job information and list membership against other job operations.
+    EnterCriticalSection(&PrinterListLock);
+    bLockHeld = TRUE;
 
-    // Get the desired job.
     pJob = LookupElementSkiplist(&GlobalJobList, &JobId, NULL);
-    if (!pJob || pJob->pPrinter != pPrinterHandle->pPrinter)
+    if (!pJob || pJob->pPrinter != pPrinterHandle->pPrinter || IsJobHiddenForDeletion(pJob))
     {
         dwErrorCode = ERROR_INVALID_PARAMETER;
         goto Cleanup;
     }
+
+    // Keep the object alive even if the command removes it from the lists.
+    ReferenceJob(pJob);
+    bJobReferenced = TRUE;
 
     // Set new job information if a valid level was given.
     if (Level == 1)
@@ -1034,8 +1110,10 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
     {
         if (Command == JOB_CONTROL_SENT_TO_PRINTER)
         {
-            // This indicates the end of the Print Job.
-            FreeJob(pJob);
+            // This indicates the end of the Print Job. Dropping the list
+            // reference cannot free the object here: the printing thread,
+            // open job handles, or this routine may still own references.
+            RemoveJob(pJob);
 
             // TODO: All open handles associated with the job need to be invalidated.
             // This certainly needs handle tracking...
@@ -1047,8 +1125,11 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
     }
 
 Cleanup:
-    if (bJobStateLockHeld)
-        LntLeaveJobStateLock();
+    if (bLockHeld)
+        LeaveCriticalSection(&PrinterListLock);
+
+    if (bJobReferenced)
+        ReleaseJob(pJob);
 
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
@@ -1089,8 +1170,25 @@ LocalEnumJobs(HANDLE hPrinter, DWORD FirstJob, DWORD NoJobs, DWORD Level, PBYTE 
     *pcbNeeded = 0;
     *pcReturned = 0;
 
-    // Lookup the node of the first job requested by the caller in the Printer's Job List.
-    pFirstJobNode = LookupNodeByIndexSkiplist(&pPrinterHandle->pPrinter->JobList, FirstJob);
+    EnterCriticalSection(&PrinterListLock);
+
+    /* Lookup the node of the first visible job requested by the caller.
+     * Jobs whose last job handle has closed disappear from a delete-pending
+     * printer before their printing thread has finished reclaiming them. */
+    pFirstJobNode = NULL;
+    i = 0;
+    for (pNode = pPrinterHandle->pPrinter->JobList.Head.Next[0]; pNode; pNode = pNode->Next[0])
+    {
+        if (IsJobHiddenForDeletion((PLOCAL_JOB)pNode->Element))
+            continue;
+
+        if (i == FirstJob)
+        {
+            pFirstJobNode = pNode;
+            break;
+        }
+        i++;
+    }
 
     // Count the required buffer size and the number of jobs.
     i = 0;
@@ -1099,6 +1197,10 @@ LocalEnumJobs(HANDLE hPrinter, DWORD FirstJob, DWORD NoJobs, DWORD Level, PBYTE 
     while (i < NoJobs && pNode)
     {
         pJob = (PLOCAL_JOB)pNode->Element;
+        pNode = pNode->Next[0];
+
+        if (IsJobHiddenForDeletion(pJob))
+            continue;
 
         if (Level == 1)
             _LocalGetJobLevel1(pJob, NULL, NULL, pcbNeeded);
@@ -1107,12 +1209,12 @@ LocalEnumJobs(HANDLE hPrinter, DWORD FirstJob, DWORD NoJobs, DWORD Level, PBYTE 
 
         // We stop either when there are no more jobs in the list or when the caller didn't request more, whatever comes first.
         i++;
-        pNode = pNode->Next[0];
     }
 
     // Check if the supplied buffer is large enough.
     if (cbBuf < *pcbNeeded)
     {
+        LeaveCriticalSection(&PrinterListLock);
         dwErrorCode = ERROR_INSUFFICIENT_BUFFER;
         goto Cleanup;
     }
@@ -1125,6 +1227,10 @@ LocalEnumJobs(HANDLE hPrinter, DWORD FirstJob, DWORD NoJobs, DWORD Level, PBYTE 
     while (i < NoJobs && pNode)
     {
         pJob = (PLOCAL_JOB)pNode->Element;
+        pNode = pNode->Next[0];
+
+        if (IsJobHiddenForDeletion(pJob))
+            continue;
 
         if (Level == 1)
             _LocalGetJobLevel1(pJob, (PJOB_INFO_1W*)&pStart, &pEnd, NULL);
@@ -1133,15 +1239,39 @@ LocalEnumJobs(HANDLE hPrinter, DWORD FirstJob, DWORD NoJobs, DWORD Level, PBYTE 
 
         // We stop either when there are no more jobs in the list or when the caller didn't request more, whatever comes first.
         i++;
-        pNode = pNode->Next[0];
     }
 
     *pcReturned = i;
     dwErrorCode = ERROR_SUCCESS;
+    LeaveCriticalSection(&PrinterListLock);
 
 Cleanup:
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
+}
+
+BOOL
+JobDeleteRequested(PLOCAL_JOB pJob)
+{
+    BOOL bPinnedForPrinterDeletion;
+
+    if (!InterlockedCompareExchange(&pJob->dwDeleteRequested, 0, 0) &&
+        !(InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_DELETED))
+    {
+        return FALSE;
+    }
+
+    /* A delete-pending printer keeps jobs visible while a job handle pins
+     * them.  Outside printer deletion, an explicit cancellation is not
+     * delayed by job handles.  Read the pinning state under PrinterListLock:
+     * the lock is the memory-ordering primitive for these fields on weakly
+     * ordered architectures. */
+    EnterCriticalSection(&PrinterListLock);
+    bPinnedForPrinterDeletion = pJob->pPrinter->bDeletePending &&
+                                InterlockedCompareExchange(&pJob->dwJobHandleCount, 0, 0);
+    LeaveCriticalSection(&PrinterListLock);
+
+    return !bPinnedForPrinterDeletion;
 }
 
 DWORD
@@ -1154,9 +1284,14 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
 
     ASSERT(pJob);
 
-    if (LntJobIsDeleting(pJob))
+    /* A job whose deletion was requested before its printing started has
+     * nothing to cancel: no print processor, no port and no thread exist for
+     * it yet.  Reclaim it here instead of spawning a printing thread only to
+     * have it tear everything down asynchronously.  This keeps the removal
+     * of an aborted spooled job synchronous for the caller of ScheduleJob. */
+    if (JobDeleteRequested(pJob))
     {
-        LntDeleteSpooledJob(pJob);
+        RemoveJob(pJob);
         return ERROR_SUCCESS;
     }
 
@@ -1166,18 +1301,21 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
     if (dwAttributes == INVALID_FILE_ATTRIBUTES || dwAttributes & FILE_ATTRIBUTE_DIRECTORY)
         return ERROR_SPOOL_FILE_NOT_FOUND;
 
-    InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_SPOOLING);
+    pJob->dwStatus &= ~JOB_STATUS_SPOOLING;
 
     wcscpy(wcsrchr(wszFullPath, L'.'), L".SHD");
     WriteJobShadowFile(wszFullPath, pJob);
 
     NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
 
+    // The printing thread owns this reference until its procedure exits.
+    ReferenceJob(pJob);
     hThread = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)PrintingThreadProc, pJob, 0, NULL);
     if (!hThread)
     {
         dwErrorCode = GetLastError();
         ERR("CreateThread failed with error %lu!\n", dwErrorCode);
+        ReleaseJob(pJob);
         return dwErrorCode;
     }
 
@@ -1188,9 +1326,9 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
 BOOL WINAPI
 LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
 {
-    BOOL bJobStateLockHeld = FALSE;
+    BOOL bJobReferenced = FALSE;
     DWORD dwErrorCode;
-    PLOCAL_JOB pJob;
+    PLOCAL_JOB pJob = NULL;
     PLOCAL_HANDLE pHandle = (PLOCAL_HANDLE)hPrinter;
     PLOCAL_PRINTER_HANDLE pPrinterHandle;
 
@@ -1205,16 +1343,19 @@ LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
 
     pPrinterHandle = (PLOCAL_PRINTER_HANDLE)pHandle->pSpecificHandle;
 
-    LntEnterJobStateLock();
-    bJobStateLockHeld = TRUE;
-
-    // Check if the Job ID is valid.
+    EnterCriticalSection(&PrinterListLock);
     pJob = LookupElementSkiplist(&GlobalJobList, &dwJobID, NULL);
-    if (!pJob || pJob->pPrinter != pPrinterHandle->pPrinter)
+    if (!pJob || pJob->pPrinter != pPrinterHandle->pPrinter || IsJobHiddenForDeletion(pJob))
     {
+        LeaveCriticalSection(&PrinterListLock);
         dwErrorCode = ERROR_INVALID_PARAMETER;
         goto Cleanup;
     }
+
+    // Keep the job object alive after leaving the job-list lock.
+    ReferenceJob(pJob);
+    bJobReferenced = TRUE;
+    LeaveCriticalSection(&PrinterListLock);
 
     // Check if this Job was started with AddJob.
     if (!pJob->bAddedJob)
@@ -1224,17 +1365,17 @@ LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID)
     }
 
     dwErrorCode = ScheduleSpooledJob(pJob);
-
-    // The printing thread owns a scheduled job.
-    if (dwErrorCode == ERROR_SUCCESS && pPrinterHandle->pJob == pJob)
+    if (dwErrorCode == ERROR_SUCCESS && pPrinterHandle->bStartedDoc && pPrinterHandle->pJob == pJob)
     {
+        // The started-document reference moves to the printing thread.
         pPrinterHandle->bStartedDoc = FALSE;
         pPrinterHandle->pJob = NULL;
+        ReleaseJob(pJob);
     }
 
 Cleanup:
-    if (bJobStateLockHeld)
-        LntLeaveJobStateLock();
+    if (bJobReferenced)
+        ReleaseJob(pJob);
 
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
@@ -1246,7 +1387,7 @@ ReadJobShadowFile(PCWSTR pwszFilePath)
     DWORD cbFileSize;
     DWORD cbRead;
     HANDLE hFile = INVALID_HANDLE_VALUE;
-    PLOCAL_JOB pJob;
+    PLOCAL_JOB pJob = NULL;
     PLOCAL_JOB pReturnValue = NULL;
     PLOCAL_PRINTER pPrinter;
     PLOCAL_PRINT_PROCESSOR pPrintProcessor;
@@ -1313,17 +1454,22 @@ ReadJobShadowFile(PCWSTR pwszFilePath)
         goto Cleanup;
     }
 
+    pJob->dwReferences = 1;
     pJob->dwJobID = pShadowFile->dwJobID;
     pJob->dwPriority = pShadowFile->dwPriority;
     pJob->dwStartTime = pShadowFile->dwStartTime;
     pJob->dwTotalPages = pShadowFile->dwTotalPages;
     pJob->dwUntilTime = pShadowFile->dwUntilTime;
     pJob->pPrinter = pPrinter;
+    ReferencePrinter(pPrinter);
     pJob->pPrintProcessor = pPrintProcessor;
     pJob->pDevMode = DuplicateDevMode((PDEVMODEW)((ULONG_PTR)pShadowFile + pShadowFile->offDevMode));
     pJob->pwszDatatype = AllocSplStr((PCWSTR)((ULONG_PTR)pShadowFile + pShadowFile->offDatatype));
     pJob->pwszMachineName = AllocSplStr((PCWSTR)((ULONG_PTR)pShadowFile + pShadowFile->offMachineName));
     CopyMemory(&pJob->stSubmitted, &pShadowFile->stSubmitted, sizeof(SYSTEMTIME));
+
+    if (!pJob->pDevMode || !pJob->pwszDatatype || !pJob->pwszMachineName)
+        goto Cleanup;
 
     // Copy the optional values.
     if (pShadowFile->offDocumentName)
@@ -1342,8 +1488,12 @@ ReadJobShadowFile(PCWSTR pwszFilePath)
     pJob->bAddedJob = TRUE;
 
     pReturnValue = pJob;
+    pJob = NULL;
 
 Cleanup:
+    if (pJob)
+        ReleaseJob(pJob);
+
     if (pShadowFile)
         DllFreeSplMem(pShadowFile);
 
@@ -1505,33 +1655,11 @@ Cleanup:
     return bReturnValue;
 }
 
-void
-FreeJob(PLOCAL_JOB pJob)
+static VOID
+_FreeJobObject(PLOCAL_JOB pJob)
 {
-    PWSTR pwszSHDFile;
+    PLOCAL_PRINTER pPrinter = pJob->pPrinter;
 
-    TRACE("FreeJob(%p)\n", pJob);
-
-    LntEnterJobStateLock();
-
-    pwszSHDFile = DllAllocSplMem(GetJobFilePath(L"SHD", 0, NULL));
-    if (pwszSHDFile && GetJobFilePath(L"SHD", pJob->dwJobID, pwszSHDFile))
-    {
-        DeleteFileW(pwszSHDFile);
-        wcscpy(wcsrchr(pwszSHDFile, L'.'), L".SPL");
-        DeleteFileW(pwszSHDFile);
-    }
-
-    if (pwszSHDFile)
-        DllFreeSplMem(pwszSHDFile);
-
-    // Remove the Job from both Job Lists.
-    DeleteElementSkiplist(&pJob->pPrinter->JobList, pJob);
-    DeleteElementSkiplist(&GlobalJobList, pJob);
-
-    LntMarkJobDeleted(pJob);
-
-    // Free memory for the mandatory fields.
     DllFreeSplMem(pJob->pDevMode);
     DllFreeSplStr(pJob->pwszDatatype);
     DllFreeSplStr(pJob->pwszDocumentName);
@@ -1539,7 +1667,6 @@ FreeJob(PLOCAL_JOB pJob)
     DllFreeSplStr(pJob->pwszNotifyName);
     DllFreeSplStr(pJob->pwszUserName);
 
-    // Free memory for the optional fields if they are present.
     if (pJob->pwszOutputFile)
         DllFreeSplStr(pJob->pwszOutputFile);
 
@@ -1549,8 +1676,64 @@ FreeJob(PLOCAL_JOB pJob)
     if (pJob->pwszStatus)
         DllFreeSplStr(pJob->pwszStatus);
 
-    // Finally free the job structure itself.
     LntFreeJobWithState(pJob);
+    ReleasePrinter(pPrinter);
+}
 
-    LntLeaveJobStateLock();
+VOID
+ReferenceJob(PLOCAL_JOB pJob)
+{
+    InterlockedIncrement(&pJob->dwReferences);
+}
+
+VOID
+ReleaseJob(PLOCAL_JOB pJob)
+{
+    if (!InterlockedDecrement(&pJob->dwReferences))
+        _FreeJobObject(pJob);
+}
+
+static VOID
+_DeleteJobFiles(DWORD dwJobID)
+{
+    PWSTR pwszSHDFile;
+
+    pwszSHDFile = DllAllocSplMem(GetJobFilePath(L"SHD", 0, NULL));
+    if (pwszSHDFile && GetJobFilePath(L"SHD", dwJobID, pwszSHDFile))
+    {
+        DeleteFileW(pwszSHDFile);
+        wcscpy(wcsrchr(pwszSHDFile, L'.'), L".SPL");
+        DeleteFileW(pwszSHDFile);
+    }
+
+    if (pwszSHDFile)
+        DllFreeSplMem(pwszSHDFile);
+}
+
+void
+RemoveJob(PLOCAL_JOB pJob)
+{
+    DWORD dwJobID = pJob->dwJobID;
+    BOOL bRemoved = FALSE;
+
+    TRACE("RemoveJob(%p)\n", pJob);
+
+    EnterCriticalSection(&PrinterListLock);
+    if (pJob->bInJobLists)
+    {
+        DeleteElementSkiplist(&pJob->pPrinter->JobList, pJob);
+        DeleteElementSkiplist(&GlobalJobList, pJob);
+        pJob->bInJobLists = FALSE;
+        bRemoved = TRUE;
+    }
+    LeaveCriticalSection(&PrinterListLock);
+
+    if (bRemoved)
+    {
+        InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_DELETED);
+        LntSignalJobState(pJob);
+        NotifyChange(PRINTER_CHANGE_DELETE_JOB | PRINTER_CHANGE_SET_PRINTER, pJob->pPrinter, NOTIFY_JOB_COUNT, pJob, NOTIFY_JOB_STATUS);
+        _DeleteJobFiles(dwJobID);
+        ReleaseJob(pJob);
+    }
 }

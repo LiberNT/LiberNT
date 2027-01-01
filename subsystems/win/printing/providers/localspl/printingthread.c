@@ -8,6 +8,20 @@
 #include "precomp.h"
 #include "jobstate.h"
 
+static VOID
+_ClosePrintProcessorHandle(PLOCAL_JOB pJob, PLOCAL_PRINT_PROCESSOR pPrintProcessor, HANDLE hPrintProcessor)
+{
+    /* ControlPrintProcessor callers use PrinterListLock to synchronize with
+     * this invalidation.  Once the handle is NULL here, no new caller can use
+     * it; a caller that already entered the critical section has finished
+     * before the handle is closed. */
+    EnterCriticalSection(&PrinterListLock);
+    InterlockedExchangePointer((PVOID*)&pJob->hPrintProcessor, NULL);
+    LeaveCriticalSection(&PrinterListLock);
+
+    pPrintProcessor->pfnClosePrintProcessor(hPrintProcessor);
+}
+
 DWORD WINAPI
 PrintingThreadProc(PLOCAL_JOB pJob)
 {
@@ -19,7 +33,6 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     DWORD cchPortName;
     DWORD cchPrinterName;
     DWORD dwErrorCode;
-    DWORD dwJobState;
     HANDLE hPrintProcessor = NULL;
     PLOCAL_PRINT_PROCESSOR pPrintProcessor = pJob->pPrintProcessor;
     PRINTPROCESSOROPENDATA OpenData;
@@ -28,12 +41,6 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     PWSTR pwszSPLFile = NULL;
 
     TRACE("PrintingThreadProc(%p)\n", pJob);
-
-    if (LntJobIsDeleting(pJob))
-    {
-        LntDeleteSpooledJob(pJob);
-        return ERROR_SUCCESS;
-    }
 
     // Prepare the pPrinterName parameter.
     // This is the string for LocalOpenPrinter to open a port (e.g. "LPT1:, Port").
@@ -61,7 +68,9 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     // Associate our job to the port. The next port handle created through LocalOpenPrinter will pick this up.
     // LocalStartDocPrinter needs this information to call StartDocPort of the Print Monitor, but as the parameters
     // for LocalOpenPrinter and LocalStartDocPrinter are fixed, we can only pass over the information this way.
+    EnterCriticalSection(&PrinterListLock);
     pJob->pPrinter->pPort->pNextJobToProcess = pJob;
+    LeaveCriticalSection(&PrinterListLock);
 
     // Open a handle to the Print Processor.
     hPrintProcessor = pPrintProcessor->pfnOpenPrintProcessor(pwszPrinterPort, &OpenData);
@@ -73,24 +82,14 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     }
 
     // Let other functions use the Print Processor as well while it's opened.
-    LntPublishJobPrintProcessor(pJob, hPrintProcessor);
-
-    if (LntWaitWhileJobPaused(pJob))
-        return LntCancelJobBeforePrinting(pJob, hPrintProcessor, pwszPrinterPort, OpenData.JobId);
-
-    // Printing starts here.
-    for (;;)
-    {
-        dwJobState = LntMarkJobPrinting(pJob);
-        if (!dwJobState)
-            break;
-
-        if (dwJobState == JOB_STATUS_DELETING)
-            return LntCancelJobBeforePrinting(pJob, hPrintProcessor, pwszPrinterPort, OpenData.JobId);
-
-        if (LntWaitWhileJobPaused(pJob))
-            return LntCancelJobBeforePrinting(pJob, hPrintProcessor, pwszPrinterPort, OpenData.JobId);
-    }
+    // The deletion check below pairs with the status publication in LocalSetJob,
+    // so a cancellation cannot pass both checkpoints unnoticed.
+    // Publish under PrinterListLock: LocalSetJob reads the handle under the same
+    // lock, so a cancellation that is ordered after this publication cannot miss
+    // it even on weakly ordered architectures.
+    EnterCriticalSection(&PrinterListLock);
+    InterlockedExchangePointer((PVOID*)&pJob->hPrintProcessor, hPrintProcessor);
+    LeaveCriticalSection(&PrinterListLock);
 
     // Prepare the pDocumentName parameter.
     cchPrinterName = wcslen(OpenData.pPrinterName);
@@ -106,26 +105,42 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     CopyMemory(&pwszPrinterAndJob[cchPrinterName], wszJobAppendix, cchJobAppendix * sizeof(WCHAR));
     _ultow(OpenData.JobId, &pwszPrinterAndJob[cchPrinterName + cchJobAppendix], 10);
 
-    // Print the document.
-    // Note that pJob is freed after this function, so we may not access it anymore.
+    if (!LntStartJobPrinting(pJob))
+    {
+        dwErrorCode = ERROR_PRINT_CANCELLED;
+        goto Cleanup;
+    }
+    NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
+
+    // Print the document. The port monitor may complete and remove the job
+    // from the queue inside this call; the printing thread reference keeps the
+    // object itself alive until the end of this procedure.
     if (!pPrintProcessor->pfnPrintDocumentOnPrintProcessor(hPrintProcessor, pwszPrinterAndJob))
     {
         dwErrorCode = GetLastError();
         ERR("PrintDocumentOnPrintProcessor failed with error %lu!\n", dwErrorCode);
 
-        LntMarkJobPrintError(pJob, OpenData.JobId);
+        if (!JobDeleteRequested(pJob))
+        {
+            /* When the document never reached the port, no completion is
+             * signalled and the job is still ours. Leave it in the queue in
+             * the error state instead of letting it appear to print forever. */
+            EnterCriticalSection(&PrinterListLock);
+            if (pJob->bInJobLists)
+            {
+                InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_PRINTING);
+                InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_ERROR);
+            }
+            LeaveCriticalSection(&PrinterListLock);
+        }
 
         goto Cleanup;
     }
 
-    // Close the Print Processor.
-    LntEnterJobStateLock();
-    LntWithdrawJobPrintProcessor(pJob, OpenData.JobId);
-    pPrintProcessor->pfnClosePrintProcessor(hPrintProcessor);
-    LntLeaveJobStateLock();
-    hPrintProcessor = NULL;
+    InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_PRINTING);
 
-    // Delete the spool file.
+    // Delete the spool file. If the monitor already completed the job, this
+    // deletion has no effect because removing the job deletes both artifacts.
     pwszSPLFile = DllAllocSplMem(GetJobFilePath(L"SPL", 0, NULL));
     if (!pwszSPLFile)
     {
@@ -141,13 +156,21 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     dwErrorCode = ERROR_SUCCESS;
 
 Cleanup:
+    /* Do not leave a dangling handoff behind when the print processor never
+     * reached StartDocPrinter for this job. */
+    EnterCriticalSection(&PrinterListLock);
+    if (pJob->pPrinter->pPort->pNextJobToProcess == pJob)
+        pJob->pPrinter->pPort->pNextJobToProcess = NULL;
+    LeaveCriticalSection(&PrinterListLock);
+
     if (hPrintProcessor)
-    {
-        LntEnterJobStateLock();
-        LntWithdrawJobPrintProcessor(pJob, OpenData.JobId);
-        pPrintProcessor->pfnClosePrintProcessor(hPrintProcessor);
-        LntLeaveJobStateLock();
-    }
+        _ClosePrintProcessorHandle(pJob, pPrintProcessor, hPrintProcessor);
+
+    /* A cancelled job receives no completion notification when cancellation
+     * happens before the port is reached, and some monitors do not report one
+     * for an incomplete document. Reclaim those jobs here. */
+    if (JobDeleteRequested(pJob))
+        RemoveJob(pJob);
 
     if (pwszPrinterPort)
         DllFreeSplMem(pwszPrinterPort);
@@ -158,5 +181,6 @@ Cleanup:
     if (pwszSPLFile)
         DllFreeSplMem(pwszSPLFile);
 
+    ReleaseJob(pJob);
     return dwErrorCode;
 }

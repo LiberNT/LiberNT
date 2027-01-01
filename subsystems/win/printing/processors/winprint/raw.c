@@ -26,7 +26,6 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
     // Use a read buffer of 256 KB size like Windows does.
     const DWORD cbReadBuffer = 262144;
 
-    BOOL bStartedDoc = FALSE;
     DOC_INFO_1W DocInfo1;
     DWORD cbRead;
     DWORD cbWritten;
@@ -64,8 +63,6 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
         goto Cleanup;
     }
 
-    bStartedDoc = TRUE;
-
     // Allocate a read buffer on the heap. This would easily exceed the stack size.
     pBuffer = DllAllocSplMem(cbReadBuffer);
     if (!pBuffer)
@@ -75,17 +72,61 @@ PrintRawJob(PWINPRINT_HANDLE pHandle, PWSTR pwszPrinterAndJob)
         goto Cleanup;
     }
 
-    // Loop as long as data is available.
-    while (ReadPrinter(hPrintJob, pBuffer, cbReadBuffer, &cbRead) && cbRead)
+    for (;;)
     {
-        if (LntWinprintJobCancelledAfterPause(pHandle))
+        if (LntWinprintJobResult(pHandle) == ERROR_PRINT_CANCELLED)
+        {
+            dwErrorCode = ERROR_PRINT_CANCELLED;
+            goto Cleanup;
+        }
+
+        if (!ReadPrinter(hPrintJob, pBuffer, cbReadBuffer, &cbRead))
+        {
+            dwErrorCode = GetLastError();
+            if (dwErrorCode == ERROR_SUCCESS)
+                dwErrorCode = ERROR_READ_FAULT;
+            goto Cleanup;
+        }
+        if (!cbRead)
             break;
 
+        if (LntWinprintJobCancelledAfterPause(pHandle))
+        {
+            dwErrorCode = ERROR_PRINT_CANCELLED;
+            goto Cleanup;
+        }
+
         // Write it to the Print Monitor.
-        WritePrinter(hPrintMonitor, pBuffer, cbRead, &cbWritten);
+        if (!WritePrinter(hPrintMonitor, pBuffer, cbRead, &cbWritten))
+        {
+            dwErrorCode = GetLastError();
+            if (dwErrorCode == ERROR_SUCCESS)
+                dwErrorCode = ERROR_WRITE_FAULT;
+            goto Cleanup;
+        }
+        if (cbWritten != cbRead)
+        {
+            dwErrorCode = ERROR_WRITE_FAULT;
+            goto Cleanup;
+        }
     }
 
-    dwErrorCode = LntWinprintJobResult(pHandle);
+    if (LntWinprintJobResult(pHandle) == ERROR_PRINT_CANCELLED)
+    {
+        dwErrorCode = ERROR_PRINT_CANCELLED;
+        goto Cleanup;
+    }
+
+    // EndDocPrinter submits the buffered document. Only reach it after EOF.
+    ClosePrinter(hPrintJob);
+    hPrintJob = NULL;
+    dwErrorCode = ERROR_SUCCESS;
+    if (!EndDocPrinter(hPrintMonitor))
+    {
+        dwErrorCode = GetLastError();
+        if (dwErrorCode == ERROR_SUCCESS)
+            dwErrorCode = ERROR_WRITE_FAULT;
+    }
 
 Cleanup:
     if (pBuffer)
@@ -93,9 +134,6 @@ Cleanup:
 
     if (hPrintJob)
         ClosePrinter(hPrintJob);
-
-    if (bStartedDoc)
-        EndDocPrinter(hPrintMonitor);
 
     if (hPrintMonitor)
         ClosePrinter(hPrintMonitor);

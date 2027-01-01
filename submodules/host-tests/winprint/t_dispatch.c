@@ -1,0 +1,88 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Drive job dispatch across the unlock-to-wait boundary
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "../hostwdk/include/hostcheck.h"
+
+#define _PRECOMP_H
+typedef int BOOL, LONG, *PLONG;
+typedef unsigned int DWORD;
+typedef void VOID, *HANDLE;
+enum { FALSE, TRUE, JOB_STATUS_PAUSED = 2, JOB_STATUS_DELETING = 4, JOB_STATUS_PRINTED = 8,
+       JOB_STATUS_PRINTING = 16, JOB_STATUS_SPOOLING = 32, JOB_CONTROL_PAUSE, JOB_CONTROL_RESUME,
+       JOB_CONTROL_CANCEL, JOB_CONTROL_DELETE, ERROR_NOT_ENOUGH_MEMORY, WAIT_OBJECT_0 = 0, INFINITE = -1 };
+
+typedef struct { void (*pfnControlPrintProcessor)(HANDLE, DWORD); } PROCESSOR;
+typedef struct { DWORD dwStatus; } LOCAL_PRINTER, *PLOCAL_PRINTER;
+typedef struct
+{
+    LONG dwStatus, dwDeleteRequested;
+    PLOCAL_PRINTER pPrinter;
+    PROCESSOR *pPrintProcessor;
+    HANDLE hPrintProcessor;
+} LOCAL_JOB, *PLOCAL_JOB;
+
+unsigned int HostChecks, HostCheckFailures;
+static int Locked, Signalled, Waits;
+static DWORD Action;
+static PLOCAL_JOB Job;
+#define EnterCriticalSection(lock) do { HOST_CHECK(!Locked); Locked = 1; } while (0)
+#define LeaveCriticalSection(lock) do { HOST_CHECK(Locked); Locked = 0; } while (0)
+#define NotifyChange(...) ((void)0)
+#define DllAllocSplMem(size) calloc(1, size)
+#define DllFreeSplMem free
+#define SetLastError(value) ((void)(value))
+#define GetLastError() ERROR_NOT_ENOUGH_MEMORY
+#define CreateEventW(a,b,c,d) (&Signalled)
+#define CloseHandle(event) HOST_CHECK((event) == &Signalled)
+#define SetEvent(event) (*(int *)(event) = 1)
+#define InterlockedOr(slot, mask) __atomic_fetch_or(slot, mask, __ATOMIC_SEQ_CST)
+#define InterlockedAnd(slot, mask) __atomic_fetch_and(slot, mask, __ATOMIC_SEQ_CST)
+#define InterlockedCompareExchange(slot, value, expected) __atomic_load_n(slot, __ATOMIC_SEQ_CST)
+#define JobDeleteRequested(job) ((job)->dwDeleteRequested != 0)
+static int WaitForSingleObject(HANDLE Event, int Timeout);
+#include "jobstate.c"
+
+static int WaitForSingleObject(HANDLE Event, int Timeout)
+{
+    HOST_CHECK(!Locked && Timeout == INFINITE && Event == &Signalled);
+    if (++Waits > 2)
+        abort();
+    if (!Signalled)
+    {
+        EnterCriticalSection(&PrinterListLock);
+        HOST_CHECK(LntControlJobState(Job, Action));
+        LeaveCriticalSection(&PrinterListLock);
+    }
+    HOST_CHECK(Signalled);
+    Signalled = 0;
+    return WAIT_OBJECT_0;
+}
+
+static void Run(DWORD Command)
+{
+    LOCAL_PRINTER Printer = {0};
+    Job = LntAllocateJobWithState();
+    if (!Job)
+        abort();
+    Job->pPrinter = &Printer;
+    Job->dwStatus = JOB_STATUS_PAUSED;
+    Waits = 0;
+    Signalled = 1; /* A stale wake must not release the pause. */
+    Action = Command;
+    HOST_CHECK(LntStartJobPrinting(Job) == (Command == JOB_CONTROL_RESUME));
+    HOST_CHECK(!!(Job->dwStatus & JOB_STATUS_PRINTING) == (Command == JOB_CONTROL_RESUME));
+    HOST_CHECK(!Locked && Waits == 2);
+    LntFreeJobWithState(Job);
+}
+
+int main(void)
+{
+    Run(JOB_CONTROL_RESUME);
+    Run(JOB_CONTROL_CANCEL);
+    Run(JOB_CONTROL_DELETE);
+    return HOST_CHECK_DONE();
+}
