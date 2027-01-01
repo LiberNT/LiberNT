@@ -203,7 +203,8 @@ TestStream(
 
     ok(!ioctlsocket(Socket, FIONREAD, &Unread) && Unread == 3, "%lu bytes are left\n", Unread);
     Status = Take(Socket, Empty, 3, TDI_RECEIVE_NORMAL, &Information);
-    ok(Status == STATUS_SUCCESS && Information == 3 && !strcmp(Data, "abc"), "empty buffers: %lx, %Iu\n", Status, (SIZE_T)Information);
+    ok(Status == STATUS_SUCCESS && Information == 3 && !strcmp(Data,
+       "abc"), "empty buffers: %lx, %Iu\n", Status, (size_t)Information);
 }
 
 /* The mode of the socket is for the calls of the library, a read of the file waits in any case */
@@ -228,7 +229,8 @@ TestRead(
     ok(Call.Returned == STATUS_PENDING, "NtReadFile %lx\n", Call.Returned);
     ok(send(Peer, "def", 3, 0) == 3, "send %d\n", WSAGetLastError());
     Status = End(&Call, &Information);
-    ok(Status == STATUS_SUCCESS && Information == 3 && !strcmp(Data, "def"), "read: %lx, %Iu\n", Status, (SIZE_T)Information);
+    ok(Status == STATUS_SUCCESS && Information == 3 && !strcmp(Data,
+       "def"), "read: %lx, %Iu\n", Status, (size_t)Information);
 
     NonBlocking = 0;
     ok(!ioctlsocket(Socket, FIONBIO, &NonBlocking), "FIONBIO %d\n", WSAGetLastError());
@@ -292,7 +294,7 @@ TestDatagram(
 
     ok(send(Socket, "abc", 3, 0) == 3, "send %d\n", WSAGetLastError());
     Status = Ask(Socket, IOCTL_AFD_RECV_DATAGRAM, &Request, sizeof(Request), &Information);
-    ok(Status == STATUS_BUFFER_OVERFLOW && !Information, "no buffers: %lx, %Iu\n", Status, (SIZE_T)Information);
+    ok(Status == STATUS_BUFFER_OVERFLOW && !Information, "no buffers: %lx, %Iu\n", Status, (size_t)Information);
     ok(!ioctlsocket(Socket, FIONREAD, &Unread) && !Unread, "%lu bytes are left\n", Unread);
 }
 

@@ -251,7 +251,8 @@ START_TEST(connectdata)
     for (Index = 0; Index < RTL_NUMBER_OF(Sets); Index++)
     {
         Status = Bytes(Stream, Gets[Index], NULL, 0, Read, sizeof(Read), &Information);
-        ok(Status == STATUS_SUCCESS && Information == 0, "kind %lu: nothing there: %lx, %Iu\n", Index, Status, (SIZE_T)Information);
+        ok(Status == STATUS_SUCCESS && Information == 0,
+           "kind %lu: nothing there: %lx, %Iu\n", Index, Status, (size_t)Information);
         Status = Give(Stream, Sizes[Index], &Size, sizeof(Size) - 1);
         ok(Status == STATUS_INVALID_PARAMETER, "kind %lu: short size: %lx\n", Index, Status);
         Status = Give(Stream, Sizes[Index], &Size, sizeof(Size));
@@ -264,10 +265,12 @@ START_TEST(connectdata)
         Status = Give(Stream, Sets[Index], (PVOID)(ULONG_PTR)0x1000, 3);
         ok(Status == STATUS_ACCESS_VIOLATION, "kind %lu: no memory: %lx\n", Index, Status);
         Status = Bytes(Stream, Gets[Index], NULL, 0, Read, sizeof(Read), &Information);
-        ok(Status == STATUS_SUCCESS && Information == Size, "kind %lu: own data: %lx, %Iu\n", Index, Status, (SIZE_T)Information);
+        ok(Status == STATUS_SUCCESS && Information == Size,
+           "kind %lu: own data: %lx, %Iu\n", Index, Status, (size_t)Information);
 
         Status = Bytes(Datagrams, Gets[Index], NULL, 0, Read, sizeof(Read), &Information);
-        ok(Status == STATUS_SUCCESS && Information == 0, "kind %lu: datagrams have none: %lx, %Iu\n", Index, Status, (SIZE_T)Information);
+        ok(Status == STATUS_SUCCESS && Information == 0,
+           "kind %lu: datagrams have none: %lx, %Iu\n", Index, Status, (size_t)Information);
         Status = Give(Datagrams, Sets[Index], Data, 3);
         ok(Status == STATUS_INVALID_PARAMETER, "kind %lu: datagrams take none: %lx\n", Index, Status);
         Status = Give(Datagrams, Sizes[Index], &Size, sizeof(Size));

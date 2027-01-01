@@ -136,14 +136,15 @@ START_TEST(context)
     ok(Status == STATUS_INVALID_PARAMETER, "no context: %lx\n", Status);
 
     Status = Control(Socket, IOCTL_AFD_SET_CONTEXT, Data, sizeof(Data), NULL, 0, &Information);
-    ok(Status == STATUS_SUCCESS && Information == 0, "set: %lx, %Iu\n", Status, (SIZE_T)Information);
+    ok(Status == STATUS_SUCCESS && Information == 0, "set: %lx, %Iu\n", Status, (size_t)Information);
     FillMemory(Read, sizeof(Read), 0x5a);
     Status = Control(Socket, IOCTL_AFD_GET_CONTEXT, NULL, 0, Read, sizeof(Read), &Information);
-    ok(Status == STATUS_SUCCESS && Information == sizeof(Data), "more room: %lx, %Iu\n", Status, (SIZE_T)Information);
+    ok(Status == STATUS_SUCCESS && Information == sizeof(Data), "more room: %lx, %Iu\n", Status, (size_t)Information);
     ok(!memcmp(Read, Data, sizeof(Data)) && Read[sizeof(Data)] == 0x5a, "more room: wrong bytes\n");
     FillMemory(Read, sizeof(Read), 0x5a);
     Status = Control(Socket, IOCTL_AFD_GET_CONTEXT, NULL, 0, Read, 40, &Information);
-    ok(Status == STATUS_BUFFER_OVERFLOW && Information == sizeof(Data), "less room: %lx, %Iu\n", Status, (SIZE_T)Information);
+    ok(Status == STATUS_BUFFER_OVERFLOW && Information == sizeof(Data),
+       "less room: %lx, %Iu\n", Status, (size_t)Information);
     ok(!memcmp(Read, Data, 40) && Read[40] == 0x5a, "less room: wrong bytes\n");
     Status = Control(Socket, IOCTL_AFD_GET_CONTEXT, NULL, 0, (PVOID)(ULONG_PTR)0x1000, 40, &Information);
     ok(Status == STATUS_ACCESS_VIOLATION, "no memory: %lx\n", Status);
@@ -153,6 +154,7 @@ START_TEST(context)
     Status = Control(Socket, IOCTL_AFD_SET_CONTEXT, Data + 1, 20, NULL, 0, &Information);
     ok(Status == STATUS_SUCCESS, "set again: %lx\n", Status);
     Status = Control(Socket, IOCTL_AFD_GET_CONTEXT, NULL, 0, Read, sizeof(Read), &Information);
-    ok(Status == STATUS_SUCCESS && Information == 20 && !memcmp(Read, Data + 1, 20), "shorter: %lx, %Iu\n", Status, (SIZE_T)Information);
+    ok(Status == STATUS_SUCCESS && Information == 20 && !memcmp(Read, Data + 1, 20),
+       "shorter: %lx, %Iu\n", Status, (size_t)Information);
     NtClose(Socket);
 }
