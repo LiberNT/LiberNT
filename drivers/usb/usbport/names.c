@@ -7,6 +7,9 @@
 
 #include "usbport.h"
 
+#define NDEBUG
+#include <debug.h>
+
 /* A device without its interface works, only programs that look for it do not find it */
 VOID
 USBPORT_EnableInterface(
@@ -41,7 +44,9 @@ USBPORT_DisableInterface(
         return;
 
     CommonExtension->IsInterfaceEnabled = FALSE;
-    (VOID)IoSetDeviceInterfaceState(&CommonExtension->SymbolicLinkName, FALSE); /* the name is given up either way */
+    /* The name is given up either way */
+    if (!NT_SUCCESS(IoSetDeviceInterfaceState(&CommonExtension->SymbolicLinkName, FALSE)))
+        DPRINT1("The interface %wZ stays enabled\n", &CommonExtension->SymbolicLinkName);
     RtlFreeUnicodeString(&CommonExtension->SymbolicLinkName);
 }
 
