@@ -1447,7 +1447,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
              case EM_SETPASSWORDCHAR:
              case WM_GETTEXT:
                 // Look for edit controls setup for passwords.
-                if ( gpsi->atomSysClass[ICLS_EDIT] == pWnd->pcls->atomClassName && // Use atomNVClassName.
+                if ( gpsi->atomSysClass[ICLS_EDIT] == pWnd->pcls->atomNVClassName &&
                      pWnd->style & ES_PASSWORD )
                 {
                    if (uResult) *uResult = -1;
