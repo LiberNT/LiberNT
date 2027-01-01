@@ -316,7 +316,8 @@ W32kEffectiveBackdropType(
     if (W32kFrameProperty(Window, DWM_PROP_MICA_EFFECT) != 0)
         return DWM_BACKDROP_MAIN;
     Theme = W32kFrameProperty(Window, DWM_PROP_UXTHEME_BACKDROP_TYPE);
-    if (W32kIsThemeActive() && Theme >= DWM_BACKDROP_MAIN && Theme <= DWM_BACKDROP_TABBED)
+    if (W32kIsThemeActive() && Theme >= DWM_BACKDROP_MAIN && Theme <= DWM_BACKDROP_TABBED &&
+        W32kFrameColor(Window, DWM_PROP_CAPTION_COLOR) != DWM_COLOR_NONE)
         return (ULONG)Theme;
     return 0;
 }

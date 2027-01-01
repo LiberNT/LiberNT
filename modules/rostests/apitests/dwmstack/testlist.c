@@ -9,6 +9,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_caption_none(void);
 extern void func_dx_client_extent(void);
 extern void func_composition_effects(void);
 extern void func_composition_info(void);
@@ -104,6 +105,7 @@ extern void func_window_region(void);
 
 const struct test winetest_testlist[] =
 {
+    { "caption_none", func_caption_none },
     { "composition_effects", func_composition_effects },
     { "composition_info", func_composition_info },
     { "composition_timing", func_composition_timing },

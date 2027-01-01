@@ -306,7 +306,7 @@ dwm_set_dword_attribute(HWND hwnd, DWORD attribute, DWORD value)
         }
         else if (value == DWMWA_COLOR_NONE)
         {
-            if (attribute != DWMWA_BORDER_COLOR)
+            if (attribute == DWMWA_TEXT_COLOR)
                 return E_INVALIDARG;
             encoded = DWMWA_COLOR_NONE;
         }

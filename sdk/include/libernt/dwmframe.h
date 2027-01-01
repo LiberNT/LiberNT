@@ -488,6 +488,7 @@ DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
 
 #define DWM_COLOR_DEFAULT      0xFFFFFFFFu
 #define DWM_COLOR_NONE         0xFFFFFFFEu
+#define DWM_COLOR_IS_SET(Color) ((Color) < DWM_COLOR_NONE)
 #define DWM_COLOR_PROP_RGB_BIT 0x01000000u
 
 #define DWM_CHROME_HAS_BORDER     0x00000001u
