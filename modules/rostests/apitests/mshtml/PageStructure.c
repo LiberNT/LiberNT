@@ -143,7 +143,6 @@ static IHTMLDocument2 *LoadPage(void)
     BSTR State = NULL;
     BOOL Complete = FALSE;
     MSG Message;
-    DWORD Start = GetTickCount();
 
     StringCchPrintfW(Url, _countof(Url), L"file:///%S\\p.html", Folder);
     if (SUCCEEDED(CoCreateInstance(&CLSID_HTMLDocument, NULL, CLSCTX_INPROC_SERVER, &IID_IHTMLDocument2, (VOID **)&Document)) &&
@@ -151,17 +150,17 @@ static IHTMLDocument2 *LoadPage(void)
         SUCCEEDED(CreateURLMoniker(NULL, Url, &Moniker)) && SUCCEEDED(CreateBindCtx(0, &Context)) &&
         SUCCEEDED(IPersistMoniker_Load(Persist, FALSE, Moniker, Context, 0)))
     {
-        while (GetTickCount() - Start < 20000)
+        for (;;)
         {
-            while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-                DispatchMessageW(&Message);
             if (SUCCEEDED(IHTMLDocument2_get_readyState(Document, &State)) && State)
                 Complete = !wcscmp(State, L"complete");
             SysFreeString(State);
             State = NULL;
             if (Complete)
                 break;
-            Sleep(5);
+            if (GetMessageW(&Message, NULL, 0, 0) <= 0)
+                break;
+            DispatchMessageW(&Message);
         }
     }
     if (Context)
