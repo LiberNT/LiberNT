@@ -5,22 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-#include <openssl/sha.h>
-#include <openssl/hmac.h>
-#include <lwip/priv/tcp_priv.h>
-#include <lwip/inet_chksum.h>
-#include "mptcp.h"
-#include "mptcp_tcp.h"
-#include "../hostwdk/include/hostcheck.h"
+#include "tcp-core.h"
 
-unsigned int HostChecks, HostCheckFailures;
-
-struct ip_globals ip_data;
-const ip_addr_t ip_addr_any = {0};
-static struct netif Link;
 static struct tcp_pcb *Server;
 static ip_addr_t Local, Remote;
 static unsigned char Stream[256];
@@ -41,35 +27,6 @@ typedef struct
 static FRAME Frames[32];
 static unsigned Count;
 
-struct netif *ip4_route(const ip4_addr_t *Address)
-{
-    return &Link;
-}
-
-struct netif *netif_get_by_index(u8_t Index)
-{
-    return &Link;
-}
-
-u8_t ip4_addr_isbroadcast_u32(u32_t Address, const struct netif *Netif)
-{
-    return 0;
-}
-
-void tcp_timer_needed(void)
-{
-}
-
-u32_t sys_now(void)
-{
-    return 1;
-}
-
-int MpTcpCoreHeld(void)
-{
-    return 1;
-}
-
 int MpTcpCanHash(void)
 {
     return 1;
@@ -88,13 +45,6 @@ void MpClear(void *Buffer, size_t Size)
     memset(Buffer, 0, Size);
 }
 
-int MpDigest(const uint8_t *Key, uint32_t KeySize, const uint8_t *Bytes, uint32_t Size, uint8_t *Hash)
-{
-    if (Key)
-        return HMAC(EVP_sha256(), Key, (int)KeySize, Bytes, Size, Hash, NULL) != NULL;
-    return SHA256(Bytes, Size, Hash) != NULL;
-}
-
 err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_addr_t *Destination,
                     u8_t Ttl, u8_t Tos, u8_t Protocol, struct netif *Netif)
 {
@@ -106,8 +56,8 @@ err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_add
     HOST_CHECK(Protocol == IP_PROTO_TCP);
     HOST_CHECK(inet_chksum_pseudo(Packet, IP_PROTO_TCP, Packet->tot_len, Source, Destination) == 0);
     Frame = &Frames[Count++];
-    Frame->Source = *Source;
-    Frame->Destination = *Destination;
+    ip_addr_copy_from_ip4(Frame->Source, *Source);
+    ip_addr_copy_from_ip4(Frame->Destination, *Destination);
     Frame->Length = Packet->tot_len;
     HOST_CHECK(pbuf_copy_partial(Packet, Frame->Bytes, Frame->Length, 0) == Frame->Length);
     return ERR_OK;
@@ -137,7 +87,7 @@ static void Deliver(FRAME Frame, unsigned Split)
     }
     Header = Packet->payload;
     Header->chksum = 0;
-    Header->chksum = inet_chksum_pseudo(Packet, IP_PROTO_TCP, Frame.Length, &Frame.Source, &Frame.Destination);
+    Header->chksum = ip_chksum_pseudo(Packet, IP_PROTO_TCP, Frame.Length, &Frame.Source, &Frame.Destination);
     Count = 0;
     tcp_input(Packet, &Link);
 }

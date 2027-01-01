@@ -3,6 +3,7 @@ list(APPEND SOURCE
     ContextMenu.cpp
     EnumObjects.cpp
     EnumParentDir.cpp
+    FileOperation.cpp
     IDataObject.cpp)
 
 list(APPEND PCH_SKIP_SOURCE

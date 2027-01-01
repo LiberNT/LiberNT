@@ -39,7 +39,7 @@ ULONG KeTimeIncrement;
 /* How much system time each default clock period is worth. It differs from the
    period while the time is being slewed to match an outside reference. */
 ULONG KeTimeAdjustment;
-BOOLEAN KiTimeAdjustmentEnabled;
+BOOLEAN KiTimeAdjustmentDisabled = TRUE;
 
 /* What the clock steps since the adjustment was set have not added yet, in parts of a default period */
 static ULONGLONG KiTimeAdjustmentRemainder;
@@ -688,7 +688,7 @@ KiAdjustedIncrement(
 {
     ULONGLONG Scaled;
 
-    if (!KiTimeAdjustmentEnabled || (KeMaximumIncrement == 0))
+    if (KiTimeAdjustmentDisabled || (KeMaximumIncrement == 0))
         return Increment;
 
     Scaled = (ULONGLONG)KeTimeAdjustment * Increment + KiTimeAdjustmentRemainder;
@@ -1352,17 +1352,17 @@ VOID
 NTAPI
 KiSetTimeAdjustment(
     _In_ ULONG Adjustment,
-    _In_ BOOLEAN Enabled)
+    _In_ BOOLEAN Disabled)
 {
     KIRQL OldIrql;
 
-    ASSERT(!Enabled || (Adjustment != 0));
+    ASSERT(Disabled || (Adjustment != 0));
 
     OldIrql = KfRaiseIrql(IPI_LEVEL);
     KxAcquireSpinLock(&KiSystemTimeLock);
 
-    KeTimeAdjustment = Enabled ? Adjustment : KeMaximumIncrement;
-    KiTimeAdjustmentEnabled = Enabled;
+    KeTimeAdjustment = Disabled ? KeMaximumIncrement : Adjustment;
+    KiTimeAdjustmentDisabled = Disabled;
     KiTimeAdjustmentRemainder = 0;
 
     KxReleaseSpinLock(&KiSystemTimeLock);
@@ -1373,7 +1373,7 @@ VOID
 NTAPI
 KiQueryTimeAdjustment(
     _Out_ PULONG Adjustment,
-    _Out_ PBOOLEAN Enabled)
+    _Out_ PBOOLEAN Disabled)
 {
     KIRQL OldIrql;
 
@@ -1381,7 +1381,7 @@ KiQueryTimeAdjustment(
     KxAcquireSpinLock(&KiSystemTimeLock);
 
     *Adjustment = KeTimeAdjustment;
-    *Enabled = KiTimeAdjustmentEnabled;
+    *Disabled = KiTimeAdjustmentDisabled;
 
     KxReleaseSpinLock(&KiSystemTimeLock);
     KeLowerIrql(OldIrql);

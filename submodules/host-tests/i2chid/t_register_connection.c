@@ -23,7 +23,7 @@
  *          Reference machine (Lenovo Legion RPL-H): touchpad ACPI\ELAN06FA\1 behind controller
  *          PCI\VEN_8086&DEV_7A4C, with its interrupt registered as a second (GPIO) connection.
  *
- * WHAT IS REAL HERE: buspdo.c and reshub.c are compiled in full and called directly. Only the two entry
+ * WHAT IS REAL HERE: buspdo.c, gsbregion.c and reshub.c are compiled in full and called directly. Only the two entry
  *          points the ACPI driver uses to reach the hub are supplied by this file, because a host process has
  *          no object manager: IoGetDeviceObjectPointer and IoBuildDeviceIoControlRequest. IoCallDriver is the
  *          runtime's own (hostrt.c:885), so it advances the stack and dispatches through the driver object's
@@ -32,17 +32,14 @@
 
 #include "drivers/bus/acpi/precomp.h"
 
-/* buspdo.c keeps BuspRegisterConnectionResource out of the build when UNIT_TEST is defined (buspdo.c:1 and
-   buspdo.c:1132), so UNIT_TEST must stay undefined here. gsbregion.c is not included, because its UNIT_TEST
-   guard removes the opposite functions (gsbregion.c:212); only its standalone descriptor length helper is,
-   extracted verbatim into i2chid_gsb_connection.h. */
+/* UNIT_TEST stays undefined: buspdo.c leaves BuspRegisterConnectionResource out of a build that defines it */
 #include "drivers/bus/acpi/buspdo.c"
+#include "drivers/bus/acpi/gsbregion.c"
 #include "drivers/bus/reshub/reshub.c"
 
 #include <stdio.h>
 #include <string.h>
 #include <hostrt.h>
-#include "i2chid_gsb_connection.h"
 
 static unsigned Checks, Failures;
 static const char *Scenario = "generic";

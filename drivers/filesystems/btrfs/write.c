@@ -119,6 +119,8 @@ BtrfsNonCachedWrite(
 {
     PBTRFS_VCB Vcb = Fcb->Vcb;
     PUCHAR Buffer = BtrfsWriteBuffer(Irp);
+    BTRFS_TIME ModifyTime, ChangeTime;
+    BOOLEAN TimesPending;
     LARGE_INTEGER Start;
     ULONG Sequence;
     NTSTATUS Status;
@@ -142,7 +144,17 @@ BtrfsNonCachedWrite(
     ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
     BtrfsAcquireTreeExclusive(Vcb);
     Sequence = Vcb->ChangeSequence;
+    ModifyTime = Fcb->InodeItem.ModifyTime;
+    ChangeTime = Fcb->InodeItem.ChangeTime;
+    TimesPending = Fcb->TimesPending;
+    BtrfsNoteModified(Fcb, FileObject->FsContext2);
     Status = BtrfsWriteFileData(Fcb, Offset, Buffer, Length);
+    if (!NT_SUCCESS(Status))
+    {
+        Fcb->InodeItem.ModifyTime = ModifyTime;
+        Fcb->InodeItem.ChangeTime = ChangeTime;
+        Fcb->TimesPending = TimesPending;
+    }
     Status = BtrfsFinishChange(Vcb, Status, Sequence);
     BtrfsReleaseTree(Vcb);
 
@@ -178,7 +190,7 @@ BtrfsCachedWrite(
     *Extended = FALSE;
     *Information = 0;
 
-    Status = BtrfsReserveCachedWrite(Fcb, Offset, Length);
+    Status = BtrfsReserveCachedWrite(Fcb, FileObject->FsContext2, Offset, Length);
     if (!NT_SUCCESS(Status)) return Status;
 
     if (Offset + Length > OldSize)
@@ -316,7 +328,6 @@ BtrfsDispatchWrite(
 
     if (NT_SUCCESS(Status))
     {
-        Fcb->Modified = TRUE;
         FileObject->Flags |= FO_FILE_MODIFIED;
         if (Extended) FileObject->Flags |= FO_FILE_SIZE_CHANGED;
         if (BooleanFlagOn(FileObject->Flags, FO_SYNCHRONOUS_IO))

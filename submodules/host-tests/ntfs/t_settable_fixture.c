@@ -5,121 +5,201 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <wchar.h>
+#include "modules/rostests/apitests/ntfs/SettableAttributes.c"
+#include <hostapitest.h>
 
-typedef wchar_t WCHAR;
-typedef unsigned DWORD;
-typedef int HANDLE, BOOL;
+#define BASE L"T:\\set1.tmp"
+#define ATTRIBUTES (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE | \
+                    FILE_ATTRIBUTE_TEMPORARY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED | \
+                    FILE_ATTRIBUTE_NO_SCRUB_DATA | FILE_ATTRIBUTE_PINNED | FILE_ATTRIBUTE_UNPINNED)
 
-#define MAX_PATH 260
-#define INVALID_HANDLE_VALUE (-1)
-#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
-#define START_TEST(name) static void name(void)
-#define ok(test, ...) do { if (!(test)) ++Errors; } while (0)
-#define skip(...) (++Errors)
-
-enum { Success, NoPath, LongPath, NoName, Reservation, BaseDirectory, FileCreate, ChildDirectory };
-static int Failure, Errors, Invalid, Checks, Closes;
-static BOOL Reserved, OwnBase, OwnFile, OwnFolder;
-
-/* Model the reservation, file and directory by distinct path markers. */
-static BOOL
-Reserve(WCHAR *Path)
+typedef struct
 {
-    Path[0] = L'B';
-    Reserved = Failure != NoName;
-    return Reserved;
+    BOOL Exists;
+    DWORD Attributes;
+} ITEM;
+
+enum { Success, NoPath, LongPath, OtherFileSystem, NoName, Reservation, BaseDirectory, FileCreate, ChildDirectory,
+       NotSet, NotReset, Lost };
+static int Failure, Handles, Sets;
+static ITEM Base, File, Folder;
+static DWORD LastError;
+
+static ITEM *
+Find(LPCWSTR Path)
+{
+    if (!wcscmp(Path, BASE))
+        return &Base;
+    HOST_CHECK(Base.Exists && (Base.Attributes & FILE_ATTRIBUTE_DIRECTORY));
+    if (!wcscmp(Path, BASE L"\\file"))
+        return &File;
+    HOST_CHECK(!wcscmp(Path, BASE L"\\folder"));
+    return &Folder;
 }
 
 static BOOL
-Delete(WCHAR *Path)
+Fail(DWORD Error)
 {
-    if (Path[0] == L'B')
-    {
-        if (!Reserved)
-            ++Invalid;
-        if (Failure == Reservation)
-            return 0;
-        Reserved = 0;
-    }
-    else
-    {
-        if (!OwnFile || Path[0] != L'F')
-            ++Invalid;
-        OwnFile = 0;
-    }
-    return 1;
+    LastError = Error;
+    return FALSE;
 }
 
 static BOOL
-Directory(WCHAR *Path)
+Make(ITEM *Item, DWORD Attributes)
 {
-    if (Path[0] == L'B')
+    HOST_CHECK(!Item->Exists);
+    Item->Exists = TRUE;
+    Item->Attributes = Attributes;
+    return TRUE;
+}
+
+DWORD WINAPI GetLastError(void) { return LastError; }
+VOID WINAPI SetLastError(DWORD Error) { LastError = Error; }
+
+DWORD WINAPI
+GetTempPathW(DWORD Size, LPWSTR Path)
+{
+    if (Failure == NoPath || Failure == LongPath)
+        return Failure == LongPath ? Size : 0;
+    wcscpy(Path, L"T:\\");
+    return 3;
+}
+
+BOOL WINAPI
+GetVolumePathNameW(LPCWSTR Path, LPWSTR Root, DWORD Size)
+{
+    HOST_CHECK(Failure != NoPath && Failure != LongPath && !wcscmp(Path, L"T:\\"));
+    wcscpy(Root, Path);
+    return TRUE;
+}
+
+BOOL WINAPI
+GetVolumeInformationW(LPCWSTR Root, LPWSTR Name, DWORD NameSize, LPDWORD Serial, LPDWORD Component, LPDWORD Flags,
+                      LPWSTR FileSystem, DWORD Size)
+{
+    HOST_CHECK(!wcscmp(Root, L"T:\\"));
+    wcscpy(FileSystem, Failure == OtherFileSystem ? L"FAT32" : L"NTFS");
+    return TRUE;
+}
+
+UINT WINAPI
+GetTempFileNameW(LPCWSTR Path, LPCWSTR Prefix, UINT Unique, LPWSTR Name)
+{
+    HOST_CHECK(!wcscmp(Path, L"T:\\") && !Unique);
+    if (Failure == NoName)
+        return 0;
+    wcscpy(Name, BASE);
+    return Make(&Base, FILE_ATTRIBUTE_ARCHIVE);
+}
+
+BOOL WINAPI
+CreateDirectoryW(LPCWSTR Path, LPSECURITY_ATTRIBUTES Security)
+{
+    ITEM *Item = Find(Path);
+
+    if (Failure == (Item == &Base ? BaseDirectory : ChildDirectory))
+        return Fail(ERROR_DISK_FULL);
+    HOST_CHECK(Item != &File);
+    return Make(Item, FILE_ATTRIBUTE_DIRECTORY);
+}
+
+HANDLE WINAPI
+CreateFileW(LPCWSTR Path, DWORD Access, DWORD Share, LPSECURITY_ATTRIBUTES Security, DWORD Disposition, DWORD Flags,
+            HANDLE Template)
+{
+    ITEM *Item = Find(Path);
+
+    HOST_CHECK(Item == &File && Disposition == CREATE_NEW);
+    if (Failure == FileCreate)
     {
-        if (Reserved || Failure == NoName)
-            ++Invalid;
-        OwnBase = Failure != BaseDirectory;
-        return OwnBase;
+        LastError = ERROR_DISK_FULL;
+        return INVALID_HANDLE_VALUE;
     }
-    if (!OwnBase || Path[0] != L'D')
-        ++Invalid;
-    OwnFolder = Failure != ChildDirectory;
-    return OwnFolder;
+    Make(Item, FILE_ATTRIBUTE_ARCHIVE);
+    Handles++;
+    return Item;
 }
 
-static BOOL
-Remove(WCHAR *Path)
+BOOL WINAPI
+CloseHandle(HANDLE Handle)
 {
-    BOOL *Owned = Path[0] == L'B' ? &OwnBase : &OwnFolder;
-
-    if ((Path[0] != L'B' && Path[0] != L'D') || !*Owned || (Path[0] == L'B' && (OwnFile || OwnFolder)))
-        ++Invalid;
-    *Owned = 0;
-    return 1;
+    HOST_CHECK(Handle == &File && Handles == 1);
+    Handles--;
+    return TRUE;
 }
 
-static HANDLE
-Create(WCHAR *Path)
+BOOL WINAPI
+DeleteFileW(LPCWSTR Path)
 {
-    if (!OwnBase || Path[0] != L'F')
-        ++Invalid;
-    OwnFile = Failure != FileCreate;
-    return OwnFile ? 1 : INVALID_HANDLE_VALUE;
+    ITEM *Item = Find(Path);
+
+    HOST_CHECK(Item->Exists && !(Item->Attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)) && !Handles);
+    if (Item == &Base && Failure == Reservation)
+        return Fail(ERROR_ACCESS_DENIED);
+    Item->Exists = FALSE;
+    return TRUE;
 }
 
-#define GetTempPathW(size, buf) (Failure == NoPath ? 0u : Failure == LongPath ? (size) : 3u)
-#define GetVolumePathNameW(path, root, size) ((void)(path), (void)(root), Failure == NoPath || Failure == LongPath ? ++Invalid : 1)
-#define GetVolumeInformationW(root, a, b, c, d, e, fs, size) ((void)(fs), 1)
-#define _wcsicmp(a, b) 0
-#define GetTempFileNameW(path, prefix, unique, base) Reserve(base)
-#define DeleteFileW(path) Delete(path)
-#define CreateDirectoryW(path, sa) Directory(path)
-#define RemoveDirectoryW(path) Remove(path)
-#define CreateFileW(path, ...) Create(path)
-#define CloseHandle(handle) ((handle) == 1 ? ++Closes : ++Invalid)
-#define _snwprintf(buf, size, fmt, base) ((buf)[0] = wcscmp(fmt, L"%s\\file") == 0 ? L'F' : L'D')
-#define CheckSettable(path, flags, kind) (OwnFile && OwnFolder ? ++Checks : ++Invalid)
-
-#include "settable.h"
-
-int main(void)
+BOOL WINAPI
+RemoveDirectoryW(LPCWSTR Path)
 {
-    int Failed = 0;
+    ITEM *Item = Find(Path);
 
-    for (Failure = Success; Failure <= ChildDirectory; ++Failure)
+    HOST_CHECK(Item->Exists && (Item->Attributes & FILE_ATTRIBUTE_DIRECTORY));
+    HOST_CHECK(Item != &Base || (!File.Exists && !Folder.Exists));
+    Item->Exists = FALSE;
+    return TRUE;
+}
+
+/* SettableAttributes passes on Windows 11 with these rules */
+BOOL WINAPI
+SetFileAttributesW(LPCWSTR Path, DWORD Attributes)
+{
+    ITEM *Item = Find(Path);
+    DWORD Kind = Item->Attributes & FILE_ATTRIBUTE_DIRECTORY;
+
+    HOST_CHECK(Item->Exists && !Handles);
+    Sets++;
+    if (Kind && (Attributes & FILE_ATTRIBUTE_TEMPORARY))
+        return Fail(ERROR_INVALID_PARAMETER);
+    if (Failure == NotSet && (Attributes & FILE_ATTRIBUTE_OFFLINE))
+        return Fail(ERROR_ACCESS_DENIED);
+    if (Failure == NotReset && Attributes == FILE_ATTRIBUTE_NORMAL && (Item->Attributes & FILE_ATTRIBUTE_PINNED))
+        return Fail(ERROR_ACCESS_DENIED);
+    if (Failure == Lost)
+        Attributes &= ~FILE_ATTRIBUTE_UNPINNED;
+    Item->Attributes = Kind | (Attributes & ATTRIBUTES);
+    return TRUE;
+}
+
+DWORD WINAPI
+GetFileAttributesW(LPCWSTR Path)
+{
+    ITEM *Item = Find(Path);
+
+    HOST_CHECK(Item->Exists);
+    return Item->Attributes ? Item->Attributes : FILE_ATTRIBUTE_NORMAL;
+}
+
+int
+main(void)
+{
+    /* The set, the read after it, and the read after the reset for a file and a folder */
+    static const int Errors[] = { 0, 1, 1, 0, 1, 1, 1, 1, 1, 4, 4, 2 };
+
+    for (Failure = Success; Failure <= Lost; ++Failure)
     {
-        Errors = Invalid = Checks = Closes = 0;
-        Reserved = OwnBase = OwnFile = OwnFolder = 0;
-        SettableAttributes();
-        if (Errors != (Failure != Success) || Invalid || OwnBase || OwnFile || OwnFolder ||
-            Reserved != (Failure == Reservation) || Checks != (Failure == Success ? 2 : 0) ||
-            Closes != (Failure == Success || Failure == ChildDirectory))
-        {
-            fprintf(stderr, "case %d: %d errors, %d invalid operations, %d checks, %d closes\n",
-                    Failure, Errors, Invalid, Checks, Closes);
-            Failed = 1;
-        }
+        BOOL Checked = Failure == Success || Failure >= NotSet;
+
+        ZeroMemory(&Base, sizeof(Base));
+        ZeroMemory(&File, sizeof(File));
+        ZeroMemory(&Folder, sizeof(Folder));
+        Handles = Sets = winetest_failures = winetest_skipped = 0;
+        func_SettableAttributes();
+        HOST_CHECK_MSG(winetest_failures == Errors[Failure], "case %d: %d errors", Failure, (int)winetest_failures);
+        HOST_CHECK(winetest_skipped == (Failure == OtherFileSystem));
+        HOST_CHECK(!File.Exists && !Folder.Exists && !Handles && Base.Exists == (Failure == Reservation));
+        HOST_CHECK(Sets == (Checked ? 4 * ARRAYSIZE(Settable) : 0));
     }
-    return Failed;
+    return HOST_CHECK_DONE();
 }

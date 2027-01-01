@@ -361,6 +361,7 @@ list(APPEND SOURCE
     ${LIBERNT_SOURCE_DIR}/ntos/ps/property.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/tls.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/psaccessors.c
+    ${LIBERNT_SOURCE_DIR}/ntos/ps/psaffinity.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/psavailcpus.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/pssilo.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/pscallback.c
@@ -384,10 +385,11 @@ list(APPEND SOURCE
     ${LIBERNT_SOURCE_DIR}/ntos/ps/psthreadctx.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/psuserprocess.c
     ${LIBERNT_SOURCE_DIR}/ntos/ps/psw32callout.c
-    ${LIBERNT_SOURCE_DIR}/ntos/rtl/avltree.c
+    ${LIBERNT_SOURCE_DIR}/ntos/rtl/bootstatus.c
     ${LIBERNT_SOURCE_DIR}/ntos/rtl/guid.c
     ${LIBERNT_SOURCE_DIR}/ntos/rtl/rtlextras.c
     ${LIBERNT_SOURCE_DIR}/ntos/rtl/rtlsupp.c
+    ${LIBERNT_SOURCE_DIR}/ntos/rtl/tracememory.c
     ${LIBERNT_SOURCE_DIR}/ntos/rtl/locale.c
     ${LIBERNT_SOURCE_DIR}/ntos/rtl/misc.c
     ${LIBERNT_SOURCE_DIR}/ntos/rtl/prefetch.c
@@ -555,6 +557,7 @@ elseif(ARCH STREQUAL "arm64")
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/cpuaudit.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/early_uart.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/earlyscreen.c
+        ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/emulsuspend.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/hypervisor.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/exceptinit.c
         ${LIBERNT_SOURCE_DIR}/ntos/ke/arm64/exp.c

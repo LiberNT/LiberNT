@@ -5,71 +5,58 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-#include "messagegate.h"
+#include "dll/win32/lntweb/messagegate.h"
+#include <hostcheck.h>
 
-#include <cstdio>
-
+/* A pointer to one stands for the handle of the event */
 struct EVENT
 {
     int Set = 0;
     int Handles = 1;
 };
 
-static int Failures;
 static bool DuplicateFails;
 
-#define CHECK(Condition)                                                                                               \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        if (!(Condition))                                                                                              \
-        {                                                                                                              \
-            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #Condition);                                            \
-            Failures++;                                                                                                \
-        }                                                                                                              \
-    } while (0)
+#define CHECK HOST_CHECK
 
-void
-AcquireSRWLockExclusive(SRWLOCK *Lock)
+extern "C" VOID WINAPI AcquireSRWLockExclusive(PSRWLOCK Lock)
 {
-    CHECK(!Lock->Held);
-    Lock->Held = 1;
+    CHECK(!Lock->Ptr);
+    Lock->Ptr = Lock;
 }
 
-void
-ReleaseSRWLockExclusive(SRWLOCK *Lock)
+extern "C" VOID WINAPI ReleaseSRWLockExclusive(PSRWLOCK Lock)
 {
-    CHECK(Lock->Held);
-    Lock->Held = 0;
+    CHECK(Lock->Ptr == Lock);
+    Lock->Ptr = nullptr;
 }
 
-HANDLE
-GetCurrentProcess()
+extern "C" HANDLE WINAPI GetCurrentProcess(VOID)
 {
-    return nullptr;
+    return (HANDLE)-1;
 }
 
-BOOL
-DuplicateHandle(HANDLE, HANDLE Source, HANDLE, HANDLE *Target, DWORD, BOOL, DWORD)
+extern "C" BOOL WINAPI
+DuplicateHandle(HANDLE From, HANDLE Source, HANDLE To, LPHANDLE Target, DWORD Access, BOOL Inherit, DWORD Options)
 {
+    CHECK(From == GetCurrentProcess() && To == GetCurrentProcess() && Options == DUPLICATE_SAME_ACCESS);
     if (DuplicateFails)
-        return 0;
-    Source->Handles++;
+        return FALSE;
+    ((EVENT *)Source)->Handles++;
     *Target = Source;
-    return 1;
+    return TRUE;
 }
 
-BOOL
-SetEvent(HANDLE Event)
+extern "C" BOOL WINAPI SetEvent(HANDLE Event)
 {
-    Event->Set++;
-    return 1;
+    ((EVENT *)Event)->Set++;
+    return TRUE;
 }
 
-BOOL
-CloseHandle(HANDLE Event)
+extern "C" BOOL WINAPI CloseHandle(HANDLE Event)
 {
-    Event->Handles--;
-    return 1;
+    ((EVENT *)Event)->Handles--;
+    return TRUE;
 }
 
 /* The timers are looked at, the chain starts, the page works out its wait, the chain ends */
@@ -251,5 +238,5 @@ main()
     TestPageInDialog();
     TestDeliveredOneByOne();
     TestTurns();
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

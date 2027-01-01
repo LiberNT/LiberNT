@@ -911,6 +911,15 @@ SepPrivilegeBit(
     return SEP_PRIVILEGE_BIT(Privilege->LowPart & 63);
 }
 
+/* A client that may only be identified is known to the thread that wears its token, but not acted for */
+FORCEINLINE
+BOOLEAN
+SepCanActForClient(
+    _In_ const SECURITY_SUBJECT_CONTEXT *Subject)
+{
+    return Subject->ClientToken == NULL || Subject->ImpersonationLevel >= SecurityImpersonation;
+}
+
 NTSTATUS
 SepPackPrivileges(
     _In_reads_(Count) const LUID_AND_ATTRIBUTES *Privileges,

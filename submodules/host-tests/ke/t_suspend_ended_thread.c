@@ -111,10 +111,16 @@ NTSTATUS NTAPI ObCreateObject(KPROCESSOR_MODE ProbeMode, POBJECT_TYPE Type, POBJ
     return STATUS_SUCCESS;
 }
 
-NTSTATUS NTAPI ObInsertObject(PVOID Object, PACCESS_STATE AccessState, ACCESS_MASK Access, ULONG Bias,
-                              PVOID *NewObject, PHANDLE Handle)
+NTSTATUS NTAPI PspInsertNewObject(PVOID Object, POBJECT_TYPE Type, ACCESS_MASK Access, KPROCESSOR_MODE Mode,
+                                  PPSP_CREATOR_ACCESS Creator)
 {
-    (void)Object; (void)AccessState; (void)Access; (void)Bias; (void)NewObject;
+    (void)Object; (void)Type; (void)Access; (void)Mode; (void)Creator;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI PspOpenNewObject(PVOID Object, POBJECT_TYPE Type, PPSP_CREATOR_ACCESS Creator, PHANDLE Handle)
+{
+    (void)Object; (void)Type; (void)Creator;
     if (NoHandle) return STATUS_INSUFFICIENT_RESOURCES;
     *Handle = (HANDLE)(ULONG_PTR)4;
     return STATUS_SUCCESS;
@@ -187,7 +193,7 @@ static NTSTATUS Create(ULONG Flags)
     InitializeListHead(&Process.Pcb.ThreadListHead);
     Process.PicoCreated = TRUE;
     return PspCreateThread(&Handle, THREAD_ALL_ACCESS, NULL, NULL, &Process, NULL, &Context, NULL, NULL,
-                           Flags, NULL, NULL, NULL, NULL);
+                           Flags, NULL, NULL, NULL, NULL, NULL);
 }
 
 static VOID TestCreate(VOID)
@@ -379,7 +385,7 @@ VOID FASTCALL ExfAcquirePushLockShared(PEX_PUSH_LOCK Lock)
     Lock->Value = EX_PUSH_LOCK_LOCK | EX_PUSH_LOCK_SHARE_INC;
 }
 
-static NTSTATUS SuspendWhileKilling(HOOK *Stop)
+static NTSTATUS SuspendWhileKilling(HOOK *Stop, PULONG Previous)
 {
     NTSTATUS Status;
 
@@ -387,7 +393,8 @@ static NTSTATUS SuspendWhileKilling(HOOK *Stop)
     KillerDone = FALSE;
     AfterSuspend = LetKillerStart;
     *Stop = StopKiller;
-    Status = PsSuspendThread(&New.Thread, NULL);
+    *Previous = 77;
+    Status = PsSuspendThread(&New.Thread, Previous);
     if (New.Thread.Terminated && Queued == 0)
         CHECK_HELD(2, 1, "the exit is not queued yet");
     FinishKiller();
@@ -396,21 +403,23 @@ static NTSTATUS SuspendWhileKilling(HOOK *Stop)
 
 static VOID TestSuspendDuringKill(VOID)
 {
+    ULONG Previous;
+
     /* The allocation fails after the suspension was made: the thread lives on with every hold */
     Prepare(2, 1);
     NoMemory = TRUE;
-    HOST_CHECK(SuspendWhileKilling(&DuringAllocation) == STATUS_SUCCESS);
+    HOST_CHECK(SuspendWhileKilling(&DuringAllocation, &Previous) == STATUS_SUCCESS && Previous == 2);
     HOST_CHECK(KillStatus == STATUS_INSUFFICIENT_RESOURCES && !New.Thread.Terminated && Queued == 0);
     CHECK_HELD(3, 1, "the kill failed beside the suspension");
 
     Prepare(2, 1);
-    HOST_CHECK(SuspendWhileKilling(&DuringAllocation) == STATUS_SUCCESS);
+    HOST_CHECK(SuspendWhileKilling(&DuringAllocation, &Previous) == STATUS_SUCCESS && Previous == 2);
     HOST_CHECK(KillStatus == STATUS_SUCCESS && New.Thread.Terminated && Queued == 1);
     CHECK_LET_GO("the kill went on beside the suspension");
 
     /* Told to end, but not let go before its exit is queued */
     Prepare(2, 1);
-    HOST_CHECK(SuspendWhileKilling(&BeforeQueue) == STATUS_THREAD_IS_TERMINATING);
+    HOST_CHECK(SuspendWhileKilling(&BeforeQueue, &Previous) == STATUS_THREAD_IS_TERMINATING && Previous == 77);
     HOST_CHECK(KillStatus == STATUS_SUCCESS && New.Thread.Terminated && Queued == 1);
     CHECK_LET_GO("the exit was queued");
 }

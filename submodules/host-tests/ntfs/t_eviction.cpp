@@ -5,82 +5,55 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "../hostwdk/include/hostcheck.h"
+#include "cachedisk.h"
 
-unsigned int HostChecks, HostCheckFailures;
-#include <stdint.h>
-#include <string.h>
-#define _In_
-#define _In_opt_
-#define _Inout_
-#define _In_reads_bytes_(n)
-#define _Out_writes_bytes_(n)
-#define VOID void
-#define TRUE 1
-#define FALSE 0
-#define NT_SUCCESS(s) ((s) >= 0)
-#define ASSERT(c) do { if (!(c)) abort(); } while (0)
-#define C_ASSERT(c) static_assert(c, #c)
-#define NTFS_METADATA_BLOCK_SIZE 4096
-#define NTFS_CACHE_EMPTY UINT64_MAX
-#define ExAllocatePoolUninitialized(pool, n, tag) malloc(n)
-#define ExFreePoolWithTag(p, tag) free(p)
-#define RtlCopyMemory memcpy
-#define ExAcquireFastMutex(m) (++Locked)
-#define ExReleaseFastMutex(m) (--Locked)
-#define ObReferenceObject(d) (++(d)->Refs)
-#define ObDereferenceObject(d) (--(d)->Refs)
-#define ObDereferenceObjectDeferDelete ObDereferenceObject
-typedef int NTSTATUS, BOOLEAN;
-typedef uint64_t ULONGLONG;
-typedef uint32_t ULONG;
-typedef unsigned char UCHAR, *PUCHAR;
-struct Device { int Refs; };
-typedef Device *PDEVICE_OBJECT;
-static int Locked, NtfsCacheReady = 1;
-enum { STATUS_SUCCESS, STATUS_INSUFFICIENT_RESOURCES = -1, STATUS_INVALID_PARAMETER = -2 };
-struct NTFS_CACHE_WRITER {};
-static NTSTATUS WriteDisk(Device *, ULONGLONG, ULONG, PUCHAR);
-static void NtfsCacheBeginWriteback(Device *, NTFS_CACHE_WRITER *) {}
-static void NtfsCacheEndWriteback(NTFS_CACHE_WRITER *) {}
+static TEST_DISK A, B;
 
-#include "eviction.h"
-
-static Device A, B;
-static int Writes;
-static NTSTATUS WriteDisk(Device *D, ULONGLONG Offset, ULONG Size, PUCHAR Bytes)
+static VOID Update(TEST_DISK *Disk)
 {
-    if (Locked || D != &A || Offset || Size != NTFS_CACHE_BLOCK_SIZE || *Bytes != (Writes == 2 ? 8 : 7))
-        abort();
-    ++Writes;
-    if (Writes == 1)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    if (Writes == 2)
-    {
-        *NtfsCacheSlots[0].Data = 8;
-        ++NtfsCacheSlots[0].Generation;
-    }
-    return STATUS_SUCCESS;
+    Disk->OnWrite = NULL;
+    HOST_CHECK(WriteBlock(Disk, 0, 8) == STATUS_SUCCESS);
 }
 
-int main()
+int main(void)
 {
-    static UCHAR First[NTFS_CACHE_BLOCK_SIZE] = {7}, Second[NTFS_CACHE_BLOCK_SIZE] = {9};
-    static UCHAR Incoming[NTFS_CACHE_BLOCK_SIZE] = {11};
-    NtfsCacheSlots[0] = {0, First, &A, 1, TRUE};
-    NtfsCacheSlots[1] = {NTFS_CACHE_SETS, Second, &A, 1, TRUE};
-    A.Refs = NtfsCacheDirtyCount = 2;
-    for (int Attempt = 1; Attempt <= 2; ++Attempt)
-    {
-        NtfsCacheInstall(&B, 0, Incoming);
-        HOST_CHECK(Writes == Attempt && !Locked && A.Refs == 2 && !B.Refs);
-        HOST_CHECK(NtfsCacheProbe(&A, 0) == &NtfsCacheSlots[0] && !NtfsCacheProbe(&B, 0));
-        HOST_CHECK(NtfsCacheSlots[0].Dirty && *First == (Attempt == 1 ? 7 : 8) && NtfsCacheDirtyCount == 2);
-    }
-    NtfsCacheInstall(&B, 0, Incoming);
-    HOST_CHECK(Writes == 3 && !Locked && A.Refs == 1 && B.Refs == 1);
-    HOST_CHECK(!NtfsCacheProbe(&A, 0) && NtfsCacheProbe(&B, 0) == &NtfsCacheSlots[0]);
-    HOST_CHECK(!NtfsCacheSlots[0].Dirty && *First == 11 && NtfsCacheDirtyCount == 1);
-    HOST_CHECK(NtfsCacheSlots[1].Dirty && *Second == 9);
+    MountDisk(&A);
+    MountDisk(&B);
+    B.Volatile[0] = 11;
+    /* Both places for block 0 hold data the disk does not have yet */
+    HOST_CHECK(WriteBlock(&A, 0, 7) == STATUS_SUCCESS && WriteBlock(&A, NTFS_CACHE_SETS, 9) == STATUS_SUCCESS);
+    HOST_CHECK(A.Writes == 0 && A.Device.ReferenceCount == 2 && NtfsCacheDirtyCount == 2);
+
+    /* The disk refuses the old block */
+    A.WriteStatus = STATUS_DISK_FULL;
+    HOST_CHECK(ReadBlock(&B, 0) == 11 && A.Writes == 1);
+    HOST_CHECK(IsCached(&A, 0) && !IsCached(&B, 0) && ReadBlock(&A, 0) == 7 && NtfsCacheDirtyCount == 2);
+
+    /* The old block changes while it is written */
+    A.WriteStatus = STATUS_SUCCESS;
+    A.OnWrite = Update;
+    HOST_CHECK(ReadBlock(&B, 0) == 11 && A.Writes == 2 && A.Volatile[0] == 7);
+    HOST_CHECK(IsCached(&A, 0) && !IsCached(&B, 0) && ReadBlock(&A, 0) == 8 && NtfsCacheDirtyCount == 2);
+    HOST_CHECK(A.Device.ReferenceCount == 2 && B.Device.ReferenceCount == 0);
+
+    HOST_CHECK(ReadBlock(&B, 0) == 11 && A.Writes == 3 && A.Volatile[0] == 8);
+    HOST_CHECK(!IsCached(&A, 0) && IsCached(&B, 0) && NtfsCacheDirtyCount == 1);
+    HOST_CHECK(A.Device.ReferenceCount == 1 && B.Device.ReferenceCount == 1);
+    HOST_CHECK(ReadBlock(&A, NTFS_CACHE_SETS) == 9 && A.Volatile[NTFS_CACHE_SETS] == 0);
+
+    /* The clean one of the two goes next, with no write */
+    HOST_CHECK(ReadBlock(&A, 0) == 8 && A.Writes == 3);
+    HOST_CHECK(IsCached(&A, NTFS_CACHE_SETS) && IsCached(&A, 0) && !IsCached(&B, 0) && B.Device.ReferenceCount == 0);
+    HOST_CHECK(WriteBlock(&A, 0, 10) == STATUS_SUCCESS && NtfsDiskFlushVolumeKm(&A.Device) == STATUS_SUCCESS);
+    HOST_CHECK(WriteBlock(&A, 0, 12) == STATUS_SUCCESS && A.Writes == 5);
+    HOST_CHECK(ReadBlock(&B, 0) == 11 && A.Writes == 5);
+    HOST_CHECK(IsCached(&A, 0) && IsCached(&B, 0) && !IsCached(&A, NTFS_CACHE_SETS));
+
+    /* Nothing starts the lazy writer again after the unload */
+    HostExpireTimer(&NtfsCacheLazyTimer);
+    HostRunDpc(&NtfsCacheLazyDpc);
+    HOST_CHECK(HostRunWorkItems() == 1 && A.Volatile[0] == 12 && NtfsCacheDirtyCount == 0);
+    HOST_CHECK(NtfsDiskUnloadKm() == STATUS_SUCCESS);
+    HOST_CHECK(WriteBlock(&A, 0, 13) == STATUS_SUCCESS && !HostTimerSet(&NtfsCacheLazyTimer));
     return HOST_CHECK_DONE();
 }

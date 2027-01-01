@@ -238,8 +238,7 @@ IopCheckVpbMounted(
 
         if (RemainingName->Length == 0 &&
             OpenPacket->RelatedFileObject == NULL &&
-            (OpenPacket->DeleteOnly ||
-             (OpenPacket->CreateOptions & FILE_NO_INTERMEDIATE_BUFFERING)))
+            OpenPacket->DeleteOnly)
         {
             return NULL;
         }

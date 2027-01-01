@@ -162,6 +162,26 @@ struct PlacedDisplay
     RECT Rect;
 };
 
+/* The orientation that shows a display in the given size, the wanted one when several do */
+static DWORD
+PlacedOrientation(const std::wstring &name, LONG width, LONG height, DWORD wanted)
+{
+    DWORD orientation = MAXDWORD;
+    DEVMODEW mode = { };
+
+    mode.dmSize = sizeof(mode);
+    for (DWORD i = 0; EnumDisplaySettingsExW(name.c_str(), i, &mode, EDS_ROTATEDMODE); i++)
+    {
+        if ((LONG)mode.dmPelsWidth != width || (LONG)mode.dmPelsHeight != height)
+            continue;
+        if (mode.dmDisplayOrientation == wanted)
+            return wanted;
+        if (orientation == MAXDWORD)
+            orientation = mode.dmDisplayOrientation;
+    }
+    return orientation == MAXDWORD ? DMDO_DEFAULT : orientation;
+}
+
 /* The placed displays become the whole desktop, the one at the origin the main one, and the layout is saved */
 static LONG
 ApplyDisplayLayout(const std::vector<PlacedDisplay> &layout)
@@ -169,6 +189,7 @@ ApplyDisplayLayout(const std::vector<PlacedDisplay> &layout)
     std::vector<DISPLAYCONFIG_PATH_INFO> all, paths;
     std::vector<DISPLAYCONFIG_MODE_INFO> allModes, modes;
     UINT32 pathCount = 0, modeCount = 0;
+    DWORD firstOrientation = DMDO_DEFAULT;
     LONG result;
 
     result = GetDisplayConfigBufferSizes(QDC_ALL_PATHS, &pathCount, &modeCount);
@@ -184,6 +205,9 @@ ApplyDisplayLayout(const std::vector<PlacedDisplay> &layout)
     {
         const DISPLAYCONFIG_PATH_INFO *found = NULL;
         DISPLAYCONFIG_MODE_INFO mode = { };
+        LONG width = display.Rect.right - display.Rect.left, height = display.Rect.bottom - display.Rect.top;
+        DWORD orientation;
+        DEVMODEW settings;
 
         for (const DISPLAYCONFIG_PATH_INFO &path : all)
         {
@@ -208,11 +232,21 @@ ApplyDisplayLayout(const std::vector<PlacedDisplay> &layout)
         paths.back().flags |= DISPLAYCONFIG_PATH_ACTIVE;
         paths.back().sourceInfo.modeInfoIdx = (UINT32)modes.size();
         paths.back().targetInfo.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        if (!modes.empty() && EqualRect(&display.Rect, &layout[0].Rect))
+            orientation = firstOrientation;
+        else
+            orientation = DisplaySettings(display.Name, true, settings) ? settings.dmDisplayOrientation : DMDO_DEFAULT;
+        orientation = PlacedOrientation(display.Name, width, height, orientation);
+        if (modes.empty())
+            firstOrientation = orientation;
+        if (orientation == DMDO_90 || orientation == DMDO_270)
+            std::swap(width, height);
+        paths.back().targetInfo.rotation = (DISPLAYCONFIG_ROTATION)(DISPLAYCONFIG_ROTATION_IDENTITY + orientation);
         mode.infoType = DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
         mode.id = found->sourceInfo.id;
         mode.adapterId = found->sourceInfo.adapterId;
-        mode.sourceMode.width = (UINT32)(display.Rect.right - display.Rect.left);
-        mode.sourceMode.height = (UINT32)(display.Rect.bottom - display.Rect.top);
+        mode.sourceMode.width = (UINT32)width;
+        mode.sourceMode.height = (UINT32)height;
         mode.sourceMode.pixelFormat = DISPLAYCONFIG_PIXELFORMAT_32BPP;
         mode.sourceMode.position.x = display.Rect.left;
         mode.sourceMode.position.y = display.Rect.top;
@@ -240,7 +274,7 @@ ListsSize(const std::wstring &name, DWORD width, DWORD height)
     DEVMODEW mode = { };
 
     mode.dmSize = sizeof(mode);
-    for (DWORD i = 0; EnumDisplaySettingsExW(name.c_str(), i, &mode, 0); i++)
+    for (DWORD i = 0; EnumDisplaySettingsExW(name.c_str(), i, &mode, EDS_ROTATEDMODE); i++)
     {
         if (mode.dmPelsWidth == width && mode.dmPelsHeight == height)
             return true;

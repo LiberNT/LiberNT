@@ -44,6 +44,33 @@ YmmResume:
     ret
 ENDFUNC
 
+/*
+ * BOOLEAN IsYmmUseTracked(VOID)
+ *
+ * QEMU reports the upper halves as used even right after they were cleared
+ */
+PUBLIC IsYmmUseTracked
+FUNC IsYmmUseTracked
+    push rbx
+    .PUSHREG rbx
+    .ENDPROLOG
+    mov eax, 13
+    mov ecx, 1
+    cpuid
+    test eax, 4
+    mov eax, 1
+    jz UseKnown
+    vzeroupper
+    mov ecx, 1
+    xgetbv
+    shr eax, 2
+    not eax
+    and eax, 1
+UseKnown:
+    pop rbx
+    ret
+ENDFUNC
+
 PUBLIC YmmApc
 EXTERN CheckApcContext:PROC
 FUNC YmmApc

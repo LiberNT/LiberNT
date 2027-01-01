@@ -97,26 +97,6 @@ SoftGpuFindDisplayMode(
 }
 
 static BOOLEAN
-SoftGpuCanRotateScanout(
-    _In_ PSOFTGPU_DEVICE Device)
-{
-    return !Device->PlatformDirectScanout &&
-           !Device->PlatformHardwarePointer &&
-           !Device->PlatformSwitchablePointer;
-}
-
-static BOOLEAN
-SoftGpuRotationSupportedOnDevice(
-    _In_ PSOFTGPU_DEVICE Device,
-    _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation)
-{
-    if (Rotation == D3DKMDT_VPPR_IDENTITY)
-        return TRUE;
-    return SoftGpuVidPnRotationSupported(Rotation) &&
-           SoftGpuCanRotateScanout(Device);
-}
-
-static BOOLEAN
 SoftGpuSourceModeMatchesDisplay(
     _In_ PSOFTGPU_DEVICE Device,
     _In_ const D3DKMDT_VIDPN_SOURCE_MODE *Mode,
@@ -462,7 +442,7 @@ SoftGpuDdiIsSupportedVidPn(
          Path->ContentTransformation.Scaling == D3DKMDT_VPPS_NOTSPECIFIED) &&
         (Path->ContentTransformation.Rotation == D3DKMDT_VPPR_UNPINNED ||
          Path->ContentTransformation.Rotation == D3DKMDT_VPPR_NOTSPECIFIED ||
-         SoftGpuRotationSupportedOnDevice(Device, Path->ContentTransformation.Rotation));
+         SoftGpuVidPnRotationSupported(Path->ContentTransformation.Rotation));
 
     ReleaseStatus = TopologyInterface->pfnReleasePathInfo(hTopology, Path);
     if (!NT_SUCCESS(ReleaseStatus))
@@ -901,8 +881,9 @@ SoftGpuDdiEnumVidPnCofuncModality(
                 &UpdatedPath.ContentTransformation.RotationSupport,
                 sizeof(UpdatedPath.ContentTransformation.RotationSupport));
             UpdatedPath.ContentTransformation.RotationSupport.Identity = 1;
-            UpdatedPath.ContentTransformation.RotationSupport.Rotate180 =
-                SoftGpuCanRotateScanout(Device) ? 1 : 0;
+            UpdatedPath.ContentTransformation.RotationSupport.Rotate90 = 1;
+            UpdatedPath.ContentTransformation.RotationSupport.Rotate180 = 1;
+            UpdatedPath.ContentTransformation.RotationSupport.Rotate270 = 1;
 #if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
             UpdatedPath.ContentTransformation.RotationSupport.Offset0 = 1;
 #endif
@@ -967,8 +948,7 @@ SoftGpuValidateFunctionalVidPn(
     _In_ PSOFTGPU_DEVICE Device,
     _In_ D3DKMDT_HVIDPN hFunctionalVidPn,
     _Out_opt_ PSIZE_T ValidatedPathCount,
-    _Out_ PULONG ModeIndex,
-    _Out_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION *Rotation)
+    _Out_ PULONG ModeIndex)
 {
     CONST DXGK_VIDPN_INTERFACE *VidPnInterface = NULL;
     D3DKMDT_HVIDPNTOPOLOGY hTopology = 0;
@@ -986,7 +966,6 @@ SoftGpuValidateFunctionalVidPn(
         return STATUS_INVALID_PARAMETER;
 
     *ModeIndex = Device->CurrentMode;
-    *Rotation = D3DKMDT_VPPR_IDENTITY;
     if (hFunctionalVidPn == 0 ||
         Device->DxgkInterface.DxgkCbQueryVidPnInterface == NULL)
     {
@@ -1032,16 +1011,12 @@ SoftGpuValidateFunctionalVidPn(
         Status = STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_TARGET;
     else if (!SoftGpuVidPnActiveTransformSupported(
                  Path->ContentTransformation.Scaling,
-                 Path->ContentTransformation.Rotation) ||
-             !SoftGpuRotationSupportedOnDevice(Device, Path->ContentTransformation.Rotation))
+                 Path->ContentTransformation.Rotation))
         Status = STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;
     else if (Path->GammaRamp.Type != D3DDDI_GAMMARAMP_DEFAULT)
         Status = STATUS_GRAPHICS_GAMMA_RAMP_NOT_SUPPORTED;
     else
-    {
-        *Rotation = Path->ContentTransformation.Rotation;
         Status = STATUS_SUCCESS;
-    }
 
     Status = SoftGpuReleasePathInfo(TopologyInterface,
                                     hTopology,
@@ -1120,49 +1095,6 @@ SoftGpuSetDisplayMode(
 }
 
 
-static NTSTATUS
-SoftGpuSetScanoutRotation(
-    _Inout_ PSOFTGPU_DEVICE Device,
-    _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation)
-{
-    KIRQL OldIrql;
-    BOOLEAN Changed = FALSE;
-    NTSTATUS Status;
-
-    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(SoftGpuRotationSupportedOnDevice(Device, Rotation));
-
-    Status = KeWaitForSingleObject(&Device->ScanoutMutex,
-                                   Executive,
-                                   KernelMode,
-                                   FALSE,
-                                   NULL);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    KeAcquireSpinLock(&Device->PointerLock, &OldIrql);
-    if ((Device->PointerRotation == D3DKMDT_VPPR_ROTATE180) != (Rotation == D3DKMDT_VPPR_ROTATE180))
-    {
-        SoftGpuPointerRestoreLocked(Device);
-        Device->PointerRotation = Rotation;
-    }
-    KeReleaseSpinLock(&Device->PointerLock, OldIrql);
-
-    KeAcquireSpinLock(&Device->ScanoutLock, &OldIrql);
-    if ((Device->ScanoutRotation == D3DKMDT_VPPR_ROTATE180) != (Rotation == D3DKMDT_VPPR_ROTATE180))
-    {
-        Device->ScanoutRotation = Rotation;
-        if (++Device->ScanoutGeneration == 0)
-            ++Device->ScanoutGeneration;
-        Changed = TRUE;
-    }
-    KeReleaseSpinLock(&Device->ScanoutLock, OldIrql);
-
-    KeReleaseMutex(&Device->ScanoutMutex, FALSE);
-    return Changed ? SoftGpuScheduleScanout(Device) : STATUS_SUCCESS;
-}
-
-
 /* =========================================================================
  * DxgkDdiCommitVidPn
  * =========================================================================
@@ -1183,7 +1115,6 @@ SoftGpuDdiCommitVidPn(
     _In_ CONST DXGKARG_COMMITVIDPN *CommitVidPn)
 {
     PSOFTGPU_DEVICE Device = (PSOFTGPU_DEVICE)MiniportDeviceContext;
-    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation;
     SIZE_T PathCount;
     ULONG ModeIndex;
     NTSTATUS Status;
@@ -1213,8 +1144,7 @@ SoftGpuDdiCommitVidPn(
                  Device,
                  CommitVidPn->hFunctionalVidPn,
                  &PathCount,
-                 &ModeIndex,
-                 &Rotation);
+                 &ModeIndex);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("SOFTGPU: CommitVidPn rejected functional VidPN 0x%08lx\n",
@@ -1225,9 +1155,6 @@ SoftGpuDdiCommitVidPn(
     if (PathCount != 0)
     {
         Status = SoftGpuSetDisplayMode(Device, ModeIndex);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        Status = SoftGpuSetScanoutRotation(Device, Rotation);
         if (!NT_SUCCESS(Status))
             return Status;
     }
@@ -1253,7 +1180,6 @@ SoftGpuDdiSetTimingsFromVidPn(
 {
     PSOFTGPU_DEVICE Device = (PSOFTGPU_DEVICE)MiniportDeviceContext;
     DXGK_SET_TIMING_PATH_INFO *PathInfo = NULL;
-    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation;
     SIZE_T VidPnPathCount;
     ULONG ModeIndex;
     BOOLEAN Active;
@@ -1276,8 +1202,7 @@ SoftGpuDdiSetTimingsFromVidPn(
                  Device,
                  SetTimings->hFunctionalVidPn,
                  &VidPnPathCount,
-                 &ModeIndex,
-                 &Rotation);
+                 &ModeIndex);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -1327,9 +1252,6 @@ SoftGpuDdiSetTimingsFromVidPn(
         Active = PathInfo->Input.Active ? TRUE : FALSE;
 
         Status = SoftGpuSetDisplayMode(Device, ModeIndex);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        Status = SoftGpuSetScanoutRotation(Device, Rotation);
         if (!NT_SUCCESS(Status))
             return Status;
     }
@@ -1389,7 +1311,6 @@ typedef struct _SOFTGPU_SCANOUT_SNAPSHOT
     BOOLEAN Valid;
     BOOLEAN Visible;
     BOOLEAN Direct;
-    BOOLEAN Rotate180;
 } SOFTGPU_SCANOUT_SNAPSHOT, *PSOFTGPU_SCANOUT_SNAPSHOT;
 
 static NTSTATUS
@@ -1435,14 +1356,12 @@ SoftGpuCopyCurrentPrimaryToScanout(
         Snapshot.Visible =
             Device->ScanoutVisible && Device->TimingActive;
         Snapshot.Direct = Device->PlatformDirectScanout;
-        Snapshot.Rotate180 = Device->ScanoutRotation == D3DKMDT_VPPR_ROTATE180;
         Snapshot.PrimaryPhysicalAddress.QuadPart =
             Device->FrameBufferPhys.QuadPart +
             Device->CurrentPrimaryOffset;
     }
     KeReleaseSpinLock(&Device->ScanoutLock, OldIrql);
 
-    ASSERT(!Snapshot.Direct || !Snapshot.Rotate180);
     if (Snapshot.Direct)
     {
         if (Snapshot.Valid)
@@ -1499,28 +1418,14 @@ SoftGpuCopyCurrentPrimaryToScanout(
         SoftGpuPointerRestoreLocked(Device);
         KeReleaseSpinLock(&Device->PointerLock, OldIrql);
         PointerRestored = TRUE;
-        if (Snapshot.Rotate180)
-        {
-            Status = SoftGpu2dCopyRectRotate180(Snapshot.Source,
-                                                Snapshot.SourceSize,
-                                                Snapshot.SourcePitch,
-                                                &FrameRect,
-                                                Snapshot.Destination,
-                                                Snapshot.DestinationSize,
-                                                Snapshot.DestinationPitch,
-                                                &FrameRect);
-        }
-        else
-        {
-            Status = SoftGpu2dCopyRect(Snapshot.Source,
-                                       Snapshot.SourceSize,
-                                       Snapshot.SourcePitch,
-                                       &FrameRect,
-                                       Snapshot.Destination,
-                                       Snapshot.DestinationSize,
-                                       Snapshot.DestinationPitch,
-                                       &FrameRect);
-        }
+        Status = SoftGpu2dCopyRect(Snapshot.Source,
+                                   Snapshot.SourceSize,
+                                   Snapshot.SourcePitch,
+                                   &FrameRect,
+                                   Snapshot.Destination,
+                                   Snapshot.DestinationSize,
+                                   Snapshot.DestinationPitch,
+                                   &FrameRect);
     }
     else
     {
@@ -1970,9 +1875,7 @@ SoftGpuPresentRectStaged(
     _In_ SIZE_T DestinationSize,
     _In_ ULONG DestinationPitch,
     _In_ BOOLEAN Composite,
-    _In_ BOOLEAN Rotate180,
-    _In_ const RECT *Rect,
-    _In_ const RECT *DestinationRect)
+    _In_ const RECT *Rect)
 {
     ULONG Width = (ULONG)(Rect->right - Rect->left);
     SIZE_T RowBytes = (SIZE_T)Width * sizeof(ULONG);
@@ -1995,43 +1898,29 @@ SoftGpuPresentRectStaged(
         Device->PresentStage = Stage;
         Device->PresentStageWidth = Device->Width;
     }
-    ASSERT(DestinationRect->right - DestinationRect->left == Rect->right - Rect->left);
-    ASSERT(DestinationRect->bottom - DestinationRect->top == Rect->bottom - Rect->top);
-    ASSERT(Rotate180 || (DestinationRect->left == Rect->left && DestinationRect->top == Rect->top));
     if ((SIZE_T)(Rect->bottom - 1) * SourcePitch + (SIZE_T)Rect->right * sizeof(ULONG) > SourceSize ||
-        (SIZE_T)(DestinationRect->bottom - 1) * DestinationPitch +
-            (SIZE_T)DestinationRect->right * sizeof(ULONG) > DestinationSize)
+        (SIZE_T)(Rect->bottom - 1) * DestinationPitch + (SIZE_T)Rect->right * sizeof(ULONG) > DestinationSize)
     {
         return STATUS_INVALID_BUFFER_SIZE;
     }
-    for (Top = DestinationRect->top; Top < DestinationRect->bottom; Top += SOFTGPU_PRESENT_CHUNK_ROWS)
+    for (Top = Rect->top; Top < Rect->bottom; Top += SOFTGPU_PRESENT_CHUNK_ROWS)
     {
         RECT Chunk;
         LONG Rows;
         LONG Y;
         PUCHAR Dst;
 
-        Chunk.left = DestinationRect->left;
+        Chunk.left = Rect->left;
         Chunk.top = Top;
-        Chunk.right = DestinationRect->right;
-        Chunk.bottom = min(Top + (LONG)SOFTGPU_PRESENT_CHUNK_ROWS, DestinationRect->bottom);
+        Chunk.right = Rect->right;
+        Chunk.bottom = min(Top + (LONG)SOFTGPU_PRESENT_CHUNK_ROWS, Rect->bottom);
         Rows = Chunk.bottom - Chunk.top;
         Dst = (PUCHAR)Destination + (SIZE_T)Chunk.top * DestinationPitch + (SIZE_T)Chunk.left * sizeof(ULONG);
         for (Y = 0; Y < Rows; ++Y)
         {
-            LONG Offset = Chunk.top + Y - DestinationRect->top;
-            LONG SourceRow = Rotate180 ? Rect->bottom - 1 - Offset : Rect->top + Offset;
-            const ULONG *Src = (const ULONG *)((const UCHAR *)Source + (SIZE_T)SourceRow * SourcePitch) + Rect->left;
-            PULONG Stage = Device->PresentStage + (SIZE_T)Y * Width;
-            ULONG X;
+            const ULONG *Src = (const ULONG *)((const UCHAR *)Source + (SIZE_T)(Chunk.top + Y) * SourcePitch) + Rect->left;
 
-            if (!Rotate180)
-            {
-                RtlCopyMemory(Stage, Src, RowBytes);
-                continue;
-            }
-            for (X = 0; X < Width; ++X)
-                Stage[X] = Src[Width - 1 - X];
+            RtlCopyMemory(Device->PresentStage + (SIZE_T)Y * Width, Src, RowBytes);
         }
         KeAcquireSpinLock(&Device->PointerLock, &OldIrql);
         if (Composite)
@@ -2059,8 +1948,6 @@ SoftGpuDdiPresentDisplayOnly(
     ULONG Index;
     BOOLEAN DirectPrimaryValid = FALSE;
     BOOLEAN Composite;
-    BOOLEAN Rotate180;
-    RECT DestinationRect;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -2168,8 +2055,6 @@ SoftGpuDdiPresentDisplayOnly(
     }
 
     Composite = !Device->PlatformHardwarePointer && Destination == Device->Scanout;
-    Rotate180 = Device->ScanoutRotation == D3DKMDT_VPPR_ROTATE180;
-    ASSERT(!Rotate180 || Destination == Device->Scanout);
     Status = STATUS_SUCCESS;
     for (Index = 0; Index < PresentDisplayOnly->NumMoves; ++Index)
     {
@@ -2180,12 +2065,6 @@ SoftGpuDdiPresentDisplayOnly(
         {
             continue;
         }
-        DestinationRect = Rect;
-        if (Rotate180 && !SoftGpu2dRotateRect180(Device->Width, Device->Height, &Rect, &DestinationRect))
-        {
-            Status = STATUS_INVALID_PARAMETER;
-            break;
-        }
         Status = SoftGpuPresentRectStaged(Device,
                                           PresentDisplayOnly->pSource,
                                           SourceSize,
@@ -2194,13 +2073,11 @@ SoftGpuDdiPresentDisplayOnly(
                                           DestinationSize,
                                           DestinationPitch,
                                           Composite,
-                                          Rotate180,
-                                          &Rect,
-                                          &DestinationRect);
+                                          &Rect);
         if (!NT_SUCCESS(Status))
             break;
         if (Destination == Device->Scanout)
-            SoftGpuPlatformScanoutWritten(Device, &DestinationRect);
+            SoftGpuPlatformScanoutWritten(Device, &Rect);
     }
     for (Index = 0;
          NT_SUCCESS(Status) && Index < PresentDisplayOnly->NumDirtyRects;
@@ -2212,12 +2089,6 @@ SoftGpuDdiPresentDisplayOnly(
         {
             continue;
         }
-        DestinationRect = Rect;
-        if (Rotate180 && !SoftGpu2dRotateRect180(Device->Width, Device->Height, &Rect, &DestinationRect))
-        {
-            Status = STATUS_INVALID_PARAMETER;
-            break;
-        }
         Status = SoftGpuPresentRectStaged(Device,
                                           PresentDisplayOnly->pSource,
                                           SourceSize,
@@ -2226,11 +2097,9 @@ SoftGpuDdiPresentDisplayOnly(
                                           DestinationSize,
                                           DestinationPitch,
                                           Composite,
-                                          Rotate180,
-                                          &Rect,
-                                          &DestinationRect);
+                                          &Rect);
         if (NT_SUCCESS(Status) && Destination == Device->Scanout)
-            SoftGpuPlatformScanoutWritten(Device, &DestinationRect);
+            SoftGpuPlatformScanoutWritten(Device, &Rect);
     }
     KeMemoryBarrier();
 
@@ -2500,19 +2369,12 @@ SoftGpuDdiUpdateActiveVidPnPresentPath(
             UpdateActiveVidPnPresentPath->
                 VidPnPresentPathInfo.ContentTransformation.Scaling,
             UpdateActiveVidPnPresentPath->
-                VidPnPresentPathInfo.ContentTransformation.Rotation) ||
-        !SoftGpuRotationSupportedOnDevice(
-            Device,
-            UpdateActiveVidPnPresentPath->
                 VidPnPresentPathInfo.ContentTransformation.Rotation))
     {
         return STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;
     }
 
-    return SoftGpuSetScanoutRotation(
-               Device,
-               UpdateActiveVidPnPresentPath->
-                   VidPnPresentPathInfo.ContentTransformation.Rotation);
+    return STATUS_SUCCESS;
 }
 
 

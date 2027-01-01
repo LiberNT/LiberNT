@@ -91,13 +91,15 @@ static BOOL
 IntFlipMonitor(ULONG Output, RECTL *Monitor)
 {
     const DWM_GPU_OUTPUT_SLOT *Slot = &g_DwmGpuOutputs[Output];
+    SIZEL Size = {Slot->Width, Slot->Height};
 
     if (!Slot->Window || !Slot->Owner.Generation)
         return FALSE;
+    DisplayTurnSize(Slot->Orientation, &Size, &Size);
     Monitor->left = Slot->X;
     Monitor->top = Slot->Y;
-    Monitor->right = Slot->X + Slot->Width;
-    Monitor->bottom = Slot->Y + Slot->Height;
+    Monitor->right = Slot->X + Size.cx;
+    Monitor->bottom = Slot->Y + Size.cy;
     return TRUE;
 }
 
@@ -145,7 +147,8 @@ IntFlipChoose(DWM_FRAME_HEADER *Frame, PWND const *Windows, ULONG Count)
     Frame->FlipWindow = 0;
     for (Output = 0; Output < DWM_MAX_GPU_OUTPUTS; ++Output)
     {
-        if (!IntFlipMonitor(Output, &Monitor))
+        /* A rotated display shows only what dwm turns for it */
+        if (!IntFlipMonitor(Output, &Monitor) || g_DwmGpuOutputs[Output].Orientation != DMDO_DEFAULT)
             continue;
         for (Index = 0; Index < DWM_MAX_GPU_OUTPUTS; ++Index)
             if (Index != Output && IntFlipMonitor(Index, &Other) && IntFlipOverlaps(&Monitor, &Other))

@@ -546,13 +546,7 @@ KiArm64SvcVectorCommon:
     b.ne .Lsvc_debug_saved
     ldr x0, [sp, #ARM64_EARLY_STATE_TRAP_PTR]
     bl KiArm64SaveUserDebugState
-    ldr x13, [sp, #ARM64_EARLY_STATE_SPSR]
 .Lsvc_debug_saved:
-    tbnz x13, #7, .Lsvc_keep_irq_masked
-    msr daifclr, #0x3
-.Lsvc_keep_irq_masked:
-    isb
-
     mov x0, sp
     bl KiArm64HandleSystemService
     ARM64_FINISH_SYNC_ENTRY
@@ -665,10 +659,6 @@ KiArm64UserServiceEntry:
     mov x29, xzr
     mov x0, sp
     bl KiArm64SaveUserDebugState
-    ldr w9, [sp, #TfSpsr]
-    tbnz x9, #7, .Luser_service_irq_masked
-    msr daifclr, #0x3
-.Luser_service_irq_masked:
     mov x0, sp
     bl KiArm64UserServiceDispatch
     cbz w0, .Luser_service_dispatched

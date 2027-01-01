@@ -84,7 +84,7 @@ static VOID Stop(PCSTR Name, KCONTINUE_STATUS Result, BOOLEAN Handled, ULONG Exp
 
 int main(void)
 {
-    Pcr.Self = (PKPCR)&Pcr;
+    Pcr.Self = (PVOID)&Pcr;
     Pcr.CurrentPrcb = &Pcr.Prcb;
     HostUseProcessorBlock(&Pcr);
 

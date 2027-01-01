@@ -118,8 +118,8 @@ void DwmGpuComposeDirectOutput(const RECT *Output) { }
 ULONG_PTR Zero(void) { return 0; }
 ULONG_PTR One(void) { return 1; }
 #pragma GCC diagnostic ignored "-Wattribute-alias"
-#define RETURNS_ZERO(Name) extern __typeof__(Name) Name __attribute__((alias("Zero")))
-#define RETURNS_ONE(Name) extern __typeof__(Name) Name __attribute__((alias("One")))
+#define RETURNS_ZERO(Name) HOST_ALIAS(Name, Zero)
+#define RETURNS_ONE(Name) HOST_ALIAS(Name, One)
 
 /* What the loop calls besides the functions above, which has no part in the test */
 RETURNS_ZERO(DwmGpuComposeNeedsSurfacePixels); RETURNS_ZERO(DwmGpuComposeSupportsPointer);

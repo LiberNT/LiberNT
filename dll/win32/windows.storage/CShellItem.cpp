@@ -1509,33 +1509,6 @@ SHCreateShellItemArray(_In_opt_ PCIDLIST_ABSOLUTE pidlParent, _In_opt_ IShellFol
 }
 
 EXTERN_C HRESULT WINAPI
-SHCreateShellItemArrayFromIDLists(_In_ UINT cidl, _In_reads_(cidl) PCIDLIST_ABSOLUTE_ARRAY rgpidl,
-                                  _Out_ IShellItemArray **ppsiItemArray)
-{
-    static const USHORT EmptyIDList = 0;
-    CComPtr<IDataObject> dataObject;
-    CComHeapPtr<PCIDLIST_ABSOLUTE> items;
-    HRESULT hr;
-    UINT i;
-
-    *ppsiItemArray = NULL;
-    if (!cidl || !rgpidl)
-        return E_INVALIDARG;
-    if (!rgpidl[0])
-        return E_OUTOFMEMORY;
-    if (!items.Allocate(cidl))
-        return E_OUTOFMEMORY;
-    for (i = 0; i < cidl; i++)
-        items[i] = rgpidl[i] ? rgpidl[i] : (PCIDLIST_ABSOLUTE)&EmptyIDList;
-
-    hr = SHCreateDataObject(NULL, cidl, (PCUITEMID_CHILD_ARRAY)(PCIDLIST_ABSOLUTE *)items, NULL,
-                            IID_PPV_ARG(IDataObject, &dataObject));
-    if (SUCCEEDED(hr))
-        hr = SHCreateShellItemArrayFromDataObject(dataObject, IID_PPV_ARG(IShellItemArray, ppsiItemArray));
-    return hr;
-}
-
-EXTERN_C HRESULT WINAPI
 SHCreateShellItemArrayFromShellItem(_In_ IShellItem *psi, _In_ REFIID riid, _Out_ void **ppv)
 {
     CComPtr<IShellItemArray> itemArray;

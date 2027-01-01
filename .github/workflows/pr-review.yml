@@ -1,0 +1,59 @@
+name: PR review
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+
+permissions: {}
+
+jobs:
+  review:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.number > 5223 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: pr-review-${{ github.event.pull_request.number || inputs.pr }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Collect the pull request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: python3 .github/scripts/pr_review.py gather --pr "$PR" > "$RUNNER_TEMP/bundle.json"
+      # The container reads text written by strangers: it gets no GitHub token and no writable file
+      - name: Review in a container
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          PR_REVIEW_PROMPT: ${{ secrets.PR_REVIEW_PROMPT }}
+          IMAGE: python:3.14-alpine@sha256:9d944bbbe74e157fd2489f44c5217fdf29c5edde90a11f1a99626570ae0ce193
+        run: |
+          [ -s "$RUNNER_TEMP/bundle.json" ] || exit 0
+          if [ -z "$DEEPSEEK_API_KEY" ] || [ -z "$PR_REVIEW_PROMPT" ]; then
+              echo "::warning::The review secrets are not set"
+              exit 0
+          fi
+          docker run --rm -i --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges \
+              --pids-limit 32 --memory 512m --env DEEPSEEK_API_KEY --env PR_REVIEW_PROMPT --env PYTHONDONTWRITEBYTECODE=1 \
+              --volume "$PWD/.github:/bot:ro" "$IMAGE" python3 /bot/scripts/pr_review.py review \
+              < "$RUNNER_TEMP/bundle.json" > "$RUNNER_TEMP/review.json" || {
+                  echo "::warning::The review did not finish"
+                  rm -f "$RUNNER_TEMP/review.json"
+              }
+      - name: Post the result
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          [ -s "$RUNNER_TEMP/review.json" ] || exit 0
+          python3 .github/scripts/pr_review.py post < "$RUNNER_TEMP/review.json"

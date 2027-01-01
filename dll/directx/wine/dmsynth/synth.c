@@ -822,13 +822,26 @@ static HRESULT synth_download_wave(struct synth *This, DMUS_DOWNLOADINFO *info, 
         BYTE *data, HANDLE *ret_handle)
 {
     DMUS_WAVE *wave_info = (DMUS_WAVE *)(data + offsets[0]);
+#ifdef __LIBERNT__
+    const WAVEFORMATEX *format = &wave_info->WaveformatEx;
+    DMUS_WAVEDATA *wave_data;
+#else
     DMUS_WAVEDATA *wave_data = (DMUS_WAVEDATA *)(data + offsets[wave_info->ulWaveDataIdx]);
+#endif
     struct wave *wave;
     UINT sample_count;
     short *samples;
     size_t size;
     int i;
 
+#ifdef __LIBERNT__
+    if (format->wFormatTag != WAVE_FORMAT_PCM) return DMUS_E_NOTPCM;
+    if (format->nChannels != 1) return DMUS_E_NOTMONO;
+    if (wave_info->ulWaveDataIdx >= info->dwNumOffsetTableEntries) return DMUS_E_BADWAVE;
+    if (format->wBitsPerSample != 8 && format->wBitsPerSample != 16) return DMUS_E_BADWAVE;
+    wave_data = (DMUS_WAVEDATA *)(data + offsets[wave_info->ulWaveDataIdx]);
+
+#endif
     if (TRACE_ON(dmsynth))
     {
         dump_dmus_wave(wave_info);
@@ -843,16 +856,31 @@ static HRESULT synth_download_wave(struct synth *This, DMUS_DOWNLOADINFO *info, 
     }
 
     if (wave_info->ulFirstExtCkIdx) FIXME("Wave extensions not implemented\n");
+#ifdef __LIBERNT__
+
+    sample_count = wave_data->cbSize / (format->wBitsPerSample / 8);
+    size = format->wBitsPerSample == 16 ? sizeof(struct wave) : offsetof(struct wave, samples[sample_count]);
+#else
     if (wave_info->WaveformatEx.wFormatTag != WAVE_FORMAT_PCM) return DMUS_E_NOTPCM;
 
     sample_count = wave_data->cbSize / wave_info->WaveformatEx.nBlockAlign;
     size = wave_info->WaveformatEx.nBlockAlign == 2 ? sizeof(struct wave)
             : offsetof(struct wave, samples[sample_count]);
+#endif
     if (!(wave = calloc(1, size))) return E_OUTOFMEMORY;
     wave->ref = 1;
     wave->id = info->dwDLId;
 
     samples = wave->samples;
+#ifdef __LIBERNT__
+    if (format->wBitsPerSample == 16)
+        samples = (short *)wave_data->byData;
+    else
+    {
+        for (i = 0; i < sample_count; ++i)
+            samples[i] = (wave_data->byData[i] - 0x80) << 8;
+    }
+#else
     if (wave_info->WaveformatEx.nBlockAlign == 1)
     {
         for (i = 0; i < sample_count; ++i)
@@ -873,6 +901,7 @@ static HRESULT synth_download_wave(struct synth *This, DMUS_DOWNLOADINFO *info, 
             wave->samples[i] = sample;
         }
     }
+#endif
 
     if (!(wave->fluid_sample = new_fluid_sample()))
     {
@@ -899,6 +928,9 @@ static HRESULT WINAPI synth_Download(IDirectMusicSynth8 *iface, HANDLE *ret_hand
     struct synth *This = impl_from_IDirectMusicSynth8(iface);
     DMUS_DOWNLOADINFO *info = data;
     ULONG *offsets = (ULONG *)(info + 1);
+#ifdef __LIBERNT__
+    ULONG i;
+#endif
 
     TRACE("(%p)->(%p, %p, %p)\n", This, ret_handle, data, free);
 
@@ -917,6 +949,10 @@ static HRESULT WINAPI synth_Download(IDirectMusicSynth8 *iface, HANDLE *ret_hand
 
     if (!info->dwNumOffsetTableEntries) return DMUS_E_BADOFFSETTABLE;
     if (((BYTE *)data + offsets[0]) != (BYTE *)(offsets + info->dwNumOffsetTableEntries)) return DMUS_E_BADOFFSETTABLE;
+#ifdef __LIBERNT__
+    for (i = 0; i < info->dwNumOffsetTableEntries; i++)
+        if (offsets[i] >= info->cbSize) return DMUS_E_BADOFFSETTABLE;
+#endif
 
     switch (info->dwDLType)
     {
