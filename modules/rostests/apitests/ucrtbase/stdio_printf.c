@@ -48,7 +48,7 @@ START_TEST(stdio_printf)
             Results[0] = printf("plain");
             Errnos[0] = errno;
             errno = 7;
-            Results[1] = printf("%s|%d|%u|%x|%c|%%", "abc", -12, 12u, 42, 'Q');
+            Results[1] = printf("%s|%d|%u|%x|%c|%%", "abc", -12, 12u, 42u, 'Q');
             Errnos[1] = errno;
             errno = 7;
             Results[2] = CallVPrintf("%05d|%.3s", -7, "abcdef");

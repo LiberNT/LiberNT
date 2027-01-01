@@ -68,8 +68,7 @@ START_TEST(stdio_wprintf)
             Results[0] = wprintf(L"plain");
             Errnos[0] = errno;
             errno = 7;
-            // cppcheck-suppress invalidPrintfArgType_uint
-            Results[1] = wprintf(L"%ls|%d|%u|%x|%lc|%%", L"abc", -12, 12u, 42, L'Q');
+            Results[1] = wprintf(L"%ls|%d|%u|%x|%lc|%%", L"abc", -12, 12u, 42u, L'Q');
             Errnos[1] = errno;
             errno = 7;
             Results[2] = CallVWprintf(L"%05d|%.3ls", -7, L"abcdef");

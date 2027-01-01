@@ -106,11 +106,9 @@ START_TEST(stdio_wprintf_secure)
         if (Redirect.Setup)
         {
             errno = 7;
-            // cppcheck-suppress nullPointer
             InvalidResults[0] = wprintf_s(NULL);
             InvalidErrnos[0] = errno;
             errno = 7;
-            // cppcheck-suppress invalidPrintfArgType
             InvalidResults[1] = wprintf_s(L"%q", 1);
             InvalidErrnos[1] = errno;
         }

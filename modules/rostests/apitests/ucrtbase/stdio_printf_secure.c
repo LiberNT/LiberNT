@@ -88,11 +88,9 @@ START_TEST(stdio_printf_secure)
         if (Redirect.Setup)
         {
             errno = 7;
-            // cppcheck-suppress nullPointer
             InvalidResults[0] = printf_s(NULL);
             InvalidErrnos[0] = errno;
             errno = 7;
-            // cppcheck-suppress invalidPrintfArgType
             InvalidResults[1] = printf_s("%q", 1);
             InvalidErrnos[1] = errno;
         }
