@@ -684,7 +684,8 @@ static void write_text_char( struct screen_buffer *screen_buffer, WCHAR lead, WC
 static void write_char( struct screen_buffer *screen_buffer, WCHAR ch, RECT *update_rect, unsigned int *home_y )
 {
 #ifdef __LIBERNT__
-    write_text_char( screen_buffer, ch, ch, (ch >= 0xd800 && ch <= 0xdfff) ? 1 : console_char_width( ch ),
+    write_text_char( screen_buffer, ch, ch,
+                     (ch >= 0xd800 && ch <= 0xdfff) ? 1 : console_char_width( screen_buffer->console, ch ),
                      update_rect, home_y );
 #else
     if (screen_buffer->cursor_x == screen_buffer->width)
@@ -1892,24 +1893,24 @@ static const struct edit_line_key_map win32_key_map[] =
 #undef CTRL
 
 #ifdef __LIBERNT__
-static unsigned int edit_line_char_width( WCHAR ch )
+static unsigned int edit_line_char_width( struct console *console, WCHAR ch )
 {
     if (ch < ' ') return 2;
     if (ch >= 0xd800 && ch <= 0xdfff) return 1;
-    return console_char_width( ch );
+    return console_char_width( console, ch );
 }
 
-static unsigned int edit_line_string_width( const WCHAR *str, unsigned int len)
+static unsigned int edit_line_string_width( struct console *console, const WCHAR *str, unsigned int len )
 {
     unsigned int i, offset = 0;
-    for (i = 0; i < len; i++) offset += edit_line_char_width( str[i] );
+    for (i = 0; i < len; i++) offset += edit_line_char_width( console, str[i] );
     return offset;
 }
 
 static unsigned int edit_line_advance( struct console *console, unsigned int offset, WCHAR ch )
 {
     struct screen_buffer *screen_buffer = console->active;
-    unsigned int width = edit_line_char_width( ch );
+    unsigned int width = edit_line_char_width( console, ch );
 
     if (ch >= ' ' && width == 2 && screen_buffer->width >= 2 && (screen_buffer->mode & ENABLE_WRAP_AT_EOL_OUTPUT) &&
         (console->edit_line.home_x + offset) % screen_buffer->width == screen_buffer->width - 1)
@@ -2245,7 +2246,11 @@ static NTSTATUS read_console( struct console *console, unsigned int ioctl, size_
     ctx->status = STATUS_PENDING;
     if (initial_len && edit_line_grow( console, initial_len + 1 ))
     {
+#ifdef __LIBERNT__
+        unsigned offset = edit_line_string_width( console, initial, initial_len );
+#else
         unsigned offset = edit_line_string_width( initial, initial_len );
+#endif
         if (offset > ctx->home_x)
         {
             int deltay;
@@ -3393,7 +3398,8 @@ static NTSTATUS write_console( struct screen_buffer *screen_buffer, const WCHAR 
 #ifdef __LIBERNT__
         if (IS_HIGH_SURROGATE( buffer[i] ) && i + 1 < len && IS_LOW_SURROGATE( buffer[i + 1] ))
         {
-            unsigned int width = console_char_width( 0x10000 + ((buffer[i] - 0xd800) << 10) + (buffer[i + 1] - 0xdc00) );
+            unsigned int width = console_char_width( screen_buffer->console, 0x10000 + ((buffer[i] - 0xd800) << 10) +
+                                                     (buffer[i + 1] - 0xdc00) );
 
             if (width == 2) write_text_char( screen_buffer, buffer[i], buffer[i + 1], 2, &update_rect, NULL );
             else write_text_char( screen_buffer, 0xfffd, 0xfffd, 1, &update_rect, NULL );
@@ -3465,12 +3471,13 @@ static NTSTATUS write_output( struct screen_buffer *screen_buffer, const struct 
             lead = trail = text[i];
             if (IS_HIGH_SURROGATE( lead ) && i + 1 < entry_cnt && IS_LOW_SURROGATE( text[i + 1] ))
             {
-                width = console_char_width( 0x10000 + ((lead - 0xd800) << 10) + (text[i + 1] - 0xdc00) );
+                width = console_char_width( screen_buffer->console,
+                                            0x10000 + ((lead - 0xd800) << 10) + (text[i + 1] - 0xdc00) );
                 if (width == 2) trail = text[i + 1];
                 else lead = trail = 0xfffd;
                 i++;
             }
-            else width = (lead >= 0xd800 && lead <= 0xdfff) ? 1 : console_char_width( lead );
+            else width = (lead >= 0xd800 && lead <= 0xdfff) ? 1 : console_char_width( screen_buffer->console, lead );
             if (width == 2 && pos % screen_buffer->width == screen_buffer->width - 1)
             {
                 put_char_cells( screen_buffer, pos, ' ', ' ', screen_buffer->data[pos].attr, 1 );
@@ -3734,8 +3741,8 @@ static NTSTATUS fill_output( struct screen_buffer *screen_buffer, const struct c
     {
     case CHAR_INFO_MODE_TEXT:
 #ifdef __LIBERNT__
-        if (!(params->ch >= 0xd800 && params->ch <= 0xdfff) && console_char_width( params->ch ) == 2 &&
-            screen_buffer->width >= 2)
+        if (!(params->ch >= 0xd800 && params->ch <= 0xdfff) &&
+            console_char_width( screen_buffer->console, params->ch ) == 2 && screen_buffer->width >= 2)
         {
             unsigned int pos = dest - screen_buffer->data, size = screen_buffer->width * screen_buffer->height;
             unsigned int written = 0, start = pos;
