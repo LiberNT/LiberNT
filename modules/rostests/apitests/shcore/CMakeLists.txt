@@ -5,6 +5,7 @@ list(APPEND SOURCE
     IsOSDomainMember.c
     RandomAccessStreams.c
     RegistryHelpers.c
+    SiteServices.c
     StreamWinRtContract.c
     StringStreamsThreads.c
     Win81ExportSurface.c

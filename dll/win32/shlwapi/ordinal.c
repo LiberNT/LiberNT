@@ -1095,6 +1095,9 @@ HRESULT WINAPI IUnknown_GetClassID(IUnknown *lpUnknown, CLSID *clsid)
 
 static HRESULT iunknown_query_service(IUnknown* lpUnknown, REFGUID sid, REFIID riid, LPVOID *lppOut)
 {
+#ifdef __LIBERNT__
+  return IUnknown_QueryService(lpUnknown, sid, riid, lppOut);
+#else
   IServiceProvider* pService = NULL;
   HRESULT hRet;
 
@@ -1121,6 +1124,7 @@ static HRESULT iunknown_query_service(IUnknown* lpUnknown, REFGUID sid, REFIID r
     IServiceProvider_Release(pService);
   }
   return hRet;
+#endif
 }
 
 /*************************************************************************
