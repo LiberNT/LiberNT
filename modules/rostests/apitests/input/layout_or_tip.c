@@ -166,13 +166,15 @@ static void GetPreload(char *psz, SIZE_T cch)
     RegCloseKey(hKey);
 }
 
+static LPCWSTR s_pszSystemReg;
+
 static void GetEnum(char *psz, SIZE_T cch)
 {
     LAYOUTORTIPPROFILE profiles[16];
     UINT c, i;
 
     psz[0] = 0;
-    c = pEnumEnabledLayoutOrTip(NULL, NULL, NULL, profiles, _countof(profiles));
+    c = pEnumEnabledLayoutOrTip(NULL, s_pszSystemReg, NULL, profiles, _countof(profiles));
     for (i = 0; i < c && i < _countof(profiles); i++)
     {
         char sz[MAX_PATH];
@@ -588,6 +590,10 @@ static void TestEnumFollowsPreload(void)
     check_str(GetEnum, "0407:00000409/2/0|0409:00000409/2/1");
     SetPreload(L"00000409", L"0000abcd", NULL);
     check_str(GetEnum, "0409:00000409/2/1");
+    SetPreload(L"0000abcd", L"00000409", NULL);
+    check_str(GetEnum, "0409:00000409/2/0");
+    SetPreload(L"00fe0409", L"00000409", NULL);
+    check_str(GetEnum, "0409:00000409/2/0");
     SetPreload(L"00000409", L"00000409", NULL);
     check_str(GetEnum, "0409:00000409/2/1");
 
@@ -600,6 +606,53 @@ static void TestEnumFollowsPreload(void)
     check_str(GetLanguages, "de-DE");
     check_str(GetPreload, "00000409|00000407");
     check_str(GetEnum, "0407:00000407/2/0|0409:00000409/2/1");
+}
+
+static void TestEnumSystemRoot(void)
+{
+    static const WCHAR szRoot[] = L"SOFTWARE\\LiberNTInputSystemReg";
+    static const struct
+    {
+        LPCWSTR pszSubKey;
+        BOOL bUsed;
+    } tests[] =
+    {
+        { L"", FALSE },
+        { L"\\Control\\Keyboard Layouts\\00000409", FALSE },
+        { L"\\ControlSet002\\Control\\Keyboard Layouts\\00000409", FALSE },
+        { L"\\CurrentControlSet", TRUE },
+        { L"\\ControlSet001", TRUE },
+        { L"\\CurrentControlSet\\Control\\Keyboard Layouts\\00000409", TRUE },
+        { L"\\ControlSet001\\Control\\Keyboard Layouts\\00000409", TRUE },
+    };
+    WCHAR szKey[MAX_PATH];
+    LSTATUS lError;
+    HKEY hKey;
+    UINT i;
+
+    SetState(L"en-US", L"0409:00000409", L"00000409");
+    SetPreload(L"00000409", L"00000407", NULL);
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, szRoot);
+    s_pszSystemReg = szRoot;
+    check_str(GetEnum, "");
+    for (i = 0; i < _countof(tests); i++)
+    {
+        StringCchPrintfW(szKey, _countof(szKey), L"%s%s", szRoot, tests[i].pszSubKey);
+        lError = RegCreateKeyExW(HKEY_LOCAL_MACHINE, szKey, 0, NULL, 0, KEY_READ, NULL, &hKey, NULL);
+        if (lError == ERROR_ACCESS_DENIED)
+        {
+            skip("no right to create a system root\n");
+            break;
+        }
+        ok_long(lError, ERROR_SUCCESS);
+        if (lError != ERROR_SUCCESS)
+            break;
+        RegCloseKey(hKey);
+        trace("system root with \"%ls\"\n", tests[i].pszSubKey);
+        check_str(GetEnum, tests[i].bUsed ? "0407:00000407/2/0|0409:00000409/2/1" : "");
+        RegDeleteTreeW(HKEY_LOCAL_MACHINE, szRoot);
+    }
+    s_pszSystemReg = NULL;
 }
 
 START_TEST(layout_or_tip)
@@ -714,6 +767,7 @@ START_TEST(layout_or_tip)
     check_str(GetPreload, "00000407");
 
     TestEnumFollowsPreload();
+    TestEnumSystemRoot();
     TestMore();
     TestDefaultFlags();
     TestSubstitutesAndUserReg();

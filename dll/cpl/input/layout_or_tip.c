@@ -1479,6 +1479,24 @@ IsInstalledLayout(_In_ DWORD dwKlid)
     return TRUE;
 }
 
+static BOOL
+HasControlSet(_In_ HKEY hSystemRoot)
+{
+    static const LPCWSTR s_apszNames[] = { L"CurrentControlSet", L"ControlSet001" };
+    HKEY hKey;
+    UINT i;
+
+    for (i = 0; i < _countof(s_apszNames); ++i)
+    {
+        if (RegOpenKeyExW(hSystemRoot, s_apszNames[i], 0, KEY_QUERY_VALUE, &hKey) == ERROR_SUCCESS)
+        {
+            RegCloseKey(hKey);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 UINT WINAPI
 EnumEnabledLayoutOrTip(
     _In_opt_ LPCWSTR pszUserReg,
@@ -1500,6 +1518,12 @@ EnumEnabledLayoutOrTip(
     if (pszSystemReg &&
         !OpenRegistryRoot(HKEY_LOCAL_MACHINE, L"SYSTEM", pszSystemReg, KEY_READ, &hSystemRoot, &bCloseSystem))
     {
+        CloseRegistryRoot(hUserRoot, bCloseUser);
+        return 0;
+    }
+    if (hSystemRoot && !HasControlSet(hSystemRoot))
+    {
+        CloseRegistryRoot(hSystemRoot, bCloseSystem);
         CloseRegistryRoot(hUserRoot, bCloseUser);
         return 0;
     }
