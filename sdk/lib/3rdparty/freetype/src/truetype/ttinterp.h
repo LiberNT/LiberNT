@@ -392,6 +392,9 @@ FT_BEGIN_HEADER
     FT_Int             backward_compatibility;
 
     FT_Render_Mode     mode;  /* target render mode */
+#ifdef __LIBERNT__
+    FT_Bool            asymmetric_smoothing;
+#endif
 
 #endif /* TT_SUPPORT_SUBPIXEL_HINTING_MINIMAL */
 

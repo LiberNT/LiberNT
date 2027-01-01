@@ -6698,7 +6698,11 @@
                                       &symmetric_smoothing,
                                       NULL );
 
+#ifdef __LIBERNT__
+        if ( symmetric_smoothing && !exc->asymmetric_smoothing )
+#else
         if ( symmetric_smoothing )
+#endif
           K |= 1 << 18;
       }
 

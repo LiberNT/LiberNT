@@ -1073,10 +1073,21 @@ static BOOL get_glyph_transform(unsigned int simulations, const MATRIX_2X2 *m, F
     return TRUE;
 }
 
-static FT_Int32 get_glyph_load_flags(unsigned int gridfit, BOOL needs_transform)
+static BOOL is_natural_sample_grid(struct dwrite_sample_grid grid)
+{
+    return grid.vertical == 1 && grid.horizontal > 1;
+}
+
+static FT_Int32 get_glyph_load_flags(unsigned int gridfit, BOOL needs_transform, struct dwrite_sample_grid grid)
 {
     FT_Int32 flags = FT_LOAD_NO_AUTOHINT;
 
+#ifdef __LIBERNT__
+    if (is_natural_sample_grid(grid))
+        flags |= FT_LOAD_TT_ASYMMETRIC_SMOOTHING;
+#endif
+    if (grid.horizontal == 1)
+        flags |= FT_LOAD_TARGET_MONO;
     if (!gridfit)
         flags |= FT_LOAD_NO_HINTING;
     if (needs_transform)
@@ -1123,6 +1134,11 @@ static BOOL use_cff_cleartype(unsigned int sampling, unsigned int formats, BOOL 
              transform->m11 > 0.0f && isfinite(transform->m11) && transform->m22 > 0.0f && isfinite(transform->m22)));
 }
 
+static BOOL use_truetype_samples(struct dwrite_sample_grid grid, unsigned int formats)
+{
+    return grid.horizontal && !grid.downsampled && (formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
+}
+
 static BOOL use_cff_cleartype_area(struct dwrite_sample_grid grid, BOOL cff_cleartype, float emsize)
 {
     return cff_cleartype && grid.vertical == CLEARTYPE_NATURAL_VERTICAL_SAMPLES &&
@@ -1142,7 +1158,7 @@ static unsigned int get_sampled_glyph_vertical_scale(BOOL area_coverage)
 
 static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y,
         struct dwrite_sample_grid grid, BOOL run, BOOL cff_origin, BOOL cff_cleartype, BOOL area_coverage,
-        BOOL prescaled, unsigned int *phase)
+        BOOL prescaled, BOOL truetype, unsigned int *phase)
 {
     unsigned int scale_y = get_sampled_glyph_vertical_scale(area_coverage);
     unsigned int vertical = grid.vertical * scale_y;
@@ -1194,7 +1210,7 @@ static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y
         else if (grid.horizontal != vertical)
             y = y * vertical / grid.horizontal;
 
-        if (!grid.grayscale && !cff_cleartype)
+        if (!grid.grayscale && !cff_cleartype && !truetype)
         {
             x = round_subpixel(x) * 64;
             y = round_subpixel(y) * 64;
@@ -1260,6 +1276,7 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
 {
     BOOL cff_downsampled = use_cff_downsampled_origin(params->rounding, params->glyph_image_formats, transformed);
     BOOL cff_symmetric = darkening >= 0 && grid.grayscale && !grid.downsampled;
+    BOOL truetype = use_truetype_samples(grid, params->glyph_image_formats);
     BOOL area_coverage = use_cff_cleartype_area(grid, cff_cleartype,
             params->emsize * (transformed ? params->m.m11 : 1.0f));
     BOOL apply_x_phase = cff_downsampled || cff_symmetric || cff_cleartype;
@@ -1274,7 +1291,7 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
 
     if (!prepare_sampled_glyph(glyph, apply_x_phase ? 0.0f : params->offset_x,
             apply_y_phase ? 0.0f : params->offset_y, grid, FALSE, cff_downsampled, cff_cleartype,
-            area_coverage, prescaled, NULL))
+            area_coverage, prescaled, truetype, NULL))
         return STATUS_UNSUCCESSFUL;
 
     outline = &((FT_OutlineGlyph)glyph)->outline;
@@ -1317,12 +1334,20 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
         if (darkening > 0)
             right += 64ll * ((darkening + grid.vertical - 1) / grid.vertical);
     }
-    if (grid.grayscale)
+    if (grid.grayscale || truetype)
     {
         left = -64ll * floor_divide(32 - left, 64);
         top = -64ll * floor_divide(32 - top, 64);
         right = 64ll * floor_divide(right + 32, 64);
         bottom = 64ll * floor_divide(bottom + 32, 64);
+    }
+    if (truetype)
+    {
+        /* An outline between two samples still covers one. */
+        if (left == right)
+            right += 64;
+        if (top == bottom)
+            top -= 64;
     }
     SetRect(params->bbox, floor_divide(left - grid.padding * 64, grid.horizontal * 64) + x_phase / phase_count,
             floor_divide(top, grid.vertical * 64) + y_phase / vertical_phase_count,
@@ -1386,7 +1411,7 @@ static NTSTATUS get_glyph_bbox(void *args)
         return STATUS_UNSUCCESSFUL;
     fit_bold_top = (params->rounding == DWRITE_GLYPH_BBOX_PIXEL || params->rounding == DWRITE_GLYPH_BBOX_SIXTH_PIXEL) &&
             params->simulations == DWRITE_FONT_SIMULATIONS_BOLD;
-    load_flags = get_glyph_load_flags(params->gridfit, needs_transform);
+    load_flags = get_glyph_load_flags(params->gridfit, needs_transform, grid);
     if (params->rounding)
         load_flags |= FT_LOAD_NO_BITMAP;
 #ifdef __LIBERNT__
@@ -1537,6 +1562,21 @@ static NTSTATUS freetype_get_aa_glyph_bitmap(struct get_glyph_bitmap_params *par
     return STATUS_SUCCESS;
 }
 
+static void set_truetype_dropout_mode(FT_Face face, const struct get_glyph_bitmap_params *params,
+        struct dwrite_sample_grid grid, FT_Outline *outline)
+{
+    static const int modes = FT_OUTLINE_IGNORE_DROPOUTS | FT_OUTLINE_SMART_DROPOUTS | FT_OUTLINE_INCLUDE_STUBS;
+    int flags = outline->flags;
+
+    /* Only a hinted load runs the font program that selects the dropout mode. */
+    if (!params->gridfit)
+        flags = pFT_Load_Glyph(face, params->glyph, get_glyph_load_flags(TRUE, TRUE, grid)) ||
+                face->glyph->format != FT_GLYPH_FORMAT_OUTLINE ? FT_OUTLINE_IGNORE_DROPOUTS : face->glyph->outline.flags;
+    if (flags & FT_OUTLINE_IGNORE_DROPOUTS)
+        flags = FT_OUTLINE_INCLUDE_STUBS;
+    outline->flags = (outline->flags & ~(modes | FT_OUTLINE_SINGLE_PASS)) | (flags & modes) | FT_OUTLINE_HIGH_PRECISION;
+}
+
 static void set_subsample_dropout_mode(FT_Outline *outline)
 {
     unsigned int contour, first = 0;
@@ -1620,12 +1660,13 @@ static void darken_sample_row(BYTE *row, unsigned int width, unsigned int column
     }
 }
 
-static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params *params, FT_Glyph glyph,
+static NTSTATUS freetype_get_sampled_glyph_bitmap(FT_Face face, struct get_glyph_bitmap_params *params, FT_Glyph glyph,
         BOOL transformed, int darkening, BOOL cff_cleartype, BOOL prescaled)
 {
     const RECT *bbox = &params->bbox;
     struct dwrite_sample_grid grid = dwrite_get_sample_grid(params->sampling);
-    BOOL monochrome = grid.grayscale || cff_cleartype;
+    BOOL truetype = use_truetype_samples(grid, params->glyph_image_formats);
+    BOOL monochrome = grid.grayscale || cff_cleartype || truetype;
     BOOL area_coverage = use_cff_cleartype_area(grid, cff_cleartype,
             params->emsize * (transformed ? params->m.m11 : 1.0f));
     LONGLONG dx = ((LONGLONG)grid.padding - (LONGLONG)bbox->left * grid.horizontal) * 64 +
@@ -1648,7 +1689,7 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
     if (!prepare_sampled_glyph(glyph, params->offset_x, params->offset_y, grid,
             params->sampling == DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED_RUN,
             use_cff_downsampled_origin(params->sampling, params->glyph_image_formats, transformed),
-            cff_cleartype, area_coverage, prescaled, &phase))
+            cff_cleartype, area_coverage, prescaled, truetype, &phase))
         return STATUS_UNSUCCESSFUL;
 
     bitmap.width = bitmap.pitch = params->pitch;
@@ -1659,7 +1700,9 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
     outline = &((FT_OutlineGlyph)glyph)->outline;
     if (monochrome)
     {
-        if (cff_cleartype || grid.downsampled || params->gridfit || transformed)
+        if (truetype)
+            set_truetype_dropout_mode(face, params, grid, outline);
+        else if (cff_cleartype || grid.downsampled || params->gridfit || transformed)
             outline->flags |= FT_OUTLINE_IGNORE_DROPOUTS;
         else
             set_subsample_dropout_mode(outline);
@@ -1729,7 +1772,7 @@ static NTSTATUS get_glyph_bitmap(void *args)
     if (!prescaled && !freetype_set_face_size(face, params->emsize))
         return STATUS_UNSUCCESSFUL;
 
-    load_flags = get_glyph_load_flags(params->gridfit, needs_transform);
+    load_flags = get_glyph_load_flags(params->gridfit, needs_transform, grid);
     if (params->sampling)
         load_flags |= FT_LOAD_NO_BITMAP;
 #ifdef __LIBERNT__
@@ -1749,7 +1792,7 @@ static NTSTATUS get_glyph_bitmap(void *args)
         }
 
         if (params->sampling)
-            status = freetype_get_sampled_glyph_bitmap(params, glyph, needs_transform, darkening, cff_cleartype, prescaled);
+            status = freetype_get_sampled_glyph_bitmap(face, params, glyph, needs_transform, darkening, cff_cleartype, prescaled);
         else
         {
             translate_glyph(glyph, params->offset_x, params->offset_y);

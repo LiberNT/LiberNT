@@ -2342,6 +2342,13 @@
           exec->mode = mode;
           reexecute  = TRUE;
         }
+#ifdef __LIBERNT__
+        if ( exec->asymmetric_smoothing != FT_BOOL( load_flags & FT_LOAD_TT_ASYMMETRIC_SMOOTHING ) )
+        {
+          exec->asymmetric_smoothing = FT_BOOL( load_flags & FT_LOAD_TT_ASYMMETRIC_SMOOTHING );
+          reexecute                  = TRUE;
+        }
+#endif
       }
 #endif
 

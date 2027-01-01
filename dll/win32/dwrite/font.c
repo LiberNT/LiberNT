@@ -8210,7 +8210,7 @@ float fontface_get_scaled_design_advance(struct dwrite_fontface *fontface, DWRIT
 HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWriteGlyphRunAnalysis **ret)
 {
     struct dwrite_glyphrunanalysis *analysis;
-    BOOL gdi_cleartype;
+    BOOL gdi_cleartype, truetype;
     unsigned int i;
 
     *ret = NULL;
@@ -8259,6 +8259,8 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
     else
         analysis->texture_type = DWRITE_TEXTURE_CLEARTYPE_3x1;
 
+    truetype = !!(unsafe_impl_from_IDWriteFontFace(desc->run->fontFace)->glyph_image_formats &
+            DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
     gdi_cleartype = is_gdi_rendering_mode(analysis->rendering_mode) &&
             analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1;
     if ((gdi_cleartype || !analysis->gridfit || analysis->aa_mode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE) &&
@@ -8284,6 +8286,12 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
         else
             analysis->sampling = symmetric ? DWRITE_GLYPH_BBOX_GRAYSCALE_SYMMETRIC : DWRITE_GLYPH_BBOX_GRAYSCALE_NATURAL;
     }
+
+    if (truetype && analysis->rendering_mode == DWRITE_RENDERING_MODE1_ALIASED)
+        analysis->sampling = DWRITE_GLYPH_BBOX_ALIASED;
+    else if (truetype && is_gdi_rendering_mode(analysis->rendering_mode) &&
+            analysis->texture_type == DWRITE_TEXTURE_ALIASED_1x1)
+        analysis->sampling = DWRITE_GLYPH_BBOX_GRAYSCALE_NATURAL;
 
     analysis->run = *desc->run;
     IDWriteFontFace_AddRef(analysis->run.fontFace);
@@ -8319,10 +8327,10 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
     }
 
     if ((analysis->flags & RUNANALYSIS_USE_TRANSFORM) && !desc->run->isSideways &&
-            !analysis->simulations && desc->measuring_mode == DWRITE_MEASURING_MODE_NATURAL &&
-            analysis->sampling && !analysis->gridfit &&
+            !analysis->simulations && analysis->sampling &&
+            (truetype || (desc->measuring_mode == DWRITE_MEASURING_MODE_NATURAL && !analysis->gridfit &&
             (unsafe_impl_from_IDWriteFontFace(desc->run->fontFace)->glyph_image_formats &
-             DWRITE_GLYPH_IMAGE_FORMATS_CFF) && !analysis->m.m12 && !analysis->m.m21 &&
+             DWRITE_GLYPH_IMAGE_FORMATS_CFF))) && !analysis->m.m12 && !analysis->m.m21 &&
             analysis->m.m11 == analysis->m.m22 && analysis->m.m11 > 0.0f)
     {
         const struct dwrite_sample_grid grid = dwrite_get_sample_grid(analysis->sampling);
@@ -8334,6 +8342,9 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
             analysis->flags &= ~RUNANALYSIS_USE_TRANSFORM;
         }
     }
+    if (truetype && !(analysis->flags & RUNANALYSIS_USE_TRANSFORM) && analysis->run.fontEmSize > 0.0f &&
+            (analysis->rendering_mode == DWRITE_RENDERING_MODE1_ALIASED || is_gdi_rendering_mode(analysis->rendering_mode)))
+        analysis->run.fontEmSize = max(floorf(analysis->run.fontEmSize + 0.5f), 1.0f);
 
     if (desc->run->isSideways)
     {
