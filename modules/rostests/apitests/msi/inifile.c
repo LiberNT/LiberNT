@@ -16,7 +16,7 @@ NTSYSAPI PVOID NTAPI RtlImageDirectoryEntryToData(PVOID, BOOLEAN, USHORT, PULONG
 #include <apitest_iathook.h>
 
 #define LONG_VALUE "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
-#define PRODUCT_CODE L"{D82F6A41-3C95-4B7E-91D0-5EA8C7F31624}"
+#define LONGEST_NAME 40
 
 static const PCWSTR Tables[] =
 {
@@ -25,7 +25,7 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductVersion', '1.0.0')",
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductLanguage', '1033')",
     L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('Manufacturer', 'LiberNT')",
-    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '{D82F6A41-3C95-4B7E-91D0-5EA8C7F31624}')",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '%ls00}')",
     L"CREATE TABLE `Directory` (`Directory` CHAR(72) NOT NULL, `Directory_Parent` CHAR(72), `DefaultDir` CHAR(255) NOT NULL LOCALIZABLE PRIMARY KEY `Directory`)",
     L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('TARGETDIR', '', 'SourceDir')",
     L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('PARENTDIR', 'TARGETDIR', 'parent:.')",
@@ -33,9 +33,9 @@ static const PCWSTR Tables[] =
     L"CREATE TABLE `Feature` (`Feature` CHAR(38) NOT NULL, `Feature_Parent` CHAR(38), `Title` CHAR(64), `Description` CHAR(255), `Display` SHORT, `Level` SHORT NOT NULL, `Directory_` CHAR(72), `Attributes` SHORT NOT NULL PRIMARY KEY `Feature`)",
     L"INSERT INTO `Feature` (`Feature`, `Feature_Parent`, `Title`, `Description`, `Display`, `Level`, `Directory_`, `Attributes`) VALUES ('main', '', '', '', 0, 1, '', 0)",
     L"CREATE TABLE `Component` (`Component` CHAR(72) NOT NULL, `ComponentId` CHAR(38), `Directory_` CHAR(72) NOT NULL, `Attributes` SHORT NOT NULL, `Condition` CHAR(255), `KeyPath` CHAR(72) PRIMARY KEY `Component`)",
-    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('ini', '{93C1E5B8-6F04-4D7A-8E29-B1D5A0F76C01}', 'TARGETDIR', 0, '', '')",
-    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('nokey', '{93C1E5B8-6F04-4D7A-8E29-B1D5A0F76C02}', 'TARGETDIR', 0, 'NOKEY', '')",
-    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('skipped', '{93C1E5B8-6F04-4D7A-8E29-B1D5A0F76C03}', 'TARGETDIR', 0, 'SKIPPED', '')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('ini', '%ls01}', 'TARGETDIR', 0, '', '')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('nokey', '%ls02}', 'TARGETDIR', 0, 'NOKEY', '')",
+    L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('skipped', '%ls03}', 'TARGETDIR', 0, 'SKIPPED', '')",
     L"CREATE TABLE `FeatureComponents` (`Feature_` CHAR(38) NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Feature_`, `Component_`)",
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'ini')",
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('main', 'nokey')",
@@ -79,7 +79,7 @@ static const PCWSTR Tables[] =
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallFinalize', 700)",
 };
 
-static WCHAR Root[MAX_PATH];
+static WCHAR RunId[39], ProductCode[39], Root[MAX_PATH];
 
 /* Allocation that fails in msi.dll, counted from the read of the old value of a file to its change */
 static struct
@@ -98,12 +98,61 @@ static void *(__cdecl *RealRealloc)(void *, size_t);
 static wchar_t *(__cdecl *RealDuplicate)(const wchar_t *);
 
 static BOOL
-Query(MSIHANDLE Database, PCWSTR Text)
+CreateIdentifiers(void)
 {
-    MSIHANDLE View;
-    UINT Error = MsiDatabaseOpenViewW(Database, Text, &View);
+    GUID Guid;
+    BOOL Result;
 
-    if (Error)
+    Result = SUCCEEDED(CoCreateGuid(&Guid)) && StringFromGUID2(&Guid, RunId, _countof(RunId));
+    ok(Result, "Cannot create the identifiers\n");
+    if (!Result)
+        return FALSE;
+    RunId[35] = UNICODE_NULL;
+    Result = SUCCEEDED(StringCchPrintfW(ProductCode, _countof(ProductCode), L"%ls00}", RunId)) &&
+             MsiQueryProductStateW(ProductCode) == INSTALLSTATE_UNKNOWN;
+    ok(Result, "The product is already there\n");
+    return Result;
+}
+
+static BOOL
+CreateRoot(void)
+{
+    DWORD Length = GetTempPathW(_countof(Root), Root);
+    BOOL Result;
+
+    Result = Length && Length < _countof(Root) - LONGEST_NAME &&
+             SUCCEEDED(StringCchPrintfW(Root + Length, _countof(Root) - LONGEST_NAME - Length, L"msi_inifile%ls\\", RunId + 1)) &&
+             CreateDirectoryW(Root, NULL);
+    ok(Result, "Cannot create the root folder: %lu\n", GetLastError());
+    return Result;
+}
+
+static UINT
+RunInstaller(PCWSTR Package, PCWSTR CommandLine)
+{
+    UINT Error = ERROR_SUCCESS, i;
+
+    for (i = 0; i < 120; i++)
+    {
+        if (Package)
+            Error = MsiInstallProductW(Package, CommandLine);
+        else
+            Error = MsiConfigureProductExW(ProductCode, 0, INSTALLSTATE_ABSENT, CommandLine);
+        if (Error != ERROR_INSTALL_ALREADY_RUNNING)
+            break;
+        Sleep(500);
+    }
+    return Error;
+}
+
+static BOOL
+Query(MSIHANDLE Database, PCWSTR Format, PCWSTR Argument)
+{
+    WCHAR Text[600];
+    MSIHANDLE View;
+    UINT Error;
+
+    if (FAILED(StringCchPrintfW(Text, _countof(Text), Format, Argument)) || MsiDatabaseOpenViewW(Database, Text, &View))
         return FALSE;
     Error = MsiViewExecute(View, 0);
     MsiViewClose(View);
@@ -116,19 +165,19 @@ CreatePackage(PCWSTR Package)
 {
     MSIHANDLE Database, Summary;
     BOOL Result = TRUE;
-    WCHAR Text[MAX_PATH + 100];
+    WCHAR PackageCode[39];
     UINT i;
 
     if (MsiOpenDatabaseW(Package, (LPCWSTR)MSIDBOPEN_CREATE, &Database))
         return FALSE;
     for (i = 0; Result && i < _countof(Tables); i++)
-        Result = Query(Database, Tables[i]);
-    StringCchPrintfW(Text, _countof(Text), L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('TARGETDIR', '%ls')", Root);
-    Result = Result && Query(Database, Text);
+        Result = Query(Database, Tables[i], RunId);
+    Result = Result && Query(Database, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('TARGETDIR', '%ls')", Root);
+    Result = Result && SUCCEEDED(StringCchPrintfW(PackageCode, _countof(PackageCode), L"%lsFF}", RunId));
     if (Result && !MsiGetSummaryInformationW(Database, NULL, 4, &Summary))
     {
         Result = !MsiSummaryInfoSetPropertyW(Summary, PID_TEMPLATE, VT_LPSTR, 0, NULL, L"Intel;1033") &&
-                 !MsiSummaryInfoSetPropertyW(Summary, PID_REVNUMBER, VT_LPSTR, 0, NULL, L"{7B90E3D6-41AC-4F28-B6C5-08D2F9A71E43}") &&
+                 !MsiSummaryInfoSetPropertyW(Summary, PID_REVNUMBER, VT_LPSTR, 0, NULL, PackageCode) &&
                  !MsiSummaryInfoSetPropertyW(Summary, PID_PAGECOUNT, VT_I4, 200, NULL, NULL) &&
                  !MsiSummaryInfoSetPropertyW(Summary, PID_WORDCOUNT, VT_I4, 8, NULL, NULL) && !MsiSummaryInfoPersist(Summary);
         MsiCloseHandle(Summary);
@@ -241,15 +290,35 @@ CheckText(PCSTR Step, PCWSTR Name, PCSTR Expected)
 }
 
 static BOOL
-WriteFiles(void)
+RemoveProduct(void)
 {
-    DeleteFileW(InRoot(L"parent\\new\\new.ini"));
-    DeleteFileW(InRoot(L"note.ini"));
-    return WriteText(L"key.ini", "[first]\r\nkept=1\r\n") && WriteText(L"empty.ini", "[first]\r\nkept=1\r\none=\r\n") &&
-           WriteText(L"plain.ini", "[first]\r\none=plain\r\n") && WriteText(L"section.ini", "[empty]\r\n") &&
-           WriteText(L"old.ini", "[first]\r\none=1\r\n") &&
-           WriteText(L"last.ini", "[first]\r\none=" LONG_VALUE LONG_VALUE LONG_VALUE "\r\n") &&
-           WriteText(L"other.ini", "[first]\r\none=1\r\n[last]\r\nkept=1\r\n");
+    UINT Error = RunInstaller(NULL, NULL);
+
+    ok(Error == ERROR_SUCCESS || Error == ERROR_UNKNOWN_PRODUCT, "Cannot remove the product: %u\n", Error);
+    return Error == ERROR_SUCCESS || Error == ERROR_UNKNOWN_PRODUCT;
+}
+
+static BOOL
+RemoveFile(PCWSTR Name)
+{
+    return DeleteFileW(InRoot(Name)) || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+}
+
+static BOOL
+Prepare(PCSTR Step)
+{
+    BOOL Result;
+
+    if (!RemoveProduct())
+        return FALSE;
+    Result = RemoveFile(L"parent\\new\\new.ini") && RemoveFile(L"note.ini") &&
+             WriteText(L"key.ini", "[first]\r\nkept=1\r\n") && WriteText(L"empty.ini", "[first]\r\nkept=1\r\none=\r\n") &&
+             WriteText(L"plain.ini", "[first]\r\none=plain\r\n") && WriteText(L"section.ini", "[empty]\r\n") &&
+             WriteText(L"old.ini", "[first]\r\none=1\r\n") &&
+             WriteText(L"last.ini", "[first]\r\none=" LONG_VALUE LONG_VALUE LONG_VALUE "\r\n") &&
+             WriteText(L"other.ini", "[first]\r\none=1\r\n[last]\r\nkept=1\r\n");
+    ok(Result, "%s: cannot create the files: %lu\n", Step, GetLastError());
+    return Result;
 }
 
 static void
@@ -274,18 +343,20 @@ CheckMemory(PCWSTR Package, PCWSTR Name, BOOL Uninstall)
     for (FailAt = 1; FailAt < 20; FailAt++)
     {
         StringCchPrintfA(Step, _countof(Step), "%ls, %s, allocation %u", Name, Uninstall ? "uninstall" : "install", FailAt);
-        MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
-        ok(WriteFiles(), "%s: cannot create the files\n", Step);
+        if (!Prepare(Step))
+            return;
         if (Uninstall)
-            ok_int(MsiInstallProductW(Package, NULL), ERROR_SUCCESS);
+        {
+            Error = RunInstaller(Package, NULL);
+            ok(Error == ERROR_SUCCESS, "%s: cannot install the package: %u\n", Step, Error);
+            if (Error)
+                return;
+        }
 
         ZeroMemory(&Memory, sizeof(Memory));
         Memory.FailAt = FailAt;
         Memory.Name = Name;
-        if (Uninstall)
-            Error = MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
-        else
-            Error = MsiInstallProductW(Package, NULL);
+        Error = RunInstaller(Uninstall ? NULL : Package, NULL);
         Memory.Name = NULL;
         Memory.Active = FALSE;
         if (!Memory.Failed)
@@ -314,30 +385,35 @@ static void
 TestMemory(PCWSTR Package)
 {
     HMODULE Msi = GetModuleHandleW(L"msi.dll");
+    BOOL Ready;
 
     if (!is_reactos())
     {
         skip("Windows changes the files in another process\n");
         return;
     }
-    ok(RedirectIat(Msi, "kernel32.dll", "GetPrivateProfileStringW", (ULONG_PTR)HookGetString, (ULONG_PTR *)&RealGetString) &&
-       RedirectIat(Msi, "kernel32.dll", "WritePrivateProfileStringW", (ULONG_PTR)HookWriteString, (ULONG_PTR *)&RealWriteString) &&
-       RedirectIat(Msi, "msvcrt.dll", "calloc", (ULONG_PTR)HookCalloc, (ULONG_PTR *)&RealCalloc) &&
-       RedirectIat(Msi, "msvcrt.dll", "realloc", (ULONG_PTR)HookRealloc, (ULONG_PTR *)&RealRealloc) &&
-       RedirectIat(Msi, "msvcrt.dll", "_wcsdup", (ULONG_PTR)HookDuplicate, (ULONG_PTR *)&RealDuplicate),
-       "Cannot watch msi.dll\n");
+    Ready = RedirectIat(Msi, "kernel32.dll", "GetPrivateProfileStringW", (ULONG_PTR)HookGetString, (ULONG_PTR *)&RealGetString) &&
+            RedirectIat(Msi, "kernel32.dll", "WritePrivateProfileStringW", (ULONG_PTR)HookWriteString, (ULONG_PTR *)&RealWriteString) &&
+            RedirectIat(Msi, "msvcrt.dll", "calloc", (ULONG_PTR)HookCalloc, (ULONG_PTR *)&RealCalloc) &&
+            RedirectIat(Msi, "msvcrt.dll", "realloc", (ULONG_PTR)HookRealloc, (ULONG_PTR *)&RealRealloc) &&
+            RedirectIat(Msi, "msvcrt.dll", "_wcsdup", (ULONG_PTR)HookDuplicate, (ULONG_PTR *)&RealDuplicate);
+    ok(Ready, "Cannot watch msi.dll\n");
 
     /* LiberNT installs this row without a key and must be able to uninstall it, Windows does not install it */
-    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
-    ok(WriteFiles(), "Cannot create the files\n");
-    ok_int(MsiInstallProductW(Package, L"SKIPPED=1"), ERROR_SUCCESS);
-    ok_int(MsiConfigureProductExW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT, L"SKIPPED=1"), ERROR_SUCCESS);
-    CheckText("skipped", L"key.ini", "[first]\r\nkept=1\r\n");
+    if (Ready && Prepare("skipped"))
+    {
+        ok_int(RunInstaller(Package, L"SKIPPED=1"), ERROR_SUCCESS);
+        ok_int(RunInstaller(NULL, L"SKIPPED=1"), ERROR_SUCCESS);
+        CheckText("skipped", L"key.ini", "[first]\r\nkept=1\r\n");
+    }
 
-    CheckMemory(Package, L"key.ini", FALSE);
-    CheckMemory(Package, L"plain.ini", FALSE);
-    CheckMemory(Package, L"last.ini", FALSE);
-    CheckMemory(Package, L"note.ini", TRUE);
+    if (Ready)
+    {
+        CheckMemory(Package, L"key.ini", FALSE);
+        CheckMemory(Package, L"plain.ini", FALSE);
+        CheckMemory(Package, L"last.ini", FALSE);
+        CheckMemory(Package, L"note.ini", TRUE);
+    }
 
     if (RealGetString)
         RestoreIat(Msi, "kernel32.dll", "GetPrivateProfileStringW", (ULONG_PTR)RealGetString);
@@ -351,41 +427,28 @@ TestMemory(PCWSTR Package)
         RestoreIat(Msi, "msvcrt.dll", "_wcsdup", (ULONG_PTR)RealDuplicate);
 }
 
-START_TEST(inifile)
+static void
+TestFiles(PCWSTR Package)
 {
-    static const PCWSTR Files[] =
-    {
-        L"parent\\new\\new.ini", L"note.ini", L"key.ini", L"empty.ini", L"plain.ini", L"section.ini", L"old.ini", L"last.ini",
-        L"other.ini", L"package.msi"
-    };
-    static const PCWSTR Folders[] = { L"parent\\new", L"parent", L"" };
-    WCHAR Package[MAX_PATH];
-    INSTALLUILEVEL Level;
-    UINT i;
+    BOOL Changed;
 
-    GetTempPathW(_countof(Root), Root);
-    StringCchCatW(Root, _countof(Root), L"msi_inifile\\");
-    CreateDirectoryW(Root, NULL);
-    StringCchCopyW(Package, _countof(Package), InRoot(L"package.msi"));
-    ok(CreatePackage(Package), "Cannot create the package\n");
-    Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
-    ok(WriteFiles(), "Cannot create the files\n");
-
-    ok_int(MsiInstallProductW(Package, L"FAIL=1"), ERROR_INSTALL_FAILURE);
+    if (!Prepare("failed"))
+        return;
+    ok_int(RunInstaller(Package, L"FAIL=1"), ERROR_INSTALL_FAILURE);
     CheckFailedInstall("failed");
     /* Windows Installer does not put an empty value back */
     CheckText("failed", L"empty.ini", "[first]\r\nkept=1\r\n");
     CheckText("failed", L"other.ini", "[last]\r\nkept=1\r\n[first]\r\none=1\r\n");
-    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
 
+    if (!Prepare("no key"))
+        return;
     /* A row without a key does not remove the whole section */
-    ok_int(MsiInstallProductW(Package, L"NOKEY=1"), ERROR_INSTALL_FAILURE);
+    ok_int(RunInstaller(Package, L"NOKEY=1"), ERROR_INSTALL_FAILURE);
     CheckText("no key", L"key.ini", "[first]\r\nkept=1\r\n");
-    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
-    ok(WriteFiles(), "Cannot create the files\n");
 
-    ok_int(MsiInstallProductW(Package, NULL), ERROR_SUCCESS);
+    if (!Prepare("install"))
+        return;
+    ok_int(RunInstaller(Package, NULL), ERROR_SUCCESS);
     CheckText("installed", L"parent\\new\\new.ini", "[first]\r\none=value\r\ntwo=value\r\n[second]\r\none=value\r\n");
     CheckText("installed", L"note.ini", "[first]\r\none=value\r\n");
     CheckText("installed", L"key.ini", "[first]\r\nkept=1\r\none=value\r\n");
@@ -394,8 +457,11 @@ START_TEST(inifile)
     CheckText("installed", L"last.ini", NULL);
     CheckText("installed", L"other.ini", "[last]\r\nkept=1\r\n");
 
-    ok(WriteText(L"note.ini", "[first]\r\none=value\r\n; note\r\n"), "Cannot change the file\n");
-    ok_int(MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT), ERROR_SUCCESS);
+    Changed = WriteText(L"note.ini", "[first]\r\none=value\r\n; note\r\n");
+    ok(Changed, "Cannot change the file: %lu\n", GetLastError());
+    if (!Changed)
+        return;
+    ok_int(RunInstaller(NULL, NULL), ERROR_SUCCESS);
     CheckText("uninstalled", L"parent\\new\\new.ini", NULL);
     CheckText("uninstalled", L"note.ini", NULL);
     CheckText("uninstalled", L"old.ini", NULL);
@@ -403,18 +469,43 @@ START_TEST(inifile)
     CheckText("uninstalled", L"section.ini", "[empty]\r\n");
     CheckText("uninstalled", L"other.ini", "[last]\r\nkept=1\r\n");
 
-    ok_int(MsiInstallProductW(Package, NULL), ERROR_SUCCESS);
-    ok_int(MsiConfigureProductExW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT, L"FAIL=1"), ERROR_INSTALL_FAILURE);
+    ok_int(RunInstaller(Package, NULL), ERROR_SUCCESS);
+    ok_int(RunInstaller(NULL, L"FAIL=1"), ERROR_INSTALL_FAILURE);
     CheckText("uninstall failed", L"parent\\new\\new.ini", "[second]\r\none=value\r\n[first]\r\ntwo=value\r\none=value\r\n");
     CheckText("uninstall failed", L"note.ini", "[first]\r\none=value\r\n");
     CheckText("uninstall failed", L"key.ini", "[first]\r\nkept=1\r\none=value\r\n");
+}
 
-    TestMemory(Package);
+START_TEST(inifile)
+{
+    static const PCWSTR Files[] =
+    {
+        L"parent\\new\\new.ini", L"note.ini", L"key.ini", L"empty.ini", L"plain.ini", L"section.ini", L"old.ini", L"last.ini",
+        L"other.ini", L"package.msi"
+    };
+    static const PCWSTR Folders[] = { L"parent\\new", L"parent" };
+    WCHAR Package[MAX_PATH];
+    INSTALLUILEVEL Level;
+    BOOL Ready;
+    UINT i;
 
-    MsiConfigureProductW(PRODUCT_CODE, 0, INSTALLSTATE_ABSENT);
+    if (!CreateIdentifiers() || !CreateRoot())
+        return;
+    StringCchCopyW(Package, _countof(Package), InRoot(L"package.msi"));
+    Level = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    Ready = CreatePackage(Package);
+    ok(Ready, "Cannot create the package\n");
+    if (Ready)
+    {
+        TestFiles(Package);
+        TestMemory(Package);
+        RemoveProduct();
+    }
+
     MsiSetInternalUI(Level, NULL);
     for (i = 0; i < _countof(Files); i++)
         DeleteFileW(InRoot(Files[i]));
     for (i = 0; i < _countof(Folders); i++)
         RemoveDirectoryW(InRoot(Folders[i]));
+    ok(RemoveDirectoryW(Root), "Cannot remove the root folder: %lu\n", GetLastError());
 }
