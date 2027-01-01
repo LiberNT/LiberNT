@@ -343,25 +343,43 @@ CreateFace(IDWriteFactory2 *Factory, const FONT_BUFFER *Font, WCHAR *Path)
     IDWriteFontFace *Face = NULL;
     WCHAR Folder[MAX_PATH];
     HANDLE Handle;
-    DWORD Written = 0;
+    DWORD Length, Written = 0;
+    BOOL Success;
     HRESULT hr;
 
-    GetTempPathW(ARRAYSIZE(Folder), Folder);
-    if (!GetTempFileNameW(Folder, L"thn", 0, Path))
+    Length = GetTempPathW(ARRAYSIZE(Folder), Folder);
+    if (!Length || Length >= ARRAYSIZE(Folder))
+    {
+        ok(0, "GetTempPathW returned %lu\n", Length);
         return NULL;
+    }
+    if (!GetTempFileNameW(Folder, L"thn", 0, Path))
+    {
+        ok(0, "GetTempFileNameW failed with %lu\n", GetLastError());
+        return NULL;
+    }
     Handle = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(Handle != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
-    WriteFile(Handle, Font->Data, Font->Size, &Written, NULL);
+    if (Handle == INVALID_HANDLE_VALUE)
+        goto Failed;
+    Success = WriteFile(Handle, Font->Data, Font->Size, &Written, NULL);
     CloseHandle(Handle);
-    ok_int((int)Written, (int)Font->Size);
+    ok(Success && Written == Font->Size, "WriteFile returned %d and wrote %lu of %u bytes\n", Success, Written, Font->Size);
+    if (!Success || Written != Font->Size)
+        goto Failed;
     hr = IDWriteFactory2_CreateFontFileReference(Factory, Path, NULL, &File);
     ok_hr(hr, S_OK);
     if (FAILED(hr))
-        return NULL;
+        goto Failed;
     hr = IDWriteFactory2_CreateFontFace(Factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &File, 0, DWRITE_FONT_SIMULATIONS_NONE, &Face);
     ok_hr(hr, S_OK);
     IDWriteFontFile_Release(File);
-    return Face;
+    if (SUCCEEDED(hr))
+        return Face;
+
+Failed:
+    DeleteFileW(Path);
+    return NULL;
 }
 
 static UINT32
