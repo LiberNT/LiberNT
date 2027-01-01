@@ -369,6 +369,27 @@ static VOID AddressListQuery(VOID)
     NothingLeft();
 }
 
+static VOID Quality(VOID)
+{
+    static const DWORD Default[8] = { ~0u, ~0u, ~0u, ~0u, ~0u, SERVICETYPE_BESTEFFORT, ~0u, ~0u };
+    SOCKET Socket = NewSocket();
+    INT Error;
+    QOS Answer;
+
+    memset(&Answer, 0x5A, sizeof(Answer));
+    Error = Ioctl(Socket, SIO_GET_QOS, NULL, 0, &Answer, sizeof(Answer) - 1);
+    HOST_CHECK_MSG(Error == WSAEFAULT && Returned == sizeof(Answer), "short: error %d, %u bytes", Error, Returned);
+    HOST_CHECK(Answer.SendingFlowspec.TokenRate == 0x5A5A5A5A);
+    Error = Ioctl(Socket, SIO_GET_QOS, NULL, 0, NULL, sizeof(Answer));
+    HOST_CHECK_MSG(Error == WSAEFAULT && Returned == sizeof(Answer), "no buffer: error %d, %u bytes", Error, Returned);
+    Error = Ioctl(Socket, SIO_GET_QOS, NULL, 0, &Answer, sizeof(Answer));
+    HOST_CHECK_MSG(Error == NO_ERROR && Returned == sizeof(Answer), "error %d, %u bytes", Error, Returned);
+    HOST_CHECK(!memcmp(&Answer.SendingFlowspec, Default, sizeof(Default)) && !memcmp(&Answer.ReceivingFlowspec, Default, sizeof(Default)));
+    HOST_CHECK(!Answer.ProviderSpecific.len && !Answer.ProviderSpecific.buf && !Sim.HelperIoctls);
+    Close(Socket);
+    NothingLeft();
+}
+
 static VOID InitialRto(VOID)
 {
     SOCKET Socket = BoundSocket();
@@ -455,6 +476,7 @@ int main(void)
     RUN(FastPath);
     RUN(AddressListChange);
     RUN(AddressListQuery);
+    RUN(Quality);
     RUN(InitialRto);
     RUN(Completion);
     RUN(OverlappedMode);

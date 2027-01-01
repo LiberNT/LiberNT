@@ -27,7 +27,7 @@ WSPGetQOSByName(
 {
     DWORD Returned;
 
-    /* TODO: SIO_GET_QOS is left to the protocol helper, and none supports it */
+    /* Every socket has the same quality, whatever the name */
     UNREFERENCED_PARAMETER(lpQOSName);
     return WSPIoctl(s, SIO_GET_QOS, NULL, 0, lpQOS, sizeof(*lpQOS), &Returned, NULL, NULL, NULL, lpErrno) == NO_ERROR;
 }
