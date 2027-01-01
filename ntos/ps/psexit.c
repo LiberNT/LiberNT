@@ -249,6 +249,7 @@ PspExitThread(
     PETHREAD Thread = PsGetCurrentThread();
     PEPROCESS Process = THREAD_TO_PROCESS(Thread);
     BOOLEAN LastThread;
+    LONG ActiveThreads;
     PTEB Teb;
 
     PAGED_CODE();
@@ -305,7 +306,9 @@ PspExitThread(
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&Process->ProcessLock);
 
-    LastThread = (InterlockedDecrement((PLONG)&Process->ActiveThreads) == 0);
+    ActiveThreads = InterlockedDecrement((PLONG)&Process->ActiveThreads);
+    ASSERT(ActiveThreads >= 0);
+    LastThread = (ActiveThreads == 0);
     Process->LastThreadExitStatus = ExitStatus;
 
     if (LastThread)
