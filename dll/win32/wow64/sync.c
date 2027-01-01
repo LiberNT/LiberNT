@@ -1327,26 +1327,26 @@ NTSTATUS WINAPI wow64_NtQueryInformationJobObject( UINT *args )
         else return STATUS_INFO_LENGTH_MISMATCH;
 
 #ifdef __LIBERNT__
-    case JobObjectGroupInformation:   /* USHORT[] */
-    case JobObjectCpuRateControlInformation:   /* JOBOBJECT_CPU_RATE_CONTROL_INFORMATION */
+    case JobObjectGroupInformation:
+    case JobObjectCpuRateControlInformation:
         return NtQueryInformationJobObject( handle, class, ptr, len, retlen );
 
-    case JobObjectNotificationLimitInformation:   /* JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION */
-    case JobObjectLimitViolationInformation:   /* JOBOBJECT_LIMIT_VIOLATION_INFORMATION */
-    case JobObjectNetRateControlInformation:   /* JOBOBJECT_NET_RATE_CONTROL_INFORMATION */
+    case JobObjectNotificationLimitInformation:
+    case JobObjectLimitViolationInformation:
+    case JobObjectNetRateControlInformation:
     {
-        /* Windows copies the fields only, and leaves the padding after the last one alone */
         ULONG padding = (class == JobObjectNetRateControlInformation) ? 3 :
                         (class == JobObjectNotificationLimitInformation) ? 4 : 0;
         ULONGLONG info[10] = { 0 };
+        BOOL direct = len > sizeof(info) || (!ptr && class == JobObjectNetRateControlInformation);
 
-        status = NtQueryInformationJobObject( handle, class, len > sizeof(info) ? ptr : info, len, NULL );
+        status = NtQueryInformationJobObject( handle, class, direct ? ptr : info, len, NULL );
         if (!status) memcpy( ptr, info, len - padding );
         if (retlen) *retlen = status ? 0 : len;
         return status;
     }
 
-    case JobObjectGroupInformationEx:   /* GROUP_AFFINITY[] */
+    case JobObjectGroupInformationEx:
     {
         GROUP_AFFINITY info;
 

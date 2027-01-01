@@ -47,14 +47,12 @@ TestUnset(HANDLE Job)
 
     for (i = 0; i < RTL_NUMBER_OF(Tests); i++)
     {
-        /* A failed query leaves the returned length alone, but the 32-bit layer clears it for some classes */
         Failed = (Wow64 && Tests[i].Class != JobObjectCpuRateControlInformation) ? 0 : NO_LENGTH;
 
         Returned = NO_LENGTH;
         Status = NtQueryInformationJobObject(Job, Tests[i].Class, NULL, Tests[i].Length, &Returned);
         ok(Status == STATUS_ACCESS_VIOLATION, "class %lu, no buffer: %08lx\n", Tests[i].Class, Status);
-        if (!Wow64 || Tests[i].Class != JobObjectNetRateControlInformation)
-            ok(Returned == NO_LENGTH, "class %lu, no buffer: returned %lx\n", Tests[i].Class, Returned);
+        ok(Returned == ((Wow64 && Tests[i].Class == JobObjectNetRateControlInformation) ? 0 : NO_LENGTH), "class %lu, no buffer: returned %lx\n", Tests[i].Class, Returned);
         Status = Query(NO_JOB, Tests[i].Class, Buffer, Tests[i].Length, &Returned);
         ok(Status == STATUS_INVALID_HANDLE, "class %lu, no job: %08lx\n", Tests[i].Class, Status);
         ok(Returned == Failed, "class %lu, no job: returned %lx, expected %lx\n", Tests[i].Class, Returned, Failed);
@@ -68,7 +66,6 @@ TestUnset(HANDLE Job)
             ok(Returned == (Expected == STATUS_SUCCESS ? Length : Failed), "class %lu, length %lu: returned %lx\n", Tests[i].Class, Length, Returned);
             if (Status != STATUS_SUCCESS) continue;
 
-            /* A 32-bit process on 64-bit Windows gets the fields without the padding after the last one */
             Written = Length - (Wow64 ? Tests[i].Wow64Padding : 0);
             for (j = 0; j < Written; j++)
                 ok(Buffer[j] == 0, "class %lu, length %lu: byte %lu is %02x, expected 0\n", Tests[i].Class, Length, j, Buffer[j]);

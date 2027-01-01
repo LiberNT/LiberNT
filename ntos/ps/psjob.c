@@ -1762,7 +1762,6 @@ PspJobUnsetInformationLength(
 {
     switch (JobInformationClass)
     {
-        /* Windows takes two lengths for this class */
         case JobObjectNotificationLimitInformation:
             return (JobInformationLength == 56) ? 56 : 48;
 
@@ -2063,7 +2062,6 @@ NtQueryInformationJobObject(
         }
 
         case JobObjectGroupInformation:
-            /* A job without an affinity limit names no group, as on Windows */
             if (JobInformationLength < sizeof(Group))
             {
                 ReturnLength = NULL;

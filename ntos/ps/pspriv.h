@@ -465,7 +465,6 @@ typedef struct _PSP_INFORMATION_CLASS
     { PspInformationMinimumLength, (UCHAR)(Alignment), 0, (USHORT)(Size), 0 }
 #define PSP_INFO_MULTIPLE(Size) \
     { PspInformationMultipleLength, 0, 0, (USHORT)(Size), 0 }
-/* Windows refuses a list class without a returned length */
 #define PSP_INFO_ENTRIES(Size) \
     { PspInformationWholeEntries, (UCHAR)(Size), 0, (USHORT)(Size), 0 }
 #define PSP_INFO_ALIGNED(Alignment) \
