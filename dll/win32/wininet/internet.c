@@ -2547,7 +2547,11 @@ static INTERNET_SCHEME GetInternetSchemeW(LPCWSTR lpszScheme, DWORD nMaxCmp)
         return INTERNET_SCHEME_UNKNOWN;
 
     for (i = 0; i < ARRAY_SIZE(url_schemes); i++)
+#ifdef __LIBERNT__
+        if (wcslen(url_schemes[i]) == nMaxCmp && !wcsnicmp(lpszScheme, url_schemes[i], nMaxCmp))
+#else
         if (!wcsnicmp(lpszScheme, url_schemes[i], nMaxCmp))
+#endif
             return INTERNET_SCHEME_FIRST + i;
 
     return INTERNET_SCHEME_UNKNOWN;
