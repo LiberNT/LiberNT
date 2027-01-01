@@ -3,30 +3,23 @@
 # PURPOSE:     Build the registry key fixtures
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(keyapi "${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmkeyapi.c")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${keyapi}")
-file(READ "${keyapi}" source)
-string(FIND "${source}" "NTSTATUS\nNTAPI\nCmRenameKey(" start)
-if(start LESS 0)
-    message(FATAL_ERROR "Cannot find CmRenameKey in ${keyapi}")
-endif()
-string(SUBSTRING "${source}" ${start} -1 source)
-string(FIND "${source}" "\n}\n" end)
-if(end LESS 0)
-    message(FATAL_ERROR "Cannot find the end of CmRenameKey in ${keyapi}")
-endif()
-math(EXPR end "${end} + 3")
-string(SUBSTRING "${source}" 0 ${end} source)
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/cmrenamekey.inc" "${source}")
+set(CMLIB ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/cmlib)
+file(GLOB CMLIB_SOURCES CONFIGURE_DEPENDS ${CMLIB}/*.c)
+set(sanitize -fsanitize=address -fno-omit-frame-pointer)
 
-set(CMLIB ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/cmlib)
-set(MKHIVE ${REACTOS_HOST_SOURCE_ROOT}/sdk/tools/mkhive)
-add_executable(config_rename_key t_rename_key.c ${MKHIVE}/rtl.c)
-target_compile_definitions(config_rename_key PRIVATE
-    CMLIB_HOST MKHIVE_HOST NASSERT NTDDI_VERSION=0x0A000010 TARGET_amd64 _NTSYSTEM_ __NO_CTYPE_INLINES __LIBERNT__)
-target_include_directories(config_rename_key PRIVATE
-    ${CMAKE_CURRENT_BINARY_DIR} ${CMLIB} ${MKHIVE} ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl
-    ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/host ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/inflib)
-target_compile_options(config_rename_key PRIVATE -g -std=gnu99 -fshort-wchar -Wno-multichar -w)
-target_link_libraries(config_rename_key PRIVATE mkhive_cmlib mkhive_unicode)
-add_test(NAME config.rename_key COMMAND config_rename_key)
+host_c_test(NAME config.app_hive_close SOURCE t_app_hive_close.c COMPONENT ntoskrnl)
+host_c_test(NAME config.hive_flush_hard_errors SOURCE t_hive_flush_hard_errors.c COMPONENT ntoskrnl)
+host_c_test(NAME config.security_cache_lock SOURCE t_security_cache_lock.c COMPONENT ntoskrnl)
+host_c_test(NAME config.rename_key SOURCE t_rename_key.c COMPONENT ntoskrnl INCLUDES ${CMLIB}
+    OPTIONS ${sanitize} LIBS -fsanitize=address SOURCES ${CMLIB_SOURCES})
+host_c_test(NAME config.value_cells SOURCE t_value_cells.c COMPONENT ntoskrnl INCLUDES ${CMLIB}
+    OPTIONS ${sanitize} LIBS -fsanitize=address SOURCES ${CMLIB_SOURCES} TIMEOUT 120)
+host_c_test(NAME config.key_name SOURCE t_key_name.c COMPONENT ntoskrnl
+    OPTIONS ${sanitize} LIBS -fsanitize=address
+    CASES 100 32766 32768 65530 65532 65534 65536 65538 66000 131072 200000)
+
+file(GLOB CONFIG_COPY_CMLIB CONFIGURE_DEPENDS ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/cmlib/*.c)
+host_c_test(NAME config.copy_key SOURCE t_copy_key.c COMPONENT ntoskrnl INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/cmlib
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmmerge.c ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmkeysecurity.c
+            ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmsecurecache.c ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmbackend.c
+            ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmbigdata.c ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmkeyapi.c ${CONFIG_COPY_CMLIB})

@@ -8,13 +8,19 @@ LANGUAGE LANG_TURKISH, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
     IDS_HELP "Dosyaların erişim kontrol listelerini (ACL'ler) görüntüler veya değiştirir.\n\n\
-CACLS dosya adı [/T] [/E] [/C] [/G kullanıcı:izin [...]] [/R kullanıcı [...]]\n\
+CACLS dosya adı [/T] [/M] [/L] [/S[:SDDL]] [/E] [/C]\n\
+               [/G kullanıcı:izin [...]] [/R kullanıcı [...]]\n\
                [/P kullanıcı:izin [...]] [/D kullanıcı [...]]\n\
    dosya adı          ACL'leri görüntüler.\n\
    /T                 Şimdiki dizin ve alt dizinlerin içinde\n\
                       belirtilen dosyaların ACL'lerini değiştirir.\n\
    /E                 ACL'yi yenisiyle değiştirmek yerine onu düzenler.\n\
    /C                 Erişim engellendi hatalarına rağmen devam eder.\n\
+   /M                 Klasörlere bağlanmış birimlerle çalışır.\n\
+   /L                 Hedefiyle değil, simgesel bağlantının kendisiyle çalışır.\n\
+   /S                 ACL'leri SDDL dizeleri olarak gösterir.\n\
+   /S:SDDL            ACL'leri SDDL dizesindeki ile değiştirir\n\
+                      (/E, /G, /R, /P, /D ile birlikte kullanılamaz).\n\
    /G kullanıcı:izin  Belirtilen kullanıcı erişim yetkilerini verir.\n\
                       Yetkilerin biri şu olabilir: R  Okuma\n\
                                                    W  Yazma\n\
@@ -38,16 +44,18 @@ Kısaltmalar:\n\
    OI - Nesnel Devralma.\n\
         ACE dosyalarla devralınacak.\n\
    IO - Yalnızca Devral.\n\
-        ACE'yi şimdiki dosyaya ya da dizine uygulama.\n"
+        ACE'yi şimdiki dosyaya ya da dizine uygulama.\n\
+   NP - Yayma Yok.\n\
+        ACE'yi yalnızca doğrudan alt ögeler devralır.\n\
+   ID - Devralınmış.\n\
+        ACE üst dizinden gelir.\n"
     IDS_ABBR_CI "(CI)"
     IDS_ABBR_OI "(OI)"
     IDS_ABBR_IO "(IO)"
     IDS_ABBR_FULL "F"
     IDS_ABBR_READ "R"
-    IDS_ABBR_WRITE "W"
     IDS_ABBR_CHANGE "C"
     IDS_ABBR_NONE "N"
-    IDS_ALLOW ""
     IDS_DENY "(REDDET)"
     IDS_SPECIAL_ACCESS "(özel erişim:)"
     IDS_GENERIC_READ "GENERIC_READ"
@@ -76,4 +84,12 @@ Kısaltmalar:\n\
     IDS_READ_CONTROL "READ_CONTROL"
     IDS_DELETE "DELETE"
     IDS_STANDARD_RIGHTS_ALL "STANDARD_RIGHTS_ALL"
+    IDS_ABBR_NP "(NP)"
+    IDS_ABBR_ID "(ID)"
+    IDS_UNKNOWN_ACCOUNT "<Hesabın etki alanı bulunamadı>"
+    IDS_NO_ACL "Ayarlanmış izin yok. Tüm kullanıcılar tam denetime sahip."
+    IDS_PROCESSED_FILE "işlenen dosya: "
+    IDS_PROCESSED_DIR "işlenen dizin: "
+    IDS_ARE_YOU_SURE "Emin misiniz (Y/N)?"
+    IDS_INVALID_ARGUMENTS "Geçersiz bağımsız değişkenler."
 END

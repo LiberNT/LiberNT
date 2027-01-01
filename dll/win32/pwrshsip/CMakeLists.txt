@@ -12,4 +12,4 @@ list(APPEND SOURCE
 add_library(pwrshsip MODULE ${SOURCE} pwrshsip.rc)
 set_module_type(pwrshsip win32dll UNICODE)
 add_importlibs(pwrshsip crypt32 advapi32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET pwrshsip DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET pwrshsip DESTINATION libernt/system32 FOR all)

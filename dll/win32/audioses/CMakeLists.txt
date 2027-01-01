@@ -3,7 +3,7 @@
 # PURPOSE:     Audio streams, sessions, volume and spatial audio
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-include_directories(${REACTOS_SOURCE_DIR}/dll/win32/mmdevapi)
+include_directories(${LIBERNT_SOURCE_DIR}/dll/win32/mmdevapi)
 
 spec2def(audioses.dll audioses.spec)
 
@@ -31,4 +31,4 @@ target_compile_definitions(audioses PRIVATE CONST_VTABLE)
 target_link_libraries(audioses uuid wine)
 add_importlibs(audioses ole32 oleaut32 advapi32 setupapi cfgmgr32 ksuser msvcrt kernel32 ntdll)
 add_dependencies(audioses dxsdk)
-add_cd_file(TARGET audioses DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET audioses DESTINATION libernt/system32 FOR all)

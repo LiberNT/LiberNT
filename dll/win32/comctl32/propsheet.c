@@ -139,6 +139,9 @@ typedef struct tagPropSheetInfo
   int height;
   HIMAGELIST hImageList;
   BOOL ended;
+#ifdef __LIBERNT__
+  BOOL applied;
+#endif
   INT result;
 } PropSheetInfo;
 
@@ -758,6 +761,9 @@ static void PROPSHEET_CollectSheetInfoCommon(PropSheetInfo * psInfo, DWORD dwFla
   if (psInfo->active_page < 0 || psInfo->active_page >= psInfo->nPages)
      psInfo->active_page = 0;
 
+#ifdef __LIBERNT__
+  psInfo->applied = FALSE;
+#endif
   psInfo->result = 0;
   psInfo->hImageList = 0;
   psInfo->activeValid = FALSE;
@@ -2129,10 +2135,22 @@ static BOOL PROPSHEET_Apply(HWND hwndDlg, LPARAM lParam)
     }
   }
 
+#ifdef __LIBERNT__
+  psInfo->applied = TRUE;
+  if (!psInfo->result)
+      psInfo->result = IDOK;
+  if (lParam || psInfo->result == ID_PSRESTARTWINDOWS || psInfo->result == ID_PSREBOOTSYSTEM)
+  {
+      psInfo->activeValid = FALSE;
+      if (!psInfo->isModeless)
+          psInfo->ended = TRUE;
+  }
+#else
   if(lParam)
   {
      psInfo->activeValid = FALSE;
   }
+#endif
   else if(psInfo->active_page >= 0)
   {
      psn.hdr.code = PSN_SETACTIVE;
@@ -2179,6 +2197,10 @@ static void PROPSHEET_Cancel(HWND hwndDlg, LPARAM lParam)
        SendMessageW(hwndPage, WM_NOTIFY, 0, (LPARAM) &psn);
   }
 
+#ifdef __LIBERNT__
+  if (!psInfo->applied)
+      psInfo->result = 0;
+#endif
   if (psInfo->isModeless)
   {
      /* makes PSM_GETCURRENTPAGEHWND return NULL */
@@ -3065,6 +3087,10 @@ static LRESULT PROPSHEET_IndexToId(HWND hwndDlg, int iPageIndex)
 static LRESULT PROPSHEET_GetResult(HWND hwndDlg)
 {
     PropSheetInfo * psInfo = GetPropW(hwndDlg, PropSheetInfoStr);
+#ifdef __LIBERNT__
+    if (!psInfo || (psInfo->activeValid && !psInfo->ended))
+        return -1;
+#endif
     return psInfo->result;
 }
 
@@ -3588,6 +3614,9 @@ static BOOL PROPSHEET_DoCommand(HWND hwnd, WORD wID)
 	    if (PROPSHEET_Apply(hwnd, wID == IDOK ? 1: 0) == FALSE)
 		break;
 
+#ifdef __LIBERNT__
+	    if (wID == IDC_APPLY_BUTTON)
+#else
 	    if (wID == IDOK)
 		{
                     PropSheetInfo* psInfo = GetPropW(hwnd, PropSheetInfoStr);
@@ -3604,6 +3633,7 @@ static BOOL PROPSHEET_DoCommand(HWND hwnd, WORD wID)
                         psInfo->ended = TRUE;
 		}
 	    else
+#endif
 		EnableWindow(hwndApplyBtn, FALSE);
 
 	    break;

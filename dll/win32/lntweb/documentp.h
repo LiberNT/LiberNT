@@ -363,20 +363,10 @@ static const std::vector<std::string> WindowBridges = {
 bool
 SameObject(IUnknown *First, IUnknown *Second);
 
-class BridgeSet
+struct HostEntry
 {
-public:
-    BridgeSet() = default;
-    BridgeSet(const BridgeSet &) = delete;
-    BridgeSet &operator=(const BridgeSet &) = delete;
-    ~BridgeSet();
-
-    IUnknown *Find(REFIID Iid, BridgeOwner *Owner, const std::vector<std::string> &Allowed);
-    IUnknown *Find(const BridgeEntry *Entry, BridgeOwner *Owner);
-
-private:
-    SRWLOCK m_Lock = SRWLOCK_INIT;
-    std::map<const BridgeEntry *, BridgeBase *> m_Items;
+    IUnknown *Object;
+    IUnknown *Identity;
 };
 
 class TypedNames
@@ -454,7 +444,6 @@ private:
     Document *m_Owner;
     double m_Handle;
     std::vector<std::string> m_Interfaces;
-    BridgeSet m_Bridges;
     TypedNames m_Typed;
     std::vector<DISPID> m_PluginIds;
     std::vector<DISPID> m_Builtins;
@@ -676,10 +665,27 @@ HRESULT CurrentLocation(BridgeImplIHTMLWindow2 *Source, IHTMLLocation **Current)
 HRESULT DetachedLocation(BridgeImplIHTMLWindow2 *Source, bool Protocol, BSTR *Value);
 bool DetachedWindow(BridgeImplIHTMLWindow2 *Source);
 
+bool LocationRefusesCaller(BridgeImplIHTMLWindow2 *Source, IServiceProvider *Caller);
+HRESULT PermissionDenied(EXCEPINFO *Exception);
+
+class ForeignCall
+{
+public:
+    explicit ForeignCall(Document *Target);
+    explicit ForeignCall(BridgeImplIHTMLWindow2 *Source);
+    ForeignCall(const ForeignCall &) = delete;
+    ForeignCall &operator=(const ForeignCall &) = delete;
+    ~ForeignCall();
+
+private:
+    Document *m_Target;
+};
+
 class LocationProxy final : public IHTMLLocation, public IDispatchEx
 {
 public:
-    explicit LocationProxy(BridgeImplIHTMLWindow2 *Source) : m_Source(Source) {}
+    explicit LocationProxy(BridgeImplIHTMLWindow2 *Source, bool Restricted = false)
+        : m_Source(Source), m_Restricted(Restricted) {}
 
     void Detach() { m_Source = nullptr; }
     BridgeImplIHTMLWindow2 *Source() const { return m_Source; }
@@ -750,7 +756,12 @@ public:
         LNTWEB_LOCATION_FORWARD(GetIDsOfNames(Iid, Names, Count, Lcid, Ids))
     STDMETHODIMP Invoke(DISPID Id, REFIID Iid, LCID Lcid, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
                         EXCEPINFO *Exception, UINT *ArgError) override
+    {
+        if (m_Restricted && !OpenToAll(Id, Flags))
+            return PermissionDenied(Exception);
+        ForeignCall Scope(m_Restricted ? m_Source : nullptr);
         LNTWEB_LOCATION_FORWARD(Invoke(Id, Iid, Lcid, Flags, Params, Result, Exception, ArgError))
+    }
 
     STDMETHODIMP put_href(BSTR v) override
     {
@@ -821,7 +832,18 @@ public:
         LNTWEB_LOCATION_FORWARD_EX(GetDispID(Name, Flags, Id))
     STDMETHODIMP InvokeEx(DISPID Id, LCID Lcid, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
                           IServiceProvider *Caller) override
+    {
+        const bool Foreign = m_Restricted || LocationRefusesCaller(m_Source, Caller);
+        ForeignCall Scope(Foreign ? m_Source : nullptr);
+
+        if (Foreign)
+        {
+            if (!OpenToAll(Id, Flags))
+                return PermissionDenied(Exception);
+            Caller = nullptr;
+        }
         LNTWEB_LOCATION_FORWARD_EX(InvokeEx(Id, Lcid, Flags, Params, Result, Exception, Caller))
+    }
     STDMETHODIMP DeleteMemberByName(BSTR Name, DWORD Flags) override
         LNTWEB_LOCATION_FORWARD_EX(DeleteMemberByName(Name, Flags))
     STDMETHODIMP DeleteMemberByDispID(DISPID Id) override LNTWEB_LOCATION_FORWARD_EX(DeleteMemberByDispID(Id))
@@ -838,6 +860,11 @@ public:
 private:
     ~LocationProxy() = default;
 
+    static bool OpenToAll(DISPID Id, WORD Flags)
+    {
+        return (Flags & (DISPATCH_PROPERTYPUT | DISPATCH_PROPERTYPUTREF)) ||
+               (Id == DISPID_IHTMLLOCATION_REPLACE && (Flags & DISPATCH_METHOD));
+    }
     HRESULT Resolve(IHTMLLocation **Current)
     {
         HRESULT hr;
@@ -866,6 +893,7 @@ private:
 
     LONG m_Refs = 1;
     BridgeImplIHTMLWindow2 *m_Source;
+    const bool m_Restricted;
 };
 
 /* The window of window.open in a process without a browser application (see document.cpp) */
@@ -961,6 +989,8 @@ public:
     void ResetScriptSite();
     HRESULT InvokeCaller(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
                          UINT *ArgError, IServiceProvider *Caller);
+    HRESULT InvokeForeign(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Exception,
+                          IServiceProvider *Caller);
     HRESULT PostMessageCaller(DISPPARAMS *Params, VARIANT *Result, IServiceProvider *Caller);
     HRESULT WindowMembers(const char *Interface, const char *Name, BridgeKind Kind, VARIANT *Args, UINT Count,
                           VARIANT *Result);
@@ -969,14 +999,16 @@ private:
     LONG m_Refs = 1;
     Document *m_Owner;
     ScriptSite *m_ScriptSite = nullptr;
-    BridgeSet m_Bridges;
     TypedNames m_Typed;
     ConnectionPoint m_EventsPoint{ static_cast<IHTMLWindow2 *>(this), DIID_HTMLWindowEvents };
     ConnectionPoint m_Events2Point{ static_cast<IHTMLWindow2 *>(this), DIID_HTMLWindowEvents2 };
     WindowDispatchEx m_DispatchEx{ this };
     WindowServices m_Services{ this };
     IHTMLDocument2 *m_Detached = nullptr;
+    HRESULT Location(LocationProxy **Proxy, bool Restricted, IHTMLLocation **Value);
+
     LocationProxy *m_Location = nullptr;
+    LocationProxy *m_RestrictedLocation = nullptr;
     VARIANT m_Performance{};
     bool m_OpenerSet = false;
     std::string m_DetachedUrl;
@@ -1401,6 +1433,7 @@ public:
     void Chain(IBindStatusCallback *Previous);
     void SetPost(std::string &&Body, std::string &&ContentType);
     void Abort();
+    bool Started() const { return m_Started; }
 
 private:
     virtual ~LoadCallback();
@@ -1415,6 +1448,7 @@ private:
     bool m_Post = false;
     IBindStatusCallback *m_Previous = nullptr;
     IBinding *m_Binding = nullptr;
+    bool m_Started = false;
     bool m_Done = false;
     bool m_Headers = false;
 };
@@ -1569,7 +1603,8 @@ public:
 
         return SUCCEEDED(get_parentWindow(&Window)) ? Window : nullptr;
     }
-    bool FrameNavigating(IUnknown *Frame, std::string &Url, bool First) override;
+    void FrameAddress(std::string &Url) override;
+    bool FrameNavigating(IUnknown *Frame, const std::string &Name, std::string &Url, bool First) override;
     void FrameNavigated(IUnknown *Frame) override;
     void FrameLoaded(IUnknown *Frame, const std::string &Url) override;
     void FrameState(const std::string &Id, const std::string &State) override
@@ -1592,6 +1627,14 @@ public:
     HRESULT ForeignGlobal(BSTR Name, DWORD Flags, ULONG *Engine, DISPID *Id)
     {
         return m_ScriptHost ? m_ScriptHost->FindGlobalName(Name, Flags, Engine, Id) : DISP_E_UNKNOWNNAME;
+    }
+    bool OtherOrigin(Document *Other);
+    bool RefusesCaller(IServiceProvider *Caller);
+    void EnterForeignCall() { m_ForeignCalls++; }
+    void LeaveForeignCall()
+    {
+        assert(m_ForeignCalls > 0);
+        m_ForeignCalls--;
     }
     HRESULT ForeignInvoke(ULONG Engine, DISPID Id, LCID Lcid, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
                           EXCEPINFO *Exception, IServiceProvider *Caller)
@@ -1638,6 +1681,7 @@ public:
 
     bool Evaluate(const std::string &Code, ScriptValue &Result, bool Report = false);
     HRESULT HostSecurity(REFIID Iid, void **Object);
+    HRESULT CreateActiveX(const std::string &ProgId, IDispatch **Result);
     HRESULT DynamicIds(const std::string &Target, LPOLESTR *Names, UINT Count, DISPID *Ids);
     HRESULT DynamicId(const std::string &Target, const std::string &Name, bool Ensure, DISPID *Id);
     HRESULT DynamicNext(const std::string &Target, DISPID Id, DISPID *Next);
@@ -1721,6 +1765,7 @@ private:
                         bool Replace, bool FromHistory = false);
     void UpdateHistory();
     void NavigateTask();
+    void ReportUnknownProtocol(const std::string &Url);
     void ExecDocView37();
     void QueryPendingUrl();
     void QueueDownload(const std::wstring &Url, bool SetDownload);
@@ -1740,7 +1785,7 @@ private:
 
     int DescribeMember(IDispatch *Target, DISPID Id);
     static Document *OriginHolder(Document *Page);
-    bool OtherOrigin(Document *Other);
+    static Document *PartOwner(IDispatch *Target, bool &OfLocation);
     bool CrossOriginRefused(IDispatch *Target, const ExternalCall &Call);
     void InvokeMember(IDispatch *Target, DISPID Id, ExternalCall &Call);
     void InvokeForeignGlobal(ExternalCall &Call);
@@ -1813,12 +1858,11 @@ private:
     MonikerProp m_MonikerProp{ this };
     HlinkTarget m_HlinkTarget{ this };
     DispatchEx m_DispatchEx{ this };
-    BridgeSet m_Bridges;
     TypedNames m_Typed;
     std::map<double, ScriptObject *> m_Objects;
     bool m_CustomUI = false;
     SRWLOCK m_HostLock = SRWLOCK_INIT;
-    std::map<double, IUnknown *> m_Hosts;
+    std::map<double, HostEntry> m_Hosts;
     double m_NextHost = 1;
     LONG m_DownloadControl = 0;
     IOleAdviseHolder *m_AdviseHolder = nullptr;
@@ -1846,6 +1890,7 @@ private:
     bool m_Pending = false;
     bool m_Started = false;
     bool m_HasPopup = false;
+    ULONG m_ForeignCalls = 0;
     bool m_WindowHold = false;
     bool m_Written = false;
     bool m_EmptyLoad = false;
@@ -1864,6 +1909,8 @@ private:
     std::string m_AddressUrl;
     std::string m_PendingAddress;
     IMoniker *m_PendingNavigate = nullptr;
+    bool m_Tentative = false;
+    DocumentInfo m_KeptInfo;
     bool m_PendingPost = false;
     std::string m_PendingBody;
     std::string m_PendingContentType;

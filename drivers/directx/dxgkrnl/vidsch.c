@@ -43,7 +43,10 @@
 #include "vidsch.h"
 
 #include "vidsch_policy_core.h"
+#include "reset_watch.h"
+#include "reset_patch.h"
 #include "present.h"
+#include "present_dispatch.h"
 #include "debug.h"
 
 #define NDEBUG
@@ -55,7 +58,7 @@
  * Internal helpers
  * ====================================================================== */
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 /* A GPU page fault and a rejected virtual submission are both terminal for
  * the device: none of its later packets may run or complete successfully. */
 static BOOLEAN
@@ -211,6 +214,8 @@ VidSchpReleaseSubmissionOrder(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     KeReleaseMutex(&Adapter->SubmissionOrderMutex, FALSE);
+    if (InterlockedExchange(&Adapter->RetryAfterSubmission, 0))
+        DxgkQueueEngineKick(Adapter);
 }
 
 static VOID VidSchpAssertOutstandingWorkersInvariantLocked(_In_ PVIDSCH_ENGINE Engine)
@@ -307,7 +312,7 @@ VidSchpScheduler(_In_opt_ PDXGKRNL_ADAPTER Adapter)
 static VOID VidSchpDereferencePacket(_In_ PVIDSCH_DMA_PACKET Packet);
 static ULONG VidSchpDrainRetirements(_In_ PDXGKRNL_ADAPTER Adapter);
 static VOID VidSchpFinalizeDequeuedPacket(_Inout_ PVIDSCH_DMA_PACKET Packet, _In_ NTSTATUS CompletionStatus);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static VOID VidSchpQueueFaultCleanup(_Inout_ PVIDSCH_DMA_PACKET Packet, _In_ NTSTATUS CompletionStatus);
 #endif
 
@@ -317,7 +322,7 @@ VidSchpPacketFromCookie(_In_ ULONGLONG Cookie)
     return (PVIDSCH_DMA_PACKET)(ULONG_PTR)Cookie;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static PVIDSCH_DMA_PACKET
 VidSchpFirstActivePacketLocked(
     _In_ PVIDSCH_ENGINE Engine)
@@ -421,6 +426,8 @@ VidSchpFailTrackedReservation(
 }
 #endif
 
+static VOID NTAPI VidSchpRebindFence(ULONGLONG Cookie, ULONG Previous, ULONG Fence, BOOLEAN Dispatched);
+
 /* Admits a fully built packet into the dxgmms2 queue.  On success dxgmms2
  * owns the ordering and the packet reference this transfers to it. */
 static NTSTATUS
@@ -431,25 +438,29 @@ VidSchpAdmitPacket(
     _Out_ PULONG OutFenceId)
 {
     PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched = VidSchpScheduler(Adapter);
-    DXGMMS2_SCHEDULER_ADMIT_INFO_V1 Info;
+    DXGMMS2_SCHED_ADMIT Admission = {0};
+    PDXGMMS2_SCHEDULER_ADMIT_INFO_V1 Info = &Admission.Info;
 
     *OutFenceId = 0;
     if (Sched == NULL)
         return STATUS_DEVICE_NOT_READY;
-    RtlZeroMemory(&Info, sizeof(Info));
-    Info.Size = DXGMMS2_SCHEDULER_ADMIT_INFO_V1_SIZE;
-    Info.Version = DXGMMS2_SCHEDULER_VERSION_1;
-    Info.NodeOrdinal = Packet->NodeOrdinal;
+    Admission.Rebind = VidSchpRebindFence;
+    Admission.DeviceCookie = (ULONG_PTR)Packet->Device;
+    Info->Size = sizeof(Admission);
+    if (Packet->ContextOrderOperation)
+        Flags |= DXGMMS2_SCHEDULER_ADMIT_HOLD;
+    Info->Version = DXGMMS2_SCHEDULER_VERSION_1;
+    Info->NodeOrdinal = Packet->NodeOrdinal;
     /*
      * dxgmms2 exposes a flattened scheduler-slot field here. Public WDDM
      * EngineOrdinal was validated separately and remains zero.
      */
-    Info.EngineOrdinal = Packet->OwnerEngine->SchedulerOrdinal;
-    Info.Flags = Flags;
+    Info->EngineOrdinal = Packet->OwnerEngine->SchedulerOrdinal;
+    Info->Flags = Flags;
     if (Packet->UnboundFence)
-        Info.Flags |= DXGMMS2_SCHEDULER_ADMIT_VIRTUAL | DXGMMS2_SCHEDULER_ADMIT_UNBOUND_FENCE;
+        Info->Flags |= DXGMMS2_SCHEDULER_ADMIT_VIRTUAL | DXGMMS2_SCHEDULER_ADMIT_UNBOUND_FENCE;
     else if (Packet->VirtualAddressing && Packet->Context != NULL)
-        Info.Flags |= DXGMMS2_SCHEDULER_ADMIT_VIRTUAL;
+        Info->Flags |= DXGMMS2_SCHEDULER_ADMIT_VIRTUAL;
     /* Snapshot the context at the common admission boundary. Physical
      * escapes and GPU-VA submissions must not silently become priority zero
      * just because their caller did not fill the packet's default priority. */
@@ -457,28 +468,44 @@ VidSchpAdmitPacket(
     {
         Packet->Priority = DxgkContextSchedulingPriority((PDXGKRNL_CONTEXT)Packet->Context);
         if (((PDXGKRNL_CONTEXT)Packet->Context)->UserModeCreateFlags.DisableGpuTimeout)
-            Info.Flags |= DXGMMS2_SCHEDULER_ADMIT_NO_TIMEOUT;
+            Info->Flags |= DXGMMS2_SCHEDULER_ADMIT_NO_TIMEOUT;
     }
-    Info.Priority = Packet->Priority;
-    Info.PacketCookie = (ULONGLONG)(ULONG_PTR)Packet;
-    Info.OwnerCookie = (ULONGLONG)(ULONG_PTR)
+    Info->Priority = Packet->Priority;
+    Info->PacketCookie = (ULONGLONG)(ULONG_PTR)Packet;
+    Info->OwnerCookie = (ULONGLONG)(ULONG_PTR)
         VidSchPolicyOwnerCookie(Packet->Context, (Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) != 0 ? NULL : Packet->Device);
-    if (Packet->SubmissionFenceId != 0)
+    if (Packet->UnboundFence && Packet->Tracked)
     {
-        Info.Flags |= DXGMMS2_SCHEDULER_ADMIT_PREFENCED;
-        Info.SubmissionFenceId = Packet->SubmissionFenceId;
+        NTSTATUS Status;
+
+        ASSERT(Packet->TrackerReservation != NULL);
+        ASSERT(ReadAcquire(&Packet->FencePending));
+        Status = VidSchpReserveTrackedFence(Adapter, Packet, &Info->SubmissionFenceId);
+        if (!NT_SUCCESS(Status))
+            return Status;
     }
-    Packet->SchedulerCookie = Info.PacketCookie;
+    else
+        Info->SubmissionFenceId = Packet->SubmissionFenceId;
+    if (Info->SubmissionFenceId)
+        Info->Flags |= DXGMMS2_SCHEDULER_ADMIT_PREFENCED;
+    Packet->SchedulerCookie = Info->PacketCookie;
     {
         NTSTATUS Status;
         DPT_SCOPE Trace = DptBegin(&g_DxgPresentTrace, DPT_QUEUE);
         Packet->PresentationQueueTrace = Trace;
         Packet->AdmitTime100ns = DxgkDiagNow100ns();
         Packet->AdmitSequence = DxgkDiagSequence();
-        Status = Sched->AdmitPacket(Sched->SchedulerHandle, &Info, OutFenceId);
+        Status = Sched->AdmitPacket(Sched->SchedulerHandle, Info, OutFenceId);
         /* After successful publication, Packet may already have retired. */
         if (!NT_SUCCESS(Status))
         {
+            if (Packet->UnboundFence && Packet->Tracked)
+            {
+                ASSERT(Packet->FenceIdentityReserved);
+                DxgkReleaseSubmittedFenceIdentity(Adapter, Packet->NodeOrdinal, Info->SubmissionFenceId, Packet->FenceIdentityEpoch);
+                Packet->FenceIdentityReserved = FALSE;
+                DxgkReturnSubmissionFenceId(Adapter, Info->SubmissionFenceId);
+            }
             DptEnd(&g_DxgPresentTrace, Trace, FALSE, 0);
             Packet->PresentationQueueTrace.Epoch = 0;
         }
@@ -687,7 +714,7 @@ VidSchDumpEngineDiagnostics(
                         Record->Virtual, Record->Ordered,
                         VidSchpAgeUs(Now, Record->AdmitTime100ns),
                         VidSchpAgeUs(Now, Record->DispatchTime100ns),
-                        Record->CompleteTime100ns != 0 ? "-" : "never ",
+                        Record->CompleteTime100ns != 0 ? "-" : Record->Preempted ? "preempted " : "never ",
                         Record->CompleteTime100ns != 0 ? VidSchpAgeUs(Now, Record->CompleteTime100ns) : 0,
                         VidSchpAgeUs(Record->DispatchTime100ns, Record->AdmitTime100ns));
         }
@@ -733,7 +760,7 @@ VidSchDumpEngineDiagnostics(
     }
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static BOOLEAN
 VidSchpPacketAbortedByReset(
     _In_ PVIDSCH_DMA_PACKET Packet)
@@ -755,6 +782,151 @@ VidSchpPacketAbortedByReset(
     return VidSchPolicyFenceAbortedByReset(Packet->SubmissionFenceId, CompletedFence, TerminalFence);
 }
 #endif
+
+static PDXGKRNL_NODE_STATISTICS VidSchpPacketOwnerNodeStatistics(_In_ PDXGKRNL_ADAPTER Adapter, _In_opt_ PVIDSCH_DMA_PACKET Packet, _In_ ULONG NodeOrdinal);
+
+static VOID
+VidSchpTrackWithdrawalLocked(_In_ PVIDSCH_ENGINE Engine, _Inout_ PVIDSCH_DMA_PACKET Packet)
+{
+    PDXGKRNL_ADAPTER Adapter = Engine->Adapter;
+    ULONG Node = Packet->NodeOrdinal;
+    ULONG Index;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(!(Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING));
+    ASSERT(Packet->SubmissionFenceId);
+    KeAcquireSpinLockAtDpcLevel(&Adapter->NodeStatisticsLock[Node]);
+    ASSERT(!Packet->ExecutionPaused);
+    if (Packet->ExecutionChargeStart)
+    {
+        LARGE_INTEGER Now = KeQueryPerformanceCounter(NULL);
+
+        DxgkNodeStatsCorePause(&Adapter->NodeStatistics[Node], Now.QuadPart);
+        DxgkNodeStatsCorePause(VidSchpPacketOwnerNodeStatistics(Adapter, Packet, Node), Now.QuadPart);
+        Packet->ExecutionPaused = TRUE;
+    }
+    KeReleaseSpinLockFromDpcLevel(&Adapter->NodeStatisticsLock[Node]);
+    KeAcquireSpinLockAtDpcLevel(&Adapter->SubmitDmaLock);
+    if (!Packet->WithdrawnFence)
+    {
+        Packet->WithdrawnFence = Packet->SubmissionFenceId;
+        PushEntryList(&Adapter->WithdrawnDma, &Packet->WithdrawnEntry);
+    }
+    ASSERT(VidSchpFenceReached(Packet->SubmissionFenceId, Packet->WithdrawnFence));
+    if (!Adapter->NodeWithdrawnThrough[Node] || (LONG)(Packet->SubmissionFenceId - Adapter->NodeWithdrawnThrough[Node]) > 0)
+        WriteRelease((volatile LONG *)&Adapter->NodeWithdrawnThrough[Node], (LONG)Packet->SubmissionFenceId);
+    KeReleaseSpinLockFromDpcLevel(&Adapter->SubmitDmaLock);
+    for (Index = 0; Index < VIDSCH_DISPATCH_RING_SIZE; ++Index)
+    {
+        PVIDSCH_DISPATCH_RECORD Record = &Engine->DispatchRing[Index];
+
+        if (Record->Fence == Packet->SubmissionFenceId && !Record->CompleteTime100ns)
+            Record->Preempted = TRUE;
+    }
+}
+
+static VOID
+VidSchpSetReplayFenceLocked(PVIDSCH_ENGINE Engine, PVIDSCH_DMA_PACKET Packet, ULONG Fence)
+{
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Packet->OwnerEngine == Engine);
+    if (Packet->WithdrawnFence && Packet->SubmissionFenceId != Fence)
+    {
+        ASSERT(!KeTestSpinLock(&Engine->QueueLock));
+        ASSERT(Packet->NodeOrdinal < DXGK_MAX_TRACKED_NODES);
+        ASSERT((LONG)(Fence - Packet->SubmissionFenceId) > 0);
+        (VOID)InterlockedCompareExchange((volatile LONG *)&Engine->Adapter->NodeResetSubmittedFenceId[Packet->NodeOrdinal], (LONG)Fence, (LONG)Packet->SubmissionFenceId);
+    }
+    Packet->SubmissionFenceId = Fence;
+}
+
+static VOID NTAPI
+VidSchpRebindFence(ULONGLONG Cookie, ULONG Previous, ULONG Fence, BOOLEAN Dispatched)
+{
+    PVIDSCH_DMA_PACKET Packet = VidSchpPacketFromCookie(Cookie);
+    PVIDSCH_ENGINE Engine = Packet->OwnerEngine;
+    PDXGKRNL_ADAPTER Adapter = Engine->Adapter;
+    PDXGKRNL_SUBMIT_DMA_BUFFER Tracker = Packet->TrackerReservation;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(!KeTestSpinLock(&Engine->QueueLock));
+    ASSERT(!(Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING));
+    ASSERT(Packet->SchedulerCookie == Cookie);
+    ASSERT(Previous != 0);
+    ASSERT(Fence != 0);
+    ASSERT((LONG)(Fence - Previous) > 0);
+    if (Packet->UnboundFence && !Dispatched && !Packet->TrackerOwnsDmaBuffer)
+        return;
+    ASSERT(Packet->SubmissionFenceId == Previous || ReadAcquire(&Packet->FencePending));
+    if (Dispatched)
+        VidSchpTrackWithdrawalLocked(Engine, Packet);
+    KeAcquireSpinLockAtDpcLevel(&Adapter->SubmitDmaLock);
+    VidSchpSetReplayFenceLocked(Engine, Packet, Fence);
+    if (Tracker)
+    {
+        ASSERT(Tracker->SubmissionFenceId == Previous || ReadAcquire(&Packet->FencePending));
+        ASSERT(Tracker->NodeOrdinal == Packet->NodeOrdinal);
+        Tracker->SubmissionFenceId = Fence;
+        DxgkpStampTrackedDmaReferencesLocked(Adapter, Tracker);
+    }
+    KeReleaseSpinLockFromDpcLevel(&Adapter->SubmitDmaLock);
+}
+
+static VOID
+VidSchpRefreshRedirectionFence(PVIDSCH_DMA_PACKET Packet)
+{
+    PDXGKRNL_SUBMIT_DMA_BUFFER Tracker = Packet->TrackerReservation;
+    ULONG Node = Packet->NodeOrdinal;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Packet->SchedulerClaimToken);
+    ASSERT(Tracker != NULL);
+    ASSERT(Tracker->SubmissionFenceId == Packet->SubmissionFenceId);
+    ASSERT(Node < DXGK_MAX_TRACKED_NODES);
+    for (Index = 0; Index < Tracker->AllocationReferenceCount; ++Index)
+    {
+        PDXGKVMM_ALLOCATION Allocation = Tracker->AllocationReferenceList[Index];
+        ULONG Published;
+
+        if (!Allocation || (Tracker->AllocationWriteList && !Tracker->AllocationWriteList[Index]))
+            continue;
+        (VOID)KeWaitForSingleObject(&Allocation->ResidencyLock, Executive, KernelMode, FALSE, NULL);
+        Published = Allocation->RedirectionSubmittedFenceId[Node];
+        if (Published && VidSchpFenceReached(Published, Packet->WithdrawnFence) &&
+            (LONG)(Packet->SubmissionFenceId - Published) > 0)
+            Allocation->RedirectionSubmittedFenceId[Node] = Packet->SubmissionFenceId;
+        KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
+    }
+}
+
+static VOID
+VidSchpReleaseWithdrawal(_In_ PDXGKRNL_ADAPTER Adapter, _Inout_ PVIDSCH_DMA_PACKET Packet)
+{
+    PSINGLE_LIST_ENTRY Head;
+    ULONG Node = Packet->NodeOrdinal;
+    ULONG Terminal;
+    KIRQL OldIrql;
+
+    if (!Packet->WithdrawnFence && !ReadAcquire((volatile LONG *)&Adapter->NodeWithdrawnThrough[Node]))
+        return;
+    KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
+    Terminal = (ULONG)ReadAcquire((volatile LONG *)&Adapter->NodeLastTerminalFenceId[Node]);
+    if (Terminal && Adapter->NodeWithdrawnThrough[Node] && VidSchpFenceReached(Terminal, Adapter->NodeWithdrawnThrough[Node]))
+        WriteRelease((volatile LONG *)&Adapter->NodeWithdrawnThrough[Node], 0);
+    if (Packet->WithdrawnFence)
+    {
+        Head = &Adapter->WithdrawnDma;
+        while (Head->Next && Head->Next != &Packet->WithdrawnEntry)
+            Head = Head->Next;
+        ASSERT(Head->Next == &Packet->WithdrawnEntry);
+        if (Head->Next)
+            PopEntryList(Head);
+        Packet->WithdrawnFence = 0;
+    }
+    KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
+}
 
 /* Drains retirement records and finalizes each packet exactly once.  Returns
  * how many packets reached a terminal state. */
@@ -778,17 +950,22 @@ VidSchpDrainRetirementRecords(_In_ PDXGKRNL_ADAPTER Adapter)
         for (Index = 0; Index < Count; ++Index)
         {
             PVIDSCH_DMA_PACKET Packet = VidSchpPacketFromCookie(Records[Index].PacketCookie);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
             NTSTATUS FaultStatus;
             BOOLEAN Faulted;
 #endif
 
             if (Packet == NULL)
                 continue;
-            if (Packet->UnboundFence || Packet->VirtualAddressing)
-                Packet->SubmissionFenceId = Records[Index].SubmissionFenceId;
-            if ((Records[Index].Flags & DXGMMS2_SCHEDULER_RETIRE_FENCE_RELEASED) != 0)
-                Packet->FenceIdentityReserved = FALSE;
+            if (Packet->UnboundFence && Packet->Tracked)
+                VidSchpRetirePresentFence(Adapter, Packet, &Records[Index]);
+            else
+            {
+                if (Packet->UnboundFence || Packet->VirtualAddressing || (Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) != 0)
+                    Packet->SubmissionFenceId = Records[Index].SubmissionFenceId;
+                if ((Records[Index].Flags & DXGMMS2_SCHEDULER_RETIRE_FENCE_RELEASED) != 0)
+                    Packet->FenceIdentityReserved = FALSE;
+            }
             if (Packet->PresentationRetireTrace.Epoch && Packet->Device != NULL &&
                 Packet->Device->ProcessRecord != NULL)
                 DxgPresentTracePacket(HandleToUlong(PsGetProcessId(Packet->Device->ProcessRecord->Process)),
@@ -806,9 +983,12 @@ VidSchpDrainRetirementRecords(_In_ PDXGKRNL_ADAPTER Adapter)
                    Records[Index].Reason == Dxgmms2RetireCompleted, 0);
             Packet->PresentationRetireTrace.Epoch = 0;
             VidSchAccountNodeRetire(Packet);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
             Faulted =
                 VidSchpUnpublishTerminalPacket(Packet, &FaultStatus);
+            if (Packet->WithdrawnFence && Records[Index].Reason != Dxgmms2RetireCompleted)
+                VidSchpFailTrackedReservation(Packet);
+            VidSchpReleaseWithdrawal(Adapter, Packet);
             if (!Faulted &&
                 Records[Index].Reason == Dxgmms2RetireCompleted &&
                 VidSchpPacketMustFail(Packet))
@@ -833,6 +1013,12 @@ VidSchpDrainRetirementRecords(_In_ PDXGKRNL_ADAPTER Adapter)
             {
                 VidSchpFailTrackedReservation(Packet);
                 VidSchpQueueFaultCleanup(Packet, FaultStatus);
+                continue;
+            }
+            if (Packet->UnboundFence && Packet->Tracked && Records[Index].Reason != Dxgmms2RetireCompleted &&
+                KeGetCurrentIrql() != PASSIVE_LEVEL)
+            {
+                VidSchpQueueFaultCleanup(Packet, Records[Index].TerminalStatus);
                 continue;
             }
 #endif
@@ -1109,6 +1295,9 @@ VidSchpEndAddressSpaceDispatch(
     ASSERT(Dispatching >= 0);
 }
 
+static BOOLEAN VidSchpEngineHeldForReset(_In_ PVIDSCH_ENGINE Engine);
+#include "vidsch_preemption.h"
+
 BOOLEAN VidSchIsContextOrderPacketDispatchable(_In_ PVIDSCH_DMA_PACKET Packet)
 {
     PVIDSCH_ENGINE Engine;
@@ -1127,7 +1316,7 @@ BOOLEAN VidSchIsContextOrderPacketDispatchable(_In_ PVIDSCH_DMA_PACKET Packet)
     Sched = VidSchpScheduler(Engine->Adapter);
     if (Sched == NULL)
         return FALSE;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* A root association may change only while this context is idle. Leave
      * the packet unclaimed until completion kicks its stream again. Other
      * contexts on the engine do not prevent this context's root update. */
@@ -1161,11 +1350,12 @@ BOOLEAN VidSchIsContextOrderPacketDispatchable(_In_ PVIDSCH_DMA_PACKET Packet)
 #endif
     if (VidSchpAddressSpaceHeld(Packet, VidSchpAddressSpaceOf(Packet)))
         return FALSE;
-    if (Packet->UnboundFence &&
+    if ((Packet->UnboundFence || Packet->ContextOrderOperation) &&
         !NT_SUCCESS(Sched->MarkPacketReady(Sched->SchedulerHandle,
                                            Engine->SchedulerOrdinal,
                                            (ULONGLONG)(ULONG_PTR)Packet)))
         return FALSE;
+    VidSchpCheckPriority(Engine);
     KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
     /*
      * Engine state alone does not say whose turn it is.  Ask dxgmms2 which
@@ -1274,15 +1464,15 @@ VOID VidSchDispatchClaimedContextOrderPacket(_Inout_ PVIDSCH_DMA_PACKET Packet)
     VidSchpEndAddressSpaceDispatch(AddressSpace);
 }
 
-static BOOLEAN VidSchpSubmitVirtualPacket(_In_ PVIDSCH_ENGINE Engine, _Inout_ PVIDSCH_DMA_PACKET Packet);
+static BOOLEAN VidSchpSubmitVirtualPacket(_In_ PVIDSCH_ENGINE Engine, _Inout_ PVIDSCH_DMA_PACKET Packet, _In_ ULONG Fence);
 static VOID VidSchpReturnClaim(_In_ PVIDSCH_ENGINE Engine, _In_ PVIDSCH_DMA_PACKET Packet, _In_ ULONGLONG ClaimToken);
 static BOOLEAN VidSchpAcquireKmdCallPastMonitorPower(_In_ PDXGKRNL_ADAPTER Adapter);
 static VOID NTAPI VidSchpDestroyPacketWorker(_In_ PVOID Parameter);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static VOID NTAPI VidSchpFaultCleanupWorker(_In_ PVOID Parameter);
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 /*
  * Print the submit-time copy of the faulted batch head and decode its
  * STATE_BASE_ADDRESS (Gen8+ layout: DW1-2 general, DW4-5 surface, DW6-7
@@ -1458,6 +1648,8 @@ VidSchpDestroyPacket(
         DxgkReleaseSubmittedFenceIdentity(Packet->OwnerEngine->Adapter, Packet->NodeOrdinal, Packet->SubmissionFenceId, Packet->FenceIdentityEpoch);
     if (Packet->TrackerReservation != NULL && !Packet->TrackerOwnsDmaBuffer)
         DxgkCancelTrackedDmaBuffer(Packet->TrackerReservation);
+    if (Packet->PresentDispatch)
+        DxgkpReleasePresentDispatch(Packet->PresentDispatch);
     if (Packet->DmaBuffer != NULL && !Packet->TrackerOwnsDmaBuffer)
         DxgkFreeDmaBuffer(Packet->DmaBuffer);
     /* The miniport is done with the mapping that contains the command start;
@@ -1519,7 +1711,8 @@ VidSchpDereferencePacket(
     if (InterlockedDecrement(&Packet->ReferenceCount) != 0)
         return;
 
-    if (!VidSchPolicyPacketCleanupMustDefer(KeGetCurrentIrql()))
+    if (!VidSchPolicyPacketCleanupMustDefer(KeGetCurrentIrql()) &&
+        (!Packet->PresentDispatch || KeGetCurrentIrql() == PASSIVE_LEVEL))
     {
         VidSchpDestroyPacket(Packet);
         return;
@@ -1604,6 +1797,18 @@ VidSchpAccountingTarget(
     return Adapter;
 }
 
+static VOID
+VidSchpResumeChargeLocked(_In_ PDXGKRNL_ADAPTER Adapter, _Inout_ PVIDSCH_DMA_PACKET Packet, _In_ ULONG Node, _In_ LONG64 Now)
+{
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    if (Packet->ExecutionPaused)
+    {
+        DxgkNodeStatsCoreResume(&Adapter->NodeStatistics[Node], Now);
+        DxgkNodeStatsCoreResume(VidSchpPacketOwnerNodeStatistics(Adapter, Packet, Node), Now);
+        Packet->ExecutionPaused = FALSE;
+    }
+}
+
 VOID
 VidSchAccountNodeDispatch(
     _Inout_ PVIDSCH_DMA_PACKET Packet)
@@ -1624,6 +1829,7 @@ VidSchAccountNodeDispatch(
     if (InterlockedCompareExchange64(&Packet->ExecutionChargeStart,
                                      Now.QuadPart, 0) != 0)
     {
+        VidSchpResumeChargeLocked(Adapter, Packet, NodeOrdinal, Now.QuadPart);
         KeReleaseSpinLock(&Adapter->NodeStatisticsLock[NodeOrdinal], OldIrql);
         return;
     }
@@ -1676,6 +1882,7 @@ VidSchAccountNodeRetire(
     }
 
     Now = KeQueryPerformanceCounter(NULL);
+    VidSchpResumeChargeLocked(Adapter, Packet, NodeOrdinal, Now.QuadPart);
     PacketType = VidSchpPacketType(Packet);
     ProcessRecord = (Packet->Device != NULL) ? Packet->Device->ProcessRecord : NULL;
     if (ProcessRecord != NULL)
@@ -1821,6 +2028,7 @@ static VOID VidSchpFinalizeDequeuedPacket(_Inout_ PVIDSCH_DMA_PACKET Packet, _In
 {
     VidSchAccountNodeRetire(Packet);
     Packet->SchedulerCookie = 0;
+    VidSchpCancelWaitingPresent(Packet);
     VidSchpCompleteWrittenPrimaries(Packet, CompletionStatus);
     DxgkDeviceWorkCompleteWithStatus(Packet->DeviceWork, CompletionStatus);
     if (Packet->ContextOrderOperation != NULL)
@@ -1828,7 +2036,7 @@ static VOID VidSchpFinalizeDequeuedPacket(_Inout_ PVIDSCH_DMA_PACKET Packet, _In
     VidSchpDereferencePacket(Packet);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static VOID
 VidSchpQueueFaultCleanup(
     _Inout_ PVIDSCH_DMA_PACKET Packet,
@@ -2086,7 +2294,7 @@ VidSchpFaultCleanupWorker(
 }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 /*
  * Mark only the exact packet currently published to this engine. QueueLock
  * closes the race with retirement: either retirement unpublishes first and
@@ -2545,14 +2753,16 @@ VidSchpProcessCompletion(
     KIRQL OldIrql;
     BOOLEAN PreemptionInterrupt;
     BOOLEAN PreemptionCompleted = FALSE;
+    BOOLEAN ReplayFailed = FALSE;
     ULONG CompletedPreemptionFence = 0;
 
     if (Engine == NULL)
         return;
     Sched = VidSchpScheduler(Engine->Adapter);
 
-    Completed = Engine->LastCompletedFence;
+    KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
     PreemptionInterrupt = (InterlockedExchange(&Engine->PreemptionInterruptPending, 0) != 0);
+    Completed = ReadAcquire(&Engine->LastCompletedFence);
 
     /*
      * dxgmms2 owns the queue: hand it the hardware watermark and let it decide
@@ -2561,7 +2771,6 @@ VidSchpProcessCompletion(
      */
     if (PreemptionInterrupt)
     {
-        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
         CompletedPreemptionFence = (ULONG)InterlockedExchange(&Engine->PendingPreemptionFenceId, 0);
         InterlockedExchange(&Engine->PreemptionDdiState, 0);
         if (CompletedPreemptionFence != 0 && VidSchpEngineState(Engine->Adapter, Engine->SchedulerOrdinal) == VidSchEnginePreempting)
@@ -2571,31 +2780,38 @@ VidSchpProcessCompletion(
             if (Engine->Adapter != NULL &&
                 Engine->SchedulerOrdinal < RTL_NUMBER_OF(Engine->Adapter->NodeStatistics))
             {
-                PDXGKRNL_NODE_STATISTICS NodeStatistics =
-                    &Engine->Adapter->NodeStatistics[Engine->SchedulerOrdinal];
-                PDXGKRNL_NODE_STATISTICS OwnerStatistics;
+                PDXGKRNL_NODE_STATISTICS NodeStatistics = &Engine->Adapter->NodeStatistics[Engine->SchedulerOrdinal];
 
                 InterlockedIncrement64(&NodeStatistics->PreemptionsCompleted);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
-                PVIDSCH_DMA_PACKET ActivePacket =
-                    VidSchpFirstActivePacketLocked(Engine);
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
+                PLIST_ENTRY Entry;
+                BOOLEAN CountedOwner = FALSE;
 
-                OwnerStatistics = VidSchpPacketOwnerNodeStatistics(Engine->Adapter, ActivePacket, Engine->SchedulerOrdinal);
-                if (OwnerStatistics != NULL)
-                    InterlockedIncrement64(&OwnerStatistics->PreemptionsCompleted);
-                if (ActivePacket != NULL)
+                for (Entry = Engine->ActivePacketList.Flink; Entry != &Engine->ActivePacketList; Entry = Entry->Flink)
                 {
-                    D3DKMT_QUERYSTATISTICS_DMA_PACKET_TYPE PacketType = VidSchpPacketType(ActivePacket);
+                    PVIDSCH_DMA_PACKET Packet = CONTAINING_RECORD(Entry, VIDSCH_DMA_PACKET, ActiveEngineEntry);
+                    PDXGKRNL_NODE_STATISTICS Owner;
+                    D3DKMT_QUERYSTATISTICS_DMA_PACKET_TYPE Type;
 
-                    InterlockedIncrement64(&NodeStatistics->PacketsPreempted[PacketType]);
-                    if (OwnerStatistics != NULL)
-                        InterlockedIncrement64(&OwnerStatistics->PacketsPreempted[PacketType]);
+                    if (Completed && VidSchpFenceReached((ULONG)Completed, Packet->SubmissionFenceId))
+                        continue;
+                    Owner = VidSchpPacketOwnerNodeStatistics(Engine->Adapter, Packet, Engine->SchedulerOrdinal);
+                    Type = VidSchpPacketType(Packet);
+                    InterlockedIncrement64(&NodeStatistics->PacketsPreempted[Type]);
+                    if (Owner)
+                    {
+                        if (!CountedOwner)
+                            InterlockedIncrement64(&Owner->PreemptionsCompleted);
+                        InterlockedIncrement64(&Owner->PacketsPreempted[Type]);
+                        CountedOwner = TRUE;
+                    }
+                    if (Engine->PriorityRequest && !Engine->PreserveFences)
+                        VidSchpTrackWithdrawalLocked(Engine, Packet);
                 }
-#else
-                UNREFERENCED_PARAMETER(OwnerStatistics);
 #endif
             }
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+            Engine->PriorityRequest = 0;
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
             while (!IsListEmpty(&Engine->ActivePacketList))
             {
                 PLIST_ENTRY Entry =
@@ -2607,18 +2823,11 @@ VidSchpProcessCompletion(
             VidSchpTryTransitionEngine(Engine, VidSchEnginePreempting, VidSchEnginePreempted);
             PreemptionCompleted = TRUE;
         }
-        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
     }
 
     if (Sched != NULL)
         (VOID)Sched->NotifyCompletion(Sched->SchedulerHandle, Engine->SchedulerOrdinal, (ULONG)Completed);
 
-    /*
-     * Preemption interrupted every packet the miniport had accepted but not
-     * completed.  dxgmms2 keeps them queued in the same order with the same
-     * fence identity and clears only their dispatched mark, so the next kick
-     * resubmits exactly the same work.
-     */
     if (PreemptionCompleted && Sched != NULL)
     {
         ULONGLONG Cookies[DXGMMS2_SCHEDULER_MAX_RETIREMENTS];
@@ -2644,7 +2853,14 @@ VidSchpProcessCompletion(
                                                  &ResetCount);
         } while (NT_SUCCESS(ResetStatus) &&
                  ResetCount == RTL_NUMBER_OF(Cookies));
-        VidSchpTryTransitionEngine(Engine, VidSchEnginePreempted, VidSchEngineIdle);
+        if (NT_SUCCESS(ResetStatus))
+            VidSchpTryTransitionEngine(Engine, VidSchEnginePreempted, VidSchEngineIdle);
+        else
+        {
+            VidSchpTryTransitionEngine(Engine, VidSchEnginePreempted, VidSchEngineError);
+            ReplayFailed = TRUE;
+        }
+        KeSetEvent(&Engine->PreemptionCompletedEvent, IO_NO_INCREMENT, FALSE);
     }
     else if (!PreemptionCompleted && VidSchpEngineState(Engine->Adapter, Engine->SchedulerOrdinal) == VidSchEnginePreempting &&
              InterlockedCompareExchange(&Engine->PreemptionDdiState, 0, 0) == 0)
@@ -2653,10 +2869,15 @@ VidSchpProcessCompletion(
         VidSchpTryTransitionEngine(Engine, VidSchEnginePreempting, VidSchEngineRunning);
     }
 
+    KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+
+    if (ReplayFailed)
+        DxgkpRequestAdapterTimeoutRecovery(Engine->Adapter);
+
     /* Turn the retirement records into dxgkrnl terminal cleanup. */
     VidSchpDrainRetirements(Engine->Adapter);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /*
      * A miniport may publish an earlier successful watermark and then one
      * exact page fault before this DPC runs. Retire that success first, then
@@ -2671,9 +2892,6 @@ VidSchpProcessCompletion(
      * closes, in-flight accounting); nothing may wait for a later submission
      * to flush a completed packet. */
     DxgkRetireCompletedDmaBuffers(Engine->Adapter);
-
-    if (PreemptionCompleted)
-        KeSetEvent(&Engine->PreemptionCompletedEvent, IO_NO_INCREMENT, FALSE);
 
     /* Signal completion event so VidSchWaitForIdle can wake up. */
     KeSetEvent(&Engine->CompletionEvent, IO_NO_INCREMENT, FALSE);
@@ -2722,7 +2940,8 @@ VidSchpKmdRefusalTransient(
 static BOOLEAN
 VidSchpSubmitVirtualPacket(
     _In_ PVIDSCH_ENGINE Engine,
-    _Inout_ PVIDSCH_DMA_PACKET Packet)
+    _Inout_ PVIDSCH_DMA_PACKET Packet,
+    _In_ ULONG Fence)
 {
     PDXGKRNL_ADAPTER Adapter = Engine->Adapter;
     DXGKARG_SUBMITCOMMANDVIRTUAL SubmitArgs;
@@ -2740,7 +2959,7 @@ VidSchpSubmitVirtualPacket(
     KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
     if (Packet != NULL && Packet->SchedulerClaimToken != 0 && Packet->VirtualAddressing && (Packet->ContextOrderOperation == NULL || InterlockedCompareExchange(&Packet->ContextOrderState, 0, 0) == VIDSCH_CONTEXT_ORDER_DISPATCHING || (InterlockedCompareExchange(&Packet->ContextOrderState, 0, 0) == VIDSCH_CONTEXT_ORDER_SUBMITTED && InterlockedCompareExchange(&Packet->ContextOrderResubmissionPending, 0, 0) != 0)))
     {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         if (VidSchpPacketMustFail(Packet))
         {
             Status =
@@ -2758,7 +2977,7 @@ VidSchpSubmitVirtualPacket(
             SubmitArgs.pDmaBufferPrivateData = Packet->DriverPrivateData;
             SubmitArgs.DmaBufferPrivateDataSize = Packet->DriverPrivateDataSize;
             SubmitArgs.DmaBufferUmdPrivateDataSize = Packet->UmdPrivateDataSize;
-            SubmitArgs.SubmissionFenceId = Packet->SubmissionFenceId;
+            SubmitArgs.SubmissionFenceId = Fence;
             SubmitArgs.VidPnSourceId = Packet->VidPnSourceId;
             SubmitArgs.FlipInterval = Packet->FlipInterval;
             SubmitArgs.Flags.Value = Packet->SubmitFlags;
@@ -2812,10 +3031,27 @@ VidSchpSubmitVirtualPacket(
     {
         PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched = VidSchpScheduler(Adapter);
 
+        ASSERT(Fence != 0);
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        if (!Packet->TrackerOwnsDmaBuffer && Packet->TrackerReservation)
+        {
+            Reservation = Packet->TrackerReservation;
+            VidSchpTakeVirtualTrackerLocked(Engine, Packet, Fence);
+        }
+        ASSERT(Packet->SubmissionFenceId == Fence);
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+        if (Reservation && Reservation->UsesSharedSurface)
+            DxgkTakeTrackedSurface(Adapter, Reservation);
+        if (Packet->PresentDispatch)
+        {
+            ASSERT(Reservation);
+            DxgkpPublishPresentDispatch(Packet->PresentDispatch, Packet->NodeOrdinal, Fence,
+                                        !Reservation->UsesSharedSurface || Reservation->SharedSurfaceRundownHeld);
+        }
         if (Sched != NULL)
         {
             (VOID)Sched->PublishDispatch(Sched->SchedulerHandle, Engine->SchedulerOrdinal, Packet->SchedulerClaimToken);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
             VidSchpPublishActivePacket(Packet);
 #endif
         }
@@ -2842,7 +3078,7 @@ VidSchpSubmitVirtualPacket(
             DXGKRNL_ERR("VidSch: virtual submission rejected 0x%08lX context=%p va=0x%I64x bytes=%u fence=%u\n",
                         Status, SubmitArgs.hContext, SubmitArgs.DmaBufferVirtualAddress,
                         SubmitArgs.DmaBufferSize, SubmitArgs.SubmissionFenceId);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
             if (Status != STATUS_INVALID_PARAMETER)
                 KeBugCheckEx(0x119, 0x2, (ULONG_PTR)Status, (ULONG_PTR)&SubmitArgs, (ULONG_PTR)Engine);
 
@@ -2869,18 +3105,6 @@ VidSchpSubmitVirtualPacket(
 
     if (KmdCallAcquired)
     {
-        /* Tracked virtual Presents own the same allocation/scanout lifetime
-         * as physical packets. Publish the tracker before completion replay. */
-        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
-        if (!Packet->TrackerOwnsDmaBuffer && Packet->TrackerReservation != NULL)
-        {
-            Reservation = Packet->TrackerReservation;
-            Packet->TrackerOwnsDmaBuffer = TRUE;
-            Reservation->FenceIdentityOwned = TRUE;
-            Reservation->FenceIdentityEpoch = Packet->FenceIdentityEpoch;
-            Packet->FenceIdentityReserved = FALSE;
-        }
-        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
         if (Reservation != NULL)
             DxgkCommitTrackedDmaBuffer(Adapter, Reservation);
     }
@@ -2924,12 +3148,18 @@ VidSchpSubmitVirtualPacket(
                 KeSetEvent(&Engine->CompletionEvent, IO_NO_INCREMENT, FALSE);
             }
         }
+        VidSchpCheckPriority(Engine);
         /* A successful dispatch leaves the FIFO head in flight. Wake the
          * context owning the next undispatched packet so the engine can keep
          * a hardware queue instead of waiting for the head to retire. */
         (VOID)VidSchpKickEngine(Engine, NULL);
     }
 
+    if (KmdCallAcquired && Packet->PresentDispatch)
+    {
+        DxgkpReleasePresentDispatch(Packet->PresentDispatch);
+        Packet->PresentDispatch = NULL;
+    }
     if (Packet != NULL)
         VidSchpDereferencePacket(Packet);
     return TRUE;
@@ -2948,6 +3178,11 @@ VidSchpReturnClaim(
 
     if (Sched == NULL)
         return;
+    if (Packet->UnboundFence && Packet->Tracked)
+    {
+        ASSERT(!Packet->SchedulerClaimToken || Packet->SchedulerClaimToken == ClaimToken);
+        Packet->SchedulerClaimToken = 0;
+    }
     (VOID)Sched->CompleteDispatch(Sched->SchedulerHandle, Engine->SchedulerOrdinal, ClaimToken, STATUS_SUCCESS);
     if (Context == NULL || InterlockedCompareExchange(&Context->StreamStopping, 0, 0) == 0)
         return;
@@ -3015,6 +3250,7 @@ VidSchpKickEngine(
         NTSTATUS Status = STATUS_NOT_SUPPORTED;
         BOOLEAN KmdCallAcquired = FALSE;
         BOOLEAN PagingVirtual;
+        VIDSCH_REPLAY_PATCH *Patch;
         BOOLEAN KickNext = FALSE;
 
         /* dxgmms2 hands out the next runnable packet and, by issuing the
@@ -3045,8 +3281,6 @@ VidSchpKickEngine(
             return DispatchedAny;
         }
         Packet->SchedulerClaimToken = ClaimToken;
-        if (Packet->SubmissionFenceId == 0 || Packet->UnboundFence)
-            Packet->SubmissionFenceId = Claim.SubmissionFenceId;
 
         /*
          * A provider claim cannot name an ordinarily dispatched packet.
@@ -3056,6 +3290,8 @@ VidSchpKickEngine(
          * context stream must authorize a resubmission.
          */
         KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        if (!(Packet->UnboundFence && Packet->Tracked) && (!Packet->SubmissionFenceId || Packet->UnboundFence))
+            VidSchpSetReplayFenceLocked(Engine, Packet, Claim.SubmissionFenceId);
         if (Packet->Kicked)
         {
             Packet->Kicked = FALSE;
@@ -3086,7 +3322,7 @@ VidSchpKickEngine(
             VidSchpDereferencePacket(Packet);
             return DispatchedAny;
         }
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         if (VidSchpPacketMustFail(Packet))
         {
             NTSTATUS FaultStatus =
@@ -3132,6 +3368,16 @@ VidSchpKickEngine(
             continue;
         }
 #endif
+        if (Packet->WithdrawnFence && Packet->TrackerOwnsDmaBuffer && Packet->IsPresent)
+        {
+            if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+            {
+                VidSchpReturnClaim(Engine, Packet, ClaimToken);
+                DxgkQueueEngineKick(Adapter);
+                return DispatchedAny;
+            }
+            VidSchpRefreshRedirectionFence(Packet);
+        }
         if (Packet->VirtualAddressing)
         {
             /* Native dxgmms2 submits from its persistent scheduler worker.
@@ -3141,7 +3387,7 @@ VidSchpKickEngine(
             ASSERT(AuthorizedPacket == Packet);
             ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
             InterlockedIncrement(&Packet->ReferenceCount);
-            return VidSchpSubmitVirtualPacket(Engine, Packet) || DispatchedAny;
+            return VidSchpSubmitVirtualPacket(Engine, Packet, Claim.SubmissionFenceId) || DispatchedAny;
         }
 
         PagingVirtual = (Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) != 0 &&
@@ -3149,7 +3395,10 @@ VidSchpKickEngine(
                         Packet->DmaBuffer->GpuVirtualAddress != 0 &&
                         InterlockedCompareExchange(&Adapter->PagingVirtualReady, 0, 0) != 0 &&
                         DXGK_CB_FULL(Adapter, DxgkDdiSubmitCommandVirtual) != NULL;
-        if (PagingVirtual && KeGetCurrentIrql() >= DISPATCH_LEVEL)
+        if (Packet->WithdrawnFence)
+            ASSERT(Packet->SubmissionFenceId == Claim.SubmissionFenceId);
+        Patch = VidSchpPendingPatch(Packet);
+        if ((PagingVirtual && KeGetCurrentIrql() >= DISPATCH_LEVEL) || (Patch && KeGetCurrentIrql() != PASSIVE_LEVEL))
         {
             (VOID)Sched->CompleteDispatch(Sched->SchedulerHandle, Engine->SchedulerOrdinal, ClaimToken, STATUS_SUCCESS);
             DxgkQueueEngineKick(Adapter);
@@ -3171,6 +3420,24 @@ VidSchpKickEngine(
             }
             if (!KmdCallAcquired)
                 KmdCallAcquired = DxgkAcquireKmdCall(Adapter);
+        }
+        if (KmdCallAcquired && Patch)
+        {
+            Status = VidSchpRepatch(Adapter, Packet, Patch);
+            if (!NT_SUCCESS(Status))
+            {
+                DXGKRNL_ERR("VidSch: replay patch failed 0x%08lX fence=%lu\n", Status, Packet->SubmissionFenceId);
+                DxgkReleaseKmdCall(Adapter);
+                Packet->SchedulerClaimToken = 0;
+                (VOID)Sched->CompleteDispatch(Sched->SchedulerHandle, Engine->SchedulerOrdinal, ClaimToken, Status);
+                if (Packet->ContextOrderOperation)
+                    DxgkContextOrderCommitPacket(Packet, Status);
+                VidSchpDrainRetirements(Adapter);
+                VidSchpDereferencePacket(Packet);
+                KeSetEvent(&Engine->CompletionEvent, IO_NO_INCREMENT, FALSE);
+                DxgkQueueEngineKick(Adapter);
+                return TRUE;
+            }
         }
         if (KmdCallAcquired)
         {
@@ -3220,12 +3487,14 @@ VidSchpKickEngine(
         SubmitArgs.Flags.Value = Packet->SubmitFlags;
         if (Packet->IsPresent)
             SubmitArgs.Flags.Present = 1;
+        if (KmdCallAcquired && Packet->TrackerReservation != NULL && Packet->TrackerReservation->UsesSharedSurface)
+            DxgkTakeTrackedSurface(Adapter, Packet->TrackerReservation);
         KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
 
         if (KmdCallAcquired)
         {
             (VOID)Sched->PublishDispatch(Sched->SchedulerHandle, Engine->SchedulerOrdinal, ClaimToken);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
             VidSchpPublishActivePacket(Packet);
 #endif
             VidSchAccountNodeDispatch(Packet);
@@ -3384,6 +3653,14 @@ VidSchInitialize(
     KeInitializeEvent(&Ctx->EngineResetLock, SynchronizationEvent, TRUE);
     Ctx->LifecycleState = (LONG)VidSchSchedulerRunning;
     Ctx->CallbackState = 1;
+    Ctx->PreemptionDisabled = !VidSchpPriorityEnabled();
+    ExAcquireFastMutex(&Adapter->DriverCapsLock);
+    Ctx->PreemptionCaps = Adapter->DriverCaps.Caps.PreemptionCaps;
+    ExReleaseFastMutex(&Adapter->DriverCapsLock);
+    if (!Ctx->PreemptionDisabled && Adapter->SchedulingCaps.PreemptionAware && Adapter->SchedulingCaps.MultiEngineAware &&
+        Ctx->PreemptionCaps.GraphicsPreemptionGranularity != D3DKMDT_GRAPHICS_PREEMPTION_NONE &&
+        DXGK_CB_FULL(Adapter, DxgkDdiPreemptCommand))
+        Ctx->BeginPreemption = DxgkpMms2QueryPreemption(Adapter->Mms2Adapter);
 
     /* Allocate the per-engine array. */
     Ctx->Engines = ExAllocatePoolWithTag(
@@ -3415,7 +3692,7 @@ VidSchInitialize(
         Engine->NextFenceId = 1;
 
         KeInitializeSpinLock(&Engine->QueueLock);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         InitializeListHead(&Engine->ActivePacketList);
 #endif
         KeInitializeEvent(&Engine->CompletionEvent, SynchronizationEvent, FALSE);
@@ -3475,6 +3752,15 @@ VidSchPrepareForStop(
     {
         PVIDSCH_ENGINE Engine = &Ctx->Engines[i];
 
+        KIRQL OldIrql;
+
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        Engine->PriorityRequest = 0;
+        InterlockedExchange(&Engine->PendingPreemptionFenceId, 0);
+        InterlockedExchange(&Engine->PreemptionDdiState, 0);
+        InterlockedExchange(&Engine->PreemptionInterruptPending, 0);
+        KeSetEvent(&Engine->PreemptionCompletedEvent, IO_NO_INCREMENT, FALSE);
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
         KeCancelTimer(&Engine->TdrTimer);
         KeRemoveQueueDpc(&Engine->TdrDpc);
     }
@@ -3641,6 +3927,8 @@ VidSchpPrepareSubmit(
     if (CurrentState != VidSchEngineIdle &&
         CurrentState != VidSchEngineRunning &&
         CurrentState != VidSchEngineSubmitting &&
+        CurrentState != VidSchEnginePreempting &&
+        CurrentState != VidSchEnginePreempted &&
         CurrentState != VidSchEngineCompleting)
     {
         if (!Tracked)
@@ -3664,7 +3952,7 @@ VidSchpPrepareSubmit(
         &Packet->DestroyWorkItem,
         VidSchpDestroyPacketWorker,
         Packet);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     ExInitializeWorkItem(
         &Packet->CleanupWorkItem,
         VidSchpFaultCleanupWorker,
@@ -3798,6 +4086,29 @@ VidSchpValidateSubmitCommand(
     return Status;
 }
 
+/* The miniport validates a submission once, so a submission that is tried again keeps its validated data. */
+static VOID
+VidSchpReleaseValidatedPacket(
+    _In_ PVIDSCH_DMA_PACKET Packet,
+    _Inout_ PVOID *ValidatedPrivateData)
+{
+    ASSERT(*ValidatedPrivateData == NULL);
+    ASSERT(!Packet->HoldsContextReference);
+    *ValidatedPrivateData = Packet->OwnedDriverPrivateData;
+    Packet->OwnedDriverPrivateData = NULL;
+    Packet->DriverPrivateData = NULL;
+    Packet->DriverPrivateDataSize = 0;
+    VidSchpDereferencePacket(Packet);
+}
+
+VOID
+VidSchFreeValidatedPrivateData(
+    _In_opt_ PVOID ValidatedPrivateData)
+{
+    if (ValidatedPrivateData != NULL)
+        ExFreePoolWithTag(ValidatedPrivateData, TAG_VIDSCH);
+}
+
 /*
  * Queues a WDDM 2.0 GPU-virtual command. Context arrives with one transient
  * reference; ownership transfers to the packet only on STATUS_SUCCESS.
@@ -3813,7 +4124,8 @@ VidSchSubmitCommandVirtual(
     _In_ BOOLEAN NullRendering,
     _In_ BOOLEAN RedirectedPresent,
     _In_ ULONG NumPrimaries,
-    _In_reads_(NumPrimaries) CONST D3DKMT_HANDLE *WrittenPrimaries)
+    _In_reads_(NumPrimaries) CONST D3DKMT_HANDLE *WrittenPrimaries,
+    _Inout_ PVOID *ValidatedPrivateData)
 {
     PVIDSCH_CONTEXT Ctx;
     PVIDSCH_ENGINE Engine;
@@ -3827,6 +4139,7 @@ VidSchSubmitCommandVirtual(
     NTSTATUS Status;
 
     PAGED_CODE();
+    ASSERT(ValidatedPrivateData != NULL);
 
     if (Adapter == NULL || Context == NULL || DmaBufferGpuVa == 0 || DmaBufferSize == 0 || (DriverPrivateDataSize != 0 && DriverPrivateData == NULL))
         return STATUS_INVALID_PARAMETER;
@@ -3903,7 +4216,16 @@ VidSchSubmitCommandVirtual(
         }
     }
 
-    if (KmdPrivateDataSize != 0)
+    Packet->UmdPrivateDataSize = DriverPrivateDataSize;
+    if (*ValidatedPrivateData != NULL)
+    {
+        ASSERT(KmdPrivateDataSize != 0);
+        Packet->OwnedDriverPrivateData = *ValidatedPrivateData;
+        *ValidatedPrivateData = NULL;
+        Packet->DriverPrivateData = Packet->OwnedDriverPrivateData;
+        Packet->DriverPrivateDataSize = KmdPrivateDataSize;
+    }
+    else if (KmdPrivateDataSize != 0)
     {
         Packet->OwnedDriverPrivateData = ExAllocatePoolWithTag(NonPagedPool, KmdPrivateDataSize, TAG_VIDSCH);
         if (Packet->OwnedDriverPrivateData == NULL)
@@ -3917,14 +4239,13 @@ VidSchSubmitCommandVirtual(
             RtlCopyMemory(Packet->OwnedDriverPrivateData, DriverPrivateData, DriverPrivateDataSize);
         Packet->DriverPrivateData = Packet->OwnedDriverPrivateData;
         Packet->DriverPrivateDataSize = KmdPrivateDataSize;
-    }
-    Packet->UmdPrivateDataSize = DriverPrivateDataSize;
-    Status = VidSchpValidateSubmitCommand(Adapter, Context, DmaBufferGpuVa, DmaBufferSize, Packet);
-    if (!NT_SUCCESS(Status))
-    {
-        VidSchpDereferencePacket(Packet);
-        VidSchpReleaseCall(Adapter);
-        return Status;
+        Status = VidSchpValidateSubmitCommand(Adapter, Context, DmaBufferGpuVa, DmaBufferSize, Packet);
+        if (!NT_SUCCESS(Status))
+        {
+            VidSchpDereferencePacket(Packet);
+            VidSchpReleaseCall(Adapter);
+            return Status;
+        }
     }
 
     Packet->DmaBufferGpuVa = DmaBufferGpuVa;
@@ -3946,7 +4267,7 @@ VidSchSubmitCommandVirtual(
                                       DmaBufferGpuVa,
                                       &Pinned))
         {
-            VidSchpDereferencePacket(Packet);
+            VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
             VidSchpReleaseCall(Adapter);
             return STATUS_INVALID_PARAMETER;
         }
@@ -3976,7 +4297,7 @@ VidSchSubmitCommandVirtual(
     Status = DxgkDeviceWorkCreate(Context->Device, FALSE, &Packet->DeviceWork);
     if (!NT_SUCCESS(Status))
     {
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return Status;
     }
@@ -3987,7 +4308,7 @@ VidSchSubmitCommandVirtual(
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_BUSY;
     }
@@ -3996,7 +4317,7 @@ VidSchSubmitCommandVirtual(
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_NOT_READY;
     }
@@ -4007,7 +4328,7 @@ VidSchSubmitCommandVirtual(
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return Status;
     }
@@ -4017,7 +4338,7 @@ VidSchSubmitCommandVirtual(
         Sched->ReleaseSlot(Sched->SchedulerHandle, Engine->SchedulerOrdinal);
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return Status;
     }
@@ -4028,18 +4349,18 @@ VidSchSubmitCommandVirtual(
         Sched->ReleaseSlot(Sched->SchedulerHandle, Engine->SchedulerOrdinal);
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return STATUS_DELETE_PENDING;
     }
-    Status = DxgkContextOrderAdmitPacket(Context, Packet);
+    Status = DxgkContextOrderAdmitPacket(Context, Packet, DxgkContextOrderRoomWork);
     if (!NT_SUCCESS(Status))
     {
         ExReleaseRundownProtection(&Context->StreamAdmissionRundown);
         Sched->ReleaseSlot(Sched->SchedulerHandle, Engine->SchedulerOrdinal);
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         VidSchpReleaseCall(Adapter);
         return Status;
     }
@@ -4058,7 +4379,7 @@ VidSchSubmitCommandVirtual(
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkContextOrderAbortPacket(Packet, STATUS_DEVICE_BUSY);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         ExReleaseRundownProtection(&Context->StreamAdmissionRundown);
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_BUSY;
@@ -4080,7 +4401,7 @@ VidSchSubmitCommandVirtual(
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkContextOrderAbortPacket(Packet, Status);
-        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseValidatedPacket(Packet, ValidatedPrivateData);
         if (KickContext != NULL)
             DxgkDereferenceContext(KickContext);
         ExReleaseRundownProtection(&Context->StreamAdmissionRundown);
@@ -4097,6 +4418,87 @@ VidSchSubmitCommandVirtual(
     }
     VidSchpReleaseCall(Adapter);
     return STATUS_SUCCESS;
+}
+
+/* Lets the driver put physical addresses, and the fence the packet has now, into its commands. The caller holds a
+ * miniport call. */
+static NTSTATUS
+VidSchpPatchDmaBuffer(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PVIDSCH_DMA_PACKET Packet,
+    _In_ PDXGKRNL_DMA_BUFFER DmaBuffer,
+    _In_reads_opt_(AllocationListCount) CONST DXGK_ALLOCATIONLIST *AllocationList,
+    _In_ ULONG AllocationListCount,
+    _In_reads_opt_(PatchLocationListCount) CONST D3DDDI_PATCHLOCATIONLIST *PatchLocationList,
+    _In_ ULONG PatchLocationListCount)
+{
+    DXGKARG_PATCH PatchArgs;
+    NTSTATUS Status;
+    DPT_SCOPE Trace;
+
+    PAGED_CODE();
+    ASSERT(Packet->SubmissionFenceId != 0);
+    ASSERT(!Packet->Kicked);
+    RtlZeroMemory(&PatchArgs, sizeof(PatchArgs));
+    if (Adapter->SchedulingCaps.MultiEngineAware)
+        PatchArgs.hContext = Packet->MiniportContextHandle;
+    else
+        PatchArgs.hDevice = Packet->MiniportDeviceHandle;
+    PatchArgs.DmaBufferSegmentId = DmaBuffer->SegmentId;
+    PatchArgs.DmaBufferPhysicalAddress = DmaBuffer->SegmentAddress;
+    PatchArgs.pDmaBuffer = DmaBuffer->VirtualAddress;
+    PatchArgs.DmaBufferSize = DmaBuffer->Capacity;
+    PatchArgs.DmaBufferSubmissionStartOffset = DmaBuffer->SubmissionStartOffset;
+    PatchArgs.DmaBufferSubmissionEndOffset = DmaBuffer->SubmissionEndOffset;
+    PatchArgs.pDmaBufferPrivateData = Packet->DriverPrivateData;
+    PatchArgs.DmaBufferPrivateDataSize = Packet->DriverPrivateDataSize;
+    PatchArgs.DmaBufferPrivateDataSubmissionStartOffset = 0;
+    PatchArgs.DmaBufferPrivateDataSubmissionEndOffset = Packet->DriverPrivateDataSubmissionEndOffset;
+    PatchArgs.pAllocationList = AllocationList;
+    PatchArgs.AllocationListSize = AllocationListCount;
+    PatchArgs.pPatchLocationList = PatchLocationList;
+    PatchArgs.PatchLocationListSize = PatchLocationListCount;
+    PatchArgs.PatchLocationListSubmissionStart = 0;
+    PatchArgs.PatchLocationListSubmissionLength = PatchLocationListCount;
+    PatchArgs.SubmissionFenceId = Packet->SubmissionFenceId;
+    PatchArgs.Flags.Value = Packet->SubmitFlags & 0x0fu;
+    PatchArgs.EngineOrdinal = Packet->EngineOrdinal;
+
+    Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_PATCH);
+    DxgkEnterSchedulerClass(Adapter);
+    Status = DXGK_CB_FULL(Adapter, DxgkDdiPatch)(Adapter->MiniportDeviceContext, &PatchArgs);
+    DxgkLeaveSchedulerClass(Adapter);
+    DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Status), 0);
+    return Status;
+}
+
+static NTSTATUS
+VidSchpRepatch(PDXGKRNL_ADAPTER Adapter, PVIDSCH_DMA_PACKET Packet, VIDSCH_REPLAY_PATCH *Patch)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Packet->SchedulerClaimToken);
+    ASSERT(!Packet->Kicked);
+    ASSERT(Patch->Fence != Packet->SubmissionFenceId);
+    Status = VidSchpPatchDmaBuffer(Adapter, Packet, Packet->DmaBuffer, Patch->Allocations, Patch->AllocationCount, Patch->Locations, Patch->LocationCount);
+    if (NT_SUCCESS(Status))
+        Status = DxgkFlushDmaBufferForSubmission(Packet->DmaBuffer);
+    if (NT_SUCCESS(Status))
+        Patch->Fence = Packet->SubmissionFenceId;
+    return Status;
+}
+
+static VOID
+VidSchpEndPagingPreparation(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN HeldCall,
+    _In_opt_ PMDL FlushMdl)
+{
+    DxgkReleaseDescribedDmaBuffer(FlushMdl);
+    if (HeldCall)
+        DxgkReleaseKmdCall(Adapter);
 }
 
 static NTSTATUS
@@ -4128,15 +4530,17 @@ VidSchSubmitCommandTrackedMeasured(
     PDXGKRNL_DEVICE PacketDevice;
     BOOLEAN OrderedPacket;
     BOOLEAN AssignFence;
+    BOOLEAN Paging;
+    BOOLEAN Patch;
+    BOOLEAN HeldCall;
+    PMDL FlushMdl = NULL;
     DXGKRNL_TRACK_DMA_ARGS LocalTrackArgs;
-    DXGKARG_PATCH PatchArgs;
     KIRQL OldIrql;
     ULONG FenceId;
     ULONG AdmittedFenceId;
     PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched;
     NTSTATUS Status;
     DPT_SCOPE Trace;
-    BOOLEAN FenceReserved;
 
     PAGED_CODE();
 
@@ -4169,7 +4573,7 @@ VidSchSubmitCommandTrackedMeasured(
              TrackArgs->Device != TrackArgs->Context->Device))
             Status = STATUS_INVALID_HANDLE;
         else
-            Status = DxgkContextOrderCheckRoom(TrackArgs->Context);
+            Status = DxgkContextOrderCheckRoom(TrackArgs->Context, TrackArgs->QueuedPresent ? DxgkContextOrderRoomPresent : DxgkContextOrderRoomWork);
         if (!NT_SUCCESS(Status))
         {
             VidSchpReleaseCall(Adapter);
@@ -4204,17 +4608,32 @@ VidSchSubmitCommandTrackedMeasured(
          * tracker retirement; this packet must not acquire a second owner. */
     }
 
-    if (DriverPrivateDataSize != 0)
+    Paging = (SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) != 0 && TrackArgs->Context == NULL;
+    Patch = !Packet->VirtualAddressing && DXGK_CB_FULL(Adapter, DxgkDdiPatch) != NULL;
+    if (Patch && !Paging)
+    {
+        Status = VidSchpCapturePatch(Packet, AllocationList, AllocationListCount, PatchLocationList, PatchLocationListCount, DriverPrivateDataSize);
+        if (!NT_SUCCESS(Status))
+        {
+            VidSchpDereferencePacket(Packet);
+            VidSchpReleaseCall(Adapter);
+            return Status;
+        }
+    }
+    else if (DriverPrivateDataSize)
     {
         Packet->OwnedDriverPrivateData = ExAllocatePoolWithTag(NonPagedPool, DriverPrivateDataSize, TAG_VIDSCH);
-        if (Packet->OwnedDriverPrivateData == NULL)
+        if (!Packet->OwnedDriverPrivateData)
         {
             VidSchpDereferencePacket(Packet);
             VidSchpReleaseCall(Adapter);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
-        RtlCopyMemory(Packet->OwnedDriverPrivateData, DriverPrivateData, DriverPrivateDataSize);
         Packet->DriverPrivateData = Packet->OwnedDriverPrivateData;
+    }
+    if (DriverPrivateDataSize)
+    {
+        RtlCopyMemory(Packet->DriverPrivateData, DriverPrivateData, DriverPrivateDataSize);
         Packet->DriverPrivateDataSize = DriverPrivateDataSize;
         Packet->DriverPrivateDataSubmissionEndOffset = DmaBuffer->PrivateDataUsed != 0 ? min(DmaBuffer->PrivateDataUsed, DriverPrivateDataSize) : DriverPrivateDataSize;
     }
@@ -4279,75 +4698,11 @@ VidSchSubmitCommandTrackedMeasured(
     }
 
     VidSchpAcquireSubmissionOrder(Adapter);
-    Packet->SubmissionFenceId = DxgkAllocateSubmissionFenceId(Adapter);
-    if (Packet->SubmissionFenceId == 0)
+    /* TODO: Defer physical present fences once patching and cache flush can run at dispatch. */
+    Packet->UnboundFence = Packet->VirtualAddressing && TrackArgs->QueuedPresent;
+    if (!Packet->UnboundFence)
     {
-        VidSchpReleaseSubmissionOrder(Adapter);
-        DxgkCancelTrackedDmaBuffer(Reservation);
-        VidSchpDereferencePacket(Packet);
-        VidSchpReleaseCall(Adapter);
-        return STATUS_INTEGER_OVERFLOW;
-    }
-    Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_FENCE_RESERVE);
-    FenceReserved = DxgkReserveSubmissionFenceIdentity(Adapter, NodeOrdinal, Packet->SubmissionFenceId, &Packet->FenceIdentityEpoch);
-    DptEnd(&g_DxgPresentTrace, Trace, FenceReserved, 0);
-    if (!FenceReserved)
-    {
-        VidSchpReleaseSubmissionOrder(Adapter);
-        DxgkCancelTrackedDmaBuffer(Reservation);
-        VidSchpDereferencePacket(Packet);
-        VidSchpReleaseCall(Adapter);
-        return STATUS_DEVICE_BUSY;
-    }
-    Packet->FenceIdentityReserved = TRUE;
-    Reservation->SubmissionFenceId = Packet->SubmissionFenceId;
-
-    if (!Packet->VirtualAddressing && DXGK_CB_FULL(Adapter, DxgkDdiPatch) != NULL)
-    {
-        RtlZeroMemory(&PatchArgs, sizeof(PatchArgs));
-        if (Adapter->SchedulingCaps.MultiEngineAware)
-            PatchArgs.hContext = MiniportContextHandle;
-        else
-            PatchArgs.hDevice = MiniportDeviceHandle;
-        PatchArgs.DmaBufferSegmentId = DmaBuffer->SegmentId;
-        PatchArgs.DmaBufferPhysicalAddress = DmaBuffer->SegmentAddress;
-        PatchArgs.pDmaBuffer = DmaBuffer->VirtualAddress;
-        PatchArgs.DmaBufferSize = DmaBuffer->Capacity;
-        PatchArgs.DmaBufferSubmissionStartOffset = DmaBuffer->SubmissionStartOffset;
-        PatchArgs.DmaBufferSubmissionEndOffset = DmaBuffer->SubmissionEndOffset;
-        PatchArgs.pDmaBufferPrivateData = Packet->DriverPrivateData;
-        PatchArgs.DmaBufferPrivateDataSize = Packet->DriverPrivateDataSize;
-        PatchArgs.DmaBufferPrivateDataSubmissionStartOffset = 0;
-        PatchArgs.DmaBufferPrivateDataSubmissionEndOffset = Packet->DriverPrivateDataSubmissionEndOffset;
-        /* Patch completes before this call returns. The caller's captured
-         * lists remain valid here; only DMA/private data and residency pins
-         * must survive asynchronous scheduler dispatch and retirement. */
-        PatchArgs.pAllocationList = AllocationList;
-        PatchArgs.AllocationListSize = AllocationListCount;
-        PatchArgs.pPatchLocationList = PatchLocationList;
-        PatchArgs.PatchLocationListSize = PatchLocationListCount;
-        PatchArgs.PatchLocationListSubmissionStart = 0;
-        PatchArgs.PatchLocationListSubmissionLength = PatchLocationListCount;
-        PatchArgs.SubmissionFenceId = Packet->SubmissionFenceId;
-        PatchArgs.Flags.Value = SubmitFlags & 0x0fu;
-        PatchArgs.EngineOrdinal = EngineOrdinal;
-
-        if (!DxgkAcquireKmdCall(Adapter))
-        {
-            VidSchpReleaseSubmissionOrder(Adapter);
-            DxgkCancelTrackedDmaBuffer(Reservation);
-            VidSchpDereferencePacket(Packet);
-            VidSchpReleaseCall(Adapter);
-            return STATUS_DELETE_PENDING;
-        }
-
-        Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_PATCH);
-        DxgkEnterSchedulerClass(Adapter);
-        Status = DXGK_CB_FULL(Adapter, DxgkDdiPatch)(Adapter->MiniportDeviceContext, &PatchArgs);
-        DxgkLeaveSchedulerClass(Adapter);
-        DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Status), 0);
-        DxgkReleaseKmdCall(Adapter);
-
+        Status = VidSchpReserveTrackedFence(Adapter, Packet, &Packet->SubmissionFenceId);
         if (!NT_SUCCESS(Status))
         {
             VidSchpReleaseSubmissionOrder(Adapter);
@@ -4356,17 +4711,43 @@ VidSchSubmitCommandTrackedMeasured(
             VidSchpReleaseCall(Adapter);
             return Status;
         }
+        Reservation->SubmissionFenceId = Packet->SubmissionFenceId;
     }
+
+    if (Patch && !DxgkAcquireKmdCall(Adapter))
+    {
+        VidSchpReleaseSubmissionOrder(Adapter);
+        DxgkCancelTrackedDmaBuffer(Reservation);
+        VidSchpDereferencePacket(Packet);
+        VidSchpReleaseCall(Adapter);
+        return STATUS_DELETE_PENDING;
+    }
+    if (Patch && !Paging)
+    {
+        Status = VidSchpPatchDmaBuffer(Adapter, Packet, DmaBuffer, AllocationList, AllocationListCount, PatchLocationList, PatchLocationListCount);
+        DxgkReleaseKmdCall(Adapter);
+        if (!NT_SUCCESS(Status))
+        {
+            VidSchpReleaseSubmissionOrder(Adapter);
+            DxgkCancelTrackedDmaBuffer(Reservation);
+            VidSchpDereferencePacket(Packet);
+            VidSchpReleaseCall(Adapter);
+            return Status;
+        }
+        ((VIDSCH_REPLAY_PATCH *)Packet->OwnedDriverPrivateData)->Fence = Packet->SubmissionFenceId;
+    }
+    HeldCall = Patch && Paging;
 
     /* Render, BuildPagingBuffer, and Patch write a cached CPU mapping while
      * the adapter consumes the physical DMA buffer directly.  Publish the
      * final byte range itself instead of relying on an unrelated allocation
      * cache clean to evict these writes as a side effect. */
     Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_DMA_CLEAN);
-    Status = DxgkFlushDmaBufferForSubmission(DmaBuffer);
+    Status = Paging ? DxgkDescribeDmaBufferForFlush(DmaBuffer, &FlushMdl) : DxgkFlushDmaBufferForSubmission(DmaBuffer);
     DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Status), 0);
     if (!NT_SUCCESS(Status))
     {
+        VidSchpEndPagingPreparation(Adapter, HeldCall, FlushMdl);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkCancelTrackedDmaBuffer(Reservation);
         VidSchpDereferencePacket(Packet);
@@ -4381,6 +4762,7 @@ VidSchSubmitCommandTrackedMeasured(
     if (VidSchpReadSchedulerState(Ctx) != VidSchSchedulerRunning)
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpEndPagingPreparation(Adapter, HeldCall, FlushMdl);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkCancelTrackedDmaBuffer(Reservation);
         VidSchpDereferencePacket(Packet);
@@ -4392,6 +4774,7 @@ VidSchSubmitCommandTrackedMeasured(
     if (Sched == NULL)
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpEndPagingPreparation(Adapter, HeldCall, FlushMdl);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkCancelTrackedDmaBuffer(Reservation);
         VidSchpDereferencePacket(Packet);
@@ -4402,6 +4785,7 @@ VidSchSubmitCommandTrackedMeasured(
     if (!NT_SUCCESS(Status))
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpEndPagingPreparation(Adapter, HeldCall, FlushMdl);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkCancelTrackedDmaBuffer(Reservation);
         VidSchpDereferencePacket(Packet);
@@ -4415,17 +4799,19 @@ VidSchSubmitCommandTrackedMeasured(
     {
         Sched->ReleaseSlot(Sched->SchedulerHandle, Engine->SchedulerOrdinal);
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpEndPagingPreparation(Adapter, HeldCall, FlushMdl);
         VidSchpReleaseSubmissionOrder(Adapter);
         DxgkCancelTrackedDmaBuffer(Reservation);
         VidSchpDereferencePacket(Packet);
         VidSchpReleaseCall(Adapter);
         return Status;
     }
-    /* The scheduler may give ordered virtual work an earlier fence than the one it asks for. */
-    AssignFence = Packet->VirtualAddressing && Packet->Context != NULL;
+    /* The scheduler may give paging and ordered virtual work an earlier fence than the one it asks for. */
+    AssignFence = Paging || (Packet->VirtualAddressing && Packet->Context != NULL);
     if (AssignFence)
     {
-        InterlockedIncrement(&Packet->ReferenceCount);
+        LONG References = InterlockedIncrement(&Packet->ReferenceCount);
+        ASSERT(References == 2);
         InterlockedExchange(&Packet->FencePending, 1);
     }
     else
@@ -4448,7 +4834,7 @@ VidSchSubmitCommandTrackedMeasured(
             return STATUS_DELETE_PENDING;
         }
         Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_CONTEXT_ADMIT);
-        Status = DxgkContextOrderAdmitPacket(OrderedContext, Packet);
+        Status = DxgkContextOrderAdmitPacket(OrderedContext, Packet, TrackArgs->QueuedPresent ? DxgkContextOrderRoomPresent : DxgkContextOrderRoomWork);
         DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Status) || Status == STATUS_RETRY, 0);
         if (!NT_SUCCESS(Status))
         {
@@ -4467,21 +4853,29 @@ VidSchSubmitCommandTrackedMeasured(
     KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
     Packet->DmaBuffer = DmaBuffer;
     Packet->TrackerReservation = Reservation;
-    DxgkAdoptTrackedDmaBuffer(Reservation);
+    if (!Packet->UnboundFence)
+        DxgkAdoptTrackedDmaBuffer(Reservation);
     KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
     OrderedPacket = Packet->ContextOrderOperation != NULL;
     KickContext = NULL;
     if (OrderedPacket && DxgkReferenceContext((PDXGKRNL_CONTEXT)Packet->Context))
         KickContext = (PDXGKRNL_CONTEXT)Packet->Context;
     Trace = DptBegin(&g_DxgPresentTrace, DPT_KERNEL_SCHED_ADMIT);
-    Status = VidSchpAdmitPacket(Adapter, Packet, DXGMMS2_SCHEDULER_ADMIT_CONSUME_RESERVATION, &AdmittedFenceId);
+    Status = VidSchpAdmitPacket(Adapter, Packet, DXGMMS2_SCHEDULER_ADMIT_CONSUME_RESERVATION | (Paging ? DXGMMS2_SCHEDULER_ADMIT_PAGING | DXGMMS2_SCHEDULER_ADMIT_HOLD : 0), &AdmittedFenceId);
     DptEnd(&g_DxgPresentTrace, Trace, NT_SUCCESS(Status), 0);
     if (!NT_SUCCESS(Status))
     {
         Sched->ReleaseSlot(Sched->SchedulerHandle, Engine->SchedulerOrdinal);
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpEndPagingPreparation(Adapter, HeldCall, FlushMdl);
         VidSchpReleaseSubmissionOrder(Adapter);
-        DxgkReturnAdoptedTrackedDmaBufferDeviceWork(Reservation);
+        if (Packet->UnboundFence)
+        {
+            Packet->TrackerReservation = NULL;
+            DxgkCancelTrackedDmaBuffer(Reservation);
+        }
+        else
+            DxgkReturnAdoptedTrackedDmaBufferDeviceWork(Reservation);
         if (OrderedPacket)
             DxgkContextOrderAbortPacket(Packet, Status);
         if (OrderedContext != NULL)
@@ -4498,13 +4892,48 @@ VidSchSubmitCommandTrackedMeasured(
     if (AssignFence)
     {
         /* The packet cannot be dispatched yet, and the reference keeps it and its reservation. */
-        FenceId = AdmittedFenceId;
-        Packet->SubmissionFenceId = FenceId;
-        Reservation->SubmissionFenceId = FenceId;
-        DxgkStampTrackedDmaBufferReferences(Adapter, Reservation);
+        if (Packet->UnboundFence)
+        {
+            ASSERT(!FenceId);
+            ASSERT(AdmittedFenceId);
+            ASSERT(OrderedPacket);
+            DxgkAdoptTrackedDmaBuffer(Reservation);
+            DxgkQueueTrackedPresent(Reservation);
+            if (TrackArgs->PresentDispatch)
+            {
+                DxgkpReferencePresentDispatch(TrackArgs->PresentDispatch);
+                Packet->PresentDispatch = TrackArgs->PresentDispatch;
+            }
+        }
+        else
+        {
+            KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+            FenceId = Packet->SubmissionFenceId == FenceId ? AdmittedFenceId : Packet->SubmissionFenceId;
+            Packet->SubmissionFenceId = FenceId;
+            Reservation->SubmissionFenceId = FenceId;
+            DxgkStampTrackedDmaBufferReferences(Adapter, Reservation);
+            KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+        }
         WriteRelease(&Packet->FencePending, 0);
     }
     ExReleaseFastMutex(&Ctx->LifecycleMutex);
+    if (Paging)
+    {
+        /* The commands may carry the fence, so the driver writes them once the place in the queue is known. */
+        ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+        ASSERT(FenceId != 0);
+        if (Patch)
+        {
+            Status = VidSchpPatchDmaBuffer(Adapter, Packet, DmaBuffer, AllocationList, AllocationListCount, PatchLocationList, PatchLocationListCount);
+            if (!NT_SUCCESS(Status))
+                KeBugCheckEx(0x119, 0x3, (ULONG_PTR)Status, (ULONG_PTR)Packet, (ULONG_PTR)Engine);
+        }
+        DxgkFlushDescribedDmaBuffer(FlushMdl);
+        VidSchpEndPagingPreparation(Adapter, HeldCall, NULL);
+        /* Work that an adapter teardown has taken out of the queue is not found any more. */
+        Status = Sched->MarkPacketReady(Sched->SchedulerHandle, Engine->SchedulerOrdinal, (ULONGLONG)(ULONG_PTR)Packet);
+        ASSERT(NT_SUCCESS(Status) || Status == STATUS_NOT_FOUND);
+    }
     VidSchpReleaseSubmissionOrder(Adapter);
     if (AssignFence)
         VidSchpDereferencePacket(Packet);
@@ -4551,7 +4980,7 @@ VidSchSubmitCommandTracked(
     return Result;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static VOID
 VidSchpLatchFaultReset(
     _Inout_ PVIDSCH_CONTEXT Ctx,
@@ -4592,7 +5021,7 @@ VidSchNotifyInterrupt(
         return;
 
     Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (NotifyData->InterruptType ==
         DXGK_INTERRUPT_DMA_PAGE_FAULTED)
     {
@@ -4692,6 +5121,23 @@ VidSchNotifyInterrupt(
         EngineState = VidSchpEngineStateAtInterrupt(&Ctx->Engines[NodeOrdinal]);
     if (VidSchPolicyIgnoreEngineInterrupt(EngineState, VidSchEngineResetting))
         return;
+    if (Ctx && Ctx->Initialized && NodeOrdinal < Ctx->EngineCount)
+        Engine = &Ctx->Engines[NodeOrdinal];
+    if (PreemptionNotification)
+    {
+        ULONG Pending = Engine ? (ULONG)ReadAcquire(&Engine->PendingPreemptionFenceId) : 0;
+
+        if (Pending != NotifyData->DmaPreempted.PreemptionFenceId)
+        {
+            DXGKRNL_ERR("VidSch: DMA_PREEMPTED node=%lu request=%lu pending=%lu completed=%lu\n", NodeOrdinal, NotifyData->DmaPreempted.PreemptionFenceId, Pending, FenceId);
+            return;
+        }
+        if (!Engine || !Pending || Engine->PendingPreemptionEngineOrdinal != EngineOrdinal || EngineState != VidSchEnginePreempting)
+            return;
+        if (InterlockedCompareExchange(&Engine->PreemptionDdiState, 3, 1) != 1 &&
+            InterlockedCompareExchange(&Engine->PreemptionDdiState, 3, 2) != 2)
+            return;
+    }
     LastSubmittedFence = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastSubmittedFenceId[NodeOrdinal], 0, 0);
     if ((!PreemptionNotification && FenceId == 0) || LastSubmittedFence == 0 || (FenceId != 0 && !VidSchpFenceReached(LastSubmittedFence, FenceId)))
         VidSchpBugCheckInvalidFence(Adapter, FenceId, LastSubmittedFence);
@@ -4708,25 +5154,17 @@ VidSchNotifyInterrupt(
     if ((!PreemptionNotification && !DxgkIsSubmittedFenceIdentity(Adapter, NodeOrdinal, FenceId)) || (PreemptionNotification && FenceId != 0 && !VidSchpFenceReached(CurrentCompletedFence, FenceId) && !DxgkIsSubmittedFenceIdentity(Adapter, NodeOrdinal, FenceId)))
         VidSchpBugCheckInvalidFence(Adapter, FenceId, LastSubmittedFence);
 
-    if (Ctx != NULL && Ctx->Initialized && NodeOrdinal < Ctx->EngineCount)
-        Engine = &Ctx->Engines[NodeOrdinal];
-
-    if (PreemptionNotification)
-    {
-        ULONG PendingFence = Engine != NULL ? (ULONG)InterlockedCompareExchange(&Engine->PendingPreemptionFenceId, 0, 0) : 0;
-
-        KeMemoryBarrier();
-        if (Engine == NULL || PendingFence == 0 || PendingFence != NotifyData->DmaPreempted.PreemptionFenceId || Engine->PendingPreemptionEngineOrdinal != NotifyData->DmaPreempted.EngineOrdinal || EngineState != VidSchEnginePreempting || InterlockedCompareExchange(&Engine->PreemptionInterruptPending, 1, 0) != 0)
-            VidSchpBugCheckInvalidFence(Adapter, FenceId, LastSubmittedFence);
-    }
-
     if (!NT_SUCCESS(DxgkNotifySubmissionFenceCompletion(Adapter, NodeOrdinal, FenceId, PreemptionNotification, &FenceSnapshot)))
         VidSchpBugCheckInvalidFence(Adapter, FenceId, LastSubmittedFence);
     if (FenceId != 0 && Engine != NULL)
         VidSchpUpdateFence(&Engine->LastCompletedFence, FenceSnapshot.LastCompletedFence);
 
     if (Engine != NULL)
+    {
+        if (PreemptionNotification)
+            InterlockedExchange(&Engine->PreemptionInterruptPending, 1);
         InterlockedExchange(&Engine->CompletionPending, 1);
+    }
 }
 
 /*
@@ -4748,7 +5186,7 @@ VidSchNotifyDpc(
     Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
     if (Ctx != NULL && Ctx->Initialized)
     {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         if (InterlockedExchange(&Ctx->FaultResetPending, 0) != 0)
         {
             DXGKRNL_ERR("VidSch: a page fault that names no running submission requires an adapter reset\n");
@@ -4774,6 +5212,8 @@ VidSchNotifyDpc(
                     VidSchpProcessCompletion(Engine);
 
                 InterlockedExchange(&Engine->CompletionActive, 0);
+                if (InterlockedExchange(&Engine->RetryAfterCompletion, 0))
+                    DxgkQueueEngineKick(Adapter);
                 /* Recheck after releasing ownership. A publisher could
                  * have set Pending and observed Active just before release;
                  * without this check its notification would be stranded. */
@@ -5072,16 +5512,225 @@ VidSchFlipPresent(
  * Preemption, reset, and recovery
  * ====================================================================== */
 
+ULONG
+VidSchTimeoutHead(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONG Fence)
+{
+    PVIDSCH_CONTEXT Context;
+    ULONG Head = Fence;
+    KIRQL OldIrql;
+
+    ASSERT(Fence);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!VidSchpAcquireCall(Adapter))
+        return 0;
+    Context = Adapter->VidSchContext;
+    if (Context && Context->Initialized && Node < Context->EngineCount)
+    {
+        PVIDSCH_ENGINE Engine = &Context->Engines[Node];
+        PVIDSCH_DMA_PACKET First;
+        PLIST_ENTRY Entry;
+
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        First = VidSchpFirstActivePacketLocked(Engine);
+        if (First)
+        {
+            ASSERT(First->OwnerEngine == Engine);
+            ASSERT(First->SubmissionFenceId);
+            Head = 0;
+            if (!VidSchpWatchExpired(Adapter, Node, First->SubmissionFenceId))
+            {
+                KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+                VidSchpReleaseCall(Adapter);
+                return 0;
+            }
+            for (Entry = Engine->ActivePacketList.Flink; Entry != &Engine->ActivePacketList; Entry = Entry->Flink)
+            {
+                PVIDSCH_DMA_PACKET Packet = CONTAINING_RECORD(Entry, VIDSCH_DMA_PACKET, ActiveEngineEntry);
+
+                ASSERT(Packet->OwnerEngine == Engine);
+                if (Packet->SubmissionFenceId == Fence)
+                {
+                    Head = First->SubmissionFenceId;
+                    break;
+                }
+            }
+        }
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+    }
+    VidSchpReleaseCall(Adapter);
+    return Head;
+}
+
+BOOLEAN
+VidSchExpirePreemption(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Node, _In_ ULONG Request, _In_ ULONG Fence)
+{
+    PVIDSCH_CONTEXT Context;
+    BOOLEAN Expired = FALSE;
+    KIRQL OldIrql;
+
+    ASSERT(Request);
+    ASSERT(Node < DXGK_MAX_TRACKED_NODES);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (!VidSchpAcquireCall(Adapter))
+        return FALSE;
+    Context = Adapter->VidSchContext;
+    if (Context && Context->Initialized && Node < Context->EngineCount)
+    {
+        PVIDSCH_ENGINE Engine = &Context->Engines[Node];
+        PVIDSCH_DMA_PACKET First;
+
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        First = VidSchpFirstActivePacketLocked(Engine);
+        if (Engine->PriorityRequest == Request && VidSchpReadState(Engine) == VidSchEnginePreempting &&
+            (First ? First->SubmissionFenceId : 0) == Fence &&
+            (!Fence || !VidSchpFenceReached(ReadULongAcquire(&Adapter->NodeLastCompletedFenceId[Node]), Fence)))
+        {
+            LONG Previous = InterlockedCompareExchange(&Engine->PreemptionDdiState, VIDSCH_PREEMPTION_EXPIRED, 2);
+
+            ASSERT((ULONG)ReadAcquire(&Engine->PendingPreemptionFenceId) == Request);
+            ASSERT(Previous == 1 || Previous == 2 || Previous == 3);
+            Expired = Previous == 2;
+        }
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+    }
+    VidSchpReleaseCall(Adapter);
+    return Expired;
+}
+
 NTSTATUS
-VidSchPreemptEngine(
+VidSchQueryPriorityRequest(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG Node,
+    _In_ ULONGLONG Now,
+    _Out_ PULONG Request,
+    _Out_ PULONG Fence)
+{
+    PVIDSCH_CONTEXT Context;
+    NTSTATUS Status = STATUS_NOT_FOUND;
+    KIRQL OldIrql;
+
+    *Request = 0;
+    *Fence = 0;
+    if (!VidSchpAcquireCall(Adapter))
+        return STATUS_NOT_FOUND;
+    Context = Adapter->VidSchContext;
+    if (Context && Context->Initialized && Node < Context->EngineCount)
+    {
+        PVIDSCH_ENGINE Engine = &Context->Engines[Node];
+
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        if (Engine->PriorityRequest && VidSchpReadState(Engine) == VidSchEnginePreempting)
+        {
+            PVIDSCH_DMA_PACKET Active = VidSchpFirstActivePacketLocked(Engine);
+            ULONGLONG Delay = (ULONGLONG)Adapter->TdrConfig.TdrDelay * 10000000ULL;
+
+            *Request = Engine->PriorityRequest;
+            *Fence = Active ? Active->SubmissionFenceId : 0;
+            Status = Now >= Engine->PriorityStart && Now - Engine->PriorityStart >= Delay &&
+                     ReadAcquire(&Engine->PreemptionDdiState) != 3 ? STATUS_IO_TIMEOUT : STATUS_PENDING;
+        }
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+    }
+    VidSchpReleaseCall(Adapter);
+    return Status;
+}
+
+static NTSTATUS
+VidSchpBeginPreemptionLocked(
+    _Inout_ PVIDSCH_ENGINE Engine,
+    _In_ ULONG WorkFence,
+    _Inout_ PDXGKARG_PREEMPTCOMMAND Args)
+{
+    PDXGKRNL_ADAPTER Adapter = Engine->Adapter;
+    PVIDSCH_CONTEXT Context = Engine->Scheduler;
+    BOOLEAN Replay = FALSE;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(!KeTestSpinLock(&Engine->QueueLock));
+    if (WorkFence)
+    {
+        PVIDSCH_DMA_PACKET First = VidSchpFirstActivePacketLocked(Engine);
+        PLIST_ENTRY Entry;
+
+        if (ReadAcquire(&Adapter->VidSchStopping) || !Context || VidSchpReadSchedulerState(Context) != VidSchSchedulerRunning ||
+            VidSchpEngineHeldForReset(Engine) || ReadAcquire(&Engine->PendingPreemptionFenceId) ||
+            ReadAcquire(&Engine->CompletionActive) || ReadAcquire(&Engine->CompletionPending) ||
+            (First && First->SubmissionFenceId != WorkFence))
+            return STATUS_PENDING;
+        if (!First)
+            return STATUS_NOT_SUPPORTED;
+        if (!VidSchpWatchExpired(Adapter, Engine->SchedulerOrdinal, WorkFence))
+            return STATUS_PENDING;
+        Replay = Context->BeginPreemption != NULL;
+        for (Entry = Engine->ActivePacketList.Flink; Entry != &Engine->ActivePacketList; Entry = Entry->Flink)
+        {
+            PVIDSCH_DMA_PACKET Packet = CONTAINING_RECORD(Entry, VIDSCH_DMA_PACKET, ActiveEngineEntry);
+
+            if (!Packet->UnboundFence || VidSchpPacketClass((ULONGLONG)(ULONG_PTR)Packet) == MAXULONG)
+            {
+                Replay = FALSE;
+                break;
+            }
+        }
+    }
+
+    if (Replay)
+    {
+        PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched = VidSchpScheduler(Adapter);
+        DXGMMS2_PREEMPTION_STATE State = {0};
+
+        if (!Sched)
+            return STATUS_NOT_SUPPORTED;
+        State.NodeOrdinal = Engine->SchedulerOrdinal;
+        Args->PreemptionFenceId = Context->BeginPreemption(Sched->SchedulerHandle, &State, NULL);
+        ASSERT(!State.RetryTimeout || !State.FixedFences);
+        ASSERT(!Args->PreemptionFenceId || (!State.RetryTimeout && !State.FixedFences));
+        if (!Args->PreemptionFenceId && !State.FixedFences)
+            return State.RetryTimeout ? STATUS_PENDING : STATUS_NOT_SUPPORTED;
+        Replay = !State.FixedFences;
+    }
+    if (!Replay)
+    {
+        Args->PreemptionFenceId = DxgkAllocateSubmissionFenceId(Adapter);
+        if (!Args->PreemptionFenceId)
+            return STATUS_INTEGER_OVERFLOW;
+        if (!VidSchpTryTransitionEngine(Engine, VidSchEngineRunning, VidSchEnginePreempting))
+        {
+            Args->PreemptionFenceId = 0;
+            return WorkFence ? STATUS_PENDING : STATUS_SUCCESS;
+        }
+    }
+    if (WorkFence)
+    {
+        ASSERT(!Engine->PriorityRequest);
+        Engine->PreserveFences = !Replay;
+        Engine->PriorityRequest = Args->PreemptionFenceId;
+        Engine->PriorityStart = KeQueryInterruptTime();
+    }
+    ASSERT(VidSchpReadState(Engine) == VidSchEnginePreempting);
+    ASSERT(!ReadAcquire(&Engine->PendingPreemptionFenceId));
+    ASSERT(!ReadAcquire(&Engine->PreemptionDdiState));
+    Engine->PendingPreemptionEngineOrdinal = Args->EngineOrdinal;
+    Engine->CompletedPreemptionEngineOrdinal = 0;
+    InterlockedExchange(&Engine->CompletedPreemptionFenceId, 0);
+    KeResetEvent(&Engine->PreemptionCompletedEvent);
+    InterlockedExchange(&Engine->PreemptionDdiState, 1);
+    InterlockedExchange(&Engine->PendingPreemptionFenceId, (LONG)Args->PreemptionFenceId);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+VidSchpPreemptEngine(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ ULONG            NodeOrdinal,
     _In_ ULONG            EngineOrdinal,
+    _In_ ULONG            WorkFence,
     _Out_opt_ PULONG      PreemptionFenceId)
 {
     PVIDSCH_CONTEXT Ctx;
     PVIDSCH_ENGINE Engine;
     DXGKARG_PREEMPTCOMMAND PreemptArgs;
+    LARGE_INTEGER Zero = {0};
     KIRQL CallIrql;
     KIRQL OldIrql;
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
@@ -5107,7 +5756,7 @@ VidSchPreemptEngine(
         VidSchpReleaseCall(Adapter);
         return STATUS_INVALID_PARAMETER;
     }
-    if (DXGK_CB_FULL(Adapter, DxgkDdiPreemptCommand) == NULL)
+    if (Ctx->PreemptionDisabled || DXGK_CB_FULL(Adapter, DxgkDdiPreemptCommand) == NULL)
     {
         VidSchpReleaseCall(Adapter);
         return STATUS_NOT_SUPPORTED;
@@ -5116,54 +5765,34 @@ VidSchPreemptEngine(
     Engine = &Ctx->Engines[NodeOrdinal];
 
     RtlZeroMemory(&PreemptArgs, sizeof(PreemptArgs));
-    PreemptArgs.PreemptionFenceId = DxgkAllocateSubmissionFenceId(Adapter);
-    if (PreemptArgs.PreemptionFenceId == 0)
-    {
-        VidSchpReleaseCall(Adapter);
-        return STATUS_INTEGER_OVERFLOW;
-    }
     PreemptArgs.NodeOrdinal = NodeOrdinal;
     PreemptArgs.EngineOrdinal = EngineOrdinal;
-
-    /* Nothing running: nothing to preempt. */
-    KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
-    if (!VidSchpTryTransitionEngine(Engine, VidSchEngineRunning, VidSchEnginePreempting))
-    {
-        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
-        VidSchpReleaseCall(Adapter);
-        return STATUS_SUCCESS;
-    }
-    Engine->PendingPreemptionEngineOrdinal = EngineOrdinal;
-    Engine->CompletedPreemptionEngineOrdinal = 0;
-    InterlockedExchange(&Engine->CompletedPreemptionFenceId, 0);
-    KeResetEvent(&Engine->PreemptionCompletedEvent);
-    InterlockedExchange(&Engine->PendingPreemptionFenceId, (LONG)PreemptArgs.PreemptionFenceId);
-    KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
-
     if (!DxgkAcquireKmdCall(Adapter))
     {
-        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
-        if ((ULONG)InterlockedCompareExchange(&Engine->PendingPreemptionFenceId, 0, 0) == PreemptArgs.PreemptionFenceId)
-        {
-            InterlockedExchange(&Engine->PendingPreemptionFenceId, 0);
-            VidSchpTryTransitionEngine(Engine, VidSchEnginePreempting, VidSchEngineRunning);
-        }
-        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
         VidSchpReleaseCall(Adapter);
         return STATUS_DELETE_PENDING;
     }
-
-    KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
-    if ((ULONG)InterlockedCompareExchange(&Engine->PendingPreemptionFenceId, 0, 0) != PreemptArgs.PreemptionFenceId || Engine->PendingPreemptionEngineOrdinal != EngineOrdinal || VidSchpReadState(Engine) != VidSchEnginePreempting || InterlockedCompareExchange(&Engine->PreemptionDdiState, 1, 0) != 0)
+    DxgkEnterSchedulerClass(Adapter);
+    if (WorkFence && KeWaitForSingleObject(&Adapter->SubmissionOrderMutex, Executive, KernelMode, FALSE, &Zero) != STATUS_SUCCESS)
     {
-        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+        DxgkLeaveSchedulerClass(Adapter);
         DxgkReleaseKmdCall(Adapter);
         VidSchpReleaseCall(Adapter);
-        return STATUS_SUCCESS;
+        return STATUS_PENDING;
     }
+    KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+    Status = VidSchpBeginPreemptionLocked(Engine, WorkFence, &PreemptArgs);
     KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+    if (WorkFence)
+        VidSchpReleaseSubmissionOrder(Adapter);
+    if (Status != STATUS_SUCCESS || !PreemptArgs.PreemptionFenceId)
+    {
+        DxgkLeaveSchedulerClass(Adapter);
+        DxgkReleaseKmdCall(Adapter);
+        VidSchpReleaseCall(Adapter);
+        return Status;
+    }
 
-    DxgkEnterSchedulerClass(Adapter);
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     KeRaiseIrql(VidSchPolicyPreemptCommandIrql((BOOLEAN)Adapter->SchedulingCaps.LowIrqlPreemptCommand), &CallIrql);
     Status = DXGK_CB_FULL(Adapter, DxgkDdiPreemptCommand)(Adapter->MiniportDeviceContext, &PreemptArgs);
@@ -5173,7 +5802,10 @@ VidSchPreemptEngine(
                  NodeOrdinal, EngineOrdinal, Status, DxgkDiagSequence());
     if (NT_SUCCESS(Status))
     {
-        InterlockedCompareExchange(&Engine->PreemptionDdiState, 2, 1);
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        if ((ULONG)ReadAcquire(&Engine->PendingPreemptionFenceId) == PreemptArgs.PreemptionFenceId)
+            InterlockedCompareExchange(&Engine->PreemptionDdiState, 2, 1);
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
         /* An attempt is counted where it was actually made: the miniport
          * accepted the request and the node now owes a DMA_PREEMPTED. */
         if (NodeOrdinal < RTL_NUMBER_OF(Adapter->NodeStatistics))
@@ -5181,7 +5813,7 @@ VidSchPreemptEngine(
             PDXGKRNL_NODE_STATISTICS OwnerStatistics;
 
             InterlockedIncrement64(&Adapter->NodeStatistics[NodeOrdinal].PreemptionsRequested);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
             KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
             OwnerStatistics = VidSchpPacketOwnerNodeStatistics(
                                   Adapter,
@@ -5209,6 +5841,28 @@ VidSchPreemptEngine(
         *PreemptionFenceId = PreemptArgs.PreemptionFenceId;
     VidSchpReleaseCall(Adapter);
     return Status;
+}
+
+NTSTATUS
+VidSchPreemptEngine(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG            NodeOrdinal,
+    _In_ ULONG            EngineOrdinal,
+    _Out_opt_ PULONG      PreemptionFenceId)
+{
+    return VidSchpPreemptEngine(Adapter, NodeOrdinal, EngineOrdinal, 0, PreemptionFenceId);
+}
+
+NTSTATUS
+VidSchPreemptTimedOutEngine(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG NodeOrdinal,
+    _In_ ULONG EngineOrdinal,
+    _In_ ULONG WorkFence,
+    _Out_ PULONG PreemptionFenceId)
+{
+    ASSERT(WorkFence);
+    return VidSchpPreemptEngine(Adapter, NodeOrdinal, EngineOrdinal, WorkFence, PreemptionFenceId);
 }
 
 NTSTATUS
@@ -5243,7 +5897,7 @@ VidSchWaitForPreemption(
     }
     Timeout.QuadPart = -(LONGLONG)TimeoutMs * 10 * 1000;
     Status = KeWaitForSingleObject(&Engine->PreemptionCompletedEvent, Executive, KernelMode, FALSE, &Timeout);
-    if (NT_SUCCESS(Status) && ((ULONG)InterlockedCompareExchange(&Engine->CompletedPreemptionFenceId, 0, 0) != PreemptionFenceId || Engine->CompletedPreemptionEngineOrdinal != EngineOrdinal))
+    if (Status == STATUS_SUCCESS && ((ULONG)InterlockedCompareExchange(&Engine->CompletedPreemptionFenceId, 0, 0) != PreemptionFenceId || Engine->CompletedPreemptionEngineOrdinal != EngineOrdinal))
         Status = STATUS_DEVICE_PROTOCOL_ERROR;
     VidSchpReleaseCall(Adapter);
     return Status;
@@ -5426,7 +6080,10 @@ VidSchKickEngines(
     if (Ctx != NULL && Ctx->Initialized)
     {
         for (Index = 0; Index < Ctx->EngineCount; ++Index)
+        {
+            VidSchpCheckPriority(&Ctx->Engines[Index]);
             (VOID)VidSchpKickEngine(&Ctx->Engines[Index], NULL);
+        }
     }
     VidSchpReleaseCall(Adapter);
 }
@@ -6041,6 +6698,19 @@ VidSchpResetEngine(
 
     if (NT_SUCCESS(Status))
     {
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        if (Engine->PriorityRequest && !Engine->PreserveFences)
+        {
+            PLIST_ENTRY Entry;
+
+            for (Entry = Engine->ActivePacketList.Flink; Entry != &Engine->ActivePacketList; Entry = Entry->Flink)
+            {
+                PVIDSCH_DMA_PACKET Packet = CONTAINING_RECORD(Entry, VIDSCH_DMA_PACKET, ActiveEngineEntry);
+
+                if (!ResetArgs.LastAbortedFenceId || !VidSchpFenceReached(ResetArgs.LastAbortedFenceId, Packet->SubmissionFenceId))
+                    VidSchpTrackWithdrawalLocked(Engine, Packet);
+            }
+        }
         do
         {
             ResetCount = 0;
@@ -6052,8 +6722,6 @@ VidSchpResetEngine(
                                 &ResetCount);
         } while (NT_SUCCESS(Status) &&
                  ResetCount == RTL_NUMBER_OF(ResetCookies));
-
-        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
         while (!IsListEmpty(&Engine->ActivePacketList))
         {
             PLIST_ENTRY Entry =
@@ -6063,7 +6731,11 @@ VidSchpResetEngine(
         }
         InterlockedExchange(&Engine->PendingPreemptionFenceId, 0);
         InterlockedExchange(&Engine->PreemptionDdiState, 0);
+        InterlockedExchange(&Engine->PreemptionInterruptPending, 0);
+        Engine->PriorityRequest = 0;
+        KeSetEvent(&Engine->PreemptionCompletedEvent, IO_NO_INCREMENT, FALSE);
         KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+        VidSchpDrainRetirements(Adapter);
     }
 
     if (NT_SUCCESS(Status))
@@ -6345,6 +7017,8 @@ VidSchCompleteAdapterReset(
             InterlockedExchange(&Engine->PendingPreemptionFenceId, 0);
             InterlockedExchange(&Engine->PreemptionDdiState, 0);
             InterlockedExchange(&Engine->PreemptionInterruptPending, 0);
+            Engine->PriorityRequest = 0;
+            KeSetEvent(&Engine->PreemptionCompletedEvent, IO_NO_INCREMENT, FALSE);
             /* Reset aborts queued/in-flight packets; it is not hardware
              * completion and must not advance the observed completion fence. */
             if (!VidSchpTryTransitionEngine(Engine, VidSchEngineResetting, VidSchEngineResetComplete) || !VidSchpTryTransitionEngine(Engine, VidSchEngineResetComplete, VidSchEngineSuspended))
@@ -6410,7 +7084,7 @@ VidSchGetOldestKickedPacket(
             {
                 *FenceId = OldestFence;
                 *NodeOrdinal = OldestEngine;
-                *EngineOrdinal = OldestEngine;
+                *EngineOrdinal = 0;
                 Found = TRUE;
             }
         }

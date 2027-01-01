@@ -21,9 +21,7 @@ NTSTATUS DGReceiveDatagram(
     PVOID Context,
     PIRP Irp);
 
-BOOLEAN DGRemoveIRP(
-    PADDRESS_FILE AddrFile,
-    PIRP Irp);
+VOID DGCloseReceivers(PADDRESS_FILE File, PFILE_OBJECT Owner);
 
 VOID DGFreeQueuedDatagrams(
     PADDRESS_FILE AddrFile);
@@ -42,6 +40,6 @@ VOID DGDeliverData(
   USHORT DstPort,
   PIP_PACKET IPPacket,
   UINT DataSize,
-  PIP_INTERFACE Interface);
+  ULONG InterfaceIndex);
 
 /* EOF */

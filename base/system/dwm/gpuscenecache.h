@@ -5,12 +5,16 @@
 /* GPU backdrop dependencies. These compare metadata, never window pixels. */
 #pragma once
 
+#include <assert.h>
+
 typedef struct _DWM_GPU_SCENE_SPACE
 {
     LONG OriginX, OriginY, Width, Height;
     ULONG BlurRadius;
     RECT ShadowMargins;
 } DWM_GPU_SCENE_SPACE;
+
+#define DWM_GPU_LOWER_UNKNOWN 0xffffffffu
 
 typedef struct _DWM_GPU_SCENE_CACHE
 {
@@ -56,6 +60,8 @@ DwmGpuCacheBlurOwner(const DWM_WIN *Window)
     Key.DxGlobalShare = Key.DxGlobalShare != 0;
     Key.DxGeneration = 0;
     Key.DxUpdateId = 0;
+    Key.DxPreviousUpdateId = 0;
+    memset(&Key.DxDirty, 0, sizeof(Key.DxDirty));
     Key.BlurRectBase = 0;
     return Key;
 }
@@ -83,8 +89,36 @@ DwmGpuSceneWindowSame(const DWM_WIN *A, const DWM_WIN *B,
 
     Left.Damaged = Right.Damaged = 0;
     Left.BlurRectBase = Right.BlurRectBase = 0;
+    Left.DxPreviousUpdateId = Right.DxPreviousUpdateId = 0;
+    memset(&Left.DxDirty, 0, sizeof(Left.DxDirty));
+    memset(&Right.DxDirty, 0, sizeof(Right.DxDirty));
     return memcmp(&Left, &Right, sizeof(Left)) == 0 &&
            DwmGpuSceneRegionsSame(A, B, ARects, ACount, BRects, BCount);
+}
+
+static inline BOOL
+DwmGpuSceneClientChanged(const DWM_WIN *Current, ULONGLONG OldUpdateId, const DWM_GPU_WINDOW_GEOMETRY *Client,
+                         const DWM_GPU_SCENE_SPACE *Space, const RECT *Interest)
+{
+    const BOOL Exact = Current->DxPreviousUpdateId != 0 && Current->DxPreviousUpdateId <= OldUpdateId;
+    const ULONG Count = Exact ? Current->DxDirty.Count : 1;
+    ULONG Index;
+
+    assert(OldUpdateId != 0);
+    assert(Count <= DWM_MAX_DX_DIRTY_RECTS);
+    for (Index = 0; Index < Count; ++Index)
+    {
+        const RECTL Whole = {0, 0, Client->Width, Client->Height};
+        const RECTL *Part = Exact ? &Current->DxDirty.Rects[Index] : &Whole;
+        RECT Changed;
+
+        if (DwmGpuDamageBounds(&Changed, Space->Width, Space->Height,
+                               Client->Left + Part->left - 1, Client->Top + Part->top - 1,
+                               Client->Left + Part->right + 1, Client->Top + Part->bottom + 1) &&
+            DwmGpuDamageIntersects(&Changed, Interest))
+            return TRUE;
+    }
+    return FALSE;
 }
 
 static BOOL
@@ -122,12 +156,8 @@ DwmGpuSceneWindowSameForCapture(const DWM_WIN *Current, const DWM_WIN *Old,
             !DwmGpuClientGeometry(Current, &Owner, &Client))
             return FALSE;
 
-        if (DwmGpuDamageBounds(&Changed, Space->Width, Space->Height,
-                               Client.Left - 1, Client.Top - 1,
-                               Client.Left + Client.Width + 1,
-                               Client.Top + Client.Height + 1) &&
-            (DwmGpuDamageIntersects(&Changed, CurrentInterest) ||
-             DwmGpuDamageIntersects(&Changed, OldInterest)))
+        if (DwmGpuSceneClientChanged(Current, Old->DxUpdateId, &Client, Space, CurrentInterest) ||
+            DwmGpuSceneClientChanged(Current, Old->DxUpdateId, &Client, Space, OldInterest))
             return FALSE;
 
         /* A retained client presents each frame from another buffer. */
@@ -380,29 +410,15 @@ DwmGpuSceneDependencies(const DWM_WIN *Windows, ULONG Count,
 }
 
 static BOOL
-DwmGpuSceneLowerSame(const DWM_GPU_SCENE_CACHE *Cache,
-                     const DWM_WIN *Windows, ULONG OwnerIndex,
+DwmGpuSceneBelowSame(const DWM_GPU_SCENE_CACHE *Cache,
+                     const DWM_WIN *Windows, ULONG OwnerIndex, ULONG OldOwner, RECT Capture,
                      const RECTL *BlurRects, ULONG BlurRectCount)
 {
-    DWM_WIN Owner = DwmGpuCacheBlurOwner(&Windows[OwnerIndex]), Previous;
     BOOL CurrentRelevant[DWM_MAX_WINDOWS], PreviousRelevant[DWM_MAX_WINDOWS];
     RECT CurrentRequired[DWM_MAX_WINDOWS], PreviousRequired[DWM_MAX_WINDOWS];
-    ULONG OldOwner, CurrentIndex = 0, PreviousIndex = 0;
-    RECT Capture;
+    ULONG CurrentIndex = 0, PreviousIndex = 0;
 
-    if (Owner.AnimFlags != 0 || !DwmGpuSceneWindowBounds(&Owner, &Cache->Space, TRUE, &Capture))
-        return FALSE;
-    for (OldOwner = 0; OldOwner < Cache->Count; ++OldOwner)
-        if (Cache->Windows[OldOwner].SurfaceId == Owner.SurfaceId &&
-            Cache->Windows[OldOwner].Generation == Owner.Generation)
-            break;
-    if (OldOwner == Cache->Count)
-        return FALSE;
-    Previous = DwmGpuCacheBlurOwner(&Cache->Windows[OldOwner]);
-    if (memcmp(&Owner, &Previous, sizeof(Owner)) != 0 ||
-        !DwmGpuSceneRegionsSame(&Windows[OwnerIndex], &Cache->Windows[OldOwner],
-                                 BlurRects, BlurRectCount, Cache->BlurRects, Cache->BlurRectCount) ||
-        !DwmGpuSceneDependencies(Windows, OwnerIndex, &Cache->Space, Capture,
+    if (!DwmGpuSceneDependencies(Windows, OwnerIndex, &Cache->Space, Capture,
                                  CurrentRelevant, CurrentRequired) ||
         !DwmGpuSceneDependencies(Cache->Windows, OldOwner, &Cache->Space, Capture,
                                  PreviousRelevant, PreviousRequired))
@@ -426,11 +442,44 @@ DwmGpuSceneLowerSame(const DWM_GPU_SCENE_CACHE *Cache,
     }
 }
 
+/* The parts of DwmGpuFrameBlurInterests under which the scene changed, or DWM_GPU_LOWER_UNKNOWN */
+static ULONG
+DwmGpuSceneLowerChanges(const DWM_GPU_SCENE_CACHE *Cache,
+                        const DWM_WIN *Windows, ULONG OwnerIndex,
+                        const RECTL *BlurRects, ULONG BlurRectCount)
+{
+    DWM_WIN Owner = DwmGpuCacheBlurOwner(&Windows[OwnerIndex]), Previous;
+    ULONG OldOwner, Count, Index, Changes = 0;
+    RECT Interests[4];
+
+    if (Owner.AnimFlags != 0 || !DwmGpuSceneWindowBounds(&Owner, &Cache->Space, TRUE, &Interests[0]))
+        return DWM_GPU_LOWER_UNKNOWN;
+    for (OldOwner = 0; OldOwner < Cache->Count; ++OldOwner)
+        if (Cache->Windows[OldOwner].SurfaceId == Owner.SurfaceId &&
+            Cache->Windows[OldOwner].Generation == Owner.Generation)
+            break;
+    if (OldOwner == Cache->Count)
+        return DWM_GPU_LOWER_UNKNOWN;
+    Previous = DwmGpuCacheBlurOwner(&Cache->Windows[OldOwner]);
+    if (memcmp(&Owner, &Previous, sizeof(Owner)) != 0 ||
+        !DwmGpuSceneRegionsSame(&Windows[OwnerIndex], &Cache->Windows[OldOwner],
+                                 BlurRects, BlurRectCount, Cache->BlurRects, Cache->BlurRectCount))
+        return DWM_GPU_LOWER_UNKNOWN;
+    Count = DwmGpuFrameBlurInterests(&Owner, Cache->Space.BlurRadius, Cache->Space.OriginX, Cache->Space.OriginY,
+                                     Cache->Space.Width, Cache->Space.Height, Interests);
+    for (Index = 0; Index < max(Count, 1u); ++Index)
+    {
+        if (!DwmGpuSceneBelowSame(Cache, Windows, OwnerIndex, OldOwner, Interests[Index], BlurRects, BlurRectCount))
+            Changes |= 1u << Index;
+    }
+    return Count == 0 && Changes != 0 ? DWM_GPU_LOWER_UNKNOWN : Changes;
+}
+
 static void
 DwmGpuCacheScene(DWM_GPU_SCENE_CACHE *Cache, const DWM_WIN *Windows,
                  ULONG Count, const RECTL *BlurRects, ULONG BlurRectCount,
                  const DWM_GPU_SCENE_SPACE *Space, BOOL RefreshBackdrop,
-                 BOOL *LowerUnchanged)
+                 ULONG *LowerChanges)
 {
     ULONG Index;
     BOOL Valid = Cache->Valid && !RefreshBackdrop &&
@@ -449,13 +498,15 @@ DwmGpuCacheScene(DWM_GPU_SCENE_CACHE *Cache, const DWM_WIN *Windows,
         /* The same owner must terminate the unchanged prefix. Its regions
          * also determine whether an explicit blur precedes its own shadow
          * and material, so they must preserve the first capture's meaning. */
-        LowerUnchanged[Index] = Same && Index < Cache->Count &&
-                Cache->Windows[Index].SurfaceId == Current.SurfaceId &&
-                Cache->Windows[Index].Generation == Current.Generation &&
-                DwmGpuSceneRegionsSame(&Cache->Windows[Index], &Current,
-                                        Cache->BlurRects, Cache->BlurRectCount, BlurRects, BlurRectCount);
-        if (Valid && !LowerUnchanged[Index])
-            LowerUnchanged[Index] = DwmGpuSceneLowerSame(Cache, Windows, Index, BlurRects, BlurRectCount);
+        LowerChanges[Index] = DWM_GPU_LOWER_UNKNOWN;
+        if (Same && Index < Cache->Count &&
+            Cache->Windows[Index].SurfaceId == Current.SurfaceId &&
+            Cache->Windows[Index].Generation == Current.Generation &&
+            DwmGpuSceneRegionsSame(&Cache->Windows[Index], &Current,
+                                   Cache->BlurRects, Cache->BlurRectCount, BlurRects, BlurRectCount))
+            LowerChanges[Index] = 0;
+        else if (Valid)
+            LowerChanges[Index] = DwmGpuSceneLowerChanges(Cache, Windows, Index, BlurRects, BlurRectCount);
         Same = Same && Index < Cache->Count && Current.AnimFlags == 0 &&
                 DwmGpuSceneWindowSame(&Cache->Windows[Index], &Current,
                                       Cache->BlurRects, Cache->BlurRectCount, BlurRects, BlurRectCount);

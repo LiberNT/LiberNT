@@ -63,7 +63,10 @@ TestWide(PFN_GETTEMPPATH2W pGetTempPath2W)
     SetLastError(0xdeadbeef);
     Ret = pGetTempPath2W(3, Small);
     ok(Ret == Length + 1, "Expected %lu, got %lu\n", Length + 1, Ret);
-    ok(Small[0] == 0 && Small[1] == 0 && Small[2] == 0, "The buffer was not cleared\n");
+    if (IsLocalSystem())
+        ok(Small[0] == L'x' && Small[1] == L'x' && Small[2] == L'x', "The buffer was changed\n");
+    else
+        ok(Small[0] == 0 && Small[1] == 0 && Small[2] == 0, "The buffer was not cleared\n");
     ok(Small[3] == L'x', "The buffer was written past its size\n");
     ok(GetLastError() == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %lu\n", GetLastError());
 

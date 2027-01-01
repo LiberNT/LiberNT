@@ -8,5 +8,5 @@
 add_library(jh7110pmic MODULE jh7110pmic.c jh7110pmic.rc)
 set_module_type(jh7110pmic kernelmodedriver)
 add_importlibs(jh7110pmic ntoskrnl hal)
-add_cd_file(TARGET jh7110pmic DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET jh7110pmic DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(jh7110pmic jh7110pmic.inf)

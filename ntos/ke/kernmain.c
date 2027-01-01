@@ -133,7 +133,7 @@ KiCalloutOnNewStack(
     PVOID NewStack;
 
     ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
-    ASSERT(Size <= KERNEL_LARGE_STACK_SIZE);
+    ASSERT(Size <= MAXIMUM_EXPANSION_SIZE);
     ASSERT(!Wait || KeGetCurrentIrql() <= APC_LEVEL);
 
     if (Wait)
@@ -506,6 +506,7 @@ KiInitSystem(VOID)
     KeInitializeDpc(&KiTimerExpireDpc, KiTimerExpiration, NULL);
     KiSetTargetProcessorDpc(&KiTimerExpireDpc, 0);
 
+    KiArchPrepareServiceTable(MainSSDT, MainSSPT, KiServiceLimit);
     KeServiceDescriptorTable[0].Base = MainSSDT;
     KeServiceDescriptorTable[0].Count = NULL;
     KeServiceDescriptorTable[0].Limit = KiServiceLimit;

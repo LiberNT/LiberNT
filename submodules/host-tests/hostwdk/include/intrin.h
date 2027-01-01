@@ -8,10 +8,8 @@
 #ifndef _HOST_INTRIN_H
 #define _HOST_INTRIN_H
 
-#define _VCRT_X86_INTRINSICS 1
-#define _VCRT_AMD64_INTRINSICS 1
 #define _INTRIN_H_
-#include <x86intrin.h>
+#include <hostarchtypes.h>
 
 /* winnt.h includes this file before it defines the base types the declarations below use */
 typedef char CHAR;
@@ -81,60 +79,24 @@ typedef void *PVOID;
 #define _bittestandreset64 HostIntrinsic_bittestandreset64
 #define _bittestandcomplement64 HostIntrinsic_bittestandcomplement64
 #define _byteswap_uint64 HostIntrinsic_byteswap_uint64
-#define __readgsbyte HostIntrinsic__readgsbyte
-#define __readgsword HostIntrinsic__readgsword
-#define __readgsdword HostIntrinsic__readgsdword
-#define __readgsqword HostIntrinsic__readgsqword
-#define __writegsbyte HostIntrinsic__writegsbyte
-#define __writegsword HostIntrinsic__writegsword
-#define __writegsdword HostIntrinsic__writegsdword
-#define __writegsqword HostIntrinsic__writegsqword
-#define __readmsr HostIntrinsic__readmsr
-#define __writemsr HostIntrinsic__writemsr
-#define __readcr0 HostIntrinsic__readcr0
-#define __readcr2 HostIntrinsic__readcr2
-#define __readcr3 HostIntrinsic__readcr3
-#define __readcr4 HostIntrinsic__readcr4
-#define __writecr0 HostIntrinsic__writecr0
-#define __writecr3 HostIntrinsic__writecr3
-#define __writecr4 HostIntrinsic__writecr4
-#define __cpuid HostIntrinsic__cpuid
-#define __cpuidex HostIntrinsic__cpuidex
-#define __invlpg HostIntrinsic__invlpg
-#define __wbinvd HostIntrinsic__wbinvd
-#define __readdr HostIntrinsic__readdr
-#define __writedr HostIntrinsic__writedr
-#define __lidt HostIntrinsic__lidt
-#define __sidt HostIntrinsic__sidt
-#define _lgdt HostIntrinsic_lgdt
-#define _sgdt HostIntrinsic_sgdt
-#define __readeflags HostIntrinsic__readeflags
-#define __writeeflags HostIntrinsic__writeeflags
-#define _mm_mfence HostIntrinsic_mm_mfence
-#define _mm_pause HostIntrinsic_mm_pause
-#define _mm_lfence HostIntrinsic_mm_lfence
-#define _mm_sfence HostIntrinsic_mm_sfence
-#define _mm_clflush HostIntrinsic_mm_clflush
-#define _mm_clflushopt HostIntrinsic_mm_clflushopt
-#define __halt HostIntrinsic__halt
 #define _disable HostIntrinsic_disable
 #define _enable HostIntrinsic_enable
 #define __debugbreak HostIntrinsic__debugbreak
-#define __int2c HostIntrinsic__int2c
 #define __fastfail HostIntrinsic__fastfail
 #define __nop HostIntrinsic__nop
-#define __inbyte HostIntrinsic__inbyte
-#define __inword HostIntrinsic__inword
-#define __indword HostIntrinsic__indword
-#define __outbyte HostIntrinsic__outbyte
-#define __outword HostIntrinsic__outword
-#define __outdword HostIntrinsic__outdword
-#define __inbytestring HostIntrinsic__inbytestring
-#define __inwordstring HostIntrinsic__inwordstring
-#define __indwordstring HostIntrinsic__indwordstring
-#define __outbytestring HostIntrinsic__outbytestring
-#define __outwordstring HostIntrinsic__outwordstring
-#define __outdwordstring HostIntrinsic__outdwordstring
+
+#ifndef _M_AMD64
+#define __iso_volatile_load8(p) (*(const volatile char *)(p))
+#define __iso_volatile_load16(p) (*(const volatile short *)(p))
+#define __iso_volatile_load32(p) (*(const volatile int *)(p))
+#define __iso_volatile_load64(p) (*(const volatile long long *)(p))
+#define __iso_volatile_store8(p, v) (*(volatile char *)(p) = (v))
+#define __iso_volatile_store16(p, v) (*(volatile short *)(p) = (v))
+#define __iso_volatile_store32(p, v) (*(volatile int *)(p) = (v))
+#define __iso_volatile_store64(p, v) (*(volatile long long *)(p) = (v))
+#endif
+
+#include <hostarchnames.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -203,69 +165,16 @@ ULONG64 _byteswap_uint64(ULONG64 Value);
 #define _ReadWriteBarrier() __atomic_signal_fence(__ATOMIC_SEQ_CST)
 #define _ReadBarrier() __atomic_signal_fence(__ATOMIC_SEQ_CST)
 #define _WriteBarrier() __atomic_signal_fence(__ATOMIC_SEQ_CST)
-#define __faststorefence() __atomic_thread_fence(__ATOMIC_SEQ_CST)
 
-/* Processor state: the IRQL is CR8, a per-thread host value; GS reads come from a host processor block */
-extern _Thread_local ULONG64 HostCr8;
-#define __readcr8() HostCr8
-#define __writecr8(v) ((void)(HostCr8 = (v)))
-UCHAR __readgsbyte(ULONG Offset);
-USHORT __readgsword(ULONG Offset);
-ULONG __readgsdword(ULONG Offset);
-ULONG64 __readgsqword(ULONG Offset);
-VOID __writegsbyte(ULONG Offset, UCHAR Data);
-VOID __writegsword(ULONG Offset, USHORT Data);
-VOID __writegsdword(ULONG Offset, ULONG Data);
-VOID __writegsqword(ULONG Offset, ULONG64 Data);
-ULONG64 __readmsr(ULONG Register);
-VOID __writemsr(ULONG Register, ULONG64 Value);
-ULONG64 __readcr0(VOID);
-ULONG64 __readcr2(VOID);
-ULONG64 __readcr3(VOID);
-ULONG64 __readcr4(VOID);
-VOID __writecr0(ULONG64 Data);
-VOID __writecr3(ULONG64 Data);
-VOID __writecr4(ULONG64 Data);
-VOID __cpuid(int CpuInfo[4], int Function);
-VOID __cpuidex(int CpuInfo[4], int Function, int SubFunction);
-VOID __invlpg(PVOID Address);
-VOID __wbinvd(VOID);
-unsigned __int64 __readdr(unsigned int DebugRegister);
-void __writedr(unsigned int DebugRegister, unsigned __int64 Value);
-void __lidt(void *Source);
-void __sidt(void *Destination);
-void _lgdt(void *Source);
-void _sgdt(void *Destination);
-unsigned __int64 __readeflags(void);
-void __writeeflags(unsigned __int64 Value);
-void _mm_mfence(void);
-void _mm_pause(void);
-void _mm_lfence(void);
-void _mm_sfence(void);
-void _mm_clflush(void const *Address);
-void _mm_clflushopt(void const *Address);
-VOID __halt(VOID);
 VOID _disable(VOID);
 VOID _enable(VOID);
 VOID __debugbreak(VOID);
-VOID __int2c(VOID);
 VOID __fastfail(ULONG Code);
 VOID __nop(VOID);
-UCHAR __inbyte(USHORT Port);
-USHORT __inword(USHORT Port);
-ULONG __indword(USHORT Port);
-VOID __outbyte(USHORT Port, UCHAR Data);
-VOID __outword(USHORT Port, USHORT Data);
-VOID __outdword(USHORT Port, ULONG Data);
-VOID __inbytestring(USHORT Port, UCHAR *Buffer, ULONG Count);
-VOID __inwordstring(USHORT Port, USHORT *Buffer, ULONG Count);
-VOID __indwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
-VOID __outbytestring(USHORT Port, UCHAR *Buffer, ULONG Count);
-VOID __outwordstring(USHORT Port, USHORT *Buffer, ULONG Count);
-VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 #ifdef __cplusplus
 }
 #endif
+#include <hostarch.h>
 
 #define __stosb(d, v, n) memset((d), (v), (n))
 #define __stosq(d, v, n) do { ULONG64 *_d = (ULONG64 *)(d); size_t _n = (n); while (_n--) *_d++ = (v); } while (0)

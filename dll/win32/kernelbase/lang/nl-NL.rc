@@ -1,0 +1,29 @@
+/*
+ * PROJECT:     LiberNT KernelBase
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Names of language groups, nl-NL
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_DUTCH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    1 "West Europa en Verenigde Staten"
+    2 "Centraal Europa"
+    3 "Baltisch"
+    4 "Grieks"
+    5 "Cyrillisch"
+    6 "Turks"
+    7 "Japans"
+    8 "Koreaans"
+    9 "Traditioneel Chinees"
+    10 "Vereenvoudigd Chinees"
+    11 "Thais"
+    12 "Hebreeuws"
+    13 "Arabisch"
+    14 "Vietnamees"
+    15 "Indisch"
+    16 "Georgisch"
+    17 "Armeens"
+END

@@ -180,6 +180,77 @@ static void CheckBurstOrdering(struct d3d12_test_context *context)
     queue2->Release();
 }
 
+static void CheckClock(struct d3d12_test_context *context, D3D12_COMMAND_LIST_TYPE type)
+{
+    D3D12_COMMAND_QUEUE_DESC qdesc = {};
+    D3D12_QUERY_HEAP_DESC query_desc = {};
+    D3D12_HEAP_PROPERTIES heap = {};
+    D3D12_RESOURCE_DESC desc = {};
+    ID3D12CommandQueue *queue = NULL;
+    ID3D12CommandAllocator *allocator = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    ID3D12QueryHeap *queries = NULL;
+    ID3D12Resource *readback = NULL;
+    ID3D12Fence *fence = NULL;
+    HANDLE event = CreateEventA(NULL, FALSE, FALSE, NULL);
+    UINT64 frequency = 0, gpu[2] = {}, cpu[2] = {}, *stamp = NULL;
+    LARGE_INTEGER before = {}, after = {};
+    HRESULT hr;
+
+    qdesc.Type = type;
+    query_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    query_desc.Count = 1;
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = sizeof(UINT64);
+    desc.Height = desc.DepthOrArraySize = desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    context->device->CreateCommandQueue(&qdesc, __uuidof(ID3D12CommandQueue), reinterpret_cast<void **>(&queue));
+    context->device->CreateCommandAllocator(type, __uuidof(ID3D12CommandAllocator), reinterpret_cast<void **>(&allocator));
+    context->device->CreateQueryHeap(&query_desc, __uuidof(ID3D12QueryHeap), reinterpret_cast<void **>(&queries));
+    context->device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, NULL,
+            __uuidof(ID3D12Resource), reinterpret_cast<void **>(&readback));
+    context->device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), reinterpret_cast<void **>(&fence));
+    if (allocator) context->device->CreateCommandList(0, type, allocator, NULL, __uuidof(ID3D12GraphicsCommandList),
+            reinterpret_cast<void **>(&list));
+    ok(queue && list && queries && readback && fence && event, "type %u: setup failed\n", type);
+    if (queue && list && queries && readback && fence && event)
+    {
+        ID3D12CommandList *lists[1] = { list };
+
+        list->EndQuery(queries, D3D12_QUERY_TYPE_TIMESTAMP, 0);
+        list->ResolveQueryData(queries, D3D12_QUERY_TYPE_TIMESTAMP, 0, 1, readback, 0);
+        list->Close();
+        hr = queue->GetTimestampFrequency(&frequency);
+        ok(hr == S_OK && frequency != 0, "type %u: GetTimestampFrequency hr %#lx, %I64u\n", type, hr, frequency);
+        QueryPerformanceCounter(&before);
+        hr = queue->GetClockCalibration(&gpu[0], &cpu[0]);
+        ok(hr == S_OK, "type %u: first GetClockCalibration failed: %#lx\n", type, hr);
+        queue->ExecuteCommandLists(1, lists);
+        queue->Signal(fence, 1);
+        fence->SetEventOnCompletion(1, event);
+        ok(WaitForSingleObject(event, D3D12_TEST_WAIT) == WAIT_OBJECT_0, "type %u: the list did not finish\n", type);
+        hr = queue->GetClockCalibration(&gpu[1], &cpu[1]);
+        QueryPerformanceCounter(&after);
+        ok(hr == S_OK, "type %u: second GetClockCalibration failed: %#lx\n", type, hr);
+        ok(cpu[0] >= (UINT64)before.QuadPart && cpu[1] >= cpu[0] && cpu[1] <= (UINT64)after.QuadPart,
+                "type %u: processor clock %I64u, %I64u outside %I64u to %I64u\n", type, cpu[0], cpu[1],
+                (UINT64)before.QuadPart, (UINT64)after.QuadPart);
+        hr = readback->Map(0, NULL, reinterpret_cast<void **>(&stamp));
+        ok(hr == S_OK && stamp && *stamp >= gpu[0] && *stamp <= gpu[1],
+                "type %u: timestamp %I64u outside the GPU clock's %I64u to %I64u\n", type, stamp ? *stamp : 0, gpu[0], gpu[1]);
+        if (stamp) readback->Unmap(0, NULL);
+    }
+    if (event) CloseHandle(event);
+    if (fence) fence->Release();
+    if (readback) readback->Release();
+    if (queries) queries->Release();
+    if (list) list->Release();
+    if (allocator) allocator->Release();
+    if (queue) queue->Release();
+}
+
 static void RunQueue(void *)
 {
     struct d3d12_test_context context;
@@ -207,6 +278,8 @@ static void RunQueue(void *)
         if (handles[i]) CloseHandle(handles[i]);
     }
     CheckBurstOrdering(&context);
+    CheckClock(&context, D3D12_COMMAND_LIST_TYPE_DIRECT);
+    CheckClock(&context, D3D12_COMMAND_LIST_TYPE_COMPUTE);
     ok(context.device->GetDeviceRemovedReason() == S_OK, "device removed: %#lx\n",
             context.device->GetDeviceRemovedReason());
     d3d12_test_destroy(&context);

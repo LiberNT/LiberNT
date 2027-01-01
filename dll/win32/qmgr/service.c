@@ -105,6 +105,9 @@ VOID WINAPI
 ServiceMain(DWORD dwArgc, LPWSTR *lpszArgv)
 {
     HANDLE fileTxThread;
+#ifdef __LIBERNT__
+    HANDLE notifyThread;
+#endif
     DWORD threadId;
     TRACE("\n");
 
@@ -134,6 +137,17 @@ ServiceMain(DWORD dwArgc, LPWSTR *lpszArgv)
         return;
     }
 
+#ifdef __LIBERNT__
+    notify_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    notifyThread = notify_event ? CreateThread(NULL, 0, notify_thread, NULL, 0, NULL) : NULL;
+    if (!notifyThread)
+    {
+        ERR("Failed starting notification thread: error %ld\n", GetLastError());
+        UpdateStatus(SERVICE_STOPPED, NO_ERROR, 0);
+        return;
+    }
+#endif
+
     fileTxThread = CreateThread(NULL, 0, fileTransfer, NULL, 0, &threadId);
     if (!fileTxThread)
     {
@@ -145,6 +159,9 @@ ServiceMain(DWORD dwArgc, LPWSTR *lpszArgv)
     UpdateStatus(SERVICE_RUNNING, NO_ERROR, 0);
 
     WaitForSingleObject(fileTxThread, INFINITE);
+#ifdef __LIBERNT__
+    WaitForSingleObject(notifyThread, INFINITE);
+#endif
     UpdateStatus(SERVICE_STOPPED, NO_ERROR, 0);
     CloseHandle(stop_event);
     TRACE("service stopped\n");

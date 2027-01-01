@@ -11,4 +11,4 @@ add_library(wdmaud.drv MODULE
 set_module_type(wdmaud.drv win32dll UNICODE)
 set_target_properties(wdmaud.drv PROPERTIES SUFFIX "")
 add_importlibs(wdmaud.drv winmm setupapi ksuser advapi32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET wdmaud.drv DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET wdmaud.drv DESTINATION libernt/system32 FOR all)

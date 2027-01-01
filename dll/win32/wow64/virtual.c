@@ -439,8 +439,19 @@ NTSTATUS WINAPI wow64_NtLockVirtualMemory( UINT *args )
 static void notify_map_view_of_section( HANDLE handle, void *addr, SIZE_T size, ULONG alloc,
                                         ULONG protect, NTSTATUS *ret_status )
 {
+    MEMORY_BASIC_INFORMATION memory;
     SECTION_IMAGE_INFORMATION info;
     NTSTATUS status;
+
+    if ((protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) &&
+        pBTCpuNotifyMemoryProtect &&
+        !NtQueryVirtualMemory( GetCurrentProcess(), addr, MemoryBasicInformation, &memory, sizeof(memory), NULL ) &&
+        memory.Type == MEM_MAPPED)
+    {
+        pBTCpuNotifyMemoryProtect( addr, size, protect, FALSE, 0 );
+        pBTCpuNotifyMemoryProtect( addr, size, protect, TRUE, 0 );
+        return;
+    }
 
     if (!NtCurrentTeb()->Tib.ArbitraryUserPointer) return;
     if (NtQuerySection( handle, SectionImageInformation, &info, sizeof(info), NULL )) return;

@@ -866,6 +866,15 @@ CmpDeepCopyKey(
 
 NTSTATUS
 NTAPI
+CmpDeepCopySubKey(
+    _In_ PHHIVE SourceHive,
+    _In_ HCELL_INDEX SourceCell,
+    _In_ PHHIVE DestinationHive,
+    _In_ HCELL_INDEX ParentCell,
+    _In_ HSTORAGE_TYPE StorageType);
+
+NTSTATUS
+NTAPI
 CmpLoadAppHive(
     POBJECT_ATTRIBUTES TargetKey,
     POBJECT_ATTRIBUTES SourceFile,
@@ -1115,6 +1124,11 @@ BOOLEAN
 CmpIsHardwareTree(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb);
 
+ULONG
+NTAPI
+CmpGetNameLength(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb);
+
 PUNICODE_STRING
 NTAPI
 CmpConstructName(
@@ -1334,6 +1348,10 @@ CmpLockRegistryExclusive(VOID);
 VOID
 NTAPI
 CmpSetGlobalQuotaAllowed(VOID);
+
+ULONG
+NTAPI
+CmpQueryGlobalQuotaUsed(VOID);
 
 BOOLEAN
 NTAPI

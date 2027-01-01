@@ -8,6 +8,7 @@
  */
 
 #include <mm/include/mm.h>
+#include "../../kdbg/kdbbreak.h"
 
 typedef struct _MI_CLONE_WORK
 {
@@ -515,7 +516,7 @@ MiCloneFault(PMI_ADDRESS_SPACE Space, ULONG64 Va, ULONG Access, BOOLEAN ConsumeG
             }
             Source = MiPfnMapFrame(&System->Pfn, Frame);
             Target = MiPfnMapFrame(&System->Pfn, NewFrame);
-            RtlCopyMemory(Target, Source, PAGE_SIZE);
+            KdbCopyUserPage(Target, Source, Frame);
             MiPfnUnmapFrame(&System->Pfn, Target);
             MiPfnUnmapFrame(&System->Pfn, Source);
             if (MI_PROT_LEAF_CACHE(Protection) != 0)
@@ -787,7 +788,7 @@ MiClonePublishPage(PMI_ADDRESS_SPACE Source, PMI_ADDRESS_SPACE Target, PMI_CLONE
         PVOID From = MiPfnMapFrame(&Source->System->Pfn, Frame);
         PVOID To = MiPfnMapFrame(&Source->System->Pfn, Work->CopyFrame);
 
-        RtlCopyMemory(To, From, PAGE_SIZE);
+        KdbCopyUserPage(To, From, Frame);
         MiPfnUnmapFrame(&Source->System->Pfn, To);
         MiPfnUnmapFrame(&Source->System->Pfn, From);
         if (!Valid)
@@ -926,6 +927,8 @@ MiCloneRollback(PMI_ADDRESS_SPACE Target)
             MiAdjustSegmentCount(&Vad->Segment->MappedViews, -1);
             if (!Vad->CacheView)
                 MiAdjustTruncationViews(Vad->Segment, -1);
+            if (MiViewWritesFile(Vad))
+                MiAdjustSegmentCount(&Vad->Segment->WritableViews, -1);
             if (Vad->WritableUser)
                 MiAdjustSegmentCount(&Vad->Segment->WritableUserViews, -1);
             MiSegmentDereference(Vad->Segment);
@@ -1010,6 +1013,8 @@ MiCloneAddressSpace(PMI_ADDRESS_SPACE Source, PMI_ADDRESS_SPACE Target)
             MiAdjustSegmentCount(&Vad->Segment->MappedViews, 1);
             if (!Vad->CacheView)
                 MiAdjustTruncationViews(Vad->Segment, 1);
+            if (MiViewWritesFile(Vad))
+                MiAdjustSegmentCount(&Vad->Segment->WritableViews, 1);
             if (Vad->WritableUser)
                 MiAdjustSegmentCount(&Vad->Segment->WritableUserViews, 1);
         }

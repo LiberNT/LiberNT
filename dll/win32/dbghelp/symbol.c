@@ -2879,7 +2879,16 @@ BOOL WINAPI SymEnumLines(HANDLE hProcess, ULONG64 base, PCSTR compiland,
 
     if (!module_init_pair(&pair, hProcess, base)) return FALSE;
     if (!(compiland_regex = file_regex(compiland))) return FALSE;
+#ifdef __LIBERNT__
+    if (!(srcfile_regex = file_regex(srcfile)))
+    {
+        HeapFree(GetProcessHeap(), 0, compiland_regex);
+        return FALSE;
+    }
+    SetLastError(ERROR_SUCCESS);
+#else
     if (!(srcfile_regex = file_regex(srcfile))) return FALSE;
+#endif
 
     while ((module_format_vtable_iterator_next(pair.effective, &iter,
                                                MODULE_FORMAT_VTABLE_INDEX(enumerate_lines))))
@@ -2911,7 +2920,11 @@ BOOL WINAPI SymEnumLines(HANDLE hProcess, ULONG64 base, PCSTR compiland,
             if (dli->is_source_file)
             {
                 file = source_get(pair.effective, dli->u.source_file);
+#ifdef __LIBERNT__
+                if (file && strlen(file) < ARRAY_SIZE(sci.FileName) && symt_match_stringAW(file, srcfile_regex, FALSE))
+#else
                 if (file && symt_match_stringAW(file, srcfile_regex, FALSE))
+#endif
                     strcpy(sci.FileName, file);
                 else
                     sci.FileName[0] = '\0';
@@ -2922,7 +2935,11 @@ BOOL WINAPI SymEnumLines(HANDLE hProcess, ULONG64 base, PCSTR compiland,
                 sci.Obj[0] = '\0'; /* FIXME */
                 sci.LineNumber = dli->line_number;
                 sci.Address = dli->u.address;
+#ifdef __LIBERNT__
+                if (!cb(&sci, user)) SetLastError(ERROR_CANCELLED);
+#else
                 if (!cb(&sci, user)) break;
+#endif
             }
         }
     }

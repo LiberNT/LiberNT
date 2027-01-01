@@ -1,6 +1,6 @@
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/drivers/base/kdnet)
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/drivers/base/kdnet)
 
 add_executable(kdnet_unittest RemoteKey.c testlist.c)
 set_module_type(kdnet_unittest win32cui)

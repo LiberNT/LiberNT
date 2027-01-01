@@ -10,8 +10,30 @@
 #include <sddl.h>
 #include <setupapi.h>
 #include <cfgmgr32.h>
+#include <initguid.h>
+#include <devpkey.h>
 
 #define RESULT_VALID 0x40000000
+
+static BOOL
+ReadNodeProperties(DEVINST Node, ULONG Status)
+{
+    DEVPROP_BOOLEAN Flag;
+    DEVPROPTYPE Type;
+    ULONG Size = sizeof(Flag);
+
+    if (CM_Get_DevNode_PropertyW(Node, &DEVPKEY_Device_IsPresent, &Type, (BYTE *)&Flag, &Size, 0) != CR_SUCCESS ||
+        Type != DEVPROP_TYPE_BOOLEAN || Size != sizeof(Flag) || Flag != DEVPROP_TRUE)
+        return FALSE;
+    Size = sizeof(Flag);
+    if (CM_Get_DevNode_PropertyW(Node, &DEVPKEY_Device_HasProblem, &Type, (BYTE *)&Flag, &Size, 0) != CR_SUCCESS ||
+        Type != DEVPROP_TYPE_BOOLEAN || Size != sizeof(Flag) || Flag != ((Status & DN_HAS_PROBLEM) ? DEVPROP_TRUE : DEVPROP_FALSE))
+        return FALSE;
+
+    Size = 0;
+    return CM_Get_DevNode_PropertyW(Node, &DEVPKEY_Device_Stack, &Type, NULL, &Size, 0) == CR_BUFFER_SMALL &&
+           Type == DEVPROP_TYPE_STRING_LIST && Size >= 2 * sizeof(WCHAR);
+}
 
 /* Counts the present devices, and those of them whose hardware IDs and status can be read */
 static
@@ -42,7 +64,8 @@ CountPresentDevices(
         }
         if (CM_Get_Device_IDW(Device.DevInst, Instance, ARRAYSIZE(Instance), 0) == CR_SUCCESS &&
             CM_Locate_DevNodeW(&Located, Instance, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS &&
-            CM_Get_DevNode_Status(&Status, &Problem, Located, 0) == CR_SUCCESS)
+            CM_Get_DevNode_Status(&Status, &Problem, Located, 0) == CR_SUCCESS &&
+            ReadNodeProperties(Located, Status))
         {
             (*Readable)++;
         }
@@ -123,6 +146,7 @@ START_TEST(DeviceListLowIntegrity)
 {
     SID_AND_ATTRIBUTES Restricting[4] = { { NULL } };
     static PCWSTR RestrictingSids[4] = { L"S-1-1-0", L"S-1-5-32-545", L"S-1-5-12", L"S-1-5-4" };
+    SID_AND_ATTRIBUTES Admin = { NULL };
     HANDLE Token, Low, Restricted;
     ULONG Count, Readable, i;
     char **Argv;
@@ -140,6 +164,20 @@ START_TEST(DeviceListLowIntegrity)
         skip("OpenProcessToken failed: %lu\n", GetLastError());
         return;
     }
+
+    if (ConvertStringSidToSidW(L"S-1-5-32-544", &Admin.Sid))
+    {
+        if (CreateRestrictedToken(Token, DISABLE_MAX_PRIVILEGE, 1, &Admin, 0, NULL, 0, NULL, &Restricted))
+        {
+            CheckChild("administrators disabled", Restricted, Count, Readable);
+            CloseHandle(Restricted);
+        }
+        else
+            ok(0, "CreateRestrictedToken failed %lu\n", GetLastError());
+        LocalFree(Admin.Sid);
+    }
+    else
+        ok(0, "ConvertStringSidToSid failed %lu\n", GetLastError());
 
     ok(DuplicateTokenEx(Token, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &Low),
        "DuplicateTokenEx failed: %lu\n", GetLastError());

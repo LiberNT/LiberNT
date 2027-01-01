@@ -60,8 +60,8 @@ ConDllInitialize(
     _In_opt_ PWSTR SessionDir)
 {
     WCHAR Path[MAX_PATH];
+    UNICODE_STRING FullName = { 0, sizeof(Path), Path };
     PWSTR Name;
-    DWORD Length;
 
     UNREFERENCED_PARAMETER(SessionDir);
 
@@ -70,8 +70,8 @@ ConDllInitialize(
 
     ConsoleDropShellStartupFlags();
 
-    Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
-    if (Length && Length < ARRAYSIZE(Path))
+    /* GetModuleFileNameW can already be hooked, and the imports that the hook uses are not resolved yet */
+    if (NT_SUCCESS(LdrGetDllFullName(NULL, &FullName)))
     {
         Name = wcsrchr(Path, L'\\');
         SetConsoleInputExeNameW(Name ? Name + 1 : Path);
@@ -110,22 +110,7 @@ SetStdHandle(
     _In_ DWORD nStdHandle,
     _In_ HANDLE hHandle)
 {
-    RTL_USER_PROCESS_PARAMETERS *Parameters = NtCurrentTeb()->Peb->ProcessParameters;
-
-    switch (nStdHandle)
-    {
-        case STD_INPUT_HANDLE:
-            Parameters->hStdInput = hHandle;
-            return TRUE;
-        case STD_OUTPUT_HANDLE:
-            Parameters->hStdOutput = hHandle;
-            return TRUE;
-        case STD_ERROR_HANDLE:
-            Parameters->hStdError = hHandle;
-            return TRUE;
-    }
-    SetLastError(ERROR_INVALID_HANDLE);
-    return FALSE;
+    return SetStdHandleEx(nStdHandle, hHandle, NULL);
 }
 
 BOOL
@@ -150,6 +135,8 @@ SetStdHandleEx(
             Slot = &Parameters->hStdError;
             break;
         default:
+            if (phPrevValue)
+                *phPrevValue = NULL;
             SetLastError(ERROR_INVALID_HANDLE);
             return FALSE;
     }

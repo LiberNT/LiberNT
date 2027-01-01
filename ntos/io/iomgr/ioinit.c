@@ -1069,8 +1069,5 @@ IoInitSystem(
     IoPublishCrashDumpArtifacts();
 
     IopLoaderBlock = NULL;
-
-    /* No virtualization is no reason to stop */
-    HvInitializeSystem();
     return TRUE;
 }

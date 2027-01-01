@@ -9,12 +9,12 @@ if(CMAKE_VERSION VERSION_LESS 3.24)
     message(FATAL_ERROR "The optional Mesa LLVMpipe build requires CMake 3.24 or newer.")
 endif()
 if(NOT ARCH MATCHES "^(amd64|arm64|i386|riscv64)$")
-    message(FATAL_ERROR "Mesa LLVMpipe requires an amd64, arm64, i386 or riscv64 ReactOS target.")
+    message(FATAL_ERROR "Mesa LLVMpipe requires an amd64, arm64, i386 or riscv64 LiberNT target.")
 endif()
 if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR MSVC)
     message(FATAL_ERROR "Mesa LLVMpipe requires the RosBE Clang toolchain.")
 endif()
-set(MESA_SOURCE_DIR "${REACTOS_SOURCE_DIR}/submodules/mesa")
+set(MESA_SOURCE_DIR "${LIBERNT_SOURCE_DIR}/submodules/mesa")
 if(NOT EXISTS "${MESA_SOURCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "The vendored Mesa source is missing at ${MESA_SOURCE_DIR}")
 endif()
@@ -57,7 +57,7 @@ execute_process(COMMAND "${MESA_PYTHON}" -c "import mako, packaging, yaml" RESUL
 if(NOT _mesa_python_status EQUAL 0)
     message(FATAL_ERROR "Mesa needs Python mako, packaging and PyYAML modules for ${MESA_PYTHON}: ${_mesa_python_error}")
 endif()
-include("${REACTOS_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
+include("${LIBERNT_SOURCE_DIR}/sdk/cmake/nested-build.cmake")
 
 set(MESA_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/mesa-llvmpipe")
 set(MESA_SDK_LIBDIR "${CMAKE_CURRENT_BINARY_DIR}/softgpu-sdk")
@@ -67,17 +67,17 @@ include(ExternalProject)
 
 string(JOIN " " _mesa_sdk_arch_flags ${MESA_ARCH_FLAGS})
 set(MESA_SDK_CMAKE_ARGS
-    -DCMAKE_TOOLCHAIN_FILE:FILEPATH=${REACTOS_SOURCE_DIR}/submodules/reactos-sdk.cmake
+    -DCMAKE_TOOLCHAIN_FILE:FILEPATH=${LIBERNT_SOURCE_DIR}/submodules/reactos-sdk.cmake
     -DCMAKE_CXX_SCAN_FOR_MODULES:BOOL=OFF
     -DCMAKE_MAKE_PROGRAM:FILEPATH=${MESA_NINJA}
-    -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
-    -DREACTOS_SDK_ARCH:STRING=${MESA_SDK_ARCH}
-    -DREACTOS_SDK_TRIPLE:STRING=${MESA_TRIPLE}
-    "-DREACTOS_SDK_ARCH_FLAGS:STRING=${_mesa_sdk_arch_flags}"
-    -DREACTOS_SDK_SOURCE_DIR:PATH=${REACTOS_SOURCE_DIR}
-    -DREACTOS_SDK_BUILD_DIR:PATH=${REACTOS_BINARY_DIR}
-    -DREACTOS_SDK_LIBDIR:PATH=${MESA_SDK_LIBDIR}
-    -DREACTOS_SDK_CXX_RUNTIME:PATH=${REACTOS_LIBCXX_ROOT})
+    -DLIBERNT_CLANG_LLVM_MINGW_ROOT:PATH=${LIBERNT_CLANG_LLVM_MINGW_ROOT}
+    -DLIBERNT_SDK_ARCH:STRING=${MESA_SDK_ARCH}
+    -DLIBERNT_SDK_TRIPLE:STRING=${MESA_TRIPLE}
+    "-DLIBERNT_SDK_ARCH_FLAGS:STRING=${_mesa_sdk_arch_flags}"
+    -DLIBERNT_SDK_SOURCE_DIR:PATH=${LIBERNT_SOURCE_DIR}
+    -DLIBERNT_SDK_BUILD_DIR:PATH=${LIBERNT_BINARY_DIR}
+    -DLIBERNT_SDK_LIBDIR:PATH=${MESA_SDK_LIBDIR}
+    -DLIBERNT_SDK_CXX_RUNTIME:PATH=${LIBERNT_LIBCXX_ROOT})
 
 set(_mesa_llvm_dependency)
 if(MESA_LLVM_ROOT)
@@ -91,10 +91,10 @@ if(MESA_LLVM_ROOT)
     endif()
 else()
     set(MESA_LLVM_PREFIX "${MESA_WORK_DIR}/llvm-install")
-    set(_mesa_llvm_patch_args PATCH_COMMAND ${MESA_PATCH} -p1 -i "${REACTOS_SOURCE_DIR}/submodules/llvm-reactos-sdk.patch")
+    set(_mesa_llvm_patch_args PATCH_COMMAND ${MESA_PATCH} -p1 -i "${LIBERNT_SOURCE_DIR}/submodules/llvm-reactos-sdk.patch")
     set(_mesa_llvm_abi_args)
     if(ARM64EC_RUNTIME)
-        list(APPEND _mesa_llvm_patch_args COMMAND ${MESA_PATCH} -p1 -i "${REACTOS_SOURCE_DIR}/submodules/llvm-arm64ec.patch")
+        list(APPEND _mesa_llvm_patch_args COMMAND ${MESA_PATCH} -p1 -i "${LIBERNT_SOURCE_DIR}/submodules/llvm-arm64ec.patch")
         set(_mesa_llvm_abi_args -DLLVM_DISABLE_ASSEMBLY_FILES=ON)
     endif()
     set(MESA_LLVM_SOURCE_ROOT "" CACHE PATH "Optional existing LLVM 22.1.8 source tree to reuse across architectures")
@@ -132,7 +132,7 @@ else()
         CMAKE_ARGS
             ${MESA_SDK_CMAKE_ARGS}
             -DCMAKE_TRY_COMPILE_TARGET_TYPE:STRING=EXECUTABLE
-            ${REACTOS_NESTED_COMPILER_LAUNCHER}
+            ${LIBERNT_NESTED_COMPILER_LAUNCHER}
             -DCMAKE_BUILD_TYPE=Release
             -DCMAKE_INSTALL_PREFIX=${MESA_LLVM_PREFIX}
             -DLLVM_HOST_TRIPLE=${MESA_TRIPLE}
@@ -160,7 +160,7 @@ else()
             -DLLVM_BUILD_LLVM_DYLIB=OFF
             -DLLVM_LINK_LLVM_DYLIB=OFF
             -DBUILD_SHARED_LIBS=OFF
-        BUILD_COMMAND ${REACTOS_NESTED_BUILD} <BINARY_DIR>
+        BUILD_COMMAND ${LIBERNT_NESTED_BUILD} <BINARY_DIR>
         INSTALL_COMMAND ${CMAKE_COMMAND} --install <BINARY_DIR>
         USES_TERMINAL_CONFIGURE TRUE
         USES_TERMINAL_BUILD TRUE)
@@ -191,13 +191,13 @@ endif()
 
 set(_ec_build)
 if(ARCH STREQUAL "arm64" AND ENABLE_FEX_ARM64EC AND NOT ARM64EC_RUNTIME)
-    set(_ec_build "${REACTOS_BINARY_DIR}/_fex_arm64ec/submodules/mesa-llvmpipe/softgpu-build")
+    set(_ec_build "${LIBERNT_BINARY_DIR}/_fex_arm64ec/submodules/mesa-llvmpipe/softgpu-build")
 endif()
 set(_package)
 if(NOT ARM64EC_RUNTIME)
     set(_archive "${MESA_CMAKE_BINARY_DIR}/libernt-basicrender-source-${ARCH}.zip")
     set(_package
-        COMMAND ${REACTOS_NESTED_BUILD} "${MESA_CMAKE_BINARY_DIR}" --target softgpu_prefab
+        COMMAND ${LIBERNT_NESTED_BUILD} "${MESA_CMAKE_BINARY_DIR}" --target softgpu_prefab
         COMMAND ${CMAKE_COMMAND} "-DARCHIVE=${_archive}" "-DROOT=${_payload_extract}" "-DLICENSES=${_licenses}"
             "-DPYTHON=${MESA_PYTHON}" "-DARCH=${ARCH}" "-DOPTIONS=${_softgpu_options}"
             -P "${CMAKE_CURRENT_LIST_DIR}/mesa-llvmpipe-unpack.cmake"
@@ -205,8 +205,8 @@ if(NOT ARM64EC_RUNTIME)
 endif()
 add_custom_target(mesa-llvmpipe
     COMMAND ${CMAKE_COMMAND} -S "${MESA_SOURCE_DIR}" -B "${MESA_CMAKE_BINARY_DIR}" -G Ninja
-        "-DLIBERNT_BUILD_DIR=${REACTOS_BINARY_DIR}" -C "${MESA_SOURCE_DIR}/cmake/softgpu-sdk.cmake"
-        ${MESA_CMAKE_ARGS} ${REACTOS_NESTED_COMPILER_LAUNCHER}
+        "-DLIBERNT_BUILD_DIR=${LIBERNT_BINARY_DIR}" -C "${MESA_SOURCE_DIR}/cmake/softgpu-sdk.cmake"
+        ${MESA_CMAKE_ARGS} ${LIBERNT_NESTED_COMPILER_LAUNCHER}
         -DMESA_SWCORE:BOOL=ON -DMESA_PREFAB_RELEASE:STRING=source
         "-DMESA_LLVM_ROOT:PATH=${MESA_LLVM_PREFIX}" "-DMESA_LLVM_LICENSE:FILEPATH=${MESA_LLVM_LICENSE_FILE}"
         "-DMESA_DIRECTX_HEADERS_ROOT:PATH=${_headers}" "-DMESA_DIRECTX_LICENSE:FILEPATH=${_headers}/LICENSE"

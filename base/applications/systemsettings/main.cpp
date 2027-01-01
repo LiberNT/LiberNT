@@ -374,8 +374,10 @@ public:
                     Rebuild(FALSE);
                     break;
                 case SettingsWorkFrame:
-                    ScrollTo(SettingsScrollStep(&m_ScrollMotion, m_Scroll, m_Theme.Scale(2)));
+                    ScrollTo(SettingsScrollStep(&m_ScrollMotion, m_Scroll, m_Theme.Scale(2)), TRUE);
                     SettingsScrollWait();
+                    if (!m_ScrollMotion.Running)
+                        ScrollTo(m_Scroll, FALSE);
                     break;
             }
         }
@@ -695,12 +697,9 @@ protected:
                 break;
             case WM_MOUSEWHEEL:
                 if (m_Menu)
-                {
                     MenuWheel(wParam);
-                    return 0;
-                }
-                SettingsScrollBy(&m_ScrollMotion, m_Scroll, -MulDiv(GET_WHEEL_DELTA_WPARAM(wParam), m_Theme.Scale(64), WHEEL_DELTA),
-                                 MaxScroll());
+                else
+                    OnWheel(GET_WHEEL_DELTA_WPARAM(wParam));
                 return 0;
             case WM_VSCROLL:
                 if ((HWND)lParam == m_ScrollBar)
@@ -1250,6 +1249,15 @@ private:
         }
         m_RebuildWaiting = false;
 
+        if (m_Page == PageId::InstalledApp && !InstalledAppExists(m_Param))
+        {
+            m_Page = PageId::InstalledApps;
+            m_Param.clear();
+            if (!m_Back.empty() && m_Back.back().first == m_Page)
+                m_Back.pop_back();
+            resetScroll = TRUE;
+        }
+
         const PageInfo *info = FindPage(m_Page);
         PageBuilder page(this, m_Param, false);
         int focusPlace = -1, focusAction = -1, focus = ControlIndex(GetFocus());
@@ -1264,7 +1272,7 @@ private:
         }
         DestroyControls();
         FreeImages();
-        m_Apps.Reset(m_Page == PageId::InstalledApps);
+        m_Apps.Reset(m_Page == PageId::InstalledApps || m_Page == PageId::InstalledApp);
         if (m_Page == PageId::Search)
             BuildSearch(page);
         else if (info && info->Build)
@@ -2069,7 +2077,7 @@ private:
         return max(0, m_ContentHeight - HeaderBottom() - ((int)client.bottom - HeaderBottom()));
     }
 
-    void ScrollTo(int position)
+    void ScrollTo(int position, BOOL more)
     {
         RECT page = ViewRect();
         int before = m_Scroll;
@@ -2077,7 +2085,7 @@ private:
 
         m_Scroll = position;
         UpdateScrollBar();
-        if (m_Scroll == before)
+        if (m_Scroll == before && (more || !m_HiddenAstray))
             return;
         if (!m_Controls.empty() && !GalleryControlsMatch())
         {
@@ -2089,7 +2097,8 @@ private:
         page.right -= GetSystemMetricsForDpi(SM_CXVSCROLL, m_Theme.Dpi());
         for (const RowControl &control : m_Controls)
             children.push_back({ control.Window, ScreenBox(ControlRect(control)) });
-        SettingsScrollPage(m_hwnd, &page, m_Scroll - before, children.data(), (UINT)children.size());
+        SettingsScrollPage(m_hwnd, &page, m_Scroll - before, children.data(), (UINT)children.size(), more);
+        m_HiddenAstray = more;
     }
 
     void ClampScroll()
@@ -2740,7 +2749,13 @@ private:
         HDC dc = GetDC(m_hwnd);
         HGDIOBJ old = SelectObject(dc, font);
         size_t start = 0;
+        SIZE whole;
 
+        if (!text.empty() && GetTextExtentPoint32W(dc, text.c_str(), (int)text.size(), &whole) && whole.cx <= width)
+        {
+            lines.push_back(text.substr(0, text.find_last_not_of(L' ') + 1));
+            start = text.size();
+        }
         while (start < text.size())
         {
             size_t end = start, fit = start, breakAt = std::wstring::npos;
@@ -3438,7 +3453,7 @@ private:
         LRESULT result;
 
         UNREFERENCED_PARAMETER(id);
-        if (window->SelectMessage(hwnd, msg, wParam, &result))
+        if (window->SelectMessage(hwnd, msg, wParam, lParam, &result))
             return result;
         switch (msg)
         {
@@ -3512,7 +3527,7 @@ private:
         return GetClassNameW(hwnd, name, _countof(name)) && !lstrcmpiW(name, WC_COMBOBOXW);
     }
 
-    bool SelectMessage(HWND hwnd, UINT msg, WPARAM wParam, LRESULT *result)
+    bool SelectMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LRESULT *result)
     {
         bool open = m_Menu && m_MenuOwner == hwnd;
 
@@ -3549,9 +3564,8 @@ private:
             case WM_SYSCHAR:
                 return open;
             case WM_MOUSEWHEEL:
-                if (open)
-                    MenuWheel(wParam);
-                return open;
+                SendMessageW(m_hwnd, msg, wParam, lParam);
+                return true;
             case WM_KILLFOCUS:
                 if (open)
                     CloseMenu(-1);
@@ -4929,6 +4943,22 @@ private:
         RedrawWindow(m_hwnd, &view, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     }
 
+    int PageStep() const
+    {
+        RECT client;
+
+        GetClientRect(m_hwnd, &client);
+        return max(m_Theme.Scale(64), (int)client.bottom - HeaderBottom() - m_Theme.Scale(48));
+    }
+
+    void OnWheel(int delta)
+    {
+        int notch = SettingsWheelNotch(m_Theme.Scale(64), PageStep());
+
+        if (!SettingsScrollBy(&m_ScrollMotion, m_Scroll, SettingsWheelDistance(&m_ScrollMotion, delta, notch), MaxScroll()))
+            ScrollTo(m_Scroll, FALSE);
+    }
+
     void OnScrollBar(UINT code)
     {
         SCROLLINFO info = { sizeof(info), SIF_ALL };
@@ -4961,10 +4991,12 @@ private:
             case SB_BOTTOM:
                 position = m_ContentHeight;
                 break;
+            case SB_ENDSCROLL:
+                break;
             default:
                 return;
         }
-        ScrollTo(position);
+        ScrollTo(position, code == SB_THUMBTRACK);
     }
 
     void OnSlider(int index, UINT code)
@@ -5091,11 +5123,8 @@ private:
 
     BOOL OnKey(UINT key)
     {
-        RECT client;
-        int page, position = m_Scroll;
+        int goal = SettingsScrollGoal(&m_ScrollMotion, m_Scroll), position = goal;
 
-        GetClientRect(m_hwnd, &client);
-        page = max(m_Theme.Scale(64), (int)client.bottom - HeaderBottom() - m_Theme.Scale(48));
         switch (key)
         {
             case VK_BACK:
@@ -5119,10 +5148,10 @@ private:
                 position += m_Theme.Scale(48);
                 break;
             case VK_PRIOR:
-                position -= page;
+                position -= PageStep();
                 break;
             case VK_NEXT:
-                position += page;
+                position += PageStep();
                 break;
             case VK_HOME:
                 position = 0;
@@ -5133,7 +5162,8 @@ private:
             default:
                 return FALSE;
         }
-        ScrollTo(position);
+        if (!SettingsScrollBy(&m_ScrollMotion, m_Scroll, position - goal, MaxScroll()))
+            ScrollTo(m_Scroll, FALSE);
         return TRUE;
     }
 
@@ -5205,7 +5235,8 @@ private:
             page.Navigate(entry.Title, entry.Path, entry.Icon, entry.Page);
             matches++;
         }
-        if (!matches)
+        SearchInstalledApps(page, query);
+        if (page.Groups.back().Rows.empty())
             page.Text(Str(IDS_NO_RESULTS));
     }
 
@@ -5247,7 +5278,7 @@ private:
             if (m_Page == PageId::Search && row.Kind == RowKind::Navigate)
             {
                 PageId target = row.Target;
-                Navigate(target, std::wstring(), TRUE);
+                Navigate(target, std::wstring(row.Param), TRUE);
                 return;
             }
         }
@@ -5268,6 +5299,7 @@ private:
     std::vector<SearchEntry> m_Index;
     int m_Scroll;
     SCROLL_MOTION m_ScrollMotion;
+    BOOL m_HiddenAstray = FALSE;
     int m_ContentHeight;
     BOOL m_HotAccount;
     BOOL m_TrackingClient;
@@ -5365,6 +5397,15 @@ PageFromCommandLine(LPCWSTR commandLine, PageId *page, std::wstring *param)
             if (part == length && !StrCmpNIW(list, name, (int)part))
             {
                 *page = table[i].Id;
+                if (*page == PageId::InstalledApp && uri[length] == L'?')
+                {
+                    WCHAR key[1024];
+
+                    uri += length + 1;
+                    if (SUCCEEDED(StringCchCopyNW(key, _countof(key), uri, StrCSpnW(uri, L"\" "))) &&
+                        SUCCEEDED(UrlUnescapeInPlace(key, URL_UNESCAPE_AS_UTF8)))
+                        *param = key;
+                }
                 return;
             }
             list = end ? end + 1 : NULL;
@@ -5455,9 +5496,16 @@ ListSettingRows(LPCWSTR uri)
 {
     static const LPCWSTR Kinds[] = { L"Hero", L"Info", L"Navigate", L"Toggle", L"Choice",
                                      L"Slider", L"Button", L"Link", L"Text" };
+    std::wstring pageUri = uri ? uri : L"", param;
+    size_t query = pageUri.find(L'?');
+    if (query != std::wstring::npos)
+    {
+        param = pageUri.substr(query + 1);
+        pageUri.resize(query);
+    }
     DumpHost host;
-    PageBuilder page(&host, std::wstring(), false);
-    const PageInfo *info = SelfTestPage(uri);
+    PageBuilder page(&host, param, false);
+    const PageInfo *info = SelfTestPage(pageUri.c_str());
 
     if (!info)
         return 1;
@@ -5518,7 +5566,8 @@ DumpSettingRows(VOID)
     {
         PageBuilder page(&host, std::wstring(), false);
 
-        if (!pages[i].Build || pages[i].Id == PageId::BootEntry || !PageAvailable(&pages[i]))
+        if (!pages[i].Build || pages[i].Id == PageId::BootEntry || pages[i].Id == PageId::LanguageOptions ||
+            !PageAvailable(&pages[i]))
             continue;
         pages[i].Build(page);
         for (const SettingGroup &group : page.Groups)

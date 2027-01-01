@@ -306,6 +306,12 @@ RcddEscape(
    if (iEsc == DWM_ESCAPE_MIRROR_FRAME)
       return RcddStoreScreenMirror(ppdev, pvIn, cjIn);
 
+   if (iEsc == CDD_ESCAPE_MIRROR_DROP)
+   {
+      RcddDropScreenMirror(ppdev);
+      return 1;
+   }
+
    if (iEsc == CDD_ESCAPE_MIRROR_NEEDED)
    {
       if (pvOut == NULL || cjOut < sizeof(LONG))

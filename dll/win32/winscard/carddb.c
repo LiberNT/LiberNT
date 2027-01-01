@@ -24,7 +24,6 @@
 WINE_DEFAULT_DEBUG_CHANNEL(winscard);
 
 #define CARD_MODULE_PROVIDER 0x80000001
-#define MAXIMUM_ATR_LENGTH 36
 
 static const WCHAR CardsKey[] = L"SOFTWARE\\Microsoft\\Cryptography\\Calais\\SmartCards";
 
@@ -195,6 +194,8 @@ CardMatches(
 
     if (Atr)
     {
+        if (!AtrSize)
+            return FALSE;
         if (ReadBinary(Card, L"ATR", &Stored, &StoredSize))
             return FALSE;
         if (ReadBinary(Card, L"ATRMask", &Mask, &MaskSize) || MaskSize != StoredSize)
@@ -245,7 +246,7 @@ ListCards(
     *Cards = NULL;
     *Length = 0;
     if (Atr)
-        AtrSize = AtrLength(Atr, MAXIMUM_ATR_LENGTH);
+        AtrSize = AtrLength(Atr, SCARD_ATR_LENGTH);
     if (!Interfaces)
         InterfaceCount = 0;
     if (OpenCard(NULL, KEY_READ, &Root))
@@ -361,13 +362,24 @@ LONG WINAPI SCardIntroduceCardTypeW(SCARDCONTEXT Context, const WCHAR *CardName,
 
     if (!ValidCardName(CardName))
         return SCARD_E_INVALID_VALUE;
-    if (Atr && !AtrLengthBytes && !AtrMask)
-        AtrLengthBytes = AtrLength(Atr, MAXIMUM_ATR_LENGTH);
-    if (!Atr || !AtrLengthBytes || AtrLengthBytes > MAXIMUM_ATR_LENGTH || AtrLength(Atr, AtrLengthBytes) != AtrLengthBytes)
+    if (!Atr)
         return SCARD_E_INVALID_PARAMETER;
-    for (Index = 0; AtrMask && Index < AtrLengthBytes; Index++)
+    if (AtrMask)
     {
-        if ((Atr[Index] & AtrMask[Index]) != Atr[Index])
+        if (AtrLengthBytes < 2 || AtrLengthBytes > SCARD_ATR_LENGTH)
+            return SCARD_E_INVALID_PARAMETER;
+        for (Index = 0; Index < AtrLengthBytes; Index++)
+        {
+            if ((Atr[Index] & AtrMask[Index]) != Atr[Index])
+                return SCARD_E_INVALID_PARAMETER;
+        }
+    }
+    else
+    {
+        if (!AtrLengthBytes)
+            AtrLengthBytes = AtrLength(Atr, SCARD_ATR_LENGTH);
+        if (AtrLengthBytes < 2 || AtrLengthBytes > SCARD_ATR_LENGTH ||
+            AtrLength(Atr, AtrLengthBytes) != AtrLengthBytes)
             return SCARD_E_INVALID_PARAMETER;
     }
     if ((Error = CheckContext(Context)))

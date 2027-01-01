@@ -1327,7 +1327,11 @@ TRACKBAR_SetRange (TRACKBAR_INFO *infoPtr, BOOL redraw, LONG range)
     }
 
 #ifdef __LIBERNT__
-    if (redraw) TRACKBAR_RedrawAll(infoPtr);
+    if (redraw)
+    {
+        TRACKBAR_UpdateThumb(infoPtr);
+        TRACKBAR_RedrawAll(infoPtr);
+    }
 #else
     if (redraw) TRACKBAR_InvalidateAll(infoPtr);
 #endif
@@ -1354,7 +1358,11 @@ TRACKBAR_SetRangeMax (TRACKBAR_INFO *infoPtr, BOOL redraw, LONG lMax)
         TRACKBAR_RecalculateTics (infoPtr);
 
 #ifdef __LIBERNT__
-    if (redraw) TRACKBAR_RedrawAll(infoPtr);
+    if (redraw)
+    {
+        TRACKBAR_UpdateThumb(infoPtr);
+        TRACKBAR_RedrawAll(infoPtr);
+    }
 #else
     if (redraw) TRACKBAR_InvalidateAll(infoPtr);
 #endif
@@ -1380,7 +1388,11 @@ TRACKBAR_SetRangeMin (TRACKBAR_INFO *infoPtr, BOOL redraw, LONG lMin)
         TRACKBAR_RecalculateTics (infoPtr);
 
 #ifdef __LIBERNT__
-    if (redraw) TRACKBAR_RedrawAll(infoPtr);
+    if (redraw)
+    {
+        TRACKBAR_UpdateThumb(infoPtr);
+        TRACKBAR_RedrawAll(infoPtr);
+    }
 #else
     if (redraw) TRACKBAR_InvalidateAll(infoPtr);
 #endif

@@ -10,6 +10,7 @@ CORE_NAMES := \
 	btree/directory/editdir.cpp \
 	btree/directory/find.cpp \
 	btree/directory/get.cpp \
+	btree/directory/store.cpp \
 	btree/btree.cpp \
 	check/check.cpp \
 	capi/btree.cpp \
