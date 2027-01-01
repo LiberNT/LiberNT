@@ -44,22 +44,6 @@ ShowFileSystemInfo(
 }
 
 
-PWSTR
-GetDefaultFileSystem(
-    _In_ PVOLENTRY VolumeEntry)
-{
-    if (VolumeEntry->pszFilesystem == NULL ||
-        VolumeEntry->pszFilesystem[0] == UNICODE_NULL ||
-        _wcsicmp(VolumeEntry->pszFilesystem, L"RAW") == 0 ||
-        (_wcsicmp(VolumeEntry->pszFilesystem, L"FAT32") == 0 &&
-         VolumeEntry->Size.QuadPart < FAT32_MIN_DEFAULT_VOLUME_SIZE))
-    {
-        return L"NTFS";
-    }
-
-    return VolumeEntry->pszFilesystem;
-}
-
 static
 VOID
 ShowInstalledFileSystems(
@@ -89,7 +73,7 @@ ShowInstalledFileSystems(
         if (ret == FALSE)
             break;
 
-        if (_wcsicmp(szBuffer, GetDefaultFileSystem(VolumeEntry)) == 0)
+        if (wcscmp(szBuffer, L"FAT") == 0)
             wcscat(szBuffer, szDefault);
 
         ConResPrintf(StdOut, IDS_FILESYSTEMS_TYPE, szBuffer);

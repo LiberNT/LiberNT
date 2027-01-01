@@ -435,10 +435,6 @@ extend_main(
     _In_ PWSTR *argv);
 
 /* filesystem.c */
-PWSTR
-GetDefaultFileSystem(
-    _In_ PVOLENTRY VolumeEntry);
-
 EXIT_CODE
 filesystems_main(
     _In_ INT argc,

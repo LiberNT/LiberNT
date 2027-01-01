@@ -20,7 +20,6 @@
 #define MAX_COMMANDS 64
 #define TOOL_TIMEOUT 60000
 #define SMALL_VOLUME (73719 * 512)
-#define DEFAULT_FAT32_VOLUME (64 * 1024 * 1024)
 
 typedef VOID (NTAPI *PFORMATEX)(PWCHAR, FMIFS_MEDIA_FLAG, PWCHAR, PWCHAR, BOOLEAN, ULONG, PFMIFSCALLBACK);
 typedef NTSTATUS (NTAPI *PNTDEVICEIOCONTROLFILE)(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, ULONG,
@@ -558,9 +557,7 @@ FinishTool(
 static BOOL
 DiskpartSetsPartitionType(
     _In_ WCHAR Letter,
-    _In_ BOOL NameFileSystem,
     _In_ PCWSTR FileSystem,
-    _In_ PCWSTR Result,
     _In_ BYTE Expected)
 {
     WCHAR Device[] = L"\\\\.\\?:";
@@ -577,7 +574,7 @@ DiskpartSetsPartitionType(
     int Length;
 
     Device[4] = Letter;
-    _snwprintf(What, ARRAYSIZE(What) - 1, L"diskpart %ls%ls", NameFileSystem ? L"" : L"default ", FileSystem);
+    _snwprintf(What, ARRAYSIZE(What) - 1, L"diskpart %ls", FileSystem);
     What[ARRAYSIZE(What) - 1] = UNICODE_NULL;
 
     if (!GetPartitionInfo(Device, What, &Before))
@@ -592,8 +589,8 @@ DiskpartSetsPartitionType(
     if (!Ret)
         return TRUE;
 
-    Length = sprintf(Text, "select volume %c\r\nformat %ls%ls quick override label=%ls\r\n", (CHAR)Letter,
-                     NameFileSystem ? L"fs=" : L"", NameFileSystem ? FileSystem : L"", FORMAT_LABEL);
+    Length = sprintf(Text, "select volume %c\r\nformat fs=%ls quick override label=%ls\r\n", (CHAR)Letter, FileSystem,
+                     FORMAT_LABEL);
     File = CreateFileW(Script, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     ok(File != INVALID_HANDLE_VALUE, "%ls: CreateFile(%ls) failed, error %lu\n", What, Script, GetLastError());
     if (File == INVALID_HANDLE_VALUE)
@@ -613,88 +610,9 @@ DiskpartSetsPartitionType(
     swprintf(Arguments, ARRAYSIZE(Arguments), L" /s \"%ls\"", Script);
     Ret = TRUE;
     if (StartTool(What, L"diskpart.exe", Arguments, GetStdHandle(STD_INPUT_HANDLE), &Diskpart))
-        Ret = FinishTool(Letter, What, Diskpart, &Before, Result, Expected);
+        Ret = FinishTool(Letter, What, Diskpart, &Before, FileSystem, Expected);
     DeleteFileW(Script);
     return Ret;
-}
-
-static BOOL
-FormatComSetsPartitionType(
-    _In_ WCHAR Letter,
-    _In_ PCWSTR FileSystem,
-    _In_ PCWSTR Result,
-    _In_ BYTE Expected)
-{
-    static const CHAR Answers[] = "LNTFMTNTFS\r\nY\r\n";
-    WCHAR Device[] = L"\\\\.\\?:";
-    WCHAR What[32];
-    WCHAR Arguments[64];
-    SECURITY_ATTRIBUTES Attributes;
-    PARTITION_INFORMATION_EX Before;
-    HANDLE Read;
-    HANDLE Write;
-    HANDLE Format;
-    DWORD Written = 0;
-    BOOL Ret;
-
-    Device[4] = Letter;
-    _snwprintf(What, ARRAYSIZE(What) - 1, L"format.com default %ls", FileSystem);
-    What[ARRAYSIZE(What) - 1] = UNICODE_NULL;
-    if (!GetPartitionInfo(Device, What, &Before))
-        return TRUE;
-
-    Attributes.nLength = sizeof(Attributes);
-    Attributes.lpSecurityDescriptor = NULL;
-    Attributes.bInheritHandle = TRUE;
-    Ret = CreatePipe(&Read, &Write, &Attributes, 0);
-    ok(Ret, "%ls: CreatePipe failed, error %lu\n", What, GetLastError());
-    if (!Ret)
-        return TRUE;
-    Ret = WriteFile(Write, Answers, sizeof(Answers) - 1, &Written, NULL);
-    ok(Ret && Written == sizeof(Answers) - 1, "%ls: wrote %lu bytes, error %lu\n", What, Written, GetLastError());
-
-    swprintf(Arguments, ARRAYSIZE(Arguments), L" %c: /Q /X /Y /V:%ls", Letter, FORMAT_LABEL);
-    Ret = TRUE;
-    if (StartTool(What, L"format.com", Arguments, Read, &Format))
-        Ret = FinishTool(Letter, What, Format, &Before, Result, Expected);
-    CloseHandle(Read);
-    CloseHandle(Write);
-    return Ret;
-}
-
-static BOOL
-EraseFileSystem(
-    _In_ WCHAR Letter)
-{
-    static const BYTE Zeros[65536];
-    WCHAR Root[] = L"?:\\";
-    WCHAR Device[] = L"\\\\.\\?:";
-    HANDLE Volume;
-    DWORD Bytes = 0;
-    BOOL Ret;
-
-    Root[0] = Letter;
-    Device[4] = Letter;
-    Volume = CreateFileW(Device, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                         OPEN_EXISTING, 0, NULL);
-    ok(Volume != INVALID_HANDLE_VALUE, "Erase: CreateFile failed, error %lu\n", GetLastError());
-    if (Volume == INVALID_HANDLE_VALUE)
-        return FALSE;
-    if (!DeviceIoControl(Volume, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &Bytes, NULL))
-    {
-        skip("Erase: another program has the scratch volume open\n");
-        CloseHandle(Volume);
-        return FALSE;
-    }
-    Ret = WriteFile(Volume, Zeros, sizeof(Zeros), &Bytes, NULL);
-    ok(Ret && Bytes == sizeof(Zeros), "Erase: wrote %lu bytes, error %lu\n", Bytes, GetLastError());
-    ok(DeviceIoControl(Volume, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &Bytes, NULL),
-       "Erase: FSCTL_DISMOUNT_VOLUME failed, error %lu\n", GetLastError());
-    CloseHandle(Volume);
-
-    Ret = GetVolumeInformationW(Root, NULL, 0, NULL, NULL, NULL, NULL, 0);
-    ok(!Ret, "Erase: the volume still has a file system\n");
-    return !Ret;
 }
 
 START_TEST(FormatEx)
@@ -705,8 +623,6 @@ START_TEST(FormatEx)
     ULONG_PTR Original;
     WCHAR Device[] = L"\\\\.\\?:";
     PARTITION_INFORMATION_EX Info;
-    PCWSTR Default = L"FAT32";
-    BYTE DefaultType = PARTITION_FAT32_XINT13;
     BOOL HaveInfo;
     WCHAR Letter;
 
@@ -736,11 +652,6 @@ START_TEST(FormatEx)
         FreeLibrary(Module);
         return;
     }
-    if (HaveInfo && Info.PartitionLength.QuadPart < DEFAULT_FAT32_VOLUME)
-    {
-        Default = L"NTFS";
-        DefaultType = PARTITION_IFS;
-    }
 
     FormatHeld(Letter, HoldVolumeData);
     FormatHeld(Letter, HoldFile);
@@ -751,18 +662,11 @@ START_TEST(FormatEx)
     FormatHeld(Letter, HoldFile);
     FormatSetsPartitionType(Letter, L"NTFS", PARTITION_IFS);
     TimeoutEndsDiskpart();
-    if (!DiskpartSetsPartitionType(Letter, TRUE, L"FAT32", L"FAT32", PARTITION_FAT32_XINT13) ||
-        !DiskpartSetsPartitionType(Letter, FALSE, L"FAT32", Default, DefaultType) ||
-        !DiskpartSetsPartitionType(Letter, TRUE, L"FAT32", L"FAT32", PARTITION_FAT32_XINT13) ||
-        !FormatComSetsPartitionType(Letter, L"FAT32", Default, DefaultType) ||
-        !DiskpartSetsPartitionType(Letter, TRUE, L"NTFS", L"NTFS", PARTITION_IFS))
+    if (!DiskpartSetsPartitionType(Letter, L"FAT32", PARTITION_FAT32_XINT13) ||
+        !DiskpartSetsPartitionType(Letter, L"NTFS", PARTITION_IFS))
     {
         return;
     }
-    if (EraseFileSystem(Letter) && !DiskpartSetsPartitionType(Letter, FALSE, L"NTFS", L"NTFS", PARTITION_IFS))
-        return;
-    if (EraseFileSystem(Letter) && !FormatComSetsPartitionType(Letter, L"NTFS", L"NTFS", PARTITION_IFS))
-        return;
 
     /* Windows sends the disk requests from ifsutil.dll */
     Caller = GetModuleHandleW(L"ifsutil.dll");

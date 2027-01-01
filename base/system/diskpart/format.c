@@ -9,6 +9,7 @@
 #include "diskpart.h"
 
 #include <fmifs/fmifs.h>
+#include <fmifs/fatdefault.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -177,7 +178,13 @@ format_main(
     DPRINT("ClusterSize: %lu\n", ulClusterSize);
 
     if (pszFileSystem == NULL)
-        pszFileSystem = GetDefaultFileSystem(CurrentVolume);
+    {
+        WCHAR Device[MAX_PATH];
+
+        StringCchCopyW(Device, ARRAYSIZE(Device), CurrentVolume->VolumeName);
+        Device[wcslen(Device) - 1] = UNICODE_NULL;
+        pszFileSystem = GetDefaultFatFileSystem(Device);
+    }
 
     if (pszLabel == NULL)
         pszLabel = L"";
