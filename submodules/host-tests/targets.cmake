@@ -58,6 +58,10 @@ add_custom_target(host_tests_build
     COMMAND ${CMAKE_COMMAND} --build ${HOST_TEST_BUILD_DIR} --parallel ${HOST_TEST_JOBS}
     USES_TERMINAL VERBATIM)
 
+if(TARGET cmd)
+    add_dependencies(host_tests_build cmd)
+endif()
+
 if(TARGET msado15_idlheader)
     add_dependencies(host_tests_build msado15_idlheader)
 
