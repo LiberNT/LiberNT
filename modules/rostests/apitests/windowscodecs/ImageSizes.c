@@ -925,6 +925,90 @@ static void Test_TiffTile(void)
     }
 }
 
+static void AppendTiledTiff(BUFFER *Image, ULONG Width, ULONG Height, USHORT Bits, USHORT Samples, USHORT Compression,
+                            ULONG TileWidth, ULONG TileHeight, ULONG Tiles, ULONG TileSize)
+{
+    ULONG Data = Tiles > 1 ? 140 + 8 * Tiles : 140, i;
+
+    AppendLong(Image, 0x002a4949);
+    AppendLong(Image, 8);
+    AppendShort(Image, 10);
+    AppendEntry(Image, 256, 4, 1, Width);
+    AppendEntry(Image, 257, 4, 1, Height);
+    AppendEntry(Image, 258, 3, Samples, Samples == 3 ? 134 : Bits);
+    AppendEntry(Image, 259, 3, 1, Compression);
+    AppendEntry(Image, 262, 3, 1, Samples == 3 ? 2 : 1);
+    AppendEntry(Image, 277, 3, 1, Samples);
+    AppendEntry(Image, 322, 4, 1, TileWidth);
+    AppendEntry(Image, 323, 4, 1, TileHeight);
+    AppendEntry(Image, 324, 4, Tiles, Tiles > 1 ? 140 : Data);
+    AppendEntry(Image, 325, 4, Tiles, Tiles > 1 ? 140 + 4 * Tiles : TileSize);
+    AppendLong(Image, 0);
+    for (i = 0; i < 3; i++)
+        AppendShort(Image, Bits);
+    if (Tiles > 1)
+    {
+        for (i = 0; i < Tiles; i++)
+            AppendLong(Image, Data + i * TileSize);
+        for (i = 0; i < Tiles; i++)
+            AppendLong(Image, TileSize);
+    }
+}
+
+static void Test_TiffRgb4Tile(void)
+{
+    /* RGB with 4 bits per sample; every byte of the tile is 0x21 */
+    static const BYTE Expected[6] = { 0x22, 0x11, 0x22, 0x11, 0x22, 0x11 };
+    static const struct
+    {
+        ULONG TileWidth;
+        HRESULT Result;
+    } Cases[] =
+    {
+        { 64, S_OK },
+        { 357913952, WINCODEC_ERR_BADIMAGE },
+    };
+    IWICBitmapFrameDecode *Frame;
+    WICPixelFormatGUID Format;
+    HRESULT hr;
+    BUFFER Image = { 0 };
+    BYTE Pixels[64 * 3];
+    ULONG i, j, Left, Run;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        /* PackBits: each pair is one run of up to 128 bytes */
+        Left = Cases[i].TileWidth / 2 * 3;
+        AppendTiledTiff(&Image, 64, 1, 4, 3, 32773, Cases[i].TileWidth, 1, 1, (Left + 127) / 128 * 2);
+        while (Left)
+        {
+            Run = min(Left, 128);
+            AppendByte(&Image, (BYTE)(257 - Run));
+            AppendByte(&Image, 0x21);
+            Left -= Run;
+        }
+        hr = OpenFrame(&Image, &Frame);
+        ok(hr == Cases[i].Result, "%lu: returned %#lx\n", i, hr);
+        if (hr == S_OK)
+        {
+            if (Cases[i].Result == S_OK)
+            {
+                memset(&Format, 0, sizeof(Format));
+                IWICBitmapFrameDecode_GetPixelFormat(Frame, &Format);
+                memset(Pixels, 0, sizeof(Pixels));
+                hr = IWICBitmapFrameDecode_CopyPixels(Frame, NULL, sizeof(Pixels), sizeof(Pixels), Pixels);
+                ok(hr == S_OK, "%lu: returned %#lx\n", i, hr);
+                ok(IsEqualGUID(&Format, &GUID_WICPixelFormat24bppBGR), "%lu: wrong format\n", i);
+                for (j = 0; j < 64 * 3 && Pixels[j] == Expected[j % sizeof(Expected)]; j++);
+                ok(j == 64 * 3, "%lu: wrong byte at %lu\n", i, j);
+            }
+            IWICBitmapFrameDecode_Release(Frame);
+        }
+        FreeBuffer(&Image);
+        CheckHeaps();
+    }
+}
+
 static void Test_GifFailure(void)
 {
     static const BYTE Gif[] = { 'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0, 0, 0, 0, 0x99, 0x99 };
@@ -1074,7 +1158,7 @@ static HRESULT WINAPI Source_CopyPixels(IWICBitmapSource *Interface, const WICRe
         Source->Overrun = TRUE;
         return E_INVALIDARG;
     }
-    if (Source->Width > 1024 || Source->Height > 1024)
+    if ((Source->Width > 1024 || Source->Height > 1024))
         return E_ABORT;
     for (y = 0; y < Height; y++)
         memset(Data + y * Stride, FILL, (SIZE_T)Row);
@@ -1331,6 +1415,7 @@ static const struct
     { "DdsSize", Test_DdsSize },
     { "DdsBlocks", Test_DdsBlocks },
     { "TiffTile", Test_TiffTile },
+    { "TiffRgb4Tile", Test_TiffRgb4Tile },
     { "GifFailure", Test_GifFailure },
     { "BmpRow", Test_BmpRow },
     { "ConverterBuffer", Test_ConverterBuffer },

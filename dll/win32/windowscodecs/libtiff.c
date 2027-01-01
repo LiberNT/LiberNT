@@ -180,6 +180,9 @@ static HRESULT tiff_set_tile_size(tiff_decode_info *info, UINT samples)
     if (!stride || !info->tile_height || stride > UINT_MAX / info->tile_height ||
             stride * info->tile_height > UINT_MAX / samples)
         return WINCODEC_ERR_BADIMAGE;
+    /* The rows of samples that get expanded are measured in bits, in 32 bits */
+    if (info->source_bpp < info->frame.bpp && (ULONGLONG)info->source_bpp * info->tile_width > UINT_MAX - 7)
+        return WINCODEC_ERR_BADIMAGE;
     info->tile_stride = stride;
     info->tile_size = info->tile_height * info->tile_stride;
     return S_OK;
