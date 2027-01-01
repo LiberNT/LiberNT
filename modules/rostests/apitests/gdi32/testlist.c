@@ -74,6 +74,7 @@ extern void func_GetStockObject(void);
 extern void func_GetTextExtentExPoint(void);
 extern void func_GetTextFace(void);
 extern void func_GetTextMetrics(void);
+extern void func_GlyphOutlineRace(void);
 extern void func_ItemizeOverride(void);
 extern void func_ItemizeSpaces(void);
 extern void func_LPtoDP(void);
@@ -194,6 +195,7 @@ const struct test winetest_testlist[] =
     { "GetTextExtentExPoint", func_GetTextExtentExPoint },
     { "GetTextMetrics", func_GetTextMetrics },
     { "GetTextFace", func_GetTextFace },
+    { "GlyphOutlineRace", func_GlyphOutlineRace },
     { "ItemizeOverride", func_ItemizeOverride },
     { "ItemizeSpaces", func_ItemizeSpaces },
     { "LPtoDP", func_LPtoDP },
