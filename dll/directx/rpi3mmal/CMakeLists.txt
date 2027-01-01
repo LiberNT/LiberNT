@@ -11,9 +11,9 @@ add_library(rpi3mmal MODULE
 
 set_module_type(rpi3mmal win32dll ENTRYPOINT 0)
 target_include_directories(rpi3mmal PRIVATE
-    ${REACTOS_SOURCE_DIR}/drivers/platform/rpi3winsync/drivers/misc/userland
-    ${REACTOS_SOURCE_DIR}/drivers/platform/rpi3winsync/drivers/misc/userland/interface/vcos/win32)
+    ${LIBERNT_SOURCE_DIR}/drivers/platform/rpi3winsync/drivers/misc/userland
+    ${LIBERNT_SOURCE_DIR}/drivers/platform/rpi3winsync/drivers/misc/userland/interface/vcos/win32)
 target_compile_definitions(rpi3mmal PRIVATE WIN32 __LIBERNT__)
 add_importlibs(rpi3mmal kernel32 msvcrt ntdll)
-add_cd_file(TARGET rpi3mmal DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET rpi3mmal DESTINATION libernt/system32 FOR all)
 set_target_properties(rpi3mmal PROPERTIES FOLDER "Drivers/Platform/Raspberry Pi 3")

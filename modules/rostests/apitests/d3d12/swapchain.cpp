@@ -8,6 +8,7 @@
 #include "d3d12_apitest.h"
 #include <dxgi1_5.h>
 #include <libernt/dxgi_frames.h>
+#include <libernt/dwmflip.h>
 
 #define SWAPCHAIN_WIDTH 128u
 #define SWAPCHAIN_HEIGHT 96u
@@ -54,7 +55,7 @@ static BOOL WaitForScreenColor(HDC screen, POINT origin, LONG x, LONG y, COLORRE
 }
 
 /* The top-left source quadrant is red, the rest of the back buffer blue. */
-static BOOL PresentQuadrant(struct d3d12_test_context *context, IDXGISwapChain3 *chain, UINT flags = 0)
+static BOOL PresentQuadrant(struct d3d12_test_context *context, IDXGISwapChain3 *chain, UINT flags = 0, bool reverse = false, UINT interval = 0)
 {
     static const FLOAT blue[4] = {0.0f, 0.0f, 1.0f, 1.0f}, red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
     D3D12_RECT quadrant = {0, 0, (LONG)SOURCE_WIDTH, (LONG)SOURCE_HEIGHT};
@@ -73,30 +74,32 @@ static BOOL PresentQuadrant(struct d3d12_test_context *context, IDXGISwapChain3 
     hr = context->list->Reset(context->allocator, NULL);
     ok(hr == S_OK, "list Reset: %#lx\n", hr);
     d3d12_test_transition(context->list, buffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    context->list->ClearRenderTargetView(rtv, blue, 0, NULL);
-    context->list->ClearRenderTargetView(rtv, red, 1, &quadrant);
+    context->list->ClearRenderTargetView(rtv, reverse ? red : blue, 0, NULL);
+    context->list->ClearRenderTargetView(rtv, reverse ? blue : red, 1, &quadrant);
     d3d12_test_transition(context->list, buffer, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
     buffer->Release();
     if (!d3d12_test_execute(context, context->list, D3D12_TEST_WAIT))
         return FALSE;
-    hr = chain->Present(0, flags);
+    hr = chain->Present(interval, flags);
     ok(hr == S_OK, "Present with flags %#x: %#lx\n", flags, hr);
     return hr == S_OK;
 }
 
-static IDXGISwapChain3 *CreateChain(struct d3d12_test_context *context, IDXGIFactory2 *factory, HWND window, UINT flags)
+static IDXGISwapChain3 *CreateChain(struct d3d12_test_context *context, IDXGIFactory2 *factory, HWND window, UINT flags,
+        UINT width = SWAPCHAIN_WIDTH, UINT height = SWAPCHAIN_HEIGHT, UINT count = 2,
+        DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM)
 {
     DXGI_SWAP_CHAIN_DESC1 desc = {};
     IDXGISwapChain1 *chain1 = NULL;
     IDXGISwapChain3 *chain = NULL;
     HRESULT hr;
 
-    desc.Width = SWAPCHAIN_WIDTH;
-    desc.Height = SWAPCHAIN_HEIGHT;
-    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.Width = width;
+    desc.Height = height;
+    desc.Format = format;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    desc.BufferCount = 2;
+    desc.BufferCount = count;
     desc.Scaling = DXGI_SCALING_STRETCH;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     desc.Flags = flags;
@@ -660,6 +663,166 @@ done:
     if (window) DestroyWindow(window);
 }
 
+static DWM_FLIP_STATS ObserveFlip()
+{
+    typedef DWORD_PTR (NTAPI *Call)(DWORD_PTR, DWORD);
+    Call call = reinterpret_cast<Call>(GetProcAddress(GetModuleHandleW(L"win32u.dll"), "NtUserCallOneParam"));
+    DWM_FLIP_QUERY query = {};
+    query.Exchange.StructSize = sizeof(query.Exchange);
+    query.Exchange.Action = DWM_DX_SURFACE_FLIP_STATS;
+    if (!call || call(reinterpret_cast<DWORD_PTR>(&query), DWM_ROUTINE_DXSURFACE)) return {};
+    return query.Stats;
+}
+
+typedef HRESULT (WINAPI *FlushDesktop)();
+
+static void TestReplacement(d3d12_test_context *context, IDXGIFactory2 *factory, HWND window, FlushDesktop flush, bool require)
+{
+    UINT width = GetSystemMetrics(SM_CXSCREEN), height = GetSystemMetrics(SM_CYSCREEN);
+    IDXGISwapChain3 *chain = CreateChain(context, factory, window, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
+            width, height, 3);
+    if (!chain) return;
+    HANDLE credit = chain->GetFrameLatencyWaitableObject();
+    ok(credit && WaitForSingleObject(credit, 0) == WAIT_OBJECT_0, "Missing initial credit\n");
+    DWM_FLIP_STATS first = {};
+    for (UINT i = 0; i < 4; ++i)
+    {
+        if (!PresentQuadrant(context, chain, 0, false, 1)) break;
+        ok(WaitForSingleObject(credit, INFINITE) == WAIT_OBJECT_0, "No synchronized credit\n");
+        ok(WaitForSingleObject(credit, 0) == WAIT_TIMEOUT, "Duplicate synchronized credit\n");
+        ok(flush() == S_OK, "Synchronized flush failed\n");
+        DWM_FLIP_STATS seen = ObserveFlip();
+        if (!i) first = seen;
+        if (require || first.Scanout)
+            ok(seen.Scanout && seen.Latches == first.Latches + i, "Lost ordered flip %u\n", i);
+    }
+    HWND desktop = GetDesktopWindow();
+    DWM_FLIP_STATS before = ObserveFlip();
+    ok(SetPropW(desktop, DWM_PROP_COMPOSITION_HOLD, ULongToHandle(GetTickCount() | 1)), "Cannot hold composition\n");
+    for (UINT i = 0; i < 8; ++i)
+    {
+        if (!PresentQuadrant(context, chain, DXGI_PRESENT_DO_NOT_WAIT, i == 7)) break;
+        ok(WaitForSingleObject(credit, INFINITE) == WAIT_OBJECT_0, "No replacement credit %u\n", i);
+        ok(WaitForSingleObject(credit, 0) == WAIT_TIMEOUT, "Duplicate replacement credit %u\n", i);
+        ok(chain->GetCurrentBackBufferIndex() == (i + 5) % 3, "Wrong buffer %u\n", i);
+        DWM_FLIP_STATS seen = ObserveFlip();
+        ok(!seen.Scanout && seen.Latches == before.Latches, "Zero interval armed flip %u\n", i);
+        if (before.Scanout) ok(seen.Presented == before.Presented, "Composition advanced during hold %u\n", i);
+    }
+    RemovePropW(desktop, DWM_PROP_COMPOSITION_HOLD);
+    ok(flush() == S_OK, "Replacement flush failed\n");
+    DWM_FLIP_STATS after = ObserveFlip();
+    ok(after.Presented > before.Presented && after.Latches == before.Latches, "Replacement was not composed\n");
+    if (before.Scanout)
+    {
+        ok(after.Fallbacks == before.Fallbacks + 1, "Expected one fallback\n");
+        ok(after.EventRevocations > before.EventRevocations, "Scanout grant not withdrawn\n");
+    }
+    HDC screen = GetDC(NULL);
+    ok(GetPixel(screen, width / 2, height / 2) == RGB(255, 0, 0), "Newest frame missing\n");
+    ok(GetPixel(screen, 20, 20) == RGB(0, 0, 255), "Newest quadrant missing\n");
+    ReleaseDC(NULL, screen);
+    ok(flush() == S_OK, "Capture flush failed\n");
+    ok(SetPropW(desktop, DWM_PROP_COMPOSITION_HOLD, ULongToHandle(GetTickCount() | 1)), "Cannot hold final frame\n");
+    if (PresentQuadrant(context, chain))
+        ok(WaitForSingleObject(credit, INFINITE) == WAIT_OBJECT_0, "No final credit\n");
+    chain->Release();
+    RemovePropW(desktop, DWM_PROP_COMPOSITION_HOLD);
+    ok(flush() == S_OK, "Destruction flush failed\n");
+    ok(!ObserveFlip().Scanout, "Destroyed chain retained scanout\n");
+    ok(WaitForSingleObject(credit, 0) == WAIT_TIMEOUT, "Duplicate credit on destruction\n");
+    if (credit) CloseHandle(credit);
+}
+
+static void TestIndependentFlip(d3d12_test_context *context, IDXGIFactory2 *factory, bool require, DXGI_FORMAT format)
+{
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    FlushDesktop flush = dwm ? reinterpret_cast<FlushDesktop>(GetProcAddress(dwm, "DwmFlush")) : NULL;
+    int width = GetSystemMetrics(SM_CXSCREEN), height = GetSystemMetrics(SM_CYSCREEN);
+    HWND window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", NULL, WS_POPUP | WS_VISIBLE,
+            0, 0, width, height, NULL, NULL, NULL, NULL);
+    ok(window && flush, "Failed to prepare the desktop\n");
+    if (window && flush)
+    {
+        SetForegroundWindow(window);
+        UpdateWindow(window);
+        HCURSOR cursor = SetCursor(NULL);
+        IDXGISwapChain3 *chain = CreateChain(context, factory, window, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
+                width, height, 2, format);
+        if (chain)
+        {
+            HANDLE credit = chain->GetFrameLatencyWaitableObject();
+            ok(credit && WaitForSingleObject(credit, 0) == WAIT_OBJECT_0, "Missing initial credit\n");
+            DWM_FLIP_STATS first = {};
+            for (UINT i = 0; i < 6; ++i)
+            {
+                if (!PresentQuadrant(context, chain, i == 2 ? DXGI_PRESENT_DO_NOT_WAIT : 0, i % 2, 1)) break;
+                ok(WaitForSingleObject(credit, INFINITE) == WAIT_OBJECT_0, "Credit failed\n");
+                ok(flush() == S_OK, "Flush failed\n");
+                DWM_FLIP_STATS seen = ObserveFlip();
+                if (!i)
+                {
+                    first = seen;
+                    ok(first.Window == reinterpret_cast<ULONG_PTR>(window) && first.Grants, "No nomination\n");
+                    if (require) ok(first.Scanout, "No grant\n");
+                }
+                else if (first.Scanout)
+                {
+                    ok(seen.Scanout && seen.Latches == first.Latches + i, "Lost flip %u\n", i);
+                    ok(seen.Presented == first.Presented, "DWM redrew flip %u\n", i);
+                }
+                ok(chain->GetCurrentBackBufferIndex() == (i + 1) % 2, "Wrong next buffer %u\n", i);
+            }
+            DWM_FLIP_STATS before = ObserveFlip();
+            if (PresentQuadrant(context, chain))
+            {
+                ok(WaitForSingleObject(credit, INFINITE) == WAIT_OBJECT_0, "No interval-zero credit\n");
+                ok(flush() == S_OK, "Interval-zero flush failed\n");
+                DWM_FLIP_STATS composed = ObserveFlip();
+                ok(composed.Latches == before.Latches && composed.Presented > before.Presented, "Interval zero was not composed\n");
+                if (before.Scanout) ok(composed.Fallbacks == before.Fallbacks + 1, "Missing fallback\n");
+                if (PresentQuadrant(context, chain, 0, true, 1))
+                {
+                    ok(WaitForSingleObject(credit, INFINITE) == WAIT_OBJECT_0, "No restart credit\n");
+                    ok(flush() == S_OK, "Restart flush failed\n");
+                    DWM_FLIP_STATS resumed = ObserveFlip();
+                    ok(resumed.Latches == composed.Latches + !!composed.Scanout, "Unexpected restart latch count\n");
+                    ok((resumed.Presented == composed.Presented) == !!composed.Scanout, "Unexpected restart composition\n");
+                }
+            }
+            HDC screen = GetDC(NULL);
+            ok(GetPixel(screen, width / 2, height / 2) == RGB(255, 0, 0), "Last red frame missing\n");
+            ok(GetPixel(screen, 20, 20) == RGB(0, 0, 255), "Last blue quadrant missing\n");
+            ReleaseDC(NULL, screen);
+            ok(flush() == S_OK, "Capture flush failed\n");
+            DWM_FLIP_STATS last = ObserveFlip();
+            trace("Capture %I64u -> %I64u, presented %I64u -> %I64u, grants %I64u -> %I64u, revocations %I64u -> %I64u, scanout %lu\n",
+                  first.Captures, last.Captures, first.Presented, last.Presented, first.Grants, last.Grants,
+                  first.EventRevocations, last.EventRevocations, last.Scanout);
+            ok(last.Captures > first.Captures && last.Presented > first.Presented, "Capture did not compose\n");
+            ok(last.EventRevocations > first.EventRevocations && (!last.Scanout || last.Grants > first.Grants),
+               "The original grant survived capture\n");
+            if (format == DXGI_FORMAT_R10G10B10A2_UNORM)
+            {
+                ok(chain->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) == S_OK, "HDR selection failed\n");
+                if (PresentQuadrant(context, chain, 0, false, 1))
+                {
+                    ok(WaitForSingleObject(credit, INFINITE) == WAIT_OBJECT_0, "HDR credit failed\n");
+                    ok(flush() == S_OK, "HDR flush failed\n");
+                    DWM_FLIP_STATS hdr = ObserveFlip();
+                    ok(!hdr.Scanout && hdr.Latches == last.Latches && hdr.Presented > last.Presented, "HDR frame was not composed\n");
+                }
+            }
+            if (credit) CloseHandle(credit);
+            chain->Release();
+        }
+        if (format == DXGI_FORMAT_B8G8R8A8_UNORM) TestReplacement(context, factory, window, flush, require);
+        SetCursor(cursor);
+    }
+    if (window) DestroyWindow(window);
+    if (dwm) FreeLibrary(dwm);
+}
+
 START_TEST(swapchain)
 {
     struct d3d12_test_context context;
@@ -682,6 +845,17 @@ START_TEST(swapchain)
     ok(hr == S_OK, "Close the initial list: %#lx\n", hr);
     hr = CreateDXGIFactory2(0, __uuidof(IDXGIFactory2), reinterpret_cast<void **>(&factory));
     ok(hr == S_OK, "CreateDXGIFactory2: %#lx\n", hr);
+    char **args;
+    if (factory && winetest_get_mainargs(&args) > 2 && (!strcmp(args[2], "independent") || !strcmp(args[2], "mock")))
+    {
+        DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        if (winetest_get_mainargs(&args) > 3)
+            format = !strcmp(args[3], "rgba") ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R10G10B10A2_UNORM;
+        TestIndependentFlip(&context, factory, !strcmp(args[2], "mock"), format);
+        factory->Release();
+        d3d12_test_destroy(&context);
+        return;
+    }
     window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"STATIC", L"d3d12 swapchain", WS_POPUP | WS_VISIBLE,
                              origin.x, origin.y, SWAPCHAIN_WIDTH, SWAPCHAIN_HEIGHT, NULL, NULL, NULL, NULL);
     ok(window != NULL, "CreateWindow: %lu\n", GetLastError());

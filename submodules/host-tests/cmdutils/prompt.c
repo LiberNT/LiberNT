@@ -5,86 +5,98 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <wchar.h>
-#include <wctype.h>
+#include <hostcrt.h>
+#include "base/applications/cmdutils/reg/reg.c"
+#include <hostkernel32.h>
+#include <hostwine.h>
+#include <hostres.h>
 
-#define TRUE 1
-#define FALSE 0
-#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
-typedef wchar_t WCHAR;
-typedef int BOOL;
+#define INPUT ((HANDLE)(ULONG_PTR)7)
+#define OUTPUT ((HANDLE)(ULONG_PTR)8)
 
-static const WCHAR *Input;
+static const char *Input;
 static unsigned Prompts;
-static int Failures;
 static BOOL Missing;
 
-static int
-LoadText(const WCHAR *Text, WCHAR *Buffer, size_t Size)
-{
-    size_t Length = wcslen(Text);
+HMODULE WINAPI GetModuleHandleW(LPCWSTR Name) { return NULL; }
+HANDLE WINAPI GetStdHandle(DWORD Id) { return Id == STD_INPUT_HANDLE ? INPUT : OUTPUT; }
+BOOL WINAPI GetConsoleMode(HANDLE Handle, LPDWORD Mode) { return FALSE; }
+UINT WINAPI GetConsoleCP(void) { return 437; }
 
-    if (Missing)
-    {
-        Buffer[0] = 0;
-        return 0;
-    }
-    if (Length >= Size)
-        Length = Size - 1;
-    wmemcpy(Buffer, Text, Length);
-    Buffer[Length] = 0;
-    return (int)Length;
+static INT
+LoadMessage(UINT Id, PWSTR Buffer, INT Size)
+{
+    INT Length = HostLoadString(LANG_TURKISH, Id, Buffer, Size);
+
+    return Length ? Length : HostLoadString(LANG_ENGLISH, Id, Buffer, Size);
 }
 
-#define LoadStringW(module, id, buf, size) ((void)(module), LoadText(id, buf, size))
-#define STRING_OVERWRITE_VALUE 205
-#define STRING_DEFAULT_VALUE L"(Default)"
-#define GetModuleHandleW(name) NULL
-typedef void *HMODULE;
-
-static void
-output_message(unsigned Id, const WCHAR *Value)
+static BOOL
+MessageIs(UINT Id, PCWSTR Expected)
 {
-    if (Id != STRING_OVERWRITE_VALUE || wcscmp(Value, L"test") != 0)
-        ++Failures;
+    WCHAR Text[16];
+
+    return LoadMessage(Id, Text, ARRAY_SIZE(Text)) && !lstrcmpW(Text, Expected);
+}
+
+INT WINAPI
+LoadStringW(HINSTANCE Module, UINT Id, LPWSTR Buffer, INT Size)
+{
+    HOST_CHECK(Id == STRING_DEFAULT_VALUE || Id == STRING_LNT_CONFIRM_KEYS);
+    Buffer[0] = 0;
+    return Missing && Id == STRING_LNT_CONFIRM_KEYS ? 0 : LoadMessage(Id, Buffer, Size);
+}
+
+BOOL WINAPI
+ReadFile(HANDLE File, LPVOID Buffer, DWORD Size, LPDWORD Read, LPOVERLAPPED Overlapped)
+{
+    HOST_CHECK(File == INPUT && Size == 1);
+    *Read = *Input != 0;
+    if (*Input)
+        *(char *)Buffer = *Input++;
+    return TRUE;
+}
+
+PCWSTR
+CmdLoadString(UINT Id)
+{
+    PWSTR Text = malloc(256 * sizeof(WCHAR));
+
+    HOST_CHECK(Id == STRING_LNT_OVERWRITE_VALUE && LoadMessage(Id, Text, 256));
+    return Text;
+}
+
+VOID
+CmdWrite(DWORD StdHandle, PCWSTR Text)
+{
+    HOST_CHECK(StdHandle == STD_OUTPUT_HANDLE && wcsstr(Text, L"test") && !wcschr(Text, L'%'));
     ++Prompts;
 }
 
-static WCHAR
-read_answer(void)
-{
-    return *Input ? *Input++ : WEOF;
-}
-
-#include "prompt.h"
-
 static void
-CheckAnswer(const WCHAR *Reply, BOOL Expected, unsigned Count)
+CheckAnswer(const char *Reply, BOOL Expected, unsigned Count)
 {
+    WCHAR Name[] = L"test";
     BOOL Result;
 
     Input = Reply;
     Prompts = 0;
-    Result = ask_confirm(STRING_OVERWRITE_VALUE, L"test");
-    if (Result != Expected || Prompts != Count)
-    {
-        fprintf(stderr, "%ls returned %d after %u prompts\n", Reply, Result, Prompts);
-        ++Failures;
-    }
+    Result = ask_confirm(STRING_OVERWRITE_VALUE, Name);
+    HOST_CHECK_MSG(Result == Expected && Prompts == Count, "%s returned %d after %u prompts", Reply, Result, Prompts);
 }
 
 int main(void)
 {
-    if (!wcsstr(STRING_LNT_OVERWRITE_VALUE, L"(Yes/No)") ||
-        wcscmp(STRING_YES, L"E") != 0 || wcscmp(STRING_NO, L"H") != 0)
-        return 1;
-    CheckAnswer(L"y", TRUE, 1);
-    CheckAnswer(L"N", FALSE, 1);
-    CheckAnswer(L"En", FALSE, 2);
-    CheckAnswer(L"hY", TRUE, 2);
-    CheckAnswer(L"", FALSE, 1);
+    WCHAR Question[256];
+
+    HOST_CHECK(LoadMessage(STRING_LNT_OVERWRITE_VALUE, Question, ARRAY_SIZE(Question)) && wcsstr(Question, L"(Yes/No)"));
+    HOST_CHECK(MessageIs(STRING_YES, L"E") && MessageIs(STRING_NO, L"H"));
+    CheckAnswer("y", TRUE, 1);
+    CheckAnswer("N", FALSE, 1);
+    CheckAnswer("En", FALSE, 2);
+    CheckAnswer("hY", TRUE, 2);
+    CheckAnswer("", FALSE, 1);
     Missing = TRUE;
-    CheckAnswer(L"y", FALSE, 0);
-    return Failures != 0;
+    CheckAnswer("y", FALSE, 0);
+    return HOST_CHECK_DONE();
 }

@@ -15,6 +15,7 @@ extern void func_EditCreateNotify(void);
 extern void func_ButtonImeContext(void);
 extern void func_EditImeContext(void);
 extern void func_ImageListApi(void);
+extern void func_ImageListOverlay(void);
 extern void func_ImageListResize(void);
 extern void func_ImageListResizeEdges(void);
 extern void func_ImageListStatistics(void);
@@ -50,9 +51,11 @@ extern void func_PropSheetRecalc(void);
 extern void func_PropSheetTitle(void);
 extern void func_PropSheetWizardInit(void);
 extern void func_RebarColors(void);
+extern void func_RebarRowHeight(void);
 extern void func_RtlReading(void);
 extern void func_ScrollBarControl(void);
 extern void func_TabControlKeys(void);
+extern void func_TabItemExtra(void);
 extern void func_StatusBarResize(void);
 extern void func_SysLinkIdealSize(void);
 extern void func_ButtonIdealFont(void);
@@ -89,6 +92,7 @@ const struct test winetest_testlist[] =
     { "ButtonImeContext", func_ButtonImeContext },
     { "EditImeContext", func_EditImeContext },
     { "ImageListApi", func_ImageListApi },
+    { "ImageListOverlay", func_ImageListOverlay },
     { "ImageListResize", func_ImageListResize },
     { "ImageListResizeEdges", func_ImageListResizeEdges },
     { "ImageListStatistics", func_ImageListStatistics },
@@ -124,9 +128,11 @@ const struct test winetest_testlist[] =
     { "PropSheetTitle", func_PropSheetTitle },
     { "PropSheetWizardInit", func_PropSheetWizardInit },
     { "RebarColors", func_RebarColors },
+    { "RebarRowHeight", func_RebarRowHeight },
     { "RtlReading", func_RtlReading },
     { "ScrollBarControl", func_ScrollBarControl },
     { "TabControlKeys", func_TabControlKeys },
+    { "TabItemExtra", func_TabItemExtra },
     { "StatusBarResize", func_StatusBarResize },
     { "SysLinkIdealSize", func_SysLinkIdealSize },
     { "ButtonIdealFont", func_ButtonIdealFont },

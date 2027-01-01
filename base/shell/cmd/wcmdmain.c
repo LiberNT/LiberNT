@@ -770,7 +770,9 @@ static char *get_file_buffer(void)
  */
 static void WCMD_output_unbuffered(const WCHAR *message, DWORD len, HANDLE handle)
 {
+#ifndef __LIBERNT__
     BOOL usedDefaultChar = FALSE;
+#endif
     DWORD convertedChars;
     char *buffer;
     DWORD nOut;
@@ -786,11 +788,26 @@ static void WCMD_output_unbuffered(const WCHAR *message, DWORD len, HANDLE handl
         if (!(buffer = get_file_buffer()))
             return;
 
+#ifdef __LIBERNT__
+        while (len)
+        {
+            DWORD count = min(len, MAX_WRITECONSOLE_SIZE / 4);
+
+            if (count < len && IS_HIGH_SURROGATE(message[count - 1]))
+                count--;
+            convertedChars = WideCharToMultiByte(WCMD_output_code_page(), 0, message, count,
+                                                 buffer, MAX_WRITECONSOLE_SIZE, NULL, NULL);
+            WriteFile(handle, buffer, convertedChars, &nOut, FALSE);
+            message += count;
+            len -= count;
+        }
+#else
         /* Convert to OEM, then output */
         convertedChars = WideCharToMultiByte(GetOEMCP(), 0, message,
                                              len, buffer, MAX_WRITECONSOLE_SIZE,
                                              "?", &usedDefaultChar);
         WriteFile(handle, buffer, convertedChars, &nOut, FALSE);
+#endif
     }
     else
         WriteFile(handle, message, len * sizeof(WCHAR), &nOut, FALSE);

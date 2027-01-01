@@ -5,31 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define fd_set HostFdSet
-#define select HostSelect
-#define timeval HostTimeval
-#define u_long HostULong
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#undef FD_CLR
-#undef FD_ISSET
-#undef FD_SET
-#undef FD_SETSIZE
-#undef FD_ZERO
-#undef fd_set
-#undef htonl
-#undef htons
-#undef ntohl
-#undef ntohs
-#undef select
-#undef timeval
-#undef u_long
-
-#include "dll/win32/msafd/misc/dllmain.c"
-#include "dll/win32/msafd/misc/error.c"
-#include "dll/win32/msafd/misc/sndrcv.c"
+#include "submodules/host-tests/msafd/sources.h"
 
 #define CHECK(e) do { Checks++; if (!(e)) { Failures++; printf("line %d: check failed: %s\n", __LINE__, #e); } } while (0)
 #define PORT ((HANDLE)0x100)
@@ -73,9 +49,18 @@ static NTSTATUS At(STEP Step)
     return Failing == Step ? REFUSED : STATUS_SUCCESS;
 }
 
-VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock) { CHECK(!Held); Held = Lock; }
+/* Only the lock of the thread and the helper counts here, not the one of the socket */
+VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION Lock)
+{
+    if (Lock == &Sock.Lock)
+        return;
+    CHECK(!Held);
+    Held = Lock;
+}
 VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION Lock)
 {
+    if (Lock == &Sock.Lock)
+        return;
     CHECK(Held == Lock);
     Held = NULL;
     if (RaceWaiting)
@@ -186,11 +171,7 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE 
     return STATUS_SUCCESS;
 }
 
-INT WSPAPI WSPEventSelect(SOCKET Handle, WSAEVENT Event, LONG Events, LPINT Error)
-{
-    Shared.AsyncEvents = 0;
-    return 0;
-}
+BOOL WINAPI IsWindow(HWND Window) { return Window != NULL; }
 
 static VOID Reset(VOID)
 {

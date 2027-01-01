@@ -89,7 +89,7 @@ static const char DwmD3dShaderSource[] =
     "float4 CopyPlainPS(Vertex v) : SV_Target { return float4(source.Sample(linearClamp, v.uv).rgb, sourceSize.z); }\n"
     "float4 PointerPS(Vertex v) : SV_Target { return source.SampleLevel(linearClamp, v.uv, 0); }\n"
     "float2 extentUV(float2 uv) { return min(uv*sampleExtent.xy, sampleExtent.zw); }\n"
-    "float4 BlurCopyPS(Vertex v) : SV_Target { return float4(source.SampleLevel(linearClamp, extentUV(v.uv), 0).rgb, sourceSize.z); }\n"
+    "float4 BlurCopyPS(Vertex v) : SV_Target { return float4(source.SampleLevel(linearClamp, extentUV(frameUV(v.uv)), 0).rgb, sourceSize.z); }\n"
     "float distanceRGB(float3 a, float3 b) { float3 d = abs(a-b); return max(d.r,max(d.g,d.b)); }\n"
     "float roundedRectCoverage(float2 pos, float4 rect, float4 rX, float4 rY) {\n"
     "  float2 halfSize = max((rect.zw - rect.xy) * 0.5, 0.0);\n"

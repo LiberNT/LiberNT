@@ -1961,13 +1961,20 @@ SmscProcessReceiveBuffer(
     }
 }
 
+/* The bus answers at once when the device is gone, so another request would be followed by the next one without an end */
 static
 VOID
 SmscQueueResubmitDpc(
     _Inout_ PSMSC_ADAPTER Adapter,
-    _Inout_ PKDPC Dpc)
+    _Inout_ PKDPC Dpc,
+    _In_ NTSTATUS Status)
 {
     BOOLEAN Queue;
+
+    if (Status == STATUS_NO_SUCH_DEVICE || Status == STATUS_DEVICE_NOT_CONNECTED)
+    {
+        return;
+    }
 
     NdisAcquireSpinLock(&Adapter->StateLock);
     Queue = !Adapter->Halting && !Adapter->Paused && !Adapter->Resetting;
@@ -2022,7 +2029,7 @@ SmscRxComplete(
         Adapter->RcvError++;
     }
 
-    SmscQueueResubmitDpc(Adapter, &Adapter->RxResubmitDpc);
+    SmscQueueResubmitDpc(Adapter, &Adapter->RxResubmitDpc, Status);
     SmscDereferenceAsyncRequest(Request);
 
     return STATUS_MORE_PROCESSING_REQUIRED;
@@ -2139,7 +2146,7 @@ SmscInterruptComplete(
         }
     }
 
-    SmscQueueResubmitDpc(Adapter, &Adapter->InterruptResubmitDpc);
+    SmscQueueResubmitDpc(Adapter, &Adapter->InterruptResubmitDpc, Irp->IoStatus.Status);
     SmscDereferenceAsyncRequest(Request);
 
     return STATUS_MORE_PROCESSING_REQUIRED;

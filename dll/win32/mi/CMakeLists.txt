@@ -14,4 +14,4 @@ add_library(mi MODULE
 set_module_type(mi win32dll)
 target_link_libraries(mi uuid)
 add_importlibs(mi oleaut32 ole32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET mi DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET mi DESTINATION libernt/system32 FOR all)

@@ -60,6 +60,11 @@ class BridgeBase
 public:
     virtual ~BridgeBase() = default;
     virtual IUnknown *Unknown() = 0;
+
+protected:
+    ULONG ReleaseBridge(BridgeOwner *Owner);
+
+    LONG m_BridgeRefs = 1;
 };
 
 struct BridgeEntry
@@ -71,6 +76,10 @@ struct BridgeEntry
 
 const BridgeEntry *FindBridge(REFIID Iid);
 const BridgeEntry *FindBridge(const std::string &Name);
+IUnknown *NewBridge(const BridgeEntry *Entry, BridgeOwner *Owner);
+IUnknown *QueryBridge(REFIID Iid, BridgeOwner *Owner, const std::vector<std::string> &Allowed);
+HRESULT NewBridgeInvoke(const BridgeEntry *Entry, BridgeOwner *Owner, DISPID Id, WORD Flags, DISPPARAMS *Params,
+                        VARIANT *Result, EXCEPINFO *Exception, UINT *ArgError, IServiceProvider *Caller = nullptr);
 HRESULT BridgeNamedTypeInfo(const std::wstring &Name, ITypeInfo **Info);
 HRESULT BridgeClassInfo(IUnknown *Outer, const std::wstring &DispName, REFIID Iid, void **Object);
 HRESULT BridgeDispInterfaceName(REFIID Iid, std::wstring &Name);

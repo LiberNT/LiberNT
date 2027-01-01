@@ -19,6 +19,7 @@ extern void func_status_events(void);
 extern void func_swapchain_rules(void);
 extern void func_swapchain_size(void);
 extern void func_memory_query_cost(void);
+extern void func_mode_change_frame(void);
 extern void func_mode_matching(void);
 extern void func_d3d11_level9(void);
 extern void func_factory_opengl(void);
@@ -104,6 +105,7 @@ const struct test winetest_testlist[] =
     { "swapchain_rules", func_swapchain_rules },
     { "swapchain_size", func_swapchain_size },
     { "memory_query_cost", func_memory_query_cost },
+    { "mode_change_frame", func_mode_change_frame },
     { "mode_matching", func_mode_matching },
     { "d3d11_level9", func_d3d11_level9 },
     { "factory_opengl", func_factory_opengl },

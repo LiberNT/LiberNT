@@ -61,3 +61,23 @@ LdrpFindImageByAddress(
     *Entry = NULL;
     return FALSE;
 }
+
+BOOLEAN
+NTAPI
+RtlpDebugPrintWanted(VOID)
+{
+    return FALSE;
+}
+
+NTSTATUS
+NTAPI
+RtlpDebugPrint(
+    _In_ PSTRING DebugString,
+    _In_ ULONG ComponentId,
+    _In_ ULONG Level)
+{
+    UNREFERENCED_PARAMETER(DebugString);
+    UNREFERENCED_PARAMETER(ComponentId);
+    UNREFERENCED_PARAMETER(Level);
+    return STATUS_SUCCESS;
+}

@@ -1,0 +1,29 @@
+/*
+ * PROJECT:     LiberNT KernelBase
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Names of language groups, he-IL
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_HEBREW, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    1 "מערב אירופאי וארצות הברית"
+    2 "מרכז אירופאי"
+    3 "בלטי"
+    4 "יווני"
+    5 "קירילי"
+    6 "טורקי"
+    7 "יפני"
+    8 "קוריאני"
+    9 "סיני מסורתי"
+    10 "סיני מפושט"
+    11 "תאילנדי"
+    12 "עברי"
+    13 "ערבי"
+    14 "וייטנמי"
+    15 "הינדי"
+    16 "גאורגי"
+    17 "ארמני"
+END

@@ -13,6 +13,7 @@ DBG_DEFAULT_CHANNEL(UserFocus);
 
 PUSER_MESSAGE_QUEUE gpqForeground = NULL;
 PUSER_MESSAGE_QUEUE gpqForegroundPrev = NULL;
+PUSER_MESSAGE_QUEUE gpqForegroundLast = NULL;
 HWND ghwndForeground = NULL;
 HWND ghwndForegroundPrev = NULL;
 PTHREADINFO gptiForeground = NULL;
@@ -20,6 +21,7 @@ PPROCESSINFO gppiLockSFW = NULL;
 ULONG guSFWLockCount = 0; // Rule #8, No menus are active. So should be zero.
 PTHREADINFO ptiLastInput = NULL;
 PPROCESSINFO gppiLastInput = NULL;
+PPROCESSINFO gppiThreadForeground = NULL;
 HWND ghwndOldFullscreen = NULL;
 
 static VOID FASTCALL
@@ -881,7 +883,6 @@ CanActivateForeground(PTHREADINFO pti)
    PPROCESSINFO ppi = pti->ppi;
 
    return pti->MessageQueue == gpqForeground ||
-          gppiLastInput == ppi ||
           ppi == ppiScrnSaver ||
           (pti->TIF_flags & (TIF_SYSTEMTHREAD | TIF_CSRSSTHREAD | TIF_ALLOWFOREGROUNDACTIVATE)) ||
           (ppi->W32PF_flags & W32PF_ALLOWFOREGROUNDACTIVATE);
@@ -1795,6 +1796,15 @@ IntLockSetForegroundWindow(UINT uLockCode)
    return FALSE;
 }
 
+VOID FASTCALL
+IntSetLastInputProcess(_In_ PPROCESSINFO ppi)
+{
+   ASSERT(UserIsEnteredExclusive());
+   ASSERT(ppi);
+   gppiLastInput = ppi;
+   gppiThreadForeground = ppi;
+}
+
 /*
   API Call
 */
@@ -1826,6 +1836,8 @@ IntAllowSetForegroundWindow(DWORD dwProcessId)
       EngSetLastError(ERROR_ACCESS_DENIED);
       return FALSE;
    }
+   ASSERT(UserIsEnteredExclusive());
+   gppiThreadForeground = (Process && !PsGetProcessExitProcessCalled(Process)) ? ppi : NULL;
    if (dwProcessId == ASFW_ANY)
    {  // All processes will be enabled to set the foreground window.
       //ERR("ptiLastInput is CLEARED!!\n");

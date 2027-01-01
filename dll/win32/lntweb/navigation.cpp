@@ -100,7 +100,70 @@ Document::QueryPendingUrl()
 }
 
 bool
-Document::FrameNavigating(IUnknown *Frame, std::string &Url, bool First)
+IsWebAddress(const std::wstring &Url)
+{
+    static const PCWSTR Schemes[] = { L"http:", L"https:", L"ftp:", L"file:", L"about:", L"res:", L"javascript:", L"vbscript:" };
+
+    for (PCWSTR Scheme : Schemes)
+    {
+        if (!_wcsnicmp(Url.c_str(), Scheme, wcslen(Scheme)))
+            return true;
+    }
+    return false;
+}
+
+void
+Document::FrameAddress(std::string &Url)
+{
+    std::wstring Wide = Utf8ToWide(Url);
+    IMoniker *Moniker = nullptr;
+    LPOLESTR Name = nullptr;
+
+    if (IsWebAddress(Wide) || FAILED(CreateURLMonikerEx(nullptr, Wide.c_str(), &Moniker, URL_MK_UNIFORM)))
+        return;
+    if (SUCCEEDED(Moniker->GetDisplayName(nullptr, nullptr, &Name)) && Name)
+        Url = WideToUtf8(Name);
+    CoTaskMemFree(Name);
+    Moniker->Release();
+}
+
+void
+Document::ReportUnknownProtocol(const std::string &Url)
+{
+    IOleCommandTarget *Target = ClientCommandTarget();
+    IHTMLWindow2 *Window = nullptr;
+    SAFEARRAY *Details = nullptr;
+    VARIANT In, Item;
+    LONG Index;
+
+    if (!Target)
+        return;
+    if (SUCCEEDED(get_parentWindow(&Window)) && Window)
+        Details = SafeArrayCreateVector(VT_VARIANT, 0, 8);
+    if (Details)
+    {
+        V_VT(&Item) = VT_I4;
+        V_I4(&Item) = INET_E_UNKNOWN_PROTOCOL;
+        SafeArrayPutElement(Details, &(Index = 0), &Item);
+        V_VT(&Item) = VT_BSTR;
+        V_BSTR(&Item) = SysAllocString(Utf8ToWide(Url).c_str());
+        SafeArrayPutElement(Details, &(Index = 1), &Item);
+        SysFreeString(V_BSTR(&Item));
+        V_VT(&Item) = VT_UNKNOWN;
+        V_UNKNOWN(&Item) = Window;
+        SafeArrayPutElement(Details, &(Index = 3), &Item);
+        V_VT(&In) = VT_ARRAY;
+        V_ARRAY(&In) = Details;
+        Target->Exec(&CGID_DocHostCmdPriv, 1, 0, &In, nullptr);
+        SafeArrayDestroy(Details);
+    }
+    if (Window)
+        Window->Release();
+    Target->Release();
+}
+
+bool
+Document::FrameNavigating(IUnknown *Frame, const std::string &Name, std::string &Url, bool First)
 {
     IDispatch *Window = nullptr;
     LPOLESTR Translated = nullptr;
@@ -121,8 +184,10 @@ Document::FrameNavigating(IUnknown *Frame, std::string &Url, bool First)
         ExecDocView37();
     if (m_DocObjectService && SUCCEEDED(Frame->QueryInterface(IID_IDispatch, (void **)&Window)))
     {
-        /* TODO: pass the name of the frame element */
-        m_DocObjectService->FireBeforeNavigate2(Window, Wide.c_str(), 0, nullptr, nullptr, 0, nullptr, FALSE, &Cancel);
+        std::wstring FrameName = Utf8ToWide(Name);
+
+        m_DocObjectService->FireBeforeNavigate2(Window, Wide.c_str(), 0, Name.empty() ? nullptr : FrameName.c_str(), nullptr, 0,
+                                                nullptr, FALSE, &Cancel);
         Window->Release();
         if (!Cancel && m_DocObjectService)
             m_DocObjectService->FireDownloadBegin();
@@ -321,11 +386,24 @@ Document::Navigate(const std::string &Url, std::string &&Body, std::string &&Con
     IMoniker *Moniker = nullptr;
     IHlink *Link = nullptr;
     IBindCtx *Context = nullptr;
-    std::wstring Target = Utf8ToWide(Url);
+    IFrameAddress *Parent = nullptr;
+    std::string Address = Url;
+    std::wstring Target;
     HRESULT hr;
 
     AddRef();
     Trace("navigate " + Url);
+    if (m_Site && SUCCEEDED(m_Site->QueryInterface(IID_IFrameAddress, (void **)&Parent)))
+    {
+        hr = Parent->Navigating(Address);
+        Parent->Release();
+        if (hr == S_FALSE)
+        {
+            Release();
+            return;
+        }
+    }
+    Target = Utf8ToWide(Address);
     hr = CreateURLMoniker(nullptr, Target.c_str(), &Moniker);
     if (SUCCEEDED(hr) && m_Site && SUCCEEDED(m_Site->QueryInterface(IID_IServiceProvider, (void **)&Services)))
     {
@@ -344,6 +422,23 @@ Document::Navigate(const std::string &Url, std::string &&Body, std::string &&Con
             hr = CreateBindCtx(0, &Context);
         if (SUCCEEDED(hr))
             hr = Frame->Navigate(0, Context, Callback, Link);
+    }
+    else if (SUCCEEDED(hr) && !IsWebAddress(Target))
+    {
+        if (PostMessageW(m_Parking, WM_LNTWEB_LOADNAVIGATE, 0, 0))
+        {
+            if (m_PendingNavigate)
+                m_PendingNavigate->Release();
+            m_PendingNavigate = Moniker;
+            m_PendingNavigate->AddRef();
+            m_PendingReferrer = m_Url;
+            m_PendingAddress = WideToUtf8(Target);
+            m_PendingPost = Post;
+            m_PendingReplace = false;
+            m_PendingHistory = false;
+            m_PendingBody = std::move(Body);
+            m_PendingContentType = std::move(ContentType);
+        }
     }
     else if (SUCCEEDED(hr))
     {
@@ -707,6 +802,20 @@ Document::CommitNavigation(LoadCallback *Callback)
     if (Callback != m_Loading || !Moniker)
         return;
     m_CommitMoniker = nullptr;
+    if (m_Tentative)
+    {
+        m_Tentative = false;
+        m_KeptInfo = DocumentInfo();
+        m_State = READYSTATE_UNINITIALIZED;
+        SetState(READYSTATE_LOADING);
+        LockContainer(true);
+        QueueDownload(Utf8ToWide(m_CommitUrl), true);
+        if (Callback != m_Loading)
+        {
+            Moniker->Release();
+            return;
+        }
+    }
     if (m_Moniker && !m_PendingReplace)
         UpdateHistory();
     m_PendingReplace = false;
@@ -926,7 +1035,8 @@ Document::NavigateUrl(const std::wstring &Url, bool Post, std::string &&Body, st
     UpdateDoc(m_Moniker ? LNTWEB_UPDATE_TITLE | LNTWEB_UPDATE_UI : LNTWEB_UPDATE_TITLE);
     if (!FromHistory)
         ExecNavigateWindow();
-    m_State = READYSTATE_LOADING;
+    if (IsWebAddress(Url))
+        m_State = READYSTATE_LOADING;
     if (!FromHistory)
         CallDocView84();
     if (m_PendingNavigate)

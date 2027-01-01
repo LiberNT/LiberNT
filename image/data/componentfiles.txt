@@ -263,6 +263,7 @@ windows/system32/cabinet.dll
 windows/system32/cabview.dll
 windows/system32/cacls.exe
 windows/system32/calc.exe
+windows/system32/capture.exe
 windows/system32/cdd.dll
 windows/system32/certlm.msc
 windows/system32/certmgr.dll
@@ -316,6 +317,7 @@ windows/system32/d3d8thk.dll
 windows/system32/d3d9.dll
 windows/system32/d3dcompiler_47.dll
 windows/system32/d3dim700.dll
+windows/system32/dataclen.dll
 windows/system32/dbgcore.dll
 windows/system32/dbgeng.dll
 windows/system32/dbghelp.dll
@@ -1147,6 +1149,7 @@ windows/syswow64/d3d9.dll
 windows/syswow64/d3dcompiler_47.dll
 windows/syswow64/d3dim700.dll
 windows/syswow64/d3dxof.dll
+windows/syswow64/dataclen.dll
 windows/syswow64/dbgcore.dll
 windows/syswow64/dbghelp.dll
 windows/syswow64/dciman32.dll

@@ -1,5 +1,5 @@
 
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 add_definitions(-D__WINESRC__)
 
 spec2def(vcomp90.dll vcomp90.spec ADD_IMPORTLIB)
@@ -15,4 +15,4 @@ set_module_type(vcomp90 win32dll)
 target_link_libraries(vcomp90 wine)
 add_importlibs(vcomp90 msvcrt kernel32 ntdll)
 add_dependencies(vcomp90 psdk)
-add_cd_file(TARGET vcomp90 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET vcomp90 DESTINATION libernt/system32 FOR all)

@@ -7,16 +7,22 @@ list(APPEND SOURCE
     ScriptMembers.c
     ComputedStyleInfo.c
     SvgTagName.c
+    AttributeNameCase.c
     AttributeNode.c
     DocumentNodeIfaces.c
     IframeMessages.c
     IframeLocation.c
     DetachedDocument.c
+    FrameLoadOrder.c
     FrameObjects.c
     FrameOrigin.c
     FrameWindowReads.c
+    InterfaceCounts.c
     NestedScriptTurn.c
+    ListenerMethods.c
     PageResources.c
+    PageStructure.c
+    ScriptTypes.c
     ScriptTimeLimit.c
     WindowMembers.c
     DocumentCaller.c
@@ -26,6 +32,7 @@ list(APPEND SOURCE
     DocumentHandlers.c
     DocumentIndirectEval.c
     DocumentMembers.c
+    DocumentModeRules.c
     DocumentModeLiteral.c
     DocumentOle.c
     DocumentPartialLoad.c
@@ -38,11 +45,13 @@ list(APPEND SOURCE
     Embed.cpp
     FieldCover.c
     HostCallDownload.c
+    HostCallFlags.c
     HTMLAttributeCollection.c
     HTMLTableElement.c
     HTMLDocument.c
     HTMLStyleSheetImports.c
     StorageEvent.c
+    StylesheetRelation.c
     TextareaInForm.c
     XMLHttpRequestSync.c
     testlist.c)

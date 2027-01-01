@@ -63,6 +63,18 @@ ULONG NTAPI HalSetBusDataByOffset(BUS_DATA_TYPE Type, ULONG Bus, ULONG Slot, PVO
     return Length;
 }
 
+#ifdef _M_ARM64
+ULONG NTAPI HalGetPciConfigDataByOffset(USHORT Segment, ULONG Bus, ULONG Slot, PVOID Buffer, ULONG Offset, ULONG Length)
+{
+    return HalGetBusDataByOffset(PCIConfiguration, Bus, Slot, Buffer, Offset, Length);
+}
+
+ULONG NTAPI HalSetPciConfigDataByOffset(USHORT Segment, ULONG Bus, ULONG Slot, PVOID Buffer, ULONG Offset, ULONG Length)
+{
+    return HalSetBusDataByOffset(PCIConfiguration, Bus, Slot, Buffer, Offset, Length);
+}
+#endif
+
 static VOID Size(PCSTR What, UCHAR BaseClass, UCHAR SubClass, UCHAR HeaderType, BOOLEAN Together)
 {
     static PDO_DEVICE_EXTENSION Extension;

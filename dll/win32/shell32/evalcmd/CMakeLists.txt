@@ -1,6 +1,5 @@
 
 list(APPEND SOURCE
-    evalcmd.cpp
     elements.cpp)
 
 add_library(evalcmd STATIC ${SOURCE})

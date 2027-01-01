@@ -828,7 +828,7 @@
 @ stdcall LdrFindResourceDirectory_U(ptr ptr long ptr)
 @ stdcall LdrFindResource_U(ptr ptr long ptr)
 @ stdcall LdrResFindResource(ptr long long long ptr ptr ptr ptr long)
-@ stdcall LdrResFindResourceDirectory(ptr long long ptr ptr ptr long ptr)
+@ stdcall LdrResFindResourceDirectory(ptr long long ptr ptr ptr long)
 @ extern LpcPortObjectType
 @ stdcall LpcReplyWaitReplyPort(ptr long ptr)
 @ stdcall LpcRequestPort(ptr ptr)
@@ -2390,7 +2390,7 @@
 @ stdcall -arch=win64 IoCreateDriverProxyExtension(ptr long ptr)
 @ stdcall IoCreateFileEx(ptr long ptr ptr ptr long long long long ptr long long ptr long ptr)
 @ stdcall IoCreateStreamFileObjectEx2(ptr ptr ptr ptr ptr)
-@ stdcall -arch=win64 IoCreateSymbolicLink2(ptr ptr)
+@ stdcall IoCreateSymbolicLink2(ptr ptr)
 @ stdcall IoCreateSystemThread(ptr ptr long ptr ptr ptr ptr ptr)
 @ stdcall -arch=win64 IoDecrementKeepAliveCount(ptr ptr)
 @ stdcall -arch=win64 IoDriverProxyCreateHotSwappableWorkerThread(ptr ptr long ptr ptr ptr ptr)
@@ -2950,7 +2950,7 @@
 @ stdcall RtlCapabilityCheck(ptr ptr ptr)
 @ stdcall RtlCapabilityCheckForSingleSessionSku(ptr ptr ptr)
 @ stdcall RtlCheckPortableOperatingSystem(ptr)
-@ stub -arch=win64 RtlCheckSystemBootStatusIntegrity
+@ stdcall -arch=win64 RtlCheckSystemBootStatusIntegrity(ptr)
 @ stdcall -arch=win64 RtlCheckTokenCapability(ptr ptr ptr)
 @ stdcall RtlCheckTokenMembership(ptr ptr ptr)
 @ stdcall RtlCheckTokenMembershipEx(ptr ptr long ptr)
@@ -3118,7 +3118,7 @@
 @ stub -arch=win64 RtlRemovePointerMapping
 @ stub -arch=win64 RtlRemovePropertyStore
 @ stdcall RtlReplaceSidInSd(ptr ptr ptr ptr)
-@ stub -arch=win64 RtlRestoreSystemBootStatusDefaults
+@ stdcall -arch=win64 RtlRestoreSystemBootStatusDefaults()
 @ stdcall RtlRunOnceBeginInitialize(ptr long ptr)
 @ stdcall RtlRunOnceComplete(ptr long ptr)
 @ stdcall RtlRunOnceExecuteOnce(ptr ptr ptr ptr)
@@ -3128,7 +3128,7 @@
 @ stdcall -arch=win64 RtlSetBitEx(ptr int64) RtlSetBit64
 @ stub -arch=win64 RtlSetBitsEx
 @ stdcall RtlSetConsoleSessionForegroundProcessId(int64)
-@ stub -arch=win64 RtlSetDynamicTimeZoneInformation
+@ stdcall RtlSetDynamicTimeZoneInformation(ptr)
 @ stdcall RtlSetPortableOperatingSystem(long)
 @ stdcall RtlSetProcessPlaceholderCompatibilityMode(long)
 @ stdcall -arch=win64 RtlSetSystemBootStatus(long ptr long ptr)

@@ -382,6 +382,11 @@ InitUserImpl(VOID)
         DWORD dwValue = 0;
         RegReadDWORD(hKey, L"DisplayVersion", &dwValue);
         g_AlwaysDisplayVersion = !!dwValue;
+        if (RegReadDWORD(hKey, L"USERProcessHandleQuota", &dwValue) &&
+            dwValue >= USER_PROCESS_HANDLE_QUOTA_MIN && dwValue <= USER_PROCESS_HANDLE_QUOTA_MAX)
+        {
+            gUserProcessHandleQuota = dwValue;
+        }
         ZwClose(hKey);
     }
 
