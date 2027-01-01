@@ -208,12 +208,21 @@ static void test_action(PCWSTR executable, PCWSTR package, HANDLE counter, PCSTR
     HANDLE job, port;
     OVERLAPPED *overlapped;
     ULONG_PTR key;
-    DWORD message, result = 0;
+    DWORD message, count, result = 0;
     LONG opened = 0;
     BOOL ret;
 
     job = CreateJobObjectW(NULL, NULL);
+    ok(job != NULL, "%s: CreateJobObjectW failed with %lu\n", action, GetLastError());
+    if (!job)
+        return;
     port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+    ok(port != NULL, "%s: CreateIoCompletionPort failed with %lu\n", action, GetLastError());
+    if (!port)
+    {
+        CloseHandle(job);
+        return;
+    }
     association.CompletionKey = job;
     association.CompletionPort = port;
     ret = SetInformationJobObject(job, JobObjectAssociateCompletionPortInformation, &association, sizeof(association));
@@ -227,18 +236,24 @@ static void test_action(PCWSTR executable, PCWSTR package, HANDLE counter, PCSTR
         goto done;
     ret = AssignProcessToJobObject(job, process.hProcess);
     ok(ret, "%s: AssignProcessToJobObject failed with %lu\n", action, GetLastError());
+    if (ret)
+    {
+        count = ResumeThread(process.hThread);
+        ret = count != (DWORD)-1;
+        ok(ret, "%s: ResumeThread failed with %lu\n", action, GetLastError());
+    }
     if (!ret)
     {
         TerminateProcess(process.hProcess, ERROR_GEN_FAILURE);
     }
     else
     {
-        ResumeThread(process.hThread);
         do
             ret = GetQueuedCompletionStatus(port, &message, &key, &overlapped, INFINITE);
         while (ret && message != JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO);
         ok(ret, "%s: GetQueuedCompletionStatus failed with %lu\n", action, GetLastError());
-        GetExitCodeProcess(process.hProcess, &result);
+        ret = GetExitCodeProcess(process.hProcess, &result);
+        ok(ret, "%s: GetExitCodeProcess failed with %lu\n", action, GetLastError());
         ok(result == ERROR_INSTALL_USEREXIT, "%s: the dialog returned %lu\n", action, result);
         while (WaitForSingleObject(counter, 0) == WAIT_OBJECT_0)
             opened++;
@@ -265,27 +280,31 @@ START_TEST(hyperlink)
     if (argc >= 4)
         run_dialog(argv[2], argv[3]);
 
-    GetModuleFileNameW(NULL, executable, ARRAYSIZE(executable));
-    GetTempPathW(ARRAYSIZE(temp), temp);
-    if (!GetTempFileNameW(temp, L"mhl", 0, package))
-    {
-        skip("Cannot create a temporary file\n");
+    r = GetModuleFileNameW(NULL, executable, ARRAYSIZE(executable));
+    ok(r && r < ARRAYSIZE(executable), "GetModuleFileNameW returned %u\n", r);
+    if (!r || r >= ARRAYSIZE(executable))
         return;
-    }
-    counter = CreateSemaphoreW(NULL, 0, MAXLONG, COUNTER);
+    r = GetTempPathW(ARRAYSIZE(temp), temp) && GetTempFileNameW(temp, L"mhl", 0, package);
+    ok(r, "Cannot create a temporary file: %lu\n", GetLastError());
+    if (!r)
+        return;
     r = create_package(package);
     ok(r == ERROR_SUCCESS, "Cannot create the package: %u\n", r);
-    if (counter && r == ERROR_SUCCESS && register_scheme(executable))
+    if (r != ERROR_SUCCESS)
+        goto delete_package;
+    counter = CreateSemaphoreW(NULL, 0, MAXLONG, COUNTER);
+    ok(counter != NULL, "CreateSemaphoreW failed with %lu\n", GetLastError());
+    if (!counter)
+        goto delete_package;
+    r = register_scheme(executable);
+    ok(r, "Cannot register the address scheme\n");
+    if (r)
     {
         for (i = 0; i < ARRAYSIZE(Actions); i++)
             test_action(executable, package, counter, Actions[i].Name, Actions[i].Opened);
     }
-    else
-    {
-        skip("Cannot prepare the test\n");
-    }
     RegDeleteTreeW(HKEY_CURRENT_USER, SCHEME_KEY);
-    if (counter)
-        CloseHandle(counter);
+    CloseHandle(counter);
+delete_package:
     DeleteFileW(package);
 }
