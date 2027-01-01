@@ -97,7 +97,6 @@ START_TEST(stdio_puts_text)
 
     OldHandler = _set_invalid_parameter_handler(CountInvalidParameter);
     errno = 7;
-    // cppcheck-suppress nullPointer
     Result = puts(NULL);
     Error = errno;
     ok(Result == EOF, "null puts result %d expected EOF\n", Result);
@@ -105,7 +104,6 @@ START_TEST(stdio_puts_text)
     ok(InvalidParameters == 1, "null puts handlers %u\n", InvalidParameters);
 
     errno = 7;
-    // cppcheck-suppress nullPointer
     Result = _putws(NULL);
     Error = errno;
     ok(Result == (int)WEOF, "null _putws result %d expected WEOF\n", Result);
