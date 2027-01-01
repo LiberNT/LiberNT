@@ -1413,6 +1413,18 @@ static void CRYPT_CheckChainNameConstraints(PCERT_SIMPLE_CHAIN chain)
             }
             LocalFree(nameConstraints);
         }
+#ifdef __LIBERNT__
+        else if (CertFindExtension(szOID_NAME_CONSTRAINTS,
+         chain->rgpElement[i]->pCertContext->pCertInfo->cExtension,
+         chain->rgpElement[i]->pCertContext->pCertInfo->rgExtension))
+        {
+            /* The limits of this issuer are not known */
+            chain->rgpElement[i]->TrustStatus.dwErrorStatus |=
+             CERT_TRUST_INVALID_EXTENSION | CERT_TRUST_INVALID_NAME_CONSTRAINTS;
+            CRYPT_CombineTrustStatus(&chain->TrustStatus,
+             &chain->rgpElement[i]->TrustStatus);
+        }
+#endif
     }
 }
 
