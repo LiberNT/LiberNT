@@ -599,6 +599,8 @@ share: the USER handle table, object references and the thread lock chain.
 - The border part of an invalid region counts for a top-level window, and for a
   child window only with `RDW_FRAME`. What lies outside the client area goes when
   the frame is painted or the window erased, and otherwise stays until a paint.
+- A top-level window without a client area is invalid as a whole instead. It is
+  asked to paint until `ValidateRect`, which leaves only a frame that is due.
 - `NtUserSetWindowState` and `NtUserClearWindowState` change style bits without a
   message. The controls use them for `WS_TABSTOP`, which `NtUserAlterWindowStyle`
   leaves alone.

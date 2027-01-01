@@ -13,6 +13,7 @@
 #define W32K_PAINT_DELAYED_ERASE 0x0004UL
 #define W32K_PAINT_NONCLIENT 0x0008UL
 #define W32K_PAINT_PRINTING 0x0010UL
+#define W32K_PAINT_BORDER_ONLY 0x0020UL
 
 #define W32K_UPDATE_NONCLIENT 0x0001UL
 #define W32K_UPDATE_ERASE 0x0002UL
@@ -157,7 +158,7 @@ W32kSetUpdateRegion(
     if (Had)
         W32kAdjustPaintCount(Window, FALSE);
     /* The frame stays to be painted along with the next part of the window that is, until RDW_NOFRAME or a paint */
-    Window->PaintFlags &= ~(W32K_PAINT_ERASE | W32K_PAINT_DELAYED_ERASE);
+    Window->PaintFlags &= ~(W32K_PAINT_ERASE | W32K_PAINT_DELAYED_ERASE | W32K_PAINT_BORDER_ONLY);
     if (Region != NULL)
         W32kRgnFree(Region);
     ASSERT(!W32kHasUpdate(Window));
@@ -290,6 +291,14 @@ W32kCropRegionToWindow(
 }
 
 static
+BOOLEAN
+W32kIsClientEmpty(
+    _In_ PW32K_WINDOW Window)
+{
+    return Window->ClientRect.left >= Window->ClientRect.right || Window->ClientRect.top >= Window->ClientRect.bottom;
+}
+
+static
 VOID
 W32kValidateNonClient(
     _Inout_ PW32K_WINDOW Window)
@@ -306,7 +315,7 @@ W32kValidateNonClient(
     W32kOffsetRect(&Whole, -Window->WindowRect.left, -Window->WindowRect.top);
     Window->PaintFlags &= ~W32K_PAINT_NONCLIENT;
     /* A window without a client area still gets WM_PAINT when all of it is invalid */
-    if ((Rect.left >= Rect.right || Rect.top >= Rect.bottom) &&
+    if (W32kIsClientEmpty(Window) && !(Window->PaintFlags & W32K_PAINT_BORDER_ONLY) &&
         W32kRgnComplexity(&Window->Update) == SIMPLEREGION &&
         RtlEqualMemory(&Window->Update.Extents, &Whole, sizeof(Whole)))
     {
@@ -429,10 +438,14 @@ W32kRedrawWindowLocked(
     {
         /* A region may lie in the border of a top-level window, and of a child window only with RDW_FRAME */
         TopLevel = Window->Parent == NULL || W32kIsDesktopWindow(Window->Parent);
-        if (!W32kCropRegionToWindow(Window, Region, (Flags & RDW_FRAME) || (TopLevel && Region != NULL), &Crop))
+        if (!W32kCropRegionToWindow(Window, Region,
+                                    (Flags & RDW_FRAME) || (TopLevel && (Region != NULL || W32kIsClientEmpty(Window))), &Crop))
+        {
             return;
+        }
         if (!W32kAddUpdateRegion(Window, &Crop))
             return;
+        Window->PaintFlags &= ~W32K_PAINT_BORDER_ONLY;
         if (Nested && Region != NULL)
             W32kAddParentUpdate(Window, Region);
         if (Flags & RDW_FRAME)
@@ -449,7 +462,14 @@ W32kRedrawWindowLocked(
         }
         else if (W32kHasUpdate(Window))
         {
-            if (W32kCropRegionToWindow(Window, Region, Nested, &Crop))
+            if (Region == NULL && W32kIsClientEmpty(Window))
+            {
+                if (Window->PaintFlags & W32K_PAINT_NONCLIENT)
+                    Window->PaintFlags |= W32K_PAINT_BORDER_ONLY;
+                else
+                    W32kSetUpdateRegion(Window, NULL);
+            }
+            else if (W32kCropRegionToWindow(Window, Region, Nested, &Crop))
             {
                 if (!W32kRgnCombine(&Crop, &Window->Update, &Crop, RGN_DIFF))
                 {
