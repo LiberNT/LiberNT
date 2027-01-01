@@ -86,6 +86,7 @@ list(APPEND SOURCE
     CreatorSacl.c
     JobAffinity.c
     JobLimits.c
+    JobQueryClasses.c
     TraceControl.c
     KernelDebuggerSwitch.c
     ExFatRename.c

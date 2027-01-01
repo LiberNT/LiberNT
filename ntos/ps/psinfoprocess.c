@@ -109,7 +109,7 @@ static const PSP_INFORMATION_CLASS PspQueryProcessClasses[MaxProcessInfoClass] =
     [ProcessImageFileNameWin32] = PSP_INFO_GUARDED(PspInformationAnyLength, 0),
     [ProcessAffinityUpdateMode] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ProcessMemoryAllocationMode] = PSP_INFO_EXACT(sizeof(ULONG)),
-    [ProcessGroupInformation] = PSP_INFO_MINIMUM_ALIGNED(sizeof(USHORT), sizeof(USHORT)),
+    [ProcessGroupInformation] = PSP_INFO_ENTRIES(sizeof(USHORT)),
     [ProcessTokenVirtualizationEnabled] = PSP_INFO_WRONG_DIRECTION,
     [ProcessMitigationPolicy] = PSP_INFO_MINIMUM(sizeof(ULONG) * 2),
     [ProcessDynamicFunctionTableInformation] = PSP_INFO_WRONG_DIRECTION,
@@ -183,6 +183,10 @@ PspCheckInformationClass(
 
         case PspInformationMultipleLength:
             if ((Length % Class->Size) != 0) return STATUS_INFO_LENGTH_MISMATCH;
+            break;
+
+        case PspInformationWholeEntries:
+            if (((Length % Class->Size) != 0) || (ReturnLength == NULL)) return STATUS_INVALID_PARAMETER;
             break;
 
         default:
@@ -801,6 +805,12 @@ PspQueryGroupInformation(
     _Out_ PULONG ReturnLength)
 {
     USHORT Group = 0;
+
+    if (Length < sizeof(Group))
+    {
+        *ReturnLength = sizeof(Group);
+        return STATUS_BUFFER_TOO_SMALL;
+    }
 
     return PspReturnInformation(Buffer,
                                 Length,
