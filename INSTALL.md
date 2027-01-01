@@ -28,6 +28,46 @@ For a GRUB setup, present `LiberNT.img` as a disk device. GRUB's `loopback` can 
 
 The preinstalled disk also carries LiberNT Setup. Run `C:\<architecture>\libernt.exe`, for example `C:\arm64\libernt.exe`, to install LiberNT on another disk from the running system.
 
+## Running in QEMU
+
+The preinstalled disk starts in QEMU when it is attached as an NVMe device. Its release zip names the file `ReactOS.img`. The commands below were run with the nt10.0-043-2555 images and reach the desktop about a minute after the firmware hands over to FreeLoader.
+
+| Host | Architecture | Acceleration | Firmware |
+|---|---|---|---|
+| macOS on Apple silicon | arm64 | `hvf` | `edk2-aarch64-code.fd` |
+| Linux x86\_64 | amd64 | `kvm` | `OVMF_CODE.fd` |
+
+`vars.fd` is a writable copy of the matching variables file, `edk2-arm-vars.fd` or `OVMF_VARS.fd`; `OVMF_CODE.fd` is the image without Secure Boot.
+
+arm64:
+
+```sh
+qemu-system-aarch64 -M virt -accel hvf -cpu host -smp 4 -m 4096 \
+  -drive if=pflash,format=raw,file=edk2-aarch64-code.fd,readonly=on \
+  -drive if=pflash,format=raw,file=vars.fd \
+  -drive file=ReactOS.img,format=raw,if=none,id=hd0 \
+  -device nvme,drive=hd0,serial=LIBERNT1 \
+  -device ramfb -device qemu-xhci -device usb-kbd -device usb-tablet
+```
+
+amd64:
+
+```sh
+qemu-system-x86_64 -M q35 -accel kvm -cpu host -smp 4 -m 4096 \
+  -drive if=pflash,format=raw,file=OVMF_CODE.fd,readonly=on \
+  -drive if=pflash,format=raw,file=vars.fd \
+  -drive file=ReactOS.img,format=raw,if=none,id=hd0 \
+  -device nvme,drive=hd0,serial=LIBERNT1 \
+  -vga std -device qemu-xhci -device usb-kbd -device usb-tablet
+```
+
+Two settings that a host can pick by default stop the kernel before the desktop:
+
+| Setting | What happens |
+|---|---|
+| Disk on an AHCI or IDE controller | amd64 stops with `0x7B` at `IopMarkBootPartition` on AHCI and `0xCA` at `PiDevNodeStateMachine` on PIIX IDE |
+| `usb-tablet` attached to an ICH9 EHCI controller | `0xCA` at `PiDevNodeStateMachine`; the same tablet on `qemu-xhci` boots |
+
 ## Help
 
 For a hardware or driver problem, open **Device Manager** in **Control Panel**. If the affected device is listed, open its **Properties** and include the device name and **Device status** in your report.
