@@ -1156,7 +1156,7 @@ typedef BOOL (WINAPI *SchemeDllRetrieveEncodedObjectW)(LPCWSTR pwszUrl,
  void **ppvFreeContext, HCRYPTASYNC hAsyncRetrieve,
  PCRYPT_CREDENTIALS pCredentials, PCRYPT_RETRIEVE_AUX_INFO pAuxInfo);
 
-static BOOL CRYPT_GetRetrieveFunction(LPCWSTR pszURL,
+static BOOL CRYPT_GetRetrieveFunction(LPCWSTR pszURL, DWORD dwRetrievalFlags,
  SchemeDllRetrieveEncodedObjectW *pFunc, HCRYPTOIDFUNCADDR *phFunc)
 {
     URL_COMPONENTSW components = { sizeof(components), 0 };
@@ -1183,6 +1183,15 @@ static BOOL CRYPT_GetRetrieveFunction(LPCWSTR pszURL,
             *pFunc = HTTP_RetrieveEncodedObjectW;
             break;
         case INTERNET_SCHEME_FILE:
+#ifdef __LIBERNT__
+            /* Locations named by a certificate are retrieved without this flag */
+            if (!(dwRetrievalFlags & CRYPT_ENABLE_FILE_RETRIEVAL))
+            {
+                SetLastError(ERROR_NOT_SUPPORTED);
+                ret = FALSE;
+                break;
+            }
+#endif
             *pFunc = File_RetrieveEncodedObjectW;
             break;
         default:
@@ -1581,7 +1590,7 @@ BOOL WINAPI CryptRetrieveObjectByUrlW(LPCWSTR pszURL, LPCSTR pszObjectOid,
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    ret = CRYPT_GetRetrieveFunction(pszURL, &retrieve, &hRetrieve);
+    ret = CRYPT_GetRetrieveFunction(pszURL, dwRetrievalFlags, &retrieve, &hRetrieve);
     if (ret)
         ret = CRYPT_GetCreateFunction(pszObjectOid, &create, &hCreate);
     if (ret)
@@ -1816,11 +1825,6 @@ static const CRL_CONTEXT *retrieve_crl_from_dist_points(const CRYPT_URL_ARRAY *a
 
     for (i = 0; i < array->cUrl; ++i)
     {
-#ifdef __LIBERNT__
-        if (!_wcsnicmp(array->rgwszUrl[i], L"file:", 5))
-            continue;
-
-#endif
         if (CryptRetrieveObjectByUrlW(array->rgwszUrl[i], CONTEXT_OID_CRL, retrieve_flags,
                 timeout, (void **)&crl, NULL, NULL, NULL, NULL))
             return crl;
