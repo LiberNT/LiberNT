@@ -194,6 +194,7 @@ option(HOST_TEST_MSACM32 "Build native audio compression manager tests" ON)
 option(HOST_TEST_MSG711 "Build native G.711 codec tests" ON)
 option(HOST_TEST_DMBAND "Build native DirectMusic band tests" ON)
 option(HOST_TEST_DMSYNTH "Build native DirectMusic synthesizer tests" ON)
+option(HOST_TEST_WLDAP32 "Build native directory client tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -863,4 +864,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_DMSYNTH)
     add_subdirectory(dmsynth)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WLDAP32)
+    add_subdirectory(wldap32)
 endif()
