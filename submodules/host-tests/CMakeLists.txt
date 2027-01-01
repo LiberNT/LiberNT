@@ -174,6 +174,7 @@ option(HOST_TEST_CALC "Build native calculator tests" ON)
 option(HOST_TEST_WMI "Build native WMI periodic capture tests" ON)
 option(HOST_TEST_TASKMGR_USERS "Build native Task Manager session action tests" ON)
 option(HOST_TEST_SETUPAPI "Build native device installation library tests" ON)
+option(HOST_TEST_WININET "Build native Internet client library tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
@@ -763,4 +764,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SETUPAPI)
     add_subdirectory(setupapi)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WININET)
+    add_subdirectory(wininet)
 endif()

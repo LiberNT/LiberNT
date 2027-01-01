@@ -86,7 +86,12 @@ typedef struct
 {
     BOOL bIsDirectory;
     LPWSTR lpszName;
+#ifdef __LIBERNT__
+    BOOL bIsLink;
+    ULONGLONG nSize;
+#else
     DWORD nSize;
+#endif
     SYSTEMTIME tmLastModified;
     unsigned short permissions;
 } FILEPROPERTIESW, *LPFILEPROPERTIESW;
@@ -4736,16 +4741,31 @@ static BOOL FTP_ConvertFileProp(LPFILEPROPERTIESW lpafp, LPWIN32_FIND_DATAW lpFi
 
     if (lpafp)
     {
+#ifdef __LIBERNT__
+        static const SYSTEMTIME unknown = { 1980, 1, 2, 1, 12 };
+
+        if (!SystemTimeToFileTime( &lpafp->tmLastModified, &lpFindFileData->ftLastAccessTime ))
+            SystemTimeToFileTime( &unknown, &lpFindFileData->ftLastAccessTime );
+#else
         SystemTimeToFileTime( &lpafp->tmLastModified, &lpFindFileData->ftLastAccessTime );
+#endif
 	lpFindFileData->ftLastWriteTime = lpFindFileData->ftLastAccessTime;
 	lpFindFileData->ftCreationTime = lpFindFileData->ftLastAccessTime;
 	
         /* Not all fields are filled in */
+#ifdef __LIBERNT__
+        lpFindFileData->nFileSizeHigh = lpafp->nSize >> 32;
+#else
         lpFindFileData->nFileSizeHigh = 0; /* We do not handle files bigger than 0xFFFFFFFF bytes yet :-) */
+#endif
         lpFindFileData->nFileSizeLow = lpafp->nSize;
 
 	if (lpafp->bIsDirectory)
 	    lpFindFileData->dwFileAttributes |= FILE_ATTRIBUTE_DIRECTORY;
+#ifdef __LIBERNT__
+        else if (!lpafp->bIsLink)
+            lpFindFileData->dwFileAttributes |= FILE_ATTRIBUTE_NORMAL;
+#endif
 
         if (lpafp->lpszName)
             lstrcpynW(lpFindFileData->cFileName, lpafp->lpszName, MAX_PATH);
@@ -4755,6 +4775,42 @@ static BOOL FTP_ConvertFileProp(LPFILEPROPERTIESW lpafp, LPWIN32_FIND_DATAW lpFi
 
     return bSuccess;
 }
+
+#ifdef __LIBERNT__
+/* The rest of the line is the name, blanks included */
+static char *FTP_ParseName(const char *szSpace)
+{
+    char *name = strtok(NULL, "\r\n");
+
+    if (!name) return NULL;
+    name += strspn(name, szSpace);
+    return *name ? name : NULL;
+}
+
+/* A date without a year is the last one that is not more than twelve hours ahead, a leap day stays in the only year that has it */
+static void FTP_SetRecentYear(SYSTEMTIME *time)
+{
+    ULARGE_INTEGER limit, value;
+    SYSTEMTIME latest;
+    FILETIME file;
+
+    GetSystemTimeAsFileTime(&file);
+    limit.u.LowPart = file.dwLowDateTime;
+    limit.u.HighPart = file.dwHighDateTime;
+    limit.QuadPart += 12 * (ULONGLONG)36000000000;
+    file.dwLowDateTime = limit.u.LowPart;
+    file.dwHighDateTime = limit.u.HighPart;
+    FileTimeToSystemTime(&file, &latest);
+
+    time->wYear = latest.wYear;
+    if (!SystemTimeToFileTime(time, &file)) return;
+    value.u.LowPart = file.dwLowDateTime;
+    value.u.HighPart = file.dwHighDateTime;
+    if (value.QuadPart <= limit.QuadPart) return;
+    time->wYear--;
+    if (!SystemTimeToFileTime(time, &file)) time->wYear++;
+}
+#endif
 
 /***********************************************************************
  *           FTP_ParseNextFile (internal)
@@ -4806,11 +4862,18 @@ static BOOL FTP_ParseNextFile(INT nSocket, LPCWSTR lpszSearchFile, LPFILEPROPERT
 #endif
             if(!FTP_ParsePermission(pszToken, lpfp))
                 lpfp->bIsDirectory = FALSE;
+#ifdef __LIBERNT__
+            lpfp->bIsLink = pszToken[0] == 'l';
+#endif
             for(i=0; i<=3; i++) {
               if(!(pszToken = strtok(NULL, szSpace)))
                   break;
             }
             if(!pszToken) continue;
+#ifdef __LIBERNT__
+            TRACE("Size: %s\n", pszToken);
+            lpfp->nSize = _atoi64(pszToken);
+#else
             if(lpfp->bIsDirectory) {
                 TRACE("Is directory\n");
                 lpfp->nSize = 0;
@@ -4819,6 +4882,7 @@ static BOOL FTP_ParseNextFile(INT nSocket, LPCWSTR lpszSearchFile, LPFILEPROPERT
                 TRACE("Size: %s\n", pszToken);
                 lpfp->nSize = atol(pszToken);
             }
+#endif
             
             lpfp->tmLastModified.wSecond = 0;
             lpfp->tmLastModified.wMinute = 0;
@@ -4843,24 +4907,39 @@ static BOOL FTP_ParseNextFile(INT nSocket, LPCWSTR lpszSearchFile, LPFILEPROPERT
             pszToken = strtok(NULL, szSpace);
             if(!pszToken) continue;
             if((pszTmp = strchr(pszToken, ':'))) {
+#ifndef __LIBERNT__
                 SYSTEMTIME curr_time;
+#endif
                 *pszTmp = 0;
                 pszTmp++;
                 lpfp->tmLastModified.wMinute = atoi(pszTmp);
                 lpfp->tmLastModified.wHour = atoi(pszToken);
+#ifdef __LIBERNT__
+                FTP_SetRecentYear( &lpfp->tmLastModified );
+#else
                 GetLocalTime( &curr_time );
                 lpfp->tmLastModified.wYear = curr_time.wYear;
+#endif
             }
             else {
                 lpfp->tmLastModified.wYear = atoi(pszToken);
+#ifndef __LIBERNT__
                 lpfp->tmLastModified.wHour = 12;
+#endif
             }
             TRACE("Mod time: %02d:%02d:%02d  %04d/%02d/%02d\n",
                   lpfp->tmLastModified.wHour, lpfp->tmLastModified.wMinute, lpfp->tmLastModified.wSecond,
                   lpfp->tmLastModified.wYear, lpfp->tmLastModified.wMonth, lpfp->tmLastModified.wDay);
 
+#ifdef __LIBERNT__
+            pszToken = FTP_ParseName(szSpace);
+            if (!pszToken) continue;
+            if (lpfp->bIsLink && (pszTmp = strstr(pszToken, " -> ")))
+                *pszTmp = 0;
+#else
             pszToken = strtok(NULL, szSpace);
             if(!pszToken) continue;
+#endif
             lpfp->lpszName = strdupAtoW(pszToken);
 #ifdef __LIBERNT__
             if (!lpfp->lpszName) return ERROR_OUTOFMEMORY;
@@ -4873,12 +4952,15 @@ static BOOL FTP_ParseNextFile(INT nSocket, LPCWSTR lpszSearchFile, LPFILEPROPERT
                 05-09-03  06:02PM             12656686 2003-04-21bgm_cmd_e.rgz
         */
 #ifdef __LIBERNT__
-        else if(isdigit((unsigned char)pszToken[0]) && 8 == strlen(pszToken)) {
+        else if(isdigit((unsigned char)pszToken[0]) && (8 == strlen(pszToken) || 10 == strlen(pszToken))) {
 #else
         else if(isdigit(pszToken[0]) && 8 == strlen(pszToken)) {
 #endif
             int mon, mday, year, hour, min;
             lpfp->permissions = 0xFFFF; /* No idea, put full permission :-) */
+#ifdef __LIBERNT__
+            lpfp->bIsLink = FALSE;
+#endif
             
 #ifdef __LIBERNT__
             if (sscanf(pszToken, "%d-%d-%d", &mon, &mday, &year) != 3)
@@ -4891,21 +4973,33 @@ static BOOL FTP_ParseNextFile(INT nSocket, LPCWSTR lpszSearchFile, LPFILEPROPERT
             lpfp->tmLastModified.wYear  = year;
 
             /* Hacky and bad Y2K protection :-) */
+#ifdef __LIBERNT__
+            if (lpfp->tmLastModified.wYear < 80) lpfp->tmLastModified.wYear += 2000;
+            else if (lpfp->tmLastModified.wYear < 100) lpfp->tmLastModified.wYear += 1900;
+#else
             if (lpfp->tmLastModified.wYear < 70) lpfp->tmLastModified.wYear += 2000;
+#endif
 
             pszToken = strtok(NULL, szSpace);
             if(!pszToken) continue;
 #ifdef __LIBERNT__
-            if (strlen(pszToken) < 7 || sscanf(pszToken, "%2d:%2d", &hour, &min) != 2)
+            if (strlen(pszToken) < 5 || sscanf(pszToken, "%2d:%2d", &hour, &min) != 2)
                 continue;
 #else
             sscanf(pszToken, "%d:%d", &hour, &min);
 #endif
             lpfp->tmLastModified.wHour   = hour;
             lpfp->tmLastModified.wMinute = min;
+#ifdef __LIBERNT__
+            if (!strcmp(pszToken + 5, "PM") && hour < 12)
+                lpfp->tmLastModified.wHour += 12;
+            else if (!strcmp(pszToken + 5, "AM") && hour == 12)
+                lpfp->tmLastModified.wHour = 0;
+#else
             if((pszToken[5] == 'P') && (pszToken[6] == 'M')) {
                 lpfp->tmLastModified.wHour += 12;
             }
+#endif
             lpfp->tmLastModified.wSecond = 0;
 
             TRACE("Mod time: %02d:%02d:%02d  %04d/%02d/%02d\n",
@@ -4921,11 +5015,20 @@ static BOOL FTP_ParseNextFile(INT nSocket, LPCWSTR lpszSearchFile, LPFILEPROPERT
             }
             else {
                 lpfp->bIsDirectory = FALSE;
+#ifdef __LIBERNT__
+                lpfp->nSize = _atoi64(pszToken);
+                TRACE("Size: %s\n", pszToken);
+#else
                 lpfp->nSize = atol(pszToken);
                 TRACE("Size: %ld\n", lpfp->nSize);
+#endif
             }
             
+#ifdef __LIBERNT__
+            pszToken = FTP_ParseName(szSpace);
+#else
             pszToken = strtok(NULL, szSpace);
+#endif
             if(!pszToken) continue;
             lpfp->lpszName = strdupAtoW(pszToken);
 #ifdef __LIBERNT__
