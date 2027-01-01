@@ -182,7 +182,41 @@ W32KAPI NTSTATUS WINAPI NtGdiDdDDISetDodIndirectSwapchain(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDICreateBundleObject(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDIExtractBundleObject(void *desc);
 W32KAPI NTSTATUS WINAPI NtCloseCompositionInputSink(HANDLE sink);
-W32KAPI NTSTATUS WINAPI NtCreateCompositionInputSink(const void *desc, HANDLE *sink);
+
+#define COMPOSITION_INPUT_KINDS 5
+
+typedef struct
+{
+    ULONG type;
+    HWND window;
+    ULONGLONG reserved[5];
+} COMPOSITION_INPUT_TARGET;
+
+typedef struct
+{
+    ULONG size;
+    COMPOSITION_INPUT_TARGET targets[COMPOSITION_INPUT_KINDS];
+    ULONGLONG reserved;
+} COMPOSITION_INPUT_SINK_DESC;
+
+typedef struct
+{
+    ULONG type;
+    ULONG window;
+    ULONGLONG reserved[5];
+} COMPOSITION_INPUT_TARGET32;
+
+typedef struct
+{
+    ULONG size;
+    COMPOSITION_INPUT_TARGET32 targets[COMPOSITION_INPUT_KINDS];
+    ULONGLONG reserved;
+} COMPOSITION_INPUT_SINK_DESC32;
+
+C_ASSERT(FIELD_OFFSET(COMPOSITION_INPUT_SINK_DESC, targets[4]) == 0xe8);
+C_ASSERT(FIELD_OFFSET(COMPOSITION_INPUT_SINK_DESC32, targets[4]) == 0xc8);
+
+W32KAPI NTSTATUS WINAPI NtCreateCompositionInputSink(const COMPOSITION_INPUT_SINK_DESC *desc, HANDLE *sink);
 W32KAPI NTSTATUS WINAPI NtCreateCompositionSurfaceHandle(OBJECT_ATTRIBUTES *attr, ACCESS_MASK access, HANDLE *handle);
 W32KAPI NTSTATUS WINAPI NtDCompositionCreateConnection(BOOL flag, HANDLE event, HANDLE *connection);
 W32KAPI NTSTATUS WINAPI NtDCompositionDestroyConnection(HANDLE connection);
@@ -2621,14 +2655,33 @@ NTSTATUS WINAPI wow64_NtCloseCompositionInputSink(UINT *args)
     return NtCloseCompositionInputSink(get_handle(&args));
 }
 
-/* TODO: the 32-bit layout of the description */
 NTSTATUS WINAPI wow64_NtCreateCompositionInputSink(UINT *args)
 {
-    const void *desc = get_ptr(&args);
+    const COMPOSITION_INPUT_SINK_DESC32 *desc32 = get_ptr(&args);
     ULONG *handle32 = get_ptr(&args);
+    COMPOSITION_INPUT_SINK_DESC desc = { FIELD_OFFSET(COMPOSITION_INPUT_SINK_DESC, targets[4]) };
+    ULONG i, count = COMPOSITION_INPUT_KINDS - 1;
     HANDLE handle = 0;
-    NTSTATUS status = NtCreateCompositionInputSink(desc, handle32 ? &handle : NULL);
+    NTSTATUS status;
 
+    if (desc32)
+    {
+        if (desc32->size == sizeof(*desc32))
+        {
+            desc.size = sizeof(desc);
+            desc.reserved = desc32->reserved;
+            count = COMPOSITION_INPUT_KINDS;
+        }
+        else if (desc32->size != FIELD_OFFSET(COMPOSITION_INPUT_SINK_DESC32, targets[4]))
+            return STATUS_INVALID_PARAMETER;
+        for (i = 0; i < count; i++)
+        {
+            desc.targets[i].type = desc32->targets[i].type;
+            desc.targets[i].window = LongToHandle(desc32->targets[i].window);
+            memcpy(desc.targets[i].reserved, desc32->targets[i].reserved, sizeof(desc.targets[i].reserved));
+        }
+    }
+    status = NtCreateCompositionInputSink(desc32 ? &desc : NULL, handle32 ? &handle : NULL);
     if (handle32)
         *handle32 = HandleToULong(handle);
     return status;

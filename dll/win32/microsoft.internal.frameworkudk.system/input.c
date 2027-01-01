@@ -107,7 +107,7 @@ static const void * const ConfigurationTable[] =
 };
 
 /* TODO: the site is not connected to the input sink yet, it only carries its activation configuration */
-HRESULT __cdecl
+HRESULT WINAPI
 InputPrivates_InputSite_GetForInputSink(HANDLE Sink, IUnknown **Site)
 {
     UNREFERENCED_PARAMETER(Sink);
@@ -115,30 +115,28 @@ InputPrivates_InputSite_GetForInputSink(HANDLE Sink, IUnknown **Site)
 }
 
 /* TODO: win32k does not read the policies */
-HRESULT __cdecl
+HRESULT WINAPI
 InputPrivates_GetActivationConfiguration(IUnknown *Site, void **Configuration)
 {
     UNREFERENCED_PARAMETER(Site);
     return CreateInputObject(ConfigurationTable, Configuration);
 }
 
-/* Windows 11 takes any window and any value */
+/* Windows 11 takes any window */
 /* TODO: pass it to the touch keyboard, which has no predictions yet */
 HRESULT
-__cdecl
+WINAPI
 TextInput_SetTextPrediction(
-    _In_ HWND Window,
-    _In_ INT Enabled)
+    _In_ HWND Window)
 {
     UNREFERENCED_PARAMETER(Window);
-    UNREFERENCED_PARAMETER(Enabled);
 
     return S_OK;
 }
 
 /* TODO: the touch keyboard has one look only */
 HRESULT
-__cdecl
+WINAPI
 TextInput_SetKeyboardSkin(
     _In_ INT Skin,
     _In_ HWND Window)
