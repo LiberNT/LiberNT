@@ -77,6 +77,7 @@ extern void func_load_notifications(void);
 extern void func_LegacyDisplayDrivers(void);
 extern void func_LoadAppHive(void);
 extern void func_LoadKeyTarget(void);
+extern void func_LoaderLockTerminatedThread(void);
 extern void func_memmove(void);
 extern void func_memset(void);
 extern void func_Breakpoint(void);
@@ -543,6 +544,7 @@ const struct test winetest_testlist[] =
     { "LegacyDisplayDrivers",           func_LegacyDisplayDrivers },
     { "LoadAppHive",                    func_LoadAppHive },
     { "LoadKeyTarget",                  func_LoadKeyTarget },
+    { "LoaderLockTerminatedThread",     func_LoaderLockTerminatedThread },
     { "memmove",                        func_memmove },
     { "memset",                         func_memset },
     { "ApiSetMap",                      func_ApiSetMap },
