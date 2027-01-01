@@ -26,7 +26,9 @@
 #include "winternl.h"
 #include "wine/debug.h"
 
+BOOL is_config_initialized(void);
 BOOL is_server_initialized(void);
+BOOL is_host_name(const WCHAR *name, ULONG length, BOOL allow_numeric);
 ULONG canonicalize_url(const WCHAR *url, BOOL prepare, WCHAR **canonical);
 
 #endif

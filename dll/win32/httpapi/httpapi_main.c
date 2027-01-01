@@ -24,13 +24,16 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(http);
 
-#define HTTP_DEFAULT_TIMEOUT_SECONDS 120
-
-static LONG server_count;
+static LONG server_count, config_count;
 
 BOOL is_server_initialized(void)
 {
     return server_count > 0;
+}
+
+BOOL is_config_initialized(void)
+{
+    return config_count > 0;
 }
 
 /***********************************************************************
@@ -92,6 +95,8 @@ ULONG WINAPI HttpInitialize(HTTPAPI_VERSION version, ULONG flags, void *reserved
     CloseServiceHandle(manager);
     if (!ret && (flags & HTTP_INITIALIZE_SERVER))
         InterlockedIncrement(&server_count);
+    if (!ret && (flags & HTTP_INITIALIZE_CONFIG))
+        InterlockedIncrement(&config_count);
     return ret;
 }
 
@@ -114,184 +119,9 @@ ULONG WINAPI HttpTerminate( ULONG flags, PVOID reserved )
         return ERROR_INVALID_PARAMETER;
     if ((flags & HTTP_INITIALIZE_SERVER) && InterlockedDecrement(&server_count) < 0)
         InterlockedIncrement(&server_count);
+    if ((flags & HTTP_INITIALIZE_CONFIG) && InterlockedDecrement(&config_count) < 0)
+        InterlockedIncrement(&config_count);
     return NO_ERROR;
-}
-
-static const WCHAR *timeout_value_name(HTTP_SERVICE_CONFIG_TIMEOUT_KEY key)
-{
-    switch (key)
-    {
-        case IdleConnectionTimeout: return L"IdleConnectionTimeout";
-        case HeaderWaitTimeout: return L"HeaderWaitTimeout";
-        default: return NULL;
-    }
-}
-
-static ULONG open_http_parameters(REGSAM access, HKEY *key)
-{
-    return RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\HTTP\\Parameters",
-                           0, NULL, 0, access, NULL, key, NULL);
-}
-
-/***********************************************************************
- *        HttpDeleteServiceConfiguration     (HTTPAPI.@)
- *
- * Remove configuration record from HTTP Server API configuration store
- *
- * PARAMS
- *   handle     [I] reserved, must be 0
- *   type       [I] configuration record type
- *   config     [I] buffer which contains configuration record information
- *   length     [I] length of configuration record buffer
- *   overlapped [I] reserved, must be NULL
- *
- * RETURNS
- *   NO_ERROR if function succeeds, or error code if function fails
- *
- */
-ULONG WINAPI HttpDeleteServiceConfiguration( HANDLE handle, HTTP_SERVICE_CONFIG_ID type,
-                 PVOID config, ULONG length, LPOVERLAPPED overlapped )
-{
-    const HTTP_SERVICE_CONFIG_TIMEOUT_SET *timeout = config;
-    const WCHAR *name;
-    HKEY key;
-    ULONG ret;
-
-    TRACE("handle %p, type %d, config %p, length %lu, overlapped %p.\n",
-          handle, type, config, length, overlapped);
-
-    if (type != HttpServiceConfigTimeout)
-    {
-        FIXME("Unhandled configuration type %d.\n", type);
-        return ERROR_CALL_NOT_IMPLEMENTED;
-    }
-    if (handle || overlapped)
-        return ERROR_INVALID_PARAMETER;
-    if (!config)
-        return ERROR_NOACCESS;
-    if (length < sizeof(*timeout))
-        return ERROR_INSUFFICIENT_BUFFER;
-    if (!(name = timeout_value_name(timeout->KeyDesc)))
-        return ERROR_INVALID_PARAMETER;
-
-    if ((ret = open_http_parameters(KEY_SET_VALUE, &key)))
-        return ret;
-    ret = RegDeleteValueW(key, name);
-    RegCloseKey(key);
-    return ret;
-}
-
-/***********************************************************************
- *        HttpQueryServiceConfiguration     (HTTPAPI.@)
- *
- * Retrieves configuration records from HTTP Server API configuration store
- *
- * PARAMS
- *   handle     [ I] reserved, must be 0
- *   type       [ I] configuration records type
- *   query      [ I] buffer which contains query data used to retrieve records
- *   query_len  [ I] length of query buffer
- *   buffer     [IO] buffer to store query results
- *   buffer_len [ I] length of output buffer
- *   data_len   [ O] optional pointer to a buffer which receives query result length
- *   overlapped [ I] reserved, must be NULL
- *
- * RETURNS
- *   NO_ERROR if function succeeds, or error code if function fails
- *
- */
-ULONG WINAPI HttpQueryServiceConfiguration( HANDLE handle, HTTP_SERVICE_CONFIG_ID type,
-                 PVOID query, ULONG query_len, PVOID buffer, ULONG buffer_len,
-                 PULONG data_len, LPOVERLAPPED overlapped )
-{
-    HTTP_SERVICE_CONFIG_TIMEOUT_PARAM seconds = HTTP_DEFAULT_TIMEOUT_SECONDS;
-    DWORD value, value_size = sizeof(value), value_type;
-    const WCHAR *name;
-    HKEY key;
-
-    TRACE("handle %p, type %d, query %p, query_len %lu, buffer %p, buffer_len %lu, data_len %p, overlapped %p.\n",
-          handle, type, query, query_len, buffer, buffer_len, data_len, overlapped);
-
-    if (type != HttpServiceConfigTimeout)
-    {
-        FIXME("Unhandled configuration type %d.\n", type);
-        return ERROR_CALL_NOT_IMPLEMENTED;
-    }
-    if (handle || overlapped)
-        return ERROR_INVALID_PARAMETER;
-    if (!query || query_len < sizeof(HTTP_SERVICE_CONFIG_TIMEOUT_KEY) ||
-        !(name = timeout_value_name(*(const HTTP_SERVICE_CONFIG_TIMEOUT_KEY *)query)))
-    {
-        if (data_len)
-            *data_len = 0;
-        return ERROR_INVALID_PARAMETER;
-    }
-
-    if (data_len)
-        *data_len = sizeof(seconds);
-    if (!buffer || buffer_len < sizeof(seconds))
-        return ERROR_MORE_DATA;
-
-    if (!open_http_parameters(KEY_QUERY_VALUE, &key))
-    {
-        if (!RegQueryValueExW(key, name, NULL, &value_type, (BYTE *)&value, &value_size) &&
-            value_type == REG_DWORD && value && value <= USHRT_MAX)
-            seconds = (HTTP_SERVICE_CONFIG_TIMEOUT_PARAM)value;
-        RegCloseKey(key);
-    }
-
-    memcpy(buffer, &seconds, sizeof(seconds));
-    return ERROR_SUCCESS;
-}
-
-/***********************************************************************
- *        HttpSetServiceConfiguration     (HTTPAPI.@)
- *
- * Add configuration record to HTTP Server API configuration store
- *
- * PARAMS
- *   handle     [I] reserved, must be 0
- *   type       [I] configuration record type
- *   config     [I] buffer which contains configuration record information
- *   length     [I] length of configuration record buffer
- *   overlapped [I] reserved, must be NULL
- *
- * RETURNS
- *   NO_ERROR if function succeeds, or error code if function fails
- *
- */
-ULONG WINAPI HttpSetServiceConfiguration( HANDLE handle, HTTP_SERVICE_CONFIG_ID type,
-                 PVOID config, ULONG length, LPOVERLAPPED overlapped )
-{
-    const HTTP_SERVICE_CONFIG_TIMEOUT_SET *timeout = config;
-    const WCHAR *name;
-    DWORD value;
-    HKEY key;
-    ULONG ret;
-
-    TRACE("handle %p, type %d, config %p, length %lu, overlapped %p.\n",
-          handle, type, config, length, overlapped);
-
-    if (type != HttpServiceConfigTimeout)
-    {
-        FIXME("Unhandled configuration type %d.\n", type);
-        return ERROR_CALL_NOT_IMPLEMENTED;
-    }
-    if (handle || overlapped)
-        return ERROR_INVALID_PARAMETER;
-    if (!config)
-        return ERROR_NOACCESS;
-    if (length < sizeof(*timeout))
-        return ERROR_INSUFFICIENT_BUFFER;
-    if (!(name = timeout_value_name(timeout->KeyDesc)) || !timeout->ParamDesc)
-        return ERROR_INVALID_PARAMETER;
-
-    if ((ret = open_http_parameters(KEY_SET_VALUE, &key)))
-        return ret;
-    value = timeout->ParamDesc;
-    ret = RegSetValueExW(key, name, 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
-    RegCloseKey(key);
-    return ret;
 }
 
 /***********************************************************************

@@ -71,7 +71,7 @@ static BOOL check_host_name(const WCHAR *name, ULONG length, BOOL *numeric)
     return label != 0;
 }
 
-static BOOL is_host_name(const WCHAR *name, ULONG length, BOOL allow_numeric)
+BOOL is_host_name(const WCHAR *name, ULONG length, BOOL allow_numeric)
 {
     BOOL numeric;
 

@@ -1,7 +1,9 @@
 
 list(APPEND SOURCE
+    config.c
     httpapi.c
     objects.c
+    sslconfig.c
     url.c)
 
 list(APPEND PCH_SKIP_SOURCE
