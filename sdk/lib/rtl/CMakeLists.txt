@@ -170,6 +170,7 @@ elseif(ARCH STREQUAL "arm")
         arm/except_asm.S)
     list(APPEND SOURCE
         arm/context.c
+        callers.c
         arm/except.c
         arm/unwind.c
         slist.c
@@ -186,6 +187,7 @@ elseif(ARCH STREQUAL "arm64")
     list(APPEND SOURCE
         bitset64.c
         arm64/context.c
+        callers.c
         arm64/except.c
         arm64/slist.c
         arm64/unwind.c

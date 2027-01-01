@@ -263,6 +263,7 @@ extern void func_SecurityBaseApis(void);
 extern void func_SignaturePolicyCatalog(void);
 extern void func_SignaturePolicyNested(void);
 extern void func_SystemImageCatalog(void);
+extern void func_SystemTimeAdjustment(void);
 extern void func_SystemTimeChangeTimers(void);
 extern void func_InvalidFatDateTime(void);
 extern void func_TzSpecificLocalTimeEx(void);
@@ -681,6 +682,7 @@ const struct test winetest_testlist[] =
     { "SignaturePolicyCatalog",         func_SignaturePolicyCatalog },
     { "SignaturePolicyNested",         func_SignaturePolicyNested },
     { "SystemImageCatalog",            func_SystemImageCatalog },
+    { "SystemTimeAdjustment",        func_SystemTimeAdjustment },
     { "SystemTimeChangeTimers",      func_SystemTimeChangeTimers },
     { "InvalidFatDateTime",           func_InvalidFatDateTime },
     { "TzSpecificLocalTimeEx",       func_TzSpecificLocalTimeEx },

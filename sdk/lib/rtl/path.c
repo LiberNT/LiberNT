@@ -551,7 +551,7 @@ Exit:
 
 NTSTATUS
 NTAPI
-    RtlGetFullPathName_UEx(
+RtlGetFullPathName_UEx(
     _In_ PCWSTR FileName,
     _In_ ULONG BufferLength,
     _Out_writes_bytes_(BufferLength) PWSTR Buffer,
@@ -593,9 +593,9 @@ NTAPI
 
 ULONG
 NTAPI
-    RtlGetFullPathName_U(
-        _In_ PCWSTR FileName,
-        _In_ ULONG Size,
+RtlGetFullPathName_U(
+    _In_ PCWSTR FileName,
+    _In_ ULONG Size,
     _Out_writes_bytes_(Size) PWSTR Buffer,
     _Out_opt_ PWSTR *ShortName)
 {
@@ -803,25 +803,21 @@ RtlpApplyLengthFunction(
     _Inout_ PVOID StringOrStringBuffer,
     _In_ NTSTATUS (NTAPI *LengthFunction)(ULONG, PUNICODE_STRING, PULONG))
 {
+    const BOOLEAN Terminate = Type == sizeof(RTL_UNICODE_STRING_BUFFER);
     PUNICODE_STRING String = StringOrStringBuffer;
-    ULONG Length = 0;
-    NTSTATUS Status;
+    ULONG Characters = 0;
+    NTSTATUS Status = STATUS_INVALID_PARAMETER;
 
-    if (Flags || !String || !LengthFunction ||
-        (Type != sizeof(UNICODE_STRING) && Type != sizeof(RTL_UNICODE_STRING_BUFFER)))
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    Status = LengthFunction(0, String, &Length);
+    if (!Flags && String && LengthFunction && (Terminate || Type == sizeof(*String)))
+        Status = LengthFunction(0, String, &Characters);
+    if (NT_SUCCESS(Status) && Characters > UNICODE_STRING_MAX_CHARS)
+        Status = STATUS_NAME_TOO_LONG;
     if (!NT_SUCCESS(Status))
         return Status;
-    if (Length > UNICODE_STRING_MAX_CHARS)
-        return STATUS_NAME_TOO_LONG;
 
-    String->Length = (USHORT)(Length * sizeof(WCHAR));
-    if (Type == sizeof(RTL_UNICODE_STRING_BUFFER))
-        String->Buffer[Length] = UNICODE_NULL;
+    if (Terminate)
+        String->Buffer[Characters] = UNICODE_NULL;
+    String->Length = (USHORT)(Characters * sizeof(WCHAR));
     return STATUS_SUCCESS;
 }
 
@@ -857,8 +853,8 @@ RtlReleaseRelativeName(
 
 ULONG
 NTAPI
-    RtlGetCurrentDirectory_U(
-        _In_ ULONG MaximumLength,
+RtlGetCurrentDirectory_U(
+    _In_ ULONG MaximumLength,
     _Out_writes_bytes_opt_(MaximumLength) PWSTR Buffer)
 {
     PUNICODE_STRING Current;

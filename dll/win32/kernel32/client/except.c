@@ -39,17 +39,11 @@ WINAPI
 GetErrorMode(VOID)
 {
     ULONG Mode;
-    NTSTATUS Status;
-
-    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessDefaultHardErrorMode, &Mode, sizeof(Mode), NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return 0;
-    }
 
     /* The kernel keeps the first bit as "raise critical errors" */
-    return Mode ^ SEM_FAILCRITICALERRORS;
+    if (BasepStatusResult(NtQueryInformationProcess(NtCurrentProcess(), ProcessDefaultHardErrorMode, &Mode, sizeof(Mode), NULL)))
+        return Mode ^ SEM_FAILCRITICALERRORS;
+    return 0;
 }
 
 UINT
