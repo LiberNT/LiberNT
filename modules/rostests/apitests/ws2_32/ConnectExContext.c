@@ -285,6 +285,10 @@ TestUpdate(int How, BOOL NonBlocking)
        "getpeername without a buffer: error %d\n", WSAGetLastError());
     CheckShutdown(Socket, How, WSAENOTCONN, "before");
     CheckShutdown(Socket, SD_BOTH + 1, WSAENOTCONN, "before");
+    ok(WSASendDisconnect(Socket, NULL) == SOCKET_ERROR && WSAGetLastError() == WSAENOTCONN,
+       "WSASendDisconnect error %d\n", WSAGetLastError());
+    ok(WSARecvDisconnect(Socket, NULL) == SOCKET_ERROR && WSAGetLastError() == WSAENOTCONN,
+       "WSARecvDisconnect error %d\n", WSAGetLastError());
     CheckPeer(Socket, WSAENOTCONN, "after the failed shutdown");
 
     /* The failed shutdown has closed neither direction */
@@ -315,6 +319,7 @@ static void
 TestRefused(void)
 {
     SOCKET Socket = BoundSocket();
+    u_long NonBlocking = TRUE;
     BOOL Connected;
 
     CheckConnectEx(Socket, &Closed, WSAECONNREFUSED);
@@ -324,6 +329,11 @@ TestRefused(void)
     CheckPeer(Socket, WSAENOTCONN, "ConnectEx after a refusal");
     CheckConnectEx(Socket, &Open, WSAEISCONN);
     CheckPeer(Socket, WSAENOTCONN, "second ConnectEx");
+    ok(connect(Socket, (SOCKADDR *)&Open, sizeof(Open)) == SOCKET_ERROR, "connect after ConnectEx succeeded\n");
+    ok(!ioctlsocket(Socket, FIONBIO, &NonBlocking), "FIONBIO failed with %d\n", WSAGetLastError());
+    ok(connect(Socket, (SOCKADDR *)&Open, sizeof(Open)) == SOCKET_ERROR && WSAGetLastError() != WSAEWOULDBLOCK,
+       "Nonblocking connect after ConnectEx: error %d\n", WSAGetLastError());
+    CheckPeer(Socket, WSAENOTCONN, "connect after ConnectEx");
     Update(Socket);
     CheckPeer(Socket, NO_ERROR, "updated after a refusal");
     CloseWithPeer(Socket, Connected);

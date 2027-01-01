@@ -21,10 +21,19 @@ WSPAcceptEx(
     _Inout_ LPOVERLAPPED lpOverlapped)
 {
     AFD_SUPER_ACCEPT_INFO Request = { (HANDLE)sAcceptSocket, dwReceiveDataLength, dwLocalAddressLength, dwRemoteAddressLength };
+    PSOCKET_INFORMATION Accepted;
     NTSTATUS Status;
 
     if (!lpOverlapped)
         return MsafdRefuse(ERROR_INVALID_PARAMETER);
+
+    Accepted = SockFindAndReferenceSocket(sAcceptSocket);
+    if (Accepted)
+    {
+        if (Accepted->SharedData->State == SocketOpen)
+            Accepted->SharedData->ContextUpdatePending = TRUE;
+        SockDereferenceSocket(Accepted);
+    }
 
     /* The driver takes the buffer of the program as the input of this request */
     Status = MsafdStartOverlapped(sListenSocket, lpOverlapped, IOCTL_AFD_SUPER_ACCEPT, lpOutputBuffer,

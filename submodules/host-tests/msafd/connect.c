@@ -358,6 +358,29 @@ static VOID UpdateContext(VOID)
     NothingLeft();
 }
 
+static VOID BeforeTheUpdate(VOID)
+{
+    SOCKET Socket = BoundSocket();
+    OVERLAPPED Overlapped = { 0 };
+    SOCKADDR_IN Name;
+    INT Error = 0, Length = sizeof(Name);
+
+    Refuse(IOCTL_AFD_SUPER_CONNECT, STATUS_NETWORK_UNREACHABLE, 1);
+    HOST_CHECK(Extended(Socket, sizeof(SOCKADDR_IN), &Overlapped) == FALSE && Sim.LastError == WSAENETUNREACH);
+    HOST_CHECK(!SharedOf(Socket)->ContextUpdatePending);
+    HOST_CHECK(Extended(Socket, sizeof(SOCKADDR_IN), &Overlapped) == FALSE && Sim.LastError == WSA_IO_PENDING);
+    Sim.Connected = TRUE;
+    HOST_CHECK(WSPGetPeerName(Socket, (SOCKADDR *)&Name, &Length, &Error) == SOCKET_ERROR && Error == WSAENOTCONN);
+    Error = 0;
+    HOST_CHECK(WSPShutdown(Socket, SD_SEND, &Error) == SOCKET_ERROR && Error == WSAENOTCONN && !Find(IOCTL_AFD_DISCONNECT));
+    HOST_CHECK(WSPSetSockOpt(Socket, SOL_SOCKET, SO_UPDATE_CONNECT_CONTEXT, NULL, 0, &Error) == 0);
+    HOST_CHECK(!((PSOCK_SHARED_INFO)Sim.Context)->ContextUpdatePending);
+    HOST_CHECK(WSPGetPeerName(Socket, (SOCKADDR *)&Name, &Length, &Error) == 0);
+    HOST_CHECK(WSPShutdown(Socket, SD_SEND, &Error) == 0 && Find(IOCTL_AFD_DISCONNECT));
+    Close(Socket);
+    NothingLeft();
+}
+
 int main(void)
 {
     RUN(Blocking);
@@ -378,5 +401,6 @@ int main(void)
     RUN(ConnectExErrors);
     RUN(ConnectExBadAddress);
     RUN(UpdateContext);
+    RUN(BeforeTheUpdate);
     return HOST_CHECK_DONE();
 }

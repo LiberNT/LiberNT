@@ -120,6 +120,11 @@ MsafdDriverConnected(
     _Inout_ PMSAFD_CALL Call,
     _In_ PSOCKET_INFORMATION Socket);
 
+BOOLEAN
+MsafdProgramConnected(
+    _Inout_ PMSAFD_CALL Call,
+    _In_ PSOCKET_INFORMATION Socket);
+
 INT
 MsafdNotifyHelper(
     _In_ PSOCKET_INFORMATION Socket,
