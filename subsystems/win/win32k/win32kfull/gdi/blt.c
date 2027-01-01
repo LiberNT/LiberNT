@@ -976,7 +976,7 @@ W32kIsTopDownRle(
 
     PAGED_CODE();
 
-    if (User == NULL || MaxInfo < sizeof(Header))
+    if (User == NULL || (MaxInfo != 0 && MaxInfo < sizeof(Header)))
         return FALSE;
     _SEH2_TRY
     {
