@@ -419,6 +419,7 @@ LogfCreate(PLOGFILE* LogFile,
     pLogFile->Permanent = Permanent;
 
     RtlInitializeResource(&pLogFile->Lock);
+    InitializeListHead(&pLogFile->Notifications);
 
     LogfListAddItem(pLogFile);
 
@@ -903,6 +904,8 @@ LogfWriteRecord(PLOGFILE LogFile,
         // TODO!
         DPRINT1("Log file `%S' is full!\n", LogFile->LogName);
     }
+    if (NT_SUCCESS(Status))
+        LogfSendNotifications(LogFile);
 
     /* Unlock the log file */
     RtlReleaseResource(&LogFile->Lock);

@@ -39,6 +39,7 @@ typedef struct _LOGFILE
     RTL_RESOURCE Lock;
     BOOL Permanent;
     LIST_ENTRY ListEntry;
+    LIST_ENTRY Notifications;
 } LOGFILE, *PLOGFILE;
 
 typedef struct _EVENTSOURCE
@@ -90,6 +91,22 @@ GetEventSourceByName(LPCWSTR Name);
 /* newsource.c */
 PEVENTSOURCE
 FindEventSource(PCWSTR Name);
+
+
+/* notify.c */
+NTSTATUS
+LogfAddNotification(
+    _In_ PLOGHANDLE LogHandle,
+    _In_ ULONG ProcessId,
+    _In_ ULONG Event);
+
+VOID
+LogfRemoveNotifications(
+    _In_ PLOGHANDLE LogHandle);
+
+VOID
+LogfSendNotifications(
+    _In_ PLOGFILE LogFile);
 
 
 /* file.c */
@@ -175,6 +192,8 @@ NTSTATUS InitLogPort(VOID);
 NTSTATUS ProcessPortMessage(VOID);
 
 /* rpc.c */
+VOID ElfInitializeHandleList(VOID);
+VOID ElfCloseAllHandles(VOID);
 DWORD WINAPI RpcThreadRoutine(LPVOID lpParameter);
 
 #endif  /* __EVENTLOG_H__ */

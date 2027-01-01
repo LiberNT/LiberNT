@@ -22,6 +22,7 @@ extern void func_PublisherFile(void);
 extern void func_PublisherMessage(void);
 extern void func_QueryLimits(void);
 extern void func_QueryStatus(void);
+extern void func_Subscribe(void);
 
 const struct test winetest_testlist[] =
 {
@@ -39,5 +40,6 @@ const struct test winetest_testlist[] =
     { "PublisherMessage", func_PublisherMessage },
     { "QueryLimits", func_QueryLimits },
     { "QueryStatus", func_QueryStatus },
+    { "Subscribe", func_Subscribe },
     { 0, 0 }
 };

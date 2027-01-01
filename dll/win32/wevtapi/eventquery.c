@@ -9,6 +9,7 @@
 #include <wchar.h>
 #include "wevtapi_private.h"
 #include "logfile.h"
+#include <evtnotify.h>
 
 #define NDEBUG
 #include <libernt/debug.h>
@@ -25,6 +26,7 @@ typedef struct _QUERY_SOURCE
     BOOL File;
     DWORD Base;
     INT64 LastId;
+    DWORD NextRecord;
     BOOL Delivered;
     DWORD Status;
     PBYTE Data;
@@ -40,6 +42,7 @@ struct _EVENT_QUERY
     PQUERY_RULE Rules;
     PQUERY_SOURCE Sources;
     DWORD ReadFlags;
+    BOOL Watched;
     ULONGLONG Position;
 };
 
@@ -207,7 +210,7 @@ CloseEventQuery(
 }
 
 static DWORD
-ReadBatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
+ReadBatch(PQUERY_SOURCE Source, DWORD Flags, DWORD Record)
 {
     DWORD Size = Source->Size != 0 ? Source->Size : FIRST_BATCH_SIZE;
     DWORD Error, Bytes, Needed;
@@ -227,7 +230,7 @@ ReadBatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
             Source->Data = Data;
             Source->Size = Size;
         }
-        if (ReadEventLogW(Source->Log, Query->ReadFlags, 0, Source->Data, Source->Size, &Bytes, &Needed))
+        if (ReadEventLogW(Source->Log, Flags, Record, Source->Data, Source->Size, &Bytes, &Needed))
             break;
         Error = GetLastError();
         if (Error == ERROR_HANDLE_EOF)
@@ -243,6 +246,26 @@ ReadBatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
     Source->Offset = 0;
     Source->Bytes = Bytes;
     return ERROR_SUCCESS;
+}
+
+static DWORD
+ReadNextBatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
+{
+    DWORD Error, Oldest;
+
+    Error = ReadBatch(Source, Query->ReadFlags, 0);
+    /* The service waits for the next record even when it was cleared or overwritten before it was read */
+    while (Error == ERROR_NO_MORE_ITEMS && Query->Watched && Source->NextRecord != 0)
+    {
+        if (!GetOldestEventLogRecord(Source->Log, &Oldest))
+            return GetLastError();
+        if (Oldest == 0 || (LONG)(Oldest - Source->NextRecord) <= 0)
+            break;
+        Error = ReadBatch(Source, EVENTLOG_SEEK_READ | EVENTLOG_FORWARDS_READ, Oldest);
+        if (Error == ERROR_INVALID_PARAMETER)
+            Error = ERROR_NO_MORE_ITEMS;
+    }
+    return Error;
 }
 
 static INT64
@@ -263,7 +286,7 @@ FindMatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
     {
         if (Source->Offset == Source->Bytes)
         {
-            Error = ReadBatch(Query, Source);
+            Error = ReadNextBatch(Query, Source);
             if (Error != ERROR_SUCCESS)
                 return Error;
         }
@@ -272,6 +295,7 @@ FindMatch(PEVENT_QUERY Query, PQUERY_SOURCE Source)
         Remaining = Source->Bytes - Source->Offset;
         if (Remaining < sizeof(*Record) || Record->Length > Remaining)
             return ERROR_INVALID_DATA;
+        Source->NextRecord = Record->RecordNumber + 1;
         Channel = GetSavedChannel(Record);
         Error = CreateEventDocument(Record, Channel != NULL ? Channel : Source->Name, &Document);
         if (Error != ERROR_SUCCESS)
@@ -447,6 +471,7 @@ RewindQuery(PEVENT_QUERY Query)
             Source->Bytes = 0;
             Source->Match = NULL;
             Source->LastId = 0;
+            Source->NextRecord = 0;
             Source->Delivered = FALSE;
         }
         if (Unused != NULL)
@@ -516,6 +541,111 @@ SkipToBookmark(PEVENT_QUERY Query, const BOOKMARK *Bookmark, PBOOL Exact)
         }
         PassMatch(Query, Source);
     }
+}
+
+static DWORD
+SkipSource(PQUERY_SOURCE Source)
+{
+    const EVENTLOGRECORD *Record;
+    DWORD Count, Oldest, Error;
+
+    for (;;)
+    {
+        if (!GetNumberOfEventLogRecords(Source->Log, &Count) || !GetOldestEventLogRecord(Source->Log, &Oldest))
+            return GetLastError();
+        if (Count == 0)
+            return ERROR_SUCCESS;
+        Error = ReadBatch(Source, EVENTLOG_SEEK_READ | EVENTLOG_FORWARDS_READ, Oldest + Count - 1);
+        /* The log was cleared after its size was read */
+        if (Error == ERROR_INVALID_PARAMETER || Error == ERROR_NO_MORE_ITEMS)
+            continue;
+        if (Error != ERROR_SUCCESS)
+            return Error;
+        break;
+    }
+    while (Source->Offset < Source->Bytes)
+    {
+        Record = (const EVENTLOGRECORD *)(Source->Data + Source->Offset);
+        if (Source->Bytes - Source->Offset < sizeof(*Record) || Record->Length < sizeof(*Record) ||
+            Record->Length > Source->Bytes - Source->Offset)
+            return ERROR_INVALID_DATA;
+        Source->LastId = GetBookmarkId(Source, Record);
+        Source->NextRecord = Record->RecordNumber + 1;
+        Source->Offset += Record->Length;
+    }
+    ASSERT(Source->Offset == Source->Bytes);
+    return ERROR_SUCCESS;
+}
+
+DWORD
+SkipOldEvents(
+    _Inout_ PEVENT_QUERY Query)
+{
+    PQUERY_SOURCE Source;
+    DWORD Error = ERROR_SUCCESS;
+
+    AcquireSRWLockExclusive(&Query->Lock);
+    ASSERT(Query->Position == 0);
+    for (Source = Query->Sources; Error == ERROR_SUCCESS && Source != NULL; Source = Source->Next)
+    {
+        if (Source->Log != NULL)
+            Error = SkipSource(Source);
+    }
+    ReleaseSRWLockExclusive(&Query->Lock);
+    return Error;
+}
+
+DWORD
+SkipToEventAfter(
+    _Inout_ PEVENT_QUERY Query,
+    _In_ const BOOKMARK *Bookmark,
+    _In_ BOOL Strict)
+{
+    BOOL Exact;
+    DWORD Error;
+
+    AcquireSRWLockExclusive(&Query->Lock);
+    Error = SkipToBookmark(Query, Bookmark, &Exact);
+    if (Error == ERROR_SUCCESS && Exact)
+        Error = SkipEvents(Query, 1);
+    ReleaseSRWLockExclusive(&Query->Lock);
+    if (Error == ERROR_SUCCESS && Strict && !Exact)
+        Error = ERROR_NOT_FOUND;
+    return Error;
+}
+
+DWORD
+WatchEventQuery(
+    _Inout_ PEVENT_QUERY Query,
+    _In_ HANDLE Event)
+{
+    const HANDLE Tagged = (HANDLE)((ULONG_PTR)Event | EVENTLOG_NOTIFY_KEEP);
+    PQUERY_SOURCE Source;
+    DWORD Error = ERROR_SUCCESS;
+
+    AcquireSRWLockExclusive(&Query->Lock);
+    for (Source = Query->Sources; Error == ERROR_SUCCESS && Source != NULL; Source = Source->Next)
+    {
+        ASSERT(!Source->File);
+        if (Source->Log != NULL && !NotifyChangeEventLog(Source->Log, Tagged))
+            Error = GetLastError();
+    }
+    Query->Watched = Error == ERROR_SUCCESS;
+    ReleaseSRWLockExclusive(&Query->Lock);
+    return Error;
+}
+
+DWORD
+PeekQueryEvent(
+    _Inout_ PEVENT_QUERY Query)
+{
+    PQUERY_SOURCE Source;
+    DWORD Error;
+
+    AcquireSRWLockExclusive(&Query->Lock);
+    Error = SelectSource(Query, &Source);
+    ReleaseSRWLockExclusive(&Query->Lock);
+    return Error;
 }
 
 static DWORD

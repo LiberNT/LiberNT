@@ -23,12 +23,16 @@ static CRITICAL_SECTION LogHandleListCs;
 static NTSTATUS
 ElfDeleteEventLogHandle(PIELF_HANDLE LogHandle);
 
+VOID
+ElfInitializeHandleList(VOID)
+{
+    InitializeCriticalSection(&LogHandleListCs);
+    InitializeListHead(&LogHandleListHead);
+}
+
 DWORD WINAPI RpcThreadRoutine(LPVOID lpParameter)
 {
     RPC_STATUS Status;
-
-    InitializeCriticalSection(&LogHandleListCs);
-    InitializeListHead(&LogHandleListHead);
 
     Status = RpcServerUseProtseqEpW(L"ncacn_np", 20, L"\\pipe\\EventLog", NULL);
     if (Status != RPC_S_OK)
@@ -50,6 +54,15 @@ DWORD WINAPI RpcThreadRoutine(LPVOID lpParameter)
         DPRINT("RpcServerListen() failed (Status %lx)\n", Status);
     }
 
+    ElfCloseAllHandles();
+
+Quit:
+    return 0;
+}
+
+VOID
+ElfCloseAllHandles(VOID)
+{
     EnterCriticalSection(&LogHandleListCs);
     while (!IsListEmpty(&LogHandleListHead))
     {
@@ -57,11 +70,6 @@ DWORD WINAPI RpcThreadRoutine(LPVOID lpParameter)
         ElfDeleteEventLogHandle(&LogHandle);
     }
     LeaveCriticalSection(&LogHandleListCs);
-
-Quit:
-    DeleteCriticalSection(&LogHandleListCs);
-
-    return 0;
 }
 
 
@@ -272,14 +280,15 @@ ElfDeleteEventLogHandle(PIELF_HANDLE LogHandle)
 {
     PLOGHANDLE pLogHandle;
 
+    EnterCriticalSection(&LogHandleListCs);
     pLogHandle = ElfGetLogHandleEntryByHandle(*LogHandle);
+    if (pLogHandle)
+        RemoveEntryList(&pLogHandle->LogHandleListEntry);
+    LeaveCriticalSection(&LogHandleListCs);
     if (!pLogHandle)
         return STATUS_INVALID_HANDLE;
 
-    EnterCriticalSection(&LogHandleListCs);
-    RemoveEntryList(&pLogHandle->LogHandleListEntry);
-    LeaveCriticalSection(&LogHandleListCs);
-
+    LogfRemoveNotifications(pLogHandle);
     LogfClose(pLogHandle->LogFile, FALSE);
 
     HeapFree(GetProcessHeap(), 0, pLogHandle);
@@ -442,8 +451,17 @@ ElfrChangeNotify(
     RPC_CLIENT_ID ClientId,
     ULONG Event)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PLOGHANDLE pLogHandle;
+
+    pLogHandle = ElfGetLogHandleEntryByHandle(LogHandle);
+    if (!pLogHandle)
+        return STATUS_INVALID_HANDLE;
+
+    /* Backup files never change */
+    if (pLogHandle->Flags & LOG_HANDLE_BACKUP_FILE)
+        return STATUS_INVALID_HANDLE;
+
+    return LogfAddNotification(pLogHandle, ClientId.UniqueProcess, Event);
 }
 
 

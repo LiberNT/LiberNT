@@ -73,6 +73,7 @@ ServiceControlHandler(DWORD dwControl,
 
             /* Stop listening to incoming RPC messages */
             RpcMgmtStopServerListening(NULL);
+            ElfCloseAllHandles();
             LogfCloseAll();
             UpdateServiceStatus(SERVICE_STOPPED);
             return ERROR_SUCCESS;
@@ -101,6 +102,7 @@ ServiceControlHandler(DWORD dwControl,
                             EVENT_EventlogStopped, 0, NULL, 0, NULL);
 
             RpcMgmtStopServerListening(NULL);
+            ElfCloseAllHandles();
             LogfCloseAll();
             UpdateServiceStatus(SERVICE_STOPPED);
             return ERROR_SUCCESS;
@@ -518,6 +520,7 @@ LoadLogs(VOID)
     WCHAR LogPath[MAX_PATH];
 
     LogfListInitialize();
+    ElfInitializeHandleList();
     InitEventSourceList();
 
     GetSystemWindowsDirectoryW(LogPath, ARRAYSIZE(LogPath));

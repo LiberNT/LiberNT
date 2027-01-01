@@ -95,7 +95,6 @@ BOOL WINAPI EvtSetChannelConfigProperty(EVT_HANDLE ChannelConfig,
     return TRUE;
 }
 
-#endif
 EVT_HANDLE WINAPI EvtSubscribe(EVT_HANDLE Session, HANDLE SignalEvent, LPCWSTR ChannelPath,
                                LPCWSTR Query, EVT_HANDLE Bookmark, PVOID context,
                                EVT_SUBSCRIBE_CALLBACK Callback, DWORD Flags)
@@ -105,6 +104,7 @@ EVT_HANDLE WINAPI EvtSubscribe(EVT_HANDLE Session, HANDLE SignalEvent, LPCWSTR C
     return NULL;
 }
 
+#endif
 #if defined(__LIBERNT__) || defined(__REACTOS__)
 static SRWLOCK channel_lock = SRWLOCK_INIT;
 static struct channel_handle *channel_handles;
@@ -151,17 +151,26 @@ struct channel_handle *alloc_channel( enum channel_kind kind )
     return channel;
 }
 
-struct channel_handle *acquire_channel( EVT_HANDLE handle, enum channel_kind kind )
+struct channel_handle *acquire_any_channel( EVT_HANDLE handle )
 {
     struct channel_handle *channel;
 
     AcquireSRWLockShared( &channel_lock );
     channel = *find_channel_locked( handle );
-    if (channel && channel->kind == kind) InterlockedIncrement( &channel->refs );
-    else channel = NULL;
+    if (channel) InterlockedIncrement( &channel->refs );
     ReleaseSRWLockShared( &channel_lock );
     if (!channel) SetLastError( ERROR_INVALID_HANDLE );
     return channel;
+}
+
+struct channel_handle *acquire_channel( EVT_HANDLE handle, enum channel_kind kind )
+{
+    struct channel_handle *channel = acquire_any_channel( handle );
+
+    if (!channel || channel->kind == kind) return channel;
+    release_channel( channel );
+    SetLastError( ERROR_INVALID_HANDLE );
+    return NULL;
 }
 
 void free_channel_paths( struct channel_path *paths )
@@ -189,6 +198,7 @@ void release_channel( struct channel_handle *channel )
     if (InterlockedDecrement( &channel->refs )) return;
     if (channel->log) CloseEventLog( channel->log );
     CloseEventQuery( channel->query );
+    ReleaseSubscription( channel->subscription );
     FreeRenderContext( channel->context );
     if (channel->category_files) HeapFree( GetProcessHeap(), 0, channel->category_files );
     if (channel->files) HeapFree( GetProcessHeap(), 0, channel->files );
@@ -547,6 +557,7 @@ EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *f
 BOOL WINAPI EvtGetQueryInfo(EVT_HANDLE handle, EVT_QUERY_PROPERTY_ID id, DWORD size, EVT_VARIANT *buffer, DWORD *used)
 {
     struct channel_handle *channel;
+    PEVENT_QUERY query;
     DWORD error;
 
     if ((unsigned int)id >= EvtQueryPropertyIdEND || !used || (size && !buffer))
@@ -554,9 +565,12 @@ BOOL WINAPI EvtGetQueryInfo(EVT_HANDLE handle, EVT_QUERY_PROPERTY_ID id, DWORD s
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
-    channel = acquire_channel( handle, CHANNEL_QUERY );
+    channel = acquire_any_channel( handle );
     if (!channel) return FALSE;
-    error = GetEventQueryProperty( channel->query, id, size, buffer, used );
+    if (channel->kind == CHANNEL_SUBSCRIPTION) query = GetSubscriptionQuery( channel->subscription );
+    else query = channel->query;
+    if (query) error = GetEventQueryProperty( query, id, size, buffer, used );
+    else error = ERROR_INVALID_HANDLE;
     release_channel( channel );
     SetLastError( error );
     return !error;
@@ -610,6 +624,7 @@ BOOL WINAPI EvtClose(EVT_HANDLE handle)
         SetLastError( ERROR_INVALID_HANDLE );
         return FALSE;
     }
+    if (channel->kind == CHANNEL_SUBSCRIPTION) CloseSubscription( channel->subscription );
     release_channel( channel );
     SetLastError( ERROR_SUCCESS );
 #else
@@ -619,14 +634,14 @@ BOOL WINAPI EvtClose(EVT_HANDLE handle)
 }
 
 #if defined(__LIBERNT__) || defined(__REACTOS__)
-static DWORD next_event( struct channel_handle *channel, EVT_HANDLE *result )
+DWORD OpenNextEvent( PEVENT_QUERY query, EVT_HANDLE *result )
 {
     struct channel_handle *event;
     DWORD error;
 
     event = alloc_channel( CHANNEL_EVENT );
     if (!event) return ERROR_OUTOFMEMORY;
-    error = ReadQueryEvent( channel->query, &event->record, &event->bookmark );
+    error = ReadQueryEvent( query, &event->record, &event->bookmark );
     if (error)
     {
         release_channel( event );
@@ -646,13 +661,29 @@ BOOL WINAPI EvtNext(EVT_HANDLE result_set, DWORD size, EVT_HANDLE *array, DWORD 
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
-    channel = acquire_channel( result_set, CHANNEL_QUERY );
+    channel = acquire_any_channel( result_set );
     if (!channel) return FALSE;
+    if (channel->kind == CHANNEL_SUBSCRIPTION)
+    {
+        const BOOL result = ReadSubscription( channel->subscription, size, array, ret_count );
+
+        error = GetLastError();
+        release_channel( channel );
+        SetLastError( error );
+        return result;
+    }
+    if (channel->kind != CHANNEL_QUERY)
+    {
+        release_channel( channel );
+        SetLastError( ERROR_INVALID_HANDLE );
+        return FALSE;
+    }
     while (count < size)
     {
         EVT_HANDLE event;
 
-        error = next_event( channel, &event );
+        if (ReadNoFence( &channel->cancelled )) error = ERROR_CANCELLED;
+        else error = OpenNextEvent( channel->query, &event );
         if (error) break;
         array[count++] = event;
     }
