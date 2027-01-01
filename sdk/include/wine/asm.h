@@ -45,7 +45,7 @@
 # define __ASM_SEH(str)
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__ELF__)
 # define __ASM_FUNC_TYPE(name) ".def " name "; .scl 2; .type 32; .endef"
 #elif defined(__APPLE__)
 # define __ASM_FUNC_TYPE(name) ""

@@ -16,7 +16,9 @@
 #pragma section(WDF_CLASS_BIND_START_SECTION_NAME, read, write)
 #pragma section(WDF_CLASS_BIND_END_SECTION_NAME, read, write)
 #pragma section(WDF_CLASS_BIND_STATE_SECTION_NAME, read, write)
+#if !defined(__ELF__)
 #pragma comment(linker, "/merge:.kmdfclassbind=.data")
+#endif
 
 DATA_SEG(WDF_CLASS_BIND_START_SECTION_NAME)
 MARKER_TYPE __KMDF_CLASS_BIND_START;

@@ -14,7 +14,9 @@
 
 #pragma section(WDF_TYPE_INIT_START_SECTION_NAME, read, write)
 #pragma section(WDF_TYPE_INIT_END_SECTION_NAME, read, write)
+#if !defined(__ELF__)
 #pragma comment(linker, "/merge:.kmdftypeinit=.data")
+#endif
 
 DATA_SEG(WDF_TYPE_INIT_START_SECTION_NAME)
 MARKER_TYPE __KMDF_TYPE_INIT_START;
