@@ -62,6 +62,7 @@ KMT_TESTFUNC Test_IoHandleAccess;
 KMT_TESTFUNC Test_IoIs32bitProcess;
 KMT_TESTFUNC Test_IoQueryDirectory;
 KMT_TESTFUNC Test_IoQueryEa;
+KMT_TESTFUNC Test_IoQueryQuota;
 KMT_TESTFUNC Test_IoRemoveIoCompletionCount;
 KMT_TESTFUNC Test_IoCustomTargetEvent;
 KMT_TESTFUNC Test_IoPlugPlayEvent;
@@ -229,6 +230,7 @@ const KMT_TEST TestList[] =
     { "IoIs32bitProcess",             Test_IoIs32bitProcess },
     { "IoQueryDirectory",             Test_IoQueryDirectory },
     { "IoQueryEa",                    Test_IoQueryEa },
+    { "IoQueryQuota",                 Test_IoQueryQuota },
     { "IoRemoveIoCompletionCount",    Test_IoRemoveIoCompletionCount },
     { "-IoCustomTargetEvent",         Test_IoCustomTargetEvent },
     { "IoPlugPlayEvent",              Test_IoPlugPlayEvent },
