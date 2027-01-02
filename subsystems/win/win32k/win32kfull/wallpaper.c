@@ -447,7 +447,7 @@ W32kTileWallpaper(
             Target.top = Y - ScreenOffset.y;
             Target.right = Target.left + Width;
             Target.bottom = Target.top + Height;
-            Result = W32kDrawBitmapOnSurface(Dc, Bitmap, &Target, &Source) && Result;
+            Result = W32kDrawBitmapOnSurface(Dc, Bitmap, &Target, &Source, NULL) && Result;
         }
     }
     return Result;
@@ -546,6 +546,57 @@ W32kFillAroundWallpaper(
     return Result;
 }
 
+/* The wallpaper is placed on each area of its own; what lies outside all of them gets the background color */
+static
+BOOL
+W32kPaintWallpaperAreas(
+    _In_ HDC Dc,
+    _In_ const W32K_WALLPAPER_SESSION *Wallpaper,
+    _In_ PW32K_BITMAP Bitmap,
+    _In_ const RECT *Bounds,
+    _In_ POINT ScreenOffset,
+    _In_reads_(Count) const RECT *Areas,
+    _In_ ULONG Count)
+{
+    RECT Source = { 0, 0, Wallpaper->Width, Wallpaper->Height };
+    RECT Nothing = { 0, 0, 0, 0 };
+    RECT Part, Target;
+    const RECT *Rects;
+    W32K_RGN Outside;
+    BOOL Result = TRUE;
+    ULONG Index;
+
+    ASSERT(Count != 0);
+
+    W32kRgnInitialize(&Outside);
+    W32kRgnSetRect(&Outside, Bounds->left, Bounds->top, Bounds->right, Bounds->bottom);
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (!W32kRgnCombineRect(&Outside, &Outside, &Areas[Index], RGN_DIFF))
+        {
+            /* Better nothing outside the monitors than the background over the wallpaper */
+            W32kRgnSetRect(&Outside, 0, 0, 0, 0);
+            Result = FALSE;
+        }
+        Part.left = max(Bounds->left, Areas[Index].left);
+        Part.top = max(Bounds->top, Areas[Index].top);
+        Part.right = min(Bounds->right, Areas[Index].right);
+        Part.bottom = min(Bounds->bottom, Areas[Index].bottom);
+        if (Part.left >= Part.right || Part.top >= Part.bottom)
+            continue;
+        W32kPlaceWallpaper(&Areas[Index], Wallpaper->Width, Wallpaper->Height, Wallpaper->Fit, &Target);
+        Result = W32kFillAroundWallpaper(Dc, &Part, ScreenOffset, &Target) && Result;
+        W32kOffsetRect(&Target, -ScreenOffset.x, -ScreenOffset.y);
+        W32kOffsetRect(&Part, -ScreenOffset.x, -ScreenOffset.y);
+        Result = W32kDrawBitmapOnSurface(Dc, Bitmap, &Target, &Source, &Part) && Result;
+    }
+    Rects = W32kRgnRects(&Outside);
+    for (Index = 0; Index < Outside.Count; Index++)
+        Result = W32kFillAroundWallpaper(Dc, &Rects[Index], ScreenOffset, &Nothing) && Result;
+    W32kRgnFree(&Outside);
+    return Result;
+}
+
 /* PaintDesktop: the wallpaper, aligned with the screen, and the background around it. The compositor may take the
  * surface at any moment, so no pixel is painted with the background first */
 BOOL
@@ -553,9 +604,11 @@ W32kPaintWallpaperLocked(
     _In_ HDC Dc)
 {
     PW32K_WALLPAPER_SESSION Wallpaper = W32kWallpaperOf();
-    RECT Bounds, Area, Work, Target, Source;
+    RECT Areas[W32K_MAX_MONITORS], Work[W32K_MAX_MONITORS];
+    RECT Bounds;
     PW32K_BITMAP Bitmap;
     POINT ScreenOffset;
+    ULONG Count = 1;
     BOOL Result;
 
     PAGED_CODE();
@@ -582,21 +635,18 @@ W32kPaintWallpaperLocked(
     {
         if (Wallpaper->Fit == W32kWallpaperSpan)
         {
-            W32kGetVirtualScreenLocked(&Area);
+            W32kGetVirtualScreenLocked(&Areas[0]);
         }
-        else if (!W32kGetMonitorRectsLocked(&Bounds, MONITOR_DEFAULTTONEAREST, &Area, &Work))
+        else
         {
-            W32kGetScreenRect(&Area);
+            Count = W32kQueryMonitorAreas(Areas, Work, RTL_NUMBER_OF(Areas));
+            if (Count == 0)
+            {
+                W32kGetScreenRect(&Areas[0]);
+                Count = 1;
+            }
         }
-        /* FIXME: bounds that cross monitors take the placement of the monitor nearest them */
-        W32kPlaceWallpaper(&Area, Wallpaper->Width, Wallpaper->Height, Wallpaper->Fit, &Target);
-        Source.left = 0;
-        Source.top = 0;
-        Source.right = Wallpaper->Width;
-        Source.bottom = Wallpaper->Height;
-        Result = W32kFillAroundWallpaper(Dc, &Bounds, ScreenOffset, &Target);
-        W32kOffsetRect(&Target, -ScreenOffset.x, -ScreenOffset.y);
-        Result = W32kDrawBitmapOnSurface(Dc, Bitmap, &Target, &Source) && Result;
+        Result = W32kPaintWallpaperAreas(Dc, Wallpaper, Bitmap, &Bounds, ScreenOffset, Areas, Count);
     }
     W32kDereferenceGdiObject(Bitmap);
     W32kPaintWatermarkLocked(Dc);

@@ -258,7 +258,6 @@ W32kClientSystemColor(
     }
 }
 
-static
 BOOL
 W32kClientScreenRect(
     RECT *Rect,

@@ -182,9 +182,9 @@ static VOID Mark(const RECT *Target, UCHAR Value)
     }
 }
 
-BOOL W32kDrawBitmapOnSurface(HDC Handle, PW32K_BITMAP Bitmap, const RECT *Target, const RECT *Source)
+BOOL W32kDrawBitmapOnSurface(HDC Handle, PW32K_BITMAP Bitmap, const RECT *Target, const RECT *Source, const RECT *Limit)
 {
-    (VOID)Handle; (VOID)Bitmap; (VOID)Source;
+    (VOID)Handle; (VOID)Bitmap; (VOID)Source; (VOID)Limit;
     Drawn = *Target;
     Drawings++;
     Mark(Target, PIXEL_WALLPAPER);
@@ -221,6 +221,13 @@ BOOLEAN W32kGetDcSurfaceBounds(HDC Handle, PRECT Bounds, PPOINT ScreenOffset)
     return HaveBounds;
 }
 BOOLEAN NTAPI W32kGetMonitorRectsLocked(const RECT *Rect, ULONG Flags, PRECT Monitor, PRECT Work) { (VOID)Rect; (VOID)Flags; *Monitor = (RECT){ 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT }; *Work = *Monitor; return TRUE; }
+/* The one monitor covers every surface here, so nothing lies outside it */
+VOID NTAPI W32kRgnInitialize(PW32K_RGN Rgn) { RtlZeroMemory(Rgn, sizeof(*Rgn)); }
+VOID NTAPI W32kRgnFree(PW32K_RGN Rgn) { HOST_CHECK(Rgn->Count == 0); }
+VOID NTAPI W32kRgnSetRect(PW32K_RGN Rgn, INT Left, INT Top, INT Right, INT Bottom) { HOST_CHECK(Left < Right && Top < Bottom); Rgn->Count = 1; }
+BOOLEAN NTAPI W32kRgnCombineRect(PW32K_RGN Dst, const W32K_RGN *Src, const RECT *Rect, INT Mode) { HOST_CHECK(Dst == Src && Rect != NULL && Mode == RGN_DIFF); Dst->Count = 0; return TRUE; }
+const RECT *NTAPI W32kRgnRects(const W32K_RGN *Rgn) { (VOID)Rgn; return NULL; }
+ULONG NTAPI W32kQueryMonitorAreas(PRECT Monitors, PRECT Work, ULONG Max) { HOST_CHECK(Max != 0); *Monitors = *Work = (RECT){ 0, 0, SURFACE_WIDTH, SURFACE_HEIGHT }; return 1; }
 VOID NTAPI W32kGetScreenRect(PRECT Rect) { RtlZeroMemory(Rect, sizeof(*Rect)); }
 VOID NTAPI W32kGetVirtualScreenLocked(PRECT Rect) { RtlZeroMemory(Rect, sizeof(*Rect)); }
 INT W32kKDrawText(HDC Dc, PCWSTR String, INT Count, PRECT Rect, UINT Flags) { (VOID)Dc; (VOID)String; (VOID)Count; (VOID)Rect; (VOID)Flags; return 0; }

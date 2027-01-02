@@ -321,6 +321,8 @@ W32kChildWindowFromPointLocked(
     Client.left = Client.top = 0;
     Client.right = Parent->ClientRect.right - Parent->ClientRect.left;
     Client.bottom = Parent->ClientRect.bottom - Parent->ClientRect.top;
+    if (Parent->Flags & W32K_WINDOW_DESKTOP)
+        Client = Parent->ClientRect;
     if (!W32kHitPointInRect(&Client, Point))
         return NULL;
     Screen = Point;

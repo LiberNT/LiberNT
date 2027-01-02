@@ -1509,13 +1509,14 @@ W32kGetDcSurfaceBounds(
     return Result;
 }
 
-/* Copies a rectangle of a bitmap onto a rectangle of the DC's surface, stretched and clipped by the DC */
+/* Copies a rectangle of a bitmap onto a rectangle of the DC's surface, stretched and clipped by the DC and by Limit */
 BOOL
 W32kDrawBitmapOnSurface(
     _In_ HDC Handle,
     _In_ PW32K_BITMAP Bitmap,
     _In_ const RECT *Target,
-    _In_ const RECT *Source)
+    _In_ const RECT *Source,
+    _In_opt_ const RECT *Limit)
 {
     W32K_DRAW Draw, SourceDraw;
     W32K_BLT_COORDS Dst, Src;
@@ -1531,7 +1532,8 @@ W32kDrawBitmapOnSurface(
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return FALSE;
-    if (!W32kDrawBegin(Dc, &Draw, NULL))
+    C_ASSERT(sizeof(RECT) == sizeof(RECTL));
+    if (!W32kDrawBegin(Dc, &Draw, (const RECTL *)Limit))
     {
         W32kUnlockDc(Dc);
         return TRUE;
