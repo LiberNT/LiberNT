@@ -76,8 +76,17 @@ FwFileExists(
     _In_ PCWSTR Path);
 
 BOOLEAN
+FwIsVirtualDisk(
+    _In_ PVOID Firmware);
+
+BOOLEAN
 FwIsUsbVolume(
     _In_ PVOID Device);
+
+BOOLEAN
+FwIsUsbDisk(
+    _In_ PDK_DEVICE Device,
+    _Out_ PBOOLEAN Xhci);
 
 BOOLEAN
 FwIsBootVolume(
@@ -183,14 +192,26 @@ BOOLEAN
 FwGetBootMedium(
     _Out_ PDK_DEVICE Device);
 
+#define FW_DOWNLOAD_START_BYTES 1024
+
+/* Sees the start of a download, at least FW_DOWNLOAD_START_BYTES of it or all of it; FALSE drops the rest */
+typedef
+BOOLEAN
+(*PFW_DOWNLOAD_WANTED)(
+    _Inout_opt_ PVOID Context,
+    _In_reads_bytes_(Size) PUCHAR Start,
+    _In_ ULONG Size);
+
 PVOID
 FwDownloadFile(
     _In_ PCSTR Url,
     _In_opt_ PCSTR Address,
     _In_ BOOLEAN Wait,
+    _In_opt_ PFW_DOWNLOAD_WANTED Wanted,
+    _In_opt_ PVOID Context,
     _Out_ PULONG Size);
 
-struct _FREELDR_MEMORY_DESCRIPTOR*
+struct _FW_MEMORY_DESCRIPTOR*
 FwGetMemoryMap(
     _Out_ PULONG Count);
 
@@ -227,6 +248,9 @@ FwArchDebugPutChar(
     _In_ UCHAR Character);
 
 BOOLEAN
+FwArchHasDirectSerial(VOID);
+
+BOOLEAN
 FwArchMemoryUsable(
     _In_ ULONGLONG Address,
     _In_ SIZE_T Size);
@@ -238,6 +262,10 @@ FwGetAcpiRootPointer(VOID);
 
 PVOID
 FwGetSmbiosEntryPoint(VOID);
+
+/* Gives an address to the network cards the firmware left without one, for whichever driver the system has */
+VOID
+FwPrepareNetworkAdapters(VOID);
 
 struct _LOADER_FIRMWARE_RESOURCE;
 
@@ -279,6 +307,11 @@ FwStartImage(
     _In_ ULONG Size,
     _In_ PCWSTR LoadOptions,
     _Out_ PBOOLEAN Cancelled);
+
+BOOLEAN
+FwVerifyImage(
+    _In_reads_bytes_(Size) PVOID Image,
+    _In_ ULONG Size);
 
 BOOLEAN
 FwGetLoaderImage(

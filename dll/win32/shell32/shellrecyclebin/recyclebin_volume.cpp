@@ -188,21 +188,24 @@ public:
 
     HRESULT Init(_In_ const CStringW &Volume, _In_ const CStringW &Folder, _In_ LPCWSTR InfoName);
 
-    STDMETHODIMP QueryInterface(REFIID riid, void **ppvObject) override;
-    STDMETHODIMP_(ULONG) AddRef() override;
-    STDMETHODIMP_(ULONG) Release() override;
+    /* What a deleted file can be asked */
+    STDMETHODIMP GetAttributes(DWORD *Attributes) override;
+    STDMETHODIMP GetFileName(SIZE_T Room, LPWSTR Name, SIZE_T *Needed) override;
+    STDMETHODIMP GetFileSize(ULARGE_INTEGER *Size) override;
+    STDMETHODIMP GetPhysicalFileSize(ULARGE_INTEGER *Size) override;
+    STDMETHODIMP GetDeletionTime(FILETIME *Time) override;
+    STDMETHODIMP GetLastModificationTime(FILETIME *Time) override;
+    STDMETHODIMP GetInfo(PDELETED_FILE_INFO Info) override;
+    STDMETHODIMP IsEqualIdentity(const RECYCLEBINFILEIDENTITY *Identity) override;
 
-    STDMETHODIMP IsEqualIdentity(const RECYCLEBINFILEIDENTITY *pFI) override;
-    STDMETHODIMP GetInfo(PDELETED_FILE_INFO pInfo) override;
-    STDMETHODIMP GetLastModificationTime(FILETIME *pLastModificationTime) override;
-    STDMETHODIMP GetDeletionTime(FILETIME *pDeletionTime) override;
-    STDMETHODIMP GetFileSize(ULARGE_INTEGER *pFileSize) override;
-    STDMETHODIMP GetPhysicalFileSize(ULARGE_INTEGER *pPhysicalFileSize) override;
-    STDMETHODIMP GetAttributes(DWORD *pAttributes) override;
-    STDMETHODIMP GetFileName(SIZE_T BufferSize, LPWSTR Buffer, SIZE_T *RequiredSize) override;
-    STDMETHODIMP Delete() override;
+    /* The three ways it leaves the bin */
     STDMETHODIMP Restore() override;
+    STDMETHODIMP Delete() override;
     STDMETHODIMP RemoveFromDatabase() override;
+
+    STDMETHODIMP_(ULONG) Release() override;
+    STDMETHODIMP_(ULONG) AddRef() override;
+    STDMETHODIMP QueryInterface(REFIID riid, void **Object) override;
 
 private:
     LONG m_ref;
@@ -481,13 +484,13 @@ public:
             FindClose(m_hFind);
     }
 
-    STDMETHODIMP QueryInterface(REFIID riid, void **ppvObject) override;
-    STDMETHODIMP_(ULONG) AddRef() override;
-    STDMETHODIMP_(ULONG) Release() override;
-
-    STDMETHODIMP Next(DWORD celt, IRecycleBinFile **rgelt, DWORD *pceltFetched) override;
-    STDMETHODIMP Skip(DWORD celt) override;
     STDMETHODIMP Reset() override;
+    STDMETHODIMP Skip(DWORD Count) override;
+    STDMETHODIMP Next(DWORD Count, IRecycleBinFile **Files, DWORD *Returned) override;
+
+    STDMETHODIMP_(ULONG) Release() override;
+    STDMETHODIMP_(ULONG) AddRef() override;
+    STDMETHODIMP QueryInterface(REFIID riid, void **Object) override;
 
 private:
     LONG m_ref;
@@ -628,14 +631,14 @@ public:
 
     HRESULT Init(_In_ LPCWSTR VolumePath);
 
-    STDMETHODIMP QueryInterface(REFIID riid, void **ppvObject) override;
-    STDMETHODIMP_(ULONG) AddRef() override;
-    STDMETHODIMP_(ULONG) Release() override;
-
-    STDMETHODIMP DeleteFile(LPCWSTR szFileName) override;
+    STDMETHODIMP GetDirectory(LPWSTR Folder) override;
+    STDMETHODIMP EnumObjects(IRecycleBinEnumList **Files) override;
     STDMETHODIMP EmptyRecycleBin() override;
-    STDMETHODIMP EnumObjects(IRecycleBinEnumList **ppEnumList) override;
-    STDMETHODIMP GetDirectory(LPWSTR szPath) override;
+    STDMETHODIMP DeleteFile(LPCWSTR Path) override;
+
+    STDMETHODIMP_(ULONG) Release() override;
+    STDMETHODIMP_(ULONG) AddRef() override;
+    STDMETHODIMP QueryInterface(REFIID riid, void **Object) override;
 
 private:
     LONG m_ref;

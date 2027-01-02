@@ -1,8 +1,10 @@
 /*
- * PROJECT:     ReactOS Win32 Base API
+ * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     Data execution prevention policy and assorted process helpers
  * COPYRIGHT:   Adapted from Wine dlls/kernel32/process.c and dlls/kernelbase/debug.c
+ *              Copyright 1996, 1998 Alexandre Julliard
+ *              Copyright (C) 1999 Alexandre Julliard
  */
 
 #include "k32_api.h"
@@ -18,6 +20,15 @@ TpCallbackUnloadDllOnCompletion(
 #define PROCESS_DEP_DISABLE_ATL_THUNK_EMULATION 0x00000002
 #endif
 
+static
+BOOL
+DepFinish(
+    _In_ NTSTATUS Status)
+{
+    if (!NT_SUCCESS(Status)) BaseSetLastNTError(Status);
+    return NT_SUCCESS(Status);
+}
+
 BOOL
 WINAPI
 SetProcessDEPPolicy(
@@ -28,34 +39,22 @@ SetProcessDEPPolicy(
     SetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
 #else
-    ULONG ExecuteFlags;
-    NTSTATUS Status;
+    const DWORD Known = PROCESS_DEP_DISABLE_ATL_THUNK_EMULATION | PROCESS_DEP_ENABLE;
+    ULONG Options = MEM_EXECUTE_OPTION_ENABLE;
 
-    if (dwFlags & ~(PROCESS_DEP_ENABLE | PROCESS_DEP_DISABLE_ATL_THUNK_EMULATION))
+    if (dwFlags & ~Known)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
+    /* A process that turned the protection on cannot turn it off again */
     if (dwFlags & PROCESS_DEP_ENABLE)
-        ExecuteFlags = MEM_EXECUTE_OPTION_DISABLE | MEM_EXECUTE_OPTION_PERMANENT;
-    else
-        ExecuteFlags = MEM_EXECUTE_OPTION_ENABLE;
-
+        Options = MEM_EXECUTE_OPTION_PERMANENT | MEM_EXECUTE_OPTION_DISABLE;
     if (dwFlags & PROCESS_DEP_DISABLE_ATL_THUNK_EMULATION)
-        ExecuteFlags |= MEM_EXECUTE_OPTION_DISABLE_THUNK_EMULATION;
+        Options |= MEM_EXECUTE_OPTION_DISABLE_THUNK_EMULATION;
 
-    Status = NtSetInformationProcess(NtCurrentProcess(),
-                                     ProcessExecuteFlags,
-                                     &ExecuteFlags,
-                                     sizeof(ExecuteFlags));
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    return TRUE;
+    return DepFinish(NtSetInformationProcess(NtCurrentProcess(), ProcessExecuteFlags, &Options, sizeof(Options)));
 #endif
 }
 
@@ -67,24 +66,15 @@ GetProcessDEPPolicy(
     _Out_ PBOOL lpPermanent)
 {
     ULONG ExecuteFlags = 0;
-    NTSTATUS Status;
 
-    if (lpFlags == NULL || lpPermanent == NULL)
+    if (lpPermanent == NULL || lpFlags == NULL)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
-    Status = NtQueryInformationProcess(hProcess,
-                                       ProcessExecuteFlags,
-                                       &ExecuteFlags,
-                                       sizeof(ExecuteFlags),
-                                       NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
+    if (!DepFinish(NtQueryInformationProcess(hProcess, ProcessExecuteFlags, &ExecuteFlags, sizeof(ExecuteFlags), NULL)))
         return FALSE;
-    }
 
     *lpFlags = 0;
     if (!(ExecuteFlags & MEM_EXECUTE_OPTION_ENABLE))

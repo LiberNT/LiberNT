@@ -7,6 +7,50 @@
 
 #include "../win32nt.h"
 
+typedef struct _POLYPATBLT
+{
+    INT nXLeft;
+    INT nYLeft;
+    INT nWidth;
+    INT nHeight;
+    HBRUSH hBrush;
+} POLYPATBLT, *PPOLYPATBLT;
+
+W32KAPI BOOL WINAPI NtGdiPolyPatBlt(HDC hdc, DWORD rop, PPOLYPATBLT polys, DWORD count, DWORD mode);
+
+static void
+Test_NoSurface(void)
+{
+    POLYPATBLT Poly;
+    HDC hdc;
+
+    Poly.nXLeft = 0;
+    Poly.nYLeft = 0;
+    Poly.nWidth = 4;
+    Poly.nHeight = 4;
+    Poly.hBrush = GetStockObject(WHITE_BRUSH);
+
+    hdc = CreateCompatibleDC(NULL);
+    ok(hdc != NULL, "CreateCompatibleDC failed\n");
+    if (hdc)
+    {
+        SetLastError(0xdeadbeef);
+        ok_int(NtGdiPolyPatBlt(hdc, PATCOPY, &Poly, 1, 0), TRUE);
+        ok_err(0xdeadbeef);
+        DeleteDC(hdc);
+    }
+
+    hdc = CreateICW(L"DISPLAY", NULL, NULL, NULL);
+    ok(hdc != NULL, "CreateICW failed\n");
+    if (hdc)
+    {
+        SetLastError(0xdeadbeef);
+        ok_int(NtGdiPolyPatBlt(hdc, PATCOPY, &Poly, 1, 0), TRUE);
+        ok_err(0xdeadbeef);
+        DeleteDC(hdc);
+    }
+}
+
 START_TEST(NtGdiPolyPatBlt)
 {
     BITMAPINFO Info;
@@ -61,4 +105,6 @@ START_TEST(NtGdiPolyPatBlt)
     DeleteObject(Red);
     DeleteObject(Bitmap);
     DeleteDC(hdc);
+
+    Test_NoSurface();
 }

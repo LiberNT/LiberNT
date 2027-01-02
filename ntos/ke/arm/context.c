@@ -16,6 +16,18 @@
  * one record in full.
  */
 
+#define KI_ARM_SAME_ORDER(Record, RecordFirst, RecordLast, First, Last) \
+    C_ASSERT(FIELD_OFFSET(Record, RecordLast) - FIELD_OFFSET(Record, RecordFirst) == \
+             FIELD_OFFSET(CONTEXT, Last) - FIELD_OFFSET(CONTEXT, First))
+
+KI_ARM_SAME_ORDER(KTRAP_FRAME, R0, R3, R0, R3);
+KI_ARM_SAME_ORDER(KTRAP_FRAME, Pc, Cpsr, Pc, Cpsr);
+KI_ARM_SAME_ORDER(KTRAP_FRAME, Sp, Lr, Sp, Lr);
+KI_ARM_SAME_ORDER(KEXCEPTION_FRAME, R4, R11, R4, R11);
+
+#define KI_ARM_VOLATILE_BYTES   (4 * sizeof(ULONG))
+#define KI_ARM_PRESERVED_BYTES  (8 * sizeof(ULONG))
+
 static
 PKEXCEPTION_FRAME
 KiArmExceptionFrame(
@@ -62,20 +74,10 @@ KeContextToTrapFrame(
 
     if ((ContextFlags & CONTEXT_INTEGER) == CONTEXT_INTEGER)
     {
-        TrapFrame->R0 = Context->R0;
-        TrapFrame->R1 = Context->R1;
-        TrapFrame->R2 = Context->R2;
-        TrapFrame->R3 = Context->R3;
-        TrapFrame->R12 = Context->R12;
+        RtlCopyMemory(&TrapFrame->R0, &Context->R0, KI_ARM_VOLATILE_BYTES);
+        RtlCopyMemory(&ExceptionFrame->R4, &Context->R4, KI_ARM_PRESERVED_BYTES);
         TrapFrame->R11 = Context->R11;
-        ExceptionFrame->R4 = Context->R4;
-        ExceptionFrame->R5 = Context->R5;
-        ExceptionFrame->R6 = Context->R6;
-        ExceptionFrame->R7 = Context->R7;
-        ExceptionFrame->R8 = Context->R8;
-        ExceptionFrame->R9 = Context->R9;
-        ExceptionFrame->R10 = Context->R10;
-        ExceptionFrame->R11 = Context->R11;
+        TrapFrame->R12 = Context->R12;
     }
 
     if (((ContextFlags & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT) && VfpState)
@@ -115,27 +117,17 @@ KeTrapFrameToContext(
 
     if ((Context->ContextFlags & CONTEXT_CONTROL) == CONTEXT_CONTROL)
     {
-        Context->Sp = TrapFrame->Sp;
-        Context->Lr = TrapFrame->Lr;
-        Context->Pc = TrapFrame->Pc;
-        Context->Cpsr = TrapFrame->Cpsr;
+        RtlCopyMemory(&Context->Sp, &TrapFrame->Sp, 2 * sizeof(ULONG));
+        RtlCopyMemory(&Context->Pc, &TrapFrame->Pc, 2 * sizeof(ULONG));
     }
 
     if ((Context->ContextFlags & CONTEXT_INTEGER) == CONTEXT_INTEGER)
     {
-        Context->R0 = TrapFrame->R0;
-        Context->R1 = TrapFrame->R1;
-        Context->R2 = TrapFrame->R2;
-        Context->R3 = TrapFrame->R3;
-        Context->R12 = TrapFrame->R12;
+        RtlCopyMemory(&Context->R0, &TrapFrame->R0, KI_ARM_VOLATILE_BYTES);
+        RtlCopyMemory(&Context->R4, &ExceptionFrame->R4, KI_ARM_PRESERVED_BYTES);
+        /* The trap frame has the R11 of the interrupted code. */
         Context->R11 = TrapFrame->R11;
-        Context->R4 = ExceptionFrame->R4;
-        Context->R5 = ExceptionFrame->R5;
-        Context->R6 = ExceptionFrame->R6;
-        Context->R7 = ExceptionFrame->R7;
-        Context->R8 = ExceptionFrame->R8;
-        Context->R9 = ExceptionFrame->R9;
-        Context->R10 = ExceptionFrame->R10;
+        Context->R12 = TrapFrame->R12;
     }
 
     if ((Context->ContextFlags & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT)

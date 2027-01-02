@@ -383,6 +383,28 @@ static void test_digit_redirections(void)
     delete_file("digitredir.cmd");
 }
 
+static void test_numeric_for_modifiers(void)
+{
+    write_file("numeric.cmd",
+        "@echo off\r\n"
+        "for %%0 in (item.txt) do echo [%~nx0][%%~nx0]\r\n"
+        "for %%1 in (item.txt) do echo [%~nx1][%%~nx1]\r\n"
+        "for %%9 in (item.txt) do echo [%~nx9][%%~nx9]\r\n"
+        "shift /1\r\n"
+        "for %%0 in (item.txt) do echo [%~nx0][%%~nx0]\r\n"
+        "for %%1 in (item.txt) do echo [%~nx1][%%~nx1]\r\n"
+        "for %%9 in (item.txt) do echo [%~nx9][%%~nx9]\r\n");
+    check_cmd(__LINE__, "cmd /d /a /e:on /c numeric.cmd one.txt two.txt 3 4 5 6 7 8 nine.txt ten.txt",
+              NULL, 0,
+              "[numeric.cmd][item.txt]\r\n"
+              "[one.txt][item.txt]\r\n"
+              "[nine.txt][item.txt]\r\n"
+              "[numeric.cmd][item.txt]\r\n"
+              "[two.txt][item.txt]\r\n"
+              "[ten.txt][item.txt]\r\n", TRUE);
+    delete_file("numeric.cmd");
+}
+
 static void test_all_arguments(void)
 {
     write_file("bar.bat", "@echo [%*]\r\n");
@@ -440,6 +462,19 @@ static void test_syntax_errors(void)
     delete_file("sub.cmd");
 }
 
+static void test_choice_options(void)
+{
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /n /t 0 /d Y", NULL, 2, "Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /cs /c XY /t 0 /d Y", NULL, 2, "[X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /z /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c YX /C:XY /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /m Q /M:R /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /d X /D:Y /t 0", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /t 0 /T:0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /n /N /t 0 /d Y", NULL, 255, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /c XY /cs /CS /t 0 /d Y", NULL, 255, "", TRUE);
+}
+
 static void test_exit_codes(void)
 {
     write_file("bat1.cmd", "@echo off\r\ndir nonexist >nul 2>&1\r\necho x\r\n");
@@ -459,6 +494,10 @@ static void test_exit_codes(void)
     check_cmd(__LINE__, "cmd /c \"call bat1.cmd\"", NULL, 1, "x\r\n", TRUE);
     check_cmd(__LINE__, "cmd /c \"bat1.cmd & echo y\"", NULL, 0, "x\r\ny\r\n", TRUE);
     check_cmd(__LINE__, "cmd /c bat6.cmd", NULL, 0, "x\r\nback 1\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c cmd /d /c exit 258", NULL, 258, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c cmd /d /c exit 259", NULL, 259, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c cmd /d /c exit 260", NULL, 260, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /c start /b /wait cmd /d /c exit 259 & if errorlevel 259 if not errorlevel 260 echo 259", NULL, 0, "259\r\n", TRUE);
     delete_file("bat7.cmd");
     delete_file("bat6.cmd");
     delete_file("bat5.cmd");
@@ -534,6 +573,52 @@ static void test_for_f_code_page(void)
     delete_file("forf.cmd");
     delete_file("names.txt");
     DeleteFileW(path);
+}
+
+static void test_external_help(void)
+{
+    static const struct
+    {
+        const char *usage, *help;
+    } cases[] =
+    {
+        { "cmd /d /c xcopy /?", "cmd /d /c help xcopy" },
+        { "cmd /d /c attrib /?", "cmd /d /c help AtTrIb" },
+        { "cmd /d /c label /?", "cmd /d /c help label" },
+    };
+    static char usage[16384], help[16384];
+    unsigned int i;
+    BOOL ret;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        DWORD code = 0xdeadbeef;
+
+        ret = run_cmd(cases[i].usage, NULL, &code, usage, sizeof(usage));
+        ok(ret, "%s failed with %lu\n", cases[i].usage, GetLastError());
+        if (!ret) continue;
+        ok(code == 0, "%s returned %lu\n", cases[i].usage, code);
+        ok(usage[0] && strlen(usage) < sizeof(usage) - 1, "%s missing or truncated output\n", cases[i].usage);
+
+        ret = run_cmd(cases[i].help, NULL, &code, help, sizeof(help));
+        ok(ret, "%s failed with %lu\n", cases[i].help, GetLastError());
+        if (!ret) continue;
+        ok(code == 1, "%s returned %lu\n", cases[i].help, code);
+        ok(!strcmp(usage, help), "%s output differs from %s\n", cases[i].help, cases[i].usage);
+    }
+}
+
+static void test_external_label(void)
+{
+    static char usage[16384], program[16384];
+    DWORD code = 0xdeadbeef, program_code = 0xbeefdead;
+
+    ok(run_cmd("cmd /d /c label /?", NULL, &code, usage, sizeof(usage)), "label failed with %lu\n", GetLastError());
+    ok(run_cmd("label.exe /?", NULL, &program_code, program, sizeof(program)), "label.exe failed with %lu\n",
+       GetLastError());
+    ok(code == program_code, "label returned %lu, label.exe %lu\n", code, program_code);
+    ok(usage[0] && !strcmp(usage, program), "label does not run label.exe\n");
+    check_cmd(__LINE__, "cmd /d /c \"set PATH=& label /?\"", NULL, 1, "", TRUE);
 }
 
 /* DIR takes a path that starts with two backslashes as it is, not as a path on the current drive */
@@ -722,6 +807,18 @@ static void test_nul_bytes(void)
     delete_file("nulbyte.txt");
 }
 
+static void test_choice_prompt(void)
+{
+    check_cmd(__LINE__, "cmd /d /c choice /cs /n /m:Q /c XY /t 0 /d Y", NULL, 2, "Q Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m \"Q \" /c XY /t 0 /d Y", NULL, 2, "Q Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /m \"Q  \" /c XY /t 0 /d Y", NULL, 2, "Q [X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m \" \tA  B\t \" /c XY /t 0 /d Y", NULL, 2, "A  B Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m \"   \" /c XY /t 0 /d Y", NULL, 2, " Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /m: /c XY /t 0 /d Y", NULL, 2, " Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /m Q /c XY /t 0 /d Y", NULL, 2, "Q [X,Y]?Y\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /d /c choice /n /c XY /t 0 /d Y", NULL, 2, "Y\r\n", TRUE);
+}
+
 static void test_set_p_prompt(void)
 {
     write_file("sp.txt", "y\r\n");
@@ -735,6 +832,147 @@ static void test_set_p_prompt(void)
     check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p X=\tab& echo [!X!]\"", NULL, 0, "ab[y]\r\n", TRUE);
     check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p \"X= \"& echo [!X!]\"", NULL, 0, "[y]\r\n", TRUE);
     delete_file("sp.txt");
+}
+
+static void check_prompt_after(int line, const char *cmdline, BOOL expected)
+{
+    static char output[4096];
+    DWORD exit_code;
+
+    if (!run_cmd(cmdline, "set /a 6*7\r\nexit\r\n", &exit_code, output, sizeof(output)))
+    {
+        ok_(__FILE__, line)(FALSE, "Running %s failed with %lu\n", cmdline, GetLastError());
+        return;
+    }
+    ok_(__FILE__, line)(strstr(output, "42") != NULL, "%s: output '%s' lacks '42'\n", cmdline, output);
+    ok_(__FILE__, line)((strstr(output, "[P]") != NULL) == expected, "%s: output '%s', expected %s prompt\n",
+                        cmdline, output, expected ? "a" : "no");
+}
+
+static void test_echo_after_initial_script(void)
+{
+    write_file("echooff.cmd", "@echo off\r\nprompt [P]\r\n");
+    write_file("echoon.cmd", "@prompt [P]\r\n@echo on\r\n");
+    write_file("outer.cmd", "@echo off\r\ncall echooff.cmd\r\necho hidden\r\n");
+    check_prompt_after(__LINE__, "cmd /d /k echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k call echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k \"echooff.cmd & echo next\"", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k outer.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /k \"prompt [P]& echo off\"", FALSE);
+    check_prompt_after(__LINE__, "cmd /d /k \"echo off & echoon.cmd\"", FALSE);
+    /* /q hides the commands as they run, but it is not ECHO OFF: the prompt stays */
+    check_prompt_after(__LINE__, "cmd /d /q /k echoon.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k call echoon.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k echooff.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k outer.cmd", TRUE);
+    check_prompt_after(__LINE__, "cmd /d /q /k \"prompt [P]& echo off\"", FALSE);
+    check_prompt_after(__LINE__, "cmd /d /q /k \"echo off & echoon.cmd\"", FALSE);
+    check_cmd(__LINE__, "cmd /d /c outer.cmd", NULL, 0, "hidden\r\n", TRUE);
+    write_file("shown.cmd", "rem shown\r\n");
+    check_cmd(__LINE__, "cmd /d /c \"echooff.cmd & shown.cmd\"", NULL, 0, "rem shown", FALSE);
+    check_cmd(__LINE__, "cmd /d /q /c \"echo on & shown.cmd\"", NULL, 0, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /q /c \"for %a in (1) do rem %a\"", NULL, 0, "", TRUE);
+    delete_file("shown.cmd");
+    delete_file("outer.cmd");
+    delete_file("echoon.cmd");
+    delete_file("echooff.cmd");
+}
+
+START_TEST(chcp)
+{
+    static const struct
+    {
+        const char *args;
+        DWORD result;
+        UINT page;
+        const char *text;
+    } cases[] =
+    {
+        { "", 0, 437, "Active code page: 437\r\n" },
+        { "1252", 0, 1252, "Active code page: 1252\r\n" },
+        { "65001", 0, 65001, "Active code page: 65001\r\n" },
+        { "+1252", 0, 1252, "Active code page: 1252\r\n" },
+        { "01252", 0, 1252, "Active code page: 1252\r\n" },
+        { "9999", 1, 437, "Invalid code page\r\n" },
+        { "0", 1, 437, "Invalid code page\r\n" },
+        { "-1252", 1, 437, "Invalid code page\r\n" },
+        { "0x4e4", 1, 437, "Parameter format not correct - 0x4e4\r\n" },
+        { "nope", 1, 437, "Parameter format not correct - nope\r\n" },
+        { "1252junk", 1, 437, "Parameter format not correct - 1252junk\r\n" },
+        { "65001tag", 1, 437, "Parameter format not correct - 65001tag\r\n" },
+        { "1252.0", 1, 437, "Parameter format not correct - 1252.0\r\n" },
+        { "1252,437", 1, 437, "Parameter format not correct - 1252,437\r\n" },
+        { "1252;437", 1, 437, "Parameter format not correct - 1252;437\r\n" },
+        { "1252=437", 1, 437, "Parameter format not correct - 1252=437\r\n" },
+        { "1252 437", 1, 437, "Parameter format not correct - 437\r\n" },
+        { "nope 437", 1, 437, "Parameter format not correct - nope\r\n" },
+        { "0 437", 1, 437, "Parameter format not correct - 437\r\n" },
+        { "1252 437 65001", 1, 437, "Parameter format not correct - 437\r\n" },
+        { "999999999999", 1, 437, "Parameter format not correct - 999999999999\r\n" },
+        { "+", 1, 437, "Invalid code page\r\n" },
+        { "1252\t", 0, 1252, "Active code page: 1252\r\n" },
+        { "-", 1, 437, "Invalid code page\r\n" },
+        { "++1252", 1, 437, "Invalid code page\r\n" },
+        { "--1252", 1, 437, "Invalid code page\r\n" },
+        { "+-1252", 1, 437, "Invalid code page\r\n" },
+        { "1+252", 1, 437, "Invalid code page\r\n" },
+        { "/? hi", 1, 437, "Parameter format not correct - hi\r\n" },
+        { "1252+5", 0, 1252, "Active code page: 1252\r\n" },
+        { "1252+", 0, 1252, "Active code page: 1252\r\n" },
+        { "1252-", 0, 1252, "Active code page: 1252\r\n" },
+        { "+1252+", 0, 1252, "Active code page: 1252\r\n" },
+        { "++1252junk", 1, 437, "Parameter format not correct - ++1252junk\r\n" },
+        { "2147483648", 1, 437, "Parameter format not correct - 2147483648\r\n" },
+        { "000000000001252", 0, 1252, "Active code page: 1252\r\n" },
+        { "\"1252\"", 1, 437, "Parameter format not correct - \"1252\"\r\n" },
+        { "\" 1252 \"", 1, 437, "Parameter format not correct - \"\r\n" },
+        { "/1252", 1, 437, "Parameter format not correct - /1252\r\n" },
+    };
+    UINT input_cp = GetConsoleCP(), output_cp = GetConsoleOutputCP();
+    BOOL english = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH;
+    DWORD length, index;
+
+    if (!input_cp || !output_cp)
+    {
+        skip("An attached console is required\n");
+        return;
+    }
+
+    length = GetCurrentDirectoryA(ARRAYSIZE(s_dir), s_dir);
+    ok(length && length < ARRAYSIZE(s_dir), "Could not read the working directory: %lu\n", GetLastError());
+    if (!length || length >= ARRAYSIZE(s_dir))
+        return;
+
+    for (index = 0; index < ARRAYSIZE(cases); ++index)
+    {
+        char cmdline[100], output[256];
+        DWORD code;
+        BOOL ret = SetConsoleCP(437) && SetConsoleOutputCP(437);
+
+        ok(ret, "%s: could not reset the code pages to 437: %lu\n", cases[index].args, GetLastError());
+        if (!ret)
+            break;
+
+        StringCbPrintfA(cmdline, sizeof(cmdline), "cmd /d /c chcp.com %s 2>&1", cases[index].args);
+        ret = run_cmd(cmdline, NULL, &code, output, sizeof(output));
+        ok(ret, "%s: could not run chcp.com: %lu\n", cases[index].args, GetLastError());
+        if (!ret)
+            break;
+
+        ok(code == cases[index].result, "%s: exit code %lu, wanted %lu\n",
+           cases[index].args, code, cases[index].result);
+        if (english)
+            ok(!strcmp(output, cases[index].text), "%s: output '%s', wanted '%s'\n",
+               cases[index].args, output, cases[index].text);
+        length = GetConsoleCP();
+        ok(length == cases[index].page, "%s: input page %lu, wanted %u\n",
+           cases[index].args, length, cases[index].page);
+        length = GetConsoleOutputCP();
+        ok(length == cases[index].page, "%s: output page %lu, wanted %u\n",
+           cases[index].args, length, cases[index].page);
+    }
+    ok(SetConsoleCP(input_cp), "Could not restore the input code page: %lu\n", GetLastError());
+    ok(SetConsoleOutputCP(output_cp), "Could not restore the output code page: %lu\n", GetLastError());
 }
 
 START_TEST(script)
@@ -754,22 +992,240 @@ START_TEST(script)
     StringCbPrintfA(s_dir, sizeof(s_dir), "%scmd_script_test", temp);
     CreateDirectoryA(s_dir, NULL);
 
+    check_cmd(__LINE__, "cmd /d /c set /a 6*7", NULL, 0, "42", TRUE);
     test_echo_on_display();
     test_echo_on_redirections_and_keywords();
     test_set_filter_redirections();
     test_echo_on_noecho_chains();
     test_digit_redirections();
+    test_numeric_for_modifiers();
     test_all_arguments();
     test_syntax_errors();
+    test_choice_options();
     test_exit_codes();
     test_if_redirections();
     test_redirection_before_block();
     test_for_f_code_page();
+    test_external_help();
+    test_external_label();
     test_dir_double_backslash();
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
     test_nul_bytes();
+    test_choice_prompt();
     test_set_p_prompt();
+    test_echo_after_initial_script();
 
     RemoveDirectoryA(s_dir);
+}
+
+static void test_pushd_listing(void)
+{
+    char output[3 * MAX_PATH + 16];
+
+    StringCbPrintfA(output, sizeof(output), "%s\\A\r\n%s\r\n%s\r\n", s_dir, s_dir, s_dir);
+    check_cmd(__LINE__,
+              "cmd /d /a /e:on /c \"pushd A && pushd ..\\B && pushd && popd && pushd && popd && pushd\"",
+              NULL, 0, output, TRUE);
+    check_cmd(__LINE__,
+              "cmd /d /a /e:off /c \"pushd A && pushd ..\\B && pushd && popd && pushd && popd && pushd\"",
+              NULL, 0, output, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c pushd", NULL, 0, "", TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd \"\" && popd\"", NULL, 1, "", TRUE);
+    StringCbPrintfA(output, sizeof(output), "%s\r\n", s_dir);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && pushd \"\" && popd\"", NULL, 0, output, TRUE);
+}
+
+static void test_pushd_stack_switches(void)
+{
+    char output[MAX_PATH + 64];
+    static const char syntax[] = "The syntax of the command is incorrect.\r\n";
+
+    StringCbPrintfA(output, sizeof(output), "%s\\A\r\n", s_dir);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd /x & cd & popd\"", NULL, 0, output, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd \"/x\" & cd & popd\"", NULL, 0, output, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd a/x & cd & popd\"", NULL, 0, output, TRUE);
+    StringCbPrintfA(output, sizeof(output), "%s\r\n", s_dir);
+    check_cmd(__LINE__, "cmd /d /a /c \"pushd A && popd \"a /x\" && cd\"", NULL, 0, output, TRUE);
+
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+    {
+        check_cmd(__LINE__, "cmd /d /a /c \"pushd /x 2>&1\"", NULL, 1, syntax, TRUE);
+        check_cmd(__LINE__, "cmd /d /a /c \"pushd A/B 2>&1\"", NULL, 1, syntax, TRUE);
+        check_cmd(__LINE__, "cmd /d /a /c \"popd /x 2>&1\"", NULL, 1, syntax, TRUE);
+    }
+}
+
+static void test_popd_restore(void)
+{
+    char output[MAX_PATH + 32];
+
+    StringCbPrintfA(output, sizeof(output), "restore-failed\r\n%s\r\n", s_dir);
+    check_cmd(__LINE__,
+              "cmd /d /a /c \"pushd A && pushd ..\\B && rd ..\\A && "
+              "(popd && echo restore-succeeded || echo restore-failed)&md ..\\A&popd&cd\"",
+              NULL, 0, output, TRUE);
+}
+
+START_TEST(pushd_stack)
+{
+    char temp[MAX_PATH], first[MAX_PATH], second[MAX_PATH];
+    BOOL made_first, made_second;
+    UINT created;
+
+    created = GetTempPathA(sizeof(temp), temp);
+    ok(created && created < sizeof(temp), "GetTempPathA returned %u\n", created);
+    if (!created || created >= sizeof(temp))
+        return;
+    created = GetTempFileNameA(temp, "psh", 0, s_dir);
+    ok(created, "GetTempFileNameA failed with %lu\n", GetLastError());
+    if (!created)
+        return;
+    if (!DeleteFileA(s_dir) || !CreateDirectoryA(s_dir, NULL))
+    {
+        ok(0, "could not create fixture directory, error %lu\n", GetLastError());
+        return;
+    }
+
+    StringCbPrintfA(first, sizeof(first), "%s\\A", s_dir);
+    StringCbPrintfA(second, sizeof(second), "%s\\B", s_dir);
+    made_first = CreateDirectoryA(first, NULL);
+    ok(made_first, "could not create %s, error %lu\n", first, GetLastError());
+    made_second = CreateDirectoryA(second, NULL);
+    ok(made_second, "could not create %s, error %lu\n", second, GetLastError());
+    if (made_first && made_second)
+    {
+        test_pushd_listing();
+        test_pushd_stack_switches();
+        test_popd_restore();
+    }
+    if (made_second)
+        RemoveDirectoryA(second);
+    if (made_first)
+        RemoveDirectoryA(first);
+    RemoveDirectoryA(s_dir);
+}
+
+static BOOL encode_vol_label(PCWSTR input, char *output, DWORD size)
+{
+    UINT code_page = GetConsoleOutputCP() ? GetConsoleOutputCP() : GetOEMCP();
+    DWORD length = WideCharToMultiByte(code_page, 0, input, -1, output, size, NULL, NULL);
+
+    ok(length != 0, "WideCharToMultiByte(%u) failed with %lu\n", code_page, GetLastError());
+    return length != 0;
+}
+
+static void test_vol_output_encoding(void)
+{
+    static const struct
+    {
+        UINT code_page;
+        const char *text;
+    } cases[] = { { 437, "Caf\x82" }, { CP_UTF8, "Caf\xC3\xA9" } };
+    UINT previous = GetConsoleOutputCP(), i;
+    char encoded[32];
+
+    if (!previous || GetACP() != 1252)
+    {
+        skip("The output encoding check needs a console and code page 1252\n");
+        return;
+    }
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        if (!SetConsoleOutputCP(cases[i].code_page))
+        {
+            skip("Code page %u is not available\n", cases[i].code_page);
+            continue;
+        }
+        if (encode_vol_label(L"Caf\xE9", encoded, sizeof(encoded)))
+            ok(!strcmp(encoded, cases[i].text), "The label encodes as '%s' in code page %u\n", encoded, cases[i].code_page);
+        check_cmd(__LINE__, "cmd /d /a /c echo Caf\xE9", NULL, 0, cases[i].text, FALSE);
+    }
+    ok(SetConsoleOutputCP(previous), "Restoring code page %u failed with %lu\n", previous, GetLastError());
+}
+
+START_TEST(vol)
+{
+    static const char syntax[] = "The syntax of the command is incorrect.\r\n";
+    static const char help[] =
+        "Displays the disk volume label and serial number, if they exist.\r\n\r\nVOL [drive:]\r\n";
+    char root[] = "C:\\";
+    WCHAR root_w[] = L"C:\\";
+    WCHAR label_w[MAX_PATH];
+    char label[MAX_PATH], command[128], expected[MAX_PATH + 100], listing[2 * (MAX_PATH + 100)];
+    char drive;
+    DWORD length, serial, drives;
+    BOOL info;
+
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
+    {
+        skip("VOL output assertions require English resources\n");
+        return;
+    }
+
+    length = GetWindowsDirectoryA(s_dir, sizeof(s_dir));
+    ok(length >= 2 && length < sizeof(s_dir) && s_dir[1] == ':',
+       "GetWindowsDirectoryA returned %lu, directory %s\n", length, s_dir);
+    if (length < 2 || length >= sizeof(s_dir) || s_dir[1] != ':')
+        return;
+    drive = s_dir[0];
+    if (drive >= 'a' && drive <= 'z')
+        drive -= 'a' - 'A';
+    root[0] = drive;
+    root_w[0] = drive;
+    info = GetVolumeInformationW(root_w, label_w, ARRAYSIZE(label_w), &serial, NULL, NULL, NULL, 0);
+    ok(info, "GetVolumeInformationW(%s) failed with %lu\n", root, GetLastError());
+    if (!info || !encode_vol_label(label_w, label, sizeof(label)))
+        return;
+    test_vol_output_encoding();
+    if (label[0])
+        StringCbPrintfA(expected, sizeof(expected),
+                       " Volume in drive %c is %s\r\n Volume Serial Number is %04X-%04X\r\n",
+                       drive, label, (UINT)HIWORD(serial), (UINT)LOWORD(serial));
+    else
+        StringCbPrintfA(expected, sizeof(expected),
+                       " Volume in drive %c has no label.\r\n Volume Serial Number is %04X-%04X\r\n",
+                       drive, (UINT)HIWORD(serial), (UINT)LOWORD(serial));
+    StringCbPrintfA(listing, sizeof(listing), "%s%s", expected, expected);
+
+    check_cmd(__LINE__, "cmd /d /a /c vol", NULL, 0, expected, TRUE);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c vol %c:", drive - 'A' + 'a');
+    check_cmd(__LINE__, command, NULL, 0, expected, TRUE);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c vol %c: %c:", drive, drive);
+    check_cmd(__LINE__, command, NULL, 0, listing, TRUE);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c \"vol %c: \"\"\"", drive);
+    check_cmd(__LINE__, command, NULL, 0, listing, TRUE);
+    StringCbPrintfA(listing, sizeof(listing), "%s\r\n Directory of ", expected);
+    check_cmd(__LINE__, "cmd /d /a /c dir", NULL, 0, listing, FALSE);
+
+    check_cmd(__LINE__, "cmd /d /a /c \"vol invalid 2>&1\"", NULL, 1,
+              "\r\nThe system cannot find the drive specified.\r\n", TRUE);
+    StringCbPrintfA(listing, sizeof(listing), "\r\n%s", expected);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c vol invalid %c:", drive);
+    check_cmd(__LINE__, command, NULL, 1, listing, TRUE);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c \"vol invalid %c: 2>&1\"", drive);
+    check_cmd(__LINE__, command, NULL, 1, "Error occurred while processing: invalid.\r\n", FALSE);
+    drives = GetLogicalDrives();
+    ok(drives, "GetLogicalDrives failed with %lu\n", GetLastError());
+    for (drive = 'Z'; drive >= 'A'; --drive)
+    {
+        if (!(drives & (1u << (drive - 'A'))))
+            break;
+    }
+    if (drive >= 'A')
+    {
+        StringCbPrintfA(command, sizeof(command), "cmd /d /a /c \"vol %c: 2>&1\"", drive);
+        check_cmd(__LINE__, command, NULL, 1, "\r\nThe system cannot find the path specified.\r\n", TRUE);
+    }
+    else
+        skip("No unused drive letter for the missing-volume check\n");
+
+    check_cmd(__LINE__, "cmd /d /a /c \"vol /x 2>&1\"", NULL, 1, syntax, TRUE);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c \"vol %c: /x 2>&1\"", root[0]);
+    check_cmd(__LINE__, command, NULL, 1, syntax, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c vol /?", NULL, 1, help, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c vol /x /?", NULL, 1, help, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"vol \"/?\" 2>&1\"", NULL, 1, syntax, TRUE);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c vol %c: /?", root[0]);
+    check_cmd(__LINE__, command, NULL, 1, help, TRUE);
 }

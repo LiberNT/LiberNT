@@ -26,7 +26,7 @@
 
 #include "wine/debug.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <wchar.h>
 #include <winnls.h>
 #endif
@@ -132,7 +132,7 @@ HRESULT WINAPI CreateStdAccessibleObject( HWND hwnd, LONG idObject,
     TRACE("%p %ld %s %p\n", hwnd, idObject,
           debugstr_guid( riidInterface ), ppvObject );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!ppvObject)
         return E_INVALIDARG;
     *ppvObject = NULL;
@@ -141,6 +141,8 @@ HRESULT WINAPI CreateStdAccessibleObject( HWND hwnd, LONG idObject,
     if(!hwnd)
         return idObject == OBJID_CURSOR ? create_cursor_object(riidInterface, ppvObject) : E_FAIL;
 
+    if(idObject == OBJID_CARET)
+        return create_caret_object(hwnd, riidInterface, ppvObject);
 #endif
     switch(idObject) {
     case OBJID_CLIENT:
@@ -323,7 +325,7 @@ LRESULT WINAPI LresultFromObject( REFIID riid, WPARAM wParam, LPUNKNOWN pAcc )
     return atom;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT acc_load_string(UINT id, BSTR *out)
 {
     WCHAR buf[256];
@@ -479,7 +481,7 @@ HRESULT WINAPI AccessibleObjectFromWindow( HWND hwnd, DWORD dwObjectID,
         return E_INVALIDARG;
     *ppvObject = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         HRESULT hr;
 
@@ -652,6 +654,119 @@ HANDLE WINAPI GetProcessHandleFromHwnd(HWND hwnd)
             PROCESS_VM_READ | PROCESS_VM_WRITE | SYNCHRONIZE, TRUE, proc_id);
 }
 
+#ifdef __LIBERNT__
+static UINT load_accessibility_text(UINT id, const WCHAR **text)
+{
+    DWORD error = GetLastError();
+    UINT length = 0;
+
+    if (id != (UINT)-1)
+        length = LoadStringW(oleacc_handle, id, (WCHAR *)text, 0);
+    if (!length)
+    {
+        *text = L"";
+        SetLastError(error);
+    }
+    return length;
+}
+
+static UINT get_accessibility_text_w(UINT id, WCHAR *buffer, UINT capacity)
+{
+    const WCHAR *text;
+    UINT length = load_accessibility_text(id, &text);
+
+    if (!buffer)
+        return length;
+
+    if (!capacity)
+    {
+        memcpy(buffer, &text, sizeof(text));
+        return length;
+    }
+
+    length = min(length, capacity - 1);
+    memcpy(buffer, text, length * sizeof(*buffer));
+    buffer[length] = 0;
+    return length;
+}
+
+static UINT get_accessibility_text_a(UINT id, CHAR *buffer, UINT capacity)
+{
+    const WCHAR *text;
+    UINT length = load_accessibility_text(id, &text);
+    int bytes;
+
+    if (buffer && capacity)
+        buffer[0] = 0;
+
+    if (!length)
+        return 0;
+
+    if (buffer && !capacity)
+    {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+
+    bytes = WideCharToMultiByte(CP_ACP, 0, text, length, NULL, 0, NULL, NULL);
+    if (!buffer || !bytes)
+        return bytes;
+
+    if (capacity <= (UINT)bytes)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+
+    bytes = WideCharToMultiByte(CP_ACP, 0, text, length, buffer, bytes, NULL, NULL);
+    buffer[bytes] = 0;
+    return bytes;
+}
+
+static UINT state_text_resource(DWORD state)
+{
+    UINT id = IDS_STATE_NORMAL;
+
+    if (state & ~(STATE_SYSTEM_VALID | STATE_SYSTEM_HASPOPUP))
+        return (UINT)-1;
+
+    while (state)
+    {
+        id++;
+        state >>= 1;
+    }
+    return id;
+}
+
+UINT WINAPI GetRoleTextW(DWORD role, LPWSTR lpRole, UINT rolemax)
+{
+    TRACE("%lu %p %u\n", role, lpRole, rolemax);
+
+    return get_accessibility_text_w(role, lpRole, rolemax);
+}
+
+UINT WINAPI GetRoleTextA(DWORD role, LPSTR lpRole, UINT rolemax)
+{
+    TRACE("%lu %p %u\n", role, lpRole, rolemax);
+
+    return get_accessibility_text_a(role, lpRole, rolemax);
+}
+
+UINT WINAPI GetStateTextW(DWORD state_bit, WCHAR *state_str, UINT state_str_len)
+{
+    TRACE("%lx %p %u\n", state_bit, state_str, state_str_len);
+
+    return get_accessibility_text_w(state_text_resource(state_bit), state_str, state_str_len);
+}
+
+UINT WINAPI GetStateTextA(DWORD state_bit, CHAR *state_str, UINT state_str_len)
+{
+    TRACE("%lx %p %u\n", state_bit, state_str, state_str_len);
+
+    return get_accessibility_text_a(state_text_resource(state_bit), state_str, state_str_len);
+}
+
+#else
 UINT WINAPI GetRoleTextW(DWORD role, LPWSTR lpRole, UINT rolemax)
 {
     INT ret;
@@ -782,6 +897,8 @@ UINT WINAPI GetStateTextA(DWORD state_bit, CHAR *state_str, UINT state_str_len)
     }
 }
 
+#endif
+
 HRESULT WINAPI AccessibleChildren(IAccessible *container,
         LONG start, LONG count, VARIANT *children, LONG *children_cnt)
 {
@@ -802,8 +919,11 @@ HRESULT WINAPI AccessibleChildren(IAccessible *container,
         hr = IEnumVARIANT_Reset(ev);
         if(SUCCEEDED(hr))
             hr = IEnumVARIANT_Skip(ev, start);
-        if(SUCCEEDED(hr))
+        if(SUCCEEDED(hr)) {
             hr = IEnumVARIANT_Next(ev, count, children, (ULONG*)children_cnt);
+            if(hr == S_OK && *children_cnt < count)
+                hr = S_FALSE;
+        }
         IEnumVARIANT_Release(ev);
         return hr;
     }
@@ -832,25 +952,43 @@ HRESULT WINAPI AccessibleChildren(IAccessible *container,
 HRESULT WINAPI CreateStdAccessibleProxyW( HWND hwnd, LPCWSTR class_name, LONG obj_id,
                                           REFIID riid, void **out )
 {
-    FIXME( "%p %s %ld %s %p: stub\n", hwnd, debugstr_w(class_name), obj_id,
+    TRACE( "%p %s %ld %s %p\n", hwnd, debugstr_w(class_name), obj_id,
            debugstr_guid(riid), out );
 
-    if (!out)
+    if (!class_name || !out)
         return E_INVALIDARG;
 
     *out = NULL;
-    return E_NOTIMPL;
+    return create_client_proxy(hwnd, class_name, riid, out);
 }
 
 HRESULT WINAPI CreateStdAccessibleProxyA( HWND hwnd, LPCSTR class_name, LONG obj_id,
                                           REFIID riid, void **out )
 {
-    FIXME( "%p %s %ld %s %p: stub\n", hwnd, debugstr_a(class_name), obj_id,
+    WCHAR *name;
+    int len;
+    HRESULT hr;
+
+    TRACE( "%p %s %ld %s %p\n", hwnd, debugstr_a(class_name), obj_id,
            debugstr_guid(riid), out );
 
-    if (!out)
+    if (!class_name || !out)
         return E_INVALIDARG;
 
     *out = NULL;
-    return E_NOTIMPL;
+    len = MultiByteToWideChar(CP_ACP, 0, class_name, -1, NULL, 0);
+    if (!len)
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    name = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
+    if (!name)
+        return E_OUTOFMEMORY;
+
+    if (MultiByteToWideChar(CP_ACP, 0, class_name, -1, name, len))
+        hr = CreateStdAccessibleProxyW(hwnd, name, obj_id, riid, out);
+    else
+        hr = HRESULT_FROM_WIN32(GetLastError());
+
+    HeapFree(GetProcessHeap(), 0, name);
+    return hr;
 }

@@ -20,8 +20,8 @@
 #define XHCI_EXTERNAL_EP_RING_TRBS 2048
 
 #define XHCI_COMMAND_RING_TRBS 256
-#define XHCI_EVENT_RING_SEGMENT_TRBS 64
-#define XHCI_ERST_MAX_ENTRIES 8
+#define XHCI_EVENT_RING_SEGMENT_TRBS 1024
+#define XHCI_ERST_MAX_ENTRIES 2
 #define XHCI_EVENT_RING_TRBS (XHCI_EVENT_RING_SEGMENT_TRBS * XHCI_ERST_MAX_ENTRIES)
 
 #define XHCI_HCS1_MAX_SLOTS(x)     ((x) & 0xFF)
@@ -497,7 +497,8 @@ XhciEndpointContextInit(
     EpCtx->EpInfo |= (MaxEsitHi << XHCI_EPCTX_ESIT_HI_SHIFT);
 
     EpCtx->EpInfo2 = 0;
-    EpCtx->EpInfo2 |= (3u << XHCI_EPCTX_ERROR_COUNT_SHIFT);
+    if (EndpointType != XHCI_ENDPOINT_TYPE_ISOCH_OUT && EndpointType != XHCI_ENDPOINT_TYPE_ISOCH_IN)
+        EpCtx->EpInfo2 |= (3u << XHCI_EPCTX_ERROR_COUNT_SHIFT);
     EpCtx->EpInfo2 |= ((EndpointType & 0x7) << XHCI_EPCTX_TYPE_SHIFT);
     EpCtx->EpInfo2 |= ((MaxBurst & 0xFF) << XHCI_EPCTX_MAX_BURST_SHIFT);
     EpCtx->EpInfo2 |= ((MaxPacketSize & 0xFFFF) << XHCI_EPCTX_MAX_PACKET_SHIFT);

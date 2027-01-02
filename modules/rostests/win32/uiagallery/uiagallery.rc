@@ -1,0 +1,10 @@
+/*
+ * PROJECT:     LiberNT regression tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Standard-control gallery resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <windows.h>
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "comctl6.manifest"

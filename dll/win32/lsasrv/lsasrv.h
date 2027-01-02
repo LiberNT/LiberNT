@@ -145,6 +145,16 @@ BOOL
 LsapIsTrustedClient(
     _In_ HANDLE ProcessHandle);
 
+/* localcall.c */
+NTSTATUS
+LsapLocalCall(
+    _Inout_ PLSA_API_MSG RequestMsg,
+    _In_ PLSAP_LOGON_CONTEXT LogonContext);
+
+VOID
+LsapDeleteLocalCalls(
+    _In_ PLSAP_LOGON_CONTEXT Server);
+
 /* database.c */
 NTSTATUS
 LsapInitDatabase(VOID);
@@ -206,6 +216,9 @@ LsapInitSids(VOID);
 ULONG
 LsapGetRelativeIdFromSid(PSID Sid);
 
+SID_NAME_USE
+LsapTranslateRelativeId(PLSAPR_TRANSLATED_SID_EX2 Translation, PULONG Rid);
+
 NTSTATUS
 LsapLookupNames(DWORD Count,
                 PRPC_UNICODE_STRING Names,
@@ -226,6 +239,10 @@ LsapLookupSids(PLSAPR_SID_ENUM_BUFFER SidEnumBuffer,
                DWORD ClientRevision);
 
 /* lsarpc.c */
+extern GENERIC_MAPPING LsapPolicyMapping;
+extern GENERIC_MAPPING LsapAccountMapping;
+extern GENERIC_MAPPING LsapSecretMapping;
+
 NTSTATUS
 LsarStartRpcServer(VOID);
 
@@ -242,6 +259,10 @@ LsapNotifyPolicyChange(
     POLICY_NOTIFICATION_INFORMATION_CLASS InformationClass);
 
 /* policy.c */
+NTSTATUS
+WINAPI
+LsaIOpenPolicyTrusted(OUT LSAPR_HANDLE *PolicyHandle);
+
 NTSTATUS
 LsarQueryAuditLog(PLSA_DB_OBJECT PolicyObject,
                   PLSAPR_POLICY_INFORMATION *PolicyInformation);

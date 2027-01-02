@@ -5,10 +5,12 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#define COBJMACROS
 #include <apitest.h>
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
+#include <exdisp.h>
 #include <strsafe.h>
 
 #define FOLDER_NAME L"lntnav"
@@ -253,4 +255,324 @@ START_TEST(FolderNavigation)
     for (Try = 0; Try < 100 && IsWindow(Window); Try++)
         Sleep(20);
     Cleanup();
+}
+
+static BOOL
+IsLiveIcon(HICON Icon)
+{
+    ICONINFO Info;
+
+    if (!Icon || !GetIconInfo(Icon, &Info))
+        return FALSE;
+    DeleteObject(Info.hbmMask);
+    if (Info.hbmColor)
+        DeleteObject(Info.hbmColor);
+    return TRUE;
+}
+
+static HICON
+GetFolderIcon(HWND Window, WPARAM Kind)
+{
+    DWORD_PTR Result;
+    BOOL Sent = SendMessageTimeoutW(Window, WM_GETICON, Kind, 0, SMTO_ABORTIFHUNG, 3000, &Result) != 0;
+    ok(Sent, "WM_GETICON timed out for kind %u\n", (UINT)Kind);
+    if (!Sent)
+        return NULL;
+    return (HICON)Result;
+}
+
+static BOOL
+FolderNavigationComplete(IShellWindows *Windows, HWND Window)
+{
+    LONG Count, Index;
+    VARIANT Item;
+
+    if (FAILED(IShellWindows_get_Count(Windows, &Count)))
+        return FALSE;
+    VariantInit(&Item);
+    V_VT(&Item) = VT_I4;
+    for (Index = 0; Index < Count; ++Index)
+    {
+        IDispatch *Dispatch = NULL;
+        IWebBrowser2 *Browser;
+        SHANDLE_PTR Handle;
+        READYSTATE State;
+        BOOL Ready;
+
+        V_I4(&Item) = Index;
+        if (FAILED(IShellWindows_Item(Windows, Item, &Dispatch)) || !Dispatch)
+            continue;
+        if (FAILED(IDispatch_QueryInterface(Dispatch, &IID_IWebBrowser2, (void **)&Browser)))
+        {
+            IDispatch_Release(Dispatch);
+            continue;
+        }
+        IDispatch_Release(Dispatch);
+        Ready = IWebBrowser2_get_HWND(Browser, &Handle) == S_OK && (HWND)Handle == Window &&
+                IWebBrowser2_get_ReadyState(Browser, &State) == S_OK && State == READYSTATE_COMPLETE;
+        IWebBrowser2_Release(Browser);
+        if (Ready)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static HWND FolderWindow;
+static LPCWSTR FolderName;
+static BOOL FolderChanged;
+
+static void CALLBACK
+FolderEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child,
+            DWORD Thread, DWORD Time)
+{
+    WCHAR Class[32], Title[MAX_PATH];
+
+    if (!Window || !FolderName)
+        return;
+    Window = GetAncestor(Window, GA_ROOT);
+    if (!FolderWindow && Window && IsWindowVisible(Window) &&
+        GetClassNameW(Window, Class, ARRAYSIZE(Class)) && !lstrcmpW(Class, L"CabinetWClass") &&
+        GetWindowTextW(Window, Title, ARRAYSIZE(Title)) && wcsstr(Title, FolderName))
+        FolderWindow = Window;
+    if (FolderWindow && Window == FolderWindow)
+        FolderChanged = TRUE;
+}
+
+static BOOL
+OpenTestFolder(LPCWSTR Folder, LPCWSTR Name)
+{
+    HWINEVENTHOOK Hook;
+    IShellWindows *Windows = NULL;
+    BOOL Ready = FALSE;
+    BOOL Native = is_reactos();
+    MSG Msg;
+    DWORD Start, Elapsed;
+
+    FolderWindow = NULL;
+    FolderChanged = FALSE;
+    if (!Native)
+    {
+        if (FAILED(CoInitialize(NULL)))
+            return FALSE;
+        if (FAILED(CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER,
+                                    &IID_IShellWindows, (void **)&Windows)))
+        {
+            CoUninitialize();
+            return FALSE;
+        }
+    }
+    FolderName = Name;
+    Hook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_NAMECHANGE, NULL, FolderEvent,
+                           0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    if (Hook)
+    {
+        Start = GetTickCount();
+        if ((INT_PTR)ShellExecuteW(NULL, L"open", Folder, NULL, NULL, SW_SHOWNORMAL) > 32)
+        {
+            while ((Elapsed = GetTickCount() - Start) < 20000)
+            {
+                if (FolderChanged)
+                {
+                    FolderChanged = FALSE;
+                    if (Native || FolderNavigationComplete(Windows, FolderWindow))
+                    {
+                        Ready = TRUE;
+                        break;
+                    }
+                    continue;
+                }
+                if (MsgWaitForMultipleObjectsEx(0, NULL, 20000 - Elapsed, QS_ALLINPUT,
+                                                MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0)
+                    break;
+                while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+                    DispatchMessageW(&Msg);
+            }
+        }
+        UnhookWinEvent(Hook);
+    }
+    FolderName = NULL;
+    if (Windows)
+    {
+        IShellWindows_Release(Windows);
+        CoUninitialize();
+    }
+    return Ready;
+}
+
+static BOOL
+DetachCallerIcon(HWND Window, DWORD ThreadId, HICON Caller)
+{
+    DWORD_PTR Result;
+
+    if (GetWindowThreadProcessId(Window, NULL) != ThreadId)
+        return TRUE;
+
+    if (!SendMessageTimeoutW(Window, WM_GETICON, ICON_SMALL, 0,
+                             SMTO_ABORTIFHUNG, 3000, &Result))
+        return FALSE;
+    if ((HICON)Result != Caller)
+        return TRUE;
+
+    if (!SendMessageTimeoutW(Window, WM_SETICON, ICON_SMALL, 0,
+                             SMTO_ABORTIFHUNG, 3000, &Result))
+        return FALSE;
+    return SendMessageTimeoutW(Window, WM_GETICON, ICON_SMALL, 0,
+                               SMTO_ABORTIFHUNG, 3000, &Result) && (HICON)Result != Caller;
+}
+
+typedef struct _FOLDER_ICONS
+{
+    HICON Small, Large, Caller;
+} FOLDER_ICONS;
+
+static void
+CheckFolderIcons(HWND Window, FOLDER_ICONS *Icons)
+{
+    DWORD_PTR Result;
+    BOOL Live = SendMessageTimeoutW(Window, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG, 3000, &Result) &&
+                IsLiveIcon((HICON)Result);
+
+    ok(Live, "No live large icon after navigation\n");
+    if (!Live)
+        return;
+    Icons->Large = (HICON)Result;
+    Icons->Small = GetFolderIcon(Window, ICON_SMALL);
+
+    if (!IsLiveIcon(Icons->Small))
+        trace("No live initial small icon (%p)\n", Icons->Small);
+
+    Icons->Caller = CopyIcon(LoadIcon(NULL, IDI_INFORMATION));
+    ok(Icons->Caller != NULL, "Cannot copy the caller icon\n");
+    if (Icons->Caller)
+    {
+        BOOL Installed = SendMessageTimeoutW(Window, WM_SETICON, ICON_SMALL, (LPARAM)Icons->Caller,
+                                             SMTO_ABORTIFHUNG, 3000, &Result) != 0;
+        if (Installed)
+            Installed = GetFolderIcon(Window, ICON_SMALL) == Icons->Caller;
+        ok(Installed, "Could not install the caller icon\n");
+        if (Installed)
+        {
+            BOOL Refreshed = SendMessageTimeoutW(Window, WM_THEMECHANGED, 0, 0,
+                                                 SMTO_ABORTIFHUNG, 3000, &Result) != 0;
+            ok(Refreshed, "Folder icon refresh timed out\n");
+            Icons->Small = GetFolderIcon(Window, ICON_SMALL);
+            Icons->Large = GetFolderIcon(Window, ICON_BIG);
+
+            if (Icons->Small == Icons->Caller || !IsLiveIcon(Icons->Small))
+            {
+                trace("No replacement small icon (%p, caller %p)\n", Icons->Small, Icons->Caller);
+                Icons->Small = NULL;
+            }
+            ok(IsLiveIcon(Icons->Large), "Missing large icon after refresh\n");
+            ok(IsLiveIcon(Icons->Caller), "Folder destroyed the caller icon during refresh\n");
+        }
+    }
+}
+
+static BOOL FolderDestroyed;
+
+static void CALLBACK
+FolderDestroyEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child,
+                   DWORD Thread, DWORD Time)
+{
+    if (Window == FolderWindow && Object == OBJID_WINDOW && Child == CHILDID_SELF)
+        FolderDestroyed = TRUE;
+}
+
+static BOOL
+WaitForFolderClose(HWND Window, DWORD ThreadId, HANDLE Thread, HWINEVENTHOOK Hook)
+{
+    DWORD Start = GetTickCount(), Elapsed, Wait;
+    MSG Msg;
+
+    if (!Hook)
+        return Thread && WaitForSingleObject(Thread, 10000) == WAIT_OBJECT_0;
+
+    while ((Elapsed = GetTickCount() - Start) < 10000)
+    {
+        Wait = MsgWaitForMultipleObjectsEx(Thread ? 1 : 0, &Thread, 10000 - Elapsed,
+                                           QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (Thread && Wait == WAIT_OBJECT_0)
+            return TRUE;
+        if (Wait == WAIT_FAILED)
+            return FALSE;
+        if (Wait == WAIT_TIMEOUT)
+            break;
+        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Msg);
+        if (FolderDestroyed && GetWindowThreadProcessId(Window, NULL) != ThreadId)
+            return TRUE;
+    }
+    return FolderDestroyed && GetWindowThreadProcessId(Window, NULL) != ThreadId;
+}
+
+static void
+CloseTestFolder(HWND Window, DWORD ThreadId, HANDLE Thread, FOLDER_ICONS *Icons)
+{
+    HWINEVENTHOOK Hook = NULL;
+    BOOL Posted, Closed;
+
+    FolderDestroyed = FALSE;
+    if (!is_reactos() && ThreadId)
+        Hook = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY, NULL, FolderDestroyEvent,
+                               0, ThreadId, WINEVENT_OUTOFCONTEXT);
+    Posted = PostMessageW(Window, WM_CLOSE, 0, 0);
+    ok(Posted, "Cannot post WM_CLOSE, error %lu\n", GetLastError());
+    Closed = Posted && WaitForFolderClose(Window, ThreadId, Thread, Hook);
+    if (Hook)
+        UnhookWinEvent(Hook);
+    if (Thread)
+        CloseHandle(Thread);
+    if (Posted)
+        ok(Closed, "Could not confirm folder closure\n");
+    if (!Closed)
+    {
+        if (Icons->Caller)
+        {
+            BOOL Detached = DetachCallerIcon(Window, ThreadId, Icons->Caller);
+            ok(Detached, "Cannot confirm caller icon removal\n");
+            if (Detached)
+                DestroyIcon(Icons->Caller);
+        }
+        return;
+    }
+    if (Icons->Caller)
+    {
+        ok(IsLiveIcon(Icons->Caller), "Folder destroyed the caller icon on close\n");
+        DestroyIcon(Icons->Caller);
+    }
+    if (Icons->Small && Icons->Small != Icons->Caller)
+        ok(!IsLiveIcon(Icons->Small), "Small folder icon %p survived close\n", Icons->Small);
+    if (Icons->Large)
+        ok(!IsLiveIcon(Icons->Large), "Large folder icon %p survived close\n", Icons->Large);
+}
+
+START_TEST(FolderIcons)
+{
+    WCHAR Temp[MAX_PATH], Folder[MAX_PATH], Name[64];
+    FOLDER_ICONS Icons = {0};
+    BOOL Ready;
+    DWORD Length;
+
+    StringCchPrintfW(Name, ARRAYSIZE(Name), L"FolderIcons-%lu-%lu", GetCurrentProcessId(), GetTickCount());
+    Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!Length || Length >= ARRAYSIZE(Temp) ||
+        FAILED(StringCchPrintfW(Folder, ARRAYSIZE(Folder), L"%s%s", Temp, Name)) ||
+        !CreateDirectoryW(Folder, NULL))
+    {
+        skip("Cannot create the test folder\n");
+        return;
+    }
+
+    Ready = OpenTestFolder(Folder, Name);
+    ok(Ready, "Test folder did not finish opening\n");
+    if (FolderWindow)
+    {
+        DWORD ThreadId = GetWindowThreadProcessId(FolderWindow, NULL);
+        HANDLE Thread = OpenThread(SYNCHRONIZE, FALSE, ThreadId);
+        if (Ready)
+            CheckFolderIcons(FolderWindow, &Icons);
+        CloseTestFolder(FolderWindow, ThreadId, Thread, &Icons);
+    }
+    RemoveDirectoryW(Folder);
 }

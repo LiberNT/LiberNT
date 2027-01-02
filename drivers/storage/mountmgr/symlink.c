@@ -120,6 +120,7 @@ NTSTATUS
 GlobalCreateSymbolicLink(IN PUNICODE_STRING DosName,
                          IN PUNICODE_STRING DeviceName)
 {
+    IO_SYMBOLIC_LINK_PARAMETERS Parameters;
     NTSTATUS Status;
     UNICODE_STRING GlobalName;
 
@@ -131,7 +132,9 @@ GlobalCreateSymbolicLink(IN PUNICODE_STRING DosName,
     }
 
     /* Then, create the symlink */
-    Status = IoCreateSymbolicLink(&GlobalName, DeviceName);
+    Parameters.Flags = IO_SYMBOLIC_LINK_KEEP_DEVICE;
+    Parameters.DeviceName = *DeviceName;
+    Status = IoCreateSymbolicLink2(&GlobalName, &Parameters);
 
     FreePool(GlobalName.Buffer);
 
@@ -463,6 +466,8 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
 
     UNREFERENCED_PARAMETER(DeviceExtension);
 
+    *SymLinks = NULL;
+
     /* First of all, count links */
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
     QueryTable[0].QueryRoutine = SymbolicLinkNamesFromUniqueIdCount;
@@ -490,12 +495,6 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
         WriteNew = FALSE;
     }
 
-    /* If has GUID, it makes one more link */
-    if (HasGuid)
-    {
-        (*SymLinkCount)++;
-    }
-
     if (WriteNew)
     {
         /* Write link */
@@ -519,8 +518,15 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
                                         NULL);
         if (!NT_SUCCESS(Status))
         {
+            *SymLinkCount = 0;
             return STATUS_NOT_FOUND;
         }
+    }
+
+    /* If has GUID, it makes one more link */
+    if (HasGuid)
+    {
+        (*SymLinkCount)++;
     }
 
     /* Not links found? */
@@ -533,6 +539,7 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
     *SymLinks = AllocatePool(*SymLinkCount * sizeof(UNICODE_STRING));
     if (!*SymLinks)
     {
+        *SymLinkCount = 0;
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -553,6 +560,8 @@ QuerySymbolicLinkNamesFromStorage(IN PDEVICE_EXTENSION DeviceExtension,
         if (!NT_SUCCESS(Status))
         {
             FreePool(*SymLinks);
+            *SymLinks = NULL;
+            *SymLinkCount = 0;
             return Status;
         }
 
@@ -728,12 +737,16 @@ RedirectSavedLink(IN PSAVED_LINK_INFORMATION SavedLinkInformation,
     {
         SymlinkInformation = CONTAINING_RECORD(NextEntry, SYMLINK_INFORMATION, SymbolicLinksListEntry);
 
-        if (!RtlEqualUnicodeString(DosName, &(SymlinkInformation->Name), TRUE))
+        if (RtlEqualUnicodeString(DosName, &(SymlinkInformation->Name), TRUE))
         {
-            /* Delete old link */
+            /* Delete old link and set its new location. Creation is the
+             * completion point: a delete can also fail when the old link is
+             * already gone, while a created link proves the end state. */
             GlobalDeleteSymbolicLink(DosName);
-            /* Set its new location */
-            GlobalCreateSymbolicLink(DosName, NewLink);
+            if (!NT_SUCCESS(GlobalCreateSymbolicLink(DosName, NewLink)))
+            {
+                return FALSE;
+            }
 
             /* And remove it from the list (not valid any more) */
             RemoveEntryList(&(SymlinkInformation->SymbolicLinksListEntry));

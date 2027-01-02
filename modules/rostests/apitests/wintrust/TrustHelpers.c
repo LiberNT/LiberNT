@@ -274,7 +274,7 @@ TestKnownUsages(VOID)
         for (j = 0; j < Count; j++)
             ok(strcmp(Usages[j]->pszOID, Usages[Count]->pszOID), "%s is listed twice\n", Usages[Count]->pszOID);
     }
-    ok_long(Count, 66);
+    ok_long(Count, 69);
     for (i = 0; i < RTL_NUMBER_OF(Expected); i++)
     {
         for (j = 0, Found = 0; j < Count; j++)

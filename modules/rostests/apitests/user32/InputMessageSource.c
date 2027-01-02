@@ -232,7 +232,11 @@ Test_GetCIMSSM(void)
     memset(&a, 0xcc, sizeof(a));
     memset(&b, 0xdd, sizeof(b));
     ok(pGetCurrentInputMessageSource(&a), "GetCurrentInputMessageSource failed\n");
-    ok(pGetCIMSSM(&b), "GetCIMSSM failed, error %lu\n", GetLastError());
+    if (!pGetCIMSSM(&b))
+    {
+        ok(GetLastError() == ERROR_INVALID_PARAMETER, "GetCIMSSM failed, error %lu\n", GetLastError());
+        return;
+    }
     CheckSource(&b, "GetCIMSSM");
     trace("GetCurrentInputMessageSource %u/%u vs GetCIMSSM %u/%u\n",
           a.deviceType, a.originId, b.deviceType, b.originId);
@@ -242,6 +246,7 @@ static void
 Test_EnableMouseInPointer(void)
 {
     BOOL enabled, ret;
+    DWORD error;
 
     if (!pIsMouseInPointerEnabled)
     {
@@ -253,20 +258,30 @@ Test_EnableMouseInPointer(void)
     trace("IsMouseInPointerEnabled = %d\n", enabled);
 
     SetLastError(0xdeadbeef);
+    ret = pEnableMouseInPointer(2);
+    error = GetLastError();
+    ok(!ret, "an invalid BOOL must fail before the first choice\n");
+    ok(error == ERROR_INVALID_PARAMETER, "expected ERROR_INVALID_PARAMETER, got %lu\n", error);
+    ok(pIsMouseInPointerEnabled() == enabled, "an invalid choice must not change the setting\n");
+
+    SetLastError(0xdeadbeef);
     ret = pEnableMouseInPointer(enabled);
-    ok(ret, "re-applying the current setting must succeed, error %lu\n", GetLastError());
+    error = GetLastError();
+    ok(ret, "re-applying the current setting must succeed, error %lu\n", error);
     ok(pIsMouseInPointerEnabled() == enabled, "the setting must not change\n");
 
     SetLastError(0xdeadbeef);
     ret = pEnableMouseInPointer(!enabled);
+    error = GetLastError();
     ok(!ret, "flipping a process-lifetime setting must fail\n");
-    ok(GetLastError() == ERROR_ACCESS_DENIED,
-       "expected ERROR_ACCESS_DENIED, got %lu\n", GetLastError());
+    ok(error == ERROR_ACCESS_DENIED, "expected ERROR_ACCESS_DENIED, got %lu\n", error);
     ok(pIsMouseInPointerEnabled() == enabled, "a failed flip must not change the setting\n");
 
     SetLastError(0xdeadbeef);
-    ok(pEnableMouseInPointer(enabled ? 0x1234 : 0),
-       "any non-zero value must be treated as TRUE\n");
+    ret = pEnableMouseInPointer(0x1234);
+    error = GetLastError();
+    ok(!ret, "an invalid BOOL must fail after the first choice\n");
+    ok(error == ERROR_INVALID_PARAMETER, "expected ERROR_INVALID_PARAMETER, got %lu\n", error);
     ok(pIsMouseInPointerEnabled() == enabled, "the setting must still be unchanged\n");
 }
 
@@ -313,6 +328,66 @@ Test_Threaded(void)
     ok(Failures == 0, "%ld threaded iterations misbehaved\n", Failures);
 }
 
+static LONG g_SentMessages;
+static LONG g_CursorMessages;
+
+static LRESULT CALLBACK
+SentSourceProc(_In_ HWND hwnd, _In_ UINT msg, _In_ WPARAM wParam, _In_ LPARAM lParam)
+{
+    INPUT_MESSAGE_SOURCE source = { (INPUT_MESSAGE_DEVICE_TYPE)99, (INPUT_MESSAGE_ORIGIN_ID)99 };
+
+    if (msg == WM_SETCURSOR || msg == WM_NCHITTEST || msg == WM_WINDOWPOSCHANGING || msg == WM_WINDOWPOSCHANGED ||
+        msg == WM_ACTIVATE || msg == WM_NCACTIVATE || msg == WM_KILLFOCUS || msg == WM_DESTROY || msg == WM_NCDESTROY)
+    {
+        g_SentMessages++;
+        if (msg == WM_SETCURSOR)
+            g_CursorMessages++;
+        ok(pGetCurrentInputMessageSource(&source), "GetCurrentInputMessageSource failed, error %lu\n", GetLastError());
+        ok(source.deviceType == IMDT_UNAVAILABLE, "message 0x%04x: device %u\n", msg, source.deviceType);
+        ok(source.originId == IMO_UNAVAILABLE, "message 0x%04x: origin %u\n", msg, source.originId);
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+static void
+Test_SentMessages(void)
+{
+    static const WCHAR szClass[] = L"InputMessageSourceSentClass";
+    INPUT_MESSAGE_SOURCE source;
+    WNDCLASSW wc = { 0 };
+    POINT Old, Point;
+    HWND hwnd;
+    MSG msg;
+    UINT i;
+
+    wc.lpfnWndProc = SentSourceProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = szClass;
+    ok(RegisterClassW(&wc) != 0, "RegisterClassW failed, error %lu\n", GetLastError());
+    ok(GetCursorPos(&Old), "GetCursorPos failed, error %lu\n", GetLastError());
+    hwnd = CreateWindowExW(WS_EX_TOPMOST, szClass, L"", WS_POPUP | WS_VISIBLE, 40, 40, 200, 200, NULL, NULL,
+                           wc.hInstance, NULL);
+    ok(hwnd != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+
+    for (i = 0; i < 2; i++)
+    {
+        Point.x = 100 + i * 20;
+        Point.y = 100;
+        ok(SetCursorPos(Point.x, Point.y), "SetCursorPos failed, error %lu\n", GetLastError());
+        ok(GetMessageW(&msg, hwnd, WM_MOUSEMOVE, WM_MOUSEMOVE) > 0, "no WM_MOUSEMOVE\n");
+        ok(pGetCurrentInputMessageSource(&source), "GetCurrentInputMessageSource failed, error %lu\n", GetLastError());
+        ok(source.deviceType == IMDT_UNAVAILABLE, "device %u\n", source.deviceType);
+        ok(source.originId == IMO_SYSTEM, "origin %u\n", source.originId);
+    }
+    ok(g_CursorMessages != 0, "no WM_SETCURSOR\n");
+
+    g_SentMessages = 0;
+    ok(DestroyWindow(hwnd), "DestroyWindow failed, error %lu\n", GetLastError());
+    ok(g_SentMessages != 0, "no messages at the end\n");
+    ok(SetCursorPos(Old.x, Old.y), "SetCursorPos failed, error %lu\n", GetLastError());
+    ok(UnregisterClassW(szClass, wc.hInstance), "UnregisterClassW failed, error %lu\n", GetLastError());
+}
+
 START_TEST(InputMessageSource)
 {
     HMODULE hUser32 = GetModuleHandleW(L"user32.dll");
@@ -332,6 +407,7 @@ START_TEST(InputMessageSource)
         Test_BadPointers();
         Test_MessageContexts();
         Test_SendInputSource();
+        Test_SentMessages();
         Test_GetCIMSSM();
         Test_Threaded();
     }

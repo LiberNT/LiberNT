@@ -49,7 +49,7 @@ struct COMPLETE_DVD_MANUFACTURER_DESCRIPTOR
 };
 #include <poppack.h>
 C_ASSERT(sizeof(struct COMPLETE_DVD_MANUFACTURER_DESCRIPTOR) == 2053);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 C_ASSERT(sizeof(STORAGE_TEMPERATURE_INFO) == 16);
 C_ASSERT(FIELD_OFFSET(STORAGE_TEMPERATURE_DATA_DESCRIPTOR, TemperatureInfo) == 24);
 C_ASSERT(sizeof(STORAGE_TEMPERATURE_DATA_DESCRIPTOR) == 40);
@@ -120,7 +120,7 @@ static void test_dos_devices(void)
     char drivestr[3];
     HANDLE file;
     BOOL ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     char root_path[MAX_PATH], buf3[MAX_PATH];
 
     GetWindowsDirectoryA(root_path, sizeof(root_path));
@@ -138,7 +138,7 @@ static void test_dos_devices(void)
         return;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     sprintf(buf3, "%s/", root_path);
     for (char *p = buf3; *p; p++) {
         if (*p == '\\') *p = '/';                                  // Replace backslashes with forward slashes
@@ -152,7 +152,7 @@ static void test_dos_devices(void)
 
     ret = QueryDosDeviceA( drivestr, buf, sizeof(buf) );
     ok(ret, "failed to query drive %s, error %lu\n", drivestr, GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     sprintf(buf3, "\\??\\%s\\", root_path);
     for (char *p = buf3; *p; p++) {
         if (p != (buf3 + 4)) *p = (char)tolower((unsigned char)*p); // Lowercase everything except "C:\"
@@ -190,7 +190,7 @@ static void test_dos_devices(void)
 
     /* try with DDD_RAW_TARGET_PATH */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret = DefineDosDeviceA( DDD_RAW_TARGET_PATH, drivestr, buf3 );
 #else
     ret = DefineDosDeviceA( DDD_RAW_TARGET_PATH, drivestr, "\\??\\C:\\windows\\" );
@@ -199,7 +199,7 @@ static void test_dos_devices(void)
 
     ret = QueryDosDeviceA( drivestr, buf, sizeof(buf) );
     ok(ret, "failed to query drive %s, error %lu\n", drivestr, GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(!strcmp(buf, buf3), "got path %s\n", debugstr_a(buf));
 #else
     ok(!strcmp(buf, "\\??\\C:\\windows\\"), "got path %s\n", debugstr_a(buf));
@@ -705,7 +705,7 @@ static void test_disk_query_property(void)
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (GetNTVersion() >= _WIN32_WINNT_VISTA) {
 #endif
         ok(ret, "expect ret %#x, got %#x\n", TRUE, ret);
@@ -727,12 +727,12 @@ static void test_disk_query_property(void)
             ok(seek_pen.Size == sizeof(seek_pen), "got %ld\n", seek_pen.Size);
             ok(seek_pen.IncursSeekPenalty == TRUE || seek_pen.IncursSeekPenalty == FALSE, "got %d.\n", seek_pen.IncursSeekPenalty);
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         }
 #endif
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     query.PropertyId = StorageDeviceTemperatureProperty;
     query.QueryType = PropertyStandardQuery;
     memset(&header, 0xcc, sizeof(header));
@@ -957,9 +957,52 @@ static void test_GetVolumePathNameA(void)
     DWORD error;
     UINT i;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     char sysroot[MAX_PATH];
     char patched[MAX_PATH];
+
+    static const struct
+    {
+        const char *path;
+        DWORD size;
+        const char *expected;
+    } limits[] =
+    {
+        { "C:\\", 0, NULL },
+        { "C:\\", 1, NULL },
+        { "C:\\", 2, NULL },
+        { "C:\\", 3, "C:" },
+        { "C:\\", 4, "C:\\" },
+        { "C:\\", 5, "C:\\" },
+        { "\\\\?\\C:\\", 6, NULL },
+        { "\\\\?\\C:\\", 7, "\\\\?\\C:" },
+        { "\\\\?\\C:\\", 8, "\\\\?\\C:\\" },
+    };
+
+    for (i = 0; i < ARRAY_SIZE(limits); ++i)
+    {
+        DWORD size = limits[i].size;
+
+        memset(volume_path, 0xcc, sizeof(volume_path));
+        SetLastError(0xdeadbeef);
+        ret = GetVolumePathNameA(limits[i].path, volume_path, size);
+        error = GetLastError();
+        if (limits[i].expected)
+        {
+            ok(ret, "Size %lu failed with error %lu.\n", size, error);
+            ok(!memcmp(volume_path, limits[i].expected, strlen(limits[i].expected) + 1),
+               "Size %lu returned %s.\n", size, debugstr_an(volume_path, size));
+        }
+        else
+        {
+            ok(!ret, "Size %lu unexpectedly succeeded.\n", size);
+            ok(error == (size ? ERROR_FILENAME_EXCED_RANGE : ERROR_INVALID_PARAMETER),
+               "Size %lu returned error %lu.\n", size, error);
+            if (size)
+                ok((BYTE)volume_path[0] == 0xcc, "Size %lu changed the output.\n", size);
+        }
+        ok((BYTE)volume_path[size] == 0xcc, "Size %lu wrote past the buffer.\n", size);
+    }
 
     /* Get the real system root and lowercase everything other than "C:\""*/
     GetWindowsDirectoryA(sysroot, sizeof(sysroot));
@@ -1059,7 +1102,7 @@ static void test_GetVolumePathNameA(void)
     ok(ret, "Failed to obtain the volume path, error %lu.\n", GetLastError());
     ok(!strcmp(volume_path, expect_path), "Expected %s, got %s.\n",
             debugstr_a( expect_path ), debugstr_a( volume_path ));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Free patched strings */
     free((void*)test_paths[8].file_name);
     free((void*)test_paths[9].file_name);
@@ -1067,11 +1110,110 @@ static void test_GetVolumePathNameA(void)
 #endif
 }
 
+#ifdef __LIBERNT__
+static void test_missing_volume_root(const WCHAR *path)
+{
+    static const DWORD lengths[] = {0, 1, 6, 7, 8, 48, 49, 50, MAX_PATH};
+    WCHAR buffer[MAX_PATH + 1];
+    DWORD error, i, length;
+    BOOL ret;
+
+    for (i = 0; i < ARRAY_SIZE(lengths); ++i)
+    {
+        length = lengths[i];
+        memset(buffer, 0xcc, sizeof(buffer));
+        SetLastError(0xdeadbeef);
+        ret = GetVolumePathNameW(path, buffer, length);
+        error = GetLastError();
+        ok(!ret, "%s succeeded at length %lu.\n", debugstr_w(path), length);
+        ok(error == (length ? ERROR_INVALID_NAME : ERROR_INVALID_PARAMETER),
+           "%s returned error %lu at length %lu.\n", debugstr_w(path), error, length);
+        if (length)
+            ok(!buffer[0], "%s did not clear the output at length %lu.\n", debugstr_w(path), length);
+        ok(buffer[length] == 0xcccc, "%s wrote past length %lu.\n", debugstr_w(path), length);
+    }
+}
+
+static void test_missing_volume_roots(void)
+{
+    WCHAR root[] = L"Z:\\", extended[] = L"\\\\?\\Z:\\";
+
+    test_missing_volume_root(L"\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\");
+    test_missing_volume_root(L"\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\dir\\file");
+    test_missing_volume_root(L"\\\\?\\volume{00000000-0000-0000-0000-000000000000}\\");
+    test_missing_volume_root(L"\\\\?\\VOLUME{00000000-0000-0000-0000-000000000000}\\dir\\file");
+    test_missing_volume_root(L"\\\\.\\Volume{00000000-0000-0000-0000-000000000000}\\");
+    test_missing_volume_root(L"\\\\.\\Volume{00000000-0000-0000-0000-000000000000}\\dir\\file");
+
+    while (root[0] >= 'A' && GetDriveTypeW(root) != DRIVE_NO_ROOT_DIR)
+        --root[0];
+    if (root[0] < 'A')
+    {
+        skip("No unused drive letter.\n");
+        return;
+    }
+    extended[4] = root[0];
+    test_missing_volume_root(extended);
+    extended[2] = '.';
+    test_missing_volume_root(extended);
+}
+#endif
+
 static void test_GetVolumePathNameW(void)
 {
     WCHAR volume_path[MAX_PATH];
     BOOL ret;
+#ifdef __LIBERNT__
+    WCHAR root[] = L"Z:\\";
+    DWORD length, error;
 
+    for (length = 0; length <= 5; ++length)
+    {
+        memset(volume_path, 0xcc, sizeof(volume_path));
+        SetLastError(0xdeadbeef);
+        ret = GetVolumePathNameW(L"C:\\", volume_path, length);
+        error = GetLastError();
+        if (length < 3)
+        {
+            ok(!ret, "Length %lu unexpectedly succeeded.\n", length);
+            ok(error == (length ? ERROR_FILENAME_EXCED_RANGE : ERROR_INVALID_PARAMETER),
+               "Length %lu returned error %lu.\n", length, error);
+            if (length)
+                ok(!volume_path[0], "Length %lu did not clear the output.\n", length);
+        }
+        else
+        {
+            const WCHAR *expected = length == 3 ? L"C:" : L"C:\\";
+
+            ok(ret, "Length %lu failed with error %lu.\n", length, error);
+            ok(!memcmp(volume_path, expected, (lstrlenW(expected) + 1) * sizeof(WCHAR)),
+               "Length %lu returned %s.\n", length, debugstr_wn(volume_path, length));
+        }
+        ok(volume_path[length] == 0xcccc, "Length %lu wrote past the buffer.\n", length);
+    }
+
+    while (root[0] >= 'A' && GetDriveTypeW(root) != DRIVE_NO_ROOT_DIR)
+        --root[0];
+    if (root[0] < 'A')
+    {
+        skip("No unused drive letter.\n");
+        return;
+    }
+
+    for (length = 0; length <= 4; ++length)
+    {
+        memset(volume_path, 0xcc, sizeof(volume_path));
+        SetLastError(0xdeadbeef);
+        ret = GetVolumePathNameW(root, volume_path, length);
+        error = GetLastError();
+        ok(!ret, "Missing drive %s succeeded at length %lu.\n", debugstr_w(root), length);
+        ok(error == (length ? ERROR_FILE_NOT_FOUND : ERROR_INVALID_PARAMETER),
+           "Missing drive %s returned error %lu at length %lu.\n", debugstr_w(root), error, length);
+        if (length)
+            ok(!volume_path[0], "Length %lu did not clear the output.\n", length);
+        ok(volume_path[length] == 0xcccc, "Length %lu wrote past the buffer.\n", length);
+    }
+#else
     volume_path[0] = 0;
     volume_path[1] = 0x11;
     ret = GetVolumePathNameW( L"C:\\", volume_path, 1 );
@@ -1102,6 +1244,7 @@ static void test_GetVolumePathNameW(void)
     ok(ret, "GetVolumePathNameW test failed unexpectedly.\n");
     ok(!wcscmp(volume_path, L"C:\\"), "Got wrong path %s.\n", debugstr_w(volume_path));
     ok(volume_path[4] == 0x11, "GetVolumePathW corrupted byte after end of buffer.\n");
+#endif
 }
 
 static void test_GetVolumePathNamesForVolumeNameA(void)
@@ -1441,7 +1584,7 @@ static void test_mounted_folder(void)
     NTSTATUS status;
     HANDLE file;
     DWORD size;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int i = 0;
     char sysroot[MAX_PATH] = {0}, buf[MAX_PATH] = {0};
     WCHAR buf2[MAX_PATH] = {0};
@@ -1540,7 +1683,7 @@ static void test_mounted_folder(void)
     ok(ret != INVALID_FILE_ATTRIBUTES, "got error %lu\n", GetLastError());
     ok((ret & FILE_ATTRIBUTE_REPARSE_POINT) && (ret & FILE_ATTRIBUTE_DIRECTORY), "got attributes %#x\n", ret);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     sprintf(buf, "C:\\winetest_mnt\\%s", sysroot + 3);
     file = CreateFileA( buf, 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL );
@@ -1552,7 +1695,7 @@ static void test_mounted_folder(void)
 
     status = NtQueryInformationFile( file, &io, name, sizeof(name_buffer), FileNameInformation );
     ok(!status, "got status %#lx\n", status);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Copy \windows (or \reactos) to buf2. */
     while ((buf2[i] = (WCHAR)(unsigned char)sysroot[i+2]) != 0) i++;
     ok(name->FileNameLength == wcslen(buf2) * sizeof(WCHAR), "got length %lu\n", name->FileNameLength);
@@ -1584,7 +1727,7 @@ static void test_mounted_folder(void)
     ret = GetVolumeInformationA( "C:\\winetest_mnt\\", NULL, 0, NULL, NULL, NULL, NULL, 0 );
     ok(ret, "got error %lu\n", GetLastError());
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret = GetVolumePathNameA( buf, path, sizeof(path) );
 #else
     ret = GetVolumePathNameA( "C:\\winetest_mnt\\windows", path, sizeof(path) );
@@ -1592,7 +1735,7 @@ static void test_mounted_folder(void)
     ok(ret, "got error %lu\n", GetLastError());
     ok(!strcmp(path, "C:\\winetest_mnt\\"), "got %s\n", debugstr_a(path));
     SetLastError(0xdeadbeef);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     strcat(buf, "\\");
     ret = GetVolumeNameForVolumeMountPointA( buf, path, sizeof(path) );
 #else
@@ -1601,7 +1744,7 @@ static void test_mounted_folder(void)
     ok(!ret, "expected failure\n");
     ok(GetLastError() == ERROR_NOT_A_REPARSE_POINT, "wrong error %lu\n", GetLastError());
     SetLastError(0xdeadbeef);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret = GetVolumeInformationA( buf, NULL, 0, NULL, NULL, NULL, NULL, 0 );
 #else
     ret = GetVolumeInformationA( "C:\\winetest_mnt\\windows\\", NULL, 0, NULL, NULL, NULL, NULL, 0 );
@@ -1668,7 +1811,7 @@ static void test_mounted_folder(void)
         ret = GetVolumeInformationA( "C:\\winetest_link\\", NULL, 0, NULL, NULL, NULL, NULL, 0 );
         ok(ret, "got error %lu\n", GetLastError());
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         sprintf(buf, "C:\\winetest_link\\%s\\", sysroot + 3);
         ret = GetVolumePathNameA( buf, path, sizeof(path) );
 #else
@@ -1677,7 +1820,7 @@ static void test_mounted_folder(void)
         ok(ret, "got error %lu\n", GetLastError());
         ok(!strcmp(path, "C:\\"), "got %s\n", path);
         SetLastError(0xdeadbeef);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ret = GetVolumeNameForVolumeMountPointA( buf, path, sizeof(path) );
 #else
         ret = GetVolumeNameForVolumeMountPointA( "C:\\winetest_link\\windows\\", path, sizeof(path) );
@@ -1685,7 +1828,7 @@ static void test_mounted_folder(void)
         ok(!ret, "expected failure\n");
         ok(GetLastError() == ERROR_NOT_A_REPARSE_POINT, "wrong error %lu\n", GetLastError());
         SetLastError(0xdeadbeef);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ret = GetVolumeInformationA( buf, NULL, 0, NULL, NULL, NULL, NULL, 0 );
 #else
         ret = GetVolumeInformationA( "C:\\winetest_link\\windows\\", NULL, 0, NULL, NULL, NULL, NULL, 0 );
@@ -1705,7 +1848,7 @@ static void test_mounted_folder(void)
         /* The following test makes it clear that when we encounter a symlink
          * while resolving, we resolve *every* junction in the path, i.e. both
          * mount points and symlinks. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         sprintf(buf, "C:\\winetest_link\\winetest_mnt\\winetest_link\\%s\\", sysroot + 3);
         ret = GetVolumePathNameA( buf, path, sizeof(path) );
 #else
@@ -1715,7 +1858,7 @@ static void test_mounted_folder(void)
         ok(!strcmp(path, "C:\\") || !strcmp(path, "C:\\winetest_link\\winetest_mnt\\") /* 2008 */,
                 "got %s\n", debugstr_a(path));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         file = CreateFileA( buf, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL );
 #else
         file = CreateFileA( "C:\\winetest_link\\winetest_mnt\\winetest_link\\windows\\", 0,
@@ -1725,7 +1868,7 @@ static void test_mounted_folder(void)
 
         status = NtQueryInformationFile( file, &io, name, sizeof(name_buffer), FileNameInformation );
         ok(!status, "got status %#lx\n", status);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ok(name->FileNameLength == wcslen(buf2) * sizeof(WCHAR), "got length %lu\n", name->FileNameLength);
         ok(!wcsnicmp(name->FileName, buf2, wcslen(buf2)), "got name %s\n",
                 debugstr_wn(name->FileName, name->FileNameLength / sizeof(WCHAR)));
@@ -1755,6 +1898,36 @@ static void test_mounted_folder(void)
     ok(ret, "got error %lu\n", GetLastError());
 }
 
+#ifdef __LIBERNT__
+static void test_short_fsname(HANDLE file, DWORD label_size, DWORD expected)
+{
+    WCHAR label[MAX_PATH + 1], unchanged[MAX_PATH + 1], fsname[2];
+    DWORD size, serial, filename_len, flags, error;
+    BOOL ret;
+
+    memset(unchanged, 0xcc, sizeof(unchanged));
+    for (size = 0; size < 2; ++size)
+    {
+        winetest_push_context("handle %p, label size %lu, fsname size %lu", file, label_size, size);
+        memset(label, 0xcc, sizeof(label));
+        memset(fsname, 0xcc, sizeof(fsname));
+        serial = filename_len = flags = 0xdeadbeef;
+        SetLastError(0xdeadbeef);
+        ret = pGetVolumeInformationByHandleW(file, label, label_size, &serial,
+                                            &filename_len, &flags, fsname, size);
+        error = GetLastError();
+        ok(!ret, "expected failure\n");
+        ok(error == expected, "expected error %lu, got %lu\n", expected, error);
+        ok(!memcmp(label, unchanged, sizeof(label)), "changed volume label\n");
+        ok(serial == 0xdeadbeef, "changed serial to %#lx\n", serial);
+        ok(filename_len == 0xdeadbeef, "changed filename length to %lu\n", filename_len);
+        ok(flags == 0xdeadbeef, "changed flags to %#lx\n", flags);
+        ok(!memcmp(fsname, unchanged, sizeof(fsname)), "changed file system name\n");
+        winetest_pop_context();
+    }
+}
+#endif
+
 static void test_GetVolumeInformationByHandle(void)
 {
     char DECLSPEC_ALIGN(8) buffer[50];
@@ -1767,7 +1940,7 @@ static void test_GetVolumeInformationByHandle(void)
     HANDLE file;
     NTSTATUS status;
     BOOL ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     char sysroot[MAX_PATH];
 
     GetWindowsDirectoryA(sysroot, sizeof(sysroot));
@@ -1783,7 +1956,7 @@ static void test_GetVolumeInformationByHandle(void)
         return;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     file = CreateFileA( sysroot, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
             OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL );
 #else
@@ -1815,6 +1988,12 @@ static void test_GetVolumeInformationByHandle(void)
     ok(!wcscmp( fsname, attr_info->FileSystemName ), "expected fsname %s, got %s\n",
             debugstr_w( attr_info->FileSystemName ), debugstr_w( fsname ));
     ok(wcslen( fsname ) == attr_info->FileSystemNameLength / sizeof(WCHAR), "got %Iu\n", wcslen( fsname ));
+
+#ifdef __LIBERNT__
+    test_short_fsname(file, MAX_PATH + 1, ERROR_MORE_DATA);
+    test_short_fsname(file, 0, ERROR_MORE_DATA);
+    test_short_fsname(INVALID_HANDLE_VALUE, MAX_PATH + 1, ERROR_INVALID_HANDLE);
+#endif
 
     SetLastError(0xdeadbeef);
     ret = pGetVolumeInformationByHandleW( file, NULL, 0, NULL, &filename_len, &flags, fsname, 2 );
@@ -1927,7 +2106,7 @@ static void test_mountmgr_query_points(void)
             IOCTL_MOUNTMGR_QUERY_POINTS, input, sizeof(*input), output, sizeof(*output) );
     ok(status == STATUS_BUFFER_OVERFLOW, "got %#lx\n", status);
     ok(io.Status == STATUS_BUFFER_OVERFLOW, "got status %#lx\n", io.Status);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     todo_wine ok(io.Information == offsetof(MOUNTMGR_MOUNT_POINTS, MountPoints[0]) || broken(io.Information == sizeof(MOUNTMGR_MOUNT_POINTS)) /* WS03 */, "got information %#Ix\n", (size_t)io.Information);
 #else
     todo_wine ok(io.Information == offsetof(MOUNTMGR_MOUNT_POINTS, MountPoints[0]), "got information %#Ix\n", io.Information);
@@ -1972,6 +2151,9 @@ START_TEST(volume)
     test_FindFirstVolume();
     test_GetVolumePathNameA();
     test_GetVolumePathNameW();
+#ifdef __LIBERNT__
+    test_missing_volume_roots();
+#endif
     test_GetVolumeNameForVolumeMountPointA();
     test_GetVolumeNameForVolumeMountPointW();
     test_GetLogicalDriveStringsA();

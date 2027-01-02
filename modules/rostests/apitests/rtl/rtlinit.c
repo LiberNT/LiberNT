@@ -7,13 +7,8 @@
 
 #include <rtltests.h>
 
-VOID NTAPI RtlpInitializeVectoredExceptionHandling(VOID);
-
 VOID
 NTAPI
 RtlpInitialize(VOID)
 {
-#ifdef TEST_STATIC
-    RtlpInitializeVectoredExceptionHandling();
-#endif
 }

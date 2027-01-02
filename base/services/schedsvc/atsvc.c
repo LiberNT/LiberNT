@@ -27,6 +27,9 @@
 #include "wine/debug.h"
 
 #include "schedsvc_private.h"
+#ifdef __LIBERNT__
+#include "taskaccess.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(schedsvc);
 
@@ -1112,6 +1115,11 @@ DWORD __cdecl NetrJobAdd(ATSVC_HANDLE server_name, AT_INFO *info, DWORD *jobid)
 
     TRACE("%s,%p,%p\n", debugstr_w(server_name), info, jobid);
 
+#ifdef __LIBERNT__
+    if (!TaskAccessIsAdministrator())
+        return ERROR_ACCESS_DENIED;
+#endif
+
     GetWindowsDirectoryW(windir, MAX_PATH);
 
     for (;;)
@@ -1170,6 +1178,11 @@ DWORD __cdecl NetrJobDel(ATSVC_HANDLE server_name, DWORD min_jobid, DWORD max_jo
 
     TRACE("%s,%lu,%lu\n", debugstr_w(server_name), min_jobid, max_jobid);
 
+#ifdef __LIBERNT__
+    if (!TaskAccessIsAdministrator())
+        return ERROR_ACCESS_DENIED;
+#endif
+
     EnterCriticalSection(&at_job_list_section);
 
     for (jobid = min_jobid; jobid <= max_jobid; jobid++)
@@ -1215,8 +1228,13 @@ DWORD __cdecl NetrJobEnum(ATSVC_HANDLE server_name, AT_ENUM_CONTAINER *container
 
     TRACE("%s,%p,%lu,%p,%p\n", debugstr_w(server_name), container, max_length, total, resume);
 
+#ifdef __LIBERNT__
+    if (!TaskAccessIsAdministrator())
+        return ERROR_ACCESS_DENIED;
+#endif
+
     *total = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (resume)
 #endif
     *resume = 0;
@@ -1232,7 +1250,7 @@ DWORD __cdecl NetrJobEnum(ATSVC_HANDLE server_name, AT_ENUM_CONTAINER *container
     {
         if (container->EntriesRead >= max_length)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (resume)
 #endif
             *resume = container->EntriesRead;
@@ -1272,6 +1290,11 @@ DWORD __cdecl NetrJobGetInfo(ATSVC_HANDLE server_name, DWORD jobid, AT_INFO **in
     DWORD ret = APE_AT_ID_NOT_FOUND;
 
     TRACE("%s,%lu,%p\n", debugstr_w(server_name), jobid, info);
+
+#ifdef __LIBERNT__
+    if (!TaskAccessIsAdministrator())
+        return ERROR_ACCESS_DENIED;
+#endif
 
     EnterCriticalSection(&at_job_list_section);
 

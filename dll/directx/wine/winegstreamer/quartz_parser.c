@@ -1431,8 +1431,12 @@ static void send_buffer(struct parser_source *pin, struct parser *filter, const 
                         TRACE("New format:\n");
                         strmbase_dump_media_type(mt);
 
+#ifdef __LIBERNT__
+                        strmbase_pin_exchange_media_type(&pin->pin.pin, mt);
+#else
                         FreeMediaType(&pin->pin.pin.mt);
                         CopyMediaType(&pin->pin.pin.mt, mt);
+#endif
                         pin->current_format = format;
                         wg_parser_stream_enable(pin->wg_stream, &format);
 
@@ -1980,8 +1984,17 @@ static HRESULT WINAPI stream_select_Info(IAMStreamSelect *iface, LONG index,
         return S_FALSE;
     }
 
+#ifdef __LIBERNT__
+    if (mt)
+    {
+        EnterCriticalSection(&filter->filter.type_cs);
+        *mt = CreateMediaType(&filter->sources[index]->pin.pin.mt);
+        LeaveCriticalSection(&filter->filter.type_cs);
+    }
+#else
     if (mt)
         *mt = CreateMediaType(&filter->sources[index]->pin.pin.mt);
+#endif
     if (flags) /* todo */
         *flags = 0;
     if (lcid) /* todo */

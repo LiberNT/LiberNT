@@ -20,4 +20,11 @@ NTSTATUS DxgkAcquireKeyedMutex2(_Inout_ D3DKMT_ACQUIREKEYEDMUTEX2 *pData, _In_ K
 NTSTATUS DxgkReleaseKeyedMutex(_Inout_ D3DKMT_RELEASEKEYEDMUTEX *pData);
 NTSTATUS DxgkReleaseKeyedMutex2(_Inout_ D3DKMT_RELEASEKEYEDMUTEX2 *pData, _In_ KPROCESSOR_MODE AccessMode);
 
+typedef struct _DXGKRNL_KEYED_MUTEX *PDXGKRNL_KEYED_MUTEX;
+
+NTSTATUS DxgkKeyedMutexReferenceNtShared(_In_ D3DKMT_HANDLE Handle, _Out_ PDXGKRNL_KEYED_MUTEX *OutMutex);
+VOID DxgkKeyedMutexDereference(_In_ PDXGKRNL_KEYED_MUTEX Mutex);
+NTSTATUS DxgkKeyedMutexOpenNtShared(_In_ PDXGKRNL_KEYED_MUTEX Mutex, _In_opt_ PVOID UserPrivateData, _In_ ULONG PrivateDataSize,
+                                    _In_ KPROCESSOR_MODE AccessMode, _Out_ D3DKMT_HANDLE *OutHandle);
+
 VOID DxgkKeyedMutexProcessCleanup(_In_ PEPROCESS Process);

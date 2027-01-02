@@ -25,6 +25,10 @@
 #define KiArchSetInitialServiceTable(Thread) ((VOID)(Thread))
 #endif
 
+#ifndef KiArchPrepareServiceTable
+#define KiArchPrepareServiceTable(Table, ArgumentBytes, Limit) ((VOID)0)
+#endif
+
 #ifndef KiArchInitializeProcess
 #define KiArchInitializeProcess(Process) ((VOID)(Process))
 #endif
@@ -44,6 +48,10 @@
 #ifndef KiArchSystemDllSListMarkersPresent
 #define KiArchSystemDllSListMarkersPresent(End, Fault, Resume) \
     ((End) != NULL && (Fault) != NULL && (Resume) != NULL)
+#endif
+
+#ifndef KiArchIsEntryPopFault
+#define KiArchIsEntryPopFault(TrapFrame) ((VOID)(TrapFrame), FALSE)
 #endif
 
 #ifndef KiArchExceptionContextFlags
@@ -258,36 +266,12 @@ typedef enum _KI_BOOT_READOUT
 #define KI_DPC_TARGET_PROCESSOR_OFFSET MAXIMUM_PROCESSORS
 #endif
 
-typedef struct _KI_SAMPLE_MAP
-{
-    LARGE_INTEGER PerfStart;
-    LARGE_INTEGER PerfEnd;
-    LONGLONG PerfDelta;
-    LARGE_INTEGER PerfFreq;
-    LONGLONG TSCStart;
-    LONGLONG TSCEnd;
-    LONGLONG TSCDelta;
-    ULONG MHz;
-} KI_SAMPLE_MAP, *PKI_SAMPLE_MAP;
-
 typedef PCHAR
 (NTAPI *PKE_BUGCHECK_UNICODE_TO_ANSI)(
     IN PUNICODE_STRING Unicode,
     IN PCHAR Ansi,
     IN ULONG Length
 );
-
-extern PVOID KeUserApcDispatcher;
-
-extern PVOID KeUserCallbackDispatcher;
-
-extern PVOID KeUserExceptionDispatcher;
-
-extern PVOID KeUserExceptionDispatcherWorker;
-
-extern PVOID KeUserEmulationDispatcher;
-
-extern PVOID KeRaiseUserExceptionDispatcher;
 
 #if (NTDDI_VERSION < NTDDI_WIN8)
 VOID
@@ -307,16 +291,8 @@ typedef struct _KI_HIGH_RESOLUTION_DEADLINE
 
 extern volatile ULONG KiTickPhase;
 
-extern ULONGLONG KeBootTimeBias;
-
-extern BOOLEAN ExCmosClockIsSane;
-
-extern USHORT KeProcessorArchitecture;
-
-extern USHORT KeProcessorLevel;
-
-extern USHORT KeProcessorRevision;
-
+/* What the boot processor is, and the features every processor has */
+extern USHORT KeProcessorArchitecture, KeProcessorLevel, KeProcessorRevision;
 extern ULONG64 KeFeatureBits;
 
 extern KAFFINITY_EX KeActiveProcessors;
@@ -406,51 +382,43 @@ extern ULONG KiIdealDpcRate;
 
 extern ULONG KeThreadDpcEnable;
 
+/* The clock: how long a tick is, how it is corrected, and what a tick is divided by without a division */
+extern ULONG KeTimeIncrement, KeTimeAdjustment;
+extern BOOLEAN KiTimeAdjustmentDisabled;
 extern LARGE_INTEGER KiTimeIncrementReciprocal;
-
 extern UCHAR KiTimeIncrementShiftCount;
+extern ULONGLONG KeBootTimeBias;
 
-extern ULONG KiTimeLimitIsrMicroseconds;
-
-extern ULONG KiServiceLimit;
-
-extern LIST_ENTRY KeBugcheckCallbackListHead, KeBugcheckReasonCallbackListHead;
-
-extern KSPIN_LOCK BugCheckCallbackLock;
-
+/* Timers wait in the table and are expired by one DPC */
+extern KTIMER_TABLE_ENTRY KiTimerTableListHead[TIMER_TABLE_SIZE];
 extern KDPC KiTimerExpireDpc;
 
-extern KTIMER_TABLE_ENTRY KiTimerTableListHead[TIMER_TABLE_SIZE];
-
+extern ULONG KiTimeLimitIsrMicroseconds;
 extern FAST_MUTEX KiGenericCallDpcMutex;
 
+/* System services */
+extern ULONG KiServiceLimit;
+extern KSERVICE_TABLE_DESCRIPTOR KeServiceDescriptorTableFilter[SSDT_MAX_ENTRIES];
+
+/* Drivers that want to be told about a stop. One lock covers both lists. */
+extern KSPIN_LOCK BugCheckCallbackLock;
+extern LIST_ENTRY KeBugcheckCallbackListHead, KeBugcheckReasonCallbackListHead;
+
+/* Profile objects that run for every process, and the sources somebody measures */
+extern KSPIN_LOCK KiProfileLock;
 extern LIST_ENTRY KiProfileListHead, KiProfileSourceListHead;
 
-extern KSPIN_LOCK KiProfileLock;
-
+/* Every process, and the work of the thread that swaps processes and stacks */
 extern LIST_ENTRY KiProcessListHead;
-
-extern LIST_ENTRY KiProcessInSwapListHead, KiProcessOutSwapListHead;
-
-extern LIST_ENTRY KiStackInSwapListHead;
-
+extern LIST_ENTRY KiProcessInSwapListHead, KiProcessOutSwapListHead, KiStackInSwapListHead;
 extern KEVENT KiSwapEvent;
 
 extern KAFFINITY KiIdleSummary[KE_MAXIMUM_GROUPS];
 
-extern PVOID KeUserApcDispatcher;
-
-extern PVOID KeUserCallbackDispatcher;
-
-extern PVOID KeUserExceptionDispatcher;
-
-extern PVOID KeRaiseUserExceptionDispatcher;
-
-extern ULONG KeTimeIncrement;
-
-extern ULONG KeTimeAdjustment;
-
-extern BOOLEAN KiTimeAdjustmentEnabled;
+/* Where the kernel enters ntdll */
+extern PVOID KeUserApcDispatcher, KeUserCallbackDispatcher;
+extern PVOID KeUserExceptionDispatcher, KeRaiseUserExceptionDispatcher;
+extern PVOID KeUserExceptionDispatcherWorker, KeUserEmulationDispatcher;
 
 extern BOOLEAN KiRelaxedTiming;
 
@@ -476,6 +444,63 @@ extern VOID __cdecl KiInterruptTemplate(VOID);
 #define TIMER_WAIT_BLOCK 0x3L
 
 #define KTHREAD_ALERTED_BY_THREAD_ID_BIT 4
+#define KTHREAD_ENABLE_STACK_SWAP_BIT 6
+#define KTHREAD_GUI_THREAD_BIT 7
+#define KTHREAD_DISABLE_QUANTUM_BIT 8
+#define KTHREAD_DEFER_PREEMPTION_BIT 10
+#define KTHREAD_QUEUE_DEFER_PREEMPTION_BIT 11
+
+/*
+ * Where one processor's balance passes stand in another processor's ready
+ * lists. Only the owner sets or drops it; a thread that leaves those lists
+ * moves it back to the entry before, under that processor's lock.
+ */
+typedef struct _KI_READY_PLACE
+{
+    PLIST_ENTRY Entry;
+    KPRIORITY Priority;
+    ULONG Source;
+    BOOLEAN Held;
+} KI_READY_PLACE, *PKI_READY_PLACE;
+
+/* Entries of a processor's ready lists that a balance pass must find again after it dropped that processor's lock */
+typedef struct DECLSPEC_CACHEALIGN _KI_READY_MARKS
+{
+    PLIST_ENTRY Chosen[MAXIMUM_PRIORITY];
+    KAFFINITY Placed[KE_MAXIMUM_GROUPS];
+
+    /* First unexamined entry, or the list head at the end of a pass. Protected by the PRCB lock. */
+    PLIST_ENTRY ScanNext;
+    PLIST_ENTRY ScanLast;
+    KPRIORITY ScanPriority;
+
+    KI_READY_PLACE Place;
+} KI_READY_MARKS, *PKI_READY_MARKS;
+
+extern KI_READY_MARKS KiReadyMarks[KE_MAXIMUM_PROCESSORS];
+
+#define KTHREAD_READY_TRANSITION_BIT 1
+#define KTHREAD_WAIT_NEXT_BIT 2
+#define KTHREAD_SYSTEM_AFFINITY_ACTIVE_BIT 3
+#define KTHREAD_ALERTABLE_BIT 4
+#define KTHREAD_TIMER_ACTIVE_BIT 9
+#define KTHREAD_APC_QUEUEABLE_BIT 14
+
+#define KiSetThreadMiscFlag(Thread, Bit) InterlockedBitTestAndSet((PLONG)&(Thread)->MiscFlags, (Bit))
+#define KiClearThreadMiscFlag(Thread, Bit) InterlockedBitTestAndReset((PLONG)&(Thread)->MiscFlags, (Bit))
+
+/* Only for a bit that the thread alone writes: it is compared first, so a wait that keeps it costs no interlocked operation */
+#define KiAssignThreadMiscFlag(Thread, Bit, Value)                          \
+    do                                                                      \
+    {                                                                       \
+        if (!(Value) != !((Thread)->MiscFlags & (1L << (Bit))))             \
+        {                                                                   \
+            if (Value)                                                      \
+                KiSetThreadMiscFlag(Thread, Bit);                           \
+            else                                                            \
+                KiClearThreadMiscFlag(Thread, Bit);                         \
+        }                                                                   \
+    } while (0)
 
 typedef enum _KI_BALANCE_REASON
 {
@@ -567,9 +592,8 @@ KiInitializeWow64ThreadContext(
 VOID
 FASTCALL
 KiInterruptDispatch(
-    IN PKTRAP_FRAME TrapFrame,
-    IN PKINTERRUPT Interrupt
-);
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ PKINTERRUPT Interrupt);
 #endif
 
 _IRQL_requires_min_(DISPATCH_LEVEL)
@@ -664,6 +688,10 @@ KiDispatchException(
     PKTRAP_FRAME Tf,
     KPROCESSOR_MODE PreviousMode,
     BOOLEAN SearchFrames);
+
+VOID
+KiReportProcessFault(
+    _In_ const EXCEPTION_RECORD *ExceptionRecord);
 
 BOOLEAN
 KiDispatchExceptionToUser(
@@ -854,6 +882,12 @@ KiMoveApcState(
 
 VOID
 NTAPI
+KiEmptyApcState(
+    _Out_ PKAPC_STATE ApcState,
+    _In_opt_ PKPROCESS Process);
+
+VOID
+NTAPI
 KiSchedulerApcTerminate(
     _In_ PKAPC Apc,
     _Inout_ PKNORMAL_ROUTINE *NormalRoutine,
@@ -941,7 +975,14 @@ VOID
 NTAPI
 KiQueryTimeAdjustment(
     _Out_ PULONG Adjustment,
-    _Out_ PBOOLEAN Enabled);
+    _Out_ PBOOLEAN Disabled);
+
+VOID
+NTAPI
+KiQueryClockCatchUpBaseline(
+    _Out_ PLARGE_INTEGER Counter,
+    _Out_ PULONGLONG Remainder,
+    _Out_ PLONGLONG Stopped);
 
 VOID
 NTAPI
@@ -957,7 +998,7 @@ VOID
 NTAPI
 KiSetTimeAdjustment(
     ULONG Adjustment,
-    BOOLEAN Enabled);
+    BOOLEAN Disabled);
 
 VOID
 NTAPI
@@ -990,7 +1031,8 @@ ULONGLONG
 NTAPI
 KiUpdateSharedTime(
     ULONG Increment,
-    BOOLEAN UpdateSystem);
+    BOOLEAN UpdateSystem,
+    PLARGE_INTEGER TickCounter);
 
 VOID
 FASTCALL
@@ -1351,13 +1393,20 @@ KiTimerExpiration(
 
 VOID
 FASTCALL
-KiAcquireFastMutex(
-    _In_ PFAST_MUTEX FastMutex);
+KiWaitForMutex(
+    _Inout_ PVOID Mutex,
+    _In_ BOOLEAN Guarded);
 
 VOID
 FASTCALL
-KiAcquireGuardedMutex(
-    _Inout_ PKGUARDED_MUTEX GuardedMutex);
+KiInheritMutexPriority(
+    _In_ PVOID Mutex);
+
+VOID
+FASTCALL
+KiReleaseContendedMutex(
+    _Inout_ PVOID Mutex,
+    _In_ BOOLEAN Guarded);
 
 BOOLEAN
 KiConnectPassiveInterrupt(
@@ -1454,6 +1503,24 @@ NTSTATUS
 NTAPI
 KiGetGuiServiceFailureStatus(
     _In_ ULONG ServiceNumber);
+
+VOID
+NTAPI
+KeCompactServiceTable(
+    _In_ PVOID ImageBase,
+    _Inout_updates_(Limit) PULONG Table,
+    _In_ ULONG Limit,
+    _In_reads_(Limit) const UCHAR *Arguments);
+
+VOID
+NTAPI
+KiRecordCompactServiceTable(
+    _In_ PVOID Table);
+
+BOOLEAN
+NTAPI
+KiIsCompactServiceTable(
+    _In_opt_ const VOID *Base);
 
 KHETERO_CPU_POLICY
 NTAPI
@@ -1585,6 +1652,12 @@ NTAPI
 KeSetGroupAffinityThread(
     _Inout_ PKTHREAD Thread,
     _In_ USHORT Group,
+    _In_ KAFFINITY Affinity);
+
+BOOLEAN
+NTAPI
+KeSetLegacyAffinityThread(
+    _Inout_ PKTHREAD Thread,
     _In_ KAFFINITY Affinity);
 
 NTSTATUS

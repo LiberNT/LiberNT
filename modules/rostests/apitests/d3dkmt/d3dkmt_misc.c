@@ -521,8 +521,8 @@ static void Test_SetProcessSchedulingPriorityClass_Realtime(void)
  *  In-process context scheduling priority
  * ===================================================================== */
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && \
-    (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && \
+    (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
 static void Test_SetContextInProcessSchedulingPriority_NullArg(void)
 {
     LOADFN(PFND3DKMT_SETCONTEXTINPROCESSSCHEDULINGPRIORITY, p,
@@ -1154,8 +1154,8 @@ START_TEST(misc)
     Test_SetProcessSchedulingPriorityClass_Realtime();
 
     /* In-process context scheduling priority */
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && \
-    (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && \
+    (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
     Test_SetContextInProcessSchedulingPriority_NullArg();
     Test_SetContextInProcessSchedulingPriority_BadHandle();
     Test_GetContextInProcessSchedulingPriority_NullArg();

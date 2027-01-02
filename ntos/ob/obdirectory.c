@@ -32,12 +32,13 @@ POBJECT_DIRECTORY
 ObpGetShadowDirectory(
     _In_ POBJECT_DIRECTORY Directory)
 {
-    PDEVICE_MAP DeviceMap = Directory->DeviceMap;
+    PDEVICE_MAP DeviceMap = ReadPointerNoFence((PVOID *)&Directory->DeviceMap);
+    PDEVICE_MAP SystemMap = ObSystemDeviceMap;
 
-    if (DeviceMap == NULL) return NULL;
-    if (DeviceMap == ObSystemDeviceMap) return NULL;
+    /* The directory's own map can be freed at any time and is only compared */
+    if (DeviceMap == NULL || SystemMap == NULL || DeviceMap == SystemMap) return NULL;
 
-    return DeviceMap->GlobalDosDevicesDirectory;
+    return SystemMap->DosDevicesDirectory;
 }
 
 /* Points the context at the directory it is about to search, moving the lock
@@ -264,41 +265,19 @@ NtCreateDirectoryObject(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(DirectoryHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
-
-    Status = ObCreateObject(PreviousMode,
-                            ObpDirectoryObjectType,
-                            ObjectAttributes,
-                            PreviousMode,
-                            NULL,
-                            sizeof(OBJECT_DIRECTORY),
-                            0,
-                            0,
-                            (PVOID *)&Directory);
+    Status = ExProbeOutput(PreviousMode, DirectoryHandle);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /* The buckets and the lock are the whole of a directory's own state */
-    RtlZeroMemory(Directory, sizeof(OBJECT_DIRECTORY));
-    ExInitializePushLock(&Directory->Lock);
-    Directory->SessionId = MAXULONG;
+    Status = ObCreateObject(PreviousMode, ObpDirectoryObjectType, ObjectAttributes, PreviousMode, NULL,
+                            sizeof(*Directory), 0, 0, (PVOID *)&Directory);
+    if (NT_SUCCESS(Status))
+    {
+        /* Everything a new directory has is empty buckets, a free lock and no session */
+        *Directory = (OBJECT_DIRECTORY){ .SessionId = MAXULONG };
+        ExInitializePushLock(&Directory->Lock);
 
-    Status = ObInsertObject(Directory,
-                            NULL,
-                            DesiredAccess,
-                            0,
-                            NULL,
-                            &Handle);
+        Status = ObInsertObject(Directory, NULL, DesiredAccess, 0, NULL, &Handle);
+    }
     if (!NT_SUCCESS(Status)) return Status;
 
     _SEH2_TRY
@@ -327,18 +306,8 @@ NtOpenDirectoryObject(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(DirectoryHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, DirectoryHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObOpenObjectByName(ObjectAttributes,
                                 ObpDirectoryObjectType,
@@ -482,34 +451,34 @@ NtQueryDirectoryObject(
     ObpInitializeLookupContext(&Lookup);
     ObpAcquireDirectoryLockShared(Directory, &Lookup);
 
-    Index = 0;
-    Done = FALSE;
-    for (Bucket = 0; Bucket < NUMBER_HASH_BUCKETS && !Done; Bucket++)
-    {
-        for (Entry = Directory->HashBuckets[Bucket];
-             Entry != NULL;
-             Entry = Entry->ChainLink)
-        {
-            Index++;
-            if (Index <= Skip) continue;
-
-            if (!ObpReportDirectoryEntry(&Scan, Entry->Object))
-            {
-                Index--;
-                Done = TRUE;
-                break;
-            }
-
-            if (ReturnSingleEntry && Scan.Used != 0)
-            {
-                Done = TRUE;
-                break;
-            }
-        }
-    }
-
     _SEH2_TRY
     {
+        Index = 0;
+        Done = FALSE;
+        for (Bucket = 0; Bucket < NUMBER_HASH_BUCKETS && !Done; Bucket++)
+        {
+            for (Entry = Directory->HashBuckets[Bucket];
+                 Entry != NULL;
+                 Entry = Entry->ChainLink)
+            {
+                Index++;
+                if (Index <= Skip) continue;
+
+                if (!ObpReportDirectoryEntry(&Scan, Entry->Object))
+                {
+                    Index--;
+                    Done = TRUE;
+                    break;
+                }
+
+                if (ReturnSingleEntry && Scan.Used != 0)
+                {
+                    Done = TRUE;
+                    break;
+                }
+            }
+        }
+
         if (Scan.Full && ReturnSingleEntry)
         {
             /* The one entry asked for did not fit, and the size it needs is what is reported */

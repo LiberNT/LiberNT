@@ -9,23 +9,31 @@
 #define NDEBUG
 #include <debug.h>
 
-typedef struct _ETIMER
+/* The timer object behind a timer handle. Lock covers everything but the kernel timer itself. */
+typedef struct _EXP_TIMER
 {
     KTIMER KeTimer;
-    KAPC TimerApc;
-    KDPC TimerDpc;
-    LIST_ENTRY ActiveTimerListEntry;
     KSPIN_LOCK Lock;
     LONG Period;
-    BOOLEAN ApcAssociated;
-    BOOLEAN WakeTimer;
-    LIST_ENTRY WakeTimerListEntry;
+
+    /* How the kernel timer reaches the thread that set it */
+    KDPC Dpc;
+    KAPC Apc;
+    BOOLEAN ApcArmed;
     ULONG SetSequence;
     ULONG ApcQueuedSequence;
     ULONGLONG ApcQueuedDueTime;
+
+    /* The list of the thread its APC goes to. Flink is NULL while it is on none. */
+    LIST_ENTRY ThreadLink;
+
+    /* The list of timers that may wake the machine, used the same way */
+    LIST_ENTRY WakeLink;
+    BOOLEAN WakesMachine;
+
     BOOLEAN HighResolution;
     KI_HIGH_RESOLUTION_DEADLINE HighResolutionDeadline;
-} ETIMER, *PETIMER;
+} EXP_TIMER, *PEXP_TIMER;
 
 /* GLOBALS ********************************************************************/
 
@@ -41,6 +49,7 @@ GENERIC_MAPPING ExpTimerMapping =
 
 LIST_ENTRY ExpWakeList;
 KSPIN_LOCK ExpWakeListLock;
+static volatile LONG ExpWakeGeneration;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -85,7 +94,7 @@ typedef struct _EX_TIMER
 static
 VOID
 ExpArmHighResolutionTimer(
-    _Inout_ PETIMER Timer,
+    _Inout_ PEXP_TIMER Timer,
     _In_ BOOLEAN Arm)
 {
     if (!Timer->HighResolution)
@@ -101,16 +110,16 @@ ExpArmHighResolutionTimer(
 static
 VOID
 ExpUnlinkThreadTimer(
-    _Inout_ PETIMER Timer)
+    _Inout_ PEXP_TIMER Timer)
 {
-    PETHREAD Thread = CONTAINING_RECORD(Timer->TimerApc.Thread, ETHREAD, Tcb);
+    PETHREAD Thread = CONTAINING_RECORD(Timer->Apc.Thread, ETHREAD, Tcb);
 
     KeAcquireSpinLockAtDpcLevel(&Thread->ActiveTimerListLock);
 
-    if (Timer->ActiveTimerListEntry.Flink != NULL)
+    if (Timer->ThreadLink.Flink != NULL)
     {
-        RemoveEntryList(&Timer->ActiveTimerListEntry);
-        Timer->ActiveTimerListEntry.Flink = NULL;
+        RemoveEntryList(&Timer->ThreadLink);
+        Timer->ThreadLink.Flink = NULL;
     }
 
     KeReleaseSpinLockFromDpcLevel(&Thread->ActiveTimerListLock);
@@ -119,15 +128,15 @@ ExpUnlinkThreadTimer(
 static
 VOID
 ExpQueueTimerApc(
-    _Inout_ PETIMER Timer,
+    _Inout_ PEXP_TIMER Timer,
     _In_opt_ PVOID SystemArgument1,
     _In_opt_ PVOID SystemArgument2)
 {
-    ASSERT(Timer->ApcAssociated);
+    ASSERT(Timer->ApcArmed);
 
     ObReferenceObject(Timer);
 
-    if (KeInsertQueueApc(&Timer->TimerApc,
+    if (KeInsertQueueApc(&Timer->Apc,
                          SystemArgument1,
                          SystemArgument2,
                          IO_NO_INCREMENT))
@@ -142,7 +151,7 @@ ExpQueueTimerApc(
 static
 PVOID
 ExpTimerDpcContext(
-    _In_ PETIMER Timer)
+    _In_ PEXP_TIMER Timer)
 {
     ASSERT(((ULONG_PTR)Timer & EXP_TIMER_ARMING_MASK) == 0);
 
@@ -161,7 +170,7 @@ ExpTimerDpcRoutine(
     _In_opt_ PVOID SystemArgument1,
     _In_opt_ PVOID SystemArgument2)
 {
-    PETIMER Timer = (PETIMER)((ULONG_PTR)DeferredContext & ~(ULONG_PTR)EXP_TIMER_ARMING_MASK);
+    PEXP_TIMER Timer = (PEXP_TIMER)((ULONG_PTR)DeferredContext & ~(ULONG_PTR)EXP_TIMER_ARMING_MASK);
     ULONG Arming = (ULONG)((ULONG_PTR)DeferredContext & EXP_TIMER_ARMING_MASK);
 
     UNREFERENCED_PARAMETER(Dpc);
@@ -181,7 +190,7 @@ ExpTimerDpcRoutine(
     /* A one-shot timer that went off needs the fine clock no more; a periodic one needs it for its next period */
     ExpArmHighResolutionTimer(Timer, Timer->KeTimer.Header.Inserted);
 
-    if (!Timer->ApcAssociated)
+    if (!Timer->ApcArmed)
     {
         KeReleaseSpinLockFromDpcLevel(&Timer->Lock);
         return;
@@ -209,7 +218,7 @@ ExpTimerApcKernelRoutine(
     _Inout_ PVOID *SystemArgument1,
     _Inout_ PVOID *SystemArgument2)
 {
-    PETIMER Timer = CONTAINING_RECORD(Apc, ETIMER, TimerApc);
+    PEXP_TIMER Timer = CONTAINING_RECORD(Apc, EXP_TIMER, Apc);
     KIRQL OldIrql;
 
     UNREFERENCED_PARAMETER(NormalContext);
@@ -218,7 +227,7 @@ ExpTimerApcKernelRoutine(
 
     KeAcquireSpinLock(&Timer->Lock, &OldIrql);
 
-    if (!Timer->ApcAssociated ||
+    if (!Timer->ApcArmed ||
         (Timer->ApcQueuedSequence != Timer->SetSequence))
     {
         *NormalRoutine = NULL;
@@ -230,7 +239,7 @@ ExpTimerApcKernelRoutine(
     /* A timer that does not repeat is finished with its thread now. */
     if (Timer->Period == 0)
     {
-        Timer->ApcAssociated = FALSE;
+        Timer->ApcArmed = FALSE;
 
         ExpUnlinkThreadTimer(Timer);
 
@@ -250,15 +259,15 @@ NTAPI
 ExpTimerApcRundown(
     _In_ PKAPC Apc)
 {
-    ObDereferenceObject(CONTAINING_RECORD(Apc, ETIMER, TimerApc));
+    ObDereferenceObject(CONTAINING_RECORD(Apc, EXP_TIMER, Apc));
 }
 
 static
 BOOLEAN
 ExpTimerMayHaveRunDpc(
-    _In_ PETIMER Timer)
+    _In_ PEXP_TIMER Timer)
 {
-    return Timer->HighResolution || (Timer->TimerApc.KernelRoutine != NULL);
+    return Timer->HighResolution || (Timer->Apc.KernelRoutine != NULL);
 }
 
 /*
@@ -270,12 +279,12 @@ NTAPI
 ExpDeleteTimer(
     _In_ PVOID ObjectBody)
 {
-    PETIMER Timer = ObjectBody;
+    PEXP_TIMER Timer = ObjectBody;
     KIRQL OldIrql;
 
     PAGED_CODE();
 
-    ASSERT(!Timer->ApcAssociated);
+    ASSERT(!Timer->ApcArmed);
 
     KeCancelTimer(&Timer->KeTimer);
 
@@ -290,10 +299,11 @@ ExpDeleteTimer(
 
     KeAcquireSpinLock(&ExpWakeListLock, &OldIrql);
 
-    if (Timer->WakeTimerListEntry.Flink != NULL)
+    if (Timer->WakeLink.Flink != NULL)
     {
-        RemoveEntryList(&Timer->WakeTimerListEntry);
-        Timer->WakeTimerListEntry.Flink = NULL;
+        RemoveEntryList(&Timer->WakeLink);
+        Timer->WakeLink.Flink = NULL;
+        InterlockedIncrement(&ExpWakeGeneration);
     }
 
     KeReleaseSpinLock(&ExpWakeListLock, OldIrql);
@@ -302,45 +312,89 @@ ExpDeleteTimer(
 static
 LONG
 ExpCancelTimerApc(
-    _Inout_ PETIMER Timer)
+    _Inout_ PEXP_TIMER Timer)
 {
     LONG References = 1;
 
-    if (!Timer->ApcAssociated)
+    if (!Timer->ApcArmed)
     {
         return 0;
     }
 
-    Timer->ApcAssociated = FALSE;
+    Timer->ApcArmed = FALSE;
 
     ExpUnlinkThreadTimer(Timer);
 
-    if (KeRemoveQueueApc(&Timer->TimerApc)) References++;
+    if (KeRemoveQueueApc(&Timer->Apc)) References++;
 
     return References;
+}
+
+BOOLEAN
+NTAPI
+ExQueryWakeTimer(
+    _Out_ PULONGLONG Deadline,
+    _Out_ PLONG Generation)
+{
+    PLIST_ENTRY Entry;
+    PEXP_TIMER Timer;
+    KIRQL Irql;
+    BOOLEAN Found = FALSE;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    *Deadline = 0;
+    KeRaiseIrql(SYNCH_LEVEL, &Irql);
+    KeAcquireSpinLockAtDpcLevel(&ExpWakeListLock);
+    for (Entry = ExpWakeList.Flink; Entry != &ExpWakeList; Entry = Entry->Flink)
+    {
+        Timer = CONTAINING_RECORD(Entry, EXP_TIMER, WakeLink);
+        ASSERT(Timer->WakesMachine);
+        KiAcquireDispatcherObject(&Timer->KeTimer.Header);
+        if (Timer->KeTimer.Header.Inserted && (!Found || Timer->KeTimer.DueTime.QuadPart < *Deadline))
+        {
+            *Deadline = Timer->KeTimer.DueTime.QuadPart;
+            Found = TRUE;
+        }
+        KiReleaseDispatcherObject(&Timer->KeTimer.Header);
+    }
+    *Generation = ReadAcquire(&ExpWakeGeneration);
+    KeReleaseSpinLockFromDpcLevel(&ExpWakeListLock);
+    KeLowerIrql(Irql);
+    return Found;
+}
+
+BOOLEAN
+NTAPI
+ExWakeTimersChanged(
+    _In_ LONG Generation)
+{
+    return ReadAcquire(&ExpWakeGeneration) != Generation;
 }
 
 static
 VOID
 ExpSetWakeTimer(
-    _Inout_ PETIMER Timer,
+    _Inout_ PEXP_TIMER Timer,
     _In_ BOOLEAN Wake)
 {
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&ExpWakeListLock, &OldIrql);
 
-    if (Wake && (Timer->WakeTimerListEntry.Flink == NULL))
+    if (Wake && (Timer->WakeLink.Flink == NULL))
     {
-        InsertTailList(&ExpWakeList, &Timer->WakeTimerListEntry);
+        InsertTailList(&ExpWakeList, &Timer->WakeLink);
     }
-    else if (!Wake && (Timer->WakeTimerListEntry.Flink != NULL))
+    else if (!Wake && (Timer->WakeLink.Flink != NULL))
     {
-        RemoveEntryList(&Timer->WakeTimerListEntry);
-        Timer->WakeTimerListEntry.Flink = NULL;
+        RemoveEntryList(&Timer->WakeLink);
+        Timer->WakeLink.Flink = NULL;
     }
 
-    Timer->WakeTimer = Wake;
+    if (Wake || Timer->WakesMachine)
+        InterlockedIncrement(&ExpWakeGeneration);
+    Timer->WakesMachine = Wake;
+    ASSERT(!!Wake == (Timer->WakeLink.Flink != NULL));
 
     KeReleaseSpinLock(&ExpWakeListLock, OldIrql);
 }
@@ -383,7 +437,7 @@ NTAPI
 ExTimerRundown(VOID)
 {
     PETHREAD Thread = PsGetCurrentThread();
-    PETIMER Timer;
+    PEXP_TIMER Timer;
     KIRQL OldIrql;
     LONG References;
 
@@ -400,7 +454,7 @@ ExTimerRundown(VOID)
         }
 
         /* The listing holds a reference, so the timer is alive until the timer lock settles who drops it */
-        Timer = CONTAINING_RECORD(Thread->ActiveTimerListHead.Flink, ETIMER, ActiveTimerListEntry);
+        Timer = CONTAINING_RECORD(Thread->ActiveTimerListHead.Flink, EXP_TIMER, ThreadLink);
         ObReferenceObject(Timer);
 
         KeReleaseSpinLock(&Thread->ActiveTimerListLock, OldIrql);
@@ -408,7 +462,7 @@ ExTimerRundown(VOID)
         KeAcquireSpinLock(&Timer->Lock, &OldIrql);
 
         References = 0;
-        if (Timer->ApcAssociated && (Timer->TimerApc.Thread == &Thread->Tcb))
+        if (Timer->ApcArmed && (Timer->Apc.Thread == &Thread->Tcb))
         {
             References = ExpCancelTimerApc(Timer);
             KeCancelTimer(&Timer->KeTimer);
@@ -432,7 +486,7 @@ ExpCreateTimer(
     _In_ BOOLEAN HighResolution)
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    PETIMER Timer;
+    PEXP_TIMER Timer;
     HANDLE Handle;
     NTSTATUS Status;
 
@@ -444,25 +498,15 @@ ExpCreateTimer(
         return STATUS_INVALID_PARAMETER_4;
     }
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(TimerHandle);
-        }
-        _SEH2_EXCEPT(ExSystemExceptionFilter())
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, TimerHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObCreateObject(PreviousMode,
                             ExTimerObjectType,
                             ObjectAttributes,
                             PreviousMode,
                             NULL,
-                            sizeof(ETIMER),
+                            sizeof(EXP_TIMER),
                             0,
                             0,
                             (PVOID *)&Timer);
@@ -471,10 +515,10 @@ ExpCreateTimer(
         return Status;
     }
 
-    RtlZeroMemory(Timer, sizeof(ETIMER));
+    RtlZeroMemory(Timer, sizeof(EXP_TIMER));
 
     KeInitializeTimerEx(&Timer->KeTimer, TimerType);
-    KeInitializeDpc(&Timer->TimerDpc, ExpTimerDpcRoutine, ExpTimerDpcContext(Timer));
+    KeInitializeDpc(&Timer->Dpc, ExpTimerDpcRoutine, ExpTimerDpcContext(Timer));
     KeInitializeSpinLock(&Timer->Lock);
     Timer->HighResolution = HighResolution;
 
@@ -561,18 +605,8 @@ NtOpenTimer(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(TimerHandle);
-        }
-        _SEH2_EXCEPT(ExSystemExceptionFilter())
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, TimerHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObOpenObjectByName(ObjectAttributes,
                                 ExTimerObjectType,
@@ -618,15 +652,17 @@ ExpSetTimer(
     _In_ KPROCESSOR_MODE PreviousMode)
 {
     PETHREAD Thread = PsGetCurrentThread();
-    PETIMER Timer;
+    PEXP_TIMER Timer;
     ULONGLONG Now;
-    BOOLEAN State;
+    BOOLEAN State, Requested = WakeTimer;
     LONG References;
     KIRQL OldIrql;
     NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(Period >= 0);
+
+    WakeTimer = Requested && PopWakeTimerSupported();
 
     Status = ObReferenceObjectByHandle(TimerHandle,
                                        TIMER_MODIFY_STATE,
@@ -646,15 +682,15 @@ ExpSetTimer(
 
     State = KeReadStateTimer(&Timer->KeTimer);
     KeCancelTimer(&Timer->KeTimer);
-    KeRemoveQueueDpc(&Timer->TimerDpc);
+    KeRemoveQueueDpc(&Timer->Dpc);
 
     Timer->SetSequence++;
-    KeInitializeDpc(&Timer->TimerDpc, ExpTimerDpcRoutine, ExpTimerDpcContext(Timer));
+    KeInitializeDpc(&Timer->Dpc, ExpTimerDpcRoutine, ExpTimerDpcContext(Timer));
     Timer->Period = Period;
 
     if (TimerApcRoutine != NULL)
     {
-        KeInitializeApc(&Timer->TimerApc,
+        KeInitializeApc(&Timer->Apc,
                         &Thread->Tcb,
                         CurrentApcEnvironment,
                         ExpTimerApcKernelRoutine,
@@ -663,13 +699,13 @@ ExpSetTimer(
                         PreviousMode,
                         TimerContext);
 
-        Timer->ApcAssociated = TRUE;
+        Timer->ApcArmed = TRUE;
 
         ObReferenceObject(Timer);
 
         KeAcquireSpinLockAtDpcLevel(&Thread->ActiveTimerListLock);
         InsertTailList(&Thread->ActiveTimerListHead,
-                       &Timer->ActiveTimerListEntry);
+                       &Timer->ThreadLink);
         KeReleaseSpinLockFromDpcLevel(&Thread->ActiveTimerListLock);
     }
 
@@ -685,7 +721,7 @@ ExpSetTimer(
     KeSetTimerEx(&Timer->KeTimer,
                  SafeDueTime,
                  Period,
-                 ((TimerApcRoutine != NULL) || Timer->HighResolution) ? &Timer->TimerDpc : NULL);
+                 ((TimerApcRoutine != NULL) || Timer->HighResolution) ? &Timer->Dpc : NULL);
     ExpArmHighResolutionTimer(Timer, TRUE);
     ExpSetWakeTimer(Timer, WakeTimer);
 
@@ -694,7 +730,7 @@ ExpSetTimer(
     ObDereferenceObjectEx(Timer, References + 1);
 
     *PreviousState = State;
-    return STATUS_SUCCESS;
+    return Requested && !WakeTimer ? STATUS_TIMER_RESUME_IGNORED : STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -861,7 +897,7 @@ NtCancelTimer(
     _Out_opt_ PBOOLEAN CurrentState)
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    PETIMER Timer;
+    PEXP_TIMER Timer;
     BOOLEAN State;
     LONG References;
     KIRQL OldIrql;
@@ -940,8 +976,9 @@ NtQueryTimer(
     _Out_opt_ PULONG ReturnLength)
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    PETIMER Timer;
+    PEXP_TIMER Timer;
     TIMER_BASIC_INFORMATION Basic;
+    KIRQL Irql;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -983,17 +1020,14 @@ NtQueryTimer(
         return Status;
     }
 
-    Basic.TimeRemaining.QuadPart = 0;
-    Basic.SignalState = KeReadStateTimer(&Timer->KeTimer);
-
-    if (!Basic.SignalState)
-    {
-        LARGE_INTEGER Now;
-
-        KeQuerySystemTime(&Now);
-        Basic.TimeRemaining.QuadPart =
-            Timer->KeTimer.DueTime.QuadPart - Now.QuadPart;
-    }
+    RtlZeroMemory(&Basic, sizeof(Basic));
+    KeRaiseIrql(SYNCH_LEVEL, &Irql);
+    KiAcquireDispatcherObject(&Timer->KeTimer.Header);
+    Basic.SignalState = Timer->KeTimer.Header.SignalState != 0;
+    if (Timer->KeTimer.Header.Inserted)
+        Basic.TimeRemaining.QuadPart = (LONGLONG)(Timer->KeTimer.DueTime.QuadPart - KeQueryInterruptTime());
+    KiReleaseDispatcherObject(&Timer->KeTimer.Header);
+    KeLowerIrql(Irql);
 
     ObDereferenceObject(Timer);
 

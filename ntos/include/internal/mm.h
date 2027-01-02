@@ -9,57 +9,28 @@
 
 struct _EPROCESS;
 
-extern PFN_COUNT MiFreeSwapPages;
-
-extern PFN_COUNT MiUsedSwapPages;
-
+/* Physical memory: how much there is, where it lies and what is left of it */
 extern PFN_COUNT MmNumberOfPhysicalPages;
+extern PFN_NUMBER MmLowestPhysicalPage, MmHighestPhysicalPage;
+extern PFN_NUMBER MmAvailablePages, MmResidentAvailablePages;
 
+/* Commitment in pages: the limits, the total and what each kind of user adds to it */
+extern SIZE_T MmTotalCommitLimit, MmTotalCommitLimitMaximum;
+extern SIZE_T MmTotalCommittedPages, MmPeakCommitment;
+extern SIZE_T MmSharedCommit, MmDriverCommit, MmProcessCommit, MmPagedPoolCommit;
+
+/* Paging */
+extern ULONG MmNumberOfPagingFiles, MmReadClusterSize;
 extern UCHAR MmDisablePagingExecutive;
 
-extern PFN_NUMBER MmLowestPhysicalPage;
-
-extern PFN_NUMBER MmHighestPhysicalPage;
-
-extern PFN_NUMBER MmAvailablePages;
-
-extern PFN_NUMBER MmResidentAvailablePages;
-
-extern ULONG MmReadClusterSize;
-
+/* Loaded images, and what a crash dump tells about the drivers that are gone */
 extern LIST_ENTRY MmLoadedUserImageList;
-
 extern KMUTANT MmSystemLoadLock;
+extern PVOID MmUnloadedDrivers, MmLastUnloadedDrivers;
 
-extern ULONG MmNumberOfPagingFiles;
-
-extern PVOID MmUnloadedDrivers;
-
-extern PVOID MmLastUnloadedDrivers;
-
-extern PVOID MmTriageActionTaken;
-
-extern PVOID KernelVerifier;
-
+/* The driver verifier */
 extern MM_DRIVER_VERIFIER_DATA MmVerifierData;
-
-extern SIZE_T MmTotalCommitLimit;
-
-extern SIZE_T MmTotalCommitLimitMaximum;
-
-extern SIZE_T MmTotalCommittedPages;
-
-extern SIZE_T MmSharedCommit;
-
-extern SIZE_T MmDriverCommit;
-
-extern SIZE_T MmProcessCommit;
-
-extern SIZE_T MmPagedPoolCommit;
-
-extern SIZE_T MmPeakCommitment;
-
-extern SIZE_T MmtotalCommitLimitMaximum;
+extern PVOID KernelVerifier, MmTriageActionTaken;
 
 extern KSPIN_LOCK MmPfnLock;
 
@@ -103,8 +74,6 @@ MiPxiToAddress(ULONG Pxi)
 
 #define MMDBG_COPY_MAX_SIZE         0x8
 
-#define MC_MAXIMUM                          (2)
-
 #define MUST_SUCCEED_POOL_MASK              2
 
 #define CACHE_ALIGNED_POOL_MASK             4
@@ -131,55 +100,16 @@ extern PMMPFN MmPfnDatabase;
 
 #define MM_HIBERNATE_SAVE 2
 
+/* The layout a debugger reads page lists with */
 typedef struct _MMPFNLIST
 {
     PFN_NUMBER Total;
     MMLISTS ListName;
-    PFN_NUMBER Flink;
-    PFN_NUMBER Blink;
+    PFN_NUMBER Flink, Blink;
 } MMPFNLIST, *PMMPFNLIST;
 
-extern MMPFNLIST MmZeroedPageListHead;
-
-extern MMPFNLIST MmFreePageListHead;
-
-extern MMPFNLIST MmStandbyPageListHead;
-
-extern MMPFNLIST MmModifiedPageListHead;
-
-extern MMPFNLIST MmModifiedNoWritePageListHead;
-
-typedef struct _MM_MEMORY_CONSUMER
-{
-    ULONG PagesUsed;
-    ULONG PagesTarget;
-    NTSTATUS (*Trim)(ULONG Target, ULONG Priority, PULONG NrFreed);
-} MM_MEMORY_CONSUMER, *PMM_MEMORY_CONSUMER;
-
-typedef struct _MM_PAGED_POOL_INFO
-{
-    PRTL_BITMAP PagedPoolAllocationMap;
-    PRTL_BITMAP EndOfPagedPoolBitmap;
-    PMMPTE FirstPteForPagedPool;
-    PMMPTE LastPteForPagedPool;
-    PMMPDE NextPdeForPagedPoolExpansion;
-    ULONG PagedPoolHint;
-    SIZE_T PagedPoolCommit;
-    SIZE_T AllocatedPagedPool;
-} MM_PAGED_POOL_INFO, *PMM_PAGED_POOL_INFO;
-
-extern MM_MEMORY_CONSUMER MiMemoryConsumers[MC_MAXIMUM];
-
-typedef VOID
-(*PMM_ALTER_REGION_FUNC)(
-    PMMSUPPORT AddressSpace,
-    PVOID BaseAddress,
-    SIZE_T Length,
-    ULONG OldType,
-    ULONG OldProtect,
-    ULONG NewType,
-    ULONG NewProtect
-);
+extern MMPFNLIST MmZeroedPageListHead, MmFreePageListHead, MmStandbyPageListHead;
+extern MMPFNLIST MmModifiedPageListHead, MmModifiedNoWritePageListHead;
 
 #ifdef _WIN64
 NTSTATUS
@@ -228,11 +158,6 @@ _Requires_exclusive_lock_held_(WorkingSet->WorkingSetMutex)
 VOID
 NTAPI
 MiInitializeWorkingSetList(_Inout_ PMMSUPPORT WorkingSet);
-
-CODE_SEG("INIT")
-VOID
-NTAPI
-MmInitGlobalKernelPageDirectory(VOID);
 
 VOID
 NTAPI
@@ -310,6 +235,15 @@ NTAPI
 RtlFindExportedRoutineByName(
     _In_ PVOID ImageBase,
     _In_ PCSTR ExportName);
+
+VOID
+NTAPI
+MmInitializeCodeIntegrity(
+    _In_ BOOLEAN ChecksDisabled);
+
+ULONG
+NTAPI
+MmQueryCodeIntegrityOptions(VOID);
 
 NTSTATUS
 NTAPI
@@ -489,6 +423,16 @@ MmUseSpecialPool(
 
 NTSTATUS
 NTAPI
+MmAdjustWorkingSetSizeEx(
+    _In_ SIZE_T WorkingSetMinimumInBytes,
+    _In_ SIZE_T WorkingSetMaximumInBytes,
+    _In_ ULONG SystemCache,
+    _In_ BOOLEAN IncreaseOkay,
+    _In_ ULONG HardLimits
+);
+
+NTSTATUS
+NTAPI
 MmAdjustWorkingSetSize(
     _In_ SIZE_T WorkingSetMinimumInBytes,
     _In_ SIZE_T WorkingSetMaximumInBytes,
@@ -506,12 +450,19 @@ MmCreateKernelStack(
     BOOLEAN GuiStack,
     UCHAR Node);
 
+PVOID
+NTAPI
+MmCreateKernelStackNoWait(
+    _In_ BOOLEAN GuiStack,
+    _In_ UCHAR Node);
+
 NTSTATUS
 NTAPI
 MmCreatePeb(
     _In_ PEPROCESS Process,
     _In_ PINITIAL_PEB InitialPeb,
-    _Out_ PPEB *BasePeb);
+    _Out_ PPEB *BasePeb,
+    _Out_ PKAFFINITY ImageAffinity);
 
 BOOLEAN
 NTAPI
@@ -519,6 +470,13 @@ MmCreateProcessAddressSpace(
     _In_ ULONG MinWs,
     _In_ PEPROCESS Dest,
     _In_ PULONG_PTR DirectoryTableBase);
+
+BOOLEAN
+NTAPI
+MmGetUserStackRange(
+    _In_ PEPROCESS Process,
+    _Out_ PULONG64 LowestAddress,
+    _Out_ PULONG64 HighestAddress);
 
 NTSTATUS
 NTAPI
@@ -607,6 +565,13 @@ VOID
 NTAPI
 MmUpdateProcessCounters(
     _Inout_ PEPROCESS Process);
+
+VOID
+NTAPI
+MmQueryProcessVirtualSize(
+    _In_ PEPROCESS Process,
+    _Out_ PSIZE_T VirtualSize,
+    _Out_ PSIZE_T PeakVirtualSize);
 
 VOID
 NTAPI
@@ -700,6 +665,10 @@ MmGetSessionIdEx(
 
 ULONG
 NTAPI
+MmGetNewProcessSessionId(VOID);
+
+ULONG
+NTAPI
 MmGetSessionLocaleId(VOID);
 
 BOOLEAN
@@ -766,6 +735,12 @@ MmCopyVirtualMemory(
     _In_ KPROCESSOR_MODE PreviousMode,
     _Out_ PSIZE_T ReturnSize);
 
+NTSTATUS
+NTAPI
+MmSetMemoryListInformation(
+    _In_ ULONG Command,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
 VOID
 NTAPI
 MmQueryPageListCounts(
@@ -809,5 +784,19 @@ MmMapViewInSystemSpaceEx(
     _Inout_ PSIZE_T ViewSize,
     _Inout_ PLARGE_INTEGER SectionOffset,
     _In_ ULONG_PTR Flags);
+
+/* Declared here, not in the NDK: user-mode bridge code carries its own untyped declaration of this service */
+NTSTATUS
+NTAPI
+NtCreateSectionEx(
+    _Out_ PHANDLE SectionHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ PLARGE_INTEGER MaximumSize,
+    _In_ ULONG SectionPageProtection,
+    _In_ ULONG AllocationAttributes,
+    _In_opt_ HANDLE FileHandle,
+    _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
+    _In_ ULONG ExtendedParameterCount);
 
 #include <internal/arch/mm.h>

@@ -108,7 +108,7 @@ HalInitSystem(
         HalBootViaEfi = LoaderBlock->FirmwareInformation.FirmwareTypeEfi;
 #else
         HalBootViaEfi = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ASSERT(LoaderBlock->Extension != NULL);
         if (LoaderBlock->Extension->Size >= FIELD_OFFSET(LOADER_PARAMETER_EXTENSION, LoaderPerformanceData))
             HalBootViaEfi = LoaderBlock->Extension->BootViaEFI;
@@ -187,6 +187,8 @@ HalInitSystem(
     }
     else if (BootPhase == 1)
     {
+        HalpAcpiCompleteTableCache(LoaderBlock);
+
         /* Initialize bus handlers */
         HalpInitBusHandlers();
 

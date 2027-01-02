@@ -10,6 +10,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -33,24 +34,23 @@ KeInitializeInterrupt(
     CHAR ProcessorNumber,
     BOOLEAN FloatingSave)
 {
-    Interrupt->Type = InterruptObject;
-    Interrupt->Size = sizeof(KINTERRUPT);
+    *Interrupt = (KINTERRUPT)
+    {
+        .Type = InterruptObject,
+        .Size = sizeof(*Interrupt),
+        .Number = ProcessorNumber,
+        .Vector = Vector,
+        .Mode = InterruptMode,
+        .Irql = Irql,
+        .SynchronizeIrql = SynchronizeIrql,
+        .ShareVector = ShareVector,
+        .FloatingSave = FloatingSave,
+        .ActualLock = (SpinLock == NULL) ? &Interrupt->SpinLock : SpinLock,
+        .ServiceContext = ServiceContext,
+        .ServiceRoutine = ServiceRoutine,
+    };
+
     KeInitializeSpinLock(&Interrupt->SpinLock);
-    Interrupt->ActualLock = SpinLock ? SpinLock : &Interrupt->SpinLock;
-    Interrupt->ServiceRoutine = ServiceRoutine;
-    Interrupt->ServiceContext = ServiceContext;
-    Interrupt->Vector = Vector;
-    Interrupt->Irql = Irql;
-    Interrupt->SynchronizeIrql = SynchronizeIrql;
-    Interrupt->Mode = InterruptMode;
-    Interrupt->ShareVector = ShareVector;
-    Interrupt->Number = ProcessorNumber;
-    Interrupt->FloatingSave = FloatingSave;
-    Interrupt->TickCount = 0;
-    Interrupt->Connected = FALSE;
-    Interrupt->ServiceCount = 0;
-    Interrupt->DispatchCount = 0;
-    Interrupt->DispatchAddress = NULL;
     InitializeListHead(&Interrupt->InterruptListEntry);
 }
 
@@ -182,7 +182,7 @@ KiPpcExternalInterrupt(_Inout_ PKTRAP_FRAME TrapFrame)
             if (Interrupt->SynchronizeIrql > KI_PPC_EXTERNAL_IRQL)
                 RaisedIrql = KfRaiseIrql(Interrupt->SynchronizeIrql);
             KeAcquireSpinLockAtDpcLevel(Interrupt->ActualLock);
-            Handled = Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+            Handled = KiCallInterruptServiceRoutine(Interrupt);
             KeReleaseSpinLockFromDpcLevel(Interrupt->ActualLock);
             if (Interrupt->SynchronizeIrql > KI_PPC_EXTERNAL_IRQL)
                 KfLowerIrql(RaisedIrql);
@@ -221,53 +221,68 @@ KiPpcClockInterrupt(_Inout_ PKTRAP_FRAME TrapFrame)
     _disable();
 }
 
-/* Retire DPCs and perform the pending thread switch at DISPATCH_LEVEL.
- * Entered with interrupts enabled at DISPATCH_LEVEL. Deferred routines run
- * on the processor-owned DPC stack. */
+/* The thread this processor has to switch to, with the PRCB lock held, or NULL
+ * with the lock released when the running thread stays. */
+static
+PKTHREAD
+KiPpcLockNextThread(
+    _Inout_ PKPRCB Prcb,
+    _In_ PKTHREAD Current)
+{
+    if (Prcb->NextThread == NULL)
+        return NULL;
+
+    KiAcquirePrcbLock(Prcb);
+    if (Prcb->NextThread != NULL && !KiConsumeSelfNextThread(Prcb, Current))
+        return Prcb->NextThread;
+
+    KiReleasePrcbLock(Prcb);
+    return NULL;
+}
+
+/* The DISPATCH_LEVEL interrupt, entered with interrupts enabled. Deferred work
+ * runs on the DPC stack of the processor and comes before any thread switch. */
 VOID
 NTAPI
 KiDispatchInterrupt(VOID)
 {
     PKPRCB Prcb = KeGetCurrentPrcb();
-    PKTHREAD NewThread, OldThread;
+    PKTHREAD Outgoing = Prcb->CurrentThread, Incoming;
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
     _disable();
-    if ((Prcb->DpcData[0].DpcQueueDepth) || (Prcb->TimerRequest) || (Prcb->DeferredReadyListHead.Next))
+    if (Prcb->DeferredReadyListHead.Next || Prcb->TimerRequest || Prcb->DpcData[0].DpcQueueDepth)
+    {
         KiRetireDpcListInDpcStack(Prcb, Prcb->DpcStack);
+    }
+
+    /* Both of the ways on from here run with interrupts on */
     _enable();
 
-    if (Prcb->QuantumEnd)
+    /* The end of a quantum picks the next thread and switches to it on its own */
+    if (Prcb->QuantumEnd != 0)
     {
-        Prcb->QuantumEnd = FALSE;
+        Prcb->QuantumEnd = 0;
         KiQuantumEnd();
         return;
     }
 
-    if (Prcb->NextThread == NULL)
+    Incoming = KiPpcLockNextThread(Prcb, Outgoing);
+    if (Incoming == NULL)
         return;
 
-    KiAcquirePrcbLock(Prcb);
-    OldThread = Prcb->CurrentThread;
-    if ((Prcb->NextThread == NULL) || KiConsumeSelfNextThread(Prcb, OldThread))
-    {
-        KiReleasePrcbLock(Prcb);
-        return;
-    }
-
-    ASSERT(OldThread != Prcb->IdleThread);
-    NewThread = Prcb->NextThread;
-    KiSetThreadSwapBusy(OldThread);
+    ASSERT(Outgoing != Prcb->IdleThread);
+    KiSetThreadSwapBusy(Outgoing);
+    Outgoing->WaitReason = WrDispatchInt;
+    Incoming->State = Running;
+    Prcb->CurrentThread = Incoming;
     Prcb->NextThread = NULL;
-    Prcb->CurrentThread = NewThread;
-    NewThread->State = Running;
-    OldThread->WaitReason = WrDispatchInt;
 
-    /* Releases the PRCB lock. */
-    KxQueueReadyThread(OldThread, Prcb);
-    KiWaitForThreadSwapOut(NewThread);
-    KiSwapContext(APC_LEVEL, OldThread);
+    /* KxQueueReadyThread releases the PRCB lock */
+    KxQueueReadyThread(Outgoing, Prcb);
+    KiWaitForThreadSwapOut(Incoming);
+    KiSwapContext(APC_LEVEL, Outgoing);
 }
 
 BOOLEAN

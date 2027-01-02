@@ -13,8 +13,8 @@
 
 EX_WORK_QUEUE ExWorkerQueue[MaximumWorkQueue];
 
-ULONG ExCriticalWorkerThreads = 0;
-ULONG ExDelayedWorkerThreads = 0;
+static ULONG ExCriticalWorkerThreads;
+static ULONG ExDelayedWorkerThreads;
 
 ULONG ExpAdditionalCriticalWorkerThreads = 0;
 ULONG ExpAdditionalDelayedWorkerThreads = 0;
@@ -710,6 +710,24 @@ ExQueueWorkItem(
 
     if (ExpWorkQueueNeedsThread(QueueType))
         KeSetEvent(&ExpThreadSetManagerEvent, IO_NO_INCREMENT, FALSE);
+}
+
+BOOLEAN
+NTAPI
+ExTryQueueWorkItem(
+    _Inout_ PWORK_QUEUE_ITEM WorkItem,
+    _In_ WORK_QUEUE_TYPE QueueType)
+{
+    if (WorkItem->List.Flink != NULL)
+        KeBugCheckEx(WORKER_INVALID, 1, (ULONG_PTR)WorkItem, (ULONG_PTR)(LONG_PTR)QueueType, 0);
+    /* FIXME: the queue types of other work queue partitions are refused */
+    if ((ULONG)QueueType >= MaximumWorkQueue)
+        KeBugCheckEx(WORKER_INVALID, 6, (ULONG_PTR)WorkItem, (ULONG_PTR)(LONG_PTR)QueueType, 0);
+    if ((ULONG_PTR)WorkItem->WorkerRoutine < (ULONG_PTR)MmSystemRangeStart)
+        KeBugCheckEx(WORKER_INVALID, 7, (ULONG_PTR)WorkItem, (ULONG_PTR)WorkItem->WorkerRoutine, 0);
+
+    ExQueueWorkItem(WorkItem, QueueType);
+    return TRUE;
 }
 
 /*

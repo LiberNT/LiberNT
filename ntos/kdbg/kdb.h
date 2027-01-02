@@ -9,63 +9,69 @@
 #include "../kd/kd.h"
 #include <symz.h>
 
-typedef CONTEXT KDB_KTRAP_FRAME, *PKDB_KTRAP_FRAME;
-
-typedef enum _KDB_BREAKPOINT_TYPE
+/* How a breakpoint stops the machine: a patched instruction, a debug register, or a patch that goes at its first hit */
+typedef enum
 {
-   KdbBreakPointNone = 0,
-   KdbBreakPointSoftware,
-   KdbBreakPointHardware,
-   KdbBreakPointTemporary
+    KdbBreakPointNone,
+    KdbBreakPointSoftware,
+    KdbBreakPointHardware,
+    KdbBreakPointTemporary,
 } KDB_BREAKPOINT_TYPE;
 
-typedef enum _KDB_ACCESS_TYPE
+/* What a debug register watches for */
+typedef enum
 {
-   KdbAccessRead,
-   KdbAccessWrite,
-   KdbAccessReadWrite,
-   KdbAccessExec
+    KdbAccessRead,
+    KdbAccessWrite,
+    KdbAccessReadWrite,
+    KdbAccessExec,
 } KDB_ACCESS_TYPE;
+
+/* Whether an exception opens the prompt, by where it happened */
+typedef enum
+{
+    KdbDoNotEnter,
+    KdbEnterAlways,
+    KdbEnterFromKmode,
+    KdbEnterFromUmode,
+} KDB_ENTER_CONDITION;
+
+/* What the kernel does with the exception when the prompt closes */
+typedef enum
+{
+    kdContinue,
+    kdDoNotHandleException,
+    kdHandleException,
+} KD_CONTINUE_TYPE;
 
 typedef struct _KDB_BREAKPOINT
 {
-   KDB_BREAKPOINT_TYPE    Type;
-   BOOLEAN                Enabled;
-   ULONG_PTR              Address;
-   BOOLEAN                Global;
-   PEPROCESS              Process;
-   PCHAR                  ConditionExpression;
-   PVOID                  Condition;
-   BOOLEAN                Internal;     /* Set by a step or a run to an address; gone at the next stop */
-   ULONG                  HitCount;     /* Times it was reached with its condition holding */
-   ULONG                  IgnoreCount;  /* Hits still to let pass without stopping */
-   PCHAR                  Commands;     /* What to run when it stops the machine */
-   union {
-
-      KD_BREAKPOINT_TYPE  SavedInstruction;
-
-      struct {
-         UCHAR            DebugReg : 2;
-         UCHAR            Size : 4;
-         KDB_ACCESS_TYPE  AccessType;
-      } Hw;
-   } Data;
+    ULONG_PTR Address;
+    ULONG64 Physical;
+    PEPROCESS Process;
+    KDB_BREAKPOINT_TYPE Type;
+    BOOLEAN Global;
+    BOOLEAN Pinned;
+    BOOLEAN Enabled;
+    BOOLEAN DisablePending;
+    BOOLEAN DeletePending;
+    BOOLEAN Internal;            /* Set by a step or a run to an address; gone at the next stop */
+    ULONG HitCount;              /* Times it was reached with its condition holding */
+    ULONG IgnoreCount;           /* Hits still to let pass without stopping */
+    PCHAR ConditionExpression;   /* As it was typed */
+    PVOID Condition;             /* As it is evaluated */
+    PCHAR Commands;              /* What to run when it stops the machine */
+    union
+    {
+        KD_BREAKPOINT_TYPE SavedInstruction;
+        struct
+        {
+            KDB_ACCESS_TYPE AccessType;
+            UCHAR DebugReg;
+            UCHAR Size;
+        } Hw;
+    } Data;
 } KDB_BREAKPOINT, *PKDB_BREAKPOINT;
-
-typedef enum _KDB_ENTER_CONDITION
-{
-   KdbDoNotEnter,
-   KdbEnterAlways,
-   KdbEnterFromKmode,
-   KdbEnterFromUmode
-} KDB_ENTER_CONDITION;
-
-typedef enum _KD_CONTINUE_TYPE
-{
-    kdContinue = 0,
-    kdDoNotHandleException,
-    kdHandleException
-} KD_CONTINUE_TYPE;
 
 extern PEPROCESS KdbCurrentProcess;
 
@@ -87,7 +93,7 @@ extern ULONG KdbNumSingleSteps;
 
 extern BOOLEAN KdbSingleStepOver;
 
-extern PKDB_KTRAP_FRAME KdbCurrentTrapFrame;
+extern PCONTEXT KdbCurrentTrapFrame;
 
 #if defined(_M_RISCV64)
 
@@ -137,7 +143,7 @@ KdbpSymzEnumerate(
 NTSTATUS
 NTAPI
 KdbInitialize(
-    _In_ PKD_DISPATCH_TABLE DispatchTable,
+    _In_ PKDP_PROVIDER Provider,
     _In_ ULONG BootPhase);
 
 BOOLEAN
@@ -227,6 +233,10 @@ KdbpDisableBreakPoint(
     _In_opt_ LONG BreakPointNr,
     _Inout_opt_ PKDB_BREAKPOINT BreakPoint);
 
+PCSTR
+KdbpPendingBreakPointAction(
+    _In_ LONG BreakPointNr);
+
 BOOLEAN
 KdbpEnableBreakPoint(
     _In_opt_ LONG BreakPointNr,
@@ -282,7 +292,7 @@ KdbpInsertBreakPoint(
 BOOLEAN
 KdbpKdbTrapFrameFromKernelStack(
     PVOID KernelStack,
-    PKDB_KTRAP_FRAME KdbTrapFrame);
+    PCONTEXT KdbTrapFrame);
 
 NTSTATUS
 KdbpSafeReadMemory(
@@ -304,7 +314,7 @@ KdbpSetEnterCondition(
 
 NTSTATUS
 KdbpGetRegisterValue(
-    _In_ PKDB_KTRAP_FRAME TrapFrame,
+    _In_ PCONTEXT TrapFrame,
     _In_ PCSTR RegisterName,
     _Out_ PULONGLONG Value,
     _Out_opt_ PULONG RegisterSize);
@@ -312,7 +322,7 @@ KdbpGetRegisterValue(
 BOOLEAN
 KdbpRpnEvaluateExpression(
     _In_ PCHAR Expression,
-    _In_ PKDB_KTRAP_FRAME TrapFrame,
+    _In_ PCONTEXT TrapFrame,
     _Out_ PULONGLONG Result,
     _Out_opt_ PLONG ErrOffset,
     _Out_opt_ PCHAR ErrMsg);
@@ -320,7 +330,7 @@ KdbpRpnEvaluateExpression(
 BOOLEAN
 KdbpRpnEvaluateParsedExpression(
     _In_ PVOID Expression,
-    _In_ PKDB_KTRAP_FRAME TrapFrame,
+    _In_ PCONTEXT TrapFrame,
     _Out_ PULONGLONG Result,
     _Out_opt_ PLONG ErrOffset,
     _Out_opt_ PCHAR ErrMsg);
@@ -333,7 +343,7 @@ KdbpRpnParseExpression(
 
 NTSTATUS
 KdbpSetRegisterValue(
-    _Inout_ PKDB_KTRAP_FRAME TrapFrame,
+    _Inout_ PCONTEXT TrapFrame,
     _In_ PCSTR RegisterName,
     _In_ ULONGLONG Value);
 

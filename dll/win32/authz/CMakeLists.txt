@@ -1,5 +1,5 @@
 
-spec2def(authz.dll authz.spec)
+spec2def(authz.dll authz.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     authz.c
@@ -16,4 +16,4 @@ add_library(authz MODULE
 set_module_type(authz win32dll UNICODE)
 add_importlibs(authz advapi32 msvcrt kernel32 ntdll)
 add_pch(authz precomp.h SOURCE)
-add_cd_file(TARGET authz DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET authz DESTINATION libernt/system32 FOR all)

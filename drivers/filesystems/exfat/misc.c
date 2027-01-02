@@ -220,26 +220,30 @@ ExFatLockUserBuffer(
     ULONG Length,
     LOCK_OPERATION Operation)
 {
-    if (Irp->MdlAddress || Length == 0)
-        return STATUS_SUCCESS;
+    NTSTATUS Status = STATUS_SUCCESS;
+    PMDL Pages;
 
-    IoAllocateMdl(Irp->UserBuffer, Length, FALSE, FALSE, Irp);
-    if (!Irp->MdlAddress)
+    if (Length == 0 || Irp->MdlAddress != NULL)
+        return Status;
+
+    Pages = IoAllocateMdl(Irp->UserBuffer, Length, FALSE, FALSE, NULL);
+    if (Pages == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 
     _SEH2_TRY
     {
-        MmProbeAndLockPages(Irp->MdlAddress, Irp->RequestorMode, Operation);
+        MmProbeAndLockPages(Pages, Irp->RequestorMode, Operation);
+        Irp->MdlAddress = Pages;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        IoFreeMdl(Irp->MdlAddress);
-        Irp->MdlAddress = NULL;
-        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
 
-    return STATUS_SUCCESS;
+    if (!NT_SUCCESS(Status))
+        IoFreeMdl(Pages);
+    return Status;
 }
 
 static
@@ -674,38 +678,29 @@ ExFatDeviceIoControl(
     PVOID OutputBuffer,
     PULONG OutputLength)
 {
-    IO_STATUS_BLOCK IoStatus;
-    PIO_STACK_LOCATION Stack;
-    KEVENT Event;
-    PIRP Irp;
+    const ULONG Room = (OutputLength != NULL) ? *OutputLength : 0;
+    IO_STATUS_BLOCK Answer = { 0 };
+    KEVENT Finished;
     NTSTATUS Status;
+    PIRP Irp;
 
-    KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    Irp = IoBuildDeviceIoControlRequest(ControlCode,
-                                        DeviceObject,
-                                        InputBuffer,
-                                        InputLength,
-                                        OutputBuffer,
-                                        OutputLength ? *OutputLength : 0,
-                                        FALSE,
-                                        &Event,
-                                        &IoStatus);
-    if (!Irp)
+    KeInitializeEvent(&Finished, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(ControlCode, DeviceObject, InputBuffer, InputLength, OutputBuffer, Room, FALSE,
+                                        &Finished, &Answer);
+    if (Irp == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    Stack = IoGetNextIrpStackLocation(Irp);
-    Stack->Flags |= SL_OVERRIDE_VERIFY_VOLUME;
+    IoGetNextIrpStackLocation(Irp)->Flags |= SL_OVERRIDE_VERIFY_VOLUME;
 
     Status = IoCallDriver(DeviceObject, Irp);
     if (Status == STATUS_PENDING)
     {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-        Status = IoStatus.Status;
+        KeWaitForSingleObject(&Finished, Executive, KernelMode, FALSE, NULL);
+        Status = Answer.Status;
     }
 
-    if (OutputLength)
-        *OutputLength = (ULONG)IoStatus.Information;
-
+    if (OutputLength != NULL)
+        *OutputLength = (ULONG)Answer.Information;
     return Status;
 }
 
@@ -1148,6 +1143,25 @@ ExFatUpdateFcbFromInfo(
 {
     Fcb->IsDirectory = !!(Information->fattrib & AM_DIR);
     Fcb->FileAttributes = ExFatFatAttributesToNt(Information->fattrib);
+    /* TEMPORARY never reaches the disk — Windows keeps it in memory only — so
+       the directory index carries it across a close, and a reopen picks it
+       back up. Requires Vcb->Resource, which every caller already holds. */
+    if (Fcb->PathName.Buffer != NULL)
+    {
+        UNICODE_STRING ParentPath;
+        UNICODE_STRING LeafName;
+        PEXFAT_DIR_INDEX DirIndex;
+        PEXFAT_DIR_CHILD Child;
+        ExFatSplitPath(&Fcb->PathName, &ParentPath, &LeafName);
+        DirIndex = LeafName.Length ? ExFatLookupDirIndex(Fcb->Vcb, &ParentPath) : NULL;
+        Child = DirIndex ? ExFatDirIndexLookup(DirIndex, &LeafName) : NULL;
+        if (Child != NULL)
+        {
+            Fcb->FileAttributes |= (Child->FileAttributes & FILE_ATTRIBUTE_TEMPORARY);
+            if ((Fcb->FileAttributes & ~FILE_ATTRIBUTE_NORMAL) != 0)
+                Fcb->FileAttributes &= ~FILE_ATTRIBUTE_NORMAL;
+        }
+    }
     Fcb->Header.FileSize.QuadPart = Fcb->IsDirectory ? 0 : Information->fsize;
     Fcb->Header.ValidDataLength = Fcb->Header.FileSize;
     Fcb->Header.AllocationSize.QuadPart = Fcb->IsDirectory ? 0 :
@@ -1892,7 +1906,7 @@ ExFatFastIoCheckIfPossible(
     UNREFERENCED_PARAMETER(IoStatus);
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    if (!Fcb || !Ccb || Ccb->CleanedUp ||
+    if (!Fcb || !Ccb || Ccb->CleanedUp || !Fcb->Vcb->Mounted ||
         Fcb->IsDirectory || Fcb->IsVolume || Fcb->DeletePending ||
         FileOffset->QuadPart < 0 || Length > MAXLONGLONG - FileOffset->QuadPart)
     {
@@ -1979,15 +1993,21 @@ ExFatReleaseFromReadAhead(
     ExReleaseResourceLite(&Fcb->MainResource);
 }
 
-VOID
+NTSTATUS
 NTAPI
-ExFatAcquireFileForNtCreateSection(
-    PFILE_OBJECT FileObject)
+ExFatPreAcquireForSectionSynchronization(
+    PFS_FILTER_CALLBACK_DATA Data,
+    PVOID *CompletionContext)
 {
-    PEXFAT_FCB Fcb = FileObject->FsContext;
+    PEXFAT_FCB Fcb = Data->FileObject->FsContext;
 
+    UNREFERENCED_PARAMETER(CompletionContext);
+    ASSERT(Data->Operation == FS_FILTER_ACQUIRE_FOR_SECTION_SYNCHRONIZATION);
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+    if (Data->Parameters.AcquireForSectionSynchronization.SyncType != SyncTypeCreateSection)
+        return STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY;
+    return Fcb->ShareAccess.Writers ? STATUS_FILE_LOCKED_WITH_WRITERS : STATUS_FILE_LOCKED_WITH_ONLY_READERS;
 }
 
 VOID
@@ -2450,6 +2470,17 @@ ExFatGetSectorCacheBlock(
     {
         NTSTATUS Status;
 
+        if (Vcb->StreamCacheMode == EXFAT_STREAM_CACHE_WRITE &&
+            ExFatSectorRangesOverlap(Vcb->StreamCacheSector,
+                                     Vcb->StreamCacheCount,
+                                     Base,
+                                     Vcb->SectorCacheBlockSectors))
+        {
+            Status = ExFatFlushStreamCache(Vcb);
+            if (!NT_SUCCESS(Status))
+                return Status;
+        }
+
         Status = ExFatFlushSectorCacheSlot(Vcb, Slot);
         if (!NT_SUCCESS(Status))
             return Status;
@@ -2607,7 +2638,8 @@ disk_read(
         WindowOffset = ExFatWindowOffset(Vcb, Buffer, Count << Vcb->SectorShift);
         if (WindowOffset != EXFAT_WINDOW_NONE)
         {
-            ULONG WindowRemaining = Vcb->ActiveReadLength - WindowOffset;
+            /* The rest of a partly used last sector is read through the window of FatFs */
+            ULONG WindowRemaining = (Vcb->ActiveReadLength - WindowOffset) & ~(Vcb->BytesPerSector - 1);
             ULONG RunBytes = ExFatContiguousRunBytes(Vcb,
                                                      Sector,
                                                      Count,

@@ -84,32 +84,18 @@ RtlpFreeMemory(
     BlFree(Mem);
 }
 
-NTSTATUS
-NTAPI
-RtlpSafeCopyMemory(
-    _Out_writes_bytes_all_(Length) VOID UNALIGNED *Destination,
-    _In_reads_bytes_(Length) CONST VOID UNALIGNED *Source,
-    _In_ SIZE_T Length)
+/* The loader reads its own memory only, so neither routine has a fault to guard against */
+NTSTATUS NTAPI RtlpSafeCopyMemory(_Out_writes_bytes_all_(Length) VOID UNALIGNED *Destination,
+                                  _In_reads_bytes_(Length) CONST VOID UNALIGNED *Source, _In_ SIZE_T Length)
 {
-    RtlCopyMemory(Destination, Source, Length);
-    return STATUS_SUCCESS;
+    return (RtlCopyMemory(Destination, Source, Length), STATUS_SUCCESS);
 }
 
-NTSTATUS
-NTAPI
-RtlpImageNtHeaderEx(
-    _In_ ULONG Flags,
-    _In_ PVOID Base,
-    _In_ ULONG64 Size,
-    _Out_ PIMAGE_NT_HEADERS *OutHeaders);
+NTSTATUS NTAPI RtlpImageNtHeaderEx(_In_ ULONG Flags, _In_ PVOID Base, _In_ ULONG64 Size,
+                                   _Out_ PIMAGE_NT_HEADERS *OutHeaders);
 
-NTSTATUS
-NTAPI
-RtlImageNtHeaderEx(
-    _In_ ULONG Flags,
-    _In_ PVOID Base,
-    _In_ ULONG64 Size,
-    _Out_ PIMAGE_NT_HEADERS *OutHeaders)
+NTSTATUS NTAPI RtlImageNtHeaderEx(_In_ ULONG Flags, _In_ PVOID Base, _In_ ULONG64 Size,
+                                  _Out_ PIMAGE_NT_HEADERS *OutHeaders)
 {
     return RtlpImageNtHeaderEx(Flags, Base, Size, OutHeaders);
 }
@@ -184,22 +170,16 @@ RtlAssert(
     FwHalt();
 }
 
-DECLSPEC_NORETURN
-VOID
-NTAPI
-KeBugCheckEx(
-    _In_ ULONG BugCheckCode,
-    _In_ ULONG_PTR BugCheckParameter1,
-    _In_ ULONG_PTR BugCheckParameter2,
-    _In_ ULONG_PTR BugCheckParameter3,
-    _In_ ULONG_PTR BugCheckParameter4)
+/* The runtime library stops the machine through the kernel's routine; here the screen is all there is to report on */
+DECLSPEC_NORETURN VOID NTAPI KeBugCheckEx(_In_ ULONG BugCheckCode, _In_ ULONG_PTR BugCheckParameter1,
+                                          _In_ ULONG_PTR BugCheckParameter2, _In_ ULONG_PTR BugCheckParameter3,
+                                          _In_ ULONG_PTR BugCheckParameter4)
 {
-    FwPrint(L"*** STOP: 0x%08lX (0x%p,0x%p,0x%p,0x%p)\r\n",
-            BugCheckCode,
-            (PVOID)BugCheckParameter1,
-            (PVOID)BugCheckParameter2,
-            (PVOID)BugCheckParameter3,
-            (PVOID)BugCheckParameter4);
+    PVOID Details[] = { (PVOID)BugCheckParameter1, (PVOID)BugCheckParameter2, (PVOID)BugCheckParameter3,
+                        (PVOID)BugCheckParameter4 };
+
+    FwPrint(L"*** STOP: 0x%08lX (0x%p,0x%p,0x%p,0x%p)\r\n", BugCheckCode, Details[0], Details[1], Details[2],
+            Details[3]);
     FwHalt();
 }
 

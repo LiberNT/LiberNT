@@ -13,7 +13,8 @@ STRINGTABLE
     STRING_USAGE, "Kullanım:\n\
   REG [islem] [secenekler]\n\n\
 Desteklenen işlemler:\n\
-  ADD | COPY | DELETE | EXPORT | IMPORT | QUERY\n\n\
+  ADD | COPY | DELETE | EXPORT | IMPORT | LOAD |\n\
+  QUERY | UNLOAD\n\n\
 Belirli bir işlemle ilgili yardım için şunu yazın:\n\
   REG [islem] /?\n\n"
 

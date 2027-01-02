@@ -14,6 +14,19 @@
 #define PSP_AFFINITY_UPDATE_ENABLE      0x1
 #define PSP_AFFINITY_UPDATE_PERMANENT   0x2
 
+/* What ProcessMemoryExhaustion carries: PROCESS_MEMORY_EXHAUSTION_INFO of the Windows SDK */
+#define PSP_MEMORY_EXHAUSTION_VERSION   1
+
+typedef struct _PSP_MEMORY_EXHAUSTION
+{
+    USHORT Version;
+    USHORT Reserved;
+    ULONG Type;
+    ULONG_PTR Value;
+} PSP_MEMORY_EXHAUSTION, *PPSP_MEMORY_EXHAUSTION;
+
+C_ASSERT(sizeof(PSP_MEMORY_EXHAUSTION) == 2 * sizeof(ULONG) + sizeof(ULONG_PTR));
+
 /*
  * The lengths each class may be set with, checked before the process is
  * looked up. A class that is only ever read is refused once the buffer has
@@ -75,6 +88,8 @@ static const PSP_INFORMATION_CLASS PspSetProcessClasses[MaxProcessInfoClass] =
     [ProcessEnergyValues] = PSP_INFO_WRONG_DIRECTION,
     [ProcessPowerThrottlingState] = PSP_INFO_EXACT(sizeof(PROCESS_POWER_THROTTLING_STATE)),
     [ProcessWakeInformation] = PSP_INFO_WRONG_DIRECTION,
+    [ProcessMemoryExhaustion] = PSP_INFO_EXACT(sizeof(PSP_MEMORY_EXHAUSTION)),
+    [ProcessInPrivate] = PSP_INFO_EXACT(0),
     [ProcessManageWritesToExecutableMemory] = PSP_INFO_EXACT(sizeof(MANAGE_WRITES_TO_EXECUTABLE_MEMORY)),
 };
 
@@ -264,12 +279,7 @@ PspSetThreadStackAllocation(
     /* The stack is only reserved: whoever builds the thread on it commits what it needs */
     StackBase = NULL;
     ReserveSize = Extended.AllocInfo.ReserveSize;
-    Status = ZwAllocateVirtualMemory(Handle,
-                                     &StackBase,
-                                     Extended.AllocInfo.ZeroBits,
-                                     &ReserveSize,
-                                     MEM_RESERVE,
-                                     PAGE_READWRITE);
+    Status = PspReserveUserStack(Process, Handle, Extended.AllocInfo.ZeroBits, &StackBase, &ReserveSize);
     ZwClose(Handle);
 
     if (!NT_SUCCESS(Status)) return Status;
@@ -364,6 +374,7 @@ NtSetInformationProcess(
     PROCESS_FOREGROUND_BACKGROUND Foreground;
     MANAGE_WRITES_TO_EXECUTABLE_MEMORY Writes;
     PROCESS_ACCESS_TOKEN AccessToken;
+    PSP_MEMORY_EXHAUSTION Exhaustion;
     PS_PROTECTION Protection;
     ULONG_PTR Pointer;
     KPRIORITY Priority;
@@ -386,9 +397,17 @@ NtSetInformationProcess(
         return STATUS_INVALID_INFO_CLASS;
     }
 
+    /* This class only turns a flag on, whatever the buffer and its length are */
+    if (ProcessInformationClass == ProcessInPrivate)
+    {
+        ProcessInformation = NULL;
+        ProcessInformationLength = 0;
+    }
+
     Status = PspCheckInformationClass(&PspSetProcessClasses[ProcessInformationClass],
                                       ProcessInformation,
                                       ProcessInformationLength,
+                                      NULL,
                                       PreviousMode);
     if (!NT_SUCCESS(Status)) return Status;
 
@@ -428,25 +447,27 @@ NtSetInformationProcess(
     if (ProcessInformationClass == ProcessAccessToken)
         Access = PROCESS_SET_INFORMATION | PROCESS_SET_QUOTA;
     else if (ProcessInformationClass == ProcessQuotaLimits ||
-             ProcessInformationClass == ProcessWorkingSetWatch ||
-             ProcessInformationClass == ProcessWorkingSetWatchEx ||
              ProcessInformationClass == ProcessWorkingSetControl)
     {
         Access = PROCESS_SET_QUOTA;
     }
-    else if (ProcessInformationClass == ProcessHighGraphicsPriorityInformation ||
+    else if (ProcessInformationClass == ProcessExceptionPort)
+    {
+        Access = PROCESS_SUSPEND_RESUME;
+    }
+    else if (ProcessInformationClass == ProcessSessionInformation)
+    {
+        Access = PROCESS_SET_INFORMATION | PROCESS_SET_SESSIONID;
+    }
+    else if (ProcessInformationClass == ProcessForegroundInformation ||
+             ProcessInformationClass == ProcessHighGraphicsPriorityInformation ||
              ProcessInformationClass == ProcessPowerThrottlingState ||
              ProcessInformationClass == ProcessDefaultCpuSetsInformation)
     {
         Access = PROCESS_SET_LIMITED_INFORMATION;
     }
 
-    Status = ObReferenceObjectByHandle(ProcessHandle,
-                                       Access,
-                                       PsProcessType,
-                                       PreviousMode,
-                                       (PVOID*)&Process,
-                                       NULL);
+    Status = PspReferenceProcessHandle(ProcessHandle, Access, PreviousMode, &Process);
     if (!NT_SUCCESS(Status)) return Status;
 
     switch (ProcessInformationClass)
@@ -586,7 +607,7 @@ NtSetInformationProcess(
                 break;
             }
 
-            KeSetAffinityProcess(&Process->Pcb, (KAFFINITY)Pointer);
+            PspSetProcessAffinity(Process, (KAFFINITY)Pointer);
             ExReleaseRundownProtection(&Process->RundownProtect);
             Status = STATUS_SUCCESS;
             break;
@@ -639,7 +660,10 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->VmTopDown = (Value != 0) ? 1 : 0;
+            if (Value != 0)
+                PspSetProcessFlag(Process, PSF_VM_TOP_DOWN_BIT);
+            else
+                PspClearProcessFlag(Process, PSF_VM_TOP_DOWN_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -797,7 +821,10 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->BreakOnTermination = (Value != 0) ? 1 : 0;
+            if (Value != 0)
+                PspSetProcessFlag(Process, PSF_BREAK_ON_TERMINATION_BIT);
+            else
+                PspClearProcessFlag(Process, PSF_BREAK_ON_TERMINATION_BIT);
             MmSetProcessCriticalMemory(Process, (BOOLEAN)(Value != 0));
             Status = STATUS_SUCCESS;
             break;
@@ -816,7 +843,10 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->NoDebugInherit = (Value == 0) ? 1 : 0;
+            if (Value == 0)
+                PspSetProcessFlag(Process, PSF_NO_DEBUG_INHERIT_BIT);
+            else
+                PspClearProcessFlag(Process, PSF_NO_DEBUG_INHERIT_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -937,7 +967,7 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->DefaultIoPriority = Value;
+            PspSetProcessPriorityField(&Process->Flags, PSF_DEFAULT_IO_PRIORITY_BIT, Value);
             Status = STATUS_SUCCESS;
             break;
 
@@ -949,14 +979,14 @@ NtSetInformationProcess(
                                               sizeof(Value));
             if (!NT_SUCCESS(Status)) break;
 
-            if (Value > MEMORY_PRIORITY_FOREGROUND + 3)
+            if (Value == 0 || Value > MEMORY_PRIORITY_FOREGROUND + 3)
             {
                 Status = STATUS_INVALID_PARAMETER;
                 break;
             }
 
-            Status = MmSetMemoryPriorityProcess(Process, (UCHAR)Value);
-            if (NT_SUCCESS(Status)) Process->DefaultPagePriority = Value;
+            MmSetMemoryPriorityProcess(Process, (UCHAR)Value);
+            PspSetProcessPriorityField(&Process->Flags2, PSF2_DEFAULT_PAGE_PRIORITY_BIT, Value);
             break;
 
         case ProcessMitigationPolicy:
@@ -976,16 +1006,26 @@ NtSetInformationProcess(
             Status = PspCaptureSetInformation(ProcessInformation,
                                               ProcessInformationLength,
                                               PreviousMode,
-                                              Pair,
-                                              sizeof(Pair));
+                                              &Exhaustion,
+                                              sizeof(Exhaustion));
             if (!NT_SUCCESS(Status)) break;
+
+            if (Exhaustion.Version != PSP_MEMORY_EXHAUSTION_VERSION ||
+                Exhaustion.Type != 0)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
 
             /*
              * A process may ask to be stopped outright when a commit it
              * needs cannot be had, rather than being handed a failure it
              * would not know how to recover from.
              */
-            Process->FailFastOnCommitFail = (Pair[1] != 0) ? 1 : 0;
+            if (Exhaustion.Value != 0)
+                PspSetProcessFlag(Process, PSF_FAIL_FAST_ON_COMMIT_FAIL_BIT);
+            else
+                PspClearProcessFlag(Process, PSF_FAIL_FAST_ON_COMMIT_FAIL_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -1060,7 +1100,10 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->HighGraphicsPriority = Boolean ? 1 : 0;
+            if (Boolean)
+                PspSetProcessFlag3(Process, PSF3_HIGH_GRAPHICS_PRIORITY_BIT);
+            else
+                PspClearProcessFlag3(Process, PSF3_HIGH_GRAPHICS_PRIORITY_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -1101,7 +1144,10 @@ NtSetInformationProcess(
                                               sizeof(Boolean));
             if (!NT_SUCCESS(Status)) break;
 
-            Process->DisableSystemAllowedCpuSet = Boolean ? 1 : 0;
+            if (Boolean)
+                PspSetProcessFlag2(Process, PSF2_DISABLE_SYSTEM_ALLOWED_CPU_SET_BIT);
+            else
+                PspClearProcessFlag2(Process, PSF2_DISABLE_SYSTEM_ALLOWED_CPU_SET_BIT);
             Status = STATUS_SUCCESS;
             break;
 
@@ -1151,18 +1197,12 @@ NtSetInformationProcess(
                 break;
             }
 
-            Process->SubsystemProcess = TRUE;
+            PspSetProcessFlag3(Process, PSF3_SUBSYSTEM_PROCESS_BIT);
             Status = STATUS_SUCCESS;
             break;
 
         case ProcessInPrivate:
-            if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
-            {
-                Status = STATUS_PRIVILEGE_NOT_HELD;
-                break;
-            }
-
-            Process->InPrivate = TRUE;
+            PspSetProcessFlag2(Process, PSF2_IN_PRIVATE_BIT);
             Status = STATUS_SUCCESS;
             break;
 

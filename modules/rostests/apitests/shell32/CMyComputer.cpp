@@ -74,6 +74,29 @@ VOID TestInitialize(_In_ IShellFolder2 *psf2)
     }
 }
 
+static VOID TestNoObjectFolders(_In_ IShellFolder2 *psf2)
+{
+    CComPtr<IEnumIDList> items;
+    CComHeapPtr<ITEMID_CHILD> child;
+    UINT count = 0;
+
+    HRESULT hr = psf2->EnumObjects(NULL, SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, &items);
+    ok(hr == S_OK, "hr = %lx\n", hr);
+    while (hr == S_OK && items->Next(1, &child, NULL) == S_OK)
+    {
+        WCHAR name[MAX_PATH] = L"";
+        STRRET value;
+
+        if (SUCCEEDED(psf2->GetDisplayNameOf(child, SHGDN_FORPARSING | SHGDN_INFOLDER, &value)))
+            StrRetToBufW(&value, child, name, _countof(name));
+        ok(!StrStrIW(name, L"{845B0FB2-66E0-416B-8F91-314E23F7C12D}") && !StrStrIW(name, L"{1C6D6E08-2332-4A7B-A94D-6432DB2B5AE6}"),
+           "This PC lists %ls\n", name);
+        count++;
+        child.Free();
+    }
+    ok(count != 0, "This PC lists nothing\n");
+}
+
 START_TEST(CMyComputer)
 {
     HRESULT hr;
@@ -107,6 +130,7 @@ START_TEST(CMyComputer)
 
     TestShellFolder(psf2);
     TestInitialize(psf2);
+    TestNoObjectFolders(psf2);
 }
 
 static BOOL CountDriveLinks(PCWSTR directory, IShellFolder *desktop, PCIDLIST_ABSOLUTE drive,

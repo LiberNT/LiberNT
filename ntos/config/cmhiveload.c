@@ -33,7 +33,40 @@ typedef struct _CM_COPY_STACK
 
 #define CMP_COPY_STACK_GROW 64
 
+typedef struct _CMP_APP_HIVE_CLOSE
+{
+    WORK_QUEUE_ITEM WorkItem;
+    PCMHIVE Hive;
+} CMP_APP_HIVE_CLOSE, *PCMP_APP_HIVE_CLOSE;
+
+static PKTHREAD CmpLoadHiveLockOwner;
+static PCMHIVE CmpLoadingAppHive;
+
 /* PRIVATE FUNCTIONS **********************************************************/
+
+VOID
+NTAPI
+CmpAcquireLoadHiveLock(VOID)
+{
+    ASSERT(!CmpTestRegistryLock());
+    ASSERT(CmpLoadHiveLockOwner != KeGetCurrentThread());
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&CmpLoadHiveLock);
+    ASSERT(CmpLoadHiveLockOwner == NULL);
+    CmpLoadHiveLockOwner = KeGetCurrentThread();
+}
+
+VOID
+NTAPI
+CmpReleaseLoadHiveLock(VOID)
+{
+    ASSERT(CmpLoadHiveLockOwner == KeGetCurrentThread());
+    CmpLoadHiveLockOwner = NULL;
+    ASSERT(CmpLoadingAppHive == NULL);
+    ExReleasePushLockExclusive(&CmpLoadHiveLock);
+    KeLeaveCriticalRegion();
+}
 
 static
 BOOLEAN
@@ -96,6 +129,72 @@ CmpCopyStackFree(
     Stack->Size = 0;
 }
 
+/* Frees the values of a list and the list itself, all already dirty */
+static
+VOID
+CmpFreeValueList(
+    _In_ PHHIVE Hive,
+    _Inout_ PCHILD_LIST ValueList)
+{
+    PCELL_DATA List;
+    ULONG i;
+
+    if (ValueList->List == HCELL_NIL) return;
+
+    List = HvGetCell(Hive, ValueList->List);
+    if (List != NULL)
+    {
+        for (i = 0; i < ValueList->Count; i++)
+        {
+            if (!CmpFreeValue(Hive, List->u.KeyList[i]))
+                HvFreeCell(Hive, List->u.KeyList[i]);
+        }
+
+        HvReleaseCell(Hive, ValueList->List);
+    }
+
+    HvFreeCell(Hive, ValueList->List);
+    ValueList->Count = 0;
+    ValueList->List = HCELL_NIL;
+}
+
+VOID
+NTAPI
+CmpFreeUnlinkedKey(
+    _In_ PHHIVE Hive,
+    _In_ HCELL_INDEX Cell)
+{
+    PCM_KEY_NODE Node;
+
+    Node = (PCM_KEY_NODE)HvGetCell(Hive, Cell);
+    if (Node == NULL) return;
+
+    CmpFreeValueList(Hive, &Node->ValueList);
+    if (Node->Class != HCELL_NIL) HvFreeCell(Hive, Node->Class);
+    HvReleaseCell(Hive, Cell);
+
+    CmpFreeSecurityDescriptor(Hive, Cell);
+    HvFreeCell(Hive, Cell);
+}
+
+BOOLEAN
+NTAPI
+CmpCloneKeyClass(
+    _In_ PHHIVE SourceHive,
+    _In_ PCM_KEY_NODE Source,
+    _In_ PHHIVE DestinationHive,
+    _Inout_ PCM_KEY_NODE Target,
+    _In_ HSTORAGE_TYPE StorageType)
+{
+    if (Source->Class == HCELL_NIL || Source->ClassLength == 0) return TRUE;
+
+    Target->Class = CmpCopyCell(SourceHive, Source->Class, DestinationHive, StorageType);
+    if (Target->Class == HCELL_NIL) return FALSE;
+
+    Target->ClassLength = Source->ClassLength;
+    return TRUE;
+}
+
 /*
  * Copies one key, and only that key: the copy starts out with no children,
  * its own copy of its values and class, and its own security cell.
@@ -111,12 +210,8 @@ CmpCopyOneKey(
 {
     PCM_KEY_NODE Source;
     PCM_KEY_NODE Target;
-    PCELL_DATA SourceClass;
-    PCELL_DATA TargetClass;
     HCELL_INDEX NewCell;
-    HCELL_INDEX ClassCell;
-    HCELL_INDEX SecurityCell;
-    NTSTATUS Status;
+    BOOLEAN Copied;
 
     NewCell = CmpCopyCell(SourceHive, SourceCell, DestinationHive, StorageType);
     if (NewCell == HCELL_NIL) return HCELL_NIL;
@@ -144,143 +239,72 @@ CmpCopyOneKey(
     Target->ValueList.List = HCELL_NIL;
     Target->Security = HCELL_NIL;
     Target->Class = HCELL_NIL;
+    Target->ClassLength = 0;
     Target->Parent = HCELL_NIL;
     Target->Flags &= ~(KEY_HIVE_ENTRY | KEY_HIVE_EXIT);
 
-    if (Source->ValueList.Count != 0)
-    {
-        Status = CmpCopyKeyValueList(SourceHive,
-                                     &Source->ValueList,
-                                     DestinationHive,
-                                     &Target->ValueList,
-                                     StorageType);
-        if (!NT_SUCCESS(Status))
-        {
-            HvReleaseCell(DestinationHive, NewCell);
-            HvReleaseCell(SourceHive, SourceCell);
-            HvFreeCell(DestinationHive, NewCell);
-            return HCELL_NIL;
-        }
-    }
-
-    if (Source->Class != HCELL_NIL && Source->ClassLength != 0)
-    {
-        ClassCell = HvAllocateCell(DestinationHive,
-                                   Source->ClassLength,
-                                   StorageType,
-                                   NewCell);
-        if (ClassCell != HCELL_NIL)
-        {
-            SourceClass = (PCELL_DATA)HvGetCell(SourceHive, Source->Class);
-            TargetClass = (PCELL_DATA)HvGetCell(DestinationHive, ClassCell);
-
-            if (SourceClass != NULL && TargetClass != NULL)
-            {
-                RtlCopyMemory(TargetClass->u.KeyString,
-                              SourceClass->u.KeyString,
-                              Source->ClassLength);
-                Target->Class = ClassCell;
-                Target->ClassLength = Source->ClassLength;
-            }
-
-            if (TargetClass != NULL) HvReleaseCell(DestinationHive, ClassCell);
-            if (SourceClass != NULL) HvReleaseCell(SourceHive, Source->Class);
-        }
-    }
+    Copied = NT_SUCCESS(CmpCopyKeyValueList(SourceHive,
+                                            &Source->ValueList,
+                                            DestinationHive,
+                                            &Target->ValueList,
+                                            StorageType)) &&
+             CmpCloneKeyClass(SourceHive, Source, DestinationHive, Target, StorageType) &&
+             NT_SUCCESS(CmpCopyKeySecurity(SourceHive,
+                                           SourceCell,
+                                           DestinationHive,
+                                           StorageType,
+                                           SecurityAnchor,
+                                           &Target->Security));
 
     HvReleaseCell(DestinationHive, NewCell);
     HvReleaseCell(SourceHive, SourceCell);
 
-    Status = CmpCopyKeySecurity(SourceHive,
-                                SourceCell,
-                                DestinationHive,
-                                StorageType,
-                                SecurityAnchor,
-                                &SecurityCell);
-    if (NT_SUCCESS(Status) && SecurityCell != HCELL_NIL)
+    if (!Copied)
     {
-        Target = (PCM_KEY_NODE)HvGetCell(DestinationHive, NewCell);
-
-        if (Target != NULL)
-        {
-            Target->Security = SecurityCell;
-            HvReleaseCell(DestinationHive, NewCell);
-        }
+        CmpFreeUnlinkedKey(DestinationHive, NewCell);
+        return HCELL_NIL;
     }
 
     HvMarkCellDirty(DestinationHive, NewCell, FALSE);
     return NewCell;
 }
 
-/* Walks a key and everything under it, deepest first, and frees it all */
+/* Frees everything under a key, deepest first. It runs when memory is out too, so it takes none */
 static
 NTSTATUS
-CmpDeleteKeyTree(
+CmpDeleteSubKeys(
     _In_ PHHIVE Hive,
-    _In_ HCELL_INDEX Cell,
-    _In_ BOOLEAN KeepRoot)
+    _In_ HCELL_INDEX Cell)
 {
-    CM_COPY_STACK Stack = {0, 0, NULL};
-    PCM_KEY_NODE Node;
-    CM_COPY_ITEM Item;
+    HCELL_INDEX Current;
     HCELL_INDEX Child;
-    ULONG Children;
-    ULONG i;
+    PCM_KEY_NODE Node;
+    NTSTATUS Status;
 
-    if (!CmpCopyStackPush(&Stack, Cell, HCELL_NIL))
+    do
     {
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
+        Child = Cell;
 
-    for (i = 0; i < Stack.Count; i++)
-    {
-        Item = Stack.Items[i];
-
-        Node = (PCM_KEY_NODE)HvGetCell(Hive, Item.Source);
-        if (Node == NULL) continue;
-
-        Children = Node->SubKeyCounts[Stable] + Node->SubKeyCounts[Volatile];
-
-        for (Child = 0; Child < Children; Child++)
+        do
         {
-            HCELL_INDEX Found = CmpFindSubKeyByNumber(Hive, Node, Child);
+            Current = Child;
 
-            if (Found == HCELL_NIL) continue;
-            if (!CmpCopyStackPush(&Stack, Found, Item.Source))
-            {
-                HvReleaseCell(Hive, Item.Source);
-                CmpCopyStackFree(&Stack);
-                return STATUS_INSUFFICIENT_RESOURCES;
-            }
+            Node = (PCM_KEY_NODE)HvGetCell(Hive, Current);
+            if (Node == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+            Child = CmpFindSubKeyByNumber(Hive, Node, 0);
+            HvReleaseCell(Hive, Current);
+        } while (Child != HCELL_NIL);
+
+        if (Current != Cell)
+        {
+            CmpMarkKeyDirty(Hive, Current, FALSE);
+
+            Status = CmpFreeKeyByCell(Hive, Current, TRUE);
+            if (!NT_SUCCESS(Status)) return Status;
         }
+    } while (Current != Cell);
 
-        HvReleaseCell(Hive, Item.Source);
-    }
-
-    while (CmpCopyStackPop(&Stack, &Item))
-    {
-        if (Item.Source == Cell && KeepRoot) continue;
-
-        CmpMarkKeyDirty(Hive, Item.Source, FALSE);
-        CmpFreeKeyByCell(Hive, Item.Source, Item.DestinationParent != HCELL_NIL);
-    }
-
-    CmpCopyStackFree(&Stack);
-
-    if (!KeepRoot) return STATUS_SUCCESS;
-
-    Node = (PCM_KEY_NODE)HvGetCell(Hive, Cell);
-    if (Node == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    if (HvMarkCellDirty(Hive, Cell, FALSE))
-    {
-        Node->SubKeyCounts[Stable] = 0;
-        Node->SubKeyCounts[Volatile] = 0;
-        Node->SubKeyLists[Stable] = HCELL_NIL;
-        Node->SubKeyLists[Volatile] = HCELL_NIL;
-    }
-
-    HvReleaseCell(Hive, Cell);
     return STATUS_SUCCESS;
 }
 
@@ -477,31 +501,64 @@ CmpCmdHiveOpen(
                                  0,
                                  NewHive,
                                  Allocate,
-                                 CheckFlags);
+                                 CheckFlags,
+                                 FALSE);
 
     if (ImpersonationContext != NULL) PsRevertToSelf();
 
     return Status;
 }
 
+/* The tree hangs under no key any more, or not yet */
+VOID
+NTAPI
+CmpDiscardCopiedTree(
+    _In_ PHHIVE Hive,
+    _In_ HCELL_INDEX Root)
+{
+    if (NT_SUCCESS(CmpDeleteSubKeys(Hive, Root)))
+        CmpFreeUnlinkedKey(Hive, Root);
+}
+
 /* Hangs a copied key under its new parent, which it then names as its parent */
-static
 BOOLEAN
+NTAPI
 CmpLinkCopiedKey(
     _In_ PHHIVE Hive,
     _In_ HCELL_INDEX Parent,
     _In_ HCELL_INDEX Child)
 {
+    PCM_KEY_NODE ParentNode;
     PCM_KEY_NODE Node;
-
-    if (!CmpAddSubKey(Hive, Parent, Child)) return FALSE;
+    BOOLEAN Linked;
+    USHORT NameLength;
 
     Node = (PCM_KEY_NODE)HvGetCell(Hive, Child);
     if (Node == NULL) return FALSE;
 
+    ParentNode = (PCM_KEY_NODE)HvGetCell(Hive, Parent);
+    if (ParentNode == NULL)
+    {
+        HvReleaseCell(Hive, Child);
+        return FALSE;
+    }
+
     Node->Parent = Parent;
+    Linked = HvMarkCellDirty(Hive, Parent, FALSE) && CmpAddSubKey(Hive, Parent, Child);
+
+    if (Linked)
+    {
+        NameLength = Node->NameLength;
+        if (Node->Flags & KEY_COMP_NAME)
+            NameLength = CmpCompressedNameSize(Node->Name, Node->NameLength);
+
+        if (NameLength > ParentNode->MaxNameLen) ParentNode->MaxNameLen = NameLength;
+        if (Node->ClassLength > ParentNode->MaxClassLen) ParentNode->MaxClassLen = Node->ClassLength;
+    }
+
+    HvReleaseCell(Hive, Parent);
     HvReleaseCell(Hive, Child);
-    return TRUE;
+    return Linked;
 }
 
 NTSTATUS
@@ -551,6 +608,7 @@ CmpDeepCopyKey(
                                    Item.DestinationParent,
                                    NewCell))
         {
+            CmpFreeUnlinkedKey(DestinationHive, NewCell);
             Status = STATUS_INSUFFICIENT_RESOURCES;
             break;
         }
@@ -579,9 +637,37 @@ CmpDeepCopyKey(
 
     CmpCopyStackFree(&Stack);
 
-    if (!NT_SUCCESS(Status)) return Status;
+    if (!NT_SUCCESS(Status))
+    {
+        if (Root != HCELL_NIL) CmpDiscardCopiedTree(DestinationHive, Root);
+        return Status;
+    }
 
     if (DestKeyCell != NULL) *DestKeyCell = Root;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+CmpDeepCopySubKey(
+    _In_ PHHIVE SourceHive,
+    _In_ HCELL_INDEX SourceCell,
+    _In_ PHHIVE DestinationHive,
+    _In_ HCELL_INDEX ParentCell,
+    _In_ HSTORAGE_TYPE StorageType)
+{
+    HCELL_INDEX NewCell;
+    NTSTATUS Status;
+
+    Status = CmpDeepCopyKey(SourceHive, SourceCell, DestinationHive, StorageType, &NewCell);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    if (!CmpLinkCopiedKey(DestinationHive, ParentCell, NewCell))
+    {
+        CmpDiscardCopiedTree(DestinationHive, NewCell);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
     return STATUS_SUCCESS;
 }
 
@@ -659,9 +745,90 @@ CmpOpenHiveRootByName(
 }
 
 static
+BOOLEAN
+CmpIsAppHiveName(
+    _In_ PCUNICODE_STRING Name)
+{
+    UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"\\REGISTRY\\A\\");
+    UNICODE_STRING Leaf;
+    USHORT Index;
+
+    if (!RtlPrefixUnicodeString(&Prefix, Name, TRUE)) return FALSE;
+
+    Leaf.Buffer = Name->Buffer + Prefix.Length / sizeof(WCHAR);
+    Leaf.Length = Name->Length - Prefix.Length;
+    Leaf.MaximumLength = Leaf.Length;
+    if (Leaf.Length == 0) return FALSE;
+
+    for (Index = 0; Index < Leaf.Length / sizeof(WCHAR); Index++)
+    {
+        if (Leaf.Buffer[Index] == OBJ_NAME_PATH_SEPARATOR) return FALSE;
+    }
+
+    return TRUE;
+}
+
+static
+NTSTATUS
+CmpCheckHiveFileAccess(
+    _In_ PCMHIVE CmHive,
+    _In_ KPROCESSOR_MODE AccessMode)
+{
+    SECURITY_SUBJECT_CONTEXT Subject;
+    PSECURITY_DESCRIPTOR Descriptor;
+    PFILE_OBJECT FileObject;
+    ACCESS_MASK Granted;
+    BOOLEAN Allocated;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (AccessMode == KernelMode) return STATUS_SUCCESS;
+    if (CmHive->FileHandles[HFILE_TYPE_PRIMARY] == NULL) return STATUS_ACCESS_DENIED;
+
+    Status = ObReferenceObjectByHandle(CmHive->FileHandles[HFILE_TYPE_PRIMARY],
+                                       0,
+                                       IoFileObjectType,
+                                       KernelMode,
+                                       (PVOID*)&FileObject,
+                                       NULL);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = ObGetObjectSecurity(FileObject, &Descriptor, &Allocated);
+    if (NT_SUCCESS(Status))
+    {
+        if (Descriptor != NULL)
+        {
+            SeCaptureSubjectContext(&Subject);
+            SeLockSubjectContext(&Subject);
+            if (!SeAccessCheck(Descriptor,
+                               &Subject,
+                               TRUE,
+                               FILE_READ_DATA | FILE_WRITE_DATA,
+                               0,
+                               NULL,
+                               IoGetFileObjectGenericMapping(),
+                               AccessMode,
+                               &Granted,
+                               &Status))
+            {
+                ASSERT(!NT_SUCCESS(Status));
+            }
+            SeUnlockSubjectContext(&Subject);
+            SeReleaseSubjectContext(&Subject);
+        }
+        ObReleaseObjectSecurity(Descriptor, Allocated);
+    }
+
+    ObDereferenceObject(FileObject);
+    return Status;
+}
+
+static
 PCMHIVE
-CmpFindSharedAppHive(
-    _In_ PCUNICODE_STRING FilePath)
+CmpFindHiveByFile(
+    _In_ PCUNICODE_STRING FilePath,
+    _In_ ULONG ApplicationFlag)
 {
     PCMHIVE Result = NULL;
     PLIST_ENTRY Entry;
@@ -675,7 +842,7 @@ CmpFindSharedAppHive(
     {
         Candidate = CONTAINING_RECORD(Entry, CMHIVE, HiveList);
 
-        if ((Candidate->Flags & CMHIVE_FLAG_APPLICATION_HIVE) == 0) continue;
+        if ((Candidate->Flags & CMHIVE_FLAG_APPLICATION_HIVE) != ApplicationFlag) continue;
         if (Candidate->Flags & CMHIVE_FLAG_PROCESS_PRIVATE) continue;
         if (Candidate->Hive.HiveFlags & HIVE_IS_UNLOADING) continue;
         if (Candidate->RootKcb == NULL || Candidate->HiveRootPath.Length == 0) continue;
@@ -687,6 +854,35 @@ CmpFindSharedAppHive(
 
     ExReleasePushLockShared(&CmpHiveListHeadLock);
     return Result;
+}
+
+/* Only the address of the hive is compared, because nothing keeps it loaded here */
+static
+BOOLEAN
+CmpIsHiveLoadedAt(
+    _In_ PCMHIVE CmHive,
+    _In_ POBJECT_ATTRIBUTES TargetKey)
+{
+    PCM_KEY_CONTROL_BLOCK Kcb;
+    PCM_KEY_BODY KeyBody;
+    BOOLEAN Loaded;
+
+    if (!NT_SUCCESS(CmpOpenHiveRootByName(TargetKey->ObjectName,
+                                          TargetKey->RootDirectory,
+                                          KernelMode,
+                                          NULL,
+                                          &KeyBody)))
+    {
+        return FALSE;
+    }
+
+    CmpLockRegistry();
+    Kcb = KeyBody->KeyControlBlock;
+    Loaded = !Kcb->Delete && (Kcb->Flags & KEY_HIVE_ENTRY) && Kcb->KeyHive == &CmHive->Hive;
+    CmpUnlockRegistry();
+
+    ObDereferenceObject(KeyBody);
+    return Loaded;
 }
 
 /*
@@ -709,6 +905,8 @@ CmpLoadHiveAtName(
 {
     UNICODE_STRING FilePath;
     BOOLEAN Allocate = TRUE;
+    BOOLEAN ForceAccessCheck;
+    BOOLEAN Unload;
     PCMHIVE CmHive = NULL;
     NTSTATUS Status;
 
@@ -721,25 +919,31 @@ CmpLoadHiveAtName(
         return STATUS_INVALID_PARAMETER;
     }
 
-    if ((Flags & REG_APP_HIVE) == 0 &&
-        !SeSinglePrivilegeCheck(SeRestorePrivilege, AccessMode))
+    if (Flags & REG_APP_HIVE)
+    {
+        if (TargetKey->RootDirectory != NULL) return STATUS_INVALID_PARAMETER_1;
+        if (!CmpIsAppHiveName(TargetKey->ObjectName)) return STATUS_ACCESS_DENIED;
+    }
+    else if (!SeSinglePrivilegeCheck(SeRestorePrivilege, AccessMode))
     {
         return STATUS_PRIVILEGE_NOT_HELD;
     }
 
+    ForceAccessCheck = ((Flags & REG_APP_HIVE) != 0 && AccessMode != KernelMode);
+
     Status = CmpBuildHiveFilePath(SourceFile, AccessMode, &FilePath);
     if (!NT_SUCCESS(Status)) return Status;
 
-    ExAcquirePushLockExclusive(&CmpLoadHiveLock);
+    CmpAcquireLoadHiveLock();
 
     if ((Flags & (REG_APP_HIVE | REG_PROCESS_PRIVATE)) == REG_APP_HIVE &&
         TrustClass == NULL)
     {
-        CmHive = CmpFindSharedAppHive(&FilePath);
+        CmHive = CmpFindHiveByFile(&FilePath, CMHIVE_FLAG_APPLICATION_HIVE);
         if (CmHive != NULL)
         {
-            Status = STATUS_SUCCESS;
-            if (RootHandle != NULL || RootBody != NULL)
+            Status = CmpCheckHiveFileAccess(CmHive, AccessMode);
+            if (NT_SUCCESS(Status) && (RootHandle != NULL || RootBody != NULL))
             {
                 Status = CmpOpenHiveRootByName(&CmHive->HiveRootPath,
                                                NULL,
@@ -750,10 +954,25 @@ CmpLoadHiveAtName(
 
             if (NT_SUCCESS(Status) && LoadedHive != NULL) *LoadedHive = CmHive;
 
-            ExReleasePushLockExclusive(&CmpLoadHiveLock);
+            CmpReleaseLoadHiveLock();
             if (FilePath.Buffer != SourceFile->ObjectName->Buffer)
                 ExFreePoolWithTag(FilePath.Buffer, TAG_CM);
             return Status;
+        }
+    }
+
+    if ((Flags & REG_APP_HIVE) == 0)
+    {
+        /* FIXME: a hive loaded through another name of the same file is not found, so the second load fails */
+        CmHive = CmpFindHiveByFile(&FilePath, 0);
+        if (CmHive != NULL && CmpIsHiveLoadedAt(CmHive, TargetKey))
+        {
+            if (LoadedHive != NULL) *LoadedHive = CmHive;
+
+            CmpReleaseLoadHiveLock();
+            if (FilePath.Buffer != SourceFile->ObjectName->Buffer)
+                ExFreePoolWithTag(FilePath.Buffer, TAG_CM);
+            return STATUS_SUCCESS;
         }
     }
 
@@ -764,10 +983,11 @@ CmpLoadHiveAtName(
                                  &CmHive,
                                  &Allocate,
                                  CM_CHECK_REGISTRY_VALIDATE_HIVE |
-                                 CM_CHECK_REGISTRY_PURGE_VOLATILES);
+                                 CM_CHECK_REGISTRY_PURGE_VOLATILES,
+                                 ForceAccessCheck);
     if (!NT_SUCCESS(Status))
     {
-        ExReleasePushLockExclusive(&CmpLoadHiveLock);
+        CmpReleaseLoadHiveLock();
         if (FilePath.Buffer != SourceFile->ObjectName->Buffer)
             ExFreePoolWithTag(FilePath.Buffer, TAG_CM);
         return Status;
@@ -789,7 +1009,7 @@ CmpLoadHiveAtName(
         if (!NT_SUCCESS(Status))
         {
             CmpDestroyHive(CmHive);
-            ExReleasePushLockExclusive(&CmpLoadHiveLock);
+            CmpReleaseLoadHiveLock();
             if (FilePath.Buffer != SourceFile->ObjectName->Buffer)
                 ExFreePoolWithTag(FilePath.Buffer, TAG_CM);
             return Status;
@@ -810,11 +1030,13 @@ CmpLoadHiveAtName(
 
     CmpLockRegistryExclusive();
 
+    if (Flags & REG_APP_HIVE) CmpLoadingAppHive = CmHive;
     Status = CmpLinkHiveToMaster(TargetKey->ObjectName,
                                  TargetKey->RootDirectory,
                                  CmHive,
                                  (BOOLEAN)Allocate,
                                  TargetKey->SecurityDescriptor);
+    CmpLoadingAppHive = NULL;
 
     CmpUnlockRegistry();
 
@@ -822,7 +1044,7 @@ CmpLoadHiveAtName(
     {
         CmpUnregisterAppHive(CmHive);
         CmpDestroyHive(CmHive);
-        ExReleasePushLockExclusive(&CmpLoadHiveLock);
+        CmpReleaseLoadHiveLock();
         return Status;
     }
 
@@ -844,14 +1066,24 @@ CmpLoadHiveAtName(
             if (CmHive->RootKcb != NULL) CmpUnlinkAndReleaseHive(CmHive->RootKcb, CmHive);
             CmpUnlockRegistry();
 
-            ExReleasePushLockExclusive(&CmpLoadHiveLock);
+            CmpReleaseLoadHiveLock();
             return Status;
         }
     }
 
     if (LoadedHive != NULL) *LoadedHive = CmHive;
 
-    ExReleasePushLockExclusive(&CmpLoadHiveLock);
+    /* Nothing would close the last key of an application hive that is loaded without one */
+    Unload = (Flags & REG_APP_HIVE) && RootHandle == NULL && RootBody == NULL && LoadedHive == NULL;
+    if (Unload) CmpReferenceHive(CmHive);
+
+    CmpReleaseLoadHiveLock();
+
+    if (Unload)
+    {
+        CmpUnloadAppHiveIfUnused(CmHive);
+        CmpDereferenceHive(CmHive);
+    }
     return STATUS_SUCCESS;
 }
 
@@ -1041,7 +1273,7 @@ CmpUnloadAppHiveIfUnused(
 
     if ((Hive->Flags & CMHIVE_FLAG_APPLICATION_HIVE) == 0) return;
 
-    ExAcquirePushLockExclusive(&CmpLoadHiveLock);
+    CmpAcquireLoadHiveLock();
     CmpLockRegistryExclusive();
 
     Kcb = Hive->RootKcb;
@@ -1054,14 +1286,8 @@ CmpUnloadAppHiveIfUnused(
     }
 
     CmpUnlockRegistry();
-    ExReleasePushLockExclusive(&CmpLoadHiveLock);
+    CmpReleaseLoadHiveLock();
 }
-
-typedef struct _CMP_APP_HIVE_CLOSE
-{
-    WORK_QUEUE_ITEM WorkItem;
-    PCMHIVE Hive;
-} CMP_APP_HIVE_CLOSE, *PCMP_APP_HIVE_CLOSE;
 
 static
 VOID
@@ -1076,20 +1302,65 @@ CmpAppHiveCloseWorker(
     ExFreePoolWithTag(Close, TAG_CM);
 }
 
+/* The caller holds the registry lock, which keeps the hive from being unloaded here */
+BOOLEAN
+NTAPI
+CmpReferenceAppHiveForClose(
+    _In_ PCMHIVE Hive)
+{
+    PCM_KEY_CONTROL_BLOCK Kcb = Hive->RootKcb;
+    ULONG i;
+
+    ASSERT(CmpTestRegistryLock());
+
+    if ((Hive->Flags & CMHIVE_FLAG_APPLICATION_HIVE) == 0 || Kcb == NULL) return FALSE;
+
+    /* A key the load itself closes unloads nothing: the hive has just been linked for the caller */
+    if (Hive == CmpLoadingAppHive) return FALSE;
+
+    /* An open root key keeps the hive, and closing it comes through here again */
+    for (i = 0; i < RTL_NUMBER_OF(Kcb->KeyBodyArray); i++)
+    {
+        if (ReadPointerNoFence((PVOID*)&Kcb->KeyBodyArray[i]) != NULL) return FALSE;
+    }
+    if (!IsListEmpty(&Kcb->KeyBodyListHead)) return FALSE;
+
+    CmpReferenceHive(Hive);
+    return TRUE;
+}
+
+/*
+ * The file of an application hive is free once its last key is closed, so the
+ * thread that closes it unloads the hive. Only a thread that may not wait for
+ * the locks or the file leaves that to a worker.
+ */
 VOID
 NTAPI
-CmpQueueAppHiveClose(
+CmpCloseAppHive(
     _In_ PCMHIVE Hive)
 {
     PCMP_APP_HIVE_CLOSE Close;
 
-    if ((Hive->Flags & CMHIVE_FLAG_APPLICATION_HIVE) == 0) return;
+    ASSERT(Hive->Flags & CMHIVE_FLAG_APPLICATION_HIVE);
+
+    if (KeGetCurrentIrql() == PASSIVE_LEVEL &&
+        !KeAreAllApcsDisabled() &&
+        !CmpTestRegistryLock() &&
+        CmpLoadHiveLockOwner != KeGetCurrentThread())
+    {
+        CmpUnloadAppHiveIfUnused(Hive);
+        CmpDereferenceHive(Hive);
+        return;
+    }
 
     Close = ExAllocatePoolZero(NonPagedPool, sizeof(*Close), TAG_CM);
-    /* FIXME: without memory the hive stays loaded until another of its keys is closed */
-    if (Close == NULL) return;
+    if (Close == NULL)
+    {
+        /* FIXME: without memory the hive stays loaded until another of its keys is closed */
+        CmpDereferenceHive(Hive);
+        return;
+    }
 
-    CmpReferenceHive(Hive);
     Close->Hive = Hive;
     ExInitializeWorkItem(&Close->WorkItem, CmpAppHiveCloseWorker, Close);
     ExQueueWorkItem(&Close->WorkItem, DelayedWorkQueue);
@@ -1226,35 +1497,6 @@ CmSaveMergedKeys(
     return Status;
 }
 
-/* Frees the values of a list and the list itself, all already dirty */
-static
-VOID
-CmpFreeValueList(
-    _In_ PHHIVE Hive,
-    _Inout_ PCHILD_LIST ValueList)
-{
-    PCELL_DATA List;
-    ULONG i;
-
-    if (ValueList->List == HCELL_NIL) return;
-
-    List = HvGetCell(Hive, ValueList->List);
-    if (List != NULL)
-    {
-        for (i = 0; i < ValueList->Count; i++)
-        {
-            if (!CmpFreeValue(Hive, List->u.KeyList[i]))
-                HvFreeCell(Hive, List->u.KeyList[i]);
-        }
-
-        HvReleaseCell(Hive, ValueList->List);
-    }
-
-    HvFreeCell(Hive, ValueList->List);
-    ValueList->Count = 0;
-    ValueList->List = HCELL_NIL;
-}
-
 /*
  * Throws away what a key holds and puts the contents of a hive file there
  * instead, which is how a backup is read back in.
@@ -1271,7 +1513,6 @@ CmpRestoreKeyFromFile(
     CHILD_LIST NewValues = {0, HCELL_NIL};
     CHILD_LIST OldValues;
     HCELL_INDEX SourceRoot;
-    HCELL_INDEX NewChild;
     PCM_KEY_NODE Source;
     PCM_KEY_NODE Target;
     PCMHIVE Loaded;
@@ -1337,7 +1578,7 @@ CmpRestoreKeyFromFile(
                                  Type);
 
     if (NT_SUCCESS(Status))
-        Status = CmpDeleteKeyTree(Kcb->KeyHive, Kcb->KeyCell, TRUE);
+        Status = CmpDeleteSubKeys(Kcb->KeyHive, Kcb->KeyCell);
 
     Children = Source->SubKeyCounts[Stable] + Source->SubKeyCounts[Volatile];
 
@@ -1347,18 +1588,11 @@ CmpRestoreKeyFromFile(
 
         if (Child == HCELL_NIL) continue;
 
-        Status = CmpDeepCopyKey(&Loaded->Hive,
-                                Child,
-                                Kcb->KeyHive,
-                                Type,
-                                &NewChild);
-        if (!NT_SUCCESS(Status)) break;
-
-        if (!CmpLinkCopiedKey(Kcb->KeyHive, Kcb->KeyCell, NewChild))
-        {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            break;
-        }
+        Status = CmpDeepCopySubKey(&Loaded->Hive,
+                                   Child,
+                                   Kcb->KeyHive,
+                                   Kcb->KeyCell,
+                                   Type);
     }
 
     Target = NULL;
@@ -1564,7 +1798,8 @@ CmpLoadHiveThread(
                                  &CmHive,
                                  &Allocate,
                                  CM_CHECK_REGISTRY_VALIDATE_HIVE |
-                                 CM_CHECK_REGISTRY_PURGE_VOLATILES);
+                                 CM_CHECK_REGISTRY_PURGE_VOLATILES,
+                                 FALSE);
     if (NT_SUCCESS(Status))
     {
         CmHive->Flags |= ListEntry->CmHiveFlags;

@@ -3372,7 +3372,7 @@ static void test_emf_BitBlt(void)
 {
     static const XFORM xform = {0.5f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
     static const int bitmap_width = 4, bitmap_height = 4;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned char bmi_buffer[FIELD_OFFSET(BITMAPINFO, bmiColors) + 256 * sizeof(RGBQUAD)];
 #else
     unsigned char bmi_buffer[FIELD_OFFSET(BITMAPINFO, bmiColors[256])];
@@ -3900,6 +3900,42 @@ static void test_emf_attrs(void)
 
     mf = CloseEnhMetaFile(hdc);
     ok(mf != 0, "CloseEnhMetaFile failed\n");
+    DeleteEnhMetaFile(mf);
+}
+
+static int CALLBACK icm_mode_enum_proc(HDC hdc, HANDLETABLE *ht, const ENHMETARECORD *emr, int n, LPARAM param)
+{
+    DWORD *modes = (DWORD *)param;
+
+    if (emr->iType == EMR_SETICMMODE && modes[0] < 4)
+        modes[++modes[0]] = ((const EMRSETICMMODE *)emr)->iMode;
+    return 1;
+}
+
+static void test_emf_SetICMMode(void)
+{
+    DWORD modes[5] = { 0 };
+    HENHMETAFILE mf;
+    int ret;
+    HDC hdc;
+
+    hdc = CreateEnhMetaFileW(NULL, NULL, NULL, NULL);
+    ok(hdc != 0, "CreateEnhMetaFile failed\n");
+
+    ret = SetICMMode(hdc, ICM_QUERY);
+    ok(ret == ICM_OFF, "got %d\n", ret);
+    ret = SetICMMode(hdc, ICM_OFF);
+    ok(ret == 1, "got %d\n", ret);
+    SetICMMode(hdc, ICM_ON);
+    SetICMMode(hdc, ICM_OFF);
+    SetICMMode(hdc, 0);
+
+    mf = CloseEnhMetaFile(hdc);
+    ok(mf != 0, "CloseEnhMetaFile failed\n");
+    EnumEnhMetaFile(0, mf, icm_mode_enum_proc, modes, NULL);
+    ok(modes[0] == 3, "got %lu records\n", modes[0]);
+    ok(modes[1] == ICM_OFF && modes[2] == ICM_ON && modes[3] == ICM_OFF, "got modes %lu %lu %lu\n",
+       modes[1], modes[2], modes[3]);
     DeleteEnhMetaFile(mf);
 }
 
@@ -6516,7 +6552,7 @@ static void test_emf_StretchDIBits(void)
     static const unsigned char dib_bits[4 * 4 * 4] = { 0 };
     static const int bitmap_width = 4, bitmap_height = 4;
     union {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         unsigned char b[FIELD_OFFSET(BITMAPINFO, bmiColors) + 256 * sizeof(RGBQUAD)];
 #else
         unsigned char b[FIELD_OFFSET(BITMAPINFO, bmiColors[256])];
@@ -7902,7 +7938,7 @@ static void test_emf_SetDIBitsToDevice(void)
     static const unsigned char dib_bits[4 * 4 * 4] = { 0 };
     static const int bitmap_width = 4, bitmap_height = 4;
     union {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         unsigned char b[FIELD_OFFSET(BITMAPINFO, bmiColors) + 256 * sizeof(RGBQUAD)];
 #else
         unsigned char b[FIELD_OFFSET(BITMAPINFO, bmiColors[256])];
@@ -10573,7 +10609,7 @@ static void test_emf_AlphaBlend(void)
     static const XFORM xform = {0.5f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
     static const BLENDFUNCTION blend = {AC_SRC_OVER, 0, 128, 0};
     static const int bitmap_width = 4, bitmap_height = 4;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned char bmi_buffer[FIELD_OFFSET(BITMAPINFO, bmiColors) + 256 * sizeof(RGBQUAD)];
 #else
     unsigned char bmi_buffer[FIELD_OFFSET(BITMAPINFO, bmiColors[256])];
@@ -10840,6 +10876,7 @@ START_TEST(metafile)
     test_enhmetafile_file();
     test_emf_SetPixel();
     test_emf_attrs();
+    test_emf_SetICMMode();
     test_emf_select();
     test_emf_blit();
     test_emf_pattern_brush();

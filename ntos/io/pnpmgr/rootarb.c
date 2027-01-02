@@ -9,6 +9,7 @@
 
 #define NDEBUG
 #include <debug.h>
+#include "pnporder.h"
 
 static ARBITER_INSTANCE IopRootPortArbiter;
 static ARBITER_INSTANCE IopRootMemArbiter;
@@ -100,34 +101,6 @@ IopArbPortScoreRequirement(
 static
 NTSTATUS
 NTAPI
-IopArbPortInitialize(VOID)
-{
-    NTSTATUS Status;
-
-    PAGED_CODE();
-
-    IopRootPortArbiter.UnpackRequirement = IopArbPortUnpackRequirements;
-    IopRootPortArbiter.PackResource = IopArbPortPackResource;
-    IopRootPortArbiter.UnpackResource = IopArbPortUnpackResource;
-    IopRootPortArbiter.ScoreRequirement = IopArbPortScoreRequirement;
-
-    Status = ArbInitializeArbiterInstance(&IopRootPortArbiter,
-                                          NULL,
-                                          CmResourceTypePort,
-                                          L"RootPort",
-                                          L"Root",
-                                          NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("IopArbPortInitialize: Failed with %X\n", Status);
-    }
-
-    return Status;
-}
-
-static
-NTSTATUS
-NTAPI
 IopArbMemUnpackRequirements(
     _In_ PIO_RESOURCE_DESCRIPTOR IoDescriptor,
     _Out_ PUINT64 OutMinimumAddress,
@@ -209,34 +182,6 @@ IopArbMemScoreRequirement(
 
     Positions = (Maximum - Minimum - (Length - 1)) / Alignment + 1;
     return Positions > MAXLONG ? MAXLONG : (INT32)Positions;
-}
-
-static
-NTSTATUS
-NTAPI
-IopArbMemInitialize(VOID)
-{
-    NTSTATUS Status;
-
-    PAGED_CODE();
-
-    IopRootMemArbiter.UnpackRequirement = IopArbMemUnpackRequirements;
-    IopRootMemArbiter.PackResource = IopArbMemPackResource;
-    IopRootMemArbiter.UnpackResource = IopArbMemUnpackResource;
-    IopRootMemArbiter.ScoreRequirement = IopArbMemScoreRequirement;
-
-    Status = ArbInitializeArbiterInstance(&IopRootMemArbiter,
-                                          NULL,
-                                          CmResourceTypeMemory,
-                                          L"RootMemory",
-                                          L"Root",
-                                          NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("IopArbMemInitialize: Failed with %X\n", Status);
-    }
-
-    return Status;
 }
 
 static
@@ -327,34 +272,6 @@ IopArbIrqScoreRequirement(
 static
 NTSTATUS
 NTAPI
-IopArbIrqInitialize(VOID)
-{
-    NTSTATUS Status;
-
-    PAGED_CODE();
-
-    IopRootIrqArbiter.UnpackRequirement = IopArbIrqUnpackRequirements;
-    IopRootIrqArbiter.PackResource = IopArbIrqPackResource;
-    IopRootIrqArbiter.UnpackResource = IopArbIrqUnpackResource;
-    IopRootIrqArbiter.ScoreRequirement = IopArbIrqScoreRequirement;
-
-    Status = ArbInitializeArbiterInstance(&IopRootIrqArbiter,
-                                          NULL,
-                                          CmResourceTypeInterrupt,
-                                          L"RootIRQ",
-                                          L"Root",
-                                          NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("IopArbIrqInitialize: Failed with %X\n", Status);
-    }
-
-    return Status;
-}
-
-static
-NTSTATUS
-NTAPI
 IopArbDmaUnpackRequirements(
     _In_ PIO_RESOURCE_DESCRIPTOR IoDescriptor,
     _Out_ PUINT64 OutMinimumAddress,
@@ -431,34 +348,6 @@ IopArbDmaScoreRequirement(
 
     Positions = (Maximum - Minimum - (Length - 1)) / Alignment + 1;
     return Positions > MAXLONG ? MAXLONG : (INT32)Positions;
-}
-
-static
-NTSTATUS
-NTAPI
-IopArbDmaInitialize(VOID)
-{
-    NTSTATUS Status;
-
-    PAGED_CODE();
-
-    IopRootDmaArbiter.UnpackRequirement = IopArbDmaUnpackRequirements;
-    IopRootDmaArbiter.PackResource = IopArbDmaPackResource;
-    IopRootDmaArbiter.UnpackResource = IopArbDmaUnpackResource;
-    IopRootDmaArbiter.ScoreRequirement = IopArbDmaScoreRequirement;
-
-    Status = ArbInitializeArbiterInstance(&IopRootDmaArbiter,
-                                          NULL,
-                                          CmResourceTypeDma,
-                                          L"RootDma",
-                                          L"Root",
-                                          NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("IopArbDmaInitialize: Failed with %X\n", Status);
-    }
-
-    return Status;
 }
 
 static
@@ -543,56 +432,85 @@ IopArbBusNumberScoreRequirement(
     return Positions > MAXLONG ? MAXLONG : (INT32)Positions;
 }
 
-static
-NTSTATUS
-NTAPI
-IopArbBusNumberInitialize(VOID)
+static VOID
+IopInitializeWindowOrders(VOID)
 {
-    NTSTATUS Status;
+    static IOP_WINDOW_ORDER Orders[2];
+    static PCWSTR const Names[] = {L"Root", L"Pci"};
 
     PAGED_CODE();
-
-    IopRootBusNumberArbiter.UnpackRequirement = IopArbBusNumberUnpackRequirements;
-    IopRootBusNumberArbiter.PackResource = IopArbBusNumberPackResource;
-    IopRootBusNumberArbiter.UnpackResource = IopArbBusNumberUnpackResource;
-    IopRootBusNumberArbiter.ScoreRequirement = IopArbBusNumberScoreRequirement;
-
-    Status = ArbInitializeArbiterInstance(&IopRootBusNumberArbiter,
-                                          NULL,
-                                          CmResourceTypeBusNumber,
-                                          L"RootBusNumber",
-                                          L"Root",
-                                          NULL);
-    if (!NT_SUCCESS(Status))
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    C_ASSERT(RTL_NUMBER_OF(Names) == RTL_NUMBER_OF(IopWindowOrders));
+    for (ULONG I = 0; I < RTL_NUMBER_OF(Names); ++I)
     {
-        DPRINT1("IopArbBusNumberInitialize: Failed with %X\n", Status);
-    }
+        IOP_WINDOW_ORDER *Order = &Orders[I];
+        ULONG Size;
 
-    return Status;
+        ASSERT(ReadPointerAcquire(&IopWindowOrders[I]) == NULL);
+        if (NT_SUCCESS(ArbReadOrderingValue(L"AllocationOrder", Names[I], &Order->Allocation, &Size)) &&
+            IopValidWindowOrder(Order->Allocation, Size) &&
+            NT_SUCCESS(ArbReadOrderingValue(L"ReservedResources", Names[I], &Order->Reserved, &Size)) &&
+            IopValidWindowOrder(Order->Reserved, Size))
+        {
+            WritePointerRelease(&IopWindowOrders[I], Order);
+        }
+        else
+        {
+            if (Order->Allocation)
+                ExFreePoolWithTag(Order->Allocation, TAG_ARBITER);
+            if (Order->Reserved)
+                ExFreePoolWithTag(Order->Reserved, TAG_ARBITER);
+            RtlZeroMemory(Order, sizeof(*Order));
+        }
+    }
 }
+
+#define IOP_ROOT_ARBITER(Kind, ResourceType, ArbiterName) \
+    { &IopRoot##Kind##Arbiter, ResourceType, ArbiterName, IopArb##Kind##UnpackRequirements, \
+      IopArb##Kind##PackResource, IopArb##Kind##UnpackResource, IopArb##Kind##ScoreRequirement }
 
 NTSTATUS
 NTAPI
 IopInitializeArbiters(VOID)
 {
-    static NTSTATUS (NTAPI * const Initializers[])(VOID) =
+    static const struct
     {
-        IopArbPortInitialize,
-        IopArbMemInitialize,
-        IopArbDmaInitialize,
-        IopArbIrqInitialize,
-        IopArbBusNumberInitialize,
+        PARBITER_INSTANCE Arbiter;
+        CM_RESOURCE_TYPE Type;
+        PCWSTR Name;
+        PARB_UNPACK_REQUIREMENT Unpack;
+        PARB_PACK_RESOURCE Pack;
+        PARB_UNPACK_RESOURCE UnpackAssigned;
+        PARB_SCORE_REQUIREMENT Score;
+    } Roots[] =
+    {
+        IOP_ROOT_ARBITER(Port, CmResourceTypePort, L"RootPort"),
+        IOP_ROOT_ARBITER(Mem, CmResourceTypeMemory, L"RootMemory"),
+        IOP_ROOT_ARBITER(Dma, CmResourceTypeDma, L"RootDma"),
+        IOP_ROOT_ARBITER(Irq, CmResourceTypeInterrupt, L"RootIRQ"),
+        IOP_ROOT_ARBITER(BusNumber, CmResourceTypeBusNumber, L"RootBusNumber"),
     };
-    NTSTATUS Status;
-    ULONG Index;
 
     PAGED_CODE();
 
-    for (Index = 0; Index < RTL_NUMBER_OF(Initializers); Index++)
+    for (ULONG Index = 0; Index < RTL_NUMBER_OF(Roots); Index++)
     {
-        Status = Initializers[Index]();
+        PARBITER_INSTANCE Arbiter = Roots[Index].Arbiter;
+        NTSTATUS Status;
+
+        Arbiter->UnpackRequirement = Roots[Index].Unpack;
+        Arbiter->PackResource = Roots[Index].Pack;
+        Arbiter->UnpackResource = Roots[Index].UnpackAssigned;
+        Arbiter->ScoreRequirement = Roots[Index].Score;
+
+        Status = ArbInitializeArbiterInstance(Arbiter, NULL, Roots[Index].Type, Roots[Index].Name, L"Root", NULL);
         if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("The %S arbiter did not start: %X\n", Roots[Index].Name, Status);
             return Status;
+        }
     }
+
+    IopInitializeWindowOrders();
     return STATUS_SUCCESS;
 }

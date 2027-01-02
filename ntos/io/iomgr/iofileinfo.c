@@ -41,11 +41,14 @@ UCHAR IopQueryOperationLength[FileMaximumInformation] =
         sizeof(FILE_IO_COMPLETION_NOTIFICATION_INFORMATION),
     [FileIoPriorityHintInformation] =
         sizeof(FILE_IO_PRIORITY_HINT_INFORMATION),
+    [FileSfioReserveInformation] = sizeof(FILE_SFIO_RESERVE_INFORMATION),
+    [FileSfioVolumeInformation] = sizeof(FILE_SFIO_VOLUME_INFORMATION),
     [FileHardLinkInformation] = sizeof(FILE_LINKS_INFORMATION),
     [FileProcessIdsUsingFileInformation] =
         sizeof(FILE_PROCESS_IDS_USING_FILE_INFORMATION),
     [FileNormalizedNameInformation] = sizeof(FILE_NAME_INFORMATION),
     [FileNumaNodeInformation] = sizeof(FILE_NUMA_NODE_INFORMATION),
+    [FileRemoteProtocolInformation] = sizeof(FILE_REMOTE_PROTOCOL_INFORMATION),
     [FileIdInformation] = sizeof(FILE_ID_INFORMATION),
     [FileStatInformation] = sizeof(FILE_STAT_INFORMATION),
     [FileStatLxInformation] = sizeof(FILE_STAT_LX_INFORMATION),
@@ -71,13 +74,14 @@ UCHAR IopSetOperationLength[FileMaximumInformation] =
     [FileTrackingInformation] = sizeof(FILE_TRACKING_INFORMATION),
     [FileValidDataLengthInformation] =
         sizeof(FILE_VALID_DATA_LENGTH_INFORMATION),
-    [FileShortNameInformation] = sizeof(UNICODE_STRING),
+    [FileShortNameInformation] = sizeof(FILE_NAME_INFORMATION),
     [FileIoCompletionNotificationInformation] =
         sizeof(FILE_IO_COMPLETION_NOTIFICATION_INFORMATION),
     [FileIoStatusBlockRangeInformation] =
         sizeof(FILE_IOSTATUSBLOCK_RANGE_INFORMATION),
     [FileIoPriorityHintInformation] =
         sizeof(FILE_IO_PRIORITY_HINT_INFORMATION),
+    [FileSfioReserveInformation] = sizeof(FILE_SFIO_RESERVE_INFORMATION),
     [FileDispositionInformationEx] = sizeof(FILE_DISPOSITION_INFORMATION_EX),
     [FileRenameInformationEx] = sizeof(FILE_RENAME_INFORMATION),
     [FileLinkInformationEx] = sizeof(FILE_LINK_INFORMATION),
@@ -115,7 +119,8 @@ ACCESS_MASK IopQueryOperationAccess[FileMaximumInformation] =
     [FileProcessIdsUsingFileInformation] = FILE_READ_ATTRIBUTES,
     [FileStatInformation] = FILE_READ_ATTRIBUTES,
     [FileStatLxInformation] = FILE_READ_ATTRIBUTES | FILE_READ_EA,
-    [FileCaseSensitiveInformation] = FILE_READ_ATTRIBUTES
+    [FileCaseSensitiveInformation] = FILE_READ_ATTRIBUTES,
+    [FileSfioReserveInformation] = FILE_READ_DATA
 };
 
 ACCESS_MASK IopSetOperationAccess[FileMaximumInformation] =
@@ -138,6 +143,9 @@ ACCESS_MASK IopSetOperationAccess[FileMaximumInformation] =
     [FileCaseSensitiveInformation] = FILE_WRITE_ATTRIBUTES
 };
 
+C_ASSERT(sizeof(FILE_FS_FULL_SIZE_INFORMATION_EX) == 96);
+C_ASSERT(FIELD_OFFSET(FILE_FS_FULL_SIZE_INFORMATION_EX, SectorsPerAllocationUnit) == 88);
+
 UCHAR IopQueryFsOperationLength[FileFsMaximumInformation] =
 {
     [FileFsVolumeInformation] = sizeof(FILE_FS_VOLUME_INFORMATION),
@@ -149,7 +157,8 @@ UCHAR IopQueryFsOperationLength[FileFsMaximumInformation] =
     [FileFsObjectIdInformation] = sizeof(FILE_FS_OBJECTID_INFORMATION),
     [FileFsDriverPathInformation] = sizeof(FILE_FS_DRIVER_PATH_INFORMATION),
     [FileFsVolumeFlagsInformation] = 0xFF,
-    [FileFsSectorSizeInformation] = sizeof(FILE_FS_SECTOR_SIZE_INFORMATION)
+    [FileFsSectorSizeInformation] = sizeof(FILE_FS_SECTOR_SIZE_INFORMATION),
+    [FileFsFullSizeInformationEx] = sizeof(FILE_FS_FULL_SIZE_INFORMATION_EX)
 };
 
 UCHAR IopSetFsOperationLength[FileFsMaximumInformation] =
@@ -174,7 +183,65 @@ ULONG IopSetFsOperationAccess[FileFsMaximumInformation] =
     [FileFsVolumeFlagsInformation] = 0xFFFFFFFF
 };
 
+/* The open options a file object remembers, and the mode bit that reports each */
+static const struct
+{
+    ULONG ObjectFlag;
+    ULONG ModeBit;
+} IopReportedModes[] =
+{
+    { FO_NO_INTERMEDIATE_BUFFERING, FILE_NO_INTERMEDIATE_BUFFERING },
+    { FO_WRITE_THROUGH, FILE_WRITE_THROUGH },
+    { FO_SEQUENTIAL_ONLY, FILE_SEQUENTIAL_ONLY },
+};
+
 /* PRIVATE FUNCTIONS **********************************************************/
+
+static
+ULONG
+IopFileObjectMode(
+    _In_ PFILE_OBJECT FileObject)
+{
+    ULONG Mode = 0, Index;
+
+    if ((FileObject->Flags & (FO_SYNCHRONOUS_IO | FO_ALERTABLE_IO)) == (FO_SYNCHRONOUS_IO | FO_ALERTABLE_IO))
+        Mode = FILE_SYNCHRONOUS_IO_ALERT;
+    else if (FileObject->Flags & FO_SYNCHRONOUS_IO)
+        Mode = FILE_SYNCHRONOUS_IO_NONALERT;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(IopReportedModes); Index++)
+    {
+        if (FileObject->Flags & IopReportedModes[Index].ObjectFlag)
+            Mode |= IopReportedModes[Index].ModeBit;
+    }
+
+    return Mode;
+}
+
+/*
+ * Requests on a synchronous file run one at a time. A wait that ends without
+ * the file, because of an alert or an APC, also gives back the caller's
+ * reference, so any answer but STATUS_SUCCESS ends the request.
+ */
+static
+NTSTATUS
+IopTakeTurnOnFile(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ KPROCESSOR_MODE WaitMode,
+    _Out_ PBOOLEAN Locked)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    *Locked = FALSE;
+    if (FileObject->Flags & FO_SYNCHRONOUS_IO)
+    {
+        Status = IopLockFileObject(FileObject, WaitMode);
+        *Locked = (Status == STATUS_SUCCESS);
+        if (!*Locked) ObDereferenceObject(FileObject);
+    }
+
+    return Status;
+}
 
 static
 NTSTATUS
@@ -210,21 +277,8 @@ IopSetIoStatusBlockRange(
     Mdl = IoAllocateMdl(Range->IoStatusBlockRange, Range->Length, FALSE, FALSE, NULL);
     if (Mdl == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
-    _SEH2_TRY
-    {
-        MmProbeAndLockPages(Mdl, PreviousMode, IoWriteAccess);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
-
-    if (!NT_SUCCESS(Status))
-    {
-        IoFreeMdl(Mdl);
-        return Status;
-    }
+    Status = ExpLockPagesOrFreeMdl(Mdl, PreviousMode, IoWriteAccess);
+    if (!NT_SUCCESS(Status)) return Status;
 
     /* The locked pages are charged to the process, which must outlive them */
     Process = Mdl->Process;
@@ -257,17 +311,12 @@ typedef struct _IOP_FILE_USER_SEARCH
  */
 static
 BOOLEAN
-NTAPI
 IopIsOtherOpenOfFile(
     _In_ PHANDLE_TABLE_ENTRY HandleTableEntry,
-    _In_ HANDLE Handle,
-    _In_opt_ PVOID Context)
+    _In_ PIOP_FILE_USER_SEARCH Search)
 {
-    PIOP_FILE_USER_SEARCH Search = Context;
     POBJECT_HEADER Header;
     PFILE_OBJECT Other;
-
-    UNREFERENCED_PARAMETER(Handle);
 
     ASSERT(Search != NULL);
     ASSERT(Search->FileObject != NULL);
@@ -280,10 +329,25 @@ IopIsOtherOpenOfFile(
     Other = (PFILE_OBJECT)&Header->Body;
     if (Other == Search->FileObject) return FALSE;
     if (Other->DeviceObject != Search->FileObject->DeviceObject) return FALSE;
-    if (Other->FsContext != Search->FileObject->FsContext) return FALSE;
+    return Other->FsContext == Search->FileObject->FsContext;
+}
 
-    Search->Found = TRUE;
-    return TRUE;
+static
+BOOLEAN
+NTAPI
+IopFindOtherOpenOfFile(
+    _In_ PHANDLE_TABLE HandleTable,
+    _Inout_ PHANDLE_TABLE_ENTRY HandleTableEntry,
+    _In_ HANDLE Handle,
+    _In_opt_ PVOID Context)
+{
+    PIOP_FILE_USER_SEARCH Search = Context;
+
+    UNREFERENCED_PARAMETER(Handle);
+
+    Search->Found = IopIsOtherOpenOfFile(HandleTableEntry, Search);
+    ExUnlockHandleTableEntry(HandleTable, HandleTableEntry);
+    return Search->Found;
 }
 
 /*
@@ -322,7 +386,7 @@ IopQueryProcessIdsUsingFile(
         if (HandleTable == NULL) continue;
 
         Search.Found = FALSE;
-        ExEnumHandleTable(HandleTable, IopIsOtherOpenOfFile, &Search, NULL);
+        ExEnumHandleTable(HandleTable, IopFindOtherOpenOfFile, &Search, NULL);
         ObDereferenceProcessHandleTable(Process);
 
         if (!Search.Found) continue;
@@ -428,30 +492,10 @@ IopAnswerFromFileObject(
         case FileModeInformation:
         {
             PFILE_MODE_INFORMATION Info = Buffer;
-            ULONG Mode = 0;
-
-            if (FileObject->Flags & FO_WRITE_THROUGH)
-            {
-                Mode |= FILE_WRITE_THROUGH;
-            }
-            if (FileObject->Flags & FO_SEQUENTIAL_ONLY)
-            {
-                Mode |= FILE_SEQUENTIAL_ONLY;
-            }
-            if (FileObject->Flags & FO_NO_INTERMEDIATE_BUFFERING)
-            {
-                Mode |= FILE_NO_INTERMEDIATE_BUFFERING;
-            }
-            if (FileObject->Flags & FO_SYNCHRONOUS_IO)
-            {
-                Mode |= (FileObject->Flags & FO_ALERTABLE_IO)
-                            ? FILE_SYNCHRONOUS_IO_ALERT
-                            : FILE_SYNCHRONOUS_IO_NONALERT;
-            }
 
             C_ASSERT(sizeof(*Info) == sizeof(ULONG));
             *ReturnedLength = sizeof(*Info);
-            return IopWriteAnswerUlong(&Info->Mode, Mode);
+            return IopWriteAnswerUlong(&Info->Mode, IopFileObjectMode(FileObject));
         }
 
         case FileAlignmentInformation:
@@ -1002,29 +1046,28 @@ NtQueryInformationFile(
     if (FileInformationClass == FilePositionInformation &&
         (FileObject->Flags & FO_SYNCHRONOUS_IO))
     {
-        Status = IopLockFileObject(FileObject, PreviousMode);
-        if (Status != STATUS_SUCCESS)
-        {
-            ObDereferenceObject(FileObject);
-            return Status;
-        }
+        PFILE_POSITION_INFORMATION Answer = FileInformation;
+        LARGE_INTEGER Position;
+
+        Status = IopTakeTurnOnFile(FileObject, PreviousMode, &Locked);
+        if (Status != STATUS_SUCCESS) return Status;
+
+        /* Only the read of the position needs the file, not the write to the caller */
+        Position = FileObject->CurrentByteOffset;
+        IopUnlockFileObject(FileObject);
+        ObDereferenceObject(FileObject);
 
         _SEH2_TRY
         {
-            ((PFILE_POSITION_INFORMATION)FileInformation)->CurrentByteOffset =
-                FileObject->CurrentByteOffset;
-
+            Answer->CurrentByteOffset = Position;
+            IoStatusBlock->Information = sizeof(*Answer);
             IoStatusBlock->Status = STATUS_SUCCESS;
-            IoStatusBlock->Information = sizeof(FILE_POSITION_INFORMATION);
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
             Status = _SEH2_GetExceptionCode();
         }
         _SEH2_END;
-
-        IopUnlockFileObject(FileObject);
-        ObDereferenceObject(FileObject);
 
         return Status;
     }
@@ -1108,17 +1151,8 @@ NtQueryInformationFile(
                                 &Answered);
     }
 
-    if (FileObject->Flags & FO_SYNCHRONOUS_IO)
-    {
-        Status = IopLockFileObject(FileObject, PreviousMode);
-        if (Status != STATUS_SUCCESS)
-        {
-            ObDereferenceObject(FileObject);
-            return Status;
-        }
-
-        Locked = TRUE;
-    }
+    Status = IopTakeTurnOnFile(FileObject, PreviousMode, &Locked);
+    if (Status != STATUS_SUCCESS) return Status;
 
     Irp = IoAllocateIrp(DeviceObject->StackSize, FALSE);
     if (Irp == NULL)
@@ -1207,6 +1241,31 @@ NtQueryInformationFile(
     }
 
     return Status;
+}
+
+static
+BOOLEAN
+IopIsTargetNameValid(
+    _In_ FILE_INFORMATION_CLASS FileInformationClass,
+    _In_reads_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    PFILE_RENAME_INFORMATION Information = Buffer;
+
+    switch (FileInformationClass)
+    {
+        case FileRenameInformation:
+        case FileLinkInformation:
+        case FileMoveClusterInformation:
+        case FileRenameInformationEx:
+        case FileLinkInformationEx:
+            return Information->FileNameLength != 0 &&
+                   Information->FileNameLength % sizeof(WCHAR) == 0 &&
+                   Information->FileNameLength <= Length - FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName);
+
+        default:
+            return TRUE;
+    }
 }
 
 NTSTATUS
@@ -1307,6 +1366,13 @@ NtSetInformationFile(
         ExFreePoolWithTag(Buffer, TAG_IOBUF);
         ObDereferenceObject(FileObject);
         return Status;
+    }
+
+    if (!IopIsTargetNameValid(FileInformationClass, Buffer, Length))
+    {
+        ExFreePoolWithTag(Buffer, TAG_IOBUF);
+        ObDereferenceObject(FileObject);
+        return STATUS_INVALID_PARAMETER;
     }
 
     if (FileInformationClass == FileCompletionInformation)
@@ -1451,7 +1517,7 @@ NtSetInformationFile(
 
         Extension = FileObject->FileObjectExtension;
         Extension->PriorityHint = Hint->PriorityHint;
-        Extension->FoExtFlags |= IOP_FILE_OBJECT_EXT_PRIORITY_HINT;
+        InterlockedOr((PLONG)&Extension->FoExtFlags, IOP_FILE_OBJECT_EXT_PRIORITY_HINT);
 
         ExFreePoolWithTag(Buffer, TAG_IOBUF);
 
@@ -1532,17 +1598,11 @@ NtSetInformationFile(
         return Status;
     }
 
-    if (FileObject->Flags & FO_SYNCHRONOUS_IO)
+    Status = IopTakeTurnOnFile(FileObject, PreviousMode, &Locked);
+    if (Status != STATUS_SUCCESS)
     {
-        Status = IopLockFileObject(FileObject, PreviousMode);
-        if (Status != STATUS_SUCCESS)
-        {
-            ExFreePoolWithTag(Buffer, TAG_IOBUF);
-            ObDereferenceObject(FileObject);
-            return Status;
-        }
-
-        Locked = TRUE;
+        ExFreePoolWithTag(Buffer, TAG_IOBUF);
+        return Status;
     }
 
     Irp = IoAllocateIrp(DeviceObject->StackSize, FALSE);
@@ -1753,6 +1813,7 @@ NtQueryVolumeInformationFile(
 
     PAGED_CODE();
 
+    /* FIXME: kernel-mode callers still get the class checks; only user-mode callers should */
     if (FsInformationClass >= FileFsMaximumInformation)
     {
         return STATUS_INVALID_INFO_CLASS;
@@ -1763,14 +1824,14 @@ NtQueryVolumeInformationFile(
         return STATUS_INVALID_INFO_CLASS;
     }
 
-    if (Length < IopQueryFsOperationLength[FsInformationClass] &&
-        IopQueryFsOperationLength[FsInformationClass] != 0xFF)
-    {
-        return STATUS_INFO_LENGTH_MISMATCH;
-    }
-
     if (PreviousMode != KernelMode)
     {
+        if (Length < IopQueryFsOperationLength[FsInformationClass] &&
+            IopQueryFsOperationLength[FsInformationClass] != 0xFF)
+        {
+            return STATUS_INFO_LENGTH_MISMATCH;
+        }
+
         _SEH2_TRY
         {
             ProbeForWrite(FsInformation, Length, sizeof(ULONG));
@@ -1801,7 +1862,10 @@ NtQueryVolumeInformationFile(
 
     if (FsInformationClass == FileFsDeviceInformation)
     {
-        Status = IopQueryFsDeviceInformation(FileObject, IoStatusBlock, FsInformation, PreviousMode);
+        if (Length < sizeof(FILE_FS_DEVICE_INFORMATION))
+            Status = STATUS_INFO_LENGTH_MISMATCH;
+        else
+            Status = IopQueryFsDeviceInformation(FileObject, IoStatusBlock, FsInformation, PreviousMode);
         ObDereferenceObject(FileObject);
         return Status;
     }
@@ -1813,17 +1877,8 @@ NtQueryVolumeInformationFile(
         return STATUS_NO_SUCH_DEVICE;
     }
 
-    if (FileObject->Flags & FO_SYNCHRONOUS_IO)
-    {
-        Status = IopLockFileObject(FileObject, PreviousMode);
-        if (Status != STATUS_SUCCESS)
-        {
-            ObDereferenceObject(FileObject);
-            return Status;
-        }
-
-        Locked = TRUE;
-    }
+    Status = IopTakeTurnOnFile(FileObject, PreviousMode, &Locked);
+    if (Status != STATUS_SUCCESS) return Status;
 
     Irp = IoAllocateIrp(DeviceObject->StackSize, FALSE);
     if (Irp == NULL)
@@ -1970,17 +2025,8 @@ NtSetVolumeInformationFile(
         return STATUS_NO_SUCH_DEVICE;
     }
 
-    if (FileObject->Flags & FO_SYNCHRONOUS_IO)
-    {
-        Status = IopLockFileObject(FileObject, PreviousMode);
-        if (Status != STATUS_SUCCESS)
-        {
-            ObDereferenceObject(FileObject);
-            return Status;
-        }
-
-        Locked = TRUE;
-    }
+    Status = IopTakeTurnOnFile(FileObject, PreviousMode, &Locked);
+    if (Status != STATUS_SUCCESS) return Status;
 
     Irp = IoAllocateIrp(DeviceObject->StackSize, FALSE);
     if (Irp == NULL)
@@ -2192,18 +2238,8 @@ NtQueryInformationByName(
         return STATUS_INFO_LENGTH_MISMATCH;
     }
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteIoStatusBlock(IoStatusBlock);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, IoStatusBlock);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = IopQueryAttributesByName(ObjectAttributes,
                                       FileInformationClass,
@@ -2300,12 +2336,14 @@ IoQueryInformationByName(
     {
         ProbeForWriteIoStatusBlock(IoStatusBlock);
         ProbeForWrite(FileInformation, Length, sizeof(ULONG));
+        Status = STATUS_SUCCESS;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
+    if (!NT_SUCCESS(Status)) return Status;
 
     Buffer = ExAllocatePoolWithTag(PagedPool, Required, TAG_IOBUF);
     if (Buffer == NULL)

@@ -14,6 +14,7 @@
 #include <fwpmk.h>
 #include <ntstrsafe.h>
 #include <drivers/wfp/wfpshim.h>
+#include <drivers/wfp/wfpioctl.h>
 
 #define WFP_TAG 'pfWN'
 
@@ -35,15 +36,27 @@ typedef struct _WFP_SESSION
     UINT32 Flags;
     UINT32 TransactionTimeout;
     BOOLEAN InTransaction;
+    BOOLEAN ReadOnly;
 } WFP_SESSION, *PWFP_SESSION;
 
 typedef struct _WFP_PROVIDER
 {
     LIST_ENTRY Link;
-    GUID Key;
     PWFP_SESSION Owner;
     UCHAR State;
+    ULONG Length;
+    WFP_IOCTL_PROVIDER Data;
 } WFP_PROVIDER, *PWFP_PROVIDER;
+
+typedef struct _WFP_MANAGEMENT
+{
+    PWSTR Name;
+    PWSTR Description;
+    UINT32 Flags;
+    BOOLEAN HasProvider;
+    GUID ProviderKey;
+    FWP_BYTE_BLOB ProviderData;
+} WFP_MANAGEMENT, *PWFP_MANAGEMENT;
 
 typedef struct _WFP_SUBLAYER
 {
@@ -52,6 +65,8 @@ typedef struct _WFP_SUBLAYER
     UINT16 Weight;
     PWFP_SESSION Owner;
     UCHAR State;
+    UINT64 Id;
+    WFP_MANAGEMENT Management;
 } WFP_SUBLAYER, *PWFP_SUBLAYER;
 
 typedef struct _WFP_CALLOUT
@@ -72,6 +87,7 @@ typedef struct _WFP_CALLOUT
     FWPS_CALLOUT_FLOW_DELETE_NOTIFY_FN0 FlowDeleteFn;
     LONG FlowContexts;
     LONG Active;
+    PWFP_MANAGEMENT Management;
 } WFP_CALLOUT, *PWFP_CALLOUT;
 
 typedef struct _WFP_FILTER
@@ -97,8 +113,22 @@ typedef struct _WFP_FILTER
     PWSTR Name;
     PWSTR Description;
     FWP_BYTE_BLOB ProviderData;
+    struct _WFP_CONTEXT_COPY *ProviderContext;
     FWPS_FILTER0 Runtime;
 } WFP_FILTER, *PWFP_FILTER;
+
+typedef struct _WFP_CONTEXT_COPY
+{
+    FWPM_PROVIDER_CONTEXT2 Context;
+    union
+    {
+        FWP_BYTE_BLOB Blob;
+        FWPM_CLASSIFY_OPTIONS0 Options;
+    };
+    WFP_IOCTL_GENERAL_CONTEXT Data;
+} WFP_CONTEXT_COPY, *PWFP_CONTEXT_COPY;
+
+#define WFP_CONTEXT_COPY_SIZE(Length) (sizeof(WFP_CONTEXT_COPY) + 2 * ALIGN_UP_BY((SIZE_T)(Length), sizeof(UINT64)))
 
 typedef struct _WFP_FLOW_CONTEXT
 {
@@ -123,6 +153,8 @@ typedef struct _WFP_FLOW
     UCHAR Protocol;
     BOOLEAN Outbound;
     BOOLEAN Loopback;
+    BOOLEAN SendEnded;
+    BOOLEAN ReceiveEnded;
     LIST_ENTRY Contexts;
 } WFP_FLOW, *PWFP_FLOW;
 
@@ -197,6 +229,38 @@ WfpClassify(
     _In_opt_ PVOID LayerDataContext,
     _Out_ FWPS_CLASSIFY_OUT0 *ClassifyOut);
 
+VOID
+WfpClassifyInjected(
+    _In_ UINT16 LayerId,
+    _In_reads_(ValueCount) FWPS_INCOMING_VALUE0 *Values,
+    _In_ ULONG ValueCount,
+    _In_ const FWPS_INCOMING_METADATA_VALUES0 *Metadata,
+    _In_ UINT64 FlowId,
+    _In_ UINT32 InjectorCalloutId,
+    _In_opt_ PWFP_LAYER_DATA_ROUTINE LayerDataRoutine,
+    _In_opt_ PVOID LayerDataContext,
+    _Out_ FWPS_CLASSIFY_OUT0 *ClassifyOut);
+
+NTSTATUS
+WfpClassifyStreamInjection(
+    _In_ UINT64 FlowId,
+    _In_ UINT32 InjectorCalloutId,
+    _In_ ULONG StreamFlags,
+    _In_reads_bytes_opt_(Length) const VOID *Data,
+    _In_ ULONG Length,
+    _Out_ PULONG64 EndpointId,
+    _Out_ WFP_SHIM_STREAM_ACTION *Action);
+
+VOID
+WfpEndStreamDirection(
+    _In_ UINT64 FlowId,
+    _In_ ULONG StreamFlags);
+
+BOOLEAN
+WfpStreamDropped(
+    _In_ const WFP_FILTER *Filter,
+    _Inout_ PVOID LayerData);
+
 PWFP_PACKET
 WfpCreatePacket(
     _In_reads_bytes_opt_(HeaderLength) const VOID *Header,
@@ -211,12 +275,73 @@ WfpDereferencePacket(
     _In_ PWFP_PACKET Packet);
 
 NTSTATUS
+WfpAddGeneralContext(
+    _In_ HANDLE EngineHandle,
+    _In_reads_bytes_(Length) const WFP_IOCTL_GENERAL_CONTEXT *Data,
+    _In_ ULONG Length,
+    _Out_ PUINT64 Id);
+
+NTSTATUS
+WfpGetProviderObject(
+    _In_ HANDLE EngineHandle,
+    _In_ BOOLEAN IsContext,
+    _In_opt_ const GUID *Key,
+    _In_ UINT64 Id,
+    _Out_writes_bytes_(Capacity) PVOID Buffer,
+    _In_ ULONG Capacity,
+    _Out_ PULONG Length);
+
+NTSTATUS
+WfpDeleteGeneralContext(
+    _In_ HANDLE EngineHandle,
+    _In_opt_ const GUID *Key,
+    _In_ UINT64 Id);
+
+VOID
+WfpUnpackContext(
+    _Inout_ PWFP_CONTEXT_COPY Copy,
+    _In_ ULONG Length);
+
+NTSTATUS
+WfpSnapshotFilters(
+    _In_ HANDLE EngineHandle,
+    _In_opt_ const FWPM_FILTER_ENUM_TEMPLATE0 *Template,
+    _Outptr_result_buffer_(*Count) FWPM_FILTER0 ***Filters,
+    _Out_ UINT32 *Count);
+
+NTSTATUS
 WfpQueryFilter(
     _In_ HANDLE EngineHandle,
     _In_opt_ const GUID *Key,
     _In_ UINT64 Id,
     _Out_ FWPM_FILTER0 **Result,
     _Out_ PSIZE_T Size);
+
+NTSTATUS
+WfpSubscribeCallouts(
+    _In_ PVOID Owner,
+    _In_ const WFP_IOCTL_CALLOUT_SUBSCRIPTION *Input,
+    _Out_ PULONG Id);
+
+NTSTATUS
+WfpUnsubscribeCallouts(
+    _In_ PVOID Owner,
+    _In_ ULONG Id);
+
+NTSTATUS
+WfpReadCalloutChange(
+    _In_ PVOID Owner,
+    _In_ ULONG Id,
+    _Out_ PWFP_IOCTL_CALLOUT_CHANGE Change);
+
+VOID
+WfpQueueCalloutChangeLocked(
+    _In_ PWFP_CALLOUT Callout,
+    _In_ FWPM_CHANGE_TYPE Type);
+
+VOID
+WfpSetServiceState(
+    _In_ FWPM_SERVICE_STATE NewState);
 
 NTSTATUS
 WfpCreateDevice(

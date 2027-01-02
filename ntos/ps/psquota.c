@@ -181,20 +181,6 @@ PsInitializeQuotaSystem(VOID)
     PspDefaultQuotaBlock.ProcessCount = 1;
 }
 
-VOID
-NTAPI
-PspInsertQuotaBlock(
-    _In_ PEPROCESS_QUOTA_BLOCK QuotaBlock)
-{
-    KIRQL OldIrql;
-
-    PAGED_CODE();
-
-    KeAcquireSpinLock(&PspQuotaLock, &OldIrql);
-    InsertTailList(&PspQuotaBlockList, &QuotaBlock->QuotaList);
-    KeReleaseSpinLock(&PspQuotaLock, OldIrql);
-}
-
 /*
  * A new process shares its parent's block, so a limit set on a parent bounds
  * the whole tree below it. A process with no parent shares the default one.
@@ -560,8 +546,18 @@ PspQueryQuotaLimits(
     Limits.MinimumWorkingSetSize = (SIZE_T)Process->Vm.Instance.MinimumWorkingSetSize << PAGE_SHIFT;
     Limits.MaximumWorkingSetSize = (SIZE_T)Process->Vm.Instance.MaximumWorkingSetSize << PAGE_SHIFT;
     Limits.TimeLimit.QuadPart = -1LL;
+    Limits.Flags = (Process->Vm.Instance.Flags.MinimumWorkingSetHard ? QUOTA_LIMITS_HARDWS_MIN_ENABLE : QUOTA_LIMITS_HARDWS_MIN_DISABLE) |
+                   (Process->Vm.Instance.Flags.MaximumWorkingSetHard ? QUOTA_LIMITS_HARDWS_MAX_ENABLE : QUOTA_LIMITS_HARDWS_MAX_DISABLE);
 
-    RtlCopyMemory(Buffer, &Limits, Length);
+    _SEH2_TRY
+    {
+        RtlCopyMemory(Buffer, &Limits, Length);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
     *ReturnLength = Length;
 
     return STATUS_SUCCESS;
@@ -633,11 +629,19 @@ PspSetQuotaLimits(
             return STATUS_SUCCESS;
         }
 
+        /* One limit cannot be made hard and soft at once */
+        if ((Limits.Flags & (QUOTA_LIMITS_HARDWS_MIN_ENABLE | QUOTA_LIMITS_HARDWS_MIN_DISABLE)) == (QUOTA_LIMITS_HARDWS_MIN_ENABLE | QUOTA_LIMITS_HARDWS_MIN_DISABLE) ||
+            (Limits.Flags & (QUOTA_LIMITS_HARDWS_MAX_ENABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE)) == (QUOTA_LIMITS_HARDWS_MAX_ENABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE))
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+
         KeStackAttachProcess(&Process->Pcb, &ApcState);
-        Status = MmAdjustWorkingSetSize(Limits.MinimumWorkingSetSize,
-                                        Limits.MaximumWorkingSetSize,
-                                        0,
-                                        FALSE);
+        Status = MmAdjustWorkingSetSizeEx(Limits.MinimumWorkingSetSize,
+                                          Limits.MaximumWorkingSetSize,
+                                          0,
+                                          FALSE,
+                                          Limits.Flags);
         KeUnstackDetachProcess(&ApcState);
 
         return Status;

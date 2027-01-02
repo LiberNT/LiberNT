@@ -107,6 +107,17 @@ void Test_MaskBlt_1bpp()
     ok_err(0xDEADBEEF);
     ok(ret == 0, "MaskBlt should fail, but succeeded (%d)\n", ret);
 
+    /* a source DC is required even by a ROP4 that uses no source */
+    SetLastError(0xDEADBEEF);
+    ret = MaskBlt(hdcDst, 0, 0, 8, 1, NULL, 0, 0, NULL, 0, 0, MAKEROP4(PATCOPY, PATCOPY));
+    ok_err(0xDEADBEEF);
+    ok(ret == 0, "MaskBlt (PATCOPY / PATCOPY) without a source returned %d\n", ret);
+
+    SetLastError(0xDEADBEEF);
+    ret = MaskBlt(hdcDst, 0, 0, 8, 1, NULL, 0, 0, hbmMsk, 0, 0, MAKEROP4(PATCOPY, 0xAA0000));
+    ok_err(0xDEADBEEF);
+    ok(ret == 0, "MaskBlt (PATCOPY / NOOP) with a mask and without a source returned %d\n", ret);
+
     /* Try with a mask that is smaller than the rect */
     DeleteObject(hbmMsk);
     pbmi->bmiHeader.biWidth = 4;
@@ -300,8 +311,17 @@ void Test_MaskBlt_DefaultBitmap()
         BITMAPINFOHEADER bmiHeader;
         ULONG aulColors[2];
     } bmiData = {{sizeof(BITMAPINFOHEADER), 8, 1, 1, 1, BI_RGB, 0, 10, 10, 2,0}, {0, 0xFFFFFF}};
+    BITMAPINFO bmi32 = {{sizeof(BITMAPINFOHEADER), 1, 1, 1, 32, BI_RGB}};
+    HDC hdcDib32;
+    HBITMAP hbmDib32, hbmDib32Old, hbmMono, hbmMemOld;
+    PVOID pvBits32;
     PUCHAR pjBits;
     BOOL ret;
+
+    hdcDib32 = CreateCompatibleDC(NULL);
+    hbmDib32 = CreateDIBSection(hdcDib32, &bmi32, DIB_RGB_COLORS, &pvBits32, NULL, 0);
+    ok(hbmDib32 != NULL, "CreateDIBSection failed\n");
+    hbmDib32Old = SelectObject(hdcDib32, hbmDib32);
 
     hdcMem = CreateCompatibleDC(NULL);
     ok(hdcMem != NULL, "CreateCompatibleDC failed\n");
@@ -322,15 +342,116 @@ void Test_MaskBlt_DefaultBitmap()
     ok_err(0xDEADBEEF);
     ok(ret == 1, "BitBlt to the default bitmap failed (%d)\n", ret);
 
+    /* unlike BitBlt, MaskBlt fails without an error from a DC that still holds its default bitmap */
     SetLastError(0xDEADBEEF);
     ret = MaskBlt(hdcDib, 0, 0, 8, 1, hdcMem, 0, 0, NULL, 0, 0, MAKEROP4(SRCCOPY, SRCCOPY));
     ok_err(0xDEADBEEF);
-    ok(ret == 1, "MaskBlt from the default bitmap failed (%d)\n", ret);
+    ok(ret == 0, "MaskBlt from the default bitmap returned %d\n", ret);
 
+    SetLastError(0xDEADBEEF);
+    ret = MaskBlt(hdcDib, 0, 0, 1, 1, hdcMem, 0, 0, NULL, 0, 0, MAKEROP4(SRCCOPY, SRCCOPY));
+    ok_err(0xDEADBEEF);
+    ok(ret == 0, "MaskBlt of the default bitmap's pixel returned %d\n", ret);
+
+    SetLastError(0xDEADBEEF);
+    ret = MaskBlt(hdcDib32, 0, 0, 1, 1, hdcMem, 0, 0, NULL, 0, 0, MAKEROP4(SRCCOPY, SRCCOPY));
+    ok_err(0xDEADBEEF);
+    ok(ret == 0, "MaskBlt of the default bitmap to 32 bpp returned %d\n", ret);
+
+    hbmMono = CreateBitmap(8, 1, 1, 1, NULL);
+    hbmMemOld = SelectObject(hdcMem, hbmMono);
+    SetLastError(0xDEADBEEF);
+    ret = MaskBlt(hdcDib, 0, 0, 8, 1, hdcMem, 0, 0, NULL, 0, 0, MAKEROP4(SRCCOPY, SRCCOPY));
+    ok_err(0xDEADBEEF);
+    ok(ret == 1, "MaskBlt from a monochrome bitmap returned %d\n", ret);
+    SelectObject(hdcMem, hbmMemOld);
+    DeleteObject(hbmMono);
+
+    /* the source rectangle is not checked against the source bitmap */
+    SetLastError(0xDEADBEEF);
+    ret = MaskBlt(hdcMem, 0, 0, 2, 1, hdcDib, 7, 0, NULL, 0, 0, MAKEROP4(SRCCOPY, SRCCOPY));
+    ok_err(0xDEADBEEF);
+    ok(ret == 1, "MaskBlt past the source's right edge returned %d\n", ret);
+
+    SetLastError(0xDEADBEEF);
+    ret = MaskBlt(hdcMem, 0, 0, 1, 1, hdcDib, -1, 0, NULL, 0, 0, MAKEROP4(SRCCOPY, SRCCOPY));
+    ok_err(0xDEADBEEF);
+    ok(ret == 1, "MaskBlt left of the source returned %d\n", ret);
+
+    SetLastError(0xDEADBEEF);
+    ret = MaskBlt(hdcMem, 0, 0, 1, 1, hdcDib, 7, 0, NULL, 0, 0, MAKEROP4(SRCCOPY, SRCCOPY));
+    ok_err(0xDEADBEEF);
+    ok(ret == 1, "MaskBlt of the source's last pixel returned %d\n", ret);
+
+    SelectObject(hdcDib32, hbmDib32Old);
+    DeleteObject(hbmDib32);
+    DeleteDC(hdcDib32);
     SelectObject(hdcDib, hbmOld);
     DeleteObject(hbmDib);
     DeleteDC(hdcDib);
     DeleteDC(hdcMem);
+}
+
+void Test_MaskBlt_MaskOrigin()
+{
+    static const struct
+    {
+        LONG x, y, cx, cy;
+        BOOL Result;
+    } Tests[] =
+    {
+        { 0, 0, 32, 32, TRUE },
+        { 32, 32, 32, 32, TRUE },
+        { 33, 0, 32, 32, FALSE },
+        { 0, 33, 32, 32, FALSE },
+        { 64, 0, 32, 32, FALSE },
+        { -1, 0, 32, 32, FALSE },
+        { 0, -1, 32, 32, FALSE },
+        { -8, 0, 8, 8, FALSE },
+        { 0, -8, 8, 8, FALSE },
+        { -0x10000000, 0, 32, 32, FALSE },
+        { 0, -0x1000000, 32, 32, FALSE },
+        { MAXLONG - 15, 0, 32, 32, FALSE },
+        { 0, MAXLONG - 15, 32, 32, FALSE },
+        { MAXLONG, MAXLONG, 32, 32, FALSE },
+        { MINLONG, 0, 32, 32, FALSE },
+        { 0, MINLONG, 32, 32, FALSE },
+        { 0, 0, -8, 8, TRUE },
+        { 0, 0, 0, 0, TRUE },
+        { 100, 0, 0, 0, TRUE },
+    };
+    HDC hdcDst, hdcSrc;
+    HBITMAP hbmDst, hbmSrc, hbmMsk;
+    BYTE ajMask[64 * 8];
+    ULONG i;
+    BOOL ret;
+
+    FillMemory(ajMask, sizeof(ajMask), 0xFF);
+    hdcDst = CreateCompatibleDC(NULL);
+    hdcSrc = CreateCompatibleDC(NULL);
+    hbmDst = CreateBitmap(64, 64, 1, 32, NULL);
+    hbmSrc = CreateBitmap(64, 64, 1, 32, NULL);
+    hbmMsk = CreateBitmap(64, 64, 1, 1, ajMask);
+    ok(hbmDst && hbmSrc && hbmMsk, "CreateBitmap failed\n");
+    hbmDst = SelectObject(hdcDst, hbmDst);
+    hbmSrc = SelectObject(hdcSrc, hbmSrc);
+
+    for (i = 0; i < _countof(Tests); i++)
+    {
+        SetLastError(0xDEADBEEF);
+        ret = MaskBlt(hdcDst, 0, 0, Tests[i].cx, Tests[i].cy, hdcSrc, 0, 0, hbmMsk, Tests[i].x, Tests[i].y,
+                      MAKEROP4(WHITENESS, SRCCOPY));
+        ok(ret == Tests[i].Result, "%ld,%ld %ldx%ld: returned %d\n",
+           Tests[i].x, Tests[i].y, Tests[i].cx, Tests[i].cy, ret);
+        ok(GetLastError() == (Tests[i].Result ? 0xDEADBEEF : ERROR_INVALID_PARAMETER), "%ld,%ld %ldx%ld: error %lu\n",
+           Tests[i].x, Tests[i].y, Tests[i].cx, Tests[i].cy, GetLastError());
+    }
+
+    DeleteObject(SelectObject(hdcDst, hbmDst));
+    DeleteObject(SelectObject(hdcSrc, hbmSrc));
+    DeleteObject(hbmMsk);
+    DeleteDC(hdcDst);
+    DeleteDC(hdcSrc);
 }
 
 START_TEST(MaskBlt)
@@ -342,4 +463,5 @@ START_TEST(MaskBlt)
     Test_MaskBlt_32bpp();
     Test_MaskBlt_Brush();
     Test_MaskBlt_DefaultBitmap();
+    Test_MaskBlt_MaskOrigin();
 }

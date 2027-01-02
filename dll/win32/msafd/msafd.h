@@ -432,6 +432,27 @@ WSPDisconnectEx(
     IN DWORD dwFlags,
     IN DWORD reserved);
 
+BOOL
+WSPAPI
+WSPTransmitFile(
+    IN SOCKET hSocket,
+    IN HANDLE hFile,
+    IN DWORD nNumberOfBytesToWrite,
+    IN DWORD nNumberOfBytesPerSend,
+    IN LPOVERLAPPED lpOverlapped,
+    IN LPTRANSMIT_FILE_BUFFERS lpTransmitBuffers,
+    IN DWORD dwFlags);
+
+BOOL
+WSPAPI
+WSPTransmitPackets(
+    IN SOCKET hSocket,
+    IN LPTRANSMIT_PACKETS_ELEMENT lpPacketArray,
+    IN DWORD nElementCount,
+    IN DWORD nSendSize,
+    IN LPOVERLAPPED lpOverlapped,
+    IN DWORD dwFlags);
+
 INT
 PASCAL
 WSPRecvMsg(
@@ -527,9 +548,19 @@ VOID SockProcessQueuedAsyncSelect(
 	PIO_STATUS_BLOCK IoStatusBlock
 );
 
+PSOCKET_INFORMATION
+SockFindAndReferenceSocket(
+    SOCKET Handle
+);
+
 VOID
 SockDereferenceSocket(
 	PSOCKET_INFORMATION Socket
+);
+
+VOID
+SockFreeAsyncData(
+	PASYNC_DATA AsyncData
 );
 
 VOID

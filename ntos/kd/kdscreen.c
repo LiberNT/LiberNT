@@ -30,6 +30,9 @@ static BOOLEAN KdpScreenJoinedEarly = FALSE;
 /* Between KdpScreenEnterStop() and KdpScreenRelease(): what is printed is drawn at once */
 static BOOLEAN KdpScreenStopped = FALSE;
 
+/* The stop has not waited for anyone yet, so the display is still with its owner */
+static BOOLEAN KdpScreenPending = FALSE;
+
 #define KDP_SCREEN_TEXT_SIZE 8192
 
 /*
@@ -64,6 +67,10 @@ static LARGE_INTEGER KdpScreenHeldSince;
 static CHAR KdpScreenRow[KDP_SCREEN_ROW_SIZE + 2] = "\r";
 static ULONG KdpScreenRowLength;
 static ULONG KdpScreenColumns;
+
+/* The part of the screen the console was laid out on */
+static ULONG KdpScreenWidth;
+static ULONG KdpScreenHeight;
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -120,6 +127,13 @@ KdpScreenSetConsole(
     /* FIXME: rows wider than KDP_SCREEN_ROW_SIZE or of unknown width are not tracked, so a backspace erases nothing there */
     KdpScreenColumns = (Columns <= KDP_SCREEN_ROW_SIZE) ? Columns : 0;
 
+    /* The display driver may show less of the screen than the console was laid out for */
+    if ((Width != KdpScreenWidth) || (Height != KdpScreenHeight))
+        Clear = TRUE;
+
+    KdpScreenWidth = Width;
+    KdpScreenHeight = Height;
+
     if (Clear)
     {
         InbvResetDisplay();
@@ -169,14 +183,14 @@ static
 VOID
 KdpScreenJoin(VOID)
 {
-    PKD_DISPATCH_TABLE Table = &DispatchTable[KdScreen];
+    PKDP_PROVIDER Table = &KdpProviderTable[KdScreen];
 
     if (KdpScreenInitialised)
         return;
 
-    Table->KdpPrintRoutine = KdpScreenPrint;
+    Table->Print = KdpScreenPrint;
     if (!KdpScreenJoinedEarly)
-        InsertTailList(&KdProviders, &Table->KdProvidersList);
+        InsertTailList(&KdProviders, &Table->Link);
     KdpScreenInitialised = TRUE;
 }
 
@@ -196,7 +210,7 @@ KdpScreenPrintCallback(
 
 /*
  * Takes the display and makes it fit to read text on. Returns TRUE when it had
- * to be taken from somebody, which is what KdpScreenRelease() needs to know.
+ * to be taken from somebody.
  */
 BOOLEAN
 KdpScreenAcquire(VOID)
@@ -214,11 +228,6 @@ KdpScreenAcquire(VOID)
     return TRUE;
 }
 
-/*
- * The machine has stopped and something wants the screen to show why. The
- * display is taken whether or not the screen was one of the places the output
- * was going, because a stopped machine has nowhere else to say it.
- */
 static
 VOID
 KdpScreenReplayTail(VOID)
@@ -271,17 +280,23 @@ KdpScreenReplayBoot(VOID)
         InbvDisplayString(KdpScreenBootText + Start);
 }
 
+/*
+ * The machine has stopped and something wants the screen to show why, whether
+ * or not the screen was one of the places the output was going. The commands of
+ * a breakpoint may let the machine go on by themselves, and a display driver
+ * loses its picture each time, so the display is only taken once the debugger
+ * waits for someone. Returns TRUE when it belongs to somebody, which is what
+ * KdpScreenRelease() needs to know.
+ */
 BOOLEAN
 KdpScreenEnterStop(
     _In_ BOOLEAN Requested)
 {
-    BOOLEAN Acquired;
-
     if (!Requested && !KdpDebugMode.Screen)
         return FALSE;
 
     KdpScreenStopped = TRUE;
-    Acquired = KdpScreenAcquire();
+    KdpScreenPending = InbvIsBootDriverInstalled() && !InbvCheckDisplayOwnership();
 
     if (!KdpScreenInitialised && InbvIsBootDriverInstalled())
     {
@@ -289,10 +304,10 @@ KdpScreenEnterStop(
         KdpScreenJoinedForStop = TRUE;
     }
 
-    if (Acquired)
+    if (KdpScreenPending)
         KdpScreenReplayTail();
 
-    return Acquired;
+    return KdpScreenPending;
 }
 
 /*
@@ -302,19 +317,24 @@ VOID
 KdpScreenRelease(
     _In_ BOOLEAN DisplayAcquired)
 {
+    BOOLEAN Taken = DisplayAcquired && !KdpScreenPending;
+
     KdpScreenHeld = FALSE;
+    if (KdpScreenPending)
+        KdpScreenStopLength = 0;
+    KdpScreenPending = FALSE;
     KdpScreenFlushStop();
     KdpScreenStopped = FALSE;
 
     if (KdpScreenJoinedForStop)
     {
         if (!KdpScreenJoinedEarly)
-            RemoveEntryList(&DispatchTable[KdScreen].KdProvidersList);
+            RemoveEntryList(&KdpProviderTable[KdScreen].Link);
         KdpScreenInitialised = FALSE;
         KdpScreenJoinedForStop = FALSE;
     }
 
-    if (!DisplayAcquired)
+    if (!Taken)
         return;
 
     InbvNotifyDisplayOwnershipChange(FALSE);
@@ -327,6 +347,7 @@ KdpScreenEnterBugCheck(
     if (!InbvIsBootDriverInstalled())
         return;
 
+    KdpScreenPending = FALSE;
     KdpScreenStopped = TRUE;
 
     if (!KdpScreenInitialised ||
@@ -699,6 +720,14 @@ KdpScreenAddStop(
     {
         ULONG Chunk = KDP_SCREEN_TEXT_SIZE - KdpScreenStopLength;
 
+        if ((Chunk == 0) && KdpScreenPending)
+        {
+            /* The end of the text is what will be on the screen */
+            KdpScreenStopLength = KDP_SCREEN_TEXT_SIZE / 2;
+            RtlMoveMemory(KdpScreenStopText, KdpScreenStopText + KDP_SCREEN_TEXT_SIZE - KdpScreenStopLength, KdpScreenStopLength);
+            continue;
+        }
+
         if (Chunk == 0)
         {
             KdpScreenFlushStop();
@@ -714,6 +743,9 @@ KdpScreenAddStop(
         String += Chunk;
         Length -= Chunk;
     }
+
+    if (KdpScreenPending)
+        return;
 
     if (!KdpScreenHeld)
     {
@@ -748,7 +780,7 @@ KdpScreenPrint(
         return;
     }
 
-    if (!KdpScreenCanDraw() || (Length == 0))
+    if ((!KdpScreenPending && !KdpScreenCanDraw()) || (Length == 0))
         return;
 
     if (KdpScreenMachineStopped() || !ReadAcquire(&KdpScreenDpcReady))
@@ -763,7 +795,8 @@ KdpScreenPrint(
 
 /*
  * The debugger holds what it prints while a command runs, so a listing is
- * drawn in one go instead of one repaint per line. Letting go draws it.
+ * drawn in one go instead of one repaint per line. Letting go draws it, and is
+ * what the debugger does before it waits for a key.
  */
 VOID
 KdpScreenHoldOutput(
@@ -771,8 +804,16 @@ KdpScreenHoldOutput(
 {
     KdpScreenHeld = Hold;
 
-    if (!Hold)
-        KdpScreenFlushStop();
+    if (Hold)
+        return;
+
+    if (KdpScreenPending)
+    {
+        KdpScreenPending = FALSE;
+        KdpScreenAcquire();
+    }
+
+    KdpScreenFlushStop();
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -780,45 +821,46 @@ KdpScreenHoldOutput(
 NTSTATUS
 NTAPI
 KdpScreenInit(
-    _In_ PKD_DISPATCH_TABLE DispatchTable,
+    _In_ PKDP_PROVIDER Provider,
     _In_ ULONG BootPhase)
 {
-    if (!KdpDebugMode.Screen)
-        return STATUS_PORT_DISCONNECTED;
-
-    if (BootPhase == 0)
+    if (KdpDebugMode.Screen == 0 || (BootPhase == 1 && !InbvIsBootDriverInstalled()))
     {
-        /* Until the boot video driver is there, only the early screen console can draw */
-        DispatchTable->KdpPrintRoutine = KdpScreenPrint;
-        ASSERT(!KdpScreenJoinedEarly && !KdpScreenInitialised);
-        if (KdpEarlyScreenRoutine != NULL)
-        {
-            InsertTailList(&KdProviders, &DispatchTable->KdProvidersList);
-            KdpScreenJoinedEarly = TRUE;
-        }
-        return STATUS_SUCCESS;
+        if (BootPhase == 1)
+            KdpEarlyScreenRoutine = NULL;
+        return STATUS_PORT_DISCONNECTED;
     }
 
-    if (BootPhase == 1)
+    switch (BootPhase)
     {
-        KdpEarlyScreenRoutine = NULL;
+        /* Until the boot video driver is there, only the early screen console can draw */
+        case 0:
+            ASSERT(!KdpScreenInitialised);
+            ASSERT(!KdpScreenJoinedEarly);
+            Provider->Print = KdpScreenPrint;
 
-        if (!InbvIsBootDriverInstalled())
-            return STATUS_PORT_DISCONNECTED;
+            KdpScreenJoinedEarly = (KdpEarlyScreenRoutine != NULL);
+            if (KdpScreenJoinedEarly)
+                InsertTailList(&KdProviders, &Provider->Link);
+            break;
 
-        KeInitializeSpinLock(&KdpScreenQueueLock);
-        KeInitializeDpc(&KdpScreenDpc, KdpScreenDpcRoutine, NULL);
-        KdpScreenTimer = ExAllocateTimer(KdpScreenTimerRoutine, NULL, EX_TIMER_HIGH_RESOLUTION);
-        if (KdpScreenTimer != NULL)
-            WriteRelease(&KdpScreenDpcReady, TRUE);
+        case 1:
+            KdpEarlyScreenRoutine = NULL;
 
-        if (!KdpScreenAcquire())
-            KdpScreenSetConsole(TRUE);
-        KdpScreenReplayBoot();
-        KdpScreenInitialised = TRUE;
+            KeInitializeSpinLock(&KdpScreenQueueLock);
+            KeInitializeDpc(&KdpScreenDpc, KdpScreenDpcRoutine, NULL);
+            KdpScreenTimer = ExAllocateTimer(KdpScreenTimerRoutine, NULL, EX_TIMER_HIGH_RESOLUTION);
+            if (KdpScreenTimer != NULL)
+                WriteRelease(&KdpScreenDpcReady, TRUE);
 
-        if (!KdpScreenJoinedEarly)
-            InsertTailList(&KdProviders, &DispatchTable->KdProvidersList);
+            if (!KdpScreenAcquire())
+                KdpScreenSetConsole(TRUE);
+            KdpScreenReplayBoot();
+            KdpScreenInitialised = TRUE;
+
+            if (!KdpScreenJoinedEarly)
+                InsertTailList(&KdProviders, &Provider->Link);
+            break;
     }
 
     return STATUS_SUCCESS;

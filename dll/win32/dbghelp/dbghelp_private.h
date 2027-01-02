@@ -24,7 +24,7 @@
 #pragma once
 
 #include <stdarg.h>
-#if defined(__REACTOS__) && defined(DBGHELP_STATIC_LIB)
+#if defined(__LIBERNT__) && defined(DBGHELP_STATIC_LIB)
 #include <string.h>
 #include "compat.h"
 #include "wine/list.h"
@@ -36,7 +36,7 @@
 #include "dbghelp.h"
 #include "objbase.h"
 #include "oaidl.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "oleauto.h"
 #endif
 #include "winnls.h"
@@ -129,7 +129,7 @@ extern BOOL     dbghelp_opt_native;
 extern BOOL     dbghelp_opt_extension_api;
 extern BOOL     dbghelp_opt_real_path;
 extern BOOL     dbghelp_opt_source_actual_path;
-#if !defined(__REACTOS__) || !defined(DBGHELP_STATIC_LIB)
+#if !defined(__LIBERNT__) || !defined(DBGHELP_STATIC_LIB)
 extern SYSTEM_INFO sysinfo;
 #endif
 
@@ -614,6 +614,9 @@ struct process
     BOOL                        is_host_64bit;
     BOOL (*read_memory)(void *, ULONG64, void *, SIZE_T);
     void                       *read_memory_user;
+#ifdef __LIBERNT__
+    unsigned                    sessions;
+#endif
 };
 
 static inline BOOL read_process_memory(const struct process *process, UINT64 addr, void *buf, size_t size)
@@ -698,14 +701,24 @@ struct dump_module
     DWORD                               timestamp;
     DWORD                               checksum;
     WCHAR                               name[MAX_PATH];
+#ifdef __LIBERNT__
+    BYTE*                               cv_record;
+    ULONG                               cv_size;
+#endif
 };
 
 struct dump_thread
 {
     ULONG                               tid;
-    ULONG                               prio_class;
-    ULONG                               curr_prio;
     DWORD                               write_flags;
+};
+
+struct dump_captured_thread
+{
+    ULONG64                             teb;
+    LONG                                priority;
+    ULONG                               suspend_count;
+    CONTEXT                             context;
 };
 
 struct dump_context
@@ -718,12 +731,14 @@ struct dump_context
     ULONG64                             snapshot_create_time;
     ULONG64                             snapshot_kernel_time;
     ULONG64                             snapshot_user_time;
+    struct dump_captured_thread        *captured_threads;
+    DWORD                               priority_class;
     DWORD                               secondary_flags;
     BOOL                              (*saved_read_memory)(void *, ULONG64, void *, SIZE_T);
     void                               *saved_read_memory_user;
     DWORD                               pid;
     DWORD                               writer_tid;
-    HANDLE                              impersonation_token;
+    CONTEXT                             writer_context;
     unsigned                            flags_out;
     /* thread information */
     struct dump_thread*                 threads;
@@ -868,8 +883,13 @@ extern BOOL         pe_load_debug_directory(struct module* module,
                                             const BYTE* mapping,
                                             const IMAGE_SECTION_HEADER* sectp, DWORD nsect,
                                             const IMAGE_DEBUG_DIRECTORY* dbg, int nDbg);
+#ifdef __LIBERNT__
+extern DWORD        msc_get_file_indexinfo(void* image, DWORD size, const IMAGE_DEBUG_DIRECTORY* dbgdir, DWORD num_dir,
+                                           SYMSRV_INDEX_INFOW* info);
+#else
 extern DWORD        msc_get_file_indexinfo(void* image, const IMAGE_DEBUG_DIRECTORY* dbgdir, DWORD size,
                                            SYMSRV_INDEX_INFOW* info);
+#endif
 extern DWORD        pdb_get_file_indexinfo(void* image, DWORD size, SYMSRV_INDEX_INFOW* info);
 extern DWORD        dbg_get_file_indexinfo(void* image, DWORD size, SYMSRV_INDEX_INFOW* info);
 extern BOOL         old_pdb_virtual_unwind(struct cpu_stack_walk *csw, DWORD_PTR ip, union ctx *context);

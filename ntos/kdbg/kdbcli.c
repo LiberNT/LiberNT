@@ -88,7 +88,7 @@ static CHAR KdbpAliasBuffers[KDB_MAXIMUM_COMMAND_DEPTH][KDB_COMMAND_MAX];
 static ULONG KdbpCommandDepth;
 static CHAR KdbpPrintBuffer[1024];
 
-static PKDB_KTRAP_FRAME KdbpViewContext;
+static PCONTEXT KdbpViewContext;
 static CONTEXT KdbpRecordContext;
 static CONTEXT KdbpFrameContext;
 static BOOLEAN KdbpFrameSelected;
@@ -104,7 +104,7 @@ static CHAR KdbpDisplays[KDB_DISPLAY_MAX][KDB_BREAKPOINT_COMMANDS_MAX];
  * pointed at, which is the one that stopped unless it was told otherwise.
  */
 static
-PKDB_KTRAP_FRAME
+PCONTEXT
 KdbpContext(VOID)
 {
     if (KdbpFrameSelected)
@@ -652,6 +652,7 @@ KdbpCmdBreakPointList(
         PEPROCESS Process = NULL;
         PCHAR Condition = NULL;
         PCSTR Commands = NULL;
+        PCSTR Pending;
         ULONG Hits = 0;
         ULONG Ignore = 0;
 
@@ -690,6 +691,9 @@ KdbpCmdBreakPointList(
             if (!Global)
                 KdbpPrint(" in process %p", Process);
 
+            Pending = KdbpPendingBreakPointAction(Index);
+            if (Pending)
+                KdbpPrint(" %s", Pending);
             KdbpPrint(" hits %lu", Hits);
 
             if (Ignore != 0)
@@ -904,7 +908,10 @@ KdbpCmdBreakPointMemory(
     else if (_stricmp(Argv[1], "rw") == 0)
         AccessType = KdbAccessReadWrite;
     else if (_stricmp(Argv[1], "x") == 0)
+    {
         AccessType = KdbAccessExec;
+        Size = 1;
+    }
     else
     {
         KdbPuts("The access type is one of r, w, rw or x\n");
@@ -931,7 +938,13 @@ KdbpCmdBreakPointMemory(
         return TRUE;
     }
 
-    if ((AccessType != KdbAccessExec) && ((Address & (Size - 1)) != 0))
+    if (AccessType == KdbAccessExec && Size != 1)
+    {
+        KdbPuts("An execute breakpoint watches one byte\n");
+        return TRUE;
+    }
+
+    if ((Address & (Size - 1)) != 0)
     {
         KdbpPrint("%p is not aligned to the %Iu bytes watched\n", (PVOID)Address, Size);
         return TRUE;
@@ -942,7 +955,7 @@ KdbpCmdBreakPointMemory(
                                   (UCHAR)Size,
                                   AccessType,
                                   (Condition[0] != ANSI_NULL) ? Condition : NULL,
-                                  TRUE,
+                                  KdbpIsSystemAddress(Address) && !MmIsSessionAddress((PVOID)Address),
                                   &Number);
     if (!NT_SUCCESS(Status))
     {
@@ -968,6 +981,7 @@ KdbpBreakPointAction(
 {
     ULONG_PTR Number;
     LONG Index;
+    BOOLEAN All;
 
     if (Argc < 2)
     {
@@ -975,50 +989,33 @@ KdbpBreakPointAction(
         return TRUE;
     }
 
-    if (strcmp(Argv[1], "*") == 0)
-    {
-        for (Index = KdbpGetNextBreakPointNr(0);
-             Index >= 0;
-             Index = KdbpGetNextBreakPointNr((ULONG)Index + 1))
-        {
-            if (Action == 0)
-            {
-                KdbpDeleteBreakPoint(Index, NULL);
-
-                /* The numbers shift as they go, so start over */
-                Index = -1;
-                continue;
-            }
-
-            if (Action == 1)
-                KdbpDisableBreakPoint(Index, NULL);
-            else
-                KdbpEnableBreakPoint(Index, NULL);
-        }
-
-        return TRUE;
-    }
-
-    if (!KdbpGetHexNumber(Argv[1], &Number))
-    {
-        KdbpPrint("%s is not a breakpoint number\n", Argv[1]);
-        return TRUE;
-    }
-
-    if (Action == 0)
-    {
-        if (!KdbpDeleteBreakPoint((LONG)Number, NULL))
-            KdbpPrint("There is no breakpoint %s\n", Argv[1]);
-    }
-    else if (Action == 1)
-    {
-        if (!KdbpDisableBreakPoint((LONG)Number, NULL))
-            KdbpPrint("There is no breakpoint %s\n", Argv[1]);
-    }
+    All = strcmp(Argv[1], "*") == 0;
+    if (All)
+        Index = KdbpGetNextBreakPointNr(0);
     else
     {
-        if (!KdbpEnableBreakPoint((LONG)Number, NULL))
+        if (!KdbpGetHexNumber(Argv[1], &Number))
+        {
+            KdbpPrint("%s is not a breakpoint number\n", Argv[1]);
+            return TRUE;
+        }
+
+        if (Number > MAXLONG || KdbpGetNextBreakPointNr((ULONG)Number) != (LONG)Number)
+        {
             KdbpPrint("There is no breakpoint %s\n", Argv[1]);
+            return TRUE;
+        }
+        Index = (LONG)Number;
+    }
+
+    for (; Index >= 0; Index = All ? KdbpGetNextBreakPointNr((ULONG)Index + 1) : -1)
+    {
+        if (Action == 0)
+            KdbpDeleteBreakPoint(Index, NULL);
+        else if (Action == 1)
+            KdbpDisableBreakPoint(Index, NULL);
+        else if (!KdbpEnableBreakPoint(Index, NULL))
+            KdbpPrint("Cannot enable breakpoint %ld\n", Index);
     }
 
     return TRUE;
@@ -1051,7 +1048,7 @@ KdbpCmdRegisters(
     ULONG Argc,
     PCHAR Argv[])
 {
-    PKDB_KTRAP_FRAME Context = KdbpContext();
+    PCONTEXT Context = KdbpContext();
     ULONG Index;
     ULONG OnThisLine = 0;
 
@@ -1115,7 +1112,7 @@ KdbpCmdRegister(
     PCHAR Argv[])
 {
     static CHAR Expression[KDB_COMMAND_MAX];
-    PKDB_KTRAP_FRAME Context = KdbpContext();
+    PCONTEXT Context = KdbpContext();
     ULONGLONG Value = 0;
     ULONG Size = 0;
 
@@ -1172,7 +1169,7 @@ KdbpFindFloatingRegister(
 static
 VOID
 KdbpPrintFloatingRegister(
-    _In_ PKDB_KTRAP_FRAME Context,
+    _In_ PCONTEXT Context,
     _In_ const KDB_REGISTER *Register)
 {
     static const CHAR Digits[] = "0123456789abcdef";
@@ -1241,10 +1238,10 @@ KdbpParseHexBytes(
 }
 
 static
-PKDB_KTRAP_FRAME
+PCONTEXT
 KdbpFloatingContext(VOID)
 {
-    PKDB_KTRAP_FRAME Context = KdbpContext();
+    PCONTEXT Context = KdbpContext();
 
     if ((Context != NULL) && ((Context->ContextFlags & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT))
         return Context;
@@ -1259,7 +1256,7 @@ KdbpCmdFloatingRegisters(
     ULONG Argc,
     PCHAR Argv[])
 {
-    PKDB_KTRAP_FRAME Context = KdbpFloatingContext();
+    PCONTEXT Context = KdbpFloatingContext();
     const KDB_REGISTER *Register;
     ULONG Index;
 
@@ -1291,7 +1288,7 @@ KdbpCmdSetFloatingRegister(
 {
     UCHAR Value[KDB_MAXIMUM_FLOATING_REGISTER];
     const KDB_REGISTER *Register;
-    PKDB_KTRAP_FRAME Context;
+    PCONTEXT Context;
 
     if (Argc < 3)
     {
@@ -1329,8 +1326,8 @@ KdbpCmdSetFloatingRegister(
 static
 VOID
 KdbpPrintFrame(
-    _In_ PKDB_KTRAP_FRAME Walk,
-    _In_ PKDB_KTRAP_FRAME Context,
+    _In_ PCONTEXT Walk,
+    _In_ PCONTEXT Context,
     _In_ BOOLEAN Verbose,
     _In_ BOOLEAN ReturnAddress)
 {
@@ -1358,11 +1355,11 @@ KdbpPrintFrame(
 static
 VOID
 KdbpBackTrace(
-    _In_ PKDB_KTRAP_FRAME Context,
+    _In_ PCONTEXT Context,
     _In_ ULONG_PTR Limit,
     _In_ BOOLEAN Verbose)
 {
-    static KDB_KTRAP_FRAME Walk;
+    static CONTEXT Walk;
     ULONG Depth = 0;
 
     Walk = *Context;
@@ -1376,10 +1373,10 @@ KdbpBackTrace(
 }
 
 static
-PKDB_KTRAP_FRAME
+PCONTEXT
 KdbpThreadContext(
     _In_ PETHREAD Thread,
-    _Out_ PKDB_KTRAP_FRAME Buffer)
+    _Out_ PCONTEXT Buffer)
 {
     PVOID KernelStack = NULL;
     ULONG Processor;
@@ -1416,10 +1413,10 @@ KdbpBackTraceThread(
     _In_ PLIST_ENTRY Link,
     _In_opt_ PVOID Context)
 {
-    static KDB_KTRAP_FRAME ThreadContext;
+    static CONTEXT ThreadContext;
     PKDB_BACKTRACE_WALK Walk = Context;
     PETHREAD Thread = CONTAINING_RECORD(Link, ETHREAD, ThreadListEntry);
-    PKDB_KTRAP_FRAME Frame;
+    PCONTEXT Frame;
     CLIENT_ID Cid;
 
     RtlZeroMemory(&Cid, sizeof(Cid));
@@ -1485,7 +1482,7 @@ KdbpCmdBackTrace(
     ULONG Argc,
     PCHAR Argv[])
 {
-    PKDB_KTRAP_FRAME Context = KdbpContext();
+    PCONTEXT Context = KdbpContext();
     ULONG_PTR Limit = 32;
     BOOLEAN Verbose = FALSE;
     BOOLEAN All = FALSE;
@@ -1997,7 +1994,7 @@ KdbpCmdSymbols(
 static
 VOID
 KdbpUseContext(
-    _In_opt_ PKDB_KTRAP_FRAME Context,
+    _In_opt_ PCONTEXT Context,
     _In_ PCSTR What);
 
 static
@@ -2005,8 +2002,8 @@ VOID
 KdbpUseThreadContext(
     _In_ PETHREAD Thread)
 {
-    static KDB_KTRAP_FRAME ThreadContext;
-    PKDB_KTRAP_FRAME Context = KdbpThreadContext(Thread, &ThreadContext);
+    static CONTEXT ThreadContext;
+    PCONTEXT Context = KdbpThreadContext(Thread, &ThreadContext);
 
     if (Context == NULL)
         KdbpPrint("The registers of thread %p cannot be found\n", Thread);
@@ -2471,7 +2468,7 @@ KdbpCmdProcessor(
 static
 VOID
 KdbpUseContext(
-    _In_opt_ PKDB_KTRAP_FRAME Context,
+    _In_opt_ PCONTEXT Context,
     _In_ PCSTR What)
 {
     KdbpViewContext = Context;
@@ -2603,7 +2600,7 @@ KdbpCmdFrame(
     ULONG Argc,
     PCHAR Argv[])
 {
-    PKDB_KTRAP_FRAME Base = (KdbpViewContext != NULL) ? KdbpViewContext : KdbCurrentTrapFrame;
+    PCONTEXT Base = (KdbpViewContext != NULL) ? KdbpViewContext : KdbCurrentTrapFrame;
     ULONG_PTR Number = 0;
     ULONG Index;
 
@@ -3671,7 +3668,7 @@ VOID
 KdbpReportStop(
     _In_ BOOLEAN EnteredOnSingleStep)
 {
-    PKDB_KTRAP_FRAME Context = KdbpContext();
+    PCONTEXT Context = KdbpContext();
 
     if (EnteredOnSingleStep)
     {
@@ -3874,12 +3871,12 @@ KdbpCliInit(VOID)
 NTSTATUS
 NTAPI
 KdbInitialize(
-    _In_ PKD_DISPATCH_TABLE DispatchTable,
+    _In_ PKDP_PROVIDER Provider,
     _In_ ULONG BootPhase)
 {
     NTSTATUS Status;
 
-    UNREFERENCED_PARAMETER(DispatchTable);
+    UNREFERENCED_PARAMETER(Provider);
 
     if (BootPhase == 0)
     {

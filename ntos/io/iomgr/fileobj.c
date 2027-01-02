@@ -76,7 +76,7 @@ IopAllocateFileObjectExtension(
         return STATUS_SUCCESS;
     }
 
-    FileObject->Flags |= FO_FILE_OBJECT_HAS_EXTENSION;
+    InterlockedOr((PLONG)&FileObject->Flags, FO_FILE_OBJECT_HAS_EXTENSION);
 
     return STATUS_SUCCESS;
 }
@@ -90,9 +90,9 @@ IopCloseLocalFileObject(
     PFILE_OBJECT FileObject = (PFILE_OBJECT)&LocalFileObject->FileObjectBody;
 
     /* Nothing may keep a reference to an object that lives on its opener's stack */
-    ASSERT(LocalFileObject->ObjectHeader.PointerCount == 1);
+    ASSERT(((POBJECT_HEADER)LocalFileObject)->PointerCount == 1);
 
-    FileObject->Flags &= ~FO_HANDLE_CREATED;
+    InterlockedAnd((PLONG)&FileObject->Flags, ~FO_HANDLE_CREATED);
     IopDeleteFile(FileObject);
 }
 
@@ -161,7 +161,7 @@ IopDeleteFile(
         PFILE_OBJECT_EXTENSION Extension = FileObject->FileObjectExtension;
 
         FileObject->FileObjectExtension = NULL;
-        FileObject->Flags &= ~FO_FILE_OBJECT_HAS_EXTENSION;
+        InterlockedAnd((PLONG)&FileObject->Flags, ~FO_FILE_OBJECT_HAS_EXTENSION);
 
         if (Extension != NULL && Extension->IoStatusBlockRange != NULL)
         {
@@ -361,6 +361,13 @@ IopQueryNameInternal(
         Status = IopQueryFileSystemName(FileObject, &FileSystemName);
 
         if (FileObject->Flags & FO_SYNCHRONOUS_IO) IopUnlockFileObject(FileObject);
+
+        if (NT_SUCCESS(Status) && FileSystemName->FileNameLength == 0)
+        {
+            ExFreePoolWithTag(FileSystemName, TAG_IO_NAME);
+            FileSystemName = NULL;
+            Status = STATUS_OBJECT_PATH_INVALID;
+        }
 
         if (NT_SUCCESS(Status) &&
             DeviceLength + FileSystemName->FileNameLength + sizeof(WCHAR) > MAXUSHORT)
@@ -599,7 +606,7 @@ IopGetSetSecurityObject(
                 IoGetDevObjExtension((PDEVICE_OBJECT)ObjectBody);
 
             ExAcquireResourceExclusiveLite(&IopSecurityResource, TRUE);
-            Extension->ExtensionFlags &= ~DOE_DEFAULT_SD_PRESENT;
+            InterlockedAnd((PLONG)&Extension->ExtensionFlags, ~DOE_DEFAULT_SD_PRESENT);
             ((PDEVICE_OBJECT)ObjectBody)->SecurityDescriptor =
                 SecurityDescriptor;
             ExReleaseResourceLite(&IopSecurityResource);
@@ -674,43 +681,31 @@ IopGetSetSecurityObject(
     StackPtr->FileObject = FileObject;
     StackPtr->DeviceObject = DeviceObject;
 
-    if (OperationCode == QuerySecurityDescriptor)
+    switch (OperationCode)
     {
-        StackPtr->MajorFunction = IRP_MJ_QUERY_SECURITY;
-        StackPtr->Parameters.QuerySecurity.SecurityInformation =
-            *SecurityInformation;
-        StackPtr->Parameters.QuerySecurity.Length = *BufferLength;
-        Irp->UserBuffer = SecurityDescriptor;
-    }
-    else
-    {
-        StackPtr->MajorFunction = IRP_MJ_SET_SECURITY;
-        StackPtr->Parameters.SetSecurity.SecurityInformation =
-            *SecurityInformation;
-        StackPtr->Parameters.SetSecurity.SecurityDescriptor =
-            SecurityDescriptor;
+        case QuerySecurityDescriptor:
+            Irp->UserBuffer = SecurityDescriptor;
+            StackPtr->Parameters.QuerySecurity.Length = *BufferLength;
+            StackPtr->Parameters.QuerySecurity.SecurityInformation = *SecurityInformation;
+            StackPtr->MajorFunction = IRP_MJ_QUERY_SECURITY;
+            break;
+
+        default:
+            StackPtr->Parameters.SetSecurity.SecurityDescriptor = SecurityDescriptor;
+            StackPtr->Parameters.SetSecurity.SecurityInformation = *SecurityInformation;
+            StackPtr->MajorFunction = IRP_MJ_SET_SECURITY;
+            break;
     }
 
-    Status = IoCallDriver(DeviceObject, Irp);
-    if (Status == STATUS_PENDING)
-    {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-        Status = IoStatusBlock.Status;
-    }
+    Status = IopCallDriverAndWait(DeviceObject, Irp, &Event, &IoStatusBlock);
 
-    if (Status == STATUS_INVALID_DEVICE_REQUEST)
+    /* A file system without security ignores a set, and a query gets the descriptor of an unsecured file */
+    UnsupportedSecurity = (Status == STATUS_INVALID_DEVICE_REQUEST);
+    if (UnsupportedSecurity)
     {
-        UnsupportedSecurity = TRUE;
-        if (OperationCode == QuerySecurityDescriptor)
-        {
-            Status = IopQueryUnsupportedFileSecurityDescriptor(SecurityInformation,
-                                                               SecurityDescriptor,
-                                                               BufferLength);
-        }
-        else
-        {
-            Status = STATUS_SUCCESS;
-        }
+        Status = (OperationCode != QuerySecurityDescriptor)
+                     ? STATUS_SUCCESS
+                     : IopQueryUnsupportedFileSecurityDescriptor(SecurityInformation, SecurityDescriptor, BufferLength);
     }
 
     if (OperationCode == QuerySecurityDescriptor && !UnsupportedSecurity)
@@ -764,7 +759,7 @@ IopSetDeviceSecurityDescriptor(
     if (NT_SUCCESS(Status))
     {
         DeviceObject->SecurityDescriptor = Descriptor;
-        Extension->ExtensionFlags &= ~DOE_DEFAULT_SD_PRESENT;
+        InterlockedAnd((PLONG)&Extension->ExtensionFlags, ~DOE_DEFAULT_SD_PRESENT);
         SeDeassignSecurity(&Held);
     }
 
@@ -902,7 +897,7 @@ IopCreateStreamFileObject(
         if (FileObjectHandle != NULL) *FileObjectHandle = Handle;
     }
 
-    CreatedFileObject->Flags |= FO_HANDLE_CREATED;
+    InterlockedOr((PLONG)&CreatedFileObject->Flags, FO_HANDLE_CREATED);
 
     return CreatedFileObject;
 }
@@ -956,11 +951,11 @@ IoSetFileOrigin(
 
     if (Remote)
     {
-        FileObject->Flags |= FO_REMOTE_ORIGIN;
+        InterlockedOr((PLONG)&FileObject->Flags, FO_REMOTE_ORIGIN);
     }
     else
     {
-        FileObject->Flags &= ~FO_REMOTE_ORIGIN;
+        InterlockedAnd((PLONG)&FileObject->Flags, ~FO_REMOTE_ORIGIN);
     }
 
     return STATUS_SUCCESS;

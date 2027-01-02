@@ -7,6 +7,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #include "pspriv.h"
 #define NDEBUG
 #include <debug.h>
@@ -29,6 +30,9 @@ BOOLEAN PspUseJobSchedulingClasses;
 /* How many jobs one set may hold */
 #define PSP_MAX_JOB_SET_MEMBERS 64
 
+/* The smallest minimum a job may give the working sets of its processes */
+#define PSP_JOB_LOWEST_WORKING_SET ((SIZE_T)20 * PAGE_SIZE)
+
 /*
  * How much of a quantum a job's processes are given, by scheduling class.
  * The middle class is what a job gets unless it asks for another.
@@ -38,8 +42,21 @@ CHAR PspJobSchedulingClasses[PSP_JOB_SCHEDULING_CLASSES] =
     1 * 6, 2 * 6, 3 * 6, 4 * 6, 5 * 6, 6 * 6, 7 * 6, 8 * 6, 9 * 6, 10 * 6
 };
 
+/* Where each priority class stands between the lowest and the highest */
+static const UCHAR PspPriorityClassRanks[PROCESS_PRIORITY_CLASS_ABOVE_NORMAL + 1] =
+{
+    [PROCESS_PRIORITY_CLASS_INVALID] = 0,
+    [PROCESS_PRIORITY_CLASS_IDLE] = 1,
+    [PROCESS_PRIORITY_CLASS_BELOW_NORMAL] = 2,
+    [PROCESS_PRIORITY_CLASS_NORMAL] = 3,
+    [PROCESS_PRIORITY_CLASS_ABOVE_NORMAL] = 4,
+    [PROCESS_PRIORITY_CLASS_HIGH] = 5,
+    [PROCESS_PRIORITY_CLASS_REALTIME] = 6
+};
+
 static LIST_ENTRY PspJobList;
 static ERESOURCE PspJobListLock;
+static PHANDLE_TABLE PspJobIdTable;
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -76,20 +93,23 @@ NTSTATUS
 NTAPI
 PspInvokeW32JobCallout(
     _In_ PEJOB Job,
-    _In_ PSW32JOBCALLOUTTYPE CalloutType,
+    _In_ ULONG Event,
     _In_opt_ PVOID Data)
 {
-    WIN32_JOBCALLOUT_PARAMETERS Parameters;
+    W32_JOB_CALLOUT Parameters;
+    ULONG SessionId;
 
     PAGED_CODE();
 
-    if (PspW32JobCallout == NULL) return STATUS_SUCCESS;
-
+    SessionId = Job->SessionId;
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.Header.Flags = W32_CALLOUT_FOR_SESSION;
+    Parameters.Header.SessionId = &SessionId;
     Parameters.Job = Job;
-    Parameters.CalloutType = CalloutType;
+    Parameters.Event = Event;
     Parameters.Data = Data;
 
-    return PspW32JobCallout(&Parameters);
+    return PsInvokeWin32Callout(W32CalloutJob, &Parameters);
 }
 
 /*
@@ -124,21 +144,36 @@ PspIsJobChainUiRestricted(
     return FALSE;
 }
 
+/* The next job of the tree below Root, or NULL after the last one. Entered with the job hierarchy lock held. */
+static
+PEJOB
+PspNextJobInTree(
+    _In_ PEJOB Root,
+    _In_ PEJOB Job)
+{
+    if (!IsListEmpty(&Job->ChildJobListHead))
+        return CONTAINING_RECORD(Job->ChildJobListHead.Flink, EJOB, SiblingJobLinks);
+
+    for (; Job != Root; Job = Job->ParentJob)
+    {
+        if (Job->SiblingJobLinks.Flink != &Job->ParentJob->ChildJobListHead)
+            return CONTAINING_RECORD(Job->SiblingJobLinks.Flink, EJOB, SiblingJobLinks);
+    }
+
+    return NULL;
+}
+
 /* Whether a job nested below this one restricts the desktop. Entered with the job hierarchy lock held. */
 static
 BOOLEAN
 PspIsJobTreeUiRestricted(
     _In_ PEJOB Job)
 {
-    PLIST_ENTRY Entry;
+    PEJOB Child;
 
-    for (Entry = Job->ChildJobListHead.Flink;
-         Entry != &Job->ChildJobListHead;
-         Entry = Entry->Flink)
+    for (Child = PspNextJobInTree(Job, Job); Child != NULL; Child = PspNextJobInTree(Job, Child))
     {
-        PEJOB Child = CONTAINING_RECORD(Entry, EJOB, SiblingJobLinks);
-
-        if (Child->UIRestrictionsClass != 0 || PspIsJobTreeUiRestricted(Child)) return TRUE;
+        if (Child->UIRestrictionsClass != 0) return TRUE;
     }
 
     return FALSE;
@@ -154,30 +189,26 @@ PspAddRunningJobTimes(
 {
     PLIST_ENTRY Entry;
     PEPROCESS Process;
-    PEJOB Child;
+    PEJOB Member;
 
-    for (Entry = Job->ProcessListHead.Flink;
-         Entry != &Job->ProcessListHead;
-         Entry = Entry->Flink)
+    for (Member = Job; Member != NULL; Member = PspNextJobInTree(Job, Member))
     {
-        Process = CONTAINING_RECORD(Entry, EPROCESS, JobLinks);
+        ExAcquireResourceSharedLite(&Member->JobLock, TRUE);
 
-        /* FIXME: a process that is leaving while this runs is missed until its job takes its account */
-        if ((Process->Flags2 & PSP_JOB_ACCOUNTING_FOLDED) != 0) continue;
+        for (Entry = Member->ProcessListHead.Flink;
+             Entry != &Member->ProcessListHead;
+             Entry = Entry->Flink)
+        {
+            Process = CONTAINING_RECORD(Entry, EPROCESS, JobLinks);
 
-        KernelTime->QuadPart += (LONGLONG)Process->Pcb.KernelTime * KeMaximumIncrement;
-        UserTime->QuadPart += (LONGLONG)Process->Pcb.UserTime * KeMaximumIncrement;
-    }
+            /* FIXME: a process that is leaving while this runs is missed until its job takes its account */
+            if ((Process->Flags2 & PSP_JOB_ACCOUNTING_FOLDED) != 0) continue;
 
-    for (Entry = Job->ChildJobListHead.Flink;
-         Entry != &Job->ChildJobListHead;
-         Entry = Entry->Flink)
-    {
-        Child = CONTAINING_RECORD(Entry, EJOB, SiblingJobLinks);
+            KernelTime->QuadPart += (LONGLONG)Process->Pcb.KernelTime * KeMaximumIncrement;
+            UserTime->QuadPart += (LONGLONG)Process->Pcb.UserTime * KeMaximumIncrement;
+        }
 
-        ExAcquireResourceSharedLite(&Child->JobLock, TRUE);
-        PspAddRunningJobTimes(Child, KernelTime, UserTime);
-        ExReleaseResourceLite(&Child->JobLock);
+        ExReleaseResourceLite(&Member->JobLock);
     }
 }
 
@@ -191,26 +222,23 @@ PspEnumerateJobTree(
 {
     NTSTATUS Status = STATUS_SUCCESS;
     PLIST_ENTRY Entry;
+    PEJOB Member;
 
-    ExAcquireResourceSharedLite(&Job->JobLock, TRUE);
-
-    for (Entry = Job->ProcessListHead.Flink;
-         Entry != &Job->ProcessListHead;
-         Entry = Entry->Flink)
+    for (Member = Job;
+         NT_SUCCESS(Status) && Member != NULL;
+         Member = PspNextJobInTree(Job, Member))
     {
-        Status = Callback(CONTAINING_RECORD(Entry, EPROCESS, JobLinks), Context);
-        if (!NT_SUCCESS(Status)) break;
-    }
+        ExAcquireResourceSharedLite(&Member->JobLock, TRUE);
 
-    ExReleaseResourceLite(&Job->JobLock);
+        for (Entry = Member->ProcessListHead.Flink;
+             Entry != &Member->ProcessListHead;
+             Entry = Entry->Flink)
+        {
+            Status = Callback(CONTAINING_RECORD(Entry, EPROCESS, JobLinks), Context);
+            if (!NT_SUCCESS(Status)) break;
+        }
 
-    for (Entry = Job->ChildJobListHead.Flink;
-         NT_SUCCESS(Status) && Entry != &Job->ChildJobListHead;
-         Entry = Entry->Flink)
-    {
-        Status = PspEnumerateJobTree(CONTAINING_RECORD(Entry, EJOB, SiblingJobLinks),
-                                     Callback,
-                                     Context);
+        ExReleaseResourceLite(&Member->JobLock);
     }
 
     return Status;
@@ -271,35 +299,192 @@ PspTerminateJobMember(
 }
 
 /*
- * Applies to one process the limits its job carries. A process joining a job
- * is brought under them here, which is also where a changed limit reaches
- * the processes already in the job.
+ * Works out what holds for the processes of a job: its own limits, and those
+ * of the job it is nested in where it has none or asks for more than that one
+ * gives. Entered with the job hierarchy lock held exclusive.
+ */
+static
+VOID
+PspSetEffectiveJobLimits(
+    _Inout_ PEJOB Job)
+{
+    PEJOB Parent = Job->ParentJob;
+    ULONG Inherited = (Parent != NULL) ? Parent->EffectiveLimitFlags : 0;
+    ULONG Alone = Inherited & ~Job->LimitFlags;
+
+    Job->EffectiveLimitFlags = Job->LimitFlags | Inherited;
+    Job->EffectiveAffinity = Job->Affinity;
+    Job->EffectivePriorityClass = Job->PriorityClass;
+    Job->EffectiveSchedulingClass = Job->SchedulingClass;
+
+    if ((Alone & JOB_OBJECT_LIMIT_AFFINITY) != 0 ||
+        ((Inherited & JOB_OBJECT_LIMIT_AFFINITY) != 0 &&
+         (Job->Affinity.Bitmap[0] & ~Parent->EffectiveAffinity.Bitmap[0]) != 0))
+    {
+        Job->EffectiveAffinity = Parent->EffectiveAffinity;
+    }
+
+    if ((Alone & JOB_OBJECT_LIMIT_PRIORITY_CLASS) != 0 ||
+        ((Inherited & JOB_OBJECT_LIMIT_PRIORITY_CLASS) != 0 &&
+         PspPriorityClassRanks[Job->PriorityClass] > PspPriorityClassRanks[Parent->EffectivePriorityClass]))
+    {
+        Job->EffectivePriorityClass = Parent->EffectivePriorityClass;
+    }
+
+    if ((Alone & JOB_OBJECT_LIMIT_SCHEDULING_CLASS) != 0 ||
+        ((Inherited & JOB_OBJECT_LIMIT_SCHEDULING_CLASS) != 0 &&
+         Job->SchedulingClass > Parent->EffectiveSchedulingClass))
+    {
+        Job->EffectiveSchedulingClass = Parent->EffectiveSchedulingClass;
+    }
+}
+
+/*
+ * Applies to one process those of the given limits that hold in its job. A
+ * process joining a job is brought under all of them here, which is also
+ * where a changed limit reaches the processes already in the job. Entered
+ * with the job hierarchy lock held.
  */
 NTSTATUS
 NTAPI
 PspAddProcessToJobLimits(
     _In_ PEPROCESS Process,
-    _In_ PEJOB Job)
+    _In_ PEJOB Job,
+    _In_ ULONG Limits)
 {
     PAGED_CODE();
 
-    if ((Job->LimitFlags & JOB_OBJECT_LIMIT_PRIORITY_CLASS) != 0)
-        PspSetProcessPriorityClass(Process, Job->PriorityClass);
+    Limits &= Job->EffectiveLimitFlags;
 
-    if ((Job->LimitFlags & JOB_OBJECT_LIMIT_AFFINITY) != 0)
-        KeSetAffinityProcess(&Process->Pcb, Job->Affinity.Bitmap[0]);
+    if ((Limits & JOB_OBJECT_LIMIT_PRIORITY_CLASS) != 0)
+        PspSetProcessPriorityClass(Process, Job->EffectivePriorityClass);
 
-    if ((Job->LimitFlags & JOB_OBJECT_LIMIT_SCHEDULING_CLASS) != 0 &&
+    if ((Limits & JOB_OBJECT_LIMIT_AFFINITY) != 0)
+        KeSetAffinityProcess(&Process->Pcb, Job->EffectiveAffinity.Bitmap[0]);
+
+    if ((Limits & JOB_OBJECT_LIMIT_SCHEDULING_CLASS) != 0 &&
         PspUseJobSchedulingClasses)
     {
         KeSetQuantumProcess(
             &Process->Pcb,
-            (UCHAR)PspJobSchedulingClasses[Job->SchedulingClass]);
+            (UCHAR)PspJobSchedulingClasses[Job->EffectiveSchedulingClass]);
     }
 
     /* TODO: apply the working-set limits through the memory manager, and the
      * per-process time limit through a timer */
     return STATUS_SUCCESS;
+}
+
+/* The processes of a job and of the jobs nested in it, each with a reference */
+typedef struct _PSP_JOB_MEMBERS
+{
+    ULONG Count;
+    ULONG Capacity;
+    PEPROCESS Processes[ANYSIZE_ARRAY];
+} PSP_JOB_MEMBERS, *PPSP_JOB_MEMBERS;
+
+static
+NTSTATUS
+NTAPI
+PspCountJobMember(
+    _In_ PEPROCESS Process,
+    _In_opt_ PVOID Context)
+{
+    PULONG Count = Context;
+
+    UNREFERENCED_PARAMETER(Process);
+
+    (*Count)++;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NTAPI
+PspReferenceJobMember(
+    _In_ PEPROCESS Process,
+    _In_opt_ PVOID Context)
+{
+    PPSP_JOB_MEMBERS Members = Context;
+
+    ASSERT(Members->Count < Members->Capacity);
+
+    /* Nobody asks a process that is being deleted for its processors */
+    if (ObReferenceObjectSafe(Process))
+        Members->Processes[Members->Count++] = Process;
+    return STATUS_SUCCESS;
+}
+
+/* Room for every process that is in the tree now. Entered with the job hierarchy lock held exclusive, so that none can join. */
+static
+PPSP_JOB_MEMBERS
+PspAllocateJobMembers(
+    _In_ PEJOB Job)
+{
+    PPSP_JOB_MEMBERS Members;
+    ULONG Capacity = 0;
+
+    PspEnumerateJobTree(Job, PspCountJobMember, &Capacity);
+    Members = ExAllocatePoolWithTag(PagedPool,
+                                    FIELD_OFFSET(PSP_JOB_MEMBERS, Processes) + Capacity * sizeof(PEPROCESS),
+                                    TAG_EJOB);
+    if (Members != NULL)
+    {
+        Members->Count = 0;
+        Members->Capacity = Capacity;
+    }
+    return Members;
+}
+
+/*
+ * Tells the processes of their new processors, once no job lock is held: the
+ * write can wait for a page, and the commit charge of that page can wait for
+ * the job hierarchy lock.
+ */
+static
+VOID
+PspUpdateJobMembers(
+    _In_ __drv_freesMem(Mem) PPSP_JOB_MEMBERS Members)
+{
+    ULONG i;
+
+    for (i = 0; i < Members->Count; i++)
+    {
+        PspUpdatePebAffinity(Members->Processes[i]);
+        ObDereferenceObject(Members->Processes[i]);
+    }
+    ExFreePoolWithTag(Members, TAG_EJOB);
+}
+
+/*
+ * Brings the job and the jobs nested in it up to date, from the outside in,
+ * and applies the given limits to every process in them. Entered with the job
+ * hierarchy lock held exclusive.
+ */
+static
+VOID
+PspApplyJobTreeLimits(
+    _Inout_ PEJOB Job,
+    _In_ ULONG Limits)
+{
+    PLIST_ENTRY Entry;
+    PEJOB Member;
+
+    for (Member = Job; Member != NULL; Member = PspNextJobInTree(Job, Member))
+    {
+        PspSetEffectiveJobLimits(Member);
+
+        ExAcquireResourceSharedLite(&Member->JobLock, TRUE);
+
+        for (Entry = Member->ProcessListHead.Flink;
+             Entry != &Member->ProcessListHead;
+             Entry = Entry->Flink)
+        {
+            PspAddProcessToJobLimits(CONTAINING_RECORD(Entry, EPROCESS, JobLinks), Member, Limits);
+        }
+
+        ExReleaseResourceLite(&Member->JobLock);
+    }
 }
 
 static
@@ -351,6 +536,10 @@ PspInitializeJobStructures(VOID)
     InitializeListHead(&PspJobList);
     ExInitializeResourceLite(&PspJobListLock);
 
+    /* Job identifiers are handed out like handles, so they start at 4 and step by 4 */
+    PspJobIdTable = ExCreateHandleTable(NULL, FALSE);
+    ASSERT(PspJobIdTable != NULL);
+
     RtlZeroMemory(&Extended, sizeof(Extended));
     Extended.SeMandatoryLabelMask = SYSTEM_MANDATORY_LABEL_NO_WRITE_UP;
     Extended.Initializer.Length = sizeof(Extended);
@@ -399,14 +588,15 @@ PspCloseJob(
         return;
     }
 
-    Job->CloseDone = TRUE;
+    PspSetJobFlag(Job, PSP_JOB_CLOSE_DONE_BIT);
 
     ExReleaseResourceLite(&Job->JobLock);
     KeLeaveCriticalRegion();
 
+    /* FIXME: Windows tells the window manager when the job is deleted, for every job */
     if (Job->UIRestrictionsClass != 0)
     {
-        PspInvokeW32JobCallout(Job, PsW32JobCalloutTerminate, NULL);
+        PspInvokeW32JobCallout(Job, W32_JOB_TERMINATE, NULL);
     }
 
     if ((Job->LimitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) != 0)
@@ -441,7 +631,7 @@ PspDeleteJob(
     ExReleaseResourceLite(&PspJobListLock);
     KeLeaveCriticalRegion();
 
-    if (Parent != NULL) ObDereferenceObject(Parent);
+    if (Parent != NULL) ObDereferenceObjectDeferDelete(Parent);
 
     if (Job->CompletionPort != NULL)
     {
@@ -451,6 +641,14 @@ PspDeleteJob(
 
     PspRundownPropertySet(&Job->PropertySet);
     ExDeleteResourceLite(&Job->JobLock);
+
+    if (Job->JobId != 0)
+    {
+        KeEnterCriticalRegion();
+        ExDestroyHandle(PspJobIdTable, UlongToHandle(Job->JobId), NULL);
+        KeLeaveCriticalRegion();
+        Job->JobId = 0;
+    }
 }
 
 /*
@@ -473,7 +671,7 @@ PspTerminateJobObject(
     /* FIXME: Terminating is written here and cleared below but never read, so concurrent NtTerminateJobObject calls are not serialised by it */
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
-    Job->Terminating = TRUE;
+    PspSetJobFlag(Job, PSP_JOB_TERMINATING_BIT);
     ExReleaseResourceLite(&Job->JobLock);
     KeLeaveCriticalRegion();
 
@@ -485,7 +683,7 @@ PspTerminateJobObject(
 
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
-    Job->Terminating = FALSE;
+    PspClearJobFlag(Job, PSP_JOB_TERMINATING_BIT);
     ExReleaseResourceLite(&Job->JobLock);
     KeLeaveCriticalRegion();
 
@@ -583,6 +781,7 @@ PspAssignProcessToJob(
         Job->NestingDepth = Current->NestingDepth + 1;
         Job->AncestorCount = Current->AncestorCount + 1;
         InsertTailList(&Current->ChildJobListHead, &Job->SiblingJobLinks);
+        PspSetEffectiveJobLimits(Job);
     }
 
     if (NT_SUCCESS(Status))
@@ -599,7 +798,7 @@ PspAssignProcessToJob(
         ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
         Process->Job = Job;
         InsertTailList(&Job->ProcessListHead, &Process->JobLinks);
-        Status = PspAddProcessToJobLimits(Process, Job);
+        Status = PspAddProcessToJobLimits(Process, Job, MAXULONG);
         ExReleaseResourceLite(&Job->JobLock);
 
         /* FIXME: a commit another thread charges while a running process joins can be missed or counted twice */
@@ -628,13 +827,14 @@ PspAssignProcessToJob(
     ExReleaseResourceLite(&PspJobListLock);
     KeLeaveCriticalRegion();
 
+    if (NT_SUCCESS(Status)) PspUpdatePebAffinity(Process);
+
     ExReleaseRundownProtection(&Process->RundownProtect);
 
+    /* FIXME: Windows tells the window manager about every process a desktop-restricted job takes */
     if (NT_SUCCESS(Status) && PsGetProcessWin32Process(Process) != NULL)
     {
-        PspInvokeW32JobCallout(Job,
-                               PsW32JobCalloutAddProcess,
-                               PsGetProcessWin32Process(Process));
+        PspInvokeW32JobCallout(Job, W32_JOB_ADD_PROCESS, Process);
     }
 
     return Status;
@@ -894,6 +1094,72 @@ PsReturnJobCommitment(
     KeLeaveCriticalRegion();
 }
 
+/* No limit of a job changes, and no process joins one, until PspReleaseJobLimits */
+VOID
+NTAPI
+PspAcquireJobLimits(VOID)
+{
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(&PspJobListLock, TRUE);
+}
+
+VOID
+NTAPI
+PspReleaseJobLimits(VOID)
+{
+    PAGED_CODE();
+
+    ExReleaseResourceLite(&PspJobListLock);
+    KeLeaveCriticalRegion();
+}
+
+/* The processors of a group that the job of the process allows. A job limits group 0 and closes all others. */
+KAFFINITY
+NTAPI
+PspQueryJobGroupAffinity(
+    _In_ PEPROCESS Process,
+    _In_ USHORT Group)
+{
+    KAFFINITY Affinity = KeQueryGroupAffinity(Group);
+    PEJOB Job;
+
+    PAGED_CODE();
+
+    PspAcquireJobLimits();
+
+    Job = Process->Job;
+    if (Job != NULL && (Job->EffectiveLimitFlags & JOB_OBJECT_LIMIT_AFFINITY) != 0)
+        Affinity &= (Group == 0) ? Job->EffectiveAffinity.Bitmap[0] : 0;
+
+    PspReleaseJobLimits();
+    return Affinity;
+}
+
+/*
+ * Whether the process may be given these processors. A job with an affinity
+ * limit chooses them itself, unless it lets its processes take a part of its
+ * own. The answer holds until PspReleaseJobLimits.
+ */
+BOOLEAN
+NTAPI
+PspIsProcessAffinityAllowed(
+    _In_ PEPROCESS Process,
+    _In_ USHORT Group,
+    _In_ KAFFINITY Affinity)
+{
+    PEJOB Job = Process->Job;
+
+    PAGED_CODE();
+    ASSERT(ExIsResourceAcquiredSharedLite(&PspJobListLock));
+
+    if (Job == NULL || (Job->EffectiveLimitFlags & JOB_OBJECT_LIMIT_AFFINITY) == 0) return TRUE;
+
+    return (Job->EffectiveLimitFlags & JOB_OBJECT_LIMIT_SUBSET_AFFINITY) != 0 &&
+           (Affinity & ~PspQueryJobGroupAffinity(Process, Group)) == 0;
+}
+
 PEJOB
 NTAPI
 PsGetProcessJob(
@@ -961,7 +1227,7 @@ PsSetJobUIRestrictionsClass(
     KeLeaveCriticalRegion();
 
     PspInvokeW32JobCallout(Job,
-                           PsW32JobCalloutSetInformation,
+                           W32_JOB_SET_UI_RESTRICTIONS,
                            (PVOID)(ULONG_PTR)UIRestrictionsClass);
 }
 
@@ -993,7 +1259,7 @@ PspSetJobUiRestrictions(
     KeLeaveCriticalRegion();
 
     PspInvokeW32JobCallout(Job,
-                           PsW32JobCalloutSetInformation,
+                           W32_JOB_SET_UI_RESTRICTIONS,
                            (PVOID)(ULONG_PTR)UIRestrictionsClass);
     return STATUS_SUCCESS;
 }
@@ -1084,6 +1350,21 @@ PspCreateJob(
         return Status;
     }
 
+    if (PspJobIdTable != NULL)
+    {
+        HANDLE_TABLE_ENTRY Entry;
+        HANDLE Id;
+
+        ExInitializeEntry(&Entry, Job, 0, 0);
+        Id = ExCreateHandle(PspJobIdTable, &Entry);
+        if (Id == NULL)
+        {
+            ObDereferenceObject(Job);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        Job->JobId = HandleToUlong(Id);
+    }
+
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&PspJobListLock, TRUE);
     InsertTailList(&PspJobList, &Job->JobLinks);
@@ -1150,12 +1431,7 @@ NtAssignProcessToJobObject(
 
     PAGED_CODE();
 
-    Status = ObReferenceObjectByHandle(JobHandle,
-                                       JOB_OBJECT_ASSIGN_PROCESS,
-                                       PsJobType,
-                                       PreviousMode,
-                                       (PVOID*)&Job,
-                                       NULL);
+    Status = PspReferenceJobHandle(JobHandle, JOB_OBJECT_ASSIGN_PROCESS, PreviousMode, &Job);
     if (!NT_SUCCESS(Status)) return Status;
 
     /*
@@ -1163,21 +1439,13 @@ NtAssignProcessToJobObject(
      * so it takes the right to set the process's state, not merely to name
      * the process.
      */
-    Status = ObReferenceObjectByHandle(ProcessHandle,
-                                       PROCESS_SET_QUOTA | PROCESS_TERMINATE,
-                                       PsProcessType,
-                                       PreviousMode,
-                                       (PVOID*)&Process,
-                                       NULL);
-    if (!NT_SUCCESS(Status))
+    Status = PspReferenceProcessHandle(ProcessHandle, PROCESS_SET_QUOTA | PROCESS_TERMINATE, PreviousMode, &Process);
+    if (NT_SUCCESS(Status))
     {
-        ObDereferenceObject(Job);
-        return Status;
+        Status = PspAssignProcessToJob(Process, Job);
+        ObDereferenceObject(Process);
     }
 
-    Status = PspAssignProcessToJob(Process, Job);
-
-    ObDereferenceObject(Process);
     ObDereferenceObject(Job);
 
     return Status;
@@ -1201,22 +1469,12 @@ NtIsProcessInJob(
 
     PAGED_CODE();
 
-    Status = ObReferenceObjectByHandle(ProcessHandle,
-                                       PROCESS_QUERY_LIMITED_INFORMATION,
-                                       PsProcessType,
-                                       PreviousMode,
-                                       (PVOID*)&Process,
-                                       NULL);
+    Status = PspReferenceProcessHandle(ProcessHandle, PROCESS_QUERY_LIMITED_INFORMATION, PreviousMode, &Process);
     if (!NT_SUCCESS(Status)) return Status;
 
     if (JobHandle != NULL)
     {
-        Status = ObReferenceObjectByHandle(JobHandle,
-                                           JOB_OBJECT_QUERY,
-                                           PsJobType,
-                                           PreviousMode,
-                                           (PVOID*)&Job,
-                                           NULL);
+        Status = PspReferenceJobHandle(JobHandle, JOB_OBJECT_QUERY, PreviousMode, &Job);
         if (!NT_SUCCESS(Status))
         {
             ObDereferenceObject(Process);
@@ -1253,12 +1511,7 @@ NtTerminateJobObject(
 
     PAGED_CODE();
 
-    Status = ObReferenceObjectByHandle(JobHandle,
-                                       JOB_OBJECT_TERMINATE,
-                                       PsJobType,
-                                       PreviousMode,
-                                       (PVOID*)&Job,
-                                       NULL);
+    Status = PspReferenceJobHandle(JobHandle, JOB_OBJECT_TERMINATE, PreviousMode, &Job);
     if (!NT_SUCCESS(Status)) return Status;
 
     /* A caller ending its own job keeps the exit it queued for itself until it has let go of the job */
@@ -1289,7 +1542,7 @@ NtCreateJobSet(
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     PJOB_SET_ARRAY Captured = NULL;
     PEJOB *Jobs = NULL;
-    ULONG Index;
+    ULONG Index, Earlier;
     ULONG Held = 0;
     NTSTATUS Status;
 
@@ -1379,13 +1632,17 @@ NtCreateJobSet(
          * not something a new set may rearrange: the processes inside it
          * are running under the limits it has now.
          */
-        for (Index = 1; Index < NumJob; Index++)
+        for (Index = 1; NT_SUCCESS(Status) && Index < NumJob; Index++)
         {
             if (Jobs[Index]->ParentJob != NULL ||
                 Jobs[Index]->TotalProcesses != 0)
             {
                 Status = STATUS_ACCESS_DENIED;
-                break;
+            }
+
+            for (Earlier = 1; Earlier < Index; Earlier++)
+            {
+                if (Jobs[Earlier] == Jobs[Index]) Status = STATUS_ACCESS_DENIED;
             }
         }
 
@@ -1408,6 +1665,7 @@ NtCreateJobSet(
 
             Jobs[1]->NestingDepth = (UCHAR)Captured[1].MemberLevel;
             Jobs[1]->RootJob = Jobs[1];
+            PspApplyJobTreeLimits(Jobs[1], 0);
         }
 
         ExReleaseResourceLite(&PspJobListLock);
@@ -1527,6 +1785,7 @@ NtQueryInformationJobObject(
 
     if (PreviousMode != KernelMode)
     {
+        Status = STATUS_SUCCESS;
         _SEH2_TRY
         {
             if (JobInformationLength != 0)
@@ -1540,20 +1799,16 @@ NtQueryInformationJobObject(
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+            Status = _SEH2_GetExceptionCode();
         }
         _SEH2_END;
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
     /* A caller that names no job is asking about its own process's job */
     if (JobHandle != NULL)
     {
-        Status = ObReferenceObjectByHandle(JobHandle,
-                                           JOB_OBJECT_QUERY,
-                                           PsJobType,
-                                           PreviousMode,
-                                           (PVOID*)&Job,
-                                           NULL);
+        Status = PspReferenceJobHandle(JobHandle, JOB_OBJECT_QUERY, PreviousMode, &Job);
         if (!NT_SUCCESS(Status)) return Status;
     }
     else
@@ -1593,12 +1848,12 @@ NtQueryInformationJobObject(
             BasicAndIo.BasicInfo.TotalTerminatedProcesses =
                 Job->TotalTerminatedProcesses;
 
-            BasicAndIo.IoInfo.ReadOperationCount = Job->ReadOperationCount;
-            BasicAndIo.IoInfo.WriteOperationCount = Job->WriteOperationCount;
-            BasicAndIo.IoInfo.OtherOperationCount = Job->OtherOperationCount;
-            BasicAndIo.IoInfo.ReadTransferCount = Job->ReadTransferCount;
-            BasicAndIo.IoInfo.WriteTransferCount = Job->WriteTransferCount;
-            BasicAndIo.IoInfo.OtherTransferCount = Job->OtherTransferCount;
+            /* The job counts its transfers in the order and size of an IO_COUNTERS */
+            C_ASSERT(FIELD_OFFSET(EJOB, OtherTransferCount) - FIELD_OFFSET(EJOB, ReadOperationCount) ==
+                     FIELD_OFFSET(IO_COUNTERS, OtherTransferCount));
+            C_ASSERT(FIELD_OFFSET(EJOB, ReadTransferCount) - FIELD_OFFSET(EJOB, ReadOperationCount) ==
+                     FIELD_OFFSET(IO_COUNTERS, ReadTransferCount));
+            RtlCopyMemory(&BasicAndIo.IoInfo, &Job->ReadOperationCount, sizeof(IO_COUNTERS));
 
             Length = (JobInformationClass ==
                       JobObjectBasicAccountingInformation)
@@ -1832,6 +2087,113 @@ PspJobInformationAlignment(
     }
 }
 
+/*
+ * Looks at the limits a caller asks for, one after the other, the first that
+ * cannot be taken being the answer. What is not asked for is not looked at and
+ * is handed back as what a job without that limit says.
+ */
+static
+NTSTATUS
+PspSettleJobLimits(
+    _Inout_ PJOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PJOBOBJECT_BASIC_LIMIT_INFORMATION Basic = &Limits->BasicLimitInformation;
+    const ULONG Flags = Basic->LimitFlags;
+
+    PAGED_CODE();
+
+    /* A class above the normal ones for a whole job needs the privilege to raise priority. One process may have the high class without it. */
+    if ((Flags & JOB_OBJECT_LIMIT_PRIORITY_CLASS) == 0)
+    {
+        Basic->PriorityClass = PROCESS_PRIORITY_CLASS_INVALID;
+    }
+    else
+    {
+        if (Basic->PriorityClass > PROCESS_PRIORITY_CLASS_ABOVE_NORMAL) return STATUS_INVALID_PARAMETER;
+
+        if ((Basic->PriorityClass == PROCESS_PRIORITY_CLASS_HIGH ||
+             Basic->PriorityClass == PROCESS_PRIORITY_CLASS_REALTIME) &&
+            !SeSinglePrivilegeCheck(SeIncreaseBasePriorityPrivilege, PreviousMode))
+        {
+            return STATUS_PRIVILEGE_NOT_HELD;
+        }
+    }
+
+    if ((Flags & JOB_OBJECT_LIMIT_SCHEDULING_CLASS) == 0)
+    {
+        Basic->SchedulingClass = PSP_JOB_SCHEDULING_CLASS_DEFAULT;
+    }
+    else
+    {
+        if (Basic->SchedulingClass >= PSP_JOB_SCHEDULING_CLASSES) return STATUS_INVALID_PARAMETER;
+
+        if (Basic->SchedulingClass > PSP_JOB_SCHEDULING_CLASS_DEFAULT &&
+            !SeSinglePrivilegeCheck(SeIncreaseBasePriorityPrivilege, PreviousMode))
+        {
+            return STATUS_PRIVILEGE_NOT_HELD;
+        }
+    }
+
+    if ((Flags & JOB_OBJECT_LIMIT_PROCESS_TIME) == 0)
+        Basic->PerProcessUserTimeLimit.QuadPart = 0;
+    else if (Basic->PerProcessUserTimeLimit.QuadPart == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    if ((Flags & JOB_OBJECT_LIMIT_JOB_TIME) == 0)
+        Basic->PerJobUserTimeLimit.QuadPart = 0;
+    else if (Basic->PerJobUserTimeLimit.QuadPart == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    if ((Flags & JOB_OBJECT_LIMIT_WORKINGSET) == 0)
+    {
+        Basic->MinimumWorkingSetSize = 0;
+        Basic->MaximumWorkingSetSize = 0;
+    }
+    else
+    {
+        /* Both at their highest would empty a working set, which is nothing a job can ask for */
+        if (Basic->MinimumWorkingSetSize > Basic->MaximumWorkingSetSize ||
+            Basic->MinimumWorkingSetSize < PSP_JOB_LOWEST_WORKING_SET ||
+            Basic->MinimumWorkingSetSize == MAXSIZE_T)
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+
+        /* Every minimum a job can have is one that takes memory from the others */
+        if (!SeSinglePrivilegeCheck(SeIncreaseBasePriorityPrivilege, PreviousMode)) return STATUS_PRIVILEGE_NOT_HELD;
+    }
+
+    /* A memory limit counts in whole pages */
+    if ((Flags & JOB_OBJECT_LIMIT_PROCESS_MEMORY) == 0)
+        Limits->ProcessMemoryLimit = 0;
+    else if (Limits->ProcessMemoryLimit < PAGE_SIZE)
+        return STATUS_INVALID_PARAMETER;
+
+    if ((Flags & JOB_OBJECT_LIMIT_JOB_MEMORY) == 0)
+        Limits->JobMemoryLimit = 0;
+    else if (Limits->JobMemoryLimit < PAGE_SIZE)
+        return STATUS_INVALID_PARAMETER;
+
+    Limits->ProcessMemoryLimit &= ~(SIZE_T)(PAGE_SIZE - 1);
+    Limits->JobMemoryLimit &= ~(SIZE_T)(PAGE_SIZE - 1);
+
+    if ((Flags & JOB_OBJECT_LIMIT_ACTIVE_PROCESS) == 0) Basic->ActiveProcessLimit = 0;
+
+    if ((Flags & JOB_OBJECT_LIMIT_AFFINITY) == 0)
+    {
+        /* Taking a part of the job's processors needs a job that names them */
+        if ((Flags & JOB_OBJECT_LIMIT_SUBSET_AFFINITY) != 0) return STATUS_INVALID_PARAMETER;
+        Basic->Affinity = 0;
+    }
+    else if (Basic->Affinity == 0 || (Basic->Affinity & ~KeQueryGroupAffinity(0)) != 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 NtSetInformationJobObject(
@@ -1845,7 +2207,11 @@ NtSetInformationJobObject(
     JOBOBJECT_ASSOCIATE_COMPLETION_PORT Port;
     JOBOBJECT_BASIC_UI_RESTRICTIONS Restrictions;
     JOBOBJECT_END_OF_JOB_TIME_INFORMATION EndOfJob;
+    PPSP_JOB_MEMBERS Members = NULL;
+    LARGE_INTEGER RunningKernelTime;
+    BOOLEAN IsNewJobTime;
     ULONG Valid;
+    ULONG Changed;
     ULONG Length;
     NTSTATUS Status;
     PEJOB Job;
@@ -1873,12 +2239,7 @@ NtSetInformationJobObject(
         _SEH2_END;
     }
 
-    Status = ObReferenceObjectByHandle(JobHandle,
-                                       JOB_OBJECT_SET_ATTRIBUTES,
-                                       PsJobType,
-                                       PreviousMode,
-                                       (PVOID*)&Job,
-                                       NULL);
+    Status = PspReferenceJobHandle(JobHandle, JOB_OBJECT_SET_ATTRIBUTES, PreviousMode, &Job);
     if (!NT_SUCCESS(Status)) return Status;
 
     switch (JobInformationClass)
@@ -1909,59 +2270,43 @@ NtSetInformationJobObject(
                 break;
             }
 
-            /* A field is only looked at when its limit is asked for */
-            if ((Extended.BasicLimitInformation.LimitFlags &
-                 JOB_OBJECT_LIMIT_SCHEDULING_CLASS) != 0 &&
-                Extended.BasicLimitInformation.SchedulingClass >=
-                PSP_JOB_SCHEDULING_CLASSES)
-            {
-                Status = STATUS_INVALID_PARAMETER;
-                break;
-            }
-
-            if ((Extended.BasicLimitInformation.LimitFlags &
-                 JOB_OBJECT_LIMIT_AFFINITY) != 0 &&
-                (Extended.BasicLimitInformation.Affinity == 0 ||
-                 (Extended.BasicLimitInformation.Affinity &
-                  ~KeQueryGroupAffinity(0)) != 0))
-            {
-                Status = STATUS_INVALID_PARAMETER;
-                break;
-            }
-
-            /*
-             * Asking for the real-time class for a whole job needs the
-             * privilege to raise priority, as it does for one process.
-             */
-            if ((Extended.BasicLimitInformation.LimitFlags &
-                 JOB_OBJECT_LIMIT_PRIORITY_CLASS) != 0 &&
-                Extended.BasicLimitInformation.PriorityClass ==
-                    PROCESS_PRIORITY_CLASS_REALTIME &&
-                !SeSinglePrivilegeCheck(SeIncreaseBasePriorityPrivilege,
-                                        PreviousMode))
-            {
-                Status = STATUS_PRIVILEGE_NOT_HELD;
-                break;
-            }
-
-            if ((Extended.BasicLimitInformation.LimitFlags &
-                 JOB_OBJECT_LIMIT_SCHEDULING_CLASS) != 0 &&
-                Extended.BasicLimitInformation.SchedulingClass >
-                    PSP_JOB_SCHEDULING_CLASS_DEFAULT &&
-                !SeSinglePrivilegeCheck(SeIncreaseBasePriorityPrivilege,
-                                        PreviousMode))
-            {
-                Status = STATUS_PRIVILEGE_NOT_HELD;
-                break;
-            }
+            Status = PspSettleJobLimits(&Extended, PreviousMode);
+            if (!NT_SUCCESS(Status)) break;
 
             KeEnterCriticalRegion();
+            ExAcquireResourceExclusiveLite(&PspJobListLock, TRUE);
+
+            if (((Job->LimitFlags | Extended.BasicLimitInformation.LimitFlags) & JOB_OBJECT_LIMIT_AFFINITY) != 0)
+            {
+                Members = PspAllocateJobMembers(Job);
+                if (Members == NULL)
+                {
+                    ExReleaseResourceLite(&PspJobListLock);
+                    KeLeaveCriticalRegion();
+                    Status = STATUS_INSUFFICIENT_RESOURCES;
+                    break;
+                }
+            }
+
             ExAcquireResourceExclusiveLite(&Job->JobLock, TRUE);
             ExAcquirePushLockExclusive(&Job->MemoryLimitsLock);
 
-            Job->LimitFlags = Extended.BasicLimitInformation.LimitFlags;
+            /* What the class cannot name stays as it is. A limit that goes is applied once more, as the job above has it. */
+            Changed = Job->LimitFlags | Extended.BasicLimitInformation.LimitFlags;
+            IsNewJobTime = (Extended.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_JOB_TIME) != 0;
+
+            /* To preserve the job time is a wish for this call: a job time that is set stays, and nothing else is kept of it */
+            if ((Extended.BasicLimitInformation.LimitFlags &
+                 (JOB_OBJECT_LIMIT_PRESERVE_JOB_TIME | JOB_OBJECT_LIMIT_JOB_TIME)) == JOB_OBJECT_LIMIT_PRESERVE_JOB_TIME &&
+                (Job->LimitFlags & JOB_OBJECT_LIMIT_JOB_TIME) != 0)
+            {
+                Extended.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_TIME;
+                Extended.BasicLimitInformation.PerJobUserTimeLimit = Job->PerJobUserTimeLimit;
+            }
+            Extended.BasicLimitInformation.LimitFlags &= ~JOB_OBJECT_LIMIT_PRESERVE_JOB_TIME;
+
+            Job->LimitFlags = (Job->LimitFlags & ~Valid) | Extended.BasicLimitInformation.LimitFlags;
             /* TODO: the user time limits are recorded but not enforced, so no process is terminated for one and TotalTerminatedProcesses stays 0 */
-            /* TODO: a per-job user time limit set without JOB_OBJECT_LIMIT_PRESERVE_JOB_TIME does not restart ThisPeriodTotal* */
             Job->PerProcessUserTimeLimit =
                 Extended.BasicLimitInformation.PerProcessUserTimeLimit;
             Job->PerJobUserTimeLimit =
@@ -1987,23 +2332,26 @@ NtSetInformationJobObject(
 
             ExReleasePushLockExclusive(&Job->MemoryLimitsLock);
 
-            /* A limit that is set now reaches the processes already in */
+            /* A new job time starts a new period: it is granted on top of what the running processes have used */
+            if (IsNewJobTime)
             {
-                PLIST_ENTRY Entry;
-
-                for (Entry = Job->ProcessListHead.Flink;
-                     Entry != &Job->ProcessListHead;
-                     Entry = Entry->Flink)
-                {
-                    PspAddProcessToJobLimits(
-                        CONTAINING_RECORD(Entry, EPROCESS, JobLinks),
-                        Job);
-                }
+                RunningKernelTime.QuadPart = 0;
+                PspAddRunningJobTimes(Job, &RunningKernelTime, &Job->PerJobUserTimeLimit);
+                Job->ThisPeriodTotalUserTime.QuadPart = 0;
+                Job->ThisPeriodTotalKernelTime.QuadPart = 0;
+                KeResetEvent(&Job->Event);
             }
 
             ExReleaseResourceLite(&Job->JobLock);
+
+            /* The limits reach the processes already in, and those of the jobs nested in this one */
+            PspApplyJobTreeLimits(Job, Changed);
+            if (Members != NULL) PspEnumerateJobTree(Job, PspReferenceJobMember, Members);
+
+            ExReleaseResourceLite(&PspJobListLock);
             KeLeaveCriticalRegion();
 
+            if (Members != NULL) PspUpdateJobMembers(Members);
             Status = STATUS_SUCCESS;
             break;
 

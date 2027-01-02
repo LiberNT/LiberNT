@@ -26,3 +26,7 @@ void BrowserFileName(const char *Disposition, const char *Url, char *Name, size_
 char *BrowserTextPage(const char *Text, size_t Length, size_t *PageLength);
 char *BrowserImagePage(const char *Url, size_t *PageLength);
 char *BrowserMessagePage(const char *Heading, const char *Detail, size_t *PageLength);
+int BrowserFilePath(const char *Url, char *Path, size_t Size);
+const char *BrowserFileType(const char *Path);
+int BrowserAllowedTarget(const char *PageUrl, const char *Target);
+int BrowserCommandLineAddress(const char *Tail, char *Address, size_t Size);

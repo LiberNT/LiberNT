@@ -15,3 +15,4 @@
 #define IDS_INVALID_PATH          105
 #define IDS_INVALID_SWITCH        106
 #define IDS_TOO_MANY_PARAMETERS   107
+#define IDS_PARAMETER_FORMAT      109

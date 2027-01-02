@@ -5,19 +5,23 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#include "sdk/lib/rtl/rtl_native.h"
+#include <hosttsan.h>
+
+static __thread TEB ThreadTeb;
+static PEB Peb;
+static PTEB HostCurrentTeb(VOID);
+#undef NtCurrentTeb
+#define NtCurrentTeb() HostCurrentTeb()
+
+#include "sdk/lib/rtl/srw.c"
+#include <hostcheck.h>
 #include <pthread.h>
 #include <sched.h>
-#include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include "srw/rtl_native.h"
 
-#define SRW_MAX_THREADS 64
-
-unsigned long SrwAsserts;
-static unsigned long Checks, Failures;
-
-#define CHECK(c) do { __atomic_fetch_add(&Checks, 1, __ATOMIC_RELAXED); if (!(c)) { __atomic_fetch_add(&Failures, 1, __ATOMIC_RELAXED); fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
+#define SRW_MAX_THREADS 96
 
 typedef struct _HOST_ALERT
 {
@@ -27,11 +31,11 @@ typedef struct _HOST_ALERT
 } HOST_ALERT;
 
 static HOST_ALERT Alerts[SRW_MAX_THREADS + 1];
-static __thread HOST_TEB ThreadTeb;
-static HOST_PEB Peb;
 static volatile LONG NextThreadId;
+static BOOLEAN ShutdownInProgress;
+static HANDLE ShutdownThreadId;
 
-HOST_TEB *NtCurrentTeb(void)
+static PTEB HostCurrentTeb(VOID)
 {
     if (ThreadTeb.ClientId.UniqueThread == NULL)
     {
@@ -40,21 +44,22 @@ HOST_TEB *NtCurrentTeb(void)
         if (Id > SRW_MAX_THREADS)
             abort();
         ThreadTeb.ClientId.UniqueThread = (HANDLE)(ULONG_PTR)(Id * 4);
+        ThreadTeb.ProcessEnvironmentBlock = &Peb;
     }
     return &ThreadTeb;
 }
 
-HOST_PEB *NtCurrentPeb(void)
-{
-    return &Peb;
-}
-
-NTSTATUS NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER Interval)
+NTSTATUS NTAPI NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER Interval)
 {
     int64_t Hundreds = Interval->QuadPart < 0 ? -Interval->QuadPart : 0;
     struct timespec Sleep = { (time_t)(Hundreds / 10000000), (long)((Hundreds % 10000000) * 100) };
 
     (void)Alertable;
+    if (RtlpWaitCouldDeadlock())
+    {
+        HOST_CHECK(!"the shutdown waits for a bucket whose owner has ended");
+        pthread_exit((void *)(intptr_t)STATUS_RESOURCE_NOT_OWNED);
+    }
     nanosleep(&Sleep, NULL);
     return 0;
 }
@@ -68,7 +73,7 @@ static HOST_ALERT *AlertFor(HANDLE ThreadId)
     return &Alerts[Id];
 }
 
-NTSTATUS NtWaitForAlertByThreadId(PVOID Address, PLARGE_INTEGER Timeout)
+NTSTATUS NTAPI NtWaitForAlertByThreadId(PVOID Address, PLARGE_INTEGER Timeout)
 {
     HOST_ALERT *Alert = AlertFor(NtCurrentTeb()->ClientId.UniqueThread);
 
@@ -82,7 +87,7 @@ NTSTATUS NtWaitForAlertByThreadId(PVOID Address, PLARGE_INTEGER Timeout)
     return 0;
 }
 
-NTSTATUS NtAlertThreadByThreadId(HANDLE ThreadId)
+NTSTATUS NTAPI NtAlertThreadByThreadId(HANDLE ThreadId)
 {
     HOST_ALERT *Alert = AlertFor(ThreadId);
 
@@ -93,10 +98,151 @@ NTSTATUS NtAlertThreadByThreadId(HANDLE ThreadId)
     return 0;
 }
 
-void RtlRaiseStatus(NTSTATUS Status)
+VOID NTAPI RtlRaiseStatus(NTSTATUS Status)
 {
     fprintf(stderr, "RtlRaiseStatus 0x%x\n", (unsigned)Status);
     abort();
+}
+
+BOOLEAN RtlpWaitCouldDeadlock(VOID)
+{
+    return ShutdownInProgress && ShutdownThreadId == NtCurrentTeb()->ClientId.UniqueThread;
+}
+
+NTSTATUS NTAPI NtTerminateProcess(HANDLE Process, NTSTATUS ExitStatus)
+{
+    if (Process != NtCurrentProcess())
+        abort();
+    pthread_exit((void *)(intptr_t)ExitStatus);
+    return 0;
+}
+
+typedef struct _SHUTDOWN_ACQUIRE
+{
+    RTL_SRWLOCK *Lock;
+    int Shared;
+    int ShutdownThread;
+    volatile LONG Acquired;
+} SHUTDOWN_ACQUIRE;
+
+static void *ShutdownAcquire(void *Argument)
+{
+    SHUTDOWN_ACQUIRE *Acquire = Argument;
+
+    if (Acquire->ShutdownThread)
+        ShutdownThreadId = NtCurrentTeb()->ClientId.UniqueThread;
+    if (Acquire->Shared)
+        RtlAcquireSRWLockShared(Acquire->Lock);
+    else
+        RtlAcquireSRWLockExclusive(Acquire->Lock);
+    __atomic_store_n(&Acquire->Acquired, 1, __ATOMIC_SEQ_CST);
+    return (void *)(intptr_t)0;
+}
+
+static void ShutdownCase(int HeldShared, int Shared, int Held, int BucketHeld)
+{
+    RTL_SRWLOCK Lock = { NULL };
+    SHUTDOWN_ACQUIRE Acquire = { &Lock, Shared, 1, 0 };
+    pthread_t Thread;
+    void *Status;
+
+    if (Held && HeldShared)
+        RtlAcquireSRWLockShared(&Lock);
+    else if (Held)
+        RtlAcquireSRWLockExclusive(&Lock);
+    if (BucketHeld)
+        RtlpSrwLockBucket(RtlpSrwBucket(&Lock));
+    ShutdownInProgress = TRUE;
+    HOST_CHECK(pthread_create(&Thread, NULL, ShutdownAcquire, &Acquire) == 0);
+    HOST_CHECK(pthread_join(Thread, &Status) == 0);
+    ShutdownInProgress = FALSE;
+    ShutdownThreadId = NULL;
+    if (BucketHeld)
+        RtlpSrwUnlockBucket(RtlpSrwBucket(&Lock));
+    if (Held && !(HeldShared && Shared))
+    {
+        HOST_CHECK((intptr_t)Status == STATUS_THREAD_IS_TERMINATING);
+        HOST_CHECK(Acquire.Acquired == 0);
+    }
+    else
+    {
+        HOST_CHECK((intptr_t)Status == 0);
+        HOST_CHECK(Acquire.Acquired == 1);
+        if (Shared)
+            RtlReleaseSRWLockShared(&Lock);
+        else
+            RtlReleaseSRWLockExclusive(&Lock);
+    }
+    if (Held && HeldShared)
+        RtlReleaseSRWLockShared(&Lock);
+    else if (Held)
+        RtlReleaseSRWLockExclusive(&Lock);
+    HOST_CHECK(Lock.Ptr == NULL);
+    HOST_CHECK(RtlTryAcquireSRWLockExclusive(&Lock));
+    RtlReleaseSRWLockExclusive(&Lock);
+    HOST_CHECK(Lock.Ptr == NULL);
+}
+
+static void *ShutdownRelease(void *Argument)
+{
+    SHUTDOWN_ACQUIRE *Release = Argument;
+
+    ShutdownThreadId = NtCurrentTeb()->ClientId.UniqueThread;
+    if (Release->Shared)
+        RtlReleaseSRWLockShared(Release->Lock);
+    else
+        RtlReleaseSRWLockExclusive(Release->Lock);
+    return (void *)(intptr_t)0;
+}
+
+static void ShutdownReleaseCase(int Shared, int BucketHeld)
+{
+    RTL_SRWLOCK Lock = { NULL };
+    SHUTDOWN_ACQUIRE Release = { &Lock, Shared, 1, 0 };
+    PRTLP_SRWLOCK_BUCKET Bucket = RtlpSrwBucket(&Lock);
+    RTLP_SRWLOCK_WAITER Ended = { .Lock = &Lock, .ThreadId = NtCurrentTeb()->ClientId.UniqueThread, .Exclusive = TRUE };
+    pthread_t Thread;
+    void *Status;
+
+    if (Shared)
+        RtlAcquireSRWLockShared(&Lock);
+    else
+        RtlAcquireSRWLockExclusive(&Lock);
+    RtlpSrwLockBucket(Bucket);
+    RtlpSrwOr(&Lock, RTL_SRWLOCK_CONTENDED);
+    InsertTailList(&Bucket->Waiters, &Ended.Link);
+    if (!BucketHeld)
+        RtlpSrwUnlockBucket(Bucket);
+    ShutdownInProgress = TRUE;
+    HOST_CHECK(pthread_create(&Thread, NULL, ShutdownRelease, &Release) == 0);
+    HOST_CHECK(pthread_join(Thread, &Status) == 0);
+    ShutdownInProgress = FALSE;
+    ShutdownThreadId = NULL;
+    HOST_CHECK((intptr_t)Status == 0);
+    HOST_CHECK(Lock.Ptr == NULL);
+    HOST_CHECK(Ended.Woken == 0);
+    HOST_CHECK(Bucket->Waiters.Flink == &Ended.Link);
+    InitializeListHead(&Bucket->Waiters);
+    if (BucketHeld)
+        RtlpSrwUnlockBucket(Bucket);
+}
+
+static void TestShutdownWait(void)
+{
+    int BucketHeld;
+
+    for (BucketHeld = 0; BucketHeld <= 1; BucketHeld++)
+    {
+        ShutdownCase(0, 0, 1, BucketHeld);
+        ShutdownCase(0, 1, 1, BucketHeld);
+        ShutdownCase(1, 0, 1, BucketHeld);
+        ShutdownCase(1, 1, 1, BucketHeld);
+        ShutdownCase(0, 0, 0, BucketHeld);
+        ShutdownCase(0, 1, 0, BucketHeld);
+        ShutdownReleaseCase(0, BucketHeld);
+        ShutdownReleaseCase(1, BucketHeld);
+    }
+    printf("  shutdown waits checked\n");
 }
 
 enum
@@ -134,17 +280,17 @@ static void ReaderSection(SRW_SHARED *Shared)
     uint64_t A, B;
 
     __atomic_fetch_add(&Shared->ReadersInside, 1, __ATOMIC_SEQ_CST);
-    CHECK(__atomic_load_n(&Shared->WritersInside, __ATOMIC_SEQ_CST) == 0);
+    HOST_CHECK(__atomic_load_n(&Shared->WritersInside, __ATOMIC_SEQ_CST) == 0);
     A = Shared->A;
     B = Shared->B;
-    CHECK(A == B);
+    HOST_CHECK(A == B);
     __atomic_fetch_sub(&Shared->ReadersInside, 1, __ATOMIC_SEQ_CST);
 }
 
 static void WriterSection(SRW_SHARED *Shared)
 {
-    CHECK(__atomic_fetch_add(&Shared->WritersInside, 1, __ATOMIC_SEQ_CST) == 0);
-    CHECK(__atomic_load_n(&Shared->ReadersInside, __ATOMIC_SEQ_CST) == 0);
+    HOST_CHECK(__atomic_fetch_add(&Shared->WritersInside, 1, __ATOMIC_SEQ_CST) == 0);
+    HOST_CHECK(__atomic_load_n(&Shared->ReadersInside, __ATOMIC_SEQ_CST) == 0);
     Shared->A = Shared->A + 1;
     Shared->B = Shared->B + 1;
     __atomic_fetch_sub(&Shared->WritersInside, 1, __ATOMIC_SEQ_CST);
@@ -236,14 +382,14 @@ static uint64_t RunMix(const char *Name, const int *Roles, int Count, double Sec
     {
         pthread_join(Threads[i], NULL);
         Total += Workers[i].Ops;
-        CHECK(Workers[i].Ops != 0 || Roles[i] == RoleTryWriter || Roles[i] == RoleTryReader);
+        HOST_CHECK(Workers[i].Ops != 0 || Roles[i] == RoleTryWriter || Roles[i] == RoleTryReader);
     }
 
-    CHECK(Shared.ReadersInside == 0 && Shared.WritersInside == 0);
-    CHECK(Shared.A == Shared.B);
-    CHECK(RtlTryAcquireSRWLockExclusive(&Shared.Lock));
+    HOST_CHECK(Shared.ReadersInside == 0 && Shared.WritersInside == 0);
+    HOST_CHECK(Shared.A == Shared.B);
+    HOST_CHECK(RtlTryAcquireSRWLockExclusive(&Shared.Lock));
     RtlReleaseSRWLockExclusive(&Shared.Lock);
-    CHECK(Shared.Lock.Ptr == NULL);
+    HOST_CHECK(Shared.Lock.Ptr == NULL);
     printf("  %-28s %10.1f Mops/s total (writes %llu)\n", Name, Total / Seconds / 1e6, (unsigned long long)Shared.A);
     return Total;
 }
@@ -273,9 +419,11 @@ int main(int argc, char **argv)
         pthread_cond_init(&Alerts[i].Cond, NULL);
     }
     NtCurrentTeb();
+    SharedUserData->CyclesPerYield = 64;
 
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("srw host test (%u CPUs, %.2f s per mix)\n", Peb.NumberOfProcessors, Seconds);
+    TestShutdownWait();
     RunMix("4 readers", Readers4, 4, Seconds);
     RunMix("4 writers", Writers4, 4, Seconds);
     RunMix("3 readers + writer", Mixed, 4, Seconds);
@@ -290,7 +438,5 @@ int main(int argc, char **argv)
     RunMix("bench 4 writers", BenchWriters4, 4, Seconds);
     RunMix("bench 3 readers + writer", BenchMixed, 4, Seconds);
 
-    CHECK(SrwAsserts == 0);
-    printf("srw: %lu checks, %lu failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

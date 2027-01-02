@@ -76,7 +76,7 @@ MiBalanceSetManager(
 
     UNREFERENCED_PARAMETER(Context);
 
-    PsGetCurrentThread()->MemoryMaker = 1;
+    InterlockedOr((PLONG)&PsGetCurrentThread()->SameThreadPassiveFlags, PSP_SAME_THREAD_MEMORY_MAKER_BIT);
     Period.QuadPart = -10 * 1000 * 1000;
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY + 1);
 
@@ -98,7 +98,11 @@ MiBalanceSetManager(
         }
 
         MmAvailablePages = (PFN_COUNT)MiPfnAvailablePages(&MiSystem.Pfn);
+        if (MmAvailablePages < MiProcessManager.AvailableHigh)
+            KeSetEvent(&MiModifiedWriterEvent, 0, FALSE);
         MiUpdateMemoryNotification(MmAvailablePages);
+        if (MI_PEEK(MiSystem.UnusedSegmentCount) != 0)
+            KeSetEvent(&MiDereferenceSegmentEvent, 0, FALSE);
         MmQuerySystemCommitCharge(NULL);
     }
 }
@@ -113,7 +117,7 @@ MiModifiedPageWriter(
 
     UNREFERENCED_PARAMETER(Context);
 
-    PsGetCurrentThread()->MemoryMaker = 1;
+    InterlockedOr((PLONG)&PsGetCurrentThread()->SameThreadPassiveFlags, PSP_SAME_THREAD_MEMORY_MAKER_BIT);
     Period.QuadPart = -3 * 10 * 1000 * 1000;
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY + 1);
 
@@ -121,7 +125,7 @@ MiModifiedPageWriter(
     {
         KeWaitForSingleObject(&MiModifiedWriterEvent, WrPageOut, KernelMode, FALSE, &Period);
 
-        while (MiWriteModifiedPages(&MiSystem, 256) != 0)
+        while (MiWriteBackPages(&MiSystem, &MiProcessManager, 256) != 0)
             MiSignalMemoryAvailable();
     }
 }
@@ -134,6 +138,7 @@ MiDereferenceSegmentThread(
 {
     UNREFERENCED_PARAMETER(Context);
 
+    InterlockedOr((PLONG)&PsGetCurrentThread()->SameThreadPassiveFlags, PSP_SAME_THREAD_MEMORY_MAKER_BIT);
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY + 2);
 
     for (;;)
@@ -172,6 +177,7 @@ MiWorkerThreadsInitialize(VOID)
 
     KeInitializeEvent(&MiBalanceEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&MiModifiedWriterEvent, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&MiDereferenceSegmentEvent, SynchronizationEvent, FALSE);
     MiMemoryEventInitialize();
     MiMemoryNotificationInitialize();
     MiReservePages = MiReservePageCount();
@@ -193,7 +199,6 @@ MiWorkerThreadsInitialize(VOID)
 
     ZwClose(Handle);
 
-    KeInitializeEvent(&MiDereferenceSegmentEvent, SynchronizationEvent, FALSE);
     Status = PsCreateSystemThread(&Handle, THREAD_ALL_ACCESS, &ObjectAttributes, NULL, NULL,
                                   MiDereferenceSegmentThread, NULL);
     if (!NT_SUCCESS(Status))

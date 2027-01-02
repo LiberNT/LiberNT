@@ -18,12 +18,6 @@
 
 #define OBJ_AUDIT_OBJECT_CLOSE                          0x04
 
-#define OBJ_HANDLE_ATTRIBUTES                           (OBJ_PROTECT_CLOSE |\
-                                                         OBJ_INHERIT |      \
-                                                         OBJ_AUDIT_OBJECT_CLOSE)
-
-#define ObpAccessProtectCloseBit 0x02000000L
-
 #define OB_HANDLE_EXCEPTIONS_ENABLED 0x2
 
 #ifdef _WIN64
@@ -50,8 +44,7 @@
 #define ObMarkHandleAsKernelHandle(Handle)              \
     (HANDLE)((ULONG_PTR)(Handle) | KERNEL_HANDLE_FLAG)
 
-#define ObpGetHandleObject(x)                           \
-    ((POBJECT_HEADER)((ULONG_PTR)x->Object & ~OBJ_HANDLE_ATTRIBUTES))
+#define ObpGetHandleObject(x) ((POBJECT_HEADER)ExGetEntryPointer(x))
 
 #define ObpGetHeaderForSd(x) \
     CONTAINING_RECORD((x), SECURITY_DESCRIPTOR_HEADER, SecurityDescriptor)
@@ -243,6 +236,19 @@ ObSetDirectoryDeviceMap(
     _Out_ PDEVICE_MAP * DeviceMap,
     _In_ HANDLE DirectoryHandle);
 
+NTSTATUS
+NTAPI
+ObpCreateLogonDeviceMap(
+    _In_ PLUID LogonId,
+    _In_ PSID User,
+    _In_ PSID Group,
+    _Outptr_ PDEVICE_MAP *DeviceMap);
+
+VOID
+NTAPI
+ObpCleanupLogonDeviceMap(
+    _In_ PDEVICE_MAP DeviceMap);
+
 VOID
 FASTCALL
 ObfDereferenceDeviceMap(
@@ -351,6 +357,21 @@ NTAPI
 ObFreeObjectCreateInfoBuffer(
     _In_ POBJECT_CREATE_INFORMATION ObjectCreateInfo);
 
+typedef struct _OBP_GRANT
+{
+    PSID *Sid;
+    ACCESS_MASK Access;
+    ULONG AceFlags;
+} OBP_GRANT;
+typedef const OBP_GRANT *PCOBP_GRANT;
+
+NTSTATUS
+NTAPI
+ObpBuildGrantedDescriptor(
+    _In_reads_(Count) PCOBP_GRANT Grants,
+    _In_ ULONG Count,
+    _Outptr_ PSECURITY_DESCRIPTOR *SecurityDescriptor);
+
 NTSTATUS
 NTAPI
 ObpCaptureObjectCreateInformation(
@@ -419,7 +440,8 @@ ObpLookupObjectName(
     _In_opt_ PVOID InsertObject,
     _Inout_ PACCESS_STATE AccessState,
     _Out_ POBP_LOOKUP_CONTEXT LookupContext,
-    _Out_ PVOID *FoundObject);
+    _Out_ PVOID *FoundObject,
+    _Out_ PBOOLEAN AccessChecked);
 
 VOID
 NTAPI
@@ -580,6 +602,11 @@ ObInitSystem(VOID);
 
 VOID
 NTAPI
+ObpForgetDriveLetters(
+    _In_ PDEVICE_MAP DeviceMap);
+
+VOID
+NTAPI
 ObpCreateSymbolicLinkName(
     _In_ POBJECT_SYMBOLIC_LINK SymbolicLink);
 
@@ -591,6 +618,11 @@ ObpDeleteSymbolicLink(
 VOID
 NTAPI
 ObpDeleteSymbolicLinkName(
+    _In_ POBJECT_SYMBOLIC_LINK SymbolicLink);
+
+VOID
+NTAPI
+ObpKeepDriveObject(
     _In_ POBJECT_SYMBOLIC_LINK SymbolicLink);
 
 NTSTATUS

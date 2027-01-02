@@ -1,5 +1,10 @@
+add_executable(usbprobe usb/usbprobe.c)
+set_module_type(usbprobe win32cui)
+add_importlibs(usbprobe setupapi winusb msvcrt kernel32 ntdll)
+add_rostests_file(TARGET usbprobe)
 
 list(APPEND SOURCE
+    ChangeNotification.c
     ClosePrinter.c
     EnumPrinters.c
     EnumPrintProcessorDatatypes.c
@@ -9,6 +14,8 @@ list(APPEND SOURCE
     GetPrintProcessorDirectory.c
     IsValidDevmode.c
     OpenPrinter.c
+    OpenPrinter2.c
+    PrinterHandle.c
     StartDocPrinter.c
     testlist.c)
 

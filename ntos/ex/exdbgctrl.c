@@ -9,68 +9,7 @@
 #define NDEBUG
 #include <debug.h>
 
-/* GLOBALS ********************************************************************/
-
-WORK_QUEUE_ITEM ExpDebuggerWorkItem;
-WINKD_WORKER_STATE ExpDebuggerWork = WinKdWorkerReady;
-PEPROCESS ExpDebuggerProcessAttach = NULL;
-PEPROCESS ExpDebuggerProcessKill = NULL;
-ULONG_PTR ExpDebuggerPageIn = 0;
-
-/* PRIVATE DATA ***************************************************************/
-
-#define EXP_DBGCTRL_TAG 'gbdE'
-
-/* PUBLIC FUNCTIONS ***********************************************************/
-
-/*
- * Carries out, at a level where waiting is allowed, what the debugger asked for
- * while it had the machine stopped: attaching to a process, killing one, or
- * bringing a page in so the debugger can read it.
- */
-VOID
-NTAPI
-ExpDebuggerWorker(
-    _In_ PVOID Context)
-{
-    PEPROCESS Attach, Kill;
-    ULONG_PTR PageIn;
-
-    UNREFERENCED_PARAMETER(Context);
-
-    if (ExpDebuggerWork != WinKdWorkerStart)
-    {
-        return;
-    }
-
-    Attach = ExpDebuggerProcessAttach;
-    Kill = ExpDebuggerProcessKill;
-    PageIn = ExpDebuggerPageIn;
-
-    ExpDebuggerProcessAttach = NULL;
-    ExpDebuggerProcessKill = NULL;
-    ExpDebuggerPageIn = 0;
-
-    ExpDebuggerWork = WinKdWorkerReady;
-
-    if (Kill != NULL)
-    {
-        /* TODO: the process the debugger asked to end is not ended. */
-        DPRINT1("Debugger asked to kill process %p\n", Kill);
-    }
-
-    if (Attach != NULL)
-    {
-        /* TODO: the process the debugger asked to attach to is not attached. */
-        DPRINT1("Debugger asked to attach to process %p\n", Attach);
-    }
-
-    if (PageIn != 0)
-    {
-        /* TODO: the address the debugger asked for is not brought in. */
-        DPRINT1("Debugger asked to page in %p\n", (PVOID)PageIn);
-    }
-}
+/* PRIVATE FUNCTIONS **********************************************************/
 
 static
 NTSTATUS
@@ -141,6 +80,15 @@ NtSystemDebugControl(
     PAGED_CODE();
 
     /*
+     * The two dump requests are served by the system itself, every other one needs a debugger.
+     * One that is only turned off can still be asked, not least to turn it on again.
+     */
+    if ((Command != SysDbgGetTriageDump) && (Command != SysDbgGetLiveKernelDump) && KdPitchDebugger)
+    {
+        return STATUS_DEBUGGER_INACTIVE;
+    }
+
+    /*
      * Some of these read or write any address in the machine, so the whole call
      * is behind the one privilege that stands for being trusted with it.
      */
@@ -175,7 +123,6 @@ NtSystemDebugControl(
         _SEH2_END;
     }
 
-    /* The two dump requests are served by the system itself; every other one needs a debugger */
     if (Command == SysDbgGetTriageDump)
     {
         if (InputBufferLength != sizeof(SYSDBG_TRIAGE_DUMP))
@@ -215,11 +162,6 @@ NtSystemDebugControl(
         return KdpWriteLiveKernelDump(&Control, PreviousMode);
     }
 
-    if (!KdDebuggerEnabled || KdPitchDebugger || KdDebuggerNotPresent)
-    {
-        return STATUS_DEBUGGER_INACTIVE;
-    }
-
     switch ((ULONG)Command)
     {
         case SysDbgQueryModuleInformation:
@@ -234,6 +176,12 @@ NtSystemDebugControl(
             break;
 
         case SysDbgBreakPoint:
+
+            if (!KdDebuggerEnabled)
+            {
+                Status = STATUS_UNSUCCESSFUL;
+                break;
+            }
 
             DbgBreakPointWithStatus(DBG_STATUS_DEBUG_CONTROL);
             Status = STATUS_SUCCESS;

@@ -11,22 +11,23 @@
 
 /* GLOBALS ********************************************************************/
 
-ULONG ObpCaseInsensitive = TRUE;
 POBJECT_DIRECTORY ObpRootDirectoryObject;
 POBJECT_DIRECTORY ObpTypeDirectoryObject;
 
-/* "\??" reached through the process device map, and its "\??\" prefix */
-ALIGNEDNAME ObpDosDevicesShortNamePrefix = {{L'\\', L'?', L'?', L'\\'}};
-ALIGNEDNAME ObpDosDevicesShortNameRoot = {{L'\\', L'?', L'?', L'\0'}};
+/* The three settings below are read from the Session Manager key before the first lookup */
+ULONG ObpUnsecureGlobalNamesLength = 128 * sizeof(WCHAR);
+WCHAR ObpUnsecureGlobalNamesBuffer[128];
+ULONG ObpCaseInsensitive = TRUE;
+
+/* "\??" is the device map of the process. A path in it starts with the "\??\" prefix. */
+ALIGNEDNAME ObpDosDevicesShortNameRoot = { .Name = L"\\??" };
+ALIGNEDNAME ObpDosDevicesShortNamePrefix = { .Name = { L'\\', L'?', L'?', L'\\' } };
 UNICODE_STRING ObpDosDevicesShortName =
 {
-    sizeof(ObpDosDevicesShortNamePrefix),
-    sizeof(ObpDosDevicesShortNamePrefix),
-    (PWSTR)&ObpDosDevicesShortNamePrefix
+    .Buffer = ObpDosDevicesShortNamePrefix.Name,
+    .Length = sizeof(ObpDosDevicesShortNamePrefix.Name),
+    .MaximumLength = sizeof(ObpDosDevicesShortNamePrefix.Name),
 };
-
-WCHAR ObpUnsecureGlobalNamesBuffer[128] = {0};
-ULONG ObpUnsecureGlobalNamesLength = sizeof(ObpUnsecureGlobalNamesBuffer);
 
 /* The number of reparses one lookup may follow before it gives up. */
 #define OBP_MAX_REPARSE 63
@@ -74,17 +75,65 @@ ObpTakeComponent(
 }
 
 /*
+ * A path below a drive letter goes to the device the map keeps for it. A map
+ * that defines the letter itself answers for it, and the global map for the
+ * others.
+ */
+static
+PVOID
+ObpReferenceDriveObject(
+    _In_ PDEVICE_MAP DeviceMap,
+    _In_ PUNICODE_STRING Name)
+{
+    PVOID DriveObject;
+    WCHAR Letter;
+    ULONG Index;
+
+    if (Name->Length < 3 * sizeof(WCHAR) ||
+        Name->Buffer[1] != L':' ||
+        Name->Buffer[2] != OBJ_NAME_PATH_SEPARATOR)
+    {
+        return NULL;
+    }
+
+    Letter = RtlUpcaseUnicodeChar(Name->Buffer[0]);
+    if (Letter < L'A' || Letter > L'Z') return NULL;
+
+    Index = Letter - L'A';
+    if (!(ReadULongNoFence(&DeviceMap->DriveMap) & (1u << Index)))
+    {
+        DeviceMap = DeviceMap->GlobalDeviceMap;
+        if (DeviceMap == NULL) return NULL;
+    }
+
+    DriveObject = ObFastReferenceObject(&DeviceMap->DriveObject[Index]);
+    if (DriveObject == NULL && ExGetObjectFastReference(DeviceMap->DriveObject[Index]) != NULL)
+    {
+        /* Every parked reference is lent out, so one is taken with the slot held still */
+        KeAcquireGuardedMutex(&ObpDeviceMapLock);
+        DriveObject = ObFastReferenceObjectLocked(&DeviceMap->DriveObject[Index]);
+        KeReleaseGuardedMutex(&ObpDeviceMapLock);
+    }
+
+    return DriveObject;
+}
+
+/*
  * "\??" and everything under it belong to the device map of whoever is asking,
- * so the path is cut back to the directory that map names.
+ * so the path is cut back to the directory that map names, or to the device
+ * behind the drive letter when the caller takes one.
  */
 static
 NTSTATUS
 ObpRedirectDosDevices(
     _Inout_ PUNICODE_STRING Remaining,
-    _Outptr_ POBJECT_DIRECTORY *Directory)
+    _Outptr_ POBJECT_DIRECTORY *Directory,
+    _Outptr_opt_result_maybenull_ PVOID *DriveObject)
 {
     PDEVICE_MAP DeviceMap;
     BOOLEAN Prefixed;
+
+    if (DriveObject != NULL) *DriveObject = NULL;
 
     if (Remaining->Length < ObpDosDevicesShortName.Length - sizeof(WCHAR))
         return STATUS_OBJECT_PATH_NOT_FOUND;
@@ -127,18 +176,26 @@ ObpRedirectDosDevices(
     /* Hand the directory over referenced, since the map goes back now */
     *Directory = DeviceMap->DosDevicesDirectory;
     ObReferenceObject(*Directory);
-    ObfDereferenceDeviceMap(DeviceMap);
 
     if (Prefixed)
     {
         Remaining->Buffer += ObpDosDevicesShortName.Length / sizeof(WCHAR);
         Remaining->Length -= ObpDosDevicesShortName.Length;
+
+        if (DriveObject != NULL) *DriveObject = ObpReferenceDriveObject(DeviceMap, Remaining);
+        if (DriveObject != NULL && *DriveObject != NULL)
+        {
+            Remaining->Buffer += 2;
+            Remaining->Length -= 2 * sizeof(WCHAR);
+        }
     }
     else
     {
         Remaining->Buffer += Remaining->Length / sizeof(WCHAR);
         Remaining->Length = 0;
     }
+
+    ObfDereferenceDeviceMap(DeviceMap);
 
     Remaining->MaximumLength = Remaining->Length;
     return STATUS_SUCCESS;
@@ -299,6 +356,7 @@ typedef struct _OBP_WALK
     PVOID ParseRoot;
     UNICODE_STRING Remaining;
     ULONG Reparse;
+    BOOLEAN TakeDriveObject;
 } OBP_WALK, *POBP_WALK;
 
 static
@@ -373,7 +431,11 @@ ObpBeginWalk(
     if (Walk->Remaining.Buffer[0] != OBJ_NAME_PATH_SEPARATOR)
         return STATUS_OBJECT_PATH_SYNTAX_BAD;
 
-    Status = ObpRedirectDosDevices(&Walk->Remaining, &Walk->Directory);
+    ASSERT(Walk->ParseRoot == NULL);
+
+    Status = ObpRedirectDosDevices(&Walk->Remaining,
+                                   &Walk->Directory,
+                                   Walk->TakeDriveObject ? &Walk->ParseRoot : NULL);
     if (NT_SUCCESS(Status))
     {
         Walk->Held = Walk->Directory;
@@ -433,7 +495,8 @@ ObpParseAt(
     _Inout_opt_ PVOID ParseContext,
     _In_opt_ PSECURITY_QUALITY_OF_SERVICE SecurityQos,
     _Inout_ POBP_LOOKUP_CONTEXT LookupContext,
-    _Out_ PVOID *FoundObject)
+    _Out_ PVOID *FoundObject,
+    _Out_ PBOOLEAN AccessChecked)
 {
     NTSTATUS Status;
     KIRQL CalloutIrql;
@@ -457,6 +520,9 @@ ObpParseAt(
                                    SecurityQos,
                                    FoundObject);
     ObpCalloutEnd(CalloutIrql, "Parse", FoundType, Object);
+
+    /* A link leaves the access to whatever it returns to be checked, itself included */
+    *AccessChecked = (FoundType != ObpSymbolicLinkObjectType);
 
     if (*FoundObject != Object) ObDereferenceObject(Object);
     return Status;
@@ -535,9 +601,10 @@ ObpLookupObjectName(
     _In_opt_ PVOID InsertObject,
     _Inout_ PACCESS_STATE AccessState,
     _Out_ POBP_LOOKUP_CONTEXT LookupContext,
-    _Out_ PVOID *FoundObject)
+    _Out_ PVOID *FoundObject,
+    _Out_ PBOOLEAN AccessChecked)
 {
-    KPROCESSOR_MODE CheckMode = AccessMode;
+    KPROCESSOR_MODE CheckMode;
     UNICODE_STRING Component;
     POBJECT_HEADER Header;
     POBJECT_TYPE FoundType;
@@ -547,8 +614,12 @@ ObpLookupObjectName(
 
     PAGED_CODE();
 
+    CheckMode = (Attributes & OBJ_FORCE_ACCESS_CHECK) ? UserMode : AccessMode;
+    ASSERT(CheckMode == AccessMode || AccessMode == KernelMode);
+
     RtlInitEmptyUnicodeString(&Component, NULL, 0);
     *FoundObject = NULL;
+    *AccessChecked = FALSE;
     ObpInitializeLookupContext(LookupContext);
 
     RtlZeroMemory(&Walk, sizeof(Walk));
@@ -557,8 +628,7 @@ ObpLookupObjectName(
     if (ObpCaseInsensitive && (ObjectType == NULL || ObjectType->TypeInfo.CaseInsensitive))
         Attributes |= OBJ_CASE_INSENSITIVE;
 
-    /* An insertion is the kernel naming an object it already owns */
-    if (InsertObject != NULL) CheckMode = KernelMode;
+    Walk.TakeDriveObject = (InsertObject == NULL && (Attributes & OBJ_CASE_INSENSITIVE));
 
     /* A lone separator names the root itself, which hangs from nothing: the
      * first directory created under that name becomes the root */
@@ -583,39 +653,6 @@ ObpLookupObjectName(
 
     Status = ObpBeginWalk(RootHandle, ObjectName, AccessMode, &Walk);
 
-    /* A root handle that is not a directory names an object whose own parse
-     * routine takes the whole of the rest of the path */
-    if (NT_SUCCESS(Status) && Walk.ParseRoot != NULL)
-    {
-        Object = Walk.ParseRoot;
-        FoundType = ObpGetObjectTypeFromHeader(OBJECT_TO_OBJECT_HEADER(Object));
-
-        /* A symbolic link parses names that reach it, but is no root to look a name up under */
-        if ((FoundType->TypeInfo.ParseProcedure == NULL &&
-             FoundType->TypeInfo.ParseProcedureEx == NULL) ||
-            (FoundType == ObpSymbolicLinkObjectType && Walk.Remaining.Length != 0))
-        {
-            ObpEndWalk(&Walk);
-            return STATUS_OBJECT_TYPE_MISMATCH;
-        }
-
-        Status = ObpParseAt(&Walk, Object, FoundType, ObjectType, AccessState,
-                            CheckMode, Attributes, ObjectName, ParseContext,
-                            SecurityQos, LookupContext, FoundObject);
-
-        if (Status == STATUS_REPARSE) Status = ObpRestartWalk(&Walk, ObjectName);
-        else if (Status == STATUS_REPARSE_OBJECT && *FoundObject == NULL)
-            Status = STATUS_OBJECT_NAME_NOT_FOUND;
-        else if (NT_SUCCESS(Status) && *FoundObject == NULL)
-            Status = STATUS_OBJECT_NAME_NOT_FOUND;
-        else
-        {
-            if (!NT_SUCCESS(Status)) *FoundObject = NULL;
-            ObpEndWalk(&Walk);
-            return Status;
-        }
-    }
-
     /* A path that names the directory the walk starts in, and nothing under
      * it, is answered by that directory: "\??" is the common one */
     if (NT_SUCCESS(Status) && Walk.ParseRoot == NULL && InsertObject == NULL &&
@@ -631,6 +668,39 @@ ObpLookupObjectName(
 
     while (NT_SUCCESS(Status))
     {
+        /* A root handle that is not a directory, or a drive letter with its device, names an object
+         * whose own parse routine takes the whole of the rest of the path */
+        if (Walk.ParseRoot != NULL)
+        {
+            Object = Walk.ParseRoot;
+            FoundType = ObpGetObjectTypeFromHeader(OBJECT_TO_OBJECT_HEADER(Object));
+
+            /* A symbolic link parses names that reach it, but is no root to look a name up under */
+            if ((FoundType->TypeInfo.ParseProcedure == NULL &&
+                 FoundType->TypeInfo.ParseProcedureEx == NULL) ||
+                (FoundType == ObpSymbolicLinkObjectType && Walk.Remaining.Length != 0))
+            {
+                Status = STATUS_OBJECT_TYPE_MISMATCH;
+                break;
+            }
+
+            Status = ObpParseAt(&Walk, Object, FoundType, ObjectType, AccessState,
+                                CheckMode, Attributes, ObjectName, ParseContext,
+                                SecurityQos, LookupContext, FoundObject, AccessChecked);
+
+            if (Status == STATUS_REPARSE)
+            {
+                *AccessChecked = FALSE;
+                Status = ObpRestartWalk(&Walk, ObjectName);
+                continue;
+            }
+
+            if ((Status == STATUS_REPARSE_OBJECT || NT_SUCCESS(Status)) && *FoundObject == NULL)
+                Status = STATUS_OBJECT_NAME_NOT_FOUND;
+
+            break;
+        }
+
         if (!ObpTakeComponent(&Walk.Remaining, &Component) ||
             Component.Length == 0)
         {
@@ -665,8 +735,23 @@ ObpLookupObjectName(
                 break;
             }
 
+            if (CheckMode != KernelMode &&
+                !ObCheckCreateObjectAccess(Walk.Directory,
+                                           (ObpGetObjectTypeFromHeader(OBJECT_TO_OBJECT_HEADER(InsertObject)) ==
+                                            ObpDirectoryObjectType) ?
+                                           DIRECTORY_CREATE_SUBDIRECTORY : DIRECTORY_CREATE_OBJECT,
+                                           AccessState,
+                                           &Component,
+                                           FALSE,
+                                           CheckMode,
+                                           &AccessStatus))
+            {
+                Status = AccessStatus;
+                break;
+            }
+
             if (!ObpMayInsertGlobalName(Walk.Directory, InsertObject,
-                                        &Component, Attributes, AccessMode))
+                                        &Component, Attributes, CheckMode))
             {
                 Status = STATUS_ACCESS_DENIED;
                 break;
@@ -710,10 +795,11 @@ ObpLookupObjectName(
             Status = ObpParseAt(&Walk, Object, FoundType, ObjectType,
                                 AccessState, CheckMode, Attributes, ObjectName,
                                 ParseContext, SecurityQos, LookupContext,
-                                FoundObject);
+                                FoundObject, AccessChecked);
 
             if (Status == STATUS_REPARSE)
             {
+                *AccessChecked = FALSE;
                 Status = ObpRestartWalk(&Walk, ObjectName);
                 continue;
             }
@@ -746,9 +832,9 @@ ObpLookupObjectName(
             break;
         }
 
-        /* Walking through a directory needs the right to traverse it */
+        /* Walking through a directory needs the right to traverse it; a creation passes the one it leaves */
         if (CheckMode != KernelMode &&
-            !ObpCheckTraverseAccess(Object,
+            !ObpCheckTraverseAccess((InsertObject != NULL) ? Walk.Directory : Object,
                                     DIRECTORY_TRAVERSE,
                                     AccessState,
                                     TRUE,
@@ -896,99 +982,41 @@ ObQueryNameString(
 
 /* INITIALISATION *************************************************************/
 
+#define OBP_FOR_CHILDREN (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE | INHERIT_ONLY_ACE)
+
+/* The global namespace when anybody may define a device name in it */
+static const OBP_GRANT ObpOpenDosDevicesGrants[] =
+{
+    { &SeWorldSid, GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE, 0 },
+    { &SeLocalSystemSid, GENERIC_ALL, 0 },
+    { &SeWorldSid, GENERIC_ALL, OBP_FOR_CHILDREN },
+};
+
+/* The hardened one: only the system writes to it, and what is inside starts from the inherited rights */
+static const OBP_GRANT ObpProtectedDosDevicesGrants[] =
+{
+    { &SeWorldSid, GENERIC_READ | GENERIC_EXECUTE, 0 },
+    { &SeLocalSystemSid, GENERIC_ALL, 0 },
+    { &SeWorldSid, GENERIC_EXECUTE, OBP_FOR_CHILDREN },
+    { &SeAliasAdminsSid, GENERIC_ALL, OBP_FOR_CHILDREN },
+    { &SeLocalSystemSid, GENERIC_ALL, OBP_FOR_CHILDREN },
+    { &SeCreatorOwnerSid, GENERIC_ALL, OBP_FOR_CHILDREN },
+};
+
 CODE_SEG("INIT")
 static
 NTSTATUS
 ObpGetDosDevicesProtection(
     _Outptr_ PSECURITY_DESCRIPTOR *SecurityDescriptor)
 {
-    PSECURITY_DESCRIPTOR Sd;
-    NTSTATUS Status;
-    ULONG AclSize;
-    PACL Dacl;
-
-    /* The hardened layout keeps the global namespace writable only by the
-     * system, with the inheritable rights every session directory starts from */
-    if (ObpProtectionMode != 0)
+    if (ObpProtectionMode == 0)
     {
-        AclSize = sizeof(ACL) +
-                  sizeof(ACE) + RtlLengthSid(SeWorldSid) +
-                  sizeof(ACE) + RtlLengthSid(SeLocalSystemSid) +
-                  sizeof(ACE) + RtlLengthSid(SeWorldSid) +
-                  sizeof(ACE) + RtlLengthSid(SeAliasAdminsSid) +
-                  sizeof(ACE) + RtlLengthSid(SeLocalSystemSid) +
-                  sizeof(ACE) + RtlLengthSid(SeCreatorOwnerSid);
-    }
-    else
-    {
-        AclSize = sizeof(ACL) +
-                  sizeof(ACE) + RtlLengthSid(SeWorldSid) +
-                  sizeof(ACE) + RtlLengthSid(SeLocalSystemSid) +
-                  sizeof(ACE) + RtlLengthSid(SeWorldSid);
+        return ObpBuildGrantedDescriptor(ObpOpenDosDevicesGrants, RTL_NUMBER_OF(ObpOpenDosDevicesGrants),
+                                         SecurityDescriptor);
     }
 
-    Sd = ExAllocatePoolWithTag(PagedPool,
-                               sizeof(SECURITY_DESCRIPTOR) + AclSize,
-                               TAG_SD);
-    if (Sd == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    Status = RtlCreateSecurityDescriptor(Sd, SECURITY_DESCRIPTOR_REVISION);
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Sd, TAG_SD);
-        return Status;
-    }
-
-    Dacl = (PACL)((PUCHAR)Sd + sizeof(SECURITY_DESCRIPTOR));
-    Status = RtlCreateAcl(Dacl, AclSize, ACL_REVISION);
-
-    if (NT_SUCCESS(Status) && ObpProtectionMode != 0)
-    {
-        RtlAddAccessAllowedAce(Dacl, ACL_REVISION,
-                               GENERIC_READ | GENERIC_EXECUTE, SeWorldSid);
-        RtlAddAccessAllowedAce(Dacl, ACL_REVISION, GENERIC_ALL,
-                               SeLocalSystemSid);
-        RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION,
-                                 INHERIT_ONLY_ACE | CONTAINER_INHERIT_ACE |
-                                 OBJECT_INHERIT_ACE,
-                                 GENERIC_EXECUTE, SeWorldSid);
-        RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION,
-                                 INHERIT_ONLY_ACE | CONTAINER_INHERIT_ACE |
-                                 OBJECT_INHERIT_ACE,
-                                 GENERIC_ALL, SeAliasAdminsSid);
-        RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION,
-                                 INHERIT_ONLY_ACE | CONTAINER_INHERIT_ACE |
-                                 OBJECT_INHERIT_ACE,
-                                 GENERIC_ALL, SeLocalSystemSid);
-        RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION,
-                                 INHERIT_ONLY_ACE | CONTAINER_INHERIT_ACE |
-                                 OBJECT_INHERIT_ACE,
-                                 GENERIC_ALL, SeCreatorOwnerSid);
-    }
-    else if (NT_SUCCESS(Status))
-    {
-        RtlAddAccessAllowedAce(Dacl, ACL_REVISION,
-                               GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE,
-                               SeWorldSid);
-        RtlAddAccessAllowedAce(Dacl, ACL_REVISION, GENERIC_ALL,
-                               SeLocalSystemSid);
-        RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION,
-                                 INHERIT_ONLY_ACE | CONTAINER_INHERIT_ACE |
-                                 OBJECT_INHERIT_ACE,
-                                 GENERIC_ALL, SeWorldSid);
-    }
-
-    if (NT_SUCCESS(Status))
-        Status = RtlSetDaclSecurityDescriptor(Sd, TRUE, Dacl, FALSE);
-
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Sd, TAG_SD);
-        return Status;
-    }
-
-    *SecurityDescriptor = Sd;
-    return STATUS_SUCCESS;
+    return ObpBuildGrantedDescriptor(ObpProtectedDosDevicesGrants, RTL_NUMBER_OF(ObpProtectedDosDevicesGrants),
+                                     SecurityDescriptor);
 }
 
 CODE_SEG("INIT")

@@ -6,201 +6,7 @@
  */
 
 #include "precomp.h"
-
-enum { W_O, W_A, W_B, W_C, W_P, W_Q, W_COUNT };
-enum { OP_NOTOPMOST, OP_TOP, OP_BOTTOM, OP_AFTER_P, OP_AFTER_Q };
-
-typedef struct _OWNER_TREE_CASE
-{
-    char Active;
-    const char *Spec;
-    char Target;
-    int Op;
-    const char *ZOrder;
-    const char *Messages;
-} OWNER_TREE_CASE;
-
-/* Windows 11 results, non-topmost band from the top; A and B are owned by O, C by A; '-' activates a separate topmost window. */
-static const OWNER_TREE_CASE Cases[] =
-{
-    { '-', "AOP", 'O', OP_NOTOPMOST, "AOP", "A>? O>A" },
-    { '-', "AOP", 'O', OP_TOP, "AOP", "A>? O>A" },
-    { '-', "AOP", 'O', OP_BOTTOM, "PAO", "A>? O>A A! O!" },
-    { '-', "AOP", 'O', OP_AFTER_P, "PAO", "A>P O>A A! O!" },
-    { '-', "AOP", 'A', OP_NOTOPMOST, "AOP", "A>? O>A" },
-    { '-', "AOP", 'A', OP_TOP, "AOP", "A>? O>A" },
-    { '-', "AOP", 'A', OP_BOTTOM, "PAO", "A>BOTTOM O>A A! O!" },
-    { '-', "AOP", 'A', OP_AFTER_P, "PAO", "A>P O>A A! O!" },
-    { '-', "APO", 'O', OP_NOTOPMOST, "PAO", "A>P O>A A!" },
-    { '-', "APO", 'O', OP_TOP, "AOP", "A>? O>A O!" },
-    { '-', "APO", 'O', OP_BOTTOM, "PAO", "A>? O>A A! O!" },
-    { '-', "APO", 'O', OP_AFTER_P, "PAO", "A>P O>A A!" },
-    { '-', "APO", 'A', OP_NOTOPMOST, "AOP", "A>? O>A O!" },
-    { '-', "APO", 'A', OP_TOP, "AOP", "A>? O>A O!" },
-    { '-', "APO", 'A', OP_BOTTOM, "PAO", "A>BOTTOM O>A A! O!" },
-    { '-', "APO", 'A', OP_AFTER_P, "PAO", "A>P O>A A!" },
-    { '-', "ABOP", 'O', OP_NOTOPMOST, "ABOP", "A>? B>A O>B" },
-    { '-', "ABOP", 'O', OP_TOP, "ABOP", "A>? B>A O>B" },
-    { '-', "ABOP", 'O', OP_BOTTOM, "PABO", "A>? B>A O>B A! B! O!" },
-    { '-', "ABOP", 'O', OP_AFTER_P, "PABO", "A>P B>A O>B A! B! O!" },
-    { '-', "ABOP", 'A', OP_NOTOPMOST, "ABOP", "A>? B>A O>B" },
-    { '-', "ABOP", 'A', OP_TOP, "ABOP", "A>? B>A O>B" },
-    { '-', "ABOP", 'A', OP_BOTTOM, "PBAO", "B>? A>B O>A B! A! O!" },
-    { '-', "ABOP", 'A', OP_AFTER_P, "PBAO", "B>P A>B O>A B! A! O!" },
-    { '-', "ABOP", 'B', OP_NOTOPMOST, "ABOP", "B>A" },
-    { '-', "ABOP", 'B', OP_TOP, "BAOP", "B>? A>B O>A B!" },
-    { '-', "ABOP", 'B', OP_BOTTOM, "PABO", "A>? B>A O>B A! B! O!" },
-    { '-', "ABOP", 'B', OP_AFTER_P, "PABO", "A>P B>A O>B A! B! O!" },
-    { '-', "AOBP", 'O', OP_NOTOPMOST, "ABOP", "A>? B>A O>B B!" },
-    { '-', "AOBP", 'O', OP_TOP, "ABOP", "A>? B>A O>B B!" },
-    { '-', "AOBP", 'O', OP_BOTTOM, "PABO", "A>? B>A O>B A! B! O!" },
-    { '-', "AOBP", 'O', OP_AFTER_P, "PABO", "A>P B>A O>B A! B! O!" },
-    { '-', "AOBP", 'A', OP_NOTOPMOST, "ABOP", "A>? B>A O>B B!" },
-    { '-', "AOBP", 'A', OP_TOP, "ABOP", "A>? B>A O>B B!" },
-    { '-', "AOBP", 'A', OP_BOTTOM, "PBAO", "B>? A>B O>A B! A! O!" },
-    { '-', "AOBP", 'A', OP_AFTER_P, "PBAO", "B>P A>B O>A B! A! O!" },
-    { '-', "AOBP", 'B', OP_NOTOPMOST, "AOBP", "B>O" },
-    { '-', "AOBP", 'B', OP_TOP, "BAOP", "B>? A>B O>A B!" },
-    { '-', "AOBP", 'B', OP_BOTTOM, "PABO", "A>? B>A O>B A! B! O!" },
-    { '-', "AOBP", 'B', OP_AFTER_P, "PABO", "A>P B>A O>B A! B! O!" },
-    { '-', "BAOP", 'O', OP_NOTOPMOST, "BAOP", "B>? A>B O>A" },
-    { '-', "BAOP", 'O', OP_TOP, "BAOP", "B>? A>B O>A" },
-    { '-', "BAOP", 'O', OP_BOTTOM, "PBAO", "B>? A>B O>A B! A! O!" },
-    { '-', "BAOP", 'O', OP_AFTER_P, "PBAO", "B>P A>B O>A B! A! O!" },
-    { '-', "BAOP", 'A', OP_NOTOPMOST, "BAOP", "A>B" },
-    { '-', "BAOP", 'A', OP_TOP, "ABOP", "A>? B>A O>B A!" },
-    { '-', "BAOP", 'A', OP_BOTTOM, "PBAO", "B>? A>B O>A B! A! O!" },
-    { '-', "BAOP", 'A', OP_AFTER_P, "PBAO", "B>P A>B O>A B! A! O!" },
-    { '-', "BAOP", 'B', OP_NOTOPMOST, "BAOP", "B>? A>B O>A" },
-    { '-', "BAOP", 'B', OP_TOP, "BAOP", "B>? A>B O>A" },
-    { '-', "BAOP", 'B', OP_BOTTOM, "PABO", "A>? B>A O>B A! B! O!" },
-    { '-', "BAOP", 'B', OP_AFTER_P, "PABO", "A>P B>A O>B A! B! O!" },
-    { '-', "APBO", 'O', OP_NOTOPMOST, "ABOP", "A>? B>A O>B B! O!" },
-    { '-', "APBO", 'O', OP_TOP, "ABOP", "A>? B>A O>B B! O!" },
-    { '-', "APBO", 'O', OP_BOTTOM, "PABO", "A>? B>A O>B A! B! O!" },
-    { '-', "APBO", 'O', OP_AFTER_P, "PABO", "A>P B>A O>B A!" },
-    { '-', "APBO", 'A', OP_NOTOPMOST, "ABOP", "A>? B>A O>B B! O!" },
-    { '-', "APBO", 'A', OP_TOP, "ABOP", "A>? B>A O>B B! O!" },
-    { '-', "APBO", 'A', OP_BOTTOM, "PBAO", "B>? A>B O>A B! A! O!" },
-    { '-', "APBO", 'A', OP_AFTER_P, "PABO", "A>P B>A O>B A!" },
-    { '-', "APBO", 'B', OP_NOTOPMOST, "PABO", "A>P B>A O>B A!" },
-    { '-', "APBO", 'B', OP_TOP, "BAOP", "B>? A>B O>A B! O!" },
-    { '-', "APBO", 'B', OP_BOTTOM, "PABO", "A>? B>A O>B A! B! O!" },
-    { '-', "APBO", 'B', OP_AFTER_P, "PABO", "A>P B>A O>B A!" },
-    { '-', "CAOP", 'O', OP_NOTOPMOST, "CAOP", "C>? A>C O>A" },
-    { '-', "CAOP", 'O', OP_TOP, "CAOP", "C>? A>C O>A" },
-    { '-', "CAOP", 'O', OP_BOTTOM, "PCAO", "C>? A>C O>A C! A! O!" },
-    { '-', "CAOP", 'O', OP_AFTER_P, "PCAO", "C>P A>C O>A C! A! O!" },
-    { '-', "CAOP", 'A', OP_NOTOPMOST, "CAOP", "C>? A>C O>A" },
-    { '-', "CAOP", 'A', OP_TOP, "CAOP", "C>? A>C O>A" },
-    { '-', "CAOP", 'A', OP_BOTTOM, "PCAO", "C>? A>C O>A C! A! O!" },
-    { '-', "CAOP", 'A', OP_AFTER_P, "PCAO", "C>P A>C O>A C! A! O!" },
-    { '-', "CAOP", 'C', OP_NOTOPMOST, "CAOP", "C>? A>C O>A" },
-    { '-', "CAOP", 'C', OP_TOP, "CAOP", "C>? A>C O>A" },
-    { '-', "CAOP", 'C', OP_BOTTOM, "PCAO", "C>BOTTOM A>C O>A C! A! O!" },
-    { '-', "CAOP", 'C', OP_AFTER_P, "PCAO", "C>P A>C O>A C! A! O!" },
-    { '-', "ACOP", 'O', OP_NOTOPMOST, "CAOP", "C>? A>C O>A C!" },
-    { '-', "ACOP", 'O', OP_TOP, "CAOP", "C>? A>C O>A C!" },
-    { '-', "ACOP", 'O', OP_BOTTOM, "PCAO", "C>? A>C O>A C! A! O!" },
-    { '-', "ACOP", 'O', OP_AFTER_P, "PCAO", "C>P A>C O>A C! A! O!" },
-    { '-', "ACOP", 'A', OP_NOTOPMOST, "CAOP", "C>? A>C O>A C!" },
-    { '-', "ACOP", 'A', OP_TOP, "CAOP", "C>? A>C O>A C!" },
-    { '-', "ACOP", 'A', OP_BOTTOM, "PCAO", "C>? A>C O>A C! A! O!" },
-    { '-', "ACOP", 'A', OP_AFTER_P, "PCAO", "C>P A>C O>A C! A! O!" },
-    { '-', "ACOP", 'C', OP_NOTOPMOST, "ACOP", "C>A" },
-    { '-', "ACOP", 'C', OP_TOP, "CAOP", "C>? A>C O>A C!" },
-    { '-', "ACOP", 'C', OP_BOTTOM, "PCAO", "C>BOTTOM A>C O>A C! A! O!" },
-    { '-', "ACOP", 'C', OP_AFTER_P, "PCAO", "C>P A>C O>A C! A! O!" },
-    { '-', "PAO", 'O', OP_NOTOPMOST, "PAO", "A>P O>A" },
-    { '-', "PAO", 'O', OP_TOP, "AOP", "A>? O>A A! O!" },
-    { '-', "PAO", 'O', OP_BOTTOM, "PAO", "A>? O>A A! O!" },
-    { '-', "PAO", 'O', OP_AFTER_P, "PAO", "A>P O>A" },
-    { '-', "PAO", 'A', OP_NOTOPMOST, "PAO", "A>P O>A" },
-    { '-', "PAO", 'A', OP_TOP, "AOP", "A>? O>A A! O!" },
-    { '-', "PAO", 'A', OP_BOTTOM, "PAO", "A>BOTTOM O>A A! O!" },
-    { '-', "PAO", 'A', OP_AFTER_P, "PAO", "A>P O>A" },
-    { '-', "PQAO", 'O', OP_NOTOPMOST, "PQAO", "A>Q O>A" },
-    { '-', "PQAO", 'O', OP_TOP, "AOPQ", "A>? O>A A! O!" },
-    { '-', "PQAO", 'O', OP_BOTTOM, "PQAO", "A>? O>A A! O!" },
-    { '-', "PQAO", 'O', OP_AFTER_P, "PAOQ", "A>P O>A A! O!" },
-    { '-', "PQAO", 'O', OP_AFTER_Q, "PQAO", "A>Q O>A" },
-    { '-', "PQAO", 'A', OP_NOTOPMOST, "PQAO", "A>Q O>A" },
-    { '-', "PQAO", 'A', OP_TOP, "AOPQ", "A>? O>A A! O!" },
-    { '-', "PQAO", 'A', OP_BOTTOM, "PQAO", "A>BOTTOM O>A A! O!" },
-    { '-', "PQAO", 'A', OP_AFTER_P, "PAOQ", "A>P O>A A! O!" },
-    { '-', "PQAO", 'A', OP_AFTER_Q, "PQAO", "A>Q O>A" },
-    { '-', "APQBO", 'O', OP_NOTOPMOST, "ABOPQ", "A>? B>A O>B B! O!" },
-    { '-', "APQBO", 'O', OP_TOP, "ABOPQ", "A>? B>A O>B B! O!" },
-    { '-', "APQBO", 'O', OP_BOTTOM, "PQABO", "A>? B>A O>B A! B! O!" },
-    { '-', "APQBO", 'O', OP_AFTER_P, "PABOQ", "A>P B>A O>B A! B! O!" },
-    { '-', "APQBO", 'O', OP_AFTER_Q, "PQABO", "A>Q B>A O>B A!" },
-    { '-', "APQBO", 'A', OP_NOTOPMOST, "ABOPQ", "A>? B>A O>B B! O!" },
-    { '-', "APQBO", 'A', OP_TOP, "ABOPQ", "A>? B>A O>B B! O!" },
-    { '-', "APQBO", 'A', OP_BOTTOM, "PQBAO", "B>? A>B O>A B! A! O!" },
-    { '-', "APQBO", 'A', OP_AFTER_P, "PABOQ", "A>P B>A O>B A! B! O!" },
-    { '-', "APQBO", 'A', OP_AFTER_Q, "PQABO", "A>Q B>A O>B A!" },
-    { '-', "APQBO", 'B', OP_NOTOPMOST, "PQABO", "A>Q B>A O>B A!" },
-    { '-', "APQBO", 'B', OP_TOP, "BAOPQ", "B>? A>B O>A B! O!" },
-    { '-', "APQBO", 'B', OP_BOTTOM, "PQABO", "A>? B>A O>B A! B! O!" },
-    { '-', "APQBO", 'B', OP_AFTER_P, "PABOQ", "A>P B>A O>B A! B! O!" },
-    { '-', "APQBO", 'B', OP_AFTER_Q, "PQABO", "A>Q B>A O>B A!" },
-    { '-', "BPAO", 'O', OP_NOTOPMOST, "BAOP", "B>? A>B O>A A! O!" },
-    { '-', "BPAO", 'O', OP_TOP, "BAOP", "B>? A>B O>A A! O!" },
-    { '-', "BPAO", 'O', OP_BOTTOM, "PBAO", "B>? A>B O>A B! A! O!" },
-    { '-', "BPAO", 'O', OP_AFTER_P, "PBAO", "B>P A>B O>A B!" },
-    { '-', "BPAO", 'A', OP_NOTOPMOST, "PBAO", "B>P A>B O>A B!" },
-    { '-', "BPAO", 'A', OP_TOP, "ABOP", "A>? B>A O>B A! O!" },
-    { '-', "BPAO", 'A', OP_BOTTOM, "PBAO", "B>? A>B O>A B! A! O!" },
-    { '-', "BPAO", 'A', OP_AFTER_P, "PBAO", "B>P A>B O>A B!" },
-    { '-', "BPAO", 'B', OP_NOTOPMOST, "BAOP", "B>? A>B O>A A! O!" },
-    { '-', "BPAO", 'B', OP_TOP, "BAOP", "B>? A>B O>A A! O!" },
-    { '-', "BPAO", 'B', OP_BOTTOM, "PABO", "A>? B>A O>B A! B! O!" },
-    { '-', "BPAO", 'B', OP_AFTER_P, "PBAO", "B>P A>B O>A B!" },
-    { 'A', "AOP", 'O', OP_NOTOPMOST, "AOP", "A>? O>A" },
-    { 'A', "AOP", 'A', OP_NOTOPMOST, "AOP", "A>? O>A" },
-    { 'A', "APO", 'O', OP_NOTOPMOST, "PAO", "A>? O>A A!" },
-    { 'A', "APO", 'A', OP_NOTOPMOST, "AOP", "A>? O>A O!" },
-    { 'A', "ABOP", 'O', OP_NOTOPMOST, "ABOP", "A>? B>A O>B" },
-    { 'A', "ABOP", 'A', OP_NOTOPMOST, "ABOP", "A>? B>A O>B" },
-    { 'A', "ABOP", 'B', OP_NOTOPMOST, "ABOP", "B>A" },
-    { 'A', "AOBP", 'O', OP_NOTOPMOST, "ABOP", "A>? B>A O>B B!" },
-    { 'A', "AOBP", 'A', OP_NOTOPMOST, "ABOP", "A>? B>A O>B B!" },
-    { 'A', "AOBP", 'B', OP_NOTOPMOST, "AOBP", "B>O" },
-    { 'A', "APBO", 'O', OP_NOTOPMOST, "ABOP", "A>? B>A O>B B! O!" },
-    { 'A', "APBO", 'A', OP_NOTOPMOST, "ABOP", "A>? B>A O>B B! O!" },
-    { 'A', "APBO", 'B', OP_NOTOPMOST, "PABO", "A>? B>A O>B A!" },
-    { 'A', "BAOP", 'O', OP_NOTOPMOST, "BAOP", "B>? A>? O>A" },
-    { 'A', "BAOP", 'A', OP_NOTOPMOST, "BAOP", "B>? A>? O>A" },
-    { 'A', "BAOP", 'B', OP_NOTOPMOST, "BAOP", "B>? A>? O>A" },
-    { 'B', "ABOP", 'O', OP_NOTOPMOST, "ABOP", "A>? B>? O>B" },
-    { 'B', "ABOP", 'A', OP_NOTOPMOST, "ABOP", "A>? B>? O>B" },
-    { 'B', "ABOP", 'B', OP_NOTOPMOST, "ABOP", "A>? B>? O>B" },
-    { 'B', "AOBP", 'O', OP_NOTOPMOST, "ABOP", "A>? B>? O>B B!" },
-    { 'B', "AOBP", 'A', OP_NOTOPMOST, "ABOP", "A>? B>? O>B B!" },
-    { 'B', "AOBP", 'B', OP_NOTOPMOST, "ABOP", "A>? B>? O>B B!" },
-    { 'B', "APBO", 'O', OP_NOTOPMOST, "ABOP", "A>? B>? O>B B! O!" },
-    { 'B', "APBO", 'A', OP_NOTOPMOST, "ABOP", "A>? B>? O>B B! O!" },
-    { 'B', "APBO", 'B', OP_NOTOPMOST, "PABO", "A>P B>? O>B A!" },
-    { 'B', "BAOP", 'O', OP_NOTOPMOST, "BAOP", "B>? A>B O>A" },
-    { 'B', "BAOP", 'A', OP_NOTOPMOST, "BAOP", "A>B" },
-    { 'B', "BAOP", 'B', OP_NOTOPMOST, "BAOP", "B>? A>B O>A" },
-    { 'O', "AOP", 'O', OP_NOTOPMOST, "AOP", "A>? O>?" },
-    { 'O', "AOP", 'A', OP_NOTOPMOST, "AOP", "A>? O>?" },
-    { 'O', "APO", 'O', OP_NOTOPMOST, "PAO", "A>P O>? A!" },
-    { 'O', "APO", 'A', OP_NOTOPMOST, "AOP", "A>? O>? O!" },
-    { 'O', "ABOP", 'O', OP_NOTOPMOST, "ABOP", "A>? B>A O>?" },
-    { 'O', "ABOP", 'A', OP_NOTOPMOST, "ABOP", "A>? B>A O>?" },
-    { 'O', "ABOP", 'B', OP_NOTOPMOST, "ABOP", "B>A" },
-    { 'O', "AOBP", 'O', OP_NOTOPMOST, "ABOP", "A>? B>A O>? B!" },
-    { 'O', "AOBP", 'A', OP_NOTOPMOST, "ABOP", "A>? B>A O>? B!" },
-    { 'O', "AOBP", 'B', OP_NOTOPMOST, "AOBP", "B>O" },
-    { 'O', "APBO", 'O', OP_NOTOPMOST, "ABOP", "A>? B>A O>? B! O!" },
-    { 'O', "APBO", 'A', OP_NOTOPMOST, "ABOP", "A>? B>A O>? B! O!" },
-    { 'O', "APBO", 'B', OP_NOTOPMOST, "PABO", "A>P B>A O>? A!" },
-    { 'O', "BAOP", 'O', OP_NOTOPMOST, "BAOP", "B>? A>B O>?" },
-    { 'O', "BAOP", 'A', OP_NOTOPMOST, "BAOP", "A>B" },
-    { 'O', "BAOP", 'B', OP_NOTOPMOST, "BAOP", "B>? A>B O>?" },
-};
+#include "ownertree_cases.h"
 
 static const char Names[] = "OABCPQ";
 static HWND Windows[W_COUNT];
@@ -347,7 +153,7 @@ SetupTree(const OWNER_TREE_CASE *Case)
     if (Case->Active != '-')
         Arrange(Case->Spec);
     FlushMessages();
-    return GetActiveWindow() == hwndWant;
+    return GetActiveWindow() == hwndWant && (Case->Active == '-' || GetForegroundWindow() == hwndWant);
 }
 
 static void
@@ -374,7 +180,11 @@ RunCase(const OWNER_TREE_CASE *Case)
         case OP_TOP: hwndAfter = HWND_TOP; break;
         case OP_BOTTOM: hwndAfter = HWND_BOTTOM; break;
         case OP_AFTER_P: hwndAfter = Windows[W_P]; break;
-        default: hwndAfter = Windows[W_Q]; break;
+        case OP_AFTER_Q: hwndAfter = Windows[W_Q]; break;
+        case OP_AFTER_O: hwndAfter = Windows[W_O]; break;
+        case OP_AFTER_A: hwndAfter = Windows[W_A]; break;
+        case OP_AFTER_B: hwndAfter = Windows[W_B]; break;
+        default: hwndAfter = Windows[W_C]; break;
     }
 
     Log[0] = 0;

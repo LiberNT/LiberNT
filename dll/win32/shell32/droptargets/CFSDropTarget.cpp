@@ -21,6 +21,7 @@
  */
 
 #include <precomp.h>
+#include <menuglyphs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL (shell);
 
@@ -28,6 +29,11 @@ WINE_DEFAULT_DEBUG_CHANNEL (shell);
 #define D_COPY DROPEFFECT_COPY
 #define D_MOVE DROPEFFECT_MOVE
 #define D_LINK DROPEFFECT_LINK
+
+static bool IsAltShortcutDrag(DWORD keyState)
+{
+    return (keyState & (MK_ALT | MK_CONTROL | MK_SHIFT)) == MK_ALT;
+}
 
 static void SHELL_StripIllegalFsNameCharacters(_Inout_ LPWSTR Buf)
 {
@@ -290,7 +296,7 @@ static bool SHELL_IsSafeRelativeName(LPCWSTR Name)
     return true;
 }
 
-static int SHELL_ConfirmOverwriteFile(HWND hWnd, LPCWSTR pszPath, BOOL bYesToAll)
+int SHELL_ConfirmOverwriteFile(HWND hWnd, LPCWSTR pszPath, BOOL bYesToAll)
 {
     WCHAR szCaption[255], szText[255], szBuffer[MAX_PATH + 256];
     DWORD_PTR args[1] = { (DWORD_PTR)PathFindFileNameW(pszPath) };
@@ -446,6 +452,44 @@ SHELL_SaveFileContents(LPCWSTR pszPath, DWORD dwDisposition, const FILEDESCRIPTO
     if ((Descriptor.dwFlags & FD_ATTRIBUTES) && (Descriptor.dwFileAttributes & dwSettable))
         SetFileAttributesW(pszPath, Descriptor.dwFileAttributes & dwSettable);
     return S_OK;
+}
+
+HRESULT
+SHELL_SaveDataObjectFile(IDataObject *pDataObject, LPCWSTR pszPath, FILEOP_PROGRESS *pProgress)
+{
+    FORMATETC fmt;
+    STGMEDIUM Medium;
+    FILEDESCRIPTORW Descriptor;
+
+    InitFormatEtc(fmt, RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW), TYMED_HGLOBAL);
+    HRESULT hr = pDataObject->GetData(&fmt, &Medium);
+    if (FAILED(hr))
+        return hr;
+
+    FILEGROUPDESCRIPTORW *pGroup = (FILEGROUPDESCRIPTORW*)GlobalLock(Medium.hGlobal);
+    if (pGroup && GlobalSize(Medium.hGlobal) >= sizeof(FILEGROUPDESCRIPTORW) && pGroup->cItems == 1)
+        Descriptor = pGroup->fgd[0];
+    else
+        hr = E_INVALIDARG;
+    if (pGroup)
+        GlobalUnlock(Medium.hGlobal);
+    ReleaseStgMedium(&Medium);
+    if (FAILED(hr))
+        return hr;
+
+    InitFormatEtc(fmt, RegisterClipboardFormatW(CFSTR_FILECONTENTSW), TYMED_ISTREAM | TYMED_HGLOBAL);
+    fmt.lindex = 0;
+    hr = pDataObject->GetData(&fmt, &Medium);
+    if (FAILED(hr))
+        return hr;
+
+    FILECONTENTS_PROGRESS Progress = { pProgress->Dialog, pProgress->TotalBytes, pProgress->TotalItems,
+                                       pProgress->CompletedBytes, pProgress->CompletedItems };
+    SetFileAttributesW(pszPath, FILE_ATTRIBUTE_NORMAL);
+    hr = SHELL_SaveFileContents(pszPath, CREATE_ALWAYS, Descriptor, Medium, Progress);
+    pProgress->CompletedBytes = Progress.DoneSize;
+    ReleaseStgMedium(&Medium);
+    return hr;
 }
 
 static SRWLOCK fileDropTargetsLock = SRWLOCK_INIT;
@@ -704,8 +748,13 @@ BOOL CFSDropTarget::_QueryDrop(DWORD dwKeyState, LPDWORD pdwEffect)
 
     DWORD dwEffect = m_dwDefaultEffect;
 
-    *pdwEffect = DROPEFFECT_NONE;
+    if (IsAltShortcutDrag(dwKeyState))
+    {
+        *pdwEffect &= m_fAcceptFmt ? m_AllowedEffects & D_LINK : D_NONE;
+        return (dwEffect & *pdwEffect) != 0;
+    }
 
+    *pdwEffect = DROPEFFECT_NONE;
     if (m_fAcceptFmt) { /* Does our interpretation of the keystate ... */
         *pdwEffect = KeyStateToDropEffect(dwKeyState);
 
@@ -753,6 +802,11 @@ HRESULT CFSDropTarget::_GetEffectFromMenu(IDataObject *pDataObject, POINTL pt, D
         DeleteMenu(hpopupmenu, IDM_MOVEHERE, MF_BYCOMMAND);
     if ((dwAvailableEffects & DROPEFFECT_LINK) == 0 && (dwAvailableEffects & (DROPEFFECT_COPY | DROPEFFECT_MOVE)))
         DeleteMenu(hpopupmenu, IDM_LINKHERE, MF_BYCOMMAND);
+
+    ShellFrame::SetMenuGlyph(hpopupmenu, IDM_COPYHERE, FALSE, L"copy_16_regular");
+    ShellFrame::SetMenuGlyph(hpopupmenu, IDM_MOVEHERE, FALSE, L"folder_arrow_right_16_regular");
+    ShellFrame::SetMenuGlyph(hpopupmenu, IDM_LINKHERE, FALSE, L"link_16_regular");
+    ShellFrame::SetMenuGlyph(hpopupmenu, GetMenuItemCount(hpopupmenu) - 1, TRUE, L"dismiss_16_regular");
 
     GetDefaultCopyMoveEffect();
     if (*pdwEffect & dwAvailableEffects & DROPEFFECT_COPY)
@@ -944,6 +998,8 @@ HRESULT WINAPI CFSDropTarget::DragEnter(IDataObject *pDataObject,
 
     if (!m_fAcceptFmt)
         m_AllowedEffects = DROPEFFECT_NONE;
+    else if (IsAltShortcutDrag(dwKeyState))
+        *pdwEffect = DROPEFFECT_LINK;
     else
         *pdwEffect = m_dwDefaultEffect;
     *pdwEffect &= m_AllowedEffects;
@@ -1036,6 +1092,9 @@ HRESULT CFSDropTarget::_Drop(IDataObject *pDataObject, DWORD dwKeyState, POINTL 
         if (FAILED_UNEXPECTEDLY(hr) || hr == S_OK)
             return hr;
     }
+
+    if (IsAltShortcutDrag(dwKeyState) && !*pdwEffect)
+        return S_OK;
 
     if (*pdwEffect == DROPEFFECT_MOVE && m_site)
     {

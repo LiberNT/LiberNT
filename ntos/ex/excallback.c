@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <libernt/drivers/bootvid/screenowner.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -17,6 +18,7 @@ PCALLBACK_OBJECT SetSystemTimeCallback = NULL;
 PCALLBACK_OBJECT SetSystemStateCallback = NULL;
 PCALLBACK_OBJECT PowerStateCallback = NULL;
 PCALLBACK_OBJECT ProcessorAddCallback = NULL;
+PCALLBACK_OBJECT BootScreenGivenUpCallback = NULL;
 
 GENERIC_MAPPING ExpCallbackMapping =
 {
@@ -37,12 +39,17 @@ KSPIN_LOCK ExpProcessorAddLock;
 #define EXP_CALLBACK_TAG       'blaC'
 
 /* The callback objects the system makes for itself before anyone asks */
-SYSTEM_CALLBACKS ExpInitializeCallback[] =
+static const struct
+{
+    PCALLBACK_OBJECT *Object;
+    PCWSTR Name;
+} ExpInitializeCallback[] =
 {
     { &SetSystemTimeCallback, L"\\Callback\\SetSystemTime" },
     { &SetSystemStateCallback, L"\\Callback\\SetSystemState" },
     { &PowerStateCallback, L"\\Callback\\PowerState" },
     { &ProcessorAddCallback, L"\\Callback\\ProcessorAdd" },
+    { &BootScreenGivenUpCallback, INBV_SCREEN_GIVEN_UP_CALLBACK },
     { NULL, NULL }
 };
 
@@ -322,7 +329,7 @@ ExpInitializeCallbackObjects(VOID)
 
     ZwClose(DirectoryHandle);
 
-    for (Index = 0; ExpInitializeCallback[Index].CallbackObject != NULL; Index++)
+    for (Index = 0; ExpInitializeCallback[Index].Object != NULL; Index++)
     {
         RtlInitUnicodeString(&ObjectName, ExpInitializeCallback[Index].Name);
 
@@ -334,7 +341,7 @@ ExpInitializeCallbackObjects(VOID)
                                    SePublicDefaultSd);
 
         if (!NT_SUCCESS(ExCreateCallback(
-                            ExpInitializeCallback[Index].CallbackObject,
+                            ExpInitializeCallback[Index].Object,
                             &ObjectAttributes,
                             TRUE,
                             TRUE)))

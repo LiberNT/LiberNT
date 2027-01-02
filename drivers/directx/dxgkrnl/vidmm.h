@@ -67,6 +67,12 @@ typedef struct _DXGKVMM_TRACKED_SUBMISSION
  */
 #define DXGKP_MAX_UEFI_FB_RANGES 8
 
+typedef struct _DXGKVMM_INVALID_RANGE
+{
+    DXGK_MEMORYRANGE    Range;
+    BOOLEAN             Withheld;
+} DXGKVMM_INVALID_RANGE, *PDXGKVMM_INVALID_RANGE;
+
 typedef struct _DXGKRNL_SEGMENT
 {
     /* 1-based segment ID, matching the WDDM convention. */
@@ -108,6 +114,7 @@ typedef struct _DXGKRNL_SEGMENT
      * Protected by Lock.
      */
     LIST_ENTRY          AllocationList;
+    RTL_RB_TREE         AllocationTree;
 
     /*
      * FAST_MUTEX serialising all segment-level operations.
@@ -160,6 +167,10 @@ typedef struct _DXGKRNL_SEGMENT
     BOOLEAN             UEFIFrameBufferRangesBlocked;
 
     ULONGLONG           NullPageCookie;
+
+    PDXGKVMM_INVALID_RANGE InvalidRanges;
+    UINT                NumInvalidRanges;
+    ULONGLONG           InvalidBytes;
 
     /*
      * ---- CPU host aperture (DXGK_SEGMENTFLAGS.SupportsCpuHostAperture) ----
@@ -245,6 +256,10 @@ typedef struct _DXGKVMM_RESOURCE
     ULONG              AllocationCount;
     LIST_ENTRY         AllocationList;
 
+    /* Destroyed allocations an opener or a shared handle still references. */
+    LIST_ENTRY         SharedBackingList;
+    BOOLEAN            SharedBackingLost;
+
     /* Per-open arrays used to close all surviving bindings in one DDI call. */
     struct _DXGKVMM_ALLOCATION **OpenAllocations;
     PHANDLE             OpenBindingScratch;
@@ -278,6 +293,7 @@ typedef struct _DXGKVMM_USER_MAPPING
     PVOID               Address;
     PMDL                Mdl;
     PEPROCESS           Process;
+    D3DKMT_HANDLE       DeviceHandle;
     ULONG               LockCount;
 
     /*
@@ -325,6 +341,10 @@ typedef struct _DXGKVMM_ALLOCATION
      * clearing its PTEs while such a command is still in flight makes the GPU
      * read an unmapped page.
      */
+    ULONG               PendingPresentReferences;
+    ULONG               PendingPresentWrites;
+    LONG                TrackedWorkReferences;
+    BOOLEAN             HeldForTrackedWork;
     volatile ULONG      LastRefFenceId[DXGK_MAX_TRACKED_NODES];
     volatile ULONG      LastWriteFenceId[DXGK_MAX_TRACKED_NODES];
 
@@ -366,6 +386,7 @@ typedef struct _DXGKVMM_ALLOCATION
     volatile LONG        LogicalHandleReferenceDropped;
     KEVENT               LogicalReferencesDrainedEvent;
     BOOLEAN              Initializing;
+    BOOLEAN              CddCreatorOpened;
 
     /* Optional parent resource wrapper. */
     PDXGKVMM_RESOURCE   Resource;
@@ -432,7 +453,7 @@ typedef struct _DXGKVMM_ALLOCATION
      * the list because the owner is assigned after lifetime initialization. */
     BOOLEAN             ImplicitResidencyReference;
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /*
      * One charge entry per process that currently references this physical
      * placement. Open/shared aliases resolve here, so every process receives
@@ -479,6 +500,9 @@ typedef struct _DXGKVMM_ALLOCATION
     ULONG               PendingSegmentId;
     ULONGLONG           PendingSegmentOffset;
     ULONG               PagingFenceId;
+
+    /* Newest paging work on this placement that was sent and not waited for to its end */
+    volatile LONG       UnfinishedPagingFenceId;
 
     /*
      * System-memory backing store.
@@ -593,6 +617,7 @@ typedef struct _DXGKVMM_ALLOCATION
      * Head == ListHead when not resident in any segment.
      */
     LIST_ENTRY          SegmentEntry;
+    RTL_BALANCED_NODE   SegmentTreeNode;
 
     /*
      * Linkage in DXGKRNL_DEVICE.AllocationListHead (or similar).
@@ -610,6 +635,7 @@ typedef struct _DXGKVMM_ALLOCATION
 
     /* Ordered membership in DXGKVMM_RESOURCE.AllocationList. */
     LIST_ENTRY          ResourceEntry;
+    LIST_ENTRY          SharedBackingEntry;
 
     D3DGPU_VIRTUAL_ADDRESS CreationGpuVirtualAddress;
 
@@ -829,6 +855,7 @@ DxgkVidMmMapAllocationCpu(
 NTSTATUS
 DxgkVidMmMapAllocationUser(
     _In_  PDXGKVMM_ALLOCATION   Allocation,
+    _In_  D3DKMT_HANDLE         DeviceHandle,
     _Out_ PVOID                *OutVa);
 
 VOID
@@ -842,6 +869,22 @@ DxgkVidMmUnmapAllocationUser(
 VOID
 DxgkVidMmProcessCleanup(
     _In_ PEPROCESS Process);
+
+/* Returns TRUE when memory of the device stands behind queued work; the last of its destroy batches then finishes the device. */
+BOOLEAN
+DxgkVidMmLeaveDeviceToBatches(
+    _Inout_ PDXGKRNL_DEVICE Device);
+
+VOID
+DxgkVidMmTrackedWorkEnded(
+    _Inout_ PDXGKRNL_ADAPTER Adapter,
+    _In_reads_opt_(Count) PDXGKVMM_ALLOCATION *Allocations,
+    _In_ UINT Count);
+
+VOID
+DxgkVidMmReleaseKeptMappings(
+    _In_ PEPROCESS Process,
+    _In_ D3DKMT_HANDLE DeviceHandle);
 
 NTSTATUS
 DxgkVidMmCleanupDeviceAllocations(
@@ -1084,13 +1127,24 @@ typedef struct _DXGKVMM_RETIRED_BACKING
 {
     LIST_ENTRY  ListEntry;
     PVOID       SystemMemory;
+    PMDL        SysMemMdl;
     PMDL        SysMemPagesMdl;
     SIZE_T      Size;
     BOOLEAN     SysMemContiguousWc;
     BOOLEAN     SysMemContiguousCached;
     LONG        RefEpoch;
     ULONG       LastRefFenceId[DXGK_MAX_TRACKED_NODES];
+    ULONG       UnfinishedPagingFenceId;
 } DXGKVMM_RETIRED_BACKING, *PDXGKVMM_RETIRED_BACKING;
+
+typedef struct _DXGKVMM_KEPT_MAPPINGS
+{
+    LIST_ENTRY                  ListEntry;
+    LIST_ENTRY                  MappingList;
+    DXGKVMM_RETIRED_BACKING     *Backing;
+    PDXGKRNL_ADAPTER            Adapter;
+    BOOLEAN                     BackingAttached;
+} DXGKVMM_KEPT_MAPPINGS, *PDXGKVMM_KEPT_MAPPINGS;
 
 VOID
 DxgkVidMmReapRetiredBackings(
@@ -1118,6 +1172,10 @@ DxgkVidMmReferenceResource(
     _In_ BOOLEAN GlobalShareHandle,
     _In_opt_ PDXGKRNL_DEVICE ExpectedDevice,
     _Out_ PDXGKVMM_RESOURCE *OutResource);
+
+PDXGKVMM_RESOURCE
+DxgkVidMmReferenceBackingResource(
+    _In_ PDXGKVMM_RESOURCE Resource);
 
 BOOLEAN
 DxgkVidMmSharedAccessAllowed(
@@ -1195,7 +1253,7 @@ DxgkVidMmInvalidateReferencedAllocationCache(
     _In_ ULONGLONG Offset,
     _In_ ULONGLONG Length);
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 NTSTATUS
 DxgkVidMmCopyResourcePresentPrivateDriverData(
     _In_ D3DKMT_HANDLE ResourceHandle,
@@ -1224,7 +1282,7 @@ DxgkVidMmReclaimReferencedAllocation(
     _In_ PDXGKVMM_ALLOCATION Allocation,
     _Out_ PBOOLEAN Discarded);
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 NTSTATUS
 DxgkVidMmReclaimReferencedAllocation3(
     _In_ PDXGKVMM_ALLOCATION Allocation,

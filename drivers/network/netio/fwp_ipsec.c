@@ -1,112 +1,11 @@
 /*
  * PROJECT:     LiberNT NetIO driver
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     WFP engine state, provider context and IPsec SA entry points
+ * PURPOSE:     WFP IPsec SA entry points
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include <ntifs.h>
-
-#define FWP_BFE_SUBSCRIPTION_TAG 'sBwF'
-
-typedef enum _NETIO_FWPM_SERVICE_STATE
-{
-    NetioFwpmServiceStopped = 0,
-    NetioFwpmServiceStartPending,
-    NetioFwpmServiceStopPending,
-    NetioFwpmServiceRunning
-} NETIO_FWPM_SERVICE_STATE;
-
-typedef VOID (NTAPI *NETIO_FWPM_SERVICE_STATE_CHANGE_CALLBACK)(
-    _Inout_ PVOID Context,
-    _In_ NETIO_FWPM_SERVICE_STATE NewState);
-
-typedef struct _NETIO_BFE_SUBSCRIPTION
-{
-    ULONG Signature;
-    NETIO_FWPM_SERVICE_STATE_CHANGE_CALLBACK Callback;
-    PVOID Context;
-} NETIO_BFE_SUBSCRIPTION, *PNETIO_BFE_SUBSCRIPTION;
-
-NETIO_FWPM_SERVICE_STATE
-NTAPI
-FwpmBfeStateGet0(VOID)
-{
-    return NetioFwpmServiceRunning;
-}
-
-NTSTATUS
-NTAPI
-FwpmBfeStateSubscribeChanges0(
-    _Inout_ PVOID DeviceObject,
-    _In_ NETIO_FWPM_SERVICE_STATE_CHANGE_CALLBACK Callback,
-    _In_opt_ PVOID Context,
-    _Out_ HANDLE *ChangeHandle)
-{
-    PNETIO_BFE_SUBSCRIPTION Subscription;
-
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    if ((Callback == NULL) || (ChangeHandle == NULL))
-        return STATUS_INVALID_PARAMETER;
-    *ChangeHandle = NULL;
-
-    Subscription = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Subscription), FWP_BFE_SUBSCRIPTION_TAG);
-    if (Subscription == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    Subscription->Signature = FWP_BFE_SUBSCRIPTION_TAG;
-    Subscription->Callback = Callback;
-    Subscription->Context = Context;
-    *ChangeHandle = Subscription;
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
-FwpmBfeStateUnsubscribeChanges0(
-    _Inout_ HANDLE ChangeHandle)
-{
-    PNETIO_BFE_SUBSCRIPTION Subscription = ChangeHandle;
-
-    if ((Subscription == NULL) || (Subscription->Signature != FWP_BFE_SUBSCRIPTION_TAG))
-        return STATUS_INVALID_HANDLE;
-
-    Subscription->Signature = 0;
-    ExFreePoolWithTag(Subscription, FWP_BFE_SUBSCRIPTION_TAG);
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
-FwpmProviderContextAdd3(
-    _In_ HANDLE EngineHandle,
-    _In_ CONST VOID *ProviderContext,
-    _In_opt_ PSECURITY_DESCRIPTOR Sd,
-    _Out_opt_ UINT64 *Id)
-{
-    static LONG64 NextId;
-
-    UNREFERENCED_PARAMETER(EngineHandle);
-    UNREFERENCED_PARAMETER(Sd);
-
-    if (ProviderContext == NULL)
-        return STATUS_INVALID_PARAMETER;
-    if (Id != NULL)
-        *Id = (UINT64)InterlockedIncrement64(&NextId);
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
-FwpmProviderContextDeleteById0(
-    _In_ HANDLE EngineHandle,
-    _In_ UINT64 Id)
-{
-    UNREFERENCED_PARAMETER(EngineHandle);
-    UNREFERENCED_PARAMETER(Id);
-    return STATUS_SUCCESS;
-}
 
 NTSTATUS
 NTAPI

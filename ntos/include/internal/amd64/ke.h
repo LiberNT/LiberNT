@@ -100,6 +100,34 @@ KiClearDpcThreadState(
     InterlockedAnd(&Prcb->DpcRequestSummary, ~(KI_DPC_THREAD_ACTIVE | KI_DPC_THREAD_REQUESTED));
 }
 
+#define KI_REGISTER_PARAMS 4
+
+/* The parameters lie below a trap frame that has to stay on a 16-byte boundary */
+C_ASSERT(MAX_SYSCALL_PARAM_SIZE % 16 == 0);
+
+/* An entry of the service table: distance of the routine from the table, and how many parameters it takes on the stack */
+#define KI_SERVICE_OFFSET_SHIFT 4
+#define KI_SERVICE_STACK_PARAMS_MASK 0xF
+#define MAX_SYSCALL_PARAMS (KI_REGISTER_PARAMS + KI_SERVICE_STACK_PARAMS_MASK)
+
+FORCEINLINE
+PVOID
+KiCompactServiceRoutine(
+    _In_ PLONG Table,
+    _In_ ULONG ServiceNumber)
+{
+    return (PUCHAR)Table + (Table[ServiceNumber] >> KI_SERVICE_OFFSET_SHIFT);
+}
+
+VOID
+NTAPI
+KiCompactSystemServiceTable(
+    _Inout_updates_(Limit) PULONG_PTR Table,
+    _In_reads_(Limit) PUCHAR ArgumentBytes,
+    _In_ ULONG Limit);
+
+#define KiArchPrepareServiceTable KiCompactSystemServiceTable
+
 #define X86_FEATURE_PAE 0x00000040
 #define X86_FEATURE_MCE 0x00000080
 #define X86_FEATURE_HT  0x10000000
@@ -140,24 +168,18 @@ extern NTKERNELAPI volatile KSYSTEM_TIME KeTickCount;
 
 #include "intrin_i.h"
 
-typedef struct _KIDT_INIT
-{
-    UCHAR InterruptId;
-    UCHAR Dpl;
-    UCHAR IstIndex;
-    PVOID ServiceRoutine;
-} KIDT_INIT, *PKIDT_INIT;
+/*
+ * What the IDT points at for a vector nobody handles: trap.S makes one stub per
+ * vector, a push of the vector and a jump. A nop in front, which never runs, makes
+ * each one 8 bytes long.
+ */
+#define KI_UNEXPECTED_STUB_SIZE  8
+#define KI_UNEXPECTED_STUB_ENTRY 1
+typedef UCHAR KI_UNEXPECTED_STUB[KI_UNEXPECTED_STUB_SIZE];
+extern KI_UNEXPECTED_STUB KiUnexpectedRange[256];
+extern KI_UNEXPECTED_STUB KiUnexpectedRangeEnd[];
 
-#pragma pack(push, 1)
-typedef struct _KI_INTERRUPT_DISPATCH_ENTRY
-{
-    UCHAR _Op_nop;
-    UCHAR _Op_push;
-    UCHAR _Vector;
-    UCHAR _Op_jmp;
-    ULONG RelativeAddress;
-} KI_INTERRUPT_DISPATCH_ENTRY, *PKI_INTERRUPT_DISPATCH_ENTRY;
-#pragma pack(pop)
+#define KiUnexpectedInterruptStub(Vector) ((PVOID)&KiUnexpectedRange[(Vector)][KI_UNEXPECTED_STUB_ENTRY])
 
 typedef struct _KI_SERVICE_EXCEPTION_STATE
 {
@@ -364,16 +386,15 @@ KeRegisterInterruptHandler(
     PKIDTENTRY64 Idt = KiIdtEntryForVector(Vector);
     ULONG64 Address = (ULONG64)(ULONG_PTR)Handler;
 
-    Idt->OffsetLow = (USHORT)Address;
-    Idt->OffsetMiddle = (USHORT)(Address >> 16);
-    Idt->OffsetHigh = (ULONG)(Address >> 32);
-    Idt->Selector = KGDT64_R0_CODE;
-    Idt->IstIndex = 0;
-    Idt->Type = 0x0E;
-    Idt->Dpl = 0;
-    Idt->Present = 1;
-    Idt->Reserved0 = 0;
-    Idt->Reserved1 = 0;
+    *Idt = (KIDTENTRY64)
+    {
+        .OffsetLow = (USHORT)Address,
+        .OffsetMiddle = (USHORT)(Address >> 16),
+        .OffsetHigh = (ULONG)(Address >> 32),
+        .Selector = KGDT64_R0_CODE,
+        .Type = I386_INTERRUPT_GATE,
+        .Present = 1,
+    };
 }
 
 FORCEINLINE
@@ -420,39 +441,48 @@ KiEndInterrupt(
 #define KI_PRCB_CPU_TYPE_OFFSET FIELD_OFFSET(KPRCB, CpuType)
 #define KI_PRCB_VENDOR_STRING_OFFSET FIELD_OFFSET(KPRCB, VendorString)
 #define KI_PRCB_CONTEXT_OFFSET FIELD_OFFSET(KPRCB, Context)
+#define KI_DEBUGGER_DATA_FIELDS \
+    .PaeEnabled = TRUE, \
+    .OffsetPcrSelfPcr = FIELD_OFFSET(KIPCR, Self), \
+    .OffsetPcrCurrentPrcb = FIELD_OFFSET(KIPCR, CurrentPrcb), \
+    .OffsetPcrContainedPrcb = FIELD_OFFSET(KIPCR, Prcb), \
+    .GdtR0Code = KGDT64_R0_CODE, \
+    .GdtR0Data = KGDT64_R0_DATA, \
+    .GdtR3Code = KGDT64_R3_CODE, \
+    .GdtR3Data = KGDT64_R3_DATA, \
+    .GdtTss = KGDT64_SYS_TSS, \
+    .Gdt64R3CmCode = KGDT64_R3_CMCODE, \
+    .Gdt64R3CmTeb = KGDT64_R3_CMTEB, \
+    .OffsetPrcbNormalDpcState = FIELD_OFFSET(KPRCB, NormalDpcState), \
+    .OffsetPrcbIsrStack = FIELD_OFFSET(KPRCB, IsrStack), \
+    .OffsetKThreadShadowStackLimit = FIELD_OFFSET(KTHREAD, KernelShadowStackLimit), \
+    .OffsetKThreadShadowStackBase = FIELD_OFFSET(KTHREAD, KernelShadowStackBase), \
+    .OffsetPrcbExceptionStack = FIELD_OFFSET(KPRCB, ExceptionStack)
+#define KiQueryProcessorCycles() ((ULONG64)__rdtsc())
 #define KiClockTickSuspended(Prcb) FALSE
 #define KiClockTimerInserted(DueTime) ((VOID)(DueTime))
 #define KiRefreshProcessorRunTime(Prcb) ((VOID)(Prcb))
-#define KiQueryClockTickBaseline(Counter, Remainder) (*(Counter) = KeQueryPerformanceCounter(NULL), *(Remainder) = 0)
+#define KiQueryClockTickBaseline(Counter, Remainder, Stopped) KiQueryClockCatchUpBaseline(Counter, Remainder, Stopped)
+#define KiQueryClockStoppedTicks() (KdTimerDifference.QuadPart)
 #define KiQueryEffectiveProcessorMhz(Number) KiAmd64QueryEffectiveMHz(Number)
 
 DECLSPEC_NORETURN VOID KiSwitchToBootStack(_In_ ULONG_PTR InitialStack);
 
-VOID KiDivideErrorFault(VOID);
-VOID KiDebugTrapOrFault(VOID);
-VOID KiNmiInterrupt(VOID);
-VOID KiBreakpointTrap(VOID);
-VOID KiOverflowTrap(VOID);
-VOID KiBoundFault(VOID);
-VOID KiInvalidOpcodeFault(VOID);
-VOID KiNpxNotAvailableFault(VOID);
-VOID KiDoubleFaultAbort(VOID);
-VOID KiNpxSegmentOverrunAbort(VOID);
-VOID KiInvalidTssFault(VOID);
-VOID KiSegmentNotPresentFault(VOID);
-VOID KiStackFault(VOID);
-VOID KiGeneralProtectionFault(VOID);
-VOID KiPageFault(VOID);
-VOID KiFloatingErrorFault(VOID);
-VOID KiAlignmentFault(VOID);
-VOID KiMcheckAbort(VOID);
-VOID KiXmmException(VOID);
-VOID KiApcInterrupt(VOID);
-VOID KiRaiseSecurityCheckFailure(VOID);
-VOID KiRaiseAssertion(VOID);
-VOID KiDebugServiceTrap(VOID);
-VOID KiDpcInterrupt(VOID);
-VOID KiIpiInterrupt(VOID);
+/* The entry points in trap.S. The processor jumps to them through the IDT, so nothing calls them. */
+typedef VOID KI_TRAP_ENTRY(VOID);
+
+/* Exceptions, in the order of their vectors */
+KI_TRAP_ENTRY KiDivideErrorFault, KiDebugTrapOrFault, KiNmiInterrupt, KiBreakpointTrap;
+KI_TRAP_ENTRY KiOverflowTrap, KiBoundFault, KiInvalidOpcodeFault, KiNpxNotAvailableFault;
+KI_TRAP_ENTRY KiDoubleFaultAbort, KiNpxSegmentOverrunAbort, KiInvalidTssFault, KiSegmentNotPresentFault;
+KI_TRAP_ENTRY KiStackFault, KiGeneralProtectionFault, KiPageFault, KiFloatingErrorFault;
+KI_TRAP_ENTRY KiAlignmentFault, KiMcheckAbort, KiXmmException;
+
+/* Software interrupts and the interrupts processors send each other */
+KI_TRAP_ENTRY KiApcInterrupt, KiDpcInterrupt, KiIpiInterrupt;
+
+/* What int 29h, 2Ch and 2Dh are for */
+KI_TRAP_ENTRY KiRaiseSecurityCheckFailure, KiRaiseAssertion, KiDebugServiceTrap;
 
 DECLSPEC_NORETURN
 VOID

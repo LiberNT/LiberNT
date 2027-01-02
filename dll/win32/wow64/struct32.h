@@ -21,6 +21,8 @@
 #ifndef __WOW64_STRUCT32_H
 #define __WOW64_STRUCT32_H
 
+#include "iostatus32.h"
+
 typedef struct
 {
     ULONG Length;
@@ -30,16 +32,6 @@ typedef struct
     ULONG SecurityDescriptor;
     ULONG SecurityQualityOfService;
 } OBJECT_ATTRIBUTES32;
-
-typedef struct
-{
-    union
-    {
-        NTSTATUS Status;
-        ULONG Pointer;
-    };
-    ULONG Information;
-} IO_STATUS_BLOCK32;
 
 typedef struct
 {
@@ -295,6 +287,23 @@ typedef struct
 
 typedef struct
 {
+    UNICODE_STRING32 IsolationPrefix;
+    ULONG HandleCount;
+    ULONG Handles;
+    BOOLEAN IsolationEnabled;
+} PS_BNO_ISOLATION_PARAMETERS32;
+
+/* Wine's winternl.h does not have the native one */
+typedef struct
+{
+    UNICODE_STRING IsolationPrefix;
+    ULONG HandleCount;
+    HANDLE *Handles;
+    BOOLEAN IsolationEnabled;
+} PS_BNO_ISOLATION_PARAMETERS;
+
+typedef struct
+{
     ULONG  Section;
     ULONG  MappedBaseAddress;
     ULONG  ImageBaseAddress;
@@ -387,7 +396,7 @@ typedef struct
     SID_AND_ATTRIBUTES32 User;
 } TOKEN_USER32;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct
 {
     ULONG   IsolationPrefix;
@@ -441,7 +450,7 @@ typedef struct
     ULONG PrivateUsage;
 } VM_COUNTERS_EX32;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct
 {
     VM_COUNTERS_EX32 CountersEx;
@@ -913,7 +922,7 @@ typedef struct
     ULONG CallbackId;
 } ALPC_CONTEXT_ATTR32, *PALPC_CONTEXT_ATTR32;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 typedef struct
 {
     ULONG Flags;

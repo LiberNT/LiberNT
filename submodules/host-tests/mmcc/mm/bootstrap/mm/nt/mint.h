@@ -17,7 +17,7 @@ typedef size_t SIZE_T;
 typedef void *PVOID;
 typedef void VOID;
 typedef ULONG *PULONG;
-typedef struct { int Pfn; } MI_SYSTEM;
+typedef struct { int Pfn; ULONG64 LowMemoryPages; } MI_SYSTEM;
 typedef struct { ULONG64 AvailableLow; } MI_PROCESS_MANAGER;
 typedef struct { int unused; } KEVENT;
 typedef struct { int MemoryMaker; } THREAD;
@@ -29,6 +29,7 @@ extern MI_PROCESS_MANAGER MiProcessManager;
 #define NTAPI
 #define _In_
 #define _Inout_
+#define DECLSPEC_ALIGN(x) __attribute__((aligned(x)))
 #define ROUND_UP(v,a) (((v)+((a)-1))&~((a)-1))
 #define NonPagedPool 0
 #define MI_CORE_TAG 0

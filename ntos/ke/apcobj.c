@@ -119,17 +119,8 @@ KeInitializeApc(
      * Only a normal routine can run in user mode, and only it is given a
      * context: a special APC's kernel routine takes the APC itself.
      */
-    if (NormalRoutine != NULL)
-    {
-        Apc->ApcMode = Mode;
-        Apc->NormalContext = Context;
-    }
-    else
-    {
-        Apc->ApcMode = KernelMode;
-        Apc->NormalContext = NULL;
-    }
-
+    Apc->NormalContext = (NormalRoutine == NULL) ? NULL : Context;
+    Apc->ApcMode = (NormalRoutine == NULL) ? KernelMode : Mode;
     Apc->SystemArgument1 = NULL;
     Apc->SystemArgument2 = NULL;
 }
@@ -214,6 +205,7 @@ KiInsertQueueApc(
 
     if (ApcMode == KernelMode)
     {
+        KeMemoryBarrier();
         ApcState->KernelApcPending = TRUE;
     }
 
@@ -230,16 +222,11 @@ KiInsertQueueApc(
 
     if (ApcMode == KernelMode)
     {
-        if (Thread->State == Running)
-        {
-            RequestInterrupt = TRUE;
-        }
-        else if ((Thread->State == Waiting) &&
-                 (Thread->WaitIrql == PASSIVE_LEVEL) &&
-                 KiIsApcDeliverableToThread(Thread, Apc))
-        {
+        BOOLEAN WaitsAtPassive = (Thread->State == Waiting) && (Thread->WaitIrql == PASSIVE_LEVEL);
+
+        RequestInterrupt = (Thread->State == Running);
+        if (WaitsAtPassive && KiIsApcDeliverableToThread(Thread, Apc))
             KiUnwaitThread(Thread, STATUS_KERNEL_APC, PriorityBoost);
-        }
     }
     else if ((Thread->State == Waiting) &&
              (Thread->WaitMode == UserMode) &&
@@ -275,6 +262,7 @@ KeInsertQueueApc(
     ASSERT_APC(Apc);
     ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
 
+    KI_SMP_CHECK(KiSmpJitter(KiJitterInsertApc));
     KiAcquireApcLockRaiseToSynch(Thread, &ApcLock);
 
     if (Thread->ApcQueueable && !Apc->Inserted)
@@ -320,6 +308,7 @@ KeRemoveQueueApc(
 
     ASSERT_APC(Apc);
 
+    KI_SMP_CHECK(KiSmpJitter(KiJitterRemoveApc));
     KiAcquireApcLockRaiseToSynch(Thread, &ApcLock);
     KiAcquireThreadLock(Thread);
 
@@ -329,12 +318,13 @@ KeRemoveQueueApc(
         Apc->Inserted = FALSE;
         ApcState = KiApcTargetState(Thread, Apc->ApcStateIndex);
 
+        /* The last APC of a mode takes the pending mark of that mode with it */
         if (RemoveEntryList(&Apc->ApcListEntry))
         {
-            if (Apc->ApcMode == KernelMode)
-                ApcState->KernelApcPending = FALSE;
-            else
-                ApcState->UserApcPending = FALSE;
+            PBOOLEAN Pending = (Apc->ApcMode == UserMode) ? &ApcState->UserApcPending
+                                                          : &ApcState->KernelApcPending;
+
+            *Pending = FALSE;
         }
     }
 
@@ -416,6 +406,89 @@ KiMoveApcState(
     NewState->UserApcPending = OldState->UserApcPending;
 }
 
+/* Gives a thread an APC environment in which nothing is queued yet. */
+VOID
+NTAPI
+KiEmptyApcState(
+    _Out_ PKAPC_STATE ApcState,
+    _In_opt_ PKPROCESS Process)
+{
+    ApcState->UserApcPending = FALSE;
+    ApcState->KernelApcPending = FALSE;
+    ApcState->KernelApcInProgress = FALSE;
+    InitializeListHead(&ApcState->ApcListHead[UserMode]);
+    InitializeListHead(&ApcState->ApcListHead[KernelMode]);
+    ApcState->Process = Process;
+}
+
+typedef struct _KI_TAKEN_APC
+{
+    PKNORMAL_ROUTINE NormalRoutine;
+    PVOID NormalContext;
+    PVOID Arguments[2];
+} KI_TAKEN_APC, *PKI_TAKEN_APC;
+
+typedef enum _KI_TAKE_APC_RESULT
+{
+    KiApcQueueEmpty,
+    KiApcHeldBack,
+    KiApcTaken
+} KI_TAKE_APC_RESULT;
+
+/*
+ * Takes the first APC off one list and runs its kernel routine, which owns the
+ * APC from then on: it may free it, change the arguments, or call the normal
+ * routine off by clearing it. A kernel APC with a normal routine stays queued
+ * while another one runs or kernel APCs are disabled.
+ */
+static
+KI_TAKE_APC_RESULT
+KiTakeFirstApc(
+    _In_ PKTHREAD Thread,
+    _In_ KPROCESSOR_MODE Mode,
+    _Out_ PKI_TAKEN_APC Taken)
+{
+    PKAPC_STATE State = &Thread->ApcState;
+    PLIST_ENTRY Queue = &State->ApcListHead[(UCHAR)Mode];
+    PKKERNEL_ROUTINE KernelRoutine;
+    KLOCK_QUEUE_HANDLE Lock;
+    PKAPC Apc;
+
+    KiAcquireApcLockRaiseToSynch(Thread, &Lock);
+
+    if (Mode == UserMode)
+        State->UserApcPending = FALSE;
+
+    if (IsListEmpty(Queue))
+    {
+        KiReleaseApcLock(&Lock);
+        return KiApcQueueEmpty;
+    }
+
+    Apc = CONTAINING_RECORD(Queue->Flink, KAPC, ApcListEntry);
+    ASSERT(Apc->Inserted);
+
+    if (Mode == KernelMode && Apc->NormalRoutine != NULL &&
+        (State->KernelApcInProgress || Thread->KernelApcDisable != 0))
+    {
+        KiReleaseApcLock(&Lock);
+        return KiApcHeldBack;
+    }
+
+    Taken->NormalRoutine = Apc->NormalRoutine;
+    Taken->NormalContext = Apc->NormalContext;
+    Taken->Arguments[0] = Apc->SystemArgument1;
+    Taken->Arguments[1] = Apc->SystemArgument2;
+    KernelRoutine = Apc->KernelRoutine;
+
+    RemoveEntryList(&Apc->ApcListEntry);
+    Apc->Inserted = FALSE;
+    KiReleaseApcLock(&Lock);
+
+    KernelRoutine(Apc, &Taken->NormalRoutine, &Taken->NormalContext, &Taken->Arguments[0], &Taken->Arguments[1]);
+    return KiApcTaken;
+}
+
 /*
  * Runs whatever APCs this thread has waiting.
  *
@@ -433,12 +506,7 @@ KiDeliverApcList(
 {
     PKTHREAD Thread = KeGetCurrentThread();
     PKAPC_STATE State = &Thread->ApcState;
-    KLOCK_QUEUE_HANDLE ApcLock;
-    PKAPC Apc;
-    PLIST_ENTRY Entry;
-    PKKERNEL_ROUTINE KernelRoutine;
-    PKNORMAL_ROUTINE NormalRoutine;
-    PVOID NormalContext, SystemArgument1, SystemArgument2;
+    KI_TAKEN_APC Taken;
 
     /* The interrupt may arrive after another path already ran the APCs it was asked for */
     ASSERT(KeGetCurrentIrql() == APC_LEVEL);
@@ -453,111 +521,46 @@ KiDeliverApcList(
      * noticed by the next pass.
      */
     State->KernelApcPending = FALSE;
+    KeMemoryBarrier();
 
     while (!IsListEmpty(&State->ApcListHead[KernelMode]))
     {
-        KiAcquireApcLockRaiseToSynch(Thread, &ApcLock);
+        KI_TAKE_APC_RESULT Result = KiTakeFirstApc(Thread, KernelMode, &Taken);
 
-        if (IsListEmpty(&State->ApcListHead[KernelMode]))
-        {
-            KiReleaseApcLock(&ApcLock);
+        if (Result == KiApcQueueEmpty)
             break;
-        }
 
-        Entry = State->ApcListHead[KernelMode].Flink;
-        Apc = CONTAINING_RECORD(Entry, KAPC, ApcListEntry);
+        /* One that has to wait its turn holds back those behind it, and user mode as well */
+        if (Result == KiApcHeldBack)
+            return;
 
-        KernelRoutine = Apc->KernelRoutine;
-        NormalRoutine = Apc->NormalRoutine;
-        NormalContext = Apc->NormalContext;
-        SystemArgument1 = Apc->SystemArgument1;
-        SystemArgument2 = Apc->SystemArgument2;
-
-        if (NormalRoutine != NULL)
+        if (Taken.NormalRoutine != NULL)
         {
-            /* A normal APC has to wait its turn behind the one in progress */
-            if (State->KernelApcInProgress || (Thread->KernelApcDisable != 0))
-            {
-                KiReleaseApcLock(&ApcLock);
-                return;
-            }
+            State->KernelApcInProgress = TRUE;
+            KeLowerIrql(PASSIVE_LEVEL);
+            Taken.NormalRoutine(Taken.NormalContext, Taken.Arguments[0], Taken.Arguments[1]);
+            KfRaiseIrql(APC_LEVEL);
+            State->KernelApcInProgress = FALSE;
         }
-
-        RemoveEntryList(Entry);
-        Apc->Inserted = FALSE;
-        KiReleaseApcLock(&ApcLock);
-
-        /*
-         * The kernel routine owns the APC from here: it may free it, and it
-         * may cancel the normal routine by clearing the pointer it is handed.
-         */
-        KernelRoutine(Apc,
-                      &NormalRoutine,
-                      &NormalContext,
-                      &SystemArgument1,
-                      &SystemArgument2);
-
-        if (NormalRoutine == NULL)
-            continue;
-
-        State->KernelApcInProgress = TRUE;
-        KeLowerIrql(PASSIVE_LEVEL);
-        NormalRoutine(NormalContext, SystemArgument1, SystemArgument2);
-        KfRaiseIrql(APC_LEVEL);
-        State->KernelApcInProgress = FALSE;
     }
 
     /* The rest only happens on the way back out to user mode */
-    if ((DeliveryMode != UserMode) ||
-        !State->UserApcPending ||
-        IsListEmpty(&State->ApcListHead[UserMode]))
-    {
+    if (DeliveryMode != UserMode || !State->UserApcPending)
         return;
-    }
 
-    KiAcquireApcLockRaiseToSynch(Thread, &ApcLock);
-
-    if (IsListEmpty(&State->ApcListHead[UserMode]))
-    {
-        State->UserApcPending = FALSE;
-        KiReleaseApcLock(&ApcLock);
+    if (IsListEmpty(&State->ApcListHead[UserMode]) || KiTakeFirstApc(Thread, UserMode, &Taken) != KiApcTaken)
         return;
+
+    if (Taken.NormalRoutine != NULL)
+    {
+        KiInitializeUserApc(ExceptionFrame, TrapFrame, Taken.NormalRoutine,
+                            Taken.NormalContext, Taken.Arguments[0], Taken.Arguments[1]);
     }
-
-    State->UserApcPending = FALSE;
-
-    Entry = State->ApcListHead[UserMode].Flink;
-    Apc = CONTAINING_RECORD(Entry, KAPC, ApcListEntry);
-
-    KernelRoutine = Apc->KernelRoutine;
-    NormalRoutine = Apc->NormalRoutine;
-    NormalContext = Apc->NormalContext;
-    SystemArgument1 = Apc->SystemArgument1;
-    SystemArgument2 = Apc->SystemArgument2;
-
-    RemoveEntryList(Entry);
-    Apc->Inserted = FALSE;
-    KiReleaseApcLock(&ApcLock);
-
-    KernelRoutine(Apc,
-                  &NormalRoutine,
-                  &NormalContext,
-                  &SystemArgument1,
-                  &SystemArgument2);
-
-    if (NormalRoutine == NULL)
+    else
     {
         /* The kernel routine took it back; look for anything else waiting */
         KiCheckForKernelApcDelivery();
-        return;
     }
-
-    KiInitializeUserApc(ExceptionFrame,
-                        TrapFrame,
-                        NormalRoutine,
-                        NormalContext,
-                        SystemArgument1,
-                        SystemArgument2);
 }
 
 VOID
@@ -642,8 +645,7 @@ KeDisableThreadApcQueueing(
     BOOLEAN WasQueueable;
 
     KiAcquireApcLockRaiseToSynch(Thread, &ApcLock);
-    WasQueueable = Thread->ApcQueueable;
-    Thread->ApcQueueable = FALSE;
+    WasQueueable = KiClearThreadMiscFlag(Thread, KTHREAD_APC_QUEUEABLE_BIT);
     KiReleaseApcLock(&ApcLock);
 
     return WasQueueable;
@@ -653,32 +655,12 @@ KeDisableThreadApcQueueing(
  * The out-of-line forms of the region entry and exit. Drivers reach these
  * through the export table; kernel code uses the inline forms in the headers.
  */
-VOID
-NTAPI
-_KeEnterCriticalRegion(VOID)
-{
-    KeEnterCriticalRegion();
-}
+#define KI_EXPORT_REGION_ROUTINE(Inline) \
+    VOID NTAPI _##Inline(VOID) { Inline(); }
 
-VOID
-NTAPI
-_KeLeaveCriticalRegion(VOID)
-{
-    KeLeaveCriticalRegion();
-}
-
-VOID
-NTAPI
-_KeEnterGuardedRegion(VOID)
-{
-    KeEnterGuardedRegion();
-}
-
-VOID
-NTAPI
-_KeLeaveGuardedRegion(VOID)
-{
-    KeLeaveGuardedRegion();
-}
+KI_EXPORT_REGION_ROUTINE(KeEnterGuardedRegion)
+KI_EXPORT_REGION_ROUTINE(KeLeaveGuardedRegion)
+KI_EXPORT_REGION_ROUTINE(KeEnterCriticalRegion)
+KI_EXPORT_REGION_ROUTINE(KeLeaveCriticalRegion)
 
 /* EOF */

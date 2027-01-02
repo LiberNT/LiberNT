@@ -887,7 +887,7 @@ static void test_NtUserBuildHwndList(void)
     NTSTATUS status;
     HDESK desktop;
     BOOL ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Ambient harness windows (e.g. OleMainThreadWndClass) may already live
      * on this thread; snapshot and discount them instead of filtering in the
      * kernel. */
@@ -899,7 +899,7 @@ static void test_NtUserBuildHwndList(void)
     size = 0xdeadbeef;
     status = NtUserBuildHwndList( 0, 0, FALSE, FALSE, GetCurrentThreadId(), ARRAYSIZE(buf), buf, &size );
     ok( !status, "NtUserBuildHwndList failed: %#lx\n", status );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     base = size - 1;
     if (base) trace( "%lu ambient thread windows\n", base );
 #endif
@@ -965,7 +965,7 @@ static void test_NtUserBuildHwndList(void)
     status = NtUserBuildHwndList( GetThreadDesktop(GetCurrentThreadId()), 0, FALSE, FALSE, 0,
                                   ARRAYSIZE(buf), buf, &size );
     ok( !status, "NtUserBuildHwndList failed: %#lx\n", status );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Only immersive windows add to the list; without any the counts are equal, on Windows too */
     if (size == desktop_windows_cnt + 1)
         skip( "no immersive window on the desktop\n" );
@@ -1743,7 +1743,11 @@ static LRESULT WINAPI test_ipc_message_proc( HWND hwnd, UINT msg, WPARAM wparam,
     case CB_GETLBTEXT:
         ok( wparam == 100, "wparam = %Iu\n", wparam );
         wcscpy( (void *)lparam, L"Te" );
-        return 4;
+        return 2;
+
+    case CB_GETLBTEXTLEN:
+        ok( wparam == 100, "wpram = %Iu\n", wparam );
+        return 2;
 
     case WM_GETTEXTLENGTH:
         return 99;
@@ -1828,18 +1832,13 @@ static void test_inter_process_child( HWND hwnd )
 
     memset( buf, 0xcc, sizeof(buf) );
     res = NtUserMessageCall( hwnd, CB_GETLBTEXT, 100, (LPARAM)buf, NULL, NtUserSendMessage, TRUE );
-    todo_wine
-    ok( res == 1, "res = %d\n", res );
-    ok( buf[0] == 'T', "buf[0] = %c\n", buf[0] );
-    todo_wine
-    ok( buf[1] == (char)0xcc, "buf[1] = %x\n", buf[1] );
+    ok( res == 2, "res = %d\n", res );
+    ok( !strcmp(buf, "Te"), "buf = %s\n", buf );
 
     memset( bufW, 0xcc, sizeof(bufW) );
     res = NtUserMessageCall( hwnd, CB_GETLBTEXT, 100, (LPARAM)bufW, NULL, NtUserSendMessage, FALSE );
-    todo_wine
-    ok( res == 1, "res = %d\n", res );
-    ok( bufW[0] == 'T', "bufW[0] = %c\n", buf[0] );
-    ok( bufW[1] && buf[1] != 'e', "bufW[1] = %x\n", buf[1] );
+    ok( res == 2, "res = %d\n", res );
+    ok( !wcscmp(bufW, L"Te"), "bufW = %s\n", debugstr_w(bufW) );
 
     memset( buf, 0xcc, sizeof(buf) );
     *(DWORD *)buf = ARRAYSIZE(buf);

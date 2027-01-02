@@ -280,6 +280,11 @@ FwGetAcpiRootPointer(VOID)
     return Rsdp ? Rsdp : BiosScanRsdp(BIOS_TABLE_SCAN_BASE, BIOS_TABLE_SCAN_END);
 }
 
+VOID
+FwPrepareNetworkAdapters(VOID)
+{
+}
+
 PVOID
 FwGetSmbiosEntryPoint(VOID)
 {
@@ -412,6 +417,17 @@ FwGetImageDirectory(
 
     Directory[End] = UNICODE_NULL;
     return End != 0;
+}
+
+BOOLEAN
+FwVerifyImage(
+    _In_reads_bytes_(Size) PVOID Image,
+    _In_ ULONG Size)
+{
+    UNREFERENCED_PARAMETER(Image);
+    UNREFERENCED_PARAMETER(Size);
+
+    return TRUE;
 }
 
 BOOLEAN

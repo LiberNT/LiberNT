@@ -16,60 +16,39 @@ FreeInitializedSids(VOID);
 
 /* GLOBALS ********************************************************************/
 
-SID_IDENTIFIER_AUTHORITY SeNullSidAuthority = {SECURITY_NULL_SID_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeWorldSidAuthority = {SECURITY_WORLD_SID_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeLocalSidAuthority = {SECURITY_LOCAL_SID_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeCreatorSidAuthority = {SECURITY_CREATOR_SID_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeNtSidAuthority = {SECURITY_NT_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeMandatoryLabelAuthority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeAppPackageAuthority = {SECURITY_APP_PACKAGE_AUTHORITY};
-SID_IDENTIFIER_AUTHORITY SeProcessTrustAuthority = {SECURITY_PROCESS_TRUST_AUTHORITY};
+SID_IDENTIFIER_AUTHORITY
+    SeNullSidAuthority        = { .Value = SECURITY_NULL_SID_AUTHORITY },
+    SeWorldSidAuthority       = { .Value = SECURITY_WORLD_SID_AUTHORITY },
+    SeLocalSidAuthority       = { .Value = SECURITY_LOCAL_SID_AUTHORITY },
+    SeCreatorSidAuthority     = { .Value = SECURITY_CREATOR_SID_AUTHORITY },
+    SeNtSidAuthority          = { .Value = SECURITY_NT_AUTHORITY },
+    SeMandatoryLabelAuthority = { .Value = SECURITY_MANDATORY_LABEL_AUTHORITY },
+    SeAppPackageAuthority     = { .Value = SECURITY_APP_PACKAGE_AUTHORITY },
+    SeProcessTrustAuthority   = { .Value = SECURITY_PROCESS_TRUST_AUTHORITY };
 
-PSID SeNullSid = NULL;
-PSID SeWorldSid = NULL;
-PSID SeLocalSid = NULL;
-PSID SeCreatorOwnerSid = NULL;
-PSID SeCreatorGroupSid = NULL;
-PSID SeCreatorOwnerServerSid = NULL;
-PSID SeCreatorGroupServerSid = NULL;
-PSID SeOwnerRightsSid = NULL;
-PSID SeNtAuthoritySid = NULL;
-PSID SeDialupSid = NULL;
-PSID SeNetworkSid = NULL;
-PSID SeBatchSid = NULL;
-PSID SeInteractiveSid = NULL;
-PSID SeServiceSid = NULL;
-PSID SeAnonymousLogonSid = NULL;
-PSID SePrincipalSelfSid = NULL;
-PSID SeAuthenticatedUserSid = NULL;
-PSID SeRestrictedCodeSid = NULL;
-PSID SeLocalSystemSid = NULL;
-PSID SeLocalServiceSid = NULL;
-PSID SeNetworkServiceSid = NULL;
-PSID SeIUserSid = NULL;
-PSID SeAliasAdminsSid = NULL;
-PSID SeAliasUsersSid = NULL;
-PSID SeAliasGuestsSid = NULL;
-PSID SeAliasPowerUsersSid = NULL;
-PSID SeAliasAccountOpsSid = NULL;
-PSID SeAliasSystemOpsSid = NULL;
-PSID SeAliasPrintOpsSid = NULL;
-PSID SeAliasBackupOpsSid = NULL;
-PSID SeUntrustedMandatorySid = NULL;
-PSID SeLowMandatorySid = NULL;
-PSID SeMediumMandatorySid = NULL;
-PSID SeHighMandatorySid = NULL;
-PSID SeSystemMandatorySid = NULL;
-PSID SeAllAppPackagesSid = NULL;
-PSID SeAllRestrictedAppPackagesSid = NULL;
-PSID SeUserModeDriversSid = NULL;
-PSID SeProcTrustWinTcbSid = NULL;
-PSID SeTrustedInstallerSid = NULL;
+/* Everyone, and the owners an object is created with */
+PSID SeCreatorGroupServerSid, SeCreatorGroupSid, SeCreatorOwnerServerSid, SeCreatorOwnerSid, SeLocalSid,
+     SeNullSid, SeOwnerRightsSid, SeWorldSid;
+
+/* How a logon came about, and the accounts of the system */
+PSID SeAnonymousLogonSid, SeAuthenticatedUserSid, SeBatchSid, SeDialupSid, SeIUserSid, SeInteractiveSid,
+     SeLocalServiceSid, SeLocalSystemSid, SeNetworkServiceSid, SeNetworkSid, SeNtAuthoritySid,
+     SePrincipalSelfSid, SeRestrictedCodeSid, SeServiceSid;
+
+/* The built-in local groups */
+PSID SeAliasAccountOpsSid, SeAliasAdminsSid, SeAliasBackupOpsSid, SeAliasGuestsSid,
+     SeAliasPowerUsersSid, SeAliasPrintOpsSid, SeAliasSystemOpsSid, SeAliasUsersSid;
+
+/* Integrity levels */
+PSID SeUntrustedMandatorySid, SeLowMandatorySid, SeMediumMandatorySid, SeHighMandatorySid,
+     SeSystemMandatorySid;
+
+/* Packages, protected processes and services */
+PSID SeAllAppPackagesSid, SeAllRestrictedAppPackagesSid, SeProcTrustWinTcbSid, SeTrustedInstallerSid,
+     SeUserModeDriversSid;
 
 /* The two names the exported table uses for identifiers it shares */
-PSID SeAuthenticatedUsersSid = NULL;
-PSID SeRestrictedSid = NULL;
-
+PSID SeAuthenticatedUsersSid, SeRestrictedSid;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -273,12 +252,13 @@ SepSidInTokenEx(
     _In_ BOOLEAN Deny,
     _In_ ULONG SidSet)
 {
+    PSID_AND_ATTRIBUTES_HASH Hash;
     PSID_AND_ATTRIBUTES Entries;
+    PSID_AND_ATTRIBUTES Found;
     PTOKEN Token = (PTOKEN)_Token;
-    PSEP_LOWBOX_INFO LowBox;
+    BOOLEAN AllPackages;
     PSID Wanted = _Sid;
     ULONG Count;
-    ULONG Index;
 
     PAGED_CODE();
 
@@ -293,54 +273,61 @@ SepSidInTokenEx(
     switch (SidSet)
     {
         case SEP_SID_SET_RESTRICTED:
+            Hash = &Token->RestrictedSidHash;
             Entries = Token->RestrictedSids;
             Count = Token->RestrictedSidCount;
             break;
 
         case SEP_SID_SET_CAPABILITIES:
-            LowBox = Token->LowBoxInfo;
-            if (LowBox == NULL) return FALSE;
+            if (Token->Package == NULL) return FALSE;
 
             /* A package also answers to its own name and to every package, or only every restricted one */
-            if (RtlEqualSid(Wanted, LowBox->PackageSid) ||
-                RtlEqualSid(Wanted, SeAllRestrictedAppPackagesSid) ||
-                (!(LowBox->Flags & SEP_LOWBOX_LPAC) && RtlEqualSid(Wanted, SeAllAppPackagesSid)))
+            if (RtlEqualSid(Wanted, Token->Package) ||
+                RtlEqualSid(Wanted, SeAllRestrictedAppPackagesSid))
             {
                 return TRUE;
             }
 
-            Entries = LowBox->Capabilities;
-            Count = LowBox->CapabilityCount;
+            if (RtlEqualSid(Wanted, SeAllAppPackagesSid))
+            {
+                ASSERT(!ExIsResourceAcquiredSharedLite(Token->TokenLock));
+                SepAcquireTokenLockShared(Token);
+                AllPackages = SepAnswersToAllPackages(Token);
+                SepReleaseTokenLock(Token);
+                if (AllPackages) return TRUE;
+            }
+
+            Hash = &Token->CapabilitiesHash;
+            Entries = Token->Capabilities;
+            Count = Token->CapabilityCount;
             break;
 
         default:
+            Hash = &Token->SidHash;
             Entries = Token->UserAndGroups;
             Count = Token->UserAndGroupCount;
             break;
     }
 
-    if (Entries == NULL) return FALSE;
+    ASSERT(Hash->SidCount == Count);
+    ASSERT(Hash->SidAttr == Entries);
 
-    for (Index = 0; Index < Count; Index++)
-    {
-        if (!RtlEqualSid(Entries[Index].Sid, Wanted)) continue;
+    Found = RtlSidHashLookup(Hash, Wanted);
+    if (Found == NULL) return FALSE;
 
-        /*
-         * The first entry of the groups is the token's own user, which it
-         * always carries; the others answer for how they are set.
-         */
-        if (SidSet == SEP_SID_SET_GROUPS && Index == 0)
-            return Deny || !(Entries[Index].Attributes & SE_GROUP_USE_FOR_DENY_ONLY);
+    ASSERT(Found >= Entries);
+    ASSERT(Found < Entries + Count);
 
-        if (Entries[Index].Attributes & SE_GROUP_ENABLED) return TRUE;
+    /*
+     * The first entry of the groups is the token's own user, which it
+     * always carries; the others answer for how they are set.
+     */
+    if (SidSet == SEP_SID_SET_GROUPS && Found == Entries)
+        return Deny || !(Found->Attributes & SE_GROUP_USE_FOR_DENY_ONLY);
 
-        if (Deny && (Entries[Index].Attributes & SE_GROUP_USE_FOR_DENY_ONLY))
-            return TRUE;
+    if (Found->Attributes & SE_GROUP_ENABLED) return TRUE;
 
-        return FALSE;
-    }
-
-    return FALSE;
+    return Deny && (Found->Attributes & SE_GROUP_USE_FOR_DENY_ONLY);
 }
 
 BOOLEAN

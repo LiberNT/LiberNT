@@ -31,7 +31,7 @@
 #include <ctype.h>
 #include <wchar.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The WDK ntifs.h layout; that header cannot be combined with windows.h in this tree. */
 typedef struct _REPARSE_DATA_BUFFER {
   ULONG ReparseTag;
@@ -62,6 +62,15 @@ typedef struct _REPARSE_DATA_BUFFER {
 
 /* msdn specified max for Win XP */
 #define MAXSTRING 8192
+
+#ifdef __LIBERNT__
+/* Redirected output is in the console code page, which chcp sets (Windows 11) */
+static inline UINT WCMD_output_code_page(void)
+{
+    UINT code_page = GetConsoleOutputCP();
+    return code_page ? code_page : GetOEMCP();
+}
+#endif
 
 /* Data structure to express a redirection */
 typedef struct _CMD_REDIRECTION
@@ -100,7 +109,7 @@ typedef struct _CMD_IF_CONDITION
     unsigned case_insensitive : 1,
              negated : 1,
              op;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const WCHAR *keyword;
     const WCHAR *else_keyword;
     WCHAR case_option[3];
@@ -203,7 +212,11 @@ BOOL WCMD_print_volume_information(const WCHAR *);
 RETURN_CODE WCMD_assoc(const WCHAR *, BOOL);
 RETURN_CODE WCMD_call(WCHAR *command);
 RETURN_CODE WCMD_choice(WCHAR *);
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_clear_screen(WCHAR *args);
+#else
 RETURN_CODE WCMD_clear_screen(void);
+#endif
 RETURN_CODE WCMD_color(void);
 RETURN_CODE WCMD_copy(WCHAR *);
 RETURN_CODE WCMD_create_dir(WCHAR *);
@@ -212,7 +225,11 @@ RETURN_CODE WCMD_directory(WCHAR *);
 RETURN_CODE WCMD_echo(const WCHAR *);
 RETURN_CODE WCMD_endlocal(void);
 void WCMD_enter_paged_mode(const WCHAR *);
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_exit(const WCHAR *args);
+#else
 RETURN_CODE WCMD_exit(void);
+#endif
 BOOL WCMD_get_fullpath(const WCHAR *, SIZE_T, WCHAR *, WCHAR **);
 RETURN_CODE WCMD_give_help(WCHAR *args);
 RETURN_CODE WCMD_goto(void);
@@ -227,13 +244,13 @@ RETURN_CODE WCMD_output_asis(const WCHAR *message);
 RETURN_CODE WCMD_output_flush(void);
 RETURN_CODE WCMD_output_asis_stderr(const WCHAR *message);
 RETURN_CODE WCMD_pause(void);
-RETURN_CODE WCMD_popd(void);
+RETURN_CODE WCMD_popd(const WCHAR *args);
 void WCMD_print_error (void);
 RETURN_CODE WCMD_pushd(const WCHAR *args);
 RETURN_CODE WCMD_remove_dir(WCHAR *command);
 RETURN_CODE WCMD_rename(void);
 RETURN_CODE WCMD_setlocal(WCHAR *args);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 RETURN_CODE WCMD_setshow_date(const WCHAR *args);
 BOOL WCMD_format_date(WCHAR *out, int len);
 BOOL WCMD_format_time(WCHAR *out, int len);
@@ -243,8 +260,12 @@ RETURN_CODE WCMD_setshow_date(void);
 RETURN_CODE WCMD_setshow_default(const WCHAR *args);
 RETURN_CODE WCMD_setshow_env(WCHAR *command);
 RETURN_CODE WCMD_setshow_path(const WCHAR *args);
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_setshow_prompt(const WCHAR *args);
+#else
 RETURN_CODE WCMD_setshow_prompt(void);
-#ifdef __REACTOS__
+#endif
+#ifdef __LIBERNT__
 RETURN_CODE WCMD_setshow_time(const WCHAR *args);
 #else
 RETURN_CODE WCMD_setshow_time(void);
@@ -253,9 +274,17 @@ RETURN_CODE WCMD_shift(const WCHAR *args);
 RETURN_CODE WCMD_start(WCHAR *args);
 RETURN_CODE WCMD_title(const WCHAR *);
 RETURN_CODE WCMD_type(WCHAR *);
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_verify(const WCHAR *args);
+#else
 RETURN_CODE WCMD_verify(void);
+#endif
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_version(const WCHAR *args);
+#else
 RETURN_CODE WCMD_version(void);
-RETURN_CODE WCMD_volume(void);
+#endif
+RETURN_CODE WCMD_volume(WCHAR *args);
 RETURN_CODE WCMD_mklink(WCHAR *args);
 RETURN_CODE WCMD_change_drive(WCHAR drive);
 
@@ -357,7 +386,7 @@ struct env_stack
     } u;
     WCHAR *strings;
     BOOL delayedsubst;        /* Is delayed substitution in effect */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL extensions;
 #endif
 };
@@ -403,7 +432,7 @@ extern WCHAR quals[MAXSTRING], param1[MAXSTRING], param2[MAXSTRING];
 extern int errorlevel;
 extern struct batch_context *context;
 extern BOOL delayedsubst;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern BOOL extensions;
 #endif
 
@@ -434,7 +463,7 @@ static inline BOOL WCMD_is_in_context(const WCHAR *ext)
 #define WCMD_CLS       3
 #define WCMD_COPY      4
 /* no longer used slot */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WCMD_BREAK     5
 #endif
 #define WCMD_DATE      6
@@ -521,7 +550,7 @@ extern WCHAR version_string[];
 #define WCMD_ANYKEY           1031
 #define WCMD_CONSTITLE        1032
 #define WCMD_VERSION          1033
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WCMD_BANNER           1100
 #endif
 #define WCMD_MOREPROMPT       1034
@@ -542,7 +571,7 @@ extern WCHAR version_string[];
 #define WCMD_ENDOFFILE        1049
 #define WCMD_NUMCOPIED        1050
 #define WCMD_NOCOPYTOSELF     1051
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WCMD_DIRFILENOTFOUND  1120
 #define WCMD_BADTIME          1121
 #define WCMD_BADDATE          1122
@@ -550,4 +579,22 @@ extern WCHAR version_string[];
 #define WCMD_DATEYEAR         1124
 #define WCMD_DATEMONTH        1125
 #define WCMD_DATEDAY          1126
+#define WCMD_LNT_SYNTAXERR    1136
+#define WCMD_LNT_FILESMOVED   1137
+#define WCMD_LNT_DIRSMOVED    1138
+#define WCMD_LNT_NOFILEFOUND  1139
+#define WCMD_LNT_MOVEMULTIPLE 1140
+#define WCMD_LNT_BADSWITCH    1141
+#define WCMD_LNT_HARDLINKED   1142
+#define WCMD_LNT_SYMLINKED    1143
+#define WCMD_LNT_JUNCTIONED   1144
+#define WCMD_LNT_MKLINKUSAGE  1145
+#define WCMD_LNT_OVERWRITE    1146
+#define WCMD_LNT_FILESCOPIED  1147
+#define WCMD_LNT_NOCOPYTOSELF 1148
+#define WCMD_LNT_OVERWRITE_KEYS 1149
+#define WCMD_LNT_PROCESSING     1152
+#define WCMD_LNT_SETLOCALERR    1153
+#define WCMD_LNT_SHIFTERR       1154
+#define WCMD_LNT_PAUSE_PROMPT   1155
 #endif

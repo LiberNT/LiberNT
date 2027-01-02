@@ -14,7 +14,6 @@
 RTL_TIME_ZONE_INFORMATION ExpTimeZoneInfo;
 LARGE_INTEGER ExpTimeZoneBias;
 ULONG ExpTimeZoneId = TIME_ZONE_ID_UNKNOWN;
-ULONG ExpAltTimeZoneBias = 0;
 ULONG ExpLastTimeZoneBias = (ULONG)-1;
 ULONG ExpTickCountMultiplier = 0;
 
@@ -353,23 +352,23 @@ NTAPI
 ExAcquireTimeRefreshLock(
     _In_ BOOLEAN Wait)
 {
+    BOOLEAN Owned;
+
+    /* The thread stays in the critical region for as long as it owns the lock */
     KeEnterCriticalRegion();
+    Owned = ExAcquireResourceExclusiveLite(&ExpTimeRefreshLock, Wait);
+    if (!Owned)
+        KeLeaveCriticalRegion();
 
-    if (ExAcquireResourceExclusiveLite(&ExpTimeRefreshLock, Wait))
-    {
-        return TRUE;
-    }
-
-    KeLeaveCriticalRegion();
-    return FALSE;
+    return Owned;
 }
 
 VOID
 NTAPI
 ExReleaseTimeRefreshLock(VOID)
 {
-    ExReleaseResourceLite(&ExpTimeRefreshLock);
-    KeLeaveCriticalRegion();
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&ExpTimeRefreshLock));
+    ExReleaseResourceAndLeaveCriticalRegion(&ExpTimeRefreshLock);
 }
 
 BOOLEAN
@@ -457,9 +456,6 @@ ExpSetTimeZoneInformation(
     {
         Bias = TimeZoneInformation->Bias;
     }
-
-    ExpAltTimeZoneBias = (ULONG)(TimeZoneInformation->Bias +
-                                 TimeZoneInformation->DaylightBias);
 
     ExpTimeZoneBias.QuadPart = Int32x32To64(Bias * 60, 10000000);
 
@@ -810,18 +806,8 @@ NtSetTimerResolution(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteUlong(CurrentTime);
-        }
-        _SEH2_EXCEPT(ExSystemExceptionFilter())
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, CurrentTime);
+    if (!NT_SUCCESS(Status)) return Status;
 
     /* Letting go of a request the process never made is reported as such */
     if (!ExpSetProcessTimerResolution(PsGetCurrentProcess(),

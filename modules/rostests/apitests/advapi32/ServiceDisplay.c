@@ -40,6 +40,33 @@ service_handler(DWORD ctrl)
 }
 
 static void
+check_monitors(void)
+{
+    static const DWORD Flags[] = { 0, EDD_GET_DEVICE_INTERFACE_NAME };
+    static const POINT Origin = { 0, 0 };
+    DISPLAY_DEVICEW Device;
+    MONITORINFOEXW Info;
+    HMONITOR hMonitor;
+    ULONG i;
+
+    hMonitor = MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY);
+    service_ok(hMonitor != NULL, "Session 0 has no primary monitor\n");
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    service_ok(GetMonitorInfoW(hMonitor, (LPMONITORINFO)&Info), "GetMonitorInfoW failed: %lu\n", GetLastError());
+    service_ok(Info.szDevice[0] != UNICODE_NULL, "The primary monitor of session 0 has no device name\n");
+    service_trace("Session 0 monitor is on %S\n", Info.szDevice);
+
+    for (i = 0; i < ARRAYSIZE(Flags); i++)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        service_ok(!EnumDisplayDevicesW(Info.szDevice, 0, &Device, Flags[i]), "[%lu] %S has monitor %S\n", i, Info.szDevice, Device.DeviceName);
+        service_ok(Device.DeviceName[0] == UNICODE_NULL, "[%lu] The device name is %S\n", i, Device.DeviceName);
+    }
+}
+
+static void
 check_screen_dc(void)
 {
     DISPLAY_DEVICEW Device;
@@ -73,17 +100,21 @@ check_screen_dc(void)
 }
 
 static void WINAPI
-service_main(DWORD dwArgc, LPWSTR *lpszArgv)
+service_main(DWORD count, LPWSTR *arguments)
 {
-    UNREFERENCED_PARAMETER(dwArgc);
+    LPCWSTR name = arguments[0];
+    UNREFERENCED_PARAMETER(count);
 
-    status_handle = RegisterServiceCtrlHandlerW(lpszArgv[0], service_handler);
-    service_ok(status_handle != NULL, "RegisterServiceCtrlHandler failed: %lu\n", GetLastError());
-    if (!status_handle)
+    status_handle = RegisterServiceCtrlHandlerW(name, service_handler);
+    if (status_handle == NULL)
+    {
+        service_ok(FALSE, "No control handler for %S: error %lu\n", name, GetLastError());
         return;
+    }
 
     report_service_status(SERVICE_RUNNING);
     check_screen_dc();
+    check_monitors();
     report_service_status(SERVICE_STOPPED);
 }
 
@@ -168,17 +199,14 @@ my_test_server(PCSTR service_nameA, PCWSTR service_nameW, void *param)
     CloseServiceHandle(hSC);
 }
 
+/* The service manager starts this program again as the service, with the name of the service behind the name of the test */
 START_TEST(ServiceDisplay)
 {
-    int argc;
-    char **argv;
+    char **arguments;
+    int count = winetest_get_mainargs(&arguments);
 
-    argc = winetest_get_mainargs(&argv);
-    if (argc >= 3)
-    {
-        service_process(start_service, argc, argv);
-        return;
-    }
-
-    test_runner(my_test_server, NULL);
+    if (count < 3)
+        test_runner(my_test_server, NULL);
+    else
+        service_process(start_service, count, arguments);
 }

@@ -1,26 +1,10 @@
 /*
- * Wireless LAN API (wlanapi.dll)
- *
- * Copyright 2009 Christoph von Wittich (Christoph@ApiViewer.de)
- * Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
- *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
- *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
- *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
+ * PROJECT:     LiberNT Wireless LAN API
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     The calls that the wireless LAN service answers
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-
-/* INCLUDES ****************************************************************/
 #define WIN32_NO_STATUS
 #define _INC_WINDOWS
 #define COM_NO_WINDOWS_H
@@ -34,667 +18,399 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(wlanapi);
 
+/* Sets Result to what the service answers, or to the reason why the call did not reach it */
+#define ASK_SERVICE(Result, Call)                                   \
+    RpcTryExcept                                                    \
+    {                                                               \
+        (Result) = (Call);                                          \
+    }                                                               \
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)                            \
+    {                                                               \
+        (Result) = WlanRpcStatusToWinError(RpcExceptionCode());     \
+    }                                                               \
+    RpcEndExcept
+
+static const struct
+{
+    RPC_STATUS Status;
+    DWORD Error;
+} RpcErrors[] =
+{
+    /* The client handle is a context handle of the service */
+    { RPC_X_SS_IN_NULL_CONTEXT, ERROR_INVALID_HANDLE },
+    { RPC_S_INVALID_BINDING, ERROR_INVALID_HANDLE },
+    { RPC_X_NULL_REF_POINTER, ERROR_INVALID_ADDRESS },
+    { RPC_X_BYTE_COUNT_TOO_SMALL, ERROR_INVALID_PARAMETER },
+    { RPC_X_ENUM_VALUE_OUT_OF_RANGE, ERROR_INVALID_PARAMETER },
+};
+
 DWORD
 WlanRpcStatusToWinError(RPC_STATUS Status)
 {
-    switch (Status)
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(RpcErrors); i++)
     {
-        case RPC_S_INVALID_BINDING:
-        case RPC_X_SS_IN_NULL_CONTEXT:
-            return ERROR_INVALID_HANDLE;
-
-        case RPC_X_ENUM_VALUE_OUT_OF_RANGE:
-        case RPC_X_BYTE_COUNT_TOO_SMALL:
-            return ERROR_INVALID_PARAMETER;
-
-        case RPC_X_NULL_REF_POINTER:
-            return ERROR_INVALID_ADDRESS;
-
-        default:
-            return (DWORD)Status;
+        if (RpcErrors[i].Status == Status)
+            return RpcErrors[i].Error;
     }
+    return Status;
 }
 
+/* The RPC runtime calls the next four routines, whose names it takes from the interface definition */
+
 handle_t __RPC_USER
-WLANSVC_HANDLE_bind(WLANSVC_HANDLE szMachineName)
+WLANSVC_HANDLE_bind(WLANSVC_HANDLE Machine)
 {
-    handle_t hBinding = NULL;
-    LPWSTR pszStringBinding;
+    RPC_WSTR Text = NULL;
+    handle_t Service = NULL;
     RPC_STATUS Status;
 
-    TRACE("RPC_SERVICE_STATUS_HANDLE_bind() called\n");
-
-    Status = RpcStringBindingComposeW(NULL,
-                                      L"ncalrpc",
-                                      szMachineName,
-                                      L"wlansvc",
-                                      NULL,
-                                      &pszStringBinding);
-    if (Status != RPC_S_OK)
+    Status = RpcStringBindingComposeW(NULL, L"ncalrpc", Machine, L"wlansvc", NULL, &Text);
+    if (Status == RPC_S_OK)
     {
-        ERR("RpcStringBindingCompose returned 0x%x\n", Status);
-        return NULL;
+        Status = RpcBindingFromStringBindingW(Text, &Service);
+        RpcStringFreeW(&Text);
     }
 
-    /* Set the binding handle that will be used to bind to the server. */
-    Status = RpcBindingFromStringBindingW(pszStringBinding,
-                                          &hBinding);
     if (Status != RPC_S_OK)
-    {
-        ERR("RpcBindingFromStringBinding returned 0x%x\n", Status);
-    }
-
-    Status = RpcStringFreeW(&pszStringBinding);
-    if (Status != RPC_S_OK)
-    {
-        ERR("RpcStringFree returned 0x%x\n", Status);
-    }
-
-    return hBinding;
+        ERR("No binding to the wireless LAN service, error %lu\n", (ULONG)Status);
+    return Service;
 }
 
 void __RPC_USER
-WLANSVC_HANDLE_unbind(WLANSVC_HANDLE szMachineName,
-                                 handle_t hBinding)
+WLANSVC_HANDLE_unbind(WLANSVC_HANDLE Machine, handle_t Service)
 {
-    RPC_STATUS Status;
-
-    TRACE("WLANSVC_HANDLE_unbind() called\n");
-
-    Status = RpcBindingFree(&hBinding);
-    if (Status != RPC_S_OK)
-    {
-        ERR("RpcBindingFree returned 0x%x\n", Status);
-    }
-}
-
-PVOID
-WINAPI
-WlanAllocateMemory(IN DWORD dwSize)
-{
-    return HeapAlloc(GetProcessHeap(), 0, dwSize);
-}
-
-VOID
-WINAPI
-WlanFreeMemory(IN PVOID pMem)
-{
-    HeapFree(GetProcessHeap(), 0, pMem);
-}
-
-DWORD
-WINAPI
-WlanConnect(IN HANDLE hClientHandle,
-            IN const GUID *pInterfaceGuid,
-            IN const PWLAN_CONNECTION_PARAMETERS pConnectionParameters,
-            PVOID pReserved)
-{
-    DWORD dwResult = ERROR_SUCCESS;
-
-    if ((pReserved != NULL) || (hClientHandle == NULL) || (pInterfaceGuid == NULL) || (pConnectionParameters == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcConnect(hClientHandle, pInterfaceGuid, &pConnectionParameters);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    return dwResult;
-}
-
-DWORD
-WINAPI
-WlanDisconnect(IN HANDLE hClientHandle,
-               IN const GUID *pInterfaceGuid,
-               PVOID pReserved)
-{
-    DWORD dwResult = ERROR_SUCCESS;
-
-    if ((pReserved != NULL) || (hClientHandle == NULL) || (pInterfaceGuid == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcDisconnect(hClientHandle, pInterfaceGuid);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    return dwResult;
-}
-
-DWORD
-WINAPI
-WlanOpenHandle(IN DWORD dwClientVersion,
-               PVOID pReserved,
-               OUT DWORD *pdwNegotiatedVersion,
-               OUT HANDLE *phClientHandle)
-{
-    DWORD dwResult = ERROR_SUCCESS;
-    WCHAR szDummy[] = L"localhost";
-
-    if ((pReserved != NULL) || (pdwNegotiatedVersion == NULL) || (phClientHandle == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcOpenHandle(szDummy,
-                                dwClientVersion,
-                                pdwNegotiatedVersion,
-                                (WLANSVC_RPC_HANDLE) phClientHandle);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    return dwResult;
-}
-
-DWORD
-WINAPI
-WlanCloseHandle(IN HANDLE hClientHandle,
-                PVOID pReserved)
-{
-    DWORD dwResult = ERROR_SUCCESS;
-
-    if ((pReserved != NULL) || (hClientHandle == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    /* Tear down any notification worker bound to this handle first. */
-    WlanStopNotificationThread(hClientHandle);
-
-    RpcTryExcept
-    {
-        dwResult = _RpcCloseHandle(&hClientHandle);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    return dwResult;
-}
-
-DWORD
-WINAPI
-WlanEnumInterfaces(IN HANDLE hClientHandle,
-                   PVOID pReserved,
-                   OUT PWLAN_INTERFACE_INFO_LIST *ppInterfaceList)
-{
-    DWORD dwResult = ERROR_SUCCESS;
-
-    if ((pReserved != NULL) || (ppInterfaceList == NULL) || (hClientHandle == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    *ppInterfaceList = NULL;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcEnumInterfaces(hClientHandle, ppInterfaceList);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    return dwResult;
-}
-
-DWORD
-WINAPI
-WlanScan(IN HANDLE hClientHandle,
-         IN const GUID *pInterfaceGuid,
-         IN PDOT11_SSID pDot11Ssid,
-         IN PWLAN_RAW_DATA pIeData,
-         PVOID pReserved)
-{
-    DWORD dwResult = ERROR_SUCCESS;
-
-    if ((pReserved != NULL) || (pInterfaceGuid == NULL) || (hClientHandle == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcScan(hClientHandle, pInterfaceGuid, pDot11Ssid, pIeData);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    return dwResult;
-}
-
-DWORD
-WINAPI
-WlanSetInterface(IN HANDLE hClientHandle,
-                 IN const GUID *pInterfaceGuid,
-                 IN WLAN_INTF_OPCODE OpCode,
-                 IN DWORD dwDataSize,
-                 IN const VOID *pData,
-                 PVOID pReserved)
-{
-    DWORD dwResult = ERROR_SUCCESS;
-
-    if ((pReserved != NULL) || (pInterfaceGuid == NULL) || (hClientHandle == NULL) ||
-        (dwDataSize == 0) || (pData == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcSetInterface(hClientHandle,
-                                    pInterfaceGuid,
-                                    (DWORD)OpCode,
-                                    dwDataSize,
-                                    (LPBYTE)pData);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    return dwResult;
-}
-
-DWORD
-WINAPI
-WlanQueryInterface(IN HANDLE hClientHandle,
-                   IN const GUID *pInterfaceGuid,
-                   IN WLAN_INTF_OPCODE OpCode,
-                   PVOID pReserved,
-                   OUT PDWORD pdwDataSize,
-                   OUT PVOID *ppData,
-                   WLAN_OPCODE_VALUE_TYPE *pWlanOpcodeValueType)
-{
-    DWORD dwResult = ERROR_SUCCESS;
-    DWORD dwDataSize = 0;
-    LPBYTE pData = NULL;
-    DWORD dwValueType = 0;
-
-    if ((pReserved != NULL) || (pInterfaceGuid == NULL) || (hClientHandle == NULL) || (pdwDataSize == NULL) || (ppData == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    *ppData = NULL;
-    *pdwDataSize = 0;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcQueryInterface(hClientHandle,
-                                      pInterfaceGuid,
-                                      (long)OpCode,
-                                      &dwDataSize,
-                                      &pData,
-                                      &dwValueType);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    if (dwResult == ERROR_SUCCESS)
-    {
-        *ppData = pData;
-        *pdwDataSize = dwDataSize;
-        if (pWlanOpcodeValueType != NULL)
-            *pWlanOpcodeValueType = (WLAN_OPCODE_VALUE_TYPE)dwValueType;
-    }
-    else if (pData != NULL)
-    {
-        WlanFreeMemory(pData);
-    }
-
-    return dwResult;
-}
-
-DWORD
-WINAPI
-WlanGetInterfaceCapability(IN HANDLE hClientHandle,
-                           IN const GUID *pInterfaceGuid,
-                           PVOID pReserved,
-                           OUT PWLAN_INTERFACE_CAPABILITY *ppCapability)
-{
-    DWORD dwResult;
-
-    if ((pReserved != NULL) || (pInterfaceGuid == NULL) || (hClientHandle == NULL) || (ppCapability == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    *ppCapability = NULL;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcGetInterfaceCapability(hClientHandle, pInterfaceGuid, ppCapability);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    return dwResult;
-}
-
-DWORD WINAPI WlanRegisterNotification(IN HANDLE hClientHandle,
-                                      IN DWORD dwNotifSource,
-                                      IN BOOL bIgnoreDuplicate,
-                                      WLAN_NOTIFICATION_CALLBACK funcCallback,
-                                      PVOID pCallbackContext,
-                                      PVOID pReserved,
-                                      PDWORD pdwPrevNotifSource)
-{
-    if ((pReserved != NULL) || (hClientHandle == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    return WlanRegisterNotificationImpl(hClientHandle,
-                                        dwNotifSource,
-                                        bIgnoreDuplicate,
-                                        funcCallback,
-                                        pCallbackContext,
-                                        pdwPrevNotifSource);
-}
-
-DWORD
-WINAPI
-WlanReasonCodeToString(IN DWORD dwReasonCode,
-                       IN DWORD dwBufferSize,
-                       IN PWCHAR pStringBuffer,
-                       PVOID pReserved)
-{
-    if ((pReserved != NULL) || (pStringBuffer == NULL) || (dwBufferSize == 0))
-        return ERROR_INVALID_PARAMETER;
-
-    UNIMPLEMENTED;
-    return ERROR_SUCCESS;
-}
-
-DWORD
-WINAPI
-WlanIhvControl(IN HANDLE hClientHandle,
-               IN const GUID *pInterfaceGuid,
-               IN WLAN_IHV_CONTROL_TYPE Type,
-               IN DWORD dwInBufferSize,
-               IN PVOID pInBuffer,
-               IN DWORD dwOutBufferSize,
-               PVOID pOutBuffer,
-               OUT PDWORD pdwBytesReturned)
-{
-    BYTE Empty = 0;
-    DWORD dwResult;
-
-    if ((hClientHandle == NULL) || (pInterfaceGuid == NULL) || (pdwBytesReturned == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    if (((pInBuffer == NULL) && (dwInBufferSize != 0)) || ((pOutBuffer == NULL) && (dwOutBufferSize != 0)))
-        return ERROR_INVALID_PARAMETER;
-
-    *pdwBytesReturned = 0;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcIhvControl(hClientHandle,
-                                  pInterfaceGuid,
-                                  Type,
-                                  dwInBufferSize,
-                                  (pInBuffer != NULL) ? (LPBYTE)pInBuffer : &Empty,
-                                  dwOutBufferSize,
-                                  (pOutBuffer != NULL) ? (LPBYTE)pOutBuffer : &Empty,
-                                  pdwBytesReturned);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    return dwResult;
-}
-
-DWORD
-WINAPI
-WlanSetSecuritySettings(IN HANDLE hClientHandle,
-                        IN WLAN_SECURABLE_OBJECT SecurableObject,
-                        IN LPCWSTR strModifiedSDDL)
-{
-    DWORD dwResult = ERROR_SUCCESS;
-
-    if ((hClientHandle == NULL) || (strModifiedSDDL == NULL) || (SecurableObject >= WLAN_SECURABLE_OBJECT_COUNT))
-        return ERROR_INVALID_PARAMETER;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcSetSecuritySettings(hClientHandle, SecurableObject, strModifiedSDDL);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    return dwResult;
-}
-
-DWORD
-WINAPI
-WlanGetSecuritySettings(IN HANDLE hClientHandle,
-                        IN WLAN_SECURABLE_OBJECT SecurableObject,
-                        OUT WLAN_OPCODE_VALUE_TYPE *pValueType OPTIONAL,
-                        OUT LPWSTR *pstrCurrentSDDL,
-                        OUT PDWORD pdwGrantedAccess)
-{
-    DWORD dwResult = ERROR_SUCCESS;
-    WLAN_OPCODE_VALUE_TYPE ValueType = wlan_opcode_value_type_invalid;
-    LPWSTR strSddl = NULL;
-    DWORD dwGrantedAccess = 0;
-
-    if ((hClientHandle == NULL) || (pstrCurrentSDDL == NULL) || (pdwGrantedAccess == NULL) || (SecurableObject >= WLAN_SECURABLE_OBJECT_COUNT))
-        return ERROR_INVALID_PARAMETER;
-
-    *pstrCurrentSDDL = NULL;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcGetSecuritySettings(hClientHandle, SecurableObject, &ValueType, &strSddl, &dwGrantedAccess);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    if (dwResult == ERROR_SUCCESS)
-    {
-        *pstrCurrentSDDL = strSddl;
-        *pdwGrantedAccess = dwGrantedAccess;
-        if (pValueType != NULL)
-            *pValueType = ValueType;
-    }
-    else if (strSddl != NULL)
-    {
-        WlanFreeMemory(strSddl);
-    }
-
-    return dwResult;
-}
-
-DWORD
-WINAPI
-WlanGetAvailableNetworkList(IN HANDLE hClientHandle,
-                            IN const GUID *pInterfaceGuid,
-                            IN DWORD dwFlags,
-                            PVOID pReserved,
-                            OUT PWLAN_AVAILABLE_NETWORK_LIST *ppAvailableNetworkList)
-{
-    DWORD dwResult = ERROR_SUCCESS;
-
-    if ((pReserved != NULL) || (pInterfaceGuid == NULL) || (hClientHandle == NULL) || (ppAvailableNetworkList == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    *ppAvailableNetworkList = NULL;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcGetAvailableNetworkList(hClientHandle,
-                                               pInterfaceGuid,
-                                               dwFlags,
-                                               ppAvailableNetworkList);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    return dwResult;
-}
-
-DWORD
-WINAPI
-WlanGetNetworkBssList(IN HANDLE hClientHandle,
-                      IN const GUID *pInterfaceGuid,
-                      IN const PDOT11_SSID pDot11Ssid,
-                      IN DOT11_BSS_TYPE dot11BssType,
-                      IN BOOL bSecurityEnabled,
-                      PVOID pReserved,
-                      OUT PWLAN_BSS_LIST *ppWlanBssList)
-{
-    DWORD dwResult = ERROR_SUCCESS;
-    DWORD dwBssListSize = 0;
-    LPBYTE pBssList = NULL;
-
-    if ((pReserved != NULL) || (pInterfaceGuid == NULL) || (hClientHandle == NULL) || (ppWlanBssList == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    *ppWlanBssList = NULL;
-
-    RpcTryExcept
-    {
-        dwResult = _RpcGetNetworkBssList(hClientHandle,
-                                         pInterfaceGuid,
-                                         pDot11Ssid,
-                                         (short)dot11BssType,
-                                         bSecurityEnabled ? 1 : 0,
-                                         &dwBssListSize,
-                                         &pBssList);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        dwResult = WlanRpcStatusToWinError(RpcExceptionCode());
-    }
-    RpcEndExcept;
-
-    if (dwResult == ERROR_SUCCESS)
-        *ppWlanBssList = (PWLAN_BSS_LIST)pBssList;
-    else if (pBssList != NULL)
-        WlanFreeMemory(pBssList);
-
-    return dwResult;
+    RpcBindingFree(&Service);
 }
 
 void __RPC_FAR * __RPC_USER
-midl_user_allocate(SIZE_T len)
+midl_user_allocate(SIZE_T Size)
 {
-    return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, len);
-}
-
-DWORD
-WINAPI
-WlanConnect2(IN HANDLE hClientHandle,
-             IN const GUID *pInterfaceGuid,
-             IN const PWLAN_CONNECTION_PARAMETERS_V2 pConnectionParameters,
-             PVOID pReserved)
-{
-    WLAN_CONNECTION_PARAMETERS Params;
-
-    if ((pReserved != NULL) || (hClientHandle == NULL) ||
-        (pInterfaceGuid == NULL) || (pConnectionParameters == NULL))
-        return ERROR_INVALID_PARAMETER;
-    if (pConnectionParameters->pDot11Hessid != NULL ||
-        pConnectionParameters->pDot11AccessNetworkOptions != NULL)
-        return ERROR_NOT_SUPPORTED;
-
-    ZeroMemory(&Params, sizeof(Params));
-    Params.wlanConnectionMode = pConnectionParameters->wlanConnectionMode;
-    Params.strProfile = pConnectionParameters->strProfile;
-    Params.pDot11Ssid = pConnectionParameters->pDot11Ssid;
-    Params.pDesiredBssidList = pConnectionParameters->pDesiredBssidList;
-    Params.dot11BssType = pConnectionParameters->dot11BssType;
-    Params.dwFlags = pConnectionParameters->dwFlags;
-
-    return WlanConnect(hClientHandle, pInterfaceGuid, &Params, NULL);
-}
-
-DWORD
-WINAPI
-WlanGetAvailableNetworkList2(IN HANDLE hClientHandle,
-                             IN const GUID *pInterfaceGuid,
-                             IN DWORD dwFlags,
-                             PVOID pReserved,
-                             OUT PWLAN_AVAILABLE_NETWORK_LIST_V2 *ppAvailableNetworkList)
-{
-    PWLAN_AVAILABLE_NETWORK_LIST pList = NULL;
-    PWLAN_AVAILABLE_NETWORK_LIST_V2 pList2;
-    DWORD dwResult, dwSize, dwItems, i;
-
-    if ((pReserved != NULL) || (hClientHandle == NULL) ||
-        (pInterfaceGuid == NULL) || (ppAvailableNetworkList == NULL))
-        return ERROR_INVALID_PARAMETER;
-
-    *ppAvailableNetworkList = NULL;
-
-    dwResult = WlanGetAvailableNetworkList(hClientHandle, pInterfaceGuid,
-                                           dwFlags, NULL, &pList);
-    if (dwResult != ERROR_SUCCESS)
-        return dwResult;
-
-    dwItems = max(pList->dwNumberOfItems, 1);
-    if (dwItems > (MAXDWORD - FIELD_OFFSET(WLAN_AVAILABLE_NETWORK_LIST_V2, Network)) /
-                  sizeof(WLAN_AVAILABLE_NETWORK_V2))
-    {
-        WlanFreeMemory(pList);
-        return ERROR_ARITHMETIC_OVERFLOW;
-    }
-    dwSize = FIELD_OFFSET(WLAN_AVAILABLE_NETWORK_LIST_V2, Network) +
-             dwItems * sizeof(WLAN_AVAILABLE_NETWORK_V2);
-
-    pList2 = (PWLAN_AVAILABLE_NETWORK_LIST_V2)WlanAllocateMemory(dwSize);
-    if (pList2 == NULL)
-    {
-        WlanFreeMemory(pList);
-        return ERROR_NOT_ENOUGH_MEMORY;
-    }
-
-    ZeroMemory(pList2, dwSize);
-    pList2->dwNumberOfItems = pList->dwNumberOfItems;
-    pList2->dwIndex = pList->dwIndex;
-
-    for (i = 0; i < pList->dwNumberOfItems; i++)
-    {
-        CopyMemory(&pList2->Network[i], &pList->Network[i],
-                   FIELD_OFFSET(WLAN_AVAILABLE_NETWORK, dwReserved));
-    }
-
-    WlanFreeMemory(pList);
-
-    *ppAvailableNetworkList = pList2;
-    return ERROR_SUCCESS;
+    return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
 }
 
 void __RPC_USER
-midl_user_free(void __RPC_FAR * ptr)
+midl_user_free(void __RPC_FAR *Memory)
 {
-    HeapFree(GetProcessHeap(), 0, ptr);
+    HeapFree(GetProcessHeap(), 0, Memory);
+}
+
+/* Answers of the service go to the caller as they are, so both come from the same heap as the routines above */
+
+PVOID WINAPI
+WlanAllocateMemory(_In_ DWORD Size)
+{
+    return HeapAlloc(GetProcessHeap(), 0, Size);
+}
+
+VOID WINAPI
+WlanFreeMemory(_In_ PVOID Memory)
+{
+    HeapFree(GetProcessHeap(), 0, Memory);
+}
+
+DWORD WINAPI
+WlanOpenHandle(_In_ DWORD ClientVersion, PVOID Reserved, _Out_ DWORD *Version, _Out_ HANDLE *Client)
+{
+    WCHAR Machine[] = L"localhost";
+    DWORD Error;
+
+    if (Reserved || !Version || !Client)
+        return ERROR_INVALID_PARAMETER;
+
+    ASK_SERVICE(Error, _RpcOpenHandle(Machine, ClientVersion, Version, (WLANSVC_RPC_HANDLE)Client));
+    return Error;
+}
+
+DWORD WINAPI
+WlanCloseHandle(_In_ HANDLE Client, PVOID Reserved)
+{
+    DWORD Error;
+
+    if (Reserved || !Client)
+        return ERROR_INVALID_PARAMETER;
+
+    /* The thread waits in a call that uses the handle */
+    WlanStopNotificationThread(Client);
+
+    ASK_SERVICE(Error, _RpcCloseHandle(&Client));
+    return Error;
+}
+
+DWORD WINAPI
+WlanEnumInterfaces(_In_ HANDLE Client, PVOID Reserved, _Out_ PWLAN_INTERFACE_INFO_LIST *List)
+{
+    DWORD Error;
+
+    if (Reserved || !Client || !List)
+        return ERROR_INVALID_PARAMETER;
+
+    *List = NULL;
+    ASK_SERVICE(Error, _RpcEnumInterfaces(Client, List));
+    return Error;
+}
+
+DWORD WINAPI
+WlanGetInterfaceCapability(_In_ HANDLE Client, _In_ const GUID *Interface, PVOID Reserved,
+                           _Out_ PWLAN_INTERFACE_CAPABILITY *Capability)
+{
+    DWORD Error;
+
+    if (Reserved || !Client || !Interface || !Capability)
+        return ERROR_INVALID_PARAMETER;
+
+    *Capability = NULL;
+    ASK_SERVICE(Error, _RpcGetInterfaceCapability(Client, Interface, Capability));
+    return Error;
+}
+
+DWORD WINAPI
+WlanQueryInterface(_In_ HANDLE Client, _In_ const GUID *Interface, _In_ WLAN_INTF_OPCODE What, PVOID Reserved,
+                   _Out_ PDWORD Size, _Out_ PVOID *Data, _Out_opt_ WLAN_OPCODE_VALUE_TYPE *Origin)
+{
+    LPBYTE Answer = NULL;
+    DWORD AnswerSize = 0, AnswerOrigin = 0, Error;
+
+    if (Reserved || !Client || !Interface || !Size || !Data)
+        return ERROR_INVALID_PARAMETER;
+
+    *Size = 0;
+    *Data = NULL;
+    ASK_SERVICE(Error, _RpcQueryInterface(Client, Interface, What, &AnswerSize, &Answer, &AnswerOrigin));
+    if (Error != ERROR_SUCCESS)
+    {
+        WlanFreeMemory(Answer);
+        return Error;
+    }
+
+    *Size = AnswerSize;
+    *Data = Answer;
+    if (Origin)
+        *Origin = AnswerOrigin;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI
+WlanSetInterface(_In_ HANDLE Client, _In_ const GUID *Interface, _In_ WLAN_INTF_OPCODE What, _In_ DWORD Size,
+                 _In_ const VOID *Data, PVOID Reserved)
+{
+    DWORD Error;
+
+    if (Reserved || !Client || !Interface || !Data || !Size)
+        return ERROR_INVALID_PARAMETER;
+
+    ASK_SERVICE(Error, _RpcSetInterface(Client, Interface, What, Size, (LPBYTE)Data));
+    return Error;
+}
+
+DWORD WINAPI
+WlanScan(_In_ HANDLE Client, _In_ const GUID *Interface, _In_opt_ PDOT11_SSID Ssid, _In_opt_ PWLAN_RAW_DATA Elements,
+         PVOID Reserved)
+{
+    DWORD Error;
+
+    if (Reserved || !Client || !Interface)
+        return ERROR_INVALID_PARAMETER;
+
+    ASK_SERVICE(Error, _RpcScan(Client, Interface, Ssid, Elements));
+    return Error;
+}
+
+DWORD WINAPI
+WlanGetNetworkBssList(_In_ HANDLE Client, _In_ const GUID *Interface, _In_opt_ const PDOT11_SSID Ssid,
+                      _In_ DOT11_BSS_TYPE Type, _In_ BOOL Secured, PVOID Reserved, _Out_ PWLAN_BSS_LIST *List)
+{
+    LPBYTE Answer = NULL;
+    DWORD Size = 0, Error;
+
+    if (Reserved || !Client || !Interface || !List)
+        return ERROR_INVALID_PARAMETER;
+
+    *List = NULL;
+    ASK_SERVICE(Error, _RpcGetNetworkBssList(Client, Interface, Ssid, (short)Type, !!Secured, &Size, &Answer));
+    if (Error == ERROR_SUCCESS)
+        *List = (PWLAN_BSS_LIST)Answer;
+    else
+        WlanFreeMemory(Answer);
+    return Error;
+}
+
+DWORD WINAPI
+WlanGetAvailableNetworkList(_In_ HANDLE Client, _In_ const GUID *Interface, _In_ DWORD Flags, PVOID Reserved,
+                            _Out_ PWLAN_AVAILABLE_NETWORK_LIST *List)
+{
+    DWORD Error;
+
+    if (Reserved || !Client || !Interface || !List)
+        return ERROR_INVALID_PARAMETER;
+
+    *List = NULL;
+    ASK_SERVICE(Error, _RpcGetAvailableNetworkList(Client, Interface, Flags, List));
+    return Error;
+}
+
+/* The second version adds fields to the end of each network, which stay zero here */
+C_ASSERT(FIELD_OFFSET(WLAN_AVAILABLE_NETWORK, dwReserved) <= sizeof(WLAN_AVAILABLE_NETWORK_V2));
+
+DWORD WINAPI
+WlanGetAvailableNetworkList2(_In_ HANDLE Client, _In_ const GUID *Interface, _In_ DWORD Flags, PVOID Reserved,
+                             _Out_ PWLAN_AVAILABLE_NETWORK_LIST_V2 *List)
+{
+    PWLAN_AVAILABLE_NETWORK_LIST First;
+    PWLAN_AVAILABLE_NETWORK_LIST_V2 Second = NULL;
+    ULONGLONG Size;
+    DWORD Error, i;
+
+    if (Reserved || !Client || !Interface || !List)
+        return ERROR_INVALID_PARAMETER;
+
+    *List = NULL;
+    Error = WlanGetAvailableNetworkList(Client, Interface, Flags, NULL, &First);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+
+    Size = FIELD_OFFSET(WLAN_AVAILABLE_NETWORK_LIST_V2, Network) +
+           (ULONGLONG)max(First->dwNumberOfItems, 1) * sizeof(Second->Network[0]);
+    if (Size > MAXDWORD)
+        Error = ERROR_ARITHMETIC_OVERFLOW;
+    else if (!(Second = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)Size)))
+        Error = ERROR_NOT_ENOUGH_MEMORY;
+
+    if (Second)
+    {
+        Second->dwIndex = First->dwIndex;
+        Second->dwNumberOfItems = First->dwNumberOfItems;
+        for (i = 0; i < First->dwNumberOfItems; i++)
+            CopyMemory(&Second->Network[i], &First->Network[i], FIELD_OFFSET(WLAN_AVAILABLE_NETWORK, dwReserved));
+        *List = Second;
+    }
+
+    WlanFreeMemory(First);
+    return Error;
+}
+
+DWORD WINAPI
+WlanConnect(_In_ HANDLE Client, _In_ const GUID *Interface, _In_ const PWLAN_CONNECTION_PARAMETERS Parameters,
+            PVOID Reserved)
+{
+    DWORD Error;
+
+    if (Reserved || !Client || !Interface || !Parameters)
+        return ERROR_INVALID_PARAMETER;
+
+    ASK_SERVICE(Error, _RpcConnect(Client, Interface, &Parameters));
+    return Error;
+}
+
+DWORD WINAPI
+WlanConnect2(_In_ HANDLE Client, _In_ const GUID *Interface, _In_ const PWLAN_CONNECTION_PARAMETERS_V2 Parameters,
+             PVOID Reserved)
+{
+    WLAN_CONNECTION_PARAMETERS First;
+
+    if (Reserved || !Client || !Interface || !Parameters)
+        return ERROR_INVALID_PARAMETER;
+
+    /* TODO: Hotspot 2.0 networks, which the service knows nothing of */
+    if (Parameters->pDot11Hessid || Parameters->pDot11AccessNetworkOptions)
+        return ERROR_NOT_SUPPORTED;
+
+    First.wlanConnectionMode = Parameters->wlanConnectionMode;
+    First.strProfile = Parameters->strProfile;
+    First.pDot11Ssid = Parameters->pDot11Ssid;
+    First.pDesiredBssidList = Parameters->pDesiredBssidList;
+    First.dot11BssType = Parameters->dot11BssType;
+    First.dwFlags = Parameters->dwFlags;
+    return WlanConnect(Client, Interface, &First, NULL);
+}
+
+DWORD WINAPI
+WlanDisconnect(_In_ HANDLE Client, _In_ const GUID *Interface, PVOID Reserved)
+{
+    DWORD Error;
+
+    if (Reserved || !Client || !Interface)
+        return ERROR_INVALID_PARAMETER;
+
+    ASK_SERVICE(Error, _RpcDisconnect(Client, Interface));
+    return Error;
+}
+
+DWORD WINAPI
+WlanIhvControl(_In_ HANDLE Client, _In_ const GUID *Interface, _In_ WLAN_IHV_CONTROL_TYPE Type, _In_ DWORD InputSize,
+               _In_opt_ PVOID Input, _In_ DWORD OutputSize, _Out_opt_ PVOID Output, _Out_ PDWORD Returned)
+{
+    /* A buffer of no bytes still needs an address */
+    BYTE Nothing = 0;
+    DWORD Error;
+
+    if (!Client || !Interface || !Returned || (InputSize && !Input) || (OutputSize && !Output))
+        return ERROR_INVALID_PARAMETER;
+
+    *Returned = 0;
+    ASK_SERVICE(Error, _RpcIhvControl(Client, Interface, Type, InputSize, Input ? Input : &Nothing, OutputSize,
+                                      Output ? Output : &Nothing, Returned));
+    return Error;
+}
+
+DWORD WINAPI
+WlanSetSecuritySettings(_In_ HANDLE Client, _In_ WLAN_SECURABLE_OBJECT Object, _In_ LPCWSTR Sddl)
+{
+    DWORD Error;
+
+    if (!Client || !Sddl || Object >= WLAN_SECURABLE_OBJECT_COUNT)
+        return ERROR_INVALID_PARAMETER;
+
+    ASK_SERVICE(Error, _RpcSetSecuritySettings(Client, Object, Sddl));
+    return Error;
+}
+
+DWORD WINAPI
+WlanGetSecuritySettings(_In_ HANDLE Client, _In_ WLAN_SECURABLE_OBJECT Object,
+                        _Out_opt_ WLAN_OPCODE_VALUE_TYPE *Origin, _Out_ LPWSTR *Sddl, _Out_ PDWORD Access)
+{
+    WLAN_OPCODE_VALUE_TYPE AnswerOrigin = wlan_opcode_value_type_invalid;
+    LPWSTR Answer = NULL;
+    DWORD Granted = 0, Error;
+
+    if (!Client || !Sddl || !Access || Object >= WLAN_SECURABLE_OBJECT_COUNT)
+        return ERROR_INVALID_PARAMETER;
+
+    *Sddl = NULL;
+    ASK_SERVICE(Error, _RpcGetSecuritySettings(Client, Object, &AnswerOrigin, &Answer, &Granted));
+    if (Error != ERROR_SUCCESS)
+    {
+        WlanFreeMemory(Answer);
+        return Error;
+    }
+
+    *Sddl = Answer;
+    *Access = Granted;
+    if (Origin)
+        *Origin = AnswerOrigin;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI
+WlanRegisterNotification(_In_ HANDLE Client, _In_ DWORD Sources, _In_ BOOL IgnoreDuplicates,
+                         _In_opt_ WLAN_NOTIFICATION_CALLBACK Callback, _In_opt_ PVOID Context, PVOID Reserved,
+                         _Out_opt_ PDWORD PreviousSources)
+{
+    if (Reserved || !Client)
+        return ERROR_INVALID_PARAMETER;
+
+    return WlanRegisterNotificationImpl(Client, Sources, IgnoreDuplicates, Callback, Context, PreviousSources);
+}
+
+DWORD WINAPI
+WlanReasonCodeToString(_In_ DWORD Reason, _In_ DWORD Length, _Out_ PWCHAR Text, PVOID Reserved)
+{
+    if (Reserved || !Text || !Length)
+        return ERROR_INVALID_PARAMETER;
+
+    /* TODO: Texts for the reason codes; the text is empty until then */
+    FIXME("reason %#lx\n", Reason);
+    *Text = UNICODE_NULL;
+    return ERROR_SUCCESS;
 }

@@ -84,7 +84,7 @@ NTAPI
 KdD0Transition(VOID)
 {
     if (KdpDebugMode.Serial)
-        KdPortInitializeEx(&SerialPortInfo, SerialPortNumber);
+        KdPortInitializeEx(&KdpSerialPort, KdpSerialPortNumber);
 
     return STATUS_SUCCESS;
 }
@@ -97,8 +97,8 @@ KdD3Transition(VOID)
 }
 
 /*
- * The machine is going to sleep. There is nothing in the providers that has to
- * be written down to survive it; the hardware is set up again on the way back.
+ * The machine is going to sleep. Only the network terminal has something to
+ * write down; the hardware is set up again on the way back.
  */
 NTSTATUS
 NTAPI
@@ -107,6 +107,7 @@ KdSave(
 {
     UNREFERENCED_PARAMETER(SleepTransition);
 
+    KdpNetSleep(FALSE);
     return STATUS_SUCCESS;
 }
 
@@ -118,12 +119,13 @@ KdRestore(
     UNREFERENCED_PARAMETER(SleepTransition);
 
     if (KdpDebugMode.Serial)
-        KdPortInitializeEx(&SerialPortInfo, SerialPortNumber);
+        KdPortInitializeEx(&KdpSerialPort, KdpSerialPortNumber);
 
     /* The terminal at the far end may be a different one, or gone */
     if (KdTermSerial)
         KdTermReportsSize = TRUE;
 
+    KdpNetSleep(TRUE);
     return STATUS_SUCCESS;
 }
 

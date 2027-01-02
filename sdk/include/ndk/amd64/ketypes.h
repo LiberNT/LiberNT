@@ -460,8 +460,8 @@ typedef enum
 #define NMI_STACK_SIZE 0x2000
 #define ISR_STACK_SIZE 0x6000
 
-/* Number of bytes reserved for syscall parameters */
-#define MAX_SYSCALL_PARAM_SIZE (16 * 8)
+/* Number of bytes reserved for syscall parameters: 4 register homes and 15 stack parameters, rounded to 16 bytes */
+#define MAX_SYSCALL_PARAM_SIZE (20 * 8)
 
 //
 // Synchronization-level IRQL

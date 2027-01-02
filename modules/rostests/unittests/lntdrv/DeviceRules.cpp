@@ -58,6 +58,25 @@ static void CheckVersion(const wchar_t *installed, const wchar_t *offered, Drive
        offered, (int)CompareVersionText(device, offered), (int)expected);
 }
 
+static void CheckPublishedBeforeInstalledDriver()
+{
+    DeviceInfo gpio = Device(L"ACPI\\AMDI0030\\0", { L"ACPI\\AMDI0030", L"*AMDI0030" }, {});
+    const std::vector<std::wstring> sameId = { L"ACPI\\AMDI0030" };
+    SYSTEMTIME installed = { 2026, 10, 0, 22 };
+
+    gpio.Inf = L"amdgpio.inf";
+    gpio.Service = L"amdgpio";
+    gpio.DriverVersion = L"1.0.0.0";
+    gpio.MatchingId = L"ACPI\\AMDI0030";
+    ok(SystemTimeToFileTime(&installed, &gpio.DriverDateData), "SystemTimeToFileTime failed\n");
+    ok(CompareVersionText(gpio, L"2.2.0.121", sameId, L"6/11/2021") == DriverOrder::Older,
+       "update published before the installed driver's date: order %d\n",
+       (int)CompareVersionText(gpio, L"2.2.0.121", sameId, L"6/11/2021"));
+    ok(CompareVersionText(gpio, L"2.2.0.121", sameId, L"12/1/2026") == DriverOrder::Newer,
+       "update published after the installed driver's date: order %d\n",
+       (int)CompareVersionText(gpio, L"2.2.0.121", sameId, L"12/1/2026"));
+}
+
 static void CheckOfferedRank()
 {
     DeviceInfo gpu = Device(L"PCI\\VEN_1002&DEV_15D8&SUBSYS_01231002&REV_C2\\4&8AC26EC8&0&0041",
@@ -271,6 +290,15 @@ static void CheckDriverlessFunctions()
     ok(!LeavesFunctionsDriverless(before, after), "a device that had no working function is reported\n");
     ok(FunctionKey(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0888\\5&9201675&0&0001") == L"FUNC_01&VEN_10EC&DEV_0888",
        "wrong function key\n");
+
+    before.Working = { FunctionKey(L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0236&SUBSYS_103C85F4&REV_1000\\4&2135c508&0&0001"),
+                       FunctionKey(L"HDAUDIO\\FUNC_01&VEN_8086&DEV_280F&SUBSYS_80860101&REV_1000\\4&2135c508&0&0201") };
+    after.Working = { FunctionKey(L"INTELAUDIO\\FUNC_01&VEN_8086&DEV_280F&SUBSYS_80860101\\5&4bbaf51b&0&0201") };
+    after.Driverless = { FunctionKey(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0236&SUBSYS_103C85F4\\5&4bbaf51b&0&0001") };
+    ok(FunctionsSettled(before, after), "functions the new bus names without a revision are still awaited\n");
+    ok(LeavesFunctionsDriverless(before, after), "a codec the new bus names without a revision is not reported\n");
+    after.Driverless = { FunctionKey(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0236&SUBSYS_103C85F5\\5&4bbaf51b&0&0001") };
+    ok(!LeavesFunctionsDriverless(before, after), "a codec of another subsystem is taken for the working one\n");
 }
 
 START_TEST(DeviceRules)
@@ -343,6 +371,7 @@ START_TEST(DeviceRules)
     CheckVersion(L"65535.0.0.0", L"1.0.0.0", DriverOrder::Older);
     CheckVersion(L"1.65535.0.0", L"2.0.0.0", DriverOrder::Newer);
     CheckOfferedRank();
+    CheckPublishedBeforeInstalledDriver();
     CheckCatalogSource();
     CheckCatalogTarget();
     CheckInstallAllSelection();

@@ -165,6 +165,10 @@ OslBuildRamdisk(
     _Out_ PDK_DEVICE Device);
 
 BOOLEAN
+OslLoadVirtualDisk(
+    _Inout_ PDK_DEVICE Device);
+
+BOOLEAN
 OslGetRamdisk(
     _Out_ PUCHAR* Base,
     _Out_ PULONGLONG Size);
@@ -178,6 +182,10 @@ OslFinishRamdiskMove(VOID);
 
 VOID
 OslArchPlaceRamdisk(VOID);
+
+PRSDP
+OslArchPlaceAcpiTables(
+    _In_opt_ PRSDP Rsdp);
 
 VOID
 OslArchReserveFirmwareMemory(

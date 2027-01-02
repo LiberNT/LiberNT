@@ -22,10 +22,6 @@
  * ex/, io/). The remaining symbols below back features ReactOS does not
  * implement yet and stay as zero placeholders.
  */
-void *ExActivationObjectType = 0;
-void *ExCompositionObjectType = 0;
-void *ExCoreMessagingObjectType = 0;
-void *ExRawInputManagerObjectType = 0;
 void *IoRingObjectType = 0;
 void *PsSiloContextNonPagedType = 0;
 void *PsSiloContextPagedType = 0;

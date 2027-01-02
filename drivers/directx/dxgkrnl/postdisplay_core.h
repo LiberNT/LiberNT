@@ -119,6 +119,16 @@ DxgkPostDisplayCoreOutranks(
            Claimant > Owner;
 }
 
+/* Basic Display bound to the POST controller keeps that controller's display next to a full miniport of another device */
+FORCEINLINE
+BOOLEAN
+DxgkPostDisplayCoreTakesOverFrom(
+    _In_ DXGK_POST_DISPLAY_ROLE ClaimantRole,
+    _In_ DXGK_POST_DISPLAY_ROLE OwnerRole)
+{
+    return ClaimantRole == DxgkPostDisplayRoleMiniport && OwnerRole == DxgkPostDisplayRoleFallback;
+}
+
 /* TODO: INFO_NEEDED: whether Basic Display bound to the POST controller keeps the desktop from a full adapter that lights no output */
 FORCEINLINE
 DXGK_POST_DISPLAY_CLAIM
@@ -134,10 +144,9 @@ DxgkPostDisplayCoreClaim(
 
     if (ClaimantOwnsFramebuffer)
         return DxgkPostDisplayClaimFramebuffer;
-    if (ClaimantRole == DxgkPostDisplayRoleMiniport &&
+    if (DxgkPostDisplayCoreTakesOverFrom(ClaimantRole, OwnerRole) &&
         OwnerExists &&
-        !OwnerIsClaimant &&
-        DxgkPostDisplayCoreOutranks(ClaimantRole, OwnerRole))
+        !OwnerIsClaimant)
     {
         return DxgkPostDisplayClaimTakeOver;
     }
@@ -318,13 +327,12 @@ DxgkPostDisplayCoreFirmwareRequest(
     ASSERT(Args->pPrivateDriverData != NULL);
 }
 
-/* A monitor's desktop starts at its preferred timing; the POST size stands in only for a monitor without one. */
+/* A monitor's source mode starts at its preferred timing, however its path is rotated; the POST size stands in only for a monitor without one. */
 FORCEINLINE
 VOID
 DxgkPostDisplayCoreDesktopSourceSize(
     _In_ UINT MonitorWidth,
     _In_ UINT MonitorHeight,
-    _In_ BOOLEAN Rotated,
     _In_ UINT PostWidth,
     _In_ UINT PostHeight,
     _Out_ PUINT Width,
@@ -336,8 +344,8 @@ DxgkPostDisplayCoreDesktopSourceSize(
         *Height = PostHeight;
         return;
     }
-    *Width = Rotated ? MonitorHeight : MonitorWidth;
-    *Height = Rotated ? MonitorWidth : MonitorHeight;
+    *Width = MonitorWidth;
+    *Height = MonitorHeight;
     ASSERT(*Width != 0);
     ASSERT(*Height != 0);
 }

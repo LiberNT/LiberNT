@@ -543,6 +543,11 @@ bool CCABManager::ExtractFromCabinet()
                         bRet = false;
                         break;
 
+                    case CAB_STATUS_CANNOT_CREATE:
+                        printf("ERROR: Cannot create file %s.\n", Search.FileName.c_str());
+                        bRet = false;
+                        break;
+
                     case CAB_STATUS_CANNOT_WRITE:
                         printf("ERROR: You've run out of free space on the destination volume or the volume is damaged.\n");
                         bRet = false;

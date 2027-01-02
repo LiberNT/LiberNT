@@ -184,6 +184,21 @@ CmpRemoveSecurityCacheIndex(
     Hive->SecurityHitHint = -1;
 }
 
+/* A hive file can say anything, so what its cell calls a descriptor has to be a whole one */
+BOOLEAN
+NTAPI
+CmpIsSecurityCellValid(
+    _In_ PHHIVE Hive,
+    _In_ PCM_KEY_SECURITY Security)
+{
+    ULONG Size = HvGetCellSize(Hive, Security);
+
+    return Size >= sizeof(CM_KEY_SECURITY) &&
+           Security->Signature == CM_KEY_SECURITY_SIGNATURE &&
+           Security->DescriptorLength <= Size - FIELD_OFFSET(CM_KEY_SECURITY, Descriptor) &&
+           RtlValidRelativeSecurityDescriptor(&Security->Descriptor, Security->DescriptorLength, 0);
+}
+
 /* Takes a copy of what the cell says, which the hive then owns */
 static
 PCM_KEY_SECURITY_CACHE
@@ -199,8 +214,7 @@ CmpBuildSecurityCacheEntry(
     Security = (PCM_KEY_SECURITY)HvGetCell(Hive, Cell);
     if (Security == NULL) return NULL;
 
-    if (Security->Signature != CM_KEY_SECURITY_SIGNATURE ||
-        Security->DescriptorLength == 0)
+    if (!CmpIsSecurityCellValid(Hive, Security))
     {
         HvReleaseCell(Hive, Cell);
         return NULL;
@@ -232,17 +246,15 @@ NTAPI
 CmpInitSecurityCache(
     _In_ PCMHIVE Hive)
 {
-    ULONG i;
+    PLIST_ENTRY Bucket;
 
-    Hive->SecurityCount = 0;
-    Hive->SecurityCacheSize = 0;
+    for (Bucket = Hive->SecurityHash; Bucket < Hive->SecurityHash + CMP_SECURITY_HASH_LISTS; Bucket++)
+        InitializeListHead(Bucket);
+
+    /* An empty cache, whose hint points at no entry */
     Hive->SecurityHitHint = -1;
     Hive->SecurityCache = NULL;
-
-    for (i = 0; i < CMP_SECURITY_HASH_LISTS; i++)
-    {
-        InitializeListHead(&Hive->SecurityHash[i]);
-    }
+    Hive->SecurityCacheSize = Hive->SecurityCount = 0;
 
     ExInitializePushLock(&Hive->SecurityLock);
 }

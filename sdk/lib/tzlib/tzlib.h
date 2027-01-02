@@ -16,35 +16,18 @@ typedef struct _REG_TZI_FORMAT
     SYSTEMTIME DaylightDate;
 } REG_TZI_FORMAT, *PREG_TZI_FORMAT;
 
-typedef LONG
-(*PENUM_TIMEZONE_CALLBACK)(
-    _In_ HKEY hZoneKey,
-    _In_opt_ PVOID Context);
+/* Calls back for each zone of the registry. What the callback returns is not used. */
+typedef LONG (*PENUM_TIMEZONE_CALLBACK)(_In_ HKEY Zone, _In_ PCWSTR Name, _In_opt_ PVOID Context);
 
-BOOL
-GetTimeZoneListIndex(
-    _Inout_ PULONG pIndex);
+VOID EnumerateTimeZoneList(_In_ PENUM_TIMEZONE_CALLBACK Callback, _In_opt_ PVOID Context);
 
-LONG
-QueryTimeZoneData(
-    _In_ HKEY hZoneKey,
-    _Out_opt_ PULONG Index,
-    _Out_ PREG_TZI_FORMAT TimeZoneInfo,
-    _Out_opt_ PWCHAR Description,
-    _Inout_opt_ PULONG DescriptionSize,
-    _Out_opt_ PWCHAR StandardName,
-    _Inout_opt_ PULONG StandardNameSize,
-    _Out_opt_ PWCHAR DaylightName,
-    _Inout_opt_ PULONG DaylightNameSize);
+/* Sizes are in bytes. A name is only read when both its buffer and its size are given. */
+LONG QueryTimeZoneData(_In_ HKEY Zone, _Out_opt_ PULONG Index, _Out_ PREG_TZI_FORMAT Rules,
+                       _Out_opt_ PWCHAR Display, _Inout_opt_ PULONG DisplaySize,
+                       _Out_opt_ PWCHAR Standard, _Inout_opt_ PULONG StandardSize,
+                       _Out_opt_ PWCHAR Daylight, _Inout_opt_ PULONG DaylightSize);
 
-VOID
-EnumerateTimeZoneList(
-    _In_ PENUM_TIMEZONE_CALLBACK Callback,
-    _In_opt_ PVOID Context);
-
-BOOL
-GetAutoDaylight(VOID);
-
-VOID
-SetAutoDaylight(
-    _In_ BOOL EnableAutoDaylightTime);
+/* The choices of this computer */
+BOOL GetTimeZoneListIndex(_Inout_ PULONG Index);
+BOOL GetAutoDaylight(VOID);
+VOID SetAutoDaylight(_In_ BOOL Enable);

@@ -238,8 +238,7 @@ IopCheckVpbMounted(
 
         if (RemainingName->Length == 0 &&
             OpenPacket->RelatedFileObject == NULL &&
-            (OpenPacket->DeleteOnly ||
-             (OpenPacket->CreateOptions & FILE_NO_INTERMEDIATE_BUFFERING)))
+            OpenPacket->DeleteOnly)
         {
             return NULL;
         }
@@ -608,6 +607,16 @@ IoRegisterFileSystem(
     {
         InsertTailList(QueueHead, &DeviceObject->Queue.ListEntry);
     }
+    else if (DeviceObject->Flags & DO_LOW_PRIORITY_FILESYSTEM)
+    {
+        Entry = QueueHead;
+        while (Entry->Blink != QueueHead &&
+               RawFsIsRawFileSystemDeviceObject(CONTAINING_RECORD(Entry->Blink, DEVICE_OBJECT, Queue.ListEntry)))
+        {
+            Entry = Entry->Blink;
+        }
+        InsertTailList(Entry, &DeviceObject->Queue.ListEntry);
+    }
     else
     {
         InsertHeadList(QueueHead, &DeviceObject->Queue.ListEntry);
@@ -615,7 +624,7 @@ IoRegisterFileSystem(
 
     ExReleaseResourceLite(&IopDatabaseResource);
 
-    DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedAnd((PLONG)&DeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
 
     Entry = IopFsRegistrationOps.Flink;
     while (Entry != &IopFsRegistrationOps)

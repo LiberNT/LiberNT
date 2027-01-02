@@ -91,11 +91,19 @@ DbgkpSendApiMessage(
 
     ApiMsg->ReturnedStatus = STATUS_PENDING;
 
+#ifdef _M_ARM64
+    KeGetCurrentThread()->ChpeDebugReport = TRUE;
+#endif
+
     Status = DbgkpQueueMessage(PsGetCurrentProcess(),
                                PsGetCurrentThread(),
                                ApiMsg,
                                0,
                                NULL);
+
+#ifdef _M_ARM64
+    KeGetCurrentThread()->ChpeDebugReport = FALSE;
+#endif
 
     if (Suspended) DbgkpResumeProcess();
 
@@ -766,63 +774,78 @@ DbgkWerCaptureLiveKernelDump(
 
 /* SYSTEM CALLS ***************************************************************/
 
+/* The two handles a debugger names: the process it watches, and the object its events go to */
+static
+NTSTATUS
+DbgkpOpenDebuggee(
+    _In_ HANDLE ProcessHandle,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Outptr_ PEPROCESS *Debuggee)
+{
+    PVOID Body = NULL;
+    NTSTATUS Status = ObReferenceObjectByHandle(ProcessHandle, PROCESS_SUSPEND_RESUME, PsProcessType, AccessMode,
+                                                &Body, NULL);
+
+    *Debuggee = Body;
+    return Status;
+}
+
+static
+NTSTATUS
+DbgkpOpenEventTarget(
+    _In_ HANDLE DebugHandle,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Outptr_ PDEBUG_OBJECT *Target)
+{
+    PVOID Body = NULL;
+    NTSTATUS Status = ObReferenceObjectByHandle(DebugHandle, DEBUG_OBJECT_ADD_REMOVE_PROCESS, DbgkDebugObjectType,
+                                                AccessMode, &Body, NULL);
+
+    *Target = Body;
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 NtDebugActiveProcess(
     _In_ HANDLE ProcessHandle,
     _In_ HANDLE DebugHandle)
 {
-    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    PDEBUG_OBJECT DebugObject;
-    PETHREAD Last = NULL;
-    PEPROCESS Process;
+    KPROCESSOR_MODE CallerMode = ExGetPreviousMode();
+    PDEBUG_OBJECT Target = NULL;
+    PETHREAD LastReported = NULL;
+    PEPROCESS Debuggee;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    Status = ObReferenceObjectByHandle(ProcessHandle,
-                                       PROCESS_SUSPEND_RESUME,
-                                       PsProcessType,
-                                       PreviousMode,
-                                       (PVOID *)&Process,
-                                       NULL);
+    Status = DbgkpOpenDebuggee(ProcessHandle, CallerMode, &Debuggee);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /* Nobody watches the system, and nobody watches its own watcher */
-    if (Process == PsGetCurrentProcess() || Process == PsInitialSystemProcess)
+    /* A debugger cannot watch itself, and nothing watches the system */
+    if (Debuggee == PsInitialSystemProcess || Debuggee == PsGetCurrentProcess())
+        Status = STATUS_ACCESS_DENIED;
+    else
+        Status = DbgkpOpenEventTarget(DebugHandle, CallerMode, &Target);
+
+    if (NT_SUCCESS(Status))
     {
-        ObDereferenceObject(Process);
-        return STATUS_ACCESS_DENIED;
+        if (ExAcquireRundownProtection(&Debuggee->RundownProtect))
+        {
+            /* The debugger first hears of the threads and modules that are there already */
+            Status = DbgkpPostFakeProcessCreateMessages(Debuggee, Target, &LastReported);
+            Status = DbgkpSetProcessDebugObject(Debuggee, Target, Status, LastReported);
+            ExReleaseRundownProtection(&Debuggee->RundownProtect);
+        }
+        else
+        {
+            Status = STATUS_PROCESS_IS_TERMINATING;
+        }
+
+        ObDereferenceObject(Target);
     }
 
-    Status = ObReferenceObjectByHandle(DebugHandle,
-                                       DEBUG_OBJECT_ADD_REMOVE_PROCESS,
-                                       DbgkDebugObjectType,
-                                       PreviousMode,
-                                       (PVOID *)&DebugObject,
-                                       NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        ObDereferenceObject(Process);
-        return Status;
-    }
-
-    if (!ExAcquireRundownProtection(&Process->RundownProtect))
-    {
-        ObDereferenceObject(DebugObject);
-        ObDereferenceObject(Process);
-        return STATUS_PROCESS_IS_TERMINATING;
-    }
-
-    Status = DbgkpPostFakeProcessCreateMessages(Process, DebugObject, &Last);
-
-    Status = DbgkpSetProcessDebugObject(Process, DebugObject, Status, Last);
-
-    ExReleaseRundownProtection(&Process->RundownProtect);
-
-    ObDereferenceObject(DebugObject);
-    ObDereferenceObject(Process);
-
+    ObDereferenceObject(Debuggee);
     return Status;
 }
 
@@ -832,33 +855,23 @@ NtRemoveProcessDebug(
     _In_ HANDLE ProcessHandle,
     _In_ HANDLE DebugHandle)
 {
-    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    PDEBUG_OBJECT DebugObject;
-    PEPROCESS Process;
+    KPROCESSOR_MODE CallerMode = ExGetPreviousMode();
+    PDEBUG_OBJECT Target;
+    PEPROCESS Debuggee;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    Status = ObReferenceObjectByHandle(ProcessHandle,
-                                       PROCESS_SUSPEND_RESUME,
-                                       PsProcessType,
-                                       PreviousMode,
-                                       (PVOID *)&Process,
-                                       NULL);
+    Status = DbgkpOpenDebuggee(ProcessHandle, CallerMode, &Debuggee);
     if (!NT_SUCCESS(Status)) return Status;
 
-    Status = ObReferenceObjectByHandle(DebugHandle,
-                                       DEBUG_OBJECT_ADD_REMOVE_PROCESS,
-                                       DbgkDebugObjectType,
-                                       PreviousMode,
-                                       (PVOID *)&DebugObject,
-                                       NULL);
+    Status = DbgkpOpenEventTarget(DebugHandle, CallerMode, &Target);
     if (NT_SUCCESS(Status))
     {
-        Status = DbgkClearProcessDebugObject(Process, DebugObject);
-        ObDereferenceObject(DebugObject);
+        Status = DbgkClearProcessDebugObject(Debuggee, Target);
+        ObDereferenceObject(Target);
     }
 
-    ObDereferenceObject(Process);
+    ObDereferenceObject(Debuggee);
     return Status;
 }

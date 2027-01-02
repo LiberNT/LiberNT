@@ -9,6 +9,27 @@
 #define NDEBUG
 #include <debug.h>
 
+/* A shared request queues behind a waiting writer, so two threads that hold one token each must not want the other's */
+static
+VOID
+SepAcquireTokenPairShared(
+    _Inout_ PTOKEN First,
+    _Inout_ PTOKEN Second)
+{
+    SepAcquireTokenLockShared(min(First, Second));
+    SepAcquireTokenLockShared(max(First, Second));
+}
+
+static
+VOID
+SepReleaseTokenPair(
+    _Inout_ PTOKEN First,
+    _Inout_ PTOKEN Second)
+{
+    SepReleaseTokenLock(max(First, Second));
+    SepReleaseTokenLock(min(First, Second));
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 /*
@@ -65,8 +86,7 @@ SeTokenCanImpersonate(
     /* Nothing is kept from anybody below the level where a token is acted on */
     if (ImpersonationLevel < SecurityImpersonation) return TRUE;
 
-    SepAcquireTokenLockShared(ProcessToken);
-    SepAcquireTokenLockShared(TokenToImpersonate);
+    SepAcquireTokenPairShared(ProcessToken, TokenToImpersonate);
 
     /* TODO: a token that a process of the caller's logon session made with explicit credentials is not recognised; LSA does not record that session as its origin */
     if (!RtlEqualLuid(&ProcessToken->AuthenticationId,
@@ -79,9 +99,12 @@ SeTokenCanImpersonate(
             Allowed = FALSE;
     }
 
-    /* A thread may not act as a token trusted more than its own process */
-    if (SepGetTokenIntegrityRid(TokenToImpersonate) > SepGetTokenIntegrityRid(ProcessToken))
+    /* A thread may not act as a token trusted more than its own process, unless that process holds the privilege */
+    if (!(ProcessToken->TokenFlags & TOKEN_HAS_IMPERSONATE_PRIVILEGE) &&
+        SepGetTokenIntegrityRid(TokenToImpersonate) > SepGetTokenIntegrityRid(ProcessToken))
+    {
         Allowed = FALSE;
+    }
 
     /* A restricted process may only act as a token that is restricted too */
     if ((ProcessToken->TokenFlags & TOKEN_IS_RESTRICTED) &&
@@ -90,8 +113,7 @@ SeTokenCanImpersonate(
         Allowed = FALSE;
     }
 
-    SepReleaseTokenLock(TokenToImpersonate);
-    SepReleaseTokenLock(ProcessToken);
+    SepReleaseTokenPair(ProcessToken, TokenToImpersonate);
 
     return Allowed;
 }
@@ -201,9 +223,9 @@ SeSetObjectMandatoryLabel(
         Status = RtlAddMandatoryAce(Sacl,
                                     ACL_REVISION,
                                     0,
-                                    Policy,
+                                    LabelSid,
                                     SYSTEM_MANDATORY_LABEL_ACE_TYPE,
-                                    LabelSid);
+                                    Policy);
     }
 
     if (NT_SUCCESS(Status)) Status = RtlCreateSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION);
@@ -327,18 +349,8 @@ SepOpenThreadToken(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(TokenHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, TokenHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObReferenceObjectByHandle(ThreadHandle,
                                        THREAD_QUERY_INFORMATION,
@@ -367,7 +379,7 @@ SepOpenThreadToken(
     }
 
     Status = STATUS_SUCCESS;
-    if (CopyOnOpen)
+    if (CopyOnOpen || EffectiveOnly)
     {
         /* The thread keeps wearing its token; the caller gets a copy it cannot share */
         Status = SepCopyImpersonationToken(Worn,
@@ -529,27 +541,7 @@ SepEnabledPrivilegesWithin(
     _In_ PTOKEN Token,
     _In_ PTOKEN Other)
 {
-    ULONG i;
-    ULONG j;
-
-    for (i = 0; i < Token->PrivilegeCount; i++)
-    {
-        if (!(Token->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED)) continue;
-
-        for (j = 0; j < Other->PrivilegeCount; j++)
-        {
-            if ((Other->Privileges[j].Attributes & SE_PRIVILEGE_ENABLED) &&
-                RtlEqualLuid(&Token->Privileges[i].Luid,
-                             &Other->Privileges[j].Luid))
-            {
-                break;
-            }
-        }
-
-        if (j == Other->PrivilegeCount) return FALSE;
-    }
-
-    return TRUE;
+    return (Token->Privileges.Enabled & ~Other->Privileges.Enabled) == 0;
 }
 
 /*
@@ -571,18 +563,8 @@ NtCompareTokens(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteBoolean(Equal);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, Equal);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObReferenceObjectByHandle(FirstTokenHandle,
                                        TOKEN_QUERY,
@@ -609,8 +591,7 @@ NtCompareTokens(
     }
     else
     {
-        SepAcquireTokenLockShared(First);
-        SepAcquireTokenLockShared(Second);
+        SepAcquireTokenPairShared(First, Second);
 
         Same = (BOOLEAN)(First->UserAndGroupCount == Second->UserAndGroupCount &&
                          First->RestrictedSidCount == Second->RestrictedSidCount &&
@@ -623,8 +604,7 @@ NtCompareTokens(
                          SepEnabledPrivilegesWithin(First, Second) &&
                          SepEnabledPrivilegesWithin(Second, First));
 
-        SepReleaseTokenLock(Second);
-        SepReleaseTokenLock(First);
+        SepReleaseTokenPair(First, Second);
     }
 
     ObDereferenceObject(Second);

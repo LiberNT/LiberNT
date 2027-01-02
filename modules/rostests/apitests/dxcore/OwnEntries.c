@@ -8,6 +8,7 @@
 #define WIN32_NO_STATUS
 #define COBJMACROS
 #include <apitest.h>
+#include <wingdi.h>
 #include <winuser.h>
 #include <ntstatus.h>
 #include <unknwn.h>
@@ -32,11 +33,21 @@ static NTSTATUS CallPin(ARGS_PROC Proc, D3DKMT_HANDLE hDevice, UINT Count, D3DKM
 static BOOL OpenDevice(D3DKMT_HANDLE *hAdapter, D3DKMT_HANDLE *hDevice)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
+    DISPLAY_DEVICEW Display;
+    DWORD Index;
     D3DKMT_CREATEDEVICE Create;
     D3DKMT_CLOSEADAPTER Close;
 
     ZeroMemory(&Open, sizeof(Open));
-    lstrcpyW(Open.DeviceName, L"\\\\.\\DISPLAY1");
+    Display.cb = sizeof(Display);
+    for (Index = 0; EnumDisplayDevicesW(NULL, Index, &Display, 0); ++Index)
+    {
+        if (Display.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+        {
+            lstrcpynW(Open.DeviceName, Display.DeviceName, ARRAYSIZE(Open.DeviceName));
+            break;
+        }
+    }
     if (D3DKMTOpenAdapterFromGdiDisplayName(&Open) != STATUS_SUCCESS)
         return FALSE;
     ZeroMemory(&Create, sizeof(Create));
@@ -110,6 +121,77 @@ static void TestOrdinal218(CREATE_PROC Create)
     }
 }
 
+static void APIENTRY TrimCallbackA(D3DKMT_TRIMNOTIFICATION *Notification)
+{
+    UNREFERENCED_PARAMETER(Notification);
+}
+
+static void APIENTRY TrimCallbackB(D3DKMT_TRIMNOTIFICATION *Notification)
+{
+    UNREFERENCED_PARAMETER(Notification);
+}
+
+static void *RegisterTrim(ARGS_PROC Register, PFND3DKMT_TRIMNOTIFICATIONCALLBACK Callback)
+{
+    D3DKMT_REGISTERTRIMNOTIFICATION Args;
+
+    ZeroMemory(&Args, sizeof(Args));
+    Args.hDevice = 0xDEAD0002;
+    Args.Callback = Callback;
+    ok_hex(Register(&Args), STATUS_SUCCESS);
+    ok(Args.Handle != NULL, "no handle for a registration\n");
+    return Args.Handle;
+}
+
+static NTSTATUS UnregisterTrim(ARGS_PROC Unregister, void *Handle, PFND3DKMT_TRIMNOTIFICATIONCALLBACK Callback)
+{
+    D3DKMT_UNREGISTERTRIMNOTIFICATION Args;
+
+    ZeroMemory(&Args, sizeof(Args));
+    Args.Handle = Handle;
+    Args.Callback = Callback;
+    return Unregister(&Args);
+}
+
+/* gdi32 leaves both calls to DXCore, which keeps the registrations of the process itself */
+static void TestTrimNotification(void)
+{
+    HMODULE Gdi32 = GetModuleHandleW(L"gdi32.dll");
+    ARGS_PROC Register = (ARGS_PROC)GetProcAddress(Gdi32, "D3DKMTRegisterTrimNotification");
+    ARGS_PROC Unregister = (ARGS_PROC)GetProcAddress(Gdi32, "D3DKMTUnregisterTrimNotification");
+    void *First, *Second, *Other;
+
+    ok(Register != NULL, "D3DKMTRegisterTrimNotification is not exported\n");
+    ok(Unregister != NULL, "D3DKMTUnregisterTrimNotification is not exported\n");
+    if (!Register || !Unregister)
+        return;
+    RegisterTrim(Register, NULL);
+    ok_hex(UnregisterTrim(Unregister, NULL, NULL), STATUS_SUCCESS);
+    First = RegisterTrim(Register, TrimCallbackA);
+    Second = RegisterTrim(Register, TrimCallbackA);
+    Other = RegisterTrim(Register, TrimCallbackB);
+    ok(First != Second, "two registrations share the handle %p\n", First);
+    ok(First != Other && Second != Other, "two callbacks share the handle %p\n", Other);
+    ok_hex(UnregisterTrim(Unregister, First, NULL), STATUS_SUCCESS);
+    ok_hex(UnregisterTrim(Unregister, NULL, TrimCallbackA), STATUS_SUCCESS);
+    ok_hex(UnregisterTrim(Unregister, NULL, TrimCallbackA), STATUS_SUCCESS);
+    ok_hex(UnregisterTrim(Unregister, Other, NULL), STATUS_SUCCESS);
+    ok_hex(UnregisterTrim(Unregister, NULL, TrimCallbackB), STATUS_SUCCESS);
+}
+
+static void TestPrivateDriverFormat(void)
+{
+    ARGS_PROC SetFormat = (ARGS_PROC)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "D3DKMTSetDisplayPrivateDriverFormat");
+    BYTE Args[256];
+
+    ok(SetFormat != NULL, "D3DKMTSetDisplayPrivateDriverFormat is not exported\n");
+    if (!SetFormat)
+        return;
+    ZeroMemory(Args, sizeof(Args));
+    ok_hex(SetFormat(NULL), STATUS_PROCEDURE_NOT_FOUND);
+    ok_hex(SetFormat(Args), STATUS_PROCEDURE_NOT_FOUND);
+}
+
 START_TEST(OwnEntries)
 {
     HMODULE DXCore = GetModuleHandleW(L"dxcore.dll");
@@ -146,4 +228,6 @@ START_TEST(OwnEntries)
     }
     if (Create)
         TestOrdinal218(Create);
+    TestTrimNotification();
+    TestPrivateDriverFormat();
 }

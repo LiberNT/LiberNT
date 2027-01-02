@@ -1,5 +1,5 @@
 /*
- * PROJECT:     FreeLoader
+ * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF
  * PURPOSE:     RISC-V64 UEFI loader runtime support
@@ -27,6 +27,12 @@ FwArchDebugPutChar(
     _In_ UCHAR Character)
 {
     UNREFERENCED_PARAMETER(Character);
+    return FALSE;
+}
+
+BOOLEAN
+FwArchHasDirectSerial(VOID)
+{
     return FALSE;
 }
 
@@ -67,7 +73,7 @@ FrLdrBugCheckWithMessage(
 
     RtlStringCbPrintfA(Message,
                        sizeof(Message),
-                       "FreeLdr bug check %lu at %s:%lu\n%s",
+                       "Boot loader bug check %lu at %s:%lu\n%s",
                        BugCode,
                        File ? File : "<unknown>",
                        Line,

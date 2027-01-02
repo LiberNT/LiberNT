@@ -14,8 +14,6 @@
 
 /* GLOBALS ********************************************************************/
 
-extern KI_INTERRUPT_DISPATCH_ENTRY KiUnexpectedRange[256];
-extern KI_INTERRUPT_DISPATCH_ENTRY KiUnexpectedRangeEnd[];
 
 #define KDB_REG(n, f) {n, (USHORT)FIELD_OFFSET(CONTEXT, f), (USHORT)RTL_FIELD_SIZE(CONTEXT, f)}
 

@@ -46,6 +46,7 @@ typedef struct _PSP_CREATE_OPERANDS
 {
     PEPROCESS Parent;
     PVOID Section;
+    PFILE_OBJECT ImageFile;
     ULONGLONG MitigationOptions;
     PVOID DebugObject;
     PVOID ExceptionPort;
@@ -113,7 +114,7 @@ PspUnlinkProcess(
         RemoveEntryList(&Process->ActiveProcessLinks);
         ExReleasePushLockExclusive(&PspActiveProcessLock);
         KeLeaveCriticalRegion();
-        Process->ProcessInserted = FALSE;
+        PspClearProcessFlag(Process, PSF_PROCESS_INSERTED_BIT);
     }
 
     if (Process->UniqueProcessId != NULL)
@@ -135,6 +136,7 @@ PspAllocateProcess(
     _In_ KPROCESSOR_MODE PreviousMode,
     _In_opt_ PEPROCESS Parent,
     _In_opt_ PVOID Section,
+    _In_opt_ PFILE_OBJECT ImageFile,
     _In_opt_ PACCESS_TOKEN Token,
     _In_ ULONG Flags,
     _In_ ULONGLONG MitigationOptions,
@@ -182,8 +184,8 @@ PspAllocateProcess(
         (ULONGLONG)InterlockedIncrement64(&PspProcessSequenceNumber);
     Process->ExitStatus = STATUS_PENDING;
     Process->Machine = IMAGE_FILE_MACHINE_NATIVE;
-    Process->DefaultPagePriority = PSP_PAGE_PRIORITY_NORMAL;
-    Process->DefaultIoPriority = IoPriorityNormal;
+    PspSetProcessPriorityField(&Process->Flags2, PSF2_DEFAULT_PAGE_PRIORITY_BIT, PSP_PAGE_PRIORITY_NORMAL);
+    PspSetProcessPriorityField(&Process->Flags, PSF_DEFAULT_IO_PRIORITY_BIT, IoPriorityNormal);
 
     if (Parent != NULL)
     {
@@ -197,7 +199,7 @@ PspAllocateProcess(
             Process->PriorityClass = PROCESS_PRIORITY_CLASS_HIGH;
 
         if ((Flags & PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT) != 0)
-            Process->NoDebugInherit = TRUE;
+            PspSetProcessFlag(Process, PSF_NO_DEBUG_INHERIT_BIT);
     }
     else
     {
@@ -238,11 +240,14 @@ PspAllocateProcess(
         }
     }
 
+    if ((Flags & PSP_PROCESS_CREATE_PICO_MASK) != 0) PspSetProcessFlag3(Process, PSF3_MINIMAL_BIT);
+
     if (!MmCreateProcessAddressSpace(0, Process, DirectoryTableBase))
     {
         ObDereferenceObject(Process);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    PspSetProcessFlag(Process, PSF_HAS_ADDRESS_SPACE_BIT);
 
     if (Parent != NULL)
         KiAndProcessorSets(Affinity, KiProcessAffinity(&Parent->Pcb), KeActiveProcessors.Bitmap);
@@ -260,7 +265,7 @@ PspAllocateProcess(
     KeSetQuantumProcess(&Process->Pcb, Quantum);
 
     if ((Flags & PROCESS_CREATE_FLAGS_OVERRIDE_ADDRESS_SPACE) != 0)
-        Process->OverrideAddressSpace = TRUE;
+        PspSetProcessFlag(Process, PSF_OVERRIDE_ADDRESS_SPACE_BIT);
 
     /*
      * With an image, the address space is laid out from it. With no image the
@@ -270,13 +275,38 @@ PspAllocateProcess(
      */
     if ((Flags & PSP_PROCESS_CREATE_PICO_MASK) != 0)
     {
-        Process->PicoCreated = TRUE;
-        Process->Minimal = TRUE;
+        PspSetProcessFlag2(Process, PSF2_PICO_CREATED_BIT);
         if ((Flags & PSP_PROCESS_CREATE_PICO_CLONE) != 0) Clone = Parent;
     }
     else if (Section == NULL && Parent != NULL && Parent != PsInitialSystemProcess)
     {
         Clone = Parent;
+    }
+
+    /* The section can belong to another file object, one that names the same image differently */
+    if (Section != NULL && ImageFile == NULL)
+    {
+        ImageFile = MmGetFileObjectForSection(Section);
+        if (ImageFile == NULL)
+        {
+            ObDereferenceObject(Process);
+            return STATUS_SECTION_NOT_IMAGE;
+        }
+    }
+    if (ImageFile != NULL)
+    {
+        ObReferenceObject(ImageFile);
+        Process->ImageFilePointer = ImageFile;
+    }
+    else if (Clone != NULL && ExAcquireRundownProtection(&Clone->RundownProtect))
+    {
+        /* The section goes away when the last thread of the process ends, which waits for this protection */
+        if (Clone->SectionObject != NULL)
+        {
+            Process->ImageFilePointer = MmGetFileObjectForSection(Clone->SectionObject);
+            ObReferenceObject(Process->ImageFilePointer);
+        }
+        ExReleaseRundownProtection(&Clone->RundownProtect);
     }
 
     if (Section != NULL)
@@ -300,7 +330,6 @@ PspAllocateProcess(
     }
 
     Process->SeAuditProcessCreationInfo.ImageFileName = AuditName;
-    Process->HasAddressSpace = TRUE;
 #ifdef _M_AMD64
     if (Clone != NULL)
         PspStoreMitigationPolicy(Process, PSP_CONTROL_FLOW_GUARD_POLICY,
@@ -346,7 +375,7 @@ PspInsertProcess(
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&PspActiveProcessLock);
     InsertTailList(&PsActiveProcessHead, &Process->ActiveProcessLinks);
-    Process->ProcessInserted = TRUE;
+    PspSetProcessFlag(Process, PSF_PROCESS_INSERTED_BIT);
     ExReleasePushLockExclusive(&PspActiveProcessLock);
     KeLeaveCriticalRegion();
 
@@ -368,6 +397,12 @@ PspReleaseCreateOperands(
     {
         ObDereferenceObject(Operands->DebugObject);
         Operands->DebugObject = NULL;
+    }
+
+    if (Operands->ImageFile != NULL)
+    {
+        ObDereferenceObject(Operands->ImageFile);
+        Operands->ImageFile = NULL;
     }
 
     if (Operands->Section != NULL)
@@ -479,19 +514,11 @@ PspAttachCreateOperands(
 
     PAGED_CODE();
 
-    /* TODO: a cloned process takes neither the section nor the image file of its parent */
+    /* TODO: a cloned process does not take the section of its parent */
     if (Operands->Section != NULL)
     {
-        PFILE_OBJECT ImageFile = MmGetFileObjectForSection(Operands->Section);
-
         ObReferenceObject(Operands->Section);
         Process->SectionObject = Operands->Section;
-
-        if (ImageFile != NULL)
-        {
-            ObReferenceObject(ImageFile);
-            Process->ImageFilePointer = ImageFile;
-        }
     }
 
     if (Operands->DebugObject != NULL)
@@ -643,10 +670,73 @@ PsSetProcessPriorityByClass(
     MmSetProcessForegroundMemory(Process, (BOOLEAN)(Type == PsProcessPriorityForeground));
 }
 
+NTSTATUS
+PspReserveUserStack(
+    _In_ PEPROCESS Process,
+    _In_ HANDLE ProcessHandle,
+    _In_ ULONG_PTR ZeroBits,
+    _Inout_ PVOID *Base,
+    _Inout_ PSIZE_T Size)
+{
+    MEM_ADDRESS_REQUIREMENTS Requirements = { 0 };
+    MEM_EXTENDED_PARAMETER Parameter = { 0 };
+    ULONG64 Lowest, Highest;
+    SIZE_T Reserve = *Size;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(*Base == NULL);
+    ASSERT(Reserve != 0);
+
+    if (ZeroBits == 0 && MmGetUserStackRange(Process, &Lowest, &Highest))
+    {
+        Requirements.LowestStartingAddress = (PVOID)(ULONG_PTR)Lowest;
+        Requirements.HighestEndingAddress = (PVOID)(ULONG_PTR)Highest;
+        Parameter.Type = MemExtendedParameterAddressRequirements;
+        Parameter.Pointer = &Requirements;
+        Status = ZwAllocateVirtualMemoryEx(ProcessHandle, Base, Size, MEM_RESERVE, PAGE_READWRITE, &Parameter, 1);
+        if (NT_SUCCESS(Status)) return Status;
+        *Base = NULL;
+        *Size = Reserve;
+    }
+
+    return ZwAllocateVirtualMemory(ProcessHandle, Base, ZeroBits, Size, MEM_RESERVE, PAGE_READWRITE);
+}
+
+/* A size left at zero is the one the image of the process asks for */
+static
+VOID
+PspQueryDefaultStackSizes(
+    _In_ PEPROCESS Process,
+    _Inout_ PSIZE_T Reserve,
+    _Inout_ PSIZE_T Commit)
+{
+    SECTION_IMAGE_INFORMATION ImageInformation = { 0 };
+
+    PAGED_CODE();
+
+    if (*Reserve != 0 && *Commit != 0) return;
+
+    if (ExAcquireRundownProtection(&Process->RundownProtect))
+    {
+        if (Process->SectionObject != NULL &&
+            !NT_SUCCESS(MmGetSectionImageInformation(Process->SectionObject, &ImageInformation)))
+        {
+            RtlZeroMemory(&ImageInformation, sizeof(ImageInformation));
+        }
+        ExReleaseRundownProtection(&Process->RundownProtect);
+    }
+
+    if (*Reserve == 0) *Reserve = ImageInformation.MaximumStackSize;
+    if (*Reserve == 0) *Reserve = PSP_DEFAULT_STACK_RESERVE;
+    if (*Commit == 0) *Commit = ImageInformation.CommittedStackSize;
+    if (*Commit == 0) *Commit = PSP_DEFAULT_STACK_COMMIT;
+}
+
 /*
- * Reserves a user stack in another process. The guard page sits inside the
+ * Reserves a user stack in another process. The guard region sits inside the
  * reservation, below what is committed, so a stack that still has room grows
- * instead of overflowing.
+ * instead of overflowing. A stack without that room gets no guard.
  */
 NTSTATUS
 PspAllocateUserStack(
@@ -663,26 +753,36 @@ PspAllocateUserStack(
     SIZE_T Reserve;
     SIZE_T Commit;
     SIZE_T Guard;
+    PEPROCESS Process;
     NTSTATUS Status;
 
     PAGED_CODE();
 
     RtlZeroMemory(InitialTeb, sizeof(*InitialTeb));
 
-    Guard = (GuardSize != 0) ? ROUND_TO_PAGES(GuardSize) : PAGE_SIZE;
-    Reserve = ROUND_TO_PAGES(StackReserve);
-    Commit = ROUND_TO_PAGES(StackCommit);
+    Status = ObReferenceObjectByHandle(ProcessHandle, PROCESS_VM_OPERATION, PsProcessType, KernelMode,
+                                       (PVOID *)&Process, NULL);
+    if (!NT_SUCCESS(Status)) return Status;
 
-    if (Reserve == 0) return STATUS_INVALID_PARAMETER;
-    if (Commit == 0) Commit = PAGE_SIZE;
-    if (Commit + Guard > Reserve) Reserve = ROUND_TO_PAGES(Commit + Guard);
+    Reserve = StackReserve;
+    Commit = StackCommit;
+    PspQueryDefaultStackSizes(Process, &Reserve, &Commit);
 
-    Status = ZwAllocateVirtualMemory(ProcessHandle,
-                                     &Base,
-                                     ZeroBits,
-                                     &Reserve,
-                                     MEM_RESERVE,
-                                     PAGE_READWRITE);
+    if (Commit >= Reserve) Reserve = ROUND_UP(Commit, PSP_DEFAULT_STACK_RESERVE);
+    Reserve = ROUND_UP(Reserve, MM_ALLOCATION_GRANULARITY);
+    Commit = ROUND_TO_PAGES(Commit);
+    if (Reserve == 0 || Commit == 0)
+    {
+        ObDereferenceObject(Process);
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    ASSERT(Commit <= Reserve);
+    Guard = (GuardSize != 0) ? ROUND_TO_PAGES(GuardSize) : MM_USER_STACK_GUARD_PAGES * PAGE_SIZE;
+    if (Reserve - Commit < Guard) Guard = 0;
+
+    Status = PspReserveUserStack(Process, ProcessHandle, ZeroBits, &Base, &Reserve);
+    ObDereferenceObject(Process);
     if (!NT_SUCCESS(Status)) return Status;
 
     InitialTeb->AllocatedStackBase = Base;
@@ -702,6 +802,8 @@ PspAllocateUserStack(
         RtlZeroMemory(InitialTeb, sizeof(*InitialTeb));
         return Status;
     }
+
+    if (Guard == 0) return STATUS_SUCCESS;
 
     GuardBase = (PVOID)((ULONG_PTR)InitialTeb->StackLimit - Guard);
     GuardLength = Guard;
@@ -762,6 +864,63 @@ PspCreateWow64Process(
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+NTAPI
+PspInsertNewObject(
+    _In_ PVOID Object,
+    _In_ POBJECT_TYPE ObjectType,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Out_ PPSP_CREATOR_ACCESS Access)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Access->HandleAttributes = OBJECT_TO_OBJECT_HEADER(Object)->ObjectCreateInfo->Attributes;
+    Access->AccessMode = AccessMode;
+
+    Status = SeCreateAccessState(&Access->State,
+                                 &Access->AuxData,
+                                 DesiredAccess,
+                                 &ObjectType->TypeInfo.GenericMapping);
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(Object);
+        return Status;
+    }
+
+    Status = ObInsertObject(Object, &Access->State, DesiredAccess, 0, NULL, NULL);
+    if (!NT_SUCCESS(Status)) SeDeleteAccessState(&Access->State);
+
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+PspOpenNewObject(
+    _In_ PVOID Object,
+    _In_ POBJECT_TYPE ObjectType,
+    _Inout_ PPSP_CREATOR_ACCESS Access,
+    _Out_ PHANDLE Handle)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Access->State.RemainingDesiredAccess == 0);
+
+    Status = ObOpenObjectByPointer(Object,
+                                   Access->HandleAttributes,
+                                   &Access->State,
+                                   0,
+                                   ObjectType,
+                                   Access->AccessMode,
+                                   Handle);
+    SeDeleteAccessState(&Access->State);
+
+    return Status;
+}
+
 /*
  * The whole of making a process from what is already held. Up to the point
  * the process is inserted a failure drops it; after that a caller can already
@@ -771,7 +930,8 @@ PspCreateWow64Process(
 static
 NTSTATUS
 PspCreateProcessFromOperands(
-    _Out_ PHANDLE ProcessHandle,
+    _Outptr_ PEPROCESS *NewProcess,
+    _Out_ PPSP_CREATOR_ACCESS Access,
     _In_ ACCESS_MASK DesiredAccess,
     _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ ULONG Flags,
@@ -781,8 +941,8 @@ PspCreateProcessFromOperands(
     _In_ SIZE_T HandleCount)
 {
     INITIAL_PEB InitialPeb;
+    KAFFINITY ImageAffinity;
     PEPROCESS Process;
-    HANDLE Handle;
     NTSTATUS Status;
     PPEB Peb;
 
@@ -792,6 +952,7 @@ PspCreateProcessFromOperands(
                                 PreviousMode,
                                 Operands->Parent,
                                 Operands->Section,
+                                Operands->ImageFile,
                                 NULL,
                                 Flags,
                                 Operands->MitigationOptions,
@@ -833,21 +994,24 @@ PspCreateProcessFromOperands(
         InitialPeb.ImageUsesLargePages =
             ((Flags & PROCESS_CREATE_FLAGS_LARGE_PAGES) != 0);
 
-        Status = MmCreatePeb(Process, &InitialPeb, &Peb);
+        Status = MmCreatePeb(Process, &InitialPeb, &Peb, &ImageAffinity);
         if (NT_SUCCESS(Status)) Process->Peb = Peb;
         if (NT_SUCCESS(Status)) Status = PspCreateWow64Process(Process, Operands->Section, &InitialPeb);
+        if (NT_SUCCESS(Status) && ImageAffinity != 0) PspSetProcessAffinity(Process, ImageAffinity);
+        if (NT_SUCCESS(Status)) PspUpdatePebAffinity(Process);
         if (NT_SUCCESS(Status)) Status = PspMapApiSetSchema(Process);
     }
 
     /*
-     * Inserting the object gives it the descriptor it is created with and the
-     * caller its handle. The creation reference goes to the handle, so one is
-     * taken here for what follows.
+     * Inserting the object gives it the descriptor it is created with. A
+     * failure takes the creation reference, so one is taken here for the
+     * termination that follows.
      */
     if (NT_SUCCESS(Status))
     {
         ObReferenceObject(Process);
-        Status = ObInsertObject(Process, NULL, DesiredAccess, 0, NULL, &Handle);
+        Status = PspInsertNewObject(Process, PsProcessType, DesiredAccess, PreviousMode, Access);
+        if (NT_SUCCESS(Status)) ObDereferenceObject(Process);
     }
 
     PspReleaseCreateOperands(Operands);
@@ -861,8 +1025,7 @@ PspCreateProcessFromOperands(
 
     PspLabelWithPrimaryToken(Process, Process);
 
-    *ProcessHandle = Handle;
-    ObDereferenceObject(Process);
+    *NewProcess = Process;
     return STATUS_SUCCESS;
 }
 
@@ -886,6 +1049,8 @@ PspCreateProcess(
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     PSP_CREATE_OPERANDS Operands;
+    PSP_CREATOR_ACCESS Access;
+    PEPROCESS Process;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -922,14 +1087,22 @@ PspCreateProcess(
                                       &Operands);
     if (!NT_SUCCESS(Status)) return Status;
 
-    return PspCreateProcessFromOperands(ProcessHandle,
-                                        DesiredAccess,
-                                        ObjectAttributes,
-                                        Flags,
-                                        PreviousMode,
-                                        &Operands,
-                                        HandleList,
-                                        HandleCount);
+    Status = PspCreateProcessFromOperands(&Process,
+                                          &Access,
+                                          DesiredAccess,
+                                          ObjectAttributes,
+                                          Flags,
+                                          PreviousMode,
+                                          &Operands,
+                                          HandleList,
+                                          HandleCount);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = PspOpenNewObject(Process, PsProcessType, &Access, ProcessHandle);
+    if (!NT_SUCCESS(Status)) PspTerminateProcess(Process, Status);
+
+    ObDereferenceObject(Process);
+    return Status;
 }
 
 /*
@@ -939,12 +1112,14 @@ PspCreateProcess(
 NTSTATUS
 NTAPI
 PspCreateImageProcess(
-    _Out_ PHANDLE ProcessHandle,
+    _Outptr_ PEPROCESS *NewProcess,
+    _Out_ PPSP_CREATOR_ACCESS Access,
     _In_ ACCESS_MASK DesiredAccess,
     _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ HANDLE ParentProcess,
     _In_ ULONG Flags,
     _In_ PVOID Section,
+    _In_ PFILE_OBJECT ImageFile,
     _In_opt_ HANDLE DebugPort,
     _In_opt_ const HANDLE *HandleList,
     _In_ SIZE_T HandleCount,
@@ -969,9 +1144,12 @@ PspCreateImageProcess(
 
     ObReferenceObject(Section);
     Operands.Section = Section;
+    ObReferenceObject(ImageFile);
+    Operands.ImageFile = ImageFile;
     Operands.MitigationOptions = MitigationOptions;
 
-    return PspCreateProcessFromOperands(ProcessHandle,
+    return PspCreateProcessFromOperands(NewProcess,
+                                        Access,
                                         DesiredAccess,
                                         ObjectAttributes,
                                         Flags,
@@ -1066,18 +1244,8 @@ NtCreateProcessEx(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(ProcessHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, ProcessHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = PspCreateProcess(&Handle,
                               DesiredAccess,
@@ -1102,7 +1270,7 @@ NtCreateProcessEx(
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
-            Status = _SEH2_GetExceptionCode();
+            NOTHING;
         }
         _SEH2_END;
     }

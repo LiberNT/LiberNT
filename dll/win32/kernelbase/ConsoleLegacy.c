@@ -60,8 +60,8 @@ ConDllInitialize(
     _In_opt_ PWSTR SessionDir)
 {
     WCHAR Path[MAX_PATH];
+    UNICODE_STRING FullName = { 0, sizeof(Path), Path };
     PWSTR Name;
-    DWORD Length;
 
     UNREFERENCED_PARAMETER(SessionDir);
 
@@ -70,8 +70,8 @@ ConDllInitialize(
 
     ConsoleDropShellStartupFlags();
 
-    Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
-    if (Length && Length < ARRAYSIZE(Path))
+    /* GetModuleFileNameW can already be hooked, and the imports that the hook uses are not resolved yet */
+    if (NT_SUCCESS(LdrGetDllFullName(NULL, &FullName)))
     {
         Name = wcsrchr(Path, L'\\');
         SetConsoleInputExeNameW(Name ? Name + 1 : Path);
@@ -110,22 +110,7 @@ SetStdHandle(
     _In_ DWORD nStdHandle,
     _In_ HANDLE hHandle)
 {
-    RTL_USER_PROCESS_PARAMETERS *Parameters = NtCurrentTeb()->Peb->ProcessParameters;
-
-    switch (nStdHandle)
-    {
-        case STD_INPUT_HANDLE:
-            Parameters->hStdInput = hHandle;
-            return TRUE;
-        case STD_OUTPUT_HANDLE:
-            Parameters->hStdOutput = hHandle;
-            return TRUE;
-        case STD_ERROR_HANDLE:
-            Parameters->hStdError = hHandle;
-            return TRUE;
-    }
-    SetLastError(ERROR_INVALID_HANDLE);
-    return FALSE;
+    return SetStdHandleEx(nStdHandle, hHandle, NULL);
 }
 
 BOOL
@@ -150,6 +135,8 @@ SetStdHandleEx(
             Slot = &Parameters->hStdError;
             break;
         default:
+            if (phPrevValue)
+                *phPrevValue = NULL;
             SetLastError(ERROR_INVALID_HANDLE);
             return FALSE;
     }
@@ -341,41 +328,6 @@ SetConsoleFont(
     return FALSE;
 }
 
-BOOL
-WINAPI
-SetConsoleIcon(
-    _In_ HICON hIcon)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-SetConsoleKeyShortcuts(
-    _In_ BOOL bSet,
-    _In_ BYTE bReserveKeys,
-    _In_ LPAPPKEY lpAppKeys,
-    _In_ DWORD dwNumAppKeys)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-GetConsoleKeyboardLayoutNameA(
-    _Out_ LPSTR pszLayout)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-GetConsoleKeyboardLayoutNameW(
-    _Out_ LPWSTR pszLayout)
-{
-    return ConsoleNotImplemented();
-}
-
 HMENU
 WINAPI
 ConsoleMenuControl(
@@ -385,23 +337,6 @@ ConsoleMenuControl(
 {
     ConsoleNotImplemented();
     return NULL;
-}
-
-BOOL
-WINAPI
-SetConsoleMenuClose(
-    _In_ BOOL bEnable)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-SetConsoleCursor(
-    _In_ HANDLE hConsoleOutput,
-    _In_ HCURSOR hCursor)
-{
-    return ConsoleNotImplemented();
 }
 
 INT
@@ -414,15 +349,6 @@ ShowConsoleCursor(
     return -1;
 }
 
-BOOL
-WINAPI
-SetConsoleMaximumWindowSize(
-    _In_ HANDLE hConsoleOutput,
-    _In_ COORD dwMaximumSize)
-{
-    return ConsoleNotImplemented();
-}
-
 DWORD
 WINAPI
 SetLastConsoleEventActive(VOID)
@@ -430,178 +356,39 @@ SetLastConsoleEventActive(VOID)
     return ConsoleNotImplemented();
 }
 
-BOOL
-WINAPI
-GetConsoleSelectionInfo(
-    _Out_ PCONSOLE_SELECTION_INFO lpConsoleSelectionInfo)
-{
-    return ConsoleNotImplemented();
-}
+/* Entry points the console host has no request for. They fail the way a console without the feature does */
+#define CONSOLE_UNSUPPORTED(Name, ...) \
+    BOOL WINAPI Name(__VA_ARGS__) { return ConsoleNotImplemented(); }
 
-BOOL
-WINAPI
-GetConsoleHistoryInfo(
-    _Out_ PCONSOLE_HISTORY_INFO lpConsoleHistoryInfo)
-{
-    return ConsoleNotImplemented();
-}
+CONSOLE_UNSUPPORTED(GetConsoleCharType, _In_ HANDLE hConsole, _In_ COORD coordCheck, _Out_ PDWORD pdwType)
+CONSOLE_UNSUPPORTED(GetConsoleCursorMode, _In_ HANDLE hConsoleHandle, _Out_ PBOOL pbBlink, _Out_ PBOOL pbDBEnable)
+CONSOLE_UNSUPPORTED(GetConsoleHardwareState, _In_ HANDLE hConsoleOutput, _Out_ PDWORD Flags, _Out_ PDWORD State)
+CONSOLE_UNSUPPORTED(GetConsoleHistoryInfo, _Out_ PCONSOLE_HISTORY_INFO lpConsoleHistoryInfo)
+CONSOLE_UNSUPPORTED(GetConsoleKeyboardLayoutNameA, _Out_ LPSTR pszLayout)
+CONSOLE_UNSUPPORTED(GetConsoleKeyboardLayoutNameW, _Out_ LPWSTR pszLayout)
+CONSOLE_UNSUPPORTED(GetConsoleNlsMode, _In_ HANDLE hConsole, _Out_ PDWORD lpdwNlsMode)
+CONSOLE_UNSUPPORTED(GetConsoleSelectionInfo, _Out_ PCONSOLE_SELECTION_INFO lpConsoleSelectionInfo)
+CONSOLE_UNSUPPORTED(InvalidateConsoleDIBits, _In_ HANDLE hConsoleOutput, _In_ PSMALL_RECT lpRect)
+CONSOLE_UNSUPPORTED(RegisterConsoleIME, _In_ HWND hWndConsoleIME, _Out_opt_ DWORD *lpdwConsoleThreadId)
+CONSOLE_UNSUPPORTED(RegisterConsoleOS2, _In_ BOOL fOs2Register)
+CONSOLE_UNSUPPORTED(SetConsoleCursor, _In_ HANDLE hConsoleOutput, _In_ HCURSOR hCursor)
+CONSOLE_UNSUPPORTED(SetConsoleCursorMode, _In_ HANDLE hConsoleHandle, _In_ BOOL Blink, _In_ BOOL DBEnable)
+CONSOLE_UNSUPPORTED(SetConsoleHardwareState, _In_ HANDLE hConsoleOutput, _In_ DWORD Flags, _In_ DWORD State)
+CONSOLE_UNSUPPORTED(SetConsoleHistoryInfo, _In_ PCONSOLE_HISTORY_INFO lpConsoleHistoryInfo)
+CONSOLE_UNSUPPORTED(SetConsoleIcon, _In_ HICON hIcon)
+CONSOLE_UNSUPPORTED(SetConsoleKeyShortcuts, _In_ BOOL bSet, _In_ BYTE bReserveKeys, _In_ LPAPPKEY lpAppKeys,
+                    _In_ DWORD dwNumAppKeys)
+CONSOLE_UNSUPPORTED(SetConsoleLocalEUDC, _In_ HANDLE hConsoleHandle, _In_ WORD wCodePoint, _In_ COORD cFontSize,
+                    _In_ PCHAR lpSB)
+CONSOLE_UNSUPPORTED(SetConsoleMaximumWindowSize, _In_ HANDLE hConsoleOutput, _In_ COORD dwMaximumSize)
+CONSOLE_UNSUPPORTED(SetConsoleMenuClose, _In_ BOOL bEnable)
+CONSOLE_UNSUPPORTED(SetConsoleNlsMode, _In_ HANDLE hConsole, _In_ DWORD fdwNlsMode)
+CONSOLE_UNSUPPORTED(SetConsoleOS2OemFormat, _In_ BOOL fOs2OemFormat)
+CONSOLE_UNSUPPORTED(SetConsolePalette, _In_ HANDLE hConsoleOutput, _In_ HPALETTE hPalette, _In_ UINT dwUsage)
+CONSOLE_UNSUPPORTED(UnregisterConsoleIME, VOID)
+CONSOLE_UNSUPPORTED(WriteConsoleInputVDMA, _In_ HANDLE hConsoleInput,
+                    _In_reads_(nLength) const INPUT_RECORD *lpBuffer, _In_ DWORD nLength, _Out_ LPDWORD lpNumberOfEventsWritten)
+CONSOLE_UNSUPPORTED(WriteConsoleInputVDMW, _In_ HANDLE hConsoleInput,
+                    _In_reads_(nLength) const INPUT_RECORD *lpBuffer, _In_ DWORD nLength, _Out_ LPDWORD lpNumberOfEventsWritten)
 
-BOOL
-WINAPI
-SetConsoleHistoryInfo(
-    _In_ PCONSOLE_HISTORY_INFO lpConsoleHistoryInfo)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-GetConsoleHardwareState(
-    _In_ HANDLE hConsoleOutput,
-    _Out_ PDWORD Flags,
-    _Out_ PDWORD State)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-SetConsoleHardwareState(
-    _In_ HANDLE hConsoleOutput,
-    _In_ DWORD Flags,
-    _In_ DWORD State)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-InvalidateConsoleDIBits(
-    _In_ HANDLE hConsoleOutput,
-    _In_ PSMALL_RECT lpRect)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-SetConsolePalette(
-    _In_ HANDLE hConsoleOutput,
-    _In_ HPALETTE hPalette,
-    _In_ UINT dwUsage)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-WriteConsoleInputVDMA(
-    _In_ HANDLE hConsoleInput,
-    _In_reads_(nLength) CONST INPUT_RECORD *lpBuffer,
-    _In_ DWORD nLength,
-    _Out_ LPDWORD lpNumberOfEventsWritten)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-WriteConsoleInputVDMW(
-    _In_ HANDLE hConsoleInput,
-    _In_reads_(nLength) CONST INPUT_RECORD *lpBuffer,
-    _In_ DWORD nLength,
-    _Out_ LPDWORD lpNumberOfEventsWritten)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-GetConsoleNlsMode(
-    _In_ HANDLE hConsole,
-    _Out_ PDWORD lpdwNlsMode)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-SetConsoleNlsMode(
-    _In_ HANDLE hConsole,
-    _In_ DWORD fdwNlsMode)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-GetConsoleCharType(
-    _In_ HANDLE hConsole,
-    _In_ COORD coordCheck,
-    _Out_ PDWORD pdwType)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-SetConsoleLocalEUDC(
-    _In_ HANDLE hConsoleHandle,
-    _In_ WORD wCodePoint,
-    _In_ COORD cFontSize,
-    _In_ PCHAR lpSB)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-SetConsoleCursorMode(
-    _In_ HANDLE hConsoleHandle,
-    _In_ BOOL Blink,
-    _In_ BOOL DBEnable)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-GetConsoleCursorMode(
-    _In_ HANDLE hConsoleHandle,
-    _Out_ PBOOL pbBlink,
-    _Out_ PBOOL pbDBEnable)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-RegisterConsoleOS2(
-    _In_ BOOL fOs2Register)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-SetConsoleOS2OemFormat(
-    _In_ BOOL fOs2OemFormat)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-RegisterConsoleIME(
-    _In_ HWND hWndConsoleIME,
-    _Out_opt_ DWORD *lpdwConsoleThreadId)
-{
-    return ConsoleNotImplemented();
-}
-
-BOOL
-WINAPI
-UnregisterConsoleIME(VOID)
-{
-    return ConsoleNotImplemented();
-}
+#undef CONSOLE_UNSUPPORTED

@@ -93,6 +93,7 @@ static ULONG64 KdpDhcpNext;
 static ULONG64 KdpDhcpRenew;
 static ULONG64 KdpDhcpExpire;
 static ULONG KdpDhcpBackoff;
+static BOOLEAN KdpDhcpLinkLost;
 
 #ifdef REMOTE_ASSISTANCE
 static ULONG KdpDnsServer;
@@ -774,7 +775,7 @@ KdpIcmpInput(
     KdNicSend(Handle, ETH_HEADER_SIZE + IP_HEADER_SIZE + Length);
 }
 
-VOID
+BOOLEAN
 KdIpInput(
     _In_reads_bytes_(Length) PUCHAR Frame,
     _In_ ULONG Length)
@@ -784,17 +785,17 @@ KdIpInput(
     USHORT Type, Fragment, DestinationPort;
 
     if (Length < ETH_HEADER_SIZE)
-        return;
+        return FALSE;
 
     Type = KdNetGet16(Frame + 12);
     if (Type == ETH_TYPE_ARP)
     {
         KdpArpInput(Frame + ETH_HEADER_SIZE, Length - ETH_HEADER_SIZE);
-        return;
+        return FALSE;
     }
 
     if (Type != ETH_TYPE_IPV4 || Length < ETH_HEADER_SIZE + IP_HEADER_SIZE)
-        return;
+        return FALSE;
 
     Ip = Frame + ETH_HEADER_SIZE;
     HeaderLength = (Ip[0] & 0x0F) * 4;
@@ -804,7 +805,7 @@ KdIpInput(
         TotalLength > Length - ETH_HEADER_SIZE ||
         KdpChecksum(0, Ip, HeaderLength) != 0)
     {
-        return;
+        return FALSE;
     }
 
     SourceIp = KdNetGet32(Ip + 12);
@@ -814,11 +815,11 @@ KdIpInput(
     {
         if (!KdNetNative || !KdIpAddress || SourceIp != KdNetOptions.HostIp ||
             DestinationIp != KdIpAddress || Ip[9] != IP_PROTOCOL_UDP)
-            return;
+            return FALSE;
         TotalLength -= HeaderLength;
         Udp = KdpNativeFragment(Ip, Fragment, &TotalLength);
         if (!Udp)
-            return;
+            return FALSE;
         TotalLength += HeaderLength;
     }
     if (Ip[9] == IP_PROTOCOL_ICMP)
@@ -826,60 +827,65 @@ KdIpInput(
         if (KdIpAddress && DestinationIp == KdIpAddress)
             KdpIcmpInput(Frame, SourceIp, TotalLength - HeaderLength);
 
-        return;
+        return FALSE;
     }
 
     if (Ip[9] != IP_PROTOCOL_UDP || TotalLength < HeaderLength + UDP_HEADER_SIZE)
-        return;
+        return FALSE;
 
     UdpLength = KdNetGet16(Udp + 4);
     if (UdpLength < UDP_HEADER_SIZE || UdpLength > TotalLength - HeaderLength)
-        return;
+        return FALSE;
 
     if (KdNetGet16(Udp + 6) &&
         KdpChecksum(KdpPseudoSum(SourceIp, DestinationIp, UdpLength), Udp, UdpLength) != 0)
     {
-        return;
+        return FALSE;
     }
 
     DestinationPort = KdNetGet16(Udp + 2);
     if (KdNetBroadcasting && DestinationPort == KDNET_BROADCAST_INPUT_PORT)
     {
-        KdSessionBroadcastInput(Udp + UDP_HEADER_SIZE, UdpLength - UDP_HEADER_SIZE);
-        return;
+        const UCHAR *Input;
+        ULONG InputLength;
+
+        if (KdNetInputForThisNic(Frame, KdNicAddress, Udp + UDP_HEADER_SIZE, UdpLength - UDP_HEADER_SIZE, &Input, &InputLength))
+            KdSessionBroadcastInput(Input, InputLength);
+        return TRUE;
     }
 
     if (KdNetOptions.Broadcast)
-        return;
+        return FALSE;
 
     if (DestinationPort == DHCP_CLIENT_PORT)
     {
         KdpDhcpInput(Udp + UDP_HEADER_SIZE, UdpLength - UDP_HEADER_SIZE);
-        return;
+        return FALSE;
     }
 
     if (!KdIpAddress || DestinationIp != KdIpAddress)
-        return;
+        return FALSE;
 
 #ifdef REMOTE_ASSISTANCE
     if (KdpDnsPort && DestinationPort == KdpDnsPort && SourceIp == KdpDnsServer &&
         KdNetGet16(Udp) == DNS_PORT)
     {
         KdpDnsInput(Udp + UDP_HEADER_SIZE, UdpLength - UDP_HEADER_SIZE);
-        return;
+        return FALSE;
     }
 #endif
 
     if (DestinationPort != KdNetOptions.HostPort)
-        return;
+        return FALSE;
 
     if (KdNetNative)
     {
         if (SourceIp == KdNetOptions.HostIp && KdNetGet16(Udp) == KdNetOptions.HostPort)
             KdNativeInput(Udp + UDP_HEADER_SIZE, UdpLength - UDP_HEADER_SIZE);
-        return;
+        return TRUE;
     }
     KdSessionInput(SourceIp, KdNetGet16(Udp), Udp + UDP_HEADER_SIZE, UdpLength - UDP_HEADER_SIZE);
+    return TRUE;
 }
 
 VOID
@@ -887,7 +893,19 @@ KdIpTimer(
     _In_ ULONG64 Now)
 {
     if (!KdNicLinkState || KdNetOptions.Broadcast)
+    {
+        KdpDhcpLinkLost = TRUE;
         return;
+    }
+
+    if (KdpDhcpLinkLost)
+    {
+        /* The link may come back on another network; the address stays in use until a server gives one */
+        KdpDhcpLinkLost = FALSE;
+        KdpDhcpState = DhcpInit;
+        KdpDhcpNext = Now;
+        RtlZeroMemory(KdpArp, sizeof(KdpArp));
+    }
 
 #ifdef REMOTE_ASSISTANCE
     KdpDnsTimer(Now);
@@ -955,4 +973,13 @@ KdIpInitialize(VOID)
     KdCryptoRandom((PUCHAR)&KdpIpIdentification, sizeof(KdpIpIdentification));
     KdpDhcpState = DhcpInit;
     KdpDhcpNext = 0;
+    KdpDhcpLinkLost = FALSE;
+    KdIpAddress = 0;
+    KdIpGateway = 0;
+    KdIpMask = 0;
+    RtlZeroMemory(KdpArp, sizeof(KdpArp));
+#ifdef REMOTE_ASSISTANCE
+    KdpDnsServer = 0;
+    KdpDnsNext = 0;
+#endif
 }

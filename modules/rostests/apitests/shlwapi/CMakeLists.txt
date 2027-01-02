@@ -5,6 +5,7 @@ add_subdirectory(shlwapi_resource_dll)
 include_directories($<TARGET_FILE_DIR:shlwapi_resource_dll>)
 
 list(APPEND SOURCE
+    AssocGetPerceivedType.c
     AssocQueryKey.c
     StrCmpCW.c
     AssocQueryString.c
@@ -25,6 +26,8 @@ list(APPEND SOURCE
     StrCmpNCW.c
     PathFileExistsDefExtAndAttributesW.c
     PathIsPrefixW.c
+    PathCchRules.c
+    PathCombineNames.c
     PathFindOnPath.c
     PathGetDriveNumberA.c
     PathGetDriveNumberW.c
@@ -72,6 +75,7 @@ list(APPEND SOURCE
 add_rc_deps(testdata.rc ${CMAKE_CURRENT_BINARY_DIR}/shlwapi_resource_dll/shlwapi_resource_dll.dll)
 
 list(APPEND SOURCE
+    UrlBounds.c
     UrlCanonicalizeA.c
     UrlCanonicalizeW.c
     UrlEscapeA.c

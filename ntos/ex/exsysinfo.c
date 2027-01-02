@@ -101,9 +101,10 @@ ExpQueryProcessorBrandString(
     RtlInitEmptyUnicodeString(&Name, Wide, sizeof(Wide) - sizeof(WCHAR));
 
     RtlZeroMemory(Table, sizeof(Table));
-    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     Table[0].Name = L"ProcessorNameString";
     Table[0].EntryContext = &Name;
+    Table[0].DefaultType = (REG_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     /* Every architecture records the processor's own name there while it boots */
     if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE,
@@ -124,6 +125,205 @@ ExpQueryProcessorBrandString(
     (VOID)RtlUnicodeStringToAnsiString(&Ansi, &Name, FALSE);
 }
 
+typedef struct _EXP_TIME_ZONE_TRANSITION
+{
+    USHORT Year;
+    USHORT Month;
+    USHORT DayOfWeek;
+    USHORT Day;
+    USHORT Hour;
+    USHORT Minute;
+    USHORT Second;
+    USHORT Milliseconds;
+} EXP_TIME_ZONE_TRANSITION;
+
+typedef struct _EXP_TIME_ZONE_RULE
+{
+    LONG Bias;
+    LONG StandardBias;
+    LONG DaylightBias;
+    EXP_TIME_ZONE_TRANSITION StandardDate;
+    EXP_TIME_ZONE_TRANSITION DaylightDate;
+} EXP_TIME_ZONE_RULE;
+
+static
+BOOLEAN
+ExpReadTimeZoneValue(
+    _In_ HANDLE Key,
+    _In_ PCWSTR Name,
+    _In_ ULONG Type,
+    _Out_writes_bytes_(Size) PVOID Output,
+    _In_ ULONG Size)
+{
+    ULONG Buffer[(FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(EXP_TIME_ZONE_RULE)) / sizeof(ULONG)];
+    PKEY_VALUE_PARTIAL_INFORMATION Information = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
+    UNICODE_STRING ValueName;
+    ULONG Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    RtlInitUnicodeString(&ValueName, Name);
+    Status = ZwQueryValueKey(Key, &ValueName, KeyValuePartialInformation, Information, sizeof(Buffer), &Length);
+    if (!NT_SUCCESS(Status) || Information->Type != Type || Information->DataLength != Size)
+        return FALSE;
+
+    RtlCopyMemory(Output, Information->Data, Size);
+    return TRUE;
+}
+
+static
+VOID
+ExpUseCurrentDynamicTimeZoneRule(
+    _In_ PCWSTR KeyName,
+    _Inout_ PRTL_TIME_ZONE_INFORMATION Zone)
+{
+    WCHAR Path[256], YearName[16];
+    UNICODE_STRING KeyPath;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Key;
+    ULONG First, Last, Year;
+    LARGE_INTEGER SystemTime, LocalTime;
+    TIME_FIELDS Date;
+    EXP_TIME_ZONE_RULE Rule;
+    BOOLEAN Found;
+
+    ASSERT(KeyName != NULL);
+    ASSERT(Zone != NULL);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&ExpTimeRefreshLock));
+
+    PAGED_CODE();
+
+    if (!*KeyName ||
+        !NT_SUCCESS(RtlStringCchPrintfW(Path, RTL_NUMBER_OF(Path),
+                                        L"\\Registry\\Machine\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones\\%s\\Dynamic DST",
+                                        KeyName)))
+    {
+        return;
+    }
+
+    RtlInitUnicodeString(&KeyPath, Path);
+    InitializeObjectAttributes(&Attributes, &KeyPath, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&Key, KEY_QUERY_VALUE, &Attributes)))
+        return;
+
+    KeQuerySystemTime(&SystemTime);
+    ExSystemTimeToLocalTime(&SystemTime, &LocalTime);
+    RtlTimeToTimeFields(&LocalTime, &Date);
+    Year = Date.Year;
+    if (ExpReadTimeZoneValue(Key, L"FirstEntry", REG_DWORD, &First, sizeof(First)) &&
+        ExpReadTimeZoneValue(Key, L"LastEntry", REG_DWORD, &Last, sizeof(Last)) &&
+        First && First <= Last && Last <= MAXUSHORT)
+    {
+        Year = min(max(Year, First), Last);
+    }
+
+    Found = NT_SUCCESS(RtlStringCchPrintfW(YearName, RTL_NUMBER_OF(YearName), L"%lu", Year)) &&
+            ExpReadTimeZoneValue(Key, YearName, REG_BINARY, &Rule, sizeof(Rule));
+    ZwClose(Key);
+    if (!Found)
+        return;
+
+    Zone->Bias = Rule.Bias;
+    Zone->StandardBias = Rule.StandardBias;
+    Zone->DaylightBias = Rule.DaylightBias;
+    Zone->StandardDate = (TIME_FIELDS){
+        Rule.StandardDate.Year, Rule.StandardDate.Month, Rule.StandardDate.Day,
+        Rule.StandardDate.Hour, Rule.StandardDate.Minute, Rule.StandardDate.Second,
+        Rule.StandardDate.Milliseconds, Rule.StandardDate.DayOfWeek
+    };
+    Zone->DaylightDate = (TIME_FIELDS){
+        Rule.DaylightDate.Year, Rule.DaylightDate.Month, Rule.DaylightDate.Day,
+        Rule.DaylightDate.Hour, Rule.DaylightDate.Minute, Rule.DaylightDate.Second,
+        Rule.DaylightDate.Milliseconds, Rule.DaylightDate.DayOfWeek
+    };
+}
+
+static
+NTSTATUS
+ExpSetDynamicTimeZone(
+    _In_ PRTL_DYNAMIC_TIME_ZONE_INFORMATION Dynamic)
+{
+    RTL_TIME_ZONE_INFORMATION Zone;
+    UNICODE_STRING KeyPath = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation");
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Transaction, Key;
+    ULONG Disabled = Dynamic->DynamicDaylightTimeDisabled != FALSE;
+    ULONG Index;
+    NTSTATUS Status;
+    const struct
+    {
+        UNICODE_STRING Name;
+        ULONG Type;
+        PVOID Data;
+        ULONG Size;
+    } Values[] =
+    {
+        { RTL_CONSTANT_STRING(L"Bias"), REG_DWORD, &Zone.Bias, sizeof(Zone.Bias) },
+        { RTL_CONSTANT_STRING(L"StandardName"), REG_SZ, Zone.StandardName, sizeof(Zone.StandardName) },
+        { RTL_CONSTANT_STRING(L"StandardBias"), REG_DWORD, &Zone.StandardBias, sizeof(Zone.StandardBias) },
+        { RTL_CONSTANT_STRING(L"StandardStart"), REG_BINARY, &Zone.StandardDate, sizeof(Zone.StandardDate) },
+        { RTL_CONSTANT_STRING(L"DaylightName"), REG_SZ, Zone.DaylightName, sizeof(Zone.DaylightName) },
+        { RTL_CONSTANT_STRING(L"DaylightBias"), REG_DWORD, &Zone.DaylightBias, sizeof(Zone.DaylightBias) },
+        { RTL_CONSTANT_STRING(L"DaylightStart"), REG_BINARY, &Zone.DaylightDate, sizeof(Zone.DaylightDate) },
+        { RTL_CONSTANT_STRING(L"TimeZoneKeyName"), REG_SZ, Dynamic->TimeZoneKeyName, sizeof(Dynamic->TimeZoneKeyName) },
+        { RTL_CONSTANT_STRING(L"DynamicDaylightTimeDisabled"), REG_DWORD, &Disabled, sizeof(Disabled) },
+    };
+
+    PAGED_CODE();
+    C_ASSERT(FIELD_OFFSET(RTL_DYNAMIC_TIME_ZONE_INFORMATION, TimeZoneKeyName) == sizeof(Zone));
+
+    RtlCopyMemory(&Zone, Dynamic, sizeof(Zone));
+    Zone.StandardName[RTL_NUMBER_OF(Zone.StandardName) - 1] = UNICODE_NULL;
+    Zone.DaylightName[RTL_NUMBER_OF(Zone.DaylightName) - 1] = UNICODE_NULL;
+    Dynamic->TimeZoneKeyName[RTL_NUMBER_OF(Dynamic->TimeZoneKeyName) - 1] = UNICODE_NULL;
+
+    if (!ExAcquireTimeRefreshLock(TRUE))
+        return STATUS_UNSUCCESSFUL;
+
+    if (!Disabled)
+        ExpUseCurrentDynamicTimeZoneRule(Dynamic->TimeZoneKeyName, &Zone);
+
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateTransaction(&Transaction, TRANSACTION_COMMIT | TRANSACTION_ROLLBACK,
+                                 &Attributes, NULL, NULL, 0, 0, 0, NULL, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        InitializeObjectAttributes(&Attributes, &KeyPath, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+        Status = ZwOpenKeyTransacted(&Key, KEY_SET_VALUE, &Attributes, Transaction);
+        if (NT_SUCCESS(Status))
+        {
+            for (Index = 0; Index < RTL_NUMBER_OF(Values); ++Index)
+            {
+                UNICODE_STRING Name = Values[Index].Name;
+                ULONG Size = Values[Index].Size;
+
+                if (Values[Index].Type == REG_SZ)
+                    Size = (ULONG)((wcslen(Values[Index].Data) + 1) * sizeof(WCHAR));
+
+                Status = ZwSetValueKey(Key, &Name, 0, Values[Index].Type, Values[Index].Data, Size);
+                if (!NT_SUCCESS(Status))
+                    break;
+            }
+
+            ZwClose(Key);
+        }
+
+        if (NT_SUCCESS(Status))
+            Status = ZwCommitTransaction(Transaction, TRUE);
+        if (!NT_SUCCESS(Status))
+            ZwRollbackTransaction(Transaction, TRUE);
+
+        ZwClose(Transaction);
+    }
+
+    if (NT_SUCCESS(Status))
+        Status = ExpSetTimeZoneInformation(&Zone);
+
+    ExReleaseTimeRefreshLock();
+    return Status;
+}
+
 static
 VOID
 ExpQueryDynamicTimeZone(
@@ -136,19 +336,24 @@ ExpQueryDynamicTimeZone(
     PAGED_CODE();
 
     RtlZeroMemory(Dynamic, sizeof(*Dynamic));
+    if (!ExAcquireTimeRefreshLock(TRUE))
+        return;
+
     RtlCopyMemory(Dynamic, &ExpTimeZoneInfo, sizeof(RTL_TIME_ZONE_INFORMATION));
 
     RtlInitEmptyUnicodeString(&KeyName,
                               Dynamic->TimeZoneKeyName,
-                              sizeof(Dynamic->TimeZoneKeyName) - sizeof(WCHAR));
+                              sizeof(Dynamic->TimeZoneKeyName));
 
     RtlZeroMemory(Table, sizeof(Table));
-    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     Table[0].Name = L"TimeZoneKeyName";
     Table[0].EntryContext = &KeyName;
-    Table[1].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].DefaultType = (REG_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    Table[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     Table[1].Name = L"DynamicDaylightTimeDisabled";
     Table[1].EntryContext = &Disabled;
+    Table[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     (VOID)RtlQueryRegistryValues(RTL_REGISTRY_CONTROL,
                                  L"TimeZoneInformation",
@@ -156,7 +361,9 @@ ExpQueryDynamicTimeZone(
                                  NULL,
                                  NULL);
 
+    Dynamic->TimeZoneKeyName[RTL_NUMBER_OF(Dynamic->TimeZoneKeyName) - 1] = UNICODE_NULL;
     Dynamic->DynamicDaylightTimeDisabled = (Disabled != 0);
+    ExReleaseTimeRefreshLock();
 }
 
 static
@@ -333,8 +540,11 @@ ExpQueryModuleInformationWorker(
     ANSI_STRING Ansi;
     NTSTATUS Status = STATUS_SUCCESS;
 
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(ReturnLength != NULL);
     KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(&PsLoadedModuleResource, TRUE);
+    ASSERT(ExIsResourceAcquiredSharedLite(&PsLoadedModuleResource) != 0);
 
     for (Entry = PsLoadedModuleList.Flink;
          Entry != &PsLoadedModuleList;
@@ -359,6 +569,7 @@ ExpQueryModuleInformationWorker(
     Fit = min(Count,
               (Length - FIELD_OFFSET(RTL_PROCESS_MODULES, Modules)) /
                   (ULONG)sizeof(RTL_PROCESS_MODULE_INFORMATION));
+    ASSERT(Fit <= Count);
     if (Fit != Count) Status = STATUS_INFO_LENGTH_MISMATCH;
 
     Modules->NumberOfModules = Count;
@@ -371,16 +582,15 @@ ExpQueryModuleInformationWorker(
 
         Module = CONTAINING_RECORD(Entry, KLDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
 
-        RtlZeroMemory(Info, sizeof(*Info));
-
-        Info->Section = 0;
-        Info->MappedBase = NULL;
+        /* Windows leaves Section and MappedBase untouched. */
         Info->ImageBase = Module->DllBase;
         Info->ImageSize = Module->SizeOfImage;
         Info->Flags = Module->Flags;
         Info->LoadOrderIndex = (USHORT)Index;
         Info->InitOrderIndex = 0;
         Info->LoadCount = Module->LoadCount;
+        Info->OffsetToFileName = 0;
+        RtlZeroMemory(Info->FullPathName, sizeof(Info->FullPathName));
 
         Ansi.Buffer = Info->FullPathName;
         Ansi.Length = 0;
@@ -497,7 +707,7 @@ NTSTATUS NTAPI ExpQueryProcessInformation(_Out_opt_ PVOID, _In_ ULONG,
 NTSTATUS NTAPI ExpQueryProcessIdInformation(
     _Inout_ PSYSTEM_PROCESS_ID_INFORMATION);
 NTSTATUS NTAPI ExpQuerySessionProcessInformation(
-    _Inout_ PSYSTEM_SESSION_PROCESS_INFORMATION, _Out_ PULONG);
+    _In_ PSYSTEM_SESSION_PROCESS_INFORMATION, _Out_ PULONG);
 NTSTATUS NTAPI ExpQueryHandleInformation(_Out_opt_ PVOID, _In_ ULONG,
     _Out_ PULONG, _In_ BOOLEAN);
 NTSTATUS NTAPI ExpQueryObjectInformation(_Out_opt_ PVOID, _In_ ULONG,
@@ -658,51 +868,31 @@ ExLockUserBuffer(
     _Out_ PVOID *MappedSystemVa,
     _Out_ PMDL *OutMdl)
 {
-    PMDL Mdl;
-    PVOID Mapped;
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS Status;
+    PMDL Pinned;
 
-    *MappedSystemVa = NULL;
     *OutMdl = NULL;
+    *MappedSystemVa = NULL;
 
     if (Length == 0)
-    {
         return STATUS_INVALID_PARAMETER;
-    }
 
-    Mdl = IoAllocateMdl(BaseAddress, Length, FALSE, TRUE, NULL);
-    if (Mdl == NULL)
-    {
+    Pinned = IoAllocateMdl(BaseAddress, Length, FALSE, TRUE, NULL);
+    if (Pinned == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    }
 
-    _SEH2_TRY
-    {
-        MmProbeAndLockPages(Mdl, AccessMode, Operation);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
-
+    Status = ExpLockPagesOrFreeMdl(Pinned, AccessMode, Operation);
     if (!NT_SUCCESS(Status))
-    {
-        IoFreeMdl(Mdl);
         return Status;
-    }
 
-    Mapped = MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority);
-    if (Mapped == NULL)
+    *MappedSystemVa = MmGetSystemAddressForMdlSafe(Pinned, NormalPagePriority);
+    if (*MappedSystemVa == NULL)
     {
-        MmUnlockPages(Mdl);
-        IoFreeMdl(Mdl);
+        ExUnlockUserBuffer(Pinned);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    *MappedSystemVa = Mapped;
-    *OutMdl = Mdl;
-
+    *OutMdl = Pinned;
     return STATUS_SUCCESS;
 }
 
@@ -1215,6 +1405,31 @@ NtQuerySystemInformation(
                 break;
             }
 
+            case SystemBasicPerformanceInformation:
+            {
+                struct
+                {
+                    SIZE_T AvailablePages;
+                    SIZE_T CommittedPages;
+                    SIZE_T CommitLimit;
+                    SIZE_T PeakCommitment;
+                } Information;
+
+                ResultLength = sizeof(Information);
+                if (Length != ResultLength)
+                {
+                    Status = STATUS_INFO_LENGTH_MISMATCH;
+                    break;
+                }
+
+                Information.AvailablePages = MmQueryAvailablePages();
+                Information.CommittedPages = MmQuerySystemCommitCharge(&Information.PeakCommitment);
+                Information.CommitLimit = MmTotalCommitLimit;
+                RtlCopyMemory(SystemInformation, &Information, sizeof(Information));
+                Status = STATUS_SUCCESS;
+                break;
+            }
+
             case SystemInterruptInformation:
             {
                 Status = ExpQueryInterruptInformation(SystemInformation,
@@ -1335,8 +1550,7 @@ NtQuerySystemInformation(
                     break;
                 }
 
-                /* TODO: kernel-mode code integrity is not enforced, so no option is reported */
-                ((PSYSTEM_CODEINTEGRITY_INFORMATION)SystemInformation)->CodeIntegrityOptions = 0;
+                ((PSYSTEM_CODEINTEGRITY_INFORMATION)SystemInformation)->CodeIntegrityOptions = MmQueryCodeIntegrityOptions();
                 Status = STATUS_SUCCESS;
                 break;
             }
@@ -2119,6 +2333,27 @@ NtSetSystemInformation(
                 break;
             }
 
+            case SystemDynamicTimeZoneInformation:
+            {
+                RTL_DYNAMIC_TIME_ZONE_INFORMATION Dynamic;
+
+                if (Length != sizeof(Dynamic))
+                {
+                    Status = STATUS_INFO_LENGTH_MISMATCH;
+                    break;
+                }
+
+                if (!SeSinglePrivilegeCheck(SeTimeZonePrivilege, PreviousMode))
+                {
+                    Status = STATUS_PRIVILEGE_NOT_HELD;
+                    break;
+                }
+
+                Dynamic = *(PRTL_DYNAMIC_TIME_ZONE_INFORMATION)SystemInformation;
+                Status = ExpSetDynamicTimeZone(&Dynamic);
+                break;
+            }
+
             case SystemDpcBehaviorInformation:
             {
                 Status = ExpSetDpcBehaviour(SystemInformation, Length);
@@ -2263,21 +2498,12 @@ NtSetSystemInformation(
 
             case SystemMemoryListInformation:
             {
-                if (Length != sizeof(ULONG))
-                {
+                if (Length < sizeof(ULONG))
                     Status = STATUS_INFO_LENGTH_MISMATCH;
-                    break;
-                }
-
-                if (!SeSinglePrivilegeCheck(SeProfileSingleProcessPrivilege,
-                                            PreviousMode))
-                {
-                    Status = STATUS_ACCESS_DENIED;
-                    break;
-                }
-
-                /* TODO: the page lists cannot be emptied on request. */
-                Status = STATUS_NOT_IMPLEMENTED;
+                else if (SystemInformation == NULL)
+                    Status = STATUS_ACCESS_VIOLATION;
+                else
+                    Status = MmSetMemoryListInformation(*(PULONG)SystemInformation, PreviousMode);
                 break;
             }
 
@@ -2285,6 +2511,7 @@ NtSetSystemInformation(
             {
                 SECURITY_SUBJECT_CONTEXT Subject;
                 BOOLEAN Administrator;
+                PTOKEN Token;
 
                 if (Length != sizeof(ULONG))
                 {
@@ -2296,7 +2523,8 @@ NtSetSystemInformation(
                 {
                     SeCaptureSubjectContext(&Subject);
                     SeLockSubjectContext(&Subject);
-                    Administrator = SeTokenIsAdmin(SeQuerySubjectContextToken(&Subject));
+                    Token = SepQueryDecidingToken(&Subject);
+                    Administrator = Token != NULL && SeTokenIsAdmin(Token);
                     SeUnlockSubjectContext(&Subject);
                     SeReleaseSubjectContext(&Subject);
                     if (!Administrator)

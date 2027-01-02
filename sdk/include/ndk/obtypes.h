@@ -676,7 +676,11 @@ typedef struct _DEVICE_MAP
 {
     POBJECT_DIRECTORY DosDevicesDirectory;
     POBJECT_DIRECTORY GlobalDosDevicesDirectory;
-    ULONG ReferenceCount;
+    struct _EJOB *ServerSilo;
+    struct _DEVICE_MAP *GlobalDeviceMap;
+    EX_FAST_REF DriveObject[26];
+    LONG_PTR ReferenceCount;
+    HANDLE DosDevicesDirectoryHandle;
     ULONG DriveMap;
     UCHAR DriveType[32];
 } DEVICE_MAP, *PDEVICE_MAP;

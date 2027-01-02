@@ -30,7 +30,7 @@
 #include "wingdi.h"
 #include "winuser.h"
 #include "winreg.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "winternl.h"
 #endif
 #include "ddk/d3dkmthk.h"
@@ -40,7 +40,7 @@
 #include <stdio.h>
 #include <math.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "devpropdef.h"
 #else
 
@@ -168,7 +168,7 @@ static void test_enumdisplaydevices_adapter(int index, const DISPLAY_DEVICEA *de
     /* DeviceKey */
     /* \Device\Video? value in HLKM\HARDWARE\DEVICEMAP\VIDEO are not necessarily in order with adapter index.
      * Check format only */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(sscanf(device->DeviceKey, "\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Video\\%[^\\]\\%04d", buffer, &number) == 2 ||
        broken(strstr(device->DeviceKey, "\\Services\\") != NULL),
        "#%d: wrong DeviceKey %s\n", index, device->DeviceKey);
@@ -201,7 +201,7 @@ static void test_enumdisplaydevices_adapter(int index, const DISPLAY_DEVICEA *de
            "#%d: got %s\n", index, device->DeviceID);
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ok(broken(strlen(device->DeviceID) == 0) || /* XP on Testbot returns an empty string, whereas real machine doesn't */
            broken(!_stricmp(device->DeviceID, "ROOT\\BasicDisplay")) ||
            sscanf(device->DeviceID, "PCI\\VEN_%04X&DEV_%04X&SUBSYS_%08X&REV_%02X", &vendor_id, &device_id, &subsys_id,
@@ -428,7 +428,7 @@ static HANDLE test_child_process_ChangeDisplaySettingsEx(const char *argv0, cons
     return info.hProcess;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL display_has_other_mode(const char *device)
 {
     DEVMODEA current = {.dmSize = sizeof(current)};
@@ -554,7 +554,7 @@ static void test_ChangeDisplaySettingsEx(int argc, char **argv)
     res = ChangeDisplaySettingsExW(NULL, &dmW, NULL, CDS_TEST, NULL);
     ok(res == DISP_CHANGE_SUCCESSFUL, "ChangeDisplaySettingsExW returned unexpected %ld\n", res);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!display_has_other_mode(NULL))
     {
         skip("The display has no other mode\n");
@@ -1672,11 +1672,7 @@ static void test_work_area(void)
     trace("min: %ld,%ld max %ld,%ld normal %s\n", wp.ptMinPosition.x, wp.ptMinPosition.y,
           wp.ptMaxPosition.x, wp.ptMaxPosition.y, wine_dbgstr_rect(&wp.rcNormalPosition));
     OffsetRect(&wp.rcNormalPosition, rc_work.left, rc_work.top);
-    todo_wine_if (mi.rcMonitor.left != mi.rcWork.left ||
-        mi.rcMonitor.top != mi.rcWork.top)  /* FIXME: remove once Wine is fixed */
-    {
-        ok(EqualRect(&rc_normal, &wp.rcNormalPosition), "normal pos is different\n");
-    }
+    ok(EqualRect(&rc_normal, &wp.rcNormalPosition), "normal pos is different\n");
 
     SetWindowLongA(hwnd, GWL_EXSTYLE, WS_EX_TOOLWINDOW);
 
@@ -1936,7 +1932,7 @@ static void test_EnumDisplayMonitors(void)
 
 static void check_device_path(const WCHAR *device_path, const LUID *adapter_id, DWORD id)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     skip("FIXME: check_device_path() cannot be built until we add new functions to setupapi\n");
 #else
     BYTE iface_detail_buffer[sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) + 256 * sizeof(WCHAR)];
@@ -1999,7 +1995,7 @@ static void check_preferred_mode(const DISPLAYCONFIG_TARGET_PREFERRED_MODE *mode
 
     dm.dmSize = sizeof(dm);
     bret = EnumDisplaySettingsW(gdi_device_name, ENUM_CURRENT_SETTINGS, &dm);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bret || broken(GetLastError() == ERROR_INVALID_PARAMETER) /* Win8 */, "got error %lu.\n", GetLastError());
 #else
     ok(bret, "got error %lu.\n", GetLastError());
@@ -2059,7 +2055,7 @@ static void test_QueryDisplayConfig_result(UINT32 flags,
         source_name.header.id = pi[i].sourceInfo.id;
         source_name.viewGdiDeviceName[0] = '\0';
         ret = pDisplayConfigGetDeviceInfo(&source_name.header);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ok(!ret || broken(ret == ERROR_GEN_FAILURE) /* Win8 */, "Expected 0, got %ld\n", ret);
         if (ret != ERROR_GEN_FAILURE)
             ok(source_name.viewGdiDeviceName[0] != '\0', "Expected GDI device name, got empty string\n");
@@ -2083,7 +2079,7 @@ static void test_QueryDisplayConfig_result(UINT32 flags,
         target_name.header.id = pi[i].targetInfo.id;
         target_name.monitorDevicePath[0] = '\0';
         ret = pDisplayConfigGetDeviceInfo(&target_name.header);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ok(!ret || broken(ret == ERROR_GEN_FAILURE) /* Win8 */, "Expected 0, got %ld\n", ret);
 #else
         ok(!ret, "Expected 0, got %ld\n", ret);
@@ -2096,7 +2092,7 @@ static void test_QueryDisplayConfig_result(UINT32 flags,
         preferred_mode.header.id = pi[i].targetInfo.id;
         preferred_mode.width = preferred_mode.height = 0;
         ret = pDisplayConfigGetDeviceInfo(&preferred_mode.header);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ok(!ret || broken(ret == ERROR_GEN_FAILURE) /* Win8 */, "Expected 0, got %ld\n", ret);
         if (!ret)
             ok(preferred_mode.width > 0 && preferred_mode.height > 0, "Expected non-zero height/width, got %ux%u\n",
@@ -2114,7 +2110,7 @@ static void test_QueryDisplayConfig_result(UINT32 flags,
         adapter_name.header.adapterId = pi[i].sourceInfo.adapterId;
         adapter_name.adapterDevicePath[0] = '\0';
         ret = pDisplayConfigGetDeviceInfo(&adapter_name.header);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ok(!ret || broken(ret == ERROR_GEN_FAILURE) /* Win8 */, "Expected 0, got %ld\n", ret);
         if (!ret)
             ok(adapter_name.adapterDevicePath[0] != '\0', "Expected adapter device path, got empty string\n");
@@ -2395,7 +2391,7 @@ static void test_DisplayConfigGetDeviceInfo(void)
     source_name.header.type = 0xFFFF;
     source_name.header.size = sizeof(source_name.header);
     ret = pDisplayConfigGetDeviceInfo(&source_name.header);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(ret == ERROR_INVALID_PARAMETER || ret == ERROR_GEN_FAILURE /* Win7 */, "got %ld\n", ret);
 #else
     ok(ret == ERROR_INVALID_PARAMETER, "got %ld\n", ret);
@@ -2404,7 +2400,7 @@ static void test_DisplayConfigGetDeviceInfo(void)
     source_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
     source_name.header.size = sizeof(source_name.header);
     ret = pDisplayConfigGetDeviceInfo(&source_name.header);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(ret == ERROR_INVALID_PARAMETER || ret == ERROR_GEN_FAILURE /* Win7 */, "got %ld\n", ret);
 #else
     ok(ret == ERROR_INVALID_PARAMETER, "got %ld\n", ret);
@@ -2413,7 +2409,7 @@ static void test_DisplayConfigGetDeviceInfo(void)
     source_name.header.type = 0xFFFF;
     source_name.header.size = sizeof(source_name);
     ret = pDisplayConfigGetDeviceInfo(&source_name.header);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(ret == ERROR_INVALID_PARAMETER || ret == ERROR_GEN_FAILURE /* Win7 */, "got %ld\n", ret);
 #else
     ok(ret == ERROR_INVALID_PARAMETER, "got %ld\n", ret);
@@ -2422,7 +2418,7 @@ static void test_DisplayConfigGetDeviceInfo(void)
     source_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
     source_name.header.size = sizeof(source_name) - 1;
     ret = pDisplayConfigGetDeviceInfo(&source_name.header);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(ret == ERROR_INVALID_PARAMETER || ret == ERROR_GEN_FAILURE /* Win7 */, "got %ld\n", ret);
 #else
     ok(ret == ERROR_INVALID_PARAMETER, "got %ld\n", ret);
@@ -2439,7 +2435,7 @@ static void test_DisplayConfigGetDeviceInfo(void)
     target_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
     target_name.header.size = sizeof(target_name) - 1;
     ret = pDisplayConfigGetDeviceInfo(&target_name.header);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(ret == ERROR_INVALID_PARAMETER || ret == ERROR_GEN_FAILURE /* Win7 */, "got %ld\n", ret);
 #else
     ok(ret == ERROR_INVALID_PARAMETER, "got %ld\n", ret);
@@ -2456,7 +2452,7 @@ static void test_DisplayConfigGetDeviceInfo(void)
     preferred_mode.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_PREFERRED_MODE;
     preferred_mode.header.size = sizeof(preferred_mode) - 1;
     ret = pDisplayConfigGetDeviceInfo(&preferred_mode.header);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(ret == ERROR_INVALID_PARAMETER || ret == ERROR_GEN_FAILURE /* Win7 */, "got %ld\n", ret);
 #else
     ok(ret == ERROR_INVALID_PARAMETER, "got %ld\n", ret);
@@ -2473,7 +2469,7 @@ static void test_DisplayConfigGetDeviceInfo(void)
     adapter_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME;
     adapter_name.header.size = sizeof(adapter_name) - 1;
     ret = pDisplayConfigGetDeviceInfo(&adapter_name.header);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(ret == ERROR_INVALID_PARAMETER || ret == ERROR_GEN_FAILURE /* Win7 */, "got %ld\n", ret);
 #else
     ok(ret == ERROR_INVALID_PARAMETER, "got %ld\n", ret);
@@ -2678,7 +2674,7 @@ static void test_handles(void)
 #define check_display_dc(a, b, c) _check_display_dc(__LINE__, a, b, c)
 static void _check_display_dc(INT line, HDC hdc, const DEVMODEA *dm, BOOL allow_todo)
 {
-#if defined(__REACTOS__) && defined(_MSC_VER)
+#if defined(__LIBERNT__) && defined(_MSC_VER)
     unsigned char buffer[sizeof(BITMAPINFOHEADER) + sizeof(RGBQUAD) * 256] = {0};
 #else
     unsigned char buffer[FIELD_OFFSET(BITMAPINFO, bmiColors[256])] = {0};
@@ -2732,7 +2728,7 @@ static void _check_display_dc(INT line, HDC hdc, const DEVMODEA *dm, BOOL allow_
     bmi->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     value = GetDIBits(hdc, hbmp, 0, 0, NULL, (LPBITMAPINFO)bmi, DIB_RGB_COLORS);
     ok(value, "GetDIBits failed, error %#lx.\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(bmi->bmiHeader.biCompression == BI_BITFIELDS || broken(bmi->bmiHeader.biCompression == BI_RGB) /* WS03 */, "Got unexpected biCompression %lu.\n", bmi->bmiHeader.biCompression);
 #else
     ok(bmi->bmiHeader.biCompression == BI_BITFIELDS, "Got unexpected biCompression %lu.\n", bmi->bmiHeader.biCompression);
@@ -2759,26 +2755,21 @@ static void _check_display_dc(INT line, HDC hdc, const DEVMODEA *dm, BOOL allow_
 
 static void test_display_dc(void)
 {
-    static const INT bpps[] = {1, 4, 8, 16, 24, 32};
-    unsigned char buffer[sizeof(BITMAPINFOHEADER) + 256 * sizeof(RGBQUAD)];
+    static const INT bpps[] = {1, 4, 8, 16, 24, 32}, ddb_bpps[] = {1, 2, 4, 8, 15, 16, 24, 32};
+    unsigned char buffer[sizeof(BITMAPINFOHEADER) + 256 * sizeof(RGBQUAD)], bits_buffer[1024];
     HBITMAP hbitmap, hbitmap2, old_hbitmap;
     BITMAPINFO *bmi = (BITMAPINFO *)buffer;
-    INT count, old_count, i, bpp, value;
+    INT count, old_count, i, j, bpp, value;
     DWORD device_idx, mode_idx;
     DEVMODEA dm, dm2, dm3;
     HDC hdc, hdc2, mem_dc;
+    RGBQUAD colors[256];
     DISPLAY_DEVICEA dd;
     DIBSECTION dib;
     BITMAP bitmap;
+    BOOL found;
     BOOL ret;
     LONG res;
-#ifdef __REACTOS__
-    UINT display_bpp;
-
-    hdc = GetDC(0);
-    display_bpp = GetDeviceCaps(hdc, BITSPIXEL);
-    ReleaseDC(0, hdc);
-#endif
 
     /* Test DCs covering the entire virtual screen */
     hdc = CreateDCA("DISPLAY", NULL, NULL, NULL);
@@ -2791,17 +2782,6 @@ static void test_display_dc(void)
 
     check_display_dc(hdc, &dm, FALSE);
 
-    /* Test that CreateCompatibleBitmap() for display DCs creates DDBs */
-    hbitmap = CreateCompatibleBitmap(hdc, dm.dmPelsWidth, dm.dmPelsHeight);
-    ok(!!hbitmap, "CreateCompatibleBitmap failed, error %ld.\n", GetLastError());
-    count = GetObjectW(hbitmap, sizeof(dib), &dib);
-    ok(count == sizeof(BITMAP), "GetObject failed, count %d.\n", count);
-    count = GetObjectW(hbitmap, sizeof(bitmap), &bitmap);
-    ok(count == sizeof(BITMAP), "GetObject failed, count %d.\n", count);
-    ok(bitmap.bmBitsPixel == dm.dmBitsPerPel, "Expected %ld, got %d.\n", dm.dmBitsPerPel,
-       bitmap.bmBitsPixel);
-    DeleteObject(hbitmap);
-
     /* Test selecting a DDB of a different depth into a display compatible DC */
     for (i = 0; i < ARRAY_SIZE(bpps); ++i)
     {
@@ -2811,11 +2791,7 @@ static void test_display_dc(void)
         hbitmap = CreateBitmap(dm.dmPelsWidth, dm.dmPelsHeight, 1, bpps[i], NULL);
         ok(!!hbitmap, "CreateBitmap failed, error %ld.\n", GetLastError());
         old_hbitmap = SelectObject(mem_dc, hbitmap);
-#ifdef __REACTOS__
-        if (bpps[i] != 1 && bpps[i] != display_bpp)
-#else
         if (bpps[i] != 1 && bpps[i] != 32)
-#endif
             ok(!old_hbitmap, "Selecting bitmap succeeded.\n");
         else
             ok(!!old_hbitmap, "Failed to select bitmap.\n");
@@ -2846,11 +2822,7 @@ static void test_display_dc(void)
         ok(!!old_hbitmap, "Failed to select bitmap.\n");
 
         value = GetDeviceCaps(mem_dc, BITSPIXEL);
-#ifdef __REACTOS__
-        ok(value == display_bpp, "Expected %d, got %d.\n", display_bpp, value);
-#else
         ok(value == 32, "Expected 32, got %d.\n", value);
-#endif
         value = GetDeviceCaps(mem_dc, NUMCOLORS);
         ok(value == -1, "Expected -1, got %d.\n", value);
 
@@ -2871,6 +2843,7 @@ static void test_display_dc(void)
         if (bpps[i] == dm.dmBitsPerPel)
         {
             res = DISP_CHANGE_SUCCESSFUL;
+            dm2 = dm;
         }
         else
         {
@@ -2902,15 +2875,199 @@ static void test_display_dc(void)
 
             value = GetDeviceCaps(hdc, NUMCOLORS);
             if (bpps[i] > 8 || (bpps[i] == 8 && LOBYTE(LOWORD(GetVersion())) >= 6))
-#ifdef __REACTOS__
-                ok(value == -1 || broken(value == 20) /* Vista */, "Expected -1, got %d.\n", value);
-#else
                 ok(value == -1, "Expected -1, got %d.\n", value);
-#endif
             else if (bpps[i] == 8 && LOBYTE(LOWORD(GetVersion())) < 6)
                 ok(value > 16 && value <= 256, "Got %d.\n", value);
             else
                 ok(value == 1 << bpps[i], "Expected %d, got %d.\n", 1 << bpps[i], value);
+
+            /* Test that the compatible bitmap created from CreateCompatibleBitmap() with a display
+             * DC doesn't always have the same bit depth */
+            hdc2 = GetDC(0);
+            check_display_dc(hdc2, &dm2, FALSE);
+
+            hbitmap = CreateCompatibleBitmap(hdc2, 1, 1);
+            count = GetObjectA(hbitmap, sizeof(dib), &dib);
+            ok(count == (bpps[i] == 8 ? sizeof(dib) : sizeof(bitmap)), "GetObjectA failed, count %d.\n", count);
+            if (count == sizeof(dib))
+            {
+                ok(dib.dsBmih.biSize == sizeof(BITMAPINFOHEADER), "Got unexpected biSize %#lx.\n", dib.dsBmih.biSize);
+                ok(dib.dsBmih.biWidth == 1, "Got unexpected biWidth %ld.\n", dib.dsBmih.biWidth);
+                ok(dib.dsBmih.biHeight == 1, "Got unexpected biHeight %ld.\n", dib.dsBmih.biHeight);
+                ok(dib.dsBmih.biPlanes == 1, "Got unexpected biPlanes %d.\n", dib.dsBmih.biPlanes);
+                ok(dib.dsBmih.biBitCount == 8, "Got unexpected biBitCount %d.\n", dib.dsBmih.biBitCount);
+                ok(dib.dsBmih.biCompression == BI_RGB, "Got unexpected biCompression %ld.\n", dib.dsBmih.biCompression);
+                ok(dib.dsBmih.biSizeImage == 4, "Got unexpected biSizeImage %#lx.\n", dib.dsBmih.biSizeImage);
+                ok(dib.dsBmih.biXPelsPerMeter == 0, "Got unexpected biXPelsPerMeter %ld.\n", dib.dsBmih.biXPelsPerMeter);
+                ok(dib.dsBmih.biYPelsPerMeter == 0, "Got unexpected biYPelsPerMeter %ld.\n", dib.dsBmih.biYPelsPerMeter);
+                ok(dib.dsBmih.biClrUsed == 256, "Got unexpected biClrUsed %ld.\n", dib.dsBmih.biClrUsed);
+                ok(dib.dsBmih.biClrImportant == 256, "Got unexpected biClrImportant %ld.\n", dib.dsBmih.biClrImportant);
+
+                /* Test that an 8-bit display DC doesn't have a color table */
+                count = GetDIBColorTable(hdc2, 0, ARRAY_SIZE(colors), colors);
+                ok(count == 0, "GetDIBColorTable succeeded, count %d.\n", count);
+
+                /* Test that a valid palette is present in the compatible bitmap */
+                mem_dc = CreateCompatibleDC(hdc2);
+                old_hbitmap = SelectObject(mem_dc, hbitmap);
+                ok(!!old_hbitmap, "Failed to select bitmap.\n");
+
+                memset(colors, 0, sizeof(colors));
+                count = GetDIBColorTable(mem_dc, 0, ARRAY_SIZE(colors), colors);
+                ok(count == 256, "GetDIBColorTable failed, count %d.\n", count);
+
+                found = FALSE;
+                for (j = 0; j < count; j++)
+                {
+                    if (colors[j].rgbRed || colors[j].rgbGreen || colors[j].rgbBlue)
+                    {
+                        found = TRUE;
+                        break;
+                    }
+                }
+                ok(found, "No colors in palette entries.\n");
+
+                SelectObject(mem_dc, old_hbitmap);
+                DeleteDC(mem_dc);
+            }
+            ok(dib.dsBm.bmBitsPixel == (bpps[i] == 16 ? 32 : bpps[i]), "Expected %d, got %d.\n",
+               bpps[i] == 16 ? 32 : bpps[i], dib.dsBm.bmBitsPixel);
+
+            memset(buffer, 0, sizeof(buffer));
+            bmi->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bmi->bmiHeader.biWidth = 1;
+            bmi->bmiHeader.biHeight = 1;
+            bmi->bmiHeader.biPlanes = 1;
+            bmi->bmiHeader.biBitCount = bpps[i];
+            count = GetDIBits(hdc2, hbitmap, 0, 1, bits_buffer, bmi, DIB_RGB_COLORS);
+            ok(count == 1, "GetDIBits failed.\n");
+            DeleteObject(hbitmap);
+
+            /* Test CreateCompatibleBitmap() with a display compatible DC */
+            mem_dc = CreateCompatibleDC(hdc2);
+
+            hbitmap = GetCurrentObject(mem_dc, OBJ_BITMAP);
+            ok(!!hbitmap, "GetCurrentObject failed, error %#lx.\n", GetLastError());
+            count = GetObjectA(hbitmap, sizeof(dib), &dib);
+            ok(count == sizeof(bitmap), "GetObjectA failed, count %d.\n", count);
+            ok(dib.dsBm.bmBitsPixel == 1, "Expected %d, got %d.\n", 1, dib.dsBm.bmBitsPixel);
+
+            hbitmap = CreateCompatibleBitmap(mem_dc, 1, 1);
+            count = GetObjectA(hbitmap, sizeof(dib), &dib);
+            ok(count == (bpps[i] == 8 ? sizeof(dib) : sizeof(bitmap)), "GetObjectA failed, count %d.\n", count);
+            ok(dib.dsBm.bmBitsPixel == (bpps[i] == 8 ? 8 : 1), "Expected %d, got %d.\n",
+               bpps[i] == 8 ? 8 : 1, dib.dsBm.bmBitsPixel);
+            DeleteObject(hbitmap);
+
+            /* Test CreateCompatibleBitmap() with a display compatible DC that has a DIB selected */
+            memset(buffer, 0, sizeof(buffer));
+            bmi->bmiHeader.biSize = sizeof(bmi->bmiHeader);
+            bmi->bmiHeader.biWidth = 1;
+            bmi->bmiHeader.biHeight = 1;
+            bmi->bmiHeader.biBitCount = bpps[i];
+            bmi->bmiHeader.biPlanes = 1;
+            bmi->bmiHeader.biCompression = BI_RGB;
+            hbitmap = CreateDIBSection(hdc2, bmi, DIB_RGB_COLORS, NULL, NULL, 0);
+            ok(!!hbitmap, "CreateDIBSection failed, error %ld.\n", GetLastError());
+            old_hbitmap = SelectObject(mem_dc, hbitmap);
+            ok(!!old_hbitmap, "Failed to select bitmap.\n");
+
+            hbitmap2 = CreateCompatibleBitmap(mem_dc, 1, 1);
+            count = GetObjectA(hbitmap2, sizeof(dib), &dib);
+            ok(count == sizeof(dib), "GetObjectA failed, count %d.\n", count);
+            ok(dib.dsBmih.biBitCount == bpps[i], "Expected %d, got %d.\n", bpps[i], dib.dsBmih.biBitCount);
+            DeleteObject(hbitmap2);
+
+            /* Test CreateCompatibleBitmap() with a display compatible DC after restoring the default bitmap */
+            hbitmap = SelectObject(mem_dc, old_hbitmap);
+            hbitmap2 = CreateCompatibleBitmap(mem_dc, 1, 1);
+            count = GetObjectA(hbitmap2, sizeof(dib), &dib);
+            ok(count == (bpps[i] == 8 ? sizeof(dib) : sizeof(bitmap)), "GetObjectA failed, count %d.\n", count);
+            ok(dib.dsBm.bmBitsPixel == (bpps[i] == 8 ? 8 : 1), "Expected %d, got %d.\n",
+               bpps[i] == 8 ? 8 : 1, dib.dsBm.bmBitsPixel);
+            DeleteObject(hbitmap2);
+            DeleteObject(hbitmap);
+
+            DeleteDC(mem_dc);
+
+            /* Test GetDIBits() with the display DC and DDBs of various bit depths */
+            for (j = 0; j < ARRAY_SIZE(ddb_bpps); j++)
+            {
+                winetest_push_context("DDB bpp %d", ddb_bpps[j]);
+                hbitmap = CreateBitmap(1, 1, 1, ddb_bpps[j], NULL);
+
+                /* Simulate SDL3 behavior by calling GetDIBits() twice */
+                memset(buffer, 0, sizeof(buffer));
+                bmi->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                count = GetDIBits(hdc2, hbitmap, 0, 0, NULL, bmi, DIB_RGB_COLORS);
+                ok(count == 1, "GetDIBits failed.\n");
+                count = GetDIBits(hdc2, hbitmap, 0, 0, NULL, bmi, DIB_RGB_COLORS);
+                if (ddb_bpps[j] == 1 || (bpps[i] == 8 && ddb_bpps[j] == 8))
+                {
+                    ok(count == 1, "GetDIBits failed.\n");
+                    ok(*(unsigned int *)bmi->bmiColors == 0, "Got unexpected bmiColors %#x\n",
+                       *(unsigned int *)bmi->bmiColors);
+                }
+                else if (ddb_bpps[j] == 32)
+                {
+                    ok(count == 1, "GetDIBits failed.\n");
+                    ok(*(unsigned int *)bmi->bmiColors == 0xff0000, "Got unexpected bmiColors %#x\n",
+                       *(unsigned int *)bmi->bmiColors);
+                }
+                else
+                {
+                    ok(count == 0, "GetDIBits succeeded.\n");
+                    ok(*(unsigned int *)bmi->bmiColors == 0, "Got unexpected bmiColors %#x\n",
+                       *(unsigned int *)bmi->bmiColors);
+
+                    /* lines > 0. Still fails */
+                    count = GetDIBits(hdc2, hbitmap, 0, 1, NULL, bmi, DIB_RGB_COLORS);
+                    ok(count == 0, "GetDIBits succeeded.\n");
+
+                    /* buf != NULL. Still fails */
+                    count = GetDIBits(hdc2, hbitmap, 0, 1, bits_buffer, bmi, DIB_RGB_COLORS);
+                    ok(count == 0, "GetDIBits succeeded.\n");
+
+                    /* Reset biBitCount to 0. Now it succeeds */
+                    bmi->bmiHeader.biBitCount = 0;
+                    count = GetDIBits(hdc2, hbitmap, 0, 0, NULL, bmi, DIB_RGB_COLORS);
+                    ok(count == 1, "GetDIBits failed.\n");
+                }
+
+                /* Test that GetDIBits() is rejecting some DDB bit depths */
+                memset(buffer, 0, sizeof(buffer));
+                bmi->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                bmi->bmiHeader.biWidth = 1;
+                bmi->bmiHeader.biHeight = 1;
+                bmi->bmiHeader.biPlanes = 1;
+                bmi->bmiHeader.biBitCount = ddb_bpps[j];
+                count = GetDIBits(hdc2, hbitmap, 0, 1, bits_buffer, bmi, DIB_RGB_COLORS);
+                if (ddb_bpps[j] == 1 || (bpps[i] == 8 && ddb_bpps[j] == 8) || ddb_bpps[j] == 32)
+                    ok(count == 1, "GetDIBits failed.\n");
+                else
+                    ok(count == 0, "GetDIBits succeeded.\n");
+
+                /* Same result when using a display compatible memory DC */
+                mem_dc = CreateCompatibleDC(hdc2);
+                SelectObject(mem_dc, hbitmap);
+                memset(buffer, 0, sizeof(buffer));
+                bmi->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                bmi->bmiHeader.biWidth = 1;
+                bmi->bmiHeader.biHeight = 1;
+                bmi->bmiHeader.biPlanes = 1;
+                bmi->bmiHeader.biBitCount = ddb_bpps[j];
+                count = GetDIBits(mem_dc, hbitmap, 0, 1, bits_buffer, bmi, DIB_RGB_COLORS);
+                if (ddb_bpps[j] == 1 || (bpps[i] == 8 && ddb_bpps[j] == 8) || ddb_bpps[j] == 32)
+                    ok(count == 1, "GetDIBits failed.\n");
+                else
+                    ok(count == 0, "GetDIBits succeeded.\n");
+                DeleteDC(mem_dc);
+
+                DeleteObject(hbitmap);
+                winetest_pop_context();
+            }
+
+            ReleaseDC(0, hdc2);
         }
         winetest_pop_context();
     }
@@ -3087,17 +3244,8 @@ static void test_display_dc(void)
             if (dm2.dmPelsWidth != dm.dmPelsWidth && dm2.dmPelsHeight != dm.dmPelsHeight)
                 break;
         }
-#ifdef __REACTOS__
-        if (!dm2.dmPelsWidth || dm2.dmPelsWidth == dm.dmPelsWidth || dm2.dmPelsHeight == dm.dmPelsHeight)
-        {
-            skip("%s has no other resolution\n", dd.DeviceName);
-            DeleteDC(hdc);
-            continue;
-        }
-#else
         ok(dm2.dmPelsWidth && dm2.dmPelsWidth != dm.dmPelsWidth && dm2.dmPelsHeight != dm.dmPelsHeight,
                 "Failed to find a different resolution for %s.\n", dd.DeviceName);
-#endif
 
         res = ChangeDisplaySettingsExA(dd.DeviceName, &dm2, NULL, CDS_RESET, NULL);
         ok(res == DISP_CHANGE_SUCCESSFUL || broken(res == DISP_CHANGE_FAILED), /* Win8 TestBots */
@@ -3231,7 +3379,7 @@ static void test_fullscreen(int argc, char **argv)
     CloseHandle(event1);
 }
 
-#if !defined(__REACTOS__) || DLL_EXPORT_VERSION >= 0x600
+#if !defined(__LIBERNT__) || DLL_EXPORT_VERSION >= 0x600
 static void get_monitor_dpi_scale( HMONITOR monitor, int *min, int *cur, int *max )
 {
     DISPLAYCONFIG_GET_SOURCE_DPI_SCALE req = {.header = {.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_DPI_SCALE, .size = sizeof(req)}};
@@ -3289,7 +3437,7 @@ static void set_monitor_dpi_scale( HMONITOR monitor, int scale )
     status = D3DKMTCloseAdapter( &close_desc );
     ok( !status, "D3DKMTCloseAdapter returned %#lx\n", status );
 }
-#endif // __REACTOS__ || DLL_EXPORT_VERSION >= 0x600
+#endif // __LIBERNT__ || DLL_EXPORT_VERSION >= 0x600
 
 struct monitor_info
 {
@@ -3298,7 +3446,7 @@ struct monitor_info
     RECT rect;
 };
 
-#if !defined(__REACTOS__) || DLL_EXPORT_VERSION >= 0x600
+#if !defined(__LIBERNT__) || DLL_EXPORT_VERSION >= 0x600
 static BOOL CALLBACK enum_monitor_rect( HMONITOR handle, HDC hdc, RECT *rect, LPARAM lparam )
 {
     struct monitor_info *info = (struct monitor_info *)lparam;
@@ -3712,7 +3860,7 @@ static void test_monitor_dpi_awareness( const struct monitor_info *infos, UINT c
     DestroyWindow( unaware_hwnd );
     flush_events();
 }
-#endif // __REACTOS__ || DLL_EXPORT_VERSION >= 0x600
+#endif // __LIBERNT__ || DLL_EXPORT_VERSION >= 0x600
 
 static BOOL CALLBACK enum_monitor_infos( HMONITOR handle, HDC hdc, RECT *rect, LPARAM lparam )
 {
@@ -3888,7 +4036,7 @@ static void test_monitor_dpi(void)
     ChangeDisplaySettingsExW( NULL, NULL, 0, 0, NULL );
     pSetThreadDpiAwarenessContext( old_ctx );
 
-#if !defined(__REACTOS__) || DLL_EXPORT_VERSION >= 0x600
+#if !defined(__LIBERNT__) || DLL_EXPORT_VERSION >= 0x600
     for (i = 0; i < count; i++)
     {
         int min = 0, max = 0, cur = 0;
@@ -3907,7 +4055,7 @@ static void test_monitor_dpi(void)
         test_monitor_dpi_awareness( infos, count, max, system_dpi, infos + i, phys_infos + i, is_virtual );
         set_monitor_dpi_scale( infos[i].handle, cur );
     }
-#endif // __REACTOS__ || DLL_EXPORT_VERSION >= 0x600
+#endif // __LIBERNT__ || DLL_EXPORT_VERSION >= 0x600
 
     ChangeDisplaySettingsExW( NULL, NULL, 0, 0, NULL );
 }

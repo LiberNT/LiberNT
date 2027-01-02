@@ -16,7 +16,11 @@
 PDEVICE_OBJECT WmipServiceDeviceObject = NULL;
 PDEVICE_OBJECT WmipAdminDeviceObject = NULL;
 
-FAST_IO_DISPATCH WmipFastIoDispatch;
+FAST_IO_DISPATCH WmipFastIoDispatch =
+{
+    .FastIoDeviceControl = WmipFastIoDeviceControl,
+    .SizeOfFastIoDispatch = sizeof(WmipFastIoDispatch),
+};
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -157,6 +161,32 @@ WmipIoControlOpenBlock(
     return STATUS_SUCCESS;
 }
 
+/* An error would not carry a size back to the caller, so a buffer that is too small gets the size as a warning */
+static
+NTSTATUS
+WmipFinishQuery(
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION Stack,
+    _In_ NTSTATUS Status,
+    _In_ ULONG Size)
+{
+    if (Status == STATUS_BUFFER_TOO_SMALL &&
+        Stack->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(ULONG))
+    {
+        *(PULONG)Irp->AssociatedIrp.SystemBuffer = Size;
+        Size = sizeof(ULONG);
+        Status = STATUS_BUFFER_OVERFLOW;
+    }
+
+    if (NT_SUCCESS(Status) || Status == STATUS_BUFFER_OVERFLOW)
+    {
+        ASSERT(Size <= Stack->Parameters.DeviceIoControl.OutputBufferLength);
+        Irp->IoStatus.Information = Size;
+    }
+
+    return Status;
+}
+
 /* Answers a request for every instance of one data block */
 static
 NTSTATUS
@@ -182,18 +212,18 @@ WmipIoControlQueryAllData(
 
     Size = Stack->Parameters.DeviceIoControl.OutputBufferLength;
 
-    Status = WmipQueryAllData(&GuidObject->Guid,
-                              &Size,
-                              Irp->AssociatedIrp.SystemBuffer);
+    if (WmipIsKernelDataBlock(&GuidObject->Guid))
+    {
+        Status = WmipQueryKernelDataBlock(&GuidObject->Guid, NULL, &Size, Irp->AssociatedIrp.SystemBuffer);
+    }
+    else
+    {
+        Status = WmipQueryAllData(&GuidObject->Guid, &Size, Irp->AssociatedIrp.SystemBuffer);
+    }
 
     ObDereferenceObject(GuidObject);
 
-    if (NT_SUCCESS(Status) || Status == STATUS_BUFFER_TOO_SMALL)
-    {
-        Irp->IoStatus.Information = Size;
-    }
-
-    return Status;
+    return WmipFinishQuery(Irp, Stack, Status, Size);
 }
 
 /* Answers a request for one named instance of one data block */
@@ -230,19 +260,18 @@ WmipIoControlSingleInstance(
 
     Size = Stack->Parameters.DeviceIoControl.OutputBufferLength;
 
-    Status = WmipQuerySingleInstance(&GuidObject->Guid,
-                                     &InstanceName,
-                                     &Size,
-                                     Irp->AssociatedIrp.SystemBuffer);
+    if (WmipIsKernelDataBlock(&GuidObject->Guid))
+    {
+        Status = WmipQueryKernelDataBlock(&GuidObject->Guid, &InstanceName, &Size, Irp->AssociatedIrp.SystemBuffer);
+    }
+    else
+    {
+        Status = WmipQuerySingleInstance(&GuidObject->Guid, &InstanceName, &Size, Irp->AssociatedIrp.SystemBuffer);
+    }
 
     ObDereferenceObject(GuidObject);
 
-    if (NT_SUCCESS(Status) || Status == STATUS_BUFFER_TOO_SMALL)
-    {
-        Irp->IoStatus.Information = Size;
-    }
-
-    return Status;
+    return WmipFinishQuery(Irp, Stack, Status, Size);
 }
 
 /* Changes a whole instance, or one item of it */
@@ -433,6 +462,20 @@ WmipIoControlReceiveNotifications(
     return STATUS_PENDING;
 }
 
+/* The request belongs to this routine alone: its cancel routine is gone and no object points to it */
+static
+VOID
+WmipEndCancelledRequest(
+    _In_ PIRP Irp)
+{
+    ASSERT(Irp->CancelRoutine == NULL);
+
+    Irp->Tail.Overlay.DriverContext[0] = NULL;
+    Irp->IoStatus.Information = 0;
+    Irp->IoStatus.Status = STATUS_CANCELLED;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 VOID
@@ -454,10 +497,7 @@ WmipClearIrpObjectList(
 
     if (Irp == NULL) return;
 
-    Irp->Tail.Overlay.DriverContext[0] = NULL;
-    Irp->IoStatus.Status = STATUS_CANCELLED;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    WmipEndCancelledRequest(Irp);
 }
 
 /* Lets go of a waiting request the caller changed its mind about */
@@ -474,13 +514,9 @@ WmipNotificationIrpCancel(
 
     if (GuidObject != NULL && GuidObject->Irp == Irp) GuidObject->Irp = NULL;
 
-    Irp->Tail.Overlay.DriverContext[0] = NULL;
-
     IoReleaseCancelSpinLock(Irp->CancelIrql);
 
-    Irp->IoStatus.Status = STATUS_CANCELLED;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    WmipEndCancelledRequest(Irp);
 }
 
 NTSTATUS
@@ -722,6 +758,7 @@ WmipSystemControl(
             Size = Stack->Parameters.WMI.BufferSize;
 
             Status = WmipQueryKernelDataBlock((LPCGUID)Stack->Parameters.WMI.DataPath,
+                                              NULL,
                                               &Size,
                                               Stack->Parameters.WMI.Buffer);
             Irp->IoStatus.Information = Size;
@@ -848,19 +885,18 @@ WmipDriverEntry(
 
     PAGED_CODE();
 
-    for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
+    DriverObject->FastIoDispatch = &WmipFastIoDispatch;
+    for (i = 0; i < RTL_NUMBER_OF(DriverObject->MajorFunction); i++)
     {
-        DriverObject->MajorFunction[i] = WmipOpenCloseCleanup;
+        switch (i)
+        {
+            case IRP_MJ_SHUTDOWN: DriverObject->MajorFunction[i] = WmipShutdown; break;
+            case IRP_MJ_DEVICE_CONTROL: DriverObject->MajorFunction[i] = WmipIoControl; break;
+            case IRP_MJ_SYSTEM_CONTROL: DriverObject->MajorFunction[i] = WmipSystemControl; break;
+            default: DriverObject->MajorFunction[i] = WmipOpenCloseCleanup; break;
+        }
     }
 
-    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = WmipIoControl;
-    DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = WmipSystemControl;
-    DriverObject->MajorFunction[IRP_MJ_SHUTDOWN] = WmipShutdown;
-
-    RtlZeroMemory(&WmipFastIoDispatch, sizeof(WmipFastIoDispatch));
-    WmipFastIoDispatch.SizeOfFastIoDispatch = sizeof(WmipFastIoDispatch);
-    WmipFastIoDispatch.FastIoDeviceControl = WmipFastIoDeviceControl;
-    DriverObject->FastIoDispatch = &WmipFastIoDispatch;
 
     Status = IoCreateDevice(DriverObject,
                             0,
@@ -896,8 +932,8 @@ WmipDriverEntry(
 
     IoCreateSymbolicLink(&AdminLink, &AdminName);
 
-    WmipServiceDeviceObject->Flags |= DO_BUFFERED_IO;
-    WmipAdminDeviceObject->Flags |= DO_BUFFERED_IO;
+    InterlockedOr((PLONG)&WmipServiceDeviceObject->Flags, DO_BUFFERED_IO);
+    InterlockedOr((PLONG)&WmipAdminDeviceObject->Flags, DO_BUFFERED_IO);
 
     IoRegisterShutdownNotification(WmipServiceDeviceObject);
 
@@ -918,8 +954,8 @@ WmipDriverEntry(
                                NULL);
     }
 
-    WmipServiceDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
-    WmipAdminDeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedAnd((PLONG)&WmipServiceDeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
+    InterlockedAnd((PLONG)&WmipAdminDeviceObject->Flags, ~DO_DEVICE_INITIALIZING);
 
     return STATUS_SUCCESS;
 }

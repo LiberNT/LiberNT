@@ -20,6 +20,7 @@
  */
 
 #include "setupapi_private.h"
+#include "../cfgmgr32/devtext.h"
 
 #include <pseh/pseh2.h>
 #include <devpkey.h>
@@ -83,7 +84,7 @@ static SP_ALTPLATFORM_INFO CurrentPlatform;
 static BYTE CurrentProductType;
 static WORD CurrentSuiteMask;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 bool array_reserve(void **elements, size_t *capacity, size_t count, size_t size)
 {
     unsigned int new_capacity, max_capacity;
@@ -322,6 +323,7 @@ CheckSectionValidEx(
     if (Fields[2] && *Fields[2])
     {
         DWORD MajorVersion, MinorVersion = 0;
+        errno = 0;
         MajorVersion = strtoulW(Fields[2], NULL, 0);
         if ((MajorVersion == 0 || MajorVersion == ULONG_MAX) &&
             (errno == ERANGE || errno == EINVAL))
@@ -331,6 +333,7 @@ CheckSectionValidEx(
         }
         if (Fields[3] && *Fields[3])
         {
+            errno = 0;
             MinorVersion = strtoulW(Fields[3], NULL, 0);
             if ((MinorVersion == 0 || MinorVersion == ULONG_MAX) &&
                 (errno == ERANGE || errno == EINVAL))
@@ -366,6 +369,7 @@ CheckSectionValidEx(
     if (Fields[4] && *Fields[4])
     {
         DWORD CurrentProductType;
+        errno = 0;
         CurrentProductType = strtoulW(Fields[4], NULL, 0);
         if ((CurrentProductType == 0 || CurrentProductType == ULONG_MAX) &&
             (errno == ERANGE || errno == EINVAL))
@@ -386,6 +390,7 @@ CheckSectionValidEx(
     if (Fields[5] && *Fields[5])
     {
         DWORD CurrentSuiteMask;
+        errno = 0;
         CurrentSuiteMask = strtoulW(Fields[5], NULL, 0);
         if ((CurrentSuiteMask == 0 || CurrentSuiteMask == ULONG_MAX) &&
             (errno == ERANGE || errno == EINVAL))
@@ -1532,64 +1537,6 @@ HKEY WINAPI SetupDiCreateDevRegKeyA(
     return key;
 }
 
-/***********************************************************************
- *              SetupDiRemoveDevice (SETUPAPI.@)
- */
-BOOL WINAPI
-SetupDiRemoveDevice(HDEVINFO DeviceInfoSet, PSP_DEVINFO_DATA DeviceInfoData)
-{
-    struct DeviceInfoSet *Set = (struct DeviceInfoSet *)DeviceInfoSet;
-    struct DeviceInfo *Device;
-    PLIST_ENTRY ListEntry;
-    CONFIGRET cr;
-    PNP_VETO_TYPE VetoType;
-    WCHAR VetoName[MAX_PATH];
-
-    if (!Set || DeviceInfoSet == INVALID_HANDLE_VALUE || Set->magic != SETUP_DEVICE_INFO_SET_MAGIC)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-    if (!DeviceInfoData || DeviceInfoData->cbSize != sizeof(*DeviceInfoData) || !DeviceInfoData->Reserved)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    Device = (struct DeviceInfo *)DeviceInfoData->Reserved;
-    if (Device->set != Set || !Device->dnDevInst)
-    {
-        SetLastError(ERROR_NO_SUCH_DEVINST);
-        return FALSE;
-    }
-    if (!pSetupIsUserAdmin())
-    {
-        SetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
-
-    cr = CM_Query_And_Remove_SubTree_ExW(Device->dnDevInst, &VetoType, VetoName,
-                                       ARRAYSIZE(VetoName), CM_REMOVE_UI_NOT_OK, Set->hMachine);
-    if (cr == CR_REMOVE_VETOED)
-        Device->InstallParams.Flags |= DI_NEEDREBOOT;
-    else if (cr != CR_SUCCESS && cr != CR_NO_SUCH_DEVNODE)
-    {
-        SetLastError(GetErrorCodeFromCrCode(cr));
-        return FALSE;
-    }
-    cr = CM_Uninstall_DevNode_Ex(Device->dnDevInst, 0, Set->hMachine);
-    if (cr != CR_SUCCESS)
-    {
-        SetLastError(GetErrorCodeFromCrCode(cr));
-        return FALSE;
-    }
-    for (ListEntry = Device->InterfaceListHead.Flink; ListEntry != &Device->InterfaceListHead; ListEntry = ListEntry->Flink)
-        CONTAINING_RECORD(ListEntry, struct DeviceInterface, ListEntry)->Flags |= SPINT_REMOVED;
-    Device->dnDevInst = 0;
-    DeviceInfoData->DevInst = 0;
-    SetLastError(ERROR_SUCCESS);
-    return TRUE;
-}
-
 static HKEY
 OpenHardwareProfileKey(
     IN HKEY HKLM,
@@ -1657,6 +1604,11 @@ HKEY WINAPI SetupDiCreateDevRegKeyW(
     }
 
     deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
+    if (!deviceInfo->dnDevInst)
+    {
+        SetLastError(KeyType == DIREG_DEV ? ERROR_NO_SUCH_DEVINST : ERROR_DEVINFO_NOT_REGISTERED);
+        return INVALID_HANDLE_VALUE;
+    }
 
         if (Scope == DICS_FLAG_GLOBAL)
             RootKey = set->HKLM;
@@ -2688,7 +2640,7 @@ HDEVINFO WINAPI SetupDiGetClassDevsExW(
         return INVALID_HANDLE_VALUE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((flags & DIGCF_DEVICEINTERFACE) && enumstr && *enumstr)
     {
         PCWSTR Separator = wcschr(enumstr, L'\\');
@@ -3232,8 +3184,8 @@ HKEY WINAPI SetupDiCreateDeviceInterfaceRegKeyW(
                                              hDevParamKey,
                                              NULL,
                                              0,
-                                             set->SelectedDevice->InstallParams.InstallMsgHandler,
-                                             set->SelectedDevice->InstallParams.InstallMsgHandlerContext,
+                                             DevItf->DeviceInfo->InstallParams.InstallMsgHandler,
+                                             DevItf->DeviceInfo->InstallParams.InstallMsgHandlerContext,
                                              INVALID_HANDLE_VALUE,
                                              NULL))
             {
@@ -3489,7 +3441,7 @@ BOOL WINAPI SetupDiGetDeviceInterfaceDetailA(
         return FALSE;
     }
 
-    if((DeviceInterfaceDetailDataSize != 0) &&
+    if((DeviceInterfaceDetailData || DeviceInterfaceDetailDataSize != 0) &&
         (DeviceInterfaceDetailDataSize < (FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath) + sizeof(CHAR))))
     {
         SetLastError(ERROR_INVALID_USER_BUFFER);
@@ -3505,12 +3457,18 @@ BOOL WINAPI SetupDiGetDeviceInterfaceDetailA(
 
     if (DeviceInterfaceDetailData != NULL)
     {
-        sizeW = FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath)
-            + (DeviceInterfaceDetailDataSize - FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath)) * sizeof(WCHAR);
+        struct DeviceInterface *deviceInterface = (struct DeviceInterface *)DeviceInterfaceData->Reserved;
+        DWORD pathLength = lstrlenW(deviceInterface->SymbolicLink) + 1;
+
+        if (pathLength > DeviceInterfaceDetailDataSize - FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath))
+            pathLength = DeviceInterfaceDetailDataSize - FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath);
+
+        sizeW = FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath) + pathLength * sizeof(WCHAR);
         DeviceInterfaceDetailDataW = (PSP_DEVICE_INTERFACE_DETAIL_DATA_W)MyMalloc(sizeW);
         if (!DeviceInterfaceDetailDataW)
         {
             SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
         }
         DeviceInterfaceDetailDataW->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
     }
@@ -3676,7 +3634,7 @@ static struct PropertyMapEntry PropertyMap[] = {
     { REG_SZ, "ContainerId", L"ContainerId", DEVPROP_TYPE_GUID }, /* SPDRP_BASE_CONTAINERID */
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_valid_property_type(DEVPROPTYPE prop_type)
 {
     DWORD type = prop_type & DEVPROP_MASK_TYPE;
@@ -3858,6 +3816,10 @@ static DWORD get_device_reg_properties(HKEY base_key, DEVPROPKEY *buf, DWORD buf
         len = ARRAY_SIZE(guid_string);
         if ((error = RegEnumKeyExW(properties, i, guid_string, &len, NULL, NULL, NULL, NULL)))
         {
+#ifdef __LIBERNT__
+            if (error == ERROR_MORE_DATA)
+                continue;
+#endif
             if (error == ERROR_NO_MORE_ITEMS)
                 error = ERROR_SUCCESS;
             break;
@@ -3874,16 +3836,31 @@ static DWORD get_device_reg_properties(HKEY base_key, DEVPROPKEY *buf, DWORD buf
         for (j = 0; ; j++)
         {
             DEVPROPID pid;
+#ifdef __LIBERNT__
+            WCHAR key_name[9];
+
+            len = ARRAY_SIZE(key_name);
+#else
             WCHAR key_name[6];
 
             len = 5;
+#endif
             if ((error = RegEnumKeyExW(format_key, j, key_name, &len, NULL, NULL, NULL, NULL)))
             {
+#ifdef __LIBERNT__
+                if (error == ERROR_MORE_DATA)
+                    continue;
+#endif
                 if (error == ERROR_NO_MORE_ITEMS)
                     error = ERROR_SUCCESS;
                 break;
             }
+#ifdef __LIBERNT__
+            /* TODO: Leave out a key that holds no value */
+            pid = wcstoul(key_name, NULL, 16);
+#else
             swscanf(key_name, L"%04X", &pid);
+#endif
             if (++count <= buf_len)
             {
                 keys[count - 1].fmtid = guid;
@@ -3930,7 +3907,10 @@ static DWORD get_device_reg_property(HKEY base_key, const DEVPROPKEY *prop_key,
     if (!(error = RegOpenKeyExW(base_key, prop_path, 0, KEY_QUERY_VALUE, &property)))
     {
         size = buf_size;
-        error = RegQueryValueExW(property, NULL, NULL, &value_type, buf, &size);
+        if (IsEqualDevPropKey(*prop_key, DEVPKEY_Device_BusReportedDeviceDesc))
+            error = LntQueryDeviceText(property, NULL, FALSE, &value_type, buf, &size);
+        else
+            error = RegQueryValueExW(property, NULL, NULL, &value_type, buf, &size);
         RegCloseKey(property);
     }
 
@@ -4279,6 +4259,13 @@ static DWORD get_device_property(struct DeviceInfo *device, HDEVINFO devinfo,
     if (flags)
         return ERROR_INVALID_FLAGS;
 
+    if (IsEqualDevPropKey(*prop_key, DEVPKEY_NAME))
+    {
+        error = get_device_property(device, devinfo, device_data, &DEVPKEY_Device_FriendlyName, prop_type, buf, buf_size, req_size, flags);
+        if (error == ERROR_NOT_FOUND)
+            error = get_device_property(device, devinfo, device_data, &DEVPKEY_Device_DeviceDesc, prop_type, buf, buf_size, req_size, flags);
+        return error;
+    }
     if (IsEqualGUID(&prop_key->fmtid, &DEVPKEY_Device_DeviceDesc.fmtid) && prop_key->pid >= 2)
     {
         DWORD reg_prop = prop_key->pid - 2, size, type;
@@ -4334,7 +4321,7 @@ static DWORD get_device_property(struct DeviceInfo *device, HDEVINFO devinfo,
             *req_size = size;
         return error;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID(&prop_key->fmtid, &DEVPKEY_Device_DriverDate.fmtid) &&
         prop_key->pid >= DEVPKEY_Device_DriverDate.pid && prop_key->pid <= DEVPKEY_Device_DriverCoInstallers.pid)
     {
@@ -4463,7 +4450,7 @@ BOOL WINAPI SetupDiGetDevicePropertyW(HDEVINFO devinfo, PSP_DEVINFO_DATA device_
     return !error;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD SETUPDI_GetReadOnlyRegistryPropertyError(IN DWORD Property);
 
 #endif
@@ -4496,7 +4483,7 @@ BOOL WINAPI SetupDiSetDevicePropertyW(HDEVINFO devinfo, PSP_DEVINFO_DATA device_
         return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualDevPropKey(*key, DEVPKEY_Device_InstanceId) ||
         IsEqualDevPropKey(*key, DEVPKEY_Device_Parent) ||
         IsEqualDevPropKey(*key, DEVPKEY_Device_Siblings) ||
@@ -4797,8 +4784,10 @@ BOOL WINAPI SetupDiGetDeviceRegistryPropertyW(
             hKey = SETUPDI_OpenDeviceClassKey(set->HKLM, hKey);
         if (hKey != NULL)
         {
-            lError = RegQueryValueExW(hKey, PropertyMap[Property].nameW,
-                     NULL, PropertyRegDataType, PropertyBuffer, &size);
+            if (Property == SPDRP_DEVICEDESC || Property == SPDRP_LOCATION_INFORMATION)
+                lError = LntQueryDeviceText(hKey, PropertyMap[Property].nameW, FALSE, PropertyRegDataType, PropertyBuffer, &size);
+            else
+                lError = RegQueryValueExW(hKey, PropertyMap[Property].nameW, NULL, PropertyRegDataType, PropertyBuffer, &size);
             RegCloseKey(hKey);
         }
         else
@@ -4873,7 +4862,7 @@ BOOL WINAPI SetupDiGetDeviceRegistryPropertyW(
 /***********************************************************************
  *		Internal for SetupDiSetDeviceRegistryPropertyA/W
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD
 SETUPDI_GetReadOnlyRegistryPropertyError(
     IN DWORD Property)
@@ -4928,7 +4917,7 @@ BOOL WINAPI IntSetupDiSetDeviceRegistryPropertyAW(
 
     deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SETUPDI_GetReadOnlyRegistryPropertyError(Property) != ERROR_SUCCESS || Property == SPDRP_CLASS)
     {
         SetLastError(ERROR_INVALID_REG_PROPERTY);
@@ -5696,9 +5685,15 @@ BOOL WINAPI SetupDiSetClassInstallParamsA(
         PSP_CLASSINSTALL_HEADER ClassInstallParams,
         DWORD ClassInstallParamsSize)
 {
-    FIXME("%p %p %x %u\n",DeviceInfoSet, DeviceInfoData,
+#ifdef __LIBERNT__
+    /* The class install parameters supported by the wide entry point contain no strings. */
+    return SetupDiSetClassInstallParamsW(DeviceInfoSet, DeviceInfoData, ClassInstallParams,
+                                         ClassInstallParamsSize);
+#else
+    FIXME("%p %p %x %u\n", DeviceInfoSet, DeviceInfoData,
           ClassInstallParams->InstallFunction, ClassInstallParamsSize);
     return FALSE;
+#endif
 }
 
 static BOOL WINAPI
@@ -6934,7 +6929,6 @@ SetupDiChangeState(
     struct DeviceInfo *deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
     PSP_PROPCHANGE_PARAMS PropChange;
     HKEY hRootKey = INVALID_HANDLE_VALUE, hKey = INVALID_HANDLE_VALUE;
-    LPCWSTR RegistryValueName;
     DWORD dwConfigFlags, dwLength, dwRegType;
     LONG rc;
     BOOL ret = FALSE;
@@ -6951,24 +6945,17 @@ SetupDiChangeState(
         goto cleanup;
     }
 
-    if (PropChange->Scope == DICS_FLAG_GLOBAL)
-        RegistryValueName = REGSTR_VAL_CONFIGFLAGS;
-    else
-        RegistryValueName = REGSTR_VAL_CSCONFIGFLAGS;
-
     switch (PropChange->StateChange)
     {
         case DICS_ENABLE:
         case DICS_DISABLE:
         {
             if (PropChange->Scope == DICS_FLAG_GLOBAL)
-                hRootKey = set->HKLM;
-            else /* PropChange->Scope == DICS_FLAG_CONFIGSPECIFIC */
-            {
-                hRootKey = OpenHardwareProfileKey(set->HKLM, PropChange->HwProfile, KEY_CREATE_SUB_KEY);
-                if (hRootKey == INVALID_HANDLE_VALUE)
-                    goto cleanup;
-            }
+                return SETUPAPI_ChangeGlobalState(set, deviceInfo, PropChange->StateChange);
+
+            hRootKey = OpenHardwareProfileKey(set->HKLM, PropChange->HwProfile, KEY_CREATE_SUB_KEY);
+            if (hRootKey == INVALID_HANDLE_VALUE)
+                goto cleanup;
 
             /* Enable/disable device in registry */
             hKey = SETUPDI_OpenDrvKey(hRootKey, deviceInfo, KEY_QUERY_VALUE | KEY_SET_VALUE);
@@ -6979,7 +6966,7 @@ SetupDiChangeState(
             dwLength = sizeof(DWORD);
             rc = RegQueryValueExW(
                 hKey,
-                RegistryValueName,
+                REGSTR_VAL_CSCONFIGFLAGS,
                 NULL,
                 &dwRegType,
                 (LPBYTE)&dwConfigFlags, &dwLength);
@@ -6996,12 +6983,12 @@ SetupDiChangeState(
                 goto cleanup;
             }
             if (PropChange->StateChange == DICS_ENABLE)
-                dwConfigFlags &= ~(PropChange->Scope == DICS_FLAG_GLOBAL ? CONFIGFLAG_DISABLED : CSCONFIGFLAG_DISABLED);
+                dwConfigFlags &= ~CSCONFIGFLAG_DISABLED;
             else
-                dwConfigFlags |= (PropChange->Scope == DICS_FLAG_GLOBAL ? CONFIGFLAG_DISABLED : CSCONFIGFLAG_DISABLED);
+                dwConfigFlags |= CSCONFIGFLAG_DISABLED;
             rc = RegSetValueExW(
                 hKey,
-                RegistryValueName,
+                REGSTR_VAL_CSCONFIGFLAGS,
                 0,
                 REG_DWORD,
                 (LPBYTE)&dwConfigFlags, sizeof(DWORD));
@@ -7012,8 +6999,7 @@ SetupDiChangeState(
             }
 
             /* Enable/disable device if needed */
-            if (PropChange->Scope == DICS_FLAG_GLOBAL
-                || PropChange->HwProfile == 0
+            if (PropChange->HwProfile == 0
                 || PropChange->HwProfile == SETUPAPI_GetCurrentHwProfile(DeviceInfoSet))
             {
                 if (PropChange->StateChange == DICS_ENABLE)
@@ -8152,6 +8138,8 @@ SetupDiInstallDevice(
 
     if (ret)
     {
+        *pSectionName = UNICODE_NULL;
+        SETUPAPI_RecordDeviceInstall(DeviceInfoSet, DeviceInfoData, SelectedDriver, SectionName);
         strcpyW(pSectionName, DotSoftware);
         InstallDeviceSoftware(SelectedDriver->InfFileDetails->hInf, SectionName, DeviceInfoSet, DeviceInfoData);
         for (ExtensionIndex = 0; ExtensionIndex < ExtensionCount; ExtensionIndex++)
@@ -8180,7 +8168,7 @@ cleanup:
 
 HKEY SETUPDI_CreateDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDesired)
 {
-    HKEY enumKey, key = INVALID_HANDLE_VALUE;
+    HKEY enumKey, key;
     LONG l;
 
     l = RegCreateKeyExW(RootKey, REGSTR_PATH_SYSTEMENUM, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_CREATE_SUB_KEY, NULL, &enumKey, NULL);
@@ -8190,7 +8178,10 @@ HKEY SETUPDI_CreateDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDe
         RegCloseKey(enumKey);
     }
     if (l)
+    {
         SetLastError(l);
+        return INVALID_HANDLE_VALUE;
+    }
     return key;
 }
 
@@ -8361,7 +8352,7 @@ cleanup:
 
 HKEY SETUPDI_OpenDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDesired)
 {
-    HKEY enumKey, key = INVALID_HANDLE_VALUE;
+    HKEY enumKey, key;
     LONG l;
 
     l = RegOpenKeyExW(RootKey, REGSTR_PATH_SYSTEMENUM, 0, READ_CONTROL, &enumKey);
@@ -8371,7 +8362,10 @@ HKEY SETUPDI_OpenDevKey(HKEY RootKey, struct DeviceInfo *devInfo, REGSAM samDesi
         RegCloseKey(enumKey);
     }
     if (l)
+    {
         SetLastError(l);
+        return INVALID_HANDLE_VALUE;
+    }
     return key;
 }
 
@@ -8498,6 +8492,11 @@ HKEY WINAPI SetupDiOpenDevRegKey(
     if (devInfo->set != set)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (!devInfo->dnDevInst)
+    {
+        SetLastError(KeyType == DIREG_DEV ? ERROR_NO_SUCH_DEVINST : ERROR_DEVINFO_NOT_REGISTERED);
         return INVALID_HANDLE_VALUE;
     }
     if (devInfo->Phantom)
@@ -8634,6 +8633,11 @@ BOOL WINAPI SetupDiDeleteDevRegKey(
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
+    }
+    if (!devInfo->dnDevInst)
+    {
+        SetLastError(ERROR_SUCCESS);
+        return TRUE;
     }
     if (devInfo->Phantom)
     {

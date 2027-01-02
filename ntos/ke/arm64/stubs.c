@@ -294,19 +294,6 @@ KeRaiseUserException(
     }
 }
 
-CODE_SEG("INIT")
-VOID
-NTAPI
-MmInitGlobalKernelPageDirectory(VOID)
-{
-    /*
-     * Nothing to seed on ARM64: address space creation clones the kernel
-     * half of the PXE page directly (MiArchCreateProcessAddressSpace), so
-     * the shared MmGlobalKernelPageDirectory template is never consumed.
-     * mm/mminit.c still calls this API, hence the empty body.
-     */
-}
-
 /*
  * KeSwitchKernelStack - Switch the current thread to a new (larger) kernel stack.
  *

@@ -1,29 +1,43 @@
 /*
- * PROJECT:     ReactOS Attrib Command
+ * PROJECT:     LiberNT Attrib Utility
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Ukrainian resource file
- * TRANSLATORS: Copyright 2006 Artem Reznikov <temarez@yandex.ru>
- *              Copyright 2011 Igor Paliychuk <mansonigor@gmail.com>
+ * PURPOSE:     Ukrainian strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
 
 STRINGTABLE
 BEGIN
-    STRING_ATTRIB_HELP "Відображення або зміна атрибутів файлу.\n\n\
-ATTRIB [+R | -R] [+A | -A] [+S | -S] [+H | -H] файл ...\n\
-       [/S [/D]]\n\n\
-  +   Встановлення атрибуту\n\
-  -   Зняття атрибуту\n\
-  R   Атрибут файлу ""Лише читання""\n\
-  A   Атрибут файлу ""Архiвний""\n\
-  S   Атрибут файлу ""Системний""\n\
-  H   Атрибут файлу ""Прихований""\n\
-  /S  Обробка файлiв зi вказаними iменами в поточнiй тецi\n\
-      i у всіх її пiдтеках\n\
-  /D  Обробка також i тек\n\n\
-Введiть ATTRIB без параметра, щоб вивести атрибути всiх файлiв.\n"
-    STRING_CONSOLE_ERROR "Невiдома помилка: %d\n"
-    STRING_FILE_NOT_FOUND "File not found - '%s'\n"
-    STRING_ERROR_INVALID_PARAM_FORMAT "Невiрний формат параметра - %s\n"
+    IDS_HELP "Відображає або змінює атрибути файлів і папок.\n\
+\n\
+ATTRIB [+R | -R] [+A | -A] [+S | -S] [+H | -H] [+O | -O] [+I | -I] [+X | -X] [+P | -P] [+U | -U]\n\
+       [диск:][шлях][ім’я_файлу] [/S [/D]] [/L]\n\
+\n\
+  +   Установлює атрибут.\n\
+  -   Знімає атрибут.\n\
+  R   Лише для читання.\n\
+  A   Архівний.\n\
+  S   Системний.\n\
+  H   Прихований.\n\
+  O   Офлайн (дані зберігаються поза мережею).\n\
+  I   Не індексувати вміст.\n\
+  X   Без файлу очищення (фонової перевірки даних).\n\
+  V   Цілісність (лише відображення).\n\
+  P   Закріплений: завжди зберігається на цьому пристрої.\n\
+  U   Відкріплений: дані можуть бути вивільнені з цього пристрою.\n\
+  B   Зберігається як об’єкт SMR (лише відображення).\n\
+  [диск:][шлях][ім’я_файлу]\n\
+      Файли для перегляду або зміни. Допускаються символи узагальнення.\n\
+  /S  Обробляє відповідні файли в поточній папці та всіх підпапках.\n\
+  /D  Також обробляє папки.\n\
+  /L  Застосовується до самого символьного посилання, а не до його цілі.\n\
+\n\
+Якщо атрибути + або - не вказано, ATTRIB відображає наявні атрибути.\n"
+    IDS_INVALID_SWITCH   "Неприпустимий параметр - %ls\n"
+    IDS_PARAMETER_FORMAT "Неправильний формат параметра -\n"
+    IDS_FILE_NOT_FOUND   "Файл не знайдено - %ls\n"
+    IDS_PATH_NOT_FOUND   "Шлях не знайдено - %ls\n"
+    IDS_NOT_RESET_SYSTEM "Не вдалося скинути системний файл - %ls\n"
+    IDS_NOT_RESET_HIDDEN "Не вдалося скинути прихований файл - %ls\n"
 END

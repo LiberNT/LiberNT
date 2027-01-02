@@ -6457,7 +6457,7 @@ static void test_saxreader_max_element_depth(void)
     ISAXXMLReader_Release(reader);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_saxreader_parse_errors(void)
 {
     static const struct
@@ -6552,7 +6552,7 @@ START_TEST(saxreader)
     test_saxreader_dtd();
     test_saxreader_parse_input();
     test_saxreader_max_element_depth();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_saxreader_parse_errors();
 #endif
 

@@ -11,6 +11,9 @@
 
 #define PSCI_FN_CPU_ON_32 0x84000003UL
 
+/* ID_PFR1 bits 19:16 (ARM ARM B4.1.94): the Generic Timer Extension. */
+#define HalpArchHasGenericTimer() (((ARM64_AARCH32_MRC(0, 0, 1, 1) >> 16) & 0xF) != 0)
+
 FORCEINLINE
 PVOID
 HalpPhysicalAlias(
@@ -33,10 +36,3 @@ HalpLoaderDeviceTree(
     *Size = (SIZE_T)LoaderBlock->u.Arm.DeviceTreeSize;
     return *Blob != NULL;
 }
-
-/* Configuration space stays mapped: there is no physical alias to reach it through at raised IRQL. */
-PVOID
-HalpArchMapConfigSpace(
-    _In_ PHYSICAL_ADDRESS PhysicalPage);
-
-#define HalpArchUnmapConfigSpace(Mapping) ((VOID)(Mapping))

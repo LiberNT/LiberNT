@@ -1183,22 +1183,22 @@ NTSTATUS
 FltpRegisterFsFilterCallbacks(
     _In_ PDRIVER_OBJECT DriverObject)
 {
-    FS_FILTER_CALLBACKS Callbacks;
+    /* A filter sees every lock a section, the cache or the page writer takes on a file, before and after */
+#define FLTP_WATCH(Operation) \
+        .Pre##Operation = FltpPreFsFilterOperation, .Post##Operation = FltpPostFsFilterOperation
 
-    RtlZeroMemory(&Callbacks, sizeof(Callbacks));
-    Callbacks.SizeOfFsFilterCallbacks = sizeof(Callbacks);
-    Callbacks.PreAcquireForSectionSynchronization = FltpPreFsFilterOperation;
-    Callbacks.PostAcquireForSectionSynchronization = FltpPostFsFilterOperation;
-    Callbacks.PreReleaseForSectionSynchronization = FltpPreFsFilterOperation;
-    Callbacks.PostReleaseForSectionSynchronization = FltpPostFsFilterOperation;
-    Callbacks.PreAcquireForCcFlush = FltpPreFsFilterOperation;
-    Callbacks.PostAcquireForCcFlush = FltpPostFsFilterOperation;
-    Callbacks.PreReleaseForCcFlush = FltpPreFsFilterOperation;
-    Callbacks.PostReleaseForCcFlush = FltpPostFsFilterOperation;
-    Callbacks.PreAcquireForModifiedPageWriter = FltpPreFsFilterOperation;
-    Callbacks.PostAcquireForModifiedPageWriter = FltpPostFsFilterOperation;
-    Callbacks.PreReleaseForModifiedPageWriter = FltpPreFsFilterOperation;
-    Callbacks.PostReleaseForModifiedPageWriter = FltpPostFsFilterOperation;
+    FS_FILTER_CALLBACKS Watch =
+    {
+        .SizeOfFsFilterCallbacks = sizeof(Watch),
+        FLTP_WATCH(AcquireForModifiedPageWriter),
+        FLTP_WATCH(ReleaseForModifiedPageWriter),
+        FLTP_WATCH(AcquireForCcFlush),
+        FLTP_WATCH(ReleaseForCcFlush),
+        FLTP_WATCH(AcquireForSectionSynchronization),
+        FLTP_WATCH(ReleaseForSectionSynchronization),
+    };
 
-    return FsRtlRegisterFileSystemFilterCallbacks(DriverObject, &Callbacks);
+#undef FLTP_WATCH
+
+    return FsRtlRegisterFileSystemFilterCallbacks(DriverObject, &Watch);
 }

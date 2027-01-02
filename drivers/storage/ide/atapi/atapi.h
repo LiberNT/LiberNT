@@ -51,8 +51,7 @@ typedef union _ATA_SCSI_ADDRESS
 
         /**
          * PATA:
-         * The device number 0 - Master, 1 - Slave,
-         * 2 - Master (PC-98), 3 - Slave (PC-98).
+         * The device number 0 - Master, 1 - Slave.
          *
          * AHCI:
          * The device number 0-15.
@@ -279,14 +278,8 @@ typedef struct _ATA_WORKER_CONTEXT
 #define WORKER_FLAG_NEED_RESCAN                 0x00000001
 #define WORKER_FLAG_COMPLETE_PORT_ENUM_EVENT    0x00000002
     ULONG PausedSlotsBitmap;
-    ULONG BadDeviceBitmap;
-    ULONG ResetRetryCount;
-#if DBG
-    ULONG StateLoopCount;
-#endif
     KDPC Dpc;
     PATA_DEVICE_REQUEST FailedRequest;
-    PATA_DEVICE_REQUEST OldRequest;
     KEVENT CompletionEvent;
     ATA_DEVICE_REQUEST InternalRequest;
     ATAPORT_IO_CONTEXT InternalDevice;
@@ -574,18 +567,6 @@ typedef enum
 } DEVICE_TYPE_NAME;
 
 FORCEINLINE
-BOOLEAN
-AtaPortQueueEmpty(
-    _In_ PATAPORT_PORT_DATA PortData)
-{
-    ULONG SlotsBitmap;
-
-    SlotsBitmap = PortData->Worker.PausedSlotsBitmap | PortData->FreeSlotsBitmap;
-
-    return (SlotsBitmap == PortData->MaxSlotsBitmap);
-}
-
-FORCEINLINE
 ATA_SCSI_ADDRESS
 AtaMarshallScsiAddress(
     _In_ ULONG PathId,
@@ -763,17 +744,8 @@ AtaPortIdentifyDevice(
 _Dispatch_type_(IRP_MJ_POWER)
 DRIVER_DISPATCH_RAISED AtaDispatchPower;
 
-VOID
-AtaDeviceFlushPowerIrpQueue(
-    _In_ PATAPORT_DEVICE_EXTENSION DevExt);
-
 UCHAR
 AtaDeviceGetFlushCacheCommand(
-    _In_ PATAPORT_DEVICE_EXTENSION DevExt);
-
-NTSTATUS
-AtaPortDeviceProcessPowerChange(
-    _In_ PATAPORT_PORT_DATA PortData,
     _In_ PATAPORT_DEVICE_EXTENSION DevExt);
 
 NTSTATUS
@@ -784,7 +756,7 @@ AtaPortCheckDevicePowerState(
 /* dev_timings.c **************************************************************/
 
 VOID
-AtaPortSelectTimings(
+AtaPortSetTimings(
     _In_ PATAPORT_PORT_DATA PortData,
     _In_ BOOLEAN ForceCompatibleTimings);
 
@@ -819,18 +791,6 @@ AtaFdoQueryBusRelations(
     _In_ PIRP Irp);
 
 /* fdo.c **********************************************************************/
-
-CODE_SEG("PAGE")
-NTSTATUS
-AtaFdoStartDevice(
-    _In_ PATAPORT_CHANNEL_EXTENSION ChanExt,
-    _In_ PCM_RESOURCE_LIST ResourcesTranslated);
-
-CODE_SEG("PAGE")
-NTSTATUS
-AtaFdoPnp(
-    _In_ PATAPORT_CHANNEL_EXTENSION ChanExt,
-    _Inout_ PIRP Irp);
 
 DECLSPEC_NOINLINE_FROM_PAGED
 PATAPORT_DEVICE_EXTENSION
@@ -880,25 +840,10 @@ AtaPdoCreateDevice(
 
 /* portstate.c ****************************************************************/
 
-KSTART_ROUTINE AtaPortWorkerThread;
-KDEFERRED_ROUTINE AtaPortWorkerSignalDpc;
-REQUEST_COMPLETION_ROUTINE AtaPortCompleteInternalRequest;
-PORT_NOTIFICATION AtaPortNotification;
-
 NTSTATUS
 AtaPortSendRequest(
     _In_ PATAPORT_PORT_DATA PortData,
     _In_ PATAPORT_DEVICE_EXTENSION DevExt);
-
-VOID
-AtaPortTimeout(
-    _In_ PATAPORT_PORT_DATA PortData,
-    _In_ ULONG Slot);
-
-DECLSPEC_NOINLINE_FROM_PAGED
-VOID
-AtaPortSignalWorkerThread(
-    _In_ PATAPORT_PORT_DATA PortData);
 
 DECLSPEC_NOINLINE_FROM_PAGED
 VOID
@@ -940,14 +885,9 @@ AtaReqBuildReadLogTaskFile(
 _Dispatch_type_(IRP_MJ_SCSI)
 DRIVER_DISPATCH_RAISED AtaDispatchScsi;
 
-IO_TIMER_ROUTINE AtaPortIoTimer;
 KDEFERRED_ROUTINE AtaReqCompletionDpc;
 extern SLIST_HEADER AtapCompletionQueueList;
 extern KDPC AtapCompletionDpc;
-
-VOID
-AtaReqCompleteFailedRequest(
-    _In_ PATA_DEVICE_REQUEST Request);
 
 UCHAR
 AtaReqSetFixedSenseData(
@@ -963,36 +903,11 @@ BOOLEAN
 AtaReqAllocateMdl(
     _In_ PATA_DEVICE_REQUEST Request);
 
-VOID
-AtaReqSendRequest(
-    _In_ PATA_DEVICE_REQUEST Request);
-
-VOID
-AtaReqStartCompletionDpc(
-    _In_ PATA_DEVICE_REQUEST Request);
-
 DECLSPEC_NOINLINE_FROM_PAGED
 VOID
 AtaReqFreezeQueue(
     _In_ PATAPORT_DEVICE_EXTENSION DevExt,
     _In_ ULONG ReasonFlags);
-
-DECLSPEC_NOINLINE_FROM_PAGED
-VOID
-AtaReqThawQueue(
-    _In_ PATAPORT_DEVICE_EXTENSION DevExt,
-    _In_ ULONG ReasonFlags);
-
-DECLSPEC_NOINLINE_FROM_PAGED
-VOID
-AtaReqWaitForOutstandingIoToComplete(
-    _In_ PATAPORT_IO_CONTEXT Device,
-    _In_ PSCSI_REQUEST_BLOCK Srb);
-
-DECLSPEC_NOINLINE_FROM_PAGED
-VOID
-AtaReqFlushDeviceQueue(
-    _In_ PATAPORT_IO_CONTEXT Device);
 
 /* smart.c ********************************************************************/
 

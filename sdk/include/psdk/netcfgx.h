@@ -114,9 +114,9 @@ DECLARE_INTERFACE_(INetCfgBindingInterface, IUnknown)
 #define INetCfgBindingInterface_QueryInterface(p,a,b)      (p)->lpVtbl->QueryInterface(p,a,b)
 #define INetCfgBindingInterface_AddRef(p)                  (p)->lpVtbl->AddRef(p)
 #define INetCfgBindingInterface_Release(p)                 (p)->lpVtbl->Release(p)
-#define INetCfgBindingInterface_GetName(p,a)               (p)->lpVtbl->GetName(p)
-#define INetCfgBindingInterface_GetUpperComponent(p,a)     (p)->lpVtbl->GetUpperComponent(p)
-#define INetCfgBindingInterface_GetLowerComponent(p,a)     (p)->lpVtbl->GetLowerComponent(p)
+#define INetCfgBindingInterface_GetName(p,a)               (p)->lpVtbl->GetName(p,a)
+#define INetCfgBindingInterface_GetUpperComponent(p,a)     (p)->lpVtbl->GetUpperComponent(p,a)
+#define INetCfgBindingInterface_GetLowerComponent(p,a)     (p)->lpVtbl->GetLowerComponent(p,a)
 #endif
 
 EXTERN_C const IID IID_INetCfgBindingInterface;

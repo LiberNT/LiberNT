@@ -47,32 +47,35 @@ IopInitErrorLog(VOID)
 PERROR_LOG_ENTRY
 IopGetErrorLogEntry(VOID)
 {
-    PERROR_LOG_ENTRY Entry;
-    PLIST_ENTRY ListEntry;
+    PERROR_LOG_ENTRY Oldest = NULL;
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&IopLogListLock, &OldIrql);
+    ASSERT(IopLogWorkerRunning);
 
-    if (IsListEmpty(&IopErrorLogListHead))
+    /* The worker ends when it finds nothing, so the next entry has to start one again */
+    IopLogWorkerRunning = !IsListEmpty(&IopErrorLogListHead);
+    if (IopLogWorkerRunning)
     {
-        KeReleaseSpinLock(&IopLogListLock, OldIrql);
-        return NULL;
+        Oldest = CONTAINING_RECORD(RemoveHeadList(&IopErrorLogListHead), ERROR_LOG_ENTRY, ListEntry);
+        IopTotalLogSize -= Oldest->Size;
     }
 
-    ListEntry = RemoveHeadList(&IopErrorLogListHead);
-    Entry = CONTAINING_RECORD(ListEntry, ERROR_LOG_ENTRY, ListEntry);
-
-    IopTotalLogSize -= Entry->Size;
-
     KeReleaseSpinLock(&IopLogListLock, OldIrql);
-
-    return Entry;
+    return Oldest;
 }
 
 NTSTATUS
 IopConnectLogPort(VOID)
 {
-    SECURITY_QUALITY_OF_SERVICE SecurityQos;
+    /* The log service may act as the system, with only the rights that are enabled now */
+    SECURITY_QUALITY_OF_SERVICE SecurityQos =
+    {
+        .Length = sizeof(SecurityQos),
+        .EffectiveOnly = TRUE,
+        .ContextTrackingMode = SECURITY_DYNAMIC_TRACKING,
+        .ImpersonationLevel = SecurityImpersonation,
+    };
     UNICODE_STRING PortName;
     ULONG MaxMessageLength = 0;
     NTSTATUS Status;
@@ -82,11 +85,6 @@ IopConnectLogPort(VOID)
     if (IopLogPortConnected) return STATUS_SUCCESS;
 
     RtlInitUnicodeString(&PortName, L"\\ErrorLogPort");
-
-    SecurityQos.Length = sizeof(SecurityQos);
-    SecurityQos.ImpersonationLevel = SecurityImpersonation;
-    SecurityQos.ContextTrackingMode = SECURITY_DYNAMIC_TRACKING;
-    SecurityQos.EffectiveOnly = TRUE;
 
     Status = ZwConnectPort(&IopLogPort,
                            &PortName,
@@ -169,6 +167,20 @@ IopSendLogEntry(
     return Status;
 }
 
+static
+VOID
+IopFreeLogEntry(
+    _In_ PERROR_LOG_ENTRY Entry)
+{
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Entry->DriverObject != NULL);
+
+    if (Entry->DeviceObject != NULL) ObDereferenceObject(Entry->DeviceObject);
+    ObDereferenceObject(Entry->DriverObject);
+
+    ExFreePoolWithTag(Entry, TAG_ERROR_LOG);
+}
+
 VOID
 NTAPI
 IopLogWorker(
@@ -194,11 +206,11 @@ IopLogWorker(
     while (TRUE)
     {
         Entry = IopGetErrorLogEntry();
-        if (Entry == NULL) break;
+        if (Entry == NULL) return;
 
         Status = IopSendLogEntry(Entry);
 
-        ExFreePoolWithTag(Entry, TAG_ERROR_LOG);
+        IopFreeLogEntry(Entry);
 
         if (NT_SUCCESS(Status)) continue;
 
@@ -325,14 +337,11 @@ IoFreeErrorLogEntry(
 
     Entry = (PERROR_LOG_ENTRY)ElEntry - 1;
 
-    if (Entry->DeviceObject != NULL) ObDereferenceObject(Entry->DeviceObject);
-    if (Entry->DriverObject != NULL) ObDereferenceObject(Entry->DriverObject);
-
     KeAcquireSpinLock(&IopLogListLock, &OldIrql);
     IopTotalLogSize -= Entry->Size;
     KeReleaseSpinLock(&IopLogListLock, OldIrql);
 
-    ExFreePoolWithTag(Entry, TAG_ERROR_LOG);
+    IopFreeLogEntry(Entry);
 }
 
 VOID
@@ -513,6 +522,7 @@ IoRaiseHardError(
     _In_opt_ PVPB Vpb,
     _In_ PDEVICE_OBJECT RealDeviceObject)
 {
+    PETHREAD Requester = Irp->Tail.Overlay.Thread;
     PIO_STACK_LOCATION StackPtr;
     UNICODE_STRING Name;
     ULONG_PTR Parameters[1];
@@ -522,7 +532,9 @@ IoRaiseHardError(
 
     StackPtr = IoGetCurrentIrpStackLocation(Irp);
 
-    if (PsGetCurrentThread()->HardErrorsAreDisabled)
+    /* A file system may report the error from its own worker thread */
+    if (PsGetCurrentThread()->HardErrorsAreDisabled ||
+        (Requester != NULL && Requester->HardErrorsAreDisabled))
     {
         Irp->IoStatus.Status = STATUS_VERIFY_REQUIRED;
         Irp->IoStatus.Information = 0;
@@ -575,7 +587,7 @@ IoSetThreadHardErrorMode(
     BOOLEAN Previous;
 
     Previous = !Thread->HardErrorsAreDisabled;
-    Thread->HardErrorsAreDisabled = !EnableHardErrors;
+    PsSetThreadHardErrorsAreDisabled(Thread, !EnableHardErrors);
 
     return Previous;
 }

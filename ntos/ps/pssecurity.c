@@ -120,7 +120,7 @@ PspInitializeProcessSecurity(
     Status = SeSubProcessToken(Parented,
                                &Token,
                                TRUE,
-                               MmGetSessionId(PsGetCurrentProcess()));
+                               MmGetNewProcessSessionId());
     PsDereferencePrimaryToken(Parented);
 
     if (!NT_SUCCESS(Status)) return Status;
@@ -250,7 +250,7 @@ PspSetPrimaryToken(
 
     if (NT_SUCCESS(Status))
     {
-        Process->PrimaryTokenFrozen = TRUE;
+        PspSetProcessFlag2(Process, PSF2_PRIMARY_TOKEN_FROZEN_BIT);
         if (OldToken != NULL) ObDereferenceObject(OldToken);
         PspLabelWithPrimaryToken(Process, Process);
     }
@@ -741,8 +741,8 @@ PspSetTokenVirtualization(
         return STATUS_ACCESS_DENIED;
     }
 
-    if (Enable) Token->TokenFlags |= TOKEN_VIRTUALIZE_ENABLED;
-    else Token->TokenFlags &= ~TOKEN_VIRTUALIZE_ENABLED;
+    if (Enable) InterlockedOr((PLONG)&Token->TokenFlags, TOKEN_VIRTUALIZE_ENABLED);
+    else InterlockedAnd((PLONG)&Token->TokenFlags, ~TOKEN_VIRTUALIZE_ENABLED);
 
     SepReleaseTokenLock(Token);
     PsDereferencePrimaryToken(Token);
@@ -772,18 +772,8 @@ NtOpenProcessTokenEx(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(TokenHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, TokenHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = PsOpenTokenOfProcess(ProcessHandle, &Token);
     if (!NT_SUCCESS(Status)) return Status;

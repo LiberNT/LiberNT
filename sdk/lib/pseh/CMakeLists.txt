@@ -4,9 +4,8 @@ if(ARCH STREQUAL "i386")
         i386/seh.s
         i386/seh_prolog.s)
     if(MSVC)
-        list(APPEND ASM_SOURCE
-            i386/except_handler4.s
-            i386/local_unwind4.s)
+        list(APPEND SOURCE i386/except_handler4.c)
+        list(APPEND ASM_SOURCE i386/local_unwind4.s)
     endif()
 endif()
 
@@ -33,7 +32,7 @@ elseif((CMAKE_C_COMPILER_ID STREQUAL "GNU") AND (ARCH STREQUAL "amd64"))
 else()
 
     if(USE_PSEH3)
-        include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/pseh)
+        include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/pseh)
         list(APPEND SOURCE
             i386/pseh3.c
             i386/pseh3_i386.S)

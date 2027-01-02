@@ -385,6 +385,9 @@ InstallSerialPort(IN HDEVINFO DeviceInfoSet,
         return GetLastError();
     }
 
+    if (!bPortNameFound && !PortsRestartSerial(DeviceInfoSet, DeviceInfoData, szPortName))
+        return GetLastError();
+
     /* Get the device description... */
     if (SetupDiGetDeviceRegistryPropertyW(DeviceInfoSet,
                                           DeviceInfoData,

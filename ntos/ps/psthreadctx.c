@@ -13,6 +13,28 @@
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
+/* A thread that runs only in the kernel has no user state, so a handle to one is of no use here */
+static
+NTSTATUS
+PspReferenceUserThread(
+    _In_ HANDLE ThreadHandle,
+    _In_ ACCESS_MASK Access,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Outptr_ PETHREAD *Thread)
+{
+    PETHREAD Found;
+    NTSTATUS Status = PspReferenceThreadHandle(ThreadHandle, Access, AccessMode, &Found);
+
+    if (NT_SUCCESS(Status) && Found->SystemThread)
+    {
+        ObDereferenceObject(Found);
+        Status = STATUS_INVALID_HANDLE;
+    }
+
+    if (NT_SUCCESS(Status)) *Thread = Found;
+    return Status;
+}
+
 /*
  * The register state of a thread lives on its kernel stack, and only the
  * thread itself stands on that stack at a point where the state is whole.
@@ -33,6 +55,9 @@ PspAskThreadForContext(
     PVOID Argument1;
     PVOID Argument2;
     GET_SET_CTX_CONTEXT Request;
+#ifdef _M_ARM64
+    LARGE_INTEGER Timeout;
+#endif
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -69,6 +94,7 @@ PspAskThreadForContext(
      */
     if (Thread == PsGetCurrentThread())
     {
+        Request.Immediate = TRUE;
         Request.Apc.SystemArgument1 = Argument1;
         Request.Apc.SystemArgument2 = Argument2;
 
@@ -91,6 +117,17 @@ PspAskThreadForContext(
     {
         return STATUS_THREAD_IS_TERMINATING;
     }
+
+#ifdef _M_ARM64
+    Timeout.QuadPart = -10 * 10000000LL;
+    Status = KeWaitForSingleObject(&Request.Event, Executive, KernelMode, FALSE, &Timeout);
+    if (Status == STATUS_TIMEOUT && KiChpeCancelContextApc(&Thread->Tcb, &Request.Apc))
+    {
+        Request.Immediate = TRUE;
+        if (!KeInsertQueueApc(&Request.Apc, Argument1, Argument2, IO_NO_INCREMENT))
+            return STATUS_THREAD_IS_TERMINATING;
+    }
+#endif
 
     /*
      * The wait is not alertable and has no timeout: the request lives on this
@@ -194,20 +231,8 @@ NtGetContextThread(
         ContextFlags = ThreadContext->ContextFlags;
     }
 
-    Status = ObReferenceObjectByHandle(ThreadHandle,
-                                       THREAD_GET_CONTEXT,
-                                       PsThreadType,
-                                       PreviousMode,
-                                       (PVOID*)&Thread,
-                                       NULL);
+    Status = PspReferenceUserThread(ThreadHandle, THREAD_GET_CONTEXT, PreviousMode, &Thread);
     if (!NT_SUCCESS(Status)) return Status;
-
-    /* A thread that runs only in the kernel has no user state to report */
-    if (Thread->SystemThread)
-    {
-        ObDereferenceObject(Thread);
-        return STATUS_INVALID_HANDLE;
-    }
 
     RtlZeroMemory(&Context, sizeof(Context));
     Context.ContextFlags = ContextFlags;
@@ -286,19 +311,8 @@ NtSetContextThread(
         Context = *ThreadContext;
     }
 
-    Status = ObReferenceObjectByHandle(ThreadHandle,
-                                       THREAD_SET_CONTEXT,
-                                       PsThreadType,
-                                       PreviousMode,
-                                       (PVOID*)&Thread,
-                                       NULL);
+    Status = PspReferenceUserThread(ThreadHandle, THREAD_SET_CONTEXT, PreviousMode, &Thread);
     if (!NT_SUCCESS(Status)) return Status;
-
-    if (Thread->SystemThread)
-    {
-        ObDereferenceObject(Thread);
-        return STATUS_INVALID_HANDLE;
-    }
 
     if (THREAD_TO_PROCESS(Thread)->RestrictSetThreadContext &&
         Thread != PsGetCurrentThread())

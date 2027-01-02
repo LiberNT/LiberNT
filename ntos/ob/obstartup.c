@@ -12,25 +12,19 @@
 
 /* GLOBALS ********************************************************************/
 
-PDEVICE_MAP ObSystemDeviceMap = NULL;
-ULONG ObpTraceLevel = 0;
-
-CODE_SEG("INIT")
-VOID
-NTAPI
-PsInitializeQuotaSystem(VOID);
-
 ULONG ObpInitializationPhase;
+ULONG ObpTraceLevel;
+PDEVICE_MAP ObSystemDeviceMap;
 
 ULONG ObpObjectSecurityMode = 1;
 ULONG ObpProtectionMode = 0;
 
-/* Optional headers must preserve the low bits used for handle attributes. */
-C_ASSERT((sizeof(OBJECT_HEADER_NAME_INFO) & OBJ_HANDLE_ATTRIBUTES) == 0);
-C_ASSERT((sizeof(OBJECT_HEADER_CREATOR_INFO) & OBJ_HANDLE_ATTRIBUTES) == 0);
-C_ASSERT((sizeof(OBJECT_HEADER_HANDLE_INFO) & OBJ_HANDLE_ATTRIBUTES) == 0);
-C_ASSERT((sizeof(OBJECT_HEADER_QUOTA_INFO) & OBJ_HANDLE_ATTRIBUTES) == 0);
-C_ASSERT((sizeof(OBJECT_HEADER_PROCESS_INFO) & OBJ_HANDLE_ATTRIBUTES) == 0);
+/* A handle table entry leaves out the bits that are zero in every object header address. */
+C_ASSERT((sizeof(OBJECT_HEADER_NAME_INFO) % MEMORY_ALLOCATION_ALIGNMENT) == 0);
+C_ASSERT((sizeof(OBJECT_HEADER_CREATOR_INFO) % MEMORY_ALLOCATION_ALIGNMENT) == 0);
+C_ASSERT((sizeof(OBJECT_HEADER_HANDLE_INFO) % MEMORY_ALLOCATION_ALIGNMENT) == 0);
+C_ASSERT((sizeof(OBJECT_HEADER_QUOTA_INFO) % MEMORY_ALLOCATION_ALIGNMENT) == 0);
+C_ASSERT((sizeof(OBJECT_HEADER_PROCESS_INFO) % MEMORY_ALLOCATION_ALIGNMENT) == 0);
 #ifndef _WIN64
 C_ASSERT(sizeof(OBJECT_HEADER_NAME_INFO) == 16);
 C_ASSERT(sizeof(OBJECT_HEADER_CREATOR_INFO) == 16);
@@ -38,6 +32,15 @@ C_ASSERT(sizeof(OBJECT_HEADER_CREATOR_INFO) == 16);
 
 #ifdef _WIN64
 C_ASSERT(sizeof(OBJECT_HEADER) == 56);
+C_ASSERT(FIELD_OFFSET(DEVICE_MAP, GlobalDosDevicesDirectory) == 0x8);
+C_ASSERT(FIELD_OFFSET(DEVICE_MAP, ServerSilo) == 0x10);
+C_ASSERT(FIELD_OFFSET(DEVICE_MAP, GlobalDeviceMap) == 0x18);
+C_ASSERT(FIELD_OFFSET(DEVICE_MAP, DriveObject) == 0x20);
+C_ASSERT(FIELD_OFFSET(DEVICE_MAP, ReferenceCount) == 0xF0);
+C_ASSERT(FIELD_OFFSET(DEVICE_MAP, DosDevicesDirectoryHandle) == 0xF8);
+C_ASSERT(FIELD_OFFSET(DEVICE_MAP, DriveMap) == 0x100);
+C_ASSERT(FIELD_OFFSET(DEVICE_MAP, DriveType) == 0x104);
+C_ASSERT(sizeof(DEVICE_MAP) == 0x128);
 C_ASSERT(FIELD_OFFSET(OBJECT_HEADER, PointerCount) == 0);
 C_ASSERT(FIELD_OFFSET(OBJECT_HEADER, HandleCount) == 8);
 C_ASSERT(FIELD_OFFSET(OBJECT_HEADER, Lock) == 16);
@@ -102,58 +105,60 @@ C_ASSERT(FIELD_OFFSET(OBJECT_TYPE, SeTrustConstraintMask) == 220);
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
+/* Who may use \KernelObjects, which holds the system-wide events every process has to find */
+static const OBP_GRANT ObpKernelObjectsGrants[] =
+{
+    { &SeWorldSid, GENERIC_READ, 0 },
+    { &SeAliasAdminsSid, GENERIC_ALL, 0 },
+    { &SeLocalSystemSid, GENERIC_ALL, 0 },
+};
+
+typedef struct _OBP_GRANTED_DESCRIPTOR
+{
+    SECURITY_DESCRIPTOR Descriptor;
+    ACL Dacl;
+} OBP_GRANTED_DESCRIPTOR, *POBP_GRANTED_DESCRIPTOR;
+
 /*
- * \KernelObjects holds the system-wide events every process has to find, so it
- * is readable by everyone and writable only by the system and administrators.
+ * Turns a list of grants into a descriptor with that DACL, in the same order.
+ * The descriptor and its DACL are one allocation, which the caller frees.
  */
 CODE_SEG("INIT")
-static
 NTSTATUS
-ObpCreateKernelObjectsSD(
+NTAPI
+ObpBuildGrantedDescriptor(
+    _In_reads_(Count) PCOBP_GRANT Grants,
+    _In_ ULONG Count,
     _Outptr_ PSECURITY_DESCRIPTOR *SecurityDescriptor)
 {
-    PSECURITY_DESCRIPTOR Sd;
+    POBP_GRANTED_DESCRIPTOR Block;
+    ULONG DaclSize = sizeof(ACL), Index;
     NTSTATUS Status;
-    ULONG AclSize;
-    PACL Dacl;
 
-    AclSize = sizeof(ACL) +
-              sizeof(ACE) + RtlLengthSid(SeWorldSid) +
-              sizeof(ACE) + RtlLengthSid(SeAliasAdminsSid) +
-              sizeof(ACE) + RtlLengthSid(SeLocalSystemSid);
+    ASSERT(Count != 0);
 
-    Sd = ExAllocatePoolWithTag(PagedPool,
-                               sizeof(SECURITY_DESCRIPTOR) + AclSize,
-                               TAG_SD);
-    if (Sd == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    for (Index = 0; Index < Count; Index++)
+        DaclSize += sizeof(ACE) + RtlLengthSid(*Grants[Index].Sid);
 
-    Status = RtlCreateSecurityDescriptor(Sd, SECURITY_DESCRIPTOR_REVISION);
+    Block = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(OBP_GRANTED_DESCRIPTOR, Dacl) + DaclSize, TAG_SD);
+    if (Block == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = RtlCreateAcl(&Block->Dacl, DaclSize, ACL_REVISION);
+    for (Index = 0; NT_SUCCESS(Status) && Index < Count; Index++)
+    {
+        Status = RtlAddAccessAllowedAceEx(&Block->Dacl, ACL_REVISION, Grants[Index].AceFlags,
+                                          Grants[Index].Access, *Grants[Index].Sid);
+    }
+
+    if (NT_SUCCESS(Status)) Status = RtlCreateSecurityDescriptor(&Block->Descriptor, SECURITY_DESCRIPTOR_REVISION);
+    if (NT_SUCCESS(Status)) Status = RtlSetDaclSecurityDescriptor(&Block->Descriptor, TRUE, &Block->Dacl, FALSE);
+
     if (NT_SUCCESS(Status))
-    {
-        Dacl = (PACL)((PUCHAR)Sd + sizeof(SECURITY_DESCRIPTOR));
+        *SecurityDescriptor = &Block->Descriptor;
+    else
+        ExFreePoolWithTag(Block, TAG_SD);
 
-        Status = RtlCreateAcl(Dacl, AclSize, ACL_REVISION);
-        if (NT_SUCCESS(Status))
-            Status = RtlAddAccessAllowedAce(Dacl, ACL_REVISION, GENERIC_READ,
-                                            SeWorldSid);
-        if (NT_SUCCESS(Status))
-            Status = RtlAddAccessAllowedAce(Dacl, ACL_REVISION, GENERIC_ALL,
-                                            SeAliasAdminsSid);
-        if (NT_SUCCESS(Status))
-            Status = RtlAddAccessAllowedAce(Dacl, ACL_REVISION, GENERIC_ALL,
-                                            SeLocalSystemSid);
-        if (NT_SUCCESS(Status))
-            Status = RtlSetDaclSecurityDescriptor(Sd, TRUE, Dacl, FALSE);
-    }
-
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Sd, TAG_SD);
-        return Status;
-    }
-
-    *SecurityDescriptor = Sd;
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 /*
@@ -468,7 +473,8 @@ ObpInitPhase1(VOID)
                                          &ObpRootDirectoryObject);
     if (!NT_SUCCESS(Status)) return FALSE;
 
-    Status = ObpCreateKernelObjectsSD(&KernelObjectsSd);
+    Status = ObpBuildGrantedDescriptor(ObpKernelObjectsGrants, RTL_NUMBER_OF(ObpKernelObjectsGrants),
+                                       &KernelObjectsSd);
     if (!NT_SUCCESS(Status)) return FALSE;
 
     Status = ObpCreatePermanentDirectory(L"\\KernelObjects",

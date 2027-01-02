@@ -194,7 +194,7 @@ BEGIN
     ICON "", IDC_RUNDLG_ICON, 7, 11, 18, 20, WS_VISIBLE
     LTEXT "Введите имя программы, папки, документа или ресурс Интернета, и LiberNT откроет их.", 12289, 36, 11, 185, 18
     LTEXT "&Открыть:", 12305, 7, 39, 34, 10
-    CONTROL "", IDC_RUNDLG_EDITPATH, "COMBOBOX", WS_TABSTOP | WS_GROUP | WS_VSCROLL | WS_VISIBLE | CBS_AUTOHSCROLL | CBS_DROPDOWN, 43, 37, 177, 100
+    CONTROL "", IDC_RUNDLG_EDITPATH, "COMBOBOX", WS_TABSTOP | WS_GROUP | WS_VSCROLL | WS_VISIBLE | CBS_AUTOHSCROLL | CBS_DROPDOWN | CBS_DISABLENOSCROLL, 43, 37, 177, 100
     DEFPUSHBUTTON "OK", IDOK, 36, 70, 59, 14
     PUSHBUTTON "Отмена", IDCANCEL, 98, 70, 59, 14
     PUSHBUTTON "Об&зор...", 12288, 160, 70, 59, 14
@@ -741,10 +741,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Комментарии"
     IDS_SHV_COLUMN_LOCATION "Расположение"
     IDS_SHV_COLUMN_MODEL "Модель"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Устройства и диски (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Системные расположения (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Устройства и диски"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Системные расположения"
     IDS_COMPUTER_FREE_SPACE "%s свободно из %s"
-    IDS_COMPUTER_FOLDERS "Папки (%u)"
+    IDS_COMPUTER_FOLDERS "Папки"
 
     /* special folders */
     IDS_DESKTOP "Рабочий стол"
@@ -950,6 +950,7 @@ BEGIN
 
     IDS_OPEN_VERB "&Открыть"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "Эта папка пуста."
     IDS_EXPLORE_VERB "О&ткрыть в дереве"
     IDS_RUNAS_VERB "Запустить как..."
     IDS_EDIT_VERB "Изменить"
@@ -1064,4 +1065,17 @@ BEGIN
     IDS_FILE_EXPLORER "Проводник"
     IDS_SEARCHBAND_COMMAND "Поиск"
     IDS_FOLDERSHORTCUT_TYPE "Ярлык папки"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

@@ -22,7 +22,7 @@ enum algid
 {
     /* symmetric */
     AES,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RC2,
     TDES,
     DES,
@@ -34,7 +34,10 @@ enum algid
     DSA,
     ECDSA,
     ECDSA_P256,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+    ECDSA_P384,
+    ECDSA_P521,
+    ECDH,
     ECDH_P256,
     ECDH_P384,
     ECDH_P521,
@@ -45,10 +48,12 @@ struct key
 {
     enum algid algid;
     BCRYPT_KEY_HANDLE bcrypt_key;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL finalized;
     BOOL imported;
     BOOL public_only;
+    const struct ecc_curve *curve;
+    BOOL unnamed_curve;
     WCHAR *name;
     DWORD flags;
     UCHAR iv[16];
@@ -66,7 +71,7 @@ enum object_type
 {
     KEY,
     STORAGE_PROVIDER,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SECRET,
 #endif
 };
@@ -76,15 +81,18 @@ struct object_property
     WCHAR *key;
     DWORD value_size;
     void *value;
+#ifdef __LIBERNT__
+    BOOL custom;
+#endif
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define NCRYPT_OBJECT_MAGIC 0x4A424F4E
 #endif
 
 struct object
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD magic;
 #endif
     enum object_type type;
@@ -95,8 +103,12 @@ struct object
     {
         struct key key;
         struct storage_provider storage_provider;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         BCRYPT_SECRET_HANDLE secret;
 #endif
     };
 };
+
+#ifdef __LIBERNT__
+SECURITY_STATUS map_ntstatus(NTSTATUS status);
+#endif

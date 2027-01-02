@@ -78,18 +78,8 @@ NtCreateSemaphore(
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(SemaphoreHandle);
-        }
-        _SEH2_EXCEPT(ExSystemExceptionFilter())
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, SemaphoreHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObCreateObject(PreviousMode,
                             ExSemaphoreObjectType,
@@ -145,18 +135,8 @@ NtOpenSemaphore(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(SemaphoreHandle);
-        }
-        _SEH2_EXCEPT(ExSystemExceptionFilter())
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, SemaphoreHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObOpenObjectByName(ObjectAttributes,
                                 ExSemaphoreObjectType,
@@ -384,18 +364,8 @@ NtCreateMutant(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(MutantHandle);
-        }
-        _SEH2_EXCEPT(ExSystemExceptionFilter())
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, MutantHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObCreateObject(PreviousMode,
                             ExMutantObjectType,
@@ -451,18 +421,8 @@ NtOpenMutant(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(MutantHandle);
-        }
-        _SEH2_EXCEPT(ExSystemExceptionFilter())
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, MutantHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObOpenObjectByName(ObjectAttributes,
                                 ExMutantObjectType,
@@ -644,6 +604,7 @@ NtQueryMutant(
     }
     else
     {
+        RtlZeroMemory(&Basic, sizeof(Basic));
         Basic.CurrentCount = KeReadStateMutant(Mutant);
         Basic.OwnedByCaller = (Mutant->OwnerThread == KeGetCurrentThread());
         Basic.AbandonedState = Mutant->Abandoned;

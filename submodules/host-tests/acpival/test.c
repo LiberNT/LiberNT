@@ -5,17 +5,14 @@
  * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
-#include <acpival.h>
-#include <acpifault.h>
-#include <stdarg.h>
-#include <stdio.h>
-#include <string.h>
+#include "hal/arch/common/acpi/acpival.c"
+#include "hal/arch/common/acpi/acpifault.c"
+#include <hostrt.h>
 
-static int Failures;
 static char LastPrint[256];
 static unsigned Prints;
 
-VOID
+ULONG
 DbgPrint(
     PCSTR Format,
     ...)
@@ -26,15 +23,8 @@ DbgPrint(
     vsnprintf(LastPrint, sizeof(LastPrint), Format, Arguments);
     va_end(Arguments);
     Prints++;
+    return STATUS_SUCCESS;
 }
-
-#define CHECK(condition) \
-    do { \
-        if (!(condition)) { \
-            printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
-            Failures++; \
-        } \
-    } while (0)
 
 static
 VOID
@@ -67,51 +57,51 @@ TestTableHeader(VOID)
     HALP_ACPI_CHECK Check;
 
     MakeTable(Table, 36, "TEST");
-    CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiAccepted);
-    CHECK(Check.Signature == 0x54534554);
-    CHECK(Check.Length == 36);
-    CHECK(Check.Sum == 0);
-    CHECK(Check.Revision == 2);
+    HOST_CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiAccepted);
+    HOST_CHECK(Check.Signature == 0x54534554);
+    HOST_CHECK(Check.Length == 36);
+    HOST_CHECK(Check.Sum == 0);
+    HOST_CHECK(Check.Revision == 2);
 
     /* Extra mapped bytes beyond the declared length are not an error */
-    CHECK(HalpAcpiCheckTable(Table, sizeof(Table), &Check) == HalpAcpiAccepted);
+    HOST_CHECK(HalpAcpiCheckTable(Table, sizeof(Table), &Check) == HalpAcpiAccepted);
 
     /* Nothing readable at all */
-    CHECK(HalpAcpiCheckTable(Table, 8, &Check) == HalpAcpiBadLength);
+    HOST_CHECK(HalpAcpiCheckTable(Table, 8, &Check) == HalpAcpiBadLength);
 
     /* A lowercase fourth byte is not a name character */
     MakeTable(Table, 36, "TESx");
-    CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiBadSignature);
+    HOST_CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiBadSignature);
 
     /* The Alert Standard Format table ends its signature with an exclamation mark */
     MakeTable(Table, 36, "ASF!");
-    CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiAccepted);
-    CHECK(Check.Signature == 0x21465341);
+    HOST_CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiAccepted);
+    HOST_CHECK(Check.Signature == 0x21465341);
 
     /* It is accepted in that position only */
     MakeTable(Table, 36, "A!SF");
-    CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiBadSignature);
+    HOST_CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiBadSignature);
     MakeTable(Table, 36, "!ASF");
-    CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiBadSignature);
+    HOST_CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiBadSignature);
 
     /* Declared length below the header size */
     MakeTable(Table, 36, "TEST");
     Table[4] = 20;
     Table[5] = 0;
     Table[9] = 0;
-    CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiBadLength);
-    CHECK(Check.Length == 20);
+    HOST_CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiBadLength);
+    HOST_CHECK(Check.Length == 20);
 
     /* Declared length beyond the mapped bytes */
     MakeTable(Table, 36, "TEST");
     Table[4] = 64;
-    CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiBadLength);
+    HOST_CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiBadLength);
 
     /* One byte off in the checksum */
     MakeTable(Table, 36, "TEST");
     Table[9] ^= 1;
-    CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiBadChecksum);
-    CHECK(Check.Sum != 0);
+    HOST_CHECK(HalpAcpiCheckTable(Table, 36, &Check) == HalpAcpiBadChecksum);
+    HOST_CHECK(Check.Sum != 0);
 }
 
 static UCHAR BigTable[0x10000];
@@ -125,19 +115,19 @@ TestTableRange(VOID)
     ULONG Available;
 
     /* The range starts at the table and ends where the firmware says */
-    CHECK(HalpAcpiRangeLength(0x1000, 0x2000, 0x1000) == 0x1000);
-    CHECK(HalpAcpiRangeLength(0x1000, 0x2000, 0x1800) == 0x800);
-    CHECK(HalpAcpiRangeLength(0x1000, 0x2000, 0x2000) == 0);
-    CHECK(HalpAcpiRangeLength(0x1000, 0x2000, 0xFFF) == 0);
+    HOST_CHECK(HalpAcpiRangeLength(0x1000, 0x2000, 0x1000) == 0x1000);
+    HOST_CHECK(HalpAcpiRangeLength(0x1000, 0x2000, 0x1800) == 0x800);
+    HOST_CHECK(HalpAcpiRangeLength(0x1000, 0x2000, 0x2000) == 0);
+    HOST_CHECK(HalpAcpiRangeLength(0x1000, 0x2000, 0xFFF) == 0);
 
     /* A range wider than a 32-bit length is clamped */
-    CHECK(HalpAcpiRangeLength(0, 0x100000000ULL, 0) == MAXULONG);
-    CHECK(HalpAcpiRangeLength(0, 0x100000000ULL, 0x80000000ULL) == 0x80000000);
+    HOST_CHECK(HalpAcpiRangeLength(0, 0x100000000ULL, 0) == MAXULONG);
+    HOST_CHECK(HalpAcpiRangeLength(0, 0x100000000ULL, 0x80000000ULL) == 0x80000000);
 
     /* A table inside its region is accepted */
     MakeTable(Table, 0x80, "TEST");
     Available = HalpAcpiRangeLength(0x1000, 0x2000, 0x1000);
-    CHECK(HalpAcpiCheckTable(Table, Available, &Check) == HalpAcpiAccepted);
+    HOST_CHECK(HalpAcpiCheckTable(Table, Available, &Check) == HalpAcpiAccepted);
 
     /* A header claiming 64 KiB inside a 4 KiB region is too long */
     MakeTable(Table, 36, "TEST");
@@ -146,15 +136,15 @@ TestTableRange(VOID)
     Table[6] = 0x01;
     Table[7] = 0x00;
     Available = HalpAcpiRangeLength(0x1000, 0x2000, 0x1000);
-    CHECK(Available == 0x1000);
-    CHECK(HalpAcpiCheckTable(Table, Available, &Check) == HalpAcpiBadLength);
-    CHECK(Check.Length == 0x10000);
+    HOST_CHECK(Available == 0x1000);
+    HOST_CHECK(HalpAcpiCheckTable(Table, Available, &Check) == HalpAcpiBadLength);
+    HOST_CHECK(Check.Length == 0x10000);
 
     /* A sound 64 KiB table passes on its own length and fails on the region */
     MakeTable(BigTable, sizeof(BigTable), "TEST");
-    CHECK(HalpAcpiCheckTable(BigTable, sizeof(BigTable), &Check) == HalpAcpiAccepted);
-    CHECK(HalpAcpiCheckTable(BigTable, Available, &Check) == HalpAcpiBadLength);
-    CHECK(Check.Length == 0x10000);
+    HOST_CHECK(HalpAcpiCheckTable(BigTable, sizeof(BigTable), &Check) == HalpAcpiAccepted);
+    HOST_CHECK(HalpAcpiCheckTable(BigTable, Available, &Check) == HalpAcpiBadLength);
+    HOST_CHECK(Check.Length == 0x10000);
 }
 
 static
@@ -168,7 +158,7 @@ TestSubtables(VOID)
     memset(Table, 0, sizeof(Table));
 
     /* No entries at all */
-    CHECK(HalpAcpiCheckSubtables(Table, 0, 0, &Offset, &Type) == HalpAcpiAccepted);
+    HOST_CHECK(HalpAcpiCheckSubtables(Table, 0, 0, &Offset, &Type) == HalpAcpiAccepted);
 
     /* Three well-formed entries: 8 + 8 + 4 bytes */
     Table[0] = 1;
@@ -177,28 +167,28 @@ TestSubtables(VOID)
     Table[9] = 8;
     Table[16] = 3;
     Table[17] = 4;
-    CHECK(HalpAcpiCheckSubtables(Table, 0, 20, &Offset, &Type) == HalpAcpiAccepted);
+    HOST_CHECK(HalpAcpiCheckSubtables(Table, 0, 20, &Offset, &Type) == HalpAcpiAccepted);
 
     /* An entry cannot be shorter than its own two header bytes */
     Table[17] = 1;
-    CHECK(HalpAcpiCheckSubtables(Table, 0, 20, &Offset, &Type) == HalpAcpiBadSubtable);
-    CHECK(Offset == 16);
-    CHECK(Type == 3);
+    HOST_CHECK(HalpAcpiCheckSubtables(Table, 0, 20, &Offset, &Type) == HalpAcpiBadSubtable);
+    HOST_CHECK(Offset == 16);
+    HOST_CHECK(Type == 3);
 
     /* An entry that runs past the end of the table */
     Table[17] = 30;
-    CHECK(HalpAcpiCheckSubtables(Table, 0, 20, &Offset, &Type) == HalpAcpiBadSubtable);
-    CHECK(Offset == 16);
+    HOST_CHECK(HalpAcpiCheckSubtables(Table, 0, 20, &Offset, &Type) == HalpAcpiBadSubtable);
+    HOST_CHECK(Offset == 16);
 
     /* A trailing byte that cannot hold an entry header */
     Table[17] = 4;
-    CHECK(HalpAcpiCheckSubtables(Table, 0, 21, &Offset, &Type) == HalpAcpiBadSubtable);
-    CHECK(Offset == 20);
-    CHECK(Type == 0);
+    HOST_CHECK(HalpAcpiCheckSubtables(Table, 0, 21, &Offset, &Type) == HalpAcpiBadSubtable);
+    HOST_CHECK(Offset == 20);
+    HOST_CHECK(Type == 0);
 
     /* A first-entry offset beyond the table */
-    CHECK(HalpAcpiCheckSubtables(Table, 21, 20, &Offset, &Type) == HalpAcpiBadSubtable);
-    CHECK(Offset == 21);
+    HOST_CHECK(HalpAcpiCheckSubtables(Table, 21, 20, &Offset, &Type) == HalpAcpiBadSubtable);
+    HOST_CHECK(Offset == 21);
 }
 
 static
@@ -210,65 +200,65 @@ TestFaults(VOID)
     unsigned Index;
 
     /* A clean boot reports nothing */
-    CHECK(HalpAcpiFaultCount() == 0);
+    HOST_CHECK(HalpAcpiFaultCount() == 0);
     Total = HalpAcpiQueryFaults(NULL, 0, &Copied);
-    CHECK(Total == 0);
-    CHECK(Copied == 0);
+    HOST_CHECK(Total == 0);
+    HOST_CHECK(Copied == 0);
     Prints = 0;
     HalpAcpiReportFaults();
-    CHECK(Prints == 0);
+    HOST_CHECK(Prints == 0);
 
     HalpAcpiRecordFault(0x54534554, HalpAcpiFaultBadChecksum, 0, 0, 0x7F, 36);
     HalpAcpiRecordFault(0x54534554, HalpAcpiFaultProcessorIgnored, 0, 64, 1, 0x100);
-    CHECK(HalpAcpiFaultCount() == 2);
-    CHECK(HalpAcpiGetFault(0, &Fault) == TRUE);
-    CHECK(Fault.Signature == 0x54534554);
-    CHECK(Fault.Reason == HalpAcpiFaultBadChecksum);
-    CHECK(Fault.Value1 == 0x7F);
-    CHECK(HalpAcpiGetFault(1, &Fault) == TRUE);
-    CHECK(Fault.Reason == HalpAcpiFaultProcessorIgnored);
-    CHECK(Fault.Type == 0);
-    CHECK(Fault.Offset == 64);
-    CHECK(HalpAcpiGetFault(2, &Fault) == FALSE);
+    HOST_CHECK(HalpAcpiFaultCount() == 2);
+    HOST_CHECK(HalpAcpiGetFault(0, &Fault) == TRUE);
+    HOST_CHECK(Fault.Signature == 0x54534554);
+    HOST_CHECK(Fault.Reason == HalpAcpiFaultBadChecksum);
+    HOST_CHECK(Fault.Value1 == 0x7F);
+    HOST_CHECK(HalpAcpiGetFault(1, &Fault) == TRUE);
+    HOST_CHECK(Fault.Reason == HalpAcpiFaultProcessorIgnored);
+    HOST_CHECK(Fault.Type == 0);
+    HOST_CHECK(Fault.Offset == 64);
+    HOST_CHECK(HalpAcpiGetFault(2, &Fault) == FALSE);
 
     Copied = 0;
     Total = HalpAcpiQueryFaults(Faults, sizeof(Faults), &Copied);
-    CHECK(Total == 2);
-    CHECK(Copied == 2);
-    CHECK(Faults[0].Signature == 0x54534554);
-    CHECK(Faults[0].Reason == HalpAcpiFaultBadChecksum);
-    CHECK(Faults[1].Offset == 64);
+    HOST_CHECK(Total == 2);
+    HOST_CHECK(Copied == 2);
+    HOST_CHECK(Faults[0].Signature == 0x54534554);
+    HOST_CHECK(Faults[0].Reason == HalpAcpiFaultBadChecksum);
+    HOST_CHECK(Faults[1].Offset == 64);
 
     /* A buffer that holds one whole record copies exactly one */
     Copied = 0;
     Total = HalpAcpiQueryFaults(Faults, sizeof(HALP_ACPI_FAULT) + 4, &Copied);
-    CHECK(Total == 2);
-    CHECK(Copied == 1);
+    HOST_CHECK(Total == 2);
+    HOST_CHECK(Copied == 1);
 
     Prints = 0;
     HalpAcpiReportFaults();
-    CHECK(Prints == 2);
-    CHECK(strstr(LastPrint, "processor ignored") != NULL);
+    HOST_CHECK(Prints == 2);
+    HOST_CHECK(strstr(LastPrint, "processor ignored") != NULL);
 
     /* The detail window is bounded; the count is not */
     for (Index = 0; Index < 20; Index++)
         HalpAcpiRecordFault(0x54534554, HalpAcpiFaultBadChecksum, 0, 0, Index, 36);
 
-    CHECK(HalpAcpiFaultCount() == 22);
-    CHECK(HalpAcpiGetFault(15, &Fault) == TRUE);
-    CHECK(HalpAcpiGetFault(16, &Fault) == FALSE);
+    HOST_CHECK(HalpAcpiFaultCount() == 22);
+    HOST_CHECK(HalpAcpiGetFault(15, &Fault) == TRUE);
+    HOST_CHECK(HalpAcpiGetFault(16, &Fault) == FALSE);
 
     Copied = 0;
     Total = HalpAcpiQueryFaults(Faults, sizeof(Faults), &Copied);
-    CHECK(Total == 22);
-    CHECK(Copied == HALP_ACPI_FAULT_SLOTS);
-    CHECK(Faults[HALP_ACPI_FAULT_SLOTS - 1].Value1 == 13);
-    CHECK(HalpAcpiQueryFaults(Faults, sizeof(Faults), NULL) == 22);
+    HOST_CHECK(Total == 22);
+    HOST_CHECK(Copied == HALP_ACPI_FAULT_SLOTS);
+    HOST_CHECK(Faults[HALP_ACPI_FAULT_SLOTS - 1].Value1 == 13);
+    HOST_CHECK(HalpAcpiQueryFaults(Faults, sizeof(Faults), NULL) == 22);
 
     Prints = 0;
     HalpAcpiReportFaults();
-    CHECK(Prints == HALP_ACPI_FAULT_SLOTS + 1);
-    CHECK(strstr(LastPrint, "6 further fault(s) not retained") != NULL);
+    HOST_CHECK(Prints == HALP_ACPI_FAULT_SLOTS + 1);
+    HOST_CHECK(strstr(LastPrint, "6 further fault(s) not retained") != NULL);
 }
 
 int
@@ -279,12 +269,5 @@ main(VOID)
     TestSubtables();
     TestFaults();
 
-    if (Failures != 0)
-    {
-        printf("%d check(s) failed\n", Failures);
-        return 1;
-    }
-
-    printf("all checks passed\n");
-    return 0;
+    return HOST_CHECK_DONE();
 }

@@ -34,7 +34,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwmapi);
 #define NT_SUCCESS(Status) (((NTSTATUS)(Status)) >= 0)
 #endif
 
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 
 #define DWM_DX_MAX_DEVICES 8
 #define DWM_DX_MAX_SURFACES 128
@@ -561,8 +560,7 @@ DwmDxGpuPublishWorker(PVOID Parameter)
                 Exchange.ReadyEvent = (ULONGLONG)(ULONG_PTR)Item.ReleaseEvent;
                 Exchange.UpdateRect.right = (LONG)Item.ClientWidth;
                 Exchange.UpdateRect.bottom = (LONG)Item.ClientHeight;
-                Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                                      DWM_ROUTINE_DXSURFACE);
+                Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
                 if (!NT_SUCCESS(Status))
                     SetEvent(Item.ReleaseEvent);
             }
@@ -728,6 +726,19 @@ DwmDxQueueGpuSurface(DWM_DX_GPU_SURFACE *Surface,
     return E_PENDING;
 }
 
+static BOOL
+DwmDxIsTransientCreateFailure(NTSTATUS Status)
+{
+    return Status == STATUS_NO_MEMORY ||
+           Status == STATUS_INSUFFICIENT_RESOURCES ||
+           Status == STATUS_GRAPHICS_NO_VIDEO_MEMORY ||
+           Status == STATUS_DEVICE_BUSY ||
+           Status == STATUS_DEVICE_NOT_READY ||
+           Status == STATUS_DELETE_PENDING ||
+           Status == STATUS_IO_TIMEOUT ||
+           Status == STATUS_DEVICE_REMOVED;
+}
+
 static NTSTATUS
 DwmDxRegisterSurface(HWND Window,
                      const LUID *Luid,
@@ -780,10 +791,9 @@ DwmDxRegisterSurface(HWND Window,
     {
         DwmDxReportFailure("create_allocation", Status);
         if (Status == STATUS_INVALID_PARAMETER || Status == STATUS_NOT_SUPPORTED)
-        {
             g_DxDevices[DeviceIndex].NoOsSurface = TRUE;
+        if (!DwmDxIsTransientCreateFailure(Status))
             Status = STATUS_NOT_SUPPORTED;
-        }
         return Status;
     }
     if (Create.hResource == 0 || Create.hGlobalShare == 0 ||
@@ -852,8 +862,7 @@ DwmDxRegisterSurface(HWND Window,
     Exchange.GlobalShare = Create.hGlobalShare;
     Exchange.Info = RuntimeInfo;
     Exchange.ReadyEvent = (ULONGLONG)(ULONG_PTR)ReadyEvent;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (!NT_SUCCESS(Status))
     {
         D3DKMT_DESTROYALLOCATION Destroy;
@@ -894,8 +903,7 @@ DwmDxReregisterSurface(DWM_DX_SURFACE *Surface)
     Exchange.GlobalShare = Surface->hGlobalShare;
     Exchange.Info = Surface->Info;
     Exchange.ReadyEvent = (ULONGLONG)(ULONG_PTR)Surface->ReadyEvent;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (NT_SUCCESS(Status))
         Surface->Generation = Exchange.Generation;
     return Status;
@@ -915,8 +923,7 @@ DwmDxIssueSurface(const DWM_DX_SURFACE *Surface,
     Exchange.Window = (ULONGLONG)(ULONG_PTR)Surface->Window;
     Exchange.AdapterLuid = *Luid;
     Exchange.GlobalShare = Surface->hGlobalShare;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (NT_SUCCESS(Status))
         *UpdateId = Exchange.UpdateId;
     return Status;
@@ -932,7 +939,7 @@ DwmDxCancelGdiSurface(HWND Window, ULONGLONG UpdateId)
     Exchange.Action = DWM_DX_SURFACE_CANCEL_GDI;
     Exchange.Window = (ULONGLONG)(ULONG_PTR)Window;
     Exchange.UpdateId = UpdateId;
-    (void)NtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    (void)DwmKmDxSurface((DWORD_PTR)&Exchange);
 }
 
 static NTSTATUS
@@ -940,7 +947,8 @@ DwmDxIssueGdiSurface(HWND Window,
                      const LUID *Luid,
                      UINT *Format,
                      HANDLE *SharedSurface,
-                     ULONGLONG *UpdateId)
+                     ULONGLONG *UpdateId,
+                     BOOL *BltViaGdi)
 {
     DWM_DX_SHARED_SURFACE_INFO RuntimeInfo;
     DWM_DX_SURFACE_EXCHANGE Exchange;
@@ -952,10 +960,14 @@ DwmDxIssueGdiSurface(HWND Window,
     Exchange.StructSize = sizeof(Exchange);
     Exchange.Action = DWM_DX_SURFACE_ISSUE_GDI;
     Exchange.Window = (ULONGLONG)(ULONG_PTR)Window;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (!NT_SUCCESS(Status))
         return Status;
+    if ((Exchange.Flags & DWM_DX_ISSUE_GDI_SYSTEM_MEMORY) != 0)
+    {
+        *BltViaGdi = TRUE;
+        return STATUS_SUCCESS;
+    }
 
     Status = DwmDxGetDevice(Luid, &DeviceIndex);
     if (NT_SUCCESS(Status))
@@ -1178,10 +1190,16 @@ DwmpDxGetWindowSharedSurface(HWND Window,
 
     if ((Flags & DWM_DX_REDIRECTION_GDI_SURFACE) != 0)
     {
+        BOOL BltViaGdi = FALSE;
+
+        /* TODO: a GDI redirection surface on another adapter is also answered with DWM_S_GDI_REDIRECTION_SURFACE_BLT_VIA_GDI */
         EnterCriticalSection(&g_DxLock);
         Status = DwmDxIssueGdiSurface(Window, &AdapterLuid,
-                                      Format, SharedSurface, UpdateId);
+                                      Format, SharedSurface, UpdateId,
+                                      &BltViaGdi);
         LeaveCriticalSection(&g_DxLock);
+        if (NT_SUCCESS(Status) && BltViaGdi)
+            return DWM_S_GDI_REDIRECTION_SURFACE_BLT_VIA_GDI;
         if (NT_SUCCESS(Status))
             return DWM_S_GDI_REDIRECTION_SURFACE;
         if (Status == STATUS_DEVICE_BUSY)
@@ -1273,8 +1291,7 @@ DwmDxUpdateWindowSharedSurfaceInternal(HWND Window,
     }
     if (UpdateRect != NULL)
         Exchange.UpdateRect = *(const RECTL *)UpdateRect;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (Status == STATUS_NOT_FOUND)
         return S_FALSE;
     if (!NT_SUCCESS(Status))
@@ -1532,8 +1549,7 @@ DwmpDxRetireWindowPixels(HWND Window)
     Exchange.GlobalShare = Surface->hGlobalShare;
     Exchange.Generation = Surface->Generation;
     GlobalShare = Surface->hGlobalShare;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (Status == STATUS_DEVICE_BUSY)
     {
         HANDLE BusyEvent = NULL;
@@ -1569,8 +1585,7 @@ DwmpDxRetireWindowPixels(HWND Window)
         Exchange.AdapterLuid = g_DxDevices[Surface->DeviceIndex].Luid;
         Exchange.GlobalShare = Surface->hGlobalShare;
         Exchange.Generation = Surface->Generation;
-        Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                              DWM_ROUTINE_DXSURFACE);
+        Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     }
     if (Status == STATUS_DEVICE_BUSY)
     {
@@ -1631,8 +1646,7 @@ DwmpDxPublishWindowSurface(HWND Window,
     Exchange.ReadyEvent = (ULONGLONG)(ULONG_PTR)ReleaseEvent;
     Exchange.UpdateRect.right = (LONG)Width;
     Exchange.UpdateRect.bottom = (LONG)Height;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     return DwmDxStatusToHresult(Status);
 }
 
@@ -1809,6 +1823,18 @@ DwmpDxGetWindowGpuSurface(HWND Window,
     }
 
     return E_PENDING;
+}
+
+/* S_OK when the caller has to draw the next frame into the window with GDI */
+HRESULT WINAPI
+DwmpDxBeginDirectPresent(HWND Window)
+{
+    DWM_DX_SURFACE_EXCHANGE Exchange = {0};
+
+    Exchange.StructSize = sizeof(Exchange);
+    Exchange.Action = DWM_DX_SURFACE_DIRECT;
+    Exchange.Window = (ULONG_PTR)Window;
+    return NT_SUCCESS((NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange)) ? S_OK : S_FALSE;
 }
 
 HRESULT WINAPI

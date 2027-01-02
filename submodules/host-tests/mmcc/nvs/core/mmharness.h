@@ -14,6 +14,9 @@
 #include <pthread.h>
 #include <time.h>
 
+/* Frame 0 stays out of the database; system space owns the root. */
+#define WORLD_RESERVED_FRAMES (1 + MiPtRootFrames(MiArchDescribe()))
+
 extern int TestFailures;
 extern int TestChecks;
 extern _Thread_local ULONG64 MiHostIrqlRaises;
@@ -33,6 +36,11 @@ typedef struct _TEST_PAGEFILE
     volatile LONG WriteCalls;
     void (*AfterWrite)(PVOID Context);
     PVOID AfterWriteContext;
+    volatile LONG FailClusterReads;
+    volatile LONG ReadFramesCalls;
+    volatile LONG ReadFramesPages;
+    void (*AfterReadFrames)(PVOID Context);
+    PVOID AfterReadFramesContext;
 } TEST_PAGEFILE;
 
 typedef struct _TEST_FILE
@@ -81,6 +89,7 @@ double NowSeconds(void);
 void WorldAttachPageFile(TEST_WORLD *World, ULONG64 Slots);
 void WorldAttach(TEST_WORLD *World, ULONG Cpu, PMI_ADDRESS_SPACE Space);
 ULONG WorldCheck(TEST_WORLD *World);
+BOOLEAN WorldIsIdle(void);
 NTSTATUS UserWrite(TEST_WORLD *World, ULONG Cpu, ULONG64 Va, const void *Buffer, SIZE_T Length);
 NTSTATUS UserRead(TEST_WORLD *World, ULONG Cpu, ULONG64 Va, void *Buffer, SIZE_T Length);
 NTSTATUS UserWrite64(TEST_WORLD *World, ULONG Cpu, ULONG64 Va, ULONG64 Value);
@@ -94,6 +103,7 @@ void WorldExpectClean(TEST_WORLD *World, ULONG Frames);
 
 void TestVm(void);
 void TestLarge(void);
+void TestLockRun(void);
 void TestAwe(void);
 void TestClone(void);
 void TestSession(void);
@@ -102,6 +112,9 @@ void TestFaultSmp(void);
 void TestPaging(void);
 void TestSection(void);
 void TestImage(void);
+void TestFixup(void);
+void TestViewCharge(void);
+void TestImageCache(void);
 void TestNoExecImage(void);
 void TestVad(void);
 void TestStress(void);
@@ -114,7 +127,6 @@ void TestSys(void);
 void TestProcess(void);
 void TestReclaim(void);
 void TestHighMem(void);
-void TestLxMm(void);
 void TestBenchSys(void);
 void TestBenchVm(void);
 void TestBenchCcDirty(void);

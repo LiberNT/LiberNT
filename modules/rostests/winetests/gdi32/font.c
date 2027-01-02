@@ -28,7 +28,7 @@
 #include "wingdi.h"
 #include "winuser.h"
 #include "winnls.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winreg.h"
 #endif
 
@@ -1704,7 +1704,7 @@ static void test_GetGlyphIndices(void)
     ok(ret, "Failed to delete font file, %ld.\n", GetLastError());
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Metrics Windows 11 reports for an Arial that is not Microsoft's (LiberNT's arial.ttf, vendor KHMZ);
    Microsoft's Arial carries its own VDMX/hdmx device metrics and lowest recommended size */
 static const struct
@@ -1864,7 +1864,7 @@ static void test_GetKerningPairs(void)
         expected.otmMacDescent = kd[i].otmMacDescent;
         expected.otmMacLineGap = kd[i].otmMacLineGap;
         expected.otmusMinimumPPEM = kd[i].otmusMinimumPPEM;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!font_vendor_is(hdc, "TMC "))
         {
             UINT j;
@@ -3035,7 +3035,7 @@ static void get_charset_statsW(struct enum_font_dataW *efd,
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL font_has_cyrillic(HDC hdc, const char *font_name)
 {
     FONTSIGNATURE fs = { { 0 } };
@@ -3179,7 +3179,7 @@ static void test_EnumFontFamilies(const char *font_name, INT font_charset)
                "ANSI_CHARSET should enumerate ANSI_CHARSET for %s\n", font_name);
             ok(!symbol_charset,
                "ANSI_CHARSET should NOT enumerate SYMBOL_CHARSET for %s\n", font_name);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* Only a font whose code page range has Cyrillic is enumerated under RUSSIAN_CHARSET */
             if (!font_has_cyrillic(hdc, font_name))
                 skip("%s has no Cyrillic code page\n", font_name);
@@ -5742,7 +5742,7 @@ static WCHAR *prepend_at(WCHAR *family)
     return family;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* A family name listed under FontSubstitutes stands for another font, so its name table carries another name */
 static BOOL is_font_substitute(const char *family)
 {
@@ -5777,7 +5777,7 @@ static void test_fullname2_helper(const char *Family)
     BOOL want_vertical, get_vertical;
     want_vertical = ( Family[0] == '@' );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_font_substitute(Family))
     {
         skip("%s is a font substitute, not an installed font\n", Family);
@@ -7695,7 +7695,7 @@ static int CALLBACK get_char_width_proc(const LOGFONTA *lf,
     float f;
     ABC abc;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!strcmp(lf->lfFaceName, "Segoe UI Emoji  ")) // Fails on Vista x64 testbot
     {
         win_skip("broken font: %s\n", lf->lfFaceName);
@@ -7978,6 +7978,118 @@ static void test_font_weight(void)
     ok(bret, "got error %ld\n", GetLastError());
 }
 
+static WCHAR *get_font_path( const char *face )
+{
+    DWORD buffer[32];
+    struct font_realization_info *realization_info = (void *)buffer;
+    struct file_info file_info;
+    LOGFONTA lf = {0};
+    HFONT font, prev;
+    SIZE_T size;
+    WCHAR *path;
+    BOOL ret;
+    HDC dc;
+
+    dc = GetDC( 0 );
+
+    strcpy( lf.lfFaceName, face );
+    lf.lfHeight = 90;
+    lf.lfWeight = FW_BOLD;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    font = CreateFontIndirectA( &lf );
+    prev = SelectObject( dc, font );
+
+    buffer[0] = 24;
+    ret = pGetFontRealizationInfo( dc, buffer );
+    ok( ret == TRUE, "got %d\n", ret );
+    ret = pGetFontFileInfo( realization_info->instance_id, 0,  &file_info, sizeof(file_info), &size );
+    ok( ret == TRUE, "got %d\n", ret );
+    path = wcsdup( file_info.path );
+
+    DeleteObject( SelectObject( dc, prev ));
+    ReleaseDC( 0, dc );
+
+    return path;
+}
+
+/* Test the path search order by AddFontResource(). */
+static void test_add_font_path(void)
+{
+    static const char system32_path[] = "C:\\windows\\system32\\winetest_font.ttf";
+    static const char fonts_path[] = "C:\\windows\\fonts\\winetest_font.ttf";
+    WCHAR cwd[MAX_PATH], temp_path[MAX_PATH];
+    const void *rsrc_data;
+    DWORD rsrc_size;
+    WCHAR *path;
+    BOOL wow64;
+    int count;
+    BOOL ret;
+    FILE *f;
+
+    IsWow64Process( GetCurrentProcess(), &wow64 );
+
+    rsrc_data = get_res_data( "wine_heavy.ttf", &rsrc_size );
+    if (!(f = fopen( fonts_path, "wb" )))
+    {
+        skip( "not enough permissions to create fonts in C:\\windows\n" );
+        return;
+    }
+    fwrite( rsrc_data, rsrc_size, 1, f );
+    fclose( f );
+
+    GetCurrentDirectoryW( ARRAY_SIZE(cwd), cwd );
+    GetTempPathW( ARRAY_SIZE(temp_path), temp_path );
+    SetCurrentDirectoryW( temp_path );
+
+    ret = CopyFileA( fonts_path, "winetest_font.ttf", FALSE );
+    ok( ret, "got error %lu\n", GetLastError() );
+    ret = CopyFileA( fonts_path, system32_path, FALSE );
+    ok( ret, "got error %lu\n", GetLastError() );
+
+    count = AddFontResourceExA( "winetest_font.ttf", 0, NULL );
+    ok( count == 1, "got %d\n", count );
+    path = get_font_path( "wine_heavy" );
+    todo_wine ok( !wcscmp( path, L"C:\\WINDOWS\\FONTS\\WINETEST_FONT.TTF" ),
+                  "got %s\n", debugstr_w( path ));
+    ret = RemoveFontResourceExA( "winetest_font.ttf", 0, NULL );
+    ok( ret, "got error %lu\n", GetLastError() );
+
+    ret = DeleteFileA( fonts_path );
+    ok( ret == TRUE, "got error %lu\n", GetLastError() );
+
+    count = AddFontResourceExA( "winetest_font.ttf", 0, NULL );
+    ok( count == 1, "got %d\n", count );
+    path = get_font_path( "wine_heavy" );
+    wcscat( temp_path, L"winetest_font.ttf" );
+    wcsupr( temp_path );
+    todo_wine ok( !wcscmp( path, temp_path ), "expected %s, got %s\n",
+                  debugstr_w( temp_path ), debugstr_w( path ));
+    ret = RemoveFontResourceExA( "winetest_font.ttf", 0, NULL );
+    ok( ret, "got error %lu\n", GetLastError() );
+
+    ret = DeleteFileA( "winetest_font.ttf" );
+    ok( ret == TRUE, "failed to delete %s, error %lu\n", debugstr_w( temp_path ), GetLastError() );
+
+    /* Windows is broken and doesn't redirect this path.
+     * Stratego (1997) depends on it being redirected,
+     * and fails on 64-bit Windows */
+    count = AddFontResourceExA( "winetest_font.ttf", 0, NULL );
+    ok( count == 1 || broken( wow64 ), "got %d\n", count );
+    if (count == 1)
+    {
+        path = get_font_path( "wine_heavy" );
+        todo_wine ok( !wcscmp( path, L"C:\\WINDOWS\\SYSTEM32\\WINETEST_FONT.TTF" ),
+            "got %s\n", debugstr_w( path ));
+        ret = RemoveFontResourceExA( "winetest_font.ttf", 0, NULL );
+        ok( ret, "got error %lu\n", GetLastError() );
+    }
+
+    ret = DeleteFileA( system32_path );
+    ok( ret == TRUE, "got error %lu\n", GetLastError() );
+
+    SetCurrentDirectoryW( cwd );
+}
+
 START_TEST(font)
 {
     static const char *test_names[] =
@@ -8003,7 +8115,7 @@ START_TEST(font)
     test_logfont();
     test_bitmap_font();
     test_outline_font();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_reactos())
         skip("FIXME: ReactOS does not support bitmap (raster) fonts at this time\n");
     else
@@ -8075,6 +8187,7 @@ START_TEST(font)
     test_char_width();
     test_select_object();
     test_font_weight();
+    test_add_font_path();
 
     /* These tests should be last test until RemoveFontResource
      * is properly implemented.

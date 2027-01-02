@@ -210,6 +210,28 @@ QregPaths(VOID)
     QregRefused("driver image path with TranslatePath", D3DDDI_QUERYREGISTRY_DRIVERIMAGEPATH, 1, NULL, 0, 0, sizeof(*Info), STATUS_INVALID_PARAMETER);
 }
 
+/* The built-in adapters have no driver key of their own, their adapter key is the service key */
+static VOID
+QregAdapterKey(VOID)
+{
+    D3DDDI_QUERYREGISTRY_INFO *Info;
+    WCHAR Image[MAX_PATH];
+    BOOLEAN BuiltIn;
+    ULONG Start;
+    NTSTATUS Status;
+
+    QregString("ImagePath", D3DDDI_QUERYREGISTRY_SERVICEKEY, 0, L"ImagePath", REG_EXPAND_SZ, 0, TRUE, Image, RTL_NUMBER_OF(Image));
+    _wcslwr(Image);
+    BuiltIn = wcsstr(Image, L"\\basicrender.sys") != NULL || wcsstr(Image, L"\\basicdisplay.sys") != NULL;
+    Status = QregQuery(D3DDDI_QUERYREGISTRY_SERVICEKEY, 0, L"Start", REG_DWORD, 0, sizeof(*Info), &Info);
+    ok(Status == STATUS_SUCCESS, "%ls: service key: 0x%08lx\n", Image, Status);
+    Start = Info->OutputDword;
+    Status = QregQuery(D3DDDI_QUERYREGISTRY_ADAPTERKEY, 0, L"Start", REG_DWORD, 0, sizeof(*Info), &Info);
+    ok(Status == (BuiltIn ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND), "%ls: adapter key: 0x%08lx\n", Image, Status);
+    if (NT_SUCCESS(Status))
+        ok(Info->OutputDword == Start, "%ls: adapter key start %lu, service key start %lu\n", Image, Info->OutputDword, Start);
+}
+
 START_TEST(queryregistry)
 {
     D3DKMT_ADAPTERINFO Adapters[16];
@@ -233,6 +255,7 @@ START_TEST(queryregistry)
         trace("adapter %u\n", Index);
         QregServiceKey();
         QregPaths();
+        QregAdapterKey();
         QregRefused("missing adapter value", D3DDDI_QUERYREGISTRY_ADAPTERKEY, 1, L"QregNoSuchValue", REG_MULTI_SZ, 0, sizeof(*Info),
                     STATUS_OBJECT_NAME_NOT_FOUND);
     }

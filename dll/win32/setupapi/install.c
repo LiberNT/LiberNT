@@ -125,9 +125,7 @@ static const WCHAR ProfileItems[]    = {'P','r','o','f','i','l','e','I','t','e',
 static const WCHAR Include[]         = {'I','n','c','l','u','d','e',0};
 static const WCHAR Needs[]           = {'N','e','e','d','s',0};
 static const WCHAR DotSecurity[]     = {'.','S','e','c','u','r','i','t','y',0};
-#ifdef __WINESRC__
 static const WCHAR WineFakeDlls[]    = {'W','i','n','e','F','a','k','e','D','l','l','s',0};
-#endif
 
 
 /***********************************************************************
@@ -1031,7 +1029,7 @@ static BOOL register_dlls_callback( HINF hinf, PCWSTR field, void *arg )
         if (!SetupGetIntField( &context, 4, &flags )) flags = 0;
 
         /* get timeout */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* "11,,cmd.exe,,,/K dir" means default timeout, not a timeout of zero */
         if (!SetupGetIntField( &context, 5, &timeout ) || timeout == 0) timeout = 60;
 #else
@@ -1056,7 +1054,22 @@ static BOOL register_dlls_callback( HINF hinf, PCWSTR field, void *arg )
     return ret;
 }
 
-#ifdef __WINESRC__
+/***********************************************************************
+ *            copy_system_dll
+ *
+ * A file that is already there belongs to another installation and stays.
+ */
+static BOOL copy_system_dll( const WCHAR *path, const WCHAR *source )
+{
+    WCHAR file[MAX_PATH];
+    UINT len = GetSystemDirectoryW( file, MAX_PATH );
+
+    if (!len || len + strlenW(source) + 2 > MAX_PATH) return FALSE;
+    file[len++] = '\\';
+    strcpyW( file + len, source );
+    return CopyFileW( file, path, TRUE );
+}
+
 /***********************************************************************
  *            fake_dlls_callback
  *
@@ -1064,6 +1077,7 @@ static BOOL register_dlls_callback( HINF hinf, PCWSTR field, void *arg )
  */
 static BOOL fake_dlls_callback( HINF hinf, PCWSTR field, void *arg )
 {
+    const struct register_dll_info *info = arg;
     INFCONTEXT context;
     BOOL ret = TRUE;
     BOOL ok = SetupFindFirstLineW( hinf, field, NULL, &context );
@@ -1090,7 +1104,9 @@ static BOOL fake_dlls_callback( HINF hinf, PCWSTR field, void *arg )
         if (SetupGetStringFieldW( &context, 4, buffer, sizeof(buffer)/sizeof(WCHAR), NULL ))
             p = buffer;  /* otherwise use target base name as default source */
 
-        create_fake_dll( path, p );  /* ignore errors */
+        /* TODO: handle wildcards and the sources "*" and "-"; they name no system DLL and are skipped */
+        if (copy_system_dll( path, p ))
+            do_register_dll( info, path, FLG_REGSVR_DLLREGISTER, 60, NULL );
 
     done:
         HeapFree( GetProcessHeap(), 0, path );
@@ -1098,7 +1114,6 @@ static BOOL fake_dlls_callback( HINF hinf, PCWSTR field, void *arg )
     }
     return ret;
 }
-#endif // __WINESRC__
 
 /***********************************************************************
  *            update_ini_callback
@@ -1815,7 +1830,7 @@ static BOOL needs_callback( HINF hinf, PCWSTR field, void *arg )
     switch (info->type)
     {
         case 0:
-            return SetupInstallFromInfSectionW(info->owner, hinf, field, info->flags,
+            return SETUPAPI_InstallFromInfSectionWithIncludes(info->owner, hinf, field, info->flags,
                info->key_root, info->src_root, info->copy_flags, info->callback,
                info->context, info->devinfo, info->devinfo_data);
         case 1:
@@ -1975,15 +1990,11 @@ BOOL WINAPI SetupInstallFromInfSectionW( HWND owner, HINF hinf, PCWSTR section, 
         else info.callback = NULL;
 
         ole32 = register_dlls_com_enter( &hr );
-        registered = iterate_section_fields( hinf, section, RegisterDlls, register_dlls_callback, &info );
+        registered = iterate_section_fields( hinf, section, RegisterDlls, register_dlls_callback, &info ) &&
+                     iterate_section_fields( hinf, section, WineFakeDlls, fake_dlls_callback, &info );
         register_dlls_com_leave( ole32, hr );
         if (!registered)
             return FALSE;
-
-#ifdef __WINESRC__
-        if (!iterate_section_fields( hinf, section, WineFakeDlls, fake_dlls_callback, NULL ))
-            return FALSE;
-#endif // __WINESRC__
     }
     if (flags & SPINST_UNREGSVR)
     {
@@ -2420,6 +2431,69 @@ static BOOL FixupServiceBinaryPath(
     return TRUE;
 }
 
+static BOOL DeleteOneService(
+    IN PINFCONTEXT Context,
+    IN UINT GlobalFlags)
+{
+    WCHAR ServiceName[MAX_SERVICE_NAME_LEN + 1], LogType[LINE_LEN], EventName[LINE_LEN], Path[2 * LINE_LEN + 64];
+    SC_HANDLE hSCManager, hService;
+    SERVICE_STATUS Status;
+    DWORD Error = ERROR_SUCCESS;
+    LSTATUS rc;
+    INT Flags;
+
+    if (!SetupGetStringFieldW(Context, 1, ServiceName, ARRAY_SIZE(ServiceName), NULL) || !ServiceName[0])
+    {
+        SetLastError(ERROR_BAD_SERVICE_INSTALLSECT);
+        return FALSE;
+    }
+    if (!SetupGetIntField(Context, 2, &Flags))
+        Flags = 0;
+    Flags |= GlobalFlags;
+
+    hSCManager = OpenSCManagerW(NULL, SERVICES_ACTIVE_DATABASE, SC_MANAGER_CONNECT);
+    if (hSCManager == NULL)
+        return FALSE;
+
+    hService = OpenServiceW(hSCManager, ServiceName, DELETE | SERVICE_STOP);
+    if (hService == NULL)
+    {
+        Error = GetLastError();
+    }
+    else
+    {
+        if (Flags & SPSVCINST_STOPSERVICE)
+            ControlService(hService, SERVICE_CONTROL_STOP, &Status);
+        if (!DeleteService(hService))
+            Error = GetLastError();
+        CloseServiceHandle(hService);
+    }
+    CloseServiceHandle(hSCManager);
+
+    if (Error != ERROR_SUCCESS && Error != ERROR_SERVICE_DOES_NOT_EXIST && Error != ERROR_SERVICE_MARKED_FOR_DELETE)
+    {
+        SetLastError(Error);
+        return FALSE;
+    }
+
+    if (Flags & SPSVCINST_DELETEEVENTLOGENTRY)
+    {
+        if (!SetupGetStringFieldW(Context, 3, LogType, ARRAY_SIZE(LogType), NULL) || !LogType[0])
+            lstrcpyW(LogType, L"System");
+        if (!SetupGetStringFieldW(Context, 4, EventName, ARRAY_SIZE(EventName), NULL) || !EventName[0])
+            lstrcpynW(EventName, ServiceName, ARRAY_SIZE(EventName));
+        swprintf(Path, ARRAY_SIZE(Path), L"%s\\EventLog\\%s\\%s", REGSTR_PATH_SERVICES, LogType, EventName);
+        rc = RegDeleteTreeW(HKEY_LOCAL_MACHINE, Path);
+        if (rc != ERROR_SUCCESS && rc != ERROR_FILE_NOT_FOUND)
+        {
+            SetLastError(rc);
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
 static BOOL InstallOneService(
     struct DeviceInfoSet *list,
     IN HINF hInf,
@@ -2789,6 +2863,7 @@ SetupInstallServicesFromInfSectionExW(
         INT ServiceFlags;
         INFCONTEXT ContextService;
         BOOL bNeedReboot = FALSE;
+        const UINT DeleteFlags = Flags & (SPSVCINST_DELETEEVENTLOGENTRY | SPSVCINST_STOPSERVICE);
 
         /* Parse 'Include' and 'Needs' directives */
         iterate_section_fields(InfHandle, SectionName, Include, include_callback, NULL);
@@ -2823,6 +2898,17 @@ SetupInstallServicesFromInfSectionExW(
         {
             SetLastError(ERROR_SECTION_NOT_FOUND);
             goto done;
+        }
+
+        for (ret = SetupFindFirstLineW(InfHandle, SectionName, L"DelService", &ContextService);
+             ret;
+             ret = SetupFindNextMatchLineW(&ContextService, L"DelService", &ContextService))
+        {
+            if (!DeleteOneService(&ContextService, DeleteFlags))
+            {
+                ret = FALSE;
+                goto done;
+            }
         }
 
         ret = SetupFindFirstLineW(InfHandle, SectionName, AddService, &ContextService);
@@ -2999,6 +3085,39 @@ static int compare_files( HANDLE file1, HANDLE file2 )
     return 0;
 }
 
+static void install_oem_inf_catalog( PCWSTR source_inf, PCWSTR published_name )
+{
+    WCHAR catalog[MAX_PATH], name[MAX_PATH], path[MAX_PATH];
+    WCHAR *dir, *extension;
+    HINF hinf;
+    DWORD error;
+    BOOL found;
+
+    ASSERT(source_inf != NULL);
+    ASSERT(published_name != NULL && !strchrW( published_name, '\\' ));
+
+    hinf = SetupOpenInfFileW( source_inf, NULL, INF_STYLE_WIN4, NULL );
+    if (hinf == INVALID_HANDLE_VALUE) return;
+    found = SETUPAPI_GetInfCatalogFile( hinf, catalog, ARRAY_SIZE(catalog) );
+    SetupCloseInfFile( hinf );
+    if (!found || !(dir = get_package_dir( source_inf ))) return;
+
+    if (lstrlenW( dir ) + lstrlenW( catalog ) + 2 > ARRAY_SIZE(path))
+    {
+        MyFree( dir );
+        return;
+    }
+    swprintf( path, ARRAY_SIZE(path), L"%s\\%s", dir, catalog );
+    MyFree( dir );
+
+    lstrcpynW( name, published_name, ARRAY_SIZE(name) - 4 );
+    if ((extension = strrchrW( name, '.' ))) *extension = 0;
+    strcatW( name, L".cat" );
+
+    if ((error = pSetupInstallCatalog( path, name, NULL )))
+        WARN( "catalog %s was not installed as %s (%lu)\n", debugstr_w(path), debugstr_w(name), error );
+}
+
 static BOOL copy_oem_inf(
         IN PCWSTR SourceInfFileName,
         IN PCWSTR OEMSourceMediaLocation,
@@ -3027,11 +3146,6 @@ static BOOL copy_oem_inf(
     }
     else if (!DestinationInfFileName && DestinationInfFileNameSize > 0)
         SetLastError(ERROR_INVALID_PARAMETER);
-    else if (CopyStyle & SP_COPY_OEMINF_CATALOG_ONLY)
-    {
-        FIXME("CopyStyle 0x%x not supported\n", SP_COPY_OEMINF_CATALOG_ONLY);
-        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    }
     else
     {
         HANDLE hSearch = INVALID_HANDLE_VALUE;
@@ -3213,9 +3327,16 @@ static BOOL copy_oem_inf(
             if (HasSourcePath && !SETUPAPI_StageDriverPackage(SourceInfFileName))
                 goto cleanup;
 
+#ifdef __LIBERNT__
+            if (!SETUPAPI_IsDriverPackageRecorded(pFullFileName, SourceInfFileName))
+                SETUPAPI_RecordPublishedDriverPackage(pFullFileName, SourceInfFileName);
+#else
             SETUPAPI_RecordPublishedDriverPackage(pFullFileName, SourceInfFileName);
+#endif
 
-            if ((CopyStyle & SP_COPY_DELETESOURCE) && !DeleteFileW(SourceInfFileName))
+            if (CopyStyle & SP_COPY_OEMINF_CATALOG_ONLY)
+                install_oem_inf_catalog(SourceInfFileName, pFileName);
+            else if ((CopyStyle & SP_COPY_DELETESOURCE) && !DeleteFileW(SourceInfFileName))
                 goto cleanup;
 
             ret = TRUE;
@@ -3290,7 +3411,8 @@ static BOOL copy_oem_inf(
             }
         }
 
-        if (CopyStyle & SP_COPY_DELETESOURCE)
+        install_oem_inf_catalog(SourceInfFileName, pFileName);
+        if (!(CopyStyle & SP_COPY_OEMINF_CATALOG_ONLY) && (CopyStyle & SP_COPY_DELETESOURCE))
         {
             if (!DeleteFileW(SourceInfFileName))
             {

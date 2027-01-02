@@ -281,14 +281,19 @@ CmpAttachHiveFile(
                               TRUE,
                               TRUE,
                               FALSE,
+                              FALSE,
                               NULL);
     if (!NT_SUCCESS(Status)) return Status;
+
+    CmpLockRegistry();
+    CmpLockHiveFlusherExclusive(Hive);
 
     Hive->FileHandles[HFILE_TYPE_PRIMARY] = Primary;
     Hive->FileHandles[HFILE_TYPE_LOG] = Log;
 
     if (Hive->Hive.BaseBlock->BootRecover == HBOOT_BOOT_RECOVERED_BY_HIVE_LOG)
     {
+        CmpBeginStarveWriters();
         RtlSetAllBits(&Hive->Hive.DirtyVector);
         Hive->Hive.DirtyCount = Hive->Hive.DirtyVector.SizeOfBitMap;
         if (HvSyncHiveFromRecover(&Hive->Hive))
@@ -297,8 +302,11 @@ CmpAttachHiveFile(
             Hive->Hive.DirtyCount = 0;
             Hive->Hive.BaseBlock->BootRecover = HBOOT_NO_BOOT_RECOVER;
         }
+        CmpEndStarveWriters();
     }
 
+    CmpUnlockHiveFlusher(Hive);
+    CmpUnlockRegistry();
     return STATUS_SUCCESS;
 }
 
@@ -872,12 +880,10 @@ CmpWriteVersionData(
     _In_ PCUNICODE_STRING VersionPath)
 {
     UNICODE_STRING KernelType = RTL_CONSTANT_STRING(CMP_KERNEL_TYPE);
+    /* Kept at 6.3 for applications that compare this string */
+    UNICODE_STRING CompatVersion = RTL_CONSTANT_STRING(L"6.3");
     UNICODE_STRING BuildLab;
-    UNICODE_STRING Minor;
-    UNICODE_STRING Text;
     ANSI_STRING Narrow;
-    WCHAR MinorBuffer[16];
-    WCHAR Buffer[64];
     HANDLE KeyHandle;
     NTSTATUS Status;
 
@@ -886,24 +892,10 @@ CmpWriteVersionData(
                                  &KeyHandle);
     if (!NT_SUCCESS(Status)) return;
 
-    Text.Buffer = Buffer;
-    Text.Length = 0;
-    Text.MaximumLength = sizeof(Buffer);
-
-    Minor.Buffer = MinorBuffer;
-    Minor.Length = 0;
-    Minor.MaximumLength = sizeof(MinorBuffer);
-
-    if (NT_SUCCESS(RtlIntegerToUnicodeString(NtMajorVersion, 10, &Text)) &&
-        NT_SUCCESS(RtlIntegerToUnicodeString(NtMinorVersion, 10, &Minor)))
-    {
-        RtlAppendUnicodeToString(&Text, L".");
-        RtlAppendUnicodeStringToString(&Text, &Minor);
-        CmpWriteStringValue(KeyHandle, L"CurrentVersion", &Text);
-    }
-
-    CmpWriteNumberAsString(KeyHandle, L"CurrentBuildNumber", NtBuildNumber);
-    CmpWriteNumberAsString(KeyHandle, L"CurrentBuild", NtBuildNumber);
+    CmpWriteStringValue(KeyHandle, L"CurrentVersion", &CompatVersion);
+    CmpWriteNumberAsString(KeyHandle, L"CurrentBuildNumber", NtBuildNumber & 0xFFFF);
+    CmpWriteNumberAsString(KeyHandle, L"CurrentBuild", NtBuildNumber & 0xFFFF);
+    CmpWriteDwordValue(KeyHandle, L"UBR", VER_PRODUCTBUILD_QFE);
     CmpWriteDwordValue(KeyHandle, L"CurrentMajorVersionNumber", NtMajorVersion);
     CmpWriteDwordValue(KeyHandle, L"CurrentMinorVersionNumber", NtMinorVersion);
     CmpWriteStringValue(KeyHandle, L"CurrentType", &KernelType);
@@ -1040,11 +1032,11 @@ CmpInitializeHiveList(VOID)
 
     if (CmpHiveListLoaded) return;
 
-    ExAcquirePushLockExclusive(&CmpLoadHiveLock);
+    CmpAcquireLoadHiveLock();
 
     if (CmpHiveListLoaded)
     {
-        ExReleasePushLockExclusive(&CmpLoadHiveLock);
+        CmpReleaseLoadHiveLock();
         return;
     }
 
@@ -1077,7 +1069,8 @@ CmpInitializeHiveList(VOID)
                                      &Hive,
                                      &Allocate,
                                      CM_CHECK_REGISTRY_VALIDATE_HIVE |
-                                     CM_CHECK_REGISTRY_PURGE_VOLATILES);
+                                     CM_CHECK_REGISTRY_PURGE_VOLATILES,
+                                     FALSE);
         if (!NT_SUCCESS(Status))
         {
             CmpMachineHiveNotLoaded(&HiveName, Status);
@@ -1119,7 +1112,7 @@ CmpInitializeHiveList(VOID)
     KeMemoryBarrier();
     CmpHiveListLoaded = TRUE;
 
-    ExReleasePushLockExclusive(&CmpLoadHiveLock);
+    CmpReleaseLoadHiveLock();
 
     if (sizeof(PVOID) == sizeof(ULONGLONG)) CmpCreateWow64Links();
 
@@ -1162,7 +1155,7 @@ CmGetSystemDriverList(VOID)
 
     InitializeListHead(&DriverList);
 
-    if (!CmpFindDrivers(Hive, ControlSet, SystemLoad, NULL, &DriverList))
+    if (!CmpFindDrivers(Hive, ControlSet, SystemLoad, 0, NULL, &DriverList))
     {
         return NULL;
     }

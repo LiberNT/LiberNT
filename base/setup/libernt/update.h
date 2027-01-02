@@ -100,12 +100,28 @@ ULONG
 ReadInventoryBuild(
     _In_ PCWSTR Path);
 
+BOOL
+IsPlainImageFile(
+    _In_ PCWSTR Path);
+
 DWORD
 ExtractZipImage(
     _In_ PCWSTR ZipPath,
     _In_ PCWSTR OutPath,
     _In_opt_ PUPDATE_PROGRESS Progress,
     _In_opt_ PVOID Context);
+
+BOOL
+IsStageDirectoryTrusted(
+    _In_ PCWSTR Path);
+
+DWORD
+DiscardUntrustedStage(
+    _In_ PCWSTR Path);
+
+DWORD
+CreateStageDirectory(
+    _In_ PCWSTR Path);
 
 DWORD
 ExtractImageFile(

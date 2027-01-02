@@ -159,8 +159,9 @@ list, so parameter 2 becomes parameter 1 and so on. It has no effect if\n\
 called from the command line.\n"
     WCMD_TIME, "TIME sets or shows the current system time.\n"
     WCMD_TITLE, "TITLE <string> sets the window title for the cmd window.\n"
-    WCMD_TYPE, "TYPE <filename> copies <filename> to the console device (or elsewhere if\n\
-redirected). No check is made that the file is readable text.\n"
+    WCMD_TYPE, "Displays the contents of a text file or files.\r\n\
+\r\n\
+TYPE [drive:][path]filename\r\n"
     WCMD_VERIFY, "VERIFY is used to set, clear or test the verify flag. Valid forms are:\n\
 \n\
 VERIFY ON\tSet the flag.\n\
@@ -169,7 +170,11 @@ VERIFY\t\tDisplays ON or OFF as appropriate.\n\
 \n\
 The verify flag has no function in Wine.\n"
     WCMD_VER, "VER displays the version of cmd you are running.\n"
+#ifdef __LIBERNT__
+    WCMD_VOL, "Displays the disk volume label and serial number, if they exist.\r\n\r\nVOL [drive:]\r\n"
+#else
     WCMD_VOL, "VOL shows the volume label of a disk device.\n"
+#endif
     WCMD_ENDLOCAL, "ENDLOCAL ends localization of environment changes in a batch file which\n\
 were introduced by a preceding SETLOCAL.\n"
     WCMD_SETLOCAL, "SETLOCAL starts localization of environment changes in a batch file.\n\
@@ -189,6 +194,10 @@ ASSOC without parameters displays current file associations.\n\
 If used with only a file extension, displays the current association.\n\
 Specifying no file type after the equal sign removes the current\n\
 association, if any.\n"
+#ifdef __LIBERNT__
+    WCMD_COLOR, "COLOR [attr]\n\nUse one or two hexadecimal digits to specify console colors.\n\
+The last digit selects the foreground. A preceding digit selects the background.\n"
+#endif
     WCMD_FTYPE, "FTYPE shows or modifies open commands associated with file types.\n\
 \n\
 Syntax: FTYPE [fileType[=[openCommand]]]\n\
@@ -278,9 +287,15 @@ Enter HELP <command> for further information on any of the above commands.\n"
     WCMD_CALLINSCRIPT, "Cannot call batch label outside of a batch script\n"
     WCMD_ALL, "A"
     WCMD_DELPROMPT, "Delete %1?"
+#ifdef __LIBERNT__
+    WCMD_ECHOPROMPT, "ECHO is %1.\n"
+    WCMD_VERIFYPROMPT, "VERIFY is %1.\n"
+    WCMD_VERIFYERR, "An incorrect parameter was\nentered for the command.\n"
+#else
     WCMD_ECHOPROMPT, "Echo is %1\n"
     WCMD_VERIFYPROMPT, "Verify is %1\n"
     WCMD_VERIFYERR, "Verify must be ON or OFF\n"
+#endif
     WCMD_ARGERR, "Parameter error\n"
     WCMD_VOLUMESERIALNO, "Volume Serial Number is %1!04X!-%2!04X!\n\
 \n"
@@ -316,4 +331,38 @@ Enter HELP <command> for further information on any of the above commands.\n"
     WCMD_ENDOFFILE, "End of file"
     WCMD_NUMCOPIED, "%t%1!u! file(s) copied\n"
     WCMD_NOCOPYTOSELF, "File cannot be copied onto itself.\n"
+}
+
+/* Compiled into every language set: a block with no translation falls back to it */
+/* TODO: translations of the move, mklink and copy messages */
+STRINGTABLE
+{
+    WCMD_LNT_SYNTAXERR, "The syntax of the command is incorrect.\n"
+    WCMD_LNT_FILESMOVED, "%1!9u! file(s) moved.\n"
+    WCMD_LNT_DIRSMOVED, "%1!9u! dir(s) moved.\n"
+    WCMD_LNT_NOFILEFOUND, "A duplicate file name exists, or the file\ncannot be found.\n"
+    WCMD_LNT_MOVEMULTIPLE, "Cannot move multiple files to a single file.\n"
+    WCMD_LNT_BADSWITCH, "Invalid switch - ""%1"".\n"
+    WCMD_LNT_HARDLINKED, "Hardlink created for %1 <<===>> %2\n"
+    WCMD_LNT_SYMLINKED, "symbolic link created for %1 <<===>> %2\n"
+    WCMD_LNT_JUNCTIONED, "Junction created for %1 <<===>> %2\n"
+    WCMD_LNT_OVERWRITE_KEYS, "YNA"
+    WCMD_LNT_PROCESSING, "Error occurred while processing: %1.\n"
+    WCMD_LNT_SETLOCALERR, "Invalid parameter to SETLOCAL command\r\n"
+    WCMD_LNT_SHIFTERR, "Invalid parameter to SHIFT command\r\n"
+    WCMD_LNT_PAUSE_PROMPT, "Press any key to continue . . . "
+    WCMD_LNT_OVERWRITE, "Overwrite %1? (Yes/No/All): "
+    WCMD_LNT_FILESCOPIED, "%1!9u! file(s) copied.\n"
+    WCMD_LNT_NOCOPYTOSELF, "The file cannot be copied onto itself.\n"
+    WCMD_LNT_MKLINKUSAGE, "Use a new name to refer to a file or directory.\n\
+\n\
+MKLINK [[/D] | [/H] | [/J]] Link Target\n\
+\n\
+  Link    Choose a name that is not already in use.\n\
+  Target  Give the relative or absolute path to the file or directory.\n\
+\n\
+With no switch, MKLINK creates a symbolic link to a file.\n\
+  /D      Use a directory symbolic link for a folder.\n\
+  /H      Add a hard link to an existing file on the same volume.\n\
+  /J      Point a directory junction at a local folder.\n"
 }

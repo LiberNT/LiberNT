@@ -20,6 +20,52 @@ LONG NTAPI NtDCompositionCommitChannel(UINT Channel, UINT *CommitId, BOOLEAN *St
 struct _OBJECT_ATTRIBUTES;
 LONG NTAPI NtCreateCompositionSurfaceHandle(struct _OBJECT_ATTRIBUTES *ObjectAttributes, ACCESS_MASK DesiredAccess, HANDLE *Handle);
 
+/* The compositor clock services take the dcomptypes.h frame and target structures as they are */
+#define NTDCOMP_FRAME_ID_CREATED 0
+#define NTDCOMP_FRAME_ID_CONFIRMED 1
+#define NTDCOMP_FRAME_ID_COMPLETED 2
+#define NTDCOMP_MAX_CLOCK_WAIT_OBJECTS 32
+
+typedef struct _NTDCOMP_FRAME_STATS
+{
+    UINT64 StartTime;
+    UINT64 TargetTime;
+    UINT64 FramePeriod;
+} NTDCOMP_FRAME_STATS;
+
+typedef struct _NTDCOMP_STATS
+{
+    UINT PresentCount;
+    UINT RefreshCount;
+    UINT VirtualRefreshCount;
+    UINT64 Time;
+} NTDCOMP_STATS;
+
+typedef struct _NTDCOMP_TARGET_ID
+{
+    LUID DisplayAdapterLuid;
+    LUID RenderAdapterLuid;
+    UINT VidPnSourceId;
+    UINT VidPnTargetId;
+    UINT UniqueId;
+} NTDCOMP_TARGET_ID;
+
+typedef struct _NTDCOMP_TARGET_STATS
+{
+    UINT OutstandingPresents;
+    UINT64 PresentTime;
+    UINT64 VblankDuration;
+    NTDCOMP_STATS PresentedStats;
+    NTDCOMP_STATS CompletedStats;
+} NTDCOMP_TARGET_STATS;
+
+LONG NTAPI NtDCompositionGetFrameId(ULONG Type, UINT64 *FrameId);
+LONG NTAPI NtDCompositionGetStatistics(ULONG_PTR FrameId, NTDCOMP_FRAME_STATS *FrameStats, UINT TargetCount, NTDCOMP_TARGET_ID *Targets, UINT *ActualTargetCount);
+LONG NTAPI NtDCompositionGetTargetStatistics(ULONG_PTR FrameId, const NTDCOMP_TARGET_ID *Target, NTDCOMP_TARGET_STATS *TargetStats);
+LONG NTAPI NtDCompositionBoostCompositorClock(BOOL Enable);
+LONG NTAPI NtDCompositionEnableMMCSS(BOOL Enable);
+LONG NTAPI NtDCompositionWaitForCompositorClock(UINT Count, const HANDLE *Handles, DWORD TimeoutMs);
+
 /* Producer protocol values observed on Windows 11 build 26100. The external
  * buffer address occupies 64 bits in the command stream. */
 typedef enum _DCOMP_COMMAND
@@ -35,7 +81,9 @@ typedef enum _DCOMP_COMMAND
     DCompCommandSetTargetWindow = 0x1002,
     DCompCommandSetSurfaceToken = 0x1003,
     DCompCommandSetFloatArray = 0x1004,
-    DCompCommandSetAnimation = 0x1005
+    DCompCommandSetAnimation = 0x1005,
+    DCompCommandSetSharedHandle = 0x1006,
+    DCompCommandSetInputSink = 0x1007
 } DCOMP_COMMAND;
 
 #define DCOMP_RESOURCE_VISUAL         181u
@@ -46,6 +94,7 @@ typedef enum _DCOMP_COMMAND
 #define DCOMP_RESOURCE_TRANSFORM_3D   0x1005u
 #define DCOMP_RESOURCE_EFFECT_GROUP   0x1006u
 #define DCOMP_RESOURCE_ANIMATION      0x1007u
+#define DCOMP_RESOURCE_SHARED_TARGET  0x1008u
 
 #define DCOMP_REF_VISUAL_CONTENT      1u
 #define DCOMP_REF_VISUAL_CLIP         2u
@@ -131,7 +180,9 @@ typedef enum _DCOMP_MIL_COMMAND
     DCompMilSetTargetWindow = 0x1002,
     DCompMilSetSurfaceToken = 0x1003,
     DCompMilSetFloatArray = 0x1004,
-    DCompMilSetAnimation = 0x1005
+    DCompMilSetAnimation = 0x1005,
+    DCompMilSetSharedToken = 0x1006,
+    DCompMilSetInputSink = 0x1007
 } DCOMP_MIL_COMMAND;
 
 typedef struct _DCOMP_EXTERNAL_BUFFER

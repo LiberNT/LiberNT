@@ -8,6 +8,7 @@
 #include <ntoskrnl.h>
 #include "kdpriv.h"
 #include "../kd/kd.h"
+#include "../kdbg/kdbbreak.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -85,7 +86,12 @@ KdIsThisAKdTrap(
     _In_ KPROCESSOR_MODE PreviousMode)
 {
     UNREFERENCED_PARAMETER(Context);
+#ifdef KDBG
+    if (PreviousMode == UserMode && KdbIsUserBreakPointTrap(ExceptionRecord->ExceptionCode))
+        return TRUE;
+#else
     UNREFERENCED_PARAMETER(PreviousMode);
+#endif
 
     switch (KdpDebugService(ExceptionRecord))
     {
@@ -121,7 +127,12 @@ KdpReport(
 
     /* An exception in a process somebody else is debugging is not ours */
     if ((PreviousMode == UserMode) && KdIgnoreUmExceptions)
-        return FALSE;
+    {
+#ifdef KDBG
+        if (!KdbIsUserBreakPointTrap(ExceptionRecord->ExceptionCode))
+#endif
+            return FALSE;
+    }
 
     if (!KdDebuggerEnabled)
     {
@@ -136,9 +147,10 @@ KdpReport(
             return FALSE;
     }
 
+    /* After a failed freeze there is no debugger, and the owner of the stop has handlers of its own */
     Enable = KdEnterDebugger(TrapFrame, ExceptionFrame);
     if (KiHasFreezeFailure())
-        return TRUE;
+        return FALSE;
 
     KdpReportedMode = PreviousMode;
     KdpReportedFirstChance = !SecondChanceException;
@@ -152,7 +164,7 @@ KdpReport(
 
     KdExitDebugger(Enable);
     if (KiHasFreezeFailure())
-        return TRUE;
+        return Handled;
 
     /*
      * The machine was held for as long as somebody took to read a screen, and
@@ -181,8 +193,13 @@ KdpTrap(
     BOOLEAN Handled = FALSE;
     ULONG ComponentId;
     ULONG Level;
+    ULONG_PTR First, Second;
     NTSTATUS Status;
     USHORT Length;
+
+    /* What the two registers after the service number held: mostly a text and its length */
+    First = ExceptionRecord->ExceptionInformation[1];
+    Second = ExceptionRecord->ExceptionInformation[2];
 
     switch (KdpDebugService(ExceptionRecord))
     {
@@ -192,8 +209,7 @@ KdpTrap(
 
             Status = KdpPrint(ComponentId,
                               Level,
-                              (PCHAR)ExceptionRecord->ExceptionInformation[1],
-                              (USHORT)ExceptionRecord->ExceptionInformation[2],
+                              (PCHAR)First, (USHORT)Second,
                               PreviousMode,
                               TrapFrame,
                               ExceptionFrame,
@@ -207,8 +223,7 @@ KdpTrap(
         case BREAKPOINT_PROMPT:
 
             /* A prompt whose buffers cannot be used is not served: the caller gets the breakpoint */
-            if (!KdpPromptBuffersAccessible((PCHAR)ExceptionRecord->ExceptionInformation[1],
-                                            (USHORT)ExceptionRecord->ExceptionInformation[2],
+            if (!KdpPromptBuffersAccessible((PCHAR)First, (USHORT)Second,
                                             (PCHAR)KeGetContextServiceArgument3(ContextRecord),
                                             (USHORT)KeGetContextServiceArgument4(ContextRecord),
                                             PreviousMode))
@@ -216,8 +231,7 @@ KdpTrap(
                 return FALSE;
             }
 
-            Length = KdpPrompt((PCHAR)ExceptionRecord->ExceptionInformation[1],
-                               (USHORT)ExceptionRecord->ExceptionInformation[2],
+            Length = KdpPrompt((PCHAR)First, (USHORT)Second,
                                (PCHAR)KeGetContextServiceArgument3(ContextRecord),
                                (USHORT)KeGetContextServiceArgument4(ContextRecord),
                                PreviousMode,
@@ -231,8 +245,7 @@ KdpTrap(
         case BREAKPOINT_LOAD_SYMBOLS:
         case BREAKPOINT_UNLOAD_SYMBOLS:
 
-            KdpSymbol((PSTRING)ExceptionRecord->ExceptionInformation[1],
-                      (PKD_SYMBOLS_INFO)ExceptionRecord->ExceptionInformation[2],
+            KdpSymbol((PSTRING)First, (PKD_SYMBOLS_INFO)Second,
                       (KdpDebugService(ExceptionRecord) == BREAKPOINT_UNLOAD_SYMBOLS),
                       PreviousMode,
                       ContextRecord,
@@ -245,8 +258,7 @@ KdpTrap(
 
         case BREAKPOINT_COMMAND_STRING:
 
-            KdpCommandString((PSTRING)ExceptionRecord->ExceptionInformation[1],
-                             (PSTRING)ExceptionRecord->ExceptionInformation[2],
+            KdpCommandString((PSTRING)First, (PSTRING)Second,
                              PreviousMode,
                              ContextRecord,
                              TrapFrame,
@@ -320,7 +332,7 @@ KdpStub(
                 Output.Length = (USHORT)ExceptionRecord->ExceptionInformation[2];
                 Output.MaximumLength = Output.Length;
 
-                KdLogDbgPrint(&Output);
+                KdpLogPrintMessage(&Output);
                 KdpPrintToCallbacks(ComponentId,
                                     Level,
                                     Output.Buffer,
@@ -334,6 +346,10 @@ KdpStub(
             return TRUE;
 
         case BREAKPOINT_PROMPT:
+
+            /* Only the process itself can answer a prompt of user mode */
+            if (PreviousMode != KernelMode)
+                return FALSE;
 
             /* Nothing can be read back, so nothing was read */
             KeSetContextReturnRegister(ContextRecord, 0);

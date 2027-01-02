@@ -1,13 +1,19 @@
+/*
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Number of processors and processor groups
+ * COPYRIGHT:   Adapted from Wine dlls/kernel32/process.c
+ *              Copyright 1996, 1998 Alexandre Julliard
+ */
+
 #include "k32_api.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* _WIN32_WINNT is Vista in this directory, so the SDK hides this prototype. */
 BOOL WINAPI GetLogicalProcessorInformationEx( LOGICAL_PROCESSOR_RELATIONSHIP,
                                               SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *,
                                               DWORD * );
 #endif
-
-/* Taken from Wine kernel32/process.c */
 
 static SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *get_logical_processor_info(void)
 {

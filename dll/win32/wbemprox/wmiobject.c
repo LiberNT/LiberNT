@@ -18,6 +18,7 @@
 
 #define WMI_KEY_FLAVOR (WBEM_FLAVOR_FLAG_PROPAGATE_TO_INSTANCE | WBEM_FLAVOR_FLAG_PROPAGATE_TO_DERIVED_CLASS | \
                         WBEM_FLAVOR_NOT_OVERRIDABLE)
+#define WMI_CLASS_FLAGS (WBEM_FLAG_CLASS_OVERRIDES_ONLY | WBEM_FLAG_CLASS_LOCAL_AND_OVERRIDES)
 #define WMI_FLAVOR_PROPAGATION (WBEM_FLAVOR_FLAG_PROPAGATE_TO_INSTANCE | WBEM_FLAVOR_FLAG_PROPAGATE_TO_DERIVED_CLASS)
 
 typedef struct _WMI_QUALIFIER
@@ -82,6 +83,7 @@ typedef struct _WMI_QUALIFIER_SET
     WCHAR *Method;
     ULONG EnumIndex;
     LONG EnumFlags;
+    BOOL EnumType;
 } WMI_QUALIFIER_SET;
 
 static const IWbemClassObjectVtbl WmiObjectVtbl;
@@ -290,6 +292,13 @@ WmiCopyVariant(VARIANT *Destination, const VARIANT *Source)
             V_UNKNOWN(Destination) = (IUnknown *)Copy;
             return S_OK;
         }
+    }
+    if (V_VT(Source) == VT_BSTR && V_BSTR(Source))
+    {
+        if (!(V_BSTR(Destination) = SysAllocString(V_BSTR(Source))))
+            return WBEM_E_OUT_OF_MEMORY;
+        V_VT(Destination) = VT_BSTR;
+        return S_OK;
     }
     return VariantCopy(Destination, (VARIANT *)Source);
 }
@@ -749,6 +758,22 @@ WmiPropertyFlavor(WMI_OBJECT *Object, const WMI_PROPERTY *Property)
                                                                           WBEM_FLAVOR_ORIGIN_LOCAL;
 }
 
+/* A class overrides an inherited property when it gives it a qualifier of its own */
+static BOOL
+WmiPropertyIsOverridden(WMI_OBJECT *Object, const WMI_PROPERTY *Property)
+{
+    ULONG Index;
+
+    if (Object->Genus != WBEM_GENUS_CLASS || WmiPropertyFlavor(Object, Property) == WBEM_FLAVOR_ORIGIN_LOCAL)
+        return FALSE;
+    for (Index = 0; Index < Property->Qualifiers.Count; Index++)
+    {
+        if (!(Property->Qualifiers.Items[Index].Flavor & WBEM_FLAVOR_ORIGIN_PROPAGATED))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static HRESULT
 WmiCloneObject(WMI_OBJECT *Source, WMI_OBJECT **Result)
 {
@@ -996,6 +1021,20 @@ WmiObjectIsOurs(IWbemClassObject *Object)
     return Object && Object->lpVtbl == &WmiObjectVtbl;
 }
 
+/* The qualifiers of a property that comes from a base class belong to that class too */
+void
+WmiObjectInheritQualifiers(IWbemClassObject *Iface, const WCHAR *Name)
+{
+    WMI_OBJECT *Object = WmiObjectFromIface(Iface);
+    WMI_PROPERTY *Property = WmiPropertyFind(Object, Name);
+    ULONG Index;
+
+    if (!Property || WmiPropertyFlavor(Object, Property) == WBEM_FLAVOR_ORIGIN_LOCAL)
+        return;
+    for (Index = 0; Index < Property->Qualifiers.Count; Index++)
+        Property->Qualifiers.Items[Index].Flavor |= WBEM_FLAVOR_ORIGIN_PROPAGATED;
+}
+
 LONG
 WmiObjectGenus(IWbemClassObject *Object)
 {
@@ -1067,6 +1106,157 @@ WmiInstanceFromClass(IWbemClassObject *Class, IWbemClassObject **Instance)
     return IWbemClassObject_SpawnInstance(Class, 0, Instance);
 }
 
+static WCHAR *
+WmiGetText(IWbemClassObject *Source, const WCHAR *Name)
+{
+    WCHAR *Text = NULL;
+    VARIANT Value;
+
+    VariantInit(&Value);
+    if (SUCCEEDED(IWbemClassObject_Get(Source, Name, 0, &Value, NULL, NULL)) && V_VT(&Value) == VT_BSTR)
+        Text = _wcsdup(V_BSTR(&Value) ? V_BSTR(&Value) : L"");
+    VariantClear(&Value);
+    return Text;
+}
+
+static HRESULT
+WmiImportDerivation(WMI_OBJECT *Object, IWbemClassObject *Source)
+{
+    LONG Lower = 0, Upper = -1, Index;
+    HRESULT hr = S_OK;
+    VARIANT Value;
+
+    VariantInit(&Value);
+    if (FAILED(IWbemClassObject_Get(Source, L"__DERIVATION", 0, &Value, NULL, NULL)) ||
+        V_VT(&Value) != (VT_ARRAY | VT_BSTR))
+    {
+        VariantClear(&Value);
+        return S_OK;
+    }
+    SafeArrayGetLBound(V_ARRAY(&Value), 1, &Lower);
+    SafeArrayGetUBound(V_ARRAY(&Value), 1, &Upper);
+    if (Upper >= Lower && !(Object->Derivation = calloc(Upper - Lower + 1, sizeof(WCHAR *))))
+        hr = WBEM_E_OUT_OF_MEMORY;
+    for (Index = Lower; Index <= Upper && SUCCEEDED(hr); Index++)
+    {
+        BSTR Item = NULL;
+
+        hr = SafeArrayGetElement(V_ARRAY(&Value), &Index, &Item);
+        if (SUCCEEDED(hr) && !(Object->Derivation[Object->DerivationCount++] = _wcsdup(Item ? Item : L"")))
+            hr = WBEM_E_OUT_OF_MEMORY;
+        SysFreeString(Item);
+    }
+    VariantClear(&Value);
+    return hr;
+}
+
+static HRESULT
+WmiImportProperties(WMI_OBJECT *Object, IWbemClassObject *Source, const WMI_PATH *Path)
+{
+    LONG Lower = 0, Upper = -1, Index;
+    SAFEARRAY *Names = NULL;
+    VARIANT IsKey;
+    HRESULT hr;
+
+    hr = IWbemClassObject_GetNames(Source, NULL, WBEM_FLAG_NONSYSTEM_ONLY, NULL, &Names);
+    if (FAILED(hr) || !Names)
+        return hr;
+    V_VT(&IsKey) = VT_BOOL;
+    V_BOOL(&IsKey) = VARIANT_TRUE;
+    SafeArrayGetLBound(Names, 1, &Lower);
+    SafeArrayGetUBound(Names, 1, &Upper);
+    if (Upper >= Lower && !(Object->Properties = calloc(Upper - Lower + 1, sizeof(*Object->Properties))))
+        hr = WBEM_E_OUT_OF_MEMORY;
+    for (Index = Lower; Index <= Upper && SUCCEEDED(hr); Index++)
+    {
+        WMI_PROPERTY *Property = &Object->Properties[Object->PropertyCount];
+        BSTR Name = NULL;
+        ULONG Key;
+
+        hr = SafeArrayGetElement(Names, &Index, &Name);
+        if (FAILED(hr))
+            break;
+        VariantInit(&Property->Value);
+        Object->PropertyCount++;
+        if (!(Property->Name = _wcsdup(Name ? Name : L"")))
+            hr = WBEM_E_OUT_OF_MEMORY;
+        if (SUCCEEDED(hr))
+            hr = IWbemClassObject_Get(Source, Name, 0, &Property->Value, &Property->Type, NULL);
+        for (Key = 0; SUCCEEDED(hr) && Key < Path->KeyCount; Key++)
+            if (Path->KeyNames[Key] && !_wcsicmp(Path->KeyNames[Key], Property->Name))
+                hr = WmiQualifierSet(&Property->Qualifiers, L"key", &IsKey, WMI_KEY_FLAVOR);
+        SysFreeString(Name);
+    }
+    SafeArrayDestroy(Names);
+    return hr;
+}
+
+static HRESULT
+WmiImportMethods(WMI_OBJECT *Object, IWbemClassObject *Source)
+{
+    HRESULT hr = S_OK;
+    BSTR Name;
+
+    while (SUCCEEDED(hr) && (Name = WmiBuiltinMethodName(Source, Object->MethodCount)))
+    {
+        WMI_METHOD *Grown = realloc(Object->Methods, (Object->MethodCount + 1) * sizeof(*Grown));
+
+        if (Grown)
+        {
+            Object->Methods = Grown;
+            Grown += Object->MethodCount++;
+            memset(Grown, 0, sizeof(*Grown));
+            if ((Grown->Name = _wcsdup(Name)))
+                hr = IWbemClassObject_GetMethod(Source, Name, 0, &Grown->In, &Grown->Out);
+            else
+                hr = WBEM_E_OUT_OF_MEMORY;
+        }
+        else
+        {
+            hr = WBEM_E_OUT_OF_MEMORY;
+        }
+        SysFreeString(Name);
+    }
+    return hr;
+}
+
+/* TODO: copy the qualifiers other than key, and the methods of objects from other modules */
+HRESULT
+WmiObjectImport(IWbemClassObject *Source, IWbemClassObject **Result)
+{
+    WMI_OBJECT *Object = WmiObjectAlloc(WBEM_GENUS_INSTANCE);
+    WMI_PATH Path = { 0 };
+    WCHAR *Relative;
+    HRESULT hr;
+
+    *Result = NULL;
+    if (!Object)
+        return WBEM_E_OUT_OF_MEMORY;
+    Object->Class = WmiGetText(Source, L"__CLASS");
+    Object->Super = WmiGetText(Source, L"__SUPERCLASS");
+    Object->Server = WmiGetText(Source, L"__SERVER");
+    Object->Namespace = WmiGetText(Source, L"__NAMESPACE");
+    Relative = WmiGetText(Source, L"__RELPATH");
+    if (Relative && Object->Class && !_wcsicmp(Relative, Object->Class))
+        Object->Genus = WBEM_GENUS_CLASS;
+    else if (Relative)
+        WmiParsePath(Relative, &Path);
+    hr = WmiImportDerivation(Object, Source);
+    if (SUCCEEDED(hr))
+        hr = WmiImportProperties(Object, Source, &Path);
+    if (SUCCEEDED(hr))
+        hr = WmiImportMethods(Object, Source);
+    WmiFreePath(&Path);
+    free(Relative);
+    if (FAILED(hr))
+    {
+        WmiObjectFree(Object);
+        return hr;
+    }
+    *Result = &Object->IWbemClassObject_iface;
+    return S_OK;
+}
+
 /* Serialized form: magic, genus, names, derivation, qualifiers, properties, methods */
 
 #define WMI_OBJECT_MAGIC 0x4F494D57
@@ -1079,8 +1269,15 @@ WmiObjectSerialize(IWbemClassObject *Iface, WMI_BUFFER *Buffer)
 
     if (!WmiObjectIsOurs(Iface))
     {
-        /* TODO: serialize objects of other implementations through their public interface */
-        return WBEM_E_INVALID_OBJECT;
+        IWbemClassObject *Copy;
+        HRESULT hr = WmiObjectImport(Iface, &Copy);
+
+        if (SUCCEEDED(hr))
+        {
+            hr = WmiObjectSerialize(Copy, Buffer);
+            IWbemClassObject_Release(Copy);
+        }
+        return hr;
     }
     Object = WmiObjectFromIface(Iface);
     WmiBufferPutUlong(Buffer, WMI_OBJECT_MAGIC);
@@ -1223,6 +1420,8 @@ WmiObject_QueryInterface(IWbemClassObject *Iface, REFIID Iid, void **Result)
         IWbemClassObject_AddRef(Iface);
         return S_OK;
     }
+    if (IsEqualGUID(Iid, &IID_IMarshal))
+        return WmiObjectGetMarshal(Iface, Result);
     *Result = NULL;
     return E_NOINTERFACE;
 }
@@ -1440,6 +1639,10 @@ WmiNameSelected(WMI_OBJECT *Object, WMI_PROPERTY *Property, LONG Flags, const WC
         return FALSE;
     if (Origin == WBEM_FLAG_PROPAGATED_ONLY && WmiPropertyFlavor(Object, Property) != WBEM_FLAVOR_ORIGIN_PROPAGATED)
         return FALSE;
+    if ((Flags & WMI_CLASS_FLAGS) && !WmiPropertyIsOverridden(Object, Property) &&
+        (!(Flags & WBEM_FLAG_CLASS_LOCAL_AND_OVERRIDES) ||
+         WmiPropertyFlavor(Object, Property) != WBEM_FLAVOR_ORIGIN_LOCAL))
+        return FALSE;
     if ((Flags & WBEM_FLAG_KEYS_ONLY) && !WmiPropertyIsKey(Property))
         return FALSE;
     if ((Flags & WBEM_FLAG_REFS_ONLY) && Property->Type != CIM_REFERENCE)
@@ -1526,7 +1729,7 @@ WmiObject_Next(IWbemClassObject *Iface, LONG Flags, BSTR *Name, VARIANT *Value, 
 {
     WMI_OBJECT *Object = WmiObjectFromIface(Iface);
     LONG Origin = Object->EnumFlags & WBEM_MASK_CONDITION_ORIGIN;
-    BOOL System = !(Object->EnumFlags & (WBEM_FLAG_KEYS_ONLY | WBEM_FLAG_REFS_ONLY)) &&
+    BOOL System = !(Object->EnumFlags & (WBEM_FLAG_KEYS_ONLY | WBEM_FLAG_REFS_ONLY | WMI_CLASS_FLAGS)) &&
                   (Origin == WBEM_FLAG_ALWAYS || Origin == WBEM_FLAG_SYSTEM_ONLY);
 
     if (!Object->Enumerating)
@@ -1618,35 +1821,49 @@ static HRESULT WINAPI
 WmiObject_GetObjectText(IWbemClassObject *Iface, LONG Flags, BSTR *Result)
 {
     WMI_OBJECT *Object = WmiObjectFromIface(Iface);
-    WCHAR *Text = _wcsdup(L""), Line[512];
     SIZE_T Length = 0;
+    WCHAR *Text;
     ULONG Index;
 
     if (!Result)
         return WBEM_E_INVALID_PARAMETER;
+    Text = _wcsdup(Object->Genus == WBEM_GENUS_CLASS ? L"class " : L"instance of ");
+    if (Text)
+        Length = wcslen(Text);
+    WmiTextAppend(&Text, &Length, Object->Class ? Object->Class : L"");
     if (Object->Genus == WBEM_GENUS_CLASS)
     {
-        swprintf(Line, ARRAYSIZE(Line), L"class %ls%ls%ls\n{\n", Object->Class ? Object->Class : L"",
-                 Object->Super ? L" : " : L"", Object->Super ? Object->Super : L"");
-        WmiTextAppend(&Text, &Length, Line);
+        if (Object->Super)
+        {
+            WmiTextAppend(&Text, &Length, L" : ");
+            WmiTextAppend(&Text, &Length, Object->Super);
+        }
+        WmiTextAppend(&Text, &Length, L"\n{\n");
         for (Index = 0; Index < Object->PropertyCount; Index++)
         {
             WMI_PROPERTY *Property = &Object->Properties[Index];
+            const BOOL Overridden = WmiPropertyIsOverridden(Object, Property);
 
-            if (WmiPropertyFlavor(Object, Property) != WBEM_FLAVOR_ORIGIN_LOCAL)
+            if (!Overridden && WmiPropertyFlavor(Object, Property) != WBEM_FLAVOR_ORIGIN_LOCAL)
                 continue;
-            swprintf(Line, ARRAYSIZE(Line), L"\t%ls %ls%ls;\n", WmiTypeName(Property->Type), Property->Name,
-                     (Property->Type & CIM_FLAG_ARRAY) ? L"[]" : L"");
-            WmiTextAppend(&Text, &Length, Line);
+            WmiTextAppend(&Text, &Length, L"\t");
+            WmiTextAppend(&Text, &Length, WmiTypeName(Property->Type));
+            WmiTextAppend(&Text, &Length, L" ");
+            WmiTextAppend(&Text, &Length, Property->Name);
+            WmiTextAppend(&Text, &Length, (Property->Type & CIM_FLAG_ARRAY) ? L"[]" : L"");
+            /* TODO: the qualifiers, the methods and other default values */
+            if (Overridden && V_VT(&Property->Value) == VT_NULL)
+                WmiTextAppend(&Text, &Length, L" = NULL");
+            WmiTextAppend(&Text, &Length, L";\n");
         }
     }
     else
     {
-        swprintf(Line, ARRAYSIZE(Line), L"instance of %ls\n{\n", Object->Class ? Object->Class : L"");
-        WmiTextAppend(&Text, &Length, Line);
+        WmiTextAppend(&Text, &Length, L"\n{\n");
         for (Index = 0; Index < Object->PropertyCount; Index++)
         {
             WMI_PROPERTY *Property = &Object->Properties[Index];
+            BOOL Quoted = Property->Type == CIM_STRING || Property->Type == CIM_DATETIME;
             VARIANT Converted;
 
             if (V_VT(&Property->Value) == VT_NULL || (V_VT(&Property->Value) & VT_ARRAY) ||
@@ -1655,10 +1872,12 @@ WmiObject_GetObjectText(IWbemClassObject *Iface, LONG Flags, BSTR *Result)
             VariantInit(&Converted);
             if (FAILED(VariantChangeType(&Converted, &Property->Value, 0, VT_BSTR)))
                 continue;
-            swprintf(Line, ARRAYSIZE(Line), Property->Type == CIM_STRING || Property->Type == CIM_DATETIME ?
-                     L"\t%ls = \"%ls\";\n" : L"\t%ls = %ls;\n", Property->Name, V_BSTR(&Converted));
+            WmiTextAppend(&Text, &Length, L"\t");
+            WmiTextAppend(&Text, &Length, Property->Name);
+            WmiTextAppend(&Text, &Length, Quoted ? L" = \"" : L" = ");
+            WmiTextAppend(&Text, &Length, V_BSTR(&Converted) ? V_BSTR(&Converted) : L"");
+            WmiTextAppend(&Text, &Length, Quoted ? L"\";\n" : L";\n");
             VariantClear(&Converted);
-            WmiTextAppend(&Text, &Length, Line);
         }
     }
     WmiTextAppend(&Text, &Length, L"};\n");
@@ -1840,15 +2059,9 @@ WmiObject_GetPropertyOrigin(IWbemClassObject *Iface, LPCWSTR Name, BSTR *Result)
 static HRESULT WINAPI
 WmiObject_InheritsFrom(IWbemClassObject *Iface, LPCWSTR Ancestor)
 {
-    WMI_OBJECT *Object = WmiObjectFromIface(Iface);
-    ULONG Index;
-
     if (!Ancestor)
         return WBEM_E_INVALID_PARAMETER;
-    for (Index = 0; Index < Object->DerivationCount; Index++)
-        if (!_wcsicmp(Object->Derivation[Index], Ancestor))
-            return WBEM_S_NO_ERROR;
-    return WBEM_S_FALSE;
+    return WmiObjectDerivesFrom(Iface, Ancestor) ? WBEM_S_NO_ERROR : WBEM_S_FALSE;
 }
 
 static HRESULT WINAPI
@@ -2074,6 +2287,12 @@ WmiQualifierSetList(WMI_QUALIFIER_SET *Set, WMI_PROPERTY **Property)
     return &Set->Owner->Qualifiers;
 }
 
+static BOOL
+WmiListsTypeQualifier(const WMI_PROPERTY *Property, const WMI_QUALIFIERS *List, LONG Flags)
+{
+    return Property && !WmiQualifierFind(List, L"CIMTYPE") && !(Flags & WBEM_FLAG_LOCAL_ONLY);
+}
+
 static HRESULT WINAPI
 WmiQualifierSet_QueryInterface(IWbemQualifierSet *Iface, REFIID Iid, void **Result)
 {
@@ -2205,8 +2424,16 @@ WmiQualifierSet_GetNames(IWbemQualifierSet *Iface, LONG Flags, SAFEARRAY **Names
         return WBEM_E_INVALID_PARAMETER;
     if (!List)
         return WBEM_E_NOT_FOUND;
-    if (!(Array = SafeArrayCreateVector(VT_BSTR, 0, List->Count)))
+    if (!(Array = SafeArrayCreateVector(VT_BSTR, 0, List->Count + 1)))
         return WBEM_E_OUT_OF_MEMORY;
+    if (WmiListsTypeQualifier(Property, List, Flags))
+    {
+        BSTR Name = SysAllocString(L"CIMTYPE");
+
+        SafeArrayPutElement(Array, &Count, Name);
+        SysFreeString(Name);
+        Count++;
+    }
     for (Index = 0; Index < List->Count; Index++)
     {
         BSTR Name;
@@ -2236,6 +2463,7 @@ WmiQualifierSet_BeginEnumeration(IWbemQualifierSet *Iface, LONG Flags)
 
     Set->EnumIndex = 0;
     Set->EnumFlags = Flags;
+    Set->EnumType = TRUE;
     return S_OK;
 }
 
@@ -2248,6 +2476,13 @@ WmiQualifierSet_Next(IWbemQualifierSet *Iface, LONG Flags, BSTR *Name, VARIANT *
 
     if (!List)
         return WBEM_E_NOT_FOUND;
+    if (Set->EnumType && WmiListsTypeQualifier(Property, List, Set->EnumFlags))
+    {
+        Set->EnumType = FALSE;
+        if (Name && !(*Name = SysAllocString(L"CIMTYPE")))
+            return WBEM_E_OUT_OF_MEMORY;
+        return WmiQualifierSet_Get(Iface, L"CIMTYPE", 0, Value, Flavor);
+    }
     while (Set->EnumIndex < List->Count)
     {
         WMI_QUALIFIER *Qualifier = &List->Items[Set->EnumIndex++];

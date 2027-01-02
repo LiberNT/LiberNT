@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -17,18 +18,32 @@ VOID
     _In_ PKTRAP_FRAME TrapFrame,
     _In_ PKINTERRUPT Interrupt);
 
+typedef
+VOID
+KI_INTERRUPT_WORK(
+    _In_ PVOID Subject);
+
+/* Every device interrupt runs through here. The work is done between the two calls of the HAL, and skipped with
+ * them when the HAL finds that no device asked: a spurious interrupt has not begun, so it has no end either */
 FORCEINLINE
 DECLSPEC_NORETURN
 VOID
-KiExitInterrupt(
+KiRunInterrupt(
     _In_ PKTRAP_FRAME TrapFrame,
-    _In_ KIRQL OldIrql,
-    _In_ BOOLEAN Spurious)
+    _In_ KIRQL Irql,
+    _In_ ULONG Vector,
+    _In_ KI_INTERRUPT_WORK *Work,
+    _In_ PVOID Subject)
 {
-    if (!Spurious)
+    KIRQL Interrupted;
+
+    KeGetCurrentPrcb()->InterruptCount++;
+
+    if (HalBeginSystemInterrupt(Irql, Vector, &Interrupted))
     {
+        Work(Subject);
         _disable();
-        HalEndSystemInterrupt(OldIrql, TrapFrame);
+        HalEndSystemInterrupt(Interrupted, TrapFrame);
     }
 
     KiEoiHelper(TrapFrame);
@@ -42,26 +57,40 @@ KiUnexpectedInterrupt(VOID)
     KeBugCheck(TRAP_CAUSE_UNKNOWN);
 }
 
+static
+VOID
+KiReportStrayInterrupt(
+    _In_ PVOID TrapFrame)
+{
+    static LONG Reports = 0;
+    LONG Count = InterlockedIncrement(&Reports);
+
+    if (Count > KI_STRAY_INTERRUPT_REPORTS)
+        return;
+
+    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "Unexpected interrupt on vector 0x%02lx (%ld so far)\n",
+               ((PKTRAP_FRAME)TrapFrame)->ErrCode, Count);
+}
+
 VOID
 FASTCALL
 KiUnexpectedInterruptTailHandler(
     _In_ PKTRAP_FRAME TrapFrame)
 {
-    static LONG Reports = 0;
-    KIRQL OldIrql;
-    LONG Count;
-
     KiEnterInterruptTrap(TrapFrame);
-    KeGetCurrentPrcb()->InterruptCount++;
+    KiRunInterrupt(TrapFrame, HIGH_LEVEL, TrapFrame->ErrCode, KiReportStrayInterrupt, TrapFrame);
+}
 
-    if (!HalBeginSystemInterrupt(HIGH_LEVEL, TrapFrame->ErrCode, &OldIrql))
-        KiExitInterrupt(TrapFrame, OldIrql, TRUE);
+static
+VOID
+KiServiceInterrupt(
+    _In_ PVOID Object)
+{
+    PKINTERRUPT Interrupt = Object;
 
-    Count = InterlockedIncrement(&Reports);
-    if (Count <= KI_STRAY_INTERRUPT_REPORTS)
-        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "Unexpected interrupt on vector 0x%02lx (%ld so far)\n", TrapFrame->ErrCode, Count);
-
-    KiExitInterrupt(TrapFrame, OldIrql, FALSE);
+    KxAcquireSpinLock(Interrupt->ActualLock);
+    KiCallInterruptServiceRoutine(Interrupt);
+    KxReleaseSpinLock(Interrupt->ActualLock);
 }
 
 VOID
@@ -70,18 +99,7 @@ KiInterruptDispatch(
     _In_ PKTRAP_FRAME TrapFrame,
     _In_ PKINTERRUPT Interrupt)
 {
-    KIRQL OldIrql;
-
-    KeGetCurrentPrcb()->InterruptCount++;
-
-    if (!HalBeginSystemInterrupt(Interrupt->SynchronizeIrql, Interrupt->Vector, &OldIrql))
-        KiExitInterrupt(TrapFrame, OldIrql, TRUE);
-
-    KxAcquireSpinLock(Interrupt->ActualLock);
-    Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
-    KxReleaseSpinLock(Interrupt->ActualLock);
-
-    KiExitInterrupt(TrapFrame, OldIrql, FALSE);
+    KiRunInterrupt(TrapFrame, Interrupt->SynchronizeIrql, Interrupt->Vector, KiServiceInterrupt, Interrupt);
 }
 
 /* A shared vector runs at the lowest IRQL of its chain; each routine is raised to its own synchronize IRQL */
@@ -98,7 +116,7 @@ KiServiceChainedInterrupt(
         OldIrql = KfRaiseIrql(Interrupt->SynchronizeIrql);
 
     KxAcquireSpinLock(Interrupt->ActualLock);
-    Handled = Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+    Handled = KiCallInterruptServiceRoutine(Interrupt);
     KxReleaseSpinLock(Interrupt->ActualLock);
 
     if (Raise)
@@ -111,42 +129,42 @@ KiServiceChainedInterrupt(
 }
 
 /* A level line is serviced until one routine claims it; an edge line is walked again until a full pass finds no work */
+static
+VOID
+KiServiceChain(
+    _In_ PVOID Object)
+{
+    PKINTERRUPT Head = Object;
+    PKINTERRUPT Interrupt = Head;
+    BOOLEAN AnyHandled = FALSE;
+
+    while (TRUE)
+    {
+        if (KiServiceChainedInterrupt(Interrupt))
+        {
+            if (Head->Mode == LevelSensitive)
+                return;
+            AnyHandled = TRUE;
+        }
+
+        Interrupt = CONTAINING_RECORD(Interrupt->InterruptListEntry.Flink, KINTERRUPT, InterruptListEntry);
+        if (Interrupt != Head)
+            continue;
+
+        /* A full pass is over */
+        if (!AnyHandled || Head->Mode != Latched)
+            return;
+        AnyHandled = FALSE;
+    }
+}
+
 VOID
 FASTCALL
 KiChainedDispatch(
     _In_ PKTRAP_FRAME TrapFrame,
     _In_ PKINTERRUPT Head)
 {
-    PLIST_ENTRY Entry;
-    BOOLEAN AnyHandled;
-    KIRQL OldIrql;
-
-    KeGetCurrentPrcb()->InterruptCount++;
-
-    if (!HalBeginSystemInterrupt(Head->Irql, Head->Vector, &OldIrql))
-        KiExitInterrupt(TrapFrame, OldIrql, TRUE);
-
-    do
-    {
-        PKINTERRUPT Interrupt = Head;
-
-        AnyHandled = FALSE;
-        Entry = &Head->InterruptListEntry;
-        do
-        {
-            if (KiServiceChainedInterrupt(Interrupt))
-            {
-                if (Head->Mode == LevelSensitive)
-                    KiExitInterrupt(TrapFrame, OldIrql, FALSE);
-                AnyHandled = TRUE;
-            }
-
-            Entry = Entry->Flink;
-            Interrupt = CONTAINING_RECORD(Entry, KINTERRUPT, InterruptListEntry);
-        } while (Entry != &Head->InterruptListEntry);
-    } while (AnyHandled && (Head->Mode == Latched));
-
-    KiExitInterrupt(TrapFrame, OldIrql, FALSE);
+    KiRunInterrupt(TrapFrame, Head->Irql, Head->Vector, KiServiceChain, Head);
 }
 
 VOID

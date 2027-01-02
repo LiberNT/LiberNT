@@ -122,7 +122,8 @@ NTSTATUS
 KiCalloutOnNewStack(
     _In_ PEXPAND_STACK_CALLOUT Callout,
     _In_opt_ PVOID Parameter,
-    _In_ SIZE_T Size)
+    _In_ SIZE_T Size,
+    _In_ BOOLEAN Wait)
 {
     PKTHREAD Thread = KeGetCurrentThread();
     KI_STACK_CALLOUT Request;
@@ -131,9 +132,14 @@ KiCalloutOnNewStack(
     PVOID OldStackBase;
     PVOID NewStack;
 
-    ASSERT(Size <= KERNEL_LARGE_STACK_SIZE);
+    ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
+    ASSERT(Size <= MAXIMUM_EXPANSION_SIZE);
+    ASSERT(!Wait || KeGetCurrentIrql() <= APC_LEVEL);
 
-    NewStack = MmCreateKernelStack(TRUE, (UCHAR)Thread->IdealProcessor);
+    if (Wait)
+        NewStack = MmCreateKernelStack(TRUE, (UCHAR)Thread->IdealProcessor);
+    else
+        NewStack = MmCreateKernelStackNoWait(TRUE, (UCHAR)Thread->IdealProcessor);
     if (NewStack == NULL) return STATUS_NO_MEMORY;
 
     Request.Callout = Callout;
@@ -198,6 +204,7 @@ KiDeleteCalloutStacks(
 
 /* The system calls a callback makes need a stack's worth below the callout frame */
 #define KI_USER_CALLOUT_STACK (KERNEL_STACK_SIZE + PAGE_SIZE)
+C_ASSERT(KI_USER_CALLOUT_STACK <= MAXIMUM_EXPANSION_SIZE);
 
 typedef struct _KI_USER_CALLOUT
 {
@@ -337,6 +344,19 @@ KiWatchdogTicks(
     return (ULONG)(((ULONGLONG)Seconds * 10 * 1000 * 1000) / Increment);
 }
 
+/* The lock words that exist once for the whole system, by owner. */
+static PKSPIN_LOCK const KiGlobalSpinLocks[] =
+{
+    /* Kernel */
+    &KiReverseStallIpiLock, &KiTimerTableLock,
+    /* Memory manager and pool */
+    &MmNonPagedPoolLock, &MmPfnLock, &MmSystemSpaceLock, &NonPagedPoolLock,
+    /* I/O manager and the drivers that keep their lock here */
+    &AfdWorkQueueSpinLock, &IopCancelSpinLock, &IopCompletionLock, &IopDatabaseLock, &NtfsStructLock,
+    /* Cache manager */
+    &CcMasterSpinLock, &CcVacbSpinLock, &CcBcbSpinLock, &CcWorkQueueSpinLock,
+};
+
 CODE_SEG("INIT")
 VOID
 NTAPI
@@ -359,23 +379,10 @@ KiInitSpinLocks(
      */
     if (Number == 0)
     {
-        KeInitializeSpinLock(&KiTimerTableLock);
+        for (Index = 0; Index < RTL_NUMBER_OF(KiGlobalSpinLocks); Index++)
+            KeInitializeSpinLock(KiGlobalSpinLocks[Index]);
         for (Index = 0; Index < RTL_NUMBER_OF(KiTimerTableLocks); Index++)
             KeInitializeSpinLock(&KiTimerTableLocks[Index]);
-        KeInitializeSpinLock(&KiReverseStallIpiLock);
-        KeInitializeSpinLock(&MmPfnLock);
-        KeInitializeSpinLock(&MmSystemSpaceLock);
-        KeInitializeSpinLock(&MmNonPagedPoolLock);
-        KeInitializeSpinLock(&NonPagedPoolLock);
-        KeInitializeSpinLock(&CcBcbSpinLock);
-        KeInitializeSpinLock(&CcMasterSpinLock);
-        KeInitializeSpinLock(&CcVacbSpinLock);
-        KeInitializeSpinLock(&CcWorkQueueSpinLock);
-        KeInitializeSpinLock(&IopCancelSpinLock);
-        KeInitializeSpinLock(&IopCompletionLock);
-        KeInitializeSpinLock(&IopDatabaseLock);
-        KeInitializeSpinLock(&NtfsStructLock);
-        KeInitializeSpinLock(&AfdWorkQueueSpinLock);
     }
 
     Prcb->LockQueue[LockQueuePfnLock].Lock = &MmPfnLock;
@@ -458,6 +465,13 @@ KiInitSpinLocks(
     KeInitializeEvent(&Prcb->DpcGate, SynchronizationEvent, FALSE);
 }
 
+static PLIST_ENTRY const KiEarlyLists[] =
+{
+    &KiProcessListHead, &KiProcessInSwapListHead, &KiProcessOutSwapListHead, &KiStackInSwapListHead,
+    &KiProfileListHead, &KiProfileSourceListHead,
+    &KeBugcheckReasonCallbackListHead, &KeBugcheckCallbackListHead,
+};
+
 /*
  * Prepares the data the dispatcher owns in common. Every list here is one that
  * something inserts into before the component that owns it has initialised,
@@ -473,18 +487,11 @@ KiInitSystem(VOID)
 {
     ULONG Index;
 
-    InitializeListHead(&KeBugcheckCallbackListHead);
-    InitializeListHead(&KeBugcheckReasonCallbackListHead);
-    KeInitializeSpinLock(&BugCheckCallbackLock);
+    for (Index = 0; Index < RTL_NUMBER_OF(KiEarlyLists); Index++)
+        InitializeListHead(KiEarlyLists[Index]);
 
-    InitializeListHead(&KiProfileListHead);
-    InitializeListHead(&KiProfileSourceListHead);
     KeInitializeSpinLock(&KiProfileLock);
-
-    InitializeListHead(&KiProcessListHead);
-    InitializeListHead(&KiProcessInSwapListHead);
-    InitializeListHead(&KiProcessOutSwapListHead);
-    InitializeListHead(&KiStackInSwapListHead);
+    KeInitializeSpinLock(&BugCheckCallbackLock);
     KeInitializeEvent(&KiSwapEvent, SynchronizationEvent, FALSE);
 
     ExInitializeFastMutex(&KiGenericCallDpcMutex);
@@ -499,11 +506,13 @@ KiInitSystem(VOID)
     KeInitializeDpc(&KiTimerExpireDpc, KiTimerExpiration, NULL);
     KiSetTargetProcessorDpc(&KiTimerExpireDpc, 0);
 
+    KiArchPrepareServiceTable(MainSSDT, MainSSPT, KiServiceLimit);
     KeServiceDescriptorTable[0].Base = MainSSDT;
     KeServiceDescriptorTable[0].Count = NULL;
     KeServiceDescriptorTable[0].Limit = KiServiceLimit;
     KeServiceDescriptorTable[0].Number = MainSSPT;
     KeServiceDescriptorTableShadow[0] = KeServiceDescriptorTable[0];
+    KeServiceDescriptorTableFilter[0] = KeServiceDescriptorTable[0];
 }
 
 /*
@@ -531,6 +540,21 @@ KeInitSystem(VOID)
  * thread's own stack already has that much left, the callout is simply called:
  * moving to another stack would cost more than it saved.
  */
+#define KI_CALLOUT_STACK_SIGNATURE 'katS'
+#define TAG_CALLOUT_STACK          'cSeK'
+#define KI_CALLOUT_STACK_NORMAL    0
+#define KI_CALLOUT_STACK_LARGE     1
+#define KI_CALLOUT_STACK_SINGLE    2
+
+typedef struct _KI_CALLOUT_STACK
+{
+    ULONG Signature;
+    BOOLEAN LargeStack;
+    UCHAR StackCount;
+    UCHAR Spare;
+    BOOLEAN Single;
+} KI_CALLOUT_STACK, *PKI_CALLOUT_STACK;
+
 NTSTATUS
 NTAPI
 KeExpandKernelStackAndCalloutEx(
@@ -541,15 +565,23 @@ KeExpandKernelStackAndCalloutEx(
     _In_opt_ PVOID Context)
 {
     PKTHREAD Thread = KeGetCurrentThread();
+    PKI_CALLOUT_STACK CalloutStack = Context;
     ULONG_PTR Available;
 
-    UNREFERENCED_PARAMETER(Wait);
-    UNREFERENCED_PARAMETER(Context);
+    ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
 
-    ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
+    if (Size > MAXIMUM_EXPANSION_SIZE)
+        return STATUS_INVALID_PARAMETER_3;
 
-    if ((Size == 0) || (Size > KERNEL_LARGE_STACK_SIZE))
-        return STATUS_INVALID_PARAMETER;
+    if (Wait && KeGetCurrentIrql() > APC_LEVEL)
+        return STATUS_INVALID_PARAMETER_4;
+
+    if (CalloutStack != NULL)
+    {
+        ASSERT(CalloutStack->Signature == KI_CALLOUT_STACK_SIGNATURE);
+        if (CalloutStack->Single)
+            return STATUS_INVALID_PARAMETER_5;
+    }
 
     /*
      * How much of this thread's stack is still below it. The current frame
@@ -563,7 +595,81 @@ KeExpandKernelStackAndCalloutEx(
         return STATUS_SUCCESS;
     }
 
-    return KiCalloutOnNewStack(Callout, Parameter, Size);
+    return KiCalloutOnNewStack(Callout, Parameter, Size, Wait);
+}
+
+NTSTATUS
+NTAPI
+KeAllocateCalloutStackEx(
+    _In_ ULONG Type,
+    _In_ UCHAR RecursionDepth,
+    _Reserved_ PVOID Reserved,
+    _Outptr_ PVOID *StackContext)
+{
+    PKI_CALLOUT_STACK Stack;
+    BOOLEAN LargeStack = FALSE, Single = FALSE;
+
+    switch (Type)
+    {
+        case KI_CALLOUT_STACK_NORMAL:
+            break;
+        case KI_CALLOUT_STACK_LARGE:
+            LargeStack = TRUE;
+            break;
+        case KI_CALLOUT_STACK_SINGLE:
+            if (RecursionDepth != 1)
+                return STATUS_INVALID_PARAMETER_2;
+            Single = TRUE;
+            break;
+        default:
+            return STATUS_INVALID_PARAMETER_1;
+    }
+    if (RecursionDepth == 0)
+        return STATUS_INVALID_PARAMETER_2;
+    if (Reserved != NULL)
+        return STATUS_INVALID_PARAMETER_3;
+
+    Stack = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*Stack), TAG_CALLOUT_STACK);
+    if (Stack == NULL)
+        return STATUS_NO_MEMORY;
+
+    /* FIXME: no kernel stack is reserved; KeExpandKernelStackAndCalloutEx creates one when the callout needs it */
+    Stack->Signature = KI_CALLOUT_STACK_SIGNATURE;
+    Stack->LargeStack = LargeStack;
+    Stack->StackCount = RecursionDepth;
+    Stack->Spare = 0;
+    Stack->Single = Single;
+    *StackContext = Stack;
+    return STATUS_SUCCESS;
+}
+
+PVOID
+NTAPI
+KeAllocateCalloutStack(
+    _In_ BOOLEAN LargeStack)
+{
+    PVOID StackContext = NULL;
+
+    if (!NT_SUCCESS(KeAllocateCalloutStackEx(LargeStack ? KI_CALLOUT_STACK_LARGE : KI_CALLOUT_STACK_NORMAL,
+                                             1,
+                                             NULL,
+                                             &StackContext)))
+    {
+        return NULL;
+    }
+    return StackContext;
+}
+
+VOID
+NTAPI
+KeFreeCalloutStack(
+    _In_ PVOID Context)
+{
+    PKI_CALLOUT_STACK Stack = Context;
+
+    ASSERT(Stack != NULL);
+    ASSERT(Stack->Signature == KI_CALLOUT_STACK_SIGNATURE);
+    ExFreePoolWithTag(Stack, TAG_CALLOUT_STACK);
 }
 
 NTSTATUS
@@ -602,10 +708,11 @@ KiInitializeStartupThread(
 
     KeInitializeThread(Process, Thread, SystemRoutine, StartRoutine, NULL, NULL, NULL, Stack);
 
-    Thread->NextProcessor = Prcb->Number;
-    Thread->IdealProcessor = Prcb->Number;
-    Thread->Priority = HIGH_PRIORITY;
+    /* The thread runs already, on this processor and nowhere else */
     Thread->State = Running;
+    Thread->IdealProcessor = Prcb->Number;
+    Thread->NextProcessor = Prcb->Number;
+    Thread->Priority = HIGH_PRIORITY;
     if (KI_THREAD_HANDOFF_USES_RUNNING)
         Thread->Running = TRUE;
     KiClearProcessorSet(KiThreadAffinity(Thread));

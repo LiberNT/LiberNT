@@ -55,141 +55,41 @@ typedef struct _ARBITER_ALLOCATION_STATE
 
 typedef struct _ARBITER_INSTANCE *PARBITER_INSTANCE;
 
-typedef NTSTATUS
-(NTAPI * PARB_UNPACK_REQUIREMENT)(
-    _In_ PIO_RESOURCE_DESCRIPTOR IoDescriptor,
-    _Out_ PUINT64 OutMinimumAddress,
-    _Out_ PUINT64 OutMaximumAddress,
-    _Out_ PUINT64 OutLength,
-    _Out_ PUINT64 OutAlignment
-);
+/* How the owner of a resource type reads and writes its descriptors */
+typedef NTSTATUS (NTAPI *PARB_UNPACK_REQUIREMENT)(_In_ PIO_RESOURCE_DESCRIPTOR Wanted, _Out_ PUINT64 Lowest,
+                                                  _Out_ PUINT64 Highest, _Out_ PUINT64 Size, _Out_ PUINT64 Multiple);
+typedef INT32 (NTAPI *PARB_SCORE_REQUIREMENT)(_In_ PIO_RESOURCE_DESCRIPTOR Wanted);
+typedef NTSTATUS (NTAPI *PARB_PACK_RESOURCE)(_In_ PIO_RESOURCE_DESCRIPTOR Wanted, _In_ UINT64 First,
+                                             _Out_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Assigned);
+typedef NTSTATUS (NTAPI *PARB_UNPACK_RESOURCE)(_In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Assigned, _Out_ PUINT64 First,
+                                               _Out_ PUINT64 Size);
+typedef NTSTATUS (NTAPI *PARB_TRANSLATE_ORDERING)(_Out_ PIO_RESOURCE_DESCRIPTOR Translated,
+                                                  _In_ PIO_RESOURCE_DESCRIPTOR Read);
 
-typedef NTSTATUS
-(NTAPI * PARB_PACK_RESOURCE)(
-    _In_ PIO_RESOURCE_DESCRIPTOR IoDescriptor,
-    _In_ UINT64 Start,
-    _Out_ PCM_PARTIAL_RESOURCE_DESCRIPTOR CmDescriptor
-);
+/* One routine for each action of the arbiter interface */
+typedef NTSTATUS (NTAPI *PARB_TEST_ALLOCATION)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_TEST_ALLOCATION_PARAMETERS);
+typedef NTSTATUS (NTAPI *PARB_RETEST_ALLOCATION)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_RETEST_ALLOCATION_PARAMETERS);
+typedef NTSTATUS (NTAPI *PARB_BOOT_ALLOCATION)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_BOOT_ALLOCATION_PARAMETERS);
+typedef NTSTATUS (NTAPI *PARB_QUERY_ARBITRATE)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_QUERY_ARBITRATE_PARAMETERS);
+typedef NTSTATUS (NTAPI *PARB_QUERY_CONFLICT)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_QUERY_CONFLICT_PARAMETERS);
+typedef NTSTATUS (NTAPI *PARB_ADD_RESERVED)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_ADD_RESERVED_PARAMETERS);
+typedef NTSTATUS (NTAPI *PARB_COMMIT_ALLOCATION)(_In_ PARBITER_INSTANCE);
+typedef NTSTATUS (NTAPI *PARB_ROLLBACK_ALLOCATION)(_In_ PARBITER_INSTANCE);
+typedef NTSTATUS (NTAPI *PARB_START_ARBITER)(_In_ PARBITER_INSTANCE, _In_opt_ PCM_RESOURCE_LIST);
 
-typedef NTSTATUS
-(NTAPI * PARB_UNPACK_RESOURCE)(
-    _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR CmDescriptor,
-    _Out_ PUINT64 Start,
-    _Out_ PUINT64 OutLength
-);
+/* The steps of a search, each for the entry of the given state */
+typedef NTSTATUS (NTAPI *PARB_PREPROCESS_ENTRY)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_ALLOCATION_STATE);
+typedef NTSTATUS (NTAPI *PARB_ALLOCATE_ENTRY)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_ALLOCATION_STATE);
+typedef BOOLEAN (NTAPI *PARB_GET_NEXT_ALLOCATION_RANGE)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_ALLOCATION_STATE);
+typedef BOOLEAN (NTAPI *PARB_FIND_SUITABLE_RANGE)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_ALLOCATION_STATE);
+typedef BOOLEAN (NTAPI *PARB_OVERRIDE_CONFLICT)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_ALLOCATION_STATE);
+typedef VOID (NTAPI *PARB_ADD_ALLOCATION)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_ALLOCATION_STATE);
+typedef VOID (NTAPI *PARB_BACKTRACK_ALLOCATION)(_In_ PARBITER_INSTANCE, _Inout_ PARBITER_ALLOCATION_STATE);
 
-typedef INT32
-(NTAPI * PARB_SCORE_REQUIREMENT)(
-    _In_ PIO_RESOURCE_DESCRIPTOR IoDescriptor
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_TEST_ALLOCATION)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_TEST_ALLOCATION_PARAMETERS Parameters
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_RETEST_ALLOCATION)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_RETEST_ALLOCATION_PARAMETERS Parameters
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_COMMIT_ALLOCATION)(
-    _In_ PARBITER_INSTANCE Arbiter
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_ROLLBACK_ALLOCATION)(
-    _In_ PARBITER_INSTANCE Arbiter
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_BOOT_ALLOCATION)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_BOOT_ALLOCATION_PARAMETERS Parameters
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_QUERY_ARBITRATE)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_QUERY_ARBITRATE_PARAMETERS Parameters
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_QUERY_CONFLICT)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_QUERY_CONFLICT_PARAMETERS Parameters
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_ADD_RESERVED)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_ADD_RESERVED_PARAMETERS Parameters
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_START_ARBITER)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _In_opt_ PCM_RESOURCE_LIST StartResources
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_PREPROCESS_ENTRY)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_ALLOCATION_STATE ArbState
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_ALLOCATE_ENTRY)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_ALLOCATION_STATE ArbState
-);
-
-typedef BOOLEAN
-(NTAPI * PARB_GET_NEXT_ALLOCATION_RANGE)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_ALLOCATION_STATE ArbState
-);
-
-typedef BOOLEAN
-(NTAPI * PARB_FIND_SUITABLE_RANGE)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_ALLOCATION_STATE ArbState
-);
-
-typedef VOID
-(NTAPI * PARB_ADD_ALLOCATION)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_ALLOCATION_STATE ArbState
-);
-
-typedef VOID
-(NTAPI * PARB_BACKTRACK_ALLOCATION)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_ALLOCATION_STATE ArbState
-);
-
-typedef BOOLEAN
-(NTAPI * PARB_OVERRIDE_CONFLICT)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _Inout_ PARBITER_ALLOCATION_STATE ArbState
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_INITIALIZE_RANGE_LIST)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _In_ ULONG ResourceCount,
-    _In_reads_(ResourceCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Resources,
-    _Inout_ PRTL_RANGE_LIST RangeList
-);
-
-typedef NTSTATUS
-(NTAPI * PARB_DELETE_OWNER_RANGES)(
-    _In_ PARBITER_INSTANCE Arbiter,
-    _In_opt_ PVOID Owner
-);
+typedef NTSTATUS (NTAPI *PARB_INITIALIZE_RANGE_LIST)(_In_ PARBITER_INSTANCE, _In_ ULONG Count,
+                                                     _In_reads_(Count) PCM_PARTIAL_RESOURCE_DESCRIPTOR Assigned,
+                                                     _Inout_ PRTL_RANGE_LIST Ranges);
+typedef NTSTATUS (NTAPI *PARB_DELETE_OWNER_RANGES)(_In_ PARBITER_INSTANCE, _In_opt_ PVOID Owner);
 
 typedef struct _ARBITER_INSTANCE
 {
@@ -248,78 +148,19 @@ C_ASSERT(sizeof(PVOID) != 8 || FIELD_OFFSET(ARBITER_INSTANCE, TransactionEvent) 
 C_ASSERT(sizeof(PVOID) != 8 || FIELD_OFFSET(ARBITER_INSTANCE, ConflictCallback) == 336);
 C_ASSERT(sizeof(PVOID) != 8 || sizeof(ARBITER_INSTANCE) == 344);
 
-typedef NTSTATUS
-(NTAPI * PARB_TRANSLATE_ORDERING)(
-    _Out_ PIO_RESOURCE_DESCRIPTOR OutIoDescriptor,
-    _In_ PIO_RESOURCE_DESCRIPTOR IoDescriptor
-);
+/* The routines below are pageable. */
+NTSTATUS NTAPI ArbInitializeArbiterInstance(_Inout_ PARBITER_INSTANCE Instance, _In_ PDEVICE_OBJECT Bus,
+                                            _In_ CM_RESOURCE_TYPE Type, _In_ PCWSTR Name, _In_ PCWSTR Order,
+                                            _In_ PARB_TRANSLATE_ORDERING Translate);
+VOID NTAPI ArbDeleteArbiterInstance(_Inout_ PARBITER_INSTANCE Instance);
+NTSTATUS NTAPI ArbArbiterHandler(_Inout_opt_ PVOID Instance, _In_ ARBITER_ACTION Action, _Inout_ PARBITER_PARAMETERS Request);
 
-CODE_SEG("PAGE")
-NTSTATUS
-NTAPI
-ArbInitializeArbiterInstance(
-    _Inout_ PARBITER_INSTANCE Arbiter,
-    _In_ PDEVICE_OBJECT BusDeviceObject,
-    _In_ CM_RESOURCE_TYPE ResourceType,
-    _In_ PCWSTR ArbiterName,
-    _In_ PCWSTR OrderName,
-    _In_ PARB_TRANSLATE_ORDERING TranslateOrderingFunction
-);
+NTSTATUS NTAPI ArbReadOrderingValue(_In_ PCWSTR Key, _In_ PCWSTR Value, _Out_ PIO_RESOURCE_REQUIREMENTS_LIST *Read,
+                                    _Out_ PULONG Bytes);
+NTSTATUS NTAPI ArbBuildAssignmentOrdering(_Inout_ PARBITER_INSTANCE Instance, _In_ PCWSTR Order, _In_ PCWSTR Reserved,
+                                          _In_opt_ PARB_TRANSLATE_ORDERING Translate);
 
-CODE_SEG("PAGE")
-VOID
-NTAPI
-ArbDeleteArbiterInstance(
-    _Inout_ PARBITER_INSTANCE Arbiter
-);
-
-CODE_SEG("PAGE")
-NTSTATUS
-NTAPI
-ArbArbiterHandler(
-    _Inout_opt_ PVOID Context,
-    _In_ ARBITER_ACTION Action,
-    _Inout_ PARBITER_PARAMETERS Parameters
-);
-
-CODE_SEG("PAGE")
-NTSTATUS
-NTAPI
-ArbBuildAssignmentOrdering(
-    _Inout_ PARBITER_INSTANCE Arbiter,
-    _In_ PCWSTR OrderName,
-    _In_ PCWSTR ReservedOrderName,
-    _In_opt_ PARB_TRANSLATE_ORDERING TranslateOrderingFunction
-);
-
-CODE_SEG("PAGE")
-NTSTATUS
-NTAPI
-ArbInitializeOrderingList(
-    _Out_ PARBITER_ORDERING_LIST OrderList
-);
-
-CODE_SEG("PAGE")
-VOID
-NTAPI
-ArbFreeOrderingList(
-    _Out_ PARBITER_ORDERING_LIST OrderList
-);
-
-CODE_SEG("PAGE")
-NTSTATUS
-NTAPI
-ArbAddOrdering(
-    _Out_ PARBITER_ORDERING_LIST OrderList,
-    _In_ UINT64 MinimumAddress,
-    _In_ UINT64 MaximumAddress
-);
-
-CODE_SEG("PAGE")
-NTSTATUS
-NTAPI
-ArbPruneOrdering(
-    _Out_ PARBITER_ORDERING_LIST OrderingList,
-    _In_ UINT64 MinimumAddress,
-    _In_ UINT64 MaximumAddress
-);
+NTSTATUS NTAPI ArbInitializeOrderingList(_Out_ PARBITER_ORDERING_LIST List);
+VOID NTAPI ArbFreeOrderingList(_Out_ PARBITER_ORDERING_LIST List);
+NTSTATUS NTAPI ArbAddOrdering(_Out_ PARBITER_ORDERING_LIST List, _In_ UINT64 First, _In_ UINT64 Last);
+NTSTATUS NTAPI ArbPruneOrdering(_Out_ PARBITER_ORDERING_LIST List, _In_ UINT64 First, _In_ UINT64 Last);

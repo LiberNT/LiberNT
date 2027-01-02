@@ -1,15 +1,20 @@
 
 list(APPEND SOURCE
     Asn1Codecs.c
+    BerForms.c
     CatalogFromHash.c
     CatalogV2.c
+    CutItems.c
     FindCerts.c
     Internals.c
     IssuerConfidence.c
     MsiSip.c
+    OidNumbers.c
+    PowerShellSip.c
     Registration.c
     SignedCatalog.c
     SipCaps.c
+    SystemCatalog.c
     TrustHelpers.c
     TrustSteps.c
     TrustedRoot.c

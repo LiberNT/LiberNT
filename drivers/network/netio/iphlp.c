@@ -22,19 +22,17 @@
 
 typedef struct _NETIO_TDI_ROUTE
 {
-    ULONG Dest;
-    ULONG Index;
-    ULONG Metric1;
-    ULONG Metric2;
-    ULONG Metric3;
-    ULONG Metric4;
+    ULONG Destination;
+    ULONG InterfaceIndex;
+    ULONG Metric;
+    ULONG UnusedMetrics[3];
     ULONG NextHop;
-    ULONG Type;
-    ULONG Proto;
-    ULONG Age;
+    ULONG RouteType;
+    ULONG Protocol;
+    ULONG Seconds;
     ULONG Mask;
-    ULONG Metric5;
-    ULONG Info;
+    ULONG UnusedMetric;
+    ULONG MoreInformation;
 } NETIO_TDI_ROUTE, *PNETIO_TDI_ROUTE;
 
 C_ASSERT(sizeof(MIB_IPFORWARD_ROW2) == 0x68);
@@ -419,10 +417,10 @@ GetBestRoute2(
 
         for (j = 0; j < RouteCount; j++)
         {
-            if ((Destination & Routes[j].Mask) != (Routes[j].Dest & Routes[j].Mask))
+            if ((Destination & Routes[j].Mask) != (Routes[j].Destination & Routes[j].Mask))
                 continue;
             Prefix = NetioPrefixLength(Routes[j].Mask);
-            if (Found && (Prefix < BestPrefix || (Prefix == BestPrefix && Routes[j].Metric1 >= Best.Metric1)))
+            if (Found && (Prefix < BestPrefix || (Prefix == BestPrefix && Routes[j].Metric >= Best.Metric)))
                 continue;
             Best = Routes[j];
             BestPrefix = Prefix;
@@ -442,13 +440,13 @@ GetBestRoute2(
     BestRoute->InterfaceIndex = BestIndex;
     BestRoute->InterfaceLuid.Info.NetLuidIndex = BestIndex;
     BestRoute->DestinationPrefix.Prefix.si_family = AF_INET;
-    BestRoute->DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr = Best.Dest & Best.Mask;
+    BestRoute->DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr = Best.Destination & Best.Mask;
     BestRoute->DestinationPrefix.PrefixLength = (UINT8)BestPrefix;
     BestRoute->NextHop.si_family = AF_INET;
     BestRoute->NextHop.Ipv4.sin_addr.s_addr = Best.NextHop == BestAddress ? 0 : Best.NextHop;
-    BestRoute->Metric = Best.Metric1;
+    BestRoute->Metric = Best.Metric;
     BestRoute->Protocol = MIB_IPPROTO_NETMGMT;
-    BestRoute->Loopback = (Best.Dest & 0xFF) == 127;
+    BestRoute->Loopback = (Best.Destination & 0xFF) == 127;
     BestRoute->AutoconfigureAddress = FALSE;
     BestRoute->Publish = FALSE;
     BestRoute->Immortal = FALSE;

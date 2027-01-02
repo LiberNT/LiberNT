@@ -14,13 +14,15 @@ KiResumeInUserMode(
     _In_ ULONG64 Rip,
     _In_ ULONG64 Rsp)
 {
-    TrapFrame->Rsp = Rsp;
-    TrapFrame->Rip = Rip;
-    TrapFrame->SegCs = KGDT64_R3_CODE | RPL_MASK;
-    TrapFrame->SegFs = KGDT64_R3_CMTEB | RPL_MASK;
-    TrapFrame->SegGs = KGDT64_R3_DATA | RPL_MASK;
-    TrapFrame->SegSs = KGDT64_R3_DATA | RPL_MASK;
+    const USHORT UserData = KGDT64_R3_DATA | RPL_MASK;
+
     TrapFrame->EFlags = EFLAGS_INTERRUPT_MASK;
+    TrapFrame->SegSs = UserData;
+    TrapFrame->Rsp = Rsp;
+    TrapFrame->SegCs = KGDT64_R3_CODE | RPL_MASK;
+    TrapFrame->Rip = Rip;
+    TrapFrame->SegGs = UserData;
+    TrapFrame->SegFs = KGDT64_R3_CMTEB | RPL_MASK;
     KiInstrumentTrapFrame(TrapFrame);
 }
 
@@ -36,7 +38,14 @@ KiInitializeUserApc(
 {
     PUAPC_FRAME Frame = (PUAPC_FRAME)ALIGN_DOWN_POINTER_BY(TrapFrame->Rsp - sizeof(UAPC_FRAME), 16);
     PCONTEXT Context = &Frame->Context;
+    /* KiUserApcDispatcher takes the routine and its arguments from the home slots */
+    const ULONG64 HomeSlots[] =
+    {
+        (ULONG64)NormalContext, (ULONG64)SystemArgument1, (ULONG64)SystemArgument2, (ULONG64)NormalRoutine
+    };
     EXCEPTION_RECORD Record;
+
+    C_ASSERT(FIELD_OFFSET(CONTEXT, P5Home) - FIELD_OFFSET(CONTEXT, P1Home) == sizeof(HomeSlots));
 
     ASSERT((TrapFrame->SegCs & MODE_MASK) != KernelMode);
 
@@ -44,14 +53,9 @@ KiInitializeUserApc(
     {
         ProbeForWrite(Frame, sizeof(*Frame), 16);
 
-        Context->ContextFlags = CONTEXT_FULL | CONTEXT_DEBUG_REGISTERS;
+        RtlCopyMemory(&Context->P1Home, HomeSlots, sizeof(HomeSlots));
+        Context->ContextFlags = CONTEXT_DEBUG_REGISTERS | CONTEXT_FULL;
         KeTrapFrameToContext(TrapFrame, ExceptionFrame, Context);
-
-        /* KiUserApcDispatcher takes the routine and its arguments from the home slots */
-        Context->P1Home = (ULONG64)NormalContext;
-        Context->P2Home = (ULONG64)SystemArgument1;
-        Context->P3Home = (ULONG64)SystemArgument2;
-        Context->P4Home = (ULONG64)NormalRoutine;
 
         /* The machine frame lets user-mode unwinding walk out of the dispatcher */
         Frame->MachineFrame.Rip = TrapFrame->Rip;
@@ -121,11 +125,14 @@ KiSetupUserCalloutFrame(
 {
     UNREFERENCED_PARAMETER(Buffer);
 
-    UserCalloutFrame->Buffer = (PVOID)(UserCalloutFrame + 1);
-    UserCalloutFrame->Length = BufferLength;
-    UserCalloutFrame->ApiNumber = ApiNumber;
-    UserCalloutFrame->MachineFrame.Rip = TrapFrame->Rip;
+    /* Unwinding goes through the machine frame to the code that made the system call */
     UserCalloutFrame->MachineFrame.Rsp = TrapFrame->Rsp;
+    UserCalloutFrame->MachineFrame.Rip = TrapFrame->Rip;
+
+    /* The arguments lie right above the frame */
+    UserCalloutFrame->ApiNumber = ApiNumber;
+    UserCalloutFrame->Length = BufferLength;
+    UserCalloutFrame->Buffer = UserCalloutFrame + 1;
 }
 
 VOID

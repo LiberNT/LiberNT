@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     ja-JP resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine ja.po translation
+ */
+
+LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
+
+SYSMENU MENU
+{
+    MENUITEM "元のサイズに戻す(&R)", 61728
+    MENUITEM "移動(&M)", 61456
+    MENUITEM "サイズ変更(&S)", 61440
+    MENUITEM "アイコン化(&N)", 61472
+    MENUITEM "最大化(&X)", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "閉じる(&C)\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "元のサイズに戻す(&R)", 61728
+    MENUITEM "移動(&M)", 61456
+    MENUITEM "サイズ変更(&S)", 61440
+    MENUITEM "アイコン化(&N)", 61472
+    MENUITEM "最大化(&X)", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "閉じる(&C)\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "次のウィンドウ(&T)\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "元に戻す(&U)", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "切り取り(&T)", WM_CUT
+        MENUITEM "コピー(&C)", WM_COPY
+        MENUITEM "貼り付け(&P)", WM_PASTE
+        MENUITEM "削除(&D)", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "すべて選択(&A)", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "エラー"
+    IDS_MDI_MOREWINDOWS "ウィンドウの一覧(&M)..."
+    IDS_STRING_OK, "OK"
+    IDS_STRING_CANCEL, "キャンセル"
+    IDS_STRING_ABORT, "中止(&A)"
+    IDS_STRING_RETRY, "再試行(&R)"
+    IDS_STRING_IGNORE, "無視(&I)"
+    IDS_STRING_YES, "はい(&Y)"
+    IDS_STRING_NO, "いいえ(&N)"
+    IDS_STRING_CLOSE, "閉じる(&C)"
+    IDS_STRING_HELP, "ヘルプ"
+    IDS_STRING_TRYAGAIN, "再試行(&T)"
+    IDS_STRING_CONTINUE, "続ける(&C)"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "ウィンドウの選択"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "キャンセル", IDCANCEL, 120, 100, 35, 14
+END

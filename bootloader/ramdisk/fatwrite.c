@@ -347,21 +347,21 @@ Fat32GetNextCluster(
 static
 BOOLEAN
 Fat32MatchShortName(
-    _In_ const DIRENTRY *Entry,
+    _In_ const FAT_ENTRY *Entry,
     _In_ PCSTR LeafName)
 {
     CHAR Reconstructed[13]; /* "FILENAME.EXT" + null */
     SIZE_T Pos = 0;
     SIZE_T i;
 
-    for (i = 0; i < 8 && Entry->FileName[i] != ' '; i++)
-        Reconstructed[Pos++] = Entry->FileName[i];
+    for (i = 0; i < 8 && Entry->Name[i] != ' '; i++)
+        Reconstructed[Pos++] = Entry->Name[i];
 
-    if (Entry->FileName[8] != ' ')
+    if (Entry->Name[8] != ' ')
     {
         Reconstructed[Pos++] = '.';
-        for (i = 8; i < 11 && Entry->FileName[i] != ' '; i++)
-            Reconstructed[Pos++] = Entry->FileName[i];
+        for (i = 8; i < 11 && Entry->Name[i] != ' '; i++)
+            Reconstructed[Pos++] = Entry->Name[i];
     }
     Reconstructed[Pos] = '\0';
 
@@ -377,7 +377,7 @@ Fat32MatchShortName(
 static
 BOOLEAN
 Fat32MatchLfnName(
-    _In_ const LFN_DIRENTRY *LfnEntries,
+    _In_ const FAT_LONG_NAME_PART *LfnEntries,
     _In_ ULONG LfnCount,
     _In_ PCSTR LeafName)
 {
@@ -387,14 +387,14 @@ Fat32MatchLfnName(
 
     for (Seq = 0; Seq < LfnCount; Seq++)
     {
-        const LFN_DIRENTRY *Lfn = &LfnEntries[Seq];
+        const FAT_LONG_NAME_PART *Lfn = &LfnEntries[Seq];
         ULONG j;
         WCHAR Chars[13];
 
         /* Extract 13 UTF-16LE characters from the LFN entry */
-        for (j = 0; j < 5; j++) Chars[j] = Lfn->Name0_4[j];
-        for (j = 0; j < 6; j++) Chars[5 + j] = Lfn->Name5_10[j];
-        for (j = 0; j < 2; j++) Chars[11 + j] = Lfn->Name11_12[j];
+        RtlCopyMemory(&Chars[0], Lfn->First, sizeof(Lfn->First));
+        RtlCopyMemory(&Chars[5], Lfn->Second, sizeof(Lfn->Second));
+        RtlCopyMemory(&Chars[11], Lfn->Third, sizeof(Lfn->Third));
 
         for (j = 0; j < 13; j++)
         {
@@ -431,37 +431,37 @@ Fat32FindEntryInDirectory(
 {
     ULONG Cluster = DirCluster;
     /* Buffer to collect LFN entries for the current sequence */
-    LFN_DIRENTRY LfnBuffer[20]; /* Max 20 LFN entries = 260 chars */
+    FAT_LONG_NAME_PART LfnBuffer[20]; /* Max 20 LFN entries = 260 chars */
     ULONG LfnCount = 0;
 
     while (Cluster != 0)
     {
-        PDIRENTRY Entries = (PDIRENTRY)Fat32ClusterToPointer(Writer, Cluster);
-        ULONG Count = Writer->BytesPerCluster / sizeof(DIRENTRY);
+        PFAT_ENTRY Entries = (PFAT_ENTRY)Fat32ClusterToPointer(Writer, Cluster);
+        ULONG Count = Writer->BytesPerCluster / sizeof(FAT_ENTRY);
         ULONG i;
 
         for (i = 0; i < Count; i++)
         {
-            PDIRENTRY Entry = &Entries[i];
+            PFAT_ENTRY Entry = &Entries[i];
 
             /* End of directory */
-            if ((UCHAR)Entry->FileName[0] == 0x00)
+            if ((UCHAR)Entry->Name[0] == 0x00)
                 return 0;
 
             /* Deleted entry */
-            if ((UCHAR)Entry->FileName[0] == 0xE5)
+            if ((UCHAR)Entry->Name[0] == 0xE5)
             {
                 LfnCount = 0;
                 continue;
             }
 
             /* Collect LFN entries */
-            if (Entry->Attr == FAT_ATTR_LONG_NAME)
+            if (Entry->Attributes == FAT_ENTRY_LONG_NAME)
             {
-                PLFN_DIRENTRY Lfn = (PLFN_DIRENTRY)Entry;
-                UCHAR SeqNum = Lfn->SequenceNumber & 0x3F;
+                PFAT_LONG_NAME_PART Lfn = (PFAT_LONG_NAME_PART)Entry;
+                UCHAR SeqNum = Lfn->Order & 0x3F;
 
-                if (Lfn->SequenceNumber & 0x40)
+                if (Lfn->Order & FAT_LONG_PART_LAST)
                 {
                     /* First LFN entry (highest sequence number) — start fresh */
                     LfnCount = 0;
@@ -472,7 +472,7 @@ Fat32FindEntryInDirectory(
                     /* Store in order: sequence 1 at index 0, sequence 2 at index 1, etc. */
                     if (SeqNum - 1 < 20)
                     {
-                        RtlCopyMemory(&LfnBuffer[SeqNum - 1], Lfn, sizeof(LFN_DIRENTRY));
+                        RtlCopyMemory(&LfnBuffer[SeqNum - 1], Lfn, sizeof(FAT_LONG_NAME_PART));
                         if (SeqNum > LfnCount)
                             LfnCount = SeqNum;
                     }
@@ -481,7 +481,7 @@ Fat32FindEntryInDirectory(
             }
 
             /* Skip volume label */
-            if (Entry->Attr & FAT_ATTR_VOLUMENAME)
+            if (Entry->Attributes & FAT_ENTRY_LABEL)
             {
                 LfnCount = 0;
                 continue;
@@ -503,12 +503,12 @@ Fat32FindEntryInDirectory(
 
                 if (Matched)
                 {
-                    ULONG StartCluster = ((ULONG)Entry->ClusterHigh << 16) |
-                                         (ULONG)Entry->ClusterLow;
+                    ULONG StartCluster = ((ULONG)Entry->ClusterHighPart << 16) |
+                                         Entry->ClusterLowPart;
                     if (IsDir)
-                        *IsDir = !!(Entry->Attr & FAT_ATTR_DIRECTORY);
+                        *IsDir = !!(Entry->Attributes & FAT_ENTRY_DIRECTORY);
                     if (FileSize)
-                        *FileSize = Entry->Size;
+                        *FileSize = Entry->Bytes;
                     return StartCluster;
                 }
             }
@@ -534,24 +534,24 @@ Fat32ShortNameExists(
 
     while (Cluster != 0)
     {
-        PDIRENTRY Entries = (PDIRENTRY)Fat32ClusterToPointer(Writer, Cluster);
-        ULONG Count = Writer->BytesPerCluster / sizeof(DIRENTRY);
+        PFAT_ENTRY Entries = (PFAT_ENTRY)Fat32ClusterToPointer(Writer, Cluster);
+        ULONG Count = Writer->BytesPerCluster / sizeof(FAT_ENTRY);
         ULONG i;
 
         for (i = 0; i < Count; i++)
         {
-            PDIRENTRY Entry = &Entries[i];
+            PFAT_ENTRY Entry = &Entries[i];
 
-            if ((UCHAR)Entry->FileName[0] == 0x00)
+            if ((UCHAR)Entry->Name[0] == 0x00)
                 return FALSE;
-            if ((UCHAR)Entry->FileName[0] == 0xE5)
+            if ((UCHAR)Entry->Name[0] == 0xE5)
                 continue;
-            if (Entry->Attr == FAT_ATTR_LONG_NAME)
+            if (Entry->Attributes == FAT_ENTRY_LONG_NAME)
                 continue;
-            if (Entry->Attr & FAT_ATTR_VOLUMENAME)
+            if (Entry->Attributes & FAT_ENTRY_LABEL)
                 continue;
 
-            if (RtlEqualMemory(Entry->FileName, ShortName, 11))
+            if (RtlEqualMemory(Entry->Name, ShortName, 11))
                 return TRUE;
         }
 
@@ -568,7 +568,7 @@ Fat32ShortNameExists(
  * Returns a pointer to the first free slot, or NULL on failure.
  */
 static
-PDIRENTRY
+PFAT_ENTRY
 Fat32FindFreeSlots(
     _Inout_ PFAT32_WRITER Writer,
     _In_ ULONG DirCluster,
@@ -579,16 +579,16 @@ Fat32FindFreeSlots(
 
     while (Cluster != 0)
     {
-        PDIRENTRY Entries = (PDIRENTRY)Fat32ClusterToPointer(Writer, Cluster);
-        ULONG Count = Writer->BytesPerCluster / sizeof(DIRENTRY);
+        PFAT_ENTRY Entries = (PFAT_ENTRY)Fat32ClusterToPointer(Writer, Cluster);
+        ULONG Count = Writer->BytesPerCluster / sizeof(FAT_ENTRY);
         ULONG i;
         ULONG RunStart = 0;
         ULONG RunLength = 0;
 
         for (i = 0; i < Count; i++)
         {
-            if ((UCHAR)Entries[i].FileName[0] == 0x00 ||
-                (UCHAR)Entries[i].FileName[0] == 0xE5)
+            if ((UCHAR)Entries[i].Name[0] == 0x00 ||
+                (UCHAR)Entries[i].Name[0] == 0xE5)
             {
                 if (RunLength == 0)
                     RunStart = i;
@@ -599,7 +599,7 @@ Fat32FindFreeSlots(
 
                 /* If this is the end-of-directory marker (0x00), all remaining
                  * slots in this cluster are also free */
-                if ((UCHAR)Entries[i].FileName[0] == 0x00)
+                if ((UCHAR)Entries[i].Name[0] == 0x00)
                 {
                     ULONG Remaining = Count - RunStart;
                     if (Remaining >= SlotsNeeded)
@@ -621,7 +621,7 @@ Fat32FindFreeSlots(
     /* Need to extend the directory with a new cluster */
     {
         ULONG NewCluster;
-        ULONG ClustersNeeded = 1 + (SlotsNeeded - 1) / (Writer->BytesPerCluster / sizeof(DIRENTRY));
+        ULONG ClustersNeeded = 1 + (SlotsNeeded - 1) / (Writer->BytesPerCluster / sizeof(FAT_ENTRY));
 
         if (!Fat32AllocateClusters(Writer, ClustersNeeded, &NewCluster))
             return NULL;
@@ -645,20 +645,43 @@ Fat32FindFreeSlots(
              * scan continue through the entire cluster chain.
              */
             {
-                PDIRENTRY PrevEntries = (PDIRENTRY)Fat32ClusterToPointer(Writer, PrevCluster);
-                ULONG PrevCount = Writer->BytesPerCluster / sizeof(DIRENTRY);
+                PFAT_ENTRY PrevEntries = (PFAT_ENTRY)Fat32ClusterToPointer(Writer, PrevCluster);
+                ULONG PrevCount = Writer->BytesPerCluster / sizeof(FAT_ENTRY);
                 ULONG j;
 
                 for (j = 0; j < PrevCount; j++)
                 {
-                    if ((UCHAR)PrevEntries[j].FileName[0] == 0x00)
-                        PrevEntries[j].FileName[0] = (CHAR)0xE5;
+                    if ((UCHAR)PrevEntries[j].Name[0] == 0x00)
+                        PrevEntries[j].Name[0] = (CHAR)0xE5;
                 }
             }
         }
 
-        return (PDIRENTRY)Fat32ClusterToPointer(Writer, NewCluster);
+        return (PFAT_ENTRY)Fat32ClusterToPointer(Writer, NewCluster);
     }
+}
+
+static
+VOID
+Fat32FillEntry(
+    _In_ PFAT32_WRITER Writer,
+    _Out_ PFAT_ENTRY Entry,
+    _In_reads_(FAT_NAME_LENGTH) const VOID *Name,
+    _In_ UCHAR Attributes,
+    _In_ ULONG Cluster,
+    _In_ ULONG Bytes)
+{
+    const FAT_STAMP Now = { Writer->FatTime, Writer->FatDate };
+
+    RtlZeroMemory(Entry, sizeof(*Entry));
+    RtlCopyMemory(Entry->Name, Name, sizeof(Entry->Name));
+    Entry->Attributes = Attributes;
+    Entry->Created = Now;
+    Entry->Written = Now;
+    Entry->AccessedDate = Now.Date;
+    Entry->ClusterHighPart = (USHORT)(Cluster >> 16);
+    Entry->ClusterLowPart = (USHORT)Cluster;
+    Entry->Bytes = Bytes;
 }
 
 /*
@@ -680,7 +703,7 @@ Fat32AddDirectoryEntry(
     BOOLEAN NeedsLfn;
     UCHAR CaseFlags;
     ULONG SlotsNeeded;
-    PDIRENTRY Slots;
+    PFAT_ENTRY Slots;
 
     if (!Fat32GenerateShortName(LeafName, ShortName, &NeedsLfn, &CaseFlags))
         return FALSE;
@@ -736,71 +759,26 @@ Fat32AddDirectoryEntry(
 
         for (Seq = LfnCount; Seq >= 1; Seq--)
         {
-            PLFN_DIRENTRY Lfn = (PLFN_DIRENTRY)&Slots[LfnCount - Seq];
-            SIZE_T CharOffset = (Seq - 1) * 13;
+            PFAT_LONG_NAME_PART Lfn = (PFAT_LONG_NAME_PART)&Slots[LfnCount - Seq];
+            SIZE_T Offset = (Seq - 1) * FAT_LONG_PART_CHARS;
+            WCHAR Chars[FAT_LONG_PART_CHARS];
             ULONG j;
 
-            RtlZeroMemory(Lfn, sizeof(LFN_DIRENTRY));
+            for (j = 0; j < FAT_LONG_PART_CHARS; j++, Offset++)
+                Chars[j] = Offset < NameLen ? (UCHAR)LeafName[Offset] : Offset == NameLen ? UNICODE_NULL : 0xFFFF;
 
-            Lfn->SequenceNumber = (UCHAR)Seq;
-            if (Seq == LfnCount)
-                Lfn->SequenceNumber |= 0x40; /* Last LFN entry marker */
-
-            Lfn->EntryAttributes = FAT_ATTR_LONG_NAME;
-            Lfn->AliasChecksum = Checksum;
-            Lfn->StartCluster = 0;
-
-            /* Fill the 13 UTF-16LE characters across the three name fields */
-            for (j = 0; j < 5; j++)
-            {
-                SIZE_T Idx = CharOffset + j;
-                if (Idx < NameLen)
-                    Lfn->Name0_4[j] = (WCHAR)(UCHAR)LeafName[Idx];
-                else if (Idx == NameLen)
-                    Lfn->Name0_4[j] = 0x0000;
-                else
-                    Lfn->Name0_4[j] = 0xFFFF;
-            }
-            for (j = 0; j < 6; j++)
-            {
-                SIZE_T Idx = CharOffset + 5 + j;
-                if (Idx < NameLen)
-                    Lfn->Name5_10[j] = (WCHAR)(UCHAR)LeafName[Idx];
-                else if (Idx == NameLen)
-                    Lfn->Name5_10[j] = 0x0000;
-                else
-                    Lfn->Name5_10[j] = 0xFFFF;
-            }
-            for (j = 0; j < 2; j++)
-            {
-                SIZE_T Idx = CharOffset + 11 + j;
-                if (Idx < NameLen)
-                    Lfn->Name11_12[j] = (WCHAR)(UCHAR)LeafName[Idx];
-                else if (Idx == NameLen)
-                    Lfn->Name11_12[j] = 0x0000;
-                else
-                    Lfn->Name11_12[j] = 0xFFFF;
-            }
+            RtlZeroMemory(Lfn, sizeof(*Lfn));
+            Lfn->Order = (UCHAR)(Seq == LfnCount ? Seq | FAT_LONG_PART_LAST : Seq);
+            Lfn->Attributes = FAT_ENTRY_LONG_NAME;
+            Lfn->ShortNameSum = Checksum;
+            RtlCopyMemory(Lfn->First, &Chars[0], sizeof(Lfn->First));
+            RtlCopyMemory(Lfn->Second, &Chars[5], sizeof(Lfn->Second));
+            RtlCopyMemory(Lfn->Third, &Chars[11], sizeof(Lfn->Third));
         }
     }
 
-    /* Write the short name entry */
-    {
-        PDIRENTRY ShortEntry = &Slots[SlotsNeeded - 1];
-
-        RtlZeroMemory(ShortEntry, sizeof(DIRENTRY));
-        RtlCopyMemory(ShortEntry->FileName, ShortName, 11);
-        ShortEntry->Attr = Attributes;
-        ShortEntry->ReservedNT = CaseFlags;
-        ShortEntry->CreateTime = Writer->FatTime;
-        ShortEntry->CreateDate = Writer->FatDate;
-        ShortEntry->LastAccessDate = Writer->FatDate;
-        ShortEntry->Time = Writer->FatTime;
-        ShortEntry->Date = Writer->FatDate;
-        ShortEntry->ClusterHigh = (USHORT)(StartCluster >> 16);
-        ShortEntry->ClusterLow = (USHORT)(StartCluster & 0xFFFF);
-        ShortEntry->Size = FileSize;
-    }
+    Fat32FillEntry(Writer, &Slots[SlotsNeeded - 1], ShortName, Attributes, StartCluster, FileSize);
+    Slots[SlotsNeeded - 1].LowerCase = CaseFlags;
 
     return TRUE;
 }
@@ -959,7 +937,7 @@ Fat32CreateDirectory(
     CHAR LeafName[256];
     ULONG ParentCluster;
     ULONG NewCluster;
-    PDIRENTRY DotEntries;
+    PFAT_ENTRY DotEntries;
     BOOLEAN IsDir;
 
     if (!Writer || !Path)
@@ -993,41 +971,15 @@ Fat32CreateDirectory(
     /* Zero-fill and write . and .. entries */
     RtlZeroMemory(Fat32ClusterToPointer(Writer, NewCluster), Writer->BytesPerCluster);
 
-    DotEntries = (PDIRENTRY)Fat32ClusterToPointer(Writer, NewCluster);
+    DotEntries = (PFAT_ENTRY)Fat32ClusterToPointer(Writer, NewCluster);
 
-    /* "." entry — points to itself */
-    RtlFillMemory(DotEntries[0].FileName, 11, ' ');
-    DotEntries[0].FileName[0] = '.';
-    DotEntries[0].Attr = FAT_ATTR_DIRECTORY;
-    DotEntries[0].CreateTime = Writer->FatTime;
-    DotEntries[0].CreateDate = Writer->FatDate;
-    DotEntries[0].LastAccessDate = Writer->FatDate;
-    DotEntries[0].Time = Writer->FatTime;
-    DotEntries[0].Date = Writer->FatDate;
-    DotEntries[0].ClusterHigh = (USHORT)(NewCluster >> 16);
-    DotEntries[0].ClusterLow = (USHORT)(NewCluster & 0xFFFF);
-    DotEntries[0].Size = 0;
-
-    /* ".." entry — points to parent (0 if parent is root) */
-    RtlFillMemory(DotEntries[1].FileName, 11, ' ');
-    DotEntries[1].FileName[0] = '.';
-    DotEntries[1].FileName[1] = '.';
-    DotEntries[1].Attr = FAT_ATTR_DIRECTORY;
-    DotEntries[1].CreateTime = Writer->FatTime;
-    DotEntries[1].CreateDate = Writer->FatDate;
-    DotEntries[1].LastAccessDate = Writer->FatDate;
-    DotEntries[1].Time = Writer->FatTime;
-    DotEntries[1].Date = Writer->FatDate;
-    {
-        /* FAT spec: ".." cluster is 0 when parent is root */
-        ULONG ParentRef = (ParentCluster == Writer->RootDirCluster) ? 0 : ParentCluster;
-        DotEntries[1].ClusterHigh = (USHORT)(ParentRef >> 16);
-        DotEntries[1].ClusterLow = (USHORT)(ParentRef & 0xFFFF);
-    }
-    DotEntries[1].Size = 0;
+    /* The parent of a directory in the root is written as cluster 0 */
+    Fat32FillEntry(Writer, &DotEntries[0], ".          ", FAT_ENTRY_DIRECTORY, NewCluster, 0);
+    Fat32FillEntry(Writer, &DotEntries[1], "..         ", FAT_ENTRY_DIRECTORY,
+                   ParentCluster == Writer->RootDirCluster ? 0 : ParentCluster, 0);
 
     /* Add directory entry in parent */
-    if (!Fat32AddDirectoryEntry(Writer, ParentCluster, LeafName, NewCluster, 0, FAT_ATTR_DIRECTORY))
+    if (!Fat32AddDirectoryEntry(Writer, ParentCluster, LeafName, NewCluster, 0, FAT_ENTRY_DIRECTORY))
     {
         Fat32ReleaseLastClusters(Writer, NewCluster);
         return FALSE;
@@ -1082,7 +1034,7 @@ Fat32CreateFileEx(
 
     /* Add directory entry */
     if (!Fat32AddDirectoryEntry(Writer, ParentCluster, LeafName,
-                                FirstCluster, FileSize, FAT_ATTR_ARCHIVE))
+                                FirstCluster, FileSize, FAT_ENTRY_ARCHIVE))
     {
         if (FirstCluster != 0)
             Fat32ReleaseLastClusters(Writer, FirstCluster);

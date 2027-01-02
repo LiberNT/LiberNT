@@ -7,21 +7,40 @@
 #include <immdev.h>
 #include <imm32_undoc.h>
 #include <ddeml.h>
-#include <ntusrtyp.h>
-#include <ntuser.h>
+#include <libernt/dwmframe.h>
+#include <libernt/lntspi.h>
+
+BOOL WINAPI NtUserLoadUserApiHook(void);
 
 HINSTANCE hDllInst;
 DWORD gdwErrorInfoTlsIndex = TLS_OUT_OF_INDEXES;
 
 BOOL UXTHEME_UsesDefaultSysColors(void)
 {
-    return (BOOL)NtUserCallNoParam(NOPARAM_ROUTINE_ROS_ISDEFAULTSYSCOLORS);
+    return UserUsesLightColors();
+}
+
+void UXTHEME_NotifyWin32kThemeActive(BOOL Active)
+{
+    LNTSWITCH Switch = { sizeof(Switch), Active };
+
+    SystemParametersInfoW(SPI_SETLNTTHEMEACTIVE, 0, &Switch, 0);
+}
+
+BOOL UXTHEME_ColorSchemeChanged(BOOL Light)
+{
+    return UserSetLightColorScheme(Light);
+}
+
+BOOL UXTHEME_IsDwmComposing(void)
+{
+    return DwmKmIsEnabled(0);
 }
 
 BOOL UXTHEME_LoadThemeHooks(void)
 {
     if (!g_bThemeHooksActive && !RtlIsThreadWithinLoaderCallout())
-        NtUserCallNoParam(NOPARAM_ROUTINE_LOADUSERAPIHOOK);
+        NtUserLoadUserApiHook();
     return g_bThemeHooksActive;
 }
 
@@ -73,7 +92,7 @@ HRESULT WINAPI SetSystemVisualStyle(const WCHAR *style_file, const WCHAR *color,
 
     if (style_file)
     {
-        if (!g_bThemeHooksActive)
+        if (!g_bThemeHooksActive && !UXTHEME_LoadThemeHooks())
             return E_FAIL;
         if (color && !*color)
             color = NULL;

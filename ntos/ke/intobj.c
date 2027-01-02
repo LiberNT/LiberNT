@@ -22,21 +22,23 @@ KeInitializeInterrupt(
     _In_ CHAR ProcessorNumber,
     _In_ BOOLEAN FloatingSave)
 {
-    RtlZeroMemory(Interrupt, sizeof(*Interrupt));
+    *Interrupt = (KINTERRUPT)
+    {
+        .Type = InterruptObject,
+        .Size = sizeof(*Interrupt),
+        .Number = ProcessorNumber,
+        .Vector = Vector,
+        .Mode = InterruptMode,
+        .Irql = Irql,
+        .SynchronizeIrql = SynchronizeIrql,
+        .ShareVector = ShareVector,
+        .FloatingSave = FloatingSave,
+        .ActualLock = (SpinLock == NULL) ? &Interrupt->SpinLock : SpinLock,
+        .ServiceContext = ServiceContext,
+        .ServiceRoutine = ServiceRoutine,
+    };
 
-    Interrupt->Type = InterruptObject;
-    Interrupt->Size = sizeof(KINTERRUPT);
     KeInitializeSpinLock(&Interrupt->SpinLock);
-    Interrupt->ActualLock = (SpinLock != NULL) ? SpinLock : &Interrupt->SpinLock;
-    Interrupt->ServiceRoutine = ServiceRoutine;
-    Interrupt->ServiceContext = ServiceContext;
-    Interrupt->Vector = Vector;
-    Interrupt->Irql = Irql;
-    Interrupt->SynchronizeIrql = SynchronizeIrql;
-    Interrupt->Mode = InterruptMode;
-    Interrupt->ShareVector = ShareVector;
-    Interrupt->Number = ProcessorNumber;
-    Interrupt->FloatingSave = FloatingSave;
     InitializeListHead(&Interrupt->InterruptListEntry);
 
     KiArchPrepareInterruptDispatch(Interrupt);

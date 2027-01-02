@@ -21,6 +21,7 @@
  */
 
 #include "precomp.h"
+#include <menuglyphs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
@@ -849,6 +850,10 @@ BOOL COpenWithList::SetDefaultHandler(SApp *pApp, LPCWSTR pwszFilename)
     if (!pwszExt[0] || !pwszExt[1])
         return FALSE;
 
+    /* Windows 11 reports success here and leaves the shortcut type alone */
+    if (!_wcsicmp(pwszExt, L".lnk"))
+        return TRUE;
+
     if (pApp->wszProgId[0])
     {
         StringCbCopyW(wszProgId, sizeof(wszProgId), pApp->wszProgId);
@@ -1319,6 +1324,7 @@ VOID COpenWithMenu::AddChooseProgramItem()
     mii.cch = wcslen(wszBuf);
 
     InsertMenuItemW(m_hSubMenu, -1, TRUE, &mii);
+    ShellFrame::SetMenuGlyph(m_hSubMenu, m_idCmdLast, FALSE, L"apps_16_regular");
 }
 
 VOID COpenWithMenu::AddApp(PVOID pApp)
@@ -1425,6 +1431,7 @@ HRESULT WINAPI COpenWithMenu::QueryContextMenu(
 
     if (!InsertMenuItemW(hMenu, indexMenu, TRUE, &mii))
         return E_FAIL;
+    ShellFrame::SetMenuVerbGlyph(hMenu, min(indexMenu, (UINT)GetMenuItemCount(hMenu) - 1), TRUE, L"openas");
 
     return MAKE_HRESULT(SEVERITY_SUCCESS, 0, cIds);
 }
