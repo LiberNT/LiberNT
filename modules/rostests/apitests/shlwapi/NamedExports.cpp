@@ -706,7 +706,6 @@ static void Test_Misc(void)
     static const WCHAR szDialogs[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\DontShowMeThisDialogAgain";
     WCHAR szPath[MAX_PATH];
     char szUniqueA[_countof(s_szUnique)];
-    DWORD dwDisposition, cSubKeys, cValues;
     HKEY hKey;
 
     if (Get(fnAttributes, "PathFileExistsAndAttributesW"))
@@ -730,7 +729,7 @@ static void Test_Misc(void)
     /* A stored "no" makes the message box return its default answer without being shown */
     if (Get(fnCheckA, "SHMessageBoxCheckA") && Get(fnCheckW, "SHMessageBoxCheckW"))
     {
-        LONG lError = RegCreateKeyExW(HKEY_CURRENT_USER, szDialogs, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hKey, &dwDisposition);
+        LONG lError = RegCreateKeyExW(HKEY_CURRENT_USER, szDialogs, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hKey, NULL);
         ok_long(lError, ERROR_SUCCESS);
         if (lError != ERROR_SUCCESS)
             return;
@@ -743,11 +742,7 @@ static void Test_Misc(void)
             ok_long(RegDeleteValueW(hKey, s_szUnique), ERROR_SUCCESS);
         }
 
-        bool bEmpty = !RegQueryInfoKeyW(hKey, NULL, NULL, NULL, &cSubKeys, NULL, NULL, &cValues, NULL, NULL, NULL, NULL) &&
-                      !cSubKeys && !cValues;
         RegCloseKey(hKey);
-        if (dwDisposition == REG_CREATED_NEW_KEY && bEmpty)
-            RegDeleteKeyW(HKEY_CURRENT_USER, szDialogs);
     }
 }
 
