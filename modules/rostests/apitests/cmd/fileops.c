@@ -603,3 +603,93 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+START_TEST(clscmd)
+{
+    static const PCSTR Requests[] =
+    {
+        "cls /?", "cls/?", "cls /?x", "cls / ?",
+        "cls /q /?", "cls x /?", "cls /,?", "cls /;?",
+        "cls /=?", "cls\t/?", "cls /? /?", "cls a/?",
+        "cls /\"x\" /?"
+    };
+    static const PCSTR Invalid[] =
+    {
+        "cls /x", "cls /", "cls \"/?\"", "cls //?",
+        "cls / /?", "cls a/b", "cls /\"x/?\""
+    };
+    static const PCSTR BatchInvalid[] =
+    {
+        "cls /x", "cls /\"x/?\""
+    };
+    static const PCSTR Ordinary[] =
+    {
+        "cls", "cls x", "cls \"?\"", "cls hello world",
+        "cls ;", "cls ,", "cls =", "cls \"\"",
+        "cls  test  ", "cls a\"/?\"", "cls \"a b\""
+    };
+    static const CHAR EnglishSyntax[] = "The syntax of the command is incorrect.\r\n";
+    CMD_RESULT Result, SyntaxControl, HelpControl;
+    CHAR Batch[256];
+    SIZE_T Index;
+
+    if (!SetupDirs("c"))
+        return;
+
+    if (!RunCmd("cls /x", NULL, &SyntaxControl) ||
+        !RunCmd("cls /?", NULL, &HelpControl))
+    {
+        CleanupDirs();
+        return;
+    }
+    ok(!*SyntaxControl.Out, "cls /x printed %s\n", SyntaxControl.Out);
+    ok(*SyntaxControl.Err, "cls /x wrote no error\n");
+    ok(SyntaxControl.Exit == 1, "cls /x returned %lu\n", SyntaxControl.Exit);
+    ok(*HelpControl.Out, "cls /? printed no help\n");
+    ok(!*HelpControl.Err, "cls /? wrote %s to stderr\n", HelpControl.Err);
+    ok(HelpControl.Exit == 1, "cls /? returned %lu\n", HelpControl.Exit);
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+    {
+        ok(!strcmp(SyntaxControl.Err, EnglishSyntax), "cls /x printed %s\n", SyntaxControl.Err);
+        ok(strstr(HelpControl.Out, "Clears the screen.") || strstr(HelpControl.Out, "CLS clears the console screen."),
+           "cls /? printed %s\n", HelpControl.Out);
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(Ordinary); ++Index)
+        CheckCmd(Ordinary[Index], NULL, "\f", "", 0);
+    for (Index = 0; Index < ARRAYSIZE(Invalid); ++Index)
+        CheckCmd(Invalid[Index], NULL, "", SyntaxControl.Err, 1);
+
+    WriteText("clear.cmd", "@echo off\r\ncmd /d /c exit 7\r\ncls\r\n"
+              "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n");
+    CheckCmd("clear.cmd", NULL, "\f", "", 7);
+    for (Index = 0; Index < ARRAYSIZE(BatchInvalid); ++Index)
+    {
+        StringCbPrintfA(Batch, sizeof(Batch), "@echo off\r\ncmd /d /c exit 7\r\n%s\r\n"
+                        "if errorlevel 1 if not errorlevel 2 exit /b 1\r\nexit /b 0\r\n", BatchInvalid[Index]);
+        WriteText("clear.cmd", Batch);
+        CheckCmd("clear.cmd", NULL, "", SyntaxControl.Err, 1);
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        if (RunCmd(Requests[Index], NULL, &Result))
+        {
+            ok(*HelpControl.Out && strstr(Result.Out, HelpControl.Out) != NULL,
+               "%s printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 1, "%s returned %lu\n", Requests[Index], Result.Exit);
+        }
+        StringCbPrintfA(Batch, sizeof(Batch), "@echo off\r\ncmd /d /c exit 7\r\n%s\r\n"
+                        "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n", Requests[Index]);
+        WriteText("clear.cmd", Batch);
+        if (RunCmd("clear.cmd", NULL, &Result))
+        {
+            ok(*HelpControl.Out && strstr(Result.Out, HelpControl.Out) != NULL,
+               "%s in batch printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s in batch wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 7, "%s changed the previous status: %lu\n", Requests[Index], Result.Exit);
+        }
+    }
+    CleanupDirs();
+}

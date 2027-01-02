@@ -212,7 +212,11 @@ BOOL WCMD_print_volume_information(const WCHAR *);
 RETURN_CODE WCMD_assoc(const WCHAR *, BOOL);
 RETURN_CODE WCMD_call(WCHAR *command);
 RETURN_CODE WCMD_choice(WCHAR *);
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_clear_screen(WCHAR *args);
+#else
 RETURN_CODE WCMD_clear_screen(void);
+#endif
 RETURN_CODE WCMD_color(void);
 RETURN_CODE WCMD_copy(WCHAR *);
 RETURN_CODE WCMD_create_dir(WCHAR *);
