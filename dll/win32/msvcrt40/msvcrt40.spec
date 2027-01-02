@@ -1276,15 +1276,15 @@
 @ cdecl -arch=i386 _abnormal_termination() msvcrt._abnormal_termination
 @ cdecl _access(str long) msvcrt._access
 @ extern _acmdln msvcrt._acmdln
-@ stdcall -arch=i386 _adj_fdiv_m16i(long) msvcrt._adj_fdiv_m16i
-@ stdcall -arch=i386 _adj_fdiv_m32(long) msvcrt._adj_fdiv_m32
-@ stdcall -arch=i386 _adj_fdiv_m32i(long) msvcrt._adj_fdiv_m32i
-@ stdcall -arch=i386 _adj_fdiv_m64(int64) msvcrt._adj_fdiv_m64
+@ cdecl -arch=i386 _adj_fdiv_m16i(long) msvcrt._adj_fdiv_m16i
+@ cdecl -arch=i386 _adj_fdiv_m32(long) msvcrt._adj_fdiv_m32
+@ cdecl -arch=i386 _adj_fdiv_m32i(long) msvcrt._adj_fdiv_m32i
+@ cdecl -arch=i386 _adj_fdiv_m64(int64) msvcrt._adj_fdiv_m64
 @ cdecl -arch=i386 _adj_fdiv_r() msvcrt._adj_fdiv_r
-@ stdcall -arch=i386 _adj_fdivr_m16i(long) msvcrt._adj_fdivr_m16i
-@ stdcall -arch=i386 _adj_fdivr_m32(long) msvcrt._adj_fdivr_m32
-@ stdcall -arch=i386 _adj_fdivr_m32i(long) msvcrt._adj_fdivr_m32i
-@ stdcall -arch=i386 _adj_fdivr_m64(int64) msvcrt._adj_fdivr_m64
+@ cdecl -arch=i386 _adj_fdivr_m16i(long) msvcrt._adj_fdivr_m16i
+@ cdecl -arch=i386 _adj_fdivr_m32(long) msvcrt._adj_fdivr_m32
+@ cdecl -arch=i386 _adj_fdivr_m32i(long) msvcrt._adj_fdivr_m32i
+@ cdecl -arch=i386 _adj_fdivr_m64(int64) msvcrt._adj_fdivr_m64
 @ cdecl -arch=i386 _adj_fpatan() msvcrt._adj_fpatan
 @ cdecl -arch=i386 _adj_fprem() msvcrt._adj_fprem
 @ cdecl -arch=i386 _adj_fprem1() msvcrt._adj_fprem1
