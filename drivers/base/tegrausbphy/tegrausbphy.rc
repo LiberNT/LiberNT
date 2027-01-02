@@ -1,5 +1,5 @@
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Tegra USB Transceiver"
-#define REACTOS_STR_INTERNAL_NAME     "tegrausbphy"
-#define REACTOS_STR_ORIGINAL_FILENAME "tegrausbphy.sys"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Tegra USB Transceiver"
+#define LIBERNT_STR_INTERNAL_NAME     "tegrausbphy"
+#define LIBERNT_STR_ORIGINAL_FILENAME "tegrausbphy.sys"
 #include <libernt/version.rc>

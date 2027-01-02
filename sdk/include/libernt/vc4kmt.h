@@ -7,8 +7,8 @@
  * standard D3DKMT calls plus the rpi5vc4 private driver escape contract.
  */
 
-#ifndef _REACTOS_VC4KMT_H_
-#define _REACTOS_VC4KMT_H_
+#ifndef _LIBERNT_VC4KMT_H_
+#define _LIBERNT_VC4KMT_H_
 
 #ifndef DXGKDDI_INTERFACE_VERSION
 #define DXGKDDI_INTERFACE_VERSION 0xF003
@@ -353,4 +353,4 @@ vc4kmt_fence_destroy(
 }
 #endif
 
-#endif /* _REACTOS_VC4KMT_H_ */
+#endif /* _LIBERNT_VC4KMT_H_ */

@@ -24,7 +24,7 @@ BOOLEAN
 LdrpIsShimDataValid(
     _In_ const ReactOS_ShimData *ShimData)
 {
-    return ShimData->dwMagic == REACTOS_SHIMDATA_MAGIC && ShimData->dwSize == sizeof(*ShimData);
+    return ShimData->dwMagic == LIBERNT_SHIMDATA_MAGIC && ShimData->dwSize == sizeof(*ShimData);
 }
 
 /* Every process gets shim data. The engine is needed when it names shims, or has a format only the engine knows. */
@@ -121,7 +121,7 @@ LdrpCreateShimData(VOID)
     if (ShimData == NULL)
         return NULL;
     ShimData->dwSize = sizeof(*ShimData);
-    ShimData->dwMagic = REACTOS_SHIMDATA_MAGIC;
+    ShimData->dwMagic = LIBERNT_SHIMDATA_MAGIC;
     LdrpSetShimDataRoutine(ShimData);
     NtCurrentPeb()->pShimData = ShimData;
     return ShimData;

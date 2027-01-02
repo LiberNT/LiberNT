@@ -5,8 +5,8 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION "SpacemiT K1 I2C controller driver"
-#define REACTOS_STR_INTERNAL_NAME "k1xi2c"
-#define REACTOS_STR_ORIGINAL_FILENAME "k1xi2c.sys"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION "SpacemiT K1 I2C controller driver"
+#define LIBERNT_STR_INTERNAL_NAME "k1xi2c"
+#define LIBERNT_STR_ORIGINAL_FILENAME "k1xi2c.sys"
 #include <libernt/version.rc>

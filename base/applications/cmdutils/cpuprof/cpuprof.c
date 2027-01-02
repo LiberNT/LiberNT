@@ -397,17 +397,17 @@ static void ReportSensors(const char *Phase)
                              NULL, OPEN_EXISTING, 0, NULL);
         free(Detail);
         if (Device == INVALID_HANDLE_VALUE) continue;
-        if (DeviceIoControl(Device, IOCTL_REACTOS_SENSOR_QUERY_PROVIDER, NULL, 0,
+        if (DeviceIoControl(Device, IOCTL_LIBERNT_SENSOR_QUERY_PROVIDER, NULL, 0,
                             &Provider, sizeof(Provider), &Returned, NULL) &&
-            Provider.Version == REACTOS_SENSOR_PROVIDER_INTERFACE_VERSION &&
-            Provider.ChannelCount <= REACTOS_SENSOR_PROVIDER_MAX_CHANNELS)
+            Provider.Version == LIBERNT_SENSOR_PROVIDER_INTERFACE_VERSION &&
+            Provider.ChannelCount <= LIBERNT_SENSOR_PROVIDER_MAX_CHANNELS)
         {
             for (ULONG j = 0; j < Provider.ChannelCount; ++j)
             {
-                REACTOS_SENSOR_READ_INPUT Input = { .Version = REACTOS_SENSOR_PROVIDER_INTERFACE_VERSION,
+                REACTOS_SENSOR_READ_INPUT Input = { .Version = LIBERNT_SENSOR_PROVIDER_INTERFACE_VERSION,
                     .Size = sizeof(Input), .ChannelIndex = j };
                 REACTOS_SENSOR_READING Reading;
-                if (DeviceIoControl(Device, IOCTL_REACTOS_SENSOR_READ_CHANNEL, &Input, sizeof(Input),
+                if (DeviceIoControl(Device, IOCTL_LIBERNT_SENSOR_READ_CHANNEL, &Input, sizeof(Input),
                                     &Reading, sizeof(Reading), &Returned, NULL))
                 {
                     printf("PROFILE_SENSOR phase=%s name=%ls type=%lu unit=%lu value=%lld raw=%lu flags=0x%lx\n",

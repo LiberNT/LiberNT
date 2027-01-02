@@ -1,8 +1,8 @@
 /* Copyright 2026 Ahmed ARIF <arif.ing@outlook.com> */
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT ACPI Power Meter Driver"
-#define REACTOS_STR_INTERNAL_NAME     "acpipmi"
-#define REACTOS_STR_ORIGINAL_FILENAME "acpipmi.sys"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT ACPI Power Meter Driver"
+#define LIBERNT_STR_INTERNAL_NAME     "acpipmi"
+#define LIBERNT_STR_ORIGINAL_FILENAME "acpipmi.sys"
 #include <libernt/version.rc>

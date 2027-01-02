@@ -1033,7 +1033,7 @@ static void TestCompatibility(void)
     Compatibility = &Buffer.Information;
 
     memset(&Known, 0, sizeof(Known));
-    Known.dwMagic = REACTOS_SHIMDATA_MAGIC;
+    Known.dwMagic = LIBERNT_SHIMDATA_MAGIC;
     Known.dwSize = sizeof(Known);
     Known.dwRosProcessCompatVersion = _WIN32_WINNT_VISTA;
     ShimData = &Known;

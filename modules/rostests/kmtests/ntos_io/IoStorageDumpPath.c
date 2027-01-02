@@ -43,7 +43,7 @@ TestQueryInterface(
     NTSTATUS Status;
 
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    Irp = IoBuildDeviceIoControlRequest(IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE,
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_LIBERNT_STORAGE_GET_DUMP_INTERFACE,
                                         Device,
                                         Interface,
                                         sizeof(*Interface),

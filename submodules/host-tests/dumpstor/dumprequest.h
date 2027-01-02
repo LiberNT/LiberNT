@@ -21,7 +21,7 @@ static NTSTATUS SendDumpRequest(PDRIVER_DISPATCH Dispatch, PDEVICE_OBJECT Device
     Stack = IoGetCurrentIrpStackLocation(Irp);
     Stack->MajorFunction = IRP_MJ_DEVICE_CONTROL;
     Stack->DeviceObject = Device;
-    Stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE;
+    Stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_LIBERNT_STORAGE_GET_DUMP_INTERFACE;
     Stack->Parameters.DeviceIoControl.InputBufferLength = Length;
     Stack->Parameters.DeviceIoControl.OutputBufferLength = Length;
     return Dispatch(Device, Irp);

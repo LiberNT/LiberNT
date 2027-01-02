@@ -57,9 +57,9 @@ static BOOL sensor_provider_information_valid(const REACTOS_SENSOR_PROVIDER_INFO
     ULONG index;
 
     if (bytes < FIELD_OFFSET(REACTOS_SENSOR_PROVIDER_INFORMATION, Channels) ||
-        provider->Version != REACTOS_SENSOR_PROVIDER_INTERFACE_VERSION ||
+        provider->Version != LIBERNT_SENSOR_PROVIDER_INTERFACE_VERSION ||
         provider->Size > bytes || provider->Size < FIELD_OFFSET(REACTOS_SENSOR_PROVIDER_INFORMATION, Channels) ||
-        provider->ChannelCount > REACTOS_SENSOR_PROVIDER_MAX_CHANNELS)
+        provider->ChannelCount > LIBERNT_SENSOR_PROVIDER_MAX_CHANNELS)
         return FALSE;
     required_size = FIELD_OFFSET(REACTOS_SENSOR_PROVIDER_INFORMATION, Channels) + provider->ChannelCount * sizeof(provider->Channels[0]);
     if (provider->Size < required_size)
@@ -132,18 +132,18 @@ static HRESULT sensor_manager_collect(enum sensor_filter_kind filter_kind, const
         }
         memset(&provider, 0, sizeof(provider));
         bytes = 0;
-        if (!DeviceIoControl(device, IOCTL_REACTOS_SENSOR_QUERY_PROVIDER, NULL, 0, &provider, sizeof(provider), &bytes, NULL) || !sensor_provider_information_valid(&provider, bytes))
+        if (!DeviceIoControl(device, IOCTL_LIBERNT_SENSOR_QUERY_PROVIDER, NULL, 0, &provider, sizeof(provider), &bytes, NULL) || !sensor_provider_information_valid(&provider, bytes))
         {
             CloseHandle(device);
             HeapFree(GetProcessHeap(), 0, detail);
             continue;
         }
         CloseHandle(device);
-        provider.Manufacturer[REACTOS_SENSOR_PROVIDER_STRING_LENGTH - 1] = 0;
-        provider.Model[REACTOS_SENSOR_PROVIDER_STRING_LENGTH - 1] = 0;
+        provider.Manufacturer[LIBERNT_SENSOR_PROVIDER_STRING_LENGTH - 1] = 0;
+        provider.Model[LIBERNT_SENSOR_PROVIDER_STRING_LENGTH - 1] = 0;
         for (channel_index = 0; channel_index < provider.ChannelCount; channel_index++)
         {
-            provider.Channels[channel_index].Name[REACTOS_SENSOR_PROVIDER_STRING_LENGTH - 1] = 0;
+            provider.Channels[channel_index].Name[LIBERNT_SENSOR_PROVIDER_STRING_LENGTH - 1] = 0;
             hr = sensor_create(detail->DevicePath, &provider, channel_index, &IID_ISensor, (void **)&sensor);
             if (FAILED(hr))
             {

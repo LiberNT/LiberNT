@@ -9,8 +9,8 @@
  * version 2.1 of the License, or (at your option) any later version.
  */
 
-#ifndef _REACTOS_WOW64_SHARED_H_
-#define _REACTOS_WOW64_SHARED_H_
+#ifndef _LIBERNT_WOW64_SHARED_H_
+#define _LIBERNT_WOW64_SHARED_H_
 
 /* 64-bit architectures that execute 32-bit x86 code host WoW64 processes. */
 #ifdef _WIN64
@@ -312,4 +312,4 @@ C_ASSERT(sizeof(SYSTEM_DLL_INIT_BLOCK) == 0x128);
 #define WOW64_CPUFLAGS_MSFT64   0x01
 #define WOW64_CPUFLAGS_SOFTWARE 0x02
 
-#endif /* _REACTOS_WOW64_SHARED_H_ */
+#endif /* _LIBERNT_WOW64_SHARED_H_ */

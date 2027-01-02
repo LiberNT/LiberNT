@@ -441,7 +441,7 @@ HidUsb_RegisterDebuggerKeyboard(
     Keyboard->InterfaceNumber = HidDeviceExtension->InterfaceInfo->InterfaceNumber;
 
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    Irp = IoBuildDeviceIoControlRequest(IOCTL_INTERNAL_REACTOS_USB_GET_KEYBOARD_INTERFACE,
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_INTERNAL_LIBERNT_USB_GET_KEYBOARD_INTERFACE,
                                         DeviceExtension->NextDeviceObject,
                                         NULL,
                                         0,

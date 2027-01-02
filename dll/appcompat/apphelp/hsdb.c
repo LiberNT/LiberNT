@@ -705,7 +705,7 @@ static DWORD SdbpGetCompatVersion(_In_ HSDB Handle, _In_ const SDBQUERYRESULT *Q
             continue;
         }
 
-        if (Value != REACTOS_COMPATVERSION_IGNOREMANIFEST)
+        if (Value != LIBERNT_COMPATVERSION_IGNOREMANIFEST)
             Value = (Value % 100) | ((Value / 100) << 8);
         Version = max(Version, Value);
     }
@@ -745,7 +745,7 @@ SdbPackAppCompatData(
         SHIM_WARN("No memory for the shim data\n");
         return FALSE;
     }
-    Data->dwMagic = REACTOS_SHIMDATA_MAGIC;
+    Data->dwMagic = LIBERNT_SHIMDATA_MAGIC;
     Data->dwSize = sizeof(*Data);
     RtlCopyMemory((PBYTE)Data + SHIM_DATA_QUERY, Query, sizeof(*Query));
     SdbpReadLayerVariable((PWSTR)((PBYTE)Data + SHIM_DATA_LAYER_VARIABLE));
@@ -771,7 +771,7 @@ SdbGetAppCompatDataSize(
 {
     const ReactOS_ShimData *Data = ShimData;
 
-    return Data && Data->dwMagic == REACTOS_SHIMDATA_MAGIC ? Data->dwSize : 0;
+    return Data && Data->dwMagic == LIBERNT_SHIMDATA_MAGIC ? Data->dwSize : 0;
 }
 
 BOOL

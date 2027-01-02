@@ -1,4 +1,4 @@
-#define REACTOS_STR_FILE_DESCRIPTION  "Network Location Awareness Service"
-#define REACTOS_STR_INTERNAL_NAME     "nlasvc"
-#define REACTOS_STR_ORIGINAL_FILENAME "nlasvc.exe"
+#define LIBERNT_STR_FILE_DESCRIPTION  "Network Location Awareness Service"
+#define LIBERNT_STR_INTERNAL_NAME     "nlasvc"
+#define LIBERNT_STR_ORIGINAL_FILENAME "nlasvc.exe"
 #include <libernt/version.rc>

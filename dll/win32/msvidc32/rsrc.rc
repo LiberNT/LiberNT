@@ -19,10 +19,10 @@
 #include "msvidc32_private.h"
 
 #ifdef __LIBERNT__
-    #define REACTOS_VERSION_DLL
-    #define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Video 1 Compressor"
-    #define REACTOS_STR_INTERNAL_NAME     "msvidc32"
-    #define REACTOS_STR_ORIGINAL_FILENAME "msvidc32.dll"
+    #define LIBERNT_VERSION_DLL
+    #define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Video 1 Compressor"
+    #define LIBERNT_STR_INTERNAL_NAME     "msvidc32"
+    #define LIBERNT_STR_ORIGINAL_FILENAME "msvidc32.dll"
     #include <libernt/version.rc>
 #endif
 

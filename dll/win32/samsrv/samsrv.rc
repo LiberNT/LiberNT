@@ -2,13 +2,13 @@
 
 #include "resources.h"
 
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "SAM server DLL"
-#define REACTOS_STR_INTERNAL_NAME     "samsrv"
-#define REACTOS_STR_ORIGINAL_FILENAME "samsrv.dll"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "SAM server DLL"
+#define LIBERNT_STR_INTERNAL_NAME     "samsrv"
+#define LIBERNT_STR_ORIGINAL_FILENAME "samsrv.dll"
 
-#define REACTOS_FILEVERSION      5,1,2600,0
-#define REACTOS_STR_FILE_VERSION "5.1.2600"
+#define LIBERNT_FILEVERSION      5,1,2600,0
+#define LIBERNT_STR_FILE_VERSION "5.1.2600"
 #include <libernt/version.rc>
 
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL

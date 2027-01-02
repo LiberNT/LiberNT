@@ -24,7 +24,7 @@
 WINE_DEFAULT_DEBUG_CHANNEL(d3d9);
 
 #ifdef __LIBERNT__
-static const GUID reactos_dxva_surface_fence_guid = REACTOS_DXVA_SURFACE_FENCE_GUID_INIT;
+static const GUID reactos_dxva_surface_fence_guid = LIBERNT_DXVA_SURFACE_FENCE_GUID_INIT;
 
 static HRESULT d3d9_surface_get_dxva_color_space(
         IReactOSDxvaSurfaceFence *binding,
@@ -37,14 +37,14 @@ static HRESULT d3d9_surface_get_dxva_color_space(
         return D3DERR_INVALIDCALL;
     if (FAILED(hr = IReactOSDxvaSurfaceFence_GetPresentationFlags(binding, &flags)))
         return hr;
-    if (flags & ~REACTOS_DXVA_SURFACE_PRESENT_ALLOWED)
+    if (flags & ~LIBERNT_DXVA_SURFACE_PRESENT_ALLOWED)
         return D3DERR_INVALIDCALL;
 
-    if (flags & REACTOS_DXVA_SURFACE_PRESENT_BT709)
-        *color_space = flags & REACTOS_DXVA_SURFACE_PRESENT_LIMITED_RGB
+    if (flags & LIBERNT_DXVA_SURFACE_PRESENT_BT709)
+        *color_space = flags & LIBERNT_DXVA_SURFACE_PRESENT_LIMITED_RGB
                 ? WINED3D_YUV_BT709_LIMITED : WINED3D_YUV_BT709_FULL;
     else
-        *color_space = flags & REACTOS_DXVA_SURFACE_PRESENT_LIMITED_RGB
+        *color_space = flags & LIBERNT_DXVA_SURFACE_PRESENT_LIMITED_RGB
                 ? WINED3D_YUV_BT601_LIMITED : WINED3D_YUV_BT601_FULL;
     return D3D_OK;
 }
@@ -427,7 +427,7 @@ HRESULT d3d9_surface_prepare_dxva_composition(struct d3d9_surface *surface,
         wined3d_mutex_lock();
         hr = wined3d_texture_set_planar_memory(surface->wined3d_texture,
                 surface->sub_resource_idx, &desc,
-                !(memory.Flags & REACTOS_DXVA_SURFACE_MEMORY_DEFERRED_UPLOAD));
+                !(memory.Flags & LIBERNT_DXVA_SURFACE_MEMORY_DEFERRED_UPLOAD));
         wined3d_mutex_unlock();
         if (SUCCEEDED(hr))
         {
@@ -472,7 +472,7 @@ static HRESULT WINAPI d3d9_surface_LockRect(IDirect3DSurface9 *iface,
     hr = d3d9_surface_prepare_dxva_fallback(
              surface,
              flags & D3DLOCK_DONOTWAIT
-                 ? REACTOS_DXVA_SURFACE_FENCE_DONOTWAIT
+                 ? LIBERNT_DXVA_SURFACE_FENCE_DONOTWAIT
                  : 0);
     if (FAILED(hr))
         return hr;

@@ -652,7 +652,7 @@ ScsiPortDeviceControl(
 
     switch (IoControlCode)
     {
-        case IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE:
+        case IOCTL_LIBERNT_STORAGE_GET_DUMP_INTERFACE:
         {
             if (comExt->IsFDO || Irp->RequestorMode != KernelMode)
             {

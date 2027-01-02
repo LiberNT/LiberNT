@@ -5,8 +5,8 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#ifndef _REACTOS_EMULATION_H_
-#define _REACTOS_EMULATION_H_
+#ifndef _LIBERNT_EMULATION_H_
+#define _LIBERNT_EMULATION_H_
 
 #define EMULATION_HOST_IMAGE_AMD64 L"amd64host.exe"
 #define EMULATION_SYSTEM_DIRECTORY_AMD64 L"SystemAMD64"

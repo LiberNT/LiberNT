@@ -1,5 +1,5 @@
-#ifndef _REACTOS_KERNEL32_COMPAT_H_
-#define _REACTOS_KERNEL32_COMPAT_H_
+#ifndef _LIBERNT_KERNEL32_COMPAT_H_
+#define _LIBERNT_KERNEL32_COMPAT_H_
 
 #pragma once
 
@@ -11,4 +11,4 @@ WINBASEAPI DWORD64 WINAPI GetEnabledXStateFeatures(VOID);
 WINBASEAPI BOOL WINAPI GetLogicalProcessorInformationEx(_In_ LOGICAL_PROCESSOR_RELATIONSHIP RelationshipType, _Out_writes_bytes_to_opt_(*ReturnedLength, *ReturnedLength) PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX Buffer, _Inout_ PDWORD ReturnedLength);
 #endif
 
-#endif /* _REACTOS_KERNEL32_COMPAT_H_ */
+#endif /* _LIBERNT_KERNEL32_COMPAT_H_ */

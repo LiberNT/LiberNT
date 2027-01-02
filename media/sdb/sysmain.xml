@@ -291,7 +291,7 @@
         <!-- Backwards compatibility layers, incomplete! -->
 
         <LAYER NAME="IgnoreManifestCompatVersion">
-            <DATA NAME="SHIMVERSIONNT" DATA_DWORD="0xffffffff" />   <!-- REACTOS_COMPATVERSION_IGNOREMANIFEST -->
+            <DATA NAME="SHIMVERSIONNT" DATA_DWORD="0xffffffff" />   <!-- LIBERNT_COMPATVERSION_IGNOREMANIFEST -->
         </LAYER>
 
         <LAYER NAME="WIN95">

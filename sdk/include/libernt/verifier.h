@@ -1,5 +1,5 @@
-#ifndef REACTOS_VERIFIER_H
-#define REACTOS_VERIFIER_H
+#ifndef LIBERNT_VERIFIER_H
+#define LIBERNT_VERIFIER_H
 
 #define DLL_PROCESS_VERIFIER 4
 
@@ -194,4 +194,4 @@ RtlApplicationVerifierStop(
     _In_ PCSTR Description4);
 
 
-#endif // REACTOS_VERIFIER_H
+#endif // LIBERNT_VERIFIER_H

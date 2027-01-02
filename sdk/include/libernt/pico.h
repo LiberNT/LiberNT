@@ -5,8 +5,8 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#ifndef _REACTOS_PICO_H_
-#define _REACTOS_PICO_H_
+#ifndef _LIBERNT_PICO_H_
+#define _LIBERNT_PICO_H_
 
 typedef
 VOID

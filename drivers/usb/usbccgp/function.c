@@ -396,7 +396,7 @@ USBCCGP_GetMsOs20Set(
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
     IoStack = IoGetNextIrpStackLocation(Irp);
     IoStack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
-    IoStack->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_REACTOS_USB_GET_MSOS20_DESCRIPTOR_SET;
+    IoStack->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_LIBERNT_USB_GET_MSOS20_DESCRIPTOR_SET;
     IoStack->Parameters.Others.Argument1 = Query;
     Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
     IoSetCompletionRoutine(Irp, USBCCGP_MsOs20Complete, &Event, TRUE, TRUE, TRUE);

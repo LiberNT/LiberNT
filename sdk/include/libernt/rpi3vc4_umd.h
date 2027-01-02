@@ -6,8 +6,8 @@
  * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif193@gmail.com>
  */
 
-#ifndef _REACTOS_RPI3VC4_UMD_H_
-#define _REACTOS_RPI3VC4_UMD_H_
+#ifndef _LIBERNT_RPI3VC4_UMD_H_
+#define _LIBERNT_RPI3VC4_UMD_H_
 
 #ifndef _WINDEF_
 #include <windef.h>
@@ -130,4 +130,4 @@ typedef struct _RPI3VC4_ESCAPE_INFO
     ULONG Reserved[6];
 } RPI3VC4_ESCAPE_INFO, *PRPI3VC4_ESCAPE_INFO;
 
-#endif /* _REACTOS_RPI3VC4_UMD_H_ */
+#endif /* _LIBERNT_RPI3VC4_UMD_H_ */

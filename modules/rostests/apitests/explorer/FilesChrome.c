@@ -305,9 +305,9 @@ typedef struct _COLOR_MODE
 } COLOR_MODE;
 
 static COLOR_MODE ColorModes[] = {
-    { REACTOS_PERSONALIZE_KEY, L"AppsUseLightTheme" },
-    { REACTOS_PERSONALIZE_KEY, L"SystemUsesLightTheme" },
-    { REACTOS_DWM_SETTINGS_KEY, REACTOS_DWM_COLOR_SCHEME },
+    { LIBERNT_PERSONALIZE_KEY, L"AppsUseLightTheme" },
+    { LIBERNT_PERSONALIZE_KEY, L"SystemUsesLightTheme" },
+    { LIBERNT_DWM_SETTINGS_KEY, LIBERNT_DWM_COLOR_SCHEME },
 };
 
 static VOID

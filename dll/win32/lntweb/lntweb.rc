@@ -1,9 +1,9 @@
 #include <windef.h>
 #include <winuser.h>
 
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Web View"
-#define REACTOS_STR_INTERNAL_NAME     "lntweb"
-#define REACTOS_STR_ORIGINAL_FILENAME "lntweb.dll"
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Web View"
+#define LIBERNT_STR_INTERNAL_NAME     "lntweb"
+#define LIBERNT_STR_ORIGINAL_FILENAME "lntweb.dll"
 #include <libernt/version.rc>
 
 #include "resource.h"

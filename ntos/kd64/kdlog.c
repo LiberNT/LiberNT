@@ -444,7 +444,7 @@ static NTSTATUS KdpBootLogQueryDevice(VOID)
     RtlZeroMemory(&KdpBootLogStorage, sizeof(KdpBootLogStorage));
     KdpBootLogStorage.BytesPerSector = KdpBootLogSectorSize;
     KeClearEvent(&Event);
-    Irp = IoBuildDeviceIoControlRequest(IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE, Device, &KdpBootLogStorage, sizeof(KdpBootLogStorage), &KdpBootLogStorage, sizeof(KdpBootLogStorage), FALSE, &Event, &IoStatus);
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_LIBERNT_STORAGE_GET_DUMP_INTERFACE, Device, &KdpBootLogStorage, sizeof(KdpBootLogStorage), &KdpBootLogStorage, sizeof(KdpBootLogStorage), FALSE, &Event, &IoStatus);
     if (Irp == NULL)
         return STATUS_SUCCESS;
     Status = IoCallDriver(Device, Irp);

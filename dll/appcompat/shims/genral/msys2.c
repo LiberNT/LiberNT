@@ -24,7 +24,7 @@ BOOL WINAPI SHIM_OBJ_NAME(Notify)(DWORD fdwReason, PVOID ptr)
     if (fdwReason == SHIM_NOTIFY_ATTACH)
     {
         ReactOS_ShimData *pShimData = (ReactOS_ShimData *)NtCurrentPeb()->pShimData;
-        if (pShimData && pShimData->dwMagic == REACTOS_SHIMDATA_MAGIC)
+        if (pShimData && pShimData->dwMagic == LIBERNT_SHIMDATA_MAGIC)
         {
             /* Grab the private function from ntdll */
             RtlGetCurrentDirectory_U_RtlpMsysDecoy = pShimData->RtlGetCurrentDirectory_U_RtlpMsysDecoy;

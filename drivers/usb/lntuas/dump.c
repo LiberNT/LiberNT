@@ -304,7 +304,7 @@ UasQueryUsbDump(
     PIRP Irp;
 
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    Irp = IoBuildDeviceIoControlRequest(IOCTL_INTERNAL_REACTOS_USB_GET_DUMP_INTERFACE, Adapter->LowerDevice, NULL, 0,
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_INTERNAL_LIBERNT_USB_GET_DUMP_INTERFACE, Adapter->LowerDevice, NULL, 0,
                                         NULL, 0, TRUE, &Event, &IoStatus);
     if (!Irp)
         return STATUS_INSUFFICIENT_RESOURCES;

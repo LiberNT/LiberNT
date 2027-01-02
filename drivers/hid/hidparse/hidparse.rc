@@ -1,5 +1,5 @@
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "USB HID Parser"
-#define REACTOS_STR_INTERNAL_NAME     "hidparse"
-#define REACTOS_STR_ORIGINAL_FILENAME "hidparse.sys"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "USB HID Parser"
+#define LIBERNT_STR_INTERNAL_NAME     "hidparse"
+#define LIBERNT_STR_ORIGINAL_FILENAME "hidparse.sys"
 #include <libernt/version.rc>

@@ -1,5 +1,5 @@
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Network Kernel Debugger Transport"
-#define REACTOS_STR_INTERNAL_NAME     "kdnet"
-#define REACTOS_STR_ORIGINAL_FILENAME "kdnet.dll"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Network Kernel Debugger Transport"
+#define LIBERNT_STR_INTERNAL_NAME     "kdnet"
+#define LIBERNT_STR_ORIGINAL_FILENAME "kdnet.dll"
 #include <libernt/version.rc>

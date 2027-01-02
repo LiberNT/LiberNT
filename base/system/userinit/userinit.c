@@ -534,7 +534,7 @@ SignalUserDesktopReady(VOID)
 {
     HANDLE ReadyEvent;
 
-    ReadyEvent = OpenEventW(EVENT_MODIFY_STATE, FALSE, REACTOS_USER_DESKTOP_READY_EVENT);
+    ReadyEvent = OpenEventW(EVENT_MODIFY_STATE, FALSE, LIBERNT_USER_DESKTOP_READY_EVENT);
     if (!ReadyEvent)
     {
         DWORD Error = GetLastError();

@@ -1,5 +1,5 @@
-#define REACTOS_VERSION_DLL
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Georgian Keyboard Layout"
-#define REACTOS_STR_INTERNAL_NAME     "kbdgeo"
-#define REACTOS_STR_ORIGINAL_FILENAME "kbdgeo.dll"
+#define LIBERNT_VERSION_DLL
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Georgian Keyboard Layout"
+#define LIBERNT_STR_INTERNAL_NAME     "kbdgeo"
+#define LIBERNT_STR_ORIGINAL_FILENAME "kbdgeo.dll"
 #include <libernt/version.rc>

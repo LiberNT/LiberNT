@@ -10,8 +10,8 @@
  * version 2.1 of the License, or (at your option) any later version.
  */
 
-#ifndef _REACTOS_ALPC_H_
-#define _REACTOS_ALPC_H_
+#ifndef _LIBERNT_ALPC_H_
+#define _LIBERNT_ALPC_H_
 
 typedef HANDLE ALPC_HANDLE, *PALPC_HANDLE;
 
@@ -313,4 +313,4 @@ typedef struct _ALPC_PORT_ATTRIBUTES
 #endif
 } ALPC_PORT_ATTRIBUTES, *PALPC_PORT_ATTRIBUTES;
 
-#endif /* _REACTOS_ALPC_H_ */
+#endif /* _LIBERNT_ALPC_H_ */

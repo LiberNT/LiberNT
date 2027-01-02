@@ -13,7 +13,7 @@ endif()
 
 set(COMPILE_DEFINITIONS _FRAMEBUF_BOOTVID_)
 set(BOOTVID_LIBRARIES bootfont libcntpr setjmp ${PSEH_LIB})
-set(REACTOS_STR_FILE_DESCRIPTION "Generic Linear FrameBuffer Boot Driver")
+set(LIBERNT_STR_FILE_DESCRIPTION "Generic Linear FrameBuffer Boot Driver")
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
     # Every boot screen scroll runs the pixel loops over the whole display

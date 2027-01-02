@@ -38,7 +38,7 @@ SetDarkMode(bool dark)
 {
     DwmSettingsWriteColorScheme(dark ? DWM_COLOR_SCHEME_DARK : DWM_COLOR_SCHEME_LIGHT);
     BroadcastSetting(L"ImmersiveColorSet");
-    BroadcastSetting(REACTOS_DWM_SETTINGS_KEY);
+    BroadcastSetting(LIBERNT_DWM_SETTINGS_KEY);
 }
 
 static void

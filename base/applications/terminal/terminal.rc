@@ -10,10 +10,10 @@
 #include <commctrl.h>
 #include "resource.h"
 
-#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Terminal"
-#define REACTOS_STR_INTERNAL_NAME     "terminal"
-#define REACTOS_STR_ORIGINAL_FILENAME "terminal.exe"
-#define REACTOS_STR_LEGAL_COPYRIGHT   "(C) 2026 LiberNT Team"
+#define LIBERNT_STR_FILE_DESCRIPTION  "LiberNT Terminal"
+#define LIBERNT_STR_INTERNAL_NAME     "terminal"
+#define LIBERNT_STR_ORIGINAL_FILENAME "terminal.exe"
+#define LIBERNT_STR_LEGAL_COPYRIGHT   "(C) 2026 LiberNT Team"
 #include <libernt/version.rc>
 
 1 RT_MANIFEST "res/terminal.exe.manifest"
