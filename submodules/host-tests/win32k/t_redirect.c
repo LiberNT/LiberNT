@@ -505,6 +505,26 @@ static VOID TestTopLevel(VOID)
     Top.Flags &= ~W32K_WINDOW_KERNEL_DESTROYED;
 }
 
+static VOID TestPaintSince(PW32K_REDIRECTION Redirection)
+{
+    ULONGLONG Since = KeQueryInterruptTime() + 1;
+
+    HOST_CHECK(Redirection->OpenPaints == 0);
+    Redirection->PaintSince = 0;
+    HostSetInterruptTime(Since);
+    W32kCompositionPaintOpened(&Top);
+    HOST_CHECK_MSG(Redirection->PaintSince == Since, "nothing tells when a WM_PAINT began");
+    HostSetInterruptTime(Since + 1);
+    W32kCompositionPaintOpened(&Top);
+    W32kCompositionPaintClosed(&Top);
+    W32kCompositionPaintClosed(&Top);
+    HOST_CHECK(Redirection->OpenPaints == 0);
+    W32kCompositionPaintOpened(&Top);
+    HOST_CHECK_MSG(Redirection->PaintSince == Since, "the next WM_PAINT begins the wait for a finished picture again");
+    W32kCompositionPaintClosed(&Top);
+    Redirection->PaintSince = 0;
+}
+
 static VOID TestLifetime(VOID)
 {
     PW32K_REDIRECTION Redirection;
@@ -620,6 +640,7 @@ static VOID TestLifetime(VOID)
     W32kCompositionPaintClosed(&Top);
     W32kCompositionPaintClosed(&Top);
     HOST_CHECK(Redirection->OpenPaints == 0);
+    TestPaintSince(Redirection);
     HOST_CHECK(!W32kRefreshHeldPicture(Redirection, Redirection->Held.Since));
     HOST_CHECK_MSG(Redirection->Held.Section == NULL && Sections[2].References == 0, "a painted window keeps its old picture");
     TreeAwaitsPaint = TRUE;
