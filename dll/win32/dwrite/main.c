@@ -1261,7 +1261,7 @@ HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, struct lis
         const void *cached_key;
         IDWriteFontFile *file;
 
-        if (face->index != desc->index || face->simulations != desc->simulations ||
+        if (cached->system_alias != !!desc->system_alias || face->index != desc->index || face->simulations != desc->simulations ||
                 face->fontset_entry != desc->fontset_entry || face->axis_value_count != desc->axis_value_count ||
                 face->reference_axis_value_count != desc->reference_axis_value_count)
             continue;
@@ -1297,7 +1297,7 @@ HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, struct lis
 }
 
 struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *iface, struct list *fontfaces,
-        IDWriteFontFace7 *fontface)
+        IDWriteFontFace7 *fontface, BOOL system_alias)
 {
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
     struct fontfacecached *cached;
@@ -1312,6 +1312,7 @@ struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *iface, struct lis
         return NULL;
 
     cached->fontface = fontface;
+    cached->system_alias = system_alias;
     EnterCriticalSection(&factory->cs);
     list_add_tail(fontfaces, &cached->entry);
     LeaveCriticalSection(&factory->cs);
