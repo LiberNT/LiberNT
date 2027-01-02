@@ -1,5 +1,5 @@
-1   stdcall -noname ParseURLA(str ptr)
-2   stdcall -noname ParseURLW(wstr ptr)
+1   stdcall -ordinal ParseURLA(str ptr)
+2   stdcall -ordinal ParseURLW(wstr ptr)
 3   stdcall -noname PathFileExistsDefExtA(str long)
 4   stdcall -noname PathFileExistsDefExtW(wstr long)
 5   stdcall -noname PathFindOnPathExA(str ptr long)
@@ -148,10 +148,10 @@
 148 stdcall -noname VkKeyScanWrapW(long) user32.VkKeyScanW
 149 stdcall -noname WinHelpWrapW(long wstr long long) user32.WinHelpW
 150 stdcall -noname wvsprintfWrapW(ptr wstr ptr) user32.wvsprintfW
-151 stdcall -noname StrCmpNCA(str ptr long) kernelbase_ros.StrCmpNCA
-152 stdcall -noname StrCmpNCW(wstr wstr long) kernelbase_ros.StrCmpNCW
-153 stdcall -noname StrCmpNICA(long long long) kernelbase_ros.StrCmpNICA
-154 stdcall -noname StrCmpNICW(wstr wstr long) kernelbase_ros.StrCmpNICW
+151 stdcall -ordinal StrCmpNCA(str ptr long) kernelbase_ros.StrCmpNCA
+152 stdcall -ordinal StrCmpNCW(wstr wstr long) kernelbase_ros.StrCmpNCW
+153 stdcall -ordinal StrCmpNICA(long long long) kernelbase_ros.StrCmpNICA
+154 stdcall -ordinal StrCmpNICW(wstr wstr long) kernelbase_ros.StrCmpNICW
 155 stdcall -ordinal StrCmpCA(str str) kernelbase_ros.StrCmpCA
 156 stdcall -ordinal StrCmpCW(wstr wstr) kernelbase_ros.StrCmpCW
 157 stdcall -ordinal StrCmpICA(str str) kernelbase_ros.StrCmpICA
@@ -160,16 +160,16 @@
 160 stdcall -noname SHAboutInfoA(ptr long)
 161 stdcall -noname SHAboutInfoW(ptr long)
 162 stdcall -noname SHTruncateString(str long)
-163 stdcall -noname IUnknown_QueryStatus(ptr ptr long ptr ptr)
-164 stdcall -noname IUnknown_Exec(ptr ptr long long ptr ptr)
+163 stdcall -ordinal IUnknown_QueryStatus(ptr ptr long ptr ptr)
+164 stdcall -ordinal IUnknown_Exec(ptr ptr long long ptr ptr)
 165 stdcall -noname SHSetWindowBits(long long long long)
 166 stdcall -noname SHIsEmptyStream(ptr)
 167 stdcall -noname SHSetParentHwnd(long ptr)
-168 stdcall -noname ConnectToConnectionPoint(ptr ptr long ptr ptr ptr)
+168 stdcall -ordinal ConnectToConnectionPoint(ptr ptr long ptr ptr ptr)
 169 stdcall -ordinal IUnknown_AtomicRelease(ptr) shcore.IUnknown_AtomicRelease
 170 stdcall -noname PathSkipLeadingSlashesA(str)
 171 stdcall -noname SHIsSameObject(ptr ptr)
-172 stdcall -noname IUnknown_GetWindow(ptr ptr)
+172 stdcall -ordinal IUnknown_GetWindow(ptr ptr)
 173 stdcall -noname IUnknown_SetOwner(ptr ptr)
 174 stdcall -ordinal IUnknown_SetSite(ptr ptr) shcore.IUnknown_SetSite
 175 stdcall -noname IUnknown_GetClassID(ptr ptr)
@@ -182,13 +182,13 @@
 182 stdcall -noname SHCheckMenuItem(long long long)
 183 stdcall -noname SHRegisterClassA(ptr)
 184 stdcall -ordinal IStream_Read(ptr ptr long) shcore.IStream_Read
-185 stdcall -noname SHMessageBoxCheckA(ptr str str long long str)
+185 stdcall -ordinal SHMessageBoxCheckA(ptr str str long long str)
 186 stdcall -noname SHSimulateDrop(ptr ptr long ptr ptr)
 187 stdcall -noname SHLoadFromPropertyBag(ptr ptr)
 188 stdcall -noname IUnknown_TranslateAcceleratorOCS(ptr ptr long)
 189 stdcall -noname IUnknown_OnFocusOCS(ptr ptr)
 190 stdcall -noname IUnknown_HandleIRestrict(ptr ptr ptr ptr ptr)
-191 stdcall -noname SHMessageBoxCheckW(ptr wstr wstr long long wstr)
+191 stdcall -ordinal SHMessageBoxCheckW(ptr wstr wstr long long wstr)
 192 stdcall -noname SHGetMenuFromID(ptr long)
 193 stdcall -noname SHGetCurColorRes()
 194 stdcall -noname SHWaitForSendMessageThread(ptr long)
@@ -200,8 +200,8 @@
 200 stdcall -noname MayQSForward(ptr ptr ptr long ptr ptr)
 201 stdcall -noname MayExecForward(ptr long ptr long long ptr ptr)
 202 stdcall -noname IsQSForward(ptr long ptr)
-203 stdcall -noname SHStripMneumonicA(str)
-204 stdcall -noname SHIsChildOrSelf(long long)
+203 stdcall -ordinal SHStripMneumonicA(str)
+204 stdcall -ordinal SHIsChildOrSelf(long long)
 205 stdcall -noname SHGetValueGoodBootA(long str str ptr ptr ptr)
 206 stdcall -noname SHGetValueGoodBootW(long wstr wstr ptr ptr ptr)
 207 stdcall -noname IContextMenu_Invoke(ptr ptr str long)
@@ -212,17 +212,17 @@
 212 stdcall -ordinal IStream_Write(ptr ptr long) shcore.IStream_Write
 213 stdcall -ordinal IStream_Reset(ptr) shcore.IStream_Reset
 214 stdcall -ordinal IStream_Size(ptr ptr) shcore.IStream_Size
-215 stdcall -noname SHAnsiToUnicode(str ptr long)
+215 stdcall -ordinal SHAnsiToUnicode(str ptr long)
 216 stdcall -noname SHAnsiToUnicodeCP(long str ptr long)
-217 stdcall -noname SHUnicodeToAnsi(wstr ptr ptr)
-218 stdcall -noname SHUnicodeToAnsiCP(long wstr ptr long)
+217 stdcall -ordinal SHUnicodeToAnsi(wstr ptr ptr)
+218 stdcall -ordinal SHUnicodeToAnsiCP(long wstr ptr long)
 219 stdcall QISearch(long long long long)
 220 stdcall -noname SHSetDefaultDialogFont(ptr long)
 221 stdcall -noname SHRemoveDefaultDialogFont(ptr)
 222 stdcall -noname SHGlobalCounterCreate(long)
 223 stdcall -noname SHGlobalCounterGetValue(long)
 224 stdcall -noname SHGlobalCounterIncrement(long)
-225 stdcall -noname SHStripMneumonicW(wstr)
+225 stdcall -ordinal SHStripMneumonicW(wstr)
 226 stdcall -noname ZoneCheckPathA(str long long ptr)
 227 stdcall -noname ZoneCheckPathW(wstr long long ptr)
 228 stdcall -noname ZoneCheckUrlA(str long long ptr)
@@ -233,7 +233,7 @@
 233 stdcall -noname ZoneCheckUrlExCacheW(wstr ptr long ptr long long long ptr ptr)
 234 stdcall -noname ZoneCheckHost(ptr wstr long)
 235 stdcall -noname ZoneCheckHostEx(ptr ptr long ptr long wstr long)
-236 stdcall -noname SHPinDllOfCLSID(ptr)
+236 stdcall -ordinal SHPinDllOfCLSID(ptr)
 237 stdcall -noname SHRegisterClassW(ptr)
 238 stdcall -noname SHUnregisterClassesA(ptr ptr long)
 239 stdcall -noname SHUnregisterClassesW(ptr ptr long)
@@ -267,18 +267,18 @@
 267 stdcall -noname SHWeakQueryInterface(long long long long)
 268 stdcall -noname SHWeakReleaseInterface(long long)
 269 stdcall -noname GUIDFromStringA(str ptr)
-270 stdcall -noname GUIDFromStringW(wstr ptr)
+270 stdcall -ordinal GUIDFromStringW(wstr ptr)
 271 stdcall -noname SHGetRestriction(wstr wstr wstr)
 272 stub -noname SHSetThreadPoolLimits
 273 stub -noname SHTerminateThreadPool
 274 stub -noname RegisterGlobalHotkeyW
 275 stub -noname RegisterGlobalHotkeyA
-276 stdcall -noname WhichPlatform()
+276 stdcall -ordinal WhichPlatform()
 277 stdcall -noname SHDialogBox(ptr str ptr ptr ptr)
-278 stdcall -noname SHCreateWorkerWindowW(ptr ptr long long ptr long)
+278 stdcall -ordinal SHCreateWorkerWindowW(ptr ptr long long ptr long)
 279 stdcall -noname SHInvokeDefaultCommand(ptr ptr ptr)
-280 stdcall -noname SHRegGetIntW(ptr wstr long)
-281 stdcall -noname SHPackDispParamsV(ptr ptr long ptr)
+280 stdcall -ordinal SHRegGetIntW(ptr wstr long)
+281 stdcall -ordinal SHPackDispParamsV(ptr ptr long ptr)
 282 varargs -noname SHPackDispParams(ptr ptr long)
 283 stdcall -noname IConnectionPoint_InvokeWithCancel(ptr long long long long)
 284 stdcall -noname IConnectionPoint_SimpleInvoke(ptr long ptr)
@@ -350,8 +350,8 @@
 350 stdcall -noname GetFileVersionInfoSizeWrapW(wstr ptr)
 351 stdcall -noname GetFileVersionInfoWrapW(wstr long long ptr)
 352 stdcall -noname VerQueryValueWrapW(ptr wstr ptr ptr)
-353 stdcall -noname SHFormatDateTimeA(ptr ptr str long)
-354 stdcall -noname SHFormatDateTimeW(ptr ptr wstr long)
+353 stdcall -ordinal SHFormatDateTimeA(ptr ptr str long)
+354 stdcall -ordinal SHFormatDateTimeW(ptr ptr wstr long)
 355 stdcall -noname IUnknown_EnableModeless(ptr long)
 356 stdcall -version=0x600+ -noname CreateAllAccessSecurityAttributes(ptr ptr long)
 357 stdcall -noname SHGetNewLinkInfoWrapW(wstr wstr wstr long long)
@@ -429,8 +429,8 @@
 429 stdcall -noname MLIsMLHInstance(long)
 430 stdcall -noname MLSetMLHInstance(long long)
 431 stdcall -noname MLClearMLHInstance(long)
-432 stdcall -noname SHSendMessageBroadcastA(long long long)
-433 stdcall -noname SHSendMessageBroadcastW(long long long)
+432 stdcall -ordinal SHSendMessageBroadcastA(long long long)
+433 stdcall -ordinal SHSendMessageBroadcastW(long long long)
 434 stdcall -noname SendMessageTimeoutWrapW(long long long long long long ptr) user32.SendMessageTimeoutW
 435 stdcall -noname CLSIDFromProgIDWrap(wstr ptr) ole32.CLSIDFromProgID
 436 stdcall -noname CLSIDFromStringWrap(wstr ptr)
@@ -443,7 +443,7 @@
 443 stdcall -noname SHGetSystemWindowsDirectoryA(ptr long) kernel32.GetSystemWindowsDirectoryA
 444 stdcall -noname SHGetSystemWindowsDirectoryW(ptr long) kernel32.GetSystemWindowsDirectoryW
 445 stdcall -noname PathFileExistsAndAttributesA(str ptr)
-446 stdcall -noname PathFileExistsAndAttributesW(wstr ptr)
+446 stdcall -ordinal PathFileExistsAndAttributesW(wstr ptr)
 447 stdcall -noname FixSlashesAndColonA(str)
 448 stdcall -noname FixSlashesAndColonW(wstr)
 449 stdcall -noname NextPathA(str ptr long)
@@ -459,7 +459,7 @@
 459 stdcall -noname SHExpandEnvironmentStringsA(str ptr long) kernel32.ExpandEnvironmentStringsA
 460 stdcall -noname SHExpandEnvironmentStringsW(wstr ptr long) kernel32.ExpandEnvironmentStringsW
 461 stdcall -noname SHGetAppCompatFlags(long)
-462 stdcall -noname UrlFixupW(wstr wstr long) kernelbase_ros.UrlFixupW
+462 stdcall -ordinal UrlFixupW(wstr wstr long) kernelbase_ros.UrlFixupW
 463 stdcall -noname SHExpandEnvironmentStringsForUserA(ptr str ptr long) userenv.ExpandEnvironmentStringsForUserA
 464 stdcall -noname SHExpandEnvironmentStringsForUserW(ptr wstr ptr long) userenv.ExpandEnvironmentStringsForUserW
 465 stdcall -noname PathUnExpandEnvStringsForUserA(ptr str ptr long)
@@ -505,8 +505,8 @@
 509 stdcall -noname IUnknown_OnFocusChangeIS(ptr ptr long)
 510 stdcall -noname SHLockSharedEx(ptr long long)
 511 stdcall -noname PathFileExistsDefExtAndAttributesW(wstr long ptr)
-512 stdcall -noname IStream_ReadPidl(ptr ptr)
-513 stdcall -noname IStream_WritePidl(ptr ptr)
+512 stdcall -ordinal IStream_ReadPidl(ptr ptr)
+513 stdcall -ordinal IStream_WritePidl(ptr ptr)
 514 stdcall -noname IUnknown_ProfferService(ptr ptr ptr ptr)
 515 stdcall -ordinal SHGetViewStatePropertyBag(ptr wstr long ptr ptr)
 516 stdcall -noname SKGetValueW(long wstr wstr ptr ptr ptr)
@@ -564,6 +564,10 @@
 
 571 stdcall -noname -version=0x600+ SHInvokeCommandWithFlagsAndSite(ptr ptr ptr ptr long str)
 
+596 stdcall -ordinal IStream_ReadStr(ptr ptr) shcore.IStream_ReadStr
+597 stdcall -ordinal IStream_WriteStr(ptr wstr) shcore.IStream_WriteStr
+615 stdcall -ordinal SHCreateThreadWithHandle(ptr ptr long ptr ptr) shcore.SHCreateThreadWithHandle
+630 stdcall -ordinal SHRegGetBoolValueFromHKCUHKLM(wstr wstr long) shcore.#123
 635 stdcall -noname -version=0x602+ ShlwapiOrdinal635(ptr ptr ptr ptr)
 639 stdcall -noname -version=0x600+ SHInvokeCommandOnContextMenuEx(ptr ptr ptr long long str wstr)
 

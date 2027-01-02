@@ -45,6 +45,7 @@
 #include "mlang.h"
 #include "mshtmhst.h"
 #ifdef __LIBERNT__
+    #include <winternl.h>
     #include <shlwapi_undoc.h>
     ULONG WINAPI GetProcessOsVersion(void);
 #endif
@@ -990,6 +991,11 @@ HRESULT WINAPI IUnknown_GetWindow(IUnknown *lpUnknown, HWND *lphWnd)
   HRESULT hRet = E_FAIL;
 
   TRACE("(%p,%p)\n", lpUnknown, lphWnd);
+
+#ifdef __LIBERNT__
+  if (lphWnd)
+    *lphWnd = NULL;
+#endif
 
   if (!lpUnknown)
     return hRet;
@@ -2546,22 +2552,92 @@ VOID WINAPI SHWeakReleaseInterface(IUnknown *lpDest, IUnknown **lppUnknown)
  *  Success: TRUE. id contains the converted CLSID.
  *  Failure: FALSE.
  */
+#ifdef __LIBERNT__
+BOOL WINAPI GUIDFromStringW(LPCWSTR idstr, CLSID *id);
+
+BOOL WINAPI GUIDFromStringA(LPCSTR idstr, CLSID *id)
+{
+  WCHAR wClsid[40];
+
+  if (!idstr)
+    return FALSE;
+
+  MultiByteToWideChar(CP_ACP, 0, idstr, -1, wClsid, ARRAY_SIZE(wClsid));
+  wClsid[ARRAY_SIZE(wClsid) - 1] = '\0';
+  return GUIDFromStringW(wClsid, id);
+}
+#else
 BOOL WINAPI GUIDFromStringA(LPCSTR idstr, CLSID *id)
 {
   WCHAR wClsid[40];
   MultiByteToWideChar(CP_ACP, 0, idstr, -1, wClsid, ARRAY_SIZE(wClsid));
   return SUCCEEDED(CLSIDFromString(wClsid, id));
 }
+#endif
 
 /*************************************************************************
  *      @	[SHLWAPI.270]
  *
  * Unicode version of GUIDFromStringA.
  */
+#ifdef __LIBERNT__
+static BOOL parse_hex_field(LPCWSTR *str, int digits, WCHAR delimiter, DWORD *value)
+{
+    LPCWSTR s = *str;
+
+    for (*value = 0; digits; digits--, s++)
+    {
+        if (*s >= '0' && *s <= '9')
+            *value = *value << 4 | (*s - '0');
+        else if (*s >= 'a' && *s <= 'f')
+            *value = *value << 4 | (*s - 'a' + 10);
+        else if (*s >= 'A' && *s <= 'F')
+            *value = *value << 4 | (*s - 'A' + 10);
+        else
+            return FALSE;
+    }
+    if (delimiter && *s++ != delimiter)
+        return FALSE;
+
+    *str = s;
+    return TRUE;
+}
+
+/* Like Windows, store each field on the way: a failure can leave a partial GUID */
+BOOL WINAPI GUIDFromStringW(LPCWSTR idstr, CLSID *id)
+{
+    DWORD value;
+    int i;
+
+    if (!idstr || *idstr++ != '{')
+        return FALSE;
+
+    if (!parse_hex_field(&idstr, 8, 0, &value))
+        return FALSE;
+    id->Data1 = value;
+    if (*idstr++ != '-')
+        return FALSE;
+    if (!parse_hex_field(&idstr, 4, '-', &value))
+        return FALSE;
+    id->Data2 = value;
+    if (!parse_hex_field(&idstr, 4, '-', &value))
+        return FALSE;
+    id->Data3 = value;
+
+    for (i = 0; i < 8; i++)
+    {
+        if (!parse_hex_field(&idstr, 2, i == 1 ? '-' : i == 7 ? '}' : 0, &value))
+            return FALSE;
+        id->Data4[i] = value;
+    }
+    return TRUE;
+}
+#else
 BOOL WINAPI GUIDFromStringW(LPCWSTR idstr, CLSID *id)
 {
     return SUCCEEDED(CLSIDFromString((LPCOLESTR)idstr, id));
 }
+#endif
 
 /*************************************************************************
  *      @	[SHLWAPI.278]
@@ -4736,6 +4812,35 @@ INT WINAPI SHFormatDateTimeW(const FILETIME *fileTime, DWORD *flags,
     FileTimeToSystemTime(fileTime, &st);
     SystemTimeToTzSpecificLocalTime(NULL, &st, &st);
 
+#ifdef __LIBERNT__
+    buf[0] = 0;
+    if (fmt_flags & (FDTF_LONGDATE | FDTF_SHORTDATE))
+    {
+        DWORD date = fmt_flags & FDTF_LONGDATE ? DATE_LONGDATE : DATE_SHORTDATE;
+
+        if (!GetDateFormatW(LOCALE_USER_DEFAULT, date, &st, NULL, buf, size))
+            buf[0] = 0;
+
+        if (fmt_flags & (FDTF_LONGTIME | FDTF_SHORTTIME))
+        {
+            LPCWSTR sep = buf[0] && (fmt_flags & FDTF_LONGDATE) ? L", " : L" ";
+
+            ret = lstrlenW(buf);
+            if (ret + lstrlenW(sep) < size)
+                lstrcpyW(buf + ret, sep);
+        }
+    }
+    if (fmt_flags & (FDTF_LONGTIME | FDTF_SHORTTIME))
+    {
+        DWORD time = fmt_flags & FDTF_LONGTIME ? 0 : TIME_NOSECONDS;
+
+        ret = lstrlenW(buf);
+        if (!GetTimeFormatW(LOCALE_USER_DEFAULT, time, &st, NULL, buf + ret, size - ret))
+            buf[ret] = 0;
+    }
+
+    return lstrlenW(buf);
+#else
     /* first of all date */
     if (fmt_flags & (FDTF_LONGDATE | FDTF_SHORTDATE))
     {
@@ -4768,6 +4873,7 @@ INT WINAPI SHFormatDateTimeW(const FILETIME *fileTime, DWORD *flags,
     }
 
     return ret;
+#endif
 
 #undef SHFORMATDT_UNSUPPORTED_FLAGS
 }
@@ -4778,6 +4884,22 @@ INT WINAPI SHFormatDateTimeW(const FILETIME *fileTime, DWORD *flags,
  * See SHFormatDateTimeW.
  *
  */
+#ifdef __LIBERNT__
+INT WINAPI SHFormatDateTimeA(const FILETIME *fileTime, DWORD *flags,
+    LPSTR buf, UINT size)
+{
+    WCHAR bufW[256];
+
+    if (!buf || !size)
+        return 0;
+
+    *buf = 0;
+    if (!SHFormatDateTimeW(fileTime, flags, bufW, ARRAY_SIZE(bufW)))
+        return 0;
+
+    return SHUnicodeToAnsi(bufW, buf, size);
+}
+#else
 INT WINAPI SHFormatDateTimeA(const FILETIME *fileTime, DWORD *flags,
     LPSTR buf, UINT size)
 {
@@ -4796,6 +4918,7 @@ INT WINAPI SHFormatDateTimeA(const FILETIME *fileTime, DWORD *flags,
     free(bufW);
     return retval;
 }
+#endif
 
 #ifndef __LIBERNT__ /* See zonechk.c */
 /***********************************************************************

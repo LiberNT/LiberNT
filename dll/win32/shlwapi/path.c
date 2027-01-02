@@ -765,6 +765,11 @@ BOOL WINAPI PathFileExistsAndAttributesW(LPCWSTR lpszPath, DWORD *dwAttr)
 
   TRACE("(%s %p)\n", debugstr_w(lpszPath), dwAttr);
 
+#ifdef __LIBERNT__
+  if (dwAttr)
+    *dwAttr = INVALID_FILE_ATTRIBUTES;
+#endif
+
   if (!lpszPath)
     return FALSE;
 

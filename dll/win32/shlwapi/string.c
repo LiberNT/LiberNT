@@ -1058,6 +1058,29 @@ LPSTR WINAPI StrFormatByteSizeA(DWORD dwBytes, LPSTR lpszDest, UINT cchMax)
  *  The character after the first ampersand in lpszStr, or the first character
  *  in lpszStr if there is no ampersand in the string.
  */
+#ifdef __LIBERNT__
+char WINAPI SHStripMneumonicA(LPSTR lpszStr)
+{
+  LPSTR lpszSrc = lpszStr, lpszDst = lpszStr;
+  char ch = *lpszStr;
+
+  TRACE("(%s)\n", debugstr_a(lpszStr));
+
+  while (*lpszSrc)
+  {
+    if (*lpszSrc == '&' && lpszSrc[1])
+    {
+      lpszSrc++;
+      if (*lpszSrc != '&')
+        ch = *lpszSrc;
+    }
+    *lpszDst++ = *lpszSrc++;
+  }
+  *lpszDst = '\0';
+
+  return ch;
+}
+#else
 char WINAPI SHStripMneumonicA(LPCSTR lpszStr)
 {
   LPSTR lpszIter, lpszTmp;
@@ -1081,12 +1104,46 @@ char WINAPI SHStripMneumonicA(LPCSTR lpszStr)
 
   return ch;
 }
+#endif
 
 /*************************************************************************
  *      @	[SHLWAPI.225]
  *
  * Unicode version of SHStripMneumonicA.
  */
+#ifdef __LIBERNT__
+WCHAR WINAPI SHStripMneumonicW(LPWSTR lpszStr)
+{
+  LPWSTR lpszSrc = lpszStr, lpszDst = lpszStr;
+  WCHAR ch = *lpszStr;
+
+  TRACE("(%s)\n", debugstr_w(lpszStr));
+
+  while (*lpszSrc)
+  {
+    /* East Asian menus append the mnemonic as " (&X)" */
+    if (lpszSrc[0] == '(' && lpszSrc[1] == '&' && lpszSrc[2] && lpszSrc[2] != '&' && lpszSrc[3] == ')')
+    {
+      ch = lpszSrc[2];
+      lpszSrc += 4;
+      while (lpszDst > lpszStr && lpszDst[-1] == ' ')
+        lpszDst--;
+      continue;
+    }
+
+    if (*lpszSrc == '&' && lpszSrc[1])
+    {
+      lpszSrc++;
+      if (*lpszSrc != '&')
+        ch = *lpszSrc;
+    }
+    *lpszDst++ = *lpszSrc++;
+  }
+  *lpszDst = '\0';
+
+  return ch;
+}
+#else
 WCHAR WINAPI SHStripMneumonicW(LPCWSTR lpszStr)
 {
   LPWSTR lpszIter, lpszTmp;
@@ -1110,6 +1167,7 @@ WCHAR WINAPI SHStripMneumonicW(LPCWSTR lpszStr)
 
   return ch;
 }
+#endif
 
 /*************************************************************************
  *      @	[SHLWAPI.216]
@@ -1125,6 +1183,29 @@ WCHAR WINAPI SHStripMneumonicW(LPCWSTR lpszStr)
  * RETURNS
  *  The return value of the MultiByteToWideChar() function called on lpSrcStr.
  */
+#ifdef __LIBERNT__
+DWORD WINAPI SHAnsiToUnicodeCP(DWORD dwCp, LPCSTR lpSrcStr, LPWSTR lpDstStr, int iLen)
+{
+  DWORD dwRet;
+
+  TRACE("(%lu,%s,%p,%d)\n", dwCp, debugstr_a(lpSrcStr), lpDstStr, iLen);
+
+  if (!lpDstStr || !iLen)
+    return 0;
+
+  *lpDstStr = '\0';
+  if (!lpSrcStr)
+    return iLen > 0;
+
+  dwRet = MultiByteToWideChar(dwCp, 0, lpSrcStr, -1, lpDstStr, iLen);
+  if (!dwRet && GetLastError() == ERROR_INSUFFICIENT_BUFFER)
+  {
+    lpDstStr[iLen - 1] = '\0';
+    dwRet = iLen;
+  }
+  return dwRet;
+}
+#else
 DWORD WINAPI SHAnsiToUnicodeCP(DWORD dwCp, LPCSTR lpSrcStr, LPWSTR lpDstStr, int iLen)
 {
   DWORD dwRet;
@@ -1133,6 +1214,7 @@ DWORD WINAPI SHAnsiToUnicodeCP(DWORD dwCp, LPCSTR lpSrcStr, LPWSTR lpDstStr, int
   TRACE("%s->%s,ret=%ld\n", debugstr_a(lpSrcStr), debugstr_w(lpDstStr), dwRet);
   return dwRet;
 }
+#endif
 
 /*************************************************************************
  *      @	[SHLWAPI.215]
@@ -1188,6 +1270,10 @@ DWORD WINAPI SHUnicodeToAnsiCP(UINT CodePage, LPCWSTR lpSrcStr, LPSTR lpDstStr, 
     lpSrcStr = emptyW;
 
   *lpDstStr = '\0';
+#ifdef __LIBERNT__
+  if (dstlen < 0)
+    return 0;
+#endif
 
   len = lstrlenW(lpSrcStr) + 1;
 
@@ -1206,7 +1292,11 @@ DWORD WINAPI SHUnicodeToAnsiCP(UINT CodePage, LPCWSTR lpSrcStr, LPSTR lpDstStr, 
 
       /* try the user supplied buffer first */
       hr = ConvertINetUnicodeToMultiByte(&dwMode, CodePage, lpSrcStr, &lenW, lpDstStr, &needed);
+#ifdef __LIBERNT__
+      if (hr == S_OK && needed < dstlen)
+#else
       if (hr == S_OK)
+#endif
       {
         lpDstStr[needed] = '\0';
         return needed + 1;
@@ -1221,6 +1311,17 @@ DWORD WINAPI SHUnicodeToAnsiCP(UINT CodePage, LPCWSTR lpSrcStr, LPSTR lpDstStr, 
         return 0;
 
       hr = ConvertINetUnicodeToMultiByte(&dwMode, CodePage, lpSrcStr, &len, mem, &needed);
+#ifdef __LIBERNT__
+      reqLen = 0;
+      if (hr == S_OK)
+      {
+          reqLen = min(needed, dstlen);
+          memcpy(lpDstStr, mem, reqLen);
+          lpDstStr[reqLen - 1] = '\0';
+      }
+      free(mem);
+      return reqLen;
+#else
       if (hr == S_OK)
       {
           reqLen = SHTruncateString(mem, dstlen);
@@ -1228,6 +1329,7 @@ DWORD WINAPI SHUnicodeToAnsiCP(UINT CodePage, LPCWSTR lpSrcStr, LPSTR lpDstStr, 
       }
       free(mem);
       return 0;
+#endif
     }
   default:
     break;
@@ -1242,6 +1344,20 @@ DWORD WINAPI SHUnicodeToAnsiCP(UINT CodePage, LPCWSTR lpSrcStr, LPSTR lpDstStr, 
     if (reqLen)
     {
       mem = malloc(reqLen);
+#ifdef __LIBERNT__
+      if (!mem)
+      {
+        *lpDstStr = '\0';
+        return 0;
+      }
+      WideCharToMultiByte(CodePage, 0, lpSrcStr, len, mem, reqLen, NULL, NULL);
+
+      /* Windows can cut a multibyte character in two */
+      memcpy(lpDstStr, mem, dstlen - 1);
+      lpDstStr[dstlen - 1] = '\0';
+      free(mem);
+      reqLen = dstlen;
+#else
       if (mem)
       {
         WideCharToMultiByte(CodePage, 0, lpSrcStr, len, mem, reqLen, NULL, NULL);
@@ -1253,6 +1369,7 @@ DWORD WINAPI SHUnicodeToAnsiCP(UINT CodePage, LPCWSTR lpSrcStr, LPSTR lpDstStr, 
         free(mem);
         lpDstStr[reqLen-1] = '\0';
       }
+#endif
     }
   }
   return reqLen;
