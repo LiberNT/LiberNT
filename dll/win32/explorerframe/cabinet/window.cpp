@@ -5697,6 +5697,7 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             return 0;
         case WM_CREATE:
             OnCreate();
+            AddClipboardFormatListener(m_hwnd);
             SetWindowPos(m_hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
             return 0;
         case WM_NCCALCSIZE:
@@ -5844,6 +5845,9 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
                 changed->Release();
             return 0;
         }
+        case WM_CLIPBOARDUPDATE:
+            UpdateCommands();
+            return 0;
         case WM_TIMER:
             if (wParam == IDT_CABINET_SELECTION_SIZE)
             {
@@ -5964,6 +5968,7 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CloseTab(0);
             return 0;
         case WM_DESTROY:
+            RemoveClipboardFormatListener(m_hwnd);
             RevokeNavigationPinDrop();
             for (int i = 0; i < m_TabCount; i++)
                 RevokeTab(&m_Tabs[i]);
