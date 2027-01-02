@@ -158,6 +158,7 @@ extern void func_memory_swab(void);
 extern void func_string_casecmp(void);
 extern void func_strtoi_boundary(void);
 extern void func_string_ncasecmp(void);
+extern void func_math_dexp(void);
 extern void func_math_norm(void);
 extern void func_stdlib_abs(void);
 extern void func_stdlib_div(void);
@@ -687,6 +688,7 @@ const struct test winetest_testlist[] =
     { "string_casecmp", func_string_casecmp },
     { "strtoi_boundary", func_strtoi_boundary },
     { "string_ncasecmp", func_string_ncasecmp },
+    { "math_dexp", func_math_dexp },
     { "math_norm", func_math_norm },
     { "stdlib_abs", func_stdlib_abs },
     { "stdlib_div", func_stdlib_div },
