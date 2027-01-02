@@ -24,6 +24,7 @@ static KMT_MESSAGE_HANDLER TestMessageHandler;
 
 static volatile LONG ListenClassifyCount;
 static volatile LONG AcceptEventCount;
+static DECLSPEC_ALIGN(8) volatile LONG64 RetainedClassifyHandle;
 
 static
 VOID
@@ -37,14 +38,60 @@ ListenClassify(
     _In_ UINT64 FlowContext,
     _Inout_ FWPS_CLASSIFY_OUT0 *ClassifyOut)
 {
-    UNREFERENCED_PARAMETER(Values);
-    UNREFERENCED_PARAMETER(Metadata);
-    UNREFERENCED_PARAMETER(LayerData);
-    UNREFERENCED_PARAMETER(ClassifyContext);
     UNREFERENCED_PARAMETER(Filter);
     UNREFERENCED_PARAMETER(FlowContext);
 
     InterlockedIncrement(&ListenClassifyCount);
+    if (Values->layerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4)
+    {
+        UINT64 Handle, Second;
+        NTSTATUS Status;
+
+        const FWP_VALUE0 *AppId = &Values->incomingValue[FWPS_FIELD_ALE_BIND_REDIRECT_V4_ALE_APP_ID].value;
+        const FWP_VALUE0 *Package = &Values->incomingValue[FWPS_FIELD_ALE_BIND_REDIRECT_V4_ALE_PACKAGE_ID].value;
+
+        ok_eq_hex(Metadata->currentMetadataValues, FWPS_METADATA_FIELD_TOKEN |
+                  FWPS_METADATA_FIELD_PROCESS_ID | FWPS_METADATA_FIELD_TRANSPORT_ENDPOINT_HANDLE);
+        ok(Metadata->token != 0, "missing token for System bind\n");
+        ok(Metadata->processId == (ULONG_PTR)PsGetProcessId(PsInitialSystemProcess),
+           "unexpected owner of kernel socket\n");
+        ok(Metadata->processPath == NULL, "unexpected process path for System\n");
+        ok(AppId->type == FWP_BYTE_BLOB_TYPE && AppId->byteBlob && AppId->byteBlob->data &&
+           AppId->byteBlob->size == sizeof(L"System") &&
+           RtlEqualMemory(AppId->byteBlob->data, L"System", sizeof(L"System")),
+           "unexpected System app ID\n");
+        ok(Package->type == FWP_SID && Package->sid && RtlEqualSid(Package->sid, SeExports->SeNullSid),
+           "unexpected package SID for System\n");
+        ok(LayerData != NULL, "missing bind request\n");
+        if (LayerData != NULL)
+        {
+            const FWPS_BIND_REQUEST0 *Request = LayerData;
+            const SOCKADDR_IN *Local = (const SOCKADDR_IN *)&Request->localAddressAndPort;
+            ok_eq_uint(Local->sin_family, AF_INET);
+            ok_eq_hex(Local->sin_addr.s_addr, RtlUlongByteSwap(0x7f000001));
+            ok_eq_uint(Local->sin_port, RtlUshortByteSwap(WFPLISTEN_PORT));
+        }
+        ok(ClassifyContext != NULL, "missing bind classification context\n");
+        if (ClassifyContext != NULL)
+        {
+            Status = FwpsAcquireClassifyHandle0((PVOID)ClassifyContext, 0, &Handle);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            if (NT_SUCCESS(Status))
+            {
+                Status = FwpsAcquireClassifyHandle0((PVOID)ClassifyContext, 0, &Second);
+                ok_eq_hex(Status, STATUS_SUCCESS);
+                if (NT_SUCCESS(Status))
+                {
+                    ok(Handle != Second, "Repeated acquire returned the same handle\n");
+                    FwpsReleaseClassifyHandle0(Second);
+                }
+                if (InterlockedCompareExchange64(&RetainedClassifyHandle, Handle, 0) != 0)
+                    FwpsReleaseClassifyHandle0(Handle);
+            }
+        }
+        ClassifyOut->actionType = FWP_ACTION_CONTINUE;
+        return;
+    }
     ClassifyOut->actionType = FWP_ACTION_BLOCK;
     ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
 }
@@ -138,9 +185,10 @@ WaitIrp(
 
 static
 NTSTATUS
-AddListenBlock(
+AddListenFilter(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ HANDLE Engine,
+    _In_ BOOLEAN Redirect,
     _Out_ PUINT32 CalloutId)
 {
     FWPM_FILTER_CONDITION0 Condition;
@@ -173,7 +221,7 @@ AddListenBlock(
     RtlZeroMemory(&Management, sizeof(Management));
     Management.calloutKey = TEST_LISTEN_CALLOUT;
     Management.displayData.name = L"LiberNT WFP listen test callout";
-    Management.applicableLayer = FWPM_LAYER_ALE_AUTH_LISTEN_V4;
+    Management.applicableLayer = Redirect ? FWPM_LAYER_ALE_BIND_REDIRECT_V4 : FWPM_LAYER_ALE_AUTH_LISTEN_V4;
     Status = FwpmCalloutAdd0(Engine, &Management, NULL, NULL);
     if (!NT_SUCCESS(Status))
     {
@@ -187,10 +235,10 @@ AddListenBlock(
     Condition.conditionValue.uint16 = WFPLISTEN_PORT;
 
     RtlZeroMemory(&Filter, sizeof(Filter));
-    Filter.layerKey = FWPM_LAYER_ALE_AUTH_LISTEN_V4;
+    Filter.layerKey = Management.applicableLayer;
     Filter.subLayerKey = TEST_SUBLAYER;
     Filter.displayData.name = L"LiberNT WFP listen test filter";
-    Filter.action.type = FWP_ACTION_CALLOUT_TERMINATING;
+    Filter.action.type = Redirect ? FWP_ACTION_CALLOUT_INSPECTION : FWP_ACTION_CALLOUT_TERMINATING;
     Filter.action.calloutKey = TEST_LISTEN_CALLOUT;
     Filter.weight.type = FWP_EMPTY;
     Filter.numFilterConditions = 1;
@@ -201,7 +249,8 @@ AddListenBlock(
 static
 VOID
 TestRun(
-    _In_ PDEVICE_OBJECT DeviceObject)
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ BOOLEAN Redirect)
 {
     const WSK_PROVIDER_LISTEN_DISPATCH *Dispatch;
     WSK_EVENT_CALLBACK_CONTROL Control;
@@ -214,6 +263,7 @@ TestRun(
     LARGE_INTEGER Delay;
     HANDLE Engine;
     UINT32 CalloutId = 0;
+    UINT64 Handle;
     KEVENT Event;
     NTSTATUS Status;
     PIRP Irp;
@@ -226,7 +276,9 @@ TestRun(
     {
         return;
     }
-    Status = AddListenBlock(DeviceObject, Engine, &CalloutId);
+    InterlockedExchange(&ListenClassifyCount, 0);
+    InterlockedExchange(&AcceptEventCount, 0);
+    Status = AddListenFilter(DeviceObject, Engine, Redirect, &CalloutId);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
     ClientNpi.ClientContext = NULL;
@@ -317,6 +369,13 @@ engine:
         Status = FwpsCalloutUnregisterById0(CalloutId);
         ok_eq_hex(Status, STATUS_SUCCESS);
     }
+    if (Redirect)
+    {
+        Handle = InterlockedExchange64(&RetainedClassifyHandle, 0);
+        ok(Handle != 0, "bind did not leave a classification handle to release\n");
+        if (Handle != 0)
+            FwpsReleaseClassifyHandle0(Handle);
+    }
 }
 
 NTSTATUS
@@ -359,11 +418,11 @@ TestMessageHandler(
     UNREFERENCED_PARAMETER(InLength);
     UNREFERENCED_PARAMETER(OutLength);
 
-    if (ControlCode != IOCTL_WFPLISTEN_RUN)
+    if (ControlCode != IOCTL_WFPLISTEN_RUN && ControlCode != IOCTL_WFPLISTEN_BIND_REDIRECT)
     {
         return STATUS_NOT_SUPPORTED;
     }
 
-    TestRun(DeviceObject);
+    TestRun(DeviceObject, ControlCode == IOCTL_WFPLISTEN_BIND_REDIRECT);
     return STATUS_SUCCESS;
 }
