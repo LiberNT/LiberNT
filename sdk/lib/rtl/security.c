@@ -372,7 +372,8 @@ RtlpSetSecurityObject(
         Descriptor.Control = (Descriptor.Control & ~Bits) | SE_DACL_PRESENT |
                              (Modification.Control & SE_DACL_PROTECTED);
         if (AutoInheritFlags & SEF_DACL_AUTO_INHERIT) Descriptor.Control |= SE_DACL_AUTO_INHERITED;
-        else Descriptor.Control |= Modification.Control & SE_DACL_AUTO_INHERITED;
+        else if (Modification.Control & SE_DACL_AUTO_INHERIT_REQ)
+            Descriptor.Control |= Modification.Control & SE_DACL_AUTO_INHERITED;
     }
     if (SetSacl)
     {
@@ -387,7 +388,8 @@ RtlpSetSecurityObject(
         Descriptor.Control = (Descriptor.Control & ~Bits) | SE_SACL_PRESENT |
                              (Modification.Control & SE_SACL_PROTECTED);
         if (AutoInheritFlags & SEF_SACL_AUTO_INHERIT) Descriptor.Control |= SE_SACL_AUTO_INHERITED;
-        else Descriptor.Control |= Modification.Control & SE_SACL_AUTO_INHERITED;
+        else if (Modification.Control & SE_SACL_AUTO_INHERIT_REQ)
+            Descriptor.Control |= Modification.Control & SE_SACL_AUTO_INHERITED;
     }
     Status = RtlpSecurityPublishDescriptor(&Descriptor, &Result);
     if (NT_SUCCESS(Status))

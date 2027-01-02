@@ -17,6 +17,10 @@
 #define SETTABLE_PARTS (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | \
                         DACL_SECURITY_INFORMATION | SACL_SECURITY_INFORMATION)
 
+/* These have no effect here: the control bits of the new descriptor decide */
+#define IGNORED_PARTS (PROTECTED_DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION | \
+                       PROTECTED_SACL_SECURITY_INFORMATION | UNPROTECTED_SACL_SECURITY_INFORMATION)
+
 static const WCHAR DefaultManagerDescriptor[] =
     L"O:SYG:SY"
     L"D:(A;;CC;;;AU)(A;;CCLCRPRC;;;IU)(A;;CCLCRPRC;;;SU)(A;;CCLCRPWPRC;;;SY)(A;;KA;;;BA)(A;;CC;;;AC)"
@@ -313,7 +317,8 @@ RSetServiceObjectSecurity(
     if (Error != ERROR_SUCCESS)
         return Error;
 
-    if (dwSecurityInformation == 0 || (dwSecurityInformation & ~SETTABLE_PARTS) ||
+    dwSecurityInformation &= ~IGNORED_PARTS;
+    if ((dwSecurityInformation & ~SETTABLE_PARTS) ||
         !RtlValidRelativeSecurityDescriptor(Change, dwSecurityDescriptorSize, 0) ||
         !NT_SUCCESS(RtlGetOwnerSecurityDescriptor(Change, &Owner, &Defaulted)) ||
         !NT_SUCCESS(RtlGetGroupSecurityDescriptor(Change, &Group, &Defaulted)))
@@ -325,6 +330,8 @@ RSetServiceObjectSecurity(
     {
         return ERROR_INVALID_PARAMETER;
     }
+    if (dwSecurityInformation == 0)
+        return ERROR_SUCCESS;
 
     if (dwSecurityInformation & SACL_SECURITY_INFORMATION)
         Wanted |= ACCESS_SYSTEM_SECURITY;
