@@ -8,7 +8,8 @@ list(APPEND SOURCE
     opgroups.c
     extraops.c
     common.c
-    fpu.c)
+    fpu.c
+    pentium_mmx.c)
 
 add_library(fast486 ${SOURCE})
 add_dependencies(fast486 xdk)
