@@ -1894,10 +1894,10 @@ BOOL stabs_parse(struct module* module, ULONG_PTR load_offset,
             break;
         }
         stabbuff[0] = '\0';
-        TRACE("0x%02x %Ix %s\n",
 #ifdef __LIBERNT__
-              stab_ptr->n_type, (ULONG_PTR)n_value, debugstr_a(ptr));
+        TRACE("0x%02x %Ix %s\n", stab_ptr->n_type, (ULONG_PTR)n_value, debugstr_a(ptr));
 #else
+        TRACE("0x%02x %Ix %s\n",
               stab_ptr->n_type, (ULONG_PTR)n_value, debugstr_a(strs + stab_ptr->n_strx));
 #endif
     }
