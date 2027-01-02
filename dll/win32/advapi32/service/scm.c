@@ -2438,7 +2438,7 @@ C_ASSERT(FIELD_OFFSET(QUERY_SERVICE_CONFIGA, lpDisplayName) == FIELD_OFFSET(QUER
 
 #define SCM_CONFIG_REPLY_SIZE (8 * 1024)
 
-/* FIXME: the other replies that carry pointers (EnumServicesStatus*, EnumDependentServices, QueryServiceLockStatus, QueryServiceConfig2) still reach 32-bit callers in the 64-bit SCM's layout */
+/* FIXME: the other replies that carry pointers (EnumServicesStatus*, EnumDependentServices, QueryServiceLockStatus) still reach 32-bit callers in the 64-bit SCM's layout */
 static
 BOOL
 ScmServerHasWiderPointers(VOID)
@@ -2583,6 +2583,280 @@ ScmQueryServiceConfigFromWiderServer(
     ASSERT((DWORD)(Out - (PBYTE)Config) == Needed);
     HeapFree(GetProcessHeap(), 0, Reply);
     return ERROR_SUCCESS;
+}
+
+
+typedef struct
+{
+    DWORD dwResetPeriod;
+    ULONG64 lpRebootMsg;
+    ULONG64 lpCommand;
+    DWORD cActions;
+    ULONG64 lpsaActions;
+} SCM_FAILURE_ACTIONS64;
+
+typedef struct
+{
+    DWORD dwDataType;
+    DWORD cbData;
+    ULONG64 pData;
+} SCM_TRIGGER_ITEM64;
+
+typedef struct
+{
+    DWORD dwTriggerType;
+    DWORD dwAction;
+    ULONG64 pTriggerSubtype;
+    DWORD cDataItems;
+    ULONG64 pDataItems;
+} SCM_TRIGGER64;
+
+typedef struct
+{
+    DWORD cTriggers;
+    ULONG64 pTriggers;
+    ULONG64 pReserved;
+} SCM_TRIGGER_INFO64;
+
+/* Out is NULL on the pass that only measures */
+typedef struct
+{
+    const BYTE *Reply;
+    DWORD ReplyLength;
+    PBYTE Out;
+    SIZE_T Used;
+} SCM_REPLY_COPY;
+
+static
+PVOID
+ScmReserve(
+    _Inout_ SCM_REPLY_COPY *Copy,
+    _In_ SIZE_T Bytes)
+{
+    SIZE_T Offset = ALIGN_UP_BY(Copy->Used, sizeof(ULONG64));
+
+    Copy->Used = Offset + Bytes;
+    return Copy->Out ? Copy->Out + Offset : NULL;
+}
+
+static
+BOOL
+ScmReplyHolds(
+    _In_ const SCM_REPLY_COPY *Copy,
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 Bytes)
+{
+    return Offset <= Copy->ReplyLength && Bytes <= Copy->ReplyLength - Offset;
+}
+
+static
+BOOL
+ScmCopyBytes(
+    _Inout_ SCM_REPLY_COPY *Copy,
+    _In_ ULONG64 Offset,
+    _In_ SIZE_T Bytes,
+    _Out_ PVOID *Field)
+{
+    PVOID Target;
+
+    *Field = NULL;
+    if (!Offset)
+        return TRUE;
+    if (!ScmReplyHolds(Copy, Offset, Bytes))
+        return FALSE;
+    Target = ScmReserve(Copy, Bytes);
+    if (Target)
+        RtlCopyMemory(Target, Copy->Reply + Offset, Bytes);
+    *Field = Target;
+    return TRUE;
+}
+
+static
+BOOL
+ScmCopyString(
+    _Inout_ SCM_REPLY_COPY *Copy,
+    _In_ ULONG64 Offset,
+    _In_ SIZE_T CharSize,
+    _Out_ PVOID *Field)
+{
+    ULONG64 End;
+
+    *Field = NULL;
+    if (!Offset)
+        return TRUE;
+    for (End = Offset; ScmReplyHolds(Copy, End, CharSize); End += CharSize)
+    {
+        if (ScmIsNulChar(Copy->Reply + End, CharSize))
+            return ScmCopyBytes(Copy, Offset, (SIZE_T)(End + CharSize - Offset), Field);
+    }
+    return FALSE;
+}
+
+static
+BOOL
+ScmCopyFailureActions(
+    _Inout_ SCM_REPLY_COPY *Copy,
+    _In_ SIZE_T CharSize)
+{
+    const SCM_FAILURE_ACTIONS64 *Source = (const SCM_FAILURE_ACTIONS64 *)Copy->Reply;
+    SERVICE_FAILURE_ACTIONSW Info = { 0 };
+    PVOID Field;
+
+    if (!ScmReplyHolds(Copy, 0, sizeof(*Source)))
+        return FALSE;
+    ScmReserve(Copy, sizeof(Info));
+    Info.dwResetPeriod = Source->dwResetPeriod;
+    Info.cActions = Source->cActions;
+    if (!ScmCopyString(Copy, Source->lpRebootMsg, CharSize, &Field))
+        return FALSE;
+    Info.lpRebootMsg = Field;
+    if (!ScmCopyString(Copy, Source->lpCommand, CharSize, &Field))
+        return FALSE;
+    Info.lpCommand = Field;
+    if (Source->cActions > Copy->ReplyLength / sizeof(SC_ACTION) ||
+        !ScmCopyBytes(Copy, Source->lpsaActions, Source->cActions * sizeof(SC_ACTION), &Field))
+    {
+        return FALSE;
+    }
+    Info.lpsaActions = Field;
+    if (Copy->Out)
+        RtlCopyMemory(Copy->Out, &Info, sizeof(Info));
+    return TRUE;
+}
+
+static
+BOOL
+ScmCopyTriggerInfo(
+    _Inout_ SCM_REPLY_COPY *Copy)
+{
+    const SCM_TRIGGER_INFO64 *Source = (const SCM_TRIGGER_INFO64 *)Copy->Reply;
+    const SCM_TRIGGER64 *Triggers;
+    PSERVICE_TRIGGER_INFO Info;
+    PSERVICE_TRIGGER OutTriggers;
+    DWORD i, j;
+
+    if (!ScmReplyHolds(Copy, 0, sizeof(*Source)) || Source->cTriggers > Copy->ReplyLength / sizeof(*Triggers))
+        return FALSE;
+    if (Source->cTriggers && !ScmReplyHolds(Copy, Source->pTriggers, (ULONG64)Source->cTriggers * sizeof(*Triggers)))
+        return FALSE;
+    Triggers = (const SCM_TRIGGER64 *)(Copy->Reply + (SIZE_T)Source->pTriggers);
+
+    Info = ScmReserve(Copy, sizeof(*Info));
+    OutTriggers = ScmReserve(Copy, Source->cTriggers * sizeof(*OutTriggers));
+    if (Info)
+    {
+        Info->cTriggers = Source->cTriggers;
+        Info->pTriggers = Source->cTriggers ? OutTriggers : NULL;
+        Info->pReserved = NULL;
+    }
+
+    for (i = 0; i < Source->cTriggers; i++)
+    {
+        const SCM_TRIGGER_ITEM64 *Items;
+        PSERVICE_TRIGGER_SPECIFIC_DATA_ITEM OutItems;
+        DWORD Count = Triggers[i].cDataItems;
+        PVOID Subtype, Data;
+
+        if (Count > Copy->ReplyLength / sizeof(*Items) ||
+            (Count && !ScmReplyHolds(Copy, Triggers[i].pDataItems, (ULONG64)Count * sizeof(*Items))) ||
+            !ScmCopyBytes(Copy, Triggers[i].pTriggerSubtype, sizeof(GUID), &Subtype))
+        {
+            return FALSE;
+        }
+        Items = (const SCM_TRIGGER_ITEM64 *)(Copy->Reply + (SIZE_T)Triggers[i].pDataItems);
+        OutItems = ScmReserve(Copy, Count * sizeof(*OutItems));
+        if (OutTriggers)
+        {
+            OutTriggers[i].dwTriggerType = Triggers[i].dwTriggerType;
+            OutTriggers[i].dwAction = Triggers[i].dwAction;
+            OutTriggers[i].pTriggerSubtype = Subtype;
+            OutTriggers[i].cDataItems = Count;
+            OutTriggers[i].pDataItems = Count ? OutItems : NULL;
+        }
+        for (j = 0; j < Count; j++)
+        {
+            if (!ScmCopyBytes(Copy, Items[j].pData, Items[j].cbData, &Data))
+                return FALSE;
+            if (OutItems)
+            {
+                OutItems[j].dwDataType = Items[j].dwDataType;
+                OutItems[j].cbData = Items[j].cbData;
+                OutItems[j].pData = Data;
+            }
+        }
+    }
+    return TRUE;
+}
+
+static
+DWORD
+ScmQueryServiceConfig2FromWiderServer(
+    _In_ SC_HANDLE hService,
+    _In_ BOOL Wide,
+    _In_ DWORD dwInfoLevel,
+    _Out_writes_bytes_opt_(cbBufSize) LPBYTE lpBuffer,
+    _In_ DWORD cbBufSize,
+    _Out_ LPDWORD pcbBytesNeeded)
+{
+    SIZE_T CharSize = Wide ? sizeof(WCHAR) : sizeof(CHAR);
+    SCM_REPLY_COPY Copy = { 0 };
+    DWORD ReplyLength = 0, Error;
+    SIZE_T Needed;
+    PBYTE Reply;
+    BOOL Valid;
+
+    if (!pcbBytesNeeded)
+        return ScmRpcStatusToWinError(RPC_X_NULL_REF_POINTER);
+
+    Reply = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, SCM_CONFIG_REPLY_SIZE);
+    if (!Reply)
+        return ERROR_NOT_ENOUGH_MEMORY;
+
+    RpcTryExcept
+    {
+        if (Wide)
+            Error = RQueryServiceConfig2W((SC_RPC_HANDLE)hService, dwInfoLevel, Reply, SCM_CONFIG_REPLY_SIZE, &ReplyLength);
+        else
+            Error = RQueryServiceConfig2A((SC_RPC_HANDLE)hService, dwInfoLevel, Reply, SCM_CONFIG_REPLY_SIZE, &ReplyLength);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Error = ScmRpcStatusToWinError(RpcExceptionCode());
+    }
+    RpcEndExcept;
+
+    if (Error != ERROR_SUCCESS)
+        goto Done;
+
+    /* The SCM's size does not count every byte it wrote at every level, so bound by the zeroed buffer */
+    Copy.Reply = Reply;
+    Copy.ReplyLength = SCM_CONFIG_REPLY_SIZE;
+    Valid = (dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO) ? ScmCopyTriggerInfo(&Copy)
+                                                          : ScmCopyFailureActions(&Copy, CharSize);
+    if (!Valid)
+    {
+        Error = ERROR_INVALID_DATA;
+        goto Done;
+    }
+
+    Needed = Copy.Used;
+    *pcbBytesNeeded = (DWORD)Needed;
+    if (!lpBuffer || cbBufSize < Needed)
+    {
+        Error = ERROR_INSUFFICIENT_BUFFER;
+        goto Done;
+    }
+
+    Copy.Out = lpBuffer;
+    Copy.Used = 0;
+    Valid = (dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO) ? ScmCopyTriggerInfo(&Copy)
+                                                          : ScmCopyFailureActions(&Copy, CharSize);
+    ASSERT(Valid);
+    ASSERT(Copy.Used == Needed);
+
+Done:
+    HeapFree(GetProcessHeap(), 0, Reply);
+    return Error;
 }
 
 
@@ -2857,6 +3131,19 @@ QueryServiceConfig2A(SC_HANDLE hService,
     TRACE("QueryServiceConfig2A(%p %lu %p %lu %p)\n",
           hService, dwInfoLevel, lpBuffer, cbBufSize, pcbBytesNeeded);
 
+    if ((dwInfoLevel == SERVICE_CONFIG_FAILURE_ACTIONS || dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO) &&
+        ScmServerHasWiderPointers())
+    {
+        dwError = ScmQueryServiceConfig2FromWiderServer(hService, FALSE, dwInfoLevel, lpBuffer, cbBufSize,
+                                                        pcbBytesNeeded);
+        if (dwError != ERROR_SUCCESS)
+        {
+            SetLastError(dwError);
+            return FALSE;
+        }
+        return TRUE;
+    }
+
     lpTempBuffer = lpBuffer;
     dwBufferSize = cbBufSize;
 
@@ -3011,6 +3298,19 @@ QueryServiceConfig2W(SC_HANDLE hService,
 
     TRACE("QueryServiceConfig2W(%p %lu %p %lu %p)\n",
           hService, dwInfoLevel, lpBuffer, cbBufSize, pcbBytesNeeded);
+
+    if ((dwInfoLevel == SERVICE_CONFIG_FAILURE_ACTIONS || dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO) &&
+        ScmServerHasWiderPointers())
+    {
+        dwError = ScmQueryServiceConfig2FromWiderServer(hService, TRUE, dwInfoLevel, lpBuffer, cbBufSize,
+                                                        pcbBytesNeeded);
+        if (dwError != ERROR_SUCCESS)
+        {
+            SetLastError(dwError);
+            return FALSE;
+        }
+        return TRUE;
+    }
 
     lpTempBuffer = lpBuffer;
     dwBufferSize = cbBufSize;
