@@ -881,9 +881,9 @@ DeleteTrayIcon(HWND hwnd)
     if (g_bTrayIconAdded)
     {
         NOTIFYICONDATA tnid = { sizeof(tnid), hwnd, NOTIFY_ICON_ID_LANGUAGE };
+        g_bTrayIconAdded = FALSE;
         if (!Shell_NotifyIcon(NIM_DELETE, &tnid))
             ERR("Shell_NotifyIcon(NIM_DELETE) failed\n");
-        g_bTrayIconAdded = FALSE;
     }
 
     if (g_hTrayIcon)
@@ -1126,7 +1126,7 @@ SyncLanguageTrayIcon(HWND hwnd, HKL hKL OPTIONAL)
         sizeof(tnid), hwnd, NOTIFY_ICON_ID_LANGUAGE, NIF_ICON | NIF_MESSAGE | NIF_TIP
     };
     TCHAR szKLID[CCH_LAYOUT_ID + 1], szName[MAX_PATH], szImeFile[80];
-    BOOL bHasEnum = FALSE;
+    BOOL bHasEnum = FALSE, bWasAdded;
     LANGID wLangID;
     HICON hIcon = NULL;
 
@@ -1168,15 +1168,10 @@ SyncLanguageTrayIcon(HWND hwnd, HKL hKL OPTIONAL)
     tnid.hIcon = hIcon;
     StringCchCopy(tnid.szTip, _countof(tnid.szTip), szName);
 
-    if (g_bTrayIconAdded)
-    {
-        if (!Shell_NotifyIcon(NIM_MODIFY, &tnid) && Shell_NotifyIcon(NIM_ADD, &tnid))
-            g_bTrayIconAdded = TRUE;
-    }
-    else if (Shell_NotifyIcon(NIM_ADD, &tnid))
-    {
-        g_bTrayIconAdded = TRUE;
-    }
+    bWasAdded = g_bTrayIconAdded;
+    g_bTrayIconAdded = TRUE;
+    if (!(bWasAdded && Shell_NotifyIcon(NIM_MODIFY, &tnid)) && !Shell_NotifyIcon(NIM_ADD, &tnid))
+        g_bTrayIconAdded = FALSE;
 
     if (g_hTrayIcon)
         DestroyIcon(g_hTrayIcon);

@@ -12,6 +12,7 @@ list(APPEND SOURCE
     FilesQuickAccess.c
     FilesRows.c
     FolderNavigation.c
+    IndicatorIcon.c
     LaunchMonitor.c
     LiveTheme.c
     MinimizeTarget.c
