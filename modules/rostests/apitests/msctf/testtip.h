@@ -34,6 +34,13 @@ struct TEST_TIP_STATE
     ULONG cchFirstClause;
     GUID guidAttribute2;
     TF_DISPLAYATTRIBUTE da2;
+    BOOL fSetCaret;
+    ULONG cchCaret;
+    ULONG ichExtent;
+    ULONG cchExtent;
+    HRESULT hrExtent;
+    RECT rcExtent;
+    BOOL fExtentClipped;
 };
 
 extern const GUID GUID_TestDisplayAttribute;
@@ -44,6 +51,7 @@ typedef HRESULT (WINAPI *FN_TESTTIP_COMPOSE)(LPCWSTR pszText, DWORD dwAction);
 #define TESTTIP_UPDATE  2
 #define TESTTIP_END     3
 #define TESTTIP_CANCEL  4
+#define TESTTIP_EXTENT  5
 
 extern TEST_TIP_STATE *g_pTip;
 extern FN_TESTTIP_COMPOSE g_pfnCompose;
