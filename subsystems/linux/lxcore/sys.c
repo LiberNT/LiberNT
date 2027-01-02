@@ -2884,10 +2884,10 @@ LxForkProcess(
         Call->Thread->Vfork = Thread;
         /* FIXME: PTRACE_EVENT_VFORK waits until the parent gets its thread back; Linux stops the parent first. */
         Call->Thread->PtraceVforkPid = (Event != 0) ? Pid : 0;
-        LxArchSetThreadPointer(Call->TrapFrame, Thread->Tls);
         if (Thread->SetChildTid != 0)
             LxCopyToUser(Thread->SetChildTid, &Thread->Tid, sizeof(Thread->Tid));
         LxArchRestoreContext(Call->TrapFrame, Call->ExceptionFrame, Context);
+        LxArchSetThreadPointer(Call->TrapFrame, Thread->Tls);
         return 0;
     }
 

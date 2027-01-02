@@ -1052,6 +1052,13 @@ typedef struct _LX_TIMESPEC
 
 #include <lxarchabi.h>
 
+#ifndef LX_ELF_PLATFORM
+#define LX_ELF_PLATFORM     LxArchPlatform()
+#endif
+#ifndef LX_MINSIGSTKSZ
+#define LX_MINSIGSTKSZ      6144
+#endif
+
 typedef struct _LX_TIMEVAL
 {
     LONG64 Seconds;
