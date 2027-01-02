@@ -15,6 +15,7 @@ extern void func_multisz(void);
 extern void func_packageshare(void);
 extern void func_protectedfile(void);
 extern void func_reboot(void);
+extern void func_registration(void);
 extern void func_shareddll(void);
 extern void func_targetdir(void);
 extern void func_textcolor(void);
@@ -36,6 +37,7 @@ const struct test winetest_testlist[] =
     { "packageshare", func_packageshare },
     { "protectedfile", func_protectedfile },
     { "reboot", func_reboot },
+    { "registration", func_registration },
     { "shareddll", func_shareddll },
     { "targetdir", func_targetdir },
     { "textcolor", func_textcolor },
