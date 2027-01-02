@@ -18,6 +18,7 @@
 
 
 #include "effect_private.h"
+#include <float.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(d2d);
 
@@ -226,6 +227,50 @@ static HRESULT __stdcall _2d_affine_transform_factory(IUnknown **effect)
         .interpolation_mode = D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_LINEAR,
         .border_mode = D2D1_BORDER_MODE_SOFT,
         .transform_matrix = { ._11 = 1.0f, ._22 = 1.0f },
+    };
+    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+}
+
+static const WCHAR _3d_transform_description[] =
+L"<?xml version='1.0'?>                                              \
+  <Effect>                                                           \
+    <Property name='DisplayName' type='string' value='3D Transform'/> \
+    <Property name='Author'      type='string' value='LiberNT'/>     \
+    <Property name='Category'    type='string' value='Transform'/>   \
+    <Property name='Description' type='string' value='3D Transform'/> \
+    <Inputs>                                                         \
+      <Input name='Source'/>                                         \
+    </Inputs>                                                        \
+    <Property name='InterpolationMode' type='enum' />                \
+    <Property name='BorderMode' type='enum' />                       \
+    <Property name='TransformMatrix' type='matrix4x4' />             \
+  </Effect>";
+
+struct _3d_transform_properties
+{
+    D2D1_3DTRANSFORM_INTERPOLATION_MODE interpolation_mode;
+    D2D1_BORDER_MODE border_mode;
+    D2D1_MATRIX_4X4_F transform_matrix;
+};
+
+EFFECT_PROPERTY_RW(_3d_transform, interpolation_mode, ENUM)
+EFFECT_PROPERTY_RW(_3d_transform, border_mode, ENUM)
+EFFECT_PROPERTY_RW(_3d_transform, transform_matrix, MATRIX_4X4)
+
+static const D2D1_PROPERTY_BINDING _3d_transform_bindings[] =
+{
+    { L"InterpolationMode", BINDING_RW(_3d_transform, interpolation_mode) },
+    { L"BorderMode", BINDING_RW(_3d_transform, border_mode) },
+    { L"TransformMatrix", BINDING_RW(_3d_transform, transform_matrix) },
+};
+
+static HRESULT __stdcall _3d_transform_factory(IUnknown **effect)
+{
+    static const struct _3d_transform_properties properties =
+    {
+        .interpolation_mode = D2D1_3DTRANSFORM_INTERPOLATION_MODE_LINEAR,
+        .border_mode = D2D1_BORDER_MODE_SOFT,
+        .transform_matrix = { ._11 = 1.0f, ._22 = 1.0f, ._33 = 1.0f, ._44 = 1.0f },
     };
     return d2d_effect_create_impl(effect, &properties, sizeof(properties));
 }
@@ -860,22 +905,9 @@ EFFECT_PROPERTY_RW(histogram, channel_select, ENUM)
 static HRESULT __stdcall histogram_histogram_output_get(const IUnknown *iface, BYTE *data,
         UINT32 data_size, UINT32 *actual_size)
 {
-    struct d2d_effect_impl *effect = impl_from_ID2D1EffectImpl((ID2D1EffectImpl *)iface);
-    const struct histogram_properties *props = (const struct histogram_properties *)(effect + 1);
-    UINT32 size;
-
-    if (props->num_bins > UINT32_MAX / sizeof(float))
-        return E_INVALIDARG;
-    size = props->num_bins * sizeof(float);
+    /* FIXME: drawing the effect does not compute the histogram, so there is never an output */
     if (actual_size)
-        *actual_size = size;
-    if (!data || !data_size)
-        return S_OK;
-    if (data_size < size)
-        return E_NOT_SUFFICIENT_BUFFER;
-
-    /* FIXME: the histogram of the drawn input is not computed; every bin reads as zero */
-    memset(data, 0, size);
+        *actual_size = 0;
     return S_OK;
 }
 
@@ -935,10 +967,10 @@ L"<?xml version='1.0'?>                                                   \
     <Inputs>                                                              \
       <Input name='Source'/>                                              \
     </Inputs>                                                             \
-    <Property name='SourceContext' type='colorcontext' />                 \
-    <Property name='SourceIntent' type='enum' />                          \
-    <Property name='DestinationContext' type='colorcontext' />            \
-    <Property name='DestinationIntent' type='enum' />                     \
+    <Property name='SourceColorContext' type='colorcontext' />            \
+    <Property name='SourceRenderingIntent' type='enum' />                 \
+    <Property name='DestinationColorContext' type='colorcontext' />       \
+    <Property name='DestinationRenderingIntent' type='enum' />            \
     <Property name='AlphaMode' type='enum' />                             \
     <Property name='Quality' type='enum' />                               \
   </Effect>";
@@ -977,10 +1009,10 @@ EFFECT_PROPERTY_RW(color_management, quality, ENUM)
 
 static const D2D1_PROPERTY_BINDING color_management_bindings[] =
 {
-    { L"SourceContext", BINDING_RW(color_management, source_context) },
-    { L"SourceIntent", BINDING_RW(color_management, source_intent) },
-    { L"DestinationContext", BINDING_RW(color_management, destination_context) },
-    { L"DestinationIntent", BINDING_RW(color_management, destination_intent) },
+    { L"SourceColorContext", BINDING_RW(color_management, source_context) },
+    { L"SourceRenderingIntent", BINDING_RW(color_management, source_intent) },
+    { L"DestinationColorContext", BINDING_RW(color_management, destination_context) },
+    { L"DestinationRenderingIntent", BINDING_RW(color_management, destination_intent) },
     { L"AlphaMode", BINDING_RW(color_management, alpha_mode) },
     { L"Quality", BINDING_RW(color_management, quality) },
 };
@@ -1021,7 +1053,7 @@ L"<?xml version='1.0'?>                                                   \
     <Inputs>                                                              \
       <Input name='Source'/>                                              \
     </Inputs>                                                             \
-    <Property name='KernelUnitLength' type='float' />                     \
+    <Property name='KernelUnitLength' type='vector2' />                   \
     <Property name='ScaleMode' type='enum' />                             \
     <Property name='KernelSizeX' type='uint32' />                         \
     <Property name='KernelSizeY' type='uint32' />                         \
@@ -1036,7 +1068,7 @@ L"<?xml version='1.0'?>                                                   \
 
 struct convolve_matrix_properties
 {
-    float kernel_unit_length;
+    D2D_VECTOR_2F kernel_unit_length;
     D2D1_CONVOLVEMATRIX_SCALE_MODE scale_mode;
     UINT32 kernel_size_x;
     UINT32 kernel_size_y;
@@ -1050,7 +1082,7 @@ struct convolve_matrix_properties
     BOOL clamp_output;
 };
 
-EFFECT_PROPERTY_RW(convolve_matrix, kernel_unit_length, FLOAT)
+EFFECT_PROPERTY_RW(convolve_matrix, kernel_unit_length, VECTOR2)
 EFFECT_PROPERTY_RW(convolve_matrix, scale_mode, ENUM)
 EFFECT_PROPERTY_RW(convolve_matrix, kernel_size_x, UINT32)
 EFFECT_PROPERTY_RW(convolve_matrix, kernel_size_y, UINT32)
@@ -1132,7 +1164,7 @@ static HRESULT __stdcall convolve_matrix_factory(IUnknown **effect)
     static const float identity[] = { 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     static const struct convolve_matrix_properties properties =
     {
-        .kernel_unit_length = 1.0f,
+        .kernel_unit_length = { 1.0f, 1.0f },
         .scale_mode = D2D1_CONVOLVEMATRIX_SCALE_MODE_LINEAR,
         .kernel_size_x = 3,
         .kernel_size_y = 3,
@@ -1520,6 +1552,79 @@ static HRESULT __stdcall bitmap_source_factory(IUnknown **effect)
     return hr;
 }
 
+static const WCHAR atlas_description[] =
+L"<?xml version='1.0'?> \
+  <Effect> \
+    <Property name='DisplayName' type='string' value='Atlas'/> \
+    <Property name='Author' type='string' value='LiberNT'/> \
+    <Property name='Category' type='string' value='Transform'/> \
+    <Property name='Description' type='string' value='Atlas'/> \
+    <Inputs> \
+      <Input name='Source'/> \
+    </Inputs> \
+    <Property name='InputRect' type='vector4' /> \
+    <Property name='InputPaddingRect' type='vector4' /> \
+  </Effect>";
+
+struct atlas_properties
+{
+    D2D1_VECTOR_4F input_rect;
+    D2D1_VECTOR_4F input_padding_rect;
+};
+
+EFFECT_PROPERTY_RW(atlas, input_rect, VECTOR4)
+EFFECT_PROPERTY_RW(atlas, input_padding_rect, VECTOR4)
+
+static const D2D1_PROPERTY_BINDING atlas_bindings[] =
+{
+    { L"InputRect", BINDING_RW(atlas, input_rect) },
+    { L"InputPaddingRect", BINDING_RW(atlas, input_padding_rect) },
+};
+
+static HRESULT __stdcall atlas_factory(IUnknown **effect)
+{
+    static const struct atlas_properties properties =
+    {
+        .input_rect = { 0.0f, 0.0f, INFINITY, INFINITY },
+        .input_padding_rect = { 0.0f, 0.0f, INFINITY, INFINITY },
+    };
+    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+}
+
+static const WCHAR tile_description[] =
+L"<?xml version='1.0'?> \
+  <Effect> \
+    <Property name='DisplayName' type='string' value='Tile'/> \
+    <Property name='Author' type='string' value='LiberNT'/> \
+    <Property name='Category' type='string' value='Transform'/> \
+    <Property name='Description' type='string' value='Tile'/> \
+    <Inputs> \
+      <Input name='Source'/> \
+    </Inputs> \
+    <Property name='Rect' type='vector4' /> \
+  </Effect>";
+
+struct tile_properties
+{
+    D2D1_VECTOR_4F rect;
+};
+
+EFFECT_PROPERTY_RW(tile, rect, VECTOR4)
+
+static const D2D1_PROPERTY_BINDING tile_bindings[] =
+{
+    { L"Rect", BINDING_RW(tile, rect) },
+};
+
+static HRESULT __stdcall tile_factory(IUnknown **effect)
+{
+    static const struct tile_properties properties =
+    {
+        .rect = { 0.0f, 0.0f, 100.0f, 100.0f },
+    };
+    return d2d_effect_create_impl(effect, &properties, sizeof(properties));
+}
+
 void d2d_effects_init_builtins(struct d2d_factory *factory)
 {
     static const struct builtin_description
@@ -1535,6 +1640,7 @@ void d2d_effects_init_builtins(struct d2d_factory *factory)
 #define X(name) name##_description, name##_factory
 #define X2(name) name##_description, name##_factory, name##_bindings, ARRAY_SIZE(name##_bindings)
         { &CLSID_D2D12DAffineTransform, X2(_2d_affine_transform) },
+        { &CLSID_D2D13DTransform, X2(_3d_transform) },
         { &CLSID_D2D13DPerspectiveTransform, X2(_3d_perspective_transform) },
         { &CLSID_D2D1Composite, X2(composite) },
         { &CLSID_D2D1Crop, X2(crop) },
@@ -1562,6 +1668,8 @@ void d2d_effects_init_builtins(struct d2d_factory *factory)
         { &CLSID_D2D1UnPremultiply, X(unpremultiply) },
         { &CLSID_D2D1WhiteLevelAdjustment, X2(white_level_adjustment) },
         { &CLSID_D2D1BitmapSource, X2(bitmap_source) },
+        { &CLSID_D2D1Atlas, X2(atlas) },
+        { &CLSID_D2D1Tile, X2(tile) },
 #undef X2
 #undef X
     };

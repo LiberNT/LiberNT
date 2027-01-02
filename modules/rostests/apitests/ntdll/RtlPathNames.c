@@ -586,10 +586,10 @@ CheckStringForms(VOID)
         Status = pRtlGetFullPathName_UstrEx(&Name, Tests[i].Static ? &Fixed : NULL, Tests[i].Dynamic ? &Dynamic : NULL,
                                             &Used, &PartSize, &Invalid, &Type, &Needed);
         ok(Status == Tests[i].Status, "%lu: status 0x%lx\n", i, Status);
-        ok(Needed == Tests[i].Needed, "%lu: needs %Iu, expected %lu\n", i, Needed, Tests[i].Needed);
+        ok(Needed == Tests[i].Needed, "%lu: needs %Iu, expected %lu\n", i, (size_t)Needed, Tests[i].Needed);
         Expected = Tests[i].Used == 1 ? &Fixed : Tests[i].Used == 2 ? &Dynamic : NULL;
         ok(Tests[i].Static || Tests[i].Dynamic ? Used == Expected : Used == NULL, "%lu: string %p, expected %p\n", i, Used, Expected);
-        ok(PartSize == (NT_SUCCESS(Tests[i].Status) ? 20 : 0), "%lu: file part at %Iu\n", i, PartSize);
+        ok(PartSize == (NT_SUCCESS(Tests[i].Status) ? 20 : 0), "%lu: file part at %Iu\n", i, (size_t)PartSize);
         ok(Type == RtlPathTypeRelative && !Invalid, "%lu: type %d, invalid %d\n", i, Type, Invalid);
         if (NT_SUCCESS(Status) && Expected)
         {
@@ -641,7 +641,7 @@ CheckNtToDos(VOID)
     Status = pRtlNtPathNameToDosPathName(0, &String, &Type, NULL);
     ok(Status == STATUS_SUCCESS, "Status 0x%lx\n", Status);
     ok(String.ByteBuffer.Buffer != (PUCHAR)Buffer, "The small buffer stays\n");
-    ok(String.ByteBuffer.Size == 20, "Size %Iu\n", String.ByteBuffer.Size);
+    ok(String.ByteBuffer.Size == 20, "Size %Iu\n", (size_t)String.ByteBuffer.Size);
     ok(String.String.Length == 18 && String.String.MaximumLength == 20, "Length %u of %u\n", String.String.Length, String.String.MaximumLength);
     RtlFreeBuffer(&String.ByteBuffer);
 }

@@ -46,6 +46,30 @@ NtfsGetFixupStride(_In_ ULONG UpdateSequenceCount,
     return TRUE;
 }
 
+static ULONG
+GetRecordHeaderSize(_In_ PNTFSRecordHeader Header)
+{
+    static const struct
+    {
+        char TypeID[5];
+        UCHAR HeaderSize;
+    } Types[] =
+    {
+        { "FILE", FIELD_OFFSET(FileRecordHeader, NextAttributeID) + sizeof(USHORT) },
+        { "INDX", sizeof(IndexBuffer) },
+        { "RCRD", 0x28 },
+        { "RSTR", 0x1E },
+        { "CHKD", 0x1E },
+    };
+
+    for (ULONG Index = 0; Index < RTL_NUMBER_OF(Types); Index++)
+    {
+        if (RtlCompareMemory(Header->TypeID, Types[Index].TypeID, sizeof(Header->TypeID)) == sizeof(Header->TypeID))
+            return Types[Index].HeaderSize;
+    }
+    return sizeof(NTFSRecordHeader);
+}
+
 static NTSTATUS
 ValidateFixup(_In_ PNTFSRecordHeader Header,
               _In_ ULONG RecordSize,
@@ -56,8 +80,8 @@ ValidateFixup(_In_ PNTFSRecordHeader Header,
 
     if (!NtfsGetFixupStride(Header->SizeOfUpdateSequence, RecordSize, BytesPerSector, Stride) ||
         (Header->UpdateSequenceOffset & (sizeof(USHORT) - 1)) != 0 ||
-        Header->UpdateSequenceOffset > RecordSize ||
-        UsaSize > RecordSize - Header->UpdateSequenceOffset)
+        Header->UpdateSequenceOffset < GetRecordHeaderSize(Header) ||
+        Header->UpdateSequenceOffset + UsaSize > *Stride - sizeof(USHORT))
     {
         *Stride = 0;
         return STATUS_FILE_CORRUPT_ERROR;
@@ -71,6 +95,7 @@ NtfsApplyFixup(_Inout_ PNTFSRecordHeader Header,
                _In_ ULONG BytesPerSector)
 {
     ULONG Stride;
+    ULONG Count = Header->SizeOfUpdateSequence;
     NTSTATUS Status = ValidateFixup(Header, RecordSize, BytesPerSector, &Stride);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -82,7 +107,7 @@ NtfsApplyFixup(_Inout_ PNTFSRecordHeader Header,
         Stride - sizeof(USHORT));
 
     for (ULONG Index = 1;
-         Index < Header->SizeOfUpdateSequence;
+         Index < Count;
          Index++)
     {
         if (*SectorTail != Usa[0])
@@ -107,6 +132,7 @@ NtfsCommitFixup(_Inout_ PNTFSRecordHeader Header,
                 _In_ ULONG BytesPerSector)
 {
     ULONG Stride;
+    ULONG Count = Header->SizeOfUpdateSequence;
     NTSTATUS Status = ValidateFixup(Header, RecordSize, BytesPerSector, &Stride);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -122,7 +148,7 @@ NtfsCommitFixup(_Inout_ PNTFSRecordHeader Header,
         Usa[0]++;
 
     for (ULONG Index = 1;
-         Index < Header->SizeOfUpdateSequence;
+         Index < Count;
          Index++)
     {
         Usa[Index] = *SectorTail;

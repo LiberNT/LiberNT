@@ -8,6 +8,7 @@ add_library(schedsvc MODULE
     atsvc.c
     schedsvc.c
     svc_main.c
+    taskaccess.c
     taskexec.c
     schedsvc.rc
     ${CMAKE_CURRENT_BINARY_DIR}/atsvc_s.c

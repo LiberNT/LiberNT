@@ -22,6 +22,10 @@ PCHAR IoLoaderArcBootDeviceName = NULL;
 #define IOP_BOOT_DEVICE_WAIT_ATTEMPTS   50
 #define IOP_BOOT_DEVICE_WAIT_MS         200
 
+/* How many links may stand between a firmware name and its device */
+#define IOP_DEVICE_LINK_DEPTH           8
+#define IOP_DEVICE_NAME_BYTES           (512 * sizeof(WCHAR))
+
 static const UNICODE_STRING IopArcNamePrefix =
     RTL_CONSTANT_STRING(L"\\ArcName\\");
 
@@ -894,107 +898,110 @@ IopArcQueryDeviceName(
     return Status;
 }
 
+/* Follows the links a name stands for down to the device, in the name's own buffer */
 CODE_SEG("INIT")
-NTSTATUS
-NTAPI
-IopReassignSystemRoot(
-    IN PLOADER_PARAMETER_BLOCK LoaderBlock,
-    OUT PANSI_STRING NtDeviceName)
+static
+VOID
+IopFollowDeviceLinks(
+    _Inout_ PUNICODE_STRING Name)
 {
-    UNICODE_STRING LinkName = RTL_CONSTANT_STRING(L"\\SystemRoot");
-    UNICODE_STRING TargetName;
-    UNICODE_STRING ArcName;
-    ANSI_STRING AnsiArcName;
-    ANSI_STRING AnsiBootPath;
-    NTSTATUS Status;
-    PWCHAR Buffer;
-    USHORT Length;
-    HANDLE Handle;
     OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE Handle;
+    NTSTATUS Status;
+    ULONG Depth;
 
     PAGED_CODE();
 
-    if (LoaderBlock->ArcBootDeviceName == NULL ||
-        LoaderBlock->NtBootPathName == NULL)
+    for (Depth = 0; Depth < IOP_DEVICE_LINK_DEPTH; Depth++)
     {
-        return STATUS_INVALID_PARAMETER;
+        InitializeObjectAttributes(&ObjectAttributes, Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+        Status = ZwOpenSymbolicLinkObject(&Handle, SYMBOLIC_LINK_QUERY, &ObjectAttributes);
+        if (!NT_SUCCESS(Status)) return;
+
+        Status = ZwQuerySymbolicLinkObject(Handle, Name, NULL);
+        ZwClose(Handle);
+        if (!NT_SUCCESS(Status)) return;
+
+        ASSERT(Name->Length != 0);
+        ASSERT(Name->Length <= Name->MaximumLength);
     }
+}
 
-    RtlInitAnsiString(&AnsiArcName, LoaderBlock->ArcBootDeviceName);
-    RtlInitAnsiString(&AnsiBootPath, LoaderBlock->NtBootPathName);
+CODE_SEG("INIT")
+static
+NTSTATUS
+IopReplaceSymbolicLink(
+    _In_ PUNICODE_STRING LinkName,
+    _In_ PUNICODE_STRING TargetName)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE Handle;
 
-    Status = RtlAnsiStringToUnicodeString(&ArcName, &AnsiArcName, TRUE);
-    if (!NT_SUCCESS(Status)) return Status;
+    PAGED_CODE();
 
-    Length = IopArcNamePrefix.Length + ArcName.Length +
-             (USHORT)(AnsiBootPath.Length * sizeof(WCHAR)) + sizeof(WCHAR);
-
-    Buffer = ExAllocatePoolZero(PagedPool, Length, TAG_IO);
-    if (Buffer == NULL)
-    {
-        RtlFreeUnicodeString(&ArcName);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    TargetName.Buffer = Buffer;
-    TargetName.Length = 0;
-    TargetName.MaximumLength = Length;
-
-    RtlAppendUnicodeStringToString(&TargetName,
-                                   (PUNICODE_STRING)&IopArcNamePrefix);
-    RtlAppendUnicodeStringToString(&TargetName, &ArcName);
-
-    RtlFreeUnicodeString(&ArcName);
-
-    if (!NT_SUCCESS(IopArcQueryDeviceName(&TargetName, NtDeviceName)))
-    {
-        RtlInitAnsiString(NtDeviceName, NULL);
-    }
-
-    Status = RtlAnsiStringToUnicodeString(&ArcName, &AnsiBootPath, TRUE);
-    if (!NT_SUCCESS(Status))
-    {
-        RtlFreeAnsiString(NtDeviceName);
-        ExFreePoolWithTag(Buffer, TAG_IO);
-        return Status;
-    }
-
-    Status = RtlAppendUnicodeStringToString(&TargetName, &ArcName);
-
-    RtlFreeUnicodeString(&ArcName);
-
-    if (!NT_SUCCESS(Status))
-    {
-        RtlFreeAnsiString(NtDeviceName);
-        ExFreePoolWithTag(Buffer, TAG_IO);
-        return Status;
-    }
-
-    while (TargetName.Length >= sizeof(WCHAR) &&
-           TargetName.Buffer[TargetName.Length / sizeof(WCHAR) - 1] == L'\\')
-    {
-        TargetName.Length -= sizeof(WCHAR);
-    }
-
-    InitializeObjectAttributes(&ObjectAttributes,
-                               &LinkName,
-                               OBJ_CASE_INSENSITIVE | OBJ_PERMANENT |
-                                   OBJ_KERNEL_HANDLE,
-                               NULL,
-                               NULL);
-
-    Status = ZwOpenSymbolicLinkObject(&Handle, DELETE, &ObjectAttributes);
-    if (NT_SUCCESS(Status))
+    InitializeObjectAttributes(&ObjectAttributes, LinkName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (NT_SUCCESS(ZwOpenSymbolicLinkObject(&Handle, DELETE, &ObjectAttributes)))
     {
         ZwMakeTemporaryObject(Handle);
         ZwClose(Handle);
     }
 
-    Status = IoCreateSymbolicLink(&LinkName, &TargetName);
+    return IoCreateSymbolicLink(LinkName, TargetName);
+}
 
-    ExFreePoolWithTag(Buffer, TAG_IO);
+/*
+ * The system directory is named through the volume itself. The directory of a
+ * disk lets only the system and its administrators through, and a service that
+ * holds no right to bypass that has to reach its own files.
+ */
+CODE_SEG("INIT")
+NTSTATUS
+NTAPI
+IopReassignSystemRoot(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock,
+    _Out_ PANSI_STRING NtDeviceName)
+{
+    UNICODE_STRING RootLink = RTL_CONSTANT_STRING(L"\\SystemRoot");
+    UNICODE_STRING BootLink = RTL_CONSTANT_STRING(L"\\Device\\BootDevice");
+    UNICODE_STRING Target;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    RtlInitAnsiString(NtDeviceName, NULL);
+
+    if (LoaderBlock->ArcBootDeviceName == NULL || LoaderBlock->NtBootPathName == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Target.Length = 0;
+    Target.MaximumLength = IOP_DEVICE_NAME_BYTES;
+    Target.Buffer = ExAllocatePoolZero(PagedPool, Target.MaximumLength, TAG_IO);
+    if (Target.Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = RtlUnicodeStringPrintf(&Target, L"%wZ%hs", &IopArcNamePrefix, LoaderBlock->ArcBootDeviceName);
+    if (NT_SUCCESS(Status))
+    {
+        if (!NT_SUCCESS(IopArcQueryDeviceName(&Target, NtDeviceName)))
+            RtlInitAnsiString(NtDeviceName, NULL);
+
+        IopFollowDeviceLinks(&Target);
+        Status = IopReplaceSymbolicLink(&BootLink, &Target);
+    }
+
+    if (NT_SUCCESS(Status))
+        Status = RtlUnicodeStringPrintf(&Target, L"%wZ%hs", &BootLink, LoaderBlock->NtBootPathName);
+
+    if (NT_SUCCESS(Status))
+    {
+        while (Target.Buffer[Target.Length / sizeof(WCHAR) - 1] == L'\\')
+            Target.Length -= sizeof(WCHAR);
+
+        ASSERT(Target.Length >= BootLink.Length);
+        Status = IopReplaceSymbolicLink(&RootLink, &Target);
+    }
+
+    ExFreePoolWithTag(Target.Buffer, TAG_IO);
 
     if (!NT_SUCCESS(Status)) RtlFreeAnsiString(NtDeviceName);
-
     return Status;
 }

@@ -87,7 +87,7 @@ NTSTATUS NtfsTxfNextDirectoryEntry(PVolumeContextBlock VolCB, PFileContextBlock 
     return STATUS_NO_MORE_FILES;
 }
 
-NTSTATUS NtfsTxfRename(PVolumeContextBlock VolCB, PFileContextBlock File, PFileContextBlock Target, PCUNICODE_STRING Leaf, BOOLEAN Replace, BOOLEAN Link)
+NTSTATUS NtfsTxfRename(PVolumeContextBlock VolCB, PFileContextBlock File, PFileContextBlock Target, PUNICODE_STRING Parent, PCUNICODE_STRING Leaf, ULONG Flags, KPROCESSOR_MODE Mode, BOOLEAN Link)
 {
     Note("transacted %s to %s", Link ? "link" : "rename", Narrow(Leaf));
     return Rest.RenameStatus;

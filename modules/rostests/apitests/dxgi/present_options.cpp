@@ -55,7 +55,7 @@ extern "C++" template<typename T> static void Drop(T *&Object)
     Object = NULL;
 }
 
-/* The tables hold what Windows 11 26200.6584 shows. One run on a modified 26200.9974 showed a few other pictures. */
+/* The tables hold what Windows 11 26200.6584 shows. One run on a modified 26200.9974 showed black in color spaces 20 and 21. */
 static BOOL IsBuild9974(void)
 {
     static const WCHAR Key[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
@@ -243,14 +243,15 @@ static char Letter(COLORREF Color)
         case RGB(255, 0, 255): return 'M';
         case RGB(255, 255, 255): return 'w';
         case RGB(0, 0, 0): return 'k';
-        case RGB(26, 26, 26): return 'd';
+        case RGB(26, 26, 26):
+        case RGB(243, 243, 243): return 't';
     }
     return '?';
 }
 
-/* The window as four rows of four letters */
+/* The window as four rows of four letters. Windows shows its theme color around an unscaled frame in some compositions. */
 static void CheckPicture(const char *Name, const char *Step, int Width, int Height, const char *Expected,
-                         const char *Expected9974 = NULL)
+                         const char *ExpectedTheme = NULL)
 {
     char Picture[20];
     HDC Screen = GetDC(NULL);
@@ -263,7 +264,7 @@ static void CheckPicture(const char *Name, const char *Step, int Width, int Heig
         Picture[Length++] = Row < 3 ? ' ' : 0;
     }
     ReleaseDC(NULL, Screen);
-    ok(!strcmp(Picture, Expected) || broken(Build9974 && Expected9974 && !strcmp(Picture, Expected9974)),
+    ok(!strcmp(Picture, Expected) || broken(ExpectedTheme && !strcmp(Picture, ExpectedTheme)),
        "%s, %s: the window shows %s, expected %s\n", Name, Step, Picture, Expected);
 }
 
@@ -451,11 +452,11 @@ static void TestScaling(RENDERER *R)
         DXGI_SWAP_EFFECT Effect;
         DXGI_SCALING Scaling;
         HRESULT Result;
-        const char *Presented, *Grown, *Larger9974;
+        const char *Presented, *Grown, *Theme;
     } Tests[] =
     {
         { DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SCALING_STRETCH, S_OK, "RRGG RRGG BBYY BBYY", "RRGG RRGG BBYY BBYY" },
-        { DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SCALING_NONE, S_OK, "BYYY YYYY YYYY YYYY", "BYYY YYYY YYYY YYYY", "BYdd dddd dddd dddd" },
+        { DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SCALING_NONE, S_OK, "BYYY YYYY YYYY YYYY", "BYYY YYYY YYYY YYYY", "BYtt tttt tttt tttt" },
         { DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SCALING_ASPECT_RATIO_STRETCH, DXGI_ERROR_INVALID_CALL, NULL, NULL },
         { DXGI_SWAP_EFFECT_SEQUENTIAL, DXGI_SCALING_STRETCH, S_OK, "RRGG RRGG BBYY BBYY", "BYww wwww wwww wwww" },
         { DXGI_SWAP_EFFECT_SEQUENTIAL, DXGI_SCALING_NONE, DXGI_ERROR_INVALID_CALL, NULL, NULL },
@@ -484,10 +485,10 @@ static void TestScaling(RENDERER *R)
             SetWindowPos(Window, NULL, 0, 0, 2 * WIDTH, 4 * HEIGHT, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             Settle();
             sprintf(Step, "effect %d, scaling %d, window grown", Tests[Index].Effect, Tests[Index].Scaling);
-            CheckPicture(R->Name, Step, 2 * WIDTH, 4 * HEIGHT, Tests[Index].Grown, Tests[Index].Larger9974);
+            CheckPicture(R->Name, Step, 2 * WIDTH, 4 * HEIGHT, Tests[Index].Grown, Tests[Index].Theme);
             ok(ShowQuarters(R, Chain) == S_OK, "%s: Present failed\n", R->Name);
             sprintf(Step, "effect %d, scaling %d, presented again", Tests[Index].Effect, Tests[Index].Scaling);
-            CheckPicture(R->Name, Step, 2 * WIDTH, 4 * HEIGHT, Tests[Index].Presented, Tests[Index].Larger9974);
+            CheckPicture(R->Name, Step, 2 * WIDTH, 4 * HEIGHT, Tests[Index].Presented, Tests[Index].Theme);
             if (Tests[Index].Scaling == DXGI_SCALING_NONE)
             {
                 HDC Screen = GetDC(NULL);
@@ -496,13 +497,13 @@ static void TestScaling(RENDERER *R)
 
                 ReleaseDC(NULL, Screen);
                 ok((Beside == RGB(255, 255, 0) && Below == RGB(255, 255, 0)) ||
-                   broken(Build9974 && Beside == RGB(26, 26, 26) && Below == RGB(26, 26, 26)),
+                   broken(Letter(Beside) == 't' && Letter(Below) == 't'),
                    "%s: beside the frame %06lx, below it %06lx\n", R->Name, Beside, Below);
             }
             ok(Chain->SetBackgroundColor(&Background) == S_OK, "%s: SetBackgroundColor failed\n", R->Name);
             ok(ShowQuarters(R, Chain) == S_OK, "%s: Present failed\n", R->Name);
             sprintf(Step, "effect %d, scaling %d, background color", Tests[Index].Effect, Tests[Index].Scaling);
-            CheckPicture(R->Name, Step, 2 * WIDTH, 4 * HEIGHT, Tests[Index].Presented, Tests[Index].Larger9974);
+            CheckPicture(R->Name, Step, 2 * WIDTH, 4 * HEIGHT, Tests[Index].Presented, Tests[Index].Theme);
             SetWindowPos(Window, NULL, 0, 0, WIDTH / 2, HEIGHT / 2, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             Settle();
             ok(ShowQuarters(R, Chain) == S_OK, "%s: Present failed\n", R->Name);

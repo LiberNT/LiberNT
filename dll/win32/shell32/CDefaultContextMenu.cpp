@@ -16,6 +16,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(contextmenu);
 
 #define VERB_CHARACTERS      260
 #define VERB_TEXT_CHARACTERS 80
+#define CASCADE_COMMANDS     16 /* With the nested ones, without separators */
 #define DEFAULT_IDS      0x1b
 #define RESERVED_IDS     5 /* The menu keeps the last numbers of its caller to itself */
 #define VIEW_COMMANDS    0x7000 /* A view numbers the commands of the default part from here on */
@@ -68,6 +69,7 @@ struct MENU_VERB
 {
     CStringW Name;
     HKEY Key;
+    BOOL Nested;
 };
 
 /* The menu while it is made. Next is the first free offset, and Behind counts the items behind the place for late verbs */
@@ -434,6 +436,7 @@ class CStandardContextMenu : public CComObjectRootEx<CComMultiThreadModelNoCS>, 
     CSimpleArray<MENU_HANDLER> m_Handlers;
     CSimpleArray<MENU_VERB> m_Verbs;
     CSimpleArray<HBITMAP> m_Bitmaps;
+    CSimpleArray<HKEY> m_CascadeKeys;
     UINT m_First = 0, m_DefaultEnd = 0, m_FolderEnd = 0, m_VerbFirst = 0, m_TopFirst = 0, m_End = 0;
 
     void Forget();
@@ -446,6 +449,8 @@ class CStandardContextMenu : public CComObjectRootEx<CComMultiThreadModelNoCS>, 
     UINT AddHandlers(MENU_BUILD &Build);
     void AddVerbs(MENU_BUILD &Build, UINT Top);
     void AddVerbsOfKey(MENU_BUILD &Build, HKEY Key, UINT &Place);
+    HMENU CreateCascade(MENU_BUILD &Build, HKEY Verb, UINT &Count);
+    BOOL AddSubVerb(MENU_BUILD &Build, HMENU Menu, HKEY Key, PCWSTR Name, UINT &Count);
     BOOL IsHidden(HKEY Verb, PCWSTR Name, UINT Flags, EXPCMDSTATE &State);
     BOOL GetVerbText(HKEY Verb, PCWSTR Name, PWSTR Text, UINT Count);
     HRESULT GetHandledState(HKEY Verb, PCWSTR Name, EXPCMDSTATE &State);
@@ -589,6 +594,9 @@ void CStandardContextMenu::Forget()
         IUnknown_SetSite(m_Handlers[i].Menu, NULL);
     m_Handlers.RemoveAll();
     m_Verbs.RemoveAll();
+    for (int i = 0; i < m_CascadeKeys.GetSize(); i++)
+        RegCloseKey(m_CascadeKeys[i]);
+    m_CascadeKeys.RemoveAll();
     m_First = m_DefaultEnd = m_FolderEnd = m_VerbFirst = m_TopFirst = m_End = 0;
 }
 
@@ -801,13 +809,13 @@ void CStandardContextMenu::AddVerbsOfKey(MENU_BUILD &Build, HKEY Key, UINT &Plac
     for (int i = 0; i < Names.GetSize() && Build.First + Build.Next <= Build.Last; i++)
     {
         MENUITEMINFOW Item = { sizeof(Item), MIIM_ID | MIIM_FTYPE | MIIM_STATE | MIIM_STRING };
-        MENU_VERB New = { Names[i], Key };
+        MENU_VERB New = { Names[i], Key, FALSE };
         WCHAR Text[VERB_TEXT_CHARACTERS], Position[20];
         EXPCMDSTATE State = ECS_ENABLED;
         DWORD Size = sizeof(Position);
         CRegKey Verb;
         BOOL Shown, Late;
-        UINT At;
+        UINT At, Count = 0;
 
         if (Verb.Open(Shell, Names[i], KEY_READ) ||
             (!(Build.Flags & CMF_DISABLEDVERBS) && RegValueExists(Verb, L"LegacyDisable")))
@@ -835,6 +843,9 @@ void CStandardContextMenu::AddVerbsOfKey(MENU_BUILD &Build, HKEY Key, UINT &Plac
             InsertSeparator(Build.Menu, At++);
         Item.fState = (State & ECS_DISABLED ? MFS_DISABLED : 0) | (State & ECS_CHECKED ? MFS_CHECKED : 0);
         Item.dwTypeData = Build.Flags & CMF_OPTIMIZEFORINVOKE ? const_cast<PWSTR>((PCWSTR)Names[i]) : Text;
+        Item.hSubMenu = OnlyDefault ? NULL : CreateCascade(Build, Verb, Count);
+        if (Item.hSubMenu)
+            Item.fMask |= MIIM_SUBMENU;
         if (InsertMenuItemW(Build.Menu, At, TRUE, &Item))
         {
             At++;
@@ -843,11 +854,139 @@ void CStandardContextMenu::AddVerbsOfKey(MENU_BUILD &Build, HKEY Key, UINT &Plac
                 SetMenuDefaultItem(Build.Menu, Item.wID, FALSE);
             CanBeDefault = FALSE;
         }
+        else if (Item.hSubMenu)
+        {
+            DestroyMenu(Item.hSubMenu);
+        }
         if (RegValueExists(Verb, L"SeparatorAfter"))
             InsertSeparator(Build.Menu, At++);
         if (!Late)
             Place = At;
     }
+}
+
+/* The submenu of SubCommands or ExtendedSubCommandsKey, NULL for a plain verb */
+HMENU CStandardContextMenu::CreateCascade(MENU_BUILD &Build, HKEY Verb, UINT &Count)
+{
+    WCHAR Target[MAX_PATH] = L"", Name[VERBKEY_CCHMAX];
+    DWORD Size = 0, TargetSize = sizeof(Target);
+    CComHeapPtr<WCHAR> List;
+    HKEY Key = NULL;
+    HMENU Menu;
+
+    if (!RegGetValueW(Verb, NULL, L"SubCommands", RRF_RT_REG_SZ, NULL, NULL, &Size))
+    {
+        Size += sizeof(WCHAR);
+        if (!List.AllocateBytes(Size) || RegGetValueW(Verb, NULL, L"SubCommands", RRF_RT_REG_SZ, NULL, List, &Size))
+            return NULL;
+    }
+    if (List && *List)
+    {
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CommandStore",
+                          0, KEY_READ, &Key))
+        {
+            return NULL;
+        }
+    }
+    else if (!RegGetValueW(Verb, NULL, L"ExtendedSubCommandsKey", RRF_RT_REG_SZ, NULL, Target, &TargetSize) && *Target)
+    {
+        if (RegOpenKeyExW(HKEY_CLASSES_ROOT, Target, 0, KEY_READ, &Key))
+            return NULL;
+    }
+    else if (!List || !RegKeyExists(Verb, L"shell") || !(Key = SHRegDuplicateHKey(Verb)))
+    {
+        return NULL;
+    }
+
+    Menu = CreatePopupMenu();
+    if (!Menu || !m_CascadeKeys.Add(Key))
+    {
+        if (Menu)
+            DestroyMenu(Menu);
+        RegCloseKey(Key);
+        return NULL;
+    }
+
+    if (List && *List)
+    {
+        PWSTR Context = NULL;
+
+        /* The first name that is not in the store ends the list */
+        for (PWSTR Entry = wcstok_s(List, L";", &Context); Entry && Count < CASCADE_COMMANDS; Entry = wcstok_s(NULL, L";", &Context))
+        {
+            while (*Entry == L' ')
+                Entry++;
+            if (!wcscmp(Entry, L"|"))
+                InsertSeparator(Menu, GetMenuItemCount(Menu));
+            else if (*Entry && !AddSubVerb(Build, Menu, Key, Entry, Count))
+                break;
+        }
+    }
+    else
+    {
+        CRegKey Shell;
+
+        if (!Shell.Open(Key, L"shell", KEY_READ))
+        {
+            for (UINT i = 0; Count < CASCADE_COMMANDS; i++)
+            {
+                LSTATUS Error;
+
+                Size = _countof(Name);
+                Error = RegEnumKeyExW(Shell, i, Name, &Size, NULL, NULL, NULL, NULL);
+                if (Error && Error != ERROR_MORE_DATA)
+                    break;
+                if (!Error)
+                    AddSubVerb(Build, Menu, Key, Name, Count);
+            }
+        }
+    }
+    CleanSeparators(Menu, 0, 0);
+    return Menu;
+}
+
+/* The result is whether the key has the verb */
+BOOL CStandardContextMenu::AddSubVerb(MENU_BUILD &Build, HMENU Menu, HKEY Key, PCWSTR Name, UINT &Count)
+{
+    MENUITEMINFOW Item = { sizeof(Item), MIIM_ID | MIIM_FTYPE | MIIM_STATE | MIIM_STRING };
+    MENU_VERB New = { Name, Key, TRUE };
+    WCHAR Text[VERB_TEXT_CHARACTERS];
+    EXPCMDSTATE State = ECS_ENABLED;
+    CRegKey Verb;
+    DWORD Flags;
+
+    if (Verb.Open(Key, CStringW(L"shell\\") + Name, KEY_READ))
+        return FALSE;
+    if (Build.First + Build.Next > Build.Last ||
+        (!(Build.Flags & CMF_DISABLEDVERBS) && RegValueExists(Verb, L"LegacyDisable")) ||
+        IsHidden(Verb, Name, Build.Flags, State))
+    {
+        return TRUE;
+    }
+    Flags = RegGetDword(Verb, NULL, L"CommandFlags", 0);
+    if (Flags & ECF_ISSEPARATOR)
+    {
+        InsertSeparator(Menu, GetMenuItemCount(Menu));
+        return TRUE;
+    }
+    if (!GetVerbText(Verb, Name, Text, _countof(Text)) || !m_Verbs.Add(New))
+        return TRUE;
+    Item.wID = Build.First + Build.Next++;
+    Item.fState = (State & ECS_DISABLED ? MFS_DISABLED : 0) | (State & ECS_CHECKED ? MFS_CHECKED : 0);
+    Item.dwTypeData = Text;
+    if ((Flags & ECF_SEPARATORBEFORE) || RegValueExists(Verb, L"SeparatorBefore"))
+        InsertSeparator(Menu, GetMenuItemCount(Menu));
+    Count++;
+    Item.hSubMenu = CreateCascade(Build, Verb, Count);
+    if (Item.hSubMenu)
+        Item.fMask |= MIIM_SUBMENU;
+    if (InsertMenuItemW(Menu, GetMenuItemCount(Menu), TRUE, &Item))
+        SetVerbPicture(Menu, Item.wID, Verb, Name);
+    else if (Item.hSubMenu)
+        DestroyMenu(Item.hSubMenu);
+    if ((Flags & ECF_SEPARATORAFTER) || RegValueExists(Verb, L"SeparatorAfter"))
+        InsertSeparator(Menu, GetMenuItemCount(Menu));
+    return TRUE;
 }
 
 BOOL CStandardContextMenu::IsHidden(HKEY Verb, PCWSTR Name, UINT Flags, EXPCMDSTATE &State)
@@ -913,7 +1052,6 @@ BOOL CStandardContextMenu::GetVerbText(HKEY Verb, PCWSTR Name, PWSTR Text, UINT 
 
     if (SUCCEEDED(SHELL_GetExplorerCommandTitle(Verb, m_Data, m_FolderList, Text, Count)))
         return TRUE;
-    /* TODO: SubCommands and ExtendedSubCommandsKey */
     for (UINT i = 0; i < _countof(Values); i++)
     {
         DWORD Size = sizeof(Value);
@@ -1111,7 +1249,7 @@ HRESULT CStandardContextMenu::RunName(CMINVOKECOMMANDINFOEX &Info, PWSTR Name)
     }
     for (int i = 0; i < m_Verbs.GetSize(); i++)
     {
-        if (!m_Verbs[i].Name.CompareNoCase(Name))
+        if (!m_Verbs[i].Nested && !m_Verbs[i].Name.CompareNoCase(Name))
             return RunVerb(Info, m_Verbs[i]);
     }
     if (!_wcsicmp(Name, CMDSTR_NEWFOLDERW))
@@ -1662,17 +1800,13 @@ static HRESULT CreateDefaultMenu(const DEFCONTEXTMENU *Definition, LPFNDFMCALLBA
     return ShellObjectCreatorInit<CStandardContextMenu>(Definition, Function, Id, Object);
 }
 
-/*************************************************************************
- * SHCreateDefaultContextMenu            [SHELL32.325]
- */
+/* Ordinal 325 */
 HRESULT WINAPI SHCreateDefaultContextMenu(const DEFCONTEXTMENU *pdcm, REFIID riid, void **ppv)
 {
     return ppv ? CreateDefaultMenu(pdcm, NULL, riid, ppv) : E_INVALIDARG;
 }
 
-/*************************************************************************
- * CDefFolderMenu_Create2            [SHELL32.701]
- */
+/* Ordinal 701 */
 HRESULT WINAPI CDefFolderMenu_Create2(PCIDLIST_ABSOLUTE pidlFolder, HWND hwnd, UINT cidl, PCUITEMID_CHILD_ARRAY apidl, IShellFolder *psf,
                                       LPFNDFMCALLBACK lpfn, UINT nKeys, const HKEY *ahkeyClsKeys, IContextMenu **ppcm)
 {

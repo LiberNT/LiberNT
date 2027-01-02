@@ -17,7 +17,8 @@ typedef [range(0, PNPSW_MAX_ID_LIST_LEN)] unsigned long PNPSW_ID_LIST_LEN;
 [
     uuid(cb844d4d-2e74-4f95-abc0-99f7375f4f61),
     version(1.0),
-    pointer_default(unique)
+    pointer_default(unique),
+    strict_context_handle
 ]
 interface pnpsw
 {

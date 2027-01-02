@@ -212,6 +212,23 @@ SepHoldsPrivilege(
     return SepPrivilegeCheck(Token, &Wanted, 1, PRIVILEGE_SET_ALL_NECESSARY, PreviousMode);
 }
 
+PTOKEN
+NTAPI
+SepQueryDecidingToken(
+    _In_ PSECURITY_SUBJECT_CONTEXT SubjectContext)
+{
+    PAGED_CODE();
+
+    ASSERT(SubjectContext->ClientToken == NULL || SubjectContext->ImpersonationLevel <= SecurityDelegation);
+
+    if (!SepCanActForClient(SubjectContext))
+    {
+        return NULL;
+    }
+
+    return (PTOKEN)SeQuerySubjectContextToken(SubjectContext);
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 BOOLEAN

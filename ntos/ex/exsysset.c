@@ -383,6 +383,7 @@ ExpExtendServiceTable(
     PVOID ModuleObject = NULL;
     PVOID ImageBase = NULL;
     UNICODE_STRING Name;
+    BOOLEAN Loaded;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -403,24 +404,31 @@ ExpExtendServiceTable(
         return Status;
     }
 
-    /* TODO: load it into the session's own space, once per session */
+    /* One image serves every session: a later session finds it loaded and enters it again */
     Status = MmLoadSystemImage(&Name,
                                NULL,
                                NULL,
-                               EXP_LOAD_IMAGE_IN_SESSION,
+                               0,
                                &ModuleObject,
                                &ImageBase);
 
     ExpFreeCapturedUnicodeString(&Name);
 
+    Loaded = (Status != STATUS_IMAGE_ALREADY_LOADED);
+    if (!Loaded)
+    {
+        Status = STATUS_SUCCESS;
+    }
     if (!NT_SUCCESS(Status))
     {
         return Status;
     }
 
     Entry = ModuleObject;
+    ASSERT(Entry != NULL);
     ASSERT(Entry->DllBase == ImageBase);
-    ASSERT(MmIsSessionAddress(ImageBase));
+    ASSERT(!MmIsSessionAddress(ImageBase));
+    ASSERT(Entry->EntryPoint != NULL);
 
     /* A driver starts as a call from the kernel, though the session's process asked for it */
     CallerMode = Thread->PreviousMode;
@@ -430,7 +438,10 @@ ExpExtendServiceTable(
 
     if (!NT_SUCCESS(Status))
     {
-        MmUnloadSystemImage(ModuleObject);
+        if (Loaded)
+        {
+            MmUnloadSystemImage(ModuleObject);
+        }
         return Status;
     }
 
@@ -443,7 +454,10 @@ ExpExtendServiceTable(
     if (!NT_SUCCESS(Status))
     {
         IoUnloadSessionDriver(DriverObject);
-        MmUnloadSystemImage(ModuleObject);
+        if (Loaded)
+        {
+            MmUnloadSystemImage(ModuleObject);
+        }
     }
 
     return Status;

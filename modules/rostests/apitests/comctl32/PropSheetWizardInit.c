@@ -138,7 +138,7 @@ START_TEST(PropSheetWizardInit)
     RunSheet(PSH_NOAPPLYNOW | PSH_WIZARD, GetDesktopWindow(), 300);
     RunSheet(PSH_NOAPPLYNOW, GetDesktopWindow(), -1);
     RunSheet(PSH_NOAPPLYNOW | PSH_WIZARD97 | PSH_WIZARD_LITE, GetDesktopWindow(), -1);
-    Owner = CreateWindowExW(0, L"STATIC", NULL, WS_POPUP | WS_VISIBLE, 400, 300, 300, 200, NULL, NULL, NULL, NULL);
+    Owner = CreateWindowExW(0, L"STATIC", NULL, WS_POPUP | WS_VISIBLE, 100, 100, 300, 200, NULL, NULL, NULL, NULL);
     RunSheet(PSH_NOAPPLYNOW | PSH_WIZARD, Owner, -1);
     RunSheet(PSH_NOAPPLYNOW, Owner, -1);
     DestroyWindow(Owner);

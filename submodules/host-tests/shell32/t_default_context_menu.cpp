@@ -542,6 +542,14 @@ int main(void)
     static IClassFactory *const Factories[] = { &s_Factories[0], &s_Factories[1], &s_Factories[2] };
     DWORD Cookie;
 
+    WCHAR Verbs[] = L";open;;print;";
+    PWSTR Context = NULL;
+    PWSTR Verb = wcstok_s(Verbs, L";", &Context);
+    HOST_CHECK(Verb && !wcscmp(Verb, L"open"));
+    Verb = wcstok_s(NULL, L";", &Context);
+    HOST_CHECK(Verb && !wcscmp(Verb, L"print"));
+    HOST_CHECK(!wcstok_s(NULL, L";", &Context));
+
     TestDefaultContextMenu();
     for (UINT i = 0; i < _countof(Factories); i++)
         CoRegisterClassObject(s_Classes[i], Factories[i], 0, 0, &Cookie);

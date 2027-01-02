@@ -2983,12 +2983,17 @@ RegEnumValueW(
                 goto overflow;
             }
             memcpy( data, buf_ptr + info->DataOffset, info->DataLength );
-            if (is_string(info->Type) && info->DataLength <= *count - sizeof(WCHAR))
+            if (is_string(info->Type) && info->DataLength + sizeof(WCHAR) <= *count)
             {
                 /* if the type is REG_SZ and data is not 0-terminated
                  * and there is enough space in the buffer NT appends a \0 */
+#ifdef __LIBERNT__
+                WCHAR *ptr = (WCHAR *)data + (info->DataLength) / sizeof(WCHAR);
+                if (info->DataLength >= sizeof(WCHAR) && ptr[-1]) *ptr = 0;
+#else
                 WCHAR *ptr = (WCHAR *)(data + info->DataLength);
                 if (ptr > (WCHAR *)data && ptr[-1]) *ptr = 0;
+#endif
             }
         }
     }
@@ -4485,10 +4490,15 @@ RegQueryValueExW(
             memcpy( data, buf_ptr + info_size, total_size - info_size );
             /* if the type is REG_SZ and data is not 0-terminated
              * and there is enough space in the buffer NT appends a \0 */
-            if (is_string(info->Type) && total_size - info_size <= *count-sizeof(WCHAR))
+            if (is_string(info->Type) && total_size - info_size + sizeof(WCHAR) <= *count)
             {
+#ifdef __LIBERNT__
+                WCHAR *ptr = (WCHAR *)data + (total_size - info_size) / sizeof(WCHAR);
+                if (total_size - info_size >= sizeof(WCHAR) && ptr[-1]) *ptr = 0;
+#else
                 WCHAR *ptr = (WCHAR *)(data + total_size - info_size);
                 if (ptr > (WCHAR *)data && ptr[-1]) *ptr = 0;
+#endif
             }
         }
         else if (status != STATUS_BUFFER_OVERFLOW) goto done;

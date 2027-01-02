@@ -16,6 +16,7 @@
 #include <ncrypt.h>
 #include <assert.h>
 #include "crypt32_private.h"
+#include <libernt/capialgid.h>
 
 #define DER_INTEGER 0x02
 #define DER_OCTET_STRING 0x04
@@ -541,6 +542,7 @@ CmspReadOaepHash(DER_READER *Reader, LPCWSTR *Name)
     CRYPT_ALGORITHM_IDENTIFIER *Algorithm;
     PCCRYPT_OID_INFO Info;
     const BYTE *Start = Reader->Position;
+    ALG_ID Hash;
     DER_READER Body;
     DWORD Error, Size;
 
@@ -552,8 +554,8 @@ CmspReadOaepHash(DER_READER *Reader, LPCWSTR *Name)
         return CmspLastError(CRYPT_E_ASN1_CORRUPT);
     *Name = NULL;
     Info = CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY, Algorithm->pszObjId, CRYPT_HASH_ALG_OID_GROUP_ID);
-    if (Info && (Info->Algid == CALG_SHA1 || GET_ALG_SID(Info->Algid) == ALG_SID_SHA_256
-                 || GET_ALG_SID(Info->Algid) == ALG_SID_SHA_384 || GET_ALG_SID(Info->Algid) == ALG_SID_SHA_512))
+    Hash = CapiAlgIdFromOid(Algorithm->pszObjId);
+    if (Info && (Hash == CALG_SHA1 || Hash == CALG_SHA_256 || Hash == CALG_SHA_384 || Hash == CALG_SHA_512))
         *Name = Info->pwszCNGAlgid;
     LocalFree(Algorithm);
     return *Name ? ERROR_SUCCESS : CRYPT_E_UNKNOWN_ALGO;
