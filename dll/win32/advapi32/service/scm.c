@@ -276,6 +276,10 @@ ChangeServiceConfig2A(SC_HANDLE hService,
             Info.psfaf = lpInfo;
             break;
 
+        case SERVICE_CONFIG_SERVICE_SID_INFO:
+            Info.pssid = lpInfo;
+            break;
+
         case SERVICE_CONFIG_TRIGGER_INFO:
             Info.psti = lpInfo;
             break;
@@ -344,6 +348,10 @@ ChangeServiceConfig2W(SC_HANDLE hService,
 
         case SERVICE_CONFIG_FAILURE_ACTIONS_FLAG:
             Info.psfaf = lpInfo;
+            break;
+
+        case SERVICE_CONFIG_SERVICE_SID_INFO:
+            Info.pssid = lpInfo;
             break;
 
         case SERVICE_CONFIG_TRIGGER_INFO:

@@ -126,6 +126,7 @@ list(APPEND SOURCE
     ServiceManagerObjectSecurity.c
     ServiceObjectSecurity.c
     ServicePowerSetting.c
+    ServiceSidType.c
     ServiceStartTogether.c
     SetSecurityInfoKey.c
     StartServiceCtrlDispatcher.c

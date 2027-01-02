@@ -4807,7 +4807,7 @@ Done:
 }
 
 
-/* TODO: SERVICE_CONFIG_SERVICE_SID_INFO, REQUIRED_PRIVILEGES_INFO and PRESHUTDOWN_INFO */
+/* TODO: SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO and PRESHUTDOWN_INFO */
 static BOOL
 ScmIsSupportedConfigLevel(DWORD dwInfoLevel)
 {
@@ -4815,7 +4815,33 @@ ScmIsSupportedConfigLevel(DWORD dwInfoLevel)
            dwInfoLevel == SERVICE_CONFIG_FAILURE_ACTIONS ||
            dwInfoLevel == SERVICE_CONFIG_DELAYED_AUTO_START_INFO ||
            dwInfoLevel == SERVICE_CONFIG_FAILURE_ACTIONS_FLAG ||
+           dwInfoLevel == SERVICE_CONFIG_SERVICE_SID_INFO ||
            dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO;
+}
+
+/* TODO: Add the service SID to the token of a service with SID type 1 or 3 */
+static DWORD
+ScmSetServiceSidType(PSERVICE lpService, HKEY hServiceKey, const SERVICE_SID_INFO *lpInfo)
+{
+    DWORD dwError, dwValue;
+
+    if (lpInfo == NULL)
+        return ERROR_SUCCESS;
+
+    dwValue = lpInfo->dwServiceSidType;
+    if ((lpService->Status.dwServiceType & SERVICE_DRIVER) ||
+        (dwValue != SERVICE_SID_TYPE_NONE &&
+         dwValue != SERVICE_SID_TYPE_UNRESTRICTED &&
+         dwValue != SERVICE_SID_TYPE_RESTRICTED))
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    dwError = RegSetValueExW(hServiceKey, L"ServiceSidType", 0, REG_DWORD,
+                             (LPBYTE)&dwValue, sizeof(dwValue));
+    if (dwError == ERROR_SUCCESS)
+        lpService->dwServiceSidType = dwValue;
+    return dwError;
 }
 
 static DWORD
@@ -4871,6 +4897,8 @@ RChangeServiceConfig2A(
         InfoW.psfaf = Info.psfaf;
     else if (Info.dwInfoLevel == SERVICE_CONFIG_DELAYED_AUTO_START_INFO)
         InfoW.psda = Info.psda;
+    else if (Info.dwInfoLevel == SERVICE_CONFIG_SERVICE_SID_INFO)
+        InfoW.pssid = Info.pssid;
     else if (Info.dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO)
         InfoW.psti = Info.psti;
 
@@ -5331,6 +5359,10 @@ RChangeServiceConfig2W(
     {
         dwError = ScmSetDelayedAutoStart(hServiceKey, Info.psda);
     }
+    else if (Info.dwInfoLevel == SERVICE_CONFIG_SERVICE_SID_INFO)
+    {
+        dwError = ScmSetServiceSidType(lpService, hServiceKey, Info.pssid);
+    }
     else if (Info.dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO)
     {
         dwError = ScmSetServiceTriggers(hServiceKey, Info.psti);
@@ -5615,7 +5647,7 @@ RQueryServiceConfig2W(
     if (ScmShutdown)
         return ERROR_SHUTDOWN_IN_PROGRESS;
 
-    if (dwInfoLevel != SERVICE_CONFIG_SERVICE_SID_INFO && !ScmIsSupportedConfigLevel(dwInfoLevel))
+    if (!ScmIsSupportedConfigLevel(dwInfoLevel))
     {
         return ERROR_INVALID_LEVEL;
     }

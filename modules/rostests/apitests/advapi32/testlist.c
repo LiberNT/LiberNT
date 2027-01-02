@@ -124,6 +124,7 @@ extern void func_ServiceNetwork(void);
 extern void func_ServiceManagerObjectSecurity(void);
 extern void func_ServiceObjectSecurity(void);
 extern void func_ServicePowerSetting(void);
+extern void func_ServiceSidType(void);
 extern void func_ServiceStartTogether(void);
 extern void func_StartServiceCtrlDispatcher(void);
 extern void func_TokenBnoIsolation(void);
@@ -269,6 +270,7 @@ const struct test winetest_testlist[] =
     { "ServiceManagerObjectSecurity", func_ServiceManagerObjectSecurity },
     { "ServiceObjectSecurity", func_ServiceObjectSecurity },
     { "ServicePowerSetting", func_ServicePowerSetting },
+    { "ServiceSidType", func_ServiceSidType },
     { "ServiceStartTogether", func_ServiceStartTogether },
     { "StartServiceCtrlDispatcher", func_StartServiceCtrlDispatcher },
     { "TokenBnoIsolation", func_TokenBnoIsolation },
