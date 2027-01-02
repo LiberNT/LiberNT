@@ -378,10 +378,6 @@ SeCompareSigningLevels(
     return (BOOLEAN)((Dominated[First] >> Second) & 1);
 }
 
-/*
- * TODO: no code integrity module caches a signing level on files. A file is
- * answered as one that carries none, and a level is never stored.
- */
 NTSTATUS
 NTAPI
 NtGetCachedSigningLevel(
@@ -392,36 +388,63 @@ NtGetCachedSigningLevel(
     _Inout_opt_ PULONG ThumbprintSize,
     _Out_opt_ PULONG ThumbprintAlgorithm)
 {
-    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    PFILE_OBJECT FileObject;
+    KPROCESSOR_MODE AccessMode = ExGetPreviousMode();
+    PFILE_OBJECT FileObject = NULL;
+    ULONG FlagsValue = 0, SizeValue = 0, AlgorithmValue = 0;
+    SE_SIGNING_LEVEL LevelValue = SE_SIGNING_LEVEL_UNCHECKED;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    UNREFERENCED_PARAMETER(Thumbprint);
+    if (Flags == NULL || SigningLevel == NULL)
+        return STATUS_ACCESS_VIOLATION;
+    if (Thumbprint != NULL && ThumbprintSize == NULL)
+        return STATUS_INVALID_PARAMETER;
 
-    if (PreviousMode != KernelMode)
+    _SEH2_TRY
     {
-        _SEH2_TRY
+        if (AccessMode != KernelMode)
         {
-            ProbeForWriteUlong(Flags);
-            ProbeForWriteUchar(SigningLevel);
-            if (ThumbprintSize != NULL) ProbeForWriteUlong(ThumbprintSize);
-            if (ThumbprintAlgorithm != NULL) ProbeForWriteUlong(ThumbprintAlgorithm);
+            ProbeForWrite(Flags, sizeof(*Flags), TYPE_ALIGNMENT(ULONG));
+            ProbeForWrite(SigningLevel, sizeof(*SigningLevel), TYPE_ALIGNMENT(SE_SIGNING_LEVEL));
+            if (ThumbprintSize != NULL)
+                ProbeForWrite(ThumbprintSize, sizeof(*ThumbprintSize), TYPE_ALIGNMENT(ULONG));
+            if (ThumbprintAlgorithm != NULL)
+                ProbeForWrite(ThumbprintAlgorithm, sizeof(*ThumbprintAlgorithm), TYPE_ALIGNMENT(ULONG));
         }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+
+        if (ThumbprintSize != NULL)
+            SizeValue = *ThumbprintSize;
+        if (AccessMode != KernelMode && Thumbprint != NULL)
+            ProbeForWrite(Thumbprint, SizeValue, TYPE_ALIGNMENT(UCHAR));
+
+        Status = ObReferenceObjectByHandle(File, FILE_READ_DATA, IoFileObjectType,
+                                           AccessMode, (PVOID *)&FileObject, NULL);
+        if (NT_SUCCESS(Status))
         {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+            Status = SeGetCachedSigningLevel(FileObject, &FlagsValue, &LevelValue, Thumbprint,
+                                              ThumbprintSize != NULL ? &SizeValue : NULL,
+                                              ThumbprintAlgorithm != NULL ? &AlgorithmValue : NULL);
+            if (NT_SUCCESS(Status) || Status == STATUS_BUFFER_TOO_SMALL)
+            {
+                *Flags = FlagsValue;
+                *SigningLevel = LevelValue;
+                if (ThumbprintSize != NULL)
+                    *ThumbprintSize = SizeValue;
+                if (NT_SUCCESS(Status) && ThumbprintAlgorithm != NULL)
+                    *ThumbprintAlgorithm = AlgorithmValue;
+            }
         }
-        _SEH2_END;
     }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
 
-    Status = ObReferenceObjectByHandle(File, 0, IoFileObjectType, PreviousMode, (PVOID *)&FileObject, NULL);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    ObDereferenceObject(FileObject);
-
-    return STATUS_NOT_IMPLEMENTED;
+    if (FileObject != NULL)
+        ObDereferenceObject(FileObject);
+    return Status;
 }
 
 #define SEP_CACHED_LEVEL_REFUSED_FLAG 0x00000002
