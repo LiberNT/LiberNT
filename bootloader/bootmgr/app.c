@@ -52,6 +52,48 @@ BmImageChecksum(
     return Sum + Length;
 }
 
+static
+VOID
+BmPrintGuid(
+    _In_reads_bytes_(16) const UCHAR* Guid)
+{
+    FwPrint(L"%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+            Guid[3], Guid[2], Guid[1], Guid[0],
+            Guid[5], Guid[4], Guid[7], Guid[6],
+            Guid[8], Guid[9], Guid[10], Guid[11], Guid[12], Guid[13], Guid[14], Guid[15]);
+}
+
+static
+VOID
+BmPrintDeviceIdentity(
+    _In_ PBCD_DEVICE BcdDevice)
+{
+    switch (BcdDevice->Type)
+    {
+        case BcdDeviceMbrPartition:
+            FwPrint(L"The boot entry expects the system on the disk with signature 0x%08lx, "
+                    L"in the partition starting at byte 0x%I64x.\r\n",
+                    BcdDevice->Signature, BcdDevice->PartitionOffset);
+            break;
+
+        case BcdDeviceGptPartition:
+            FwPrint(L"The boot entry expects the system in partition ");
+            BmPrintGuid(BcdDevice->Partition);
+            FwPrint(L" of disk ");
+            BmPrintGuid(BcdDevice->Disk);
+            FwPrint(L".\r\n");
+            break;
+
+        case BcdDeviceLocate:
+            FwPrint(L"The boot entry expects the system on any disk containing %s.\r\n",
+                    BcdDevice->LocatePath);
+            break;
+
+        default:
+            break;
+    }
+}
+
 BOOLEAN
 BmStartApplication(
     _In_ PBM_ENTRY Entry,
@@ -112,7 +154,9 @@ BmStartApplication(
     }
     else
     {
-        FwPrint(L"The application device was not found.\r\n");
+        FwPrint(L"The operating system could not be loaded because the disk or partition it is on could not be found.\r\n");
+        BmPrintDeviceIdentity(&BcdDevice);
+        FwPrint(L"File: %s\r\nStatus: 0xc000000e\r\nInfo: The boot selection failed because a required device is inaccessible.\r\n", Path);
         return FALSE;
     }
 

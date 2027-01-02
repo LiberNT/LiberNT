@@ -25,11 +25,20 @@
 #define BCD_DEVICE_DISK      0
 #define BCD_DEVICE_BOOT      5
 #define BCD_DEVICE_PARTITION 6
+#define BCD_DEVICE_LOCATE    8
 #define BCD_DISK_RAMDISK     3
 #define BCD_FILE_VERSION     1
 #define BCD_FILE_PATH        5
 #define BCD_PARTITION_GPT    0
 #define BCD_PARTITION_MBR    1
+
+#define BCD_LOCATE_MODE_OFFSET    0x10
+#define BCD_LOCATE_ELEMENT_OFFSET 0x14
+#define BCD_LOCATE_PARENT_OFFSET  0x18
+#define BCD_LOCATE_PATH_OFFSET    0x1C
+#define BCD_LOCATE_MIN_LENGTH     0x1E
+#define BCD_LOCATE_ELEMENT        0
+#define BCD_LOCATE_STRING         1
 
 static CMHIVE BcdHive;
 static HCELL_INDEX BcdObjects = HCELL_NIL;
@@ -467,6 +476,44 @@ BcdParseDevice(
 
             return FALSE;
 
+        case BCD_DEVICE_LOCATE:
+            if (*Size < BCD_LOCATE_MIN_LENGTH)
+                return FALSE;
+
+            /* TODO: locate devices nested in a parent device (VHD boot) are not resolved */
+            if (LeUlong(Data + BCD_LOCATE_PARENT_OFFSET) != 0)
+                return FALSE;
+
+            switch (LeUlong(Data + BCD_LOCATE_MODE_OFFSET))
+            {
+                case BCD_LOCATE_ELEMENT:
+                    Device->Type = BcdDeviceLocate;
+                    Device->LocateElement = LeUlong(Data + BCD_LOCATE_ELEMENT_OFFSET);
+                    return TRUE;
+
+                case BCD_LOCATE_STRING:
+                {
+                    const UCHAR* Path = Data + BCD_LOCATE_PATH_OFFSET;
+                    ULONG Limit = (*Size - BCD_LOCATE_PATH_OFFSET) / sizeof(WCHAR);
+
+                    Device->Type = BcdDeviceLocate;
+                    for (i = 0; i < Limit && i < RTL_NUMBER_OF(Device->LocatePath) - 1; i++)
+                    {
+                        Device->LocatePath[i] = Path[i * sizeof(WCHAR)] | (Path[i * sizeof(WCHAR) + 1] << 8);
+                        if (Device->LocatePath[i] == UNICODE_NULL)
+                            break;
+                    }
+
+                    if (i == Limit || Device->LocatePath[i] != UNICODE_NULL)
+                        return FALSE;
+
+                    Device->LocatePath[i] = UNICODE_NULL;
+                    return TRUE;
+                }
+            }
+
+            return FALSE;
+
         case BCD_DEVICE_DISK:
             if (Device->Ramdisk ||
                 *Size < BCD_DISK_FILE_OFFSET + BCD_FILE_DEVICE_OFFSET ||
@@ -524,10 +571,27 @@ BcdGetDevice(
         return FALSE;
 
     RtlZeroMemory(Device, sizeof(*Device));
-    return BcdParseDevice(Data + BCD_ELEMENT_DEVICE_OFFSET,
-                          Length - BCD_ELEMENT_DEVICE_OFFSET,
-                          Device,
-                          &Size);
+    if (!BcdParseDevice(Data + BCD_ELEMENT_DEVICE_OFFSET,
+                        Length - BCD_ELEMENT_DEVICE_OFFSET,
+                        Device,
+                        &Size))
+    {
+        return FALSE;
+    }
+
+    if (Device->Type == BcdDeviceLocate)
+    {
+        if (Device->LocateElement != 0 &&
+            !BcdGetString(Object, Device->LocateElement, Device->LocatePath, RTL_NUMBER_OF(Device->LocatePath)))
+        {
+            return FALSE;
+        }
+
+        if (Device->LocatePath[0] == UNICODE_NULL)
+            return FALSE;
+    }
+
+    return TRUE;
 }
 
 static

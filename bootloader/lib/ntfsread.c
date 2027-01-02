@@ -832,6 +832,20 @@ NrWalkPath(
     }
 }
 
+BOOLEAN
+NrPathExists(
+    _In_ PNR_VOLUME Volume,
+    _In_ PCSTR Path)
+{
+    NR_RECORD Record;
+
+    if (!NrWalkPath(Volume, Path, &Record))
+        return FALSE;
+
+    NrFreeRecord(&Record);
+    return TRUE;
+}
+
 PNR_STREAM
 NrOpenPath(
     _In_ PNR_VOLUME Volume,

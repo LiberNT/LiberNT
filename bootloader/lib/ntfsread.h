@@ -18,6 +18,11 @@ VOID
 NrReleaseVolume(
     _In_ PNR_VOLUME Volume);
 
+BOOLEAN
+NrPathExists(
+    _In_ PNR_VOLUME Volume,
+    _In_ PCSTR Path);
+
 PNR_STREAM
 NrOpenPath(
     _In_ PNR_VOLUME Volume,
