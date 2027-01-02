@@ -50,7 +50,9 @@ START_TEST(BroadcastPointer)
     static const UINT Messages[] = { LB_GETTEXT, CB_GETLBTEXT, LB_GETITEMRECT };
     static const struct { DWORD Flags; BOOL Delivered; } Modes[] =
     {
-        { 0, TRUE }, { BSF_FORCEIFHUNG, TRUE }, { BSF_POSTMESSAGE, FALSE }, { BSF_SENDNOTIFYMESSAGE, FALSE }
+        /* Without BSF_FORCEIFHUNG a hung window of another program can end the broadcast */
+        { BSF_FORCEIFHUNG, TRUE }, { BSF_FORCEIFHUNG | BSF_SENDNOTIFYMESSAGE, FALSE },
+        { BSF_POSTMESSAGE, FALSE }, { BSF_SENDNOTIFYMESSAGE, FALSE }
     };
     static WCHAR Buffer[2048];
     WNDCLASSW Class = { 0 };
