@@ -102,6 +102,38 @@ static void TestScroll(LONG dy, BOOL blankRows, BOOL framed, const char *name)
     ok(FrameMoveMatches(Original, Expected, STRIDE, &move), "%s: the found move does not match\n", name);
 }
 
+static void TestMoveInterior(void)
+{
+    static UINT32 previous[264][272], current[264][272];
+    FRAME_MOVE move = Move(0, 0, 8, 4, 264, 260);
+    const BYTE *before = (const BYTE *)previous, *after = (const BYTE *)current;
+    UINT32 stride = sizeof(previous[0]);
+
+    memset(previous, 0, sizeof(previous));
+    memset(current, 0, sizeof(current));
+    ok(!FrameMoveMatches(before, after, stride, &move), "copied a flat interior\n");
+    current[4][8] = 1;
+    current[69][80] = 2;
+    ok(!FrameMoveMatches(before, after, stride, &move), "copied for an edge and an unsampled row\n");
+
+    previous[64][64] = current[68][72] = 3;
+    ok(FrameMoveMatches(before, after, stride, &move), "missed the first interior sample\n");
+    previous[64][64] = current[68][72] = 0;
+    previous[176][191] = current[180][199] = 4;
+    ok(FrameMoveMatches(before, after, stride, &move), "missed the last interior sample\n");
+
+    memset(previous, 0, sizeof(previous));
+    memset(current, 0, sizeof(current));
+    move.Dest.right--;
+    ok(FrameMoveMatches(before, after, stride, &move), "filtered a narrow move\n");
+    move.Dest.right++;
+    move.Dest.bottom--;
+    ok(FrameMoveMatches(before, after, stride, &move), "filtered a short move\n");
+    move.Dest.bottom++;
+    memset(current, 0xff, sizeof(current));
+    ok(!FrameMoveMatches(before, after, stride, &move), "accepted a repaint as a move\n");
+}
+
 START_TEST(FrameMove)
 {
     FRAME_MOVE move;
@@ -118,6 +150,7 @@ START_TEST(FrameMove)
     TestClip(Move(0, 0, 10, 10, 10, 20), FALSE, 0, 0, 0, 0, 0, 0, "empty");
     TestClip(Move(-2000000000, 0, 2000000000, 0, 2000000010, 10), FALSE, 0, 0, 0, 0, 0, 0, "extreme offset");
 
+    TestMoveInterior();
     TestApply(7, 0, "right");
     TestApply(-7, 0, "left");
     TestApply(0, 9, "down");
