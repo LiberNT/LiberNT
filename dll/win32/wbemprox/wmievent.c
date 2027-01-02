@@ -47,7 +47,6 @@ struct _WMI_WATCH
     IStream *SinkStream;
     HANDLE Cancel;
     HANDLE Thread;
-    DWORD ThreadId;
     SRWLOCK Lock;
     CONDITION_VARIABLE Arrived;
     ULONG PendingCount;
@@ -261,7 +260,7 @@ WmiWatchReport(WMI_WATCH *Watch, IWbemObjectSink *Sink, ULONG Kind, IWbemClassOb
     {
         return;
     }
-    if (WmiObjectMatches(Event, Watch->Query))
+    if (WmiObjectMatches(Event, Watch->Query) && WaitForSingleObject(Watch->Cancel, 0) != WAIT_OBJECT_0)
     {
         if (Sink)
             IWbemObjectSink_Indicate(Sink, 1, &Event);
@@ -410,7 +409,7 @@ WmiWatchCreate(const WCHAR *Namespace, const WCHAR *Text, WMI_WATCH_ENUMERATE En
     if (SUCCEEDED(hr))
     {
         Watch->Refs = 2;
-        if (!(Watch->Thread = CreateThread(NULL, 0, WmiWatchThread, Watch, CREATE_SUSPENDED, &Watch->ThreadId)))
+        if (!(Watch->Thread = CreateThread(NULL, 0, WmiWatchThread, Watch, CREATE_SUSPENDED, NULL)))
         {
             hr = HRESULT_FROM_WIN32(GetLastError());
             Watch->Refs = 1;
@@ -444,12 +443,7 @@ WmiWatchClose(WMI_WATCH *Watch)
 
     SetEvent(Watch->Cancel);
     WakeAllConditionVariable(&Watch->Arrived);
-    /* The sink may close its own watch from a call of the watch. */
-    if (GetCurrentThreadId() != Watch->ThreadId &&
-        FAILED(CoWaitForMultipleHandles(CWMO_DISPATCH_CALLS, INFINITE, 1, &Watch->Thread, &Index)))
-    {
-        WaitForSingleObject(Watch->Thread, INFINITE);
-    }
+    CoWaitForMultipleHandles(COWAIT_DEFAULT, 0, 1, &Watch->Thread, &Index);
     WmiWatchRelease(Watch);
 }
 
