@@ -247,7 +247,9 @@ LdrQueryProcessModuleInformation(
 VOID
 NTAPI
 LdrSetDllManifestProber(
-    _In_ PLDR_MANIFEST_PROBER_ROUTINE Routine);
+    _In_opt_ PLDR_MANIFEST_PROBER_ROUTINE ManifestProberRoutine,
+    _In_opt_ PLDR_CREATE_ACTCTX_LANGUAGE_ROUTINE CreateActCtxLanguageRoutine,
+    _In_opt_ PLDR_RELEASE_ACTCTX_ROUTINE ReleaseActCtxRoutine);
 
 NTSTATUS
 NTAPI

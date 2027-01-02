@@ -11,13 +11,19 @@
 #include <debug.h>
 
 extern PLDR_MANIFEST_PROBER_ROUTINE LdrpManifestProberRoutine;
+extern PLDR_CREATE_ACTCTX_LANGUAGE_ROUTINE LdrpCreateActCtxLanguageW;
+extern PLDR_RELEASE_ACTCTX_ROUTINE LdrpReleaseActCtxW;
 
 VOID
 NTAPI
 LdrSetDllManifestProber(
-    _In_ PLDR_MANIFEST_PROBER_ROUTINE Prober)
+    _In_opt_ PLDR_MANIFEST_PROBER_ROUTINE ManifestProberRoutine,
+    _In_opt_ PLDR_CREATE_ACTCTX_LANGUAGE_ROUTINE CreateActCtxLanguageRoutine,
+    _In_opt_ PLDR_RELEASE_ACTCTX_ROUTINE ReleaseActCtxRoutine)
 {
-    LdrpManifestProberRoutine = Prober;
+    LdrpManifestProberRoutine = ManifestProberRoutine;
+    LdrpCreateActCtxLanguageW = CreateActCtxLanguageRoutine;
+    LdrpReleaseActCtxW = ReleaseActCtxRoutine;
 }
 
 /* The callback is never called */

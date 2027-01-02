@@ -459,6 +459,7 @@
     SVC_(Wow64QueryInformationProcess64, 5)
     SVC_(Wow64ReadVirtualMemory64, 7)
     SVC_(Wow64WriteVirtualMemory64, 7)
+    SVC_(Wow64CallFunction64, 7)
 #endif
 
 #ifdef SYSFUNCS_DEFAULT_PATCHABLE
