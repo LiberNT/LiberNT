@@ -111,6 +111,7 @@ list(APPEND SOURCE
     DialogShellFont.c
     DialogOwnerDestroyed.c
     DestroyedSubMenu.c
+    DisabledImeInputLanguage.c
     DisplayConfigTarget.c
     DM_REPOSITION.c
     Dpi.c

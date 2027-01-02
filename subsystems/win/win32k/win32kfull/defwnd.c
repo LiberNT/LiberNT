@@ -2459,7 +2459,7 @@ W32kDefWindowProc(
 
         case WM_INPUTLANGCHANGEREQUEST:
             if (W32kGetCurrentThread() != NULL)
-                W32kActivateKeyboardLayoutLocked(W32kGetCurrentThread(), (HKL)LParam, 0);
+                W32kActivateKeyboardLayoutLocked(W32kGetCurrentThread(), (HKL)LParam, KLF_SETFORPROCESS);
             return 0;
 
         case WM_INPUTLANGCHANGE:

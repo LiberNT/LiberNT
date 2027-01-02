@@ -666,7 +666,7 @@ W32kSetFocusWindowLocked(
     if (W32kWindowAlive(Window) && (PW32K_WINDOW)Input->Focus == Window && Window->Thread == W32kGetCurrentThread() &&
         W32kOwnsKeyboardInput(Window->Thread))
     {
-        W32kSyncForegroundLayout(Window->Thread);
+        W32kFollowForegroundLayout(Window->Thread);
     }
     if (W32kWindowAlive(Window) && (PW32K_WINDOW)Input->Focus == Window)
     {

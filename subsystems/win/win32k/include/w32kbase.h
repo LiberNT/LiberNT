@@ -208,7 +208,8 @@ typedef struct _W32K_FULL_CALLBACKS
     VOID (NTAPI *WindowStationDelete)(_Inout_ PW32K_WINSTA WindowStation);
     HWND (NTAPI *TopLevelWindow)(_In_ HWND Window);
     VOID (NTAPI *FontSmoothingChanged)(_In_ ULONG Smoothing, _In_ ULONG Type, _In_ ULONG Orientation, _In_ ULONG Contrast);
-    VOID (NTAPI *KeyboardLayoutChanged)(_In_ PW32K_THREAD W32Thread, _In_ HKL Layout, _In_ BOOLEAN Activated, _In_ BOOLEAN TellShell);
+    VOID (NTAPI *KeyboardLayoutChanged)(_In_ PW32K_THREAD W32Thread, _In_ HKL Layout, _In_ BOOLEAN Activated,
+                                        _In_ BOOLEAN ForProcess, _In_ BOOLEAN TellShell);
     VOID (NTAPI *KeyboardLayoutLeaving)(_In_ PW32K_THREAD W32Thread, _In_opt_ HKL Layout);
     VOID (NTAPI *WallpaperChanged)(_In_ const W32K_WALLPAPER_SETTINGS *Settings, _In_ BOOLEAN Load, _In_ UINT Flags);
     VOID (NTAPI *CursorSchemeChanged)(_In_ BOOLEAN DefaultUser);
