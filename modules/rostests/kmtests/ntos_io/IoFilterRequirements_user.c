@@ -606,6 +606,7 @@ static VOID CheckReinstallDisabled(DEVINST Bus)
     ok(CM_Get_Child(&Child, Bus, 0) == CR_SUCCESS && CM_Get_DevNode_Status(&Status, &Problem, Child, 0) == CR_SUCCESS &&
        !(Status & DN_HAS_PROBLEM),
        "The reinstalled child kept problem %lu (status 0x%lx)\n", Problem, Status);
+    trace("The child after its uninstall and the root rescan: status 0x%08lx, problem %lu\n", Status, Problem);
 }
 
 /* A device that fails once its drivers are added gets its remove request and starts over with one stack only */
@@ -1647,14 +1648,16 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
     ok(Success, "Installing the bus fixture failed: %lu\n", GetLastError());
     if (Success && Mode == FixtureReregister)
     {
-        ok(ChildStarted(Device->DevInst, TEST_WAIT_MS), "The child the bus reported was not installed and started\n");
-        if (ChildStarted(Device->DevInst, 0))
+        Started = ChildStarted(Device->DevInst, TEST_WAIT_MS);
+        ok(Started, "The child the bus reported was not installed and started\n");
+        if (Started)
             CheckReregister(Devices, Device);
     }
     else if (Success && Mode == FixtureReinstallDisabled)
     {
-        ok(ChildStarted(Device->DevInst, TEST_WAIT_MS), "The child the bus reported was not installed and started\n");
-        if (ChildStarted(Device->DevInst, 0))
+        Started = ChildStarted(Device->DevInst, TEST_WAIT_MS);
+        ok(Started, "The child the bus reported was not installed and started\n");
+        if (Started)
             CheckReinstallDisabled(Device->DevInst);
     }
     else if (Success && Mode == FixtureMessages)

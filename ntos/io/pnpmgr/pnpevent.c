@@ -390,7 +390,6 @@ NtGetPlugPlayEvent(
     return Status;
 }
 
-/* A rescan from user mode asks every device below the named one for its children, as CM_Reenumerate_DevNode documents */
 static
 VOID
 PiFlagStartedDevices(

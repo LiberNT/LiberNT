@@ -80,7 +80,6 @@ static BOOL ReadQueries(PDWORD First, PDWORD Second)
     return *First != MAXDWORD && *Second != MAXDWORD;
 }
 
-/* CM_Reenumerate_DevNode documents that it enumerates the devices of the device and of all of its children */
 static VOID CheckRescan(DEVINST Device, PCWSTR Name, BOOL AsksFirst, BOOL AsksSecond)
 {
     DWORD First, Second, FirstNow, SecondNow;
@@ -125,7 +124,6 @@ static BOOL CreateSoftwareDevice(HANDLE Created)
     return TRUE;
 }
 
-/* A new child of the root is no rescan, which would ask both children every time; the install of a child may ask it too */
 static VOID CheckSoftwareDevice(VOID)
 {
     ULONG Round, Quiet = 0;
