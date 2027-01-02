@@ -1587,17 +1587,22 @@ PDO_HandlePower(
     if (IoStack->MinorFunction == IRP_MN_SET_POWER)
     {
         PDODeviceExtension = (PPDO_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
-        if (IoStack->Parameters.Power.Type == DevicePowerState &&
-            IoStack->Parameters.Power.State.DeviceState == PowerDeviceD0)
+        if (IoStack->Parameters.Power.Type == DevicePowerState)
         {
-            USBCCGP_PdoCompleteIdleIrp(PDODeviceExtension, STATUS_SUCCESS);
+            if (IoStack->Parameters.Power.State.DeviceState == PowerDeviceD0)
+            {
+                USBCCGP_PdoCompleteIdleIrp(PDODeviceExtension, STATUS_SUCCESS);
+            }
+            else if (IoStack->Parameters.Power.State.DeviceState == PowerDeviceD3)
+            {
+                USBCCGP_PdoCompleteIdleIrp(PDODeviceExtension, STATUS_POWER_STATE_INVALID);
+            }
         }
         else if (IoStack->Parameters.Power.Type == SystemPowerState &&
                  IoStack->Parameters.Power.State.SystemState != PowerSystemWorking)
         {
             USBCCGP_PdoCompleteIdleIrp(PDODeviceExtension, STATUS_CANCELLED);
         }
-        /* TODO: complete the idle request with STATUS_POWER_STATE_INVALID on a D3 request */
     }
 
     switch (IoStack->MinorFunction)
