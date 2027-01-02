@@ -5,159 +5,70 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <assert.h>
-#include <string.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <acpifault.h>
-#include <acpival.h>
+#include <hal.h>
+#include <hostrt.h>
 
-typedef size_t SIZE_T, PFN_COUNT;
-typedef uintptr_t ULONG_PTR;
-typedef int32_t LONG, NTSTATUS;
-typedef union { ULONGLONG QuadPart; ULONG LowPart; } PHYSICAL_ADDRESS;
-typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
-typedef struct { ULONG Size; PVOID AcpiTable; ULONG AcpiTableSize; } LOADER_PARAMETER_EXTENSION, *PLOADER_PARAMETER_EXTENSION;
-typedef struct
-{
-    struct { PCSTR Identifier; ULONG IdentifierLength, ConfigurationDataLength; } ComponentEntry;
-    PVOID ConfigurationData;
-} CONFIGURATION_COMPONENT_DATA, *PCONFIGURATION_COMPONENT_DATA;
-typedef struct
-{
-    LIST_ENTRY MemoryDescriptorListHead;
-    PCONFIGURATION_COMPONENT_DATA ConfigurationRoot;
-    PLOADER_PARAMETER_EXTENSION Extension;
-} LOADER_PARAMETER_BLOCK, *PLOADER_PARAMETER_BLOCK;
-typedef struct
-{
-    LIST_ENTRY ListEntry;
-    ULONG MemoryType, BasePage, PageCount;
-} MEMORY_ALLOCATION_DESCRIPTOR, *PMEMORY_ALLOCATION_DESCRIPTOR;
-typedef struct { ULONG Type; struct { struct { ULONG DataSize; } DeviceSpecificData; } u; }
-    CM_PARTIAL_RESOURCE_DESCRIPTOR, *PCM_PARTIAL_RESOURCE_DESCRIPTOR;
-typedef struct { ULONG Count; CM_PARTIAL_RESOURCE_DESCRIPTOR PartialDescriptors[1]; }
-    CM_PARTIAL_RESOURCE_LIST, *PCM_PARTIAL_RESOURCE_LIST;
-typedef struct { PHYSICAL_ADDRESS RsdpAddress, RsdtAddress; } ACPI_BIOS_MULTI_NODE, *PACPI_BIOS_MULTI_NODE;
-
-#pragma pack(push, 1)
-#include "acpi_desc.h"
-typedef struct { DESCRIPTION_HEADER Header; ULONG facs, dsdt; UCHAR Rest[96]; PHYSICAL_ADDRESS x_dsdt; } FADT, *PFADT;
-#pragma pack(pop)
-typedef struct { LIST_ENTRY Links; DESCRIPTION_HEADER Header; } ACPI_CACHED_TABLE, *PACPI_CACHED_TABLE;
-
-#define ASSERT assert
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "Line %d failed: %s\n", __LINE__, #x); abort(); } } while (0)
-#define _In_opt_
-#define CODE_SEG(s)
-#define PAGE_SHIFT 12
-#define PAGE_SIZE (1u << PAGE_SHIFT)
-#define MAXULONG_PTR UINTPTR_MAX
-#define MAXULONGLONG UINT64_MAX
-#define HALP_ACPI_MAX_PHYSICAL_ADDRESS MAXULONGLONG
-#define FIELD_OFFSET(t, f) offsetof(t, f)
-#define RTL_SIZEOF_THROUGH_FIELD(t, f) (offsetof(t, f) + sizeof(((t *)0)->f))
+#undef CONTAINING_RECORD
 #define CONTAINING_RECORD(p, t, f) ((t *)((char *)(p) - offsetof(t, f)))
-#define InitializeListHead(p) ((p)->Flink = (p)->Blink = (p))
-#define ReadAcquire(p) __atomic_load_n(p, __ATOMIC_ACQUIRE)
-#define WriteRelease(p, v) __atomic_store_n(p, v, __ATOMIC_RELEASE)
-#define InterlockedCompareExchange(p, v, e) __sync_val_compare_and_swap(p, e, v)
-#define RtlCopyMemory memcpy
-#define RtlZeroMemory(p, n) memset(p, 0, n)
-#define RtlEqualMemory(a, b, n) (!memcmp(a, b, n))
-#define NT_SUCCESS(s) ((s) >= 0)
-#define STATUS_SUCCESS 0
-#define STATUS_NOT_FOUND (-1)
-#define STATUS_DEVICE_NOT_READY (-2)
-#define KeFindConfigurationNextEntry(c, a, b, k, previous) (*(previous) ? NULL : (c))
-#define CmResourceTypeDeviceSpecific 5
-#define LoaderFree 1
-#define LoaderBad 2
-#define RSDT_SIGNATURE 0x54445352
-#define XSDT_SIGNATURE 0x54445358
-#define FADT_SIGNATURE 0x50434146
-#define DSDT_SIGNATURE 0x54445344
-#define SSDT_SIGNATURE 0x54445353
+#include "ntos/hal/generic/acpi/tables.c"
 
-static void
-InsertTailList(PLIST_ENTRY Head, PLIST_ENTRY Link)
+PCONFIGURATION_COMPONENT_DATA NTAPI
+KeFindConfigurationNextEntry(PCONFIGURATION_COMPONENT_DATA Child, CONFIGURATION_CLASS Class, CONFIGURATION_TYPE Type,
+                             PULONG Key, PCONFIGURATION_COMPONENT_DATA *Next)
 {
-    Link->Blink = Head->Blink;
-    Link->Flink = Head;
-    Head->Blink->Flink = Link;
-    Head->Blink = Link;
+    HOST_CHECK(Class == AdapterClass && Type == MultiFunctionAdapter && !Key);
+    return *Next ? NULL : Child;
 }
-
-static void
-RemoveEntryList(PLIST_ENTRY Link)
-{
-    Link->Blink->Flink = Link->Flink;
-    Link->Flink->Blink = Link->Blink;
-}
-
-static PLIST_ENTRY
-RemoveHeadList(PLIST_ENTRY Head)
-{
-    PLIST_ENTRY Link = Head->Flink;
-    RemoveEntryList(Link);
-    return Link;
-}
-
-#define IsListEmpty(Head) ((Head)->Flink == (Head))
 
 static UCHAR Firmware[8 * PAGE_SIZE];
-static _Alignas(16) UCHAR Cache[16 * PAGE_SIZE];
+static DECLSPEC_ALIGN(16) UCHAR Cache[16 * PAGE_SIZE];
 static ULONG Maps, Unmaps, Used, Faults[32];
 static BOOLEAN FailAllocation;
-static PVOID HalpProbeReader(void);
-static PVOID
+
+PVOID NTAPI
 HalpMapPhysicalMemory64(PHYSICAL_ADDRESS Address, PFN_COUNT Pages)
 {
-    assert(Address.QuadPart >= PAGE_SIZE && Address.QuadPart / PAGE_SIZE + Pages <= 8);
-    CHECK(!HalpProbeReader());
+    if (Address.QuadPart < PAGE_SIZE || (ULONG64)Address.QuadPart >= sizeof(Firmware) ||
+        Pages > RTL_NUMBER_OF(Firmware) / PAGE_SIZE - Address.QuadPart / PAGE_SIZE)
+        HostFail("firmware mapping outside the test image");
+    HOST_CHECK(!HalAcpiGetTable(NULL, XSDT_SIGNATURE));
     ++Maps;
     return &Firmware[Address.QuadPart];
 }
 
-static void
+VOID NTAPI
 HalpUnmapVirtualAddress(PVOID Pointer, PFN_COUNT Pages)
 {
-    assert(Pointer && Pages);
+    HOST_CHECK(Pointer && Pages);
     ++Unmaps;
 }
 
-static ULONGLONG
-HalpAllocPhysicalMemory(PLOADER_PARAMETER_BLOCK Block, ULONGLONG Max, PFN_COUNT Pages, BOOLEAN Align)
+ULONG64 NTAPI
+HalpAllocPhysicalMemory(PLOADER_PARAMETER_BLOCK Block, ULONG64 Max, PFN_NUMBER Pages, BOOLEAN Align)
 {
-    assert(Block && Max == MAXULONGLONG && !Align);
+    HOST_CHECK(Block && Max == HALP_ACPI_MAX_PHYSICAL_ADDRESS && !Align);
     if (FailAllocation)
         return 0;
     Used += Pages;
-    assert(Used < 16);
+    HOST_CHECK(Used < 16);
     return (Used + 1 - Pages) * PAGE_SIZE;
 }
 
-static PVOID
+PVOID NTAPI
 HalpAcpiMapCachedTable(PHYSICAL_ADDRESS Address, PFN_COUNT Pages)
 {
-    assert(Address.QuadPart + Pages * PAGE_SIZE <= sizeof(Cache));
+    if ((ULONG64)Address.QuadPart >= sizeof(Cache) || Pages > (sizeof(Cache) - Address.QuadPart) / PAGE_SIZE)
+        HostFail("ACPI table outside the test cache");
     return Cache + Address.QuadPart;
 }
 
 VOID HalpAcpiRecordFault(ULONG Signature, ULONG Reason, ULONG Type, ULONG Offset, ULONG A, ULONG B)
 {
     (void)Signature; (void)Type; (void)Offset; (void)A; (void)B;
-    assert(Reason < RTL_NUMBER_OF(Faults));
+    if (Reason >= RTL_NUMBER_OF(Faults))
+        HostFail("unexpected ACPI fault %u", Reason);
     ++Faults[Reason];
 }
-
-VOID DbgPrint(PCSTR Format, ...) { (void)Format; }
-
-extern LIST_ENTRY HalpAcpiTableCacheList;
-#include <acpilookup.h>
-#include "acpi_cache.h"
-
-static PVOID HalpProbeReader(void) { return HalAcpiGetTable(NULL, XSDT_SIGNATURE); }
 
 static void
 Checksum(PDESCRIPTION_HEADER Header)
@@ -176,9 +87,9 @@ TestRoot(ULONG Width, BOOLEAN Tables)
     LOADER_PARAMETER_BLOCK Block = {0};
     LOADER_PARAMETER_EXTENSION Ext = {.Size = sizeof(Ext)};
     CONFIGURATION_COMPONENT_DATA Component = {0};
-    _Alignas(8) UCHAR Payload[sizeof(CM_PARTIAL_RESOURCE_LIST) + sizeof(ACPI_BIOS_MULTI_NODE)] = {0};
+    DECLSPEC_ALIGN(8) UCHAR Payload[sizeof(CM_PARTIAL_RESOURCE_LIST) + sizeof(ACPI_BIOS_MULTI_NODE)] = {0};
     PCM_PARTIAL_RESOURCE_LIST List = (PCM_PARTIAL_RESOURCE_LIST)Payload;
-    ACPI_BIOS_MULTI_NODE Node = {{0x1234}, {0x1ff0}};
+    ACPI_BIOS_MULTI_NODE Node = {.RsdpAddress.QuadPart = 0x1234, .RsdtAddress.QuadPart = 0x1ff0};
     PDESCRIPTION_HEADER Root = (PDESCRIPTION_HEADER)(Firmware + Node.RsdtAddress.QuadPart);
     PFADT Fixed = (PFADT)(Firmware + 0x3000);
     PDESCRIPTION_HEADER Dsdt = (PDESCRIPTION_HEADER)(Firmware + 0x4000);
@@ -194,7 +105,7 @@ TestRoot(ULONG Width, BOOLEAN Tables)
     memset(Firmware, 0, sizeof(Firmware));
     InitializeListHead(&Block.MemoryDescriptorListHead);
     InsertTailList(&Block.MemoryDescriptorListHead, &Memory.ListEntry);
-    CHECK(HalpAcpiTableCacheInit(&Block) == STATUS_NOT_FOUND);
+    HOST_CHECK(HalpAcpiTableCacheInit(&Block) == STATUS_NOT_FOUND);
     Block.ConfigurationRoot = &Component;
     Block.Extension = &Ext;
     Component.ComponentEntry.Identifier = "ACPI BIOS";
@@ -205,16 +116,16 @@ TestRoot(ULONG Width, BOOLEAN Tables)
     List->PartialDescriptors[0].u.DeviceSpecificData.DataSize = sizeof(Node);
     memcpy(List + 1, &Node, sizeof(Node));
     Component.ComponentEntry.ConfigurationDataLength = sizeof(Payload) - 1;
-    CHECK(HalpAcpiTableCacheInit(&Block) == STATUS_NOT_FOUND);
-    CHECK(!Maps);
+    HOST_CHECK(HalpAcpiTableCacheInit(&Block) == STATUS_NOT_FOUND);
+    HOST_CHECK(!Maps);
     Component.ComponentEntry.ConfigurationDataLength++;
     Root->Signature = SSDT_SIGNATURE;
     Root->Length = sizeof(*Root) + Width * RTL_NUMBER_OF(Entries) + 1;
     for (ULONG i = 0; i < RTL_NUMBER_OF(Entries); ++i)
         memcpy((PUCHAR)(Root + 1) + (SIZE_T)i * Width, Entries + i, Width);
     Checksum(Root);
-    CHECK(HalpAcpiTableCacheInit(&Block) == STATUS_NOT_FOUND);
-    CHECK(!Used && Maps == Unmaps && !HalpProbeReader());
+    HOST_CHECK(HalpAcpiTableCacheInit(&Block) == STATUS_NOT_FOUND);
+    HOST_CHECK(!Used && Maps == Unmaps && !HalAcpiGetTable(NULL, XSDT_SIGNATURE));
 
     if (Tables)
     {
@@ -255,8 +166,8 @@ TestRoot(ULONG Width, BOOLEAN Tables)
     Truncated->Signature = SSDT_SIGNATURE;
     Truncated->Length = 0x1000;
     FailAllocation = TRUE;
-    CHECK(!HalAcpiGetTable(&Block, FADT_SIGNATURE));
-    CHECK(!Used && Maps == Unmaps);
+    HOST_CHECK(!HalAcpiGetTable(&Block, FADT_SIGNATURE));
+    HOST_CHECK(!Used && Maps == Unmaps);
     FailAllocation = FALSE;
     if (Width == 4)
     {
@@ -267,15 +178,16 @@ TestRoot(ULONG Width, BOOLEAN Tables)
         Ext.AcpiTableSize = sizeof(Override);
     }
     Found = HalAcpiGetTable(&Block, FADT_SIGNATURE);
-    CHECK(Found && Found != &Fixed->Header && Found != &Override);
-    CHECK(HalpAcpiFirmwareDescribesDevices() == (Width == 8));
-    CHECK(HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCHS ", "BXPC    "));
-    CHECK(HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCHS X", "BXPC    Y"));
-    CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCHS", NULL));
-    CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, NULL, "BXPC"));
-    CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, NULL, "BXPC   "));
-    CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, "bochs ", NULL));
-    CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCH", NULL));
+    if (!Found || Found == &Fixed->Header || Found == &Override)
+        HostFail("expected a cached copy of the fixed table");
+    HOST_CHECK(HalpAcpiFirmwareDescribesDevices() == (Width == 8));
+    HOST_CHECK(HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCHS ", "BXPC    "));
+    HOST_CHECK(HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCHS X", "BXPC    Y"));
+    HOST_CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCHS", NULL));
+    HOST_CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, NULL, "BXPC"));
+    HOST_CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, NULL, "BXPC   "));
+    HOST_CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, "bochs ", NULL));
+    HOST_CHECK(!HaliGetCachedAcpiTable(FADT_SIGNATURE, "BOCH", NULL));
     if (Tables)
     {
         const UCHAR Ids[] = {3, 1, 1, 4};
@@ -287,26 +199,27 @@ TestRoot(ULONG Width, BOOLEAN Tables)
         {
             if (Table->Signature != SSDT_SIGNATURE)
                 continue;
-            CHECK(Count < RTL_NUMBER_OF(Ids));
-            CHECK(Table->OEMTableID[7] == Ids[Count]);
-            CHECK(Table->OEMID[5] == (Count == 1));
-            CHECK(!Table->Revision);
+            if (Count >= RTL_NUMBER_OF(Ids))
+                HostFail("unexpected extra SSDT");
+            HOST_CHECK(Table->OEMTableID[7] == Ids[Count]);
+            HOST_CHECK(Table->OEMID[5] == (Count == 1));
+            HOST_CHECK(!Table->Revision);
             Count++;
         }
-        CHECK(Count == RTL_NUMBER_OF(Ids));
+        HOST_CHECK(Count == RTL_NUMBER_OF(Ids));
     }
     else
-        CHECK(!HalAcpiGetTable(NULL, SSDT_SIGNATURE));
-    CHECK(!!HalAcpiGetTable(NULL, DSDT_SIGNATURE) == (Width == 8));
-    CHECK(Faults[HalpAcpiFaultBadLength] == 2 && Faults[HalpAcpiFaultEntryLength] == 1);
-    CHECK(Faults[HalpAcpiFaultBadChecksum] == (Width == 8) + (ULONG)Tables);
-    CHECK(HalpAcpiRsdpAddress.QuadPart == 0x1234 && HalpAcpiRootTablePhysicalAddress.QuadPart == 0x1ff0);
+        HOST_CHECK(!HalAcpiGetTable(NULL, SSDT_SIGNATURE));
+    HOST_CHECK(!!HalAcpiGetTable(NULL, DSDT_SIGNATURE) == (Width == 8));
+    HOST_CHECK(Faults[HalpAcpiFaultBadLength] == 2 && Faults[HalpAcpiFaultEntryLength] == 1);
+    HOST_CHECK(Faults[HalpAcpiFaultBadChecksum] == (Width == 8) + (ULONG)Tables);
+    HOST_CHECK(HalpAcpiRsdpAddress.QuadPart == 0x1234 && HalpAcpiRootTablePhysicalAddress.QuadPart == 0x1ff0);
     ULONG Before = Maps;
     memset(Firmware, 0, sizeof(Firmware));
     memset(&Override, 0, sizeof(Override));
-    CHECK(HalpAcpiTableCacheInit(&Block) == STATUS_SUCCESS);
-    CHECK(Found == HalAcpiGetTable(NULL, FADT_SIGNATURE) && Found->Signature == FADT_SIGNATURE);
-    CHECK(Maps == Before && Maps == Unmaps);
+    HOST_CHECK(HalpAcpiTableCacheInit(&Block) == STATUS_SUCCESS);
+    HOST_CHECK(Found == HalAcpiGetTable(NULL, FADT_SIGNATURE) && Found->Signature == FADT_SIGNATURE);
+    HOST_CHECK(Maps == Before && Maps == Unmaps);
 }
 
 int main(void)
@@ -314,5 +227,5 @@ int main(void)
     TestRoot(8, FALSE);
     TestRoot(4, FALSE);
     TestRoot(8, TRUE);
-    return 0;
+    return HOST_CHECK_DONE();
 }
