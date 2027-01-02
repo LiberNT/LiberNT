@@ -38,6 +38,7 @@ NTSTATUS
 AfdGetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     const ULONG Room = IrpSp->Parameters.DeviceIoControl.OutputBufferLength;
+    const ULONG StateSize = AfdIs32bitIoctl(Irp) ? sizeof(SOCK_SHARED_INFO32) : sizeof(SOCK_SHARED_INFO);
     PAFD_FCB FCB = IrpSp->FileObject->FsContext;
     const VOID *Source;
     NTSTATUS Status;
@@ -45,8 +46,8 @@ AfdGetContext(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     AfdLock(FCB);
 
-    Source = Room == sizeof(FCB->SharedData) ? &FCB->SharedData : FCB->Context;
-    Length = Room == sizeof(FCB->SharedData) ? Room : FCB->ContextSize;
+    Source = Room == StateSize ? &FCB->SharedData : FCB->Context;
+    Length = Room == StateSize ? Room : FCB->ContextSize;
     Status = Source ? AfdWriteOutput(Irp, Source, min(Room, Length)) : STATUS_INVALID_PARAMETER;
     if (!NT_SUCCESS(Status))
         Length = 0;

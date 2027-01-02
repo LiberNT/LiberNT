@@ -22,6 +22,7 @@ extern void func_GetAddrInfoEx(void);
 extern void func_MulticastInterface(void);
 extern void func_MulticastLoopback(void);
 extern void func_AcceptNullAddress(void);
+extern void func_ConnectExContext(void);
 extern void func_Wsock32Options(void);
 extern void func_SocketCreateFails(void);
 extern void func_SocketTimeouts(void);
@@ -123,6 +124,7 @@ const struct test winetest_testlist[] =
     { "MulticastInterface", func_MulticastInterface },
     { "MulticastLoopback", func_MulticastLoopback },
     { "AcceptNullAddress", func_AcceptNullAddress },
+    { "ConnectExContext", func_ConnectExContext },
     { "Wsock32Options", func_Wsock32Options },
     { "SocketCreateFails", func_SocketCreateFails },
     { "SocketTimeouts", func_SocketTimeouts },

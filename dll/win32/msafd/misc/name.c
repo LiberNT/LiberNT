@@ -69,7 +69,7 @@ ReturnName(
     Error = MsafdBeginCall(&Call);
     if (Error != NO_ERROR)
         return Error;
-    if (Peer && !MsafdDriverConnected(&Call, Socket))
+    if (Peer && !MsafdProgramConnected(&Call, Socket))
         Error = WSAENOTCONN;
     else if (MsafdCopy(&Room, NameLength, sizeof(Room)) != NO_ERROR || !Name)
         Error = WSAEFAULT;
@@ -129,7 +129,7 @@ ShutdownSocket(
     NTSTATUS Status;
     INT Error;
 
-    if (!MsafdIsConnectionless(Socket) && !MsafdDriverConnected(Call, Socket))
+    if (!MsafdIsConnectionless(Socket) && !MsafdProgramConnected(Call, Socket))
         return WSAENOTCONN;
     Info.DisconnectType = MsafdDisconnectType(How);
     if (!Info.DisconnectType)
@@ -223,7 +223,7 @@ DisconnectWithData(
     Error = MsafdBeginCall(&Call);
     if (Error != NO_ERROR)
         return Error;
-    if (!MsafdIsConnectionless(Socket) && !MsafdDriverConnected(&Call, Socket))
+    if (!MsafdIsConnectionless(Socket) && !MsafdProgramConnected(&Call, Socket))
         Error = WSAENOTCONN;
     else if (How == SD_SEND && Buffer)
         Error = SetDisconnectData(&Call, Socket, Buffer);

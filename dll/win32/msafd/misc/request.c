@@ -296,6 +296,7 @@ MsafdStoreContext(
 
     RtlZeroMemory(&Context, sizeof(Context));
     Context.SharedData = *Socket->SharedData;
+    Context.SharedData.ContextUpdatePending = FALSE;
     Context.LocalAddress = Socket->SharedData->WSLocalAddress;
     Context.RemoteAddress = Socket->SharedData->WSRemoteAddress;
     return TranslateNtStatusError(MsafdCallDriver(Call, Socket->Handle, IOCTL_AFD_SET_CONTEXT, &Context, sizeof(Context), NULL, 0,
@@ -314,6 +315,16 @@ MsafdDriverConnected(
         return TRUE;
     return MsafdCallDriver(Call, Socket->Handle, IOCTL_AFD_GET_CONTEXT, NULL, 0, &Shared, sizeof(Shared), NULL) == STATUS_SUCCESS
            && Shared.State == SocketConnected;
+}
+
+BOOLEAN
+MsafdProgramConnected(
+    _Inout_ PMSAFD_CALL Call,
+    _In_ PSOCKET_INFORMATION Socket)
+{
+    if (Socket->SharedData->State == SocketConnected)
+        return TRUE;
+    return !Socket->SharedData->ContextUpdatePending && MsafdDriverConnected(Call, Socket);
 }
 
 INT

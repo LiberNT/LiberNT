@@ -170,6 +170,7 @@ StartPendingConnect(
     _In_ ULONG RequestSize)
 {
     PSOCK_SHARED_INFO Shared = Socket->SharedData;
+    BOOLEAN UpdatePending = Shared->ContextUpdatePending;
     PPENDING_CONNECT Pending;
     NTSTATUS Status;
     INT Error;
@@ -197,9 +198,12 @@ StartPendingConnect(
     }
 
     Shared->NonBlockingConnect = TRUE;
+    Shared->ContextUpdatePending = FALSE;
     Pending->Iosb.Status = STATUS_PENDING;
     Status = NtDeviceIoControlFile((HANDLE)Socket->Handle, Pending->Call.Event, NULL, NULL, &Pending->Iosb, IOCTL_AFD_CONNECT, Request,
                                    RequestSize, NULL, 0);
+    if (!NT_SUCCESS(Status))
+        Shared->ContextUpdatePending = UpdatePending;
     if (Status != STATUS_PENDING)
         return EndPendingConnect(Pending, Status);
     if (QueueUserWorkItem(ConnectWorker, Pending, WT_EXECUTELONGFUNCTION))
@@ -398,6 +402,7 @@ WSPConnectEx(
     PSOCKET_INFORMATION Socket;
     PSOCK_SHARED_INFO Shared;
     SOCKADDR_STORAGE Name;
+    BOOLEAN UpdatePending;
     NTSTATUS Status;
     ULONG Size;
     INT Error = NO_ERROR;
@@ -422,10 +427,13 @@ WSPConnectEx(
            + MsafdBuildAddress(&Request.Info.RemoteAddress, &Name, SocketAddressLength);
     HoldConnectEvents(Socket);
     Shared->NonBlockingConnect = FALSE;
+    UpdatePending = Shared->ContextUpdatePending;
+    Shared->ContextUpdatePending = TRUE;
 
     Status = MsafdStartOverlapped(Handle, lpOverlapped, IOCTL_AFD_SUPER_CONNECT, &Request, Size, lpSendBuffer, dwSendDataLength);
     if (NT_SUCCESS(Status))
         return MsafdRefuse(WSA_IO_PENDING);
+    Shared->ContextUpdatePending = UpdatePending;
     SockReenableAsyncSelectEvent(Socket, FD_CONNECT | FD_WRITE);
     return MsafdRefuse(TranslateNtStatusError(Status));
 }

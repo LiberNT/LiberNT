@@ -20,6 +20,7 @@ list(APPEND SOURCE
     MulticastInterface.c
     MulticastLoopback.c
     AcceptNullAddress.c
+    ConnectExContext.c
     Wsock32Options.c
     SocketCreateFails.c
     SocketTimeouts.c
