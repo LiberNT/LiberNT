@@ -280,29 +280,17 @@ START_TEST(MenuPopup)
     DestroyWindow(Window);
 }
 
-
 static int get_color_brightness(COLORREF Color)
 {
     return (299 * GetRValue(Color) + 587 * GetGValue(Color) + 114 * GetBValue(Color)) / 1000;
 }
 
-static void test_menu_bar_contrast(HTHEME Theme)
+static void test_menu_bar_states(HTHEME Theme, HDC Dc)
 {
     static const int BarStates[] = {MBI_NORMAL, MBI_HOT, MBI_PUSHED};
-    BITMAPINFO Info = {{sizeof(BITMAPINFOHEADER), TEXT_WIDTH, -TEXT_HEIGHT, 1, 32, BI_RGB}};
     RECT Rect = {0, 0, TEXT_WIDTH, TEXT_HEIGHT};
     COLORREF SystemText = GetSysColor(COLOR_MENUTEXT);
-    HDC Dc;
-    HBITMAP Bitmap, OldBitmap;
-    DWORD *Bits;
     UINT Index;
-
-    Dc = CreateCompatibleDC(NULL);
-    Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
-    ok(Dc && Bitmap, "Could not create menu bar bitmap\n");
-    if (!Dc || !Bitmap)
-        goto done;
-    OldBitmap = SelectObject(Dc, Bitmap);
 
     for (Index = 0; Index < ARRAYSIZE(BarStates); Index++)
     {
@@ -324,13 +312,28 @@ static void test_menu_bar_contrast(HTHEME Theme)
         ok(abs(get_color_brightness(Text) - Brightness) >= 96,
            "Menu bar state %d has poor contrast for themed text %#lx on %#lx\n", State, Text, Background);
     }
-    SelectObject(Dc, OldBitmap);
+}
 
-done:
+static void test_menu_bar_contrast(HTHEME Theme)
+{
+    BITMAPINFO Info = {{sizeof(BITMAPINFOHEADER), TEXT_WIDTH, -TEXT_HEIGHT, 1, 32, BI_RGB}};
+    HDC Dc = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap, OldBitmap;
+    DWORD *Bits;
+
+    ok(Dc != NULL, "Could not create a memory DC\n");
+    if (!Dc)
+        return;
+    Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+    ok(Bitmap != NULL, "Could not create the menu bar bitmap\n");
     if (Bitmap)
+    {
+        OldBitmap = SelectObject(Dc, Bitmap);
+        test_menu_bar_states(Theme, Dc);
+        SelectObject(Dc, OldBitmap);
         DeleteObject(Bitmap);
-    if (Dc)
-        DeleteDC(Dc);
+    }
+    DeleteDC(Dc);
 }
 
 START_TEST(MenuBarContrast)
