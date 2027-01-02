@@ -2075,7 +2075,10 @@ W32kReleaseWindowInput(
     if ((PW32K_WINDOW)Input->Active == Window)
         W32kSetQueueWindow(&Input->Active, NULL);
     if ((PW32K_WINDOW)Input->Focus == Window)
+    {
         W32kSetQueueWindow(&Input->Focus, NULL);
+        W32kRetargetKeys(Input);
+    }
     if ((PW32K_WINDOW)Input->Capture == Window)
         W32kSetQueueWindow(&Input->Capture, NULL);
     if ((PW32K_WINDOW)Input->MenuOwner == Window)

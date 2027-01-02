@@ -658,9 +658,9 @@ W32kFreeWindowObject(
         InitializeListHead(&Window->ThreadLink);
     }
     W32kDelegateWindowDestroyed(W32kWindowHandle(Window));
+    W32kReleaseWindowInput(Window);
     W32kRemoveWindowMessages(Window);
     W32kFreeWindowPaint(Window);
-    W32kReleaseWindowInput(Window);
     W32kForegroundBoostWindowGone(Window);
     W32kFreeUipiFilter(&Window->MessageFilter);
     W32kShutdownBlockWindowGone(Window);
