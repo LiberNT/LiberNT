@@ -30,6 +30,9 @@
 #include "msado15_backcompat.h"
 
 #include "wine/debug.h"
+#ifdef __LIBERNT__
+#include "wine/list.h"
+#endif
 
 #include "msado15_private.h"
 
@@ -77,6 +80,7 @@ struct connection
     LONG                      attributes;
     ULONG                     transaction_level;
     Errors                    *errors;
+    struct list               commands;
 #endif
     IUnknown                 *session;
     BOOL                      dso_initialized;
@@ -142,6 +146,9 @@ static void connection_disconnect( struct connection *connection )
         ITransactionLocal_Release( transaction );
     }
     connection->transaction_level = 0;
+    connection->state = adStateClosed;
+    while (!list_empty( &connection->commands ))
+        command_disconnect( list_head( &connection->commands ) );
     if (connection->session)
     {
         IUnknown_Release( connection->session );
@@ -154,8 +161,6 @@ static void connection_disconnect( struct connection *connection )
         IDBInitialize_Release( connection->dso );
         connection->dso = NULL;
     }
-
-    connection->state = adStateClosed;
 }
 
 static HRESULT notify_disconnect( struct connection *connection )
@@ -1706,6 +1711,7 @@ HRESULT Connection_create( void **obj )
     connection->location = adUseServer;
 #ifdef __LIBERNT__
     connection->isolation = adXactReadCommitted;
+    list_init(&connection->commands);
 #endif
     connection->session = NULL;
     connection->dso = NULL;
@@ -1720,3 +1726,11 @@ HRESULT Connection_create( void **obj )
     TRACE( "returning iface %p\n", *obj );
     return S_OK;
 }
+
+#ifdef __LIBERNT__
+void connection_add_command( _Connection *iface, struct list *entry )
+{
+    if (iface->lpVtbl == &connection_vtbl)
+        list_add_tail(&impl_from_Connection(iface)->commands, entry);
+}
+#endif
