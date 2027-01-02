@@ -166,13 +166,15 @@ static void GetPreload(char *psz, SIZE_T cch)
     RegCloseKey(hKey);
 }
 
+static LPCWSTR s_pszSystemReg;
+
 static void GetEnum(char *psz, SIZE_T cch)
 {
     LAYOUTORTIPPROFILE profiles[16];
     UINT c, i;
 
     psz[0] = 0;
-    c = pEnumEnabledLayoutOrTip(NULL, NULL, NULL, profiles, _countof(profiles));
+    c = pEnumEnabledLayoutOrTip(NULL, s_pszSystemReg, NULL, profiles, _countof(profiles));
     for (i = 0; i < c && i < _countof(profiles); i++)
     {
         char sz[MAX_PATH];
@@ -554,6 +556,151 @@ static void TestSubstitutesAndUserReg(void)
     }
 }
 
+static BOOL SetStrings(LPCWSTR pszKey, LPCWSTR pszName1, LPCWSTR pszValue1, LPCWSTR pszName2, LPCWSTR pszValue2)
+{
+    LSTATUS lError;
+    HKEY hKey;
+
+    lError = RegDeleteTreeW(HKEY_CURRENT_USER, pszKey);
+    ok(lError == ERROR_SUCCESS || lError == ERROR_FILE_NOT_FOUND, "deleting \"%ls\" failed: %ld\n", pszKey, lError);
+    if (lError != ERROR_SUCCESS && lError != ERROR_FILE_NOT_FOUND)
+        return FALSE;
+    lError = RegCreateKeyExW(HKEY_CURRENT_USER, pszKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL);
+    ok(lError == ERROR_SUCCESS, "creating \"%ls\" failed: %ld\n", pszKey, lError);
+    if (lError != ERROR_SUCCESS)
+        return FALSE;
+    if (pszValue1)
+    {
+        lError = RegSetValueExW(hKey, pszName1, 0, REG_SZ, (const BYTE *)pszValue1,
+                                (DWORD)(wcslen(pszValue1) + 1) * sizeof(WCHAR));
+    }
+    if (lError == ERROR_SUCCESS && pszValue2)
+    {
+        lError = RegSetValueExW(hKey, pszName2, 0, REG_SZ, (const BYTE *)pszValue2,
+                                (DWORD)(wcslen(pszValue2) + 1) * sizeof(WCHAR));
+    }
+    RegCloseKey(hKey);
+    ok(lError == ERROR_SUCCESS, "writing to \"%ls\" failed: %ld\n", pszKey, lError);
+    return lError == ERROR_SUCCESS;
+}
+
+static BOOL SetPreload(LPCWSTR pszFirst, LPCWSTR pszSecond, LPCWSTR pszSecondPhysical)
+{
+    return SetStrings(s_szPreload, L"1", pszFirst, L"2", pszSecond) &&
+           SetStrings(s_szSubstitutes, pszSecond, pszSecondPhysical, NULL, NULL);
+}
+
+static void TestEnumFollowsPreload(void)
+{
+    static const struct
+    {
+        LPCWSTR pszFirst;
+        LPCWSTR pszSecond;
+        LPCWSTR pszSecondPhysical;
+        LPCSTR pszExpected;
+    } tests[] =
+    {
+        { L"00000409", L"00000407", NULL, "0407:00000407/2/0|0409:00000409/2/1" },
+        { L"00000407", NULL, NULL, "0407:00000407/2/1" },
+        { NULL, NULL, NULL, "" },
+        { L"00000409", L"d0010409", L"00010409", "0409:00000409/2/1|0409:00010409/2/0" },
+        { L"00000409", L"00000407", L"00000409", "0407:00000409/2/0|0409:00000409/2/1" },
+        { L"00000409", L"0000abcd", NULL, "0409:00000409/2/1" },
+        { L"0000abcd", L"00000409", NULL, "0409:00000409/2/0" },
+        { L"00fe0409", L"00000409", NULL, "0409:00000409/2/0" },
+        { L"00000409", L"00000409", NULL, "0409:00000409/2/1" },
+    };
+    UINT i;
+
+    SetState(L"en-US", L"0409:00000409", L"00000409");
+    for (i = 0; i < _countof(tests); i++)
+    {
+        winetest_push_context("preload %u", i);
+        if (SetPreload(tests[i].pszFirst, tests[i].pszSecond, tests[i].pszSecondPhysical))
+            check_str(GetEnum, tests[i].pszExpected);
+        winetest_pop_context();
+    }
+
+    SetState(L"en-US", L"0409:00010409", L"00000409");
+    check_str(GetEnum, "0409:00000409/2/1");
+
+    RegDeleteTreeW(HKEY_CURRENT_USER, s_szUserProfile);
+    check_str(GetEnum, "0409:00000409/2/1");
+    check_install(L"0407:00000407", 0, TRUE);
+    check_str(GetLanguages, "de-DE");
+    check_str(GetPreload, "00000409|00000407");
+    check_str(GetEnum, "0407:00000407/2/0|0409:00000409/2/1");
+}
+
+static LSTATUS CreateNewKey(HKEY hParent, LPCWSTR pszKey)
+{
+    DWORD dwDisposition;
+    LSTATUS lError;
+    HKEY hKey;
+
+    lError = RegCreateKeyExW(hParent, pszKey, 0, NULL, 0, KEY_READ, NULL, &hKey, &dwDisposition);
+    if (lError != ERROR_SUCCESS)
+        return lError;
+    RegCloseKey(hKey);
+    return dwDisposition == REG_CREATED_NEW_KEY ? ERROR_SUCCESS : ERROR_ALREADY_EXISTS;
+}
+
+static void TestEnumSystemRoot(void)
+{
+    static const struct
+    {
+        LPCWSTR pszSubKey;
+        BOOL bUsed;
+    } tests[] =
+    {
+        { NULL, FALSE },
+        { L"Control\\Keyboard Layouts\\00000409", FALSE },
+        { L"ControlSet002\\Control\\Keyboard Layouts\\00000409", FALSE },
+        { L"CurrentControlSet", TRUE },
+        { L"ControlSet001", TRUE },
+        { L"CurrentControlSet\\Control\\Keyboard Layouts\\00000409", TRUE },
+        { L"ControlSet001\\Control\\Keyboard Layouts\\00000409", TRUE },
+    };
+    WCHAR szRoot[MAX_PATH], szKey[MAX_PATH];
+    LSTATUS lError;
+    UINT i;
+
+    SetState(L"en-US", L"0409:00000409", L"00000409");
+    if (!SetPreload(L"00000409", L"00000407", NULL))
+        return;
+    for (i = 0; i < _countof(tests); i++)
+    {
+        winetest_push_context("system root with %ls", tests[i].pszSubKey ? tests[i].pszSubKey : L"no keys");
+        StringCchPrintfW(szRoot, _countof(szRoot), L"SOFTWARE\\LiberNTInputSystemReg-%lu-%u",
+                         GetCurrentProcessId(), i);
+        s_pszSystemReg = szRoot;
+        check_str(GetEnum, "");
+        lError = CreateNewKey(HKEY_LOCAL_MACHINE, szRoot);
+        if (lError == ERROR_ACCESS_DENIED)
+        {
+            skip("no right to create a system root\n");
+            winetest_pop_context();
+            break;
+        }
+        ok_long(lError, ERROR_SUCCESS);
+        if (lError == ERROR_SUCCESS)
+        {
+            if (tests[i].pszSubKey)
+            {
+                StringCchPrintfW(szKey, _countof(szKey), L"%s\\%s", szRoot, tests[i].pszSubKey);
+                lError = CreateNewKey(HKEY_LOCAL_MACHINE, szKey);
+                ok_long(lError, ERROR_SUCCESS);
+            }
+            if (lError == ERROR_SUCCESS)
+                check_str(GetEnum, tests[i].bUsed ? "0407:00000407/2/0|0409:00000409/2/1" : "");
+            ok_long(RegDeleteTreeW(HKEY_LOCAL_MACHINE, szRoot), ERROR_SUCCESS);
+            check_str(GetEnum, "");
+        }
+        winetest_pop_context();
+    }
+    s_pszSystemReg = NULL;
+}
+
 START_TEST(layout_or_tip)
 {
     HMODULE hInput = LoadLibraryW(L"input.dll");
@@ -665,6 +812,8 @@ START_TEST(layout_or_tip)
     ok_int(ret, FALSE);
     check_str(GetPreload, "00000407");
 
+    TestEnumFollowsPreload();
+    TestEnumSystemRoot();
     TestMore();
     TestDefaultFlags();
     TestSubstitutesAndUserReg();

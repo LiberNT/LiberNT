@@ -35,3 +35,58 @@ FindInputLayout(const HKL *Layouts, UINT Count, LANGID Language, DWORD Klid)
     }
     return Count;
 }
+
+static inline BOOL
+IsInputEntry(PCWSTR Value)
+{
+    static const WCHAR Layout[] = L"XXXX:XXXXXXXX";
+    static const WCHAR Profile[] = L"XXXX:{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}";
+    size_t Length = wcslen(Value), i;
+    PCWSTR Pattern;
+
+    if (Length == ARRAYSIZE(Layout) - 1)
+        Pattern = Layout;
+    else if (Length == ARRAYSIZE(Profile) - 1)
+        Pattern = Profile;
+    else
+        return FALSE;
+    for (i = 0; i < Length; ++i)
+    {
+        if (Pattern[i] == L'X' ? !wcschr(L"0123456789ABCDEFabcdef", Value[i]) : Value[i] != Pattern[i])
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static inline BOOL
+IsLayoutShownToUser(HKEY UserRoot, PCWSTR LayoutId)
+{
+    HKEY List, Language;
+    WCHAR Name[LOCALE_NAME_MAX_LENGTH + 1], Value[MAX_PATH];
+    DWORD Index, ValueIndex, Length, Type;
+    BOOL LanguageListed = FALSE, Listed = FALSE;
+
+    if (RegOpenKeyExW(UserRoot, L"Control Panel\\International\\User Profile", 0, KEY_READ, &List) != ERROR_SUCCESS)
+        return TRUE;
+    for (Index = 0; !Listed; Index++)
+    {
+        Length = ARRAYSIZE(Name);
+        if (RegEnumKeyExW(List, Index, Name, &Length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        if (RegOpenKeyExW(List, Name, 0, KEY_QUERY_VALUE, &Language) != ERROR_SUCCESS)
+            continue;
+        for (ValueIndex = 0; !Listed; ValueIndex++)
+        {
+            Length = ARRAYSIZE(Value);
+            if (RegEnumValueW(Language, ValueIndex, Value, &Length, NULL, &Type, NULL, NULL) != ERROR_SUCCESS)
+                break;
+            if (Type != REG_DWORD || _wcsnicmp(Value, LayoutId, 5) != 0 || !IsInputEntry(Value))
+                continue;
+            LanguageListed = TRUE;
+            Listed = !_wcsicmp(Value, LayoutId);
+        }
+        RegCloseKey(Language);
+    }
+    RegCloseKey(List);
+    return Listed || !LanguageListed;
+}
