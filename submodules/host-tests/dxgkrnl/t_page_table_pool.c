@@ -15,9 +15,8 @@ DxgkSyncDetachProcessFenceStorage(PDXGKRNL_PROCESS Process)
 }
 
 #define TABLE_BYTES   0x10000
-#define LEAF_BITS     9
 #define ROOT_BITS     10
-#define LEAF_COVERAGE (1ULL << (LEAF_BITS + PAGE_SHIFT))
+#define LEAF_COVERAGE (1ULL << (LeafBits + PAGE_SHIFT))
 #define SEGMENT_SIZE  (256ULL << 20)
 #define MAX_TABLES    (SEGMENT_SIZE / TABLE_BYTES)
 #define MAX_RANGES    64
@@ -42,11 +41,19 @@ static ULONG BufferCount, Transactions, Batches, FailBatch, StopBatch, Fallbacks
 static NTSTATUS BatchStatus;
 static ULONG Device;
 static BOOLEAN Dual;
+static ULONG LeafBits = 9, BadShifts;
 static ULONG TablesAllocated, TablesFreed, NextFence, FinishedFence;
 static BOOLEAN CardIsLate;
 static DXGK_PAGETABLEUPDATEMODE UpdateMode = DXGK_PAGETABLEUPDATE_GPU_VIRTUAL;
 static ULONG PagingHandle, PagingSegmentId, CpuUpdates, GpuUpdates, WrongUpdates, UnflushedUpdates, PlacedTables;
 static DECLSPEC_ALIGN(PAGE_SIZE) UCHAR CardTable[TABLE_BYTES];
+
+/* The compiler calls this for a shift by more than the width of the value */
+VOID
+__ubsan_handle_shift_out_of_bounds(PVOID Data, PVOID Left, PVOID Right)
+{
+    BadShifts++;
+}
 
 static ULONG
 RangeCount(VOID)
@@ -334,10 +341,10 @@ Start(ULONGLONG Limit)
     Segment.Flags.Use64KBPages = Dual;
     Adapter.GpuMmuCaps.DualPteSupported = Dual;
     Adapter.GpuMmuCaps.LeafPageTableSizeFor64KPagesInBytes = Dual ? TABLE_BYTES : 0;
-    Adapter.GpuMmuCaps.VirtualAddressBitCount = LEAF_BITS + ROOT_BITS + PAGE_SHIFT;
+    Adapter.GpuMmuCaps.VirtualAddressBitCount = LeafBits + ROOT_BITS + PAGE_SHIFT;
     for (Level = 0; Level < 2; Level++)
     {
-        Adapter.PageTableLevels[Level].PageTableIndexBitCount = Level == 0 ? LEAF_BITS : ROOT_BITS;
+        Adapter.PageTableLevels[Level].PageTableIndexBitCount = Level == 0 ? LeafBits : ROOT_BITS;
         Adapter.PageTableLevels[Level].PageTableSizeInBytes = TABLE_BYTES;
         Adapter.PageTableLevels[Level].PageTableAlignmentInBytes = TABLE_BYTES;
         Adapter.PageTableLevels[Level].PageTableSegmentId = 1;
@@ -513,6 +520,35 @@ TestWindow(VOID)
     Stop();
 }
 
+/* A leaf table with more than 512 entries has no 64 KB half, and a window can start at any of its entries */
+static VOID
+TestLargeLeaf(VOID)
+{
+    D3DGPU_VIRTUAL_ADDRESS Va[3], Table;
+    PDXGKRNL_GPUVA_PAGE_TABLE Leaf;
+    BOOLEAN Pages64;
+    ULONG Index, Beyond = 0, Before = BadShifts;
+
+    LeafBits = 13;
+    Start(SEGMENT_SIZE);
+    for (Index = 0; Index < RTL_NUMBER_OF(Va); Index++)
+    {
+        HOST_CHECK(DxgkGpuVaMapPagingScratch(&Adapter, 1, 0x4000000, NULL, DXGKP_GPU_LARGE_PAGE, &Va[Index], &Table, &Pages64) == STATUS_SUCCESS);
+        ExAcquireFastMutex(&PagingProcess.GpuVaLock);
+        Leaf = GpuVaGetLeafTable(&PagingProcess, Va[Index], FALSE);
+        ExReleaseFastMutex(&PagingProcess.GpuVaLock);
+        HOST_CHECK(Leaf != NULL && Leaf->EntryCount == 1UL << LeafBits && Leaf->Slots64K == 0 && Leaf->Table64K == NULL);
+        HOST_CHECK_MSG(!Pages64 && Table == Leaf->PagingVa, "window %u is mapped by another table", Index);
+        Beyond += GpuVaPteIndexFor(&Adapter, Va[Index], 0) >= DXGKP_GPU_PAGES_PER_LEAF;
+    }
+    HOST_CHECK_MSG(Beyond != 0, "every window starts in the first 512 entries");
+    HOST_CHECK_MSG(BadShifts == Before, "%u shifts are wider than the value for %u windows beyond the first 512 entries", BadShifts - Before, Beyond);
+    for (Index = 0; Index < RTL_NUMBER_OF(Va); Index++)
+        DxgkGpuVaUnmapPagingScratch(&Adapter, Va[Index]);
+    Stop();
+    LeafBits = 9;
+}
+
 /* The card keeps translations of the paging process: a window that moves to other memory is written and flushed by the GPU */
 static VOID
 TestPagingTables(ULONG SegmentId)
@@ -682,14 +718,17 @@ main(void)
     ProcessLeaves("an update whose second packet is refused", 2, 2, CardFinishes);
     TestPool();
     TestWindow();
+    TestLargeLeaf();
     TestPagingTables(0);
     TestPagingTables(1);
     Dual = TRUE;
     TestPool();
     TestWindow();
+    TestLargeLeaf();
     TestPagingTables(0);
     TestPagingTables(1);
     UpdateMode = DXGK_PAGETABLEUPDATE_GPU_PHYSICAL;
     TestWindow();
+    HOST_CHECK_MSG(BadShifts == 0, "%u shifts are wider than the value", BadShifts);
     return HOST_CHECK_DONE();
 }

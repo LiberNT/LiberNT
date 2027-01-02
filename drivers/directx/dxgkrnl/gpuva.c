@@ -5690,7 +5690,9 @@ DxgkGpuVaMapPagingScratch(
     }
     ExAcquireFastMutex(&PagingProcess->GpuVaLock);
     Leaf = GpuVaGetLeafTable(PagingProcess, Va, FALSE);
-    if (Leaf != NULL && (Leaf->Slots64K & (1UL << (GpuVaPteIndexFor(Adapter, Va, 0) / DXGKP_GPU_PAGES_PER_64K))) != 0)
+    ASSERT(Leaf == NULL || Leaf->Slots64K == 0 || Leaf->EntryCount == DXGKP_GPU_PAGES_PER_LEAF);
+    if (Leaf != NULL && Leaf->Slots64K != 0 &&
+        (Leaf->Slots64K & (1UL << (GpuVaPteIndexFor(Adapter, Va, 0) / DXGKP_GPU_PAGES_PER_64K))) != 0)
     {
         ASSERT(Use64KPages);
         ASSERT(Leaf->Table64K != NULL);
