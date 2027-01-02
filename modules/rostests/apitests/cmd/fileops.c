@@ -603,3 +603,71 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+START_TEST(titlecmd)
+{
+    static const PCSTR Requests[] =
+    {
+        "title /?", "title/?", "title /?x", "title \t/?", "title /? /?",
+        "title / ?", "title /q /?", "title x /?", "title /,?", "title /;?", "title /=?", "title a/?",
+        "title /\"x\" /?"
+    };
+    static const PCSTR Ordinary[] =
+    {
+        "title", "title /x", "title /", "title x", "title \"?\"", "title \"/?\"", "title hello world",
+        "title ;", "title ,", "title =", "title //?", "title / /?", "title \"\"", "title  test  ",
+        "title a/b", "title a\"/?\"", "title \"a b\"", "title /\"x/?\""
+    };
+    CMD_RESULT Result, Help;
+    CHAR Batch[256];
+    SIZE_T Index;
+    BOOL HaveHelp;
+
+    if (!SetupDirs("t"))
+        return;
+
+    HaveHelp = RunCmd("title /?", NULL, &Help);
+    if (HaveHelp)
+    {
+        ok(*Help.Out, "title /? printed no help\n");
+        ok(!*Help.Err, "title /? wrote %s to stderr\n", Help.Err);
+        ok(Help.Exit == 1, "title /? returned %lu\n", Help.Exit);
+        if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+            ok(strstr(Help.Out, "TITLE [string]") || strstr(Help.Out, "TITLE <string>"),
+               "title /? printed %s\n", Help.Out);
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(Ordinary); ++Index)
+        CheckCmd(Ordinary[Index], NULL, "", "", 0);
+
+    WriteText("caption.cmd", "@echo off\r\ncmd /d /c exit 7\r\ntitle new caption\r\n"
+              "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n");
+    CheckCmd("caption.cmd", NULL, "", "", 7);
+    WriteText("caption.cmd", "@echo off\r\ncmd /d /c exit 7\r\ntitle /\"x/?\"\r\n"
+              "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n");
+    CheckCmd("caption.cmd", NULL, "", "", 7);
+
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        if (RunCmd(Requests[Index], NULL, &Result))
+        {
+            if (HaveHelp)
+                ok(!strcmp(Result.Out, Help.Out), "%s printed %s, expected the title /? help\n",
+                   Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 1, "%s returned %lu\n", Requests[Index], Result.Exit);
+        }
+        StringCbPrintfA(Batch, sizeof(Batch), "@echo off\r\ncmd /d /c exit 7\r\n%s\r\n"
+                        "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n", Requests[Index]);
+        WriteText("caption.cmd", Batch);
+        if (RunCmd("caption.cmd", NULL, &Result))
+        {
+            if (HaveHelp)
+                ok(!strcmp(Result.Out, Help.Out), "%s in batch printed %s, expected the title /? help\n",
+                   Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s in batch wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 7, "%s changed the previous status: %lu\n", Requests[Index], Result.Exit);
+        }
+    }
+    CleanupDirs();
+}
