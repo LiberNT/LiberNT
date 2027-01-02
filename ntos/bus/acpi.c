@@ -1675,8 +1675,10 @@ LbpChangePower(AML_CONTEXT *Context, PBUS_DEVICE Device, DEVICE_POWER_STATE Stat
     ASSERT(LbpAmlMutex.OwnerThread == KeGetCurrentThread());
     if (State < PowerDeviceD0 || State > PowerDeviceD3)
         return STATUS_INVALID_PARAMETER;
-    if (!LbpDropPower(Context, &Device->Retiring, FALSE))
+    /* A resource that could not be switched off does not keep the device from being switched on */
+    if (!LbpDropPower(Context, &Device->Retiring, State == PowerDeviceD0))
         return STATUS_ACPI_INVALID_DATA;
+    ASSERT(!Device->Retiring);
     if (Device->PowerState == State)
         return STATUS_SUCCESS;
     ASSERT(!Cold || State == PowerDeviceD3);

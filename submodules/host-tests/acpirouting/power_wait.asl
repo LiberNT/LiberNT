@@ -20,6 +20,18 @@ DefinitionBlock ("", "DSDT", 2, "LBRNT0", "PWRWAIT1", 1)
             Method (_ON) { Sleep (10) STAT = One RON++ }
             Method (_OFF) { Sleep (5) STAT = Zero ROFF++ }
         }
+        PowerResource (PWRF, 0, 0)
+        {
+            Name (STAT, Zero)
+            Method (_STA) { Return (STAT) }
+            Method (_ON) { STAT = One }
+            Method (_OFF) { Stall (200) STAT = Zero }
+        }
+        Device (DEVF)
+        {
+            Name (_HID, "LBR0003")
+            Name (_PR0, Package () { PWRF })
+        }
         Device (DEVA)
         {
             Name (_HID, "LBR0001")
