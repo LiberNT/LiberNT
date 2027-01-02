@@ -66,7 +66,7 @@ PW32K_PDEV W32kOpenDetachedPdev(_In_ ULONG DeviceNumber);
 VOID W32kCloseDetachedPdev(_In_ PW32K_PDEV Pdev);
 ULONG W32kLastDisplayNumber(VOID);
 VOID W32kWatchDisplayDevices(_Inout_ PW32K_DISPLAY_SIGNALS Signals);
-BOOLEAN W32kUseDisplayDevice(_In_ ULONG Number);
+BOOLEAN W32kUseDisplayDevice(_In_ ULONG Number, _Out_ PBOOLEAN Watched);
 VOID W32kReleaseDisplayDevice(_In_ ULONG Number);
 BOOLEAN W32kIsDisplayDevicePresent(_In_ ULONG Number);
 BOOLEAN W32kQueryOtherDisplayDevice(_In_reads_(Count) const ULONG *Known, _In_ ULONG Count, _In_ ULONG Index, _Out_ PULONG Number);

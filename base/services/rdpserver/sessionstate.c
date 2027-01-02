@@ -10,6 +10,12 @@
 
 BOOL SessionStateUserSid(DWORD session, BYTE *sid)
 {
+    return SessionStateUserSidAndFlags(session, sid, NULL);
+}
+
+/* Take the SID and connection state from the same session manager reply. */
+BOOL SessionStateUserSidAndFlags(DWORD session, BYTE *sid, ULONG *flags)
+{
     SESSION_STATE_MESSAGE message;
     DWORD bytes, mode = PIPE_READMODE_MESSAGE;
     ULONG server = MAXDWORD;
@@ -41,7 +47,10 @@ BOOL SessionStateUserSid(DWORD session, BYTE *sid)
     else if (!IsValidSid((PSID)message.Sid))
         status = ERROR_INVALID_SID;
     else if (CopySid(SECURITY_MAX_SID_SIZE, sid, (PSID)message.Sid))
+    {
+        if (flags) *flags = message.Flags;
         return TRUE;
+    }
     else
         status = GetLastError();
     SetLastError(status);

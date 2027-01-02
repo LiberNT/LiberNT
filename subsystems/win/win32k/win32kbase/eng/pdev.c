@@ -161,6 +161,8 @@ W32kCloseDisplayDevice(
     Pdev->DeviceFile = NULL;
     if (DeviceFile != NULL)
         ObDereferenceObject(DeviceFile);
+    if (Pdev->Watched)
+        W32kReleaseDisplayDevice(Pdev->DeviceNumber);
 }
 
 static
@@ -359,6 +361,13 @@ W32kCreatePdev(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    /* Reserve the source before enabling it. Closing the device releases the reservation. */
+    if (!W32kUseDisplayDevice(DeviceNumber, &Pdev->Watched))
+    {
+        W32kDestroyPdev(Pdev);
+        return STATUS_DEVICE_NOT_CONNECTED;
+    }
+
     Status = RtlStringCbPrintfW(DisplayName, sizeof(DisplayName), L"\\\\.\\DISPLAY%lu", DeviceNumber + 1);
     ASSERT(NT_SUCCESS(Status));
 
@@ -424,7 +433,6 @@ W32kCreatePdev(
 
     Pdev->Palette = Pdev->DevInfo.hpalDefault;
     Pdev->Enabled = TRUE;
-    Pdev->Watched = W32kUseDisplayDevice(DeviceNumber);
     Pdev->HadMonitor = W32kSourceHasMonitor(Pdev);
     W32kRegisterDisplayCallout(Pdev);
     *Result = Pdev;
@@ -483,8 +491,6 @@ W32kLeavePdev(
     if (!W32kSetSourceOnDesktop(Pdev, FALSE))
         DPRINT1("win32kbase: the output of %wZ stays on\n", &Pdev->DeviceName);
     W32kCloseDisplayDevice(Pdev);
-    if (Pdev->Watched)
-        W32kReleaseDisplayDevice(Pdev->DeviceNumber);
     W32kDereferencePdev(Pdev);
 }
 
@@ -730,8 +736,9 @@ BOOLEAN
 NTAPI
 W32kSessionOwnsConsole(VOID)
 {
-    /* FIXME: every other session counts as the console session until sessions can be connected to it */
-    return W32kSession.SessionId != 0;
+    ULONG ConsoleId = RtlGetActiveConsoleId();
+
+    return W32kSession.SessionId != 0 && (ConsoleId == 0 || ConsoleId == W32kSession.SessionId);
 }
 
 static
@@ -797,11 +804,8 @@ W32kStartDisplayDevices(VOID)
 
     PAGED_CODE();
 
-    if (!W32kSessionOwnsConsole())
-    {
-        /* TODO: the memory display (discdd.dll) of a session that does not own the console */
+    if (W32kSession.SessionId == 0)
         return STATUS_SUCCESS;
-    }
 
     W32kStartWatchingDisplays();
     Status = W32kOpenDeviceMap(&Key);
@@ -829,13 +833,14 @@ W32kStartDisplayDevices(VOID)
         if (W32kPrimaryPdev == NULL)
         {
             WritePointerRelease((PVOID volatile *)&W32kPrimaryPdev, Pdev);
-            /* FIXME: the first session other than 0 takes the console; connecting sessions to it is not modeled */
-            RtlSetActiveConsoleId(W32kSession.SessionId);
+            if (W32kSessionOwnsConsole())
+                RtlSetActiveConsoleId(W32kSession.SessionId);
         }
         DPRINT1("win32kbase: %wZ enabled at %ldx%ld, %lu bits per pixel\n", &Pdev->DeviceName,
                 Pdev->PrimarySurface->SurfObj.sizlBitmap.cx, Pdev->PrimarySurface->SurfObj.sizlBitmap.cy,
                 Pdev->GdiInfo.cBitsPixel * Pdev->GdiInfo.cPlanes);
-
+        if (!W32kSessionOwnsConsole())
+            break;
     }
     ZwClose(Key);
 

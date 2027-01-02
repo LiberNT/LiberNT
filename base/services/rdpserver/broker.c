@@ -636,6 +636,7 @@ static AGENT *ContendingAgent(DWORD session, const BYTE *sid)
     BYTE user[SECURITY_MAX_SID_SIZE];
     AGENT *agent = NULL;
     LONG connections;
+    ULONG flags;
     DWORD i;
     EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS && !agent; ++i)
@@ -648,7 +649,10 @@ static AGENT *ContendingAgent(DWORD session, const BYTE *sid)
         LeaveCriticalSection(&Agents[i]->Lock);
         if (connections) agent = Agents[i];
     }
-    if (!agent && ConsoleSession != 0 && ConsoleSession != session && SessionStateUserSid(ConsoleSession, user) &&
+    /* A disconnected user keeps a logon token while Winlogon shows the lock screen. */
+    if (!agent && ConsoleSession != 0 && ConsoleSession != session &&
+        SessionStateUserSidAndFlags(ConsoleSession, user, &flags) &&
+        (flags & (SESSION_STATE_REMOTE_PRESENT | SESSION_STATE_REMOTE_CONNECTED)) != SESSION_STATE_REMOTE_PRESENT &&
         !EqualSid(user, (PSID)sid))
     {
         if (!Console) Console = NewAgent(ConsoleSession, TRUE);
@@ -776,13 +780,14 @@ static void ConsoleBump(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
     {
         if (!AccountName(message->Sid, ask.Domain, ARRAYSIZE(ask.Domain), ask.UserName, ARRAYSIZE(ask.UserName)))
             ask.UserName[0] = ask.Domain[0] = 0;
-        message->Status = WinlogonCall(agent->Session, &ask) == ERROR_CANCELLED ? ERROR_CANCELLED : ERROR_SUCCESS;
+        message->Status = WinlogonCall(agent->Session, &ask);
         Log("The user of session %lu %ls session %lu", agent->Session,
             message->Status == ERROR_SUCCESS ? L"makes way for" : L"stays against", message->Session);
         if (message->Status == ERROR_SUCCESS && agent->Console)
         {
             REMOTE_CONSOLE_MESSAGE leave = {REMOTE_CONSOLE_LEAVE};
             status = WinlogonCall(agent->Session, &leave);
+            message->Status = status;
             if (status != ERROR_SUCCESS) Log("Session %lu cannot leave the console: %lu", agent->Session, status);
         }
         else if (message->Status == ERROR_SUCCESS)

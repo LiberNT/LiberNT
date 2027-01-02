@@ -29,6 +29,10 @@ static ULONG LastNumber;
 static ULONG ArriveAt = MAXULONG, Arriving;
 static BOOLEAN AdapterFails, WatchFails, PoolFails, IdFails;
 static int Driver;
+static BOOLEAN Console = TRUE;
+static BOOLEAN RemoteAdapter;
+
+BOOLEAN NTAPI W32kSessionOwnsConsole(VOID) { return Console; }
 static W32K_DISPLAY_SIGNALS Signals[2];
 static ULONG Signalled[2];
 
@@ -233,7 +237,16 @@ NTSTATUS NTAPI IoGetDeviceProperty(PDEVICE_OBJECT Device, DEVICE_REGISTRY_PROPER
 {
     static const WCHAR Ids[] = L"TEST\\Display\0TEST\\Other\0";
 
+    static const WCHAR Remote[] = L"RdpVdd_RemoteDisplay\0";
+
     (VOID)Device;
+    if (RemoteAdapter)
+    {
+        HOST_CHECK(Length >= sizeof(Remote));
+        *Result = sizeof(Remote);
+        memcpy(Buffer, Remote, sizeof(Remote));
+        return STATUS_SUCCESS;
+    }
     HOST_CHECK(Property == DevicePropertyHardwareID && Length >= sizeof(Ids));
     *Result = sizeof(Ids);
     if (IdFails)
@@ -406,6 +419,34 @@ static VOID TestRemoval(VOID)
     RemoveAll();
 }
 
+static VOID TestRemoteDisplay(VOID)
+{
+    BOOLEAN Watched;
+    ULONG Number = 0;
+
+    Arrive(0);
+    RunScans();
+    RemoteAdapter = TRUE;
+    Arrive(1);
+    RunScans();
+    RemoteAdapter = FALSE;
+    CheckIdle(2);
+    HOST_CHECK(W32kUseDisplayDevice(0, &Watched) && Watched);
+    HOST_CHECK(!W32kUseDisplayDevice(1, &Watched) && !Watched);
+    HOST_CHECK(!W32kQueryOtherDisplayDevice(&Number, 1, 0, &Number));
+
+    Console = FALSE;
+    HOST_CHECK(!W32kUseDisplayDevice(0, &Watched) && !Watched);
+    HOST_CHECK(W32kUseDisplayDevice(1, &Watched) && Watched);
+    HOST_CHECK(!W32kUseDisplayDevice(1, &Watched) && !Watched);
+    W32kReleaseDisplayDevice(1);
+    HOST_CHECK(W32kUseDisplayDevice(1, &Watched) && Watched);
+    W32kReleaseDisplayDevice(1);
+    Console = TRUE;
+    W32kReleaseDisplayDevice(0);
+    RemoveAll();
+}
+
 static VOID TestFailures(VOID)
 {
     BOOLEAN *const Fails[] = { &AdapterFails, &WatchFails, &PoolFails };
@@ -446,6 +487,7 @@ int main(void)
     TestArrivals();
     TestArrivalDuringScan();
     TestRemoval();
+    TestRemoteDisplay();
     TestFailures();
     return HOST_CHECK_DONE();
 }
