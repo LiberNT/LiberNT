@@ -77,6 +77,16 @@ typedef enum _W32K_CLIENT_PROC
     W32kProcCount
 } W32K_CLIENT_PROC;
 
+/* Windows runs the procedures of these classes in the kernel, always for Unicode, and drops a message without its data */
+FORCEINLINE
+BOOLEAN
+W32kIsKernelWindowProc(
+    _In_ LONG ProcIndex)
+{
+    return ProcIndex == W32kProcMessage || ProcIndex == W32kProcMenu || ProcIndex == W32kProcDesktop ||
+           ProcIndex == W32kProcIconTitle;
+}
+
 /* The FNID user32 gives a window its builtin control procedure runs for: the procedure index with this bit */
 #define W32K_FNID_BUILTIN 0x8000
 

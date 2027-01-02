@@ -191,9 +191,10 @@ documented calls.
   `win32kfull/hook.c` changes it, through `W32kPublishWindowProcHook`, where a
   hook joins or leaves its chain.
 - `include/w32kdefproc.h` lists the messages the kernel's default window
-  procedure acts on. `DefWindowProc` answers every other message with 0
-  without a system call, so a case added to `W32kDefWindowProc` needs its
-  message in that list; the procedure asserts when the two disagree.
+  procedure acts on. `DefWindowProc` answers every other message without a
+  system call, with what `W32kDefWindowProcAnswer` returns, so a case added to
+  `W32kDefWindowProc` needs its message in that list; the procedure asserts
+  when the two disagree.
 - `GetKeyState` and `GetAsyncKeyState` keep what they have read in the calling
   thread's `TEB.Win32ClientInfo` (`W32K_KEY_CACHE`).
   `W32K_USER_SYSTEM_INFO.KeyStateGeneration` says whether it still holds: code

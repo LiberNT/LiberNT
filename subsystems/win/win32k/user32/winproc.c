@@ -1184,8 +1184,10 @@ struct wow_handlers16 wow_handlers =
     NULL,  /* call_dialog_proc */
 };
 
-#define MessageWndProcA MessageWndProc
-#define MessageWndProcW MessageWndProc
+#define MessageWndProcA DefWindowProcA
+#define MessageWndProcW DefWindowProcW
+#define IconTitleWndProcA DefWindowProcA
+#define IconTitleWndProcW DefWindowProcW
 #define ComboLBoxWndProcA ListBoxWndProcA
 #define ComboLBoxWndProcW ListBoxWndProcW
 #define GhostWndProcA DefWindowProcA

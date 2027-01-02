@@ -182,7 +182,11 @@ LRESULT WINAPI RealDefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 
     default:
         /* Only the kernel knows whether the window of another process takes the message */
-        if (full_handle && !W32kDefWindowProcActs( msg )) break;
+        if (full_handle && !W32kDefWindowProcActs( msg ))
+        {
+            result = W32kDefWindowProcAnswer( msg );
+            break;
+        }
         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, TRUE );
         break;
     }
@@ -254,7 +258,11 @@ LRESULT WINAPI RealDefWindowProcW(
 
     default:
         /* Only the kernel knows whether the window of another process takes the message */
-        if (full_handle && !W32kDefWindowProcActs( msg )) break;
+        if (full_handle && !W32kDefWindowProcActs( msg ))
+        {
+            result = W32kDefWindowProcAnswer( msg );
+            break;
+        }
         result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, FALSE );
         break;
     }

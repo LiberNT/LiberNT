@@ -43,6 +43,8 @@ static const W32K_BUILTIN_CLASS W32kBuiltinClasses[] =
     { L"#32772", 0, W32kProcIconTitle, 0, 0 },
     { L"IME", 0, W32kProcIme, sizeof(ULONGLONG), 0 },
     { L"ListBox", CS_DBLCLKS | CS_PARENTDC, W32kProcListBox, sizeof(ULONGLONG), 0 },
+    /* TODO: Such a window covers the whole screen while it still has the procedure of the class */
+    { L"#32769", CS_DBLCLKS, W32kProcDesktop, 0, COLOR_BACKGROUND + 1 },
     { L"#32768", CS_DROPSHADOW | CS_SAVEBITS | CS_DBLCLKS, W32kProcMenu, 3 * sizeof(ULONGLONG), COLOR_MENU + 1 },
     { L"MDIClient", 0, W32kProcMDIClient, 2 * sizeof(ULONGLONG), COLOR_APPWORKSPACE + 1 },
     { L"ScrollBar", CS_DBLCLKS | CS_VREDRAW | CS_HREDRAW | CS_PARENTDC, W32kProcScrollBar, W32K_SCROLL_BAR_EXTRA, 0 },

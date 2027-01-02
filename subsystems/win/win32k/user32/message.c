@@ -65,18 +65,6 @@ static inline BOOL get_pending_wmchar( MSG *msg, UINT first, UINT last, BOOL rem
 }
 
 
-/***********************************************************************
- *           MessageWndProc
- *
- * Window procedure for "Message" windows (HWND_MESSAGE parent).
- */
-LRESULT WINAPI MessageWndProc( HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam )
-{
-    if (message == WM_NCCREATE) return TRUE;
-    return 0;  /* all other messages are ignored */
-}
-
-
 DWORD get_input_codepage( void )
 {
     DWORD cp;
