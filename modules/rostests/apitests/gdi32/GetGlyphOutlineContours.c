@@ -146,7 +146,7 @@ static BOOL IsFontSelected(HDC Dc, BYTE *Font)
 
     CopyMemory(&Tag, "glyf", sizeof(Tag));
     GetTextFaceW(Dc, ARRAYSIZE(Face), Face);
-    return !lstrcmpW(Face, L"EnglishDisplayName") &&
+    return !lstrcmpW(Face, L"EnglishFamilyName") &&
            Length <= sizeof(Data) &&
            GetFontData(Dc, Tag, 0, NULL, 0) == Length &&
            GetFontData(Dc, Tag, 0, Data, Length) == Length &&
@@ -224,7 +224,7 @@ START_TEST(GetGlyphOutlineContours)
         if (!Loaded)
             continue;
         FontHandle = CreateFontW(-1000, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
-                                 CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, L"EnglishDisplayName");
+                                 CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, L"EnglishFamilyName");
         ok(FontHandle != NULL, "%s: CreateFontW failed\n", Case->Name);
         if (FontHandle)
         {
