@@ -1788,7 +1788,7 @@ CheckPositions(HWND hWnd, LPCSTR All, DWORD View)
 
     ok_long((LONG)SendMessageW(hWnd, LVM_GETGROUPRECT, 1, (LPARAM)&Header), TRUE);
     ok(Header.bottom > Header.top, "the header is from %ld to %ld\n", Header.top, Header.bottom);
-    ok_long(ListView_GetItemRect(hWnd, FindNamed(hWnd, All[0]), &Item, LVIR_BOUNDS), TRUE);
+    ok_long(ItemRect(hWnd, FindNamed(hWnd, All[0]), &Item), TRUE);
     ok(Item.top >= Header.bottom, "the first item is at %ld, the header ends at %ld\n", Item.top, Header.bottom);
     FocusNamed(hWnd, All[0]);
     PressKey(hWnd, VK_DOWN, FALSE);

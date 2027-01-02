@@ -137,7 +137,7 @@ static BOOL Start(void)
         for (UINT Mode = 0; Mode < ModeCount; Mode++)
         {
             const D3D11_RASTERIZER_DESC Desc = { Wire ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID, D3D11_CULL_NONE, FALSE, 0, 0, 0, TRUE, FALSE,
-                                                 Mode & 1, Mode >> 1 };
+                                                 (BOOL)(Mode & 1), (BOOL)(Mode >> 1) };
 
             Hr = Device->CreateRasterizerState(&Desc, &Raster[Wire][Mode]);
             ok(Hr == S_OK, "rasterizer state: %#lx\n", Hr);

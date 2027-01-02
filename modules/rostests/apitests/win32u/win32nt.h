@@ -52,8 +52,8 @@ enum
     FNID_CALLWNDPROC
 };
 
-C_ASSERT(FNID_DEFWINDOWPROC == NtUserDefWindowProc);
-C_ASSERT(FNID_CALLWNDPROC == NtUserCallWindowProc);
+C_ASSERT((int)FNID_DEFWINDOWPROC == (int)NtUserDefWindowProc);
+C_ASSERT((int)FNID_CALLWNDPROC == (int)NtUserCallWindowProc);
 
 #ifndef ASSERT
 #define ASSERT(x) assert(x)

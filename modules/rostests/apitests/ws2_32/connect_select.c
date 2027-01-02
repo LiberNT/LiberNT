@@ -120,7 +120,7 @@ CheckSelect(
     _In_ int Error)
 {
     struct timeval Now = { 0, 0 };
-    fd_set WriteSet, ExceptSet;
+    fd_set WriteSet = { 0 }, ExceptSet = { 0 };
     int Result, SocketError = -1, Length = sizeof(SocketError);
 
     FD_ZERO(&WriteSet);

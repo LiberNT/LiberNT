@@ -193,7 +193,7 @@ static BOOL Draw(ID3D11PixelShader *Pixel, UINT Samples)
     for (UINT Index = 0; Index < 3; Index++)
     {
         const D3D11_TEXTURE2D_DESC Desc = { SIZE, SIZE, 1, 1, Index == 2 ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_R32G32B32A32_FLOAT, { Samples, 0 },
-                                            D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE | (Index == 2 ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET) };
+                                            D3D11_USAGE_DEFAULT, (UINT)(D3D11_BIND_SHADER_RESOURCE | (Index == 2 ? D3D11_BIND_DEPTH_STENCIL : D3D11_BIND_RENDER_TARGET)) };
         D3D11_SHADER_RESOURCE_VIEW_DESC ViewDesc = { Index == 2 ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT,
                                                      Samples > 1 ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D };
 

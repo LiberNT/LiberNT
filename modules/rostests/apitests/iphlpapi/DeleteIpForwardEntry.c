@@ -62,7 +62,7 @@ DWORD
 SetUnchangedMetricAsRestrictedUser(
     _In_ const MIB_IPFORWARD_ROW2 *Row)
 {
-    SID_IDENTIFIER_AUTHORITY NtAuthority = SECURITY_NT_AUTHORITY;
+    SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
     PSID AdminsSid = NULL;
     SID_AND_ATTRIBUTES DenyOnly = {0};
     HANDLE Token = NULL, Restricted = NULL;
