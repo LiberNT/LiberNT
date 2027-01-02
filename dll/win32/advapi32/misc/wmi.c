@@ -79,6 +79,18 @@ WmipTransfer(
     }
     if (DeviceIoControl(Device, IoControlCode, Input, InputSize, Output, OutputSize, &Returned, NULL))
     {
+        if (Returned == sizeof(ULONG))
+        {
+            ULONG Needed;
+
+            RtlCopyMemory(&Needed, Output, sizeof(Needed));
+            if (Needed > Capacity)
+            {
+                if (BufferSize != NULL)
+                    *BufferSize = Needed;
+                return ERROR_INSUFFICIENT_BUFFER;
+            }
+        }
         if (Returned > Capacity)
         {
             if (BufferSize != NULL)
