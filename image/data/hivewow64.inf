@@ -575,8 +575,13 @@ HKLM,"SOFTWARE\Wow6432Node\Microsoft\Windows NT\CurrentVersion\Windows","GDIProc
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\Windows NT\CurrentVersion\Windows","Spooler",0x00000000,"yes"
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\Windows NT\CurrentVersion\Windows","TransmissionRetryTimeout",0x00000000,"90"
 HKLM,"SOFTWARE\Wow6432Node\Microsoft\Windows NT\CurrentVersion\Windows","USERProcessHandleQuota",0x00010001,0x2710
+HKLM,"SOFTWARE\Wow6432Node\Microsoft\AMSI\Providers",,0x00000012
+HKLM,"SOFTWARE\Wow6432Node\Microsoft\AMSI\Providers2",,0x00000012
 HKCR,"Wow6432Node\CLSID\{25336920-03F9-11CF-8FD0-00AA00686F13}\BrowseInPlace","",0x00000000,""
 HKCR,"Wow6432Node\CLSID",,0x00000012
+HKCR,"Wow6432Node\CLSID\{FDB00E52-A214-4AA1-8FBA-4357BB0072EC}","",0x00000000,"Antimalware Scan Interface"
+HKCR,"Wow6432Node\CLSID\{FDB00E52-A214-4AA1-8FBA-4357BB0072EC}\InProcServer32","",0x00020000,"%SystemRoot%\system32\amsi.dll"
+HKCR,"Wow6432Node\CLSID\{FDB00E52-A214-4AA1-8FBA-4357BB0072EC}\InProcServer32","ThreadingModel",0x00000000,"Both"
 HKCR,"Wow6432Node\CLSID\{1F4DE370-D627-11D1-BA4F-00A0C91EEDBA}","",0x00000000,"Computer Search Results Folder"
 HKCR,"Wow6432Node\CLSID\{1F4DE370-D627-11D1-BA4F-00A0C91EEDBA}","LocalizedString",0x00020000,"@%SystemRoot%\system32\shell32.dll,-30521"
 HKCR,"Wow6432Node\CLSID\{1F4DE370-D627-11D1-BA4F-00A0C91EEDBA}\DefaultIcon","",0x00020000,"%SystemRoot%\system32\shell32.dll,-135"

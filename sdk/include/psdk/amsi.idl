@@ -1,0 +1,140 @@
+/*
+ * PROJECT:     LiberNT SDK
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Antimalware Scan Interface definitions
+ * COPYRIGHT:   Copyright 2027 LiberNT
+ */
+
+import "unknwn.idl";
+
+cpp_quote("DECLARE_HANDLE(HAMSICONTEXT);")
+cpp_quote("DECLARE_HANDLE(HAMSISESSION);")
+
+typedef [v1_enum] enum AMSI_RESULT
+{
+    AMSI_RESULT_CLEAN = 0,
+    AMSI_RESULT_NOT_DETECTED = 1,
+    AMSI_RESULT_BLOCKED_BY_ADMIN_START = 0x4000,
+    AMSI_RESULT_BLOCKED_BY_ADMIN_END = 0x4fff,
+    AMSI_RESULT_DETECTED = 0x8000
+} AMSI_RESULT;
+
+typedef [v1_enum] enum AMSI_ATTRIBUTE
+{
+    AMSI_ATTRIBUTE_APP_NAME = 0,
+    AMSI_ATTRIBUTE_CONTENT_NAME = 1,
+    AMSI_ATTRIBUTE_CONTENT_SIZE = 2,
+    AMSI_ATTRIBUTE_CONTENT_ADDRESS = 3,
+    AMSI_ATTRIBUTE_SESSION = 4,
+    AMSI_ATTRIBUTE_REDIRECT_CHAIN_SIZE = 5,
+    AMSI_ATTRIBUTE_REDIRECT_CHAIN_ADDRESS = 6,
+    AMSI_ATTRIBUTE_ALL_SIZE = 7,
+    AMSI_ATTRIBUTE_ALL_ADDRESS = 8,
+    AMSI_ATTRIBUTE_QUIET = 9
+} AMSI_ATTRIBUTE;
+
+cpp_quote("#define AmsiResultIsMalware(r) ((r) >= AMSI_RESULT_DETECTED)")
+cpp_quote("#define AmsiResultIsBlockedByAdmin(r) ((r) >= AMSI_RESULT_BLOCKED_BY_ADMIN_START && (r) <= AMSI_RESULT_BLOCKED_BY_ADMIN_END)")
+
+[
+    object,
+    local,
+    uuid(3e47f2e5-81d4-4d3b-897f-545096770373),
+    pointer_default(unique)
+]
+interface IAmsiStream : IUnknown
+{
+    HRESULT GetAttribute(
+        [in] AMSI_ATTRIBUTE attribute,
+        [in] ULONG dataSize,
+        [out] unsigned char *data,
+        [out] ULONG *retData);
+
+    HRESULT Read(
+        [in] ULONGLONG position,
+        [in] ULONG size,
+        [out] unsigned char *buffer,
+        [out] ULONG *readSize);
+}
+
+[
+    object,
+    local,
+    uuid(b2cabfe3-fe04-42b1-a5df-08d483d4d125),
+    pointer_default(unique)
+]
+interface IAntimalwareProvider : IUnknown
+{
+    HRESULT Scan(
+        [in] IAmsiStream *stream,
+        [out] AMSI_RESULT *result);
+
+    void CloseSession(
+        [in] ULONGLONG session);
+
+    HRESULT DisplayName(
+        [out] LPWSTR *displayName);
+}
+
+[
+    object,
+    local,
+    uuid(7c1e6570-3f73-4e0f-8ad4-98b94cd3290f),
+    pointer_default(unique)
+]
+interface IAntimalwareProvider2 : IAntimalwareProvider
+{
+    HRESULT Notify(
+        [in] void *buffer,
+        [in] ULONG length,
+        [in] LPCWSTR contentName,
+        [in] LPCWSTR appName,
+        [out] AMSI_RESULT *pResult);
+}
+
+[
+    object,
+    local,
+    uuid(82d29c2e-f062-44e6-b5c9-3d9a2f24a2df),
+    pointer_default(unique)
+]
+interface IAntimalware : IUnknown
+{
+    HRESULT Scan(
+        [in] IAmsiStream *stream,
+        [out] AMSI_RESULT *result,
+        [out] IAntimalwareProvider **provider);
+
+    void CloseSession(
+        [in] ULONGLONG session);
+}
+
+[
+    object,
+    local,
+    uuid(301035b5-2d42-4f56-8c65-2dcaa7fb3cdc),
+    pointer_default(unique)
+]
+interface IAntimalware2 : IAntimalware
+{
+    HRESULT Notify(
+        [in] void *buffer,
+        [in] ULONG length,
+        [in] LPCWSTR contentName,
+        [in] LPCWSTR appName,
+        [out] AMSI_RESULT *pResult);
+}
+
+cpp_quote("DEFINE_GUID(CLSID_CAntimalware, 0xfdb00e52, 0xa214, 0x4aa1, 0x8f, 0xba, 0x43, 0x57, 0xbb, 0x00, 0x72, 0xec);")
+cpp_quote("#ifdef __cplusplus")
+cpp_quote("class DECLSPEC_UUID(\"fdb00e52-a214-4aa1-8fba-4357bb0072ec\") CAntimalware;")
+cpp_quote("#endif")
+
+cpp_quote("HRESULT WINAPI AmsiInitialize(_In_ LPCWSTR appName, _Out_ HAMSICONTEXT *amsiContext);")
+cpp_quote("void WINAPI AmsiUninitialize(_In_ HAMSICONTEXT amsiContext);")
+cpp_quote("HRESULT WINAPI AmsiOpenSession(_In_ HAMSICONTEXT amsiContext, _Out_ HAMSISESSION *amsiSession);")
+cpp_quote("void WINAPI AmsiCloseSession(_In_ HAMSICONTEXT amsiContext, _In_ HAMSISESSION amsiSession);")
+cpp_quote("HRESULT WINAPI AmsiScanBuffer(_In_ HAMSICONTEXT amsiContext, _In_reads_bytes_(length) PVOID buffer, _In_ ULONG length,")
+cpp_quote("                              _In_opt_ LPCWSTR contentName, _In_opt_ HAMSISESSION amsiSession, _Out_ AMSI_RESULT *result);")
+cpp_quote("HRESULT WINAPI AmsiNotifyOperation(_In_ HAMSICONTEXT amsiContext, _In_reads_bytes_(length) PVOID buffer, _In_ ULONG length, _In_opt_ LPCWSTR contentName, _Out_ AMSI_RESULT *result);")
+cpp_quote("HRESULT WINAPI AmsiScanString(_In_ HAMSICONTEXT amsiContext, _In_ LPCWSTR string, _In_opt_ LPCWSTR contentName, _In_opt_ HAMSISESSION amsiSession, _Out_ AMSI_RESULT *result);")
