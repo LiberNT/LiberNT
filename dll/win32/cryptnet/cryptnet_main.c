@@ -43,6 +43,9 @@
 #endif
 
 #include "wine/debug.h"
+#ifdef __LIBERNT__
+#include <libernt/capialgid.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(cryptnet);
 
@@ -2128,7 +2131,11 @@ static DWORD verify_signed_ocsp_response_info(const CERT_INFO *cert, const CERT_
     if ((error = check_ocsp_response_info(cert, issuer, &info->ToBeSigned, &status, next_update))) goto done;
 
     alg = &info->SignatureInfo.SignatureAlgorithm;
+#ifdef __LIBERNT__
+    if (!alg->pszObjId || !(algid = CapiAlgIdFromOid(alg->pszObjId)))
+#else
     if (!alg->pszObjId || !(algid = CertOIDToAlgId(alg->pszObjId)))
+#endif
     {
         FIXME("unhandled signature algorithm %s\n", debugstr_a(alg->pszObjId));
         error = CRYPT_E_NO_REVOCATION_CHECK;

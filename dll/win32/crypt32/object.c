@@ -2625,6 +2625,11 @@ static CryptFormatObjectFunc CRYPT_GetBuiltinFormatFunction(DWORD encodingType,
     {
         switch (LOWORD(lpszStructType))
         {
+#ifdef __LIBERNT__
+        case LOWORD(X509_NAME):
+            format = CRYPT_FormatName;
+            break;
+#endif
         case LOWORD(X509_KEY_USAGE):
             format = CRYPT_FormatKeyUsage;
             break;
