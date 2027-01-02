@@ -127,6 +127,8 @@ typedef INTERFACE *PUNICODE_STRING;
 #define LbpReleaseCooling() do { HOST_CHECK(CoolingHeld && !AmlHeld); CoolingHeld = 0; } while (0)
 #define LbpForgetCooling(device) HOST_CHECK(CoolingHeld && !AmlHeld && !(device)->Deleted)
 #define LbpCoolerPowered(device) HOST_CHECK(0)
+#define LbpUnregisterThermal(device) ((void)0)
+#define LbpThermalWmi(device,irp) STATUS_NOT_SUPPORTED
 #define LbpStopThermal(device,removed) HOST_CHECK(0)
 #define LbpThermalControl(device,irp) STATUS_NOT_SUPPORTED
 

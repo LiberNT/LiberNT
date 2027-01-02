@@ -346,6 +346,72 @@ TestEnumeration(VOID)
         CheckInterface(Paths[I], &GUID_DEVICE_THERMAL_ZONE);
 }
 
+static ULONG Providers;
+
+NTSTATUS NTAPI
+IoWMIRegistrationControl(PDEVICE_OBJECT Object, ULONG Action)
+{
+    PBUS_DEVICE Zone = Object->DeviceExtension;
+    HOST_CHECK(Zone->Thermal.Present);
+    if (Action == WMIREG_ACTION_REGISTER)
+    {
+        HOST_CHECK(!Zone->Thermal.WmiRegistered);
+        ++Providers;
+    }
+    else
+    {
+        HOST_CHECK(Action == WMIREG_ACTION_DEREGISTER && Zone->Thermal.WmiRegistered && Providers);
+        --Providers;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+QueryWmi(PBUS_DEVICE Zone, UCHAR Minor, PVOID Buffer, ULONG Size)
+{
+    static GUID Guid = MSAcpi_ThermalZoneTemperatureGuid;
+    REQUEST Request;
+    PIO_STACK_LOCATION Stack = Prepare(&Request, IRP_MJ_SYSTEM_CONTROL, Minor);
+
+    Stack->Parameters.WMI.ProviderId = (ULONG_PTR)Zone->Self;
+    Stack->Parameters.WMI.DataPath = &Guid;
+    Stack->Parameters.WMI.BufferSize = Size;
+    Stack->Parameters.WMI.Buffer = Buffer;
+    return Send(&Request, Zone);
+}
+
+static VOID
+TestWmi(VOID)
+{
+    PBUS_DEVICE Zone = Device("\\_SB.TZ00");
+    ULONGLONG Buffer[32] = {0};
+    PWNODE_ALL_DATA All = (PVOID)Buffer;
+    PWNODE_SINGLE_INSTANCE Single = (PVOID)Buffer;
+    PMSAcpi_ThermalZoneTemperature Data;
+    WMIREGINFOW Registration;
+
+    HOST_CHECK(Providers == 4);
+    HOST_CHECK(QueryWmi(Zone, IRP_MN_REGINFO, &Registration, sizeof(Registration)) == STATUS_SUCCESS);
+    HOST_CHECK(Registration.GuidCount == 1 && Registration.WmiRegGuid[0].Pdo == (ULONG_PTR)Zone->Self);
+    HOST_CHECK(QueryWmi(Zone, IRP_MN_QUERY_ALL_DATA, Buffer, sizeof(WNODE_TOO_SMALL)) == STATUS_SUCCESS);
+    HOST_CHECK(All->WnodeHeader.Flags == WNODE_FLAG_TOO_SMALL);
+    All->WnodeHeader.Flags = WNODE_FLAG_ALL_DATA;
+    HOST_CHECK(QueryWmi(Zone, IRP_MN_QUERY_ALL_DATA, Buffer, sizeof(Buffer)) == STATUS_SUCCESS);
+    HOST_CHECK(All->InstanceCount == 1 && All->FixedInstanceSize == sizeof(*Data));
+    HOST_CHECK(All->DataBlockOffset <= sizeof(Buffer) - sizeof(*Data));
+    Data = (PVOID)((PUCHAR)Buffer + All->DataBlockOffset);
+    HOST_CHECK(Data->CurrentTemperature == 3000 && Data->CriticalTripPoint == 3900);
+    HOST_CHECK(Data->PassiveTripPoint == 3500 && Data->ActiveTripPointCount == 2);
+    HOST_CHECK(Data->ActiveTripPoint[0] == 3600 && Data->ActiveTripPoint[1] == 3400);
+    Single->DataBlockOffset = 96;
+    Single->InstanceIndex = 1;
+    HOST_CHECK(QueryWmi(Zone, IRP_MN_QUERY_SINGLE_INSTANCE, Buffer, sizeof(Buffer)) == STATUS_WMI_INSTANCE_NOT_FOUND);
+    Single->InstanceIndex = 0;
+    HOST_CHECK(QueryWmi(Device("\\_SB.TZ01"), IRP_MN_QUERY_SINGLE_INSTANCE, Buffer, sizeof(Buffer)) == STATUS_SUCCESS);
+    Data = (PVOID)((PUCHAR)Buffer + 96);
+    HOST_CHECK(!Data->PassiveTripPoint && !Data->CriticalTripPoint && Data->ActiveTripPoint[1] == 3300);
+}
+
 static VOID
 TestInformation(VOID)
 {
@@ -749,6 +815,7 @@ main(void)
     Bus.Physical = &BusObject;
     TestEnumeration();
     TestInformation();
+    TestWmi();
     TestParameters();
     TestNotifications();
     TestLostTemperature();
@@ -763,6 +830,7 @@ main(void)
     for (I = 0; I < RTL_NUMBER_OF(Paths); ++I)
         if (Firmware(Paths[I])->Binding)
             Remove(Paths[I]);
+    HOST_CHECK(!Providers);
     HOST_CHECK(!Cpu.Requests && !Gpu.Requests && IsListEmpty(&Bus.Children));
     for (I = 0; I < DeletedCount; ++I)
         ExFreePool(Deleted[I]);

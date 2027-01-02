@@ -46,7 +46,7 @@ typedef struct _BUS_THERMAL
     LIST_ENTRY Irps, Coolers;
     volatile LONG Stamp;
     ULONG Temperature;
-    BOOLEAN Present, Removed, Unread;
+    BOOLEAN Present, Removed, Unread, WmiRegistered;
 } BUS_THERMAL;
 typedef struct _BUS_CONTROLLER_INFO
 {
@@ -469,4 +469,5 @@ NTSTATUS LbpQueryCooling(PBUS_DEVICE Device, PIO_STACK_LOCATION Stack, PINTERFAC
 VOID LbpCreateThermal(PBUS_DEVICE Zone);
 VOID LbpStopThermal(PBUS_DEVICE Zone, BOOLEAN Removed);
 VOID LbpNotifyThermal(PBUS_DEVICE Zone, ULONG Code);
+NTSTATUS LbpThermalWmi(PBUS_DEVICE Zone, PIRP Irp);
 NTSTATUS LbpThermalControl(PBUS_DEVICE Zone, PIRP Irp);

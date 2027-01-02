@@ -7,6 +7,8 @@
 
 #include "bus.h"
 #include <wdmguid.h>
+#include <wmistr.h>
+#include <wmidata.h>
 #include <libernt/drivers/acpi/acpithermal.h>
 
 #define THERMAL_NO_TRIP     MAXULONG
@@ -137,6 +139,105 @@ LbpReadZone(PBUS_DEVICE Zone, PACPI_THERMAL_INFORMATION_EX Information)
     LbpReleaseAml();
     return STATUS_SUCCESS;
 }
+
+NTSTATUS
+LbpThermalWmi(PBUS_DEVICE Zone, PIRP Irp)
+{
+    static const GUID Guid = MSAcpi_ThermalZoneTemperatureGuid;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    ULONG Size = Stack->Parameters.WMI.BufferSize;
+    PVOID Buffer = Stack->Parameters.WMI.Buffer;
+    PWMIREGINFOW Registration = Buffer;
+    PWNODE_ALL_DATA All = Buffer;
+    PWNODE_SINGLE_INSTANCE Single = Buffer;
+    MSAcpi_ThermalZoneTemperature Data = {0};
+    ACPI_THERMAL_INFORMATION_EX Info;
+    ULONG Offset, Index;
+    NTSTATUS Status;
+
+    if (Stack->Parameters.WMI.ProviderId != (ULONG_PTR)Zone->Self)
+        return Irp->IoStatus.Status;
+    Irp->IoStatus.Information = 0;
+    if (Stack->MinorFunction == IRP_MN_REGINFO_EX || Stack->MinorFunction == IRP_MN_REGINFO)
+    {
+        if (!Buffer || Size < sizeof(*Registration))
+        {
+            if (Buffer && Size >= sizeof(ULONG))
+                *(PULONG)Buffer = sizeof(*Registration);
+            return STATUS_BUFFER_TOO_SMALL;
+        }
+        RtlZeroMemory(Registration, sizeof(*Registration));
+        Registration->BufferSize = sizeof(*Registration);
+        Registration->GuidCount = 1;
+        Registration->WmiRegGuid[0].Guid = Guid;
+        Registration->WmiRegGuid[0].Flags = WMIREG_FLAG_INSTANCE_PDO;
+        Registration->WmiRegGuid[0].InstanceCount = 1;
+        Registration->WmiRegGuid[0].Pdo = (ULONG_PTR)Zone->Self;
+        if (Stack->MinorFunction == IRP_MN_REGINFO_EX)
+            ObReferenceObject(Zone->Self);
+        Irp->IoStatus.Information = sizeof(*Registration);
+        return STATUS_SUCCESS;
+    }
+    if (Stack->MinorFunction != IRP_MN_QUERY_ALL_DATA && Stack->MinorFunction != IRP_MN_QUERY_SINGLE_INSTANCE)
+        return STATUS_NOT_SUPPORTED;
+    if (!Stack->Parameters.WMI.DataPath || !IsEqualGUID((LPCGUID)Stack->Parameters.WMI.DataPath, &Guid))
+        return STATUS_WMI_GUID_NOT_FOUND;
+    if (!Buffer || Size < sizeof(WNODE_TOO_SMALL))
+        return STATUS_BUFFER_TOO_SMALL;
+    if (Stack->MinorFunction == IRP_MN_QUERY_ALL_DATA)
+    {
+        Offset = ALIGN_UP_BY(sizeof(*All), sizeof(ULONGLONG));
+    }
+    else
+    {
+        if (Size < sizeof(*Single) || Single->DataBlockOffset < FIELD_OFFSET(WNODE_SINGLE_INSTANCE, VariableData))
+            return STATUS_INVALID_PARAMETER;
+        if (Single->InstanceIndex)
+            return STATUS_WMI_INSTANCE_NOT_FOUND;
+        Offset = Single->DataBlockOffset;
+    }
+    if (Offset > MAXULONG - sizeof(Data))
+        return STATUS_INVALID_PARAMETER;
+    if (Size < Offset + sizeof(Data))
+    {
+        PWNODE_TOO_SMALL Small = Buffer;
+        Small->WnodeHeader.Flags = WNODE_FLAG_TOO_SMALL;
+        Small->WnodeHeader.BufferSize = sizeof(*Small);
+        Small->SizeNeeded = Offset + sizeof(Data);
+        Irp->IoStatus.Information = sizeof(*Small);
+        return STATUS_SUCCESS;
+    }
+    Status = LbpReadZone(Zone, &Info);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Data.ThermalStamp = Info.ThermalStamp;
+    Data.ThermalConstant1 = Info.ThermalConstant1;
+    Data.ThermalConstant2 = Info.ThermalConstant2;
+    Data.SamplingPeriod = Info.SamplingPeriod;
+    Data.CurrentTemperature = Info.CurrentTemperature;
+    Data.PassiveTripPoint = Info.PassiveTripPoint == THERMAL_NO_TRIP ? 0 : Info.PassiveTripPoint;
+    Data.CriticalTripPoint = Info.CriticalTripPoint == THERMAL_NO_TRIP ? 0 : Info.CriticalTripPoint;
+    Data.ActiveTripPointCount = min(Info.ActiveTripPointCount, RTL_NUMBER_OF(Data.ActiveTripPoint));
+    for (Index = 0; Index < Data.ActiveTripPointCount; ++Index)
+        if (Info.ActiveTripPoint[Index] != THERMAL_NO_TRIP)
+            Data.ActiveTripPoint[Index] = Info.ActiveTripPoint[Index];
+
+    if (Stack->MinorFunction == IRP_MN_QUERY_ALL_DATA)
+    {
+        All->WnodeHeader.Flags |= WNODE_FLAG_FIXED_INSTANCE_SIZE;
+        All->DataBlockOffset = Offset;
+        All->InstanceCount = 1;
+        All->OffsetInstanceNameOffsets = 0;
+        All->FixedInstanceSize = sizeof(Data);
+    }
+    else
+        Single->SizeDataBlock = sizeof(Data);
+    RtlCopyMemory((PUCHAR)Buffer + Offset, &Data, sizeof(Data));
+    ((PWNODE_HEADER)Buffer)->BufferSize = Offset + sizeof(Data);
+    Irp->IoStatus.Information = Offset + sizeof(Data);
+    return STATUS_SUCCESS;
+}
+
 
 static NTSTATUS
 LbpAnswerZone(PBUS_DEVICE Zone, PIRP Irp)
