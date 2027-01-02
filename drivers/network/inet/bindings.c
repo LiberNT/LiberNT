@@ -242,6 +242,8 @@ FileOpenAddress(PTDI_REQUEST Request, PTA_IP_ADDRESS List, USHORT Protocol, BOOL
 {
     IP_ADDRESS Local = {0};
     USHORT Port, Family;
+    ULONG64 EndpointId;
+    BOOLEAN DualStack;
     NTSTATUS Status;
     PINET_BINDING Binding;
     PADDRESS_FILE File;
@@ -260,6 +262,29 @@ FileOpenAddress(PTDI_REQUEST Request, PTA_IP_ADDRESS List, USHORT Protocol, BOOL
     Family = List->Address[0].AddressType;
     if (TCPUnmapFromDualStack(&Local) && List->TAAddressCount != 2)
         return STATUS_INVALID_ADDRESS;
+    DualStack = List->TAAddressCount == 2 && AddrIsUnspecified(&Local);
+    EndpointId = InterlockedIncrement64(&NextWfpEndpointId);
+    if (Local.Type == IP_ADDRESS_V4 || DualStack)
+    {
+        WFP_SHIM_ENDPOINT Endpoint = {0};
+
+        Endpoint.EndpointId = EndpointId;
+        Endpoint.WildcardAddress = AddrIsUnspecified(&Local);
+        Endpoint.WildcardPort = !Port;
+        Endpoint.Raw = Raw;
+        Endpoint.Protocol = (UCHAR)Protocol;
+        Endpoint.LocalAddress = DN2H(Local.Address.IPv4Address);
+        Endpoint.LocalPort = WN2H(Port);
+        Endpoint.InterfaceType = (Endpoint.LocalAddress >> 24) == 127 ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
+        Endpoint.ProcessId = PsGetCurrentProcessId();
+        if (!WfpShimRedirectBind(&Endpoint))
+            return STATUS_ACCESS_DENIED;
+        if (Local.Type == IP_ADDRESS_V4)
+            AddrInitIPv4(&Local, DH2N(Endpoint.LocalAddress));
+        else if (Endpoint.LocalAddress != 0)
+            return STATUS_ACCESS_DENIED;
+        Port = WH2N(Endpoint.LocalPort);
+    }
     Status = ValidateLocal(&Local);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -278,7 +303,7 @@ FileOpenAddress(PTDI_REQUEST Request, PTA_IP_ADDRESS List, USHORT Protocol, BOOL
     File->Address = Local;
     File->Family = Family;
     File->Protocol = Protocol;
-    File->DualStack = List->TAAddressCount == 2 && AddrIsUnspecified(&Local);
+    File->DualStack = DualStack;
     File->Raw = Raw;
     File->Reuse = Shared;
     File->Exclusive = Exclusive;
@@ -287,7 +312,7 @@ FileOpenAddress(PTDI_REQUEST Request, PTA_IP_ADDRESS List, USHORT Protocol, BOOL
     File->MulticastLoop = TRUE;
     File->ReceiveWindow = 0x40000; /* AFD initial receive window */
     File->ProcessId = PsGetCurrentProcessId();
-    File->WfpEndpointId = InterlockedIncrement64(&NextWfpEndpointId);
+    File->WfpEndpointId = EndpointId;
     KeQuerySystemTime(&File->CreationTime);
     Teb = PsGetCurrentThreadTeb();
     if (Teb)
