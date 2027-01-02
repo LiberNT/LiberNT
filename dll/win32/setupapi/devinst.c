@@ -5712,7 +5712,7 @@ BOOL WINAPI SetupDiCallClassInstaller(
         HDEVINFO DeviceInfoSet,
         PSP_DEVINFO_DATA DeviceInfoData)
 {
-    BOOL ret = FALSE;
+    BOOL ret = FALSE, Wow64 = FALSE;
 
     TRACE("%s(%u %p %p)\n", __FUNCTION__, InstallFunction, DeviceInfoSet, DeviceInfoData);
 
@@ -5726,6 +5726,8 @@ BOOL WINAPI SetupDiCallClassInstaller(
         SetLastError(ERROR_INVALID_HANDLE);
     else if (DeviceInfoData && DeviceInfoData->cbSize != sizeof(SP_DEVINFO_DATA))
         SetLastError(ERROR_INVALID_USER_BUFFER);
+    else if (InstallFunction == DIF_REGISTERDEVICE && IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
+        SetLastError(ERROR_IN_WOW64);
     else
     {
         SP_DEVINSTALL_PARAMS_W InstallParams;
