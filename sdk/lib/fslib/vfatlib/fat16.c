@@ -253,6 +253,7 @@ Fat16Format(IN HANDLE FileHandle,
     ULONG TmpVal1;
     ULONG TmpVal2;
     ULONG TmpVal3;
+    ULONG DataClusters;
     NTSTATUS Status;
 
     /* Calculate cluster size */
@@ -273,11 +274,28 @@ Fat16Format(IN HANDLE FileHandle,
             /* Partition < 256MB ==> 4KB Cluster */
             ClusterSize = 4096;
         }
-        else
+        else if (PartitionInfo->PartitionLength.QuadPart < 512LL * 1024LL * 1024LL)
         {
-            /* Partition >= 256MB (< 512MB) ==> 8KB Cluster */
+            /* Partition < 512MB ==> 8KB Cluster */
             ClusterSize = 8192;
         }
+        else if (PartitionInfo->PartitionLength.QuadPart < 1024LL * 1024LL * 1024LL)
+        {
+            /* Partition < 1GB ==> 16KB Cluster */
+            ClusterSize = 16384;
+        }
+        else if (PartitionInfo->PartitionLength.QuadPart < 2048LL * 1024LL * 1024LL)
+        {
+            /* Partition < 2GB ==> 32KB Cluster */
+            ClusterSize = 32768;
+        }
+        else
+        {
+            /* Partition >= 2GB ==> 64KB Cluster */
+            ClusterSize = 65536;
+        }
+        if (ClusterSize < DiskGeometry->BytesPerSector)
+            ClusterSize = DiskGeometry->BytesPerSector;
     }
 
     SectorCount = PartitionInfo->PartitionLength.QuadPart >>
@@ -331,6 +349,16 @@ Fat16Format(IN HANDLE FileHandle,
     TmpVal3 = (TmpVal1 + (TmpVal2 - 1)) / TmpVal2;
     BootSector.FATSectors = (unsigned short)(TmpVal3 & 0xffff);
     DPRINT("BootSector.FATSectors = %hu\n", BootSector.FATSectors);
+
+    if (BootSector.SectorsPerCluster == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    DataClusters = (TmpVal1 - BootSector.FATCount * TmpVal3) / BootSector.SectorsPerCluster;
+    if (DataClusters > FAT16_MAX_CLUSTERS)
+    {
+        DPRINT1("%lu clusters are too many for FAT16\n", DataClusters);
+        return STATUS_INVALID_PARAMETER;
+    }
 
     /* Init context data */
     Context->TotalSectorCount =
