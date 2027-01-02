@@ -8360,6 +8360,9 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
     WCHAR *reinstall = NULL, *productcode, *action;
     UINT rc;
     DWORD len = 0;
+#ifdef __LIBERNT__
+    MSIINSTALLCONTEXT context;
+#endif
 
 #ifdef __LIBERNT__
     enable_shutdown_privilege();
@@ -8413,7 +8416,13 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
     if (rc != ERROR_SUCCESS)
         return rc;
 
+#ifdef __LIBERNT__
+    rc = msi_apply_transforms( package );
+    if (rc != ERROR_SUCCESS && msi_locate_product( package->ProductCode, &context ) != ERROR_SUCCESS)
+        return rc;
+#else
     msi_apply_transforms( package );
+#endif
     msi_apply_patches( package );
 #if defined(__LIBERNT__) || defined(__REACTOS__)
     msi_start_install_log( package );
