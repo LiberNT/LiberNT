@@ -32,6 +32,7 @@ list(APPEND SOURCE
     CreatePen.c
     CreatePolygonRgn.c
     CreateRectRgn.c
+    DbcsFixedPitch.c
     DPtoLP.c
     DrawTextShortcut.c
     EngAcquireSemaphore.c
