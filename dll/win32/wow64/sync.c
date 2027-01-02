@@ -1326,6 +1326,43 @@ NTSTATUS WINAPI wow64_NtQueryInformationJobObject( UINT *args )
         }
         else return STATUS_INFO_LENGTH_MISMATCH;
 
+#ifdef __LIBERNT__
+    case JobObjectGroupInformation:
+    case JobObjectCpuRateControlInformation:
+        return NtQueryInformationJobObject( handle, class, ptr, len, retlen );
+
+    case JobObjectNotificationLimitInformation:
+    case JobObjectLimitViolationInformation:
+    case JobObjectNetRateControlInformation:
+    {
+        ULONG padding = (class == JobObjectNetRateControlInformation) ? 3 :
+                        (class == JobObjectNotificationLimitInformation) ? 4 : 0;
+        ULONGLONG info[10] = { 0 };
+        BOOL direct = len > sizeof(info) || (!ptr && class == JobObjectNetRateControlInformation);
+
+        status = NtQueryInformationJobObject( handle, class, direct ? ptr : info, len, NULL );
+        if (!status) memcpy( ptr, info, len - padding );
+        if (retlen) *retlen = status ? 0 : len;
+        return status;
+    }
+
+    case JobObjectGroupInformationEx:
+    {
+        GROUP_AFFINITY info;
+
+        status = NtQueryInformationJobObject( handle, class, &info, sizeof(info), NULL );
+        if (status) return status;
+        if (len < sizeof(GROUP_AFFINITY32)) status = STATUS_BUFFER_TOO_SMALL;
+        else
+        {
+            GROUP_AFFINITY32 info32 = { info.Mask, info.Group };
+            memcpy( ptr, &info32, sizeof(info32) );
+        }
+        if (retlen) *retlen = sizeof(GROUP_AFFINITY32);
+        return status;
+    }
+#endif
+
     default:
         if (class >= MaxJobObjectInfoClass) return STATUS_INVALID_PARAMETER;
 #ifdef __LIBERNT__

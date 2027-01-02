@@ -1759,6 +1759,28 @@ PspListJobMember(
 }
 
 static
+ULONG
+PspJobUnsetInformationLength(
+    _In_ JOBOBJECTINFOCLASS JobInformationClass,
+    _In_ ULONG JobInformationLength)
+{
+    switch (JobInformationClass)
+    {
+        case JobObjectNotificationLimitInformation:
+            return (JobInformationLength == 56) ? 56 : 48;
+
+        case JobObjectLimitViolationInformation:
+            return 80;
+
+        case JobObjectNetRateControlInformation:
+            return 16;
+
+        default:
+            return 8;
+    }
+}
+
+static
 NTSTATUS
 PspCopyJobInformation(
     _Out_writes_bytes_(Length) PVOID Destination,
@@ -1796,6 +1818,9 @@ NtQueryInformationJobObject(
     JOBOBJECT_END_OF_JOB_TIME_INFORMATION EndOfJob;
     JOBOBJECT_JOBSET_INFORMATION Set;
     PJOBOBJECT_BASIC_PROCESS_ID_LIST List = NULL;
+    GROUP_AFFINITY GroupAffinity;
+    USHORT Group = 0;
+    ULONGLONG NotSet[10];
     LARGE_INTEGER RunningKernelTime, RunningUserTime;
     PVOID Source = NULL;
     ULONG Length = 0;
@@ -2039,6 +2064,68 @@ NtQueryInformationJobObject(
             Status = STATUS_SUCCESS;
             break;
         }
+
+        case JobObjectGroupInformation:
+            if (JobInformationLength < sizeof(Group))
+            {
+                ReturnLength = NULL;
+                Status = STATUS_INFO_LENGTH_MISMATCH;
+                break;
+            }
+            if ((JobInformationLength % sizeof(Group)) != 0)
+            {
+                Length = JobInformationLength;
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+
+            if ((Job->EffectiveLimitFlags & JOB_OBJECT_LIMIT_AFFINITY) != 0)
+            {
+                Length = sizeof(Group);
+                Source = &Group;
+            }
+            Status = STATUS_SUCCESS;
+            break;
+
+        case JobObjectGroupInformationEx:
+            Length = sizeof(GroupAffinity);
+            if (JobInformationLength == 0)
+            {
+                Status = STATUS_BUFFER_TOO_SMALL;
+                break;
+            }
+            if ((JobInformationLength % sizeof(GroupAffinity)) != 0)
+            {
+                Length = JobInformationLength;
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+
+            RtlZeroMemory(&GroupAffinity, sizeof(GroupAffinity));
+            GroupAffinity.Mask = KeQueryGroupAffinity(0);
+            if ((Job->EffectiveLimitFlags & JOB_OBJECT_LIMIT_AFFINITY) != 0)
+                GroupAffinity.Mask &= Job->EffectiveAffinity.Bitmap[0];
+            Source = &GroupAffinity;
+            Status = STATUS_SUCCESS;
+            break;
+
+        case JobObjectNotificationLimitInformation:
+        case JobObjectLimitViolationInformation:
+        case JobObjectCpuRateControlInformation:
+        case JobObjectNetRateControlInformation:
+            /* TODO: none of these limits can be set yet, so they read as zeroes */
+            Length = PspJobUnsetInformationLength(JobInformationClass, JobInformationLength);
+            if (JobInformationLength != Length)
+            {
+                ReturnLength = NULL;
+                Status = STATUS_INFO_LENGTH_MISMATCH;
+                break;
+            }
+
+            RtlZeroMemory(NotSet, sizeof(NotSet));
+            Source = NotSet;
+            Status = STATUS_SUCCESS;
+            break;
 
         case JobObjectSecurityLimitInformation:
             /*
