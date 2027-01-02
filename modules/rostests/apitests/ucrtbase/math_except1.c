@@ -16,6 +16,7 @@
 double __cdecl _except1(unsigned long Fpe, int Operation, double Arg, double Result,
                         unsigned long ControlWord, void *Unknown);
 
+#if defined(_M_IX86) || defined(_M_AMD64)
 #ifdef _M_AMD64
 /* Only the amd64 frontend translates MXCSR-format control words to x87 form. */
 #define CONTROL_ALL_MASKED  0x1f80UL
@@ -279,8 +280,11 @@ static void CheckUnmasked(unsigned int *InitialControl, unsigned long Fpe,
     ResetExceptions(InitialControl);
 }
 
+#endif
+
 START_TEST(math_except1)
 {
+#if defined(_M_IX86) || defined(_M_AMD64)
     unsigned int InitialControl = _controlfp(0, 0);
 
     CheckMasked(&InitialControl, 0x01, 0, 1.5, 2.5, 0x7ff0000000000000ULL, OVERFLOW_STATUS, ERANGE);
@@ -332,4 +336,7 @@ START_TEST(math_except1)
     CheckUnmasked(&InitialControl, 0x11, 0, 1.5, -2.5, UNMASKED_OVF_INEX, TEST_STATUS_FLOAT_OVERFLOW, 0x05, OP2V_REST, OP2F_REST);
 
     ResetExceptions(&InitialControl);
+#else
+    skip("math_except1 inputs are scoped to measured x86 targets\n");
+#endif
 }
