@@ -27,7 +27,7 @@
 #include "wimlib/lzms_common.h"
 #include "wimlib/unaligned.h"
 
-#if defined(__x86_64__) && defined(__GNUC__)
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__arm64ec__)
 #  include <emmintrin.h>
 #endif
 
@@ -378,7 +378,7 @@ lzms_dilute_symbol_frequencies(u32 freqs[], unsigned num_syms)
 }
 
 
-#if defined(__x86_64__) && defined(__GNUC__)
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__arm64ec__)
 static forceinline u8 *
 find_next_opcode_sse4_2(u8 *p)
 {
@@ -613,7 +613,7 @@ lzms_x86_filter(u8 * restrict data, s32 size,
 	p = data + 1;
 	tail_ptr = &data[size - 16];
 
-#if defined(__x86_64__) && defined(__GNUC__)
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__arm64ec__)
 	if (cpu_features & X86_CPU_FEATURE_SSE4_2) {
 		u8 saved_byte = *tail_ptr;
 		*tail_ptr = 0xE8;
