@@ -36,7 +36,11 @@ WINE_DEFAULT_DEBUG_CHANNEL(oleacc);
 #ifdef __LIBERNT__
 static HRESULT assistive_utility_unavailable(void)
 {
-    TOKEN_ELEVATION elevation;
+    union
+    {
+        TOKEN_MANDATORY_LABEL label;
+        BYTE buffer[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
+    } integrity;
     DWORD size, ui_access;
     HANDLE token;
     HRESULT hr = E_ACCESSDENIED;
@@ -44,8 +48,8 @@ static HRESULT assistive_utility_unavailable(void)
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
         return hr;
     if ((GetTokenInformation(token, TokenUIAccess, &ui_access, sizeof(ui_access), &size) && ui_access)
-            || (GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) &&
-                    elevation.TokenIsElevated))
+            || (GetTokenInformation(token, TokenIntegrityLevel, &integrity, sizeof(integrity), &size) &&
+                    *GetSidSubAuthority(integrity.label.Label.Sid, 0) >= SECURITY_MANDATORY_HIGH_RID))
         hr = E_NOTIMPL;
     CloseHandle(token);
     return hr;

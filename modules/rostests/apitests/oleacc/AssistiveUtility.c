@@ -8,35 +8,18 @@
 #include <apitest.h>
 #include <windows.h>
 #include <oleacc.h>
+#include <stdio.h>
 
-START_TEST(AssistiveUtility)
+static void CheckMediumIntegrity(void)
 {
     static const DWORD masks[] = {0, 1, 2, 4, 8, 15};
     HRESULT (WINAPI *notify)(HWND, HWND, POINT);
     HRESULT (WINAPI *utility)(HWND, DWORD, DWORD);
-    TOKEN_ELEVATION elevation;
-    DWORD size, ui_access;
-    HANDLE token;
     HMODULE oleacc;
-    BOOL queried;
     HWND app, target;
     POINT point = {12, 34};
     HRESULT hr;
     unsigned int i;
-
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
-    {
-        skip("The process token is unavailable.\n");
-        return;
-    }
-    queried = GetTokenInformation(token, TokenUIAccess, &ui_access, sizeof(ui_access), &size) &&
-            GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size);
-    CloseHandle(token);
-    if (!queried || ui_access || elevation.TokenIsElevated)
-    {
-        skip("The assistive utility test requires an ordinary token.\n");
-        return;
-    }
 
     oleacc = LoadLibraryW(L"oleacc.dll");
     ok(!!oleacc, "Loading Oleacc failed with %lu.\n", GetLastError());
@@ -81,4 +64,54 @@ START_TEST(AssistiveUtility)
         DestroyWindow(app);
 done:
     FreeLibrary(oleacc);
+}
+
+START_TEST(AssistiveUtility)
+{
+    SID sid = {SID_REVISION, 1, SECURITY_MANDATORY_LABEL_AUTHORITY, {SECURITY_MANDATORY_MEDIUM_RID}};
+    TOKEN_MANDATORY_LABEL label = {{&sid, SE_GROUP_INTEGRITY}};
+    STARTUPINFOA startup = {sizeof(startup)};
+    PROCESS_INFORMATION process;
+    char command[MAX_PATH], **argv;
+    DWORD size, ui_access;
+    HANDLE token, medium;
+    BOOL ret;
+
+    if (winetest_get_mainargs(&argv) > 2)
+    {
+        CheckMediumIntegrity();
+        return;
+    }
+
+    ret = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT,
+            &token);
+    ok(ret, "Opening the process token failed with %lu.\n", GetLastError());
+    if (!ret)
+        return;
+    ret = GetTokenInformation(token, TokenUIAccess, &ui_access, sizeof(ui_access), &size);
+    ok(ret, "Querying the UIAccess flag failed with %lu.\n", GetLastError());
+    if (!ret || ui_access)
+    {
+        skip("The process has UIAccess.\n");
+        CloseHandle(token);
+        return;
+    }
+    ret = DuplicateTokenEx(token, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &medium);
+    ok(ret, "Duplicating the token failed with %lu.\n", GetLastError());
+    CloseHandle(token);
+    if (!ret)
+        return;
+    ret = SetTokenInformation(medium, TokenIntegrityLevel, &label, sizeof(label) + GetLengthSid(&sid));
+    ok(ret, "Lowering the integrity level failed with %lu.\n", GetLastError());
+
+    sprintf(command, "\"%s\" AssistiveUtility medium", argv[0]);
+    ret = CreateProcessAsUserA(medium, NULL, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &process);
+    ok(ret, "Starting the child process failed with %lu.\n", GetLastError());
+    if (ret)
+    {
+        winetest_wait_child_process(process.hProcess);
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+    CloseHandle(medium);
 }

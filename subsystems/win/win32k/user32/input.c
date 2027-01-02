@@ -591,7 +591,8 @@ BOOL WINAPI RegisterPointerInputTarget( HWND hwnd, POINTER_INPUT_TYPE type )
 
 BOOL WINAPI RegisterPointerInputTargetEx( HWND hwnd, POINTER_INPUT_TYPE type, BOOL observe )
 {
-    return NtUserRegisterPointerInputTarget( hwnd, type, TRUE, observe );
+    SetLastError( ERROR_NOT_SUPPORTED );
+    return FALSE;
 }
 
 BOOL WINAPI UnregisterPointerInputTarget( HWND hwnd, POINTER_INPUT_TYPE type )
@@ -601,7 +602,8 @@ BOOL WINAPI UnregisterPointerInputTarget( HWND hwnd, POINTER_INPUT_TYPE type )
 
 BOOL WINAPI UnregisterPointerInputTargetEx( HWND hwnd, POINTER_INPUT_TYPE type )
 {
-    return NtUserRegisterPointerInputTarget( hwnd, type, FALSE, TRUE );
+    SetLastError( ERROR_NOT_SUPPORTED );
+    return FALSE;
 }
 
 BOOL WINAPI GetPointerPenInfo( UINT32 id, POINTER_PEN_INFO *info )

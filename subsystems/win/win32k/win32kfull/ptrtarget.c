@@ -65,22 +65,13 @@ NtUserRegisterPointerInputTarget(
     PW32K_FULL_DESKTOP FullDesktop;
     PW32K_THREAD W32Thread;
     PW32K_WINDOW Window;
+    BOOLEAN Allowed;
     ULONG Index;
 
     PAGED_CODE();
 
-    if (Type < PT_TOUCH || Type > PT_TOUCHPAD)
-    {
-        W32kSetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    Index = (ULONG)(Type - PT_TOUCH);
     W32Thread = W32kGetCurrentThread();
-    if (Register && (W32Thread == NULL || !W32kProcessHasUIAccess(PsGetCurrentProcess())))
-    {
-        W32kSetLastError(ERROR_ACCESS_DENIED);
-        return FALSE;
-    }
+    Allowed = W32Thread != NULL && W32kProcessHasUIAccess(PsGetCurrentProcess());
 
     W32kEnterUserExclusive();
     Window = W32kValidateWindow(Handle);
@@ -90,12 +81,19 @@ NtUserRegisterPointerInputTarget(
         W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
-    if (Window->Thread != W32Thread || Window->Desktop == NULL || W32kFullDesktop(Window->Desktop) == NULL)
+    if (!Allowed || Window->Thread != W32Thread || Window->Desktop == NULL || W32kFullDesktop(Window->Desktop) == NULL)
     {
         W32kLeaveUser();
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return FALSE;
     }
+    if (Type < PT_TOUCH || Type > PT_TOUCHPAD)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Index = (ULONG)(Type - PT_TOUCH);
     FullDesktop = W32kFullDesktop(Window->Desktop);
     ASSERT(Index < RTL_NUMBER_OF(FullDesktop->PointerTargets));
     if (Register)

@@ -8,16 +8,32 @@
 #include <apitest.h>
 #include <windows.h>
 
+typedef BOOL (WINAPI *TARGET)(HWND, POINTER_INPUT_TYPE);
+typedef BOOL (WINAPI *TARGET_EX)(HWND, POINTER_INPUT_TYPE, BOOL);
+
+static void CheckTarget(const char *name, void *target, BOOL observe, HWND hwnd, DWORD type, DWORD expected)
+{
+    DWORD status;
+    BOOL ret;
+
+    SetLastError(0xdeadbeef);
+    ret = observe ? ((TARGET_EX)target)(hwnd, type, TRUE) : ((TARGET)target)(hwnd, type);
+    status = GetLastError();
+    ok(!ret && status == expected, "%s for window %p and type %lu returned %d, error %lu, expected %lu.\n",
+            name, hwnd, type, ret, status, expected);
+}
+
 START_TEST(RegisterPointerInputTarget)
 {
-    static const POINTER_INPUT_TYPE types[] = {PT_TOUCH, PT_PEN, PT_TOUCHPAD, PT_POINTER, PT_MOUSE};
-    static const char *names[] = {"RegisterPointerInputTarget", "UnregisterPointerInputTarget"};
-    BOOL (WINAPI *target)(HWND, POINTER_INPUT_TYPE);
+    static const DWORD types[] = {PT_TOUCH, PT_PEN, PT_TOUCHPAD, PT_POINTER, PT_MOUSE, 0, 6, 0xffffffff};
+    static const char *names[] = {"RegisterPointerInputTarget", "UnregisterPointerInputTarget",
+            "UnregisterPointerInputTargetEx", "RegisterPointerInputTargetEx"};
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    void *target;
     HANDLE token;
-    DWORD size, access, status;
+    DWORD size, access;
     unsigned int i, j;
-    HWND hwnd;
+    HWND hwnd, destroyed;
     BOOL ret;
 
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
@@ -35,26 +51,26 @@ START_TEST(RegisterPointerInputTarget)
 
     hwnd = CreateWindowExW(0, L"STATIC", L"Pointer target test", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
     ok(!!hwnd, "Creating the test window failed with %lu.\n", GetLastError());
-    if (!hwnd)
+    destroyed = CreateWindowExW(0, L"STATIC", L"Pointer target test", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    ok(!!destroyed, "Creating the second window failed with %lu.\n", GetLastError());
+    if (!hwnd || !destroyed)
         return;
+    DestroyWindow(destroyed);
     for (i = 0; i < ARRAY_SIZE(names); i++)
     {
+        DWORD denied = i < 2 ? ERROR_ACCESS_DENIED : ERROR_NOT_SUPPORTED;
+        DWORD invalid = i < 2 ? ERROR_INVALID_WINDOW_HANDLE : ERROR_NOT_SUPPORTED;
+
         target = (void *)GetProcAddress(user32, names[i]);
         ok(!!target, "Missing %s.\n", names[i]);
         if (!target)
             continue;
         for (j = 0; j < ARRAY_SIZE(types); j++)
         {
-            SetLastError(0xdeadbeef);
-            ret = target(hwnd, types[j]);
-            status = GetLastError();
-            ok(!ret && status == ERROR_ACCESS_DENIED, "%s for type %lu returned %d, error %lu.\n",
-                    names[i], types[j], ret, status);
-            SetLastError(0xdeadbeef);
-            ret = target(NULL, types[j]);
-            status = GetLastError();
-            ok(!ret && status == ERROR_INVALID_WINDOW_HANDLE, "%s for a null window returned %d, error %lu.\n",
-                    names[i], ret, status);
+            CheckTarget(names[i], target, i == 3, hwnd, types[j], denied);
+            CheckTarget(names[i], target, i == 3, GetDesktopWindow(), types[j], denied);
+            CheckTarget(names[i], target, i == 3, NULL, types[j], invalid);
+            CheckTarget(names[i], target, i == 3, destroyed, types[j], invalid);
         }
     }
     DestroyWindow(hwnd);
