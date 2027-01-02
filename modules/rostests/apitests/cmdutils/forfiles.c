@@ -238,14 +238,14 @@ START_TEST(forfiles_masks)
     DeleteTestFolder(Folder);
 }
 
-static VOID
+static BOOL
 RunDateCasesAfterEnter(PCWSTR Folder, PCWSTR Restore, BOOL Expected,
                        const TOOL_TEST *RelativeTests, ULONG RelativeCount,
                        const TOOL_TEST *CalendarTests, ULONG CalendarCount)
 {
     WCHAR Current[MAX_PATH] = L"";
     DWORD Length = 0;
-    BOOL Entered = SetCurrentDirectoryW(Folder);
+    BOOL Entered = SetCurrentDirectoryW(Folder), Restored;
 
     if (Entered)
         Length = GetCurrentDirectoryW(ARRAYSIZE(Current), Current);
@@ -258,7 +258,9 @@ RunDateCasesAfterEnter(PCWSTR Folder, PCWSTR Restore, BOOL Expected,
         if (GetUserDefaultLCID() == MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT))
             CheckTool(L"forfiles", CalendarTests, CalendarCount);
     }
-    ok(SetCurrentDirectoryW(Restore), "cannot restore caller fixture '%ls': %lu\n", Restore, GetLastError());
+    Restored = SetCurrentDirectoryW(Restore);
+    ok(Restored, "cannot restore caller fixture '%ls': %lu\n", Restore, GetLastError());
+    return Restored;
 }
 
 START_TEST(forfiles_dates)
@@ -310,60 +312,57 @@ START_TEST(forfiles_dates)
         { L"/m new.txt /d 1/1/20", 1, "", BAD_DATE },
         { L"/m new.txt /d 1/1/2020", 0, "\r\n\"new.txt\"\r\n", "" },
     };
-    WCHAR Outer[MAX_PATH], Original[MAX_PATH], Caller[MAX_PATH], Fixture[MAX_PATH], Missing[MAX_PATH];
+    static const WCHAR LongestChild[] = L"\\fixture\\new.txt";
+    WCHAR Outer[MAX_PATH], Original[MAX_PATH], Caller[MAX_PATH], Fixture[MAX_PATH], Missing[MAX_PATH], Sentinel[MAX_PATH];
     WIN32_FILE_ATTRIBUTE_DATA Before, After;
     DWORD Length;
-    HANDLE Sentinel;
-    BOOL CallerEntered, SentinelCreated = FALSE, HaveBefore = FALSE;
+    HANDLE File;
+    BOOL Entered, HaveAfter;
 
+    Length = GetCurrentDirectoryW(ARRAYSIZE(Original), Original);
+    ok(Length && Length < ARRAYSIZE(Original), "invalid current directory length %lu\n", Length);
+    if (!Length || Length >= ARRAYSIZE(Original))
+        return;
     if (!CreateTestFolder(Outer))
         return;
+    if (wcslen(Outer) + ARRAYSIZE(LongestChild) > MAX_PATH)
+    {
+        skip("the temporary folder leaves no room for the fixture\n");
+        DeleteTestFolder(Outer);
+        return;
+    }
     CreateTestFile(Outer, L"caller", NULL);
     CreateTestFile(Outer, L"fixture", NULL);
     CreateTestFile(Outer, L"fixture\\new.txt", "new\r\n");
     CreateTestFile(Outer, L"fixture\\old.txt", "old\r\n");
-
-    Length = GetCurrentDirectoryW(ARRAYSIZE(Original), Original);
-    ok(Length && Length < ARRAYSIZE(Original), "invalid current directory length %lu\n", Length);
     _snwprintf(Caller, ARRAYSIZE(Caller), L"%ls\\caller", Outer);
-    Caller[ARRAYSIZE(Caller) - 1] = 0;
     _snwprintf(Fixture, ARRAYSIZE(Fixture), L"%ls\\fixture", Outer);
-    Fixture[ARRAYSIZE(Fixture) - 1] = 0;
     _snwprintf(Missing, ARRAYSIZE(Missing), L"%ls\\missing", Outer);
-    Missing[ARRAYSIZE(Missing) - 1] = 0;
+    _snwprintf(Sentinel, ARRAYSIZE(Sentinel), L"%ls\\caller\\old.txt", Outer);
 
-    CallerEntered = Length && Length < ARRAYSIZE(Original) && SetCurrentDirectoryW(Caller);
-    ok(CallerEntered, "cannot enter caller fixture '%ls': %lu\n", Caller, GetLastError());
-    if (CallerEntered)
+    Entered = SetCurrentDirectoryW(Caller);
+    ok(Entered, "cannot enter caller fixture '%ls': %lu\n", Caller, GetLastError());
+    File = CreateFileW(Sentinel, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "cannot create caller sentinel: %lu\n", GetLastError());
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+    if (Entered && File != INVALID_HANDLE_VALUE)
     {
-        Sentinel = CreateFileW(L"old.txt", GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
-        ok(Sentinel != INVALID_HANDLE_VALUE, "cannot create caller sentinel: %lu\n", GetLastError());
-        if (Sentinel != INVALID_HANDLE_VALUE)
+        SetAge(Sentinel, 10);
+        ok(GetFileAttributesExW(Sentinel, GetFileExInfoStandard, &Before), "cannot read caller sentinel time: %lu\n", GetLastError());
+        if (RunDateCasesAfterEnter(Missing, Caller, FALSE, RelativeTests, ARRAYSIZE(RelativeTests),
+                                   CalendarTests, ARRAYSIZE(CalendarTests)))
         {
-            DWORD Written;
-            WriteFile(Sentinel, "sentinel\r\n", sizeof("sentinel\r\n") - 1, &Written, NULL);
-            CloseHandle(Sentinel);
-            SentinelCreated = TRUE;
-            SetAge(L"old.txt", 10);
-            HaveBefore = GetFileAttributesExW(L"old.txt", GetFileExInfoStandard, &Before);
-            ok(HaveBefore, "cannot read caller sentinel time: %lu\n", GetLastError());
+            RunDateCasesAfterEnter(Fixture, Caller, TRUE, RelativeTests, ARRAYSIZE(RelativeTests),
+                                   CalendarTests, ARRAYSIZE(CalendarTests));
         }
-
-        RunDateCasesAfterEnter(Missing, Caller, FALSE, RelativeTests, ARRAYSIZE(RelativeTests),
-                               CalendarTests, ARRAYSIZE(CalendarTests));
-        RunDateCasesAfterEnter(Fixture, Caller, TRUE, RelativeTests, ARRAYSIZE(RelativeTests),
-                               CalendarTests, ARRAYSIZE(CalendarTests));
-
-        if (HaveBefore)
-        {
-            ok(GetFileAttributesExW(L"old.txt", GetFileExInfoStandard, &After), "cannot reread caller sentinel time: %lu\n", GetLastError());
+        HaveAfter = GetFileAttributesExW(Sentinel, GetFileExInfoStandard, &After);
+        ok(HaveAfter, "cannot reread caller sentinel time: %lu\n", GetLastError());
+        if (HaveAfter)
             ok(!memcmp(&Before.ftLastWriteTime, &After.ftLastWriteTime, sizeof(Before.ftLastWriteTime)),
                "the failed-entry path changed the caller sentinel timestamp: %08lx%08lx -> %08lx%08lx\n",
                Before.ftLastWriteTime.dwHighDateTime, Before.ftLastWriteTime.dwLowDateTime,
                After.ftLastWriteTime.dwHighDateTime, After.ftLastWriteTime.dwLowDateTime);
-        }
-        if (SentinelCreated)
-            ok(DeleteFileW(L"old.txt"), "cannot delete caller sentinel: %lu\n", GetLastError());
     }
     ok(SetCurrentDirectoryW(Original), "cannot restore original directory '%ls': %lu\n", Original, GetLastError());
     DeleteTestFolder(Outer);
