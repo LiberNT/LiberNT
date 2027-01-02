@@ -25,7 +25,8 @@ WindowProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam)
 
     if (Message == WM_DISPLAYCHANGE)
     {
-        GetWindowRect(hwnd, &Heard[Index]);
+        if (!GetWindowRect(hwnd, &Heard[Index]))
+            SetRectEmpty(&Heard[Index]);
         Changes[Index]++;
         if (Index == 1)
             SetWindowPos(hwnd, NULL, Own.x, Own.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -95,8 +96,11 @@ FindDisplays(void)
 static void
 WaitForWindows(void)
 {
-    PostThreadMessageW(GetWindowThreadProcessId(Windows[0], NULL), WM_APP, 0, 0);
-    WaitForSingleObject(Idle, INFINITE);
+    BOOL Posted = PostThreadMessageW(GetWindowThreadProcessId(Windows[0], NULL), WM_APP, 0, 0);
+
+    ok(Posted, "The thread of the windows could not be asked: %lu\n", GetLastError());
+    if (Posted)
+        WaitForSingleObject(Idle, INFINITE);
 }
 
 static void
@@ -124,22 +128,23 @@ CheckPlace(PCSTR Name, PCSTR What, const RECT *Rect, LONG x, LONG y)
 static void
 TestMove(PCSTR Name, LONG FromX, LONG FromY, LONG x, LONG y)
 {
-    RECT Rect;
+    RECT Rect = { 0 };
     ULONG Index;
 
     Place(FromX, FromY);
     for (Index = 0; Index < 2; Index++)
     {
-        SetWindowPos(Windows[Index], NULL, FromX + 100 + 300 * Index, FromY + 100, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        ok(SetWindowPos(Windows[Index], NULL, FromX + 100 + 300 * Index, FromY + 100, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE),
+           "%s: window %lu could not be placed: %lu\n", Name, Index, GetLastError());
         Changes[Index] = 0;
     }
     Place(x, y);
     for (Index = 0; Index < 2; Index++)
         ok(Changes[Index] != 0, "%s: window %lu did not hear of the change\n", Name, Index);
     CheckPlace(Name, "the window that follows, on WM_DISPLAYCHANGE,", &Heard[0], x + 100, y + 100);
-    GetWindowRect(Windows[0], &Rect);
+    ok(GetWindowRect(Windows[0], &Rect), "%s: the first window has no rectangle: %lu\n", Name, GetLastError());
     CheckPlace(Name, "the window that follows", &Rect, x + 100, y + 100);
-    GetWindowRect(Windows[1], &Rect);
+    ok(GetWindowRect(Windows[1], &Rect), "%s: the second window has no rectangle: %lu\n", Name, GetLastError());
     CheckPlace(Name, "the window that takes its own place", &Rect, Own.x, Own.y);
 }
 
@@ -147,6 +152,7 @@ START_TEST(WindowDisplayMove)
 {
     POINTL First;
     HANDLE Thread = NULL;
+    BOOL Posted;
 
     if (!FindDisplays())
     {
@@ -179,8 +185,10 @@ START_TEST(WindowDisplayMove)
     ok(FindDisplays() && Start[1].x == First.x && Start[1].y == First.y, "The second display did not go back to (%ld,%ld)\n", First.x, First.y);
 
 Quit:
-    PostThreadMessageW(GetThreadId(Thread), WM_QUIT, 0, 0);
-    WaitForSingleObject(Thread, INFINITE);
+    Posted = PostThreadMessageW(GetThreadId(Thread), WM_QUIT, 0, 0);
+    ok(Posted, "The thread of the windows could not be ended: %lu\n", GetLastError());
+    if (Posted)
+        WaitForSingleObject(Thread, INFINITE);
     CloseHandle(Thread);
 
 Cleanup:
