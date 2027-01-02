@@ -5,3 +5,4 @@
 
 host_c_test(NAME iomgr.irp_lookaside SOURCE t_irp_lookaside.c COMPONENT ntoskrnl)
 host_c_test(NAME iomgr.csq SOURCE t_csq.c COMPONENT ntoskrnl)
+host_c_test(NAME iomgr.vpb_release SOURCE t_vpb_release.c COMPONENT ntoskrnl)
