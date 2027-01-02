@@ -1816,13 +1816,17 @@ LX_SYSCALL(LxSysGetrandom)
 static
 LONG64
 LxLimits(
+    _In_ PLX_PROCESS Caller,
     _In_ PLX_PROCESS Process,
     _In_ ULONG Resource,
     _In_opt_ PLX_RLIMIT New,
     _Out_opt_ PLX_RLIMIT Old)
 {
+    BOOLEAN Capable;
+
     if (Resource >= 16)
         return -LX_EINVAL;
+    Capable = (New != NULL) && LxCapable(Caller, LX_CAP_SYS_RESOURCE);
     ExAcquireFastMutex(&Process->Lock);
     if (Old != NULL)
         *Old = Process->Limits[Resource];
@@ -1838,6 +1842,11 @@ LxLimits(
             ExReleaseFastMutex(&Process->Lock);
             return -LX_EPERM;
         }
+        if ((New->Max > Process->Limits[Resource].Max) && !Capable)
+        {
+            ExReleaseFastMutex(&Process->Lock);
+            return -LX_EPERM;
+        }
         Process->Limits[Resource] = *New;
     }
     ExReleaseFastMutex(&Process->Lock);
@@ -1847,7 +1856,7 @@ LxLimits(
 LX_SYSCALL(LxSysGetrlimit)
 {
     LX_RLIMIT Limit;
-    LONG64 Result = LxLimits(Call->Process, (ULONG)Call->Args[0], NULL, &Limit);
+    LONG64 Result = LxLimits(Call->Process, Call->Process, (ULONG)Call->Args[0], NULL, &Limit);
 
     if (Result != 0)
         return Result;
@@ -1861,7 +1870,33 @@ LX_SYSCALL(LxSysSetrlimit)
 
     if (Result != 0)
         return Result;
-    return LxLimits(Call->Process, (ULONG)Call->Args[0], &Limit, NULL);
+    return LxLimits(Call->Process, Call->Process, (ULONG)Call->Args[0], &Limit, NULL);
+}
+
+static
+BOOLEAN
+LxPrlimitAllowed(
+    _In_ PLX_PROCESS Caller,
+    _In_ PLX_PROCESS Target)
+{
+    PLX_CRED Own = LxProcessCred(Caller);
+    PLX_NS TargetNs;
+    BOOLEAN Allowed = TRUE;
+    ULONG Index;
+
+    if (Caller == Target)
+        return TRUE;
+    for (Index = 0; Index < 3; Index++)
+    {
+        if ((Target->Cred.Uid[Index] != Own->Uid[0]) || (Target->Cred.Gid[Index] != Own->Gid[0]))
+            Allowed = FALSE;
+    }
+    if (Allowed)
+        return TRUE;
+    TargetNs = LxUserNsOf(Target);
+    Allowed = LxNsCapable(Caller, TargetNs, LX_CAP_SYS_RESOURCE);
+    LxNsDereference(TargetNs);
+    return Allowed;
 }
 
 LX_SYSCALL(LxSysPrlimit64)
@@ -1875,6 +1910,11 @@ LX_SYSCALL(LxSysPrlimit64)
         Target = LxProcessLookupNr(Call->Process, (ULONG)Call->Args[0]);
         if (Target == NULL)
             return -LX_ESRCH;
+        if (!LxPrlimitAllowed(Call->Process, Target))
+        {
+            LxProcessDereference(Target);
+            return -LX_EPERM;
+        }
     }
     else
     {
@@ -1885,7 +1925,7 @@ LX_SYSCALL(LxSysPrlimit64)
     if (Call->Args[2] != 0)
         Result = LxCopyFromUser(&New, Call->Args[2], sizeof(New));
     if (Result == 0)
-        Result = LxLimits(Target, (ULONG)Call->Args[1], (Call->Args[2] != 0) ? &New : NULL, &Old);
+        Result = LxLimits(Call->Process, Target, (ULONG)Call->Args[1], (Call->Args[2] != 0) ? &New : NULL, &Old);
     if ((Result == 0) && (Call->Args[3] != 0))
         Result = LxCopyToUser(Call->Args[3], &Old, sizeof(Old));
     LxProcessDereference(Target);
