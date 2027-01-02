@@ -321,3 +321,20 @@ host_c_test(NAME hal.short_fadt SOURCE t_short_fadt.c COMPONENT lib_hal_smp INCL
 if(TARGET hal_short_fadt)
     target_sources(hal_short_fadt PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/short-fadt.h)
 endif()
+
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    enable_language(ASM)
+    set(INTERRUPT_EOI_ASM ${CMAKE_CURRENT_BINARY_DIR}/interrupt-eoi-dispatch.S)
+    set(INTERRUPT_TRAP_SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/amd64/trap.S)
+    set(INTERRUPT_EOI_FIXTURE ${CMAKE_CURRENT_SOURCE_DIR}/interrupt-eoi-dispatch.S.in)
+    set(INTERRUPT_EOI_GENERATOR ${CMAKE_CURRENT_SOURCE_DIR}/make-interrupt-eoi-dispatch.cmake)
+    add_custom_command(OUTPUT ${INTERRUPT_EOI_ASM}
+        COMMAND ${CMAKE_COMMAND} -DSOURCE=${INTERRUPT_TRAP_SOURCE} -DFIXTURE=${INTERRUPT_EOI_FIXTURE}
+                -DOUTPUT=${INTERRUPT_EOI_ASM} -P ${INTERRUPT_EOI_GENERATOR}
+        DEPENDS ${INTERRUPT_TRAP_SOURCE} ${INTERRUPT_EOI_FIXTURE} ${INTERRUPT_EOI_GENERATOR}
+        VERBATIM)
+    add_executable(ke_interrupt_eoi_order t_interrupt_eoi_order.c ${INTERRUPT_EOI_ASM})
+    target_compile_features(ke_interrupt_eoi_order PRIVATE c_std_11)
+    add_test(NAME ke.amd64_interrupt_eoi_order COMMAND ke_interrupt_eoi_order)
+    set_tests_properties(ke.amd64_interrupt_eoi_order PROPERTIES TIMEOUT 10)
+endif()
