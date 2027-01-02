@@ -21,6 +21,7 @@ typedef struct _LSA_SAM_PWD_DATA
     BOOL IsNetwork;
     BOOL TrustedClient;
     BOOL ConsoleLogon;
+    BOOL ServiceManager;
     PUNICODE_STRING PlainPwd;
 
     /* Input (IsNetwork = TRUE) */

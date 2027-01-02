@@ -398,8 +398,10 @@ BuildTokenGroups(OUT PTOKEN_GROUPS *Groups,
     DWORD MaxGroups = 2;
     PSID Sid;
     NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN ServiceAccount = *RtlSubAuthorityCountSid(AccountDomainSid) == SECURITY_SERVICE_ID_RID_COUNT - 1 &&
+                             *RtlSubAuthoritySid(AccountDomainSid, 0) == SECURITY_SERVICE_ID_BASE_RID;
 
-    if (SpecialAccount)
+    if (SpecialAccount || ServiceAccount)
         MaxGroups++;
 
     TokenGroups = DispatchTable.AllocateLsaHeap(sizeof(TOKEN_GROUPS) +
@@ -409,14 +411,33 @@ BuildTokenGroups(OUT PTOKEN_GROUPS *Groups,
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    if (SpecialAccount)
+    if (SpecialAccount || ServiceAccount)
     {
-        /* Self */
-        Sid = AppendRidToSid(AccountDomainSid, RelativeId);
-        if (Sid == NULL)
+        if (ServiceAccount)
         {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto done;
+            Status = RtlAllocateAndInitializeSid(&SystemAuthority,
+                                                 2,
+                                                 SECURITY_SERVICE_ID_BASE_RID,
+                                                 0,
+                                                 SECURITY_NULL_RID,
+                                                 SECURITY_NULL_RID,
+                                                 SECURITY_NULL_RID,
+                                                 SECURITY_NULL_RID,
+                                                 SECURITY_NULL_RID,
+                                                 SECURITY_NULL_RID,
+                                                 &Sid);
+            if (!NT_SUCCESS(Status))
+                goto done;
+        }
+        else
+        {
+            /* Self */
+            Sid = AppendRidToSid(AccountDomainSid, RelativeId);
+            if (Sid == NULL)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto done;
+            }
         }
 
         TokenGroups->Groups[GroupCount].Sid = Sid;
@@ -1489,6 +1510,31 @@ MsvpIsConsoleWinlogon(
     return Name && !_wcsicmp(Name + 1, L"winlogon.exe");
 }
 
+static
+BOOL
+MsvpIsServiceManager(
+    _In_ ULONG ProcessId)
+{
+    static const WCHAR Services[] = L"\\services.exe";
+    WCHAR Path[MAX_PATH], Expected[MAX_PATH];
+    DWORD Length = ARRAYSIZE(Path);
+    HANDLE Process;
+    BOOL Found;
+    UINT Size;
+
+    Size = GetSystemDirectoryW(Expected, ARRAYSIZE(Expected));
+    if (Size == 0 || Size + ARRAYSIZE(Services) > ARRAYSIZE(Expected))
+        return FALSE;
+    wcscpy(Expected + Size, Services);
+
+    Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ProcessId);
+    if (!Process)
+        return FALSE;
+    Found = QueryFullProcessImageNameW(Process, 0, Path, &Length);
+    CloseHandle(Process);
+    return Found && !_wcsicmp(Path, Expected);
+}
+
 /*
  * @implemented
  */
@@ -1515,7 +1561,7 @@ LsaApLogonUserEx2(IN PLSA_CLIENT_REQUEST ClientRequest,
     UNICODE_STRING ComputerName;
     WCHAR ComputerNameData[MAX_COMPUTERNAME_LENGTH + 1];
     PUNICODE_STRING LogonUserName = NULL;
-    LSA_SAM_PWD_DATA LogonPwdData = { FALSE, FALSE, FALSE, NULL };
+    LSA_SAM_PWD_DATA LogonPwdData = { FALSE, FALSE, FALSE, FALSE, NULL };
     SECPKG_CLIENT_INFO ClientInfo;
     PUNICODE_STRING LogonDomain = NULL;
     SAMPR_HANDLE UserHandle = NULL;
@@ -1694,6 +1740,9 @@ LsaApLogonUserEx2(IN PLSA_CLIENT_REQUEST ClientRequest,
             LogonPwdData.ConsoleLogon = ClientInfo.HasTcbPrivilege &&
                                         (LogonType == Interactive || LogonType == Unlock) &&
                                         MsvpIsConsoleWinlogon(ClientInfo.ProcessID);
+            LogonPwdData.ServiceManager = ClientInfo.HasTcbPrivilege &&
+                                          LogonType == Service &&
+                                          MsvpIsServiceManager(ClientInfo.ProcessID);
         }
 
         TRACE("Domain: %wZ\n", &LogonInfo->LogonDomainName);

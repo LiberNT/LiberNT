@@ -393,11 +393,35 @@ ScmIsLocalSystemAccount(
 
 static
 BOOL
+ScmIsVirtualServiceAccount(
+    _In_ PCWSTR pszAccountName)
+{
+    static const WCHAR szDomain[] = L"NT SERVICE\\";
+
+    return _wcsnicmp(pszAccountName, szDomain, ARRAYSIZE(szDomain) - 1) == 0;
+}
+
+
+static
+BOOL
 ScmIsBuiltinServiceAccount(
     _In_ PCWSTR pszAccountName)
 {
     return (_wcsicmp(pszAccountName, L"NT AUTHORITY\\LocalService") == 0 ||
-            _wcsicmp(pszAccountName, L"NT AUTHORITY\\NetworkService") == 0);
+            _wcsicmp(pszAccountName, L"NT AUTHORITY\\NetworkService") == 0 ||
+            ScmIsVirtualServiceAccount(pszAccountName));
+}
+
+
+static
+BOOL
+ScmIsUnusableVirtualAccount(
+    _In_ PSERVICE pService,
+    _In_ PCWSTR pszAccountName)
+{
+    return ScmIsVirtualServiceAccount(pszAccountName) &&
+           (_wcsicmp(wcschr(pszAccountName, L'\\') + 1, pService->lpServiceName) != 0 ||
+            wcspbrk(pService->lpServiceName, L"/\\") != NULL);
 }
 
 
@@ -470,6 +494,12 @@ ScmLogonService(
         ((ScmLiveSetup || ScmSetupInProgress) && !ScmIsBuiltinServiceAccount(pImage->pszAccountName)))
         return ERROR_SUCCESS;
 
+    if (ScmIsUnusableVirtualAccount(pService, pImage->pszAccountName))
+    {
+        DPRINT1("Service %S cannot use the account %S\n", pService->lpServiceName, pImage->pszAccountName);
+        return ERROR_SERVICE_LOGON_FAILED;
+    }
+
     /* Get the user and domain names */
     ptr = wcschr(pImage->pszAccountName, L'\\');
     if (ptr != NULL)
@@ -535,6 +565,9 @@ ScmLogonService(
     if (dwError != ERROR_SUCCESS)
     {
         DPRINT1("LoadUserProfileW() failed (Error %lu)\n", dwError);
+        CloseHandle(pImage->hToken);
+        pImage->hToken = NULL;
+        dwError = ERROR_SERVICE_LOGON_FAILED;
         goto done;
     }
 
@@ -823,6 +856,12 @@ ScmCreateOrReferenceServiceImage(PSERVICE pService)
         if (!ScmIsSameServiceAccount(pServiceImage->pszAccountName, ObjectName.Buffer))
         {
             dwError = ERROR_DIFFERENT_SERVICE_ACCOUNT;
+            goto done;
+        }
+        if (!ScmIsLocalSystemAccount(ObjectName.Buffer) &&
+            ScmIsUnusableVirtualAccount(pService, ObjectName.Buffer))
+        {
+            dwError = ERROR_SERVICE_LOGON_FAILED;
             goto done;
         }
 

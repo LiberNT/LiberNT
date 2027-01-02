@@ -1628,6 +1628,15 @@ RtlCreateSecurityDescriptorRelative(
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlCreateServiceSid(
+    _In_ PUNICODE_STRING ServiceName,
+    _Out_writes_bytes_opt_(*ServiceSidLength) PSID ServiceSid,
+    _Inout_ PULONG ServiceSidLength
+);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlCopySecurityDescriptor(
     _In_ PSECURITY_DESCRIPTOR pSourceSecurityDescriptor,
     _Out_ PSECURITY_DESCRIPTOR *pDestinationSecurityDescriptor
