@@ -38,6 +38,7 @@ extern void func_AltTabHook(void);
 extern void func_AnimatedCursor(void);
 extern void func_AttachThreadInput(void);
 extern void func_AttachedInputLanguage(void);
+extern void func_BroadcastPointer(void);
 extern void func_AttachedQueueMouseMove(void);
 extern void func_BlockScreenText(void);
 extern void func_BoolReturnValues(void);
@@ -448,6 +449,7 @@ const struct test winetest_testlist[] =
     { "AnimatedCursor", func_AnimatedCursor },
     { "AttachThreadInput", func_AttachThreadInput },
     { "AttachedInputLanguage", func_AttachedInputLanguage },
+    { "BroadcastPointer", func_BroadcastPointer },
     { "AttachedQueueMouseMove", func_AttachedQueueMouseMove },
     { "BlockScreenText", func_BlockScreenText },
     { "BoolReturnValues", func_BoolReturnValues },

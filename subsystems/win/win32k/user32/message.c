@@ -1120,10 +1120,19 @@ fail:
         TRACE("Telling window %p using PostMessage\n", hw);
         PostMessageW( hw, parm->msg, parm->wp, parm->lp );
     }
-    else
+    else if (parm->flags & BSF_SENDNOTIFYMESSAGE)
     {
         TRACE("Telling window %p using SendNotifyMessage\n", hw);
         SendNotifyMessageW( hw, parm->msg, parm->wp, parm->lp );
+    }
+    else
+    {
+        UINT flags = SMTO_NORMAL;
+
+        if (parm->flags & (BSF_FORCEIFHUNG | BSF_NOHANG)) flags |= SMTO_ABORTIFHUNG;
+        if (parm->flags & BSF_NOTIMEOUTIFNOTHUNG) flags |= SMTO_NOTIMEOUTIFNOTHUNG;
+        TRACE("Telling window %p using SendMessageTimeout\n", hw);
+        SendMessageTimeoutW( hw, parm->msg, parm->wp, parm->lp, flags, flags ? 2000 : 0, &retval );
     }
 
     return TRUE;

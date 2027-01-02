@@ -28,6 +28,7 @@ list(APPEND SOURCE
     AnimatedCursor.c
     AttachThreadInput.c
     AttachedInputLanguage.c
+    BroadcastPointer.c
     AttachedQueueMouseMove.c
     BlockScreenText.c
     BoolReturnValues.c

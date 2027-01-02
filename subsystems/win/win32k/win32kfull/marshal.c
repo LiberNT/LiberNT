@@ -673,6 +673,9 @@ W32kIsMessageDataReadable(
         case WM_MDICREATE:
             Size = sizeof(MDICREATESTRUCTW);
             break;
+        case CB_GETLBTEXT:
+        case LB_GETTEXT:
+            return (ULONG_PTR)LParam < (ULONG_PTR)MmUserProbeAddress;
         case LB_GETITEMRECT:
             Size = sizeof(RECT);
             break;
