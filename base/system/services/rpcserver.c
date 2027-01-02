@@ -4807,7 +4807,7 @@ Done:
 }
 
 
-/* TODO: SERVICE_CONFIG_SERVICE_SID_INFO, REQUIRED_PRIVILEGES_INFO and PRESHUTDOWN_INFO */
+/* TODO: SERVICE_CONFIG_SERVICE_SID_INFO and PRESHUTDOWN_INFO */
 static BOOL
 ScmIsSupportedConfigLevel(DWORD dwInfoLevel)
 {
@@ -4815,7 +4815,150 @@ ScmIsSupportedConfigLevel(DWORD dwInfoLevel)
            dwInfoLevel == SERVICE_CONFIG_FAILURE_ACTIONS ||
            dwInfoLevel == SERVICE_CONFIG_DELAYED_AUTO_START_INFO ||
            dwInfoLevel == SERVICE_CONFIG_FAILURE_ACTIONS_FLAG ||
+           dwInfoLevel == SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO ||
            dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO;
+}
+
+static BOOL
+ScmIsValidRequiredPrivileges(DWORD cbRequiredPrivileges,
+                             const WCHAR *pRequiredPrivileges)
+{
+    DWORD i, cch;
+
+    if (pRequiredPrivileges == NULL)
+        return cbRequiredPrivileges == 0;
+
+    if ((cbRequiredPrivileges == 0) ||
+        (cbRequiredPrivileges % sizeof(WCHAR)) ||
+        (cbRequiredPrivileges > 4096))
+        return FALSE;
+
+    cch = cbRequiredPrivileges / sizeof(WCHAR);
+    for (i = 0; i + 1 < cch; i++)
+    {
+        if (pRequiredPrivileges[i] == 0 && pRequiredPrivileges[i + 1] == 0)
+            return (i + 2) == cch;
+    }
+    return FALSE;
+}
+
+static DWORD
+ScmSetRequiredPrivileges(HKEY hServiceKey,
+                         const SERVICE_RPC_REQUIRED_PRIVILEGES_INFO *lpInfo)
+{
+    DWORD dwError;
+
+    if (lpInfo == NULL)
+        return ERROR_SUCCESS;
+
+    if ((lpInfo->pRequiredPrivileges == NULL) ||
+        (lpInfo->cbRequiredPrivileges == 0))
+    {
+        dwError = RegDeleteValueW(hServiceKey, L"RequiredPrivileges");
+        if (dwError == ERROR_FILE_NOT_FOUND)
+            dwError = ERROR_SUCCESS;
+        return dwError;
+    }
+
+    if (!ScmIsValidRequiredPrivileges(lpInfo->cbRequiredPrivileges,
+                                      (const WCHAR *)lpInfo->pRequiredPrivileges))
+        return ERROR_INVALID_PARAMETER;
+
+    return RegSetValueExW(hServiceKey,
+                          L"RequiredPrivileges",
+                          0,
+                          REG_MULTI_SZ,
+                          lpInfo->pRequiredPrivileges,
+                          lpInfo->cbRequiredPrivileges);
+}
+
+static DWORD
+ScmReadRequiredPrivileges(HKEY hServiceKey,
+                          LPWSTR *lpValue,
+                          DWORD *pcbValue)
+{
+    DWORD dwType = 0, dwSize = 0, dwError;
+
+    *lpValue = NULL;
+    *pcbValue = 0;
+
+    dwError = RegQueryValueExW(hServiceKey,
+                               L"RequiredPrivileges",
+                               NULL,
+                               &dwType,
+                               NULL,
+                               &dwSize);
+    if (dwError == ERROR_FILE_NOT_FOUND)
+        return ERROR_SUCCESS;
+    if (dwError != ERROR_SUCCESS)
+        return dwError;
+    if (dwType != REG_MULTI_SZ)
+        return ERROR_INVALID_DATA;
+    if (dwSize == 0)
+        return ERROR_SUCCESS;
+    if (dwSize % sizeof(WCHAR))
+        return ERROR_INVALID_DATA;
+
+    *lpValue = HeapAlloc(GetProcessHeap(), 0, dwSize);
+    if (*lpValue == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+
+    dwError = RegQueryValueExW(hServiceKey,
+                               L"RequiredPrivileges",
+                               NULL,
+                               NULL,
+                               (LPBYTE)*lpValue,
+                               &dwSize);
+    if (dwError != ERROR_SUCCESS)
+    {
+        HeapFree(GetProcessHeap(), 0, *lpValue);
+        *lpValue = NULL;
+        return dwError;
+    }
+
+    *pcbValue = dwSize;
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+ScmQueryRequiredPrivileges(HKEY hServiceKey,
+                           LPBYTE lpBuffer,
+                           DWORD cbBufSize,
+                           LPBOUNDED_DWORD_8K pcbBytesNeeded)
+{
+    LPSERVICE_REQUIRED_PRIVILEGES_INFOW lpInfo = (LPSERVICE_REQUIRED_PRIVILEGES_INFOW)lpBuffer;
+    LPWSTR lpValue = NULL;
+    DWORD cbValue = 0;
+    DWORD dwError;
+
+    dwError = ScmReadRequiredPrivileges(hServiceKey, &lpValue, &cbValue);
+    if (dwError != ERROR_SUCCESS)
+        return dwError;
+
+    *pcbBytesNeeded = sizeof(SERVICE_REQUIRED_PRIVILEGES_INFOW) + cbValue;
+    if (cbBufSize < *pcbBytesNeeded)
+    {
+        dwError = ERROR_INSUFFICIENT_BUFFER;
+        goto done;
+    }
+
+    if (lpValue != NULL)
+    {
+        RtlCopyMemory(lpInfo + 1, lpValue, cbValue);
+        lpInfo->pmszRequiredPrivileges =
+            (LPWSTR)(ULONG_PTR)sizeof(SERVICE_REQUIRED_PRIVILEGES_INFOW);
+    }
+    else
+    {
+        lpInfo->pmszRequiredPrivileges = NULL;
+    }
+
+    dwError = ERROR_SUCCESS;
+
+done:
+    if (lpValue != NULL)
+        HeapFree(GetProcessHeap(), 0, lpValue);
+    return dwError;
 }
 
 static DWORD
@@ -4855,6 +4998,7 @@ RChangeServiceConfig2A(
     SC_RPC_CONFIG_INFOA Info)
 {
     SC_RPC_CONFIG_INFOW InfoW = { 0 };
+    SERVICE_RPC_REQUIRED_PRIVILEGES_INFO RequiredPrivilegesInfoW = { 0 };
     DWORD dwRet, dwLength;
     PVOID ptr = NULL;
 
@@ -4873,6 +5017,49 @@ RChangeServiceConfig2A(
         InfoW.psda = Info.psda;
     else if (Info.dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO)
         InfoW.psti = Info.psti;
+
+    if (InfoW.dwInfoLevel == SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO)
+    {
+        if (Info.psrp != NULL)
+        {
+            if (Info.psrp->cbRequiredPrivileges != 0)
+            {
+                LPWSTR lpRequiredPrivilegesW;
+                int cch;
+
+                if (Info.psrp->pRequiredPrivileges == NULL)
+                    return ERROR_INVALID_PARAMETER;
+
+                cch = MultiByteToWideChar(CP_ACP,
+                                          0,
+                                          (LPCSTR)Info.psrp->pRequiredPrivileges,
+                                          Info.psrp->cbRequiredPrivileges,
+                                          NULL,
+                                          0);
+                if (cch <= 0)
+                    return ERROR_INVALID_PARAMETER;
+
+                lpRequiredPrivilegesW = HeapAlloc(GetProcessHeap(),
+                                                  HEAP_ZERO_MEMORY,
+                                                  (SIZE_T)cch * sizeof(WCHAR));
+                if (lpRequiredPrivilegesW == NULL)
+                    return ERROR_NOT_ENOUGH_MEMORY;
+
+                MultiByteToWideChar(CP_ACP,
+                                    0,
+                                    (LPCSTR)Info.psrp->pRequiredPrivileges,
+                                    Info.psrp->cbRequiredPrivileges,
+                                    lpRequiredPrivilegesW,
+                                    cch);
+
+                RequiredPrivilegesInfoW.cbRequiredPrivileges = (DWORD)(cch * sizeof(WCHAR));
+                RequiredPrivilegesInfoW.pRequiredPrivileges = (PBYTE)lpRequiredPrivilegesW;
+                ptr = lpRequiredPrivilegesW;
+            }
+
+            InfoW.psrp = &RequiredPrivilegesInfoW;
+        }
+    }
 
     if (InfoW.dwInfoLevel == SERVICE_CONFIG_DESCRIPTION)
     {
@@ -5331,6 +5518,10 @@ RChangeServiceConfig2W(
     {
         dwError = ScmSetDelayedAutoStart(hServiceKey, Info.psda);
     }
+    else if (Info.dwInfoLevel == SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO)
+    {
+        dwError = ScmSetRequiredPrivileges(hServiceKey, Info.psrp);
+    }
     else if (Info.dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO)
     {
         dwError = ScmSetServiceTriggers(hServiceKey, Info.psti);
@@ -5369,6 +5560,7 @@ RQueryServiceConfig2A(
     LPWSTR lpDescriptionW = NULL;
     LPWSTR lpRebootMessageW = NULL;
     LPWSTR lpFailureCommandW = NULL;
+    LPWSTR lpRequiredPrivilegesW = NULL;
 
     DPRINT("RQueryServiceConfig2A() called hService %p dwInfoLevel %u, lpBuffer %p cbBufSize %u pcbBytesNeeded %p\n",
            hService, dwInfoLevel, lpBuffer, cbBufSize, pcbBytesNeeded);
@@ -5561,6 +5753,65 @@ RQueryServiceConfig2A(
     {
         dwError = ScmQueryDelayedAutoStart(hServiceKey, lpBuffer, cbBufSize, pcbBytesNeeded);
     }
+    else if (dwInfoLevel == SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO)
+    {
+        LPSERVICE_REQUIRED_PRIVILEGES_INFOA lpRequiredPrivileges = (LPSERVICE_REQUIRED_PRIVILEGES_INFOA)lpBuffer;
+        DWORD cbValue = 0;
+        int cbAnsi = 0;
+        LPSTR lpStr;
+
+        dwError = ScmReadRequiredPrivileges(hServiceKey,
+                                            &lpRequiredPrivilegesW,
+                                            &cbValue);
+        if (dwError != ERROR_SUCCESS)
+            goto done;
+
+        if (lpRequiredPrivilegesW != NULL)
+        {
+            cbAnsi = WideCharToMultiByte(CP_ACP,
+                                         0,
+                                         lpRequiredPrivilegesW,
+                                         cbValue / sizeof(WCHAR),
+                                         NULL,
+                                         0,
+                                         NULL,
+                                         NULL);
+            if (cbAnsi <= 0)
+            {
+                dwError = ERROR_INVALID_DATA;
+                goto done;
+            }
+        }
+
+        dwRequiredSize = sizeof(SERVICE_REQUIRED_PRIVILEGES_INFOA) + cbAnsi;
+        *pcbBytesNeeded = dwRequiredSize;
+        if (cbBufSize < dwRequiredSize)
+        {
+            dwError = ERROR_INSUFFICIENT_BUFFER;
+            goto done;
+        }
+
+        if (lpRequiredPrivilegesW != NULL)
+        {
+            lpStr = (LPSTR)(lpRequiredPrivileges + 1);
+            WideCharToMultiByte(CP_ACP,
+                                0,
+                                lpRequiredPrivilegesW,
+                                cbValue / sizeof(WCHAR),
+                                lpStr,
+                                cbAnsi,
+                                NULL,
+                                NULL);
+            lpRequiredPrivileges->pmszRequiredPrivileges =
+                (LPSTR)(ULONG_PTR)sizeof(SERVICE_REQUIRED_PRIVILEGES_INFOA);
+        }
+        else
+        {
+            lpRequiredPrivileges->pmszRequiredPrivileges = NULL;
+        }
+
+        dwError = ERROR_SUCCESS;
+    }
     else if (dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO)
     {
         dwError = ScmQueryServiceTriggers(hServiceKey, lpBuffer, cbBufSize, pcbBytesNeeded);
@@ -5578,6 +5829,9 @@ done:
 
     if (lpFailureCommandW != NULL)
         HeapFree(GetProcessHeap(), 0, lpFailureCommandW);
+
+    if (lpRequiredPrivilegesW != NULL)
+        HeapFree(GetProcessHeap(), 0, lpRequiredPrivilegesW);
 
     if (hServiceKey != NULL)
         RegCloseKey(hServiceKey);
@@ -5780,6 +6034,10 @@ RQueryServiceConfig2W(
     else if (dwInfoLevel == SERVICE_CONFIG_DELAYED_AUTO_START_INFO)
     {
         dwError = ScmQueryDelayedAutoStart(hServiceKey, lpBuffer, cbBufSize, pcbBytesNeeded);
+    }
+    else if (dwInfoLevel == SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO)
+    {
+        dwError = ScmQueryRequiredPrivileges(hServiceKey, lpBuffer, cbBufSize, pcbBytesNeeded);
     }
     else if (dwInfoLevel == SERVICE_CONFIG_TRIGGER_INFO)
     {

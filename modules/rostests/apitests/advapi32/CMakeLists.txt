@@ -122,6 +122,7 @@ list(APPEND SOURCE
     ServiceEnv.c
     ServiceRegistryState.c
     ServiceRemovalNotify.c
+    ServiceRequiredPrivileges.c
     ServiceNetwork.c
     ServiceManagerObjectSecurity.c
     ServiceObjectSecurity.c

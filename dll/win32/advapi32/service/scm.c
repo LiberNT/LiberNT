@@ -238,6 +238,42 @@ ScmEncryptPassword(
 }
 
 
+static DWORD
+ScmMultiSzByteSizeW(LPCWSTR lpString)
+{
+    LPCWSTR lpEnd;
+
+    if (!lpString)
+        return 0;
+    if (*lpString == 0)
+        return 2 * sizeof(WCHAR);
+
+    lpEnd = lpString;
+    while (*lpEnd)
+        lpEnd += wcslen(lpEnd) + 1;
+    lpEnd++;
+
+    return (DWORD)((lpEnd - lpString) * sizeof(WCHAR));
+}
+
+static DWORD
+ScmMultiSzByteSizeA(LPCSTR lpString)
+{
+    LPCSTR lpEnd;
+
+    if (!lpString)
+        return 0;
+    if (*lpString == 0)
+        return 2;
+
+    lpEnd = lpString;
+    while (*lpEnd)
+        lpEnd += strlen(lpEnd) + 1;
+    lpEnd++;
+
+    return (DWORD)(lpEnd - lpString);
+}
+
 /**********************************************************************
  *  ChangeServiceConfig2A
  *
@@ -249,6 +285,7 @@ ChangeServiceConfig2A(SC_HANDLE hService,
                       LPVOID lpInfo)
 {
     SC_RPC_CONFIG_INFOA Info;
+    SERVICE_RPC_REQUIRED_PRIVILEGES_INFO RequiredPrivilegesInfo;
     DWORD dwError = 0;
 
     TRACE("ChangeServiceConfig2A(%p %lu %p)\n",
@@ -275,6 +312,16 @@ ChangeServiceConfig2A(SC_HANDLE hService,
         case SERVICE_CONFIG_FAILURE_ACTIONS_FLAG:
             Info.psfaf = lpInfo;
             break;
+
+        case SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO:
+        {
+            LPSERVICE_REQUIRED_PRIVILEGES_INFOA lpRequiredPrivileges = (LPSERVICE_REQUIRED_PRIVILEGES_INFOA)lpInfo;
+
+            RequiredPrivilegesInfo.cbRequiredPrivileges = ScmMultiSzByteSizeA(lpRequiredPrivileges->pmszRequiredPrivileges);
+            RequiredPrivilegesInfo.pRequiredPrivileges = (PBYTE)lpRequiredPrivileges->pmszRequiredPrivileges;
+            Info.psrp = &RequiredPrivilegesInfo;
+            break;
+        }
 
         case SERVICE_CONFIG_TRIGGER_INFO:
             Info.psti = lpInfo;
@@ -319,6 +366,7 @@ ChangeServiceConfig2W(SC_HANDLE hService,
                       LPVOID lpInfo)
 {
     SC_RPC_CONFIG_INFOW Info;
+    SERVICE_RPC_REQUIRED_PRIVILEGES_INFO RequiredPrivilegesInfo;
     DWORD dwError = 0;
 
     TRACE("ChangeServiceConfig2W(%p %lu %p)\n",
@@ -345,6 +393,16 @@ ChangeServiceConfig2W(SC_HANDLE hService,
         case SERVICE_CONFIG_FAILURE_ACTIONS_FLAG:
             Info.psfaf = lpInfo;
             break;
+
+        case SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO:
+        {
+            LPSERVICE_REQUIRED_PRIVILEGES_INFOW lpRequiredPrivileges = (LPSERVICE_REQUIRED_PRIVILEGES_INFOW)lpInfo;
+
+            RequiredPrivilegesInfo.cbRequiredPrivileges = ScmMultiSzByteSizeW(lpRequiredPrivileges->pmszRequiredPrivileges);
+            RequiredPrivilegesInfo.pRequiredPrivileges = (PBYTE)lpRequiredPrivileges->pmszRequiredPrivileges;
+            Info.psrp = &RequiredPrivilegesInfo;
+            break;
+        }
 
         case SERVICE_CONFIG_TRIGGER_INFO:
             Info.psti = lpInfo;
@@ -2849,6 +2907,7 @@ QueryServiceConfig2A(SC_HANDLE hService,
     SERVICE_DELAYED_AUTO_START_INFO DelayedAutoStart;
     SERVICE_FAILURE_ACTIONS_FLAG FailureActionsFlag;
     SERVICE_TRIGGER_INFO TriggerInfo;
+    SERVICE_REQUIRED_PRIVILEGES_INFOA RequiredPrivileges;
     LPBYTE lpTempBuffer;
     BOOL bUseTempBuffer = FALSE;
     DWORD dwBufferSize;
@@ -2900,6 +2959,15 @@ QueryServiceConfig2A(SC_HANDLE hService,
 
         case SERVICE_CONFIG_SERVICE_SID_INFO:
             return QueryServiceConfig2W(hService, dwInfoLevel, lpBuffer, cbBufSize, pcbBytesNeeded);
+
+        case SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO:
+            if ((lpBuffer == NULL) || (cbBufSize < sizeof(SERVICE_REQUIRED_PRIVILEGES_INFOA)))
+            {
+                lpTempBuffer = (LPBYTE)&RequiredPrivileges;
+                dwBufferSize = sizeof(SERVICE_REQUIRED_PRIVILEGES_INFOA);
+                bUseTempBuffer = TRUE;
+            }
+            break;
 
         case SERVICE_CONFIG_TRIGGER_INFO:
             if ((lpBuffer == NULL) || (cbBufSize < sizeof(SERVICE_TRIGGER_INFO)))
@@ -2975,6 +3043,16 @@ QueryServiceConfig2A(SC_HANDLE hService,
             }
             break;
 
+        case SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO:
+            {
+                LPSERVICE_REQUIRED_PRIVILEGES_INFOA lpPtr = (LPSERVICE_REQUIRED_PRIVILEGES_INFOA)lpTempBuffer;
+
+                if (lpPtr->pmszRequiredPrivileges != NULL)
+                    lpPtr->pmszRequiredPrivileges =
+                        (LPSTR)((ULONG_PTR)lpPtr + (ULONG_PTR)lpPtr->pmszRequiredPrivileges);
+            }
+            break;
+
         case SERVICE_CONFIG_TRIGGER_INFO:
             ScmRelocateTriggerInfo((PSERVICE_TRIGGER_INFO)lpTempBuffer);
             break;
@@ -3004,6 +3082,7 @@ QueryServiceConfig2W(SC_HANDLE hService,
     SERVICE_FAILURE_ACTIONS_FLAG FailureActionsFlag;
     SERVICE_TRIGGER_INFO TriggerInfo;
     SERVICE_SID_INFO ServiceSidInfo;
+    SERVICE_REQUIRED_PRIVILEGES_INFOW RequiredPrivileges;
     LPBYTE lpTempBuffer;
     BOOL bUseTempBuffer = FALSE;
     DWORD dwBufferSize;
@@ -3058,6 +3137,15 @@ QueryServiceConfig2W(SC_HANDLE hService,
             {
                 lpTempBuffer = (LPBYTE)&ServiceSidInfo;
                 dwBufferSize = sizeof(ServiceSidInfo);
+                bUseTempBuffer = TRUE;
+            }
+            break;
+
+        case SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO:
+            if ((lpBuffer == NULL) || (cbBufSize < sizeof(SERVICE_REQUIRED_PRIVILEGES_INFOW)))
+            {
+                lpTempBuffer = (LPBYTE)&RequiredPrivileges;
+                dwBufferSize = sizeof(SERVICE_REQUIRED_PRIVILEGES_INFOW);
                 bUseTempBuffer = TRUE;
             }
             break;
@@ -3133,6 +3221,16 @@ QueryServiceConfig2W(SC_HANDLE hService,
                 if (lpPtr->lpsaActions != NULL)
                     lpPtr->lpsaActions =
                         (LPSC_ACTION)((ULONG_PTR)lpPtr + (ULONG_PTR)lpPtr->lpsaActions);
+            }
+            break;
+
+        case SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO:
+            {
+                LPSERVICE_REQUIRED_PRIVILEGES_INFOW lpPtr = (LPSERVICE_REQUIRED_PRIVILEGES_INFOW)lpTempBuffer;
+
+                if (lpPtr->pmszRequiredPrivileges != NULL)
+                    lpPtr->pmszRequiredPrivileges =
+                        (LPWSTR)((ULONG_PTR)lpPtr + (ULONG_PTR)lpPtr->pmszRequiredPrivileges);
             }
             break;
 
