@@ -483,6 +483,106 @@ CheckMklinkUsage(PCSTR Command, BOOL SyntaxError)
     return TRUE;
 }
 
+START_TEST(shift)
+{
+    static const CHAR EnglishInvalid[] = "Invalid parameter to SHIFT command\r\n";
+    static const CHAR Unchanged[] = "1:abcdefghi:a b c d e f g h i j k\r\n";
+    static const CHAR Shifted[] = "7:bcdefghij:a b c d e f g h i j k\r\n";
+    static const CHAR Script[] =
+        "@echo off\r\n"
+        "cmd /d /c exit 7\r\n"
+        "shift%s\r\n"
+        "echo %%errorlevel%%:%%1%%2%%3%%4%%5%%6%%7%%8%%9:%%*\r\n"
+        "if \"%%0\"==\"a\" echo first\r\n"
+        "exit /b 0\r\n";
+    static const struct
+    {
+        PCSTR Operand;
+        PCSTR Out;
+        PCSTR Err;
+    } Cases[] =
+    {
+        { "", "7:bcdefghij:a b c d e f g h i j k\r\nfirst\r\n", "" },
+        { " /0", "7:bcdefghij:a b c d e f g h i j k\r\nfirst\r\n", "" },
+        { " /1", Shifted, "" },
+        { " /2", "7:acdefghij:a b c d e f g h i j k\r\n", "" },
+        { " /8", "7:abcdefgij:a b c d e f g h i j k\r\n", "" },
+        { " /10", Shifted, "" },
+        { " /1 /9", Shifted, "" },
+        { " ;=, /2", "7:acdefghij:a b c d e f g h i j k\r\n", "" },
+        { " /9", Unchanged, EnglishInvalid },
+        { " /", Unchanged, EnglishInvalid },
+        { " /q", Unchanged, EnglishInvalid },
+        { " x", Unchanged, EnglishInvalid },
+        { " x /1", Unchanged, EnglishInvalid },
+        { " \"/1\"", Unchanged, EnglishInvalid },
+        { " \"/?\"", Unchanged, EnglishInvalid },
+    };
+    CHAR Text[512];
+    SIZE_T Index;
+    static const PCSTR Help[] = { " /?", " /1 /?", " /9/?", " / ?", " /?x" };
+    CMD_RESULT Result, InvalidControl, ShiftHelp, HelpHelp;
+
+    if (!SetupDirs("s"))
+        return;
+
+    StringCbPrintfA(Text, sizeof(Text), Script, " /9");
+    WriteText("shift.cmd", Text);
+    if (!RunCmd("shift.cmd a b c d e f g h i j k", NULL, &InvalidControl) ||
+        !RunCmd("shift /?", NULL, &ShiftHelp) ||
+        !RunCmd("help /?", NULL, &HelpHelp))
+    {
+        CleanupDirs();
+        return;
+    }
+    ok(!strcmp(InvalidControl.Out, Unchanged), "invalid SHIFT control printed %s\n", InvalidControl.Out);
+    ok(*InvalidControl.Err, "invalid SHIFT control wrote no error\n");
+    ok(InvalidControl.Exit == 0, "invalid SHIFT control returned %lu\n", InvalidControl.Exit);
+    ok(*ShiftHelp.Out, "shift /? printed no help\n");
+    ok(!*ShiftHelp.Err, "shift /? wrote %s to stderr\n", ShiftHelp.Err);
+    ok(ShiftHelp.Exit == 1, "shift /? returned %lu\n", ShiftHelp.Exit);
+    ok(*HelpHelp.Out, "help /? printed no help\n");
+    ok(!*HelpHelp.Err, "help /? wrote %s to stderr\n", HelpHelp.Err);
+    ok(strcmp(ShiftHelp.Out, HelpHelp.Out) != 0, "shift /? printed the command list help\n");
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+    {
+        ok(!strcmp(InvalidControl.Err, EnglishInvalid), "invalid SHIFT printed %s\n", InvalidControl.Err);
+        ok(strstr(ShiftHelp.Out, "SHIFT [/n]") || strstr(ShiftHelp.Out, "SHIFT is used in a batch file"),
+           "shift /? printed %s\n", ShiftHelp.Out);
+        ok(strstr(HelpHelp.Out, "HELP [command]") || strstr(HelpHelp.Out, "HELP <command>"),
+           "help /? printed %s\n", HelpHelp.Out);
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        PCSTR ExpectedErr = Cases[Index].Err == EnglishInvalid ? InvalidControl.Err : Cases[Index].Err;
+
+        StringCbPrintfA(Text, sizeof(Text), Script, Cases[Index].Operand);
+        WriteText("shift.cmd", Text);
+        CheckCmd("shift.cmd a b c d e f g h i j k", NULL, Cases[Index].Out, ExpectedErr, 0);
+    }
+    CheckCmd("shift /9", NULL, "", "", 0);
+
+    for (Index = 0; Index < ARRAYSIZE(Help); ++Index)
+    {
+        StringCbPrintfA(Text, sizeof(Text), Script, Help[Index]);
+        WriteText("shift.cmd", Text);
+        if (RunCmd("shift.cmd a b c d e f g h i j k", NULL, &Result))
+        {
+            ok(strstr(Result.Out, ShiftHelp.Out) != NULL, "shift%s printed %s\n", Help[Index], Result.Out);
+            ok(strstr(Result.Out, "7:abcdefghi:a b c d e f g h i j k\r\n") != NULL,
+               "shift%s changed status or arguments: %s\n", Help[Index], Result.Out);
+            ok(!*Result.Err, "shift%s wrote %s to stderr\n", Help[Index], Result.Err);
+            ok(Result.Exit == 0, "shift%s exited with %lu\n", Help[Index], Result.Exit);
+        }
+    }
+
+    WriteText("shift.cmd", "@echo off\r\nsetlocal disableextensions\r\nshift /2\r\n"
+              "echo %0:%1:%2:%3\r\nshift /9\r\necho %0:%1:%2:%3\r\nendlocal\r\nexit /b 0\r\n");
+    CheckCmd("shift.cmd a b c d e", NULL, "a:b:c:d\r\nb:c:d:e\r\n", "", 0);
+    CleanupDirs();
+}
+
 START_TEST(mklink)
 {
     if (!SetupDirs("k"))
