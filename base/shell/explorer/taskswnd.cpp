@@ -4326,8 +4326,10 @@ public:
 
                     pBits[i] = ((DWORD)r << 16) | ((DWORD)g << 8) | (DWORD)b;
                 }
-                hrgn = CreateRoundRectRgn(prc->left, prc->top, prc->right + 1,
-                                          prc->bottom + 1, radius, radius);
+                POINT corners[2] = {{prc->left, prc->top}, {prc->right, prc->bottom}};
+                hrgn = LPtoDP(hdc, corners, ARRAYSIZE(corners)) ?
+                    CreateRoundRectRgn(corners[0].x, corners[0].y, corners[1].x + 1,
+                                       corners[1].y + 1, radius, radius) : NULL;
                 saved = SaveDC(hdc);
                 if (saved)
                 {
