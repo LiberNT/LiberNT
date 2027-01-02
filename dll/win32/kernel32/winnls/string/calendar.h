@@ -22,7 +22,10 @@ typedef struct _caldatetime
 } CALDATETIME, *LPCALDATETIME;
 
 #define CAL_FIRST_YEAR      1601
+#define CAL_HEBREW_FIRST_YEAR 5343
 #define CAL_LAST_YEAR       9999
+#define CAL_RD_FIRST_DAY    584389
+#define NLS_THAI_YEAR_OFFSET 543
 #define CAL_TICKS_PER_MS    10000
 #define CAL_TICKS_PER_SEC   10000000
 #define CAL_MAX_STRING      80
@@ -52,15 +55,17 @@ BOOL CAL_IsGregorianFamily(CALID CalId);
 BOOL CAL_HasOwnMonths(CALID CalId);
 VOID CAL_InitContext(CAL_CONTEXT *Context, CALID CalId);
 BOOL CAL_HebrewIsLeapYear(LONG Year);
-VOID CAL_OwnDayRange(const CAL_CONTEXT *Context, PLONG MinDays, PLONG MaxDays);
+VOID CAL_OwnDayRange(const CAL_CONTEXT *Context, ULONG MinimumYear, PLONG MinDays, PLONG MaxDays);
 ULONG CAL_OwnMonthsInYear(const CAL_CONTEXT *Context, LONG Year);
 ULONG CAL_OwnMonthLength(const CAL_CONTEXT *Context, LONG Year, ULONG Month);
 BOOL CAL_OwnIsLeapYear(const CAL_CONTEXT *Context, LONG Year);
 LONG CAL_OwnDateToDays(const CAL_CONTEXT *Context, LONG Year, ULONG Month, ULONG Day);
-VOID CAL_OwnYearRange(const CAL_CONTEXT *Context, PLONG MinYear, PLONG MaxYear);
+VOID CAL_OwnYearRange(const CAL_CONTEXT *Context, ULONG MinimumYear, PLONG MinYear, PLONG MaxYear);
 LONGLONG CAL_OwnMonthIndex(const CAL_CONTEXT *Context, LONG Year, ULONG Month);
 VOID CAL_OwnFromMonthIndex(const CAL_CONTEXT *Context, LONGLONG Index, PLONG Year, PULONG Month);
-ULONG CAL_GetEras(CALID CalId, CAL_ERA_RANGE *Eras, ULONG MaxEras);
-BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year, PULONG GregorianYear);
-BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days);
-BOOL CAL_FromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime);
+ULONG CAL_GetEras(CALID CalId, ULONG MinimumYear, CAL_ERA_RANGE *Eras, ULONG MaxEras);
+BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year, ULONG MinimumYear, PULONG GregorianYear);
+BOOL CAL_ToDays(const CALDATETIME *CalDateTime, ULONG MinimumYear, PLONG Days);
+BOOL CAL_ToDaysAllowDayZero(const CALDATETIME *CalDateTime, PLONG Days);
+BOOL CAL_ValidateWeekday(const CALDATETIME *CalDateTime, LONG Days);
+BOOL CAL_FromDays(CALID CalId, ULONG MinimumYear, LONG Days, LPCALDATETIME CalDateTime);

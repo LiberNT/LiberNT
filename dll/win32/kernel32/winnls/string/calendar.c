@@ -79,38 +79,6 @@ ULONG CAL_DaysInMonth(ULONG Year, ULONG Month)
     return Days[Month - 1];
 }
 
-LONG CAL_DaysFromDate(ULONG Year, ULONG Month, ULONG Day)
-{
-    ULONG Years = Year - CAL_FIRST_YEAR;
-    ULONG i;
-    LONG Days;
-
-    Days = (LONG)(Years * 365 + Years / 4 - Years / 100 + Years / 400);
-    for (i = 1; i < Month; i++)
-        Days += (LONG)CAL_DaysInMonth(Year, i);
-    return Days + (LONG)Day - 1;
-}
-
-VOID CAL_DateFromDays(LONG Days, PULONG Year, PULONG Month, PULONG Day)
-{
-    ULONG Remaining = (ULONG)Days;
-    ULONG Cycles400, Cycles100, Cycles4, Years;
-
-    Cycles400 = Remaining / 146097;
-    Remaining %= 146097;
-    Cycles100 = min(Remaining / 36524, 3);
-    Remaining -= Cycles100 * 36524;
-    Cycles4 = Remaining / 1461;
-    Remaining %= 1461;
-    Years = min(Remaining / 365, 3);
-    Remaining -= Years * 365;
-
-    *Year = CAL_FIRST_YEAR + Cycles400 * 400 + Cycles100 * 100 + Cycles4 * 4 + Years;
-    for (*Month = 1; Remaining >= CAL_DaysInMonth(*Year, *Month); (*Month)++)
-        Remaining -= CAL_DaysInMonth(*Year, *Month);
-    *Day = Remaining + 1;
-}
-
 static LONG CAL_RdFromGregorian(LONG Year, ULONG Month, ULONG Day)
 {
     LONG PriorYears = Year - 1;
@@ -122,9 +90,34 @@ static LONG CAL_RdFromGregorian(LONG Year, ULONG Month, ULONG Day)
     return Rd + (LONG)Day;
 }
 
+LONG CAL_DaysFromDate(ULONG Year, ULONG Month, ULONG Day)
+{
+    return CAL_RdFromGregorian((LONG)Year, Month, Day) - CAL_RD_FIRST_DAY;
+}
+
+VOID CAL_DateFromDays(LONG Days, PULONG Year, PULONG Month, PULONG Day)
+{
+    ULONG Remaining = (ULONG)(Days + CAL_RD_FIRST_DAY - 1);
+    ULONG Cycles400, Cycles100, Cycles4, Years;
+
+    Cycles400 = Remaining / 146097;
+    Remaining %= 146097;
+    Cycles100 = min(Remaining / 36524, 3);
+    Remaining -= Cycles100 * 36524;
+    Cycles4 = Remaining / 1461;
+    Remaining %= 1461;
+    Years = min(Remaining / 365, 3);
+    Remaining -= Years * 365;
+
+    *Year = 1 + Cycles400 * 400 + Cycles100 * 100 + Cycles4 * 4 + Years;
+    for (*Month = 1; Remaining >= CAL_DaysInMonth(*Year, *Month); (*Month)++)
+        Remaining -= CAL_DaysInMonth(*Year, *Month);
+    *Day = Remaining + 1;
+}
+
 UINT CAL_DayOfWeek(LONG Days)
 {
-    return (UINT)((Days + 1) % 7);
+    return (UINT)((Days + CAL_RD_FIRST_DAY) % 7);
 }
 
 BOOL CAL_IsGregorianFamily(CALID CalId)
@@ -183,7 +176,7 @@ static LONG CAL_GetHijriAdjustment(VOID)
     while (Count && !Value.Buffer[Count - 1])
         Count--;
     Value.Length = Value.MaximumLength = (USHORT)(Count * sizeof(WCHAR));
-    if (!RtlPrefixUnicodeString(&Prefix, &Value, TRUE))
+    if (!RtlPrefixUnicodeString(&Prefix, &Value, FALSE))
         return 0;
 
     i = Prefix.Length / sizeof(WCHAR);
@@ -396,22 +389,6 @@ static ULONG CAL_UmAlQuraYearLength(LONG Year)
     return Length;
 }
 
-VOID CAL_OwnDayRange(const CAL_CONTEXT *Context, PLONG MinDays, PLONG MaxDays)
-{
-    *MinDays = 0;
-    *MaxDays = CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31);
-
-    if (Context->CalId == CAL_HEBREW)
-    {
-        *MaxDays = CAL_DaysFromDate(2239, 9, 29);
-    }
-    else if (Context->CalId == CAL_UMALQURA)
-    {
-        *MinDays = CAL_DaysFromDate(1900, 4, 30);
-        *MaxDays = CAL_DaysFromDate(2077, 11, 16);
-    }
-}
-
 static LONG CAL_OwnYearStart(const CAL_CONTEXT *Context, LONG Year)
 {
     LONG Days, i;
@@ -433,6 +410,26 @@ static LONG CAL_OwnYearStart(const CAL_CONTEXT *Context, LONG Year)
             Days += (LONG)CAL_UmAlQuraYearLength(i);
         return Days;
     }
+}
+
+VOID CAL_OwnDayRange(const CAL_CONTEXT *Context, ULONG MinimumYear, PLONG MinDays, PLONG MaxDays)
+{
+    *MinDays = 0;
+    *MaxDays = CAL_DaysFromDate(CAL_LAST_YEAR, 12, 31);
+
+    if (Context->CalId == CAL_HEBREW)
+    {
+        if (MinimumYear == 1)
+            *MinDays = CAL_OwnYearStart(Context, CAL_HEBREW_FIRST_YEAR);
+        *MaxDays = CAL_DaysFromDate(2239, 9, 29);
+    }
+    else if (Context->CalId == CAL_UMALQURA)
+    {
+        *MinDays = CAL_DaysFromDate(1900, 4, 30);
+        *MaxDays = CAL_DaysFromDate(2077, 11, 16);
+    }
+    else if (MinimumYear == 1)
+        *MinDays = CAL_OwnYearStart(Context, 1);
 }
 
 ULONG CAL_OwnMonthsInYear(const CAL_CONTEXT *Context, LONG Year)
@@ -531,11 +528,11 @@ LONG CAL_OwnDateToDays(const CAL_CONTEXT *Context, LONG Year, ULONG Month, ULONG
     return Days + (LONG)Day - 1;
 }
 
-VOID CAL_OwnYearRange(const CAL_CONTEXT *Context, PLONG MinYear, PLONG MaxYear)
+VOID CAL_OwnYearRange(const CAL_CONTEXT *Context, ULONG MinimumYear, PLONG MinYear, PLONG MaxYear)
 {
     LONG MinDays, MaxDays;
 
-    CAL_OwnDayRange(Context, &MinDays, &MaxDays);
+    CAL_OwnDayRange(Context, MinimumYear, &MinDays, &MaxDays);
     *MinYear = CAL_OwnYearOf(Context, MinDays);
     *MaxYear = CAL_OwnYearOf(Context, MaxDays);
 }
@@ -564,14 +561,14 @@ VOID CAL_OwnFromMonthIndex(const CAL_CONTEXT *Context, LONGLONG Index, PLONG Yea
     *Month = (ULONG)(Index - CAL_HebrewMonthsBefore(*Year)) + 1;
 }
 
-static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, PLONG Days)
+static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, ULONG MinimumYear, PLONG Days)
 {
     CAL_CONTEXT Context;
     LONG MinDays, MaxDays, MinYear, MaxYear, Result;
 
     CAL_InitContext(&Context, CalDateTime->CalId);
-    CAL_OwnDayRange(&Context, &MinDays, &MaxDays);
-    CAL_OwnYearRange(&Context, &MinYear, &MaxYear);
+    CAL_OwnDayRange(&Context, MinimumYear, &MinDays, &MaxDays);
+    CAL_OwnYearRange(&Context, MinimumYear, &MinYear, &MaxYear);
 
     if (CalDateTime->Era != 1)
     {
@@ -581,7 +578,8 @@ static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, PLONG Days)
 
     if ((LONGLONG)CalDateTime->Year < MinYear || (LONGLONG)CalDateTime->Year > MaxYear)
     {
-        SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+        SetLastError(MinimumYear == 1 && CalDateTime->CalId != CAL_PERSIAN ?
+                     ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
         return FALSE;
     }
 
@@ -605,14 +603,14 @@ static BOOL CAL_OwnToDays(const CALDATETIME *CalDateTime, PLONG Days)
     return TRUE;
 }
 
-static BOOL CAL_OwnFromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime)
+static BOOL CAL_OwnFromDays(CALID CalId, ULONG MinimumYear, LONG Days, LPCALDATETIME CalDateTime)
 {
     CAL_CONTEXT Context;
     LONG MinDays, MaxDays, Year, Remaining;
     ULONG Month;
 
     CAL_InitContext(&Context, CalId);
-    CAL_OwnDayRange(&Context, &MinDays, &MaxDays);
+    CAL_OwnDayRange(&Context, MinimumYear, &MinDays, &MaxDays);
     if (Days < MinDays || Days > MaxDays)
     {
         SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
@@ -633,15 +631,15 @@ static BOOL CAL_OwnFromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime)
     return TRUE;
 }
 
-ULONG CAL_GetEras(CALID CalId, CAL_ERA_RANGE *Eras, ULONG MaxEras)
+ULONG CAL_GetEras(CALID CalId, ULONG MinimumYear, CAL_ERA_RANGE *Eras, ULONG MaxEras)
 {
     PCJAPANESE_ERA Table;
     DWORD Count = 0, i;
 
     if (CAL_IsGregorianFamily(CalId) || CalId == CAL_KOREA || CalId == CAL_THAI)
     {
-        Eras[0].FirstDay = 0;
-        Eras[0].FirstYear = CAL_FIRST_YEAR;
+        Eras[0].FirstDay = CAL_DaysFromDate(MinimumYear, 1, 1);
+        Eras[0].FirstYear = MinimumYear;
         return 1;
     }
 
@@ -679,32 +677,32 @@ static LONG CAL_YearOffset(CALID CalId)
     case CAL_KOREA:
         return 2333;
     case CAL_THAI:
-        return 543;
+        return NLS_THAI_YEAR_OFFSET;
     default:
         return 0;
     }
 }
 
-BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year, PULONG GregorianYear)
+BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year,
+                                          ULONG MinimumYear, PULONG GregorianYear)
 {
     CAL_ERA_RANGE Eras[16];
-    ULONG Count, LastYear;
+    ULONG Count;
 
-    Count = CAL_GetEras(CalId, Eras, ARRAYSIZE(Eras));
+    Count = CAL_GetEras(CalId, MinimumYear, Eras, ARRAYSIZE(Eras));
     if (!Count || Era < 1 || Era > Count)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
-    LastYear = (Era < Count) ? Eras[Era].FirstYear : CAL_LAST_YEAR;
     if (CalId == CAL_KOREA || CalId == CAL_THAI)
     {
         if (Year <= (ULONG)CAL_YearOffset(CalId) ||
-            Year - (ULONG)CAL_YearOffset(CalId) < CAL_FIRST_YEAR ||
+            Year - (ULONG)CAL_YearOffset(CalId) < MinimumYear ||
             Year - (ULONG)CAL_YearOffset(CalId) > CAL_LAST_YEAR)
         {
-            SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+            SetLastError(MinimumYear == 1 ? ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
             return FALSE;
         }
         *GregorianYear = Year - (ULONG)CAL_YearOffset(CalId);
@@ -713,25 +711,25 @@ BOOL CAL_GregorianYearFromCalendar(CALID CalId, UINT Era, UINT Year, PULONG Greg
 
     if (CAL_IsGregorianFamily(CalId))
     {
-        if (Year < CAL_FIRST_YEAR || Year > CAL_LAST_YEAR)
+        if (Year < MinimumYear || Year > CAL_LAST_YEAR)
         {
-            SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+            SetLastError(MinimumYear == 1 ? ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
             return FALSE;
         }
         *GregorianYear = Year;
         return TRUE;
     }
 
-    if (Year < 1 || Year > LastYear - Eras[Era - 1].FirstYear + 1)
+    if (Year < 1 || Year > CAL_LAST_YEAR - Eras[Era - 1].FirstYear + 1)
     {
-        SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
+        SetLastError(MinimumYear == 1 ? ERROR_NOT_OWNER : CAL_ERROR_DATE_OUT_OF_RANGE);
         return FALSE;
     }
     *GregorianYear = Eras[Era - 1].FirstYear + Year - 1;
     return TRUE;
 }
 
-BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
+BOOL CAL_ToDays(const CALDATETIME *CalDateTime, ULONG MinimumYear, PLONG Days)
 {
     CAL_ERA_RANGE Eras[16];
     ULONG GregorianYear;
@@ -744,9 +742,10 @@ BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
     }
 
     if (CAL_HasOwnMonths(CalDateTime->CalId))
-        return CAL_OwnToDays(CalDateTime, Days);
+        return CAL_OwnToDays(CalDateTime, MinimumYear, Days);
 
-    if (!CAL_GregorianYearFromCalendar(CalDateTime->CalId, CalDateTime->Era, CalDateTime->Year, &GregorianYear))
+    if (!CAL_GregorianYearFromCalendar(CalDateTime->CalId, CalDateTime->Era, CalDateTime->Year,
+                                         MinimumYear, &GregorianYear))
         return FALSE;
 
     if (CalDateTime->Month < 1 || CalDateTime->Month > 12 ||
@@ -759,7 +758,7 @@ BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
     }
 
     Result = CAL_DaysFromDate(GregorianYear, CalDateTime->Month, CalDateTime->Day);
-    if (CAL_GetEras(CalDateTime->CalId, Eras, ARRAYSIZE(Eras)) && Result < Eras[0].FirstDay)
+    if (CAL_GetEras(CalDateTime->CalId, MinimumYear, Eras, ARRAYSIZE(Eras)) && Result < Eras[0].FirstDay)
     {
         SetLastError(CAL_ERROR_DATE_OUT_OF_RANGE);
         return FALSE;
@@ -769,15 +768,42 @@ BOOL CAL_ToDays(const CALDATETIME *CalDateTime, PLONG Days)
     return TRUE;
 }
 
-BOOL CAL_FromDays(CALID CalId, LONG Days, LPCALDATETIME CalDateTime)
+BOOL CAL_ToDaysAllowDayZero(const CALDATETIME *CalDateTime, PLONG Days)
+{
+    CALDATETIME First;
+    BOOL DayZero = CalDateTime && !CalDateTime->Day && !CAL_HasOwnMonths(CalDateTime->CalId);
+
+    if (DayZero)
+    {
+        First = *CalDateTime;
+        First.Day = 1;
+        CalDateTime = &First;
+    }
+    if (!CAL_ToDays(CalDateTime, 1, Days))
+        return FALSE;
+    *Days -= DayZero;
+    return TRUE;
+}
+
+BOOL CAL_ValidateWeekday(const CALDATETIME *CalDateTime, LONG Days)
+{
+    if (CalDateTime->DayOfWeek == CAL_DayOfWeek(Days))
+        return TRUE;
+
+    SetLastError(CAL_IsGregorianFamily(CalDateTime->CalId) || CAL_HasOwnMonths(CalDateTime->CalId) ?
+                 ERROR_INVALID_PARAMETER : ERROR_NOT_OWNER);
+    return FALSE;
+}
+
+BOOL CAL_FromDays(CALID CalId, ULONG MinimumYear, LONG Days, LPCALDATETIME CalDateTime)
 {
     CAL_ERA_RANGE Eras[16];
     ULONG Count, Era, Year, Month, Day;
 
     if (CAL_HasOwnMonths(CalId))
-        return CAL_OwnFromDays(CalId, Days, CalDateTime);
+        return CAL_OwnFromDays(CalId, MinimumYear, Days, CalDateTime);
 
-    Count = CAL_GetEras(CalId, Eras, ARRAYSIZE(Eras));
+    Count = CAL_GetEras(CalId, MinimumYear, Eras, ARRAYSIZE(Eras));
     if (!Count)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
