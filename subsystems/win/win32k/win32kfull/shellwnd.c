@@ -296,6 +296,7 @@ W32kKeyboardLayoutChanged(
     _In_ PW32K_THREAD W32Thread,
     _In_ HKL Layout,
     _In_ BOOLEAN Activated,
+    _In_ BOOLEAN ForProcess,
     _In_ BOOLEAN TellShell)
 {
     W32K_THREAD_LOCK Lock;
@@ -307,6 +308,12 @@ W32kKeyboardLayoutChanged(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(W32Thread != NULL);
 
+    if (Activated && ForProcess && W32kIsImeDisabled(W32Thread))
+    {
+        if (W32Thread == W32kGetCurrentThread())
+            W32kSendImeLayout(W32Thread, W32K_IME_INTERNAL_HKL_ACTIVATE, Layout);
+        return;
+    }
     if (Activated && W32kOwnsKeyboardInput(W32Thread))
         W32kSetForegroundLayout(Layout);
     if (Activated && Foreground != NULL && Foreground->Thread != NULL && Foreground->Thread->Process == W32Thread->Process)

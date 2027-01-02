@@ -611,6 +611,7 @@ struct _W32K_QUEUE
     HWND ImeWindow;
     ULONG ImeWindowCount;
     BOOLEAN ImeDisabled;
+    BOOLEAN LayoutKeyPending;
     BOOLEAN MouseInPointer;
     BOOLEAN TouchpadCapable;
     BOOLEAN MaxTouchpadSensitivity;
@@ -821,7 +822,8 @@ NTSTATUS W32kInitializeGdiObjects(VOID);
 NTSTATUS W32kInitializeDcs(VOID);
 NTSTATUS W32kFontInitialize(VOID);
 VOID NTAPI W32kFontSmoothingChanged(_In_ ULONG Smoothing, _In_ ULONG Type, _In_ ULONG Orientation, _In_ ULONG Contrast);
-VOID NTAPI W32kKeyboardLayoutChanged(_In_ PW32K_THREAD W32Thread, _In_ HKL Layout, _In_ BOOLEAN Activated, _In_ BOOLEAN TellShell);
+VOID NTAPI W32kKeyboardLayoutChanged(_In_ PW32K_THREAD W32Thread, _In_ HKL Layout, _In_ BOOLEAN Activated,
+                                     _In_ BOOLEAN ForProcess, _In_ BOOLEAN TellShell);
 VOID NTAPI W32kKeyboardLayoutLeaving(_In_ PW32K_THREAD W32Thread, _In_opt_ HKL Layout);
 VOID NTAPI W32kWallpaperChanged(_In_ const W32K_WALLPAPER_SETTINGS *Settings, _In_ BOOLEAN Load, _In_ UINT Flags);
 BOOL W32kPaintWallpaperLocked(_In_ HDC Dc);
@@ -858,6 +860,17 @@ W32kFullProcess(
     _In_ PW32K_PROCESS W32Process)
 {
     return W32Process->FullState;
+}
+
+FORCEINLINE
+BOOLEAN
+W32kIsImeDisabled(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_FULL_PROCESS FullProcess = W32kFullProcess(W32Thread->Process);
+    PW32K_QUEUE Queue = W32kThreadQueue(W32Thread);
+
+    return (Queue != NULL && Queue->ImeDisabled) || (FullProcess != NULL && FullProcess->ImeDisabled);
 }
 
 FORCEINLINE
@@ -1092,6 +1105,7 @@ VOID W32kSetClipboardPicture(_In_ __drv_aliasesMem PVOID Picture, _In_ SIZE_T Si
 BOOLEAN W32kIsSystemHotKey(_In_ UINT Modifiers, _In_ UINT VirtualKey);
 VOID W32kSystemHotKeyPressed(_In_ UINT Modifiers, _In_ UINT VirtualKey, _In_ BOOLEAN Repeat);
 VOID W32kTrackLayoutToggle(_In_ UCHAR Vk, _In_ BOOLEAN Up);
+VOID W32kFollowForegroundLayout(_In_ PW32K_THREAD W32Thread);
 VOID W32kSnapshotKeyPressed(_In_ BOOLEAN ActiveWindow);
 BOOLEAN W32kIsDisplayDc(_In_opt_ HDC Handle, _Out_ PBOOLEAN Screen);
 BOOLEAN W32kDcPointToSurface(_In_ HDC Handle, _Inout_ PPOINT Point);

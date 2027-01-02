@@ -44,11 +44,33 @@ W32kSwitchInputLayout(
     ASSERT(W32kIsUserLockedExclusive());
 
     Target = W32kKeyTarget(&System);
-    if (Target == NULL)
+    if (Target == NULL || (Filter == W32kLayoutOtherLanguage && W32kIsImeDisabled(Target->Thread)))
         return;
     Layout = W32kNextLayoutLocked(Target->Thread, Forward, Filter);
-    if (Layout != NULL)
-        W32kSetForegroundLayout(Layout);
+    if (Layout == NULL)
+        return;
+    W32kSetForegroundLayout(Layout);
+    if (W32kThreadQueue(Target->Thread) != NULL)
+        W32kThreadQueue(Target->Thread)->LayoutKeyPending = TRUE;
+}
+
+VOID
+W32kFollowForegroundLayout(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_QUEUE Queue = W32kThreadQueue(W32Thread);
+    BOOLEAN KeyPending = FALSE;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Queue != NULL)
+    {
+        KeyPending = Queue->LayoutKeyPending;
+        Queue->LayoutKeyPending = FALSE;
+    }
+    if (KeyPending || !W32kIsImeDisabled(W32Thread))
+        W32kSyncForegroundLayout(W32Thread);
 }
 
 VOID

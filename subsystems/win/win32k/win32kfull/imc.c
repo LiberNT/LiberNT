@@ -590,7 +590,7 @@ W32kRegisterImeWindow(
         return;
     Queue = W32kThreadQueue(W32Thread);
     FullProcess = W32kFullProcess(W32Thread->Process);
-    if (Queue == NULL || Queue->ImeDisabled || FullProcess == NULL || FullProcess->ImeDisabled)
+    if (Queue == NULL || FullProcess == NULL || W32kIsImeDisabled(W32Thread))
         return;
 
     Window->Flags |= W32K_WINDOW_HAS_IME_WINDOW;

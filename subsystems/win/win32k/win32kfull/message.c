@@ -2995,7 +2995,7 @@ W32kGetMessageLocked(
     }
     W32kLoadUserApiHook(W32Thread);
     if (W32kOwnsKeyboardInput(W32Thread))
-        W32kSyncForegroundLayout(W32Thread);
+        W32kFollowForegroundLayout(W32Thread);
     Queue = W32kThreadQueue(W32Thread);
 
     if (Filter->Window == W32K_HWND_BROADCAST || Filter->Window == HWND_BOTTOM)

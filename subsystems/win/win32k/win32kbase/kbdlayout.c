@@ -534,13 +534,14 @@ W32kNotifyLayoutChanged(
     _In_ PW32K_THREAD W32Thread,
     _In_ HKL Layout,
     _In_ BOOLEAN Activated,
+    _In_ BOOLEAN ForProcess,
     _In_ BOOLEAN TellShell)
 {
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Activated || TellShell);
 
     if (W32kFullCallbacks.KeyboardLayoutChanged != NULL)
-        W32kFullCallbacks.KeyboardLayoutChanged(W32Thread, Layout, Activated, TellShell);
+        W32kFullCallbacks.KeyboardLayoutChanged(W32Thread, Layout, Activated, ForProcess, TellShell);
 }
 
 /* imm32 hears of the layout the thread leaves before the switch; the callback can leave the user lock */
@@ -1615,7 +1616,10 @@ NtUserLoadKeyboardLayoutEx(
         W32kDereferenceLayout(Layout);
     }
     if (Activated || (Loaded && !(Flags & KLF_NOTELLSHELL)))
-        W32kNotifyLayoutChanged(W32Thread, Result, Activated, (Loaded || Activated) && !(Flags & KLF_NOTELLSHELL));
+    {
+        W32kNotifyLayoutChanged(W32Thread, Result, Activated, (Flags & KLF_SETFORPROCESS) != 0,
+                                (Loaded || Activated) && !(Flags & KLF_NOTELLSHELL));
+    }
     W32kLeaveUser();
     return Result;
 }
@@ -1675,7 +1679,7 @@ W32kActivateKeyboardLayoutLocked(
             W32kSetProcessLayout(W32Thread, Layout);
         W32kSetThreadLayout(W32Thread, Layout);
         if (Layout != Current)
-            W32kNotifyLayoutChanged(W32Thread, Layout->Handle, TRUE, TRUE);
+            W32kNotifyLayoutChanged(W32Thread, Layout->Handle, TRUE, (Flags & KLF_SETFORPROCESS) != 0, TRUE);
     }
     W32kDereferenceLayout(Layout);
     return Previous;
