@@ -181,3 +181,4 @@
 @ stdcall tapiRequestMakeCall(str str str str) tapiRequestMakeCallA
 @ stdcall tapiRequestMakeCallA(str str str str)
 @ stub    tapiRequestMediaCall
+@ stdcall lineConfigDialogEditW(long long wstr ptr long ptr)
