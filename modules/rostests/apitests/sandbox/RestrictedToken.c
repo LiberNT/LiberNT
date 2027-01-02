@@ -490,6 +490,80 @@ Cleanup:
     if (IsolationToken) CloseHandle(IsolationToken);
 }
 
+static VOID
+TestAttributeInheritance(HANDLE Base)
+{
+    static ULONG64 Number = 7;
+    UNICODE_STRING Texts[] = {RTL_CONSTANT_STRING(L"full"), RTL_CONSTANT_STRING(L"App"), RTL_CONSTANT_STRING(L"family")};
+    SBX_TOKEN_SECURITY_ATTRIBUTE_V1 Attributes[] =
+    {
+        {RTL_CONSTANT_STRING(L"SBX://NotInherited"), TOKEN_SECURITY_ATTRIBUTE_TYPE_UINT64, 0, 1, 1, {.pUint64 = &Number}},
+        {RTL_CONSTANT_STRING(L"SBX://Inherited"), TOKEN_SECURITY_ATTRIBUTE_TYPE_STRING, 0, 0, 3, {.pString = Texts}},
+    };
+    ULONG Operations[] = {2, 2};
+    SBX_TOKEN_SECURITY_ATTRIBUTES_INFORMATION Information = {1, 0, 2, {Attributes}};
+    struct
+    {
+        PSBX_TOKEN_SECURITY_ATTRIBUTES_INFORMATION Information;
+        PULONG Operations;
+    } Change = {&Information, Operations};
+    SBX_SECURITY_ATTRIBUTE_VALUE Value, Own;
+    HANDLE Token = NULL, ChildToken = NULL;
+    WCHAR Application[MAX_PATH];
+    PROCESS_INFORMATION Info;
+    STARTUPINFOW Startup;
+    BOOLEAN Enabled;
+    NTSTATUS Status;
+    BOOL Result;
+
+    if (!NT_SUCCESS(RtlAdjustPrivilege(SE_TCB_PRIVILEGE, TRUE, FALSE, &Enabled)))
+    {
+        skip("SeTcbPrivilege is not held\n");
+        return;
+    }
+
+    ok(DuplicateTokenEx(Base, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &Token),
+       "DuplicateTokenEx failed %lu\n", GetLastError());
+    Status = NtSetInformationToken(Token, TokenSecurityAttributes, &Change, sizeof(Change));
+    ok(Status == STATUS_SUCCESS, "TokenSecurityAttributes: 0x%lx\n", Status);
+    RtlAdjustPrivilege(SE_TCB_PRIVILEGE, FALSE, FALSE, &Enabled);
+
+    ok(QuerySecurityAttribute(Token, L"SBX://NotInherited", &Value), "the token lost SBX://NotInherited, error %lu\n", GetLastError());
+    ok(QuerySecurityAttribute(Token, L"SBX://Inherited", &Value), "the token lost SBX://Inherited, error %lu\n", GetLastError());
+    ok(QuerySecurityAttribute(Token, L"TSA://ProcUnique", &Own), "the token lost TSA://ProcUnique, error %lu\n", GetLastError());
+
+    GetModuleFileNameW(NULL, Application, ARRAYSIZE(Application));
+    ZeroMemory(&Startup, sizeof(Startup));
+    Startup.cb = sizeof(Startup);
+    Result = CreateProcessAsUserW(Token, Application, NULL, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &Startup, &Info);
+    ok(Result, "CreateProcessAsUserW failed %lu\n", GetLastError());
+    if (Result)
+    {
+        ok(OpenProcessToken(Info.hProcess, TOKEN_QUERY, &ChildToken), "OpenProcessToken failed %lu\n", GetLastError());
+        ok(!QuerySecurityAttribute(ChildToken, L"SBX://NotInherited", NULL), "the child inherited SBX://NotInherited\n");
+        Result = QuerySecurityAttribute(ChildToken, L"SBX://Inherited", &Value);
+        ok(Result, "the child did not inherit SBX://Inherited, error %lu\n", GetLastError());
+        if (Result)
+        {
+            ok(Value.Type == TOKEN_SECURITY_ATTRIBUTE_TYPE_STRING && Value.Flags == 0 && Value.Count == 3,
+               "type %u, flags 0x%lx, %lu values\n", Value.Type, Value.Flags, Value.Count);
+            ok(!wcscmp(Value.String[0], L"full") && !wcscmp(Value.String[1], L"App") && !wcscmp(Value.String[2], L"family"),
+               "values %ls, %ls, %ls\n", Value.String[0], Value.String[1], Value.String[2]);
+        }
+        Result = QuerySecurityAttribute(ChildToken, L"TSA://ProcUnique", &Value);
+        ok(Result, "the child has no TSA://ProcUnique, error %lu\n", GetLastError());
+        if (Result)
+            ok(Value.Count == 2 && (Value.Uint64[0] != Own.Uint64[0] || Value.Uint64[1] != Own.Uint64[1]),
+               "the child has the TSA://ProcUnique of the token it was given\n");
+        if (ChildToken) CloseHandle(ChildToken);
+        TerminateProcess(Info.hProcess, 0);
+        WaitForSingleObject(Info.hProcess, SBX_CHILD_TIMEOUT_MS);
+        CloseHandle(Info.hThread);
+        CloseHandle(Info.hProcess);
+    }
+    CloseHandle(Token);
+}
+
 START_TEST(RestrictedToken)
 {
     SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
@@ -499,6 +573,7 @@ START_TEST(RestrictedToken)
     WCHAR Sddl[512];
     HANDLE Event, Opened;
     DWORD Error, Value, Length, Iteration;
+    BOOL Success, Wow64 = FALSE;
     ULONG Failures = 0;
 
     Base = SbxOpenToken(TOKEN_ALL_ACCESS);
@@ -506,6 +581,7 @@ START_TEST(RestrictedToken)
     if (!Base) return;
 
     TestProcUniqueIsolation(Base);
+    TestAttributeInheritance(Base);
 
     ok(AllocateAndInitializeSid(&NtAuthority, 3, 111, 0x5bc0, 0x1234, 0, 0, 0, 0, 0, &RestrictingSid),
        "AllocateAndInitializeSid failed %lu\n", GetLastError());
@@ -519,8 +595,13 @@ START_TEST(RestrictedToken)
     ok(Restricted != NULL, "CreateRestrictedToken failed %lu\n", GetLastError());
     if (!Restricted) goto Cleanup;
 
-    ok(GetTokenInformation(Restricted, TokenIsRestricted, &Value, sizeof(Value), &Length) && Value == 1,
-       "TokenIsRestricted not reported\n");
+    IsWow64Process(GetCurrentProcess(), &Wow64);
+    Success = GetTokenInformation(Restricted, TokenIsRestricted, &Value, sizeof(Value), &Length);
+    if (Wow64)
+        ok(!Success && GetLastError() == ERROR_INVALID_PARAMETER, "TokenIsRestricted answered a 32-bit program\n");
+    else
+        ok(Success && Value == 1, "TokenIsRestricted not reported\n");
+    Value = 0;
     ok(GetTokenInformation(Restricted, TokenHasRestrictions, &Value, sizeof(Value), &Length) && Value == 1,
        "TokenHasRestrictions not reported\n");
     ok(!IsTokenRestricted(Base), "base token reports restricted\n");

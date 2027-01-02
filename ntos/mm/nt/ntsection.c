@@ -233,6 +233,16 @@ MiControlImageRead(
     return Status;
 }
 
+PVOID
+MiKmSegmentFile(
+    _In_ PMI_SEGMENT Segment)
+{
+    if (Segment->FileOps.Read != MiControlRead && Segment->FileOps.Read != MiControlImageRead)
+        return NULL;
+    ASSERT(Segment->FileContext != NULL);
+    return ((PMI_CONTROL_AREA)Segment->FileContext)->FileObject;
+}
+
 /* Called only by the modified page writer threads, which run with no top-level
  * IRP of their own. */
 static
@@ -1162,7 +1172,7 @@ MiBuildImageControlArea(
     Status = STATUS_INVALID_IMAGE_FORMAT;
     DosHeader = (PIMAGE_DOS_HEADER)Buffer;
 
-    if (HeaderBytes < sizeof(IMAGE_DOS_HEADER) || DosHeader->e_magic != IMAGE_DOS_SIGNATURE)
+    if (HeaderBytes < sizeof(DosHeader->e_magic) || DosHeader->e_magic != IMAGE_DOS_SIGNATURE)
     {
         Status = STATUS_INVALID_IMAGE_NOT_MZ;
         goto Done;
@@ -1836,8 +1846,11 @@ MiCreateSectionWithMode(
         return STATUS_INVALID_PARAMETER_6;
 
     /* SEC_IMAGE_NO_EXECUTE is SEC_IMAGE | SEC_NOCACHE */
-    if ((AllocationAttributes & SEC_IMAGE) && (AllocationAttributes & (SEC_COMMIT | SEC_RESERVE)))
+    if ((AllocationAttributes & SEC_IMAGE) &&
+        (AllocationAttributes & (SEC_COMMIT | SEC_RESERVE | SEC_WRITECOMBINE | SEC_NO_CHANGE | SEC_64K_PAGES | SEC_HUGE_PAGES)))
+    {
         return STATUS_INVALID_PARAMETER_6;
+    }
 
     if (AllocationAttributes & SEC_LARGE_PAGES)
     {
@@ -1913,7 +1926,6 @@ MiCreateSectionWithMode(
 
     if (File == NULL)
     {
-        ULONG64 SizeLimit = ((ULONG64)MmSizeOfPagedPoolInBytes / sizeof(MI_PTE)) << PAGE_SHIFT;
         ULONG SegmentProtection = MI_PROT_EXECUTE_READWRITE;
 
         if (AllocationAttributes & SEC_NOCACHE)
@@ -1930,11 +1942,18 @@ MiCreateSectionWithMode(
         if (Size == 0)
             return STATUS_INVALID_PARAMETER_4;
 
-        if (Size > MI_NT_MAXIMUM_PAGEFILE_SECTION_SIZE)
+        if (Size > MAXLONGLONG)
             return STATUS_SECTION_TOO_BIG;
 
-        if ((AllocationAttributes & SEC_RESERVE) && Size > SizeLimit)
-            return STATUS_INSUFFICIENT_RESOURCES;
+        if (AllocationAttributes & SEC_RESERVE)
+        {
+            if (Size > MI_NT_MAXIMUM_RESERVED_SECTION_SIZE)
+                return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        else if (Size > MI_NT_MAXIMUM_PAGEFILE_SECTION_SIZE)
+        {
+            return STATUS_SECTION_TOO_BIG;
+        }
 
         Size = (Size + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
 
@@ -2016,7 +2035,11 @@ MiCreateSectionWithMode(
         }
 
         if (NT_SUCCESS(Status))
-            Status = MiCreateDataControlArea(File, Size, &Control);
+        {
+            ULONG64 WholeSize = min((ULONG64)FileSize.QuadPart, MI_MAXIMUM_SEGMENT_PAGES * PAGE_SIZE);
+
+            Status = MiCreateDataControlArea(File, max(Size, WholeSize), &Control);
+        }
     }
 
     if (FileReferenced)
@@ -2408,13 +2431,6 @@ MiMapViewOfSectionInProcess(
                               AllocationType, Protect, (BOOLEAN)(InheritDisposition == ViewShare), LowestAddress,
                               HighestEndingAddress);
 
-    if (NT_SUCCESS(Status) && !(AllocationType & MEM_REPLACE_PLACEHOLDER))
-    {
-        Process->VirtualSize += *ViewSize;
-        if (Process->VirtualSize > Process->PeakVirtualSize)
-            Process->PeakVirtualSize = Process->VirtualSize;
-    }
-
     if (Attached)
         KeUnstackDetachProcess(&ApcState);
 
@@ -2556,9 +2572,35 @@ MmCommitSessionMappedView(
     _In_ PVOID MappedBase,
     _In_ SIZE_T ViewSize)
 {
-    UNREFERENCED_PARAMETER(MappedBase);
-    UNREFERENCED_PARAMETER(ViewSize);
-    return STATUS_SUCCESS;
+    /* FIXME: session views live in the system view space, so this also commits system views */
+    PMI_ADDRESS_SPACE Space = &MiSystem.SystemSpace;
+    ULONG64 Start = (ULONG64)(ULONG_PTR)MappedBase;
+    ULONG64 Size = ViewSize;
+    ULONG64 ViewEnd;
+    ULONG Protection;
+    PMI_VAD Vad;
+
+    PAGED_CODE();
+
+    if (Size == 0 || Start > ~0ULL - Size)
+        return STATUS_INVALID_PARAMETER_2;
+
+    MI_RW_ACQUIRE_SHARED(&Space->Lock);
+    Vad = MiVadLocate(Space, Start);
+    if (Vad == NULL || Vad->Type != MiVadMapped)
+    {
+        MI_RW_RELEASE_SHARED(&Space->Lock);
+        return STATUS_INVALID_PARAMETER_1;
+    }
+    ViewEnd = (Vad->Node.EndingVpn + 1) << PAGE_SHIFT;
+    Protection = Vad->Protection;
+    MI_RW_RELEASE_SHARED(&Space->Lock);
+
+    ASSERT(Start < ViewEnd);
+    if (Size > ViewEnd - Start)
+        return STATUS_INVALID_PARAMETER_2;
+
+    return MiAllocateVirtualMemory(Space, &Start, &Size, MI_MEM_COMMIT, Protection);
 }
 
 PFILE_OBJECT
@@ -2947,6 +2989,83 @@ NtCreateSection(
     _SEH2_END;
 
     return Status;
+}
+
+NTSTATUS
+NTAPI
+NtCreateSectionEx(
+    _Out_ PHANDLE SectionHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ PLARGE_INTEGER MaximumSize,
+    _In_ ULONG SectionPageProtection,
+    _In_ ULONG AllocationAttributes,
+    _In_opt_ HANDLE FileHandle,
+    _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
+    _In_ ULONG ExtendedParameterCount)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    NTSTATUS Status = STATUS_SUCCESS;
+    MEM_EXTENDED_PARAMETER Parameter;
+    ULONG i;
+
+    PAGED_CODE();
+
+    if (ExtendedParameterCount != 0 && ExtendedParameters == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode && ExtendedParameterCount != 0)
+        {
+            ProbeForRead(ExtendedParameters,
+                         (SIZE_T)ExtendedParameterCount * sizeof(MEM_EXTENDED_PARAMETER),
+                         sizeof(ULONG64));
+        }
+
+        for (i = 0; i < ExtendedParameterCount; i++)
+        {
+            Parameter = ExtendedParameters[i];
+
+            switch (Parameter.Type)
+            {
+                case MemSectionExtendedParameterNumaNode:
+                    /* The node is a preference; it only has to exist */
+                    if (Parameter.ULong >= KeNumberNodes)
+                        Status = STATUS_INVALID_PARAMETER;
+                    break;
+
+                case MemSectionExtendedParameterUserPhysicalFlags:
+                case MemSectionExtendedParameterSigningLevel:
+                    /* TODO: user physical flags and a signing level are not taken */
+                    Status = STATUS_NOT_SUPPORTED;
+                    break;
+
+                default:
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+            }
+
+            if (!NT_SUCCESS(Status))
+                break;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return NtCreateSection(SectionHandle,
+                           DesiredAccess,
+                           ObjectAttributes,
+                           MaximumSize,
+                           SectionPageProtection,
+                           AllocationAttributes,
+                           FileHandle);
 }
 
 NTSTATUS

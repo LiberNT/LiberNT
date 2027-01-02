@@ -1,0 +1,155 @@
+/*
+ * PROJECT:     LiberNT Paint
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * PURPOSE:     Resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <windef.h>
+#include <winuser.rh>
+#include <commctrl.h>
+
+#include "resource.h"
+
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Paint"
+#define REACTOS_STR_INTERNAL_NAME     "mspaint"
+#define REACTOS_STR_ORIGINAL_FILENAME "mspaint.exe"
+#include <libernt/version.rc>
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+IDI_PAINT ICON "img/paint.ico"
+1 RT_MANIFEST "mspaint.exe.manifest"
+
+IDR_LICENSE_FLUENT RCDATA "res/LICENSE-fluent.txt"
+1000 RCDATA "res/icons/ic_fluent_cursor_20_regular.svg"
+1001 RCDATA "res/icons/ic_fluent_select_object_20_regular.svg"
+1002 RCDATA "res/icons/ic_fluent_lasso_20_regular.svg"
+1003 RCDATA "res/icons/ic_fluent_crop_20_regular.svg"
+1004 RCDATA "res/icons/ic_fluent_eyedropper_20_regular.svg"
+1005 RCDATA "res/icons/ic_fluent_paint_brush_20_regular.svg"
+1006 RCDATA "res/icons/ic_fluent_edit_20_regular.svg"
+1007 RCDATA "res/icons/ic_fluent_calligraphy_pen_20_regular.svg"
+1008 RCDATA "res/icons/ic_fluent_paint_bucket_20_regular.svg"
+1009 RCDATA "res/icons/ic_fluent_eraser_20_regular.svg"
+1010 RCDATA "res/icons/ic_fluent_blur_20_regular.svg"
+1011 RCDATA "res/icons/ic_fluent_wand_20_regular.svg"
+1012 RCDATA "res/icons/ic_fluent_shapes_20_regular.svg"
+1013 RCDATA "res/icons/ic_fluent_text_t_20_regular.svg"
+1014 RCDATA "res/icons/ic_fluent_ruler_20_regular.svg"
+1015 RCDATA "res/icons/ic_fluent_zoom_in_20_regular.svg"
+1016 RCDATA "res/icons/ic_fluent_arrow_undo_20_regular.svg"
+1017 RCDATA "res/icons/ic_fluent_arrow_redo_20_regular.svg"
+1018 RCDATA "res/icons/ic_fluent_add_20_regular.svg"
+1019 RCDATA "res/icons/ic_fluent_delete_20_regular.svg"
+1020 RCDATA "res/icons/ic_fluent_eye_20_regular.svg"
+1021 RCDATA "res/icons/ic_fluent_eye_off_20_regular.svg"
+1022 RCDATA "res/icons/ic_fluent_circle_hint_20_regular.svg"
+1023 RCDATA "res/icons/ic_fluent_pentagon_20_regular.svg"
+1024 RCDATA "res/icons/ic_fluent_copy_select_20_regular.svg"
+1025 RCDATA "res/icons/ic_fluent_color_background_20_regular.svg"
+1026 RCDATA "res/icons/ic_fluent_triangle_20_regular.svg"
+1027 RCDATA "res/icons/ic_fluent_hand_point_20_regular.svg"
+1028 RCDATA "res/icons/ic_fluent_weather_sunny_20_regular.svg"
+1029 RCDATA "res/icons/ic_fluent_weather_moon_20_regular.svg"
+1030 RCDATA "res/icons/ic_fluent_drop_20_regular.svg"
+1031 RCDATA "res/icons/ic_fluent_patch_20_regular.svg"
+1032 RCDATA "res/icons/ic_fluent_circle_half_fill_20_regular.svg"
+1033 RCDATA "res/icons/ic_fluent_folder_20_regular.svg"
+1034 RCDATA "res/icons/ic_fluent_folder_open_20_regular.svg"
+
+MENUGLYPHS RCDATA
+BEGIN
+    CMD_NEW, "document_add_16_regular\0",
+    CMD_OPEN, "folder_open_16_regular\0",
+    CMD_SAVE, "save_16_regular\0",
+    CMD_SAVE_AS, "save_edit_20_regular\0",
+    CMD_EXPORT, "arrow_export_ltr_20_regular\0",
+    CMD_PRINT, "print_16_regular\0",
+    CMD_WALLPAPER, "desktop_16_regular\0",
+    CMD_CLOSE, "dismiss_16_regular\0",
+    CMD_EXIT, "arrow_exit_20_regular\0",
+    CMD_UNDO, "arrow_undo_16_regular\0",
+    CMD_REDO, "arrow_redo_16_regular\0",
+    CMD_CUT, "cut_16_regular\0",
+    CMD_COPY, "copy_16_regular\0",
+    CMD_COPY_MERGED, "copy_16_regular\0",
+    CMD_PASTE, "clipboard_paste_16_regular\0",
+    CMD_CLEAR, "delete_16_regular\0",
+    CMD_FILL, "paint_bucket_16_regular\0",
+    CMD_RESIZE, "resize_20_regular\0",
+    CMD_CROP, "crop_16_regular\0",
+    CMD_TURN_RIGHT, "arrow_rotate_clockwise_16_regular\0",
+    CMD_INVERT, "dark_theme_20_regular\0",
+    CMD_LAYER_NEW, "add_16_regular\0",
+    CMD_LAYER_DELETE, "delete_16_regular\0",
+    CMD_LAYER_RENAME, "rename_16_regular\0",
+    CMD_SELECT_ALL, "select_all_on_16_regular\0",
+    CMD_SELECT_NONE, "select_all_off_16_regular\0",
+    CMD_ZOOM_FULL, "full_screen_maximize_16_regular\0",
+    CMD_ABOUT, "info_16_regular\0"
+END
+
+IDA_KEYS ACCELERATORS
+BEGIN
+    "N", CMD_NEW, VIRTKEY, CONTROL
+    "O", CMD_OPEN, VIRTKEY, CONTROL
+    "S", CMD_SAVE, VIRTKEY, CONTROL
+    "S", CMD_SAVE_AS, VIRTKEY, CONTROL, SHIFT
+    "E", CMD_EXPORT, VIRTKEY, CONTROL, SHIFT
+    "P", CMD_PRINT, VIRTKEY, CONTROL
+    "W", CMD_CLOSE, VIRTKEY, CONTROL
+    VK_F4, CMD_CLOSE, VIRTKEY, CONTROL
+    "Z", CMD_UNDO, VIRTKEY, CONTROL
+    "Y", CMD_REDO, VIRTKEY, CONTROL
+    "Z", CMD_REDO, VIRTKEY, CONTROL, SHIFT
+    "X", CMD_CUT, VIRTKEY, CONTROL
+    "C", CMD_COPY, VIRTKEY, CONTROL
+    "C", CMD_COPY_MERGED, VIRTKEY, CONTROL, SHIFT
+    "V", CMD_PASTE, VIRTKEY, CONTROL
+    VK_BACK, CMD_FILL, VIRTKEY, CONTROL
+    "R", CMD_RESIZE, VIRTKEY, CONTROL
+    "R", CMD_CANVAS_SIZE, VIRTKEY, CONTROL, SHIFT
+    "I", CMD_INVERT, VIRTKEY, CONTROL
+    "N", CMD_LAYER_NEW, VIRTKEY, CONTROL, SHIFT
+    "J", CMD_LAYER_COPY, VIRTKEY, CONTROL
+    "J", CMD_LAYER_CUT, VIRTKEY, CONTROL, SHIFT
+    "E", CMD_LAYER_STAMP, VIRTKEY, CONTROL, SHIFT, ALT
+    "G", CMD_LAYER_CLIP, VIRTKEY, CONTROL, ALT
+    "G", CMD_LAYER_GROUP, VIRTKEY, CONTROL
+    "G", CMD_LAYER_UNGROUP, VIRTKEY, CONTROL, SHIFT
+    "T", CMD_TRANSFORM, VIRTKEY, CONTROL
+    VK_BACK, CMD_FILL_SECOND, VIRTKEY, CONTROL, SHIFT
+    "L", CMD_EFFECT_FIRST + 2, VIRTKEY, CONTROL
+    "M", CMD_EFFECT_FIRST + 3, VIRTKEY, CONTROL
+    "U", CMD_EFFECT_FIRST + 6, VIRTKEY, CONTROL
+    "B", CMD_EFFECT_FIRST + 7, VIRTKEY, CONTROL
+    "L", CMD_AUTO_TONE, VIRTKEY, CONTROL, SHIFT
+    "U", CMD_GRAY, VIRTKEY, CONTROL, SHIFT
+    "F", CMD_REPEAT_FILTER, VIRTKEY, CONTROL, ALT
+    "D", CMD_RESELECT, VIRTKEY, CONTROL, SHIFT
+    VK_F6, CMD_EFFECT_FIRST + 26, VIRTKEY, SHIFT
+    "E", CMD_LAYER_MERGE, VIRTKEY, CONTROL
+    VK_F2, CMD_LAYER_RENAME, VIRTKEY
+    "A", CMD_SELECT_ALL, VIRTKEY, CONTROL
+    "D", CMD_SELECT_NONE, VIRTKEY, CONTROL
+    "I", CMD_SELECT_INVERT, VIRTKEY, CONTROL, SHIFT
+    VK_OEM_PLUS, CMD_ZOOM_IN, VIRTKEY, CONTROL
+    VK_ADD, CMD_ZOOM_IN, VIRTKEY, CONTROL
+    VK_OEM_MINUS, CMD_ZOOM_OUT, VIRTKEY, CONTROL
+    VK_SUBTRACT, CMD_ZOOM_OUT, VIRTKEY, CONTROL
+    "1", CMD_ZOOM_FULL, VIRTKEY, CONTROL
+    "0", CMD_ZOOM_FIT, VIRTKEY, CONTROL
+    VK_TAB, CMD_NEXT_TAB, VIRTKEY, CONTROL
+    VK_TAB, CMD_PREVIOUS_TAB, VIRTKEY, CONTROL, SHIFT
+END
+
+/* UTF-8 */
+#pragma code_page(65001)
+
+#ifdef LANGUAGE_EN_US
+    #include "lang/en-US.rc"
+#endif
+#ifdef LANGUAGE_ZH_CN
+    #include "lang/zh-CN.rc"
+#endif

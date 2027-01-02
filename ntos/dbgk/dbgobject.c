@@ -317,7 +317,7 @@ DbgkpQueueMessage(
         /* A debugger that is only being caught up owns the list already */
         DebugObject = TargetObject;
         Flags |= DEBUG_EVENT_NOWAIT;
-        DebugEvent->Flags |= DEBUG_EVENT_NOWAIT;
+        InterlockedOr((PLONG)&DebugEvent->Flags, DEBUG_EVENT_NOWAIT);
     }
     else
     {
@@ -779,7 +779,7 @@ NtWaitForDebugEvent(
             continue;
         }
 
-        DebugEvent->Flags |= DEBUG_EVENT_READ;
+        InterlockedOr((PLONG)&DebugEvent->Flags, DEBUG_EVENT_READ);
 
         Status = DbgkpConvertKernelToUserStateChange(&Told, DebugEvent);
         if (NT_SUCCESS(Status))

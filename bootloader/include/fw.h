@@ -76,6 +76,10 @@ FwFileExists(
     _In_ PCWSTR Path);
 
 BOOLEAN
+FwIsVirtualDisk(
+    _In_ PVOID Firmware);
+
+BOOLEAN
 FwIsUsbVolume(
     _In_ PVOID Device);
 
@@ -244,6 +248,9 @@ FwArchDebugPutChar(
     _In_ UCHAR Character);
 
 BOOLEAN
+FwArchHasDirectSerial(VOID);
+
+BOOLEAN
 FwArchMemoryUsable(
     _In_ ULONGLONG Address,
     _In_ SIZE_T Size);
@@ -300,6 +307,11 @@ FwStartImage(
     _In_ ULONG Size,
     _In_ PCWSTR LoadOptions,
     _Out_ PBOOLEAN Cancelled);
+
+BOOLEAN
+FwVerifyImage(
+    _In_reads_bytes_(Size) PVOID Image,
+    _In_ ULONG Size);
 
 BOOLEAN
 FwGetLoaderImage(

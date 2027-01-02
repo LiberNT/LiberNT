@@ -297,6 +297,24 @@ JoinPackets(
     }
 }
 
+/* The frames of the transfer were over before the host controller got it, which says nothing about the device */
+static
+BOOLEAN
+IsLate(
+    _In_ const struct _URB_ISOCH_TRANSFER *Urb)
+{
+    ULONG i;
+
+    if (Urb->Hdr.Status != USBD_STATUS_ISOCH_REQUEST_FAILED)
+        return FALSE;
+    for (i = 0; i < Urb->NumberOfPackets; i++)
+    {
+        if (Urb->IsoPacket[i].Status != USBD_STATUS_ISO_NOT_ACCESSED_LATE && Urb->IsoPacket[i].Status != USBD_STATUS_ISO_NA_LATE_USBPORT)
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static
 NTSTATUS
 NTAPI
@@ -315,7 +333,11 @@ TransferDone(
     if (NT_SUCCESS(Transfer->Status) && !USBD_SUCCESS(Transfer->Urb->UrbHeader.Status))
         Transfer->Status = STATUS_UNSUCCESSFUL;
     if (!NT_SUCCESS(Transfer->Status))
+    {
         Transfer->Bytes = 0;
+        if (Pipe->Cable == NULL && IsLate(&Transfer->Urb->UrbIsochronousTransfer))
+            Transfer->Status = STATUS_SUCCESS;
+    }
     else if (Pipe->Cable != NULL)
         Transfer->Bytes = min(Transfer->Bytes, Transfer->Urb->UrbBulkOrInterruptTransfer.TransferBufferLength);
     else if (Pipe->Input)
@@ -437,7 +459,7 @@ FeedbackDone(
     ULONG i, Length;
 
     UNREFERENCED_PARAMETER(DeviceObject);
-    Again = NT_SUCCESS(Irp->IoStatus.Status) && USBD_SUCCESS(Urb->Hdr.Status);
+    Again = (NT_SUCCESS(Irp->IoStatus.Status) && USBD_SUCCESS(Urb->Hdr.Status)) || IsLate(Urb);
     if (Again)
     {
         KeAcquireSpinLock(&Pipe->Lock, &OldIrql);

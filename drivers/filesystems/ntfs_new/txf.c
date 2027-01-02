@@ -44,6 +44,7 @@ typedef struct _NTFS_TXF_CHANGE
     LIST_ENTRY Link;
     NTFS_TXF_KIND Kind;
     BOOLEAN Directory;
+    ULONG Users;
     ULONGLONG FileReference;
     ULONGLONG Identity;
     UNICODE_STRING Name;
@@ -257,13 +258,6 @@ NtfsTxfFreeChange(_In_ PNTFS_TXF_CHANGE Change)
 
 static
 VOID
-NtfsTxfReference(_In_ PNTFS_TXF_TRANSACTION Txf)
-{
-    InterlockedIncrement(&Txf->References);
-}
-
-static
-VOID
 NtfsTxfDereference(_In_ PNTFS_TXF_TRANSACTION Txf)
 {
     if (InterlockedDecrement(&Txf->References) != 0)
@@ -353,9 +347,36 @@ NtfsTxfMapped(_In_ PNTFS_TXF_CHANGE Change,
 }
 
 static
+VOID
+NtfsTxfReference(_In_ PNTFS_TXF_TRANSACTION Txf)
+{
+    InterlockedIncrement(&Txf->References);
+}
+
+static
+VOID
+NtfsTxfJoinLocked(_In_ PNTFS_TXF_TRANSACTION Txf,
+                  _Inout_opt_ PNTFS_TXF_OPEN Open,
+                  _Inout_ PNTFS_TXF_CHANGE Change)
+{
+    if (!Change->Users || (Open && Open->Change == Change))
+        return;
+    if (!Open || Open->Change)
+    {
+        Change->Users = 0;
+        return;
+    }
+    Change->Users++;
+    NtfsTxfReference(Txf);
+    Open->Change = Change;
+    Open->ChangeOwner = Txf;
+}
+
+static
 NTSTATUS
 NtfsTxfResolve(_In_ PNTFS_TXF_TRANSACTION Txf,
                _In_ PCUNICODE_STRING Name,
+               _Inout_opt_ PNTFS_TXF_OPEN Open,
                _Out_ NTFS_TXF_VIEW* View,
                _Out_ PUNICODE_STRING Physical)
 {
@@ -367,7 +388,10 @@ NtfsTxfResolve(_In_ PNTFS_TXF_TRANSACTION Txf,
     ExAcquireFastMutex(&Txf->VolCB->TxfMutex);
     *View = NtfsTxfResolveLocked(Txf, Name, &Match);
     if (*View == NtfsTxfViewMapped)
+    {
+        NtfsTxfJoinLocked(Txf, Open, Match);
         Status = NtfsTxfMapped(Match, Name, Physical);
+    }
     else if (*View == NtfsTxfViewCommitted)
         Status = NtfsTxfCopy(Physical, Name);
     ExReleaseFastMutex(&Txf->VolCB->TxfMutex);
@@ -454,9 +478,11 @@ NtfsTxfIsLockedLocked(_In_ PVolumeContextBlock VolCB,
 
 static
 BOOLEAN
-NtfsTxfHasLockLocked(_In_ PNTFS_TXF_TRANSACTION Txf,
-                     _In_ ULONGLONG FileReference)
+NtfsTxfShareLockLocked(_In_ PNTFS_TXF_TRANSACTION Txf,
+                       _In_ ULONGLONG FileReference,
+                       _Inout_ PNTFS_TXF_OPEN Open)
 {
+    PNTFS_TXF_CHANGE Pending = NULL;
     PLIST_ENTRY Entry;
 
 
@@ -469,10 +495,15 @@ NtfsTxfHasLockLocked(_In_ PNTFS_TXF_TRANSACTION Txf,
         if (Change->FileReference &&
             Change->FileReference == FileReference)
         {
-            return TRUE;
+            if (!Change->Users)
+                return TRUE;
+            Pending = Change;
         }
     }
-    return FALSE;
+    if (!Pending)
+        return FALSE;
+    NtfsTxfJoinLocked(Txf, Open, Pending);
+    return TRUE;
 }
 
 static
@@ -497,23 +528,21 @@ NtfsTxfFindPhysicalLocked(_In_ PNTFS_TXF_TRANSACTION Txf,
 
 static
 NTSTATUS
-NtfsTxfRecord(_In_ PNTFS_TXF_TRANSACTION Txf,
-              _In_ NTFS_TXF_KIND Kind,
-              _In_ PCUNICODE_STRING Name,
-              _In_opt_ PCUNICODE_STRING Source,
-              _In_opt_ PCUNICODE_STRING Physical,
-              _In_ ULONGLONG FileReference,
-              _In_ ULONGLONG Identity,
-              _In_ BOOLEAN Directory,
-              _Out_opt_ PNTFS_TXF_CHANGE* Result)
+NtfsTxfNewChange(_In_ NTFS_TXF_KIND Kind,
+                 _In_ PCUNICODE_STRING Name,
+                 _In_opt_ PCUNICODE_STRING Source,
+                 _In_opt_ PCUNICODE_STRING Physical,
+                 _In_ ULONGLONG FileReference,
+                 _In_ ULONGLONG Identity,
+                 _In_ BOOLEAN Directory,
+                 _Out_ PNTFS_TXF_CHANGE* Result)
 {
     PNTFS_TXF_CHANGE Change;
     NTSTATUS Status;
 
     ASSERT(FileReference == 0 || (FileReference >> 48) != 0);
     ASSERT(Identity == 0 || (Identity >> 48) != 0);
-    if (Result)
-        *Result = NULL;
+    *Result = NULL;
     Change = ExAllocatePoolZero(PagedPool, sizeof(*Change), TAG_NTFS_TXF);
     if (!Change)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -531,6 +560,30 @@ NtfsTxfRecord(_In_ PNTFS_TXF_TRANSACTION Txf,
         NtfsTxfFreeChange(Change);
         return Status;
     }
+    *Result = Change;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NtfsTxfRecord(_In_ PNTFS_TXF_TRANSACTION Txf,
+              _In_ NTFS_TXF_KIND Kind,
+              _In_ PCUNICODE_STRING Name,
+              _In_opt_ PCUNICODE_STRING Source,
+              _In_opt_ PCUNICODE_STRING Physical,
+              _In_ ULONGLONG FileReference,
+              _In_ ULONGLONG Identity,
+              _In_ BOOLEAN Directory,
+              _Out_opt_ PNTFS_TXF_CHANGE* Result)
+{
+    PNTFS_TXF_CHANGE Change;
+    NTSTATUS Status;
+
+    if (Result)
+        *Result = NULL;
+    Status = NtfsTxfNewChange(Kind, Name, Source, Physical, FileReference, Identity, Directory, &Change);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     ExAcquireFastMutex(&Txf->VolCB->TxfMutex);
     if (Txf->Ending)
@@ -885,7 +938,8 @@ NtfsTxfDeleteTree(_In_ PVolumeContextBlock VolCB,
 
 static
 NTSTATUS
-NtfsTxfCopySecurity(_In_ HANDLE Source,
+NtfsTxfCopySecurity(_In_ PVolumeContextBlock VolCB,
+                    _In_ HANDLE Source,
                     _In_ HANDLE Target)
 {
     SECURITY_INFORMATION Information = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
@@ -902,9 +956,34 @@ NtfsTxfCopySecurity(_In_ HANDLE Source,
         return STATUS_INSUFFICIENT_RESOURCES;
     Status = ZwQuerySecurityObject(Source, Information, Descriptor, Needed, &Needed);
     if (NT_SUCCESS(Status))
-        Status = ZwSetSecurityObject(Target, Information, Descriptor);
+        Status = NtfsSetInternalFileSecurity(VolCB, Target, Information, Descriptor);
     ExFreePoolWithTag(Descriptor, TAG_NTFS_TXF);
     return Status;
+}
+
+static
+NTSTATUS
+NtfsTxfWriteAll(_In_ HANDLE Target,
+                _In_reads_bytes_(Length) PVOID Buffer,
+                _In_ ULONG Length,
+                _Inout_ PLARGE_INTEGER Offset)
+{
+    PUCHAR Cursor = Buffer;
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+
+    while (Length)
+    {
+        Status = ZwWriteFile(Target, NULL, NULL, NULL, &IoStatus, Cursor, Length, Offset, NULL);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (!IoStatus.Information || IoStatus.Information > Length)
+            return STATUS_IO_DEVICE_ERROR;
+        Cursor += IoStatus.Information;
+        Length -= (ULONG)IoStatus.Information;
+        Offset->QuadPart += (ULONG)IoStatus.Information;
+    }
+    return STATUS_SUCCESS;
 }
 
 static
@@ -931,8 +1010,7 @@ NtfsTxfCopyBytes(_In_ HANDLE Source,
         }
         if (!NT_SUCCESS(Status) || IoStatus.Information == 0)
             break;
-        Status = ZwWriteFile(Target, NULL, NULL, NULL, &IoStatus, Buffer, (ULONG)IoStatus.Information, &Offset, NULL);
-        Offset.QuadPart += IoStatus.Information;
+        Status = NtfsTxfWriteAll(Target, Buffer, (ULONG)IoStatus.Information, &Offset);
     }
     if (NT_SUCCESS(Status))
     {
@@ -1027,8 +1105,13 @@ NtfsTxfCopyStreams(_In_ PVolumeContextBlock VolCB,
     PFILE_STREAM_INFORMATION Streams, Existing = NULL, Entry;
     UNICODE_STRING Name, SourceStream, TargetStream;
     HANDLE SourceHandle, TargetHandle;
+    FILE_INTERNAL_INFORMATION Internal, Opened;
+    IO_STATUS_BLOCK IoStatus;
     NTSTATUS Status;
 
+    Status = ZwQueryInformationFile(SourceFile, &IoStatus, &Internal, sizeof(Internal), FileInternalInformation);
+    if (!NT_SUCCESS(Status))
+        return Status;
     Status = NtfsTxfQueryStreams(SourceFile, &Streams);
     for (Entry = Streams; NT_SUCCESS(Status) && Entry;
          Entry = Entry->NextEntryOffset ? (PFILE_STREAM_INFORMATION)((PUCHAR)Entry + Entry->NextEntryOffset) : NULL)
@@ -1045,8 +1128,15 @@ NtfsTxfCopyStreams(_In_ PVolumeContextBlock VolCB,
                                  FILE_NON_DIRECTORY_FILE | FILE_SEQUENTIAL_ONLY, &SourceHandle);
             if (NT_SUCCESS(Status))
             {
-                Status = NtfsTxfOpen(VolCB, &TargetStream, FILE_WRITE_DATA, 0, FILE_OVERWRITE_IF,
-                                     FILE_NON_DIRECTORY_FILE, &TargetHandle);
+                Status = ZwQueryInformationFile(SourceHandle, &IoStatus, &Opened, sizeof(Opened),
+                                                FileInternalInformation);
+                if (NT_SUCCESS(Status) && Opened.IndexNumber.QuadPart != Internal.IndexNumber.QuadPart)
+                    Status = STATUS_TRANSACTIONAL_CONFLICT;
+                if (NT_SUCCESS(Status))
+                {
+                    Status = NtfsTxfOpen(VolCB, &TargetStream, FILE_WRITE_DATA, 0, FILE_OVERWRITE_IF,
+                                         FILE_NON_DIRECTORY_FILE, &TargetHandle);
+                }
                 if (NT_SUCCESS(Status))
                 {
                     Status = NtfsTxfCopyBytes(SourceHandle, TargetHandle, Buffer);
@@ -1112,16 +1202,32 @@ NtfsTxfQueryPath(_In_ HANDLE File,
 }
 
 static
+VOID
+NtfsTxfRestoreAttributes(_In_ HANDLE File,
+                         _In_ PFILE_BASIC_INFORMATION Previous)
+{
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+
+    Status = ZwSetInformationFile(File, &IoStatus, Previous, sizeof(*Previous), FileBasicInformation);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("TxF: restoring the attributes of a file failed with 0x%08lx\n", Status);
+}
+
+static
 NTSTATUS
 NtfsTxfCopyData(_In_ PVolumeContextBlock VolCB,
                 _In_ PCUNICODE_STRING Source,
                 _In_opt_ PCUNICODE_STRING Target,
-                _In_ ULONGLONG TargetId,
+                _In_ ULONGLONG FileId,
                 _In_ BOOLEAN IntoExisting)
 {
     FILE_BASIC_INFORMATION Basic;
     FILE_BASIC_INFORMATION Plain;
+    FILE_BASIC_INFORMATION Previous;
+    FILE_INTERNAL_INFORMATION Internal;
     IO_STATUS_BLOCK IoStatus;
+    BOOLEAN Restore = IntoExisting;
     UNICODE_STRING TargetPath;
     HANDLE SourceHandle, TargetHandle;
     PVOID Buffer;
@@ -1132,6 +1238,12 @@ NtfsTxfCopyData(_In_ PVolumeContextBlock VolCB,
     if (!NT_SUCCESS(Status))
         return Status;
     Status = ZwQueryInformationFile(SourceHandle, &IoStatus, &Basic, sizeof(Basic), FileBasicInformation);
+    if (NT_SUCCESS(Status) && !IntoExisting && FileId)
+    {
+        Status = ZwQueryInformationFile(SourceHandle, &IoStatus, &Internal, sizeof(Internal), FileInternalInformation);
+        if (NT_SUCCESS(Status) && (ULONGLONG)Internal.IndexNumber.QuadPart != FileId)
+            Status = STATUS_TRANSACTIONAL_CONFLICT;
+    }
     if (!NT_SUCCESS(Status))
     {
         ZwClose(SourceHandle);
@@ -1142,14 +1254,24 @@ NtfsTxfCopyData(_In_ PVolumeContextBlock VolCB,
     Plain.FileAttributes = FILE_ATTRIBUTE_NORMAL;
     if (IntoExisting)
     {
-        Status = NtfsTxfOpenTarget(VolCB, Target, TargetId, FILE_WRITE_ATTRIBUTES, &TargetHandle);
+        HANDLE AttributesHandle;
+
+        Status = NtfsTxfOpenTarget(VolCB, Target, FileId, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+                                   &AttributesHandle);
         if (NT_SUCCESS(Status))
         {
-            Status = ZwSetInformationFile(TargetHandle, &IoStatus, &Plain, sizeof(Plain), FileBasicInformation);
-            ZwClose(TargetHandle);
+            Status = ZwQueryInformationFile(AttributesHandle, &IoStatus, &Previous, sizeof(Previous), FileBasicInformation);
+            if (NT_SUCCESS(Status))
+                Status = ZwSetInformationFile(AttributesHandle, &IoStatus, &Plain, sizeof(Plain), FileBasicInformation);
+            if (NT_SUCCESS(Status))
+            {
+                Status = NtfsTxfOpenTarget(VolCB, Target, FileId, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES,
+                                           &TargetHandle);
+                if (!NT_SUCCESS(Status))
+                    NtfsTxfRestoreAttributes(AttributesHandle, &Previous);
+            }
+            ZwClose(AttributesHandle);
         }
-        if (NT_SUCCESS(Status))
-            Status = NtfsTxfOpenTarget(VolCB, Target, TargetId, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, &TargetHandle);
     }
     else
     {
@@ -1157,7 +1279,7 @@ NtfsTxfCopyData(_In_ PVolumeContextBlock VolCB,
                              FILE_ATTRIBUTE_NORMAL, FILE_CREATE, FILE_NON_DIRECTORY_FILE, &TargetHandle);
         if (NT_SUCCESS(Status))
         {
-            Status = NtfsTxfCopySecurity(SourceHandle, TargetHandle);
+            Status = NtfsTxfCopySecurity(VolCB, SourceHandle, TargetHandle);
             if (!NT_SUCCESS(Status))
                 ZwClose(TargetHandle);
         }
@@ -1179,9 +1301,15 @@ NtfsTxfCopyData(_In_ PVolumeContextBlock VolCB,
     if (NT_SUCCESS(Status))
         Status = NtfsTxfCopyStreams(VolCB, SourceHandle, Source, TargetHandle, &TargetPath, IntoExisting, Buffer);
     if (NT_SUCCESS(Status))
+    {
         Status = ZwSetInformationFile(TargetHandle, &IoStatus, &Basic, sizeof(Basic), FileBasicInformation);
+        if (NT_SUCCESS(Status))
+            Restore = FALSE;
+    }
     if (NT_SUCCESS(Status) && IntoExisting)
         Status = ZwFlushBuffersFile(TargetHandle, &IoStatus);
+    if (Restore)
+        NtfsTxfRestoreAttributes(TargetHandle, &Previous);
     NtfsTxfFreeString(&TargetPath);
     if (Buffer)
         ExFreePoolWithTag(Buffer, TAG_NTFS_TXF);
@@ -1266,7 +1394,8 @@ NtfsTxfOpenStaging(_In_ PVolumeContextBlock VolCB,
                                &Information);
     if (NT_SUCCESS(Status) && Information != FILE_CREATED)
     {
-        Status = ZwSetSecurityObject(*Handle, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, Descriptor);
+        Status = NtfsSetInternalFileSecurity(VolCB, *Handle, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                                             Descriptor);
         if (!NT_SUCCESS(Status))
         {
             ZwClose(*Handle);
@@ -1522,7 +1651,7 @@ NtfsTxfWriteLog(_In_ PNTFS_TXF_TRANSACTION Txf,
     NTSTATUS Status;
 
     Offset.QuadPart = 0;
-    Status = ZwWriteFile(Txf->LogHandle, NULL, NULL, NULL, &IoStatus, Txf->Log, Length, &Offset, NULL);
+    Status = NtfsTxfWriteAll(Txf->LogHandle, Txf->Log, Length, &Offset);
     if (NT_SUCCESS(Status))
         Status = ZwFlushBuffersFile(Txf->LogHandle, &IoStatus);
     return Status;
@@ -1545,6 +1674,14 @@ NtfsTxfDeleteLog(_In_ PNTFS_TXF_TRANSACTION Txf)
 }
 
 static
+BOOLEAN
+NtfsTxfNotFound(_In_ NTSTATUS Status)
+{
+    return Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_OBJECT_PATH_NOT_FOUND ||
+           Status == STATUS_NO_SUCH_FILE || Status == STATUS_FILE_DELETED;
+}
+
+static
 NTSTATUS
 NtfsTxfApplyStep(_In_ PVolumeContextBlock VolCB,
                  _In_ NTFS_TXF_KIND Kind,
@@ -1554,59 +1691,56 @@ NtfsTxfApplyStep(_In_ PVolumeContextBlock VolCB,
                  _In_ PCUNICODE_STRING Physical)
 {
     NTFS_TXF_INFO Info;
-    NTSTATUS Status = STATUS_SUCCESS;
-    BOOLEAN Done = TRUE;
+    NTSTATUS Status;
 
     switch (Kind)
     {
         case NtfsTxfCreated:
-            if (NtfsTxfExists(VolCB, Physical))
+        case NtfsTxfShadow:
+            if (Kind == NtfsTxfShadow && !Identity)
+                return STATUS_SUCCESS;
+            Status = NtfsTxfQuery(VolCB, Physical, &Info);
+            if (!NT_SUCCESS(Status))
+                return NtfsTxfNotFound(Status) ? STATUS_SUCCESS : Status;
+            if (Kind == NtfsTxfCreated)
                 Status = NtfsTxfSetName(VolCB, Physical, Name, FALSE);
             else
-                Done = FALSE;
-            break;
-
-        case NtfsTxfShadow:
-            Done = FALSE;
-            if (Identity && NtfsTxfExists(VolCB, Physical))
             {
-                Done = TRUE;
                 Status = NtfsTxfCopyData(VolCB, Physical, NULL, Identity, TRUE);
-                if (Status == STATUS_INVALID_PARAMETER || Status == STATUS_OBJECT_NAME_NOT_FOUND ||
-                    Status == STATUS_OBJECT_PATH_NOT_FOUND || Status == STATUS_FILE_DELETED)
-                {
+                if (Status == STATUS_INVALID_PARAMETER || NtfsTxfNotFound(Status))
                     Status = STATUS_SUCCESS;
-                }
             }
             break;
 
         case NtfsTxfDeleted:
-            if (NT_SUCCESS(NtfsTxfQuery(VolCB, Name, &Info)) && NtfsTxfSameFile(Info.FileReference, Identity))
-                Status = NtfsTxfDeleteOne(VolCB, Name);
-            else
-                Done = FALSE;
-            break;
-
         case NtfsTxfRenamed:
         case NtfsTxfLinked:
-            Done = FALSE;
-            if (Kind == NtfsTxfLinked && NT_SUCCESS(NtfsTxfQuery(VolCB, Name, &Info)) &&
-                NtfsTxfSameFile(Info.FileReference, Identity))
+            if (Kind == NtfsTxfLinked)
             {
-                break;
+                Status = NtfsTxfQuery(VolCB, Name, &Info);
+                if (!NT_SUCCESS(Status) && !NtfsTxfNotFound(Status))
+                    return Status;
+                if (NT_SUCCESS(Status) && NtfsTxfSameFile(Info.FileReference, Identity))
+                    return STATUS_SUCCESS;
             }
-            if (NT_SUCCESS(NtfsTxfQuery(VolCB, Source, &Info)) && NtfsTxfSameFile(Info.FileReference, Identity))
-            {
-                Done = TRUE;
+            Status = NtfsTxfQuery(VolCB, Kind == NtfsTxfDeleted ? Name : Source, &Info);
+            if (!NT_SUCCESS(Status))
+                return NtfsTxfNotFound(Status) ? STATUS_SUCCESS : Status;
+            if (!NtfsTxfSameFile(Info.FileReference, Identity))
+                return STATUS_SUCCESS;
+            if (Kind == NtfsTxfDeleted)
+                Status = NtfsTxfDeleteOne(VolCB, Name);
+            else
                 Status = NtfsTxfSetName(VolCB, Source, Name, Kind == NtfsTxfLinked);
-            }
             break;
 
         case NtfsTxfLocked:
-            Done = FALSE;
-            break;
+            return STATUS_SUCCESS;
+
+        default:
+            return STATUS_INVALID_PARAMETER;
     }
-    if (NT_SUCCESS(Status) && Done)
+    if (NT_SUCCESS(Status))
         Status = NtfsFlushVolume(VolCB, FALSE);
     return Status;
 }
@@ -1620,7 +1754,7 @@ NtfsTxfReplayLog(_In_ PVolumeContextBlock VolCB,
     UNICODE_STRING Name, Source, Physical;
     ULONG Offset = NTFS_TXF_LOG_HEADER_SIZE;
     ULONG Index;
-    NTSTATUS Status, Result = STATUS_SUCCESS;
+    NTSTATUS Status;
 
     for (Index = 0; Index < Header->Count; Index++)
     {
@@ -1638,12 +1772,11 @@ NtfsTxfReplayLog(_In_ PVolumeContextBlock VolCB,
         Status = NtfsTxfApplyStep(VolCB, Record->Kind, Record->Identity, &Name, &Source, &Physical);
         if (!NT_SUCCESS(Status))
         {
-            /* FIXME: a step that still fails when the committed log is replayed is dropped */
             DPRINT1("TxF: replay of %wZ failed with 0x%08lx\n", &Name, Status);
-            Result = Status;
+            return Status;
         }
     }
-    return Result;
+    return NtfsFlushVolume(VolCB, FALSE);
 }
 
 static
@@ -1720,10 +1853,11 @@ NtfsTxfReadLog(_In_ PVolumeContextBlock VolCB,
 }
 
 static
-BOOLEAN
+NTSTATUS
 NtfsTxfRecoverOneLog(_In_ PVolumeContextBlock VolCB,
                      _In_ HANDLE Staging,
-                     _Inout_ PUCHAR Buffer)
+                     _Inout_ PUCHAR Buffer,
+                     _Out_ PBOOLEAN Found)
 {
     PFILE_DIRECTORY_INFORMATION Entry = (PFILE_DIRECTORY_INFORMATION)Buffer;
     PNTFS_TXF_LOG_HEADER Log;
@@ -1733,13 +1867,16 @@ NtfsTxfRecoverOneLog(_In_ PVolumeContextBlock VolCB,
     NTSTATUS Status;
     BOOLEAN Restart = TRUE;
 
+    *Found = FALSE;
     for (;;)
     {
         Status = ZwQueryDirectoryFile(Staging, NULL, NULL, NULL, &IoStatus, Buffer, PAGE_SIZE,
                                       FileDirectoryInformation, TRUE, NULL, Restart);
         Restart = FALSE;
+        if (Status == STATUS_NO_MORE_FILES || Status == STATUS_NO_SUCH_FILE)
+            return STATUS_SUCCESS;
         if (!NT_SUCCESS(Status))
-            return FALSE;
+            return Status;
         if (!(Entry->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
             NtfsTxfIsLogName(Entry->FileName, Entry->FileNameLength))
         {
@@ -1747,97 +1884,96 @@ NtfsTxfRecoverOneLog(_In_ PVolumeContextBlock VolCB,
         }
     }
 
-    if (!NT_SUCCESS(NtfsTxfChild(&Path, &NtfsTxfStagingRoot, Entry->FileName, (USHORT)Entry->FileNameLength)))
-        return FALSE;
+    *Found = TRUE;
+    Status = NtfsTxfChild(&Path, &NtfsTxfStagingRoot, Entry->FileName, (USHORT)Entry->FileNameLength);
+    if (!NT_SUCCESS(Status))
+        return Status;
     Status = NtfsTxfReadLog(VolCB, &Path, &Log, &LogSize);
-    if (NT_SUCCESS(Status) && NtfsTxfValidLog(Log, LogSize))
+    if (NT_SUCCESS(Status))
     {
-        if (Log->State == NTFS_TXF_LOG_COMMITTED)
+        if (!NtfsTxfValidLog(Log, LogSize) ||
+            (Log->State != NTFS_TXF_LOG_PREPARED && Log->State != NTFS_TXF_LOG_COMMITTED))
+        {
+            Status = STATUS_FILE_CORRUPT_ERROR;
+        }
+        else if (Log->State == NTFS_TXF_LOG_COMMITTED)
         {
             Status = NtfsTxfReplayLog(VolCB, Log);
             DPRINT1("TxF: replayed the committed log %wZ (%lu steps): 0x%08lx\n", &Path, Log->Count, Status);
         }
-        NtfsTxfDiscardLogged(VolCB, Log);
+        if (NT_SUCCESS(Status))
+            Status = NtfsTxfDeleteOne(VolCB, &Path);
+        if (NT_SUCCESS(Status))
+            NtfsTxfDiscardLogged(VolCB, Log);
     }
     if (Log)
         ExFreePoolWithTag(Log, TAG_NTFS_TXF);
-    Status = NtfsTxfDeleteOne(VolCB, &Path);
     NtfsTxfFreeString(&Path);
-    return NT_SUCCESS(Status);
+    return Status;
 }
 
 static
-VOID
+NTSTATUS
 NtfsTxfRecoverStaging(_In_ PVolumeContextBlock VolCB)
 {
     HANDLE Staging;
     PUCHAR Buffer;
-    BOOLEAN Sweep;
+    BOOLEAN Found;
+    NTSTATUS Status;
 
-    if (!NT_SUCCESS(NtfsTxfOpenStaging(VolCB, FALSE, &Staging)))
-        return;
+    ASSERT(!ReadAcquire(&VolCB->TxfActiveCount));
+    Status = NtfsTxfOpenStaging(VolCB, FALSE, &Staging);
+    if (!NT_SUCCESS(Status))
+        return NtfsTxfNotFound(Status) ? STATUS_SUCCESS : Status;
     Buffer = ExAllocatePoolWithTag(PagedPool, PAGE_SIZE, TAG_NTFS_TXF);
-    if (Buffer)
+    if (!Buffer)
     {
-        while (NtfsTxfRecoverOneLog(VolCB, Staging, Buffer))
-            ;
-        ExFreePoolWithTag(Buffer, TAG_NTFS_TXF);
+        ZwClose(Staging);
+        return STATUS_INSUFFICIENT_RESOURCES;
     }
+    do
+    {
+        Status = NtfsTxfRecoverOneLog(VolCB, Staging, Buffer, &Found);
+    } while (NT_SUCCESS(Status) && Found);
+    ExFreePoolWithTag(Buffer, TAG_NTFS_TXF);
     ZwClose(Staging);
 
-    ExAcquireFastMutex(&VolCB->TxfMutex);
-    Sweep = VolCB->TxfActiveCount == 0;
-    ExReleaseFastMutex(&VolCB->TxfMutex);
-    if (Sweep)
-        NtfsTxfDeleteTree(VolCB, &NtfsTxfStagingRoot, TRUE);
-    NtfsFlushVolume(VolCB, FALSE);
+    if (NT_SUCCESS(Status))
+        Status = NtfsTxfDeleteTree(VolCB, &NtfsTxfStagingRoot, TRUE);
+    if (NT_SUCCESS(Status))
+        Status = NtfsFlushVolume(VolCB, FALSE);
+    return Status;
 }
 
 static
-BOOLEAN
-NtfsTxfThreadApplies(_In_ PVolumeContextBlock VolCB)
-{
-    PETHREAD Thread = PsGetCurrentThread();
-    PLIST_ENTRY Entry;
-    BOOLEAN Applies = FALSE;
-
-    ExAcquireFastMutex(&VolCB->TxfMutex);
-    for (Entry = VolCB->TxfTransactions.Flink; Entry != &VolCB->TxfTransactions; Entry = Entry->Flink)
-    {
-        if (CONTAINING_RECORD(Entry, NTFS_TXF_TRANSACTION, Link)->ActiveThread == Thread)
-        {
-            Applies = TRUE;
-            break;
-        }
-    }
-    ExReleaseFastMutex(&VolCB->TxfMutex);
-    return Applies;
-}
-
-static
-VOID
+NTSTATUS
 NtfsTxfRecoverIfPending(_In_ PVolumeContextBlock VolCB,
                         _In_ PDEVICE_OBJECT VolumeDeviceObject)
 {
+    NTSTATUS Status = STATUS_SUCCESS;
+
     if (!ReadAcquire(&VolCB->TxfRecoveryPending) ||
         VolCB->TxfRecoveryThread == PsGetCurrentThread() ||
-        NtfsTxfThreadApplies(VolCB))
+        ReadAcquire(&VolCB->TxfActiveCount))
     {
-        return;
+        return STATUS_SUCCESS;
     }
 
     KeEnterCriticalRegion();
     ExfAcquirePushLockExclusive(&VolCB->TxfStagingLock);
-    if (ReadAcquire(&VolCB->TxfRecoveryPending))
+    if (ReadAcquire(&VolCB->TxfRecoveryPending) && !ReadAcquire(&VolCB->TxfActiveCount))
     {
         VolCB->TxfRecoveryThread = PsGetCurrentThread();
-        if (NT_SUCCESS(NtfsTxfEnsureDeviceName(VolCB, VolumeDeviceObject)))
-            NtfsTxfRecoverStaging(VolCB);
-        WriteRelease(&VolCB->TxfRecoveryPending, FALSE);
+        Status = NtfsTxfEnsureDeviceName(VolCB, VolumeDeviceObject);
+        if (NT_SUCCESS(Status))
+            Status = NtfsTxfRecoverStaging(VolCB);
+        if (NT_SUCCESS(Status))
+            WriteRelease(&VolCB->TxfRecoveryPending, FALSE);
         VolCB->TxfRecoveryThread = NULL;
     }
     ExfReleasePushLockExclusive(&VolCB->TxfStagingLock);
     KeLeaveCriticalRegion();
+    return Status;
 }
 
 /* KTM ************************************************************************/
@@ -2195,16 +2331,14 @@ NtfsTxfStreamHasWriters(_In_ PVolumeContextBlock VolCB,
     return Writers;
 }
 
-/* A file mapped as an image, or as data by a user, cannot be deleted; a transaction learns it when it asks, not at commit */
 static
-BOOLEAN
-NtfsTxfSectionKeepsFile(_In_ PVolumeContextBlock VolCB,
-                        _In_ ULONGLONG FileReference)
+PStreamContextBlock
+NtfsTxfReferenceDataStream(_In_ PVolumeContextBlock VolCB,
+                           _In_ ULONGLONG FileReference)
 {
     PLIST_ENTRY Bucket = NtfsStreamHashBucket(VolCB, FileReference);
     PStreamContextBlock DataStream = NULL;
     PLIST_ENTRY Entry;
-    BOOLEAN Kept;
 
     NtfsLockStreamBucket(VolCB, FileReference);
     for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
@@ -2220,6 +2354,18 @@ NtfsTxfSectionKeepsFile(_In_ PVolumeContextBlock VolCB,
         }
     }
     NtfsUnlockStreamBucket(VolCB, FileReference);
+    return DataStream;
+}
+
+/* A file mapped as an image, or as data by a user, cannot be deleted; a transaction learns it when it asks, not at commit */
+static
+BOOLEAN
+NtfsTxfSectionKeepsFile(_In_ PVolumeContextBlock VolCB,
+                        _In_ ULONGLONG FileReference)
+{
+    PStreamContextBlock DataStream = NtfsTxfReferenceDataStream(VolCB, FileReference);
+    BOOLEAN Kept;
+
     if (!DataStream)
         return FALSE;
 
@@ -2227,6 +2373,61 @@ NtfsTxfSectionKeepsFile(_In_ PVolumeContextBlock VolCB,
            !MmCanFileBeTruncated(&DataStream->SectionObjectPointers, NULL);
     NtfsDereferenceStreamContext(VolCB, DataStream);
     return Kept;
+}
+
+static
+PStreamContextBlock
+NtfsTxfNextDataStream(_In_ PVolumeContextBlock VolCB,
+                      _In_ ULONGLONG FileReference,
+                      _In_opt_ PStreamContextBlock Previous)
+{
+    PLIST_ENTRY Bucket = NtfsStreamHashBucket(VolCB, FileReference);
+    PStreamContextBlock DataStream = NULL;
+    PLIST_ENTRY Entry;
+
+    NtfsLockStreamBucket(VolCB, FileReference);
+    for (Entry = Previous ? Previous->HashEntry.Flink : Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
+    {
+        PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
+
+        if (StreamCB->FileReference == FileReference && StreamCB->RequestedType == TypeData)
+        {
+            DataStream = StreamCB;
+            DataStream->ReferenceCount++;
+            break;
+        }
+    }
+    NtfsUnlockStreamBucket(VolCB, FileReference);
+    if (Previous)
+        NtfsDereferenceStreamContext(VolCB, Previous);
+    return DataStream;
+}
+
+static
+NTSTATUS
+NtfsTxfCheckWriters(_In_ PVolumeContextBlock VolCB,
+                    _In_ ULONGLONG FileReference)
+{
+    PStreamContextBlock DataStream;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (NtfsTxfStreamHasWriters(VolCB, FileReference))
+        return STATUS_TRANSACTIONAL_CONFLICT;
+    for (DataStream = NtfsTxfNextDataStream(VolCB, FileReference, NULL);
+         DataStream;
+         DataStream = NtfsTxfNextDataStream(VolCB, FileReference, DataStream))
+    {
+        if (!MmFlushImageSection(&DataStream->SectionObjectPointers, MmFlushForWrite))
+            Status = STATUS_SHARING_VIOLATION;
+        else if (MmDoesFileHaveUserWritableReferences(&DataStream->SectionObjectPointers))
+            Status = STATUS_TRANSACTIONAL_CONFLICT;
+        if (!NT_SUCCESS(Status))
+        {
+            NtfsDereferenceStreamContext(VolCB, DataStream);
+            break;
+        }
+    }
+    return Status;
 }
 
 /* CREATE *********************************************************************/
@@ -2332,24 +2533,83 @@ NtfsTxfReplaceName(_Inout_ PFILE_OBJECT FileObject,
 
 static
 NTSTATUS
+NtfsTxfRecordOpen(_In_ PNTFS_TXF_TRANSACTION Txf,
+                  _Inout_ PNTFS_TXF_OPEN Open,
+                  _In_ NTFS_TXF_KIND Kind,
+                  _In_ PCUNICODE_STRING Name,
+                  _In_opt_ PCUNICODE_STRING Physical,
+                  _In_ ULONGLONG FileReference,
+                  _In_ ULONGLONG Identity,
+                  _In_ BOOLEAN Directory)
+{
+    PVolumeContextBlock VolCB = Txf->VolCB;
+    PNTFS_TXF_CHANGE Change;
+    NTSTATUS Status;
+
+    ASSERT(!Open->Recorded);
+    if (Open->Change)
+    {
+        ExAcquireFastMutex(&VolCB->TxfMutex);
+        Open->Change->Users = 0;
+        ExReleaseFastMutex(&VolCB->TxfMutex);
+        NtfsTxfDereference(Open->ChangeOwner);
+        Open->Change = NULL;
+        Open->ChangeOwner = NULL;
+    }
+    Status = NtfsTxfNewChange(Kind, Name, NULL, Physical, FileReference, Identity, Directory, &Change);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Change->Users = 1;
+
+    ExAcquireFastMutex(&VolCB->TxfMutex);
+    if (Txf->Ending)
+        Status = STATUS_TRANSACTION_NOT_ACTIVE;
+    else if (Kind == NtfsTxfCreated && NtfsTxfIsReservedLocked(VolCB, Txf, Name))
+        Status = STATUS_TRANSACTIONAL_CONFLICT;
+    else if (FileReference && NtfsTxfIsLockedLocked(VolCB, Txf, FileReference, FALSE))
+        Status = STATUS_SHARING_VIOLATION;
+    else
+        InsertTailList(&Txf->Changes, &Change->Link);
+    ExReleaseFastMutex(&VolCB->TxfMutex);
+    if (!NT_SUCCESS(Status))
+    {
+        NtfsTxfFreeChange(Change);
+        return Status;
+    }
+    NtfsTxfReference(Txf);
+    Open->Change = Change;
+    Open->ChangeOwner = Txf;
+    Open->Recorded = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 NtfsTxfPrepareExisting(_In_ PVolumeContextBlock VolCB,
                        _In_ PNTFS_TXF_TRANSACTION Txf,
                        _In_ PCUNICODE_STRING Name,
                        _In_ PCUNICODE_STRING Stream,
                        _In_ PNTFS_TXF_INFO Info,
-                       _In_ ACCESS_MASK Access,
+                       _In_ PIRP Irp,
                        _In_ ULONG Disposition,
                        _Inout_ PUNICODE_STRING Physical,
                        _Inout_ PNTFS_TXF_OPEN Open)
 {
     UNICODE_STRING Shadow;
-    NTSTATUS Status = STATUS_SUCCESS;
+    ACCESS_MASK Access;
+    NTSTATUS Status;
     BOOLEAN Named = !NtfsTxfIsDefaultStream(Stream);
-    BOOLEAN Modify = NtfsTxfWriteIntent(Access, Disposition) || (Named && ((Access & DELETE) || Disposition != FILE_OPEN));
-    BOOLEAN Locked, Conflict, Owned;
+    BOOLEAN Modify, StreamExisted;
+    BOOLEAN Locked, Owned, Ending;
+    NTFS_TXF_INFO Current;
 
     if (NtfsTxfIsStaging(Physical))
         return STATUS_SUCCESS;
+
+    Status = NtfsCheckTransactedOpen(VolCB, Irp, Physical, Info->FileReference, &Access, &StreamExisted);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Modify = NtfsTxfWriteIntent(Access, Disposition) || (Named && ((Access & DELETE) || !StreamExisted));
 
     if (Info->Directory && Named && Modify)
     {
@@ -2363,19 +2623,32 @@ NtfsTxfPrepareExisting(_In_ PVolumeContextBlock VolCB,
         ExReleaseFastMutex(&VolCB->TxfMutex);
         if (Locked)
             return STATUS_SHARING_VIOLATION;
-        if (NtfsTxfStreamHasWriters(VolCB, Info->FileReference))
-            return STATUS_TRANSACTIONAL_CONFLICT;
 
         Status = NtfsTxfStagePath(Txf, &Shadow);
         if (!NT_SUCCESS(Status))
             return Status;
-        Status = NtfsTxfCopyData(VolCB, Physical, &Shadow, 0, FALSE);
+        Status = NtfsTxfRecordOpen(Txf, Open, NtfsTxfLocked, Name, &Shadow, Info->FileReference, Info->FileReference,
+                                   FALSE);
         if (NT_SUCCESS(Status))
-            Status = NtfsTxfRecord(Txf, NtfsTxfShadow, Name, NULL, &Shadow, Info->FileReference, Info->FileReference,
-                                   FALSE, NULL);
+            Status = NtfsTxfCheckWriters(VolCB, Info->FileReference);
+        if (NT_SUCCESS(Status))
+            Status = NtfsTxfCopyData(VolCB, Physical, &Shadow, Info->FileReference, FALSE);
+        if (NT_SUCCESS(Status))
+            Status = NtfsTxfQuery(VolCB, Physical, &Current);
+        if (NT_SUCCESS(Status) && Current.FileReference != Info->FileReference)
+            Status = STATUS_TRANSACTIONAL_CONFLICT;
+        if (NT_SUCCESS(Status))
+        {
+            ExAcquireFastMutex(&VolCB->TxfMutex);
+            Ending = Txf->Ending;
+            if (!Ending)
+                Open->Change->Kind = NtfsTxfShadow;
+            ExReleaseFastMutex(&VolCB->TxfMutex);
+            if (Ending)
+                Status = STATUS_TRANSACTION_NOT_ACTIVE;
+        }
         if (!NT_SUCCESS(Status))
         {
-            NtfsTxfDeleteTree(VolCB, &Shadow, FALSE);
             NtfsTxfFreeString(&Shadow);
             return Status;
         }
@@ -2388,15 +2661,14 @@ NtfsTxfPrepareExisting(_In_ PVolumeContextBlock VolCB,
     {
         ExAcquireFastMutex(&VolCB->TxfMutex);
         Locked = NtfsTxfIsLockedLocked(VolCB, Txf, Info->FileReference, FALSE);
-        Owned = NtfsTxfHasLockLocked(Txf, Info->FileReference);
+        Owned = !Locked && NtfsTxfShareLockLocked(Txf, Info->FileReference, Open);
         ExReleaseFastMutex(&VolCB->TxfMutex);
         if (Locked)
             return STATUS_SHARING_VIOLATION;
-        Conflict = !Info->Directory && NtfsTxfStreamHasWriters(VolCB, Info->FileReference);
-        if (Conflict)
-            return STATUS_TRANSACTIONAL_CONFLICT;
         if (!Owned)
-            Status = NtfsTxfRecord(Txf, NtfsTxfLocked, Name, NULL, NULL, Info->FileReference, 0, Info->Directory, NULL);
+            Status = NtfsTxfRecordOpen(Txf, Open, NtfsTxfLocked, Name, NULL, Info->FileReference, 0, Info->Directory);
+        if (NT_SUCCESS(Status) && !Info->Directory && NtfsTxfStreamHasWriters(VolCB, Info->FileReference))
+            Status = STATUS_TRANSACTIONAL_CONFLICT;
         return Status;
     }
 
@@ -2408,19 +2680,20 @@ static
 NTSTATUS
 NtfsTxfPrepareNew(_In_ PVolumeContextBlock VolCB,
                   _In_ PNTFS_TXF_TRANSACTION Txf,
+                  _In_ PIRP Irp,
                   _In_ PCUNICODE_STRING Name,
                   _In_ BOOLEAN Directory,
                   _Inout_ PUNICODE_STRING Physical,
                   _Inout_ PNTFS_TXF_OPEN Open)
 {
-    UNICODE_STRING Parent, Leaf, ParentPhysical, Staged;
+    UNICODE_STRING Parent, Leaf, ParentPhysical, Staged, Target;
     NTFS_TXF_VIEW View;
     NTFS_TXF_INFO Info;
     NTSTATUS Status;
     BOOLEAN Reserved;
 
     NtfsTxfSplit(Name, &Parent, &Leaf);
-    Status = NtfsTxfResolve(Txf, &Parent, &View, &ParentPhysical);
+    Status = NtfsTxfResolve(Txf, &Parent, Open, &View, &ParentPhysical);
     if (!NT_SUCCESS(Status))
         return Status;
     if (View == NtfsTxfViewHidden || View == NtfsTxfViewHiddenParent)
@@ -2435,9 +2708,19 @@ NtfsTxfPrepareNew(_In_ PVolumeContextBlock VolCB,
     }
 
     Status = NtfsTxfQuery(VolCB, &ParentPhysical, &Info);
-    NtfsTxfFreeString(&ParentPhysical);
     if (!NT_SUCCESS(Status) || !Info.Directory)
+    {
+        NtfsTxfFreeString(&ParentPhysical);
         return STATUS_OBJECT_PATH_NOT_FOUND;
+    }
+    Status = NtfsTxfChild(&Target, &ParentPhysical, Leaf.Buffer, Leaf.Length);
+    NtfsTxfFreeString(&ParentPhysical);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = NtfsCheckTransactedCreate(VolCB, Irp, &Target);
+    NtfsTxfFreeString(&Target);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     ExAcquireFastMutex(&VolCB->TxfMutex);
     Reserved = NtfsTxfIsReservedLocked(VolCB, Txf, Name);
@@ -2448,7 +2731,7 @@ NtfsTxfPrepareNew(_In_ PVolumeContextBlock VolCB,
     Status = NtfsTxfStagePath(Txf, &Staged);
     if (!NT_SUCCESS(Status))
         return Status;
-    Status = NtfsTxfRecord(Txf, NtfsTxfCreated, Name, NULL, &Staged, 0, 0, Directory, NULL);
+    Status = NtfsTxfRecordOpen(Txf, Open, NtfsTxfCreated, Name, &Staged, 0, 0, Directory);
     if (!NT_SUCCESS(Status))
     {
         NtfsTxfFreeString(&Staged);
@@ -2470,16 +2753,17 @@ NtfsTxfPrepareCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     PTXN_PARAMETER_BLOCK TxnParameters = IoGetTransactionParameterBlock(FileObject);
     ULONG Disposition = (IrpSp->Parameters.Create.Options >> 24) & 0xFF;
     ULONG Options = IrpSp->Parameters.Create.Options & 0x00FFFFFF;
-    ACCESS_MASK Access = IrpSp->Parameters.Create.SecurityContext->DesiredAccess;
     BOOLEAN OpenTarget = BooleanFlagOn(IrpSp->Flags, SL_OPEN_TARGET_DIRECTORY);
     UNICODE_STRING Name, Stream, Tail, Physical, Parent, Leaf, Logical;
     PNTFS_TXF_TRANSACTION Txf;
     NTFS_TXF_VIEW View;
     NTFS_TXF_INFO Info;
     NTSTATUS Status;
-    BOOLEAN Reserved;
+    BOOLEAN Reserved, Exists;
 
-    NtfsTxfRecoverIfPending(VolCB, VolumeDeviceObject);
+    Status = NtfsTxfRecoverIfPending(VolCB, VolumeDeviceObject);
+    if (!NT_SUCCESS(Status) && TxnParameters)
+        return Status;
     NtfsTxfSplitStream(&FileObject->FileName, &Name, &Stream);
     while (Name.Length > sizeof(WCHAR) && Name.Buffer[Name.Length / sizeof(WCHAR) - 1] == L'\\')
         Name.Length -= sizeof(WCHAR);
@@ -2520,7 +2804,7 @@ NtfsTxfPrepareCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = NtfsTxfCopy(&Open->LogicalName, &Parent);
         if (!NT_SUCCESS(Status))
             return Status;
-        Status = NtfsTxfResolve(Txf, &Parent, &View, &Physical);
+        Status = NtfsTxfResolve(Txf, &Parent, Open, &View, &Physical);
         if (!NT_SUCCESS(Status))
             return Status;
         if (View == NtfsTxfViewHidden || View == NtfsTxfViewHiddenParent)
@@ -2541,7 +2825,7 @@ NtfsTxfPrepareCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = NtfsTxfResolve(Txf, &Name, &View, &Physical);
+    Status = NtfsTxfResolve(Txf, &Name, Open, &View, &Physical);
     if (!NT_SUCCESS(Status))
         return Status;
     if (View == NtfsTxfViewHiddenParent)
@@ -2550,21 +2834,35 @@ NtfsTxfPrepareCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         return STATUS_OBJECT_PATH_NOT_FOUND;
     }
 
-    if (View != NtfsTxfViewHidden && NT_SUCCESS(NtfsTxfQuery(VolCB, &Physical, &Info)))
+    Exists = FALSE;
+    if (View != NtfsTxfViewHidden)
+    {
+        Status = NtfsTxfQuery(VolCB, &Physical, &Info);
+        Exists = NT_SUCCESS(Status);
+        if (!Exists && !NtfsTxfNotFound(Status) && Status != STATUS_STOPPED_ON_SYMLINK)
+        {
+            NtfsTxfFreeString(&Physical);
+            return Status;
+        }
+        Status = STATUS_SUCCESS;
+    }
+
+    if (Exists)
     {
         if (Disposition == FILE_CREATE && NtfsTxfIsDefaultStream(&Stream))
             Status = STATUS_OBJECT_NAME_COLLISION;
         else
-            Status = NtfsTxfPrepareExisting(VolCB, Txf, &Name, &Stream, &Info, Access, Disposition, &Physical, Open);
+            Status = NtfsTxfPrepareExisting(VolCB, Txf, &Name, &Stream, &Info, Irp, Disposition, &Physical, Open);
     }
     else if (Disposition == FILE_OPEN || Disposition == FILE_OVERWRITE)
     {
         if (View == NtfsTxfViewHidden)
             Status = STATUS_OBJECT_NAME_NOT_FOUND;
+        Open->Absent = TRUE;
     }
     else
     {
-        Status = NtfsTxfPrepareNew(VolCB, Txf, &Name, BooleanFlagOn(Options, FILE_DIRECTORY_FILE), &Physical, Open);
+        Status = NtfsTxfPrepareNew(VolCB, Txf, Irp, &Name, BooleanFlagOn(Options, FILE_DIRECTORY_FILE), &Physical, Open);
     }
 
     if (NT_SUCCESS(Status))
@@ -2574,35 +2872,44 @@ NtfsTxfPrepareCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 }
 
 NTSTATUS
+NtfsTxfCheckOutsideOpen(_In_ PVolumeContextBlock VolCB,
+                        _In_ PFileContextBlock FileCB,
+                        _In_ PIO_STACK_LOCATION IrpSp)
+{
+    ULONG Disposition = (IrpSp->Parameters.Create.Options >> 24) & 0xFF;
+    ACCESS_MASK Access = IrpSp->Parameters.Create.SecurityContext->DesiredAccess;
+    BOOLEAN Locked;
+
+    if (FileCB->Txf || VolCB->TxfActiveCount == 0 ||
+        !((Access & NTFS_TXF_MODIFY_ACCESS) || NtfsTxfWriteIntent(0, Disposition)) ||
+        NtfsTxfIsStaging(&FileCB->FileName))
+    {
+        return STATUS_SUCCESS;
+    }
+    ExAcquireFastMutex(&VolCB->TxfMutex);
+    Locked = NtfsTxfIsLockedLocked(VolCB, NULL, FileCB->StreamCB->FileReference, TRUE);
+    ExReleaseFastMutex(&VolCB->TxfMutex);
+    return Locked ? STATUS_SHARING_VIOLATION : STATUS_SUCCESS;
+}
+
+NTSTATUS
 NtfsTxfCheckOpen(_In_ PVolumeContextBlock VolCB,
                  _Inout_ PFileContextBlock FileCB,
                  _In_ PIO_STACK_LOCATION IrpSp,
                  _Inout_ PNTFS_TXF_OPEN Open)
 {
-    ULONG Disposition = (IrpSp->Parameters.Create.Options >> 24) & 0xFF;
-    ACCESS_MASK Access = IrpSp->Parameters.Create.SecurityContext->DesiredAccess;
     PNTFS_TXF_READER Reader;
     PLIST_ENTRY Entry;
     ULONGLONG FileReference;
-    BOOLEAN Locked;
 
+    if (Open->Absent)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
     if (!FileCB->StreamCB)
         return STATUS_SUCCESS;
     FileReference = FileCB->StreamCB->FileReference;
 
     if (!Open->Txf)
-    {
-        if (VolCB->TxfActiveCount == 0 ||
-            !((Access & NTFS_TXF_MODIFY_ACCESS) || NtfsTxfWriteIntent(0, Disposition)) ||
-            NtfsTxfIsStaging(&FileCB->FileName))
-        {
-            return STATUS_SUCCESS;
-        }
-        ExAcquireFastMutex(&VolCB->TxfMutex);
-        Locked = NtfsTxfIsLockedLocked(VolCB, NULL, FileReference, TRUE);
-        ExReleaseFastMutex(&VolCB->TxfMutex);
-        return Locked ? STATUS_SHARING_VIOLATION : STATUS_SUCCESS;
-    }
+        return NtfsTxfCheckOutsideOpen(VolCB, FileCB, IrpSp);
 
     FileCB->Txf = Open->Txf;
     Open->Txf = NULL;
@@ -2642,8 +2949,41 @@ NtfsTxfCheckOpen(_In_ PVolumeContextBlock VolCB,
 }
 
 VOID
-NtfsTxfReleaseOpen(_Inout_ PNTFS_TXF_OPEN Open)
+NtfsTxfReleaseOpen(_In_ PVolumeContextBlock VolCB,
+                   _Inout_ PNTFS_TXF_OPEN Open,
+                   _In_ BOOLEAN Opened)
 {
+    PNTFS_TXF_CHANGE Change = Open->Change;
+    BOOLEAN Remove = FALSE, Abandoned;
+
+    if (Change)
+    {
+        ASSERT(Open->ChangeOwner);
+        Abandoned = !Opened && Open->Recorded && Change->Kind == NtfsTxfLocked;
+        if (Abandoned && Change->Physical.Buffer)
+            NtfsTxfDeleteTree(VolCB, &Change->Physical, FALSE);
+        ExAcquireFastMutex(&VolCB->TxfMutex);
+        if (Change->Users)
+        {
+            if (Opened)
+                Change->Users = 0;
+            else
+                Remove = --Change->Users == 0 && !Open->ChangeOwner->Ending;
+        }
+        if (Remove)
+            RemoveEntryList(&Change->Link);
+        ExReleaseFastMutex(&VolCB->TxfMutex);
+        if (Remove)
+        {
+            if (!Abandoned && Change->Physical.Buffer)
+                NtfsTxfDeleteTree(VolCB, &Change->Physical, FALSE);
+            NtfsTxfFreeChange(Change);
+        }
+        NtfsTxfDereference(Open->ChangeOwner);
+        Open->Change = NULL;
+        Open->ChangeOwner = NULL;
+        Open->Recorded = FALSE;
+    }
     NtfsTxfFreeString(&Open->LogicalName);
     if (Open->Txf)
         NtfsTxfDereference(Open->Txf);
@@ -3094,18 +3434,40 @@ NtfsTxfCleanup(_In_ PVolumeContextBlock VolCB,
 }
 
 NTSTATUS
+NtfsTxfResolveParent(_In_ PFileContextBlock FileCB,
+                     _Out_ PUNICODE_STRING Physical)
+{
+    UNICODE_STRING Name, Stream, Parent, Leaf;
+    NTFS_TXF_OPEN Dependency;
+    NTFS_TXF_VIEW View;
+    NTSTATUS Status;
+
+    NtfsTxfSplitStream(&FileCB->TxfLogicalName, &Name, &Stream);
+    NtfsTxfSplit(&Name, &Parent, &Leaf);
+    RtlZeroMemory(&Dependency, sizeof(Dependency));
+    Status = NtfsTxfResolve(FileCB->Txf, &Parent, &Dependency, &View, Physical);
+    NtfsTxfReleaseOpen(FileCB->Txf->VolCB, &Dependency, FALSE);
+    if (NT_SUCCESS(Status) && !Physical->Buffer)
+        Status = STATUS_OBJECT_PATH_NOT_FOUND;
+    return Status;
+}
+
+NTSTATUS
 NtfsTxfRename(_In_ PVolumeContextBlock VolCB,
               _Inout_ PFileContextBlock FileCB,
               _In_opt_ PFileContextBlock TargetFileCB,
+              _In_ PUNICODE_STRING ParentName,
               _In_ PCUNICODE_STRING LeafName,
-              _In_ BOOLEAN ReplaceIfExists,
+              _In_ ULONG RenameFlags,
+              _In_ KPROCESSOR_MODE AccessMode,
               _In_ BOOLEAN Link)
 {
     UNICODE_STRING OldName, Stream, Parent, Leaf, NewName, Source, TargetPhysical, NewLogical;
     PNTFS_TXF_TRANSACTION Txf = FileCB->Txf;
-    PNTFS_TXF_CHANGE Shadow;
+    PNTFS_TXF_CHANGE Shadow, Replaced = NULL, Change = NULL;
     NTFS_TXF_VIEW View;
     NTFS_TXF_INFO Target;
+    NTFS_TXF_OPEN Dependency;
     ULONGLONG TargetIdentity;
     NTSTATUS Status;
     BOOLEAN Directory = FileCB->FileRec && (NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY);
@@ -3138,19 +3500,27 @@ NtfsTxfRename(_In_ PVolumeContextBlock VolCB,
         return STATUS_TRANSACTIONAL_CONFLICT;
     }
 
-    Status = NtfsTxfResolve(Txf, &NewName, &View, &TargetPhysical);
-    Exists = NT_SUCCESS(Status) &&
-             (View == NtfsTxfViewMapped || View == NtfsTxfViewCommitted) &&
-             NT_SUCCESS(NtfsTxfQuery(VolCB, &TargetPhysical, &Target));
+    RtlZeroMemory(&Dependency, sizeof(Dependency));
+    Status = NtfsTxfResolve(Txf, &NewName, &Dependency, &View, &TargetPhysical);
+    Exists = FALSE;
+    if (NT_SUCCESS(Status) && (View == NtfsTxfViewMapped || View == NtfsTxfViewCommitted))
+    {
+        Status = NtfsTxfQuery(VolCB, &TargetPhysical, &Target);
+        Exists = NT_SUCCESS(Status);
+        if (NtfsTxfNotFound(Status))
+            Status = STATUS_SUCCESS;
+    }
     if (NT_SUCCESS(Status) && View == NtfsTxfViewHiddenParent)
         Status = STATUS_OBJECT_PATH_NOT_FOUND;
     if (NT_SUCCESS(Status) && Exists && !(!Link && NtfsTxfEqual(&NewName, &OldName)))
     {
-        if (!ReplaceIfExists)
+        if (!(RenameFlags & FILE_RENAME_REPLACE_IF_EXISTS))
             Status = STATUS_OBJECT_NAME_COLLISION;
         else if (Target.Directory)
             Status = STATUS_ACCESS_DENIED;
         else
+            Status = NtfsCheckReplacedName(VolCB, FileCB, ParentName, &TargetPhysical, RenameFlags, Link, AccessMode);
+        if (NT_SUCCESS(Status))
         {
             ExAcquireFastMutex(&VolCB->TxfMutex);
             Staged = NtfsTxfIsStaging(&TargetPhysical);
@@ -3163,30 +3533,55 @@ NtfsTxfRename(_In_ PVolumeContextBlock VolCB,
             else if (TargetIdentity && NtfsTxfSectionKeepsFile(VolCB, TargetIdentity))
                 Status = STATUS_ACCESS_DENIED;
             else
-                Status = NtfsTxfRecord(Txf, NtfsTxfDeleted, &NewName, NULL, NULL,
-                                       Staged ? 0 : Target.FileReference, TargetIdentity, FALSE, NULL);
+                Status = NtfsTxfNewChange(NtfsTxfDeleted, &NewName, NULL, NULL, Staged ? 0 : Target.FileReference,
+                                          TargetIdentity, FALSE, &Replaced);
         }
     }
     NtfsTxfFreeString(&TargetPhysical);
 
     Source = FileCB->FileName;
+    RtlInitEmptyUnicodeString(&NewLogical, NULL, 0);
     if (NT_SUCCESS(Status))
     {
         UNICODE_STRING SourceName, SourceStream;
 
         NtfsTxfSplitStream(&Source, &SourceName, &SourceStream);
-        Status = NtfsTxfRecord(Txf, Link ? NtfsTxfLinked : NtfsTxfRenamed, &NewName, &OldName, &SourceName,
-                               NtfsTxfCommittedReference(FileCB), NtfsTxfIdentity(FileCB), Directory, NULL);
+        Status = NtfsTxfNewChange(Link ? NtfsTxfLinked : NtfsTxfRenamed, &NewName, &OldName, &SourceName,
+                                  NtfsTxfCommittedReference(FileCB), NtfsTxfIdentity(FileCB), Directory, &Change);
+    }
+    if (NT_SUCCESS(Status) && !Link)
+        Status = NtfsTxfCopy(&NewLogical, &NewName);
+    if (NT_SUCCESS(Status))
+    {
+        ExAcquireFastMutex(&VolCB->TxfMutex);
+        if (Txf->Ending)
+            Status = STATUS_TRANSACTION_NOT_ACTIVE;
+        else if (NtfsTxfIsReservedLocked(VolCB, Txf, &NewName))
+            Status = STATUS_TRANSACTIONAL_CONFLICT;
+        else if (Replaced && Replaced->FileReference &&
+                 NtfsTxfIsLockedLocked(VolCB, Txf, Replaced->FileReference, TRUE))
+            Status = STATUS_SHARING_VIOLATION;
+        if (NT_SUCCESS(Status))
+        {
+            if (Replaced)
+                InsertTailList(&Txf->Changes, &Replaced->Link);
+            InsertTailList(&Txf->Changes, &Change->Link);
+            Replaced = Change = NULL;
+        }
+        ExReleaseFastMutex(&VolCB->TxfMutex);
     }
     if (NT_SUCCESS(Status) && !Link)
     {
-        Status = NtfsTxfCopy(&NewLogical, &NewName);
-        if (NT_SUCCESS(Status))
-        {
-            NtfsTxfFreeString(&FileCB->TxfLogicalName);
-            FileCB->TxfLogicalName = NewLogical;
-        }
+        NtfsTxfFreeString(&FileCB->TxfLogicalName);
+        FileCB->TxfLogicalName = NewLogical;
+        RtlInitEmptyUnicodeString(&NewLogical, NULL, 0);
     }
+    if (Replaced)
+        NtfsTxfFreeChange(Replaced);
+    if (Change)
+        NtfsTxfFreeChange(Change);
+    NtfsTxfReleaseOpen(VolCB, &Dependency, NT_SUCCESS(Status));
+    NtfsTxfFreeString(&NewLogical);
     NtfsTxfFreeString(&NewName);
     return Status;
 }

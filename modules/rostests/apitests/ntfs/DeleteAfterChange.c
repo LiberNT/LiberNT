@@ -11,6 +11,8 @@
 #include <ndk/iofuncs.h>
 
 #define TEST_VOLUME_LABEL L"NTFSTEST"
+#define RENAME_REPLACE_IF_EXISTS 0x00000001
+#define RENAME_POSIX_SEMANTICS 0x00000002
 
 static WCHAR VolumeRoot[] = L"?:\\";
 
@@ -127,6 +129,101 @@ TestDeleteLinked(VOID)
     ok(DeleteFileW(Link), "Deleting %ls failed: %lu\n", Link, GetLastError());
 }
 
+static
+VOID
+CheckLinkState(HANDLE File, ULONG Count, BOOLEAN Pending)
+{
+    IO_STATUS_BLOCK Io;
+    FILE_STANDARD_INFORMATION Info;
+    NTSTATUS Status;
+
+    Status = NtQueryInformationFile(File, &Io, &Info, sizeof(Info), FileStandardInformation);
+    ok(Status == STATUS_SUCCESS, "Querying link state failed with %08lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        ok(Info.NumberOfLinks == Count && Info.DeletePending == Pending,
+           "Got %lu links, pending %u, expected %lu and %u\n",
+           Info.NumberOfLinks, Info.DeletePending, Count, Pending);
+    }
+}
+
+static
+VOID
+TestOpenLinks(VOID)
+{
+    WCHAR First[MAX_PATH], Second[MAX_PATH], Third[MAX_PATH];
+    HANDLE A, B, D;
+    DWORD Share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    BY_HANDLE_FILE_INFORMATION Before, After;
+    DWORD Value = 0, Done;
+
+    StringCchPrintfW(First, ARRAYSIZE(First), L"%sdelchg_a", VolumeRoot);
+    StringCchPrintfW(Second, ARRAYSIZE(Second), L"%sdelchg_b", VolumeRoot);
+    StringCchPrintfW(Third, ARRAYSIZE(Third), L"%sdelchg_d", VolumeRoot);
+    if (!MakeFile(First, 0x51ED))
+    {
+        ok(0, "Creating %ls failed with %lu\n", First, GetLastError());
+        return;
+    }
+    A = CreateFileW(First, GENERIC_READ, Share, NULL, OPEN_EXISTING, 0, NULL);
+    ok(A != INVALID_HANDLE_VALUE, "Opening first name failed with %lu\n", GetLastError());
+    if (A == INVALID_HANDLE_VALUE)
+        goto Cleanup;
+    CheckLinkState(A, 1, FALSE);
+    if (!CreateHardLinkW(Second, First, NULL))
+    {
+        ok(0, "Creating second name failed with %lu\n", GetLastError());
+        goto Close;
+    }
+    B = CreateFileW(Second, GENERIC_READ, Share, NULL, OPEN_EXISTING, 0, NULL);
+    ok(B != INVALID_HANDLE_VALUE, "Opening second name failed with %lu\n", GetLastError());
+    if (B == INVALID_HANDLE_VALUE)
+    {
+        DeleteFileW(Second);
+        goto Close;
+    }
+    CheckLinkState(A, 2, FALSE);
+    CheckLinkState(B, 2, FALSE);
+    if (!DeleteFileW(Second))
+    {
+        ok(0, "Removing second name failed with %lu\n", GetLastError());
+        CloseHandle(B);
+        DeleteFileW(Second);
+        goto Close;
+    }
+    CheckLinkState(A, 1, FALSE);
+    CheckLinkState(B, 1, TRUE);
+    CloseHandle(B);
+    CheckLinkState(A, 1, FALSE);
+    if (!CreateHardLinkW(Third, First, NULL))
+    {
+        ok(0, "Creating third name failed with %lu\n", GetLastError());
+        goto Close;
+    }
+    CheckLinkState(A, 2, FALSE);
+    D = CreateFileW(Third, GENERIC_READ, Share, NULL, OPEN_EXISTING, 0, NULL);
+    ok(D != INVALID_HANDLE_VALUE, "Opening third name failed with %lu\n", GetLastError());
+    if (D != INVALID_HANDLE_VALUE)
+    {
+        CheckLinkState(D, 2, FALSE);
+        ok(GetFileInformationByHandle(A, &Before) && GetFileInformationByHandle(D, &After) &&
+           Before.nFileIndexHigh == After.nFileIndexHigh && Before.nFileIndexLow == After.nFileIndexLow,
+           "The remaining names did not identify one file\n");
+        ok(ReadFile(D, &Value, sizeof(Value), &Done, NULL) && Done == sizeof(Value) && Value == 0x51ED,
+           "Unexpected data through the new name\n");
+        CloseHandle(D);
+    }
+    ok(DeleteFileW(Third), "Deleting third name failed with %lu\n", GetLastError());
+    CheckLinkState(A, 1, FALSE);
+    Value = 0;
+    ok(ReadFile(A, &Value, sizeof(Value), &Done, NULL) && Done == sizeof(Value) && Value == 0x51ED,
+       "Unexpected data through the surviving name\n");
+Close:
+    CloseHandle(A);
+Cleanup:
+    ok(DeleteFileW(First), "Deleting first name failed with %lu\n", GetLastError());
+}
+
 START_TEST(DeleteAfterChange)
 {
     if (!FindTestVolume())
@@ -136,6 +233,7 @@ START_TEST(DeleteAfterChange)
     }
     TestDeleteRenamed();
     TestDeleteLinked();
+    TestOpenLinks();
 }
 
 static void
@@ -185,6 +283,103 @@ TestTargetName(PCWSTR Directory, HANDLE Root, FILE_INFORMATION_CLASS Class, PCWS
         ok(DeleteFileW(Old), "Deleting %ls failed\n", Old);
 }
 
+static
+VOID
+TestReplaceOpenDirectory(PCWSTR Directory, HANDLE Root)
+{
+    static const WCHAR Leaf[] = L"destination";
+    union
+    {
+        FILE_RENAME_INFORMATION Info;
+        BYTE Buffer[sizeof(FILE_RENAME_INFORMATION) + sizeof(Leaf)];
+    } Rename = {0};
+    WCHAR Source[MAX_PATH], Target[MAX_PATH];
+    HANDLE Open[12], File, Current;
+    BY_HANDLE_FILE_INFORMATION Original = {0}, Replaced = {0}, Info = {0};
+    FILE_STANDARD_INFORMATION Standard;
+    IO_STATUS_BLOCK IoStatus;
+    const DWORD Share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    NTSTATUS Status;
+    DWORD Count = 0, Index;
+    BOOL Moved = FALSE;
+
+    StringCchPrintfW(Source, ARRAYSIZE(Source), L"%s\\source", Directory);
+    StringCchPrintfW(Target, ARRAYSIZE(Target), L"%s\\%s", Directory, Leaf);
+    if (!CreateDirectoryW(Source, NULL))
+    {
+        ok(0, "Create source failed with %lu\n", GetLastError());
+        return;
+    }
+    if (!CreateDirectoryW(Target, NULL))
+    {
+        ok(0, "Create target failed with %lu\n", GetLastError());
+        RemoveDirectoryW(Source);
+        return;
+    }
+    File = CreateFileW(Source, DELETE | FILE_READ_ATTRIBUTES, Share, NULL, OPEN_EXISTING,
+                       FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Open source failed with %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        goto Cleanup;
+    ok(GetFileInformationByHandle(File, &Original), "Could not query the source\n");
+
+    for (; Count < ARRAYSIZE(Open); Count++)
+    {
+        Open[Count] = CreateFileW(Target, FILE_READ_ATTRIBUTES, Share, NULL, OPEN_EXISTING,
+                                  FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        ok(Open[Count] != INVALID_HANDLE_VALUE, "Open %lu failed with %lu\n", Count, GetLastError());
+        if (Open[Count] == INVALID_HANDLE_VALUE)
+            goto Cleanup;
+    }
+    ok(GetFileInformationByHandle(Open[0], &Replaced), "Could not query the old target\n");
+    *(PULONG)&Rename.Info = RENAME_REPLACE_IF_EXISTS | RENAME_POSIX_SEMANTICS;
+    Rename.Info.RootDirectory = Root;
+    Rename.Info.FileNameLength = sizeof(Leaf) - sizeof(WCHAR);
+    CopyMemory(Rename.Buffer + FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName), Leaf, Rename.Info.FileNameLength);
+    Status = NtSetInformationFile(File, &IoStatus, &Rename,
+                                  FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + Rename.Info.FileNameLength,
+                                  FileRenameInformationEx);
+    ok(Status == STATUS_SUCCESS, "Replacing an open directory returned %08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        goto Cleanup;
+    Moved = TRUE;
+    ok(GetFileAttributesW(Source) == INVALID_FILE_ATTRIBUTES, "The source name survived the move\n");
+    for (Index = 0; Index < Count; Index++)
+    {
+        ok(GetFileInformationByHandle(Open[Index], &Info), "Query handle %lu failed with %lu\n", Index, GetLastError());
+        ok(Info.nFileIndexHigh == Replaced.nFileIndexHigh && Info.nFileIndexLow == Replaced.nFileIndexLow,
+           "Handle %lu changed identity\n", Index);
+        Status = NtQueryInformationFile(Open[Index], &IoStatus, &Standard, sizeof(Standard), FileStandardInformation);
+        ok(Status == STATUS_SUCCESS, "Query handle %lu returned %08lx\n", Index, Status);
+        if (!NT_SUCCESS(Status))
+            continue;
+        ok(Standard.Directory && !Standard.NumberOfLinks && Standard.DeletePending,
+           "Handle %lu has %lu links, delete pending %d\n",
+           Index, Standard.NumberOfLinks, Standard.DeletePending);
+    }
+
+Cleanup:
+    while (Count)
+        CloseHandle(Open[--Count]);
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+    if (Moved)
+    {
+        Current = CreateFileW(Target, FILE_READ_ATTRIBUTES, Share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        ok(Current != INVALID_HANDLE_VALUE, "Reopen failed with %lu\n", GetLastError());
+        if (Current != INVALID_HANDLE_VALUE)
+        {
+            ok(GetFileInformationByHandle(Current, &Info), "Could not query the replacement\n");
+            ok(Info.nFileIndexHigh == Original.nFileIndexHigh && Info.nFileIndexLow == Original.nFileIndexLow,
+               "The new name no longer refers to the source\n");
+            CloseHandle(Current);
+        }
+    }
+    else
+        ok(RemoveDirectoryW(Source), "Remove source failed with %lu\n", GetLastError());
+    ok(RemoveDirectoryW(Target), "Remove target failed with %lu\n", GetLastError());
+}
+
 START_TEST(RenameTarget)
 {
     WCHAR Directory[MAX_PATH], Old[MAX_PATH], New[MAX_PATH], Source[MAX_PATH], Target[MAX_PATH];
@@ -218,6 +413,7 @@ START_TEST(RenameTarget)
     ok(Root != INVALID_HANDLE_VALUE, "Opening %ls failed, error %lu\n", Directory, GetLastError());
     if (Root != INVALID_HANDLE_VALUE)
     {
+        TestReplaceOpenDirectory(Directory, Root);
         TestTargetName(Directory, Root, FileRenameInformation, L"new\\", STATUS_SUCCESS);
         TestTargetName(Directory, Root, FileLinkInformation, L"new\\", STATUS_SUCCESS);
         TestTargetName(Directory, Root, FileRenameInformation, L"new\\\\", STATUS_OBJECT_NAME_INVALID);

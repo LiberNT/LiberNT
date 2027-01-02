@@ -32,16 +32,23 @@
 #include <stdlib.h>
 #include "native_wddm20.h"
 #include "nativeerror.h"
+#include "nativeadapter.h"
+#include "native_display.h"
+#include <libernt/dwmflip.h>
 #include "nativeremoved.h"
+#include "primary_reuse.h"
 #include "../d3d12/native12_shared.h"
 #include "../dxgi/swapchain_rules.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d11);
 
-extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
 extern "C" BOOL d3d11_native_adapter_is_software_render(IDXGIAdapter *adapter);
 
+static_assert(sizeof(D3D10DDI_DEVICEFUNCS) == 101 * sizeof(void *), "D3D10 device DDI layout");
+static_assert(sizeof(D3D10_1DDI_DEVICEFUNCS) == 103 * sizeof(void *), "D3D10.1 device DDI layout");
 static_assert(sizeof(D3D11DDI_DEVICEFUNCS) == 150 * sizeof(void *), "D3D11 device DDI layout");
+static_assert(offsetof(D3D11_QUERY_DATA_PIPELINE_STATISTICS, HSInvocations)
+        == sizeof(D3D10_DDI_QUERY_DATA_PIPELINE_STATISTICS), "D3D10 pipeline statistics prefix");
 #ifdef _WIN64
 static_assert(offsetof(D3D10DDIARG_CREATEDEVICE, Flags) == 72, "CreateDevice flags layout");
 #endif
@@ -49,6 +56,13 @@ static_assert(offsetof(D3D10DDIARG_CREATEDEVICE, Flags) == 72, "CreateDevice fla
 static HRESULT StatusToHresult(NTSTATUS status)
 {
     return status >= 0 ? S_OK : HRESULT_FROM_NT(status);
+}
+
+/* TODO: a frame dropped before the compositor runs is not shown once it starts */
+static HRESULT PublicationToHresult(NTSTATUS status)
+{
+    if (status == STATUS_INSUFFICIENT_RESOURCES) return E_OUTOFMEMORY;
+    return status == STATUS_NOT_FOUND || status == STATUS_DEVICE_NOT_READY ? S_OK : StatusToHresult(status);
 }
 
 /* Named objects live in the session's BaseNamedObjects directory, as kernel32's do. */
@@ -234,6 +248,8 @@ struct NativeStateCacheEntry
 enum NativeStateKind { NativeSamplerKind, NativeBlendKind, NativeDepthKind, NativeRasterizerKind };
 
 class NativeD3D10Device;
+struct NativePresentContext;
+struct NativePublishRecord;
 
 class NativeDevice final : public ID3D11Device5, public IDXGIDevice4, public ID3D11Multithread,
         public IWineDXGISwapChainFactory, public ID3D11VideoDevice2, public ILiberNTGuardedDevice, public NativeAllocation
@@ -272,6 +288,8 @@ public:
     IDXGIAdapter *adapter = NULL;
     D3DKMT_HANDLE km_adapter = 0;
     D3DKMT_HANDLE km_device = 0;
+    D3DKMT_HANDLE removal_fence = 0;
+    const volatile UINT64 *removal_value = NULL;
     HANDLE runtime_device = NULL;
     HMODULE umd = NULL;
     HMODULE runtime = NULL;
@@ -287,6 +305,8 @@ public:
     D3D10DDI_HDEVICE driver_device = {};
     D3D10_2DDI_ADAPTERFUNCS adapter_functions = {};
     D3D11DDI_DEVICEFUNCS functions = {};
+    D3D10DDI_DEVICEFUNCS ddi10_functions = {};
+    D3D10_1DDI_DEVICEFUNCS ddi10_1_functions = {};
     D3DWDDM2_0DDI_DEVICEFUNCS wddm20_functions = {};
     D3D11_1DDI_DEVICEFUNCS ddi11_1_functions = {};
     D3DWDDM2_0DDI_CORELAYER_DEVICECALLBACKS wddm20_callbacks = {};
@@ -301,9 +321,12 @@ public:
     void *driver_device_storage = NULL;
     bool wddm20 = false;
     bool ddi11_1 = false;
+    bool ddi10 = false;
+    bool ddi10_1 = false;
     bool software_render = false;
     bool null_render = false;
     LUID adapter_luid = {};
+    LUID display_luid = {};
     ROS_UMD_ADAPTER_CALLBACKS adapter_callbacks = {};
     D3DDDI_DEVICECALLBACKS kernel_callbacks = {};
     D3D11DDI_CORELAYER_DEVICECALLBACKS core_callbacks = {};
@@ -358,7 +381,17 @@ public:
         return identity;
     }
 
-    NativeDevice() { InitializeCriticalSection(&lock); }
+    NativeDevice *next_presenting = NULL;
+    NativePresentContext *pending_present = NULL;
+    NativePublishRecord *unanswered = NULL;
+    ULONG_PTR present_token = 0;
+    bool present_answered = true;
+    D3DKMT_HANDLE present_context = 0;
+    void AcceptAnswers();
+    void RefuseAnswers();
+    HRESULT SignalFrame(NativePublishRecord *record);
+    void ForgetAnswer(NativePublishRecord *record);
+    NativeDevice() { InitializeCriticalSection(&lock); AcceptAnswers(); }
     ~NativeDevice();
     HRESULT Initialize(IDXGIAdapter *, UINT, const D3D_FEATURE_LEVEL *, UINT);
     void QueryAdapterCaps(D3D10_2DDICAPS_TYPE type, void *data, UINT size)
@@ -372,7 +405,7 @@ public:
     HRESULT InitializeDefaultStates();
     bool BufferFlagsValid(const D3D11_BUFFER_DESC &desc) const;
     HRESULT CreateTexture(const D3D11_TEXTURE2D_DESC *, const D3D11_SUBRESOURCE_DATA *, ID3D11Texture2D **,
-            bool present = false, const DXGI_DDI_PRIMARY_DESC *primary = NULL);
+            bool present = false, DXGI_DDI_PRIMARY_DESC *primary = NULL);
     HRESULT STDMETHODCALLTYPE create_swapchain(IDXGIFactory *, HWND, const DXGI_SWAP_CHAIN_DESC1 *,
             const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *, IDXGIOutput *, IDXGISwapChain1 **) override;
     bool ClearViewSupportsDepth() const
@@ -408,7 +441,9 @@ public:
     void ReclaimRetired(bool all = false);
     HRESULT OpenSharedResourceData(D3DKMT_OPENRESOURCE &open, const NativeSharedResourceData &data, REFIID iid, void **out);
     void Unimplemented(const char *method) { FIXME("Native D3D11 %s is not implemented.\n", method); operation_error = E_NOTIMPL; }
-    void BeginCall() { operation_error = removed.Reason(); }
+    void BeginCall() { operation_error = FAILED(removed.Reason()) ? DXGI_ERROR_DEVICE_REMOVED : S_OK; }
+    void WatchRemoval();
+    bool Lost(bool pending);
     D3D11_CONSERVATIVE_RASTERIZATION_TIER ConservativeRasterizationTier() const
     {
         if (feature_level < D3D_FEATURE_LEVEL_11_1) return D3D11_CONSERVATIVE_RASTERIZATION_NOT_SUPPORTED;
@@ -469,7 +504,8 @@ public:
     void SetResourcePriority(const D3D10DDI_HRESOURCE &resource, UINT priority);
     HRESULT STDMETHODCALLTYPE EnqueueSetEvent(HANDLE event) override;
     HRESULT STDMETHODCALLTYPE CreateBuffer(const D3D11_BUFFER_DESC *pDesc, const D3D11_SUBRESOURCE_DATA *pInitialData, ID3D11Buffer **ppBuffer) override;
-    HRESULT CreateBufferObject(const D3D11_BUFFER_DESC &desc, const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out);
+    HRESULT CreateBufferObject(const D3D11_BUFFER_DESC &desc, const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out,
+            D3D11_1DDI_VIDEO_DECODER_BUFFER_TYPE decoder_buffer_type = D3D11_1DDI_VIDEO_DECODER_BUFFER_UNKNOWN);
     void RetrieveVideoFunctions();
     HRESULT STDMETHODCALLTYPE CreateVideoDecoder(const D3D11_VIDEO_DECODER_DESC *desc,
             const D3D11_VIDEO_DECODER_CONFIG *config, ID3D11VideoDecoder **out) override;
@@ -1279,6 +1315,14 @@ static void NativeReleaseSharedState(NativeDevice *device, D3D10DDI_HRTRESOURCE 
     if (registered) device->release_resource(device->runtime_device, runtime_handle.handle);
 }
 
+static void NativeDestroyFailedOpenResource(NativeDevice *device, D3D10DDI_HRTRESOURCE runtime_handle)
+{
+    if (!device->kernel_callbacks.pfnDeallocateCb) return;
+    D3DDDICB_DEALLOCATE deallocate = {};
+    deallocate.hResource = runtime_handle.handle;
+    device->kernel_callbacks.pfnDeallocateCb(device->runtime_device, &deallocate);
+}
+
 class NativeTexture1D final : public NativeChild<ID3D11Texture1D, &IID_ID3D11Texture1D>
 {
 public:
@@ -1371,12 +1415,14 @@ public:
     BYTE *gdi_memory = NULL;
     ID3D11Resource *tile_pool = NULL;
     HANDLE pending_release = NULL;
+    HANDLE pending_scanout = NULL;
     NativeSwapChain *chain = NULL; /* the swap chain owning this back buffer, guarded by the device lock */
     explicit NativeTexture2D(NativeDevice *d)
         : NativeChild(d), runtime_handle(d->AllocateResourceIdentity()), dxgi_resource(this, d, &usage),
           dxgi_keyed_mutex(this, d, &dxgi_resource, &keyed_mutex, &keyed_mutex_held) {}
     ~NativeTexture2D()
     {
+        if (pending_scanout) CloseHandle(pending_scanout);
         if (pending_release)
         {
             CloseHandle(pending_release);
@@ -2385,10 +2431,11 @@ static void APIENTRY NativeSetError(D3D10DDI_HRTCORELAYER layer, HRESULT error)
 {
     NativeDevice *device = static_cast<NativeDevice *>(layer.handle);
     error = NativeDriverErrorToApi(error);
-    device->operation_error = error;
     if (FAILED(error) && error != DXGI_ERROR_WAS_STILL_DRAWING)
         WARN("Native UMD reported error %#lx.\n", error);
     if (NativeRemovedState::IsRemoval(error)) device->removed.Set(error);
+    /* A lost device stays lost, whatever the driver reports afterwards. */
+    device->operation_error = FAILED(device->removed.Reason()) ? DXGI_ERROR_DEVICE_REMOVED : error;
 }
 
 static HRESULT APIENTRY NativeQueryAdapter2(HANDLE handle, const D3DDDICB_QUERYADAPTERINFO2 *args)
@@ -2397,6 +2444,7 @@ static HRESULT APIENTRY NativeQueryAdapter2(HANDLE handle, const D3DDDICB_QUERYA
 }
 
 #include "native_wddm20.inl"
+#include "native_ddi10.inl"
 
 template<class Desc, class DriverHandle, class RuntimeHandle, class Calc, class Create>
 static HRESULT CreateNativeDefaultState(NativeDevice *device, const Desc &desc,
@@ -2579,7 +2627,27 @@ static bool d3d11_adapter_has_native_vulkan_icd(D3DKMT_HANDLE km_adapter)
     return false;
 }
 
-static HMODULE d3d11_load_umd_module(const WCHAR *path, PFND3D10DDI_OPENADAPTER *open_out)
+static bool d3d11_find_open_adapter(HMODULE mod, PFND3D10DDI_OPENADAPTER *open_out, bool *open_10_2_out)
+{
+    PFND3D10DDI_OPENADAPTER fn = reinterpret_cast<PFND3D10DDI_OPENADAPTER>(
+            GetProcAddress(mod, "OpenAdapter10_2"));
+    if (fn)
+    {
+        *open_out = fn;
+        *open_10_2_out = true;
+        return true;
+    }
+    fn = reinterpret_cast<PFND3D10DDI_OPENADAPTER>(GetProcAddress(mod, "OpenAdapter10"));
+    if (fn)
+    {
+        *open_out = fn;
+        *open_10_2_out = false;
+        return true;
+    }
+    return false;
+}
+
+static HMODULE d3d11_load_umd_module(const WCHAR *path, PFND3D10DDI_OPENADAPTER *open_out, bool *open_10_2_out)
 {
     DWORD load_flags = 0;
     if ((path[0] == L'\\' && path[1] == L'\\')
@@ -2588,37 +2656,38 @@ static HMODULE d3d11_load_umd_module(const WCHAR *path, PFND3D10DDI_OPENADAPTER 
     HMODULE mod = LoadLibraryExW(path, NULL, load_flags);
     if (!mod)
         return NULL;
-    PFND3D10DDI_OPENADAPTER fn = reinterpret_cast<PFND3D10DDI_OPENADAPTER>(
-            GetProcAddress(mod, "OpenAdapter10_2"));
-    if (!fn)
+    if (!d3d11_find_open_adapter(mod, open_out, open_10_2_out))
     {
         FreeLibrary(mod);
         return NULL;
     }
-    *open_out = fn;
     return mod;
 }
 
 static HRESULT d3d11_native_open_umd(D3DKMT_HANDLE km_adapter, bool software_render,
-        HMODULE *umd_out, PFND3D10DDI_OPENADAPTER *open_out,
+        HMODULE *umd_out, PFND3D10DDI_OPENADAPTER *open_out, bool *open_10_2_out,
         WCHAR umd_name_out[MAX_PATH])
 {
-    D3DKMT_UMDFILENAMEINFO name = {};
-    name.Version = KMTUMDVERSION_DX11;
-    D3DKMT_QUERYADAPTERINFO query = {};
-    query.hAdapter = km_adapter;
-    query.Type = KMTQAITYPE_UMDRIVERNAME;
-    query.pPrivateDriverData = &name;
-    query.PrivateDriverDataSize = sizeof(name);
-    if (D3DKMTQueryAdapterInfo(&query) >= 0 && name.UmdFileName[0])
+    static const KMTUMDVERSION versions[] = {KMTUMDVERSION_DX11, KMTUMDVERSION_DX10};
+    for (UINT i = 0; i < ARRAYSIZE(versions); ++i)
     {
-        name.UmdFileName[MAX_PATH - 1] = 0;
-        *umd_out = d3d11_load_umd_module(name.UmdFileName, open_out);
-        if (*umd_out)
+        D3DKMT_UMDFILENAMEINFO name = {};
+        name.Version = versions[i];
+        D3DKMT_QUERYADAPTERINFO query = {};
+        query.hAdapter = km_adapter;
+        query.Type = KMTQAITYPE_UMDRIVERNAME;
+        query.pPrivateDriverData = &name;
+        query.PrivateDriverDataSize = sizeof(name);
+        if (D3DKMTQueryAdapterInfo(&query) >= 0 && name.UmdFileName[0])
         {
-            wcsncpy(umd_name_out, name.UmdFileName, MAX_PATH - 1);
-            umd_name_out[MAX_PATH - 1] = 0;
-            return S_OK;
+            name.UmdFileName[MAX_PATH - 1] = 0;
+            *umd_out = d3d11_load_umd_module(name.UmdFileName, open_out, open_10_2_out);
+            if (*umd_out)
+            {
+                wcsncpy(umd_name_out, name.UmdFileName, MAX_PATH - 1);
+                umd_name_out[MAX_PATH - 1] = 0;
+                return S_OK;
+            }
         }
     }
 
@@ -2627,7 +2696,7 @@ static HRESULT d3d11_native_open_umd(D3DKMT_HANDLE km_adapter, bool software_ren
 
     if (d3d11_adapter_has_native_dx12_umd(km_adapter))
     {
-        *umd_out = d3d11_load_umd_module(L"d3d10d3d12.dll", open_out);
+        *umd_out = d3d11_load_umd_module(L"d3d10d3d12.dll", open_out, open_10_2_out);
         if (*umd_out)
         {
             wcscpy(umd_name_out, L"d3d10d3d12.dll");
@@ -2637,7 +2706,7 @@ static HRESULT d3d11_native_open_umd(D3DKMT_HANDLE km_adapter, bool software_ren
 
     if (d3d11_adapter_has_native_vulkan_icd(km_adapter))
     {
-        *umd_out = d3d11_load_umd_module(L"d3d10zink.dll", open_out);
+        *umd_out = d3d11_load_umd_module(L"d3d10zink.dll", open_out, open_10_2_out);
         if (*umd_out)
         {
             wcscpy(umd_name_out, L"d3d10zink.dll");
@@ -2655,6 +2724,7 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     HRESULT hr = selected_adapter->GetDesc(&desc);
     if (FAILED(hr)) return hr;
     adapter_luid = desc.AdapterLuid;
+    HMODULE software_umd = NULL;
     if (HMODULE dxgi_mod = GetModuleHandleW(L"dxgi.dll"))
     {
         auto is_null_fn = reinterpret_cast<BOOL (WINAPI *)(IDXGIAdapter *)>(
@@ -2663,87 +2733,194 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
         {
             null_render = true;
             software_render = true;
-            if (!adapter_luid.LowPart && !adapter_luid.HighPart)
+        }
+        auto get_sw_fn = reinterpret_cast<HMODULE (WINAPI *)(IDXGIAdapter *)>(
+                GetProcAddress(dxgi_mod, "RosDxgiGetSoftwareModule"));
+        if (get_sw_fn)
+        {
+            software_umd = get_sw_fn(selected_adapter);
+            if (software_umd) software_render = true;
+        }
+        if ((null_render || software_umd) && !adapter_luid.LowPart && !adapter_luid.HighPart)
+        {
+            IDXGIFactory4 *factory4 = NULL;
+            IDXGIAdapter *warp_adapter = NULL;
+            if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory4), reinterpret_cast<void **>(&factory4))))
             {
-                IDXGIFactory4 *factory4 = NULL;
-                IDXGIAdapter *warp_adapter = NULL;
-                if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory4), reinterpret_cast<void **>(&factory4))))
+                if (SUCCEEDED(factory4->EnumWarpAdapter(__uuidof(IDXGIAdapter), reinterpret_cast<void **>(&warp_adapter))))
                 {
-                    if (SUCCEEDED(factory4->EnumWarpAdapter(__uuidof(IDXGIAdapter), reinterpret_cast<void **>(&warp_adapter))))
-                    {
-                        DXGI_ADAPTER_DESC warp_desc = {};
-                        if (SUCCEEDED(warp_adapter->GetDesc(&warp_desc)))
-                            adapter_luid = warp_desc.AdapterLuid;
-                        warp_adapter->Release();
-                    }
-                    factory4->Release();
+                    DXGI_ADAPTER_DESC warp_desc = {};
+                    if (SUCCEEDED(warp_adapter->GetDesc(&warp_desc)))
+                        adapter_luid = warp_desc.AdapterLuid;
+                    warp_adapter->Release();
                 }
+                factory4->Release();
             }
         }
     }
-    if (!null_render)
+    if (!null_render && !software_umd)
         software_render = !!d3d11_native_adapter_is_software_render(selected_adapter);
-    D3DKMT_OPENADAPTERFROMLUID open = {};
-    open.AdapterLuid = adapter_luid;
-    if (FAILED(hr = StatusToHresult(D3DKMTOpenAdapterFromLuid(&open)))) return hr;
-    km_adapter = open.hAdapter;
+    hr = NativeOpenRenderAdapter(&adapter_luid, &km_adapter);
+    if (FAILED(hr)) return hr;
+    if (!null_render && !software_umd
+            && (adapter_luid.LowPart != desc.AdapterLuid.LowPart || adapter_luid.HighPart != desc.AdapterLuid.HighPart))
+    {
+        display_luid = desc.AdapterLuid;
+        software_render = true;
+    }
     PFND3D10DDI_OPENADAPTER open_adapter = NULL;
+    bool open_10_2 = true;
     D3DKMT_UMDFILENAMEINFO name = {};
-    if (FAILED(hr = d3d11_native_open_umd(km_adapter, software_render, &umd, &open_adapter, name.UmdFileName)))
+    if (software_umd)
+    {
+        if (!d3d11_find_open_adapter(software_umd, &open_adapter, &open_10_2))
+            return DXGI_ERROR_UNSUPPORTED;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                reinterpret_cast<LPCWSTR>(open_adapter), &umd))
+            return HRESULT_FROM_WIN32(GetLastError());
+        GetModuleFileNameW(umd, name.UmdFileName, ARRAYSIZE(name.UmdFileName));
+        name.UmdFileName[ARRAYSIZE(name.UmdFileName) - 1] = 0;
+    }
+    else if (FAILED(hr = d3d11_native_open_umd(km_adapter, software_render, &umd, &open_adapter,
+            &open_10_2, name.UmdFileName)))
         return hr;
     adapter_callbacks.pfnQueryAdapterInfoCb = NativeQueryAdapter;
     adapter_callbacks.pfnQueryAdapterInfoCb2 = NativeQueryAdapter2;
     D3D10DDIARG_OPENADAPTER args = {};
+    D3D10DDI_ADAPTERFUNCS adapter10_functions = {};
     args.hRTAdapter.handle = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(km_adapter));
-    args.Interface = NATIVE_WDDM20_INTERFACE;
-    args.Version = NATIVE_WDDM20_BUILD << 16;
     args.pAdapterCallbacks = reinterpret_cast<const D3DDDI_ADAPTERCALLBACKS *>(&adapter_callbacks);
-    args.pAdapterFuncs_2 = &adapter_functions;
-    if (FAILED(hr = open_adapter(&args))) return hr;
-    driver_adapter = args.hAdapter;
-    if (!adapter_functions.pfnGetSupportedVersions || !adapter_functions.pfnGetCaps
-            || !adapter_functions.pfnCalcPrivateDeviceSize || !adapter_functions.pfnCreateDevice
-            || !adapter_functions.pfnCloseAdapter) return DXGI_ERROR_UNSUPPORTED;
-    UINT versions_count = 0;
-    if (FAILED(hr = adapter_functions.pfnGetSupportedVersions(driver_adapter, &versions_count, NULL))) return hr;
-    if (!versions_count || versions_count > 4096) return E_FAIL;
-    UINT64 *versions = static_cast<UINT64 *>(HeapAlloc(GetProcessHeap(), 0, versions_count * sizeof(*versions)));
-    if (!versions) return E_OUTOFMEMORY;
-    UINT capacity = versions_count;
-    hr = adapter_functions.pfnGetSupportedVersions(driver_adapter, &versions_count, versions);
-    bool supported = false, supported11_1 = false;
-    if (SUCCEEDED(hr) && versions_count <= capacity)
-        for (UINT i = 0; i < versions_count; ++i)
+    UINT ddi10_interface = 0;
+    UINT ddi10_version = 0;
+    if (open_10_2)
+    {
+        args.Interface = NATIVE_WDDM20_INTERFACE;
+        args.Version = NATIVE_WDDM20_BUILD << 16;
+        args.pAdapterFuncs_2 = &adapter_functions;
+        if (FAILED(hr = open_adapter(&args))) return hr;
+    }
+    else
+    {
+        /* OpenAdapter10-only drivers negotiate directly via Interface/Version.
+         * Probe D3D10.1 first, then fall back to D3D10.0. */
+        static const struct
         {
-            if (versions[i] == ((UINT64)D3D11_0_DDI_INTERFACE_VERSION << 32 | (UINT64)D3D11_0_DDI_BUILD_VERSION << 16)) supported = true;
-            if (versions[i] == D3D11_1_DDI_SUPPORTED) supported11_1 = true;
-            if (versions[i] == ((UINT64)NATIVE_WDDM20_INTERFACE << 32 | (UINT64)NATIVE_WDDM20_BUILD << 16))
-                wddm20 = true;
+            UINT iface;
+            UINT version;
+            bool is_10_1;
+        } legacy_probes[] = {
+            { D3D10_1_DDI_INTERFACE_VERSION, D3D10_1_DDI_BUILD_VERSION << 16, true },
+            { D3D10_0_DDI_INTERFACE_VERSION, D3D10_0_DDI_BUILD_VERSION << 16, false },
+        };
+        hr = DXGI_ERROR_UNSUPPORTED;
+        for (UINT i = 0; i < ARRAYSIZE(legacy_probes); ++i)
+        {
+            ZeroMemory(&adapter10_functions, sizeof(adapter10_functions));
+            args.hAdapter.pDrvPrivate = NULL;
+            args.Interface = legacy_probes[i].iface;
+            args.Version = legacy_probes[i].version;
+            args.pAdapterFuncs = &adapter10_functions;
+            hr = open_adapter(&args);
+            if (SUCCEEDED(hr))
+            {
+                ddi10 = true;
+                ddi10_1 = legacy_probes[i].is_10_1;
+                ddi10_interface = legacy_probes[i].iface;
+                ddi10_version = legacy_probes[i].version;
+                break;
+            }
         }
-    HeapFree(GetProcessHeap(), 0, versions);
-    if (!wddm20 && supported11_1) wddm20 = ddi11_1 = true;
-    if (!supported && !wddm20) return DXGI_ERROR_UNSUPPORTED;
+        if (FAILED(hr)) return hr;
+        adapter_functions.pfnCalcPrivateDeviceSize = adapter10_functions.pfnCalcPrivateDeviceSize;
+        adapter_functions.pfnCreateDevice = adapter10_functions.pfnCreateDevice;
+        adapter_functions.pfnCloseAdapter = adapter10_functions.pfnCloseAdapter;
+    }
+    driver_adapter = args.hAdapter;
+    if (!adapter_functions.pfnCalcPrivateDeviceSize || !adapter_functions.pfnCreateDevice
+            || !adapter_functions.pfnCloseAdapter) return DXGI_ERROR_UNSUPPORTED;
+    if (open_10_2)
+    {
+        if (!adapter_functions.pfnGetSupportedVersions || !adapter_functions.pfnGetCaps)
+            return DXGI_ERROR_UNSUPPORTED;
+        UINT versions_count = 0;
+        if (FAILED(hr = adapter_functions.pfnGetSupportedVersions(driver_adapter, &versions_count, NULL))) return hr;
+        if (!versions_count || versions_count > 4096) return E_FAIL;
+        UINT64 *versions = static_cast<UINT64 *>(HeapAlloc(GetProcessHeap(), 0, versions_count * sizeof(*versions)));
+        if (!versions) return E_OUTOFMEMORY;
+        UINT capacity = versions_count;
+        hr = adapter_functions.pfnGetSupportedVersions(driver_adapter, &versions_count, versions);
+        bool supported = false, supported11_1 = false;
+        UINT ddi10_rank = 0;
+        if (SUCCEEDED(hr) && versions_count <= capacity)
+            for (UINT i = 0; i < versions_count; ++i)
+            {
+                if (versions[i] == ((UINT64)D3D11_0_DDI_INTERFACE_VERSION << 32 | (UINT64)D3D11_0_DDI_BUILD_VERSION << 16)) supported = true;
+                if (versions[i] == D3D11_1_DDI_SUPPORTED) supported11_1 = true;
+                if (versions[i] == ((UINT64)NATIVE_WDDM20_INTERFACE << 32 | (UINT64)NATIVE_WDDM20_BUILD << 16))
+                    wddm20 = true;
+                UINT iface = static_cast<UINT>(versions[i] >> 32);
+                UINT rank = 0;
+                switch (iface)
+                {
+                    case D3D10_1_7_DDI_INTERFACE_VERSION: rank = 6; break;
+                    case D3D10_1_x_DDI_INTERFACE_VERSION: rank = 5; break;
+                    case D3D10_1_DDI_INTERFACE_VERSION:   rank = 4; break;
+                    case D3D10_0_7_DDI_INTERFACE_VERSION: rank = 3; break;
+                    case D3D10_0_x_DDI_INTERFACE_VERSION: rank = 2; break;
+                    case D3D10_0_DDI_INTERFACE_VERSION:   rank = 1; break;
+                    default: break;
+                }
+                if (rank > ddi10_rank)
+                {
+                    ddi10_rank = rank;
+                    ddi10_interface = iface;
+                    ddi10_version = static_cast<UINT>(versions[i]);
+                }
+            }
+        HeapFree(GetProcessHeap(), 0, versions);
+        if (!wddm20 && supported11_1) wddm20 = ddi11_1 = true;
+        if (!supported && !wddm20)
+        {
+            if (!ddi10_rank) return DXGI_ERROR_UNSUPPORTED;
+            ddi10 = true;
+            ddi10_1 = ddi10_rank >= 4;
+        }
+    }
 
     D3D11DDI_3DPIPELINESUPPORT_CAPS pipeline = {};
     D3D10_2DDIARG_GETCAPS caps = {};
-    caps.Type = D3D11DDICAPS_3DPIPELINESUPPORT;
-    caps.pData = &pipeline;
-    caps.DataSize = sizeof(pipeline);
-    if (FAILED(hr = adapter_functions.pfnGetCaps(driver_adapter, &caps))) return hr;
+    if (adapter_functions.pfnGetCaps)
+    {
+        caps.Type = D3D11DDICAPS_3DPIPELINESUPPORT;
+        caps.pData = &pipeline;
+        caps.DataSize = sizeof(pipeline);
+        hr = adapter_functions.pfnGetCaps(driver_adapter, &caps);
+        if (FAILED(hr) && !ddi10) return hr;
+        if (FAILED(hr)) pipeline.Caps = 0;
+    }
+    if (ddi10 && !pipeline.Caps)
+    {
+        pipeline.Caps = D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_0);
+        if (ddi10_1)
+            pipeline.Caps |= D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_1);
+    }
 
-    D3D11DDI_THREADING_CAPS threading = {};
-    caps.Type = D3D11DDICAPS_THREADING;
-    caps.pData = &threading;
-    caps.DataSize = sizeof(threading);
-    if (SUCCEEDED(adapter_functions.pfnGetCaps(driver_adapter, &caps)))
-        threading_caps = threading.Caps;
+    if (!ddi10 && adapter_functions.pfnGetCaps)
+    {
+        D3D11DDI_THREADING_CAPS threading = {};
+        caps.Type = D3D11DDICAPS_THREADING;
+        caps.pData = &threading;
+        caps.DataSize = sizeof(threading);
+        if (SUCCEEDED(adapter_functions.pfnGetCaps(driver_adapter, &caps)))
+            threading_caps = threading.Caps;
 
-    D3D11DDI_SHADER_CAPS shader = {};
-    caps.Type = D3D11DDICAPS_SHADER;
-    caps.pData = &shader;
-    caps.DataSize = sizeof(shader);
-    if (SUCCEEDED(adapter_functions.pfnGetCaps(driver_adapter, &caps)))
-        shader_caps = shader.Caps;
+        D3D11DDI_SHADER_CAPS shader = {};
+        caps.Type = D3D11DDICAPS_SHADER;
+        caps.pData = &shader;
+        caps.DataSize = sizeof(shader);
+        if (SUCCEEDED(adapter_functions.pfnGetCaps(driver_adapter, &caps)))
+            shader_caps = shader.Caps;
+    }
 
     if (wddm20)
     {
@@ -2778,6 +2955,7 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
             case D3D_FEATURE_LEVEL_12_1: level = D3DWDDM2_0DDI_3DPIPELINELEVEL_12_1; break;
             default: continue;
         }
+        if (ddi10 && level > (ddi10_1 ? D3D11DDI_3DPIPELINELEVEL_10_1 : D3D11DDI_3DPIPELINELEVEL_10_0)) continue;
         if (level > D3D11DDI_3DPIPELINELEVEL_11_0 && !wddm20) continue;
         if (level > D3D11_1DDI_3DPIPELINELEVEL_11_1 && ddi11_1) continue;
         if (!(pipeline.Caps & D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(level))) continue;
@@ -2791,6 +2969,7 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     create.hAdapter = km_adapter;
     if (FAILED(hr = StatusToHresult(D3DKMTCreateDevice(&create)))) return hr;
     km_device = create.hDevice;
+    WatchRemoval();
     runtime = LoadLibraryW(L"d3dumdrt.dll");
     if (!runtime) return HRESULT_FROM_WIN32(GetLastError());
     typedef HRESULT (WINAPI *CreateCallbacks)(D3DKMT_HANDLE, D3DKMT_HANDLE, D3DDDI_DEVICECALLBACKS *, HANDLE *);
@@ -2818,26 +2997,33 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     if (FAILED(hr = create_callbacks(km_adapter, km_device, &kernel_callbacks, &runtime_device))) return hr;
 
     D3D10DDIARG_CALCPRIVATEDEVICESIZE size_args = {};
-    size_args.Interface = ddi11_1 ? D3D11_1_DDI_INTERFACE_VERSION : wddm20 ? NATIVE_WDDM20_INTERFACE : D3D11_0_DDI_INTERFACE_VERSION;
-    size_args.Version = (ddi11_1 ? D3D11_1_DDI_BUILD_VERSION : wddm20 ? NATIVE_WDDM20_BUILD : D3D11_0_DDI_BUILD_VERSION) << 16;
-    size_args.Flags = ((pipeline_level << D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_SHIFT)
-            & D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_MASK)
-            | ((pipeline_level << D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_SHIFT2)
-            & D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_MASK2);
-    if (creation_flags & D3D11_CREATE_DEVICE_SINGLETHREADED)
+    size_args.Interface = ddi10 ? ddi10_interface
+            : ddi11_1 ? D3D11_1_DDI_INTERFACE_VERSION
+            : wddm20 ? NATIVE_WDDM20_INTERFACE : D3D11_0_DDI_INTERFACE_VERSION;
+    size_args.Version = ddi10 ? ddi10_version
+            : ((ddi11_1 ? D3D11_1_DDI_BUILD_VERSION : wddm20 ? NATIVE_WDDM20_BUILD : D3D11_0_DDI_BUILD_VERSION) << 16);
+    const bool win7_device_flags = !ddi10 || ddi10_interface == D3D10_0_7_DDI_INTERFACE_VERSION
+            || ddi10_interface == D3D10_1_7_DDI_INTERFACE_VERSION;
+    if (!ddi10)
+    {
+        size_args.Flags = ((pipeline_level << D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_SHIFT)
+                & D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_MASK)
+                | ((pipeline_level << D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_SHIFT2)
+                & D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_MASK2);
+    }
+    if (win7_device_flags && (creation_flags & D3D11_CREATE_DEVICE_SINGLETHREADED))
         size_args.Flags |= D3D11DDI_CREATEDEVICE_FLAG_SINGLETHREADED;
     SIZE_T private_size = adapter_functions.pfnCalcPrivateDeviceSize(driver_adapter, &size_args);
     if (!private_size) return E_FAIL;
-    SIZE_T prefix_size = wddm20 ? sizeof(NativeWddm20DeviceHeader) : 0;
+    SIZE_T prefix_size = (wddm20 || ddi10) ? sizeof(NativeWddm20DeviceHeader) : 0;
     if (private_size > MAXULONG_PTR - prefix_size) return E_OUTOFMEMORY;
     driver_device_storage = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, private_size + prefix_size);
     if (!driver_device_storage) return E_OUTOFMEMORY;
     driver_device.pDrvPrivate = static_cast<BYTE *>(driver_device_storage) + prefix_size;
-    if (wddm20)
-    {
+    if (wddm20 || ddi10)
         static_cast<NativeWddm20DeviceHeader *>(driver_device_storage)->device = this;
+    if (wddm20)
         NativeWddm20InitializeCallbacks(this);
-    }
     NativeInitializeCoreLayerCallbacks(core_callbacks);
     dxgi_callbacks.pfnPresentCb = NativePresent;
     D3D10DDIARG_CREATEDEVICE create_args = {};
@@ -2846,13 +3032,27 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     create_args.Version = size_args.Version;
     create_args.Flags = size_args.Flags;
     create_args.pKTCallbacks = &kernel_callbacks;
-    create_args.p11DeviceFuncs = ddi11_1 ? reinterpret_cast<D3D11DDI_DEVICEFUNCS *>(&ddi11_1_functions)
-            : wddm20 ? reinterpret_cast<D3D11DDI_DEVICEFUNCS *>(&wddm20_functions) : &functions;
+    if (ddi10)
+    {
+        if (ddi10_1) create_args.p10_1DeviceFuncs = &ddi10_1_functions;
+        else create_args.pDeviceFuncs = &ddi10_functions;
+    }
+    else
+    {
+        create_args.p11DeviceFuncs = ddi11_1 ? reinterpret_cast<D3D11DDI_DEVICEFUNCS *>(&ddi11_1_functions)
+                : wddm20 ? reinterpret_cast<D3D11DDI_DEVICEFUNCS *>(&wddm20_functions) : &functions;
+    }
     create_args.hDrvDevice = driver_device;
     create_args.hRTCoreLayer.handle = this;
-    create_args.p11UMCallbacks = wddm20 && !ddi11_1 ? reinterpret_cast<D3D11DDI_CORELAYER_DEVICECALLBACKS *>(&wddm20_callbacks) : &core_callbacks;
+    if (ddi10)
+        create_args.pUMCallbacks = reinterpret_cast<const D3D10DDI_CORELAYER_DEVICECALLBACKS *>(&core_callbacks);
+    else
+        create_args.p11UMCallbacks = wddm20 && !ddi11_1 ? reinterpret_cast<D3D11DDI_CORELAYER_DEVICECALLBACKS *>(&wddm20_callbacks) : &core_callbacks;
     create_args.DXGIBaseDDI.pDXGIBaseCallbacks = &dxgi_callbacks;
-    create_args.DXGIBaseDDI.pDXGIDDIBaseFunctions2 = wddm20 ? reinterpret_cast<DXGI1_1_DDI_BASE_FUNCTIONS *>(&wddm20_dxgi) : &dxgi_functions;
+    if (ddi10)
+        create_args.DXGIBaseDDI.pDXGIDDIBaseFunctions = reinterpret_cast<DXGI_DDI_BASE_FUNCTIONS *>(&dxgi_functions);
+    else
+        create_args.DXGIBaseDDI.pDXGIDDIBaseFunctions2 = wddm20 ? reinterpret_cast<DXGI1_1_DDI_BASE_FUNCTIONS *>(&wddm20_dxgi) : &dxgi_functions;
     if (wddm20) create_args.ppfnRetrieveSubObject = &retrieve_subobject;
     if (FAILED(hr = adapter_functions.pfnCreateDevice(driver_adapter, &create_args)))
     {
@@ -2860,6 +3060,7 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
         return hr;
     }
     driver_created = true;
+    if (ddi10) NativeDdi10InstallFunctions(this);
     if (ddi11_1) NativeDdi11_1BridgeFunctions(this);
     if (wddm20) NativeWddm20InstallFunctions(this);
     if (ddi11_1) NativeDdi11_1InstallViewFunctions(this);
@@ -2925,6 +3126,29 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateSurface(const DXGI_SURFACE_DESC *d
 
 extern "C" void d3d11_native_on12_free(IUnknown *on12);
 
+static SRWLOCK native_present_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE native_present_answered = CONDITION_VARIABLE_INIT;
+static NativeDevice *native_present_devices;
+
+void NativeDevice::AcceptAnswers()
+{
+    AcquireSRWLockExclusive(&native_present_lock);
+    next_presenting = native_present_devices;
+    native_present_devices = this;
+    ReleaseSRWLockExclusive(&native_present_lock);
+}
+
+void NativeDevice::RefuseAnswers()
+{
+    AcquireSRWLockExclusive(&native_present_lock);
+    assert(!pending_present);
+    assert(!unanswered);
+    NativeDevice **link = &native_present_devices;
+    while (*link != this) link = &(*link)->next_presenting;
+    *link = next_presenting;
+    ReleaseSRWLockExclusive(&native_present_lock);
+}
+
 NativeDevice::~NativeDevice()
 {
     clearing = true;
@@ -2970,12 +3194,18 @@ NativeDevice::~NativeDevice()
         HeapFree(GetProcessHeap(), 0, default_sampler.pDrvPrivate);
     }
     if (driver_created && functions.pfnDestroyDevice) functions.pfnDestroyDevice(driver_device);
+    RefuseAnswers();
     if (runtime_device && destroy_callbacks)
     {
         HRESULT hr = destroy_callbacks(runtime_device);
         if (FAILED(hr)) ERR("Native UMD retained runtime objects at device teardown: %#lx.\n", hr);
     }
     HeapFree(GetProcessHeap(), 0, driver_device_storage);
+    if (removal_fence)
+    {
+        D3DKMT_DESTROYSYNCHRONIZATIONOBJECT args = {removal_fence};
+        D3DKMTDestroySynchronizationObject(&args);
+    }
     if (km_device)
     {
         D3DKMT_DESTROYDEVICE args = {};
@@ -3164,6 +3394,27 @@ HRESULT STDMETHODCALLTYPE NativeDevice::SetPrivateData(REFGUID guid, UINT size, 
 HRESULT STDMETHODCALLTYPE NativeDevice::SetPrivateDataInterface(REFGUID guid, const IUnknown *object) { NativeLock guard(this); return private_data.Set(guid, sizeof(object), &object, const_cast<IUnknown *>(object)); }
 D3D_FEATURE_LEVEL STDMETHODCALLTYPE NativeDevice::GetFeatureLevel() { return feature_level; }
 UINT STDMETHODCALLTYPE NativeDevice::GetCreationFlags() { return flags; }
+/* The kernel signals the monitored fences of a lost device to the maximum value, so one read tells whether it is gone. */
+void NativeDevice::WatchRemoval()
+{
+    D3DKMT_CREATESYNCHRONIZATIONOBJECT2 create = {};
+    create.hDevice = km_device;
+    create.Info.Type = D3DDDI_MONITORED_FENCE;
+    create.Info.Flags.NoGPUAccess = 1;
+    if (FAILED(StatusToHresult(D3DKMTCreateSynchronizationObject2(&create)))) return;
+    removal_fence = create.hSyncObject;
+    removal_value = static_cast<const volatile UINT64 *>(create.Info.MonitoredFence.FenceValueCPUVirtualAddress);
+}
+
+bool NativeDevice::Lost(bool pending)
+{
+    if (FAILED(removed.Reason())) return true;
+    /* An adapter without monitored fences is asked only while the caller has to wait. */
+    if (removal_value ? *removal_value != ~0ull : !pending) return false;
+    GetDeviceRemovedReason();
+    return FAILED(removed.Reason());
+}
+
 HRESULT STDMETHODCALLTYPE NativeDevice::GetDeviceRemovedReason()
 {
     NativeLock guard(this);
@@ -3831,7 +4082,7 @@ static const UINT native_plain_texture_flags = D3D11_RESOURCE_MISC_GENERATE_MIPS
         | D3D11_RESOURCE_MISC_RESTRICT_SHARED_RESOURCE_DRIVER | D3D11_RESOURCE_MISC_GUARDED;
 
 /* The flags that textures of every dimension take under the same conditions. */
-static bool NativeTextureFlagsValid(D3D_FEATURE_LEVEL feature_level, UINT misc, D3D11_USAGE usage, UINT bind, UINT cpu_access)
+static bool NativeTextureFlagsValid(D3D_FEATURE_LEVEL feature_level, bool ddi10, UINT misc, D3D11_USAGE usage, UINT bind, UINT cpu_access)
 {
     const UINT sharing = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
     const UINT generated = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
@@ -3840,6 +4091,7 @@ static bool NativeTextureFlagsValid(D3D_FEATURE_LEVEL feature_level, UINT misc, 
     if ((misc & D3D11_RESOURCE_MISC_GENERATE_MIPS) && (bind & generated) != generated) return false;
     if ((misc & D3D11_RESOURCE_MISC_RESOURCE_CLAMP) && (feature_level < D3D_FEATURE_LEVEL_11_0 || cpu_access
             || (misc & (D3D11_RESOURCE_MISC_GENERATE_MIPS | sharing)))) return false;
+    if (ddi10 && (misc & D3D11_RESOURCE_MISC_RESTRICT_SHARED_RESOURCE_DRIVER)) return false;
     if ((misc & (D3D11_RESOURCE_MISC_RESTRICT_SHARED_RESOURCE | D3D11_RESOURCE_MISC_RESTRICT_SHARED_RESOURCE_DRIVER))
             && !(misc & sharing)) return false;
     return usage != D3D11_USAGE_STAGING || !bind;
@@ -3887,6 +4139,9 @@ bool NativeDevice::BufferFlagsValid(const D3D11_BUFFER_DESC &desc) const
 
     if (TiledResourcesTier() != D3D11_TILED_RESOURCES_NOT_SUPPORTED) known_misc |= tiled;
     if (wddm20 && !ddi11_1) known_misc |= D3D11_RESOURCE_MISC_HW_PROTECTED;
+    if (ddi10 && ((bind & (D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_DECODER | D3D11_BIND_VIDEO_ENCODER | 0x100))
+            || (misc & (raw | structured | D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS))))
+        return false;
     if ((bind & ~known_binds) || (misc & ~known_misc)) return false;
     if (!NativeUsageValid(desc.Usage, bind, desc.CPUAccessFlags, MapOnDefaultBuffers() && (bind & views) && !(bind & ~views)
             && !(misc & ~(raw | structured)))) return false;
@@ -3935,7 +4190,8 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateBuffer(const D3D11_BUFFER_DESC *de
 }
 
 HRESULT NativeDevice::CreateBufferObject(const D3D11_BUFFER_DESC &normalized,
-        const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out)
+        const D3D11_SUBRESOURCE_DATA *initial, ID3D11Buffer **out,
+        D3D11_1DDI_VIDEO_DECODER_BUFFER_TYPE decoder_buffer_type)
 {
     NativeLock guard(this);
     NativeBuffer *buffer = new NativeBuffer(this);
@@ -3961,6 +4217,7 @@ HRESULT NativeDevice::CreateBufferObject(const D3D11_BUFFER_DESC &normalized,
     args.SampleDesc.Count = 1;
     args.MipLevels = args.ArraySize = 1;
     args.ByteStride = normalized.StructureByteStride;
+    args.DecoderBufferType = decoder_buffer_type;
     SIZE_T size = functions.pfnCalcPrivateResourceSize(driver_device, &args);
     buffer->handle.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
     if (!buffer->handle.pDrvPrivate) { buffer->Release(); return E_OUTOFMEMORY; }
@@ -4075,7 +4332,13 @@ static NativeTexture2D *NativeTexture(ID3D11Resource *resource, NativeDevice *de
 static void NativeWaitPendingRelease(NativeTexture2D *texture)
 {
     if (!texture || !texture->pending_release) return;
-    WaitForSingleObject(texture->pending_release, 5000);
+    WaitForSingleObject(texture->pending_release, texture->pending_scanout ? INFINITE : 5000);
+    if (texture->pending_scanout)
+    {
+        WaitForSingleObject(texture->pending_scanout, INFINITE);
+        CloseHandle(texture->pending_scanout);
+        texture->pending_scanout = NULL;
+    }
     CloseHandle(texture->pending_release);
     texture->pending_release = NULL;
     InterlockedDecrement(&texture->device->pending_releases);
@@ -4146,7 +4409,7 @@ HRESULT NativeDevice::ValidateTextureBindings(DXGI_FORMAT format, UINT bind, D3D
 {
     UINT allowed = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET
             | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS;
-    if (dimension == D3D10DDIRESOURCE_TEXTURE2D) allowed |= D3D11_BIND_DECODER | D3D11_BIND_VIDEO_ENCODER;
+    if (dimension == D3D10DDIRESOURCE_TEXTURE2D && !ddi10) allowed |= D3D11_BIND_DECODER | D3D11_BIND_VIDEO_ENCODER;
     if ((bind & ~allowed) || format == DXGI_FORMAT_R1_UNORM) return E_INVALIDARG;
     bool typed_depth = NativeDepthResourceFormat(format) != DXGI_FORMAT_UNKNOWN;
     bool depth_stencil_family = (format >= DXGI_FORMAT_R32G8X24_TYPELESS && format <= DXGI_FORMAT_X32_TYPELESS_G8X24_UINT)
@@ -4215,7 +4478,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateTexture1D(const D3D11_TEXTURE1D_DE
     if (FAILED(validation)) return validation;
     if (input->MiscFlags & ~native_plain_texture_flags) return E_INVALIDARG;
     if (!NativeUsageValid(input->Usage, input->BindFlags, input->CPUAccessFlags, false)
-            || !NativeTextureFlagsValid(feature_level, input->MiscFlags, input->Usage, input->BindFlags, input->CPUAccessFlags)
+            || !NativeTextureFlagsValid(feature_level, ddi10, input->MiscFlags, input->Usage, input->BindFlags, input->CPUAccessFlags)
             || (input->Usage == D3D11_USAGE_IMMUTABLE && !initial)
             || (input->Usage == D3D11_USAGE_DYNAMIC && input->ArraySize != 1)) return E_INVALIDARG;
     UINT maximum_mips = 1;
@@ -4304,7 +4567,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateTexture3D(const D3D11_TEXTURE3D_DE
     if (FAILED(validation)) return validation;
     if (input->MiscFlags & ~(native_plain_texture_flags | D3D11_RESOURCE_MISC_TILED)) return E_INVALIDARG;
     if (!NativeUsageValid(input->Usage, input->BindFlags, input->CPUAccessFlags, false)
-            || !NativeTextureFlagsValid(feature_level, input->MiscFlags, input->Usage, input->BindFlags, input->CPUAccessFlags)
+            || !NativeTextureFlagsValid(feature_level, ddi10, input->MiscFlags, input->Usage, input->BindFlags, input->CPUAccessFlags)
             || (input->Usage == D3D11_USAGE_IMMUTABLE && !initial)) return E_INVALIDARG;
     if ((input->MiscFlags & D3D11_RESOURCE_MISC_TILED) && (TiledResourcesTier() < D3D11_TILED_RESOURCES_TIER_3
             || !NativeTiledFlagsValid(input->MiscFlags, input->Usage, initial))) return E_INVALIDARG;
@@ -4389,7 +4652,7 @@ static bool NativeShareableFormat(DXGI_FORMAT format, D3D_FEATURE_LEVEL level)
 
 HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
         const D3D11_SUBRESOURCE_DATA *initial, ID3D11Texture2D **out,
-        bool present, const DXGI_DDI_PRIMARY_DESC *primary)
+        bool present, DXGI_DDI_PRIMARY_DESC *primary)
 {
     if (out) *out = NULL;
     UINT dimension_limit = feature_level >= D3D_FEATURE_LEVEL_11_0 ? 16384 : 8192;
@@ -4419,11 +4682,12 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
     if (FAILED(validation)) return validation;
     UINT known_misc = native_plain_texture_flags | D3D11_RESOURCE_MISC_TEXTURECUBE | D3D11_RESOURCE_MISC_GDI_COMPATIBLE
             | D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_RESTRICTED_CONTENT;
+    if (ddi10) known_misc &= ~D3D11_RESOURCE_MISC_RESTRICTED_CONTENT;
     if (TiledResourcesTier() != D3D11_TILED_RESOURCES_NOT_SUPPORTED) known_misc |= D3D11_RESOURCE_MISC_TILED;
     if (wddm20 && !ddi11_1) known_misc |= D3D11_RESOURCE_MISC_HW_PROTECTED;
     if (input->MiscFlags & ~known_misc) return E_INVALIDARG;
     if (!NativeUsageValid(input->Usage, input->BindFlags, input->CPUAccessFlags, false)
-            || !NativeTextureFlagsValid(feature_level, input->MiscFlags, input->Usage, input->BindFlags, input->CPUAccessFlags)
+            || !NativeTextureFlagsValid(feature_level, ddi10, input->MiscFlags, input->Usage, input->BindFlags, input->CPUAccessFlags)
             || (input->Usage == D3D11_USAGE_IMMUTABLE && !initial)
             || (input->Usage == D3D11_USAGE_DYNAMIC && input->ArraySize != 1)) return E_INVALIDARG;
     if ((input->MiscFlags & (D3D11_RESOURCE_MISC_RESTRICTED_CONTENT | D3D11_RESOURCE_MISC_HW_PROTECTED))
@@ -4509,30 +4773,27 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
     args.Usage = input->Usage;
     args.BindFlags = input->BindFlags & ~D3D11_BIND_UNORDERED_ACCESS;
     if (input->BindFlags & D3D11_BIND_UNORDERED_ACCESS) args.BindFlags |= 0x100;
-    if (present) args.BindFlags |= D3D10_DDI_BIND_PRESENT;
-    if (present && !primary) args.BindFlags |= D3D10_DDI_BIND_SHADER_RESOURCE;
     args.MapFlags = input->CPUAccessFlags >> 16;
     args.MiscFlags = NativeDriverMiscFlags(input->MiscFlags);
-    if (present && !primary) args.MiscFlags |= D3D10_DDI_RESOURCE_MISC_SHARED;
-    if (primary && wddm20 && !ddi11_1) args.MiscFlags |= D3DWDDM2_0DDI_RESOURCE_MISC_DISPLAYABLE_SURFACE;
+    BOOL shared_present = NativePresentBindings(&args, present, primary, wddm20 && !ddi11_1);
     args.Format = input->Format;
     args.SampleDesc = input->SampleDesc;
     args.MipLevels = mip_count;
     args.ArraySize = input->ArraySize;
     if (input->MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) args.ArraySize -= input->ArraySize % 6;
-    args.pPrimaryDesc = const_cast<DXGI_DDI_PRIMARY_DESC *>(primary);
     SIZE_T size = functions.pfnCalcPrivateResourceSize(driver_device, &args);
     texture->handle.pDrvPrivate = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 1);
     texture->mapped = static_cast<BYTE *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, mip_count * input->ArraySize));
     if (!texture->handle.pDrvPrivate || !texture->mapped) { texture->Release(); return E_OUTOFMEMORY; }
-    NativeSharedTextureData shared_data = {native_shared_texture_signature, 1, texture->desc};
+    NativeProjectedTextureData projected = {{native_shared_texture_signature, 1, texture->desc}, display_luid};
+    NativeSharedTextureData &shared_data = projected.texture;
     D3DKMT_CREATEALLOCATIONFLAGS allocation_flags = {};
     allocation_flags.CreateShared = !!(input->MiscFlags & (D3D11_RESOURCE_MISC_SHARED
-            | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)) || (present && !primary);
+            | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)) || shared_present;
     allocation_flags.NtSecuritySharing = !!(input->MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE);
     if (allocation_flags.CreateShared && !(input->MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))
         shared_data.desc.MiscFlags |= D3D11_RESOURCE_MISC_SHARED;
-    if (present && !primary) shared_data.desc.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
+    if (shared_present) shared_data.desc.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
     if ((input->MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX) && (input->MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE))
     {
         HRESULT keyed_hr = NativeCreateNtKeyedMutex(km_device, &texture->keyed_mutex, &texture->dxgi_keyed_mutex.sync);
@@ -4544,7 +4805,9 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
                 &shared_data.keyed_mutex, &shared_data.keyed_sync);
         if (FAILED(keyed_hr)) { texture->Release(); return keyed_hr; }
     }
-    HRESULT hr = register_resource(runtime_device, texture->runtime_handle.handle, allocation_flags, &shared_data, sizeof(shared_data));
+    bool expose_display = allocation_flags.CreateShared && !present && (display_luid.LowPart || display_luid.HighPart);
+    HRESULT hr = register_resource(runtime_device, texture->runtime_handle.handle, allocation_flags, &projected,
+            expose_display ? sizeof(projected) : sizeof(shared_data));
     if (FAILED(hr))
     {
         WARN("Failed to register native texture, hr %#lx.\n", hr);
@@ -4609,7 +4872,9 @@ static HRESULT NativeOpenSharedObject(NativeDevice *device, D3DKMT_OPENRESOURCE 
     object->registered = true;
     device->BeginCall();
     device->functions.pfnOpenResource(device->driver_device, &args, object->handle, object->runtime_handle);
-    if (SUCCEEDED(hr = device->operation_error))
+    hr = device->operation_error;
+    if (FAILED(hr)) NativeDestroyFailedOpenResource(device, object->runtime_handle);
+    if (SUCCEEDED(hr))
     {
         object->created = true;
         if (keyed_mutex)
@@ -4732,11 +4997,13 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
     }
     if (FAILED(hr)) return hr;
     if ((query.PrivateRuntimeDataSize != sizeof(NativeSharedTextureData)
+            && query.PrivateRuntimeDataSize != sizeof(NativeProjectedTextureData)
             && query.PrivateRuntimeDataSize != sizeof(NativeSharedResourceData)
             && query.PrivateRuntimeDataSize != sizeof(Native12SharedObjectData)
             && query.PrivateRuntimeDataSize != sizeof(DWM_DX_SHARED_SURFACE_INFO)) || !query.NumAllocations
             || query.NumAllocations > ~0u / sizeof(D3DDDI_OPENALLOCATIONINFO)) return DXGI_ERROR_UNSUPPORTED;
-    NativeSharedTextureData data = {};
+    NativeProjectedTextureData projected = {};
+    NativeSharedTextureData &data = projected.texture;
     NativeSharedResourceData resource_data = {};
     Native12SharedObjectData object12 = {};
     DWM_DX_SHARED_SURFACE_INFO composition_data = {};
@@ -4745,7 +5012,8 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
     open.hDevice = km_device;
     open.hGlobalShare = query.hGlobalShare;
     open.NumAllocations = query.NumAllocations;
-    open.pPrivateRuntimeData = query.PrivateRuntimeDataSize == sizeof(data) ? static_cast<void *>(&data)
+    open.pPrivateRuntimeData = query.PrivateRuntimeDataSize == sizeof(data) || query.PrivateRuntimeDataSize == sizeof(projected)
+            ? static_cast<void *>(&projected)
             : query.PrivateRuntimeDataSize == sizeof(resource_data) ? static_cast<void *>(&resource_data)
             : query.PrivateRuntimeDataSize == sizeof(object12) ? static_cast<void *>(&object12)
             : static_cast<void *>(&composition_data);
@@ -4863,7 +5131,9 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
                 texture->registered = true;
                 BeginCall();
                 functions.pfnOpenResource(driver_device, &args, texture->handle, texture->runtime_handle);
-                if (SUCCEEDED(hr = operation_error))
+                hr = operation_error;
+                if (FAILED(hr)) NativeDestroyFailedOpenResource(this, texture->runtime_handle);
+                if (SUCCEEDED(hr))
                 {
                     texture->created = true;
                     if (opened_mutex)
@@ -6183,6 +6453,8 @@ void NativeContext::Update(ID3D11Resource *resource, UINT subresource, const D3D
             || subresource >= texture->desc.MipLevels * texture->desc.ArraySize) return;
     /* FIXME: an update box past the subresource is dropped; Windows 11 behaviour (drop or clip) is unmeasured */
     if (!NativeChromaRegionAligned(texture->desc.Format, box, 0, 0) || !NativeBoxInside(texture, subresource, box)) return;
+    /* Only volumes have a depth pitch; drivers look for the second plane of a video texture there. */
+    if (texture->dimension != D3D10DDIRESOURCE_TEXTURE3D) depth_pitch = 0;
     NativeLock guard(device);
     NativeWaitPendingRelease(resource, device);
     UINT level = subresource % texture->desc.MipLevels, edge = NativeBlockEdge(texture->desc.Format);
@@ -7037,6 +7309,7 @@ public:
             modern[i].SystemValue = static_cast<D3D10_SB_NAME>(entries[i].SystemValue);
             modern[i].Register = entries[i].Register;
             modern[i].Mask = entries[i].Mask;
+            modern[i].RegisterComponentType = static_cast<D3D10_SB_REGISTER_COMPONENT_TYPE>(ReadDword(entry + 12));
             modern[i].Stream = stream ? ReadDword(data + 8 + i * stride) : 0;
             modern[i].MinPrecision = static_cast<D3D11_SB_OPERAND_MIN_PRECISION>(stride == 32 ? ReadDword(entry + 24) : 0);
         }
@@ -7089,7 +7362,7 @@ public:
             if (modern[i].Stream != stream) continue;
             entries[kept] = entries[i];
             modern[kept] = modern[i];
-            modern[kept++].Stream = 0;
+            ++kept;
         }
         assert(kept <= count);
         signatures.NumOutputSignatureEntries = kept;
@@ -7333,7 +7606,7 @@ HRESULT NativeDevice::CreateShaderView(ID3D11Resource *resource,
         UINT stride = 0;
         if (flags)
         {
-            if (structured || !(buffer->desc.MiscFlags & D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS)
+            if (ddi10 || structured || !(buffer->desc.MiscFlags & D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS)
                     || desc.Format != DXGI_FORMAT_R32_TYPELESS
                     || desc.BufferEx.FirstElement * sizeof(UINT) % D3D11_RAW_UAV_SRV_BYTE_ALIGNMENT) return E_INVALIDARG;
             stride = sizeof(UINT);
@@ -7514,7 +7787,9 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateQuery(const D3D11_QUERY_DESC *desc
         case D3D11_QUERY_OCCLUSION: args.Query = D3D10DDI_QUERY_OCCLUSION; data_size = sizeof(UINT64); break;
         case D3D11_QUERY_TIMESTAMP: args.Query = D3D10DDI_QUERY_TIMESTAMP; data_size = sizeof(UINT64); break;
         case D3D11_QUERY_TIMESTAMP_DISJOINT: args.Query = D3D10DDI_QUERY_TIMESTAMPDISJOINT; data_size = sizeof(D3D11_QUERY_DATA_TIMESTAMP_DISJOINT); break;
-        case D3D11_QUERY_PIPELINE_STATISTICS: args.Query = D3D11DDI_QUERY_PIPELINESTATS; data_size = sizeof(D3D11_QUERY_DATA_PIPELINE_STATISTICS); break;
+        case D3D11_QUERY_PIPELINE_STATISTICS:
+            args.Query = ddi10 ? D3D10DDI_QUERY_PIPELINESTATS : D3D11DDI_QUERY_PIPELINESTATS;
+            data_size = sizeof(D3D11_QUERY_DATA_PIPELINE_STATISTICS); break;
         case D3D11_QUERY_OCCLUSION_PREDICATE:
             args.Query = D3D10DDI_QUERY_OCCLUSIONPREDICATE; data_size = sizeof(BOOL); predicate = true; break;
         case D3D11_QUERY_SO_STATISTICS:
@@ -8223,10 +8498,23 @@ HRESULT STDMETHODCALLTYPE NativeContext::GetData(ID3D11Asynchronous *async, void
     /* An app that only polls with DONOTFLUSH would otherwise wait forever on work the driver still holds back. */
     if (query->pending_polls == NATIVE_QUERY_POLLS_BEFORE_FLUSH) flags &= ~D3D11_ASYNC_GETDATA_DONOTFLUSH;
     device->BeginCall();
-    device->functions.pfnQueryGetData(device->driver_device, query->handle, data, size, flags);
+    if (device->ddi10 && query->desc.Query == D3D11_QUERY_PIPELINE_STATISTICS && data)
+    {
+        D3D10_DDI_QUERY_DATA_PIPELINE_STATISTICS stats10 = {};
+        device->functions.pfnQueryGetData(device->driver_device, query->handle, &stats10, sizeof(stats10), flags);
+        if (SUCCEEDED(device->operation_error))
+        {
+            D3D11_QUERY_DATA_PIPELINE_STATISTICS stats11 = {};
+            memcpy(&stats11, &stats10, sizeof(stats10));
+            memcpy(data, &stats11, sizeof(stats11));
+        }
+    }
+    else
+        device->functions.pfnQueryGetData(device->driver_device, query->handle, data, size, flags);
     bool pending = device->operation_error == DXGI_DDI_ERR_WASSTILLDRAWING || device->operation_error == DXGI_ERROR_WAS_STILL_DRAWING;
     if (!(flags & D3D11_ASYNC_GETDATA_DONOTFLUSH)) query->pending_polls = NATIVE_QUERY_FLUSH_REQUESTED;
     else if (pending && query->pending_polls < NATIVE_QUERY_POLLS_BEFORE_FLUSH) ++query->pending_polls;
+    if (!(flags & D3D11_ASYNC_GETDATA_DONOTFLUSH) && device->Lost(pending)) return DXGI_ERROR_DEVICE_REMOVED;
     return pending ? S_FALSE : device->operation_error;
 }
 
@@ -8313,6 +8601,11 @@ static int NativeTraceCompare(const void *a, const void *b)
 struct NativePublishRecord
 {
     NativePublishRecord *next;
+    NativePublishRecord *next_unanswered;
+    ULONG_PTR token;
+    bool waits_for_answer;
+    RXGK_PRIMARY_FRAME primary;
+    UINT count;
     NativeSwapChain *swapchain;
     bool composition;
     union
@@ -8346,6 +8639,8 @@ static void NativeSetOutputOwned(IDXGIOutput *output, BOOL owned)
     if (set) set(output, owned);
 }
 
+#include "native_capture.h"
+
 class NativeSwapChain final : public IDXGISwapChain4, public IDwmOverlaySwapChain, public NativeAllocation
 {
 public:
@@ -8369,10 +8664,16 @@ public:
     RECT back_damage[16] = {};
     UINT back_presents = 0;
     DWM_DX_SURFACE_EXCHANGE publication = {};
+    /* Queued frames publish after Present returned, so the first one makes sure that the window has a surface */
+    LONG surface_reserved = 0;
+    /* Presents track frames they could not queue, the sending thread those DWM refused; the next one is sent whole */
+    bool present_lost = true, send_lost = true;
     LONG layer_x = 0, layer_y = 0;
     RECT layer_clip = {};
     bool layer_has_clip = false;
     UINT source_width = 0, source_height = 0;
+    DXGI_MODE_ROTATION rotation = DXGI_MODE_ROTATION_IDENTITY;
+    DXGI_COLOR_SPACE_TYPE color_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     /* The overlay planes of the compositor output's present in progress. */
     UINT overlay_count = 0;
     D3DKMT_MULTIPLANE_OVERLAY overlays[DWM_MAX_OVERLAY_PLANES] = {};
@@ -8380,10 +8681,26 @@ public:
      * sets that buffer's release event once it no longer reads it. */
     D3DKMT_HANDLE release_shares[16] = {};
     HANDLE release_events[16] = {};
+    RXGK_PRIMARY_SET primaries = {};
+    HANDLE scanout_done[16] = {};
+    HANDLE ScanoutDone(D3DKMT_HANDLE share, ULONG *slot)
+    {
+        for (ULONG i = 0; i < primaries.Count; ++i)
+        {
+            if (primaries.Shares[i] != share) continue;
+            if (slot) *slot = i;
+            return scanout_done[i];
+        }
+        return NULL;
+    }
     /* Each queued frame holds a distinct buffer, so a chain has at most 16. */
     NativePublishRecord publish_records[16] = {};
     CRITICAL_SECTION publish_lock;
     HANDLE publishes_drained = NULL;
+    struct { DWM_DX_SURFACE_EXCHANGE exchange; RXGK_PRIMARY_FRAME primary; UINT count; HANDLE release; } newest = {};
+    bool newest_waiting = false;
+    HANDLE display = NULL, display_wake = NULL, display_idle = NULL, display_stop = NULL;
+    UINT spare = 0;
     UINT queued_publishes = 0;
     HMODULE retirement_module = NULL;
     UINT present_count = 0;
@@ -8396,7 +8713,8 @@ public:
     HRESULT CheckRequest(UINT, UINT, const DXGI_PRESENT_PARAMETERS *);
     HRESULT PresentMeasured(UINT, UINT, const DXGI_PRESENT_PARAMETERS *);
     HRESULT PaceWindow(UINT interval, UINT flags);
-    bool BuffersBusy();
+    bool TakesAnyBuffer(UINT interval);
+    bool BuffersBusy(UINT interval);
     bool foreign = false, foreign_known = false;
     D3DKMT_HANDLE foreign_share = 0;
     NativeTexture2D *foreign_target = NULL;
@@ -8408,9 +8726,17 @@ public:
     HRESULT EnsureWindowTexture(NativeTexture2D **texture, UINT width, UINT height, bool staging);
     HRESULT WriteWindow(NativeTexture2D *region);
     HRESULT PublishForeign(NativeTexture2D *);
+    bool BeginDirect();
     void DumpTrace();
     bool primary = false;
     bool cross_adapter_primary = false;
+    void FindPrimaryOutput()
+    {
+        assert(primary);
+        if (!DwmGpuOutputDisplay(window, &primary_adapter_luid, &primary_source)) return;
+        cross_adapter_primary = primary_adapter_luid.LowPart != device->adapter_luid.LowPart
+                || primary_adapter_luid.HighPart != device->adapter_luid.HighPart;
+    }
     LUID primary_adapter_luid = {};
     D3DDDI_VIDEO_PRESENT_SOURCE_ID primary_source = 0;
     ID3D11Query *primary_render_query = NULL;
@@ -8475,21 +8801,32 @@ public:
                 Sleep(1);
         }
     }
+    void WaitPrimaryShown(UINT count)
+    {
+        UINT latency = device->maximum_frame_latency ? device->maximum_frame_latency : NATIVE_DEFAULT_LATENCY;
+        if (!NativePrimaryMayBeShown(count, latency)) return;
+        D3DKMT_WAITFORIDLE shown = {};
+        shown.hDevice = device->km_device;
+        NTSTATUS status = D3DKMTWaitForIdle(&shown);
+        if (status != STATUS_SUCCESS) ERR("The display may still read the next buffer, status %#lx.\n", status);
+    }
     bool composition = false;
     ULONGLONG dcomp_surface_token = 0;
     bool dcomp_published = false;
     HRESULT EnsureDCompSurface();
     HRESULT PublishDComp(NativeTexture2D *texture);
     void DestroyDCompSurface();
+    NativeCapture capture;
     bool exclusive = false;
     D3DDDI_VIDEO_PRESENT_SOURCE_ID scanout_source = 0;
-    NativeTexture2D *scanout[3] = {};
-    D3DKMT_HANDLE scanout_allocation[3] = {};
+    NativeTexture2D *scanout[NATIVE_SCANOUT_BUFFERS] = {};
+    D3DKMT_HANDLE scanout_allocation[NATIVE_SCANOUT_BUFFERS] = {};
     UINT scanout_next = 0;
     HRESULT EnterExclusive(IDXGIOutput *output);
     void LeaveExclusive();
     HRESULT FillScanout(NativeTexture2D *source, NativeTexture2D *target);
     HANDLE latency_semaphore = NULL;
+    bool latency_queued = false;
     UINT max_latency = 1;
     bool transport_valid = false;
     bool fullscreen_layout = false;
@@ -8535,9 +8872,10 @@ public:
     }
     ~NativeSwapChain()
     {
-        if (latency_semaphore) CloseHandle(latency_semaphore);
         Detach();
         DrainPublishes();
+        StopDisplay();
+        if (latency_semaphore) CloseHandle(latency_semaphore);
         DumpTrace();
         RetirePublication();
         DestroyDCompSurface();
@@ -8574,7 +8912,7 @@ public:
         if (target) { NativeSetOutputOwned(target, FALSE); target->Release(); target = NULL; }
         if (factory) { factory->Release(); factory = NULL; }
     }
-    HRESULT AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested);
+    HRESULT AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested, bool windowed);
     void DropBuffer(NativeTexture2D *buffer)
     {
         if (!buffer) return;
@@ -8587,19 +8925,35 @@ public:
     }
     static DWORD WINAPI DestroyPending(void *);
     HRESULT RetirePublication();
+    HRESULT ReserveSurface(const DWM_DX_SURFACE_EXCHANGE &exchange);
+    void ReturnReservation();
     HANDLE ReleaseEvent(NativeTexture2D *texture, D3DKMT_HANDLE *share);
     HRESULT CropSource(NativeTexture2D *texture, NativeTexture2D **region);
-    bool Released(NativeTexture2D *texture);
+    HANDLE BusyEvent(NativeTexture2D *texture);
+    bool Released(NativeTexture2D *texture) { return !BusyEvent(texture); }
+    HRESULT TakeFreeBuffer(DWORD timeout);
     HRESULT WaitForRelease(NativeTexture2D *texture);
     bool AllReleased(DWORD timeout);
     void CloseReleaseEvents();
-    HRESULT Publish(NativeTexture2D *);
+    HRESULT Publish(NativeTexture2D *, const DWM_DX_DIRTY &, D3DKMT_HANDLE, UINT);
+    NTSTATUS SendPublication(DWM_DX_SURFACE_EXCHANGE *, const RXGK_PRIMARY_FRAME * = NULL);
     HRESULT FillTransport(UINT, const DXGI_PRESENT_PARAMETERS *);
     HRESULT CarryForward(const DXGI_PRESENT_PARAMETERS *);
     HRESULT Scroll(const DXGI_PRESENT_PARAMETERS *);
-    HRESULT QueuePublish(const DWM_DX_SURFACE_EXCHANGE *, const DWM_DCOMP_EXCHANGE *, HANDLE release);
+    HRESULT SaveBackBuffer(NativeTexture2D **saved);
+    void RestoreDirtyRects(NativeTexture2D *saved, const DXGI_PRESENT_PARAMETERS *parameters);
+    HRESULT QueuePublish(const DWM_DX_SURFACE_EXCHANGE *, const DWM_DCOMP_EXCHANGE *, HANDLE release, const RXGK_PRIMARY_FRAME * = NULL);
     void CompletePublish(NativePublishRecord *);
     void DrainPublishes();
+    bool StartDisplay();
+    void StopDisplay();
+    bool ShowNewest(const NativePublishRecord *);
+    void DisplayLoop();
+    static DWORD WINAPI DisplayMain(void *context)
+    {
+        static_cast<NativeSwapChain *>(context)->DisplayLoop();
+        return 0;
+    }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
     {
         if (!out) return E_INVALIDARG;
@@ -8626,7 +8980,12 @@ public:
         ULONG count = InterlockedDecrement(&references);
         if (count) return count;
         Detach();
-        if (!primary && (queued_publishes || !AllReleased(0))
+        /* The display thread needs the loader lock to end, which the caller can hold. */
+        EnterCriticalSection(&publish_lock);
+        const bool threads = queued_publishes || display;
+        LeaveCriticalSection(&publish_lock);
+        assert(!primary || !display);
+        if (!primary && (threads || !AllReleased(0))
                 && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
                 reinterpret_cast<LPCWSTR>(DestroyPending), &retirement_module))
         {
@@ -8687,7 +9046,7 @@ public:
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
         if (output) output->AddRef();
-        else if (FAILED(hr = GetContainingOutput(&output))) return hr;
+        else if (FAILED(hr = GetContainingOutput(&output))) return !fullscreen && fullscreen_desc.Windowed ? S_OK : hr;
         if (InterlockedExchange(&in_set_fullscreen_state, 1))
         {
             output->Release();
@@ -8802,7 +9161,7 @@ public:
         {
             IDXGIOutput *candidate = NULL;
             HRESULT hr = device->adapter->EnumOutputs(index, &candidate);
-            if (FAILED(hr)) return hr;
+            if (FAILED(hr)) return NativeOutputError(device->km_adapter, index, hr);
             DXGI_OUTPUT_DESC output_desc;
             hr = candidate->GetDesc(&output_desc);
             if (SUCCEEDED(hr) && output_desc.Monitor == monitor) { *out = candidate; return S_OK; }
@@ -8824,8 +9183,14 @@ public:
     HRESULT STDMETHODCALLTYPE GetRestrictToOutput(IDXGIOutput **out) override { if (!out) return DXGI_ERROR_INVALID_CALL; *out = NULL; return S_OK; }
     HRESULT STDMETHODCALLTYPE SetBackgroundColor(const DXGI_RGBA *value) override { if (FAILED(DxgiCheckBackgroundColor(value))) return DXGI_ERROR_INVALID_CALL; NativeLock guard(device); background = *value; return S_OK; }
     HRESULT STDMETHODCALLTYPE GetBackgroundColor(DXGI_RGBA *out) override { if (!out) return DXGI_ERROR_INVALID_CALL; NativeLock guard(device); *out = background; return S_OK; }
-    HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION rotation) override { return DxgiCheckRotation(desc.SwapEffect, rotation); }
-    HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION *out) override { if (!out || !DxgiIsFlipEffect(desc.SwapEffect)) return DXGI_ERROR_INVALID_CALL; *out = DXGI_MODE_ROTATION_IDENTITY; return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetRotation(DXGI_MODE_ROTATION rotation) override
+    {
+        NativeLock guard(device);
+        HRESULT hr = DxgiCheckRotation(desc.SwapEffect, composition, rotation);
+        if (hr == S_OK) this->rotation = rotation;
+        return hr;
+    }
+    HRESULT STDMETHODCALLTYPE GetRotation(DXGI_MODE_ROTATION *out) override { NativeLock guard(device); return DxgiGetRotation(desc.SwapEffect, rotation, out); }
     HRESULT STDMETHODCALLTYPE SetSourceSize(UINT width, UINT height) override
     {
         NativeLock guard(device);
@@ -8890,14 +9255,16 @@ public:
     HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE color_space, UINT *support) override
     {
         if (!support) return E_INVALIDARG;
-        *support = color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
+        *support = DxgiIsColorSpaceSupported(desc, composition, color_space)
                 ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetColorSpace1(DXGI_COLOR_SPACE_TYPE color_space) override
     {
-        /* The current compositor and scanout path interpret RGB as SDR. */
-        return color_space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? S_OK : E_INVALIDARG;
+        NativeLock guard(device);
+        if (!DxgiIsColorSpaceSupported(desc, composition, color_space)) return E_INVALIDARG;
+        this->color_space = color_space;
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE ResizeBuffers1(UINT, UINT, UINT, DXGI_FORMAT, UINT flags,
             const UINT *, IUnknown *const *) override
@@ -8914,7 +9281,7 @@ HRESULT NativeSwapChain::EnsureDCompSurface()
     DWM_DCOMP_EXCHANGE req = {};
     req.StructSize = sizeof(req);
     req.Op = DWM_DCOMP_OP_SURFACE_CREATE;
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req)));
     if (status < 0) return StatusToHresult(status);
     dcomp_surface_token = req.SurfaceToken;
     return S_OK;
@@ -8927,7 +9294,7 @@ void NativeSwapChain::DestroyDCompSurface()
     req.StructSize = sizeof(req);
     req.Op = DWM_DCOMP_OP_SURFACE_DESTROY;
     req.SurfaceToken = dcomp_surface_token;
-    NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+    DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req));
     dcomp_surface_token = 0;
     dcomp_published = false;
     (void)AllReleased(5000);
@@ -9010,7 +9377,7 @@ HRESULT NativeSwapChain::PublishDComp(NativeTexture2D *texture)
         if (FAILED(hr)) SetEvent(release);
         return hr;
     }
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req)));
     if (status < 0)
     {
         SetEvent(release);
@@ -9084,10 +9451,40 @@ static BOOL CALLBACK NativeInitPublishQueue(PINIT_ONCE, void *, void **)
     return TRUE;
 }
 
+/* The driver has submitted a frame's work once it answered the present, so only then can the GPU report its end. */
+HRESULT NativeDevice::SignalFrame(NativePublishRecord *record)
+{
+    AcquireSRWLockExclusive(&native_present_lock);
+    assert(!record->waits_for_answer);
+    if (!present_answered)
+    {
+        record->token = present_token;
+        record->waits_for_answer = true;
+        record->next_unanswered = unanswered;
+        unanswered = record;
+    }
+    const bool waits = record->waits_for_answer;
+    ReleaseSRWLockExclusive(&native_present_lock);
+    return waits ? S_OK : EnqueueSetEvent(record->completion);
+}
+
+void NativeDevice::ForgetAnswer(NativePublishRecord *record)
+{
+    AcquireSRWLockExclusive(&native_present_lock);
+    if (record->waits_for_answer)
+    {
+        NativePublishRecord **link = &unanswered;
+        while (*link != record) link = &(*link)->next_unanswered;
+        *link = record->next_unanswered;
+        record->waits_for_answer = false;
+    }
+    ReleaseSRWLockExclusive(&native_present_lock);
+}
+
 /* Queue a retained frame whose GPU work was just flushed. The caller has
  * reset release, which marks the buffer busy until DWM lets it go. */
 HRESULT NativeSwapChain::QueuePublish(const DWM_DX_SURFACE_EXCHANGE *exchange, const DWM_DCOMP_EXCHANGE *surface,
-        HANDLE release)
+        HANDLE release, const RXGK_PRIMARY_FRAME *frame)
 {
     assert(!exchange != !surface);
     InitOnceExecuteOnce(&native_publish_once, NativeInitPublishQueue, NULL, NULL);
@@ -9100,10 +9497,12 @@ HRESULT NativeSwapChain::QueuePublish(const DWM_DX_SURFACE_EXCHANGE *exchange, c
     if (!record->completion) record->completion = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!publishes_drained) publishes_drained = CreateEventW(NULL, TRUE, TRUE, NULL);
     if (!record->completion || !publishes_drained) return HRESULT_FROM_WIN32(GetLastError());
-    HRESULT hr = device->EnqueueSetEvent(record->completion);
+    HRESULT hr = device->SignalFrame(record);
     if (FAILED(hr)) return hr;
     record->next = NULL;
     record->swapchain = this;
+    record->primary = frame ? *frame : RXGK_PRIMARY_FRAME{};
+    record->count = present_count + 1;
     record->composition = surface != NULL;
     if (surface) record->surface = *surface;
     else record->exchange = *exchange;
@@ -9112,6 +9511,7 @@ HRESULT NativeSwapChain::QueuePublish(const DWM_DX_SURFACE_EXCHANGE *exchange, c
     record->busy = true;
     if (queued_publishes++ == 0) ResetEvent(publishes_drained);
     LeaveCriticalSection(&publish_lock);
+    latency_queued = record->primary.Set.Count != 0;
     EnterCriticalSection(&native_publish_queue.lock);
     if (native_publish_queue.tail) native_publish_queue.tail->next = record;
     else native_publish_queue.head = record;
@@ -9121,22 +9521,68 @@ HRESULT NativeSwapChain::QueuePublish(const DWM_DX_SURFACE_EXCHANGE *exchange, c
     return S_OK;
 }
 
+NTSTATUS NativeSwapChain::SendPublication(DWM_DX_SURFACE_EXCHANGE *exchange, const RXGK_PRIMARY_FRAME *frame)
+{
+    assert(exchange->Action == DWM_DX_SURFACE_PUBLISH);
+    assert(exchange->Dirty.Count <= DWM_MAX_DX_DIRTY_RECTS);
+    if (send_lost) exchange->Dirty.Count = 0;
+    exchange->UpdateId = publication.UpdateId;
+    DWM_PRIMARY_PUBLICATION extended = {};
+    if (frame && frame->Set.Count)
+    {
+        extended.Exchange = *exchange;
+        extended.Exchange.Action = DWM_DX_SURFACE_PRIMARY;
+        extended.Frame = *frame;
+        exchange = &extended.Exchange;
+    }
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(exchange)));
+    send_lost = status < 0;
+    if (send_lost) return status;
+    EnterCriticalSection(&publish_lock);
+    publication = *exchange;
+    LeaveCriticalSection(&publish_lock);
+    return status;
+}
+
 /* Runs on the publishing thread, which never takes the device lock. */
 void NativeSwapChain::CompletePublish(NativePublishRecord *record)
 {
     /* Device removal also sets the completion event. A frame whose GPU work
      * never retires is dropped rather than shown incomplete. */
-    bool published = false;
-    if (WaitForSingleObject(record->completion, 5000) == WAIT_OBJECT_0)
-        published = static_cast<NTSTATUS>(record->composition
-                ? NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->surface), DWM_ROUTINE_DCOMP)
-                : NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->exchange), DWM_ROUTINE_DXSURFACE)) >= 0;
+    NTSTATUS status = STATUS_CANCELLED;
+    bool completed = WaitForSingleObject(record->completion, 5000) == WAIT_OBJECT_0;
+    if (completed && record->primary.Set.Count && !record->primary.Interval && ShowNewest(record))
+        status = STATUS_SUCCESS;
+    else if (completed)
+    {
+        if (display) WaitForSingleObject(display_idle, INFINITE);
+        status = record->composition
+                ? static_cast<NTSTATUS>(DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&record->surface)))
+                : SendPublication(&record->exchange, &record->primary);
+        if (record->primary.Set.Count && status == DWM_PRIMARY_LATCHED)
+            statistics.Latched(record->count, record->primary.Set.Device);
+    }
+    else if (!record->composition)
+    {
+        if (display) WaitForSingleObject(display_idle, INFINITE);
+        send_lost = true;
+    }
+    bool published = status >= 0;
+    if (!record->composition && !published && status != STATUS_CANCELLED) InterlockedExchange(&surface_reserved, 0);
     EnterCriticalSection(&publish_lock);
     assert(record->busy);
     assert(queued_publishes);
+    device->ForgetAnswer(record);
+    if (status == STATUS_CANCELLED)
+    {
+        /* The GPU can still set this event, which would end the wait for the record's next frame. */
+        CloseHandle(record->completion);
+        record->completion = NULL;
+    }
     if (!published) SetEvent(record->release);
     else if (record->composition) dcomp_published = true;
-    else publication = record->exchange;
+    if (record->primary.Set.Count && latency_semaphore)
+        ReleaseSemaphore(latency_semaphore, 1, NULL);
     record->busy = false;
     if (--queued_publishes == 0) SetEvent(publishes_drained);
     LeaveCriticalSection(&publish_lock);
@@ -9147,6 +9593,80 @@ void NativeSwapChain::CompletePublish(NativePublishRecord *record)
 void NativeSwapChain::DrainPublishes()
 {
     if (publishes_drained) WaitForSingleObject(publishes_drained, INFINITE);
+    if (display) WaitForSingleObject(display_idle, INFINITE);
+}
+
+bool NativeSwapChain::StartDisplay()
+{
+    if (display) return true;
+    if (!display_wake) display_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!display_idle) display_idle = CreateEventW(NULL, TRUE, TRUE, NULL);
+    if (!display_stop) display_stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (display_wake && display_idle && display_stop) display = CreateThread(NULL, 0, DisplayMain, this, 0, NULL);
+    return display != NULL;
+}
+
+void NativeSwapChain::StopDisplay()
+{
+    if (display)
+    {
+        SetEvent(display_stop);
+        WaitForSingleObject(display, INFINITE);
+        CloseHandle(display);
+        display = NULL;
+        assert(!newest_waiting);
+    }
+    HANDLE handles[] = {display_wake, display_idle, display_stop};
+    for (UINT i = 0; i < ARRAYSIZE(handles); ++i) if (handles[i]) CloseHandle(handles[i]);
+    display_wake = display_idle = display_stop = NULL;
+}
+
+/* Without a sync interval a complete frame waits for the display alone, and a newer one takes its place. */
+bool NativeSwapChain::ShowNewest(const NativePublishRecord *record)
+{
+    assert(!record->composition);
+    assert(record->exchange.Action == DWM_DX_SURFACE_PUBLISH);
+    if (!StartDisplay()) return false;
+    EnterCriticalSection(&publish_lock);
+    HANDLE dropped = newest_waiting ? newest.release : NULL;
+    assert(dropped != record->release);
+    newest.exchange = record->exchange;
+    newest.primary = record->primary;
+    newest.count = record->count;
+    newest.release = record->release;
+    if (dropped) newest.exchange.Dirty.Count = 0;
+    newest_waiting = true;
+    ResetEvent(display_idle);
+    LeaveCriticalSection(&publish_lock);
+    SetEvent(display_wake);
+    if (dropped) SetEvent(dropped);
+    return true;
+}
+
+void NativeSwapChain::DisplayLoop()
+{
+    HANDLE wake[2] = {display_stop, display_wake};
+    for (;;)
+    {
+        EnterCriticalSection(&publish_lock);
+        bool waiting = newest_waiting;
+        auto frame = newest;
+        newest_waiting = false;
+        if (!waiting) SetEvent(display_idle);
+        LeaveCriticalSection(&publish_lock);
+        if (!waiting)
+        {
+            if (WaitForMultipleObjects(2, wake, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) return;
+            continue;
+        }
+        NTSTATUS status = SendPublication(&frame.exchange, &frame.primary);
+        if (status < 0)
+        {
+            InterlockedExchange(&surface_reserved, 0);
+            SetEvent(frame.release);
+        }
+        else if (status == DWM_PRIMARY_LATCHED) statistics.Latched(frame.count, frame.primary.Set.Device);
+    }
 }
 
 /* The release event of the buffer allocation currently behind texture. */
@@ -9170,10 +9690,50 @@ HANDLE NativeSwapChain::ReleaseEvent(NativeTexture2D *texture, D3DKMT_HANDLE *sh
     return release_events[free_slot];
 }
 
-bool NativeSwapChain::Released(NativeTexture2D *texture)
+HANDLE NativeSwapChain::BusyEvent(NativeTexture2D *texture)
 {
-    HANDLE event = ReleaseEvent(texture, NULL);
-    return !event || WaitForSingleObject(event, 0) == WAIT_OBJECT_0;
+    D3DKMT_HANDLE share = 0;
+    HANDLE event = ReleaseEvent(texture, &share);
+    HANDLE scanout = ScanoutDone(share, NULL);
+    if (event && WaitForSingleObject(event, 0) != WAIT_OBJECT_0) return event;
+    return scanout && WaitForSingleObject(scanout, 0) != WAIT_OBJECT_0 ? scanout : NULL;
+}
+
+/* Makes the first buffer that is free the back buffer, or returns S_FALSE when none comes back in time.
+ * Only Present may call this: later the application can have drawn into the back buffer already. */
+HRESULT NativeSwapChain::TakeFreeBuffer(DWORD timeout)
+{
+    const UINT count = desc.BufferCount + spare;
+    assert(count > 2);
+    assert(count <= ARRAYSIZE(buffers));
+    for (;;)
+    {
+        HANDLE busy[ARRAYSIZE(buffers)];
+        UINT waiting = 0;
+        for (UINT k = 0; k < count; ++k)
+        {
+            if (k == desc.BufferCount - 1) continue;
+            if (HANDLE event = BusyEvent(buffers[k]))
+            {
+                busy[waiting++] = event;
+                continue;
+            }
+            if (!k) return S_OK;
+            DXGI_DDI_HRESOURCE pair_res[2] = {
+                reinterpret_cast<DXGI_DDI_HRESOURCE>(buffers[0]->handle.pDrvPrivate),
+                reinterpret_cast<DXGI_DDI_HRESOURCE>(buffers[k]->handle.pDrvPrivate)
+            };
+            HANDLE pair_rt[2] = { buffers[0]->runtime_handle.handle, buffers[k]->runtime_handle.handle };
+            DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES swap_pair = {
+                reinterpret_cast<DXGI_DDI_HDEVICE>(device->driver_device.pDrvPrivate), pair_res, 2 };
+            HRESULT hr = device->dxgi_functions.pfnRotateResourceIdentities(&swap_pair);
+            if (SUCCEEDED(hr)) hr = device->rotate_resources(device->runtime_device, pair_rt, 2);
+            if (FAILED(hr)) device->removed.Set(DXGI_ERROR_DRIVER_INTERNAL_ERROR);
+            return hr;
+        }
+        assert(waiting);
+        if (!timeout || WaitForMultipleObjects(waiting, busy, FALSE, timeout) >= WAIT_OBJECT_0 + waiting) return S_FALSE;
+    }
 }
 
 HRESULT NativeSwapChain::WaitForRelease(NativeTexture2D *texture)
@@ -9204,6 +9764,8 @@ void NativeSwapChain::CloseReleaseEvents()
 {
     for (UINT i = 0; i < 16; ++i)
     {
+        if (scanout_done[i]) CloseHandle(scanout_done[i]);
+        scanout_done[i] = NULL;
         if (release_events[i]) CloseHandle(release_events[i]);
         release_events[i] = NULL;
         release_shares[i] = 0;
@@ -9220,23 +9782,57 @@ HRESULT NativeSwapChain::RetirePublication()
         req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
         req.SurfaceToken = dcomp_surface_token;
         req.Flags = DWM_DCOMP_SURFACE_CLEAR;
-        NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+        DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req));
         dcomp_published = false;
-        if (!AllReleased(5000)) return DXGI_ERROR_WAS_STILL_DRAWING;
+        (void)AllReleased(5000);
         return S_OK;
     }
-    if (!publication.GlobalShare) return S_OK;
+    send_lost = true;
+    if (!publication.GlobalShare)
+    {
+        ReturnReservation();
+        return S_OK;
+    }
     DWM_DX_SURFACE_EXCHANGE exchange = publication;
     exchange.Action = DWM_DX_SURFACE_UNREGISTER;
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(
-            reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&exchange)));
     /* A consumed tuple can already have been retired by window destruction
      * or resize. Never unregister a newer publication on that window. */
-    HRESULT hr = status == STATUS_NOT_FOUND ? S_OK : StatusToHresult(status);
-    if (SUCCEEDED(hr)) ZeroMemory(&publication, sizeof(publication));
+    HRESULT hr = PublicationToHresult(status);
+    if (SUCCEEDED(hr))
+    {
+        ZeroMemory(&publication, sizeof(publication));
+        InterlockedExchange(&surface_reserved, 0);
+    }
     /* DWM releases the retained frames it still holds on its next frame. */
-    if (SUCCEEDED(hr) && !AllReleased(5000)) hr = DXGI_ERROR_WAS_STILL_DRAWING;
+    if (SUCCEEDED(hr)) (void)AllReleased(5000);
     return hr;
+}
+
+HRESULT NativeSwapChain::ReserveSurface(const DWM_DX_SURFACE_EXCHANGE &exchange)
+{
+    if (InterlockedCompareExchange(&surface_reserved, 0, 0)) return S_OK;
+    DWM_DX_SURFACE_EXCHANGE reserve = {};
+    reserve.StructSize = sizeof(reserve);
+    reserve.Action = DWM_DX_SURFACE_RESERVE;
+    reserve.Window = exchange.Window;
+    reserve.Flags = exchange.Flags;
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&reserve)));
+    if (status == STATUS_INSUFFICIENT_RESOURCES) return PublicationToHresult(status);
+    if (status >= 0) InterlockedExchange(&surface_reserved, 1);
+    return S_OK;
+}
+
+/* Nothing is published or queued, so the surface kept for the first frame goes back */
+void NativeSwapChain::ReturnReservation()
+{
+    assert(!publication.GlobalShare && !queued_publishes);
+    if (!InterlockedExchange(&surface_reserved, 0)) return;
+    DWM_DX_SURFACE_EXCHANGE exchange = {};
+    exchange.StructSize = sizeof(exchange);
+    exchange.Action = DWM_DX_SURFACE_UNREGISTER;
+    exchange.Window = reinterpret_cast<ULONG_PTR>(window);
+    DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&exchange));
 }
 
 static RECT NativePresentDamage(const DXGI_SWAP_CHAIN_DESC1 &desc, const DXGI_PRESENT_PARAMETERS *parameters)
@@ -9250,6 +9846,24 @@ static RECT NativePresentDamage(const DXGI_SWAP_CHAIN_DESC1 &desc, const DXGI_PR
         if (parameters->pScrollRect) UnionRect(&damage, &damage, parameters->pScrollRect);
     }
     return damage;
+}
+
+static DWM_DX_DIRTY NativePresentDirty(const DXGI_SWAP_CHAIN_DESC1 &desc, const DXGI_PRESENT_PARAMETERS *parameters)
+{
+    DWM_DX_DIRTY dirty = {};
+    if ((desc.SwapEffect != DXGI_SWAP_EFFECT_SEQUENTIAL && desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL)
+            || !parameters || !parameters->DirtyRectsCount)
+        return dirty;
+    for (UINT i = 0; i <= parameters->DirtyRectsCount; ++i)
+    {
+        const RECT *rect = i ? &parameters->pDirtyRects[i - 1] : parameters->pScrollRect;
+        if (!rect || IsRectEmpty(rect)) continue;
+        assert(rect->left >= 0 && rect->top >= 0);
+        assert(static_cast<UINT>(rect->right) <= desc.Width);
+        assert(static_cast<UINT>(rect->bottom) <= desc.Height);
+        DwmDxDirtyAdd(&dirty, reinterpret_cast<const RECTL *>(rect));
+    }
+    return dirty;
 }
 
 static bool NativeSubtractRect(RECT *pieces, UINT &count, const RECT &cut)
@@ -9282,6 +9896,51 @@ static bool NativeSubtractRect(RECT *pieces, UINT &count, const RECT &cut)
     return true;
 }
 
+/* Whether the application drew all of the scrolled area itself, so that the scroll only tells where it came from */
+static bool NativeScrollDrawn(const DXGI_PRESENT_PARAMETERS *parameters)
+{
+    RECT pieces[64] = {*parameters->pScrollRect};
+    UINT count = 1;
+
+    assert(parameters->pScrollRect);
+    for (UINT i = 0; i < parameters->DirtyRectsCount; ++i)
+        if (!NativeSubtractRect(pieces, count, parameters->pDirtyRects[i])) return false;
+    return !count;
+}
+
+/* What the application drew, kept while the previous frame is copied over all of it. */
+HRESULT NativeSwapChain::SaveBackBuffer(NativeTexture2D **saved)
+{
+    D3D11_TEXTURE2D_DESC saved_desc = buffers[0]->desc;
+    ID3D11Texture2D *created = NULL;
+    saved_desc.MiscFlags = 0;
+    HRESULT hr = device->CreateTexture(&saved_desc, NULL, &created);
+    if (FAILED(hr)) return hr;
+    *saved = static_cast<NativeTexture2D *>(created);
+    device->BeginCall();
+    device->context->CopyResource(created, buffers[0]);
+    return device->operation_error;
+}
+
+void NativeSwapChain::RestoreDirtyRects(NativeTexture2D *saved, const DXGI_PRESENT_PARAMETERS *parameters)
+{
+    for (UINT i = 0; i < parameters->DirtyRectsCount;)
+    {
+        RECT dirty = parameters->pDirtyRects[i];
+        /* A neighbour in the same row joins the copy, so a present of single pixels stays affordable. */
+        for (++i; i < parameters->DirtyRectsCount; ++i)
+        {
+            const RECT &next = parameters->pDirtyRects[i];
+            if (next.top != dirty.top || next.bottom != dirty.bottom || next.left != dirty.right) break;
+            dirty.right = next.right;
+        }
+        D3D11_BOX box = {static_cast<UINT>(dirty.left), static_cast<UINT>(dirty.top), 0,
+                        static_cast<UINT>(dirty.right), static_cast<UINT>(dirty.bottom), 1};
+        for (UINT eye = 0; eye < (desc.Stereo ? 2u : 1u); ++eye)
+            device->context->CopySubresourceRegion(buffers[0], eye, dirty.left, dirty.top, 0, saved, eye, &box);
+    }
+}
+
 HRESULT NativeSwapChain::CarryForward(const DXGI_PRESENT_PARAMETERS *parameters)
 {
     UINT count = desc.BufferCount;
@@ -9300,11 +9959,17 @@ HRESULT NativeSwapChain::CarryForward(const DXGI_PRESENT_PARAMETERS *parameters)
     bool exact = true;
     for (UINT i = 0; exact && i < parameters->DirtyRectsCount; ++i)
         exact = NativeSubtractRect(pieces, pieces_count, parameters->pDirtyRects[i]);
+    NativeTexture2D *saved = NULL;
     if (!exact)
     {
         pieces[0] = stale;
         pieces_count = 1;
-        NativeSubtractRect(pieces, pieces_count, damage);
+        HRESULT hr = SaveBackBuffer(&saved);
+        if (FAILED(hr))
+        {
+            if (saved) saved->Release();
+            return hr;
+        }
     }
     device->BeginCall();
     for (UINT i = 0; i < pieces_count; ++i)
@@ -9314,6 +9979,11 @@ HRESULT NativeSwapChain::CarryForward(const DXGI_PRESENT_PARAMETERS *parameters)
         for (UINT eye = 0; eye < (desc.Stereo ? 2u : 1u); ++eye)
             device->context->CopySubresourceRegion(buffers[0], eye, pieces[i].left, pieces[i].top, 0,
                                                    buffers[count - 1], eye, &box);
+    }
+    if (saved)
+    {
+        RestoreDirtyRects(saved, parameters);
+        saved->Release();
     }
     return device->operation_error;
 }
@@ -9327,15 +9997,17 @@ HRESULT NativeSwapChain::Scroll(const DXGI_PRESENT_PARAMETERS *parameters)
     bool exact = true;
     for (UINT i = 0; exact && i < parameters->DirtyRectsCount; ++i)
         exact = NativeSubtractRect(pieces, pieces_count, parameters->pDirtyRects[i]);
+    NativeTexture2D *saved = NULL;
     if (!exact)
     {
-        RECT dirty = {};
-        for (UINT i = 0; i < parameters->DirtyRectsCount; ++i)
-            UnionRect(&dirty, &dirty, &parameters->pDirtyRects[i]);
         pieces[0] = *parameters->pScrollRect;
         pieces_count = 1;
-        /* FIXME: too many dirty rectangles cut the scroll by their bounds, leaving the scrolled pixels between them */
-        NativeSubtractRect(pieces, pieces_count, dirty);
+        HRESULT hr = SaveBackBuffer(&saved);
+        if (FAILED(hr))
+        {
+            if (saved) saved->Release();
+            return hr;
+        }
     }
     device->BeginCall();
     for (UINT i = 0; i < pieces_count; ++i)
@@ -9347,6 +10019,11 @@ HRESULT NativeSwapChain::Scroll(const DXGI_PRESENT_PARAMETERS *parameters)
         for (UINT eye = 0; eye < (desc.Stereo ? 2u : 1u); ++eye)
             device->context->CopySubresourceRegion(buffers[0], eye, pieces[i].left, pieces[i].top, 0,
                                                    buffers[count - 1], eye, &box);
+    }
+    if (saved)
+    {
+        RestoreDirtyRects(saved, parameters);
+        saved->Release();
     }
     return device->operation_error;
 }
@@ -9396,38 +10073,60 @@ HRESULT NativeSwapChain::FillTransport(UINT flags, const DXGI_PRESENT_PARAMETERS
         device->context->ResolveSubresource(resolved, 0, buffers[0], 0, desc.Format);
         source = resolved;
     }
-    if (NativeFormatFamily(publish_format) != NativeFormatFamily(desc.Format))
+    /* A blt chain leaves everything outside its dirty rectangles on screen */
+    const bool partial = desc.SwapEffect == DXGI_SWAP_EFFECT_SEQUENTIAL && transport && parameters && parameters->DirtyRectsCount;
+    const bool convert = NativeFormatFamily(publish_format) != NativeFormatFamily(desc.Format);
+    NativeTexture2D *converted = NULL;
+    if (convert)
     {
         if (!device->dxgi_functions.pfnBlt) return DXGI_ERROR_UNSUPPORTED;
+        if (partial)
+        {
+            ID3D11Texture2D *created = NULL;
+            D3D11_TEXTURE2D_DESC converted_desc = target->desc;
+            converted_desc.MiscFlags = 0;
+            HRESULT hr = device->CreateTexture(&converted_desc, NULL, &created);
+            if (FAILED(hr)) return hr;
+            converted = static_cast<NativeTexture2D *>(created);
+        }
         DXGI_DDI_ARG_BLT blt = {};
         blt.hDevice = reinterpret_cast<DXGI_DDI_HDEVICE>(device->driver_device.pDrvPrivate);
-        blt.hDstResource = reinterpret_cast<DXGI_DDI_HRESOURCE>(target->handle.pDrvPrivate);
+        blt.hDstResource = reinterpret_cast<DXGI_DDI_HRESOURCE>((converted ? converted : target)->handle.pDrvPrivate);
         blt.DstRight = desc.Width;
         blt.DstBottom = desc.Height;
         blt.hSrcResource = reinterpret_cast<DXGI_DDI_HRESOURCE>(source->handle.pDrvPrivate);
         blt.Flags.Convert = 1;
         blt.Rotate = DXGI_DDI_MODE_ROTATION_IDENTITY;
         HRESULT hr = device->dxgi_functions.pfnBlt(&blt);
-        if (FAILED(hr)) return hr;
-    }
-    else if (EqualRect(&older, &full) || EqualRect(&damage, &full))
-    {
-        /* A stereo frame shows its left eye on a mono desktop. */
-        if (source->desc.ArraySize > 1) device->context->CopySubresourceRegion(target, 0, 0, 0, 0, source, 0, NULL);
-        else device->context->CopyResource(target, source);
-    }
-    else
-    {
-        const RECT *rects = parameters->pDirtyRects;
-        for (UINT i = 0; i <= parameters->DirtyRectsCount; ++i)
+        if (FAILED(hr))
         {
-            const RECT &r = i < parameters->DirtyRectsCount ? rects[i] : older;
-            if (IsRectEmpty(&r)) continue;
-            D3D11_BOX box = {static_cast<UINT>(r.left), static_cast<UINT>(r.top), 0,
-                            static_cast<UINT>(r.right), static_cast<UINT>(r.bottom), 1};
-            device->context->CopySubresourceRegion(target, 0, r.left, r.top, 0, source, 0, &box);
+            if (converted) converted->Release();
+            return hr;
+        }
+        if (converted) source = converted;
+    }
+    if (!convert || partial)
+    {
+        if (!partial && (EqualRect(&older, &full) || EqualRect(&damage, &full)))
+        {
+            /* A stereo frame shows its left eye on a mono desktop. */
+            if (source->desc.ArraySize > 1) device->context->CopySubresourceRegion(target, 0, 0, 0, 0, source, 0, NULL);
+            else device->context->CopyResource(target, source);
+        }
+        else
+        {
+            const RECT *rects = parameters->pDirtyRects;
+            for (UINT i = 0; i <= parameters->DirtyRectsCount; ++i)
+            {
+                const RECT &r = i ? rects[i - 1] : older;
+                if (IsRectEmpty(&r)) continue;
+                D3D11_BOX box = {static_cast<UINT>(r.left), static_cast<UINT>(r.top), 0,
+                                static_cast<UINT>(r.right), static_cast<UINT>(r.bottom), 1};
+                device->context->CopySubresourceRegion(target, 0, r.left, r.top, 0, partial && !i ? transport : source, 0, &box);
+            }
         }
     }
+    if (converted) converted->Release();
     if (FAILED(device->operation_error)) return device->operation_error;
     transport_fills = frame;
     transport_frame[index] = frame;
@@ -9452,21 +10151,6 @@ static void NativeWaitVBlanks(HWND window, UINT count)
     D3DKMT_CLOSEADAPTER close = {};
     close.hAdapter = open.hAdapter;
     D3DKMTCloseAdapter(&close);
-}
-
-static bool NativeWindowOnOtherAdapter(HWND window, const LUID &render)
-{
-    MONITORINFOEXW info = {};
-    info.cbSize = sizeof(info);
-    HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY);
-    if (!monitor || !GetMonitorInfoW(monitor, reinterpret_cast<MONITORINFO *>(&info))) return false;
-    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
-    lstrcpynW(open.DeviceName, info.szDevice, ARRAYSIZE(open.DeviceName));
-    if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return false;
-    D3DKMT_CLOSEADAPTER close = {};
-    close.hAdapter = open.hAdapter;
-    D3DKMTCloseAdapter(&close);
-    return open.AdapterLuid.LowPart != render.LowPart || open.AdapterLuid.HighPart != render.HighPart;
 }
 
 bool NativeSwapChain::ForeignAdapter()
@@ -9559,6 +10243,18 @@ HRESULT NativeSwapChain::EnsureWindowTexture(NativeTexture2D **texture, UINT wid
     return S_OK;
 }
 
+/* GDI draws into a window whose frames are presented: the next frame belongs into the same picture */
+bool NativeSwapChain::BeginDirect()
+{
+    if (composition || DxgiIsFlipEffect(desc.SwapEffect) || !GetPropW(window, DWM_PROP_DIRECT_PRESENT)) return false;
+    DrainPublishes();
+    DWM_DX_SURFACE_EXCHANGE exchange = {};
+    exchange.StructSize = sizeof(exchange);
+    exchange.Action = DWM_DX_SURFACE_DIRECT;
+    exchange.Window = reinterpret_cast<ULONG_PTR>(window);
+    return static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&exchange))) >= 0;
+}
+
 HRESULT NativeSwapChain::WriteWindow(NativeTexture2D *region)
 {
     RECT client;
@@ -9580,7 +10276,9 @@ HRESULT NativeSwapChain::WriteWindow(NativeTexture2D *region)
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
-    HDC dc = GetDC(window);
+    DWORD style = GetWindowLongW(window, GWL_STYLE);
+    HDC dc = GetDCEx(window, NULL, DCX_CACHE | (style & WS_CLIPCHILDREN ? DCX_CLIPCHILDREN : 0)
+            | (style & WS_CLIPSIBLINGS ? DCX_CLIPSIBLINGS : 0));
     if (!dc || !SetDIBitsToDevice(dc, 0, 0, width, height, 0, 0, 0, height, mapped.pData, &info, DIB_RGB_COLORS))
         hr = E_FAIL;
     if (dc) ReleaseDC(window, dc);
@@ -9603,13 +10301,10 @@ HRESULT NativeSwapChain::PublishForeign(NativeTexture2D *texture)
         if (!get_surface || !update_surface) return DXGI_ERROR_UNSUPPORTED;
     }
     if (IsIconic(window)) return S_OK;
-    DXGI_ADAPTER_DESC adapter_desc;
-    HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-    if (FAILED(hr)) return hr;
     UINT format = 0;
     HANDLE shared = NULL;
     ULONGLONG update = 0;
-    hr = get_surface(window, adapter_desc.AdapterLuid, NULL, 0, &format, &shared, &update);
+    HRESULT hr = get_surface(window, device->adapter_luid, NULL, 0, &format, &shared, &update);
     /* FIXME: DWM composes only visible windows of the presenting process; it drops frames for the others */
     if (hr == S_FALSE || hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
             || hr == HRESULT_FROM_WIN32(ERROR_NOT_READY)) return S_OK;
@@ -9656,12 +10351,12 @@ HRESULT NativeSwapChain::PublishForeign(NativeTexture2D *texture)
     return FAILED(hr) ? hr : update_hr;
 }
 
-HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
+HRESULT NativeSwapChain::Publish(NativeTexture2D *texture, const DWM_DX_DIRTY &dirty, D3DKMT_HANDLE context, UINT interval)
 {
     DXGI_FORMAT format = texture->desc.Format;
     if (format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) format = DXGI_FORMAT_B8G8R8A8_UNORM;
     else if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    if (format != DXGI_FORMAT_B8G8R8A8_UNORM && format != DXGI_FORMAT_R8G8B8A8_UNORM)
+    if (!NativeFlipPlaneFormat(format))
         return DXGI_ERROR_UNSUPPORTED;
     DWM_DX_SURFACE_EXCHANGE exchange = {};
     exchange.StructSize = sizeof(exchange);
@@ -9678,22 +10373,27 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     exchange.Info.Height = desc.Height;
     exchange.Info.Format = format;
     exchange.Flags = DWM_DX_PUBLISH_RETAINED;
+    if (DxgiIsFlipEffect(desc.SwapEffect)) exchange.Flags |= DWM_DX_PUBLISH_FLIP;
     if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
         exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
     if (composition)
     {
         return PublishDComp(texture);
     }
-    /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+    /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
     else if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
     {
         exchange.Flags |= DWM_DX_PUBLISH_SOURCE_REGION;
         exchange.SourceWidth = source_width;
         exchange.SourceHeight = source_height;
     }
+    if (desc.Scaling == DXGI_SCALING_NONE) exchange.Flags |= DWM_DX_PUBLISH_UNSCALED;
+    exchange.Rotation = rotation;
+    /* The transport of a linear chain already holds sRGB pixels */
+    if (desc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT && DwmDxColorSpaceSupported(desc.Format, color_space))
+        exchange.ColorSpace = color_space;
     exchange.ReadyEvent = reinterpret_cast<ULONG_PTR>(release);
-    /* A transport retains undamaged pixels across Present1 calls, and a flip
-     * buffer holds a complete frame, so the whole image is published. */
+    exchange.Dirty = dirty;
     exchange.UpdateRect.right = desc.Width;
     exchange.UpdateRect.bottom = desc.Height;
     ResetEvent(release);
@@ -9701,17 +10401,29 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     HRESULT hr;
     if (device->software_render)
     {
-        NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(
-                reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE));
-        EnterCriticalSection(&publish_lock);
-        if (status >= 0) publication = exchange;
-        else SetEvent(release);
-        LeaveCriticalSection(&publish_lock);
-        hr = status == STATUS_NOT_FOUND ? S_OK : StatusToHresult(status);
+        const NTSTATUS status = SendPublication(&exchange);
+        if (status < 0) SetEvent(release);
+        hr = PublicationToHresult(status);
     }
     else
     {
-        hr = QueuePublish(&exchange, NULL, release);
+        RXGK_PRIMARY_FRAME frame = {};
+        /* TODO: show the newest frame of a chain that does not allow tearing directly */
+        HANDLE event = interval || spare ? ScanoutDone(shared, &frame.Slot) : NULL;
+        if (event)
+        {
+            frame.Set = primaries;
+            frame.Context = context;
+            frame.Interval = interval;
+            frame.Released = reinterpret_cast<ULONG_PTR>(event);
+        }
+        hr = ReserveSurface(exchange);
+        if (SUCCEEDED(hr)) hr = QueuePublish(&exchange, NULL, release, &frame);
+        if (FAILED(hr))
+        {
+            DrainPublishes();
+            if (!publication.GlobalShare) ReturnReservation();
+        }
     }
     trace_submit += NativeTraceNow() - trace_start;
     if (FAILED(hr)) SetEvent(release);
@@ -9725,7 +10437,7 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::PresentWithOverlays(UINT interval, UI
             || (flags & (DXGI_PRESENT_TEST | DXGI_PRESENT_DO_NOT_SEQUENCE)))
         return DXGI_ERROR_INVALID_CALL;
     NativeLock guard(device);
-    if (!device->get_single_allocation) return DXGI_ERROR_UNSUPPORTED;
+    if (!device->get_single_allocation || cross_adapter_primary) return DXGI_ERROR_UNSUPPORTED;
     for (UINT i = 0; i < count; ++i)
     {
         const DWM_OVERLAY_PLANE &plane = planes[i];
@@ -9753,6 +10465,9 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::PresentWithOverlays(UINT interval, UI
     return hr;
 }
 
+/* Windows 11 with WARP holds each Present for two seconds once the driver stopped answering. */
+#define NATIVE_PRESENT_ANSWER_LIMIT 2000
+
 struct NativePresentContext
 {
     NativeSwapChain *swapchain;
@@ -9763,7 +10478,44 @@ struct NativePresentContext
     bool submitted;
     bool composed;
     HRESULT result;
+    D3DKMT_HANDLE kernel_context;
+    DWORD thread;
+    bool answered;
+    bool completed;
+    DXGIDDICB_PRESENT answer;
 };
+
+static void *NativeBeginPresent(NativeDevice *device, NativePresentContext *context)
+{
+    AcquireSRWLockExclusive(&native_present_lock);
+    assert(!device->pending_present);
+    if (!++device->present_token) ++device->present_token;
+    device->present_answered = false;
+    context->thread = GetCurrentThreadId();
+    device->pending_present = context;
+    void *token = reinterpret_cast<void *>(device->present_token);
+    ReleaseSRWLockExclusive(&native_present_lock);
+    return token;
+}
+
+static bool NativeEndPresent(NativeDevice *device, DWORD limit)
+{
+    AcquireSRWLockExclusive(&native_present_lock);
+    NativePresentContext *context = device->pending_present;
+    assert(context);
+    const ULONGLONG start = GetTickCount64();
+    ULONGLONG elapsed = 0;
+    while (!context->answered && elapsed < limit)
+    {
+        SleepConditionVariableSRW(&native_present_answered, &native_present_lock, static_cast<DWORD>(limit - elapsed), 0);
+        elapsed = GetTickCount64() - start;
+    }
+    device->pending_present = NULL;
+    context->kernel_context = device->present_context;
+    const bool answered = context->answered;
+    ReleaseSRWLockExclusive(&native_present_lock);
+    return answered;
+}
 
 static HRESULT NativeDriverPresent(NativeDevice *device, const DXGI_DDI_ARG_PRESENT *args)
 {
@@ -9781,14 +10533,10 @@ static HRESULT NativeDriverPresent(NativeDevice *device, const DXGI_DDI_ARG_PRES
     return device->wddm20_dxgi.pfnPresent1(&present);
 }
 
-static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *callback)
+static HRESULT NativeCompletePresent(NativePresentContext *context, const DXGIDDICB_PRESENT *callback)
 {
-    if (!callback || !callback->pDXGIContext) return E_INVALIDARG;
-    NativePresentContext *context = static_cast<NativePresentContext *>(callback->pDXGIContext);
     NativeSwapChain *swapchain = context->swapchain;
     NativeDevice *device = swapchain->device;
-    if (runtime_device != device->runtime_device || !callback->hSrcAllocation
-            || callback->BroadcastContextCount > D3DDDI_MAX_BROADCAST_CONTEXT) return E_INVALIDARG;
     if (swapchain->exclusive)
     {
         if (callback->hSrcAllocation != context->source_allocation || callback->hDstAllocation || context->submitted)
@@ -9865,6 +10613,19 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
         present.SubRectCnt = context->parameters->DirtyRectsCount;
         present.pSrcSubRects = context->parameters->pDirtyRects;
     }
+    D3DKMT_MOVE_RECT move = {};
+    D3DKMT_PRESENT_RGNS regions = {};
+    if (swapchain->cross_adapter_primary && present.SubRectCnt && context->parameters->pScrollRect && context->parameters->pScrollOffset)
+    {
+        move.DestRect = *context->parameters->pScrollRect;
+        move.SourcePoint.x = move.DestRect.left - context->parameters->pScrollOffset->x;
+        move.SourcePoint.y = move.DestRect.top - context->parameters->pScrollOffset->y;
+        regions.DirtyRectCount = present.SubRectCnt;
+        regions.pDirtyRects = present.pSrcSubRects;
+        regions.MoveRectCount = 1;
+        regions.pMoveRects = &move;
+        present.pPresentRegions = &regions;
+    }
     /* Retire this frame's rendering work with a per-frame EVENT query rather
      * than a device-wide D3DKMTWaitForIdle, so unrelated client contexts on
      * the same GPU keep pipelining. */
@@ -9884,8 +10645,9 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
             }
         }
     }
-    if (swapchain->overlay_count && !swapchain->cross_adapter_primary)
+    if (swapchain->overlay_count)
     {
+        assert(!swapchain->cross_adapter_primary);
         /* The same flip with the overlay planes above the output. */
         D3DKMT_MULTIPLANE_OVERLAY planes[1 + DWM_MAX_OVERLAY_PLANES] = {};
         D3DKMT_PRESENT_MULTIPLANE_OVERLAY overlay = {};
@@ -9902,7 +10664,7 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
         overlay.BroadcastContextCount = present.BroadcastContextCount;
         for (UINT i = 0; i < present.BroadcastContextCount; ++i)
             overlay.BroadcastContext[i] = present.BroadcastContext[i];
-        overlay.VidPnSourceId = 0;
+        overlay.VidPnSourceId = present.VidPnSourceId;
         overlay.PresentCount = present.PresentCount;
         overlay.FlipInterval = present.FlipInterval;
         overlay.Flags.PresentCountValid = 1;
@@ -9974,7 +10736,7 @@ HRESULT STDMETHODCALLTYPE NativeTextureResource::GetParent(REFIID iid, void **ou
     return hr;
 }
 
-HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
+HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested, bool windowed)
 {
     if (!NativeDisplayFormat(requested.Format)) return E_INVALIDARG;
     if (!requested.Width || !requested.Height || !requested.BufferCount || requested.BufferCount > 16
@@ -10025,12 +10787,54 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
     NativeTexture2D *new_transports[NATIVE_TRANSPORTS] = {};
     NativeTexture2D *new_resolved = NULL;
     HRESULT hr = S_OK;
-    for (UINT i = 0; i < requested.BufferCount; ++i)
+    BOOL cross_adapter = FALSE;
+    D3DKMT_CURRENTDISPLAYMODE mode = {};
+    DXGI_DDI_PRIMARY_DESC optional = {};
+    RXGK_PRIMARY_SET set = {};
+    BOOL candidate = windowed && !primary && !composition && device->get_single_allocation && device->get_resource_handles &&
+            NativeFlipCandidate(&requested);
+    BOOL display = window && !device->software_render &&
+            NativeFlipOutput(window, &device->adapter_luid, &cross_adapter, candidate ? &requested : NULL, &mode) &&
+            NativeOptionalPrimary(&optional, &mode.DisplayMode, requested.Format);
+    optional.VidPnSourceId = mode.VidPnSourceId;
+    bool tearing = (requested.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) &&
+            requested.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD && requested.BufferCount < ARRAYSIZE(buffers);
+    for (UINT i = 0; i < requested.BufferCount + (display && tearing);)
     {
         ID3D11Texture2D *texture = NULL;
+        optional.DriverFlags = 0;
         hr = device->CreateTexture(&texture_desc, NULL, &texture, !multisampled,
-                (primary && !cross_adapter_primary) ? &primary_desc : NULL);
+                display ? &optional : (primary && !cross_adapter_primary) ? &primary_desc : NULL);
+        D3DKMT_HANDLE allocation = 0, share = 0;
+        if (display && SUCCEEDED(hr))
+        {
+            HANDLE identity = static_cast<NativeTexture2D *>(texture)->runtime_handle.handle;
+            hr = device->get_single_allocation(device->runtime_device, identity, &allocation);
+            if (SUCCEEDED(hr)) hr = device->get_resource_handles(device->runtime_device, identity, NULL, &share);
+        }
+        const BOOL scanout = NativeCanScanOut(&optional, allocation, share);
+        if (i == requested.BufferCount && (hr != S_OK || !scanout))
+        {
+            assert(display && tearing);
+            if (texture) texture->Release();
+            tearing = false;
+            hr = S_OK;
+            break;
+        }
+        if (NativeFlipRetry(&display, hr, scanout))
+        {
+            if (texture) texture->Release();
+            /* Rotating identities requires every buffer to have the same capabilities. */
+            while (i)
+            {
+                DropBuffer(new_buffers[--i]);
+                new_buffers[i] = NULL;
+            }
+            continue;
+        }
         if (FAILED(hr)) break;
+        set.Allocations[i] = allocation;
+        set.Shares[i] = share;
         new_buffers[i] = static_cast<NativeTexture2D *>(texture);
         assert(new_buffers[i]->desc.ArraySize == texture_desc.ArraySize);
         new_buffers[i]->chain = this;
@@ -10039,6 +10843,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
         if (requested.SwapEffect == DXGI_SWAP_EFFECT_DISCARD) new_buffers[i]->usage |= DXGI_USAGE_DISCARD_ON_PRESENT;
         new_buffers[i]->Retain();
         texture->Release();
+        ++i;
     }
     texture_desc.ArraySize = 1;
     texture_desc.SampleDesc.Count = 1;
@@ -10057,13 +10862,13 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
     /* Single buffering and the bit-block transfer model, which copies each
      * presented frame, need an immutable publication; composition also
      * needs retained history for damage across rotating back buffers. */
+    if (display) new_publish_format = requested.Format;
     D3D11_TEXTURE2D_DESC transport_desc = texture_desc;
     transport_desc.Format = new_publish_format;
     if (NativeFormatFamily(new_publish_format) != NativeFormatFamily(requested.Format))
         transport_desc.BindFlags |= D3D11_BIND_RENDER_TARGET;
     bool blt_model = requested.SwapEffect == DXGI_SWAP_EFFECT_DISCARD || requested.SwapEffect == DXGI_SWAP_EFFECT_SEQUENTIAL;
     /* A window shown on another adapter's output receives each frame as a cross-adapter copy. */
-    bool cross_adapter = window && !device->software_render && NativeWindowOnOtherAdapter(window, device->adapter_luid);
     for (UINT i = 0; SUCCEEDED(hr) && !primary
             && (requested.BufferCount == 1 || blt_model || cross_adapter || composition || multisampled || requested.Stereo
                 || new_publish_format != requested.Format) && i < NATIVE_TRANSPORTS; ++i)
@@ -10101,10 +10906,25 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
         transport = NULL;
         transport_valid = false;
         desc = requested;
+        spare = display && tearing;
         source_width = desc.Width;
         source_height = desc.Height;
         publish_format = new_publish_format;
         CloseReleaseEvents();
+        primaries = {};
+        statistics.ClearLatch();
+        if (display && !transports[0])
+        {
+            set.Device = device->km_device;
+            set.Format = desc.Format;
+            set.Count = desc.BufferCount + spare;
+            for (UINT i = 0; i < set.Count; ++i)
+            {
+                scanout_done[i] = CreateEventW(NULL, TRUE, TRUE, NULL);
+                if (!scanout_done[i]) set.Count = 0;
+            }
+            primaries = set;
+        }
         if (foreign_target) foreign_target->Drop();
         foreign_target = NULL;
         foreign_share = 0;
@@ -10491,6 +11311,7 @@ HRESULT NativeSwapChain::EnterExclusive(IDXGIOutput *output)
     scanout_source = open.VidPnSourceId;
     scanout_next = 0;
     exclusive = true;
+    capture.Start(device, open.AdapterLuid, scanout_source, texture_desc.Width, texture_desc.Height, desc.Flags);
     return S_OK;
 }
 
@@ -10498,6 +11319,7 @@ void NativeSwapChain::LeaveExclusive()
 {
     NativeLock guard(device);
     if (!exclusive) return;
+    capture.Stop();
     D3DKMT_SETVIDPNSOURCEOWNER owner = {};
     owner.hDevice = device->km_device;
     D3DKMTSetVidPnSourceOwner(&owner);
@@ -10563,12 +11385,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::create_swapchain(IDXGIFactory *factory, 
         if (window) GetWindowRect(window, &swapchain->windowed_rect);
         swapchain->composition = !window;
         swapchain->primary = window && GetPropW(window, DWM_PROP_GPU_OUTPUT) != NULL;
-        if (swapchain->primary && DwmGpuOutputDisplay(window, &swapchain->primary_adapter_luid, &swapchain->primary_source))
-        {
-            swapchain->cross_adapter_primary =
-                    swapchain->primary_adapter_luid.LowPart != adapter_luid.LowPart
-                    || swapchain->primary_adapter_luid.HighPart != adapter_luid.HighPart;
-        }
+        if (swapchain->primary) swapchain->FindPrimaryOutput();
         DXGI_SWAP_CHAIN_DESC1 desc = *requested;
         RECT client = {};
         hr = !window || GetClientRect(window, &client) ? S_OK : DXGI_ERROR_INVALID_CALL;
@@ -10584,7 +11401,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::create_swapchain(IDXGIFactory *factory, 
             desc.Width = client.right > client.left ? client.right - client.left : 8;
             desc.Height = client.bottom > client.top ? client.bottom - client.top : 8;
         }
-        if (SUCCEEDED(hr)) hr = swapchain->AllocateBuffers(desc);
+        if (SUCCEEDED(hr)) hr = swapchain->AllocateBuffers(desc, fullscreen->Windowed);
         swapchain->statistics.Start(DxgiIsFlipEffect(desc.SwapEffect));
     }
     if (SUCCEEDED(hr) && !fullscreen->Windowed) hr = swapchain->SetFullscreenState(TRUE, NULL);
@@ -10611,23 +11428,44 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::ResizeBuffers(UINT count, UINT width,
         width = client.right > client.left ? client.right - client.left : 8;
         height = client.bottom > client.top ? client.bottom - client.top : 8;
     }
+    const LUID previous_luid = primary_adapter_luid;
+    const D3DDDI_VIDEO_PRESENT_SOURCE_ID previous_source = primary_source;
+    const bool previous_cross_adapter = cross_adapter_primary;
+    if (primary) FindPrimaryOutput();
     requested.Width = width;
     requested.Height = height;
     if (format != DXGI_FORMAT_UNKNOWN) requested.Format = format;
     requested.Flags = flags;
-    hr = AllocateBuffers(requested);
+    hr = AllocateBuffers(requested, fullscreen_desc.Windowed);
     if (SUCCEEDED(hr))
     {
         first_frame = true;
         primary_slot = 0;
         ZeroMemory(primary_in_flight, sizeof(primary_in_flight));
     }
+    else
+    {
+        primary_adapter_luid = previous_luid;
+        primary_source = previous_source;
+        cross_adapter_primary = previous_cross_adapter;
+    }
     return hr;
 }
 
-bool NativeSwapChain::BuffersBusy()
+bool NativeSwapChain::TakesAnyBuffer(UINT interval)
 {
-    if (!transports[0]) return desc.BufferCount > 2 && !Released(buffers[1]);
+    return !interval && desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD && window && !transports[0] && !exclusive;
+}
+
+bool NativeSwapChain::BuffersBusy(UINT interval)
+{
+    if (!transports[0])
+    {
+        if (desc.BufferCount <= 2) return false;
+        const UINT usable = TakesAnyBuffer(interval) ? desc.BufferCount + spare : 2;
+        for (UINT i = 1; i < usable; ++i) if (Released(buffers[i])) return false;
+        return true;
+    }
     for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i)
         if (transports[i] != transport && Released(transports[i])) return false;
     return true;
@@ -10640,11 +11478,29 @@ HRESULT NativeSwapChain::PaceWindow(UINT interval, UINT flags)
     {
         NativeLock guard(device);
         if (!window || composition || primary || exclusive || device->null_render) return S_OK;
+        if (primaries.Count)
+        {
+            UINT limit = latency_semaphore ? max_latency :
+                    device->maximum_frame_latency ? device->maximum_frame_latency : NATIVE_DEFAULT_LATENCY;
+            EnterCriticalSection(&publish_lock);
+            bool full = queued_publishes >= limit;
+            LeaveCriticalSection(&publish_lock);
+            if (flags & DXGI_PRESENT_DO_NOT_WAIT)
+            {
+                if (full || BuffersBusy(interval) ||
+                    (buffers[0]->pending_release && WaitForSingleObject(buffers[0]->pending_release, 0) != WAIT_OBJECT_0) ||
+                    (buffers[0]->pending_scanout && WaitForSingleObject(buffers[0]->pending_scanout, 0) != WAIT_OBJECT_0))
+                    return DXGI_ERROR_WAS_STILL_DRAWING;
+            }
+            else if (full) WaitForSingleObject(publishes_drained, INFINITE);
+            if (statistics.LatchedCount() == present_count && present_count)
+                return S_OK;
+        }
         bool flip = DxgiIsFlipEffect(desc.SwapEffect);
         if (flags & DXGI_PRESENT_DO_NOT_WAIT)
         {
             UINT limit = max(device->maximum_frame_latency ? device->maximum_frame_latency : 3, latency_semaphore ? max_latency : 1);
-            if (BuffersBusy() || (flip && statistics.QueueFull(window, interval, limit))) return DXGI_ERROR_WAS_STILL_DRAWING;
+            if (BuffersBusy(interval) || (flip && statistics.QueueFull(window, interval, limit))) return DXGI_ERROR_WAS_STILL_DRAWING;
             /* On Windows 11 a chain that copies its frames waits for the display despite the flag. */
             if (flip) return S_OK;
         }
@@ -10665,7 +11521,7 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::Present1(UINT interval, UINT flags, c
     if (hr == S_OK && !(flags & (DXGI_PRESENT_TEST | DXGI_PRESENT_DO_NOT_SEQUENCE))) hr = PaceWindow(interval, flags);
     if (hr == S_OK) hr = PresentMeasured(interval, flags, parameters);
     ULONGLONG end = NativeTraceNow();
-    if (hr == S_OK && !(flags & DXGI_PRESENT_TEST)) SignalFrameLatency();
+    if (hr == S_OK && !(flags & DXGI_PRESENT_TEST) && !latency_queued) SignalFrameLatency();
     if (hr == S_OK && !(flags & DXGI_PRESENT_TEST))
     {
         if (trace_count < ARRAYSIZE(trace_frames))
@@ -10765,8 +11621,8 @@ HRESULT NativeSwapChain::CheckRequest(UINT interval, UINT flags, const DXGI_PRES
     if (primary) checked.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     HRESULT valid = DxgiCheckPresent(checked, !primary && first_frame, interval, flags, parameters);
     if (FAILED(valid)) return valid;
-    /* TODO: scroll a primary or exclusive fullscreen swap chain; refused with E_NOTIMPL */
-    if (parameters && parameters->pScrollRect && (primary || exclusive)) return E_NOTIMPL;
+    /* TODO: scroll a primary or exclusive fullscreen swap chain; refused with E_NOTIMPL unless the application drew that area */
+    if (parameters && parameters->pScrollRect && (exclusive || (primary && !NativeScrollDrawn(parameters)))) return E_NOTIMPL;
     NativeLock guard(device);
     if ((flags & DXGI_PRESENT_ALLOW_TEARING) && (interval || !(desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)
             || !fullscreen_desc.Windowed)) return DXGI_ERROR_INVALID_CALL;
@@ -10801,9 +11657,55 @@ HRESULT NativeSwapChain::CheckRequest(UINT interval, UINT flags, const DXGI_PRES
     return S_OK;
 }
 
+static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *callback)
+{
+    if (!callback || !callback->pDXGIContext || !callback->hSrcAllocation
+            || callback->BroadcastContextCount > D3DDDI_MAX_BROADCAST_CONTEXT) return E_INVALIDARG;
+    AcquireSRWLockExclusive(&native_present_lock);
+    NativeDevice *device = native_present_devices;
+    while (device && device->runtime_device != runtime_device) device = device->next_presenting;
+    if (!device)
+    {
+        ReleaseSRWLockExclusive(&native_present_lock);
+        return E_INVALIDARG;
+    }
+    device->present_context = static_cast<D3DKMT_HANDLE>(reinterpret_cast<ULONG_PTR>(callback->hContext));
+    NativePresentContext *context = device->pending_present;
+    if (context && reinterpret_cast<ULONG_PTR>(callback->pDXGIContext) != device->present_token) context = NULL;
+    const bool complete = context && context->thread == GetCurrentThreadId();
+    if (reinterpret_cast<ULONG_PTR>(callback->pDXGIContext) == device->present_token) device->present_answered = true;
+    for (NativePublishRecord **link = &device->unanswered; *link; link = &(*link)->next_unanswered)
+    {
+        NativePublishRecord *record = *link;
+        if (record->token != reinterpret_cast<ULONG_PTR>(callback->pDXGIContext)) continue;
+        *link = record->next_unanswered;
+        record->waits_for_answer = false;
+        device->enqueue_event(runtime_device, record->completion);
+        break;
+    }
+    HRESULT hr = S_OK;
+    if (context && context->answered && !complete) hr = E_INVALIDARG;
+    else if (context && !context->answered)
+    {
+        /* An older driver's structure ends after these members. */
+        context->answer.hSrcAllocation = callback->hSrcAllocation;
+        context->answer.hDstAllocation = callback->hDstAllocation;
+        context->answer.hContext = callback->hContext;
+        context->answer.BroadcastContextCount = callback->BroadcastContextCount;
+        for (UINT i = 0; i < callback->BroadcastContextCount; ++i)
+            context->answer.BroadcastContext[i] = callback->BroadcastContext[i];
+        context->answered = true;
+        WakeAllConditionVariable(&native_present_answered);
+    }
+    if (complete) context->completed = true;
+    ReleaseSRWLockExclusive(&native_present_lock);
+    return complete ? NativeCompletePresent(context, callback) : hr;
+}
+
 HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *parameters)
 {
     NativeLock guard(device);
+    latency_queued = false;
     /* The window, the mode or the device can have changed during the wait for the display. */
     HRESULT valid = CheckRequest(interval, flags, parameters);
     if (valid != S_OK) return valid;
@@ -10864,11 +11766,14 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
             hr = FillTransport(flags, parameters);
         /* The next buffer becomes the back buffer. With three or more, DWM
          * frees it without this present, so a caller that may not block is
-         * refused until it has. A two-buffer chain frees it by presenting. */
-        else if ((flags & DXGI_PRESENT_DO_NOT_WAIT) && desc.BufferCount > 2 && !Released(buffers[1]))
+         * refused until one it can use is free. A two-buffer chain frees it by presenting. */
+        else if ((flags & DXGI_PRESENT_DO_NOT_WAIT) && BuffersBusy(interval))
             hr = DXGI_ERROR_WAS_STILL_DRAWING;
         if (FAILED(hr)) return hr;
     }
+    const DWM_DX_DIRTY dirty = present_lost ? DWM_DX_DIRTY{} : NativePresentDirty(desc, parameters);
+    present_lost = true;
+    bool direct = false;
     NativeTexture2D *source = transport && !exclusive ? transport : buffers[sequence ? 0 : desc.BufferCount - 1];
     NativeWaitPendingRelease(source);
     D3DKMT_HANDLE source_allocation = 0;
@@ -10880,6 +11785,7 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
             device->context->ResolveSubresource(resolved, 0, source, 0, desc.Format);
             source = resolved;
         }
+        WaitPrimaryShown(ARRAYSIZE(scanout));
         HRESULT hr = FillScanout(source, scanout[scanout_next]);
         if (FAILED(hr)) return hr;
         source = scanout[scanout_next];
@@ -10896,35 +11802,66 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
     DXGI_DDI_ARG_PRESENT args = {};
     args.hDevice = reinterpret_cast<DXGI_DDI_HDEVICE>(device->driver_device.pDrvPrivate);
     args.hSurfaceToPresent = reinterpret_cast<DXGI_DDI_HRESOURCE>(source->handle.pDrvPrivate);
-    args.pDXGIContext = &context;
     if (exclusive || primary) args.Flags.Flip = 1;
     else args.Flags.Blt = 1;
     args.FlipInterval = static_cast<DXGI_DDI_FLIP_INTERVAL_TYPE>(interval);
     device->BeginCall();
     ULONGLONG trace_driver_start = NativeTraceNow();
+    args.pDXGIContext = NativeBeginPresent(device, &context);
     HRESULT hr = NativeDriverPresent(device, &args);
+    const bool shown_by_driver = primary || exclusive;
+    /* Nothing else says when a software driver has finished a frame for DWM. */
+    const bool needs_answer = shown_by_driver || device->software_render;
+    const bool answered = NativeEndPresent(device,
+            needs_answer && hr == S_OK && SUCCEEDED(device->operation_error) ? NATIVE_PRESENT_ANSWER_LIMIT : 0);
     trace_driver += NativeTraceNow() - trace_driver_start;
     if (FAILED(hr)) return hr;
     if (FAILED(device->operation_error)) return device->operation_error;
     if (hr != S_OK) return hr;
+    if (answered && !context.completed) NativeCompletePresent(&context, &context.answer);
+    else if (!answered && !needs_answer)
+    {
+        context.composed = true;
+        context.result = S_OK;
+    }
+    else if (!answered)
+    {
+        ERR("The driver did not answer a present within %u ms.\n", NATIVE_PRESENT_ANSWER_LIMIT);
+        /* An application gets S_OK, as on Windows 11; DWM has to know that its frame is not on the display. */
+        if (!primary) context.result = S_OK;
+    }
+    const bool dropped = needs_answer && !primary && !answered;
     /* Drivers may return S_OK after a nonfatal callback result. A suspended
      * output did not present a frame and must not advance buffer identities. */
     if (context.result != S_OK) return context.result;
-    if (primary || exclusive ? !context.submitted : !context.composed) return E_FAIL;
-    if (exclusive) scanout_next = (scanout_next + 1) % ARRAYSIZE(scanout);
+    if (!dropped && (shown_by_driver ? !context.submitted : !context.composed)) return E_FAIL;
+    if (exclusive && !dropped)
+    {
+        capture.Presented(source);
+        scanout_next = (scanout_next + 1) % ARRAYSIZE(scanout);
+    }
     if (!primary && !exclusive && sequence)
     {
         transport_valid = transport != NULL;
-        if (composition)
+        if (dropped) send_lost = true;
+        else if (composition)
         {
             hr = PublishDComp(source);
             if (FAILED(hr)) return hr;
         }
         else if (window)
         {
-            hr = ForeignAdapter() ? PublishForeign(source) : Publish(source);
+            NativeTexture2D *region = source;
+            direct = BeginDirect();
+            if (direct)
+            {
+                hr = CropSource(source, &region);
+                if (SUCCEEDED(hr)) hr = WriteWindow(region);
+            }
+            else hr = ForeignAdapter() ? PublishForeign(source) : Publish(source, dirty, context.kernel_context, interval);
             if (FAILED(hr)) return hr;
         }
+        if (!dropped) present_lost = direct;
     }
     first_frame = false;
     statistics.Presented(++present_count, DxgiIsFlipEffect(desc.SwapEffect), interval);
@@ -10947,47 +11884,48 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
             if (primary_slot < ARRAYSIZE(primary_in_flight) &&
                 primary_in_flight[primary_slot])
             {
-                (void)WaitPrimaryRender();
+                WaitPrimaryShown(desc.BufferCount);
                 primary_in_flight[primary_slot] = false;
             }
         }
-        if (!interval && desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD &&
-            window && !transports[0] && !exclusive && desc.BufferCount > 2 && !Released(buffers[0]))
+        if (TakesAnyBuffer(interval) && desc.BufferCount + spare > 2)
         {
-            for (UINT k = 1; k + 1 < desc.BufferCount; ++k)
-            {
-                if (Released(buffers[k]))
-                {
-                    DXGI_DDI_HRESOURCE pair_res[2] = {
-                        reinterpret_cast<DXGI_DDI_HRESOURCE>(buffers[0]->handle.pDrvPrivate),
-                        reinterpret_cast<DXGI_DDI_HRESOURCE>(buffers[k]->handle.pDrvPrivate)
-                    };
-                    HANDLE pair_rt[2] = { buffers[0]->runtime_handle.handle, buffers[k]->runtime_handle.handle };
-                    DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES swap_pair = { args.hDevice, pair_res, 2 };
-                    if (SUCCEEDED(device->dxgi_functions.pfnRotateResourceIdentities(&swap_pair)))
-                        (void)device->rotate_resources(device->runtime_device, pair_rt, 2);
-                    break;
-                }
-            }
+            hr = TakeFreeBuffer((flags & DXGI_PRESENT_DO_NOT_WAIT) ? 0 : 5000);
+            if (FAILED(hr)) return hr;
         }
         back_damage[back_presents++ % ARRAYSIZE(back_damage)] = NativePresentDamage(desc, parameters);
         /* The application renders into the new back buffer once Present
          * returns, so DWM must have released that frame first. */
         if ((window || composition) && !transports[0] && !exclusive)
         {
-            HANDLE event = ReleaseEvent(buffers[0], NULL);
-            if (event && WaitForSingleObject(event, 0) != WAIT_OBJECT_0)
+            D3DKMT_HANDLE share = 0;
+            HANDLE event = ReleaseEvent(buffers[0], &share);
+            HANDLE scanout = ScanoutDone(share, NULL);
+            if (event && (WaitForSingleObject(event, 0) != WAIT_OBJECT_0 ||
+                          (scanout && WaitForSingleObject(scanout, 0) != WAIT_OBJECT_0)))
             {
                 NativeWaitPendingRelease(buffers[0]);
-                if (DuplicateHandle(GetCurrentProcess(), event, GetCurrentProcess(), &buffers[0]->pending_release,
-                        SYNCHRONIZE, FALSE, 0))
-                {
+                if ((!scanout || DuplicateHandle(GetCurrentProcess(), scanout, GetCurrentProcess(), &buffers[0]->pending_scanout,
+                        SYNCHRONIZE, FALSE, 0)) && DuplicateHandle(GetCurrentProcess(), event, GetCurrentProcess(),
+                        &buffers[0]->pending_release, SYNCHRONIZE, FALSE, 0))
                     InterlockedIncrement(&device->pending_releases);
-                }
                 else
                 {
-                    hr = WaitForRelease(buffers[0]);
-                    if (FAILED(hr)) return hr;
+                    if (buffers[0]->pending_scanout)
+                    {
+                        CloseHandle(buffers[0]->pending_scanout);
+                        buffers[0]->pending_scanout = NULL;
+                    }
+                    if (scanout)
+                    {
+                        WaitForSingleObject(event, INFINITE);
+                        WaitForSingleObject(scanout, INFINITE);
+                    }
+                    else
+                    {
+                        hr = WaitForRelease(buffers[0]);
+                        if (FAILED(hr)) return hr;
+                    }
                 }
             }
         }
@@ -11246,6 +12184,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateDepthStencilView(ID3D11Resource *r
         if (desc.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY) desc.Texture2DMSArray.ArraySize = texture->desc.ArraySize;
     }
     if (desc.Flags & ~(D3D11_DSV_READ_ONLY_DEPTH | D3D11_DSV_READ_ONLY_STENCIL)) return E_INVALIDARG;
+    if (desc.Flags && ddi10) return E_INVALIDARG;
     D3D11DDIARG_CREATEDEPTHSTENCILVIEW args = {};
     args.hDrvResource = texture->handle;
     args.Format = desc.Format == DXGI_FORMAT_UNKNOWN ? texture->desc.Format : desc.Format;

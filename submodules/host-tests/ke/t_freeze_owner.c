@@ -32,8 +32,8 @@ static VOID Play(ULONG Cpu)
 {
     Irql[Current] = (KIRQL)HostIrql;
     Current = Cpu;
-    HostIrql = Irql[Cpu];
     HostUseProcessorBlock(&Pcr[Cpu]);
+    HostIrql = Irql[Cpu];
 }
 
 static VOID SetCpu(ULONG Cpu, KIRQL Level, BOOLEAN Enabled)
@@ -49,6 +49,14 @@ static KIRQL CpuIrql(ULONG Cpu)
     return (Cpu == Current) ? (KIRQL)HostIrql : Irql[Cpu];
 }
 
+#ifdef _M_ARM64
+LONG64 _ReadStatusReg(int Register) { HOST_CHECK(Register == ARM64_SR_DAIF); return Interrupts[Current] ? 0 : ARM64_PSTATE_IRQ_MASK; }
+VOID __emit(unsigned int Instruction)
+{
+    HOST_CHECK(Instruction == ARM64_OP_MSR_DAIFSET(2) || Instruction == ARM64_OP_MSR_DAIFCLR(2));
+    Interrupts[Current] = Instruction == ARM64_OP_MSR_DAIFCLR(2);
+}
+#endif
 unsigned __int64 __readeflags(void) { return Interrupts[Current] ? EFLAGS_INTERRUPT_MASK : 0; }
 VOID _disable(VOID) { Interrupts[Current] = FALSE; }
 VOID _enable(VOID) { Interrupts[Current] = TRUE; }
@@ -145,7 +153,7 @@ int main(void)
 
     for (i = 0; i < 2; i++)
     {
-        Pcr[i].Self = (PKPCR)&Pcr[i];
+        Pcr[i].Self = (PVOID)&Pcr[i];
         Pcr[i].CurrentPrcb = &Pcr[i].Prcb;
         Pcr[i].Prcb.Number = i;
     }

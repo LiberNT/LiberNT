@@ -364,6 +364,28 @@ static void test_LoadImage_PngCursorFiles(void)
     CheckPngCursor("animated cursor file", LoadCursorFileData(Animated, AnimatedSize));
 }
 
+/* The busy pointers are animations inside user32: each call returns the one shared cursor */
+static void test_LoadCursor_Animated(void)
+{
+    static const PCSTR Names[] = { (PCSTR)IDC_WAIT, (PCSTR)IDC_APPSTARTING };
+    HCURSOR First, Second;
+    ICONINFO Info;
+    UINT i;
+
+    for (i = 0; i < _countof(Names); i++)
+    {
+        First = LoadCursorA(NULL, Names[i]);
+        ok(First != NULL, "Cursor %u did not load\n", i);
+        Second = LoadCursorA(NULL, Names[i]);
+        ok(First == Second, "Cursor %u: %p, then %p\n", i, First, Second);
+        ok(GetIconInfo(First, &Info), "Cursor %u has no image\n", i);
+        ok(!Info.fIcon, "Cursor %u is an icon\n", i);
+        DeleteObject(Info.hbmMask);
+        if (Info.hbmColor)
+            DeleteObject(Info.hbmColor);
+    }
+}
+
 START_TEST(LoadImage)
 {
     char path[MAX_PATH];
@@ -457,4 +479,5 @@ START_TEST(LoadImage)
     test_LoadImage_1bpp();
     test_LoadImage_OemShared();
     test_LoadImage_PngCursorFiles();
+    test_LoadCursor_Animated();
 }

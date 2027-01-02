@@ -441,7 +441,7 @@ static void Test_CheckVidPnExclusiveOwnership(void)
 /* ---- QueryVidPnExclusiveOwnership: WDDM 2.0 process/window ownership ---- */
 static void Test_QueryVidPnExclusiveOwnership(void)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP QueryData;
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME OpenAdapter;
     D3DKMT_SETVIDPNSOURCEOWNER OwnerData;

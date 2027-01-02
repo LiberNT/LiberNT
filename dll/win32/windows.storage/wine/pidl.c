@@ -3204,7 +3204,7 @@ BOOL _ILHACKCompareSimpleIds(LPCITEMIDLIST pidltemp1, LPCITEMIDLIST pidltemp2)
     }
     else if (pDataW1 || pDataW2)
     {
-        if (!pDataW1 || !pDataW2 || wcsicmp(pDataW1->wszName, pDataW2->wszName))
+        if (!pDataW1 || !pDataW2 || wcsicmp(_ILGetFileStructName(pDataW1), _ILGetFileStructName(pDataW2)))
             return FALSE;
     }
     else if (_ILIsFolder(pidltemp1) || _ILIsFolder(pidltemp2))
@@ -4007,7 +4007,7 @@ HRESULT WINAPI SHGetDataFromIDListA(LPSHELLFOLDER psf, LPCITEMIDLIST pidl,
 
         if (pFileStructW)
         {
-            if (!WideCharToMultiByte(CP_ACP, 0, pFileStructW->wszName, -1, pfd->cFileName, sizeof(pfd->cFileName), NULL, NULL))
+            if (!WideCharToMultiByte(CP_ACP, 0, _ILGetFileStructName(pFileStructW), -1, pfd->cFileName, sizeof(pfd->cFileName), NULL, NULL))
                 pfd->cFileName[sizeof(pfd->cFileName) - 1] = '\0';
             if (filename && strcmp(filename, pfd->cFileName))
                 lstrcpynA(pfd->cAlternateFileName, filename, sizeof(pfd->cAlternateFileName));
@@ -4081,7 +4081,7 @@ HRESULT WINAPI SHGetDataFromIDListW(LPSHELLFOLDER psf, LPCITEMIDLIST pidl,
 
         if (pFileStructW)
         {
-            lstrcpynW(pfd->cFileName, pFileStructW->wszName, MAX_PATH);
+            lstrcpynW(pfd->cFileName, _ILGetFileStructName(pFileStructW), MAX_PATH);
             if (filename && !MultiByteToWideChar(CP_ACP, 0, filename, -1, pfd->cAlternateFileName, 14))
                 pfd->cAlternateFileName[0] = '\0';
             if (!wcscmp(pfd->cAlternateFileName, pfd->cFileName))
@@ -4368,6 +4368,11 @@ HRESULT WINAPI SHGetNameFromIDList(PCIDLIST_ABSOLUTE pidl, SIGDN sigdnName, PWST
 
         case SIGDN_FILESYSPATH:
             *ppszName = CoTaskMemAlloc(sizeof(WCHAR)*MAX_PATH);
+            if (!*ppszName)
+            {
+                ret = E_OUTOFMEMORY;
+                break;
+            }
             if(SHGetPathFromIDListW(pidl, *ppszName))
             {
                 TRACE("Got string %s\n", debugstr_w(*ppszName));
@@ -4376,6 +4381,7 @@ HRESULT WINAPI SHGetNameFromIDList(PCIDLIST_ABSOLUTE pidl, SIGDN sigdnName, PWST
             else
             {
                 CoTaskMemFree(*ppszName);
+                *ppszName = NULL;
                 ret = E_INVALIDARG;
             }
             break;
@@ -4959,8 +4965,8 @@ DWORD _ILSimpleGetTextW (LPCITEMIDLIST pidl, LPWSTR szOut, UINT uOutSize)
     TRACE("(%p %p %x)\n",pidl,szOut,uOutSize);
 
     if (pFileStructW) {
-        lstrcpynW(szOut, pFileStructW->wszName, uOutSize);
-        dwReturn = lstrlenW(pFileStructW->wszName);
+        lstrcpynW(szOut, _ILGetFileStructName(pFileStructW), uOutSize);
+        dwReturn = lstrlenW(_ILGetFileStructName(pFileStructW));
     } else {
         GUID const * riid;
         WCHAR szTemp[MAX_PATH];

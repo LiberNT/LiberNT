@@ -43,8 +43,8 @@ typedef struct _SHARED_OPEN_BUFFERS
     PVOID TotalPrivateDriverData;
 } SHARED_OPEN_BUFFERS;
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && \
-    (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && \
+    (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 static D3DKMT_HANDLE
 OpenAdapterFromDisplay1WithLuid(
     _Out_ LUID *AdapterLuid)
@@ -189,8 +189,8 @@ static void Test_Sharing_NullContract(void)
     CHECK_NULL_REJECTED(PFND3DKMT_OPENSYNCOBJECTFROMNTHANDLE,     "D3DKMTOpenSyncObjectFromNtHandle");
     CHECK_NULL_REJECTED(PFND3DKMT_OPENSYNCOBJECTFROMNTHANDLE2,    "D3DKMTOpenSyncObjectFromNtHandle2");
     CHECK_NULL_REJECTED(PFND3DKMT_OPENSYNCOBJECTNTHANDLEFROMNAME, "D3DKMTOpenSyncObjectNtHandleFromName");
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && \
-    (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && \
+    (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     CHECK_NULL_REJECTED(PFND3DKMT_GETSHAREDRESOURCEADAPTERLUID,   "D3DKMTGetSharedResourceAdapterLuid");
 #endif
     CHECK_NULL_REJECTED(PFND3DKMT_CHECKSHAREDRESOURCEACCESS,      "D3DKMTCheckSharedResourceAccess");
@@ -348,8 +348,8 @@ static void Test_NameOpens_BadAttributes(void)
 /* D3DKMTGetSharedResourceAdapterLuid -- bogus legacy share handle and  */
 /* bogus NT handle must both fail (no valid shared resource exists).    */
 /* ------------------------------------------------------------------ */
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && \
-    (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && \
+    (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 static void Test_GetSharedResourceAdapterLuid_BadHandles(void)
 {
     D3DKMT_GETSHAREDRESOURCEADAPTERLUID Data;
@@ -888,8 +888,8 @@ static void Test_SharedResource_MultiAllocationRoundTrip(void)
     D3DKMT_HANDLE hOpenerDevice = 0;
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
     UINT Index;
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && \
-    (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && \
+    (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     PFND3DKMT_GETSHAREDRESOURCEADAPTERLUID pGetAdapterLuid;
     D3DKMT_GETSHAREDRESOURCEADAPTERLUID SharedResourceLuid;
     LUID ExpectedAdapterLuid;
@@ -905,8 +905,8 @@ static void Test_SharedResource_MultiAllocationRoundTrip(void)
         return;
     }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && \
-    (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && \
+    (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     hAdapter = OpenAdapterFromDisplay1WithLuid(&ExpectedAdapterLuid);
 #else
     hAdapter = OpenAdapterFromDisplay1();
@@ -950,8 +950,8 @@ static void Test_SharedResource_MultiAllocationRoundTrip(void)
     if (Create.hResource == 0 || Create.hGlobalShare == 0)
         goto Cleanup;
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && \
-    (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && \
+    (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     pGetAdapterLuid =
         (PFND3DKMT_GETSHAREDRESOURCEADAPTERLUID)
             LoadD3DKMTProc(
@@ -1271,8 +1271,8 @@ START_TEST(sharing)
     Test_ShareObjects_Contract();
     Test_OpenQuery_NoDevice_BadHandles();
     Test_NameOpens_BadAttributes();
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && \
-    (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && \
+    (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     Test_GetSharedResourceAdapterLuid_BadHandles();
 #endif
     Test_CheckSharedResourceAccess_BadHandle();

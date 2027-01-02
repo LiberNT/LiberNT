@@ -4,27 +4,36 @@ list(APPEND SOURCE
     CM_Set_DevNode_Registry_Property.c
     CopyFilesRenameList.c
     AcpiDeviceCapabilities.c
+    AcpiDeviceNames.c
     ClassAddProperty.c
     CfgMgr32EnumSubkeys.c
     ClassInstallParams.c
     devclass.c
+    DeviceBusText.c
+    DevicePropertySurvey.c
+    DelService.c
     DeviceClassName.c
     DeviceDescription.c
+    DeviceDisableScope.c
     DeviceExtension.c
+    DeviceIdChange.c
     DeviceInterfaceAlias.c
     DeviceSecurityAlias.c
     DisabledService.c
     NewClassInstall.c
     DeviceListLowIntegrity.c
+    InterfaceInfLines.c
     InterfaceKeySection.c
     InterfaceListLowIntegrity.c
     InterfaceNeedsSection.c
+    InterfacesNullDriver.c
     KmdfServiceSection.c
     PackageRootDevice.c
     DriverFeatureScore.c
     DriverFilesNeedReboot.c
     DriverFilesNeedsSection.c
     DriverInfoDetailIds.c
+    DriverLoadProblem.c
     DriverPackageIncludes.c
     DriverPackageSignerScore.c
     DriverStoreDestination.c
@@ -34,12 +43,17 @@ list(APPEND SOURCE
     DeviceDisablePersist.c
     DevicePowerOnDisable.c
     DeviceRemoveVeto.c
+    DeviceSafeRemoval.c
+    DeviceSurpriseRemoval.c
     GenericButtonStart.c
     HostBridgeStart.c
     InboxClasses.c
     InboxAudioIncludes.c
     InboxDriverDate.c
+    InboxHdAudioControllers.c
+    InboxIdeControllers.c
     InboxNetworkAdapters.c
+    InboxNullDrivers.c
     InstallCatalog.c
     InterruptAffinityPolicy.c
     InvalidDeviceInfoSet.c
@@ -55,8 +69,10 @@ list(APPEND SOURCE
     PciDebuggerDevice.c
     PciDeviceIds.c
     ProcessorDeviceIds.c
+    ProfileDisable.c
     SoftwareBusRestart.c
     SetupCommitFileQueue.c
+    UsbCyclePort.c
     SetupDiInstallClassExA.c
     SetupDiInterfaceSubkeys.c
     SetupDiOpenDeviceInterface.c
@@ -66,8 +82,12 @@ list(APPEND SOURCE
     SetupInstallRegisterDlls.c
     AddRegRegistryView.c
     SetupInstallServicesFromInfSectionEx.c
+    SetupOpenAppendInfFile.c
+    PublishedInfReuse.c
     RamdiskBus.c
     ReenumerateFlags.c
+    SerialPortName.c
+    ServiceFilterDrivers.c
     ServiceFilterNoLegacyNode.c
     SoftwareComponent.c
     SysButtonDevices.c
@@ -80,5 +100,5 @@ list(APPEND SOURCE
 add_executable(setupapi_apitest ${SOURCE})
 target_link_libraries(setupapi_apitest ${PSEH_LIB})
 set_module_type(setupapi_apitest win32cui)
-add_importlibs(setupapi_apitest advapi32 cfgmgr32 crypt32 newdev setupapi user32 ole32 msvcrt kernel32)
+add_importlibs(setupapi_apitest advapi32 cfgmgr32 crypt32 newdev setupapi user32 ole32 wintrust msvcrt kernel32 ntdll)
 add_rostests_file(TARGET setupapi_apitest)

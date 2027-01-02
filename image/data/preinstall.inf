@@ -52,7 +52,7 @@ HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders","Pe
 HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ComDlg32",,0x00000012
 HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ComDlg32\LastVisitedMRU",,0x00000012
 HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ComDlg32\OpenSaveMRU",,0x00000012
-HKCU,"Software\ReactOS\StartMenu2","RecentlyAdded",0x00010000,"Finish Setup.lnk","Accessories\Command Prompt.lnk","Linux Terminal.lnk","Administrative Tools\Device Manager.lnk","LntGet.lnk","Accessories\System Tools\LiberNT Driver Installer.lnk","Accessories\System Tools\Task Manager.lnk","Accessories\System Tools\Task Manager 11.lnk"
+HKCU,"Software\ReactOS\StartMenu2","RecentlyAdded",0x00010000,"Finish Setup.lnk","Accessories\Command Prompt.lnk","Linux Terminal.lnk","Administrative Tools\Device Manager.lnk","LntGet.lnk","Accessories\System Tools\LiberNT Driver Installer.lnk","Accessories\System Tools\Task Manager.lnk"
 
 ; User Profile environment variables
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","USERPROFILE",0x00020000,"%SystemRoot%\system32\config\systemprofile"
@@ -61,24 +61,6 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","ProgramData
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","PUBLIC",0x00020000,"%SystemDrive%\Users\Public"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","APPDATA",0x00020000,"%USERPROFILE%\AppData\Roaming"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","LOCALAPPDATA",0x00020000,"%USERPROFILE%\AppData\Local"
-
-; For "Internet Browser" icon.
-; CLSID_Internet == {871C5380-42A0-1069-A2EA-08002B30309D}
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}",,,"Simple Web Browser"
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}","InfoTip",0x00020000,"@%SystemRoot%\system32\ieframe.dll,-881"
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}","LocalizedString",0x00020000,"@%SystemRoot%\system32\ieframe.dll,-880"
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}\DefaultIcon",,0x00020000,"%SystemRoot%\system32\shell32.dll,-512"
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}\Shell",,,"open"
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}\Shell\open",,,""
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}\Shell\open\Command",,,"rundll32.exe url.dll,FileProtocolHandler https://google.com"
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}\ShellFolder","",,"@%SystemRoot%\system32\shell32.dll,-512"
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}\ShellFolder","Attributes",0x10001,0x24
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}\ShellFolder","HideAsDeletePerUser",,""
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}\ShellFolder","HideFolderVerbs",,""
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}\ShellFolder","HideOnDesktopPerUser",,""
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}\ShellFolder","WantsParseDisplayName",,""
-
-; FIXME: Registration
 
 ; IRemUnknown
 HKCR,"Interface\{00000131-0000-0000-C000-000000000046}","",0x00000000,"IRemUnknown"

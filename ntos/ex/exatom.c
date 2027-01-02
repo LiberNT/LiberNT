@@ -6,14 +6,13 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #define NDEBUG
 #include <debug.h>
 
 /* GLOBALS ********************************************************************/
 
 PVOID GlobalAtomTable = NULL;
-
-PKWIN32_GLOBALATOMTABLE_CALLOUT ExpGlobalAtomTableCallout = NULL;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -167,8 +166,7 @@ ExpFindAtomByNumber(
         return NULL;
     }
 
-    Found = (PEXP_ATOM_ENTRY)((ULONG_PTR)Entry->Object &
-                              ~(ULONG_PTR)OBJ_HANDLE_ATTRIBUTES);
+    Found = ExGetEntryPointer(Entry);
 
     ExUnlockHandleTableEntry(Table->Handles, Entry);
 
@@ -203,8 +201,7 @@ ExpDestroyAtomCallback(
     UNREFERENCED_PARAMETER(Handle);
     UNREFERENCED_PARAMETER(Context);
 
-    Atom = (PEXP_ATOM_ENTRY)((ULONG_PTR)HandleTableEntry->Object &
-                             ~(ULONG_PTR)OBJ_HANDLE_ATTRIBUTES);
+    Atom = ExGetEntryPointer(HandleTableEntry);
     if (Atom != NULL)
     {
         RemoveEntryList(&Atom->HashLink);
@@ -372,21 +369,20 @@ NTAPI
 ExpGetGlobalAtomTable(
     _Out_ PBOOLEAN WindowManagerTable)
 {
+    W32_ATOM_TABLE_CALLOUT Parameters;
     PVOID Table;
 
     PAGED_CODE();
 
     *WindowManagerTable = FALSE;
 
-    if (ExpGlobalAtomTableCallout != NULL)
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    if (NT_SUCCESS(PsInvokeWin32Callout(W32CalloutGlobalAtomTable, &Parameters)) &&
+        (Parameters.Table != NULL))
     {
-        Table = ExpGlobalAtomTableCallout();
-        if (Table != NULL)
-        {
-            /* The window manager makes its tables with RtlCreateAtomTable */
-            *WindowManagerTable = TRUE;
-            return Table;
-        }
+        /* The window manager makes its tables with RtlCreateAtomTable */
+        *WindowManagerTable = TRUE;
+        return Parameters.Table;
     }
 
     if (GlobalAtomTable != NULL)
@@ -466,9 +462,7 @@ ExpAddAtom(
     RtlCopyMemory(Entry->Name, Name, Length * sizeof(WCHAR));
     Entry->Name[Length] = UNICODE_NULL;
 
-    RtlZeroMemory(&HandleEntry, sizeof(HandleEntry));
-    HandleEntry.Object = Entry;
-    HandleEntry.GrantedAccess = GENERIC_ALL;
+    ExInitializeEntry(&HandleEntry, Entry, 0, 0);
 
     Handle = ExCreateHandle(Table->Handles, &HandleEntry);
     if (Handle == NULL)

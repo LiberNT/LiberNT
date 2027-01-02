@@ -24,9 +24,10 @@
 
 NTSTATUS
 NTAPI
-LsapClientConnect(
+LsapClientConnectWithQos(
     _Out_ PHANDLE PortHandle,
-    _Inout_ PLSA_CONNECTION_INFO ConnectInfo)
+    _Inout_ PLSA_CONNECTION_INFO ConnectInfo,
+    _In_ PSECURITY_QUALITY_OF_SERVICE SecurityQos)
 {
     UNICODE_STRING PortName = RTL_CONSTANT_STRING(L"\\LsaAuthenticationPort");
     ALPC_PORT_ATTRIBUTES PortAttributes;
@@ -40,10 +41,7 @@ LsapClientConnect(
 
     RtlZeroMemory(&PortAttributes, sizeof(PortAttributes));
     PortAttributes.MaxMessageLength = sizeof(LSA_API_MSG);
-    PortAttributes.SecurityQos.Length = sizeof(PortAttributes.SecurityQos);
-    PortAttributes.SecurityQos.ImpersonationLevel = SecurityIdentification;
-    PortAttributes.SecurityQos.ContextTrackingMode = SECURITY_DYNAMIC_TRACKING;
-    PortAttributes.SecurityQos.EffectiveOnly = TRUE;
+    PortAttributes.SecurityQos = *SecurityQos;
 
     RtlZeroMemory(&ConnectMsg.h, sizeof(ConnectMsg.h));
     ConnectMsg.h.u1.s1.DataLength = sizeof(ConnectMsg.ConnectInfo);
@@ -65,6 +63,21 @@ LsapClientConnect(
         *ConnectInfo = ConnectMsg.ConnectInfo;
 
     return Status;
+}
+
+NTSTATUS
+NTAPI
+LsapClientConnect(
+    _Out_ PHANDLE PortHandle,
+    _Inout_ PLSA_CONNECTION_INFO ConnectInfo)
+{
+    SECURITY_QUALITY_OF_SERVICE SecurityQos;
+
+    SecurityQos.Length = sizeof(SecurityQos);
+    SecurityQos.ImpersonationLevel = SecurityIdentification;
+    SecurityQos.ContextTrackingMode = SECURITY_DYNAMIC_TRACKING;
+    SecurityQos.EffectiveOnly = TRUE;
+    return LsapClientConnectWithQos(PortHandle, ConnectInfo, &SecurityQos);
 }
 
 NTSTATUS

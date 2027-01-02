@@ -614,6 +614,9 @@ struct process
     BOOL                        is_host_64bit;
     BOOL (*read_memory)(void *, ULONG64, void *, SIZE_T);
     void                       *read_memory_user;
+#ifdef __LIBERNT__
+    unsigned                    sessions;
+#endif
 };
 
 static inline BOOL read_process_memory(const struct process *process, UINT64 addr, void *buf, size_t size)
@@ -698,6 +701,10 @@ struct dump_module
     DWORD                               timestamp;
     DWORD                               checksum;
     WCHAR                               name[MAX_PATH];
+#ifdef __LIBERNT__
+    BYTE*                               cv_record;
+    ULONG                               cv_size;
+#endif
 };
 
 struct dump_thread
@@ -876,8 +883,13 @@ extern BOOL         pe_load_debug_directory(struct module* module,
                                             const BYTE* mapping,
                                             const IMAGE_SECTION_HEADER* sectp, DWORD nsect,
                                             const IMAGE_DEBUG_DIRECTORY* dbg, int nDbg);
+#ifdef __LIBERNT__
+extern DWORD        msc_get_file_indexinfo(void* image, DWORD size, const IMAGE_DEBUG_DIRECTORY* dbgdir, DWORD num_dir,
+                                           SYMSRV_INDEX_INFOW* info);
+#else
 extern DWORD        msc_get_file_indexinfo(void* image, const IMAGE_DEBUG_DIRECTORY* dbgdir, DWORD size,
                                            SYMSRV_INDEX_INFOW* info);
+#endif
 extern DWORD        pdb_get_file_indexinfo(void* image, DWORD size, SYMSRV_INDEX_INFOW* info);
 extern DWORD        dbg_get_file_indexinfo(void* image, DWORD size, SYMSRV_INDEX_INFOW* info);
 extern BOOL         old_pdb_virtual_unwind(struct cpu_stack_walk *csw, DWORD_PTR ip, union ctx *context);

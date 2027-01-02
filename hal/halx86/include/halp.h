@@ -333,6 +333,7 @@ VOID NTAPI HalpReleaseRaisedSpinLock(_In_ PKSPIN_LOCK SpinLock, _In_ ULONG_PTR F
 /* generic/gsihints.c: MADT interrupt-source-override hints for IOAPIC RTE programming */
 VOID NTAPI HalpRegisterInterruptOverride(_In_ ULONG SourceIrq, _In_ ULONG GlobalIrq, _In_ USHORT IntiFlags);
 BOOLEAN NTAPI HalpQueryMadtRteHints(_In_ ULONG Gsi, _Out_ PBOOLEAN ActiveLow, _Out_ PBOOLEAN LevelTriggered);
+BOOLEAN NTAPI HalpQueryAcpiDeviceRteHints(_In_ ULONG Gsi, _Out_ PBOOLEAN ActiveLow, _Out_ PBOOLEAN LevelTriggered);
 
 /* dma.c */
 CODE_SEG("INIT") VOID HalpReserveMapBuffers(IN PLOADER_PARAMETER_BLOCK LoaderBlock);
@@ -625,6 +626,13 @@ NTAPI
 KeUpdateRunTime(
     _In_ PKTRAP_FRAME TrapFrame,
     _In_ KIRQL Irql);
+
+CODE_SEG("INIT")
+VOID
+NTAPI
+HalpAcpiCompleteTableCache(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock
+);
 
 CODE_SEG("INIT")
 VOID

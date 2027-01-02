@@ -20,6 +20,8 @@ ULONG IopNumberDeviceNodes = 0;
 LIST_ENTRY PpDeviceReferenceTable;
 KGUARDED_MUTEX PpDeviceReferenceTableLock;
 
+#define PI_MAX_SERVICE_NAME 256
+
 /* PRIVATE DATA ***************************************************************/
 
 static const CHAR *IopDevNodeStateNames[] =
@@ -278,6 +280,9 @@ IopFreeDeviceNode(
 
     PiUnlinkDevNode(DeviceNode);
 
+    if (DeviceNode->PhysicalDeviceObject != NULL)
+        PipDeleteDeviceDependencies(DeviceNode->PhysicalDeviceObject);
+
     if (DeviceNode->ResourceList != NULL)
     {
         ExFreePool(DeviceNode->ResourceList);
@@ -346,10 +351,32 @@ IopFreeDeviceNode(
     return STATUS_SUCCESS;
 }
 
+static
 VOID
-NTAPI
-PiUpdateServiceEnum(
-    _In_ PDEVICE_NODE DeviceNode,
+PiClearSafeRemovalRequired(
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    DEVPROP_BOOLEAN Required = DEVPROP_FALSE;
+    HANDLE InstanceKey;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(DeviceNode->State == DeviceNodeRemoved);
+
+    if (DeviceNode->PhysicalDeviceObject == NULL) return;
+
+    Status = PnpDeviceObjectToDeviceInstance(DeviceNode->PhysicalDeviceObject, &InstanceKey, KEY_ALL_ACCESS);
+    if (!NT_SUCCESS(Status)) return;
+
+    PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_SafeRemovalRequired, DEVPROP_TYPE_BOOLEAN, sizeof(Required), &Required);
+    ZwClose(InstanceKey);
+}
+
+static
+VOID
+PiUpdateServiceEnumEntry(
+    _In_ PCUNICODE_STRING ServiceName,
+    _In_ PCUNICODE_STRING InstancePath,
     _In_ BOOLEAN Add)
 {
     static const WCHAR ServicesPath[] = L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\";
@@ -363,20 +390,21 @@ PiUpdateServiceEnum(
 
     PAGED_CODE();
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(DeviceNode != NULL);
+    ASSERT((ServiceName->Length % sizeof(WCHAR)) == 0);
+    ASSERT((InstancePath->Length % sizeof(WCHAR)) == 0);
 
-    if (DeviceNode->ServiceName.Length == 0 || DeviceNode->InstancePath.Length == 0) return;
+    if (ServiceName->Length == 0 || ServiceName->Length > PI_MAX_SERVICE_NAME * sizeof(WCHAR) || InstancePath->Length == 0) return;
 
-    KeyName.MaximumLength = (USHORT)(sizeof(ServicesPath) + DeviceNode->ServiceName.Length + sizeof(L"\\Enum"));
+    KeyName.MaximumLength = (USHORT)(sizeof(ServicesPath) + ServiceName->Length + sizeof(L"\\Enum"));
     KeyName.Length = 0;
     KeyName.Buffer = ExAllocatePoolWithTag(PagedPool, KeyName.MaximumLength, TAG_IO);
     if (KeyName.Buffer == NULL) return;
     RtlAppendUnicodeToString(&KeyName, ServicesPath);
-    RtlAppendUnicodeStringToString(&KeyName, &DeviceNode->ServiceName);
+    RtlAppendUnicodeStringToString(&KeyName, ServiceName);
     RtlAppendUnicodeToString(&KeyName, L"\\Enum");
 
-    for (i = 0; i < DeviceNode->ServiceName.Length / sizeof(WCHAR); i++)
-        Hash = Hash * 31 + RtlUpcaseUnicodeChar(DeviceNode->ServiceName.Buffer[i]);
+    for (i = 0; i < ServiceName->Length / sizeof(WCHAR); i++)
+        Hash = Hash * 31 + RtlUpcaseUnicodeChar(ServiceName->Buffer[i]);
     Lock = &IopServiceEnumLocks[Hash % IOP_SERVICE_ENUM_LOCK_COUNT];
     KeWaitForSingleObject(Lock, Executive, KernelMode, FALSE, NULL);
 
@@ -410,7 +438,7 @@ PiUpdateServiceEnum(
             while (Listed.Length >= sizeof(WCHAR) && Listed.Buffer[Listed.Length / sizeof(WCHAR) - 1] == UNICODE_NULL)
                 Listed.Length -= sizeof(WCHAR);
             Listed.MaximumLength = Listed.Length;
-            if (RtlEqualUnicodeString(&Listed, &DeviceNode->InstancePath, TRUE)) Found = Index;
+            if (RtlEqualUnicodeString(&Listed, InstancePath, TRUE)) Found = Index;
         }
         ExFreePool(Information);
     }
@@ -422,8 +450,8 @@ PiUpdateServiceEnum(
     {
         RtlStringCbPrintfW(IndexBuffer, sizeof(IndexBuffer), L"%lu", Count);
         RtlInitUnicodeString(&ValueName, IndexBuffer);
-        Status = ZwSetValueKey(EnumKey, &ValueName, 0, REG_SZ, DeviceNode->InstancePath.Buffer,
-                               DeviceNode->InstancePath.Length + sizeof(WCHAR));
+        Status = ZwSetValueKey(EnumKey, &ValueName, 0, REG_SZ, InstancePath->Buffer,
+                               InstancePath->Length + sizeof(WCHAR));
         if (NT_SUCCESS(Status))
         {
             Count++;
@@ -456,6 +484,64 @@ PiUpdateServiceEnum(
     KeReleaseMutex(Lock, FALSE);
 }
 
+static
+VOID
+PiUpdateFilterEnum(
+    _In_ HANDLE Key,
+    _In_ PCWSTR ValueName,
+    _In_ PCUNICODE_STRING InstancePath,
+    _In_ BOOLEAN Add)
+{
+    PKEY_VALUE_FULL_INFORMATION Information = NULL;
+    PUNICODE_STRING Filters = NULL;
+    ULONG FilterCount = 0, Index;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = IopGetRegistryValue(Key, (PWSTR)ValueName, &Information);
+    if (!NT_SUCCESS(Status)) return;
+
+    Status = PnpRegMultiSzToUnicodeStrings(Information, &Filters, &FilterCount);
+    ExFreePool(Information);
+    if (!NT_SUCCESS(Status)) return;
+
+    for (Index = 0; Index < FilterCount; Index++)
+        PiUpdateServiceEnumEntry(&Filters[Index], InstancePath, Add);
+
+    PnpFreeUnicodeStringList(Filters, FilterCount);
+}
+
+/* A device is listed below every driver of its stack, the filters as well as the function driver */
+VOID
+NTAPI
+PiUpdateServiceEnum(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ BOOLEAN Add)
+{
+    HANDLE InstanceKey, ClassKey;
+
+    PAGED_CODE();
+    ASSERT(DeviceNode != NULL);
+
+    PiUpdateServiceEnumEntry(&DeviceNode->ServiceName, &DeviceNode->InstancePath, Add);
+
+    if (DeviceNode->PhysicalDeviceObject == NULL) return;
+    if (!NT_SUCCESS(PnpDeviceObjectToDeviceInstance(DeviceNode->PhysicalDeviceObject, &InstanceKey, KEY_READ))) return;
+
+    PiUpdateFilterEnum(InstanceKey, L"LowerFilters", &DeviceNode->InstancePath, Add);
+    PiUpdateFilterEnum(InstanceKey, L"UpperFilters", &DeviceNode->InstancePath, Add);
+
+    ClassKey = PiOpenDeviceClassKey(InstanceKey);
+    if (ClassKey != NULL)
+    {
+        PiUpdateFilterEnum(ClassKey, L"LowerFilters", &DeviceNode->InstancePath, Add);
+        PiUpdateFilterEnum(ClassKey, L"UpperFilters", &DeviceNode->InstancePath, Add);
+        ZwClose(ClassKey);
+    }
+    ZwClose(InstanceKey);
+}
+
 PNP_DEVNODE_STATE
 PiSetDevNodeState(
     _In_ PDEVICE_NODE DeviceNode,
@@ -476,12 +562,18 @@ PiSetDevNodeState(
 
         DeviceNode->PreviousState = Previous;
         DeviceNode->State = NewState;
+
+        /* The stack that asked for it is gone, the next one is asked when it starts */
+        if (NewState == DeviceNodeRemoved) IopDeviceNodeClearUserFlag(DeviceNode, DNUF_NOT_DISABLEABLE);
     }
 
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 
     if (NewState == DeviceNodeRemoved && Previous != DeviceNodeRemoved)
+    {
         PiUpdateServiceEnum(DeviceNode, FALSE);
+        PiClearSafeRemovalRequired(DeviceNode);
+    }
 
     DPRINT("PnP: %wZ moved from %s to %s\n",
            &DeviceNode->InstancePath,
@@ -496,12 +588,23 @@ PiSetDevNodeProblem(
     _In_ PDEVICE_NODE DeviceNode,
     _In_ UINT32 Problem)
 {
+    PiSetDevNodeProblemStatus(DeviceNode, Problem, STATUS_SUCCESS);
+}
+
+VOID
+PiSetDevNodeProblemStatus(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ UINT32 Problem,
+    _In_ NTSTATUS Status)
+{
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
 
-    DeviceNode->Flags |= DNF_HAS_PROBLEM;
+    ASSERT(Status == STATUS_SUCCESS || !NT_SUCCESS(Status));
+    InterlockedOr((PLONG)&DeviceNode->Flags, DNF_HAS_PROBLEM);
     DeviceNode->Problem = Problem;
+    DeviceNode->ProblemStatus = Status;
 
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 }
@@ -514,8 +617,9 @@ PiClearDevNodeProblem(
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
 
-    DeviceNode->Flags &= ~DNF_HAS_PROBLEM;
+    InterlockedAnd((PLONG)&DeviceNode->Flags, ~DNF_HAS_PROBLEM);
     DeviceNode->Problem = 0;
+    DeviceNode->ProblemStatus = STATUS_SUCCESS;
 
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 }
@@ -528,7 +632,7 @@ PiSetDevNodeFlag(
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
-    DeviceNode->Flags |= Flags;
+    InterlockedOr((PLONG)&DeviceNode->Flags, Flags);
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 }
 
@@ -540,7 +644,7 @@ PiClearDevNodeFlag(
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
-    DeviceNode->Flags &= ~Flags;
+    InterlockedAnd((PLONG)&DeviceNode->Flags, ~Flags);
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 }
 
@@ -552,6 +656,7 @@ PiSetDevNodeText(
     UNICODE_STRING ValueName;
     PWSTR DeviceText = NULL;
     ULONG TextSize, ResultLength;
+    DEVPROPTYPE Type;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -562,29 +667,14 @@ PiSetDevNodeText(
                                   &DeviceText);
     if (NT_SUCCESS(Status) && DeviceText != NULL)
     {
-        TextSize = (ULONG)((wcslen(DeviceText) + 1) * sizeof(WCHAR));
-        PiSetInstanceProperty(InstanceKey,
-                              &DEVPKEY_Device_BusReportedDeviceDesc,
-                              DEVPROP_TYPE_STRING,
-                              TextSize,
-                              DeviceText);
-
-        RtlInitUnicodeString(&ValueName, L"DeviceDesc");
-        if (ZwQueryValueKey(InstanceKey,
-                            &ValueName,
-                            KeyValuePartialInformation,
-                            NULL,
-                            0,
-                            &ResultLength) == STATUS_OBJECT_NAME_NOT_FOUND)
+        Type = PiPrepareDeviceText(&DeviceText, &TextSize);
+        if (TextSize)
         {
-            ZwSetValueKey(InstanceKey,
-                          &ValueName,
-                          0,
-                          REG_SZ,
-                          DeviceText,
-                          TextSize);
+            PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_BusReportedDeviceDesc, Type, TextSize, DeviceText);
+            RtlInitUnicodeString(&ValueName, L"DeviceDesc");
+            if (ZwQueryValueKey(InstanceKey, &ValueName, KeyValuePartialInformation, NULL, 0, &ResultLength) == STATUS_OBJECT_NAME_NOT_FOUND)
+                ZwSetValueKey(InstanceKey, &ValueName, 0, REG_SZ, DeviceText, TextSize);
         }
-
         ExFreePool(DeviceText);
         DeviceText = NULL;
     }
@@ -595,15 +685,10 @@ PiSetDevNodeText(
                                   &DeviceText);
     if (NT_SUCCESS(Status) && DeviceText != NULL)
     {
+        PiPrepareDeviceText(&DeviceText, &TextSize);
         RtlInitUnicodeString(&ValueName, L"LocationInformation");
-
-        ZwSetValueKey(InstanceKey,
-                      &ValueName,
-                      0,
-                      REG_SZ,
-                      DeviceText,
-                      (ULONG)((wcslen(DeviceText) + 1) * sizeof(WCHAR)));
-
+        if (TextSize)
+            ZwSetValueKey(InstanceKey, &ValueName, 0, REG_SZ, DeviceText, TextSize);
         ExFreePool(DeviceText);
     }
 }

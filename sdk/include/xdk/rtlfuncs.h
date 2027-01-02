@@ -3086,11 +3086,13 @@ RtlExtendedLargeIntegerDivide(
   _In_ ULONG Divisor,
   _Out_opt_ PULONG Remainder)
 {
-  LARGE_INTEGER ret;
-  ret.QuadPart = (ULONG64)Dividend.QuadPart / Divisor;
+  ULONGLONG Value = (ULONGLONG)Dividend.QuadPart;
+  LARGE_INTEGER Quotient;
+
+  Quotient.QuadPart = (LONGLONG)(Value / Divisor);
   if (Remainder)
-    *Remainder = (ULONG)(Dividend.QuadPart % Divisor);
-  return ret;
+    *Remainder = (ULONG)(Value % Divisor);
+  return Quotient;
 }
 
 $endif (_WDMDDK_)

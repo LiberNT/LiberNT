@@ -1519,6 +1519,47 @@ static INT_PTR CALLBACK modify_requirements_list_dlgproc(HWND hwndDlg, UINT uMsg
     return FALSE;
 }
 
+static BOOL IsResourceList(PCM_FULL_RESOURCE_DESCRIPTOR pDescriptor, ULONG Count, SIZE_T Size)
+{
+    SIZE_T Length;
+
+    for (; Count != 0; Count--)
+    {
+        Length = FIELD_OFFSET(CM_FULL_RESOURCE_DESCRIPTOR, PartialResourceList.PartialDescriptors);
+        if (Size < Length ||
+            pDescriptor->PartialResourceList.Count > (Size - Length) / sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR))
+        {
+            return FALSE;
+        }
+        Length += pDescriptor->PartialResourceList.Count * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR);
+        Size -= Length;
+        pDescriptor = (PVOID)((PBYTE)pDescriptor + Length);
+    }
+    return TRUE;
+}
+
+static BOOL IsRequirementsList(PIO_RESOURCE_REQUIREMENTS_LIST pList, SIZE_T Size)
+{
+    PIO_RESOURCE_LIST pResourceList = pList->List;
+    SIZE_T Length = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List);
+    ULONG i;
+
+    if (Size < Length)
+        return FALSE;
+    Size -= Length;
+
+    for (i = 0; i < pList->AlternativeLists; i++)
+    {
+        Length = FIELD_OFFSET(IO_RESOURCE_LIST, Descriptors);
+        if (Size < Length || pResourceList->Count > (Size - Length) / sizeof(IO_RESOURCE_DESCRIPTOR))
+            return FALSE;
+        Length += pResourceList->Count * sizeof(IO_RESOURCE_DESCRIPTOR);
+        Size -= Length;
+        pResourceList = (PVOID)((PBYTE)pResourceList + Length);
+    }
+    return TRUE;
+}
+
 BOOL ModifyValue(HWND hwnd, HKEY hKey, LPCWSTR valueName, BOOL EditBin)
 {
     DWORD type;
@@ -1546,11 +1587,14 @@ BOOL ModifyValue(HWND hwnd, HKEY hKey, LPCWSTR valueName, BOOL EditBin)
         goto done;
     }
 
+    if (type == REG_DWORD && valueDataLen != sizeof(DWORD))
+        EditBin = TRUE;
+
     if (EditBin == FALSE && ((type == REG_SZ) || (type == REG_EXPAND_SZ)))
     {
         if (valueDataLen > 0)
         {
-            if (!(stringValueData = HeapAlloc(GetProcessHeap(), 0, valueDataLen)))
+            if (!(stringValueData = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, valueDataLen + 2 * sizeof(WCHAR))))
             {
                 error(hwnd, IDS_TOO_BIG_VALUE, valueDataLen);
                 goto done;
@@ -1588,7 +1632,7 @@ BOOL ModifyValue(HWND hwnd, HKEY hKey, LPCWSTR valueName, BOOL EditBin)
             size_t llen, listlen, nl_len;
             LPWSTR src, lines = NULL;
 
-            if (!(stringValueData = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, valueDataLen + sizeof(WCHAR))))
+            if (!(stringValueData = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, valueDataLen + 3 * sizeof(WCHAR))))
             {
                 error(hwnd, IDS_TOO_BIG_VALUE, valueDataLen);
                 goto done;
@@ -1668,7 +1712,7 @@ BOOL ModifyValue(HWND hwnd, HKEY hKey, LPCWSTR valueName, BOOL EditBin)
                     }
                     src += linechars + (nl != NULL ? c_nl : 0);
                 }
-                lines[++dest] = L'\0';
+                lines[dest] = L'\0';
 
                 if(EmptyLines)
                 {
@@ -1689,7 +1733,7 @@ BOOL ModifyValue(HWND hwnd, HKEY hKey, LPCWSTR valueName, BOOL EditBin)
     else if (EditBin == FALSE && type == REG_DWORD)
     {
         lRet = RegQueryValueExW(hKey, valueName, 0, 0, (LPBYTE)&dwordValueData, &valueDataLen);
-        if (lRet != ERROR_SUCCESS)
+        if (lRet != ERROR_SUCCESS || valueDataLen != sizeof(DWORD))
         {
             error(hwnd, IDS_BAD_VALUE, valueName);
             goto done;
@@ -1714,7 +1758,8 @@ BOOL ModifyValue(HWND hwnd, HKEY hKey, LPCWSTR valueName, BOOL EditBin)
             }
 
             lRet = RegQueryValueExW(hKey, valueName, 0, 0, (LPBYTE)resourceValueData, &valueDataLen);
-            if (lRet != ERROR_SUCCESS)
+            if (lRet != ERROR_SUCCESS || valueDataLen < sizeof(ULONG) ||
+                !IsResourceList(resourceValueData->List, resourceValueData->Count, valueDataLen - sizeof(ULONG)))
             {
                 error(hwnd, IDS_BAD_VALUE, valueName);
                 goto done;
@@ -1722,7 +1767,8 @@ BOOL ModifyValue(HWND hwnd, HKEY hKey, LPCWSTR valueName, BOOL EditBin)
         }
         else
         {
-            resourceValueData = NULL;
+            error(hwnd, IDS_BAD_VALUE, valueName);
+            goto done;
         }
 
         if (DialogBoxW(0, MAKEINTRESOURCEW(IDD_EDIT_RESOURCE_LIST), hwnd, modify_resource_list_dlgproc) == IDOK)
@@ -1741,7 +1787,7 @@ BOOL ModifyValue(HWND hwnd, HKEY hKey, LPCWSTR valueName, BOOL EditBin)
             }
 
             lRet = RegQueryValueExW(hKey, valueName, 0, 0, (LPBYTE)&resourceValueData->List[0], &valueDataLen);
-            if (lRet != ERROR_SUCCESS)
+            if (lRet != ERROR_SUCCESS || !IsResourceList(resourceValueData->List, 1, valueDataLen))
             {
                 error(hwnd, IDS_BAD_VALUE, valueName);
                 goto done;
@@ -1752,7 +1798,8 @@ BOOL ModifyValue(HWND hwnd, HKEY hKey, LPCWSTR valueName, BOOL EditBin)
         }
         else
         {
-            resourceValueData = NULL;
+            error(hwnd, IDS_BAD_VALUE, valueName);
+            goto done;
         }
 
         if (DialogBoxW(0, MAKEINTRESOURCEW(IDD_EDIT_RESOURCE), hwnd, modify_resource_dlgproc) == IDOK)
@@ -1771,7 +1818,7 @@ BOOL ModifyValue(HWND hwnd, HKEY hKey, LPCWSTR valueName, BOOL EditBin)
             }
 
             lRet = RegQueryValueExW(hKey, valueName, 0, 0, (LPBYTE)requirementsValueData, &valueDataLen);
-            if (lRet != ERROR_SUCCESS)
+            if (lRet != ERROR_SUCCESS || !IsRequirementsList(requirementsValueData, valueDataLen))
             {
                 error(hwnd, IDS_BAD_VALUE, valueName);
                 goto done;
@@ -1780,7 +1827,8 @@ BOOL ModifyValue(HWND hwnd, HKEY hKey, LPCWSTR valueName, BOOL EditBin)
         }
         else
         {
-            requirementsValueData = NULL;
+            error(hwnd, IDS_BAD_VALUE, valueName);
+            goto done;
         }
 
         if (DialogBoxW(0, MAKEINTRESOURCEW(IDD_EDIT_REQUIREMENTS_LIST), hwnd, modify_requirements_list_dlgproc) == IDOK)
@@ -1803,6 +1851,7 @@ BOOL ModifyValue(HWND hwnd, HKEY hKey, LPCWSTR valueName, BOOL EditBin)
             if (lRet != ERROR_SUCCESS)
             {
                 HeapFree(GetProcessHeap(), 0, binValueData);
+                binValueData = NULL;
                 error(hwnd, IDS_BAD_VALUE, valueName);
                 goto done;
             }

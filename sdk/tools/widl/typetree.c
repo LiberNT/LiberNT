@@ -56,6 +56,7 @@ type_t *make_type(enum type_type type)
     t->param_name = NULL;
     t->short_name = NULL;
     t->winmd_short_name = NULL;
+    t->winmd_params = NULL;
     memset(&t->details, 0, sizeof(t->details));
     memset(&t->md, 0, sizeof(t->md));
     t->typestring_offset = 0;
@@ -1362,6 +1363,8 @@ type_t *type_parameterized_type_specialize_partial(type_t *type, typeref_list_t 
     type_t *new_type = duptype(type, 0);
     new_type->details.parameterized.type = type;
     new_type->details.parameterized.params = params;
+    new_type->winmd_short_name = format_parameterized_type_winmd_short_name(type, params);
+    new_type->winmd_params = params;
     return new_type;
 }
 
@@ -1562,6 +1565,7 @@ type_t *type_parameterized_type_specialize_declare(type_t *type, typeref_list_t 
     new_type->short_name = format_parameterized_type_short_name(type, params, "");
     new_type->param_name = format_parameterized_type_c_name(type, params, "", "__C");
     new_type->winmd_short_name = format_parameterized_type_winmd_short_name(type, params);
+    new_type->winmd_params = params;
 
     if (new_type->type_type == TYPE_DELEGATE)
     {

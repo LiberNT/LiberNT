@@ -35,8 +35,70 @@ static ULONG WINAPI Factory_Release(IClassFactory *iface)
     return 1;
 }
 
+static IServerSecurity *CompletedCall;
+static LONG Calls;
+
+static void TestCallContext(void)
+{
+    SECURITY_IMPERSONATION_LEVEL Level;
+    IServerSecurity *Security;
+    HANDLE Token;
+    DWORD Size, Authn, Authz, LevelOfAuthn, Capabilities;
+    HRESULT hr;
+    BOOL Result;
+    LONG Call = InterlockedIncrement(&Calls);
+
+    hr = CoGetCallContext(&IID_IServerSecurity, (void **)&Security);
+    ok(hr == S_OK, "Call %ld, CoGetCallContext returned %#lx\n", Call, hr);
+    if (FAILED(hr))
+        return;
+
+    hr = CoQueryClientBlanket(&Authn, &Authz, NULL, &LevelOfAuthn, NULL, NULL, &Capabilities);
+    ok(hr == S_OK, "CoQueryClientBlanket returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(Authn == RPC_C_AUTHN_WINNT, "Authentication service %lu\n", Authn);
+        ok(Authz == RPC_C_AUTHZ_NONE, "Authorization service %lu\n", Authz);
+        ok(LevelOfAuthn == RPC_C_AUTHN_LEVEL_PKT_PRIVACY, "Authentication level %lu\n", LevelOfAuthn);
+        ok(Capabilities == EOAC_NONE, "Capabilities %#lx\n", Capabilities);
+    }
+
+    ok(!IServerSecurity_IsImpersonating(Security), "Already impersonating on call %ld\n", Call);
+    hr = CoImpersonateClient();
+    ok(hr == S_OK, "Call %ld, CoImpersonateClient returned %#lx\n", Call, hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(IServerSecurity_IsImpersonating(Security), "No impersonation on call %ld\n", Call);
+        Result = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &Token);
+        ok(Result, "OpenThreadToken failed, error %lu\n", GetLastError());
+        if (Result)
+        {
+            Result = GetTokenInformation(Token, TokenImpersonationLevel, &Level, sizeof(Level), &Size);
+            ok(Result, "GetTokenInformation failed, error %lu\n", GetLastError());
+            if (Result)
+                ok(Level == (Call == 1 ? SecurityIdentification : SecurityImpersonation), "Call %ld, level %u\n", Call, Level);
+            CloseHandle(Token);
+        }
+        hr = CoImpersonateClient();
+        ok(hr == S_OK, "Second CoImpersonateClient returned %#lx\n", hr);
+        hr = CoRevertToSelf();
+        ok(hr == S_OK, "CoRevertToSelf returned %#lx\n", hr);
+        ok(!IServerSecurity_IsImpersonating(Security), "Still impersonating on call %ld\n", Call);
+        Result = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &Token);
+        ok(!Result && GetLastError() == ERROR_NO_TOKEN, "After revert, token present %d, error %lu\n", Result, GetLastError());
+        if (Result)
+            CloseHandle(Token);
+        hr = CoRevertToSelf();
+        ok(hr == S_OK, "Second CoRevertToSelf returned %#lx\n", hr);
+    }
+
+    if (InterlockedCompareExchangePointer((void **)&CompletedCall, Security, NULL))
+        IServerSecurity_Release(Security);
+}
+
 static HRESULT WINAPI Factory_CreateInstance(IClassFactory *iface, IUnknown *outer, REFIID riid, void **ppv)
 {
+    TestCallContext();
     *ppv = NULL;
     return E_NOTIMPL;
 }
@@ -121,5 +183,94 @@ START_TEST(localserver)
     CloseHandle(ProcessInfo.hProcess);
     CloseHandle(ProcessInfo.hThread);
     CloseHandle(Event);
+    CoUninitialize();
+}
+
+static void RunClient(void)
+{
+    IClassFactory *ClassFactory;
+    IUnknown *Object;
+    HRESULT hr;
+
+    hr = CoGetClassObject(&CLSID_TestLocalServer, CLSCTX_LOCAL_SERVER, NULL, &IID_IClassFactory, (void **)&ClassFactory);
+    ok(hr == S_OK, "CoGetClassObject returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IClassFactory_CreateInstance(ClassFactory, NULL, &IID_IUnknown, (void **)&Object);
+    ok(hr == E_NOTIMPL, "First CreateInstance returned %#lx\n", hr);
+    hr = CoSetProxyBlanket((IUnknown *)ClassFactory, RPC_C_AUTHN_DEFAULT, RPC_C_AUTHZ_DEFAULT, COLE_DEFAULT_PRINCIPAL, RPC_C_AUTHN_LEVEL_DEFAULT, RPC_C_IMP_LEVEL_IMPERSONATE, NULL, EOAC_DEFAULT);
+    ok(hr == S_OK, "CoSetProxyBlanket returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IClassFactory_CreateInstance(ClassFactory, NULL, &IID_IUnknown, (void **)&Object);
+        ok(hr == E_NOTIMPL, "Second CreateInstance returned %#lx\n", hr);
+    }
+    IClassFactory_Release(ClassFactory);
+}
+
+START_TEST(ServerSecurity)
+{
+    STARTUPINFOA StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION ProcessInfo;
+    char CommandLine[MAX_PATH + 64];
+    IServerSecurity *Security;
+    DWORD Cookie, Code;
+    HRESULT hr;
+    BOOL Result;
+    LONG Count;
+    char **Argv;
+    int Argc;
+
+    Argc = winetest_get_mainargs(&Argv);
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(hr == S_OK, "CoInitializeEx returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = CoInitializeSecurity(NULL, -1, NULL, NULL, RPC_C_AUTHN_LEVEL_DEFAULT, RPC_C_IMP_LEVEL_IDENTIFY, NULL, EOAC_NONE, NULL);
+    ok(hr == S_OK, "CoInitializeSecurity returned %#lx\n", hr);
+    if (FAILED(hr))
+        goto Done;
+    if (Argc >= 3 && !strcmp(Argv[2], "client"))
+    {
+        RunClient();
+        goto Done;
+    }
+
+    hr = CoRegisterClassObject(&CLSID_TestLocalServer, (IUnknown *)&Factory, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, &Cookie);
+    ok(hr == S_OK, "CoRegisterClassObject returned %#lx\n", hr);
+    if (FAILED(hr))
+        goto Done;
+
+    snprintf(CommandLine, sizeof(CommandLine), "\"%s\" ServerSecurity client", Argv[0]);
+    Result = CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &ProcessInfo);
+    ok(Result, "CreateProcessA failed, error %lu\n", GetLastError());
+    if (Result)
+    {
+        Code = WaitForSingleObject(ProcessInfo.hProcess, 10000);
+        ok(Code == WAIT_OBJECT_0, "Client wait returned %#lx\n", Code);
+        if (Code != WAIT_OBJECT_0)
+            TerminateProcess(ProcessInfo.hProcess, 1);
+        else
+        {
+            Result = GetExitCodeProcess(ProcessInfo.hProcess, &Code);
+            ok(Result && !Code, "Client exit code %#lx, error %lu\n", Code, GetLastError());
+        }
+        CloseHandle(ProcessInfo.hThread);
+        CloseHandle(ProcessInfo.hProcess);
+    }
+    CoRevokeClassObject(Cookie);
+    Count = InterlockedCompareExchange(&Calls, 0, 0);
+    ok(Count == 2, "Got %ld calls\n", Count);
+    Security = InterlockedExchangePointer((void **)&CompletedCall, NULL);
+    if (Security)
+    {
+        hr = IServerSecurity_ImpersonateClient(Security);
+        ok(hr == RPC_E_CALL_COMPLETE, "Impersonation after return gave %#lx\n", hr);
+        if (SUCCEEDED(hr))
+            IServerSecurity_RevertToSelf(Security);
+        IServerSecurity_Release(Security);
+    }
+Done:
     CoUninitialize();
 }

@@ -18,6 +18,15 @@ typedef enum _DWM_GPU_INITIALIZE_RESULT
     DWM_GPU_INITIALIZE_OUTPUT_FAILED
 } DWM_GPU_INITIALIZE_RESULT;
 
+#define DWM_GPU_LEFT_OUT_REDRAWS 3u
+
+typedef enum _DWM_WINDOW_FAILURE
+{
+    DWM_WINDOW_LEFT_OUT,
+    DWM_WINDOW_RETRY_FRAME,
+    DWM_WINDOW_DEVICE_FAILED
+} DWM_WINDOW_FAILURE;
+
 typedef struct _DWM_GPU_START
 {
     BOOL Started;
@@ -63,4 +72,28 @@ DwmGpuStartContinues(DWM_GPU_START *Start, DWM_GPU_INITIALIZE_RESULT Result, DWO
     if (Start->Failures < DWM_GPU_RETRY_MAX_DOUBLINGS)
         ++Start->Failures;
     return Start->Started || (Start->DeviceWorked && Start->Failures < DWM_GPU_START_MAX_FAILURES);
+}
+
+/* A window whose picture cannot be drawn is left out of the frame: only a lost device ends the compositor's device */
+static __inline DWM_WINDOW_FAILURE
+DwmGpuWindowFailure(BOOL PixelsPending, BOOL DeviceLost)
+{
+    if (DeviceLost)
+        return DWM_WINDOW_DEVICE_FAILED;
+    return PixelsPending ? DWM_WINDOW_RETRY_FRAME : DWM_WINDOW_LEFT_OUT;
+}
+
+/* The frames after one without a window draw everything again, but not forever: then the next damage has to do it */
+static __inline BOOL
+DwmGpuRedrawAfterLeftOut(ULONG *Frames, BOOL LeftOut)
+{
+    if (!LeftOut)
+    {
+        *Frames = 0;
+        return FALSE;
+    }
+    if (*Frames >= DWM_GPU_LEFT_OUT_REDRAWS)
+        return FALSE;
+    ++*Frames;
+    return TRUE;
 }

@@ -38,18 +38,7 @@ typedef struct _WLAN_NOTIF_REG
 } WLAN_NOTIF_REG, *PWLAN_NOTIF_REG;
 
 static PWLAN_NOTIF_REG   NotifListHead = NULL;
-static CRITICAL_SECTION  NotifLock;
-static LONG              NotifInit = 0;
-
-static VOID
-WlanNotifEnsureInit(VOID)
-{
-    if (InterlockedCompareExchange(&NotifInit, 1, 0) == 0)
-    {
-        InitializeCriticalSection(&NotifLock);
-        NotifListHead = NULL;
-    }
-}
+static SRWLOCK           NotifLock = SRWLOCK_INIT;
 
 /* Lock held by caller. */
 static PWLAN_NOTIF_REG
@@ -96,6 +85,8 @@ WlanNotifThread(LPVOID lpParameter)
     for (;;)
     {
         PWLAN_NOTIFICATION_DATA pData = NULL;
+        WLAN_NOTIFICATION_CALLBACK Callback;
+        PVOID Context;
         DWORD dwResult = ERROR_SUCCESS;
 
         RpcTryExcept
@@ -127,9 +118,14 @@ WlanNotifThread(LPVOID lpParameter)
             break;
         }
 
+        AcquireSRWLockShared(&NotifLock);
+        Callback = reg->Callback;
+        Context = reg->Context;
+        ReleaseSRWLockShared(&NotifLock);
+
         /* Skip dispatch if a teardown has started meanwhile. */
-        if (InterlockedCompareExchange(&reg->Running, 1, 1) && reg->Callback != NULL)
-            reg->Callback(pData, reg->Context);
+        if (InterlockedCompareExchange(&reg->Running, 1, 1))
+            Callback(pData, Context);
 
         if (pData->pData != NULL)
             WlanFreeMemory(pData->pData);
@@ -147,7 +143,6 @@ static VOID
 WlanNotifTeardown(PWLAN_NOTIF_REG reg, HANDLE hClientHandle, BOOL handleStillValid)
 {
     InterlockedExchange(&reg->Running, 0);
-    reg->Callback = NULL;
 
     /* If the handle is still open, setting the source to NONE makes the
      * service release the parked getter; otherwise the close path does. */
@@ -190,8 +185,6 @@ WlanRegisterNotificationImpl(HANDLE hClientHandle,
 
     UNREFERENCED_PARAMETER(bIgnoreDuplicate);
 
-    WlanNotifEnsureInit();
-
     /* Register the requested sources with the service (gates the async getter). */
     RpcTryExcept
     {
@@ -206,7 +199,7 @@ WlanRegisterNotificationImpl(HANDLE hClientHandle,
     if (dwResult != ERROR_SUCCESS)
         return dwResult;
 
-    EnterCriticalSection(&NotifLock);
+    AcquireSRWLockExclusive(&NotifLock);
     reg = WlanNotifFind(hClientHandle);
 
     if (dwNotifSource == WLAN_NOTIFICATION_SOURCE_NONE || funcCallback == NULL)
@@ -215,13 +208,13 @@ WlanRegisterNotificationImpl(HANDLE hClientHandle,
         if (reg != NULL)
         {
             WlanNotifUnlink(reg);
-            LeaveCriticalSection(&NotifLock);
+            ReleaseSRWLockExclusive(&NotifLock);
             /* Service source already set to NONE by the RPC call above. */
             WlanNotifTeardown(reg, hClientHandle, FALSE);
         }
         else
         {
-            LeaveCriticalSection(&NotifLock);
+            ReleaseSRWLockExclusive(&NotifLock);
         }
 
         if (pdwPrevNotifSource != NULL)
@@ -234,7 +227,7 @@ WlanRegisterNotificationImpl(HANDLE hClientHandle,
         reg = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*reg));
         if (reg == NULL)
         {
-            LeaveCriticalSection(&NotifLock);
+            ReleaseSRWLockExclusive(&NotifLock);
             return ERROR_NOT_ENOUGH_MEMORY;
         }
         reg->hClientHandle = hClientHandle;
@@ -254,13 +247,13 @@ WlanRegisterNotificationImpl(HANDLE hClientHandle,
         if (reg->hThread == NULL)
         {
             WlanNotifUnlink(reg);
-            LeaveCriticalSection(&NotifLock);
+            ReleaseSRWLockExclusive(&NotifLock);
             HeapFree(GetProcessHeap(), 0, reg);
             return GetLastError();
         }
     }
 
-    LeaveCriticalSection(&NotifLock);
+    ReleaseSRWLockExclusive(&NotifLock);
 
     if (pdwPrevNotifSource != NULL)
         *pdwPrevNotifSource = dwPrev;
@@ -276,14 +269,11 @@ WlanStopNotificationThread(HANDLE hClientHandle)
 {
     PWLAN_NOTIF_REG reg;
 
-    if (InterlockedCompareExchange(&NotifInit, 1, 1) == 0)
-        return;
-
-    EnterCriticalSection(&NotifLock);
+    AcquireSRWLockExclusive(&NotifLock);
     reg = WlanNotifFind(hClientHandle);
     if (reg != NULL)
         WlanNotifUnlink(reg);
-    LeaveCriticalSection(&NotifLock);
+    ReleaseSRWLockExclusive(&NotifLock);
 
     if (reg != NULL)
         WlanNotifTeardown(reg, hClientHandle, TRUE);

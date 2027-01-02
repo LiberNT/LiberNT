@@ -49,6 +49,8 @@ FirstSoundSentry(VOID)
                                         &FuncString,
                                         0,
                                         (PVOID*)&NewSoundSentry);
+        if (!NT_SUCCESS(Status))
+            NewSoundSentry = FailSoundSentry;
     }
 
     /* Set it as the callback for the future, and call it */

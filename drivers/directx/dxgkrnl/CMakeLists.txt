@@ -19,6 +19,7 @@ list(APPEND SOURCE
     vidmm.c
     paging.c
     gpuva.c
+    gpuva_update.c
     gpuva_core.c
     host_aperture_core.c
     fence_core.c
@@ -49,6 +50,9 @@ list(APPEND SOURCE
     outputdupl.c
     swapchain.c
     compsurf.c
+    w32kcallouts.c
+    w32khandover.c
+    w32kimports.c
     sync.c
     keyedmutex.c
     overlay.c
@@ -63,7 +67,7 @@ list(APPEND SOURCE
     display.c
     debug.c)
 
-if(REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 3200)
+if(LIBERNT_WDDM_TARGET_LEVEL GREATER_EQUAL 3200)
     list(APPEND SOURCE feature_query_core.c)
 endif()
 
@@ -74,7 +78,7 @@ add_library(dxgkrnl MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/dxgkrnl.def)
 
 target_compile_definitions(dxgkrnl PRIVATE
-    REACTOS_WDDM_TARGET_LEVEL=${REACTOS_WDDM_TARGET_LEVEL})
+    LIBERNT_WDDM_TARGET_LEVEL=${LIBERNT_WDDM_TARGET_LEVEL})
 
 set_module_type(dxgkrnl kernelmodedriver)
 target_link_libraries(dxgkrnl ${PSEH_LIB} wdmguid)
@@ -83,7 +87,7 @@ if(MSVC)
 endif()
 add_importlibs(dxgkrnl dxgmms2 ntoskrnl hal)
 add_pch(dxgkrnl dxgkrnl_private.h "${SOURCE}")
-add_cd_file(TARGET dxgkrnl DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET dxgkrnl DESTINATION libernt/system32/drivers FOR all)
 
 # Preregister the WDDM kernel display stack (dxgmms2/dxgkrnl/softgpu) into the
 # livecd SYSTEM hive so it loads at boot and replaces the legacy XPDM path.

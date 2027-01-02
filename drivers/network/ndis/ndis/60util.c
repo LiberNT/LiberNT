@@ -1122,7 +1122,7 @@ NdisReleaseRWLock(
  *  NDIS 6 drivers unchanged — nothing extra needed here.
  *
  *  NdisGetSystemUpTimeEx is new (NDIS 6.0+) and returns a LARGE_INTEGER
- *  in 100ns units since boot. Wraps KeQueryTickCount * KeQueryTimeIncrement.
+ *  in milliseconds since boot. Wraps KeQueryTickCount * KeQueryTimeIncrement / 10000.
  * ============================================================================ */
 
 VOID
@@ -1135,8 +1135,8 @@ NdisGetSystemUpTimeEx(
         return;
     KeQueryTickCount(&TickCount);
     /* TickCount is in units of KeQueryTimeIncrement (100ns). The
-     * result is a straight 100ns-since-boot value. */
-    pSystemUpTime->QuadPart = TickCount.QuadPart * KeQueryTimeIncrement();
+     * result is in milliseconds since boot. */
+    pSystemUpTime->QuadPart = TickCount.QuadPart * KeQueryTimeIncrement() / 10000;
 }
 
 #define NDIS6_POLL_SIGNATURE 0x4C4C4F50

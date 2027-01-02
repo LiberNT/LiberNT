@@ -8,14 +8,19 @@
 
 (function () {
     "use strict";
-    let URL, URLSearchParams;
+    let URL, URLSearchParams, elementMatches;
     const N = globalThis.__lnt;
     const g = globalThis;
     const ieLayoutSource = g.__lntIeLayout || {};
     delete g.__lntIeLayout;
     let windowEvents = null, windowAttach = null, windowDetach = null;
     const windowTargets = new WeakSet();
+    let shieldOff = 0;
     const evt = target => target === g && windowEvents ? windowEvents : target;
+    const listenerMethod = (target, name) => {
+        shieldOff++;
+        try { return evt(target)[name]; } finally { shieldOff--; }
+    };
     const hasInstanceKey = Symbol.hasInstance, toPrimitiveKey = Symbol.toPrimitive;
     /* the page has no JSON below document mode 8; the set-up keeps its own */
     const JSON = g.JSON;
@@ -71,7 +76,7 @@
     };
 
     const OP = { call: 0, get: 1, put: 2, describe: 3, enumerate: 4, next: 5, release: 6, object: 7, callThis: 8, xmlDocument: 9, windowClosing: 10, sink: 11, callEx: 12,
-                 plugin: 13, pluginEvents: 14, pluginActivate: 15, pluginAmbient: 16, pluginObject: 17, foreignScript: 18, foreignGlobal: 19, storageEvent: 20, parentWindow: 21, className: 22 };
+                 plugin: 13, pluginEvents: 14, pluginActivate: 15, pluginAmbient: 16, pluginObject: 17, foreignScript: 18, foreignGlobal: 19, storageEvent: 20, parentWindow: 21, className: 22, activeX: 23 };
     let foreignUsed = false, pageScripts = 0;
     const runForeign = (...args) => {
         foreignUsed = true;
@@ -456,8 +461,12 @@
         Object.defineProperty(VBArray.prototype, name, { configurable: true, writable: true,
             value: { [name]() { throw scriptError(g.TypeError, 0x1395); } }[name] });
     globalFunction("VBArray", VBArray);
-    /* FIXME: ActiveXObject never creates the object; it always fails as a blocked creation does */
-    globalFunction("ActiveXObject", function ActiveXObject(progid) { throw scriptError(g.Error, 0x1ad); });
+    globalFunction("ActiveXObject", function ActiveXObject(progid) {
+        const object = N.external(OP.activeX, 0, String(progid));
+        if (object === null)
+            throw scriptError(g.Error, 0x1ad);
+        return object;
+    });
 
     const EVENTS = {
         abort: 0, activate: 1, afterprint: 0, afterupdate: 1, beforeactivate: 3, beforecopy: 3, beforecut: 3,
@@ -479,7 +488,7 @@
     const quirks = () => !g.document || documentMode(g.document) < 9;
     const bodyForwards = type => BODY_TO_WINDOW.has(type) && (type !== "scroll" || quirks());
     const isEventNode = o => o === g || (o !== null && typeof o === "object" && typeof o.nodeType === "number" &&
-                                         pageFunction(o.addEventListener));
+                                         pageFunction(listenerMethod(o, "addEventListener")));
     const eventOwner = (target, type) => target !== g && target.nodeType === 1 && bodyForwards(type) &&
                                          /^(body|frameset)$/.test(target.localName) ? g : target;
     const hubs = new WeakMap();
@@ -516,7 +525,7 @@
     const sinkTargets = new WeakSet();
     g.__lntSinkListen = id => {
         const target = id ? refs.get(id) : g.document;
-        if (!target || !pageFunction(evt(target).addEventListener) || sinkTargets.has(target))
+        if (!target || !pageFunction(listenerMethod(target, "addEventListener")) || sinkTargets.has(target))
             return;
         sinkTargets.add(target);
         for (const type of Object.keys(EVENTS)) {
@@ -530,7 +539,7 @@
                 finally { g.event = previous; }
             };
             internalListeners.add(listener);
-            evt(target).addEventListener(type, listener);
+            listenerMethod(target, "addEventListener").call(evt(target), type, listener);
         }
     };
     const settle = (event, result) => {
@@ -702,7 +711,7 @@
         let hub = byType && byType.get(type);
         if (hub || !create)
             return hub || null;
-        if (!pageFunction(evt(target).addEventListener))
+        if (!pageFunction(listenerMethod(target, "addEventListener")))
             return null;
         if (!byType) { byType = new Map(); hubs.set(target, byType); }
         hub = { target, handler: null, attached: [] };
@@ -805,7 +814,7 @@
         return event;
     };
     const dispatchIE = (target, event, view) => {
-        if (!target || !pageFunction(evt(target).dispatchEvent))
+        if (!target || !pageFunction(listenerMethod(target, "dispatchEvent")))
             return true;
         if (!sources.has(event))
             sources.set(event, target !== g && target.nodeType ? target : null);
@@ -813,7 +822,7 @@
         g.event = view || event;
         if (view)
             eventViews.set(event, view);
-        try { return evt(target).dispatchEvent(event); }
+        try { return listenerMethod(target, "dispatchEvent").call(evt(target), event); }
         finally {
             g.event = previous;
             if (documentMode(g.document) < 9)
@@ -851,6 +860,29 @@
             Collator: class { compare(a, b) { return a < b ? -1 : a > b ? 1 : 0; } },
             PluralRules: class { select(n) { return n === 1 ? "one" : "other"; } },
         };
+        /* Only English is formatted, so only English is supported */
+        const supportedLocales = locales => {
+            if (locales === undefined)
+                return [];
+            if (locales === null)
+                throw new g.TypeError("Cannot convert undefined or null to object");
+            const found = [];
+            for (const tag of typeof locales === "string" ? [locales] : Array.from(locales)) {
+                if (typeof tag !== "string" && (typeof tag !== "object" || tag === null))
+                    throw new g.TypeError("locale must be a string or an object");
+                const parts = String(tag).split("-");
+                if (!/^([a-z]{2,3}|[a-z]{5,8})$/i.test(parts[0]) || !parts.slice(1).every(part => /^[a-z0-9]{1,8}$/i.test(part)))
+                    throw new g.RangeError("invalid language tag");
+                const name = parts.map((part, i) => !i ? part.toLowerCase() : part.length === 2 && parts[i - 1].length > 1 ? part.toUpperCase()
+                    : part.length === 4 && i === 1 ? part[0].toUpperCase() + part.slice(1).toLowerCase() : part.toLowerCase()).join("-");
+                if (/^en(-|$)/.test(name) && !found.includes(name))
+                    found.push(name);
+            }
+            return found;
+        };
+        for (const name of ["Collator", "DateTimeFormat", "NumberFormat", "PluralRules"])
+            Object.defineProperty(g.Intl[name], "supportedLocalesOf", { configurable: true, enumerable: false, writable: true,
+                value: { supportedLocalesOf(locales) { return supportedLocales(locales); } }.supportedLocalesOf });
     }
     if (!g.TextEncoder) {
         g.TextEncoder = class { encode(s = "") { const u = unescape(encodeURIComponent(s)); return Uint8Array.from(u, c => c.charCodeAt(0)); } };
@@ -1036,9 +1068,10 @@
         g.setTimeout(() => fireWindow("hashchange", { oldURL: old, newURL: now }), 0);
     };
     let mediaHolds = () => true;
-    const mayGo = url => /^https?:/i.test(url) || /^about:blank$/i.test(url) || (/^file:/i.test(url) && /^(file|about):/i.test(pageUrl.href));
+    const mayGo = url => !/^(file|res|its|ms-its|mk|mhtml|local|javascript|vbscript):/i.test(url) || (/^file:/i.test(url) && /^(file|about):/i.test(pageUrl.href));
+    const ownAddress = href => /^[a-z][\w+.-]+:/i.test(href) && !/^(https?|ftp|file|about|res|javascript|vbscript):/i.test(href);
     const go = (href, method = "GET", body = null, type = null) => {
-        const target = resolve(href);
+        const target = ownAddress(String(href)) ? String(href).replace(/ /g, "%20") : resolve(href);
         if (!target || !mayGo(target))
             return;
         if (method === "GET" && target.includes("#") && sameDocument(target)) {
@@ -1137,11 +1170,147 @@
         }
         return result + text(source.slice(last));
     };
+    const HEAD_CONTENT = new Set(["base", "basefont", "bgsound", "link", "meta", "noscript", "script", "style", "title"]);
+    const closePrefixed = html => html.replace(
+        /<!--[\s\S]*?-->|<(script|style|textarea|xmp)\b[\s\S]*?<\/\1\s*>|<([a-z][\w.-]*:[\w.-]+)((?:[^<>"']|"[^"]*"|'[^']*')*)\/>/gi,
+        (all, raw, name, rest) => name ? "<" + name + rest + "></" + name + ">" : all);
+    const foldPage = (document, mode) => {
+        const blank = node => node.nodeType === 3 && !node.data.trim();
+        const named = (node, name) => node.nodeType === 1 && node.localName === name;
+        const top = [...document.childNodes].filter(node => node.nodeType !== 10);
+        if (!top.some(node => node.nodeType === 1 || (node.nodeType === 3 && !blank(node))))
+            return;
+        let root = top.find(node => named(node, "html")) || null;
+        const wellFormed = () => {
+            if (!root || top.some(node => node !== root && node.nodeType !== 8 && !blank(node)))
+                return false;
+            const parts = [...root.children];
+            if (parts.length !== 2 || !named(parts[0], "head") || !(named(parts[1], "body") || named(parts[1], "frameset")))
+                return false;
+            for (const node of root.childNodes)
+                if (node.nodeType !== 1 && !blank(node) && (node.nodeType !== 8 || mode < 10))
+                    return false;
+            for (const node of parts[0].childNodes)
+                if (node.nodeType === 1 ? !HEAD_CONTENT.has(node.localName) : node.nodeType === 3 && !blank(node))
+                    return false;
+            return !root.querySelector("html html, head head, body body, body html, body head");
+        };
+        if (wellFormed())
+            return;
+        const merge = (to, from) => {
+            for (const a of [...realAttributes(from)])
+                if (!to.hasAttribute(a.name))
+                    to.setAttribute(a.name, a.value);
+        };
+        const inHead = [], inBody = [], between = [], after = [];
+        let head = null, main = null, headDone = false, started = false, sawRoot = false, bodyDone = false;
+        const takeRoot = node => {
+            if (!root)
+                root = document.createElement("html");
+            if (node !== root && (mode >= 10 || (!sawRoot && (mode < 9 || !started))))
+                merge(root, node);
+            else if (node === root && mode === 9 && started)
+                for (const a of [...realAttributes(node)])
+                    node.removeAttribute(a.name);
+            sawRoot = true;
+        };
+        const takeBody = node => {
+            if (!main)
+                main = node;
+            else if (main !== node)
+                merge(main, node);
+            started = true;
+        };
+        const place = (node, parent) => {
+            if (named(node, "html") || named(node, "head") || named(node, "body")) {
+                const children = [...node.childNodes];
+                if (node.localName === "html")
+                    takeRoot(node);
+                else if (node.localName === "body")
+                    takeBody(node);
+                else if (!head)
+                    head = node;
+                for (const child of children)
+                    place(child, node.localName);
+                if (node.localName === "head")
+                    headDone = true;
+                else if (node.localName === "body")
+                    bodyDone = true;
+            } else if (named(node, "frameset") && !started) {
+                main = node;
+                started = true;
+                inBody.push(...node.childNodes);
+            } else if (main && main.localName === "frameset") {
+                after.push(node);
+            } else if (node.nodeType === 8) {
+                if (parent === "" && (mode >= 10 ? bodyDone : !sawRoot && !started && !inHead.length))
+                    return;
+                (mode >= 10 && bodyDone ? after : started ? inBody : mode >= 10 && headDone ? between : inHead).push(node);
+            } else if (started) {
+                inBody.push(node);
+            } else if (blank(node)) {
+                if (parent === "head")
+                    inHead.push(node);
+            } else if (node.nodeType === 1 && (HEAD_CONTENT.has(node.localName) ||
+                       (mode < 10 && node.localName === "input" && /^hidden$/i.test(node.getAttribute("type") || "")) ||
+                       (mode < 9 && node.localName.includes(":")))) {
+                inHead.push(node);
+            } else {
+                started = true;
+                inBody.push(node);
+            }
+        };
+        for (const node of top)
+            place(node, "");
+        if (!root)
+            root = document.createElement("html");
+        if (!head)
+            head = document.createElement("head");
+        if (!main)
+            main = document.createElement("body");
+        const fill = (parent, nodes) => {
+            const old = parent.childNodes;
+            if (old.length === nodes.length && nodes.every((node, i) => old[i] === node))
+                return;
+            for (const node of [...old])
+                parent.removeChild(node);
+            for (const node of nodes)
+                parent.appendChild(node);
+        };
+        for (const node of top)
+            if (node !== root && node.nodeType !== 8 && node.parentNode === document)
+                document.removeChild(node);
+        if (root.parentNode !== document)
+            document.appendChild(root);
+        fill(root, [head, ...between, main, ...after]);
+        fill(head, inHead);
+        fill(main, inBody);
+        for (const node of [...root.querySelectorAll("html, head, body")]) {
+            if (node === head || node === main)
+                continue;
+            if (node.localName === "html")
+                takeRoot(node);
+            else if (node.localName === "body" && main.localName === "body")
+                takeBody(node);
+            while (node.firstChild)
+                node.parentNode.insertBefore(node.firstChild, node);
+            node.remove();
+        }
+        if (mode < 9)
+            for (const title of [...main.querySelectorAll("title")]) {
+                if (head.querySelector("title"))
+                    title.remove();
+                else
+                    head.appendChild(title);
+            }
+    };
     g.__lntLoad = (html, url, info) => {
         if (!URL) {
             URL = g.URL;
             URLSearchParams = g.URLSearchParams;
         }
+        /* MSHTML exposes a URL object to the page and keeps the parser private. */
+        const urlObject = { [Symbol.toStringTag]: "URL" };
         pageUrl = parsePageUrl(url);
         loadInfo = info || {};
         inPlaceActive = !!loadInfo.inPlaceActive;
@@ -1150,13 +1319,28 @@
             g.name = loadInfo.windowName;
         documentModes = null;
         windowState = { opener: null, status: "", defaultStatus: "" };
-        const dom = __lntParseHTML(html);
+        __lntParseHTML.lowerNames = false;
+        const parseMarked = markup => {
+            const page = __lntParseHTML(markup);
+            markLateModes(page.document, markup);
+            if (!/^\s*(<\?[^>]*>\s*)*<!DOCTYPE/i.test(markup))
+                lateDoctypes.add(page.document);
+            return page;
+        };
+        let dom = parseMarked(html);
+        if (documentMode(dom.document) < 9 && closePrefixed(html) !== html)
+            dom = parseMarked(closePrefixed(html));
         const window = dom.window;
         const document = dom.document;
+        if (documentMode(document) >= 10) {
+            __lntParseHTML.lowerNames = true;
+            lowerAttributes(document);
+        }
         conditionalComments(document);
         rawNoscript(document);
         colorDocument(document);
         blankPage = !html;
+        foldPage(document, documentMode(document));
         for (const tag of ["head", "body"]) {
             const parts = document.documentElement ? [...document.documentElement.children].filter(e => e.localName === tag) : [];
             for (const extra of parts.slice(1)) {
@@ -1194,13 +1378,12 @@
                 Object.defineProperty(document, "head", { configurable: true,
                     get: () => document.documentElement ? head.get.call(document) : null });
         }
-        const pageBody = () => [...document.documentElement.children].find(e => e.localName === "body" || e.localName === "frameset");
-        /* the reader of the DOM library makes the body that the page does not have */
+        const pageBody = () => document.documentElement &&
+            [...document.documentElement.children].find(e => e.localName === "body" || e.localName === "frameset") || null;
+        /* The DOM library creates a missing body on read. Only do that for the initial parse. */
         if (!noElement && !pageBody())
             document.body;
-        if (noElement || pageBody().localName === "frameset")
-            Object.defineProperty(document, "body", { configurable: true, get: () => document.documentElement &&
-                [...document.documentElement.children].find(e => e.localName === "body" || e.localName === "frameset") || null });
+        Object.defineProperty(document, "body", { configurable: true, get: pageBody });
         if (blankPage && document.body)
             document.body.remove();
 
@@ -1236,7 +1419,7 @@
             g.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 
         const location = {
-            get href() { return pageUrl.href; }, set href(v) { go(v); },
+            get href() { return rawHref(pageUrl.href); }, set href(v) { go(v); },
             get protocol() { return pageUrl.protocol; }, set protocol(v) { goPart("protocol", v); },
             get host() {
                 const p = locationPort(pageUrl);
@@ -1248,7 +1431,7 @@
             get search() { return pageUrl.search; }, set search(v) { goPart("search", v); },
             get hash() { return pageUrl.hash; }, set hash(v) { setHash(String(v)); },
             get origin() { return pageUrl.origin; },
-            assign(v) { go(v); }, replace(v) { go(v); }, reload() { N.state("reload"); }, toString() { return pageUrl.href; },
+            assign(v) { go(v); }, replace(v) { go(v); }, reload() { N.state("reload"); }, toString() { return rawHref(pageUrl.href); },
         };
         Object.defineProperty(g, "location", { configurable: true, get: () => location, set: v => go(v) });
         try { Object.defineProperty(document, "location", { configurable: true, get: () => location, set: v => go(v) }); } catch (e) {}
@@ -1289,8 +1472,8 @@
             const declared = /^\s*(?:<!--[\s\S]*?-->\s*)*<!DOCTYPE\s+([^\s>]+)(?:\s+(PUBLIC|SYSTEM)(?:\s+"([^"]*)"|\s+'([^']*)')?(?:\s+"([^"]*)"|\s+'([^']*)')?)?/i.exec(html);
             if (declared) {
                 const first = declared[3] ?? declared[4] ?? "", second = declared[5] ?? declared[6] ?? "";
-                const members = [["name", declared[1]], ["publicId", declared[2] === "PUBLIC" ? first : ""],
-                                 ["systemId", declared[2] === "PUBLIC" ? second : declared[2] === "SYSTEM" ? first : ""]];
+                const members = [["name", declared[1]], ["publicId", /^public$/i.test(declared[2]) ? first : ""],
+                                 ["systemId", /^public$/i.test(declared[2]) ? second : /^system$/i.test(declared[2]) ? first : ""]];
                 for (const [name, value] of members)
                     if (document.doctype[name] !== value)
                         try { Object.defineProperty(document.doctype, name, { configurable: true, enumerable: true, writable: true, value }); } catch (e) {}
@@ -1890,6 +2073,8 @@
                     catch (e) { if (globalThis.__lntSelectorError) globalThis.__lntSelectorError(this, e); throw e; }
                 };
             }
+            if (!elementMatches)
+                elementMatches = E.matches;
         }
         for (const name of ["querySelector", "querySelectorAll"]) {
             const original = document[name];
@@ -2017,17 +2202,22 @@
             Object.defineProperty(form, "elements", { configurable: true, get() { return controls(this); } });
 
         const animated = new WeakMap();
-        const cssAnimation = el => {
-            const text = [...document.querySelectorAll("style")].map(n => n.textContent || "").join("\n");
-            if (!/@keyframes/i.test(text)) return null;
+        let matchedText = null, matchedRules = null;
+        const animationMatcher = () => {
+            const text = activeSheets(document).filter(el => !unloadedSheets.has(el)).map(sheetSource).join("\n").replace(/\/\*[^]*?\*\//g, "");
+            if (text !== matchedText) {
+                matchedText = text;
+                matchedRules = parseAnimations(text);
+            }
+            return matchedRules;
+        };
+        const parseAnimations = text => {
+            if (!/@keyframes/i.test(text)) return () => null;
             const frames = new Set();
             let m;
             for (const kf = /@keyframes\s+([\w-]+)\s*\{/gi; (m = kf.exec(text));) frames.add(m[1]);
-            let found = null;
+            const rules = [];
             for (const rule = /([^{}]+)\{([^{}]*)\}/g; (m = rule.exec(text));) {
-                let hit = false;
-                try { hit = el.matches(m[1].trim()); } catch (e) {}
-                if (!hit) continue;
                 const decl = m[2];
                 let name = /animation-name\s*:\s*([\w-]+)/i.exec(decl), time = /animation-duration\s*:\s*([\d.]+)(m?s)/i.exec(decl);
                 const short = /animation\s*:\s*([^;]+)/i.exec(decl);
@@ -2037,9 +2227,19 @@
                     if (!time) { const t = tokens.map(t => /^([\d.]+)(m?s)$/.exec(t)).find(Boolean); if (t) time = t; }
                 }
                 if (name || time)
-                    found = { name: name ? name[1] : (found && found.name), ms: time ? parseFloat(time[1]) * (time[2] === "s" ? 1000 : 1) : (found ? found.ms : 0) };
+                    rules.push({ selector: m[1].trim(), name: name?.[1], ms: time && parseFloat(time[1]) * (time[2] === "s" ? 1000 : 1) });
             }
-            return found && found.name && frames.has(found.name) && found.ms > 0 ? found : null;
+            return el => {
+                let name, ms = 0;
+                for (const rule of rules) {
+                    try {
+                        if (!elementMatches.call(el, rule.selector)) continue;
+                    } catch (e) { continue; }
+                    name = rule.name ?? name;
+                    ms = rule.ms ?? ms;
+                }
+                return name && frames.has(name) && ms > 0 ? { name, ms } : null;
+            };
         };
         const animationEvent = (el, type, name) => {
             const event = new (engineClass("Event"))(type, { bubbles: true, cancelable: false });
@@ -2047,9 +2247,7 @@
             try { Object.defineProperty(event, "srcElement", { configurable: true, enumerable: true, get: () => sources.has(event) ? sources.get(event) : el }); } catch (e) {}
             dispatchIE(el, event);
         };
-        const checkAnimation = el => {
-            if (!el || el.nodeType !== 1 || !el.isConnected) return;
-            const anim = cssAnimation(el);
+        const updateAnimation = (el, anim) => {
             if (!anim) { animated.delete(el); return; }
             if (animated.get(el) === anim.name) return;
             animated.set(el, anim.name);
@@ -2063,6 +2261,12 @@
         if (window.MutationObserver) {
             try {
                 new window.MutationObserver(records => {
+                    let match;
+                    const checkAnimation = el => {
+                        if (!el || el.nodeType !== 1 || !el.isConnected) return;
+                        if (!match) match = animationMatcher();
+                        updateAnimation(el, match(el));
+                    };
                     for (const r of records) {
                         if (r.type === "attributes") { if (r.attributeName === "class" || r.attributeName === "style") checkAnimation(r.target); }
                         else for (const n of r.addedNodes || []) {
@@ -2369,10 +2573,12 @@
         const fill = markup => {
             const full = /<(html|head|body)[\s>]/i.test(markup) ? markup : "<html><head></head><body>" + markup + "</body></html>";
             const parsed = __lntParseHTML(full).document;
+            foldPage(parsed, documentMode(document));
             let root = document.documentElement;
             if (!root)
                 root = document.appendChild(document.createElement("html"));
             root.innerHTML = parsed.documentElement ? parsed.documentElement.innerHTML : "";
+            markLateModes(document, markup);
         };
         const open = function () {
             stream = "";
@@ -2398,6 +2604,8 @@
                     current.lntWriteMarker = marker;
                 }
                 const written = [];
+                for (const meta of box.querySelectorAll("meta"))
+                    lateModes.add(meta);
                 for (const node of [...box.childNodes]) {
                     if (node.nodeType === 1)
                         written.push(...(node.localName === "script" ? [node] : []), ...node.querySelectorAll("script"));
@@ -2435,9 +2643,15 @@
         const ranScripts = new WeakSet();
         let scriptsStarted = false;
         const boundScripts = [];
-        const JS_LANGUAGE = /^(javascript|jscript|ecmascript|livescript)[\d.]*$/i;
+        const JS_LANGUAGE = /^(javascript|jscript|ecmascript|livescript)([\d.]*|\.encode|\.compact)$/i;
         let defaultLanguage = null;
-        const runScriptBody = script => {
+        const isPageScript = (type, language) => {
+            const name = (type || (language ? "text/" + language : "text/javascript")).toLowerCase();
+            const more = documentMode(document) < 9 ? /^text\/jscript\.(encode|compact)$/ :
+                                                      /^(text\/x-javascript|application\/((x-)?javascript|ecmascript))$/;
+            return /^text\/(javascript(1\.[1-3])?|jscript|ecmascript|livescript)$/.test(name) || more.test(name);
+        };
+        const runScriptBody = (script, afterParse) => {
             ranScripts.add(script);
             if (script.hasAttribute("for") && script.hasAttribute("event")) {
                 boundScripts.push(script);
@@ -2451,7 +2665,8 @@
                 defaultLanguage = type === "text/vbscript" ? "VBScript" : !type && language ? language : "JavaScript";
             else if (!type && !language && !JS_LANGUAGE.test(defaultLanguage))
                 language = defaultLanguage;
-            if (!type && language && !JS_LANGUAGE.test(language)) {
+            const own = isPageScript(script.getAttribute("type"), language);
+            if (!own && !type && language && !JS_LANGUAGE.test(language)) {
                 current = script;
                 runForeign(0, language, script.textContent, 0);
                 return;
@@ -2461,7 +2676,7 @@
                 runForeign(0, "VBScript", script.textContent, 0);
                 return;
             }
-            if (type && !/^(text|application)\/(x-)?(javascript|ecmascript)$/.test(type))
+            if (!own)
                 return;
             const src = script.getAttribute("src");
             const name = src ? resolve(src) : pageUrl.href;
@@ -2470,24 +2685,34 @@
                 N.report("script not loaded: " + src);
                 return;
             }
+            if (afterParse && src && script.hasAttribute("defer") && !script.hasAttribute("async")) {
+                scriptStates.set(script, "loaded");
+                afterParse.push({ script, code, name });
+                return true;
+            }
             current = script;
             pageScripts++;
             try { N.evalScript(code, name); }
             finally { pageScripts--; }
         };
-        const runScript = script => {
+        const completeScript = (script, later) => {
+            if (!scriptStates.has(script))
+                return;
+            scriptStates.set(script, "complete");
+            if (documentMode(document) < 11) {
+                if (later)
+                    addTimer(() => fire(script, "readystatechange"), 0, [], false);
+                else
+                    fire(script, "readystatechange");
+            }
+        };
+        const runScript = (script, afterParse) => {
             const later = scriptsStarted && !parsing;
-            try { runScriptBody(script); }
+            let queued = false;
+            try { queued = runScriptBody(script, afterParse); }
             finally {
-                if (scriptStates.has(script)) {
-                    scriptStates.set(script, "complete");
-                    if (documentMode(document) < 11) {
-                        if (later)
-                            addTimer(() => fire(script, "readystatechange"), 0, [], false);
-                        else
-                            fire(script, "readystatechange");
-                    }
-                }
+                if (!queued)
+                    completeScript(script, later);
             }
         };
         const bindScripts = () => {
@@ -2542,11 +2767,7 @@
         const asyncScript = script => {
             if (script.hasAttribute("for") && script.hasAttribute("event"))
                 return false;
-            const type = (script.getAttribute("type") || "").trim().toLowerCase();
-            const language = (script.getAttribute("language") || "").trim();
-            if (type)
-                return /^(text|application)\/(x-)?(javascript|ecmascript)$/.test(type);
-            return !language || JS_LANGUAGE.test(language);
+            return isPageScript(script.getAttribute("type"), (script.getAttribute("language") || "").trim());
         };
         const executeText = (script, code, name) => {
             ranScripts.add(script);
@@ -2689,7 +2910,7 @@
         const WINDOW_INTERFACES = [
             "Attr", "CSSRule", "CSSStyleDeclaration", "CSSStyleRule", "CSSStyleSheet", "CharacterData", "ClientRect", "ClientRectList",
             "Comment", ["Console", 10], "ControlRangeCollection", ["Crypto", 11], "CustomEvent", "DOMException", "DOMImplementation", "DOMParser",
-            ["DOMTokenList", 10], "Document", "DocumentFragment", "DocumentType", "Element", "Event", "HTMLAnchorElement", "HTMLAreaElement",
+            ["DOMTokenList", 10], "Document", "DocumentFragment", "DocumentType", "Element", ["ErrorEvent", 10], "Event", "HTMLAnchorElement", "HTMLAreaElement",
             "HTMLBRElement", "HTMLBaseElement", "HTMLBaseFontElement", "HTMLBlockElement", "HTMLBodyElement", "HTMLButtonElement",
             "HTMLCollection", "HTMLDDElement", "HTMLDListElement", "HTMLDTElement", "HTMLDirectoryElement", "HTMLDivElement",
             ["HTMLDocument", 11], "HTMLElement", "HTMLEmbedElement", "HTMLFieldSetElement", "HTMLFontElement", "HTMLFormElement",
@@ -4117,6 +4338,7 @@
             const mode = documentMode(document);
             N.legacyScript(mode < 9);
             N.jscriptFunctions(true);
+            N.plainProtoLiterals(mode < 11);
             g.__lntDomExceptionMode(mode);
             const hide = names => { for (const name of names) delete g[name]; };
             if (mode < 9 && !hiddenDoctypes.has(document)) {
@@ -4142,6 +4364,8 @@
                 hide(["Intl", "Uint8ClampedArray"]);
             if (mode < 10)
                 hide(["URL"]);
+            else
+                defineProp(g, "URL", { configurable: true, writable: true, enumerable: false, value: urlObject });
             hide(["URLSearchParams"]);
             if (mode < 11) {
                 delete Object.prototype.__proto__;
@@ -4150,7 +4374,7 @@
             }
             if (mode < 9) {
                 shieldModeProps(Array.prototype, { forEach: 9, indexOf: 9, map: 9 });
-                shieldModeProps(Array, { isArray: 9 });
+                shieldModeProps(g.Array, { isArray: 9 });
                 shieldModeProps(String.prototype, { trim: 9 });
                 shieldModeProps(Date.prototype, { toISOString: 9 });
             }
@@ -4160,7 +4384,7 @@
                 const hasInstance = Function.prototype[hasInstanceKey];
                 /* the objects of the page are host objects below document mode 9: not instances of Object */
                 const objectInstance = function (o) { return legacyHostObject(o) ? false : hasInstance.call(this, o); };
-                g.Object = new Proxy(Object, {
+                g.Object = new Proxy(g.Object, {
                     get: (t, k) => hiddenStatics.includes(k) ? undefined : k === hasInstanceKey ? objectInstance : t[k],
                     has: (t, k) => !hiddenStatics.includes(k) && k in t,
                 });
@@ -4187,7 +4411,7 @@
             if (mode < 9) {
                 shieldModeProps(textProto, { compareDocumentPosition: 9, isEqualNode: 9 });
                 shieldModeProps(fragProto, { textContent: 9, prefix: 9, addEventListener: 9, removeEventListener: 9, dispatchEvent: 9,
-                                             compareDocumentPosition: 9 });
+                                             compareDocumentPosition: 9 }, LISTENER_METHODS);
                 bridgeProp(fragProto, "createStyleSheet", "IHTMLDocument2.createStyleSheet", true);
                 bridgeProp(fragProto, "fileSize", "IHTMLDocument2.fileSize", false);
                 bridgeProp(fragProto, "selection", "IHTMLDocument2.selection", false);
@@ -4567,7 +4791,7 @@
             if (listDesc && listDesc.get && listDesc.configurable && !plainAttributes) {
                 plainAttributes = listDesc.get;
                 Object.defineProperty(listOwner, "attributes", { configurable: true, enumerable: listDesc.enumerable, set: listDesc.set,
-                    get() { return this.nodeType === 1 && documentMode(this.ownerDocument || g.document) < 9 ? attrCollection(this) : plainAttributes.call(this); } });
+                    get() { return this.nodeType === 1 && documentMode(this.ownerDocument || g.document) < 9 ? attrCollection(this) : listedAttributes(plainAttributes.call(this)); } });
             }
             let nodeOwner = document.createElement("div");
             while (nodeOwner && !Object.prototype.hasOwnProperty.call(nodeOwner, "getAttributeNode"))
@@ -4605,8 +4829,8 @@
                 }
                 Object.defineProperty(nodeOwner, "getAttributeNode", { configurable: true, enumerable: true, writable: true, value: function getAttributeNode(name) {
                     if (plainAttrDepth || name === "class" || name === "style" || this.nodeType !== 1 || documentMode(this.ownerDocument || g.document) >= 9)
-                        return plainAttrNode.call(this, name);
-                    return namedAttr(attrCollection(this), String(name));
+                        return plainAttrDepth ? plainAttrNode.call(this, name) : askedAttribute(this, plainAttrNode.call(this, name), String(name));
+                    return askedAttribute(this, namedAttr(attrCollection(this), String(name)), String(name));
                 } });
             }
             liveGetter(document, "childNodes");
@@ -4866,7 +5090,7 @@
                 const dom9 = ["textContent", "prefix", "addEventListener", "removeEventListener", "dispatchEvent"];
                 shieldModeProps(htmlProto, Object.assign(from(8, ["querySelectorAll", "hasAttribute"]),
                     from(9, dom9.concat(["firstElementChild", "onsubmit", "getElementsByClassName", "removeAttributeNS"])),
-                    from(10, ["msSetPointerCapture", "spellcheck", "classList"])));
+                    from(10, ["msSetPointerCapture", "spellcheck", "classList"])), LISTENER_METHODS);
                 shieldModeProps(styleProto, from(9, ["sheet"]));
                 const attrBase = Object.getPrototypeOf(document.createAttribute("x"));
                 for (const k of ["ownerElement", "localName"])
@@ -4879,7 +5103,7 @@
                 shieldModeProps(Object.getPrototypeOf(document.createAttribute("x")), Object.assign(from(8, ["ownerElement"]),
                     from(9, ["compareDocumentPosition", "isDefaultNamespace", "isEqualNode", "isSameNode", "isSupported", "localName",
                              "lookupNamespaceURI", "lookupPrefix", "namespaceURI", "prefix", "textContent"])));
-                shieldModeProps(document.constructor && document.constructor.prototype, from(9, dom9.concat(["defaultView", "head", "createEvent"])), ["createEvent"]);
+                shieldModeProps(document.constructor && document.constructor.prototype, from(9, dom9.concat(["defaultView", "head", "createEvent"])), LISTENER_METHODS.concat("createEvent"));
             }
             if (mode >= 9 && document.defaultView !== g) {
                 let viewOwner = document;
@@ -5026,6 +5250,8 @@
                 if (!g.HTMLDocument && document.constructor)
                     g.HTMLDocument = document.constructor;
             }
+            if (mode >= 10 && !g.ErrorEvent && g.Event)
+                g.ErrorEvent = class extends g.Event {};
             if (mode >= 9)
                 for (const entry of WINDOW_INTERFACES) {
                     const [name, min, max] = typeof entry === "string" ? [entry, 9, 11] : entry;
@@ -5305,7 +5531,7 @@
                 for (const [name, members] of [["StyleSheet", ["disabled", "href", "media", "ownerNode", "parentStyleSheet", "title", "type"]], ["CSSStyleSheet", ["addImport", "addPageRule", "addRule", "cssRules", "cssText", "deleteRule", "href", "id", "imports", "insertRule", "isAlternate", "isPrefAlternate", "ownerRule", "owningElement", "pages", "readOnly", "removeImport", "removeRule", "rules"]], ["CSSStyleRule", ["readOnly", "selectorText", "style"]], ["XMLSerializer", ["serializeToString"]]])
                     ieShadowMembers(name, members);
                 /* linkedom has no sheet for a detached element or a link outside the document: the bridge's sheet stands in */
-                pageSheetOf = el => {
+                rawSheetOf = el => {
                     let raw = null;
                     try {
                         if (el && el.nodeType === 1) {
@@ -5321,8 +5547,14 @@
                                 raw = rawSheetGetters[el.localName].call(el);
                         }
                     } catch (e) {}
-                    if (raw)
+                    return raw;
+                };
+                pageSheetOf = el => {
+                    const raw = rawSheetOf(el);
+                    if (raw) {
                         pageSheetOwners.set(raw, el);
+                        watchSheet(raw);
+                    }
                     return ieWrap(raw || sheetOf(el), "sheet");
                 };
                 /* Members of IE that the sheet of linkedom lacks come from the bridge's sheet of the element */
@@ -5504,7 +5736,7 @@
                 interfaceObjects();
             }
             N.limitScripts();
-            const parserList = [...document.querySelectorAll("script")];
+            const parserList = [...document.querySelectorAll("script")], afterParse = [];
             for (const script of parserList)
                 parserScripts.add(script);
             for (const script of parserList) {
@@ -5519,7 +5751,7 @@
                         node.parentNode.removeChild(next);
                     hidden.push([node.parentNode, rest]);
                 }
-                try { runScript(script); }
+                try { runScript(script, afterParse); }
                 finally {
                     for (const [parent, rest] of hidden)
                         for (const next of rest)
@@ -5534,6 +5766,11 @@
             current = null;
             parsing = false;
             scriptsStarted = true;
+            for (const { script, code, name } of afterParse) {
+                scriptStates.set(script, "interactive");
+                try { executeText(script, code, name); }
+                finally { completeScript(script, false); }
+            }
             bindScripts();
         };
         return true;
@@ -5816,12 +6053,14 @@
         fire(document, "DOMContentLoaded");
         const base = document.querySelector("base[href]");
         for (const link of [...document.querySelectorAll("link[href]")]) {
-            if (/(^|\s)stylesheet(\s|$)/i.test(link.getAttribute("rel") || ""))
+            if (linksStyles(link))
                 N.stylesheet(link.getAttribute("href"), base ? base.getAttribute("href") : "");
         }
         g.__lntLoadFrames(() => (g.__lntWhenScriptsLoaded || (fn => fn()))(() => {
+            N.state("loadfires");
             setReadyState("complete");
             try { fireWindow("load"); firePageTransition("pageshow"); } catch (e) { N.report("load: " + e); }
+            N.state("loadfired");
         }));
     };
 
@@ -6869,13 +7108,37 @@
             slots.push(node), i = slots.length - 1;
         return "#attr" + i;
     };
+    const namedAttributes = new WeakSet();
+    const listedAttribute = a => {
+        if (a)
+            namedAttributes.add(a);
+        return a;
+    };
+    const listedAttributes = list => {
+        for (const a of list || [])
+            namedAttributes.add(a);
+        return list;
+    };
+    /* A made-up name is spelled the way the page first asks for it. The markup keeps its own spelling. */
+    const askedAttribute = (el, a, name) => {
+        if (!a || namedAttributes.has(a) || a.ownerElement !== el || "ownerSVGElement" in el)
+            return a;
+        namedAttributes.add(a);
+        const source = a.name, lower = name.toLowerCase();
+        if (name === source || lower !== source.toLowerCase() || /^(id|class|style|title|on[a-z]+)$/.test(lower) ||
+            builtinNames(el).some(n => n.toLowerCase() === lower))
+            return a;
+        a.name = name;
+        Object.defineProperty(a, "toString", { configurable: true, value() { return source + Object.getPrototypeOf(a).toString.call(a).slice(source.length); } });
+        return a;
+    };
     const attrCollection = el => {
         let c = attrCollections.get(el);
         if (c)
             return c;
         const target = {
-            getNamedItem: name => namedAttr(c, String(name)),
-            item: i => typeof i === "string" && !/^\d+$/.test(i) && documentMode(el.ownerDocument) < 9 ? namedAttr(c, i) : attrList(c)[i] ?? null,
+            getNamedItem: name => askedAttribute(el, namedAttr(c, String(name)), String(name)),
+            item: i => typeof i === "string" && !/^\d+$/.test(i) && documentMode(el.ownerDocument) < 9 ? namedAttr(c, i) : listedAttribute(attrList(c)[i]) ?? null,
         };
         const index = k => typeof k === "string" && /^\d+$/.test(k);
         const slot = k => {
@@ -6884,7 +7147,7 @@
         };
         c = new Proxy(target, {
             has: (t, k) => k in t || k === "length" || !!slot(k) || (index(k) ? +k < attrList(c).length : typeof k === "string" && !!(documentMode(el.ownerDocument) === 8 ? namedAttr(c, k) : realAttrNode(el, k))),
-            get: (t, k) => k in t ? t[k] : k === "length" ? attrList(c).length : slot(k) ? slot(k) : index(k) ? attrList(c)[+k] : typeof k === "string" ? (documentMode(el.ownerDocument) === 8 ? namedAttr(c, k) : realAttrNode(el, k)) ?? undefined : undefined,
+            get: (t, k) => k in t ? t[k] : k === "length" ? attrList(c).length : slot(k) ? slot(k) : index(k) ? listedAttribute(attrList(c)[+k]) : typeof k === "string" ? (documentMode(el.ownerDocument) === 8 ? namedAttr(c, k) : realAttrNode(el, k)) ?? undefined : undefined,
             ownKeys: () => attrList(c).map((a, i) => String(i)),
             getOwnPropertyDescriptor: (t, k) => index(k) && +k < attrList(c).length ? { configurable: true, enumerable: true, value: attrList(c)[+k] } : undefined,
         });
@@ -7180,12 +7443,33 @@
     const standardsDoctype = d => {
         for (const node of d.childNodes || []) {
             if (node.nodeType !== 3)
-                return node.nodeType === 10;
+                return node.nodeType === 10 && !quirksDoctype(node);
         }
         return false;
     };
-    let shieldOff = 0;
+    const quirksDoctype = type => {
+        const name = /\/\/DTD\s+(.*?)\/\//i.exec(String(type.publicId || ""));
+        if (!name)
+            return false;
+        return /^(W3\s+)?HTML(\s+[0-3](\.\d+)?(\s.*)?)?$/i.test(name[1]) || /^HoTMetaL PRO 4\.0/i.test(name[1]) ||
+               (!type.systemId && /^HTML\s+4(\s*|[\d.]*\s(.*\s)?(Transitional|Frameset))$/i.test(name[1]));
+    };
+    const lateDoctypes = new WeakSet();
+    const lateModes = new WeakSet();
+    const markLateModes = (d, markup) => {
+        const body = /<body[\s>]/i.test(markup);
+        let late = false;
+        for (const el of d.querySelectorAll("script,meta")) {
+            const content = el.localName === "meta" && String(el.getAttribute("http-equiv")).toLowerCase() === "x-ua-compatible" ?
+                            el.getAttribute("content") : null;
+            if (el.localName === "script" || (content && !uaCompatible(content)))
+                late = true;
+            if (late || (body && el.closest("body")))
+                lateModes.add(el);
+        }
+    };
     const shielded = new WeakSet();
+    const LISTENER_METHODS = ["addEventListener", "removeEventListener", "dispatchEvent"];
     const reachable = (o, name) => {
         shieldOff++;
         try { return name in Object(o); } finally { shieldOff--; }
@@ -7257,9 +7541,9 @@
     const documentModeNow = d => {
         if (parentMode >= 9 && d === g.document)
             return parentMode;
-        const standards = !!(hiddenDoctypes.has(d) ? hiddenDoctypes.get(d) : d.doctype) && standardsDoctype(d);
+        const standards = !!(hiddenDoctypes.has(d) ? hiddenDoctypes.get(d) : d.doctype) && !lateDoctypes.has(d) && standardsDoctype(d);
         for (const meta of d.querySelectorAll ? d.querySelectorAll("meta[http-equiv]") : []) {
-            if (String(meta.getAttribute("http-equiv")).toLowerCase() !== "x-ua-compatible")
+            if (lateModes.has(meta) || String(meta.getAttribute("http-equiv")).toLowerCase() !== "x-ua-compatible")
                 continue;
             const parsed = uaCompatible(meta.getAttribute("content"));
             if (parsed)
@@ -7268,6 +7552,20 @@
         return standards ? 7 : 5;
     };
     g.__lntDocumentMode = () => g.document ? documentMode(g.document) : 11;
+    const lowerAttributes = d => {
+        for (const el of d.querySelectorAll("*")) {
+            if ("ownerSVGElement" in el)
+                continue;
+            for (const { name, value } of [...realAttributes(el)]) {
+                const lower = name.toLowerCase();
+                if (name === lower)
+                    continue;
+                el.removeAttribute(name);
+                if (!el.hasAttribute(lower))
+                    el.setAttribute(lower, value);
+            }
+        }
+    };
     const conditionalTrue = (expr, version) => {
         const m = /^\s*(!?)\s*(lte|lt|gte|gt)?\s*IE\s*(\d+(?:\.\d+)?)?\s*$/i.exec(expr);
         if (!m)
@@ -7685,17 +7983,25 @@
         } catch (e) {}
         return false;
     };
+    const linksStyles = el => {
+        const rel = String(rawAttribute(el, "rel") || "").toLowerCase(), words = rel.split(/[\t\n\f\r ]+/);
+        return documentMode(g.document) < 8 ? rel === "stylesheet" : words.includes("stylesheet") && !words.includes("alternate");
+    };
     const loadStylesheet = el => {
-        if (!/(^|\s)stylesheet(\s|$)/i.test(el.getAttribute("rel") || ""))
+        if (!linksStyles(el))
             return;
         const href = el.getAttribute("href");
         const url = href ? absoluteUrl(href) : "";
+        unloadedSheets.add(el);
         addTimer(() => {
             if (el.getAttribute("href") !== href)
                 return;
             const ok = resourceLoads(url);
-            if (ok)
+            if (ok) {
                 N.stylesheet(href, "");
+                unloadedSheets.delete(el);
+                linkedTexts.delete(url);
+            }
             const event = ieEvent(ok ? "load" : "error", {});
             if (!el.isConnected)
                 sources.set(event, null);
@@ -8285,7 +8591,9 @@
             attributeRemove = remove;
             legacyRemoveOwners.add(owner);
             owner.removeAttribute = function (name) {
-                const key = String(name);
+                let key = String(name);
+                if (documentMode(this.ownerDocument || g.document) === 8 && !Object.prototype.hasOwnProperty.call(this, key))
+                    key = Object.keys(this).find(k => k.length === key.length && k.toLowerCase() === key.toLowerCase()) || key;
                 const own = Object.prototype.hasOwnProperty.call(this, key);
                 const handlerName = key.toLowerCase(), docMode = documentMode(this.ownerDocument || g.document);
                 if (docMode < 9 && !own && /^on[a-z]+$/.test(handlerName) && handlerName in this) {
@@ -8422,6 +8730,7 @@
     const frameElements = new Map();
     const frameStates = new WeakMap();
     const frameFired = new WeakMap();
+    const frameLoads = new WeakSet();
     const framing = new WeakSet();
     /* frames whose address was set while the host made or moved them: they move once it is done */
     const frameMoves = new WeakSet();
@@ -8434,19 +8743,23 @@
         const el = frameElements.get(id);
         if (!el)
             return;
-        frameStates.set(el, state);
-        if (state === "complete" && framesLoaded)
+        const loaded = state === "loaded";
+        if (loaded) {
+            frameLoads.delete(el);
+        } else {
+            frameStates.set(el, state);
+            frameLoads.add(el);
+        }
+        if (loaded && framesLoaded)
             addTimer(() => g.__lntFramesLoaded(), 0, [], false);
         if (framing.has(el) || frameFired.get(el) === state)
             return;
         frameFired.set(el, state);
-        fire(el, "readystatechange");
-        if (state === "complete")
-            fire(el, "load");
+        fire(el, loaded ? "load" : "readystatechange");
     };
     const frameReadyState = el => frameStates.get(el) || "complete";
     g.__lntFramesLoaded = () => {
-        if (!framesLoaded || imagesPending > 0 || frameList().some(el => frameWindows.has(el) && frameStates.has(el) && frameStates.get(el) !== "complete"))
+        if (!framesLoaded || imagesPending > 0 || frameList().some(el => frameWindows.has(el) && frameStates.has(el) && (frameStates.get(el) !== "complete" || frameLoads.has(el))))
             return;
         const done = framesLoaded;
         framesLoaded = null;
@@ -8475,7 +8788,7 @@
         frameStates.set(el, "loading");
         frameFired.delete(el);
         framing.add(el);
-        N.frame(lntIds.get(el), (src && resolve(src)) || "about:blank", true);
+        N.frame(lntIds.get(el), (src && resolve(src)) || "about:blank", true, el.getAttribute("name") || "");
         framing.delete(el);
         followFrame(el);
     };
@@ -9077,8 +9390,8 @@
         "IHTMLElement3.canHaveHTML": constant(true),
         "IHTMLElement3.mergeAttributes": method(function (source) { for (const a of [...realAttributes(source)]) this.setAttribute(a.name, a.value); }),
         "IHTMLElement3.fireEvent": method(function (type, event) { return fireIE.call(this, type, event); }),
-        "IEventTarget.addEventListener": method(function (type, fn, capture) { this.addEventListener(String(type), hostFunction(fn, true), !!capture); }),
-        "IEventTarget.removeEventListener": method(function (type, fn, capture) { this.removeEventListener(String(type), hostFunction(fn, true), !!capture); }),
+        "IEventTarget.addEventListener": method(function (type, fn, capture) { listenerMethod(this, "addEventListener").call(evt(this), String(type), hostFunction(fn, true), !!capture); }),
+        "IEventTarget.removeEventListener": method(function (type, fn, capture) { listenerMethod(this, "removeEventListener").call(evt(this), String(type), hostFunction(fn, true), !!capture); }),
         "IHTMLElement3.dragDrop": method(() => false),
         "IHTMLElement3.setActive": method(() => {}),
         "IHTMLElement4.normalize": method(function () { this.normalize && this.normalize(); }),
@@ -9395,7 +9708,7 @@
         "IEventTarget.dispatchEvent": method(function (event) {
             if (event === null || event === undefined)
                 failWith(0x80070057);
-            return this.dispatchEvent(event);
+            return listenerMethod(this, "dispatchEvent").call(evt(this), event);
         }),
         "IDOMMessageEvent.data": value(function () { return this.data !== undefined ? this.data : documentMode(g.document) < 10 ? "" : undefined; }),
         "IDOMMessageEvent.origin": value(function () { return this.origin === undefined ? null : this.origin; }),
@@ -9420,14 +9733,10 @@
         "IHTMLDOMImplementation.hasFeature": method(() => false),
         "IHTMLWindow7.styleMedia": value(() => tagged({ type: "screen", matchMedium: () => false }, "IHTMLStyleMedia")),
         "IHTMLEventObj.srcElement": value(function () {
-            if (Object.prototype.hasOwnProperty.call(this, "srcElement"))
-                return this.srcElement;
             const raw = this.__lntTarget || this;
-            const source = sources.get(raw);
-            if (source)
-                return source;
-            const target = this.target || raw.target;
-            return target && target.nodeType ? target : null;
+            const source = Object.prototype.hasOwnProperty.call(this, "srcElement") ? this.srcElement :
+                           sources.get(raw) || this.target || raw.target;
+            return source && source.nodeType === 1 ? source : null;
         }),
         "IHTMLEventObj.returnValue": value(function () { return "__lntReturnValue" in this ? this.__lntReturnValue : this.defaultPrevented ? false : quirks() ? undefined : true; },
                                            function (v) { this.__lntReturnValue = v; if (v === false) this.preventDefault(); }),
@@ -9571,9 +9880,9 @@
             if (parts.length > 1) {
                 const owner = node.nodeType === 9 ? node : node.ownerDocument;
                 const probe = owner && pageFunction(owner.createElement) ? owner.createElement("div") : null;
-                if (probe && pageFunction(probe.matches))
+                if (probe && elementMatches)
                     for (const part of parts)
-                        probe.matches(part);
+                        elementMatches.call(probe, part);
             }
             return;
         }
@@ -10868,7 +11177,7 @@
     const tokenList = el => {
         if (tokenLists.has(el))
             return tokenLists.get(el);
-        const proto = g.DOMTokenList.prototype, index = k => typeof k === "string" && /^(0|-?[1-9]\d*)$/.test(k);
+        const proto = engineClass("DOMTokenList").prototype, index = k => typeof k === "string" && /^(0|-?[1-9]\d*)$/.test(k);
         const list = new Proxy(Object.create(proto), {
             /* the DOM looks elements up by class through has */
             get: (t, k, r) => k === "has" && !("has" in t) ? names => String(names).split(/\s+/).filter(Boolean).every(n => tokensOf(el).includes(n))
@@ -11050,7 +11359,7 @@
                 return d.value.apply(this, args);
             } }[name] }));
         if (mode >= 10 && typeof engineClass("DOMTokenList") === "function") {
-            const proto = g.DOMTokenList.prototype;
+            const proto = engineClass("DOMTokenList").prototype;
             for (const name of Object.keys(TOKEN_MEMBERS))
                 Object.defineProperty(proto, name, { configurable: true, writable: true, enumerable: true, value: TOKEN_MEMBERS[name] });
             Object.defineProperty(proto, "length", Object.assign({ configurable: true, enumerable: true }, accessor("length", list => tokensOf(tokenOwner(list)).length)));
@@ -11311,7 +11620,7 @@
     };
     const ieTag = el => el.nodeType === 8 || el.nodeType === 10 ? "!" : String(el.namespaceURI === "http://www.w3.org/2000/svg" ? el.localName : el.tagName.toUpperCase());
     Object.assign(compat, {
-        "IHTMLElement6.msMatchesSelector": method(function (s) { return selectorCall(this, () => this.matches(String(s)), String(s)); }),
+        "IHTMLElement6.msMatchesSelector": method(function (s) { return selectorCall(this, () => elementMatches.call(this, String(s)), String(s)); }),
         "IElementSelector.querySelector": method(function (s) { return selectorCall(this, () => this.querySelector(String(s)), String(s)); }),
         "IElementSelector.querySelectorAll": method(function (s) { return selectorCall(this, () => this.querySelectorAll(String(s)), String(s)); }),
         "IDocumentSelector.querySelector": method(function (s) { return selectorCall(this, () => this.querySelector(String(s)), String(s)); }),
@@ -12012,8 +12321,47 @@
     };
     const sheetOwners = new WeakMap(), sheetObjects = new WeakMap();
     /* One object for the sheet, the styleSheet and the item of document.styleSheets, as IE has one */
-    let pageSheetOf = null;
+    let pageSheetOf = null, rawSheetOf = null;
     const pageSheetOwners = new WeakMap();
+    const sheetEdits = new WeakMap();
+    /* TODO: a change through the style of a rule is not counted, the view keeps the old declaration */
+    const watchSheet = raw => {
+        if (sheetEdits.has(raw))
+            return;
+        sheetEdits.set(raw, 0);
+        for (const name of ["insertRule", "deleteRule"]) {
+            const method = raw[name];
+            if (typeof method === "function")
+                Object.defineProperty(raw, name, { configurable: true, writable: true, value: function (...args) {
+                    const result = method.apply(this, args);
+                    sheetEdits.set(raw, sheetEdits.get(raw) + 1);
+                    return result;
+                } });
+        }
+    };
+    const sheetEditCount = el => {
+        const raw = rawSheetOf && rawSheetOf(el);
+        return (raw && sheetEdits.get(raw)) || 0;
+    };
+    const styleText = el => sheetEditCount(el) ? Array.from(rawSheetOf(el).cssRules, rule => rule.cssText).join("\n") : el.textContent || "";
+    const linkedTexts = new Map(), unloadedSheets = new WeakSet();
+    const sheetSource = el => {
+        if (el.localName === "style")
+            return styleText(el);
+        const url = resolve(rawAttribute(el, "href") || "");
+        if (!url)
+            return "";
+        if (!linkedTexts.has(url)) {
+            let text = null;
+            try { text = N.fetch(url); } catch (e) {}
+            linkedTexts.set(url, text === null || text === undefined ? "" : String(text));
+        }
+        return linkedTexts.get(url);
+    };
+    const activeSheets = d => [...d.querySelectorAll("style,link")].filter(el => {
+        const media = rawAttribute(el, "media");
+        return (el.localName === "style" || linksStyles(el)) && el.disabled !== true && (!media || mediaHolds(media));
+    });
     /* [object CSSStyleSheet], measured on Windows 11 on 2026-12-13 */
     const sheetTag = Object.create(Object.prototype);
     Object.defineProperty(sheetTag, Symbol.toStringTag, { configurable: true, value: "CSSStyleSheet" });
@@ -12627,20 +12975,6 @@
         const INHERITED = new Set(`color cursor direction font-family font-size font-style font-variant font-weight letter-spacing line-height
                                    list-style-image list-style-position list-style-type text-align text-indent text-transform visibility
                                    white-space word-break word-spacing word-wrap writing-mode border-collapse`.split(/\s+/));
-        const linkedTexts = new Map();
-        const sheetSource = el => {
-            if (tag(el) === "style")
-                return String(el.textContent || "");
-            const url = resolve(rawAttribute(el, "href") || "");
-            if (!url)
-                return "";
-            if (!linkedTexts.has(url)) {
-                let text = null;
-                try { text = N.fetch(url); } catch (e) {}
-                linkedTexts.set(url, text === null || text === undefined ? "" : String(text));
-            }
-            return linkedTexts.get(url);
-        };
         /* the rules of a sheet in order: the sheets that @import names are not read */
         const parsedSheets = new Map();
         const parseRules = text => {
@@ -12697,10 +13031,7 @@
             const d = el.ownerDocument, found = { plain: "", important: "" }, at = { plain: -1, important: -1 };
             if (!d || !d.querySelectorAll || !el.isConnected)
                 return found;
-            for (const owner of d.querySelectorAll("style,link")) {
-                const media = rawAttribute(owner, "media");
-                if (tag(owner) === "link" && !/(^|\s)stylesheet(\s|$)/i.test(rawAttribute(owner, "rel") || "") || owner.disabled === true || media && !mediaHolds(media))
-                    continue;
+            for (const owner of activeSheets(d)) {
                 const text = sheetSource(owner);
                 if (!parsedSheets.has(text))
                     parsedSheets.set(text, parseRules(text.replace(/\/\*[^]*?\*\/|<!--|-->/g, "")));
@@ -12996,6 +13327,8 @@
         } catch (e) {
             parts.push("?");
         }
+        for (const el of doc.querySelectorAll("style"))
+            parts.push(String(sheetEditCount(el)));
         return parts.join("");
     };
     g.__lntSerialize = () => {
@@ -13032,6 +13365,8 @@
             if (!lntIds.has(el)) lntIds.set(el, String(nextId++));
             rendered.set(lntIds.get(el), el);
             rawSet(el, "data-lntid", lntIds.get(el));
+            if (el.localName === "link" && /stylesheet/i.test(rawGet(el, "rel") || ""))
+                stateAttr(el, "rel", linksStyles(el) ? "stylesheet" : "alternate");
             if (el.localName === "input") {
                 const type = (rawGet(el, "type") || "text").toLowerCase();
                 if (type === "checkbox" || type === "radio")
@@ -13040,7 +13375,15 @@
                     stateAttr(el, "value", String(el.value));
             }
         }
-        const html = "<!DOCTYPE html>" + document.documentElement.outerHTML;
+        if (documentMode(document) === 7)
+            stateAttr(document.documentElement, "data-lnt-scroll", "");
+        const html = "<!DOCTYPE html>" + document.documentElement.outerHTML.replace(
+            /<(script|style)\b[^]*?<\/\1>|(<noscript\b[^>]*>)[^]*?(<\/noscript>)/gi, (all, raw, begin, end) => {
+                if (!raw)
+                    return begin + end;
+                const open = /^<style\b[^>]*\bdata-lntid="(\d+)"[^>]*>/i.exec(all), el = open && rendered.get(open[1]);
+                return el && sheetEditCount(el) ? open[0] + styleText(el).replace(/<\/(?=style)/gi, "<\\/") + "</style>" : all;
+            });
         for (const el of elements)
             rawRemove(el, "data-lntid");
         for (const [el, name, old] of restore.reverse()) {

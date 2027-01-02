@@ -7,8 +7,10 @@
 
 #include <ntoskrnl.h>
 #include "../ioint.h"
+#include "../pnpio.h"
 #include <umpnpmgr/sysguid.h>
 #include <wdmguid.h>
+#include <devpkey.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -118,6 +120,67 @@ PiSetMultiSzValue(
     RtlInitUnicodeString(&Name, ValueName);
 
     return ZwSetValueKey(Key, &Name, 0, REG_MULTI_SZ, MultiSz, Length);
+}
+
+/* TRUE when the device was known under other IDs. New IDs are stored only once the choice of a driver is requested:
+ * without them the next start of the device sees the change again */
+static
+BOOLEAN
+PiUpdateIds(
+    _In_ HANDLE InstanceKey,
+    _In_ PWSTR ValueName,
+    _In_ PWSTR Ids,
+    _Inout_ PBOOLEAN Requested)
+{
+    PKEY_VALUE_FULL_INFORMATION Stored;
+    BOOLEAN Changed = FALSE;
+    PCWSTR Id = Ids;
+    SIZE_T Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(InstanceKey != NULL);
+    ASSERT(Ids != NULL);
+
+    while (*Id != UNICODE_NULL) Id += wcslen(Id) + 1;
+    Length = (Id - Ids + 1) * sizeof(WCHAR);
+
+    Status = IopGetRegistryValue(InstanceKey, ValueName, &Stored);
+    if (NT_SUCCESS(Status))
+    {
+        Changed = Stored->Type != REG_MULTI_SZ || Stored->DataLength != Length ||
+                  RtlCompareMemory((PUCHAR)Stored + Stored->DataOffset, Ids, Length) != Length;
+        ExFreePool(Stored);
+        if (!Changed || !IopRequestDriverChoice(InstanceKey, Requested)) return FALSE;
+    }
+    else if (Status != STATUS_OBJECT_NAME_NOT_FOUND)
+    {
+        return FALSE;
+    }
+
+    PiSetMultiSzValue(InstanceKey, ValueName, Ids);
+    return Changed;
+}
+
+static
+ULONG
+PiGetDwordValue(
+    _In_ HANDLE Key,
+    _In_ PCWSTR ValueName,
+    _In_ ULONG Default);
+
+/* The IDs of a device user mode created are in the registry already: its creator asks for the installation */
+static
+BOOLEAN
+PiIsSoftwareDeviceReinstall(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ HANDLE InstanceKey)
+{
+    PAGED_CODE();
+
+    if (DeviceNode->Parent != IopRootDeviceNode || !PnpSwIsDevice(DeviceNode->PhysicalDeviceObject)) return FALSE;
+
+    return (PiGetDwordValue(InstanceKey, L"ConfigFlags", 0) & CONFIGFLAG_REINSTALL) != 0;
 }
 
 static
@@ -366,10 +429,51 @@ PiReserveBootConfiguration(
 
     if (NT_SUCCESS(PiIrpQueryResources(DeviceNode, &BootResources)) && BootResources != NULL)
     {
+        NTSTATUS Status = IopResDbReserveBoot(DeviceNode, BootResources);
+
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("PnP: cannot reserve boot configuration for %p (%lx)\n", DeviceNode->PhysicalDeviceObject, Status);
+            ExFreePool(BootResources);
+            return;
+        }
         DeviceNode->BootResources = BootResources;
         PiSetDevNodeFlag(DeviceNode, DNF_HAS_BOOT_CONFIG);
-        IopResDbReserveBoot(DeviceNode, BootResources);
     }
+}
+
+static
+VOID
+PiSaveBootConfiguration(
+    _In_ HANDLE InstanceKey,
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    UNICODE_STRING Name;
+    HANDLE Key;
+    NTSTATUS Status;
+    ULONG Size;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(InstanceKey != NULL);
+    ASSERT(DeviceNode != NULL);
+
+    if (!DeviceNode->BootResources)
+        return;
+
+    ASSERT(DeviceNode->Flags & DNF_HAS_BOOT_CONFIG);
+    Size = PnpDetermineResourceListSize(DeviceNode->BootResources);
+    ASSERT(Size >= FIELD_OFFSET(CM_RESOURCE_LIST, List));
+    RtlInitUnicodeString(&Name, L"LogConf");
+    Status = IopCreateRegistryKeyEx(&Key, InstanceKey, &Name, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(&Name, L"BootConfig");
+        Status = ZwSetValueKey(Key, &Name, 0, REG_RESOURCE_LIST, DeviceNode->BootResources, Size);
+        ZwClose(Key);
+    }
+    if (!NT_SUCCESS(Status))
+        DPRINT1("PnP: cannot save boot configuration for %wZ (%lx)\n", &DeviceNode->InstancePath, Status);
 }
 
 static
@@ -385,6 +489,8 @@ PiQueryAndSaveIds(
     DEVICE_CAPABILITIES Capabilities;
     BOOLEAN HaveCapabilities;
     BOOLEAN UniqueId;
+    BOOLEAN Arriving;
+    BOOLEAN IdsChanged = FALSE, Requested = FALSE;
     UNICODE_STRING KeyPath;
     NTSTATUS Status;
     HANDLE EnumKey;
@@ -413,7 +519,8 @@ PiQueryAndSaveIds(
     }
 
     /* A removed node that is set up again keeps the instance path it was enumerated with */
-    if (DeviceNode->InstancePath.Length != 0)
+    Arriving = DeviceNode->InstancePath.Length == 0;
+    if (!Arriving)
     {
         Status = STATUS_SUCCESS;
     }
@@ -456,26 +563,50 @@ PiQueryAndSaveIds(
     Status = PiIrpQueryId(DeviceNode, BusQueryHardwareIDs, &HardwareIds);
     if (NT_SUCCESS(Status) && HardwareIds != NULL)
     {
-        PiSetMultiSzValue(EnumKey, L"HardwareID", HardwareIds);
+        IdsChanged |= PiUpdateIds(EnumKey, L"HardwareID", HardwareIds, &Requested);
         ExFreePool(HardwareIds);
     }
 
     Status = PiIrpQueryId(DeviceNode, BusQueryCompatibleIDs, &CompatibleIds);
     if (NT_SUCCESS(Status) && CompatibleIds != NULL)
     {
-        PiSetMultiSzValue(EnumKey, L"CompatibleIDs", CompatibleIds);
+        IdsChanged |= PiUpdateIds(EnumKey, L"CompatibleIDs", CompatibleIds, &Requested);
         ExFreePool(CompatibleIds);
     }
 
+    if (PiIsSoftwareDeviceReinstall(DeviceNode, EnumKey)) IdsChanged = Requested = TRUE;
+
     PiSaveContainerId(DeviceNode, EnumKey);
 
-    /* A device the registry knows no driver for is configured from the driver database */
-    IopConfigureDeviceFromDriverDatabase(DeviceNode);
+    ASSERT(DeviceNode->InstancePath.Length != 0);
+    ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+    ASSERT(DeviceNode->Parent != NULL);
+    /* A device the registry knows no driver for, or that returned as another one, is configured from the driver database */
+    if (IopConfigureDeviceFromDriverDatabase(DeviceNode, IdsChanged, Requested))
+    {
+        LARGE_INTEGER Now, First;
+        ULONG Size;
+        DEVPROPTYPE Type;
+
+        KeQuerySystemTime(&Now);
+        Status = IoGetDevicePropertyData(DeviceNode->PhysicalDeviceObject, &DEVPKEY_Device_FirstInstallDate, 0, 0, sizeof(First), &First, &Size, &Type);
+        if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+            PiSetInstanceProperty(EnumKey, &DEVPKEY_Device_FirstInstallDate, DEVPROP_TYPE_FILETIME, sizeof(Now), &Now);
+        PiSetInstanceProperty(EnumKey, &DEVPKEY_Device_InstallDate, DEVPROP_TYPE_FILETIME, sizeof(Now), &Now);
+    }
+
+    if (Arriving && DeviceNode->Parent != IopRootDeviceNode)
+    {
+        LARGE_INTEGER Now;
+
+        KeQuerySystemTime(&Now);
+        PiSetInstanceProperty(EnumKey, &DEVPKEY_Device_LastArrivalDate, DEVPROP_TYPE_FILETIME, sizeof(Now), &Now);
+    }
 
     PiQueryBusInformation(DeviceNode);
 
-    /* TODO: publish the boot configuration as LogConf\BootConfig under the instance key */
     PiReserveBootConfiguration(DeviceNode);
+    PiSaveBootConfiguration(EnumKey, DeviceNode);
 
     /* The capability query came before the bus was known */
     if (HaveCapabilities) PiUpdateRemovalPolicy(DeviceNode, (BOOLEAN)Capabilities.Removable);
@@ -577,13 +708,15 @@ PiResolveServiceDriver(
     _In_ BOOLEAN SafeBootClassAllowed,
     _Out_ PDRIVER_OBJECT *DriverObject,
     _Out_opt_ PBOOLEAN NoServiceKey,
-    _Out_opt_ PBOOLEAN Disabled)
+    _Out_opt_ PBOOLEAN Disabled,
+    _Out_ PBOOLEAN EntryFailed)
 {
     HANDLE ServicesKey;
     HANDLE ServiceKey;
     NTSTATUS Status;
 
     *DriverObject = NULL;
+    *EntryFailed = FALSE;
     if (NoServiceKey != NULL) *NoServiceKey = FALSE;
     if (Disabled != NULL) *Disabled = FALSE;
 
@@ -608,7 +741,7 @@ PiResolveServiceDriver(
         return STATUS_DRIVER_UNABLE_TO_LOAD;
     }
 
-    Status = IopLoadDriverForDevice(ServiceKey, SafeBootClassAllowed, DriverObject);
+    Status = IopLoadDriverForDevice(ServiceKey, SafeBootClassAllowed, DriverObject, EntryFailed);
     ZwClose(ServiceKey);
 
     ASSERT(NT_SUCCESS(Status) || *DriverObject == NULL);
@@ -626,6 +759,7 @@ PiCollectFilters(
     PKEY_VALUE_FULL_INFORMATION Information = NULL;
     PUNICODE_STRING Filters = NULL;
     PDRIVER_OBJECT DriverObject;
+    BOOLEAN EntryFailed;
     ULONG FilterCount = 0;
     NTSTATUS Status;
     ULONG Index;
@@ -643,7 +777,7 @@ PiCollectFilters(
 
     for (Index = 0; Index < FilterCount; Index++)
     {
-        Status = PiResolveServiceDriver(&Filters[Index], SafeBootClassAllowed, &DriverObject, NULL, NULL);
+        Status = PiResolveServiceDriver(&Filters[Index], SafeBootClassAllowed, &DriverObject, NULL, NULL, &EntryFailed);
         if (!NT_SUCCESS(Status))
         {
             /* Before the system drivers can load, the whole stack waits for them */
@@ -691,6 +825,24 @@ PiGetDwordValue(
     return Value;
 }
 
+/* TODO: a driver that is refused with STATUS_DRIVER_BLOCKED counts as one that could not be loaded, not as CM_PROB_DRIVER_BLOCKED */
+static
+ULONG
+PiGetDriverLoadProblem(
+    _In_ NTSTATUS Status,
+    _In_ BOOLEAN EntryFailed)
+{
+    ASSERT(!NT_SUCCESS(Status));
+
+    if (EntryFailed)
+        return CM_PROB_FAILED_DRIVER_ENTRY;
+    if (Status == STATUS_INVALID_IMAGE_HASH)
+        return CM_PROB_UNSIGNED_DRIVER;
+    if (Status == STATUS_IMAGE_ALREADY_LOADED)
+        return CM_PROB_DRIVER_FAILED_PRIOR_UNLOAD;
+    return CM_PROB_DRIVER_FAILED_LOAD;
+}
+
 static
 NTSTATUS
 PiCollectFunctionDriver(
@@ -704,6 +856,7 @@ PiCollectFunctionDriver(
     UNICODE_STRING ServiceName;
     BOOLEAN NoServiceKey;
     BOOLEAN Disabled;
+    BOOLEAN EntryFailed;
     NTSTATUS Status;
     PWCHAR Buffer;
 
@@ -743,7 +896,7 @@ PiCollectFunctionDriver(
         }
     }
 
-    Status = PiResolveServiceDriver(&ServiceName, SafeBootClassAllowed, &DriverObject, &NoServiceKey, &Disabled);
+    Status = PiResolveServiceDriver(&ServiceName, SafeBootClassAllowed, &DriverObject, &NoServiceKey, &Disabled, &EntryFailed);
     ExFreePool(Information);
 
     if (NoServiceKey)
@@ -765,9 +918,7 @@ PiCollectFunctionDriver(
         /* Only boot drivers run before the system root exists; the device gets another pass */
         if (PnPBootDriversInitialized)
         {
-            PiSetDevNodeProblem(DeviceNode,
-                                Status == STATUS_IMAGE_ALREADY_LOADED ?
-                                CM_PROB_DRIVER_FAILED_PRIOR_UNLOAD : CM_PROB_FAILED_DRIVER_ENTRY);
+            PiSetDevNodeProblemStatus(DeviceNode, PiGetDriverLoadProblem(Status, EntryFailed), Status);
         }
 
         return Status;
@@ -784,7 +935,6 @@ PiCollectFunctionDriver(
     return STATUS_SUCCESS;
 }
 
-static
 HANDLE
 PiOpenDeviceClassKey(
     _In_ HANDLE InstanceKey)
@@ -986,6 +1136,32 @@ PiIsKernelDebuggerDevice(
 }
 
 static
+VOID
+PiSetStackExtensionFlag(
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
+    _In_ ULONG Flag,
+    _In_ BOOLEAN Set)
+{
+    PDEVICE_OBJECT Device;
+    KIRQL OldIrql;
+
+    ASSERT(PhysicalDeviceObject != NULL);
+    ASSERT(Flag == DOE_START_PENDING || Flag == DOE_REMOVE_PENDING);
+
+    KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
+
+    for (Device = PhysicalDeviceObject; Device != NULL; Device = Device->AttachedDevice)
+    {
+        if (Set)
+            InterlockedOr((PLONG)&IoGetDevObjExtension(Device)->ExtensionFlags, Flag);
+        else
+            InterlockedAnd((PLONG)&IoGetDevObjExtension(Device)->ExtensionFlags, ~Flag);
+    }
+
+    KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+}
+
+static
 NTSTATUS
 PiAttachDeviceDrivers(
     _In_ PDEVICE_NODE DeviceNode,
@@ -1019,6 +1195,12 @@ PiAttachDeviceDrivers(
         return STATUS_SUCCESS;
     }
 
+    if (LbpWaitingForController(DeviceNode->PhysicalDeviceObject))
+    {
+        PiSetDevNodeProblem(DeviceNode, CM_PROB_WAITING_ON_DEPENDENCY);
+        return STATUS_SUCCESS;
+    }
+
     RtlZeroMemory(&List, sizeof(List));
     List.FunctionIndex = MAXULONG;
 
@@ -1039,6 +1221,17 @@ PiAttachDeviceDrivers(
         (List.FunctionIndex == MAXULONG) &&
         !(PiGetDwordValue(InstanceKey, L"Capabilities", 0) & PI_CAPABILITY_RAW_DEVICE_OK))
     {
+        PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
+
+        ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+        if (!DeviceNode->ResourceRequirements &&
+            NT_SUCCESS(PiIrpQueryResourceRequirements(DeviceNode, &Requirements)) && Requirements)
+        {
+            ASSERT(Requirements->ListSize >= FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List));
+            DeviceNode->ResourceRequirements = Requirements;
+            PiSetDevNodeFlag(DeviceNode, DNF_RESOURCE_REQUIREMENTS_NEED_FILTERED);
+        }
+
         ConfigFlags = PiGetDwordValue(InstanceKey, L"ConfigFlags", 0);
 
         /* Configured with a null driver (AddService = ,2): Windows 11 leaves it down, without a problem */
@@ -1064,6 +1257,10 @@ PiAttachDeviceDrivers(
 
     /* A bus filter may already hold a PDO filter here; a failed stack of the device's own drivers was removed */
     ASSERT(!NT_SUCCESS(Status) || !PiStackHoldsListedDriver(DeviceNode->PhysicalDeviceObject, &List));
+
+    /* What attaches from here on takes the flag over from the device below it */
+    if (NT_SUCCESS(Status) && !*NullDriver && !(DeviceNode->Flags & DNF_HAS_PROBLEM))
+        PiSetStackExtensionFlag(DeviceNode->PhysicalDeviceObject, DOE_START_PENDING, TRUE);
 
     Previous = InterlockedExchangePointer((PVOID *)&IopDeviceNodeAddingDrivers, DeviceNode);
     ASSERT(Previous == NULL);
@@ -1254,6 +1451,9 @@ PiDevNodeAddDrivers(
 
     PAGED_CODE();
 
+    if (PipDeviceAwaitsProviders(DeviceNode->PhysicalDeviceObject, PNP_DEPENDENCY_TYPE_INITIALIZATION))
+        return;
+
     if (!(DeviceNode->Flags & DNF_IDS_QUERIED))
     {
         Status = PiQueryAndSaveIds(DeviceNode, &InstanceKey);
@@ -1291,7 +1491,7 @@ PiDevNodeAddDrivers(
      * A driver that asked to go on initializing is called back once the whole
      * stack has loaded and seen the device, not before.
      */
-    if (IopSystemDriversInitialized) IopReinitializeDrivers();
+    IopReinitializeLoadedDrivers();
 
     if (NT_SUCCESS(Status) && !(DeviceNode->Flags & DNF_HAS_PROBLEM))
     {
@@ -1313,6 +1513,8 @@ PiDevNodeAddDrivers(
         PiRemoveFailedStack(DeviceNode);
         return;
     }
+
+    PiSetStackExtensionFlag(DeviceNode->PhysicalDeviceObject, DOE_START_PENDING, FALSE);
 
     /* Only a null driver keeps the state machine from looking at the device again */
     PiClearDevNodeFlag(DeviceNode, DNF_NO_SERVICE);
@@ -1425,6 +1627,7 @@ PiRemoveFailedStack(
     StackLocation.MajorFunction = IRP_MJ_PNP;
     StackLocation.MinorFunction = IRP_MN_REMOVE_DEVICE;
     IopSynchronousCall(DeviceNode->PhysicalDeviceObject, &StackLocation, NULL);
+    PiSetStackExtensionFlag(DeviceNode->PhysicalDeviceObject, DOE_START_PENDING, FALSE);
 
     IopDisableDeviceInterfaces(DeviceNode);
     PiReleaseDeviceResources(DeviceNode);
@@ -1511,6 +1714,39 @@ PiProcessQueryDeviceState(
     }
 }
 
+/* DEVPKEY_Device_SafeRemovalRequired: a started device that is removable or has a removable ancestor and is not surprise-removal-OK */
+static
+VOID
+PiQueryStartedCapabilities(
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    DEVICE_CAPABILITIES Capabilities;
+    DEVPROP_BOOLEAN Required;
+    HANDLE InstanceKey;
+    BOOLEAN Removable;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(DeviceNode->State == DeviceNodeStarted);
+    ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+
+    Status = IopQueryDeviceCapabilities(DeviceNode, &Capabilities);
+    if (!NT_SUCCESS(Status)) return;
+
+    Status = PnpDeviceObjectToDeviceInstance(DeviceNode->PhysicalDeviceObject, &InstanceKey, KEY_ALL_ACCESS);
+    if (!NT_SUCCESS(Status)) return;
+
+    PiSaveCapabilities(InstanceKey, &Capabilities);
+
+    Removable = (DeviceNode->HardwareRemovalPolicy != RemovalPolicyExpectNoRemoval);
+    ASSERT(!Capabilities.Removable || Removable);
+    /* TODO: DEVPKEY_Device_SafeRemovalRequiredOverride */
+    Required = (Removable && !Capabilities.SurpriseRemovalOK) ? DEVPROP_TRUE : DEVPROP_FALSE;
+
+    PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_SafeRemovalRequired, DEVPROP_TYPE_BOOLEAN, sizeof(Required), &Required);
+    ZwClose(InstanceKey);
+}
+
 static
 VOID
 PiCompleteStartDevice(
@@ -1528,7 +1764,7 @@ PiCompleteStartDevice(
                 &DeviceNode->InstancePath,
                 Status);
 
-        PiSetDevNodeProblem(DeviceNode, CM_PROB_FAILED_START);
+        PiSetDevNodeProblemStatus(DeviceNode, CM_PROB_FAILED_START, Status);
         PiRemoveFailedStack(DeviceNode);
 
         return;
@@ -1536,15 +1772,23 @@ PiCompleteStartDevice(
 
     PiSetDevNodeState(DeviceNode, DeviceNodeStartPostWork);
 
+    ASSERT(IoGetDevObjExtension(DeviceNode->PhysicalDeviceObject)->ExtensionFlags & DOE_START_PENDING);
+    PiSetStackExtensionFlag(DeviceNode->PhysicalDeviceObject, DOE_START_PENDING, FALSE);
+
     IopUpdateResourceMapForPnPDevice(DeviceNode);
 
     IopDoDeferredSetInterfaceState(DeviceNode);
+
+    /* The PnP manager asks for the capabilities again once the drivers started the device (IRP_MN_QUERY_CAPABILITIES documentation) */
+    PiQueryStartedCapabilities(DeviceNode);
 
     /* The PnP manager asks a device for its state right after starting it, before it asks for its children (PNP_DEVICE_STATE documentation) */
     PiProcessQueryDeviceState(DeviceNode);
     if (DeviceNode->State != DeviceNodeStarted) return;
 
     PopFxNotifyDeviceStarted(DeviceNode->PhysicalDeviceObject);
+
+    PipProviderStarted(DeviceNode->PhysicalDeviceObject);
 
     InbvIndicateProgress();
 
@@ -1553,6 +1797,58 @@ PiCompleteStartDevice(
 
     IopQueueDeviceInstallEvent(&GUID_DEVICE_ARRIVAL,
                                &DeviceNode->InstancePath);
+}
+
+/* A bridge forwards more to a device that does not fit behind it, as long as no other device behind it was given resources */
+static
+BOOLEAN
+PiRebalanceParent(
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    PDEVICE_NODE Parent = DeviceNode->Parent;
+    PCM_RESOURCE_LIST Translated;
+    PCM_RESOURCE_LIST Raw;
+    PDEVICE_NODE Sibling;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Parent == NULL || Parent->State != DeviceNodeStarted || Parent->ResourceList == NULL) return FALSE;
+
+    for (Sibling = Parent->Child; Sibling != NULL; Sibling = Sibling->Sibling)
+    {
+        if (Sibling->ResourceList != NULL) return FALSE;
+    }
+
+    Status = PiIrpQueryStopDevice(Parent);
+    if (NT_SUCCESS(Status)) Status = IopReassignDeviceResources(Parent, &Raw, &Translated);
+    if (!NT_SUCCESS(Status))
+    {
+        PiIrpCancelStopDevice(Parent);
+        return FALSE;
+    }
+
+    PiIrpStopDevice(Parent);
+
+    Status = PiIrpStartDevice(Parent);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("PnP: %wZ did not start with other resources (%lx)\n", &Parent->InstancePath, Status);
+
+        IopRestoreDeviceResources(Parent, &Raw, &Translated);
+        Status = PiIrpStartDevice(Parent);
+        if (!NT_SUCCESS(Status))
+        {
+            PiSetDevNodeProblemStatus(Parent, CM_PROB_FAILED_START, Status);
+            PiQueueDeviceAction(Parent->PhysicalDeviceObject, PiActionRemoveDevice, NULL, NULL);
+        }
+        return FALSE;
+    }
+
+    IopReleaseDeviceLists(&Raw, &Translated);
+    IopUpdateControlKeyWithResources(Parent);
+    IopUpdateResourceMapForPnPDevice(Parent);
+    return TRUE;
 }
 
 /* A start the stack holds pending is finished once it completes; the walk goes on with the other devices */
@@ -1568,7 +1864,13 @@ PiProcessStartDevice(
     PAGED_CODE();
     ASSERT(DeviceNode->State == DeviceNodeDriversAdded);
 
+    /* A device starts after the devices it declared it depends on; their start brings it back here */
+    if (PipDeviceAwaitsProviders(DeviceNode->PhysicalDeviceObject, PNP_DEPENDENCY_TYPE_START))
+        return;
+
     Status = IopAssignDeviceResources(DeviceNode);
+    if (!NT_SUCCESS(Status) && PiRebalanceParent(DeviceNode))
+        Status = IopAssignDeviceResources(DeviceNode);
     if (!NT_SUCCESS(Status))
     {
         PiSetDevNodeProblem(DeviceNode, CM_PROB_NORMAL_CONFLICT);
@@ -1707,7 +2009,7 @@ PiRestartInPlace(
 
     DPRINT1("PnP: %wZ did not restart (%lx)\n", &DeviceNode->InstancePath, Status);
 
-    PiSetDevNodeProblem(DeviceNode, CM_PROB_FAILED_START);
+    PiSetDevNodeProblemStatus(DeviceNode, CM_PROB_FAILED_START, Status);
     PiSetDevNodeState(DeviceNode, DeviceNodeAwaitingQueuedRemoval);
     PiDevNodeStateMachine(DeviceNode);
 }
@@ -1804,7 +2106,7 @@ PiProcessNewChildren(
         PiSetDevNodeFlag(ChildNode, DNF_ENUMERATED);
         PiInsertDevNode(ChildNode, DeviceNode);
 
-        Child->Flags |= DO_BUS_ENUMERATED_DEVICE;
+        InterlockedOr((PLONG)&Child->Flags, DO_BUS_ENUMERATED_DEVICE);
 
         PiReserveBootConfiguration(ChildNode);
 
@@ -1907,20 +2209,7 @@ PiSetStackRemovePending(
     _In_ PDEVICE_OBJECT PhysicalDeviceObject,
     _In_ BOOLEAN Pending)
 {
-    PDEVICE_OBJECT Device;
-    KIRQL OldIrql;
-
-    KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
-
-    for (Device = PhysicalDeviceObject; Device != NULL; Device = Device->AttachedDevice)
-    {
-        if (Pending)
-            IoGetDevObjExtension(Device)->ExtensionFlags |= DOE_REMOVE_PENDING;
-        else
-            IoGetDevObjExtension(Device)->ExtensionFlags &= ~DOE_REMOVE_PENDING;
-    }
-
-    KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+    PiSetStackExtensionFlag(PhysicalDeviceObject, DOE_REMOVE_PENDING, Pending);
 }
 
 BOOLEAN
@@ -1998,6 +2287,7 @@ PiSendRemoval(
     else
     {
         PiSetStackRemovePending(DeviceNode->PhysicalDeviceObject, FALSE);
+        PiSetStackExtensionFlag(DeviceNode->PhysicalDeviceObject, DOE_START_PENDING, FALSE);
         PiSetDevNodeState(DeviceNode, DeviceNodeRemoved);
     }
 
@@ -2270,6 +2560,10 @@ PiDevNodeStateMachine(
 
 /* DEVICE ACTIONS *************************************************************/
 
+/* The boot has one of these and cannot go without it, so it needs no pool */
+static IOP_DEVICE_ACTION_REQUEST PiSystemStartRequest;
+static KEVENT PnpSystemDeviceEnumerationComplete;
+
 static
 VOID
 PiRunDeviceAction(
@@ -2376,6 +2670,13 @@ PiRunDeviceAction(
                 Status = PiEjectDevice(DeviceNode);
                 break;
 
+            case PiActionStartSystemDevices:
+                PiDevNodeStateMachine(DeviceNode);
+                PiProcessCompletedRequests();
+                IopCompleteSystemStart();
+                KeSetEvent(&PnpSystemDeviceEnumerationComplete, IO_NO_INCREMENT, FALSE);
+                break;
+
             default:
                 Status = STATUS_INVALID_PARAMETER;
                 break;
@@ -2396,7 +2697,7 @@ PiRunDeviceAction(
     }
 
     ObDereferenceObject(Request->DeviceObject);
-    ExFreePoolWithTag(Request, TAG_PNP_DEVACTION);
+    if (Request != &PiSystemStartRequest) ExFreePoolWithTag(Request, TAG_PNP_DEVACTION);
 }
 
 static
@@ -2436,6 +2737,66 @@ PiDeviceActionWorker(
     }
 }
 
+static
+VOID
+PiInsertDeviceAction(
+    _Inout_ PIOP_DEVICE_ACTION_REQUEST Request)
+{
+    BOOLEAN Queue = FALSE;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&IopDeviceActionLock, &OldIrql);
+
+    InsertTailList(&IopDeviceActionRequestList, &Request->ListEntry);
+
+    if (!IopDeviceActionInProgress)
+    {
+        IopDeviceActionInProgress = TRUE;
+        Queue = TRUE;
+    }
+
+    KeReleaseSpinLock(&IopDeviceActionLock, OldIrql);
+
+    if (!Queue) return;
+
+    ExInitializeWorkItem(&IopDeviceActionWorkItem,
+                         PiDeviceActionWorker,
+                         NULL);
+    ExQueueWorkItem(&IopDeviceActionWorkItem, DelayedWorkQueue);
+}
+
+/* The devices start beside the boot; what has to follow their start is part of the same action */
+VOID
+PiQueueSystemStart(VOID)
+{
+    PAGED_CODE();
+    ASSERT(PiSystemStartRequest.DeviceObject == NULL);
+
+    KeInitializeEvent(&PnpSystemDeviceEnumerationComplete, NotificationEvent, FALSE);
+    PiSystemStartRequest.DeviceObject = IopRootDeviceNode->PhysicalDeviceObject;
+    PiSystemStartRequest.Action = PiActionStartSystemDevices;
+    ObReferenceObject(PiSystemStartRequest.DeviceObject);
+
+    PiInsertDeviceAction(&PiSystemStartRequest);
+}
+
+/* The programs that run before the first session need the disks and the boot volume left alone by the device start */
+NTSTATUS
+NTAPI
+NtSerializeBoot(VOID)
+{
+    KPROCESSOR_MODE PreviousMode = KeGetPreviousMode();
+
+    PAGED_CODE();
+
+    if (PreviousMode != KernelMode && !SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+        return STATUS_PRIVILEGE_NOT_HELD;
+    if (!PnPBootDriversInitialized || PiSystemStartRequest.DeviceObject == NULL)
+        return STATUS_UNSUCCESSFUL;
+
+    return KeWaitForSingleObject(&PnpSystemDeviceEnumerationComplete, Executive, KernelMode, FALSE, NULL);
+}
+
 VOID
 PiQueueDeviceAction(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -2460,8 +2821,6 @@ PiQueueDeviceActionEx(
     _Out_opt_ PPI_QUERY_REMOVE_DATA RemoveData)
 {
     PIOP_DEVICE_ACTION_REQUEST Request;
-    BOOLEAN Queue = FALSE;
-    KIRQL OldIrql;
 
     Request = ExAllocatePoolZero(NonPagedPool,
                                  sizeof(IOP_DEVICE_ACTION_REQUEST),
@@ -2489,24 +2848,7 @@ PiQueueDeviceActionEx(
     Request->CompletionStatus = CompletionStatus;
     Request->RemoveData = RemoveData;
 
-    KeAcquireSpinLock(&IopDeviceActionLock, &OldIrql);
-
-    InsertTailList(&IopDeviceActionRequestList, &Request->ListEntry);
-
-    if (!IopDeviceActionInProgress)
-    {
-        IopDeviceActionInProgress = TRUE;
-        Queue = TRUE;
-    }
-
-    KeReleaseSpinLock(&IopDeviceActionLock, OldIrql);
-
-    if (!Queue) return;
-
-    ExInitializeWorkItem(&IopDeviceActionWorkItem,
-                         PiDeviceActionWorker,
-                         NULL);
-    ExQueueWorkItem(&IopDeviceActionWorkItem, DelayedWorkQueue);
+    PiInsertDeviceAction(Request);
 }
 
 NTSTATUS

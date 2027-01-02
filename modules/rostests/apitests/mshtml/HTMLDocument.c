@@ -48,6 +48,11 @@ typedef struct
     DISPID Events[16];
     INT EventCount;
     LONG IncompleteInvokes;
+    IHTMLDocument2 *ReadyDocument;
+    DWORD ReadyCookie;
+    LONG ReadySources;
+    LONG ReadyElements;
+    HRESULT ReadySourceStatus;
     volatile LONG ReadyStateChanged;
     BSTR ErrorMessage;
     BSTR ErrorUrl;
@@ -247,13 +252,25 @@ SINK_MEMBER(IUnknown, IUnknown)
 SINK_MEMBER(IPropertyNotifySink, IPropertyNotifySink)
 SINK_MEMBER(IDispatch, IDispatch)
 
+static DWORD Advise(IUnknown *Object, REFIID EventInterface, IUnknown *Sink, PCSTR What);
+
 static HRESULT WINAPI SinkOnChanged(IPropertyNotifySink *iface, DISPID Dispid)
 {
     SINK *This = (SINK *)((CHAR *)iface - offsetof(SINK, IPropertyNotifySink));
     if (This->NotifiedCount < (INT)ARRAYSIZE(This->Notified))
         This->Notified[This->NotifiedCount++] = Dispid;
     if (Dispid == DISPID_READYSTATE)
+    {
+        LONG State;
+        IHTMLDocument2 *Document = This->ReadyDocument;
+
         InterlockedExchange(&This->ReadyStateChanged, 1);
+        if (Document && GetReadyState(Document, &State) == S_OK && State == READYSTATE_INTERACTIVE)
+        {
+            This->ReadyDocument = NULL;
+            This->ReadyCookie = Advise((IUnknown *)Document, &DIID_HTMLDocumentEvents2, &This->IUnknown, "HTMLDocumentEvents2");
+        }
+    }
     return S_OK;
 }
 
@@ -276,6 +293,28 @@ static HRESULT WINAPI SinkInvoke(IDispatch *iface, DISPID Dispid, REFIID Riid, L
         VariantInit(Result);
     if (This->EventCount < (INT)ARRAYSIZE(This->Events))
         This->Events[This->EventCount++] = Dispid;
+    if (This->ReadyCookie && Dispid == DISPID_HTMLDOCUMENTEVENTS2_ONREADYSTATECHANGE)
+    {
+        IHTMLEventObj *Event = NULL;
+        IHTMLElement *Element = NULL;
+        HRESULT hr = DISP_E_TYPEMISMATCH;
+
+        if (Parameters && Parameters->cArgs == 1 && V_VT(Parameters->rgvarg) == VT_DISPATCH && V_DISPATCH(Parameters->rgvarg))
+            hr = IDispatch_QueryInterface(V_DISPATCH(Parameters->rgvarg), &IID_IHTMLEventObj, (VOID **)&Event);
+        if (Event)
+        {
+            hr = IHTMLEventObj_get_srcElement(Event, &Element);
+            if (Element)
+            {
+                This->ReadyElements++;
+                IHTMLElement_Release(Element);
+            }
+            IHTMLEventObj_Release(Event);
+            This->ReadySources++;
+        }
+        if (hr != S_OK)
+            This->ReadySourceStatus = hr;
+    }
     if (Dispid == DISPID_HTMLWINDOWEVENTS2_ONERROR && Parameters)
     {
         SysFreeString(This->ErrorMessage);
@@ -2647,5 +2686,635 @@ START_TEST(DocumentImageLoad)
     HeapFree(GetProcessHeap(), 0, Sink);
     DeleteFileW(PagePath);
     DeleteFileW(ImagePath);
+    CoUninitialize();
+}
+
+START_TEST(DocumentFileStyle)
+{
+    static const CHAR Style[] = "body {width:37px}";
+    static const CHAR Html[] =
+        "<!doctype html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=8\">"
+        "<style>body {width:11px}</style><link rel=\"stylesheet\" href=\"layout.css\"></head><body>test</body></html>";
+    WCHAR Directory[MAX_PATH], Name[80], PagePath[MAX_PATH] = {0}, StylePath[MAX_PATH] = {0};
+    WCHAR Url[INTERNET_MAX_URL_LENGTH];
+    DWORD Size;
+    IHTMLDocument2 *Document = NULL;
+    IPersistMoniker *Persist = NULL;
+    IMoniker *Moniker = NULL;
+    IHTMLElement *Body = NULL;
+    IHTMLElement2 *Element = NULL;
+    IHTMLCurrentStyle *Current = NULL;
+    VARIANT Width;
+    HRESULT hr;
+
+    CoInitialize(NULL);
+    Size = GetTempPathW(ARRAYSIZE(Directory), Directory);
+    if (!Size || Size >= ARRAYSIZE(Directory) - ARRAYSIZE(Name))
+    {
+        ok(0, "Invalid temporary path length %lu\n", Size);
+        goto Done;
+    }
+    StringCchPrintfW(Name, ARRAYSIZE(Name), L"mshtml %lu", GetCurrentProcessId());
+    StringCchCatW(Directory, ARRAYSIZE(Directory), Name);
+    if (!CreateDirectoryW(Directory, NULL))
+    {
+        ok(0, "CreateDirectory failed %lu\n", GetLastError());
+        goto Done;
+    }
+    StringCchCatW(Name, ARRAYSIZE(Name), L"\\layout.css");
+    if (!WriteTempFile(Name, Style, sizeof(Style) - 1, StylePath))
+    {
+        ok(0, "Could not write the stylesheet\n");
+        goto Cleanup;
+    }
+    StringCchPrintfW(Name, ARRAYSIZE(Name), L"mshtml %lu\\page.html", GetCurrentProcessId());
+    if (!WriteTempFile(Name, Html, sizeof(Html) - 1, PagePath))
+    {
+        ok(0, "Could not write the page\n");
+        goto Cleanup;
+    }
+    Document = CreateDocument();
+    if (!Document)
+        goto Cleanup;
+    Size = ARRAYSIZE(Url);
+    hr = UrlCreateFromPathW(PagePath, Url, &Size, 0);
+    ok(hr == S_OK, "UrlCreateFromPathW returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = CreateURLMoniker(NULL, Url, &Moniker);
+    ok(hr == S_OK, "CreateURLMoniker returned %08lx\n", hr);
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
+    ok(hr == S_OK, "IPersistMoniker returned %08lx\n", hr);
+    if (!Persist || !Moniker)
+        goto Cleanup;
+    hr = IPersistMoniker_Load(Persist, FALSE, Moniker, NULL, 0);
+    ok(hr == S_OK, "IPersistMoniker::Load returned %08lx\n", hr);
+    if (FAILED(hr) || !WaitReadyState(Document, READYSTATE_COMPLETE, "file stylesheet"))
+        goto Cleanup;
+    hr = IHTMLDocument2_get_body(Document, &Body);
+    ok(hr == S_OK && Body, "get_body returned %08lx\n", hr);
+    if (!Body)
+        goto Cleanup;
+    hr = IHTMLElement_QueryInterface(Body, &IID_IHTMLElement2, (VOID **)&Element);
+    ok(hr == S_OK, "IHTMLElement2 returned %08lx\n", hr);
+    if (!Element)
+        goto Cleanup;
+    hr = IHTMLElement2_get_currentStyle(Element, &Current);
+    ok(hr == S_OK && Current, "get_currentStyle returned %08lx\n", hr);
+    if (Current)
+    {
+        VariantInit(&Width);
+        hr = IHTMLCurrentStyle_get_width(Current, &Width);
+        ok(hr == S_OK && V_VT(&Width) == VT_BSTR && V_BSTR(&Width) && !wcscmp(V_BSTR(&Width), L"37px"),
+           "Expected 37px from layout.css, got %08lx type %u value %ls\n", hr, V_VT(&Width),
+           V_VT(&Width) == VT_BSTR && V_BSTR(&Width) ? V_BSTR(&Width) : L"(none)");
+        VariantClear(&Width);
+        IHTMLCurrentStyle_Release(Current);
+    }
+Cleanup:
+    if (Element)
+        IHTMLElement2_Release(Element);
+    if (Body)
+        IHTMLElement_Release(Body);
+    if (Persist)
+        IPersistMoniker_Release(Persist);
+    if (Moniker)
+        IMoniker_Release(Moniker);
+    if (Document)
+        IHTMLDocument2_Release(Document);
+    PumpMessages();
+    if (*PagePath)
+        DeleteFileW(PagePath);
+    if (*StylePath)
+        DeleteFileW(StylePath);
+    RemoveDirectoryW(Directory);
+Done:
+    CoUninitialize();
+}
+
+static BOOL WriteFolderFile(LPCWSTR Folder, LPCWSTR Name, PCSTR Text)
+{
+    WCHAR Path[MAX_PATH];
+    HANDLE File;
+    DWORD Size = lstrlenA(Text), Written = 0;
+    BOOL Done;
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s", Folder, Name);
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFile(%ls) failed %lu\n", Path, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Done = WriteFile(File, Text, Size, &Written, NULL) && Written == Size;
+    CloseHandle(File);
+    return Done;
+}
+
+static void CheckFolderPage(LPCWSTR Folder, PCSTR Mark, PCSTR Reference, LPCWSTR Expected)
+{
+    IHTMLDocument2 *Document;
+    IPersistMoniker *Persist = NULL;
+    IMoniker *Moniker = NULL;
+    WCHAR Path[MAX_PATH], Url[INTERNET_MAX_URL_LENGTH];
+    CHAR Html[1024];
+    DWORD Size = ARRAYSIZE(Url);
+    HRESULT hr;
+
+    StringCchPrintfA(Html, ARRAYSIZE(Html),
+                     "<!DOCTYPE html>\r\n%s<html><head><title>start</title>"
+                     "<meta http-equiv=\"X-UA-Compatible\" content=\"IE=EDGE\">"
+                     "<script type=\"text/javascript\" src=\"%s\"></script></head><body>page</body></html>",
+                     Mark, Reference);
+    if (!WriteFolderFile(Folder, L"page.html", Html))
+        return;
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\page.html", Folder);
+    Document = CreateDocument();
+    if (!Document)
+        return;
+    hr = UrlCreateFromPathW(Path, Url, &Size, 0);
+    ok(hr == S_OK, "UrlCreateFromPathW returned %08lx\n", hr);
+    hr = CreateURLMoniker(NULL, Url, &Moniker);
+    ok(hr == S_OK, "CreateURLMoniker returned %08lx\n", hr);
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
+    ok(hr == S_OK, "IPersistMoniker returned %08lx\n", hr);
+    if (Persist && Moniker)
+    {
+        hr = IPersistMoniker_Load(Persist, FALSE, Moniker, NULL, 0);
+        ok(hr == S_OK, "IPersistMoniker::Load returned %08lx\n", hr);
+        if (SUCCEEDED(hr) && WaitReadyState(Document, READYSTATE_COMPLETE, Reference))
+            CheckTitle(Document, Expected, Reference);
+    }
+    if (Persist)
+        IPersistMoniker_Release(Persist);
+    if (Moniker)
+        IMoniker_Release(Moniker);
+    IHTMLDocument2_Release(Document);
+    PumpMessages();
+}
+
+START_TEST(DocumentFileFolders)
+{
+    static const PCSTR Marks[] = { "", "<!-- saved from url=(0014)about:internet -->\r\n" };
+    static const LPCWSTR Folders[] = { L"", L"\\pages", L"\\pages\\one", L"\\pages\\one\\sub", L"\\pages\\two" };
+    static const struct { UINT Folder; LPCWSTR Name; PCSTR Text; } Scripts[] =
+    {
+        { 0, L"above.js", "document.title += '-above';" },
+        { 2, L"same.js", "document.title += '-same';" },
+        { 3, L"below.js", "document.title += '-below';" },
+        { 4, L"beside.js", "document.title += '-beside';" },
+    };
+    WCHAR Root[MAX_PATH], Other[MAX_PATH], Folder[ARRAYSIZE(Folders)][MAX_PATH], Path[MAX_PATH];
+    WCHAR Url[INTERNET_MAX_URL_LENGTH];
+    CHAR Address[INTERNET_MAX_URL_LENGTH];
+    DWORD Size = ARRAYSIZE(Url);
+    UINT i;
+
+    Size = GetTempPathW(ARRAYSIZE(Root), Root);
+    ok(Size && Size < 160, "GetTempPathW returned %lu\n", Size);
+    if (!Size || Size >= 160)
+        return;
+    StringCchPrintfW(Root + Size, ARRAYSIZE(Root) - Size, L"mshtml folders %lu", GetCurrentProcessId());
+    ok(GetWindowsDirectoryW(Other, ARRAYSIZE(Other)) >= 3, "GetWindowsDirectoryW failed %lu\n", GetLastError());
+    StringCchPrintfW(Other + 3, ARRAYSIZE(Other) - 3, L"mshtml-other-%lu", GetCurrentProcessId());
+    ok(CreateDirectoryW(Other, NULL), "CreateDirectory(%ls) failed %lu\n", Other, GetLastError());
+    WriteFolderFile(Other, L"other.js", "document.title += '-other';");
+    for (i = 0; i < ARRAYSIZE(Folders); i++)
+    {
+        StringCchPrintfW(Folder[i], MAX_PATH, L"%s%s", Root, Folders[i]);
+        ok(CreateDirectoryW(Folder[i], NULL), "CreateDirectory(%ls) failed %lu\n", Folder[i], GetLastError());
+    }
+    for (i = 0; i < ARRAYSIZE(Scripts); i++)
+        WriteFolderFile(Folder[Scripts[i].Folder], Scripts[i].Name, Scripts[i].Text);
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\other.js", Other);
+    Size = ARRAYSIZE(Url);
+    ok(UrlCreateFromPathW(Path, Url, &Size, 0) == S_OK, "UrlCreateFromPathW failed\n");
+    StringCchPrintfA(Address, ARRAYSIZE(Address), "%ls", Url);
+
+    CoInitialize(NULL);
+    for (i = 0; i < ARRAYSIZE(Marks); i++)
+    {
+        winetest_push_context(i ? "marked page" : "plain page");
+        CheckFolderPage(Folder[2], Marks[i], "same.js", L"start-same");
+        CheckFolderPage(Folder[2], Marks[i], "sub/below.js", L"start-below");
+        CheckFolderPage(Folder[2], Marks[i], "sub\\below.js", L"start-below");
+        CheckFolderPage(Folder[2], Marks[i], "../../above.js", L"start-above");
+        CheckFolderPage(Folder[2], Marks[i], "..\\two\\beside.js", L"start-beside");
+        CheckFolderPage(Folder[2], Marks[i], Address, L"start-other");
+        CheckFolderPage(Folder[2], Marks[i], "../missing.js", L"start");
+        winetest_pop_context();
+    }
+    CoUninitialize();
+
+    for (i = 0; i < ARRAYSIZE(Scripts); i++)
+    {
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s", Folder[Scripts[i].Folder], Scripts[i].Name);
+        DeleteFileW(Path);
+    }
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\page.html", Folder[2]);
+    DeleteFileW(Path);
+    for (i = ARRAYSIZE(Folders); i-- > 0;)
+        RemoveDirectoryW(Folder[i]);
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\other.js", Other);
+    DeleteFileW(Path);
+    RemoveDirectoryW(Other);
+}
+
+static void CheckResourceScript(LPCWSTR Module, UINT Id, LPCWSTR Expected)
+{
+    WCHAR Url[INTERNET_MAX_URL_LENGTH];
+    IHTMLDocument2 *Document;
+    IPersistMoniker *Persist = NULL;
+    IMoniker *Moniker = NULL;
+    HRESULT hr;
+
+    hr = StringCchPrintfW(Url, ARRAYSIZE(Url), L"res://%s/%u", Module, Id);
+    ok(hr == S_OK, "StringCchPrintfW returned %08lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    CoInitialize(NULL);
+    Document = CreateDocument();
+    if (!Document)
+        goto Cleanup;
+    hr = CreateURLMoniker(NULL, Url, &Moniker);
+    ok(hr == S_OK, "CreateURLMoniker returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
+    ok(hr == S_OK, "IPersistMoniker returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = IPersistMoniker_Load(Persist, FALSE, Moniker, NULL, 0);
+    ok(hr == S_OK, "IPersistMoniker::Load returned %08lx\n", hr);
+    if (FAILED(hr) || !WaitReadyState(Document, READYSTATE_COMPLETE, "resource script"))
+        goto Cleanup;
+    CheckTitle(Document, Expected, "scripts in a res page");
+Cleanup:
+    if (Persist)
+        IPersistMoniker_Release(Persist);
+    if (Moniker)
+        IMoniker_Release(Moniker);
+    if (Document)
+        IHTMLDocument2_Release(Document);
+    PumpMessages();
+    CoUninitialize();
+}
+
+static BOOL ResourceScriptModule(_Out_writes_(MAX_PATH) PWSTR Module)
+{
+    DWORD Length = GetModuleFileNameW(NULL, Module, MAX_PATH);
+
+    ok(Length && Length < MAX_PATH, "GetModuleFileNameW returned %lu\n", Length);
+    return Length && Length < MAX_PATH;
+}
+
+START_TEST(DocumentResourceScript)
+{
+    static const char Literal[] = "document.title += '-literal';";
+    WCHAR Module[MAX_PATH], Temp[MAX_PATH], File[MAX_PATH];
+    HRSRC Number, Name;
+    HMODULE Copy;
+    DWORD Length;
+    HANDLE Update;
+    BOOL Added, Saved;
+
+    if (!ResourceScriptModule(Module))
+        return;
+    CheckResourceScript(Module, 101, L"start-named-numbered-both");
+
+    /* llvm-rc rejects a quoted decimal name, so add it to a private copy. */
+    Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!Length || Length >= ARRAYSIZE(Temp) || !GetTempFileNameW(Temp, L"res", 0, File))
+    {
+        ok(0, "Cannot create a temporary resource file, error %lu\n", GetLastError());
+        return;
+    }
+    if (!CopyFileW(Module, File, FALSE))
+    {
+        ok(0, "Cannot copy the page resources, error %lu\n", GetLastError());
+        goto Cleanup;
+    }
+    Update = BeginUpdateResourceW(File, FALSE);
+    ok(Update != NULL, "BeginUpdateResourceW failed, error %lu\n", GetLastError());
+    if (!Update)
+        goto Cleanup;
+    Added = UpdateResourceW(Update, MAKEINTRESOURCEW(10), L"202", 0, (PVOID)Literal, sizeof(Literal) - 1);
+    if (Added)
+        Added = UpdateResourceW(Update, MAKEINTRESOURCEW(10), L"501", 0, (PVOID)Literal, sizeof(Literal) - 1);
+    ok(Added, "Cannot add the literal resource name, error %lu\n", GetLastError());
+    Saved = EndUpdateResourceW(Update, !Added);
+    ok(Saved, "EndUpdateResourceW failed, error %lu\n", GetLastError());
+    if (!Added || !Saved)
+        goto Cleanup;
+    Copy = LoadLibraryExW(File, NULL, LOAD_LIBRARY_AS_DATAFILE);
+    ok(Copy != NULL, "Cannot read the resource copy, error %lu\n", GetLastError());
+    if (!Copy)
+        goto Cleanup;
+    Number = FindResourceW(Copy, MAKEINTRESOURCEW(202), MAKEINTRESOURCEW(10));
+    Name = FindResourceW(Copy, L"202", MAKEINTRESOURCEW(10));
+    ok(Number && Name && Number != Name, "Expected distinct numeric and named script resources\n");
+    Number = FindResourceW(Copy, MAKEINTRESOURCEW(501), MAKEINTRESOURCEW(10));
+    Name = FindResourceW(Copy, L"501", MAKEINTRESOURCEW(10));
+    ok(!Number && Name, "Expected only the literal name for script 501\n");
+    FreeLibrary(Copy);
+    CheckResourceScript(File, 101, L"start-named-numbered-both");
+Cleanup:
+    ok(DeleteFileW(File), "Cannot delete the resource copy, error %lu\n", GetLastError());
+}
+
+START_TEST(DocumentDeferredScript)
+{
+    WCHAR Module[MAX_PATH];
+
+    if (ResourceScriptModule(Module))
+        CheckResourceScript(Module, 102, L"start-head-inline-body-first-second");
+}
+
+START_TEST(DocumentEncodedResource)
+{
+    static const struct
+    {
+        PCSTR What;
+        PCWSTR Expected;
+    } Checks[] =
+    {
+        { "script beside the page", L"loaded" },
+        { "location.href", L"same" },
+        { "location as text", L"same" },
+        { "unknown ActiveX object", L"800a01ad" },
+        { "XML file of another module", L"started" },
+        { "XML file beside the page", L"started" },
+        { "text of the XML file", L"text" },
+    };
+    WCHAR Module[MAX_PATH], Url[INTERNET_MAX_URL_LENGTH] = L"res://";
+    IHTMLDocument2 *Document = NULL;
+    IPersistMoniker *Persist = NULL;
+    IMoniker *Moniker = NULL;
+    BSTR Title = NULL;
+    PWSTR Next, End;
+    PCWSTR Source;
+    HRESULT hr;
+    UINT Index;
+
+    if (!ResourceScriptModule(Module))
+        return;
+    for (Source = Module; *Source; Source++)
+    {
+        WCHAR Single[2] = { *Source, 0 };
+        StringCchCatW(Url, ARRAYSIZE(Url), *Source == L'\\' ? L"%5C" : Single);
+    }
+    hr = StringCchCatW(Url, ARRAYSIZE(Url), L"/103");
+    ok(hr == S_OK, "StringCchCatW returned %08lx\n", hr);
+
+    CoInitialize(NULL);
+    Document = CreateDocument();
+    if (!Document)
+        goto Cleanup;
+    hr = CreateURLMoniker(NULL, Url, &Moniker);
+    ok(hr == S_OK, "CreateURLMoniker returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
+    ok(hr == S_OK, "IPersistMoniker returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = IPersistMoniker_Load(Persist, FALSE, Moniker, NULL, 0);
+    ok(hr == S_OK, "IPersistMoniker::Load returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    for (;;)
+    {
+        PumpMessages();
+        SysFreeString(Title);
+        Title = NULL;
+        if (SUCCEEDED(GetTitle(Document, &Title)) && Title && !wcsncmp(Title, L"done;", 5))
+            break;
+        WaitForMessage();
+    }
+    Next = Title + 5;
+    for (Index = 0; Index < ARRAYSIZE(Checks); Index++)
+    {
+        End = Next ? wcschr(Next, L';') : NULL;
+        if (End)
+            *End++ = 0;
+        ok(Next && !wcscmp(Next, Checks[Index].Expected), "%s: \"%ls\", expected \"%ls\"\n",
+           Checks[Index].What, Next ? Next : L"(null)", Checks[Index].Expected);
+        Next = End;
+    }
+Cleanup:
+    SysFreeString(Title);
+    if (Persist)
+        IPersistMoniker_Release(Persist);
+    if (Moniker)
+        IMoniker_Release(Moniker);
+    if (Document)
+        IHTMLDocument2_Release(Document);
+    PumpMessages();
+    CoUninitialize();
+}
+
+START_TEST(DocumentSelectorAlias)
+{
+    static const CHAR Page[] =
+        "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'>"
+        "<title>start</title></head><body><p></p></body></html>";
+    static const WCHAR Script[] =
+        L"Element.prototype.matches = Element.prototype.msMatchesSelector;"
+        L"var p = document.getElementsByTagName('p')[0];"
+        L"var result = String(p.matches('p')) + ':' + p.matches('div');"
+        L"Element.prototype.matches = function () { throw new Error('page matches called'); };"
+        L"document.title = result + ':' + p.msMatchesSelector('p') + ':' + "
+        L"document.querySelectorAll('p,div').length;";
+    IHTMLDocument2 *Document;
+    HRESULT hr;
+
+    CoInitialize(NULL);
+    Document = CreateDocument();
+    if (Document)
+    {
+        LoadFromStreamText(Document, Page);
+        if (WaitReadyState(Document, READYSTATE_COMPLETE, "selector page"))
+        {
+            hr = ExecScriptDocument(Document, Script, L"javascript");
+            ok(hr == S_OK, "execScript returned %08lx\n", hr);
+            CheckTitle(Document, L"true:false:true:1", "alias for msMatchesSelector");
+        }
+        IHTMLDocument2_Release(Document);
+        PumpMessages();
+    }
+    CoUninitialize();
+}
+
+static void CheckPageScriptTitle(const CHAR *Page, LPCWSTR Script, LPCWSTR Expected, const char *Label)
+{
+    IHTMLDocument2 *Document = CreateDocument();
+    HRESULT hr;
+
+    if (!Document)
+        return;
+    LoadFromStreamText(Document, Page);
+    if (WaitReadyState(Document, READYSTATE_COMPLETE, Label))
+    {
+        hr = ExecScriptDocument(Document, Script, L"javascript");
+        ok(hr == S_OK, "execScript returned %08lx\n", hr);
+        CheckTitle(Document, Expected, Label);
+    }
+    IHTMLDocument2_Release(Document);
+    PumpMessages();
+}
+
+START_TEST(DocumentUrlObject)
+{
+    static const WCHAR Script[] =
+        L"(function () {"
+        L"var u = window.URL, result = [document.documentMode, typeof u, typeof window.URLSearchParams];"
+        L"if (u) {"
+        L"  result.push(typeof u.prototype, Object.prototype.toString.call(u));"
+        L"  try { new u('https://example.org/'); result.push('constructed'); }"
+        L"  catch (e) { result.push(e.name); }"
+        L"}"
+        L"document.title = result.join('|');"
+        L"})();";
+
+    CoInitialize(NULL);
+    CheckPageScriptTitle("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=9'></head><body></body></html>",
+                         Script, L"9|undefined|undefined", "window.URL");
+    CheckPageScriptTitle("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=10'></head><body></body></html>",
+                         Script, L"10|object|undefined|undefined|[object URL]|TypeError", "window.URL");
+    CheckPageScriptTitle("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'></head><body></body></html>",
+                         Script, L"11|object|undefined|undefined|[object URL]|TypeError", "window.URL");
+    CoUninitialize();
+}
+
+START_TEST(DocumentTokenList)
+{
+    static const WCHAR Script[] =
+        L"(function () {"
+        L"var proto = DOMTokenList.prototype, el = document.createElement('span'), list = el.classList;"
+        L"var result = [document.documentMode], replacement = function () {};"
+        L"function check() {"
+        L"  var div = document.createElement('div');"
+        L"  try {"
+        L"    var tokens = div.classList;"
+        L"    result.push(Object.getPrototypeOf(tokens) === proto, tokens.toggle('x'), div.className);"
+        L"  } catch (e) { result.push(e.name); }"
+        L"}"
+        L"window.DOMTokenList = replacement;"
+        L"result.push(window.DOMTokenList === replacement, el.classList === list);"
+        L"check();"
+        L"window.DOMTokenList = undefined;"
+        L"check();"
+        L"document.title = result.join('|');"
+        L"})();";
+
+    CoInitialize(NULL);
+    CheckPageScriptTitle("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=10'></head><body></body></html>",
+                         Script, L"10|true|true|true|true|x|true|true|x", "DOMTokenList in mode 10");
+    CheckPageScriptTitle("<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'></head><body></body></html>",
+                         Script, L"11|true|true|true|true|x|true|true|x", "DOMTokenList in mode 11");
+    CoUninitialize();
+}
+
+START_TEST(DocumentAnimationSelector)
+{
+    static const CHAR Page[] =
+        "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'>"
+        "<style>@keyframes fade { from { opacity: 0; } to { opacity: 1; } }"
+        ".plain { color: red; } .other { animation: fade 1s; }</style>"
+        "</head><body><div id='box'></div><script>"
+        "var box = document.getElementById('box'), calls = 0;"
+        "box.matches = function () { ++calls; return false; };"
+        "box.className = 'plain';"
+        "</script></body></html>";
+    static const WCHAR Script[] =
+        L"document.title = [calls, box.msMatchesSelector('.plain'), box.matches('.other'), calls].join('|');";
+
+    CoInitialize(NULL);
+    CheckPageScriptTitle(Page, Script, L"0|true|false|1", "animation matching and the page's matches method");
+    CoUninitialize();
+}
+
+START_TEST(DocumentChildRemoval)
+{
+    static const CHAR Page[] =
+        "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'>"
+        "</head><body></body></html>";
+    static const WCHAR Script[] =
+        L"(function () {"
+        L"var calls = 0, result = [];"
+        L"function remove() { ++calls; throw new Error('page remove'); }"
+        L"function check(node) {"
+        L"  var p = document.createElement('div'), q = document.createElement('div');"
+        L"  var sibling = document.createElement('b'), replacement = document.createElement('i');"
+        L"  p.appendChild(node); p.appendChild(sibling);"
+        L"  node.remove = remove;"
+        L"  try {"
+        L"    result.push(p.removeChild(node) === node && node.parentNode === null && p.firstChild === sibling);"
+        L"    result.push(q.appendChild(node) === node && q.firstChild === node);"
+        L"    result.push(p.insertBefore(node, sibling) === node && !q.firstChild && node.nextSibling === sibling);"
+        L"    result.push(p.replaceChild(replacement, node) === node && node.parentNode === null &&"
+        L"                p.firstChild === replacement && sibling.previousSibling === replacement);"
+        L"  } catch (e) { result.push(e.name); }"
+        L"  result.push(calls);"
+        L"  try { node.remove(); } catch (e) { result.push(e.message); }"
+        L"}"
+        L"check(document.createElement('span'));"
+        L"check(document.createTextNode('text'));"
+        L"document.title = result.join('|');"
+        L"})();";
+
+    CoInitialize(NULL);
+    CheckPageScriptTitle(Page, Script, L"true|true|true|true|0|page remove|true|true|true|true|1|page remove",
+                         "tree changes and the page's remove method");
+    CoUninitialize();
+}
+
+START_TEST(DocumentParserBody)
+{
+    static const CHAR Page[] =
+        "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'>"
+        "<script>var result = [document.body === null, document.getElementsByTagName('body').length];</script>"
+        "</head><body id='main'><div id='content'></div></body></html>";
+    static const WCHAR Script[] =
+        L"result.push(document.getElementsByTagName('body').length, document.body.id,"
+        L"            document.body === document.getElementById('content').parentNode);"
+        L"document.title = result.join('|');";
+
+    CoInitialize(NULL);
+    CheckPageScriptTitle(Page, Script, L"true|0|1|main|true", "document.body before and after the body start tag");
+    CoUninitialize();
+}
+
+START_TEST(DocumentReadySource)
+{
+    static const CHAR Page[] =
+        "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=11'>"
+        "</head><body><div></div></body></html>";
+    IHTMLDocument2 *Document;
+    SINK *Sink;
+    DWORD Cookie;
+
+    CoInitialize(NULL);
+    Document = CreateDocument();
+    if (Document)
+    {
+        Sink = CreateSink();
+        ok(Sink != NULL, "could not allocate the document sink\n");
+        if (Sink)
+        {
+            Sink->ReadyDocument = Document;
+            Cookie = Advise((IUnknown *)Document, &IID_IPropertyNotifySink, &Sink->IUnknown, "IPropertyNotifySink");
+            LoadFromStreamText(Document, Page);
+            ok(WaitForComplete(Document, Sink), "document did not reach READYSTATE_COMPLETE\n");
+            ok(Sink->ReadySources > 0, "no readystatechange event object\n");
+            ok(Sink->ReadySourceStatus == S_OK, "get_srcElement returned %08lx\n", Sink->ReadySourceStatus);
+            ok(!Sink->ReadyElements, "%ld document events returned an element\n", Sink->ReadyElements);
+            if (Sink->ReadyCookie)
+                Unadvise((IUnknown *)Document, &DIID_HTMLDocumentEvents2, Sink->ReadyCookie);
+            Unadvise((IUnknown *)Document, &IID_IPropertyNotifySink, Cookie);
+            IUnknown_Release(&Sink->IUnknown);
+        }
+        IHTMLDocument2_Release(Document);
+        PumpMessages();
+    }
     CoUninitialize();
 }

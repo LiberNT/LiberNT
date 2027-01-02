@@ -82,11 +82,28 @@ FindName(LPWSTR Names, LPCWSTR Name)
 }
 
 static LPWSTR
+NameOrDefault(LPWSTR Names, LPCWSTR Name)
+{
+    LPWSTR Entry = Name ? FindName(Names, Name) : NULL;
+
+    return Entry ? Entry : Names;
+}
+
+static LPWSTR
 LoadNames(HMODULE Module, LPCWSTR Type)
 {
     HRSRC Resource = FindResourceW(Module, MAKEINTRESOURCEW(1), Type);
+    LPWSTR Names = Resource ? LoadResource(Module, Resource) : NULL;
+    DWORD Count = Names ? SizeofResource(Module, Resource) / sizeof(WCHAR) : 0;
+    BOOL EntryStart = TRUE;
 
-    return Resource ? LoadResource(Module, Resource) : NULL;
+    for (DWORD i = 0; i < Count; i++)
+    {
+        if (!Names[i] && EntryStart)
+            return Names;
+        EntryStart = !Names[i];
+    }
+    return NULL;
 }
 
 HRESULT
@@ -217,8 +234,8 @@ MSSTYLES_IsActiveTheme(LPCWSTR pszThemeFile, LPCWSTR pszColorName, LPCWSTR pszSi
         return FALSE;
     Active = ThemeFile->loaded && GetFullPathNameW(pszThemeFile, ARRAY_SIZE(FullPath), FullPath, NULL) &&
              !lstrcmpiW(FullPath, ThemeFile->szThemeFile) &&
-             !lstrcmpiW(pszColorName ? pszColorName : ThemeFile->pszAvailColors, ThemeFile->pszSelectedColor) &&
-             !lstrcmpiW(pszSizeName ? pszSizeName : ThemeFile->pszAvailSizes, ThemeFile->pszSelectedSize) &&
+             NameOrDefault(ThemeFile->pszAvailColors, pszColorName) == ThemeFile->pszSelectedColor &&
+             NameOrDefault(ThemeFile->pszAvailSizes, pszSizeName) == ThemeFile->pszSelectedSize &&
              FileUnchanged(ThemeFile);
     if (Active)
     {
@@ -457,8 +474,8 @@ FindAppClass(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR DefaultAppName, LPC
 }
 
 static BOOL
-FindListedClass(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR DefaultAppName, LPCWSTR Entry, BOOL *QualifiedSeen,
-                LPWSTR FoundApp, LPWSTR FoundClass)
+FindListedClass(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR DefaultAppName, LPCWSTR DarkModeAppName,
+                LPCWSTR Entry, BOOL *QualifiedSeen, LPWSTR FoundApp, LPWSTR FoundClass)
 {
     WCHAR EntryApp[MAX_THEME_APP_NAME];
 
@@ -466,10 +483,17 @@ FindListedClass(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR DefaultAppName, 
     if (!FoundClass[0])
         return FALSE;
     if (!wcsstr(Entry, L"::"))
+    {
+        if (DarkModeAppName && UXTHEME_IsDarkModeClass(DarkModeAppName, FoundClass))
+            DefaultAppName = DarkModeAppName;
         return FindAppClass(ThemeFile, AppName, DefaultAppName, FoundClass, FoundApp);
+    }
     if (AppName || *QualifiedSeen)
         return FALSE;
     *QualifiedSeen = TRUE;
+    DarkModeAppName = UXTHEME_DarkModeAppName(EntryApp);
+    if (DarkModeAppName && UXTHEME_IsDarkModeClass(DarkModeAppName, FoundClass))
+        DefaultAppName = DarkModeAppName;
     return FindAppClass(ThemeFile, EntryApp[0] ? EntryApp : NULL, DefaultAppName, FoundClass, FoundApp);
 }
 
@@ -509,7 +533,8 @@ OpenClassHandle(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR ClassName, UINT 
 }
 
 static PTHEME_CLASS
-OpenThemeClass(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR DefaultAppName, LPCWSTR ClassList, UINT Dpi)
+OpenThemeClass(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR DefaultAppName, LPCWSTR DarkModeAppName,
+               LPCWSTR ClassList, UINT Dpi)
 {
     WCHAR Entry[MAX_THEME_APP_NAME + MAX_THEME_CLASS_NAME];
     WCHAR FoundApp[MAX_THEME_APP_NAME], FoundClass[MAX_THEME_CLASS_NAME];
@@ -523,7 +548,8 @@ OpenThemeClass(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR DefaultAppName, L
         End = wcschr(Start, L';');
         lstrcpynW(Entry, Start, End ? min((int)(End - Start) + 1, (int)ARRAY_SIZE(Entry)) : (int)ARRAY_SIZE(Entry));
         if (Entry[0] &&
-            FindListedClass(ThemeFile, AppName, DefaultAppName, Entry, &QualifiedSeen, FoundApp, FoundClass))
+            FindListedClass(ThemeFile, AppName, DefaultAppName, DarkModeAppName, Entry, &QualifiedSeen, FoundApp,
+                            FoundClass))
             return OpenClassHandle(ThemeFile, FoundApp, FoundClass, Dpi);
         if (UXTHEME_IsAnimationClass(Entry))
             return OpenClassHandle(ThemeFile, L"", Entry, Dpi);
@@ -537,17 +563,19 @@ PTHEME_CLASS
 MSSTYLES_OpenThemeClass(LPCWSTR pszAppName, LPCWSTR pszClassList, UINT dpi)
 {
     PTHEME_FILE ThemeFile = ReferenceActiveTheme();
-    PTHEME_CLASS Class = OpenThemeClass(ThemeFile, pszAppName, NULL, pszClassList, dpi);
+    PTHEME_CLASS Class = OpenThemeClass(ThemeFile, pszAppName, NULL, NULL, pszClassList, dpi);
 
     MSSTYLES_CloseThemeFile(ThemeFile);
     return Class;
 }
 
 PTHEME_CLASS
-MSSTYLES_OpenThemeClassForApp(LPCWSTR pszAppName, LPCWSTR pszDefaultAppName, LPCWSTR pszClassList, UINT dpi)
+MSSTYLES_OpenThemeClassForApp(LPCWSTR pszAppName, LPCWSTR pszDefaultAppName, LPCWSTR pszDarkModeAppName,
+                              LPCWSTR pszClassList, UINT dpi)
 {
     PTHEME_FILE ThemeFile = ReferenceActiveTheme();
-    PTHEME_CLASS Class = OpenThemeClass(ThemeFile, pszAppName, pszDefaultAppName, pszClassList, dpi);
+    PTHEME_CLASS Class = OpenThemeClass(ThemeFile, pszAppName, pszDefaultAppName, pszDarkModeAppName, pszClassList,
+                                        dpi);
 
     MSSTYLES_CloseThemeFile(ThemeFile);
     return Class;
@@ -558,7 +586,7 @@ MSSTYLES_OpenThemeClassFromFile(PTHEME_FILE tf, LPCWSTR pszAppName, LPCWSTR pszC
 {
     if (tf)
         LoadThemeFile(tf, FALSE);
-    return OpenThemeClass(tf, pszAppName, NULL, pszClassList, dpi);
+    return OpenThemeClass(tf, pszAppName, NULL, NULL, pszClassList, dpi);
 }
 
 BOOL

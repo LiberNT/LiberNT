@@ -204,6 +204,10 @@ static void UXTHEME_LoadTheme(void)
                                     szCurrentColor[0]?szCurrentColor:NULL,
                                     szCurrentSize[0]?szCurrentSize:NULL,
                                     &pt);
+#ifdef __LIBERNT__
+        if (hr == E_PROP_ID_UNSUPPORTED)
+            hr = MSSTYLES_OpenThemeFile(szCurrentTheme, NULL, NULL, &pt);
+#endif
         if(FAILED(hr)) {
             bThemeActive = FALSE;
             szCurrentTheme[0] = '\0';
@@ -888,6 +892,76 @@ static BOOL UXTHEME_UseLightClasses(HWND hwnd, LPCWSTR classList, DWORD flags)
     return UXTHEME_UsesDefaultSysColors();
 }
 
+static const struct
+{
+    LPCWSTR App;
+    LPCWSTR Class;
+} UXTHEME_DarkModeClasses[] =
+{
+    { L"ABComposited", L"AddressBand" },
+    { L"AccessibleToolbar", L"Toolbar" },
+    { L"AddressComposited", L"ComboBox" },
+    { L"AddressComposited", L"Edit" },
+    { L"BBComposited", L"Toolbar" },
+    { L"CFD", L"Combobox" },
+    { L"CFD", L"Edit" },
+    { L"CommonItemDialogPreviewPaneControl", L"Edit" },
+    { L"Explorer", L"Button" },
+    { L"Explorer", L"CommandModule" },
+    { L"Explorer", L"Edit" },
+    { L"Explorer", L"ItemsView" },
+    { L"Explorer", L"ListView" },
+    { L"Explorer", L"ScrollBar" },
+    { L"Explorer", L"Spin" },
+    { L"Explorer", L"TaskDialog" },
+    { L"Explorer", L"Tooltip" },
+    { L"Explorer", L"TreeView" },
+    { L"ImmersiveStart", L"Menu" },
+    { L"InactiveAddressComposited", L"ComboBox" },
+    { L"InactiveAddressComposited", L"Edit" },
+    { L"InactiveBBComposited", L"Toolbar" },
+    { L"InactiveSearchBoxComposited", L"SearchBox" },
+    { L"InactiveSearchBoxEditComposited", L"Edit" },
+    { L"InfoPaneButton", L"Button" },
+    { L"InfoPaneToolbar", L"Toolbar" },
+    { L"ItemsViewAccessible", L"Header" },
+    { L"ItemsView", L"Header" },
+    { L"ItemsView", L"ListView" },
+    { L"MaxAddressComposited", L"ComboBox" },
+    { L"MaxAddressComposited", L"Edit" },
+    { L"MaxBBComposited", L"Toolbar" },
+    { L"MaxInactiveAddressComposited", L"ComboBox" },
+    { L"MaxInactiveAddressComposited", L"Edit" },
+    { L"MaxInactiveBBComposited", L"Toolbar" },
+    { L"MaxInactiveSearchBoxComposited", L"SearchBox" },
+    { L"MaxInactiveSearchBoxEditComposited", L"Edit" },
+    { L"MaxSearchBoxComposited", L"SearchBox" },
+    { L"MaxSearchBoxEditComposited", L"Edit" },
+    { L"SearchBoxComposited", L"SearchBox" },
+    { L"SearchBoxEditComposited", L"Edit" },
+    { L"UISubsetFooter", L"ControlPanel" },
+};
+
+BOOL UXTHEME_IsDarkModeClass(LPCWSTR App, LPCWSTR ClassName)
+{
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(UXTHEME_DarkModeClasses); i++)
+    {
+        if (!lstrcmpiW(App, UXTHEME_DarkModeClasses[i].App) && !lstrcmpiW(ClassName, UXTHEME_DarkModeClasses[i].Class))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+LPCWSTR UXTHEME_DarkModeAppName(LPCWSTR AppName)
+{
+    static const WCHAR DarkModePrefix[] = L"DarkMode_";
+    const SIZE_T PrefixLength = ARRAY_SIZE(DarkModePrefix) - 1;
+
+    return AppName && !_wcsnicmp(AppName, DarkModePrefix, PrefixLength) ? AppName + PrefixLength : NULL;
+}
+
 static PTHEME_CLASS UXTHEME_OpenShellMaterial(DWORD scheme, UINT dpi)
 {
     PTHEME_CLASS liquid = MSSTYLES_OpenThemeClass(DWM_SHELL_MATERIAL_APP(scheme), L"Liquid", dpi);
@@ -922,6 +996,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
     COLORREF color = 0, shellColor;
     COLORREF colorization;
     HRESULT colorizationResult;
+    DWORD frameScheme;
 
     if (!IsWindow(hwnd) || GetAncestor(hwnd, GA_ROOT) != hwnd)
         return;
@@ -969,7 +1044,8 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
         return;
 
     liquid = NULL;
-    if (bThemeActive && !shell && DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT)
+    frameScheme = GetPropW(hwnd, DWM_PROP_IMMERSIVE_DARK_MODE) ? DWM_COLOR_SCHEME_DARK : DwmSettingsReadColorScheme();
+    if (bThemeActive && !shell && frameScheme == DWM_COLOR_SCHEME_LIGHT)
         liquid = MSSTYLES_OpenThemeClass(L"NonClientLight", L"Liquid", dpi);
     if (!liquid && bThemeActive)
         liquid = MSSTYLES_OpenThemeClass(role, L"Liquid", dpi);
@@ -987,7 +1063,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
 
     colorizationResult = GetThemeColor(liquid, 0, 0, TMT_COLORIZATIONCOLOR, &colorization);
     MSSTYLES_CloseThemeClass(liquid);
-    liquid = UXTHEME_OpenShellMaterial(shell ? scheme : DwmSettingsReadColorScheme(), dpi);
+    liquid = UXTHEME_OpenShellMaterial(shell ? scheme : frameScheme, dpi);
     if (liquid)
     {
         if (SUCCEEDED(GetThemeInt(liquid, 0, 0, TMT_OPACITY, &shellOpacity)) &&
@@ -1089,6 +1165,7 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
             hTheme = MSSTYLES_OpenThemeClassForApp(pszAppName,
                                                    UXTHEME_UseLightClasses(hwnd, pszUseClassList, flags) ?
                                                    L"ContentLight" : NULL,
+                                                   UXTHEME_DarkModeAppName(pszAppName),
                                                    pszUseClassList, dpi);
 #else
         if (pszUseClassList)
@@ -1130,6 +1207,13 @@ UXTHEME_OpenNcThemeData(HWND hwnd, LPCWSTR pszClassList, DWORD flags)
         dpi = GetDpiForSystem();
 
     return open_theme_data_prop(hwnd, pszClassList, flags, dpi, FALSE);
+}
+
+void UXTHEME_UpdateFrameMaterial(HWND hwnd)
+{
+    UINT dpi = GetDpiForWindow(hwnd);
+
+    UXTHEME_ApplyLiquidProperties(hwnd, L"WINDOW", OTD_NONCLIENT, dpi ? dpi : GetDpiForSystem());
 }
 #endif
 
@@ -1603,6 +1687,13 @@ HRESULT WINAPI EnumThemes(LPCWSTR pszThemePath, EnumThemeProc callback,
     if(!pszThemePath || !callback)
         return E_POINTER;
 
+#ifdef __LIBERNT__
+    pathLen = lstrlenW(pszThemePath);
+    if (pathLen && pszThemePath[pathLen - 1] != '\\')
+        pathLen++;
+    if (pathLen > ARRAY_SIZE(szDir) - ARRAY_SIZE(L"*.*"))
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+#endif
     lstrcpyW(szDir, pszThemePath);
     pathLen = lstrlenW (szDir);
     if ((pathLen > 0) && (pathLen < MAX_PATH-1) && (szDir[pathLen - 1] != '\\'))
@@ -1620,7 +1711,19 @@ HRESULT WINAPI EnumThemes(LPCWSTR pszThemePath, EnumThemeProc callback,
         do {
             if(wfd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY
                && !(wfd.cFileName[0] == '.' && ((wfd.cFileName[1] == '.' && wfd.cFileName[2] == 0) || wfd.cFileName[1] == 0))) {
+                DWORD attributes;
+
+#ifdef __LIBERNT__
+                int len = _snwprintf(szPath, ARRAY_SIZE(szPath), L"%s%s\\%s.msstyles", szDir, wfd.cFileName, wfd.cFileName);
+
+                if (len < 0 || len >= ARRAY_SIZE(szPath))
+                    continue;
+#else
                 wsprintfW(szPath, L"%s%s\\%s.msstyles", szDir, wfd.cFileName, wfd.cFileName);
+#endif
+                attributes = GetFileAttributesW(szPath);
+                if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
+                    continue;
 
                 hr = GetThemeDocumentationProperty(szPath, L"displayname", szName, ARRAY_SIZE(szName));
                 if(SUCCEEDED(hr))
@@ -1685,6 +1788,13 @@ HRESULT WINAPI EnumThemeColors(LPWSTR pszThemeFileName, LPWSTR pszSizeName,
     }
     if(!dwColorNum && *tmp) {
         TRACE("%s\n", debugstr_w(tmp));
+#ifdef __LIBERNT__
+        if (lstrlenW(tmp) >= ARRAY_SIZE(pszColorNames->szName))
+        {
+            MSSTYLES_CloseThemeFile(pt);
+            return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+        }
+#endif
         lstrcpyW(pszColorNames->szName, tmp);
         if (!LoadStringW(pt->hTheme, resourceId, pszColorNames->szDisplayName,
             ARRAY_SIZE(pszColorNames->szDisplayName)))
@@ -1744,6 +1854,13 @@ HRESULT WINAPI EnumThemeSizes(LPWSTR pszThemeFileName, LPWSTR pszColorName,
     }
     if(!dwSizeNum && *tmp) {
         TRACE("%s\n", debugstr_w(tmp));
+#ifdef __LIBERNT__
+        if (lstrlenW(tmp) >= ARRAY_SIZE(pszSizeNames->szName))
+        {
+            MSSTYLES_CloseThemeFile(pt);
+            return HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
+        }
+#endif
         lstrcpyW(pszSizeNames->szName, tmp);
         if (!LoadStringW(pt->hTheme, resourceId, pszSizeNames->szDisplayName,
             ARRAY_SIZE(pszSizeNames->szDisplayName)))

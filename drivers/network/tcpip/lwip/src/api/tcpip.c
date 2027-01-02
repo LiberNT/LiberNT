@@ -145,9 +145,70 @@ tcpip_thread(void *arg)
       LWIP_ASSERT("tcpip_thread: invalid message", 0);
       continue;
     }
+#if LWIP_TCPIP_INPUT_BATCH > 1 && !LWIP_TCPIP_CORE_LOCKING_INPUT && LWIP_TIMERS
+    /* Drain only arrivals already in the mailbox. Give socket operations
+     * a turn at the core lock after a bounded burst or a due timer. */
+    for (unsigned n = 1; n < LWIP_TCPIP_INPUT_BATCH && msg->type == TCPIP_MSG_INPKT; ++n) {
+      struct tcpip_msg *next;
+#ifdef LWIP_HOOK_TCPIP_APPEND_INPUT
+      if (msg->msg.inp.extra) {
+        break;
+      }
+#endif
+      if (!sys_timeouts_sleeptime() ||
+          sys_arch_mbox_tryfetch(&tcpip_mbox, (void **)&next) == SYS_MBOX_EMPTY) {
+        break;
+      }
+      LWIP_ASSERT("tcpip_thread: invalid queued message", next != NULL);
+#ifdef LWIP_HOOK_TCPIP_MERGE_INPUT
+      if (next && next->type == TCPIP_MSG_INPKT &&
+#ifdef LWIP_HOOK_TCPIP_APPEND_INPUT
+          !next->msg.inp.extra &&
+#endif
+          msg->msg.inp.input_fn == next->msg.inp.input_fn &&
+          msg->msg.inp.netif == next->msg.inp.netif &&
+          LWIP_HOOK_TCPIP_MERGE_INPUT(msg, next->msg.inp.p)) {
+        /* The first message now owns both payloads. */
+        memp_free(MEMP_TCPIP_MSG_INPKT, next);
+        continue;
+      }
+#endif
+      tcpip_thread_handle_msg(msg);
+      msg = next;
+      if (!msg) {
+        break;
+      }
+    }
+    if (!msg) {
+      continue;
+    }
+#endif
     tcpip_thread_handle_msg(msg);
   }
 }
+
+#if !LWIP_TCPIP_CORE_LOCKING_INPUT
+static void
+tcpip_thread_input(struct tcpip_msg *msg)
+{
+#ifdef LWIP_HOOK_TCPIP_APPEND_INPUT
+  LWIP_ASSERT("bounded input batch", msg->msg.inp.extra < LWIP_TCPIP_INPUT_BATCH);
+  for (unsigned i = 0; i < msg->msg.inp.extra; ++i) {
+    struct pbuf *next = msg->msg.inp.pending[i];
+    if (LWIP_HOOK_TCPIP_MERGE_INPUT(msg, next)) {
+      continue;
+    }
+    if (msg->msg.inp.input_fn(msg->msg.inp.p, msg->msg.inp.netif) != ERR_OK) {
+      pbuf_free(msg->msg.inp.p);
+    }
+    msg->msg.inp.p = next;
+  }
+#endif
+  if (msg->msg.inp.input_fn(msg->msg.inp.p, msg->msg.inp.netif) != ERR_OK) {
+    pbuf_free(msg->msg.inp.p);
+  }
+}
+#endif
 
 /* Handle a single tcpip_msg
  * This is in its own function for access by tests only.
@@ -176,9 +237,7 @@ tcpip_thread_handle_msg(struct tcpip_msg *msg)
 #if !LWIP_TCPIP_CORE_LOCKING_INPUT
     case TCPIP_MSG_INPKT:
       LWIP_DEBUGF(TCPIP_DEBUG, ("tcpip_thread: PACKET %p\n", (void *)msg));
-      if (msg->msg.inp.input_fn(msg->msg.inp.p, msg->msg.inp.netif) != ERR_OK) {
-        pbuf_free(msg->msg.inp.p);
-      }
+      tcpip_thread_input(msg);
       memp_free(MEMP_TCPIP_MSG_INPKT, msg);
       break;
 #endif /* !LWIP_TCPIP_CORE_LOCKING_INPUT */
@@ -256,6 +315,11 @@ tcpip_inpkt(struct pbuf *p, struct netif *inp, netif_input_fn input_fn)
 
   LWIP_ASSERT("Invalid mbox", sys_mbox_valid_val(tcpip_mbox));
 
+#ifdef LWIP_HOOK_TCPIP_APPEND_INPUT
+  if (LWIP_HOOK_TCPIP_APPEND_INPUT(&tcpip_mbox, inp, p, input_fn)) {
+    return ERR_OK;
+  }
+#endif
   msg = (struct tcpip_msg *)memp_malloc(MEMP_TCPIP_MSG_INPKT);
   if (msg == NULL) {
     return ERR_MEM;
@@ -265,6 +329,9 @@ tcpip_inpkt(struct pbuf *p, struct netif *inp, netif_input_fn input_fn)
   msg->msg.inp.p = p;
   msg->msg.inp.netif = inp;
   msg->msg.inp.input_fn = input_fn;
+#ifdef LWIP_HOOK_TCPIP_APPEND_INPUT
+  msg->msg.inp.extra = 0;
+#endif
   if (sys_mbox_trypost(&tcpip_mbox, msg) != ERR_OK) {
     memp_free(MEMP_TCPIP_MSG_INPKT, msg);
     return ERR_MEM;

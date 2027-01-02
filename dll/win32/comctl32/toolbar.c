@@ -1205,6 +1205,9 @@ TOOLBAR_DrawButton (const TOOLBAR_INFO *infoPtr, TBUTTON_INFO *btnPtr, HDC hdc, 
         InflateRect(&rcText, -GetSystemMetrics(SM_CXEDGE), 0);
         if (dwStyle & TBSTYLE_LIST)
         {
+#ifdef __LIBERNT__
+            if (btnPtr->iBitmap != I_IMAGENONE)
+#endif
             rcText.left += infoPtr->nBitmapWidth + infoPtr->iListGap + 2;
         }
         else
@@ -1596,7 +1599,8 @@ TOOLBAR_WrapToolbar(TOOLBAR_INFO *infoPtr)
             cx = (btnPtr[i].iBitmap > 0) ? btnPtr[i].iBitmap : SEPARATOR_WIDTH;
 #ifdef __LIBERNT__
 	/* Mixed toolbars stay compact. See CORE-9970. */
-	else if ((btnPtr[i].fsStyle & BTNS_AUTOSIZE) || (infoPtr->dwExStyle & TBSTYLE_EX_MIXEDBUTTONS))
+	else if ((btnPtr[i].fsStyle & BTNS_AUTOSIZE) ||
+                 ((infoPtr->dwStyle & TBSTYLE_LIST) && (infoPtr->dwExStyle & TBSTYLE_EX_MIXEDBUTTONS)))
 #else
 	else if (btnPtr[i].fsStyle & BTNS_AUTOSIZE)
 #endif
@@ -2042,7 +2046,8 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
               cx = btnPtr->cx;
 #ifdef __LIBERNT__
             /* Mixed toolbars stay compact. See CORE-9970. */
-            else if ((btnPtr->fsStyle & BTNS_AUTOSIZE) || (infoPtr->dwExStyle & TBSTYLE_EX_MIXEDBUTTONS))
+            else if ((btnPtr->fsStyle & BTNS_AUTOSIZE) ||
+                     ((infoPtr->dwStyle & TBSTYLE_LIST) && (infoPtr->dwExStyle & TBSTYLE_EX_MIXEDBUTTONS)))
 #else
             else if (btnPtr->fsStyle & BTNS_AUTOSIZE)
 #endif

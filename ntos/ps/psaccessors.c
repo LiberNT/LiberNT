@@ -17,8 +17,13 @@
 #define PSP_FAULT_GHOST             0x4
 #define PSP_FAULT_PREFILTER         0x8
 
-/* The counters a process keeps of those reports do not go past this */
-#define PSP_FAULT_COUNT_MAX         7
+/* HangCount, GhostCount and PrefilterException share the byte between Protection and Flags3; the counts stop at their mask */
+#define PSP_FAULT_HANG_COUNT_ONE    0x01
+#define PSP_FAULT_HANG_COUNT_MASK   0x07
+#define PSP_FAULT_GHOST_COUNT_ONE   0x08
+#define PSP_FAULT_GHOST_COUNT_MASK  0x38
+#define PSP_FAULT_PREFILTER_BIT     0x40
+C_ASSERT(FIELD_OFFSET(EPROCESS, Flags3) == FIELD_OFFSET(EPROCESS, Protection) + sizeof(PS_PROTECTION) + 1);
 
 /* GLOBALS ********************************************************************/
 
@@ -186,14 +191,14 @@ NTAPI
 PsGetProcessWow64Process(
     _In_ PEPROCESS Process)
 {
-    return Process->WoW64Process;
+    return PsGetProcessPeb32(Process);
 }
 
 PVOID
 NTAPI
 PsGetCurrentProcessWow64Process(VOID)
 {
-    return PsGetCurrentProcess()->WoW64Process;
+    return PsGetProcessPeb32(PsGetCurrentProcess());
 }
 
 PVOID
@@ -389,8 +394,13 @@ PsSetThreadWin32Thread(
     _In_opt_ PVOID Win32Thread,
     _In_opt_ PVOID OldWin32Thread)
 {
+    ASSERT(Thread != NULL);
+
+    if (Win32Thread != NULL)
+        return InterlockedExchangePointer(&Thread->Tcb.Win32Thread, Win32Thread);
+
     return InterlockedCompareExchangePointer(&Thread->Tcb.Win32Thread,
-                                             Win32Thread,
+                                             NULL,
                                              OldWin32Thread);
 }
 
@@ -422,23 +432,23 @@ PsSetProcessFaultInformation(
     _Inout_ PEPROCESS Process,
     _In_ PVOID FaultInformation)
 {
+    volatile CHAR *Faults = (volatile CHAR *)&Process->Protection + sizeof(Process->Protection);
     ULONG Flags = *(PULONG)FaultInformation;
+    CHAR Old, New;
 
-    if ((Flags & PSP_FAULT_CRASHED) != 0) Process->Crashed = TRUE;
+    if ((Flags & PSP_FAULT_CRASHED) != 0) PspSetProcessFlag3(Process, PSF3_CRASHED_BIT);
 
-    if ((Flags & PSP_FAULT_HANG) != 0 &&
-        Process->HangCount != PSP_FAULT_COUNT_MAX)
+    do
     {
-        Process->HangCount++;
-    }
-
-    if ((Flags & PSP_FAULT_GHOST) != 0 &&
-        Process->GhostCount != PSP_FAULT_COUNT_MAX)
-    {
-        Process->GhostCount++;
-    }
-
-    if ((Flags & PSP_FAULT_PREFILTER) != 0) Process->PrefilterException = TRUE;
+        Old = ReadNoFence8(Faults);
+        New = Old;
+        if ((Flags & PSP_FAULT_HANG) != 0 && (New & PSP_FAULT_HANG_COUNT_MASK) != PSP_FAULT_HANG_COUNT_MASK)
+            New += PSP_FAULT_HANG_COUNT_ONE;
+        if ((Flags & PSP_FAULT_GHOST) != 0 && (New & PSP_FAULT_GHOST_COUNT_MASK) != PSP_FAULT_GHOST_COUNT_MASK)
+            New += PSP_FAULT_GHOST_COUNT_ONE;
+        if ((Flags & PSP_FAULT_PREFILTER) != 0)
+            New |= PSP_FAULT_PREFILTER_BIT;
+    } while (_InterlockedCompareExchange8(Faults, New, Old) != Old);
 }
 
 /*
@@ -629,21 +639,30 @@ PsSetThreadHardErrorsAreDisabled(
 
 /*
  * A region a caller runs in while it holds something the scheduler must not
- * take it off for. It holds off ordinary APCs, so nothing runs on the thread
- * in between, and leaves the special ones alone.
+ * take it off for. It is counted in the thread's I/O boost count and leaves
+ * the thread's APCs alone.
  */
 VOID
 NTAPI
 PsEnterPriorityRegion(VOID)
 {
-    KeEnterCriticalRegion();
+    PETHREAD Thread = PsGetCurrentThread();
+    LONG Count;
+
+    /* TODO: nothing boosts a thread for the regions it is in */
+    Count = InterlockedIncrement((PLONG)&Thread->IoBoostCount);
+    ASSERT(Count > 0);
 }
 
 VOID
 NTAPI
 PsLeavePriorityRegion(VOID)
 {
-    KeLeaveCriticalRegion();
+    PETHREAD Thread = PsGetCurrentThread();
+    LONG Count;
+
+    Count = InterlockedDecrement((PLONG)&Thread->IoBoostCount);
+    ASSERT(Count >= 0);
 }
 
 /*
@@ -749,6 +768,94 @@ PsIsHostSilo(
     _In_ PESILO Silo)
 {
     return (BOOLEAN)(Silo == NULL);
+}
+
+ULONG
+NTAPI
+PsGetSiloIdentifier(
+    _In_opt_ PESILO Silo)
+{
+    return (Silo != NULL) ? ((PEJOB)Silo)->JobId : 0;
+}
+
+ULONG
+NTAPI
+PsGetProcessActiveThreadCount(
+    _In_ PEPROCESS Process)
+{
+    return ReadULongAcquire(&Process->ActiveThreads);
+}
+
+SE_SIGNING_LEVEL
+NTAPI
+PsGetProcessSignatureLevel(
+    _In_ PEPROCESS Process,
+    _Out_opt_ PSE_SIGNING_LEVEL SectionSignatureLevel)
+{
+    if (SectionSignatureLevel != NULL)
+        *SectionSignatureLevel = Process->SectionSignatureLevel;
+
+    return Process->SignatureLevel;
+}
+
+BOOLEAN
+NTAPI
+PsIsComponentEnabled(
+    _In_ ULONG Component)
+{
+    return (BOOLEAN)((PsGetCurrentProcess()->DisabledComponentFlags & Component) == 0);
+}
+
+NTSTATUS
+NTAPI
+PsGetEffectiveContainerId(
+    _In_ CONTAINER_TYPE ContainerType,
+    _In_ PETHREAD Thread,
+    _Out_ PCONTAINER_ID_INFO ContainerIdInfo)
+{
+    PETHREAD Charged = Thread;
+    PEJOB Job;
+
+    if ((ULONG)ContainerType >= ContainerTypeMaximumList)
+        return STATUS_INVALID_PARAMETER_1;
+    if (Thread == NULL)
+        return STATUS_INVALID_PARAMETER_2;
+
+    RtlZeroMemory(ContainerIdInfo, sizeof(*ContainerIdInfo));
+
+    /* TODO: a thread working on behalf of another is read without holding that other thread */
+    if (Thread->WorkOnBehalfThread != NULL)
+    {
+        Charged = Thread->WorkOnBehalfThread;
+        ContainerIdInfo->Flags |= CONTAINER_INFO_FLAG_CHARGE_ONLY;
+    }
+
+    Job = ReadPointerAcquire((PVOID volatile *)&((PEPROCESS)Charged->Tcb.Process)->Job);
+    if (Job == NULL)
+        return STATUS_SUCCESS;
+
+    switch (ContainerType)
+    {
+        case ContainerTypeCpu:
+        case ContainerTypeImmediate:
+            break;
+
+        case ContainerTypeNetIo:
+            Job = Job->EffectiveNetIoRateLimitJob;
+            break;
+
+        case ContainerTypeHeap:
+            Job = Job->EffectiveHeapAttributionJob;
+            break;
+
+        default:
+            return STATUS_SUCCESS;
+    }
+
+    if (Job != NULL)
+        ContainerIdInfo->ContainerId = Job->ContainerId;
+
+    return STATUS_SUCCESS;
 }
 
 PESILO
@@ -926,6 +1033,7 @@ static const PSP_MITIGATION_LAYOUT PspMitigationLayouts[PSP_EXTENDED_POLICY_COUN
     /* RestrictIndirectBranchPrediction, IsolateSecurityDomain, DisablePageCombine, SpeculativeStoreBypassDisable, RestrictCoreSharing */
     /* FIXME: the side-channel flags are recorded, but no barrier or page-combining rule acts on them */
     [PSP_SIDE_CHANNEL_ISOLATION_POLICY] = {5, 0x1F, {{PSP_MF1, 30}, {PSP_MF1, 31}, {PSP_MF2, 12}, {PSP_MF2, 13}, {PSP_MF3, 0}}},
+    [PSP_REDIRECTION_TRUST_POLICY] = {2, 0x3, {{PSP_ELSEWHERE, 0}, {PSP_ELSEWHERE, 1}}},
 };
 
 static
@@ -979,9 +1087,20 @@ PspQueryOtherMitigationFlags(
             Token = PsReferencePrimaryToken(Process);
             TokenFlags = SepQueryTokenFlags(Token);
             PsDereferencePrimaryToken(Token);
-            if (TokenFlags & (TOKEN_NO_CHILD_PROCESS | TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE)) Flags |= 0x1;
             if (TokenFlags & TOKEN_AUDIT_NO_CHILD_PROCESS) Flags |= 0x2;
-            if (TokenFlags & TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE) Flags |= 0x4;
+            if (TokenFlags & TOKEN_NO_CHILD_PROCESS)
+            {
+                Flags |= 0x1;
+                if (TokenFlags & TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE) Flags |= 0x4;
+            }
+            break;
+
+        case PSP_REDIRECTION_TRUST_POLICY:
+            Token = PsReferencePrimaryToken(Process);
+            TokenFlags = SepQueryTokenFlags(Token);
+            PsDereferencePrimaryToken(Token);
+            if (TokenFlags & TOKEN_ENFORCE_REDIRECTION_TRUST) Flags |= 0x1;
+            if (TokenFlags & TOKEN_AUDIT_REDIRECTION_TRUST) Flags |= 0x2;
             break;
 
         default:
@@ -1017,8 +1136,22 @@ PspStoreOtherMitigationFlags(
 
         case PSP_CHILD_PROCESS_POLICY:
             if (Flags & 0x1)
-                TokenFlags |= (Flags & 0x4) ? TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE : TOKEN_NO_CHILD_PROCESS;
+            {
+                TokenFlags |= TOKEN_NO_CHILD_PROCESS;
+                if (Flags & 0x4) TokenFlags |= TOKEN_NO_CHILD_PROCESS_UNLESS_SECURE;
+            }
             if (Flags & 0x2) TokenFlags |= TOKEN_AUDIT_NO_CHILD_PROCESS;
+            if (TokenFlags == 0) break;
+
+            Token = PsReferencePrimaryToken(Process);
+            SepSetTokenFlags(Token, TokenFlags);
+            PsDereferencePrimaryToken(Token);
+            break;
+
+        case PSP_REDIRECTION_TRUST_POLICY:
+            /* TODO: refuse or audit mount points a non-administrator created while the token asks for redirection trust */
+            if (Flags & 0x1) TokenFlags |= TOKEN_ENFORCE_REDIRECTION_TRUST;
+            if (Flags & 0x2) TokenFlags |= TOKEN_AUDIT_REDIRECTION_TRUST;
             if (TokenFlags == 0) break;
 
             Token = PsReferencePrimaryToken(Process);
@@ -1116,6 +1249,14 @@ PspSetExtendedMitigationPolicy(
     {
         PspUnlockMitigationPolicy();
         return STATUS_ACCESS_DENIED;
+    }
+
+    /* A process that already has win32k state can no longer have its win32k calls disallowed or audited */
+    if (Policy == PSP_SYSTEM_CALL_DISABLE_POLICY && ((Flags & ~Current) & 0x3) &&
+        ReadPointerAcquire((PVOID volatile *)&Process->Win32Process) != NULL)
+    {
+        PspUnlockMitigationPolicy();
+        return STATUS_TOO_LATE;
     }
 
     /* Core sharing cannot be restricted here, which a caller is told rather than given a policy that does nothing */
@@ -1338,7 +1479,8 @@ NTAPI
 PsWatchWorkingSet(
     _In_ PEPROCESS Process,
     _In_ PVOID FaultingPc,
-    _In_ PVOID FaultingVa)
+    _In_ PVOID FaultingVa,
+    _In_ BOOLEAN SoftFault)
 {
     PPSP_WS_WATCH Watch = (PPSP_WS_WATCH)Process->WorkingSetWatch;
     KIRQL OldIrql;
@@ -1356,7 +1498,7 @@ PsWatchWorkingSet(
     if (Watch->Count < PSP_WS_WATCH_RECORDS)
     {
         Watch->Records[Watch->Count].FaultingPc = FaultingPc;
-        Watch->Records[Watch->Count].FaultingVa = FaultingVa;
+        Watch->Records[Watch->Count].FaultingVa = (PVOID)(((ULONG_PTR)FaultingVa & ~(ULONG_PTR)1) | (SoftFault != FALSE));
         Watch->Records[Watch->Count].FaultingThreadId = PsGetCurrentThreadId();
         Watch->Count++;
     }

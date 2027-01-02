@@ -4,7 +4,7 @@ add_definitions(
 
 spec2def(d3dcompiler_46.dll d3dcompiler_46.spec ADD_IMPORTLIB)
 
-set(D3DCOMPILER_SOURCE_DIR ${REACTOS_SOURCE_DIR}/dll/directx/wine/d3dcompiler_43)
+set(D3DCOMPILER_SOURCE_DIR ${LIBERNT_SOURCE_DIR}/dll/directx/wine/d3dcompiler_43)
 
 list(APPEND SOURCE
     ${D3DCOMPILER_SOURCE_DIR}/asmparser.c
@@ -40,4 +40,4 @@ target_include_directories(d3dcompiler_46 PRIVATE
 target_link_libraries(d3dcompiler_46 vkd3d_compiler dx10guid uuid wine)
 add_importlibs(d3dcompiler_46 msvcrt kernel32 ntdll)
 add_dependencies(d3dcompiler_46 d3d_idl_headers)
-add_cd_file(TARGET d3dcompiler_46 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET d3dcompiler_46 DESTINATION libernt/system32 FOR all)

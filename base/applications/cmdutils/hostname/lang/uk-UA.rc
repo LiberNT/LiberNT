@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT Hostname Command
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ukrainian strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_HELP "\r\nВиводить мережеве ім’я цього комп’ютера.\r\n\r\nhostname\r\n\r\n"
+    IDS_NO_SET "sethostname: використовуйте елемент «Мережа» панелі керування, щоб задати ім’я комп’ютера.\r\nhostname -s не підтримується.\r\n"
+    IDS_BAD_ADDRESS "> gethostname:неприпустима адреса\r\n"
+    IDS_GET_FAILED "gethostname: %ls\r\n"
+    IDS_WSA_FAILED "hostname: WSAStartup: %ls\r\n"
+END

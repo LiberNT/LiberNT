@@ -384,6 +384,23 @@ MiSessionAddProcess(
     return Added;
 }
 
+/* The session the next process started by the current one joins, which for a session leader is not its own */
+ULONG
+NTAPI
+MmGetNewProcessSessionId(VOID)
+{
+    PEPROCESS Current = PsGetCurrentProcess();
+    PMI_SESSION Session;
+    ULONG Id;
+
+    MiSessionLockAcquire();
+    Session = MiSessionOfProcess(Current);
+    ASSERT(!(Current->Flags & PSF_PROCESS_IN_SESSION_BIT) == (Session == NULL));
+    Id = Session == NULL ? 0 : Session->SessionId;
+    KeReleaseGuardedMutex(&MiSessionLock);
+    return Id;
+}
+
 static
 BOOLEAN
 MiIsSessionLeader(
@@ -617,7 +634,7 @@ MmGetSessionId(
 
     MiSessionLockAcquire();
     Session = MiSessionOfProcess(Process);
-    Id = MiIsSessionLeader(Process) || Session == NULL ? 0 : Session->SessionId;
+    Id = Session == NULL ? 0 : Session->SessionId;
     KeReleaseGuardedMutex(&MiSessionLock);
     return Id;
 }
@@ -632,7 +649,7 @@ MmGetSessionIdEx(
 
     MiSessionLockAcquire();
     Session = MiSessionOfProcess(Process);
-    Id = MiIsSessionLeader(Process) || Session == NULL ? (ULONG)-1 : Session->SessionId;
+    Id = Session == NULL ? (ULONG)-1 : Session->SessionId;
     KeReleaseGuardedMutex(&MiSessionLock);
     return Id;
 }

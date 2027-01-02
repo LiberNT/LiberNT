@@ -11174,6 +11174,25 @@ istreambuf_iterator_char* __thiscall time_get_char_get_fmt(const time_get_char *
 /* ?id@?$time_get@_WV?$istreambuf_iterator@_WU?$char_traits@_W@std@@@std@@@std@@2V0locale@2@A */
 locale_id time_get_wchar_id = {0};
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+locale_id messages_char_id = {0};
+locale_id messages_short_id = {0};
+locale_id messages_wchar_id = {0};
+locale_id moneypunct_char_id = {0};
+locale_id moneypunct_char_intl_id = {0};
+locale_id moneypunct_short_id = {0};
+locale_id moneypunct_short_intl_id = {0};
+locale_id moneypunct_wchar_id = {0};
+locale_id moneypunct_wchar_intl_id = {0};
+locale_id money_get_char_id = {0};
+locale_id money_get_short_id = {0};
+locale_id money_get_wchar_id = {0};
+locale_id money_put_char_id = {0};
+locale_id money_put_short_id = {0};
+locale_id money_put_wchar_id = {0};
+locale_id time_get_short_id = {0};
+#endif
+
 /* ??_7?$time_get@_WV?$istreambuf_iterator@_WU?$char_traits@_W@std@@@std@@@std@@6B@ */
 extern const vtable_ptr time_get_wchar_vtable;
 
@@ -12973,6 +12992,23 @@ size_t __cdecl mbsrtowcs(wchar_t *dst, const char **pstr, size_t n, mbstate_t *s
     src = *pstr;
     if (!state) state = &local_state;
 
+#ifdef __LIBERNT__
+    while (!dst || n > ret)
+    {
+        int len = *src ? _Mbrtowc( &wc, src, 2, state, NULL ) : 0;
+        if (len <= 0)
+        {
+            if (dst) dst[ret] = 0;
+            if (len < 0) ret = (size_t)-1;
+            else src = NULL;
+            break;
+        }
+        if (dst) dst[ret] = wc;
+        ret++;
+        src += len;
+    }
+    if (dst) *pstr = src;
+#else
     while (!dst || n > ret)
     {
         int len = _Mbrtowc( &wc, src, 2, state, NULL );
@@ -12983,6 +13019,7 @@ size_t __cdecl mbsrtowcs(wchar_t *dst, const char **pstr, size_t n, mbstate_t *s
         if (!wc) break;
         src += len;
     }
+#endif
     return ret;
 }
 

@@ -86,7 +86,7 @@ __ASM_GLOBAL_FUNC(ChpeChkStk,
 
 /*
  * Capture guest state before any ARM64EC thunk can clobber RAX, R10 or flags.
- * This is the user-mode path of sdk/lib/rtl/amd64/except_asm.S, using the AMD64
+ * This is the user-mode path of sdk/lib/rtl/amd64/context_asm.S, using the AMD64
  * CONTEXT offsets. Native bridge-internal captures still use the EC helper.
  */
 __ASM_GLOBAL_FUNC(ChpeRtlCaptureContextX64,
