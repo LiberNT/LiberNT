@@ -101,19 +101,38 @@ W32kMirrorRect(
     Rect->right = Axis - Left;
 }
 
+/* The client coordinates of the desktop are those of the screen, also with a monitor left of or above the main one */
+static
+POINT
+W32kWindowOrigin(
+    _In_ PW32K_WINDOW Window)
+{
+    POINT Origin = { 0, 0 };
+
+    if (!(Window->Flags & W32K_WINDOW_DESKTOP))
+    {
+        Origin.x = Window->ClientRect.left;
+        Origin.y = Window->ClientRect.top;
+    }
+    return Origin;
+}
+
 VOID
 W32kClientToScreenPoint(
     _In_opt_ PW32K_WINDOW Window,
     _Inout_ PPOINT Point)
 {
+    POINT Origin;
+
     /* FIXME: a point maps to right - x, as rectangle edges do; whether Windows maps it to right - 1 - x is not measured */
     if (Window == NULL)
         return;
+    Origin = W32kWindowOrigin(Window);
     if (W32kIsMirroredWindow(Window))
         Point->x = Window->ClientRect.right - Point->x;
     else
-        Point->x += Window->ClientRect.left;
-    Point->y += Window->ClientRect.top;
+        Point->x += Origin.x;
+    Point->y += Origin.y;
 }
 
 VOID
@@ -121,13 +140,16 @@ W32kScreenToClientPoint(
     _In_opt_ PW32K_WINDOW Window,
     _Inout_ PPOINT Point)
 {
+    POINT Origin;
+
     if (Window == NULL)
         return;
+    Origin = W32kWindowOrigin(Window);
     if (W32kIsMirroredWindow(Window))
         Point->x = Window->ClientRect.right - Point->x;
     else
-        Point->x -= Window->ClientRect.left;
-    Point->y -= Window->ClientRect.top;
+        Point->x -= Origin.x;
+    Point->y -= Origin.y;
 }
 
 VOID
@@ -135,13 +157,16 @@ W32kClientToScreenRect(
     _In_opt_ PW32K_WINDOW Window,
     _Inout_ PRECT Rect)
 {
+    POINT Origin;
+
     if (Window == NULL)
         return;
+    Origin = W32kWindowOrigin(Window);
     if (W32kIsMirroredWindow(Window))
         W32kMirrorRect(Window->ClientRect.right, Rect);
     else
-        W32kOffsetRect(Rect, Window->ClientRect.left, 0);
-    W32kOffsetRect(Rect, 0, Window->ClientRect.top);
+        W32kOffsetRect(Rect, Origin.x, 0);
+    W32kOffsetRect(Rect, 0, Origin.y);
 }
 
 VOID
@@ -149,13 +174,16 @@ W32kScreenToClientRect(
     _In_opt_ PW32K_WINDOW Window,
     _Inout_ PRECT Rect)
 {
+    POINT Origin;
+
     if (Window == NULL)
         return;
+    Origin = W32kWindowOrigin(Window);
     if (W32kIsMirroredWindow(Window))
         W32kMirrorRect(Window->ClientRect.right, Rect);
     else
-        W32kOffsetRect(Rect, -Window->ClientRect.left, 0);
-    W32kOffsetRect(Rect, 0, -Window->ClientRect.top);
+        W32kOffsetRect(Rect, -Origin.x, 0);
+    W32kOffsetRect(Rect, 0, -Origin.y);
 }
 
 VOID
@@ -163,13 +191,16 @@ W32kClientToScreenRgn(
     _In_opt_ PW32K_WINDOW Window,
     _Inout_ PW32K_RGN Region)
 {
+    POINT Origin;
+
     if (Window == NULL)
         return;
+    Origin = W32kWindowOrigin(Window);
     if (W32kIsMirroredWindow(Window))
         W32kRgnMirror(Region, Window->ClientRect.right);
     else
-        W32kRgnOffset(Region, Window->ClientRect.left, 0);
-    W32kRgnOffset(Region, 0, Window->ClientRect.top);
+        W32kRgnOffset(Region, Origin.x, 0);
+    W32kRgnOffset(Region, 0, Origin.y);
 }
 
 VOID
@@ -177,13 +208,16 @@ W32kScreenToClientRgn(
     _In_opt_ PW32K_WINDOW Window,
     _Inout_ PW32K_RGN Region)
 {
+    POINT Origin;
+
     if (Window == NULL)
         return;
+    Origin = W32kWindowOrigin(Window);
     if (W32kIsMirroredWindow(Window))
         W32kRgnMirror(Region, Window->ClientRect.right);
     else
-        W32kRgnOffset(Region, -Window->ClientRect.left, 0);
-    W32kRgnOffset(Region, 0, -Window->ClientRect.top);
+        W32kRgnOffset(Region, -Origin.x, 0);
+    W32kRgnOffset(Region, 0, -Origin.y);
 }
 
 /* Between the client coordinates of an application and the unmirrored client offsets the update regions keep */
@@ -227,8 +261,12 @@ W32kOffsetFromParent(
     _In_ PW32K_WINDOW Window,
     _Inout_ PRECT Rect)
 {
-    if (Window->Parent != NULL)
-        W32kOffsetRect(Rect, -Window->Parent->ClientRect.left, -Window->Parent->ClientRect.top);
+    POINT Origin;
+
+    if (Window->Parent == NULL)
+        return;
+    Origin = W32kWindowOrigin(Window->Parent);
+    W32kOffsetRect(Rect, -Origin.x, -Origin.y);
 }
 
 static
@@ -1525,6 +1563,8 @@ W32kGetMinMaxInfo(
     Rect.left = Rect.top = 0;
     Rect.right = (Window->Parent != NULL) ? Window->Parent->ClientRect.right - Window->Parent->ClientRect.left : 0;
     Rect.bottom = (Window->Parent != NULL) ? Window->Parent->ClientRect.bottom - Window->Parent->ClientRect.top : 0;
+    if (Window->Parent != NULL && (Window->Parent->Flags & W32K_WINDOW_DESKTOP))
+        W32kGetPrimaryMonitorRect(&Rect);
     Overhang = W32kMaximizedOverhang(Window);
     W32kInflate(&Rect, Overhang, Overhang);
 

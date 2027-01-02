@@ -8,3 +8,4 @@
 #pragma once
 
 VOID W32kGetScreenRect(_Out_ PRECT Rect);
+VOID W32kGetDesktopRect(_Out_ PRECT Rect);

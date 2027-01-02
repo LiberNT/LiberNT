@@ -72,6 +72,7 @@ list(APPEND SOURCE
     CreateStructHook.c
     DesktopClassClone.c
     DesktopCloseWindows.c
+    DesktopWindowRect.c
     DialogBaseUnits.c
     DisplayChangeBroadcast.c
     DisplayChangeDesktops.c

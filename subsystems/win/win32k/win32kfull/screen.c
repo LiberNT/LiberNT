@@ -30,3 +30,15 @@ W32kGetScreenRect(
     Rect->right = 1024;
     Rect->bottom = 768;
 }
+
+/* The desktop window covers every monitor */
+VOID
+W32kGetDesktopRect(
+    _Out_ PRECT Rect)
+{
+    ASSERT(W32kIsUserLocked());
+
+    W32kGetVirtualScreenLocked(Rect);
+    if (Rect->left == Rect->right || Rect->top == Rect->bottom)
+        W32kGetScreenRect(Rect);
+}

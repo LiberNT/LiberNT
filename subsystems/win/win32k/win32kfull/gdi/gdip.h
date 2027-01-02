@@ -194,7 +194,7 @@ typedef struct _W32K_ICON_FRAME
 } W32K_ICON_FRAME, *PW32K_ICON_FRAME;
 
 BOOLEAN W32kGetDcSurfaceBounds(_In_ HDC Handle, _Out_ PRECT Bounds, _Out_ PPOINT ScreenOffset);
-BOOL W32kDrawBitmapOnSurface(_In_ HDC Handle, _In_ PW32K_BITMAP Bitmap, _In_ const RECT *Target, _In_ const RECT *Source);
+BOOL W32kDrawBitmapOnSurface(_In_ HDC Handle, _In_ PW32K_BITMAP Bitmap, _In_ const RECT *Target, _In_ const RECT *Source, _In_opt_ const RECT *Limit);
 BOOL W32kDrawIconFrame(_In_ HDC Handle, _In_ INT X, _In_ INT Y, _In_ INT Width, _In_ INT Height, _In_ const W32K_ICON_FRAME *Frame, _In_opt_ PW32K_GDI_BRUSH Brush, _In_ UINT Flags);
 PVOID W32kReferenceStock(_In_ ULONG Index);
 VOID W32kFreeDibBits(_Inout_ PW32K_BITMAP Bitmap);

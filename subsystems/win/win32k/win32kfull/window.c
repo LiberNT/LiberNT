@@ -1041,7 +1041,7 @@ W32kCreateDesktopWindows(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(FullDesktop->DesktopWindow == NULL);
 
-    W32kGetScreenRect(&Screen);
+    W32kGetDesktopRect(&Screen);
     FullDesktop->DesktopWindow = W32kCreateServerWindow(Desktop, L"#32769", W32K_WINDOW_DESKTOP,
                                                         W32kDesktopServerProc, &Screen);
     if (FullDesktop->DesktopWindow == NULL)

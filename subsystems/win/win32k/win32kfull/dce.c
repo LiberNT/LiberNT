@@ -253,7 +253,9 @@ W32kDceDeviceRect(
 {
     ASSERT(Dce->Window != NULL);
 
-    if ((Dce->Flags & DCX_WINDOW) || W32kIsDesktop(Dce->Window))
+    if (W32kIsDesktop(Dce->Window))
+        W32kGetScreenRect(Device);
+    else if (Dce->Flags & DCX_WINDOW)
         *Device = Dce->Window->WindowRect;
     else
         *Device = Dce->Window->ClientRect;
@@ -361,6 +363,7 @@ W32kUpdateDceVisibleRegion(
     W32K_RGN Region;
     W32K_RGN Clip;
     RECT Device;
+    RECT Screen;
     POINT Origin;
     BOOLEAN Valid;
     ULONG Dpi;
@@ -391,6 +394,10 @@ W32kUpdateDceVisibleRegion(
     W32kDceDeviceRect(Dce, &Device);
     if (Surface == NULL)
     {
+        /* The screen surface is the one of the main monitor */
+        W32kGetScreenRect(&Screen);
+        if (!W32kRgnCombineRect(&Region, &Region, &Screen, RGN_AND))
+            W32kRgnSetRect(&Region, 0, 0, 0, 0);
         Origin.x = 0;
         Origin.y = 0;
     }

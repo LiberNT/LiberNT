@@ -460,6 +460,12 @@ share: the USER handle table, object references and the thread lock chain.
   without gaps or overlaps. Lock order: topology lock, user lock, mode-change
   lock, `Pdev->Lock`. The first display is only valid under the user lock or
   the mode-change lock; anything that keeps a display longer holds a reference.
+- The desktop window covers every monitor (`W32kGetDesktopRect`), so a repaint
+  of the whole desktop reaches all of them, and the wallpaper is placed on each
+  monitor by itself. `GetWindowInfo` gives that rectangle. The client coordinates
+  of the desktop are those of the screen, and `GetWindowRect` and `GetClientRect`
+  give the main monitor.
+  Gap: the screen DC covers only the main monitor; on Windows 11 it covers all.
 - A display is turned by its mode (`dmDisplayOrientation`), and
   `sdk/include/libernt/displayrotate.h` has the arithmetic that everyone
   shares. The desktop, the monitor and the primary surface have the turned

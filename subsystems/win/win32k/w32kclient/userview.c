@@ -652,6 +652,9 @@ W32kClientOrigin(
         return FALSE;
     /* The client coordinates of a WS_EX_LAYOUTRTL window run leftwards from the right edge of its client area */
     *Mirrored = (View->ExStyle & WS_EX_LAYOUTRTL) != 0;
+    /* The client coordinates of the desktop are those of the screen */
+    if (View->Flags & W32K_WINDOW_DESKTOP)
+        return TRUE;
     Origin->x = *Mirrored ? View->ScreenClientRect.right : View->ScreenClientRect.left;
     Origin->y = View->ScreenClientRect.top;
     if (VirtualDpi != 0)
@@ -756,6 +759,8 @@ W32kClientCallHwndParam(
         if (View != NULL)
         {
             Rect = (View->Style & WS_MINIMIZE) ? View->ScreenNormalRect : View->ScreenWindowRect;
+            if (View->Flags & W32K_WINDOW_DESKTOP)
+                SetRect(&Rect, 0, 0, 1, 1);
             return W32kClientMonitorFromRect(&Rect, (DWORD)Parameter);
         }
         if (!(Parameter & (MONITOR_DEFAULTTOPRIMARY | MONITOR_DEFAULTTONEAREST)))
@@ -808,6 +813,9 @@ W32kClientCallHwndParam(
         View = W32kClientValidView(Window);
         if (View == NULL || Rects == NULL || Rects->rect == NULL)
             return FALSE;
+        /* The desktop covers every monitor, which only GetWindowInfo tells; these two give the main one */
+        if (View->Flags & W32K_WINDOW_DESKTOP)
+            return W32kClientScreenRect(Rects->rect, FALSE);
         *Rects->rect = Code == NtUserCallHwndParam_GetWindowRect ? View->ScreenWindowRect : View->ScreenClientRect;
         VirtualDpi = W32kClientVirtualDpi();
         if (VirtualDpi != 0)

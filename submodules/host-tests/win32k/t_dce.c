@@ -92,6 +92,8 @@ PW32K_WINDOW W32kValidateWindow(HWND Handle)
     return NULL;
 }
 
+VOID W32kGetScreenRect(PRECT Rect) { *Rect = (RECT){ 0, 0, 1000, 800 }; }
+
 PW32K_WINDOW W32kGetDesktopWindow(PW32K_DESKTOP Desktop)
 {
     return Desktop == &DesktopObject ? &DesktopWindow : NULL;
@@ -346,6 +348,22 @@ static VOID TestCacheDc(VOID)
     HOST_CHECK(NtUserGetDCEx((HWND)(ULONG_PTR)0x7777, NULL, 0) == NULL && LastError == ERROR_INVALID_WINDOW_HANDLE);
 }
 
+/* With a monitor left of the main one the screen DC still counts from the main one, whose surface it draws on */
+static VOID TestScreenDcOnTwoMonitors(VOID)
+{
+    const RECT Saved = DesktopWindow.WindowRect;
+    HDC Dc;
+
+    DesktopWindow.WindowRect.left = DesktopWindow.ClientRect.left = -500;
+    Dc = NtUserGetDC(NULL);
+    HOST_CHECK(Dc != NULL);
+    HOST_CHECK_MSG(FakeDcOf(Dc)->Device.left == 0 && FakeDcOf(Dc)->Device.right == 1000, "the screen DC starts at %ld",
+                   (long)FakeDcOf(Dc)->Device.left);
+    HOST_CHECK_MSG(VisContains(Dc, 0, 750) && !VisContains(Dc, -1, 750), "the screen DC leaves the surface of the screen");
+    HOST_CHECK(NtUserReleaseDC(Dc));
+    DesktopWindow.WindowRect = DesktopWindow.ClientRect = Saved;
+}
+
 static VOID TestOwnAndClassDc(VOID)
 {
     HDC Dc, Again, Window, Other;
@@ -574,6 +592,7 @@ int main(void)
     HostSessionState.FullState = HOST_SESSION_AREA(HostFullParts);
     Setup();
     TestCacheDc();
+    TestScreenDcOnTwoMonitors();
     TestOwnAndClassDc();
     TestClipRegions();
     TestVisibleRegions();

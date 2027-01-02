@@ -418,7 +418,9 @@ VOID W32kUpdateWindowView(PW32K_WINDOW Window) { HOST_CHECK(Window != NULL); }
 VOID W32kMoveWindowsWithDisplays(PW32K_DESKTOP Desktop, const W32K_OLD_MONITORS *Old) { HOST_CHECK(Desktop == &DesktopObject); (VOID)Old; }
 VOID W32kMoveForegroundToDesktop(PW32K_DESKTOP Desktop) { if (InputLeaves) InputDesktop = NULL; (VOID)Desktop; }
 VOID W32kDesktopSwitchRight(VOID) { }
+static RECT VirtualScreen = { 0, 0, 640, 480 };
 VOID W32kGetScreenRect(PRECT Rect) { SetRectFields(Rect, 0, 0, 640, 480); }
+VOID W32kGetDesktopRect(PRECT Rect) { *Rect = VirtualScreen; }
 BOOLEAN W32kHasLayer(PW32K_WINDOW Window) { (VOID)Window; return FALSE; }
 VOID W32kUpdateLayersBelow(PW32K_WINDOW Root) { HOST_CHECK(Root != NULL); }
 BOOLEAN W32kIsCompositorAttached(VOID) { return FALSE; }
@@ -658,6 +660,47 @@ static VOID TestDisplayChange(VOID)
     DesktopObject.FullState = NULL;
     InputDesktop = NULL;
     LogCount = 0;
+    Flush();
+    LogCount = 0;
+}
+
+/* A window on a monitor left of the main one is repainted with the desktop; the caller counts from the origin of the screen */
+static VOID TestDesktopOnTwoMonitors(VOID)
+{
+    static W32K_FULL_DESKTOP Full;
+    RECT Frame = DesktopWindow.WindowRect, MainFrame = Main.WindowRect, MainClient = Main.ClientRect;
+
+    DesktopObject.FullState = &Full;
+    W32kEnterUserExclusive();
+    InputDesktop = &DesktopObject;
+    SetRectFields(&VirtualScreen, -800, 0, 640, 480);
+    W32kDesktopDisplayChanged(&DesktopObject, 32, FALSE, 640, 480, NULL);
+    W32kLeaveUser();
+    HOST_CHECK_MSG(memcmp(&DesktopWindow.WindowRect, &VirtualScreen, sizeof(RECT)) == 0 &&
+                   memcmp(&DesktopWindow.ClientRect, &VirtualScreen, sizeof(RECT)) == 0,
+                   "the desktop window does not cover both monitors");
+
+    Main.WindowRect.left -= 800;
+    Main.WindowRect.right -= 800;
+    Main.ClientRect.left -= 800;
+    Main.ClientRect.right -= 800;
+    Flush();
+    CheckNoUpdate(&Main);
+    Redraw(NULL, NULL, NULL, RDW_ALLCHILDREN | RDW_INVALIDATE);
+    HOST_CHECK_MSG(W32kHasUpdate(&Main), "a window on the second monitor is not repainted with the desktop");
+    CheckUpdate(&Main, 0, 0, 192, 169);
+    Redraw(&Main, NULL, NULL, RDW_VALIDATE | RDW_NOFRAME | RDW_NOERASE);
+    Redraw(NULL, NULL, &Main.ClientRect, RDW_ALLCHILDREN | RDW_INVALIDATE);
+    CheckUpdate(&Main, 0, 0, 192, 169);
+    Redraw(&Main, NULL, NULL, RDW_VALIDATE | RDW_NOFRAME | RDW_NOERASE);
+
+    SetRectFields(&VirtualScreen, 0, 0, 640, 480);
+    Main.WindowRect = MainFrame;
+    Main.ClientRect = MainClient;
+    DesktopWindow.WindowRect = Frame;
+    DesktopWindow.ClientRect = Frame;
+    DesktopObject.FullState = NULL;
+    InputDesktop = NULL;
     Flush();
     LogCount = 0;
 }
@@ -1099,6 +1142,7 @@ int main(void)
     Setup();
     TestUpdateRegion();
     TestDisplayChange();
+    TestDesktopOnTwoMonitors();
     TestDesktopRedraw();
     TestFrame();
     TestParentChild();

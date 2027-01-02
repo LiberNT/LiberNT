@@ -339,11 +339,34 @@ static VOID TestImeWindowsFollow(VOID)
     }
 }
 
+/* The client coordinates of the desktop stay those of the screen with a monitor left of and above the main one */
+static VOID TestDesktopOrigin(VOID)
+{
+    static W32K_WINDOW Root;
+    POINT Point = { 30, 40 };
+    RECT Rect = { 1, 2, 3, 4 };
+
+    Root.Flags = W32K_WINDOW_DESKTOP;
+    Root.WindowRect = Root.ClientRect = (RECT){ -1280, -200, 1024, 768 };
+    W32kClientToScreenPoint(&Root, &Point);
+    HOST_CHECK_MSG(Point.x == 30 && Point.y == 40, "a desktop point moves to %ld,%ld", (long)Point.x, (long)Point.y);
+    W32kScreenToClientPoint(&Root, &Point);
+    HOST_CHECK(Point.x == 30 && Point.y == 40);
+    W32kClientToScreenRect(&Root, &Rect);
+    HOST_CHECK(Rect.left == 1 && Rect.top == 2 && Rect.right == 3 && Rect.bottom == 4);
+    W32kScreenToClientRect(&Root, &Rect);
+    HOST_CHECK(Rect.left == 1 && Rect.top == 2 && Rect.right == 3 && Rect.bottom == 4);
+    Root.Flags = 0;
+    W32kClientToScreenPoint(&Root, &Point);
+    HOST_CHECK(Point.x == -1250 && Point.y == -160);
+}
+
 int main(void)
 {
     TestTable();
     TestImeWindowsFollow();
     TestImeWindow();
     TestTopmost();
+    TestDesktopOrigin();
     return HOST_CHECK_DONE();
 }

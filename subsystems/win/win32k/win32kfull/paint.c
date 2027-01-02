@@ -1214,7 +1214,7 @@ W32kDesktopDisplayChanged(
     if (DesktopWindow == NULL)
         return;
     W32kFlipDisplayChanged();
-    W32kGetScreenRect(&Screen);
+    W32kGetDesktopRect(&Screen);
     DesktopWindow->WindowRect = Screen;
     DesktopWindow->ClientRect = Screen;
     W32kUpdateWindowView(DesktopWindow);
@@ -2038,6 +2038,9 @@ W32kRedrawWindowService(
         HasRegion = FALSE;
     if (HasRegion)
         W32kMirrorClientRgn(Window, &Region);
+    /* An application counts on the desktop from the origin of the screen, not from the corner of the leftmost monitor */
+    if (HasRegion && W32kIsDesktopWindow(Window))
+        W32kRgnOffset(&Region, -Window->ClientRect.left, -Window->ClientRect.top);
     W32kThreadLock(Window, &WindowLock);
     W32kRedrawWindow(Window, HasRegion ? &Region : NULL, Flags);
     W32kThreadUnlock(&WindowLock);
