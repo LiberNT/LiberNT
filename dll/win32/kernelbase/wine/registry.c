@@ -282,12 +282,11 @@ static NTSTATUS open_subkey( HKEY *subkey, HKEY root, UNICODE_STRING *name, DWOR
         options &= ~REG_OPTION_OPEN_LINK;
 
 #ifdef __LIBERNT__
-    if (create)
     {
         DWORD next = i;
 
         while (next < len && buffer[next] == '\\') next++;
-        if (next < len) access_64 = KEY_CREATE_SUB_KEY | (access_64 & KEY_WOW64_RES);
+        if (next < len) access_64 = MAXIMUM_ALLOWED | (access_64 & KEY_WOW64_RES);
     }
 #endif
     status = open_key( subkey, root, &str, options, access_64, FALSE );
@@ -387,7 +386,8 @@ static NTSTATUS open_wow6432node_parent( HKEY *retkey, HKEY root, DWORD options,
     while (!status && name.Length)
     {
 #ifdef __LIBERNT__
-        status = open_subkey( retkey, root, &name, options & ~REG_OPTION_OPEN_LINK, access, FALSE );
+        status = open_subkey( retkey, root, &name, options & ~REG_OPTION_OPEN_LINK,
+                              MAXIMUM_ALLOWED | (access & KEY_WOW64_RES), FALSE );
 #else
         status = open_subkey( retkey, root, &name, options & ~REG_OPTION_OPEN_LINK, access );
 #endif
