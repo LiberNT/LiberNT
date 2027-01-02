@@ -68,6 +68,7 @@ list(APPEND SOURCE
     MenuBandSystem.cpp
     Int64ToString.cpp
     FolderViewClosing.cpp
+    FolderTreeDrop.cpp
     FolderViewDuplicateItems.cpp
     FolderViewEmptyMessage.cpp
     FolderViewIconLoading.cpp
