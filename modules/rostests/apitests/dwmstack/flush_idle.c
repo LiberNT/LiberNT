@@ -14,10 +14,8 @@
 #include <ndk/rtlfuncs.h>
 #include <apitest_iathook.h>
 #include <libernt/dwmframe.h>
+#include <apitest_dwmcall.h>
 
-typedef DWORD_PTR (NTAPI *PFN_CALL_ONE_PARAM)(DWORD_PTR Param, DWORD Routine);
-
-static PFN_CALL_ONE_PARAM CallCompositor;
 static NTSTATUS (APIENTRY *RealCloseAdapter)(const D3DKMT_CLOSEADAPTER *Close);
 static NTSTATUS FlushStatus, WaitStatus, StateStatus;
 static UINT Flushes, Waits, Delays, WaitSource, Closes, ClosesInWait;
@@ -25,14 +23,16 @@ static D3DKMT_HANDLE WaitAdapter;
 static LONGLONG LastDelay, PinnedNow, PinnedVBlank;
 static BOOL QueryInWait;
 
-static DWORD_PTR NTAPI
-AskCompositor(DWORD_PTR Param, DWORD Routine)
+static LONG
+AskCompositor(ULONG_PTR Param, ULONG Routine)
 {
-    if (Routine != DWM_ROUTINE_FLUSH)
+    if (Routine != W32kDwmFlush)
         return CallCompositor(Param, Routine);
     Flushes++;
-    return (DWORD_PTR)FlushStatus;
+    return FlushStatus;
 }
+
+DEFINE_COMPOSITOR_HOOK(EscapeHook, AskCompositor)
 
 static NTSTATUS APIENTRY
 WaitForDisplay(const D3DKMT_WAITFORVERTICALBLANKEVENT *Wait)
@@ -140,7 +140,7 @@ START_TEST(flush_idle)
 
     if (!TestReturn())
         return;
-    if (!RedirectIat(Dwmapi, "win32u.dll", "NtUserCallOneParam", (ULONG_PTR)AskCompositor, (ULONG_PTR *)&CallCompositor))
+    if (!HOOK_COMPOSITOR(Dwmapi, EscapeHook))
         return;
     RedirectIat(Dwmapi, "gdi32.dll", "D3DKMTWaitForVerticalBlankEvent", (ULONG_PTR)WaitForDisplay, &RealWait);
     ok(RedirectIat(Dwmapi, "ntdll.dll", "NtDelayExecution", (ULONG_PTR)DelayCaller, &RealDelay), "Delays are not seen\n");
@@ -181,7 +181,7 @@ START_TEST(flush_idle)
     Close.hAdapter = Open.hAdapter;
     if (Status == STATUS_SUCCESS)
         D3DKMTCloseAdapter(&Close);
-    RestoreIat(Dwmapi, "win32u.dll", "NtUserCallOneParam", (ULONG_PTR)CallCompositor);
+    UNHOOK_COMPOSITOR(Dwmapi);
     if (RealWait)
         RestoreIat(Dwmapi, "gdi32.dll", "D3DKMTWaitForVerticalBlankEvent", RealWait);
     if (RealDelay)

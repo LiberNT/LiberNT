@@ -20,6 +20,7 @@ extern void func_LayoutChanges(void);
 extern void func_LocaleLength(void);
 extern void func_RenderingModeTransform(void);
 extern void func_SystemFontFallback(void);
+extern void func_SystemFontList(void);
 extern void func_TrailingWhitespace(void);
 
 const struct test winetest_testlist[] =
@@ -43,6 +44,7 @@ const struct test winetest_testlist[] =
     { "LocaleLength", func_LocaleLength },
     { "RenderingModeTransform", func_RenderingModeTransform },
     { "SystemFontFallback", func_SystemFontFallback },
+    { "SystemFontList", func_SystemFontList },
     { "TrailingWhitespace", func_TrailingWhitespace },
 
     { 0, 0 }

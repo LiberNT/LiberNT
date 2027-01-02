@@ -465,7 +465,11 @@ TestShownWithoutBroadcast(
     ok(Empty == GetSysColor(COLOR_BACKGROUND), "without a wallpaper the desktop shows 0x%06lx, expected 0x%06lx\n", Empty,
        GetSysColor(COLOR_BACKGROUND));
     ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Path, 0), "SPI_SETDESKWALLPAPER(%S) failed\n", Path);
-    Shown = ShownDesktopColor(Shell, Probe);
+    /* The shell of Windows loads the picture after the call returned */
+    do
+    {
+        Shown = ShownDesktopColor(Shell, Probe);
+    } while (Shown == Empty);
     ok(IsShownAs(Shown, RGB(0xFF, 0, 0)), "after the wallpaper changed without WM_SETTINGCHANGE the desktop shows 0x%06lx, expected red\n",
        Shown);
     RestoreDesktopValue(L"WallpaperStyle", Style, HadStyle);

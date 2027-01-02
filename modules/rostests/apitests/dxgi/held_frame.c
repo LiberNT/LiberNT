@@ -17,28 +17,26 @@
 #include <delayimp.h>
 #include <apitest_iathook.h>
 #include <libernt/dwmframe.h>
+#include <apitest_dwmcall.h>
 
-typedef DWORD_PTR (NTAPI *CALL_ONE_PARAM)(DWORD_PTR Param, DWORD Routine);
-
-static CALL_ONE_PARAM CallCompositor;
 static HANDLE NeverSeen;
 static BOOL Holding;
 static LONG Held, Accepted;
 
 /* The compositor signals another event, so the runtime never hears that the frame was let go */
-static DWORD_PTR NTAPI
-HoldFrame(DWORD_PTR Param, DWORD Routine)
+static LONG
+HoldFrame(ULONG_PTR Param, ULONG Routine)
 {
     PDWM_DX_SURFACE_EXCHANGE Request = (PDWM_DX_SURFACE_EXCHANGE)Param;
-    DWORD_PTR Result;
+    LONG Result;
     ULONGLONG Event;
 
-    if (Routine != DWM_ROUTINE_DXSURFACE || Request->Action != DWM_DX_SURFACE_PUBLISH)
+    if (Routine != W32kDwmDxSurface || Request->Action != DWM_DX_SURFACE_PUBLISH)
         return CallCompositor(Param, Routine);
     if (!Holding)
     {
         Result = CallCompositor(Param, Routine);
-        if ((NTSTATUS)Result >= 0)
+        if (Result >= 0)
             InterlockedIncrement(&Accepted);
         return Result;
     }
@@ -46,10 +44,12 @@ HoldFrame(DWORD_PTR Param, DWORD Routine)
     Request->ReadyEvent = (ULONG_PTR)NeverSeen;
     Result = CallCompositor(Param, Routine);
     Request->ReadyEvent = Event;
-    if ((NTSTATUS)Result >= 0)
+    if (Result >= 0)
         InterlockedIncrement(&Held);
     return Result;
 }
+
+DEFINE_COMPOSITOR_HOOK(EscapeHook, HoldFrame)
 
 static void
 TestChain(IDXGIFactory2 *Factory, IUnknown *Device, HMODULE Runtime, PCSTR Name, DXGI_SWAP_EFFECT Effect)
@@ -75,7 +75,7 @@ TestChain(IDXGIFactory2 *Factory, IUnknown *Device, HMODULE Runtime, PCSTR Name,
     }
     Held = Accepted = 0;
     Holding = TRUE;
-    if (!RedirectIat(Runtime, "win32u.dll", "NtUserCallOneParam", (ULONG_PTR)HoldFrame, (ULONG_PTR *)&CallCompositor))
+    if (!HOOK_COMPOSITOR(Runtime, EscapeHook))
     {
         skip("%s: the calls to the compositor are not seen\n", Name);
         IDXGISwapChain1_Release(Chain);
@@ -100,7 +100,7 @@ TestChain(IDXGIFactory2 *Factory, IUnknown *Device, HMODULE Runtime, PCSTR Name,
     ok(Accepted == 1, "%s, effect %u: the compositor accepted %ld frames after the resize\n", Name, Effect, Accepted);
 
     IDXGISwapChain1_Release(Chain);
-    RestoreIat(Runtime, "win32u.dll", "NtUserCallOneParam", (ULONG_PTR)CallCompositor);
+    UNHOOK_COMPOSITOR(Runtime);
     DestroyWindow(Window);
 }
 

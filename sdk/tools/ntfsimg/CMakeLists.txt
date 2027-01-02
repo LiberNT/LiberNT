@@ -6,6 +6,7 @@ add_library(ntfslib_host STATIC
     ${NTFSLIB_ROOT}/src/btree/directory/editdir.cpp
     ${NTFSLIB_ROOT}/src/btree/directory/find.cpp
     ${NTFSLIB_ROOT}/src/btree/directory/get.cpp
+    ${NTFSLIB_ROOT}/src/btree/directory/store.cpp
     ${NTFSLIB_ROOT}/src/btree/btree.cpp
     ${NTFSLIB_ROOT}/src/check/check.cpp
     ${NTFSLIB_ROOT}/src/capi/btree.cpp

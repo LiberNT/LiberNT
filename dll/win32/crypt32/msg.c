@@ -30,6 +30,9 @@
 #include "wine/debug.h"
 #include "wine/exception.h"
 #include "crypt32_private.h"
+#ifdef __LIBERNT__
+#include <libernt/capialgid.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(crypt);
 
@@ -421,7 +424,11 @@ static BOOL CRYPT_EncodePKCSDigestedData(CHashEncodeMsg *msg, void *pvData,
         char oid_rsa_data[] = szOID_RSA_data;
 
         digestedData.version = CMSG_HASHED_DATA_PKCS_1_5_VERSION;
+#ifdef __LIBERNT__
+        digestedData.DigestAlgorithm.pszObjId = (LPSTR)CapiOidFromAlgId(algID);
+#else
         digestedData.DigestAlgorithm.pszObjId = (LPSTR)CertAlgIdToOID(algID);
+#endif
         /* FIXME: what about digestedData.DigestAlgorithm.Parameters? */
         /* Quirk:  OID is only encoded messages if an update has happened */
         if (msg->base.state != MsgStateInit)
@@ -566,7 +573,11 @@ static HCRYPTMSG CHashEncodeMsg_Open(DWORD dwFlags, const void *pvMsgEncodeInfo,
         SetLastError(E_INVALIDARG);
         return NULL;
     }
+#ifdef __LIBERNT__
+    if (!(algID = CapiAlgIdFromOid(info->HashAlgorithm.pszObjId)))
+#else
     if (!(algID = CertOIDToAlgId(info->HashAlgorithm.pszObjId)))
+#endif
     {
         SetLastError(CRYPT_E_UNKNOWN_ALGO);
         return NULL;
@@ -1028,7 +1039,11 @@ static BOOL CSignedMsgData_ConstructSignerHandles(CSignedMsgData *msg_data,
 #endif
     BOOL ret;
 
+#ifdef __LIBERNT__
+    algID = CapiAlgIdFromOid(
+#else
     algID = CertOIDToAlgId(
+#endif
      msg_data->info->rgSignerInfo[signerIndex].HashAlgorithm.pszObjId);
 
     if (!*crypt_prov)
@@ -2863,7 +2878,11 @@ static BOOL CDecodeMsg_FinalizeHashedContent(CDecodeMsg *msg,
     ret = CryptMsgGetParam(msg, CMSG_HASH_ALGORITHM_PARAM, 0, hashAlgoID,
      &size);
     if (ret)
+#ifdef __LIBERNT__
+        algID = CapiAlgIdFromOid(hashAlgoID->pszObjId);
+#else
         algID = CertOIDToAlgId(hashAlgoID->pszObjId);
+#endif
 
     if (!msg->crypt_prov)
     {
@@ -5362,7 +5381,7 @@ static LPCWSTR CRYPT_HashAlgIdToCngName(ALG_ID algId)
 static BOOL CRYPT_HashCountersignedData(const CMSG_SIGNER_INFO *signer,
  const CMSG_SIGNER_INFO *counter, BYTE **hash, DWORD *hashSize)
 {
-    ALG_ID algId = CertOIDToAlgId(counter->HashAlgorithm.pszObjId);
+    ALG_ID algId = CapiAlgIdFromOid(counter->HashAlgorithm.pszObjId);
     HCRYPTPROV prov = I_CryptGetDefaultCryptProv(algId);
     CRYPT_DATA_BLOB *messageDigest = NULL;
     BYTE *encodedAttrs = NULL;
@@ -5443,7 +5462,7 @@ static BOOL CRYPT_VerifyLegacyCountersignature(const CMSG_SIGNER_INFO *counter, 
 static BOOL CRYPT_VerifyCountersignatureHash(const CMSG_SIGNER_INFO *counter,
  CERT_PUBLIC_KEY_INFO *key, BYTE *hash, DWORD hashSize)
 {
-    ALG_ID algId = CertOIDToAlgId(counter->HashAlgorithm.pszObjId);
+    ALG_ID algId = CapiAlgIdFromOid(counter->HashAlgorithm.pszObjId);
     BCRYPT_PKCS1_PADDING_INFO padding;
     BCRYPT_KEY_HANDLE handle;
     NTSTATUS status;
@@ -5457,7 +5476,7 @@ static BOOL CRYPT_VerifyCountersignatureHash(const CMSG_SIGNER_INFO *counter,
         return FALSE;
     }
 
-    padding.pszAlgId = CRYPT_HashAlgIdToCngName(CertOIDToAlgId(counter->HashAlgorithm.pszObjId));
+    padding.pszAlgId = CRYPT_HashAlgIdToCngName(CapiAlgIdFromOid(counter->HashAlgorithm.pszObjId));
     if (!padding.pszAlgId)
     {
         SetLastError(NTE_BAD_ALGID);
@@ -5532,7 +5551,7 @@ static const WCHAR *CRYPT_FindStrongSignPair(const WCHAR *list, LPCWSTR first, L
 static BOOL CRYPT_IsStrongCountersigner(const CERT_STRONG_SIGN_PARA *para, const CMSG_SIGNER_INFO *counter,
  CERT_PUBLIC_KEY_INFO *key)
 {
-    ALG_ID hash = CertOIDToAlgId(counter->HashAlgorithm.pszObjId);
+    ALG_ID hash = CapiAlgIdFromOid(counter->HashAlgorithm.pszObjId);
     const CERT_STRONG_SIGN_SERIALIZED_INFO *info = para->pSerializedInfo;
     LPCWSTR keyName = key ? CRYPT_StrongSignKeyName(key) : NULL;
     const WCHAR *bits;

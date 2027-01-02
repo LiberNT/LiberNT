@@ -41,6 +41,7 @@ list(APPEND SOURCE
     serialize.c
     sip.c
     store.c
+    namestr.c
     str.c
     reactos/lntcrypt.c
     reactos/store.c

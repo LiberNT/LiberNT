@@ -281,6 +281,15 @@ static BOOL ReapplyTheme(void)
            pSetStyle(Theme, Color, Size, 0) == S_OK;
 }
 
+/* The program's own drawing is read back only where the compositor does not draw the frame */
+static void DrawOwnFrame(HWND Wnd)
+{
+    enum DWMNCRENDERINGPOLICY Policy = DWMNCRP_DISABLED;
+
+    ok(DwmSetWindowAttribute(Wnd, DWMWA_NCRENDERING_POLICY, &Policy, sizeof(Policy)) == S_OK,
+       "The frame could not be left to the program\n");
+}
+
 static void TestCaptionDecoration(void)
 {
     static const char Close[] =
@@ -327,6 +336,7 @@ static void TestCaptionDecoration(void)
     ok(Wnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
     if (Wnd)
     {
+        DrawOwnFrame(Wnd);
         ShowWindow(Wnd, SW_SHOWNORMAL);
         RedrawWindow(Wnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
         GetWindowRect(Wnd, &Window);
@@ -356,6 +366,7 @@ static void TestStandaloneClose(void)
     WCHAR Theme[MAX_PATH] = L"";
     TITLEBARINFOEX Info = {sizeof(Info)};
     WNDCLASSW Class = {0};
+    COLORREF Opaque = RGB(0x40, 0x80, 0xC0);
     RECT Window, Close;
     BOOL Mirror = TRUE;
     HWND Wnd;
@@ -378,6 +389,9 @@ static void TestStandaloneClose(void)
     ok(Wnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
     if (Wnd)
     {
+        /* The desktop behind a translucent caption is not symmetric */
+        ok(DwmSetWindowAttribute(Wnd, DWMWA_CAPTION_COLOR, &Opaque, sizeof(Opaque)) == S_OK,
+           "The caption color was refused\n");
         ShowWindow(Wnd, SW_SHOWNORMAL);
         RedrawWindow(Wnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
         GetWindowRect(Wnd, &Window);
@@ -453,6 +467,13 @@ static void TestDarkCaptionFill(void)
         ok(DwmSetWindowAttribute(Wnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &Dark, sizeof(Dark)) == S_OK,
            "The dark title bar request failed\n");
         ShowWindow(Wnd, SW_SHOWNORMAL);
+        DwmFlush();
+        GetWindowRect(Wnd, &Window);
+        Dc = GetWindowDC(Wnd);
+        Pixel = GetPixel(Dc, (Window.right - Window.left) / 2, 3);
+        ReleaseDC(Wnd, Dc);
+        ok(Luma(Pixel) < 128, "The compositor draws the dark title bar of a light theme with 0x%06lx\n", Pixel);
+        DrawOwnFrame(Wnd);
         RedrawWindow(Wnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
         GetWindowRect(Wnd, &Window);
         SendMessageW(Wnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Info);
@@ -574,6 +595,7 @@ static void TestDecorationRefresh(void)
                               WS_POPUP | WS_CAPTION | WS_SYSMENU, 120, 120, 420, 260, NULL, NULL, Class.hInstance, NULL);
         if (!Wnd)
             continue;
+        DrawOwnFrame(Wnd);
         ShowWindow(Wnd, SW_SHOWNORMAL);
         RedrawWindow(Wnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
         GetWindowRect(Wnd, &Window);

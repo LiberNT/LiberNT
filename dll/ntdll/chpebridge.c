@@ -827,6 +827,18 @@ ChpeSnwprintf_s(PWCHAR Buffer, SIZE_T BufferSize, SIZE_T Count, PCWSTR Format, .
     return Result;
 }
 
+INT CDECL
+ChpeSwprintf_s(PWCHAR Buffer, SIZE_T BufferSize, PCWSTR Format, ...)
+{
+    va_list Arguments;
+    INT Result;
+
+    va_start(Arguments, Format);
+    Result = _vsnwprintf_s(Buffer, BufferSize, BufferSize, Format, Arguments);
+    va_end(Arguments);
+    return Result;
+}
+
 static const UNICODE_STRING ChpeNativeNtdllName = RTL_CONSTANT_STRING(L"ntdll.dll");
 static const UNICODE_STRING ChpeBridgeNtdllName = RTL_CONSTANT_STRING(L"ntdll_chpe.dll");
 
@@ -2035,10 +2047,13 @@ ChpeNtGetContextThread(HANDLE ThreadHandle, PCONTEXT ContextRecord)
     NTSTATUS Status;
 
     RtlZeroMemory(&ArmContext, sizeof(ArmContext));
-    ArmContext.ContextFlags = ChpepContextFlagsX64ToArm64(ContextRecord->ContextFlags);
+    ArmContext.ContextFlags = ChpepContextFlagsX64ToArm64(ContextRecord->ContextFlags) | (ContextRecord->ContextFlags & CONTEXT_EXCEPTION_REQUEST);
     Status = NtGetContextThread(ThreadHandle, (PCONTEXT)&ArmContext);
     if (NT_SUCCESS(Status))
+    {
         ChpepContextArm64ToX64((PARM64EC_NT_CONTEXT)ContextRecord, &ArmContext);
+        ContextRecord->ContextFlags |= ArmContext.ContextFlags & (CONTEXT_EXCEPTION_ACTIVE | CONTEXT_SERVICE_ACTIVE | CONTEXT_EXCEPTION_REQUEST | CONTEXT_EXCEPTION_REPORTING);
+    }
     return Status;
 }
 
@@ -2825,6 +2840,35 @@ ChpeRtlVirtualUnwind(ULONG HandlerType, ULONG_PTR ImageBase, ULONG_PTR ControlPc
     return Handler;
 }
 
+NTSTATUS NTAPI
+ChpeRtlVirtualUnwind2(ULONG HandlerType, ULONG_PTR ImageBase, ULONG_PTR ControlPc, PRUNTIME_FUNCTION FunctionEntry, PCONTEXT ContextRecord, PBOOLEAN MachineFrameUnwound, PVOID *HandlerData, PULONG_PTR EstablisherFrame, PKNONVOLATILE_CONTEXT_POINTERS ContextPointers, PULONG_PTR LowLimit, PULONG_PTR HighLimit, PEXCEPTION_ROUTINE *HandlerRoutine, ULONG UnwindFlags)
+{
+    PEXCEPTION_ROUTINE Handler;
+    PVOID LocalHandlerData = NULL;
+    ULONG_PTR LocalEstablisherFrame = 0;
+
+    if (FunctionEntry == NULL || ContextRecord == NULL || UnwindFlags != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    Handler = ChpeRtlVirtualUnwind(HandlerType, ImageBase, ControlPc, FunctionEntry, ContextRecord, &LocalHandlerData, &LocalEstablisherFrame, ContextPointers);
+
+    if (MachineFrameUnwound != NULL)
+        *MachineFrameUnwound = FALSE;
+    if (HandlerData != NULL && Handler != NULL)
+        *HandlerData = LocalHandlerData;
+    if (EstablisherFrame != NULL)
+        *EstablisherFrame = LocalEstablisherFrame;
+    if (LowLimit != NULL)
+        *LowLimit = (ULONG_PTR)NtCurrentTeb()->NtTib.StackLimit;
+    if (HighLimit != NULL)
+        *HighLimit = (ULONG_PTR)NtCurrentTeb()->NtTib.StackBase;
+    if (HandlerRoutine != NULL)
+        *HandlerRoutine = Handler;
+
+    return STATUS_SUCCESS;
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeRtlVirtualUnwind2), __typeof__(&RtlVirtualUnwind2)), "RtlVirtualUnwind2 bridge signature mismatch");
+
 VOID NTAPI
 ChpeRtlUnwindEx(PVOID TargetFrame, PVOID TargetIp, PEXCEPTION_RECORD ExceptionRecord, PVOID ReturnValue, PCONTEXT ContextRecord, PUNWIND_HISTORY_TABLE HistoryTable)
 {
@@ -3086,12 +3130,14 @@ ChpeRtlSendMsgToSm(HANDLE SmApiPort, PSM_API_MSG SmApiMsg)
     return RtlSendMsgToSm(SmApiPort, SmApiMsg);
 }
 
-#define CHPE_USER_PFN_DEFWINDOWPROC 4
-#define CHPE_USER_PFN_DIALOGWNDPROC 10
+#define CHPE_USER_PFN_DEFWINDOWPROC_A 11
+#define CHPE_USER_PFN_DEFWINDOWPROC_W 12
+#define CHPE_USER_PFN_DIALOGWNDPROC_A 13
+#define CHPE_USER_PFN_DIALOGWNDPROC_W 14
 
 /* The procedures belong to ARM64EC user32, which native code cannot call through a checked pointer. */
 static LRESULT
-ChpepCallUserProcedure(BOOLEAN Unicode, ULONG Index, HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+ChpepCallUserProcedure(ULONG Index, HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
     const VOID *ClientA;
     const VOID *ClientW;
@@ -3101,32 +3147,32 @@ ChpepCallUserProcedure(BOOLEAN Unicode, ULONG Index, HWND Window, UINT Message, 
     if (!NT_SUCCESS(RtlRetrieveNtUserPfn(&ClientA, &ClientW, &ClientWorker)))
         return 0;
 
-    Procedure = (WNDPROC)(ULONG_PTR)((const ULONG64 *)(Unicode ? ClientW : ClientA))[Index];
+    Procedure = (WNDPROC)(ULONG_PTR)((const ULONG64 *)ClientWorker)[Index];
     return Procedure ? Procedure(Window, Message, wParam, lParam) : 0;
 }
 
 LRESULT NTAPI
 ChpeNtdllDefWindowProc_A(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
-    return ChpepCallUserProcedure(FALSE, CHPE_USER_PFN_DEFWINDOWPROC, Window, Message, wParam, lParam);
+    return ChpepCallUserProcedure(CHPE_USER_PFN_DEFWINDOWPROC_A, Window, Message, wParam, lParam);
 }
 
 LRESULT NTAPI
 ChpeNtdllDefWindowProc_W(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
-    return ChpepCallUserProcedure(TRUE, CHPE_USER_PFN_DEFWINDOWPROC, Window, Message, wParam, lParam);
+    return ChpepCallUserProcedure(CHPE_USER_PFN_DEFWINDOWPROC_W, Window, Message, wParam, lParam);
 }
 
 LRESULT NTAPI
 ChpeNtdllDialogWndProc_A(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
-    return ChpepCallUserProcedure(FALSE, CHPE_USER_PFN_DIALOGWNDPROC, Window, Message, wParam, lParam);
+    return ChpepCallUserProcedure(CHPE_USER_PFN_DIALOGWNDPROC_A, Window, Message, wParam, lParam);
 }
 
 LRESULT NTAPI
 ChpeNtdllDialogWndProc_W(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
-    return ChpepCallUserProcedure(TRUE, CHPE_USER_PFN_DIALOGWNDPROC, Window, Message, wParam, lParam);
+    return ChpepCallUserProcedure(CHPE_USER_PFN_DIALOGWNDPROC_W, Window, Message, wParam, lParam);
 }
 
 NTSTATUS NTAPI

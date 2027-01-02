@@ -345,9 +345,17 @@ START_TEST(PrintWindowContent)
 
     ShowWindow(hWnd, SW_HIDE);
     PumpMessages();
-    Ret = PrintPixel(hWnd, 0, 100, 100, &Pixel, &Error);
-    ok(Ret, "PrintWindow of the hidden window failed: %lu\n", Error);
-    ok(Pixel == RGB(0, 0, 0), "The hidden window copied pixel 0x%06lx\n", Pixel);
+    for (Index = 0; Index < RTL_NUMBER_OF(ValidFlags); Index++)
+    {
+        Ret = PrintPixel(hWnd, ValidFlags[Index], 100, 100, &Pixel, &Error);
+        ok(Ret, "PrintWindow of the hidden window with flags 0x%x failed: %lu\n", ValidFlags[Index], Error);
+        ok(Pixel == RGB(0, 0, 0), "Flags 0x%x copied pixel 0x%06lx of the hidden window\n", ValidFlags[Index], Pixel);
+        ok(Paints == 1, "Flags 0x%x sent the hidden window %ld WM_PAINT\n", ValidFlags[Index], Paints);
+        ok(NcPaints == 1, "Flags 0x%x sent the hidden window %ld WM_NCPAINT\n", ValidFlags[Index], NcPaints);
+        ok(Erases == 0, "Flags 0x%x sent the hidden window %ld WM_ERASEBKGND\n", ValidFlags[Index], Erases);
+        ok(!GetUpdateRect(hWnd, NULL, FALSE), "Flags 0x%x left an update region\n", ValidFlags[Index]);
+    }
+    ok(PrintWindow(hWnd, NULL, 0), "PrintWindow without a DC failed: %lu\n", GetLastError());
 
     TestUpdateLayered(wc.lpszClassName);
     TestUpdateLayeredPart(wc.lpszClassName);

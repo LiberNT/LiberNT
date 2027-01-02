@@ -51,7 +51,8 @@ PsUpdateComponentPower(
     if ((Process == NULL) || (Process == PsInitialSystemProcess))
         Process = PsInitialSystemProcess;
 
-    ASSERT((Component >= 1) && (Component <= 3));
+    ASSERT(Component < RTL_NUMBER_OF_FIELD(PROCESS_ENERGY_VALUES, Timelines));
+    /* TODO: the state timelines and durations of components 4 to 13 (foreground, visibility, composition, input, audio, display) */
     if ((Process == NULL) || (Value == 0) || (Component < 1) || (Component > 3))
         return;
 

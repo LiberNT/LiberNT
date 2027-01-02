@@ -1666,14 +1666,14 @@ int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Argume
                     if (Wide == 2)
                     {
                         PCUNICODE_STRING u = va_arg(Arguments, PCUNICODE_STRING);
-                        W = u ? u->Buffer : L"(null)";
-                        Length = u ? u->Length / sizeof(WCHAR) : 6;
+                        W = u && u->Buffer ? u->Buffer : L"(null)";
+                        Length = u && u->Buffer ? u->Length / sizeof(WCHAR) : 6;
                     }
                     else
                     {
                         PCANSI_STRING a = va_arg(Arguments, PCANSI_STRING);
-                        A = a ? a->Buffer : "(null)";
-                        Length = a ? a->Length : 6;
+                        A = a && a->Buffer ? a->Buffer : "(null)";
+                        Length = a && a->Buffer ? a->Length : 6;
                     }
                 }
                 else if ((*Format == 's' && Wide) || (*Format == 'S' && Wide == 2))
@@ -1907,22 +1907,38 @@ static int HostFormatWide(char *Buffer, size_t Count, const char *Format, va_lis
     Length = *Format ? -1 : _vsnwprintf(Text, _countof(Text), Wide, Arguments);
     if (Length < 0)
         HostFail("format or text of more than %zu characters", _countof(Text));
-    for (i = 0; i < (size_t)Length && i + 1 < Count; i++)
+    for (i = 0; i < (size_t)Length && i < Count; i++)
         Buffer[i] = (char)Text[i];
-    if (Count)
-        Buffer[i] = 0;
-    return (size_t)Length >= Count ? -1 : Length;
+    if ((size_t)Length < Count)
+        Buffer[Length] = 0;
+    return (!Buffer && Count == 0) || (size_t)Length <= Count ? Length : -1;
 }
 int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments)
 {
-    char Host[2048];
+    char Host[2048], *Text;
+    size_t Size = Count + 1, Copy;
     int n;
 
     if (HostHasWindowsString(Format))
         return HostFormatWide(Buffer, Count, Format, Arguments);
-    n = vsnprintf(Buffer, Count, HostFormat(Format, Host, sizeof(Host)), Arguments);
-
-    return n < 0 || (size_t)n >= Count ? -1 : n;
+    if (!Size)
+        HostFail("printf count of zero bytes wrapped");
+    Text = malloc(Size);
+    if (!Text)
+        HostFail("no memory for printf output");
+    n = vsnprintf(Text, Size, HostFormat(Format, Host, sizeof(Host)), Arguments);
+    if (n >= 0)
+    {
+        Copy = (size_t)n < Count ? (size_t)n : Count;
+        if (Copy)
+            memcpy(Buffer, Text, Copy);
+        if ((size_t)n < Count)
+            Buffer[n] = 0;
+    }
+    free(Text);
+    if (n < 0)
+        return -1;
+    return (!Buffer && Count == 0) || (size_t)n <= Count ? n : -1;
 }
 int _snprintf(char *Buffer, size_t Count, const char *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
 int _stricmp(const char *a, const char *b) { return strcasecmp(a, b); }

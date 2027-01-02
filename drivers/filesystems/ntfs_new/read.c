@@ -33,7 +33,7 @@ NtfsInitializeStreamCache(_In_ PFileContextBlock FileCB,
                          FALSE,
                          &NtfsCacheManagerCallbacks,
                          FileCB);
-    CcSetFileSizes(FileObject, FileSizes);
+    (VOID)CcSetFileSizesEx(FileObject, FileSizes);
     CcSetReadAheadGranularity(FileObject, 0x40000);
     InterlockedOr((volatile LONG *)&FileObject->Flags, FO_CACHE_SUPPORTED);
 }
@@ -1092,6 +1092,18 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             goto Complete;
         }
         ASSERT(!PagingIo || Bounce != Buffer);
+        if (!PagingIo && !Irp->MdlAddress && !Irp->AssociatedIrp.SystemBuffer)
+        {
+            Status = NtfsLockTransferBuffer(Irp, RequestedLength, IoWriteAccess);
+            if (!NT_SUCCESS(Status))
+                goto Complete;
+            Buffer = (PUCHAR)GetBuffer(Irp);
+            if (!Buffer)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto Complete;
+            }
+        }
 
         // Copy data from $DATA into file buffer.
         NtfsAcquireMetadata(VolCB);

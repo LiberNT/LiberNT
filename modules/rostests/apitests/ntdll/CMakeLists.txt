@@ -82,13 +82,20 @@ list(APPEND SOURCE
     DbgCommandString.c
     DpcBehaviorRegistry.c
     DebugRegisters.c
+    ImpersonationPrivilege.c
+    CreatorSacl.c
+    JobAffinity.c
+    JobLimits.c
+    TraceControl.c
     KernelDebuggerSwitch.c
     ExFatRename.c
+    CutCachedFile.c
     ExFatOverwrite.c
     FileStatInformation.c
     arm64_chpe.c
     wow64_startup.c
     wow64_native_process.c
+    Wow64Transition.c
     KnownDlls.c
     FilterManagerErrors.c
     LdrBaseAddressIndex.c
@@ -96,6 +103,7 @@ list(APPEND SOURCE
     LdrEnumResources.c
     LdrFindResource_U.c
     LdrResources.c
+    LongObjectNames.c
     LdrForwarderPath.c
     LdrInitOrder.c
     LdrGetProcedureAddress.c
@@ -104,9 +112,15 @@ list(APPEND SOURCE
     LdrLoadDll.c
     LdrLoadILonlyEntryPoint.c
     LdrLoadILonlyLegacyStamp.c
+    LdrArguments.c
+    LdrLoadedModules.c
+    LdrLongNames.c
+    LdrOptionValues.c
     LdrModuleLockFileOpen.c
     LdrQueryProcessModuleInformation.c
+    LdrTlsSlots.c
     LdrTlsVector.c
+    LoaderLockTerminatedThread.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
@@ -288,6 +302,7 @@ list(APPEND SOURCE
     ObjectQuotaLimit.c
     ObjectAceInheritance.c
     ObjectTypeIndex.c
+    Win32kObjectTypes.c
     ObjectHandleTotal.c
     ObHandleRace.c
     LinkReparseLimit.c
@@ -313,7 +328,11 @@ list(APPEND SOURCE
     RtlGetLengthWithoutLastFullDosOrNtPathElement.c
     RtlGetLengthWithoutTrailingPathSeperators.c
     RtlGetLongestNtPathLength.c
+    RtlGetActiveConsoleId.c
     RtlGetNtProductType.c
+    RtlGetPersistedStateLocation.c
+    RtlStrongEnumerationHashTable.c
+    SecureCrt.c
     RtlGetVersion.c
     RtlTimeToSecondsSince1980.c
     RtlGetProcessHeaps.c
@@ -383,6 +402,7 @@ list(APPEND SOURCE
     RtlImageHeaders.c
     LdrVerifyImageMatchesChecksum.c
     RtlFunctionTables.c
+    GrowFunctionTable.c
     RtlRaiseException.c
     RtlVectoredHandlers.c
     RtlCriticalSectionState.c
@@ -398,6 +418,7 @@ list(APPEND SOURCE
     RtlpEnsureBufferSize.c
     RtlEnvironmentBlock.c
     RtlQueryEnvironmentVariable.c
+    RtlQueryPackageClaims.c
     RtlQueryRegistryValues.c
     RtlQueryEnvironmentVariable_U.c
     RtlQueryTimeZoneInfo.c
@@ -426,6 +447,7 @@ list(APPEND SOURCE
     WorkingSetWatch.c
     WorkingSetWatchRecords.c
     StackOverflow.c
+    SuspendedPageWriter.c
     StackProbe.c
     UserStackGuard.c
     SystemInfo.c
@@ -445,6 +467,7 @@ list(APPEND SOURCE
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     list(APPEND SOURCE
         NtContinue.c
+        RtlInitializeContext.c
         UserModeException.c)
 endif()
 
@@ -455,7 +478,7 @@ if(ARCH STREQUAL "i386")
         i386/NtCreateThread.S
     )
 elseif(ARCH STREQUAL "amd64")
-    list(APPEND SOURCE ExceptionXState.c LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallDirectCall.c SyscallStub.c x87Exception.c)
+    list(APPEND SOURCE ExceptionXState.c LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindEpilog.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallDirectCall.c SyscallStub.c x87Exception.c)
     add_asm_files(ntdll_apitest_asm
         ../crt/amd64/setjmp_helper.s
         amd64/ExceptionXState.S
@@ -507,7 +530,7 @@ add_rostests_file(TARGET ntdll_apitest SUBDIR testdata)
 # Keep the emulation regressions runnable independently of unrelated NTDLL
 # imports in the umbrella executable. Use the same test sources and assertions.
 add_executable(emulation_apitest EXCLUDE_FROM_ALL
-    arm64_chpe.c wow64_startup.c Wow64AddressLimit.c LdrFindResource_U.c LdrLoadDll.c ResourceFile.c emulation.rc emulation_testlist.c)
+    arm64_chpe.c wow64_startup.c Wow64AddressLimit.c Wow64Transition.c LdrFindResource_U.c LdrLoadDll.c ResourceFile.c emulation.rc emulation_testlist.c)
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     add_asm_files(emulation_apitest_asm ${ARCH}/NtContinue.S)
     target_sources(emulation_apitest PRIVATE NtContinue.c UserModeException.c ${emulation_apitest_asm})

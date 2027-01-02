@@ -1,14 +1,8 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            lib/rtl/path.c
- * PURPOSE:         Path and current directory functions
- * PROGRAMMERS:     Wine team
- *                  Thomas Weidenmueller
- *                  Gunnar Dalsnes
- *                  Alex Ionescu (alex.ionescu@reactos.org)
- *                  Pierre Schweitzer (pierre@reactos.org)
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Path names and the current directory
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <rtl.h>
@@ -18,6 +12,7 @@
 
 #define MAX_NAME_BYTES      (UNICODE_STRING_MAX_BYTES - sizeof(WCHAR))
 #define MAX_PATH_BYTES      (MAX_PATH * sizeof(WCHAR))
+#define MAX_CURRENT_BYTES   (UNICODE_STRING_MAX_BYTES - 3 * sizeof(WCHAR))
 #define NT_PREFIX_CHARS     4
 #define SEARCH_ISOLATION            0x1
 #define SEARCH_NOT_DOT_RELATIVE     0x2
@@ -27,6 +22,7 @@
 static const WCHAR RtlpNtPrefix[] = L"\\??\\";
 static const WCHAR RtlpNtUncPrefix[] = L"\\??\\UNC\\";
 
+/* compat/amd64/msys2.S refers to this by name */
 PRTLP_CURDIR_REF RtlpCurDirRef;
 
 /* The caller holds the PEB lock. Windows keeps its own copy of the path and ignores changes of the PEB */
@@ -481,8 +477,8 @@ RtlpGetFullPathNameString(
             Root = 3;
             break;
 
-        case RtlPathTypeRooted:
-        case RtlPathTypeRelative:
+    case RtlPathTypeRooted:
+    case RtlPathTypeRelative:
         default:
             RtlAcquirePebLock();
             Locked = TRUE;
@@ -517,6 +513,13 @@ RtlpGetFullPathNameString(
     }
     if (Needed + sizeof(UNICODE_NULL) > Size)
     {
+        /* A short rooted path keeps the colon after the initial null. */
+        if (*PathType == RtlPathTypeRooted && PrefixLength == 2 &&
+            Prefix[1] == L':' && Size >= 2 * sizeof(WCHAR))
+        {
+            ASSERT(Locked);
+            Buffer[1] = Prefix[1];
+        }
         Length = Needed + sizeof(UNICODE_NULL);
         goto Exit;
     }
@@ -734,8 +737,6 @@ RtlGetLengthWithoutLastFullDosOrNtPathElement(
         case RtlPathTypeRooted:
             Root = 1;
             break;
-        default:
-            return STATUS_INVALID_PARAMETER;
         case RtlPathTypeUncAbsolute:
             Root = 2;
             break;
@@ -758,6 +759,8 @@ RtlGetLengthWithoutLastFullDosOrNtPathElement(
         case RtlPathTypeRootLocalDevice:
             Root = Length;
             break;
+        default:
+            return STATUS_INVALID_PARAMETER;
     }
 
     while (Length > Root && RtlpIsSeparator(Name[Length - 1]))
@@ -800,24 +803,21 @@ RtlpApplyLengthFunction(
     _Inout_ PVOID StringOrStringBuffer,
     _In_ NTSTATUS (NTAPI *LengthFunction)(ULONG, PUNICODE_STRING, PULONG))
 {
+    const BOOLEAN Terminate = Type == sizeof(RTL_UNICODE_STRING_BUFFER);
     PUNICODE_STRING String = StringOrStringBuffer;
-    ULONG Length = 0;
-    NTSTATUS Status;
+    ULONG Characters = 0;
+    NTSTATUS Status = STATUS_INVALID_PARAMETER;
 
-    if (Flags || !String || !LengthFunction ||
-        (Type != sizeof(UNICODE_STRING) && Type != sizeof(RTL_UNICODE_STRING_BUFFER)))
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    Status = LengthFunction(0, String, &Length);
+    if (!Flags && String && LengthFunction && (Terminate || Type == sizeof(*String)))
+        Status = LengthFunction(0, String, &Characters);
+    if (NT_SUCCESS(Status) && Characters > UNICODE_STRING_MAX_CHARS)
+        Status = STATUS_NAME_TOO_LONG;
     if (!NT_SUCCESS(Status))
         return Status;
-    if (Length > UNICODE_STRING_MAX_CHARS)
-        return STATUS_NAME_TOO_LONG;
-    String->Length = (USHORT)(Length * sizeof(WCHAR));
-    if (Type == sizeof(RTL_UNICODE_STRING_BUFFER))
-        String->Buffer[Length] = UNICODE_NULL;
+
+    if (Terminate)
+        String->Buffer[Characters] = UNICODE_NULL;
+    String->Length = (USHORT)(Characters * sizeof(WCHAR));
     return STATUS_SUCCESS;
 }
 
@@ -916,7 +916,39 @@ RtlSetCurrentDirectory_U(
         Status = STATUS_OBJECT_NAME_INVALID;
         goto Exit;
     }
-    while (Length > sizeof(WCHAR) && Length < Size && NewReference->Buffer[Length / sizeof(WCHAR) - 1] == L'\\')
+    if (Length >= Size)
+    {
+        Status = STATUS_NAME_TOO_LONG;
+        goto Exit;
+    }
+    if (Length > MAX_CURRENT_BYTES)
+    {
+        Status = STATUS_INTEGER_OVERFLOW;
+        goto Exit;
+    }
+
+    Status = RtlDosPathNameToNtPathName_U_WithStatus(NewReference->Buffer, &NtName, NULL, NULL);
+    if (!NT_SUCCESS(Status))
+        goto Exit;
+    InitializeObjectAttributes(&ObjectAttributes, &NtName, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenFile(&NewReference->Handle,
+                        FILE_TRAVERSE | SYNCHRONIZE,
+                        &ObjectAttributes,
+                        &IoStatusBlock,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    RtlFreeUnicodeString(&NtName);
+    if (!NT_SUCCESS(Status))
+    {
+        NewReference->Handle = NULL;
+        goto Exit;
+    }
+    Status = NtQueryVolumeInformationFile(NewReference->Handle, &IoStatusBlock, &DeviceInformation,
+                                          sizeof(DeviceInformation), FileFsDeviceInformation);
+    if (!NT_SUCCESS(Status))
+        goto Exit;
+
+    while (Length > sizeof(WCHAR) && NewReference->Buffer[Length / sizeof(WCHAR) - 1] == L'\\')
         Length -= sizeof(WCHAR);
     if (Length + sizeof(WCHAR) + sizeof(UNICODE_NULL) > Size)
     {
@@ -937,27 +969,6 @@ RtlSetCurrentDirectory_U(
     NewReference->Path.Buffer = NewReference->Buffer;
     NewReference->Path.Length = (USHORT)Length;
     NewReference->Path.MaximumLength = MAX_PATH_BYTES;
-
-    Status = RtlDosPathNameToNtPathName_U_WithStatus(NewReference->Buffer, &NtName, NULL, NULL);
-    if (!NT_SUCCESS(Status))
-        goto Exit;
-    InitializeObjectAttributes(&ObjectAttributes, &NtName, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    Status = NtOpenFile(&NewReference->Handle,
-                        SYNCHRONIZE | FILE_TRAVERSE,
-                        &ObjectAttributes,
-                        &IoStatusBlock,
-                        FILE_SHARE_READ | FILE_SHARE_WRITE,
-                        FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
-    RtlFreeUnicodeString(&NtName);
-    if (!NT_SUCCESS(Status))
-    {
-        NewReference->Handle = NULL;
-        goto Exit;
-    }
-    Status = NtQueryVolumeInformationFile(NewReference->Handle, &IoStatusBlock, &DeviceInformation,
-                                          sizeof(DeviceInformation), FileFsDeviceInformation);
-    if (!NT_SUCCESS(Status))
-        goto Exit;
     NewReference->FSCharacteristics = (LONG)DeviceInformation.Characteristics;
 
     RtlAcquirePebLock();
