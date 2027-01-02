@@ -981,7 +981,7 @@ set_module_type(kmtest win32cui)
 target_link_libraries(kmtest ${PSEH_LIB})
 # kmtest/filter.c resolves fltlib.dll at runtime so kmtest still starts on
 # NT 5.x systems without Filter Manager.
-add_importlibs(kmtest netapi32 advapi32 ws2_32 setupapi newdev cfgmgr32 fwpuclnt user32 msvcrt kernel32 ntdll)
+add_importlibs(kmtest netapi32 advapi32 ws2_32 cfgmgr32 setupapi newdev fwpuclnt user32 msvcrt kernel32 ntdll)
 target_compile_definitions(kmtest PRIVATE KMT_USER_MODE NTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 #add_pch(kmtest include/kmt_test.h)
 add_rostests_file(TARGET kmtest)
@@ -1005,6 +1005,8 @@ configure_file(ntos_io/kmtest_remchild.inf kmtest_remchild.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_remchild.inf")
 configure_file(ntos_io/kmtest_mouremove.inf kmtest_mouremove.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_mouremove.inf")
+configure_file(ntos_io/kmtest_kbdremove.inf kmtest_kbdremove.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_kbdremove.inf")
 configure_file(ntos_io/kmtest_rmunload.inf kmtest_rmunload.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_rmunload.inf")
 configure_file(ntos_io/kmtest_swdinuse.inf kmtest_swdinuse.inf COPYONLY)
@@ -1046,6 +1048,7 @@ add_dependencies(kmtest_drivers
     iopowerdata_drv
     iosecureopen_drv
     ioclassremove_drv
+    iokeyboardremove_drv
     ioremovechild_drv
     ioremoveunload_drv
     ioswdeviceinuse_drv

@@ -98,6 +98,7 @@ KMT_TESTFUNC Test_KeNonCanonicalReturn;
 KMT_TESTFUNC Test_KeSystemCallInt2E;
 KMT_TESTFUNC Test_IoRemoveChild;
 KMT_TESTFUNC Test_IoClassRemove;
+KMT_TESTFUNC Test_IoKeyboardRemove;
 KMT_TESTFUNC Test_IoDisableVeto;
 KMT_TESTFUNC Test_IoRemoveUnload;
 KMT_TESTFUNC Test_IoSwDeviceInUse;
@@ -262,6 +263,7 @@ const KMT_TEST TestList[] =
     { "KsBusNotify",                  Test_KsBusNotify },
     { "IoRemoveChild",                Test_IoRemoveChild },
     { "IoClassRemove",                Test_IoClassRemove },
+    { "IoKeyboardRemove",             Test_IoKeyboardRemove },
     { "-IoDisableVeto",               Test_IoDisableVeto },
     { "IoRemoveUnload",               Test_IoRemoveUnload },
     { "IoSwDeviceInUse",              Test_IoSwDeviceInUse },
