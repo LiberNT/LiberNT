@@ -79,6 +79,30 @@ library UIA_wine_private
         HRESULT raise_event([in]VARIANT in_node, [in]VARIANT in_nav_start_node);
     }
 
+#ifdef __LIBERNT__
+    [
+        object,
+        uuid(4d3f0a5e-7c1b-4b52-9a0e-6f2d8c9b1e37),
+        pointer_default(unique),
+        oleautomation,
+    ]
+    interface IWineUiaPatternProvider : IUnknown
+    {
+        HRESULT call_action([in]int action, [in]VARIANT arg1, [in]VARIANT arg2);
+    }
+
+    [
+        object,
+        uuid(8b2a9975-a5a0-4649-93b7-fbff36804883),
+        pointer_default(unique),
+        oleautomation,
+    ]
+    interface IWineUiaPatternSource : IUnknown
+    {
+        HRESULT get_pattern_prov([in]int pattern_id, [out, retval]IWineUiaPatternProvider **out_prov);
+    }
+#endif
+
     [
         object,
         uuid(57865755-6c05-4522-98df-4ca658b768ef),

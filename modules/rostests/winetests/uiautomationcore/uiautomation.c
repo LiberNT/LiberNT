@@ -14644,6 +14644,1051 @@ static void test_get_focused_elem_(IUIAutomation *uia_iface, IUIAutomationCacheR
         ok_(file, line)(!element, "element != NULL\n");
 }
 
+#ifdef __LIBERNT__
+#define PATTERN_TEST_CLASS "uiautomation pattern test class"
+
+#define WM_PATTERN_SET_ACTION_HR   (WM_APP + 0)
+#define WM_PATTERN_SET_UNAVAILABLE (WM_APP + 1)
+#define WM_PATTERN_GET_CALLS       (WM_APP + 2)
+#define WM_PATTERN_SET_READ_ONLY   (WM_APP + 3)
+#define WM_PATTERN_DISCONNECT      (WM_APP + 4)
+
+enum pattern_test_action
+{
+    ACTION_NONE,
+    ACTION_VALUE_SET_VALUE,
+    ACTION_SCROLL_SCROLL,
+    ACTION_SCROLL_SET_SCROLL_PERCENT,
+    ACTION_SELECTION_ITEM_SELECT,
+    ACTION_SELECTION_ITEM_ADD_TO_SELECTION,
+    ACTION_SELECTION_ITEM_REMOVE_FROM_SELECTION,
+};
+
+static struct pattern_test_provider
+{
+    IRawElementProviderSimple IRawElementProviderSimple_iface;
+    IValueProvider IValueProvider_iface;
+    IScrollProvider IScrollProvider_iface;
+    ISelectionItemProvider ISelectionItemProvider_iface;
+    LONG ref;
+
+    HWND hwnd;
+    HRESULT action_hr;
+    HRESULT disconnect_hr;
+    int unavailable_pattern_id;
+    enum pattern_test_action last_action;
+    int action_count;
+
+    WCHAR value[32];
+    BOOL read_only;
+    double h_percent, v_percent;
+    BOOL selected;
+
+    HANDLE released;
+    HANDLE disconnected;
+} pattern_test_prov;
+
+static ULONG pattern_test_release(void)
+{
+    LONG ref = InterlockedDecrement(&pattern_test_prov.ref);
+
+    SetEvent(pattern_test_prov.released);
+    return ref;
+}
+
+static void wait_pattern_test_refs(LONG ref)
+{
+    while (pattern_test_prov.ref > ref && WaitForSingleObject(pattern_test_prov.released, 10000) == WAIT_OBJECT_0)
+        ;
+}
+
+static HRESULT pattern_test_action(enum pattern_test_action action)
+{
+    pattern_test_prov.last_action = action;
+    pattern_test_prov.action_count++;
+    return pattern_test_prov.action_hr;
+}
+
+static HRESULT WINAPI pattern_test_raw_QueryInterface(IRawElementProviderSimple *iface, REFIID riid, void **ppv)
+{
+    *ppv = NULL;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IRawElementProviderSimple))
+        *ppv = iface;
+    else
+        return E_NOINTERFACE;
+
+    IRawElementProviderSimple_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI pattern_test_raw_AddRef(IRawElementProviderSimple *iface)
+{
+    return InterlockedIncrement(&pattern_test_prov.ref);
+}
+
+static ULONG WINAPI pattern_test_raw_Release(IRawElementProviderSimple *iface)
+{
+    return pattern_test_release();
+}
+
+static HRESULT WINAPI pattern_test_raw_get_ProviderOptions(IRawElementProviderSimple *iface,
+        enum ProviderOptions *ret_val)
+{
+    *ret_val = ProviderOptions_ServerSideProvider;
+    return S_OK;
+}
+
+static HRESULT WINAPI pattern_test_raw_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
+        IUnknown **ret_val)
+{
+    *ret_val = NULL;
+    if (pattern_id == pattern_test_prov.unavailable_pattern_id)
+        return S_OK;
+
+    if (pattern_id == UIA_ValuePatternId)
+        *ret_val = (IUnknown *)&pattern_test_prov.IValueProvider_iface;
+    else if (pattern_id == UIA_ScrollPatternId)
+        *ret_val = (IUnknown *)&pattern_test_prov.IScrollProvider_iface;
+    else if (pattern_id == UIA_SelectionItemPatternId)
+        *ret_val = (IUnknown *)&pattern_test_prov.ISelectionItemProvider_iface;
+
+    if (*ret_val)
+        IUnknown_AddRef(*ret_val);
+    return S_OK;
+}
+
+static HRESULT WINAPI pattern_test_raw_GetPropertyValue(IRawElementProviderSimple *iface, PROPERTYID prop_id,
+        VARIANT *ret_val)
+{
+    VariantInit(ret_val);
+    if (prop_id == UIA_ProviderDescriptionPropertyId)
+    {
+        V_VT(ret_val) = VT_BSTR;
+        V_BSTR(ret_val) = SysAllocString(L"PatternProvider");
+    }
+
+    return S_OK;
+}
+
+static HRESULT WINAPI pattern_test_raw_get_HostRawElementProvider(IRawElementProviderSimple *iface,
+        IRawElementProviderSimple **ret_val)
+{
+    return UiaHostProviderFromHwnd(pattern_test_prov.hwnd, ret_val);
+}
+
+static const IRawElementProviderSimpleVtbl pattern_test_raw_vtbl = {
+    pattern_test_raw_QueryInterface,
+    pattern_test_raw_AddRef,
+    pattern_test_raw_Release,
+    pattern_test_raw_get_ProviderOptions,
+    pattern_test_raw_GetPatternProvider,
+    pattern_test_raw_GetPropertyValue,
+    pattern_test_raw_get_HostRawElementProvider,
+};
+
+static HRESULT WINAPI pattern_test_value_QueryInterface(IValueProvider *iface, REFIID riid, void **ppv)
+{
+    *ppv = NULL;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IValueProvider))
+        *ppv = iface;
+    else
+        return E_NOINTERFACE;
+
+    IValueProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI pattern_test_value_AddRef(IValueProvider *iface)
+{
+    return InterlockedIncrement(&pattern_test_prov.ref);
+}
+
+static ULONG WINAPI pattern_test_value_Release(IValueProvider *iface)
+{
+    return pattern_test_release();
+}
+
+static HRESULT WINAPI pattern_test_value_SetValue(IValueProvider *iface, LPCWSTR val)
+{
+    HRESULT hr = pattern_test_action(ACTION_VALUE_SET_VALUE);
+
+    if (SUCCEEDED(hr))
+        lstrcpynW(pattern_test_prov.value, val ? val : L"(null)", ARRAY_SIZE(pattern_test_prov.value));
+    return hr;
+}
+
+static HRESULT WINAPI pattern_test_value_get_Value(IValueProvider *iface, BSTR *ret_val)
+{
+    *ret_val = SysAllocString(pattern_test_prov.value);
+    return S_OK;
+}
+
+static HRESULT WINAPI pattern_test_value_get_IsReadOnly(IValueProvider *iface, BOOL *ret_val)
+{
+    *ret_val = pattern_test_prov.read_only;
+    return S_OK;
+}
+
+static const IValueProviderVtbl pattern_test_value_vtbl = {
+    pattern_test_value_QueryInterface,
+    pattern_test_value_AddRef,
+    pattern_test_value_Release,
+    pattern_test_value_SetValue,
+    pattern_test_value_get_Value,
+    pattern_test_value_get_IsReadOnly,
+};
+
+static HRESULT WINAPI pattern_test_scroll_QueryInterface(IScrollProvider *iface, REFIID riid, void **ppv)
+{
+    *ppv = NULL;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IScrollProvider))
+        *ppv = iface;
+    else
+        return E_NOINTERFACE;
+
+    IScrollProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI pattern_test_scroll_AddRef(IScrollProvider *iface)
+{
+    return InterlockedIncrement(&pattern_test_prov.ref);
+}
+
+static ULONG WINAPI pattern_test_scroll_Release(IScrollProvider *iface)
+{
+    return pattern_test_release();
+}
+
+static HRESULT WINAPI pattern_test_scroll_Scroll(IScrollProvider *iface, enum ScrollAmount h, enum ScrollAmount v)
+{
+    HRESULT hr = pattern_test_action(ACTION_SCROLL_SCROLL);
+
+    if (SUCCEEDED(hr))
+    {
+        pattern_test_prov.h_percent += (h == ScrollAmount_LargeIncrement) ? 20.0 : 0.0;
+        pattern_test_prov.v_percent -= (v == ScrollAmount_SmallDecrement) ? 5.0 : 0.0;
+    }
+    return hr;
+}
+
+static HRESULT WINAPI pattern_test_scroll_SetScrollPercent(IScrollProvider *iface, double h, double v)
+{
+    HRESULT hr = pattern_test_action(ACTION_SCROLL_SET_SCROLL_PERCENT);
+
+    if (SUCCEEDED(hr))
+    {
+        pattern_test_prov.h_percent = h;
+        pattern_test_prov.v_percent = v;
+    }
+    return hr;
+}
+
+static HRESULT WINAPI pattern_test_scroll_get_HorizontalScrollPercent(IScrollProvider *iface, double *ret_val)
+{
+    *ret_val = pattern_test_prov.h_percent;
+    return S_OK;
+}
+
+static HRESULT WINAPI pattern_test_scroll_get_VerticalScrollPercent(IScrollProvider *iface, double *ret_val)
+{
+    *ret_val = pattern_test_prov.v_percent;
+    return S_OK;
+}
+
+static HRESULT WINAPI pattern_test_scroll_get_HorizontalViewSize(IScrollProvider *iface, double *ret_val)
+{
+    *ret_val = 10.0;
+    return S_OK;
+}
+
+static HRESULT WINAPI pattern_test_scroll_get_VerticalViewSize(IScrollProvider *iface, double *ret_val)
+{
+    *ret_val = 20.0;
+    return S_OK;
+}
+
+static HRESULT WINAPI pattern_test_scroll_get_HorizontallyScrollable(IScrollProvider *iface, BOOL *ret_val)
+{
+    *ret_val = FALSE;
+    return S_OK;
+}
+
+static HRESULT WINAPI pattern_test_scroll_get_VerticallyScrollable(IScrollProvider *iface, BOOL *ret_val)
+{
+    *ret_val = TRUE;
+    return S_OK;
+}
+
+static const IScrollProviderVtbl pattern_test_scroll_vtbl = {
+    pattern_test_scroll_QueryInterface,
+    pattern_test_scroll_AddRef,
+    pattern_test_scroll_Release,
+    pattern_test_scroll_Scroll,
+    pattern_test_scroll_SetScrollPercent,
+    pattern_test_scroll_get_HorizontalScrollPercent,
+    pattern_test_scroll_get_VerticalScrollPercent,
+    pattern_test_scroll_get_HorizontalViewSize,
+    pattern_test_scroll_get_VerticalViewSize,
+    pattern_test_scroll_get_HorizontallyScrollable,
+    pattern_test_scroll_get_VerticallyScrollable,
+};
+
+static HRESULT WINAPI pattern_test_selection_item_QueryInterface(ISelectionItemProvider *iface, REFIID riid,
+        void **ppv)
+{
+    *ppv = NULL;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_ISelectionItemProvider))
+        *ppv = iface;
+    else
+        return E_NOINTERFACE;
+
+    ISelectionItemProvider_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI pattern_test_selection_item_AddRef(ISelectionItemProvider *iface)
+{
+    return InterlockedIncrement(&pattern_test_prov.ref);
+}
+
+static ULONG WINAPI pattern_test_selection_item_Release(ISelectionItemProvider *iface)
+{
+    return pattern_test_release();
+}
+
+static HRESULT pattern_test_selection_item_set(enum pattern_test_action action, BOOL selected)
+{
+    HRESULT hr = pattern_test_action(action);
+
+    if (SUCCEEDED(hr))
+        pattern_test_prov.selected = selected;
+    return hr;
+}
+
+static HRESULT WINAPI pattern_test_selection_item_Select(ISelectionItemProvider *iface)
+{
+    return pattern_test_selection_item_set(ACTION_SELECTION_ITEM_SELECT, TRUE);
+}
+
+static HRESULT WINAPI pattern_test_selection_item_AddToSelection(ISelectionItemProvider *iface)
+{
+    return pattern_test_selection_item_set(ACTION_SELECTION_ITEM_ADD_TO_SELECTION, TRUE);
+}
+
+static HRESULT WINAPI pattern_test_selection_item_RemoveFromSelection(ISelectionItemProvider *iface)
+{
+    return pattern_test_selection_item_set(ACTION_SELECTION_ITEM_REMOVE_FROM_SELECTION, FALSE);
+}
+
+static HRESULT WINAPI pattern_test_selection_item_get_IsSelected(ISelectionItemProvider *iface, BOOL *ret_val)
+{
+    *ret_val = pattern_test_prov.selected;
+    return S_OK;
+}
+
+static HRESULT WINAPI pattern_test_selection_item_get_SelectionContainer(ISelectionItemProvider *iface,
+        IRawElementProviderSimple **ret_val)
+{
+    *ret_val = NULL;
+    return S_OK;
+}
+
+static const ISelectionItemProviderVtbl pattern_test_selection_item_vtbl = {
+    pattern_test_selection_item_QueryInterface,
+    pattern_test_selection_item_AddRef,
+    pattern_test_selection_item_Release,
+    pattern_test_selection_item_Select,
+    pattern_test_selection_item_AddToSelection,
+    pattern_test_selection_item_RemoveFromSelection,
+    pattern_test_selection_item_get_IsSelected,
+    pattern_test_selection_item_get_SelectionContainer,
+};
+
+static void reset_pattern_test_provider(HWND hwnd)
+{
+    pattern_test_prov.hwnd = hwnd;
+    pattern_test_prov.action_hr = S_OK;
+    pattern_test_prov.disconnect_hr = E_PENDING;
+    pattern_test_prov.unavailable_pattern_id = 0;
+    pattern_test_prov.last_action = ACTION_NONE;
+    pattern_test_prov.action_count = 0;
+    lstrcpyW(pattern_test_prov.value, L"Pattern text");
+    pattern_test_prov.read_only = FALSE;
+    pattern_test_prov.h_percent = 25.0;
+    pattern_test_prov.v_percent = 50.0;
+    pattern_test_prov.selected = TRUE;
+}
+
+static LRESULT WINAPI pattern_test_wnd_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    switch (message)
+    {
+    case WM_GETOBJECT:
+        if (lparam == (LPARAM)UiaRootObjectId)
+            return UiaReturnRawElementProvider(hwnd, wparam, lparam,
+                    &pattern_test_prov.IRawElementProviderSimple_iface);
+        break;
+
+    case WM_PATTERN_SET_ACTION_HR:
+        pattern_test_prov.action_hr = (HRESULT)wparam;
+        return 0;
+
+    case WM_PATTERN_SET_UNAVAILABLE:
+        pattern_test_prov.unavailable_pattern_id = (int)wparam;
+        return 0;
+
+    case WM_PATTERN_GET_CALLS:
+    {
+        LRESULT ret = MAKELONG(pattern_test_prov.last_action, pattern_test_prov.action_count);
+
+        pattern_test_prov.last_action = ACTION_NONE;
+        pattern_test_prov.action_count = 0;
+        return ret;
+    }
+
+    case WM_PATTERN_SET_READ_ONLY:
+        pattern_test_prov.read_only = (BOOL)wparam;
+        return 0;
+
+    case WM_PATTERN_DISCONNECT:
+        pattern_test_prov.disconnect_hr = pUiaDisconnectProvider(&pattern_test_prov.IRawElementProviderSimple_iface);
+        SetEvent(pattern_test_prov.disconnected);
+        return 0;
+
+    default:
+        break;
+    }
+
+    return DefWindowProcA(hwnd, message, wparam, lparam);
+}
+
+static HWND create_pattern_test_window(void)
+{
+    WNDCLASSA cls = { 0 };
+    HWND hwnd;
+
+    cls.lpfnWndProc = pattern_test_wnd_proc;
+    cls.hInstance = GetModuleHandleA(NULL);
+    cls.lpszClassName = PATTERN_TEST_CLASS;
+    RegisterClassA(&cls);
+
+    hwnd = CreateWindowA(PATTERN_TEST_CLASS, "Pattern test", WS_OVERLAPPEDWINDOW,
+            0, 0, 100, 100, NULL, NULL, NULL, NULL);
+    ok(!!hwnd, "CreateWindowA failed, last error %lu\n", GetLastError());
+
+    reset_pattern_test_provider(hwnd);
+    return hwnd;
+}
+
+#define check_pattern_action(hwnd, hr, exp_hr, action) check_pattern_action_(__LINE__, hwnd, hr, exp_hr, action)
+static void check_pattern_action_(unsigned int line, HWND hwnd, HRESULT hr, HRESULT exp_hr,
+        enum pattern_test_action action)
+{
+    LRESULT calls = SendMessageA(hwnd, WM_PATTERN_GET_CALLS, 0, 0);
+
+    ok_(__FILE__, line)(hr == exp_hr, "Unexpected hr %#lx, expected %#lx\n", hr, exp_hr);
+    ok_(__FILE__, line)(LOWORD(calls) == action && HIWORD(calls) == 1,
+            "Provider got action %d, %d time(s), expected action %d once\n", LOWORD(calls), HIWORD(calls), action);
+}
+
+#define check_no_pattern_action(hwnd, hr, exp_hr) check_no_pattern_action_(__LINE__, hwnd, hr, exp_hr)
+static void check_no_pattern_action_(unsigned int line, HWND hwnd, HRESULT hr, HRESULT exp_hr)
+{
+    LRESULT calls = SendMessageA(hwnd, WM_PATTERN_GET_CALLS, 0, 0);
+
+    ok_(__FILE__, line)(hr == exp_hr, "Unexpected hr %#lx, expected %#lx\n", hr, exp_hr);
+    ok_(__FILE__, line)(!calls, "Provider got action %d, %d time(s), expected none\n", LOWORD(calls), HIWORD(calls));
+}
+
+#define get_pattern(elem, pattern_id, riid, out) get_pattern_(__LINE__, elem, pattern_id, riid, out)
+static BOOL get_pattern_(unsigned int line, IUIAutomationElement *elem, PATTERNID pattern_id, REFIID riid, void **out)
+{
+    void *as = (void *)0xdeadbeef;
+    IUnknown *unk = (IUnknown *)0xdeadbeef;
+    HRESULT hr;
+
+    *out = NULL;
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(elem, pattern_id, riid, &as);
+    ok_(__FILE__, line)(hr == S_OK, "GetCurrentPatternAs: unexpected hr %#lx\n", hr);
+    ok_(__FILE__, line)(!!as && as != (void *)0xdeadbeef, "GetCurrentPatternAs: unexpected pattern %p\n", as);
+    if (SUCCEEDED(hr) && as && as != (void *)0xdeadbeef)
+        IUnknown_Release((IUnknown *)as);
+
+    as = (void *)0xdeadbeef;
+    hr = IUIAutomationElement_GetCurrentPatternAs(elem, pattern_id, &IID_IUIAutomationTogglePattern, &as);
+    ok_(__FILE__, line)(hr == E_NOINTERFACE, "GetCurrentPatternAs, wrong IID: unexpected hr %#lx\n", hr);
+    ok_(__FILE__, line)(!as, "GetCurrentPatternAs, wrong IID: unexpected pattern %p\n", as);
+
+    hr = IUIAutomationElement_GetCurrentPattern(elem, pattern_id, &unk);
+    ok_(__FILE__, line)(hr == S_OK, "GetCurrentPattern: unexpected hr %#lx\n", hr);
+    ok_(__FILE__, line)(!!unk && unk != (IUnknown *)0xdeadbeef, "GetCurrentPattern: unexpected pattern %p\n", unk);
+    if (FAILED(hr) || !unk || unk == (IUnknown *)0xdeadbeef)
+        return FALSE;
+
+    hr = IUnknown_QueryInterface(unk, riid, out);
+    ok_(__FILE__, line)(hr == S_OK, "QueryInterface: unexpected hr %#lx\n", hr);
+    IUnknown_Release(unk);
+
+    return SUCCEEDED(hr);
+}
+
+#define check_no_pattern(elem, pattern_id, riid) check_no_pattern_(__LINE__, elem, pattern_id, riid)
+static void check_no_pattern_(unsigned int line, IUIAutomationElement *elem, PATTERNID pattern_id, REFIID riid)
+{
+    IUnknown *unk = (IUnknown *)0xdeadbeef;
+    void *as = (void *)0xdeadbeef;
+    HRESULT hr;
+
+    hr = IUIAutomationElement_GetCurrentPattern(elem, pattern_id, &unk);
+    ok_(__FILE__, line)(hr == S_OK, "GetCurrentPattern: unexpected hr %#lx\n", hr);
+    ok_(__FILE__, line)(!unk, "GetCurrentPattern: unexpected pattern %p\n", unk);
+
+    hr = IUIAutomationElement_GetCurrentPatternAs(elem, pattern_id, riid, &as);
+    ok_(__FILE__, line)(hr == S_OK, "GetCurrentPatternAs: unexpected hr %#lx\n", hr);
+    ok_(__FILE__, line)(!as, "GetCurrentPatternAs: unexpected pattern %p\n", as);
+}
+
+static const HRESULT pattern_test_failures[] =
+{
+    UIA_E_ELEMENTNOTENABLED,
+    UIA_E_INVALIDOPERATION,
+    E_ACCESSDENIED,
+    E_NOINTERFACE,
+};
+
+#define check_value_pattern_value(value, exp) check_value_pattern_value_(__LINE__, value, exp)
+static void check_value_pattern_value_(unsigned int line, IUIAutomationValuePattern *value, const WCHAR *exp)
+{
+    BSTR str = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomationValuePattern_get_CurrentValue(value, &str);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    ok_(__FILE__, line)(str && !lstrcmpW(str, exp), "Unexpected value %s\n", wine_dbgstr_w(str));
+    SysFreeString(str);
+}
+
+#define check_value_pattern_read_only(value, exp) check_value_pattern_read_only_(__LINE__, value, exp)
+static void check_value_pattern_read_only_(unsigned int line, IUIAutomationValuePattern *value, BOOL exp)
+{
+    BOOL val = !exp;
+    HRESULT hr;
+
+    hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &val);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    ok_(__FILE__, line)(val == exp, "Unexpected IsReadOnly %d\n", val);
+}
+
+static void test_element_value_pattern(IUIAutomationElement *elem, HWND hwnd)
+{
+    IUIAutomationValuePattern *value;
+    BSTR str;
+    HRESULT hr;
+    int i;
+
+    if (!get_pattern(elem, UIA_ValuePatternId, &IID_IUIAutomationValuePattern, (void **)&value))
+        return;
+
+    check_value_pattern_value(value, L"Pattern text");
+    check_value_pattern_read_only(value, FALSE);
+
+    str = SysAllocString(L"new value");
+    hr = IUIAutomationValuePattern_SetValue(value, str);
+    check_pattern_action(hwnd, hr, S_OK, ACTION_VALUE_SET_VALUE);
+    SysFreeString(str);
+    check_value_pattern_value(value, L"new value");
+
+    str = SysAllocString(L"rejected value");
+    for (i = 0; i < ARRAY_SIZE(pattern_test_failures); i++)
+    {
+        winetest_push_context("failure %#lx", pattern_test_failures[i]);
+        SendMessageA(hwnd, WM_PATTERN_SET_ACTION_HR, pattern_test_failures[i], 0);
+        hr = IUIAutomationValuePattern_SetValue(value, str);
+        check_pattern_action(hwnd, hr, pattern_test_failures[i], ACTION_VALUE_SET_VALUE);
+        winetest_pop_context();
+    }
+    SendMessageA(hwnd, WM_PATTERN_SET_ACTION_HR, S_OK, 0);
+    check_value_pattern_value(value, L"new value");
+
+    /* SetValue checks IsReadOnly and doesn't call a read-only provider. */
+    SendMessageA(hwnd, WM_PATTERN_SET_READ_ONLY, TRUE, 0);
+    check_value_pattern_read_only(value, TRUE);
+    hr = IUIAutomationValuePattern_SetValue(value, str);
+    check_no_pattern_action(hwnd, hr, UIA_E_INVALIDOPERATION);
+    SendMessageA(hwnd, WM_PATTERN_SET_READ_ONLY, FALSE, 0);
+
+    /* The getters return property defaults once the provider stops returning the pattern. */
+    SendMessageA(hwnd, WM_PATTERN_SET_UNAVAILABLE, UIA_ValuePatternId, 0);
+    check_no_pattern(elem, UIA_ValuePatternId, &IID_IUIAutomationValuePattern);
+    check_value_pattern_value(value, L"");
+    check_value_pattern_read_only(value, TRUE);
+    hr = IUIAutomationValuePattern_SetValue(value, str);
+    check_no_pattern_action(hwnd, hr, UIA_E_INVALIDOPERATION);
+    SendMessageA(hwnd, WM_PATTERN_SET_UNAVAILABLE, 0, 0);
+    check_value_pattern_value(value, L"new value");
+    SysFreeString(str);
+
+    IUIAutomationValuePattern_Release(value);
+}
+
+#define check_scroll_pattern_percent(scroll, exp_h, exp_v) check_scroll_pattern_percent_(__LINE__, scroll, exp_h, exp_v)
+static void check_scroll_pattern_percent_(unsigned int line, IUIAutomationScrollPattern *scroll, double exp_h,
+        double exp_v)
+{
+    double h = -1.0, v = -1.0;
+    HRESULT hr;
+
+    hr = IUIAutomationScrollPattern_get_CurrentHorizontalScrollPercent(scroll, &h);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    hr = IUIAutomationScrollPattern_get_CurrentVerticalScrollPercent(scroll, &v);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    ok_(__FILE__, line)(h == exp_h && v == exp_v, "Unexpected scroll percent %f, %f\n", h, v);
+}
+
+#define check_scroll_pattern_view(scroll, exp_h, exp_v, exp_h_scrollable, exp_v_scrollable) \
+        check_scroll_pattern_view_(__LINE__, scroll, exp_h, exp_v, exp_h_scrollable, exp_v_scrollable)
+static void check_scroll_pattern_view_(unsigned int line, IUIAutomationScrollPattern *scroll, double exp_h,
+        double exp_v, BOOL exp_h_scrollable, BOOL exp_v_scrollable)
+{
+    BOOL h_scrollable = !exp_h_scrollable, v_scrollable = !exp_v_scrollable;
+    double h = -1.0, v = -1.0;
+    HRESULT hr;
+
+    hr = IUIAutomationScrollPattern_get_CurrentHorizontalViewSize(scroll, &h);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    hr = IUIAutomationScrollPattern_get_CurrentVerticalViewSize(scroll, &v);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    ok_(__FILE__, line)(h == exp_h && v == exp_v, "Unexpected view size %f, %f\n", h, v);
+
+    hr = IUIAutomationScrollPattern_get_CurrentHorizontallyScrollable(scroll, &h_scrollable);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    hr = IUIAutomationScrollPattern_get_CurrentVerticallyScrollable(scroll, &v_scrollable);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    ok_(__FILE__, line)(h_scrollable == exp_h_scrollable && v_scrollable == exp_v_scrollable,
+            "Unexpected scrollable %d, %d\n", h_scrollable, v_scrollable);
+}
+
+static void test_element_scroll_pattern(IUIAutomationElement *elem, HWND hwnd)
+{
+    IUIAutomationScrollPattern *scroll;
+    HRESULT hr;
+    int i;
+
+    if (!get_pattern(elem, UIA_ScrollPatternId, &IID_IUIAutomationScrollPattern, (void **)&scroll))
+        return;
+
+    check_scroll_pattern_percent(scroll, 25.0, 50.0);
+    check_scroll_pattern_view(scroll, 10.0, 20.0, FALSE, TRUE);
+
+    hr = IUIAutomationScrollPattern_Scroll(scroll, ScrollAmount_LargeIncrement, ScrollAmount_SmallDecrement);
+    check_pattern_action(hwnd, hr, S_OK, ACTION_SCROLL_SCROLL);
+    check_scroll_pattern_percent(scroll, 45.0, 45.0);
+
+    hr = IUIAutomationScrollPattern_SetScrollPercent(scroll, 12.5, 75.0);
+    check_pattern_action(hwnd, hr, S_OK, ACTION_SCROLL_SET_SCROLL_PERCENT);
+    check_scroll_pattern_percent(scroll, 12.5, 75.0);
+
+    for (i = 0; i < ARRAY_SIZE(pattern_test_failures); i++)
+    {
+        winetest_push_context("failure %#lx", pattern_test_failures[i]);
+        SendMessageA(hwnd, WM_PATTERN_SET_ACTION_HR, pattern_test_failures[i], 0);
+        hr = IUIAutomationScrollPattern_Scroll(scroll, ScrollAmount_LargeIncrement, ScrollAmount_SmallDecrement);
+        check_pattern_action(hwnd, hr, pattern_test_failures[i], ACTION_SCROLL_SCROLL);
+        hr = IUIAutomationScrollPattern_SetScrollPercent(scroll, 1.0, 2.0);
+        check_pattern_action(hwnd, hr, pattern_test_failures[i], ACTION_SCROLL_SET_SCROLL_PERCENT);
+        winetest_pop_context();
+    }
+    SendMessageA(hwnd, WM_PATTERN_SET_ACTION_HR, S_OK, 0);
+    check_scroll_pattern_percent(scroll, 12.5, 75.0);
+
+    /* Getters return property defaults now, actions still use the provider GetCurrentPattern retrieved. */
+    SendMessageA(hwnd, WM_PATTERN_SET_UNAVAILABLE, UIA_ScrollPatternId, 0);
+    check_no_pattern(elem, UIA_ScrollPatternId, &IID_IUIAutomationScrollPattern);
+    check_scroll_pattern_percent(scroll, 0.0, 0.0);
+    check_scroll_pattern_view(scroll, 100.0, 100.0, FALSE, FALSE);
+    hr = IUIAutomationScrollPattern_Scroll(scroll, ScrollAmount_LargeIncrement, ScrollAmount_SmallDecrement);
+    check_pattern_action(hwnd, hr, S_OK, ACTION_SCROLL_SCROLL);
+    hr = IUIAutomationScrollPattern_SetScrollPercent(scroll, 30.0, 60.0);
+    check_pattern_action(hwnd, hr, S_OK, ACTION_SCROLL_SET_SCROLL_PERCENT);
+    SendMessageA(hwnd, WM_PATTERN_SET_UNAVAILABLE, 0, 0);
+    check_scroll_pattern_percent(scroll, 30.0, 60.0);
+
+    IUIAutomationScrollPattern_Release(scroll);
+}
+
+#define check_selection_item_selected(item, exp) check_selection_item_selected_(__LINE__, item, exp)
+static void check_selection_item_selected_(unsigned int line, IUIAutomationSelectionItemPattern *item, BOOL exp)
+{
+    BOOL val = !exp;
+    HRESULT hr;
+
+    hr = IUIAutomationSelectionItemPattern_get_CurrentIsSelected(item, &val);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    ok_(__FILE__, line)(val == exp, "Unexpected IsSelected %d\n", val);
+}
+
+static void test_element_selection_item_pattern(IUIAutomationElement *elem, HWND hwnd)
+{
+    IUIAutomationSelectionItemPattern *item;
+    HRESULT hr;
+    int i;
+
+    if (!get_pattern(elem, UIA_SelectionItemPatternId, &IID_IUIAutomationSelectionItemPattern, (void **)&item))
+        return;
+
+    check_selection_item_selected(item, TRUE);
+    hr = IUIAutomationSelectionItemPattern_RemoveFromSelection(item);
+    check_pattern_action(hwnd, hr, S_OK, ACTION_SELECTION_ITEM_REMOVE_FROM_SELECTION);
+    check_selection_item_selected(item, FALSE);
+    hr = IUIAutomationSelectionItemPattern_AddToSelection(item);
+    check_pattern_action(hwnd, hr, S_OK, ACTION_SELECTION_ITEM_ADD_TO_SELECTION);
+    check_selection_item_selected(item, TRUE);
+    hr = IUIAutomationSelectionItemPattern_RemoveFromSelection(item);
+    check_pattern_action(hwnd, hr, S_OK, ACTION_SELECTION_ITEM_REMOVE_FROM_SELECTION);
+    hr = IUIAutomationSelectionItemPattern_Select(item);
+    check_pattern_action(hwnd, hr, S_OK, ACTION_SELECTION_ITEM_SELECT);
+    check_selection_item_selected(item, TRUE);
+
+    for (i = 0; i < ARRAY_SIZE(pattern_test_failures); i++)
+    {
+        winetest_push_context("failure %#lx", pattern_test_failures[i]);
+        SendMessageA(hwnd, WM_PATTERN_SET_ACTION_HR, pattern_test_failures[i], 0);
+        hr = IUIAutomationSelectionItemPattern_Select(item);
+        check_pattern_action(hwnd, hr, pattern_test_failures[i], ACTION_SELECTION_ITEM_SELECT);
+        hr = IUIAutomationSelectionItemPattern_AddToSelection(item);
+        check_pattern_action(hwnd, hr, pattern_test_failures[i], ACTION_SELECTION_ITEM_ADD_TO_SELECTION);
+        hr = IUIAutomationSelectionItemPattern_RemoveFromSelection(item);
+        check_pattern_action(hwnd, hr, pattern_test_failures[i], ACTION_SELECTION_ITEM_REMOVE_FROM_SELECTION);
+        winetest_pop_context();
+    }
+    SendMessageA(hwnd, WM_PATTERN_SET_ACTION_HR, S_OK, 0);
+    check_selection_item_selected(item, TRUE);
+
+    SendMessageA(hwnd, WM_PATTERN_SET_UNAVAILABLE, UIA_SelectionItemPatternId, 0);
+    check_no_pattern(elem, UIA_SelectionItemPatternId, &IID_IUIAutomationSelectionItemPattern);
+    check_selection_item_selected(item, FALSE);
+    hr = IUIAutomationSelectionItemPattern_RemoveFromSelection(item);
+    check_pattern_action(hwnd, hr, S_OK, ACTION_SELECTION_ITEM_REMOVE_FROM_SELECTION);
+    hr = IUIAutomationSelectionItemPattern_AddToSelection(item);
+    check_pattern_action(hwnd, hr, S_OK, ACTION_SELECTION_ITEM_ADD_TO_SELECTION);
+    hr = IUIAutomationSelectionItemPattern_Select(item);
+    check_pattern_action(hwnd, hr, S_OK, ACTION_SELECTION_ITEM_SELECT);
+    SendMessageA(hwnd, WM_PATTERN_SET_UNAVAILABLE, 0, 0);
+    check_selection_item_selected(item, TRUE);
+
+    IUIAutomationSelectionItemPattern_Release(item);
+}
+
+static void test_element_patterns_for_hwnd(HWND hwnd, BOOL nested)
+{
+    IUIAutomationElement *elem = NULL;
+    IUnknown *unk = (IUnknown *)0xdeadbeef;
+    IUIAutomationScrollPattern *scroll;
+    IUIAutomation *uia_iface;
+    HRESULT hr;
+    VARIANT v;
+
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia_iface);
+    ok(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IUIAutomation_ElementFromHandle(uia_iface, hwnd, &elem);
+    ok(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    ok(!!elem, "elem == NULL\n");
+    if (FAILED(hr) || !elem)
+    {
+        IUIAutomation_Release(uia_iface);
+        return;
+    }
+
+    VariantInit(&v);
+    hr = IUIAutomationElement_GetCurrentPropertyValueEx(elem, UIA_ProviderDescriptionPropertyId, TRUE, &v);
+    ok(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    ok(V_VT(&v) == VT_BSTR, "Unexpected VT %d\n", V_VT(&v));
+    if (V_VT(&v) == VT_BSTR)
+        ok(!!wcsstr(V_BSTR(&v), L"Nested") == nested, "Unexpected provider description %s\n",
+                wine_dbgstr_w(V_BSTR(&v)));
+    VariantClear(&v);
+
+    winetest_push_context("value");
+    test_element_value_pattern(elem, hwnd);
+    winetest_pop_context();
+
+    winetest_push_context("scroll");
+    test_element_scroll_pattern(elem, hwnd);
+    winetest_pop_context();
+
+    winetest_push_context("selection item");
+    test_element_selection_item_pattern(elem, hwnd);
+    winetest_pop_context();
+
+    winetest_push_context("unsupported pattern");
+    check_no_pattern(elem, UIA_TogglePatternId, &IID_IUIAutomationTogglePattern);
+    hr = IUIAutomationElement_GetCurrentPattern(elem, 1, &unk);
+    ok(hr == E_INVALIDARG, "Unexpected hr %#lx\n", hr);
+    ok(!unk, "Unexpected pattern %p\n", unk);
+    winetest_pop_context();
+
+    winetest_push_context("released element");
+    if (get_pattern(elem, UIA_ScrollPatternId, &IID_IUIAutomationScrollPattern, (void **)&scroll))
+    {
+        IUIAutomationElement_Release(elem);
+        elem = NULL;
+        hr = IUIAutomationScrollPattern_SetScrollPercent(scroll, 5.0, 6.0);
+        check_pattern_action(hwnd, hr, S_OK, ACTION_SCROLL_SET_SCROLL_PERCENT);
+        check_scroll_pattern_percent(scroll, 5.0, 6.0);
+        IUIAutomationScrollPattern_Release(scroll);
+    }
+    winetest_pop_context();
+
+    if (elem)
+        IUIAutomationElement_Release(elem);
+    IUIAutomation_Release(uia_iface);
+}
+
+static void test_element_patterns_client_proc(void)
+{
+    HWND hwnd = FindWindowA(PATTERN_TEST_CLASS, "Pattern test");
+
+    ok(!!hwnd, "FindWindowA failed, last error %lu\n", GetLastError());
+    if (!hwnd)
+        return;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    test_element_patterns_for_hwnd(hwnd, TRUE);
+    CoUninitialize();
+}
+
+struct pattern_test_window_args
+{
+    HANDLE ready;
+    HANDLE stop;
+    HANDLE thread;
+    HWND hwnd;
+};
+
+static DWORD WINAPI pattern_test_window_thread(LPVOID param)
+{
+    struct pattern_test_window_args *args = param;
+    MSG msg;
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    args->hwnd = create_pattern_test_window();
+    SetEvent(args->ready);
+    while (args->hwnd && MsgWaitForMultipleObjects(1, &args->stop, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+    {
+        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+    }
+    if (args->hwnd)
+        DestroyWindow(args->hwnd);
+    CoUninitialize();
+
+    return 0;
+}
+
+static void stop_pattern_test_window_thread(struct pattern_test_window_args *args)
+{
+    DWORD wait;
+
+    if (args->thread)
+    {
+        SetEvent(args->stop);
+        wait = WaitForSingleObject(args->thread, INFINITE);
+        ok(wait == WAIT_OBJECT_0, "Provider window thread did not exit, wait %#lx\n", wait);
+        CloseHandle(args->thread);
+    }
+    if (args->ready)
+        CloseHandle(args->ready);
+    if (args->stop)
+        CloseHandle(args->stop);
+}
+
+static BOOL start_pattern_test_window_thread(struct pattern_test_window_args *args)
+{
+    HANDLE handles[2];
+    DWORD wait;
+
+    memset(args, 0, sizeof(*args));
+    args->ready = CreateEventA(NULL, FALSE, FALSE, NULL);
+    ok(!!args->ready, "Failed to create the ready event, error %lu\n", GetLastError());
+    args->stop = CreateEventA(NULL, TRUE, FALSE, NULL);
+    ok(!!args->stop, "Failed to create the stop event, error %lu\n", GetLastError());
+    if (args->ready && args->stop)
+    {
+        args->thread = CreateThread(NULL, 0, pattern_test_window_thread, args, 0, NULL);
+        ok(!!args->thread, "Failed to create the window thread, error %lu\n", GetLastError());
+    }
+    if (args->thread)
+    {
+        handles[0] = args->ready;
+        handles[1] = args->thread;
+        wait = WaitForMultipleObjects(ARRAY_SIZE(handles), handles, FALSE, INFINITE);
+        ok(wait == WAIT_OBJECT_0, "Provider window thread did not start, wait %#lx\n", wait);
+        if (wait == WAIT_OBJECT_0 && args->hwnd)
+            return TRUE;
+    }
+
+    stop_pattern_test_window_thread(args);
+    return FALSE;
+}
+
+static void test_element_patterns_disconnect(HWND hwnd)
+{
+    IUnknown *unk = (IUnknown *)0xdeadbeef;
+    IUIAutomationScrollPattern *scroll;
+    IUIAutomationValuePattern *value;
+    IUIAutomationElement *elem = NULL;
+    IUIAutomation *uia_iface;
+    BSTR str;
+    HRESULT hr;
+    double val;
+    LONG ref;
+
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation, (void **)&uia_iface);
+    ok(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IUIAutomation_ElementFromHandle(uia_iface, hwnd, &elem);
+    ok(hr == S_OK, "Unexpected hr %#lx\n", hr);
+    if (FAILED(hr) || !elem)
+    {
+        IUIAutomation_Release(uia_iface);
+        return;
+    }
+
+    ref = pattern_test_prov.ref;
+    get_pattern(elem, UIA_ValuePatternId, &IID_IUIAutomationValuePattern, (void **)&value);
+    get_pattern(elem, UIA_ScrollPatternId, &IID_IUIAutomationScrollPattern, (void **)&scroll);
+    ok(pattern_test_prov.ref > ref, "Unexpected refcnt %ld, was %ld\n", pattern_test_prov.ref, ref);
+
+    /* UiaDisconnectProvider fails inside of a sent message. */
+    PostMessageA(hwnd, WM_PATTERN_DISCONNECT, 0, 0);
+    ok(WaitForSingleObject(pattern_test_prov.disconnected, 10000) == WAIT_OBJECT_0,
+            "Provider was not disconnected\n");
+    ok(pattern_test_prov.disconnect_hr == S_OK, "Unexpected hr %#lx\n", pattern_test_prov.disconnect_hr);
+    wait_pattern_test_refs(ref);
+    ok(pattern_test_prov.ref <= ref, "Unexpected refcnt %ld, was %ld\n", pattern_test_prov.ref, ref);
+
+    if (value)
+    {
+        str = SysAllocString(L"new value");
+        hr = IUIAutomationValuePattern_SetValue(value, str);
+        check_no_pattern_action(hwnd, hr, UIA_E_ELEMENTNOTAVAILABLE);
+        SysFreeString(str);
+        IUIAutomationValuePattern_Release(value);
+    }
+
+    if (scroll)
+    {
+        hr = IUIAutomationScrollPattern_SetScrollPercent(scroll, 1.0, 2.0);
+        check_no_pattern_action(hwnd, hr, UIA_E_ELEMENTNOTAVAILABLE);
+        hr = IUIAutomationScrollPattern_get_CurrentHorizontalScrollPercent(scroll, &val);
+        ok(hr == UIA_E_ELEMENTNOTAVAILABLE, "Unexpected hr %#lx\n", hr);
+        IUIAutomationScrollPattern_Release(scroll);
+    }
+
+    hr = IUIAutomationElement_GetCurrentPattern(elem, UIA_ScrollPatternId, &unk);
+    ok(hr == UIA_E_ELEMENTNOTAVAILABLE, "Unexpected hr %#lx\n", hr);
+    ok(!unk, "Unexpected pattern %p\n", unk);
+
+    IUIAutomationElement_Release(elem);
+    IUIAutomation_Release(uia_iface);
+}
+
+static void test_element_patterns(const char *name)
+{
+    struct pattern_test_window_args args;
+    PROCESS_INFORMATION proc;
+    char cmdline[MAX_PATH];
+    STARTUPINFOA startup;
+    HWND hwnd;
+    BOOL ret;
+
+    pattern_test_prov.IRawElementProviderSimple_iface.lpVtbl = &pattern_test_raw_vtbl;
+    pattern_test_prov.IValueProvider_iface.lpVtbl = &pattern_test_value_vtbl;
+    pattern_test_prov.IScrollProvider_iface.lpVtbl = &pattern_test_scroll_vtbl;
+    pattern_test_prov.ISelectionItemProvider_iface.lpVtbl = &pattern_test_selection_item_vtbl;
+    pattern_test_prov.ref = 1;
+    pattern_test_prov.released = CreateEventA(NULL, FALSE, FALSE, NULL);
+    ok(!!pattern_test_prov.released, "Failed to create the released event, error %lu\n", GetLastError());
+    pattern_test_prov.disconnected = CreateEventA(NULL, FALSE, FALSE, NULL);
+    ok(!!pattern_test_prov.disconnected, "Failed to create the disconnected event, error %lu\n", GetLastError());
+    if (!pattern_test_prov.released || !pattern_test_prov.disconnected)
+        goto exit;
+
+    winetest_push_context("same thread");
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    hwnd = create_pattern_test_window();
+    if (hwnd)
+    {
+        test_element_patterns_for_hwnd(hwnd, FALSE);
+        DestroyWindow(hwnd);
+    }
+    CoUninitialize();
+    winetest_pop_context();
+
+    if (start_pattern_test_window_thread(&args))
+    {
+        winetest_push_context("other thread");
+        CoInitializeEx(NULL, COINIT_MULTITHREADED);
+        test_element_patterns_for_hwnd(args.hwnd, TRUE);
+        CoUninitialize();
+        winetest_pop_context();
+
+        SendMessageA(args.hwnd, WM_PATTERN_GET_CALLS, 0, 0);
+        reset_pattern_test_provider(args.hwnd);
+        winetest_push_context("other process");
+        sprintf(cmdline, "\"%s\" uiautomation element_patterns_client_proc", name);
+        memset(&startup, 0, sizeof(startup));
+        startup.cb = sizeof(startup);
+        ret = CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &proc);
+        ok(ret, "CreateProcessA failed, error %lu\n", GetLastError());
+        if (ret)
+        {
+            wait_child_process(proc.hProcess);
+            CloseHandle(proc.hThread);
+            CloseHandle(proc.hProcess);
+        }
+        winetest_pop_context();
+        stop_pattern_test_window_thread(&args);
+    }
+
+    wait_pattern_test_refs(1);
+    ok(pattern_test_prov.ref == 1, "Unexpected refcnt %ld\n", pattern_test_prov.ref);
+
+    if (pUiaDisconnectProvider)
+    {
+        if (start_pattern_test_window_thread(&args))
+        {
+            winetest_push_context("disconnected provider");
+            CoInitializeEx(NULL, COINIT_MULTITHREADED);
+            test_element_patterns_disconnect(args.hwnd);
+            CoUninitialize();
+            winetest_pop_context();
+            stop_pattern_test_window_thread(&args);
+        }
+    }
+    else
+        win_skip("UiaDisconnectProvider not exported by uiautomationcore.dll\n");
+
+    UnregisterClassA(PATTERN_TEST_CLASS, NULL);
+
+exit:
+    if (pattern_test_prov.disconnected)
+        CloseHandle(pattern_test_prov.disconnected);
+    if (pattern_test_prov.released)
+        CloseHandle(pattern_test_prov.released);
+}
+#endif
+
 static void test_GetFocusedElement(IUIAutomation *uia_iface)
 {
     struct Provider_prop_override prop_override;
@@ -18665,6 +19710,734 @@ static void launch_test_process(const char *name, const char *test_name)
 #endif
 }
 
+#ifdef __LIBERNT__
+struct uia_hwnd_tree_windows
+{
+    HANDLE ready;
+    HANDLE stop;
+    HWND parent;
+    HWND child_first;
+    HWND child_hidden;
+    HWND child_last;
+    HWND owned_first;
+    HWND owned_hidden;
+    HWND owned_last;
+};
+
+static DWORD WINAPI uia_hwnd_tree_window_thread(void *arg)
+{
+    struct uia_hwnd_tree_windows *wnds = arg;
+    WNDCLASSW cls = { 0 };
+    MSG msg;
+
+    cls.lpfnWndProc = DefWindowProcW;
+    cls.hInstance = GetModuleHandleW(NULL);
+    cls.lpszClassName = L"LiberNT_UiaTreeParent";
+    RegisterClassW(&cls);
+    cls.lpszClassName = L"LiberNT_UiaTreeChild";
+    RegisterClassW(&cls);
+    cls.lpszClassName = L"LiberNT_UiaTreeOwned";
+    RegisterClassW(&cls);
+
+    wnds->parent = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeParent", L"parent", WS_POPUP | WS_VISIBLE,
+            0, 0, 200, 200, NULL, NULL, NULL, NULL);
+    wnds->child_first = CreateWindowW(L"LiberNT_UiaTreeChild", L"first", WS_CHILD | WS_VISIBLE,
+            0, 0, 50, 50, wnds->parent, NULL, NULL, NULL);
+    wnds->child_hidden = CreateWindowW(L"LiberNT_UiaTreeChild", L"hidden", WS_CHILD,
+            50, 0, 50, 50, wnds->parent, NULL, NULL, NULL);
+    wnds->child_last = CreateWindowW(L"LiberNT_UiaTreeChild", L"last", WS_CHILD | WS_VISIBLE,
+            100, 0, 50, 50, wnds->parent, NULL, NULL, NULL);
+    wnds->owned_last = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeOwned", L"owned last", WS_POPUP | WS_VISIBLE,
+            0, 0, 50, 50, wnds->parent, NULL, NULL, NULL);
+    wnds->owned_hidden = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeOwned", L"owned hidden", WS_POPUP,
+            0, 0, 50, 50, wnds->parent, NULL, NULL, NULL);
+    wnds->owned_first = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeOwned", L"owned first", WS_POPUP | WS_VISIBLE,
+            0, 0, 50, 50, wnds->parent, NULL, NULL, NULL);
+
+    SetWindowPos(wnds->child_first, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetWindowPos(wnds->child_hidden, wnds->child_first, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetWindowPos(wnds->child_last, wnds->child_hidden, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+
+    SetEvent(wnds->ready);
+
+    for (;;)
+    {
+        DWORD res = MsgWaitForMultipleObjects(1, &wnds->stop, FALSE, INFINITE, QS_ALLINPUT);
+
+        if (res != WAIT_OBJECT_0 + 1)
+            break;
+
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    DestroyWindow(wnds->owned_last);
+    DestroyWindow(wnds->owned_hidden);
+    DestroyWindow(wnds->owned_first);
+    DestroyWindow(wnds->parent);
+    UnregisterClassW(L"LiberNT_UiaTreeOwned", GetModuleHandleW(NULL));
+    UnregisterClassW(L"LiberNT_UiaTreeChild", GetModuleHandleW(NULL));
+    UnregisterClassW(L"LiberNT_UiaTreeParent", GetModuleHandleW(NULL));
+    return 0;
+}
+
+#define UIA_HWND_TREE_OWNED_WINDOWS 2
+#define UIA_HWND_TREE_BOUNDARY_ELEMENTS 4096
+
+struct uia_hwnd_tree_many
+{
+    HANDLE ready;
+    HANDLE stop;
+    HWND parent;
+    HWND bottom_child;
+    HWND owned_first;
+    HWND owned_last;
+    int children;
+    int created;
+};
+
+static DWORD WINAPI uia_hwnd_tree_many_thread(void *arg)
+{
+    struct uia_hwnd_tree_many *many = arg;
+    WNDCLASSW cls = { 0 };
+    MSG msg;
+    int i;
+
+    cls.lpfnWndProc = DefWindowProcW;
+    cls.hInstance = GetModuleHandleW(NULL);
+    cls.lpszClassName = L"LiberNT_UiaTreeManyParent";
+    RegisterClassW(&cls);
+    cls.lpszClassName = L"LiberNT_UiaTreeManyChild";
+    RegisterClassW(&cls);
+    cls.lpszClassName = L"LiberNT_UiaTreeManyOwned";
+    RegisterClassW(&cls);
+
+    many->parent = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeManyParent", L"parent", WS_POPUP | WS_VISIBLE,
+            0, 0, 200, 200, NULL, NULL, NULL, NULL);
+    many->owned_last = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeManyOwned", L"owned last", WS_POPUP | WS_VISIBLE,
+            0, 0, 50, 50, many->parent, NULL, NULL, NULL);
+    many->owned_first = CreateWindowExW(WS_EX_NOACTIVATE, L"LiberNT_UiaTreeManyOwned", L"owned first", WS_POPUP | WS_VISIBLE,
+            0, 0, 50, 50, many->parent, NULL, NULL, NULL);
+
+    for (i = 0; i < many->children; i++)
+    {
+        HWND child = CreateWindowW(L"LiberNT_UiaTreeManyChild", L"child", WS_CHILD | WS_VISIBLE,
+                0, 0, 10, 10, many->parent, NULL, NULL, NULL);
+
+        if (!child)
+            break;
+
+        many->bottom_child = child;
+        many->created++;
+    }
+
+    if (many->owned_first && many->owned_last)
+        SetWindowPos(many->owned_last, many->owned_first, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+
+    if (many->bottom_child)
+        SetWindowPos(many->bottom_child, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+
+    SetEvent(many->ready);
+
+    for (;;)
+    {
+        DWORD res = MsgWaitForMultipleObjects(1, &many->stop, FALSE, INFINITE, QS_ALLINPUT);
+
+        if (res != WAIT_OBJECT_0 + 1)
+            break;
+
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    DestroyWindow(many->owned_last);
+    DestroyWindow(many->owned_first);
+    DestroyWindow(many->parent);
+    UnregisterClassW(L"LiberNT_UiaTreeManyOwned", GetModuleHandleW(NULL));
+    UnregisterClassW(L"LiberNT_UiaTreeManyChild", GetModuleHandleW(NULL));
+    UnregisterClassW(L"LiberNT_UiaTreeManyParent", GetModuleHandleW(NULL));
+    return 0;
+}
+
+struct uia_hwnd_tree_owned
+{
+    HWND owner;
+    int count;
+};
+
+static BOOL CALLBACK uia_hwnd_tree_count_owned_proc(HWND hwnd, LPARAM lparam)
+{
+    struct uia_hwnd_tree_owned *owned = (struct uia_hwnd_tree_owned *)lparam;
+
+    if (GetWindow(hwnd, GW_OWNER) == owned->owner && IsWindowVisible(hwnd))
+        owned->count++;
+
+    return TRUE;
+}
+
+static int uia_hwnd_tree_count_visible_children(HWND parent, HWND *prev_last, HWND *last)
+{
+    HWND hwnd, prev = NULL;
+    int count = 0;
+
+    *prev_last = NULL;
+    *last = NULL;
+
+    for (hwnd = GetWindow(parent, GW_CHILD); hwnd; hwnd = GetWindow(hwnd, GW_HWNDNEXT))
+    {
+        if (!IsWindowVisible(hwnd))
+            continue;
+
+        prev = *last;
+        *last = hwnd;
+        count++;
+    }
+
+    *prev_last = prev;
+    return count;
+}
+
+static HWND uia_hwnd_tree_element_hwnd(IUIAutomationElement *elem)
+{
+    HWND hwnd = NULL;
+    HRESULT hr;
+    VARIANT v;
+
+    VariantInit(&v);
+    hr = IUIAutomationElement_GetCurrentPropertyValueEx(elem, UIA_NativeWindowHandlePropertyId, TRUE, &v);
+    ok(hr == S_OK, "GetCurrentPropertyValueEx: unexpected hr %#lx.\n", hr);
+    ok(V_VT(&v) == VT_I4, "Unexpected vt %d.\n", V_VT(&v));
+    if (SUCCEEDED(hr) && V_VT(&v) == VT_I4)
+        hwnd = UlongToHandle(V_I4(&v));
+    VariantClear(&v);
+    return hwnd;
+}
+
+static int uia_hwnd_tree_walk(IUIAutomationTreeWalker *walker, IUIAutomationElement *parent, BOOL forward,
+        HWND *hwnds, int max_hwnds)
+{
+    IUIAutomationElement *elem = NULL, *next;
+    int count = 0;
+    HRESULT hr;
+
+    if (forward)
+        hr = IUIAutomationTreeWalker_GetFirstChildElement(walker, parent, &elem);
+    else
+        hr = IUIAutomationTreeWalker_GetLastChildElement(walker, parent, &elem);
+    ok(hr == S_OK, "%s child: unexpected hr %#lx.\n", forward ? "First" : "Last", hr);
+
+    while (SUCCEEDED(hr) && elem && count < max_hwnds)
+    {
+        hwnds[count++] = uia_hwnd_tree_element_hwnd(elem);
+        next = NULL;
+        if (forward)
+            hr = IUIAutomationTreeWalker_GetNextSiblingElement(walker, elem, &next);
+        else
+            hr = IUIAutomationTreeWalker_GetPreviousSiblingElement(walker, elem, &next);
+        ok(hr == S_OK, "%s sibling %d: unexpected hr %#lx.\n", forward ? "Next" : "Previous", count, hr);
+        IUIAutomationElement_Release(elem);
+        elem = next;
+    }
+
+    if (elem)
+        IUIAutomationElement_Release(elem);
+    return count;
+}
+
+static int uia_hwnd_tree_find_all(IUIAutomation *uia_iface, IUIAutomationElement *parent, PROPERTYID prop_id,
+        VARIANT *v, HWND *hwnds, int max_hwnds)
+{
+    IUIAutomationElementArray *array = NULL;
+    IUIAutomationCondition *cond = NULL;
+    IUIAutomationElement *elem;
+    int length = -1, i;
+    HRESULT hr;
+
+    hr = IUIAutomation_CreatePropertyCondition(uia_iface, prop_id, *v, &cond);
+    ok(hr == S_OK, "CreatePropertyCondition %d: unexpected hr %#lx.\n", prop_id, hr);
+    ok(!!cond, "cond == NULL\n");
+    if (FAILED(hr) || !cond)
+        return -1;
+
+    hr = IUIAutomationElement_FindAll(parent, TreeScope_Children, cond, &array);
+    ok(hr == S_OK, "FindAll %d: unexpected hr %#lx.\n", prop_id, hr);
+    ok(!!array, "FindAll %d: array == NULL\n", prop_id);
+    if (SUCCEEDED(hr) && array)
+    {
+        hr = IUIAutomationElementArray_get_Length(array, &length);
+        ok(hr == S_OK, "get_Length: unexpected hr %#lx.\n", hr);
+        for (i = 0; i < length && i < max_hwnds; i++)
+        {
+            elem = NULL;
+            hr = IUIAutomationElementArray_GetElement(array, i, &elem);
+            ok(hr == S_OK, "GetElement %d: unexpected hr %#lx.\n", i, hr);
+            hwnds[i] = elem ? uia_hwnd_tree_element_hwnd(elem) : NULL;
+            if (elem)
+                IUIAutomationElement_Release(elem);
+        }
+        IUIAutomationElementArray_Release(array);
+    }
+
+    IUIAutomationCondition_Release(cond);
+    return length;
+}
+
+static HWND uia_hwnd_tree_find_first(IUIAutomation *uia_iface, IUIAutomationElement *parent, PROPERTYID prop_id,
+        VARIANT *v)
+{
+    IUIAutomationCondition *cond = NULL;
+    IUIAutomationElement *elem = NULL;
+    HWND hwnd = NULL;
+    HRESULT hr;
+
+    hr = IUIAutomation_CreatePropertyCondition(uia_iface, prop_id, *v, &cond);
+    ok(hr == S_OK, "CreatePropertyCondition %d: unexpected hr %#lx.\n", prop_id, hr);
+    if (FAILED(hr) || !cond)
+        return NULL;
+
+    hr = IUIAutomationElement_FindFirst(parent, TreeScope_Children, cond, &elem);
+    ok(hr == S_OK, "FindFirst %d: unexpected hr %#lx.\n", prop_id, hr);
+    if (elem)
+    {
+        hwnd = uia_hwnd_tree_element_hwnd(elem);
+        IUIAutomationElement_Release(elem);
+    }
+
+    IUIAutomationCondition_Release(cond);
+    return hwnd;
+}
+
+static void test_uia_string_condition(void)
+{
+    static const struct
+    {
+        const WCHAR *prov_val;
+        UINT prov_len;
+        const WCHAR *cond_val;
+        UINT cond_len;
+        BOOL match;
+    } tests[] =
+    {
+        { L"abc", 3, L"abc", 3, TRUE },
+        { L"abc", 3, L"ABC", 3, FALSE },
+        { L"abc", 3, L"abcd", 4, FALSE },
+        { L"abcd", 4, L"abc", 3, FALSE },
+        { L"abc", 3, L"abc\0x", 5, TRUE },
+        { L"abc\0x", 5, L"abc", 3, TRUE },
+        { L"abc\0x", 5, L"abc\0x", 5, TRUE },
+        { L"abc\0x", 5, L"abc\0y", 5, TRUE },
+        { L"", 0, L"", 0, TRUE },
+        { L"", 0, L"\0x", 2, TRUE },
+        { L"abc", 3, L"", 0, FALSE },
+    };
+    struct Provider_prop_override prop_override;
+    IUIAutomationPropertyCondition *prop_cond_iface;
+    struct UiaPropertyCondition prop_cond;
+    IUIAutomationCondition *cond = NULL;
+    struct UiaCacheRequest cache_req;
+    IUIAutomation *uia_iface = NULL;
+    LONG idx[2] = { 0, 0 };
+    HUIANODE node, node2;
+    SAFEARRAY *out_req;
+    BSTR tree_struct;
+    VARIANT v, v2;
+    HRESULT hr;
+    int i;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(hr == S_OK, "CoInitializeEx: unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    initialize_provider(&Provider, ProviderOptions_ServerSideProvider, NULL, TRUE);
+    node = NULL;
+    hr = UiaNodeFromProvider(&Provider.IRawElementProviderSimple_iface, &node);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(!!node, "node == NULL\n");
+
+    for (i = 0; node && i < ARRAY_SIZE(tests); i++)
+    {
+        winetest_push_context("string test %d", i);
+        V_VT(&v) = VT_BSTR;
+        V_BSTR(&v) = SysAllocStringLen(tests[i].prov_val, tests[i].prov_len);
+        set_property_override(&prop_override, UIA_AutomationIdPropertyId, &v);
+        set_provider_prop_override(&Provider, &prop_override, 1);
+
+        V_VT(&v) = VT_BSTR;
+        V_BSTR(&v) = SysAllocStringLen(tests[i].cond_val, tests[i].cond_len);
+        set_property_condition(&prop_cond, UIA_AutomationIdPropertyId, &v, PropertyConditionFlags_None);
+        set_cache_request(&cache_req, (struct UiaCondition *)&prop_cond, TreeScope_Element, NULL, 0, NULL, 0,
+                AutomationElementMode_Full);
+
+        tree_struct = NULL; out_req = NULL;
+        hr = UiaGetUpdatedCache(node, &cache_req, NormalizeState_View, NULL, &out_req, &tree_struct);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ok(!!out_req == tests[i].match, "Unexpected match %d.\n", !!out_req);
+        if (out_req)
+        {
+            VariantInit(&v2);
+            hr = SafeArrayGetElement(out_req, idx, &v2);
+            ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+            node2 = NULL;
+            hr = UiaHUiaNodeFromVariant(&v2, &node2);
+            ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+            ok(!!node2, "node2 == NULL\n");
+            if (node2)
+                UiaNodeRelease(node2);
+            VariantClear(&v2);
+        }
+
+        SafeArrayDestroy(out_req);
+        SysFreeString(tree_struct);
+        VariantClear(&v);
+        winetest_pop_context();
+    }
+    set_provider_prop_override(&Provider, NULL, 0);
+    if (node)
+        UiaNodeRelease(node);
+    flush_method_sequence();
+
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation,
+            (void **)&uia_iface);
+    ok(hr == S_OK, "Failed to create IUIAutomation interface, hr %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        V_VT(&v) = VT_BSTR;
+        V_BSTR(&v) = SysAllocStringLen(L"abc\0x", 5);
+        hr = IUIAutomation_CreatePropertyCondition(uia_iface, UIA_AutomationIdPropertyId, v, &cond);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ok(!!cond, "cond == NULL\n");
+        VariantClear(&v);
+        if (SUCCEEDED(hr) && cond)
+        {
+            prop_cond_iface = NULL;
+            hr = IUIAutomationCondition_QueryInterface(cond, &IID_IUIAutomationPropertyCondition,
+                    (void **)&prop_cond_iface);
+            ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+            ok(!!prop_cond_iface, "prop_cond_iface == NULL\n");
+            if (SUCCEEDED(hr) && prop_cond_iface)
+            {
+                VariantInit(&v);
+                hr = IUIAutomationPropertyCondition_get_PropertyValue(prop_cond_iface, &v);
+                ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+                ok(V_VT(&v) == VT_BSTR, "Unexpected vt %d.\n", V_VT(&v));
+                if (SUCCEEDED(hr) && V_VT(&v) == VT_BSTR)
+                    ok(SysStringLen(V_BSTR(&v)) == 5, "Unexpected length %u.\n", SysStringLen(V_BSTR(&v)));
+                VariantClear(&v);
+                IUIAutomationPropertyCondition_Release(prop_cond_iface);
+            }
+            IUIAutomationCondition_Release(cond);
+        }
+        IUIAutomation_Release(uia_iface);
+    }
+
+    CoUninitialize();
+}
+
+static void test_uia_hwnd_tree_boundary(IUIAutomation *uia_iface, IUIAutomationTreeWalker *walker, int children)
+{
+    static struct uia_hwnd_tree_many many;
+    IUIAutomationElement *parent = NULL, *elem = NULL, *sibling = NULL;
+    struct uia_hwnd_tree_owned owned;
+    HWND prev_last, last, hwnd;
+    HANDLE thread = NULL, handles[2];
+    DWORD wait;
+    BOOL windows_ok;
+    int count;
+    HRESULT hr;
+
+    memset(&many, 0, sizeof(many));
+    many.children = children;
+    many.ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(!!many.ready, "Failed to create the ready event, error %lu.\n", GetLastError());
+    many.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(!!many.stop, "Failed to create the stop event, error %lu.\n", GetLastError());
+    if (!many.ready || !many.stop)
+        goto close_events;
+    thread = CreateThread(NULL, 0, uia_hwnd_tree_many_thread, &many, 0, NULL);
+    ok(!!thread, "Failed to create the window thread, error %lu.\n", GetLastError());
+    if (!thread)
+        goto close_events;
+    handles[0] = many.ready;
+    handles[1] = thread;
+    wait = WaitForMultipleObjects(ARRAY_SIZE(handles), handles, FALSE, INFINITE);
+    ok(wait == WAIT_OBJECT_0, "Window thread did not start, wait %#lx.\n", wait);
+    windows_ok = wait == WAIT_OBJECT_0 && many.parent && many.owned_first && many.owned_last &&
+            many.bottom_child && many.created == children;
+    ok(windows_ok, "Failed to create the test windows.\n");
+    if (!windows_ok)
+        goto exit;
+
+    for (hwnd = many.owned_first; hwnd && hwnd != many.owned_last; hwnd = GetWindow(hwnd, GW_HWNDNEXT))
+        ;
+    ok(hwnd == many.owned_last, "Unexpected owned window order.\n");
+
+    count = uia_hwnd_tree_count_visible_children(many.parent, &prev_last, &last);
+    ok(count == children, "Unexpected visible child count %d.\n", count);
+    ok(last == many.bottom_child, "Unexpected bottom child %p, expected %p.\n", last, many.bottom_child);
+
+    owned.owner = many.parent;
+    owned.count = 0;
+    EnumWindows(uia_hwnd_tree_count_owned_proc, (LPARAM)&owned);
+    ok(owned.count == UIA_HWND_TREE_OWNED_WINDOWS, "Unexpected visible owned count %d.\n", owned.count);
+
+    hr = IUIAutomation_ElementFromHandle(uia_iface, many.parent, &parent);
+    ok(hr == S_OK, "ElementFromHandle: unexpected hr %#lx.\n", hr);
+    if (!parent)
+        goto exit;
+
+    hr = IUIAutomationTreeWalker_GetLastChildElement(walker, parent, &elem);
+    ok(hr == S_OK, "GetLastChildElement: unexpected hr %#lx.\n", hr);
+    ok(!!elem, "GetLastChildElement: elem == NULL\n");
+    if (elem)
+    {
+        hwnd = uia_hwnd_tree_element_hwnd(elem);
+        ok(hwnd == many.bottom_child, "Last child: got %p, expected %p.\n", hwnd, many.bottom_child);
+
+        hr = IUIAutomationTreeWalker_GetPreviousSiblingElement(walker, elem, &sibling);
+        ok(hr == S_OK, "GetPreviousSiblingElement: unexpected hr %#lx.\n", hr);
+        ok(!!sibling, "GetPreviousSiblingElement: sibling == NULL\n");
+        if (sibling)
+        {
+            hwnd = uia_hwnd_tree_element_hwnd(sibling);
+            ok(hwnd == prev_last, "Previous sibling: got %p, expected %p.\n", hwnd, prev_last);
+            IUIAutomationElement_Release(sibling);
+        }
+
+        IUIAutomationElement_Release(elem);
+        elem = NULL;
+    }
+
+    hr = IUIAutomationTreeWalker_GetFirstChildElement(walker, parent, &elem);
+    ok(hr == S_OK, "GetFirstChildElement: unexpected hr %#lx.\n", hr);
+    ok(!!elem, "GetFirstChildElement: elem == NULL\n");
+    if (elem)
+    {
+        hwnd = uia_hwnd_tree_element_hwnd(elem);
+        ok(hwnd == many.owned_first, "First child: got %p, expected %p.\n", hwnd, many.owned_first);
+        IUIAutomationElement_Release(elem);
+        elem = NULL;
+    }
+
+exit:
+    if (parent)
+        IUIAutomationElement_Release(parent);
+
+    SetEvent(many.stop);
+    wait = WaitForSingleObject(thread, INFINITE);
+    ok(wait == WAIT_OBJECT_0, "Window thread did not exit, wait %#lx.\n", wait);
+    CloseHandle(thread);
+
+close_events:
+    if (many.ready)
+        CloseHandle(many.ready);
+    if (many.stop)
+        CloseHandle(many.stop);
+}
+
+static void test_uia_hwnd_tree(void)
+{
+    static const WCHAR child_class_nul[] = L"LiberNT_UiaTreeChild\0x";
+    static const int boundary_children[] =
+    {
+        UIA_HWND_TREE_BOUNDARY_ELEMENTS - UIA_HWND_TREE_OWNED_WINDOWS,
+        UIA_HWND_TREE_BOUNDARY_ELEMENTS - UIA_HWND_TREE_OWNED_WINDOWS + 1,
+    };
+    static struct uia_hwnd_tree_windows wnds;
+    IUIAutomationElement *root = NULL, *parent = NULL, *elem = NULL, *child = NULL;
+    IUIAutomationTreeWalker *walker = NULL;
+    IUIAutomationCondition *cond = NULL;
+    IUIAutomation *uia_iface = NULL;
+    HWND expected[4], hwnds[8], hwnd;
+    HANDLE thread = NULL;
+    DWORD wait;
+    BOOL windows_ok;
+    int expected_count = ARRAY_SIZE(expected), max_hwnds = ARRAY_SIZE(hwnds), count, i;
+    HRESULT hr;
+    VARIANT v;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(hr == S_OK, "CoInitializeEx: unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation,
+            (void **)&uia_iface);
+    ok(hr == S_OK, "Failed to create IUIAutomation interface, hr %#lx\n", hr);
+    if (FAILED(hr))
+    {
+        CoUninitialize();
+        return;
+    }
+    UiaRegisterProviderCallback(NULL);
+
+    memset(&wnds, 0, sizeof(wnds));
+    wnds.ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(!!wnds.ready, "Failed to create the ready event, error %lu.\n", GetLastError());
+    wnds.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(!!wnds.stop, "Failed to create the stop event, error %lu.\n", GetLastError());
+    if (!wnds.ready || !wnds.stop)
+        goto close_events;
+    thread = CreateThread(NULL, 0, uia_hwnd_tree_window_thread, &wnds, 0, NULL);
+    ok(!!thread, "Failed to create the window thread, error %lu.\n", GetLastError());
+    if (!thread)
+        goto close_events;
+    wait = WaitForSingleObject(wnds.ready, 5000);
+    ok(wait == WAIT_OBJECT_0, "Window thread did not start, wait %#lx.\n", wait);
+    windows_ok = wait == WAIT_OBJECT_0 && wnds.parent && wnds.child_first && wnds.child_hidden &&
+            wnds.child_last && wnds.owned_first && wnds.owned_hidden && wnds.owned_last;
+    ok(windows_ok, "Failed to create the test windows.\n");
+    if (!windows_ok)
+        goto exit;
+    ok(GetWindow(wnds.parent, GW_CHILD) == wnds.child_first, "Unexpected first child.\n");
+    ok(GetWindow(wnds.child_first, GW_HWNDNEXT) == wnds.child_hidden, "Unexpected second child.\n");
+    ok(GetWindow(wnds.child_hidden, GW_HWNDNEXT) == wnds.child_last, "Unexpected third child.\n");
+    ok(GetWindow(wnds.owned_first, GW_OWNER) == wnds.parent, "Unexpected owner.\n");
+    ok(GetWindow(wnds.owned_last, GW_OWNER) == wnds.parent, "Unexpected owner.\n");
+    for (hwnd = wnds.owned_first; hwnd && hwnd != wnds.owned_last; hwnd = GetWindow(hwnd, GW_HWNDNEXT))
+        ;
+    ok(hwnd == wnds.owned_last, "Unexpected owned window order.\n");
+
+    expected[0] = wnds.owned_first;
+    expected[1] = wnds.owned_last;
+    expected[2] = wnds.child_first;
+    expected[3] = wnds.child_last;
+
+    hr = IUIAutomation_ElementFromHandle(uia_iface, wnds.parent, &parent);
+    ok(hr == S_OK, "ElementFromHandle: unexpected hr %#lx.\n", hr);
+    hr = IUIAutomation_get_RawViewCondition(uia_iface, &cond);
+    ok(hr == S_OK, "get_RawViewCondition: unexpected hr %#lx.\n", hr);
+    hr = IUIAutomation_CreateTreeWalker(uia_iface, cond, &walker);
+    ok(hr == S_OK, "CreateTreeWalker: unexpected hr %#lx.\n", hr);
+    hr = IUIAutomation_GetRootElement(uia_iface, &root);
+    ok(hr == S_OK, "GetRootElement: unexpected hr %#lx.\n", hr);
+    if (!parent || !walker || !root)
+        goto exit;
+
+    memset(hwnds, 0, sizeof(hwnds));
+    count = uia_hwnd_tree_walk(walker, parent, TRUE, hwnds, max_hwnds);
+    ok(count == expected_count, "Forward walk: unexpected count %d.\n", count);
+    for (i = 0; i < count && i < expected_count; i++)
+        ok(hwnds[i] == expected[i], "Forward walk %d: got %p, expected %p.\n", i, hwnds[i], expected[i]);
+
+    memset(hwnds, 0, sizeof(hwnds));
+    count = uia_hwnd_tree_walk(walker, parent, FALSE, hwnds, max_hwnds);
+    ok(count == expected_count, "Backward walk: unexpected count %d.\n", count);
+    for (i = 0; i < count && i < expected_count; i++)
+        ok(hwnds[i] == expected[expected_count - 1 - i], "Backward walk %d: got %p, expected %p.\n",
+                i, hwnds[i], expected[expected_count - 1 - i]);
+
+    hr = IUIAutomation_ElementFromHandle(uia_iface, wnds.child_first, &elem);
+    ok(hr == S_OK, "ElementFromHandle child: unexpected hr %#lx.\n", hr);
+    ok(!!elem, "ElementFromHandle child: elem == NULL\n");
+    if (elem)
+    {
+        hr = IUIAutomationTreeWalker_GetFirstChildElement(walker, elem, &child);
+        ok(hr == S_OK, "Childless first child: unexpected hr %#lx.\n", hr);
+        ok(!child, "Childless first child: got %p, expected NULL.\n", child);
+        if (child)
+        {
+            IUIAutomationElement_Release(child);
+            child = NULL;
+        }
+
+        IUIAutomationElement_Release(elem);
+        elem = NULL;
+    }
+
+    V_VT(&v) = VT_BSTR;
+    V_BSTR(&v) = SysAllocString(L"LiberNT_UiaTreeParent");
+    hwnd = uia_hwnd_tree_find_first(uia_iface, root, UIA_ClassNamePropertyId, &v);
+    ok(hwnd == wnds.parent, "Desktop FindFirst parent: got %p, expected %p.\n", hwnd, wnds.parent);
+    VariantClear(&v);
+
+    V_VT(&v) = VT_BSTR;
+    V_BSTR(&v) = SysAllocString(L"LiberNT_UiaTreeOwned");
+    hwnd = uia_hwnd_tree_find_first(uia_iface, root, UIA_ClassNamePropertyId, &v);
+    ok(!hwnd, "Desktop FindFirst owned: got %p, expected NULL.\n", hwnd);
+    VariantClear(&v);
+
+    V_VT(&v) = VT_BSTR;
+    V_BSTR(&v) = SysAllocString(L"LiberNT_UiaTreeChild");
+    memset(hwnds, 0, sizeof(hwnds));
+    count = uia_hwnd_tree_find_all(uia_iface, parent, UIA_ClassNamePropertyId, &v, hwnds, max_hwnds);
+    ok(count == 2, "String FindAll: unexpected count %d.\n", count);
+    ok(hwnds[0] == wnds.child_first, "String FindAll 0: got %p.\n", hwnds[0]);
+    ok(hwnds[1] == wnds.child_last, "String FindAll 1: got %p.\n", hwnds[1]);
+    VariantClear(&v);
+
+    V_VT(&v) = VT_BSTR;
+    V_BSTR(&v) = SysAllocStringLen(child_class_nul, ARRAY_SIZE(child_class_nul) - 1);
+    count = uia_hwnd_tree_find_all(uia_iface, parent, UIA_ClassNamePropertyId, &v, hwnds, max_hwnds);
+    ok(count == 2, "String FindAll with embedded NUL: unexpected count %d.\n", count);
+    VariantClear(&v);
+
+    V_VT(&v) = VT_BSTR;
+    V_BSTR(&v) = SysAllocString(L"LiberNT_UiaTreeNoSuchClass");
+    count = uia_hwnd_tree_find_all(uia_iface, parent, UIA_ClassNamePropertyId, &v, hwnds, max_hwnds);
+    ok(count == 0, "String FindAll with no match: unexpected count %d.\n", count);
+    VariantClear(&v);
+
+    V_VT(&v) = VT_I4;
+    V_I4(&v) = GetCurrentProcessId();
+    memset(hwnds, 0, sizeof(hwnds));
+    count = uia_hwnd_tree_find_all(uia_iface, parent, UIA_ProcessIdPropertyId, &v, hwnds, max_hwnds);
+    ok(count == expected_count, "Int FindAll: unexpected count %d.\n", count);
+    for (i = 0; i < count && i < expected_count; i++)
+        ok(hwnds[i] == expected[i], "Int FindAll %d: got %p, expected %p.\n", i, hwnds[i], expected[i]);
+
+    V_VT(&v) = VT_I4;
+    V_I4(&v) = 0;
+    count = uia_hwnd_tree_find_all(uia_iface, parent, UIA_ProcessIdPropertyId, &v, hwnds, max_hwnds);
+    ok(count == 0, "Int FindAll with no match: unexpected count %d.\n", count);
+
+    for (i = 0; i < ARRAY_SIZE(boundary_children); i++)
+    {
+        winetest_push_context("boundary %d", i);
+        test_uia_hwnd_tree_boundary(uia_iface, walker, boundary_children[i]);
+        winetest_pop_context();
+    }
+
+exit:
+    if (elem)
+        IUIAutomationElement_Release(elem);
+    if (child)
+        IUIAutomationElement_Release(child);
+    if (root)
+        IUIAutomationElement_Release(root);
+    if (walker)
+        IUIAutomationTreeWalker_Release(walker);
+    if (cond)
+        IUIAutomationCondition_Release(cond);
+    if (parent)
+        IUIAutomationElement_Release(parent);
+
+    SetEvent(wnds.stop);
+    wait = WaitForSingleObject(thread, 5000);
+    ok(wait == WAIT_OBJECT_0, "Window thread did not exit, wait %#lx.\n", wait);
+    if (wait != WAIT_OBJECT_0)
+        goto done;
+    CloseHandle(thread);
+
+close_events:
+    if (wnds.ready)
+        CloseHandle(wnds.ready);
+    if (wnds.stop)
+        CloseHandle(wnds.stop);
+
+done:
+    IUIAutomation_Release(uia_iface);
+    CoUninitialize();
+}
+#endif
+
 START_TEST(uiautomation)
 {
     HMODULE uia_dll = LoadLibraryA("uiautomationcore.dll");
@@ -18697,6 +20470,16 @@ START_TEST(uiautomation)
             test_UiaRegisterProviderCallback();
         else if (!strcmp(argv[2], "UiaAddEvent_client_proc"))
             test_UiaAddEvent_client_proc();
+#ifdef __LIBERNT__
+        else if (!strcmp(argv[2], "HwndTree"))
+            test_uia_hwnd_tree();
+        else if (!strcmp(argv[2], "StringCondition"))
+            test_uia_string_condition();
+        else if (!strcmp(argv[2], "element_patterns"))
+            test_element_patterns(argv[0]);
+        else if (!strcmp(argv[2], "element_patterns_client_proc"))
+            test_element_patterns_client_proc();
+#endif
 
         FreeLibrary(uia_dll);
         return;
@@ -18712,10 +20495,17 @@ START_TEST(uiautomation)
     test_UiaHUiaNodeFromVariant();
     launch_test_process(argv[0], "UiaNodeFromHandle");
     launch_test_process(argv[0], "UiaRegisterProviderCallback");
+#ifdef __LIBERNT__
+    launch_test_process(argv[0], "element_patterns");
+#endif
     test_UiaGetUpdatedCache();
     test_UiaNavigate();
     test_UiaFind();
     test_CUIAutomation();
+#ifdef __LIBERNT__
+    test_uia_hwnd_tree();
+    test_uia_string_condition();
+#endif
     test_default_clientside_providers();
     test_UiaGetRootNode();
     test_UiaNodeFromFocus();
