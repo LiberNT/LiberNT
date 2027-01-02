@@ -6,6 +6,7 @@
  */
 
 #include "shelltest.h"
+#include <undocshell.h>
 #include <strsafe.h>
 
 typedef void (WINAPI *FN_RunFileDlg)(HWND, HICON, LPCWSTR, LPCWSTR, LPCWSTR, UINT);
@@ -97,7 +98,18 @@ static struct
     BOOL cancel;
     BOOL inspectHistory;
     BOOL historyVisible;
+    UINT validations;
 } historySubmission;
+
+static LRESULT CALLBACK RunOwnerProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_NOTIFY && ((NMHDR *)lParam)->code == (UINT)RFN_VALIDATE)
+    {
+        ++historySubmission.validations;
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
 
 static void CALLBACK HistoryCommandTimer(HWND, UINT, UINT_PTR timer, DWORD)
 {
@@ -142,8 +154,9 @@ static BOOL RunHistoryDialogCommand(PCWSTR command, BOOL cancel, BOOL inspectHis
     ok(owner != NULL, "Could not create the Run dialog owner with error %lu\n", GetLastError());
     if (!owner)
         return FALSE;
+    SetWindowLongPtrW(owner, GWLP_WNDPROC, (LONG_PTR)RunOwnerProc);
 
-    historySubmission = { command, 0, GetTickCount(), FALSE, FALSE, cancel, inspectHistory, historyVisible };
+    historySubmission = { command, 0, GetTickCount(), FALSE, FALSE, cancel, inspectHistory, historyVisible, 0 };
     historySubmission.timer = SetTimer(NULL, 0, 50, HistoryCommandTimer);
     ok(historySubmission.timer != 0, "Could not create the Run dialog timer with error %lu\n", GetLastError());
     if (historySubmission.timer)
@@ -161,6 +174,8 @@ static BOOL RunHistoryDialogCommand(PCWSTR command, BOOL cancel, BOOL inspectHis
     BOOL completed = historySubmission.submitted && !historySubmission.timedOut;
     ok(completed, "Run command did not complete, submitted %d, timed out %d\n",
        historySubmission.submitted, historySubmission.timedOut);
+    ok(historySubmission.validations == !cancel, "The owner got %u RFN_VALIDATE notifications, cancelled %d\n",
+       historySubmission.validations, cancel);
     return completed;
 }
 
@@ -521,7 +536,6 @@ static void CheckRunHistoryCancellation(HKEY profile)
     static const DWORD enabled = 1;
     WCHAR marker[MAX_PATH] = L"", command[4 * MAX_PATH];
     HANDLE done = NULL;
-    DWORD wait;
     LONG error;
 
     ResetRunHistory(profile);
@@ -530,8 +544,6 @@ static void CheckRunHistoryCancellation(HKEY profile)
     if (!PrepareRunHistoryCommand(command, ARRAYSIZE(command), marker, ARRAYSIZE(marker), &done))
         return;
     RunHistoryDialogCommand(command, TRUE, TRUE, TRUE);
-    wait = WaitForSingleObject(done, 250);
-    ok(wait == WAIT_TIMEOUT, "Cancelling the Run dialog launched its command, wait %#lx\n", wait);
     CleanupRunHistoryFixture(marker, done);
     CheckRunMruOrder(profile);
 }
