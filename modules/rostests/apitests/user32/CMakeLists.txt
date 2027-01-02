@@ -7,6 +7,8 @@ list(APPEND SOURCE
     FrameChangeUpdateRegion.c
     FrameworkExports.c
     UserExports.c
+    BackgroundOrder.c
+    LateActivation.c
     LayeredHitTest.c
     LayeredNoAttributes.c
     LayeredWindowAlpha.c
@@ -311,6 +313,7 @@ list(APPEND SOURCE
     ScrollWindowEx.c
     UnhookWinEvent.c
     SendMessageTimeout.c
+    ServiceDisplay.c
     SendMessageTimeoutBuffer.c
     SendMessageBadPointer.c
     SendMessageInvalidNestedPointer.c

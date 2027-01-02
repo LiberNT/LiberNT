@@ -460,6 +460,7 @@ W32kMoveInputToDesktop(
     ASSERT(!Desktop->Closed);
 
     W32kSession.InputDesktop = Desktop;
+    W32kKeyStateChanged();
     W32kEndCursorClip();
     if (Previous != Desktop && W32kFullCallbacks.InputDesktopSwitched != NULL)
         W32kFullCallbacks.InputDesktopSwitched(Desktop);
@@ -2055,6 +2056,7 @@ NtUserSetThreadDesktop(
     }
     W32Thread->Desktop = Desktop;
     W32Thread->DesktopHandle = DesktopHandle;
+    W32kKeyStateChanged();
     W32kPublishClientInfo(W32Thread);
     if (Previous != Desktop && W32kFullCallbacks.ThreadDesktopChanged != NULL)
         W32kFullCallbacks.ThreadDesktopChanged(W32Thread);

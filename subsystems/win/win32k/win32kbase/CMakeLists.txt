@@ -32,6 +32,7 @@ list(APPEND SOURCE
     eng/engsys.c
     eng/ldev.c
     eng/pdev.c
+    eng/stubdisp.c
     dxgk/d3dkmt_stubs.c
     dxgk/dxgk_handover.c
     dxgk/dxgkeng.c

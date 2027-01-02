@@ -383,11 +383,15 @@ typedef struct _W32K_INPUT_QUEUE
     BOOLEAN FocusEmptied;
     /* The window an activation from another queue is on its way to */
     HWND Activating;
+    /* The window that was active before the active one, or before the queue lost its active window */
+    HWND PreviousActive;
     W32K_CARET Caret;
     LIST_ENTRY Messages;
     UCHAR KeyState[256];
     /* The keyboard as the last look at it left the state above */
     UCHAR KeyStateSync[256];
+    /* The KeyStateGeneration the queue last followed the keyboard at */
+    LONG KeyStateSyncGeneration;
 } W32K_INPUT_QUEUE, *PW32K_INPUT_QUEUE;
 
 /* The keyboard after the event of an input message, for the keys the event moved; 0 is no key */
@@ -492,6 +496,8 @@ W32KBASEAPI HPEN NTAPI W32kGetSysColorPen(_In_ INT Index);
 W32KBASEAPI VOID NTAPI W32kSetSystemColorObjects(_In_reads_(Count) const HBRUSH *Brushes, _In_reads_(Count) const HPEN *Pens, _In_reads_(Count) const HBRUSH *LightBrushes, _In_ ULONG Count);
 W32KBASEAPI VOID NTAPI W32kSetDialogBaseUnits(_In_ ULONG Units);
 W32KBASEAPI VOID NTAPI W32kPublishWindowProcHook(_In_ BOOLEAN Added);
+W32KBASEAPI VOID NTAPI W32kKeyStateChanged(VOID);
+W32KBASEAPI LONG NTAPI W32kGetKeyStateGeneration(VOID);
 W32KBASEAPI VOID NTAPI W32kSetGdiUserPointer(_In_ PVOID Object, _In_opt_ PVOID UserPointer);
 W32KBASEAPI VOID NTAPI W32kSetGdiOwner(_In_ PVOID Object, _In_opt_ HANDLE ProcessId);
 W32KBASEAPI VOID NTAPI W32kRegisterGdiCleanup(_In_ W32K_GDI_TYPE Type, _In_ PW32K_GDI_CLEANUP Cleanup);

@@ -236,6 +236,17 @@ typedef VOID (*TREEVIEW_ItemEnumFunc)(TREEVIEW_INFO *, TREEVIEW_ITEM *,LPVOID);
 
 static VOID TREEVIEW_Invalidate(const TREEVIEW_INFO *, const TREEVIEW_ITEM *);
 
+static inline RECT TREEVIEW_GetRowRect(const TREEVIEW_ITEM *item)
+{
+    RECT rect = item->rect;
+
+#ifdef __LIBERNT__
+    /* The stored rectangle ends on the item's last line; the row ends below it, as on Windows 11 */
+    rect.bottom++;
+#endif
+    return rect;
+}
+
 static LRESULT TREEVIEW_DoSelectItem(TREEVIEW_INFO *, INT, HTREEITEM, INT);
 static VOID TREEVIEW_SetFirstVisible(TREEVIEW_INFO *, TREEVIEW_ITEM *, BOOL);
 static LRESULT TREEVIEW_EnsureVisible(TREEVIEW_INFO *, HTREEITEM, BOOL);
@@ -753,10 +764,7 @@ TREEVIEW_SendCustomDrawItemNotify(const TREEVIEW_INFO *infoPtr, HDC hdc,
     nmcd = &nmcdhdr->nmcd;
     nmcd->dwDrawStage = dwDrawStage;
     nmcd->hdc = hdc;
-    nmcd->rc = item->rect;
-#ifdef __LIBERNT__
-    nmcd->rc.bottom++;
-#endif
+    nmcd->rc = TREEVIEW_GetRowRect(item);
     nmcd->dwItemSpec = dwItemSpec;
     nmcd->uItemState = uItemState;
     nmcd->lItemlParam = item->lParam;
@@ -2772,7 +2780,7 @@ TREEVIEW_DrawItem(const TREEVIEW_INFO *infoPtr, HDC hdc, TREEVIEW_ITEM *item)
 #if __WINE_COMCTL32_VERSION == 6
     if (themeState)
     {
-        RECT rcItem = item->rect;
+        RECT rcItem = TREEVIEW_GetRowRect(item);
 
         themedBg = SUCCEEDED(DrawThemeBackground(GetWindowTheme(infoPtr->hwnd), hdc,
                                                  TVP_TREEITEM, themeState, &rcItem, NULL));
@@ -2784,7 +2792,9 @@ TREEVIEW_DrawItem(const TREEVIEW_INFO *infoPtr, HDC hdc, TREEVIEW_ITEM *item)
     if (TREEVIEW_IsFullRowSelect(infoPtr))
     {
         HBRUSH brush = CreateSolidBrush(nmcdhdr.clrTextBk);
-        FillRect(hdc, &item->rect, brush);
+        RECT row = TREEVIEW_GetRowRect(item);
+
+        FillRect(hdc, &row, brush);
         DeleteObject(brush);
     }
 
@@ -2866,9 +2876,9 @@ TREEVIEW_DrawItem(const TREEVIEW_INFO *infoPtr, HDC hdc, TREEVIEW_ITEM *item)
 	    RECT rcText;
 	    UINT align;
 	    SIZE sz;
+	    int texty;
 
-	    rcText.top = item->rect.top;
-	    rcText.bottom = item->rect.bottom;
+	    rcText = TREEVIEW_GetRowRect(item);
 	    rcText.left = item->textOffset;
 	    rcText.right = rcText.left + item->textWidth + 4;
 
@@ -2877,17 +2887,18 @@ TREEVIEW_DrawItem(const TREEVIEW_INFO *infoPtr, HDC hdc, TREEVIEW_ITEM *item)
 
 	    /* Draw it */
 	    GetTextExtentPoint32W(hdc, item->pszText, lstrlenW(item->pszText), &sz);
+	    texty = (item->rect.top + item->rect.bottom - sz.cy) / 2;
 
 	    align = SetTextAlign(hdc, TA_LEFT | TA_TOP);
 #if __WINE_COMCTL32_VERSION == 6
-	    ExtTextOutW(hdc, rcText.left + 2, (rcText.top + rcText.bottom - sz.cy) / 2,
+	    ExtTextOutW(hdc, rcText.left + 2, texty,
 		        themedBg ? ETO_CLIPPED : ETO_CLIPPED | ETO_OPAQUE,
 			&rcText,
 		        item->pszText,
 		        lstrlenW(item->pszText),
 			NULL);
 #else
-	    ExtTextOutW(hdc, rcText.left + 2, (rcText.top + rcText.bottom - sz.cy) / 2,
+	    ExtTextOutW(hdc, rcText.left + 2, texty,
 		        ETO_CLIPPED | ETO_OPAQUE,
 			&rcText,
 		        item->pszText,
@@ -2898,7 +2909,7 @@ TREEVIEW_DrawItem(const TREEVIEW_INFO *infoPtr, HDC hdc, TREEVIEW_ITEM *item)
 
 	    /* Draw focus box around the selected item */
 #ifdef __LIBERNT__
-	    if ((item == infoPtr->selectedItem) && inFocus &&
+	    if ((item == infoPtr->selectedItem) && inFocus && !TREEVIEW_IsFullRowSelect(infoPtr) &&
 	        !(DefWindowProcW(infoPtr->hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
 #else
 	    if ((item == infoPtr->selectedItem) && inFocus)
@@ -3184,14 +3195,19 @@ TREEVIEW_Refresh(TREEVIEW_INFO *infoPtr, HDC hdc, const RECT *rc)
 static inline void
 TREEVIEW_InvalidateItem(const TREEVIEW_INFO *infoPtr, const TREEVIEW_ITEM *item)
 {
-    if (item) InvalidateRect(infoPtr->hwnd, &item->rect, TRUE);
+    if (item)
+    {
+        RECT rect = TREEVIEW_GetRowRect(item);
+
+        InvalidateRect(infoPtr->hwnd, &rect, TRUE);
+    }
 }
 
 static void
 TREEVIEW_Invalidate(const TREEVIEW_INFO *infoPtr, const TREEVIEW_ITEM *item)
 {
     if (item)
-	InvalidateRect(infoPtr->hwnd, &item->rect, TRUE);
+        TREEVIEW_InvalidateItem(infoPtr, item);
     else
         InvalidateRect(infoPtr->hwnd, NULL, TRUE);
 }
@@ -3201,9 +3217,12 @@ TREEVIEW_Invalidate(const TREEVIEW_INFO *infoPtr, const TREEVIEW_ITEM *item)
 static void
 TREEVIEW_InvalidateItemNoErase(TREEVIEW_INFO *infoPtr, const TREEVIEW_ITEM *item)
 {
+    RECT rect;
+
     if (!item) return;
+    rect = TREEVIEW_GetRowRect(item);
     infoPtr->bEraseDeferred = TRUE;
-    InvalidateRect(infoPtr->hwnd, &item->rect, FALSE);
+    InvalidateRect(infoPtr->hwnd, &rect, FALSE);
 }
 #endif
 

@@ -195,6 +195,8 @@ W32kDrawBegin(
     C_ASSERT(sizeof(RECT) == sizeof(RECTL));
     Draw->Clip.Rects = (PRECTL)W32kRgnRects(Region);
     Draw->Clip.Count = Region->Count;
+    if (W32kOpenScreenSurface(Draw->Surface, &Draw->Clip.ClipObj.rclBounds))
+        Draw->Opened = Draw->Surface;
     Draw->Palette = W32kDrawSurfacePalette(Draw);
     Draw->Drawn.left = MAXLONG;
     Draw->Drawn.top = MAXLONG;
@@ -219,6 +221,8 @@ W32kDrawBeginSource(
     if (Dc->Bitmap != NULL && &Dc->Bitmap->Surface.SurfObj == Draw->Surface)
         Draw->Bitmap = Dc->Bitmap;
     W32kDcReadAttr(Dc, &Draw->Attr);
+    if (W32kOpenScreenSurface(Draw->Surface, NULL))
+        Draw->Opened = Draw->Surface;
     Draw->Palette = W32kDrawSurfacePalette(Draw);
     Draw->Drawn.left = MAXLONG;
     Draw->Drawn.top = MAXLONG;
@@ -559,12 +563,20 @@ VOID
 W32kDrawEnd(
     _Inout_ PW32K_DRAW Draw)
 {
+    BOOLEAN Changed;
+
     if (!Draw->Active)
         return;
-    if (Draw->Drawn.left < Draw->Drawn.right && Draw->Drawn.top < Draw->Drawn.bottom)
+    Changed = Draw->Drawn.left < Draw->Drawn.right && Draw->Drawn.top < Draw->Drawn.bottom;
+    ASSERT(!Changed || Draw->Opened == NULL || Draw->Opened == Draw->Surface);
+    if (Draw->Opened != NULL)
+        W32kCloseScreenSurface(Draw->Opened, Changed ? &Draw->Drawn : NULL);
+    else if (Changed)
+        W32kEngFlushSurface(Draw->Surface, &Draw->Drawn);
+    Draw->Opened = NULL;
+    if (Changed)
     {
         Draw->Surface->iUniq++;
-        W32kEngFlushSurface(Draw->Surface, &Draw->Drawn);
         W32kCompositionSurfaceDrawn(Draw->Surface, &Draw->Drawn);
         if (Draw->Dc != NULL && Draw->Dc->BoundsEnabled && !Draw->GeometryBounds)
         {

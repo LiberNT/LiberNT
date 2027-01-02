@@ -107,6 +107,7 @@ host_c_test(NAME ke.amd64_freeze_debug_registers SOURCE t_amd64_freeze_debug_reg
 host_c_test(NAME ke.freeze_owner SOURCE t_freeze_owner.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.ready_queue_balance SOURCE t_ready_queue_balance.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME ke.ready_queue_starvation SOURCE t_ready_queue_starvation.c COMPONENT ntoskrnl ARCH amd64)
+host_c_test(NAME ke.ready_thread_wake SOURCE t_ready_thread_wake.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.bugcheck_freeze_failure SOURCE t_bugcheck_freeze_failure.c COMPONENT ntoskrnl)
 
 host_c_test(NAME ke.apc_delivery_order SOURCE t_apc_delivery_order.c COMPONENT ntoskrnl ARCH arm64)
@@ -151,12 +152,17 @@ host_c_test(NAME io.interface_name SOURCE t_io_interface_name.c COMPONENT ntoskr
 host_c_test(NAME ob.rollback_handle_count SOURCE t_ob_rollback_handle_count.c COMPONENT ntoskrnl)
 host_c_test(NAME ob.creator_access SOURCE t_ob_creator_access.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.shared_flag_words SOURCE t_shared_flag_words.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.tm_kernel_manager SOURCE t_tm_kernel_manager.c COMPONENT ntoskrnl)
 host_c_test(NAME dbgk.queue_message SOURCE t_dbgk_queue_message.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_attributes SOURCE t_se_token_attributes.c COMPONENT ntoskrnl)
 add_library(ke_rtl_tables OBJECT ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/hashtable.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sid.c)
 hostwdk_flags(ke_rtl_tables)
 target_include_directories(ke_rtl_tables BEFORE PRIVATE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
 host_c_test(NAME se.lowbox_entries SOURCE t_se_lowbox_entries.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>)
+host_c_test(NAME ke.tm_manager_security SOURCE t_tm_manager_security.c COMPONENT ntoskrnl
+    LIBS $<TARGET_OBJECTS:ke_rtl_tables> -Wl,--gc-sections
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
 host_c_test(NAME se.linked_sessions SOURCE t_se_linked_sessions.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_lock_order SOURCE t_se_token_lock_order.c COMPONENT ntoskrnl)
 host_c_test(NAME se.access_filter_lock SOURCE t_se_access_filter_lock.c COMPONENT ntoskrnl)

@@ -77,6 +77,7 @@ Test_GetDCEx_Cached()
     HWND hwnd;
     HDC hdc1, hdc2;
     HRGN hrgn;
+    ULONG Round;
 
     atomClass = RegisterClassHelper(pszClassName, 0, WndProc);
     ok(atomClass != 0, "Failed to register class\n");
@@ -106,14 +107,20 @@ Test_GetDCEx_Cached()
     ok(hdc1 != NULL, "GetDCEx failed\n");
     ReleaseDC(hwnd, hdc1);
 
-    hdc1 = GetDCEx(hwnd, 0, DCX_CACHE);
-    ok(hdc1 != NULL, "GetDCEx failed\n");
-    ReleaseDC(hwnd, hdc1);
-
     hrgn = CreateRectRgn(0, 0, 100, 100);
-    hdc2 = GetDCEx(hwnd, hrgn, DCX_CACHE);
-    ok(hdc2 != NULL, "GetDCEx failed\n");
-    ReleaseDC(hwnd, hdc2);
+    /* All programs of the session share the cached DCs: one of them can take or return one in between */
+    for (Round = 0; Round < 16; Round++)
+    {
+        hdc1 = GetDCEx(hwnd, 0, DCX_CACHE);
+        ok(hdc1 != NULL, "GetDCEx failed\n");
+        ReleaseDC(hwnd, hdc1);
+
+        hdc2 = GetDCEx(hwnd, hrgn, DCX_CACHE);
+        ok(hdc2 != NULL, "GetDCEx failed\n");
+        ReleaseDC(hwnd, hdc2);
+        if (hdc2 == hdc1)
+            break;
+    }
     ok(hdc2 == hdc1, "Expected the same DC\n");
 
     hdc1 = GetDCEx(hwnd, 0, DCX_CACHE);

@@ -188,7 +188,7 @@ W32kComputeVisibleRegion(
     if (!W32kIsDceWindowVisible(Window) || W32kIsLayeredWithoutPicture(Window))
         return TRUE;
     /* FIXME: until the first SwitchDesktop every desktop draws; which desktop Windows shows then is not measured */
-    if (W32kGetInputDesktop() != NULL && Window->Desktop != W32kGetInputDesktop())
+    if (!W32kIsInputDesktop(Window->Desktop))
         return TRUE;
     /* Nothing of a window under LockWindowUpdate reaches the screen, except through DCX_LOCKWINDOWUPDATE */
     if (!(Flags & DCX_LOCKWINDOWUPDATE) && W32kIsUpdateLocked(Window))

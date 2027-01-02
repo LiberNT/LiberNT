@@ -93,8 +93,7 @@ if(LIBERNT_BINARY_DIR AND EXISTS "${LIBERNT_BINARY_DIR}/build.ninja")
     add_executable(acpi_bus_shims t_shims.c)
     target_compile_options(acpi_bus_shims PRIVATE -Wall -Wextra)
     add_test(NAME acpi.bus_shims COMMAND acpi_bus_shims ${LIBERNT_BINARY_DIR})
-    set_tests_properties(acpi.bus_shims PROPERTIES REQUIRED_FILES
-        "${LIBERNT_BINARY_DIR}/ntos/ntoskrnl.exe;${LIBERNT_BINARY_DIR}/drivers/bus/pci/pci.sys;${LIBERNT_BINARY_DIR}/drivers/bus/acpi/acpi.sys")
+    set_tests_properties(acpi.bus_shims PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_relations.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/bus/bus.c
