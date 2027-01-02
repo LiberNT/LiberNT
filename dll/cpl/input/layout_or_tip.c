@@ -1466,6 +1466,37 @@ SetDefaultLayoutOrTip(_In_ LPCWSTR psz, _In_ DWORD dwFlags)
     return TRUE;
 }
 
+static BOOL
+IsInstalledLayout(_In_ DWORD dwKlid)
+{
+    WCHAR szKey[MAX_PATH];
+    HKEY hKey;
+
+    StringCchPrintfW(szKey, _countof(szKey), L"SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts\\%08lx", dwKlid);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, szKey, 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(hKey);
+    return TRUE;
+}
+
+static BOOL
+HasControlSet(_In_ HKEY hSystemRoot)
+{
+    static const LPCWSTR s_apszNames[] = { L"CurrentControlSet", L"ControlSet001" };
+    HKEY hKey;
+    UINT i;
+
+    for (i = 0; i < _countof(s_apszNames); ++i)
+    {
+        if (RegOpenKeyExW(hSystemRoot, s_apszNames[i], 0, KEY_QUERY_VALUE, &hKey) == ERROR_SUCCESS)
+        {
+            RegCloseKey(hKey);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 UINT WINAPI
 EnumEnabledLayoutOrTip(
     _In_opt_ LPCWSTR pszUserReg,
@@ -1474,15 +1505,15 @@ EnumEnabledLayoutOrTip(
     _Out_writes_opt_(uBufLength) LAYOUTORTIPPROFILE *pLayoutOrTipProfile,
     _In_ UINT uBufLength)
 {
-    WCHAR szSubKey[LOCALE_NAME_MAX_LENGTH + 1];
     LAYOUT_OR_TIP entries[64];
     LANGID userLangs[64];
     PRELOAD_LIST preload;
-    DWORD dwSubKey;
-    HKEY hUserRoot = NULL, hSystemRoot = NULL, hSoftwareRoot = NULL, hUserProfile = NULL;
+    HKEY hUserRoot = NULL, hSystemRoot = NULL, hSoftwareRoot = NULL;
     BOOL bCloseUser = FALSE, bCloseSystem = FALSE, bCloseSoftware = FALSE;
     UINT cEntries = 0, cUserLangs = 0, i, j, cCopied;
     INT iDefault = -1;
+
+    UNREFERENCED_PARAMETER(pszSoftwareReg);
 
     if (!OpenRegistryRoot(HKEY_CURRENT_USER, NULL, pszUserReg, KEY_READ, &hUserRoot, &bCloseUser))
         return 0;
@@ -1492,60 +1523,48 @@ EnumEnabledLayoutOrTip(
         CloseRegistryRoot(hUserRoot, bCloseUser);
         return 0;
     }
-    if (!OpenRegistryRoot(HKEY_LOCAL_MACHINE, L"SOFTWARE", pszSoftwareReg, KEY_READ, &hSoftwareRoot, &bCloseSoftware))
+    if (hSystemRoot && !HasControlSet(hSystemRoot))
+    {
+        CloseRegistryRoot(hSystemRoot, bCloseSystem);
+        CloseRegistryRoot(hUserRoot, bCloseUser);
+        return 0;
+    }
+    if (!OpenRegistryRoot(HKEY_LOCAL_MACHINE, L"SOFTWARE", NULL, KEY_READ, &hSoftwareRoot, &bCloseSoftware))
     {
         CloseRegistryRoot(hSystemRoot, bCloseSystem);
         CloseRegistryRoot(hUserRoot, bCloseUser);
         return 0;
     }
 
-    if (RegOpenKeyExW(hUserRoot, s_szUserProfileKey, 0, KEY_READ, &hUserProfile) != ERROR_SUCCESS)
+    ReadPreload(hUserRoot, &preload);
+    for (i = 0; i < preload.cKlid; ++i)
     {
-        CloseRegistryRoot(hSoftwareRoot, bCloseSoftware);
-        CloseRegistryRoot(hSystemRoot, bCloseSystem);
-        CloseRegistryRoot(hUserRoot, bCloseUser);
-        return 0;
-    }
+        LANGID langid = LOWORD(preload.slots[i].dwLogical);
+        BOOL bKnown = FALSE;
 
-    for (dwSubKey = 0; cEntries < _countof(entries); ++dwSubKey)
-    {
-        DWORD cchSubKey = _countof(szSubKey), dwValue;
-        HKEY hLang;
-
-        if (RegEnumKeyExW(hUserProfile, dwSubKey, szSubKey, &cchSubKey, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
-            break;
-        if (RegOpenKeyExW(hUserProfile, szSubKey, 0, KEY_QUERY_VALUE, &hLang) != ERROR_SUCCESS)
+        if (!IsInstalledLayout(preload.slots[i].dwPhysical))
+            continue;
+        for (j = 0; j < cEntries && !bKnown; ++j)
+            bKnown = entries[j].langid == langid && entries[j].dwKlid == preload.slots[i].dwPhysical;
+        if (bKnown)
             continue;
 
-        for (dwValue = 0; cEntries < _countof(entries); ++dwValue)
-        {
-            WCHAR szName[MAX_PATH];
-            DWORD cchName = _countof(szName), dwType;
-            LAYOUT_OR_TIP entry;
+        for (j = cEntries; j > 0 && entries[j - 1].langid > langid; --j)
+            entries[j] = entries[j - 1];
+        ZeroMemory(&entries[j], sizeof(entries[j]));
+        entries[j].langid = langid;
+        entries[j].dwKlid = preload.slots[i].dwPhysical;
+        ++cEntries;
 
-            if (RegEnumValueW(hLang, dwValue, szName, &cchName, NULL, &dwType, NULL, NULL) != ERROR_SUCCESS)
-                break;
-            if (dwType != REG_DWORD || !ParseEntry(szName, &entry) || entry.fEmpty)
-                continue;
-
-            for (j = cEntries; j > 0 && entries[j - 1].langid > entry.langid; --j)
-                entries[j] = entries[j - 1];
-            entries[j] = entry;
-            ++cEntries;
-
-            for (j = 0; j < cUserLangs && userLangs[j] != entry.langid; ++j)
-                ;
-            if (j == cUserLangs && cUserLangs < _countof(userLangs))
-                userLangs[cUserLangs++] = entry.langid;
-        }
-        RegCloseKey(hLang);
+        for (j = 0; j < cUserLangs && userLangs[j] != langid; ++j)
+            ;
+        if (j == cUserLangs)
+            userLangs[cUserLangs++] = langid;
     }
-    RegCloseKey(hUserProfile);
 
     for (i = 0; i < cUserLangs; ++i)
         CollectMachineKeyboardTipsForLanguage(hSoftwareRoot, userLangs[i], entries, &cEntries, _countof(entries));
 
-    ReadPreload(hUserRoot, &preload);
     if (preload.cKlid)
     {
         LANGID lang0 = LOWORD(preload.slots[0].dwLogical);
