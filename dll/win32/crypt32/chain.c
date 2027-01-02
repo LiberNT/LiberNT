@@ -775,6 +775,17 @@ static BOOL url_matches(LPCWSTR constraint, LPCWSTR name,
         colon = wcschr(name, ':');
         if (colon && *(colon + 1) == '/' && *(colon + 2) == '/')
             name = colon + 3;
+#ifdef __LIBERNT__
+        /* The host is what remains of the authority without user information and port */
+        authority_end = name + wcscspn(name, L"/?#");
+        for (at = authority_end; at > name && at[-1] != '@'; at--)
+            ;
+        name = at;
+        for (colon = authority_end; colon > name && colon[-1] != ':'; colon--)
+            ;
+        if (colon > name)
+            authority_end = colon - 1;
+#else
         /* Next, find the end of the authority component.  (The authority is
          * generally just the hostname, but it may contain a username or a port.
          * Those are removed next.)
@@ -796,6 +807,7 @@ static BOOL url_matches(LPCWSTR constraint, LPCWSTR name,
         /* Remove any username from the authority */
         if ((at = wcschr(name, '@')))
             name = at;
+#endif
         /* Ignore any path or query portion of the URL. */
         if (*authority_end)
         {
