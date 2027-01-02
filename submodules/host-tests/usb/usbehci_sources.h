@@ -5,20 +5,11 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/usb/usbehci/miniport.c"
-#include "drivers/usb/usbehci/start.c"
-#include "drivers/usb/usbehci/power.c"
-#include "drivers/usb/usbehci/interrupt.c"
-#include "drivers/usb/usbehci/schedule.c"
-#include "drivers/usb/usbehci/endpoint.c"
-#include "drivers/usb/usbehci/queue.c"
-#include "drivers/usb/usbehci/companion.c"
-#include "drivers/usb/usbehci/roothub.c"
-
-/* As after many aborted transfers: the numbers of the driver's requests to the controller are about to wrap */
-static VOID AgeTickets(PVOID MiniportExtension)
-{
-    PEHCI_EXTENSION Extension = MiniportExtension;
-
-    Extension->ReclaimDone = Extension->ReclaimRung = Extension->ReclaimRequested = 0x90000000;
-}
+#include "drivers/usb/usbehci/driver.c"
+#include "drivers/usb/usbehci/host.c"
+#include "drivers/usb/usbehci/events.c"
+#include "drivers/usb/usbehci/ring.c"
+#include "drivers/usb/usbehci/frames.c"
+#include "drivers/usb/usbehci/pipe.c"
+#include "drivers/usb/usbehci/job.c"
+#include "drivers/usb/usbehci/ports.c"

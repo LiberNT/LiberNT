@@ -1436,7 +1436,9 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_GetImageLocalBounds(ID2D1Dev
     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
     D2D_SIZE_U pixel_size;
     ID2D1Bitmap *bitmap;
+    D2D1_RECT_F bounds;
     D2D_SIZE_F size;
+    HRESULT hr;
 
     TRACE("iface %p, image %p, local_bounds %p.\n", iface, image, local_bounds);
 
@@ -1471,7 +1473,9 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_GetImageLocalBounds(ID2D1Dev
         if (context->drawing_state.unitMode != D2D1_UNIT_MODE_DIPS)
             /* FIXME: effect bounds are given in DIPs in the pixel unit mode too */
             FIXME("Unit mode %#x is not implemented for effect bounds.\n", context->drawing_state.unitMode);
-        return d2d_effect_image_get_bounds(context, image, local_bounds);
+        if (SUCCEEDED(hr = d2d_effect_image_get_bounds(context, image, &bounds)))
+            *local_bounds = bounds;
+        return hr;
     }
     else
     {

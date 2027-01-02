@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_LsaLookupMemory(void);
 extern void func_TraceCallback(void);
 extern void func_TraceClassDelivery(void);
 extern void func_BcdStoreAccess(void);
@@ -141,10 +142,12 @@ extern void func_TraceEnable(void);
 extern void func_TraceQueryInformation(void);
 extern void func_CredProtect(void);
 extern void func_SddlNullAcl(void);
+extern void func_SddlObjectAce(void);
 extern void func_SetSecurityInfoKey(void);
 extern void func_TokenRegLsaAppMgmt(void);
 const struct test winetest_testlist[] =
 {
+    { "LsaLookupMemory", func_LsaLookupMemory },
     { "TraceCallback", func_TraceCallback },
     { "TraceClassDelivery", func_TraceClassDelivery },
     { "BcdStoreAccess", func_BcdStoreAccess },
@@ -283,6 +286,7 @@ const struct test winetest_testlist[] =
     { "TraceQueryInformation", func_TraceQueryInformation },
     { "CredProtect", func_CredProtect },
     { "SddlNullAcl", func_SddlNullAcl },
+    { "SddlObjectAce", func_SddlObjectAce },
     { "SetSecurityInfoKey", func_SetSecurityInfoKey },
     { "TokenRegLsaAppMgmt", func_TokenRegLsaAppMgmt },
     { 0, 0 }

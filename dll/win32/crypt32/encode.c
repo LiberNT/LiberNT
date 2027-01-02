@@ -35,10 +35,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef __LIBERNT__
+#define CRYPT_OID_INFO_HAS_EXTRA_FIELDS
+#include "ntstatus.h"
+#endif
 #include "windef.h"
 #include "winbase.h"
+#ifdef __LIBERNT__
+#include "winternl.h"
+#endif
 #include "wincrypt.h"
 #include "snmp.h"
+#ifdef __LIBERNT__
+#include "bcrypt.h"
+#endif
 #include "wine/debug.h"
 #include "wine/exception.h"
 #include "crypt32_private.h"
@@ -1209,8 +1219,12 @@ static BOOL CRYPT_AsnEncodeRdnAttr(DWORD dwCertEncodingType,
     }
 #endif
 
+#ifdef __LIBERNT__
+    ret = CRYPT_AsnEncodeNameOid(attr->pszObjId, NULL, &size);
+#else
     ret = CRYPT_AsnEncodeOid(dwCertEncodingType, NULL, attr->pszObjId,
      0, NULL, NULL, &size);
+#endif
     if (ret)
     {
         bytesNeeded += size;
@@ -1238,8 +1252,12 @@ static BOOL CRYPT_AsnEncodeRdnAttr(DWORD dwCertEncodingType,
                      &lenBytes);
                     pbEncoded += lenBytes;
                     size = bytesNeeded - 1 - lenBytes;
+#ifdef __LIBERNT__
+                    ret = CRYPT_AsnEncodeNameOid(attr->pszObjId, pbEncoded, &size);
+#else
                     ret = CRYPT_AsnEncodeOid(dwCertEncodingType, NULL,
                      attr->pszObjId, 0, NULL, pbEncoded, &size);
+#endif
                     if (ret)
                     {
                         pbEncoded += size;
@@ -2576,6 +2594,100 @@ static BOOL WINAPI CRYPT_AsnEncodeAltNameEntry(DWORD dwCertEncodingType,
     TRACE("returning %d (%08lx)\n", ret, GetLastError());
     return ret;
 }
+
+#ifdef __LIBERNT__
+static BOOL WINAPI CRYPT_AsnEncodeMaskGenAlgorithm(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
+ PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
+{
+    const CRYPT_MASK_GEN_ALGORITHM *mask = pvStructInfo;
+    struct AsnEncodeSequenceItem items[] = {
+     { mask->pszObjId,       CRYPT_AsnEncodeOid, 0 },
+     { &mask->HashAlgorithm, CRYPT_AsnEncodeAlgorithmIdWithNullParams, 0 },
+    };
+
+    return CRYPT_AsnEncodeSequence(dwCertEncodingType, items, ARRAY_SIZE(items),
+     dwFlags, pEncodePara, pbEncoded, pcbEncoded);
+}
+
+static BOOL CRYPT_GetHashLength(LPCSTR oid, DWORD *length)
+{
+    PCCRYPT_OID_INFO info = CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY, (void *)oid,
+     CRYPT_HASH_ALG_OID_GROUP_ID);
+    BCRYPT_ALG_HANDLE algorithm;
+    NTSTATUS status;
+    DWORD size;
+
+    if (!info || !info->pwszCNGAlgid || !info->pwszCNGAlgid[0] ||
+     BCryptOpenAlgorithmProvider(&algorithm, info->pwszCNGAlgid, NULL, 0))
+    {
+        SetLastError(CRYPT_E_UNKNOWN_ALGO);
+        return FALSE;
+    }
+    status = BCryptGetProperty(algorithm, BCRYPT_HASH_LENGTH, (BYTE *)length,
+     sizeof(*length), &size, 0);
+    BCryptCloseAlgorithmProvider(algorithm, 0);
+    if (status)
+        SetLastError(CRYPT_E_UNKNOWN_ALGO);
+    return !status;
+}
+
+static BOOL WINAPI CRYPT_AsnEncodeRsaPssParameters(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
+ PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
+{
+    BOOL ret = TRUE;
+
+    __TRY
+    {
+        CRYPT_RSA_SSA_PSS_PARAMETERS info = *(const CRYPT_RSA_SSA_PSS_PARAMETERS *)pvStructInfo;
+        CRYPT_INTEGER_BLOB salt = { sizeof(info.dwSaltLength), (BYTE *)&info.dwSaltLength };
+        CRYPT_INTEGER_BLOB trailer = { sizeof(info.dwTrailerField), (BYTE *)&info.dwTrailerField };
+        struct AsnConstructedItem fields[] = {
+         { 0, &info.HashAlgorithm,    CRYPT_AsnEncodeAlgorithmIdWithNullParams },
+         { 1, &info.MaskGenAlgorithm, CRYPT_AsnEncodeMaskGenAlgorithm },
+         { 2, &salt,                  CRYPT_AsnEncodeUnsignedInteger },
+         { 3, &trailer,               CRYPT_AsnEncodeUnsignedInteger },
+        };
+        struct AsnEncodeSequenceItem items[ARRAY_SIZE(fields)] = { { 0 } };
+        BOOL present[ARRAY_SIZE(fields)];
+        DWORD i, cItem = 0;
+
+        if (!info.HashAlgorithm.pszObjId)
+            info.HashAlgorithm.pszObjId = (LPSTR)szOID_OIWSEC_sha1;
+        if (!info.MaskGenAlgorithm.pszObjId)
+            info.MaskGenAlgorithm.pszObjId = (LPSTR)szOID_RSA_MGF1;
+        if (!info.MaskGenAlgorithm.HashAlgorithm.pszObjId)
+            info.MaskGenAlgorithm.HashAlgorithm = info.HashAlgorithm;
+        if (!info.dwSaltLength)
+            ret = CRYPT_GetHashLength(info.HashAlgorithm.pszObjId, &info.dwSaltLength);
+        if (ret)
+        {
+            present[0] = strcmp(info.HashAlgorithm.pszObjId, szOID_OIWSEC_sha1) != 0;
+            present[1] = strcmp(info.MaskGenAlgorithm.pszObjId, szOID_RSA_MGF1) != 0 ||
+             strcmp(info.MaskGenAlgorithm.HashAlgorithm.pszObjId, szOID_OIWSEC_sha1) != 0;
+            present[2] = info.dwSaltLength != 20;
+            present[3] = info.dwTrailerField > PKCS_RSA_SSA_PSS_TRAILER_FIELD_BC;
+            for (i = 0; i < ARRAY_SIZE(fields); i++)
+            {
+                if (!present[i])
+                    continue;
+                items[cItem].pvStructInfo = &fields[i];
+                items[cItem++].encodeFunc = CRYPT_AsnEncodeConstructed;
+            }
+            ret = CRYPT_AsnEncodeSequence(X509_ASN_ENCODING, items, cItem, dwFlags,
+             pEncodePara, pbEncoded, pcbEncoded);
+        }
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        SetLastError(STATUS_ACCESS_VIOLATION);
+        ret = FALSE;
+    }
+    __ENDTRY
+    return ret;
+}
+#endif
 
 static BOOL WINAPI CRYPT_AsnEncodeAuthorityKeyId(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
@@ -5109,6 +5221,9 @@ static CryptEncodeObjectExFunc CRYPT_GetBuiltinEncoder(DWORD dwCertEncodingType,
         case LOWORD(X509_ALGORITHM_IDENTIFIER):
             encodeFunc = CRYPT_AsnEncodeAlgorithmIdentifier;
             break;
+        case LOWORD(PKCS_RSA_SSA_PSS_PARAMETERS):
+            encodeFunc = CRYPT_AsnEncodeRsaPssParameters;
+            break;
         case LOWORD(PKCS_RSA_PRIVATE_KEY):
             encodeFunc = CRYPT_AsnEncodeRsaPrivKey;
             break;
@@ -5130,8 +5245,16 @@ static CryptEncodeObjectExFunc CRYPT_GetBuiltinEncoder(DWORD dwCertEncodingType,
         encodeFunc = CRYPT_AsnEncodeExtensions;
     else if (!strcmp(lpszStructType, szOID_RSA_signingTime))
         encodeFunc = CRYPT_AsnEncodeUtcTime;
+#ifdef __LIBERNT__
+    else if (!strcmp(lpszStructType, szOID_RSA_SSA_PSS))
+        encodeFunc = CRYPT_AsnEncodeRsaPssParameters;
+#endif
     else if (!strcmp(lpszStructType, szOID_RSA_SMIMECapabilities))
+#ifdef __LIBERNT__
+        encodeFunc = CRYPT_AsnEncodeSMIMECapabilities;
+#else
         encodeFunc = CRYPT_AsnEncodeUtcTime;
+#endif
     else if (!strcmp(lpszStructType, szOID_AUTHORITY_KEY_IDENTIFIER))
         encodeFunc = CRYPT_AsnEncodeAuthorityKeyId;
     else if (!strcmp(lpszStructType, szOID_LEGACY_POLICY_MAPPINGS))

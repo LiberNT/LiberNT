@@ -477,6 +477,8 @@ AddBSMRequest(LONG DriveLetter,
 
 /* PUBLIC SERVER APIS *********************************************************/
 
+#define GLOBAL_ROOM (RTL_NUMBER_OF(L"\\GLOBAL??\\") - RTL_NUMBER_OF(L"\\??\\"))
+
 CSR_API(BaseSrvDefineDosDevice)
 {
     NTSTATUS Status;
@@ -499,6 +501,7 @@ CSR_API(BaseSrvDefineDosDevice)
     BOOLEAN Broadcast = FALSE;
     BOOLEAN IsGlobal = FALSE;
     ULONG CchLengthLeft;
+    ULONG Terminators;
     ULONG CchLength;
     ULONG TargetLength;
     PWSTR TargetBuffer;
@@ -548,7 +551,7 @@ CSR_API(BaseSrvDefineDosDevice)
      * - device name
      * - targets
      */
-    lpBuffer = RtlAllocateHeap(BaseSrvHeap, 0, 0x2000);
+    lpBuffer = RtlAllocateHeap(BaseSrvHeap, 0, (0x1000 + GLOBAL_ROOM) * sizeof(WCHAR));
     if (lpBuffer == NULL)
     {
         return STATUS_NO_MEMORY;
@@ -603,10 +606,15 @@ CSR_API(BaseSrvDefineDosDevice)
         }
 
         /* First usage of our buffer: create device name */
-        CchLength = _snwprintf(lpBuffer, 0x1000, L"\\??\\%wZ", &DefineDosDeviceRequest->DeviceName);
+        CchLength = _snwprintf(lpBuffer + GLOBAL_ROOM, 0x1000, L"\\??\\%wZ", &DefineDosDeviceRequest->DeviceName);
+        if (CchLength >= 0x1000)
+        {
+            Status = STATUS_NAME_TOO_LONG;
+            _SEH2_LEAVE;
+        }
         CchLengthLeft = 0x1000 - 1 - CchLength; /* UNICODE_NULL */
-        CurrentBuffer = lpBuffer + CchLength + 1; /* UNICODE_NULL */
-        RtlInitUnicodeString(&DeviceName, lpBuffer);
+        CurrentBuffer = lpBuffer + GLOBAL_ROOM + CchLength + 1; /* UNICODE_NULL */
+        RtlInitUnicodeString(&DeviceName, lpBuffer + GLOBAL_ROOM);
 
         /* And prepare to open it */
         InitializeObjectAttributes(&ObjectAttributes,
@@ -722,10 +730,14 @@ CSR_API(BaseSrvDefineDosDevice)
                 /* If so, change our device name namespace to GLOBAL?? for link creation */
                 if (IsGlobal)
                 {
-                    CchLength = _snwprintf(lpBuffer, 0x1000, L"\\GLOBAL??\\%wZ", &DefineDosDeviceRequest->DeviceName);
-                    CchLengthLeft = 0x1000 - 1 - CchLength; /* UNICODE_NULL */
-                    CurrentBuffer = lpBuffer + CchLength + 1; /* UNICODE_NULL */
+                    CchLength = _snwprintf(lpBuffer, 0x1000 + GLOBAL_ROOM, L"\\GLOBAL??\\%wZ", &DefineDosDeviceRequest->DeviceName);
+                    if (CchLength >= 0x1000 + GLOBAL_ROOM)
+                    {
+                        Status = STATUS_NAME_TOO_LONG;
+                        _SEH2_LEAVE;
+                    }
 
+                    DeviceName.Buffer = lpBuffer;
                     DeviceName.Length = CchLength * sizeof(WCHAR);
                     DeviceName.MaximumLength = CchLength * sizeof(WCHAR) + sizeof(UNICODE_NULL);
                 }
@@ -774,11 +786,6 @@ CSR_API(BaseSrvDefineDosDevice)
             Status = NtQuerySymbolicLinkObject(LinkHandle,
                                                &LinkTarget,
                                                &Length);
-            /* If we overflow, give up */
-            if (Length == LinkTarget.MaximumLength)
-            {
-                Status = STATUS_BUFFER_OVERFLOW;
-            }
             /* In case of a failure, bye bye */
             if (!NT_SUCCESS(Status))
             {
@@ -794,17 +801,27 @@ CSR_API(BaseSrvDefineDosDevice)
              * on the next query
              */
             CchLength = Length / sizeof(WCHAR);
-            if (CchLength < 2 ||
-                CurrentBuffer[CchLength - 2] != UNICODE_NULL ||
-                CurrentBuffer[CchLength - 1] != UNICODE_NULL)
+            if (CchLength < 1 || CurrentBuffer[CchLength - 1] != UNICODE_NULL)
             {
-                CurrentBuffer[CchLength] = UNICODE_NULL;
-                LinkTarget.MaximumLength = Length + sizeof(UNICODE_NULL);
+                Terminators = 2;
+            }
+            else if (CchLength < 2 || CurrentBuffer[CchLength - 2] != UNICODE_NULL)
+            {
+                Terminators = 1;
             }
             else
             {
-                LinkTarget.MaximumLength = Length;
+                Terminators = 0;
             }
+
+            if (CchLength + Terminators > CchLengthLeft)
+            {
+                Status = STATUS_BUFFER_OVERFLOW;
+                _SEH2_LEAVE;
+            }
+
+            RtlZeroMemory(CurrentBuffer + CchLength, Terminators * sizeof(WCHAR));
+            LinkTarget.MaximumLength = Length + Terminators * sizeof(WCHAR);
         }
         /* There's no target, and we're asked to remove, so null target */
         else if (RemoveDefinition)

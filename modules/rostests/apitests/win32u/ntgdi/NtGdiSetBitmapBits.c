@@ -79,7 +79,7 @@ START_TEST(NtGdiSetBitmapBits)
     ok_long(GetLastError(), 0xDEADFACE);
 
     /* Test large byte counts (with PAGE_NOACCESS) */
-    LargeBits = VirtualAlloc(NULL, 0x100000 + PAGE_SIZE, MEM_RESERVE, PAGE_NOACCESS);
+    LargeBits = VirtualAlloc(NULL, 0x100000 + 0x1000, MEM_RESERVE, PAGE_NOACCESS);
     VirtualAlloc(LargeBits, 0x100000, MEM_COMMIT, PAGE_READWRITE);
     CopyMemory(LargeBits, Bits, sizeof(Bits));
 
@@ -102,7 +102,7 @@ START_TEST(NtGdiSetBitmapBits)
     VirtualFree(LargeBits, 0, MEM_RELEASE);
 
     /* Test large byte counts (with PAGE_READONLY) */
-    LargeBits = VirtualAlloc(NULL, 0x100000 + PAGE_SIZE, MEM_RESERVE, PAGE_READONLY);
+    LargeBits = VirtualAlloc(NULL, 0x100000 + 0x1000, MEM_RESERVE, PAGE_READONLY);
     VirtualAlloc(LargeBits, 0x100000, MEM_COMMIT, PAGE_READWRITE);
     CopyMemory(LargeBits, Bits, sizeof(Bits));
 

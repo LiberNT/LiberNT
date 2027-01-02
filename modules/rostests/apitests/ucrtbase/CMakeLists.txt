@@ -43,6 +43,14 @@ list(APPEND SOURCE
     lowio_locking.c
     lowio_state.c
     lowio_create.c
+    lowio_read.c
+    lowio_write.c
+    lowio_pipe_create.c
+    lowio_pipe_binary.c
+    lowio_pipe_text.c
+    lowio_dup.c
+    lowio_dup2.c
+    lowio_close.c
     locking_modes.c
     locking_regions.c
     locking_validation.c
@@ -249,9 +257,14 @@ search_lfind.c
     gmtime32.c
     itoa_boundary.c
     heap_alloc.c
+    heap_base.c
+    heap_handle_check.c
+    heap_minimize.c
+    heap_walk.c
     heap_resize.c
     heap_aligned_alloc.c
     heap_aligned_realloc.c
+    heap_aligned_offset_realloc.c
     ldexp_status.c
     bsearch.c
     ../crt/fma.c
@@ -370,6 +383,9 @@ search_lfind.c
     mbtowc.c
     splitpath_s.c
     strcat_s.c
+    strncnt_narrow.c
+    strncnt_wide.c
+    strncnt_edges.c
     strncat_s.c
     wcstombs_s.c
     ../crt/sqrt.c

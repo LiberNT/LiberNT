@@ -54,6 +54,7 @@ PCALLBACK_OBJECT PowerStateCallback;
 ULONG KeProcessorCount = 1;
 static LONG PortHeld;
 
+BOOLEAN NTAPI PsWin32CalloutsEstablished(VOID) { return FALSE; }
 VOID NTAPI KdpPortLock(VOID) { PortHeld++; }
 VOID NTAPI KdpPortUnlock(VOID) { PortHeld--; }
 
@@ -70,6 +71,7 @@ const KD_LINK *KdpDebugLink = &Link;
 VOID NTAPI ExNotifyCallback(PCALLBACK_OBJECT Callback, PVOID Argument1, PVOID Argument2) { (void)Callback; (void)Argument1; (void)Argument2; }
 BOOLEAN NTAPI ExAcquireTimeRefreshLock(BOOLEAN Wait) { (void)Wait; return FALSE; }
 VOID NTAPI PopFlushVolumes(BOOLEAN Wait) { (void)Wait; }
+ULONG NTAPI IoPnPDeliverServicePowerNotification(POWER_ACTION PowerOperation, ULONG PowerNotificationCode, ULONG PowerNotificationData, BOOLEAN Synchronous) { return 0; }
 BOOLEAN NTAPI PopLockConsoleOnWake(VOID) { return FALSE; }
 VOID NTAPI PopPpmResumeFromSystemState(SYSTEM_POWER_STATE SystemState) { (void)SystemState; }
 
@@ -203,6 +205,8 @@ static ULONG Policy = 1, Seconds[2], Clears, Sets, Disables, RefuseTimer;
 static BOOLEAN CancelDuringSleep, PassDeadline, AlarmOn, WaitPending, RefuseWait;
 static BOOLEAN FailClear, Late, ClockOff, BadPolicy;
 static BOOLEAN ExpireAtQuery, AdjustDeadline, WakeEarly, InvalidReadback, FailAllocation;
+static enum { WakeNever, WakeAtQuery, WakeAtSet, WakeAtFreeze, WakeAsleep, WakeAtResume } ReportAt;
+static SYSTEM_POWER_STATE ReportState;
 static ULONG ExpectedSeconds;
 static ULONGLONG AlarmTime;
 static ETIMER First, Second;
@@ -512,6 +516,39 @@ static NTSTATUS TrySleep(VOID)
     return Status;
 }
 
+static VOID Report(ULONG Where)
+{
+    KIRQL Irql;
+
+    if (ReportAt != Where)
+        return;
+    KeRaiseIrql(DISPATCH_LEVEL, &Irql);
+    PopReportWake(ReportState);
+    KeLowerIrql(Irql);
+}
+
+static VOID TestWakeReports(VOID)
+{
+    static const SYSTEM_POWER_STATE States[] = {PowerSystemUnspecified, PowerSystemWorking, PowerSystemSleeping2,
+                                                PowerSystemSleeping3, PowerSystemHibernate, PowerSystemShutdown};
+    BOOLEAN CallsOff;
+    ULONG i;
+
+    for (ReportAt = WakeNever; ReportAt <= WakeAtResume; ++ReportAt)
+    {
+        for (i = 0; i < RTL_NUMBER_OF(States); ++i)
+        {
+            ReportState = States[i];
+            CallsOff = (ReportAt == WakeAtSet || ReportAt == WakeAtFreeze) && ReportState >= PowerSystemSleeping3;
+            HOST_CHECK(TrySleep() == (CallsOff ? STATUS_CANCELLED : STATUS_SUCCESS));
+            HOST_CHECK_MSG(!strcmp(Steps, !CallsOff ? "Cq3 Aq3 Bq3 Cs3 As3 Bs3 Is3 Zz3 Is0 As0 Bs0 Cs0" : ReportAt == WakeAtSet ?
+                                   "Cq3 Aq3 Bq3 Cs3 As3 Bs3 As0 Bs0 Cs0" : "Cq3 Aq3 Bq3 Cs3 As3 Bs3 Is3 Is0 As0 Bs0 Cs0"),
+                           "report %u for S%d: %s", (unsigned)ReportAt, (int)ReportState - PowerSystemWorking, Steps);
+        }
+    }
+    ReportAt = WakeNever;
+}
+
 static VOID TestAlarms(VOID)
 {
     PopStateHandlers[PowerStateSleeping3].RtcWake = TRUE;
@@ -721,6 +758,10 @@ static NTSTATUS SystemRequest(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             }
         }
     }
+    if (Index == 2 && Query)
+        Report(WakeAtQuery);
+    if (Index == 1 && !Query)
+        Report(Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? WakeAtResume : WakeAtSet);
     if (Query && Index == 2 && ExpireAtQuery)
     {
         HostSetInterruptTime(30000001);
@@ -809,6 +850,7 @@ EnterSleep(PVOID Context, PENTER_STATE_SYSTEM_HANDLER Handler, PVOID System, LON
         StartShutdown();
     if (Phase == Cancelled || Phase == EntryFailed)
         return Phase == Cancelled ? STATUS_CANCELLED : STATUS_UNSUCCESSFUL;
+    Report(WakeAsleep);
     Step('Z', 'z', 3);
     return STATUS_SUCCESS;
 }
@@ -822,6 +864,7 @@ ULONG_PTR NTAPI KeIpiGenericCall(PKIPI_BROADCAST_WORKER Worker, ULONG_PTR Contex
     Pcr.Self = (PVOID)&Pcr;
     Pcr.CurrentPrcb = &Pcr.Prcb;
     HostUseProcessorBlock(&Pcr);
+    Report(WakeAtFreeze);
     if (Late)
         HostSetInterruptTime(30000001);
     KeRaiseIrql(IPI_LEVEL, &Irql);
@@ -1137,6 +1180,7 @@ int main(void)
     TestReason(PowerActionShutdownReset);
     TestReason(PowerActionShutdownOff);
     TestNotification();
+    TestWakeReports();
     TestAlarms();
     TestPagingOrder();
     TestOverlap();

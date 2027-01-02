@@ -16,6 +16,9 @@
 #define MI_SEGMENT_NODE_SHIFT   5
 #define MI_SEGMENT_NODE_SLOTS   (1UL << MI_SEGMENT_NODE_SHIFT)
 #define MI_SEGMENT_HEIGHT_MASK  7UL
+#define MI_UNUSED_SCAN_PAGES    512UL
+#define MI_UNUSED_SHED_SHARE    8UL
+#define MI_UNUSED_SWEEP_SHARE   8UL
 #define MI_PAGE_ALIGN_DOWN(a)   ((a) & ~((ULONG64)PAGE_SIZE - 1))
 #define MI_PAGE_ALIGN_UP(a)     (((a) + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1))
 #define MI_VAD_START(v)         ((v)->Node.StartingVpn << PAGE_SHIFT)
@@ -1151,6 +1154,25 @@ MiAssertUnusedSegments(
     MI_ASSERT(System->UnusedSegmentList.Blink->Flink == &System->UnusedSegmentList);
 }
 
+static
+VOID
+MiUnlinkUnusedSegment(
+    _Inout_ PMI_SYSTEM System,
+    _Inout_ PMI_SEGMENT Segment)
+{
+    MI_ASSERT(Segment->State == MI_SEGMENT_UNUSED);
+    MI_ASSERT(MI_ATOMIC_READ32(&Segment->ReferenceCount) == 0);
+    MI_ASSERT(System->UnusedSegmentCount != 0);
+    MI_ASSERT(Segment->UnusedLink.Flink->Blink == &Segment->UnusedLink);
+    MI_ASSERT(Segment->UnusedLink.Blink->Flink == &Segment->UnusedLink);
+
+    if (System->UnusedSegmentSweep == &Segment->UnusedLink)
+        System->UnusedSegmentSweep = Segment->UnusedLink.Flink;
+    RemoveEntryList(&Segment->UnusedLink);
+    System->UnusedSegmentCount--;
+    MiAssertUnusedSegments(System);
+}
+
 VOID
 MiSegmentReference(
     _Inout_ PMI_SEGMENT Segment)
@@ -1186,16 +1208,10 @@ MiSegmentTryReference(
 
         if (Segment->State == MI_SEGMENT_UNUSED)
         {
-            MI_ASSERT(MI_ATOMIC_READ32(&Segment->ReferenceCount) == 0);
-            MI_ASSERT(System->UnusedSegmentCount != 0);
-            MI_ASSERT(Segment->UnusedLink.Flink->Blink == &Segment->UnusedLink);
-            MI_ASSERT(Segment->UnusedLink.Blink->Flink == &Segment->UnusedLink);
-            RemoveEntryList(&Segment->UnusedLink);
-            System->UnusedSegmentCount--;
+            MiUnlinkUnusedSegment(System, Segment);
             Segment->State = MI_SEGMENT_ACTIVE;
             Segment->DeleteWhenIdle = FALSE;
             MI_ATOMIC_ADD32(&Segment->ReferenceCount, 1);
-            MiAssertUnusedSegments(System);
             MI_SPIN_RELEASE(&System->SegmentListLock, OldIrql);
             MI_ATOMIC_ADD64(&System->UnusedSegmentHits, 1);
             return TRUE;
@@ -1212,34 +1228,49 @@ MiSegmentTryReference(
     }
 }
 
+static
 BOOLEAN
-MiSegmentHoldsFrames(
-    _Inout_ PMI_SEGMENT Segment)
+MiSegmentFindFrame(
+    _Inout_ PMI_SEGMENT Segment,
+    _Inout_ PULONG64 Page,
+    _In_ ULONG64 MaximumSteps)
 {
-    BOOLEAN Holds = FALSE;
-    ULONG64 Page;
+    if (MiSegmentIsResident(Segment, Segment->HeldPage << PAGE_SHIFT, PAGE_SIZE))
+        return TRUE;
 
-    MI_MUTEX_ACQUIRE(&Segment->Lock);
-
-    Holds = MiSegmentIsResident(Segment, Segment->HeldPage << PAGE_SHIFT, PAGE_SIZE);
-
-    for (Page = 0; Page < MiSegmentPages(Segment) && !Holds; Page++)
+    for (; *Page < MiSegmentPages(Segment) && MaximumSteps != 0; MaximumSteps--)
     {
-        PMI_PTE Proto = MiSegmentProtoPresent(Segment, Page);
+        PMI_PTE Proto = MiSegmentProtoPresent(Segment, *Page);
         MI_SOFT_KIND Kind;
 
         if (Proto == NULL)
         {
-            Page = MiSegmentSkipAbsent(Segment, Page) - 1;
+            *Page = MiSegmentSkipAbsent(Segment, *Page);
             continue;
         }
 
         Kind = MiSoftKind(MiArchPteRead(Proto));
-        Holds = (Kind == MiSoftResident || Kind == MiSoftTransition);
-        if (Holds)
-            Segment->HeldPage = Page;
+        if (Kind == MiSoftResident || Kind == MiSoftTransition)
+        {
+            Segment->HeldPage = *Page;
+            return TRUE;
+        }
+
+        (*Page)++;
     }
 
+    return FALSE;
+}
+
+BOOLEAN
+MiSegmentHoldsFrames(
+    _Inout_ PMI_SEGMENT Segment)
+{
+    ULONG64 Page = 0;
+    BOOLEAN Holds;
+
+    MI_MUTEX_ACQUIRE(&Segment->Lock);
+    Holds = MiSegmentFindFrame(Segment, &Page, ~0ULL);
     MI_MUTEX_RELEASE(&Segment->Lock);
     return Holds;
 }
@@ -1399,13 +1430,8 @@ MiSegmentPurgeUnused(
         if (!IsListEmpty(&System->UnusedSegmentList))
         {
             Victim = CONTAINING_RECORD(System->UnusedSegmentList.Flink, MI_SEGMENT, UnusedLink);
-            MI_ASSERT(Victim->State == MI_SEGMENT_UNUSED);
-            MI_ASSERT(MI_ATOMIC_READ32(&Victim->ReferenceCount) == 0);
-            MI_ASSERT(System->UnusedSegmentCount != 0);
-            RemoveEntryList(&Victim->UnusedLink);
-            System->UnusedSegmentCount--;
+            MiUnlinkUnusedSegment(System, Victim);
             Victim->State = MI_SEGMENT_DELETING;
-            MiAssertUnusedSegments(System);
         }
 
         MI_SPIN_RELEASE(&System->SegmentListLock, OldIrql);
@@ -1420,11 +1446,73 @@ MiSegmentPurgeUnused(
     return Purged;
 }
 
+static
+ULONG
+MiSegmentSweepUnused(
+    _Inout_ PMI_SYSTEM System)
+{
+    LONG64 Repurposed = MI_ATOMIC_READ64(&System->Pfn.Repurposed);
+    PMI_SEGMENT Scanned = NULL;
+    ULONG64 Page = 0;
+    ULONG Swept = 0;
+    KIRQL OldIrql;
+
+    if (Repurposed - System->UnusedSegmentSweepMark <= MI_PEEK(System->UnusedSegmentCount) / MI_UNUSED_SWEEP_SHARE)
+        return 0;
+
+    MI_SPIN_ACQUIRE(&System->SegmentListLock, &OldIrql);
+    MI_ASSERT(System->UnusedSegmentSweep == NULL);
+    System->UnusedSegmentSweepMark = Repurposed;
+    System->UnusedSegmentSweep = System->UnusedSegmentList.Flink;
+
+    while (System->UnusedSegmentSweep != &System->UnusedSegmentList)
+    {
+        PMI_SEGMENT Segment = CONTAINING_RECORD(System->UnusedSegmentSweep, MI_SEGMENT, UnusedLink);
+        PMI_SEGMENT Victim = NULL;
+
+        if (Segment != Scanned)
+        {
+            Scanned = Segment;
+            Page = 0;
+        }
+
+        if (MiSegmentFindFrame(Segment, &Page, MI_UNUSED_SCAN_PAGES))
+        {
+            System->UnusedSegmentSweep = Segment->UnusedLink.Flink;
+        }
+        else if (Page >= MiSegmentPages(Segment))
+        {
+            Victim = Segment;
+            MiUnlinkUnusedSegment(System, Victim);
+            Victim->State = MI_SEGMENT_DELETING;
+        }
+
+        MI_SPIN_RELEASE(&System->SegmentListLock, OldIrql);
+
+        if (Victim != NULL)
+        {
+            Scanned = NULL;
+            MiSegmentDelete(Victim, TRUE);
+            Swept++;
+        }
+
+        MI_SPIN_ACQUIRE(&System->SegmentListLock, &OldIrql);
+    }
+
+    System->UnusedSegmentSweep = NULL;
+    MI_SPIN_RELEASE(&System->SegmentListLock, OldIrql);
+    return Swept;
+}
+
 ULONG
 MiSegmentTrimUnused(
     _Inout_ PMI_SYSTEM System)
 {
     ULONG Trimmed = 0;
+    ULONG Shed = 0;
+
+    if (MiPfnAvailablePages(&System->Pfn) < System->LowMemoryPages)
+        Shed = MI_PEEK(System->UnusedSegmentCount) / MI_UNUSED_SHED_SHARE + 1;
 
     for (;;)
     {
@@ -1437,19 +1525,14 @@ MiSegmentTrimUnused(
         if (!IsListEmpty(&System->UnusedSegmentList))
         {
             Victim = CONTAINING_RECORD(System->UnusedSegmentList.Flink, MI_SEGMENT, UnusedLink);
-            if (System->UnusedSegmentCount <= System->UnusedSegmentLimit && !Victim->DeleteWhenIdle)
+            if (System->UnusedSegmentCount <= System->UnusedSegmentLimit && !Victim->DeleteWhenIdle && Trimmed >= Shed)
                 Victim = NULL;
         }
 
         if (Victim != NULL)
         {
-            MI_ASSERT(Victim->State == MI_SEGMENT_UNUSED);
-            MI_ASSERT(MI_ATOMIC_READ32(&Victim->ReferenceCount) == 0);
-            MI_ASSERT(System->UnusedSegmentCount != 0);
-            RemoveEntryList(&Victim->UnusedLink);
-            System->UnusedSegmentCount--;
+            MiUnlinkUnusedSegment(System, Victim);
             Victim->State = MI_SEGMENT_DELETING;
-            MiAssertUnusedSegments(System);
         }
 
         MI_SPIN_RELEASE(&System->SegmentListLock, OldIrql);
@@ -1461,7 +1544,7 @@ MiSegmentTrimUnused(
         Trimmed++;
     }
 
-    return Trimmed;
+    return Trimmed + MiSegmentSweepUnused(System);
 }
 
 static

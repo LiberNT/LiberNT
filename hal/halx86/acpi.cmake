@@ -1,10 +1,11 @@
 
-include_directories(include ${LIBERNT_SOURCE_DIR}/drivers/bus/acpi/acpica/include)
+include_directories(include)
 
 list(APPEND HAL_ACPI_SOURCE
     ${LIBERNT_SOURCE_DIR}/hal/arch/common/acpi/halacpi.c
     ${LIBERNT_SOURCE_DIR}/hal/arch/common/acpi/halpnpdd.c
     ${LIBERNT_SOURCE_DIR}/hal/arch/common/acpi/tables.c
+    ${LIBERNT_SOURCE_DIR}/hal/arch/common/acpi/lookup.c
     ${LIBERNT_SOURCE_DIR}/hal/arch/common/acpi/acpival.c
     ${LIBERNT_SOURCE_DIR}/hal/arch/common/acpi/acpifault.c
     acpi/halacpi.c
@@ -28,11 +29,6 @@ elseif(ARCH STREQUAL "i386")
         smp/i386/lowstub.c)
     list(APPEND HAL_ACPI_ASM_SOURCE
         smp/i386/wakestub.S)
-endif()
-
-# Needed to compile while using ACPICA
-if(ARCH STREQUAL "amd64")
-    add_definitions(-DWIN64)
 endif()
 
 add_asm_files(lib_hal_acpi_asm ${HAL_ACPI_ASM_SOURCE})

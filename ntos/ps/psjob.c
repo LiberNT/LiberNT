@@ -7,6 +7,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #include "pspriv.h"
 #define NDEBUG
 #include <debug.h>
@@ -92,20 +93,23 @@ NTSTATUS
 NTAPI
 PspInvokeW32JobCallout(
     _In_ PEJOB Job,
-    _In_ PSW32JOBCALLOUTTYPE CalloutType,
+    _In_ ULONG Event,
     _In_opt_ PVOID Data)
 {
-    WIN32_JOBCALLOUT_PARAMETERS Parameters;
+    W32_JOB_CALLOUT Parameters;
+    ULONG SessionId;
 
     PAGED_CODE();
 
-    if (PspW32JobCallout == NULL) return STATUS_SUCCESS;
-
+    SessionId = Job->SessionId;
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.Header.Flags = W32_CALLOUT_FOR_SESSION;
+    Parameters.Header.SessionId = &SessionId;
     Parameters.Job = Job;
-    Parameters.CalloutType = CalloutType;
+    Parameters.Event = Event;
     Parameters.Data = Data;
 
-    return PspW32JobCallout(&Parameters);
+    return PsInvokeWin32Callout(W32CalloutJob, &Parameters);
 }
 
 /*
@@ -589,9 +593,10 @@ PspCloseJob(
     ExReleaseResourceLite(&Job->JobLock);
     KeLeaveCriticalRegion();
 
+    /* FIXME: Windows tells the window manager when the job is deleted, for every job */
     if (Job->UIRestrictionsClass != 0)
     {
-        PspInvokeW32JobCallout(Job, PsW32JobCalloutTerminate, NULL);
+        PspInvokeW32JobCallout(Job, W32_JOB_TERMINATE, NULL);
     }
 
     if ((Job->LimitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) != 0)
@@ -826,11 +831,10 @@ PspAssignProcessToJob(
 
     ExReleaseRundownProtection(&Process->RundownProtect);
 
+    /* FIXME: Windows tells the window manager about every process a desktop-restricted job takes */
     if (NT_SUCCESS(Status) && PsGetProcessWin32Process(Process) != NULL)
     {
-        PspInvokeW32JobCallout(Job,
-                               PsW32JobCalloutAddProcess,
-                               PsGetProcessWin32Process(Process));
+        PspInvokeW32JobCallout(Job, W32_JOB_ADD_PROCESS, Process);
     }
 
     return Status;
@@ -1223,7 +1227,7 @@ PsSetJobUIRestrictionsClass(
     KeLeaveCriticalRegion();
 
     PspInvokeW32JobCallout(Job,
-                           PsW32JobCalloutSetInformation,
+                           W32_JOB_SET_UI_RESTRICTIONS,
                            (PVOID)(ULONG_PTR)UIRestrictionsClass);
 }
 
@@ -1255,7 +1259,7 @@ PspSetJobUiRestrictions(
     KeLeaveCriticalRegion();
 
     PspInvokeW32JobCallout(Job,
-                           PsW32JobCalloutSetInformation,
+                           W32_JOB_SET_UI_RESTRICTIONS,
                            (PVOID)(ULONG_PTR)UIRestrictionsClass);
     return STATUS_SUCCESS;
 }

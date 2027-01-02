@@ -27,15 +27,18 @@ static const UCHAR EmuNtArguments[] =
 
 static const UCHAR EmuWin32kArguments[] =
 {
-#define SVC_(Name, Count) Count,
-#include <w32ksvc64.h>
-#undef SVC_
+#define W32KSVC(Name, Count, Where, Failure, Error) Count,
+#include <w32ksvc.h>
+#undef W32KSVC
 };
 
 #define SVC_(Name, Count) C_ASSERT(Count <= EMU_MAX_SERVICE_ARGUMENTS);
 #include <sysfuncs.h>
-#include <w32ksvc64.h>
 #undef SVC_
+
+#define W32KSVC(Name, Count, Where, Failure, Error) C_ASSERT(Count <= EMU_MAX_SERVICE_ARGUMENTS);
+#include <w32ksvc.h>
+#undef W32KSVC
 
 C_ASSERT(RTL_NUMBER_OF(EmuNtArguments) == EmuNtServiceCount);
 

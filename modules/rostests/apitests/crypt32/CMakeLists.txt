@@ -27,14 +27,19 @@ list(APPEND SOURCE
     FindOIDInfo.c
     GeneralizedTime.c
     MessageKeys.c
+    KeyIdentifier.c
+    NameStrings.c
+    OidTable.c
     NameToStr.c
     ObjectIdentifier.c
     OtherName.c
     PfxKeySpec.c
+    PssSignature.c
     RevocationDate.c
     RevocationTimeout.c
     RootProgram.c
     SerializedStore.c
+    SmimeCapabilities.c
     StoredKeySign.c
     StrToName.c
     SystemStoreCa.c

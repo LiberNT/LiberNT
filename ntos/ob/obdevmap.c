@@ -610,6 +610,7 @@ ObfDereferenceDeviceMap(
 
     Directory = DeviceMap->DosDevicesDirectory;
     Directory->DeviceMap = NULL;
+    ObpForgetDriveLetters(DeviceMap);
 
     KeReleaseGuardedMutex(&ObpDeviceMapLock);
 

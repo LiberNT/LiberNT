@@ -1,13 +1,27 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The network that shares the debugger's adapter goes on while the debugger is turned off
+ * PURPOSE:     The network that shares the debugger's adapter goes on while the debugger is turned off and after a sleep
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "ntos/kd64/kdport.c"
-#include "ntos/kd64/kdenable.c"
+#include "kd_enable_extracted.h"
+#include "ntos/kd/kd.h"
+#include "ntos/kd/kdterminal.h"
+#include <kdterm.h>
 #include <hostrt.h>
+
+/* The link's own names, as its source has them */
+#undef KdSave
+#undef KdRestore
+
+static KD_TERMINAL_INTERFACE KdpNetInterface;
+static KSPIN_LOCK KdpNetSpinLock;
+static volatile BOOLEAN KdpNetReady;
+
+#include "kd_netio_extracted.h"
+#include "kd_lifecycle_extracted.h"
 
 BOOLEAN KdpDebuggerStructuresInitialized, KdEnteredDebugger, KdpPortLocked, KdpControlCPressed;
 BOOLEAN KdDebuggerEnabled, KdPitchDebugger, KdBlockEnable, KdPreviouslyEnabled;
@@ -62,6 +76,88 @@ static VOID Poll(PCSTR Case, BOOLEAN Break, BOOLEAN ExpectedBreak, BOOLEAN Expec
     HOST_CHECK_MSG(!KdpPortLocked && !KdpPortOwnerPrcb && KeGetCurrentIrql() == PASSIVE_LEVEL, "%s: the link is still held", Case);
 }
 
+static ULONG SerialStarts, Saved, Restored;
+static BOOLEAN Refused;
+
+KDP_DEBUG_MODE KdpDebugMode;
+CPPORT SerialPortInfo;
+ULONG SerialPortNumber;
+BOOLEAN KdTermSerial, KdTermReportsSize;
+
+BOOLEAN NTAPI KdPortInitializeEx(PCPPORT PortInformation, ULONG ComPortNumber)
+{
+    SerialStarts++;
+    return TRUE;
+}
+
+BOOLEAN NTAPI KdbpAcquireLock(PKSPIN_LOCK SpinLock, PKIRQL OldIrql)
+{
+    HOST_CHECK(SpinLock == &KdpNetSpinLock);
+    KeRaiseIrql(HIGH_LEVEL, OldIrql);
+    if (Refused)
+        return FALSE;
+    KxAcquireSpinLock(SpinLock);
+    return TRUE;
+}
+
+VOID NTAPI KdbpReleaseLock(PKSPIN_LOCK SpinLock, KIRQL OldIrql, BOOLEAN LockAcquired)
+{
+    if (LockAcquired)
+        KxReleaseSpinLock(SpinLock);
+    KeLowerIrql(OldIrql);
+}
+
+static VOID CheckHeld(void)
+{
+    HOST_CHECK(KdpPortLocked && KdpPortOwnerPrcb == KeGetCurrentPrcb() && KeGetCurrentIrql() == HIGH_LEVEL);
+    HOST_CHECK(KdpNetSpinLock != 0);
+}
+
+static VOID NTAPI TerminalSave(VOID) { CheckHeld(); Saved++; }
+static VOID NTAPI TerminalRestore(VOID) { CheckHeld(); Restored++; }
+
+/* The way the power manager goes to sleep and comes back */
+static VOID Sleep(PCSTR Case, ULONG Expected, ULONG ExpectedSerial)
+{
+    Saved = Restored = SerialStarts = 0;
+    KdpPortLock();
+    HOST_CHECK(NT_SUCCESS(KdSave(TRUE)));
+    KdpPortUnlock();
+    HOST_CHECK_MSG(Saved == Expected && !Restored && !SerialStarts, "%s: saved %lu times", Case, (unsigned long)Saved);
+    KdpPortLock();
+    HOST_CHECK(NT_SUCCESS(KdRestore(TRUE)));
+    KdpPortUnlock();
+    HOST_CHECK_MSG(Saved == Expected && Restored == Expected, "%s: restored %lu times", Case, (unsigned long)Restored);
+    HOST_CHECK_MSG(SerialStarts == ExpectedSerial, "%s: the port was set up %lu times", Case, (unsigned long)SerialStarts);
+    HOST_CHECK_MSG(!KdpPortLocked && KeGetCurrentIrql() == PASSIVE_LEVEL && KdpNetSpinLock == 0,
+                   "%s: a lock is still held", Case);
+}
+
+static VOID TestSleep(void)
+{
+    KeInitializeSpinLock(&KdpNetSpinLock);
+#if KD_TERMINAL_INTERFACE_VERSION >= 4
+    KdpNetInterface.Save = TerminalSave;
+    KdpNetInterface.Restore = TerminalRestore;
+#else
+    (void)TerminalSave;
+    (void)TerminalRestore;
+#endif
+    KdpNetReady = TRUE;
+    Sleep("network", 1, 0);
+    KdpDebugMode.Serial = TRUE;
+    Sleep("network and serial", 1, 1);
+    KdpNetReady = FALSE;
+    Sleep("serial", 0, 1);
+    KdpDebugMode.Serial = FALSE;
+    Sleep("no terminal", 0, 0);
+
+    /* A frozen processor may still write to the network while the machine is stopped in the debugger */
+    KdpNetReady = Refused = TRUE;
+    Sleep("the terminal is busy", 0, 0);
+    Refused = FALSE;
+}
+
 int main(void)
 {
     KeInitializeSpinLock(&KdpDebuggerLock);
@@ -100,5 +196,6 @@ int main(void)
     HOST_CHECK(KdEnableDebuggerWithLock(TRUE) == STATUS_SUCCESS && KdDebuggerEnabled && KiDebugRoutine == KdpTrap);
     Poll("debugger on again", FALSE, FALSE, TRUE);
     Poll("debugger on again, break-in", TRUE, TRUE, TRUE);
+    TestSleep();
     return HOST_CHECK_DONE();
 }

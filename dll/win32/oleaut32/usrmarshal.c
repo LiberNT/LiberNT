@@ -512,6 +512,11 @@ unsigned char * WINAPI VARIANT_UserUnmarshal(ULONG *pFlags, unsigned char *Buffe
     align = get_type_alignment(pFlags, header->vt);
     ALIGN_POINTER(Pos, align);
 
+#ifdef __LIBERNT__
+    if (header->vt == VT_VARIANT)
+        RpcRaiseException(RPC_X_BAD_STUB_DATA);
+#endif
+
     if(header->vt & VT_BYREF)
     {
         ULONG mem_size;
@@ -582,6 +587,10 @@ unsigned char * WINAPI VARIANT_UserUnmarshal(ULONG *pFlags, unsigned char *Buffe
     pvar->wReserved1 = header->wReserved1;
     pvar->wReserved2 = header->wReserved2;
     pvar->wReserved3 = header->wReserved3;
+#ifdef __LIBERNT__
+    if ((header->vt & VT_TYPEMASK) == VT_RECORD)
+        V_RECORDINFO(pvar) = NULL;
+#endif
 
     if(header->vt & VT_ARRAY)
     {
@@ -699,6 +708,11 @@ static inline SF_TYPE SAFEARRAY_GetUnionType(SAFEARRAY *psa)
     if (FAILED(hr))
     {
         if(psa->fFeatures & FADF_VARIANT) return SF_VARIANT;
+#ifdef __LIBERNT__
+        if(psa->fFeatures & FADF_BSTR) return SF_BSTR;
+        if(psa->fFeatures & FADF_UNKNOWN) return SF_UNKNOWN;
+        if(psa->fFeatures & FADF_DISPATCH) return SF_DISPATCH;
+#endif
 
         switch(psa->cbElements)
         {
@@ -725,6 +739,9 @@ static inline SF_TYPE SAFEARRAY_GetUnionType(SAFEARRAY *psa)
     case VT_UINT:
     case VT_I4:
     case VT_UI4:
+#ifdef __LIBERNT__
+    case VT_ERROR:
+#endif
     case VT_R4:       return SF_I4;
     case VT_DATE:
     case VT_CY:
@@ -1047,6 +1064,84 @@ unsigned char * WINAPI LPSAFEARRAY_UserMarshal(ULONG *pFlags, unsigned char *Buf
                            FADF_BSTR | FADF_UNKNOWN | FADF_DISPATCH | \
                            FADF_VARIANT | FADF_CREATEVECTOR)
 
+#ifdef __LIBERNT__
+#define FADF_KINDFLAGS (FADF_RECORD | FADF_BSTR | FADF_UNKNOWN | FADF_DISPATCH | FADF_VARIANT)
+#define FADF_WIREFLAGS (FADF_AUTO | FADF_STATIC | FADF_EMBEDDED | FADF_FIXEDSIZE)
+
+static ULONG get_scalar_size(VARTYPE vt)
+{
+    switch (vt)
+    {
+    case VT_I1:
+    case VT_UI1:
+        return 1;
+    case VT_I2:
+    case VT_UI2:
+    case VT_BOOL:
+        return 2;
+    case VT_I4:
+    case VT_UI4:
+    case VT_INT:
+    case VT_UINT:
+    case VT_R4:
+    case VT_ERROR:
+        return 4;
+    case VT_I8:
+    case VT_UI8:
+    case VT_R8:
+    case VT_CY:
+    case VT_DATE:
+        return 8;
+    case VT_INT_PTR:
+    case VT_UINT_PTR:
+        return sizeof(UINT_PTR);
+    default:
+        return 0;
+    }
+}
+
+static BOOL check_element_type(wireSAFEARRAY wiresa, SF_TYPE sftype, VARTYPE vt)
+{
+    BOOL iid = sftype == SF_HAVEIID && (wiresa->fFeatures & FADF_HAVEIID);
+    ULONG size = wiresa->cbElements;
+
+    switch (wiresa->fFeatures & FADF_KINDFLAGS)
+    {
+    case 0:
+        if (sftype != SF_I1 && sftype != SF_I2 && sftype != SF_I4 && sftype != SF_I8)
+            return FALSE;
+        if (vt && (!(wiresa->fFeatures & FADF_HAVEVARTYPE) || get_scalar_size(vt) != size))
+            return FALSE;
+        return !(wiresa->fFeatures & FADF_HAVEIID) && get_scalar_size((VARTYPE)sftype) == size;
+    case FADF_BSTR:
+        return sftype == SF_BSTR && (!vt || vt == VT_BSTR) && (size == 4 || size == 8);
+    case FADF_UNKNOWN:
+        return (sftype == SF_UNKNOWN || iid) && (!vt || vt == VT_UNKNOWN) && (size == 4 || size == 8);
+    case FADF_DISPATCH:
+        return (sftype == SF_DISPATCH || iid) && (!vt || vt == VT_DISPATCH) && (size == 4 || size == 8);
+    case FADF_VARIANT:
+        return sftype == SF_VARIANT && (!vt || vt == VT_VARIANT) && (size == 16 || size == 24);
+    default:
+        return FALSE;
+    }
+}
+
+static BOOL check_array_size(const SAFEARRAYBOUND *bounds, ULONG dims, ULONG cell_count, ULONG size)
+{
+    ULONGLONG count = 1;
+    ULONG i;
+
+    for (i = 0; i < dims; i++)
+    {
+        if (!bounds[i].cElements)
+            return !cell_count;
+    }
+    for (i = 0; i < dims && count <= cell_count; i++)
+        count *= bounds[i].cElements;
+    return dims && count == cell_count && count * size <= MAXLONG;
+}
+#endif
+
 unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *Buffer, LPSAFEARRAY *ppsa)
 {
     ULONG ptr;
@@ -1104,12 +1199,22 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
     wiresab = (SAFEARRAYBOUND *)Buffer;
     Buffer += sizeof(wiresab[0]) * wiresa->cDims;
 
+#ifdef __LIBERNT__
+    if (!check_element_type(wiresa, sftype, vt) || !check_array_size(wiresab, cDims, cell_count, elem_mem_size(wiresa, sftype)))
+        RpcRaiseException(RPC_X_BAD_STUB_DATA);
+#endif
+
     if(*ppsa && (*ppsa)->cDims==wiresa->cDims)
     {
         if(((*ppsa)->fFeatures & ~FADF_AUTOSETFLAGS) != (wiresa->fFeatures & ~FADF_AUTOSETFLAGS))
             RpcRaiseException(DISP_E_BADCALLEE);
 
+#ifdef __LIBERNT__
+        if (SAFEARRAY_GetCellCount(*ppsa) * (*ppsa)->cbElements != cell_count * elem_mem_size(wiresa, sftype) ||
+            ((*ppsa)->fFeatures & FADF_KINDFLAGS) != (wiresa->fFeatures & FADF_KINDFLAGS))
+#else
         if(SAFEARRAY_GetCellCount(*ppsa)*(*ppsa)->cbElements != cell_count*elem_mem_size(wiresa, sftype))
+#endif
         {
             if((*ppsa)->fFeatures & (FADF_AUTO|FADF_STATIC|FADF_EMBEDDED|FADF_FIXEDSIZE))
                 RpcRaiseException(DISP_E_BADCALLEE);
@@ -1117,8 +1222,19 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
             hr = SafeArrayDestroyData(*ppsa);
             if(FAILED(hr))
                 RpcRaiseException(hr);
+#ifdef __LIBERNT__
+            if((*ppsa)->fFeatures & FADF_RECORD)
+                SafeArraySetRecordInfo(*ppsa, NULL);
+#endif
         }
         memcpy((*ppsa)->rgsabound, wiresab, sizeof(*wiresab)*wiresa->cDims);
+
+#ifdef __LIBERNT__
+        if (sftype != SF_HAVEIID)
+            (*ppsa)->fFeatures &= ~FADF_HAVEIID;
+        if (!(wiresa->fFeatures & FADF_HAVEVARTYPE))
+            (*ppsa)->fFeatures &= ~FADF_HAVEVARTYPE;
+#endif
 
         if((*ppsa)->fFeatures & FADF_HAVEVARTYPE)
             ((DWORD*)(*ppsa))[-1] = vt;
@@ -1152,7 +1268,7 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
     }
 
 #ifdef __LIBERNT__
-    if (sftype == SF_HAVEIID)
+    if (sftype == SF_HAVEIID && ((*ppsa)->fFeatures & FADF_HAVEIID))
     {
         hr = SafeArraySetIID(*ppsa, &guid);
         if (FAILED(hr))
@@ -1163,7 +1279,12 @@ unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal(ULONG *pFlags, unsigned char *B
     /* be careful about which flags we set since they could be a security
      * risk */
     (*ppsa)->fFeatures &= FADF_AUTOSETFLAGS;
+#ifdef __LIBERNT__
+    (*ppsa)->fFeatures &= ~FADF_KINDFLAGS;
+    (*ppsa)->fFeatures |= wiresa->fFeatures & (FADF_KINDFLAGS | FADF_WIREFLAGS);
+#else
     (*ppsa)->fFeatures |= (wiresa->fFeatures & ~(FADF_AUTOSETFLAGS));
+#endif
     /* FIXME: there should be a limit on how large wiresa->cbElements can be */
     (*ppsa)->cbElements = elem_mem_size(wiresa, sftype);
 
@@ -1417,6 +1538,13 @@ HRESULT __RPC_STUB IDispatch_Invoke_Stub(
   VariantInit(pVarResult);
   memset(pExcepInfo, 0, sizeof(*pExcepInfo));
   *pArgErr = 0;
+
+#ifdef __LIBERNT__
+  if (cVarRef > pDispParams->cArgs) return E_INVALIDARG;
+  for (u = 0; u < cVarRef; u++) {
+    if (rgVarRefIdx[u] >= pDispParams->cArgs) return E_INVALIDARG;
+  }
+#endif
 
   /* let the real Invoke operate on a copy of the in parameters,
    * so we don't risk losing pointers to allocated memory */

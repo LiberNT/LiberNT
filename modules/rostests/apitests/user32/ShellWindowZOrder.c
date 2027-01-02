@@ -110,6 +110,34 @@ IsTopmost(HWND hWnd)
     return (GetWindowLongW(hWnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
 }
 
+static HWND hwndOthers[64];
+static UINT OtherCount;
+
+static BOOL CALLBACK
+HideOther(HWND hWnd, LPARAM lParam)
+{
+    if (hWnd == (HWND)lParam || !IsWindowVisible(hWnd) || (GetWindowLongW(hWnd, GWL_EXSTYLE) & WS_EX_TOPMOST) ||
+        OtherCount == ARRAYSIZE(hwndOthers))
+        return TRUE;
+    if (SetWindowPos(hWnd, NULL, 0, 0, 0, 0, MOVE_FLAGS | SWP_NOZORDER | SWP_HIDEWINDOW))
+        hwndOthers[OtherCount++] = hWnd;
+    return TRUE;
+}
+
+/* The windows of other programs, the console the test runs in among them, would cover the windows at the bottom */
+static void
+HideOthers(HWND hwndShell)
+{
+    EnumWindows(HideOther, (LPARAM)hwndShell);
+}
+
+static void
+ShowOthers(void)
+{
+    while (OtherCount != 0)
+        SetWindowPos(hwndOthers[--OtherCount], NULL, 0, 0, 0, 0, MOVE_FLAGS | SWP_NOZORDER | SWP_SHOWWINDOW);
+}
+
 START_TEST(ShellWindowZOrder)
 {
     HWND hwndShell = GetShellWindow(), hwndBottom, hwndTopmost, hwndFull;
@@ -121,6 +149,8 @@ START_TEST(ShellWindowZOrder)
         skip("No shell window\n");
         return;
     }
+
+    HideOthers(hwndShell);
 
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &WorkArea, 0);
     SetRect(&BottomRect, WorkArea.right - 160, WorkArea.bottom - 160, WorkArea.right - 40, WorkArea.bottom - 40);
@@ -135,6 +165,7 @@ START_TEST(ShellWindowZOrder)
     {
         DestroyColorWindow(hwndTopmost, L"ShellWindowZOrderTopmost");
         DestroyColorWindow(hwndBottom, L"ShellWindowZOrderBottom");
+        ShowOthers();
         return;
     }
     Pump(700);
@@ -200,5 +231,6 @@ START_TEST(ShellWindowZOrder)
     DestroyColorWindow(hwndFull, L"ShellWindowZOrderFull");
     DestroyColorWindow(hwndTopmost, L"ShellWindowZOrderTopmost");
     DestroyColorWindow(hwndBottom, L"ShellWindowZOrderBottom");
+    ShowOthers();
     Pump(300);
 }

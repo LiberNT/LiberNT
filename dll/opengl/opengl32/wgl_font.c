@@ -18,11 +18,22 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include "opengl32.h"
-
+#include <stdarg.h>
+#include <stdlib.h>
 #include <math.h>
 
-WINE_DEFAULT_DEBUG_CHANNEL(wgl);
+#include "ntstatus.h"
+#define WIN32_NO_STATUS
+#include "windef.h"
+#include "winbase.h"
+#include "ntgdi.h"
+
+#include "private.h"
+
+#include "wine/glu.h"
+#include "wine/debug.h"
+
+WINE_DEFAULT_DEBUG_CHANNEL(opengl);
 
 static BOOL is_raster_font( HDC hdc )
 {
@@ -136,7 +147,7 @@ static BOOL wglUseFontBitmaps_common( HDC hdc, DWORD first, DWORD count, DWORD l
             ret = (GetGlyphOutlineA(hdc, glyph, GGO_BITMAP, &gm, size, bitmap, &identity) != GDI_ERROR);
         if (!ret) break;
 
-        if (TRACE_ON(wgl)) {
+        if (TRACE_ON(opengl)) {
             unsigned int bitmask;
             unsigned char *bitmap_ = bitmap;
 
@@ -211,59 +222,10 @@ BOOL WINAPI wglUseFontBitmapsW(HDC hdc, DWORD first, DWORD count, DWORD listBase
     return wglUseFontBitmaps_common( hdc, first, count, listBase, TRUE );
 }
 
-/* FIXME: should probably have a glu.h header */
-
-typedef struct GLUtesselator GLUtesselator;
-typedef void (WINAPI *_GLUfuncptr)(void);
-
-#define GLU_TESS_BEGIN  100100
-#define GLU_TESS_VERTEX 100101
-#define GLU_TESS_END    100102
-
-static GLUtesselator * (WINAPI *pgluNewTess)(void);
-static void (WINAPI *pgluDeleteTess)(GLUtesselator *tess);
-static void (WINAPI *pgluTessNormal)(GLUtesselator *tess, GLdouble x, GLdouble y, GLdouble z);
-static void (WINAPI *pgluTessBeginPolygon)(GLUtesselator *tess, void *polygon_data);
-static void (WINAPI *pgluTessEndPolygon)(GLUtesselator *tess);
-static void (WINAPI *pgluTessCallback)(GLUtesselator *tess, GLenum which, _GLUfuncptr fn);
-static void (WINAPI *pgluTessBeginContour)(GLUtesselator *tess);
-static void (WINAPI *pgluTessEndContour)(GLUtesselator *tess);
-static void (WINAPI *pgluTessVertex)(GLUtesselator *tess, GLdouble *location, GLvoid* data);
-
-static HMODULE load_libglu(void)
-{
-    static const WCHAR glu32W[] = {'g','l','u','3','2','.','d','l','l',0};
-    static int already_loaded;
-    static HMODULE module;
-
-    if (already_loaded) return module;
-    already_loaded = 1;
-
-    TRACE("Trying to load GLU library\n");
-    module = LoadLibraryW( glu32W );
-    if (!module)
-    {
-        WARN("Failed to load glu32\n");
-        return NULL;
-    }
-#define LOAD_FUNCPTR(f) p##f = (void *)GetProcAddress( module, #f )
-    LOAD_FUNCPTR(gluNewTess);
-    LOAD_FUNCPTR(gluDeleteTess);
-    LOAD_FUNCPTR(gluTessBeginContour);
-    LOAD_FUNCPTR(gluTessNormal);
-    LOAD_FUNCPTR(gluTessBeginPolygon);
-    LOAD_FUNCPTR(gluTessCallback);
-    LOAD_FUNCPTR(gluTessEndContour);
-    LOAD_FUNCPTR(gluTessEndPolygon);
-    LOAD_FUNCPTR(gluTessVertex);
-#undef LOAD_FUNCPTR
-    return module;
-}
-
 static void fixed_to_double(POINTFX fixed, UINT em_size, GLdouble vertex[3])
 {
-    vertex[0] = (fixed.x.value + (GLdouble)fixed.x.fract / (1 << 16)) / em_size;  
-    vertex[1] = (fixed.y.value + (GLdouble)fixed.y.fract / (1 << 16)) / em_size;  
+    vertex[0] = (fixed.x.value + (GLdouble)fixed.x.fract / (1 << 16)) / em_size;
+    vertex[1] = (fixed.y.value + (GLdouble)fixed.y.fract / (1 << 16)) / em_size;
     vertex[2] = 0.0;
 }
 
@@ -547,19 +509,19 @@ static void draw_face(GLUtesselator *tess, outline_point *points, const int *cou
 {
     int i, j;
 
-    pgluTessNormal(tess, 0, 0, 1);
-    pgluTessBeginPolygon(tess, NULL);
+    gluTessNormal(tess, 0, 0, 1);
+    gluTessBeginPolygon(tess, NULL);
     for(i = 0; i < contours; points += counts[i++])
     {
-        pgluTessBeginContour(tess);
+        gluTessBeginContour(tess);
         for(j = 0; j < counts[i]; j++)
         {
             points[j].pos[2] = z;
-            pgluTessVertex(tess, points[j].pos, points[j].pos);
+            gluTessVertex(tess, points[j].pos, points[j].pos);
         }
-        pgluTessEndContour(tess);
+        gluTessEndContour(tess);
     }
-    pgluTessEndPolygon(tess);
+    gluTessEndPolygon(tess);
 }
 
 /* Draws the outline of one glyph into the open display list. */
@@ -684,17 +646,11 @@ static BOOL wglUseFontOutlines_common(HDC hdc,
 
     if(format == WGL_FONT_POLYGONS)
     {
-        if (!load_libglu())
-        {
-            ERR("glu32 is required for this function but isn't available\n");
-            return FALSE;
-        }
-
-        tess = pgluNewTess();
+        tess = gluNewTess();
         if(!tess) return FALSE;
-        pgluTessCallback(tess, GLU_TESS_VERTEX, (_GLUfuncptr)tess_callback_vertex);
-        pgluTessCallback(tess, GLU_TESS_BEGIN, (_GLUfuncptr)tess_callback_begin);
-        pgluTessCallback(tess, GLU_TESS_END, tess_callback_end);
+        gluTessCallback(tess, GLU_TESS_VERTEX, (void *)tess_callback_vertex);
+        gluTessCallback(tess, GLU_TESS_BEGIN, (void *)tess_callback_begin);
+        gluTessCallback(tess, GLU_TESS_END, tess_callback_end);
     }
 
     GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(lf), &lf);
@@ -747,7 +703,7 @@ static BOOL wglUseFontOutlines_common(HDC hdc,
             lpgmf->gmfCellIncY = (float)gm.gmCellIncY / em_size;
 
             TRACE("%fx%f at %f,%f inc %f,%f\n", lpgmf->gmfBlackBoxX, lpgmf->gmfBlackBoxY,
-                  lpgmf->gmfptGlyphOrigin.x, lpgmf->gmfptGlyphOrigin.y, lpgmf->gmfCellIncX, lpgmf->gmfCellIncY); 
+                  lpgmf->gmfptGlyphOrigin.x, lpgmf->gmfptGlyphOrigin.y, lpgmf->gmfCellIncX, lpgmf->gmfCellIncY);
             lpgmf++;
         }
 
@@ -762,7 +718,7 @@ static BOOL wglUseFontOutlines_common(HDC hdc,
 
     DeleteObject(SelectObject(hdc, old_font));
     if(tess)
-        pgluDeleteTess(tess);
+        gluDeleteTess(tess);
     if(!ret)
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     return ret;

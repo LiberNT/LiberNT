@@ -74,6 +74,26 @@ static VOID TestMessage(HWND hWnd, UINT Msg, WPARAM wParam, BOOL Valid)
     }
 }
 
+static VOID TestBroadcast(UINT Msg, BOOL Valid)
+{
+    static const DWORD Flags[] = { BSF_POSTMESSAGE, BSF_SENDNOTIFYMESSAGE, BSF_QUERY | BSF_FORCEIFHUNG };
+    DWORD Recipients;
+    LONG Result;
+    ULONG i;
+
+    for (i = 0; i < _countof(Flags); i++)
+    {
+        Recipients = BSM_APPLICATIONS;
+        s_Seen = 0;
+        SetLastError(0xdeadbeef);
+        Result = BroadcastSystemMessageW(Flags[i], &Recipients, Msg, 0, 0);
+        Pump();
+        ok(Result == (Valid ? 1 : 0), "0x%x, flags %lx: returned %ld\n", Msg, Flags[i], Result);
+        ok(Valid || GetLastError() == ERROR_INVALID_PARAMETER, "0x%x, flags %lx: error %lu\n", Msg, Flags[i], GetLastError());
+        ok(s_Seen == (Valid ? 1 : 0), "0x%x, flags %lx: seen %lu times\n", Msg, Flags[i], s_Seen);
+    }
+}
+
 START_TEST(MessageRange)
 {
     static const UINT Invalid[] = { WM_MAXIMUM + 1, 0x7fffffff, 0x80000000, 0x80000003, 0x80000005, 0xffffffff };
@@ -98,6 +118,10 @@ START_TEST(MessageRange)
     hWnd = CreateWindowExW(0, CLASSNAME, L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 100, 100, NULL, NULL, Class.hInstance, NULL);
     Pump();
     TestMessage(hWnd, WM_MAXIMUM, 0, TRUE);
+    TestBroadcast(WM_MAXIMUM, TRUE);
+    TestBroadcast(0xc001, TRUE);
+    for (i = 0; i < _countof(Invalid); i++)
+        TestBroadcast(Invalid[i], FALSE);
     DestroyWindow(hWnd);
     UnregisterClassW(CLASSNAME, Class.hInstance);
 }

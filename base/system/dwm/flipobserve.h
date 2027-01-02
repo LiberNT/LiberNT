@@ -69,7 +69,7 @@ DwmObserveFlip(const DWM_FRAME_HEADER *Frame, const DWM_WIN *Windows, const RECT
         Request.SurfaceId = Top->SurfaceId;
         Request.Generation = Top->DxGeneration;
         Request.UpdateId = Top->DxUpdateId;
-        if ((LONG)NtUserCallOneParam((DWORD_PTR)&Request, DWM_ROUTINE_DXSURFACE) != STATUS_SUCCESS)
+        if ((LONG)DwmKmDxSurface((DWORD_PTR)&Request) != STATUS_SUCCESS)
             Reason = "USER rejected frame";
     }
     if (Window != Top->WindowHandle)

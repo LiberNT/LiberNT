@@ -101,6 +101,8 @@ MiBalanceSetManager(
         if (MmAvailablePages < MiProcessManager.AvailableHigh)
             KeSetEvent(&MiModifiedWriterEvent, 0, FALSE);
         MiUpdateMemoryNotification(MmAvailablePages);
+        if (MI_PEEK(MiSystem.UnusedSegmentCount) != 0)
+            KeSetEvent(&MiDereferenceSegmentEvent, 0, FALSE);
         MmQuerySystemCommitCharge(NULL);
     }
 }
@@ -136,6 +138,7 @@ MiDereferenceSegmentThread(
 {
     UNREFERENCED_PARAMETER(Context);
 
+    InterlockedOr((PLONG)&PsGetCurrentThread()->SameThreadPassiveFlags, PSP_SAME_THREAD_MEMORY_MAKER_BIT);
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY + 2);
 
     for (;;)
@@ -174,6 +177,7 @@ MiWorkerThreadsInitialize(VOID)
 
     KeInitializeEvent(&MiBalanceEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&MiModifiedWriterEvent, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&MiDereferenceSegmentEvent, SynchronizationEvent, FALSE);
     MiMemoryEventInitialize();
     MiMemoryNotificationInitialize();
     MiReservePages = MiReservePageCount();
@@ -195,7 +199,6 @@ MiWorkerThreadsInitialize(VOID)
 
     ZwClose(Handle);
 
-    KeInitializeEvent(&MiDereferenceSegmentEvent, SynchronizationEvent, FALSE);
     Status = PsCreateSystemThread(&Handle, THREAD_ALL_ACCESS, &ObjectAttributes, NULL, NULL,
                                   MiDereferenceSegmentThread, NULL);
     if (!NT_SUCCESS(Status))

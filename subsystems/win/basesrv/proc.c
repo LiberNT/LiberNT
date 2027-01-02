@@ -64,6 +64,43 @@ CSR_API(BaseSrvGetTempFile)
     return GetTempFile->UniqueID;
 }
 
+static
+NTSTATUS
+BasepCheckClientId(
+    _In_opt_ HANDLE ProcessHandle,
+    _In_ HANDLE ThreadHandle,
+    _In_ const CLIENT_ID *ClientId)
+{
+    PROCESS_BASIC_INFORMATION ProcessInfo;
+    THREAD_BASIC_INFORMATION ThreadInfo;
+    NTSTATUS Status;
+
+    Status = NtQueryInformationThread(ThreadHandle,
+                                      ThreadBasicInformation,
+                                      &ThreadInfo,
+                                      sizeof(ThreadInfo),
+                                      NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (ThreadInfo.ClientId.UniqueProcess != ClientId->UniqueProcess ||
+        ThreadInfo.ClientId.UniqueThread != ClientId->UniqueThread)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (ProcessHandle == NULL)
+        return STATUS_SUCCESS;
+
+    Status = NtQueryInformationProcess(ProcessHandle,
+                                       ProcessBasicInformation,
+                                       &ProcessInfo,
+                                       sizeof(ProcessInfo),
+                                       NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return (HANDLE)ProcessInfo.UniqueProcessId == ClientId->UniqueProcess ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+}
+
 CSR_API(BaseSrvCreateProcess)
 {
     NTSTATUS Status;
@@ -116,6 +153,15 @@ CSR_API(BaseSrvCreateProcess)
     {
         DPRINT1("Failed to duplicate thread handle: %lx\n", Status);
         NtClose(ProcessHandle);
+        return Status;
+    }
+
+    Status = BasepCheckClientId(ProcessHandle, ThreadHandle, &CreateProcessRequest->ClientId);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("The handles do not name the new process: %lx\n", Status);
+        NtClose(ProcessHandle);
+        NtClose(ThreadHandle);
         return Status;
     }
 
@@ -190,6 +236,8 @@ CSR_API(BaseSrvCreateProcess)
     {
         PVDM_CONSOLE_RECORD ConsoleRecord;
 
+        RtlEnterCriticalSection(&DosCriticalSection);
+
         if (CreateProcessRequest->VdmTask != 0)
         {
             /* Get the console record using the task ID */
@@ -203,11 +251,11 @@ CSR_API(BaseSrvCreateProcess)
                                              &ConsoleRecord);
         }
 
-        /* Check if it failed */
-        if (!NT_SUCCESS(Status)) return Status;
-
         /* Store the process ID of the VDM in the console record */
-        ConsoleRecord->ProcessId = HandleToUlong(CreateProcessRequest->ClientId.UniqueProcess);
+        if (NT_SUCCESS(Status))
+            ConsoleRecord->ProcessId = HandleToUlong(CreateProcessRequest->ClientId.UniqueProcess);
+
+        RtlLeaveCriticalSection(&DosCriticalSection);
     }
 
     /* Return the result of this operation */
@@ -261,13 +309,22 @@ CSR_API(BaseSrvCreateThread)
     if (NT_SUCCESS(Status))
     {
         /* Call CSRSRV to tell it about the new thread */
-        Status = CsrCreateThread(CsrProcess,
-                                 ThreadHandle,
-                                 &CreateThreadRequest->ClientId,
-                                 TRUE);
+        Status = BasepCheckClientId(NULL, ThreadHandle, &CreateThreadRequest->ClientId);
+        if (NT_SUCCESS(Status))
+        {
+            Status = CsrCreateThread(CsrProcess,
+                                     ThreadHandle,
+                                     &CreateThreadRequest->ClientId,
+                                     TRUE);
+        }
         if (!NT_SUCCESS(Status))
         {
             NtClose(ThreadHandle);
+        }
+        if (Status == STATUS_OBJECT_NAME_COLLISION)
+        {
+            /* The thread sent a request before its creator did */
+            Status = STATUS_SUCCESS;
         }
     }
 

@@ -111,6 +111,7 @@ BOOL MSSTYLES_IsActiveTheme(LPCWSTR pszThemeFile, LPCWSTR pszColorName, LPCWSTR 
 PTHEME_CLASS MSSTYLES_OpenThemeClassForApp(LPCWSTR pszAppName, LPCWSTR pszDefaultAppName,
                                            LPCWSTR pszDarkModeAppName, LPCWSTR pszClassList, UINT dpi);
 BOOL UXTHEME_IsDarkModeClass(LPCWSTR App, LPCWSTR ClassName);
+LPCWSTR UXTHEME_DarkModeAppName(LPCWSTR AppName);
 PTHEME_CLASS MSSTYLES_OpenThemeClassFromFile(PTHEME_FILE tf, LPCWSTR pszAppName,
                                              LPCWSTR pszClassList, UINT dpi);
 #endif

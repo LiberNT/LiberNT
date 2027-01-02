@@ -206,6 +206,9 @@ struct _AFD_FCB
     ULONG ToldSendWindowSize;
     BOOLEAN SendWindowSet;
     UINT SendUrgentEnd;
+    PCHAR SendRest; /* Data that was taken and has no room in the window yet */
+    ULONG SendRestLength;
+    ULONG SendRestTaken; /* What the window has got of it */
     BOOLEAN SendStartActive;
     BOOLEAN SendStartPending;
 

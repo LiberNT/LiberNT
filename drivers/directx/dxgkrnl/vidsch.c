@@ -14,7 +14,7 @@
  *   4. Processing completions in DPC context and retiring finished packets.
  *   5. Providing idle-wait capability for adapter teardown.
  *
- * Windows 11 routes this work through dxgmms2.sys. This ReactOS implementation
+ * Windows 11 routes this work through dxgmms2.sys. This LiberNT implementation
  * provides the engine state machine, command submission, interrupt/DPC
  * completion, and fence tracking used by dxgkrnl.
  *

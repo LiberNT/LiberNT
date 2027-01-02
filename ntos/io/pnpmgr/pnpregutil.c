@@ -573,6 +573,13 @@ PiGetDeviceRegistryProperty(
         return STATUS_INVALID_PARAMETER_MIX;
     }
 
+    if (ValueType == REG_SZ && (!wcscmp(ValueName, L"DeviceDesc") || !wcscmp(ValueName, L"LocationInformation")))
+    {
+        Status = PiReadDeviceText(Information, Buffer, BufferLength);
+        ExFreePool(Information);
+        return Status;
+    }
+
     if (*BufferLength < Information->DataLength)
     {
         *BufferLength = Information->DataLength;

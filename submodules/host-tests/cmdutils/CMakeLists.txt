@@ -20,3 +20,9 @@ if(HOSTWDK_WINDRES AND HOSTWDK_RC_CLANG)
     host_c_test(NAME cmdutils.prompt SOURCE prompt.c DEFINES __WINESRC__ OPTIONS -Wno-incompatible-pointer-types)
     host_resources(cmdutils.prompt ${tools}/reg/reg.rc LANGUAGE_TR_TR LANGUAGE_EN_US)
 endif()
+set(format_source "${LIBERNT_HOST_SOURCE_ROOT}/base/system/format/format.c")
+set(format_includes "${LIBERNT_HOST_SOURCE_ROOT}/base/system/format" "${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/conutils")
+host_c_test(NAME cmdutils.format_callback SOURCE format_callback.c SOURCES "${format_source}"
+    DEFINES UNICODE _UNICODE INCLUDES "${format_includes}")
+host_c_test(NAME cmdutils.format_noprompt SOURCE format_noprompt.c SOURCES "${format_source}"
+    DEFINES UNICODE _UNICODE INCLUDES "${format_includes}")

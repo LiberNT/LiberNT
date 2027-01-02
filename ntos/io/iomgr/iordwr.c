@@ -2548,6 +2548,63 @@ NtQueryEaFile(
     return IopIssueRequest(&Request, IopOtherTransfer);
 }
 
+/* The driver reads the list more than once, so it gets a copy that the caller cannot change and that is checked here */
+static
+NTSTATUS
+IopCaptureInputList(
+    _Inout_ PIOP_REQUEST Request,
+    _In_reads_bytes_(Length) PVOID List,
+    _In_ ULONG Length,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    _SEH2_VOLATILE BOOLEAN Probed = FALSE;
+    ULONG ErrorOffset;
+    PVOID Buffer;
+
+    PAGED_CODE();
+    ASSERT(Request->Irp->AssociatedIrp.SystemBuffer == NULL);
+
+    if (Length == 0) return STATUS_SUCCESS;
+
+    Buffer = ExAllocatePoolWithQuotaTag(NonPagedPoolNx | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE, Length, TAG_IOBUF);
+    if (Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    _SEH2_TRY
+    {
+        if (Request->PreviousMode != KernelMode) ProbeForRead(List, Length, sizeof(ULONG));
+        Probed = TRUE;
+        RtlCopyMemory(Buffer, List, Length);
+
+        if (Request->PreviousMode != KernelMode)
+        {
+            Status = (Request->MajorFunction == IRP_MJ_SET_EA) ? IoCheckEaBufferValidity(Buffer, Length, &ErrorOffset) :
+                                                                 IoCheckQuotaBufferValidity(Buffer, Length, &ErrorOffset);
+            if (!NT_SUCCESS(Status))
+            {
+                IoStatusBlock->Status = Status;
+                IoStatusBlock->Information = ErrorOffset;
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+        if (Probed && Status == STATUS_ACCESS_VIOLATION) Status = STATUS_INVALID_USER_BUFFER;
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, TAG_IOBUF);
+        return Status;
+    }
+
+    Request->Irp->AssociatedIrp.SystemBuffer = Buffer;
+    Request->Irp->Flags |= IRP_DEALLOCATE_BUFFER;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 NtSetEaFile(
@@ -2559,7 +2616,6 @@ NtSetEaFile(
     IOP_REQUEST Request;
     NTSTATUS Status;
     PIRP Irp;
-    PMDL Mdl;
 
     PAGED_CODE();
 
@@ -2577,32 +2633,11 @@ NtSetEaFile(
 
     Request.StackPtr->Parameters.SetEa.Length = EaBufferSize;
 
-    Irp->UserBuffer = EaBuffer;
-
-    if (EaBufferSize != 0)
+    Status = IopCaptureInputList(&Request, EaBuffer, EaBufferSize, IoStatusBlock);
+    if (!NT_SUCCESS(Status))
     {
-        Mdl = IoAllocateMdl(EaBuffer, EaBufferSize, FALSE, TRUE, Irp);
-        if (Mdl == NULL)
-        {
-            IopAbortRequest(&Request);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-
-        _SEH2_TRY
-        {
-            MmProbeAndLockPages(Mdl, Request.PreviousMode, IoReadAccess);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
-
-        if (!NT_SUCCESS(Status))
-        {
-            IopAbortRequest(&Request);
-            return Status;
-        }
+        IopAbortRequest(&Request);
+        return Status;
     }
 
     return IopIssueRequest(&Request, IopOtherTransfer);
@@ -2692,7 +2727,6 @@ NtSetQuotaInformationFile(
     IOP_REQUEST Request;
     NTSTATUS Status;
     PIRP Irp;
-    PMDL Mdl;
 
     PAGED_CODE();
 
@@ -2710,32 +2744,11 @@ NtSetQuotaInformationFile(
 
     Request.StackPtr->Parameters.SetQuota.Length = BufferLength;
 
-    Irp->UserBuffer = Buffer;
-
-    if (BufferLength != 0)
+    Status = IopCaptureInputList(&Request, Buffer, BufferLength, IoStatusBlock);
+    if (!NT_SUCCESS(Status))
     {
-        Mdl = IoAllocateMdl(Buffer, BufferLength, FALSE, TRUE, Irp);
-        if (Mdl == NULL)
-        {
-            IopAbortRequest(&Request);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-
-        _SEH2_TRY
-        {
-            MmProbeAndLockPages(Mdl, Request.PreviousMode, IoReadAccess);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
-
-        if (!NT_SUCCESS(Status))
-        {
-            IopAbortRequest(&Request);
-            return Status;
-        }
+        IopAbortRequest(&Request);
+        return Status;
     }
 
     return IopIssueRequest(&Request, IopOtherTransfer);

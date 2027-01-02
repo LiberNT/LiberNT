@@ -208,6 +208,11 @@ PopEndSleep(VOID);
 
 VOID
 NTAPI
+PopReportWake(
+    _In_ SYSTEM_POWER_STATE State);
+
+VOID
+NTAPI
 PopReadShutdownPolicy(VOID);
 
 NTSTATUS
@@ -289,6 +294,18 @@ BOOLEAN
 NTAPI
 PopLockConsoleOnWake(VOID);
 
+VOID
+PopTellSessions(
+    _In_ ULONG Event,
+    _In_ ULONG_PTR Code,
+    _In_ ULONG_PTR Argument);
+
+BOOLEAN
+PopTellConsoleSession(
+    _In_ ULONG Event,
+    _In_ ULONG_PTR Code,
+    _In_ ULONG_PTR Argument);
+
 NTSTATUS
 PopSendQuerySystemPowerState(
     PDEVICE_OBJECT DeviceObject,
@@ -329,12 +346,6 @@ VOID
 NTAPI
 PopInitializeVolumes(VOID);
 
-BOOLEAN
-NTAPI
-PopEnterConsoleSession(
-    _Out_ PVOID *Session,
-    _Out_ PKAPC_STATE ApcState);
-
 VOID
 NTAPI
 PopInitializeSleepSupport(VOID);
@@ -347,28 +358,20 @@ BOOLEAN
 NTAPI
 PopWakeTimerSupported(VOID);
 
-VOID
-NTAPI
-PopLeaveConsoleSession(
-    _In_opt_ PVOID Session,
-    _In_ PKAPC_STATE ApcState);
-
 NTSTATUS
 NTAPI
 PopRegisterPowerStateHandler(
     _In_ PPOWER_STATE_HANDLER PowerStateHandler);
 
+BOOLEAN
+NTAPI
+PopGetPowerOffHandler(
+    _Out_ PPOWER_STATE_HANDLER Handler);
+
 NTSTATUS
 NTAPI
 PopShutdownSendDevices(
     _In_ POWER_ACTION SystemAction);
-
-VOID
-PopSleepCallWin32(
-    _In_ POWERSTATETASK Task,
-    _In_ POWER_ACTION SystemAction,
-    _In_ SYSTEM_POWER_STATE SystemState,
-    _In_ ULONG Flags);
 
 NTSTATUS
 NTAPI

@@ -9,6 +9,7 @@
 #include <dxgi1_5.h>
 #include <libernt/dxgi_frames.h>
 #include <libernt/dwmflip.h>
+#include <apitest_dwmcall.h>
 
 #define SWAPCHAIN_WIDTH 128u
 #define SWAPCHAIN_HEIGHT 96u
@@ -665,12 +666,10 @@ done:
 
 static DWM_FLIP_STATS ObserveFlip()
 {
-    typedef DWORD_PTR (NTAPI *Call)(DWORD_PTR, DWORD);
-    Call call = reinterpret_cast<Call>(GetProcAddress(GetModuleHandleW(L"win32u.dll"), "NtUserCallOneParam"));
     DWM_FLIP_QUERY query = {};
     query.Exchange.StructSize = sizeof(query.Exchange);
     query.Exchange.Action = DWM_DX_SURFACE_FLIP_STATS;
-    if (!call || call(reinterpret_cast<DWORD_PTR>(&query), DWM_ROUTINE_DXSURFACE)) return {};
+    if (!FindExtEscape() || CallCompositor(reinterpret_cast<ULONG_PTR>(&query), W32kDwmDxSurface)) return {};
     return query.Stats;
 }
 

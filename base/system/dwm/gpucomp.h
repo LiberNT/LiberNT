@@ -20,11 +20,14 @@ typedef enum _DWM_GPU_RESULT
     DWM_GPU_RETRY
 } DWM_GPU_RESULT;
 
+/* The mapped pixels of the bitmap a window has, NULL when they cannot be had */
+typedef const BYTE *(*DWM_SURFACE_VIEW)(const struct _DWM_WIN *Window);
+
 #ifdef __cplusplus
 extern "C"
 #endif
 BOOL DwmGpuComposeReadChrome(const struct _DWM_WIN *Window, ULONGLONG Request, ULONG Content,
-                             LONG OriginX, LONG OriginY);
+                             LONG OriginX, LONG OriginY, DWM_SURFACE_VIEW SurfaceView);
 BOOL DwmGpuComposePrepare(void);
 BOOL DwmGpuComposePreparing(void);
 BOOL DwmGpuComposeWaitPrepared(HANDLE Stop);
@@ -37,7 +40,7 @@ BOOL DwmGpuComposeIsActive(void);
  * rectangles may be repaired separately. Buffer preservation follows the
  * selected backend's actual swap contract. */
 BOOL DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
-                        BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount);
+                        BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount, BOOL Capture);
 
 /* Describe the scene before Begin so damage can include blur dependencies. */
 void DwmGpuComposeScene(const struct _DWM_WIN *Windows, ULONG Count,
@@ -97,16 +100,18 @@ BOOL DwmGpuComposeSetPointerImage(LONG Width, LONG Height, const ULONG *Image, c
 BOOL DwmGpuComposePointer(const RECT *Rect);
 
 /* Gives CDD a copy of the frame so far, for a screen read. */
-BOOL DwmGpuComposeMirror(HDC Screen, ULONG ReadRequest);
+BOOL DwmGpuComposeMirror(HDC Screen, ULONG ReadRequest, ULONG CaptureStamp);
 
 /* COMPLETE means presentation was accepted. DEFERRED means the output is
  * temporarily unavailable and GPU reads have completed, so client copies
  * may be acknowledged without counting the frame as presented. */
 void DwmGpuComposeDirectOutput(const RECT *Output);
+void DwmGpuComposeMoved(const RECT *Moved, POINT Offset);
 DWM_GPU_RESULT DwmGpuComposeEnd(void);
 
 /* Discards an unpresented frame. A stale GDI FRONT import may be retried
  * because a window can disappear between GETFRAME and OpenResource. */
+DWM_WINDOW_FAILURE DwmGpuComposeWindowFailure(void);
 DWM_GPU_RESULT DwmGpuComposeAbort(void);
 DWM_GPU_RESULT DwmGpuComposeRetry(void);
 
