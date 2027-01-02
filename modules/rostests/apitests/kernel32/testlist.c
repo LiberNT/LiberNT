@@ -115,6 +115,7 @@ extern void func_ConsoleCP(void);
 extern void func_ConsoleFontInfo(void);
 extern void func_ConsoleHostStart(void);
 extern void func_ConsoleInputSignal(void);
+extern void func_ConsoleFrameMode(void);
 extern void func_ConsoleManifestVersion(void);
 extern void func_CompletionResults(void);
 extern void func_ConsoleNotConsoleHandle(void);
@@ -548,6 +549,7 @@ const struct test winetest_testlist[] =
     { "ConsoleFontInfo",           func_ConsoleFontInfo },
     { "ConsoleHostStart",          func_ConsoleHostStart },
     { "ConsoleInputSignal",          func_ConsoleInputSignal },
+    { "ConsoleFrameMode",            func_ConsoleFrameMode },
     { "ConsoleManifestVersion",      func_ConsoleManifestVersion },
     { "CompletionResults",           func_CompletionResults },
     { "ConsoleNotConsoleHandle", func_ConsoleNotConsoleHandle },
