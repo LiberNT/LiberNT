@@ -1955,6 +1955,7 @@ W32kRemoveWindowMessages(
     if (Queue == NULL)
         return;
 
+    ASSERT((PW32K_WINDOW)Queue->Input->Focus != Window);
     W32kRemoveInputMessages(Queue, Handle);
     for (Entry = Queue->Posted.Flink; Entry != &Queue->Posted; Entry = Next)
     {
