@@ -205,17 +205,43 @@ public:
     void Update(HIMC hIMC);
     void Hide();
     void SetAllowed(BOOL bAllowed);
-    static BOOL GetVisibleRect(_Out_ RECT *prc);
+    static BOOL GetTextExtent(_In_ LONG ichStart, _In_ LONG ichEnd, _Out_ RECT *prc);
     static void UnregisterWndClass();
 
 private:
-    BOOL EnsureWindow();
-    void Paint(HDC hDC);
+    enum { FIRST_LINE, MIDDLE_LINES, LAST_LINE, WINDOW_COUNT };
+
+    struct LINE
+    {
+        DWORD ichStart;
+        DWORD ichEnd;
+        POINT pt;
+        INT cx;
+    };
+
+    HWND EnsureWindow(_In_ UINT iWindow);
+    BOOL BreakLines(_In_ HWND hwndTarget, _In_ POINT pt, _In_ DWORD dwStyle, _In_ const RECT *prcArea);
+    void ShowLines(_In_ HWND hwndTarget);
+    UINT GetWindowLines(_In_ UINT iWindow, _Out_ UINT *piFirst) const;
+    INT GetTextWidth(_In_ DWORD ichStart, _In_ DWORD ichEnd) const;
+    const LINE *FindCaretLine() const;
+    BOOL IsCaretAtLineEnd(_In_ const LINE *pLine) const;
+    void SetCaretWindow(_In_opt_ HWND hWnd);
+    void PaintLine(HDC hDC, _In_ const LINE *pLine, INT x, INT y);
+    void Paint(HWND hWnd, HDC hDC);
     static LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
     HWND m_hwndUI;
-    HWND m_hWnd;
+    HWND m_hwndTarget;
+    HWND m_hwndCaret;
+    HWND m_ahWnd[WINDOW_COUNT];
     HFONT m_hFont;
+    LINE *m_pLines;
+    INT *m_pcxText;
+    UINT m_cLines;
+    INT m_cyText;
+    BOOL m_bFirstLineEmpty;
+    BOOL m_bCaretOn;
     LPWSTR m_pszText;
     TF_DISPLAYATTRIBUTE *m_pDispAttr;
     LPBYTE m_pClauseStart;

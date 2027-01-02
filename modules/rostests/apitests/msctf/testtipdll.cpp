@@ -108,6 +108,12 @@ public:
             if (SUCCEEDED(m_hr))
             {
                 TF_SELECTION sel;
+                if (g_tip.fSetCaret)
+                {
+                    LONG cch;
+                    pRange->Collapse(ec, TF_ANCHOR_START);
+                    pRange->ShiftEnd(ec, g_tip.cchCaret, &cch, NULL);
+                }
                 pRange->Collapse(ec, TF_ANCHOR_END);
                 sel.range = pRange;
                 sel.style.ase = TF_AE_END;
@@ -131,7 +137,36 @@ public:
             g_pComposition->Release();
             g_pComposition = NULL;
         }
+        else if (m_dwAction == TESTTIP_EXTENT)
+        {
+            m_hr = GetExtent(ec);
+        }
         return S_OK;
+    }
+
+    HRESULT GetExtent(TfEditCookie ec)
+    {
+        ITfContextView *pView = NULL;
+        ITfRange *pRange = NULL;
+        LONG cch;
+        HRESULT hr = g_pComposition->GetRange(&pRange);
+
+        if (SUCCEEDED(hr))
+            hr = pRange->Collapse(ec, TF_ANCHOR_START);
+        if (SUCCEEDED(hr))
+            hr = pRange->ShiftEnd(ec, g_tip.ichExtent + g_tip.cchExtent, &cch, NULL);
+        if (SUCCEEDED(hr))
+            hr = pRange->ShiftStart(ec, g_tip.ichExtent, &cch, NULL);
+        if (SUCCEEDED(hr))
+            hr = m_pContext->GetActiveView(&pView);
+        if (SUCCEEDED(hr))
+        {
+            g_tip.hrExtent = pView->GetTextExt(ec, pRange, &g_tip.rcExtent, &g_tip.fExtentClipped);
+            pView->Release();
+        }
+        if (pRange)
+            pRange->Release();
+        return hr;
     }
 
     HRESULT SetAttribute(TfEditCookie ec, ITfRange *pRange)

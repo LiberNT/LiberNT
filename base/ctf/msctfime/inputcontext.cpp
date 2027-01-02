@@ -219,6 +219,7 @@ CicInputContext::CicInputContext(
     , m_cchLastComp(0)
     , m_dwLastCursor(0)
     , m_lCommitted(0)
+    , m_lCompStart(0)
 {
     UNREFERENCED_PARAMETER(pLibThread);
 

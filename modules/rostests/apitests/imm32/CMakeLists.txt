@@ -5,6 +5,7 @@ list(APPEND SOURCE
     CompositionFollowsFocus.c
     CompositionKeepsAcrossLayouts.c
     cuas.cpp
+    cuascomplines.cpp
     cuascompwnd.cpp
     cuaspreservedkey.cpp
     ../msctf/testtip.cpp

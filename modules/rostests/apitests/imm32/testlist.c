@@ -8,6 +8,8 @@ extern void func_CompositionFollowsFocus(void);
 extern void func_CompositionKeepsAcrossLayouts(void);
 extern void func_CompositionMessages(void);
 extern void func_cuas(void);
+extern void func_cuascaretblink(void);
+extern void func_cuascomplines(void);
 extern void func_cuascompwnd(void);
 extern void func_cuaspreservedkey(void);
 extern void func_himc(void);
@@ -32,6 +34,8 @@ const struct test winetest_testlist[] =
     { "CompositionKeepsAcrossLayouts", func_CompositionKeepsAcrossLayouts },
     { "CompositionMessages", func_CompositionMessages },
     { "cuas", func_cuas },
+    { "cuascaretblink", func_cuascaretblink },
+    { "cuascomplines", func_cuascomplines },
     { "cuascompwnd", func_cuascompwnd },
     { "cuaspreservedkey", func_cuaspreservedkey },
     { "himc", func_himc },
