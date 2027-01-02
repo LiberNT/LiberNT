@@ -597,6 +597,57 @@ static void TestSharedFormats(SHARED_SETUP &S)
     }
 }
 
+static void PixelsFromD3D11(SHARED_SETUP &S, const char *Name, ID3D11Texture2D *Texture, ID3D12Resource *Opened)
+{
+    D3D12_RESOURCE_DESC Desc = Opened->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT Layouts[16];
+    UINT64 RowBytes[16], Total = 0, Index;
+    ID3D11Texture2D *Staging = NULL;
+    D3D11_MAPPED_SUBRESOURCE Mapped;
+    D3D11_TEXTURE2D_DESC Copy;
+    ID3D12Resource *Readback;
+    UINT Rows[16], Count;
+    BYTE *Data;
+
+    Count = Footprints(S.Context.device, &Desc, Layouts, Rows, RowBytes, &Total);
+    Texture->GetDesc(&Copy);
+    Copy.Usage = D3D11_USAGE_STAGING;
+    Copy.BindFlags = Copy.MiscFlags = 0;
+    Copy.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    check_hr(S.Device11->CreateTexture2D(&Copy, NULL, &Staging), S_OK, "%s: staging texture\n", Name);
+    Readback = MakeBuffer(S.Context.device, D3D12_HEAP_TYPE_READBACK, Total);
+    Data = (BYTE *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)Total);
+    if (Staging && Readback && Data)
+    {
+        for (Index = 0; Index < Total; Index++)
+            Data[Index] = Pattern(Index);
+        for (Index = 0; Index < Count; Index++)
+            S.Context11->UpdateSubresource(Texture, (UINT)Index, NULL, Data + Layouts[Index].Offset, Layouts[Index].Footprint.RowPitch,
+                                           Layouts[Index].Footprint.RowPitch * Rows[Index]);
+        S.Context11->CopyResource(Staging, Texture);
+        check_hr(S.Context11->Map(Staging, 0, D3D11_MAP_READ, 0, &Mapped), S_OK, "%s: wait for the upload\n", Name);
+        S.Context11->Unmap(Staging, 0);
+        d3d12_test_transition(S.Context.list, Opened, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        CopyAll(S.Context.list, Opened, Readback, Layouts, Count, FALSE);
+        d3d12_test_transition(S.Context.list, Opened, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+        ok(Run(S), "%s: the readback did not finish\n", Name);
+        HeapFree(GetProcessHeap(), 0, Data);
+        Data = NULL;
+        check_hr(Readback->Map(0, NULL, (void **)&Data), S_OK, "%s: map the readback\n", Name);
+        if (Data)
+        {
+            const UINT64 Bad = Mismatches(Data, Layouts, Rows, RowBytes, Count);
+            ok(!Bad, "%s: %u bytes differ through the opened resource\n", Name, (UINT)Bad);
+            Readback->Unmap(0, NULL);
+        }
+        Data = NULL;
+    }
+    if (Data)
+        HeapFree(GetProcessHeap(), 0, Data);
+    DROP(Staging);
+    DROP(Readback);
+}
+
 static void TestFromD3D11(SHARED_SETUP &S)
 {
     static const struct
@@ -608,6 +659,7 @@ static void TestFromD3D11(SHARED_SETUP &S)
     } Cases[] =
     {
         { "11 target", { 60, 36, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, 0x28, 0, 0x802 }, S_OK, 0x21 },
+        { "11 wide", { 70, 36, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, 0x28, 0, 0x802 }, S_OK, 0x21 },
         { "11 plain", { 60, 36, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, 0x8, 0, 0x802 }, S_OK, 0x20 },
         { "11 unbound", { 60, 36, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, 0x20, 0, 0x802 }, S_OK, 0x21 },
         { "11 unordered", { 60, 36, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, 0xa8, 0, 0x802 }, S_OK, 0x25 },
@@ -669,6 +721,8 @@ static void TestFromD3D11(SHARED_SETUP &S)
             ok(Heap.Type == D3D12_HEAP_TYPE_DEFAULT && Heap.CreationNodeMask == 1 && Heap.VisibleNodeMask == 1, "%s: heap type %u nodes %u %u\n",
                Cases[Index].Name, Heap.Type, Heap.CreationNodeMask, Heap.VisibleNodeMask);
             ok(HeapFlags == D3D12_HEAP_FLAG_SHARED, "%s: heap flags %#x\n", Cases[Index].Name, HeapFlags);
+            if (Desc.Format != DXGI_FORMAT_NV12 && !(Desc.BindFlags & D3D11_BIND_DEPTH_STENCIL))
+                PixelsFromD3D11(S, Cases[Index].Name, Texture, Opened);
         }
         DROP(Opened);
         DROP(Share);
