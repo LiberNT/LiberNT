@@ -482,6 +482,27 @@ IntFreeKbl(_In_ PKL pKl)
 }
 
 /*
+ * Each open keyboard file owns an image reference, even when the fallback
+ * and active layouts share a DLL. The session heap owns the file objects.
+ */
+VOID
+UserReleaseKeyboardImages(VOID)
+{
+    PKBDFILE pkf;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    while ((pkf = gpkfList) != NULL)
+    {
+        gpkfList = pkf->pkfNext;
+        ASSERT(pkf->hBase != NULL);
+        EngUnloadImage(pkf->hBase);
+        pkf->hBase = NULL;
+        pkf->pKbdTbl = NULL;
+    }
+}
+
+/*
  * UserUnloadKbl
  *
  * Unloads specified Keyboard Layout if possible

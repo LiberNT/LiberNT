@@ -59,3 +59,4 @@ host_c_test(NAME win32k.font_match_replay SOURCE t_font_replay.c COMPONENT win32
     OPTIONS -Wno-incompatible-pointer-types)
 
 host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT wow64win)
+host_c_test(NAME win32k.keyboard_images SOURCE t_keyboard_images.c COMPONENT win32k)
