@@ -39,6 +39,21 @@ done:
     DROP(face3);
 }
 
+static void trace_face_family(IDWriteFontFace *face, const char *label)
+{
+    IDWriteFontFace3 *face3 = NULL;
+    IDWriteLocalizedStrings *names = NULL;
+    WCHAR value[128] = {0};
+
+    if (SUCCEEDED(IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace3, (void **)&face3)) &&
+            SUCCEEDED(IDWriteFontFace3_GetFamilyNames(face3, &names)) &&
+            IDWriteLocalizedStrings_GetCount(names) &&
+            SUCCEEDED(IDWriteLocalizedStrings_GetString(names, 0, value, 128)))
+        trace("%s family: %ls\n", label, value);
+    DROP(names);
+    DROP(face3);
+}
+
 static void check_both_families(IDWriteFactory3 *factory, IDWriteFontFaceReference *segoe,
         IDWriteFontFaceReference *selawik, BOOL private_first)
 {
@@ -80,6 +95,7 @@ static void run_order(BOOL direct_first)
     IDWriteFontFaceReference *ref = NULL, *private_ref = NULL;
     IDWriteFontFile *source = NULL, *fixture = NULL;
     IDWriteFontFace *mapped = NULL, *direct = NULL, *private_face = NULL, *custom_face = NULL, *again = NULL;
+    IDWriteFontFace3 *ref_face = NULL, *ref_again = NULL;
     IDWriteLocalizedStrings *names = NULL, *custom_names = NULL;
     IDWriteFontSetBuilder *builder = NULL;
     IDWriteFontSet *set = NULL;
@@ -111,13 +127,22 @@ static void run_order(BOOL direct_first)
     face_index = IDWriteFontFaceReference_GetFontFaceIndex(ref);
     simulations = IDWriteFontFaceReference_GetSimulations(ref);
     if (!direct_first)
+    {
         REQUIRE(IDWriteFont_CreateFontFace(font, &mapped));
+        REQUIRE(IDWriteFontFaceReference_CreateFontFace(ref, &ref_face));
+    }
     REQUIRE(IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &source,
             face_index, simulations, &direct));
     if (direct_first)
+    {
         REQUIRE(IDWriteFont_CreateFontFace(font, &mapped));
+        REQUIRE(IDWriteFontFaceReference_CreateFontFace(ref, &ref_face));
+    }
     check_face(mapped, L"Segoe UI", "system face");
+    check_face((IDWriteFontFace *)ref_face, L"Segoe UI", "system reference face");
     check_face(direct, raw, "same file direct face");
+    trace_face_family((IDWriteFontFace *)ref_face, "system reference");
+    trace_face_family(direct, "direct file");
     REQUIRE(IDWriteFont_CreateFontFace(font, &again));
     check_face(again, L"Segoe UI", "system cache hit");
     DROP(again);
@@ -125,6 +150,8 @@ static void run_order(BOOL direct_first)
     REQUIRE(IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &source,
             face_index, simulations, &again));
     check_face(again, raw, "direct cache hit");
+    REQUIRE(IDWriteFontFaceReference_CreateFontFace(ref, &ref_again));
+    check_face((IDWriteFontFace *)ref_again, L"Segoe UI", "system reference cache hit");
 
     /* Use a second path so this checks a privately supplied file too. */
     index = GetFullPathNameW(L"selawk.ttf", MAX_PATH, path, NULL);
@@ -165,7 +192,7 @@ static void run_order(BOOL direct_first)
 done:
     DROP(custom_face); DROP(custom_font); DROP(custom_names); DROP(custom_family);
     DROP(custom); DROP(set); DROP(builder); DROP(private_ref); DROP(private_face); DROP(fixture);
-    DROP(again); DROP(direct); DROP(mapped); DROP(source); DROP(ref); DROP(font3);
+    DROP(ref_again); DROP(again); DROP(direct); DROP(ref_face); DROP(mapped); DROP(source); DROP(ref); DROP(font3);
     DROP(font); DROP(names); DROP(family); DROP(system); DROP(factory3); DROP(factory);
 }
 

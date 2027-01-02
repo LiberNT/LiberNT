@@ -520,6 +520,7 @@ struct dwrite_fontfacereference
     UINT32 axis_values_count;
     IDWriteFactory7 *factory;
     struct dwrite_fontset_entry *fontset_entry;
+    IDWriteLocalizedStrings *system_alias;
 };
 
 static const IDWriteFontFaceReference1Vtbl fontfacereferencevtbl;
@@ -3702,15 +3703,25 @@ static HRESULT WINAPI dwritefont3_GetFontFaceReference(IDWriteFont3 *iface, IDWr
 {
     struct dwrite_font *font = impl_from_IDWriteFont3(iface);
     const struct dwrite_fontset_entry *entry = font->data->fontset_entry;
+    struct dwrite_fontfacereference *object;
+    HRESULT hr;
 
     TRACE("%p, %p.\n", iface, reference);
 
     if (entry)
-        return fontset_entry_create_reference(font->family->collection->factory, entry, font->simulations,
+        hr = fontset_entry_create_reference(font->family->collection->factory, entry, font->simulations,
                 (IDWriteFontFaceReference1 **)reference);
-    return IDWriteFactory7_CreateFontFaceReference(font->family->collection->factory, font->data->file,
-            font->data->face_index, font->simulations, font->data->axis, ARRAY_SIZE(font->data->axis),
-            (IDWriteFontFaceReference1 **)reference);
+    else
+        hr = IDWriteFactory7_CreateFontFaceReference(font->family->collection->factory, font->data->file,
+                font->data->face_index, font->simulations, font->data->axis, ARRAY_SIZE(font->data->axis),
+                (IDWriteFontFaceReference1 **)reference);
+    if (FAILED(hr) || !font->family->data->system_alias)
+        return hr;
+
+    object = impl_from_IDWriteFontFaceReference1((IDWriteFontFaceReference1 *)*reference);
+    object->system_alias = font->family->data->system_alias;
+    IDWriteLocalizedStrings_AddRef(object->system_alias);
+    return hr;
 }
 
 static BOOL WINAPI dwritefont3_HasCharacter(IDWriteFont3 *iface, UINT32 ch)
@@ -4354,6 +4365,8 @@ static HRESULT WINAPI dwritefontfamily1_GetFontFaceReference(IDWriteFontFamily2 
 {
     struct dwrite_fontfamily *family = impl_from_IDWriteFontFamily2(iface);
     const struct dwrite_font_data *font;
+    struct dwrite_fontfacereference *object;
+    HRESULT hr;
 
     TRACE("%p, %u, %p.\n", iface, index, reference);
 
@@ -4364,10 +4377,18 @@ static HRESULT WINAPI dwritefontfamily1_GetFontFaceReference(IDWriteFontFamily2 
 
     font = family->data->fonts[index];
     if (font->fontset_entry)
-        return fontset_entry_create_reference(family->collection->factory, font->fontset_entry, font->simulations,
+        hr = fontset_entry_create_reference(family->collection->factory, font->fontset_entry, font->simulations,
                 (IDWriteFontFaceReference1 **)reference);
-    return IDWriteFactory5_CreateFontFaceReference_((IDWriteFactory5 *)family->collection->factory,
-            font->file, font->face_index, font->simulations, reference);
+    else
+        hr = IDWriteFactory5_CreateFontFaceReference_((IDWriteFactory5 *)family->collection->factory,
+                font->file, font->face_index, font->simulations, reference);
+    if (FAILED(hr) || !family->data->system_alias)
+        return hr;
+
+    object = impl_from_IDWriteFontFaceReference1((IDWriteFontFaceReference1 *)*reference);
+    object->system_alias = family->data->system_alias;
+    IDWriteLocalizedStrings_AddRef(object->system_alias);
+    return hr;
 }
 
 static HRESULT WINAPI dwritefontfamily2_GetMatchingFonts(IDWriteFontFamily2 *iface,
@@ -8822,6 +8843,8 @@ static ULONG WINAPI fontfacereference_Release(IDWriteFontFaceReference1 *iface)
 
     if (!refcount)
     {
+        if (reference->system_alias)
+            IDWriteLocalizedStrings_Release(reference->system_alias);
         IDWriteFontFile_Release(reference->file);
         IDWriteFactory7_Release(reference->factory);
         free(reference->axis_values);
@@ -8855,7 +8878,8 @@ static HRESULT WINAPI fontfacereference_CreateFontFaceWithSimulations(IDWriteFon
     TRACE("%p, %#x, %p.\n", iface, simulations, ret);
 
     if (reference->fontset_entry)
-        return fontset_create_fontface(reference->factory, reference->fontset_entry, NULL, simulations, (IDWriteFontFace7 **)ret);
+        return fontset_create_fontface(reference->factory, reference->fontset_entry, reference->system_alias,
+                simulations, (IDWriteFontFace7 **)ret);
 
     hr = IDWriteFontFile_Analyze(reference->file, &is_supported, &file_type, &desc.face_type, &face_num);
     if (FAILED(hr))
@@ -8867,6 +8891,7 @@ static HRESULT WINAPI fontfacereference_CreateFontFaceWithSimulations(IDWriteFon
         return DWRITE_E_FILEFORMAT;
 #endif
 
+    desc.system_alias = reference->system_alias;
     desc.factory = reference->factory;
     desc.file = reference->file;
     desc.index = reference->index;
