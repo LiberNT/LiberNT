@@ -512,6 +512,11 @@ HidBthServerIndication(
     KIRQL OldIrql;
     USHORT Psm;
 
+    if (Indication == BTHMINI_INDICATION_CONNECT && Parameters->BtAddress == Extension->Address)
+    {
+        HidBthOpenChannel(Extension, HidBthControl);
+        return;
+    }
     if (Indication != IndicationRemoteConnect || Parameters->BtAddress != Extension->Address)
         return;
     Psm = Parameters->Parameters.Connect.Request.PSM;

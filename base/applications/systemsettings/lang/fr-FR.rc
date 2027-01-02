@@ -228,6 +228,7 @@ BEGIN
     IDS_BT_DEVICES "Vos appareils"
     IDS_BT_NO_DEVICES "Aucun appareil n'est associé à ce PC."
     IDS_BT_CONNECTED "Connecté"
+    IDS_BT_CONNECTING "Connexion…"
     IDS_BT_PAIRED "Associé"
     IDS_BT_REMEMBERED "Mémorisé"
     IDS_BT_REMOVE_TITLE "Supprimer %s ?"

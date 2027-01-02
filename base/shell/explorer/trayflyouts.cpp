@@ -7618,6 +7618,7 @@ VOID TrayMixer_Open(const RECT *prcAnchor)
 #include <cfgmgr32.h>
 #include <bthioctl.h>
 #include "../../../drivers/bluetooth/include/radiostate.h"
+#include "../../../drivers/bluetooth/include/radiolink.h"
 
 typedef DWORD (WINAPI *PFN_WLANOPENHANDLE)(DWORD, PVOID, PDWORD, PHANDLE);
 typedef DWORD (WINAPI *PFN_WLANCLOSEHANDLE)(HANDLE, PVOID);
@@ -11832,6 +11833,7 @@ struct TFYQSTILE
 struct TFYBTDEVICE
 {
     WCHAR szName[BLUETOOTH_MAX_NAME_SIZE];
+    ULONGLONG ullAddress;
     ULONG ulClass;
     BOOL bConnected;
     BOOL bAuthenticated;
@@ -11894,6 +11896,7 @@ TfyBluetoothDevices(TFYBTDEVICE *pDevices, UINT cMax)
                                      Info.Address.rgBytes[5], Info.Address.rgBytes[4], Info.Address.rgBytes[3],
                                      Info.Address.rgBytes[2], Info.Address.rgBytes[1], Info.Address.rgBytes[0]);
                 }
+                pDevice->ullAddress = Info.Address.ullLong;
                 pDevice->ulClass = Info.ulClassofDevice;
                 pDevice->bConnected = Info.fAuthenticated && Info.fConnected;
                 pDevice->bAuthenticated = Info.fAuthenticated;
@@ -11916,6 +11919,7 @@ TfyBluetoothDevices(TFYBTDEVICE *pDevices, UINT cMax)
                 ZeroMemory(Device, sizeof(*Device));
                 Device->bAuthenticated = TRUE;
                 Device->bConnected = !!(Entry.flags & BDIF_LE_CONNECTED);
+                Device->ullAddress = Entry.address;
                 Device->ulClass = Entry.classOfDevice;
                 MultiByteToWideChar(CP_UTF8, 0, Entry.name, (int)strnlen(Entry.name, sizeof(Entry.name)),
                                     Device->szName, _countof(Device->szName) - 1);
@@ -11929,6 +11933,64 @@ TfyBluetoothDevices(TFYBTDEVICE *pDevices, UINT cMax)
     }
     FreeLibrary(hBluetooth);
     return cDevices;
+}
+
+struct TFYBTLINK
+{
+    HWND hWnd;
+    ULONGLONG ullAddress;
+    BOOL bConnect;
+};
+
+static LONGLONG volatile g_TfyBtChanging = 0;
+static LONGLONG volatile g_TfyBtFailed = 0;
+
+static DWORD WINAPI
+TfyBluetoothLinkThread(LPVOID lpParameter)
+{
+    TFYBTLINK *pLink = (TFYBTLINK *)lpParameter;
+    DWORD Error = BthSetConnection(pLink->ullAddress, pLink->bConnect);
+    HWND hwndFlyout;
+
+    InterlockedExchange64(&g_TfyBtFailed, Error ? (LONGLONG)pLink->ullAddress : 0);
+    InterlockedExchange64(&g_TfyBtChanging, 0);
+    PostMessageW(pLink->hWnd, TFY_WM_DEVICESCHANGED, 0, 0);
+    hwndFlyout = FindWindowW(L"TrayBluetoothFlyout", NULL);
+    if (hwndFlyout && hwndFlyout != pLink->hWnd)
+        PostMessageW(hwndFlyout, TFY_WM_DEVICESCHANGED, 0, 0);
+    HeapFree(hProcessHeap, 0, pLink);
+    return 0;
+}
+
+BOOL TrayBluetooth_SetConnection(IN HWND hwndNotify, IN ULONGLONG ullAddress, IN BOOL bConnect)
+{
+    TFYBTLINK *pLink;
+    HANDLE hThread;
+
+    if (!ullAddress || InterlockedCompareExchange64(&g_TfyBtChanging, (LONGLONG)ullAddress, 0) != 0)
+        return FALSE;
+    InterlockedExchange64(&g_TfyBtFailed, 0);
+    pLink = (TFYBTLINK *)HeapAlloc(hProcessHeap, 0, sizeof(*pLink));
+    if (pLink)
+    {
+        pLink->hWnd = hwndNotify;
+        pLink->ullAddress = ullAddress;
+        pLink->bConnect = bConnect;
+        hThread = CreateThread(NULL, 0, TfyBluetoothLinkThread, pLink, 0, NULL);
+        if (hThread)
+        {
+            CloseHandle(hThread);
+            return TRUE;
+        }
+        HeapFree(hProcessHeap, 0, pLink);
+    }
+    InterlockedExchange64(&g_TfyBtChanging, 0);
+    return FALSE;
+}
+
+ULONGLONG TrayBluetooth_Changing(VOID)
+{
+    return (ULONGLONG)InterlockedCompareExchange64(&g_TfyBtChanging, 0, 0);
 }
 
 static BOOL
@@ -14335,6 +14397,7 @@ public:
     BOOL m_bFrameStarted;
     TFYDEVICES m_Radios;
     TFYBTDEVICE m_Devices[16];
+    BTH_RADIO_WATCH m_Watch;
     UINT m_cDevices;
     int m_nScroll;
     int m_iHot;
@@ -14355,6 +14418,7 @@ public:
         ZeroMemory(&m_Pal, sizeof(m_Pal));
         ZeroMemory(&m_Radios, sizeof(m_Radios));
         ZeroMemory(m_Devices, sizeof(m_Devices));
+        ZeroMemory(&m_Watch, sizeof(m_Watch));
         SetRectEmpty(&m_rcAnchor);
         SetRectEmpty(&m_rcBack);
         SetRectEmpty(&m_rcSwitch);
@@ -14368,7 +14432,27 @@ public:
     VOID Reload()
     {
         TfyQueryBluetoothRadios(&m_Radios);
+        if (TfyDevicesOn(&m_Radios))
+            BthWatchStart(&m_Watch, m_hWnd, TFY_WM_DEVICESCHANGED);
         m_cDevices = TfyDevicesOn(&m_Radios) ? TfyBluetoothDevices(m_Devices, _countof(m_Devices)) : 0;
+    }
+
+    RECT RowRect(int k) const
+    {
+        RECT rc = { m_rcList.left, m_rcList.top + k * Sc(48), m_rcList.right, m_rcList.top + (k + 1) * Sc(48) };
+
+        return rc;
+    }
+
+    RECT ActionRect(int k) const
+    {
+        RECT rc = RowRect(k);
+
+        if (m_Devices[m_nScroll + k].bAuthenticated)
+            SetRect(&rc, rc.right - Sc(8) - Sc(96), rc.top + Sc(9), rc.right - Sc(8), rc.bottom - Sc(9));
+        else
+            SetRectEmpty(&rc);
+        return rc;
     }
 
     VOID Layout()
@@ -14435,12 +14519,21 @@ public:
             return TFY_BTHIT_SWITCH;
         if (PtInRect(&m_rcLink, pt))
             return TFY_BTHIT_LINK;
+        for (int k = 0; k < TFY_BT_ROWS && m_nScroll + k < (int)m_cDevices; k++)
+        {
+            RECT rcAction = ActionRect(k);
+
+            if (PtInRect(&rcAction, pt) && !TrayBluetooth_Changing())
+                return m_nScroll + k;
+        }
         return TFY_BTHIT_NONE;
     }
 
     VOID PaintDevices(ShellFrame::Canvas &canvas)
     {
         LPCWSTR pszEmpty = NULL;
+        ULONGLONG ullChanging = TrayBluetooth_Changing();
+        ULONGLONG ullFailed = (ULONGLONG)InterlockedCompareExchange64(&g_TfyBtFailed, 0, 0);
 
         if (!m_Radios.cDevices)
             pszEmpty = L"No Bluetooth adapter was found";
@@ -14457,10 +14550,12 @@ public:
         for (int k = 0; k < TFY_BT_ROWS && m_nScroll + k < (int)m_cDevices; k++)
         {
             const TFYBTDEVICE *pDevice = &m_Devices[m_nScroll + k];
-            RECT rcRow = { m_rcList.left, m_rcList.top + k * Sc(48), m_rcList.right, m_rcList.top + (k + 1) * Sc(48) };
+            RECT rcRow = RowRect(k), rcAction = ActionRect(k);
+            BOOL bChanging = ullChanging && pDevice->ullAddress == ullChanging;
             RECT rcBadge = { rcRow.left + Sc(8), rcRow.top + Sc(8), rcRow.left + Sc(40), rcRow.top + Sc(40) };
             RECT rcGlyph = { rcBadge.left + Sc(6), rcBadge.top + Sc(6), rcBadge.right - Sc(6), rcBadge.bottom - Sc(6) };
-            RECT rcName = { rcBadge.right + Sc(12), rcRow.top + Sc(6), rcRow.right - Sc(8), rcRow.top + Sc(25) };
+            RECT rcName = { rcBadge.right + Sc(12), rcRow.top + Sc(6),
+                            IsRectEmpty(&rcAction) ? rcRow.right - Sc(8) : rcAction.left - Sc(8), rcRow.top + Sc(25) };
             RECT rcStatus = { rcName.left, rcName.bottom, rcName.right, rcRow.bottom - Sc(5) };
 
             canvas.FillRound(rcBadge, (float)Sc(6),
@@ -14469,8 +14564,16 @@ public:
                         pDevice->bConnected ? m_Pal.AccentText : m_Pal.PanelText);
             canvas.Text(pDevice->szName, rcName, m_hFontRow, m_Pal.PanelText,
                         DT_LEFT | DT_BOTTOM | DT_SINGLELINE | DT_END_ELLIPSIS);
-            canvas.Text(pDevice->bConnected ? L"Connected" : pDevice->bAuthenticated ? L"Paired" : L"Remembered",
+            canvas.Text(bChanging && !pDevice->bConnected ? L"Connecting" : pDevice->bConnected ? L"Connected" :
+                        ullFailed && pDevice->ullAddress == ullFailed ? L"Couldn't connect" :
+                        pDevice->bAuthenticated ? L"Paired" : L"Remembered",
                         rcStatus, m_hFontSmall, m_Pal.DimText, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (IsRectEmpty(&rcAction))
+                continue;
+            canvas.FillRound(rcAction, (float)Sc(4),
+                             TfyMix(m_Pal.PanelBg, m_Pal.PanelText, ullChanging ? 12 : m_iHot == m_nScroll + k ? 40 : 24));
+            canvas.Text(pDevice->bConnected ? L"Disconnect" : L"Connect", rcAction, m_hFontRow,
+                        ullChanging ? m_Pal.DimText : m_Pal.PanelText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
     }
 
@@ -14584,6 +14687,12 @@ public:
             m_bLaunching = FALSE;
             FadeOut();
         }
+        else if (iHit >= 0)
+        {
+            TrayBluetooth_SetConnection(m_hWnd, m_Devices[iHit].ullAddress, !m_Devices[iHit].bConnected);
+            m_iHot = TFY_BTHIT_NONE;
+            InvalidateRect(NULL, FALSE);
+        }
         return 0;
     }
 
@@ -14627,6 +14736,7 @@ public:
     {
         KillTimer(TFY_TIMER_ANIM);
         KillTimer(TFY_TIMER_BTREFRESH);
+        BthWatchStop(&m_Watch);
         if (m_hFontHeader) { DeleteObject(m_hFontHeader); m_hFontHeader = NULL; }
         if (m_hFontRow) { DeleteObject(m_hFontRow); m_hFontRow = NULL; }
         if (m_hFontSmall) { DeleteObject(m_hFontSmall); m_hFontSmall = NULL; }
@@ -14676,6 +14786,7 @@ UINT TrayBluetooth_GetDevices(OUT TRAY_BT_DEVICE *pDevices, IN UINT cMax)
     for (UINT i = 0; i < cFound; i++)
     {
         StringCchCopyW(pDevices[i].szName, _countof(pDevices[i].szName), Found[i].szName);
+        pDevices[i].ullAddress = Found[i].ullAddress;
         pDevices[i].ulClass = Found[i].ulClass;
         pDevices[i].bConnected = Found[i].bConnected;
         pDevices[i].bAuthenticated = Found[i].bAuthenticated;

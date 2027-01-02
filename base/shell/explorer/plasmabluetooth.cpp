@@ -8,6 +8,7 @@
 #include "precomp.h"
 #include <bthdef.h>
 #include "plasmapopup.h"
+#include "../../../drivers/bluetooth/include/radiolink.h"
 
 enum PBHIT
 {
@@ -15,6 +16,7 @@ enum PBHIT
     PBH_SWITCH,
     PBH_BUTTON,
     PBH_ITEM,
+    PBH_ACTION,
     PBH_SCROLLBAR
 };
 
@@ -94,6 +96,7 @@ class CPlasmaBluetooth : public CPlasmaApplet
 {
 public:
     PBROW m_Rows[PB_MAX_DEVICES];
+    BTH_RADIO_WATCH m_Watch;
     UINT m_cRows;
     UINT m_cRadios;
     BOOL m_bOn;
@@ -109,16 +112,23 @@ public:
     PBHIT m_HotKind;
     INT m_HotIndex;
     PBHIT m_PressKind;
+    INT m_PressIndex;
 
     CPlasmaBluetooth() :
         m_cRows(0), m_cRadios(0), m_bOn(FALSE), m_bToggling(FALSE), m_ItemH(0), m_SectionH(0), m_ContentH(0), m_Scroll(0),
-        m_HotKind(PBH_NONE), m_HotIndex(-1), m_PressKind(PBH_NONE)
+        m_HotKind(PBH_NONE), m_HotIndex(-1), m_PressKind(PBH_NONE), m_PressIndex(-1)
     {
         ZeroMemory(m_Rows, sizeof(m_Rows));
+        ZeroMemory(&m_Watch, sizeof(m_Watch));
         SetRectEmpty(&m_rcHeader);
         SetRectEmpty(&m_rcView);
         SetRectEmpty(&m_rcSwitch);
         SetRectEmpty(&m_rcButton);
+    }
+
+    ~CPlasmaBluetooth()
+    {
+        BthWatchStop(&m_Watch);
     }
 
     UINT TitleId() override
@@ -166,6 +176,8 @@ public:
         UINT cDevices;
 
         m_cRadios = TrayBluetooth_RadioCount(&m_bOn);
+        if (m_cRadios && m_bOn)
+            BthWatchStart(&m_Watch, m_Host->AppletWindow(), TRAY_WM_DEVICESCHANGED);
         cDevices = m_cRadios && m_bOn ? TrayBluetooth_GetDevices(Devices, _countof(Devices)) : 0;
         m_cRows = 0;
         for (INT Pass = 0; Pass < 2; Pass++)
@@ -197,8 +209,13 @@ public:
     {
         m_Scroll = 0;
         m_HotKind = m_PressKind = PBH_NONE;
-        m_HotIndex = -1;
+        m_HotIndex = m_PressIndex = -1;
         Load();
+    }
+
+    VOID Close() override
+    {
+        BthWatchStop(&m_Watch);
     }
 
     VOID Refresh() override
@@ -258,6 +275,31 @@ public:
         return rc;
     }
 
+    PCWSTR ActionText(UINT i, PWSTR Text, INT Length, PCWSTR *Icon)
+    {
+        if (!m_Rows[i].Device.bAuthenticated || TrayBluetooth_Changing())
+            return NULL;
+        LoadStringW(hExplorerInstance, m_Rows[i].Device.bConnected ? IDS_PW_DISCONNECT : IDS_PW_CONNECT, Text, Length);
+        *Icon = m_Rows[i].Device.bConnected ? L"plug_disconnected" : L"plug_connected";
+        return Text;
+    }
+
+    RECT ActionRect(HDC hdc, UINT i)
+    {
+        RECT rc = ItemRect(i), rcAction;
+        WCHAR szText[64];
+        PCWSTR Icon = NULL;
+        SIZE Size;
+
+        SetRectEmpty(&rcAction);
+        if (!ActionText(i, szText, _countof(szText), &Icon))
+            return rcAction;
+        Size = m_P->TextButtonSize(hdc, m_F->Normal, Icon, szText, FALSE);
+        SetRect(&rcAction, rc.right - Sc(4) - Size.cx, rc.top + (m_ItemH - Size.cy) / 2, rc.right - Sc(4),
+                rc.top + (m_ItemH - Size.cy) / 2 + Size.cy);
+        return rcAction;
+    }
+
     VOID Paint(HDC hdc) override
     {
         WCHAR szText[96], szType[64];
@@ -292,7 +334,8 @@ public:
         }
         for (UINT i = 0; i < m_cRows; i++)
         {
-            RECT rc = ItemRect(i);
+            RECT rc = ItemRect(i), rcAction;
+            PCWSTR Icon = NULL;
 
             if (rc.bottom < m_rcView.top || rc.top - m_SectionH > m_rcView.bottom)
                 continue;
@@ -302,12 +345,23 @@ public:
                             _countof(szText));
                 m_P->DrawSectionHeader(hdc, rc.left, rc.top - m_F->NormalH, rc.right, szText, m_F->Bold, m_F->NormalH);
             }
-            if (m_HotKind == PBH_ITEM && m_HotIndex == (INT)i)
+            if ((m_HotKind == PBH_ITEM || m_HotKind == PBH_ACTION) && m_HotIndex == (INT)i)
                 m_P->DrawFrame(hdc, rc, L"widgets/viewitem", L"hover", LntColorSetWindow);
-            LoadStringW(hExplorerInstance, PbType(m_Rows[i].Device.ulClass), szType, _countof(szType));
-            /* TODO: the Connect and Disconnect button and the expanded details of a device */
+            LoadStringW(hExplorerInstance,
+                        !m_Rows[i].Device.bConnected && TrayBluetooth_Changing() == m_Rows[i].Device.ullAddress ?
+                        IDS_PW_CONNECTING : PbType(m_Rows[i].Device.ulClass), szType, _countof(szType));
+            rcAction = ActionRect(hdc, i);
+            /* TODO: the expanded details of a device */
             m_P->DrawListItem(hdc, rc, PbIcon(m_Rows[i].Device.ulClass), NULL, m_Rows[i].Device.szName, szType, m_F->Normal,
-                              m_F->Small, m_F->NormalH, m_F->SmallH, rc.right - Sc(4));
+                              m_F->Small, m_F->NormalH, m_F->SmallH,
+                              IsRectEmpty(&rcAction) ? rc.right - Sc(4) : rcAction.left - Sc(5));
+            if (ActionText(i, szText, _countof(szText), &Icon))
+            {
+                m_P->DrawTextButton(hdc, rcAction, m_F->Normal, Icon, szText, FALSE,
+                                    m_HotKind == PBH_ACTION && m_HotIndex == (INT)i,
+                                    m_PressKind == PBH_ACTION && m_PressIndex == (INT)i && m_HotKind == PBH_ACTION &&
+                                        m_HotIndex == (INT)i);
+            }
         }
         SelectClipRgn(hdc, NULL);
         DeleteObject(hClip);
@@ -323,17 +377,20 @@ public:
             *Kind = PBH_BUTTON;
         else if (PtInRect(&m_rcView, pt))
         {
+            HDC hdc = GetDC(m_Host->AppletWindow());
+
             for (UINT i = 0; i < m_cRows; i++)
             {
-                RECT rc = ItemRect(i);
+                RECT rc = ItemRect(i), rcAction = ActionRect(hdc, i);
 
                 if (PtInRect(&rc, pt))
                 {
-                    *Kind = PBH_ITEM;
+                    *Kind = PtInRect(&rcAction, pt) ? PBH_ACTION : PBH_ITEM;
                     *Index = (INT)i;
-                    return;
+                    break;
                 }
             }
+            ReleaseDC(m_Host->AppletWindow(), hdc);
         }
     }
 
@@ -360,9 +417,7 @@ public:
 
     VOID LButtonDown(POINT pt) override
     {
-        INT Index;
-
-        HitTest(pt, &m_PressKind, &Index);
+        HitTest(pt, &m_PressKind, &m_PressIndex);
         m_Host->AppletChanged(FALSE);
     }
 
@@ -380,15 +435,21 @@ public:
     VOID LButtonUp(POINT pt) override
     {
         PBHIT Kind, Pressed = m_PressKind;
-        INT Index;
+        INT Index, PressedIndex = m_PressIndex;
 
         HitTest(pt, &Kind, &Index);
         m_PressKind = PBH_NONE;
+        m_PressIndex = -1;
         m_Host->AppletChanged(FALSE);
-        if (Kind != Pressed)
+        if (Kind != Pressed || Index != PressedIndex)
             return;
         if (Kind == PBH_SWITCH)
             SetRadio(!m_bOn);
+        else if (Kind == PBH_ACTION)
+        {
+            TrayBluetooth_SetConnection(m_Host->AppletWindow(), m_Rows[Index].Device.ullAddress,
+                                        !m_Rows[Index].Device.bConnected);
+        }
         else if (Kind == PBH_BUTTON)
         {
             if (m_bOn)

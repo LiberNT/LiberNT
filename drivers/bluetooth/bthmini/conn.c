@@ -284,6 +284,19 @@ BthConnFinishAuthentication(
     }
 }
 
+VOID
+BthConnFinishConnect(
+    _In_ PBTHMINI_REMOTE Remote,
+    _In_ NTSTATUS Status)
+{
+    WDFREQUEST Request = Remote->ConnectRequest;
+
+    ASSERT(Status != STATUS_PENDING);
+    Remote->ConnectRequest = NULL;
+    if (Request)
+        WdfRequestComplete(Request, Status);
+}
+
 static
 VOID
 BthConnFinishPrompt(
@@ -449,6 +462,7 @@ BthConnStartAuthentication(
     Remote = BthRadioGetRemote(Dev, RtlUlonglongByteSwap(*Parameter) >> 16);
     if (!Remote)
         return STATUS_INSUFFICIENT_RESOURCES;
+    Remote->Held = FALSE;
     if ((Remote->Flags & (BDIF_LE | BDIF_BR)) == BDIF_LE)
     {
         if (Remote->Flags & BDIF_LE_PAIRED)
@@ -503,6 +517,8 @@ BthConnRemoveDevice(
         Parameters[2] = HCI_REMOTE_USER_TERMINATED;
         BthHciQueueCommand(Dev, HCI_DISCONNECT, Parameters, sizeof(Parameters));
     }
+    BthConnFinishConnect(Remote, STATUS_CANCELLED);
+    Remote->Held = FALSE;
     Previous = Remote->Flags;
     if (Remote->Flags & BDIF_LE_PAIRED)
     {
@@ -517,6 +533,78 @@ BthConnRemoveDevice(
     RtlZeroMemory(Remote->LinkKey, sizeof(Remote->LinkKey));
     Remote->Flags &= ~(BDIF_PAIRED | BDIF_PERSONAL | BDIF_SSP_PAIRED | BDIF_SSP_MITM_PROTECTED);
     BthRadioReportInRange(Dev, Remote, Previous);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+BthConnConnectPaired(
+    _In_ PBTHMINI_DEVICE Dev,
+    _In_ PBTHMINI_REMOTE Remote,
+    _In_ WDFREQUEST Request)
+{
+    NTSTATUS Status;
+
+    if (Remote->ConnectRequest)
+        return STATUS_DEVICE_BUSY;
+    Remote->Held = FALSE;
+    if (Remote->Flags & BDIF_LE_PAIRED)
+        BthLeBondsChanged(Dev);
+    if (Remote->Flags & BDIF_PAIRED)
+    {
+        Status = BthConnEnsureLink(Dev, Remote, FALSE);
+        if (NT_SUCCESS(Status))
+            BthBrbUserConnect(Dev, Remote->Address);
+    }
+    else
+    {
+        Status = BthLeConnect(Dev, Remote);
+    }
+    if (Status == STATUS_PENDING)
+        Remote->ConnectRequest = Request;
+    return Status;
+}
+
+static
+VOID
+BthConnHold(
+    _In_ PBTHMINI_DEVICE Dev,
+    _In_ PBTHMINI_REMOTE Remote)
+{
+    BthConnFinishConnect(Remote, STATUS_CANCELLED);
+    Remote->Held = TRUE;
+    if (Remote->Flags & BDIF_CONNECTED)
+    {
+        UCHAR Parameters[] = { (UCHAR)Remote->Handle, (UCHAR)(Remote->Handle >> 8), HCI_REMOTE_USER_TERMINATED };
+
+        BthHciQueueCommand(Dev, HCI_DISCONNECT, Parameters, sizeof(Parameters));
+    }
+    if (Remote->Flags & BDIF_LE_PAIRED)
+    {
+        BthLeDisconnect(Dev, Remote);
+        BthLeBondsChanged(Dev);
+    }
+}
+
+NTSTATUS
+BthConnSetConnection(
+    _In_ PBTHMINI_DEVICE Dev,
+    _In_ WDFREQUEST Request)
+{
+    PBTHMINI_CONNECTION Connection;
+    PBTHMINI_REMOTE Remote;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Status = WdfRequestRetrieveInputBuffer(Request, sizeof(*Connection), (PVOID *)&Connection, NULL);
+    if (!NT_SUCCESS(Status))
+        return STATUS_INVALID_BUFFER_SIZE;
+    Remote = BthRadioFindRemote(Dev, Connection->Address);
+    if (!Remote || !(Remote->Flags & (BDIF_PAIRED | BDIF_LE_PAIRED)))
+        return STATUS_NOT_FOUND;
+    if (Connection->Connect)
+        return BthConnConnectPaired(Dev, Remote, Request);
+    BthConnHold(Dev, Remote);
     return STATUS_SUCCESS;
 }
 
@@ -536,6 +624,7 @@ BthConnCommandFailed(
         if (Opcode == HCI_CREATE_CONNECTION && Remote->Connecting)
         {
             Remote->Connecting = FALSE;
+            BthConnFinishConnect(Remote, STATUS_UNSUCCESSFUL);
             BthConnFinishAuthentication(Remote, STATUS_UNSUCCESSFUL);
             BthL2capLinkChanged(Dev, Remote, STATUS_UNSUCCESSFUL);
             return;
@@ -563,6 +652,8 @@ BthConnTick(
 
         BOOLEAN Cancelled = Remote->AuthRequest && WdfRequestIsCanceled(Remote->AuthRequest);
 
+        if (Remote->ConnectRequest && WdfRequestIsCanceled(Remote->ConnectRequest))
+            BthConnFinishConnect(Remote, STATUS_CANCELLED);
         if (Remote->AuthRequest && (Cancelled || Now >= Remote->AuthDeadline))
         {
             if (Remote->Flags & BDIF_CONNECTED)
@@ -597,6 +688,7 @@ BthConnCancelAll(
 
     for (Entry = Dev->Remotes.Flink; Entry != &Dev->Remotes; Entry = Entry->Flink)
     {
+        BthConnFinishConnect(CONTAINING_RECORD(Entry, BTHMINI_REMOTE, Link), STATUS_CANCELLED);
         BthConnFinishAuthentication(CONTAINING_RECORD(Entry, BTHMINI_REMOTE, Link), STATUS_CANCELLED);
         BthConnFinishPrompt(CONTAINING_RECORD(Entry, BTHMINI_REMOTE, Link), FALSE);
     }
@@ -691,6 +783,7 @@ BthConnEvent(
     const UCHAR *Parameters = Event + 2;
     ULONG ParameterLength = Length - 2;
     PBTHMINI_REMOTE Remote;
+    BOOLEAN Outgoing;
     ULONG Previous;
 
     switch (Event[0])
@@ -726,10 +819,12 @@ BthConnEvent(
             Remote = BthRadioGetRemote(Dev, BthReadAddress(Parameters + 3));
             if (!Remote)
                 return TRUE;
+            Outgoing = Remote->Connecting;
             Remote->Connecting = FALSE;
             if (Parameters[0])
             {
                 DPRINT1("BTHMINI: connection to %012I64x failed, HCI status 0x%02x\n", Remote->Address, Parameters[0]);
+                BthConnFinishConnect(Remote, BthConnStatus(Parameters[0]));
                 BthConnFinishAuthentication(Remote, BthConnStatus(Parameters[0]));
                 BthL2capLinkChanged(Dev, Remote, BthConnStatus(Parameters[0]));
                 return TRUE;
@@ -741,6 +836,11 @@ BthConnEvent(
             Remote->Flags |= BDIF_CONNECTED;
             BthRadioReportInRange(Dev, Remote, Previous);
             DPRINT("BTHMINI: connected to %012I64x, handle 0x%03x\n", Remote->Address, Remote->Handle);
+            if (Remote->Held && Outgoing)
+                BthConnHold(Dev, Remote);
+            else
+                Remote->Held = FALSE;
+            BthConnFinishConnect(Remote, STATUS_SUCCESS);
             BthHciQueueCommand(Dev, HCI_READ_REMOTE_FEATURES, Parameters + 1, 2);
             BthHciQueueCommand(Dev, HCI_READ_REMOTE_VERSION, Parameters + 1, 2);
             if (!Dev->Inquiring)

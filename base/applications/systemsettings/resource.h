@@ -924,4 +924,5 @@
 #define IDS_NET_DNS                    1054
 #define IDS_NET_INTERNET               1055
 #define IDS_NET_COUNT                  1056
+#define IDS_BT_CONNECTING              1076
 #define IDR_OPENH264_LICENSE           2001

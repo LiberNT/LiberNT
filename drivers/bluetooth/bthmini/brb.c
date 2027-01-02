@@ -579,6 +579,8 @@ BthBrbOpenChannel(
     Remote = BthRadioGetRemote(Dev, Open->BtAddress);
     if (!Remote)
         return STATUS_INSUFFICIENT_RESOURCES;
+    if (Remote->Held)
+        return STATUS_DEVICE_NOT_CONNECTED;
     Profile = BthBrbCreateChannel(Dev, Open->BtAddress, Open->Psm, FALSE);
     if (!Profile)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -742,6 +744,26 @@ BthBrbSubmit(
     }
     if (Status != STATUS_PENDING)
         BthBrbComplete(Request, Brb, Status);
+}
+
+VOID
+BthBrbUserConnect(
+    _In_ PBTHMINI_DEVICE Dev,
+    _In_ BTH_ADDR Address)
+{
+    INDICATION_PARAMETERS Parameters;
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.BtAddress = Address;
+    for (Entry = Dev->ProfileServers.Flink; Entry != &Dev->ProfileServers; Entry = Entry->Flink)
+    {
+        PBTHMINI_PROFILE_SERVER Server = CONTAINING_RECORD(Entry, BTHMINI_PROFILE_SERVER, Link);
+
+        if (Server->Address == Address)
+            Server->Callback(Server->Context, BTHMINI_INDICATION_CONNECT, &Parameters);
+    }
 }
 
 VOID

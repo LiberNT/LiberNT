@@ -728,6 +728,12 @@ BthRadioDeviceControl(
             Status = BthEnumSetLocalService(Dev, Request);
             break;
 
+        case IOCTL_BTHMINI_SET_CONNECTION:
+            Status = BthConnSetConnection(Dev, Request);
+            if (Status == STATUS_PENDING)
+                return;
+            break;
+
         case IOCTL_WINEBTH_RADIO_SET_FLAG:
             Status = BthRadioSetFlag(Dev, Request);
             break;

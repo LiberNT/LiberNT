@@ -854,6 +854,11 @@ HidAvrcpOpenComplete(
 
 static
 VOID
+HidAvrcpConnect(
+    _In_ PHIDAVRCP_DEVICE_EXTENSION Extension);
+
+static
+VOID
 HidAvrcpServerIndication(
     _In_ PVOID Context,
     _In_ INDICATION_CODE Indication,
@@ -865,6 +870,11 @@ HidAvrcpServerIndication(
     BOOLEAN Accept;
     KIRQL OldIrql;
 
+    if (Indication == BTHMINI_INDICATION_CONNECT && Parameters->BtAddress == Extension->Address)
+    {
+        HidAvrcpConnect(Extension);
+        return;
+    }
     if (Indication != IndicationRemoteConnect || Parameters->BtAddress != Extension->Address ||
         Parameters->Parameters.Connect.Request.PSM != PSM_AVCTP)
         return;

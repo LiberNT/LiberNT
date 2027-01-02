@@ -10,23 +10,92 @@
 #include <dbt.h>
 #include <initguid.h>
 #include <bthdef.h>
+#include "../../../drivers/bluetooth/include/radiolink.h"
+
+struct BLUETOOTH_STATE
+{
+    HWND hWnd;
+    BOOL bPresent;
+    UINT cConnected;
+    WCHAR szNames[128];
+};
 
 static HICON g_hIconBluetooth = NULL;
-static WCHAR g_szBluetoothTip[64];
+static WCHAR g_szBluetoothTip[128];
+static BTH_RADIO_WATCH g_BluetoothWatch;
+static BOOL g_bBluetoothPresent = FALSE;
+static BOOL g_bBluetoothConnected = FALSE;
+static BOOL g_bBluetoothQuerying = FALSE;
+static BOOL g_bBluetoothChanged = FALSE;
 
-static BOOL
-Bluetooth_RadioPresent(VOID)
+static DWORD WINAPI
+Bluetooth_QueryThread(LPVOID pParameter)
 {
-    SP_DEVICE_INTERFACE_DATA Data = { sizeof(Data) };
-    HDEVINFO hSet;
-    BOOL bPresent;
+    BLUETOOTH_STATE *pState = (BLUETOOTH_STATE *)pParameter;
+    HANDLE hRadio = BthOpenRadio();
 
-    hSet = SetupDiGetClassDevsW(&GUID_BTHPORT_DEVICE_INTERFACE, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
-    if (hSet == INVALID_HANDLE_VALUE)
-        return FALSE;
-    bPresent = SetupDiEnumDeviceInterfaces(hSet, NULL, &GUID_BTHPORT_DEVICE_INTERFACE, 0, &Data);
-    SetupDiDestroyDeviceInfoList(hSet);
-    return bPresent;
+    if (hRadio)
+    {
+        pState->bPresent = TRUE;
+        pState->cConnected = BthConnectedDevices(hRadio, pState->szNames, _countof(pState->szNames));
+        CloseHandle(hRadio);
+    }
+    if (!PostMessageW(pState->hWnd, BLUETOOTH_WM_STATE, 0, (LPARAM)pState))
+        HeapFree(GetProcessHeap(), 0, pState);
+    return 0;
+}
+
+static VOID
+Bluetooth_Query(HWND hWnd)
+{
+    BLUETOOTH_STATE *pState;
+    HANDLE hThread;
+
+    if (g_bBluetoothQuerying)
+    {
+        g_bBluetoothChanged = TRUE;
+        return;
+    }
+    g_bBluetoothChanged = FALSE;
+    BthWatchStart(&g_BluetoothWatch, hWnd, BLUETOOTH_WM_CHANGED);
+    pState = (BLUETOOTH_STATE *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*pState));
+    if (!pState)
+        return;
+    pState->hWnd = hWnd;
+    hThread = CreateThread(NULL, 0, Bluetooth_QueryThread, pState, 0, NULL);
+    if (!hThread)
+    {
+        HeapFree(GetProcessHeap(), 0, pState);
+        return;
+    }
+    CloseHandle(hThread);
+    g_bBluetoothQuerying = TRUE;
+}
+
+static VOID
+Bluetooth_SetIcon(CSysTray *pSysTray)
+{
+    HICON hOld = g_hIconBluetooth;
+
+    g_hIconBluetooth = StoLoadTrayIcon(g_hInstance, g_bBluetoothConnected ? IDI_BLUETOOTH_ON : IDI_BLUETOOTH);
+    pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_BLUETOOTH, g_hIconBluetooth, g_szBluetoothTip,
+                         g_bBluetoothPresent ? 0 : NIS_HIDDEN);
+    if (hOld)
+        DestroyIcon(hOld);
+}
+
+static VOID
+Bluetooth_SetState(CSysTray *pSysTray, const BLUETOOTH_STATE *pState)
+{
+    WCHAR szTitle[64];
+
+    g_bBluetoothPresent = pState->bPresent;
+    g_bBluetoothConnected = pState->cConnected != 0;
+    if (!LoadStringW(g_hInstance, IDS_BT_DEVICES, szTitle, _countof(szTitle)))
+        szTitle[0] = UNICODE_NULL;
+    StringCchPrintfW(g_szBluetoothTip, _countof(g_szBluetoothTip), pState->szNames[0] ? L"%s\n%s" : L"%s", szTitle,
+                     pState->szNames);
+    Bluetooth_SetIcon(pSysTray);
 }
 
 static VOID
@@ -71,8 +140,9 @@ HRESULT STDMETHODCALLTYPE Bluetooth_Init(_In_ CSysTray * pSysTray)
     g_hIconBluetooth = StoLoadTrayIcon(g_hInstance, IDI_BLUETOOTH);
     if (!LoadStringW(g_hInstance, IDS_BT_DEVICES, g_szBluetoothTip, _countof(g_szBluetoothTip)))
         g_szBluetoothTip[0] = UNICODE_NULL;
-    return pSysTray->NotifyIcon(NIM_ADD, ID_ICON_BLUETOOTH, g_hIconBluetooth, g_szBluetoothTip,
-                                Bluetooth_RadioPresent() ? 0 : NIS_HIDDEN);
+    g_bBluetoothPresent = g_bBluetoothConnected = FALSE;
+    Bluetooth_Query(pSysTray->GetHWnd());
+    return pSysTray->NotifyIcon(NIM_ADD, ID_ICON_BLUETOOTH, g_hIconBluetooth, g_szBluetoothTip, NIS_HIDDEN);
 }
 
 HRESULT STDMETHODCALLTYPE Bluetooth_Update(_In_ CSysTray * pSysTray)
@@ -83,6 +153,7 @@ HRESULT STDMETHODCALLTYPE Bluetooth_Update(_In_ CSysTray * pSysTray)
 HRESULT STDMETHODCALLTYPE Bluetooth_Shutdown(_In_ CSysTray * pSysTray)
 {
     KillTimer(pSysTray->GetHWnd(), BLUETOOTH_TIMER_ID);
+    BthWatchStop(&g_BluetoothWatch);
     if (g_hIconBluetooth)
     {
         DestroyIcon(g_hIconBluetooth);
@@ -96,14 +167,7 @@ HRESULT STDMETHODCALLTYPE Bluetooth_Message(_In_ CSysTray * pSysTray, UINT uMsg,
     if (ShellTrayColorsChanged(uMsg, lParam))
     {
         if (pSysTray->IsServiceEnabled(BLUETOOTH_SERVICE_FLAG) && g_hIconBluetooth)
-        {
-            HICON hOld = g_hIconBluetooth;
-
-            g_hIconBluetooth = StoLoadTrayIcon(g_hInstance, IDI_BLUETOOTH);
-            pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_BLUETOOTH, g_hIconBluetooth, g_szBluetoothTip,
-                                 Bluetooth_RadioPresent() ? 0 : NIS_HIDDEN);
-            DestroyIcon(hOld);
-        }
+            Bluetooth_SetIcon(pSysTray);
         return S_FALSE;
     }
 
@@ -118,8 +182,23 @@ HRESULT STDMETHODCALLTYPE Bluetooth_Message(_In_ CSysTray * pSysTray, UINT uMsg,
             if (wParam != BLUETOOTH_TIMER_ID)
                 return S_FALSE;
             KillTimer(pSysTray->GetHWnd(), BLUETOOTH_TIMER_ID);
-            pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_BLUETOOTH, g_hIconBluetooth, g_szBluetoothTip,
-                                 Bluetooth_RadioPresent() ? 0 : NIS_HIDDEN);
+            Bluetooth_Query(pSysTray->GetHWnd());
+            return S_OK;
+
+        case BLUETOOTH_WM_CHANGED:
+            if (pSysTray->IsServiceEnabled(BLUETOOTH_SERVICE_FLAG))
+                Bluetooth_Query(pSysTray->GetHWnd());
+            return S_OK;
+
+        case BLUETOOTH_WM_STATE:
+            g_bBluetoothQuerying = FALSE;
+            if (pSysTray->IsServiceEnabled(BLUETOOTH_SERVICE_FLAG))
+            {
+                Bluetooth_SetState(pSysTray, (const BLUETOOTH_STATE *)lParam);
+                if (g_bBluetoothChanged)
+                    Bluetooth_Query(pSysTray->GetHWnd());
+            }
+            HeapFree(GetProcessHeap(), 0, (PVOID)lParam);
             return S_OK;
 
         case ID_ICON_BLUETOOTH:

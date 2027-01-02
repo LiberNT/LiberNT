@@ -92,7 +92,7 @@ FLUENT = Path(__file__).resolve().parent / "fluent"
 
 
 def svg_contours(name, s):
-    sizes = sorted(int(f.stem.split("_")[-2]) for f in FLUENT.glob("ic_fluent_%s_*.svg" % name))
+    sizes = sorted(int(f.stem.split("_")[-2]) for f in FLUENT.glob("ic_fluent_%s_[0-9]*_*.svg" % name))
     size = min(sizes, key=lambda n: (abs(n - s), -n))
     text = next(FLUENT.glob("ic_fluent_%s_%d_*.svg" % (name, size))).read_text()
     box = float(re.search(r'viewBox="0 0 ([\d.]+)', text).group(1))
@@ -496,6 +496,7 @@ ICONS = (
     (STOBJECT + "speaker_mute.ico", Fluent("speaker_mute")),
     (STOBJECT + "usb.ico", usb),
     (STOBJECT + "bluetooth.ico", Fluent("bluetooth")),
+    (STOBJECT + "bluetooth_connected.ico", Fluent("bluetooth_connected")),
 )
 
 
