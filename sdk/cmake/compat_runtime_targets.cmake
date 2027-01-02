@@ -364,6 +364,7 @@ set(COMPAT_RUNTIME_MODULES
     scrrun
     sechost
     secur32
+    security
     sendmail
     sensapi
     sensorsapi

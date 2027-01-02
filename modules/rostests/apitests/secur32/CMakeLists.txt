@@ -16,6 +16,7 @@ list(APPEND SOURCE
     S4ULogon.c
     SchannelAlgs.c
     SchannelThreads.c
+    SecurityDll.c
     TargetInfo.c
     UnboundRequests.c
     testlist.c)

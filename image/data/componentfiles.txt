@@ -1439,6 +1439,7 @@ windows/syswow64/scrrun.dll
 windows/syswow64/sdbinst.exe
 windows/syswow64/sechost.dll
 windows/syswow64/secur32.dll
+windows/syswow64/security.dll
 windows/syswow64/sendmail.dll
 windows/syswow64/sensapi.dll
 windows/syswow64/sensorsapi.dll
