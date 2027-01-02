@@ -12,7 +12,7 @@
 
 #define INTERRUPTS_ENABLED 0x200
 
-#define NONVOLATILE_REGISTER_MASK 0xF0E8 /* rbx, rbp, rsi, rdi, r12 to r15 */
+#define NONVOLATILE_REGISTER_MASK 0xF0C8 /* rbx, rsi, rdi, r12 to r15; rbp is in the trap frame */
 #define FIRST_NONVOLATILE_VECTOR 6
 #define REGISTER_COUNT 16
 
