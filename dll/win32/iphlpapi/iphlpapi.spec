@@ -299,3 +299,6 @@
 @ stdcall FreeInterfaceDnsSettings( ptr )
 @ stdcall GetInterfaceDnsSettings( int128 ptr )
 @ stdcall SetInterfaceDnsSettings( int128 ptr )
+@ stdcall GetNetworkConnectivityHint( ptr )
+@ stdcall GetNetworkConnectivityHintForInterface( long ptr )
+@ stdcall NotifyNetworkConnectivityHintChange( ptr ptr long ptr )
