@@ -21,6 +21,7 @@ typedef struct _MDNS_SERVICE
     unsigned int PropertyCount;
     char **Keys;
     char **Values;
+    unsigned int Recent;
 } MDNS_SERVICE;
 
 int MdnsCheckService(const MDNS_SERVICE *Service, int Size);
@@ -28,4 +29,7 @@ int MdnsBuildProbe(const MDNS_SERVICE *Service, unsigned char *Out, int Size);
 int MdnsBuildAnnouncement(const MDNS_SERVICE *Service, int Goodbye, unsigned char *Out, int Size);
 int MdnsBuildResponse(const MDNS_SERVICE *Service, const unsigned char *Query, int QueryLength,
                       int Legacy, unsigned char *Out, int Size);
+unsigned int MdnsResponseRecords(const MDNS_SERVICE *Service, const unsigned char *Query, int QueryLength);
+int MdnsWantsUnicast(const unsigned char *Query, int QueryLength);
+int MdnsProbeLoses(const MDNS_SERVICE *Service, const unsigned char *Message, int Length);
 int MdnsIsConflict(const MDNS_SERVICE *Service, const unsigned char *Message, int Length);

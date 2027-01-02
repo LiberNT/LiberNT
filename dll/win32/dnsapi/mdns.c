@@ -413,19 +413,113 @@ MdnsBuildAnnouncement(const MDNS_SERVICE *Service, int Goodbye, unsigned char *O
     return Writer.Failed ? 0 : Writer.Length;
 }
 
-int
-MdnsBuildResponse(const MDNS_SERVICE *Service, const unsigned char *Query, int QueryLength,
-                  int Legacy, unsigned char *Out, int Size)
+typedef struct _RECORD
 {
-    WRITER Writer = { Out, Size, 0, 0 };
-    unsigned int Answers = 0, Additionals = 0, Type, Class, i;
-    int Offset = 12, Questions;
-    NAMES Names;
+    NAME Owner;
+    unsigned int Type;
+    unsigned int Class;
+    unsigned int Ttl;
+    int Data;
+    int Size;
+} RECORD;
+
+static int
+ReadRecord(const unsigned char *Message, int Length, int Offset, RECORD *Record)
+{
+    Offset = ReadName(Message, Length, Offset, &Record->Owner);
+    if (Offset < 0 || Offset + 10 > Length)
+        return -1;
+    Record->Type = Read16(Message + Offset);
+    Record->Class = Read16(Message + Offset + 2) & ~CLASS_FLUSH;
+    Record->Ttl = (Read16(Message + Offset + 4) << 16) | Read16(Message + Offset + 6);
+    Record->Size = (int)Read16(Message + Offset + 8);
+    Record->Data = Offset + 10;
+    return Record->Size > Length - Record->Data ? -1 : Record->Data + Record->Size;
+}
+
+static int
+SkipQuestions(const unsigned char *Message, int Length)
+{
+    int Offset = 12;
+    unsigned int i;
     NAME Name;
 
-    if (QueryLength < 12 || (Query[2] & 0xf8) || !BuildNames(Service, &Names))
-        return 0;
+    for (i = 0; i < Read16(Message + 4); i++)
+    {
+        Offset = ReadName(Message, Length, Offset, &Name);
+        if (Offset < 0 || Offset + 4 > Length)
+            return -1;
+        Offset += 4;
+    }
+    return Offset;
+}
 
+/* Record data with its names expanded, so that compressed data compares equal */
+static int
+ExpandData(const unsigned char *Message, int Length, const RECORD *Record, unsigned char *Out)
+{
+    int Prefix = Record->Type == TYPE_SRV ? 6 : 0;
+    NAME Name;
+
+    if (Record->Type != TYPE_PTR && Record->Type != TYPE_SRV)
+    {
+        memcpy(Out, Message + Record->Data, Record->Size);
+        return Record->Size;
+    }
+
+    if (Record->Size <= Prefix || ReadName(Message, Length, Record->Data + Prefix, &Name) < 0)
+        return -1;
+    memcpy(Out, Message + Record->Data, Prefix);
+    memcpy(Out + Prefix, Name.Data, Name.Length + 1);
+    return Prefix + Name.Length + 1;
+}
+
+/* The records the querier already holds with half their lifetime left, RFC 6762 section 7.1 */
+static unsigned int
+KnownRecords(const MDNS_SERVICE *Service, const NAMES *Names, const unsigned char *Query, int Length,
+             unsigned int Wanted)
+{
+    unsigned char Own[MDNS_MAX_MESSAGE], Theirs[MDNS_MAX_MESSAGE], Data[MDNS_MAX_MESSAGE];
+    unsigned int Known = 0, i, Record;
+    int Offset, Size;
+    RECORD Held, Ours;
+
+    Offset = SkipQuestions(Query, Length);
+    for (i = 0; Offset >= 0 && i < Read16(Query + 6); i++)
+    {
+        Offset = ReadRecord(Query, Length, Offset, &Held);
+        if (Offset < 0)
+            break;
+
+        Size = ExpandData(Query, Length, &Held, Theirs);
+        for (Record = 0; Size >= 0 && Record < RecordCount; Record++)
+        {
+            WRITER Writer = { Own, sizeof(Own), 0, 0 };
+
+            if (!(Wanted & BIT(Record)))
+                continue;
+            WriteRecord(&Writer, Service, Names, Record, CLASS_IN, ~0u);
+            if (!Writer.Failed && ReadRecord(Own, Writer.Length, 0, &Ours) >= 0 &&
+                Ours.Type == Held.Type && Ours.Class == Held.Class && Held.Ttl >= Ours.Ttl / 2 &&
+                SameName(&Ours.Owner, &Held.Owner) &&
+                ExpandData(Own, Writer.Length, &Ours, Data) == Size && !memcmp(Data, Theirs, Size))
+            {
+                Known |= BIT(Record);
+            }
+        }
+    }
+    return Known;
+}
+
+static int
+ResponseSets(const MDNS_SERVICE *Service, const unsigned char *Query, int QueryLength, const NAMES *Names,
+             unsigned int *Answers, unsigned int *Additionals)
+{
+    unsigned int Type, Class, Known, i;
+    int Offset = 12, Questions;
+    NAME Name;
+
+    *Answers = *Additionals = 0;
     Questions = (int)Read16(Query + 4);
     for (i = 0; i < (unsigned int)Questions; i++)
     {
@@ -438,36 +532,91 @@ MdnsBuildResponse(const MDNS_SERVICE *Service, const unsigned char *Query, int Q
         if (Class != CLASS_IN && Class != CLASS_ANY)
             continue;
 
-        if (SameName(&Name, &Names.Services) && (Type == TYPE_PTR || Type == TYPE_ANY))
-            Answers |= BIT(RecordServices);
-        if (SameName(&Name, &Names.Type) && (Type == TYPE_PTR || Type == TYPE_ANY))
+        if (SameName(&Name, &Names->Services) && (Type == TYPE_PTR || Type == TYPE_ANY))
+            *Answers |= BIT(RecordServices);
+        if (SameName(&Name, &Names->Type) && (Type == TYPE_PTR || Type == TYPE_ANY))
         {
-            Answers |= BIT(RecordPtr);
-            Additionals |= BIT(RecordSrv) | BIT(RecordTxt) | BIT(RecordA) | BIT(RecordAaaa);
+            *Answers |= BIT(RecordPtr);
+            *Additionals |= BIT(RecordSrv) | BIT(RecordTxt) | BIT(RecordA) | BIT(RecordAaaa);
         }
-        if (SameName(&Name, &Names.Instance))
+        if (SameName(&Name, &Names->Instance))
         {
             if (Type == TYPE_SRV || Type == TYPE_ANY)
             {
-                Answers |= BIT(RecordSrv);
-                Additionals |= BIT(RecordA) | BIT(RecordAaaa);
+                *Answers |= BIT(RecordSrv);
+                *Additionals |= BIT(RecordA) | BIT(RecordAaaa);
             }
             if (Type == TYPE_TXT || Type == TYPE_ANY)
-                Answers |= BIT(RecordTxt);
+                *Answers |= BIT(RecordTxt);
         }
-        if (SameName(&Name, &Names.Host))
+        if (SameName(&Name, &Names->Host))
         {
             if (Type == TYPE_A || Type == TYPE_ANY)
-                Answers |= BIT(RecordA);
+                *Answers |= BIT(RecordA);
             if (Type == TYPE_AAAA || Type == TYPE_ANY)
-                Answers |= BIT(RecordAaaa);
+                *Answers |= BIT(RecordAaaa);
         }
     }
 
-    Answers &= PresentRecords(Service);
-    Additionals &= PresentRecords(Service) & ~Answers;
-    if (!Answers)
+    *Answers &= PresentRecords(Service) & ~Service->Recent;
+    Known = KnownRecords(Service, Names, Query, QueryLength,
+                         (*Answers | *Additionals) & PresentRecords(Service));
+    *Answers &= ~Known;
+    *Additionals &= PresentRecords(Service) & ~(*Answers | Known | Service->Recent);
+    return 1;
+}
+
+/* Every question carries the unicast response bit, RFC 6762 section 5.4 */
+int
+MdnsWantsUnicast(const unsigned char *Query, int QueryLength)
+{
+    int Offset = 12;
+    unsigned int i;
+    NAME Name;
+
+    if (QueryLength < 12 || !Read16(Query + 4))
         return 0;
+
+    for (i = 0; i < Read16(Query + 4); i++)
+    {
+        Offset = ReadName(Query, QueryLength, Offset, &Name);
+        if (Offset < 0 || Offset + 4 > QueryLength || !(Read16(Query + Offset + 2) & CLASS_FLUSH))
+            return 0;
+        Offset += 4;
+    }
+    return 1;
+}
+
+unsigned int
+MdnsResponseRecords(const MDNS_SERVICE *Service, const unsigned char *Query, int QueryLength)
+{
+    unsigned int Answers, Additionals;
+    NAMES Names;
+
+    if (QueryLength < 12 || (Query[2] & 0xf8) || !BuildNames(Service, &Names) ||
+        !ResponseSets(Service, Query, QueryLength, &Names, &Answers, &Additionals) || !Answers)
+    {
+        return 0;
+    }
+    return Answers | Additionals;
+}
+
+int
+MdnsBuildResponse(const MDNS_SERVICE *Service, const unsigned char *Query, int QueryLength,
+                  int Legacy, unsigned char *Out, int Size)
+{
+    WRITER Writer = { Out, Size, 0, 0 };
+    unsigned int Answers, Additionals, Class, i;
+    int Offset, Questions;
+    NAMES Names;
+    NAME Name;
+
+    if (QueryLength < 12 || (Query[2] & 0xf8) || !BuildNames(Service, &Names) ||
+        !ResponseSets(Service, Query, QueryLength, &Names, &Answers, &Additionals) || !Answers)
+    {
+        return 0;
+    }
+    Questions = (int)Read16(Query + 4);
 
     /* A legacy unicast response repeats the ID and the questions, RFC 6762 section 6.7 */
     WriteHeader(&Writer, Legacy ? Read16(Query) : 0, 0x8400, Legacy ? Questions : 0,
@@ -487,6 +636,63 @@ MdnsBuildResponse(const MDNS_SERVICE *Service, const unsigned char *Query, int Q
     WriteRecords(&Writer, Service, &Names, Answers, Class, Legacy ? TTL_LEGACY : ~0u);
     WriteRecords(&Writer, Service, &Names, Additionals, Class, Legacy ? TTL_LEGACY : ~0u);
     return Writer.Failed ? 0 : Writer.Length;
+}
+
+/* Both hosts probe for the name at once and the one whose data sorts first gives way, RFC 6762 section 8.2 */
+int
+MdnsProbeLoses(const MDNS_SERVICE *Service, const unsigned char *Message, int Length)
+{
+    unsigned char Own[MDNS_MAX_MESSAGE], Data[MDNS_MAX_MESSAGE], Theirs[MDNS_MAX_MESSAGE];
+    WRITER Writer = { Own, sizeof(Own), 0, 0 };
+    int Offset, Size, OwnSize, Order, Lower = 0, Equal = 0, Higher = 0;
+    unsigned int Records, i;
+    RECORD Record, Ours;
+    NAMES Names;
+
+    if (Length < 12 || (Message[2] & 0xf8) || !BuildNames(Service, &Names))
+        return 0;
+
+    WriteRecord(&Writer, Service, &Names, RecordSrv, CLASS_IN, TTL_HOST);
+    if (Writer.Failed || ReadRecord(Own, Writer.Length, 0, &Ours) < 0)
+        return 0;
+    OwnSize = ExpandData(Own, Writer.Length, &Ours, Data);
+
+    Offset = SkipQuestions(Message, Length);
+    for (i = 0; Offset >= 0 && i < Read16(Message + 6); i++)
+        Offset = ReadRecord(Message, Length, Offset, &Record);
+
+    Records = Read16(Message + 8);
+    for (i = 0; Offset >= 0 && i < Records; i++)
+    {
+        Offset = ReadRecord(Message, Length, Offset, &Record);
+        if (Offset < 0 || !SameName(&Record.Owner, &Names.Instance))
+            continue;
+        Size = ExpandData(Message, Length, &Record, Theirs);
+        if (Size < 0)
+            continue;
+
+        if (Record.Class != Ours.Class)
+            Order = (int)Record.Class - (int)Ours.Class;
+        else if (Record.Type != Ours.Type)
+            Order = (int)Record.Type - (int)Ours.Type;
+        else
+        {
+            Order = memcmp(Theirs, Data, Size < OwnSize ? Size : OwnSize);
+            if (!Order)
+                Order = Size - OwnSize;
+        }
+
+        if (Order < 0)
+            Lower++;
+        else if (Order > 0)
+            Higher++;
+        else
+            Equal++;
+    }
+
+    if (Lower)
+        return 0;
+    return Equal ? Equal > 1 || Higher : Higher;
 }
 
 /* Another host conflicts when it answers for the instance name with other SRV data */
