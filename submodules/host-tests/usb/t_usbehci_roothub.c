@@ -234,6 +234,7 @@ static VOID TestResetOthers(VOID)
 static VOID TestResetFailures(VOID)
 {
     ULONG64 Before;
+    ULONG Round, i;
 
     Start();
     HwPlug(1, HIGH);
@@ -256,13 +257,19 @@ static VOID TestResetFailures(VOID)
     ClearChanges(1);
 
     /* The end takes a while, EHCI 2.3.9: up to 2 ms */
-    HwPortResetReads = 5;
-    HOST_CHECK(Packet->RH_SetFeaturePortReset(Extension, 1) == MP_STATUS_SUCCESS);
-    RunCallbacks(200);
-    HOST_CHECK_MSG(!HwPortResetShown, "nobody waits for the end of the reset");
-    HOST_CHECK((GetStatus(1) & (RESET_CHANGE | ENABLED)) == (RESET_CHANGE | ENABLED));
-    HwPortResetReads = 0;
-    ClearChanges(1);
+    HwPortResetLag = 1900;
+    for (Round = 0; Round < 2; Round++)
+    {
+        HOST_CHECK(Packet->RH_SetFeaturePortReset(Extension, 1) == MP_STATUS_SUCCESS);
+        CallbackFails = Round;
+        RootHubCalls = 0;
+        for (i = 0; i < 200 && !RootHubCalls; i++)
+            RunCallbacks(1);
+        HOST_CHECK_MSG((GetStatus(1) & (RESET_CHANGE | ENABLED | IN_RESET)) == (RESET_CHANGE | ENABLED), "round %u: nobody waits for the end of the reset", Round);
+        CallbackFails = FALSE;
+        ClearChanges(1);
+    }
+    HwPortResetLag = 0;
 
     HwPortResetStuck = 1u << 1;
     HOST_CHECK(Packet->RH_SetFeaturePortReset(Extension, 1) == MP_STATUS_SUCCESS);
@@ -457,6 +464,7 @@ static VOID TestChirp(VOID)
     for (Round = 0; Round < 2; Round++)
     {
         HwPorts = 5;
+        HwPortsPerCompanion = 3;
         LoadDriver();
         memset(HwPortDevice, 0, sizeof(HwPortDevice));
         memset(HwPortResets, 0, sizeof(HwPortResets));
@@ -525,6 +533,16 @@ static VOID TestChirp(VOID)
         }
         Packet->StopController(Extension, TRUE);
     }
+
+    /* A port without a companion has nobody to give its device to */
+    HwPortsPerCompanion = 2;
+    LoadDriver();
+    memset(HwPortDevice, 0, sizeof(HwPortDevice));
+    memset(HwPortResets, 0, sizeof(HwPortResets));
+    HwPlug(5, FULL);
+    Resources.IsChirpHandled = TRUE;
+    HOST_CHECK(Packet->StartController(Extension, &Resources) == MP_STATUS_SUCCESS);
+    HOST_CHECK_MSG(!IsAtCompanion(5) && !HwPortResets[5], "port %#x after %u resets", PORT(5), HwPortResets[5]);
 }
 
 /* All speeds stay with a controller that has a translator, and it tells them itself */
@@ -580,6 +598,10 @@ static VOID TestPower(VOID)
     HOST_CHECK_MSG(!HwPortResets[1], "a request to enable the port resets it");
     HOST_CHECK(Packet->RH_ClearFeaturePortPower(Extension, 1) == MP_STATUS_SUCCESS);
     HOST_CHECK(!(GetStatus(1) & (CONNECTED | POWERED)));
+
+    /* The port driver means the hub with port 0 */
+    HOST_CHECK(Packet->RH_ClearFeaturePortOvercurrentChange(Extension, 0) == MP_STATUS_SUCCESS);
+    HOST_CHECK(HwOp(OP_CONFIG) == 1);
 }
 
 static VOID (*const Cases[])(VOID) =

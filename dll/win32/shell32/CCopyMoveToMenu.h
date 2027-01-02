@@ -17,19 +17,15 @@ class CCopyMoveToMenu : public CComObjectRootEx<CComMultiThreadModelNoCS>, publi
 public:
     static HRESULT DoCopyMoveToFolder(BOOL Copy, HWND Window, IUnknown *Site, IShellFolder *Folder, UINT Count, PCUITEMID_CHILD_ARRAY Items);
 
-    // IContextMenu
     STDMETHODIMP QueryContextMenu(HMENU Menu, UINT Position, UINT First, UINT Last, UINT Flags) override;
     STDMETHODIMP InvokeCommand(LPCMINVOKECOMMANDINFO Info) override;
     STDMETHODIMP GetCommandString(UINT_PTR Command, UINT Type, UINT *Reserved, LPSTR Text, UINT Count) override;
 
-    // IShellExtInit
     STDMETHODIMP Initialize(PCIDLIST_ABSOLUTE Folder, IDataObject *Items, HKEY Class) override;
 
-    // IObjectWithSite
     STDMETHODIMP SetSite(IUnknown *Site) override;
     STDMETHODIMP GetSite(REFIID Id, void **Object) override;
 
-    // IFolderFilter
     STDMETHODIMP ShouldShow(IShellFolder *Folder, PCIDLIST_ABSOLUTE FolderId, PCUITEMID_CHILD Item) override;
     STDMETHODIMP GetEnumFlags(IShellFolder *Folder, PCIDLIST_ABSOLUTE FolderId, HWND *Window, DWORD *Flags) override;
 

@@ -43,7 +43,7 @@ static void CheckCodes(void)
         { SIO_RCVALL, { WSAEINVAL, WSAEINVAL, WSAEINVAL, WSAEINVAL, WSAEINVAL } },
         { SIO_RCVALL_MCAST, { WSAEINVAL, WSAEINVAL, WSAEINVAL, WSAEINVAL, WSAEINVAL } },
         { SIO_RCVALL_IGMPMCAST, { WSAEINVAL, WSAEINVAL, WSAEINVAL, WSAEINVAL, WSAEINVAL } },
-        { SIO_GET_INTERFACE_LIST, { NO_ERROR, NO_ERROR, NO_ERROR, WSAEINVAL, WSAEINVAL } }
+        { SIO_GET_INTERFACE_LIST, { WSAEFAULT, WSAEFAULT, WSAEFAULT, WSAEINVAL, WSAEINVAL } }
     };
     ULONG Input = 1, Output[4];
     PVOID Context;
@@ -81,13 +81,13 @@ static void CheckKeepAlive(void)
     HOST_CHECK(Get(Context, SOL_SOCKET, SO_KEEPALIVE) == 1 && Get(Context, IPPROTO_TCP, TCP_KEEPALIVE) == 1);
     HOST_CHECK(Get(Context, IPPROTO_TCP, TCP_KEEPINTVL) == 0);
     Bind(Context);
-    HOST_CHECK(SentCount == 1 && WasSent(0, ADDRESS_HANDLE, INFO_TYPE_CONNECTION, TCP_SOCKET_KEEPALIVEVALS, Values, sizeof(Off)));
+    HOST_CHECK(SentCount == 1 && WasSent(0, ADDRESS_HANDLE, INFO_TYPE_CONNECTION, TCP_SET_PROBE_TIMES, Values, sizeof(Off)));
 
     /* Switched off, or with another value than 1, the times stay */
     Values[0].onoff = 2;
     Values[0].keepalivetime = 9000;
     HOST_CHECK(Ioctl(Context, ADDRESS_HANDLE, CONNECTION_HANDLE, Code, Values, sizeof(Off), NULL, 0) == NO_ERROR);
-    HOST_CHECK(WasSent(1, CONNECTION_HANDLE, INFO_TYPE_CONNECTION, TCP_SOCKET_KEEPALIVEVALS, &Off, sizeof(Off)));
+    HOST_CHECK(WasSent(1, CONNECTION_HANDLE, INFO_TYPE_CONNECTION, TCP_SET_PROBE_TIMES, &Off, sizeof(Off)));
     HOST_CHECK(Get(Context, SOL_SOCKET, SO_KEEPALIVE) == 0 && Get(Context, IPPROTO_TCP, TCP_KEEPALIVE) == 1);
     Refuse = TRUE;
     Values[0].onoff = 1;
@@ -123,7 +123,7 @@ static void CheckInitialRto(void)
         Parameters.MaxSynRetransmissions = Rows[i].Retransmissions;
         /* It is kept with the address, even when there is a connection */
         HOST_CHECK(Ioctl(Context, ADDRESS_HANDLE, CONNECTION_HANDLE, Code, &Parameters, sizeof(Parameters), NULL, 0) == NO_ERROR);
-        HOST_CHECK(WasSentValue(0, ADDRESS_HANDLE, INFO_TYPE_CONNECTION, TCP_SOCKET_INITIAL_RTO, Rows[i].Sent));
+        HOST_CHECK(WasSentValue(0, ADDRESS_HANDLE, INFO_TYPE_CONNECTION, TCP_SET_INITIAL_RTO, Rows[i].Sent));
     }
     Close(Context);
     Close(Datagram);

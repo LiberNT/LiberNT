@@ -1180,6 +1180,21 @@ SendByte(PTEST_SOCKET Socket)
     return Done(&Call);
 }
 
+/* Takes the room that the window has, so that the next send has to wait, whatever its length */
+ULONG
+FillWindow(PTEST_SOCKET Socket)
+{
+    const ULONG Length = Socket->Fcb->Send.Size - Socket->Fcb->Send.BytesUsed;
+    PVOID Data = malloc(Length);
+    CALL Call;
+
+    memset(Data, 'f', Length);
+    Send(&Call, Socket, Data, Length, 0, 0);
+    HOST_CHECK(Done(&Call) == STATUS_SUCCESS && Call.Io.Information == Length);
+    free(Data);
+    return Length;
+}
+
 BOOLEAN
 SentIs(PTEST_SOCKET Socket, const CHAR *Expected)
 {

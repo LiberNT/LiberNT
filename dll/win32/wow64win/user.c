@@ -25,30 +25,17 @@
 #include "windef.h"
 #include "winbase.h"
 #include "ntuser.h"
+#include "rimext.h"
 #include "shellapi.h"
 #include "shlobj.h"
 #include "wow64win_private.h"
-#include "native_stubs.h"
+#include "../wow64/iostatus32.h"
 #ifdef __LIBERNT__
-#include "reactos_user.h"
+#include "native_stubs.h"
 #endif
-#ifndef __LIBERNT__
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(wow);
-#else
-#define ERR(...) do { } while (0)
-
-static inline HANDLE get_user_handle( UINT **args ) { return LongToHandle( *(*args)++ ); }
-static inline HANDLE get_kernel_handle( UINT **args ) { return LongToHandle( *(*args)++ ); }
-#define get_handle get_user_handle
-
-static const ROS_SERVERINFO64_PFN *ros_server_info;
-static ROS_PFNCLIENT32 ros_client_procs_a;
-static ROS_PFNCLIENT32 ros_client_procs_w;
-static ROS_PFNCLIENTWORKER32 ros_client_workers;
-static BOOL ros_client_procs_initialized;
-#endif
 
 typedef struct
 {
@@ -404,32 +391,12 @@ typedef struct
     ULONG  hIconSm;
 } WNDCLASSEXW32;
 
-#ifdef __LIBERNT__
-static void ros_cursordata_32to64( ROS_CURSORDATA64 *data, const ROS_CURSORDATA32 *data32 )
+struct client_menu_name32
 {
-    data->lpName = data32->lpName;
-    data->lpModName = data32->lpModName;
-    data->rt = data32->rt;
-    data->dummy = data32->dummy;
-    data->flags = data32->flags;
-    data->xHotspot = data32->xHotspot;
-    data->yHotspot = data32->yHotspot;
-    data->hbmMask = data32->hbmMask;
-    data->hbmColor = data32->hbmColor;
-    data->hbmAlpha = data32->hbmAlpha;
-    data->rcBounds = data32->rcBounds;
-    data->hbmUserAlpha = data32->hbmUserAlpha;
-    data->bpp = data32->bpp;
-    data->cx = data32->cx;
-    data->cy = data32->cy;
-    data->cpcur = data32->cpcur;
-    data->cicur = data32->cicur;
-    data->aspcur = data32->aspcur;
-    data->aicur = data32->aicur;
-    data->ajifRate = data32->ajifRate;
-    data->iicur = data32->iicur;
-}
-#endif
+    ULONG nameA;
+    ULONG nameW;
+    ULONG nameUS;
+};
 
 struct win_proc_params32
 {
@@ -519,6 +486,30 @@ static MSG32 *msg_64to32( const MSG *msg64, MSG32 *msg32 )
     msg.pt      = msg64->pt;
     memcpy( msg32, &msg, sizeof(msg) );
     return msg32;
+}
+
+static struct client_menu_name *client_menu_name_32to64( struct client_menu_name *name,
+                                                         const struct client_menu_name32 *name32 )
+{
+    if (!name32) return NULL;
+    name->nameA = UlongToPtr( name32->nameA );
+    name->nameW = UlongToPtr( name32->nameW );
+    name->nameUS = UlongToPtr( name32->nameUS );
+    return name;
+}
+
+static struct client_menu_name32 *client_menu_name_64to32( const struct client_menu_name *name64,
+                                                           struct client_menu_name32 *name32 )
+{
+    if (name32)
+    {
+        struct client_menu_name32 name;
+        name.nameA = PtrToUlong( name64->nameA );
+        name.nameW = PtrToUlong( name64->nameW );
+        name.nameUS = PtrToUlong( name64->nameUS );
+        memcpy( name32, &name, sizeof(name) );
+    }
+    return name32;
 }
 
 static void win_proc_params_64to32( const struct win_proc_params *src, struct win_proc_params32 *dst )
@@ -618,16 +609,15 @@ static MOUSEHOOKSTRUCTEX32 *mousehookstruct_64to32( const MOUSEHOOKSTRUCTEX *hoo
 
     if (!hook64) return NULL;
 
-    hook.pt           = hook64->MOUSEHOOKSTRUCT.pt;
-    hook.hwnd         = HandleToUlong( hook64->MOUSEHOOKSTRUCT.hwnd );
-    hook.wHitTestCode = hook64->MOUSEHOOKSTRUCT.wHitTestCode;
-    hook.dwExtraInfo  = hook64->MOUSEHOOKSTRUCT.dwExtraInfo;
+    hook.pt           = hook64->pt;
+    hook.hwnd         = HandleToUlong( hook64->hwnd );
+    hook.wHitTestCode = hook64->wHitTestCode;
+    hook.dwExtraInfo  = hook64->dwExtraInfo;
     hook.mouseData    = hook64->mouseData;
     memcpy( hook32, &hook, sizeof(hook) );
     return hook32;
 }
 
-#ifndef __LIBERNT__
 static NTSTATUS dispatch_callback( ULONG id, void *args, ULONG len )
 {
     void *ret_ptr;
@@ -692,9 +682,9 @@ static NTSTATUS WINAPI wow64_NtUserCallWinEventHook( void *arg, ULONG size )
 
     size -= FIELD_OFFSET( struct win_event_hook_params, module );
     if (size) memcpy( params32.module, params->module, size );
-    return dispatch_callback( NtUserCallWinEventHook, &params32, FIELD_OFFSET( struct win_event_hook_params32, module ) + size);
+    return dispatch_callback( NtUserCallWinEventHook, &params32,
+                              FIELD_OFFSET( struct win_event_hook_params32, module ) + size);
 }
-#endif
 
 static size_t packed_message_64to32( UINT message, WPARAM wparam,
                                      const void *params64, void *params32, size_t size )
@@ -724,7 +714,8 @@ static size_t packed_message_64to32( UINT message, WPARAM wparam,
             ncp32.rgrc[0] = ncp64->rgrc[0];
             ncp32.rgrc[1] = ncp64->rgrc[1];
             ncp32.rgrc[2] = ncp64->rgrc[2];
-            winpos_64to32( (const WINDOWPOS *)(ncp64 + 1), (WINDOWPOS32 *)((const char *)params32 + sizeof(ncp32)) );
+            winpos_64to32( (const WINDOWPOS *)(ncp64 + 1),
+                           (WINDOWPOS32 *)((const char *)params32 + sizeof(ncp32)) );
             memcpy( params32, &ncp32, sizeof(ncp32) );
             return sizeof(ncp32) + sizeof(WINDOWPOS32);
         }
@@ -809,11 +800,6 @@ static size_t packed_message_64to32( UINT message, WPARAM wparam,
 
             cds32.dwData = cds64->dwData;
             cds32.cbData = cds64->cbData;
-#ifdef __LIBERNT__
-            if ((ULONG_PTR)cds64->lpData == sizeof(*cds64))
-                cds32.lpData = sizeof(cds32);
-            else
-#endif
             cds32.lpData = PtrToUlong( cds64->lpData );
             memcpy( params32, &cds32, sizeof(cds32) );
             size -= sizeof(cds32);
@@ -864,12 +850,6 @@ static size_t packed_message_64to32( UINT message, WPARAM wparam,
             mcs32.cy      = mcs64->cy;
             mcs32.style   = mcs64->style;
             mcs32.lParam  = mcs64->lParam;
-#ifdef __LIBERNT__
-            if (mcs32.szClass == sizeof(*mcs64))
-                mcs32.szClass = sizeof(mcs32);
-            if (mcs32.szTitle)
-                mcs32.szTitle -= sizeof(*mcs64) - sizeof(mcs32);
-#endif
             size -= sizeof(*mcs64);
             if (size) memmove( (char *)params32 + sizeof(mcs32), mcs64 + 1, size );
             memcpy( params32, &mcs32, sizeof(mcs32) );
@@ -987,7 +967,6 @@ static size_t packed_result_32to64( UINT message, WPARAM wparam, const void *par
     case WM_GETTEXT:
     case WM_ASKCBFORMATNAME:
     case WM_GETMINMAXINFO:
-    case WM_GETTITLEBARINFOEX:
     case WM_STYLECHANGING:
     case SBM_SETSCROLLINFO:
     case SBM_GETSCROLLINFO:
@@ -1017,7 +996,6 @@ static size_t packed_result_32to64( UINT message, WPARAM wparam, const void *par
     return size;
 }
 
-#ifndef __LIBERNT__
 static NTSTATUS WINAPI wow64_NtUserCallWinProc( void *arg, ULONG size )
 {
     struct win_proc_params *params = arg;
@@ -1033,23 +1011,28 @@ static NTSTATUS WINAPI wow64_NtUserCallWinProc( void *arg, ULONG size )
     {
         const size_t offset64 = (sizeof(*params) + 15) & ~15;
         offset32 = (offset32 + 15) & ~15;
-        lparam_size = packed_message_64to32( params32->msg, params32->wparam, (char *)params + offset64, (char *)params32 + offset32, size - offset64 );
+        lparam_size = packed_message_64to32( params32->msg, params32->wparam,
+                                             (char *)params + offset64,
+                                             (char *)params32 + offset32,
+                                             size - offset64 );
     }
 
-    status = Wow64KiUserCallbackDispatcher( NtUserCallWinProc, params32, offset32 + lparam_size, &ret_ptr, &ret_len );
+    status = Wow64KiUserCallbackDispatcher( NtUserCallWinProc, params32,
+                                            offset32 + lparam_size,
+                                            &ret_ptr, &ret_len );
 
     if (ret_len >= sizeof(LONG))
     {
         LRESULT *result_ptr = arg;
         result = *(LONG *)ret_ptr;
-        ret_len = packed_result_32to64( params32->msg, params32->wparam, (LONG *)ret_ptr + 1, ret_len - sizeof(LONG), result_ptr + 1 );
+        ret_len = packed_result_32to64( params32->msg, params32->wparam, (LONG *)ret_ptr + 1,
+                                        ret_len - sizeof(LONG), result_ptr + 1 );
         *result_ptr = result;
         return NtCallbackReturn( result_ptr, sizeof(*result_ptr) + ret_len, status );
     }
 
     return NtCallbackReturn( &result, sizeof(result), status );
 }
-#endif
 
 static UINT hook_lparam_64to32( int id, int code, const void *lp, size_t size, void *lp32 )
 {
@@ -1098,7 +1081,9 @@ static UINT hook_lparam_64to32( int id, int code, const void *lp, size_t size, v
             {
                 const size_t offset64 = (sizeof(*cwp) + 15) & ~15;
                 const size_t offset32 = (sizeof(cwp32) + 15) & ~15;
-                size = packed_message_64to32( cwp32.message, cwp32.wParam, (const char *)lp + offset64, (char *)lp32 + offset32, size - offset64 );
+                size = packed_message_64to32( cwp32.message, cwp32.wParam,
+                                              (const char *)lp + offset64,
+                                              (char *)lp32 + offset32, size - offset64 );
                 return offset32 + size;
             }
             return sizeof(cwp32);
@@ -1118,7 +1103,9 @@ static UINT hook_lparam_64to32( int id, int code, const void *lp, size_t size, v
             {
                 const size_t offset64 = (sizeof(*cwpret) + 15) & ~15;
                 const size_t offset32 = (sizeof(cwpret32) + 15) & ~15;
-                size = packed_message_64to32( cwpret32.message, cwpret32.wParam, (const char *)lp + offset64, (char *)lp32 + offset32, size - offset64 );
+                size = packed_message_64to32( cwpret32.message, cwpret32.wParam,
+                                              (const char *)lp + offset64,
+                                              (char *)lp32 + offset32, size - offset64 );
                 return offset32 + size;
             }
             return sizeof(cwpret32);
@@ -1173,7 +1160,6 @@ static UINT hook_lparam_64to32( int id, int code, const void *lp, size_t size, v
     return size;
 }
 
-#ifndef __LIBERNT__
 static NTSTATUS WINAPI wow64_NtUserCallWindowsHook( void *arg, ULONG size )
 {
     struct win_hook_params *params = arg;
@@ -1199,13 +1185,15 @@ static NTSTATUS WINAPI wow64_NtUserCallWindowsHook( void *arg, ULONG size )
     params32.prev_unicode = params->prev_unicode;
     params32.next_unicode = params->next_unicode;
     memcpy( arg, &params32, FIELD_OFFSET( struct win_hook_params32, module ));
-    memmove( ((struct win_hook_params32 *)arg)->module, params->module, (module_len + 1) * sizeof(WCHAR) );
+    memmove( ((struct win_hook_params32 *)arg)->module, params->module,
+             (module_len + 1) * sizeof(WCHAR) );
 
     if (size > offset)
     {
         size32 = (size32 + 15) & ~15;
         offset = (offset + 15) & ~15;
-        size32 += hook_lparam_64to32( params32.id, params32.code, (char *)params + offset, size - offset, (char *)arg + size32 );
+        size32 += hook_lparam_64to32( params32.id, params32.code, (char *)params + offset,
+                                      size - offset, (char *)arg + size32 );
     }
 
     status = Wow64KiUserCallbackDispatcher( NtUserCallWindowsHook, arg, size32, &ret_ptr, &ret_len );
@@ -1247,7 +1235,8 @@ static NTSTATUS WINAPI wow64_NtUserCopyImage( void *arg, ULONG size )
     params32.dx = params->dx;
     params32.dy = params->dy;
     params32.flags = params->flags;
-    status = Wow64KiUserCallbackDispatcher( NtUserCopyImage, &params32, sizeof(params32), &ret_ptr, &ret_len );
+    status = Wow64KiUserCallbackDispatcher( NtUserCopyImage, &params32, sizeof(params32),
+                                            &ret_ptr, &ret_len );
     if (!status && ret_len == sizeof(ULONG))
     {
         HANDLE handle = ULongToHandle( *(ULONG *)ret_ptr );
@@ -1423,7 +1412,8 @@ static NTSTATUS WINAPI wow64_NtUserLoadImage( void *arg, ULONG size )
     params32.dx = params->dx;
     params32.dy = params->dy;
     params32.flags = params->flags;
-    status = Wow64KiUserCallbackDispatcher( NtUserLoadImage, &params32, sizeof(params32), &ret_ptr, &ret_len );
+    status = Wow64KiUserCallbackDispatcher( NtUserLoadImage, &params32, sizeof(params32),
+                                            &ret_ptr, &ret_len );
     if (!status && ret_len == sizeof(ULONG))
     {
         HANDLE handle = ULongToHandle( *(ULONG *)ret_ptr );
@@ -1566,18 +1556,68 @@ static NTSTATUS WINAPI wow64_NtUserDragDropPost( void *arg, ULONG size )
     memcpy( &params32->drop, &params->drop, params->drop_size );
     return dispatch_callback( NtUserDragDropPost, params32, size );
 }
-#endif
 
-#ifndef __LIBERNT__
+static NTSTATUS WINAPI wow64_NtUserLoadWallpaper( void *arg, ULONG size )
+{
+    void *ret_ptr;
+    ULONG ret_len;
+    NTSTATUS status;
+
+    status = Wow64KiUserCallbackDispatcher( NtUserLoadWallpaper, arg, size, &ret_ptr, &ret_len );
+    if (!status && ret_len == sizeof(ULONG))
+    {
+        HANDLE handle = ULongToHandle( *(ULONG *)ret_ptr );
+        return NtCallbackReturn( &handle, sizeof(handle), status );
+    }
+    return status;
+}
+
+static NTSTATUS WINAPI wow64_NtUserLoadCursorFile( void *arg, ULONG size )
+{
+    void *ret_ptr;
+    ULONG ret_len;
+    NTSTATUS status;
+
+    status = Wow64KiUserCallbackDispatcher( NtUserLoadCursorFile, arg, size, &ret_ptr, &ret_len );
+    if (!status && ret_len == sizeof(ULONG))
+    {
+        HANDLE handle = ULongToHandle( *(ULONG *)ret_ptr );
+        return NtCallbackReturn( &handle, sizeof(handle), status );
+    }
+    return status;
+}
+
+static NTSTATUS WINAPI wow64_NtUserLoadApiHookModule( void *arg, ULONG size )
+{
+    return dispatch_callback( NtUserLoadApiHookModule, arg, size );
+}
+
+static NTSTATUS WINAPI wow64_NtUserRimDeviceChange( void *arg, ULONG size )
+{
+    return dispatch_callback( NtUserRimDeviceChange, arg, size );
+}
+
+static NTSTATUS WINAPI wow64_NtUserLanguageCodePage( void *arg, ULONG size )
+{
+    return dispatch_callback( NtUserLanguageCodePage, arg, size );
+}
+
+static NTSTATUS WINAPI wow64_NtUserDelegateProc( void *arg, ULONG size )
+{
+    return dispatch_callback( NtUserDelegateProc, arg, size );
+}
+
+static NTSTATUS WINAPI wow64_NtUserClientThreadSetup( void *arg, ULONG size )
+{
+    return dispatch_callback( NtUserClientThreadSetup, arg, size );
+}
+
 ntuser_callback user_callbacks[NtUserCallCount] =
 {
 #define USER32_CALLBACK_ENTRY(name) wow64_NtUser##name,
     ALL_USER32_CALLBACKS
 #undef USER32_CALLBACK_ENTRY
 };
-#else
-#include "reactos_callbacks.c"
-#endif
 
 NTSTATUS WINAPI wow64_NtUserActivateKeyboardLayout( UINT *args )
 {
@@ -1678,35 +1718,23 @@ NTSTATUS WINAPI wow64_NtUserBuildHwndList( UINT *args )
     HDESK desktop = get_handle( &args );
     HWND hwnd = get_handle( &args );
     BOOL children = get_ulong( &args );
-#ifdef __LIBERNT__
     BOOL non_immersive = get_ulong( &args );
     ULONG thread_id = get_ulong( &args );
-#else
-    BOOL non_immersive = get_ulong( &args );
-    ULONG thread_id = get_ulong( &args );
-#endif
     ULONG count = get_ulong( &args );
     UINT32 *buffer32 = get_ptr( &args );
     ULONG *size = get_ptr( &args );
 
-    HWND *buffer = NULL;
+    HWND *buffer;
     ULONG i;
     NTSTATUS status;
 
-#ifdef __LIBERNT__
-    if (buffer32 && count && !(buffer = Wow64AllocateTemp(count * sizeof(*buffer)))) return STATUS_NO_MEMORY;
-    status = ((ROS_NTUSER_BUILD_HWND_LIST)NtUserBuildHwndList)(desktop, hwnd, children, non_immersive,
-                                                               thread_id, count, buffer, size);
-    if (status) return status;
-    for (i = 0; buffer32 && i < min(*size, count); i++) buffer32[i] = HandleToUlong(buffer[i]);
-#else
     if (!(buffer = Wow64AllocateTemp( count * sizeof(*buffer) ))) return STATUS_NO_MEMORY;
 
-    if ((status = NtUserBuildHwndList( desktop, hwnd, children, non_immersive, thread_id, count, buffer, size )))
+    if ((status = NtUserBuildHwndList( desktop, hwnd, children, non_immersive,
+                                       thread_id, count, buffer, size )))
         return status;
 
     for (i = 0; i < *size; i++) buffer32[i] = HandleToUlong( buffer[i] );
-#endif
     return status;
 }
 
@@ -1724,33 +1752,10 @@ NTSTATUS WINAPI wow64_NtUserBuildPropList( UINT *args )
 {
     HWND hwnd = get_handle( &args );
     ULONG count = get_ulong( &args );
-    struct
-    {
-        ULONG   data;
-        ATOM    atom;
-        BOOLEAN string;
-    } *props32 = get_ptr( &args );
+    struct ntuser_property_list *props = get_ptr( &args );
     ULONG *ret_count = get_ptr( &args );
-    struct ntuser_property_list *props;
-    NTSTATUS status;
-    ULONG i;
 
-    if (!props32 || !count)
-        return NtUserBuildPropList( hwnd, count, (struct ntuser_property_list *)props32, ret_count );
-
-    if (!(props = Wow64AllocateTemp( count * sizeof(*props) ))) return STATUS_NO_MEMORY;
-
-    status = NtUserBuildPropList( hwnd, count, props, ret_count );
-    if (NT_SUCCESS(status) && ret_count)
-    {
-        for (i = 0; i < min( *ret_count, count ); i++)
-        {
-            props32[i].data = (ULONG)props[i].data;
-            props32[i].atom = props[i].atom;
-            props32[i].string = props[i].string;
-        }
-    }
-    return status;
+    return NtUserBuildPropList( hwnd, count, props, ret_count );
 }
 
 NTSTATUS WINAPI wow64_NtUserCallHwnd( UINT *args )
@@ -1758,18 +1763,8 @@ NTSTATUS WINAPI wow64_NtUserCallHwnd( UINT *args )
     HWND hwnd = get_handle( &args );
     DWORD code = get_ulong( &args );
 
-    return NtUserCallHwnd(hwnd, code);
+    return NtUserCallHwnd( hwnd, code );
 }
-
-#ifdef __LIBERNT__
-NTSTATUS WINAPI wow64_NtUserCallHwndLock( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    DWORD code = get_ulong( &args );
-
-    return NtUserCallHwndLock( hwnd, code );
-}
-#endif
 
 NTSTATUS WINAPI wow64_NtUserCallHwndParam( UINT *args )
 {
@@ -1872,136 +1867,6 @@ NTSTATUS WINAPI wow64_NtUserCallMsgFilter( UINT *args )
     return ret;
 }
 
-#ifdef __LIBERNT__
-static LRESULT ros_call_next_hook( INT code, WPARAM wparam, LPARAM lparam, BOOL ansi )
-{
-    return ((ROS_NTUSER_CALL_NEXT_HOOK_EX)NtUserCallNextHookEx)( code, wparam, lparam, ansi );
-}
-
-static LRESULT ros_call_next_mouse_hook( INT code, WPARAM wparam, const MOUSEHOOKSTRUCTEX32 *hook32, BOOL ansi )
-{
-    MOUSEHOOKSTRUCTEX hook;
-
-    if (!hook32) return ros_call_next_hook( code, wparam, 0, ansi );
-
-    memset( &hook, 0, sizeof(hook) );
-    hook.MOUSEHOOKSTRUCT.pt           = hook32->pt;
-    hook.MOUSEHOOKSTRUCT.hwnd         = LongToHandle( hook32->hwnd );
-    hook.MOUSEHOOKSTRUCT.wHitTestCode = hook32->wHitTestCode;
-    hook.MOUSEHOOKSTRUCT.dwExtraInfo  = hook32->dwExtraInfo;
-    return ros_call_next_hook( code, wparam, (LPARAM)&hook, ansi );
-}
-
-NTSTATUS WINAPI wow64_NtUserCallNextHookEx( UINT *args )
-{
-    INT code = get_ulong( &args );
-    WPARAM wparam = get_ulong( &args );
-    void *lparam32 = get_ptr( &args );
-    BOOL ansi = get_ulong( &args );
-    ULONG_PTR current = NtUserCallNoParam( ROS_NOPARAM_ROUTINE_GETCURRENTHOOK );
-    LRESULT ret;
-
-    if (!current) return 0;
-
-    switch ((INT)current + WH_MINHOOK - 1)
-    {
-    case WH_CALLWNDPROC:
-    case WH_CALLWNDPROCRET:
-    case WH_JOURNALRECORD:
-    case WH_JOURNALPLAYBACK:
-    case WH_DEBUG:
-        return 0;
-
-    case WH_MSGFILTER:
-    case WH_SYSMSGFILTER:
-    case WH_GETMESSAGE:
-        {
-            MSG msg;
-
-            if (!lparam32) break;
-            ret = ros_call_next_hook( code, wparam, (LPARAM)msg_32to64( &msg, lparam32 ), ansi );
-            msg_64to32( &msg, lparam32 );
-            return ret;
-        }
-
-    case WH_MOUSE:
-        return ros_call_next_mouse_hook( code, wparam, lparam32, ansi );
-
-    case WH_MOUSE_LL:
-        {
-            const MSLLHOOKSTRUCT32 *hook32 = lparam32;
-            MSLLHOOKSTRUCT hook;
-
-            if (!hook32) break;
-            hook.pt          = hook32->pt;
-            hook.mouseData   = hook32->mouseData;
-            hook.flags       = hook32->flags;
-            hook.time        = hook32->time;
-            hook.dwExtraInfo = hook32->dwExtraInfo;
-            return ros_call_next_hook( code, wparam, (LPARAM)&hook, ansi );
-        }
-
-    case WH_KEYBOARD_LL:
-        {
-            const KBDLLHOOKSTRUCT32 *hook32 = lparam32;
-            KBDLLHOOKSTRUCT hook;
-
-            if (!hook32) break;
-            hook.vkCode      = hook32->vkCode;
-            hook.scanCode    = hook32->scanCode;
-            hook.flags       = hook32->flags;
-            hook.time        = hook32->time;
-            hook.dwExtraInfo = hook32->dwExtraInfo;
-            return ros_call_next_hook( code, wparam, (LPARAM)&hook, ansi );
-        }
-
-    case WH_CBT:
-        switch (code)
-        {
-        case HCBT_CREATEWND:
-            {
-                struct
-                {
-                    ULONG lpcs;
-                    ULONG hwndInsertAfter;
-                } *cbt32 = lparam32;
-                CREATESTRUCT32 *cs32;
-                CBT_CREATEWNDW cbt;
-                CREATESTRUCTW cs;
-
-                if (!cbt32 || !(cs32 = UlongToPtr( cbt32->lpcs ))) break;
-                createstruct_32to64( cs32, &cs );
-                cbt.lpcs = &cs;
-                cbt.hwndInsertAfter = LongToHandle( cbt32->hwndInsertAfter );
-                ret = ros_call_next_hook( code, wparam, (LPARAM)&cbt, ansi );
-                cs32->x = cs.x;
-                cs32->y = cs.y;
-                cs32->cx = cs.cx;
-                cs32->cy = cs.cy;
-                cbt32->hwndInsertAfter = HandleToUlong( cbt.hwndInsertAfter );
-                return ret;
-            }
-
-        case HCBT_ACTIVATE:
-            {
-                const CBTACTIVATESTRUCT32 *cbt32 = lparam32;
-                CBTACTIVATESTRUCT cbt;
-
-                if (!cbt32) break;
-                cbt.fMouse     = cbt32->fMouse;
-                cbt.hWndActive = LongToHandle( cbt32->hWndActive );
-                return ros_call_next_hook( code, wparam, (LPARAM)&cbt, ansi );
-            }
-
-        case HCBT_CLICKSKIPPED:
-            return ros_call_next_mouse_hook( code, wparam, lparam32, ansi );
-        }
-        break;
-    }
-
-    return ros_call_next_hook( code, wparam, (LPARAM)lparam32, ansi );
-}
-#else
 NTSTATUS WINAPI wow64_NtUserCallNextHookEx( UINT *args )
 {
     HHOOK hhook = get_handle( &args );
@@ -2011,7 +1876,6 @@ NTSTATUS WINAPI wow64_NtUserCallNextHookEx( UINT *args )
 
     return NtUserCallNextHookEx( hhook, code, wparam, lparam );
 }
-#endif
 
 NTSTATUS WINAPI wow64_NtUserCallNoParam( UINT *args )
 {
@@ -2073,7 +1937,6 @@ NTSTATUS WINAPI wow64_NtUserChangeClipboardChain( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserChangeDisplaySettings( UINT *args )
 {
-#ifdef __LIBERNT__
     UNICODE_STRING32 *devname32 = get_ptr( &args );
     DEVMODEW *devmode = get_ptr( &args );
     DWORD flags = get_ulong( &args );
@@ -2081,19 +1944,8 @@ NTSTATUS WINAPI wow64_NtUserChangeDisplaySettings( UINT *args )
 
     UNICODE_STRING devname;
 
-    return ((ROS_NTUSER_CHANGE_DISPLAY_SETTINGS)NtUserChangeDisplaySettings)( unicode_str_32to64( &devname, devname32 ),
-                                                                            devmode, flags, lparam );
-#else
-    UNICODE_STRING32 *devname32 = get_ptr( &args );
-    DEVMODEW *devmode = get_ptr( &args );
-    HWND hwnd = get_handle( &args );
-    DWORD flags = get_ulong( &args );
-    void *lparam = get_ptr( &args );
-
-    UNICODE_STRING devname;
-
-    return NtUserChangeDisplaySettings( unicode_str_32to64( &devname, devname32 ), devmode, hwnd, flags, lparam );
-#endif
+    return (NtUserChangeDisplaySettings)( unicode_str_32to64( &devname, devname32 ),
+                                          devmode, flags, lparam );
 }
 
 NTSTATUS WINAPI wow64_NtUserCheckMenuItem( UINT *args )
@@ -2173,22 +2025,6 @@ NTSTATUS WINAPI wow64_NtUserCreateCaret( UINT *args )
     return NtUserCreateCaret( hwnd, bitmap, width, height );
 }
 
-#ifdef __LIBERNT__
-NTSTATUS WINAPI wow64_NtUserCreateDesktop( UINT *args )
-{
-    OBJECT_ATTRIBUTES32 *attr32 = get_ptr( &args );
-    UNICODE_STRING32 *device32 = get_ptr( &args );
-    DEVMODEW *devmode = get_ptr( &args );
-    DWORD flags = get_ulong( &args );
-    ACCESS_MASK access = get_ulong( &args );
-    struct object_attr64 attr;
-    UNICODE_STRING device;
-
-    return HandleToUlong( NtUserCreateDesktop( objattr_32to64( &attr, attr32 ),
-                         unicode_str_32to64( &device, device32 ), devmode, flags, access ));
-}
-#endif
-
 NTSTATUS WINAPI wow64_NtUserCreateDesktopEx( UINT *args )
 {
     OBJECT_ATTRIBUTES32 *attr32 = get_ptr( &args );
@@ -2202,7 +2038,9 @@ NTSTATUS WINAPI wow64_NtUserCreateDesktopEx( UINT *args )
     UNICODE_STRING device;
     HANDLE ret;
 
-    ret = NtUserCreateDesktopEx( objattr_32to64( &attr, attr32 ), unicode_str_32to64( &device, device32 ), devmode, flags, access, heap_size );
+    ret = NtUserCreateDesktopEx( objattr_32to64( &attr, attr32 ),
+                                 unicode_str_32to64( &device, device32 ),
+                                 devmode, flags, access, heap_size );
     return HandleToUlong( ret );
 }
 
@@ -2226,15 +2064,9 @@ NTSTATUS WINAPI wow64_NtUserCreatePopupMenu( UINT *args )
 NTSTATUS WINAPI wow64_NtUserCreateWindowEx( UINT *args )
 {
     DWORD ex_style = get_ulong( &args );
-#ifdef __LIBERNT__
-    ROS_LARGE_STRING32 *class_name32 = get_ptr( &args );
-    ROS_LARGE_STRING32 *version32 = get_ptr( &args );
-    ROS_LARGE_STRING32 *window_name32 = get_ptr( &args );
-#else
     UNICODE_STRING32 *class_name32 = get_ptr( &args );
     UNICODE_STRING32 *version32 = get_ptr( &args );
     UNICODE_STRING32 *window_name32 = get_ptr( &args );
-#endif
     DWORD style = get_ulong( &args );
     int x = get_ulong( &args );
     int y = get_ulong( &args );
@@ -2245,26 +2077,19 @@ NTSTATUS WINAPI wow64_NtUserCreateWindowEx( UINT *args )
     HINSTANCE instance = get_ptr( &args );
     void *params = get_ptr( &args );
     DWORD flags = get_ulong( &args );
-#ifdef __LIBERNT__
-    void *acbi_buffer = get_ptr( &args );
-#else
     HINSTANCE client_instance = get_ptr( &args );
     const WCHAR *class = get_ptr( &args );
     BOOL ansi = get_ulong( &args );
-#endif
 
-#ifdef __LIBERNT__
-    ROS_LARGE_STRING64 class_name, version, window_name;
-#else
     UNICODE_STRING class_name, version, window_name;
-#endif
     HWND ret;
 
-#ifdef __LIBERNT__
-    ret = ((ROS_NTUSER_CREATE_WINDOW_EX)NtUserCreateWindowEx)(ex_style, ros_large_str_32to64(&class_name, class_name32), ros_large_str_32to64(&version, version32), ros_large_str_32to64(&window_name, window_name32), style, x, y, width, height, parent, menu, instance, params, flags, acbi_buffer);
-#else
-    ret = NtUserCreateWindowEx( ex_style, unicode_str_32to64( &class_name, class_name32), unicode_str_32to64( &version, version32 ), unicode_str_32to64( &window_name, window_name32 ), style, x, y, width, height, parent, menu, instance, params, flags, client_instance, class, ansi );
-#endif
+    ret = NtUserCreateWindowEx( ex_style,
+                                unicode_str_32to64( &class_name, class_name32),
+                                unicode_str_32to64( &version, version32 ),
+                                unicode_str_32to64( &window_name, window_name32 ),
+                                style, x, y, width, height, parent, menu,
+                                instance, params, flags, client_instance, class, ansi );
     return HandleToUlong( ret );
 }
 
@@ -2277,10 +2102,12 @@ NTSTATUS WINAPI wow64_NtUserCreateWindowStation( UINT *args )
     ULONG arg5 = get_ulong( &args );
     ULONG arg6 = get_ulong( &args );
     ULONG arg7 = get_ulong( &args );
+    ULONG arg8 = get_ulong( &args );
 
     struct object_attr64 attr;
 
-    return HandleToUlong( NtUserCreateWindowStation( objattr_32to64( &attr, attr32 ), access, arg3, arg4, arg5, arg6, arg7 ));
+    return HandleToUlong( (NtUserCreateWindowStation)( objattr_32to64( &attr, attr32 ), access,
+                                                       arg3, arg4, arg5, arg6, arg7, arg8 ));
 }
 
 NTSTATUS WINAPI wow64_NtUserDeferWindowPosAndBand( UINT *args )
@@ -2307,15 +2134,6 @@ NTSTATUS WINAPI wow64_NtUserDeleteMenu( UINT *args )
     UINT flags = get_ulong( &args );
 
     return NtUserDeleteMenu( menu, id, flags );
-}
-
-NTSTATUS WINAPI wow64_NtUserDefSetText( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    ROS_LARGE_STRING32 *text32 = get_ptr( &args );
-    ROS_LARGE_STRING64 text;
-
-    return NtUserDefSetText(hwnd, ros_large_str_32to64(&text, text32));
 }
 
 NTSTATUS WINAPI wow64_NtUserDestroyAcceleratorTable( UINT *args )
@@ -2364,16 +2182,6 @@ NTSTATUS WINAPI wow64_NtUserDisableThreadIme( UINT *args )
     DWORD thread_id = get_ulong( &args );
 
     return NtUserDisableThreadIme( thread_id );
-}
-
-NTSTATUS WINAPI wow64_NtUserHandleDelegatedInput( UINT *args )
-{
-    const MSG32 *msg32 = get_ptr( &args );
-    UINT action = get_ulong( &args );
-    MSG msg;
-
-    /* A bad pointer is the kernel's to judge, after the thread */
-    return NtUserHandleDelegatedInput( (ULONG_PTR)msg32 < 0x10000 ? NULL : msg_32to64( &msg, msg32 ), action );
 }
 
 NTSTATUS WINAPI wow64_NtUserDispatchMessage( UINT *args )
@@ -2428,16 +2236,10 @@ NTSTATUS WINAPI wow64_NtUserDrawIconEx( UINT *args )
     UINT istep = get_ulong( &args );
     HBRUSH hbr = get_handle( &args );
     UINT flags = get_ulong( &args );
-#ifdef __LIBERNT__
-    BOOL meta_hdc = get_ulong( &args );
-    ULONG dix_data = get_ulong( &args );
+    ULONG arg10 = get_ulong( &args );
+    ULONG arg11 = get_ulong( &args );
 
-    return ((ROS_NTUSER_DRAW_ICON_EX)NtUserDrawIconEx)( hdc, x0, y0, icon, width, height, istep, hbr, flags,
-                                                        meta_hdc, ULongToPtr( dix_data ) );
-#else
-
-    return NtUserDrawIconEx( hdc, x0, y0, icon, width, height, istep, hbr, flags );
-#endif
+    return (NtUserDrawIconEx)( hdc, x0, y0, icon, width, height, istep, hbr, flags, arg10, arg11 );
 }
 
 NTSTATUS WINAPI wow64_NtUserDrawMenuBar( UINT *args )
@@ -2561,7 +2363,8 @@ NTSTATUS WINAPI wow64_NtUserEnumDisplaySettings( UINT *args )
 
     UNICODE_STRING device;
 
-    return NtUserEnumDisplaySettings( unicode_str_32to64( &device, device32 ), mode, dev_mode, flags );
+    return NtUserEnumDisplaySettings( unicode_str_32to64( &device, device32 ),
+                                      mode, dev_mode, flags );
 }
 
 NTSTATUS WINAPI wow64_NtUserExcludeUpdateRgn( UINT *args )
@@ -2582,7 +2385,8 @@ NTSTATUS WINAPI wow64_NtUserFindExistingCursorIcon( UINT *args )
     UNICODE_STRING res_name;
     HICON ret;
 
-    ret = NtUserFindExistingCursorIcon( unicode_str_32to64( &module, module32 ), unicode_str_32to64( &res_name, res_name32 ), desc );
+    ret = NtUserFindExistingCursorIcon( unicode_str_32to64( &module, module32 ),
+                                        unicode_str_32to64( &res_name, res_name32 ), desc );
     return HandleToUlong( ret );
 }
 
@@ -2597,7 +2401,8 @@ NTSTATUS WINAPI wow64_NtUserFindWindowEx( UINT *args )
     UNICODE_STRING class, title;
     HWND ret;
 
-    ret = NtUserFindWindowEx( parent, child, unicode_str_32to64( &class, class32 ), unicode_str_32to64( &title, title32 ), unk );
+    ret = NtUserFindWindowEx( parent, child, unicode_str_32to64( &class, class32 ),
+                              unicode_str_32to64( &title, title32 ), unk );
     return HandleToUlong( ret );
 }
 
@@ -2676,16 +2481,17 @@ NTSTATUS WINAPI wow64_NtUserGetClassInfoEx( UINT *args )
     HINSTANCE instance = get_ptr( &args );
     UNICODE_STRING32 *name32 = get_ptr( &args );
     WNDCLASSEXW32 *wc32 = get_ptr( &args );
-    ULONG *menu_name32 = get_ptr( &args );
+    struct client_menu_name32 *client_name32 = get_ptr( &args );
     BOOL ansi = get_ulong( &args );
 
-    struct client_menu_name *menu_name = NULL;
+    struct client_menu_name client_name;
     UNICODE_STRING name;
-    WNDCLASSEXW wc = { 0 };
+    WNDCLASSEXW wc;
     ATOM ret;
 
     wc.cbSize = sizeof(wc);
-    if (!(ret = NtUserGetClassInfoEx( instance, unicode_str_32to64( &name, name32 ), &wc, &menu_name, ansi )))
+    if (!(ret = NtUserGetClassInfoEx( instance, unicode_str_32to64( &name, name32 ), &wc,
+                                      &client_name, ansi )))
         return 0;
 
     wc32->style = wc.style;
@@ -2699,43 +2505,9 @@ NTSTATUS WINAPI wow64_NtUserGetClassInfoEx( UINT *args )
     wc32->lpszMenuName = PtrToUlong( wc.lpszMenuName );
     wc32->lpszClassName = PtrToUlong( wc.lpszClassName );
     wc32->hIconSm = HandleToUlong( wc.hIconSm );
-    *menu_name32 = PtrToUlong( menu_name );
+    client_menu_name_64to32( &client_name, client_name32 );
     return ret;
 }
-
-#ifdef __LIBERNT__
-NTSTATUS WINAPI wow64_NtUserGetClassInfo( UINT *args )
-{
-    HINSTANCE instance = get_ptr( &args );
-    UNICODE_STRING32 *name32 = get_ptr( &args );
-    WNDCLASSEXW32 *wc32 = get_ptr( &args );
-    ULONG *menu_name32 = get_ptr( &args );
-    BOOL ansi = get_ulong( &args );
-
-    UNICODE_STRING name;
-    WNDCLASSEXW wc;
-    WCHAR *menu_name = NULL;
-    BOOL ret;
-
-    wc.cbSize = sizeof(wc);
-    ret = NtUserGetClassInfo( instance, unicode_str_32to64( &name, name32 ), &wc, &menu_name, ansi );
-    if (!ret) return 0;
-
-    wc32->style = wc.style;
-    wc32->lpfnWndProc = PtrToUlong( wc.lpfnWndProc );
-    wc32->cbClsExtra = wc.cbClsExtra;
-    wc32->cbWndExtra = wc.cbWndExtra;
-    wc32->hInstance = PtrToUlong( wc.hInstance );
-    wc32->hIcon = HandleToUlong( wc.hIcon );
-    wc32->hCursor = HandleToUlong( wc.hCursor );
-    wc32->hbrBackground = HandleToUlong( wc.hbrBackground );
-    wc32->lpszMenuName = PtrToUlong( wc.lpszMenuName );
-    wc32->lpszClassName = PtrToUlong( wc.lpszClassName );
-    wc32->hIconSm = HandleToUlong( wc.hIconSm );
-    if (menu_name32) *menu_name32 = PtrToUlong( menu_name );
-    return ret;
-}
-#endif
 
 NTSTATUS WINAPI wow64_NtUserGetClassName( UINT *args )
 {
@@ -2757,22 +2529,6 @@ NTSTATUS WINAPI wow64_NtUserGetClipCursor( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserGetClipboardData( UINT *args )
 {
-#ifdef __LIBERNT__
-    UINT format = get_ulong( &args );
-    ROS_GETCLIPBDATA32 *gcd32 = get_ptr( &args );
-
-    ROS_GETCLIPBDATA64 gcd = { 0 };
-    HANDLE ret;
-
-    ret = ((ROS_NTUSER_GET_CLIPBOARD_DATA)NtUserGetClipboardData)( format, gcd32 ? &gcd : NULL );
-    if (ret && gcd32)
-    {
-        gcd32->uFmtRet       = gcd.uFmtRet;
-        gcd32->fGlobalHandle = gcd.fGlobalHandle;
-        gcd32->hLocale       = HandleToUlong( gcd.hLocale );
-    }
-    return HandleToUlong( ret );
-#else
     UINT format = get_ulong( &args );
     struct
     {
@@ -2797,7 +2553,6 @@ NTSTATUS WINAPI wow64_NtUserGetClipboardData( UINT *args )
     params32->data_size = params.data_size;
     params32->seqno     = params.seqno;
     return HandleToUlong( ret );
-#endif
 }
 
 NTSTATUS WINAPI wow64_NtUserGetClipboardFormatName( UINT *args )
@@ -2823,36 +2578,6 @@ NTSTATUS WINAPI wow64_NtUserGetClipboardViewer( UINT *args )
 {
     return HandleToUlong( NtUserGetClipboardViewer() );
 }
-
-#ifdef __LIBERNT__
-NTSTATUS WINAPI wow64_NtUserGetCPD( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    UINT flags = get_ulong( &args );
-    ULONG_PTR proc = get_ulong( &args );
-
-    return NtUserGetCPD(hwnd, flags, proc);
-}
-
-NTSTATUS WINAPI wow64_NtUserGetControlBrush( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    HDC hdc = get_handle( &args );
-    UINT message = get_ulong( &args );
-
-    return HandleToUlong(NtUserGetControlBrush(hwnd, hdc, message));
-}
-
-NTSTATUS WINAPI wow64_NtUserGetControlColor( UINT *args )
-{
-    HWND parent = get_handle( &args );
-    HWND hwnd = get_handle( &args );
-    HDC hdc = get_handle( &args );
-    UINT message = get_ulong( &args );
-
-    return HandleToUlong(NtUserGetControlColor(parent, hwnd, hdc, message));
-}
-#endif
 
 NTSTATUS WINAPI wow64_NtUserGetCurrentInputMessageSource( UINT *args )
 {
@@ -2899,8 +2624,9 @@ NTSTATUS WINAPI wow64_NtUserGetCursorInfo( UINT *args )
 NTSTATUS WINAPI wow64_NtUserGetCursorPos( UINT *args )
 {
     POINT *pt = get_ptr( &args );
+    DWORD mode = get_ulong( &args );
 
-    return NtUserGetCursorPos( pt );
+    return (NtUserGetCursorPos)( pt, mode );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetDC( UINT *args )
@@ -3003,40 +2729,24 @@ NTSTATUS WINAPI wow64_NtUserGetIconInfo( UINT *args )
     ICONINFO info;
     UNICODE_STRING module, res_name;
 
-#ifdef __LIBERNT__
-    if (!NtUserGetIconInfo( icon, info32 ? &info : NULL, unicode_str_32to64( &module, module32 ), unicode_str_32to64( &res_name, res_name32 ), bpp, unk ))
-#else
-    if (!NtUserGetIconInfo( icon, &info, unicode_str_32to64( &module, module32 ), unicode_str_32to64( &res_name, res_name32 ), bpp, unk ))
-#endif
+    if (!NtUserGetIconInfo( icon, &info, unicode_str_32to64( &module, module32 ),
+                            unicode_str_32to64( &res_name, res_name32 ), bpp, unk ))
         return FALSE;
 
-#ifdef __LIBERNT__
-    if (info32)
-    {
-#endif
     info32->fIcon    = info.fIcon;
     info32->xHotspot = info.xHotspot;
     info32->yHotspot = info.yHotspot;
     info32->hbmMask  = HandleToUlong( info.hbmMask );
     info32->hbmColor = HandleToUlong( info.hbmColor );
-#ifdef __LIBERNT__
-    }
-#endif
     if (module32)
     {
         module32->Buffer = PtrToUlong( module.Buffer );
         module32->Length = module.Length;
-#ifdef __LIBERNT__
-        module32->MaximumLength = module.MaximumLength;
-#endif
     }
     if (res_name32)
     {
         res_name32->Buffer = PtrToUlong( res_name.Buffer );
         res_name32->Length = res_name.Length;
-#ifdef __LIBERNT__
-        res_name32->MaximumLength = res_name.MaximumLength;
-#endif
     }
     return TRUE;
 }
@@ -3099,11 +2809,44 @@ NTSTATUS WINAPI wow64_NtUserGetKeyboardLayoutList( UINT *args )
     return ret;
 }
 
+NTSTATUS WINAPI wow64_NtUserSetDialogPointer( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    void *info = get_ptr( &args );
+
+    return NtUserSetDialogPointer( hwnd, info );
+}
+
+NTSTATUS WINAPI wow64_NtUserLoadKeyboardLayoutEx( UINT *args )
+{
+    HANDLE file = get_handle( &args );
+    DWORD offset = get_ulong( &args );
+    DWORD nls_offset = get_ulong( &args );
+    void *tables = get_ptr( &args );
+    HKL unload = get_handle( &args );
+    UNICODE_STRING32 *klid32 = get_ptr( &args );
+    DWORD layout = get_ulong( &args );
+    UINT flags = get_ulong( &args );
+    UNICODE_STRING klid;
+
+    return HandleToUlong( (NtUserLoadKeyboardLayoutEx)( file, offset, nls_offset, tables, unload,
+                                                        unicode_str_32to64( &klid, klid32 ), layout, flags ));
+}
+
+NTSTATUS WINAPI wow64_NtUserUnloadKeyboardLayout( UINT *args )
+{
+    HKL layout = get_handle( &args );
+
+    return NtUserUnloadKeyboardLayout( layout );
+}
+
 NTSTATUS WINAPI wow64_NtUserGetKeyboardLayoutName( UINT *args )
 {
-    WCHAR *name = get_ptr( &args );
+    UNICODE_STRING32 *name32 = get_ptr( &args );
 
-    return NtUserGetKeyboardLayoutName( name );
+    UNICODE_STRING name;
+
+    return NtUserGetKeyboardLayoutName( unicode_str_32to64( &name, name32 ));
 }
 
 NTSTATUS WINAPI wow64_NtUserGetKeyboardState( UINT *args )
@@ -3178,28 +2921,6 @@ NTSTATUS WINAPI wow64_NtUserGetMessage( UINT *args )
     ret = NtUserGetMessage( &msg, hwnd, first, last );
     if (ret != -1) msg_64to32( &msg, msg32 );
     return ret;
-}
-
-NTSTATUS WINAPI wow64_NtUserGetMessagePos( UINT *args )
-{
-    return NtUserGetMessagePos();
-}
-
-#ifdef __LIBERNT__
-NTSTATUS WINAPI wow64_NtUserGetMonitorInfo( UINT *args )
-{
-    HMONITOR monitor = get_handle( &args );
-    MONITORINFO *info = get_ptr( &args );
-
-    return NtUserGetMonitorInfo(monitor, info);
-}
-#endif
-
-NTSTATUS WINAPI wow64_NtUserSetMessageExtraInfo( UINT *args )
-{
-    LONG lparam = get_ulong( &args );
-
-    return NtUserSetMessageExtraInfo( lparam );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetMouseMovePointsEx( UINT *args )
@@ -3338,83 +3059,6 @@ NTSTATUS WINAPI wow64_NtUserGetPointerInfoList( UINT *args )
     return TRUE;
 }
 
-NTSTATUS WINAPI wow64_NtUserGetPointerType( UINT *args )
-{
-    UINT id = get_ulong( &args );
-    POINTER_INPUT_TYPE *type = get_ptr( &args );
-
-    return NtUserGetPointerType( id, type );
-}
-
-NTSTATUS WINAPI wow64_NtUserGetPointerDeviceRects( UINT *args )
-{
-    HANDLE device = get_handle( &args );
-    RECT *device_rect = get_ptr( &args );
-    RECT *display_rect = get_ptr( &args );
-
-    return NtUserGetPointerDeviceRects( device, device_rect, display_rect );
-}
-
-NTSTATUS WINAPI wow64_NtUserGetPointerInputTransform( UINT *args )
-{
-    UINT32 id = get_ulong( &args );
-    UINT32 count = get_ulong( &args );
-    INPUT_TRANSFORM *transform = get_ptr( &args );
-
-    return NtUserGetPointerInputTransform( id, count, transform );
-}
-
-NTSTATUS WINAPI wow64_NtUserDrainThreadCoreMessagingCompletions2( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    void *context = get_ptr( &args );
-    DWORD count = get_ulong( &args );
-
-    return NtUserDrainThreadCoreMessagingCompletions2( hwnd, context, count );
-}
-
-NTSTATUS WINAPI wow64_NtUserDelegateInput( UINT *args )
-{
-    DWORD thread = get_ulong( &args );
-    void *callback = get_ptr( &args );
-    void *context = get_ptr( &args );
-    HWND hwnd = get_handle( &args );
-    UINT flags = get_ulong( &args );
-    ULONG reserved = get_ulong( &args );
-
-    return NtUserDelegateInput( thread, callback, context, hwnd, flags, reserved );
-}
-
-NTSTATUS WINAPI wow64_NtUserInitThreadCoreMessagingIocp2( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    DWORD *reserved = get_ptr( &args );
-
-    return HandleToUlong( NtUserInitThreadCoreMessagingIocp2( hwnd, reserved ));
-}
-
-NTSTATUS WINAPI wow64_NtUserScheduleDispatchNotification( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    LPARAM lparam = get_ulong( &args );
-    DWORD flags = get_ulong( &args );
-    DWORD reserved = get_ulong( &args );
-    DWORD type = get_ulong( &args );
-
-    return NtUserScheduleDispatchNotification( hwnd, lparam, flags, reserved, type );
-}
-
-NTSTATUS WINAPI wow64_NtUserGetRawPointerDeviceData( UINT *args )
-{
-    UINT id = get_ulong( &args );
-    UINT history = get_ulong( &args );
-    UINT count = get_ulong( &args );
-    POINTER_DEVICE_PROPERTY *properties = get_ptr( &args );
-    LONG *values = get_ptr( &args );
-
-    return NtUserGetRawPointerDeviceData( id, history, count, properties, values );
-}
-
 NTSTATUS WINAPI wow64_NtUserGetPriorityClipboardFormat( UINT *args )
 {
     UINT *list = get_ptr( &args );
@@ -3432,33 +3076,9 @@ NTSTATUS WINAPI wow64_NtUserGetProcessDefaultLayout( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserGetProcessDpiAwarenessContext( UINT *args )
 {
-    HANDLE process = get_kernel_handle( &args );
+    HANDLE process = get_handle( &args );
 
     return NtUserGetProcessDpiAwarenessContext( process );
-}
-
-NTSTATUS WINAPI wow64_NtUserGetThreadDpiAwarenessContext( UINT *args )
-{
-    return NtUserGetThreadDpiAwarenessContext();
-}
-
-NTSTATUS WINAPI wow64_NtUserGetWindowDpiAwarenessContext( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-
-    return NtUserGetWindowDpiAwarenessContext( hwnd );
-}
-
-NTSTATUS WINAPI wow64_NtUserGetThreadDpiHostingBehavior( UINT *args )
-{
-    return NtUserGetThreadDpiHostingBehavior();
-}
-
-NTSTATUS WINAPI wow64_NtUserGetWindowDpiHostingBehavior( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-
-    return NtUserGetWindowDpiHostingBehavior( hwnd );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetProcessWindowStation( UINT *args )
@@ -3647,14 +3267,6 @@ NTSTATUS WINAPI wow64_NtUserGetWindowDisplayAffinity( UINT *args )
     return NtUserGetWindowDisplayAffinity( hwnd, affinity );
 }
 
-NTSTATUS WINAPI wow64_NtUserSetWindowDisplayAffinity( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    DWORD affinity = get_ulong( &args );
-
-    return NtUserSetWindowDisplayAffinity( hwnd, affinity );
-}
-
 NTSTATUS WINAPI wow64_NtUserRealChildWindowFromPoint( UINT *args )
 {
     HWND parent = get_handle( &args );
@@ -3669,21 +3281,13 @@ NTSTATUS WINAPI wow64_NtUserRegisterClassExWOW( UINT *args )
     const WNDCLASSEXW32 *wc32 = get_ptr( &args );
     UNICODE_STRING32 *name32 = get_ptr( &args );
     UNICODE_STRING32 *version32 = get_ptr( &args );
-#ifdef __LIBERNT__
-    const ROS_CLSMENUNAME32 *menu_name32 = get_ptr( &args );
-#else
-    struct client_menu_name *menu_name = get_ptr( &args );
-#endif
+    struct client_menu_name32 *client_name32 = get_ptr( &args );
     DWORD fnid = get_ulong( &args );
     DWORD flags = get_ulong( &args );
     DWORD *wow = get_ptr( &args );
 
-#ifdef __LIBERNT__
-    UNICODE_STRING name, version, menu_string;
-    ROS_CLSMENUNAME64 menu_name;
-#else
+    struct client_menu_name client_name;
     UNICODE_STRING name, version;
-#endif
     WNDCLASSEXW wc;
 
     if (wc32->cbSize != sizeof(*wc32))
@@ -3705,14 +3309,11 @@ NTSTATUS WINAPI wow64_NtUserRegisterClassExWOW( UINT *args )
     wc.lpszClassName = UlongToPtr( wc32->lpszClassName );
     wc.hIconSm = LongToHandle( wc32->hIconSm );
 
-#ifdef __LIBERNT__
-    menu_name.pszClientAnsiMenuName = menu_name32->pszClientAnsiMenuName;
-    menu_name.pwszClientUnicodeMenuName = menu_name32->pwszClientUnicodeMenuName;
-    menu_name.pusMenuName = (ULONG_PTR)unicode_str_32to64( &menu_string, ULongToPtr( menu_name32->pusMenuName ));
-    return NtUserRegisterClassExWOW( &wc, unicode_str_32to64( &name, name32 ), unicode_str_32to64( &version, version32 ), (struct client_menu_name *)&menu_name, fnid, flags, wow );
-#else
-    return NtUserRegisterClassExWOW( &wc, unicode_str_32to64( &name, name32 ), unicode_str_32to64( &version, version32 ), menu_name, fnid, flags, wow );
-#endif
+    return NtUserRegisterClassExWOW( &wc,
+                                     unicode_str_32to64( &name, name32 ),
+                                     unicode_str_32to64( &version, version32 ),
+                                     client_menu_name_32to64( &client_name, client_name32 ),
+                                     fnid, flags, wow );
 }
 
 NTSTATUS WINAPI wow64_NtUserGetRegisteredRawInputDevices( UINT *args )
@@ -3767,7 +3368,7 @@ NTSTATUS WINAPI wow64_NtUserGetScrollBarInfo( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserGetSystemDpiForProcess( UINT *args )
 {
-    HANDLE process = get_kernel_handle( &args );
+    HANDLE process = get_handle( &args );
 
     return NtUserGetSystemDpiForProcess( process );
 }
@@ -3784,13 +3385,7 @@ NTSTATUS WINAPI wow64_NtUserGetThreadDesktop( UINT *args )
 {
     DWORD thread = get_ulong( &args );
 
-#ifdef __LIBERNT__
-    HDESK console_desktop = get_handle( &args );
-
-    return HandleToUlong( NtUserGetThreadDesktop( thread, console_desktop ));
-#else
     return HandleToUlong( NtUserGetThreadDesktop( thread ));
-#endif
 }
 
 NTSTATUS WINAPI wow64_NtUserGetThreadState( UINT *args )
@@ -3885,96 +3480,12 @@ NTSTATUS WINAPI wow64_NtUserHiliteMenuItem( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserInitializeClientPfnArrays( UINT *args )
 {
-#ifdef __LIBERNT__
-    const ROS_PFNCLIENT32 *procsA32 = get_ptr( &args );
-    const ROS_PFNCLIENT32 *procsW32 = get_ptr( &args );
-    const ROS_PFNCLIENTWORKER32 *workers32 = get_ptr( &args );
-    HINSTANCE user_module = get_ptr( &args );
-    ntuser_client_func_ptr procsA[ROS_PFNCLIENT_COUNT] = {0}, procsW[ROS_PFNCLIENT_COUNT] = {0};
-    ntuser_client_func_ptr workers[ROS_PFNCLIENTWORKER_COUNT] = {0};
-    NTSTATUS status;
-    UINT i;
-
-    if (ros_client_procs_initialized) return STATUS_SUCCESS;
-    if (!procsA32 || !procsW32 || !workers32) return STATUS_INVALID_PARAMETER;
-    for (i = 0; i < ROS_PFNCLIENT_COUNT; ++i)
-    {
-        procsA[i][0] = (WNDPROC)(ULONG_PTR)procsA32->Functions[i];
-        procsW[i][0] = (WNDPROC)(ULONG_PTR)procsW32->Functions[i];
-    }
-    for (i = 0; i < ROS_PFNCLIENTWORKER_COUNT; ++i)
-        workers[i][0] = (WNDPROC)(ULONG_PTR)workers32->Functions[i];
-
-    status = NtUserInitializeClientPfnArrays(procsA, procsW, workers, user_module);
-    if (status) return status;
-
-    for (i = 0; i < ROS_PFNCLIENT_COUNT; ++i)
-    {
-        ros_client_procs_a.Functions[i] = PtrToUlong(procsA[i][0]);
-        ros_client_procs_w.Functions[i] = PtrToUlong(procsW[i][0]);
-    }
-    for (i = 0; i < ROS_PFNCLIENTWORKER_COUNT; ++i)
-        ros_client_workers.Functions[i] = PtrToUlong(workers[i][0]);
-    ros_client_procs_initialized = TRUE;
-    return STATUS_SUCCESS;
-#else
     const ntuser_client_func_ptr *procsA = get_ptr( &args );
     const ntuser_client_func_ptr *procsW = get_ptr( &args );
     const ntuser_client_func_ptr *workers = get_ptr( &args );
     HINSTANCE user_module = get_ptr( &args );
 
     return NtUserInitializeClientPfnArrays( procsA, procsW, workers, user_module );
-#endif
-}
-
-NTSTATUS WINAPI wow64_NtUserInitializeTouchInjection( UINT *args )
-{
-    UINT max_count = get_ulong( &args );
-    UINT mode = get_ulong( &args );
-
-    return NtUserInitializeTouchInjection( max_count, mode );
-}
-
-NTSTATUS WINAPI wow64_NtUserInjectTouchInput( UINT *args )
-{
-    UINT count = get_ulong( &args );
-    const POINTER_TOUCH_INFO32 *contacts32 = get_ptr( &args );
-    POINTER_TOUCH_INFO *contacts = NULL;
-    UINT i;
-
-    if (count && count <= MAX_TOUCH_COUNT && contacts32 && (contacts = Wow64AllocateTemp( count * sizeof(*contacts) )))
-    {
-        for (i = 0; i < count; i++)
-        {
-            const POINTER_INFO32 *info32 = &contacts32[i].pointerInfo;
-            POINTER_INFO *info = &contacts[i].pointerInfo;
-
-            info->pointerType = info32->pointerType;
-            info->pointerId = info32->pointerId;
-            info->frameId = info32->frameId;
-            info->pointerFlags = info32->pointerFlags;
-            info->sourceDevice = LongToHandle( info32->sourceDevice );
-            info->hwndTarget = LongToHandle( info32->hwndTarget );
-            info->ptPixelLocation = info32->ptPixelLocation;
-            info->ptHimetricLocation = info32->ptHimetricLocation;
-            info->ptPixelLocationRaw = info32->ptPixelLocationRaw;
-            info->ptHimetricLocationRaw = info32->ptHimetricLocationRaw;
-            info->dwTime = info32->dwTime;
-            info->historyCount = info32->historyCount;
-            info->InputData = info32->InputData;
-            info->dwKeyStates = info32->dwKeyStates;
-            info->PerformanceCount = info32->PerformanceCount;
-            info->ButtonChangeType = info32->ButtonChangeType;
-            contacts[i].touchFlags = contacts32[i].touchFlags;
-            contacts[i].touchMask = contacts32[i].touchMask;
-            contacts[i].rcContact = contacts32[i].rcContact;
-            contacts[i].rcContactRaw = contacts32[i].rcContactRaw;
-            contacts[i].orientation = contacts32[i].orientation;
-            contacts[i].pressure = contacts32[i].pressure;
-        }
-    }
-
-    return NtUserInjectTouchInput( count, contacts );
 }
 
 NTSTATUS WINAPI wow64_NtUserInternalGetWindowIcon( UINT *args )
@@ -4066,16 +3577,10 @@ NTSTATUS WINAPI wow64_NtUserMapVirtualKeyEx( UINT *args )
 {
     UINT code = get_ulong( &args );
     UINT type = get_ulong( &args );
-#ifdef __LIBERNT__
-    DWORD keyboard_id = get_ulong( &args );
     HKL layout = get_handle( &args );
+    ULONG arg4 = get_ulong( &args );
 
-    return ((ROS_NTUSER_MAP_VIRTUAL_KEY_EX)NtUserMapVirtualKeyEx)( code, type, keyboard_id, layout );
-#else
-    HKL layout = get_handle( &args );
-
-    return NtUserMapVirtualKeyEx( code, type, layout );
-#endif
+    return (NtUserMapVirtualKeyEx)( code, type, layout, arg4 );
 }
 
 NTSTATUS WINAPI wow64_NtUserMenuItemFromPoint( UINT *args )
@@ -4087,6 +3592,15 @@ NTSTATUS WINAPI wow64_NtUserMenuItemFromPoint( UINT *args )
 
     return NtUserMenuItemFromPoint( hwnd, handle, x, y );
 }
+
+#ifdef __LIBERNT__
+NTSTATUS WINAPI wow64_NtUserSetMessageExtraInfo( UINT *args )
+{
+    LONG info = get_ulong( &args );
+
+    return NtUserSetMessageExtraInfo( info );
+}
+#endif
 
 NTSTATUS WINAPI wow64_NtUserMessageBeep( UINT *args )
 {
@@ -4102,10 +3616,6 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
 
     switch (msg)
     {
-#ifdef __LIBERNT__
-    case WM_NCACTIVATE:
-        return NtUserMessageCall( hwnd, msg, wparam, (LONG)lparam, result_info, type, ansi );
-#endif
     case WM_NCCREATE:
     case WM_CREATE:
         if (lparam)
@@ -4281,7 +3791,8 @@ static LRESULT message_call_32to64( HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
             MSG32 *msg32 = (MSG32 *)lparam;
             MSG msg64;
 
-            return NtUserMessageCall( hwnd, msg, wparam, (LPARAM)msg_32to64( &msg64, msg32 ), result_info, type, ansi );
+            return NtUserMessageCall( hwnd, msg, wparam, (LPARAM)msg_32to64( &msg64, msg32 ),
+                                      result_info, type, ansi );
         }
         return NtUserMessageCall( hwnd, msg, wparam, lparam, result_info, type, ansi );
 
@@ -4348,36 +3859,8 @@ NTSTATUS WINAPI wow64_NtUserMessageCall( UINT *args )
 
     switch (type)
     {
-#ifdef __LIBERNT__
-    case NtUserDefWindowProc:
-        {
-            LRESULT result = 0;
-            NTSTATUS status;
-
-            status = message_call_32to64( hwnd, msg, wparam, lparam, &result, type, ansi );
-            if (status && result_info) *(LONG *)result_info = result;
-            return status;
-        }
-
-    case NtUserScrollBarWndProc:
-    case NtUserPopupMenuWndProc:
-    case NtUserDesktopWindowProc:
-    case NtUserCallWindowProc:
-    case NtUserCallWindowProc + 1:
-        {
-            LRESULT result = 0;
-            NTSTATUS status;
-
-            status = message_call_32to64( hwnd, msg, wparam, lparam, result_info ? &result : NULL, type, ansi );
-            if (result_info) *(LONG *)result_info = result;
-            return status;
-        }
-#endif
-
     case NtUserGetDispatchParams:
-#ifndef __LIBERNT__
     case NtUserCallWindowProc:
-#endif
         {
             struct win_proc_params32 *params32 = result_info;
             struct win_proc_params params;
@@ -4391,17 +3874,6 @@ NTSTATUS WINAPI wow64_NtUserMessageCall( UINT *args )
             return TRUE;
         }
 
-#ifdef __LIBERNT__
-    case NtUserSendMessage:
-        {
-            LRESULT result = 0;
-            NTSTATUS status;
-
-            status = message_call_32to64(hwnd, msg, wparam, lparam, &result, type, ansi);
-            if (result_info) *(LONG *)result_info = (LONG)result;
-            return status;
-        }
-#else
     case NtUserSendMessage:
         {
             struct win_proc_params32 *params32 = result_info;
@@ -4419,7 +3891,6 @@ NTSTATUS WINAPI wow64_NtUserMessageCall( UINT *args )
 
             return message_call_32to64( hwnd, msg, wparam, lparam, result_info, type, ansi );
         }
-#endif
 
     case NtUserSendMessageTimeout:
         {
@@ -4434,7 +3905,6 @@ NTSTATUS WINAPI wow64_NtUserMessageCall( UINT *args )
 
             params.flags = params32->flags;
             params.timeout = params32->timeout;
-            params.result = params32->result;
             ret = message_call_32to64( hwnd, msg, wparam, lparam, &params, type, ansi );
             params32->result = params.result;
             return ret;
@@ -4572,34 +4042,6 @@ NTSTATUS WINAPI wow64_NtUserModifyUserStartupInfoFlags( UINT *args )
     return NtUserModifyUserStartupInfoFlags( mask, flags );
 }
 
-#ifdef __LIBERNT__
-NTSTATUS WINAPI wow64_NtUserMonitorFromPoint( UINT *args )
-{
-    POINT point;
-    point.x = get_ulong( &args );
-    point.y = get_ulong( &args );
-    DWORD flags = get_ulong( &args );
-
-    return HandleToUlong(NtUserMonitorFromPoint(point, flags));
-}
-
-NTSTATUS WINAPI wow64_NtUserMonitorFromRect( UINT *args )
-{
-    const RECT *rect = get_ptr( &args );
-    DWORD flags = get_ulong( &args );
-
-    return HandleToUlong(NtUserMonitorFromRect(rect, flags));
-}
-
-NTSTATUS WINAPI wow64_NtUserMonitorFromWindow( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    DWORD flags = get_ulong( &args );
-
-    return HandleToUlong(NtUserMonitorFromWindow(hwnd, flags));
-}
-#endif
-
 NTSTATUS WINAPI wow64_NtUserMoveWindow( UINT *args )
 {
     HWND hwnd = get_handle( &args );
@@ -4637,15 +4079,10 @@ NTSTATUS WINAPI wow64_NtUserNotifyIMEStatus( UINT *args )
 {
     HWND hwnd = get_handle( &args );
     ULONG status = get_ulong( &args );
-#ifdef __LIBERNT__
-    DWORD conversion = get_ulong( &args );
+    DWORD mode = get_ulong( &args );
 
-    return ((ROS_NTUSER_NOTIFY_IME_STATUS)NtUserNotifyIMEStatus)( hwnd, status, conversion );
-#else
-
-    NtUserNotifyIMEStatus( hwnd, status );
+    (NtUserNotifyIMEStatus)( hwnd, status, mode );
     return 0;
-#endif
 }
 
 NTSTATUS WINAPI wow64_NtUserNotifyWinEvent( UINT *args )
@@ -4699,117 +4136,6 @@ NTSTATUS WINAPI wow64_NtUserOpenWindowStation( UINT *args )
     return HandleToUlong( NtUserOpenWindowStation( objattr_32to64( &attr, attr32 ), access ));
 }
 
-#ifdef __LIBERNT__
-NTSTATUS WINAPI wow64_NtUserSetThreadLayoutHandles( UINT *args )
-{
-    HKL new_layout = get_handle( &args );
-    HKL old_layout = get_handle( &args );
-
-    return NtUserSetThreadLayoutHandles( new_layout, old_layout );
-}
-
-NTSTATUS WINAPI wow64_NtUserGetAppImeLevel( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-
-    return NtUserGetAppImeLevel( hwnd );
-}
-
-NTSTATUS WINAPI wow64_NtUserSetAppImeLevel( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    DWORD level = get_ulong( &args );
-
-    return NtUserSetAppImeLevel( hwnd, level );
-}
-
-NTSTATUS WINAPI wow64_NtUserValidateHandleSecure( UINT *args )
-{
-    HANDLE handle = get_handle( &args );
-
-    return NtUserValidateHandleSecure( handle );
-}
-
-NTSTATUS WINAPI wow64_NtUserRegisterUserApiHook( UINT *args )
-{
-    UNICODE_STRING32 *dll_name32 = get_ptr( &args );
-    UNICODE_STRING32 *func_name32 = get_ptr( &args );
-    DWORD unknown3 = get_ulong( &args );
-    DWORD unknown4 = get_ulong( &args );
-    UNICODE_STRING dll_name, func_name;
-
-    return NtUserRegisterUserApiHook( unicode_str_32to64( &dll_name, dll_name32 ),
-                                      unicode_str_32to64( &func_name, func_name32 ), unknown3, unknown4 );
-}
-
-NTSTATUS WINAPI wow64_NtUserUnregisterUserApiHook( UINT *args )
-{
-    return NtUserUnregisterUserApiHook();
-}
-
-NTSTATUS WINAPI wow64_NtUserRealInternalGetMessage( UINT *args )
-{
-    MSG32 *msg32 = get_ptr( &args );
-    HWND hwnd = get_handle( &args );
-    UINT first = get_ulong( &args );
-    UINT last = get_ulong( &args );
-    UINT flags = get_ulong( &args );
-    BOOL get_message = get_ulong( &args );
-    MSG msg;
-
-    if (!NtUserRealInternalGetMessage( msg32 ? &msg : NULL, hwnd, first, last, flags, get_message )) return FALSE;
-    msg_64to32( &msg, msg32 );
-    return TRUE;
-}
-
-NTSTATUS WINAPI wow64_NtUserRealWaitMessageEx( UINT *args )
-{
-    DWORD wake_mask = get_ulong( &args );
-    UINT timeout = get_ulong( &args );
-
-    return NtUserRealWaitMessageEx( wake_mask, timeout );
-}
-
-NTSTATUS WINAPI wow64_NtUserUserHandleGrantAccess( UINT *args )
-{
-    HANDLE user_handle = get_handle( &args );
-    HANDLE job = get_handle( &args );
-    BOOL grant = get_ulong( &args );
-
-    return NtUserUserHandleGrantAccess( user_handle, job, grant );
-}
-
-NTSTATUS WINAPI wow64_NtUserCalcMenuBar( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    DWORD x = get_ulong( &args );
-    DWORD width = get_ulong( &args );
-    DWORD y = get_ulong( &args );
-    RECT *rect = get_ptr( &args );
-
-    return NtUserCalcMenuBar( hwnd, x, width, y, rect );
-}
-
-NTSTATUS WINAPI wow64_NtUserPaintMenuBar( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    HDC hdc = get_handle( &args );
-    ULONG left = get_ulong( &args );
-    ULONG right = get_ulong( &args );
-    ULONG top = get_ulong( &args );
-    BOOL active = get_ulong( &args );
-
-    return NtUserPaintMenuBar( hwnd, hdc, left, right, top, active );
-}
-
-NTSTATUS WINAPI wow64_NtUserQuerySendMessage( UINT *args )
-{
-    DWORD unknown = get_ulong( &args );
-
-    return NtUserQuerySendMessage( unknown );
-}
-#endif
-
 NTSTATUS WINAPI wow64_NtUserPeekMessage( UINT *args )
 {
     MSG32 *msg32 = get_ptr( &args );
@@ -4817,9 +4143,10 @@ NTSTATUS WINAPI wow64_NtUserPeekMessage( UINT *args )
     UINT first = get_ulong( &args );
     UINT last = get_ulong( &args );
     UINT flags = get_ulong( &args );
+    ULONG arg6 = get_ulong( &args );
     MSG msg;
 
-    if (!NtUserPeekMessage( msg32 ? &msg : NULL, hwnd, first, last, flags )) return FALSE;
+    if (!(NtUserPeekMessage)( msg32 ? &msg : NULL, hwnd, first, last, flags, arg6 )) return FALSE;
     msg_64to32( &msg, msg32 );
     return TRUE;
 }
@@ -4868,51 +4195,6 @@ NTSTATUS WINAPI wow64_NtUserPrintWindow( UINT *args )
     return NtUserPrintWindow( hwnd, hdc, flags );
 }
 
-#ifdef __LIBERNT__
-NTSTATUS WINAPI wow64_NtUserProcessConnect( UINT *args )
-{
-    HANDLE process = get_kernel_handle( &args );
-    ROS_USERCONNECT32 *connect32 = get_ptr( &args );
-    ULONG size = get_ulong( &args );
-    ROS_USERCONNECT64 connect;
-    NTSTATUS status;
-    UINT i;
-
-    if (!connect32 || size != sizeof(*connect32)) return STATUS_UNSUCCESSFUL;
-
-    memset( &connect, 0, sizeof(connect) );
-    connect.ulVersion = connect32->ulVersion;
-    connect.ulCurrentVersion = connect32->ulCurrentVersion;
-    connect.dwDispatchCount = connect32->dwDispatchCount;
-    status = NtUserProcessConnect( process, &connect, sizeof(connect) );
-    if (!NT_SUCCESS(status)) return status;
-
-    if (connect.siClient.psi > MAXDWORD || connect.siClient.aheList > MAXDWORD || connect.siClient.pDispInfo > MAXDWORD) return STATUS_INVALID_ADDRESS;
-    ros_server_info = (const ROS_SERVERINFO64_PFN *)(ULONG_PTR)connect.siClient.psi;
-    if (connect.siClient.DefWindowMsgs.abMsgs > MAXDWORD || connect.siClient.DefWindowSpecMsgs.abMsgs > MAXDWORD) return STATUS_INVALID_ADDRESS;
-    for (i = 0; i < ARRAY_SIZE(connect.siClient.awmControl); ++i)
-        if (connect.siClient.awmControl[i].abMsgs > MAXDWORD) return STATUS_INVALID_ADDRESS;
-
-    connect32->ulVersion = connect.ulVersion;
-    connect32->ulCurrentVersion = connect.ulCurrentVersion;
-    connect32->dwDispatchCount = connect.dwDispatchCount;
-    connect32->siClient.psi = connect.siClient.psi;
-    connect32->siClient.aheList = connect.siClient.aheList;
-    connect32->siClient.pDispInfo = connect.siClient.pDispInfo;
-    connect32->siClient.ulSharedDelta = connect.siClient.ulSharedDelta;
-    for (i = 0; i < ARRAY_SIZE(connect.siClient.awmControl); ++i)
-    {
-        connect32->siClient.awmControl[i].maxMsgs = connect.siClient.awmControl[i].maxMsgs;
-        connect32->siClient.awmControl[i].abMsgs = connect.siClient.awmControl[i].abMsgs;
-    }
-    connect32->siClient.DefWindowMsgs.maxMsgs = connect.siClient.DefWindowMsgs.maxMsgs;
-    connect32->siClient.DefWindowMsgs.abMsgs = connect.siClient.DefWindowMsgs.abMsgs;
-    connect32->siClient.DefWindowSpecMsgs.maxMsgs = connect.siClient.DefWindowSpecMsgs.maxMsgs;
-    connect32->siClient.DefWindowSpecMsgs.abMsgs = connect.siClient.DefWindowSpecMsgs.abMsgs;
-    return status;
-}
-#endif
-
 NTSTATUS WINAPI wow64_NtUserQueryDisplayConfig( UINT *args )
 {
     UINT32 flags = get_ulong( &args );
@@ -4932,40 +4214,6 @@ NTSTATUS WINAPI wow64_NtUserQueryInputContext( UINT *args )
 
     return NtUserQueryInputContext( handle, attr );
 }
-
-#ifdef __LIBERNT__
-NTSTATUS WINAPI wow64_NtUserGetImeInfoEx( UINT *args )
-{
-    ROS_IMEINFOEX32 *info32 = get_ptr( &args );
-    UINT search_type = get_ulong( &args );
-    ROS_IMEINFOEX64 info;
-    BOOL ret;
-
-    if (!info32) return NtUserGetImeInfoEx(NULL, search_type);
-    memset(&info, 0, sizeof(info));
-    info.hkl = LongToHandle(info32->hkl);
-    memcpy(&info.ImeInfo, &info32->ImeInfo, sizeof(*info32) - FIELD_OFFSET(ROS_IMEINFOEX32, ImeInfo));
-    ret = NtUserGetImeInfoEx(&info, search_type);
-    if (ret)
-    {
-        info32->hkl = HandleToUlong(info.hkl);
-        memcpy(&info32->ImeInfo, &info.ImeInfo, sizeof(*info32) - FIELD_OFFSET(ROS_IMEINFOEX32, ImeInfo));
-    }
-    return ret;
-}
-
-NTSTATUS WINAPI wow64_NtUserSetImeInfoEx( UINT *args )
-{
-    const ROS_IMEINFOEX32 *info32 = get_ptr( &args );
-    ROS_IMEINFOEX64 info;
-
-    if (!info32) return NtUserSetImeInfoEx(NULL);
-    memset(&info, 0, sizeof(info));
-    info.hkl = LongToHandle(info32->hkl);
-    memcpy(&info.ImeInfo, &info32->ImeInfo, sizeof(*info32) - FIELD_OFFSET(ROS_IMEINFOEX32, ImeInfo));
-    return NtUserSetImeInfoEx(&info);
-}
-#endif
 
 NTSTATUS WINAPI wow64_NtUserQueryWindow( UINT *args )
 {
@@ -5048,10 +4296,9 @@ NTSTATUS WINAPI wow64_NtUserReleaseCapture( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserReleaseDC( UINT *args )
 {
-    HWND hwnd = get_handle( &args );
     HDC hdc = get_handle( &args );
 
-    return NtUserReleaseDC( hwnd, hdc );
+    return (NtUserReleaseDC)( hdc );
 }
 
 NTSTATUS WINAPI wow64_NtUserRemoveClipboardFormatListener( UINT *args )
@@ -5091,6 +4338,13 @@ NTSTATUS WINAPI wow64_NtUserReplyMessage( UINT *args )
     LRESULT result = get_ulong( &args );
 
     return NtUserReplyMessage( result );
+}
+
+NTSTATUS WINAPI wow64_NtUserScheduleDispatchNotification( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserScheduleDispatchNotification( hwnd );
 }
 
 NTSTATUS WINAPI wow64_NtUserScrollDC( UINT *args )
@@ -5247,6 +4501,16 @@ NTSTATUS WINAPI wow64_NtUserSetClassLongPtr( UINT *args )
     LONG_PTR newval = get_ulong( &args );
     BOOL ansi = get_ulong( &args );
 
+    if (offset == GCLP_MENUNAME)
+    {
+        struct client_menu_name menu_name;
+        struct client_menu_name32 *menu_name32 = UlongToPtr( newval );
+        NtUserSetClassLongPtr( hwnd, offset,
+                               (UINT_PTR)client_menu_name_32to64( &menu_name, menu_name32 ), ansi );
+        client_menu_name_64to32( &menu_name, menu_name32 );
+        return 0;
+    }
+
     return NtUserSetClassLongPtr( hwnd, offset, newval, ansi );
 }
 
@@ -5261,13 +4525,6 @@ NTSTATUS WINAPI wow64_NtUserSetClassWord( UINT *args )
 
 NTSTATUS WINAPI wow64_NtUserSetClipboardData( UINT *args )
 {
-#ifdef __LIBERNT__
-    UINT format = get_ulong( &args );
-    HANDLE handle = get_handle( &args );
-    ROS_SETCLIPBDATA *scd = get_ptr( &args );
-
-    return HandleToUlong( ((ROS_NTUSER_SET_CLIPBOARD_DATA)NtUserSetClipboardData)( format, handle, scd ));
-#else
     UINT format = get_ulong( &args );
     HANDLE handle = get_handle( &args );
     struct
@@ -5285,7 +4542,6 @@ NTSTATUS WINAPI wow64_NtUserSetClipboardData( UINT *args )
     params.seqno      = params32->seqno;
 
     return NtUserSetClipboardData( format, handle, &params );
-#endif
 }
 
 NTSTATUS WINAPI wow64_NtUserSetClipboardViewer( UINT *args )
@@ -5302,28 +4558,11 @@ NTSTATUS WINAPI wow64_NtUserSetCursor( UINT *args )
     return HandleToUlong( NtUserSetCursor( cursor ));
 }
 
-NTSTATUS WINAPI wow64_NtUserSetCursorIconData( UINT *args )
+static NTSTATUS set_cursor_icon_data( UINT *args, BOOL ex )
 {
     HCURSOR cursor = get_handle( &args );
     UNICODE_STRING32 *module32 = get_ptr( &args );
     UNICODE_STRING32 *res_name32 = get_ptr( &args );
-#ifdef __LIBERNT__
-    const ROS_CURSORDATA32 *data32 = get_ptr( &args );
-    ROS_CURSORDATA64 data, *frames;
-    UNICODE_STRING module, res_name;
-    UINT i;
-
-    ros_cursordata_32to64( &data, data32 );
-    if (data.flags & 0x0008)
-    {
-        if (!data.cpcur || data.cpcur > 1000) return FALSE;
-        if (!(frames = Wow64AllocateTemp( data.cpcur * sizeof(*frames) ))) return FALSE;
-        for (i = 0; i < data.cpcur; i++) ros_cursordata_32to64( &frames[i], &((const ROS_CURSORDATA32 *)ULongToPtr( data32->aspcur ))[i] );
-        data.aspcur = (ULONG_PTR)frames;
-    }
-
-    return NtUserSetCursorIconData( cursor, unicode_str_32to64( &module, module32 ), unicode_str_32to64( &res_name, res_name32 ), (struct cursoricon_desc *)&data );
-#else
     struct
     {
         UINT  flags;
@@ -5344,6 +4583,7 @@ NTSTATUS WINAPI wow64_NtUserSetCursorIconData( UINT *args )
         ULONG mask;
         POINT hotspot;
     } *frames32 = UlongToPtr( desc32->frames );
+    UINT dpi = ex ? get_ulong( &args ) : 0;
 
     UNICODE_STRING module, res_name;
     struct cursoricon_desc desc;
@@ -5369,8 +4609,16 @@ NTSTATUS WINAPI wow64_NtUserSetCursorIconData( UINT *args )
         desc.frames[i].hotspot = frames32[i].hotspot;
     }
 
-    return NtUserSetCursorIconData( cursor, unicode_str_32to64( &module, module32 ), unicode_str_32to64( &res_name, res_name32), &desc );
-#endif
+    if (ex)
+        return NtUserSetCursorIconDataEx( cursor, unicode_str_32to64( &module, module32 ),
+                                          unicode_str_32to64( &res_name, res_name32 ), &desc, dpi );
+    return NtUserSetCursorIconData( cursor, unicode_str_32to64( &module, module32 ),
+                                    unicode_str_32to64( &res_name, res_name32), &desc );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCursorIconData( UINT *args )
+{
+    return set_cursor_icon_data( args, FALSE );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetCursorPos( UINT *args )
@@ -5379,17 +4627,6 @@ NTSTATUS WINAPI wow64_NtUserSetCursorPos( UINT *args )
     INT y = get_ulong( &args );
 
     return NtUserSetCursorPos( x, y );
-}
-
-NTSTATUS WINAPI wow64_NtUserSetDisplayConfig( UINT *args )
-{
-    UINT32 path_count = get_ulong( &args );
-    DISPLAYCONFIG_PATH_INFO *paths = get_ptr( &args );
-    UINT32 mode_count = get_ulong( &args );
-    DISPLAYCONFIG_MODE_INFO *modes = get_ptr( &args );
-    UINT32 flags = get_ulong( &args );
-
-    return NtUserSetDisplayConfig( path_count, paths, mode_count, modes, flags );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetFocus( UINT *args )
@@ -5438,14 +4675,9 @@ NTSTATUS WINAPI wow64_NtUserSetMenu( UINT *args )
 {
     HWND hwnd = get_handle( &args );
     HMENU menu = get_handle( &args );
-#ifdef __LIBERNT__
-    BOOL repaint = get_ulong( &args );
+    ULONG arg3 = get_ulong( &args );
 
-    return ((ROS_NTUSER_SET_MENU)NtUserSetMenu)( hwnd, menu, repaint );
-#else
-
-    return NtUserSetMenu( hwnd, menu );
-#endif
+    return (NtUserSetMenu)( hwnd, menu, arg3 );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetMenuContextHelpId( UINT *args )
@@ -5498,20 +4730,6 @@ NTSTATUS WINAPI wow64_NtUserSetProcessDpiAwarenessContext( UINT *args )
     return NtUserSetProcessDpiAwarenessContext( awareness, unknown );
 }
 
-NTSTATUS WINAPI wow64_NtUserSetThreadDpiAwarenessContext( UINT *args )
-{
-    ULONG context = get_ulong( &args );
-
-    return NtUserSetThreadDpiAwarenessContext( context );
-}
-
-NTSTATUS WINAPI wow64_NtUserSetThreadDpiHostingBehavior( UINT *args )
-{
-    LONG behavior = get_ulong( &args );
-
-    return NtUserSetThreadDpiHostingBehavior( behavior );
-}
-
 NTSTATUS WINAPI wow64_NtUserSetProcessWindowStation( UINT *args )
 {
     HWINSTA handle = get_handle( &args );
@@ -5558,14 +4776,9 @@ NTSTATUS WINAPI wow64_NtUserSetSysColors( UINT *args )
     INT count = get_ulong( &args );
     const INT *colors = get_ptr( &args );
     const COLORREF *values = get_ptr( &args );
-#ifdef __LIBERNT__
-    ULONG flags = get_ulong( &args );
+    ULONG arg4 = get_ulong( &args );
 
-    return ((ROS_NTUSER_SET_SYS_COLORS)NtUserSetSysColors)( count, colors, values, flags );
-#else
-
-    return NtUserSetSysColors( count, colors, values );
-#endif
+    return NtUserSetSysColors( count, colors, values, arg4 );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetSystemMenu( UINT *args )
@@ -5581,21 +4794,15 @@ NTSTATUS WINAPI wow64_NtUserSetSystemTimer( UINT *args )
     HWND hwnd = get_handle( &args );
     UINT_PTR id = get_ulong( &args );
     UINT timeout = get_ulong( &args );
-#ifdef __LIBERNT__
-    TIMERPROC proc = get_ptr( &args );
-
-    return ((ROS_NTUSER_SET_TIMER)NtUserSetSystemTimer)( hwnd, id, timeout, proc );
-#else
 
     return NtUserSetSystemTimer( hwnd, id, timeout );
-#endif
 }
 
 NTSTATUS WINAPI wow64_NtUserSetTaskmanWindow( UINT *args )
 {
     HWND hwnd = get_handle( &args );
 
-    return HandleToUlong( NtUserSetTaskmanWindow( hwnd ));
+    return NtUserSetTaskmanWindow( hwnd );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetThreadDesktop( UINT *args )
@@ -5611,14 +4818,9 @@ NTSTATUS WINAPI wow64_NtUserSetTimer( UINT *args )
     UINT_PTR id = get_ulong( &args );
     UINT timeout = get_ulong( &args );
     TIMERPROC proc = get_ptr( &args );
-#ifdef __LIBERNT__
-
-    return ((ROS_NTUSER_SET_TIMER)NtUserSetTimer)( hwnd, id, timeout, proc );
-#else
     ULONG tolerance = get_ulong( &args );
 
     return NtUserSetTimer( hwnd, id, timeout, proc, tolerance );
-#endif
 }
 
 NTSTATUS WINAPI wow64_NtUserSetWinEventHook( UINT *args )
@@ -5634,7 +4836,9 @@ NTSTATUS WINAPI wow64_NtUserSetWinEventHook( UINT *args )
     UNICODE_STRING module;
     HWINEVENTHOOK ret;
 
-    ret = NtUserSetWinEventHook( event_min, event_max, inst, unicode_str_32to64( &module, module32 ), proc, pid, tid, flags );
+    ret = NtUserSetWinEventHook( event_min, event_max, inst,
+                                 unicode_str_32to64( &module, module32 ),
+                                 proc, pid, tid, flags );
     return HandleToUlong( ret );
 }
 
@@ -5644,14 +4848,6 @@ NTSTATUS WINAPI wow64_NtUserSetWindowContextHelpId( UINT *args )
     DWORD id = get_ulong( &args );
 
     return NtUserSetWindowContextHelpId( hwnd, id );
-}
-
-NTSTATUS WINAPI wow64_NtUserSetWindowFNID( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    WORD fnid = get_ulong( &args );
-
-    return NtUserSetWindowFNID( hwnd, fnid );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetWindowLong( UINT *args )
@@ -5666,8 +4862,6 @@ NTSTATUS WINAPI wow64_NtUserSetWindowLong( UINT *args )
     case GWLP_HINSTANCE:
     case GWLP_WNDPROC:
         return NtUserSetWindowLongPtr( hwnd, offset, (ULONG)newval, ansi );
-    case GWLP_HWNDPARENT:
-        return NtUserSetWindowLongPtr( hwnd, offset, (LONG_PTR)newval, ansi );
     }
 
     return NtUserSetWindowLong( hwnd, offset, newval, ansi );
@@ -5733,7 +4927,8 @@ NTSTATUS WINAPI wow64_NtUserSetWindowsHookEx( UINT *args )
     UNICODE_STRING module;
     HHOOK ret;
 
-    ret = NtUserSetWindowsHookEx( inst, unicode_str_32to64( &module, module32 ), tid, id, proc, ansi );
+    ret = NtUserSetWindowsHookEx( inst, unicode_str_32to64( &module, module32 ),
+                                  tid, id, proc, ansi );
     return HandleToUlong( ret );
 }
 
@@ -5787,8 +4982,10 @@ NTSTATUS WINAPI wow64_NtUserShowWindowAsync( UINT *args )
 NTSTATUS WINAPI wow64_NtUserSwitchDesktop( UINT *args )
 {
     HDESK handle = get_handle( &args );
+    ULONG arg2 = get_ulong( &args );
+    ULONG arg3 = get_ulong( &args );
 
-    return NtUserSwitchDesktop( handle );
+    return NtUserSwitchDesktop( handle, arg2, arg3 );
 }
 
 NTSTATUS WINAPI wow64_NtUserSystemParametersInfo( UINT *args )
@@ -5800,6 +4997,17 @@ NTSTATUS WINAPI wow64_NtUserSystemParametersInfo( UINT *args )
 
     switch (action)
     {
+    case SPI_GETDEFAULTINPUTLANG:
+        if (ptr)
+        {
+            HKL hkl = 0;
+
+            if (!NtUserSystemParametersInfo( action, val, &hkl, winini )) return FALSE;
+            *(ULONG *)ptr = PtrToUlong( hkl );
+            return TRUE;
+        }
+        break;
+
     case SPI_GETSERIALKEYS:
         if (ptr)
         {
@@ -5878,65 +5086,13 @@ NTSTATUS WINAPI wow64_NtUserSystemParametersInfo( UINT *args )
             HIGHCONTRASTW info;
 
             if (info32->cbSize != sizeof(*info32)) return FALSE;
-            if (val == sizeof(*info32)) val = sizeof(info);
             info.cbSize = sizeof(info);
-#ifdef __LIBERNT__
-            info.lpszDefaultScheme = ULongToPtr( info32->lpszDefaultScheme );
-            if (!NtUserSystemParametersInfo( action, val, &info, winini )) return FALSE;
-            info32->dwFlags = info.dwFlags;
-#else
             if (!NtUserSystemParametersInfo( action, val, &info, winini )) return FALSE;
             info32->dwFlags = info.dwFlags;
             info32->lpszDefaultScheme = PtrToUlong( info.lpszDefaultScheme );
-#endif
             return TRUE;
         }
         break;
-
-#ifdef __LIBERNT__
-    case SPI_SETHIGHCONTRAST:
-        if (ptr)
-        {
-            struct
-            {
-                UINT  cbSize;
-                DWORD dwFlags;
-                ULONG lpszDefaultScheme;
-            } *info32 = ptr;
-            HIGHCONTRASTW info;
-
-            if (info32->cbSize != sizeof(*info32)) return FALSE;
-            if (val == sizeof(*info32)) val = sizeof(info);
-            info.cbSize = sizeof(info);
-            info.dwFlags = info32->dwFlags;
-            info.lpszDefaultScheme = ULongToPtr( info32->lpszDefaultScheme );
-            return NtUserSystemParametersInfo( action, val, &info, winini );
-        }
-        break;
-#endif
-
-    case SPI_GETDEFAULTINPUTLANG:
-        if (ptr)
-        {
-            HKL hkl = 0;
-
-            if (!NtUserSystemParametersInfo( action, val, &hkl, winini )) return FALSE;
-            *(ULONG *)ptr = PtrToUlong( hkl );
-            return TRUE;
-        }
-        break;
-
-#ifdef __LIBERNT__
-    case SPI_SETDESKWALLPAPER:
-    case ROS_SPI_SETDESKWALLPAPERBITMAP:
-        if (ptr)
-        {
-            UNICODE_STRING str;
-
-            return NtUserSystemParametersInfo( action, val, unicode_str_32to64( &str, ptr ), winini );
-        }
-        break;
-#endif
     }
 
     return NtUserSystemParametersInfo( action, val, ptr, winini );
@@ -6017,7 +5173,8 @@ NTSTATUS WINAPI wow64_NtUserThunkedMenuItemInfo( UINT *args )
     }
     else info_ptr = NULL;
 
-    ret = NtUserThunkedMenuItemInfo( handle, pos, flags, method, info_ptr, unicode_str_32to64( &str, str32 ));
+    ret = NtUserThunkedMenuItemInfo( handle, pos, flags, method, info_ptr,
+                                     unicode_str_32to64( &str, str32 ));
 
     if (info_ptr)
     {
@@ -6150,31 +5307,14 @@ NTSTATUS WINAPI wow64_NtUserUnregisterClass( UINT *args )
 {
     UNICODE_STRING32 *name32 = get_ptr( &args );
     HINSTANCE instance = get_ptr( &args );
-#ifdef __LIBERNT__
-    ROS_CLSMENUNAME32 *menu_name32 = get_ptr( &args );
+    struct client_menu_name32 *menu_name32 = get_ptr( &args );
 
-    ROS_CLSMENUNAME64 menu_name = { 0 };
-#else
-    ULONG *menu_name32 = get_ptr( &args );
-
-    struct client_menu_name *menu_name;
-#endif
     UNICODE_STRING name;
+    struct client_menu_name menu_name;
     BOOL ret;
 
-#ifdef __LIBERNT__
-    ret = NtUserUnregisterClass( unicode_str_32to64( &name, name32 ), instance,
-                                 menu_name32 ? (struct client_menu_name **)&menu_name : NULL );
-    if (ret && menu_name32)
-    {
-        menu_name32->pszClientAnsiMenuName = (ULONG)menu_name.pszClientAnsiMenuName;
-        menu_name32->pwszClientUnicodeMenuName = (ULONG)menu_name.pwszClientUnicodeMenuName;
-        menu_name32->pusMenuName = (ULONG)menu_name.pusMenuName;
-    }
-#else
     ret = NtUserUnregisterClass( unicode_str_32to64( &name, name32 ), instance, &menu_name );
-    if (ret) *menu_name32 = PtrToUlong( menu_name );
-#endif
+    if (ret) client_menu_name_64to32( &menu_name, menu_name32 );
     return ret;
 }
 
@@ -6208,7 +5348,8 @@ NTSTATUS WINAPI wow64_NtUserUpdateLayeredWindow( UINT *args )
     DWORD flags = get_ulong( &args );
     const RECT *dirty = get_ptr( &args );
 
-    return NtUserUpdateLayeredWindow( hwnd, hdc_dst, pts_dst, size, hdc_src, pts_src, key, blend, flags, dirty );
+    return NtUserUpdateLayeredWindow( hwnd, hdc_dst, pts_dst, size, hdc_src, pts_src,
+                                      key, blend, flags, dirty );
 }
 
 NTSTATUS WINAPI wow64_NtUserValidateRect( UINT *args )
@@ -6231,19 +5372,14 @@ NTSTATUS WINAPI wow64_NtUserVkKeyScanEx( UINT *args )
 {
     WCHAR chr = get_ulong( &args );
     HKL layout = get_handle( &args );
-#ifdef __LIBERNT__
-    BOOL use_hkl = get_ulong( &args );
+    ULONG arg3 = get_ulong( &args );
 
-    return ((ROS_NTUSER_VK_KEY_SCAN_EX)NtUserVkKeyScanEx)( chr, layout, use_hkl );
-#else
-
-    return NtUserVkKeyScanEx( chr, layout );
-#endif
+    return (NtUserVkKeyScanEx)( chr, layout, arg3 );
 }
 
 NTSTATUS WINAPI wow64_NtUserWaitForInputIdle( UINT *args )
 {
-    HANDLE process = get_kernel_handle( &args );
+    HANDLE process = get_handle( &args );
     DWORD timeout = get_ulong( &args );
     BOOL wow = get_ulong( &args );
 
@@ -6277,139 +5413,270 @@ NTSTATUS WINAPI wow64_NtUserDisplayConfigGetDeviceInfo( UINT *args )
     return NtUserDisplayConfigGetDeviceInfo( packet );
 }
 
-#ifdef __LIBERNT__
-NTSTATUS WINAPI wow64_NtUserCallHwndOpt( UINT *args )
+typedef struct
+{
+    WINDOW_ACTION_KINDS kinds;
+    WINDOW_ACTION_MODIFIERS modifiers;
+    BOOL visible;
+    POINT position;
+    SIZE size;
+    ULONG insertAfter;
+    WINDOW_PLACEMENT_STATE placementState;
+    RECT normalRect;
+    RECT workArea;
+    UINT dpi;
+    POINT pointOnMonitor;
+    UINT monitorTopologyId;
+} WINDOW_ACTION32;
+
+typedef struct
+{
+    UINT cbSize;
+    DWORD dwFlags;
+    DWORD dwID;
+    ULONG hwndTarget;
+    POINTS ptsLocation;
+    DWORD dwInstanceID;
+    DWORD dwSequenceID;
+    ULONGLONG ullArguments;
+    UINT cbExtraArgs;
+} GESTUREINFO32;
+
+typedef struct
+{
+    DWORD displayOrientation;
+    ULONG device;
+    POINTER_DEVICE_TYPE pointerDeviceType;
+    ULONG monitor;
+    ULONG startingCursorId;
+    USHORT maxActiveContacts;
+    WCHAR productString[POINTER_DEVICE_PRODUCT_STRING_MAX];
+} POINTER_DEVICE_INFO32;
+
+typedef struct
+{
+    LONG x;
+    LONG y;
+    ULONG hSource;
+    DWORD dwID;
+    DWORD dwFlags;
+    DWORD dwMask;
+    DWORD dwTime;
+    ULONG dwExtraInfo;
+    DWORD cxContact;
+    DWORD cyContact;
+} TOUCHINPUT32;
+
+typedef struct
+{
+    POINTER_INPUT_TYPE type;
+    union
+    {
+        POINTER_INFO32 pointerInfo;
+        POINTER_TOUCH_INFO32 touchInfo;
+        POINTER_PEN_INFO32 penInfo;
+    };
+} POINTER_TYPE_INFO32;
+
+typedef struct
+{
+    POINTER_INPUT_TYPE pointerType;
+    ULONG maxCount;
+    POINTER_FEEDBACK_MODE feedbackMode;
+    ULONG hMonitor;
+    ULONG deviceWidth;
+    ULONG deviceHeight;
+    SYNTHETIC_DEVICE_CREATION_OPTIONS options;
+} SYNTHETIC_DEVICE_CREATION_PARAMS32;
+
+static void pointer_info_32to64( POINTER_INFO *info, const POINTER_INFO32 *info32 )
+{
+    info->pointerType = info32->pointerType;
+    info->pointerId = info32->pointerId;
+    info->frameId = info32->frameId;
+    info->pointerFlags = info32->pointerFlags;
+    info->sourceDevice = LongToHandle( info32->sourceDevice );
+    info->hwndTarget = LongToHandle( info32->hwndTarget );
+    info->ptPixelLocation = info32->ptPixelLocation;
+    info->ptHimetricLocation = info32->ptHimetricLocation;
+    info->ptPixelLocationRaw = info32->ptPixelLocationRaw;
+    info->ptHimetricLocationRaw = info32->ptHimetricLocationRaw;
+    info->dwTime = info32->dwTime;
+    info->historyCount = info32->historyCount;
+    info->InputData = info32->InputData;
+    info->dwKeyStates = info32->dwKeyStates;
+    info->PerformanceCount = info32->PerformanceCount;
+    info->ButtonChangeType = info32->ButtonChangeType;
+}
+
+static void touch_info_32to64( POINTER_TOUCH_INFO *contact, const POINTER_TOUCH_INFO32 *contact32 )
+{
+    pointer_info_32to64( &contact->pointerInfo, &contact32->pointerInfo );
+    contact->touchFlags = contact32->touchFlags;
+    contact->touchMask = contact32->touchMask;
+    contact->rcContact = contact32->rcContact;
+    contact->rcContactRaw = contact32->rcContactRaw;
+    contact->orientation = contact32->orientation;
+    contact->pressure = contact32->pressure;
+}
+
+NTSTATUS WINAPI wow64_NtUserApplyWindowAction( UINT *args )
 {
     HWND hwnd = get_handle( &args );
-    DWORD routine = get_ulong( &args );
+    const WINDOW_ACTION32 *action32 = get_ptr( &args );
+    WINDOW_ACTION action;
 
-    return HandleToUlong( NtUserCallHwndOpt( hwnd, routine ));
+    if (!action32) return NtUserApplyWindowAction( hwnd, NULL );
+    action.kinds = action32->kinds;
+    action.modifiers = action32->modifiers;
+    action.visible = action32->visible;
+    action.position = action32->position;
+    action.size = action32->size;
+    action.insertAfter = LongToHandle( action32->insertAfter );
+    action.placementState = action32->placementState;
+    action.normalRect = action32->normalRect;
+    action.workArea = action32->workArea;
+    action.dpi = action32->dpi;
+    action.pointOnMonitor = action32->pointOnMonitor;
+    action.monitorTopologyId = action32->monitorTopologyId;
+    return NtUserApplyWindowAction( hwnd, &action );
 }
 
-NTSTATUS WINAPI wow64_NtUserCallHwndParamLock( UINT *args )
+NTSTATUS WINAPI wow64_NtUserGetComboBoxInfo( UINT *args )
 {
     HWND hwnd = get_handle( &args );
-    DWORD_PTR param = get_ulong( &args );
-    DWORD routine = get_ulong( &args );
+    COMBOBOXINFO32 *info32 = get_ptr( &args );
+    COMBOBOXINFO info;
 
-    return NtUserCallHwndParamLock( hwnd, param, routine );
+    if (!info32) return NtUserGetComboBoxInfo( hwnd, NULL );
+    info.cbSize = info32->cbSize == sizeof(*info32) ? sizeof(info) : 0;
+    if (!NtUserGetComboBoxInfo( hwnd, &info )) return FALSE;
+    info32->rcItem = info.rcItem;
+    info32->rcButton = info.rcButton;
+    info32->stateButton = info.stateButton;
+    info32->hwndCombo = HandleToUlong( info.hwndCombo );
+    info32->hwndItem = HandleToUlong( info.hwndItem );
+    info32->hwndList = HandleToUlong( info.hwndList );
+    return TRUE;
 }
 
-NTSTATUS WINAPI wow64_NtUserDeferWindowPos( UINT *args )
+NTSTATUS WINAPI wow64_NtUserGetGestureInfo( UINT *args )
 {
-    HDWP hdwp = get_handle( &args );
-    HWND hwnd = get_handle( &args );
-    HWND after = get_handle( &args );
-    INT x = get_ulong( &args );
-    INT y = get_ulong( &args );
-    INT cx = get_ulong( &args );
-    INT cy = get_ulong( &args );
-    UINT flags = get_ulong( &args );
+    HGESTUREINFO handle = get_handle( &args );
+    GESTUREINFO32 *info32 = get_ptr( &args );
+    GESTUREINFO info;
 
-    return HandleToUlong( NtUserDeferWindowPos( hdwp, hwnd, after, x, y, cx, cy, flags ));
+    if (!info32) return NtUserGetGestureInfo( handle, NULL );
+    info.cbSize = info32->cbSize == sizeof(*info32) ? sizeof(info) : 0;
+    if (!NtUserGetGestureInfo( handle, &info )) return FALSE;
+    info32->dwFlags = info.dwFlags;
+    info32->dwID = info.dwID;
+    info32->hwndTarget = HandleToUlong( info.hwndTarget );
+    info32->ptsLocation = info.ptsLocation;
+    info32->dwInstanceID = info.dwInstanceID;
+    info32->dwSequenceID = info.dwSequenceID;
+    info32->ullArguments = info.ullArguments;
+    info32->cbExtraArgs = info.cbExtraArgs;
+    return TRUE;
 }
 
-NTSTATUS WINAPI wow64_NtUserDrawCaption( UINT *args )
+NTSTATUS WINAPI wow64_NtUserGetImeHotKey( UINT *args )
 {
-    HWND hwnd = get_handle( &args );
-    HDC hdc = get_handle( &args );
-    const RECT *rect = get_ptr( &args );
-    UINT flags = get_ulong( &args );
-
-    return NtUserDrawCaption( hwnd, hdc, rect, flags );
-}
-
-NTSTATUS WINAPI wow64_NtUserDrawAnimatedRects( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    INT id = get_ulong( &args );
-    RECT *from = get_ptr( &args );
-    RECT *to = get_ptr( &args );
-
-    return NtUserDrawAnimatedRects( hwnd, id, from, to );
-}
-
-NTSTATUS WINAPI wow64_NtUserGetListBoxInfo( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-
-    return NtUserGetListBoxInfo( hwnd );
-}
-
-NTSTATUS WINAPI wow64_NtUserGetMenuIndex( UINT *args )
-{
-    HMENU menu = get_handle( &args );
-    HMENU submenu = get_handle( &args );
-
-    return NtUserGetMenuIndex( menu, submenu );
-}
-
-NTSTATUS WINAPI wow64_NtUserMinMaximize( UINT *args )
-{
-    HWND hwnd = get_handle( &args );
-    UINT cmd = get_ulong( &args );
-    BOOL hide = get_ulong( &args );
-
-    return NtUserMinMaximize( hwnd, cmd, hide );
-}
-
-NTSTATUS WINAPI wow64_NtUserSetThreadState( UINT *args )
-{
-    DWORD set = get_ulong( &args );
-    DWORD flags = get_ulong( &args );
-
-    return NtUserSetThreadState( set, flags );
-}
-
-NTSTATUS WINAPI wow64_NtUserGetGuiResources( UINT *args )
-{
-    HANDLE process = get_handle( &args );
-    DWORD flags = get_ulong( &args );
-
-    return NtUserGetGuiResources( process, flags );
-}
-
-NTSTATUS WINAPI wow64_NtUserUpdatePerUserSystemParameters( UINT *args )
-{
-    DWORD reserved = get_ulong( &args );
-    BOOL enable = get_ulong( &args );
-
-    return NtUserUpdatePerUserSystemParameters( reserved, enable );
-}
-
-NTSTATUS WINAPI wow64_NtUserSetSystemCursor( UINT *args )
-{
-    HCURSOR cursor = get_handle( &args );
     DWORD id = get_ulong( &args );
+    UINT *modifiers = get_ptr( &args );
+    UINT *vkey = get_ptr( &args );
+    ULONG *hkl32 = get_ptr( &args );
+    HKL hkl;
 
-    return NtUserSetSystemCursor( cursor, id );
+    if (!NtUserGetImeHotKey( id, modifiers, vkey, hkl32 ? &hkl : NULL )) return FALSE;
+    if (hkl32) *hkl32 = HandleToUlong( hkl );
+    return TRUE;
 }
 
-NTSTATUS WINAPI wow64_NtUserPaintDesktop( UINT *args )
+static void pointer_device_info_64to32( POINTER_DEVICE_INFO32 *info32, const POINTER_DEVICE_INFO *info )
 {
-    HDC hdc = get_handle( &args );
-
-    return NtUserPaintDesktop( hdc );
+    info32->displayOrientation = info->displayOrientation;
+    info32->device = HandleToUlong( info->device );
+    info32->pointerDeviceType = info->pointerDeviceType;
+    info32->monitor = HandleToUlong( info->monitor );
+    info32->startingCursorId = info->startingCursorId;
+    info32->maxActiveContacts = info->maxActiveContacts;
+    memcpy( info32->productString, info->productString, sizeof(info32->productString) );
 }
 
-NTSTATUS WINAPI wow64_NtUserValidateTimerCallback( UINT *args )
+NTSTATUS WINAPI wow64_NtUserGetPointerDevice( UINT *args )
 {
-    LPARAM lparam = get_ulong( &args );
+    HANDLE device = get_handle( &args );
+    POINTER_DEVICE_INFO32 *info32 = get_ptr( &args );
+    POINTER_DEVICE_INFO info;
 
-    return NtUserValidateTimerCallback( lparam );
+    if (!info32) return NtUserGetPointerDevice( device, NULL );
+    if (!NtUserGetPointerDevice( device, &info )) return FALSE;
+    pointer_device_info_64to32( info32, &info );
+    return TRUE;
 }
 
-NTSTATUS WINAPI wow64_NtUserSetImeOwnerWindow( UINT *args )
+NTSTATUS WINAPI wow64_NtUserGetPointerDevices( UINT *args )
 {
-    HWND ime = get_handle( &args );
-    HWND focus = get_handle( &args );
+    UINT32 *count = get_ptr( &args );
+    POINTER_DEVICE_INFO32 *devices32 = get_ptr( &args );
+    POINTER_DEVICE_INFO *devices = NULL;
+    UINT32 i;
 
-    return NtUserSetImeOwnerWindow( ime, focus );
+    if (!count || !devices32) return NtUserGetPointerDevices( count, NULL );
+    if (*count && !(devices = Wow64AllocateTemp( (SIZE_T)*count * sizeof(*devices) ))) return FALSE;
+    if (!NtUserGetPointerDevices( count, devices )) return FALSE;
+    for (i = 0; i < *count; i++) pointer_device_info_64to32( &devices32[i], &devices[i] );
+    return TRUE;
 }
 
-NTSTATUS WINAPI wow64_NtUserLockWorkStation( UINT *args )
+NTSTATUS WINAPI wow64_NtUserGetTouchInputInfo( UINT *args )
 {
-    return NtUserLockWorkStation();
+    HTOUCHINPUT handle = get_handle( &args );
+    UINT count = get_ulong( &args );
+    TOUCHINPUT32 *inputs32 = get_ptr( &args );
+    INT size = get_ulong( &args );
+    TOUCHINPUT *inputs = NULL;
+    UINT i;
+
+    if (size != sizeof(*inputs32) || !inputs32 || !count)
+        return NtUserGetTouchInputInfo( handle, count, NULL, size == sizeof(*inputs32) ? sizeof(*inputs) : size );
+    if (!(inputs = Wow64AllocateTemp( (SIZE_T)count * sizeof(*inputs) ))) return FALSE;
+    if (!NtUserGetTouchInputInfo( handle, count, inputs, sizeof(*inputs) )) return FALSE;
+    for (i = 0; i < count; i++)
+    {
+        inputs32[i].x = inputs[i].x;
+        inputs32[i].y = inputs[i].y;
+        inputs32[i].hSource = HandleToUlong( inputs[i].hSource );
+        inputs32[i].dwID = inputs[i].dwID;
+        inputs32[i].dwFlags = inputs[i].dwFlags;
+        inputs32[i].dwMask = inputs[i].dwMask;
+        inputs32[i].dwTime = inputs[i].dwTime;
+        inputs32[i].dwExtraInfo = (ULONG)inputs[i].dwExtraInfo;
+        inputs32[i].cxContact = inputs[i].cxContact;
+        inputs32[i].cyContact = inputs[i].cyContact;
+    }
+    return TRUE;
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectTouchInput( UINT *args )
+{
+    UINT32 count = get_ulong( &args );
+    const POINTER_TOUCH_INFO32 *contacts32 = get_ptr( &args );
+    POINTER_TOUCH_INFO *contacts;
+    UINT32 i;
+
+    if (!contacts32 || !count || count > MAX_TOUCH_COUNT) return NtUserInjectTouchInput( count, NULL );
+    if (!(contacts = Wow64AllocateTemp( (SIZE_T)count * sizeof(*contacts) ))) return FALSE;
+    for (i = 0; i < count; i++) touch_info_32to64( &contacts[i], &contacts32[i] );
+    return NtUserInjectTouchInput( count, contacts );
+}
+
+NTSTATUS WINAPI wow64_NtUserAllowSetForegroundWindow( UINT *args )
+{
+    DWORD processId = get_ulong( &args );
+
+    return NtUserAllowSetForegroundWindow( processId );
 }
 
 NTSTATUS WINAPI wow64_NtUserBlockInput( UINT *args )
@@ -6419,35 +5686,2505 @@ NTSTATUS WINAPI wow64_NtUserBlockInput( UINT *args )
     return NtUserBlockInput( block );
 }
 
-NTSTATUS WINAPI wow64_NtUserUnloadKeyboardLayout( UINT *args )
+NTSTATUS WINAPI wow64_NtUserBroadcastImeShowStatusChange( UINT *args )
 {
-    HKL hkl = get_handle( &args );
+    HWND imeWindow = get_handle( &args );
+    BOOL show = get_ulong( &args );
 
-    return NtUserUnloadKeyboardLayout( hkl );
+    return NtUserBroadcastImeShowStatusChange( imeWindow, show );
 }
 
-NTSTATUS WINAPI wow64_NtUserGetComboBoxInfo( UINT *args )
+NTSTATUS WINAPI wow64_NtUserCalculatePopupWindowPosition( UINT *args )
+{
+  const POINT *userAnchor = get_ptr( &args );
+  const SIZE *userSize = get_ptr( &args );
+    UINT flags = get_ulong( &args );
+  RECT *userExclude = get_ptr( &args );
+  RECT *userPosition = get_ptr( &args );
+
+    return NtUserCalculatePopupWindowPosition( userAnchor, userSize, flags, userExclude, userPosition );
+}
+
+NTSTATUS WINAPI wow64_NtUserChangeWindowMessageFilter( UINT *args )
+{
+    UINT message = get_ulong( &args );
+    DWORD flag = get_ulong( &args );
+
+    return NtUserChangeWindowMessageFilter( message, flag );
+}
+
+NTSTATUS WINAPI wow64_NtUserChangeWindowMessageFilterEx( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    UINT message = get_ulong( &args );
+    DWORD action = get_ulong( &args );
+  PCHANGEFILTERSTRUCT userChange = get_ptr( &args );
+
+    return NtUserChangeWindowMessageFilterEx( handle, message, action, userChange );
+}
+
+NTSTATUS WINAPI wow64_NtUserConvertToInterceptWindow( UINT *args )
+{
+    HWND handle = get_handle( &args );
+
+    return NtUserConvertToInterceptWindow( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateEmptyCursorObject( UINT *args )
+{
+    BOOL isIcon = get_ulong( &args );
+
+    return HandleToUlong( NtUserCreateEmptyCursorObject( isIcon ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateSystemThreads( UINT *args )
+{
+    return NtUserCreateSystemThreads();
+}
+
+NTSTATUS WINAPI wow64_NtUserDeregisterShellHookWindow( UINT *args )
+{
+    HWND handle = get_handle( &args );
+
+    return NtUserDeregisterShellHookWindow( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserDisableProcessWindowsGhosting( UINT *args )
+{
+    return NtUserDisableProcessWindowsGhosting();
+}
+
+NTSTATUS WINAPI wow64_NtUserDiscardPointerFrameMessages( UINT *args )
+{
+    UINT32 pointerId = get_ulong( &args );
+
+    return NtUserDiscardPointerFrameMessages( pointerId );
+}
+
+NTSTATUS WINAPI wow64_NtUserDisplayConfigSetDeviceInfo( UINT *args )
+{
+  DISPLAYCONFIG_DEVICE_INFO_HEADER *userPacket = get_ptr( &args );
+
+    return NtUserDisplayConfigSetDeviceInfo( userPacket );
+}
+
+NTSTATUS WINAPI wow64_NtUserDrawAnimatedRects( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    INT animation = get_ulong( &args );
+  const RECT *from = get_ptr( &args );
+  const RECT *to = get_ptr( &args );
+
+    return NtUserDrawAnimatedRects( handle, animation, from, to );
+}
+
+NTSTATUS WINAPI wow64_NtUserDrawCaption( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    HDC dc = get_handle( &args );
+  const RECT *userRect = get_ptr( &args );
+    UINT flags = get_ulong( &args );
+
+    return NtUserDrawCaption( handle, dc, userRect, flags );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableChildWindowDpiMessage( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableChildWindowDpiMessage( handle, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableNonClientDpiScaling( UINT *args )
+{
+    HWND handle = get_handle( &args );
+
+    return NtUserEnableNonClientDpiScaling( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnterMoveSizeLoop( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    LONG x = get_ulong( &args );
+    LONG y = get_ulong( &args );
+    MOVESIZE_OPERATION operation = get_ulong( &args );
+
+    return NtUserEnterMoveSizeLoop( handle, x, y, operation );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetAltTabInfo( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    INT item = get_ulong( &args );
+  PALTTABINFO userInfo = get_ptr( &args );
+  LPWSTR userText = get_ptr( &args );
+    UINT textLength = get_ulong( &args );
+    BOOL ansi = get_ulong( &args );
+
+    return NtUserGetAltTabInfo( handle, item, userInfo, userText, textLength, ansi );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetAutoRotationState( UINT *args )
+{
+  PAR_STATE userState = get_ptr( &args );
+
+    return NtUserGetAutoRotationState( userState );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetCIMSSM( UINT *args )
+{
+  INPUT_MESSAGE_SOURCE *userSource = get_ptr( &args );
+
+    return NtUserGetCIMSSM( userSource );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetClipboardMetadata( UINT *args )
+{
+    UINT formatId = get_ulong( &args );
+  PGETCLIPBMETADATA metadata = get_ptr( &args );
+
+    return NtUserGetClipboardMetadata( formatId, metadata );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDisplayAutoRotationPreferences( UINT *args )
+{
+  ORIENTATION_PREFERENCE *userOrientation = get_ptr( &args );
+
+    return NtUserGetDisplayAutoRotationPreferences( userOrientation );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDisplayAutoRotationPreferencesByProcessId( UINT *args )
+{
+    DWORD processId = get_ulong( &args );
+  ORIENTATION_PREFERENCE *userOrientation = get_ptr( &args );
+  BOOL *userRotated = get_ptr( &args );
+
+    return NtUserGetDisplayAutoRotationPreferencesByProcessId( processId, userOrientation, userRotated );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetGestureConfig( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    DWORD reserved = get_ulong( &args );
+    DWORD flags = get_ulong( &args );
+  PUINT userCount = get_ptr( &args );
+  PGESTURECONFIG userConfigs = get_ptr( &args );
+    UINT size = get_ulong( &args );
+
+    return NtUserGetGestureConfig( handle, reserved, flags, userCount, userConfigs, size );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetGestureExtArgs( UINT *args )
+{
+    HGESTUREINFO gestureInfo = get_handle( &args );
+    UINT size = get_ulong( &args );
+  PBYTE arguments = get_ptr( &args );
+
+    return NtUserGetGestureExtArgs( gestureInfo, size, arguments );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetGuiResources( UINT *args )
+{
+    HANDLE processHandle = get_handle( &args );
+    DWORD flags = get_ulong( &args );
+
+    return NtUserGetGuiResources( processHandle, flags );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetIMEShowStatus( UINT *args )
+{
+    return NtUserGetIMEShowStatus();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetKeyboardType( UINT *args )
+{
+    INT typeFlag = get_ulong( &args );
+
+    return NtUserGetKeyboardType( typeFlag );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetListBoxInfo( UINT *args )
+{
+    HWND handle = get_handle( &args );
+
+    return NtUserGetListBoxInfo( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetMessagePos( UINT *args )
+{
+    return NtUserGetMessagePos();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerCursorId( UINT *args )
+{
+    UINT32 pointerId = get_ulong( &args );
+  UINT32 *userCursorId = get_ptr( &args );
+
+    return NtUserGetPointerCursorId( pointerId, userCursorId );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerDeviceCursors( UINT *args )
+{
+    HANDLE device = get_handle( &args );
+  UINT32 *userCount = get_ptr( &args );
+  POINTER_DEVICE_CURSOR_INFO *userCursors = get_ptr( &args );
+
+    return NtUserGetPointerDeviceCursors( device, userCount, userCursors );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerDeviceProperties( UINT *args )
+{
+    HANDLE device = get_handle( &args );
+  UINT32 *userCount = get_ptr( &args );
+  POINTER_DEVICE_PROPERTY *userProperties = get_ptr( &args );
+
+    return NtUserGetPointerDeviceProperties( device, userCount, userProperties );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerDeviceRects( UINT *args )
+{
+    HANDLE device = get_handle( &args );
+  RECT *userDeviceRect = get_ptr( &args );
+  RECT *userDisplayRect = get_ptr( &args );
+
+    return NtUserGetPointerDeviceRects( device, userDeviceRect, userDisplayRect );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerInputTransform( UINT *args )
+{
+    UINT32 pointerId = get_ulong( &args );
+    UINT32 historyCount = get_ulong( &args );
+  INPUT_TRANSFORM *userTransforms = get_ptr( &args );
+
+    return NtUserGetPointerInputTransform( pointerId, historyCount, userTransforms );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerType( UINT *args )
+{
+    UINT32 pointerId = get_ulong( &args );
+  POINTER_INPUT_TYPE *userType = get_ptr( &args );
+
+    return NtUserGetPointerType( pointerId, userType );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetRawPointerDeviceData( UINT *args )
+{
+    UINT32 pointerId = get_ulong( &args );
+    UINT32 historyCount = get_ulong( &args );
+    UINT32 propertyCount = get_ulong( &args );
+  POINTER_DEVICE_PROPERTY *userProperties = get_ptr( &args );
+  LONG *userValues = get_ptr( &args );
+
+    return NtUserGetRawPointerDeviceData( pointerId, historyCount, propertyCount, userProperties, userValues );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetUnpredictedMessagePos( UINT *args )
+{
+    return NtUserGetUnpredictedMessagePos();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowFeedbackSetting( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    FEEDBACK_TYPE feedback = get_ulong( &args );
+    DWORD flags = get_ulong( &args );
+  UINT32 *userSize = get_ptr( &args );
+  VOID *userConfiguration = get_ptr( &args );
+
+    return NtUserGetWindowFeedbackSetting( handle, feedback, flags, userSize, userConfiguration );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowThreadProcessId( UINT *args )
+{
+    HWND handle = get_handle( &args );
+  LPDWORD userProcessId = get_ptr( &args );
+
+    return NtUserGetWindowThreadProcessId( handle, userProcessId );
+}
+
+NTSTATUS WINAPI wow64_NtUserGhostWindowFromHungWindow( UINT *args )
+{
+    HWND hungHandle = get_handle( &args );
+
+    return HandleToUlong( NtUserGhostWindowFromHungWindow( hungHandle ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserHungWindowFromGhostWindow( UINT *args )
+{
+    HWND ghostHandle = get_handle( &args );
+
+    return HandleToUlong( NtUserHungWindowFromGhostWindow( ghostHandle ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserImpersonateDdeClientWindow( UINT *args )
+{
+    HWND clientHandle = get_handle( &args );
+    HWND serverHandle = get_handle( &args );
+
+    return NtUserImpersonateDdeClientWindow( clientHandle, serverHandle );
+}
+
+NTSTATUS WINAPI wow64_NtUserInitThreadCoreMessagingIocp2( UINT *args )
+{
+    HWND handle = get_handle( &args );
+  DWORD *userFlags = get_ptr( &args );
+
+    return HandleToUlong( NtUserInitThreadCoreMessagingIocp2( handle, userFlags ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserInitializeTouchInjection( UINT *args )
+{
+    UINT32 maxCount = get_ulong( &args );
+    DWORD mode = get_ulong( &args );
+
+    return NtUserInitializeTouchInjection( maxCount, mode );
+}
+
+NTSTATUS WINAPI wow64_NtUserIsInterceptWindow( UINT *args )
+{
+    HWND handle = get_handle( &args );
+  BOOL *isIntercept = get_ptr( &args );
+
+    return NtUserIsInterceptWindow( handle, isIntercept );
+}
+
+NTSTATUS WINAPI wow64_NtUserIsNonClientDpiScalingEnabled( UINT *args )
+{
+    HWND handle = get_handle( &args );
+
+    return NtUserIsNonClientDpiScalingEnabled( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserIsTouchWindow( UINT *args )
+{
+    HWND handle = get_handle( &args );
+  PULONG userFlags = get_ptr( &args );
+
+    return NtUserIsTouchWindow( handle, userFlags );
+}
+
+NTSTATUS WINAPI wow64_NtUserLockSetForegroundWindow( UINT *args )
+{
+    UINT lockCode = get_ulong( &args );
+
+    return NtUserLockSetForegroundWindow( lockCode );
+}
+
+NTSTATUS WINAPI wow64_NtUserLogicalToPhysicalDpiPointForWindow( UINT *args )
+{
+    HWND window = get_handle( &args );
+  POINT *point = get_ptr( &args );
+
+    return NtUserLogicalToPhysicalDpiPointForWindow( window, point );
+}
+
+NTSTATUS WINAPI wow64_NtUserLogicalToPhysicalPoint( UINT *args )
+{
+    HWND window = get_handle( &args );
+  POINT *point = get_ptr( &args );
+
+    return NtUserLogicalToPhysicalPoint( window, point );
+}
+
+NTSTATUS WINAPI wow64_NtUserModifyWindowTouchCapability( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    ULONG set = get_ulong( &args );
+    ULONG clear = get_ulong( &args );
+
+    return NtUserModifyWindowTouchCapability( handle, set, clear );
+}
+
+NTSTATUS WINAPI wow64_NtUserPaintDesktop( UINT *args )
+{
+    HDC dc = get_handle( &args );
+
+    return NtUserPaintDesktop( dc );
+}
+
+NTSTATUS WINAPI wow64_NtUserPhysicalToLogicalDpiPointForWindow( UINT *args )
+{
+    HWND window = get_handle( &args );
+  POINT *point = get_ptr( &args );
+
+    return NtUserPhysicalToLogicalDpiPointForWindow( window, point );
+}
+
+NTSTATUS WINAPI wow64_NtUserPhysicalToLogicalPoint( UINT *args )
+{
+    HWND window = get_handle( &args );
+  POINT *point = get_ptr( &args );
+
+    return NtUserPhysicalToLogicalPoint( window, point );
+}
+
+NTSTATUS WINAPI wow64_NtUserProcessConnect( UINT *args )
+{
+    HANDLE process = get_handle( &args );
+  void *info = get_ptr( &args );
+    ULONG size = get_ulong( &args );
+
+    return NtUserProcessConnect( process, info, size );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterCloakedNotification( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    BOOL reg = get_ulong( &args );
+
+    return NtUserRegisterCloakedNotification( handle, reg );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterForTooltipDismissNotification( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    TOOLTIP_DISMISS_FLAGS flags = get_ulong( &args );
+
+    return NtUserRegisterForTooltipDismissNotification( handle, flags );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterGhostWindow( UINT *args )
+{
+    HWND ghostHandle = get_handle( &args );
+    HWND hungHandle = get_handle( &args );
+
+    return NtUserRegisterGhostWindow( ghostHandle, hungHandle );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterLogonProcess( UINT *args )
+{
+    DWORD processId = get_ulong( &args );
+    BOOL secure = get_ulong( &args );
+
+    return NtUserRegisterLogonProcess( processId, secure );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterPointerDeviceNotifications( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    BOOL notifyRange = get_ulong( &args );
+
+    return NtUserRegisterPointerDeviceNotifications( handle, notifyRange );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterPointerInputTarget( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    POINTER_INPUT_TYPE type = get_ulong( &args );
+    BOOL reg = get_ulong( &args );
+    BOOL observe = get_ulong( &args );
+
+    return NtUserRegisterPointerInputTarget( handle, type, reg, observe );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterServicesProcess( UINT *args )
+{
+    DWORD processId = get_ulong( &args );
+
+    return NtUserRegisterServicesProcess( processId );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterShellHookWindow( UINT *args )
+{
+    HWND handle = get_handle( &args );
+
+    return NtUserRegisterShellHookWindow( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterTouchHitTestingWindow( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    ULONG value = get_ulong( &args );
+
+    return NtUserRegisterTouchHitTestingWindow( handle, value );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterTouchpadCapableWindow( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserRegisterTouchpadCapableWindow( handle, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserResetDblClk( UINT *args )
+{
+    return NtUserResetDblClk();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDialogControlDpiChangeBehavior( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    DWORD mask = get_ulong( &args );
+    DWORD values = get_ulong( &args );
+
+    return NtUserSetDialogControlDpiChangeBehavior( handle, mask, values );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDisplayAutoRotationPreferences( UINT *args )
+{
+    ORIENTATION_PREFERENCE orientation = get_ulong( &args );
+
+    return NtUserSetDisplayAutoRotationPreferences( orientation );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDisplayConfig( UINT *args )
+{
+    UINT32 pathCount = get_ulong( &args );
+  DISPLAYCONFIG_PATH_INFO *userPaths = get_ptr( &args );
+    UINT32 modeCount = get_ulong( &args );
+  DISPLAYCONFIG_MODE_INFO *userModes = get_ptr( &args );
+    UINT32 flags = get_ulong( &args );
+
+    return NtUserSetDisplayConfig( pathCount, userPaths, modeCount, userModes, flags );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDoubleClickTime( UINT *args )
+{
+    UINT interval = get_ulong( &args );
+
+    return NtUserSetDoubleClickTime( interval );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetGestureConfig( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    DWORD reserved = get_ulong( &args );
+    UINT count = get_ulong( &args );
+  const GESTURECONFIG *userConfigs = get_ptr( &args );
+    UINT size = get_ulong( &args );
+
+    return NtUserSetGestureConfig( handle, reserved, count, userConfigs, size );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetImeHotKey( UINT *args )
+{
+    DWORD id = get_ulong( &args );
+    UINT modifiers = get_ulong( &args );
+    UINT virtualKey = get_ulong( &args );
+    HKL layout = get_handle( &args );
+    DWORD action = get_ulong( &args );
+
+    return NtUserSetImeHotKey( id, modifiers, virtualKey, layout, action );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetMaxTouchpadSensitivity( UINT *args )
+{
+    BOOL maxSensitivity = get_ulong( &args );
+
+    return NtUserSetMaxTouchpadSensitivity( maxSensitivity );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetProcessRestrictionExemption( UINT *args )
+{
+    BOOL enableExemption = get_ulong( &args );
+
+    return NtUserSetProcessRestrictionExemption( enableExemption );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetSystemCursor( UINT *args )
+{
+    HCURSOR handle = get_handle( &args );
+    DWORD id = get_ulong( &args );
+
+    return NtUserSetSystemCursor( handle, id );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowDisplayAffinity( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    DWORD affinity = get_ulong( &args );
+
+    return NtUserSetWindowDisplayAffinity( handle, affinity );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowFNID( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    WORD fnid = get_ulong( &args );
+
+    return NtUserSetWindowFNID( handle, fnid );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowFeedbackSetting( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    FEEDBACK_TYPE feedback = get_ulong( &args );
+    DWORD flags = get_ulong( &args );
+    UINT32 size = get_ulong( &args );
+  const VOID *configuration = get_ptr( &args );
+
+    return NtUserSetWindowFeedbackSetting( handle, feedback, flags, size, configuration );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowStationUser( UINT *args )
+{
+    HANDLE windowStation = get_handle( &args );
+  PLUID userLuid = get_ptr( &args );
+  PSID userSid = get_ptr( &args );
+    DWORD sidLength = get_ulong( &args );
+
+    return NtUserSetWindowStationUser( windowStation, userLuid, userSid, sidLength );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowsHookAW( UINT *args )
+{
+    INT id = get_ulong( &args );
+  HOOKPROC proc = get_ptr( &args );
+    BOOL ansi = get_ulong( &args );
+
+    return HandleToUlong( NtUserSetWindowsHookAW( id, proc, ansi ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserShutdownBlockReasonCreate( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    PCWSTR userReason = get_ptr( &args );
+    ULONG arg3 = get_ulong( &args );
+
+    return NtUserShutdownBlockReasonCreate( handle, userReason, arg3 );
+}
+
+NTSTATUS WINAPI wow64_NtUserShutdownBlockReasonQuery( UINT *args )
+{
+    HWND handle = get_handle( &args );
+  PWSTR userBuffer = get_ptr( &args );
+  DWORD *userCount = get_ptr( &args );
+
+    return NtUserShutdownBlockReasonQuery( handle, userBuffer, userCount );
+}
+
+NTSTATUS WINAPI wow64_NtUserShutdownReasonDestroy( UINT *args )
+{
+    HWND handle = get_handle( &args );
+
+    return NtUserShutdownReasonDestroy( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserSoundSentry( UINT *args )
+{
+    return NtUserSoundSentry();
+}
+
+NTSTATUS WINAPI wow64_NtUserSwapMouseButton( UINT *args )
+{
+    BOOL swap = get_ulong( &args );
+
+    return NtUserSwapMouseButton( swap );
+}
+
+NTSTATUS WINAPI wow64_NtUserSwitchToThisWindow( UINT *args )
+{
+    HWND handle = get_handle( &args );
+    BOOL altTab = get_ulong( &args );
+
+    NtUserSwitchToThisWindow( handle, altTab );
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdatePerUserSystemParameters( UINT *args )
+{
+    BOOL enable = get_ulong( &args );
+
+    return NtUserUpdatePerUserSystemParameters( enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateWindow( UINT *args )
+{
+    HWND handle = get_handle( &args );
+
+    return NtUserUpdateWindow( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserUserHandleGrantAccess( UINT *args )
+{
+    HANDLE userHandle = get_handle( &args );
+    HANDLE jobHandle = get_handle( &args );
+    BOOL grant = get_ulong( &args );
+
+    return NtUserUserHandleGrantAccess( userHandle, jobHandle, grant );
+}
+
+NTSTATUS WINAPI wow64_NtUserWindowFromPhysicalPoint( UINT *args )
+{
+    LONG x = get_ulong( &args );
+    LONG y = get_ulong( &args );
+
+    return HandleToUlong( NtUserWindowFromPhysicalPoint( x, y ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetShellChangeNotifyHWND( UINT *args )
 {
     HWND hwnd = get_handle( &args );
-    COMBOBOXINFO32 *info32 = get_ptr( &args );
 
-    COMBOBOXINFO info;
+    return NtUserSetShellChangeNotifyHWND( hwnd );
+}
 
-    if (!info32 || info32->cbSize != sizeof(*info32))
-    {
-        set_last_error32( ERROR_INVALID_PARAMETER );
-        return FALSE;
-    }
+NTSTATUS WINAPI wow64_NtUserIsTopLevelWindow( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
 
-    info.cbSize = sizeof(info);
-    if (!NtUserGetComboBoxInfo( hwnd, &info )) return FALSE;
-    info32->rcItem = info.rcItem;
-    info32->rcButton = info.rcButton;
-    info32->stateButton = info.stateButton;
-    info32->hwndCombo = HandleToUlong( info.hwndCombo );
-    info32->hwndItem = HandleToUlong( info.hwndItem );
-    info32->hwndList = HandleToUlong( info.hwndList );
+    return NtUserIsTopLevelWindow( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetTopLevelWindow( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return HandleToUlong( NtUserGetTopLevelWindow( hwnd ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowProcessHandle( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    ACCESS_MASK access = get_ulong( &args );
+
+    return HandleToUlong( NtUserGetWindowProcessHandle( hwnd, access ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserCheckWindowThreadDesktop( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    DWORD tid = get_ulong( &args );
+
+    return NtUserCheckWindowThreadDesktop( hwnd, tid );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetChildWindowNoActivate( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserSetChildWindowNoActivate( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserIsWindowBroadcastingDpiToChildren( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserIsWindowBroadcastingDpiToChildren( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableWindowGDIScaledDpiMessage( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableWindowGDIScaledDpiMessage( hwnd, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserIsWindowGDIScaledDpiMessageEnabled( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserIsWindowGDIScaledDpiMessageEnabled( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserSuppressWindowDisplayChange( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL suppress = get_ulong( &args );
+
+    return NtUserSuppressWindowDisplayChange( hwnd, suppress );
+}
+
+NTSTATUS WINAPI wow64_NtUserIsWindowDisplayChangeSuppressed( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserIsWindowDisplayChangeSuppressed( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableWindowResizeOptimization( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+    ULONG arg3 = get_ulong( &args );
+
+    return NtUserEnableWindowResizeOptimization( hwnd, enable, arg3 );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableResizeLayoutSynchronization( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableResizeLayoutSynchronization( hwnd, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserIsResizeLayoutSynchronizationEnabled( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserIsResizeLayoutSynchronizationEnabled( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableMouseInPointerForWindow( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableMouseInPointerForWindow( hwnd, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableWindowShellWindowManagementBehavior( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableWindowShellWindowManagementBehavior( hwnd, enable, get_ptr( &args ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserMarkWindowForRawMouse( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserMarkWindowForRawMouse( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserDeferWindowDpiChanges( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserDeferWindowDpiChanges( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserRestoreWindowDpiChanges( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserRestoreWindowDpiChanges( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableModernAppWindowKeyboardIntercept( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableModernAppWindowKeyboardIntercept( hwnd, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowBand( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    DWORD * band = get_ptr( &args );
+
+    return NtUserGetWindowBand( hwnd, band );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowBand( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    HWND insert_after = get_handle( &args );
+    DWORD band = get_ulong( &args );
+
+    return NtUserSetWindowBand( hwnd, insert_after, band );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowState( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    UINT state = get_ulong( &args );
+
+    return NtUserSetWindowState( hwnd, state );
+}
+
+NTSTATUS WINAPI wow64_NtUserClearWindowState( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    UINT state = get_ulong( &args );
+
+    return NtUserClearWindowState( hwnd, state );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowMinimizeRect( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    RECT * rect = get_ptr( &args );
+
+    return NtUserGetWindowMinimizeRect( hwnd, rect );
+}
+
+NTSTATUS WINAPI wow64_NtUserCanCurrentThreadChangeForeground( UINT *args )
+{
+    return NtUserCanCurrentThreadChangeForeground();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetQueueStatusReadonly( UINT *args )
+{
+    UINT flags = get_ulong( &args );
+
+    return NtUserGetQueueStatusReadonly( flags );
+}
+
+NTSTATUS WINAPI wow64_NtUserQuerySendMessage( UINT *args )
+{
+    MSG32 *msg32 = get_ptr( &args );
+    MSG msg;
+    BOOL ret;
+
+    ret = NtUserQuerySendMessage( msg32 ? &msg : NULL );
+    if (ret && msg32) msg_64to32( &msg, msg32 );
+    return ret;
+}
+
+NTSTATUS WINAPI wow64_NtUserOpenThreadDesktop( UINT *args )
+{
+    DWORD tid = get_ulong( &args );
+    DWORD flags = get_ulong( &args );
+    BOOL inherit = get_ulong( &args );
+    ACCESS_MASK access = get_ulong( &args );
+
+    return HandleToUlong( NtUserOpenThreadDesktop( tid, flags, inherit, access ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserThreadMessageQueueAttached( UINT *args )
+{
+    DWORD tid = get_ulong( &args );
+
+    return NtUserThreadMessageQueueAttached( tid );
+}
+
+NTSTATUS WINAPI wow64_NtUserCheckProcessSession( UINT *args )
+{
+    DWORD pid = get_ulong( &args );
+
+    return NtUserCheckProcessSession( pid );
+}
+
+NTSTATUS WINAPI wow64_NtUserLockWindowStation( UINT *args )
+{
+    HWINSTA handle = get_handle( &args );
+
+    return NtUserLockWindowStation( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserUnlockWindowStation( UINT *args )
+{
+    HWINSTA handle = get_handle( &args );
+
+    return NtUserUnlockWindowStation( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserTestForInteractiveUser( UINT *args )
+{
+    LUID * luid = get_ptr( &args );
+
+    return NtUserTestForInteractiveUser( luid );
+}
+
+NTSTATUS WINAPI wow64_NtUserCalcMenuBar( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    DWORD left = get_ulong( &args );
+    DWORD right = get_ulong( &args );
+    DWORD top = get_ulong( &args );
+    RECT * rect = get_ptr( &args );
+
+    return NtUserCalcMenuBar( hwnd, left, right, top, rect );
+}
+
+NTSTATUS WINAPI wow64_NtUserPaintMenuBar( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    HDC hdc = get_handle( &args );
+    DWORD left = get_ulong( &args );
+    DWORD right = get_ulong( &args );
+    DWORD top = get_ulong( &args );
+    BOOL active = get_ulong( &args );
+
+    return NtUserPaintMenuBar( hwnd, hdc, left, right, top, active );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetMenuIndex( UINT *args )
+{
+    HMENU menu = get_handle( &args );
+    HMENU sub = get_handle( &args );
+
+    return NtUserGetMenuIndex( menu, sub );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetMenuFlagRtoL( UINT *args )
+{
+    HMENU menu = get_handle( &args );
+
+    return NtUserSetMenuFlagRtoL( menu );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetSysMenu( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserSetSysMenu( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDialogSystemMenu( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserSetDialogSystemMenu( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserZapActiveAndFocus( UINT *args )
+{
+    NtUserZapActiveAndFocus();
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserClearForeground( UINT *args )
+{
+    return NtUserClearForeground();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetControlColor( UINT *args )
+{
+    HWND parent = get_handle( &args );
+    HWND hwnd = get_handle( &args );
+    HDC hdc = get_handle( &args );
+    UINT msg = get_ulong( &args );
+
+    return HandleToUlong( NtUserGetControlColor( parent, hwnd, hdc, msg ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetControlBrush( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    HDC hdc = get_handle( &args );
+    UINT msg = get_ulong( &args );
+
+    return HandleToUlong( NtUserGetControlBrush( hwnd, hdc, msg ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserFillWindow( UINT *args )
+{
+    HWND parent = get_handle( &args );
+    HWND hwnd = get_handle( &args );
+    HDC hdc = get_handle( &args );
+    HBRUSH brush = get_handle( &args );
+
+    return NtUserFillWindow( parent, hwnd, hdc, brush );
+}
+
+NTSTATUS WINAPI wow64_NtUserRedrawFrame( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserRedrawFrame( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserRedrawFrameAndHook( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserRedrawFrameAndHook( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserRedrawTitle( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    UINT flags = get_ulong( &args );
+
+    return NtUserRedrawTitle( hwnd, flags );
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateClientRect( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserUpdateClientRect( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowRgnEx( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    HRGN hrgn = get_handle( &args );
+    BOOL redraw = get_ulong( &args );
+
+    return NtUserSetWindowRgnEx( hwnd, hrgn, redraw );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetClassIcoCur( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    INT index = get_ulong( &args );
+
+    return HandleToUlong( NtUserGetClassIcoCur( hwnd, index ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserMinMaximize( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    UINT cmd = get_ulong( &args );
+    BOOL keep_hidden = get_ulong( &args );
+
+    return NtUserMinMaximize( hwnd, cmd, keep_hidden );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetMsgBox( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserSetMsgBox( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserClearWakeMask( UINT *args )
+{
+    return NtUserClearWakeMask();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetSendMessageReceiver( UINT *args )
+{
+    DWORD tid = get_ulong( &args );
+
+    return HandleToUlong( NtUserGetSendMessageReceiver( tid ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetThreadState( UINT *args )
+{
+    DWORD flags = get_ulong( &args );
+    DWORD mask = get_ulong( &args );
+
+    return NtUserSetThreadState( flags, mask );
+}
+
+NTSTATUS WINAPI wow64_NtUserRealWaitMessageEx( UINT *args )
+{
+    UINT mask = get_ulong( &args );
+    DWORD timeout = get_ulong( &args );
+
+    return NtUserRealWaitMessageEx( mask, timeout );
+}
+
+NTSTATUS WINAPI wow64_NtUserWaitAvailableMessageEx( UINT *args )
+{
+    UINT mask = get_ulong( &args );
+    DWORD timeout = get_ulong( &args );
+
+    return NtUserWaitAvailableMessageEx( mask, timeout );
+}
+
+NTSTATUS WINAPI wow64_NtUserRealInternalGetMessage( UINT *args )
+{
+    MSG32 *msg32 = get_ptr( &args );
+    HWND hwnd = get_handle( &args );
+    UINT first = get_ulong( &args );
+    UINT last = get_ulong( &args );
+    UINT flags = get_ulong( &args );
+    BOOL get = get_ulong( &args );
+    MSG msg;
+    int ret;
+
+    ret = NtUserRealInternalGetMessage( &msg, hwnd, first, last, flags, get );
+    if (get ? ret != -1 : ret != 0) msg_64to32( &msg, msg32 );
+    return ret;
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDpiForCurrentProcess( UINT *args )
+{
+    return NtUserGetDpiForCurrentProcess();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetVisible( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL visible = get_ulong( &args );
+
+    return NtUserSetVisible( hwnd, visible );
+}
+
+NTSTATUS WINAPI wow64_NtUserValidateHandleSecure( UINT *args )
+{
+    HANDLE handle = get_handle( &args );
+
+    return NtUserValidateHandleSecure( handle );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDesktopID( UINT *args )
+{
+    HDESK desktop = get_handle( &args );
+    ULONGLONG * id = get_ptr( &args );
+
+    return NtUserGetDesktopID( desktop, id );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInputDesktop( UINT *args )
+{
+    return HandleToUlong( NtUserGetInputDesktop() );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetProcessMousewheelRoutingMode( UINT *args )
+{
+    DWORD mode = get_ulong( &args );
+
+    return NtUserSetProcessMousewheelRoutingMode( mode );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetProcessInteractionFlags( UINT *args )
+{
+    DWORD flags = get_ulong( &args );
+    DWORD mask = get_ulong( &args );
+    ULONG arg3 = get_ulong( &args );
+
+    return NtUserSetProcessInteractionFlags( flags, mask, arg3 );
+}
+
+NTSTATUS WINAPI wow64_NtUserInheritWindowMonitor( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    HWND inherit = get_handle( &args );
+
+    return NtUserInheritWindowMonitor( hwnd, inherit );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterSystemThread( UINT *args )
+{
+    DWORD flags = get_ulong( &args );
+
+    (NtUserRegisterSystemThread)( flags );
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterTasklist( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserRegisterTasklist( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetProcessLaunchForegroundPolicy( UINT *args )
+{
+    DWORD pid = get_ulong( &args );
+    DWORD policy = get_ulong( &args );
+
+    return NtUserSetProcessLaunchForegroundPolicy( pid, policy );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableShellWindowManagementBehavior( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL enable = get_ulong( &args );
+
+    return NtUserEnableShellWindowManagementBehavior( hwnd, enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetQueueIocp( UINT *args )
+{
+    return HandleToUlong( NtUserGetQueueIocp() );
+}
+
+NTSTATUS WINAPI wow64_NtUserInitThreadCoreMessagingIocp( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    DWORD * flags = get_ptr( &args );
+
+    return HandleToUlong( NtUserInitThreadCoreMessagingIocp( hwnd, flags ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserDrainThreadCoreMessagingCompletions( UINT *args )
+{
+    return NtUserDrainThreadCoreMessagingCompletions();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoveQueueCompletion( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserRemoveQueueCompletion( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserAcquireIAMKey( UINT *args )
+{
+    ULONG *key32 = get_ptr( &args );
+    ULONG_PTR key;
+
+    /* FIXME: a 32-bit caller keeps the low half of the key, which EnableIAMAccess then refuses */
+    if (!NtUserAcquireIAMKey( &key )) return FALSE;
+    *key32 = (ULONG)key;
     return TRUE;
+}
+
+NTSTATUS WINAPI wow64_NtUserAcquireInteractiveControlBackgroundAccess( UINT *args )
+{
+    return NtUserAcquireInteractiveControlBackgroundAccess( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserAddVisualIdentifier( UINT *args )
+{
+    return NtUserAddVisualIdentifier( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserAutoPromoteMouseInPointer( UINT *args )
+{
+    return NtUserAutoPromoteMouseInPointer( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserAutoRotateScreen( UINT *args )
+{
+    return NtUserAutoRotateScreen( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserBeginLayoutUpdate( UINT *args )
+{
+    return NtUserBeginLayoutUpdate( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserBitBltSysBmp( UINT *args )
+{
+    return NtUserBitBltSysBmp( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtUserBroadcastThemeChangeEvent( UINT *args )
+{
+    return NtUserBroadcastThemeChangeEvent( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserCancelQueueEventCompletionPacket( UINT *args )
+{
+    return NtUserCancelQueueEventCompletionPacket();
+}
+
+NTSTATUS WINAPI wow64_NtUserCheckImeShowStatusInThread( UINT *args )
+{
+    return NtUserCheckImeShowStatusInThread( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserCheckProcessForClipboardAccess( UINT *args )
+{
+    return NtUserCheckProcessForClipboardAccess( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserCitSetInfo( UINT *args )
+{
+    return NtUserCitSetInfo( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserCompositionInputSinkLuidFromPoint( UINT *args )
+{
+    return NtUserCompositionInputSinkLuidFromPoint( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtUserCompositionInputSinkViewInstanceIdFromPoint( UINT *args )
+{
+    return NtUserCompositionInputSinkViewInstanceIdFromPoint( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserConfigureActivationObject( UINT *args )
+{
+    return NtUserConfigureActivationObject( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtUserConfirmResizeCommit( UINT *args )
+{
+    return NtUserConfirmResizeCommit( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserConvertMemHandle( UINT *args )
+{
+    void *data = get_ptr( &args );
+    ULONG size = get_ulong( &args );
+
+    return HandleToUlong( NtUserConvertMemHandle( data, size ));
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateActivationObject( UINT *args )
+{
+    return NtUserCreateActivationObject( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateBaseWindow( UINT *args )
+{
+    return NtUserCreateBaseWindow( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateDCompositionHwndTarget( UINT *args )
+{
+    return NtUserCreateDCompositionHwndTarget( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateLocalMemHandle( UINT *args )
+{
+    HANDLE handle = get_handle( &args );
+    void *buffer = get_ptr( &args );
+    ULONG size = get_ulong( &args );
+    ULONG *needed = get_ptr( &args );
+
+    return NtUserCreateLocalMemHandle( handle, buffer, size, needed );
+}
+
+NTSTATUS WINAPI wow64_NtUserCreatePalmRejectionDelayZone( UINT *args )
+{
+    return NtUserCreatePalmRejectionDelayZone( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateSyntheticPointerDevice2( UINT *args )
+{
+    const SYNTHETIC_DEVICE_CREATION_PARAMS32 *params32 = get_ptr( &args );
+    SYNTHETIC_DEVICE_CREATION_PARAMS params;
+
+    if (!params32) return HandleToUlong( NtUserCreateSyntheticPointerDevice2( NULL, NULL ) );
+    params.pointerType = params32->pointerType;
+    params.maxCount = params32->maxCount;
+    params.feedbackMode = params32->feedbackMode;
+    params.hMonitor = LongToHandle( params32->hMonitor );
+    params.deviceWidth = params32->deviceWidth;
+    params.deviceHeight = params32->deviceHeight;
+    params.options = params32->options;
+    return HandleToUlong( NtUserCreateSyntheticPointerDevice2( &params, NULL ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserCreateWindowStationEx( UINT *args )
+{
+    OBJECT_ATTRIBUTES32 *attr32 = get_ptr( &args );
+    ACCESS_MASK access = get_ulong( &args );
+    ULONG arg3 = get_ulong( &args );
+    ULONG arg4 = get_ulong( &args );
+    ULONG arg5 = get_ulong( &args );
+    ULONG arg6 = get_ulong( &args );
+    ULONG arg7 = get_ulong( &args );
+    ULONG arg8 = get_ulong( &args );
+    ULONG arg9 = get_ulong( &args );
+
+    struct object_attr64 attr;
+
+    return HandleToUlong( NtUserCreateWindowStationEx( objattr_32to64( &attr, attr32 ), access,
+                                                       arg3, arg4, arg5, arg6, arg7, arg8, arg9 ));
+}
+
+NTSTATUS WINAPI wow64_NtUserCsDdeUninitialize( UINT *args )
+{
+    return NtUserCsDdeUninitialize( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserCtxDisplayIOCtl( UINT *args )
+{
+    /* FIXME: 32-bit callers are refused; the result and the last error of the refusal are not measured */
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserDWP_GetEnabledPopupOffset( UINT *args )
+{
+    return NtUserDWP_GetEnabledPopupOffset( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserDdeInitialize( UINT *args )
+{
+    return NtUserDdeInitialize( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtUserDefSetText( UINT *args )
+{
+    return NtUserDefSetText( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserDeferredDesktopRotation( UINT *args )
+{
+    return NtUserDeferredDesktopRotation();
+}
+
+NTSTATUS WINAPI wow64_NtUserDelegateCapturePointers( UINT *args )
+{
+    return NtUserDelegateCapturePointers( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserDelegateInput( UINT *args )
+{
+    return NtUserDelegateInput( args[0], args[1], args[2], (ULONG_PTR)LongToHandle( args[3] ), args[4], args[5] );
+}
+
+NTSTATUS WINAPI wow64_NtUserDestroyActivationObject( UINT *args )
+{
+    return NtUserDestroyActivationObject( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserDestroyDCompositionHwndTarget( UINT *args )
+{
+    return NtUserDestroyDCompositionHwndTarget( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserDestroyPalmRejectionDelayZone( UINT *args )
+{
+    return NtUserDestroyPalmRejectionDelayZone( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserDisableImmersiveOwner( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserDisableImmersiveOwner( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserDisableProcessWindowFiltering( UINT *args )
+{
+    return NtUserDisableProcessWindowFiltering();
+}
+
+NTSTATUS WINAPI wow64_NtUserDoInitMessagePumpHook( UINT *args )
+{
+    return NtUserDoInitMessagePumpHook();
+}
+
+NTSTATUS WINAPI wow64_NtUserDoUninitMessagePumpHook( UINT *args )
+{
+    return NtUserDoUninitMessagePumpHook();
+}
+
+NTSTATUS WINAPI wow64_NtUserDownlevelTouchpad( UINT *args )
+{
+    return NtUserDownlevelTouchpad( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmGetRemoteSessionOcclusionEvent( UINT *args )
+{
+    return HandleToUlong( NtUserDwmGetRemoteSessionOcclusionEvent() );
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmGetRemoteSessionOcclusionState( UINT *args )
+{
+    return NtUserDwmGetRemoteSessionOcclusionState();
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmKernelShutdown( UINT *args )
+{
+    return NtUserDwmKernelShutdown();
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmKernelStartup( UINT *args )
+{
+    return NtUserDwmKernelStartup();
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmLockScreenUpdates( UINT *args )
+{
+    BOOL lock = get_ulong( &args );
+
+    return NtUserDwmLockScreenUpdates( lock );
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmValidateWindow( UINT *args )
+{
+    return NtUserDwmValidateWindow( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserDwmWindowNotificationsEnabled( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserDwmWindowNotificationsEnabled( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableIAMAccess( UINT *args )
+{
+    return NtUserEnableIAMAccess( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableMouseInputForCursorSuppression( UINT *args )
+{
+    return NtUserEnableMouseInputForCursorSuppression( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableSessionForMMCSS( UINT *args )
+{
+    return NtUserEnableSessionForMMCSS( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableSoftwareCursorForScreenCapture( UINT *args )
+{
+    return NtUserEnableSoftwareCursorForScreenCapture( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnableTouchPad( UINT *args )
+{
+    return NtUserEnableTouchPad( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserEnsureDpiDepSysMetCacheForPlateau( UINT *args )
+{
+    return NtUserEnsureDpiDepSysMetCacheForPlateau( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserEvent( UINT *args )
+{
+    return NtUserEvent( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserForceEnableNumpadTranslation( UINT *args )
+{
+    return NtUserForceEnableNumpadTranslation( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserForceWindowToDpiForTest( UINT *args )
+{
+    return NtUserForceWindowToDpiForTest( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserFrostCrashedWindow( UINT *args )
+{
+    HWND crashed = get_handle( &args );
+    HWND frost = get_handle( &args );
+
+    return HandleToUlong( NtUserFrostCrashedWindow( crashed, frost ));
+}
+
+NTSTATUS WINAPI wow64_NtUserFunctionalizeDisplayConfig( UINT *args )
+{
+    return NtUserFunctionalizeDisplayConfig( args[0], args[1], args[2], args[3], args[4], args[5] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetActiveProcessesDpis( UINT *args )
+{
+    return NtUserGetActiveProcessesDpis();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetAppImeLevel( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserGetAppImeLevel( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetCPD( UINT *args )
+{
+    return (NTSTATUS)NtUserGetCPD( LongToHandle( args[0] ), args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetClipboardAccessToken( UINT *args )
+{
+    return NtUserGetClipboardAccessToken( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetCurrentDpiInfoForWindow( UINT *args )
+{
+    return NtUserGetCurrentDpiInfoForWindow( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDCompositionHwndBitmap( UINT *args )
+{
+    return NtUserGetDCompositionHwndBitmap( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDManipHookInitFunction( UINT *args )
+{
+    return NtUserGetDManipHookInitFunction( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDesktopVisualTransform( UINT *args )
+{
+    return NtUserGetDesktopVisualTransform( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDeviceChangeInfo( UINT *args )
+{
+    return NtUserGetDeviceChangeInfo();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDwmCursorShape( UINT *args )
+{
+    return HandleToUlong( NtUserGetDwmCursorShape( get_ptr( &args ), get_ptr( &args ), get_ptr( &args ), get_ptr( &args ) ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetExtendedPointerDeviceProperty( UINT *args )
+{
+    return NtUserGetExtendedPointerDeviceProperty( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetHDevName( UINT *args )
+{
+    /* FIXME: an HDEV is a kernel address, which a 32-bit caller cannot carry whole */
+    HANDLE hdev = get_handle( &args );
+    WCHAR *name = get_ptr( &args );
+
+    return NtUserGetHDevName( hdev, name );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetHimetricScaleFactorFromPixelLocation( UINT *args )
+{
+    return NtUserGetHimetricScaleFactorFromPixelLocation( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetImeInfoEx( UINT *args )
+{
+    return NtUserGetImeInfoEx( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInputContainerId( UINT *args )
+{
+    return NtUserGetInputContainerId( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInputEvent( UINT *args )
+{
+    return NtUserGetInputEvent( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInputLocaleInfo( UINT *args )
+{
+    return NtUserGetInputLocaleInfo( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInteractiveControlDeviceInfo( UINT *args )
+{
+    return NtUserGetInteractiveControlDeviceInfo( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInteractiveControlInfo( UINT *args )
+{
+    return NtUserGetInteractiveControlInfo( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetInteractiveCtrlSupportedWaveforms( UINT *args )
+{
+    return NtUserGetInteractiveCtrlSupportedWaveforms( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetLatestInputMessageData( UINT *args )
+{
+    return NtUserGetLatestInputMessageData();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetMinuserIdForBaseWindow( UINT *args )
+{
+    return NtUserGetMinuserIdForBaseWindow( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetModernAppWindow( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return HandleToUlong( NtUserGetModernAppWindow( hwnd ));
+}
+
+NTSTATUS WINAPI wow64_NtUserGetOemBitmapSize( UINT *args )
+{
+    return NtUserGetOemBitmapSize( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetOwnerTransformedMonitorRect( UINT *args )
+{
+    return NtUserGetOwnerTransformedMonitorRect( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPhysicalDeviceRect( UINT *args )
+{
+    return NtUserGetPhysicalDeviceRect( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerDeviceInputSpace( UINT *args )
+{
+    return NtUserGetPointerDeviceInputSpace( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerDeviceOrientation( UINT *args )
+{
+    return NtUserGetPointerDeviceOrientation( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerFrameTimes( UINT *args )
+{
+    return NtUserGetPointerFrameTimes( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerIdForPromotion( UINT *args )
+{
+    return NtUserGetPointerIdForPromotion();
+}
+
+NTSTATUS WINAPI wow64_NtUserGetPointerProprietaryId( UINT *args )
+{
+    return NtUserGetPointerProprietaryId( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetProcessUIContextInformation( UINT *args )
+{
+    return NtUserGetProcessUIContextInformation( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetProp2( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    void *name = get_ptr( &args );
+
+    return HandleToUlong( NtUserGetProp2( hwnd, name ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetRequiredCursorSizes( UINT *args )
+{
+    UINT *sizes = get_ptr( &args );
+    UINT *count = get_ptr( &args );
+
+    return NtUserGetRequiredCursorSizes( sizes, count );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetResizeDCompositionSynchronizationObject( UINT *args )
+{
+    return NtUserGetResizeDCompositionSynchronizationObject( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetSharedWindowData( UINT *args )
+{
+    return NtUserGetSharedWindowData( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetSysMenuOffset( UINT *args )
+{
+    return NtUserGetSysMenuOffset( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetSystemContentRects( UINT *args )
+{
+    return NtUserGetSystemContentRects( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetTouchValidationStatus( UINT *args )
+{
+    return NtUserGetTouchValidationStatus( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetUniformSpaceMapping( UINT *args )
+{
+    return NtUserGetUniformSpaceMapping( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWOWClass( UINT *args )
+{
+    /* FIXME: 32-bit callers are refused; the result and the last error of the refusal are not measured */
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWinStationInfo( UINT *args )
+{
+    return NtUserGetWinStationInfo( args[0] );
+}
+
+typedef struct
+{
+    DWORD Attribute;
+    ULONG Data;
+    ULONG DataSize;
+} COMPOSITION_REQUEST32;
+
+typedef struct
+{
+    DWORD Attribute;
+    void *Data;
+    SIZE_T DataSize;
+} COMPOSITION_REQUEST;
+
+static ULONG_PTR composition_request_32to64( COMPOSITION_REQUEST *request, const COMPOSITION_REQUEST32 *request32 )
+{
+    if (!request32) return 0;
+    request->Attribute = request32->Attribute;
+    request->Data = ULongToPtr( request32->Data );
+    request->DataSize = request32->DataSize;
+    return (ULONG_PTR)request;
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowCompositionAttribute( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    const COMPOSITION_REQUEST32 *request32 = get_ptr( &args );
+    COMPOSITION_REQUEST request;
+
+    return NtUserGetWindowCompositionAttribute( (ULONG_PTR)hwnd, composition_request_32to64( &request, request32 ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowCompositionInfo( UINT *args )
+{
+    return NtUserGetWindowCompositionInfo( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetWindowTrackInfoAsync( UINT *args )
+{
+    return NtUserGetWindowTrackInfoAsync( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserHandleDelegatedInput( UINT *args )
+{
+    MSG msg;
+
+    return NtUserHandleDelegatedInput( (ULONG_PTR)msg_32to64( &msg, UlongToPtr( args[0] )), args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserHandleSystemThreadCreationFailure( UINT *args )
+{
+    return NtUserHandleSystemThreadCreationFailure();
+}
+
+NTSTATUS WINAPI wow64_NtUserHardErrorControl( UINT *args )
+{
+    /* FIXME: 32-bit callers are refused; the result and the last error of the refusal are not measured */
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserHideCursorNoCapture( UINT *args )
+{
+    return NtUserHideCursorNoCapture();
+}
+
+NTSTATUS WINAPI wow64_NtUserHidePointerContactVisualization( UINT *args )
+{
+    return NtUserHidePointerContactVisualization( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserHwndQueryRedirectionInfo( UINT *args )
+{
+    return NtUserHwndQueryRedirectionInfo( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtUserHwndSetRedirectionInfo( UINT *args )
+{
+    return NtUserHwndSetRedirectionInfo( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtUserInitAnsiOem( UINT *args )
+{
+    return NtUserInitAnsiOem( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserInitializeGenericHidInjection( UINT *args )
+{
+    const struct
+    {
+        USHORT VendorID;
+        USHORT ProductID;
+        USHORT VersionNumber;
+        GUID ContainerID;
+        ULONG DeviceParent;
+        ULONG ReportDescriptor;
+        USHORT ReportDescriptorLength;
+        ULONG FeatureReport;
+        USHORT FeatureReportLength;
+    } *props32 = get_ptr( &args );
+    ULONG *device32 = get_ptr( &args );
+    RIMIDE_GENERIC_HID_DEVICE_PROPERTIES props;
+    HANDLE device = NULL;
+
+    if (!props32 || !device32) return NtUserInitializeGenericHidInjection( NULL, NULL );
+    props.VendorID = props32->VendorID;
+    props.ProductID = props32->ProductID;
+    props.VersionNumber = props32->VersionNumber;
+    props.ContainerID = props32->ContainerID;
+    props.DeviceParent = LongToHandle( props32->DeviceParent );
+    props.ReportDescriptor = ULongToPtr( props32->ReportDescriptor );
+    props.ReportDescriptorLength = props32->ReportDescriptorLength;
+    props.FeatureReport = ULongToPtr( props32->FeatureReport );
+    props.FeatureReportLength = props32->FeatureReportLength;
+    if (!NtUserInitializeGenericHidInjection( &props, &device )) return FALSE;
+    *device32 = HandleToUlong( device );
+    return TRUE;
+}
+
+NTSTATUS WINAPI wow64_NtUserInitializeInputDeviceInjection( UINT *args )
+{
+    USHORT page = get_ulong( &args );
+    USHORT usage = get_ulong( &args );
+    const USAGE_PROPERTIES *usages = get_ptr( &args );
+    ULONG count = get_ulong( &args );
+    HMONITOR monitor = get_handle( &args );
+    DWORD visual_mode = get_ulong( &args );
+    ULONG *device32 = get_ptr( &args );
+    HANDLE device = NULL;
+
+    if (!device32) return NtUserInitializeInputDeviceInjection( page, usage, usages, count, monitor, visual_mode, NULL );
+    if (!NtUserInitializeInputDeviceInjection( page, usage, usages, count, monitor, visual_mode, &device )) return FALSE;
+    *device32 = HandleToUlong( device );
+    return TRUE;
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectDeviceInput( UINT *args )
+{
+    HANDLE device = get_handle( &args );
+    const INPUT_INJECTION_VALUE *values = get_ptr( &args );
+    UINT32 count = get_ulong( &args );
+
+    return NtUserInjectDeviceInput( device, values, count );
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectGenericHidInput( UINT *args )
+{
+    HANDLE device = get_handle( &args );
+    const UCHAR *report = get_ptr( &args );
+    ULONG length = get_ulong( &args );
+
+    return NtUserInjectGenericHidInput( device, report, length );
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectGesture( UINT *args )
+{
+    return NtUserInjectGesture( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectKeyboardInput( UINT *args )
+{
+    const KEYBDINPUT32 *inputs32 = get_ptr( &args );
+    UINT32 count = get_ulong( &args );
+    KEYBDINPUT *inputs;
+    UINT32 i;
+
+    if (!inputs32 || !count) return NtUserInjectKeyboardInput( NULL, count );
+    if (!(inputs = Wow64AllocateTemp( (SIZE_T)count * sizeof(*inputs) ))) return FALSE;
+    for (i = 0; i < count; i++)
+    {
+        inputs[i].wVk = inputs32[i].wVk;
+        inputs[i].wScan = inputs32[i].wScan;
+        inputs[i].dwFlags = inputs32[i].dwFlags;
+        inputs[i].time = inputs32[i].time;
+        inputs[i].dwExtraInfo = inputs32[i].dwExtraInfo;
+    }
+    return NtUserInjectKeyboardInput( inputs, count );
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectMouseInput( UINT *args )
+{
+    const MOUSEINPUT32 *inputs32 = get_ptr( &args );
+    UINT32 count = get_ulong( &args );
+    MOUSEINPUT *inputs;
+    UINT32 i;
+
+    if (!inputs32 || !count) return NtUserInjectMouseInput( NULL, count );
+    if (!(inputs = Wow64AllocateTemp( (SIZE_T)count * sizeof(*inputs) ))) return FALSE;
+    for (i = 0; i < count; i++)
+    {
+        inputs[i].dx = inputs32[i].dx;
+        inputs[i].dy = inputs32[i].dy;
+        inputs[i].mouseData = inputs32[i].mouseData;
+        inputs[i].dwFlags = inputs32[i].dwFlags;
+        inputs[i].time = inputs32[i].time;
+        inputs[i].dwExtraInfo = inputs32[i].dwExtraInfo;
+    }
+    return NtUserInjectMouseInput( inputs, count );
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectPointerInput( UINT *args )
+{
+    HSYNTHETICPOINTERDEVICE device = get_handle( &args );
+    const POINTER_TYPE_INFO32 *info32 = get_ptr( &args );
+    UINT32 count = get_ulong( &args );
+    POINTER_TYPE_INFO *info;
+    UINT32 i;
+
+    if (!info32 || !count || count > MAX_TOUCH_COUNT) return NtUserInjectPointerInput( device, NULL, count );
+    if (!(info = Wow64AllocateTemp( (SIZE_T)count * sizeof(*info) ))) return FALSE;
+    for (i = 0; i < count; i++)
+    {
+        memset( &info[i], 0, sizeof(info[i]) );
+        info[i].type = info32[i].type;
+        if (info32[i].type == PT_PEN)
+        {
+            pointer_info_32to64( &info[i].penInfo.pointerInfo, &info32[i].penInfo.pointerInfo );
+            info[i].penInfo.penFlags = info32[i].penInfo.penFlags;
+            info[i].penInfo.penMask = info32[i].penInfo.penMask;
+            info[i].penInfo.pressure = info32[i].penInfo.pressure;
+            info[i].penInfo.rotation = info32[i].penInfo.rotation;
+            info[i].penInfo.tiltX = info32[i].penInfo.tiltX;
+            info[i].penInfo.tiltY = info32[i].penInfo.tiltY;
+        }
+        else touch_info_32to64( &info[i].touchInfo, &info32[i].touchInfo );
+    }
+    return NtUserInjectPointerInput( device, info, count );
+}
+
+NTSTATUS WINAPI wow64_NtUserInjectTouchpadAction( UINT *args )
+{
+    HSYNTHETICPOINTERDEVICE device = get_handle( &args );
+    TOUCHPAD_ACTION action = get_ulong( &args );
+
+    return NtUserInjectTouchpadAction( device, action );
+}
+
+NTSTATUS WINAPI wow64_NtUserInteractiveControlQueryUsage( UINT *args )
+{
+    return NtUserInteractiveControlQueryUsage( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtUserInternalToUnicode( UINT *args )
+{
+    return NtUserInternalToUnicode( args[0], args[1], args[2], args[3], args[4], args[5] );
+}
+
+NTSTATUS WINAPI wow64_NtUserLW_LoadFonts( UINT *args )
+{
+    return NtUserLW_LoadFonts( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserLayoutCompleted( UINT *args )
+{
+    return NtUserLayoutCompleted( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserLinkDpiCursor( UINT *args )
+{
+    HCURSOR cursor = get_handle( &args );
+    HCURSOR dpi_cursor = get_handle( &args );
+    UINT dpi = get_ulong( &args );
+
+    return NtUserLinkDpiCursor( cursor, dpi_cursor, dpi );
+}
+
+NTSTATUS WINAPI wow64_NtUserLoadCursorsAndIcons( UINT *args )
+{
+    return NtUserLoadCursorsAndIcons();
+}
+
+NTSTATUS WINAPI wow64_NtUserLoadUserApiHook( UINT *args )
+{
+    return NtUserLoadUserApiHook();
+}
+
+NTSTATUS WINAPI wow64_NtUserLockCursor( UINT *args )
+{
+    const RECT *rect = get_ptr( &args );
+
+    return NtUserLockCursor( rect );
+}
+
+NTSTATUS WINAPI wow64_NtUserMNDragLeave( UINT *args )
+{
+    return NtUserMNDragLeave();
+}
+
+NTSTATUS WINAPI wow64_NtUserMNDragOver( UINT *args )
+{
+    const POINT *pt = get_ptr( &args );
+    /* FIXME: the drag-over layout is not measured; the kernel's flags, menu, item and window are converted */
+    struct
+    {
+        DWORD flags;
+        ULONG menu;
+        UINT item;
+        ULONG notify;
+    } *info32 = get_ptr( &args );
+    struct
+    {
+        DWORD flags;
+        HMENU menu;
+        UINT item;
+        HWND notify;
+    } info;
+
+    if (!NtUserMNDragOver( pt, &info )) return FALSE;
+    info32->flags = info.flags;
+    info32->menu = HandleToUlong( info.menu );
+    info32->item = info.item;
+    info32->notify = HandleToUlong( info.notify );
+    return TRUE;
+}
+
+NTSTATUS WINAPI wow64_NtUserMagControl( UINT *args )
+{
+    return NtUserMagControl( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserMagGetContextInformation( UINT *args )
+{
+    return NtUserMagGetContextInformation( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtUserMagSetContextInformation( UINT *args )
+{
+    return NtUserMagSetContextInformation( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtUserMapDesktopObject( UINT *args )
+{
+    HANDLE handle = get_handle( &args );
+
+    return PtrToUlong( NtUserMapDesktopObject( handle ));
+}
+
+NTSTATUS WINAPI wow64_NtUserMapPointsByVisualIdentifier( UINT *args )
+{
+    return NtUserMapPointsByVisualIdentifier( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtUserMinInitialize( UINT *args )
+{
+    return NtUserMinInitialize( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserNavigateFocus( UINT *args )
+{
+    return NtUserNavigateFocus( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserNlsKbdSendIMENotification( UINT *args )
+{
+    return NtUserNlsKbdSendIMENotification( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserNotifyOverlayWindow( UINT *args )
+{
+    return NtUserNotifyOverlayWindow( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserNotifyProcessCreate( UINT *args )
+{
+    /* FIXME: 32-bit callers are refused; the result and the last error of the refusal are not measured */
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserPaintMonitor( UINT *args )
+{
+    return NtUserPaintMonitor( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserPostKeyboardInputMessage( UINT *args )
+{
+    return NtUserPostKeyboardInputMessage( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserPrepareForLogoff( UINT *args )
+{
+    return NtUserPrepareForLogoff();
+}
+
+NTSTATUS WINAPI wow64_NtUserProcessInkFeedbackCommand( UINT *args )
+{
+    return NtUserProcessInkFeedbackCommand( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserPromoteMouseInPointer( UINT *args )
+{
+    return NtUserPromoteMouseInPointer( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserPromotePointer( UINT *args )
+{
+    return NtUserPromotePointer( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserPromotePrimaryPointerToDrag( UINT *args )
+{
+    return NtUserPromotePrimaryPointerToDrag();
+}
+
+NTSTATUS WINAPI wow64_NtUserQueryBSDRWindow( UINT *args )
+{
+    return HandleToUlong( NtUserQueryBSDRWindow() );
+}
+
+NTSTATUS WINAPI wow64_NtUserQueryInformationThread( UINT *args )
+{
+    /* FIXME: 32-bit callers are refused; the result and the last error of the refusal are not measured */
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserRaiseLowerShellWindow( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    ULONG raise = get_ulong( &args );
+
+    return NtUserRaiseLowerShellWindow( hwnd, raise );
+}
+
+NTSTATUS WINAPI wow64_NtUserReassociateQueueEventCompletionPacket( UINT *args )
+{
+    return NtUserReassociateQueueEventCompletionPacket();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterBSDRWindow( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    ULONG_PTR value = get_ulong( &args );
+
+    return NtUserRegisterBSDRWindow( hwnd, value );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterCoreMessagingEndPoint( UINT *args )
+{
+    return NtUserRegisterCoreMessagingEndPoint();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterDManipHook( UINT *args )
+{
+    return NtUserRegisterDManipHook();
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterEdgy( UINT *args )
+{
+    return NtUserRegisterEdgy( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterErrorReportingDialog( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    DWORD flags = get_ulong( &args );
+
+    return NtUserRegisterErrorReportingDialog( hwnd, flags );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterForCustomDockTargets( UINT *args )
+{
+    return NtUserRegisterForCustomDockTargets( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterLPK( UINT *args )
+{
+    return NtUserRegisterLPK( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterManipulationThread( UINT *args )
+{
+    return NtUserRegisterManipulationThread( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterSessionPort( UINT *args )
+{
+    HANDLE port = get_handle( &args );
+
+    return NtUserRegisterSessionPort( port );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterSiblingFrostWindow( UINT *args )
+{
+    HWND sibling = get_handle( &args );
+    HWND frost = get_handle( &args );
+
+    return NtUserRegisterSiblingFrostWindow( sibling, frost );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterUserApiHook( UINT *args )
+{
+    UNICODE_STRING32 *module32 = get_ptr( &args );
+    UNICODE_STRING32 *function32 = get_ptr( &args );
+    UNICODE_STRING32 *wow_module32 = get_ptr( &args );
+    UNICODE_STRING32 *wow_function32 = get_ptr( &args );
+    UNICODE_STRING module, function, wow_module, wow_function;
+
+    return NtUserRegisterUserApiHook( unicode_str_32to64( &module, module32 ),
+                                      unicode_str_32to64( &function, function32 ),
+                                      unicode_str_32to64( &wow_module, wow_module32 ),
+                                      unicode_str_32to64( &wow_function, wow_function32 ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserRegisterWindowArrangementCallout( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    BOOL reg = get_ulong( &args );
+
+    return NtUserRegisterWindowArrangementCallout( hwnd, reg );
+}
+
+NTSTATUS WINAPI wow64_NtUserReleaseDwmHitTestWaiters( UINT *args )
+{
+    return NtUserReleaseDwmHitTestWaiters();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteConnect( UINT *args )
+{
+    /* FIXME: 32-bit callers are refused; the result and the last error of the refusal are not measured */
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteConnectState( UINT *args )
+{
+    return NtUserRemoteConnectState();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteConsoleShadowStop( UINT *args )
+{
+    return NtUserRemoteConsoleShadowStop();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteDisconnect( UINT *args )
+{
+    return NtUserRemoteDisconnect();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteNotify( UINT *args )
+{
+    /* FIXME: the notification layout is not measured, so a 32-bit one is passed on unconverted */
+    void *notification = get_ptr( &args );
+
+    return NtUserRemoteNotify( notification );
+}
+
+NTSTATUS WINAPI wow64_NtUserRemotePassthruDisable( UINT *args )
+{
+    return NtUserRemotePassthruDisable();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemotePassthruEnable( UINT *args )
+{
+    return NtUserRemotePassthruEnable();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteReconnect( UINT *args )
+{
+    /* FIXME: the reconnect data layout is not measured, so 32-bit data is passed on unconverted */
+    void *data = get_ptr( &args );
+
+    return NtUserRemoteReconnect( data );
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteRedrawRectangle( UINT *args )
+{
+    /* FIXME: 32-bit callers are refused; the result and the last error of the refusal are not measured */
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteRedrawScreen( UINT *args )
+{
+    /* FIXME: 32-bit callers are refused; the result and the last error of the refusal are not measured */
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteShadowCleanup( UINT *args )
+{
+    void *data = get_ptr( &args );
+    ULONG size = get_ulong( &args );
+
+    return NtUserRemoteShadowCleanup( data, size );
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteShadowSetup( UINT *args )
+{
+    return NtUserRemoteShadowSetup();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteShadowStart( UINT *args )
+{
+    void *data = get_ptr( &args );
+    ULONG size = get_ulong( &args );
+
+    return NtUserRemoteShadowStart( data, size );
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteShadowStop( UINT *args )
+{
+    return NtUserRemoteShadowStop();
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteStopScreenUpdates( UINT *args )
+{
+    /* FIXME: 32-bit callers are refused; the result and the last error of the refusal are not measured */
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoteThinwireStats( UINT *args )
+{
+    return NtUserRemoteThinwireStats( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoveInjectionDevice( UINT *args )
+{
+    HSYNTHETICPOINTERDEVICE device = get_handle( &args );
+
+    return NtUserRemoveInjectionDevice( device );
+}
+
+NTSTATUS WINAPI wow64_NtUserRemoveVisualIdentifier( UINT *args )
+{
+    return NtUserRemoveVisualIdentifier( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserReportInertia( UINT *args )
+{
+    return NtUserReportInertia( args[0], args[1], args[2], args[3], args[4], args[5] );
+}
+
+NTSTATUS WINAPI wow64_NtUserResolveDesktopForWOW( UINT *args )
+{
+    return NtUserResolveDesktopForWOW( args[0] );
 }
 
 NTSTATUS WINAPI wow64_NtUserSBGetParms( UINT *args )
@@ -6460,93 +8197,1820 @@ NTSTATUS WINAPI wow64_NtUserSBGetParms( UINT *args )
     return NtUserSBGetParms( hwnd, bar, data, info );
 }
 
-NTSTATUS WINAPI wow64_NtUserSetScrollBarInfo( UINT *args )
+NTSTATUS WINAPI wow64_NtUserScaleSystemMetricForDPIWithoutCache( UINT *args )
+{
+    return NtUserScaleSystemMetricForDPIWithoutCache( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSendEventMessage( UINT *args )
+{
+    return NtUserSendEventMessage( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSendInteractiveControlHapticsReport( UINT *args )
+{
+    return NtUserSendInteractiveControlHapticsReport( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetActivationFilter( UINT *args )
+{
+    return NtUserSetActivationFilter( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetActiveProcessForMonitor( UINT *args )
+{
+    return NtUserSetActiveProcessForMonitor( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetAdditionalPowerThrottlingProcess( UINT *args )
+{
+    HANDLE process = get_handle( &args );
+    ULONG throttle = get_ulong( &args );
+    void *reserved = get_ptr( &args );
+
+    return NtUserSetAdditionalPowerThrottlingProcess( process, throttle, reserved );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetAppImeLevel( UINT *args )
 {
     HWND hwnd = get_handle( &args );
-    LONG id = get_ulong( &args );
-    void *info = get_ptr( &args );
+    DWORD level = get_ulong( &args );
 
-    return NtUserSetScrollBarInfo( hwnd, id, info );
+    return NtUserSetAppImeLevel( hwnd, level );
 }
 
-NTSTATUS WINAPI wow64_NtUserSetWindowsHookAW( UINT *args )
+NTSTATUS WINAPI wow64_NtUserSetAutoRotation( UINT *args )
 {
-    INT id = get_ulong( &args );
-    HOOKPROC proc = get_ptr( &args );
-    BOOL ansi = get_ulong( &args );
-
-    return HandleToUlong( NtUserSetWindowsHookAW( id, proc, ansi ));
+    return NtUserSetAutoRotation( args[0] );
 }
 
-NTSTATUS WINAPI wow64_NtUserConvertMemHandle( UINT *args )
+NTSTATUS WINAPI wow64_NtUserSetBridgeWindowChild( UINT *args )
 {
-    void *data = get_ptr( &args );
-    DWORD size = get_ulong( &args );
-
-    return HandleToUlong( NtUserConvertMemHandle( data, size ));
+    return NtUserSetBridgeWindowChild( args[0], args[1] );
 }
 
-NTSTATUS WINAPI wow64_NtUserCreateLocalMemHandle( UINT *args )
-{
-    HANDLE mem = get_handle( &args );
-    void *data = get_ptr( &args );
-    DWORD size = get_ulong( &args );
-    DWORD *ret_size = get_ptr( &args );
-
-    return NtUserCreateLocalMemHandle( mem, data, size, ret_size );
-}
-
-NTSTATUS WINAPI wow64_NtUserGetAltTabInfo( UINT *args )
+NTSTATUS WINAPI wow64_NtUserSetBrokeredForeground( UINT *args )
 {
     HWND hwnd = get_handle( &args );
-    INT item = get_ulong( &args );
-    void *info = get_ptr( &args );
-    WCHAR *text = get_ptr( &args );
+
+    return NtUserSetBrokeredForeground( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCalibrationData( UINT *args )
+{
+    return NtUserSetCalibrationData( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCancelRotationDelayHintWindow( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserSetCancelRotationDelayHintWindow( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCoreWindow( UINT *args )
+{
+    return NtUserSetCoreWindow( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCoreWindowPartner( UINT *args )
+{
+    return NtUserSetCoreWindowPartner( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCoveredWindowStates( UINT *args )
+{
+    void *states = get_ptr( &args );
+    ULONG count = get_ulong( &args );
+    void *reserved = get_ptr( &args );
+
+    return NtUserSetCoveredWindowStates( states, count, reserved );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetCursorIconDataEx( UINT *args )
+{
+    return set_cursor_icon_data( args, TRUE );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDesktopColorTransform( UINT *args )
+{
+    return NtUserSetDesktopColorTransform( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDesktopVisualInputSink( UINT *args )
+{
+    return NtUserSetDesktopVisualInputSink( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDisplayMapping( UINT *args )
+{
+    return NtUserSetDisplayMapping( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDpiForWindow( UINT *args )
+{
+    return NtUserSetDpiForWindow( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetFeatureReportResponse( UINT *args )
+{
+    HANDLE device = get_handle( &args );
+    const INPUT_INJECTION_VALUE *values = get_ptr( &args );
+    UINT32 count = get_ulong( &args );
+
+    return NtUserSetFeatureReportResponse( device, values, count );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetForegroundRedirectionForActivationObject( UINT *args )
+{
+    return NtUserSetForegroundRedirectionForActivationObject( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetForegroundWindowForApplication( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+
+    return NtUserSetForegroundWindowForApplication( hwnd );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetFullscreenMagnifierOffsetsDWMUpdated( UINT *args )
+{
+    return NtUserSetFullscreenMagnifierOffsetsDWMUpdated( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetImeInfoEx( UINT *args )
+{
+    return NtUserSetImeInfoEx( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetImeOwnerWindow( UINT *args )
+{
+    HWND ime = get_handle( &args );
+    HWND owner = get_handle( &args );
+
+    return NtUserSetImeOwnerWindow( ime, owner );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetInformationThread( UINT *args )
+{
+    /* FIXME: 32-bit callers are refused; the result and the last error of the refusal are not measured */
+    return 0;
+}
+
+NTSTATUS WINAPI wow64_NtUserSetInputServiceState( UINT *args )
+{
+    return NtUserSetInputServiceState( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetInteractiveControlFocus( UINT *args )
+{
+    return NtUserSetInteractiveControlFocus( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetInteractiveCtrlRotationAngle( UINT *args )
+{
+    return NtUserSetInteractiveCtrlRotationAngle( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetMagnificationDesktopMagnifierOffsetsDWMUpdated( UINT *args )
+{
+    return NtUserSetMagnificationDesktopMagnifierOffsetsDWMUpdated( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetManipulationInputTarget( UINT *args )
+{
+    return NtUserSetManipulationInputTarget( args[0], args[1], args[2], args[3], args[4], args[5] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetMirrorRendering( UINT *args )
+{
+    return NtUserSetMirrorRendering( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetModernAppWindow( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    HWND partner = get_handle( &args );
+
+    return NtUserSetModernAppWindow( hwnd, partner );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetMonitorWorkArea( UINT *args )
+{
+    return NtUserSetMonitorWorkArea( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetProcessUIAccessZorder( UINT *args )
+{
+    return NtUserSetProcessUIAccessZorder();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetProcessWin32Capabilities( UINT *args )
+{
+    return NtUserSetProcessWin32Capabilities();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetProp2( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    void *name = get_ptr( &args );
+    HANDLE data = get_handle( &args );
+
+    return NtUserSetProp2( hwnd, name, data );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetSensorPresence( UINT *args )
+{
+    return NtUserSetSensorPresence( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetSharedWindowData( UINT *args )
+{
+    return NtUserSetSharedWindowData( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetShellSpecialWindow( UINT *args )
+{
+    return NtUserSetShellSpecialWindow();
+}
+
+NTSTATUS WINAPI wow64_NtUserSetSystemContentRects( UINT *args )
+{
+    return NtUserSetSystemContentRects( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetTSFEventState( UINT *args )
+{
+    return NtUserSetTSFEventState( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetTargetForResourceBrokering( UINT *args )
+{
+    return NtUserSetTargetForResourceBrokering( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetThreadInputBlocked( UINT *args )
+{
+    return NtUserSetThreadInputBlocked( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetThreadLayoutHandles( UINT *args )
+{
+    return NtUserSetThreadLayoutHandles( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetThreadQueueMergeSetting( UINT *args )
+{
+    return NtUserSetThreadQueueMergeSetting( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetUserObjectCapability( UINT *args )
+{
+    HANDLE object = get_handle( &args );
+    ULONG capability = get_ulong( &args );
+    ULONG enable = get_ulong( &args );
+    void *reserved = get_ptr( &args );
+
+    return NtUserSetUserObjectCapability( object, capability, enable, reserved );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWaitForQueueAttach( UINT *args )
+{
+    return NtUserSetWaitForQueueAttach( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWatermarkStrings( UINT *args )
+{
+    UNICODE_STRING32 *str32 = get_ptr( &args );
+    UNICODE_STRING str;
+
+    return NtUserSetWatermarkStrings( unicode_str_32to64( &str, str32 ));
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowCompositionAttribute( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    const COMPOSITION_REQUEST32 *request32 = get_ptr( &args );
+    COMPOSITION_REQUEST request;
+
+    return NtUserSetWindowCompositionAttribute( (ULONG_PTR)hwnd, composition_request_32to64( &request, request32 ) );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowCompositionTransition( UINT *args )
+{
+    return NtUserSetWindowCompositionTransition( args[0], args[1], args[2], args[3], args[4], args[5], args[6] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowMessageCapability( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    ULONG message = get_ulong( &args );
+    ULONG capability = get_ulong( &args );
+    void *reserved = get_ptr( &args );
+
+    return NtUserSetWindowMessageCapability( hwnd, message, capability, reserved );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetWindowShowState( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    UINT show_state = get_ulong( &args );
+    const RECT *rect = get_ptr( &args );
+    DWORD flags = get_ulong( &args );
+
+    return NtUserSetWindowShowState( hwnd, show_state, rect, flags );
+}
+
+NTSTATUS WINAPI wow64_NtUserShellForegroundBoostProcess( UINT *args )
+{
+    HANDLE process = get_handle( &args );
+    ULONG boost = get_ulong( &args );
+
+    return NtUserShellForegroundBoostProcess( process, boost );
+}
+
+NTSTATUS WINAPI wow64_NtUserShellHandwritingDelegateInput( UINT *args )
+{
+    return NtUserShellHandwritingDelegateInput( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserShellHandwritingHandleDelegatedInput( UINT *args )
+{
+    return NtUserShellHandwritingHandleDelegatedInput( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserShellHandwritingUndelegateInput( UINT *args )
+{
+    return NtUserShellHandwritingUndelegateInput( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserShellMigrateWindow( UINT *args )
+{
+    return NtUserShellMigrateWindow( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserShellRegisterHotKey( UINT *args )
+{
+    return NtUserShellRegisterHotKey( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtUserShellSetWindowPos( UINT *args )
+{
+    return NtUserShellSetWindowPos( args[0], args[1], args[2], args[3], args[4], args[5] );
+}
+
+NTSTATUS WINAPI wow64_NtUserShowStartGlass( UINT *args )
+{
+    return NtUserShowStartGlass( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserShowSystemCursor( UINT *args )
+{
+    return NtUserShowSystemCursor( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserSignalRedirectionStartComplete( UINT *args )
+{
+    return NtUserSignalRedirectionStartComplete();
+}
+
+NTSTATUS WINAPI wow64_NtUserSlicerControl( UINT *args )
+{
+    return NtUserSlicerControl( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtUserStopAndEndInertia( UINT *args )
+{
+    return NtUserStopAndEndInertia( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserTransformPoint( UINT *args )
+{
+    return NtUserTransformPoint( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtUserTransformRect( UINT *args )
+{
+    return NtUserTransformRect( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtUserUndelegateInput( UINT *args )
+{
+    return NtUserUndelegateInput( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserUnregisterSessionPort( UINT *args )
+{
+    return NtUserUnregisterSessionPort();
+}
+
+NTSTATUS WINAPI wow64_NtUserUnregisterUserApiHook( UINT *args )
+{
+    return NtUserUnregisterUserApiHook();
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateDefaultDesktopThumbnail( UINT *args )
+{
+    return NtUserUpdateDefaultDesktopThumbnail( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateInstance( UINT *args )
+{
+    return NtUserUpdateInstance( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdatePerUserImmEnabling( UINT *args )
+{
+    return NtUserUpdatePerUserImmEnabling();
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateWindowInputSinkHints( UINT *args )
+{
+    return NtUserUpdateWindowInputSinkHints( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateWindowTrackingInfo( UINT *args )
+{
+    return NtUserUpdateWindowTrackingInfo( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtUserUpdateWindows( UINT *args )
+{
+    return NtUserUpdateWindows( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUserUserPowerCalloutWorker( UINT *args )
+{
+    return NtUserUserPowerCalloutWorker();
+}
+
+NTSTATUS WINAPI wow64_NtUserValidateTimerCallback( UINT *args )
+{
+    return NtUserValidateTimerCallback( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserWaitForRedirectionStartComplete( UINT *args )
+{
+    return NtUserWaitForRedirectionStartComplete();
+}
+
+NTSTATUS WINAPI wow64_NtUserWakeRITForShutdown( UINT *args )
+{
+    return NtUserWakeRITForShutdown();
+}
+
+NTSTATUS WINAPI wow64_NtUserLockWorkStation( UINT *args )
+{
+    return NtUserLockWorkStation();
+}
+
+NTSTATUS WINAPI wow64_NtUserIsMouseInputEnabled( UINT *args )
+{
+    return NtUserIsMouseInputEnabled();
+}
+
+NTSTATUS WINAPI wow64_NtBindCompositionSurface( UINT *args )
+{
+    return NtBindCompositionSurface( args[0], args[1], args[2], args[3], args[4], args[5] );
+}
+
+NTSTATUS WINAPI wow64_NtCompositionSetDropTarget( UINT *args )
+{
+    return NtCompositionSetDropTarget( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtCompositorNotifyExitWindows( UINT *args )
+{
+    return NtCompositorNotifyExitWindows();
+}
+
+NTSTATUS WINAPI wow64_NtConfigureInputSpace( UINT *args )
+{
+    return NtConfigureInputSpace( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtConfirmCompositionSurfaceIndependentFlipEntry( UINT *args )
+{
+    return NtConfirmCompositionSurfaceIndependentFlipEntry( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtCreateImplicitCompositionInputSink( UINT *args )
+{
+    const void *desc = get_ptr( &args );
+    ULONG *handle32 = get_ptr( &args );
+    HANDLE handle = 0;
+    NTSTATUS status = NtCreateImplicitCompositionInputSink( desc, handle32 ? &handle : NULL );
+
+    if (handle32) *handle32 = HandleToULong( handle );
+    return status;
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionAddCrossDeviceVisualChild( UINT *args )
+{
+    return NtDCompositionAddCrossDeviceVisualChild( args[0], args[1], args[2], args[3], args[4], args[5], args[6] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionBeginFrame( UINT *args )
+{
+    return NtDCompositionBeginFrame( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionBoostCompositorClock( UINT *args )
+{
+    BOOL enable = get_ulong( &args );
+
+    return NtDCompositionBoostCompositorClock( enable );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionCommitSynchronizationObject( UINT *args )
+{
+    return NtDCompositionCommitSynchronizationObject( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionConfirmFrame( UINT *args )
+{
+    return NtDCompositionConfirmFrame( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionConnectPipe( UINT *args )
+{
+    return NtDCompositionConnectPipe( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionCreateAndBindSharedSection( UINT *args )
+{
+    return NtDCompositionCreateAndBindSharedSection( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionCreateBufferCollection( UINT *args )
+{
+    void *reserved1 = get_ptr( &args );
+    void *reserved2 = get_ptr( &args );
+    void *reserved3 = get_ptr( &args );
+    void *reserved4 = get_ptr( &args );
+    void *reserved5 = get_ptr( &args );
+
+    return NtDCompositionCreateBufferCollection( reserved1, reserved2, reserved3, reserved4, reserved5 );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionCreateSharedResourceHandle( UINT *args )
+{
+    return NtDCompositionCreateSharedResourceHandle( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionCreateSynchronizationObject( UINT *args )
+{
+    return NtDCompositionCreateSynchronizationObject( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionDuplicateHandleToProcess( UINT *args )
+{
+    return NtDCompositionDuplicateHandleToProcess( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionDuplicateSwapchainHandleToDwm( UINT *args )
+{
+    return NtDCompositionDuplicateSwapchainHandleToDwm( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionEnableMMCSS( UINT *args )
+{
+    return NtDCompositionEnableMMCSS( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionGetBatchId( UINT *args )
+{
+    return NtDCompositionGetBatchId( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionGetChannels( UINT *args )
+{
+    return NtDCompositionGetChannels( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionGetConnectionBatch( UINT *args )
+{
+    return NtDCompositionGetConnectionBatch( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionGetDeletedResources( UINT *args )
+{
+    return NtDCompositionGetDeletedResources( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionGetFrameId( UINT *args )
+{
+    ULONG type = get_ulong( &args );
+    ULONG64 *frame_id = get_ptr( &args );
+
+    return NtDCompositionGetFrameId( type, frame_id );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionGetFrameIdFromBatchId( UINT *args )
+{
+    return NtDCompositionGetFrameIdFromBatchId( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionGetFrameLegacyTokens( UINT *args )
+{
+    return NtDCompositionGetFrameLegacyTokens( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionGetFrameStatistics( UINT *args )
+{
+    return NtDCompositionGetFrameStatistics( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionGetFrameSurfaceUpdates( UINT *args )
+{
+    return NtDCompositionGetFrameSurfaceUpdates( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionGetStatistics( UINT *args )
+{
+    ULONG frame_id = get_ulong( &args );
+    struct tagCOMPOSITION_FRAME_STATS *stats = get_ptr( &args );
     UINT count = get_ulong( &args );
-    BOOL ansi = get_ulong( &args );
+    struct tagCOMPOSITION_TARGET_ID *targets = get_ptr( &args );
+    UINT *actual = get_ptr( &args );
 
-    return NtUserGetAltTabInfo( hwnd, item, info, text, count, ansi );
+    return NtDCompositionGetStatistics( frame_id, stats, count, targets, actual );
 }
 
-NTSTATUS WINAPI wow64_NtUserGetImeHotKey( UINT *args )
+NTSTATUS WINAPI wow64_NtDCompositionGetTargetStatistics( UINT *args )
 {
-    DWORD id = get_ulong( &args );
-    UINT *modifiers = get_ptr( &args );
-    UINT *key = get_ptr( &args );
-    ULONG *hkl32 = get_ptr( &args );
+    ULONG frame_id = get_ulong( &args );
+    const struct tagCOMPOSITION_TARGET_ID *target = get_ptr( &args );
+    struct tagCOMPOSITION_TARGET_STATS *stats = get_ptr( &args );
 
-    HKL hkl = 0;
-    BOOL ret;
-
-    ret = NtUserGetImeHotKey( id, modifiers, key, hkl32 ? &hkl : NULL );
-    if (ret && hkl32) *hkl32 = HandleToUlong( hkl );
-    return ret;
+    return NtDCompositionGetTargetStatistics( frame_id, target, stats );
 }
 
-NTSTATUS WINAPI wow64_NtUserSetImeHotKey( UINT *args )
+NTSTATUS WINAPI wow64_NtDCompositionNotifySuperWetInkWork( UINT *args )
 {
-    DWORD id = get_ulong( &args );
-    UINT modifiers = get_ulong( &args );
-    UINT key = get_ulong( &args );
-    HKL hkl = get_handle( &args );
-    DWORD action = get_ulong( &args );
-
-    return NtUserSetImeHotKey( id, modifiers, key, hkl, action );
+    return NtDCompositionNotifySuperWetInkWork( args[0] );
 }
 
-NTSTATUS WINAPI wow64_NtUserLoadKeyboardLayoutEx( UINT *args )
+NTSTATUS WINAPI wow64_NtDCompositionRegisterThumbnailVisual( UINT *args )
 {
-    HANDLE file = get_handle( &args );
-    DWORD offset = get_ulong( &args );
-    void *tables = get_ptr( &args );
-    HKL old = get_handle( &args );
-    UNICODE_STRING32 *klid32 = get_ptr( &args );
-    DWORD hkl = get_ulong( &args );
-    UINT flags = get_ulong( &args );
-
-    UNICODE_STRING klid;
-
-    return HandleToUlong( NtUserLoadKeyboardLayoutEx( file, offset, tables, old, unicode_str_32to64( &klid, klid32 ),
-                                                      hkl, flags ));
+    return NtDCompositionRegisterThumbnailVisual( args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8] );
 }
-#endif
+
+NTSTATUS WINAPI wow64_NtDCompositionRegisterVirtualDesktopVisual( UINT *args )
+{
+    return NtDCompositionRegisterVirtualDesktopVisual( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionReleaseAllResources( UINT *args )
+{
+    return NtDCompositionReleaseAllResources( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionRemoveCrossDeviceVisualChild( UINT *args )
+{
+    return NtDCompositionRemoveCrossDeviceVisualChild( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionSendDwmLpcMessage( UINT *args )
+{
+    return NtDCompositionSendDwmLpcMessage( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionSetBlurredWallpaperSurface( UINT *args )
+{
+    return NtDCompositionSetBlurredWallpaperSurface( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionSetChannelCommitCompletionEvent( UINT *args )
+{
+    UINT channel = get_ulong( &args );
+    HANDLE event = get_handle( &args );
+    ULONG_PTR arg = get_ulong( &args );
+
+    return NtDCompositionSetChannelCommitCompletionEvent( channel, event, arg );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionSetChannelConnectionId( UINT *args )
+{
+    return NtDCompositionSetChannelConnectionId( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionSetChildRootVisual( UINT *args )
+{
+    return NtDCompositionSetChildRootVisual( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionSetDebugCounter( UINT *args )
+{
+    return NtDCompositionSetDebugCounter( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionSuspendAnimations( UINT *args )
+{
+    return NtDCompositionSuspendAnimations( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionSyncWait( UINT *args )
+{
+    void *reserved = get_ptr( &args );
+
+    return NtDCompositionSyncWait( reserved );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionSynchronize( UINT *args )
+{
+    return NtDCompositionSynchronize( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionTelemetrySetApplicationId( UINT *args )
+{
+    return NtDCompositionTelemetrySetApplicationId( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionUpdatePointerCapture( UINT *args )
+{
+    return NtDCompositionUpdatePointerCapture( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionWaitForChannel( UINT *args )
+{
+    return NtDCompositionWaitForChannel( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtDCompositionWaitForCompositorClock( UINT *args )
+{
+    UINT count = get_ulong( &args );
+    const ULONG *handles32 = get_ptr( &args );
+    DWORD timeout = get_ulong( &args );
+    HANDLE handles[32];
+    UINT i;
+
+    if (count > ARRAY_SIZE(handles) || (count && !handles32))
+        return NtDCompositionWaitForCompositorClock( count, NULL, timeout );
+    for (i = 0; i < count; i++) handles[i] = LongToHandle( handles32[i] );
+    return NtDCompositionWaitForCompositorClock( count, count ? handles : NULL, timeout );
+}
+
+NTSTATUS WINAPI wow64_NtDesktopCaptureBits( UINT *args )
+{
+    return NtDesktopCaptureBits( args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7] );
+}
+
+NTSTATUS WINAPI wow64_NtDuplicateCompositionInputSink( UINT *args )
+{
+    HANDLE sink = get_handle( &args );
+    ULONG *handle32 = get_ptr( &args );
+    HANDLE handle = 0;
+    NTSTATUS status = NtDuplicateCompositionInputSink( sink, handle32 ? &handle : NULL );
+
+    if (handle32) *handle32 = HandleToULong( handle );
+    return status;
+}
+
+NTSTATUS WINAPI wow64_NtDxgkCheckSinglePlaneForMultiPlaneOverlaySupport( UINT *args )
+{
+    return NtDxgkCheckSinglePlaneForMultiPlaneOverlaySupport( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkCreateTrackedWorkload( UINT *args )
+{
+    return NtDxgkCreateTrackedWorkload( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkDestroyTrackedWorkload( UINT *args )
+{
+    return NtDxgkDestroyTrackedWorkload( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkDispMgrOperation( UINT *args )
+{
+    return NtDxgkDispMgrOperation( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkDisplayMuxSwitchExecute( UINT *args )
+{
+    void *reserved = get_ptr( &args );
+
+    return NtDxgkDisplayMuxSwitchExecute( reserved );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkDisplayMuxSwitchFinish( UINT *args )
+{
+    void *reserved = get_ptr( &args );
+
+    return NtDxgkDisplayMuxSwitchFinish( reserved );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkDisplayMuxSwitchPrepare( UINT *args )
+{
+    void *reserved = get_ptr( &args );
+
+    return NtDxgkDisplayMuxSwitchPrepare( reserved );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkDisplayPortOperation( UINT *args )
+{
+    return NtDxgkDisplayPortOperation( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkDuplicateHandle( UINT *args )
+{
+    return NtDxgkDuplicateHandle( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkEnumProcesses( UINT *args )
+{
+    return NtDxgkEnumProcesses( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkGetAvailableTrackedWorkloadIndex( UINT *args )
+{
+    return NtDxgkGetAvailableTrackedWorkloadIndex( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkGetProcessList( UINT *args )
+{
+    return NtDxgkGetProcessList( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkGetProperties( UINT *args )
+{
+    return NtDxgkGetProperties( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkGetTrackedWorkloadStatistics( UINT *args )
+{
+    return NtDxgkGetTrackedWorkloadStatistics( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkPinResources( UINT *args )
+{
+    return NtDxgkPinResources( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkResetTrackedWorkloadStatistics( UINT *args )
+{
+    return NtDxgkResetTrackedWorkloadStatistics( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkSetProperties( UINT *args )
+{
+    return NtDxgkSetProperties( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkUnpinResources( UINT *args )
+{
+    return NtDxgkUnpinResources( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkUpdateTrackedWorkload( UINT *args )
+{
+    return NtDxgkUpdateTrackedWorkload( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtDxgkVailConnect( UINT *args )
+{
+    return NtDxgkVailConnect();
+}
+
+NTSTATUS WINAPI wow64_NtDxgkVailDisconnect( UINT *args )
+{
+    return NtDxgkVailDisconnect();
+}
+
+NTSTATUS WINAPI wow64_NtDxgkVailPromoteCompositionSurface( UINT *args )
+{
+    return NtDxgkVailPromoteCompositionSurface( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtEnableOneCoreTransformMode( UINT *args )
+{
+    return NtEnableOneCoreTransformMode();
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectAddContent( UINT *args )
+{
+    return NtFlipObjectAddContent( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectAddPoolBuffer( UINT *args )
+{
+    return NtFlipObjectAddPoolBuffer( args[0], args[1], args[2], args[3], args[4], args[5] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectConsumerAcquirePresent( UINT *args )
+{
+    return NtFlipObjectConsumerAcquirePresent( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectConsumerAdjustUsageReference( UINT *args )
+{
+    return NtFlipObjectConsumerAdjustUsageReference( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectConsumerBeginProcessPresent( UINT *args )
+{
+    return NtFlipObjectConsumerBeginProcessPresent( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectConsumerEndProcessPresent( UINT *args )
+{
+    return NtFlipObjectConsumerEndProcessPresent( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectConsumerPostMessage( UINT *args )
+{
+    return NtFlipObjectConsumerPostMessage( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectConsumerQueryBufferInfo( UINT *args )
+{
+    return NtFlipObjectConsumerQueryBufferInfo( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectCreate( UINT *args )
+{
+    return NtFlipObjectCreate( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectDisconnectEndpoint( UINT *args )
+{
+    return NtFlipObjectDisconnectEndpoint( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectEnablePresentStatisticsType( UINT *args )
+{
+    return NtFlipObjectEnablePresentStatisticsType( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectOpen( UINT *args )
+{
+    return NtFlipObjectOpen( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectPresentCancel( UINT *args )
+{
+    return NtFlipObjectPresentCancel( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectQueryBufferAvailableEvent( UINT *args )
+{
+    return NtFlipObjectQueryBufferAvailableEvent( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectQueryEndpointConnected( UINT *args )
+{
+    return NtFlipObjectQueryEndpointConnected( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectQueryLostEvent( UINT *args )
+{
+    return NtFlipObjectQueryLostEvent( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectQueryNextMessageToProducer( UINT *args )
+{
+    return NtFlipObjectQueryNextMessageToProducer( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectReadNextMessageToProducer( UINT *args )
+{
+    return NtFlipObjectReadNextMessageToProducer( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectRemoveContent( UINT *args )
+{
+    return NtFlipObjectRemoveContent( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectRemovePoolBuffer( UINT *args )
+{
+    return NtFlipObjectRemovePoolBuffer( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtFlipObjectSetContent( UINT *args )
+{
+    return NtFlipObjectSetContent( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtHWCursorUpdatePointer( UINT *args )
+{
+    return NtHWCursorUpdatePointer( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtInputSpaceRegionFromPoint( UINT *args )
+{
+    return NtInputSpaceRegionFromPoint( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtIsOneCoreTransformMode( UINT *args )
+{
+    return NtIsOneCoreTransformMode();
+}
+
+NTSTATUS WINAPI wow64_NtKSTInitialize( UINT *args )
+{
+    return NtKSTInitialize( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtKSTWait( UINT *args )
+{
+    return NtKSTWait();
+}
+
+NTSTATUS WINAPI wow64_NtMITAccessibilityTimerNotification( UINT *args )
+{
+    return NtMITAccessibilityTimerNotification( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtMITActivateInputProcessing( UINT *args )
+{
+    return NtMITActivateInputProcessing( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtMITConfigureVirtualTouchpad( UINT *args )
+{
+    return NtMITConfigureVirtualTouchpad( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtMITCoreMsgKOpenConnectionTo( UINT *args )
+{
+    return NtMITCoreMsgKOpenConnectionTo( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtMITDeactivateInputProcessing( UINT *args )
+{
+    return NtMITDeactivateInputProcessing();
+}
+
+NTSTATUS WINAPI wow64_NtMITDisableMouseIntercept( UINT *args )
+{
+    return NtMITDisableMouseIntercept();
+}
+
+NTSTATUS WINAPI wow64_NtMITDispatchCompletion( UINT *args )
+{
+    return NtMITDispatchCompletion( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtMITEnableMouseIntercept( UINT *args )
+{
+    return NtMITEnableMouseIntercept( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtMITGetCursorUpdateHandle( UINT *args )
+{
+    return NtMITGetCursorUpdateHandle();
+}
+
+NTSTATUS WINAPI wow64_NtMITInitMinuserThread( UINT *args )
+{
+    return NtMITInitMinuserThread( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtMITMinuserSetInputTransformOffset( UINT *args )
+{
+    return NtMITMinuserSetInputTransformOffset( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtMITMinuserWindowDestroyed( UINT *args )
+{
+    return NtMITMinuserWindowDestroyed( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtMITPostMouseInputMessage( UINT *args )
+{
+    return NtMITPostMouseInputMessage( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtMITPostThreadEventMessage( UINT *args )
+{
+    return NtMITPostThreadEventMessage( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtMITPostWindowEventMessage( UINT *args )
+{
+    return NtMITPostWindowEventMessage( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtMITPrepareReceiveInputMessage( UINT *args )
+{
+    return NtMITPrepareReceiveInputMessage( args[0], args[1], args[2], args[3], args[4], args[5] );
+}
+
+NTSTATUS WINAPI wow64_NtMITPrepareSendInputMessage( UINT *args )
+{
+    return NtMITPrepareSendInputMessage( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtMITProcessDelegateCapturedPointers( UINT *args )
+{
+    return NtMITProcessDelegateCapturedPointers( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtMITSetInputCallbacks( UINT *args )
+{
+    return NtMITSetInputCallbacks( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtMITSetInputDelegationMode( UINT *args )
+{
+    return NtMITSetInputDelegationMode( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtMITSetInputObservationState( UINT *args )
+{
+    return NtMITSetInputObservationState( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtMITSetKeyboardInputRoutingPolicy( UINT *args )
+{
+    return NtMITSetKeyboardInputRoutingPolicy( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtMITSetKeyboardOverriderState( UINT *args )
+{
+    return NtMITSetKeyboardOverriderState( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtMITSetLastInputRecipient( UINT *args )
+{
+    return NtMITSetLastInputRecipient( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtMITSynthesizeKeyboardInput( UINT *args )
+{
+    return NtMITSynthesizeKeyboardInput( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtMITSynthesizeMouseInput( UINT *args )
+{
+    return NtMITSynthesizeMouseInput( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtMITSynthesizeTouchInput( UINT *args )
+{
+    return NtMITSynthesizeTouchInput( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtMITUninitMinuserThread( UINT *args )
+{
+    return NtMITUninitMinuserThread();
+}
+
+NTSTATUS WINAPI wow64_NtMITUpdateInputGlobals( UINT *args )
+{
+    return NtMITUpdateInputGlobals( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtMapVisualRelativePoints( UINT *args )
+{
+    return NtMapVisualRelativePoints( args[0], args[1], args[2], args[3], args[4], args[5], args[6] );
+}
+
+NTSTATUS WINAPI wow64_NtMinGetInputTransform( UINT *args )
+{
+    return NtMinGetInputTransform( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtMinInteropCoreMessagingWithInput( UINT *args )
+{
+    return NtMinInteropCoreMessagingWithInput( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtMinQPeekForInput( UINT *args )
+{
+    return NtMinQPeekForInput( args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8] );
+}
+
+NTSTATUS WINAPI wow64_NtMinQSuspendInputProcessing( UINT *args )
+{
+    return NtMinQSuspendInputProcessing( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtMinQUpdateWakeMask( UINT *args )
+{
+    return NtMinQUpdateWakeMask( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreBeginLayoutUpdate( UINT *args )
+{
+    return NtModerncoreBeginLayoutUpdate( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreCreateDCompositionHwndTarget( UINT *args )
+{
+    return NtModerncoreCreateDCompositionHwndTarget( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreCreateGDIHwndTarget( UINT *args )
+{
+    return NtModerncoreCreateGDIHwndTarget( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreDestroyDCompositionHwndTarget( UINT *args )
+{
+    return NtModerncoreDestroyDCompositionHwndTarget( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreDestroyGDIHwndTarget( UINT *args )
+{
+    return NtModerncoreDestroyGDIHwndTarget( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreEnableResizeLayoutSynchronization( UINT *args )
+{
+    return NtModerncoreEnableResizeLayoutSynchronization( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreGetNavigationWindowVisual( UINT *args )
+{
+    return NtModerncoreGetNavigationWindowVisual( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreGetResizeDCompositionSynchronizationObject( UINT *args )
+{
+    return NtModerncoreGetResizeDCompositionSynchronizationObject( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreGetWindowContentVisual( UINT *args )
+{
+    return NtModerncoreGetWindowContentVisual( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreIdleTimerThread( UINT *args )
+{
+    return NtModerncoreIdleTimerThread();
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreIsResizeLayoutSynchronizationEnabled( UINT *args )
+{
+    return NtModerncoreIsResizeLayoutSynchronizationEnabled( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreProcessConnect( UINT *args )
+{
+    return NtModerncoreProcessConnect( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreRegisterEnhancedNavigationWindowHandle( UINT *args )
+{
+    return NtModerncoreRegisterEnhancedNavigationWindowHandle( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreRegisterNavigationWindowHandle( UINT *args )
+{
+    return NtModerncoreRegisterNavigationWindowHandle( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreSetNavigationServiceSid( UINT *args )
+{
+    return NtModerncoreSetNavigationServiceSid( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtModerncoreUnregisterNavigationWindowHandle( UINT *args )
+{
+    return NtModerncoreUnregisterNavigationWindowHandle( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtNotifyPresentToCompositionSurface( UINT *args )
+{
+    return NtNotifyPresentToCompositionSurface( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtOpenCompositionSurfaceDirtyRegion( UINT *args )
+{
+    return NtOpenCompositionSurfaceDirtyRegion( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtOpenCompositionSurfaceRealizationInfo( UINT *args )
+{
+    return NtOpenCompositionSurfaceRealizationInfo( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtOpenCompositionSurfaceSectionInfo( UINT *args )
+{
+    return NtOpenCompositionSurfaceSectionInfo( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtQueryCompositionInputIsImplicit( UINT *args )
+{
+    HANDLE sink = get_handle( &args );
+    BOOL *implicit = get_ptr( &args );
+
+    return NtQueryCompositionInputIsImplicit( sink, implicit );
+}
+
+NTSTATUS WINAPI wow64_NtQueryCompositionInputQueueAndTransform( UINT *args )
+{
+    return NtQueryCompositionInputQueueAndTransform( args[0], args[1], args[2], args[3] );
+}
+
+/* TODO: the 32-bit layout of the description */
+NTSTATUS WINAPI wow64_NtQueryCompositionInputSink( UINT *args )
+{
+    HANDLE sink = get_handle( &args );
+    void *desc = get_ptr( &args );
+
+    return NtQueryCompositionInputSink( sink, desc );
+}
+
+NTSTATUS WINAPI wow64_NtQueryCompositionInputSinkLuid( UINT *args )
+{
+    HANDLE sink = get_handle( &args );
+    LUID *luid = get_ptr( &args );
+
+    return NtQueryCompositionInputSinkLuid( sink, luid );
+}
+
+NTSTATUS WINAPI wow64_NtQueryCompositionInputSinkViewId( UINT *args )
+{
+    HANDLE sink = get_handle( &args );
+    ULONGLONG *view_id = get_ptr( &args );
+
+    return NtQueryCompositionInputSinkViewId( sink, view_id );
+}
+
+NTSTATUS WINAPI wow64_NtQueryCompositionSurfaceBinding( UINT *args )
+{
+    return NtQueryCompositionSurfaceBinding( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtQueryCompositionSurfaceFrameRate( UINT *args )
+{
+    return NtQueryCompositionSurfaceFrameRate( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtQueryCompositionSurfaceHDRMetaData( UINT *args )
+{
+    return NtQueryCompositionSurfaceHDRMetaData( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtQueryCompositionSurfaceRenderingRealization( UINT *args )
+{
+    return NtQueryCompositionSurfaceRenderingRealization( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtQueryCompositionSurfaceStatistics( UINT *args )
+{
+    return NtQueryCompositionSurfaceStatistics( args[0], args[1] );
+}
+
+typedef struct
+{
+    DWORD dwDevicePropType;
+    union
+    {
+        RIM_KEYBOARD_ATTRIBUTES keyboard;
+        RIM_MOUSE_ATTRIBUTES mouse;
+        RIM_HID_ATTRIBUTES hid;
+        struct
+        {
+            ULONG cbBufferSize;
+            ULONG pData;
+        } pnpInstancePath;
+        struct
+        {
+            ULONG PointerDevice;
+        } pointer;
+        RIM_DEVICE_ATTRIBUTES device;
+    } u;
+} RIMDEVICEPROPERTIES32;
+
+static RIMDEVICEPROPERTIES *rim_properties_32to64( RIMDEVICEPROPERTIES *props, const RIMDEVICEPROPERTIES32 *props32 )
+{
+    if (!props32) return NULL;
+    memset( props, 0, sizeof(*props) );
+    props->dwDevicePropType = props32->dwDevicePropType;
+    switch (props32->dwDevicePropType)
+    {
+    case RIM_DEVICE_PROP_KEYBOARD:
+        props->keyboard = props32->u.keyboard;
+        break;
+    case RIM_DEVICE_PROP_MOUSE:
+        props->mouse = props32->u.mouse;
+        break;
+    case RIM_DEVICE_PROP_HID:
+        props->hid = props32->u.hid;
+        break;
+    case RIM_DEVICE_PROP_PNP_INSTANCE_PATH:
+        props->pnpInstancePath.cbBufferSize = props32->u.pnpInstancePath.cbBufferSize;
+        props->pnpInstancePath.pData = ULongToPtr( props32->u.pnpInstancePath.pData );
+        break;
+    case RIM_DEVICE_PROP_POINTER:
+        props->pointer.PointerDevice = LongToHandle( props32->u.pointer.PointerDevice );
+        break;
+    case RIM_DEVICE_PROP_DEVICE:
+        props->device = props32->u.device;
+        break;
+    }
+    return props;
+}
+
+static void rim_properties_64to32( const RIMDEVICEPROPERTIES *props, RIMDEVICEPROPERTIES32 *props32 )
+{
+    props32->dwDevicePropType = props->dwDevicePropType;
+    switch (props->dwDevicePropType)
+    {
+    case RIM_DEVICE_PROP_KEYBOARD:
+        props32->u.keyboard = props->keyboard;
+        break;
+    case RIM_DEVICE_PROP_MOUSE:
+        props32->u.mouse = props->mouse;
+        break;
+    case RIM_DEVICE_PROP_HID:
+        props32->u.hid = props->hid;
+        break;
+    case RIM_DEVICE_PROP_PNP_INSTANCE_PATH:
+        props32->u.pnpInstancePath.cbBufferSize = props->pnpInstancePath.cbBufferSize;
+        props32->u.pnpInstancePath.pData = PtrToUlong( props->pnpInstancePath.pData );
+        break;
+    case RIM_DEVICE_PROP_POINTER:
+        props32->u.pointer.PointerDevice = HandleToUlong( props->pointer.PointerDevice );
+        break;
+    case RIM_DEVICE_PROP_DEVICE:
+        props32->u.device = props->device;
+        break;
+    }
+}
+
+NTSTATUS WINAPI wow64_NtRIMAddInputObserver( UINT *args )
+{
+    void *buffer = get_ptr( &args );
+    DWORD size = get_ulong( &args );
+    HANDLE event = get_handle( &args );
+    DWORD input_type = get_ulong( &args );
+    DWORD usage_page = get_ulong( &args );
+    DWORD usage = get_ulong( &args );
+    DWORD flags = get_ulong( &args );
+    ULONG *observer32 = get_ptr( &args );
+    HANDLE observer = 0;
+    NTSTATUS status;
+
+    status = NtRIMAddInputObserver( buffer, size, event, input_type, usage_page, usage, flags,
+                                    observer32 ? &observer : NULL );
+    if (!status && observer32) *observer32 = HandleToUlong( observer );
+    return status;
+}
+
+NTSTATUS WINAPI wow64_NtRIMAreSiblingDevices( UINT *args )
+{
+    HANDLE first = get_handle( &args );
+    HANDLE second = get_handle( &args );
+    BOOL *siblings = get_ptr( &args );
+
+    return NtRIMAreSiblingDevices( first, second, siblings );
+}
+
+NTSTATUS WINAPI wow64_NtRIMDeviceIoControl( UINT *args )
+{
+    HANDLE rim = get_handle( &args );
+    HANDLE device = get_handle( &args );
+    DWORD code = get_ulong( &args );
+    void *in = get_ptr( &args );
+    DWORD in_size = get_ulong( &args );
+    void *out = get_ptr( &args );
+    DWORD out_size = get_ulong( &args );
+    DWORD *returned = get_ptr( &args );
+    BOOL internal = get_ulong( &args );
+
+    return NtRIMDeviceIoControl( rim, device, code, in, in_size, out, out_size, returned, internal );
+}
+
+NTSTATUS WINAPI wow64_NtRIMEnableMonitorMappingForDevice( UINT *args )
+{
+    HANDLE rim = get_handle( &args );
+    HANDLE device = get_handle( &args );
+    ULONG *monitor32 = get_ptr( &args );
+    HMONITOR monitor = 0;
+    NTSTATUS status;
+
+    status = NtRIMEnableMonitorMappingForDevice( rim, device, monitor32 ? &monitor : NULL );
+    if (!status && monitor32) *monitor32 = HandleToUlong( monitor );
+    return status;
+}
+
+NTSTATUS WINAPI wow64_NtRIMFreeInputBuffer( UINT *args )
+{
+    HANDLE rim = get_handle( &args );
+    void *buffer = get_ptr( &args );
+
+    return NtRIMFreeInputBuffer( rim, buffer );
+}
+
+NTSTATUS WINAPI wow64_NtRIMGetDevicePreparsedData( UINT *args )
+{
+    HANDLE rim = get_handle( &args );
+    HANDLE device = get_handle( &args );
+    void *buffer = get_ptr( &args );
+    DWORD *size = get_ptr( &args );
+
+    return NtRIMGetDevicePreparsedData( rim, device, buffer, size );
+}
+
+NTSTATUS WINAPI wow64_NtRIMGetDevicePreparsedDataLockfree( UINT *args )
+{
+    HANDLE device = get_handle( &args );
+    void *buffer = get_ptr( &args );
+    DWORD *size = get_ptr( &args );
+
+    return NtRIMGetDevicePreparsedDataLockfree( device, buffer, size );
+}
+
+NTSTATUS WINAPI wow64_NtRIMGetDeviceProperties( UINT *args )
+{
+    HANDLE rim = get_handle( &args );
+    HANDLE device = get_handle( &args );
+    RIMDEVICEPROPERTIES32 *props32 = get_ptr( &args );
+    RIMDEVICEPROPERTIES props;
+    NTSTATUS status;
+
+    status = NtRIMGetDeviceProperties( rim, device, rim_properties_32to64( &props, props32 ));
+    if ((!status || status == STATUS_BUFFER_TOO_SMALL) && props32) rim_properties_64to32( &props, props32 );
+    return status;
+}
+
+NTSTATUS WINAPI wow64_NtRIMGetDevicePropertiesLockfree( UINT *args )
+{
+    HANDLE device = get_handle( &args );
+    RIMDEVICEPROPERTIES32 *props32 = get_ptr( &args );
+    RIMDEVICEPROPERTIES props;
+    NTSTATUS status;
+
+    status = NtRIMGetDevicePropertiesLockfree( device, rim_properties_32to64( &props, props32 ));
+    if ((!status || status == STATUS_BUFFER_TOO_SMALL) && props32) rim_properties_64to32( &props, props32 );
+    return status;
+}
+
+NTSTATUS WINAPI wow64_NtRIMGetPhysicalDeviceRect( UINT *args )
+{
+    HANDLE rim = get_handle( &args );
+    HANDLE device = get_handle( &args );
+    RECT *rect = get_ptr( &args );
+
+    return NtRIMGetPhysicalDeviceRect( rim, device, rect );
+}
+
+NTSTATUS WINAPI wow64_NtRIMGetSourceProcessId( UINT *args )
+{
+    HANDLE rim = get_handle( &args );
+    HANDLE device = get_handle( &args );
+    DWORD *pid = get_ptr( &args );
+
+    return NtRIMGetSourceProcessId( rim, device, pid );
+}
+
+NTSTATUS WINAPI wow64_NtRIMObserveNextInput( UINT *args )
+{
+    HANDLE observer = get_handle( &args );
+
+    return NtRIMObserveNextInput( observer );
+}
+
+NTSTATUS WINAPI wow64_NtRIMOnAsyncPnpWorkNotification( UINT *args )
+{
+    HANDLE rim = get_handle( &args );
+
+    return NtRIMOnAsyncPnpWorkNotification( rim );
+}
+
+NTSTATUS WINAPI wow64_NtRIMOnPnpNotification( UINT *args )
+{
+    HANDLE rim = get_handle( &args );
+
+    return NtRIMOnPnpNotification( rim );
+}
+
+NTSTATUS WINAPI wow64_NtRIMOnTimerNotification( UINT *args )
+{
+    HANDLE rim = get_handle( &args );
+
+    return NtRIMOnTimerNotification( rim );
+}
+
+NTSTATUS WINAPI wow64_NtRIMQueryDevicePath( UINT *args )
+{
+    UNICODE_STRING32 *path32 = get_ptr( &args );
+    ULONG *device32 = get_ptr( &args );
+    UNICODE_STRING path;
+    HANDLE device = 0;
+    NTSTATUS status;
+
+    status = NtRIMQueryDevicePath( unicode_str_32to64( &path, path32 ), device32 ? &device : NULL );
+    if (!status && device32) *device32 = HandleToUlong( device );
+    return status;
+}
+
+NTSTATUS WINAPI wow64_NtRIMReadInput( UINT *args )
+{
+    HANDLE rim = get_handle( &args );
+    ULONG *buffer32 = get_ptr( &args );
+    ULONG length = get_ulong( &args );
+    HANDLE event = get_handle( &args );
+    ULONG *device32 = get_ptr( &args );
+    DWORD *input_type = get_ptr( &args );
+    IO_STATUS_BLOCK32 *iosb32 = get_ptr( &args );
+    IO_STATUS_BLOCK iosb;
+    void *buffer = NULL;
+    HANDLE device = 0;
+    NTSTATUS status;
+
+    if (buffer32) buffer = ULongToPtr( *buffer32 );
+    status = NtRIMReadInput( rim, buffer32 ? &buffer : NULL, length, event, device32 ? &device : NULL,
+                             input_type, iosb32 ? &iosb : NULL );
+    if (status) return status;
+    *buffer32 = PtrToUlong( buffer );
+    *device32 = HandleToUlong( device );
+    iosb32->Status = iosb.Status;
+    iosb32->Information = iosb.Information;
+    return status;
+}
+
+NTSTATUS WINAPI wow64_NtRIMRegisterForInputEx( UINT *args )
+{
+    DWORD input_types = get_ulong( &args );
+    UNICODE_STRING32 *name32 = get_ptr( &args );
+    DWORD count = get_ulong( &args );
+    RIM_USAGE_AND_PAGE *usages = get_ptr( &args );
+    HANDLE pnp_event = get_handle( &args );
+    HANDLE timer = get_handle( &args );
+    HANDLE async_work = get_handle( &args );
+    void *context = get_ptr( &args );
+    RIMDEVCHANGECALLBACKPROC callback = get_ptr( &args );
+    ULONG *rim32 = get_ptr( &args );
+    UNICODE_STRING name;
+    HANDLE rim = 0;
+    NTSTATUS status;
+
+    status = NtRIMRegisterForInputEx( input_types, unicode_str_32to64( &name, name32 ), count, usages, pnp_event,
+                                      timer, async_work, context, callback, rim32 ? &rim : NULL );
+    if (!status && rim32) *rim32 = HandleToUlong( rim );
+    return status;
+}
+
+NTSTATUS WINAPI wow64_NtRIMRemoveInputObserver( UINT *args )
+{
+    HANDLE observer = get_handle( &args );
+
+    return NtRIMRemoveInputObserver( observer );
+}
+
+NTSTATUS WINAPI wow64_NtRIMSetDeadzoneRotation( UINT *args )
+{
+    ULONG rotation = get_ulong( &args );
+
+    return NtRIMSetDeadzoneRotation( rotation );
+}
+
+NTSTATUS WINAPI wow64_NtRIMSetExtendedDeviceProperty( UINT *args )
+{
+    HANDLE device = get_handle( &args );
+    void *property = get_ptr( &args );
+    DWORD size = get_ulong( &args );
+
+    return NtRIMSetExtendedDeviceProperty( device, property, size );
+}
+
+NTSTATUS WINAPI wow64_NtRIMSetTestModeStatus( UINT *args )
+{
+    BOOL test_mode = get_ulong( &args );
+
+    return NtRIMSetTestModeStatus( test_mode );
+}
+
+NTSTATUS WINAPI wow64_NtRIMUnregisterForInput( UINT *args )
+{
+    HANDLE rim = get_handle( &args );
+
+    return NtRIMUnregisterForInput( rim );
+}
+
+NTSTATUS WINAPI wow64_NtRIMUpdateInputObserverRegistration( UINT *args )
+{
+    HANDLE observer = get_handle( &args );
+    DWORD flags = get_ulong( &args );
+    void *buffer = get_ptr( &args );
+    DWORD size = get_ulong( &args );
+
+    return NtRIMUpdateInputObserverRegistration( observer, flags, buffer, size );
+}
+
+NTSTATUS WINAPI wow64_NtSetCompositionSurfaceAnalogExclusive( UINT *args )
+{
+    return NtSetCompositionSurfaceAnalogExclusive( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtSetCompositionSurfaceBufferUsage( UINT *args )
+{
+    return NtSetCompositionSurfaceBufferUsage( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtSetCompositionSurfaceDirectFlipState( UINT *args )
+{
+    return NtSetCompositionSurfaceDirectFlipState( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtSetCompositionSurfaceIndependentFlipInfo( UINT *args )
+{
+    return NtSetCompositionSurfaceIndependentFlipInfo( args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7] );
+}
+
+NTSTATUS WINAPI wow64_NtSetCompositionSurfaceStatistics( UINT *args )
+{
+    return NtSetCompositionSurfaceStatistics( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtSetCursorInputSpace( UINT *args )
+{
+    return NtSetCursorInputSpace( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtSetPointerDeviceInputSpace( UINT *args )
+{
+    return NtSetPointerDeviceInputSpace( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtSetShellCursorState( UINT *args )
+{
+    return NtSetShellCursorState( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtTokenManagerConfirmOutstandingAnalogToken( UINT *args )
+{
+    return NtTokenManagerConfirmOutstandingAnalogToken();
+}
+
+NTSTATUS WINAPI wow64_NtTokenManagerCreateCompositionTokenHandle( UINT *args )
+{
+    return NtTokenManagerCreateCompositionTokenHandle( args[0], args[1], args[2], args[3], args[4], args[5] );
+}
+
+NTSTATUS WINAPI wow64_NtTokenManagerCreateFlipObjectReturnTokenHandle( UINT *args )
+{
+    return NtTokenManagerCreateFlipObjectReturnTokenHandle( args[0], args[1], args[2] );
+}
+
+NTSTATUS WINAPI wow64_NtTokenManagerCreateFlipObjectTokenHandle( UINT *args )
+{
+    return NtTokenManagerCreateFlipObjectTokenHandle( args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8] );
+}
+
+NTSTATUS WINAPI wow64_NtTokenManagerGetAnalogExclusiveSurfaceUpdates( UINT *args )
+{
+    return NtTokenManagerGetAnalogExclusiveSurfaceUpdates( args[0], args[1], args[2], args[3], args[4] );
+}
+
+NTSTATUS WINAPI wow64_NtTokenManagerGetAnalogExclusiveTokenEvent( UINT *args )
+{
+    return NtTokenManagerGetAnalogExclusiveTokenEvent( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtTokenManagerOpenSectionAndEvents( UINT *args )
+{
+    return NtTokenManagerOpenSectionAndEvents( args[0], args[1], args[2], args[3] );
+}
+
+NTSTATUS WINAPI wow64_NtTokenManagerThread( UINT *args )
+{
+    return NtTokenManagerThread( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUnBindCompositionSurface( UINT *args )
+{
+    return NtUnBindCompositionSurface( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtUpdateInputSinkTransforms( UINT *args )
+{
+    return NtUpdateInputSinkTransforms( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtValidateCompositionSurfaceHandle( UINT *args )
+{
+    return NtValidateCompositionSurfaceHandle( args[0], args[1] );
+}
+
+NTSTATUS WINAPI wow64_NtVisualCaptureBits( UINT *args )
+{
+    return NtVisualCaptureBits( args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8] );
+}
+
+NTSTATUS WINAPI wow64_NtUserPlayEventSound( UINT *args )
+{
+    return NtUserPlayEventSound( args[0] );
+}
+
+NTSTATUS WINAPI wow64_NtUserDoSoundConnect( UINT *args )
+{
+    return NtUserDoSoundConnect();
+}
+
+NTSTATUS WINAPI wow64_NtUserDoSoundDisconnect( UINT *args )
+{
+    return NtUserDoSoundDisconnect();
+}
+
+NTSTATUS WINAPI wow64_NtUserTraceLoggingSendMixedModeTelemetry( UINT *args )
+{
+    return NtUserTraceLoggingSendMixedModeTelemetry();
+}

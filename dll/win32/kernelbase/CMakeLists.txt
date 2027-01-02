@@ -12,7 +12,9 @@ include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 
 add_subdirectory(wine)
 
-spec2def(kernelbase.dll kernelbase.spec ADD_IMPORTLIB)
+include(${LIBERNT_SOURCE_DIR}/sdk/cmake/wow64guest.cmake)
+wow64_guest_spec(KERNELBASE_SPEC kernelbase.spec)
+spec2def(kernelbase.dll ${KERNELBASE_SPEC} ADD_IMPORTLIB)
 
 add_library(kernelbase MODULE
     ApiSetQuery.c
@@ -35,7 +37,9 @@ add_library(kernelbase MODULE
     PackageInfo.c
     PackageNames.c
     PssSnapshot.c
+    PersistedState.c
     Security.c
+    ServiceSession.c
     StringReference.c
     SyncObjects.c
     UnknownLocale.c
@@ -54,6 +58,7 @@ add_library(kernelbase MODULE
 
 target_include_directories(kernelbase PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/rsna_supplicant)
 set_module_type(kernelbase win32dll ENTRYPOINT DllMain 12)
+wow64_guest_transition(kernelbase)
 target_link_libraries(kernelbase appxindex_kernelbase psapi_static kernelbase_static kernelbase_loader kernel32_shared win32_registry_hkcr wine chkstk uuid)
 add_importlibs(kernelbase kernel32 ntdll)
 add_dependencies(kernelbase psdk errcodes

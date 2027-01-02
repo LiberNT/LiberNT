@@ -8,6 +8,8 @@
 #include <apitest.h>
 #include <windows.h>
 #include <wininet.h>
+#include <sddl.h>
+#include <shellapi.h>
 
 static const CHAR Content[] = "<html>sync</html>";
 
@@ -124,4 +126,103 @@ START_TEST(UrlCacheSyncTime)
         }
     }
     ok(DeleteFileW(File), "cannot delete the cache file %ls: %lu\n", File, GetLastError());
+}
+
+static void CheckCacheMutex(PCWSTR Directory)
+{
+    SECURITY_ATTRIBUTES Attributes = {sizeof(Attributes)};
+    WCHAR Name[MAX_PATH], File[MAX_PATH] = L"", *p;
+    HANDLE Mutex, Other;
+    HMODULE WinInet;
+    BOOL (WINAPI *CreateEntry)(LPCWSTR, DWORD, LPCWSTR, LPWSTR, DWORD);
+    BOOL Result;
+
+    wsprintfW(Name, L"%s\\", Directory);
+    CharLowerW(Name);
+    for (p = Name; *p; p++)
+        if (*p == L'\\') *p = L'!';
+    Result = ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;0x00100000;;;WD)", SDDL_REVISION_1,
+                                                                 &Attributes.lpSecurityDescriptor, NULL);
+    ok(Result, "cannot build security descriptor, error %lu\n", GetLastError());
+    if (!Result)
+        return;
+
+    Mutex = CreateMutexW(&Attributes, FALSE, Name);
+    ok(Mutex && GetLastError() != ERROR_ALREADY_EXISTS, "cannot create private mutex, error %lu\n", GetLastError());
+    LocalFree(Attributes.lpSecurityDescriptor);
+    if (!Mutex)
+        return;
+
+    Other = CreateMutexW(NULL, FALSE, Name);
+    ok(!Other && GetLastError() == ERROR_ACCESS_DENIED, "full access returned %p, error %lu\n", Other, GetLastError());
+    if (Other) CloseHandle(Other);
+    Other = OpenMutexW(SYNCHRONIZE, FALSE, Name);
+    ok(Other != NULL, "synchronize access failed, error %lu\n", GetLastError());
+    if (Other) CloseHandle(Other);
+
+    WinInet = LoadLibraryW(L"wininet.dll");
+    ok(WinInet != NULL, "cannot load wininet, error %lu\n", GetLastError());
+    if (WinInet)
+    {
+        CreateEntry = (void *)GetProcAddress(WinInet, "CreateUrlCacheEntryW");
+        ok(CreateEntry != NULL, "CreateUrlCacheEntryW is missing\n");
+        if (CreateEntry)
+        {
+            Result = CreateEntry(L"http://www.libernt.test/cache-mutex.txt", 0, L"txt", File, 0);
+            ok(Result && *File, "cannot create cache entry, error %lu\n", GetLastError());
+            if (Result && *File)
+                ok(DeleteFileW(File) || GetLastError() == ERROR_FILE_NOT_FOUND,
+                   "cannot delete %ls, error %lu\n", File, GetLastError());
+        }
+        FreeLibrary(WinInet);
+    }
+    CloseHandle(Mutex);
+}
+
+START_TEST(UrlCacheMutex)
+{
+    static const WCHAR Folders[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
+    WCHAR Root[64], Temp[MAX_PATH], Directory[MAX_PATH + 1] = L"";
+    SHFILEOPSTRUCTW Remove = {0};
+    DWORD Length, Disposition;
+    HKEY Profile;
+    LONG Error;
+
+    Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!Length || Length > MAX_PATH - 48)
+    {
+        skip("no room for a private cache\n");
+        return;
+    }
+    wsprintfW(Directory, L"%sLntCache%lu", Temp, GetCurrentProcessId());
+    if (!CreateDirectoryW(Directory, NULL))
+    {
+        ok(0, "cannot create %ls, error %lu\n", Directory, GetLastError());
+        return;
+    }
+
+    wsprintfW(Root, L"Software\\LntCache%lu", GetCurrentProcessId());
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, Root, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Profile, &Disposition);
+    ok(!Error && Disposition == REG_CREATED_NEW_KEY, "cannot create private profile, error %ld\n", Error);
+    if (!Error)
+    {
+        if (Disposition == REG_CREATED_NEW_KEY)
+        {
+            Error = RegSetKeyValueW(Profile, Folders, L"Cache", REG_SZ, Directory, (lstrlenW(Directory) + 1) * sizeof(WCHAR));
+            if (!Error)
+                Error = RegOverridePredefKey(HKEY_CURRENT_USER, Profile);
+            ok(!Error, "cannot redirect cache, error %ld\n", Error);
+            if (!Error)
+            {
+                CheckCacheMutex(Directory);
+                ok_long(RegOverridePredefKey(HKEY_CURRENT_USER, NULL), ERROR_SUCCESS);
+            }
+            ok_long(RegDeleteTreeW(HKEY_CURRENT_USER, Root), ERROR_SUCCESS);
+        }
+        RegCloseKey(Profile);
+    }
+    Remove.wFunc = FO_DELETE;
+    Remove.pFrom = Directory;
+    Remove.fFlags = FOF_NO_UI;
+    ok_int(SHFileOperationW(&Remove), 0);
 }

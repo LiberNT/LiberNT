@@ -34,6 +34,9 @@
 
 #include "wine/debug.h"
 #include "wine/mssign.h"
+#ifdef __LIBERNT__
+#include <libernt/capialgid.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(mssign);
 
@@ -590,7 +593,11 @@ static HRESULT signer_sign(DWORD flags, SIGNER_SUBJECT_INFO *subject, SIGNER_CER
         return E_INVALIDARG;
     if (signature->dwAttrChoice != SIGNER_NO_ATTR && signature->dwAttrChoice != SIGNER_AUTHCODE_ATTR)
         return E_INVALIDARG;
+#ifdef __LIBERNT__
+    if (!(hash_oid = CapiOidFromAlgId(signature->algidHash)))
+#else
     if (!(hash_oid = CertAlgIdToOID(signature->algidHash)))
+#endif
         return NTE_BAD_ALGID;
 
     if (FAILED(hr = signer_open_subject(subject, sip_data, &s))) goto done;

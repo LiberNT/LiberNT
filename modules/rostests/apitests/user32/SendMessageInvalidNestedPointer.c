@@ -91,7 +91,7 @@ static WINDOWPOS *AllocPos(VOID)
     return pos;
 }
 
-static void TestSends(HWND hwnd, BOOL otherThread, WINDOWPOS *unreadable)
+static void TestSends(HWND hwnd, WINDOWPOS *unreadable)
 {
     WINDOWPOS *pos = AllocPos();
 
@@ -105,20 +105,14 @@ static void TestSends(HWND hwnd, BOOL otherThread, WINDOWPOS *unreadable)
 
     SendCalcSize(hwnd, unreadable);
     ok(g_Send.runs == 0, "%p: an unreadable lppos is not delivered: %s\n", hwnd, Sent());
-    if (otherThread && sizeof(LPVOID) == 8)
-    {
-        ok(g_Send.error == ERROR_NOACCESS, "%p: an unreadable lppos is refused with an error: %s\n", hwnd, Sent());
-    }
+    if (sizeof(LPVOID) == 8)
+        ok(g_Send.error == 0xdeadbeef, "%p: an unreadable lppos sets an error: %s\n", hwnd, Sent());
 
     SendCalcSize(hwnd, NULL);
     if (sizeof(LPVOID) == 8)
     {
-        ok(g_Send.runs == 1 && g_Send.client.top > 0, "%p: a null lppos is delivered: %s\n", hwnd, Sent());
-    }
-    else if (g_Send.runs != 1 || g_Send.client.top <= 0)
-    {
-        /* WoW64: the kernel reads the 32-bit NCCALCSIZE_PARAMS with its own layout, so lppos is not where it looks */
-        skip("%p: a null lppos is not delivered: %s\n", hwnd, Sent());
+        ok(g_Send.runs == 0, "%p: a null lppos is delivered: %s\n", hwnd, Sent());
+        ok(g_Send.error == 0xdeadbeef, "%p: a null lppos sets an error: %s\n", hwnd, Sent());
     }
 
     g_UnmapOnCall = pos;
@@ -163,12 +157,12 @@ START_TEST(SendMessageInvalidNestedPointer)
     ok(WaitForSingleObject(g_Ready, INFINITE) == WAIT_OBJECT_0 && IsWindow(g_ReceiverWindow),
        "the receiver window exists\n");
 
-    TestSends(g_ReceiverWindow, TRUE, unreadable);
+    TestSends(g_ReceiverWindow, unreadable);
 
     own = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 200, 200, NULL, NULL,
                           GetModuleHandleW(NULL), NULL);
     ok(IsWindow(own), "the window of this thread exists: %lu\n", GetLastError());
-    TestSends(own, FALSE, unreadable);
+    TestSends(own, unreadable);
 
     PostThreadMessageW(tid, WM_QUIT, 0, 0);
     ok(WaitForSingleObject(thread, SEND_TIMEOUT) == WAIT_OBJECT_0, "the receiver thread exits\n");

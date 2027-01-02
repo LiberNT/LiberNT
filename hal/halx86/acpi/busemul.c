@@ -203,7 +203,7 @@ HalGetBusDataByOffset(IN BUS_DATA_TYPE BusDataType,
     }
     else if ((BusDataType == PCIConfiguration) &&
              (HalpPCIConfigInitialized) &&
-             ((BusNumber >= HalpMinPciBus) && (BusNumber <= HalpMaxPciBus)))
+             ((BusNumber >= HalpMinPciBus) && (BusNumber <= ReadULongAcquire(&HalpMaxPciBus))))
     {
         /* Setup fake PCI Bus handler */
         RtlCopyMemory(&BusHandler, &HalpFakePciBusHandler, sizeof(BUS_HANDLER));
@@ -288,12 +288,7 @@ HalSetBusDataByOffset(IN BUS_DATA_TYPE BusDataType,
         BusHandler.BusNumber = BusNumber;
 
         /* Call PCI function */
-        return HalpSetPCIData(&BusHandler,
-                              &BusHandler,
-                              SlotNumber,
-                              Buffer,
-                              Offset,
-                              Length);
+        return HalpSetPciBusData(&BusHandler, SlotNumber, Buffer, Offset, Length);
     }
 
     /* Invalid bus */

@@ -12,10 +12,6 @@
 #define NTOS_MODE_USER
 #include <ndk/ntndk.h>
 
-/* Public Win32K Headers */
-#include <ntgdityp.h>
-#include <ntgdi.h>
-#include <ntgdihdl.h>
 
 #include "gditools.h"
 
@@ -42,7 +38,7 @@ MYPAL gpal =
     }
 };
 
-PENTRY
+PGDI_TABLE_CELL
 GdiQueryTable(
     VOID)
 {
@@ -55,13 +51,12 @@ BOOL
 GdiIsHandleValid(
     _In_ HGDIOBJ hobj)
 {
-    PENTRY pentHmgr = GdiQueryTable();
+    PGDI_TABLE_CELL pentHmgr = GdiQueryTable();
     USHORT Index = (ULONG_PTR)hobj & 0xFFFF;
-    PENTRY pentry = &pentHmgr[Index];
+    PGDI_TABLE_CELL pentry = &pentHmgr[Index];
 
-    if ((pentry->einfo.pobj == NULL) ||
-        ((LONG_PTR)pentry->einfo.pobj > 0) ||
-        (pentry->FullUnique != (USHORT)((ULONG_PTR)hobj >> 16)))
+    if (((LONG_PTR)pentry->KernelAddress >= 0) ||
+        (pentry->Unique != (USHORT)((ULONG_PTR)hobj >> 16)))
     {
         return FALSE;
     }
@@ -72,16 +67,15 @@ GdiIsHandleValid(
 BOOL
 GdiIsHandleValidEx(
     _In_ HGDIOBJ hobj,
-    _In_ GDILOOBJTYPE ObjectType)
+    _In_ ULONG ObjectType)
 {
-    PENTRY pentHmgr = GdiQueryTable();
+    PGDI_TABLE_CELL pentHmgr = GdiQueryTable();
     USHORT Index = (ULONG_PTR)hobj & 0xFFFF;
-    PENTRY pentry = &pentHmgr[Index];
+    PGDI_TABLE_CELL pentry = &pentHmgr[Index];
 
-    if ((pentry->einfo.pobj == NULL) ||
-        ((LONG_PTR)pentry->einfo.pobj > 0) ||
-        (pentry->FullUnique != (USHORT)((ULONG_PTR)hobj >> 16)) ||
-        (pentry->Objt != (UCHAR)(ObjectType >> 16)) ||
+    if (((LONG_PTR)pentry->KernelAddress >= 0) ||
+        (pentry->Unique != (USHORT)((ULONG_PTR)hobj >> 16)) ||
+        (pentry->Type != (UCHAR)(ObjectType >> 16)) ||
         (pentry->Flags != (UCHAR)(ObjectType >> 24)))
     {
         return FALSE;
@@ -94,16 +88,16 @@ PVOID
 GdiGetHandleUserData(
     _In_ HGDIOBJ hobj)
 {
-    PENTRY pentHmgr = GdiQueryTable();
+    PGDI_TABLE_CELL pentHmgr = GdiQueryTable();
     USHORT Index = (ULONG_PTR)hobj;
-    PENTRY pentry = &pentHmgr[Index];
+    PGDI_TABLE_CELL pentry = &pentHmgr[Index];
 
     if (!GdiIsHandleValid(hobj))
     {
         return NULL;
     }
 
-    return pentry->pUser;
+    return (PVOID)(ULONG_PTR)pentry->UserAddress;
 }
 
 VOID

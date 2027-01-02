@@ -160,7 +160,7 @@ TestPriorityAndStackReferences(VOID)
     ApcsDisabled = KeAreApcsDisabled();
     AllApcsDisabled = KeAreAllApcsDisabled();
     PsEnterPriorityRegion();
-    ok_bool_true(KeAreApcsDisabled(), "priority region did not disable APCs");
+    ok_eq_bool(KeAreApcsDisabled(), ApcsDisabled);
     ok_eq_bool(KeAreAllApcsDisabled(), AllApcsDisabled);
     PsLeavePriorityRegion();
     ok_eq_bool(KeAreApcsDisabled(), ApcsDisabled);

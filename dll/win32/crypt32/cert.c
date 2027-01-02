@@ -33,6 +33,9 @@
 #include "rpc.h"
 #include "wine/debug.h"
 #include "crypt32_private.h"
+#ifdef __LIBERNT__
+#include <libernt/capialgid.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(crypt);
 
@@ -562,37 +565,84 @@ static BOOL CertContext_GetIssuerSerialHashProp(cert_t *cert, void *pvData,
     return ret;
 }
 
+#ifdef __LIBERNT__
+/* Finds the hash algorithm of an RSASSA-PSS signature, the caller frees the parameters */
+static CRYPT_RSA_SSA_PSS_PARAMETERS *CRYPT_GetPssParameters(
+ const CRYPT_ALGORITHM_IDENTIFIER *algorithm, PCCRYPT_OID_INFO *hash)
+{
+    CRYPT_RSA_SSA_PSS_PARAMETERS *params;
+    DWORD size;
+
+    if (!algorithm->Parameters.cbData)
+    {
+        SetLastError(ERROR_INVALID_DATA);
+        return NULL;
+    }
+    if (!CryptDecodeObjectEx(X509_ASN_ENCODING, PKCS_RSA_SSA_PSS_PARAMETERS,
+     algorithm->Parameters.pbData, algorithm->Parameters.cbData,
+     CRYPT_DECODE_ALLOC_FLAG, NULL, &params, &size))
+        return NULL;
+    *hash = CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY, params->HashAlgorithm.pszObjId,
+     CRYPT_HASH_ALG_OID_GROUP_ID);
+    if (!*hash || !(*hash)->pwszCNGAlgid || !(*hash)->pwszCNGAlgid[0])
+    {
+        LocalFree(params);
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    return params;
+}
+#endif
+
 static BOOL CertContext_GetSignHashCngAlgProp(cert_t *cert, void *pvData,
  DWORD *pcbData)
 {
     PCCRYPT_OID_INFO info = CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY,
      cert->ctx.pCertInfo->SignatureAlgorithm.pszObjId,
      CRYPT_SIGN_ALG_OID_GROUP_ID);
-    const WCHAR *key;
+    const WCHAR *key, *hash;
     WCHAR name[64];
     CRYPT_DATA_BLOB blob;
     BOOL ret;
 
+#ifdef __LIBERNT__
+    if (info && !strcmp(info->pszOID, szOID_RSA_SSA_PSS))
+    {
+        PCCRYPT_OID_INFO hashInfo;
+        CRYPT_RSA_SSA_PSS_PARAMETERS *params = CRYPT_GetPssParameters(
+         &cert->ctx.pCertInfo->SignatureAlgorithm, &hashInfo);
+
+        if (!params)
+        {
+            SetLastError(CRYPT_E_UNKNOWN_ALGO);
+            return FALSE;
+        }
+        LocalFree(params);
+        hash = hashInfo->pwszCNGAlgid;
+    }
+    else
+#endif
     if (!info || !info->pwszCNGAlgid || !info->pwszCNGAlgid[0] ||
      !info->pwszCNGExtraAlgid || !info->pwszCNGExtraAlgid[0] ||
      !wcscmp(info->pwszCNGAlgid, CRYPT_OID_INFO_HASH_PARAMETERS_ALGORITHM))
     {
-        /* TODO: RSASSA-PSS: take the hash algorithm from the signature parameters */
         SetLastError(CRYPT_E_NOT_FOUND);
         return FALSE;
     }
+    else
+        hash = info->pwszCNGAlgid;
     if (!wcscmp(info->pwszCNGExtraAlgid, CRYPT_OID_INFO_ECC_PARAMETERS_ALGORITHM))
         key = BCRYPT_ECDSA_ALGORITHM;
     else
         key = info->pwszCNGExtraAlgid;
-    if (lstrlenW(key) + 1 + lstrlenW(info->pwszCNGAlgid) >= ARRAY_SIZE(name))
+    if (lstrlenW(key) + 1 + lstrlenW(hash) >= ARRAY_SIZE(name))
     {
         SetLastError(CRYPT_E_NOT_FOUND);
         return FALSE;
     }
     lstrcpyW(name, key);
     lstrcatW(name, L"/");
-    lstrcatW(name, info->pwszCNGAlgid);
+    lstrcatW(name, hash);
     blob.cbData = (lstrlenW(name) + 1) * sizeof(WCHAR);
     blob.pbData = (BYTE *)name;
     ret = CertContext_CopyParam(pvData, pcbData, blob.pbData, blob.cbData);
@@ -601,6 +651,63 @@ static BOOL CertContext_GetSignHashCngAlgProp(cert_t *cert, void *pvData,
          &blob);
     return ret;
 }
+
+#ifdef __LIBERNT__
+/* Finds the end of the DER item at data and the start of its contents, NULL if it does not fit */
+static const BYTE *CertContext_GetItemEnd(const BYTE *data, const BYTE *end, const BYTE **contents)
+{
+    DWORD size, count;
+
+    if (end - data < 2)
+        return NULL;
+    size = data[1];
+    data += 2;
+    if (size & 0x80)
+    {
+        count = size & 0x7f;
+        if (!count || count > sizeof(size) || count > end - data)
+            return NULL;
+        for (size = 0; count; count--)
+            size = size << 8 | *data++;
+    }
+    if (size > end - data)
+        return NULL;
+    *contents = data;
+    return data + size;
+}
+
+/* The hash covers the key as the certificate has it, which can differ from the encoding of the decoded key */
+static BOOL CertContext_HashEncodedPublicKey(cert_t *cert, BYTE *hash, DWORD *size)
+{
+    CERT_SIGNED_CONTENT_INFO *info;
+    const BYTE *data, *end, *next, *contents = NULL;
+    DWORD i;
+    BOOL ret = FALSE;
+
+    if (!CryptDecodeObjectEx(cert->ctx.dwCertEncodingType, X509_CERT,
+     cert->ctx.pbCertEncoded, cert->ctx.cbCertEncoded,
+     CRYPT_DECODE_ALLOC_FLAG | CRYPT_DECODE_NOCOPY_FLAG, NULL, &info, &i))
+    {
+        SetLastError(ERROR_INVALID_DATA);
+        return FALSE;
+    }
+    data = info->ToBeSigned.pbData;
+    end = CertContext_GetItemEnd(data, data + info->ToBeSigned.cbData, &contents);
+    data = contents;
+    if (end && data < end && *data == (ASN_CONTEXT | ASN_CONSTRUCTOR))
+        data = CertContext_GetItemEnd(data, end, &contents);
+    /* serial number, signature algorithm, issuer, validity and subject come first */
+    for (i = 0; end && data && i < 5; i++)
+        data = CertContext_GetItemEnd(data, end, &contents);
+    next = end && data ? CertContext_GetItemEnd(data, end, &contents) : NULL;
+    if (next)
+        ret = CryptHashCertificate(0, CALG_SHA1, 0, data, next - data, hash, size);
+    else
+        SetLastError(ERROR_INVALID_DATA);
+    LocalFree(info);
+    return ret;
+}
+#endif
 
 static BOOL CertContext_GetPublicKeyBitLengthProp(cert_t *cert, void *pvData,
  DWORD *pcbData)
@@ -711,11 +818,20 @@ static BOOL CertContext_GetProperty(cert_t *cert, DWORD dwPropId,
                  ext->Value.cbData, CRYPT_DECODE_NOCOPY_FLAG, NULL, &value,
                  &size);
             }
+#ifdef __LIBERNT__
+            if (!ret || !value.cbData)
+            {
+                value.cbData = sizeof(hash);
+                value.pbData = hash;
+                ret = CertContext_HashEncodedPublicKey(cert, hash, &value.cbData);
+            }
+#else
             else if (cert->ctx.pCertInfo->SubjectPublicKeyInfo.PublicKey.cbData)
                 ret = CryptHashPublicKeyInfo(0, CALG_SHA1, 0, cert->ctx.dwCertEncodingType,
                     &cert->ctx.pCertInfo->SubjectPublicKeyInfo, hash, &value.cbData);
             else
                 SetLastError(ERROR_INVALID_DATA);
+#endif
             if (ret)
             {
                 ret = CertContext_CopyParam(pvData, pcbData, value.pbData, value.cbData);
@@ -2687,6 +2803,20 @@ BOOL WINAPI CryptHashToBeSigned(HCRYPTPROV_LEGACY hCryptProv,
             hCryptProv = I_CryptGetDefaultCryptProv(0);
         oidInfo = CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY,
          info->SignatureAlgorithm.pszObjId, 0);
+#ifdef __LIBERNT__
+        if (oidInfo && !strcmp(oidInfo->pszOID, szOID_RSA_SSA_PSS))
+        {
+            CRYPT_RSA_SSA_PSS_PARAMETERS *params = CRYPT_GetPssParameters(
+             &info->SignatureAlgorithm, &oidInfo);
+
+            if (!params)
+            {
+                LocalFree(info);
+                return FALSE;
+            }
+            LocalFree(params);
+        }
+#endif
         if (!oidInfo)
         {
             SetLastError(NTE_BAD_ALGID);
@@ -2694,7 +2824,11 @@ BOOL WINAPI CryptHashToBeSigned(HCRYPTPROV_LEGACY hCryptProv,
         }
         else
         {
+#ifdef __LIBERNT__
+            ret = CryptCreateHash(hCryptProv, CapiAlgIdFromOid(oidInfo->pszOID), 0, 0, &hHash);
+#else
             ret = CryptCreateHash(hCryptProv, oidInfo->Algid, 0, 0, &hHash);
+#endif
             if (ret)
             {
                 ret = CryptHashData(hHash, info->ToBeSigned.pbData,
@@ -2734,7 +2868,11 @@ BOOL WINAPI CryptSignCertificate(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE hCryptProv,
     {
         if (!hCryptProv)
             hCryptProv = I_CryptGetDefaultCryptProv(0);
+#ifdef __LIBERNT__
+        ret = CryptCreateHash(hCryptProv, CapiAlgIdFromOid(info->pszOID), 0, 0, &hHash);
+#else
         ret = CryptCreateHash(hCryptProv, info->Algid, 0, 0, &hHash);
+#endif
         if (ret)
         {
             ret = CryptHashData(hHash, pbEncodedToBeSigned,
@@ -2755,8 +2893,8 @@ BOOL WINAPI CryptSignCertificate(HCRYPTPROV_OR_NCRYPT_KEY_HANDLE hCryptProv,
         else
         {
 #ifdef __LIBERNT__
-            ret = CryptCreateHash(CryptGetHashProvider(hCryptProv, info->Algid),
-             info->Algid, 0, 0, &hHash);
+            ret = CryptCreateHash(CryptGetHashProvider(hCryptProv, CapiAlgIdFromOid(info->pszOID)),
+             CapiAlgIdFromOid(info->pszOID), 0, 0, &hHash);
 #else
             ret = CryptCreateHash(hCryptProv, info->Algid, 0, 0, &hHash);
 #endif
@@ -2860,7 +2998,11 @@ static BOOL CRYPT_VerifySignature(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEnco
     HCRYPTKEY key;
     ALG_ID pubKeyID, hashID;
 
+#ifdef __LIBERNT__
+    hashID = CapiAlgIdFromOid(info->pszOID);
+#else
     hashID = info->Algid;
+#endif
     if (info->ExtraInfo.cbData >= sizeof(ALG_ID))
         pubKeyID = *(ALG_ID *)info->ExtraInfo.pbData;
     else
@@ -3192,11 +3334,78 @@ static BOOL CNG_VerifySignature(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodi
     return ret;
 }
 
+#ifdef __LIBERNT__
+static BOOL CNG_VerifyPssSignature(CERT_PUBLIC_KEY_INFO *pubKeyInfo, const CERT_SIGNED_CONTENT_INFO *signedCert)
+{
+    CRYPT_RSA_SSA_PSS_PARAMETERS *params;
+    BCRYPT_PSS_PADDING_INFO padding;
+    BCRYPT_KEY_HANDLE key = NULL;
+    BYTE *hash_value = NULL, *signature = NULL;
+    PCCRYPT_OID_INFO hash;
+    DWORD hash_len;
+    NTSTATUS status;
+    BOOL ret = FALSE;
+
+    if (!pubKeyInfo->Algorithm.pszObjId || (strcmp(pubKeyInfo->Algorithm.pszObjId, szOID_RSA_RSA) &&
+     strcmp(pubKeyInfo->Algorithm.pszObjId, szOID_RSA_SSA_PSS)))
+    {
+        SetLastError(NTE_BAD_ALGID);
+        return FALSE;
+    }
+    if (!(params = CRYPT_GetPssParameters(&signedCert->SignatureAlgorithm, &hash)))
+        return FALSE;
+    if (strcmp(params->MaskGenAlgorithm.pszObjId, szOID_RSA_MGF1) ||
+     params->dwTrailerField != PKCS_RSA_SSA_PSS_TRAILER_FIELD_BC ||
+     !CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY, params->MaskGenAlgorithm.HashAlgorithm.pszObjId,
+     CRYPT_HASH_ALG_OID_GROUP_ID))
+    {
+        SetLastError(NTE_BAD_SIGNATURE);
+        goto done;
+    }
+    if (!signedCert->Signature.cbData)
+    {
+        SetLastError(TRUST_E_NOSIGNATURE);
+        goto done;
+    }
+    if (!(signature = CryptMemAlloc(signedCert->Signature.cbData)))
+    {
+        SetLastError(ERROR_OUTOFMEMORY);
+        goto done;
+    }
+    CRYPT_CopyReversed(signature, signedCert->Signature.pbData, signedCert->Signature.cbData);
+    if (!CNG_ImportRSAPubKey(pubKeyInfo, &key) ||
+     !CNG_CalcHash(hash->pwszCNGAlgid, signedCert, &hash_value, &hash_len))
+        goto done;
+    padding.pszAlgId = hash->pwszCNGAlgid;
+    padding.cbSalt = params->dwSaltLength;
+    if (strcmp(params->MaskGenAlgorithm.HashAlgorithm.pszObjId, params->HashAlgorithm.pszObjId))
+        status = STATUS_INVALID_SIGNATURE;
+    else
+        status = BCryptVerifySignature(key, &padding, hash_value, hash_len, signature,
+         signedCert->Signature.cbData, BCRYPT_PAD_PSS);
+    if (status)
+        SetLastError(status);
+    ret = !status;
+
+done:
+    if (key) BCryptDestroyKey(key);
+    CryptMemFree(hash_value);
+    CryptMemFree(signature);
+    LocalFree(params);
+    return ret;
+}
+#endif
+
 static BOOL CRYPT_VerifyCertSignatureFromPublicKeyInfo(HCRYPTPROV_LEGACY hCryptProv, DWORD dwCertEncodingType,
     CERT_PUBLIC_KEY_INFO *pubKeyInfo, const CERT_SIGNED_CONTENT_INFO *signedCert)
 {
     CCRYPT_OID_INFO *info;
 
+#ifdef __LIBERNT__
+    if (signedCert->SignatureAlgorithm.pszObjId &&
+     !strcmp(signedCert->SignatureAlgorithm.pszObjId, szOID_RSA_SSA_PSS))
+        return CNG_VerifyPssSignature(pubKeyInfo, signedCert);
+#endif
     info = CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY, signedCert->SignatureAlgorithm.pszObjId, 0);
     if (!info || info->dwGroupId != CRYPT_SIGN_ALG_OID_GROUP_ID)
     {
@@ -3204,7 +3413,11 @@ static BOOL CRYPT_VerifyCertSignatureFromPublicKeyInfo(HCRYPTPROV_LEGACY hCryptP
         return FALSE;
     }
 
+#ifdef __LIBERNT__
+    if (CapiAlgIdFromOid(info->pszOID) == CALG_OID_INFO_CNG_ONLY)
+#else
     if (info->Algid == CALG_OID_INFO_CNG_ONLY)
+#endif
         return CNG_VerifySignature(hCryptProv, dwCertEncodingType, pubKeyInfo, signedCert, info);
     else
         return CRYPT_VerifySignature(hCryptProv, dwCertEncodingType, pubKeyInfo, signedCert, info);

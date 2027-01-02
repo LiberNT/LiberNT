@@ -97,11 +97,11 @@
 #include "dialogs/filedefext.h"
 #include "dialogs/drvdefext.h"
 #include "CQueryAssociations.h"
-#include "shellmenu/CMenuBand.h"
-#include "shellmenu/CMenuDeskBar.h"
-#include "shellmenu/CMenuSite.h"
-#include "shellmenu/CMergedFolder.h"
-#include "shellmenu/shellmenu.h"
+#include "shellmenu/menuband.h"
+#include "shellmenu/menupopup.h"
+#include "shellmenu/menusite.h"
+#include "shellmenu/mergedfolder.h"
+#include "shellmenu/menus.h"
 #include "CUserNotification.h"
 #include <oleacc.h>
 #include <shdeprecated.h>
@@ -130,7 +130,6 @@ HRESULT SHELL_GetExplorerCommandTitle(HKEY hkVerb, IDataObject *pDataObj, PCIDLI
 
 extern const GUID CLSID_AdminFolderShortcut;
 extern const GUID CLSID_FontsFolderShortcut;
-extern const GUID CLSID_StartMenu;
 extern const GUID CLSID_MenuBandSite;
 extern const GUID CLSID_OpenWith;
 extern const GUID CLSID_UnixFolder;

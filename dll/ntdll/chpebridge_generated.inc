@@ -4531,6 +4531,16 @@ VOID NTAPI ChpeAutoRtlEndEnumerationHashTable(PVOID a0, PVOID a1)
     RtlEndEnumerationHashTable(a0, a1);
 }
 
+/* Native definition: sdk/lib/rtl/rtlextras.c */
+#ifdef RtlEndStrongEnumerationHashTable
+#undef RtlEndStrongEnumerationHashTable
+#endif
+VOID NTAPI RtlEndStrongEnumerationHashTable(PVOID a0, PVOID a1);
+VOID NTAPI ChpeAutoRtlEndStrongEnumerationHashTable(PVOID a0, PVOID a1)
+{
+    RtlEndStrongEnumerationHashTable(a0, a1);
+}
+
 /* Native definition: sdk/lib/rtl/hashtable.c */
 #ifdef RtlEndWeakEnumerationHashTable
 #undef RtlEndWeakEnumerationHashTable
@@ -4995,6 +5005,16 @@ NTSTATUS NTAPI ChpeAutoRtlGetActiveActivationContext(PVOID * a0)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlGetActiveActivationContext), __typeof__(&RtlGetActiveActivationContext)), "RtlGetActiveActivationContext bridge signature mismatch");
 
+/* Native definition: dll/ntdll/rtl/sku.c */
+#ifdef RtlGetActiveConsoleId
+#undef RtlGetActiveConsoleId
+#endif
+ULONG NTAPI RtlGetActiveConsoleId(VOID);
+ULONG NTAPI ChpeAutoRtlGetActiveConsoleId(VOID)
+{
+    return RtlGetActiveConsoleId();
+}
+
 /* Native definition: sdk/lib/rtl/arm64/except.c */
 #ifdef RtlGetCallersAddress
 #undef RtlGetCallersAddress
@@ -5193,6 +5213,16 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutoRtlGetOwnerSecur
 ULONG_PTR NTAPI ChpeStubRtlGetParentLocaleName(PCWSTR a0, ULONG a1, ULONG a2, ULONG a3)
 {
     return 0;
+}
+
+/* Native definition: sdk/lib/rtl/rtlextras.c */
+#ifdef RtlGetPersistedStateLocation
+#undef RtlGetPersistedStateLocation
+#endif
+NTSTATUS NTAPI RtlGetPersistedStateLocation(PCWSTR a0, PCWSTR a1, PCWSTR a2, ULONG a3, PVOID a4, ULONG a5, PVOID a6);
+NTSTATUS NTAPI ChpeAutoRtlGetPersistedStateLocation(PCWSTR a0, PCWSTR a1, PCWSTR a2, ULONG a3, PVOID a4, ULONG a5, PVOID a6)
+{
+    return RtlGetPersistedStateLocation(a0, a1, a2, a3, a4, a5, a6);
 }
 
 NTSTATUS NTAPI ChpeAutoRtlGetProcessPreferredUILanguages(DWORD a0, PULONG a1, PWSTR a2, PULONG a3)
@@ -5420,6 +5450,16 @@ BOOLEAN NTAPI RtlInitEnumerationHashTable(PVOID a0, PVOID a1);
 BOOLEAN NTAPI ChpeAutoRtlInitEnumerationHashTable(PVOID a0, PVOID a1)
 {
     return RtlInitEnumerationHashTable(a0, a1);
+}
+
+/* Native definition: sdk/lib/rtl/rtlextras.c */
+#ifdef RtlInitStrongEnumerationHashTable
+#undef RtlInitStrongEnumerationHashTable
+#endif
+BOOLEAN NTAPI RtlInitStrongEnumerationHashTable(PVOID a0, PVOID a1);
+BOOLEAN NTAPI ChpeAutoRtlInitStrongEnumerationHashTable(PVOID a0, PVOID a1)
+{
+    return RtlInitStrongEnumerationHashTable(a0, a1);
 }
 
 /* Native definition: sdk/lib/rtl/hashtable.c */
@@ -6294,6 +6334,16 @@ ULONG_PTR NTAPI ChpeStubRtlQueryModuleInformation(PVOID a0, ULONG a1, PVOID a2)
     return 0;
 }
 
+/* Native definition: dll/ntdll/rtl/package.c */
+#ifdef RtlQueryPackageClaims
+#undef RtlQueryPackageClaims
+#endif
+NTSTATUS NTAPI RtlQueryPackageClaims(PVOID a0, PVOID a1, PVOID a2, PVOID a3, PVOID a4, PVOID a5, PVOID a6, PVOID a7);
+NTSTATUS NTAPI ChpeAutoRtlQueryPackageClaims(PVOID a0, PVOID a1, PVOID a2, PVOID a3, PVOID a4, PVOID a5, PVOID a6, PVOID a7)
+{
+    return RtlQueryPackageClaims(a0, a1, a2, a3, a4, a5, a6, a7);
+}
+
 ULONG_PTR NTAPI ChpeStubRtlQueryProcessBackTraceInformation(PVOID a0)
 {
     return 0;
@@ -6915,6 +6965,16 @@ NTSTATUS NTAPI RtlStringFromGUIDEx(PVOID a0, PVOID a1, BOOLEAN a2);
 NTSTATUS NTAPI ChpeAutoRtlStringFromGUIDEx(PVOID a0, PVOID a1, BOOLEAN a2)
 {
     return RtlStringFromGUIDEx(a0, a1, a2);
+}
+
+/* Native definition: sdk/lib/rtl/rtlextras.c */
+#ifdef RtlStronglyEnumerateEntryHashTable
+#undef RtlStronglyEnumerateEntryHashTable
+#endif
+PVOID NTAPI RtlStronglyEnumerateEntryHashTable(PVOID a0, PVOID a1);
+PVOID NTAPI ChpeAutoRtlStronglyEnumerateEntryHashTable(PVOID a0, PVOID a1)
+{
+    return RtlStronglyEnumerateEntryHashTable(a0, a1);
 }
 
 PUCHAR NTAPI ChpeAutoRtlSubAuthorityCountSid(PSID a0)
@@ -11059,11 +11119,23 @@ int NTAPI ChpeAutomemcmp(const void * a0, const void * a1, size_t a2)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutomemcmp), __typeof__(&memcmp)), "memcmp bridge signature mismatch");
 
+errno_t NTAPI ChpeAutomemcpy_s(void * a0, size_t a1, const void * a2, size_t a3)
+{
+    return memcpy_s(a0, a1, a2, a3);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutomemcpy_s), __typeof__(&memcpy_s)), "memcpy_s bridge signature mismatch");
+
 void * NTAPI ChpeAutomemmove(void * a0, const void * a1, size_t a2)
 {
     return memmove(a0, a1, a2);
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutomemmove), __typeof__(&memmove)), "memmove bridge signature mismatch");
+
+errno_t NTAPI ChpeAutomemmove_s(void * a0, size_t a1, const void * a2, size_t a3)
+{
+    return memmove_s(a0, a1, a2, a3);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutomemmove_s), __typeof__(&memmove_s)), "memmove_s bridge signature mismatch");
 
 void * NTAPI ChpeAutomemset(void * a0, int a1, size_t a2)
 {
@@ -11161,6 +11233,12 @@ char * NTAPI ChpeAutostrncpy(char * a0, const char * a1, size_t a2)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutostrncpy), __typeof__(&strncpy)), "strncpy bridge signature mismatch");
 
+size_t NTAPI ChpeAutostrnlen(const char * a0, size_t a1)
+{
+    return strnlen(a0, a1);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutostrnlen), __typeof__(&strnlen)), "strnlen bridge signature mismatch");
+
 char * NTAPI ChpeAutostrpbrk(const char * a0, const char * a1)
 {
     return strpbrk(a0, a1);
@@ -11239,6 +11317,12 @@ wchar_t * NTAPI ChpeAutowcscat(wchar_t * a0, const wchar_t * a1)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutowcscat), __typeof__(&wcscat)), "wcscat bridge signature mismatch");
 
+errno_t NTAPI ChpeAutowcscat_s(wchar_t * a0, size_t a1, const wchar_t * a2)
+{
+    return wcscat_s(a0, a1, a2);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutowcscat_s), __typeof__(&wcscat_s)), "wcscat_s bridge signature mismatch");
+
 unsigned short * NTAPI ChpeAutowcschr(const wchar_t * a0, wchar_t a1)
 {
     return wcschr(a0, a1);
@@ -11256,6 +11340,12 @@ wchar_t * NTAPI ChpeAutowcscpy(wchar_t * a0, const wchar_t * a1)
     return wcscpy(a0, a1);
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutowcscpy), __typeof__(&wcscpy)), "wcscpy bridge signature mismatch");
+
+errno_t NTAPI ChpeAutowcscpy_s(wchar_t * a0, size_t a1, const wchar_t * a2)
+{
+    return wcscpy_s(a0, a1, a2);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutowcscpy_s), __typeof__(&wcscpy_s)), "wcscpy_s bridge signature mismatch");
 
 size_t NTAPI ChpeAutowcscspn(const wchar_t * a0, const wchar_t * a1)
 {
@@ -11275,6 +11365,12 @@ wchar_t * NTAPI ChpeAutowcsncat(wchar_t * a0, const wchar_t * a1, size_t a2)
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutowcsncat), __typeof__(&wcsncat)), "wcsncat bridge signature mismatch");
 
+errno_t NTAPI ChpeAutowcsncat_s(wchar_t * a0, size_t a1, const wchar_t * a2, size_t a3)
+{
+    return wcsncat_s(a0, a1, a2, a3);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutowcsncat_s), __typeof__(&wcsncat_s)), "wcsncat_s bridge signature mismatch");
+
 int NTAPI ChpeAutowcsncmp(const wchar_t * a0, const wchar_t * a1, size_t a2)
 {
     return wcsncmp(a0, a1, a2);
@@ -11286,6 +11382,12 @@ wchar_t * NTAPI ChpeAutowcsncpy(wchar_t * a0, const wchar_t * a1, size_t a2)
     return wcsncpy(a0, a1, a2);
 }
 _Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutowcsncpy), __typeof__(&wcsncpy)), "wcsncpy bridge signature mismatch");
+
+errno_t NTAPI ChpeAutowcsncpy_s(wchar_t * a0, size_t a1, const wchar_t * a2, size_t a3)
+{
+    return wcsncpy_s(a0, a1, a2, a3);
+}
+_Static_assert(__builtin_types_compatible_p(__typeof__(&ChpeAutowcsncpy_s), __typeof__(&wcsncpy_s)), "wcsncpy_s bridge signature mismatch");
 
 size_t NTAPI ChpeAutowcsnlen(const wchar_t * a0, size_t a1)
 {
