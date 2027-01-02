@@ -217,6 +217,16 @@ static BOOL has_no_data( UINT msg )
 }
 
 
+/* the characters of a list item with their null, as the window procedure that is about to give them tells */
+static SIZE_T get_list_text_size( winproc_callback_t callback, HWND hwnd, UINT msg, WPARAM wParam, void *arg )
+{
+    LRESULT len = 0;
+
+    callback( hwnd, msg == LB_GETTEXT ? LB_GETTEXTLEN : CB_GETLBTEXTLEN, wParam, 0, &len, arg );
+    return (SIZE_T)max( len, 0 ) + 1;
+}
+
+
 /**********************************************************************
  *	     WINPROC_CallProcAtoW
  *
@@ -383,16 +393,24 @@ LRESULT WINPROC_CallProcAtoW( winproc_callback_t callback, HWND hwnd, UINT msg, 
     case CB_GETLBTEXT:
         if (lParam && WINPROC_TestLBForStr( hwnd, msg ))
         {
-            WCHAR buffer[512];  /* FIXME: fixed sized buffer */
+            WCHAR *ptr, buffer[512];
+            SIZE_T size = get_list_text_size( callback, hwnd, msg, wParam, arg );
 
-            ret = callback( hwnd, msg, wParam, (LPARAM)buffer, result, arg );
+            if (size > MAXLONG / 3 || !(ptr = get_buffer( buffer, sizeof(buffer), size * sizeof(WCHAR) )))
+            {
+                *result = LB_ERRSPACE;
+                break;
+            }
+            ptr[0] = 0;
+            ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
             if (*result >= 0)
             {
                 DWORD len;
-                RtlUnicodeToMultiByteN( (LPSTR)lParam, 512 * 3, &len,
-                                        buffer, (lstrlenW(buffer) + 1) * sizeof(WCHAR) );
+                RtlUnicodeToMultiByteN( (LPSTR)lParam, max( size, ARRAY_SIZE(buffer) ) * 3, &len,
+                                        ptr, (lstrlenW(ptr) + 1) * sizeof(WCHAR) );
                 *result = len - 1;
             }
+            free_buffer( buffer, ptr );
         }
         else ret = callback( hwnd, msg, wParam, lParam, result, arg );
         break;
@@ -485,7 +503,7 @@ LRESULT WINPROC_CallProcAtoW( winproc_callback_t callback, HWND hwnd, UINT msg, 
  * Call a window procedure, translating args from Unicode to Ansi.
  */
 static LRESULT WINPROC_CallProcWtoA( winproc_callback_t callback, HWND hwnd, UINT msg, WPARAM wParam,
-                                     LPARAM lParam, LRESULT *result, void *arg )
+                                     LPARAM lParam, LRESULT *result, void *arg, SIZE_T packed_size )
 {
     LRESULT ret = 0;
 
@@ -657,15 +675,24 @@ static LRESULT WINPROC_CallProcWtoA( winproc_callback_t callback, HWND hwnd, UIN
     case CB_GETLBTEXT:
         if (lParam && WINPROC_TestLBForStr( hwnd, msg ))
         {
-            char buffer[512];  /* FIXME: fixed sized buffer */
+            char *ptr, buffer[512];
+            SIZE_T size = packed_size ? packed_size / sizeof(WCHAR) : get_list_text_size( callback, hwnd, msg, wParam, arg );
 
-            ret = callback( hwnd, msg, wParam, (LPARAM)buffer, result, arg );
+            if (size > MAXLONG / 3 || !(ptr = get_buffer( buffer, sizeof(buffer), size * 3 )))
+            {
+                *result = LB_ERRSPACE;
+                break;
+            }
+            ptr[0] = 0;
+            ret = callback( hwnd, msg, wParam, (LPARAM)ptr, result, arg );
             if (*result >= 0)
             {
                 DWORD len;
-                RtlMultiByteToUnicodeN( (LPWSTR)lParam, 512 * 3, &len, buffer, strlen(buffer) + 1 );
-                *result = len / sizeof(WCHAR) - 1;
+                RtlMultiByteToUnicodeN( (LPWSTR)lParam, (size - 1) * sizeof(WCHAR), &len, ptr, strlen(ptr) );
+                ((LPWSTR)lParam)[len / sizeof(WCHAR)] = 0;
+                *result = len / sizeof(WCHAR);
             }
+            free_buffer( buffer, ptr );
         }
         else ret = callback( hwnd, msg, wParam, lParam, result, arg );
         break;
@@ -749,7 +776,8 @@ static LRESULT WINPROC_CallProcWtoA( winproc_callback_t callback, HWND hwnd, UIN
 }
 
 
-LRESULT dispatch_win_proc_params( struct win_proc_params *params )
+/* packed_size is the size of the buffer a message from the kernel came with, 0 for any other message */
+static LRESULT dispatch_packed_params( struct win_proc_params *params, SIZE_T packed_size )
 {
     DPI_AWARENESS_CONTEXT context = SetThreadDpiAwarenessContext( ULongToHandle( params->dpi_context ) );
     LRESULT result = 0;
@@ -758,13 +786,13 @@ LRESULT dispatch_win_proc_params( struct win_proc_params *params )
     {
         if (params->procW == WINPROC_PROC16)
             WINPROC_CallProcWtoA( wow_handlers.call_window_proc, params->hwnd, params->msg, params->wparam,
-                                  params->lparam, &result, params->func );
+                                  params->lparam, &result, params->func, packed_size );
         else if (!params->ansi_dst)
             call_window_proc( params->hwnd, params->msg, params->wparam, params->lparam,
                               &result, params->procW );
         else
             WINPROC_CallProcWtoA( call_window_proc, params->hwnd, params->msg, params->wparam,
-                                  params->lparam, &result, params->procA );
+                                  params->lparam, &result, params->procA, packed_size );
     }
     else
     {
@@ -783,17 +811,27 @@ LRESULT dispatch_win_proc_params( struct win_proc_params *params )
     return result;
 }
 
+LRESULT dispatch_win_proc_params( struct win_proc_params *params )
+{
+    return dispatch_packed_params( params, 0 );
+}
+
 /* a message delivered to a window, as opposed to CallWindowProc: the user API hook sees it around the procedure */
-LRESULT deliver_win_proc_params( struct win_proc_params *params )
+static LRESULT deliver_packed_params( struct win_proc_params *params, SIZE_T packed_size )
 {
     USER_API_HOOK_CALL call;
     LRESULT result = 0;
 
     if (UserApiHookBeginProc( &call, FALSE, params->hwnd, params->msg, params->wparam, params->lparam, &result ))
         return result;
-    result = dispatch_win_proc_params( params );
+    result = dispatch_packed_params( params, packed_size );
     UserApiHookEndProc( &call, params->hwnd, params->msg, params->wparam, params->lparam, &result );
     return result;
+}
+
+LRESULT deliver_win_proc_params( struct win_proc_params *params )
+{
+    return deliver_packed_params( params, 0 );
 }
 
 static size_t string_size( const void *str, BOOL ansi )
@@ -891,7 +929,7 @@ NTSTATUS WINAPI User32CallWinProc( void *args, ULONG size )
     }
 
     if (params->mapping == WMCHAR_MAP_TIMERPROC) result = dispatch_timer_proc_params( params );
-    else result = deliver_win_proc_params( params );
+    else result = deliver_packed_params( params, packed_size );
 
     if (packed_size)
     {
@@ -1012,7 +1050,7 @@ INT_PTR WINPROC_CallDlgProcW( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam 
     {
         INT_PTR ret;
         ret = WINPROC_CallProcWtoA( wow_handlers.call_dialog_proc,
-                                    hwnd, msg, wParam, lParam, &result, proc );
+                                    hwnd, msg, wParam, lParam, &result, proc, 0 );
         SetWindowLongPtrW( hwnd, DWLP_MSGRESULT, result );
         return ret;
     }
