@@ -474,8 +474,9 @@ USBH_PowerIrpCompletion(IN PDEVICE_OBJECT DeviceObject,
         HubExtension->HubFlags &= ~USBHUB_FDO_FLAG_HIBERNATE_STATE;
 
         if (!(HubExtension->HubFlags & USBHUB_FDO_FLAG_DEVICE_STOPPED) &&
-            HubExtension->HubFlags & USBHUB_FDO_FLAG_DO_ENUMERATION)
+            (HubExtension->ListensAfterWake || HubExtension->HubFlags & USBHUB_FDO_FLAG_DO_ENUMERATION))
         {
+            HubExtension->ListensAfterWake = FALSE;
             USBH_SubmitStatusChangeTransfer(HubExtension);
         }
 
@@ -1232,6 +1233,10 @@ USBH_FdoPower(IN PUSBHUB_FDO_EXTENSION HubExtension,
                         {
                             HubExtension->HubFlags |= (USBHUB_FDO_FLAG_NOT_D0_STATE |
                                                        USBHUB_FDO_FLAG_DEVICE_STOPPING);
+
+                            /* A hub that has not begun to wait for changes, or was given up, has the event set */
+                            if (!KeReadStateEvent(&HubExtension->StatusChangeEvent))
+                                HubExtension->ListensAfterWake = TRUE;
 
                             IoCancelIrp(HubExtension->SCEIrp);
 

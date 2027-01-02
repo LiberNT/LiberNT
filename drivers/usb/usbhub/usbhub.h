@@ -290,6 +290,7 @@ typedef struct _USBHUB_FDO_EXTENSION {
   BOOLEAN RestoreWaking; /* The worker of a wake is queued or has not finished */
   BOOLEAN RestoreAll; /* A wake lost every port, and no worker has looked at them yet */
   BOOLEAN RestoreRetryActive; /* The timer is set, or its worker has not finished */
+  BOOLEAN ListensAfterWake; /* The hub waited for changes when it lost its power */
 } USBHUB_FDO_EXTENSION, *PUSBHUB_FDO_EXTENSION;
 
 typedef struct _USBHUB_PORT_PDO_EXTENSION {
