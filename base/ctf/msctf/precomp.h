@@ -74,6 +74,7 @@ HRESULT Context_ReplaceText(ITfContext *context, DWORD dwFlags, LONG start, LONG
 void ThreadMgr_OnDocumentMgrDestruction(ITfThreadMgr *tm, ITfDocumentMgr *mgr);
 void ThreadMgr_CleanupContextSinks(ITfThreadMgrEx *tm, TfClientId tid);
 struct list *ThreadMgr_GetTextServices(ITfThreadMgrEx *tm, UINT **ppActivated);
+TfClientId ThreadMgr_SetTransition(ITfThreadMgrEx *tm, TfClientId tid);
 void ThreadMgr_NotifyProfileActivation(ITfThreadMgrEx *tm, const TF_LANGUAGEPROFILE *profile, DWORD flags);
 HRESULT TF_SELECTION_to_TS_SELECTION_ACP(const TF_SELECTION *tf, TS_SELECTION_ACP *tsAcp);
 
@@ -95,7 +96,6 @@ HRESULT deactivate_textservices(ITfThreadMgrEx *tm);
 void free_textservices(struct list *list);
 
 CLSID get_textservice_clsid(TfClientId tid);
-BOOL is_textservice_in_transition(TfClientId tid);
 HRESULT get_textservice_sink(TfClientId tid, REFCLSID iid, IUnknown** sink);
 HRESULT set_textservice_sink(TfClientId tid, REFCLSID iid, IUnknown* sink);
 

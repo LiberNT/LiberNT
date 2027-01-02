@@ -28,6 +28,9 @@ struct TEST_TIP_STATE
     HRESULT hrPreserveKey;
     HRESULT hrUnpreserveKey;
     DWORD dwActivateThreadId;
+    DWORD dwPauseThreadId;
+    HANDLE hPaused;
+    HANDLE hContinue;
     BOOL fSetAttribute;
     GUID guidAttribute;
     TF_DISPLAYATTRIBUTE da;
