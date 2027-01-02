@@ -473,6 +473,200 @@ KbdHid_Close(
 }
 
 NTSTATUS
+KbdHid_SubmitRequest(
+    PDEVICE_OBJECT DeviceObject,
+    ULONG IoControlCode,
+    ULONG InputBufferSize,
+    PVOID InputBuffer,
+    ULONG OutputBufferSize,
+    PVOID OutputBuffer);
+
+static const struct
+{
+    USHORT Flag;
+    USAGE Usage;
+} KbdHid_Leds[] =
+{
+    { KEYBOARD_NUM_LOCK_ON, HID_USAGE_LED_NUM_LOCK },
+    { KEYBOARD_CAPS_LOCK_ON, HID_USAGE_LED_CAPS_LOCK },
+    { KEYBOARD_SCROLL_LOCK_ON, HID_USAGE_LED_SCROLL_LOCK },
+    { KEYBOARD_KANA_LOCK_ON, HID_USAGE_LED_KANA },
+};
+
+static
+VOID
+KbdHid_FindLeds(
+    IN PKBDHID_DEVICE_EXTENSION DeviceExtension,
+    IN PHIDP_PREPARSED_DATA PreparsedData,
+    IN ULONG ReportLength)
+{
+    HIDP_BUTTON_CAPS Caps;
+    USHORT Count;
+    NTSTATUS Status;
+    ULONG Index;
+
+    DeviceExtension->LedMask = 0;
+    DeviceExtension->LedReportLength = ReportLength;
+    if (!ReportLength)
+        return;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(KbdHid_Leds); Index++)
+    {
+        Count = 1;
+        Status = HidP_GetSpecificButtonCaps(HidP_Output,
+                                            HID_USAGE_PAGE_LED,
+                                            HIDP_LINK_COLLECTION_UNSPECIFIED,
+                                            KbdHid_Leds[Index].Usage,
+                                            &Caps,
+                                            &Count,
+                                            PreparsedData);
+        if (Status != HIDP_STATUS_SUCCESS || !Count)
+            continue;
+
+        if (!DeviceExtension->LedMask)
+            DeviceExtension->LedReportId = Caps.ReportID;
+        if (Caps.ReportID == DeviceExtension->LedReportId)
+            DeviceExtension->LedMask |= KbdHid_Leds[Index].Flag;
+    }
+}
+
+static
+VOID
+KbdHid_SendLeds(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN USHORT LedFlags)
+{
+    PKBDHID_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    ULONG Index, Count;
+    NTSTATUS Status;
+    USAGE Usage;
+    PCHAR Report;
+
+    Report = ExAllocatePoolWithTag(NonPagedPool, DeviceExtension->LedReportLength, KBDHID_TAG);
+    if (!Report)
+        return;
+
+    RtlZeroMemory(Report, DeviceExtension->LedReportLength);
+    Report[0] = (CHAR)DeviceExtension->LedReportId;
+    for (Index = 0; Index < RTL_NUMBER_OF(KbdHid_Leds); Index++)
+    {
+        if (!(LedFlags & DeviceExtension->LedMask & KbdHid_Leds[Index].Flag))
+            continue;
+
+        Usage = KbdHid_Leds[Index].Usage;
+        Count = 1;
+        Status = HidP_SetUsages(HidP_Output,
+                                HID_USAGE_PAGE_LED,
+                                HIDP_LINK_COLLECTION_UNSPECIFIED,
+                                &Usage,
+                                &Count,
+                                DeviceExtension->PreparsedData,
+                                Report,
+                                DeviceExtension->LedReportLength);
+        if (Status != HIDP_STATUS_SUCCESS)
+            DPRINT1("[KBDHID] failed to set lamp %x with %x\n", Usage, Status);
+    }
+
+    Status = KbdHid_SubmitRequest(DeviceObject,
+                                  IOCTL_HID_SET_OUTPUT_REPORT,
+                                  DeviceExtension->LedReportLength,
+                                  Report,
+                                  0,
+                                  NULL);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("[KBDHID] failed to set the lamps with %x\n", Status);
+
+    ExFreePoolWithTag(Report, KBDHID_TAG);
+}
+
+static
+VOID
+NTAPI
+KbdHid_LedWorker(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PVOID Context)
+{
+    PKBDHID_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    USHORT LedFlags;
+    KIRQL OldIrql;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    KeAcquireSpinLock(&DeviceExtension->LedLock, &OldIrql);
+    while (DeviceExtension->LedReady && DeviceExtension->LedWanted)
+    {
+        DeviceExtension->LedWanted = FALSE;
+        LedFlags = DeviceExtension->KeyboardIndicator.LedFlags;
+        KeReleaseSpinLock(&DeviceExtension->LedLock, OldIrql);
+
+        KbdHid_SendLeds(DeviceObject, LedFlags);
+
+        KeAcquireSpinLock(&DeviceExtension->LedLock, &OldIrql);
+    }
+    DeviceExtension->LedActive = FALSE;
+    KeSetEvent(&DeviceExtension->LedIdle, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&DeviceExtension->LedLock, OldIrql);
+}
+
+static
+VOID
+KbdHid_QueueLeds(
+    IN PKBDHID_DEVICE_EXTENSION DeviceExtension)
+{
+    if (!DeviceExtension->LedReady || !DeviceExtension->LedMask)
+        return;
+
+    DeviceExtension->LedWanted = TRUE;
+    if (DeviceExtension->LedActive)
+        return;
+
+    DeviceExtension->LedActive = TRUE;
+    KeClearEvent(&DeviceExtension->LedIdle);
+    IoQueueWorkItem(DeviceExtension->LedWorkItem, KbdHid_LedWorker, DelayedWorkQueue, NULL);
+}
+
+static
+VOID
+KbdHid_SetLeds(
+    IN PKBDHID_DEVICE_EXTENSION DeviceExtension,
+    IN PKEYBOARD_INDICATOR_PARAMETERS Indicators)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&DeviceExtension->LedLock, &OldIrql);
+    DeviceExtension->KeyboardIndicator = *Indicators;
+    KbdHid_QueueLeds(DeviceExtension);
+    KeReleaseSpinLock(&DeviceExtension->LedLock, OldIrql);
+}
+
+static
+VOID
+KbdHid_StartLeds(
+    IN PKBDHID_DEVICE_EXTENSION DeviceExtension)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&DeviceExtension->LedLock, &OldIrql);
+    DeviceExtension->LedReady = TRUE;
+    KbdHid_QueueLeds(DeviceExtension);
+    KeReleaseSpinLock(&DeviceExtension->LedLock, OldIrql);
+}
+
+static
+VOID
+KbdHid_StopLeds(
+    IN PKBDHID_DEVICE_EXTENSION DeviceExtension)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&DeviceExtension->LedLock, &OldIrql);
+    DeviceExtension->LedReady = FALSE;
+    KeReleaseSpinLock(&DeviceExtension->LedLock, OldIrql);
+
+    KeWaitForSingleObject(&DeviceExtension->LedIdle, Executive, KernelMode, FALSE, NULL);
+}
+
+NTSTATUS
 NTAPI
 KbdHid_InternalDeviceControl(
     IN PDEVICE_OBJECT DeviceObject,
@@ -480,6 +674,7 @@ KbdHid_InternalDeviceControl(
 {
     PIO_STACK_LOCATION IoStack;
     PKBDHID_DEVICE_EXTENSION DeviceExtension;
+    KIRQL OldIrql;
     PCONNECT_DATA Data;
     PKEYBOARD_ATTRIBUTES Attributes;
 
@@ -577,9 +772,11 @@ KbdHid_InternalDeviceControl(
             }
 
             /* copy indicators */
+            KeAcquireSpinLock(&DeviceExtension->LedLock, &OldIrql);
             RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer,
                           &DeviceExtension->KeyboardIndicator,
                           sizeof(KEYBOARD_INDICATOR_PARAMETERS));
+            KeReleaseSpinLock(&DeviceExtension->LedLock, OldIrql);
 
             /* complete request */
             Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -617,9 +814,7 @@ KbdHid_InternalDeviceControl(
             }
 
             /* copy indicators */
-            RtlCopyMemory(&DeviceExtension->KeyboardIndicator,
-                          Irp->AssociatedIrp.SystemBuffer,
-                          sizeof(KEYBOARD_INDICATOR_PARAMETERS));
+            KbdHid_SetLeds(DeviceExtension, Irp->AssociatedIrp.SystemBuffer);
 
             /* done */
             Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -903,6 +1098,8 @@ KbdHid_StartDevice(
     DeviceExtension->Attributes.KeyboardMode = 1;
     DeviceExtension->Attributes.NumberOfKeysTotal = Capabilities.NumberInputDataIndices;
 
+    KbdHid_FindLeds(DeviceExtension, PreparsedData, Capabilities.OutputReportByteLength);
+
     /* store preparsed data */
     DeviceExtension->PreparsedData = PreparsedData;
 
@@ -1027,6 +1224,7 @@ KbdHid_Pnp(
 
         HidReadBeginStop(Read, NULL, IoStack->MinorFunction != IRP_MN_STOP_DEVICE);
         KbdHid_StopRepeat(DeviceExtension, TRUE);
+        KbdHid_StopLeds(DeviceExtension);
 
         Irp->IoStatus.Status = STATUS_SUCCESS;
         if (IoForwardIrpSynchronously(DeviceExtension->NextDeviceObject, Irp))
@@ -1040,6 +1238,7 @@ KbdHid_Pnp(
             IoReleaseRemoveLockAndWait(&Read->RemoveLock, Irp);
             KbdHid_FreeResources(DeviceObject);
             IoFreeIrp(Read->Irp);
+            IoFreeWorkItem(DeviceExtension->LedWorkItem);
             IoDetachDevice(DeviceExtension->NextDeviceObject);
             IoDeleteDevice(DeviceObject);
         }
@@ -1105,6 +1304,7 @@ KbdHid_Pnp(
         if (NT_SUCCESS(Status))
         {
             KbdHid_MarkStarted(DeviceExtension);
+            KbdHid_StartLeds(DeviceExtension);
             if (HidReadStart(&DeviceExtension->Read, DeviceExtension->ReportMDL, DeviceExtension->ReportLength))
             {
                 KbdHid_EnableRepeat(DeviceExtension);
@@ -1223,6 +1423,8 @@ KbdHid_AddDevice(
     DeviceExtension->NextDeviceObject = NextDeviceObject;
     HidReadInitialize(&DeviceExtension->Read, NextDeviceObject, KbdHid_ReadCompletion, DeviceExtension, KBDHID_TAG);
     KeInitializeSpinLock(&DeviceExtension->InputLock);
+    KeInitializeSpinLock(&DeviceExtension->LedLock);
+    KeInitializeEvent(&DeviceExtension->LedIdle, NotificationEvent, TRUE);
     KeInitializeTimer(&DeviceExtension->RepeatTimer);
     KeInitializeDpc(&DeviceExtension->RepeatDpc, KbdHid_RepeatDpc, DeviceExtension);
 
@@ -1241,9 +1443,14 @@ KbdHid_AddDevice(
 
     /* allocate irp */
     DeviceExtension->Read.Irp = IoAllocateIrp(NextDeviceObject->StackSize, FALSE);
+    DeviceExtension->LedWorkItem = IoAllocateWorkItem(DeviceObject);
 
-    if (!DeviceExtension->Read.Irp)
+    if (!DeviceExtension->Read.Irp || !DeviceExtension->LedWorkItem)
     {
+        if (DeviceExtension->Read.Irp)
+            IoFreeIrp(DeviceExtension->Read.Irp);
+        if (DeviceExtension->LedWorkItem)
+            IoFreeWorkItem(DeviceExtension->LedWorkItem);
         IoDetachDevice(NextDeviceObject);
         IoDeleteDevice(DeviceObject);
         return STATUS_INSUFFICIENT_RESOURCES;

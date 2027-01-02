@@ -112,6 +112,16 @@ typedef struct
     KDPC RepeatDpc;
     USAGE_AND_PAGE RepeatUsage;
 
+    PIO_WORKITEM LedWorkItem;
+    KSPIN_LOCK LedLock;
+    KEVENT LedIdle;
+    ULONG LedReportLength;
+    USHORT LedMask;
+    UCHAR LedReportId;
+    BOOLEAN LedReady;
+    BOOLEAN LedWanted;
+    BOOLEAN LedActive;
+
 } KBDHID_DEVICE_EXTENSION, *PKBDHID_DEVICE_EXTENSION;
 
 /* defaults from kbfiltr.h */
