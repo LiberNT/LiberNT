@@ -72,10 +72,21 @@ TestWindowFailure(void)
     ok_int(DwmGpuRedrawAfterLeftOut(&Frames, TRUE), TRUE);
 }
 
+static void
+TestOccludedFetch(void)
+{
+    ok_int(DwmGpuOccludedFetchDue(TRUE, FALSE, 0), FALSE);
+    ok_int(DwmGpuOccludedFetchDue(TRUE, FALSE, 7), TRUE);
+    ok_int(DwmGpuOccludedFetchDue(TRUE, TRUE, 0), TRUE);
+    ok_int(DwmGpuOccludedFetchDue(TRUE, TRUE, 7), TRUE);
+    ok_int(DwmGpuOccludedFetchDue(FALSE, FALSE, 0), TRUE);
+}
+
 START_TEST(gpu_retry)
 {
     TestStart();
     TestWindowFailure();
+    TestOccludedFetch();
     ok_int(DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_FAILED), TRUE);
     ok_int(DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_READY), FALSE);
     ok_int(DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_PENDING), FALSE);
