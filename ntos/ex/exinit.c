@@ -1122,7 +1122,7 @@ ExpStartBootDisplay(
     if (KdScreenIsBootLog())
         return;
 
-    DisplayBootBitmap();
+    InbvShowBootLogo();
 
     if (ExpFindLoadOption(Options, "SOS") != NULL)
     {
@@ -1313,7 +1313,7 @@ Phase1InitializationDiscard(
     /* The first process is created with its thread held; it starts here */
     ZwResumeThread(ProcessInformation.ThreadHandle, NULL);
 
-    FinalizeBootLogo();
+    InbvBootLogoDone();
 
     if (!PoInitSystem(3))
     {

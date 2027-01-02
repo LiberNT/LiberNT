@@ -8,8 +8,6 @@
 #include "objects.h"
 #include "CShellTaskScheduler.h"
 
-EXTERN_C HRESULT CMruClassFactory_CreateInstance(REFCLSID rclsid, REFIID riid, void **ppv);
-
 void *operator new(size_t size)
 {
     return ::HeapAlloc(::GetProcessHeap(), 0, size);
@@ -119,11 +117,6 @@ static HRESULT CreateSharedTaskScheduler(IUnknown *pUnkOuter, REFIID riid, void 
     return g_pSharedScheduler->QueryInterface(riid, ppvObject);
 }
 
-static HRESULT CreateInternetFolder(IUnknown *pUnkOuter, REFIID riid, void **ppvObject)
-{
-    return CInternetFolder_CreateInstance(NULL, pUnkOuter, riid, ppvObject);
-}
-
 static HRESULT GetStorageClassObject(PFNSTORAGECREATE pfnCreate, REFIID riid, LPVOID *ppv)
 {
     CStorageClassFactory *pFactory = new CStorageClassFactory(pfnCreate);
@@ -154,8 +147,11 @@ WSTORAGE_TermObjects(VOID)
 EXTERN_C HRESULT
 WSTORAGE_GetObjectsClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv)
 {
-    if (IsEqualCLSID(rclsid, CLSID_MruLongList) || IsEqualCLSID(rclsid, CLSID_MruPidlList))
-        return CMruClassFactory_CreateInstance(rclsid, riid, ppv);
+    if (IsEqualCLSID(rclsid, CLSID_MruLongList))
+        return GetStorageClassObject(CreateMruDataList, riid, ppv);
+
+    if (IsEqualCLSID(rclsid, CLSID_MruPidlList))
+        return GetStorageClassObject(CreateMruPidlList, riid, ppv);
 
     if (IsEqualCLSID(rclsid, CLSID_SharedTaskScheduler))
         return GetStorageClassObject(CreateSharedTaskScheduler, riid, ppv);

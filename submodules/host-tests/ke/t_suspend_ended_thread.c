@@ -14,6 +14,7 @@ static void *TestAllocate(int Type, unsigned long long Bytes, unsigned Tag);
 #include "ntos/ps/psexit.c"
 #undef ExAllocatePoolWithTag
 #include "ntos/ke/thrdctrl.c"
+#include "ntos/ex/exprobe.c"
 #include <hostrt.h>
 #include <pthread.h>
 #include <semaphore.h>
@@ -30,6 +31,15 @@ PKNODE KeNodeBlock[KI_MAX_NUMA_NODES];
 UCHAR KeNumberNodes = 1;
 
 typedef VOID (*HOOK)(VOID);
+
+VOID NTAPI KiEmptyApcState(PKAPC_STATE ApcState, PKPROCESS Process)
+{
+    memset(ApcState, 0, sizeof(*ApcState));
+    InitializeListHead(&ApcState->ApcListHead[KernelMode]);
+    InitializeListHead(&ApcState->ApcListHead[UserMode]);
+    ApcState->Process = Process;
+}
+
 typedef union
 {
     ETHREAD Thread;

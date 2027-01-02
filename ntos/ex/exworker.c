@@ -13,8 +13,8 @@
 
 EX_WORK_QUEUE ExWorkerQueue[MaximumWorkQueue];
 
-ULONG ExCriticalWorkerThreads = 0;
-ULONG ExDelayedWorkerThreads = 0;
+static ULONG ExCriticalWorkerThreads;
+static ULONG ExDelayedWorkerThreads;
 
 ULONG ExpAdditionalCriticalWorkerThreads = 0;
 ULONG ExpAdditionalDelayedWorkerThreads = 0;

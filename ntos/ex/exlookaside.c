@@ -15,8 +15,8 @@ LIST_ENTRY ExSystemLookasideListHead;
 LIST_ENTRY ExPoolLookasideListHead;
 LIST_ENTRY ExpNonPagedLookasideListHead;
 LIST_ENTRY ExpPagedLookasideListHead;
-KSPIN_LOCK ExpNonPagedLookasideListLock;
-KSPIN_LOCK ExpPagedLookasideListLock;
+static KSPIN_LOCK ExpNonPagedLookasideListLock;
+static KSPIN_LOCK ExpPagedLookasideListLock;
 
 GENERAL_LOOKASIDE ExpSmallNPagedPoolLookasideLists[NUMBER_POOL_LOOKASIDE_LISTS];
 GENERAL_LOOKASIDE ExpSmallPagedPoolLookasideLists[NUMBER_POOL_LOOKASIDE_LISTS];

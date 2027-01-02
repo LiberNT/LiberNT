@@ -50,18 +50,19 @@ IopReturnRequestBuffers(
     _Inout_ PIRP Irp,
     _In_ BOOLEAN CopyOut)
 {
+    const ULONG HoldsInput = IRP_INPUT_OPERATION | IRP_BUFFERED_IO;
+    PVOID SystemBuffer = Irp->AssociatedIrp.SystemBuffer;
+    NTSTATUS Status = Irp->IoStatus.Status;
+
     /* A warning such as STATUS_BUFFER_OVERFLOW still returns the bytes it reports; a volume to verify returned none */
-    if (CopyOut &&
-        !NT_ERROR(Irp->IoStatus.Status) &&
-        Irp->IoStatus.Status != STATUS_VERIFY_REQUIRED &&
-        (Irp->Flags & (IRP_BUFFERED_IO | IRP_INPUT_OPERATION)) ==
-            (IRP_BUFFERED_IO | IRP_INPUT_OPERATION))
+    if (NT_ERROR(Status) || Status == STATUS_VERIFY_REQUIRED || (Irp->Flags & HoldsInput) != HoldsInput)
+        CopyOut = FALSE;
+
+    if (CopyOut)
     {
         _SEH2_TRY
         {
-            RtlCopyMemory(Irp->UserBuffer,
-                          Irp->AssociatedIrp.SystemBuffer,
-                          Irp->IoStatus.Information);
+            RtlCopyMemory(Irp->UserBuffer, SystemBuffer, Irp->IoStatus.Information);
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
@@ -72,9 +73,9 @@ IopReturnRequestBuffers(
 
     if (Irp->Flags & IRP_DEALLOCATE_BUFFER)
     {
-        ExFreePool(Irp->AssociatedIrp.SystemBuffer);
-        Irp->AssociatedIrp.SystemBuffer = NULL;
         Irp->Flags &= ~IRP_DEALLOCATE_BUFFER;
+        Irp->AssociatedIrp.SystemBuffer = NULL;
+        ExFreePool(SystemBuffer);
     }
 
     IopFreeMdlChain(Irp);
@@ -563,6 +564,7 @@ IofCompleteRequest(
     _In_ PIRP Irp,
     _In_ CCHAR PriorityBoost)
 {
+    PKAPC ThreadPart;
     PIO_COMPLETION_ROUTINE Routine;
     PIO_STACK_LOCATION StackPtr;
     PDEVICE_OBJECT DeviceObject;
@@ -718,19 +720,11 @@ IofCompleteRequest(
 
     if (Irp->Flags & IRP_DEFER_IO_COMPLETION && !Irp->PendingReturned) return;
 
-    KeInitializeApc(&Irp->Tail.Apc,
-                    &Thread->Tcb,
-                    Irp->ApcEnvironment,
-                    IopCompleteRequest,
-                    IopAbortIrpKernelApc,
-                    NULL,
-                    KernelMode,
-                    NULL);
-
-    KeInsertQueueApc(&Irp->Tail.Apc,
-                     FileObject,
-                     NULL,
-                     PriorityBoost);
+    /* The rest needs the address space of the caller. Its thread runs it, or drops it when it ends first */
+    ThreadPart = &Irp->Tail.Apc;
+    KeInitializeApc(ThreadPart, &Thread->Tcb, Irp->ApcEnvironment, IopCompleteRequest, IopAbortIrpKernelApc, NULL,
+                    KernelMode, NULL);
+    KeInsertQueueApc(ThreadPart, FileObject, NULL, PriorityBoost);
 }
 
 #undef IoCompleteRequest

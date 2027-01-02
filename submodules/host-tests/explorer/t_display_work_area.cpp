@@ -172,7 +172,7 @@ static void TestAllWorkAreas(void)
 {
     CComObject<CTrayWindow> Tray;
 
-    g_TaskbarSettings.sr.AutoHide = FALSE;
+    g_TaskbarSettings.Placement.HidesItself = FALSE;
     SetDisplay(Large, TASKBAR);
     Tray.RecomputeAllWorkareas();
     CHECK(Same(g_Work, MakeRect(1280, 0, 2304, 720)));
@@ -187,12 +187,12 @@ static void TestAllWorkAreas(void)
     Tray.RecomputeAllWorkareas();
     CHECK(Same(g_Work, MakeRect(1280, 0, 2080, 552)));
 
-    g_TaskbarSettings.sr.AutoHide = TRUE;
+    g_TaskbarSettings.Placement.HidesItself = TRUE;
     SetDisplay(Large, TASKBAR);
     g_Enumerated = Small;
     Tray.RecomputeAllWorkareas();
     CHECK(Same(g_Work, Large));
-    g_TaskbarSettings.sr.AutoHide = FALSE;
+    g_TaskbarSettings.Placement.HidesItself = FALSE;
 }
 
 int main()

@@ -11,7 +11,7 @@
 #include <hostrt.h>
 
 KDP_DEBUG_MODE KdpDebugMode;
-CPPORT SerialPortInfo;
+CPPORT KdpSerialPort;
 USHORT KeProcessorLevel = 6;
 PCONTEXT KdpReportedContext;
 KPROCESSOR_MODE KdpReportedMode;

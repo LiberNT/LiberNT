@@ -276,18 +276,15 @@ FdoCreateClose(
     _In_ PIRP Irp,
     _In_ PIO_STACK_LOCATION IoStackLocation)
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    /* Only the test opens the battery, so the power manager does not watch it */
+    const BOOLEAN Refused = !AllowOpen && IoStackLocation->MajorFunction == IRP_MJ_CREATE;
+    const IO_STATUS_BLOCK Answer = { .Status = Refused ? STATUS_ACCESS_DENIED : STATUS_SUCCESS };
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
-    /* Only the test opens the battery, so the power manager does not watch it */
-    if (IoStackLocation->MajorFunction == IRP_MJ_CREATE && !AllowOpen)
-        Status = STATUS_ACCESS_DENIED;
-
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
+    Irp->IoStatus = Answer;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    return Status;
+    return Answer.Status;
 }
 
 static

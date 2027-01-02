@@ -74,6 +74,17 @@ USBPORT_FdoStopForRestart(
     ASSERT(!(FdoExtension->Flags & USBPORT_HC_LISTED));
 }
 
+static
+NTSTATUS
+USBPORT_FdoEndStart(
+    _Inout_ PIRP Irp,
+    _In_ NTSTATUS Outcome)
+{
+    Irp->IoStatus.Status = Outcome;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Outcome;
+}
+
 /* A start can reach a started controller with another resource set (IRP_MN_START_DEVICE documentation) */
 NTSTATUS
 NTAPI
@@ -96,9 +107,7 @@ USBPORT_FdoStartDevice(
         {
             /* FIXME: a controller whose root hub is enumerated does not restart on a new resource set; the start fails and the device is removed */
             DPRINT1("USBPORT_FdoStartDevice: root hub %p is enumerated, refusing the restart\n", FdoExtension->RootHubPdo);
-            Irp->IoStatus.Status = STATUS_INVALID_DEVICE_STATE;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            return STATUS_INVALID_DEVICE_STATE;
+            return USBPORT_FdoEndStart(Irp, STATUS_INVALID_DEVICE_STATE);
         }
 
         USBPORT_FdoStopForRestart(FdoDevice);
@@ -121,17 +130,14 @@ USBPORT_FdoStartDevice(
 
     if (NT_SUCCESS(Status))
     {
-        FdoCommonExtension->PnpStateFlags &= ~(USBPORT_PNP_NEW | USBPORT_PNP_STOPPED);
-        FdoCommonExtension->PnpStateFlags |= USBPORT_PNP_STARTED;
-        FdoCommonExtension->DevicePowerState = PowerDeviceD0;
+        ULONG StateFlags = FdoCommonExtension->PnpStateFlags | USBPORT_PNP_STARTED;
 
-        if (Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB2)
-            USBPORT_AddUSB2Fdo(FdoDevice);
-        else
-            USBPORT_AddUSB1Fdo(FdoDevice);
+        FdoCommonExtension->DevicePowerState = PowerDeviceD0;
+        FdoCommonExtension->PnpStateFlags = StateFlags & ~(USBPORT_PNP_STOPPED | USBPORT_PNP_NEW);
+
+        /* A USB 2 controller is paired with the USB 1 controllers that serve its ports */
+        ((Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB2) ? USBPORT_AddUSB2Fdo : USBPORT_AddUSB1Fdo)(FdoDevice);
     }
 
-    Irp->IoStatus.Status = Status;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    return Status;
+    return USBPORT_FdoEndStart(Irp, Status);
 }

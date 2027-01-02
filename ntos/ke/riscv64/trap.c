@@ -568,6 +568,18 @@ KiRiscvDeliverUserException(PKTRAP_FRAME TrapFrame, PCONTEXT Context,
     return TRUE;
 }
 
+static
+DECLSPEC_NORETURN
+VOID
+KiRiscvStopUnhandled(
+    _In_ const EXCEPTION_RECORD *Record,
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ KPROCESSOR_MODE Mode)
+{
+    KeBugCheckEx(KMODE_EXCEPTION_NOT_HANDLED, Record->ExceptionCode, (ULONG_PTR)Record->ExceptionAddress,
+                 (ULONG_PTR)TrapFrame, Mode);
+}
+
 VOID
 KiDispatchException(
     _In_ PEXCEPTION_RECORD ExceptionRecord,
@@ -618,11 +630,7 @@ KiDispatchException(
                 PsGetCurrentProcess()->ImageFileName, ExceptionRecord->ExceptionCode,
                 ExceptionRecord->ExceptionAddress);
         ZwTerminateProcess(NtCurrentProcess(), ExceptionRecord->ExceptionCode);
-        KeBugCheckEx(KMODE_EXCEPTION_NOT_HANDLED,
-                     ExceptionRecord->ExceptionCode,
-                     (ULONG_PTR)ExceptionRecord->ExceptionAddress,
-                     (ULONG_PTR)TrapFrame,
-                     PreviousMode);
+        KiRiscvStopUnhandled(ExceptionRecord, TrapFrame, PreviousMode);
     }
 
     if (FirstChance)
@@ -652,11 +660,7 @@ KiDispatchException(
     }
 #endif
 
-    KeBugCheckEx(KMODE_EXCEPTION_NOT_HANDLED,
-                 ExceptionRecord->ExceptionCode,
-                 (ULONG_PTR)ExceptionRecord->ExceptionAddress,
-                 (ULONG_PTR)TrapFrame,
-                 0);
+    KiRiscvStopUnhandled(ExceptionRecord, TrapFrame, KernelMode);
 
 Handled:
     KeContextToTrapFrame(&Context, ExceptionFrame, TrapFrame, Context.ContextFlags, PreviousMode);

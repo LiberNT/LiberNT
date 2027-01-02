@@ -11,10 +11,18 @@
 
 /* GLOBALS ********************************************************************/
 
-PVOID ExpDefaultErrorPort = NULL;
-PEPROCESS ExpDefaultErrorPortProcess = NULL;
+static PVOID ExpDefaultErrorPort;
+static PEPROCESS ExpDefaultErrorPortProcess;
 
 BOOLEAN ExReadyForErrors = FALSE;
+
+/* A kernel caller's parameters as they are copied into its process, followed by the text of the strings */
+typedef struct _EXP_USER_ERROR_PARAMETERS
+{
+    ULONG_PTR Parameters[MAXIMUM_HARDERROR_PARAMETERS];
+    UNICODE_STRING Strings[MAXIMUM_HARDERROR_PARAMETERS];
+    WCHAR Buffer[ANYSIZE_ARRAY];
+} EXP_USER_ERROR_PARAMETERS, *PEXP_USER_ERROR_PARAMETERS;
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -30,12 +38,12 @@ ExpCopyHardErrorParametersToUser(
     _In_ ULONG NumberOfParameters,
     _In_ ULONG UnicodeStringParameterMask,
     _In_ PULONG_PTR Parameters,
-    _Out_ PHARDERROR_USER_PARAMETERS *UserParameters,
+    _Out_ PEXP_USER_ERROR_PARAMETERS *UserParameters,
     _Out_ PSIZE_T UserSize)
 {
     UNICODE_STRING Strings[MAXIMUM_HARDERROR_PARAMETERS];
-    PHARDERROR_USER_PARAMETERS Block = NULL;
-    SIZE_T Size = FIELD_OFFSET(HARDERROR_USER_PARAMETERS, Buffer);
+    PEXP_USER_ERROR_PARAMETERS Block = NULL;
+    SIZE_T Size = FIELD_OFFSET(EXP_USER_ERROR_PARAMETERS, Buffer);
     PWCHAR Buffer;
     ULONG Index;
     NTSTATUS Status = STATUS_SUCCESS;
@@ -409,7 +417,7 @@ ExRaiseHardError(
     _In_ ULONG ValidResponseOptions,
     _Out_ PULONG Response)
 {
-    PHARDERROR_USER_PARAMETERS UserParameters;
+    PEXP_USER_ERROR_PARAMETERS UserParameters;
     SIZE_T UserSize;
     NTSTATUS Status;
 

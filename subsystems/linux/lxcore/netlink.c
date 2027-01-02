@@ -323,19 +323,17 @@ typedef struct _LX_NL_CACHEINFO
 
 typedef struct _LX_NT_ROUTE
 {
-    ULONG Dest;
-    ULONG Index;
-    ULONG Metric1;
-    ULONG Metric2;
-    ULONG Metric3;
-    ULONG Metric4;
+    ULONG Destination;
+    ULONG InterfaceIndex;
+    ULONG Metric;
+    ULONG UnusedMetrics[3];
     ULONG Gateway;
-    ULONG Type;
-    ULONG Proto;
-    ULONG Age;
+    ULONG RouteType;
+    ULONG Protocol;
+    ULONG Seconds;
     ULONG Mask;
-    ULONG Metric5;
-    ULONG Info;
+    ULONG UnusedMetric;
+    ULONG MoreInformation;
 } LX_NT_ROUTE, *PLX_NT_ROUTE;
 
 typedef struct _LX_NL_LINK
@@ -830,17 +828,17 @@ LxNlSnapshot(_In_opt_ PLX_NS NetNs)
         for (Item = 0; Item < Count; Item++)
         {
             PLX_NT_ROUTE Route = &((PLX_NT_ROUTE)Buffer)[Item];
-            PLX_NL_LINK Link = LxNlLinkByNtIndex(State, Route->Index);
+            PLX_NL_LINK Link = LxNlLinkByNtIndex(State, Route->InterfaceIndex);
             PLX_NL_ROUTE Out;
-            ULONG Dest = Route->Dest & Route->Mask;
+            ULONG Dest = Route->Destination & Route->Mask;
 
             if ((Link == NULL) || Link->Loopback)
                 continue;
             if (((Dest & 0xFF) == 127) || ((Dest & 0xF0) == 0xE0) || (Dest == 0xFFFFFFFF))
                 continue;
-            if ((Route->Mask == 0xFFFFFFFF) && LxNlIsLocalAddress(State, Route->Dest))
+            if ((Route->Mask == 0xFFFFFFFF) && LxNlIsLocalAddress(State, Route->Destination))
                 continue;
-            if ((Route->Mask == 0xFFFFFFFF) && ((Route->Dest & 0xFF000000) == 0xFF000000))
+            if ((Route->Mask == 0xFFFFFFFF) && ((Route->Destination & 0xFF000000) == 0xFF000000))
                 continue;
 
             Out = &State->Routes[State->RouteCount++];
@@ -848,7 +846,7 @@ LxNlSnapshot(_In_opt_ PLX_NS NetNs)
             Out->Dest = Dest;
             Out->Mask = Route->Mask;
             Out->Gateway = ((Route->Gateway == 0) || LxNlIsLocalAddress(State, Route->Gateway)) ? 0 : Route->Gateway;
-            Out->Metric = Route->Metric1;
+            Out->Metric = Route->Metric;
             Out->Source = LxNlFirstAddress(State, Link->Index);
         }
     }

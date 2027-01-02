@@ -465,6 +465,149 @@ RefuseWrites(const char* Image)
                 Write - 1, All.LostClusters, All.UnlistedAttributes, All.UnusedRecords);
 }
 
+static PNtfsFileRecord
+Open(PWSTR Path)
+{
+    PNtfsFileRecord File = nullptr;
+
+    Need(NT_SUCCESS(NtfsMasterFileTableGetFileRecordFromQuery(NtfsVolumeGetMft(Volume), Path, &File)), "open a file");
+    return File;
+}
+
+static void
+MakeBareFile(const Shape& Shape)
+{
+    WCHAR RootPath[] = {'\\', 0};
+    const unsigned Wanted = Streams;
+    PNtfsFileRecord Root = Open(RootPath);
+
+    Streams = 0;
+    MakeFile(Root, Shape);
+    Streams = Wanted;
+    NtfsFileRecordDestroy(Root);
+    Remount();
+}
+
+/* A file gets its attribute list while the writes are refused one after the other: no stream of before is lost. */
+static void
+RefuseCreation(const Shape& Shape)
+{
+    WCHAR Path[] = {'\\', (WCHAR)Shape.Name, 0}, Name[4];
+    const unsigned Before = Checks;
+    bool Refused = true;
+
+    for (unsigned Write = 1; Refused; Write++)
+    {
+        PNtfsFileRecord File;
+        unsigned Stream;
+
+        MakeBareFile(Shape);
+        File = Open(Path);
+        WritesLeft = Write;
+        for (Stream = 1; Stream <= Streams; Stream++)
+        {
+            std::vector<UCHAR> Data = StreamData(Shape, Stream);
+
+            if (!NT_SUCCESS(NtfsFileRecordCreateNamedDataStream(File, StreamName(Stream, Name))) ||
+                !NT_SUCCESS(WriteStream(File, Stream, Data, Data.size())))
+            {
+                break;
+            }
+        }
+        Refused = WritesLeft == 0;
+        WritesLeft = 0;
+        NtfsFileRecordDestroy(File);
+        Remount();
+
+        Check(Refused || Stream > Streams ? STATUS_SUCCESS : STATUS_FILE_CORRUPT_ERROR, Shape, Stream, "stopped on its own");
+        File = Open(Path);
+        for (unsigned Index = 0; Index < Stream; Index++)
+        {
+            Check(Same(File, Index, StreamData(Shape, Index)) ? STATUS_SUCCESS : STATUS_FILE_CORRUPT_ERROR, Shape, Index,
+                  "lost to a refused write");
+        }
+        NtfsFileRecordDestroy(File);
+        Check(CheckVolume().Other == 0 ? STATUS_SUCCESS : STATUS_FILE_CORRUPT_ERROR, Shape, Stream,
+              "errors after a refused write");
+        Check(NtfsMasterFileTableDeleteFile(NtfsVolumeGetMft(Volume), Path, 2, FALSE), Shape, 0, "not deleted");
+        Remount();
+    }
+    std::printf("many_streams: file %c: %u checks of refused writes\n", Shape.Name, Checks - Before);
+}
+
+static std::vector<UCHAR>
+ReadEas(PNtfsFileRecord File)
+{
+    std::vector<UCHAR> Data(4096);
+    ULONG Length = (ULONG)Data.size();
+
+    if (!NT_SUCCESS(NtfsFileRecordReadExtendedAttributes(File, Data.data(), &Length, nullptr)))
+        Length = 0;
+    Data.resize(Length);
+    return Data;
+}
+
+/* Long names fill the record of a file without named streams, so its extended attributes or its clusters move. */
+static void
+RefuseNames(const Shape& Shape, unsigned EaBytes)
+{
+    WCHAR Path[] = {'\\', (WCHAR)Shape.Name, 0};
+    const unsigned Before = Checks, Names = 6;
+    const std::vector<UCHAR> Value(EaBytes, 0x5a);
+    bool Refused = true;
+
+    for (unsigned Write = 1; Refused; Write++)
+    {
+        std::vector<UCHAR> Eas;
+        PNtfsFileRecord File;
+        unsigned Made;
+        WCHAR Link[202] = {'\\'};
+
+        for (unsigned Index = 1; Index < 201; Index++)
+            Link[Index] = (WCHAR)('A' + Index % 26);
+        MakeBareFile(Shape);
+        File = Open(Path);
+        if (EaBytes)
+        {
+            const NtfsExtendedAttributeUpdate Update = { NTFS_EA_UPDATE_SET, 0, 4, (UINT16)EaBytes,
+                                                         (const UCHAR*)"NAME", Value.data() };
+
+            Check(NtfsFileRecordUpdateExtendedAttributes(File, &Update, 1), Shape, 0, "no extended attribute");
+            Eas = ReadEas(File);
+            Check(Eas.size() > EaBytes ? STATUS_SUCCESS : STATUS_FILE_CORRUPT_ERROR, Shape, 0, "extended attribute not read");
+        }
+        NtfsFileRecordDestroy(File);
+
+        WritesLeft = Write;
+        for (Made = 0; Made < Names; Made++)
+        {
+            Link[1] = (WCHAR)('0' + Made);
+            if (!NT_SUCCESS(NtfsMasterFileTableCreateHardLink(NtfsVolumeGetMft(Volume), Path, 2, Link, 201)))
+                break;
+        }
+        Refused = WritesLeft == 0;
+        WritesLeft = 0;
+        Remount();
+
+        Check(Refused || Made == Names ? STATUS_SUCCESS : STATUS_FILE_CORRUPT_ERROR, Shape, Made, "names stopped on their own");
+        File = Open(Path);
+        Check(Same(File, 0, StreamData(Shape, 0)) ? STATUS_SUCCESS : STATUS_FILE_CORRUPT_ERROR, Shape, Made,
+              "data lost to a refused name");
+        Check(!EaBytes || ReadEas(File) == Eas ? STATUS_SUCCESS : STATUS_FILE_CORRUPT_ERROR, Shape, Made,
+              "extended attribute lost to a refused name");
+        NtfsFileRecordDestroy(File);
+        for (unsigned Index = 0; Index < Made; Index++)
+        {
+            Link[1] = (WCHAR)('0' + Index);
+            Check(NtfsMasterFileTableDeleteFile(NtfsVolumeGetMft(Volume), Link, 201, FALSE), Shape, Index, "name lost");
+        }
+        (void)NtfsMasterFileTableDeleteFile(NtfsVolumeGetMft(Volume), Link, 201, FALSE);
+        Check(NtfsMasterFileTableDeleteFile(NtfsVolumeGetMft(Volume), Path, 2, FALSE), Shape, 0, "not deleted");
+        Remount();
+    }
+    std::printf("many_streams: file %c: %u checks of refused names\n", Shape.Name, Checks - Before);
+}
+
 int
 main(int argc, char** argv)
 {
@@ -491,6 +634,14 @@ main(int argc, char** argv)
             ReadFile(Shape, Step);
     }
     RefuseWrites(argv[1]);
+    Streams = 12;
+    for (const Shape& Shape : { ::Shape{ 'p', 1, 0, 118, false }, ::Shape{ 'q', 300, 65536, 120, false },
+                                ::Shape{ 'r', 65536, 0, 20, false }, ::Shape{ 's', 1, 9000, 9000, false } })
+    {
+        RefuseCreation(Shape);
+    }
+    RefuseNames({ 't', 20, 0, 0, false }, 200);
+    RefuseNames({ 'u', 65536, 0, 0, false }, 0);
     NtfsVolumeDestroy(Volume);
 
     std::printf("many_streams: %u checks, %u failures\n", Checks, Failures);

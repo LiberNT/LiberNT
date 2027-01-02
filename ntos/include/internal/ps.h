@@ -697,6 +697,10 @@ PspDereferenceQuotaBlock(
 
 VOID
 NTAPI
+PsInitializeQuotaSystem(VOID);
+
+VOID
+NTAPI
 PspInheritQuota(
     _In_ PEPROCESS Process,
     _In_ PEPROCESS ParentProcess);

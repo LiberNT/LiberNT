@@ -24,28 +24,33 @@ public:
 
     HRESULT Initialize();
 
-    STDMETHOD(get_Application)(IDispatch **ppid) override;
-    STDMETHOD(get_Parent)(IDispatch **ppid) override;
-    STDMETHOD(NameSpace)(VARIANT vDir, Folder **ppsdf) override;
-    STDMETHOD(BrowseForFolder)(LONG Hwnd, BSTR Title, LONG Options, VARIANT RootFolder, Folder **ppsdf) override;
-    STDMETHOD(Windows)(IDispatch **ppid) override;
-    STDMETHOD(Open)(VARIANT vDir) override;
-    STDMETHOD(Explore)(VARIANT vDir) override;
-    STDMETHOD(MinimizeAll)() override;
-    STDMETHOD(UndoMinimizeALL)() override;
-    STDMETHOD(FileRun)() override;
-    STDMETHOD(CascadeWindows)() override;
-    STDMETHOD(TileVertically)() override;
-    STDMETHOD(TileHorizontally)() override;
-    STDMETHOD(ShutdownWindows)() override;
-    STDMETHOD(Suspend)() override;
-    STDMETHOD(EjectPC)() override;
-    STDMETHOD(SetTime)() override;
-    STDMETHOD(TrayProperties)() override;
-    STDMETHOD(Help)() override;
-    STDMETHOD(FindFiles)() override;
-    STDMETHOD(FindComputer)() override;
-    STDMETHOD(RefreshMenu)() override;
+    /* What the Start menu, the taskbar and the desktop offer: a command each, without a parameter */
+    STDMETHODIMP CascadeWindows() override;
+    STDMETHODIMP EjectPC() override;
+    STDMETHODIMP FileRun() override;
+    STDMETHODIMP FindComputer() override;
+    STDMETHODIMP FindFiles() override;
+    STDMETHODIMP Help() override;
+    STDMETHODIMP MinimizeAll() override;
+    STDMETHODIMP RefreshMenu() override;
+    STDMETHODIMP SetTime() override;
+    STDMETHODIMP ShutdownWindows() override;
+    STDMETHODIMP Suspend() override;
+    STDMETHODIMP TileHorizontally() override;
+    STDMETHODIMP TileVertically() override;
+    STDMETHODIMP TrayProperties() override;
+    STDMETHODIMP UndoMinimizeALL() override;
+
+    /* The folders a script can walk, open or let the user choose */
+    STDMETHODIMP BrowseForFolder(LONG Owner, BSTR Title, LONG Options, VARIANT Root, Folder **Chosen) override;
+    STDMETHODIMP Explore(VARIANT Place) override;
+    STDMETHODIMP NameSpace(VARIANT Place, Folder **Found) override;
+    STDMETHODIMP Open(VARIANT Place) override;
+    STDMETHODIMP Windows(IDispatch **OpenWindows) override;
+
+    STDMETHODIMP get_Parent(IDispatch **Object) override;
+    STDMETHODIMP get_Application(IDispatch **Object) override;
+
     STDMETHOD(ControlPanelItem)(BSTR bstrDir) override;
 
     STDMETHOD(IsRestricted)(BSTR Group, BSTR Restriction, LONG *plRestrictValue) override;
@@ -75,20 +80,19 @@ public:
     STDMETHOD(SetSite)(IUnknown *pUnkSite) override;
     STDMETHOD(GetSite)(REFIID riid, void **ppvSite) override;
 
-DECLARE_REGISTRY_RESOURCEID(IDR_SHELL)
-DECLARE_NOT_AGGREGATABLE(CShellDispatch)
+    DECLARE_PROTECT_FINAL_CONSTRUCT()
+    DECLARE_NOT_AGGREGATABLE(CShellDispatch)
+    DECLARE_REGISTRY_RESOURCEID(IDR_SHELL)
 
-DECLARE_PROTECT_FINAL_CONSTRUCT()
-
-BEGIN_COM_MAP(CShellDispatch)
-    COM_INTERFACE_ENTRY_IID(IID_IShellDispatch6, IShellDispatch6)
-    COM_INTERFACE_ENTRY_IID(IID_IShellDispatch5, IShellDispatch5)
-    COM_INTERFACE_ENTRY_IID(IID_IShellDispatch4, IShellDispatch4)
-    COM_INTERFACE_ENTRY_IID(IID_IShellDispatch3, IShellDispatch3)
-    COM_INTERFACE_ENTRY_IID(IID_IShellDispatch2, IShellDispatch2)
-    COM_INTERFACE_ENTRY_IID(IID_IShellDispatch, IShellDispatch)
-    COM_INTERFACE_ENTRY_IID(IID_IDispatch, IDispatch)
-    COM_INTERFACE_ENTRY_IID(IID_IObjectSafety, IObjectSafety)
-    COM_INTERFACE_ENTRY_IID(IID_IObjectWithSite, IObjectWithSite)
-END_COM_MAP()
+    BEGIN_COM_MAP(CShellDispatch)
+        COM_INTERFACE_ENTRY_IID(IID_IObjectWithSite, IObjectWithSite)
+        COM_INTERFACE_ENTRY_IID(IID_IObjectSafety, IObjectSafety)
+        COM_INTERFACE_ENTRY_IID(IID_IDispatch, IDispatch)
+        COM_INTERFACE_ENTRY_IID(IID_IShellDispatch, IShellDispatch)
+        COM_INTERFACE_ENTRY_IID(IID_IShellDispatch2, IShellDispatch2)
+        COM_INTERFACE_ENTRY_IID(IID_IShellDispatch3, IShellDispatch3)
+        COM_INTERFACE_ENTRY_IID(IID_IShellDispatch4, IShellDispatch4)
+        COM_INTERFACE_ENTRY_IID(IID_IShellDispatch5, IShellDispatch5)
+        COM_INTERFACE_ENTRY_IID(IID_IShellDispatch6, IShellDispatch6)
+    END_COM_MAP()
 };

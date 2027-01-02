@@ -1,1478 +1,890 @@
 /*
  * PROJECT:     LiberNT Windows Storage
- * LICENSE:     LGPL-2.0-or-later (https://spdx.org/licenses/LGPL-2.0-or-later)
- * PURPOSE:     Implement MRU List of windows.storage.dll
- * COPYRIGHT:   Copyright 2023 Katayama Hirofumi MZ <katayama.hirofumi.mz@gmail.com>
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Lists of recently used data and folders that are kept in the registry
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define COBJMACROS
-
 #include "objects.h"
-#include <tchar.h>
-#include <strsafe.h>
 
 #include <wine/debug.h>
+
 WINE_DEFAULT_DEBUG_CHANNEL(storage);
 
-class CSafeMutex;
-class CMruBase;
-    class CMruShortList;
-    class CMruLongList;
-        class CMruNode;
-            class CMruPidlList;
-class CMruClassFactory;
-
-// The flags for SLOTITEMDATA.dwFlags
-#define SLOT_LOADED         0x1
-#define SLOT_SET            0x2
-
-// The flags for CMruBase.m_dwFlags
-#define COMPARE_BY_MEMCMP       0x0
-#define COMPARE_BY_STRCMPIW     0x1
-#define COMPARE_BY_STRCMPW      0x2
-#define COMPARE_BY_IEILISEQUAL  0x3
-#define COMPARE_BY_MASK         0xF
-
-class CSafeMutex
+/* The low bits of the flags of IMruDataList::InitData */
+enum
 {
-protected:
-    HANDLE m_hMutex;
+    MRU_COMPARE_BYTES,
+    MRU_COMPARE_TEXT_IGNORE_CASE,
+    MRU_COMPARE_TEXT,
+    MRU_COMPARE_PIDL,
+    MRU_COMPARE_MASK = 0xF
+};
+
+/* What Windows writes into NodeSlots for a slot that is taken */
+static const BYTE NODE_SLOT_TAKEN = 2;
+
+/*
+ * A registry key with numbered values and their order, the last used one first. A number stays with its value for as
+ * long as the value lives; a position changes with every use. MRUListEx holds the numbers in order and ends with -1.
+ */
+class MruStore
+{
+    struct Value
+    {
+        BYTE *Data;
+        DWORD Size;
+        bool Read;
+        bool Taken;
+    };
+
+    CRegKey m_Key;
+    CHeapPtr<Value> m_Values;
+    CHeapPtr<DWORD> m_Order;
+    DWORD m_Capacity = 0;
+    DWORD m_Count = 0;
+    bool m_Changed = false;
+
+    static void Name(DWORD Number, WCHAR (&Text)[12])
+    {
+        StringCchPrintfW(Text, _countof(Text), L"%lu", Number);
+    }
+
+    void ReadOrder();
+    void TakeOverLetters();
+    bool FreeNumber(DWORD &Number) const;
+
+    void PutFirst(DWORD Position, DWORD Number)
+    {
+        MoveMemory(m_Order + 1, m_Order, Position * sizeof(DWORD));
+        m_Order[0] = Number;
+        m_Changed = true;
+    }
 
 public:
-    CSafeMutex() : m_hMutex(NULL)
-    {
-    }
-    ~CSafeMutex()
-    {
-        if (m_hMutex)
-        {
-            ::ReleaseMutex(m_hMutex);
-            m_hMutex = NULL;
-        }
-    }
+    MruStore() = default;
+    MruStore(const MruStore &) = delete;
+    MruStore &operator=(const MruStore &) = delete;
+    ~MruStore() { Close(); }
 
-    HRESULT Enter(HANDLE hMutex)
+    HRESULT Open(HKEY Parent, PCWSTR SubKey, DWORD Capacity);
+    HRESULT OpenChild(DWORD Number, MruStore &Child) const;
+    void Save();
+    void Close();
+
+    HKEY Key() const { return m_Key; }
+    DWORD Capacity() const { return m_Capacity; }
+    DWORD Count() const { return m_Count; }
+
+    bool NumberAt(DWORD Position, DWORD &Number) const;
+    bool Get(DWORD Number, const BYTE *&Data, DWORD &Size);
+    HRESULT Set(DWORD Number, LPCVOID Data, DWORD Size);
+
+    /* Makes the value at a position the last used one */
+    DWORD Use(DWORD Position);
+
+    /* Adds a value as the last used one, in place of the one unused for longest when there is no room */
+    HRESULT Add(LPCVOID Data, DWORD Size, DWORD &Number);
+
+    HRESULT Insert(DWORD Position, LPCVOID Data, DWORD Size, DWORD &Number);
+
+    /* Deletes a value and the key of the same name, if there is one */
+    bool Remove(DWORD Position);
+};
+
+HRESULT MruStore::Open(HKEY Parent, PCWSTR SubKey, DWORD Capacity)
+{
+    Close();
+
+    if (SubKey)
     {
-        DWORD wait = ::WaitForSingleObject(hMutex, 500);
-        if (wait != WAIT_OBJECT_0)
+        HKEY Key;
+        if (RegCreateKeyExWrapW(Parent, SubKey, 0, NULL, 0, MAXIMUM_ALLOWED, NULL, &Key, NULL) != ERROR_SUCCESS)
             return E_FAIL;
-
-        m_hMutex = hMutex;
-        return S_OK;
+        m_Key.Attach(Key);
     }
-};
-
-class CMruBase
-    : public IMruDataList2
-{
-protected:
-    LONG            m_cRefs         = 1;        // Reference count
-    DWORD           m_dwFlags       = 0;        // The COMPARE_BY_... flags
-    BOOL            m_bNeedSave     = FALSE;    // The flag that indicates whether it needs saving
-    BOOL            m_bChecked      = FALSE;    // The checked flag
-    HKEY            m_hKey          = NULL;     // A registry key
-    DWORD           m_cSlotRooms    = 0;        // Rooms for slots
-    DWORD           m_cSlots        = 0;        // The # of slots
-    SLOTCOMPARE     m_fnCompare     = NULL;     // The comparison function
-    CComPtr<IMruDataCompare> m_pCompare;
-    SLOTITEMDATA *  m_pSlots        = NULL;     // Slot data
-
-    HRESULT _LoadItem(UINT iSlot);
-    HRESULT _AddItem(UINT iSlot, LPCVOID pvData, DWORD cbData);
-    HRESULT _GetItem(UINT iSlot, SLOTITEMDATA **ppItem);
-    void _DeleteItem(UINT iSlot);
-
-    HRESULT _GetSlotItem(UINT iSlot, SLOTITEMDATA **ppItem);
-    void _CheckUsedSlots();
-    HRESULT _UseEmptySlot(UINT *piSlot);
-
-public:
-    CMruBase();
-    virtual ~CMruBase();
-
-    // IUnknown methods
-    STDMETHODIMP QueryInterface(REFIID riid, void **ppvObj) override;
-    STDMETHODIMP_(ULONG) AddRef() override
+    else
     {
-        return ::InterlockedIncrement(&m_cRefs);
+        m_Key.Attach(SHRegDuplicateHKey(Parent));
+        if (!m_Key)
+            return E_FAIL;
     }
-    STDMETHODIMP_(ULONG) Release() override;
 
-    // IMruDataList methods
-    STDMETHODIMP InitData(UINT cCapacity, UINT flags, HKEY hKey,
-                          LPCWSTR pszSubKey OPTIONAL,
-                          SLOTCOMPARE fnCompare OPTIONAL) override;
-    STDMETHODIMP AddData(LPCVOID pvData, DWORD cbData, UINT *piSlot) override;
-    STDMETHODIMP InsertData(LPCVOID pvData, UINT iPos, DWORD cbData, UINT *piSlot) override;
-    STDMETHODIMP FindData(LPCVOID pvData, DWORD cbData, UINT *piSlot) override;
-    STDMETHODIMP GetData(UINT iSlot, LPVOID pvData, DWORD cbData) override;
-    STDMETHODIMP QueryInfo(UINT iSlot, UINT *piGotSlot, DWORD *pcbData) override;
-    STDMETHODIMP Delete(UINT iSlot) override;
-
-    // IMruDataList2 methods
-    STDMETHODIMP InitData2(UINT cCapacity, UINT flags, HKEY hKey, LPCWSTR pszSubKey,
-                           IMruDataCompare *pCompare) override;
-
-    // Non-standard methods
-    virtual BOOL _IsEqual(const SLOTITEMDATA *pItem, LPCVOID pvData, UINT cbData) const;
-    virtual DWORD _DeleteValue(LPCWSTR pszValue);
-    virtual HRESULT _InitSlots() = 0;
-    virtual void _SaveSlots() = 0;
-    virtual UINT _UpdateSlots(UINT iSlot) = 0;
-    virtual void _SlotString(UINT iSlot, LPWSTR psz, DWORD cch) = 0;
-    virtual HRESULT _GetSlot(UINT iSlot, UINT *puSlot) = 0;
-    virtual HRESULT _RemoveSlot(UINT iSlot, UINT *puSlot) = 0;
-    virtual HRESULT _InsertSlot(UINT iPos, UINT *puSlot) = 0;
-
-    static void* operator new(size_t size)
+    if (Capacity > MAXDWORD / sizeof(Value) || !m_Values.Allocate(max(Capacity, 1u)) ||
+        !m_Order.Allocate(Capacity + 1))
     {
-        return ::LocalAlloc(LPTR, size);
-    }
-    static void operator delete(void *ptr)
-    {
-        ::LocalFree(ptr);
-    }
-};
-
-CMruBase::CMruBase()
-{
-    WSTORAGE_LockModule();
-}
-
-CMruBase::~CMruBase()
-{
-    if (m_hKey)
-    {
-        ::RegCloseKey(m_hKey);
-        m_hKey = NULL;
+        Close();
+        return E_OUTOFMEMORY;
     }
 
-    if (m_pSlots)
-    {
-        for (UINT iSlot = 0; iSlot < m_cSlots; ++iSlot)
-        {
-            m_pSlots[iSlot].pvData = ::LocalFree(m_pSlots[iSlot].pvData);
-        }
-
-        m_pSlots = (SLOTITEMDATA*)::LocalFree(m_pSlots);
-    }
-
-    WSTORAGE_UnlockModule();
-}
-
-STDMETHODIMP CMruBase::QueryInterface(REFIID riid, void **ppvObj)
-{
-    if (!ppvObj)
-        return E_POINTER;
-    if (IsEqualGUID(riid, IID_IMruDataList2) || IsEqualGUID(riid, IID_IMruDataList) ||
-        IsEqualGUID(riid, IID_IUnknown))
-    {
-        *ppvObj = static_cast<IMruDataList2*>(this);
-        AddRef();
-        return S_OK;
-    }
-    TRACE("%s: E_NOINTERFACE\n", debugstr_guid(&riid));
-    return E_NOINTERFACE;
-}
-
-STDMETHODIMP_(ULONG) CMruBase::Release()
-{
-    if (::InterlockedDecrement(&m_cRefs) == 0)
-    {
-        _SaveSlots();
-        delete this;
-        return 0;
-    }
-    return m_cRefs;
-}
-
-HRESULT CMruBase::_LoadItem(UINT iSlot)
-{
-    DWORD cbData;
-    WCHAR szValue[12];
-
-    SLOTITEMDATA *pItem = &m_pSlots[iSlot];
-    _SlotString(iSlot, szValue, _countof(szValue));
-
-    if (SHGetValueW(m_hKey, NULL, szValue, NULL, NULL, &cbData) == ERROR_SUCCESS &&
-        cbData > 0)
-    {
-        pItem->pvData = ::LocalAlloc(LPTR, cbData);
-        if (pItem->pvData)
-        {
-            pItem->cbData = cbData;
-            if (SHGetValueW(m_hKey, NULL, szValue, NULL, pItem->pvData, &cbData) != ERROR_SUCCESS)
-                pItem->pvData = ::LocalFree(pItem->pvData);
-        }
-    }
-
-    pItem->dwFlags |= SLOT_LOADED;
-    if (!pItem->pvData)
-        return E_FAIL;
-
+    ZeroMemory(m_Values, Capacity * sizeof(Value));
+    m_Capacity = Capacity;
+    ReadOrder();
     return S_OK;
 }
 
-HRESULT CMruBase::_GetSlotItem(UINT iSlot, SLOTITEMDATA **ppItem)
+HRESULT MruStore::OpenChild(DWORD Number, MruStore &Child) const
 {
-    if (!(m_pSlots[iSlot].dwFlags & SLOT_LOADED))
-        _LoadItem(iSlot);
+    WCHAR Text[12];
+    Name(Number, Text);
+    return Child.Open(m_Key, Text, m_Capacity);
+}
 
-    SLOTITEMDATA *pItem = &m_pSlots[iSlot];
-    if (!pItem->pvData)
+void MruStore::Close()
+{
+    Save();
+
+    if (m_Values)
+    {
+        for (DWORD i = 0; i < m_Capacity; i++)
+            LocalFree(m_Values[i].Data);
+        m_Values.Free();
+    }
+
+    m_Order.Free();
+    m_Key.Close();
+    m_Capacity = m_Count = 0;
+}
+
+void MruStore::ReadOrder()
+{
+    DWORD Size = (m_Capacity + 1) * sizeof(DWORD);
+
+    if (SHGetValueW(m_Key, NULL, L"MRUListEx", NULL, m_Order, &Size) != ERROR_SUCCESS)
+    {
+        TakeOverLetters();
+        m_Changed = true;
+        return;
+    }
+
+    while (m_Count < m_Capacity && m_Count < Size / sizeof(DWORD) && m_Order[m_Count] != MAXDWORD)
+    {
+        DWORD Number = m_Order[m_Count++];
+        if (Number < m_Capacity)
+            m_Values[Number].Taken = true;
+    }
+}
+
+/* Older systems named the values a to z and kept the order as a string of these letters in MRUList */
+void MruStore::TakeOverLetters()
+{
+    WCHAR Letters[27];
+    DWORD Size = sizeof(Letters);
+
+    if (SHGetValueW(m_Key, NULL, L"MRUList", NULL, Letters, &Size) == ERROR_SUCCESS)
+    {
+        for (DWORD i = 0; i < Size / sizeof(WCHAR) && m_Count < m_Capacity; i++)
+        {
+            const WCHAR Old[2] = { Letters[i], UNICODE_NULL };
+            const DWORD Number = Letters[i] - L'a';
+            CHeapPtr<BYTE> Data;
+            DWORD DataSize = 0;
+
+            if (Number >= m_Capacity || m_Values[Number].Taken)
+                break;
+            if (SHGetValueW(m_Key, NULL, Old, NULL, NULL, &DataSize) != ERROR_SUCCESS || !DataSize ||
+                !Data.Allocate(DataSize) ||
+                SHGetValueW(m_Key, NULL, Old, NULL, Data, &DataSize) != ERROR_SUCCESS)
+            {
+                break;
+            }
+            if (FAILED(Set(Number, Data, DataSize)))
+                break;
+
+            SHDeleteValueW(m_Key, NULL, Old);
+            m_Order[m_Count++] = Number;
+        }
+    }
+
+    SHDeleteValueW(m_Key, NULL, L"MRUList");
+}
+
+void MruStore::Save()
+{
+    if (!m_Changed || !m_Order)
+        return;
+
+    m_Order[m_Count] = MAXDWORD;
+    SHSetValueW(m_Key, NULL, L"MRUListEx", REG_BINARY, m_Order, (m_Count + 1) * sizeof(DWORD));
+    m_Changed = false;
+}
+
+bool MruStore::NumberAt(DWORD Position, DWORD &Number) const
+{
+    if (Position >= m_Count || m_Order[Position] >= m_Capacity)
+        return false;
+
+    Number = m_Order[Position];
+    return true;
+}
+
+bool MruStore::FreeNumber(DWORD &Number) const
+{
+    for (Number = 0; Number < m_Capacity; Number++)
+    {
+        if (!m_Values[Number].Taken)
+            return m_Count < m_Capacity;
+    }
+    return false;
+}
+
+bool MruStore::Get(DWORD Number, const BYTE *&Data, DWORD &Size)
+{
+    Value &Item = m_Values[Number];
+
+    if (!Item.Read)
+    {
+        WCHAR Text[12];
+        DWORD Bytes = 0;
+
+        Name(Number, Text);
+        Item.Read = true;
+        if (SHGetValueW(m_Key, NULL, Text, NULL, NULL, &Bytes) == ERROR_SUCCESS && Bytes)
+        {
+            Item.Data = (BYTE *)LocalAlloc(LPTR, Bytes);
+            if (Item.Data && SHGetValueW(m_Key, NULL, Text, NULL, Item.Data, &Bytes) != ERROR_SUCCESS)
+                Item.Data = (BYTE *)LocalFree(Item.Data);
+            Item.Size = Bytes;
+        }
+    }
+
+    Data = Item.Data;
+    Size = Item.Size;
+    return Data != NULL;
+}
+
+HRESULT MruStore::Set(DWORD Number, LPCVOID Data, DWORD Size)
+{
+    Value &Item = m_Values[Number];
+    WCHAR Text[12];
+    BYTE *Copy;
+
+    Name(Number, Text);
+    if (SHSetValueW(m_Key, NULL, Text, REG_BINARY, Data, Size) != ERROR_SUCCESS)
         return E_OUTOFMEMORY;
 
-    *ppItem = pItem;
+    Copy = (BYTE *)LocalAlloc(LPTR, Size);
+    if (!Copy)
+        return E_FAIL;
+
+    CopyMemory(Copy, Data, Size);
+    LocalFree(Item.Data);
+    Item.Data = Copy;
+    Item.Size = Size;
+    Item.Read = Item.Taken = true;
     return S_OK;
 }
 
-HRESULT CMruBase::_GetItem(UINT iSlot, SLOTITEMDATA **ppItem)
+DWORD MruStore::Use(DWORD Position)
 {
-    HRESULT hr = _GetSlot(iSlot, &iSlot);
+    const DWORD Number = m_Order[Position];
+
+    if (Position)
+        PutFirst(Position, Number);
+    return Number;
+}
+
+HRESULT MruStore::Add(LPCVOID Data, DWORD Size, DWORD &Number)
+{
+    const bool Room = FreeNumber(Number);
+
+    if (!Room && !NumberAt(m_Count - 1, Number))
+        return E_FAIL;
+
+    HRESULT hr = Set(Number, Data, Size);
     if (FAILED(hr))
         return hr;
-    return _GetSlotItem(iSlot, ppItem);
-}
 
-void CMruBase::_DeleteItem(UINT iSlot)
-{
-    WCHAR szBuff[12];
-
-    _SlotString(iSlot, szBuff, _countof(szBuff));
-    _DeleteValue(szBuff);
-
-    m_pSlots[iSlot].pvData = ::LocalFree(m_pSlots[iSlot].pvData);
-}
-
-void CMruBase::_CheckUsedSlots()
-{
-    UINT iGotSlot;
-    for (UINT iSlot = 0; iSlot < m_cSlots; ++iSlot)
-        _GetSlot(iSlot, &iGotSlot);
-
-    m_bChecked = TRUE;
-}
-
-HRESULT CMruBase::_AddItem(UINT iSlot, LPCVOID pvData, DWORD cbData)
-{
-    SLOTITEMDATA *pItem = &m_pSlots[iSlot];
-
-    WCHAR szBuff[12];
-    _SlotString(iSlot, szBuff, _countof(szBuff));
-
-    if (SHSetValueW(m_hKey, NULL, szBuff, REG_BINARY, pvData, cbData) != ERROR_SUCCESS)
-        return E_OUTOFMEMORY;
-
-    if (cbData >= pItem->cbData || !pItem->pvData)
-    {
-        ::LocalFree(pItem->pvData);
-        pItem->pvData = ::LocalAlloc(LPTR, cbData);
-    }
-
-    if (!pItem->pvData)
-        return E_FAIL;
-
-    pItem->cbData = cbData;
-    pItem->dwFlags = (SLOT_LOADED | SLOT_SET);
-    CopyMemory(pItem->pvData, pvData, cbData);
+    if (Room)
+        m_Count++;
+    PutFirst(m_Count - 1, Number);
     return S_OK;
 }
 
-STDMETHODIMP
-CMruBase::InitData(
-    UINT cCapacity,
-    UINT flags,
-    HKEY hKey,
-    LPCWSTR pszSubKey OPTIONAL,
-    SLOTCOMPARE fnCompare OPTIONAL)
+HRESULT MruStore::Insert(DWORD Position, LPCVOID Data, DWORD Size, DWORD &Number)
 {
-    m_dwFlags = flags;
-    m_fnCompare = fnCompare;
-    m_cSlotRooms = cCapacity;
-
-    if (pszSubKey)
-        ::RegCreateKeyExWrapW(hKey, pszSubKey, 0, NULL, 0, MAXIMUM_ALLOWED, NULL, &m_hKey, NULL);
-    else
-        m_hKey = SHRegDuplicateHKey(hKey);
-
-    if (!m_hKey)
+    if (Position > m_Count || !FreeNumber(Number))
         return E_FAIL;
 
-    m_pSlots = (SLOTITEMDATA*)::LocalAlloc(LPTR, m_cSlotRooms * sizeof(SLOTITEMDATA));
-    if (!m_pSlots)
-        return E_OUTOFMEMORY;
+    HRESULT hr = Set(Number, Data, Size);
+    if (FAILED(hr))
+        return hr;
 
-    return _InitSlots();
+    MoveMemory(&m_Order[Position + 1], &m_Order[Position], (m_Count - Position) * sizeof(DWORD));
+    m_Order[Position] = Number;
+    m_Count++;
+    m_Changed = true;
+    return S_OK;
 }
 
-STDMETHODIMP CMruBase::AddData(LPCVOID pvData, DWORD cbData, UINT *piSlot)
+bool MruStore::Remove(DWORD Position)
 {
-    UINT iSlot;
-    HRESULT hr = FindData(pvData, cbData, &iSlot);
-    if (FAILED(hr))
+    WCHAR Text[12];
+    DWORD Number;
+
+    if (!NumberAt(Position, Number))
+        return false;
+
+    Name(Number, Text);
+    SHDeleteValueW(m_Key, NULL, Text);
+    SHDeleteKeyW(m_Key, Text);
+
+    LocalFree(m_Values[Number].Data);
+    ZeroMemory(&m_Values[Number], sizeof(Value));
+
+    m_Count--;
+    MoveMemory(&m_Order[Position], &m_Order[Position + 1], (m_Count - Position) * sizeof(DWORD));
+    m_Changed = true;
+    return true;
+}
+
+class CMruDataList
+    : public CComObjectRootEx<CComMultiThreadModelNoCS>
+    , public IMruDataList2
+{
+    MruStore m_Store;
+    UINT m_Flags = 0;
+    SLOTCOMPARE m_Compare = NULL;
+    CComPtr<IMruDataCompare> m_Comparer;
+
+    bool IsSame(LPCVOID Wanted, DWORD WantedSize, const BYTE *Data, DWORD Size) const;
+
+public:
+    DECLARE_NOT_AGGREGATABLE(CMruDataList)
+    BEGIN_COM_MAP(CMruDataList)
+        COM_INTERFACE_ENTRY_IID(IID_IMruDataList2, IMruDataList2)
+        COM_INTERFACE_ENTRY_IID(IID_IMruDataList, IMruDataList)
+    END_COM_MAP()
+
+    STDMETHOD(InitData)(UINT Capacity, UINT Flags, HKEY Key, LPCWSTR SubKey, SLOTCOMPARE Compare) override
     {
-        iSlot = _UpdateSlots(m_cSlots);
-        hr = _AddItem(iSlot, pvData, cbData);
+        m_Flags = Flags;
+        m_Compare = Compare;
+        return m_Store.Open(Key, SubKey, Capacity);
+    }
+
+    STDMETHOD(InitData2)(UINT Capacity, UINT Flags, HKEY Key, LPCWSTR SubKey, IMruDataCompare *Comparer) override
+    {
+        m_Comparer = Comparer;
+        return InitData(Capacity, Flags, Key, SubKey, NULL);
+    }
+
+    STDMETHOD(AddData)(LPCVOID Data, DWORD Size, UINT *Slot) override;
+    STDMETHOD(InsertData)(LPCVOID Data, UINT Position, DWORD Size, UINT *Slot) override;
+    STDMETHOD(FindData)(LPCVOID Data, DWORD Size, UINT *Position) override;
+    STDMETHOD(GetData)(UINT Position, LPVOID Data, DWORD Size) override;
+    STDMETHOD(QueryInfo)(UINT Position, UINT *Slot, DWORD *Size) override;
+
+    STDMETHOD(Delete)(UINT Position) override
+    {
+        return m_Store.Remove(Position) ? S_OK : E_FAIL;
+    }
+};
+
+bool CMruDataList::IsSame(LPCVOID Wanted, DWORD WantedSize, const BYTE *Data, DWORD Size) const
+{
+    if (m_Comparer.p)
+        return m_Comparer.p->CompareItems((const BYTE *)Wanted, WantedSize, Data, Size) == S_OK;
+    if (m_Compare)
+        return m_Compare(Wanted, Data, WantedSize) == 0;
+
+    switch (m_Flags & MRU_COMPARE_MASK)
+    {
+        case MRU_COMPARE_BYTES:
+            return Size == WantedSize && !memcmp(Wanted, Data, Size);
+        case MRU_COMPARE_TEXT_IGNORE_CASE:
+            return !StrCmpIW((PCWSTR)Wanted, (PCWSTR)Data);
+        case MRU_COMPARE_TEXT:
+            return !StrCmpW((PCWSTR)Wanted, (PCWSTR)Data);
+        case MRU_COMPARE_PIDL:
+            return !!IEILIsEqual((LPCITEMIDLIST)Wanted, (LPCITEMIDLIST)Data, FALSE);
+    }
+
+    FIXME("comparison %#x\n", m_Flags);
+    return false;
+}
+
+STDMETHODIMP CMruDataList::FindData(LPCVOID Data, DWORD Size, UINT *Position)
+{
+    for (DWORD i = 0; i < m_Store.Count(); i++)
+    {
+        const BYTE *Known;
+        DWORD Number, KnownSize;
+
+        if (m_Store.NumberAt(i, Number) && m_Store.Get(Number, Known, KnownSize) &&
+            IsSame(Data, Size, Known, KnownSize))
+        {
+            *Position = i;
+            return S_OK;
+        }
+    }
+    return E_FAIL;
+}
+
+STDMETHODIMP CMruDataList::AddData(LPCVOID Data, DWORD Size, UINT *Slot)
+{
+    DWORD Number;
+    UINT Position;
+
+    if (SUCCEEDED(FindData(Data, Size, &Position)))
+    {
+        Number = m_Store.Use(Position);
+    }
+    else
+    {
+        HRESULT hr = m_Store.Add(Data, Size, Number);
         if (FAILED(hr))
             return hr;
     }
-    else
-    {
-        iSlot = _UpdateSlots(iSlot);
-        hr = S_OK;
-    }
 
-    if (piSlot)
-        *piSlot = iSlot;
+    if (Slot)
+        *Slot = Number;
+    return S_OK;
+}
 
+STDMETHODIMP CMruDataList::InsertData(LPCVOID Data, UINT Position, DWORD Size, UINT *Slot)
+{
+    DWORD Number;
+    HRESULT hr = m_Store.Insert(Position, Data, Size, Number);
+
+    if (SUCCEEDED(hr) && Slot)
+        *Slot = Number;
     return hr;
 }
 
-STDMETHODIMP CMruBase::InsertData(LPCVOID pvData, UINT iPos, DWORD cbData, UINT *piSlot)
+STDMETHODIMP CMruDataList::GetData(UINT Position, LPVOID Data, DWORD Size)
 {
-    UINT uSlot;
-    HRESULT hr;
+    const BYTE *Known;
+    DWORD Number, KnownSize;
 
-    hr = _InsertSlot(iPos, &uSlot);
-    if (FAILED(hr))
-        return hr;
-
-    hr = _AddItem(uSlot, pvData, cbData);
-    if (FAILED(hr))
-        return hr;
-
-    if (piSlot)
-        *piSlot = uSlot;
-
-    return S_OK;
-}
-
-STDMETHODIMP CMruBase::InitData2(UINT cCapacity, UINT flags, HKEY hKey, LPCWSTR pszSubKey,
-                                 IMruDataCompare *pCompare)
-{
-    HRESULT hr = InitData(cCapacity, flags, hKey, pszSubKey, NULL);
-    if (FAILED(hr))
-        return hr;
-    m_pCompare = pCompare;
-    return S_OK;
-}
-
-STDMETHODIMP CMruBase::FindData(LPCVOID pvData, DWORD cbData, UINT *piSlot)
-{
-    if (m_cSlots <= 0)
+    if (!m_Store.NumberAt(Position, Number))
         return E_FAIL;
-
-    UINT iSlot = 0;
-    SLOTITEMDATA *pItem;
-    while (FAILED(_GetItem(iSlot, &pItem)) || !_IsEqual(pItem, pvData, cbData))
-    {
-        if (++iSlot >= m_cSlots)
-            return E_FAIL;
-    }
-
-    *piSlot = iSlot;
-    return S_OK;
-}
-
-STDMETHODIMP CMruBase::GetData(UINT iSlot, LPVOID pvData, DWORD cbData)
-{
-    SLOTITEMDATA *pItem;
-    HRESULT hr = _GetItem(iSlot, &pItem);
-    if (FAILED(hr))
-        return hr;
-
-    if (cbData < pItem->cbData)
+    if (!m_Store.Get(Number, Known, KnownSize))
+        return E_OUTOFMEMORY;
+    if (Size < KnownSize)
         return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
 
-    CopyMemory(pvData, pItem->pvData, pItem->cbData);
-    return hr;
-}
-
-STDMETHODIMP CMruBase::QueryInfo(UINT iSlot, UINT *piGotSlot, DWORD *pcbData)
-{
-    UINT iGotSlot;
-    HRESULT hr = _GetSlot(iSlot, &iGotSlot);
-    if (FAILED(hr))
-        return hr;
-
-    if (piGotSlot)
-        *piGotSlot = iGotSlot;
-
-    if (pcbData)
-    {
-        SLOTITEMDATA *pItem;
-        hr = _GetSlotItem(iGotSlot, &pItem);
-        if (SUCCEEDED(hr))
-            *pcbData = pItem->cbData;
-    }
-
-    return hr;
-}
-
-STDMETHODIMP CMruBase::Delete(UINT iSlot)
-{
-    UINT uSlot;
-    HRESULT hr = _RemoveSlot(iSlot, &uSlot);
-    if (FAILED(hr))
-        return hr;
-
-    _DeleteItem(uSlot);
-    return hr;
-}
-
-BOOL CMruBase::_IsEqual(const SLOTITEMDATA *pItem, LPCVOID pvData, UINT cbData) const
-{
-    if (m_pCompare.p)
-        return m_pCompare.p->CompareItems((const BYTE *)pvData, cbData, (const BYTE *)pItem->pvData, pItem->cbData) == S_OK;
-    if (m_fnCompare)
-        return m_fnCompare(pvData, pItem->pvData, cbData) == 0;
-
-    switch (m_dwFlags & COMPARE_BY_MASK)
-    {
-        case COMPARE_BY_MEMCMP:
-            if (pItem->cbData != cbData)
-                return FALSE;
-            return memcmp(pvData, pItem->pvData, cbData) == 0;
-
-        case COMPARE_BY_STRCMPIW:
-            return StrCmpIW((LPCWSTR)pvData, (LPCWSTR)pItem->pvData) == 0;
-
-        case COMPARE_BY_STRCMPW:
-            return StrCmpW((LPCWSTR)pvData, (LPCWSTR)pItem->pvData) == 0;
-
-        case COMPARE_BY_IEILISEQUAL:
-            return IEILIsEqual((LPCITEMIDLIST)pvData, (LPCITEMIDLIST)pItem->pvData, FALSE);
-
-        default:
-            ERR("0x%08X\n", m_dwFlags);
-            return FALSE;
-    }
-}
-
-DWORD CMruBase::_DeleteValue(LPCWSTR pszValue)
-{
-    return SHDeleteValueW(m_hKey, NULL, pszValue);
-}
-
-HRESULT CMruBase::_UseEmptySlot(UINT *piSlot)
-{
-    if (!m_bChecked)
-        _CheckUsedSlots();
-
-    if (!m_cSlotRooms)
-        return E_FAIL;
-
-    UINT iSlot = 0;
-    for (SLOTITEMDATA *pItem = m_pSlots; (pItem->dwFlags & SLOT_SET); ++pItem)
-    {
-        if (++iSlot >= m_cSlotRooms)
-            return E_FAIL;
-    }
-
-    m_pSlots[iSlot].dwFlags |= SLOT_SET;
-    *piSlot = iSlot;
-    ++m_cSlots;
-
+    CopyMemory(Data, Known, KnownSize);
     return S_OK;
 }
 
-class CMruShortList
-    : public CMruBase
+STDMETHODIMP CMruDataList::QueryInfo(UINT Position, UINT *Slot, DWORD *Size)
 {
-protected:
-    LPWSTR m_pszSlotData = NULL;
+    const BYTE *Known;
+    DWORD Number, KnownSize;
 
-    HRESULT _InitSlots() override;
-    void _SaveSlots() override;
-    UINT _UpdateSlots(UINT iSlot) override;
-    void _SlotString(UINT iSlot, LPWSTR psz, DWORD cch) override;
-    HRESULT _GetSlot(UINT iSlot, UINT *puSlot) override;
-    HRESULT _RemoveSlot(UINT iSlot, UINT *puSlot) override;
-    HRESULT _InsertSlot(UINT iPos, UINT *puSlot) override;
-    friend class CMruLongList;
-
-public:
-    CMruShortList()
-    {
-    }
-
-    ~CMruShortList() override
-    {
-        m_pszSlotData = (LPWSTR)::LocalFree(m_pszSlotData);
-    }
-};
-
-HRESULT CMruShortList::_InitSlots()
-{
-    DWORD cbData = (m_cSlotRooms + 1) * sizeof(WCHAR);
-    m_pszSlotData = (LPWSTR)LocalAlloc(LPTR, cbData);
-    if (!m_pszSlotData)
-        return E_OUTOFMEMORY;
-
-    if (SHGetValueW(m_hKey, NULL, L"MRUList", NULL, m_pszSlotData, &cbData) == ERROR_SUCCESS)
-        m_cSlots = (cbData / sizeof(WCHAR)) - 1;
-
-    m_pszSlotData[m_cSlots] = UNICODE_NULL;
-    return S_OK;
-}
-
-void CMruShortList::_SaveSlots()
-{
-    if (m_bNeedSave)
-    {
-        DWORD cbData = (m_cSlots + 1) * sizeof(WCHAR);
-        SHSetValueW(m_hKey, NULL, L"MRUList", REG_SZ, m_pszSlotData, cbData);
-        m_bNeedSave = FALSE;
-    }
-}
-
-// NOTE: MRUList uses lowercase alphabet for history of most recently used items.
-UINT CMruShortList::_UpdateSlots(UINT iSlot)
-{
-    UINT iData, cDataToMove = iSlot;
-
-    if (iSlot == m_cSlots)
-    {
-        if (SUCCEEDED(_UseEmptySlot(&iData)))
-        {
-            ++cDataToMove;
-        }
-        else
-        {
-            // This code is getting the item index from a lowercase letter.
-            iData = m_pszSlotData[m_cSlots - 1] - L'a';
-            --cDataToMove;
-        }
-    }
-    else
-    {
-        iData = m_pszSlotData[iSlot] - L'a';
-    }
-
-    if (cDataToMove)
-    {
-        MoveMemory(m_pszSlotData + 1, m_pszSlotData, cDataToMove * sizeof(WCHAR));
-        m_pszSlotData[0] = (WCHAR)(L'a' + iData);
-        m_bNeedSave = TRUE;
-    }
-
-    return iData;
-}
-
-void CMruShortList::_SlotString(UINT iSlot, LPWSTR psz, DWORD cch)
-{
-    if (cch >= 2)
-    {
-        psz[0] = (WCHAR)(L'a' + iSlot);
-        psz[1] = UNICODE_NULL;
-    }
-}
-
-HRESULT CMruShortList::_GetSlot(UINT iSlot, UINT *puSlot)
-{
-    if (iSlot >= m_cSlots)
+    if (!m_Store.NumberAt(Position, Number))
         return E_FAIL;
 
-    UINT iData = m_pszSlotData[iSlot] - L'a';
-    if (iData >= m_cSlotRooms)
-        return E_FAIL;
-
-    *puSlot = iData;
-    m_pSlots[iData].dwFlags |= SLOT_SET;
-    return S_OK;
-}
-
-HRESULT CMruShortList::_RemoveSlot(UINT iSlot, UINT *puSlot)
-{
-    HRESULT hr = _GetSlot(iSlot, puSlot);
-    if (FAILED(hr))
-        return hr;
-
-    MoveMemory(&m_pszSlotData[iSlot], &m_pszSlotData[iSlot + 1], (m_cSlots - iSlot) * sizeof(WCHAR));
-    --m_cSlots;
-    m_pSlots[*puSlot].dwFlags &= ~SLOT_SET;
-    m_bNeedSave = TRUE;
-
-    return hr;
-}
-
-HRESULT CMruShortList::_InsertSlot(UINT iPos, UINT *puSlot)
-{
-    UINT iData;
-
-    if (iPos > m_cSlots)
-        return E_FAIL;
-
-    if (FAILED(_UseEmptySlot(&iData)))
-        return E_FAIL;
-    MoveMemory(&m_pszSlotData[iPos + 1], &m_pszSlotData[iPos], (m_cSlots - 1 - iPos) * sizeof(WCHAR));
-
-    m_pszSlotData[iPos] = (WCHAR)(L'a' + iData);
-    m_pszSlotData[m_cSlots] = UNICODE_NULL;
-    m_bNeedSave = TRUE;
-    *puSlot = iData;
-    return S_OK;
-}
-
-class CMruLongList
-    : public CMruBase
-{
-protected:
-    UINT *m_puSlotData = NULL;      // The slot data
-
-    void _ImportShortList();
-
-    HRESULT _InitSlots() override;
-    void _SaveSlots() override;
-    UINT _UpdateSlots(UINT iSlot) override;
-    void _SlotString(UINT iSlot, LPWSTR psz, DWORD cch) override;
-    HRESULT _GetSlot(UINT iSlot, UINT *puSlot) override;
-    HRESULT _RemoveSlot(UINT iSlot, UINT *puSlot) override;
-    HRESULT _InsertSlot(UINT iPos, UINT *puSlot) override;
-
-public:
-    CMruLongList()
-    {
-    }
-
-    ~CMruLongList() override
-    {
-        m_puSlotData = (UINT*)::LocalFree(m_puSlotData);
-    }
-};
-
-HRESULT CMruLongList::_InitSlots()
-{
-    DWORD cbData = (m_cSlotRooms + 1) * sizeof(UINT);
-    m_puSlotData = (UINT*)LocalAlloc(LPTR, cbData);
-    if (!m_puSlotData)
-        return E_OUTOFMEMORY;
-
-    if (SHGetValueW(m_hKey, NULL, L"MRUListEx", NULL, m_puSlotData, &cbData) == ERROR_SUCCESS)
-        m_cSlots = (cbData / sizeof(UINT)) - 1;
-    else
-        _ImportShortList();
-
-    m_puSlotData[m_cSlots] = MAXDWORD;
-    return S_OK;
-}
-
-void CMruLongList::_SaveSlots()
-{
-    if (m_bNeedSave)
-    {
-        SHSetValueW(m_hKey, NULL, L"MRUListEx", REG_BINARY, m_puSlotData,
-                    (m_cSlots + 1) * sizeof(UINT));
-        m_bNeedSave = FALSE;
-    }
-}
-
-UINT CMruLongList::_UpdateSlots(UINT iSlot)
-{
-    UINT cSlotsToMove, uSlotData;
-
-    cSlotsToMove = iSlot;
-    if (iSlot == m_cSlots)
-    {
-        if (SUCCEEDED(_UseEmptySlot(&uSlotData)))
-        {
-            ++cSlotsToMove;
-        }
-        else
-        {
-            uSlotData = m_puSlotData[m_cSlots - 1];
-            --cSlotsToMove;
-        }
-    }
-    else
-    {
-        uSlotData = m_puSlotData[iSlot];
-    }
-
-    if (cSlotsToMove > 0)
-    {
-        MoveMemory(m_puSlotData + 1, m_puSlotData, cSlotsToMove * sizeof(UINT));
-        m_puSlotData[0] = uSlotData;
-        m_bNeedSave = TRUE;
-    }
-
-    return uSlotData;
-}
-
-void CMruLongList::_SlotString(UINT iSlot, LPWSTR psz, DWORD cch)
-{
-    StringCchPrintfW(psz, cch, L"%d", iSlot);
-}
-
-HRESULT CMruLongList::_GetSlot(UINT iSlot, UINT *puSlot)
-{
-    if (iSlot >= m_cSlots)
-        return E_FAIL;
-
-    UINT uSlotData = m_puSlotData[iSlot];
-    if (uSlotData >= m_cSlotRooms)
-        return E_FAIL;
-
-    *puSlot = uSlotData;
-    m_pSlots[uSlotData].dwFlags |= SLOT_SET;
-    return S_OK;
-}
-
-HRESULT CMruLongList::_RemoveSlot(UINT iSlot, UINT *puSlot)
-{
-    HRESULT hr = _GetSlot(iSlot, puSlot);
-    if (FAILED(hr))
-        return hr;
-
-    MoveMemory(&m_puSlotData[iSlot], &m_puSlotData[iSlot + 1], (m_cSlots - iSlot) * sizeof(UINT));
-    --m_cSlots;
-    m_pSlots[*puSlot].dwFlags &= ~SLOT_SET;
-    m_bNeedSave = TRUE;
-
-    return hr;
-}
-
-HRESULT CMruLongList::_InsertSlot(UINT iPos, UINT *puSlot)
-{
-    UINT uSlotData;
-
-    if (iPos > m_cSlots)
-        return E_FAIL;
-
-    if (FAILED(_UseEmptySlot(&uSlotData)))
-        return E_FAIL;
-    MoveMemory(&m_puSlotData[iPos + 1], &m_puSlotData[iPos], (m_cSlots - 1 - iPos) * sizeof(UINT));
-
-    m_puSlotData[iPos] = uSlotData;
-    m_puSlotData[m_cSlots] = MAXDWORD;
-    m_bNeedSave = TRUE;
-    *puSlot = uSlotData;
-    return S_OK;
-}
-
-void CMruLongList::_ImportShortList()
-{
-    CMruShortList *pShortList = new CMruShortList();
-    if (!pShortList)
-        return;
-
-    HRESULT hr = pShortList->InitData(m_cSlotRooms, 0, m_hKey, NULL, NULL);
-    if (SUCCEEDED(hr))
-    {
-        for (;;)
-        {
-            UINT iSlot;
-            hr = pShortList->_GetSlot(m_cSlots, &iSlot);
-            if (FAILED(hr))
-                break;
-
-            SLOTITEMDATA *pItem;
-            hr = pShortList->_GetSlotItem(iSlot, &pItem);
-            if (FAILED(hr))
-                break;
-
-            _AddItem(iSlot, pItem->pvData, pItem->cbData);
-            pShortList->_DeleteItem(iSlot);
-
-            m_puSlotData[m_cSlots++] = iSlot;
-        }
-
-        m_bNeedSave = TRUE;
-    }
-
-    SHDeleteValueW(m_hKey, NULL, L"MRUList");
-    pShortList->Release();
-}
-
-EXTERN_C HRESULT
-CMruLongList_CreateInstance(DWORD_PTR dwUnused1, void **ppv, DWORD_PTR dwUnused3)
-{
-    UNREFERENCED_PARAMETER(dwUnused1);
-    UNREFERENCED_PARAMETER(dwUnused3);
-
-    TRACE("%p %p %p\n", dwUnused1, ppv, dwUnused3);
-
-    if (!ppv)
-        return E_POINTER;
-
-    CMruLongList *pMruList = new CMruLongList();
-    *ppv = static_cast<IMruDataList*>(pMruList);
-    TRACE("%p\n", *ppv);
-
-    return S_OK;
-}
-
-class CMruNode
-    : public CMruLongList
-{
-protected:
-    UINT m_iSlot = 0;                       // The slot index
-    CMruNode *m_pParent = NULL;             // The parent
-    IShellFolder *m_pShellFolder = NULL;    // The shell folder
-
-    BOOL _InitLate();
-    using CMruBase::_IsEqual;
-    BOOL _IsEqual(SLOTITEMDATA *pItem, LPCVOID pvData, UINT cbData);
-    DWORD _DeleteValue(LPCWSTR pszValue) override;
-
-    HRESULT _CreateNode(UINT iSlot, CMruNode **ppNewNode);
-    HRESULT _AddPidl(UINT iSlot, LPCITEMIDLIST pidl);
-    HRESULT _FindPidl(LPCITEMIDLIST pidl, UINT *piSlot);
-    HRESULT _GetPidlSlot(LPCITEMIDLIST pidl, BOOL bAdd, UINT *piSlot);
-
-public:
-    CMruNode() { }
-    CMruNode(CMruNode *pParent, UINT iSlot);
-    ~CMruNode() override;
-
-    CMruNode *GetParent();
-
-    HRESULT BindToSlot(UINT iSlot, IShellFolder **ppSF);
-    HRESULT GetNode(BOOL bAdd, LPCITEMIDLIST pidl, CMruNode **pNewNode);
-    HRESULT GetNodeSlot(UINT *pnNodeSlot);
-    HRESULT SetNodeSlot(UINT nNodeSlot);
-
-    HRESULT RemoveLeast(UINT *pnNodeSlot);
-    HRESULT Clear(CMruPidlList *pList);
-};
-
-CMruNode::CMruNode(CMruNode *pParent, UINT iSlot)
-{
-    m_iSlot = iSlot;
-    m_pParent = pParent;
-    pParent->AddRef();
-}
-
-CMruNode::~CMruNode()
-{
-    if (m_pParent)
-    {
-        m_pParent->Release();
-        m_pParent = NULL;
-    }
-
-    if (m_pShellFolder)
-    {
-        m_pShellFolder->Release();
-        m_pShellFolder = NULL;
-    }
-}
-
-CMruNode *CMruNode::GetParent()
-{
-    if (m_pParent)
-        m_pParent->AddRef();
-    return m_pParent;
-}
-
-HRESULT CMruNode::_CreateNode(UINT iSlot, CMruNode **ppNewNode)
-{
-    CMruNode *pNewNode = new CMruNode(this, iSlot);
-    if (!pNewNode)
-        return E_OUTOFMEMORY;
-
-    WCHAR szSubKey[12];
-    _SlotString(iSlot, szSubKey, _countof(szSubKey));
-
-    HRESULT hr = pNewNode->InitData(m_cSlotRooms, 0, m_hKey, szSubKey, NULL);
-    if (FAILED(hr))
-        pNewNode->Release();
-    else
-        *ppNewNode = pNewNode;
-
-    return hr;
-}
-
-HRESULT CMruNode::GetNode(BOOL bAdd, LPCITEMIDLIST pidl, CMruNode **ppNewNode)
-{
-    if (!pidl || !pidl->mkid.cb)
-    {
-        *ppNewNode = this;
-        AddRef();
+    if (Slot)
+        *Slot = Number;
+    if (!Size)
         return S_OK;
-    }
 
-    if (!_InitLate())
-        return E_FAIL;
-
-    UINT iSlot;
-    HRESULT hr = _GetPidlSlot(pidl, bAdd, &iSlot);
-    if (FAILED(hr))
-    {
-        if (!bAdd)
-        {
-            *ppNewNode = this;
-            AddRef();
-            return S_FALSE;
-        }
-        return hr;
-    }
-
-    CMruNode *pNewNode;
-    hr = _CreateNode(iSlot, &pNewNode);
-    if (SUCCEEDED(hr))
-    {
-        _SaveSlots();
-
-        LPCITEMIDLIST pidl2 = (LPCITEMIDLIST)((LPBYTE)pidl + pidl->mkid.cb);
-        hr = pNewNode->GetNode(bAdd, pidl2, ppNewNode);
-        pNewNode->Release();
-    }
-
-    return hr;
-}
-
-HRESULT CMruNode::BindToSlot(UINT iSlot, IShellFolder **ppSF)
-{
-    SLOTITEMDATA *pItem;
-    HRESULT hr = _GetSlotItem(iSlot, &pItem);
-    if (FAILED(hr))
-        return hr;
-
-    return m_pShellFolder->BindToObject((LPITEMIDLIST)pItem->pvData,
-                                        NULL,
-                                        IID_IShellFolder,
-                                        (void **)ppSF);
-}
-
-BOOL CMruNode::_InitLate()
-{
-    if (!m_pShellFolder)
-    {
-        if (m_pParent)
-            m_pParent->BindToSlot(m_iSlot, &m_pShellFolder);
-        else
-            SHGetDesktopFolder(&m_pShellFolder);
-    }
-    return !!m_pShellFolder;
-}
-
-BOOL CMruNode::_IsEqual(SLOTITEMDATA *pItem, LPCVOID pvData, UINT cbData)
-{
-    return m_pShellFolder->CompareIDs(0x10000000,
-                                      (LPITEMIDLIST)pItem->pvData,
-                                      (LPCITEMIDLIST)pvData) == 0;
-}
-
-HRESULT CMruNode::GetNodeSlot(UINT *pnNodeSlot)
-{
-    DWORD dwData, cbData = sizeof(dwData);
-    DWORD error = SHGetValueW(m_hKey, NULL, L"NodeSlot", NULL,
-                             (pnNodeSlot ? &dwData : NULL), (pnNodeSlot ? &cbData : NULL));
-    if (error != ERROR_SUCCESS)
-        return E_FAIL;
-    if (pnNodeSlot)
-    {
-        if (cbData != sizeof(dwData))
-            return E_FAIL;
-        *pnNodeSlot = (UINT)dwData;
-    }
-    return S_OK;
-}
-
-HRESULT CMruNode::SetNodeSlot(UINT nNodeSlot)
-{
-    DWORD dwData = nNodeSlot;
-    if (SHSetValueW(m_hKey, NULL, L"NodeSlot", REG_DWORD, &dwData, sizeof(dwData)) != ERROR_SUCCESS)
-        return E_FAIL;
-    return S_OK;
-}
-
-HRESULT CMruNode::_AddPidl(UINT iSlot, LPCITEMIDLIST pidl)
-{
-    return CMruBase::_AddItem(iSlot, pidl, sizeof(WORD) + pidl->mkid.cb);
-}
-
-DWORD CMruNode::_DeleteValue(LPCWSTR pszValue)
-{
-    CMruBase::_DeleteValue(pszValue);
-    return SHDeleteKeyW(m_hKey, pszValue);
-}
-
-HRESULT CMruNode::_FindPidl(LPCITEMIDLIST pidl, UINT *piSlot)
-{
-    return FindData(pidl, sizeof(WORD) + pidl->mkid.cb, piSlot);
-}
-
-HRESULT CMruNode::_GetPidlSlot(LPCITEMIDLIST pidl, BOOL bAdd, UINT *piSlot)
-{
-    LPITEMIDLIST pidlFirst = ILCloneFirst(pidl);
-    if (!pidlFirst)
+    if (!m_Store.Get(Number, Known, KnownSize))
         return E_OUTOFMEMORY;
-
-    UINT iSlot;
-    HRESULT hr = _FindPidl(pidlFirst, &iSlot);
-    if (SUCCEEDED(hr))
-    {
-        *piSlot = _UpdateSlots(iSlot);
-        hr = S_OK;
-    }
-    else if (bAdd)
-    {
-        *piSlot = _UpdateSlots(m_cSlots);
-        hr = _AddPidl(*piSlot, pidlFirst);
-    }
-
-    ILFree(pidlFirst);
-    return hr;
+    *Size = KnownSize;
+    return S_OK;
 }
 
-HRESULT CMruNode::RemoveLeast(UINT *pnNodeSlot)
+/* A folder of the list below: its last used child items, and in the same key its own node slot */
+struct MruFolder
 {
-    if (!m_cSlots)
+    MruStore Store;
+    CComPtr<IShellFolder> Folder;
+    MruFolder *Up = NULL;
+
+    bool GetNodeSlot(DWORD &Slot) const
     {
-        GetNodeSlot(pnNodeSlot);
-        return S_FALSE;
+        DWORD Size = sizeof(Slot);
+        return SHGetValueW(Store.Key(), NULL, L"NodeSlot", NULL, &Slot, &Size) == ERROR_SUCCESS &&
+               Size == sizeof(Slot);
     }
 
-    UINT uSlot;
-    HRESULT hr = _GetSlot(m_cSlots - 1, &uSlot);
-    if (FAILED(hr))
-        return hr;
-
-    CMruNode *pNode;
-    hr = _CreateNode(uSlot, &pNode);
-    if (SUCCEEDED(hr))
+    bool SetNodeSlot(DWORD Slot) const
     {
-        hr = pNode->RemoveLeast(pnNodeSlot);
-        pNode->Release();
+        return SHSetValueW(Store.Key(), NULL, L"NodeSlot", REG_DWORD, &Slot, sizeof(Slot)) == ERROR_SUCCESS;
     }
+};
 
-    if (hr == S_FALSE)
-    {
-        Delete(m_cSlots - 1);
-        if (m_cSlots || SUCCEEDED(GetNodeSlot(0)))
-            return S_OK;
-    }
-
-    return hr;
-}
-
+/*
+ * Numbers for the view settings of folders. The key of the list stands for the desktop and holds a tree of keys, one
+ * level for each item of an ID list. A folder that has settings keeps their number, counted from 1, as NodeSlot in its
+ * key. NodeSlots in the key of the list has a byte for every number.
+ */
 class CMruPidlList
-    : public CMruNode
+    : public CComObjectRootEx<CComMultiThreadModelNoCS>
     , public IMruPidlList
 {
-protected:
-    LPBYTE m_pbNodeSlots = NULL;    // The node slots (contains SLOT_... flags)
-    DWORD m_cMaxNodeSlots = 0;      // The upper bound of the node slot index
-    HANDLE m_hMutex = NULL;         // The mutex (for sync)
+    MruFolder m_Desktop;
+    CHeapPtr<BYTE> m_Slots;
+    DWORD m_SlotCount = 0;
+    CHandle m_Mutex;
 
-    BOOL _LoadNodeSlots();
-    void _SaveNodeSlots();
-    HRESULT _InitNodeSlots();
+    /* The tree is shared with other processes, so each method holds the mutex while it uses it */
+    class Lock
+    {
+        HANDLE m_Mutex;
+
+    public:
+        Lock(HANDLE Mutex) : m_Mutex(Mutex)
+        {
+            const DWORD Wait = WaitForSingleObject(Mutex, 500);
+            if (Wait != WAIT_OBJECT_0 && Wait != WAIT_ABANDONED)
+                m_Mutex = NULL;
+        }
+        ~Lock()
+        {
+            if (m_Mutex)
+                ReleaseMutex(m_Mutex);
+        }
+        explicit operator bool() const { return m_Mutex != NULL; }
+    };
+
+    bool ReadSlots();
+    void SaveSlots() const;
+    bool TakeSlot(DWORD &Slot);
+    bool TakeOldestSlot(DWORD &Slot);
+    void ForgetChildren(MruStore &Store);
+    HRESULT Walk(LPCITEMIDLIST Pidl, bool Create, MruFolder *&Last);
+    void EndWalk(MruFolder *Last);
 
 public:
-    CMruPidlList() { }
-    ~CMruPidlList() override;
+    DECLARE_NOT_AGGREGATABLE(CMruPidlList)
+    BEGIN_COM_MAP(CMruPidlList)
+        COM_INTERFACE_ENTRY_IID(IID_IMruPidlList, IMruPidlList)
+    END_COM_MAP()
 
-    HRESULT GetEmptySlot(UINT *pnNodeSlot);
-    void EmptyNodeSlot(UINT nNodeSlot);
-
-    // IUnknown methods
-    STDMETHODIMP QueryInterface(REFIID riid, void **ppvObj) override;
-    STDMETHODIMP_(ULONG) AddRef() override
-    {
-        return CMruBase::AddRef();
-    }
-    STDMETHODIMP_(ULONG) Release() override
-    {
-        return CMruBase::Release();
-    }
-
-    // IMruPidlList methods
-    STDMETHODIMP InitList(UINT cMRUSize, HKEY hKey, LPCWSTR pszSubKey) override;
-    STDMETHODIMP UsePidl(LPCITEMIDLIST pidl, UINT *pnNodeSlot, INT *pnUsed) override;
-    STDMETHODIMP QueryPidl(
-        LPCITEMIDLIST pidl,
-        UINT cSlots,
-        UINT *pnNodeSlots,
-        UINT *pcNodeSlots) override;
-    STDMETHODIMP PruneKids(LPCITEMIDLIST pidl) override;
+    STDMETHOD(InitList)(UINT Capacity, HKEY Key, LPCWSTR SubKey) override;
+    STDMETHOD(UsePidl)(LPCITEMIDLIST Pidl, UINT *Slot, INT *Used) override;
+    STDMETHOD(QueryPidl)(LPCITEMIDLIST Pidl, UINT Room, UINT *Slots, UINT *Count) override;
+    STDMETHOD(PruneKids)(LPCITEMIDLIST Pidl) override;
 };
 
-CMruPidlList::~CMruPidlList()
+bool CMruPidlList::ReadSlots()
 {
-    m_pbNodeSlots = (LPBYTE)::LocalFree(m_pbNodeSlots);
-    if (m_hMutex)
-    {
-        ::CloseHandle(m_hMutex);
-        m_hMutex = NULL;
-    }
+    DWORD Size = m_Desktop.Store.Capacity();
+
+    if (!m_Slots || SHGetValueW(m_Desktop.Store.Key(), NULL, L"NodeSlots", NULL, m_Slots, &Size) != ERROR_SUCCESS)
+        return false;
+
+    m_SlotCount = Size;
+    return true;
 }
 
-STDMETHODIMP CMruPidlList::QueryInterface(REFIID riid, void **ppvObj)
+void CMruPidlList::SaveSlots() const
 {
-    if (!ppvObj)
-        return E_POINTER;
-
-    if (::IsEqualGUID(riid, IID_IMruPidlList) || ::IsEqualGUID(riid, IID_IUnknown))
-    {
-        *ppvObj = static_cast<IMruPidlList*>(this);
-        AddRef();
-        return S_OK;
-    }
-
-    TRACE("%s: E_NOINTERFACE\n", debugstr_guid(&riid));
-    return E_NOINTERFACE;
+    SHSetValueW(m_Desktop.Store.Key(), NULL, L"NodeSlots", REG_BINARY, m_Slots, m_SlotCount);
 }
 
-BOOL CMruPidlList::_LoadNodeSlots()
+STDMETHODIMP CMruPidlList::InitList(UINT Capacity, HKEY Key, LPCWSTR SubKey)
 {
-    DWORD cbNodeSlots = m_cSlotRooms * sizeof(BYTE);
-    if (SHGetValueW(m_hKey, NULL, L"NodeSlots", NULL, m_pbNodeSlots, &cbNodeSlots) != ERROR_SUCCESS)
-        return FALSE;
-    m_cMaxNodeSlots = cbNodeSlots / sizeof(BYTE);
-    return TRUE;
-}
+    HRESULT hr = m_Desktop.Store.Open(Key, SubKey, Capacity);
+    if (FAILED(hr))
+        return hr;
 
-void CMruPidlList::_SaveNodeSlots()
-{
-    DWORD cbNodeSlots = m_cMaxNodeSlots * sizeof(BYTE);
-    SHSetValueW(m_hKey, NULL, L"NodeSlots", REG_BINARY, m_pbNodeSlots, cbNodeSlots);
-}
-
-HRESULT CMruPidlList::_InitNodeSlots()
-{
-    m_pbNodeSlots = (BYTE*)LocalAlloc(LPTR, m_cSlotRooms * sizeof(BYTE));
-    if (!m_pbNodeSlots)
+    m_Slots.Free();
+    m_SlotCount = 0;
+    if (!m_Slots.Allocate(max(Capacity, 1u)))
         return E_OUTOFMEMORY;
+    ZeroMemory(m_Slots, max(Capacity, 1u));
+    ReadSlots();
+    SaveSlots();
 
-    _LoadNodeSlots();
-    m_bNeedSave = TRUE;
-    _SaveNodeSlots();
-
-    return S_OK;
+    if (!m_Mutex)
+        m_Mutex.Attach(CreateMutexW(NULL, FALSE, L"Shell.CMruPidlList"));
+    return m_Mutex ? S_OK : HRESULT_FROM_WIN32(GetLastError());
 }
 
-HRESULT CMruPidlList::GetEmptySlot(UINT *pnNodeSlot)
+/* Frees the folders of a walk, except the desktop, which every walk starts from */
+void CMruPidlList::EndWalk(MruFolder *Last)
 {
-    *pnNodeSlot = 0;
+    while (Last != &m_Desktop)
+    {
+        MruFolder *Up = Last->Up;
+        delete Last;
+        Last = Up;
+    }
+}
 
-    if (!_LoadNodeSlots())
+/*
+ * Goes down the tree along an ID list and makes each step the last used one of its folder. Without Create, S_FALSE says
+ * that the tree ends before the ID list does; Last is then the deepest folder there is.
+ */
+HRESULT CMruPidlList::Walk(LPCITEMIDLIST Pidl, bool Create, MruFolder *&Last)
+{
+    HRESULT hr = S_OK;
+
+    Last = &m_Desktop;
+    for (; Pidl && Pidl->mkid.cb; Pidl = ILGetNext(Pidl))
+    {
+        if (!Last->Folder)
+        {
+            hr = SHGetDesktopFolder(&Last->Folder);
+            if (FAILED(hr))
+                hr = E_FAIL;
+        }
+
+        CComHeapPtr<ITEMIDLIST> Item(SUCCEEDED(hr) ? ILCloneFirst(Pidl) : NULL);
+        if (SUCCEEDED(hr) && !Item)
+            hr = E_OUTOFMEMORY;
+        if (FAILED(hr))
+            break;
+
+        /* FIXME: Compares the bytes of the item, so a folder whose date has changed is not found again */
+        const DWORD Size = Item->mkid.cb + sizeof(WORD);
+        const BYTE *Known = NULL;
+        DWORD Number = 0, KnownSize, Position;
+        for (Position = 0; Position < Last->Store.Count(); Position++)
+        {
+            if (Last->Store.NumberAt(Position, Number) && Last->Store.Get(Number, Known, KnownSize) &&
+                KnownSize == Size && !memcmp(Known, Item, Size))
+            {
+                break;
+            }
+        }
+
+        if (Position < Last->Store.Count())
+        {
+            Last->Store.Use(Position);
+        }
+        else if (!Create)
+        {
+            return S_FALSE;
+        }
+        else
+        {
+            hr = Last->Store.Add(Item, Size, Number);
+            if (FAILED(hr))
+                break;
+        }
+
+        MruFolder *Next = new MruFolder;
+        if (!Next)
+        {
+            hr = E_OUTOFMEMORY;
+            break;
+        }
+
+        Next->Up = Last;
+        hr = Last->Store.OpenChild(Number, Next->Store);
+        Last->Store.Save();
+        if (SUCCEEDED(hr) && ILGetNext(Pidl)->mkid.cb &&
+            FAILED(Last->Folder->BindToObject(Item, NULL, IID_PPV_ARG(IShellFolder, &Next->Folder))))
+        {
+            hr = E_FAIL;
+        }
+        if (FAILED(hr))
+        {
+            delete Next;
+            break;
+        }
+        Last = Next;
+    }
+
+    if (FAILED(hr))
+    {
+        EndWalk(Last);
+        Last = NULL;
+    }
+    return hr;
+}
+
+/* Gives the number of the folder unused for longest to a new one, and forgets that folder */
+bool CMruPidlList::TakeOldestSlot(DWORD &Slot)
+{
+    MruFolder *Last = &m_Desktop;
+    DWORD Number, Ignored;
+    bool Taken;
+
+    while (Last->Store.Count() && Last->Store.NumberAt(Last->Store.Count() - 1, Number))
+    {
+        MruFolder *Next = new MruFolder;
+        if (!Next)
+            break;
+        Next->Up = Last;
+        if (FAILED(Last->Store.OpenChild(Number, Next->Store)))
+        {
+            delete Next;
+            break;
+        }
+        Last = Next;
+    }
+
+    Taken = !Last->Store.Count() && Last->GetNodeSlot(Slot) && Slot;
+
+    /* The folders above it go too when they were there only to lead to it */
+    while (Last != &m_Desktop && !Last->Store.Count())
+    {
+        MruFolder *Up = Last->Up;
+        delete Last;
+        Last = Up;
+        Last->Store.Remove(Last->Store.Count() - 1);
+        if (Last->GetNodeSlot(Ignored))
+            break;
+    }
+
+    EndWalk(Last);
+    return Taken;
+}
+
+bool CMruPidlList::TakeSlot(DWORD &Slot)
+{
+    if (!ReadSlots())
+        return false;
+
+    if (m_SlotCount < m_Desktop.Store.Capacity())
+    {
+        Slot = m_SlotCount++;
+    }
+    else
+    {
+        for (Slot = 0; Slot < m_SlotCount && (m_Slots[Slot] & NODE_SLOT_TAKEN); Slot++)
+            ;
+        if (Slot == m_SlotCount)
+            return TakeOldestSlot(Slot);
+    }
+
+    m_Slots[Slot++] = NODE_SLOT_TAKEN;
+    SaveSlots();
+    return true;
+}
+
+STDMETHODIMP CMruPidlList::UsePidl(LPCITEMIDLIST Pidl, UINT *Slot, INT *Used)
+{
+    Lock Locked(m_Mutex);
+    MruFolder *Last;
+    DWORD Number;
+    HRESULT hr;
+
+    if (Used)
+        *Used = 0;
+    if (!Locked)
         return E_FAIL;
 
-    if (m_cMaxNodeSlots < m_cSlotRooms)
-    {
-        m_pbNodeSlots[m_cMaxNodeSlots] = SLOT_SET;
-        *pnNodeSlot = ++m_cMaxNodeSlots;
-        _SaveNodeSlots();
-        return S_OK;
-    }
-
-    for (UINT iNodeSlot = 0; iNodeSlot < m_cMaxNodeSlots; ++iNodeSlot)
-    {
-        if (m_pbNodeSlots[iNodeSlot] & SLOT_SET)
-            continue;
-
-        m_pbNodeSlots[iNodeSlot] = SLOT_SET;
-        *pnNodeSlot = iNodeSlot + 1; // nNodeSlot is 1-base
-        _SaveNodeSlots();
-        return S_OK;
-    }
-
-    HRESULT hr = E_FAIL;
-    if (SUCCEEDED(RemoveLeast(pnNodeSlot)) && *pnNodeSlot)
-        hr = S_OK;
-
-    _SaveNodeSlots();
-    return hr;
-}
-
-STDMETHODIMP CMruPidlList::InitList(UINT cMRUSize, HKEY hKey, LPCWSTR pszSubKey)
-{
-    TRACE("%p -> %u %p %s\n", this, cMRUSize, hKey, debugstr_w(pszSubKey));
-
-    HRESULT hr = InitData(cMRUSize, 0, hKey, pszSubKey, NULL);
+    *Slot = 0;
+    hr = Walk(Pidl, true, Last);
     if (FAILED(hr))
-    {
-        ERR("0x%08lX\n", hr);
         return hr;
-    }
 
-    hr = _InitNodeSlots();
-    if (FAILED(hr))
+    if (Last->GetNodeSlot(Number))
     {
-        ERR("0x%08lX\n", hr);
-        return hr;
+        *Slot = Number;
     }
-
-    m_hMutex = ::CreateMutexW(NULL, FALSE, L"Shell.CMruPidlList");
-    if (!m_hMutex)
+    else if (TakeSlot(Number))
     {
-        hr = HRESULT_FROM_WIN32(GetLastError());
-        ERR("0x%08lX\n", hr);
+        *Slot = Number;
+        if (!Last->SetNodeSlot(Number))
+            hr = E_FAIL;
     }
-
-    return hr;
-}
-
-STDMETHODIMP CMruPidlList::UsePidl(LPCITEMIDLIST pidl, UINT *pnNodeSlot, INT *pnUsed)
-{
-    TRACE("%p -> %p %p %p\n", this, pidl, pnNodeSlot, pnUsed);
-
-    if (pnUsed)
-        *pnUsed = 0;
-
-    CSafeMutex mutex;
-    HRESULT hr = mutex.Enter(m_hMutex);
-    if (FAILED(hr))
+    else
     {
-        ERR("0x%08lX\n", hr);
-        return hr;
-    }
-
-    *pnNodeSlot = 0;
-
-    CMruNode *pNode;
-    hr = GetNode(TRUE, pidl, &pNode);
-    if (FAILED(hr))
-    {
-        ERR("0x%08lX\n", hr);
-        return hr;
-    }
-
-    hr = pNode->GetNodeSlot(pnNodeSlot);
-    if (FAILED(hr))
-    {
-        hr = GetEmptySlot(pnNodeSlot);
-        if (SUCCEEDED(hr))
-        {
-            hr = pNode->SetNodeSlot(*pnNodeSlot);
-        }
-    }
-
-    pNode->Release();
-    return hr;
-}
-
-STDMETHODIMP CMruPidlList::QueryPidl(
-    LPCITEMIDLIST pidl,
-    UINT cSlots,
-    UINT *pnNodeSlots,
-    UINT *pcNodeSlots)
-{
-    TRACE("%p -> %p %u %p %p\n", this, pidl, cSlots, pnNodeSlots, pcNodeSlots);
-
-    CSafeMutex mutex;
-    HRESULT hr = mutex.Enter(m_hMutex);
-    if (FAILED(hr))
-    {
-        ERR("0x%08lX\n", hr);
-        return hr;
-    }
-
-    *pcNodeSlots = 0;
-
-    CMruNode *pNode;
-    hr = GetNode(FALSE, pidl, &pNode);
-    if (FAILED(hr))
-    {
-        ERR("0x%08lX\n", hr);
-        return hr;
-    }
-
-    while (pNode && *pcNodeSlots < cSlots)
-    {
-        CMruNode *pParent = pNode->GetParent();
-        if (SUCCEEDED(pNode->GetNodeSlot(&pnNodeSlots[*pcNodeSlots])))
-            ++(*pcNodeSlots);
-        else if (hr == S_OK && !*pcNodeSlots)
-            hr = S_FALSE;
-
-        pNode->Release();
-        pNode = pParent;
-    }
-
-    if (pNode)
-        pNode->Release();
-
-    if (SUCCEEDED(hr) && !*pcNodeSlots)
         hr = E_FAIL;
+    }
 
+    EndWalk(Last);
     return hr;
 }
 
-STDMETHODIMP CMruPidlList::PruneKids(LPCITEMIDLIST pidl)
+STDMETHODIMP CMruPidlList::QueryPidl(LPCITEMIDLIST Pidl, UINT Room, UINT *Slots, UINT *Count)
 {
-    TRACE("%p -> %p\n", this, pidl);
+    Lock Locked(m_Mutex);
+    MruFolder *Last;
+    DWORD Number;
+    HRESULT hr;
 
-    CSafeMutex mutex;
-    HRESULT hr = mutex.Enter(m_hMutex);
+    if (!Locked)
+        return E_FAIL;
+
+    *Count = 0;
+    hr = Walk(Pidl, false, Last);
     if (FAILED(hr))
-    {
-        ERR("0x%08lX\n", hr);
         return hr;
+
+    /* The numbers go from the folder up to the desktop. S_OK promises that the first one is of the folder itself. */
+    for (MruFolder *Folder = Last; Folder && *Count < Room; Folder = Folder->Up)
+    {
+        if (Folder->GetNodeSlot(Number))
+            Slots[(*Count)++] = Number;
+        else if (Folder == Last)
+            hr = S_FALSE;
     }
 
-    if (!_LoadNodeSlots())
-        return hr;
+    EndWalk(Last);
+    return *Count ? hr : E_FAIL;
+}
 
-    CMruNode *pNode;
-    hr = GetNode(FALSE, pidl, &pNode);
+void CMruPidlList::ForgetChildren(MruStore &Store)
+{
+    DWORD Number, Slot;
+
+    while (Store.NumberAt(0, Number))
+    {
+        {
+            MruFolder Child;
+            if (SUCCEEDED(Store.OpenChild(Number, Child.Store)))
+            {
+                if (Child.GetNodeSlot(Slot) && Slot && Slot <= m_SlotCount)
+                    m_Slots[Slot - 1] = 0;
+                ForgetChildren(Child.Store);
+            }
+        }
+        Store.Remove(0);
+    }
+}
+
+STDMETHODIMP CMruPidlList::PruneKids(LPCITEMIDLIST Pidl)
+{
+    Lock Locked(m_Mutex);
+    MruFolder *Last;
+    HRESULT hr;
+
+    if (!Locked)
+        return E_FAIL;
+    if (!ReadSlots())
+        return S_OK;
+
+    hr = Walk(Pidl, false, Last);
     if (FAILED(hr))
         return hr;
 
     if (hr == S_OK)
-        hr = pNode->Clear(this);
+        ForgetChildren(Last->Store);
     else
         hr = E_FAIL;
 
-    pNode->Release();
-
-    _SaveNodeSlots();
+    EndWalk(Last);
+    SaveSlots();
     return hr;
 }
 
-void CMruPidlList::EmptyNodeSlot(UINT nNodeSlot)
+template <class T>
+static HRESULT CreateList(REFIID riid, void **Object)
 {
-    m_pbNodeSlots[nNodeSlot - 1] = 0; // nNodeSlot is 1-base
-    m_bNeedSave = TRUE;
-}
+    CComObject<T> *List;
+    HRESULT hr = CComObject<T>::CreateInstance(&List);
 
-EXTERN_C HRESULT CMruPidlList_CreateInstance(DWORD_PTR dwUnused1, void **ppv, DWORD_PTR dwUnused3)
-{
-    UNREFERENCED_PARAMETER(dwUnused1);
-    UNREFERENCED_PARAMETER(dwUnused3);
-
-    TRACE("%p %p %p\n", dwUnused1, ppv, dwUnused3);
-
-    if (!ppv)
-        return E_POINTER;
-
-    *ppv = NULL;
-
-    CMruPidlList *pMruList = new CMruPidlList();
-    if (pMruList == NULL)
-        return E_OUTOFMEMORY;
-
-    *ppv = static_cast<IMruPidlList*>(pMruList);
-    TRACE("%p\n", *ppv);
-    return S_OK;
-}
-
-HRESULT CMruNode::Clear(CMruPidlList *pList)
-{
-    UINT uSlot, nNodeSlot;
-    HRESULT hr;
-
-    while (SUCCEEDED(_GetSlot(0, &uSlot)))
-    {
-        CMruNode *pNode;
-        hr = _CreateNode(uSlot, &pNode);
-        if (SUCCEEDED(hr))
-        {
-            hr = pNode->GetNodeSlot(&nNodeSlot);
-            if (SUCCEEDED(hr))
-                pList->EmptyNodeSlot(nNodeSlot);
-
-            pNode->Clear(pList);
-            pNode->Release();
-        }
-        Delete(0);
-    }
-
-    return S_OK;
-}
-
-class CMruClassFactory : public IClassFactory
-{
-protected:
-    LONG m_cRefs = 1;
-    CLSID m_clsid;
-
-public:
-    CMruClassFactory(REFCLSID rclsid) : m_clsid(rclsid)
-    {
-        WSTORAGE_LockModule();
-    }
-    virtual ~CMruClassFactory()
-    {
-        WSTORAGE_UnlockModule();
-    }
-
-    // IUnknown methods
-    STDMETHODIMP QueryInterface(REFIID riid, void **ppvObj) override;
-    STDMETHODIMP_(ULONG) AddRef() override
-    {
-        return ::InterlockedIncrement(&m_cRefs);
-    }
-    STDMETHODIMP_(ULONG) Release() override
-    {
-        if (::InterlockedDecrement(&m_cRefs) == 0)
-        {
-            delete this;
-            return 0;
-        }
-        return m_cRefs;
-    }
-
-    // IClassFactory methods
-    STDMETHODIMP CreateInstance(IUnknown *pUnkOuter, REFIID riid, void **ppvObject) override;
-    STDMETHODIMP LockServer(BOOL fLock) override;
-
-    static void* operator new(size_t size)
-    {
-        return ::LocalAlloc(LPTR, size);
-    }
-    static void operator delete(void *ptr)
-    {
-        ::LocalFree(ptr);
-    }
-};
-
-STDMETHODIMP CMruClassFactory::QueryInterface(REFIID riid, void **ppvObj)
-{
-    if (!ppvObj)
-        return E_POINTER;
-    if (IsEqualGUID(riid, IID_IClassFactory) || IsEqualGUID(riid, IID_IUnknown))
-    {
-        *ppvObj = static_cast<IClassFactory*>(this);
-        AddRef();
-        return S_OK;
-    }
-    TRACE("%s: E_NOINTERFACE\n", debugstr_guid(&riid));
-    return E_NOINTERFACE;
-}
-
-STDMETHODIMP CMruClassFactory::CreateInstance(IUnknown *pUnkOuter, REFIID riid, void **ppvObject)
-{
-    if (pUnkOuter)
-        return CLASS_E_NOAGGREGATION;
-
-    if (!ppvObject)
-        return E_POINTER;
-    *ppvObject = NULL;
-
-    IUnknown *pUnk;
-    HRESULT hr;
-    if (IsEqualCLSID(m_clsid, CLSID_MruLongList))
-        hr = CMruLongList_CreateInstance(0, (void **)&pUnk, 0);
-    else
-        hr = CMruPidlList_CreateInstance(0, (void **)&pUnk, 0);
     if (FAILED(hr))
         return hr;
 
-    hr = pUnk->QueryInterface(riid, ppvObject);
-    pUnk->Release();
+    List->AddRef();
+    hr = List->QueryInterface(riid, Object);
+    List->Release();
     return hr;
 }
 
-STDMETHODIMP CMruClassFactory::LockServer(BOOL fLock)
+HRESULT CreateMruDataList(IUnknown *Outer, REFIID riid, void **Object)
 {
-    if (fLock)
-        WSTORAGE_LockModule();
-    else
-        WSTORAGE_UnlockModule();
-    return S_OK;
+    return Outer ? CLASS_E_NOAGGREGATION : CreateList<CMruDataList>(riid, Object);
 }
 
-EXTERN_C HRESULT CMruClassFactory_CreateInstance(REFCLSID rclsid, REFIID riid, void **ppv)
+HRESULT CreateMruPidlList(IUnknown *Outer, REFIID riid, void **Object)
 {
-    CMruClassFactory *pFactory = new CMruClassFactory(rclsid);
-    if (!pFactory)
-        return E_OUTOFMEMORY;
+    return Outer ? CLASS_E_NOAGGREGATION : CreateList<CMruPidlList>(riid, Object);
+}
 
-    HRESULT hr = pFactory->QueryInterface(riid, ppv);
-    pFactory->Release();
-    return hr;
+EXTERN_C HRESULT
+CMruLongList_CreateInstance(DWORD_PTR Unused1, void **Object, DWORD_PTR Unused2)
+{
+    return Object ? CreateList<CMruDataList>(IID_IMruDataList, Object) : E_POINTER;
 }

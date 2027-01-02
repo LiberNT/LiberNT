@@ -339,6 +339,13 @@ CmpInitializeHiveWithCluster(
     _In_ ULONG CheckFlags,
     _In_ ULONG Cluster)
 {
+    const HANDLE Files[RTL_NUMBER_OF(((PCMHIVE)NULL)->FileHandles)] =
+    {
+        [HFILE_TYPE_ALTERNATE] = Alternate,
+        [HFILE_TYPE_EXTERNAL] = External,
+        [HFILE_TYPE_LOG] = Log,
+        [HFILE_TYPE_PRIMARY] = Primary,
+    };
     CM_CHECK_REGISTRY_STATUS CheckStatus;
     PCMHIVE Hive;
     NTSTATUS Status;
@@ -365,10 +372,7 @@ CmpInitializeHiveWithCluster(
     CmpInitSecurityCache(Hive);
     CmpInitHiveViewList(Hive);
 
-    Hive->FileHandles[HFILE_TYPE_PRIMARY] = Primary;
-    Hive->FileHandles[HFILE_TYPE_LOG] = Log;
-    Hive->FileHandles[HFILE_TYPE_EXTERNAL] = External;
-    Hive->FileHandles[HFILE_TYPE_ALTERNATE] = Alternate;
+    RtlCopyMemory(Hive->FileHandles, Files, sizeof(Files));
 
     Hive->ReferenceCount = 1;
     Hive->CreatorOwner = KeGetCurrentThread();

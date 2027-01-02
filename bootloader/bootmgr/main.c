@@ -50,7 +50,7 @@ static BM_ENTRY BmEntries[BM_MAX_ENTRIES];
 static BM_ENTRY BmSequence[BM_MAX_ENTRIES];
 static CHAR BmNames[BM_MAX_ENTRIES][BM_NAME_CHARS];
 static PCSTR BmMenuNames[BM_MAX_ENTRIES + BM_EXTRA_ITEMS];
-static UI_MENU_ICON BmMenuIcons[BM_MAX_ENTRIES + BM_EXTRA_ITEMS];
+static GUI_ICON BmMenuIcons[BM_MAX_ENTRIES + BM_EXTRA_ITEMS];
 static UI_IMAGE BmLogos[BM_MAX_ENTRIES];
 static const UI_IMAGE* BmMenuImages[BM_MAX_ENTRIES + BM_EXTRA_ITEMS];
 static PCWSTR BmTextNames[BM_MAX_ENTRIES];
@@ -396,7 +396,7 @@ BmEndVolumePass(VOID)
     RtlCopyMemory(BmKnownVolumes, BmPassVolumes, BmPassCount * sizeof(BmPassVolumes[0]));
     BmKnownCount = BmPassCount;
     BmPassCount = 0;
-    BmPassSecond = ArcGetTime()->Second;
+    BmPassSecond = GuiClockSecond();
     return Changed;
 }
 
@@ -411,7 +411,7 @@ BmScanStep(
     *Changed = FALSE;
     if (BmScan.State == FwVolumeScanDone)
     {
-        if (ArcGetTime()->Second == BmPassSecond)
+        if (GuiClockSecond() == BmPassSecond)
             return FALSE;
 
         RtlZeroMemory(&BmScan, sizeof(BmScan));
@@ -460,38 +460,35 @@ BmBuildMenu(VOID)
     {
         BmMenuName(BmEntries[i].Description, BmNames[i]);
         BmMenuNames[i] = BmNames[i];
-        BmMenuIcons[i] = (!BmEntries[i].FirmwareDevice || BmEntries[i].FirmwareOptions != NULL) ? UiMenuIconLiberNT :
-                         BmLogos[i].Pixels ? UiMenuIconImage : UiMenuIconDesktop;
+        BmMenuIcons[i] = (!BmEntries[i].FirmwareDevice || BmEntries[i].FirmwareOptions != NULL) ? GuiIconLiberNT :
+                         BmLogos[i].Pixels ? GuiIconImage : GuiIconDesktop;
         BmMenuImages[i] = BmLogos[i].Pixels ? &BmLogos[i] : NULL;
     }
 
     BmMenuNames[BmCount] = NULL;
     BmMenuNames[BmCount + 1] = "Startup options";
     BmMenuNames[BmCount + 2] = "Settings";
-    BmMenuIcons[BmCount] = UiMenuIconNone;
-    BmMenuIcons[BmCount + 1] = UiMenuIconNone;
-    BmMenuIcons[BmCount + 2] = UiMenuIconNone;
+    BmMenuIcons[BmCount] = GuiIconNone;
+    BmMenuIcons[BmCount + 1] = GuiIconNone;
+    BmMenuIcons[BmCount + 2] = GuiIconNone;
 }
 
 static
 BOOLEAN
 BmMenuIdle(
-    IN OUT PUI_MENU_INFO MenuInfo,
-    OUT PBOOLEAN Changed)
+    _Inout_ PGUI_MENU Menu,
+    _Out_ PBOOLEAN Changed)
 {
     BOOLEAN More, Updated;
 
     *Changed = FALSE;
-    if (MenuInfo->MenuItemList != BmMenuNames)
-        return FALSE;
-
-    BmTrackedItem = &MenuInfo->SelectedMenuItem;
+    BmTrackedItem = &Menu->Selected;
     More = BmScanStep(&Updated);
     BmTrackedItem = NULL;
     if (Updated)
     {
         BmBuildMenu();
-        MenuInfo->MenuItemCount = BmCount + BM_EXTRA_ITEMS;
+        Menu->Count = BmCount + BM_EXTRA_ITEMS;
         *Changed = TRUE;
     }
 
@@ -719,11 +716,11 @@ BmStartEntry(
     _In_ PBM_ENTRY Entry,
     _In_ PBM_STARTUP Startup)
 {
-    FbGuiVtbl.UnInitialize();
-    if (!UiKeepFirmwareScreen)
+    GuiClose();
+    if (!GuiKeepFirmwareScreen)
         GuiShowFirmwareLogo();
     BmStartSelectedApplication(Entry, Startup);
-    GuiInitialize();
+    GuiOpen();
 }
 
 static
@@ -767,72 +764,54 @@ VOID
 BmRestartMenu(VOID)
 {
     PCSTR Items[] = {"Restart", "Back"};
-    ULONG Selected;
+    GUI_MENU Menu = {0};
 
-    if (UiDisplayMenu("Restart this device?", NULL, Items, RTL_NUMBER_OF(Items),
-                      1, -1, &Selected, TRUE, NULL, NULL) && Selected == 0)
-    {
+    Menu.Title = "Restart this device?";
+    Menu.Names = Items;
+    Menu.Count = RTL_NUMBER_OF(Items);
+    Menu.Selected = 1;
+    Menu.TimeOut = -1;
+    Menu.CanLeave = TRUE;
+    if (GuiRunMenu(&Menu) && Menu.Selected == 0)
         Reboot();
-    }
 }
 
 static
 VOID
 BmSettingsMenu(VOID)
 {
-    PCSTR Items[3];
-    ULONG Count, Selected = 0, FirmwareIndex, RestartIndex, BackIndex;
+    static VOID (*const Actions[])(VOID) = { FwBootToFirmware, BmRestartMenu };
+    PCSTR Items[] = { FwFirmwareSetupSupported() ? "UEFI firmware settings" : NULL, "Restart", "Back" };
+    GUI_MENU Menu = {0};
 
-    for (;;)
-    {
-        Count = 0;
-        FirmwareIndex = MAXULONG;
-        if (FwFirmwareSetupSupported())
-        {
-            FirmwareIndex = Count;
-            Items[Count++] = "UEFI firmware settings";
-        }
-
-        RestartIndex = Count;
-        Items[Count++] = "Restart";
-        BackIndex = Count;
-        Items[Count++] = "Back";
-
-        if (!UiDisplayMenu("Settings", NULL, Items, Count, Selected, -1,
-                           &Selected, TRUE, NULL, NULL) || Selected == BackIndex)
-        {
-            return;
-        }
-
-        if (Selected == FirmwareIndex)
-            FwBootToFirmware();
-        else if (Selected == RestartIndex)
-            BmRestartMenu();
-    }
+    Menu.Title = "Settings";
+    Menu.Names = Items;
+    Menu.Count = RTL_NUMBER_OF(Items);
+    Menu.TimeOut = -1;
+    Menu.CanLeave = TRUE;
+    while (GuiRunMenu(&Menu) && Menu.Selected < RTL_NUMBER_OF(Actions))
+        Actions[Menu.Selected]();
 }
 
 static
 BOOLEAN
-BmMenuKeyFilter(
-    IN ULONG KeyPress,
-    IN ULONG SelectedMenuItem,
-    IN PVOID Context OPTIONAL)
+BmMenuKey(
+    _In_ PGUI_MENU Menu,
+    _In_ ULONG Key)
 {
     BM_STARTUP Startup = {0};
     BM_ENTRY Entry;
     WCHAR EditedOptions[BM_LOAD_OPTIONS_CHARS];
 
-    UNREFERENCED_PARAMETER(Context);
+    if (Menu->Selected < BmCount)
+        BmSelected = Menu->Selected;
 
-    if (SelectedMenuItem < BmCount)
-        BmSelected = SelectedMenuItem;
-
-    switch (KeyPress)
+    switch (Key)
     {
         case KEY_F10:
-            if (SelectedMenuItem >= BmStoreCount)
+            if (Menu->Selected >= BmStoreCount)
                 return FALSE;
-            Entry = BmEntries[SelectedMenuItem];
+            Entry = BmEntries[Menu->Selected];
             if (BmEditBootOptions(TRUE, &Entry, EditedOptions))
                 BmStartEntry(&Entry, &Startup);
             return TRUE;
@@ -851,52 +830,38 @@ BmRunGuiMenu(
     _In_ LONG Timeout)
 {
     BM_STARTUP Startup;
-    ULONG Item = BmSelected;
+    GUI_MENU Menu = {0};
 
     BmBuildMenu();
 
+    Menu.Title = "Choose boot option";
+    Menu.Hint = BmStoreCount ? "F10  Edit boot options for the selected OS" : NULL;
+    Menu.Names = BmMenuNames;
+    Menu.Icons = BmMenuIcons;
+    Menu.Images = BmMenuImages;
+    Menu.TimeOut = Timeout;
+    Menu.OnKey = BmMenuKey;
+    Menu.OnIdle = BmMenuIdle;
+
     for (;;)
     {
-        if (!FbGuiVtbl.DisplayMenu("Choose boot option",
-                                   BmStoreCount ? "F10  Edit boot options for the selected OS" : NULL,
-                                   BmMenuNames,
-                                   BmCount + BM_EXTRA_ITEMS,
-                                   Item,
-                                   Timeout,
-                                   &Item,
-                                   FALSE,
-                                   BmMenuIcons,
-                                   BmMenuKeyFilter,
-                                   NULL))
-        {
+        Menu.Count = BmCount + BM_EXTRA_ITEMS;
+        Menu.Selected = BmSelected;
+        if (!GuiRunMenu(&Menu))
             return;
-        }
 
-        Timeout = -1;
+        Menu.TimeOut = -1;
 
-        if (Item == BmCount + 1)
+        if (Menu.Selected < BmCount)
         {
+            BmSelected = Menu.Selected;
+            RtlZeroMemory(&Startup, sizeof(Startup));
+            BmStartEntry(&BmEntries[BmSelected], &Startup);
+        }
+        else if (Menu.Selected == BmCount + 1)
             BmStartupOptions();
-            Item = BmSelected;
-            continue;
-        }
-
-        if (Item == BmCount + 2)
-        {
+        else if (Menu.Selected == BmCount + 2)
             BmSettingsMenu();
-            Item = BmSelected;
-            continue;
-        }
-
-        if (Item >= BmCount)
-        {
-            Item = BmSelected;
-            continue;
-        }
-
-        BmSelected = Item;
-        RtlZeroMemory(&Startup, sizeof(Startup));
-        BmStartEntry(&BmEntries[BmSelected], &Startup);
     }
 }
 
@@ -979,17 +944,13 @@ VOID
 BmRunMenu(
     _In_ LONG Timeout)
 {
-    if (GuiInitialize())
+    if (GuiOpen())
     {
-        UiKeepFirmwareScreen = (Timeout > 0);
-        if (UiKeepFirmwareScreen)
+        GuiKeepFirmwareScreen = (Timeout > 0);
+        if (GuiKeepFirmwareScreen)
             GuiShowFirmwareLogo();
-        UiMenuIdle = BmMenuIdle;
-        UiMenuImages = BmMenuImages;
         BmRunGuiMenu(Timeout);
-        UiMenuImages = NULL;
-        UiMenuIdle = NULL;
-        FbGuiVtbl.UnInitialize();
+        GuiClose();
         return;
     }
 

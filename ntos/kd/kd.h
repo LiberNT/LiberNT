@@ -8,23 +8,24 @@
 #pragma once
 #include <cportlib/cportlib.h>
 
-struct _KD_DISPATCH_TABLE;
-
 #define KDP_BOOT_PHASE_BUSES 2
 
 #define KDP_BOOT_PHASE_SYSTEM_ROOT 6
 
-typedef
-NTSTATUS
-(NTAPI *PKDP_INIT_ROUTINE)(
-    _In_ struct _KD_DISPATCH_TABLE *DispatchTable,
-    _In_ ULONG BootPhase);
+typedef struct _KDP_PROVIDER KDP_PROVIDER, *PKDP_PROVIDER;
 
-typedef
-VOID
-(NTAPI *PKDP_PRINT_ROUTINE)(
-    _In_ PCCH String,
-    _In_ ULONG Length);
+/* Called in every boot phase, until it fails. Once it can print it sets Print and links itself. */
+typedef NTSTATUS NTAPI KDP_PROVIDER_START(_Inout_ PKDP_PROVIDER Provider, _In_ ULONG BootPhase);
+typedef VOID NTAPI KDP_PROVIDER_PRINT(_In_ PCCH String, _In_ ULONG Length);
+
+/* One way out for the debug output: the screen, a serial line, the network */
+struct _KDP_PROVIDER
+{
+    KDP_PROVIDER_PRINT *Print;
+    KDP_PROVIDER_START *Start;
+    LIST_ENTRY Link;
+    NTSTATUS StartStatus;
+};
 
 extern PCONTEXT KdpReportedContext;
 
@@ -45,46 +46,33 @@ extern BOOLEAN KdpReportedFirstChance;
 #define KdMax       3
 #endif
 
-typedef struct _KDP_DEBUG_MODE
+/* The ways out the boot options asked for */
+typedef union _KDP_DEBUG_MODE
 {
-    union
+    ULONG Value;
+    struct
     {
-        struct
-        {
-            UCHAR Screen :1;
-            UCHAR Serial :1;
-            UCHAR File   :1;
-            UCHAR Net    :1;
-        };
-
-        ULONG Value;
+        ULONG Screen : 1;
+        ULONG Serial : 1;
+        ULONG File : 1;
+        ULONG Net : 1;
     };
 } KDP_DEBUG_MODE;
 
-typedef struct _KD_DISPATCH_TABLE
-{
-    LIST_ENTRY KdProvidersList;
-    PKDP_INIT_ROUTINE KdpInitRoutine;
-    PKDP_PRINT_ROUTINE KdpPrintRoutine;
-    NTSTATUS InitStatus;
-} KD_DISPATCH_TABLE, *PKD_DISPATCH_TABLE;
-
 extern KDP_DEBUG_MODE KdpDebugMode;
 
-extern ULONG  SerialPortNumber;
+/* The line of the serial provider. Number 0 is a port found by its address. */
+extern CPPORT KdpSerialPort;
+extern ULONG KdpSerialPortNumber;
 
-extern CPPORT SerialPortInfo;
-
-extern PKDP_INIT_ROUTINE InitRoutines[KdMax];
-
-extern KD_DISPATCH_TABLE DispatchTable[KdMax];
-
+/* All providers, and the list of those that print */
+extern KDP_PROVIDER KdpProviderTable[KdMax];
 extern LIST_ENTRY KdProviders;
 
 NTSTATUS
 NTAPI
 KdpSerialInit(
-    _In_ struct _KD_DISPATCH_TABLE *DispatchTable,
+    _Inout_ PKDP_PROVIDER Provider,
     _In_ ULONG BootPhase);
 
 VOID
@@ -110,7 +98,7 @@ KdpNetGetByte(
 NTSTATUS
 NTAPI
 KdpNetInit(
-    _In_ struct _KD_DISPATCH_TABLE *DispatchTable,
+    _Inout_ PKDP_PROVIDER Provider,
     _In_ ULONG BootPhase);
 
 BOOLEAN
@@ -183,7 +171,7 @@ KdpScreenHoldOutput(
 NTSTATUS
 NTAPI
 KdpScreenInit(
-    _In_ struct _KD_DISPATCH_TABLE *DispatchTable,
+    _Inout_ PKDP_PROVIDER Provider,
     _In_ ULONG BootPhase);
 
 VOID

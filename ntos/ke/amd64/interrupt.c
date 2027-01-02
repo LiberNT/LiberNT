@@ -12,8 +12,6 @@
 #define KI_STRAY_INTERRUPT_REPORTS 32
 
 extern UCHAR KiInterruptDispatchTemplate[16];
-extern KI_INTERRUPT_DISPATCH_ENTRY KiUnexpectedRange[256];
-extern KI_INTERRUPT_DISPATCH_ENTRY KiUnexpectedRangeEnd[];
 void KiInterruptDispatch(void);
 
 /* trap.S passes the stub's error code, vector - 128, and sends the EOI itself */
@@ -182,7 +180,7 @@ KiLeaveChain(
         /* Last one on the vector: give it back to the unexpected-interrupt stub */
         ASSERT(Head == Interrupt);
         HalDisableSystemInterrupt(Interrupt->Vector, Interrupt->Irql);
-        KeRegisterInterruptHandler(Interrupt->Vector, &KiUnexpectedRange[Interrupt->Vector]._Op_push);
+        KeRegisterInterruptHandler(Interrupt->Vector, KiUnexpectedInterruptStub(Interrupt->Vector));
     }
     else if (Head == Interrupt)
     {

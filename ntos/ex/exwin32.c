@@ -245,7 +245,19 @@ ExpWinStaObjectParse(
     _In_opt_ PSECURITY_QUALITY_OF_SERVICE SecurityQos,
     _Out_ PVOID *Object)
 {
-    W32_OBJECT_PARSE_CALLOUT Parameters;
+    W32_OBJECT_PARSE_CALLOUT Request =
+    {
+        .Found = Object,
+        .RemainingName = RemainingName,
+        .CompleteName = CompleteName,
+        .ParseObject = ParseObject,
+        .ObjectType = ObjectType,
+        .Attributes = Attributes,
+        .AccessMode = AccessMode,
+        .AccessState = AccessState,
+        .Qos = SecurityQos,
+        .Context = Context,
+    };
 
     *Object = NULL;
 
@@ -254,19 +266,7 @@ ExpWinStaObjectParse(
         return STATUS_OBJECT_NAME_NOT_FOUND;
     }
 
-    RtlZeroMemory(&Parameters, sizeof(Parameters));
-    Parameters.ParseObject = ParseObject;
-    Parameters.ObjectType = ObjectType;
-    Parameters.AccessState = AccessState;
-    Parameters.AccessMode = AccessMode;
-    Parameters.Attributes = Attributes;
-    Parameters.CompleteName = CompleteName;
-    Parameters.RemainingName = RemainingName;
-    Parameters.Context = Context;
-    Parameters.Qos = SecurityQos;
-    Parameters.Found = Object;
-
-    return ExpWin32ObjectCallout(W32CalloutWindowStationParse, ParseObject, &Parameters);
+    return ExpWin32ObjectCallout(W32CalloutWindowStationParse, ParseObject, &Request);
 }
 
 NTSTATUS

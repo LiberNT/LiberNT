@@ -6,6 +6,7 @@
  */
 
 #include "ntos/se/setokenbind.c"
+#include "ntos/ex/exprobe.c"
 #include <hostrt.h>
 
 POBJECT_TYPE SeTokenObjectType;

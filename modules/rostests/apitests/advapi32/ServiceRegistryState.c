@@ -55,18 +55,21 @@ check_key_name(HKEY Key, PCWSTR ServiceName, PCWSTR Subkey)
 }
 
 static void WINAPI
-service_main(DWORD dwArgc, LPWSTR *lpszArgv)
+service_main(DWORD count, LPWSTR *arguments)
 {
+    LPCWSTR name = arguments[0];
     PFN_GET_SERVICE_REGISTRY_STATE_KEY pGetKey;
     HKEY Key = NULL;
     DWORD Error, Value, Size, Type;
 
-    UNREFERENCED_PARAMETER(dwArgc);
+    UNREFERENCED_PARAMETER(count);
 
-    status_handle = RegisterServiceCtrlHandlerW(lpszArgv[0], service_handler);
-    service_ok(status_handle != NULL, "RegisterServiceCtrlHandler failed: %lu\n", GetLastError());
-    if (!status_handle)
+    status_handle = RegisterServiceCtrlHandlerW(name, service_handler);
+    if (status_handle == NULL)
+    {
+        service_ok(FALSE, "No control handler for %S: error %lu\n", name, GetLastError());
         return;
+    }
     report_service_status(SERVICE_RUNNING);
 
     pGetKey = (PFN_GET_SERVICE_REGISTRY_STATE_KEY)GetProcAddress(LoadLibraryW(L"sechost.dll"), "GetServiceRegistryStateKey");
@@ -87,7 +90,7 @@ service_main(DWORD dwArgc, LPWSTR *lpszArgv)
         Error = RegQueryValueExW(Key, L"Probe", NULL, &Type, (PBYTE)&Value, &Size);
         service_ok(Error == ERROR_SUCCESS && Type == REG_DWORD && Value == PARAMETERS_VALUE,
                    "Parameters value: error %lu type %lu value 0x%lx\n", Error, Type, Value);
-        check_key_name(Key, lpszArgv[0], L"Parameters");
+        check_key_name(Key, name, L"Parameters");
         RegCloseKey(Key);
     }
 
@@ -104,7 +107,7 @@ service_main(DWORD dwArgc, LPWSTR *lpszArgv)
         Size = sizeof(Value);
         Error = RegQueryValueExW(Key, L"Counter", NULL, &Type, (PBYTE)&Value, &Size);
         service_ok(Error == ERROR_SUCCESS && Value == 7, "Persistent read back: error %lu value %lu\n", Error, Value);
-        check_key_name(Key, lpszArgv[0], L"State");
+        check_key_name(Key, name, L"State");
         RegCloseKey(Key);
     }
 
@@ -190,17 +193,14 @@ my_test_server(PCSTR service_nameA, PCWSTR service_nameW, void *param)
     CloseServiceHandle(hSC);
 }
 
+/* The service manager starts this program again as the service, with the name of the service behind the name of the test */
 START_TEST(ServiceRegistryState)
 {
-    int argc;
-    char **argv;
+    char **arguments;
+    int count = winetest_get_mainargs(&arguments);
 
-    argc = winetest_get_mainargs(&argv);
-    if (argc >= 3)
-    {
-        service_process(start_service, argc, argv);
-        return;
-    }
-
-    test_runner(my_test_server, NULL);
+    if (count < 3)
+        test_runner(my_test_server, NULL);
+    else
+        service_process(start_service, count, arguments);
 }

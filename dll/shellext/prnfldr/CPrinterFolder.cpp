@@ -10,6 +10,7 @@
  */
 
 #include "precomp.h"
+#include <libernt/shellfoldermethods.h>
 
 #define SHELL32_IDI_SHELL_PRINTER 17
 #define SHELL32_IDI_SHELL_SHARE   29
@@ -256,31 +257,7 @@ class CPrinterFolder :
     HRESULT CreateExtractIcon(REFIID riid, void **ppv);
 
 public:
-    STDMETHOD(ParseDisplayName)(HWND hwndOwner, LPBC pbc, LPOLESTR lpszDisplayName, DWORD *pchEaten,
-                                PIDLIST_RELATIVE *ppidl, DWORD *pdwAttributes) override;
-    STDMETHOD(EnumObjects)(HWND hwndOwner, DWORD dwFlags, LPENUMIDLIST *ppEnumIDList) override;
-    STDMETHOD(BindToObject)(PCUIDLIST_RELATIVE pidl, LPBC pbcReserved, REFIID riid, LPVOID *ppvOut) override;
-    STDMETHOD(BindToStorage)(PCUIDLIST_RELATIVE pidl, LPBC pbcReserved, REFIID riid, LPVOID *ppvOut) override;
-    STDMETHOD(CompareIDs)(LPARAM lParam, PCUIDLIST_RELATIVE pidl1, PCUIDLIST_RELATIVE pidl2) override;
-    STDMETHOD(CreateViewObject)(HWND hwndOwner, REFIID riid, LPVOID *ppvOut) override;
-    STDMETHOD(GetAttributesOf)(UINT cidl, PCUITEMID_CHILD_ARRAY apidl, DWORD *rgfInOut) override;
-    STDMETHOD(GetUIObjectOf)(HWND hwndOwner, UINT cidl, PCUITEMID_CHILD_ARRAY apidl, REFIID riid, UINT *prgfInOut,
-                             LPVOID *ppvOut) override;
-    STDMETHOD(GetDisplayNameOf)(PCUITEMID_CHILD pidl, DWORD dwFlags, LPSTRRET strRet) override;
-    STDMETHOD(SetNameOf)(HWND hwndOwner, PCUITEMID_CHILD pidl, LPCOLESTR lpName, DWORD dwFlags,
-                         PITEMID_CHILD *pPidlOut) override;
-
-    STDMETHOD(GetDefaultSearchGUID)(GUID *pguid) override;
-    STDMETHOD(EnumSearches)(IEnumExtraSearch **ppenum) override;
-    STDMETHOD(GetDefaultColumn)(DWORD dwRes, ULONG *pSort, ULONG *pDisplay) override;
-    STDMETHOD(GetDefaultColumnState)(UINT iColumn, SHCOLSTATEF *pcsFlags) override;
-    STDMETHOD(GetDetailsEx)(PCUITEMID_CHILD pidl, const SHCOLUMNID *pscid, VARIANT *pv) override;
-    STDMETHOD(GetDetailsOf)(PCUITEMID_CHILD pidl, UINT iColumn, SHELLDETAILS *psd) override;
-    STDMETHOD(MapColumnToSCID)(UINT column, SHCOLUMNID *pscid) override;
-
-    STDMETHOD(GetClassID)(CLSID *lpClassId) override;
-    STDMETHOD(Initialize)(PCIDLIST_ABSOLUTE pidl) override;
-    STDMETHOD(GetCurFolder)(PIDLIST_ABSOLUTE *pidl) override;
+    DECLARE_SHELL_FOLDER_METHODS()
 
     STDMETHOD(GetOverlayIndex)(PCUITEMID_CHILD pidl, int *pIndex) override;
     STDMETHOD(GetOverlayIconIndex)(PCUITEMID_CHILD pidl, int *pIconIndex) override;
@@ -301,10 +278,7 @@ public:
     DECLARE_PROTECT_FINAL_CONSTRUCT()
 
     BEGIN_COM_MAP(CPrinterFolder)
-        COM_INTERFACE_ENTRY_IID(IID_IShellFolder2, IShellFolder2)
-        COM_INTERFACE_ENTRY_IID(IID_IShellFolder, IShellFolder)
-        COM_INTERFACE_ENTRY_IID(IID_IPersistFolder2, IPersistFolder2)
-        COM_INTERFACE_ENTRY_IID(IID_IPersistFolder, IPersistFolder)
+        SHELL_FOLDER_INTERFACES()
         COM_INTERFACE_ENTRY_IID(IID_IShellIconOverlay, IShellIconOverlay)
         COM_INTERFACE_ENTRY_IID(IID_IRemoteComputer, IRemoteComputer)
         COM_INTERFACE_ENTRY_IID(IID_IContextMenuCB, IContextMenuCB)

@@ -13,12 +13,13 @@
 
 #define MAX_TIMER_DPCS                      16
 
-typedef struct _DPC_QUEUE_ENTRY
+/* A due DPC as its timer held it. It is run after the timer is unlocked and may be set again. */
+typedef struct _KI_DUE_DPC
 {
     PKDPC Dpc;
-    PKDEFERRED_ROUTINE Routine;
     PVOID Context;
-} DPC_QUEUE_ENTRY, *PDPC_QUEUE_ENTRY;
+    PKDEFERRED_ROUTINE Routine;
+} KI_DUE_DPC, *PKI_DUE_DPC;
 
 /* GLOBALS ********************************************************************/
 
@@ -523,7 +524,7 @@ static
 VOID
 KiExpireTimer(
     _Inout_ PKTIMER Timer,
-    _Inout_ PDPC_QUEUE_ENTRY DpcEntries,
+    _Inout_ PKI_DUE_DPC DpcEntries,
     _Inout_ PULONG DpcCount,
     _In_ LARGE_INTEGER SystemTime)
 {
@@ -584,7 +585,7 @@ KiTimerExpiration(
     _In_opt_ PVOID SystemArgument1,
     _In_opt_ PVOID SystemArgument2)
 {
-    DPC_QUEUE_ENTRY DpcEntries[MAX_TIMER_DPCS];
+    KI_DUE_DPC DpcEntries[MAX_TIMER_DPCS];
     PKSPIN_LOCK_QUEUE LockQueue;
     PKTIMER_TABLE_ENTRY TableEntry;
     PKTIMER Timer;

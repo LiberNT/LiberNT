@@ -131,7 +131,7 @@ UefiPointerMove(ULONG Position, INT32 Movement, UINT64 Resolution,
 }
 
 BOOLEAN
-FwGetPointerState(ULONG Width, ULONG Height, PMACH_POINTER_STATE State)
+FwGetPointerState(ULONG Width, ULONG Height, PGUI_POINTER State)
 {
     static EFI_GUID SimpleGuid = {0x31878c87, 0x0b75, 0x11d5, {0x9a, 0x4f, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}};
     static EFI_GUID AbsoluteGuid = {0x8d59d32b, 0xc655, 0x4ae9, {0x9b, 0x15, 0xf2, 0x59, 0x04, 0x99, 0x2a, 0x43}};

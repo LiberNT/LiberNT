@@ -11,22 +11,23 @@
 
 /* GLOBALS ********************************************************************/
 
-ULONG ObpCaseInsensitive = TRUE;
 POBJECT_DIRECTORY ObpRootDirectoryObject;
 POBJECT_DIRECTORY ObpTypeDirectoryObject;
 
-/* "\??" reached through the process device map, and its "\??\" prefix */
-ALIGNEDNAME ObpDosDevicesShortNamePrefix = {{L'\\', L'?', L'?', L'\\'}};
-ALIGNEDNAME ObpDosDevicesShortNameRoot = {{L'\\', L'?', L'?', L'\0'}};
+/* The three settings below are read from the Session Manager key before the first lookup */
+ULONG ObpUnsecureGlobalNamesLength = 128 * sizeof(WCHAR);
+WCHAR ObpUnsecureGlobalNamesBuffer[128];
+ULONG ObpCaseInsensitive = TRUE;
+
+/* "\??" is the device map of the process. A path in it starts with the "\??\" prefix. */
+ALIGNEDNAME ObpDosDevicesShortNameRoot = { .Name = L"\\??" };
+ALIGNEDNAME ObpDosDevicesShortNamePrefix = { .Name = { L'\\', L'?', L'?', L'\\' } };
 UNICODE_STRING ObpDosDevicesShortName =
 {
-    sizeof(ObpDosDevicesShortNamePrefix),
-    sizeof(ObpDosDevicesShortNamePrefix),
-    (PWSTR)&ObpDosDevicesShortNamePrefix
+    .Buffer = ObpDosDevicesShortNamePrefix.Name,
+    .Length = sizeof(ObpDosDevicesShortNamePrefix.Name),
+    .MaximumLength = sizeof(ObpDosDevicesShortNamePrefix.Name),
 };
-
-WCHAR ObpUnsecureGlobalNamesBuffer[128] = {0};
-ULONG ObpUnsecureGlobalNamesLength = sizeof(ObpUnsecureGlobalNamesBuffer);
 
 /* The number of reparses one lookup may follow before it gives up. */
 #define OBP_MAX_REPARSE 63
@@ -981,99 +982,41 @@ ObQueryNameString(
 
 /* INITIALISATION *************************************************************/
 
+#define OBP_FOR_CHILDREN (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE | INHERIT_ONLY_ACE)
+
+/* The global namespace when anybody may define a device name in it */
+static const OBP_GRANT ObpOpenDosDevicesGrants[] =
+{
+    { &SeWorldSid, GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE, 0 },
+    { &SeLocalSystemSid, GENERIC_ALL, 0 },
+    { &SeWorldSid, GENERIC_ALL, OBP_FOR_CHILDREN },
+};
+
+/* The hardened one: only the system writes to it, and what is inside starts from the inherited rights */
+static const OBP_GRANT ObpProtectedDosDevicesGrants[] =
+{
+    { &SeWorldSid, GENERIC_READ | GENERIC_EXECUTE, 0 },
+    { &SeLocalSystemSid, GENERIC_ALL, 0 },
+    { &SeWorldSid, GENERIC_EXECUTE, OBP_FOR_CHILDREN },
+    { &SeAliasAdminsSid, GENERIC_ALL, OBP_FOR_CHILDREN },
+    { &SeLocalSystemSid, GENERIC_ALL, OBP_FOR_CHILDREN },
+    { &SeCreatorOwnerSid, GENERIC_ALL, OBP_FOR_CHILDREN },
+};
+
 CODE_SEG("INIT")
 static
 NTSTATUS
 ObpGetDosDevicesProtection(
     _Outptr_ PSECURITY_DESCRIPTOR *SecurityDescriptor)
 {
-    PSECURITY_DESCRIPTOR Sd;
-    NTSTATUS Status;
-    ULONG AclSize;
-    PACL Dacl;
-
-    /* The hardened layout keeps the global namespace writable only by the
-     * system, with the inheritable rights every session directory starts from */
-    if (ObpProtectionMode != 0)
+    if (ObpProtectionMode == 0)
     {
-        AclSize = sizeof(ACL) +
-                  sizeof(ACE) + RtlLengthSid(SeWorldSid) +
-                  sizeof(ACE) + RtlLengthSid(SeLocalSystemSid) +
-                  sizeof(ACE) + RtlLengthSid(SeWorldSid) +
-                  sizeof(ACE) + RtlLengthSid(SeAliasAdminsSid) +
-                  sizeof(ACE) + RtlLengthSid(SeLocalSystemSid) +
-                  sizeof(ACE) + RtlLengthSid(SeCreatorOwnerSid);
-    }
-    else
-    {
-        AclSize = sizeof(ACL) +
-                  sizeof(ACE) + RtlLengthSid(SeWorldSid) +
-                  sizeof(ACE) + RtlLengthSid(SeLocalSystemSid) +
-                  sizeof(ACE) + RtlLengthSid(SeWorldSid);
+        return ObpBuildGrantedDescriptor(ObpOpenDosDevicesGrants, RTL_NUMBER_OF(ObpOpenDosDevicesGrants),
+                                         SecurityDescriptor);
     }
 
-    Sd = ExAllocatePoolWithTag(PagedPool,
-                               sizeof(SECURITY_DESCRIPTOR) + AclSize,
-                               TAG_SD);
-    if (Sd == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-
-    Status = RtlCreateSecurityDescriptor(Sd, SECURITY_DESCRIPTOR_REVISION);
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Sd, TAG_SD);
-        return Status;
-    }
-
-    Dacl = (PACL)((PUCHAR)Sd + sizeof(SECURITY_DESCRIPTOR));
-    Status = RtlCreateAcl(Dacl, AclSize, ACL_REVISION);
-
-    if (NT_SUCCESS(Status) && ObpProtectionMode != 0)
-    {
-        RtlAddAccessAllowedAce(Dacl, ACL_REVISION,
-                               GENERIC_READ | GENERIC_EXECUTE, SeWorldSid);
-        RtlAddAccessAllowedAce(Dacl, ACL_REVISION, GENERIC_ALL,
-                               SeLocalSystemSid);
-        RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION,
-                                 INHERIT_ONLY_ACE | CONTAINER_INHERIT_ACE |
-                                 OBJECT_INHERIT_ACE,
-                                 GENERIC_EXECUTE, SeWorldSid);
-        RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION,
-                                 INHERIT_ONLY_ACE | CONTAINER_INHERIT_ACE |
-                                 OBJECT_INHERIT_ACE,
-                                 GENERIC_ALL, SeAliasAdminsSid);
-        RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION,
-                                 INHERIT_ONLY_ACE | CONTAINER_INHERIT_ACE |
-                                 OBJECT_INHERIT_ACE,
-                                 GENERIC_ALL, SeLocalSystemSid);
-        RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION,
-                                 INHERIT_ONLY_ACE | CONTAINER_INHERIT_ACE |
-                                 OBJECT_INHERIT_ACE,
-                                 GENERIC_ALL, SeCreatorOwnerSid);
-    }
-    else if (NT_SUCCESS(Status))
-    {
-        RtlAddAccessAllowedAce(Dacl, ACL_REVISION,
-                               GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE,
-                               SeWorldSid);
-        RtlAddAccessAllowedAce(Dacl, ACL_REVISION, GENERIC_ALL,
-                               SeLocalSystemSid);
-        RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION,
-                                 INHERIT_ONLY_ACE | CONTAINER_INHERIT_ACE |
-                                 OBJECT_INHERIT_ACE,
-                                 GENERIC_ALL, SeWorldSid);
-    }
-
-    if (NT_SUCCESS(Status))
-        Status = RtlSetDaclSecurityDescriptor(Sd, TRUE, Dacl, FALSE);
-
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Sd, TAG_SD);
-        return Status;
-    }
-
-    *SecurityDescriptor = Sd;
-    return STATUS_SUCCESS;
+    return ObpBuildGrantedDescriptor(ObpProtectedDosDevicesGrants, RTL_NUMBER_OF(ObpProtectedDosDevicesGrants),
+                                     SecurityDescriptor);
 }
 
 CODE_SEG("INIT")

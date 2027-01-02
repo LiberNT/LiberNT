@@ -39,8 +39,11 @@ VOID WSTORAGE_LockModule(VOID);
 VOID WSTORAGE_UnlockModule(VOID);
 VOID WSTORAGE_InitShell(HINSTANCE hInstance);
 VOID WSTORAGE_TermShell(VOID);
-HRESULT WINAPI CInternetFolder_CreateInstance(IClassFactory *iface, IUnknown *outer, REFIID riid, void **ppv);
 
 #ifdef __cplusplus
 }
+
+HRESULT CreateInternetFolder(IUnknown *Outer, REFIID riid, void **Object);
+HRESULT CreateMruDataList(IUnknown *Outer, REFIID riid, void **Object);
+HRESULT CreateMruPidlList(IUnknown *Outer, REFIID riid, void **Object);
 #endif

@@ -51,10 +51,6 @@ UCHAR KiTrapIoTable[] =
 };
 
 PFAST_SYSTEM_CALL_EXIT KiFastCallExitHandler;
-#if DBG && defined(_M_IX86) && !defined(_WINKD_)
-PKDBG_PRESERVICEHOOK KeWin32PreServiceHook = NULL;
-PKDBG_POSTSERVICEHOOK KeWin32PostServiceHook = NULL;
-#endif
 #if DBG
 BOOLEAN StopChecking = FALSE;
 #endif
@@ -1415,31 +1411,6 @@ KiDebugServiceHandler(
     KiDebugHandler(TrapFrame, TrapFrame->Eax, TrapFrame->Ecx, TrapFrame->Edx);
 }
 
-FORCEINLINE
-VOID
-KiDbgPreServiceHook(
-    ULONG SystemCallNumber,
-    PULONG_PTR Arguments)
-{
-#if DBG && !defined(_WINKD_)
-    if (SystemCallNumber >= 0x1000 && KeWin32PreServiceHook)
-        KeWin32PreServiceHook(SystemCallNumber, Arguments);
-#endif
-}
-
-FORCEINLINE
-ULONG_PTR
-KiDbgPostServiceHook(
-    ULONG SystemCallNumber,
-    ULONG_PTR Result)
-{
-#if DBG && !defined(_WINKD_)
-    if (SystemCallNumber >= 0x1000 && KeWin32PostServiceHook)
-        return KeWin32PostServiceHook(SystemCallNumber, Result);
-#endif
-    return Result;
-}
-
 DECLSPEC_NORETURN
 VOID
 FASTCALL
@@ -1558,13 +1529,11 @@ KiSystemServiceDispatch(
     }
 
     /* Call pre-service debug hook */
-    KiDbgPreServiceHook(SystemCallNumber, Arguments);
 
     Handler = (PVOID)DescriptorTable->Base[Id];
     Status = KiSystemCallTrampoline(Handler, Arguments, StackBytes);
 
     /* Call post-service debug hook */
-    Status = KiDbgPostServiceHook(SystemCallNumber, Status);
 
     KiExitSystemCallDebugChecks(Id, TrapFrame);
 

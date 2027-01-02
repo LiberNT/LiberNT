@@ -361,7 +361,7 @@ KdpNetPublishWorker(
 NTSTATUS
 NTAPI
 KdpNetInit(
-    _In_ PKD_DISPATCH_TABLE DispatchTable,
+    _In_ PKDP_PROVIDER Provider,
     _In_ ULONG BootPhase)
 {
     CHAR Status[192];
@@ -387,9 +387,9 @@ KdpNetInit(
         KdpNetInterface.SetHost(&KdpNetHost);
         KdpNetConfigured = TRUE;
         KeInitializeSpinLock(&KdpNetSpinLock);
-        DispatchTable->KdpPrintRoutine = KdpNetPrint;
-        DispatchTable->KdpInitRoutine = KdpNetInit;
-        InsertTailList(&KdProviders, &DispatchTable->KdProvidersList);
+        Provider->Print = KdpNetPrint;
+        Provider->Start = KdpNetInit;
+        InsertTailList(&KdProviders, &Provider->Link);
     }
     else if (BootPhase == KDP_BOOT_PHASE_BUSES)
     {

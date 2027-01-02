@@ -402,11 +402,6 @@ PspReturnProcessQuotaSpecifiedPool(
 
 VOID
 NTAPI
-PspInsertQuotaBlock(
-    _In_ PEPROCESS_QUOTA_BLOCK QuotaBlock);
-
-VOID
-NTAPI
 PspReturnExcessQuotas(
     _In_ PEPROCESS Process);
 
@@ -604,3 +599,39 @@ PspCreateWow64CpuArea(
     _In_ ULONG Eax,
     _In_ ULONG Ebx,
     _In_ ULONG Esp);
+
+/* The object behind a handle, referenced, when the handle has the access */
+FORCEINLINE
+NTSTATUS
+PspReferenceThreadHandle(
+    _In_ HANDLE Handle,
+    _In_ ACCESS_MASK Access,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Outptr_ PETHREAD *Thread)
+{
+    return ObReferenceObjectByHandle(Handle, Access, PsThreadType, AccessMode, (PVOID *)Thread, NULL);
+}
+
+/* The same for a process */
+FORCEINLINE
+NTSTATUS
+PspReferenceProcessHandle(
+    _In_ HANDLE Handle,
+    _In_ ACCESS_MASK Access,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Outptr_ PEPROCESS *Process)
+{
+    return ObReferenceObjectByHandle(Handle, Access, PsProcessType, AccessMode, (PVOID *)Process, NULL);
+}
+
+/* The same for a job */
+FORCEINLINE
+NTSTATUS
+PspReferenceJobHandle(
+    _In_ HANDLE Handle,
+    _In_ ACCESS_MASK Access,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Outptr_ PEJOB *Job)
+{
+    return ObReferenceObjectByHandle(Handle, Access, PsJobType, AccessMode, (PVOID *)Job, NULL);
+}

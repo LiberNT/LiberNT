@@ -664,51 +664,31 @@ ExLockUserBuffer(
     _Out_ PVOID *MappedSystemVa,
     _Out_ PMDL *OutMdl)
 {
-    PMDL Mdl;
-    PVOID Mapped;
-    NTSTATUS Status = STATUS_SUCCESS;
+    NTSTATUS Status;
+    PMDL Pinned;
 
-    *MappedSystemVa = NULL;
     *OutMdl = NULL;
+    *MappedSystemVa = NULL;
 
     if (Length == 0)
-    {
         return STATUS_INVALID_PARAMETER;
-    }
 
-    Mdl = IoAllocateMdl(BaseAddress, Length, FALSE, TRUE, NULL);
-    if (Mdl == NULL)
-    {
+    Pinned = IoAllocateMdl(BaseAddress, Length, FALSE, TRUE, NULL);
+    if (Pinned == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    }
 
-    _SEH2_TRY
-    {
-        MmProbeAndLockPages(Mdl, AccessMode, Operation);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
-
+    Status = ExpLockPagesOrFreeMdl(Pinned, AccessMode, Operation);
     if (!NT_SUCCESS(Status))
-    {
-        IoFreeMdl(Mdl);
         return Status;
-    }
 
-    Mapped = MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority);
-    if (Mapped == NULL)
+    *MappedSystemVa = MmGetSystemAddressForMdlSafe(Pinned, NormalPagePriority);
+    if (*MappedSystemVa == NULL)
     {
-        MmUnlockPages(Mdl);
-        IoFreeMdl(Mdl);
+        ExUnlockUserBuffer(Pinned);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    *MappedSystemVa = Mapped;
-    *OutMdl = Mdl;
-
+    *OutMdl = Pinned;
     return STATUS_SUCCESS;
 }
 

@@ -20,59 +20,42 @@ HRESULT ShutdownShellServices(HDPA Services);
 VOID Autostart_RunMachineOnce(VOID);
 VOID Autostart_Begin(VOID);
 
-enum TrayIconsMode
-{
-    TIM_Default,
-    TIM_NeverCompact,
-    TIM_AlwaysCompact,
-    TIM_Max = TIM_AlwaysCompact
-};
-
+/* The registry value that keeps the place of the taskbar, in the form Windows gives it */
 typedef struct _TASKBAR_PLACEMENT
 {
     DWORD cbSize;
     LONG Reserved;
     union
     {
-        DWORD dwFlags;
+        DWORD Flags;
         struct
         {
-            DWORD AutoHide : 1;
-            DWORD AlwaysOnTop : 1;
-            DWORD SmSmallIcons : 1;
-            DWORD HideClock : 1;
+            DWORD HidesItself : 1;
+            DWORD StaysOnTop : 1;
+            DWORD SmallStartIcons : 1;
+            DWORD NoClock : 1;
         };
     };
     DWORD Position;
     SIZE Size;
-    RECT Rect;
+    RECT Bounds;
 } TASKBAR_PLACEMENT;
 
 C_ASSERT(sizeof(TASKBAR_PLACEMENT) == 40);
 
 struct TaskbarSettings
 {
-    BOOL bLock;
-    BOOL bGroupButtons;
-    BOOL bShowSeconds;
-    BOOL bPreferDate;
-    BOOL bHideInactiveIcons;
-    BOOL bSmallIcons;
-    TrayIconsMode eCompactTrayIcons;
-    BOOL bShowDesktopButton;
-    TASKBAR_PLACEMENT sr;
+    TASKBAR_PLACEMENT Placement;
+    BOOL ClockSeconds, DateFirst;
+    BOOL DesktopButton;
+    BOOL GroupButtons, SmallButtons;
+    BOOL HideIdleIcons;
+    BOOL Locked;
 
     BOOL Load();
     BOOL Save();
 
-    BOOL UseCompactTrayIcons() const
-    {
-        if (eCompactTrayIcons == TIM_NeverCompact)
-            return FALSE;
-        if (eCompactTrayIcons == TIM_AlwaysCompact)
-            return TRUE;
-        return bSmallIcons;
-    }
+    BOOL UseCompactTrayIcons() const { return SmallButtons; }
 };
 
 extern TaskbarSettings g_TaskbarSettings;

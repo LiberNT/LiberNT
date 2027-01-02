@@ -4,7 +4,6 @@ add_idl_headers(windows_storage_private_idl async_private.idl)
 list(APPEND SOURCE
     async.c
     filestream.c
-    inetfolder.c
     main.c
     streams.c)
 
@@ -33,6 +32,7 @@ set_wine_module_FIXME(windows_storage)
 
 add_library(windows_storage_sublib OBJECT
     CShellTaskScheduler.cpp
+    internetfolder.cpp
     mrulist.cpp
     objects.cpp)
 get_target_property(windows_storage_sublib_includes windows_storage_sublib INCLUDE_DIRECTORIES)

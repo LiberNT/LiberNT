@@ -1529,7 +1529,7 @@ BOOL CNotifyToolbar::IsItemVisible(InternalIconData *pItem)
         return FALSE;
     if (!m_bModern || pItem->Kind != TRAYICON_APP)
         return TRUE;
-    return pItem->bPromoted || !g_TaskbarSettings.bHideInactiveIcons;
+    return pItem->bPromoted || !g_TaskbarSettings.HideIdleIcons;
 }
 
 int CNotifyToolbar::InsertIndex(INT Kind)
@@ -2158,25 +2158,10 @@ void CNotifyToolbar::RefreshToolbarMetrics(BOOL bForceRefresh = FALSE)
         return;
     }
 
-    // Toolbar metrics only needs to be refreshed for the automatic setting and first launch
-    if (g_TaskbarSettings.eCompactTrayIcons == TrayIconsMode::TIM_Default ||
-        bForceRefresh)
-    {
-        TBMETRICS tbm = {sizeof(tbm)};
-        tbm.dwMask = TBMF_BARPAD | TBMF_BUTTONSPACING | TBMF_PAD;
-        tbm.cxPad = ShellScaleForDpi(1);
-        tbm.cyPad = ShellScaleForDpi(1);
-        if (!g_TaskbarSettings.UseCompactTrayIcons())
-        {
-            tbm.cxPad = TrayIconRenderPad();
-            tbm.cyPad = TrayIconRenderPad();
-        }
-        tbm.cxBarPad = ShellScaleForDpi(1);
-        tbm.cyBarPad = ShellScaleForDpi(1);
-        tbm.cxButtonSpacing = ShellScaleForDpi(1);
-        tbm.cyButtonSpacing = ShellScaleForDpi(1);
-        SetMetrics(&tbm);
-    }
+    const BOOL Compact = g_TaskbarSettings.UseCompactTrayIcons();
+    const INT Pad = Compact ? ShellScaleForDpi(1) : TrayIconRenderPad(), Gap = ShellScaleForDpi(1);
+    TBMETRICS Metrics = { sizeof(Metrics), TBMF_PAD | TBMF_BARPAD | TBMF_BUTTONSPACING, Pad, Pad, Gap, Gap, Gap, Gap };
+    SetMetrics(&Metrics);
 }
 
 /*

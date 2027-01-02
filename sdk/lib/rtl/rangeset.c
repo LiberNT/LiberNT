@@ -472,10 +472,8 @@ NTAPI
 RtlInitializeRangeList(
     _Out_ PRTL_RANGE_LIST RangeList)
 {
+    RtlZeroMemory(RangeList, RTL_SIZEOF_THROUGH_FIELD(RTL_RANGE_LIST, Stamp));
     InitializeListHead(&RangeList->ListHead);
-    RangeList->Flags = 0;
-    RangeList->Count = 0;
-    RangeList->Stamp = 0;
 }
 
 VOID

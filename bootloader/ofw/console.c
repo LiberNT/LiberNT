@@ -11,8 +11,6 @@
 
 #define OFW_ESCAPE_WAIT_MS     30
 #define OFW_COLOR_DEPTH        32
-#define OFW_CELL_WIDTH         8
-#define OFW_CELL_HEIGHT        16
 #define OFW_IDLE_STALL_US      1000
 
 static UCHAR OfwInputQueue[16];
@@ -280,21 +278,7 @@ FbConsPutChar(
 }
 
 VOID
-FbConsGetCellSize(
-    _Out_ PULONG CellWidth,
-    _Out_ PULONG CellHeight)
-{
-    *CellWidth = OFW_CELL_WIDTH;
-    *CellHeight = OFW_CELL_HEIGHT;
-}
-
-VOID
 FwVideoSync(VOID)
-{
-}
-
-VOID
-VideoFreeOffScreenBuffer(VOID)
 {
 }
 
@@ -308,7 +292,7 @@ BOOLEAN
 FwGetPointerState(
     ULONG Width,
     ULONG Height,
-    PMACH_POINTER_STATE State)
+    PGUI_POINTER State)
 {
     UNREFERENCED_PARAMETER(Width);
     UNREFERENCED_PARAMETER(Height);

@@ -167,6 +167,37 @@ ObFreeObjectCreateInfoBuffer(
     ObpFreeObjectCreateInformation(ObjectCreateInfo);
 }
 
+/* Copies a structure of the caller. One that comes from user mode is checked first. */
+static
+NTSTATUS
+ObpCaptureStructure(
+    _Out_writes_bytes_(Size) PVOID Captured,
+    _In_reads_bytes_(Size) const VOID *Source,
+    _In_ ULONG Size,
+    _In_ KPROCESSOR_MODE SourceMode)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (SourceMode == KernelMode)
+    {
+        RtlCopyMemory(Captured, Source, Size);
+        return STATUS_SUCCESS;
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForRead(Source, Size, sizeof(ULONG));
+        RtlCopyMemory(Captured, Source, Size);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 ObpCaptureObjectCreateInformation(
@@ -190,25 +221,8 @@ ObpCaptureObjectCreateInformation(
     /* No attributes at all leaves an unnamed object with no security */
     if (ObjectAttributes == NULL) return STATUS_SUCCESS;
 
-    if (AccessMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForRead(ObjectAttributes,
-                         sizeof(OBJECT_ATTRIBUTES),
-                         sizeof(ULONG));
-            Supplied = *ObjectAttributes;
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
-    else
-    {
-        Supplied = *ObjectAttributes;
-    }
+    Status = ObpCaptureStructure(&Supplied, ObjectAttributes, sizeof(Supplied), AccessMode);
+    if (!NT_SUCCESS(Status)) return Status;
 
     if (Supplied.Length != sizeof(OBJECT_ATTRIBUTES))
         return STATUS_INVALID_PARAMETER;
@@ -221,31 +235,12 @@ ObpCaptureObjectCreateInformation(
 
     if (Supplied.SecurityQualityOfService != NULL)
     {
-        /* The service is copied into the create information itself, so the
-         * caller's own copy need not outlive this call */
-        if (AccessMode != KernelMode)
-        {
-            _SEH2_TRY
-            {
-                ProbeForRead(Supplied.SecurityQualityOfService,
-                             sizeof(SECURITY_QUALITY_OF_SERVICE),
-                             sizeof(ULONG));
-                ObjectCreateInfo->SecurityQualityOfService =
-                    *(PSECURITY_QUALITY_OF_SERVICE)
-                    Supplied.SecurityQualityOfService;
-            }
-            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-            {
-                _SEH2_YIELD(return _SEH2_GetExceptionCode());
-            }
-            _SEH2_END;
-        }
-        else
-        {
-            ObjectCreateInfo->SecurityQualityOfService =
-                *(PSECURITY_QUALITY_OF_SERVICE)
-                Supplied.SecurityQualityOfService;
-        }
+        /* The create information keeps its own copy, so the caller's need not outlive this call */
+        Status = ObpCaptureStructure(&ObjectCreateInfo->SecurityQualityOfService,
+                                     Supplied.SecurityQualityOfService,
+                                     sizeof(ObjectCreateInfo->SecurityQualityOfService),
+                                     AccessMode);
+        if (!NT_SUCCESS(Status)) return Status;
 
         if (ObjectCreateInfo->SecurityQualityOfService.Length !=
             sizeof(SECURITY_QUALITY_OF_SERVICE))
@@ -502,14 +497,16 @@ ObpDeleteObject(
 {
     POBJECT_HEADER Header = OBJECT_TO_OBJECT_HEADER(Object);
     POBJECT_TYPE ObjectType = ObpGetObjectTypeFromHeader(Header);
+    OB_DELETE_METHOD TypeDelete = ObjectType->TypeInfo.DeleteProcedure;
     KIRQL CalloutIrql;
 
     UNREFERENCED_PARAMETER(CalledFromWorkerThread);
 
-    if (ObjectType->TypeInfo.DeleteProcedure != NULL)
+    /* The type lets go of what the object holds, and then the memory goes */
+    if (TypeDelete != NULL)
     {
         ObpCalloutStart(&CalloutIrql);
-        ObjectType->TypeInfo.DeleteProcedure(Object);
+        TypeDelete(Object);
         ObpCalloutEnd(CalloutIrql, "Delete", ObjectType, Object);
     }
 

@@ -22,6 +22,7 @@
 #define SUBSUBKEY0 L"Software\\MRUListTest\\0"
 #define TEXT0 L"This is a test."
 #define TEXT1 L"ReactOS rocks!"
+#define MY_COMPUTER L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
 
 static void MRUList_DataList_0(void)
 {
@@ -163,9 +164,9 @@ static void MRUList_DataList_2(void)
 
 static void MRUList_DataList(void)
 {
-    if (IsWindowsVistaOrGreater())
+    if (IsWindowsVistaOrGreater() && !IsWindows10OrGreater())
     {
-        skip("Vista+ doesn't support CLSID_MruLongList\n");
+        skip("Only Windows XP and 10+ have CLSID_MruLongList\n");
         return;
     }
 
@@ -232,12 +233,14 @@ static void MRUList_PidlList_0(void)
     error = SHGetValueW(HKEY_CURRENT_USER, SUBKEY0, NULL, NULL, NULL, NULL);
     ok_long(error, ERROR_FILE_NOT_FOUND);
 
-    LPITEMIDLIST pidl1, pidl2;
-    SHGetSpecialFolderLocation(NULL, CSIDL_DESKTOP, &pidl1);
-    SHGetSpecialFolderLocation(NULL, CSIDL_PERSONAL, &pidl2);
+    LPITEMIDLIST pidl1 = (LPITEMIDLIST)CoTaskMemAlloc(sizeof(ITEMIDLIST)), pidl2 = NULL;
+    INT nExtra = 0;
+    ZeroMemory(pidl1, sizeof(ITEMIDLIST));
+    ok_hex(SHParseDisplayName(MY_COMPUTER, NULL, &pidl2, 0, NULL), S_OK);
 
     UINT uNodeSlot1 = 0xDEADFACE;
-    hr = pList->UsePidl(pidl1, &uNodeSlot1, NULL);
+    hr = pList->UsePidl(pidl1, &uNodeSlot1, &nExtra);
+    ok_hex(hr, S_OK);
     ok_hex(uNodeSlot1, 1);
 
     // "NodeSlot" value
@@ -247,7 +250,8 @@ static void MRUList_PidlList_0(void)
     ok_int(MRUList_Check(SUBKEY0, L"NodeSlots", "\x02", 1), TRUE);
 
     UINT uNodeSlot2 = 0xDEADFACE;
-    hr = pList->UsePidl(pidl2, &uNodeSlot2, NULL);
+    hr = pList->UsePidl(pidl2, &uNodeSlot2, &nExtra);
+    ok_hex(hr, S_OK);
     ok_hex(uNodeSlot2, 2);
 
     // "0" value
@@ -318,17 +322,114 @@ static void MRUList_PidlList_0(void)
     ILFree(pidl2);
 }
 
+static void MRUList_PidlSlots(IMruPidlList *pList, LPCITEMIDLIST pidl, HRESULT hrExpected,
+                              UINT cExpected, UINT n0, UINT n1, UINT n2, INT nLine)
+{
+    UINT anSlots[4] = { 0xCC, 0xCC, 0xCC, 0xCC }, cSlots = 0xDEAD;
+    HRESULT hr = pList->QueryPidl(pidl, _countof(anSlots), anSlots, &cSlots);
+
+    ok_(__FILE__, nLine)(hr == hrExpected, "hr is 0x%lX\n", hr);
+    ok_(__FILE__, nLine)(cSlots == cExpected, "cSlots is %u\n", cSlots);
+    ok_(__FILE__, nLine)(anSlots[0] == n0 && anSlots[1] == n1 && anSlots[2] == n2 && anSlots[3] == 0xCC,
+                         "Slots are %u, %u, %u, %u\n", anSlots[0], anSlots[1], anSlots[2], anSlots[3]);
+}
+
+static UINT MRUList_UsePidl(IMruPidlList *pList, LPCITEMIDLIST pidl)
+{
+    UINT nSlot = 0xDEAD;
+    INT nExtra = 0;
+    HRESULT hr = pList->UsePidl(pidl, &nSlot, &nExtra);
+    ok_hex(hr, S_OK);
+    return nSlot;
+}
+
+static void MRUList_PidlList_Tree(void)
+{
+    static const ITEMIDLIST Desktop = { };
+    WCHAR szWindows[MAX_PATH], szSystem[MAX_PATH];
+    WCHAR szPrograms[MAX_PATH];
+    LPITEMIDLIST pidlComputer = NULL, pidlWindows = NULL, pidlSystem = NULL, pidlPrograms = NULL;
+    UINT nSlot = 0xDEAD;
+    INT nExtra = 0;
+    IMruPidlList *pList = NULL;
+    HRESULT hr;
+
+    hr = CoCreateInstance(CLSID_MruPidlList, NULL, CLSCTX_INPROC_SERVER, IID_IMruPidlList, (LPVOID*)&pList);
+    ok_hex(hr, S_OK);
+    if (pList == NULL)
+        return;
+
+    GetWindowsDirectoryW(szWindows, _countof(szWindows));
+    GetSystemDirectoryW(szSystem, _countof(szSystem));
+    GetEnvironmentVariableW(L"ProgramFiles", szPrograms, _countof(szPrograms));
+    ok_hex(SHParseDisplayName(szPrograms, NULL, &pidlPrograms, 0, NULL), S_OK);
+    ok_hex(SHParseDisplayName(MY_COMPUTER, NULL, &pidlComputer, 0, NULL), S_OK);
+    ok_hex(SHParseDisplayName(szWindows, NULL, &pidlWindows, 0, NULL), S_OK);
+    ok_hex(SHParseDisplayName(szSystem, NULL, &pidlSystem, 0, NULL), S_OK);
+
+    hr = pList->InitList(3, HKEY_CURRENT_USER, SUBKEY0);
+    ok_hex(hr, S_OK);
+
+    ok_int(MRUList_UsePidl(pList, &Desktop), 1);
+    ok_int(MRUList_UsePidl(pList, pidlWindows), 2);
+    MRUList_PidlSlots(pList, pidlWindows, S_OK, 2, 2, 1, 0xCC, __LINE__);
+    MRUList_PidlSlots(pList, pidlSystem, S_FALSE, 2, 2, 1, 0xCC, __LINE__);
+    MRUList_PidlSlots(pList, pidlComputer, S_FALSE, 1, 1, 0xCC, 0xCC, __LINE__);
+
+    ok_int(MRUList_UsePidl(pList, pidlComputer), 3);
+    ok_int(MRUList_UsePidl(pList, pidlWindows), 2);
+    ok_int(MRUList_Check(SUBKEY0, L"NodeSlots", "\x02\x02\x02", 3), TRUE);
+    MRUList_PidlSlots(pList, pidlSystem, S_FALSE, 3, 2, 3, 1, __LINE__);
+    pList->Release();
+
+    pList = NULL;
+    hr = CoCreateInstance(CLSID_MruPidlList, NULL, CLSCTX_INPROC_SERVER, IID_IMruPidlList, (LPVOID*)&pList);
+    ok_hex(hr, S_OK);
+    hr = pList->InitList(3, HKEY_CURRENT_USER, SUBKEY0);
+    ok_hex(hr, S_OK);
+    MRUList_PidlSlots(pList, pidlWindows, S_OK, 3, 2, 3, 1, __LINE__);
+
+    // The list is full, and the only branch ends with the new folder itself
+    hr = pList->UsePidl(pidlSystem, &nSlot, &nExtra);
+    ok_hex(hr, E_FAIL);
+    ok_int(nSlot, 0);
+    MRUList_PidlSlots(pList, pidlSystem, S_FALSE, 3, 2, 3, 1, __LINE__);
+    hr = pList->PruneKids(pidlWindows);
+    ok_hex(hr, S_OK);
+
+    // The folder unused for longest gives its slot to the new one
+    ok_int(MRUList_UsePidl(pList, pidlPrograms), 2);
+    MRUList_PidlSlots(pList, pidlPrograms, S_OK, 3, 2, 3, 1, __LINE__);
+    MRUList_PidlSlots(pList, pidlWindows, S_FALSE, 2, 3, 1, 0xCC, __LINE__);
+
+    hr = pList->PruneKids(pidlComputer);
+    ok_hex(hr, S_OK);
+    ok_int(MRUList_Check(SUBKEY0, L"NodeSlots", "\x02\x00\x02", 3), TRUE);
+    MRUList_PidlSlots(pList, pidlSystem, S_FALSE, 2, 3, 1, 0xCC, __LINE__);
+    ok_int(MRUList_UsePidl(pList, pidlSystem), 2);
+
+    pList->Release();
+    ILFree(pidlComputer);
+    ILFree(pidlWindows);
+    ILFree(pidlSystem);
+    ILFree(pidlPrograms);
+}
+
 static void MRUList_PidlList(void)
 {
-    if (IsWindowsVistaOrGreater())
+    if (IsWindowsVistaOrGreater() && !IsWindows10OrGreater())
     {
-        skip("Vista+ doesn't support CLSID_MruPidlList\n");
+        skip("Only Windows XP and 10+ have CLSID_MruPidlList\n");
         return;
     }
 
     SHDeleteKeyW(HKEY_CURRENT_USER, SUBKEY0);
 
     MRUList_PidlList_0();
+
+    SHDeleteKeyW(HKEY_CURRENT_USER, SUBKEY0);
+
+    MRUList_PidlList_Tree();
 
     SHDeleteKeyW(HKEY_CURRENT_USER, SUBKEY0);
 }

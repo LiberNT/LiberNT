@@ -246,17 +246,15 @@ NTAPI
 CmpInitSecurityCache(
     _In_ PCMHIVE Hive)
 {
-    ULONG i;
+    PLIST_ENTRY Bucket;
 
-    Hive->SecurityCount = 0;
-    Hive->SecurityCacheSize = 0;
+    for (Bucket = Hive->SecurityHash; Bucket < Hive->SecurityHash + CMP_SECURITY_HASH_LISTS; Bucket++)
+        InitializeListHead(Bucket);
+
+    /* An empty cache, whose hint points at no entry */
     Hive->SecurityHitHint = -1;
     Hive->SecurityCache = NULL;
-
-    for (i = 0; i < CMP_SECURITY_HASH_LISTS; i++)
-    {
-        InitializeListHead(&Hive->SecurityHash[i]);
-    }
+    Hive->SecurityCacheSize = Hive->SecurityCount = 0;
 
     ExInitializePushLock(&Hive->SecurityLock);
 }

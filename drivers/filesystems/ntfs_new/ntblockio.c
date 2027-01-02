@@ -312,26 +312,20 @@ DeviceIoControl(_In_ PDEVICE_OBJECT DeviceObject,
                 _Inout_opt_ PULONG OutputBufferSize,
                 _In_ BOOLEAN Override)
 {
-    IO_STATUS_BLOCK IoStatus;
-    KEVENT Event;
-    PIRP Irp;
+    const ULONG Room = (OutputBufferSize != NULL) ? *OutputBufferSize : 0;
+    IO_STATUS_BLOCK Answer = { 0 };
+    KEVENT Finished;
     NTSTATUS Status;
+    PIRP Irp;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(DeviceObject != NULL);
-    ASSERT(OutputBufferSize == NULL || *OutputBufferSize == 0 || OutputBuffer != NULL);
+    ASSERT(Room == 0 || OutputBuffer != NULL);
 
-    KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    Irp = IoBuildDeviceIoControlRequest(ControlCode,
-                                        DeviceObject,
-                                        InputBuffer,
-                                        InputBufferSize,
-                                        OutputBuffer,
-                                        OutputBufferSize ? *OutputBufferSize : 0,
-                                        FALSE,
-                                        &Event,
-                                        &IoStatus);
-    if (!Irp)
+    KeInitializeEvent(&Finished, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(ControlCode, DeviceObject, InputBuffer, InputBufferSize, OutputBuffer, Room, FALSE,
+                                        &Finished, &Answer);
+    if (Irp == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 
     if (Override)
@@ -340,11 +334,11 @@ DeviceIoControl(_In_ PDEVICE_OBJECT DeviceObject,
     Status = IoCallDriver(DeviceObject, Irp);
     if (Status == STATUS_PENDING)
     {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-        Status = IoStatus.Status;
+        KeWaitForSingleObject(&Finished, Executive, KernelMode, FALSE, NULL);
+        Status = Answer.Status;
     }
 
-    if (OutputBufferSize)
-        *OutputBufferSize = (ULONG)IoStatus.Information;
+    if (OutputBufferSize != NULL)
+        *OutputBufferSize = (ULONG)Answer.Information;
     return Status;
 }

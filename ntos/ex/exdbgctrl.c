@@ -9,68 +9,7 @@
 #define NDEBUG
 #include <debug.h>
 
-/* GLOBALS ********************************************************************/
-
-WORK_QUEUE_ITEM ExpDebuggerWorkItem;
-WINKD_WORKER_STATE ExpDebuggerWork = WinKdWorkerReady;
-PEPROCESS ExpDebuggerProcessAttach = NULL;
-PEPROCESS ExpDebuggerProcessKill = NULL;
-ULONG_PTR ExpDebuggerPageIn = 0;
-
-/* PRIVATE DATA ***************************************************************/
-
-#define EXP_DBGCTRL_TAG 'gbdE'
-
-/* PUBLIC FUNCTIONS ***********************************************************/
-
-/*
- * Carries out, at a level where waiting is allowed, what the debugger asked for
- * while it had the machine stopped: attaching to a process, killing one, or
- * bringing a page in so the debugger can read it.
- */
-VOID
-NTAPI
-ExpDebuggerWorker(
-    _In_ PVOID Context)
-{
-    PEPROCESS Attach, Kill;
-    ULONG_PTR PageIn;
-
-    UNREFERENCED_PARAMETER(Context);
-
-    if (ExpDebuggerWork != WinKdWorkerStart)
-    {
-        return;
-    }
-
-    Attach = ExpDebuggerProcessAttach;
-    Kill = ExpDebuggerProcessKill;
-    PageIn = ExpDebuggerPageIn;
-
-    ExpDebuggerProcessAttach = NULL;
-    ExpDebuggerProcessKill = NULL;
-    ExpDebuggerPageIn = 0;
-
-    ExpDebuggerWork = WinKdWorkerReady;
-
-    if (Kill != NULL)
-    {
-        /* TODO: the process the debugger asked to end is not ended. */
-        DPRINT1("Debugger asked to kill process %p\n", Kill);
-    }
-
-    if (Attach != NULL)
-    {
-        /* TODO: the process the debugger asked to attach to is not attached. */
-        DPRINT1("Debugger asked to attach to process %p\n", Attach);
-    }
-
-    if (PageIn != 0)
-    {
-        /* TODO: the address the debugger asked for is not brought in. */
-        DPRINT1("Debugger asked to page in %p\n", (PVOID)PageIn);
-    }
-}
+/* PRIVATE FUNCTIONS **********************************************************/
 
 static
 NTSTATUS

@@ -7,24 +7,28 @@
 
 #include <ntoskrnl.h>
 
-extern void KiInvalidSystemThreadStartupExit(void);
-extern void KiUserThreadStartupExit(void);
-extern void KiServiceExit3(void);
+/* Return addresses in ctxswitch.S and trap.S. They are never called. */
+DECLSPEC_NORETURN VOID KiInvalidSystemThreadStartupExit(VOID);
+DECLSPEC_NORETURN VOID KiUserThreadStartupExit(VOID);
+DECLSPEC_NORETURN VOID KiServiceExit3(VOID);
 
-/* Layouts ctxswitch.S walks: the switch frame returns into KiThreadStartup, which pops the start frame */
-typedef struct _KUINIT_FRAME
+/*
+ * The first stack of a thread, from its low end: ctxswitch.S pops the switch
+ * frame and returns into KiThreadStartup, which pops the start frame.
+ */
+typedef struct _KI_FIRST_SYSTEM_STACK
 {
-    KSWITCH_FRAME CtxSwitchFrame;
-    KSTART_FRAME StartFrame;
+    KSWITCH_FRAME Switch;
+    KSTART_FRAME Start;
+} KI_FIRST_SYSTEM_STACK, *PKI_FIRST_SYSTEM_STACK;
+
+/* A user thread has the state it enters user mode with above that */
+typedef struct _KI_FIRST_USER_STACK
+{
+    KI_FIRST_SYSTEM_STACK System;
     KEXCEPTION_FRAME ExceptionFrame;
     KTRAP_FRAME TrapFrame;
-} KUINIT_FRAME, *PKUINIT_FRAME;
-
-typedef struct _KKINIT_FRAME
-{
-    KSWITCH_FRAME CtxSwitchFrame;
-    KSTART_FRAME StartFrame;
-} KKINIT_FRAME, *PKKINIT_FRAME;
+} KI_FIRST_USER_STACK, *PKI_FIRST_USER_STACK;
 
 #define XSAVE_COMPACTED_FORMAT 0x8000000000000000ULL
 
@@ -72,7 +76,7 @@ KiBuildUserStartFrame(
     _In_ PCONTEXT Context,
     _Out_ PKSWITCH_FRAME *SwitchFrame)
 {
-    PKUINIT_FRAME Frame = (PKUINIT_FRAME)Thread->InitialStack - 1;
+    PKI_FIRST_USER_STACK Frame = (PKI_FIRST_USER_STACK)Thread->InitialStack - 1;
     PKTRAP_FRAME TrapFrame = &Frame->TrapFrame;
     USHORT UserData = KGDT64_R3_DATA | RPL_MASK;
     ULONG Flags;
@@ -114,11 +118,11 @@ KiBuildUserStartFrame(
     TrapFrame->ExceptionFrame = 0;
 
     /* KiThreadStartup returns through KiUserThreadStartupExit into KiServiceExit3 */
-    Frame->StartFrame.Return = (ULONG64)KiUserThreadStartupExit;
+    Frame->System.Start.Return = (ULONG64)KiUserThreadStartupExit;
     Frame->ExceptionFrame.Return = (ULONG64)KiServiceExit3;
 
-    *SwitchFrame = &Frame->CtxSwitchFrame;
-    return &Frame->StartFrame;
+    *SwitchFrame = &Frame->System.Switch;
+    return &Frame->System.Start;
 }
 
 static
@@ -127,17 +131,17 @@ KiBuildSystemStartFrame(
     _Inout_ PKTHREAD Thread,
     _Out_ PKSWITCH_FRAME *SwitchFrame)
 {
-    PKKINIT_FRAME Frame = (PKKINIT_FRAME)Thread->InitialStack - 1;
+    PKI_FIRST_SYSTEM_STACK Frame = (PKI_FIRST_SYSTEM_STACK)Thread->InitialStack - 1;
 
     Thread->KernelStack = Frame;
     Thread->PreviousMode = KernelMode;
     Thread->NpxState = 0;
 
     /* A system thread must never return from its start routine */
-    Frame->StartFrame.Return = (ULONG64)KiInvalidSystemThreadStartupExit;
+    Frame->Start.Return = (ULONG64)KiInvalidSystemThreadStartupExit;
 
-    *SwitchFrame = &Frame->CtxSwitchFrame;
-    return &Frame->StartFrame;
+    *SwitchFrame = &Frame->Switch;
+    return &Frame->Start;
 }
 
 VOID
@@ -152,7 +156,7 @@ KiInitializeContextThread(
     PKSWITCH_FRAME SwitchFrame;
     PKSTART_FRAME StartFrame;
 
-    KiReserveExtendedState(Thread, Context ? sizeof(KUINIT_FRAME) : sizeof(KKINIT_FRAME));
+    KiReserveExtendedState(Thread, Context ? sizeof(KI_FIRST_USER_STACK) : sizeof(KI_FIRST_SYSTEM_STACK));
 
     if (Context)
         StartFrame = KiBuildUserStartFrame(Thread, Context, &SwitchFrame);
@@ -162,11 +166,11 @@ KiInitializeContextThread(
     SwitchFrame->Return = (ULONG64)KiThreadStartup;
     SwitchFrame->ApcBypass = TRUE;
 
+    /* KiThreadStartup calls the system routine with the other two as its arguments */
+    StartFrame->P4Home = (ULONG64)SystemRoutine;
     StartFrame->P1Home = (ULONG64)StartRoutine;
     StartFrame->P2Home = (ULONG64)StartContext;
-    StartFrame->P3Home = 0;
-    StartFrame->P4Home = (ULONG64)SystemRoutine;
-    StartFrame->Reserved = 0;
+    StartFrame->P3Home = StartFrame->Reserved = 0;
 }
 
 static
@@ -227,6 +231,18 @@ KiLoadThreadUserSegments(
         __writemsr(MSR_FS_BASE, Thread->UserFsBase);
 }
 
+static
+VOID
+KiSwitchExtendedState(
+    _In_ PKTHREAD From,
+    _In_ PKTHREAD To)
+{
+    if (From->NpxState)
+        KiSaveXState(From->StateSaveArea, From->NpxState);
+    if (To->NpxState)
+        KiRestoreXState(To->StateSaveArea, To->NpxState);
+}
+
 BOOLEAN
 KiSwapContextResume(
     _In_ BOOLEAN ApcBypass,
@@ -237,32 +253,24 @@ KiSwapContextResume(
     PKPROCESS OldProcess = OldThread->ApcState.Process;
     PKPROCESS NewProcess = NewThread->ApcState.Process;
 
+    /* A DPC has no thread of its own to come back to, so it can never switch */
+    if (Pcr->Prcb.DpcRoutineActive)
+    {
+        KeBugCheckEx(ATTEMPTED_SWITCH_FROM_DPC, (ULONG_PTR)OldThread, (ULONG_PTR)NewThread,
+                     (ULONG_PTR)OldThread->InitialStack, 0);
+    }
+
     KiEnsureKernelStackSegment();
-
-    Pcr->TssBase->Rsp0 = (ULONG64)NewThread->InitialStack;
-    Pcr->Prcb.RspBase = Pcr->TssBase->Rsp0;
-
-    if (OldThread->NpxState != 0)
-        KiSaveXState(OldThread->StateSaveArea, OldThread->NpxState);
-    if (NewThread->NpxState != 0)
-        KiRestoreXState(NewThread->StateSaveArea, NewThread->NpxState);
+    Pcr->Prcb.RspBase = Pcr->TssBase->Rsp0 = (ULONG64)NewThread->InitialStack;
+    KiSwitchExtendedState(OldThread, NewThread);
 
     if (OldProcess != NewProcess)
         KiSwapProcess(NewProcess, OldProcess);
 
     KiLoadThreadUserSegments(Pcr, NewThread);
 
-    Pcr->Prcb.KeContextSwitches++;
     NewThread->ContextSwitches++;
-
-    if (Pcr->Prcb.DpcRoutineActive)
-    {
-        KeBugCheckEx(ATTEMPTED_SWITCH_FROM_DPC,
-                     (ULONG_PTR)OldThread,
-                     (ULONG_PTR)NewThread,
-                     (ULONG_PTR)OldThread->InitialStack,
-                     0);
-    }
+    Pcr->Prcb.KeContextSwitches++;
 
     /* Only now, off the outgoing thread's stack, can its handoff complete */
     KiCompleteThreadSwitch(OldThread, NewThread);

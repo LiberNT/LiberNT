@@ -47,65 +47,27 @@ typedef struct tagDRMFORWARD
 } DRMFORWARD, *PDRMFORWARD;
 typedef const DRMFORWARD *PCDRMFORWARD;
 
-typedef NTSTATUS (NTAPI *PFNDRMADDCONTENTHANDLERS)(_In_ ULONG ContentId, _In_reads_(NumHandlers) PVOID *paHandlers, _In_ ULONG NumHandlers);
-typedef NTSTATUS (NTAPI *PFNDRMCREATECONTENTMIXED)(_In_reads_(cContentId) PULONG paContentId, _In_ ULONG cContentId, _Out_ PULONG pMixedContentId);
-typedef NTSTATUS (NTAPI *PFNDRMDESTROYCONTENT)(_In_ ULONG ContentId);
-typedef NTSTATUS (NTAPI *PFNDRMFORWARDCONTENTTODEVICEOBJECT)(_In_ ULONG ContentId, _In_opt_ PVOID Reserved, _In_ PCDRMFORWARD DrmForward);
-typedef NTSTATUS (NTAPI *PFNDRMFORWARDCONTENTTOFILEOBJECT)(_In_ ULONG ContentId, _In_ PFILE_OBJECT FileObject);
-typedef NTSTATUS (NTAPI *PFNDRMFORWARDCONTENTTOINTERFACE)(_In_ ULONG ContentId, _In_ PUNKNOWN pUnknown, _In_ ULONG NumMethods);
-typedef NTSTATUS (NTAPI *PFNDRMGETCONTENTRIGHTS)(_In_ ULONG ContentId, _Out_ PDRMRIGHTS DrmRights);
+/* Each routine runs at PASSIVE_LEVEL and has a pointer type for KSP_DRMAUDIOSTREAM_CONTENTID. */
+#define DRMK_ROUTINE(Name, PointerType, ...) \
+    _IRQL_requires_max_(PASSIVE_LEVEL) NTSTATUS NTAPI Name(__VA_ARGS__); \
+    typedef NTSTATUS (NTAPI *PointerType)(__VA_ARGS__)
 
-_IRQL_requires_max_(PASSIVE_LEVEL)
-NTSTATUS
-NTAPI
-DrmAddContentHandlers(
-    _In_ ULONG ContentId,
-    _In_reads_(NumHandlers) PVOID *paHandlers,
-    _In_ ULONG NumHandlers);
+DRMK_ROUTINE(DrmAddContentHandlers, PFNDRMADDCONTENTHANDLERS,
+             _In_ ULONG ContentId, _In_reads_(NumHandlers) PVOID *paHandlers, _In_ ULONG NumHandlers);
+DRMK_ROUTINE(DrmCreateContentMixed, PFNDRMCREATECONTENTMIXED,
+             _In_reads_(cContentId) PULONG paContentId, _In_ ULONG cContentId, _Out_ PULONG pMixedContentId);
+DRMK_ROUTINE(DrmDestroyContent, PFNDRMDESTROYCONTENT,
+             _In_ ULONG ContentId);
+DRMK_ROUTINE(DrmForwardContentToDeviceObject, PFNDRMFORWARDCONTENTTODEVICEOBJECT,
+             _In_ ULONG ContentId, _In_opt_ PVOID Reserved, _In_ PCDRMFORWARD DrmForward);
+DRMK_ROUTINE(DrmForwardContentToFileObject, PFNDRMFORWARDCONTENTTOFILEOBJECT,
+             _In_ ULONG ContentId, _In_ PFILE_OBJECT FileObject);
+DRMK_ROUTINE(DrmForwardContentToInterface, PFNDRMFORWARDCONTENTTOINTERFACE,
+             _In_ ULONG ContentId, _In_ PUNKNOWN pUnknown, _In_ ULONG NumMethods);
+DRMK_ROUTINE(DrmGetContentRights, PFNDRMGETCONTENTRIGHTS,
+             _In_ ULONG ContentId, _Out_ PDRMRIGHTS DrmRights);
 
-_IRQL_requires_max_(PASSIVE_LEVEL)
-NTSTATUS
-NTAPI
-DrmCreateContentMixed(
-    _In_reads_(cContentId) PULONG paContentId,
-    _In_ ULONG cContentId,
-    _Out_ PULONG pMixedContentId);
-
-_IRQL_requires_max_(PASSIVE_LEVEL)
-NTSTATUS
-NTAPI
-DrmDestroyContent(
-    _In_ ULONG ContentId);
-
-_IRQL_requires_max_(PASSIVE_LEVEL)
-NTSTATUS
-NTAPI
-DrmForwardContentToDeviceObject(
-    _In_ ULONG ContentId,
-    _In_opt_ PVOID Reserved,
-    _In_ PCDRMFORWARD DrmForward);
-
-_IRQL_requires_max_(PASSIVE_LEVEL)
-NTSTATUS
-NTAPI
-DrmForwardContentToFileObject(
-    _In_ ULONG ContentId,
-    _In_ PFILE_OBJECT FileObject);
-
-_IRQL_requires_max_(PASSIVE_LEVEL)
-NTSTATUS
-NTAPI
-DrmForwardContentToInterface(
-    _In_ ULONG ContentId,
-    _In_ PUNKNOWN pUnknown,
-    _In_ ULONG NumMethods);
-
-_IRQL_requires_max_(PASSIVE_LEVEL)
-NTSTATUS
-NTAPI
-DrmGetContentRights(
-    _In_ ULONG ContentId,
-    _Out_ PDRMRIGHTS DrmRights);
+#undef DRMK_ROUTINE
 
 /* KSPROPERTY_DRMAUDIOSTREAM_CONTENTID */
 typedef struct

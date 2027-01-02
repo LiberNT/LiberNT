@@ -20,7 +20,7 @@ PEPROCESS KdbCurrentProcess = NULL;
 PETHREAD KdbCurrentThread = NULL;
 PETHREAD KdbOriginalThread = NULL;
 PEPROCESS KdbOriginalProcess = NULL;
-PKDB_KTRAP_FRAME KdbCurrentTrapFrame = NULL;
+PCONTEXT KdbCurrentTrapFrame = NULL;
 
 EXCEPTION_RECORD64 KdbCurrentExceptionRecord;
 BOOLEAN KdbCurrentExceptionRecordValid = FALSE;
@@ -1545,7 +1545,7 @@ KdbpFindProcessById(
 BOOLEAN
 KdbpKdbTrapFrameFromKernelStack(
     _In_ PVOID KernelStack,
-    _Out_ PKDB_KTRAP_FRAME KdbTrapFrame)
+    _Out_ PCONTEXT KdbTrapFrame)
 {
     if ((KernelStack == NULL) || (KdbTrapFrame == NULL))
         return FALSE;

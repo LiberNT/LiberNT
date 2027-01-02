@@ -527,7 +527,7 @@ HRESULT CTrayClockWnd_CreateInstance(HWND hwndParent, REFIID riid, void **ppv);
 
 static inline BOOL GetHideClock()
 {
-    return g_TaskbarSettings.sr.HideClock || SHRestricted(REST_HIDECLOCK);
+    return g_TaskbarSettings.Placement.NoClock || SHRestricted(REST_HIDECLOCK);
 }
 
 /* TrayNotifyWnd */

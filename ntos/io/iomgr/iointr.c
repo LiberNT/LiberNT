@@ -68,17 +68,12 @@ NTSTATUS
 IopConnectInterruptExFullySpecific(
     _Inout_ PIO_CONNECT_INTERRUPT_PARAMETERS Parameters)
 {
-    return IoConnectInterrupt(Parameters->FullySpecified.InterruptObject,
-                              Parameters->FullySpecified.ServiceRoutine,
-                              Parameters->FullySpecified.ServiceContext,
-                              Parameters->FullySpecified.SpinLock,
-                              Parameters->FullySpecified.Vector,
-                              Parameters->FullySpecified.Irql,
-                              Parameters->FullySpecified.SynchronizeIrql,
-                              Parameters->FullySpecified.InterruptMode,
-                              Parameters->FullySpecified.ShareVector,
-                              Parameters->FullySpecified.ProcessorEnableMask,
-                              Parameters->FullySpecified.FloatingSave);
+    const IO_CONNECT_INTERRUPT_FULLY_SPECIFIED_PARAMETERS *Wanted = &Parameters->FullySpecified;
+
+    return IoConnectInterrupt(Wanted->InterruptObject, Wanted->ServiceRoutine, Wanted->ServiceContext,
+                              Wanted->SpinLock, Wanted->Vector, Wanted->Irql, Wanted->SynchronizeIrql,
+                              Wanted->InterruptMode, Wanted->ShareVector, Wanted->ProcessorEnableMask,
+                              Wanted->FloatingSave);
 }
 
 NTSTATUS

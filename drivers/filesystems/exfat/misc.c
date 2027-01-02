@@ -220,26 +220,30 @@ ExFatLockUserBuffer(
     ULONG Length,
     LOCK_OPERATION Operation)
 {
-    if (Irp->MdlAddress || Length == 0)
-        return STATUS_SUCCESS;
+    NTSTATUS Status = STATUS_SUCCESS;
+    PMDL Pages;
 
-    IoAllocateMdl(Irp->UserBuffer, Length, FALSE, FALSE, Irp);
-    if (!Irp->MdlAddress)
+    if (Length == 0 || Irp->MdlAddress != NULL)
+        return Status;
+
+    Pages = IoAllocateMdl(Irp->UserBuffer, Length, FALSE, FALSE, NULL);
+    if (Pages == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 
     _SEH2_TRY
     {
-        MmProbeAndLockPages(Irp->MdlAddress, Irp->RequestorMode, Operation);
+        MmProbeAndLockPages(Pages, Irp->RequestorMode, Operation);
+        Irp->MdlAddress = Pages;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
-        IoFreeMdl(Irp->MdlAddress);
-        Irp->MdlAddress = NULL;
-        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
 
-    return STATUS_SUCCESS;
+    if (!NT_SUCCESS(Status))
+        IoFreeMdl(Pages);
+    return Status;
 }
 
 static
@@ -674,38 +678,29 @@ ExFatDeviceIoControl(
     PVOID OutputBuffer,
     PULONG OutputLength)
 {
-    IO_STATUS_BLOCK IoStatus;
-    PIO_STACK_LOCATION Stack;
-    KEVENT Event;
-    PIRP Irp;
+    const ULONG Room = (OutputLength != NULL) ? *OutputLength : 0;
+    IO_STATUS_BLOCK Answer = { 0 };
+    KEVENT Finished;
     NTSTATUS Status;
+    PIRP Irp;
 
-    KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    Irp = IoBuildDeviceIoControlRequest(ControlCode,
-                                        DeviceObject,
-                                        InputBuffer,
-                                        InputLength,
-                                        OutputBuffer,
-                                        OutputLength ? *OutputLength : 0,
-                                        FALSE,
-                                        &Event,
-                                        &IoStatus);
-    if (!Irp)
+    KeInitializeEvent(&Finished, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(ControlCode, DeviceObject, InputBuffer, InputLength, OutputBuffer, Room, FALSE,
+                                        &Finished, &Answer);
+    if (Irp == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    Stack = IoGetNextIrpStackLocation(Irp);
-    Stack->Flags |= SL_OVERRIDE_VERIFY_VOLUME;
+    IoGetNextIrpStackLocation(Irp)->Flags |= SL_OVERRIDE_VERIFY_VOLUME;
 
     Status = IoCallDriver(DeviceObject, Irp);
     if (Status == STATUS_PENDING)
     {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-        Status = IoStatus.Status;
+        KeWaitForSingleObject(&Finished, Executive, KernelMode, FALSE, NULL);
+        Status = Answer.Status;
     }
 
-    if (OutputLength)
-        *OutputLength = (ULONG)IoStatus.Information;
-
+    if (OutputLength != NULL)
+        *OutputLength = (ULONG)Answer.Information;
     return Status;
 }
 

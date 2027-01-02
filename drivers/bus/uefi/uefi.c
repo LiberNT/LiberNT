@@ -185,21 +185,17 @@ UefiQueryCapabilities(
     if (Capabilities->Version != 1)
         return STATUS_NOT_SUPPORTED;
 
-    Capabilities->LockSupported = FALSE;
-    Capabilities->EjectSupported = FALSE;
-    Capabilities->Removable = FALSE;
-    Capabilities->DockDevice = FALSE;
-    Capabilities->UniqueID = TRUE;
-    Capabilities->SilentInstall = TRUE;
-    Capabilities->RawDeviceOK = TRUE;
-    Capabilities->SurpriseRemovalOK = FALSE;
-    Capabilities->Address = MAXULONG;
-    Capabilities->UINumber = MAXULONG;
-    Capabilities->SystemWake = PowerSystemUnspecified;
+    /* Fixed in the firmware: never locked, ejected, docked or pulled out, one of its kind, and usable without a driver */
+    Capabilities->SurpriseRemovalOK = Capabilities->Removable = FALSE;
+    Capabilities->DockDevice = Capabilities->EjectSupported = Capabilities->LockSupported = FALSE;
+    Capabilities->RawDeviceOK = Capabilities->SilentInstall = Capabilities->UniqueID = TRUE;
+    Capabilities->UINumber = Capabilities->Address = MAXULONG;
+
+    /* It has power only while the system works, and cannot wake it */
     Capabilities->DeviceWake = PowerDeviceUnspecified;
+    Capabilities->SystemWake = PowerSystemUnspecified;
     for (Index = PowerSystemWorking; Index < PowerSystemMaximum; Index++)
-        Capabilities->DeviceState[Index] = PowerDeviceD3;
-    Capabilities->DeviceState[PowerSystemWorking] = PowerDeviceD0;
+        Capabilities->DeviceState[Index] = (Index == PowerSystemWorking) ? PowerDeviceD0 : PowerDeviceD3;
     return STATUS_SUCCESS;
 }
 
@@ -336,20 +332,11 @@ UefiFormatGuid(
     _In_ const GUID *Guid,
     _Out_writes_(UEFI_GUID_CHARS) PWCHAR Buffer)
 {
-    RtlStringCchPrintfW(Buffer,
-                        UEFI_GUID_CHARS,
-                        L"{%08lx-%04hx-%04hx-%02x%02x-%02x%02x%02x%02x%02x%02x}",
-                        Guid->Data1,
-                        Guid->Data2,
-                        Guid->Data3,
-                        Guid->Data4[0],
-                        Guid->Data4[1],
-                        Guid->Data4[2],
-                        Guid->Data4[3],
-                        Guid->Data4[4],
-                        Guid->Data4[5],
-                        Guid->Data4[6],
-                        Guid->Data4[7]);
+    const UCHAR *Tail = Guid->Data4;
+
+    RtlStringCchPrintfW(Buffer, UEFI_GUID_CHARS, L"{%08lx-%04hx-%04hx-%02x%02x-%02x%02x%02x%02x%02x%02x}",
+                        Guid->Data1, Guid->Data2, Guid->Data3,
+                        Tail[0], Tail[1], Tail[2], Tail[3], Tail[4], Tail[5], Tail[6], Tail[7]);
 }
 
 static
