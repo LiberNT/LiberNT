@@ -384,6 +384,34 @@ NdisMAllocateSharedMemoryPassive(
   ExFreePool(Memory);
 }
 
+/* NDIS 6 miniports pass the handle from NdisMRegisterScatterGatherDma, which is
+ * the adapter extension and not a LOGICAL_ADAPTER, so it is looked up here and
+ * never read as one. Returns NULL for an NDIS 5 adapter. */
+static
+NDIS_HANDLE
+Ndis6DmaHandleFromMiniportHandle(
+    IN  NDIS_HANDLE MiniportHandle)
+{
+  NDIS_HANDLE DmaHandle = NULL;
+  PLOGICAL_ADAPTER Adapter;
+  PLIST_ENTRY Entry;
+  KIRQL OldIrql;
+
+  KeAcquireSpinLock(&AdapterListLock, &OldIrql);
+  for (Entry = AdapterListHead.Flink; Entry != &AdapterListHead; Entry = Entry->Flink)
+  {
+      Adapter = CONTAINING_RECORD(Entry, LOGICAL_ADAPTER, ListEntry);
+      if (Adapter->IsNdis6 &&
+          (MiniportHandle == (NDIS_HANDLE)Adapter || MiniportHandle == (NDIS_HANDLE)Adapter->Ndis6Context))
+      {
+          DmaHandle = (NDIS_HANDLE)Adapter->Ndis6Context;
+          break;
+      }
+  }
+  KeReleaseSpinLock(&AdapterListLock, OldIrql);
+
+  return DmaHandle;
+}
 
 /*
  * @implemented
@@ -398,26 +426,19 @@ NdisMAllocateSharedMemoryAsync(
 {
   PLOGICAL_ADAPTER Adapter = (PLOGICAL_ADAPTER)MiniportAdapterHandle;
   PMINIPORT_SHARED_MEMORY Memory;
+  NDIS_HANDLE DmaHandle;
 
   NDIS_DbgPrint(MAX_TRACE,("Called.\n"));
 
   ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
 
-  /* dev-nt6-1: NDIS 6 adapters have a NULL legacy SystemAdapterObject
-   * (the bridge owns DMA via Ext->DmaAdapter). The async work item
-   * would crash dereferencing it. NDIS 6 also has no
-   * AllocateCompleteHandlerEx — drivers don't expose async shared-mem
-   * alloc completion. Do a synchronous allocation via the bridge and
-   * return SUCCESS; the driver doesn't expect a callback. */
-  if (Adapter->IsNdis6)
+  /* NDIS 6 miniports complete through SharedMemAllocateCompleteHandler, which
+   * only NdisMAllocateSharedMemoryAsyncEx calls. */
+  DmaHandle = Ndis6DmaHandleFromMiniportHandle(MiniportAdapterHandle);
+  if (DmaHandle != NULL)
   {
-      PVOID                  va;
-      NDIS_PHYSICAL_ADDRESS  pa;
-      extern VOID NTAPI Ndis6MAllocateSharedMemory(
-          NDIS_HANDLE, ULONG, BOOLEAN, PVOID*, PNDIS_PHYSICAL_ADDRESS);
-      UNREFERENCED_PARAMETER(Context);
-      Ndis6MAllocateSharedMemory(MiniportAdapterHandle, Length, Cached, &va, &pa);
-      return va ? NDIS_STATUS_SUCCESS : NDIS_STATUS_FAILURE;
+      extern NDIS_STATUS NTAPI NdisMAllocateSharedMemoryAsyncEx(NDIS_HANDLE, ULONG, BOOLEAN, PVOID);
+      return NdisMAllocateSharedMemoryAsyncEx(DmaHandle, Length, Cached, Context);
   }
 
   /* Must be NonpagedPool because by definition we're at DISPATCH_LEVEL */

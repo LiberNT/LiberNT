@@ -161,6 +161,21 @@ START_TEST(NdisSgDma)
         trace("Mapping %lu: ScatterGatherListSize %lu, list needs %lu\n", NdisSgMappings[i], Size, Required);
     }
 
+    Value = NDISSG_UNSET;
+    ok(NdisSgRead(Key, L"AsyncStatus", &Value) && Value == STATUS_PENDING, "NdisMAllocateSharedMemoryAsync returned %#lx\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"AsyncCompleted", &Value) && Value == 1, "The shared memory request did not complete\n");
+    Value = NDISSG_UNSET;
+    ok(NdisSgRead(Key, L"AsyncIrql", &Value) && Value == 0, "The request completed at IRQL %lu\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"AsyncAdapterContext", &Value) && Value == 1, "Wrong adapter context in the completion\n");
+    Value = 0;
+    ok(NdisSgRead(Key, L"AsyncContext", &Value) && Value == 1, "Wrong request context in the completion\n");
+    Value = 0;
+    ok(NdisSgRead(Key, L"AsyncLength", &Value) && Value == NDISSG_ASYNC_LENGTH, "The request completed with %lu bytes\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"AsyncAddress", &Value) && Value == 1, "The request completed without memory\n");
+
     Value = 0;
     if (!skip(!NdisSgRead(Key, L"NoHighMemory", &Value) || !Value, "No memory above 4 GB to map\n"))
     {
