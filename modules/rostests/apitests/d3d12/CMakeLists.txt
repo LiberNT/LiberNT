@@ -16,6 +16,7 @@ list(APPEND SOURCE
     createlayout.cpp
     ddibuild.cpp
     descheap.cpp
+    descriptor_tables.cpp
     device.cpp
     devlevel.cpp
     driver_parts.cpp
