@@ -61,6 +61,12 @@ if(BUILDSYS_NINJA AND BUILDSYS_LLVM_AR)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/export_sdk_libraries.cmake)
 endif()
 
+if(BUILDSYS_NINJA AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.20)
+    add_test(NAME buildsys.cmake_presets
+        COMMAND ${CMAKE_COMMAND} -DPRESETS=${REACTOS_HOST_SOURCE_ROOT}/CMakePresets.json -DNINJA=${BUILDSYS_NINJA}
+                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cmake-presets -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake_presets.cmake)
+endif()
+
 find_package(Git QUIET)
 if(GIT_FOUND)
     add_test(NAME buildsys.version_from_tag
