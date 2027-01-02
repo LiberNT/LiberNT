@@ -10,6 +10,8 @@
 #include "../gdi/pathp.h"
 
 #define W32K_TEXT_SCRATCH 4096
+#define W32K_TEXT_ROOM 512
+#define W32K_TEXT_ROOM_GLYPHS 64
 
 static const MAT2 W32kTextIdentity = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
 
@@ -319,6 +321,8 @@ W32kTextSubpixelGlyphs(
     PW32K_SUBPIXEL_GLYPH Glyphs;
     GLYPHMETRICS Metrics;
     PUCHAR Scratch, Source;
+    PUCHAR Room;
+    SIZE_T RoomSize, Used = 0;
     RECTL Box = { MAXLONG, MAXLONG, MINLONG, MINLONG }, Limit;
     W32K_DRAW Draw;
     UINT Format, Index;
@@ -333,13 +337,16 @@ W32kTextSubpixelGlyphs(
         return FALSE;
     Format = dc->aa_flags | ((flags & ETO_GLYPH_INDEX) ? GGO_GLYPH_INDEX : 0);
     Glyphs = W32kFontAlloc((SIZE_T)count * sizeof(*Glyphs), TRUE);
-    Scratch = W32kFontAlloc(W32K_TEXT_SCRATCH, FALSE);
+    /* The coverage of small glyphs lies side by side; one that finds no room there gets a block of its own */
+    RoomSize = (SIZE_T)min(count, W32K_TEXT_ROOM_GLYPHS) * W32K_TEXT_ROOM;
+    Scratch = W32kFontAlloc(W32K_TEXT_SCRATCH + RoomSize, FALSE);
     if (Glyphs == NULL || Scratch == NULL)
     {
         W32kFontFree(Scratch);
         W32kFontFree(Glyphs);
         return FALSE;
     }
+    Room = Scratch + W32K_TEXT_SCRATCH;
 
     for (Index = 0; Index < count; Index++)
     {
@@ -353,7 +360,18 @@ W32kTextSubpixelGlyphs(
         {
             if (Source == Scratch)
             {
-                Coverage = W32kFontAlloc((SIZE_T)Width * Height * sizeof(ULONG), FALSE);
+                SIZE_T Bytes = (SIZE_T)Width * Height * sizeof(ULONG);
+
+                ASSERT(Used <= RoomSize);
+                if (Bytes <= RoomSize - Used)
+                {
+                    Coverage = (PULONG)(Room + Used);
+                    Used += Bytes;
+                }
+                else
+                {
+                    Coverage = W32kFontAlloc(Bytes, FALSE);
+                }
                 if (Coverage != NULL)
                     RtlCopyMemory(Coverage, Scratch, (SIZE_T)Width * Height * sizeof(ULONG));
             }
@@ -393,7 +411,10 @@ W32kTextSubpixelGlyphs(
         }
     }
     for (Index = 0; Index < Drawn; Index++)
-        W32kFontFree((PVOID)Glyphs[Index].Coverage);
+    {
+        if ((PUCHAR)Glyphs[Index].Coverage < Room || (PUCHAR)Glyphs[Index].Coverage >= Room + RoomSize)
+            W32kFontFree((PVOID)Glyphs[Index].Coverage);
+    }
     W32kFontFree(Scratch);
     W32kFontFree(Glyphs);
     return Result;

@@ -137,6 +137,107 @@ W32kEngPutPixel(
     }
 }
 
+W32K_PIXEL_LOOP
+VOID
+NTAPI
+W32kEngReadRun(
+    _In_ SURFOBJ *Surface,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _In_ LONG Count,
+    _Out_writes_(Count) PULONG Colors)
+{
+    const UCHAR *Line = W32kEngScanline(Surface, Y);
+    LONG Index;
+
+    ASSERT(Count > 0);
+    ASSERT(X >= 0 && X <= Surface->sizlBitmap.cx - Count);
+    switch (Surface->iBitmapFormat)
+    {
+        case BMF_1BPP:
+            for (Index = 0; Index < Count && ((X + Index) & 7) != 0; Index++)
+                Colors[Index] = (Line[(X + Index) >> 3] >> (7 - ((X + Index) & 7))) & 1;
+            for (; Index <= Count - 8; Index += 8)
+            {
+                ULONG Bits = Line[(X + Index) >> 3], Bit;
+
+                for (Bit = 0; Bit < 8; Bit++)
+                    Colors[Index + Bit] = (Bits >> (7 - Bit)) & 1;
+            }
+            for (; Index < Count; Index++)
+                Colors[Index] = (Line[(X + Index) >> 3] >> (7 - ((X + Index) & 7))) & 1;
+            break;
+        case BMF_4BPP:
+            for (Index = 0; Index < Count; Index++)
+                Colors[Index] = (Line[(X + Index) >> 1] >> (((X + Index) & 1) ? 0 : 4)) & 0x0F;
+            break;
+        case BMF_8BPP:
+            for (Index = 0; Index < Count; Index++)
+                Colors[Index] = Line[X + Index];
+            break;
+        case BMF_16BPP:
+            for (Index = 0; Index < Count; Index++)
+                Colors[Index] = ((const USHORT *)Line)[X + Index];
+            break;
+        case BMF_24BPP:
+            Line += (SIZE_T)X * 3;
+            for (Index = 0; Index < Count; Index++)
+                Colors[Index] = Line[Index * 3] | ((ULONG)Line[Index * 3 + 1] << 8) | ((ULONG)Line[Index * 3 + 2] << 16);
+            break;
+        case BMF_32BPP:
+            RtlCopyMemory(Colors, (const ULONG *)Line + X, (SIZE_T)Count * sizeof(ULONG));
+            break;
+        default:
+            ASSERT(FALSE);
+            RtlZeroMemory(Colors, (SIZE_T)Count * sizeof(ULONG));
+            break;
+    }
+}
+
+W32K_PIXEL_LOOP
+VOID
+NTAPI
+W32kEngWriteRun(
+    _In_ SURFOBJ *Surface,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _In_ LONG Count,
+    _In_reads_(Count) const ULONG *Colors)
+{
+    PUCHAR Line = W32kEngScanline(Surface, Y);
+    LONG Index;
+
+    ASSERT(Count > 0);
+    ASSERT(X >= 0 && X <= Surface->sizlBitmap.cx - Count);
+    switch (Surface->iBitmapFormat)
+    {
+        case BMF_8BPP:
+            for (Index = 0; Index < Count; Index++)
+                Line[X + Index] = (UCHAR)Colors[Index];
+            break;
+        case BMF_16BPP:
+            for (Index = 0; Index < Count; Index++)
+                ((PUSHORT)Line)[X + Index] = (USHORT)Colors[Index];
+            break;
+        case BMF_24BPP:
+            Line += (SIZE_T)X * 3;
+            for (Index = 0; Index < Count; Index++)
+            {
+                Line[Index * 3] = (UCHAR)Colors[Index];
+                Line[Index * 3 + 1] = (UCHAR)(Colors[Index] >> 8);
+                Line[Index * 3 + 2] = (UCHAR)(Colors[Index] >> 16);
+            }
+            break;
+        case BMF_32BPP:
+            RtlCopyMemory((PULONG)Line + X, Colors, (SIZE_T)Count * sizeof(ULONG));
+            break;
+        default:
+            for (Index = 0; Index < Count; Index++)
+                W32kEngPutPixel(Surface, X + Index, Y, Colors[Index]);
+            break;
+    }
+}
+
 static
 PVOID
 W32kEngAllocateUserBits(

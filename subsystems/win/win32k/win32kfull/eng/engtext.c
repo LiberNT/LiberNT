@@ -127,6 +127,27 @@ W32kMixPixel(
     return W32kMixColor(Foreground, Background, Coverage);
 }
 
+/* Cuts a box to the surface and the bounds of the clip; FALSE when the clip may still cut pixels out of it */
+static
+BOOLEAN
+W32kClipTextBox(
+    _In_ const SURFOBJ *Surface,
+    _In_opt_ const CLIPOBJ *Clip,
+    _Inout_ PRECTL Box)
+{
+    Box->left = max(Box->left, 0);
+    Box->top = max(Box->top, 0);
+    Box->right = min(Box->right, Surface->sizlBitmap.cx);
+    Box->bottom = min(Box->bottom, Surface->sizlBitmap.cy);
+    if (Clip == NULL || Clip->iDComplexity == DC_TRIVIAL)
+        return TRUE;
+    Box->left = max(Box->left, Clip->rclBounds.left);
+    Box->top = max(Box->top, Clip->rclBounds.top);
+    Box->right = min(Box->right, Clip->rclBounds.right);
+    Box->bottom = min(Box->bottom, Clip->rclBounds.bottom);
+    return Clip->iDComplexity == DC_RECT;
+}
+
 static
 VOID
 W32kDrawGlyph(
@@ -137,7 +158,10 @@ W32kDrawGlyph(
     _In_ ULONG Rop2)
 {
     GLYPHBITS *Bits;
-    LONG Width, Height, Stride, X, Y;
+    LONG Width, Height, Stride, Left, Top, X, Y;
+    ULONG Mask;
+    RECTL Box;
+    BOOLEAN Whole;
 
     if (Position->pgdf == NULL || Position->pgdf->pgb == NULL)
         return;
@@ -146,17 +170,30 @@ W32kDrawGlyph(
     Height = Bits->sizlBitmap.cy;
     Stride = (Width + 7) / 8;
 
-    for (Y = 0; Y < Height; Y++)
+    Left = Position->ptl.x + Bits->ptlOrigin.x;
+    Top = Position->ptl.y + Bits->ptlOrigin.y;
+    Box.left = Left;
+    Box.top = Top;
+    Box.right = Left + Width;
+    Box.bottom = Top + Height;
+    Whole = W32kClipTextBox(Surface, Clip, &Box) && Rop2 == R2_COPYPEN;
+    Mask = Surface->iBitmapFormat == BMF_32BPP ? MAXULONG : (1UL << W32kEngBitsPerPixel(Surface->iBitmapFormat)) - 1;
+
+    for (Y = Box.top; Y < Box.bottom; Y++)
     {
-        const BYTE *Row = Bits->aj + (SIZE_T)Y * Stride;
+        const BYTE *Row = Bits->aj + (SIZE_T)(Y - Top) * Stride;
+        PULONG Line = (PULONG)((PUCHAR)Surface->pvScan0 + (LONG_PTR)Y * Surface->lDelta);
 
-        for (X = 0; X < Width; X++)
+        for (X = Box.left; X < Box.right; X++)
         {
-            LONG TargetX = Position->ptl.x + Bits->ptlOrigin.x + X;
-            LONG TargetY = Position->ptl.y + Bits->ptlOrigin.y + Y;
-
-            if (Row[X / 8] & (0x80 >> (X & 7)))
-                W32kPlotRop2(Surface, Clip, TargetX, TargetY, Color, Rop2);
+            if (!(Row[(X - Left) / 8] & (0x80 >> ((X - Left) & 7))))
+                continue;
+            if (!Whole)
+                W32kPlotRop2(Surface, Clip, X, Y, Color, Rop2);
+            else if (Surface->iBitmapFormat == BMF_32BPP)
+                Line[X] = Color;
+            else
+                W32kEngPutPixel(Surface, X, Y, Color & Mask);
         }
     }
 }
@@ -202,21 +239,11 @@ W32kDrawGrayGlyphs(
     RECTL Box = StrObj->rclBkGround;
     PGLYPHPOS Glyphs;
     PUCHAR Coverage, Pixel;
-    ULONG Count, Index;
-    BOOLEAN More;
+    ULONG Mixed[16], Background, MixedBackground = 0, Valid = 0, Count, Index;
+    BOOLEAN More, Whole;
     LONG X, Y;
 
-    Box.left = max(Box.left, 0);
-    Box.top = max(Box.top, 0);
-    Box.right = min(Box.right, Surface->sizlBitmap.cx);
-    Box.bottom = min(Box.bottom, Surface->sizlBitmap.cy);
-    if (Clip != NULL)
-    {
-        Box.left = max(Box.left, Clip->rclBounds.left);
-        Box.top = max(Box.top, Clip->rclBounds.top);
-        Box.right = min(Box.right, Clip->rclBounds.right);
-        Box.bottom = min(Box.bottom, Clip->rclBounds.bottom);
-    }
+    Whole = W32kClipTextBox(Surface, Clip, &Box);
     if (Box.left >= Box.right || Box.top >= Box.bottom)
         return TRUE;
 
@@ -237,9 +264,22 @@ W32kDrawGrayGlyphs(
     {
         for (X = Box.left; X < Box.right; X++, Pixel++)
         {
-            if (*Pixel != 0 && W32kEngClipContains(Clip, X, Y))
-                W32kEngPutPixel(Surface, X, Y, W32kMixPixel(Surface, W32K_STRING_OF(StrObj)->Palette, Color,
-                                                            W32kEngGetPixel(Surface, X, Y), *Pixel));
+            if (*Pixel == 0 || (!Whole && !W32kEngClipContains(Clip, X, Y)))
+                continue;
+            ASSERT(*Pixel < RTL_NUMBER_OF(Mixed));
+            Background = W32kEngGetPixel(Surface, X, Y);
+            /* Most text lies on one color: its mixtures are worked out once */
+            if (Background != MixedBackground)
+            {
+                MixedBackground = Background;
+                Valid = 0;
+            }
+            if (!(Valid & (1UL << *Pixel)))
+            {
+                Mixed[*Pixel] = W32kMixPixel(Surface, W32K_STRING_OF(StrObj)->Palette, Color, Background, *Pixel);
+                Valid |= 1UL << *Pixel;
+            }
+            W32kEngPutPixel(Surface, X, Y, Mixed[*Pixel]);
         }
     }
     ExFreePoolWithTag(Coverage, W32K_TAG_DRAW);
