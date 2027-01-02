@@ -659,7 +659,7 @@ RdpVddSetMode(
 
 static
 BOOLEAN
-RdpVddCanReadFrame(VOID)
+RdpVddIsTrustedCaller(VOID)
 {
     SECURITY_SUBJECT_CONTEXT Subject;
     BOOLEAN Allowed;
@@ -786,6 +786,8 @@ RdpVddDdiEscape(
     {
         if (pEscape->PrivateDriverDataSize != sizeof(Request))
             return STATUS_INVALID_PARAMETER;
+        if (!RdpVddIsTrustedCaller())
+            return STATUS_ACCESS_DENIED;
         RtlCopyMemory(&Request, pEscape->pPrivateDriverData, sizeof(Request));
         return RdpVddSetMode(Adapter, &Request);
     }
@@ -793,7 +795,7 @@ RdpVddDdiEscape(
         return STATUS_NOT_SUPPORTED;
     if (pEscape->PrivateDriverDataSize != sizeof(*Frame))
         return STATUS_INVALID_PARAMETER;
-    if (!RdpVddCanReadFrame())
+    if (!RdpVddIsTrustedCaller())
         return STATUS_ACCESS_DENIED;
     if (!Adapter->Started)
         return STATUS_DEVICE_NOT_READY;
