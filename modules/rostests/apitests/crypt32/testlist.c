@@ -16,6 +16,7 @@ extern void func_ChainNameConstraints(void);
 extern void func_ChainNotBefore(void);
 extern void func_ChainPolicy(void);
 extern void func_ChainRevocation(void);
+extern void func_ChainRevocationTrust(void);
 extern void func_ChainServerName(void);
 extern void func_Countersign(void);
 extern void func_CryptBinaryToStringHex(void);
@@ -67,6 +68,7 @@ const struct test winetest_testlist[] =
     { "ChainNotBefore", func_ChainNotBefore },
     { "ChainPolicy", func_ChainPolicy },
     { "ChainRevocation", func_ChainRevocation },
+    { "ChainRevocationTrust", func_ChainRevocationTrust },
     { "ChainServerName", func_ChainServerName },
     { "Countersign", func_Countersign },
     { "CryptBinaryToStringHex", func_CryptBinaryToStringHex },
