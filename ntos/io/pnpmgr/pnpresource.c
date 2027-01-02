@@ -353,6 +353,7 @@ static
 NTSTATUS
 IopDescribeFromRequirement(
     _In_ PIO_RESOURCE_DESCRIPTOR Requirement,
+    _In_ ULONGLONG Highest,
     _Out_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
 {
     ULONGLONG Alignment = 0;
@@ -383,7 +384,7 @@ IopDescribeFromRequirement(
             break;
 
         case CmResourceTypeMemory:
-            Maximum = min((ULONGLONG)Requirement->u.Memory.MaximumAddress.QuadPart, MmGetPhysicalAddressLimit() - 1);
+            Maximum = min((ULONGLONG)Requirement->u.Memory.MaximumAddress.QuadPart, Highest);
             if (!IopLastAlignedStart((ULONGLONG)Requirement->u.Memory.MinimumAddress.QuadPart,
                                      Requirement->u.Memory.Alignment,
                                      Requirement->u.Memory.Length,
@@ -406,7 +407,7 @@ IopDescribeFromRequirement(
                 Descriptor->u.Memory.Start.QuadPart = Requirement->u.Memory.MinimumAddress.QuadPart;
                 break;
             }
-            Maximum = min(Maximum, MmGetPhysicalAddressLimit() - 1);
+            Maximum = min(Maximum, Highest);
             if (!IopLastAlignedStart(Minimum, Alignment, Length, Maximum, &Start)) return STATUS_CONFLICTING_ADDRESSES;
             if (!NT_SUCCESS(RtlCmEncodeMemIoResource(Descriptor, CmResourceTypeMemoryLarge, Length, Start)))
                 return STATUS_INVALID_PARAMETER;
@@ -1021,7 +1022,7 @@ IopSearchWindowRange(
             Clamped.u.Generic.MinimumAddress.QuadPart = (LONGLONG)First;
             Clamped.u.Generic.MaximumAddress.QuadPart = (LONGLONG)Last;
 
-            if (!NT_SUCCESS(IopDescribeFromRequirement(&Clamped, &Candidate)))
+            if (!NT_SUCCESS(IopDescribeFromRequirement(&Clamped, MmGetPhysicalAddressLimit() - 1, &Candidate)))
                 continue;
 
             if (IopSearchDownward(&Clamped, DeviceNode, Claimant, Chosen, ChosenCount, &Candidate) &&
@@ -1144,7 +1145,7 @@ IopPickOneDescriptor(
         return IopAllocateMessageInterrupt(Requirement, Descriptor);
     }
 
-    Status = IopDescribeFromRequirement(Requirement, Descriptor);
+    Status = IopDescribeFromRequirement(Requirement, MmGetPhysicalAddressLimit() - 1, Descriptor);
     if (!NT_SUCCESS(Status))
     {
         IopReportNoSetting(Requirement, DeviceNode);
@@ -1372,7 +1373,7 @@ IopFixupResourceListWithRequirements(
                     }
                     if (PipIsProducer(RequirementsList->InterfaceType, NULL, Request, List->Count - Choice))
                     {
-                        Status = IopDescribeFromRequirement(Request, &Partial[Count]);
+                        Status = IopDescribeFromRequirement(Request, Pass ? MAXULONGLONG : MmGetPhysicalAddressLimit() - 1, &Partial[Count]);
                         continue;
                     }
                     Status = IopPickOneDescriptor(Request,
