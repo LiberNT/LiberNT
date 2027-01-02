@@ -404,13 +404,18 @@ set_source_files_properties(math/libm_sse2/sinh.c
 set_source_files_properties(math/libm_sse2/tanh.c
     PROPERTIES COMPILE_DEFINITIONS "TANH_SATURATED_FLAGS=${tanh_saturated_flags}")
 
-if(ARCH STREQUAL "amd64")
-    set(gamma_float_nan_input_passthrough "1")
-else()
+if(ARCH STREQUAL "i386")
     set(gamma_float_nan_input_passthrough "0")
+else()
+    set(gamma_float_nan_input_passthrough "1")
+endif()
+if(ARCH STREQUAL "arm64")
+    set(gamma_small_input_flags_from_product "1")
+else()
+    set(gamma_small_input_flags_from_product "0")
 endif()
 set_source_files_properties(math/lgamma.c math/tgamma.c
-    PROPERTIES COMPILE_DEFINITIONS "GAMMA_FLOAT_NAN_INPUT_PASSTHROUGH=${gamma_float_nan_input_passthrough}")
+    PROPERTIES COMPILE_DEFINITIONS "GAMMA_FLOAT_NAN_INPUT_PASSTHROUGH=${gamma_float_nan_input_passthrough};GAMMA_SMALL_INPUT_FLAGS_FROM_PRODUCT=${gamma_small_input_flags_from_product}")
 
 add_asm_files(atan2_asm ${ATAN2_ASM_SOURCE})
 add_library(atan2 ${ATAN2_SOURCE} ${atan2_asm})

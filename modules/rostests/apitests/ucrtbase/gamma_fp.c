@@ -27,6 +27,30 @@
 #include <math.h>
 #include <string.h>
 
+/* ARM64 has no denormal status. There a small input raises underflow only while
+   its product with one minus the Euler-Mascheroni constant underflows. */
+static unsigned int ExpectedDoubleFp(unsigned long long Input, unsigned int Flags)
+{
+#ifdef _M_ARM64
+    Input &= 0x7fffffffffffffffull;
+    Flags &= ~_EM_DENORMAL;
+    if (Input == 0x0020000000000000ull || (Input >= 0x0022ec13c9dd1862ull && Input < 0x0120000000000000ull))
+        Flags &= ~_EM_UNDERFLOW;
+#endif
+    return Flags;
+}
+
+static unsigned int ExpectedFloatFp(unsigned int Input, unsigned int Flags)
+{
+#ifdef _M_ARM64
+    Input &= 0x7fffffffu;
+    Flags &= ~_EM_DENORMAL;
+    if (Input == 0x00800000u || Input == 0x01000000u || (Input >= 0x0117609fu && Input < 0x03e00000u))
+        Flags &= ~_EM_UNDERFLOW;
+#endif
+    return Flags;
+}
+
 static double DoubleBits(unsigned long long Value)
 {
     double Result;
@@ -291,7 +315,6 @@ static const GAMMA_ROW Rows[] =
       1 },
 };
 
-#if defined(_M_IX86) || defined(_M_AMD64)
 typedef struct
 {
     const char *Name;
@@ -384,6 +407,36 @@ static const GAMMA_DOUBLE_BOUNDARY_ROW DoubleBoundaryRows[] =
     { "normal-min-plus2-neg", 0x8010000000000002ull,
       0x4086232bdd7abcd2ull, 7, 0x80003u,
       0xffcffffffffffffcull, 7, 0x80003u },
+    { "split-minus1-pos", 0x010fffffffffffffull,
+      0x4085ca72d17ed3ebull, 7, 0x80003u,
+      0x7ed0000000000001ull, 7, 0x80003u },
+    { "split-minus1-neg", 0x810fffffffffffffull,
+      0x4085ca72d17ed3ebull, 7, 0x80003u,
+      0xfed0000000000001ull, 7, 0x80003u },
+    { "product-exact-pos", 0x0020000000000000ull,
+      0x40861da04cbafe44ull, 7, 0x80003u,
+      0x7fc0000000000000ull, 7, 0x80003u },
+    { "product-exact-neg", 0x8020000000000000ull,
+      0x40861da04cbafe44ull, 7, 0x80003u,
+      0xffc0000000000000ull, 7, 0x80003u },
+    { "product-inexact-pos", 0x0020000000000001ull,
+      0x40861da04cbafe44ull, 7, 0x80003u,
+      0x7fbffffffffffffeull, 7, 0x80003u },
+    { "product-inexact-neg", 0x8020000000000001ull,
+      0x40861da04cbafe44ull, 7, 0x80003u,
+      0xffbffffffffffffeull, 7, 0x80003u },
+    { "product-last-pos", 0x0022ec13c9dd1861ull,
+      0x40861c48c19204c4ull, 7, 0x80003u,
+      0x7fbb0ee6072093ceull, 7, 0x80003u },
+    { "product-last-neg", 0x8022ec13c9dd1861ull,
+      0x40861c48c19204c4ull, 7, 0x80003u,
+      0xffbb0ee6072093ceull, 7, 0x80003u },
+    { "product-past-pos", 0x0022ec13c9dd1862ull,
+      0x40861c48c19204c4ull, 7, 0x80003u,
+      0x7fbb0ee6072093cdull, 7, 0x80003u },
+    { "product-past-neg", 0x8022ec13c9dd1862ull,
+      0x40861c48c19204c4ull, 7, 0x80003u,
+      0xffbb0ee6072093cdull, 7, 0x80003u },
 };
 
 typedef struct
@@ -484,8 +537,37 @@ static const GAMMA_FLOAT_ROW FloatRows[] =
     { "neg-normal-min", 0x80800000u,
       0x42aeac4fu, 0x42aeac4fu, 7, 0x80003u, 0x80003u, 1,
       0xfe800000u, 0xfe800000u, 7, 0x80003u, 0x80003u, 0 },
+    { "split-minus1-pos", 0x03bfffffu,
+      0x42a58b5du, 0x42a58b5du, 7, 0x80003u, 0x80003u, 1,
+      0x7b2aaaacu, 0x7b2aaaacu, 7, 0x80003u, 0x80003u, 0 },
+    { "split-minus1-neg", 0x83bfffffu,
+      0x42a58b5du, 0x42a58b5du, 7, 0x80003u, 0x80003u, 1,
+      0xfb2aaaacu, 0xfb2aaaacu, 7, 0x80003u, 0x80003u, 0 },
+    { "product-exact-pos", 0x01000000u,
+      0x42ad496bu, 0x42ad496bu, 7, 0x80003u, 0x80003u, 1,
+      0x7e000000u, 0x7e000000u, 7, 0x80003u, 0x80003u, 0 },
+    { "product-exact-neg", 0x81000000u,
+      0x42ad496bu, 0x42ad496bu, 7, 0x80003u, 0x80003u, 1,
+      0xfe000000u, 0xfe000000u, 7, 0x80003u, 0x80003u, 0 },
+    { "product-inexact-pos", 0x01000001u,
+      0x42ad496bu, 0x42ad496bu, 7, 0x80003u, 0x80003u, 1,
+      0x7dfffffeu, 0x7dfffffeu, 7, 0x80003u, 0x80003u, 0 },
+    { "product-inexact-neg", 0x81000001u,
+      0x42ad496bu, 0x42ad496bu, 7, 0x80003u, 0x80003u, 1,
+      0xfdfffffeu, 0xfdfffffeu, 7, 0x80003u, 0x80003u, 0 },
+    { "product-last-pos", 0x0117609eu,
+      0x42acf389u, 0x42acf389u, 7, 0x80003u, 0x80003u, 1,
+      0x7dd87731u, 0x7dd87731u, 7, 0x80003u, 0x80003u, 0 },
+    { "product-last-neg", 0x8117609eu,
+      0x42acf389u, 0x42acf389u, 7, 0x80003u, 0x80003u, 1,
+      0xfdd87731u, 0xfdd87731u, 7, 0x80003u, 0x80003u, 0 },
+    { "product-past-pos", 0x0117609fu,
+      0x42acf389u, 0x42acf389u, 7, 0x80003u, 0x80003u, 1,
+      0x7dd8772fu, 0x7dd8772fu, 7, 0x80003u, 0x80003u, 0 },
+    { "product-past-neg", 0x8117609fu,
+      0x42acf389u, 0x42acf389u, 7, 0x80003u, 0x80003u, 1,
+      0xfdd8772fu, 0xfdd8772fu, 7, 0x80003u, 0x80003u, 0 },
 };
-#endif
 
 START_TEST(gamma_fp)
 {
@@ -516,7 +598,7 @@ START_TEST(gamma_fp)
         else
             ok(DoubleBitsWithinUlp(Bits, Expected, 4), "lgamma %s returned bits 0x%I64x, expected within 4 ulp of 0x%I64x\n", Row->Name, Bits, Expected);
         ok(Error == Row->LgammaErrno, "lgamma %s errno %d, expected %d\n", Row->Name, Error, Row->LgammaErrno);
-        ok(Fp == Row->LgammaFp, "lgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->LgammaFp);
+        ok(Fp == ExpectedDoubleFp(Row->Input, Row->LgammaFp), "lgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, ExpectedDoubleFp(Row->Input, Row->LgammaFp));
 
         errno = 7;
         _clearfp();
@@ -528,7 +610,7 @@ START_TEST(gamma_fp)
         else
             ok(FloatBitsWithinUlp(FBits, Row->LgammafBits, 4), "lgammaf %s returned bits 0x%x, expected within 4 ulp of 0x%x\n", Row->Name, FBits, Row->LgammafBits);
         ok(Error == Row->LgammafErrno, "lgammaf %s errno %d, expected %d\n", Row->Name, Error, Row->LgammafErrno);
-        ok(Fp == Row->LgammafFp, "lgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->LgammafFp);
+        ok(Fp == ExpectedFloatFp(FloatUnbits(fx), Row->LgammafFp), "lgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, ExpectedFloatFp(FloatUnbits(fx), Row->LgammafFp));
 
         errno = 7;
         _clearfp();
@@ -545,7 +627,7 @@ START_TEST(gamma_fp)
         else
             ok(DoubleBitsWithinUlp(Bits, Expected, 4), "tgamma %s returned bits 0x%I64x, expected within 4 ulp of 0x%I64x\n", Row->Name, Bits, Expected);
         ok(Error == Row->TgammaErrno, "tgamma %s errno %d, expected %d\n", Row->Name, Error, Row->TgammaErrno);
-        ok(Fp == Row->TgammaFp, "tgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->TgammaFp);
+        ok(Fp == ExpectedDoubleFp(Row->Input, Row->TgammaFp), "tgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, ExpectedDoubleFp(Row->Input, Row->TgammaFp));
 
         errno = 7;
         _clearfp();
@@ -557,10 +639,9 @@ START_TEST(gamma_fp)
         else
             ok(FloatBitsWithinUlp(FBits, Row->TgammafBits, 4), "tgammaf %s returned bits 0x%x, expected within 4 ulp of 0x%x\n", Row->Name, FBits, Row->TgammafBits);
         ok(Error == Row->TgammafErrno, "tgammaf %s errno %d, expected %d\n", Row->Name, Error, Row->TgammafErrno);
-        ok(Fp == Row->TgammafFp, "tgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->TgammafFp);
+        ok(Fp == ExpectedFloatFp(FloatUnbits(fx), Row->TgammafFp), "tgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, ExpectedFloatFp(FloatUnbits(fx), Row->TgammafFp));
     }
 
-#if defined(_M_IX86) || defined(_M_AMD64)
     for (i = 0; i < ARRAYSIZE(DoubleBoundaryRows); i++)
     {
         const GAMMA_DOUBLE_BOUNDARY_ROW *Row = &DoubleBoundaryRows[i];
@@ -576,7 +657,7 @@ START_TEST(gamma_fp)
         Fp = _statusfp();
         ok(Bits == Row->LgammaBits, "lgamma %s returned bits 0x%I64x, expected 0x%I64x\n", Row->Name, Bits, Row->LgammaBits);
         ok(Error == Row->LgammaErrno, "lgamma %s errno %d, expected %d\n", Row->Name, Error, Row->LgammaErrno);
-        ok(Fp == Row->LgammaFp, "lgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->LgammaFp);
+        ok(Fp == ExpectedDoubleFp(Row->Input, Row->LgammaFp), "lgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, ExpectedDoubleFp(Row->Input, Row->LgammaFp));
 
         errno = 7;
         _clearfp();
@@ -585,7 +666,7 @@ START_TEST(gamma_fp)
         Fp = _statusfp();
         ok(Bits == Row->TgammaBits, "tgamma %s returned bits 0x%I64x, expected 0x%I64x\n", Row->Name, Bits, Row->TgammaBits);
         ok(Error == Row->TgammaErrno, "tgamma %s errno %d, expected %d\n", Row->Name, Error, Row->TgammaErrno);
-        ok(Fp == Row->TgammaFp, "tgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->TgammaFp);
+        ok(Fp == ExpectedDoubleFp(Row->Input, Row->TgammaFp), "tgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, ExpectedDoubleFp(Row->Input, Row->TgammaFp));
     }
 
     for (i = 0; i < ARRAYSIZE(FloatRows); i++)
@@ -604,10 +685,10 @@ START_TEST(gamma_fp)
         Fp = _statusfp();
 #ifdef _M_IX86
         Expected = Row->LgammaBits32;
-        ExpectedFp = Row->LgammaFp32;
+        ExpectedFp = ExpectedFloatFp(Row->Input, Row->LgammaFp32);
 #else
         Expected = Row->LgammaBits64;
-        ExpectedFp = Row->LgammaFp;
+        ExpectedFp = ExpectedFloatFp(Row->Input, Row->LgammaFp);
 #endif
         if (!Row->LgammaUlp)
             ok(Bits == Expected, "lgammaf %s returned bits 0x%x, expected 0x%x\n", Row->Name, Bits, Expected);
@@ -624,10 +705,10 @@ START_TEST(gamma_fp)
         Fp = _statusfp();
 #ifdef _M_IX86
         Expected = Row->TgammaBits32;
-        ExpectedFp = Row->TgammaFp32;
+        ExpectedFp = ExpectedFloatFp(Row->Input, Row->TgammaFp32);
 #else
         Expected = Row->TgammaBits64;
-        ExpectedFp = Row->TgammaFp;
+        ExpectedFp = ExpectedFloatFp(Row->Input, Row->TgammaFp);
 #endif
         if (!Row->TgammaUlp)
             ok(Bits == Expected, "tgammaf %s returned bits 0x%x, expected 0x%x\n", Row->Name, Bits, Expected);
@@ -636,5 +717,4 @@ START_TEST(gamma_fp)
         ok(Error == Row->TgammaErrno, "tgammaf %s errno %d, expected %d\n", Row->Name, Error, Row->TgammaErrno);
         ok(Fp == ExpectedFp, "tgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, ExpectedFp);
     }
-#endif
 }

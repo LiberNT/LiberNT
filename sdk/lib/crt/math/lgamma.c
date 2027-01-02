@@ -205,10 +205,18 @@ static double lgamma_core(double x, int *signgamp)
 	   magnitude bits 0x01147a004fd7e3ca, except that the exact split input
 	   0x0110000000000000 raises only denormal and inexact. The next input
 	   after the denormal limit raises only underflow and inexact; from
-	   0x01147a004fd7e3cc upward only inexact remains. */
+	   0x01147a004fd7e3cc upward only inexact remains. Where the flags come
+	   from the product, as on ARM64, it is the input times one minus the
+	   Euler-Mascheroni constant that underflows. */
 	{
 		uint64_t mag = u.i & 0x7fffffffffffffffULL;
-		if (mag == GAMMA_DOUBLE_SMALL_INPUT_UNDERFLOW_EXCEPTION)
+		if (GAMMA_SMALL_INPUT_FLAGS_FROM_PRODUCT) {
+			if (mag < GAMMA_DOUBLE_SMALL_INPUT_PRODUCT_LIMIT) {
+				volatile double product = x;
+				product *= GAMMA_SMALL_INPUT_FACTOR;
+			}
+		}
+		else if (mag == GAMMA_DOUBLE_SMALL_INPUT_UNDERFLOW_EXCEPTION)
 			raise_fp_flags(FE_DENORMAL | FE_INEXACT);
 		else if (mag != 0 && mag <= GAMMA_DOUBLE_SMALL_INPUT_DENORMAL_LIMIT)
 			raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW | FE_INEXACT);
@@ -357,7 +365,13 @@ float __cdecl lgammaf(float x)
 
 	if (mag > 0x7f800000U && GAMMA_FLOAT_NAN_INPUT_PASSTHROUGH)
 		return x;
-	if (mag == GAMMA_FLOAT_SMALL_INPUT_UNDERFLOW_EXCEPTION)
+	if (GAMMA_SMALL_INPUT_FLAGS_FROM_PRODUCT) {
+		if (mag < GAMMA_FLOAT_SMALL_INPUT_PRODUCT_LIMIT) {
+			volatile float product = x;
+			product *= (float)GAMMA_SMALL_INPUT_FACTOR;
+		}
+	}
+	else if (mag == GAMMA_FLOAT_SMALL_INPUT_UNDERFLOW_EXCEPTION)
 		raise_fp_flags(FE_DENORMAL | FE_INEXACT);
 	else if (mag != 0 && mag <= GAMMA_FLOAT_SMALL_INPUT_DENORMAL_LIMIT)
 		raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW | FE_INEXACT);
