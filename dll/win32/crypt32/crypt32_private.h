@@ -382,6 +382,16 @@ BOOL CRYPT_AsnEncodeNameOid(const char *Text, BYTE *Encoded, DWORD *EncodedSize)
 BOOL CRYPT_AutoResync(LONG *Enabled, PFN_CERT_STORE_PROV_CONTROL Control, HCERTSTOREPROV Provider);
 BOOL CRYPT_RegStartEnum(PFN_CERT_STORE_PROV_CONTROL Control, HCERTSTOREPROV Provider, const context_t *Prev);
 HCERTSTORE CRYPT_OpenMissingSystemStore(PCWSTR Name, DWORD Flags);
+
+typedef struct _NAME_TEXT
+{
+    PWSTR Text;
+    DWORD Length;
+    BOOL Encoded;
+    BOOL Empty;
+} NAME_TEXT, *PNAME_TEXT;
+
+BOOL CRYPT_GetValueText(const CERT_RDN_ATTR *Attribute, PNAME_TEXT Value);
 #endif
 WINECRYPT_CERTSTORE *CRYPT_RegOpenStore(HCRYPTPROV hCryptProv, DWORD dwFlags,
  const void *pvPara);

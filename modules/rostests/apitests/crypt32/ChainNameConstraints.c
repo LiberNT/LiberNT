@@ -514,10 +514,34 @@ CreateEngine(
 
 static
 VOID
+CheckForm(
+    _In_ HCERTCHAINENGINE Engine,
+    _In_ HCERTSTORE Store,
+    _In_reads_bytes_(Size) const BYTE *Certificate,
+    _In_ DWORD Size,
+    _In_ DWORD Error,
+    _In_opt_ PCWSTR Host)
+{
+    PCCERT_CHAIN_CONTEXT Chain = BuildChain(Engine, Store, Certificate, Size);
+
+    if (!Chain)
+        return;
+    ok(Chain->TrustStatus.dwErrorStatus == Error, "chain error 0x%lx, expected 0x%lx\n",
+       Chain->TrustStatus.dwErrorStatus, Error);
+    ok(Chain->rgpChain[0]->cElement == 3, "%lu elements\n", Chain->rgpChain[0]->cElement);
+    if (Chain->rgpChain[0]->cElement == 3)
+        ok(Chain->rgpChain[0]->rgpElement[1]->TrustStatus.dwErrorStatus == Error, "issuer error 0x%lx\n",
+           Chain->rgpChain[0]->rgpElement[1]->TrustStatus.dwErrorStatus);
+    if (Host)
+        CheckServerName(Chain, Host, Error ? CERT_E_CN_NO_MATCH : NO_ERROR);
+    CertFreeCertificateChain(Chain);
+}
+
+static
+VOID
 TestConstraintForms(VOID)
 {
     HCERTCHAINENGINE Engine = CreateEngine(FormRoot, sizeof(FormRoot));
-    PCCERT_CHAIN_CONTEXT Chain;
     HCERTSTORE Store;
     ULONG i;
 
@@ -528,19 +552,17 @@ TestConstraintForms(VOID)
     for (i = 0; i < ARRAYSIZE(FormCases); i++)
     {
         winetest_push_context("%s", FormCases[i].Name);
-        Chain = BuildChain(Engine, Store, FormCases[i].Certificate, FormCases[i].Size);
-        if (Chain)
-        {
-            ok(Chain->TrustStatus.dwErrorStatus == FormCases[i].Error, "chain error 0x%lx, expected 0x%lx\n",
-               Chain->TrustStatus.dwErrorStatus, FormCases[i].Error);
-            ok(Chain->rgpChain[0]->cElement == 3, "%lu elements\n", Chain->rgpChain[0]->cElement);
-            if (Chain->rgpChain[0]->cElement == 3)
-                ok(Chain->rgpChain[0]->rgpElement[1]->TrustStatus.dwErrorStatus == FormCases[i].Error,
-                   "issuer error 0x%lx\n", Chain->rgpChain[0]->rgpElement[1]->TrustStatus.dwErrorStatus);
-            if (FormCases[i].Host)
-                CheckServerName(Chain, FormCases[i].Host, FormCases[i].Error ? CERT_E_CN_NO_MATCH : NO_ERROR);
-            CertFreeCertificateChain(Chain);
-        }
+        CheckForm(Engine, Store, FormCases[i].Certificate, FormCases[i].Size, FormCases[i].Error, FormCases[i].Host);
+        winetest_pop_context();
+    }
+    /* Windows 11 calls such a name an invalid constraint, LiberNT counts it as excluded and not permitted */
+    for (i = 0; i < ARRAYSIZE(FormUndecodable); i++)
+    {
+        winetest_push_context("%s", FormUndecodable[i].Name);
+        CheckForm(Engine, Store, FormUndecodable[i].Certificate, FormUndecodable[i].Size,
+                  is_reactos() ? FormUndecodable[i].Error
+                               : CERT_TRUST_INVALID_EXTENSION | CERT_TRUST_INVALID_NAME_CONSTRAINTS,
+                  NULL);
         winetest_pop_context();
     }
     CertFreeCertificateChainEngine(Engine);

@@ -934,6 +934,70 @@ static BOOL ip_address_matches(const CRYPT_DATA_BLOB *constraint,
     return match;
 }
 
+#ifdef __LIBERNT__
+/* Strings are compared as text whatever type stores them, other values by type and bytes */
+static BOOL name_has_attribute(const CERT_NAME_INFO *name,
+ const CERT_RDN_ATTR *wanted, BOOL unreadable)
+{
+    NAME_TEXT text, value;
+    BOOL match = FALSE;
+    DWORD i, j;
+
+    if (!CRYPT_GetValueText(wanted, &text))
+        return unreadable;
+    for (i = 0; !match && i < name->cRDN; i++)
+        for (j = 0; !match && j < name->rgRDN[i].cRDNAttr; j++)
+        {
+            const CERT_RDN_ATTR *attr = &name->rgRDN[i].rgRDNAttr[j];
+
+            if (strcmp(attr->pszObjId, wanted->pszObjId))
+                continue;
+            if (text.Encoded)
+                match = attr->dwValueType == wanted->dwValueType &&
+                 attr->Value.cbData == wanted->Value.cbData &&
+                 (!wanted->Value.cbData || !memcmp(attr->Value.pbData,
+                 wanted->Value.pbData, wanted->Value.cbData));
+            else if (text.Empty)
+                match = TRUE;
+            else if (!CRYPT_GetValueText(attr, &value))
+                match = unreadable;
+            else
+            {
+                match = !value.Encoded && value.Length == text.Length &&
+                 (!text.Length || CompareStringOrdinal(value.Text, value.Length,
+                 text.Text, text.Length, TRUE) == CSTR_EQUAL);
+                CryptMemFree(value.Text);
+            }
+        }
+    CryptMemFree(text.Text);
+    return match;
+}
+
+/* unreadable is the result for a name that cannot be decoded */
+static BOOL directory_name_matches(const CERT_NAME_BLOB *constraint,
+ const CERT_NAME_BLOB *name, BOOL unreadable)
+{
+    CERT_NAME_INFO *constraintName, *subjectName;
+    BOOL match = unreadable;
+    DWORD size, i, j;
+
+    if (!CryptDecodeObjectEx(X509_ASN_ENCODING, X509_NAME, constraint->pbData,
+     constraint->cbData, CRYPT_DECODE_ALLOC_FLAG, NULL, &constraintName, &size))
+        return unreadable;
+    if (CryptDecodeObjectEx(X509_ASN_ENCODING, X509_NAME, name->pbData,
+     name->cbData, CRYPT_DECODE_ALLOC_FLAG, NULL, &subjectName, &size))
+    {
+        match = TRUE;
+        for (i = 0; match && i < constraintName->cRDN; i++)
+            for (j = 0; match && j < constraintName->rgRDN[i].cRDNAttr; j++)
+                match = name_has_attribute(subjectName,
+                 &constraintName->rgRDN[i].rgRDNAttr[j], unreadable);
+        LocalFree(subjectName);
+    }
+    LocalFree(constraintName);
+    return match;
+}
+#else
 static BOOL directory_name_matches(const CERT_NAME_BLOB *constraint,
  const CERT_NAME_BLOB *name)
 {
@@ -955,6 +1019,7 @@ static BOOL directory_name_matches(const CERT_NAME_BLOB *constraint,
     }
     return match;
 }
+#endif
 
 static BOOL alt_name_matches(const CERT_ALT_NAME_ENTRY *name,
  const CERT_ALT_NAME_ENTRY *constraint, DWORD *trustErrorStatus, BOOL *present)
@@ -984,8 +1049,13 @@ static BOOL alt_name_matches(const CERT_ALT_NAME_ENTRY *name,
              &name->IPAddress, trustErrorStatus);
             break;
         case CERT_ALT_NAME_DIRECTORY_NAME:
+#ifdef __LIBERNT__
+            match = directory_name_matches(&constraint->DirectoryName,
+             &name->DirectoryName, !present);
+#else
             match = directory_name_matches(&constraint->DirectoryName,
              &name->DirectoryName);
+#endif
             break;
         default:
             ERR("name choice %ld unsupported in this context\n",
@@ -1237,7 +1307,11 @@ static void compare_subject_with_constraints(const CERT_NAME_BLOB *subjectName,
          &nameConstraints->rgExcludedSubtree[i].Base;
 
         if (constraint->dwAltNameChoice == CERT_ALT_NAME_DIRECTORY_NAME &&
+#ifdef __LIBERNT__
+         directory_name_matches(&constraint->DirectoryName, subjectName, TRUE))
+#else
          directory_name_matches(&constraint->DirectoryName, subjectName))
+#endif
         {
             TRACE_(chain)("subject name is excluded\n");
             *trustErrorStatus |=
@@ -1262,8 +1336,13 @@ static void compare_subject_with_constraints(const CERT_NAME_BLOB *subjectName,
             if (constraint->dwAltNameChoice == CERT_ALT_NAME_DIRECTORY_NAME)
             {
                 hasDirectoryConstraint = TRUE;
+#ifdef __LIBERNT__
+                match = directory_name_matches(&constraint->DirectoryName,
+                 subjectName, FALSE);
+#else
                 match = directory_name_matches(&constraint->DirectoryName,
                  subjectName);
+#endif
             }
         }
         if (hasDirectoryConstraint && !match)
