@@ -269,6 +269,78 @@ BasepRunBatchFile(
     return TRUE;
 }
 
+#ifdef _WIN64
+static
+BOOL
+BasepTryRunNtvdm64(
+    _Inout_ PBASEP_PROGRAM Program)
+{
+    WCHAR System[MAX_PATH], VdmExe[MAX_PATH + 16];
+    PCWSTR AppPath, ExtraArgs = NULL;
+    PWSTR CommandLine;
+    UINT Length;
+
+    Length = GetSystemDirectoryW(System, RTL_NUMBER_OF(System));
+    if (!Length || Length >= MAX_PATH - 16)
+        return FALSE;
+
+    wcscpy(VdmExe, System);
+    if (VdmExe[Length - 1] != L'\\')
+        wcscat(VdmExe, L"\\");
+    wcscat(VdmExe, L"ntvdm64.exe");
+
+    if (GetFileAttributesW(VdmExe) == INVALID_FILE_ATTRIBUTES)
+        return FALSE;
+
+    AppPath = Program->Application ? Program->Application : Program->Path;
+    if (!AppPath)
+        return FALSE;
+
+    if (Program->CommandLine && *Program->CommandLine)
+    {
+        PCWSTR p = Program->CommandLine;
+        while (*p == L' ' || *p == L'\t') p++;
+        if (*p == L'"')
+        {
+            p++;
+            while (*p && *p != L'"') p++;
+            if (*p == L'"') p++;
+        }
+        else
+        {
+            while (*p && *p != L' ' && *p != L'\t') p++;
+        }
+        while (*p == L' ' || *p == L'\t') p++;
+        if (*p)
+            ExtraArgs = p;
+    }
+
+    {
+        const PCWSTR Parts[] =
+        {
+            L"\"", VdmExe, L"\" --app \"", AppPath, L"\"",
+            ExtraArgs ? L" --cmd \"" : L"",
+            ExtraArgs ? ExtraArgs : L"",
+            ExtraArgs ? L"\"" : L""
+        };
+
+        CommandLine = BasepJoinStrings(RTL_NUMBER_OF(Parts), Parts);
+    }
+    if (!CommandLine)
+        return FALSE;
+    if (wcslen(CommandLine) > BASEP_MAXIMUM_COMMAND_LINE)
+    {
+        RtlFreeHeap(RtlGetProcessHeap(), 0, CommandLine);
+        return FALSE;
+    }
+
+    BasepReplaceCommandLine(Program, CommandLine);
+    BasepForgetProgram(Program);
+    Program->Shell = TRUE;
+    return TRUE;
+}
+#endif
+
 /* Reads the image options of the program. Replaced tells that its debugger is to be run instead of it */
 static
 BOOL
@@ -499,6 +571,21 @@ BasepOpenProcessProgram(
             Replaced = TRUE;
             continue;
         }
+#ifdef _WIN64
+        if (!Program->Shell &&
+            ((Status == STATUS_INVALID_IMAGE_PROTECT) ||
+             (Status == STATUS_INVALID_IMAGE_NE_FORMAT) ||
+             (Status == STATUS_INVALID_IMAGE_WIN_16) ||
+             ((Status == STATUS_INVALID_IMAGE_NOT_MZ) && BasepIsDosProgramName(&Program->NtName))) &&
+            !BasepIsEmptyHeader(Program->File))
+        {
+            if (BasepTryRunNtvdm64(Program))
+            {
+                Replaced = TRUE;
+                continue;
+            }
+        }
+#endif
         if (!NT_SUCCESS(Status))
         {
             SetLastError(BasepImageError(Program, Status));
