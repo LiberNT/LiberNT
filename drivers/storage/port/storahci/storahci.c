@@ -1658,6 +1658,29 @@ AhciExecuteScsi(
 
 static
 BOOLEAN
+AhciSrbIsActive(
+    _In_ PAHCI_ADAPTER Adapter,
+    _In_opt_ PSCSI_REQUEST_BLOCK Srb)
+{
+    ULONG i;
+
+    if (Srb == NULL)
+        return FALSE;
+
+    for (i = 0; i < AHCI_MAX_PORTS; i++)
+    {
+        PAHCI_PORT Port = &Adapter->Ports[i];
+
+        if ((Adapter->PortsImplemented & (1u << i)) &&
+            Port->ActiveKind != AhciCommandIdle &&
+            Port->ActiveSrb == Srb)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
+BOOLEAN
 NTAPI
 AhciHwStartIo(
     _In_ PVOID DeviceExtension,
@@ -1705,9 +1728,20 @@ AhciHwStartIo(
             AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
             break;
 
+        case SRB_FUNCTION_ABORT_COMMAND:
+            /*
+             * Storport names the request to abort through NextSrb. A target that is
+             * still active cannot be cancelled by this miniport; a target that has
+             * already finished completes the abort with success.
+             */
+            if (Srb->NextSrb != NULL && !AhciSrbIsActive(Adapter, Srb->NextSrb))
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
+            else
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_ABORT_FAILED);
+            break;
+
         case SRB_FUNCTION_PNP:
         case SRB_FUNCTION_POWER:
-        case SRB_FUNCTION_ABORT_COMMAND:
             AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
             break;
 
