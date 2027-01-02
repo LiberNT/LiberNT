@@ -2123,6 +2123,7 @@
 @ cdecl qsort(ptr long long ptr)
 @ cdecl sin(double)
 @ varargs sprintf(ptr str)
+@ varargs sprintf_s(ptr long str)
 @ cdecl sqrt(double)
 @ varargs sscanf(str str)
 @ varargs sscanf_s(str str)

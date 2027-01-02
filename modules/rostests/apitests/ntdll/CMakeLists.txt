@@ -158,6 +158,7 @@ list(APPEND SOURCE
     NtCreateFile.c
     NtDeleteReadOnly.c
     NtCreateTrailingSlash.c
+    SecurePrintf.c
     NtCreateKey.c
     NtCreateKeyCached.c
     NtCreateNamedPipeFile.c
