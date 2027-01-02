@@ -247,6 +247,88 @@ CleanupDirs(VOID)
         RemoveTree(LogDir);
 }
 
+START_TEST(exitcode)
+{
+    CMD_RESULT Result, Help;
+    static const PCSTR Requests[] = { " /?", " /b /?", " /b 1 /?", " /?x" };
+    CHAR Text[512];
+    SIZE_T Index;
+    static const struct
+    {
+        PCSTR Operand;
+        DWORD Batch;
+        DWORD Direct;
+    } Cases[] =
+    {
+        { "", 7, 7 },
+        { " /b", 0, 7 },
+        { " /B 0", 0, 0 },
+        { " /b 3", 3, 3 },
+        { " /b -7", (DWORD)-7, (DWORD)-7 },
+        { " /B7", 7, 7 },
+        { " /B-1", MAXDWORD, MAXDWORD },
+        { " /b 012", 12, 12 },
+        { " /b 0x12", 0, 0 },
+        { " /b 42x", 42, 42 },
+        { " /b \"12\"", 0, 7 },
+        { " /b /b 6", 0, 7 },
+        { " /b /q 7", 0, 7 },
+        { " /b;4", 0, 7 },
+        { " /b 3 4", 3, 3 },
+        { " 2147483648", 0x80000000, 0x80000000 },
+        { " 4294967295", MAXDWORD, MAXDWORD },
+        { " /b 2147483648", 0x80000000, 0x80000000 },
+        { " /b 4294967295", MAXDWORD, MAXDWORD },
+        { " /b 99999999999", 1215752191, 1215752191 },
+        { " -2147483649", 2147483647, 2147483647 },
+        { " 4294967296", 0, 0 },
+    };
+    if (!SetupDirs("e"))
+        return;
+
+    if (!RunCmd("exit /?", NULL, &Help))
+    {
+        CleanupDirs();
+        return;
+    }
+    ok(*Help.Out, "exit /? printed no help\n");
+    ok(!*Help.Err, "exit /? wrote %s to stderr\n", Help.Err);
+    ok(Help.Exit == 1, "exit /? returned %lu\n", Help.Exit);
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+        ok(strstr(Help.Out, "EXIT [/B] [exitCode]") || strstr(Help.Out, "EXIT terminates the current command session"),
+           "exit /? printed %s\n", Help.Out);
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        StringCbPrintfA(Text, sizeof(Text), "@echo off\r\ncmd /d /c exit 7\r\nexit%s\r\necho continued\r\n",
+                        Cases[Index].Operand);
+        WriteText("quit.cmd", Text);
+        CheckCmd("quit.cmd", NULL, "", "", Cases[Index].Batch);
+        StringCbPrintfA(Text, sizeof(Text), "cmd /d /c exit 7 & exit%s", Cases[Index].Operand);
+        CheckCmd(Text, NULL, "", "", Cases[Index].Direct);
+    }
+    WriteText("quit.cmd", "@echo off\r\ncall :sub\r\necho after=%errorlevel%\r\nexit /b 0\r\n"
+              ":sub\r\nexit /B23\r\necho unreachable\r\n");
+    CheckCmd("quit.cmd", NULL, "after=23\r\n", "", 0);
+    CheckCmd("cmd /d /c exit 3 & exit /B7", NULL, "", "", 7);
+
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        StringCbPrintfA(Text, sizeof(Text), "@echo off\r\ncmd /d /c exit 7\r\nexit%s\r\n"
+                        "echo after=%%errorlevel%%\r\nexit /b 0\r\n", Requests[Index]);
+        WriteText("quit.cmd", Text);
+        if (RunCmd("quit.cmd", NULL, &Result))
+        {
+            ok(strstr(Result.Out, Help.Out) != NULL, "exit%s printed %s\n", Requests[Index], Result.Out);
+            ok(strstr(Result.Out, "after=7\r\n") != NULL, "exit%s changed the status: %s\n",
+               Requests[Index], Result.Out);
+            ok(!*Result.Err, "exit%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 0, "exit%s returned %lu\n", Requests[Index], Result.Exit);
+        }
+    }
+    CleanupDirs();
+}
+
 START_TEST(copy)
 {
     CHAR Expected[(MAX_PATH + 16) * 11];
