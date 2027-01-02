@@ -69,8 +69,8 @@ Check(GUARDED *Array, const char *Name, const char *Call, const char *What)
         Before += Array->Base[i] != PATTERN;
         After += Array->Base[Array->Size - 1 - i] != PATTERN;
     }
-    ok(Before == 0, "%s, %s: %Iu bytes in front of %s changed\n", Name, Call, Before, What);
-    ok(After == 0, "%s, %s: %Iu bytes behind %s changed\n", Name, Call, After, What);
+    ok(Before == 0, "%s, %s: %Iu bytes in front of %s changed\n", Name, Call, (size_t)Before, What);
+    ok(After == 0, "%s, %s: %Iu bytes behind %s changed\n", Name, Call, (size_t)After, What);
     HeapFree(GetProcessHeap(), 0, Array->Base);
 }
 

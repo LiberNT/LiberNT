@@ -127,9 +127,9 @@ static VOID TestMessages(HWND hWnd, BOOL Own)
         ok(Calls == s_Messages[i].Delivered, "%s, %s %Iu: %ld calls\n", Whose, s_Messages[i].Name,
            s_Messages[i].wParam, Calls);
         ok(Sent == (s_Messages[i].Delivered || (Own && s_Messages[i].OwnReturns)), "%s, %s %Iu: returned %Id\n", Whose, s_Messages[i].Name,
-           s_Messages[i].wParam, Sent);
+           s_Messages[i].wParam, (INT_PTR)Sent);
         ok(Result == (s_Messages[i].Delivered ? ANSWER : 0), "%s, %s %Iu: result %Iu\n", Whose, s_Messages[i].Name,
-           s_Messages[i].wParam, Result);
+           s_Messages[i].wParam, (size_t)Result);
         ok(Error == (s_Messages[i].Error ? s_Messages[i].Error : 0xdeadbeef), "%s, %s %Iu: error %lu\n", Whose, s_Messages[i].Name, s_Messages[i].wParam, Error);
     }
 }
@@ -183,8 +183,8 @@ static VOID TestCopyData(HWND hWnd, BOOL Own)
             Error = GetLastError();
             s_Msg = 0;
             ok(s_Calls == Copies[i].Readable, "%s, copy %lu: %ld calls\n", Whose, i, s_Calls);
-            ok(Sent == (Own || Copies[i].Readable), "%s, copy %lu: returned %Id\n", Whose, i, Sent);
-            ok(Result == (Copies[i].Readable ? ANSWER : 0), "%s, copy %lu: result %Iu\n", Whose, i, Result);
+            ok(Sent == (Own || Copies[i].Readable), "%s, copy %lu: returned %Id\n", Whose, i, (INT_PTR)Sent);
+            ok(Result == (Copies[i].Readable ? ANSWER : 0), "%s, copy %lu: result %Iu\n", Whose, i, (size_t)Result);
             ok(Error == 0xdeadbeef, "%s, copy %lu: error %lu\n", Whose, i, Error);
         }
 
@@ -197,7 +197,7 @@ static VOID TestCopyData(HWND hWnd, BOOL Own)
         Error = GetLastError();
         s_Msg = 0;
         ok(s_Calls == 0, "%s, short text buffer: %ld calls\n", Whose, s_Calls);
-        ok(Sent == 0, "%s, short text buffer: returned %Id\n", Whose, Sent);
+        ok(Sent == 0, "%s, short text buffer: returned %Id\n", Whose, (INT_PTR)Sent);
         ok(Error == 0xdeadbeef, "%s, short text buffer: error %lu\n", Whose, Error);
     }
     VirtualFree(Pages, 0, MEM_RELEASE);

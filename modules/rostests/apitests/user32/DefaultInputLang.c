@@ -25,7 +25,7 @@ START_TEST(DefaultInputLang)
     ok(SystemParametersInfoW(SPI_GETDEFAULTINPUTLANG, 0, &Result.Layout, 0),
        "SPI_GETDEFAULTINPUTLANG failed %lu\n", GetLastError());
     ok(Result.Layout != NULL, "no default input language\n");
-    ok(Result.After == (ULONG_PTR)0x5A5A5A5A5A5A5A5AULL, "the write ran past the HKL: %Ix\n", Result.After);
+    ok(Result.After == (ULONG_PTR)0x5A5A5A5A5A5A5A5AULL, "the write ran past the HKL: %Ix\n", (size_t)Result.After);
 
     Count = GetKeyboardLayoutList(RTL_NUMBER_OF(Layouts), Layouts);
     ok(Count > 0, "GetKeyboardLayoutList returned %d\n", Count);

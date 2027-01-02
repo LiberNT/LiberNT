@@ -206,7 +206,7 @@ TestMenus(void)
 static VOID CALLBACK
 SendCallback(HWND hwnd, UINT Message, ULONG_PTR Data, LRESULT Result)
 {
-    ok(Message == WM_APP && Data == 7, "message %x, data %Iu\n", Message, Data);
+    ok(Message == WM_APP && Data == 7, "message %x, data %Iu\n", Message, (size_t)Data);
     s_CallbackWindow = hwnd;
     s_Callbacks++;
 }
