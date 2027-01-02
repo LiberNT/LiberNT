@@ -263,6 +263,7 @@ search_lfind.c
     _wcsnicoll_l.c
     gmtime32.c
     itoa_boundary.c
+    gamma_fp.c
     heap_alloc.c
     heap_base.c
     heap_handle_check.c
