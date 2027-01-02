@@ -5,6 +5,12 @@
 #if defined(_MSC_VER) || defined(__clang__)
 /* FIXME: https://llvm.org/bugs/show_bug.cgi?id=10212 */
 #define DECLSPEC_HOTPATCH
+#elif defined(__has_attribute)
+#if __has_attribute(__ms_hook_prologue__)
+#define DECLSPEC_HOTPATCH __attribute__((__ms_hook_prologue__))
+#else
+#define DECLSPEC_HOTPATCH
+#endif
 #else
 #define DECLSPEC_HOTPATCH __attribute__((__ms_hook_prologue__))
 #endif

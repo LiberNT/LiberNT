@@ -194,6 +194,14 @@ _getcwd(
     _In_ int _FileHandle,
     _In_ long _Size);
 
+  _Check_return_
+  _CRTIMP
+  errno_t
+  __cdecl
+  _chsize_s(
+    _In_ int _FileHandle,
+    _In_ __int64 _Size);
+
   _Check_return_opt_
   _CRTIMP
   int

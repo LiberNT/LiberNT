@@ -311,6 +311,29 @@ struct thunkCode
 static_assert(sizeof(thunkCode) == 40, "PowerPC ATL thunk layout changed");
 #pragma pack(pop)
 
+#elif defined(_M_ALPHA64) || defined(_M_ALPHA)
+#pragma pack(push, 8)
+struct thunkCode
+{
+    ULONG m_code[4];
+    ULONG64 m_this;
+    ULONG64 m_proc;
+
+    void
+    Init(WNDPROC proc, void *pThis)
+    {
+        m_code[0] = 0xa61b0010; /* ldq $16, 16($27) (m_this) */
+        m_code[1] = 0xa77b0018; /* ldq $27, 24($27) (m_proc) */
+        m_code[2] = 0x6bfb0000; /* jmp $31, ($27), 0 */
+        m_code[3] = 0x47ff041f; /* nop */
+        m_this = (ULONG64)(ULONG_PTR)pThis;
+        m_proc = (ULONG64)(ULONG_PTR)proc;
+        FlushInstructionCache(GetCurrentProcess(), this, sizeof(thunkCode));
+    }
+};
+static_assert(sizeof(thunkCode) == 32, "Alpha64 ATL thunk layout changed");
+#pragma pack(pop)
+
 #else
 #error ARCH not supported
 #endif

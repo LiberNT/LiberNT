@@ -7,6 +7,8 @@ $if (_WDMDDK_)
 $include(arm64/kelayout.h)
 #elif defined(_M_RISCV64)
 $include(riscv64/kelayout.h)
+#elif defined(_M_ALPHA64)
+#define KERNEL_LAYOUT_WIN11_ARM64
 #endif
 
 typedef UCHAR KIRQL, *PKIRQL;
@@ -1354,6 +1356,8 @@ $if (_NTDDK_ || _WINNT_)
 
 #if defined(_M_RISCV64)
 $include(riscv64/ketypes.h)
+#elif defined(_M_ALPHA64)
+#include <xdk/alpha/ketypes.h>
 #elif defined(_M_PPC)
 $include(ppc/ketypes.h)
 #endif

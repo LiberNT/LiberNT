@@ -843,6 +843,10 @@ function(set_module_type MODULE TYPE)
         set_target_properties(${MODULE} PROPERTIES SUFFIX ".cpl")
     endif()
 
+    if(ARCH STREQUAL "alpha" AND NOT ${TYPE} STREQUAL kernel AND NOT ${TYPE} STREQUAL module)
+        target_link_libraries(${MODULE} alpha_otsdiv)
+    endif()
+
     # Do compiler specific stuff
     set_module_type_toolchain(${MODULE} ${TYPE})
 endfunction()

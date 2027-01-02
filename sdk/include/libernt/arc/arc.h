@@ -750,10 +750,14 @@ typedef struct _IA64_LOADER_BLOCK
     ULONG PlaceHolder;
 } IA64_LOADER_BLOCK, *PIA64_LOADER_BLOCK;
 
+#if defined(_ALPHA64_) || defined(_M_ALPHA64)
+#include <reactos/alpha/loader.h>
+#else
 typedef struct _ALPHA_LOADER_BLOCK
 {
     ULONG PlaceHolder;
 } ALPHA_LOADER_BLOCK, *PALPHA_LOADER_BLOCK;
+#endif
 
 typedef struct _I386_LOADER_BLOCK
 {

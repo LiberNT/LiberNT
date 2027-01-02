@@ -1821,6 +1821,9 @@ RtlUnwindEx(
 
 #elif defined(_PPC_)
 $include(ppc/ketypes.h)
+#elif defined(_M_ALPHA64)
+#include <xdk/alpha/ketypes.h>
+#include <xdk/alpha/rtltypes.h>
 #elif defined(_ALPHA_)
 #define CONTEXT_ALPHA    0x20000
 #define CONTEXT_CONTROL    (CONTEXT_ALPHA|1L)
@@ -4246,11 +4249,13 @@ typedef IMAGE_LOAD_CONFIG_DIRECTORY32 IMAGE_LOAD_CONFIG_DIRECTORY;
 typedef PIMAGE_LOAD_CONFIG_DIRECTORY32 PIMAGE_LOAD_CONFIG_DIRECTORY;
 #endif
 
+#ifndef _IMAGE_RUNTIME_FUNCTION_ENTRY_DEFINED
 typedef struct _IMAGE_RUNTIME_FUNCTION_ENTRY {
   DWORD BeginAddress;
   DWORD EndAddress;
   DWORD UnwindInfoAddress;
 } IMAGE_RUNTIME_FUNCTION_ENTRY, *PIMAGE_RUNTIME_FUNCTION_ENTRY;
+#endif
 
 typedef struct _IMAGE_DEBUG_DIRECTORY {
   DWORD Characteristics;
@@ -5652,6 +5657,8 @@ FORCEINLINE PVOID GetCurrentFiber(VOID)
     return (PVOID)__readgsqword(FIELD_OFFSET(NT_TIB, FiberData));
 #endif
 }
+#elif defined(_M_ALPHA64)
+#include <xdk/alpha/winnt.h>
 #elif defined (_M_ARM)
 #define CP15_PMSELR      15, 0,  9, 12, 5
 #define CP15_PMXEVCNTR   15, 0,  9, 13, 2
@@ -5737,6 +5744,9 @@ DbgRaiseAssertionFailure(VOID)
 #define YieldProcessor() __asm__ __volatile__("nop");
 #elif defined(_M_MIPS)
 #define YieldProcessor() __asm__ __volatile__("nop");
+#elif defined(_M_ALPHA64)
+#define YieldProcessor __alpha_yield_processor
+#define DbgRaiseAssertionFailure __alpha_raise_assertion_failure
 #elif defined(_M_ARM)
 #define YieldProcessor __yield
 #elif _VCRT_ARM64_INTRINSICS

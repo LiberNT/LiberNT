@@ -725,16 +725,16 @@ KiReadSystemTime(
 {
     LARGE_INTEGER Time;
 
-#ifdef _WIN64
+#if defined(_WIN64) && !defined(_ALPHA64_)
     /* Do a single atomic read */
     Time.QuadPart = *(volatile LONG64*)SystemTime;
 #else
     /* Read in a loop until we get a match */
     for (;;)
     {
-        Time.HighPart = SystemTime->High1Time;
-        Time.LowPart = SystemTime->LowPart;
-        if (Time.HighPart == SystemTime->High2Time)
+        Time.HighPart = ReadAcquire(&SystemTime->High1Time);
+        Time.LowPart = (ULONG)ReadAcquire((volatile const LONG *)&SystemTime->LowPart);
+        if (Time.HighPart == ReadAcquire(&SystemTime->High2Time))
             break;
         YieldProcessor();
     }
@@ -763,7 +763,7 @@ KiWriteSystemTime(
     _Out_ volatile KSYSTEM_TIME *SystemTime,
     _In_ LARGE_INTEGER NewTime)
 {
-#ifdef _WIN64
+#if defined(_WIN64) && !defined(_ALPHA64_)
     /* Update High2Time first to indicate an update in progress. Release
        ordering publishes the previous value before it on weakly ordered
        processors; x86 stores are already ordered. */
@@ -777,11 +777,11 @@ KiWriteSystemTime(
     WriteRelease64((volatile LONG64 *)SystemTime, NewTime.QuadPart);
 #else
     /* Update High2Time first to indicate an update in progress */
-    SystemTime->High2Time = NewTime.HighPart;
+    WriteRelease(&SystemTime->High2Time, NewTime.HighPart);
 
     /* Update low part, then high part to allow readers detect partial updates. */
-    SystemTime->LowPart = NewTime.LowPart;
-    SystemTime->High1Time = NewTime.HighPart;
+    WriteRelease((volatile LONG *)&SystemTime->LowPart, (LONG)NewTime.LowPart);
+    WriteRelease(&SystemTime->High1Time, NewTime.HighPart);
 #endif
 }
 

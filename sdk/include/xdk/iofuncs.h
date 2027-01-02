@@ -742,9 +742,13 @@ WRITE_REGISTER_NOFENCE_BUFFER_ULONG(
 
 #endif /* _M_ARM */
 
-#if defined(_M_RISCV64) && !defined(NO_PORT_MACROS)
+#if (defined(_M_RISCV64) || defined(_M_ALPHA64)) && !defined(NO_PORT_MACROS)
 /* Order each register access against all memory and I/O accesses around it. */
+#if defined(_M_ALPHA64)
+#define _RISCV64_REGISTER_FENCE() __asm__ __volatile__("mb" ::: "memory")
+#else
 #define _RISCV64_REGISTER_FENCE() __asm__ __volatile__("fence iorw, iorw" ::: "memory")
+#endif
 
 FORCEINLINE
 UCHAR

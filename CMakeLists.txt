@@ -34,7 +34,7 @@ set(CMAKE_CXX_STANDARD 11)
 
 # check that the ARCH (target architecture) variable is defined
 if(NOT ARCH)
-    message(FATAL_ERROR "Target architecture (ARCH) is not defined. Please, choose one of: i386, amd64, arm, arm64, riscv64, ppc")
+    message(FATAL_ERROR "Target architecture (ARCH) is not defined. Please, choose one of: i386, amd64, arm, arm64, riscv64, ppc, alpha")
 endif()
 # Now the ARCH variable will be in lowercase.
 # It is needed because STREQUAL comparison
@@ -44,7 +44,7 @@ endif()
 string(TOLOWER ${ARCH} ARCH)
 
 # set possible values for cmake GUI
-set_property(CACHE ARCH PROPERTY STRINGS "i386" "amd64" "arm" "arm64" "riscv64" "ppc")
+set_property(CACHE ARCH PROPERTY STRINGS "i386" "amd64" "arm" "arm64" "riscv64" "ppc" "alpha")
 
 # Alternative WinNT-compatible architecture string
 if(ARCH STREQUAL "i386")
@@ -312,6 +312,9 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
         # Clang defines _M_RISCV64 with the Microsoft-compatible value (100).
         add_compile_definitions(_RISCV64_ _WIN64)
         set(ARCH_64BIT TRUE)
+    elseif(ARCH STREQUAL "alpha")
+        add_compile_definitions(_ALPHA_ _ALPHA64_ _WIN64)
+        set(ARCH_64BIT TRUE)
     elseif(ARCH STREQUAL "ppc")
         # Clang defines _M_PPC with the Microsoft-compatible CPU value.
         add_compile_definitions(_PPC_ WIN32)
@@ -377,6 +380,7 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
 
     include_directories(
         sdk/include
+        sdk/include/crt/${ARCH}
         sdk/include/crt
         sdk/include/ddk
         sdk/include/ndk
