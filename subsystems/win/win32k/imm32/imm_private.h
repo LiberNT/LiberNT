@@ -38,6 +38,7 @@
 #include "wine/debug.h"
 #include "wine/list.h"
 
+#define IPHK_HOTKEY 0x0001
 #define IPHK_PROCESSBYIME 0x0002
 
 extern HMODULE imm32_module;
@@ -55,6 +56,10 @@ extern UINT WM_MSIME_DOCUMENTFEED;
 
 void ime_update_composition( HIMC himc, BOOL completed );
 INPUTCONTEXT *ime_leaving_context( HIMC himc );
+
+extern BOOL WINAPI CtfImmIsComStartedInThread(void);
+extern void ImmStartTextServices(void);
+extern void ImmStopTextServices(void);
 
 static inline const char *debugstr_wm_ime( UINT msg )
 {
