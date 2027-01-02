@@ -25,6 +25,9 @@
 #include "winuser.h"
 #include "commctrl.h"
 #include "vssym32.h"
+#ifdef __LIBERNT__
+#include "uxtheme.h"
+#endif
 
 #include "wine/test.h"
 #include "v6util.h"
@@ -485,6 +488,147 @@ static LRESULT WINAPI test_pbm_step_proc(HWND hwnd, UINT message, WPARAM wp, LPA
     return ret;
 }
 
+#ifdef __LIBERNT__
+static DWORD marquee_frame(HWND bar, HDC dc, const DWORD *pixels)
+{
+    DWORD result = 0;
+    unsigned int i;
+
+    SendMessageW(bar, WM_PRINTCLIENT, (WPARAM)dc, PRF_CLIENT);
+    GdiFlush();
+    for (i = 0; i < 80 * 16; ++i)
+        result = result * 33 + (pixels[i] & 0xffffff);
+    return result;
+}
+
+static void test_marquee(BOOL version6, BOOL unthemed)
+{
+    DWORD style = WS_CHILD | WS_VISIBLE;
+    STYLESTRUCT styles = {WS_CHILD | WS_VISIBLE | PBS_MARQUEE, WS_CHILD | WS_VISIBLE};
+    HWND parent, bar;
+    BITMAPINFO info = {0};
+    HBITMAP bitmap, previous;
+    HDC dc;
+    DWORD *pixels, idle, active;
+    LRESULT result;
+
+    parent = CreateWindowExW(0, L"Static", L"", WS_POPUP | WS_VISIBLE, 0, 0, 120, 40, NULL, NULL, NULL, NULL);
+    ok(!!parent, "Could not create the progress parent\n");
+    if (!parent) return;
+    bar = CreateWindowExW(0, PROGRESS_CLASSW, L"", style | PBS_MARQUEE,
+                          0, 0, 80, 16, parent, NULL, NULL, NULL);
+    ok(!!bar, "Could not create the progress bar\n");
+    if (!bar) goto done;
+    if (unthemed)
+        ok(SetWindowTheme(bar, L"", L"") == S_OK, "Could not disable theming\n");
+    ok(!KillTimer(bar, 1), "Timer active before PBM_SETMARQUEE\n");
+    result = SendMessageW(bar, PBM_SETMARQUEE, FALSE, 0);
+    ok(result == version6, "Unexpected stop result %d\n", (int)result);
+    result = SendMessageW(bar, PBM_SETMARQUEE, TRUE, 60000);
+    ok(result == version6, "Unexpected start result %d\n", (int)result);
+    ok(!!KillTimer(bar, 1) == version6, "Wrong timer state\n");
+    result = SendMessageW(bar, PBM_SETMARQUEE, TRUE, 50000);
+    ok(result == version6, "Unexpected restart result %d\n", (int)result);
+    ok(!!KillTimer(bar, 1) == version6, "Wrong replacement timer state\n");
+    result = SendMessageW(bar, PBM_SETPOS, 12, 0);
+    ok(!result, "Unexpected previous position %d\n", (int)result);
+    result = SendMessageW(bar, PBM_GETPOS, 0, 0);
+    ok(result == (version6 ? 0 : 12), "Unexpected position %d\n", (int)result);
+    if (!version6) goto done;
+    ValidateRect(bar, NULL);
+    SendMessageW(bar, PBM_SETMARQUEE, FALSE, 0);
+    ok(!GetUpdateRect(bar, NULL, FALSE), "Stop scheduled a paint\n");
+    ValidateRect(bar, NULL);
+    SendMessageW(bar, WM_TIMER, 2, 0);
+    ok(!GetUpdateRect(bar, NULL, FALSE), "Unrelated timer scheduled a paint\n");
+    SendMessageW(bar, WM_TIMER, 1, 0);
+    ok(GetUpdateRect(bar, NULL, FALSE), "Missing pending timer paint\n");
+    ValidateRect(bar, NULL);
+    ok(SetTimer(bar, 1, 60000, NULL) == 1, "Could not install application timer\n");
+    SendMessageW(bar, PBM_SETMARQUEE, FALSE, 0);
+    ok(KillTimer(bar, 1), "Inactive stop removed application timer\n");
+
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = 80;
+    info.bmiHeader.biHeight = -16;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    dc = CreateCompatibleDC(NULL);
+    bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
+    previous = SelectObject(dc, bitmap);
+    ok(!!previous, "Could not allocate progress bitmap\n");
+    if (previous)
+    {
+        if (!unthemed)
+        {
+            idle = marquee_frame(bar, dc, pixels);
+            SendMessageW(bar, WM_TIMER, 1, 0);
+            ok(marquee_frame(bar, dc, pixels) == idle, "Inactive timer changed the image\n");
+        }
+        ValidateRect(bar, NULL);
+        SendMessageW(bar, PBM_SETMARQUEE, TRUE, 60000);
+        ok(!GetUpdateRect(bar, NULL, FALSE), "Start scheduled a paint\n");
+        SendMessageW(bar, WM_TIMER, 1, 0);
+        ok(GetUpdateRect(bar, NULL, FALSE), "Active timer did not leave a pending paint\n");
+        ValidateRect(bar, NULL);
+        active = marquee_frame(bar, dc, pixels);
+        if (!unthemed)
+            ok(active != idle, "Start did not change the image\n");
+        ok(marquee_frame(bar, dc, pixels) != active, "Repeated paints did not advance\n");
+        SendMessageW(bar, PBM_SETMARQUEE, TRUE, 60000);
+        ok(marquee_frame(bar, dc, pixels) == active, "Restart did not reset the image\n");
+        SendMessageW(bar, PBM_SETMARQUEE, FALSE, 0);
+        if (!unthemed)
+            ok(marquee_frame(bar, dc, pixels) == idle, "Stop did not restore the idle image\n");
+        ok(!KillTimer(bar, 1), "Timer survived stop\n");
+        SelectObject(dc, previous);
+    }
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+
+    SendMessageW(bar, PBM_SETRANGE32, 5, 17);
+    ok(SendMessageW(bar, PBM_GETRANGE, TRUE, 0) == 5, "Minimum did not change\n");
+    ok(!SendMessageW(bar, PBM_GETPOS, 0, 0), "Range changed the marquee position\n");
+    ok(SendMessageW(bar, PBM_SETSTEP, 2, 0) == 10, "Unexpected old step\n");
+    SendMessageW(bar, PBM_SETMARQUEE, TRUE, 0);
+    SetWindowLongW(bar, GWL_STYLE, style);
+    SendMessageW(bar, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&styles);
+    ok(!KillTimer(bar, 1), "Timer survived removal of PBS_MARQUEE\n");
+    ok(SendMessageW(bar, PBM_GETPOS, 0, 0) == 5, "Style change did not reset position\n");
+    styles.styleOld = style;
+    styles.styleNew = style | PBS_MARQUEE;
+    SetWindowLongW(bar, GWL_STYLE, styles.styleNew);
+    SendMessageW(bar, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&styles);
+    ok(KillTimer(bar, 1), "Timer did not resume on restoring PBS_MARQUEE\n");
+    ok(SendMessageW(bar, PBM_GETSTEP, 0, 0) == 2, "Lost step\n");
+    InvalidateRect(bar, NULL, TRUE);
+    ok(SendMessageW(bar, PBM_STEPIT, 0, 0) == 5, "Wrong previous position on step\n");
+    ok(!GetUpdateRect(bar, NULL, FALSE), "Step left a paint pending\n");
+    InvalidateRect(bar, NULL, TRUE);
+    ok(SendMessageW(bar, PBM_DELTAPOS, 3, 0) == 5, "Wrong previous position on delta\n");
+    ok(!GetUpdateRect(bar, NULL, FALSE), "Delta left a paint pending\n");
+    InvalidateRect(bar, NULL, TRUE);
+    ok(SendMessageW(bar, PBM_SETPOS, 10, 0) == 5, "Wrong previous position on set\n");
+    ok(!GetUpdateRect(bar, NULL, FALSE), "Set left a paint pending\n");
+    ok(SendMessageW(bar, PBM_GETPOS, 0, 0) == 5, "Marquee position changed\n");
+    SendMessageW(bar, PBM_SETMARQUEE, FALSE, 0);
+    SetWindowLongW(bar, GWL_STYLE, style);
+    ok(SendMessageW(bar, PBM_SETMARQUEE, TRUE, 60000) == TRUE, "Start without style failed\n");
+    ok(!KillTimer(bar, 1), "Timer started without PBS_MARQUEE\n");
+
+    SendMessageW(bar, PBM_SETRANGE32, (WPARAM)-7, 17);
+    SetWindowLongW(bar, GWL_STYLE, styles.styleNew);
+    SendMessageW(bar, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&styles);
+    ok(SendMessageW(bar, PBM_GETPOS, 0, 0) == -7, "Wrong negative minimum\n");
+    ok(SendMessageW(bar, PBM_STEPIT, 0, 0) == -7, "Wrong negative position on step\n");
+    ok(SendMessageW(bar, PBM_DELTAPOS, 3, 0) == -7, "Wrong negative position on delta\n");
+    ok(SendMessageW(bar, PBM_SETPOS, 10, 0) == -7, "Wrong negative position on set\n");
+    ok(SendMessageW(bar, PBM_GETPOS, 0, 0) == -7, "Negative marquee position changed\n");
+done:
+    DestroyWindow(parent);
+}
+#endif
+
 void test_step_messages(void)
 {
     HWND progress_bar;
@@ -582,6 +726,9 @@ START_TEST(progress)
 
     init();
 
+#ifdef __LIBERNT__
+    test_marquee(FALSE, FALSE);
+#endif
     test_redraw();
     test_setcolors();
     test_PBM_STEPIT();
@@ -596,6 +743,12 @@ START_TEST(progress)
 #endif
     init_msg_sequences(sequences, NUM_MSG_SEQUENCES);
 
+#ifdef __LIBERNT__
+    test_marquee(TRUE, FALSE);
+    winetest_push_context("v6 without theming");
+    test_marquee(TRUE, TRUE);
+    winetest_pop_context();
+#endif
     init_winevent_hook();
 
     test_setcolors();
