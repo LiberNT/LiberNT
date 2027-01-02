@@ -210,22 +210,10 @@ ULONG
 EtwpCreateActivityId(
     _Out_ GUID *ActivityId)
 {
-    ULARGE_INTEGER Time;
-    ULONG Range;
-    ULONG Sequence;
-    UCHAR Seed[6];
-    NTSTATUS Status;
+    ULONG ReturnSize;
 
-    Status = NtAllocateUuids(&Time, &Range, &Sequence, Seed);
-    if (!NT_SUCCESS(Status)) return RtlNtStatusToDosError(Status);
-
-    ActivityId->Data1 = Time.LowPart;
-    ActivityId->Data2 = (USHORT)Time.HighPart;
-    ActivityId->Data3 = (USHORT)(((Time.HighPart >> 16) & 0x0fff) | 0x1000);
-    ActivityId->Data4[0] = (UCHAR)(((Sequence >> 8) & 0x3f) | 0x80);
-    ActivityId->Data4[1] = (UCHAR)Sequence;
-    RtlCopyMemory(&ActivityId->Data4[2], Seed, sizeof(Seed));
-    return ERROR_SUCCESS;
+    return RtlNtStatusToDosError(NtTraceControl(EtwActivityIdCreate, NULL, 0, ActivityId, sizeof(*ActivityId),
+                                                &ReturnSize));
 }
 
 ULONG

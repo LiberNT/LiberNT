@@ -36,6 +36,8 @@ BOOLEAN ExpUuidSequenceNumberNotSaved = FALSE;
 /* How many names one reading of the clock is allowed to cover */
 #define EXP_UUID_VALUES_PER_TICK 10000
 
+#define EXP_UUID_MAXIMUM_BACKLOG 10000000
+
 /* The version and variant a time-based UUID carries */
 #define EXP_UUID_VERSION_TIME  0x1000
 #define EXP_UUID_VARIANT_DCE   0x80
@@ -93,28 +95,46 @@ ExpUuidSeedNode(
     NodeId[5] = (UCHAR)(RtlRandomEx(&Seed) & 0xFF);
 }
 
-/*
- * Reads the clock and works out how many names that reading may still cover.
- * A reading that has not moved on since last time leaves nothing, and the caller
- * waits for the clock.
- */
+static
+VOID
+ExpUuidSetClockSequence(VOID)
+{
+    ExpUuidCachedValues.ClockSeqHiAndReserved =
+        (UCHAR)(EXP_UUID_VARIANT_DCE |
+                ((ExpUuidSequenceNumber >> 8) & 0x3F));
+    ExpUuidCachedValues.ClockSeqLow =
+        (UCHAR)(ExpUuidSequenceNumber & 0xFF);
+}
+
 static
 NTSTATUS
-ExpUuidRefreshTime(VOID)
+ExpUuidAllocateRange(
+    _Out_ PLARGE_INTEGER Time)
 {
-    LARGE_INTEGER Time;
+    LARGE_INTEGER Now;
 
-    KeQuerySystemTime(&Time);
+    KeQuerySystemTime(&Now);
 
-    if (Time.QuadPart <= ExpUuidLastTimeAllocated.QuadPart)
+    if (ExpUuidLastTimeAllocated.QuadPart > Now.QuadPart)
+    {
+        ExpUuidLastTimeAllocated.QuadPart = Now.QuadPart - 2 * EXP_UUID_VALUES_PER_TICK;
+        ExpUuidSequenceNumber++;
+        ExpUuidSequenceNumberNotSaved = TRUE;
+        ExpUuidCachedValues.AllocatedCount = 0;
+        ExpUuidSetClockSequence();
+    }
+    else if (ExpUuidLastTimeAllocated.QuadPart < Now.QuadPart - EXP_UUID_MAXIMUM_BACKLOG)
+    {
+        ExpUuidLastTimeAllocated.QuadPart = Now.QuadPart - EXP_UUID_MAXIMUM_BACKLOG;
+    }
+
+    if (ExpUuidLastTimeAllocated.QuadPart + EXP_UUID_VALUES_PER_TICK > Now.QuadPart)
     {
         return STATUS_RETRY;
     }
 
-    ExpUuidLastTimeAllocated.QuadPart = Time.QuadPart;
-
-    ExpUuidCachedValues.Time = (ULONGLONG)Time.QuadPart + EXP_UUID_EPOCH_BIAS;
-    ExpUuidCachedValues.AllocatedCount = EXP_UUID_VALUES_PER_TICK;
+    *Time = ExpUuidLastTimeAllocated;
+    ExpUuidLastTimeAllocated.QuadPart += EXP_UUID_VALUES_PER_TICK;
 
     return STATUS_SUCCESS;
 }
@@ -316,11 +336,7 @@ ExpUuidPrepareValues(VOID)
     {
         RtlCopyMemory(ExpUuidCachedValues.NodeId, Node, sizeof(Node));
 
-        ExpUuidCachedValues.ClockSeqHiAndReserved =
-            (UCHAR)(EXP_UUID_VARIANT_DCE |
-                    ((ExpUuidSequenceNumber >> 8) & 0x3F));
-        ExpUuidCachedValues.ClockSeqLow =
-            (UCHAR)(ExpUuidSequenceNumber & 0xFF);
+        ExpUuidSetClockSequence();
 
         ExpUuidCachedValues.AllocatedCount = 0;
         ExpUuidCacheValid = TRUE;
@@ -479,6 +495,7 @@ NTAPI
 ExUuidCreate(
     _Out_ UUID *Uuid)
 {
+    LARGE_INTEGER Range;
     ULONGLONG Time;
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -490,12 +507,15 @@ ExUuidCreate(
 
     if (ExpUuidCachedValues.AllocatedCount == 0)
     {
-        Status = ExpUuidRefreshTime();
+        Status = ExpUuidAllocateRange(&Range);
         if (!NT_SUCCESS(Status))
         {
             ExReleaseFastMutex(&ExpUuidLock);
             return Status;
         }
+
+        ExpUuidCachedValues.Time = (ULONGLONG)Range.QuadPart + EXP_UUID_EPOCH_BIAS;
+        ExpUuidCachedValues.AllocatedCount = EXP_UUID_VALUES_PER_TICK;
     }
 
     ExpUuidCachedValues.AllocatedCount--;
@@ -528,7 +548,7 @@ NtAllocateUuids(
     _Out_ PUCHAR Seed)
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
-    ULARGE_INTEGER SafeTime;
+    LARGE_INTEGER SafeTime;
     ULONG SafeRange;
     ULONG SafeSequence;
     UCHAR SafeSeed[6];
@@ -556,25 +576,27 @@ NtAllocateUuids(
 
     ExAcquireFastMutex(&ExpUuidLock);
 
-    Status = ExpUuidRefreshTime();
+    Status = ExpUuidAllocateRange(&SafeTime);
     if (!NT_SUCCESS(Status))
     {
         ExReleaseFastMutex(&ExpUuidLock);
         return Status;
     }
 
-    SafeTime.QuadPart = ExpUuidCachedValues.Time;
     SafeRange = EXP_UUID_VALUES_PER_TICK;
     SafeSequence = ExpUuidSequenceNumber;
     RtlCopyMemory(SafeSeed, ExpUuidCachedValues.NodeId, sizeof(SafeSeed));
 
-    ExpUuidCachedValues.AllocatedCount = 0;
-
     ExReleaseFastMutex(&ExpUuidLock);
+
+    if (ExpUuidSequenceNumberNotSaved)
+    {
+        ExpUuidSaveSequenceNumber();
+    }
 
     _SEH2_TRY
     {
-        *Time = SafeTime;
+        Time->QuadPart = SafeTime.QuadPart;
         *Range = SafeRange;
         *Sequence = SafeSequence;
         RtlCopyMemory(Seed, SafeSeed, sizeof(SafeSeed));

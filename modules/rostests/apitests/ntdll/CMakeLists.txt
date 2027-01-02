@@ -147,7 +147,10 @@ list(APPEND SOURCE
     AccessCheckAuditByHandle.c
     NtAccessCheckByTypeResultList.c
     NtAdjustGroupsToken.c
+    ActivityIdControl.c
     NtAdjustPrivilegesToken.c
+    EtwActivityId.c
+    NtAllocateUuids.c
     NtAllocateVirtualMemory.c
     NtAllocateVirtualMemoryProtect.c
     NtAllocateVirtualMemoryReset.c
