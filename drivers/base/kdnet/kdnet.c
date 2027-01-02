@@ -499,6 +499,8 @@ KdpTerminalQueryStatus(
     ULONG Host = KdNetOptions.HostIp;
     int Length;
 
+    /* Each conversion is cast so its type matches its specifier in every build */
+
     if (!Size)
         return 0;
 
@@ -526,25 +528,29 @@ KdpTerminalQueryStatus(
     {
         Length = _snprintf(Buffer, Size,
                            "Network debugger: %lu.%lu.%lu.%lu cannot resolve %s yet",
-                           KdIpAddress >> 24, (KdIpAddress >> 16) & 255, (KdIpAddress >> 8) & 255,
-                           KdIpAddress & 255, KdNetOptions.HostName);
+                           (unsigned long)KdIpAddress >> 24, (unsigned long)(KdIpAddress >> 16) & 255,
+                           (unsigned long)(KdIpAddress >> 8) & 255, (unsigned long)KdIpAddress & 255,
+                           KdNetOptions.HostName);
     }
 #endif
     else if (Host)
     {
         Length = _snprintf(Buffer, Size,
                            "Network debugger: %lu.%lu.%lu.%lu to %lu.%lu.%lu.%lu port %u%s",
-                           KdIpAddress >> 24, (KdIpAddress >> 16) & 255, (KdIpAddress >> 8) & 255,
-                           KdIpAddress & 255, Host >> 24, (Host >> 16) & 255, (Host >> 8) & 255,
-                           Host & 255, KdNetOptions.HostPort,
+                           (unsigned long)KdIpAddress >> 24, (unsigned long)(KdIpAddress >> 16) & 255,
+                           (unsigned long)(KdIpAddress >> 8) & 255, (unsigned long)KdIpAddress & 255,
+                           (unsigned long)Host >> 24, (unsigned long)(Host >> 16) & 255,
+                           (unsigned long)(Host >> 8) & 255, (unsigned long)Host & 255,
+                           (unsigned int)KdNetOptions.HostPort,
                            KdSessionAttached(NULL, NULL) ? ", attached" : "");
     }
     else
     {
         Length = _snprintf(Buffer, Size,
                            "Network debugger: %lu.%lu.%lu.%lu port %u%s",
-                           KdIpAddress >> 24, (KdIpAddress >> 16) & 255, (KdIpAddress >> 8) & 255,
-                           KdIpAddress & 255, KdNetOptions.HostPort,
+                           (unsigned long)KdIpAddress >> 24, (unsigned long)(KdIpAddress >> 16) & 255,
+                           (unsigned long)(KdIpAddress >> 8) & 255, (unsigned long)KdIpAddress & 255,
+                           (unsigned int)KdNetOptions.HostPort,
                            KdSessionAttached(NULL, NULL) ? ", attached" : "");
     }
 
