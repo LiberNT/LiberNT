@@ -12,8 +12,8 @@ The user interface is exposed by implementing the IShellFolder interface as requ
 namespace extension. The code is currently placed in shfldr_netconnect.c
 
 The enumeration of the available network connections is performed by the IShellFolder::EnumObjects
-(ISF_NetConnect_fnEnumObjects). It uses the INetConnectionManager interface implemented by netshell
-in connectmanager.c to enumerate all available network connections.
+(ISF_NetConnect_fnEnumObjects). It uses the INetConnectionManager interface implemented by the
+Network Connections service (base/services/netman) to enumerate all available network connections.
 
 The context menu of network connection items is populated by the IContextMenu::QueryContextMenu
 (ISF_NetConnect_IContextMenu3_QueryContextMenu) which is obtained by IShellFolder::GetUIObjectOf. The actions are performed by the
@@ -54,17 +54,7 @@ function. When a user accepts changes, it calls INetCfg::Apply or when it aborts
 
 === Testing in windows ===
 
-Unfortunately in windows the CLSID_ConnectionManager class is implemented in the netman
-service and netshell contains the rpc proxy stubs for it. This means that until we are able to
-reimplement these stubs alongside all its unimplemented interfaces and objects, we can't replace
-the system netshell with ours (INetConnectionManager and IEnumNetConnection are only the tip
-of the iceberg).
-However it is perfectly fine if one copies our netshell in a different folder and change the
-registry settings to make it handle CLSID_NetworkConnections, CLSID_LanConnectionUi and CLSID_ConnectionTray.
-When doing so there are actually two options about how to test. One is leaving #define USE_CUSTOM_CONMGR 1
-as is and the other is setting is to 0. What this does is that when 0, the connections will be enumerated
-in the shell folder and the tray using the system's INetConnectionManager (which resides in the system's
-netman service and is accessible through the system's netshell.dll). This allows us to implement and
-test our three components against the correct implementation of INetConnectionManager.
-The other option is setting USE_CUSTOM_CONMGR to 1 which will make the shell folder and the tray
-enumerate connections with our connection manager effectively testing it in windows as well.
+CLSID_ConnectionManager is implemented in the netman service and netshell contains the rpc proxy stubs
+for it, as in windows. Copy our netshell to a different folder and change the registry settings to make it
+handle CLSID_NetworkConnections, CLSID_LanConnectionUi and CLSID_ConnectionTray. The shell folder and the
+tray then enumerate the connections with the INetConnectionManager of the system's netman service.

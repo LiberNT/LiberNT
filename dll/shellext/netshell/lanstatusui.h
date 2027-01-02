@@ -43,6 +43,7 @@ typedef struct
     UINT TrayStatus;
     UINT TrayFlags;
     WCHAR TrayTip[128];
+    UINT Busy;
 } LANSTATUSUI_CONTEXT;
 
 class CLanStatus:
@@ -72,6 +73,7 @@ class CLanStatus:
         CComPtr<INetConnectionManager> m_lpNetMan;
         NOTIFICATION_ITEM *m_pHead;
         HWND m_hwndWatch;
+        BOOL m_Enumerating;
         HANDLE m_hInterfaceNotify;
 
     public:
