@@ -180,6 +180,14 @@ public:
         return true;
     }
 
+    bool Resize(int count)
+    {
+        if (count > m_Count && !Reserve(count - m_Count))
+            return false;
+        m_Count = count;
+        return true;
+    }
+
     void Remove(int at)
     {
         memmove(m_Items + at, m_Items + at + 1, (size_t)(m_Count - at - 1) * sizeof(T));

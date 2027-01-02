@@ -14,7 +14,7 @@ namespace Paint
 {
 
 static const uint8_t Magic[8] = { 'L', 'P', 'A', 'I', 'N', 'T', '\r', '\n' };
-static const uint32_t Version = 4;
+static const uint32_t Version = 6;
 
 enum LayerFlag
 {
@@ -24,7 +24,8 @@ enum LayerFlag
     FlagCoverOff = 8,
     FlagAdjust = 16,
     FlagGroup = 32,
-    FlagClosed = 64
+    FlagClosed = 64,
+    FlagWords = 128
 };
 
 static bool Write(List<uint8_t> *out, uint32_t value, int bytes)
@@ -185,6 +186,108 @@ template <class T> static Raster<T> *Unpack(Reader *in, int width, int height)
     return raster;
 }
 
+static uint32_t BitsOf(float value)
+{
+    uint32_t bits;
+
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+static float FloatOf(uint32_t bits)
+{
+    float value;
+
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static bool SaveStyles(const Layer &layer, List<uint8_t> *out)
+{
+    uint32_t used = 0;
+    bool good;
+
+    for (int i = 0; i < StyleCount; i++)
+        used |= (uint32_t)layer.Styles[i].On << i;
+    good = Write(out, used, 1);
+    for (int i = 0; good && i < StyleCount; i++)
+    {
+        const Style &style = layer.Styles[i];
+        good = !style.On || (Write(out, style.Opacity, 1) && Write(out, (uint16_t)style.Angle, 2) &&
+                             Write(out, (uint16_t)style.Distance, 2) && Write(out, (uint16_t)style.Size, 2) &&
+                             Write(out, style.Color, 4));
+    }
+    return good;
+}
+
+static bool LoadStyles(Reader *in, Layer *layer)
+{
+    uint32_t used = in->Read(1);
+    bool good = in->Good && used < 1u << StyleCount;
+
+    for (int i = 0; good && i < StyleCount; i++)
+    {
+        Style &style = layer->Styles[i];
+        if (!(used & 1u << i))
+            continue;
+        style.On = true;
+        style.Opacity = (uint8_t)in->Read(1);
+        style.Angle = (int16_t)in->Read(2);
+        style.Distance = (int16_t)in->Read(2);
+        style.Size = (int16_t)in->Read(2);
+        style.Color = in->Read(4) | 0xFF000000;
+        good = in->Good && ValidStyle(i, style);
+    }
+    return good;
+}
+
+static bool SaveWords(const Wording *words, List<uint8_t> *out)
+{
+    bool good = true;
+
+    for (int i = 0; good && i < 32; i++)
+        good = Write(out, (uint32_t)words->Font[i], 2);
+    good = good && Write(out, BitsOf(words->Size), 4) && Write(out, (uint32_t)words->Weight, 2) &&
+           Write(out, (words->Italic ? 1u : 0) | (words->Underline ? 2u : 0), 1) && Write(out, words->Color, 4) &&
+           Write(out, (uint32_t)words->Opacity, 1) && Write(out, BitsOf(words->X), 4) &&
+           Write(out, BitsOf(words->Y), 4) && Write(out, (uint32_t)words->Count, 2);
+    for (int i = 0; good && i < words->Count; i++)
+        good = Write(out, (uint32_t)words->Text[i], 2);
+    return good;
+}
+
+static Wording *LoadWords(Reader *in)
+{
+    Wording *words = Wording::Create();
+    uint32_t flags;
+
+    if (!words)
+        return NULL;
+    for (int i = 0; i < 32; i++)
+        words->Font[i] = (wchar_t)in->Read(2);
+    words->Size = FloatOf(in->Read(4));
+    words->Weight = (int)in->Read(2);
+    flags = in->Read(1);
+    words->Italic = (flags & 1) != 0;
+    words->Underline = (flags & 2) != 0;
+    words->Color = in->Read(4) | 0xFF000000;
+    words->Opacity = (int)in->Read(1);
+    words->X = FloatOf(in->Read(4));
+    words->Y = FloatOf(in->Read(4));
+    words->Count = (int)in->Read(2);
+    if (in->Good && !words->Font[31] && words->Size >= 4 && words->Size <= 1000 && words->Weight <= 1000 &&
+        words->Opacity >= 1 && words->Opacity <= 100 && fabsf(words->X) <= 1e6f && fabsf(words->Y) <= 1e6f &&
+        words->Count > 0 && words->Count < MaxTyped)
+    {
+        for (int i = 0; i < words->Count; i++)
+            words->Text[i] = (wchar_t)in->Read(2);
+        if (in->Good)
+            return words;
+    }
+    words->Release();
+    return NULL;
+}
+
 bool SaveLayers(const Document *document, List<uint8_t> *out)
 {
     bool good = out->Append(Magic, sizeof(Magic)) && Write(out, Version, 4) && Write(out, (uint32_t)document->Width(), 4) &&
@@ -197,15 +300,18 @@ bool SaveLayers(const Document *document, List<uint8_t> *out)
         bool adjust = layer.Adjust.Kind != Effect::None;
         uint32_t flags = (layer.Clipped ? FlagClipped : 0) | (layer.Locked ? FlagLocked : 0) |
                          (layer.Cover ? FlagCover : 0) | (layer.CoverOff ? FlagCoverOff : 0) |
-                         (adjust ? FlagAdjust : 0) | (layer.Group ? FlagGroup : 0) | (layer.Closed ? FlagClosed : 0);
+                         (adjust ? FlagAdjust : 0) | (layer.Group ? FlagGroup : 0) | (layer.Closed ? FlagClosed : 0) |
+                         (layer.Words ? FlagWords : 0);
         good = Write(out, (uint32_t)length, 2);
         for (int k = 0; good && k < length; k++)
             good = Write(out, (uint32_t)layer.Name[k], 2);
         good = good && Write(out, layer.Visible, 1) && Write(out, layer.Opacity, 1) &&
-               Write(out, (uint32_t)layer.Mode, 1) && Write(out, flags, 1) && Write(out, layer.Depth, 1);
+               Write(out, (uint32_t)layer.Mode, 1) && Write(out, flags, 1) && Write(out, layer.Depth, 1) && SaveStyles(layer, out) &&
+               Write(out, layer.Fill, 1);
         good = good && (!adjust || (Write(out, (uint32_t)layer.Adjust.Kind, 4) && Write(out, MaxValues, 2)));
         for (int k = 0; good && adjust && k < MaxValues; k++)
             good = Write(out, (uint32_t)layer.Adjust.Values[k], 4);
+        good = good && (!layer.Words || SaveWords(layer.Words, out));
         good = good && (!IsPlain(layer) || Pack(layer.Pixels, out)) && (!layer.Cover || Pack(layer.Cover, out));
     }
     return good;
@@ -245,7 +351,9 @@ Document *LoadLayers(const uint8_t *data, size_t size)
         mode = in.Read(1);
         flags = in.Read(1);
         layer.Depth = (uint8_t)(version < 4 ? 0 : in.Read(1));
-        good = in.Good && mode < (uint32_t)Blend::Count;
+        good = version < 5 || LoadStyles(&in, &layer);
+        layer.Fill = (uint8_t)(version < 6 ? 255 : in.Read(1));
+        good = good && in.Good && mode < (uint32_t)Blend::Count;
         if (!good)
             break;
         layer.Mode = (Blend)mode;
@@ -253,7 +361,12 @@ Document *LoadLayers(const uint8_t *data, size_t size)
             flags = 0;
         layer.Group = version >= 4 && (flags & FlagGroup);
         layer.Closed = layer.Group && (flags & FlagClosed);
-        if (layer.Group && (flags & FlagAdjust))
+        if (layer.Group && HasStyles(layer))
+        {
+            good = false;
+            break;
+        }
+        if ((layer.Group || HasStyles(layer)) && (flags & FlagAdjust))
         {
             good = false;
             break;
@@ -273,9 +386,13 @@ Document *LoadLayers(const uint8_t *data, size_t size)
             good = good && in.Good;
             good = good && ValidTuning(&layer.Adjust);
         }
+        if (good && version >= 4 && (flags & FlagWords))
+            good = IsPlain(layer) && (layer.Words = LoadWords(&in)) != NULL;
         if (good)
             layer.Pixels = !IsPlain(layer) ? Image::Create(width, height) : Unpack<Pixel>(&in, width, height);
         good = layer.Pixels != NULL;
+        if (!good)
+            Drop(layer.Words);
         read += good;
         if (good && (flags & FlagCover))
             good = (layer.Cover = Unpack<uint8_t>(&in, width, height)) != NULL;
@@ -286,6 +403,7 @@ Document *LoadLayers(const uint8_t *data, size_t size)
     {
         Drop(layers[i].Pixels);
         Drop(layers[i].Cover);
+        Drop(layers[i].Words);
     }
     return NULL;
 }

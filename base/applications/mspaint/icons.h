@@ -44,9 +44,17 @@ enum class Icon
     Burn,
     Sponge,
     Heal,
+    Magnet,
     Adjustment,
     Folder,
     FolderOpen,
+    Effects,
+    Lock,
+    Mask,
+    Swap,
+    Open,
+    ZoomOut,
+    Check,
     Count
 };
 

@@ -7,6 +7,7 @@
 
 #include "layerfile.h"
 #include "stroke.h"
+#include "wire.h"
 #include <apitest.h>
 
 using namespace Paint;
@@ -409,6 +410,47 @@ TestHeal()
     delete Small;
 }
 
+static void
+TestWire()
+{
+    Image *Picture = Image::Create(300, 200);
+    List<Point> Path;
+    Wire Edge;
+    Point Near;
+    int Wrong = 0, Far = 0;
+
+    for (int i = 0; i < 300 * 200; i++)
+    {
+        int X = i % 300, Y = i / 300;
+        bool Inside = X >= 40 && X < 110 && Y >= 30 && Y < 90;
+        float Round = hypotf(X + 0.5f - 200, Y + 0.5f - 100) - 50;
+        int Level = Inside ? 60 : 200 - (int)(120 * Clamp(0.5f - Round, 0.0f, 1.0f));
+        Picture->Data[i] = 0xFF000000 | (Pixel)(Level + (X * 7 + Y * 13) % 5) * 0x010101u;
+    }
+    Near = EdgeNear(Picture, { 45.0f, 60.0f }, 8);
+    ok(Near.X == 40, "The nearest edge is at %d\n", (int)Near.X);
+    Near = EdgeNear(Picture, { 70.0f, 60.0f }, 8);
+    ok(Near.X == 70 && Near.Y == 60, "The flat place moves to %d, %d\n", (int)Near.X, (int)Near.Y);
+    ok(Edge.Begin(Picture, 40, 60), "No wire\n");
+    ok(Edge.Trace(110, 60, &Path) && Path.Count() >= 70, "The path has %d points\n", Path.Count());
+    for (int i = 0; i < Path.Count(); i++)
+        Wrong += Path[i].X != 40 && Path[i].X != 110 && Path[i].Y != 30 && Path[i].Y != 90;
+    ok(!Wrong, "%d of %d points leave the edge\n", Wrong, Path.Count());
+    ok(Path.Count() && Path.Last().X == 110 && Path.Last().Y == 60, "The path does not arrive\n");
+    ok(Edge.Trace(40, 60, &Path) && !Path.Count(), "The path to its start has %d points\n", Path.Count());
+    ok(!Edge.Trace(150, 60, &Path), "The path leaves its reach\n");
+    Near = Edge.Reach({ 299.0f, -5.0f });
+    ok(Near.X == 136 && Near.Y == 0, "The reach ends at %d, %d\n", (int)Near.X, (int)Near.Y);
+    ok(Edge.Begin(Picture, 150, 100) && Edge.Trace(200, 50, &Path), "No wire on the circle\n");
+    for (int i = 0; i < Path.Count(); i++)
+        Far += fabsf(hypotf(Path[i].X - 200, Path[i].Y - 100) - 50) > 1.3f;
+    ok(!Far && Path.Count() > 40 && Path.Count() < 90, "%d of %d points leave the circle\n", Far, Path.Count());
+    for (int i = 0; i < 4; i++)
+        ok(Edge.Begin(Picture, i & 1 ? 300 : 0, i & 2 ? 200 : 0) &&
+           Edge.Trace(i & 1 ? 299 : 1, i & 2 ? 199 : 1, &Path) && Path.Count() == 1, "Corner %d fails\n", i);
+    Picture->Release();
+}
+
 START_TEST(engine)
 {
     TestFlatTip();
@@ -420,4 +462,5 @@ START_TEST(engine)
     TestHeal();
     TestFlood();
     TestLayerFile();
+    TestWire();
 }

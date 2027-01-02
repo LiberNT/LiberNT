@@ -14,7 +14,7 @@
 class FakeDevice : public Paint::Device
 {
 public:
-    static int LastMenu, LastRun;
+    static int LastMenu, LastRun, LastField, LastNumber;
 
     virtual ~FakeDevice() {}
     int TextWidth(const wchar_t *, int Count, const Paint::Face &Face) { return (int)(Count * Face.Size / 2); }
@@ -40,8 +40,14 @@ public:
     }
     void Invalidate(const Paint::Box &) {}
     void Menu(int Id, const Paint::Box &) { LastMenu = Id; }
-    void EditLayerName(int, const Paint::Box &) {}
+    static int LastName;
+    void EditLayerName(int index, const Paint::Box &) { LastName = index; }
     void EditColorCode(const Paint::Box &) {}
+    void EditNumber(const Paint::Box &, int Field, int Value)
+    {
+        LastField = Field;
+        LastNumber = Value;
+    }
     void Run(int Command) { LastRun = Command; }
     void TitleChanged() {}
 };

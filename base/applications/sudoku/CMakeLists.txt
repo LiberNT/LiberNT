@@ -9,6 +9,12 @@ list(APPEND SOURCE
     painter.cpp
     scene.cpp)
 
+add_self_test(SOURCE
+    apitests/launch.cpp
+    apitests/playing.cpp
+    apitests/puzzles.cpp
+    apitests/space.cpp)
+
 file(GLOB sudoku_rc_deps res/*.* res/icons/*.*)
 add_rc_deps(sudoku.rc ${sudoku_rc_deps})
 add_executable(sudoku ${SOURCE} sudoku.rc)

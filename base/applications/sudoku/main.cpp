@@ -836,9 +836,19 @@ int Window::Run(int show)
 
 }
 
+#if DBG
+extern "C" int SelfTest();
+#endif
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show)
 {
     INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_STANDARD_CLASSES };
+
+#if DBG
+    int failed = SelfTest();
+    if (failed >= 0)
+        return failed;
+#endif
 
     InitCommonControlsEx(&controls);
     Sudoku::Window window(instance);

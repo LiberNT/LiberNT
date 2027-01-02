@@ -5,6 +5,7 @@ include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib)
 
 list(APPEND SOURCE
     codec.cpp
+    cutout.cpp
     document.cpp
     effectdialog.cpp
     effects.cpp
@@ -17,10 +18,21 @@ list(APPEND SOURCE
     painter.cpp
     psd.cpp
     recovery.cpp
+    repair.cpp
     stroke.cpp
     studio.cpp
     tools.cpp
-    view.cpp)
+    view.cpp
+    wire.cpp)
+
+add_self_test(SOURCE
+    apitests/editing.cpp
+    apitests/effects.cpp
+    apitests/engine.cpp
+    apitests/launch.cpp
+    apitests/pictures.cpp
+    apitests/recovery.cpp
+    apitests/studio.cpp)
 
 file(GLOB mspaint_rc_deps img/*.* res/*.* res/icons/*.*)
 add_rc_deps(mspaint.rc ${mspaint_rc_deps})

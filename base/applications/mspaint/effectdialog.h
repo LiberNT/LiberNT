@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Paint
  * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
- * PURPOSE:     Dialog of the adjustments and filters
+ * PURPOSE:     Dialogs of the adjustments, filters and layer styles
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -15,5 +15,6 @@ namespace Paint
 {
 
 bool AskEffect(HINSTANCE instance, HWND owner, Studio *studio, Tuning *tuning);
+bool AskStyle(HINSTANCE instance, HWND owner, Studio *studio, int slot, LayerLook *look);
 
 }

@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "icons.h"
 #include "layerfile.h"
 #include "resource.h"
 #include <apitest.h>
@@ -93,6 +94,7 @@ TestFrame(HWND Main)
     COLORREF Highlight = GetSysColor(COLOR_HIGHLIGHT);
     RECT Frame = { 0, 0, 1000, 700 }, Window, Item;
     POINT Client = { 0, 0 };
+    MONITORINFO Screen = { sizeof(Screen) };
     RECT Inside;
     WCHAR Name[32] = L"";
 
@@ -105,6 +107,10 @@ TestFrame(HWND Main)
     ok_long(Client.y - Window.top, -Frame.top);
     ok_long(Window.right - Client.x - Inside.right, Frame.right - 1000);
     ok_long(Window.bottom - Client.y - Inside.bottom, Frame.bottom - 700);
+    ok(GetMonitorInfoW(MonitorFromWindow(Main, MONITOR_DEFAULTTONEAREST), &Screen), "No monitor\n");
+    ok(Window.left >= Screen.rcWork.left && Window.top >= Screen.rcWork.top && Window.right <= Screen.rcWork.right &&
+       Window.bottom <= Screen.rcWork.bottom, "The window %ld, %ld, %ld, %ld leaves the desktop %ld, %ld\n", Window.left,
+       Window.top, Window.right, Window.bottom, Screen.rcWork.right, Screen.rcWork.bottom);
 
     ok_int(GetMenuItemCount(Bar), 6);
     GetMenuStringW(Bar, 1, Name, _countof(Name), MF_BYPOSITION);
@@ -122,9 +128,9 @@ TestFrame(HWND Main)
 
     ok_hex(WindowPixel(Main, 4, 460), RGB(28, 32, 40));
     ok_hex(WindowPixel(Main, 88, 90), RGB(19, 22, 28));
-    ok_hex(WindowPixel(Main, 48, 136), RGB((GetRValue(Highlight) * 57 + 255 * 43) / 100,
-                                           (GetGValue(Highlight) * 57 + 255 * 43) / 100,
-                                           (GetBValue(Highlight) * 57 + 255 * 43) / 100));
+    ok_hex(WindowPixel(Main, 8, Inside.bottom >= MulDiv(622, GetDpiForWindow(Main), 96) ? 199 : 139),
+           RGB((28 * 62 + GetRValue(Highlight) * 38) / 100, (32 * 62 + GetGValue(Highlight) * 38) / 100,
+               (40 * 62 + GetBValue(Highlight) * 38) / 100));
 }
 
 static BOOL CALLBACK
@@ -248,6 +254,73 @@ ShowSet(HWND Dialog, int Set)
 }
 
 static void
+CheckLetters(HMENU Menu, const wchar_t *Title)
+{
+    wchar_t Used[64], Text[128];
+    int Count = 0, Items = GetMenuItemCount(Menu);
+
+    ok(Items > 0, "Menu %ls is empty\n", Title);
+    for (int i = 0; i < Items; i++)
+    {
+        const wchar_t *Mark;
+        wchar_t Letter;
+        if (!GetMenuStringW(Menu, i, Text, ARRAYSIZE(Text), MF_BYPOSITION))
+            continue;
+        Mark = wcschr(Text, L'&');
+        Letter = Mark ? (wchar_t)(ULONG_PTR)CharUpperW((LPWSTR)(ULONG_PTR)Mark[1]) : 0;
+        for (int k = 0; Letter && k < Count; k++)
+            ok(Used[k] != Letter, "Menu %ls uses %c twice, again in %ls\n", Title, (char)Letter, Text);
+        if (Letter && Count < (int)ARRAYSIZE(Used))
+            Used[Count++] = Letter;
+        if (GetSubMenu(Menu, i))
+            CheckLetters(GetSubMenu(Menu, i), Text);
+    }
+}
+
+static void
+TestStyleDialog(HWND Main, DWORD Thread)
+{
+    const int Overlay = StyleSlot(Effect::ColorOverlay);
+    DWORD_PTR Result;
+    bool Finished;
+    HWND Dialog;
+    int Width, Height;
+    Pixel Before, After;
+
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_COPY_MERGED, 0, SMTO_NORMAL, 10000, &Result);
+    Before = ClipboardPixel(&Width, &Height);
+    if (!(Dialog = OpenDialog(Main, Thread, CMD_STYLE_EDIT, &Finished)))
+        return;
+    CheckPlaces(Dialog, CMD_STYLE_EDIT);
+    ok_int((int)SendDlgItemMessageW(Dialog, IDC_STYLES, LVM_GETITEMCOUNT, 0, 0), StyleCount + 1);
+    ok_int((int)SendDlgItemMessageW(Dialog, IDC_STYLES, LVM_GETNEXTITEM, (WPARAM)-1, LVNI_SELECTED), 0);
+    ok_int((int)SendDlgItemMessageW(Dialog, IDC_MODE, CB_GETCOUNT, 0, 0), (int)Blend::Through);
+    ok_int((int)SendDlgItemMessageW(Dialog, IDC_MODE, CB_GETCURSEL, 0, 0), (int)Blend::Multiply);
+    ok_int((int)GetDlgItemInt(Dialog, IDC_VALUE_FIRST, NULL, FALSE), 100);
+    ok_int((int)GetDlgItemInt(Dialog, IDC_VALUE_FIRST + 1, NULL, FALSE), 100);
+    SendMessageTimeoutW(GetDlgItem(Dialog, IDC_VALUE_FIRST), WM_SETTEXT, 0, (LPARAM)L"0", SMTO_NORMAL, 10000, &Result);
+    ok(EndDialogWith(Dialog, IDOK, &Finished), "The style dialog does not end\n");
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_COPY_MERGED, 0, SMTO_NORMAL, 10000, &Result);
+    After = ClipboardPixel(&Width, &Height);
+    ok_hex(After, 0xFF80C0FF);
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_UNDO, 0, SMTO_NORMAL, 10000, &Result);
+
+    if (!(Dialog = OpenDialog(Main, Thread, CMD_EFFECT_FIRST + (int)Effect::ColorOverlay, &Finished)))
+        return;
+    for (int i = 0; i < StyleCount; i++)
+        ok_int((int)SendDlgItemMessageW(Dialog, IDC_STYLES, LVM_GETITEMSTATE, i + 1, LVIS_STATEIMAGEMASK) >> 12,
+               i == Overlay ? 2 : 1);
+    ok_int((int)SendDlgItemMessageW(Dialog, IDC_STYLES, LVM_GETNEXTITEM, (WPARAM)-1, LVNI_SELECTED), Overlay + 1);
+    ok(GetDlgItem(Dialog, IDC_MODE) == NULL, "The blend mode shows beside an effect\n");
+    ok(EndDialogWith(Dialog, IDOK, &Finished), "The style dialog does not end\n");
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_COPY_MERGED, 0, SMTO_NORMAL, 10000, &Result);
+    ok_hex(ClipboardPixel(&Width, &Height), 0xFF000000);
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_UNDO, 0, SMTO_NORMAL, 10000, &Result);
+    SendMessageTimeoutW(Main, WM_COMMAND, CMD_COPY_MERGED, 0, SMTO_NORMAL, 10000, &Result);
+    ok_hex(ClipboardPixel(&Width, &Height), Before);
+}
+
+static void
 TestDialogs(HWND Main, DWORD Thread)
 {
     const Slider *Sliders;
@@ -256,6 +329,7 @@ TestDialogs(HWND Main, DWORD Thread)
     HWND Dialog;
     int Width, Height;
 
+    CheckLetters(GetMenu(Main), L"bar");
     SendMessageTimeoutW(Main, WM_COMMAND, CMD_SELECT_ALL, 0, SMTO_NORMAL, 10000, &Result);
     for (int Kind = 1; Kind < (int)Effect::Count; Kind++)
     {
@@ -272,6 +346,7 @@ TestDialogs(HWND Main, DWORD Thread)
             return;
         }
     }
+    TestStyleDialog(Main, Thread);
 
     SendMessageTimeoutW(Main, WM_COMMAND, CMD_UNDO, 0, SMTO_NORMAL, 10000, &Result);
     if (!(Dialog = OpenDialog(Main, Thread, CMD_ADJUST_FIRST + (int)Effect::Threshold, &Finished)))
@@ -345,6 +420,27 @@ TestSystemColors(const WCHAR *Program, const WCHAR *Folder)
     DeleteFileW(Copy);
 }
 
+static void
+TestIcons(const WCHAR *Program)
+{
+    HMODULE Module = LoadLibraryExW(Program, NULL, LOAD_LIBRARY_AS_DATAFILE);
+    const void *Data[(int)Icon::Count];
+    DWORD Size[(int)Icon::Count];
+
+    ok(Module != NULL, "Cannot load %ls, error %lu\n", Program, GetLastError());
+    for (int i = 0; Module && i < (int)Icon::Count; i++)
+    {
+        HRSRC Found = FindResourceW(Module, MAKEINTRESOURCEW(1000 + i), (LPCWSTR)RT_RCDATA);
+        Size[i] = Found ? SizeofResource(Module, Found) : 0;
+        Data[i] = Found ? LockResource(LoadResource(Module, Found)) : NULL;
+        ok(Data[i] != NULL && Size[i], "Icon %d is missing\n", i);
+        for (int k = 0; k < i; k++)
+            ok(Size[i] != Size[k] || memcmp(Data[i], Data[k], Size[i]), "Icons %d and %d are the same\n", k, i);
+    }
+    if (Module)
+        FreeLibrary(Module);
+}
+
 START_TEST(launch)
 {
     WCHAR Folder[MAX_PATH], File[MAX_PATH], Program[MAX_PATH], Command[2 * MAX_PATH + 8];
@@ -359,14 +455,8 @@ START_TEST(launch)
     int Width, Height;
     Pixel Color;
 
-    GetSystemDirectoryW(Program, _countof(Program));
-    StringCchCatW(Program, _countof(Program), L"\\mspaint.exe");
-    if (GetFileAttributesW(Program) == INVALID_FILE_ATTRIBUTES)
-    {
-        skip("There is no %ls\n", Program);
-        delete Doc;
-        return;
-    }
+    GetModuleFileNameW(NULL, Program, _countof(Program));
+    TestIcons(Program);
     Doc->Fill(0xFF80C0FF, NULL);
     Doc->AddLayer(L"Shade", NULL);
     Doc->Fill(0xFF808080, NULL);

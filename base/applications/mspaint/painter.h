@@ -51,6 +51,7 @@ public:
     virtual void Menu(int id, const Box &anchor) = 0;
     virtual void EditLayerName(int index, const Box &box) = 0;
     virtual void EditColorCode(const Box &box) = 0;
+    virtual void EditNumber(const Box &box, int field, int value) = 0;
     virtual void Run(int command) = 0;
     virtual void TitleChanged() = 0;
 

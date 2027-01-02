@@ -616,6 +616,8 @@ static void ReadBlock(Input *in, const char *key, Record *record)
 
     if (!memcmp(key, "luni", 4))
         ReadName(in, record->Item.Name);
+    else if (!memcmp(key, "iOpa", 4))
+        record->Item.Fill = (uint8_t)in->Read(1);
     else if (!memcmp(key, "lsct", 4) || !memcmp(key, "lsdk", 4))
     {
         record->Section = in->Long();
@@ -726,6 +728,7 @@ static bool ReadRecord(Input *in, Record *record)
         return false;
     ReadBlend(in, &record->Item.Mode);
     record->Item.Opacity = (uint8_t)in->Read(1);
+    record->Item.Fill = 255;
     record->Item.Clipped = in->Read(1) != 0;
     flags = (uint8_t)in->Read(1);
     record->Item.Locked = (flags & 1) != 0;
@@ -1427,6 +1430,14 @@ static void WriteRecord(Output *out, const Layer &layer, const Box &box, int *le
     for (int i = 0; i < name; i++)
         out->Write((uint32_t)layer.Name[i], 2);
     out->Close(hole, 4);
+    if (layer.Fill < 255)
+    {
+        out->Key("8BIM");
+        out->Key("iOpa");
+        out->Write(4, 4);
+        out->Write(layer.Fill, 1);
+        out->Write(0, 3);
+    }
     if (layer.Adjust.Kind != Effect::None)
         WriteAdjustment(out, layer.Adjust);
     if (layer.Group || floor)
@@ -1484,6 +1495,15 @@ bool SavePsd(const Document *document, List<uint8_t> *bytes)
     Box boxes[2 * MaxLayers];
     Layer floor;
 
+    for (int i = 0; i < document->LayerCount(); i++)
+    {
+        if (!HasStyles(document->LayerAt(i)))
+            continue;
+        Document *plain = document->WithoutStyles();
+        bool good = plain && SavePsd(plain, bytes);
+        delete plain;
+        return good;
+    }
     out.Key("8BPS");
     out.Write(1, 2);
     out.Write(0, 4);
@@ -1508,7 +1528,7 @@ bool SavePsd(const Document *document, List<uint8_t> *bytes)
     }
     memset(&floor, 0, sizeof(floor));
     floor.Visible = true;
-    floor.Opacity = 255;
+    floor.Opacity = floor.Fill = 255;
     for (int i = 0; FloorName[i]; i++)
         floor.Name[i] = FloorName[i];
     section = out.Hole();
