@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT verification kit
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     umdh lane positive control: leaks a recognizable allocation stream on a timer
+ * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+ */
+
 // positive-control leak canary for the umdh lane: allocates a recognizable
 // stream of heap blocks and then idles, so two snapshots bracket real growth.
 // HeapAlloc on the process heap directly: UMDH's user-stack-tracked capture

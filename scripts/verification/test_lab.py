@@ -1,3 +1,8 @@
+# PROJECT:     LiberNT verification kit
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Offline tests for the job generator and the local fault profiles
+# COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+
 """Offline tests for the job generator and the local fault profiles."""
 
 import json
@@ -1729,6 +1734,246 @@ class AppOracleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             verdict = lab._app_log_oracle(self._stage(Path(tmp), query=None), "basics")
             self.assertEqual("incomplete", verdict[0])
+
+class LiberntAppGenerationTest(unittest.TestCase):
+    def _generate(self, arguments=None, mode="basics", target="cmd.exe"):
+        class A:
+            pass
+
+        a = A()
+        a.tool = "app"
+        a.mode = mode
+        a.os = "libernt"
+        a.run_id = "lnttest"
+        a.target = target
+        a.disposable = True
+        a.arguments = arguments or {}
+        return lab.generate(a)
+
+    def test_ifeo_arming_values_match_validated_lane(self):
+        text = "\n".join(self._generate())
+        self.assertIn("Image File Execution Options\\lockscanary.exe\" /v GlobalFlag /t REG_DWORD /d 256 /f", text)
+        self.assertIn("/v VerifierDlls /t REG_SZ /d \"vrfcore.dll vfbasics.dll\" /f", text)
+        # positive control armed with Locks (0x4A22F), target without (0xA22F):
+        # the two bit patterns measured on the validated lane
+        self.assertIn("lockscanary.exe\" /v VerifierFlags /t REG_DWORD /d 303663 /f", text)
+        self.assertIn("cmd.exe\" /v VerifierFlags /t REG_DWORD /d 41519 /f", text)
+
+    def test_positive_control_precedes_target_and_never_aborts(self):
+        lines = self._generate()
+        ctrl = next(i for i, l in enumerate(lines) if l.startswith('"%KIT%lockscanary.exe" static'))
+        target = next(i for i, l in enumerate(lines) if l.startswith('"%TARGETEXE%"'))
+        self.assertLess(ctrl, target)
+        self.assertEqual('>"ctrl-rc.txt" echo %ERRORLEVEL%', lines[ctrl + 1])
+
+    def test_provider_injection_before_arming(self):
+        lines = self._generate()
+        inject = next(i for i, l in enumerate(lines) if "x64-vrfcore.dll" in l and l.startswith("if exist"))
+        arm = next(i for i, l in enumerate(lines) if "GlobalFlag" in l)
+        self.assertLess(inject, arm)
+        text = "\n".join(lines)
+        for provider in ("vrfcore.dll", "vfbasics.dll", "vfcuzz.dll", "cuzzapi.dll"):
+            self.assertIn(f'copy /y "%KIT%x64-{provider}" "%windir%\\System32\\{provider}"', text)
+
+    def test_no_installer_machinery_on_libernt(self):
+        text = "\n".join(self._generate())
+        self.assertNotIn("msiexec", text)
+        self.assertNotIn("appverif.msi", text)
+        self.assertNotIn(" -enable ", text)
+        self.assertNotIn("export.xml", text)
+
+    def test_missing_prerequisites_fail_before_arming(self):
+        lines = self._generate()
+        text = "\n".join(lines)
+        self.assertIn('if not exist "%KIT%x64-vrfcore.dll" (echo MISSING x64-vrfcore.dll & exit /b 2)', text)
+        self.assertIn('if not exist "%KIT%lockscanary.exe" (echo MISSING lockscanary.exe & exit /b 2)', text)
+
+    def test_arming_failure_aborts_but_cleanup_never_does(self):
+        lines = self._generate()
+        for i, line in enumerate(lines):
+            follow = lines[i + 1] if i + 1 < len(lines) else ""
+            if line.startswith("reg add "):
+                self.assertIn("goto failed", follow, f"arming step ungated: {line}")
+            if line.startswith("reg delete "):
+                # cleanup must not be errorlevel-gated; the line after the
+                # final cleanup may legitimately be the APP_RC process gate
+                self.assertNotIn('if not "%ERRORLEVEL%"=="0" goto failed', follow, f"cleanup gated: {line}")
+
+    def test_com_target_accepted_on_libernt_rejected_on_win11(self):
+        lines = self._generate({"args": "/?"}, target="format.com")
+        text = "\n".join(lines)
+        self.assertIn('"%TARGETEXE%" /? >>"%LOG%" 2>&1', text)
+        self.assertIn('set "TARGETEXE=%windir%\\System32\\format.com"', text)
+        self.assertIn("format.com\" /v VerifierFlags", text)
+
+        class A:
+            pass
+
+        a = A()
+        a.tool = "app"
+        a.mode = "basics"
+        a.os = "win11"
+        a.run_id = "apptest"
+        a.target = "format.com"
+        a.disposable = True
+        a.arguments = {}
+        with self.assertRaisesRegex(ValueError, "exe"):
+            lab.generate(a)
+
+    def test_target_path_probe_order_and_loud_failure(self):
+        lines = self._generate(target="regedit.exe")
+        text = "\n".join(lines)
+        sys32 = next(i for i, l in enumerate(lines) if l == 'set "TARGETEXE=%windir%\\System32\\regedit.exe" >>"%LOG%" 2>&1')
+        root = next(i for i, l in enumerate(lines) if l.startswith('if not exist "%TARGETEXE%" if exist "%windir%\\regedit.exe"'))
+        missing = next(i for i, l in enumerate(lines) if l == 'if not exist "%TARGETEXE%" goto failed')
+        self.assertLess(sys32, root)
+        self.assertLess(root, missing)
+        self.assertIn("TARGET MISSING regedit.exe", text)
+
+    def test_unvalidated_modes_rejected(self):
+        for mode in ("lowres", "cuzz"):
+            with self.assertRaisesRegex(ValueError, "Basics minus Locks"):
+                self._generate(mode=mode)
+
+    def test_gui_target_uses_detached_harness(self):
+        lines = self._generate({"gui": "1"}, target="notepad.exe")
+        text = "\n".join(lines)
+        self.assertIn('start "" "%TARGETEXE%"', text)
+        self.assertIn("taskkill /im notepad.exe /f >taskkill.txt 2>&1", text)
+        for i, line in enumerate(lines):
+            if line.startswith(("start ", "ping ", "taskkill ")):
+                follow = lines[i + 1] if i + 1 < len(lines) else ""
+                self.assertNotIn("goto failed", follow, f"harness line gated: {line}")
+
+    def test_invocation_args_embedded(self):
+        lines = self._generate({"args": "/c ver"})
+        exec_lines = [l for l in lines if l.startswith('"%TARGETEXE%"')]
+        self.assertEqual(['"%TARGETEXE%" /c ver >>"%LOG%" 2>&1'], exec_lines)
+
+
+class LiberntAppOracleTest(unittest.TestCase):
+    CONTROL_STOP = """[   99.148681]
+=======================================
+VERIFIER STOP 0000000000000210: pid 0x5DC: Critical section not initialized.
+
+	00007FF9E7D03020 : Critical section address. Run !cs -s <address> to get more information.
+
+
+=======================================
+This verifier stop is continuable.
+After debugging it use `go' to continue.
+
+=======================================
+
+[   99.242195] (dll\\ntdll\\ldr\\ldrinit.c:974) LDR: DLL_PROCESS_ATTACH for dll "kernel32.dll" (InitRoutine: 00007FFF56767530) failed
+[   99.273696] (dll\\ntdll\\ldr\\ldrinit.c:3707) LDR: Process initialization failure for D:\\lockscanary.exe; NTSTATUS = c0000142
+[   99.304966] (ntos\\ke\\excdispatch.c:272) Kill lockscanary.ex, ExceptionCode: c0000142, ExceptionAddress: 00007FFB81184930, BaseAddress: 00007FFE57DE0000
+"""
+    TARGET_STOP = """[  120.148681]
+=======================================
+VERIFIER STOP 0000000000000300: pid 0x6AA: Invalid handle exception for current stack trace.
+
+	0000000000000000 : Not used.
+
+
+=======================================
+This verifier stop is continuable.
+After debugging it use `go' to continue.
+
+=======================================
+
+[  120.304966] (ntos\\ke\\excdispatch.c:272) Kill cmd.ex, ExceptionCode: c0000374, ExceptionAddress: 00007FFB81184930, BaseAddress: 00007FFE57DE0000
+"""
+
+    def _stage(self, root, status="EXIT_ZERO", ctrl_rc="-1073741502", serial=CONTROL_STOP,
+               app_rc="0", taskkill=False):
+        run = root / "harvested" / "run-lnttest"
+        run.mkdir(parents=True)
+        (run / "basics.status").write_text(status)
+        (run / "basics.log").write_text("ver\napp basics\n")
+        if ctrl_rc is not None:
+            (run / "ctrl-rc.txt").write_text(ctrl_rc)
+        if app_rc is not None:
+            (run / "app-rc.txt").write_text(app_rc)
+        if taskkill:
+            (run / "taskkill.txt").write_text("SUCCESS")
+        if serial is not None:
+            (root / "serial.log").write_text(serial)
+        return root
+
+    def test_passes_with_enforcement_proof_and_quiet_target(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._app_libernt_oracle(self._stage(Path(tmp)), "basics")
+            self.assertEqual("passed", verdict[0])
+            self.assertIn("enforcement proven", verdict[1])
+
+    def test_surviving_control_means_false_clean(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._app_libernt_oracle(self._stage(Path(tmp), ctrl_rc="0"), "basics")
+            self.assertEqual("incomplete", verdict[0])
+            self.assertIn("false clean", verdict[1])
+
+    def test_missing_control_evidence_is_incomplete(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._app_libernt_oracle(self._stage(Path(tmp), ctrl_rc=None), "basics")
+            self.assertEqual("incomplete", verdict[0])
+            self.assertIn("ctrl-rc.txt", verdict[1])
+
+    def test_control_death_without_serial_stop_is_incomplete(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._app_libernt_oracle(self._stage(Path(tmp), serial="just boot noise\n"), "basics")
+            self.assertEqual("incomplete", verdict[0])
+            self.assertIn("no control-attributed verifier stop", verdict[1])
+
+    def test_unattributed_stop_is_failed(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            serial = self.CONTROL_STOP + self.TARGET_STOP
+            verdict = lab._app_libernt_oracle(self._stage(Path(tmp), serial=serial), "basics")
+            self.assertEqual("failed", verdict[0])
+            self.assertIn("unattributed", verdict[1])
+            self.assertIn("0000000000000300", verdict[1])
+
+    def test_failed_marker_is_failed(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._app_libernt_oracle(self._stage(Path(tmp), status="FAILED"), "basics")
+            self.assertEqual("failed", verdict[0])
+
+    def test_missing_serial_is_incomplete(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._app_libernt_oracle(self._stage(Path(tmp), serial=None), "basics")
+            self.assertEqual("incomplete", verdict[0])
+            self.assertIn("serial.log", verdict[1])
+
+    def test_detached_target_is_review(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = lab._app_libernt_oracle(self._stage(Path(tmp), taskkill=True), "basics")
+            self.assertEqual("review", verdict[0])
+
+    def test_repeated_control_stops_still_pass(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            serial = self.CONTROL_STOP + self.CONTROL_STOP + self.CONTROL_STOP
+            verdict = lab._app_libernt_oracle(self._stage(Path(tmp), serial=serial), "basics")
+            self.assertEqual("passed", verdict[0])
+            self.assertIn("3 control-attributed", verdict[1])
+
 
 
 class DriverOracleTest(unittest.TestCase):

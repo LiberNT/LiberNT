@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# PROJECT:     LiberNT verification kit
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Build the FAT32 tree payload image for the Windows 11 xshell lane
+# COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+
 """Build the FAT32 tree payload image for the Windows 11 xshell lane.
 
 The image carries the extracted LiberNT system32 tree under /sys32 plus the

@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT verification kit
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Application-verifier lane positive control: proves the verifier chain loaded in-process
+ * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+ */
+
 // Application-verifier lane canary: exercises exactly the API families the
 // Basics layers watch (heap, handles, locks, threads) and proves in-process
 // that the verifier chain actually loaded: ntdll loads verifier.dll, which

@@ -31,6 +31,36 @@ the host before calling wmain. Renaming the executable has no effect.
 Check app-rc.txt and the expected output in basics.log. An empty verifier
 log alone cannot establish that the workload ran.
 
+### Application Verifier inside LiberNT
+
+The same `app` tool also runs the other way: the Microsoft verifier engine
+inside the LiberNT guest itself, checking LiberNT system applications. There
+is no appverif.exe on LiberNT, so the generated job arms the documented IFEO
+values directly after copying the operator-provisioned provider DLLs into
+System32, and the AVRF engine reports stops on the serial console instead of
+an export.xml. `provision.py fetch app` stages both artifacts from the one
+pinned SDK payload: appverif.msi for the Windows lane and the x64-*.dll
+providers (identified inside the hashed MSI cabs by content sha256) for this
+lane. lockscanary.exe rides the kit from the canary build and is mandatory:
+the job runs it under Locks arming as a positive control, and its death in
+`VERIFIER STOP 0x210` is the enforcement proof — a control that survives
+means the chain never enforced and every quiet target log in the same run is
+a false clean, which the oracle reports as incomplete, never passed.
+
+```sh
+python3 lab.py run --lab lab.json --tool app --profile basics --target libernt
+```
+
+The lane has exactly one validated configuration: full Basics minus Locks
+(VerifierFlags 0xA22F); lowres and cuzz are rejected until their bits are
+measured. The Locks layer is structurally unusable at process scope on
+LiberNT — winesync kernel32 enters a statically initialized critical section
+inside DLL_PROCESS_ATTACH, so every Locks-armed process dies in the loader
+before application code runs. That is also what makes the positive control
+cheap: lockscanary never reaches main() either, so its death proves loader
+enforcement, not application behavior. The measured matrix and dispositions
+live in the SDD phase-D decision record.
+
 The driver example writes to NUL using the Windows inbox driver as a
 control. Use a compatible, signed, non-boot LiberNT driver already
 installed in a dedicated guest. Put a trusted `exercise.cmd` in driver-kit
@@ -293,7 +323,7 @@ python3 lab.py power s3 --os win11 --disposable --run-id sleep --output kit/slee
 ```
 
 * Driver jobs arm one boot, reboot, run the exercise and reset. A pass needs the requested profile flags, a positive load count for the named driver, a successful exercise and query, and reset code 0 or 2. Unknown report formats require inspection. Never replace system files or target boot or storage drivers.
-* Application jobs enable the selected tests, run the EXE, export the log and disable the tests. A pass requires a verified session, successful process exit and cleanup, and no verifier stops. Detached GUI runs require review.
+* Application jobs enable the selected tests, run the EXE, export the log and disable the tests. A pass requires a verified session, successful process exit and cleanup, and no verifier stops. Detached GUI runs require review. The kit carries two positive controls for this lane. `avcanary.exe` answers "did the chain load": it reports in-process whether verifier.dll and the provider DLLs are present before main() runs, so an empty export cannot masquerade as a clean verification. `lockscanary.exe` answers "does the Locks layer enforce": it enters a wine-style statically initialized critical section — born pre-linked, never passed through RtlInitializeCriticalSection — which any NT10 verifier with the Locks tests armed must reject with stop 0x210. The behavior is measured identical on genuine Windows 11 and LiberNT, so a lockscanary run that exits cleanly under a Locks-armed arming proves the layer is not enforcing, and every clean log from that arming is a false clean. The default `static` mode is the positive control; `staticzero` isolates the trigger; `dynamic` is the negative control that must never stop.
 * Heap jobs are self-contained positive controls: the kit carries `leakcanary.exe`, which leaks a recognizable allocation stream in two timed bursts. The generated job arms user stack traces on the image name with `gflags /i +ust` (UMDH only records allocation stacks for processes created after the arming), launches the target through powershell so the exact pid is captured at creation, snapshots with `umdh -p` before and after the second burst, diffs the two snapshots, then disarms and cleans up. The oracle passes only when the delta surfaces the leaked growth — a lane that cannot show a leak it planted itself cannot claim usable. `--target other.exe` substitutes another kit-local binary for real hunts.
 
 For larger campaigns, use `machines/extract_lnt_tree.py` and

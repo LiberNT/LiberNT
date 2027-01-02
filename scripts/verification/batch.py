@@ -1,3 +1,8 @@
+# PROJECT:     LiberNT verification kit
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Build a reusable native CMD batch from a reviewed selection of test jobs
+# COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+
 """Build a reusable, native CMD batch from a reviewed selection of test jobs."""
 
 import argparse
