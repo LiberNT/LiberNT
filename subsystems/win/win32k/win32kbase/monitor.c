@@ -37,6 +37,9 @@ typedef struct _W32K_DISPLAY_MEMORY
     ULONG BitsPerPixel;
     ULONG Frequency;
     ULONG Orientation;
+    /* The size before the first change of its mode, 0 until then */
+    ULONG StartWidth;
+    ULONG StartHeight;
 } W32K_DISPLAY_MEMORY, *PW32K_DISPLAY_MEMORY;
 
 typedef struct _W32K_MONITOR_SESSION
@@ -2181,10 +2184,21 @@ W32kFullDisplayMode(
     _In_opt_ const DEVMODEW *Requested,
     _Out_ PDEVMODEW Full)
 {
+    PW32K_DISPLAY_MEMORY Memory = &W32kDisplayMemory[Snapshot->Pdev->DeviceNumber];
+    BOOLEAN Sized = TRUE;
     DEVMODEW Current;
 
     PAGED_CODE();
+    ASSERT(W32kIsTopologyLocked());
+    ASSERT(Snapshot->Pdev->DeviceNumber <= W32K_MAX_DEVICE_NUMBER);
 
+    W32kInitDisplayMode(Snapshot->Pdev, &Current);
+    W32kCurrentDisplaySettings(Snapshot, &Current);
+    if (Memory->StartWidth == 0)
+    {
+        Memory->StartWidth = Current.dmPelsWidth;
+        Memory->StartHeight = Current.dmPelsHeight;
+    }
     W32kInitDisplayMode(Snapshot->Pdev, Full);
     if (Requested != NULL)
     {
@@ -2206,22 +2220,24 @@ W32kFullDisplayMode(
         return FALSE;
     if ((Full->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))
         return FALSE;
-    if (W32kIsDetachedMode(Full))
-        return FALSE;
-    if (Full->dmPelsWidth == 0 || Full->dmPelsHeight == 0 || !(Full->dmFields & DM_POSITION))
+    if (!(Full->dmFields & DM_POSITION))
     {
-        W32kInitDisplayMode(Snapshot->Pdev, &Current);
-        W32kCurrentDisplaySettings(Snapshot, &Current);
-        if (Full->dmPelsWidth == 0)
-            Full->dmPelsWidth = Current.dmPelsWidth;
-        if (Full->dmPelsHeight == 0)
-            Full->dmPelsHeight = Current.dmPelsHeight;
-        if (!(Full->dmFields & DM_POSITION))
-        {
-            Full->dmPosition = Current.dmPosition;
-            Full->dmFields |= DM_POSITION;
-        }
+        Full->dmPosition = Current.dmPosition;
+        Full->dmFields |= DM_POSITION;
     }
+    if (Full->dmPelsWidth == 0 || Full->dmPelsHeight == 0)
+    {
+        Sized = FALSE;
+        Full->dmPelsWidth = Memory->StartWidth;
+        Full->dmPelsHeight = Memory->StartHeight;
+        Full->dmPosition = Current.dmPosition;
+    }
+    if (W32kMatchDisplayMode(Snapshot->Pdev, Full))
+        return TRUE;
+    if (Sized)
+        return FALSE;
+    Full->dmPelsWidth = Current.dmPelsWidth;
+    Full->dmPelsHeight = Current.dmPelsHeight;
     return W32kMatchDisplayMode(Snapshot->Pdev, Full);
 }
 
@@ -2595,6 +2611,7 @@ W32kLoadStoredLayout(
     BOOLEAN Attached;
     BOOLEAN Valid;
     DEVMODEW Full;
+    ULONG Returning = 0;
     ULONG Count;
     ULONG Index;
 
@@ -2602,11 +2619,24 @@ W32kLoadStoredLayout(
     ASSERT(Layout->Count != 0);
 
     Count = W32kQueryConnectedDisplays(Layout, Numbers, RTL_NUMBER_OF(Numbers));
+    /* Each display is asked for once, before any leaves or joins the layout */
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (W32kFindLayoutDisplay(Layout, Numbers[Index]) == Layout->Count &&
+            W32kStoredDisplayAttach(Numbers[Index], &Attached) && Attached)
+        {
+            Numbers[Returning++] = Numbers[Index];
+        }
+    }
     for (Index = 0; Index < Layout->Count; Index++)
     {
+        Display = &Layout->Displays[Index];
+        Display->Detached = W32kStoredDisplayAttach(Display->Number, &Attached) && !Attached;
+        /* The display leaves the desktop below, so its stored mode is not needed */
+        if (Index != 0 && Display->Detached)
+            continue;
         if (!W32kSnapshotDisplay(&Empty, Index, &Snapshot))
             return DISP_CHANGE_FAILED;
-        Display = &Layout->Displays[Index];
         ASSERT(Snapshot.Pdev->DeviceNumber == Display->Number);
         Valid = W32kFullDisplayMode(&Snapshot, NULL, &Full);
         W32kCloseDisplaySnapshot(&Snapshot);
@@ -2620,16 +2650,12 @@ W32kLoadStoredLayout(
     }
     for (Index = Layout->Count - 1; Index != 0; Index--)
     {
-        if (W32kStoredDisplayAttach(Layout->Displays[Index].Number, &Attached) && !Attached)
+        if (Layout->Displays[Index].Detached)
             W32kRemoveLayoutDisplay(Layout, Index);
     }
-    for (Index = 0; Index < Count && Layout->Count < RTL_NUMBER_OF(Layout->Displays); Index++)
+    for (Index = 0; Index < Returning && Layout->Count < RTL_NUMBER_OF(Layout->Displays); Index++)
     {
-        if (W32kFindLayoutDisplay(Layout, Numbers[Index]) < Layout->Count ||
-            !W32kStoredDisplayAttach(Numbers[Index], &Attached) || !Attached)
-        {
-            continue;
-        }
+        ASSERT(W32kFindLayoutDisplay(Layout, Numbers[Index]) == Layout->Count);
         Display = &Layout->Displays[Layout->Count++];
         RtlZeroMemory(Display, sizeof(*Display));
         Display->Number = Numbers[Index];
