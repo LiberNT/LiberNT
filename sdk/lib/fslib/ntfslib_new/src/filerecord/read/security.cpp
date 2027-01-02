@@ -17,6 +17,11 @@
 #define NTFS_ACL_REVISION 2
 #define NTFS_ACL_REVISION_DS 4
 #define NTFS_MAX_SID_SUB_AUTHORITIES 15
+#define NTFS_ACE_SID_OFFSET 8
+#define NTFS_OBJECT_ACE_SID_OFFSET 12
+#define NTFS_ACE_OBJECT_TYPE_PRESENT 0x1U
+#define NTFS_ACE_INHERITED_OBJECT_TYPE_PRESENT 0x2U
+#define NTFS_ACE_GUID_SIZE 16
 #define NTFS_INDEX_HEADER_LARGE 1
 #define NTFS_SDS_BLOCK_SIZE 0x80000
 #define NTFS_SDS_ALIGNMENT 16
@@ -105,6 +110,49 @@ ValidateSid(_In_ const UCHAR* Descriptor,
 }
 
 static BOOLEAN
+ValidateAceSid(_In_ const UCHAR* Ace,
+               _In_ ULONG AceSize)
+{
+    ULONG SidOffset;
+    UCHAR SubAuthorityCount;
+
+    switch (Ace[0])
+    {
+        case 0x00: case 0x01: case 0x02: case 0x03:
+        case 0x09: case 0x0A: case 0x0D: case 0x0E:
+        case 0x11: case 0x12: case 0x13: case 0x14: case 0x15:
+            SidOffset = NTFS_ACE_SID_OFFSET;
+            break;
+
+        case 0x05: case 0x06: case 0x07: case 0x08:
+        case 0x0B: case 0x0C: case 0x0F: case 0x10:
+        {
+            ULONG Flags;
+
+            if (AceSize < NTFS_OBJECT_ACE_SID_OFFSET)
+                return FALSE;
+            Flags = ReadUnalignedU32(Ace + NTFS_ACE_SID_OFFSET);
+            SidOffset = NTFS_OBJECT_ACE_SID_OFFSET;
+            if (Flags & NTFS_ACE_OBJECT_TYPE_PRESENT)
+                SidOffset += NTFS_ACE_GUID_SIZE;
+            if (Flags & NTFS_ACE_INHERITED_OBJECT_TYPE_PRESENT)
+                SidOffset += NTFS_ACE_GUID_SIZE;
+            break;
+        }
+
+        default:
+            return TRUE;
+    }
+
+    if (AceSize < SidOffset || AceSize - SidOffset < 8)
+        return FALSE;
+    SubAuthorityCount = Ace[SidOffset + 1];
+    if (SubAuthorityCount > NTFS_MAX_SID_SUB_AUTHORITIES)
+        return FALSE;
+    return 8 + SubAuthorityCount * sizeof(ULONG) <= AceSize - SidOffset;
+}
+
+static BOOLEAN
 ValidateAcl(_In_ const UCHAR* Descriptor,
             _In_ ULONG DescriptorLength,
             _In_ ULONG Offset)
@@ -150,7 +198,8 @@ ValidateAcl(_In_ const UCHAR* Descriptor,
         AceSize = ReadUnalignedU16(Acl + AceOffset + 2);
         if (AceSize < 4 ||
             (AceSize & (sizeof(ULONG) - 1)) != 0 ||
-            AceSize > AclSize - AceOffset)
+            AceSize > AclSize - AceOffset ||
+            !ValidateAceSid(Acl + AceOffset, AceSize))
         {
             return FALSE;
         }
