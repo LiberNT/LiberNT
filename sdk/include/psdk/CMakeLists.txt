@@ -118,6 +118,7 @@ list(APPEND SOURCE
     msopc.idl
     msctf.idl
     msdadc.idl
+    msdasc.idl
     mshtmhst.idl
     mshtml.idl
     msinkaut.idl

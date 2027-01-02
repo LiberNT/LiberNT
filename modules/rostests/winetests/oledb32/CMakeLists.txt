@@ -1,0 +1,8 @@
+add_executable(oledb32_winetest convert.c database.c marshal.c testlist.c)
+target_compile_definitions(oledb32_winetest PRIVATE __WINESRC__ USE_WINE_TODOS)
+target_compile_options(oledb32_winetest PRIVATE -Wno-format)
+target_link_libraries(oledb32_winetest uuid wine)
+set_module_type(oledb32_winetest win32cui)
+add_importlibs(oledb32_winetest oleaut32 ole32 user32 gdi32 advapi32 msvcrt kernel32)
+add_dependencies(oledb32_winetest psdk)
+add_rostests_file(TARGET oledb32_winetest)

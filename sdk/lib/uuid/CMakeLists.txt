@@ -173,6 +173,7 @@ list(APPEND IDL_SOURCES
     mimeole.idl
     mscoree.idl
     msdadc.idl
+    msdasc.idl
     mstask.idl
     netfw.idl
     oledb.idl

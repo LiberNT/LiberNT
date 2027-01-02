@@ -247,6 +247,7 @@ set(COMPAT_RUNTIME_MODULES
     msctf
     msctfime
     msctfp
+    msdaps
     msdmo
     msftedit
     msg711.acm
@@ -318,6 +319,7 @@ set(COMPAT_RUNTIME_MODULES
     ole32
     oleacc
     oleaut32
+    oledb32
     oledlg
     opcservices
     opengl32
