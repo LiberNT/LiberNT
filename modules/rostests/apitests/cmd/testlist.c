@@ -30,6 +30,7 @@ extern void func_time(void);
 extern void func_title(void);
 extern void func_tree(void);
 extern void func_type(void);
+extern void func_verify(void);
 extern void func_where(void);
 
 const struct test winetest_testlist[] =
@@ -63,6 +64,7 @@ const struct test winetest_testlist[] =
     { "title", func_title },
     { "tree", func_tree },
     { "type", func_type },
+    { "verify", func_verify },
     { "where", func_where },
     { 0, 0 }
 };
