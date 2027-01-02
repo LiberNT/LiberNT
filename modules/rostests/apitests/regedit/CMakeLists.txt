@@ -17,6 +17,7 @@ set_source_files_properties(${REGEDIT_SOURCE_DIR}/listview.c PROPERTIES COMPILE_
 add_executable(regedit_apitest
     lineinfo_alloc.c
     lineinfo_lifetime.c
+    requirements.c
     stubs.c
     testlist.c
     ${REGEDIT_SOURCE_DIR}/childwnd.c

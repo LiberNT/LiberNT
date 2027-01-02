@@ -28,7 +28,6 @@ LPCWSTR strClipboardFormat = L"TODO: SET CORRECT FORMAT";
 
 #define MAX_LOADSTRING  100
 WCHAR szTitle[MAX_LOADSTRING];
-WCHAR szFrameClass[MAX_LOADSTRING];
 WCHAR szChildClass[MAX_LOADSTRING];
 
 
@@ -58,7 +57,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
                                         GetSystemMetrics(SM_CYSMICON), LR_SHARED);
     wcFrame.hCursor = LoadCursorW(NULL, IDC_ARROW);
     wcFrame.hbrBackground = (HBRUSH)(COLOR_3DFACE + 1);
-    wcFrame.lpszClassName = szFrameClass;
+    wcFrame.lpszClassName = L"RegEdit_RegEdit";
 
     hFrameWndClass = RegisterClassExW(&wcFrame); /* register frame window class */
 
@@ -191,7 +190,6 @@ int WINAPI wWinMain(HINSTANCE hInstance,
 
     /* Initialize global strings */
     LoadStringW(hInstance, IDS_APP_TITLE, szTitle, ARRAY_SIZE(szTitle));
-    LoadStringW(hInstance, IDC_REGEDIT_FRAME, szFrameClass, ARRAY_SIZE(szFrameClass));
     LoadStringW(hInstance, IDC_REGEDIT, szChildClass, ARRAY_SIZE(szChildClass));
 
     if (ProcessCmdLine(GetCommandLineW()))

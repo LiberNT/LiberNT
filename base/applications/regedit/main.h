@@ -71,7 +71,6 @@ extern HFONT     hFont;
 extern enum OPTION_FLAGS Options;
 
 extern WCHAR szTitle[];
-extern WCHAR szFrameClass[];
 extern WCHAR szChildClass[];
 
 extern const WCHAR g_szGeneralRegKey[];

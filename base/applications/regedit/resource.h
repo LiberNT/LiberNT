@@ -24,7 +24,6 @@
 #define IDI_ARROW                     102
 #define IDI_SMALL                     108
 #define IDC_REGEDIT                   109
-#define IDC_REGEDIT_FRAME             110
 #define IDR_REGEDIT_MENU              130
 #define IDD_EXPORTRANGE               131
 #define IDI_STRING                    135

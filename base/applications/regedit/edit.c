@@ -1206,16 +1206,23 @@ AddRequirementsToList(HWND hwndDlg, HWND hwnd)
     PIO_RESOURCE_DESCRIPTOR pDescriptor; 
     WCHAR buffer[80];
     LVITEMW item;
-    ULONG i, j, index;
+    ULONG i, j, index, Resource, Number;
     INT iItem;
 
     index = 0;
     pResourceList = &requirementsValueData->List[0];
     for (i = 0; i < requirementsValueData->AlternativeLists; i++)
     {
+        Resource = Number = 0;
         for (j = 0; j < pResourceList->Count; j++)
         {
             pDescriptor = &pResourceList->Descriptors[j];
+            if (j == 0 || !(pDescriptor->Option & IO_RESOURCE_ALTERNATIVE))
+            {
+                Resource++;
+                Number = 0;
+            }
+            Number++;
 
             wsprintf(buffer, L"%lu", i + 1);
 
@@ -1231,9 +1238,9 @@ AddRequirementsToList(HWND hwndDlg, HWND hwnd)
             iItem = ListView_InsertItem(hwnd, &item);
             if (iItem != -1)
             {
-                wsprintf(buffer, L"%lu", j + 1);
+                wsprintf(buffer, L"%lu", Resource);
                 ListView_SetItemText(hwnd, iItem, 1, buffer);
-                wsprintf(buffer, L"%lu", 1);
+                wsprintf(buffer, L"%lu", Number);
                 ListView_SetItemText(hwnd, iItem, 2, buffer);
 
                 GetResourceType(pDescriptor->Type, buffer, 80);
