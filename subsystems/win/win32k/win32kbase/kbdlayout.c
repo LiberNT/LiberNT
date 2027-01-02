@@ -518,6 +518,23 @@ W32kDefaultLayoutHandleLocked(VOID)
     return W32kDefaultLayout->Handle;
 }
 
+BOOLEAN
+W32kSetDefaultLayoutLocked(
+    _In_ HKL Handle)
+{
+    PW32K_KBD_LAYOUT Layout = W32kFindLayout(Handle);
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Layout == NULL)
+        return FALSE;
+    W32kReferenceLayout(Layout);
+    if (W32kDefaultLayout != NULL)
+        W32kDereferenceLayout(W32kDefaultLayout);
+    W32kDefaultLayout = Layout;
+    return TRUE;
+}
+
 static
 PW32K_KBD_LAYOUT
 W32kResolveLayout(
@@ -645,7 +662,7 @@ W32kSetNewThreadLayout(
     W32kNewThreadLayout = Layout;
 }
 
-/* A new thread starts with the input language the program in the foreground selected last */
+/* A new thread starts with the input language the program in the foreground selected last, or the default one of now */
 VOID
 W32kStartThreadLayout(
     _Inout_ PW32K_THREAD W32Thread)
@@ -658,6 +675,8 @@ W32kStartThreadLayout(
     Layout = W32kNewThreadLayout != NULL ? W32kFindLayout(W32kNewThreadLayout) : NULL;
     if (Layout == NULL && W32kForegroundLayout != NULL)
         Layout = W32kFindLayout(W32kForegroundLayout);
+    if (Layout == NULL)
+        Layout = W32kDefaultLayout;
     if (Layout != NULL)
         W32kSetThreadLayout(W32Thread, Layout);
 }
@@ -1450,7 +1469,6 @@ W32kUnloadLayout(
     ASSERT(Layout->Loaded);
     ASSERT(Successor != Layout);
 
-    /* TODO: threads using an unloaded layout move to another loaded layout */
     RemoveEntryList(&Layout->Link);
     Layout->Loaded = FALSE;
     if (W32kForegroundLayout == Layout->Handle)
@@ -1768,7 +1786,9 @@ NtUserUnloadKeyboardLayout(
     _In_ HKL Handle)
 {
     PW32K_KBD_LAYOUT Layout;
+    PW32K_KBD_LAYOUT Next = NULL;
     PW32K_THREAD W32Thread;
+    PLIST_ENTRY Entry;
 
     PAGED_CODE();
 
@@ -1781,7 +1801,21 @@ NtUserUnloadKeyboardLayout(
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    /* A session always keeps its default layout */
+    if (Layout == W32kDefaultLayout)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    if (W32kThreadLayout(W32Thread) == Layout)
+    {
+        Entry = Layout->Link.Flink != &W32kLayouts ? Layout->Link.Flink : W32kLayouts.Flink;
+        Next = CONTAINING_RECORD(Entry, W32K_KBD_LAYOUT, Link);
+        ASSERT(Next != Layout);
+    }
     W32kUnloadLayout(Layout, NULL);
+    if (Next != NULL)
+        W32kActivateKeyboardLayoutLocked(W32Thread, Next->Handle, 0);
     W32kLeaveUser();
     return TRUE;
 }

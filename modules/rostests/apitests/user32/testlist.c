@@ -7,6 +7,7 @@ extern void func_MirroredScrollLook(void);
 extern void func_MirroredScrollBar(void);
 extern void func_EditMirroring(void);
 extern void func_CompositionInputSink(void);
+extern void func_DefaultInputLanguage(void);
 extern void func_DelegateInput(void);
 extern void func_FrameChangeUpdateRegion(void);
 extern void func_FrameworkExports(void);
@@ -419,6 +420,7 @@ const struct test winetest_testlist[] =
     { "MirroredScrollBar", func_MirroredScrollBar },
     { "EditMirroring", func_EditMirroring },
     { "CompositionInputSink", func_CompositionInputSink },
+    { "DefaultInputLanguage", func_DefaultInputLanguage },
     { "DelegateInput", func_DelegateInput },
     { "FocusInputLanguage", func_FocusInputLanguage },
     { "FrameChangeUpdateRegion", func_FrameChangeUpdateRegion },
