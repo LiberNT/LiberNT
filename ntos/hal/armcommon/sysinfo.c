@@ -204,14 +204,12 @@ HalConvertDeviceIdtToIrql(
 static
 NTSTATUS
 HalpArm64RouteRequester(
-    _In_ PHAL_MESSAGE_ROUTING_INFO RoutingInfo)
+    _Inout_ PHAL_MESSAGE_ROUTING_INFO RoutingInfo)
 {
     PHAL_REQUESTER_ROUTING_INFO Requester = CONTAINING_RECORD(RoutingInfo, HAL_REQUESTER_ROUTING_INFO, Routing);
     ULONG AddressLow, AddressHigh, Message;
-    USHORT Data;
-
-    if (!HalpGicItsPresent || RoutingInfo->Vector < HAL_ARM64_LPI_BASE)
-        return STATUS_SUCCESS;
+    ULONGLONG FirstAddress = 0;
+    USHORT Data, FirstData = 0;
 
     for (Message = 0; Message < RoutingInfo->MessageCount; Message++)
     {
@@ -226,7 +224,14 @@ HalpArm64RouteRequester(
         {
             return STATUS_UNSUCCESSFUL;
         }
+        if (Message == 0)
+        {
+            FirstAddress = ((ULONGLONG)AddressHigh << 32) | AddressLow;
+            FirstData = Data;
+        }
     }
+    RoutingInfo->MessageAddress.QuadPart = (LONGLONG)FirstAddress;
+    RoutingInfo->MessageData = FirstData;
     return STATUS_SUCCESS;
 }
 
@@ -318,11 +323,10 @@ HalGetMessageRoutingInfo(
     ASSERT(RoutingInfo->TargetProcessors != 0);
     if (RoutingInfo->Irql == 0)
         RoutingInfo->Irql = HalConvertDeviceIdtToIrql(RoutingInfo->Vector);
-    if (RoutingInfo->Flags & HAL_MSI_ROUTING_REQUESTER)
+    if ((RoutingInfo->Flags & HAL_MSI_ROUTING_REQUESTER) && HalpGicItsPresent &&
+        RoutingInfo->Vector >= HAL_ARM64_LPI_BASE)
     {
-        Status = HalpArm64RouteRequester(RoutingInfo);
-        if (!NT_SUCCESS(Status))
-            return Status;
+        return HalpArm64RouteRequester(RoutingInfo);
     }
     {
         ULONGLONG MsiAddress;

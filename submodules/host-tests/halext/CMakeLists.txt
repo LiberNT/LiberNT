@@ -17,6 +17,7 @@ arm_hal_test(madt_gicc)
 arm_hal_test(arm_parking)
 arm_hal_test(firmware_reset)
 arm_hal_test(efi_reset)
+arm_hal_test(msi_requester)
 arm_hal_test(real_time_clock SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ex/exrundown.c
     ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/calendar.c)
 
