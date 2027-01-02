@@ -128,6 +128,7 @@ list(APPEND SOURCE
     ServicePowerSetting.c
     ServiceStartTogether.c
     SetSecurityInfoKey.c
+    PerflibSecurity.c
     StartServiceCtrlDispatcher.c
     TimeZoneEffectiveYears.c
     TriggerInfo.c
