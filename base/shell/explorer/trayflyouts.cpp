@@ -13459,6 +13459,7 @@ public:
 
             if (pSetDef)
                 pSetDef(items[uCmd - 1].szId, 0);
+            nHkl = GetKeyboardLayoutList(_countof(ahkl), ahkl);
             HKL hklTarget = TfyFindMatchingHkl(ahkl, nHkl, &items[uCmd - 1]);
             if (hklTarget)
             {
