@@ -65,12 +65,14 @@ GetTestFolderLength(PCWSTR Prefix, size_t *Result)
 static BOOL
 CreateTreeTestFolder(PWSTR Folder)
 {
-    PCWSTR Prefix = L"cmdutils";
     size_t Length;
+    BOOL Created;
 
-    if (GetTestFolderLength(Prefix, &Length) && !TreeCleanupPathFits(Length))
-        Prefix = L"t";
-    if (!CreateTestFolderWithPrefix(Folder, Prefix))
+    if (GetTestFolderLength(L"cmdutils", &Length) && !TreeCleanupPathFits(Length))
+        Created = CreateShortTestFolder(Folder);
+    else
+        Created = CreateTestFolderWithPrefix(Folder, L"cmdutils");
+    if (!Created)
         return FALSE;
     if (TreeCleanupPathFits(wcslen(Folder)))
         return TRUE;
