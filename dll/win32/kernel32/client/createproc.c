@@ -805,6 +805,11 @@ BasepAnnounceProcess(
     Request->CreationFlags = Flags & ~(CREATE_NO_WINDOW | DEBUG_PROCESS | DEBUG_ONLY_THIS_PROCESS);
     Request->PebAddressNative = CreateInfo->SuccessState.PebAddressNative;
     Request->PebAddressWow64 = CreateInfo->SuccessState.PebAddressWow64;
+#ifdef _M_ALPHA64
+    if (Image->Machine == IMAGE_FILE_MACHINE_ALPHA)
+        Request->ProcessorArchitecture = PROCESSOR_ARCHITECTURE_ALPHA;
+    else
+#endif
     Request->ProcessorArchitecture = Is32Bit ? PROCESSOR_ARCHITECTURE_INTEL : SharedUserData->NativeProcessorArchitecture;
     Status = CsrClientCallServer((PCSR_API_MESSAGE)&Message, NULL,
                                  CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepCreateProcess), sizeof(*Request));

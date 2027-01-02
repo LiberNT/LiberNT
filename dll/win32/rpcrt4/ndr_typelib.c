@@ -1303,7 +1303,7 @@ static void write_proc_func_header(ITypeInfo *typeinfo, FUNCDESC *desc,
     WRITE_SHORT(proc, *proclen, 0);  /* ClientCorrHint */
     WRITE_SHORT(proc, *proclen, 0);  /* ServerCorrHint */
     WRITE_SHORT(proc, *proclen, 0);  /* NotifyIndex */
-#elif defined __x86_64__
+#elif defined(__x86_64__) || defined(__alpha__)
     {
         unsigned short float_mask = 0;
 

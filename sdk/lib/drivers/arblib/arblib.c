@@ -416,11 +416,14 @@ ArbpReadOrdering(
 
         for (Index = 0; Index < List->Count; Index++)
         {
-            IO_RESOURCE_DESCRIPTOR Descriptor = List->Descriptors[Index];
+            IO_RESOURCE_DESCRIPTOR RawDescriptor;
+            IO_RESOURCE_DESCRIPTOR Descriptor;
             UINT64 Minimum, Maximum, Length, Alignment;
 
+            RtlCopyMemory(&RawDescriptor, &List->Descriptors[Index], sizeof(RawDescriptor));
+            Descriptor = RawDescriptor;
             if (TranslateOrderingFunction &&
-                !NT_SUCCESS(TranslateOrderingFunction(&Descriptor, &List->Descriptors[Index])))
+                !NT_SUCCESS(TranslateOrderingFunction(&Descriptor, &RawDescriptor)))
             {
                 continue;
             }

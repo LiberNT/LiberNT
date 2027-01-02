@@ -731,6 +731,9 @@ int main(int argc,char *argv[])
       }
   }
 
+  if (target.cpu == CPU_ALPHA64 && pointer_size && pointer_size != 8)
+      error( "Alpha64 requires 64-bit pointers\n" );
+
   if (pointer_size)
       set_target_ptr_size( &target, pointer_size );
   else

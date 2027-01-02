@@ -1,5 +1,5 @@
 
-set(IDL_FLAGS ${IDL_FLAGS} --oldtlb --win32)
+set(IDL_FLAGS ${IDL_FLAGS} --oldtlb --win32 -b i386-x-y)
 add_typelib(std_ole_v1.idl)
 spec2def(stdole32.tlb stdole32.tlb.spec)
 

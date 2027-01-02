@@ -2617,7 +2617,9 @@ extern "C" {
     #define __readonly
     #define __notreadonly
     #define __maybereadonly
+#ifndef PAL_STDCPP_COMPAT
     #define __valid
+#endif
     #define __notvalid
     #define __maybevalid
     #define __readableTo(extent)
@@ -2627,8 +2629,10 @@ extern "C" {
     #define __elem_writableTo(size)
     #define __byte_writableTo(size)
     #define __deref
+#ifndef PAL_STDCPP_COMPAT
     #define __pre
     #define __post
+#endif
     #define __precond(expr)
     #define __postcond(expr)
     #define __exceptthat
@@ -2869,7 +2873,9 @@ of each annotation, see the advanced annotations section.
 #define __success(expr)                      _Success_(expr)
 #define __nullterminated                     _Null_terminated_
 #define __nullnullterminated
+#ifndef PAL_STDCPP_COMPAT
 #define __reserved                           _SAL1_Source_(__reserved, (), _Reserved_)
+#endif
 #define __checkReturn                        _SAL1_Source_(__checkReturn, (), _Check_return_)
 #define __typefix(ctype)                     _SAL1_Source_(__typefix, (ctype), __inner_typefix(ctype))
 #define __override                           __inner_override

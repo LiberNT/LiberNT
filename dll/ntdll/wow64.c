@@ -81,6 +81,8 @@ RtlpNativeMachine(VOID)
     return IMAGE_FILE_MACHINE_ARM64;
 #elif defined(_M_RISCV64)
     return IMAGE_FILE_MACHINE_RISCV64;
+#elif defined(_M_ALPHA64) || defined(__alpha__)
+    return IMAGE_FILE_MACHINE_ALPHA64;
 #elif defined(_M_IX86)
     return IMAGE_FILE_MACHINE_I386;
 #elif defined(_M_ARM)

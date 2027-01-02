@@ -208,6 +208,8 @@ struct cpu*             dbghelp_current_cpu =
     &cpu_riscv64
 #elif defined(__powerpc__) && !defined(__powerpc64__)
     &cpu_ppc
+#elif defined(__alpha__) || defined(_M_ALPHA64)
+    &cpu_arm64
 #else
 #error define support for your CPU
 #endif

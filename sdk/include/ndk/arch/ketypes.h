@@ -34,6 +34,9 @@ Author:
 #include <arm64/ketypes.h>
 #elif defined(_M_RISCV64)
 #include <riscv64/ketypes.h>
+#elif defined(_M_ALPHA64)
+#include <alpha/ketypes.h>
+#include <alpha/processor.h>
 #else
 #error "Unknown processor"
 #endif

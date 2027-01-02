@@ -40,6 +40,13 @@ VOID MiDbgInitializeMapping(VOID);
 #define MI_NT_SECTION_TYPE_CODE 0x80
 #define MI_NT_SECTION_PAGED_CHARGE 64
 
+typedef struct _MI_SUBPAGE_SECTION
+{
+    ULONG VirtualAddress;
+    ULONG RawSize;
+    ULONG RawOffset;
+} MI_SUBPAGE_SECTION, *PMI_SUBPAGE_SECTION;
+
 typedef struct _MI_CONTROL_AREA
 {
     PMI_SEGMENT Segment;
@@ -55,6 +62,9 @@ typedef struct _MI_CONTROL_AREA
     ULONG64 ImageWindowBase;
     ULONG64 ImageWindowSize;
     LONG SigningState;
+    ULONG SubPageHeaders;
+    ULONG SubPageSectionCount;
+    PMI_SUBPAGE_SECTION SubPageSections;
 } MI_CONTROL_AREA, *PMI_CONTROL_AREA;
 
 #define MI_IMAGE_SIGNING_UNKNOWN    0

@@ -93,6 +93,9 @@ VOID
 MiFreeControlArea(
     _Inout_ PMI_CONTROL_AREA Control)
 {
+    if (Control->SubPageSections != NULL)
+        ExFreePoolWithTag(Control->SubPageSections, 'sImM');
+
     if (Control->ImageWindow != NULL)
         MiImageWindowRelease(Control->ImageWindow, Control->ImageWindowBase, Control->ImageWindowSize);
 
@@ -215,6 +218,91 @@ MiNormalizeImageHeaderPage(
         if (SectionHeader[i].SizeOfRawData == 0)
             SectionHeader[i].PointerToRawData = 0;
     }
+}
+
+static
+NTSTATUS
+MiControlReadBytesExact(
+    _In_ PVOID Context,
+    _In_ ULONG64 FileOff,
+    _In_ ULONG CopyLen,
+    _Out_writes_bytes_(CopyLen) PUCHAR Dest,
+    _Inout_ PUCHAR Bounce)
+{
+    while (CopyLen > 0)
+    {
+        ULONG64 PageOff = FileOff & ~((ULONG64)PAGE_SIZE - 1);
+        ULONG InPage = (ULONG)(FileOff - PageOff);
+        ULONG Chunk = min(CopyLen, PAGE_SIZE - InPage);
+        NTSTATUS Status = MiControlRead(Context, PageOff, PAGE_SIZE, Bounce);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        RtlCopyMemory(Dest, Bounce + InPage, Chunk);
+        FileOff += Chunk;
+        Dest += Chunk;
+        CopyLen -= Chunk;
+    }
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+MiControlSubPageImageRead(
+    _In_opt_ PVOID Context,
+    _In_ ULONG64 Offset,
+    _In_ ULONG Length,
+    _Out_ PVOID Buffer)
+{
+    PMI_CONTROL_AREA Control = Context;
+    PUCHAR Dest = Buffer;
+    PUCHAR Bounce;
+    ULONG64 ReqEnd = Offset + Length;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG i;
+
+    RtlZeroMemory(Dest, Length);
+
+    Bounce = ExAllocatePoolWithTag(NonPagedPool, PAGE_SIZE, 'tImM');
+    if (Bounce == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    if (Offset < Control->SubPageHeaders)
+    {
+        ULONG64 CopyEnd = min(ReqEnd, (ULONG64)Control->SubPageHeaders);
+        ULONG CopyLen = (ULONG)(CopyEnd - Offset);
+        Status = MiControlReadBytesExact(Context, Offset, CopyLen, Dest, Bounce);
+        if (!NT_SUCCESS(Status))
+            goto Done;
+    }
+
+    for (i = 0; i < Control->SubPageSectionCount; i++)
+    {
+        PMI_SUBPAGE_SECTION Sec = &Control->SubPageSections[i];
+        ULONG64 SecStart = Sec->VirtualAddress;
+        ULONG64 SecEnd = SecStart + Sec->RawSize;
+        ULONG64 OvStart, OvEnd;
+
+        if (Sec->RawSize == 0 || SecEnd <= Offset || SecStart >= ReqEnd)
+            continue;
+
+        OvStart = max(Offset, SecStart);
+        OvEnd = min(ReqEnd, SecEnd);
+        if (OvEnd > OvStart)
+        {
+            ULONG64 FileOff = (ULONG64)Sec->RawOffset + (OvStart - SecStart);
+            ULONG CopyLen = (ULONG)(OvEnd - OvStart);
+            Status = MiControlReadBytesExact(Context, FileOff, CopyLen, Dest + (OvStart - Offset), Bounce);
+            if (!NT_SUCCESS(Status))
+                goto Done;
+        }
+    }
+
+    if (Offset == 0)
+        MiNormalizeImageHeaderPage(Buffer);
+
+Done:
+    ExFreePoolWithTag(Bounce, 'tImM');
+    return Status;
 }
 
 static
@@ -530,6 +618,7 @@ MiIsImageMachine32Bit(
     _In_ USHORT Machine)
 {
     return (BOOLEAN)(Machine == IMAGE_FILE_MACHINE_I386 ||
+                     Machine == IMAGE_FILE_MACHINE_ALPHA ||
                      Machine == IMAGE_FILE_MACHINE_ARMV7 ||
                      Machine == IMAGE_FILE_MACHINE_ARM ||
                      Machine == IMAGE_FILE_MACHINE_THUMB ||
@@ -1349,13 +1438,50 @@ MiBuildImageControlArea(
 
     if (SectionAlignment < PAGE_SIZE || (FileAlignment & 511))
     {
-        Information->ImageMappedFlat = 1;
-        Layout[0].FirstPage = 0;
-        Layout[0].PageCount = Control->ImageSize >> PAGE_SHIFT;
-        Layout[0].FileOffset = 0;
-        Layout[0].FileBytes = min(FileSize, Control->ImageSize);
-        Layout[0].Protection = MI_PROT_EXECUTE_READWRITE;
-        LayoutCount = 1;
+        USHORT NumSec = NtHeaders->FileHeader.NumberOfSections;
+        if (SectionAlignment < PAGE_SIZE && SectionAlignment >= 512 && (FileAlignment & 511) == 0 && NumSec > 0)
+        {
+            Control->SubPageSections = ExAllocatePoolWithTag(NonPagedPool,
+                                                             NumSec * sizeof(MI_SUBPAGE_SECTION), 'sImM');
+            if (Control->SubPageSections == NULL)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto Done;
+            }
+            Control->SubPageHeaders = (ULONG)min((ULONG64)SizeOfHeaders, FileSize);
+            Control->SubPageSectionCount = NumSec;
+            for (i = 0; i < NumSec; i++)
+            {
+                ULONG64 RawOff = SectionHeader[i].PointerToRawData;
+                ULONG64 RawSz = SectionHeader[i].SizeOfRawData;
+                if (RawOff == 0 || (SectionHeader[i].Characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA) || RawOff >= FileSize)
+                    RawSz = 0;
+                else if (RawOff + RawSz > FileSize)
+                    RawSz = FileSize - RawOff;
+                Control->SubPageSections[i].VirtualAddress = SectionHeader[i].VirtualAddress;
+                Control->SubPageSections[i].RawOffset = (ULONG)RawOff;
+                Control->SubPageSections[i].RawSize = (ULONG)RawSz;
+            }
+            Layout[0].FirstPage = 0;
+            Layout[0].PageCount = Control->ImageSize >> PAGE_SHIFT;
+            Layout[0].FileOffset = 0;
+            Layout[0].FileBytes = Control->ImageSize;
+            Layout[0].Protection = MI_PROT_EXECUTE_READWRITE;
+            LayoutCount = 1;
+            ImageOps.Read = MiControlSubPageImageRead;
+            ImageOps.ReadPages = NULL;
+            ImageOps.ReadAsync = NULL;
+        }
+        else
+        {
+            Information->ImageMappedFlat = 1;
+            Layout[0].FirstPage = 0;
+            Layout[0].PageCount = Control->ImageSize >> PAGE_SHIFT;
+            Layout[0].FileOffset = 0;
+            Layout[0].FileBytes = min(FileSize, Control->ImageSize);
+            Layout[0].Protection = MI_PROT_EXECUTE_READWRITE;
+            LayoutCount = 1;
+        }
     }
     else
     {

@@ -106,8 +106,7 @@ LdrpSnapIAT(IN PLDR_DATA_TABLE_ENTRY ExportLdrEntry,
     if (!ExportDirectory)
     {
         /* Fail */
-        DbgPrint("LDR: %wZ doesn't contain an EXPORT table\n",
-                 &ExportLdrEntry->BaseDllName);
+        DbgPrint("LDR: %wZ doesn't contain an EXPORT table\n", &ExportLdrEntry->BaseDllName);
         return STATUS_INVALID_IMAGE_FORMAT;
     }
 

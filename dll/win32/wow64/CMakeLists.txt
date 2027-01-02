@@ -6,6 +6,8 @@ elseif(MSVC AND ARCH STREQUAL "arm64")
     add_asm_files(wow64_asm arm64/syscall.s)
 elseif(ARCH STREQUAL "riscv64")
     add_asm_files(wow64_asm riscv64/syscall.S)
+elseif(ARCH STREQUAL "alpha")
+    set(wow64_asm alpha/syscall.c)
 endif()
 
 add_library(wow64 MODULE
@@ -25,8 +27,11 @@ add_library(wow64 MODULE
 
 set_module_type(wow64 win32dll ENTRYPOINT DllMain 12)
 target_compile_definitions(wow64 PRIVATE __WINESRC__)
-if(ARCH STREQUAL "riscv64")
+if(ARCH STREQUAL "riscv64" OR ARCH STREQUAL "alpha")
     target_compile_definitions(wow64 PRIVATE WOW64_ASM_FILE)
+endif()
+if(ARCH STREQUAL "alpha")
+    target_link_libraries(wow64 pseh)
 endif()
 target_include_directories(wow64 PRIVATE ${LIBERNT_SOURCE_DIR}/ntos/include)
 add_importlibs(wow64 ntdll)

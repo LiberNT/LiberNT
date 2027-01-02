@@ -125,6 +125,13 @@ LdrpExamineImage(
 #ifdef _WIN64
     if (NtHeaders->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
     {
+#ifdef _M_ALPHA64
+        if (NtHeaders->FileHeader.Machine == IMAGE_FILE_MACHINE_ALPHA)
+        {
+            Start->IsWow64 = TRUE;
+        }
+        else
+#endif
         if (NtCurrentTeb()->WowTebOffset != 0)
         {
             Start->IsWow64 = NtHeaders->FileHeader.Machine == IMAGE_FILE_MACHINE_I386;

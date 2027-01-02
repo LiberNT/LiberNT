@@ -13,8 +13,16 @@
 #define _REACTOS_WOW64_SHARED_H_
 
 /* 64-bit architectures that execute 32-bit x86 code host WoW64 processes. */
-#ifdef _WIN64
+#if defined(_WIN64)
 #define WOW64_SUPPORTED
+#endif
+
+#if defined(_NTOSKRNL_) && !defined(KGDT64_R3_CMCODE)
+#define EFLAGS_INTERRUPT_MASK 0x00000200
+#define KGDT64_R3_CMCODE      0x0020
+#define KGDT64_R3_DATA        0x0028
+#define KGDT64_R3_CMTEB       0x0050
+#define RPL_MASK              0x0003
 #endif
 
 /* Reserved TEB64 TLS slots used by the WoW64 runtime. */

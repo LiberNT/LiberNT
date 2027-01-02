@@ -1628,7 +1628,11 @@ NTSTATUS WINAPI wow64_NtQueryInformationThread( UINT *args )
     }
 
     case ThreadDescriptorTableEntry:  /* THREAD_DESCRIPTOR_INFORMATION */
+#if defined(_M_ALPHA64) || defined(__alpha__)
+        return STATUS_NOT_IMPLEMENTED;
+#else
         return RtlWow64GetThreadSelectorEntry( handle, ptr, len, retlen );
+#endif
 
     case ThreadWow64Context:  /* WOW64_CONTEXT* */
         return STATUS_INVALID_INFO_CLASS;

@@ -38,20 +38,29 @@ add_custom_command(
         -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/optional_files.cmake
     VERBATIM)
 set_source_files_properties("${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.always" PROPERTIES SYMBOLIC TRUE)
-add_custom_command(
-    OUTPUT "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog.h"
-    COMMAND "${CI_PYTHON_EXECUTABLE}" "${LIBERNT_SOURCE_DIR}/sdk/lib/ci/catalog.py"
-        "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt"
-        "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog.h"
-        "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional-$<CONFIG>.txt"
-    DEPENDS ${_ci_files} "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt" "${LIBERNT_SOURCE_DIR}/sdk/lib/ci/catalog.py"
-        "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp"
-    COMMENT "Cataloging system images for code integrity"
-    VERBATIM)
-add_custom_target(ci_catalog DEPENDS "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog.h" "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.always")
+if(NOT ARCH STREQUAL "alpha")
+    add_custom_command(
+        OUTPUT "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog.h"
+        COMMAND "${CI_PYTHON_EXECUTABLE}" "${LIBERNT_SOURCE_DIR}/sdk/lib/ci/catalog.py"
+            "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt"
+            "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog.h"
+            "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional-$<CONFIG>.txt"
+        DEPENDS ${_ci_files} "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-$<CONFIG>.txt" "${LIBERNT_SOURCE_DIR}/sdk/lib/ci/catalog.py"
+            "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.stamp"
+        COMMENT "Cataloging system images for code integrity"
+        VERBATIM)
+    add_custom_target(ci_catalog DEPENDS "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog.h" "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog-optional.always")
+else()
+    file(WRITE "${LIBERNT_BINARY_DIR}/sdk/lib/ci/catalog.h"
+        "static const struct { ULONGLONG Size; UCHAR Hash[32]; } MiSystemImageCatalog[] = {\n"
+        "    {0ULL, {0}}\n"
+        "};\n")
+endif()
 foreach(_ci_kernel ntoskrnl nvs_neutral)
     if(TARGET ${_ci_kernel})
-        add_dependencies(${_ci_kernel} ci_catalog)
+        if(NOT ARCH STREQUAL "alpha")
+            add_dependencies(${_ci_kernel} ci_catalog)
+        endif()
         target_include_directories(${_ci_kernel} PRIVATE "${LIBERNT_BINARY_DIR}/sdk/lib/ci")
     endif()
 endforeach()

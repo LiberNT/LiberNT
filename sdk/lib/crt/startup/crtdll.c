@@ -30,6 +30,7 @@
 #endif
 #endif
 #include <sect_attribs.h>
+#include "ehandler.h"
 #include <locale.h>
 
 extern void __cdecl _initterm(_PVFV *,_PVFV *);
@@ -170,11 +171,8 @@ DllMainCRTStartup (HANDLE hDllHandle, DWORD dwReason, LPVOID lpreserved)
     if (dwReason == DLL_PROCESS_ATTACH)
     {
         __security_init_cookie ();
-#ifdef _WIN64
-        __mingw_init_ehandler ();
-#endif
     }
-    return __DllMainCRTStartup (hDllHandle, dwReason, lpreserved);
+    return __mingw_dll_ehandler (__DllMainCRTStartup, hDllHandle, dwReason, lpreserved);
 }
 
 __declspec(noinline) WINBOOL

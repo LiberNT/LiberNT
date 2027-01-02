@@ -1,0 +1,9 @@
+config PROFILE_ALPHA
+    prompt "Target profile"
+    type choice
+    var ROSCONFIG_PROFILE
+    value generic "Generic Alpha"
+    default generic
+    depends ARCH=alpha
+    help
+      Select the native Alpha target without board-specific packages or overrides.

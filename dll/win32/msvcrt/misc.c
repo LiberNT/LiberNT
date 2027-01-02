@@ -33,6 +33,9 @@ static unsigned int output_format;
 
 #ifdef _MSC_VER
 #pragma function(_byteswap_ushort, _byteswap_ulong, _byteswap_uint64)
+#undef _byteswap_ushort
+#undef _byteswap_ulong
+#undef _byteswap_uint64
 #endif
 
 /*********************************************************************
@@ -501,6 +504,9 @@ void* CDECL _CRT_RTC_INITW(void *unk1, void *unk2, int unk3, int unk4, int unk5)
     return NULL;
 }
 
+#undef _byteswap_ushort
+#undef _byteswap_ulong
+#undef _byteswap_uint64
 /*********************************************************************
  * _byteswap_ushort (MSVCR80.@)
  */

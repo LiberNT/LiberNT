@@ -7,6 +7,7 @@ list(APPEND MSVCRTEX_SOURCE
     math/exp2.c
     math/exp2f.c
     misc/fltused.c
+    misc/ftruncate64.c
     misc/isblank.c
     misc/iswblank.c
     misc/ofmt_stub.c

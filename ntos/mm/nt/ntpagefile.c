@@ -651,7 +651,7 @@ MmShutdownSystem(
     }
 }
 
-BOOLEAN MmZeroPageFile;
+ULONG MmZeroPageFile;
 
 PFN_NUMBER
 NTAPI
