@@ -83,7 +83,7 @@ list(APPEND LITEHTML_SOURCE
 add_library(litehtml STATIC ${LITEHTML_SOURCE})
 set_property(TARGET litehtml PROPERTY CXX_STANDARD 17)
 set_property(TARGET litehtml PROPERTY CXX_STANDARD_REQUIRED ON)
-set_target_cpp_properties(litehtml WITH_EXCEPTIONS WITH_RTTI)
+set_target_cpp_properties(litehtml WITH_EXCEPTIONS WITH_RTTI WITH_UCRT)
 target_include_directories(litehtml PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
                                            ${CMAKE_CURRENT_SOURCE_DIR}/include/litehtml
                                     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

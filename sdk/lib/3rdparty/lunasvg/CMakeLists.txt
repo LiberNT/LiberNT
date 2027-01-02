@@ -14,7 +14,7 @@ list(APPEND SOURCE
 add_library(lunasvg STATIC ${SOURCE})
 set_property(TARGET lunasvg PROPERTY CXX_STANDARD 17)
 set_property(TARGET lunasvg PROPERTY CXX_STANDARD_REQUIRED ON)
-set_target_cpp_properties(lunasvg WITH_EXCEPTIONS WITH_RTTI)
+set_target_cpp_properties(lunasvg WITH_EXCEPTIONS WITH_RTTI WITH_UCRT)
 target_include_directories(lunasvg PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
                                    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/source)
 target_compile_definitions(lunasvg PUBLIC LUNASVG_BUILD_STATIC
