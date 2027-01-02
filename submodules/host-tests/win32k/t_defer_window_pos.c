@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     BeginDeferWindowPos, DeferWindowPos and EndDeferWindowPos services
+ * PURPOSE:     BeginDeferWindowPos, DeferWindowPos and EndDeferWindowPos services, and the monitor a window is placed on
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -197,7 +197,7 @@ LRESULT W32kSendMessage(PW32K_WINDOW Window, UINT Message, WPARAM WParam, LPARAM
     Messages++;
     if (Message == WM_WINDOWPOSCHANGED)
         PositionChanges++;
-    return 0;
+    return Message == WM_QUERYOPEN;
 }
 
 VOID W32kLinkWindow(PW32K_WINDOW Window, PW32K_WINDOW Parent, HWND InsertAfter)
@@ -230,6 +230,36 @@ VOID W32kExposeWindowPos(PW32K_WINDOW Window, const RECT *OldWindow, const RECT 
     (VOID)OldVisible;
     (VOID)Flags;
     Exposures++;
+}
+
+static const RECT Monitors[] = { { 0, 0, 1280, 800 }, { 1280, 0, 2560, 800 } };
+static RECT Works[] = { { 0, 0, 1280, 752 }, { 1280, 0, 2560, 752 } };
+
+BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
+VOID W32kInflate(PRECT Rect, LONG X, LONG Y)
+{
+    Rect->left -= X;
+    Rect->top -= Y;
+    Rect->right += X;
+    Rect->bottom += Y;
+}
+INT NTAPI W32kGetSystemMetric(INT Index) { (VOID)Index; return 1; }
+VOID W32kQueryMinimizeRect(PW32K_WINDOW Window) { (VOID)Window; }
+PW32K_WINDOW W32kGetDesktopWindow(PW32K_DESKTOP Object) { (VOID)Object; return &Desktop; }
+ULONG W32kSnapshotChildren(PW32K_WINDOW Parent, HWND **Handles, PW32K_POOL_LOCK Lock) { HOST_CHECK(Parent == &Desktop); (VOID)Lock; *Handles = NULL; return 0; }
+BOOLEAN W32kIsHooked(INT Id) { (VOID)Id; return FALSE; }
+BOOLEAN W32kGetDepartedRect(PW32K_WINDOW Window, PRECT Rect) { (VOID)Window; (VOID)Rect; return FALSE; }
+BOOLEAN W32kIsWindowArranged(PW32K_WINDOW Window) { (VOID)Window; return FALSE; }
+VOID W32kForgetArrangement(PW32K_WINDOW Window) { (VOID)Window; }
+
+BOOLEAN NTAPI W32kGetMonitorRectsLocked(const RECT *Rect, ULONG Flags, PRECT Monitor, PRECT Work)
+{
+    ULONG Index = Rect->left >= 1280;
+
+    HOST_CHECK(Flags == MONITOR_DEFAULTTOPRIMARY || Flags == MONITOR_DEFAULTTONEAREST);
+    *Monitor = Monitors[Index];
+    *Work = Works[Index];
+    return TRUE;
 }
 
 static VOID SetupWindows(VOID)
@@ -363,6 +393,61 @@ static VOID TestOtherProcess(VOID)
     HOST_CHECK(NtUserEndDeferWindowPosEx(Defer, FALSE));
 }
 
+static VOID CheckRestored(LONG NormalLeft, LONG MonitorLeft)
+{
+    PW32K_WINDOW Window = &Windows[0];
+    W32K_WINDOW Saved = *Window;
+    RECT NewPos = { 0, 0, 0, 0 };
+
+    Window->Parent = &Desktop;
+    Window->Thread = NULL;
+    Window->Style = WS_POPUP | WS_VISIBLE | WS_MINIMIZE | WS_MAXIMIZEBOX | WS_MINIMIZEBOX;
+    Window->Flags |= W32K_WINDOW_RESTORE_MAX;
+    Window->MinPosition.x = Window->MinPosition.y = -1;
+    Window->MaxPosition = Window->MinPosition;
+    Window->NormalRect = (RECT){ NormalLeft, 50, NormalLeft + 300, 250 };
+    Window->WindowRect = (RECT){ -32000, -32000, -31840, -31973 };
+    W32kEnterUserExclusive();
+    W32kMinMaximize(Window, SW_RESTORE, &NewPos);
+    W32kLeaveUser();
+    HOST_CHECK_MSG((Window->Style & (WS_MINIMIZE | WS_MAXIMIZE)) == WS_MAXIMIZE, "the window is not maximized again");
+    HOST_CHECK_MSG(NewPos.left == MonitorLeft, "a window with its normal place at %ld is maximized at %ld, expected %ld",
+                   (long)NormalLeft, (long)NewPos.left, (long)MonitorLeft);
+    *Window = Saved;
+}
+
+/* A maximized window that was minimized comes back on the monitor of its normal place */
+static VOID TestRestoreMaximized(VOID)
+{
+    Desktop.WindowRect = Desktop.ClientRect = Monitors[0];
+    CheckRestored(100, 0);
+    CheckRestored(1380, 1280);
+}
+
+static VOID CheckWorkOrigin(LONG NormalLeft, LONG X, LONG Y)
+{
+    RECT Normal = { NormalLeft, 50, NormalLeft + 300, 250 };
+    POINT Origin = { 1, 1 };
+
+    W32kEnterUserExclusive();
+    HOST_CHECK(W32kPlacementWorkOrigin(&Windows[0], &Normal, &Origin));
+    W32kLeaveUser();
+    HOST_CHECK_MSG(Origin.x == X && Origin.y == Y, "a placement at %ld leaves out %ld,%ld, expected %ld,%ld", (long)NormalLeft,
+                   (long)Origin.x, (long)Origin.y, (long)X, (long)Y);
+}
+
+/* A placement leaves out what the taskbar takes on its monitor, not where that monitor is */
+static VOID TestPlacementOrigin(VOID)
+{
+    const RECT Saved = Works[1];
+
+    CheckWorkOrigin(100, 0, 0);
+    CheckWorkOrigin(1380, 0, 0);
+    Works[1] = (RECT){ 1340, 40, 2560, 800 };
+    CheckWorkOrigin(1380, 60, 40);
+    Works[1] = Saved;
+}
+
 int main(void)
 {
     W32kEnterUserExclusive();
@@ -375,5 +460,7 @@ int main(void)
     TestFlags();
     TestApplyAndMerge();
     TestOtherProcess();
+    TestRestoreMaximized();
+    TestPlacementOrigin();
     return HOST_CHECK_DONE();
 }
