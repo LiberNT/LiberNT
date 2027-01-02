@@ -135,7 +135,11 @@ static BOOL CRYPT_SerializeStoreElement(const void *context,
         ret = TRUE;
         do {
             prop = contextInterface->enumProps(context, prop);
+#ifdef __LIBERNT__
+            if (prop && prop != CERT_KEY_CONTEXT_PROP_ID && (!omitHashes || !IS_CERT_HASH_PROP_ID(prop)))
+#else
             if (prop && (!omitHashes || !IS_CERT_HASH_PROP_ID(prop)))
+#endif
             {
                 DWORD propSize = 0;
 
@@ -145,7 +149,15 @@ static BOOL CRYPT_SerializeStoreElement(const void *context,
                     if (prop == CERT_KEY_PROV_INFO_PROP_ID)
                     {
                         BYTE *info = CryptMemAlloc(propSize);
+#ifdef __LIBERNT__
+                        if (!info || !contextInterface->getProp(context, prop, info, &propSize))
+                        {
+                            CryptMemFree(info);
+                            return FALSE;
+                        }
+#else
                         contextInterface->getProp(context, prop, info, &propSize);
+#endif
                         propSize = serialize_KeyProvInfoProperty((const CRYPT_KEY_PROV_INFO *)info, NULL);
                         CryptMemFree(info);
                     }
@@ -174,7 +186,11 @@ static BOOL CRYPT_SerializeStoreElement(const void *context,
             prop = 0;
             do {
                 prop = contextInterface->enumProps(context, prop);
+#ifdef __LIBERNT__
+                if (prop && prop != CERT_KEY_CONTEXT_PROP_ID && (!omitHashes || !IS_CERT_HASH_PROP_ID(prop)))
+#else
                 if (prop && (!omitHashes || !IS_CERT_HASH_PROP_ID(prop)))
+#endif
                 {
                     DWORD propSize = 0;
 
@@ -184,10 +200,22 @@ static BOOL CRYPT_SerializeStoreElement(const void *context,
                     {
                         if (bufSize < propSize)
                         {
+#ifdef __LIBERNT__
+                            BYTE *newBuf = buf ? CryptMemRealloc(buf, propSize) : CryptMemAlloc(propSize);
+
+                            if (!newBuf)
+                            {
+                                SetLastError(ERROR_OUTOFMEMORY);
+                                ret = FALSE;
+                                break;
+                            }
+                            buf = newBuf;
+#else
                             if (buf)
                                 buf = CryptMemRealloc(buf, propSize);
                             else
                                 buf = CryptMemAlloc(propSize);
+#endif
                             bufSize = propSize;
                         }
                         if (buf)
@@ -198,10 +226,25 @@ static BOOL CRYPT_SerializeStoreElement(const void *context,
                             {
                                 if (prop == CERT_KEY_PROV_INFO_PROP_ID)
                                 {
+#ifdef __LIBERNT__
+                                    struct store_CRYPT_KEY_PROV_INFO *store = NULL;
+
+                                    propSize = serialize_KeyProvInfoProperty((const CRYPT_KEY_PROV_INFO *)buf, &store);
+                                    CryptMemFree(buf);
+                                    buf = (BYTE *)store;
+                                    bufSize = propSize;
+                                    if (!buf)
+                                    {
+                                        SetLastError(ERROR_OUTOFMEMORY);
+                                        ret = FALSE;
+                                        break;
+                                    }
+#else
                                     struct store_CRYPT_KEY_PROV_INFO *store;
                                     propSize = serialize_KeyProvInfoProperty((const CRYPT_KEY_PROV_INFO *)buf, &store);
                                     CryptMemFree(buf);
                                     buf = (BYTE *)store;
+#endif
                                 }
 
                                 hdr = (WINE_CERT_PROP_HEADER*)pbElement;
@@ -313,6 +356,51 @@ static const WINE_CERT_PROP_HEADER *CRYPT_findPropID(const BYTE *buf,
     return ret;
 }
 
+#ifdef __LIBERNT__
+static BOOL add_serialized_string_size(const BYTE *base, DWORD cb, DWORD offset, DWORD64 *size)
+{
+    DWORD pos;
+
+    if (!offset)
+        return TRUE;
+    for (pos = offset; pos < cb && cb - pos >= sizeof(WCHAR); pos += sizeof(WCHAR))
+    {
+        if (!*(const WCHAR UNALIGNED *)(base + pos))
+        {
+            *size += pos - offset + sizeof(WCHAR);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static BOOL check_serialized_KeyProvInfoProperty(const struct store_CRYPT_KEY_PROV_INFO *store, DWORD cb)
+{
+    const struct store_CRYPT_KEY_PROV_PARAM *param;
+    const BYTE *base = (const BYTE *)store;
+    DWORD64 size = sizeof(CRYPT_KEY_PROV_INFO);
+    DWORD i;
+
+    if (cb < sizeof(*store) ||
+        !add_serialized_string_size(base, cb, store->pwszContainerName, &size) ||
+        !add_serialized_string_size(base, cb, store->pwszProvName, &size))
+        return FALSE;
+    if (!store->cProvParam)
+        return size <= MAXDWORD;
+    if (store->rgProvParam > cb || store->cProvParam > (cb - store->rgProvParam) / sizeof(*param))
+        return FALSE;
+
+    param = (const struct store_CRYPT_KEY_PROV_PARAM *)(base + store->rgProvParam);
+    for (i = 0; i < store->cProvParam; i++)
+    {
+        if (param[i].cbData > cb || param[i].pbData > cb - param[i].cbData)
+            return FALSE;
+        size += sizeof(CRYPT_KEY_PROV_PARAM) + param[i].cbData;
+    }
+    return size <= MAXDWORD;
+}
+
+#endif
 static DWORD read_serialized_KeyProvInfoProperty(const struct store_CRYPT_KEY_PROV_INFO *store, CRYPT_KEY_PROV_INFO **ret)
 {
     const struct store_CRYPT_KEY_PROV_PARAM *param;
@@ -449,6 +537,14 @@ static BOOL CRYPT_ReadContextProp(
             break;
         }
         case CERT_DATE_STAMP_PROP_ID:
+#ifdef __LIBERNT__
+            if (hdr->cb != sizeof(FILETIME))
+            {
+                WARN("ignoring a date stamp of %lu bytes\n", hdr->cb);
+                ret = TRUE;
+                break;
+            }
+#endif
             ret = contextInterface->setProp(context,
              hdr->propID, 0, pbElement);
             break;
@@ -456,6 +552,14 @@ static BOOL CRYPT_ReadContextProp(
         {
             CRYPT_KEY_PROV_INFO *info;
 
+#ifdef __LIBERNT__
+            if (!check_serialized_KeyProvInfoProperty((const struct store_CRYPT_KEY_PROV_INFO *)pbElement, hdr->cb))
+            {
+                WARN("ignoring a malformed key provider property\n");
+                ret = TRUE;
+                break;
+            }
+#endif
             if (read_serialized_KeyProvInfoProperty((const struct store_CRYPT_KEY_PROV_INFO *)pbElement, &info))
             {
                 ret = contextInterface->setProp(context, hdr->propID, 0, info);
@@ -467,10 +571,15 @@ static BOOL CRYPT_ReadContextProp(
         }
         case CERT_KEY_CONTEXT_PROP_ID:
         {
+#ifdef __LIBERNT__
+            ret = TRUE;
+            break;
+#else
             CERT_KEY_CONTEXT ctx;
             CRYPT_ConvertKeyContext((struct store_CERT_KEY_CONTEXT *)pbElement, &ctx);
             ret = contextInterface->setProp(context, hdr->propID, 0, &ctx);
             break;
+#endif
         }
         default:
             ret = FALSE;

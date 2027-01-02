@@ -15,7 +15,7 @@
 #include <initguid.h>
 #include <ntddvdeo.h>
 #include <drivers/directx/rdpvdd.h>
-#include "gdi/eng/multilayout.h"
+#include "multilayout.h"
 
 #define REMOTE_HARDWARE_ID L"RdpVdd_RemoteDisplay"
 
@@ -325,8 +325,10 @@ TestResizedMonitor(PCWSTR DeviceName, HWND Wnd, const DEVMODEW *Mode, UINT Width
         ZeroMemory(&Current, sizeof(Current));
         Current.dmSize = sizeof(Current);
         EnumDisplaySettingsW(DeviceName, ENUM_CURRENT_SETTINGS, &Current);
-        if (Changed || (Current.dmPelsWidth == Width && Current.dmPelsHeight == Height))
+        /* The old monitor may leave the desktop in a change of its own before the new one arrives */
+        if ((Changed && Current.dmPelsWidth != 0) || (Current.dmPelsWidth == Width && Current.dmPelsHeight == Height))
             break;
+        g_DisplayChanged = FALSE;
         Got = GetMessageW(&Msg, NULL, 0, 0) > 0;
         if (!Got)
             break;
@@ -531,8 +533,16 @@ START_TEST(DisplayReturn)
     Wnd = CreateWindowExW(0, L"STATIC", L"DisplayReturn", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 200, NULL, NULL,
                           GetModuleHandleW(NULL), NULL);
     ok(Wnd != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    if (!Wnd)
+        return;
+    if (!SetWindowLongPtrW(Wnd, GWLP_WNDPROC, (LONG_PTR)DisplayChangeProc))
+    {
+        ok(FALSE, "SetWindowLongPtrW failed with %lu\n", GetLastError());
+        DestroyWindow(Wnd);
+        return;
+    }
     Remote = CreateRemoteDisplay();
-    if (!Wnd || !Remote)
+    if (!Remote)
     {
         skip("no virtual display\n");
         DestroyWindow(Wnd);

@@ -157,6 +157,7 @@ set(COMPAT_RUNTIME_MODULES
     gameux
     gamingtcui
     gdi32
+    gdi32full
     gdiplus
     getuname
     glu32
@@ -191,6 +192,7 @@ set(COMPAT_RUNTIME_MODULES
     ksuser
     ktmw32
     l3codeca.acm
+    liberpy
     libjpeg
     libpng
     libtiff
@@ -244,6 +246,7 @@ set(COMPAT_RUNTIME_MODULES
     mscoree
     msctf
     msctfime
+    msctfp
     msdmo
     msftedit
     msg711.acm
@@ -509,7 +512,7 @@ set(COMPAT_RUNTIME_MODULES
     xolehlp
     zipfldr)
 
-if(NOT EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/include/vulkan/vulkan.h")
+if(NOT EXISTS "${LIBERNT_SOURCE_DIR}/submodules/mesa/include/vulkan/vulkan.h")
     list(REMOVE_ITEM COMPAT_RUNTIME_MODULES vulkan-1)
 endif()
 

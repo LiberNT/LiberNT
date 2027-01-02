@@ -7,8 +7,21 @@
 
 #include "drivers/usb/usbport/usbport.h"
 #include <hostatomic.h>
-#include "drivers/usb/usbport/usbport.c"
-#include "drivers/usb/usbport/trfsplit.c"
+#include "drivers/usb/usbport/async.c"
+#include "drivers/usb/usbport/miniport.c"
+#include "drivers/usb/usbport/services.c"
+#include "drivers/usb/usbport/buffer.c"
+#include "drivers/usb/usbport/bounce.c"
+#include "drivers/usb/usbport/transfer.c"
+#include "drivers/usb/usbport/map.c"
+#include "drivers/usb/usbport/timer.c"
+#include "drivers/usb/usbport/ttclear.c"
+#include "drivers/usb/usbport/idle.c"
+#include "drivers/usb/usbport/companion.c"
+#include "drivers/usb/usbport/interrupt.c"
+#include "drivers/usb/usbport/worker.c"
+#include "drivers/usb/usbport/complete.c"
+#include "drivers/usb/usbport/split.c"
 #include <hostrt.h>
 
 static struct
@@ -20,12 +33,12 @@ static PUSBPORT_TRANSFER Transfer = &Buffer.Transfer;
 static USBPORT_ENDPOINT Endpoint;
 static DEVICE_OBJECT Fdo;
 
-PVOID USBPORT_AllocPoolWithTagDbg(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag, PCSTR File, ULONG Line)
+PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag)
 {
     return malloc(NumberOfBytes);
 }
 
-VOID USBPORT_FreePoolWithTagDbg(PVOID P, ULONG Tag, PCSTR File, ULONG Line)
+VOID NTAPI ExFreePoolWithTag(PVOID P, ULONG Tag)
 {
     free(P);
 }
@@ -45,9 +58,9 @@ static VOID Check(PCSTR Change, ULONG Expected)
 
 int main(void)
 {
-    static USBPORT_DEVICE_EXTENSION Extension;
+    static USBPORT_CONTROLLER Extension;
     static USBPORT_MINIPORT_INTERFACE Interface;
-    static USBPORT_PIPE_HANDLE Pipe;
+    static USBPORT_PIPE Pipe;
     static URB Urb;
     LIST_ENTRY Parts;
 
@@ -58,42 +71,38 @@ int main(void)
     Endpoint.EndpointProperties.TransferType = USBPORT_TRANSFER_TYPE_INTERRUPT;
     Endpoint.EndpointProperties.TotalMaxPacketSize = 64;
     Endpoint.EndpointProperties.MaxTransferSize = 64;
-    KeInitializeSpinLock(&Endpoint.EndpointSpinLock);
+    KeInitializeSpinLock(&Endpoint.EndpointLock);
     Pipe.Endpoint = &Endpoint;
     Transfer->Endpoint = &Endpoint;
     Transfer->FdoDevice = &Fdo;
     Transfer->FullTransferLength = sizeof(Buffer);
-    Transfer->Direction = USBPORT_DMA_DIRECTION_FROM_DEVICE;
+    Transfer->Direction = USBPORT_FROM_DEVICE;
     Transfer->TransferParameters.TransferBufferLength = 128;
     Transfer->SgList.SgElementCount = 1;
     Transfer->SgList.SgElement[0].SgTransferLength = 128;
 
-    Start(TRANSFER_FLAG_HIGH_SPEED);
+    Start(USBPORT_TRANSFER_MAPPED);
     USBPORT_SplitTransfer(&Fdo, &Endpoint, Transfer, &Parts);
     HOST_CHECK(!IsListEmpty(&Parts));
-    Check("splitting a transfer", TRANSFER_FLAG_HIGH_SPEED | TRANSFER_FLAG_PARENT);
-    HOST_CHECK(CONTAINING_RECORD(Parts.Flink, USBPORT_TRANSFER, TransferLink)->Flags & TRANSFER_FLAG_SPLITED);
-
-    Start(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED);
-    USBPORT_ResetTransferForResubmit(Transfer);
-    Check("preparing a transfer to be sent again", TRANSFER_FLAG_REUSABLE);
+    Check("splitting a transfer", USBPORT_TRANSFER_MAPPED | USBPORT_TRANSFER_PARENT);
+    HOST_CHECK(CONTAINING_RECORD(Parts.Flink, USBPORT_TRANSFER, TransferLink)->Flags & USBPORT_TRANSFER_PART);
 
     Transfer->TransferParameters.TransferBufferLength = 8;
-    Transfer->CompletedTransferLen = 8;
+    Transfer->MovedLength = 8;
     Transfer->Urb = &Urb;
     Urb.UrbHeader.Function = URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER;
     Urb.UrbControlTransfer.PipeHandle = &Pipe;
     Urb.UrbControlTransfer.TransferFlags = USBD_TRANSFER_DIRECTION_IN;
     Urb.UrbControlTransfer.TransferBufferLength = 8;
     Urb.UrbControlTransfer.hca.Reserved8[0] = Transfer;
-    Start(TRANSFER_FLAG_COMPLETED | TRANSFER_FLAG_SUBMITED);
-    USBPORT_CompleteTransfer(&Urb, USBD_STATUS_SUCCESS);
+    Start(USBPORT_TRANSFER_COMPLETED | USBPORT_TRANSFER_SUBMITTED);
+    USBPORT_CompleteTransfer(Transfer, USBD_STATUS_SUCCESS);
     HOST_CHECK(Endpoint.ReusableTransfer == Transfer);
-    Check("keeping a completed transfer for reuse", TRANSFER_FLAG_REUSABLE | TRANSFER_FLAG_SUBMITED);
+    Check("keeping a completed transfer for reuse", USBPORT_TRANSFER_COMPLETED | USBPORT_TRANSFER_SUBMITTED);
 
-    Urb.UrbHeader.UsbdFlags = USBD_FLAG_ALLOCATED_MDL;
+    /* Nobody else has it, so its memory is written as a whole */
     USBPORT_AllocateTransfer(&Fdo, &Urb, NULL, NULL, NULL);
     HOST_CHECK(Urb.UrbControlTransfer.hca.Reserved8[0] == Transfer && !Endpoint.ReusableTransfer);
-    Check("reusing a transfer", TRANSFER_FLAG_REUSABLE | TRANSFER_FLAG_ALLOCATED_MDL);
+    HOST_CHECK_MSG(!Transfer->Flags, "a reused transfer has flags 0x%X", (unsigned)Transfer->Flags);
     return HOST_CHECK_DONE();
 }

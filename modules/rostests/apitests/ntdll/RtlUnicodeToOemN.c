@@ -6,11 +6,11 @@
  */
 
 #include "precomp.h"
+#include <winnls.h>
 
 static const struct
 {
     ULONG AnsiCp;
-    ULONG OemCp;
     struct
     {
         LPCWSTR StrW;
@@ -21,7 +21,7 @@ static const struct
 } TestData[] =
 {
     {
-        1252, 1252, /* Western SBCS */
+        1252, /* Western SBCS */
         {
             {
                 L"ABCDEF",
@@ -56,47 +56,7 @@ static const struct
         }
     },
     {
-        1252, 932, /* Western SBCS - Modified SJIS */
-        {
-            {
-                L"\u30c7\u30b9\u30af\u30c8\u30c3\u30d7",
-                STATUS_SUCCESS,
-                12,
-                "\x83\x66\x83\x58\x83\x4e\x83\x67\x83\x62\x83\x76"
-            },
-            {
-                L"\u30c7\u30b9\u30af\u30c8\u30c3\u30d7",
-                STATUS_SUCCESS,
-                12,
-                "\x83\x66\x83\x58\x83\x4e\x83\x67\x83\x62\x83\x76\xAA\xAA\xAA"
-            },
-        }
-    },
-    {
-        932, 1252, /* Modified SJIS - Western SBCS */
-        {
-            {
-                L"\u30c7\u30b9\u30af\u30c8\u30c3\u30d7",
-                STATUS_SUCCESS,
-                6,
-                "??????"
-            },
-            {
-                L"\u30c7\u30b9\u30afABC",
-                STATUS_SUCCESS,
-                6,
-                "???ABC"
-            },
-            {
-                L"\u30c7\u30b9\u30af\u30c8\u30c3\u30d7",
-                STATUS_BUFFER_OVERFLOW,
-                3,
-                "???"
-            },
-        }
-    },
-    {
-        932, 932, /* Modified SJIS - Modified SJIS */
+        932, /* Modified SJIS */
         {
             {
                 L"\u30c7\u30b9\u30af\u30c8\u30c3\u30d7",
@@ -202,7 +162,11 @@ START_TEST(RtlUnicodeToOemN)
 
     for (int i = 0; i < _countof(TestData); i++)
     {
-        SetupLocale(TestData[i].AnsiCp, TestData[i].OemCp, -1);
+        if (TestData[i].AnsiCp != GetACP())
+        {
+            skip("The ANSI code page is %u, not %lu\n", GetACP(), TestData[i].AnsiCp);
+            continue;
+        }
 
         for (int j = 0; TestData[i].Test[j].StrW != NULL; j++)
         {

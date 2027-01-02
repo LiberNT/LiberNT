@@ -1,12 +1,13 @@
 
 add_definitions(-D__SECUR32__)
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/mbedtls)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/mbedtls)
 spec2def(secur32.dll secur32.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     dllmain.c
+    localcall.c
     lsalpc.c
     schannel.c
     sspi.c
@@ -33,4 +34,4 @@ set_module_type(secur32 win32dll UNICODE)
 target_link_libraries(secur32 lsalib wine mbedtls)
 add_importlibs(secur32 bcrypt crypt32 ncrypt advapi32 netapi32 msvcrt kernel32 ntdll)
 add_pch(secur32 precomp.h SOURCE)
-add_cd_file(TARGET secur32 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET secur32 DESTINATION libernt/system32 FOR all)

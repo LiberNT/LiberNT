@@ -95,6 +95,24 @@ static BOOL stab_strcpy(char* dest, int sz, const char* source)
      * ':'.
      * Takes also care of (valid) a::b constructs
      */
+#ifdef __LIBERNT__
+    for (;;)
+    {
+        if (source[0] == ':' && source[1] == ':' && sz > 2)
+        {
+            *ptr++ = *source++;
+            *ptr++ = *source++;
+            sz -= 2;
+        }
+        else if (source[0] != '\0' && source[0] != ':' && sz > 1)
+        {
+            *ptr++ = *source++;
+            sz--;
+        }
+        else break;
+    }
+    sz = source[0] == '\0' || (source[0] == ':' && source[1] != ':');
+#else
     while (*source != '\0')
     {
         if (source[0] != ':' && sz-- > 0) *ptr++ = *source++;
@@ -105,6 +123,7 @@ static BOOL stab_strcpy(char* dest, int sz, const char* source)
         }
         else break;
     }
+#endif
     *ptr-- = '\0';
     /* GCC emits, in some cases, a .<digit>+ suffix.
      * This is used for static variable inside functions, so
@@ -181,6 +200,13 @@ static int stabs_find_include(const char* file, ULONG_PTR val)
 static int stabs_add_include(int idx)
 {
     if (idx < 0) return -1;
+#ifdef __LIBERNT__
+    if (cu_include_stk_idx >= MAX_INCLUDES - 1)
+    {
+        WARN("Too many include files\n");
+        return -1;
+    }
+#endif
     cu_include_stk_idx++;
 
     /* if this happens, just bump MAX_INCLUDES */
@@ -219,6 +245,54 @@ static void stabs_free_includes(void)
     cu_nrofentries = 0;
 }
 
+#ifdef __LIBERNT__
+#define MAX_TYPE_NUMBER 0x100000
+
+static BOOL stabs_grow_vector(struct symt*** vector, int* nrofentries, LONG_PTR subnr)
+{
+    struct symt** new_vector;
+    int count;
+
+    if (subnr < 0 || subnr >= MAX_TYPE_NUMBER) return FALSE;
+    if (*nrofentries > subnr) return TRUE;
+    count = max(*nrofentries * 2, subnr + 1);
+    if (!*vector)
+        new_vector = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(new_vector[0]) * count);
+    else
+        new_vector = HeapReAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, *vector, sizeof(new_vector[0]) * count);
+    if (!new_vector) return FALSE;
+    *vector = new_vector;
+    *nrofentries = count;
+    return TRUE;
+}
+
+static struct symt** stabs_find_ref(LONG_PTR filenr, LONG_PTR subnr)
+{
+    struct symt***      vector;
+    int*                nrofentries;
+
+    if (filenr == 0)
+    {
+        vector = &cu_vector;
+        nrofentries = &cu_nrofentries;
+    }
+    else
+    {
+        include_def*    idef;
+
+        if (filenr < 0 || filenr > cu_include_stk_idx) return NULL;
+        idef = &include_defs[cu_include_stack[filenr]];
+        vector = &idef->vector;
+        nrofentries = &idef->nrofentries;
+    }
+    if (!stabs_grow_vector(vector, nrofentries, subnr))
+    {
+        WARN("Invalid type (%Id,%Id)\n", filenr, subnr);
+        return NULL;
+    }
+    return &(*vector)[subnr];
+}
+#else
 static struct symt** stabs_find_ref(LONG_PTR filenr, LONG_PTR subnr)
 {
     struct symt**       ret;
@@ -262,6 +336,7 @@ static struct symt** stabs_find_ref(LONG_PTR filenr, LONG_PTR subnr)
     TRACE("(%Id,%Id) => %p (%p)\n", filenr, subnr, ret, *ret);
     return ret;
 }
+#endif
 
 static struct symt** stabs_read_type_enum(const char** x)
 {
@@ -274,8 +349,22 @@ static struct symt** stabs_read_type_enum(const char** x)
     {
         ++iter;                             /* '('   */
         filenr = strtol(iter, &end, 10);    /* <int> */
+#ifdef __LIBERNT__
+        if (*end == '\0')
+        {
+            *x = end;
+            return NULL;
+        }
+#endif
         iter = ++end;                       /* ','   */
         subnr = strtol(iter, &end, 10);     /* <int> */
+#ifdef __LIBERNT__
+        if (*end == '\0')
+        {
+            *x = end;
+            return NULL;
+        }
+#endif
         iter = ++end;                       /* ')'   */
     }
     else
@@ -308,7 +397,11 @@ struct ParseTypedefData
 #ifdef PTS_DEBUG
 static void stabs_pts_push(struct ParseTypedefData* ptd, unsigned line)
 {
+#ifdef __LIBERNT__
+    if (ptd->err_idx >= ARRAY_SIZE(ptd->errors)) return;
+#else
     assert(ptd->err_idx < ARRAY_SIZE(ptd->errors));
+#endif
     ptd->errors[ptd->err_idx].line = line;
     ptd->errors[ptd->err_idx].ptr = ptd->ptr;
     ptd->err_idx++;
@@ -609,6 +702,9 @@ static inline int stabs_pts_read_aggregate(struct ParseTypedefData* ptd,
         PTS_ABORTIF(ptd, *ptd->ptr++ != ',');
         while (--num_classes >= 0)
         {
+#ifdef __LIBERNT__
+            PTS_ABORTIF(ptd, !ptd->ptr[0] || !ptd->ptr[1]);
+#endif
             ptd->ptr += 2; /* skip visibility and inheritance */
             PTS_ABORTIF(ptd, stabs_pts_read_number(ptd, &ofs) == -1);
             PTS_ABORTIF(ptd, *ptd->ptr++ != ',');
@@ -617,6 +713,20 @@ static inline int stabs_pts_read_aggregate(struct ParseTypedefData* ptd,
 
             if (doadd && adt)
             {
+#ifdef __LIBERNT__
+                static const char prefix[] = "__inherited_class_";
+                const char* name = symt_get_name(adt);
+                size_t      len = name ? strlen(name) : 0;
+                char*       tmp = HeapAlloc(GetProcessHeap(), 0, sizeof(prefix) + len);
+
+                PTS_ABORTIF(ptd, !tmp);
+                memcpy(tmp, prefix, sizeof(prefix));
+                if (len) memcpy(tmp + sizeof(prefix) - 1, name, len + 1);
+
+                symt_add_udt_element(ptd->module, sdt, tmp, symt_ptr_to_symref(adt),
+                                     ofs, 0, 0);
+                HeapFree(GetProcessHeap(), 0, tmp);
+#else
                 char    tmp[256];
 
                 strcpy(tmp, "__inherited_class_");
@@ -624,6 +734,7 @@ static inline int stabs_pts_read_aggregate(struct ParseTypedefData* ptd,
 
                 symt_add_udt_element(ptd->module, sdt, tmp, symt_ptr_to_symref(adt),
                                      ofs, 0, 0);
+#endif
             }
             PTS_ABORTIF(ptd, *ptd->ptr++ != ';');
         }
@@ -678,14 +789,27 @@ static inline int stabs_pts_read_aggregate(struct ParseTypedefData* ptd,
         if (*ptd->ptr == ':')
         {
             ptd->ptr++; 
+#ifdef __LIBERNT__
+            if (stabs_pts_read_method_info(ptd) == -1)
+                PTS_ABORTIF(ptd, !ptd->ptr[-1] || !ptd->ptr[0]);
+#else
             stabs_pts_read_method_info(ptd);
+#endif
             ptd->idx = idx;
             continue;
         }
         else
         {
             /* skip C++ member protection /0 /1 or /2 */
+#ifdef __LIBERNT__
+            if (*ptd->ptr == '/')
+            {
+                PTS_ABORTIF(ptd, !ptd->ptr[1]);
+                ptd->ptr += 2;
+            }
+#else
             if (*ptd->ptr == '/') ptd->ptr += 2;
+#endif
         }
 	PTS_ABORTIF(ptd, stabs_pts_read_type_def(ptd, NULL, &adt) == -1);
 
@@ -833,6 +957,9 @@ static int stabs_pts_read_type_def(struct ParseTypedefData* ptd, const char* typ
                 PTS_ABORTIF(ptd, stabs_pts_read_range(ptd, typename, &new_dt) == -1);
 
                 prev_dt = stabs_find_ref(filenr1, subnr1);
+#ifdef __LIBERNT__
+                PTS_ABORTIF(ptd, !prev_dt);
+#endif
                 /* allow redefining with same base type */
                 if (*prev_dt && *prev_dt != new_dt) WARN("Multiple range def in %ls\n", ptd->module->module.ModuleName);
                 else *prev_dt = new_dt;
@@ -852,15 +979,29 @@ static int stabs_pts_read_type_def(struct ParseTypedefData* ptd, const char* typ
             {
                 struct symt_udt*    udt;
                 enum UdtKind kind = (ptd->ptr[-1] == 's') ? UdtStruct : UdtUnion;
+#ifdef __LIBERNT__
+                struct symt** ref = stabs_find_ref(filenr1, subnr1);
+
+                PTS_ABORTIF(ptd, !ref);
+#endif
                 /* udt can have been already defined in a forward definition */
+#ifdef __LIBERNT__
+                udt = (struct symt_udt*)*ref;
+#else
                 udt = (struct symt_udt*)*stabs_find_ref(filenr1, subnr1);
+#endif
                 if (!udt)
                 {
                     udt = symt_new_udt(ptd->module, typename, 0, kind);
                     /* we need to set it here, because a struct can hold a pointer
                      * to itself
                      */
+#ifdef __LIBERNT__
+                    PTS_ABORTIF(ptd, !udt);
+                    new_dt = *ref = &udt->symt;
+#else
                     new_dt = *stabs_find_ref(filenr1, subnr1) = &udt->symt;
+#endif
                 }
                 else
                 {
@@ -881,9 +1022,15 @@ static int stabs_pts_read_type_def(struct ParseTypedefData* ptd, const char* typ
                      * we have proper C++ types in this file, this twist has to be
                      * removed
                      */
+#ifdef __LIBERNT__
+                    l1 = udt->hash_elt.name ? strlen(udt->hash_elt.name) : 0;
+                    l2 = typename ? strlen(typename) : 0;
+                    if (l1 && l2 && (l1 > l2 || strcmp(udt->hash_elt.name, typename + l2 - l1)))
+#else
                     l1 = strlen(udt->hash_elt.name);
                     l2 = strlen(typename);
                     if (l1 > l2 || strcmp(udt->hash_elt.name, typename + l2 - l1))
+#endif
                         ERR("Forward declaration name mismatch %s <> %s\n",
                             debugstr_a(udt->hash_elt.name), debugstr_a(typename));
                     new_dt = &udt->symt;
@@ -894,6 +1041,9 @@ static int stabs_pts_read_type_def(struct ParseTypedefData* ptd, const char* typ
 	case 'x':
 	    idx = ptd->idx;
             tmp = *ptd->ptr++;
+#ifdef __LIBERNT__
+            PTS_ABORTIF(ptd, !tmp);
+#endif
 	    PTS_ABORTIF(ptd, stabs_pts_read_id(ptd) == -1);
 	    switch (tmp)
             {
@@ -973,10 +1123,18 @@ static int stabs_pts_read_type_def(struct ParseTypedefData* ptd, const char* typ
 	}
     }
 
+#ifdef __LIBERNT__
+    struct symt** ref = stabs_find_ref(filenr1, subnr1);
+    PTS_ABORTIF(ptd, !ref);
+#endif
     if (!new_dt)
     {
         /* is it a forward declaration that has been filled ? */
+#ifdef __LIBERNT__
+	new_dt = *ref;
+#else
 	new_dt = *stabs_find_ref(filenr1, subnr1);
+#endif
         /* if not, this should be void (which is defined as a ref to itself, but we
          * don't correctly catch it)
          */
@@ -987,7 +1145,11 @@ static int stabs_pts_read_type_def(struct ParseTypedefData* ptd, const char* typ
         }
     }            
 
+#ifdef __LIBERNT__
+    *ref = *ret_dt = new_dt;
+#else
     *stabs_find_ref(filenr1, subnr1) = *ret_dt = new_dt;
+#endif
 
     TRACE("Adding (%Id,%Id) %s\n", filenr1, subnr1, debugstr_a(typename));
 
@@ -1016,9 +1178,14 @@ static int stabs_parse_typedef(struct module* module, const char* ptr,
     }
     if (ptd.ptr)
     {
+#ifdef __LIBERNT__
+	if (*ptd.ptr && *ptd.ptr != '(') ptd.ptr++;
+	if (*ptd.ptr && *ptd.ptr != '(') ptd.ptr++;
+#else
 	if (*ptd.ptr != '(') ptd.ptr++;
         /* most of type definitions take one char, except Tt */
 	if (*ptd.ptr != '(') ptd.ptr++;
+#endif
 	ret = stabs_pts_read_type_def(&ptd, typename, &dt);
     }
 
@@ -1075,7 +1242,14 @@ static struct symt* stabs_parse_type(const char* stab)
      * The next is either an integer or a (integer,integer).
      * The stabs_read_type_enum() takes care that stab_types is large enough.
      */
+#ifdef __LIBERNT__
+    {
+        struct symt** ref = stabs_read_type_enum(&c);
+        return ref ? *ref : NULL;
+    }
+#else
     return *stabs_read_type_enum(&c);
+#endif
 }
 
 enum pending_obj_kind
@@ -1266,6 +1440,10 @@ BOOL stabs_parse(struct module* module, ULONG_PTR load_offset,
     struct location             loc;
     unsigned char               type;
     uint64_t                    n_value;
+#ifdef __LIBERNT__
+    const char*                 strs_start = strs;
+    unsigned                    incl_skipped = 0;
+#endif
 
     strs_end = strs + strtablen;
 
@@ -1287,7 +1465,11 @@ BOOL stabs_parse(struct module* module, ULONG_PTR load_offset,
         stab_ptr = (struct stab_nlist *)(pv_stab_ptr + i * stabsize);
         n_value = stabsize == sizeof(struct macho64_nlist) ? ((struct macho64_nlist *)stab_ptr)->n_value : stab_ptr->n_value;
         ptr = strs + stab_ptr->n_strx;
+#ifdef __LIBERNT__
+        if (ptr < strs_start || ptr >= strs_end || !memchr(ptr, '\0', strs_end - ptr))
+#else
         if ((ptr > strs_end) || (ptr + strlen(ptr) > strs_end))
+#endif
         {
             WARN("Bad stabs string %p\n", ptr);
             continue;
@@ -1396,7 +1578,11 @@ BOOL stabs_parse(struct module* module, ULONG_PTR load_offset,
             }
             break;
         case N_RBRAC:
+#ifdef __LIBERNT__
+            if (curr_func && block)
+#else
             if (curr_func)
+#endif
             {
                 block->ranges[0].high = curr_func->ranges[0].low + n_value;
                 block = symt_close_func_block(module, curr_func, block);
@@ -1477,7 +1663,11 @@ BOOL stabs_parse(struct module* module, ULONG_PTR load_offset,
                     stabbuff[0] = '\0';
                     continue;
                 }
+#ifdef __LIBERNT__
+                if (ptr[strlen(symname)] && ptr[strlen(symname) + 1] == 'P')
+#else
                 if (ptr[strlen(symname) + 1] == 'P')
+#endif
                 {
                     struct symt*    param_type = stabs_parse_type(ptr);
                     stab_strcpy(symname, sizeof(symname), ptr);
@@ -1505,7 +1695,11 @@ BOOL stabs_parse(struct module* module, ULONG_PTR load_offset,
                  * This is a line number.  These are always relative to the start
                  * of the function (N_FUN), and this makes the lookup easier.
                  */
+#ifdef __LIBERNT__
+                if (source_idx < 0) break;
+#else
                 assert(source_idx >= 0);
+#endif
                 if (curr_func != NULL)
                 {
                     ULONG_PTR offset = n_value;
@@ -1581,7 +1775,12 @@ BOOL stabs_parse(struct module* module, ULONG_PTR load_offset,
                 curr_func = NULL;
                 source_idx = -1;
                 incl_stk = -1;
+#ifdef __LIBERNT__
+                block = NULL;
+                incl_skipped = 0;
+#else
                 assert(block == NULL);
+#endif
                 compiland = NULL;
             }
             else
@@ -1618,13 +1817,30 @@ BOOL stabs_parse(struct module* module, ULONG_PTR load_offset,
             /* Ignore this. We don't care what it points to. */
             break;
         case N_BINCL:
+#ifdef __LIBERNT__
+            stabs_add_include(stabs_new_include(ptr, n_value));
+            if (incl_stk < (int)ARRAY_SIZE(incl) - 1)
+                incl[++incl_stk] = source_idx;
+            else
+                incl_skipped++;
+#else
             stabs_add_include(stabs_new_include(ptr, n_value));
             assert(incl_stk < (int) ARRAY_SIZE(incl) - 1);
             incl[++incl_stk] = source_idx;
+#endif
             source_idx = source_new(module, NULL, ptr);
             break;
         case N_EINCL:
+#ifdef __LIBERNT__
+            if (incl_skipped)
+            {
+                incl_skipped--;
+                break;
+            }
+            if (incl_stk < 0) break;
+#else
             assert(incl_stk >= 0);
+#endif
             source_idx = incl[incl_stk--];
             break;
 	case N_EXCL:
@@ -1678,8 +1894,12 @@ BOOL stabs_parse(struct module* module, ULONG_PTR load_offset,
             break;
         }
         stabbuff[0] = '\0';
+#ifdef __LIBERNT__
+        TRACE("0x%02x %Ix %s\n", stab_ptr->n_type, (ULONG_PTR)n_value, debugstr_a(ptr));
+#else
         TRACE("0x%02x %Ix %s\n",
               stab_ptr->n_type, (ULONG_PTR)n_value, debugstr_a(strs + stab_ptr->n_strx));
+#endif
     }
     module->module.SymType = SymDia;
     module->debug_format_bitmask |= DHEXT_FORMAT_STABS;

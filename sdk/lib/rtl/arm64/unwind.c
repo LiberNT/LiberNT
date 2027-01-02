@@ -1,5 +1,5 @@
 /*
- * PROJECT:     ReactOS Run-Time Library
+ * PROJECT:     LiberNT Run-Time Library
  * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     ARM64 PE/COFF unwinding support
  * COPYRIGHT:   Unwind-code interpreter ported from the Wine project
@@ -22,6 +22,9 @@
 
 #define ARM64_UNWIND_FLAG_MASK 0x3UL
 #define ARM64_UNWIND_FLAG_REFERENCE 0x3UL
+/* A linker thunk: two instructions build the address of the target, the third branches to it */
+#define ARM64_UNWIND_REFERENCE_MASK 0x7UL
+#define ARM64_REFERENCE_FUNCTION_LENGTH (3 * sizeof(ULONG))
 #define ARM64_PACKED_FUNCTION_LENGTH_SHIFT 2
 #define ARM64_PACKED_FUNCTION_LENGTH_MASK 0x7FFUL
 #define ARM64_XDATA_FUNCTION_LENGTH_MASK 0x3FFFFUL
@@ -181,7 +184,8 @@ RtlpArm64GetImageFunctionTable(
 }
 
 ULONG
-RtlpArm64FunctionLength(
+NTAPI
+RtlpRuntimeFunctionLength(
     _In_ ULONG_PTR ImageBase,
     _In_ PRUNTIME_FUNCTION FunctionEntry)
 {
@@ -189,6 +193,9 @@ RtlpArm64FunctionLength(
     PULONG Xdata;
 
     UnwindData = FunctionEntry->UnwindData;
+    if ((UnwindData & ARM64_UNWIND_REFERENCE_MASK) == ARM64_UNWIND_FLAG_REFERENCE)
+        return ARM64_REFERENCE_FUNCTION_LENGTH;
+
     if ((UnwindData & ARM64_UNWIND_FLAG_MASK) != 0)
     {
         return ((UnwindData >> ARM64_PACKED_FUNCTION_LENGTH_SHIFT) &
@@ -232,13 +239,8 @@ RtlLookupFunctionEntry(
     if (IndexLow != 0)
     {
         FunctionEntry = &FunctionTable[IndexLow - 1];
-        if ((FunctionEntry->UnwindData & ARM64_UNWIND_FLAG_MASK) == ARM64_UNWIND_FLAG_REFERENCE)
-        {
-            if (IndexLow == TableLength || ControlRva < FunctionTable[IndexLow].BeginAddress)
-                return FunctionEntry;
-        }
-        else if (ControlRva < FunctionEntry->BeginAddress +
-                              RtlpArm64FunctionLength((ULONG_PTR)*ImageBase, FunctionEntry))
+        if (ControlRva < FunctionEntry->BeginAddress +
+                         RtlpRuntimeFunctionLength((ULONG_PTR)*ImageBase, FunctionEntry))
         {
             return FunctionEntry;
         }

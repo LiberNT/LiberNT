@@ -145,6 +145,16 @@ BOOL
 LsapIsTrustedClient(
     _In_ HANDLE ProcessHandle);
 
+/* localcall.c */
+NTSTATUS
+LsapLocalCall(
+    _Inout_ PLSA_API_MSG RequestMsg,
+    _In_ PLSAP_LOGON_CONTEXT LogonContext);
+
+VOID
+LsapDeleteLocalCalls(
+    _In_ PLSAP_LOGON_CONTEXT Server);
+
 /* database.c */
 NTSTATUS
 LsapInitDatabase(VOID);

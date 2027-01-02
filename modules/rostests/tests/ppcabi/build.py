@@ -29,7 +29,7 @@ def main():
             cache[key.split(':', 1)[0]] = value
     if cache.get('ARCH') != 'ppc':
         parser.error('a configured PowerPC ReactOS build is required')
-    tool = Path(cache['REACTOS_CLANG_LLVM_MINGW_ROOT']) / 'bin'
+    tool = Path(cache['LIBERNT_CLANG_LLVM_MINGW_ROOT']) / 'bin'
     commands = []
 
     def run(*command):

@@ -15,6 +15,8 @@
 namespace Capture
 {
 
+static const int MaxFrames = 1 << 24;
+
 Document::Document(bool skipGaps) : Position(0), m_Window(NULL), m_Skip(skipGaps), m_CopyAfter(false),
     m_ViewVersion(-1), m_ShownVersion(-1), m_ShownFrame(-1), m_ShownWidth(0), m_ShownHeight(0), m_ViewWhole(false)
 {
@@ -48,7 +50,7 @@ void Document::Close()
     Voices.clear();
 }
 
-static const DWORD StoreMagic = '1tdE';
+static const DWORD StoreMagic = '4tdE';
 
 bool Document::StorePath(wchar_t *path) const
 {
@@ -98,7 +100,8 @@ void Document::Keep()
     file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (file == INVALID_HANDLE_VALUE)
         return;
-    good = Put(file, head, 4) && Put(file, Edit.Now.Crop, 4) && Put(file, Edit.Now.Quiet, 2) &&
+    good = Put(file, head, 4) && Put(file, Edit.Now.Crop, 4) && Put(file, Edit.Now.Quiet, 2) && Put(file, Edit.Now.Fade, 2) &&
+            Put(file, &Edit.Now.Saved, 1) &&
            Put(file, &Edit.Now.Clips[0], head[1]) && (!head[2] || Put(file, &Edit.Now.Items[0], head[2]));
     for (size_t i = 0; good && i < Voices.size(); i++)
     {
@@ -126,7 +129,10 @@ void Document::Recall()
     if (file == INVALID_HANDLE_VALUE)
         return;
     good = GetFileSizeEx(file, &size) && Take(file, head, 4) && head[0] == StoreMagic && head[1] >= 1 &&
-           head[1] <= 10000 && head[2] <= 10000 && head[3] <= 1000 && Take(file, cut.Crop, 4) && Take(file, cut.Quiet, 2);
+           head[1] <= 10000 && head[2] <= 10000 && head[3] <= 1000 && Take(file, cut.Crop, 4) && Take(file, cut.Quiet, 2) &&
+           Take(file, cut.Fade, 2) &&
+           Take(file, &cut.Saved, 1) && cut.Saved.Size >= 10 && cut.Saved.Size <= 100 && cut.Saved.Rate >= 0 &&
+           cut.Saved.Rate <= 240;
     if (good)
     {
         cut.Clips.resize(head[1]);
@@ -147,7 +153,8 @@ void Document::Recall()
     for (size_t i = 0; good && i < cut.Clips.size(); i++)
     {
         const Clip &clip = cut.Clips[i];
-        good = clip.Start >= 0 && clip.End > clip.Start && clip.End <= Film.Frames && clip.Speed >= 0.1f &&
+        good = clip.Start >= 0 && clip.End > clip.Start && clip.End <= Film.Frames &&
+               clip.Speed >= (clip.End - clip.Start == 1 ? 0.001f : 0.1f) &&
                clip.Speed <= 10 && clip.Volume >= 0 && clip.Volume <= 4 && clip.PointerSize >= 0.25f &&
                clip.PointerSize <= 8 && clip.Next >= Join::Cut && clip.Next <= Join::Slide;
     }
@@ -155,8 +162,10 @@ void Document::Recall()
     {
         Item &item = cut.Items[i];
         item.Text[ARRAYSIZE(item.Text) - 1] = 0;
-        good = item.What >= Kind::Zoom && item.What <= Kind::Voice && item.Start >= 0 && item.End > item.Start &&
-               item.Amount > 0 && item.Amount <= 16 && item.Sound < (int)voices.size();
+        good = item.What >= Kind::Zoom && item.What <= Kind::Voice && item.Form >= Figure::Arrow &&
+               item.Form <= Figure::Marker && item.Start >= 0 && item.End > item.Start &&
+               item.End <= MaxFrames && item.Amount > 0 && item.Amount <= 16 && item.Sound < (int)voices.size() &&
+               (item.What != Kind::Voice || (item.Sound >= 0 && item.X0 >= 0 && item.X0 <= MaxFrames));
     }
     good = good && cut.Crop[0] >= 0 && cut.Crop[1] >= 0 && cut.Crop[2] <= 1 && cut.Crop[3] <= 1 &&
            cut.Crop[2] > cut.Crop[0] && cut.Crop[3] > cut.Crop[1];
@@ -229,6 +238,7 @@ void Document::Show(int width, int height, bool whole)
             std::vector<Item> &items = m_View.Now.Items;
             m_View.Now.Crop[0] = m_View.Now.Crop[1] = 0;
             m_View.Now.Crop[2] = m_View.Now.Crop[3] = 1;
+            m_View.Now.Fade[0] = m_View.Now.Fade[1] = false;
             for (size_t i = items.size(); i-- > 0;)
             {
                 if (items[i].What == Kind::Zoom)
@@ -261,6 +271,15 @@ void Document::Step(int by)
     Go(Position + by);
 }
 
+void Document::SetSpeed(float speed)
+{
+    Place place = Edit.At(Position);
+
+    Edit.Now.Clips[(size_t)place.Clip].Speed = speed;
+    Edit.Changed();
+    Go(Edit.FrameIn(place.Clip, place.Source));
+}
+
 void Document::Play()
 {
     if (Film.Picture)
@@ -284,13 +303,14 @@ void Document::Played()
         Position = FromClosed(Player.Frame());
 }
 
-bool Document::Export(const wchar_t *path)
+bool Document::Export(const wchar_t *path, bool still)
 {
     int width, height;
 
     OutputSize(Film, Edit.Now, &width, &height);
     StringCchCopyW(Saved, ARRAYSIZE(Saved), path);
-    return Exporter.Start(Film.Path, Closed(), Voices, path, Options.BitRate(width, height), m_Window, WM_EXPORTED);
+    return Exporter.Start(Film.Path, Closed(), Voices, path, Options.BitRate(width, height), m_Window, WM_EXPORTED,
+                          still ? ToClosed(Position) : -1);
 }
 
 bool Document::SaveBeside()
@@ -313,32 +333,22 @@ bool Document::SaveBeside()
     return false;
 }
 
-bool Document::SaveFrame()
+void Document::CopyFrame()
 {
-    wchar_t path[MAX_PATH];
     Renderer renderer;
     Bitmap picture;
     int width, height;
 
     OutputSize(Film, Edit.Now, &width, &height);
-    if (!Options.NewPath(Str(IDS_PICTURE), L"png", path) || !renderer.Open(Film) || !picture.Resize(width, height) ||
-        !renderer.Draw(Edit, Position, picture) || !SavePicture(path, picture))
-        return false;
-    CopyPicture(m_Window, picture);
-    StringCchCopyW(Saved, ARRAYSIZE(Saved), path);
-    return true;
+    if (renderer.Open(Film) && picture.Resize(width, height) && renderer.Draw(Edit, Position, picture))
+        CopyPicture(m_Window, picture);
 }
 
 void Document::Copy()
 {
     if (Film.Picture)
     {
-        Renderer renderer;
-        Bitmap picture;
-        int width, height;
-        OutputSize(Film, Edit.Now, &width, &height);
-        if (renderer.Open(Film) && picture.Resize(width, height) && renderer.Draw(Edit, 0, picture))
-            CopyPicture(m_Window, picture);
+        CopyFrame();
         return;
     }
     if (!Edit.Touched())
@@ -405,12 +415,12 @@ void CopyFileName(HWND window, const wchar_t *path)
     ToClipboard(window, CF_HDROP, data);
 }
 
-void FormatTime(wchar_t *text, size_t size, double seconds, bool hundredths)
+void FormatTime(wchar_t *text, size_t size, double seconds, bool tenths)
 {
     int whole = (int)seconds;
 
-    if (hundredths)
-        StringCchPrintfW(text, size, L"%d:%02d.%02d", whole / 60, whole % 60, (int)((seconds - whole) * 100 + 0.5) % 100);
+    if (tenths)
+        StringCchPrintfW(text, size, L"%d:%02d.%d", whole / 60, whole % 60, (int)((seconds - whole) * 10 + 0.01));
     else
         StringCchPrintfW(text, size, L"%d:%02d", whole / 60, whole % 60);
 }
@@ -425,12 +435,26 @@ bool DrawSaved(UI &ui, const Document &document, int center, int bottom)
     if (!name || document.Exporter.Running())
         return false;
     StringCchPrintfW(text, ARRAYSIZE(text), Str(SUCCEEDED(document.Exporter.Result()) ? IDS_SAVED : IDS_NOT_SAVED), name + 1);
-    width = ui.TextWidth(text, 13 * ui.Scale, false) + ui.S(24);
+    width = ui.Wide(text) + ui.S(24);
     box = MakeBox(center - width / 2, bottom - ui.S(28), width, ui.S(28));
     ui.Round(box, ui.S(4) * 1.0f, Colors.Base, 0.9f);
     ui.Frame(box, ui.S(4) * 1.0f, 1, Colors.Line);
     ui.Label(box, text, Align::Center);
     return ui.Click(43, box);
+}
+
+void DrawProgress(UI &ui, Document &document, const Box &box)
+{
+    float done = document.Exporter.Progress();
+    wchar_t text[64];
+
+    ui.Round(box, ui.S(3) * 1.0f, Colors.Field);
+    ui.Fill(MakeBox(box.Left, box.Bottom - ui.S(2), (int)(box.Width() * done), ui.S(2)), Colors.Accent);
+    StringCchPrintfW(text, ARRAYSIZE(text), Str(IDS_SAVING), (int)(done * 100));
+    ui.Label(MakeBox(box.Left + ui.S(8), box.Top, box.Width(), box.Height()), text);
+    if (ui.Button(40, MakeBox(box.Right - box.Height(), box.Top, box.Height(), box.Height()), Icon::Dismiss, NULL, Look::Plain,
+                  true, Str(IDS_CANCEL)))
+        document.Exporter.Cancel();
 }
 
 void DrawHatch(UI &ui, const Box &box)
@@ -462,10 +486,23 @@ void DrawStrip(UI &ui, const Box &box, Document &document, int from, int to, int
     ui.Limit(old);
 }
 
-void DrawWave(UI &ui, const Box &box, const Film &film, int track, double from, double to, Pixel color)
+std::vector<uint8_t> WaveOf(const std::vector<short> &voice)
 {
-    const std::vector<uint8_t> &peaks = film.Tracks[track].Peaks;
-    int count = (int)Min<LONGLONG>(film.Tracks[track].Count() * PeakRate / SoundRate, (LONGLONG)peaks.size());
+    const size_t part = 2 * SoundRate / PeakRate;
+    std::vector<uint8_t> peaks(voice.size() / part);
+
+    for (size_t i = 0; i < peaks.size(); i++)
+    {
+        int peak = 0;
+        for (size_t j = 0; j < part; j += 16)
+            peak = Max(peak, abs(voice[i * part + j]));
+        peaks[i] = (uint8_t)Min(255, peak >> 7);
+    }
+    return peaks;
+}
+
+void DrawWave(UI &ui, const Box &box, const std::vector<uint8_t> &peaks, int count, double from, double to, Pixel color)
+{
     int step = Max(3, ui.S(4)), thick = Max(1, ui.S(2)), middle = (box.Top + box.Bottom) / 2, half = box.Height() / 2 - 1;
     double per = (to - from) * PeakRate / Max(1, box.Width());
 
@@ -483,7 +520,7 @@ void DrawWave(UI &ui, const Box &box, const Film &film, int track, double from, 
     }
 }
 
-Stage::Stage() : Tool(Tool::Select), Selected(-1), m_FromX(0), m_FromY(0), m_Grip(-1)
+Stage::Stage() : Tool(Tool::Select), Form(Figure::Arrow), Selected(-1), m_FromX(0), m_FromY(0), m_Grip(-1)
 {
     ZeroMemory(m_View, sizeof(m_View));
     ZeroMemory(m_Start, sizeof(m_Start));
@@ -571,14 +608,24 @@ void Stage::DrawCrop(UI &ui, Document &document)
             m_FromX = x;
             m_FromY = y;
             CopyMemory(m_Start, crop, sizeof(m_Start));
-            if (m_Grip >= 0)
-                document.Edit.Mark();
+            if (m_Grip < 0 || (m_Grip == 4 && crop[2] - crop[0] == 1 && crop[3] - crop[1] == 1))
+            {
+                m_Start[0] = m_Start[2] = Clamp(x, 0.0f, 1.0f);
+                m_Start[1] = m_Start[3] = Clamp(y, 0.0f, 1.0f);
+                m_Grip = 3;
+            }
+            document.Edit.Mark();
         }
-        else if (m_Grip >= 0 && (x != m_FromX || y != m_FromY))
+        else if (x != m_FromX || y != m_FromY)
         {
             float next[4];
             CopyMemory(next, m_Start, sizeof(next));
             MoveCorners(next, m_Start, m_Grip, x - m_FromX, y - m_FromY);
+            for (int i = 0; i < 2; i++)
+            {
+                if (next[i] > next[i + 2])
+                    std::swap(next[i], next[i + 2]);
+            }
             if (next[2] - next[0] >= 0.05f && next[3] - next[1] >= 0.05f && memcmp(next, crop, sizeof(next)))
             {
                 CopyMemory(crop, next, sizeof(next));
@@ -607,6 +654,11 @@ static bool Creates(Tool tool, Kind *kind)
     return tool >= Tool::Zoom && tool <= Tool::Blur;
 }
 
+static bool Thin(const Item &item)
+{
+    return item.What == Kind::Arrow && (item.Form == Figure::Arrow || item.Form == Figure::Line);
+}
+
 void Stage::DrawItems(UI &ui, Document &document)
 {
     std::vector<Item> &items = document.Edit.Now.Items;
@@ -631,6 +683,7 @@ void Stage::DrawItems(UI &ui, Document &document)
         if (pressed && Creates(Tool, &kind))
         {
             Item item = MakeItem(kind, source, Min(document.Film.Frames, source + (int)(3 * document.Film.Rate)));
+            item.Form = kind == Kind::Arrow ? Form : Figure::Arrow;
             document.Edit.Mark();
             if (kind == Kind::Text)
             {
@@ -678,7 +731,7 @@ void Stage::DrawItems(UI &ui, Document &document)
                 at[k] = k & 1 ? m_Place.Top + (place[k] - m_View[1]) / (m_View[3] - m_View[1]) * m_Place.Height() :
                                 m_Place.Left + (place[k] - m_View[0]) / (m_View[2] - m_View[0]) * m_Place.Width();
         }
-        int over = Grip(ui, at, item.What == Kind::Arrow);
+        int over = Grip(ui, at, Thin(item));
         if (item.What == Kind::Text && over >= 0)
             over = 4;
         if (over >= 0 && (hit != Selected || hit < 0))
@@ -695,7 +748,7 @@ void Stage::DrawItems(UI &ui, Document &document)
         }
         for (int k = 0; k < 4 && item.What != Kind::Text; k++)
         {
-            if (item.What != Kind::Arrow || k == 0 || k == 3)
+            if (!Thin(item) || k == 0 || k == 3)
                 Handle(ui, at[k & 1 ? 2 : 0], at[k & 2 ? 3 : 1]);
         }
     }
@@ -802,7 +855,7 @@ void Stage::Draw(UI &ui, const Box &box, Document &document)
         return;
     if (!whole)
         OutputSize(document.Film, cut, &width, &height);
-    m_Place = Fit(Tool == Tool::Crop ? Inset(box, ui.S(10)) : box, width, height);
+    m_Place = Fit(Inset(box, ui.S(10)), width, height);
     if (document.Film.Picture && m_Place.Width() > width)
         m_Place = MakeBox((box.Left + box.Right - width) / 2, (box.Top + box.Bottom - height) / 2, width, height);
     if (m_Place.Empty())

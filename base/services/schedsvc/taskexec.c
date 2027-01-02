@@ -41,6 +41,7 @@ typedef struct _TASKEXEC_DEFINITION
     WCHAR *Arguments;
     WCHAR *WorkingDirectory;
     WCHAR *PrincipalUserId;
+    WCHAR *PrincipalGroupId;
     UINT LogonTriggerCount;
     TASKEXEC_LOGON_TRIGGER LogonTriggers[TASKEXEC_MAX_LOGON_TRIGGERS];
 } TASKEXEC_DEFINITION;
@@ -115,6 +116,8 @@ static HRESULT TaskExecStoreText(TASKEXEC_DEFINITION *Definition, const WCHAR **
         Definition->SystemPrincipal = TaskExecIsSystemAccount(Value);
         Target = &Definition->PrincipalUserId;
     }
+    else if (TaskExecIsPath(Stack, Depth, L"Principal", L"GroupId"))
+        Target = &Definition->PrincipalGroupId;
     else if (!Definition->HaveExec && TaskExecIsPath(Stack, Depth, L"Exec", L"Command"))
         Target = &Definition->Command;
     else if (!Definition->HaveExec && TaskExecIsPath(Stack, Depth, L"Exec", L"Arguments"))
@@ -221,6 +224,7 @@ static void TaskExecFree(TASKEXEC_DEFINITION *Definition)
     for (Index = 0; Index < Definition->LogonTriggerCount; Index++)
         HeapFree(GetProcessHeap(), 0, Definition->LogonTriggers[Index].UserId);
     HeapFree(GetProcessHeap(), 0, Definition->PrincipalUserId);
+    HeapFree(GetProcessHeap(), 0, Definition->PrincipalGroupId);
     HeapFree(GetProcessHeap(), 0, Definition->Command);
     HeapFree(GetProcessHeap(), 0, Definition->Arguments);
     HeapFree(GetProcessHeap(), 0, Definition->WorkingDirectory);
@@ -502,6 +506,72 @@ static BOOL TaskExecUserMatches(const WCHAR *UserId, DWORD SessionId)
     }
     CloseHandle(Token);
     return Match;
+}
+
+static BOOL TaskExecNamesUser(const WCHAR *UserId, PSID User)
+{
+    BYTE Buffer[SECURITY_MAX_SID_SIZE];
+    WCHAR Domain[256];
+    DWORD Size = sizeof(Buffer), DomainLength = ARRAYSIZE(Domain);
+    SID_NAME_USE Use;
+    PSID Sid = NULL;
+    BOOL Match;
+
+    if (ConvertStringSidToSidW(UserId, &Sid))
+    {
+        Match = EqualSid(Sid, User);
+        LocalFree(Sid);
+        return Match;
+    }
+    return LookupAccountNameW(NULL, UserId, Buffer, &Size, Domain, &DomainLength, &Use) && EqualSid(Buffer, User);
+}
+
+HRESULT TaskExecCheckCaller(const WCHAR *Xml, const TASK_CALLER *Caller)
+{
+    TASKEXEC_DEFINITION Definition;
+    PSID User = Caller->User.TokenUser.User.Sid;
+    UINT Index;
+    HRESULT hr;
+
+    if (Caller->Administrator)
+        return S_OK;
+    memset(&Definition, 0, sizeof(Definition));
+    hr = TaskExecParse(Xml, &Definition);
+    if (SUCCEEDED(hr) &&
+        (Definition.SystemPrincipal || Definition.PrincipalGroupId != NULL ||
+         (Definition.PrincipalUserId != NULL && !TaskExecNamesUser(Definition.PrincipalUserId, User))))
+    {
+        hr = E_ACCESSDENIED;
+    }
+    for (Index = 0; SUCCEEDED(hr) && Index < Definition.LogonTriggerCount; Index++)
+    {
+        const WCHAR *UserId = Definition.LogonTriggers[Index].UserId;
+
+        if (UserId == NULL || !TaskExecNamesUser(UserId, User))
+            hr = E_ACCESSDENIED;
+    }
+    TaskExecFree(&Definition);
+    return hr;
+}
+
+HRESULT TaskExecCheckSession(const TASK_CALLER *Caller, DWORD *Flags, DWORD *SessionId)
+{
+    WCHAR *User = NULL;
+    BOOL Match;
+
+    if (Caller->Administrator)
+        return S_OK;
+    if ((*Flags & TASK_RUN_USE_SESSION_ID) && *SessionId != Caller->SessionId)
+        return E_INVALIDARG;
+    if (!ConvertSidToStringSidW(Caller->User.TokenUser.User.Sid, &User))
+        return HRESULT_FROM_WIN32(GetLastError());
+    Match = TaskExecUserMatches(User, Caller->SessionId);
+    LocalFree(User);
+    if (!Match)
+        return E_ACCESSDENIED;
+    *Flags |= TASK_RUN_USE_SESSION_ID;
+    *SessionId = Caller->SessionId;
+    return S_OK;
 }
 
 HRESULT TaskExecLogon(const WCHAR *Xml, DWORD SessionId)

@@ -14,8 +14,6 @@
 #include <libernt/dwmframe.h>
 #include "timing.h"
 
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
-
 /* Sleeps to the end of the current refresh, as far as the timing information knows it */
 static void
 DwmpSleepThroughRefresh(void)
@@ -43,7 +41,7 @@ DwmFlush(void)
 
     if (!GdiFlush())
         return E_FAIL;
-    Status = (NTSTATUS)NtUserCallOneParam(0, DWM_ROUTINE_FLUSH);
+    Status = (NTSTATUS)DwmKmFlush(0);
     if (Status == STATUS_DEVICE_NOT_READY)
         return DWM_E_COMPOSITIONDISABLED;
     if (Status == STATUS_TIMEOUT)

@@ -413,8 +413,44 @@ DuplicateDenyOnlyGroup(VOID)
     LocalFree(Descriptor);
 }
 
+static
+void
+DuplicateWithBadLevel(VOID)
+{
+    static const LONG Levels[] = { -1, 0, 3, 4, 0x7FFFFFFF };
+    SECURITY_QUALITY_OF_SERVICE Quality = { sizeof(Quality) };
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Process, Token;
+    NTSTATUS Status;
+    ULONG Index;
+
+    InitializeObjectAttributes(&Attributes, NULL, 0, NULL, NULL);
+    Attributes.SecurityQualityOfService = &Quality;
+    Status = NtOpenProcessToken(NtCurrentProcess(), TOKEN_DUPLICATE, &Process);
+    ok(Status == STATUS_SUCCESS, "NtOpenProcessToken failed with %lx\n", Status);
+    for (Index = 0; Index < RTL_NUMBER_OF(Levels); Index++)
+    {
+        NTSTATUS Expected = Levels[Index] >= 0 && Levels[Index] <= 3 ? STATUS_SUCCESS : STATUS_BAD_IMPERSONATION_LEVEL;
+
+        Quality.ImpersonationLevel = Levels[Index];
+        Status = NtDuplicateToken(Process, TOKEN_QUERY, &Attributes, FALSE, TokenImpersonation, &Token);
+        ok(Status == Expected, "Level %ld: %lx\n", Levels[Index], Status);
+        if (NT_SUCCESS(Status))
+            NtClose(Token);
+        Status = NtDuplicateToken(Process, TOKEN_QUERY, &Attributes, FALSE, TokenPrimary, &Token);
+        ok(Status == Expected, "Primary, level %ld: %lx\n", Levels[Index], Status);
+        if (NT_SUCCESS(Status))
+            NtClose(Token);
+        Status = NtDuplicateToken((HANDLE)0x1234, TOKEN_QUERY, &Attributes, FALSE, TokenImpersonation, &Token);
+        ok(Status == (NT_SUCCESS(Expected) ? STATUS_INVALID_HANDLE : Expected), "Bad handle, level %ld: %lx\n", Levels[Index],
+           Status);
+    }
+    NtClose(Process);
+}
+
 START_TEST(NtDuplicateToken)
 {
+    DuplicateWithBadLevel();
     DuplicateTokenAsEffective();
     DuplicateDenyOnlyGroup();
 }

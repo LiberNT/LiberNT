@@ -1128,6 +1128,9 @@ struct module* pe_load_native_module(struct process* pcs, const WCHAR* name,
     struct module_format*       modfmt;
     WCHAR                       loaded_name[MAX_PATH];
     WCHAR*                      real_path = NULL;
+#ifdef __LIBERNT__
+    const WCHAR*                image_name = loaded_name;
+#endif
 
     loaded_name[0] = '\0';
     if (!hFile)
@@ -1142,7 +1145,7 @@ struct module* pe_load_native_module(struct process* pcs, const WCHAR* name,
     else
     {
 #if defined(__LIBERNT__) && defined(DBGHELP_STATIC_LIB)
-        if (name) lstrcpyW(loaded_name, name);
+        if (name) image_name = name;
 #else
         ULONG sz = sizeof(OBJECT_NAME_INFORMATION) + MAX_PATH * sizeof(WCHAR), needed;
         OBJECT_NAME_INFORMATION *obj_name;
@@ -1165,7 +1168,11 @@ struct module* pe_load_native_module(struct process* pcs, const WCHAR* name,
             }
             RtlFreeHeap(GetProcessHeap(), 0, obj_name);
         }
+#ifdef __LIBERNT__
+        if (name) image_name = name;
+#else
         if (name) lstrcpyW(loaded_name, name);
+#endif
 #endif
     }
 
@@ -1188,7 +1195,11 @@ struct module* pe_load_native_module(struct process* pcs, const WCHAR* name,
             if (!base) base = PE_FROM_OPTHDR(&modfmt->u.pe_info->fmap, ImageBase);
             if (!size) size = PE_FROM_OPTHDR(&modfmt->u.pe_info->fmap, SizeOfImage);
 
+#ifdef __LIBERNT__
+            module = module_new(pcs, image_name, DMT_PE, modfmt->u.pe_info->fmap.u.pe.builtin, FALSE,
+#else
             module = module_new(pcs, loaded_name, DMT_PE, modfmt->u.pe_info->fmap.u.pe.builtin, FALSE,
+#endif
                                 base, size,
                                 modfmt->u.pe_info->fmap.u.pe.file_header.TimeDateStamp,
                                 PE_FROM_OPTHDR(&modfmt->u.pe_info->fmap, CheckSum),
@@ -1203,7 +1214,11 @@ struct module* pe_load_native_module(struct process* pcs, const WCHAR* name,
             }
             else
             {
+#ifdef __LIBERNT__
+                ERR("could not load the module '%s'\n", debugstr_w(image_name));
+#else
                 ERR("could not load the module '%s'\n", debugstr_w(loaded_name));
+#endif
                 image_unmap_file(&modfmt->u.pe_info->fmap);
             }
         }
@@ -1354,6 +1369,8 @@ DWORD pe_get_file_indexinfo(void* image, DWORD size, SYMSRV_INDEX_INFOW* info)
     }
 #if defined(__LIBERNT__) && defined(DBGHELP_STATIC_LIB)
     return ERROR_BAD_EXE_FORMAT;
+#elif defined(__LIBERNT__)
+    return msc_get_file_indexinfo(image, size, dbg, dirsize / sizeof(*dbg), info);
 #else
     return msc_get_file_indexinfo(image, dbg, dirsize / sizeof(*dbg), info);
 #endif
@@ -1371,7 +1388,13 @@ BOOL pe_has_buildid_debug(struct image_file_map *fmap, GUID *guid)
 
         if (image)
         {
+#ifdef __LIBERNT__
+            MEMORY_BASIC_INFORMATION view;
+            DWORD size = VirtualQuery(image, &view, sizeof(view)) ? min(view.RegionSize, MAXDWORD) : 0;
+            DWORD retval = pe_get_file_indexinfo((void*)image, size, &info);
+#else
             DWORD retval = pe_get_file_indexinfo((void*)image, GetFileSize(fmap->u.pe.hMap, NULL), &info);
+#endif
             if ((retval == ERROR_SUCCESS || retval == ERROR_BAD_EXE_FORMAT) && info.age && !info.pdbfile[0])
             {
                 *guid = info.guid;

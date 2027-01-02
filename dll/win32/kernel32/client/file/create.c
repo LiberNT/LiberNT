@@ -5,19 +5,6 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            dll/win32/kernel32/client/file/create.c
- * PURPOSE:         Directory functions
- * PROGRAMMER:      Ariadne ( ariadne@xs4all.nl)
- * UPDATE HISTORY:
- *                  Created 01/11/98
- *                  Removed use of SearchPath (not used by Windows)
- *                  18/08/2002: CreateFileW mess cleaned up (KJK::Hyperion)
- *                  24/08/2002: removed superfluous DPRINTs (KJK::Hyperion)
- */
-
 #include <k32.h>
 
 #define NDEBUG
@@ -115,10 +102,7 @@ ReadTemplateEa(
             return TRUE;
         Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Information.EaSize);
         if (!Buffer)
-        {
-            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-            return FALSE;
-        }
+            return BasepFailure(ERROR_NOT_ENOUGH_MEMORY);
         Status = NtQueryEaFile(Template, &Io, Buffer, Information.EaSize, FALSE, NULL, 0, NULL, TRUE);
         if (NT_SUCCESS(Status))
         {
@@ -172,7 +156,7 @@ CreateFileW(
     PVOID Ea = NULL;
     BOOLEAN TrailingSlash;
 
-    if (!lpFileName || !lpFileName[0])
+    if (!lpFileName || !*lpFileName)
     {
         SetLastError(ERROR_PATH_NOT_FOUND);
         return INVALID_HANDLE_VALUE;
@@ -191,18 +175,25 @@ CreateFileW(
     else if (Disposition == FILE_CREATE && (dwFlagsAndAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
              (dwFlagsAndAttributes & FILE_FLAG_POSIX_SEMANTICS))
         Options |= FILE_DIRECTORY_FILE;
+    dwDesiredAccess |= SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     if (dwFlagsAndAttributes & FILE_FLAG_DELETE_ON_CLOSE)
         dwDesiredAccess |= DELETE;
-    dwDesiredAccess |= SYNCHRONIZE | FILE_READ_ATTRIBUTES;
 
     FileAttributes = dwFlagsAndAttributes & (FILE_ATTRIBUTE_VALID_FLAGS & ~FILE_ATTRIBUTE_DIRECTORY);
     if (Options & FILE_DIRECTORY_FILE)
         FileAttributes |= FILE_ATTRIBUTE_DIRECTORY;
 
+    Status = RtlInitUnicodeStringEx(&Name, lpFileName);
+    if (!NT_SUCCESS(Status))
+    {
+        BaseSetLastNTError(Status);
+        return INVALID_HANDLE_VALUE;
+    }
     Status = RtlDosPathNameToNtPathName_U_WithStatus(lpFileName, &Name, NULL, NULL);
     if (!NT_SUCCESS(Status))
     {
-        SetLastError(Status == STATUS_OBJECT_NAME_INVALID ? ERROR_PATH_NOT_FOUND : RtlNtStatusToDosError(Status));
+        SetLastError(Status == STATUS_OBJECT_NAME_INVALID || Status == STATUS_NAME_TOO_LONG ?
+                     ERROR_PATH_NOT_FOUND : RtlNtStatusToDosError(Status));
         return INVALID_HANDLE_VALUE;
     }
     ASSERT(!(Name.Length & 1));
@@ -273,16 +264,19 @@ CreateFileA(
     _In_ DWORD dwFlagsAndAttributes,
     _In_opt_ HANDLE hTemplateFile)
 {
-    PWCHAR Name = NULL;
+    PWSTR Name = NULL;
+    HANDLE Handle;
 
     if (lpFileName)
     {
-        Name = FilenameA2W(lpFileName, FALSE);
+        Name = FilenameA2W(lpFileName);
         if (!Name)
             return INVALID_HANDLE_VALUE;
     }
-    return CreateFileW(Name, dwDesiredAccess, dwShareMode, lpSecurityAttributes, dwCreationDisposition,
-                       dwFlagsAndAttributes, hTemplateFile);
+    Handle = CreateFileW(Name, dwDesiredAccess, dwShareMode, lpSecurityAttributes, dwCreationDisposition,
+                         dwFlagsAndAttributes, hTemplateFile);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Name);
+    return Handle;
 }
 
 static DWORD

@@ -56,6 +56,7 @@ typedef struct _GET_SET_CTX_CONTEXT
     KAPC Apc;
     KEVENT Event;
     KPROCESSOR_MODE Mode;
+    BOOLEAN Immediate;
     NTSTATUS Status;
     PVOID XState;
     CONTEXT Context;
@@ -166,12 +167,6 @@ extern PLEGO_NOTIFY_ROUTINE PspLegoNotifyRoutine;
 extern ULONG PspThreadNotifyRoutineCount, PspProcessNotifyRoutineCount;
 
 extern BOOLEAN PsImageNotifyEnabled;
-
-extern PKWIN32_PROCESS_CALLOUT PspW32ProcessCallout;
-
-extern PKWIN32_THREAD_CALLOUT PspW32ThreadCallout;
-
-extern PKWIN32_JOB_CALLOUT PspW32JobCallout;
 
 #define CT_THREAD_INSERTED_BIT 0x2
 
@@ -610,13 +605,6 @@ VOID
 NTAPI
 PspInitializeJobStructures(VOID);
 
-NTSTATUS
-NTAPI
-PspInvokeW32JobCallout(
-    _In_ PEJOB Job,
-    _In_ PSW32JOBCALLOUTTYPE CalloutType,
-    _In_opt_ PVOID Data);
-
 VOID
 NTAPI
 PspRemoveProcessFromJob(
@@ -838,6 +826,8 @@ typedef struct _PSP_PROCESS_SOURCE
 } PSP_PROCESS_SOURCE;
 typedef const PSP_PROCESS_SOURCE *PCPSP_PROCESS_SOURCE;
 
+struct _PSP_CREATE_ATTRIBUTES;
+
 NTSTATUS
 NTAPI
 PspCreateThread(
@@ -854,7 +844,8 @@ PspCreateThread(
     _In_opt_ PKSTART_ROUTINE StartRoutine,
     _In_opt_ PVOID StartContext,
     _In_opt_ PVOID Win32StartAddress,
-    _In_opt_ PCPSP_PROCESS_SOURCE ProcessSource);
+    _In_opt_ PCPSP_PROCESS_SOURCE ProcessSource,
+    _In_opt_ const struct _PSP_CREATE_ATTRIBUTES *Attributes);
 
 VOID
 NTAPI

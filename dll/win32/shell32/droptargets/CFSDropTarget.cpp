@@ -296,7 +296,7 @@ static bool SHELL_IsSafeRelativeName(LPCWSTR Name)
     return true;
 }
 
-static int SHELL_ConfirmOverwriteFile(HWND hWnd, LPCWSTR pszPath, BOOL bYesToAll)
+int SHELL_ConfirmOverwriteFile(HWND hWnd, LPCWSTR pszPath, BOOL bYesToAll)
 {
     WCHAR szCaption[255], szText[255], szBuffer[MAX_PATH + 256];
     DWORD_PTR args[1] = { (DWORD_PTR)PathFindFileNameW(pszPath) };
@@ -452,6 +452,44 @@ SHELL_SaveFileContents(LPCWSTR pszPath, DWORD dwDisposition, const FILEDESCRIPTO
     if ((Descriptor.dwFlags & FD_ATTRIBUTES) && (Descriptor.dwFileAttributes & dwSettable))
         SetFileAttributesW(pszPath, Descriptor.dwFileAttributes & dwSettable);
     return S_OK;
+}
+
+HRESULT
+SHELL_SaveDataObjectFile(IDataObject *pDataObject, LPCWSTR pszPath, FILEOP_PROGRESS *pProgress)
+{
+    FORMATETC fmt;
+    STGMEDIUM Medium;
+    FILEDESCRIPTORW Descriptor;
+
+    InitFormatEtc(fmt, RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW), TYMED_HGLOBAL);
+    HRESULT hr = pDataObject->GetData(&fmt, &Medium);
+    if (FAILED(hr))
+        return hr;
+
+    FILEGROUPDESCRIPTORW *pGroup = (FILEGROUPDESCRIPTORW*)GlobalLock(Medium.hGlobal);
+    if (pGroup && GlobalSize(Medium.hGlobal) >= sizeof(FILEGROUPDESCRIPTORW) && pGroup->cItems == 1)
+        Descriptor = pGroup->fgd[0];
+    else
+        hr = E_INVALIDARG;
+    if (pGroup)
+        GlobalUnlock(Medium.hGlobal);
+    ReleaseStgMedium(&Medium);
+    if (FAILED(hr))
+        return hr;
+
+    InitFormatEtc(fmt, RegisterClipboardFormatW(CFSTR_FILECONTENTSW), TYMED_ISTREAM | TYMED_HGLOBAL);
+    fmt.lindex = 0;
+    hr = pDataObject->GetData(&fmt, &Medium);
+    if (FAILED(hr))
+        return hr;
+
+    FILECONTENTS_PROGRESS Progress = { pProgress->Dialog, pProgress->TotalBytes, pProgress->TotalItems,
+                                       pProgress->CompletedBytes, pProgress->CompletedItems };
+    SetFileAttributesW(pszPath, FILE_ATTRIBUTE_NORMAL);
+    hr = SHELL_SaveFileContents(pszPath, CREATE_ALWAYS, Descriptor, Medium, Progress);
+    pProgress->CompletedBytes = Progress.DoneSize;
+    ReleaseStgMedium(&Medium);
+    return hr;
 }
 
 static SRWLOCK fileDropTargetsLock = SRWLOCK_INIT;

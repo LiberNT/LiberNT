@@ -36,7 +36,7 @@ static DWORD WINAPI ReceiverThread(PVOID param)
 static ULONG_PTR SendCopyData(HWND hwnd, DWORD cbData, LONG *copies)
 {
     COPYDATASTRUCT cds;
-    DOSENDMESSAGE dsm;
+    struct send_message_timeout_params params;
     BYTE data[16];
     LONG before = g_Copies;
     ULONG_PTR result;
@@ -45,11 +45,11 @@ static ULONG_PTR SendCopyData(HWND hwnd, DWORD cbData, LONG *copies)
     cds.dwData = 0x1234;
     cds.cbData = cbData;
     cds.lpData = data;
-    dsm.uFlags = SMTO_NORMAL;
-    dsm.uTimeout = SEND_TIMEOUT;
-    dsm.Result = 0;
+    params.flags = SMTO_NORMAL;
+    params.timeout = SEND_TIMEOUT;
+    params.result = 0;
     SetLastError(0xdeadbeef);
-    result = NtUserMessageCall(hwnd, WM_COPYDATA, 0, (LPARAM)&cds, (ULONG_PTR)&dsm, FNID_SENDMESSAGEWTOOPTION, FALSE);
+    result = NtUserMessageCall(hwnd, WM_COPYDATA, 0, (LPARAM)&cds, &params, NtUserSendMessageTimeout, FALSE);
     *copies = g_Copies - before;
     return result;
 }
@@ -67,7 +67,7 @@ static void TestSizes(HWND hwnd)
     {
         SendCopyData(hwnd, sizes[i], &copies);
         error = GetLastError();
-        ok(copies == 0 && error == ERROR_INVALID_PARAMETER, "%p: a size of 0x%lX is refused: %ld %lu\n", hwnd, sizes[i],
+        ok(copies == 0 && error == 0xdeadbeef, "%p: a size of 0x%lX is refused: %ld %lu\n", hwnd, sizes[i],
            copies, error);
     }
 

@@ -164,10 +164,10 @@ void UI::Label(const Box &box, const wchar_t *text, Align align, bool faint, boo
 
 int UI::ButtonWidth(Icon icon, const wchar_t *text)
 {
-    int width = S(text && *text ? 24 : 12) + (icon != Icon::None ? S(20) : 0);
+    int width = S(text && *text ? 20 : 10) + (icon != Icon::None ? S(18) : 0);
 
     if (text && *text)
-        width += TextWidth(text, 13 * Scale, false) + (icon != Icon::None ? S(8) : 0);
+        width += Wide(text) + (icon != Icon::None ? S(8) : 0);
     return width;
 }
 
@@ -178,7 +178,7 @@ bool UI::Button(int id, const Box &box, Icon icon, const wchar_t *text, Look loo
                  look == Look::Chosen ? Colors.Selected : look == Look::Panel ? Colors.Field : Colors.Base;
     Pixel front = !enabled ? Mix(Colors.Base, Colors.Faint, 0.45f) : look == Look::Primary ? Colors.OnAccent :
                   look == Look::Danger ? Rgb(255, 255, 255) : Colors.Text;
-    float radius = (float)S(4), glyph = 20 * Scale;
+    float radius = (float)S(3), glyph = 18 * Scale;
     int width = 0, left;
 
     if (hot)
@@ -186,12 +186,10 @@ bool UI::Button(int id, const Box &box, Icon icon, const wchar_t *text, Look loo
                Mix(back, Rgb(255, 255, 255), 0.12f) : Colors.Hover;
     if (hot && Active == id)
         back = Mix(back, Rgb(0, 0, 0), 0.15f);
-    if (look != Look::Plain || hot)
+    if ((look != Look::Plain && look != Look::Clear) || hot)
         Round(box, radius, back);
-    if (look == Look::Panel || look == Look::Chosen)
-        Frame(box, radius, 1, look == Look::Chosen ? Colors.Accent : Colors.Line);
     if (text && *text)
-        width = TextWidth(text, 13 * Scale, bold);
+        width = Wide(text, bold);
     left = box.Left + Max(0, (box.Width() - width - (icon != Icon::None ? (int)glyph + (width ? S(8) : 0) : 0)) / 2);
     if (icon != Icon::None)
     {
@@ -201,7 +199,7 @@ bool UI::Button(int id, const Box &box, Icon icon, const wchar_t *text, Look loo
     if (width)
     {
         Box place = { left, box.Top, box.Right - S(2), box.Bottom };
-        Text(text, place, 13 * Scale, bold, Align::Left, front);
+        Text(text, place, TextSize * Scale, bold, Align::Left, front);
     }
     if (tip && Over(box))
     {
@@ -211,28 +209,47 @@ bool UI::Button(int id, const Box &box, Icon icon, const wchar_t *text, Look loo
     return clicked;
 }
 
+bool UI::Tabs(int id, const Box &row, const int *names, int count, int &chosen)
+{
+    int left = row.Left;
+    bool changed = false;
+
+    for (int i = 0; i < count; i++)
+    {
+        Box tab = MakeBox(left, row.Top, Wide(Str(names[i]), true), row.Height());
+        if (Click(id + i, tab))
+        {
+            changed = chosen != i;
+            chosen = i;
+        }
+        Label(tab, Str(names[i]), Align::Left, chosen != i && Hot != id + i, chosen == i);
+        if (chosen == i)
+            Fill(MakeBox(tab.Left, tab.Bottom - S(2), tab.Width(), S(2)), Colors.Accent);
+        left = tab.Right + S(14);
+    }
+    return changed;
+}
+
 bool UI::Toggle(int id, const Box &row, const wchar_t *text, bool &value)
 {
-    int width = S(36), height = S(18), top = row.Top + (row.Height() - height) / 2;
-    Box knob = MakeBox(row.Right - width, top, width, height);
+    Box mark = MakeBox(row.Left, row.Top + (row.Height() - S(14)) / 2, S(14), S(14));
     bool clicked = Click(id, row);
-    float middle = top + height / 2.0f, half = height / 2.0f;
 
     if (clicked)
         value = !value;
-    Label(MakeBox(row.Left, row.Top, row.Width() - width - S(6), row.Height()), text);
+    Round(mark, (float)S(2), value ? Hot == id ? Mix(Colors.Accent, Colors.Text, 0.2f) : Colors.Accent : Colors.Field);
     if (value)
-        Round(knob, half, Hot == id ? Mix(Colors.Accent, Colors.Text, 0.2f) : Colors.Accent);
+        Glyph(Icon::Check, mark, 12 * Scale, Colors.OnAccent);
     else
-        Frame(knob, half, 1, Hot == id ? Colors.Text : Colors.Faint);
-    Circle(value ? knob.Right - half : knob.Left + half, middle, half - S(3), value ? Colors.OnAccent : Colors.Faint);
+        Frame(mark, (float)S(2), 1, Hot == id ? Colors.Text : Colors.Faint);
+    Label(MakeBox(mark.Right + S(8), row.Top, row.Right - mark.Right - S(8), row.Height()), text);
     return clicked;
 }
 
 bool UI::Track(int id, const Box &box, float &value)
 {
-    float radius = 6 * Scale, middle = (box.Top + box.Bottom) / 2.0f, from = box.Left + radius, to = box.Right - radius;
-    int thick = Max(2, S(3));
+    float radius = 5 * Scale, middle = (box.Top + box.Bottom) / 2.0f, from = box.Left + radius, to = box.Right - radius;
+    int thick = S(2);
     bool held = Drag(id, box), changed = false;
     float old = value;
 
@@ -260,32 +277,28 @@ bool UI::Track(int id, const Box &box, float &value)
 
 bool UI::Slider(int id, const Box &row, const wchar_t *text, const wchar_t *shown, float &value)
 {
-    int line = S(20);
-
-    Label(MakeBox(row.Left, row.Top, row.Width(), line), text);
-    Label(MakeBox(row.Left, row.Top, row.Width(), line), shown, Align::Right, true);
-    return Track(id, MakeBox(row.Left, row.Top + line, row.Width(), row.Height() - line), value);
+    Label(row, text, Align::Left, true);
+    Label(row, shown, Align::Right);
+    return Track(id, MakeBox(row.Left + S(74), row.Top, row.Width() - S(74 + 44), row.Height()), value);
 }
 
 void UI::Meter(const Box &box, float level)
 {
-    int count = 18, gap = Max(1, S(2)), lit = (int)(Clamp(level, 0.0f, 1.0f) * count + 0.5f);
-
-    for (int i = 0; i < count; i++)
-    {
-        int left = box.Left + (box.Width() + gap) * i / count, right = box.Left + (box.Width() + gap) * (i + 1) / count;
-        Fill(MakeBox(left, box.Top, right - left - gap, box.Height()), i < lit ? Colors.Accent : Colors.Line);
-    }
+    Fill(box, Colors.Line);
+    Fill(MakeBox(box.Left, box.Top, (int)(box.Width() * Clamp(level, 0.0f, 1.0f)), box.Height()), Green);
 }
 
-bool UI::Value(int id, const Box &row, const wchar_t *text, const wchar_t *shown)
+bool UI::Pick(int id, const Box &row, const wchar_t *text, const wchar_t *shown)
 {
-    bool clicked = Click(id, row);
+    Box box = { row.Left + S(78), row.Top + S(1), row.Right, row.Bottom - S(1) };
+    bool clicked = Click(id, box);
 
-    if (Hot == id)
-        Round(Inset(row, -S(3)), (float)S(4), Colors.Hover);
-    Label(row, text);
-    Label(row, shown, Align::Right, Hot != id);
+    Label(row, text, Align::Left, true);
+    Round(box, (float)S(3), Hot == id ? Colors.Hover : Colors.Field);
+    Label(MakeBox(box.Left + S(7), box.Top, box.Width() - S(26), box.Height()), shown);
+    Glyph(Icon::Down, MakeBox(box.Right - S(18), box.Top, S(12), box.Height()), 12 * Scale, Colors.Faint);
+    if (clicked)
+        PickBox = box;
     return clicked;
 }
 
@@ -367,6 +380,20 @@ bool Window::Create(const wchar_t *title, DWORD style, DWORD extended, const REC
 void Window::SetHidden()
 {
     SetWindowDisplayAffinity(m_Window, WDA_EXCLUDEFROMCAPTURE);
+}
+
+int Window::Choose(const wchar_t (*names)[32], int count, int now)
+{
+    POINT at = { m_Ui.PickBox.Left, m_Ui.PickBox.Bottom };
+    HMENU menu = CreatePopupMenu();
+    int chosen;
+
+    for (int i = 0; i < count; i++)
+        AppendMenuW(menu, i == now ? MF_CHECKED : 0, (UINT_PTR)(i + 1), names[i]);
+    ClientToScreen(m_Window, &at);
+    chosen = (int)TrackPopupMenu(menu, TPM_RETURNCMD, at.x, at.y, 0, m_Window, NULL);
+    DestroyMenu(menu);
+    return chosen - 1;
 }
 
 void Window::Refresh()

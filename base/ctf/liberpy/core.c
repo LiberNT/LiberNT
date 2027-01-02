@@ -427,6 +427,37 @@ LiberPyCoreToggleChineseMode(
 }
 
 VOID
+LiberPyCoreSetChineseMode(
+    _Inout_ PLIBERPY_CORE pCore,
+    _In_ BOOL bChineseMode,
+    _In_ BOOL bCommitRawIfComposing,
+    _Out_ PLIBERPY_KEY_RESULT pOut)
+{
+    BOOL bNewMode = (bChineseMode != FALSE);
+
+    if (pOut)
+        ZeroMemory(pOut, sizeof(*pOut));
+
+    if (!pCore || !pOut)
+        return;
+
+    if (pCore->bChineseMode == bNewMode)
+        return;
+
+    pCore->bShiftTap = FALSE;
+    if (!bNewMode && pCore->bComposing)
+    {
+        if (bCommitRawIfComposing)
+            LiberPyCoreCompleteRaw(pCore, pOut);
+        else
+            LiberPyCoreCancel(pCore, pOut);
+    }
+
+    pCore->bChineseMode = bNewMode;
+    pOut->uActions |= LIBERPY_ACTION_MODE_CHANGED;
+}
+
+VOID
 LiberPyCoreSetOpen(
     _Inout_ PLIBERPY_CORE pCore,
     _In_ BOOL bOpen,

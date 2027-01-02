@@ -143,7 +143,7 @@ TestCreateOrGet(VOID)
     CloseHandle(File);
     DeleteFileW(Path);
 
-    File = OpenTestFile(TestDirectory, GENERIC_READ, OPEN_EXISTING);
+    File = OpenTestFile(TestDirectory, GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
     if (File != INVALID_HANDLE_VALUE)
     {
         Status = Fsctl(File, FSCTL_CREATE_OR_GET_OBJECT_ID, NULL, 0, &First, sizeof(First), NULL);

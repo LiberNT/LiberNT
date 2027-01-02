@@ -52,3 +52,34 @@ END
 BEGIN
     "document.title += '-second';"
 END
+
+103 23
+BEGIN
+    "<!doctype html><html><head><meta http-equiv='X-UA-Compatible' content='IE=7'><title>start</title>"
+    "<script src='ENCODED.JS'></script></head><body><script>"
+    "var results = [], list = null;"
+    "function add(value) { results.push(value); }"
+    "function attempt(call) { try { return call(); } catch (e) { return e.number ? (e.number >>> 0).toString(16) : 'error'; } }"
+    "function finish() { add(attempt(function () { return list.documentElement.text; })); document.title = 'done;' + results.join(';'); }"
+    "function wait() { if (list && list.readyState !== 4) setTimeout(wait, 10); else finish(); }"
+    "add(attempt(function () { return encodedScript(); }));"
+    "add(location.href === document.URL ? 'same' : location.href);"
+    "add(String(location) === document.URL ? 'same' : String(location));"
+    "add(attempt(function () { return typeof new ActiveXObject('LiberNT.NoSuchObject'); }));"
+    "add(attempt(function () { var other = new ActiveXObject('Msxml2.DOMDocument'); other.async = true;"
+    " other.load('res://shell32.dll/none.xml'); return 'started'; }));"
+    "add(attempt(function () { list = new ActiveXObject('Msxml2.DOMDocument'); list.async = true;"
+    " list.load(location.href.slice(0, location.href.lastIndexOf('/') + 1) + 'ENCODED.XML'); return 'started'; }));"
+    "wait();"
+    "</script></body></html>"
+END
+
+ENCODED.JS 23
+BEGIN
+    "function encodedScript() { return 'loaded'; }"
+END
+
+ENCODED.XML 23
+BEGIN
+    "<list><item>text</item></list>"
+END

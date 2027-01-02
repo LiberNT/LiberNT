@@ -53,6 +53,30 @@ SampIsAliasMember(IN PSAM_DB_OBJECT AliasObject,
 
 
 NTSTATUS
+SampConvertSidToString(IN PSID Sid,
+                       OUT LPWSTR *String)
+{
+    PISID MemberSid = Sid;
+    UNICODE_STRING Text;
+    NTSTATUS Status;
+
+    if (RtlValidSid(Sid) &&
+        !MemberSid->IdentifierAuthority.Value[0] &&
+        !MemberSid->IdentifierAuthority.Value[1] &&
+        (MemberSid->IdentifierAuthority.Value[2] & 0x80))
+    {
+        return ConvertSidToStringSidW(Sid, String) ? STATUS_SUCCESS : STATUS_NO_MEMORY;
+    }
+
+    Status = RtlConvertSidToUnicodeString(&Text, Sid, TRUE);
+    if (NT_SUCCESS(Status))
+        *String = Text.Buffer;
+
+    return Status;
+}
+
+
+NTSTATUS
 SampAddMemberToAlias(IN PSAM_DB_OBJECT AliasObject,
                      IN PRPC_SID MemberId)
 {
@@ -65,13 +89,15 @@ SampAddMemberToAlias(IN PSAM_DB_OBJECT AliasObject,
     TRACE("(%p %p)\n",
           AliasObject, MemberId);
 
-    ConvertSidToStringSidW(MemberId, &MemberIdString);
+    Status = SampConvertSidToString(MemberId, &MemberIdString);
+    if (!NT_SUCCESS(Status))
+        return Status;
     TRACE("Member SID: %S\n", MemberIdString);
 
     /* A member is not added twice (NetLocalGroupAddMembers documents ERROR_MEMBER_IN_ALIAS) */
     if (MemberIdString != NULL && SampIsAliasMember(AliasObject, MemberIdString))
     {
-        LocalFree(MemberIdString);
+        RtlFreeHeap(RtlGetProcessHeap(), 0, MemberIdString);
         return STATUS_MEMBER_IN_ALIAS;
     }
 
@@ -124,7 +150,7 @@ done:
     SampRegCloseKey(&MembersKeyHandle);
 
     if (MemberIdString != NULL)
-        LocalFree(MemberIdString);
+        RtlFreeHeap(RtlGetProcessHeap(), 0, MemberIdString);
 
     return Status;
 }
@@ -144,7 +170,9 @@ SampRemoveMemberFromAlias(IN PSAM_DB_OBJECT AliasObject,
     TRACE("(%p %p)\n",
           AliasObject, MemberId);
 
-    ConvertSidToStringSidW(MemberId, &MemberIdString);
+    Status = SampConvertSidToString(MemberId, &MemberIdString);
+    if (!NT_SUCCESS(Status))
+        return Status;
     TRACE("Member SID: %S\n", MemberIdString);
 
     Status = SampRegOpenKey(AliasObject->MembersKeyHandle,
@@ -232,7 +260,7 @@ done:
     SampRegCloseKey(&MembersKeyHandle);
 
     if (MemberIdString != NULL)
-        LocalFree(MemberIdString);
+        RtlFreeHeap(RtlGetProcessHeap(), 0, MemberIdString);
 
     return Status;
 }

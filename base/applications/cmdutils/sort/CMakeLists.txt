@@ -6,4 +6,4 @@
 add_executable(sort sort.c sort.rc)
 set_module_type(sort win32cui UNICODE)
 add_importlibs(sort lntcmd advapi32 msvcrt kernel32)
-add_cd_file(TARGET sort DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET sort DESTINATION libernt/system32 FOR all)

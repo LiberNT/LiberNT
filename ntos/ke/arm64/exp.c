@@ -7,6 +7,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <libernt/chpe.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -68,6 +69,7 @@ KiChpeContinueToEmulation(
     ULONG_PTR Pc = (ULONG_PTR)TrapFrame->Pc;
     ULONG_PTR UserSp;
     BOOLEAN Emulated = FALSE;
+    PCHPE_V2_CPU_AREA_INFO CpuArea;
     CONTEXT Context;
 
     if ((KeUserEmulationDispatcher == NULL) || (Peb == NULL)) return;
@@ -97,6 +99,13 @@ KiChpeContinueToEmulation(
     {
         ProbeForWrite((PVOID)UserSp, sizeof(CONTEXT), 16);
         RtlCopyMemory((PVOID)UserSp, &Context, sizeof(Context));
+
+        CpuArea = *(PCHPE_V2_CPU_AREA_INFO volatile *)((PUCHAR)NtCurrentTeb() + CHPE_TEB_CPU_AREA_OFFSET);
+        if (CpuArea != NULL)
+        {
+            ProbeForWrite(CpuArea, sizeof(*CpuArea), TYPE_ALIGNMENT(CHPE_V2_CPU_AREA_INFO));
+            CpuArea->InSimulation = TRUE;
+        }
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -389,7 +398,7 @@ KiArm64FinishExceptionContext(
     _In_ PKTRAP_FRAME TrapFrame,
     _Inout_ PCONTEXT Context)
 {
-    if (TrapFrame->ContextFromKFramesUnwound)
+    if (TrapFrame->ContextFromKFramesUnwound && TrapFrame->PreviousMode == KernelMode)
         Context->ContextFlags |= CONTEXT_UNWOUND_TO_CALL;
 }
 

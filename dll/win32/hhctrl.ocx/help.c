@@ -238,6 +238,46 @@ BOOL NavigateToUrl(HHInfo *info, LPCWSTR surl)
     return ret;
 }
 
+#ifdef __LIBERNT__
+static WCHAR *GetFullPathURL(LPCWSTR file, LPCWSTR index)
+{
+    static const WCHAR store[] = L"mk:@MSITStore:", separator[] = L"::/";
+    WCHAR full_path[MAX_PATH], *url;
+    DWORD len;
+
+    TRACE("%s %s\n", debugstr_w(file), debugstr_w(index));
+
+    len = GetFullPathNameW(file, ARRAY_SIZE(full_path), full_path, NULL);
+    if (!len || len >= ARRAY_SIZE(full_path)) {
+        WARN("No full path for %s: %lu\n", debugstr_w(file), len);
+        return NULL;
+    }
+
+    url = malloc((ARRAY_SIZE(store) + len + ARRAY_SIZE(separator) + wcslen(index)) * sizeof(WCHAR));
+    if (!url)
+        return NULL;
+    wcscpy(url, store);
+    wcscat(url, full_path);
+    wcscat(url, separator);
+    wcscat(url, index[0] == '/' ? index + 1 : index);
+    return url;
+}
+
+BOOL NavigateToChm(HHInfo *info, LPCWSTR file, LPCWSTR index)
+{
+    WCHAR *url;
+    BOOL ret;
+
+    TRACE("%p %s %s\n", info, debugstr_w(file), debugstr_w(index));
+
+    if (!info->web_browser || !index || !(url = GetFullPathURL(file, index)))
+        return FALSE;
+
+    ret = SUCCEEDED(navigate_url(info, url));
+    free(url);
+    return ret;
+}
+#else
 static BOOL AppendFullPathURL(LPCWSTR file, LPWSTR buf, LPCWSTR index)
 {
     WCHAR full_path[MAX_PATH];
@@ -264,6 +304,7 @@ BOOL NavigateToChm(HHInfo *info, LPCWSTR file, LPCWSTR index)
 
     return SUCCEEDED(navigate_url(info, buf));
 }
+#endif
 
 static BOOL is_chm(WCHAR *url)
 {

@@ -17,74 +17,74 @@ START_TEST(NtGdiTransformPoints)
     /* NULL HDC */
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(NULL, NULL, NULL, 0, GdiDpToLp);
+    ret = NtGdiTransformPoints(NULL, NULL, NULL, 0, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(NULL, NULL, NULL, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(NULL, NULL, NULL, 1, NtGdiDPtoLP);
     ok_int(ret, FALSE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(NULL, apt1, NULL, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(NULL, apt1, NULL, 1, NtGdiDPtoLP);
     ok_int(ret, FALSE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(NULL, NULL, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(NULL, NULL, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, FALSE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(NULL, apt1, apt1, 0, GdiDpToLp);
+    ret = NtGdiTransformPoints(NULL, apt1, apt1, 0, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(NULL, apt1, apt2, 0, GdiDpToLp);
+    ret = NtGdiTransformPoints(NULL, apt1, apt2, 0, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(NULL, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(NULL, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, FALSE);
     ok_err(0xDEADBEEF);
 
     /* (HDC)1 */
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints((HDC)1, NULL, NULL, 0, GdiDpToLp);
+    ret = NtGdiTransformPoints((HDC)1, NULL, NULL, 0, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints((HDC)1, NULL, NULL, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints((HDC)1, NULL, NULL, 1, NtGdiDPtoLP);
     ok_int(ret, FALSE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints((HDC)1, apt1, NULL, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints((HDC)1, apt1, NULL, 1, NtGdiDPtoLP);
     ok_int(ret, FALSE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints((HDC)1, NULL, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints((HDC)1, NULL, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, FALSE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints((HDC)1, apt1, apt1, 0, GdiDpToLp);
+    ret = NtGdiTransformPoints((HDC)1, apt1, apt1, 0, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints((HDC)1, apt1, apt2, 0, GdiDpToLp);
+    ret = NtGdiTransformPoints((HDC)1, apt1, apt2, 0, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints((HDC)1, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints((HDC)1, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, FALSE);
     ok_err(0xDEADBEEF);
 
@@ -96,38 +96,38 @@ START_TEST(NtGdiTransformPoints)
     SetMapMode(hDC, MM_TEXT);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(hDC, NULL, NULL, 0, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, NULL, NULL, 0, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(hDC, NULL, NULL, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, NULL, NULL, 1, NtGdiDPtoLP);
     ok_int(ret, FALSE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(hDC, apt1, NULL, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, NULL, 1, NtGdiDPtoLP);
     ok_int(ret, FALSE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(hDC, NULL, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, NULL, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, FALSE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(hDC, apt1, apt1, 0, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt1, 0, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 0, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 0, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
 
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
-    ret = NtGdiTransformPoints(hDC, apt1, apt1, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt1, 1, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);
@@ -136,7 +136,7 @@ START_TEST(NtGdiTransformPoints)
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
     apt2[0].x = apt2[0].y = 0xBEEFDEAD;
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 0, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 0, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);
@@ -147,7 +147,7 @@ START_TEST(NtGdiTransformPoints)
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
     apt2[0].x = apt2[0].y = 0xBEEFDEAD;
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);
@@ -169,7 +169,7 @@ START_TEST(NtGdiTransformPoints)
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
     apt2[0].x = apt2[0].y = 0xBEEFDEAD;
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);
@@ -189,7 +189,7 @@ START_TEST(NtGdiTransformPoints)
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
     apt2[0].x = apt2[0].y = 0xBEEFDEAD;
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);
@@ -209,7 +209,7 @@ START_TEST(NtGdiTransformPoints)
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
     apt2[0].x = apt2[0].y = 0xBEEFDEAD;
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);
@@ -229,7 +229,7 @@ START_TEST(NtGdiTransformPoints)
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
     apt2[0].x = apt2[0].y = 0xBEEFDEAD;
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);
@@ -249,7 +249,7 @@ START_TEST(NtGdiTransformPoints)
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
     apt2[0].x = apt2[0].y = 0xBEEFDEAD;
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);
@@ -271,7 +271,7 @@ START_TEST(NtGdiTransformPoints)
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
     apt2[0].x = apt2[0].y = 0xBEEFDEAD;
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);
@@ -291,7 +291,7 @@ START_TEST(NtGdiTransformPoints)
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
     apt2[0].x = apt2[0].y = 0xBEEFDEAD;
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);
@@ -311,7 +311,7 @@ START_TEST(NtGdiTransformPoints)
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
     apt2[0].x = apt2[0].y = 0xBEEFDEAD;
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);
@@ -331,7 +331,7 @@ START_TEST(NtGdiTransformPoints)
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
     apt2[0].x = apt2[0].y = 0xBEEFDEAD;
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);
@@ -351,7 +351,7 @@ START_TEST(NtGdiTransformPoints)
     SetLastError(0xDEADBEEF);
     apt1[0].x = apt1[0].y = 256;
     apt2[0].x = apt2[0].y = 0xBEEFDEAD;
-    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, GdiDpToLp);
+    ret = NtGdiTransformPoints(hDC, apt1, apt2, 1, NtGdiDPtoLP);
     ok_int(ret, TRUE);
     ok_err(0xDEADBEEF);
     ok_long(apt1[0].x, 256);

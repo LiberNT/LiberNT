@@ -15,6 +15,10 @@ NDIS_STATUS
 E1000IgcResetHardware(
     _Inout_ PE1000_ADAPTER Adapter);
 
+VOID
+E1000IgcPrepareQueues(
+    _Inout_ PE1000_ADAPTER Adapter);
+
 NDIS_STATUS
 E1000IgcStartQueues(
     _Inout_ PE1000_ADAPTER Adapter);

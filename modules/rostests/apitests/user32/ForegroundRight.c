@@ -65,10 +65,24 @@ static HWND ActivateOnShow(void)
     return hwnd;
 }
 
+/* The program that has the foreground before a window is shown: when it ends, the foreground passes to the next window */
+static void DescribeForeground(char *Text, SIZE_T Size)
+{
+    HWND hwnd = GetForegroundWindow();
+    char Class[64] = "";
+    DWORD ProcessId = 0;
+
+    GetWindowThreadProcessId(hwnd, &ProcessId);
+    GetClassNameA(hwnd, Class, sizeof(Class));
+    _snprintf(Text, Size - 1, "%p %s of process %lu", hwnd, Class, ProcessId);
+    Text[Size - 1] = 0;
+}
+
 START_TEST(ForegroundRight)
 {
     WNDCLASSW wc = { 0 };
     HWND hwnd, hwndChild;
+    char Before[128];
 
     wc.lpfnWndProc = WndProc;
     wc.hInstance = GetModuleHandleW(NULL);
@@ -97,11 +111,12 @@ START_TEST(ForegroundRight)
     DestroyWindow(hwnd);
     PumpMessages();
 
+    DescribeForeground(Before, sizeof(Before));
     hwnd = ActivateOnShow();
     ok_int(NcActivate, 0);
     ok_int(NcActivateForeground, FALSE);
     ok(GetActiveWindow() == hwnd, "The window is not active\n");
-    ok(GetForegroundWindow() != hwnd, "The window took the foreground\n");
+    ok(GetForegroundWindow() != hwnd, "The window took the foreground from %s\n", Before);
     DestroyWindow(hwnd);
     PumpMessages();
 

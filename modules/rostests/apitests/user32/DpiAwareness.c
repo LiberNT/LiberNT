@@ -600,7 +600,7 @@ TestCursorAndIcons(UINT Dpi)
 }
 
 static BOOL
-CascadeMatches(const LONG *Pos, INT Count, LONG Step, const RECT *Work)
+CascadeMatches(const LONG *Pos, INT Count, LONG Step, LONG SystemStep, const RECT *Work)
 {
     INT Start, i;
     LONG Counter, Expected;
@@ -612,7 +612,7 @@ CascadeMatches(const LONG *Pos, INT Count, LONG Step, const RECT *Work)
         {
             Counter++;
             Expected = Counter * Step;
-            if (Expected + 2 * Step > (Work->right - Work->left) / 4 || Expected > (Work->bottom - Work->top) / 4)
+            if (Expected + 2 * SystemStep > (Work->right - Work->left) / 4 || Expected > (Work->bottom - Work->top) / 4)
             {
                 Expected = Step;
                 Counter = 0;
@@ -640,6 +640,7 @@ CheckDefaultWindows(UINT Dpi, UINT SystemDpi, const char *Context)
     };
     LONG WorkCy, Margin = -1;
     INT Step = GetSystemMetrics(SM_CYSIZE) + pGetSystemMetricsForDpi(SM_CYFRAME, Dpi);
+    INT SystemStep = pGetSystemMetricsForDpi(SM_CYSIZE, SystemDpi) + pGetSystemMetricsForDpi(SM_CYFRAME, SystemDpi);
     INT i;
 
     Previous = pSetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
@@ -672,7 +673,7 @@ CheckDefaultWindows(UINT Dpi, UINT SystemDpi, const char *Context)
         ok(Rect.left == Rect.top && Rect.right - Rect.left == max(100, GetSystemMetrics(SM_CXMINTRACK)),
            "%s cascaded window %d at %ld,%ld,%ld,%ld\n", Context, i, Rect.left, Rect.top, Rect.right, Rect.bottom);
     }
-    ok(CascadeMatches(Left, 8, Step, &Work), "%s cascade %ld %ld %ld %ld %ld %ld %ld %ld, step %d\n", Context,
+    ok(CascadeMatches(Left, 8, Step, SystemStep, &Work), "%s cascade %ld %ld %ld %ld %ld %ld %ld %ld, step %d\n", Context,
        Left[0], Left[1], Left[2], Left[3], Left[4], Left[5], Left[6], Left[7], Step);
     for (i = 0; i < 8; i++)
         DestroyWindow(Wnd[i]);

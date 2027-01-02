@@ -311,6 +311,9 @@ CsrInsertThread(IN PCSR_PROCESS Process,
     if (!NT_SUCCESS(Status)) return Status;
     if (ThreadInfo) return STATUS_THREAD_IS_TERMINATING;
 
+    /* CsrDestroyProcess has already been through the list, so nothing would remove the thread again */
+    if (Process->Flags & CsrProcessTerminating) return STATUS_PROCESS_IS_TERMINATING;
+
     /* Insert it into the Regular List */
     InsertTailList(&Process->ThreadList, &Thread->Link);
 
@@ -711,6 +714,12 @@ CsrCreateThread(IN PCSR_PROCESS CsrProcess,
     {
         /* Acquire the Process Lock */
         CsrAcquireProcessLock();
+    }
+
+    if (CsrLocateThreadByClientId(NULL, ClientId))
+    {
+        CsrReleaseProcessLock();
+        return STATUS_OBJECT_NAME_COLLISION;
     }
 
     /* Get the Thread Create Time */

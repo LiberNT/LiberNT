@@ -329,6 +329,7 @@ PopHoldUserThreads(VOID)
 
     PAGED_CODE();
     ASSERT(ReadAcquire(&PopShutdownStarted) != FALSE);
+    ASSERT(CurrentThread->HardErrorsAreDisabled);
 
     for (Process = PsGetNextProcess(NULL); Process != NULL; Process = PsGetNextProcess(Process))
     {
@@ -351,7 +352,10 @@ NTAPI
 PopGracefulShutdown(
     _In_ PVOID Context)
 {
+    POWER_STATE_HANDLER Handler;
     POWER_ACTION Action;
+    LONG volatile Number = 0;
+    BOOLEAN PowerOff;
 
     UNREFERENCED_PARAMETER(Context);
 
@@ -367,6 +371,8 @@ PopGracefulShutdown(
     DPRINT1("Shutdown: notifying the drivers registered for shutdown\n");
     IoShutdownSystem(0);
     DPRINT1("Shutdown: holding the user-mode threads\n");
+    /* The process that answers hard errors is held too, so no write of this thread may ask for one */
+    IoSetThreadHardErrorMode(FALSE);
     PopHoldUserThreads();
     DPRINT1("Shutdown: flushing the registry\n");
     PopRecordShutdownTime();
@@ -403,8 +409,12 @@ PopGracefulShutdown(
     }
     else
     {
+        PowerOff = PopGetPowerOffHandler(&Handler);
+
         /* The devices are off: no other processor may go on driving them, nor wait for this one */
         KeFreezeExecution(NULL, NULL);
+        if (PowerOff)
+            Handler.Handler(Handler.Context, NULL, NULL, 1, &Number);
         HalReturnToFirmware(HalPowerDownRoutine);
     }
 }

@@ -353,7 +353,7 @@ ExpGetAcpiTable(
     return Status;
 }
 
-/* Every table is listed by its signature, a signature the firmware published twice coming twice */
+/* Enumerate the root's entries, including repeated signatures. */
 NTSTATUS
 NTAPI
 ExpEnumerateAcpiTables(
@@ -383,21 +383,33 @@ ExpEnumerateAcpiTables(
                                            Entries,
                                            Capacity * sizeof(*Entries),
                                            &Length);
-        if (Status != STATUS_BUFFER_OVERFLOW) break;
+        if (Status != STATUS_BUFFER_OVERFLOW && Status != STATUS_BUFFER_TOO_SMALL) break;
 
         ExFreePoolWithTag(Entries, EXP_FIRMWARE_TAG);
         if (Capacity >= EXP_ACPI_TABLE_COUNT_MAXIMUM) return STATUS_ACPI_INVALID_DATA;
         Capacity *= 2;
     }
 
-    if (NT_SUCCESS(Status) && (Length % sizeof(*Entries)) != 0) Status = STATUS_ACPI_INVALID_DATA;
+    if (NT_SUCCESS(Status) && (Length > Capacity * sizeof(*Entries) || Length % sizeof(*Entries)))
+        Status = STATUS_ACPI_INVALID_DATA;
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Entries, EXP_FIRMWARE_TAG);
         return Status;
     }
 
-    Count = Length / sizeof(*Entries);
+    Count = 0;
+    for (Index = 0; Index < Length / sizeof(*Entries); ++Index)
+    {
+        ULONG Signature;
+
+        RtlCopyMemory(&Signature, Entries[Index].Signature, sizeof(Signature));
+        if (Signature == RSDT_SIGNATURE || Signature == XSDT_SIGNATURE || Signature == DSDT_SIGNATURE)
+            continue;
+        ASSERT(Count <= Index);
+        Entries[Count++] = Entries[Index];
+    }
+    ASSERT(Count <= Capacity);
     *ReturnLength = Count * sizeof(ULONG);
 
     if (Buffer == NULL || BufferLength < *ReturnLength)
