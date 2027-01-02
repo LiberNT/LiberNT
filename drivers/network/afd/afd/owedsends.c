@@ -17,7 +17,8 @@
 static PCHAR
 AfdGatherSends(PAFD_FCB FCB, PLIST_ENTRY Sends, PUINT Used, PUINT UrgentEnd)
 {
-    ULONG64 Length = FCB->Send.BytesUsed;
+    const ULONG Rest = FCB->SendRestLength - FCB->SendRestTaken;
+    ULONG64 Length = (ULONG64)FCB->Send.BytesUsed + Rest;
     PLIST_ENTRY Entry;
     PAFD_OUTGOING Send;
     PCHAR Window;
@@ -38,6 +39,11 @@ AfdGatherSends(PAFD_FCB FCB, PLIST_ENTRY Sends, PUINT Used, PUINT UrgentEnd)
     *Used = FCB->Send.BytesUsed;
     *UrgentEnd = FCB->SendUrgentEnd;
     RtlCopyMemory(Window, FCB->Send.Window, *Used);
+    if (Rest)
+    {
+        RtlCopyMemory(Window + *Used, FCB->SendRest + FCB->SendRestTaken, Rest);
+        *Used += Rest;
+    }
     for (Entry = Sends->Flink; Entry != Sends; Entry = Entry->Flink)
     {
         Send = AfdSendOf(CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry));
@@ -77,6 +83,7 @@ AfdKeepWaitingSends(PAFD_FCB FCB)
         FCB->Send.Window = Window;
         FCB->Send.BytesUsed = Used;
         FCB->SendUrgentEnd = UrgentEnd;
+        AfdFreeSendRest(FCB);
     }
     while (!IsListEmpty(&Sends))
         AfdEndRequest(CONTAINING_RECORD(RemoveHeadList(&Sends), IRP, Tail.Overlay.ListEntry),

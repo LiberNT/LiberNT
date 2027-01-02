@@ -42,7 +42,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d11);
 
-extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
 extern "C" BOOL d3d11_native_adapter_is_software_render(IDXGIAdapter *adapter);
 
 static_assert(sizeof(D3D10DDI_DEVICEFUNCS) == 101 * sizeof(void *), "D3D10 device DDI layout");
@@ -8642,7 +8641,7 @@ static void NativeSetOutputOwned(IDXGIOutput *output, BOOL owned)
 
 #include "native_capture.h"
 
-class NativeSwapChain final : public IDXGISwapChain4, public IDwmOverlaySwapChain, public IDwmMoveSwapChain, public NativeAllocation
+class NativeSwapChain final : public IDXGISwapChain4, public IDwmOverlaySwapChain, public NativeAllocation
 {
 public:
     LONG references = 1;
@@ -8677,8 +8676,6 @@ public:
     DXGI_COLOR_SPACE_TYPE color_space = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     /* The overlay planes of the compositor output's present in progress. */
     UINT overlay_count = 0;
-    const DWM_MOVE_RECT *present_moves = NULL;
-    UINT present_move_count = 0;
     D3DKMT_MULTIPLANE_OVERLAY overlays[DWM_MAX_OVERLAY_PLANES] = {};
     /* Client publications are retained: DWM samples each frame in place and
      * sets that buffer's release event once it no longer reads it. */
@@ -8967,12 +8964,6 @@ public:
             AddRef();
             return S_OK;
         }
-        if (IsEqualGUID(iid, IID_IDwmMoveSwapChain) && cross_adapter_primary)
-        {
-            *out = static_cast<IDwmMoveSwapChain *>(this);
-            AddRef();
-            return S_OK;
-        }
         if (!IsEqualGUID(iid, IID_IUnknown) && !IsEqualGUID(iid, IID_IDXGIObject)
                 && !IsEqualGUID(iid, IID_IDXGIDeviceSubObject) && !IsEqualGUID(iid, IID_IDXGISwapChain)
                 && !IsEqualGUID(iid, IID_IDXGISwapChain1) && !IsEqualGUID(iid, IID_IDXGISwapChain2)
@@ -8983,8 +8974,6 @@ public:
     }
     HRESULT STDMETHODCALLTYPE PresentWithOverlays(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *parameters,
             UINT count, const DWM_OVERLAY_PLANE *planes) override;
-    HRESULT STDMETHODCALLTYPE PresentWithMoves(UINT interval, const DXGI_PRESENT_PARAMETERS *parameters,
-            UINT count, const DWM_MOVE_RECT *moves) override;
     ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&references); }
     ULONG STDMETHODCALLTYPE Release() override
     {
@@ -9292,7 +9281,7 @@ HRESULT NativeSwapChain::EnsureDCompSurface()
     DWM_DCOMP_EXCHANGE req = {};
     req.StructSize = sizeof(req);
     req.Op = DWM_DCOMP_OP_SURFACE_CREATE;
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req)));
     if (status < 0) return StatusToHresult(status);
     dcomp_surface_token = req.SurfaceToken;
     return S_OK;
@@ -9305,7 +9294,7 @@ void NativeSwapChain::DestroyDCompSurface()
     req.StructSize = sizeof(req);
     req.Op = DWM_DCOMP_OP_SURFACE_DESTROY;
     req.SurfaceToken = dcomp_surface_token;
-    NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+    DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req));
     dcomp_surface_token = 0;
     dcomp_published = false;
     (void)AllReleased(5000);
@@ -9388,7 +9377,7 @@ HRESULT NativeSwapChain::PublishDComp(NativeTexture2D *texture)
         if (FAILED(hr)) SetEvent(release);
         return hr;
     }
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req)));
     if (status < 0)
     {
         SetEvent(release);
@@ -9546,7 +9535,7 @@ NTSTATUS NativeSwapChain::SendPublication(DWM_DX_SURFACE_EXCHANGE *exchange, con
         extended.Frame = *frame;
         exchange = &extended.Exchange;
     }
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(exchange), DWM_ROUTINE_DXSURFACE));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(exchange)));
     send_lost = status < 0;
     if (send_lost) return status;
     EnterCriticalSection(&publish_lock);
@@ -9568,7 +9557,7 @@ void NativeSwapChain::CompletePublish(NativePublishRecord *record)
     {
         if (display) WaitForSingleObject(display_idle, INFINITE);
         status = record->composition
-                ? static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->surface), DWM_ROUTINE_DCOMP))
+                ? static_cast<NTSTATUS>(DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&record->surface)))
                 : SendPublication(&record->exchange, &record->primary);
         if (record->primary.Set.Count && status == DWM_PRIMARY_LATCHED)
             statistics.Latched(record->count, record->primary.Set.Device);
@@ -9793,7 +9782,7 @@ HRESULT NativeSwapChain::RetirePublication()
         req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
         req.SurfaceToken = dcomp_surface_token;
         req.Flags = DWM_DCOMP_SURFACE_CLEAR;
-        NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+        DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req));
         dcomp_published = false;
         (void)AllReleased(5000);
         return S_OK;
@@ -9806,8 +9795,7 @@ HRESULT NativeSwapChain::RetirePublication()
     }
     DWM_DX_SURFACE_EXCHANGE exchange = publication;
     exchange.Action = DWM_DX_SURFACE_UNREGISTER;
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(
-            reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&exchange)));
     /* A consumed tuple can already have been retired by window destruction
      * or resize. Never unregister a newer publication on that window. */
     HRESULT hr = PublicationToHresult(status);
@@ -9829,7 +9817,7 @@ HRESULT NativeSwapChain::ReserveSurface(const DWM_DX_SURFACE_EXCHANGE &exchange)
     reserve.Action = DWM_DX_SURFACE_RESERVE;
     reserve.Window = exchange.Window;
     reserve.Flags = exchange.Flags;
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&reserve), DWM_ROUTINE_DXSURFACE));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&reserve)));
     if (status == STATUS_INSUFFICIENT_RESOURCES) return PublicationToHresult(status);
     if (status >= 0) InterlockedExchange(&surface_reserved, 1);
     return S_OK;
@@ -9844,7 +9832,7 @@ void NativeSwapChain::ReturnReservation()
     exchange.StructSize = sizeof(exchange);
     exchange.Action = DWM_DX_SURFACE_UNREGISTER;
     exchange.Window = reinterpret_cast<ULONG_PTR>(window);
-    NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE);
+    DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&exchange));
 }
 
 static RECT NativePresentDamage(const DXGI_SWAP_CHAIN_DESC1 &desc, const DXGI_PRESENT_PARAMETERS *parameters)
@@ -9906,6 +9894,18 @@ static bool NativeSubtractRect(RECT *pieces, UINT &count, const RECT &cut)
     memcpy(pieces, kept, total * sizeof(*kept));
     count = total;
     return true;
+}
+
+/* Whether the application drew all of the scrolled area itself, so that the scroll only tells where it came from */
+static bool NativeScrollDrawn(const DXGI_PRESENT_PARAMETERS *parameters)
+{
+    RECT pieces[64] = {*parameters->pScrollRect};
+    UINT count = 1;
+
+    assert(parameters->pScrollRect);
+    for (UINT i = 0; i < parameters->DirtyRectsCount; ++i)
+        if (!NativeSubtractRect(pieces, count, parameters->pDirtyRects[i])) return false;
+    return !count;
 }
 
 /* What the application drew, kept while the previous frame is copied over all of it. */
@@ -10252,7 +10252,7 @@ bool NativeSwapChain::BeginDirect()
     exchange.StructSize = sizeof(exchange);
     exchange.Action = DWM_DX_SURFACE_DIRECT;
     exchange.Window = reinterpret_cast<ULONG_PTR>(window);
-    return static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE)) >= 0;
+    return static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&exchange))) >= 0;
 }
 
 HRESULT NativeSwapChain::WriteWindow(NativeTexture2D *region)
@@ -10465,20 +10465,6 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::PresentWithOverlays(UINT interval, UI
     return hr;
 }
 
-HRESULT STDMETHODCALLTYPE NativeSwapChain::PresentWithMoves(UINT interval,
-        const DXGI_PRESENT_PARAMETERS *parameters, UINT count, const DWM_MOVE_RECT *moves)
-{
-    if (!cross_adapter_primary || !moves || !count || count > DWM_PRESENT_MAX_MOVES)
-        return DXGI_ERROR_INVALID_CALL;
-    NativeLock guard(device);
-    present_moves = moves;
-    present_move_count = count;
-    HRESULT result = Present1(interval, 0, parameters);
-    present_move_count = 0;
-    present_moves = NULL;
-    return result;
-}
-
 /* Windows 11 with WARP holds each Present for two seconds once the driver stopped answering. */
 #define NATIVE_PRESENT_ANSWER_LIMIT 2000
 
@@ -10627,18 +10613,17 @@ static HRESULT NativeCompletePresent(NativePresentContext *context, const DXGIDD
         present.SubRectCnt = context->parameters->DirtyRectsCount;
         present.pSrcSubRects = context->parameters->pDirtyRects;
     }
+    D3DKMT_MOVE_RECT move = {};
     D3DKMT_PRESENT_RGNS regions = {};
-    D3DKMT_MOVE_RECT moves[DWM_PRESENT_MAX_MOVES] = {};
-    if (swapchain->cross_adapter_primary && swapchain->present_move_count && present.SubRectCnt)
+    if (swapchain->cross_adapter_primary && present.SubRectCnt && context->parameters->pScrollRect && context->parameters->pScrollOffset)
     {
-        for (UINT i = 0; i < swapchain->present_move_count; ++i)
-        {
-            const DWM_MOVE_RECT &move = swapchain->present_moves[i];
-            moves[i].SourcePoint = {move.SourcePoint.x, move.SourcePoint.y};
-            moves[i].DestRect = {move.DestRect.left, move.DestRect.top, move.DestRect.right, move.DestRect.bottom};
-        }
-        regions.MoveRectCount = swapchain->present_move_count;
-        regions.pMoveRects = moves;
+        move.DestRect = *context->parameters->pScrollRect;
+        move.SourcePoint.x = move.DestRect.left - context->parameters->pScrollOffset->x;
+        move.SourcePoint.y = move.DestRect.top - context->parameters->pScrollOffset->y;
+        regions.DirtyRectCount = present.SubRectCnt;
+        regions.pDirtyRects = present.pSrcSubRects;
+        regions.MoveRectCount = 1;
+        regions.pMoveRects = &move;
         present.pPresentRegions = &regions;
     }
     /* Retire this frame's rendering work with a per-frame EVENT query rather
@@ -11636,8 +11621,8 @@ HRESULT NativeSwapChain::CheckRequest(UINT interval, UINT flags, const DXGI_PRES
     if (primary) checked.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     HRESULT valid = DxgiCheckPresent(checked, !primary && first_frame, interval, flags, parameters);
     if (FAILED(valid)) return valid;
-    /* TODO: scroll a primary or exclusive fullscreen swap chain; refused with E_NOTIMPL */
-    if (parameters && parameters->pScrollRect && (primary || exclusive)) return E_NOTIMPL;
+    /* TODO: scroll a primary or exclusive fullscreen swap chain; refused with E_NOTIMPL unless the application drew that area */
+    if (parameters && parameters->pScrollRect && (exclusive || (primary && !NativeScrollDrawn(parameters)))) return E_NOTIMPL;
     NativeLock guard(device);
     if ((flags & DXGI_PRESENT_ALLOW_TEARING) && (interval || !(desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)
             || !fullscreen_desc.Windowed)) return DXGI_ERROR_INVALID_CALL;

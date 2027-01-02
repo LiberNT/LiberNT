@@ -63,6 +63,12 @@ PVOID NTAPI RtlImageDirectoryEntryToData(PVOID BaseAddress, BOOLEAN MappedAsImag
     return NULL;
 }
 
+PVOID NTAPI RtlFindExportedRoutineByName(PVOID BaseAddress, PCSTR Name)
+{
+    (void)BaseAddress; (void)Name;
+    return NULL;
+}
+
 NTSTATUS NTAPI ZwOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
                           PIO_STATUS_BLOCK IoStatusBlock, ULONG ShareAccess, ULONG OpenOptions)
 {

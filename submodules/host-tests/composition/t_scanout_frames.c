@@ -13,11 +13,11 @@ enum { Surface = 5, Other = 6 };
 static ULONGLONG Released, Idled;
 static ULONG Releases, Idles;
 
-ULONG_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+LONG NTAPI DwmKmDxSurface(ULONG_PTR Param)
 {
     const DWM_DX_SURFACE_EXCHANGE *Exchange = (const DWM_DX_SURFACE_EXCHANGE *)Param;
 
-    HOST_CHECK(Routine == DWM_ROUTINE_DXSURFACE && Exchange->StructSize == sizeof(*Exchange));
+    HOST_CHECK(Exchange->StructSize == sizeof(*Exchange));
     if (Exchange->Action == DWM_DX_SURFACE_RELEASE)
     {
         Released = Exchange->UpdateId;

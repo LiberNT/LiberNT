@@ -175,12 +175,32 @@ ObIsDosDeviceLocallyMapped(
 
 VOID
 NTAPI
+ObpForgetDriveLetters(
+    _In_ PDEVICE_MAP DeviceMap)
+{
+    ULONG Index;
+
+    ASSERT(ObpDeviceMapLock.Owner == KeGetCurrentThread());
+    ASSERT(DeviceMap != ObSystemDeviceMap);
+
+    for (Index = 0; Index < RTL_NUMBER_OF(ObpLocalDriveCount); Index++)
+    {
+        if (!(DeviceMap->DriveMap & (1u << Index))) continue;
+
+        ASSERT(ObpLocalDriveCount[Index] != 0);
+        ObpLocalDriveCount[Index]--;
+    }
+}
+
+VOID
+NTAPI
 ObpCreateSymbolicLinkName(
     _In_ POBJECT_SYMBOLIC_LINK SymbolicLink)
 {
     POBJECT_HEADER Header = OBJECT_TO_OBJECT_HEADER(SymbolicLink);
     POBJECT_HEADER_NAME_INFO NameInfo;
     OBP_LOOKUP_CONTEXT Context;
+    PVOID DriveObject = NULL;
     PDEVICE_MAP DeviceMap;
     BOOLEAN Named;
     UCHAR DriveType;
@@ -196,9 +216,8 @@ ObpCreateSymbolicLinkName(
     }
 
     Index = ObpDriveIndexFromName(&NameInfo->Name);
-    DeviceMap = NameInfo->Directory->DeviceMap;
 
-    if (Index != 0 && DeviceMap != NULL)
+    if (Index != 0 && ReadPointerNoFence((PVOID *)&NameInfo->Directory->DeviceMap) != NULL)
     {
         /* Resolving the target goes through device maps itself, so it is done before the map lock is taken */
         DriveType = ObpResolveDriveType(SymbolicLink);
@@ -214,18 +233,48 @@ ObpCreateSymbolicLinkName(
                                          &Context) == SymbolicLink);
         ObpReleaseLookupContext(&Context);
 
-        if (Named)
+        DeviceMap = NameInfo->Directory->DeviceMap;
+        if (Named && DeviceMap != NULL)
         {
+            /* A device that the map keeps for the letter is of the link that had it before */
+            DriveObject = ObFastReplaceObject(&DeviceMap->DriveObject[Index - 1], NULL);
             SymbolicLink->DosDeviceDriveIndex = Index;
             DeviceMap->DriveType[Index - 1] = DriveType;
+            if (DeviceMap != ObSystemDeviceMap && !(DeviceMap->DriveMap & (1u << (Index - 1))))
+                ObpLocalDriveCount[Index - 1]++;
             DeviceMap->DriveMap |= 1u << (Index - 1);
-            if (DeviceMap != ObSystemDeviceMap) ObpLocalDriveCount[Index - 1]++;
         }
 
         KeReleaseGuardedMutex(&ObpDeviceMapLock);
+        if (DriveObject != NULL) ObDereferenceObject(DriveObject);
     }
 
     ObpDereferenceNameInfo(NameInfo);
+}
+
+static
+BOOLEAN
+ObpIsDriveLetterReplaced(
+    _In_ POBJECT_HEADER_NAME_INFO NameInfo,
+    _In_ POBJECT_SYMBOLIC_LINK SymbolicLink,
+    _In_ ULONG Index)
+{
+    OBP_LOOKUP_CONTEXT Context;
+    PVOID Object;
+    BOOLEAN Replaced;
+
+    ObpInitializeLookupContext(&Context);
+    Object = ObpLookupEntryDirectory(NameInfo->Directory,
+                                     &NameInfo->Name,
+                                     OBJ_CASE_INSENSITIVE,
+                                     FALSE,
+                                     &Context);
+    Replaced = Object != NULL && Object != SymbolicLink &&
+               ObpGetObjectTypeFromHeader(OBJECT_TO_OBJECT_HEADER(Object)) == ObpSymbolicLinkObjectType &&
+               ((POBJECT_SYMBOLIC_LINK)Object)->DosDeviceDriveIndex == Index;
+    ObpReleaseLookupContext(&Context);
+
+    return Replaced;
 }
 
 /*
@@ -264,8 +313,10 @@ ObpKeepDriveObject(
         Index = SymbolicLink->DosDeviceDriveIndex;
         ASSERT(Index <= RTL_NUMBER_OF(DeviceMap->DriveObject));
 
-        /* A link whose name is already gone has no letter left */
-        if (Index != 0 && DeviceMap != NULL)
+        /* A link whose name is already gone has no letter left. The map may also be a new one without the
+         * letter, or another link of the same name may have published it */
+        if (Index != 0 && DeviceMap != NULL && (DeviceMap->DriveMap & (1u << (Index - 1))) &&
+            !ObpIsDriveLetterReplaced(NameInfo, SymbolicLink, Index))
         {
             ASSERT(DeviceMap->DriveMap & (1u << (Index - 1)));
 
@@ -302,7 +353,8 @@ ObpDeleteSymbolicLinkName(
                 NameInfo->Directory->DeviceMap : NULL;
 
     Index = SymbolicLink->DosDeviceDriveIndex;
-    if (Index != 0 && DeviceMap != NULL)
+    if (Index != 0 && DeviceMap != NULL && (DeviceMap->DriveMap & (1u << (Index - 1))) &&
+        !ObpIsDriveLetterReplaced(NameInfo, SymbolicLink, Index))
     {
         DriveObject = ObFastReplaceObject(&DeviceMap->DriveObject[Index - 1], NULL);
         DeviceMap->DriveType[Index - 1] = DOSDEVICE_DRIVE_UNKNOWN;

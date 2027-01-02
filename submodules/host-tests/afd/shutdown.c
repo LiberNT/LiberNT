@@ -178,6 +178,7 @@ StopWithWaitingSends(BOOLEAN EndFirst)
     CALL First, Second;
 
     Socket->HoldSends = TRUE;
+    FillWindow(Socket);
     Send(&First, Socket, Big, sizeof(Big), AFD_OVERLAPPED, 0);
     Send(&Second, Socket, Big, sizeof(Big), AFD_OVERLAPPED, 0);
     HOST_CHECK(IsWaiting(&First) && IsWaiting(&Second) && Socket->Send);

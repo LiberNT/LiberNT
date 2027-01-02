@@ -269,11 +269,11 @@ typedef struct _DXGKRNL_PRESENT_ENTRY
      * queue whose single cross-adapter slot this entry owns, and the size of
      * the output registered under CompositorGeneration. */
     struct _DXGKRNL_PRESENT_QUEUE  *CrossAdapterQueue;
-    /* The submitter's move buffer expires before a queued frame is displayed. */
-    DWM_MOVE_RECT                   CrossAdapterMoves[DWM_PRESENT_MAX_MOVES];
-    ULONG                           CrossAdapterMoveCount;
     ULONG                           CrossAdapterWidth;
     ULONG                           CrossAdapterHeight;
+    /* What the frame shows at another place than the one before; its dirty rectangles cover it as well. */
+    ULONG                           MoveCount;
+    DWM_MOVE_RECT                   Moves[DWM_PRESENT_MAX_MOVES];
 
     /* An ordered MMIO flip is armed and confirmed by its queue's flip
      * drainer. That drainer and the context-order release each own one

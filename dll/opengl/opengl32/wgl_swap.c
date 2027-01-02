@@ -5,89 +5,59 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "opengl32.h"
+#include <stdarg.h>
+#include "unix_private.h"
+#include "winuser.h"
+#include "icdp.h"
 
-static struct wgl_dc_data *
-IntGetFormattedDcData(HDC hdc)
+BOOL WINAPI wglSwapBuffers( HDC hdc );
+
+static struct icd_dc *icd_get_formatted_dc( HDC hdc )
 {
-    struct wgl_dc_data *DcData = IntGetDcData(hdc);
+    struct icd_dc *dc = icd_get_dc( hdc );
 
-    return DcData != NULL && DcData->pixelformat != 0 ? DcData : NULL;
+    return dc && dc->format ? dc : NULL;
 }
 
-static BOOL
-IntSwapPlanes(HDC hdc, struct wgl_dc_data *DcData, UINT Planes)
+static BOOL icd_swap_planes( HDC hdc, struct icd_dc *dc, UINT planes )
 {
-    if (DcData->icd_data != NULL)
-        return DcData->icd_data->DrvSwapLayerBuffers(hdc, Planes);
-    /* The software formats have no layer planes. */
-    if (!(Planes & WGL_SWAP_MAIN_PLANE))
-        return TRUE;
-    return sw_SwapBuffers(hdc, DcData);
+    if (planes == WGL_SWAP_MAIN_PLANE) return wglSwapBuffers( hdc );
+    return icd_dc_driver( dc )->DrvSwapLayerBuffers( hdc, planes );
 }
 
-BOOL
-WINAPI
-DECLSPEC_HOTPATCH
-wglSwapBuffers(HDC hdc)
+BOOL WINAPI wglSwapLayerBuffers( HDC hdc, UINT planes )
 {
-    struct wgl_dc_data *DcData = IntGetFormattedDcData(hdc);
+    struct icd_dc *dc = icd_get_formatted_dc( hdc );
 
-    if (DcData == NULL)
+    if (!dc)
     {
-        if (GetObjectType(hdc) == OBJ_MEMDC)
-            return TRUE;
-        SetLastError(ERROR_INVALID_HANDLE);
+        SetLastError( ERROR_INVALID_PIXEL_FORMAT );
         return FALSE;
     }
-    if (DcData->icd_data != NULL)
-        return DcData->icd_data->DrvSwapBuffers(hdc);
-    return sw_SwapBuffers(hdc, DcData);
+    return icd_swap_planes( hdc, dc, planes );
 }
 
-BOOL
-WINAPI
-wglSwapLayerBuffers(HDC hdc, UINT fuPlanes)
+DWORD WINAPI wglSwapMultipleBuffers( UINT count, const WGLSWAP *swaps )
 {
-    struct wgl_dc_data *DcData = IntGetFormattedDcData(hdc);
-
-    if (DcData == NULL)
-    {
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        return FALSE;
-    }
-    return IntSwapPlanes(hdc, DcData, fuPlanes);
-}
-
-DWORD
-WINAPI
-wglSwapMultipleBuffers(UINT count, CONST WGLSWAP *toSwap)
-{
-    struct wgl_dc_data *DcData;
-    DWORD Swapped = 0;
-    DWORD Type;
-    BOOL Done;
+    DWORD type, swapped = 0;
+    struct icd_dc *dc;
 
     if (count > WGL_SWAPMULTIPLE_MAX)
     {
-        SetLastError(ERROR_INVALID_FUNCTION);
+        SetLastError( ERROR_INVALID_FUNCTION );
         return 0;
     }
-    while (count-- != 0)
+    while (count--)
     {
-        Type = GetObjectType(toSwap[count].hdc);
-        if (Type != OBJ_DC && Type != OBJ_MEMDC)
+        type = GetObjectType( swaps[count].hdc );
+        if (type != OBJ_DC && type != OBJ_MEMDC)
         {
-            SetLastError(ERROR_INVALID_HANDLE);
+            SetLastError( ERROR_INVALID_HANDLE );
             continue;
         }
-        DcData = IntGetFormattedDcData(toSwap[count].hdc);
-        if (DcData != NULL)
-            Done = IntSwapPlanes(toSwap[count].hdc, DcData, toSwap[count].uiFlags);
-        else
-            Done = Type == OBJ_MEMDC;
-        if (Done)
-            Swapped |= 1u << count;
+        if ((dc = icd_get_formatted_dc( swaps[count].hdc )) ?
+                icd_swap_planes( swaps[count].hdc, dc, swaps[count].uiFlags ) : type == OBJ_MEMDC)
+            swapped |= 1u << count;
     }
-    return Swapped;
+    return swapped;
 }

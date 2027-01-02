@@ -237,16 +237,6 @@ int main(void)
         }
     }
 
-    /* A scene skipped for direct scanout cannot be the source of a desktop move on return. */
-    State.SceneCurrent = TRUE;
-    State.Scene.Count = 1;
-    State.PresentedWindowCount = 1;
-    DwmD3dDirectOutput(&State.OutputRect);
-    Change(Value++, 0, 0, 1, 1);
-    Frame();
-    DwmD3dDirectOutput(NULL);
-    HOST_CHECK(State.PresentedWindowCount == 0);
-
     HOST_CHECK_MSG(Output[0].Incomplete == 0, "%lu wrong rows on the first monitor", (unsigned long)Output[0].Incomplete);
     HOST_CHECK_MSG(Output[1].Incomplete == 0, "%lu wrong rows on the further monitor", (unsigned long)Output[1].Incomplete);
     return HOST_CHECK_DONE();

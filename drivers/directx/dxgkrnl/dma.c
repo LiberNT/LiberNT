@@ -1221,14 +1221,12 @@ DxgkpPresentCrossAdapterCompositor(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_DEVICE Device,
     _Inout_ PDXGKRNL_PRESENT_ENTRY Entry,
-    _In_opt_ const D3DKMT_PRESENT_RGNS *Regions,
     _Out_ PBOOLEAN Handled)
 {
     PDXGKRNL_ADAPTER DisplayAdapter = NULL;
     ULONG64 CrossGeneration = 0;
     ULONG OutputWidth = 0;
     ULONG OutputHeight = 0;
-    ULONG Index;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1269,22 +1267,6 @@ DxgkpPresentCrossAdapterCompositor(
         return Status;
     }
 
-    if (Regions != NULL && Regions->pMoveRects != NULL &&
-        Regions->MoveRectCount <= DWM_PRESENT_MAX_MOVES && DxgkpIsRemoteDisplayAdapter(DisplayAdapter))
-    {
-        Entry->CrossAdapterMoveCount = Regions->MoveRectCount;
-        for (Index = 0; Index < Regions->MoveRectCount; ++Index)
-        {
-            const D3DKMT_MOVE_RECT *Move = &Regions->pMoveRects[Index];
-            Entry->CrossAdapterMoves[Index].SourcePoint.x = Move->SourcePoint.x;
-            Entry->CrossAdapterMoves[Index].SourcePoint.y = Move->SourcePoint.y;
-            Entry->CrossAdapterMoves[Index].DestRect.left = Move->DestRect.left;
-            Entry->CrossAdapterMoves[Index].DestRect.top = Move->DestRect.top;
-            Entry->CrossAdapterMoves[Index].DestRect.right = Move->DestRect.right;
-            Entry->CrossAdapterMoves[Index].DestRect.bottom = Move->DestRect.bottom;
-        }
-    }
-
     Entry->CompositorGeneration = CrossGeneration;
     Entry->CrossAdapterWidth = OutputWidth;
     Entry->CrossAdapterHeight = OutputHeight;
@@ -1306,11 +1288,43 @@ DxgkpPresentUsesSharedSurface(
             (Entry->DestinationAllocation == Shared->PrimaryAllocation || Entry->DestinationAllocation == Shared->ShadowAllocation));
 }
 
+/* More moves than an entry holds are left out: the dirty rectangles cover them. */
+static NTSTATUS
+DxgkpCapturePresentMoves(
+    _Inout_ PDXGKRNL_PRESENT_ENTRY Entry,
+    _In_ const D3DKMT_PRESENT_RGNS *Regions)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Count = 0;
+
+    C_ASSERT(sizeof(D3DKMT_MOVE_RECT) == sizeof(DWM_MOVE_RECT));
+    C_ASSERT(FIELD_OFFSET(D3DKMT_MOVE_RECT, SourcePoint) == FIELD_OFFSET(DWM_MOVE_RECT, SourcePoint));
+    C_ASSERT(FIELD_OFFSET(D3DKMT_MOVE_RECT, DestRect) == FIELD_OFFSET(DWM_MOVE_RECT, DestRect));
+
+    PAGED_CODE();
+    ASSERT(Entry->MoveCount == 0);
+    ASSERT(Entry->DstSubRectCount != 0);
+
+    _SEH2_TRY
+    {
+        Count = min(Regions->MoveRectCount, DWM_PRESENT_MAX_MOVES);
+        if (Count != 0)
+            RtlCopyMemory(Entry->Moves, Regions->pMoveRects, Count * sizeof(Entry->Moves[0]));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (NT_SUCCESS(Status))
+        Entry->MoveCount = Count;
+    return Status;
+}
+
 static NTSTATUS
 DxgkpPresent(
     _Inout_ D3DKMT_PRESENT *pPresent,
     _In_ ULONG InputLength,
-    _In_opt_ const D3DKMT_PRESENT_RGNS *Regions,
     _In_reads_opt_(OverlayCount) const RXGK_PRESENT_OVERLAY *Overlays,
     _In_ UINT OverlayCount,
     _In_ UINT HdrMetadata,
@@ -1507,6 +1521,16 @@ DxgkpPresent(
         return STATUS_INVALID_PARAMETER;
     }
 
+    if (Overlays == NULL && Entry.DstSubRectCount != 0 && pPresent->pPresentRegions != NULL)
+    {
+        Status = DxgkpCapturePresentMoves(&Entry, pPresent->pPresentRegions);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpReleasePresentEntry(&Entry);
+            return Status;
+        }
+    }
+
     ModeWidth = Entry.SharedSurface.CommittedWidth;
     ModeHeight = Entry.SharedSurface.CommittedHeight;
     if (DxgkPresentCoreFlipTakesSourceMode(pPresent->Flags.Flip, Entry.VidPnSourceId == Entry.SharedSurface.VidPnSourceId,
@@ -1635,7 +1659,7 @@ DxgkpPresent(
         {
             BOOLEAN CrossHandled = FALSE;
 
-            Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, Regions, &CrossHandled);
+            Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, &CrossHandled);
             if (CrossHandled)
                 return Status;
         }
@@ -1846,7 +1870,7 @@ DxgkpPresent(
     {
         BOOLEAN CrossHandled = FALSE;
 
-        Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, NULL, &CrossHandled);
+        Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, &CrossHandled);
         if (CrossHandled)
         {
             DxgkpReleasePresentEntry(&Entry);
@@ -1881,8 +1905,7 @@ DxgkpFlipSubmit(const RXGK_FLIP_REQUEST *Request)
         return Status;
     ASSERT(Present.FlipInterval >= D3DDDI_FLIPINTERVAL_ONE);
     ASSERT(!Request->Frame.Interval || Present.FlipInterval == Request->Frame.Interval);
-    return DxgkpPresent(&Present, sizeof(Present), NULL, NULL, 0,
-                        RXGK_PRESENT_HDR_METADATA_UNCHANGED, NULL, Request);
+    return DxgkpPresent(&Present, sizeof(Present), NULL, 0, RXGK_PRESENT_HDR_METADATA_UNCHANGED, NULL, Request);
 }
 
 NTSTATUS
@@ -1891,7 +1914,7 @@ DxgkPresent(
     _Inout_ D3DKMT_PRESENT *pPresent,
     _In_ ULONG InputLength)
 {
-    return DxgkpPresent(pPresent, InputLength, NULL, NULL, 0,
+    return DxgkpPresent(pPresent, InputLength, NULL, 0,
                         RXGK_PRESENT_HDR_METADATA_UNCHANGED, NULL, NULL);
 }
 
@@ -1912,19 +1935,9 @@ DxgkPresentWithOverlays(
         return STATUS_INVALID_PARAMETER;
     }
     Present = (D3DKMT_PRESENT *)(Request + 1);
-    return DxgkpPresent(Present, InputLength - sizeof(*Request), NULL,
+    return DxgkpPresent(Present, InputLength - sizeof(*Request),
                         Request->Overlays, Request->OverlayCount,
                         Request->HdrMetadata, &Request->Hdr10, NULL);
-}
-
-NTSTATUS
-DxgkPresentWithMoves(
-    _Inout_ D3DKMT_PRESENT *Present,
-    _In_ ULONG InputLength)
-{
-    /* The internal bridge has already captured the nested regions. */
-    return DxgkpPresent(Present, InputLength, Present->pPresentRegions,
-                        NULL, 0, RXGK_PRESENT_HDR_METADATA_UNCHANGED, NULL, NULL);
 }
 
 NTSTATUS

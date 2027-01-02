@@ -416,7 +416,12 @@ NTSTATUS NtfsTxfCheckOpen(PVolumeContextBlock VolCB, PFileContextBlock File, PIO
     return Kernel.TxfCheckStatus;
 }
 
-VOID NtfsTxfReleaseOpen(PNTFS_TXF_OPEN Open)
+NTSTATUS NtfsTxfCheckOutsideOpen(PVolumeContextBlock VolCB, PFileContextBlock File, PIO_STACK_LOCATION IrpSp)
+{
+    return STATUS_SUCCESS;
+}
+
+VOID NtfsTxfReleaseOpen(PVolumeContextBlock VolCB, PNTFS_TXF_OPEN Open, BOOLEAN Opened)
 {
     if (Open->LogicalName.Buffer)
         ExFreePool(Open->LogicalName.Buffer);
@@ -540,6 +545,26 @@ VOID NTAPI SeFreePrivileges(PPRIVILEGE_SET Used)
 }
 
 BOOLEAN NTAPI SeSinglePrivilegeCheck(LUID Privilege, KPROCESSOR_MODE Mode) { return Mode == KernelMode || Kernel.Privileged; }
+
+/* The device of the volume has a descriptor without a list, so every caller may read and write the volume */
+static SECURITY_DESCRIPTOR_RELATIVE VolumeDescriptor = {SECURITY_DESCRIPTOR_REVISION, 0, SE_SELF_RELATIVE};
+
+NTSTATUS NTAPI SeQueryInformationToken(PACCESS_TOKEN Token, TOKEN_INFORMATION_CLASS Class, PVOID *Information)
+{
+    *Information = ExAllocatePoolZero(PagedPool, sizeof(TOKEN_PRIVILEGES), TAG_NTFS);
+    return *Information ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
+NTSTATUS NTAPI ObGetObjectSecurity(PVOID Object, PSECURITY_DESCRIPTOR *Descriptor, PBOOLEAN Allocated)
+{
+    *Descriptor = &VolumeDescriptor;
+    *Allocated = FALSE;
+    return STATUS_SUCCESS;
+}
+
+VOID NTAPI ObReleaseObjectSecurity(PSECURITY_DESCRIPTOR Descriptor, BOOLEAN Allocated) { }
+VOID NTAPI SeLockSubjectContext(PSECURITY_SUBJECT_CONTEXT Subject) { }
+VOID NTAPI SeUnlockSubjectContext(PSECURITY_SUBJECT_CONTEXT Subject) { }
 
 ULONG NTAPI RtlLengthSecurityDescriptor(PSECURITY_DESCRIPTOR Descriptor)
 {

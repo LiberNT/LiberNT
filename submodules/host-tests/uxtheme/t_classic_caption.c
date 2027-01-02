@@ -14,7 +14,7 @@
 BOOL g_bThemeHooksActive = TRUE;
 static WND_DATA Data;
 static BOOL Themed, Alpha = TRUE;
-static ULONG_PTR Top;
+static ULONG_PTR Top, Policy;
 
 BOOL WINAPI IsThemeActive(void) { return Themed; }
 BOOL UXTHEME_IsAppThemed(void) { return Themed; }
@@ -27,6 +27,8 @@ PWND_DATA ThemeGetWndData(HWND Window) { return &Data; }
 HANDLE WINAPI
 GetPropW(HWND Window, LPCWSTR Name)
 {
+    if (!wcscmp(Name, DWM_PROP_NC_RENDERING_POLICY))
+        return (HANDLE)Policy;
     HOST_CHECK(!wcscmp(Name, DWM_PROP_FRAME_ALPHA) || !wcscmp(Name, DWM_PROP_BACKDROP_NC_EXTEND));
     return (HANDLE)(wcscmp(Name, DWM_PROP_FRAME_ALPHA) ? Top : (ULONG_PTR)Alpha);
 }
@@ -62,6 +64,9 @@ main(void)
         Check(ThemeDwmHasCaptionButtons(WINDOW, &wi), "exact fit");
         Top = 49;
         Check(ThemeDwmHasCaptionButtons(WINDOW, &wi), "extra space");
+        Policy = DWM_NC_RENDERING_DISABLED;
+        Check(!ThemeDwmHasCaptionButtons(WINDOW, &wi), "a frame the program draws itself");
+        Policy = 0;
         wi.dwStyle |= WS_CHILD;
         Check(!ThemeDwmHasCaptionButtons(WINDOW, &wi), "child");
         wi.dwStyle &= ~WS_CHILD;

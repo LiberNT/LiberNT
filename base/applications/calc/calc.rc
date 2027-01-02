@@ -28,3 +28,6 @@ CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "res/calc.exe.manifest"
 #ifdef LANGUAGE_ZH_CN
     #include "lang/zh-CN.rc"
 #endif
+#ifdef LANGUAGE_RU_RU
+    #include "lang/ru-RU.rc"
+#endif

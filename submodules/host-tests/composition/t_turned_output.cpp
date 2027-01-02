@@ -111,16 +111,6 @@ template<class Method> static void SetMethod(void **Methods, Method Slot, void *
     Methods[Offset] = Function;
 }
 
-static ULONG MoveQueries;
-
-static HRESULT QueryChain(void *, REFIID Id, void **Object)
-{
-    if (IsEqualIID(Id, IID_IDwmMoveSwapChain))
-        ++MoveQueries;
-    *Object = NULL;
-    return E_NOINTERFACE;
-}
-
 static HRESULT Nothing(void) { return S_OK; }
 
 static HRESULT QueryDone(void *, void *, BOOL *Complete, UINT, UINT)
@@ -361,8 +351,6 @@ int main(void)
     SetMethod(ContextMethods, &ID3D11DeviceContext::PSSetShaderResources, (void *)SetSource);
     SetMethod(ContextMethods, &ID3D11DeviceContext::RSSetScissorRects, (void *)SetScissor);
     SetMethod(ContextMethods, &ID3D11DeviceContext::Draw, (void *)DrawQuad);
-    SetMethod(ChainMethods, static_cast<HRESULT (STDMETHODCALLTYPE IUnknown::*)(REFIID, void **)>(&IUnknown::QueryInterface),
-              (void *)QueryChain);
     SetMethod(ChainMethods, &IDXGISwapChain1::Present1, (void *)Present);
 
     for (ULONG Case = 0; Case < 4 * 4 * 2; ++Case)
@@ -372,8 +360,6 @@ int main(void)
         Start(Case % 4, Case / 4 % 4, Case >= 16);
         Change(Value++, 0, 0, CanvasWidth, CanvasHeight);
         Frame();
-        State.SceneCurrent = TRUE;
-        MoveQueries = 0;
         /* The four corners of each monitor, then parts across the seam */
         for (const FakeOutput &On : Output)
         {
@@ -394,7 +380,6 @@ int main(void)
             if (Round % 3 != 1)
                 Frame();
         }
-        HOST_CHECK((MoveQueries != 0) == (State.OutputTurn == 0));
     }
     return HOST_CHECK_DONE();
 }

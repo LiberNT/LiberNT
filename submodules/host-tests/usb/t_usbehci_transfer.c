@@ -500,6 +500,74 @@ static VOID TestRetries(VOID)
     HOST_CHECK(Packet->GetEndpointStatus(Extension, Pipe.Endpoint) == USBPORT_ENDPOINT_RUN);
 }
 
+/* A device can refuse a packet whose first try went wrong on the bus. That is its answer, and no error of the bus */
+static VOID TestRefusedRetry(VOID)
+{
+    TEST_TRANSFER Test;
+    TEST_PIPE Pipe;
+
+    StartController();
+    Open(&Pipe, USBPORT_TRANSFER_TYPE_BULK, UsbHighSpeed, TRUE, 512, 0, 0);
+    PrepareTransfer(&Test, TRUE, 0, 0, 512);
+    Pipe.Hw->Answer = HW_ANSWER_ERROR;
+    Pipe.Hw->AnswerCount = 1;
+    HOST_CHECK(SubmitLater(&Pipe, &Test) == MP_STATUS_SUCCESS);
+    HwRun(16);
+    HOST_CHECK(!Pipe.Hw->AnswerCount && !Test.Completions);
+    Pipe.Hw->Answer = HW_ANSWER_STALL;
+    Pipe.Hw->AnswerCount = 1;
+    RunUntilDone(&Pipe, &Test);
+    HOST_CHECK_MSG(Test.Completions == 1 && Test.Status == USBD_STATUS_STALL_PID, "%u times, %#x", Test.Completions, Test.Status);
+    FreeTransfer(&Test);
+}
+
+/* The crash dump has no other way to end a transfer than to start the endpoint again. All others stay where they are */
+static VOID TestDroppedDump(VOID)
+{
+    TEST_TRANSFER Test;
+    TEST_PIPE Pipe;
+    ULONG i;
+
+    StartController();
+    Open(&Pipe, USBPORT_TRANSFER_TYPE_BULK, UsbHighSpeed, TRUE, 512, 0, 0);
+    for (i = 0; i < 4; i++)
+    {
+        const BOOLEAN IsDump = i & 1, IsHalted = i >= 2;
+
+        if (IsHalted)
+        {
+            PrepareTransfer(&Test, TRUE, 0, 0, 512);
+            Pipe.Hw->Answer = HW_ANSWER_STALL;
+            Pipe.Hw->AnswerAfter = Pipe.Hw->Packets;
+            Pipe.Hw->AnswerCount = 1;
+            HOST_CHECK(SubmitLater(&Pipe, &Test) == MP_STATUS_SUCCESS);
+            RunUntilDone(&Pipe, &Test);
+            FreeTransfer(&Test);
+        }
+        PrepareTransfer(&Test, TRUE, 0, 0, 1024);
+        if (IsDump)
+            Test.Parameters.TransferFlags |= USBPORT_TRANSFER_FLAG_DUMP;
+        HOST_CHECK(SubmitLater(&Pipe, &Test) == MP_STATUS_SUCCESS);
+        HwRun(16);
+        HOST_CHECK(!Test.Completions);
+        Packet->SetEndpointDataToggle(Extension, Pipe.Endpoint, 0);
+        Packet->SetEndpointStatus(Extension, Pipe.Endpoint, USBPORT_ENDPOINT_RUN);
+        Pipe.Hw->Toggle = 0;
+        HOST_CHECK_MSG(Test.Completions == (IsDump ? 1 : 0) && (!IsDump || (Test.Status == USBD_STATUS_CANCELED && !Test.Length)),
+                       "round %u: %u times, %#x with %u bytes", i, Test.Completions, Test.Status, Test.Length);
+        Pipe.Hw->Sent = 0;
+        if (!IsDump)
+        {
+            Pipe.Hw->Supply = 1024;
+            RunUntilDone(&Pipe, &Test);
+            HOST_CHECK(Test.Completions == 1 && Test.Length == 1024 && DataIs(&Test, &Pipe, 0, 1024));
+        }
+        FreeTransfer(&Test);
+        Pipe.Hw->Sent = 0;
+        Transfer(&Pipe, 0, 3000, 3000, "after a restart");
+    }
+}
+
 /* The next request ends the error of a control endpoint, whatever stage it was in */
 static VOID TestControlErrors(VOID)
 {
@@ -706,12 +774,12 @@ static VOID TestAbortControl(VOID)
 static VOID (*const Cases[])(VOID) =
 {
     TestBulk, TestLargest, TestShort, TestEmpty, TestInterrupt, TestControl, TestPieces, TestQueue, TestRoom, TestErrors, TestRetries, TestControlErrors,
-    TestAbort, TestAbortQueue, TestAbortControl, TestControlQueue
+    TestAbort, TestAbortQueue, TestAbortControl, TestControlQueue, TestRefusedRetry, TestDroppedDump
 };
 static const PCSTR Names[] =
 {
     "bulk", "largest", "short", "empty", "interrupt", "control", "pieces", "queue", "room", "errors", "retries", "control errors", "abort", "abort in a queue",
-    "abort of a request", "queue of requests"
+    "abort of a request", "queue of requests", "refused retry", "dropped dump"
 };
 
 int main(int argc, char **argv)

@@ -14,6 +14,7 @@ list(APPEND SOURCE
     ParsePath.c
     ProcessData.c
     ProcessorFrequency.c
+    ProcessorTotal.c
     Statistics.c
     testlist.c)
 

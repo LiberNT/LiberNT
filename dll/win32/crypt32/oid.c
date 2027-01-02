@@ -1224,6 +1224,9 @@ static CRITICAL_SECTION_DEBUG oidInfoCSDebug =
 static CRITICAL_SECTION oidInfoCS = { &oidInfoCSDebug, -1, 0, 0, 0, 0 };
 static struct list oidInfo = { &oidInfo, &oidInfo };
 
+#ifdef __LIBERNT__
+#include "oidinfo.h"
+#else
 static const DWORD noNullFlag = CRYPT_OID_NO_NULL_ALGORITHM_PARA_FLAG;
 static const DWORD mosaicFlags = CRYPT_OID_INHIBIT_SIGNATURE_FORMAT_FLAG |
  CRYPT_OID_NO_NULL_ALGORITHM_PARA_FLAG;
@@ -1389,7 +1392,7 @@ static const struct OIDInfoConstructor {
  { 5, szOID_TELEPHONE_NUMBER,         0, L"Phone", &printableStringBlob },
  { 5, szOID_X21_ADDRESS,              0, L"X21Address", &numericStringBlob },
  { 5, szOID_DN_QUALIFIER,             0, L"dnQualifier", NULL },
- { 5, szOID_DEVICE_SERIAL_NUMBER,     0, L"SERIALNUMBER", NULL },
+ { 5, szOID_DEVICE_SERIAL_NUMBER,     0, L"SERIALNUMBER", &printableStringBlob },
 
  { 6, szOID_AUTHORITY_KEY_IDENTIFIER2, 0, (LPCWSTR)IDS_AUTHORITY_KEY_ID, NULL },
  { 6, szOID_AUTHORITY_KEY_IDENTIFIER, 0, (LPCWSTR)IDS_AUTHORITY_KEY_ID, NULL },
@@ -1578,6 +1581,7 @@ static const struct OIDInfoConstructor {
 
  { 8, szOID_ANY_CERT_POLICY, 0, (LPCWSTR)IDS_ANY_CERT_POLICY, NULL },
 };
+#endif /* __LIBERNT__ */
 
 struct OIDInfo {
     CRYPT_OID_INFO info;
@@ -1703,6 +1707,48 @@ static void init_registered_oid_info(void)
     RegCloseKey(root);
 }
 
+#ifdef __LIBERNT__
+static void init_oid_info(void)
+{
+    struct OIDInfo *info;
+    PCWSTR name;
+    DWORD i;
+
+    oid_init_localizednames();
+    for (i = 0; i < ARRAY_SIZE(KnownObjectIds); i++)
+    {
+        int len = 0;
+
+        name = KnownObjectIds[i].Name;
+        if (IS_INTRESOURCE(name))
+        {
+            len = LoadStringW(hInstance, LOWORD(name), (LPWSTR)&name, 0);
+            if (!len)
+                continue;
+        }
+        info = CryptMemAlloc(sizeof(*info) + (len + 1) * sizeof(WCHAR));
+        if (!info)
+            break;
+        memset(info, 0, sizeof(*info));
+        if (len)
+        {
+            memcpy(info + 1, name, len * sizeof(WCHAR));
+            ((LPWSTR)(info + 1))[len] = 0;
+            name = (LPCWSTR)(info + 1);
+        }
+        info->info.cbSize = sizeof(CRYPT_OID_INFO);
+        info->info.pszOID = KnownObjectIds[i].ObjectId;
+        info->info.pwszName = name;
+        info->info.dwGroupId = KnownObjectIds[i].Group;
+        info->info.Algid = KnownObjectIds[i].Algorithm;
+        info->info.ExtraInfo.cbData = KnownObjectIds[i].ExtraSize;
+        info->info.ExtraInfo.pbData = (BYTE *)KnownObjectIds[i].Extra;
+        info->info.pwszCNGAlgid = KnownObjectIds[i].CngAlgorithm;
+        info->info.pwszCNGExtraAlgid = KnownObjectIds[i].CngExtraAlgorithm;
+        list_add_tail(&oidInfo, &info->entry);
+    }
+}
+#else
 static void init_oid_info(void)
 {
     DWORD i;
@@ -1773,6 +1819,7 @@ static void init_oid_info(void)
         }
     }
 }
+#endif /* __LIBERNT__ */
 
 static void free_oid_info(void)
 {
@@ -1812,6 +1859,68 @@ BOOL WINAPI CryptEnumOIDInfo(DWORD dwGroupId, DWORD dwFlags, void *pvArg,
     return ret;
 }
 
+#ifdef __LIBERNT__
+static BOOL MatchesGroup(const CRYPT_OID_INFO *info, DWORD group, DWORD usage)
+{
+    const DWORD usages = CRYPT_OID_INFO_PUBKEY_ENCRYPT_KEY_FLAG | CRYPT_OID_INFO_PUBKEY_SIGN_KEY_FLAG;
+    const DWORD bits = (group & CRYPT_OID_INFO_OID_GROUP_BIT_LEN_MASK) >> CRYPT_OID_INFO_OID_GROUP_BIT_LEN_SHIFT;
+    const DWORD extra = info->ExtraInfo.cbData >= sizeof(DWORD) ? *(const DWORD *)info->ExtraInfo.pbData : 0;
+
+    if (LOWORD(group) && info->dwGroupId != LOWORD(group) &&
+     !(LOWORD(group) == CRYPT_PUBKEY_ALG_OID_GROUP_ID && info->dwGroupId == CRYPT_KDF_OID_GROUP_ID))
+        return FALSE;
+    if (bits && info->dwGroupId == CRYPT_ENCRYPT_ALG_OID_GROUP_ID && extra && extra != bits)
+        return FALSE;
+    if (info->dwGroupId == CRYPT_PUBKEY_ALG_OID_GROUP_ID && (extra & usages) && (usage & usages & ~extra))
+        return FALSE;
+    return TRUE;
+}
+
+static BOOL MatchesKey(const CRYPT_OID_INFO *info, DWORD type, const void *key)
+{
+    const DWORD extra = info->ExtraInfo.cbData >= sizeof(DWORD) ? *(const DWORD *)info->ExtraInfo.pbData : 0;
+
+    switch (type)
+    {
+    case CRYPT_OID_INFO_OID_KEY:
+        return !lstrcmpA(info->pszOID, key);
+    case CRYPT_OID_INFO_NAME_KEY:
+        return !wcsicmp(info->pwszName, key);
+    case CRYPT_OID_INFO_ALGID_KEY:
+        return info->Algid == *(const ALG_ID *)key;
+    case CRYPT_OID_INFO_SIGN_KEY:
+        return info->Algid == ((const ALG_ID *)key)[0] && extra == ((const ALG_ID *)key)[1];
+    case CRYPT_OID_INFO_CNG_ALGID_KEY:
+        return info->pwszCNGAlgid && !wcsicmp(info->pwszCNGAlgid, key);
+    case CRYPT_OID_INFO_CNG_SIGN_KEY:
+        return info->pwszCNGAlgid && !wcsicmp(info->pwszCNGAlgid, ((const LPCWSTR *)key)[0]) &&
+               info->pwszCNGExtraAlgid && !wcsicmp(info->pwszCNGExtraAlgid, ((const LPCWSTR *)key)[1]);
+    }
+    return FALSE;
+}
+
+PCCRYPT_OID_INFO WINAPI CryptFindOIDInfo(DWORD dwKeyType, void *pvKey,
+ DWORD dwGroupId)
+{
+    PCCRYPT_OID_INFO ret = NULL;
+    struct OIDInfo *info;
+
+    TRACE("(%#lx, %p, %#lx)\n", dwKeyType, pvKey, dwGroupId);
+
+    EnterCriticalSection(&oidInfoCS);
+    LIST_FOR_EACH_ENTRY(info, &oidInfo, struct OIDInfo, entry)
+    {
+        if (MatchesGroup(&info->info, dwGroupId, dwKeyType) &&
+         MatchesKey(&info->info, dwKeyType & ~CRYPT_OID_INFO_OID_KEY_FLAGS_MASK, pvKey))
+        {
+            ret = &info->info;
+            break;
+        }
+    }
+    LeaveCriticalSection(&oidInfoCS);
+    return ret;
+}
+#else
 PCCRYPT_OID_INFO WINAPI CryptFindOIDInfo(DWORD dwKeyType, void *pvKey,
  DWORD dwGroupId)
 {
@@ -1906,6 +2015,7 @@ PCCRYPT_OID_INFO WINAPI CryptFindOIDInfo(DWORD dwKeyType, void *pvKey,
     }
     return ret;
 }
+#endif /* __LIBERNT__ */
 
 LPCSTR WINAPI CertAlgIdToOID(DWORD dwAlgId)
 {
@@ -1913,6 +2023,10 @@ LPCSTR WINAPI CertAlgIdToOID(DWORD dwAlgId)
     PCCRYPT_OID_INFO info = CryptFindOIDInfo(CRYPT_OID_INFO_ALGID_KEY,
      &dwAlgId, 0);
 
+#ifdef __LIBERNT__
+    if (!dwAlgId)
+        return NULL;
+#endif
     if (info)
         ret = info->pszOID;
     else

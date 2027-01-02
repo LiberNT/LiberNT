@@ -206,6 +206,8 @@ FillingTheWindow(VOID)
     PTEST_SOCKET Socket = SmallWindow(100);
     CALL First, Second, Third;
     KEVENT Event;
+    ULONG Index, Length;
+    PCHAR Large;
 
     /* A send that finds room is taken as a whole */
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
@@ -246,16 +248,45 @@ FillingTheWindow(VOID)
     SelectEvents(Socket, NULL, 0);
     CloseSocket(Socket);
 
-    /* What does not wait takes as much as there is room for */
+    /* Any room is enough for a send of any length. What comes next waits until the window has got all of it */
     Socket = SmallWindow(100);
     Socket->HoldSends = TRUE;
     Send(&First, Socket, Memory[0], 30, AFD_IMMEDIATE, 0);
     HOST_CHECK(Ended(&First, STATUS_SUCCESS, 30));
     Send(&First, Socket, Memory[0], 101, AFD_IMMEDIATE, 0);
-    HOST_CHECK(Ended(&First, STATUS_SUCCESS, 70) && Events(Socket) == 0);
+    HOST_CHECK(Ended(&First, STATUS_SUCCESS, 101) && Events(Socket) == 0 && Socket->Fcb->Send.BytesUsed == 100);
+    memset(Memory[1], 'b', 1000);
+    memset(Memory[2], 'c', 1000);
+    Send(&First, Socket, Memory[1], 1, AFD_IMMEDIATE, 0);
+    HOST_CHECK(Ended(&First, STATUS_CANT_WAIT, 0));
+    Send(&First, Socket, Memory[1], 1, AFD_OVERLAPPED, 0);
+    HOST_CHECK(IsWaiting(&First));
     FinishAll(Socket);
-    HOST_CHECK(Socket->SentLength == 100 && Events(Socket) == AFD_EVENT_SEND);
+    HOST_CHECK(Ended(&First, STATUS_SUCCESS, 1) && Events(Socket) == AFD_EVENT_SEND);
+    HOST_CHECK(Socket->SentLength == 132 && SentRun(Socket, 0, 'a', 131) && SentRun(Socket, 131, 'b', 1));
+    for (Index = 0; Index < ARRAYSIZE(Kinds); Index++)
+    {
+        Socket->SentLength = 0;
+        Send(&First, Socket, Memory[2], 1000, Kinds[Index], 0);
+        HOST_CHECK(Ended(&First, STATUS_SUCCESS, 1000) && Events(Socket) == 0);
+        FinishAll(Socket);
+        HOST_CHECK(SentRun(Socket, 0, 'c', 1000) && Socket->SentLength == 1000 && Events(Socket) == AFD_EVENT_SEND);
+    }
     CloseSocket(Socket);
+
+    /* A program that wants no buffer keeps its data until the peer has it */
+    Socket = ConnectedSocket(0);
+    SetSocket(Socket, AFD_INFO_SEND_WINDOW_SIZE, 0);
+    Socket->HoldSends = TRUE;
+    Length = Socket->Fcb->Send.Size + 1;
+    Large = malloc(Length);
+    memset(Large, 'c', Length);
+    Send(&First, Socket, Large, Length, AFD_OVERLAPPED, 0);
+    HOST_CHECK(IsWaiting(&First));
+    FinishAll(Socket);
+    HOST_CHECK(Ended(&First, STATUS_SUCCESS, Length) && SentRun(Socket, 0, 'c', Length));
+    CloseSocket(Socket);
+    free(Large);
 }
 
 /* The program is told of room once, and again only after a send that did not get all it wanted */
@@ -283,9 +314,9 @@ ToldOfRoom(VOID)
     HOST_CHECK(Event.Header.SignalState && Enumerate(Socket, &Event, NULL) == AFD_EVENT_SEND);
 
     Send(&Call, Socket, Memory[0], 101, AFD_IMMEDIATE, 0);
-    HOST_CHECK(Ended(&Call, STATUS_SUCCESS, 100) && !Event.Header.SignalState);
+    HOST_CHECK(Ended(&Call, STATUS_SUCCESS, 101));
     FinishAll(Socket);
-    HOST_CHECK(Event.Header.SignalState && Enumerate(Socket, &Event, NULL) == AFD_EVENT_SEND);
+    HOST_CHECK(Events(Socket) == AFD_EVENT_SEND && !Event.Header.SignalState);
 
     /* An overlapped send waits on a socket that does not */
     SetSocket(Socket, AFD_INFO_BLOCKING_MODE, TRUE);
@@ -342,22 +373,39 @@ UrgentSends(VOID)
 static VOID
 RestBehindClose(VOID)
 {
-    PTEST_SOCKET Socket = SmallWindow(100);
-    ULONG Index;
-    CALL Call;
+    PTEST_SOCKET Socket;
+    ULONG Index, Kind, Filled;
+    CALL Call, Large;
 
     for (Index = 0; Index < 1000; Index++)
         Memory[0][Index] = (CHAR)(Index * 7 + Index / 256);
-    Socket->HoldSends = TRUE;
-    Send(&Call, Socket, Memory[0], 1000, AFD_OVERLAPPED, 0);
-    FinishSend(Socket, STATUS_SUCCESS);
-    HOST_CHECK(IsWaiting(&Call) && Disconnect(Socket, AFD_DISCONNECT_SEND) == STATUS_SUCCESS);
-    CleanUp(Socket);
-    HOST_CHECK(Ended(&Call, STATUS_CANCELLED, 0) && Held(Socket));
-    FinishAll(Socket);
-    HOST_CHECK(Socket->SentLength == 1000 && !memcmp(Socket->Sent, Memory[0], 1000));
-    HOST_CHECK(Socket->Disconnects == 1 && Socket->DisconnectFlags == TDI_DISCONNECT_RELEASE);
-    CloseSocket(Socket);
+    memset(Memory[1], 'f', 1000);
+
+    /* The send itself waits, behind a full window or behind one that was taken as a whole, or nothing waits but the rest of one */
+    for (Kind = 0; Kind < 3; Kind++)
+    {
+        Socket = SmallWindow(100);
+        Socket->HoldSends = TRUE;
+        Filled = 0;
+        if (Kind == 0)
+            Filled = FillWindow(Socket);
+        if (Kind == 1)
+        {
+            Filled = 1000;
+            Send(&Large, Socket, Memory[1], Filled, 0, 0);
+            HOST_CHECK(Ended(&Large, STATUS_SUCCESS, Filled));
+        }
+        Send(&Call, Socket, Memory[0], 1000, AFD_OVERLAPPED, 0);
+        FinishSend(Socket, STATUS_SUCCESS);
+        HOST_CHECK(IsWaiting(&Call) == (Kind != 2) && Disconnect(Socket, AFD_DISCONNECT_SEND) == STATUS_SUCCESS);
+        CleanUp(Socket);
+        HOST_CHECK(Kind == 2 ? Ended(&Call, STATUS_SUCCESS, 1000) : Ended(&Call, STATUS_CANCELLED, 0));
+        HOST_CHECK(Held(Socket));
+        FinishAll(Socket);
+        HOST_CHECK(Socket->SentLength == Filled + 1000 && SentRun(Socket, 0, 'f', Filled) && !memcmp(Socket->Sent + Filled, Memory[0], 1000));
+        HOST_CHECK(Socket->Disconnects == 1 && Socket->DisconnectFlags == TDI_DISCONNECT_RELEASE);
+        CloseSocket(Socket);
+    }
 }
 
 /* Whatever the sizes and the order of events are, the peer gets the bytes that the program was told to be sent */
@@ -441,16 +489,19 @@ CancelledSends(VOID)
     memset(Memory[0], 'a', 1000);
     memset(Memory[1], 'b', 1000);
     memset(Memory[2], 'c', 1000);
+    FillWindow(Socket);
     MovePages = TRUE;
     Send(&First, Socket, Memory[0], 250, AFD_OVERLAPPED, 0);
     Send(&Second, Socket, Memory[1], 50, AFD_OVERLAPPED, 0);
     Send(&Third, Socket, Memory[2], 50, AFD_OVERLAPPED, 0);
     MovePages = FALSE;
+    FinishSend(Socket, STATUS_SUCCESS);
     Cancel(&First);
     HOST_CHECK(Ended(&First, STATUS_CANCELLED, 0) && IsWaiting(&Second));
     FinishAll(Socket);
     HOST_CHECK(Ended(&Second, STATUS_SUCCESS, 50) && Ended(&Third, STATUS_SUCCESS, 50));
-    HOST_CHECK(Socket->SentLength == 200 && SentRun(Socket, 0, 'a', 100) && SentRun(Socket, 100, 'b', 50) && SentRun(Socket, 150, 'c', 50));
+    HOST_CHECK(Socket->SentLength == 300 && SentRun(Socket, 0, 'f', 100) && SentRun(Socket, 100, 'a', 100));
+    HOST_CHECK(SentRun(Socket, 200, 'b', 50) && SentRun(Socket, 250, 'c', 50));
 
     /* The urgent byte was the last that waited */
     HOST_CHECK(SendByte(Socket) == STATUS_SUCCESS);
@@ -478,10 +529,14 @@ CancelledSends(VOID)
 
     /* One that was cancelled before it came */
     Socket = SmallWindow(100);
+    Socket->HoldSends = TRUE;
+    FillWindow(Socket);
     CancelledBefore = TRUE;
     Send(&First, Socket, Memory[0], 250, AFD_OVERLAPPED, 0);
     CancelledBefore = FALSE;
-    HOST_CHECK(Ended(&First, STATUS_CANCELLED, 0) && Events(Socket) == AFD_EVENT_SEND);
+    HOST_CHECK(Ended(&First, STATUS_CANCELLED, 0));
+    FinishAll(Socket);
+    HOST_CHECK(Socket->SentLength == 100 && Events(Socket) == AFD_EVENT_SEND);
     CloseSocket(Socket);
 }
 
@@ -490,7 +545,7 @@ static VOID
 WithoutMemory(VOID)
 {
     static const ULONG Sizes[] = { 40, 100, 125 };
-    ULONG Kind, Size, Fail, Failures;
+    ULONG Kind, Size, Fail, Failures, Shared;
     PTEST_SOCKET Socket;
     NTSTATUS Status;
     CALL Call;
@@ -498,7 +553,7 @@ WithoutMemory(VOID)
     for (Kind = 0; Kind < ARRAYSIZE(Kinds) * ARRAYSIZE(Sizes); Kind++)
     {
         Size = Sizes[Kind / ARRAYSIZE(Kinds)];
-        for (Fail = 1, Failures = 0; ; Fail++)
+        for (Fail = 1, Failures = Shared = 0; ; Fail++)
         {
             Socket = SmallWindow(100);
             Call.Buffers[0] = (AFD_WSABUF){ Size, Memory[0] };
@@ -512,16 +567,25 @@ WithoutMemory(VOID)
             {
                 Refused(&Call, Socket, STATUS_INSUFFICIENT_RESOURCES);
             }
+            else if (Events(Socket) == BROKEN)
+            {
+                HOST_CHECK(Ended(&Call, STATUS_INSUFFICIENT_RESOURCES, 0));
+                HOST_CHECK(SendByte(Socket) == STATUS_INSUFFICIENT_RESOURCES);
+            }
             else
             {
-                HOST_CHECK(Ended(&Call, STATUS_INSUFFICIENT_RESOURCES, 0) && Events(Socket) == BROKEN);
-                HOST_CHECK(SendByte(Socket) == STATUS_INSUFFICIENT_RESOURCES);
+                /* It was too long to be kept as a whole, so the window takes as much as there is room for */
+                Status = Done(&Call);
+                HOST_CHECK(Status == STATUS_SUCCESS && Size > 50 && Socket->SentLength == Call.Io.Information);
+                HOST_CHECK(Socket->SentLength == (Kinds[Kind % ARRAYSIZE(Kinds)] == AFD_IMMEDIATE ? 100 : 2 * Size));
+                Shared++;
             }
             CloseSocket(Socket);
         }
         HostPoolFailAfter = -1;
         Status = Done(&Call);
         HOST_CHECK(Status == STATUS_SUCCESS && Socket->SentLength == Call.Io.Information && Failures >= 5);
+        HOST_CHECK(Shared == (2 * Size > 100));
         CloseSocket(Socket);
     }
 
@@ -569,7 +633,7 @@ TransportErrors(NTSTATUS Status, NTSTATUS Told)
 
     Socket = SmallWindow(100);
     Socket->HoldSends = TRUE;
-    HOST_CHECK(SendByte(Socket) == STATUS_SUCCESS);
+    FillWindow(Socket);
     Send(&First, Socket, Memory[0], 300, AFD_OVERLAPPED, 0);
     Send(&Second, Socket, Memory[1], 10, 0, 0);
     HOST_CHECK(IsWaiting(&First) && IsWaiting(&Second));
@@ -578,11 +642,22 @@ TransportErrors(NTSTATUS Status, NTSTATUS Told)
     HOST_CHECK(SendByte(Socket) == Told && !Socket->Fcb->Send.BytesUsed);
     CloseSocket(Socket);
 
+    /* The program was told already that all of it is sent */
+    Socket = SmallWindow(100);
+    Socket->HoldSends = TRUE;
+    Send(&First, Socket, Memory[0], 300, AFD_OVERLAPPED, 0);
+    HOST_CHECK(Ended(&First, STATUS_SUCCESS, 300));
+    FinishSend(Socket, Status);
+    HOST_CHECK(Events(Socket) == BROKEN && SendByte(Socket) == Told);
+    HOST_CHECK(!Socket->Fcb->Send.BytesUsed && !Socket->Fcb->SendRest && Socket->SentLength == 100);
+    CloseSocket(Socket);
+
     /* The peer resets the connection while a send is under way, whatever becomes of that */
     for (Kind = 0; Kind < 2; Kind++)
     {
         Socket = SmallWindow(100);
         Socket->HoldSends = TRUE;
+        FillWindow(Socket);
         Send(&First, Socket, Memory[0], 300, AFD_OVERLAPPED, 0);
         End(Socket, STATUS_CONNECTION_RESET);
         HOST_CHECK(IsWaiting(&First));

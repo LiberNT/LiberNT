@@ -6,7 +6,7 @@
  */
 #pragma once
 
-#include "gdi/eng/multilayout.h"
+#include <multilayout.h>
 
 #define ARRANGE_MAX_DISPLAYS MULTI_LAYOUT_MAX_DISPLAYS
 #define ARRANGE_PICTURE_WIDTH 560

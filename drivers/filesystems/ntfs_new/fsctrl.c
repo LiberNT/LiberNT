@@ -350,6 +350,36 @@ NtfsRunControl(_In_ PDEVICE_OBJECT VolumeDevice,
     return Status;
 }
 
+static
+BOOLEAN
+NtfsIsVolumeControlAllowed(
+    _In_ PIO_STACK_LOCATION IrpSp)
+{
+    PFileContextBlock FileCB = IrpSp->FileObject ? NtfsGetFileContext(IrpSp->FileObject) : NULL;
+
+    if (!FileCB || !FileCB->IsVolumeOpen || FileCB->ManageVolumeAccess)
+        return TRUE;
+
+    switch (IrpSp->Parameters.FileSystemControl.FsControlCode)
+    {
+        case FSCTL_LOCK_VOLUME:
+        case FSCTL_DISMOUNT_VOLUME:
+        case FSCTL_GET_VOLUME_BITMAP:
+        case FSCTL_GET_NTFS_FILE_RECORD:
+        case FSCTL_EXTEND_VOLUME:
+        case FSCTL_SHRINK_VOLUME:
+        case FSCTL_MARK_VOLUME_DIRTY:
+        case FSCTL_MOVE_FILE:
+        case FSCTL_CREATE_USN_JOURNAL:
+        case FSCTL_DELETE_USN_JOURNAL:
+        case FSCTL_READ_USN_JOURNAL:
+        case FSCTL_ENUM_USN_DATA:
+            return FALSE;
+        default:
+            return TRUE;
+    }
+}
+
 _Function_class_(IRP_MJ_FILE_SYSTEM_CONTROL)
 _Function_class_(DRIVER_DISPATCH)
 NTSTATUS
@@ -381,7 +411,9 @@ NtfsFsdFileSystemControl(
     {
         ULONG Code = IrpSp->Parameters.FileSystemControl.FsControlCode;
 
-        switch (Code)
+        if (!NtfsIsVolumeControlAllowed(IrpSp))
+            Status = STATUS_ACCESS_DENIED;
+        else switch (Code)
         {
             case FSCTL_REQUEST_OPLOCK:
             case FSCTL_REQUEST_OPLOCK_LEVEL_1:

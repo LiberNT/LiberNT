@@ -35,6 +35,14 @@ typedef struct _NegoHelper {
     BYTE server_challenge[8];
     BYTE channel_bindings[16];
     HANDLE token;
+#ifdef __LIBERNT__
+    struct _NtlmIdentity *identity; /* client: the caller, when it signs in as itself */
+    HANDLE local_port;              /* server: the connection that holds the local call */
+    ULONGLONG local_id;
+    ULONG req_flags;
+    BOOL target_local;
+    BOOL refuse_anonymous;
+#endif
     BYTE *session_key;
     ULONG neg_flags;
     struct {
@@ -66,7 +74,31 @@ typedef struct _NtlmCredentials
     ULONG password_len;
     BOOL have_credentials;
     BOOL default_credentials;
+#ifdef __LIBERNT__
+    struct _NtlmIdentity *identity;
+#endif
 } NtlmCredentials, *PNtlmCredentials;
+
+#ifdef __LIBERNT__
+typedef struct _NtlmIdentity
+{
+    LONG references;
+    HANDLE port;
+    PTOKEN_USER user;
+} NtlmIdentity, *PNtlmIdentity;
+
+BOOL NtlmCallerOnlyIdentified(void) DECLSPEC_HIDDEN;
+PNtlmIdentity NtlmCaptureIdentity(void) DECLSPEC_HIDDEN;
+PNtlmIdentity NtlmReferenceIdentity(PNtlmIdentity Identity) DECLSPEC_HIDDEN;
+void NtlmReleaseIdentity(PNtlmIdentity Identity) DECLSPEC_HIDDEN;
+ULONG NtlmLocalNames(char *Domain, ULONG DomainSize, char *Machine, ULONG MachineSize, ULONG *MachineLength) DECLSPEC_HIDDEN;
+BOOL NtlmCreateLocalCall(PNegoHelper Context) DECLSPEC_HIDDEN;
+BOOL NtlmAnswerLocalCall(PNegoHelper Context, ULONGLONG ContextId, BYTE *SessionKey) DECLSPEC_HIDDEN;
+BOOL NtlmCompleteLocalCall(PNegoHelper Context, BYTE *SessionKey) DECLSPEC_HIDDEN;
+BOOL NtlmIsLocalTarget(LPCWSTR Target) DECLSPEC_HIDDEN;
+HANDLE NtlmAnonymousToken(void) DECLSPEC_HIDDEN;
+WCHAR *NtlmContextUserName(PNegoHelper Context) DECLSPEC_HIDDEN;
+#endif
 
 typedef enum _sign_direction {
     NTLM_SEND,
@@ -93,6 +125,7 @@ SECURITY_STATUS SECUR32_CreateNTLM2SubKeys(PNegoHelper helper) DECLSPEC_HIDDEN;
 #define NTLMSSP_NEGOTIATE_TARGET_TYPE_DOMAIN        0x00010000
 #define NTLMSSP_NEGOTIATE_TARGET_TYPE_SERVER        0x00020000
 #define NTLMSSP_NEGOTIATE_NTLM2                     0x00080000
+#define NTLMSSP_NEGOTIATE_IDENTIFY                  0x00100000
 #define NTLMSSP_NEGOTIATE_TARGET_INFO               0x00800000
 #define NTLMSSP_NEGOTIATE_VERSION                   0x02000000
 #define NTLMSSP_NEGOTIATE_128                       0x20000000
