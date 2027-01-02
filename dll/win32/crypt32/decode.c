@@ -2855,9 +2855,15 @@ static BOOL CRYPT_AsnDecodeUnicodeString(const BYTE *pbEncoded,
                     break;
                 case ASN_UTF8STRING:
                 {
+#ifdef __LIBERNT__
+                    int len = MultiByteToWideChar(CP_UTF8, 0,
+                     (LPCSTR)pbEncoded + 1 + lenBytes, dataLen,
+                     str, (bytesNeeded - sizeof(LPWSTR)) / sizeof(WCHAR));
+#else
                     int len = MultiByteToWideChar(CP_UTF8, 0,
                      (LPCSTR)pbEncoded + 1 + lenBytes, dataLen,
                      str, bytesNeeded - sizeof(CERT_NAME_VALUE)) * 2;
+#endif
                     str[len] = 0;
                     break;
                 }
