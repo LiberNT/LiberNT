@@ -1,5 +1,5 @@
 /*
- * PROJECT:     ReactOS CRT
+ * PROJECT:     LiberNT CRT library
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Implementation of _dexp and _fdexp.
  * COPYRIGHT:   Copyright 2026 LiberNT
@@ -75,23 +75,20 @@ static short ClassifyResultF(float X)
     return _FINITE;
 }
 
-static int NegativeInputSaturates(double X)
-{
-    /* The reference reduction is a signed 32-bit truncating conversion.
-       Inputs below the conversion range saturate to a signed zero without a
-       range error; the sign and a zero factor are still observable. */
-    return X * bits_to_double(0x40571547652b82feULL) < -2147483648.0;
-}
+/* Arguments beyond these limits saturate whatever the offset is. A negative one gives zero without a range error. */
+#define DEXP_ARGUMENT_LIMIT     1842.0
+#define FDEXP_ARGUMENT_LIMIT    229.0f
 
-static int FloatNegativeInputSaturates(float X)
+/* The offset and the exponent of the exponential are added as 32-bit numbers, which wrap. */
+static int CombineExponents(int Exponent, long Eoff)
 {
-    double xn = (double)X * bits_to_double(0x40571547652b82feULL);
-    long long n;
+    int Sum = (int)((unsigned int)Exponent + (unsigned int)Eoff);
 
-    if (xn < -200000000000.0)
-        xn = -200000000000.0;
-    n = (long long)xn;
-    return (n >> 6) < -1023;
+    if (Sum > 30000)
+        return 30000;
+    if (Sum < -30000)
+        return -30000;
+    return Sum;
 }
 
 /*
@@ -100,12 +97,11 @@ static int FloatNegativeInputSaturates(float X)
  * the power of two separate so callers can combine it with their own scale.
  */
 static double
-DexpCore(double X, long long *Exponent, int NormalizeMantissa, long long *RawExponent)
+DexpCore(double X, int *Exponent)
 {
     uint64_t ux = double_to_bits(X) & 0x7fffffffffffffffULL;
     double dn, r, r2, r4, q, y;
-    long long n, m;
-    int j;
+    int n, m, j;
 
     if (ux <= EXP_2_TO_NEG_26)
     {
@@ -118,23 +114,11 @@ DexpCore(double X, long long *Exponent, int NormalizeMantissa, long long *RawExp
         else
             y = X + 1.0;
         m = 0;
-        if (RawExponent != NULL)
-            *RawExponent = m;
     }
     else
     {
-        /* n = int(x * (64/ln(2))), truncating conversion. Inputs beyond the
-         * rescuable exponent range saturate far outside the maximum long
-         * scale factor, but remain defined and keep the sign of the large
-         * exponential result. */
-        double xn = X * bits_to_double(0x40571547652b82feULL);
-
-        if (xn > 200000000000.0)
-            xn = 200000000000.0;
-        else if (xn < -200000000000.0)
-            xn = -200000000000.0;
-
-        n = (long long)xn;
+        /* n = int(x * (64/ln(2))), truncating conversion. */
+        n = (int)(X * bits_to_double(0x40571547652b82feULL));
         dn = (double)n;
 
         r = (X + dn * bits_to_double(0xbf862e42fefa0000ULL)) +
@@ -155,16 +139,13 @@ DexpCore(double X, long long *Exponent, int NormalizeMantissa, long long *RawExp
         y = y + bits_to_double(__two_to_jby64_tail_table[j]);
         y = y + bits_to_double(__two_to_jby64_head_table[j]);
 
-        if (RawExponent != NULL)
-            *RawExponent = m;
-
-        if (NormalizeMantissa && y >= bits_to_double(0x3ff6a09e667f3bcdULL))
+        if (y >= bits_to_double(0x3ff6a09e667f3bcdULL))
         {
             /* Keep the factor multiplication in the centered mantissa binade
              * [sqrt(1/2), sqrt(2)). The lower half is already precise enough,
              * while the upper half is halved so a large factor cannot overflow
              * merely because the core chose a mantissa close to two. The exact
-             * power of two is folded into the wide exponent. */
+             * power of two is folded into the exponent. */
             y *= 0.5;
             m += 1;
         }
@@ -194,48 +175,31 @@ DexpValue(double X, double Y, long Eoff)
     {
         uint64_t sx = double_to_bits(X);
 
+        /* The NaN of an invalid product is positive on every architecture. */
         if (sx == EXP_POSITIVE_INFINITY)
-            return X * Y;
+            return (Y == 0.0) ? bits_to_double(EXP_POSITIVE_INFINITY | EXP_QNAN_BIT) : X * Y;
         if (sx == EXP_NEGATIVE_INFINITY)
-            return 0.0 * Y;
+            return isinf(Y) ? bits_to_double(EXP_POSITIVE_INFINITY | EXP_QNAN_BIT) : 0.0 * Y;
         return bits_to_double(sx | EXP_QNAN_BIT);
     }
 
     {
-        double xn = X * bits_to_double(0x40571547652b82feULL);
         double y;
-        long long m, ktot;
+        int m;
 
-        if (xn >= 2147483648.0)
-        {
-            if (Y == 0.0)
-                return Y;
-            return bits_to_double(EXP_POSITIVE_INFINITY) * Y;
-        }
-        if (xn < -2147483648.0)
+        if (X > DEXP_ARGUMENT_LIMIT)
+            return (Y == 0.0) ? Y : bits_to_double(EXP_POSITIVE_INFINITY) * Y;
+        if (X < -DEXP_ARGUMENT_LIMIT)
             return 0.0 * Y;
-
-        y = DexpCore(X, &m, 1, NULL);
 
         /* Multiply the normalized mantissa by the factor before scaling.
            This product is itself a rounded double-precision intermediate:
            subnormal factors round here, and an overflow here is not rescued
            by a later negative scale. */
-        y = y * Y;
+        y = DexpCore(X, &m) * Y;
         if (y == 0.0 || !isfinite(y))
             return y;
-
-        /* Apply the combined exponent m + Eoff in one scaling step. Keep the
-           addition in long long so extreme long offsets cannot overflow the
-           32-bit long arithmetic of the target ABI. The clamp only keeps the
-           final conversion to int defined; scalbn itself produces the correct
-           infinity or zero beyond the representable range. */
-        ktot = m + (long long)Eoff;
-        if (ktot > 30000)
-            ktot = 30000;
-        if (ktot < -30000)
-            ktot = -30000;
-        return scalbn(y, (int)ktot);
+        return scalbn(y, CombineExponents(m, Eoff));
     }
 }
 
@@ -249,37 +213,26 @@ FdexpValue(float X, float Y, long Eoff)
         uint32_t sx = float_to_bits(X);
 
         if (sx == 0x7f800000U)
-            return X * Y;
+            return (Y == 0.0f) ? bits_to_float(0x7fc00000U) : X * Y;
         if (sx == 0xff800000U)
-            return 0.0f * Y;
+            return isinf(Y) ? bits_to_float(0x7fc00000U) : 0.0f * Y;
         return bits_to_float(sx | 0x00400000U);
     }
 
     {
         float y;
-        long long m, mraw, ktot;
+        int m;
 
-        y = DexpCore((double)X, &m, 1, &mraw);
-        if (mraw > 1023)
-        {
-            if (Y == 0.0f)
-                return Y;
-            return bits_to_float(0x7f800000U) * Y;
-        }
-        if (mraw < -1023)
+        if (X > FDEXP_ARGUMENT_LIMIT)
+            return (Y == 0.0f) ? Y : bits_to_float(0x7f800000U) * Y;
+        if (X < -FDEXP_ARGUMENT_LIMIT)
             return 0.0f * Y;
 
-        y = RoundToFloat((float)y);
+        y = RoundToFloat((float)DexpCore((double)X, &m));
         y = RoundToFloat(y * Y);
         if (y == 0.0f || !isfinite(y))
             return y;
-
-        ktot = m + (long long)Eoff;
-        if (ktot > 30000)
-            ktot = 30000;
-        if (ktot < -30000)
-            ktot = -30000;
-        return scalbnf(y, (int)ktot);
+        return scalbnf(y, CombineExponents(m, Eoff));
     }
 }
 
@@ -305,10 +258,10 @@ short __cdecl _dexp(double *Px, double Y, long Eoff)
     Result = DexpValue(X, Y, Eoff);
     *Px = Result;
 
-    if (isinf(Result) && !isinf(X) && !isinf(Y))
-        errno = ERANGE;
-    else if (Result == 0.0 && !isinf(X) && !isinf(Y) && Y != 0.0 &&
-             !NegativeInputSaturates(X))
+    if (isnan(Result))
+        errno = EDOM;
+    else if (!isinf(X) && !isinf(Y) &&
+             (isinf(Result) || (Result == 0.0 && Y != 0.0 && X >= -DEXP_ARGUMENT_LIMIT)))
         errno = ERANGE;
     return ClassifyResult(Result);
 }
@@ -332,11 +285,10 @@ short __cdecl _fdexp(float *Px, float Y, long Eoff)
     Result = FdexpValue(X, Y, Eoff);
     *Px = Result;
 
-    if (isinf(Result) && !isinf(X) && !isinf(Y))
-        errno = ERANGE;
-    else if (Result == 0.0f && !isinf(X) && !isinf(Y) && Y != 0.0f &&
-             !NegativeInputSaturates((double)X) &&
-             !FloatNegativeInputSaturates(X))
+    if (isnan(Result))
+        errno = EDOM;
+    else if (!isinf(X) && !isinf(Y) &&
+             (isinf(Result) || (Result == 0.0f && Y != 0.0f && X >= -FDEXP_ARGUMENT_LIMIT)))
         errno = ERANGE;
     return ClassifyResultF(Result);
 }

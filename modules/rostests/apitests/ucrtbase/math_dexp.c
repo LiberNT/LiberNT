@@ -7,17 +7,6 @@
 
 #include <apitest.h>
 
-/* Signaling-NaN payload expectations. The first-argument rows construct the
-   input object bitwise. Black-box validation shows that the amd64 reference
-   returns the raw payload, while the i386 reference returns the quieted
-   payload even for that bitwise input. */
-#ifdef _M_AMD64
-#define DSNAN_BITS 0x7ff0000000000001ULL
-#define FSNAN_BITS 0x7f800001U
-#else
-#define DSNAN_BITS 0x7ff8000000000001ULL
-#define FSNAN_BITS 0x7fc00001U
-#endif
 #include <errno.h>
 #include <math.h>
 #include <stdint.h>
@@ -87,8 +76,7 @@ static const DEXP_CASE DCases[] =
     { 0x3ff0000000000000ULL, 0x7ff0000000000000ULL, 0, 0x7ff0000000000000ULL, 1, 7 },
     { 0x7ff8000000000001ULL, 0x3ff0000000000000ULL, 0, 0x7ff8000000000001ULL, 2, 7 },
     { 0x3ff0000000000000ULL, 0x7ff8000000000001ULL, 0, 0x7ff8000000000001ULL, 2, 7 },
-    { 0x7ff0000000000001ULL, 0x3ff0000000000000ULL, 0, DSNAN_BITS, 2, 7 },
-    { 0x3ff0000000000000ULL, 0x7ff0000000000001ULL, 0, DSNAN_BITS, 2, 7 },
+    { 0x7ff0000000000001ULL, 0x3ff0000000000000ULL, 0, 0x7ff0000000000001ULL, 2, 7 },
     /* range rescue: the unscaled exponential overflows or underflows the
        representable range, but scaling or the factor brings the final
        result back into range. Measured bit-exact on Windows 11, amd64
@@ -123,6 +111,28 @@ static const DEXP_CASE DCases[] =
     { 0xc1a0000000000000ULL, 0xbff0000000000000ULL, 0, 0x8000000000000000ULL, 0, 7 },
     { 0x41a0000000000000ULL, 0x3ff0000000000000ULL, -387270501, 0x7ff0000000000000ULL, 1, 34 },
     { 0xc1a0000000000000ULL, 0x3ff0000000000000ULL, 387270501, 0x0000000000000000ULL, 0, 7 },
+    /* The sum of the offset and the exponent wraps at 32 bits. */
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 2147483647, 0x0000000000000000ULL, 0, 34 },
+    { 0x3ff0000000000000ULL, 0xbff0000000000000ULL, 2147483647, 0x8000000000000000ULL, 0, 34 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 2147483646, 0x7ff0000000000000ULL, 1, 34 },
+    { 0xbff0000000000000ULL, 0x3ff0000000000000ULL, -2147483647L - 1, 0x7ff0000000000000ULL, 1, 34 },
+    { 0xbff0000000000000ULL, 0xbff0000000000000ULL, -2147483647L - 1, 0xfff0000000000000ULL, 1, 34 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, -2147483647L - 1, 0x0000000000000000ULL, 0, 34 },
+    /* Arguments beyond 1842 saturate even if the offset would bring the result back. */
+    { 0x409cc80000000000ULL, 0x3ff0000000000000ULL, -10000, 0x0000000000000000ULL, 0, 34 },
+    { 0x409cc80000000001ULL, 0x3ff0000000000000ULL, -10000, 0x7ff0000000000000ULL, 1, 34 },
+    { 0xc09cc80000000000ULL, 0x3ff0000000000000ULL, 0, 0x0000000000000000ULL, 0, 34 },
+    { 0xc09cc80000000001ULL, 0x3ff0000000000000ULL, 0, 0x0000000000000000ULL, 0, 7 },
+    { 0xc09cc80000000001ULL, 0x3ff0000000000000ULL, 10000, 0x0000000000000000ULL, 0, 7 },
+    { 0x40c3880000000000ULL, 0x3ff0000000000000ULL, -14427, 0x7ff0000000000000ULL, 1, 34 },
+    { 0xc0c3880000000000ULL, 0x3ff0000000000000ULL, 14427, 0x0000000000000000ULL, 0, 7 },
+    /* Invalid products. */
+    { 0x7ff0000000000000ULL, 0x0000000000000000ULL, 0, 0x7ff8000000000000ULL, 2, 33 },
+    { 0x7ff0000000000000ULL, 0x8000000000000000ULL, 0, 0x7ff8000000000000ULL, 2, 33 },
+    { 0xfff0000000000000ULL, 0x7ff0000000000000ULL, 0, 0x7ff8000000000000ULL, 2, 33 },
+    { 0xfff0000000000000ULL, 0xfff0000000000000ULL, 0, 0x7ff8000000000000ULL, 2, 33 },
+    { 0xfff0000000000000ULL, 0x3ff0000000000000ULL, 0, 0x0000000000000000ULL, 0, 7 },
+    { 0xfff0000000000000ULL, 0xbff0000000000000ULL, 0, 0x8000000000000000ULL, 0, 7 },
 };
 
 static const FDEXP_CASE FCases[] =
@@ -169,8 +179,7 @@ static const FDEXP_CASE FCases[] =
     { 0x3f800000U, 0x7f800000U, 0, 0x7f800000U, 1, 7 },
     { 0x7fc00001U, 0x3f800000U, 0, 0x7fc00001U, 2, 7 },
     { 0x3f800000U, 0x7fc00001U, 0, 0x7fc00001U, 2, 7 },
-    { 0x7f800001U, 0x3f800000U, 0, FSNAN_BITS, 2, 7 },
-    { 0x3f800000U, 0x7f800001U, 0, FSNAN_BITS, 2, 7 },
+    { 0x7f800001U, 0x3f800000U, 0, 0x7f800001U, 2, 7 },
     /* range rescue in double precision: the float scaling step underflows
        or the exponential overflows the float range, but the final result
        is representable. Measured bit-exact on Windows 11, both arches. */
@@ -201,9 +210,29 @@ static const FDEXP_CASE FCases[] =
     { 0x4d000000U, 0xbf800000U, 0, 0xff800000U, 1, 34 },
     { 0xcd000000U, 0x3f800000U, 0, 0x00000000U, 0, 7 },
     { 0xcd000000U, 0xbf800000U, 0, 0x80000000U, 0, 7 },
+    /* The sum of the offset and the exponent wraps at 32 bits. */
+    { 0x3f800000U, 0x3f800000U, 2147483647, 0x00000000U, 0, 34 },
+    { 0x3f800000U, 0xbf800000U, 2147483647, 0x80000000U, 0, 34 },
+    { 0x3f800000U, 0x3f800000U, 2147483646, 0x7f800000U, 1, 34 },
+    { 0xbf800000U, 0x3f800000U, -2147483647L - 1, 0x7f800000U, 1, 34 },
+    { 0xbf800000U, 0xbf800000U, -2147483647L - 1, 0xff800000U, 1, 34 },
+    { 0x3f800000U, 0x3f800000U, -2147483647L - 1, 0x00000000U, 0, 34 },
+    /* Arguments beyond 229 saturate even if the offset would bring the result back. */
+    { 0x43650000U, 0x3f800000U, -10000, 0x00000000U, 0, 34 },
+    { 0x43650001U, 0x3f800000U, -10000, 0x7f800000U, 1, 34 },
+    { 0xc3650000U, 0x3f800000U, 0, 0x00000000U, 0, 34 },
+    { 0xc3650001U, 0x3f800000U, 0, 0x00000000U, 0, 7 },
+    { 0xc3650001U, 0x3f800000U, 10000, 0x00000000U, 0, 7 },
+    { 0x44314000U, 0x3f800000U, -1023, 0x7f800000U, 1, 34 },
+    { 0xc4314000U, 0x3f800000U, 1023, 0x00000000U, 0, 7 },
+    /* Invalid products. */
+    { 0x7f800000U, 0x00000000U, 0, 0x7fc00000U, 2, 33 },
+    { 0x7f800000U, 0x80000000U, 0, 0x7fc00000U, 2, 33 },
+    { 0xff800000U, 0x7f800000U, 0, 0x7fc00000U, 2, 33 },
+    { 0xff800000U, 0xff800000U, 0, 0x7fc00000U, 2, 33 },
+    { 0xff800000U, 0x3f800000U, 0, 0x00000000U, 0, 7 },
+    { 0xff800000U, 0xbf800000U, 0, 0x80000000U, 0, 7 },
 };
-
-
 
 static double D(uint64_t Bits)
 {
@@ -219,18 +248,25 @@ static float F(uint32_t Bits)
     return Value;
 }
 
-static uint64_t DB(double Value)
+static void TestSignalingFactor(void)
 {
+    /* The factor is passed by value, which makes the NaN quiet where the x87 registers carry it. */
+    double Value = 1.0;
+    float ValueF = 1.0f;
     uint64_t Bits;
-    memcpy(&Bits, &Value, sizeof(Bits));
-    return Bits;
-}
+    uint32_t BitsF;
 
-static uint32_t FB(float Value)
-{
-    uint32_t Bits;
+    errno = 7;
+    ok_eq_int(_dexp(&Value, D(0x7ff0000000000001ULL), 0), 2);
     memcpy(&Bits, &Value, sizeof(Bits));
-    return Bits;
+    ok_eq_hex64(Bits | 0x0008000000000000ULL, 0x7ff8000000000001ULL);
+    ok_eq_int(errno, 7);
+
+    errno = 7;
+    ok_eq_int(_fdexp(&ValueF, F(0x7f800001U), 0), 2);
+    memcpy(&BitsF, &ValueF, sizeof(BitsF));
+    ok_eq_hex(BitsF | 0x00400000U, 0x7fc00001U);
+    ok_eq_int(errno, 7);
 }
 
 START_TEST(math_dexp)
@@ -240,22 +276,28 @@ START_TEST(math_dexp)
     for (i = 0; i < sizeof(DCases) / sizeof(DCases[0]); ++i)
     {
         double Value;
+        uint64_t Bits;
 
         memcpy(&Value, &DCases[i].Input, sizeof(Value));
         errno = 7;
         ok_eq_int(_dexp(&Value, D(DCases[i].Y), DCases[i].Eoff), DCases[i].Result);
-        ok_eq_hex64(DB(Value), DCases[i].Expected);
+        memcpy(&Bits, &Value, sizeof(Bits));
+        ok_eq_hex64(Bits, DCases[i].Expected);
         ok_eq_int(errno, DCases[i].Error);
     }
 
     for (i = 0; i < sizeof(FCases) / sizeof(FCases[0]); ++i)
     {
         float Value;
+        uint32_t Bits;
 
         memcpy(&Value, &FCases[i].Input, sizeof(Value));
         errno = 7;
         ok_eq_int(_fdexp(&Value, F(FCases[i].Y), FCases[i].Eoff), FCases[i].Result);
-        ok_eq_hex(FB(Value), FCases[i].Expected);
+        memcpy(&Bits, &Value, sizeof(Bits));
+        ok_eq_hex(Bits, FCases[i].Expected);
         ok_eq_int(errno, FCases[i].Error);
     }
+
+    TestSignalingFactor();
 }
