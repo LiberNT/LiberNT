@@ -254,6 +254,7 @@ extern void func_QuantumRoundRobin(void);
 extern void func_RegisterWaitPeriodic(void);
 extern void func_ProcessMitigationPolicy(void);
 extern void func_ChildProcessPolicy(void);
+extern void func_ClosedFileCache(void);
 extern void func_PriorityBoost(void);
 extern void func_WakePriority(void);
 extern void func_ProcessWorkingSetSize(void);
@@ -691,6 +692,7 @@ const struct test winetest_testlist[] =
     { "RegisterWaitPeriodic",        func_RegisterWaitPeriodic },
     { "ProcessMitigationPolicy",     func_ProcessMitigationPolicy },
     { "ChildProcessPolicy",          func_ChildProcessPolicy },
+    { "ClosedFileCache",             func_ClosedFileCache },
     { "PriorityBoost",               func_PriorityBoost },
     { "WakePriority",                func_WakePriority },
     { "ProcessWorkingSetSize",       func_ProcessWorkingSetSize },
