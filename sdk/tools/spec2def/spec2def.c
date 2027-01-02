@@ -61,7 +61,8 @@ enum _ARCH
     ARCH_ARM64,
     ARCH_ARM64EC,
     ARCH_RISCV64,
-    ARCH_PPC
+    ARCH_PPC,
+    ARCH_ALPHA
 };
 
 typedef int (*PFNOUTLINE)(FILE *, EXPORT *);
@@ -1252,7 +1253,7 @@ ParseFile(char* pcStart, unsigned *cExports)
     pexports = malloc(cLines * sizeof(EXPORT));
     if (pexports == NULL)
     {
-        fprintf(stderr, "ERROR: %s: failed to allocate EXPORT array of %u elements\n", pszSourceFileName, cLines);
+        fprintf(stderr, "ERROR: %s: failed to allocate EXPORT array of %d elements\n", pszSourceFileName, cLines);
         return NULL;
     }
 
@@ -1824,7 +1825,7 @@ ApplyOrdinals(EXPORT* pexports, unsigned cExports)
         {
             if (used[pexports[i].nOrdinal] != 0)
             {
-                fprintf(stderr, "Found duplicate ordinal: %u\n", pexports[i].nOrdinal);
+                fprintf(stderr, "Found duplicate ordinal: %d\n", pexports[i].nOrdinal);
                 free(used);
                 return -1;
             }
@@ -1889,7 +1890,7 @@ void usage(void)
            "  --thunk-imports         with --implib, list only the aliases -thunk exports of other DLLs import\n"
            "  --forward-resolution    with --implib, list only the private and data exports, as code\n"
            "  --no-private-warnings   suppress warnings about symbols that should be -private\n"
-           "  -a=<arch>               set architecture to <arch> (i386, x86_64, arm, arm64, arm64ec, riscv64)\n"
+           "  -a=<arch>               set architecture to <arch> (i386, x86_64, ia64, arm, arm64, arm64ec, riscv64, ppc, alpha)\n"
            "  --with-tracing          generate wine-like \"+relay\" trace trampolines (needs -s)\n");
 }
 
@@ -1978,13 +1979,22 @@ int main(int argc, char *argv[])
         }
         else if (argv[i][1] == 'a' && argv[i][2] == '=')
         {
+            char *Architecture;
             pszArchString = argv[i] + 3;
+            for (Architecture = pszArchString; *Architecture; ++Architecture)
+                *Architecture = (char)tolower((unsigned char)*Architecture);
         }
         else
         {
             fprintf(stderr, "Unrecognized option: %s\n", argv[i]);
             return -1;
         }
+    }
+
+    if (i >= (unsigned)argc)
+    {
+        fprintf(stderr, "Missing input spec file\n");
+        return -1;
     }
 
     if (strcasecmp(pszArchString, "i386") == 0)
@@ -1999,10 +2009,22 @@ int main(int argc, char *argv[])
     else if (strcasecmp(pszArchString, "arm64ec") == 0) giArch = ARCH_ARM64EC;
     else if (strcasecmp(pszArchString, "riscv64") == 0) giArch = ARCH_RISCV64;
     else if (strcasecmp(pszArchString, "ppc") == 0) giArch = ARCH_PPC;
+    else if (strcasecmp(pszArchString, "alpha") == 0) giArch = ARCH_ALPHA;
+    else
+    {
+        fprintf(stderr, "Unsupported architecture: %s\n", pszArchString);
+        return -1;
+    }
+
+    if (giArch == ARCH_ALPHA && (pszLibStubName || pszImpLibAliasFileName))
+    {
+        fprintf(stderr, "Alpha assembly stub and alias output is not implemented\n");
+        return -1;
+    }
 
     if ((giArch == ARCH_AMD64) || (giArch == ARCH_IA64) ||
         (giArch == ARCH_ARM64) || (giArch == ARCH_ARM64EC) ||
-        (giArch == ARCH_RISCV64))
+        (giArch == ARCH_RISCV64) || (giArch == ARCH_ALPHA))
     {
         pszArchString2 = "win64";
     }

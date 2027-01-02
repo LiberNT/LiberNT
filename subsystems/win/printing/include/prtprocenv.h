@@ -21,6 +21,8 @@ const WCHAR wszCurrentEnvironment[] =
     L"ReactOS RISC-V64";
 #elif defined(_M_PPC)
     L"Windows NT PowerPC";
+#elif defined(_M_ALPHA64) || defined(_M_ALPHA)
+    L"Windows NT Alpha64";
 #else
     #error Unsupported architecture
 #endif

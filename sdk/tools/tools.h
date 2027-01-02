@@ -98,7 +98,7 @@ extern char **environ;
 
 struct target
 {
-    enum { CPU_i386, CPU_x86_64, CPU_ARM, CPU_ARM64, CPU_ARM64EC, CPU_RISCV64, CPU_POWERPC } cpu;
+    enum { CPU_i386, CPU_x86_64, CPU_ARM, CPU_ARM64, CPU_ARM64EC, CPU_RISCV64, CPU_POWERPC, CPU_ALPHA64 } cpu;
 
     enum
     {
@@ -541,6 +541,7 @@ static inline unsigned int get_target_ptr_size( struct target target )
         [CPU_ARM64EC]   = 8,
         [CPU_RISCV64]   = 8,
         [CPU_POWERPC]   = 4,
+        [CPU_ALPHA64]   = 8,
     };
     return sizes[target.cpu];
 }
@@ -565,6 +566,7 @@ static inline void set_target_ptr_size( struct target *target, unsigned int size
         break;
     case CPU_RISCV64:
     case CPU_POWERPC:
+    case CPU_ALPHA64:
         break;
     }
 }
@@ -592,6 +594,7 @@ static inline int get_cpu_from_name( const char *name )
         { "riscv64",   CPU_RISCV64 },
         { "powerpc",   CPU_POWERPC },
         { "ppc",       CPU_POWERPC },
+        { "alpha64",   CPU_ALPHA64 },
     };
     unsigned int i;
 
@@ -641,6 +644,7 @@ static inline const char *get_arch_dir( struct target target )
         [CPU_ARM64EC] = "aarch64",
         [CPU_RISCV64] = "riscv64",
         [CPU_POWERPC] = "powerpc",
+        [CPU_ALPHA64] = "alpha64",
     };
 
     if (!cpu_names[target.cpu]) return "";

@@ -341,3 +341,8 @@ float __cdecl ucrt_logbf(float value)
 {
     return isinf(value) ? INFINITY : logbf(value);
 }
+
+#if defined(_ALPHA_) || defined(_ALPHA64_)
+int __cdecl __intrinsic_setjmp(void *Buf) { (void)Buf; return 0; }
+int __cdecl __intrinsic_setjmpex(void *Buf, void *Frame) { (void)Buf; (void)Frame; return 0; }
+#endif

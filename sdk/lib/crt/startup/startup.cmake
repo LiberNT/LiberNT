@@ -33,6 +33,7 @@ if(MSVC)
     list(APPEND CRT_STARTUP_SOURCE
         startup/mscmain.c
         startup/threadSafeInit.c
+        startup/dll_ehandler.c
     )
 else()
     list(APPEND CRT_STARTUP_SOURCE
@@ -40,4 +41,16 @@ else()
         startup/pseudo-reloc.c
         startup/pseudo-reloc-list.c
     )
+    if(ARCH STREQUAL "amd64")
+        list(APPEND CRT_STARTUP_SOURCE startup/amd64/ehandler.c)
+    else()
+        list(APPEND CRT_STARTUP_SOURCE startup/dll_ehandler.c)
+        if(ARCH STREQUAL "alpha")
+            list(APPEND CRT_STARTUP_SOURCE
+                startup/alpha/ehandler.c
+                ${REACTOS_SOURCE_DIR}/ntos/ke/alpha/runtime.c)
+        else()
+            list(APPEND CRT_STARTUP_SOURCE startup/ehandler_static.c)
+        endif()
+    endif()
 endif()

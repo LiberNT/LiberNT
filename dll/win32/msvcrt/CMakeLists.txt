@@ -109,6 +109,11 @@ elseif(ARCH STREQUAL "ppc")
         except_ppc.c
         fpu_ppc.c
     )
+elseif(ARCH STREQUAL "alpha")
+    list(APPEND SHARED_SOURCE
+        except_ppc.c
+        fpu_ppc.c
+    )
 endif()
 
 # MSVC asm code

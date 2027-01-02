@@ -12,7 +12,7 @@
 #if defined(MM_HOST_TEST)
 #include <mmcc/nvs/env/mihost.h>
 #else
-#include <ntoskrnl.h>
+#include <ntifs.h>
 #endif
 
 #include <mm/include/miarch.h>

@@ -964,9 +964,9 @@ extern _CRTIMP int _commode;
       int ret;
       va_list args;
 
-      va_start(args, _Format);
+      __crt_va_start(args, _Format);
       ret = _vsnwprintf(_DstBuf, _SizeInWords, _Format, args);
-      va_end(args);
+      __crt_va_end(args);
       return ret;
   }
 

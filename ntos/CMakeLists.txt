@@ -147,7 +147,17 @@ set(_ntoskrnl_tree_source ${NTOSKRNL_SOURCE})
 list(FILTER _ntoskrnl_tree_source INCLUDE REGEX "^${LIBERNT_SOURCE_DIR}/ntos/")
 source_group(TREE ${LIBERNT_SOURCE_DIR}/ntos PREFIX "Source Files" FILES ${_ntoskrnl_tree_source})
 
-target_link_libraries(ntoskrnl cportlib csq ${PSEH_LIB} apisets arblib cmlib ntlsalib rtl cryptlib symz libcntpr setjmp wdmguid poguid ioevent)
+set(NTOS_RTL_TARGET rtl)
+if(TARGET rtl_kernel)
+    set(NTOS_RTL_TARGET rtl_kernel)
+endif()
+if(TARGET pseh_kernel)
+    set(NTOS_PSEH_TARGET pseh_kernel)
+else()
+    set(NTOS_PSEH_TARGET ${PSEH_LIB})
+endif()
+
+target_link_libraries(ntoskrnl cportlib csq ${NTOS_PSEH_TARGET} apisets arblib cmlib ntlsalib ${NTOS_RTL_TARGET} cryptlib symz libcntpr setjmp wdmguid poguid ioevent)
 
 if(KDBG AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64"))
     target_link_libraries(ntoskrnl kdb_zydis)

@@ -61,6 +61,8 @@ static const WCHAR printer_env[] = L"arm64";
 static const WCHAR printer_env[] = L"riscv64";
 #elif defined(__powerpc__) && !defined(__powerpc64__)
 static const WCHAR printer_env[] = L"w32ppc";
+#elif defined(__alpha__) || defined(_M_ALPHA64)
+static const WCHAR printer_env[] = L"alpha64";
 #else
 #error not defined for this cpu
 #endif

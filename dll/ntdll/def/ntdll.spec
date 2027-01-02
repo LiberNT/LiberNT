@@ -1020,7 +1020,7 @@
 @ stdcall RtlGetLongestNtPathLength()
 @ stdcall -arch=i386 RtlGetNativeSystemInformation(long ptr long ptr) NtWow64GetNativeSystemInformation
 @ stdcall -arch=x86_64,arm,ppc RtlGetNativeSystemInformation(long long long long) NtQuerySystemInformation
-@ stdcall -arch=arm64,riscv64 RtlGetNativeSystemInformation(long ptr long ptr) ZwQuerySystemInformation
+@ stdcall -arch=arm64,riscv64,alpha RtlGetNativeSystemInformation(long ptr long ptr) ZwQuerySystemInformation
 @ stdcall RtlGetNtGlobalFlags()
 @ stdcall RtlGetNtProductType(ptr)
 @ stdcall RtlGetNtVersionNumbers(ptr ptr ptr)
@@ -1419,7 +1419,7 @@
 @ stdcall RtlUpperString(ptr ptr)
 @ stdcall -version=0x502 RtlUsageHeap(ptr long ptr)
 @ stdcall -version=0x600+ -arch=i386,arm64 RtlUserThreadStart(long long)
-@ stdcall -version=0x600+ -arch=x86_64,riscv64,ppc,arm RtlUserThreadStart(ptr ptr) RtlpUserThreadStart
+@ stdcall -version=0x600+ -arch=x86_64,riscv64,ppc,arm,alpha RtlUserThreadStart(ptr ptr) RtlpUserThreadStart
 @ stdcall RtlValidAcl(ptr)
 @ stdcall RtlValidRelativeSecurityDescriptor(ptr long long)
 @ stdcall RtlValidSecurityDescriptor(ptr)

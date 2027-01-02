@@ -65,6 +65,10 @@ elseif(${ARCH} STREQUAL "riscv64")
         riscv64/__longjmp_noframe.s
         riscv64/_setjmp.s
     )
+elseif(${ARCH} STREQUAL "alpha")
+    list(APPEND VCRT_SETJMP_ASM_SOURCES
+        alpha/setjmp.S
+    )
 elseif(${ARCH} STREQUAL "ppc")
     list(APPEND VCRT_SETJMP_SOURCES
         ppc/longjmp.c

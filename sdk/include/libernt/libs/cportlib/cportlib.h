@@ -11,6 +11,10 @@
 
 #include <ntdef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 //
 // Return error codes.
 //
@@ -69,5 +73,9 @@ NTAPI
 CpPutByte(
     _Inout_ PCPPORT Port,
     _In_ UCHAR Byte);
+
+#ifdef __cplusplus
+}
+#endif
 
 /* EOF */

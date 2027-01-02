@@ -31,6 +31,7 @@
 #undef tan
 #undef tanh
 
+#if !defined(_STLP_INTERNAL_CMATH)
 inline double
 abs(double __x)
 { return fabs(__x); }
@@ -233,7 +234,9 @@ tanh(long double __x)
 
 namespace std
 {
+#if !defined(_STLP_INTERNAL_CMATH)
   using ::abs;
+#endif
   using ::acos;
   using ::asin;
   using ::atan;
@@ -257,3 +260,4 @@ namespace std
   using ::tan;
   using ::tanh;
 }
+#endif
