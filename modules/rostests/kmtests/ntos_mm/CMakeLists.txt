@@ -46,3 +46,8 @@ target_link_libraries(mmsessionview_drv kmtest_printf ${PSEH_LIB})
 add_importlibs(mmsessionview_drv ntoskrnl hal)
 target_compile_definitions(mmsessionview_drv PRIVATE KMT_STANDALONE_DRIVER)
 add_rostests_file(TARGET mmsessionview_drv)
+
+add_library(mmimageprotection_drv MODULE MmImageProtection_drv.c)
+set_module_type(mmimageprotection_drv kernelmodedriver)
+add_importlibs(mmimageprotection_drv ntoskrnl)
+add_rostests_file(TARGET mmimageprotection_drv)

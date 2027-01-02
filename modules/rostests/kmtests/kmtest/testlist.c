@@ -104,6 +104,7 @@ KMT_TESTFUNC Test_IoSwDeviceInUse;
 KMT_TESTFUNC Test_IoSwDeviceRemoveInUse;
 KMT_TESTFUNC Test_IoSwDeviceUninstallInUse;
 KMT_TESTFUNC Test_MmLoadedImageFile;
+KMT_TESTFUNC Test_MmImageProtection;
 KMT_TESTFUNC Test_MmMapLockedPagesSpecifyCache;
 KMT_TESTFUNC Test_MmSessionView;
 KMT_TESTFUNC Test_MmSessionViewCommitted;
@@ -268,6 +269,7 @@ const KMT_TEST TestList[] =
     { "IoSwDeviceRemoveInUse",        Test_IoSwDeviceRemoveInUse },
     { "IoSwDeviceUninstallInUse",     Test_IoSwDeviceUninstallInUse },
     { "MmLoadedImageFile",            Test_MmLoadedImageFile },
+    { "MmImageProtection",            Test_MmImageProtection },
     { "MmMapLockedPagesSpecifyCache", Test_MmMapLockedPagesSpecifyCache },
     { "MmSessionView",                Test_MmSessionView },
     { "MmSessionViewCommitted",       Test_MmSessionViewCommitted },
