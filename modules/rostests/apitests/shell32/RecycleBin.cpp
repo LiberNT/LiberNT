@@ -172,6 +172,50 @@ static ULONGLONG QueryItemCount(LPCWSTR Root, ULONGLONG *pSize)
     return Info.i64NumItems;
 }
 
+static HRESULT RestoreItem(LPCWSTR DataPath)
+{
+    CComHeapPtr<ITEMIDLIST> pidl;
+    HRESULT hr = SHGetSpecialFolderLocation(NULL, CSIDL_BITBUCKET, &pidl);
+    if (FAILED(hr))
+        return hr;
+
+    CComPtr<IShellFolder> bin;
+    hr = SHBindToObject(NULL, pidl, NULL, IID_IShellFolder, (void **)&bin);
+    if (FAILED(hr))
+        return hr;
+
+    CComPtr<IEnumIDList> items;
+    hr = bin->EnumObjects(NULL, SHCONTF_NONFOLDERS, &items);
+    if (hr != S_OK)
+        return hr;
+
+    for (;;)
+    {
+        CComHeapPtr<ITEMIDLIST> item;
+        hr = items->Next(1, &item, NULL);
+        if (hr != S_OK)
+            return hr;
+
+        STRRET name;
+        WCHAR path[MAX_PATH];
+        if (FAILED(bin->GetDisplayNameOf(item, SHGDN_FORPARSING, &name)) ||
+            FAILED(StrRetToBufW(&name, item, path, _countof(path))) || _wcsicmp(path, DataPath) != 0)
+            continue;
+
+        PCUITEMID_CHILD child = item;
+        CComPtr<IContextMenu> menu;
+        hr = bin->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL, (void **)&menu);
+        if (FAILED(hr))
+            return hr;
+
+        CMINVOKECOMMANDINFO cmd = { sizeof(cmd) };
+        cmd.fMask = CMIC_MASK_FLAG_NO_UI;
+        cmd.lpVerb = "undelete";
+        cmd.nShow = SW_SHOWNORMAL;
+        return menu->InvokeCommand(&cmd);
+    }
+}
+
 START_TEST(RecycleBin)
 {
     WCHAR Temp[MAX_PATH], Root[4], Sid[256], Folder[MAX_PATH], BinRoot[MAX_PATH];
@@ -219,10 +263,24 @@ START_TEST(RecycleBin)
     ok(Count1 == Count0 + 1, "Item count %I64u, expected %I64u\n", Count1, Count0 + 1);
     ok(Size1 >= Size0 + 1234, "Size %I64u after %I64u\n", Size1, Size0);
 
-    if (DataPath[0])
-        ok(DeleteFileW(DataPath), "Cannot delete %ls (%lu)\n", DataPath, GetLastError());
-    if (InfoPath[0])
-        ok(DeleteFileW(InfoPath), "Cannot delete %ls (%lu)\n", InfoPath, GetLastError());
+    if (DataPath[0] && InfoPath[0])
+    {
+        HRESULT hr = CoInitialize(NULL);
+        ok(SUCCEEDED(hr), "CoInitialize failed: %lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ok_hr(RestoreItem(DataPath), S_OK);
+            ok(CheckTestFile(File, 1234, 0x31), "Restore did not return the original data\n");
+            ok(GetFileAttributesW(DataPath) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND,
+               "Restore left the data file %ls\n", DataPath);
+            ok(GetFileAttributesW(InfoPath) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND,
+               "Restore left the metadata file %ls\n", InfoPath);
+            CoUninitialize();
+        }
+        DeleteFileW(File);
+        DeleteFileW(DataPath);
+        DeleteFileW(InfoPath);
+    }
     Count2 = QueryItemCount(Root, &Size2);
     ok(Count2 == Count0, "Item count %I64u after removing the pair, expected %I64u\n", Count2, Count0);
 

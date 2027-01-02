@@ -315,7 +315,9 @@ void COperationsProgressDialog::Pause(BOOL paused)
 
 HRESULT COperationsProgressDialog::Start(HWND owner, DWORD flags, BOOL modern)
 {
+    CComPtr<IOperationsProgressDialog> keepAlive(this);
     ProgressLock lifecycle(&m_Lifecycle);
+    if (m_Ready) return E_UNEXPECTED;
     {
         ProgressLock lock(&m_Lock);
         if (m_ModernStarted) return E_UNEXPECTED;
@@ -352,7 +354,17 @@ HRESULT COperationsProgressDialog::Start(HWND owner, DWORD flags, BOOL modern)
         Release();
         return hr;
     }
-    WaitForSingleObject(m_Ready, INFINITE);
+    // Creating an owned dialog can synchronously message the thread waiting for it.
+    for (;;)
+    {
+        DWORD result = MsgWaitForMultipleObjectsEx(1, &m_Ready, INFINITE, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE);
+        if (result == WAIT_OBJECT_0)
+            break;
+        if (result == WAIT_FAILED && WaitForSingleObject(m_Ready, 50) == WAIT_OBJECT_0)
+            break;
+        MSG message;
+        PeekMessageW(&message, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    }
     CloseHandle(m_Ready);
     m_Ready = NULL;
     {
@@ -381,6 +393,7 @@ STDMETHODIMP COperationsProgressDialog::StartProgressDialog(HWND owner, IUnknown
 STDMETHODIMP COperationsProgressDialog::StopProgressDialog()
 {
     ProgressLock lifecycle(&m_Lifecycle);
+    if (m_Ready) return E_UNEXPECTED;
     {
         ProgressLock lock(&m_Lock);
         if (m_Window) PostMessageW(m_Window, WM_OP_CLOSE, 0, 0);
@@ -585,6 +598,8 @@ STDMETHODIMP COperationsProgressDialog::Begin(SPACTION action, SPBEGINF flags)
     HWND owner = NULL;
     DWORD initFlags;
     {
+        ProgressLock lifecycle(&m_Lifecycle);
+        if (m_Ready) return E_UNEXPECTED;
         ProgressLock lock(&m_Lock);
         if (m_ModernStarted) return E_UNEXPECTED;
         m_Action = action;

@@ -42,4 +42,7 @@ HRESULT RecycleBinGenericEnum_Constructor(OUT IRecycleBinEnumList **pprbel);
 EXTERN_C
 HRESULT RecycleBinVolume_Constructor(_In_ LPCWSTR VolumePath, _Out_ IUnknown **ppUnknown);
 
+EXTERN_C
+BOOL RecycleBinVolume_RemoveInfo(_In_ LPCWSTR VolumePath, _In_ const RECYCLEBINFILEIDENTITY *pFI);
+
 #endif /* _RECYCLEBIN_PRIVATE_H_ */

@@ -150,11 +150,6 @@ EnumerateRecycleBinW(
 #define EnumerateRecycleBin EnumerateRecycleBinA
 #endif
 
-EXTERN_C HDELFILE
-GetRecycleBinFileHandle(
-    IN LPCWSTR pszRoot OPTIONAL,
-    IN const RECYCLEBINFILEIDENTITY *pFI);
-
 EXTERN_C BOOL
 RemoveFromRecycleBinDatabase(
     IN const RECYCLEBINFILEIDENTITY *pFI);
