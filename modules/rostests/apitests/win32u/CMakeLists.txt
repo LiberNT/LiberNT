@@ -53,7 +53,6 @@ list(APPEND SOURCE
     ntuser/MenuWindowCalls.c
     ntuser/MenuWindowInfoEarly.c
     ntuser/MenuWindowProcChange.c
-    ntuser/NotifyWinEventCall.c
     ntuser/NtUserConvertMemHandle.c
     ntuser/NtUserCountClipboardFormats.c
     ntuser/NtUserCreateAcceleratorTable.c
@@ -68,6 +67,7 @@ list(APPEND SOURCE
     ntuser/NtUserGetKeyboardLayoutName.c
     ntuser/NtUserGetThreadState.c
     ntuser/NtUserGetTitleBarInfo.c
+    ntuser/NtUserGetWindowCompositionAttribute.c
     ntuser/NtUserMessageCall.c
     ntuser/NtUserProcessConnect.c
     ntuser/NtUserRedrawWindow.c
@@ -81,6 +81,7 @@ list(APPEND SOURCE
     ntuser/NtUserUpdatePerUserSystemParameters.c
     ntuser/SendMessageCopyDataSize.c
     ntuser/WindowStateCall.c
+    Win32uExports.c
 
     #osver.c
     )

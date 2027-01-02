@@ -290,6 +290,15 @@ static void CheckDriverlessFunctions()
     ok(!LeavesFunctionsDriverless(before, after), "a device that had no working function is reported\n");
     ok(FunctionKey(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0888\\5&9201675&0&0001") == L"FUNC_01&VEN_10EC&DEV_0888",
        "wrong function key\n");
+
+    before.Working = { FunctionKey(L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0236&SUBSYS_103C85F4&REV_1000\\4&2135c508&0&0001"),
+                       FunctionKey(L"HDAUDIO\\FUNC_01&VEN_8086&DEV_280F&SUBSYS_80860101&REV_1000\\4&2135c508&0&0201") };
+    after.Working = { FunctionKey(L"INTELAUDIO\\FUNC_01&VEN_8086&DEV_280F&SUBSYS_80860101\\5&4bbaf51b&0&0201") };
+    after.Driverless = { FunctionKey(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0236&SUBSYS_103C85F4\\5&4bbaf51b&0&0001") };
+    ok(FunctionsSettled(before, after), "functions the new bus names without a revision are still awaited\n");
+    ok(LeavesFunctionsDriverless(before, after), "a codec the new bus names without a revision is not reported\n");
+    after.Driverless = { FunctionKey(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0236&SUBSYS_103C85F5\\5&4bbaf51b&0&0001") };
+    ok(!LeavesFunctionsDriverless(before, after), "a codec of another subsystem is taken for the working one\n");
 }
 
 START_TEST(DeviceRules)

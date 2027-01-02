@@ -46,7 +46,7 @@ ULONGLONG NtfsAttributeGetPhysicalAllocationSize(PAttribute Attribute) { return 
 NTSTATUS NtfsFileRecordSetWriteSize(NtfsFileRecord *FileRecord, AttributeType Type, PWSTR Name, ULONGLONG DataSize, ULONGLONG Allocation) { Data.Attribute.NonResident.DataSize = DataSize; return STATUS_SUCCESS; }
 NTSTATUS NtfsFileRecordCheckDurableState(NtfsFileRecord *FileRecord) { return STATUS_SUCCESS; }
 NTSTATUS NtfsFileRecordSetAutomaticTimestampMask(NtfsFileRecord *FileRecord, UINT32 Fields) { return STATUS_SUCCESS; }
-VOID NTAPI CcSetFileSizes(PFILE_OBJECT FileObject, PCC_FILE_SIZES FileSizes) { }
+NTSTATUS NtfsSetCacheSizes(PFILE_OBJECT FileObject, PFSRTL_ADVANCED_FCB_HEADER Header) { return STATUS_SUCCESS; }
 NTSTATUS NtfsDiskFlushVolumeKm(PDEVICE_OBJECT Storage) { return VolumeResult; }
 NTSTATUS NtfsDiskFlushMediaKm(PDEVICE_OBJECT Storage) { MediaFlushes++; if (RemoveInFlush) Volume.DeviceRemoved = TRUE; return MediaResult; }
 NTSTATUS NTAPI FsRtlCheckOplock(POPLOCK Oplock, PIRP Irp, PVOID Context, POPLOCK_WAIT_COMPLETE_ROUTINE Completion, POPLOCK_FS_PREPOST_IRP PostIrp) { return STATUS_SUCCESS; }

@@ -29,7 +29,7 @@ START_TEST(RtlCheckPortableOperatingSystem)
     ok(GetProcAddress(Ntdll, "RtlUnsubscribeWnfStateChangeNotification") != NULL,
        "RtlUnsubscribeWnfStateChangeNotification is missing\n");
 
-    if (pRtlCheckPortableOperatingSystem)
+    if (pRtlCheckPortableOperatingSystem && !NT_SUCCESS(RtlCheckRegistryKey(RTL_REGISTRY_CONTROL, L"MiniNT")))
     {
         UNICODE_STRING KeyName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Control");
         UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"PortableOperatingSystem");

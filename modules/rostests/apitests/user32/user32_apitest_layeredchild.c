@@ -220,6 +220,72 @@ TestChildren(
     DestroyWindow(Plain);
 }
 
+static BOOL
+DrawsAt(
+    _In_ HWND Window,
+    _In_ const POINT *Point)
+{
+    HDC Dc = GetDC(Window);
+    HRGN Region = CreateRectRgn(0, 0, 0, 0);
+    BOOL Result;
+
+    ok(Dc != NULL, "GetDC failed\n");
+    ok(GetRandomRgn(Dc, Region, SYSRGN) == 1, "GetRandomRgn failed\n");
+    Result = PtInRegion(Region, Point->x, Point->y);
+    DeleteObject(Region);
+    ReleaseDC(Window, Dc);
+    return Result;
+}
+
+/* A layered child cuts nothing out of the windows beneath it, and draws only once it has attributes and a bitmap */
+static void
+TestVisibleRegion(
+    _In_ HWND Parent)
+{
+    static const struct
+    {
+        DWORD ExStyle;
+        BOOL Attributes;
+        BOOL Beneath;
+        BOOL Own;
+        PCSTR Name;
+    } Tests[] =
+    {
+        {0, FALSE, FALSE, TRUE, "plain"},
+        {WS_EX_TRANSPARENT, FALSE, TRUE, TRUE, "transparent"},
+        {WS_EX_NOREDIRECTIONBITMAP, FALSE, FALSE, TRUE, "no bitmap"},
+        {WS_EX_LAYERED, FALSE, TRUE, FALSE, "layered"},
+        {WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP, FALSE, TRUE, FALSE, "layered, no bitmap"},
+        {WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP, TRUE, TRUE, FALSE, "layered, no bitmap, attributes"},
+    };
+    POINT Point = {60, 60};
+    HWND Lower, Child;
+    ULONG i;
+
+    ClientToScreen(Parent, &Point);
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        Child = CreateChild(Parent, Tests[i].ExStyle, 40, 40, 100, 80);
+        if (!Child)
+            return;
+        if (Tests[i].Attributes)
+            ok(SetLayeredWindowAttributes(Child, 0, 128, LWA_ALPHA), "%s: no attributes\n", Tests[i].Name);
+        ok(DrawsAt(Parent, &Point) == Tests[i].Beneath, "%s: the parent is wrongly clipped\n", Tests[i].Name);
+        ok(DrawsAt(Child, &Point) == Tests[i].Own, "%s: the child has a wrong region\n", Tests[i].Name);
+        ok((WindowFromPoint(Point) == Child) == (!(Tests[i].ExStyle & WS_EX_LAYERED) || Tests[i].Attributes),
+           "%s: the child is wrongly hit\n", Tests[i].Name);
+        Lower = CreateChild(Parent, 0, 20, 20, 100, 100);
+        if (Lower)
+        {
+            SetWindowPos(Lower, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            ok(DrawsAt(Lower, &Point) == Tests[i].Beneath, "%s: the sibling is wrongly clipped\n", Tests[i].Name);
+            DestroyWindow(Lower);
+        }
+        DestroyWindow(Child);
+        ok(DrawsAt(Parent, &Point), "%s: the parent stays clipped\n", Tests[i].Name);
+    }
+}
+
 START_TEST(LayeredChild)
 {
     WNDCLASSW Class = {0};
@@ -239,6 +305,7 @@ START_TEST(LayeredChild)
     {
         ShowWindow(Parent, SW_SHOWNOACTIVATE);
         UpdateWindow(Parent);
+        TestVisibleRegion(Parent);
         TestChildren(Parent);
         DestroyWindow(Parent);
     }

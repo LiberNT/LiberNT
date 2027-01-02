@@ -52,6 +52,9 @@ typedef struct
     char cab_path[MAX_PATH];
     char last_cab[MAX_PATH];
     char most_recent_target[MAX_PATH];
+#ifdef __LIBERNT__
+    BOOL bad_cabinet;
+#endif
 } SC_HSC_A, *PSC_HSC_A;
 
 #ifndef __LIBERNT__
@@ -227,6 +230,12 @@ static INT_PTR CDECL sc_FNNOTIFY_A(FDINOTIFICATIONTYPE fdint, PFDINOTIFICATION p
     } else
       return TRUE;
   case fdintNEXT_CABINET:
+#ifdef __LIBERNT__
+    if (pfdin->fdie != FDIERROR_NONE && pfdin->fdie != FDIERROR_WRONG_CABINET) {
+      phsc->bad_cabinet = TRUE;
+      return -1;
+    }
+#endif
     TRACE("Need new cabinet, path %s, file %s, disk %s, set %u, number %u.\n",
             debugstr_a(pfdin->psz3), debugstr_a(pfdin->psz1),
             debugstr_a(pfdin->psz2), pfdin->setID, pfdin->iCabinet);
@@ -235,7 +244,8 @@ static INT_PTR CDECL sc_FNNOTIFY_A(FDINOTIFICATIONTYPE fdint, PFDINOTIFICATION p
     ci.DiskName = pfdin->psz2;
     ci.SetId = pfdin->setID;
     ci.CabinetNumber = pfdin->iCabinet;
-    sprintf(phsc->last_cab, "%s%s", phsc->cab_path, ci.CabinetFile);
+    _snprintf(phsc->last_cab, sizeof(phsc->last_cab) - 1, "%s%s", phsc->cab_path, ci.CabinetFile);
+    phsc->last_cab[sizeof(phsc->last_cab) - 1] = 0;
     err = phsc->msghandler(phsc->context, SPFILENOTIFY_NEEDNEWCABINET, (UINT_PTR)&ci, (UINT_PTR)mysterio);
     if (err) {
       SetLastError(err);
@@ -243,7 +253,7 @@ static INT_PTR CDECL sc_FNNOTIFY_A(FDINOTIFICATIONTYPE fdint, PFDINOTIFICATION p
     } else {
       if (mysterio[0]) {
         /* some easy paranoia.  no such carefulness exists on the wide API IIRC */
-        lstrcpynA(pfdin->psz3, mysterio, SIZEOF_MYSTERIO);
+        lstrcpynA(pfdin->psz3, mysterio, CB_MAX_CAB_PATH);
       }
       return 0;
     }
@@ -316,14 +326,21 @@ BOOL WINAPI SetupIterateCabinetA(const char *file, DWORD reserved,
 
     my_hsc.msghandler = callback;
     my_hsc.context = context;
+#ifdef __LIBERNT__
+    my_hsc.bad_cabinet = FALSE;
+#endif
     hfdi = FDICreate(sc_cb_alloc, sc_cb_free, sc_cb_open, sc_cb_read,
             sc_cb_write, sc_cb_close, sc_cb_lseek, cpuUNKNOWN, &erf);
 
     if (!hfdi) return FALSE;
 
     ret = FDICopy(hfdi, pszCabinet, pszCabPath, 0, sc_FNNOTIFY_A, NULL, &my_hsc);
-    if (!ret && erf.erfOper == FDIERROR_NOT_A_CABINET)
+    if (!ret && (erf.erfOper == FDIERROR_NOT_A_CABINET || erf.erfOper == FDIERROR_CORRUPT_CABINET))
         SetLastError(ERROR_INVALID_DATA);
+#ifdef __LIBERNT__
+    if (!ret && my_hsc.bad_cabinet)
+        SetLastError(ERROR_INVALID_DATA);
+#endif
 
     FDIDestroy(hfdi);
     return ret;
@@ -367,7 +384,8 @@ static UINT WINAPI iterate_wtoa_cb(void *pctx, UINT message, UINT_PTR param1, UI
             WCHAR newpathW[MAX_PATH] = {0};
             BOOL ret = ctx->orig_cb(ctx->orig_ctx, message, (UINT_PTR)&infoW, (UINT_PTR)newpathW);
 
-            WideCharToMultiByte(CP_ACP, 0, newpathW, -1, newpathA, MAX_PATH, NULL, NULL);
+            if (!WideCharToMultiByte(CP_ACP, 0, newpathW, -1, newpathA, MAX_PATH, NULL, NULL))
+                newpathA[0] = 0;
             return ret;
         }
     }
@@ -392,8 +410,9 @@ static UINT WINAPI iterate_wtoa_cb(void *pctx, UINT message, UINT_PTR param1, UI
 
         ret = ctx->orig_cb(ctx->orig_ctx, message, (UINT_PTR)&infoW, (UINT_PTR)cabW);
 
-        WideCharToMultiByte(CP_ACP, 0, infoW.FullTargetName, -1, infoA->FullTargetName,
-                ARRAY_SIZE(infoA->FullTargetName), NULL, NULL);
+        if (!WideCharToMultiByte(CP_ACP, 0, infoW.FullTargetName, -1, infoA->FullTargetName,
+                ARRAY_SIZE(infoA->FullTargetName), NULL, NULL))
+            infoA->FullTargetName[0] = 0;
 
         return ret;
     }

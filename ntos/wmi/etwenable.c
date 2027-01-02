@@ -170,6 +170,8 @@ EtwpEnableGuid(
     if (LoggerId == 0 || LoggerId >= MAXLOGGERS || (ULONG64)LoggerId != Info.TraceHandle)
         return STATUS_INVALID_PARAMETER;
     Status = EtwpQueryLoggerById(LoggerId, NULL, NULL);
+    if (NT_SUCCESS(Status))
+        Status = EtwpCheckControlAccess(PreviousMode, FALSE);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -339,6 +341,8 @@ EtwpSetPeriodicCapture(
     if (LoggerId == 0 || LoggerId >= MAXLOGGERS || (ULONG64)LoggerId != Header.TraceHandle)
         return STATUS_INVALID_HANDLE;
     Status = EtwpQueryLoggerById(LoggerId, NULL, NULL);
+    if (NT_SUCCESS(Status))
+        Status = EtwpCheckControlAccess(PreviousMode, FALSE);
     if (!NT_SUCCESS(Status))
         return Status;
 

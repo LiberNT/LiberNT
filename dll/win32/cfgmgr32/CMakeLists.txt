@@ -11,6 +11,7 @@ list(APPEND SOURCE
     cfgmgr32.c
     devobject.c
     devprop.c
+    devtext.c
     notification.c
     rpc.c
     swdevice.c

@@ -292,6 +292,21 @@ TestUnprotected(HWND hWnd)
 }
 
 static void
+ShowPresented(HWND hWnd, INT Command)
+{
+    HRESULT (WINAPI *pDwmFlush)(void) = (void *)GetProcAddress(GetModuleHandleW(L"dwmapi.dll"), "DwmFlush");
+    MSG msg;
+
+    ShowWindow(hWnd, Command);
+    if (Command != SW_HIDE)
+        UpdateWindow(hWnd);
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&msg);
+    if (pDwmFlush != NULL)
+        pDwmFlush();
+}
+
+static void
 TestCapture(HWND hWnd, HWND hOther, HWND hUnder)
 {
     const COLORREF Green = RGB(0, 200, 0), Red = RGB(200, 0, 0), Blue = RGB(0, 0, 200);
@@ -309,10 +324,13 @@ TestCapture(HWND hWnd, HWND hOther, HWND hUnder)
     TestForeignWindowDc(hWnd);
     ok(ScreenBlt(350, 150, FALSE) == Red, "The unprotected neighbour reads 0x%06lx\n", ScreenBlt(350, 150, FALSE));
 
+    /* Windows 11 keeps a visible window black when it goes from WDA_MONITOR to WDA_EXCLUDEFROMCAPTURE */
+    ok(SetWindowDisplayAffinity(hWnd, WDA_NONE), "WDA_NONE failed: %lu\n", GetLastError());
+    ShowPresented(hWnd, SW_HIDE);
     ok(SetWindowDisplayAffinity(hWnd, WDA_EXCLUDEFROMCAPTURE), "WDA_EXCLUDEFROMCAPTURE failed: %lu\n", GetLastError());
     Affinity = 0xdeadbeef;
     ok(GetWindowDisplayAffinity(hWnd, &Affinity) && Affinity == WDA_EXCLUDEFROMCAPTURE, "Affinity is 0x%lx\n", Affinity);
-    PumpMessages();
+    ShowPresented(hWnd, SW_SHOWNOACTIVATE);
     ok(ScreenBlt(150, 150, FALSE) != Green, "A WDA_EXCLUDEFROMCAPTURE window was captured\n");
     if (hUnder != NULL)
     {
@@ -330,6 +348,56 @@ TestCapture(HWND hWnd, HWND hOther, HWND hUnder)
     ok(GetWindowDisplayAffinity(hWnd, &Affinity) && Affinity == WDA_NONE, "Affinity is 0x%lx\n", Affinity);
     PumpMessages();
     ok(ScreenBlt(150, 150, FALSE) == Green, "The window reads 0x%06lx after WDA_NONE\n", ScreenBlt(150, 150, FALSE));
+}
+
+static void
+TestUnderExcluded(HWND hWnd, LPCWSTR ClassName)
+{
+    static const POINT Points[] = { { 150, 150 }, { 250, 150 }, { 250, 250 } };
+    static const PCSTR Names[] = { "a translucent window", "a window outside its region", "a window inside its region" };
+    const COLORREF Red = RGB(200, 0, 0), Blue = RGB(0, 0, 200), Yellow = RGB(200, 200, 0);
+    COLORREF Expected[RTL_NUMBER_OF(Points)], Color;
+    HWND hGlass, hShaped;
+    ULONG Index;
+
+    hGlass = CreateWindowExW(WS_EX_LAYERED, ClassName, L"Glass", WS_POPUP, 100, 100, 100, 200, NULL, NULL, NULL, NULL);
+    hShaped = CreateWindowExW(0, ClassName, L"Shaped", WS_POPUP, 200, 100, 100, 200, NULL, NULL, NULL, NULL);
+    ok(hGlass != NULL && hShaped != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
+    if (hGlass == NULL || hShaped == NULL)
+        return;
+    SetWindowLongPtrW(hGlass, GWLP_USERDATA, Red);
+    SetWindowLongPtrW(hShaped, GWLP_USERDATA, Yellow);
+    ok(SetLayeredWindowAttributes(hGlass, 0, 128, LWA_ALPHA), "SetLayeredWindowAttributes failed: %lu\n", GetLastError());
+    ok(SetWindowRgn(hShaped, CreateRectRgn(0, 100, 100, 200), FALSE), "SetWindowRgn failed: %lu\n", GetLastError());
+    ShowPresented(hGlass, SW_SHOWNOACTIVATE);
+    ShowPresented(hShaped, SW_SHOWNOACTIVATE);
+
+    ShowPresented(hWnd, SW_HIDE);
+    for (Index = 0; Index < RTL_NUMBER_OF(Points); Index++)
+        Expected[Index] = ScreenBlt(Points[Index].x, Points[Index].y, FALSE);
+    ok(GetRValue(Expected[0]) > 90 && GetRValue(Expected[0]) < 110 && GetBValue(Expected[0]) > 90 && GetBValue(Expected[0]) < 110,
+       "The translucent window over blue reads 0x%06lx\n", Expected[0]);
+    ok(Expected[1] == Blue, "Outside the window region reads 0x%06lx\n", Expected[1]);
+    ok(Expected[2] == Yellow, "Inside the window region reads 0x%06lx\n", Expected[2]);
+
+    ok(SetWindowDisplayAffinity(hWnd, WDA_EXCLUDEFROMCAPTURE), "WDA_EXCLUDEFROMCAPTURE failed: %lu\n", GetLastError());
+    ShowPresented(hWnd, SW_SHOWNOACTIVATE);
+    for (Index = 0; Index < RTL_NUMBER_OF(Points); Index++)
+    {
+        Color = ScreenBlt(Points[Index].x, Points[Index].y, FALSE);
+        ok(Color == Expected[Index], "BitBlt of %s under the excluded one reads 0x%06lx, 0x%06lx without it\n",
+           Names[Index], Color, Expected[Index]);
+        Color = ScreenGetPixel(Points[Index].x, Points[Index].y);
+        ok(Color == Expected[Index], "GetPixel of %s under the excluded one reads 0x%06lx, 0x%06lx without it\n",
+           Names[Index], Color, Expected[Index]);
+    }
+    ok(SetWindowDisplayAffinity(hWnd, WDA_NONE), "WDA_NONE failed: %lu\n", GetLastError());
+    ShowPresented(hWnd, SW_SHOWNOACTIVATE);
+    Color = ScreenBlt(150, 150, FALSE);
+    ok(Color == RGB(0, 200, 0), "The window reads 0x%06lx after WDA_NONE\n", Color);
+
+    DestroyWindow(hGlass);
+    DestroyWindow(hShaped);
 }
 
 static void
@@ -424,7 +492,10 @@ START_TEST(WindowDisplayAffinity)
     TestValidation(hWnd, hChild);
     TestUnprotected(hWnd);
     if (Composition)
+    {
         TestCapture(hWnd, hOther, hUnder);
+        TestUnderExcluded(hWnd, wc.lpszClassName);
+    }
     else
         TestWithoutComposition(hWnd);
 

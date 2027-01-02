@@ -7,6 +7,7 @@
 
 #include "expandcore.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #ifndef EXPAND_VOLUME_ONLY
@@ -268,8 +269,8 @@ FixupStride(const NTFS_RECORD_HEADER* Header, uint32_t RecordSize, uint32_t Byte
     if (Count < 2 ||
         RecordSize < BytesPerSector ||
         (RecordSize % BytesPerSector) != 0 ||
-        Header->UpdateSequenceOffset > RecordSize ||
-        UsaSize > RecordSize - Header->UpdateSequenceOffset)
+        (Header->UpdateSequenceOffset & 1) != 0 ||
+        Header->UpdateSequenceOffset < offsetof(NTFS_FILE_RECORD_HEADER, Padding))
     {
         return 0;
     }
@@ -277,7 +278,8 @@ FixupStride(const NTFS_RECORD_HEADER* Header, uint32_t RecordSize, uint32_t Byte
     if (Stride * (Count - 1) != RecordSize ||
         Stride < MINIMUM_FIXUP_STRIDE ||
         Stride > BytesPerSector ||
-        !IsPowerOfTwo(Stride))
+        !IsPowerOfTwo(Stride) ||
+        Header->UpdateSequenceOffset + UsaSize > Stride - 2)
     {
         return 0;
     }
@@ -291,6 +293,7 @@ ApplyFixup(uint8_t* Record, uint32_t RecordSize, uint32_t BytesPerSector)
     uint32_t Stride = FixupStride(Header, RecordSize, BytesPerSector);
     uint16_t* Usa;
     uint8_t* SectorTail;
+    uint32_t Count = Header->SizeOfUpdateSequence;
     uint32_t Index;
 
     if (Stride == 0)
@@ -299,7 +302,7 @@ ApplyFixup(uint8_t* Record, uint32_t RecordSize, uint32_t BytesPerSector)
     Usa = (uint16_t*)(Record + Header->UpdateSequenceOffset);
     SectorTail = Record + Stride - 2;
 
-    for (Index = 1; Index < Header->SizeOfUpdateSequence; Index++)
+    for (Index = 1; Index < Count; Index++)
     {
         uint16_t Stamped;
 
@@ -320,6 +323,7 @@ CommitFixup(uint8_t* Record, uint32_t RecordSize, uint32_t BytesPerSector)
     uint32_t Stride = FixupStride(Header, RecordSize, BytesPerSector);
     uint16_t* Usa;
     uint8_t* SectorTail;
+    uint32_t Count = Header->SizeOfUpdateSequence;
     uint32_t Index;
 
     if (Stride == 0)
@@ -332,7 +336,7 @@ CommitFixup(uint8_t* Record, uint32_t RecordSize, uint32_t BytesPerSector)
     if (Usa[0] == 0)
         Usa[0]++;
 
-    for (Index = 1; Index < Header->SizeOfUpdateSequence; Index++)
+    for (Index = 1; Index < Count; Index++)
     {
         memcpy(&Usa[Index], SectorTail, 2);
         memcpy(SectorTail, &Usa[0], 2);

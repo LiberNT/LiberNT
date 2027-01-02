@@ -64,6 +64,13 @@ server_addr_t *GetAddress(const WCHAR *name, INTERNET_PORT port)
     for (ai = res; ai; ai = ai->ai_next)
         ++count;
     p = server_addr = calloc(count, sizeof(*server_addr));
+#ifdef __LIBERNT__
+    if (!server_addr)
+    {
+        FreeAddrInfoW(res);
+        return NULL;
+    }
+#endif
     ai = res;
     while (ai)
     {
@@ -103,6 +110,9 @@ static int try_create_connect_socket(server_addr_t *addr, int af, DWORD timeout,
     ULONG blocking;
     socklen_t len;
     FD_SET set;
+#ifdef __LIBERNT__
+    FD_SET failed;
+#endif
     DWORD err;
     int res;
     int s;
@@ -117,8 +127,17 @@ static int try_create_connect_socket(server_addr_t *addr, int af, DWORD timeout,
     if ((s = socket(addr->addr.ss_family, SOCK_STREAM, 0)) == -1)
         return -1;
 
+#ifdef __LIBERNT__
+    blocking = !hdr && timeout != INFINITE;
+    if (ioctlsocket(s, FIONBIO, &blocking))
+    {
+        closesocket(s);
+        return -1;
+    }
+#else
     blocking = 0;
     ioctlsocket(s, FIONBIO, &blocking);
+#endif
 
     if (!connect(s, (struct sockaddr *)&addr->addr, addr->addr_len))
         goto done;
@@ -132,9 +151,18 @@ static int try_create_connect_socket(server_addr_t *addr, int af, DWORD timeout,
 
     FD_ZERO(&set);
     FD_SET(s, &set);
+#ifdef __LIBERNT__
+    FD_ZERO(&failed);
+    FD_SET(s, &failed);
+    res = select(s + 1, NULL, &set, &failed, timeout == INFINITE ? NULL : &timeout_timeval);
+    len = sizeof(res);
+    if(!res || res == SOCKET_ERROR || FD_ISSET(s, &failed) ||
+       getsockopt(s, SOL_SOCKET, SO_ERROR, (void *)&res, &len) || res)
+#else
     res = select(s + 1, NULL, &set, NULL, timeout == INFINITE ? NULL : &timeout_timeval);
     len = sizeof(res);
     if(!res || res == SOCKET_ERROR || getsockopt(s, SOL_SOCKET, SO_ERROR, (void *)&res, &len) || res)
+#endif
     {
         closesocket(s);
         return -1;

@@ -446,6 +446,7 @@ static DWORD CheckChildFunctions(HWND owner, const DeviceInfo &device, const Cat
           L" working before");
     if (!LeavesFunctionsDriverless(before, after))
         return ERROR_SUCCESS;
+    /* TODO: search the catalog for the functions under their new IDs before the roll back */
     if (FindDevice(device.InstanceId, current))
     {
         entry.Inf = current.Inf;

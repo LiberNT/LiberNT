@@ -173,6 +173,11 @@ VOID LiberPyCoreToggleChineseMode(
     _Inout_ PLIBERPY_CORE pCore,
     _In_ BOOL bCommitRawIfComposing,
     _Out_ PLIBERPY_KEY_RESULT pOut);
+VOID LiberPyCoreSetChineseMode(
+    _Inout_ PLIBERPY_CORE pCore,
+    _In_ BOOL bChineseMode,
+    _In_ BOOL bCommitRawIfComposing,
+    _Out_ PLIBERPY_KEY_RESULT pOut);
 VOID LiberPyCoreSetOpen(
     _Inout_ PLIBERPY_CORE pCore,
     _In_ BOOL bOpen,

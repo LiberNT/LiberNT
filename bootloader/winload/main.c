@@ -524,6 +524,12 @@ OslMain(VOID)
         FwPrint(L"The operating system device was not found.\r\n");
         return;
     }
+    else if (FwIsVirtualDisk(OsDevice.Firmware))
+    {
+        OslTrace("OS loader: the system disk exists only in the firmware, loading it into memory");
+        if (!OslLoadVirtualDisk(&OsDevice))
+            return;
+    }
     else
     {
 #if DBG

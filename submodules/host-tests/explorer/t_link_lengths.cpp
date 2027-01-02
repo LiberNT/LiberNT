@@ -5,255 +5,61 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stddef.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <vector>
-#include "../hostwdk/include/hostcheck.h"
+#include "../shelllink/shelllinkworld.h"
 
-unsigned int HostChecks, HostCheckFailures;
+static WCHAR Text[0x10001], Name[0x10001];
 
-namespace
+static PCWSTR LongName(size_t Count)
 {
-typedef int32_t HRESULT, INT, BOOL;
-typedef uint32_t DWORD, UINT, ULONG;
-typedef uint16_t USHORT;
-typedef uint8_t BYTE;
-typedef char CHAR, *LPSTR;
-typedef const char *LPCSTR;
-typedef wchar_t WCHAR, *LPWSTR, *PWSTR;
-typedef const wchar_t *LPCWSTR;
-typedef void *LPVOID, *LPDBLIST;
-
-static_assert(sizeof(WCHAR) == 2, "the test needs a 16-bit WCHAR");
-
-#define S_OK ((HRESULT)0)
-#define S_FALSE ((HRESULT)1)
-#define E_FAIL ((HRESULT)0x80004005)
-#define E_INVALIDARG ((HRESULT)0x80070057)
-#define E_OUTOFMEMORY ((HRESULT)0x8007000e)
-#define FAILED(hr) ((hr) < 0)
-#define SUCCEEDED(hr) ((hr) >= 0)
-#define TRUE 1
-#define FALSE 0
-#define CP_ACP 0
-#define MAX_PATH 260
-#define UNICODE_NULL ((WCHAR)0)
-#define ANSI_NULL ((CHAR)0)
-#define min(a, b) ((a) < (b) ? (a) : (b))
-#define _countof(a) (sizeof(a) / sizeof((a)[0]))
-#define C_ASSERT(e) static_assert(e, #e)
-#define FIELD_OFFSET(type, field) offsetof(type, field)
-#define TRACE(...) do { } while (0)
-#define GetProcessHeap() 0
-#define HeapAlloc(heap, flags, size) malloc(size)
-#define HeapFree(heap, flags, ptr) free(ptr)
-
-#define EXP_SZ_LINK_SIG 0xa0000001
-#define EXP_DARWIN_ID_SIG 0xa0000006
-#define EXP_SZ_ICON_SIG 0xa0000007
-
-struct DATABLOCK_HEADER { DWORD cbSize, dwSignature; };
-typedef struct { DWORD cbSize, dwSignature; CHAR szTarget[MAX_PATH]; WCHAR szwTarget[MAX_PATH]; } EXP_SZ_LINK, *LPEXP_SZ_LINK;
-typedef struct { DATABLOCK_HEADER dbh; CHAR szDarwinID[MAX_PATH]; WCHAR szwDarwinID[MAX_PATH]; } EXP_DARWIN_LINK;
-
-struct LOCATION_INFO
-{
-    DWORD dwTotalSize, dwHeaderSize, dwFlags, dwVolTableOfs, dwLocalPathOfs, dwNetworkVolTableOfs, dwFinalPathOfs;
-};
-
-struct LOCAL_VOLUME_INFO
-{
-    DWORD dwSize, dwType, dwVolSerial, dwVolLabelOfs;
-};
-
-struct CShellLink
-{
-    struct volume_info { DWORD type, serial; WCHAR label[12]; };
-};
-
-struct IStream
-{
-    std::vector<BYTE> Data;
-    size_t Position;
-
-    IStream() : Position(0) { }
-    void Add(const void *Source, size_t Size) { Data.insert(Data.end(), (const BYTE *)Source, (const BYTE *)Source + Size); }
-    HRESULT Read(void *Target, ULONG Size, ULONG *Done)
-    {
-        size_t Left = Data.size() - Position;
-        ULONG Count = Size < Left ? Size : (ULONG)Left;
-
-        if (Count)
-            memcpy(Target, &Data[Position], Count);
-        Position += Count;
-        *Done = Count;
-        return Count == Size ? S_OK : S_FALSE;
-    }
-};
-
-static size_t Length(LPCWSTR String)
-{
-    size_t Count = 0;
-
-    while (String[Count])
-        Count++;
-    return Count;
-}
-
-static bool Same(LPCWSTR First, LPCWSTR Second)
-{
-    return First && Length(First) == Length(Second) && !memcmp(First, Second, Length(First) * 2);
-}
-
-static LPWSTR wcscpy(LPWSTR Target, LPCWSTR Source)
-{
-    size_t i = 0;
-
-    do
-        Target[i] = Source[i];
-    while (Source[i++]);
-    return Target;
-}
-
-static HRESULT StringCchCopyW(LPWSTR Target, size_t Size, LPCWSTR Source)
-{
-    size_t i;
-
-    if (!Size)
-        return E_INVALIDARG;
-    for (i = 0; i < Size - 1 && Source[i]; i++)
-        Target[i] = Source[i];
-    Target[i] = 0;
-    return Source[i] ? (HRESULT)0x8007007a : S_OK;
-}
-
-static HRESULT StringCchCatW(LPWSTR Target, size_t Size, LPCWSTR Source)
-{
-    size_t Used = Length(Target);
-
-    return Used < Size ? StringCchCopyW(Target + Used, Size - Used, Source) : E_INVALIDARG;
-}
-
-static LPWSTR strdupW(LPCWSTR Source)
-{
-    return Source ? wcscpy((LPWSTR)malloc((Length(Source) + 1) * 2), Source) : NULL;
-}
-
-static INT MultiByteToWideChar(UINT, DWORD, LPCSTR Source, INT Count, LPWSTR Target, INT Size)
-{
-    INT i;
-
-    for (i = 0; Size && i < Count; i++)
-    {
-        volatile BYTE Value = Source[i];
-        if (i == Size)
-            return 0;
-        Target[i] = Value;
-    }
-    return Count;
-}
-
-static DWORD GetFullPathNameW(LPCWSTR Path, DWORD Size, LPWSTR Target, LPWSTR *Name)
-{
-    size_t Count = Length(Path), i;
-
-    if (Count >= Size)
-        return (DWORD)Count + 1;
-    wcscpy(Target, Path);
-    for (i = Count; i && Target[i - 1] != '\\'; i--)
-        ;
-    *Name = Target[i] ? Target + i : NULL;
-    return (DWORD)Count;
-}
-
-static LPWSTR PathAddBackslashW(LPWSTR Path)
-{
-    size_t Count = Length(Path);
-
-    if (Count >= MAX_PATH)
-        return NULL;
-    if (Count && Path[Count - 1] != '\\')
-    {
-        Path[Count++] = '\\';
-        Path[Count] = 0;
-    }
-    return Path + Count;
-}
-
-static LPCWSTR Existing;
-
-static BOOL SHELL_ExistsFileW(LPCWSTR Path)
-{
-    return Existing && Same(Path, Existing);
-}
-
-static EXP_SZ_LINK Blocks[3];
-
-static DATABLOCK_HEADER *SHFindDataBlock(LPDBLIST List, DWORD Signature)
-{
-    UINT i;
-
-    for (i = 0; List && i < 3; i++)
-    {
-        if (Blocks[i].dwSignature == Signature)
-            return (DATABLOCK_HEADER *)&Blocks[i];
-    }
-    return NULL;
-}
-
-template<class T> static void ShellLink_TerminateStrings(T *) { }
-
-/* Gives sizeof the width it has on a 32-bit target */
-#define sizeof(x) ((DWORD)sizeof(x))
-#include "link_lengths.inc"
-#undef sizeof
-
-static std::vector<WCHAR> LongName(size_t Count)
-{
-    std::vector<WCHAR> Name(Count + 1, (WCHAR)'a');
-
-    Name[Count] = 0;
+    for (size_t i = 0; i < Count; i++)
+        Name[i] = L'a';
+    Name[Count] = UNICODE_NULL;
     return Name;
+}
+
+/* Loads a shortcut with these strings from its file and looks for the target. The folder is that many characters long */
+static void CheckLink(PCWSTR Relative, size_t FolderCount, PCWSTR Expected)
+{
+    HostStream *Stream = new HostStream;
+    HOST_LINK Link;
+
+    HostPutHeader(Stream, SLDF_UNICODE | SLDF_HAS_RELPATH | (FolderCount ? SLDF_HAS_WORKINGDIR : 0));
+    HostPutString(Stream, Relative);
+    if (FolderCount)
+        HostPutString(Stream, LongName(FolderCount));
+    Stream->PutLong(0);
+    HostPutFile(L"C:\\links\\test.lnk", Stream);
+    Stream->Release();
+    HOST_CHECK(Link.File->Load(L"C:\\links\\test.lnk", STGM_READ) == S_OK);
+    HOST_CHECK(Link.Link->Resolve(NULL, SLR_NO_UI) == S_OK);
+    HOST_CHECK(Link.Link->GetPath(Text, MAX_PATH, NULL, 0) == (*Expected ? S_OK : S_FALSE));
+    HOST_CHECK(!wcscmp(Text, Expected));
 }
 
 static void CheckRelative()
 {
     static const size_t Counts[] = { 519, 520, 521, 600, 5000, 65535 };
-    LPWSTR Path;
-    size_t i;
 
-    for (i = 0; i < _countof(Counts); i++)
-    {
-        std::vector<WCHAR> Name = LongName(Counts[i]);
-
-        Path = NULL;
-        HOST_CHECK(ShellLink_UpdatePath(&Name[0], L"C:\\links\\test.lnk", NULL, &Path) == S_OK);
-        HOST_CHECK(Counts[i] < 2 * MAX_PATH ? Same(Path, &Name[0]) : !Path);
-        free(Path);
-    }
+    for (size_t i = 0; i < _countof(Counts); i++)
+        CheckLink(LongName(Counts[i]), 0, L"");
 }
 
 static void CheckFolder()
 {
     static const size_t Counts[] = { 258, 259, 260, 300, 519, 520, 5000 };
-    LPWSTR Path;
-    size_t i;
 
-    for (i = 0; i < _countof(Counts); i++)
+    HostAdd(L"C:\\links\\app.exe");
+    for (size_t i = 0; i < _countof(Counts); i++)
     {
-        std::vector<WCHAR> Folder = LongName(Counts[i]), Name = LongName(300);
+        HOST_LINK Link;
 
-        Path = NULL;
-        HOST_CHECK(ShellLink_UpdatePath(&Name[0], L"C:\\links\\test.lnk", &Folder[0], &Path) == S_OK);
-        HOST_CHECK(Same(Path, &Name[0]));
-        free(Path);
-        Path = NULL;
-        HOST_CHECK(ShellLink_UpdatePath(L"app.exe", &Folder[0], NULL, &Path) == S_OK);
-        HOST_CHECK(Same(Path, L"app.exe"));
-        free(Path);
+        CheckLink(LongName(300), Counts[i], L"");
+        CheckLink(L"app.exe", Counts[i], L"C:\\links\\app.exe");
+
+        /* The name of the shortcut itself is that long */
+        Link.Link->SetRelativePath(LongName(Counts[i]), 0);
+        HOST_CHECK(Link.Link->Resolve(NULL, SLR_NO_UI) == S_OK);
+        HOST_CHECK(Link.Link->GetPath(Text, MAX_PATH, NULL, 0) == S_FALSE && !Text[0]);
     }
 }
 
@@ -261,159 +67,224 @@ static void CheckString()
 {
     static const USHORT Counts[] = { 0, 1, 0x7fff, 0x8000, 0xffff };
     static const USHORT Next = 0x1234;
-    size_t i;
 
-    for (i = 0; i < _countof(Counts); i++)
+    for (size_t i = 0; i < _countof(Counts); i++)
     {
-        std::vector<WCHAR> Text = LongName(Counts[i]);
-        IStream Stream, Short;
-        LPWSTR String = NULL;
+        HostStream *Stream = new HostStream, *Short = new HostStream;
+        PWSTR String = NULL;
         USHORT After = 0;
-        ULONG Done;
 
-        Stream.Add(&Counts[i], sizeof(USHORT));
-        Stream.Add(&Text[0], Counts[i] * 2);
-        Stream.Add(&Next, sizeof(Next));
-        HOST_CHECK(Stream_LoadString(&Stream, TRUE, &String) == S_OK);
-        HOST_CHECK(Same(String, &Text[0]));
-        HOST_CHECK(Stream.Read(&After, sizeof(After), &Done) == S_OK && After == Next);
-        free(String);
+        HostPutString(Stream, LongName(Counts[i]));
+        Stream->PutWord(Next);
+        Stream->Position = 0;
+        HOST_CHECK(LinkReadString(Stream, TRUE, 0, &String) == S_OK);
+        HOST_CHECK(String && !wcscmp(String, Name));
+        HOST_CHECK(Stream->Read(&After, sizeof(After), NULL) == S_OK && After == Next);
+        CoTaskMemFree(String);
 
-        if (!Counts[i])
-            continue;
-        String = NULL;
-        Short.Add(&Counts[i], sizeof(USHORT));
-        Short.Add(&Text[0], Counts[i] * 2 - 1);
-        HOST_CHECK(FAILED(Stream_LoadString(&Short, TRUE, &String)));
-        HOST_CHECK(!String);
+        /* With a limit the rest of the string is passed over */
+        Stream->Position = 0;
+        HOST_CHECK(LinkReadString(Stream, TRUE, MAX_PATH, &String) == S_OK);
+        HOST_CHECK(String && wcslen(String) == min(Counts[i], MAX_PATH));
+        HOST_CHECK(Stream->Read(&After, sizeof(After), NULL) == S_OK && After == Next);
+        CoTaskMemFree(String);
+
+        /* A string that the end of the file cuts is read as far as it goes */
+        if (Counts[i])
+        {
+            Short->PutWord(Counts[i]);
+            Short->Put(Name, (Counts[i] - 1) * sizeof(WCHAR));
+            Short->Position = 0;
+            HOST_CHECK(SUCCEEDED(LinkReadString(Short, TRUE, 0, &String)));
+            HOST_CHECK(String && wcslen(String) == Counts[i] - 1u);
+            CoTaskMemFree(String);
+        }
+        Stream->Release();
+        Short->Release();
     }
 }
 
-static void MakeLocation(IStream *Stream, DWORD VolumeOffset, DWORD PathOffset, LPCSTR Label, size_t LabelSize, LPCSTR Path, size_t PathSize)
+static void PutLocation(HostStream *Stream, DWORD VolumeOffset, DWORD PathOffset, PCSTR Label, size_t LabelSize,
+                        PCSTR Path, size_t PathSize)
 {
-    LOCAL_VOLUME_INFO Volume = { (DWORD)(sizeof(Volume) + LabelSize), 3, 0x11223344, sizeof(Volume) };
-    LOCATION_INFO Location = { (DWORD)(sizeof(Location) + sizeof(Volume) + LabelSize + PathSize), sizeof(Location), 1, VolumeOffset, PathOffset, 0, 0 };
+    SHELL_LINK_INFO_VOLUME_IDA Volume = {};
+    SHELL_LINK_INFOA Info = {};
 
-    Stream->Add(&Location, sizeof(Location));
-    Stream->Add(&Volume, sizeof(Volume));
-    Stream->Add(Label, LabelSize);
-    Stream->Add(Path, PathSize);
+    Volume.cbSize = (DWORD)(sizeof(Volume) + LabelSize);
+    Volume.dwDriveType = DRIVE_FIXED;
+    Volume.nDriveSerialNumber = 0x11223344;
+    Volume.cbVolumeLabelOffset = sizeof(Volume);
+    Info.cbSize = (DWORD)(sizeof(Info) + sizeof(Volume) + LabelSize + PathSize);
+    Info.cbHeaderSize = sizeof(Info);
+    Info.dwFlags = SLI_VALID_LOCAL;
+    Info.cbVolumeIDOffset = VolumeOffset;
+    Info.cbLocalBasePathOffset = PathOffset;
+    Stream->Put(&Info, sizeof(Info));
+    Stream->Put(&Volume, sizeof(Volume));
+    Stream->Put(Label, (ULONG)LabelSize);
+    Stream->Put(Path, (ULONG)PathSize);
 }
 
+static HRESULT ReadLocation(LINK_LOCATION *Place, DWORD VolumeOffset, DWORD PathOffset, PCSTR Label, size_t LabelSize,
+                            PCSTR Path, size_t PathSize)
+{
+    HostStream *Stream = new HostStream;
+    HRESULT hr;
+
+    PutLocation(Stream, VolumeOffset, PathOffset, Label, LabelSize, Path, PathSize);
+    Stream->Position = 0;
+    hr = LinkReadLocation(Stream, Place);
+    Stream->Release();
+    return hr;
+}
+
+static BOOL HasPath(const LINK_LOCATION *Place, PCWSTR Expected)
+{
+    return Expected ? Place->Path && !wcscmp(Place->Path, Expected) : !Place->Path;
+}
+
+/* A label has no terminator here, and one that does not fit is none */
 static void CheckLabel()
 {
-    static const char Label[] = "a label that is far too long";
-    static const size_t Counts[] = { 11, 12, 13, 28 };
-    CShellLink::volume_info Volume;
-    LPWSTR Path;
-    size_t i, j;
+    static const size_t Counts[] = { 11, 12, 13, 28, MAX_PATH - 1, MAX_PATH, MAX_PATH + 1, 5000 };
+    static CHAR Label[5000];
 
-    for (i = 0; i < _countof(Counts); i++)
+    memset(Label, 'l', sizeof(Label));
+    for (size_t i = 0; i < _countof(Counts); i++)
     {
-        IStream Stream;
+        LINK_LOCATION Place;
 
-        memset(&Volume, 0xff, sizeof(Volume));
-        Path = NULL;
-        MakeLocation(&Stream, sizeof(LOCATION_INFO), 0, Label, Counts[i], "", 0);
-        HOST_CHECK(Stream_LoadLocation(&Stream, &Volume, &Path) == S_OK);
-        for (j = 0; j < _countof(Volume.label) && Volume.label[j]; j++)
-            ;
-        HOST_CHECK(j == _countof(Volume.label) - 1);
-        HOST_CHECK(Volume.serial == 0x11223344);
-        HOST_CHECK(!Path);
+        HOST_CHECK(ReadLocation(&Place, sizeof(SHELL_LINK_INFOA), 0, Label, Counts[i], "", 0) == S_OK);
+        HOST_CHECK(wcslen(Place.Label) == (Counts[i] < _countof(Place.Label) ? Counts[i] : 0));
+        HOST_CHECK(Place.SerialNumber == 0x11223344);
+        HOST_CHECK(HasPath(&Place, NULL));
     }
 }
 
 static void CheckVolume()
 {
     static const DWORD Offsets[] = { 0xfffffff0, 0xfffffff8, 0xffffffff, 0x80000000, 45, 1000 };
-    CShellLink::volume_info Volume;
-    LPWSTR Path;
-    size_t i;
 
-    for (i = 0; i < _countof(Offsets); i++)
+    for (size_t i = 0; i < _countof(Offsets); i++)
     {
-        IStream Stream;
+        LINK_LOCATION Place;
 
-        memset(&Volume, 0, sizeof(Volume));
-        Path = NULL;
-        MakeLocation(&Stream, Offsets[i], Offsets[i], "", 1, "C:\\a.exe", 8);
-        HOST_CHECK(Stream_LoadLocation(&Stream, &Volume, &Path) == S_OK);
-        HOST_CHECK(!Volume.serial);
-        HOST_CHECK(Offsets[i] == 45 ? Same(Path, L"C:\\a.exe") : !Path);
-        free(Path);
+        HOST_CHECK(ReadLocation(&Place, Offsets[i], Offsets[i], "", 1, "C:\\a.exe", 8) == S_OK);
+        HOST_CHECK(!Place.SerialNumber);
+        HOST_CHECK(HasPath(&Place, Offsets[i] == 45 ? L"C:\\a.exe" : NULL));
     }
 }
 
+/* The strings of a block have no terminator, and a block that is too small is not used */
 static void CheckBlocks()
 {
-    static const DWORD Signatures[] = { EXP_SZ_LINK_SIG, EXP_SZ_ICON_SIG, EXP_DARWIN_ID_SIG };
-    size_t i;
+    static const struct { DWORD Signature, Flag; } Kinds[] =
+    {
+        { EXP_SZ_LINK_SIG, SLDF_HAS_EXP_SZ }, { EXP_SZ_ICON_SIG, SLDF_HAS_EXP_ICON_SZ }, { EXP_DARWIN_ID_SIG, SLDF_HAS_DARWINID },
+    };
 
-    memset(Blocks, 0x41, sizeof(Blocks));
-    for (i = 0; i < 3; i++)
+    for (UINT Case = 0; Case < 3 * _countof(Kinds); Case++)
     {
-        Blocks[i].cbSize = i == 1 ? sizeof(Blocks[i]) - 1 : sizeof(Blocks[i]);
-        Blocks[i].dwSignature = Signatures[i];
+        const UINT Kind = Case / 3, Shape = Case % 3;
+        HostStream *Stream = new HostStream;
+        WCHAR Path[MAX_PATH] = L"";
+        EXP_SZ_LINK Block;
+        HOST_LINK Link;
+
+        memset(&Block, 0x41, sizeof(Block));
+        Block.cbSize = sizeof(Block) - (Shape == 1);
+        Block.dwSignature = Kinds[Kind].Signature;
+        if (Shape == 2)
+            Block.szwTarget[0] = UNICODE_NULL;
+        HostPutHeader(Stream, SLDF_UNICODE | Kinds[Kind].Flag);
+        Stream->Put(&Block, Block.cbSize);
+        Stream->PutLong(0);
+        Stream->Position = 0;
+        HOST_CHECK(Link.Stream->Load(Stream) == S_OK);
+        Stream->Release();
+        HOST_CHECK(static_cast<CShellLink *>((IShellLinkW *)Link.Link)->GetPathBlock(Kinds[Kind].Signature, Kinds[Kind].Flag,
+                                                                                     FALSE, Path) == (Shape != 1));
+        HOST_CHECK(wcslen(Path) == (Shape == 1 ? 0 : MAX_PATH - 1));
+        HOST_CHECK(Path[0] == (Shape == 0 ? 0x4141 : Shape == 1 ? 0 : 0x41));
     }
-    ShellLink_TerminateStrings((LPDBLIST)Blocks);
-    for (i = 0; i < 3; i++)
-    {
-        HOST_CHECK((Blocks[i].szTarget[MAX_PATH - 1] == 0) == (i != 1));
-        HOST_CHECK((Blocks[i].szwTarget[MAX_PATH - 1] == 0) == (i != 1));
-        HOST_CHECK(Blocks[i].szTarget[MAX_PATH - 2] == 0x41);
-        HOST_CHECK(Blocks[i].szwTarget[MAX_PATH - 2] == 0x4141);
-    }
-    ShellLink_TerminateStrings((LPDBLIST)NULL);
 }
 
 static void CheckValid()
 {
-    CShellLink::volume_info Volume;
-    IStream Stream, Tiny;
-    LPWSTR Path = NULL;
-    DWORD Size = 8;
+    HostStream *Tiny = new HostStream;
+    LINK_LOCATION Place;
 
-    MakeLocation(&Stream, sizeof(LOCATION_INFO), sizeof(LOCATION_INFO) + sizeof(LOCAL_VOLUME_INFO) + 5, "DISK", 5, "C:\\a.exe", 9);
-    HOST_CHECK(Stream_LoadLocation(&Stream, &Volume, &Path) == S_OK);
-    HOST_CHECK(Same(Volume.label, L"DISK"));
-    HOST_CHECK(Volume.type == 3 && Volume.serial == 0x11223344);
-    HOST_CHECK(Same(Path, L"C:\\a.exe"));
-    free(Path);
+    HOST_CHECK(ReadLocation(&Place, sizeof(SHELL_LINK_INFOA), sizeof(SHELL_LINK_INFOA) + sizeof(SHELL_LINK_INFO_VOLUME_IDA) + 5,
+                            "DISK", 5, "C:\\a.exe", 9) == S_OK);
+    HOST_CHECK(!wcscmp(Place.Label, L"DISK"));
+    HOST_CHECK(Place.DriveType == DRIVE_FIXED && Place.SerialNumber == 0x11223344);
+    HOST_CHECK(HasPath(&Place, L"C:\\a.exe"));
 
-    Path = NULL;
-    Tiny.Add(&Size, sizeof(Size));
-    Tiny.Add(&Size, sizeof(Size));
-    HOST_CHECK(FAILED(Stream_LoadLocation(&Tiny, &Volume, &Path)));
-    HOST_CHECK(!Path);
+    /* A size that does not hold the header is no information */
+    Tiny->PutLong(8);
+    Tiny->PutLong(8);
+    Tiny->Position = 0;
+    HOST_CHECK(LinkReadLocation(Tiny, &Place) == S_OK);
+    HOST_CHECK(HasPath(&Place, NULL) && !Place.SerialNumber && !Place.Label[0]);
+    Tiny->Release();
 
-    Existing = L"C:\\links\\sub\\app.exe";
-    HOST_CHECK(ShellLink_UpdatePath(L"sub\\app.exe", L"C:\\links\\test.lnk", NULL, &Path) == S_OK);
-    HOST_CHECK(Same(Path, Existing));
-    HOST_CHECK(ShellLink_UpdatePath(L"other.exe", L"C:\\links\\test.lnk", NULL, &Path) == S_OK);
-    HOST_CHECK(Same(Path, Existing));
-    free(Path);
-    Path = NULL;
-    Existing = L"D:\\work\\app.exe";
-    HOST_CHECK(ShellLink_UpdatePath(L"app.exe", L"C:\\links\\test.lnk", L"D:\\work", &Path) == S_OK);
-    HOST_CHECK(Same(Path, Existing));
-    free(Path);
+    HostAdd(L"C:\\links\\sub", FILE_ATTRIBUTE_DIRECTORY);
+    HostAdd(L"C:\\links\\sub\\app.exe");
+    CheckLink(L"sub\\app.exe", 0, L"C:\\links\\sub\\app.exe");
+    CheckLink(L"sub\\app.exe", 7, L"C:\\links\\sub\\app.exe");
 }
+
+/* A whole shortcut file with a location and a relative path, cut at every length. Only the string may be cut */
+static void CheckLoad()
+{
+    static const WCHAR Relative[] = L"sub\\app.exe";
+    HostStream *Full = new HostStream;
+    ULONG Location, Kept;
+
+    HostPutHeader(Full, SLDF_HAS_LINK_INFO | SLDF_HAS_RELPATH | SLDF_UNICODE);
+    PutLocation(Full, sizeof(SHELL_LINK_INFOA), sizeof(SHELL_LINK_INFOA) + sizeof(SHELL_LINK_INFO_VOLUME_IDA) + 5, "DISK", 5,
+                "C:\\a.exe", 9);
+    Location = Full->Size;
+    HostPutString(Full, Relative);
+
+    for (ULONG Size = 0; Size <= Full->Size; Size++)
+    {
+        HostStream *Stream = new HostStream;
+        HOST_LINK Link;
+        const CShellLink *Object = static_cast<CShellLink *>((IShellLinkW *)Link.Link);
+        PCWSTR Read;
+
+        Stream->Put(Full->Data, Size);
+        Stream->Position = 0;
+        /* A file without contents is an empty link */
+        HOST_CHECK(Link.Stream->Load(Stream) == (Size >= Location ? S_OK : Size ? E_FAIL : S_FALSE));
+        Stream->Release();
+        HOST_CHECK(HasPath(&Object->m_Location, Size >= Location ? L"C:\\a.exe" : NULL));
+        HOST_CHECK(!wcscmp(Object->m_Location.Label, Size >= Location ? L"DISK" : L""));
+        Read = Object->m_RelativePath;
+        /* The low byte of a character of this path is the whole character */
+        Kept = Size < Location + sizeof(USHORT) ? 0 : (Size - Location - sizeof(USHORT) + 1) / sizeof(WCHAR);
+        HOST_CHECK(Size < Location ? !Read : Read && wcslen(Read) == Kept && !wcsncmp(Read, Relative, Kept));
+    }
+    Full->Release();
 }
 
 int main(int argc, char **argv)
 {
-    static const struct { const char *Name; void (*Check)(); } Cases[] =
+    static const struct { PCSTR Name; void (*Check)(); } Cases[] =
     {
         { "relative", CheckRelative }, { "folder", CheckFolder }, { "string", CheckString }, { "label", CheckLabel },
-        { "volume", CheckVolume }, { "blocks", CheckBlocks }, { "valid", CheckValid },
+        { "volume", CheckVolume }, { "blocks", CheckBlocks }, { "valid", CheckValid }, { "load", CheckLoad },
     };
-    size_t i;
 
-    for (i = 0; i < _countof(Cases); i++)
+    for (size_t i = 0; i < _countof(Cases); i++)
     {
         if (argc < 2 || !strcmp(argv[1], Cases[i].Name))
+        {
+            HostReset();
             Cases[i].Check();
+        }
     }
+    HOST_CHECK(!HostStreams);
     return HOST_CHECK_DONE();
 }

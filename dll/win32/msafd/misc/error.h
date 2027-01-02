@@ -10,6 +10,9 @@
 INT
 MsafdCompletionError(_In_ NTSTATUS Status);
 
+INT
+MsafdRoutineError(_In_ NTSTATUS Status);
+
 ULONG
 MsafdDisconnectType(_In_ INT How);
 

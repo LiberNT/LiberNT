@@ -1,0 +1,26 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     zh-CN texts of the screen that names the applications blocking the end of a session
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_BLOCK_RESTART_TITLE_ONE "正在关闭 1 个应用并重启"
+    IDS_BLOCK_RESTART_TITLE "正在关闭 %u 个应用并重启"
+    IDS_BLOCK_RESTART_REASON "此应用正在阻止重启。"
+    IDS_BLOCK_RESTART_FORCE "仍然重启"
+    IDS_BLOCK_SHUTDOWN_TITLE_ONE "正在关闭 1 个应用并关机"
+    IDS_BLOCK_SHUTDOWN_TITLE "正在关闭 %u 个应用并关机"
+    IDS_BLOCK_SHUTDOWN_REASON "此应用正在阻止关机。"
+    IDS_BLOCK_SHUTDOWN_FORCE "仍然关机"
+    IDS_BLOCK_SIGNOUT_TITLE_ONE "正在关闭 1 个应用并注销"
+    IDS_BLOCK_SIGNOUT_TITLE "正在关闭 %u 个应用并注销"
+    IDS_BLOCK_SIGNOUT_REASON "此应用正在阻止您注销。"
+    IDS_BLOCK_SIGNOUT_FORCE "仍然注销"
+    IDS_BLOCK_HINT "若要返回并保存您的工作，请单击“取消”并完成所需操作。"
+    IDS_BLOCK_CANCEL "取消"
+END

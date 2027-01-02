@@ -5,91 +5,122 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#undef NDEBUG
-#include <assert.h>
-#include <stdio.h>
-#include <string.h>
-#include <wchar.h>
+#include "base/system/smss/smss.h"
+#undef RtlGetProcessHeap
+#define RtlGetProcessHeap() NULL
+#include "base/system/smss/sminit.c"
+#include <hostcheck.h>
+#include <stdlib.h>
 
-typedef int NTSTATUS;
-typedef unsigned int ULONG;
-typedef wchar_t WCHAR, *PWSTR;
-typedef void *PVOID;
-
-#define IN
-#define NTAPI
-#define TRUE 1
-#define STATUS_SUCCESS 0
-#define NT_SUCCESS(status) ((status) >= 0)
-#define REG_SZ 1
-#define REG_EXPAND_SZ 2
-#define UNICODE_NULL 0
-
-static unsigned Saved, Closed, Accepted;
-static PWSTR LastName;
+static unsigned Closed, Searches;
+static NTSTATUS QueryStatus;
+static ULONG QueryType;
 static char Message[160];
 
-static NTSTATUS SmpSaveRegistryValue(PVOID list, PWSTR name, PWSTR value, int duplicate)
+ULONG __cdecl
+(DbgPrintEx)(ULONG ComponentId, ULONG Level, PCSTR Format, ...)
 {
-    assert(list == &Saved && !value && duplicate);
-    ++Saved;
-    LastName = name;
-    return -1;
+    va_list Arguments;
+
+    va_start(Arguments, Format);
+    vsnprintf(Message, sizeof(Message), Format, Arguments);
+    va_end(Arguments);
+    return 0;
 }
 
-#include "sm_paging.h"
+PVOID NTAPI RtlAllocateHeap(PVOID Heap, ULONG Flags, SIZE_T Size) { return malloc(Size); }
+LOGICAL NTAPI RtlFreeHeap(HANDLE Heap, ULONG Flags, PVOID Block) { free(Block); return TRUE; }
 
-#define RtlInitUnicodeString(...) ((void)0)
-#define NtQueryValueKey(...) Result
-#define NtClose(handle) (++Closed)
-#define DPRINT1(...) snprintf(Message, sizeof(Message), __VA_ARGS__)
-
-static void QueryPartition(NTSTATUS Result, unsigned long Type)
+NTSTATUS NTAPI
+NtOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
 {
-    struct { unsigned long Type; } ValueBuffer = { Type }, *PartialInfo = &ValueBuffer;
-    NTSTATUS Status;
+    if (Access != KEY_READ)
+        return STATUS_ACCESS_DENIED;
+    *Key = (HANDLE)1;
+    return STATUS_SUCCESS;
+}
 
+NTSTATUS NTAPI
+NtQueryValueKey(HANDLE Key, PUNICODE_STRING Name, KEY_VALUE_INFORMATION_CLASS Class, PVOID Information, ULONG Length,
+                PULONG ResultLength)
+{
+    PKEY_VALUE_PARTIAL_INFORMATION Value = Information;
+
+    Value->Type = QueryType;
+    Value->DataLength = sizeof(L"\\Device\\Volume1");
+    memcpy(Value->Data, L"\\Device\\Volume1", Value->DataLength);
+    return QueryStatus;
+}
+
+NTSTATUS NTAPI
+NtClose(HANDLE Handle)
+{
+    ++Closed;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI
+NtQuerySystemInformation(SYSTEM_INFORMATION_CLASS Class, PVOID Information, ULONG Length, PULONG ResultLength)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+NTSTATUS NTAPI
+NtQueryAttributesFile(POBJECT_ATTRIBUTES Attributes, PFILE_BASIC_INFORMATION Information)
+{
+    return STATUS_OBJECT_NAME_NOT_FOUND;
+}
+
+NTSTATUS NTAPI
+NtQueryDirectoryObject(HANDLE Directory, PVOID Buffer, ULONG Length, BOOLEAN Single, BOOLEAN Restart, PULONG Context,
+                       PULONG ResultLength)
+{
+    ++Searches;
+    return STATUS_ACCESS_DENIED;
+}
+
+static void
+CheckPaging(void)
+{
+    static WCHAR File[] = L"?:\\pagefile.sys 16 32", Empty[] = L"";
+    LIST_ENTRY List;
+    PSMP_REGISTRY_VALUE Entry;
+
+    InitializeListHead(&List);
+    HOST_CHECK(SmpConfigureMemoryMgmt(L"PagingFiles", REG_SZ, Empty, sizeof(Empty), NULL, &List) == STATUS_SUCCESS);
+    HOST_CHECK(SmpConfigureMemoryMgmt(L"PagingFiles", REG_SZ, NULL, 0, NULL, &List) == STATUS_SUCCESS);
+    HOST_CHECK(IsListEmpty(&List));
+    HOST_CHECK(SmpConfigureMemoryMgmt(L"PagingFiles", REG_SZ, File, sizeof(File), NULL, &List) == STATUS_SUCCESS);
+    HOST_CHECK(!IsListEmpty(&List));
+    if (IsListEmpty(&List))
+        return;
+    Entry = CONTAINING_RECORD(List.Flink, SMP_REGISTRY_VALUE, Entry);
+    HOST_CHECK(Entry->Name.Length == sizeof(File) - sizeof(WCHAR) && !memcmp(Entry->Name.Buffer, File, sizeof(File)));
+    HOST_CHECK(!Entry->Value.Buffer && !Entry->Value.Length);
+    HOST_CHECK(SmpConfigureMemoryMgmt(L"PagingFiles", REG_SZ, File, sizeof(File), NULL, &List) == STATUS_OBJECT_NAME_EXISTS);
+    HOST_CHECK(Entry->Entry.Flink == &List);
+}
+
+static void
+CheckPartition(NTSTATUS Status, ULONG Type, unsigned Expected)
+{
+    QueryStatus = Status;
+    QueryType = Type;
+    Closed = Searches = 0;
     Message[0] = 0;
-#include "sm_partition.h"
-    ++Accepted;
-}
-
-static int CheckPaging(void)
-{
-    WCHAR File[] = L"?:\\pagefile.sys 16 32";
-    WCHAR Empty[] = L"";
-    NTSTATUS Status;
-
-    Status = SmpConfigureMemoryMgmt(L"PagingFiles", REG_SZ, Empty, sizeof(Empty), NULL, &Saved);
-    if (Status != STATUS_SUCCESS || Saved)
-        return 1;
-    Status = SmpConfigureMemoryMgmt(L"PagingFiles", REG_SZ, NULL, 0, NULL, &Saved);
-    if (Status != STATUS_SUCCESS || Saved)
-        return 1;
-    Status = SmpConfigureMemoryMgmt(L"PagingFiles", REG_SZ, File, sizeof(File), NULL, &Saved);
-    return Status != -1 || Saved != 1 || LastName != File;
-}
-
-static int CheckPartition(void)
-{
-    QueryPartition(-1, 12345);
-    if (Closed != 1 || Accepted || !strstr(Message, "ffffffff") || strstr(Message, "12345"))
-        return 1;
-    QueryPartition(0, 12345);
-    if (Closed != 2 || Accepted || !strstr(Message, "12345"))
-        return 1;
-    QueryPartition(0, REG_SZ);
-    QueryPartition(0, REG_EXPAND_SZ);
-    return Closed != 4 || Accepted != 2 || Message[0];
+    SmpTranslateSystemPartitionInformation();
+    HOST_CHECK(Closed == 1);
+    HOST_CHECK(Searches == Expected);
 }
 
 int main(void)
 {
-    int Paging = CheckPaging();
-    int Partition = CheckPartition();
-    if (Paging)
-        fprintf(stderr, "Unexpected paging file saves: %u\n", Saved);
-    if (Partition)
-        fprintf(stderr, "Partition query closed %u, accepted %u: %s\n", Closed, Accepted, Message);
-    return Paging || Partition;
+    CheckPaging();
+    CheckPartition(STATUS_UNSUCCESSFUL, 12345, 0);
+    HOST_CHECK(strstr(Message, "c0000001") && !strstr(Message, "12345"));
+    CheckPartition(STATUS_SUCCESS, 12345, 0);
+    HOST_CHECK(strstr(Message, "12345") != NULL);
+    CheckPartition(STATUS_SUCCESS, REG_SZ, 1);
+    CheckPartition(STATUS_SUCCESS, REG_EXPAND_SZ, 1);
+    return HOST_CHECK_DONE();
 }

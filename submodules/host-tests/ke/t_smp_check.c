@@ -69,7 +69,7 @@ ULONG DbgPrintEx(ULONG Component, ULONG Level, PCSTR Format, ...)
 
 static VOID UseCpu(ULONG Cpu)
 {
-    Pcr[Cpu].Self = (PKPCR)&Pcr[Cpu];
+    Pcr[Cpu].Self = (PVOID)&Pcr[Cpu];
     Pcr[Cpu].CurrentPrcb = &Pcr[Cpu].Prcb;
     Pcr[Cpu].Prcb.Number = Cpu;
     HostUseProcessorBlock(&Pcr[Cpu]);

@@ -2230,10 +2230,19 @@ static LSTATUS RegQueryValueExW_root( HKEY hkey, HKEY root, LPCWSTR name, LPDWOR
             memcpy( data, buf_ptr + info_size, total_size - info_size );
             /* if the type is REG_SZ and data is not 0-terminated
              * and there is enough space in the buffer NT appends a \0 */
+#ifdef __LIBERNT__
+            if (total_size - info_size + sizeof(WCHAR) <= *count && is_string(info->Type))
+#else
             if (total_size - info_size <= *count-sizeof(WCHAR) && is_string(info->Type))
+#endif
             {
+#ifdef __LIBERNT__
+                WCHAR *ptr = (WCHAR *)data + (total_size - info_size) / sizeof(WCHAR);
+                if (total_size - info_size >= sizeof(WCHAR) && ptr[-1]) *ptr = 0;
+#else
                 WCHAR *ptr = (WCHAR *)(data + total_size - info_size);
                 if (ptr > (WCHAR *)data && ptr[-1]) *ptr = 0;
+#endif
             }
         }
         else if (status != STATUS_BUFFER_OVERFLOW) goto done;
@@ -2865,12 +2874,21 @@ static LSTATUS RegEnumValueW_root( HKEY hkey, HKEY root, DWORD index, LPWSTR val
             goto overflow;
         }
         if (info->DataLength) memcpy( data, buf_ptr + info->DataOffset, info->DataLength );
+#ifdef __LIBERNT__
+        if (info->DataLength + sizeof(WCHAR) <= *count && is_string(info->Type))
+#else
         if (info->DataLength <= *count-sizeof(WCHAR) && is_string(info->Type))
+#endif
         {
             /* if the type is REG_SZ and data is not 0-terminated
              * and there is enough space in the buffer NT appends a \0 */
+#ifdef __LIBERNT__
+            WCHAR *ptr = (WCHAR *)data + (info->DataLength) / sizeof(WCHAR);
+            if (info->DataLength >= sizeof(WCHAR) && ptr[-1]) *ptr = 0;
+#else
             WCHAR *ptr = (WCHAR *)(data + info->DataLength);
             if (ptr > (WCHAR *)data && ptr[-1]) *ptr = 0;
+#endif
         }
     }
 

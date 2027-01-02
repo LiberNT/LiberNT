@@ -1,3 +1,13 @@
+/*
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     SetFileInformationByHandle
+ * COPYRIGHT:   Adapted from Wine dlls/kernelbase/file.c
+ *              Copyright 1993 John Burton
+ *              Copyright 1996, 2004 Alexandre Julliard
+ *              Copyright 2008 Jeff Zaroyko
+ */
+
 #include "k32_api.h"
 
 #include <ndk/rtlfuncs.h>
@@ -6,10 +16,6 @@
 #define NDEBUG
 #include <debug.h>
 
-#undef FIXME
-#define FIXME DPRINT1
-
-/* Taken from Wine kernelbase/file.c */
 
 /***********************************************************************
  *	SetFileInformationByHandle   (kernelbase.@)

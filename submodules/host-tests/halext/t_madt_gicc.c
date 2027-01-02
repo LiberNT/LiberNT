@@ -5,37 +5,9 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
-typedef uint8_t UCHAR;
-typedef uint16_t USHORT;
-typedef uint32_t ULONG;
-typedef uint64_t ULONGLONG;
-typedef unsigned char BOOLEAN;
-typedef void VOID;
-#define TRUE 1
-#define FALSE 0
-#define _In_
-#define RtlCopyMemory memcpy
-#define FIELD_OFFSET(t, f) ((ULONG)offsetof(t, f))
-#define RTL_SIZEOF_THROUGH_FIELD(t, f) (offsetof(t, f) + sizeof(((t *)0)->f))
-#define RTL_NUMBER_OF(a) (sizeof(a) / sizeof((a)[0]))
-#define UNREFERENCED_PARAMETER(p) ((void)(p))
-#define DPRINT1(...) ((void)0)
-#define CHECK(x) do { Checks++; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); Failures++; } } while (0)
-#define ASSERT(x) CHECK(x)
-#include <stddef.h>
-typedef struct { char Signature[4]; ULONG Length; UCHAR Revision, Checksum; char OemId[6], OemTableId[8];
-                 ULONG OemRevision, CreatorId, CreatorRevision; } DESCRIPTION_HEADER;
-typedef struct { ULONGLONG Mpidr, GicrBase, GiccBase; ULONG Flags, ParkingVersion; ULONGLONG ParkedAddress;
-                 ULONG CpuInterfaceNumber; } HALP_ARM64_GICC_ENTRY;
-static int Checks, Failures;
-static struct { BOOLEAN Present; ULONGLONG GiccBase; ULONG GiccEntryCount; HALP_ARM64_GICC_ENTRY GiccEntries[8]; } HalpArm64GicInfo;
-#pragma pack(push, 1)
-#include "madt_gicc_types.h"
-#pragma pack(pop)
-#include "madt_gicc_code.h"
+#include "ntos/hal/armcommon/acpi/arm64.c"
+#include <hostrt.h>
+
 /* The Surface RT MADT (revision 3, ACPI 5.0), as its firmware publishes it */
 static const unsigned char Surface[] =
 {
@@ -68,24 +40,24 @@ int main(void)
     ARM64_ACPI_MADT_GENERIC_INTERRUPT *Gicc = (ARM64_ACPI_MADT_GENERIC_INTERRUPT *)(Madt + 1);
     ULONGLONG Value;
 
-    CHECK(sizeof(ARM64_ACPI_MADT) == 44 && FIELD_OFFSET(ARM64_ACPI_MADT_GENERIC_INTERRUPT, BaseAddress) == 32);
+    HOST_CHECK(sizeof(ARM64_ACPI_MADT) == 44 && FIELD_OFFSET(ARM64_ACPI_MADT_GENERIC_INTERRUPT, BaseAddress) == 32);
 
     /* ACPI 5.0 GICC entries end at the CPU interface base; a zero base means the MADT's local controller address. */
     Walk(Surface);
-    CHECK(HalpArm64GicInfo.Present && HalpArm64GicInfo.GiccBase == 0x50040100);
+    HOST_CHECK(HalpArm64GicInfo.Present && HalpArm64GicInfo.GiccBase == 0x50040100);
 
     /* Each ACPI 5.0 entry still names its processor and parking mailbox; the parking protocol needs no MPIDR. */
-    CHECK(HalpArm64GicInfo.GiccEntryCount == 4);
+    HOST_CHECK(HalpArm64GicInfo.GiccEntryCount == 4);
     for (ULONG Entry = 0; Entry < 4; Entry++)
     {
         const HALP_ARM64_GICC_ENTRY *Out = &HalpArm64GicInfo.GiccEntries[Entry];
-        CHECK(Out->CpuInterfaceNumber == Entry);
-        CHECK(Out->Flags == 1);
-        CHECK(Out->ParkingVersion == 1);
-        CHECK(Out->ParkedAddress == 0x82001000 + Entry * 0x1000);
-        CHECK(Out->GiccBase == 0x50040100);
-        CHECK(Out->GicrBase == 0);
-        CHECK(Out->Mpidr == 0);
+        HOST_CHECK(Out->CpuInterfaceNumber == Entry);
+        HOST_CHECK(Out->Flags == 1);
+        HOST_CHECK(Out->ParkingVersion == 1);
+        HOST_CHECK(Out->ParkedAddress == 0x82001000 + Entry * 0x1000);
+        HOST_CHECK(Out->GiccBase == 0x50040100);
+        HOST_CHECK(Out->GicrBase == 0);
+        HOST_CHECK(Out->Mpidr == 0);
     }
 
     /* An ACPI 5.0 entry with its own base keeps it. */
@@ -96,8 +68,8 @@ int main(void)
         for (ULONG Entry = 0; Entry < 4; Entry++)
             memcpy(Own + 44 + Entry * 40 + 32, &Value, sizeof(Value));
         Walk(Own);
-        CHECK(HalpArm64GicInfo.GiccBase == 0x50041100);
-        CHECK(HalpArm64GicInfo.GiccEntryCount == 4 && HalpArm64GicInfo.GiccEntries[3].GiccBase == 0x50041100);
+        HOST_CHECK(HalpArm64GicInfo.GiccBase == 0x50041100);
+        HOST_CHECK(HalpArm64GicInfo.GiccEntryCount == 4 && HalpArm64GicInfo.GiccEntries[3].GiccBase == 0x50041100);
     }
 
     /* ACPI 6 entries record each processor; a zero base (GICv3) never takes the header address. */
@@ -110,19 +82,18 @@ int main(void)
     Gicc[1].Flags = 1;
     Gicc[1].CpuInterfaceNumber = 1;
     Walk(Acpi6);
-    CHECK(HalpArm64GicInfo.GiccEntryCount == 2 && HalpArm64GicInfo.GiccEntries[1].Mpidr == 0x80000001);
-    CHECK(HalpArm64GicInfo.GiccEntries[1].CpuInterfaceNumber == 1);
-    CHECK(HalpArm64GicInfo.GiccBase == 0 && !HalpArm64GicInfo.Present);
+    HOST_CHECK(HalpArm64GicInfo.GiccEntryCount == 2 && HalpArm64GicInfo.GiccEntries[1].Mpidr == 0x80000001);
+    HOST_CHECK(HalpArm64GicInfo.GiccEntries[1].CpuInterfaceNumber == 1);
+    HOST_CHECK(HalpArm64GicInfo.GiccBase == 0 && !HalpArm64GicInfo.Present);
 
     Value = 0x08010000; memcpy(&Gicc[1].BaseAddress, &Value, 8);
     Walk(Acpi6);
-    CHECK(HalpArm64GicInfo.GiccBase == 0x08010000 && HalpArm64GicInfo.Present);
+    HOST_CHECK(HalpArm64GicInfo.GiccBase == 0x08010000 && HalpArm64GicInfo.Present);
 
     /* Too short to reach the base: ignored. */
     Gicc[0].Header.Length = 32;
     Madt->Header.Length = sizeof(*Madt) + 32;
     Walk(Acpi6);
-    CHECK(HalpArm64GicInfo.GiccEntryCount == 0 && HalpArm64GicInfo.GiccBase == 0 && !HalpArm64GicInfo.Present);
-    printf("madt_gicc: %d checks, %d failures\n", Checks, Failures);
-    return Failures != 0;
+    HOST_CHECK(HalpArm64GicInfo.GiccEntryCount == 0 && HalpArm64GicInfo.GiccBase == 0 && !HalpArm64GicInfo.Present);
+    return HOST_CHECK_DONE();
 }

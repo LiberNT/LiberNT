@@ -6,6 +6,8 @@
  */
 
 #include "tip.h"
+#include <ctffunc.h>
+#include <olectl.h>
 
 EXTERN_C const CLSID CLSID_LiberPyTextService = LIBERPY_CLSID_INIT;
 EXTERN_C const GUID GUID_LiberPyProfile = LIBERPY_PROFILE_INIT;
@@ -289,7 +291,327 @@ enum LIBERPY_SESSION_OP
 {
     LIBERPY_OP_KEY_EVENT = 0,
     LIBERPY_OP_SELECT_CANDIDATE,
-    LIBERPY_OP_TOGGLE_MODE
+    LIBERPY_OP_TOGGLE_MODE,
+    LIBERPY_OP_SET_CHINESE_MODE,
+    LIBERPY_OP_SET_OPEN,
+    LIBERPY_OP_USER_SET_OPEN
+};
+
+enum LIBERPY_LANGBAR_MENU_ID
+{
+    LIBERPY_MENU_TOGGLE_CN_EN = 1,
+    LIBERPY_MENU_TOGGLE_OPEN  = 2,
+    LIBERPY_MENU_TOGGLE_PUNCT = 3
+};
+
+static const DWORD LIBERPY_DEFAULT_CONVERSION =
+    TF_CONVERSIONMODE_NATIVE | TF_CONVERSIONMODE_SYMBOL;
+
+static HICON
+CreateInputModeIcon(_In_ BOOL bChinese)
+{
+    INT cx = GetSystemMetrics(SM_CXSMICON);
+    INT cy = GetSystemMetrics(SM_CYSMICON);
+    HDC hdcScreen = NULL;
+    HDC hdcMem = NULL;
+    HDC hdcMask = NULL;
+    HBITMAP hBmpColor = NULL;
+    HBITMAP hBmpMask = NULL;
+    HBITMAP hOldColor = NULL;
+    HBITMAP hOldMask = NULL;
+    HFONT hFont = NULL;
+    HFONT hOldFont = NULL;
+    HBRUSH hBrush = NULL;
+    DWORD *pBits = NULL;
+    BITMAPINFO bmi;
+    ICONINFO ii;
+    RECT rc;
+    HICON hIcon = NULL;
+
+    if (cx < 16 || cx > 64)
+        cx = 16;
+    if (cy < 16 || cy > 64)
+        cy = 16;
+
+    hdcScreen = GetDC(NULL);
+    if (!hdcScreen)
+        return NULL;
+
+    hdcMem = CreateCompatibleDC(hdcScreen);
+    hdcMask = CreateCompatibleDC(hdcScreen);
+    if (!hdcMem || !hdcMask)
+        goto Cleanup;
+
+    ZeroMemory(&bmi, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+    bmi.bmiHeader.biWidth = cx;
+    bmi.bmiHeader.biHeight = -cy;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    hBmpColor = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, (void **)&pBits, NULL, 0);
+    hBmpMask = CreateBitmap(cx, cy, 1, 1, NULL);
+    if (!hBmpColor || !hBmpMask || !pBits)
+        goto Cleanup;
+
+    hOldColor = (HBITMAP)SelectObject(hdcMem, hBmpColor);
+    hOldMask = (HBITMAP)SelectObject(hdcMask, hBmpMask);
+    PatBlt(hdcMask, 0, 0, cx, cy, BLACKNESS);
+
+    SetRect(&rc, 0, 0, cx, cy);
+    hBrush = CreateSolidBrush(bChinese ? RGB(0, 103, 192) : RGB(72, 80, 92));
+    if (!hBrush)
+        goto Cleanup;
+    FillRect(hdcMem, &rc, hBrush);
+
+    hFont = CreateFontW(-(cy * 3) / 4,
+                        0, 0, 0,
+                        FW_SEMIBOLD,
+                        FALSE, FALSE, FALSE,
+                        GB2312_CHARSET,
+                        OUT_DEFAULT_PRECIS,
+                        CLIP_DEFAULT_PRECIS,
+                        CLEARTYPE_QUALITY,
+                        DEFAULT_PITCH | FF_SWISS,
+                        L"Noto Sans SC");
+    hOldFont = (HFONT)SelectObject(hdcMem, hFont ? hFont : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+    SetBkMode(hdcMem, TRANSPARENT);
+    SetTextColor(hdcMem, RGB(255, 255, 255));
+    DrawTextW(hdcMem, bChinese ? L"中" : L"英", 1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(hdcMem, hOldFont);
+    hOldFont = NULL;
+
+    GdiFlush();
+    {
+        SIZE_T count = (SIZE_T)cx * (SIZE_T)cy;
+        for (SIZE_T i = 0; i < count; ++i)
+            pBits[i] |= 0xFF000000u;
+    }
+
+    SelectObject(hdcMem, hOldColor);
+    hOldColor = NULL;
+    SelectObject(hdcMask, hOldMask);
+    hOldMask = NULL;
+
+    ZeroMemory(&ii, sizeof(ii));
+    ii.fIcon = TRUE;
+    ii.hbmMask = hBmpMask;
+    ii.hbmColor = hBmpColor;
+    hIcon = CreateIconIndirect(&ii);
+
+Cleanup:
+    if (hOldFont && hdcMem)
+        SelectObject(hdcMem, hOldFont);
+    if (hOldColor && hdcMem)
+        SelectObject(hdcMem, hOldColor);
+    if (hOldMask && hdcMask)
+        SelectObject(hdcMask, hOldMask);
+    if (hFont)
+        DeleteObject(hFont);
+    if (hBrush)
+        DeleteObject(hBrush);
+    if (hBmpColor)
+        DeleteObject(hBmpColor);
+    if (hBmpMask)
+        DeleteObject(hBmpMask);
+    if (hdcMask)
+        DeleteDC(hdcMask);
+    if (hdcMem)
+        DeleteDC(hdcMem);
+    ReleaseDC(NULL, hdcScreen);
+    return hIcon;
+}
+
+class CLiberPyTextService;
+
+class CLiberPyInputModeButton final
+    : public CLiberPyHeapObj
+    , public ITfLangBarItemButton
+    , public ITfSource
+{
+public:
+    explicit CLiberPyInputModeButton(_In_ CLiberPyTextService *pTip)
+        : m_cRefs(1)
+        , m_pTip(pTip)
+        , m_cSinks(0)
+        , m_dwNextCookie(1)
+    {
+        LiberPyDllAddRef();
+        for (ULONG i = 0; i < _countof(m_sinks); ++i)
+        {
+            m_sinks[i] = NULL;
+            m_cookies[i] = 0;
+        }
+    }
+
+    ~CLiberPyInputModeButton()
+    {
+        for (ULONG i = 0; i < m_cSinks; ++i)
+        {
+            if (m_sinks[i])
+                m_sinks[i]->Release();
+        }
+        LiberPyDllRelease();
+    }
+
+    void Detach()
+    {
+        m_pTip = NULL;
+        NotifyUpdate(TF_LBI_STATUS);
+    }
+
+    void NotifyUpdate(_In_ DWORD dwFlags)
+    {
+        ITfLangBarItemSink *copy[8];
+        ULONG count = m_cSinks;
+
+        if (count == 0)
+            return;
+        if (count > _countof(copy))
+            count = _countof(copy);
+
+        AddRef();
+        for (ULONG i = 0; i < count; ++i)
+        {
+            copy[i] = m_sinks[i];
+            copy[i]->AddRef();
+        }
+        for (ULONG i = 0; i < count; ++i)
+        {
+            copy[i]->OnUpdate(dwFlags);
+            copy[i]->Release();
+        }
+        Release();
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppvObj) override
+    {
+        if (!ppvObj)
+            return E_POINTER;
+        *ppvObj = NULL;
+        if (IsEqualIID(riid, IID_IUnknown) ||
+            IsEqualIID(riid, IID_ITfLangBarItem) ||
+            IsEqualIID(riid, IID_ITfLangBarItemButton))
+        {
+            *ppvObj = static_cast<ITfLangBarItemButton *>(this);
+        }
+        else if (IsEqualIID(riid, IID_ITfSource))
+        {
+            *ppvObj = static_cast<ITfSource *>(this);
+        }
+        else
+        {
+            return E_NOINTERFACE;
+        }
+        AddRef();
+        return S_OK;
+    }
+
+    STDMETHODIMP_(ULONG) AddRef() override
+    {
+        return (ULONG)InterlockedIncrement(&m_cRefs);
+    }
+
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        ULONG cRefs = (ULONG)InterlockedDecrement(&m_cRefs);
+        if (cRefs == 0)
+            delete this;
+        return cRefs;
+    }
+
+    STDMETHODIMP GetInfo(TF_LANGBARITEMINFO *pInfo) override
+    {
+        if (!pInfo)
+            return E_INVALIDARG;
+        ZeroMemory(pInfo, sizeof(*pInfo));
+        pInfo->clsidService = CLSID_LiberPyTextService;
+        pInfo->guidItem = GUID_LBI_INPUTMODE;
+        pInfo->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY;
+        pInfo->ulSort = 0;
+        StringCchCopyW(pInfo->szDescription, _countof(pInfo->szDescription), L"LiberPy Input Mode");
+        return S_OK;
+    }
+
+    STDMETHODIMP GetStatus(DWORD *pdwStatus) override
+    {
+        if (!pdwStatus)
+            return E_INVALIDARG;
+        *pdwStatus = m_pTip ? 0 : TF_LBI_STATUS_HIDDEN;
+        return S_OK;
+    }
+
+    STDMETHODIMP Show(BOOL fShow) override
+    {
+        UNREFERENCED_PARAMETER(fShow);
+        return E_NOTIMPL;
+    }
+
+    STDMETHODIMP GetTooltipString(BSTR *pbstrToolTip) override;
+    STDMETHODIMP OnClick(TfLBIClick click, POINT pt, const RECT *prcArea) override;
+    STDMETHODIMP InitMenu(ITfMenu *pMenu) override;
+    STDMETHODIMP OnMenuSelect(UINT wID) override;
+    STDMETHODIMP GetIcon(HICON *phIcon) override;
+    STDMETHODIMP GetText(BSTR *pbstrText) override;
+
+    STDMETHODIMP AdviseSink(REFIID riid, IUnknown *punk, DWORD *pdwCookie) override
+    {
+        ITfLangBarItemSink *pSink = NULL;
+        DWORD dwCookie;
+        HRESULT hr;
+
+        if (!punk || !pdwCookie)
+            return E_INVALIDARG;
+        *pdwCookie = TF_INVALID_COOKIE;
+
+        if (!IsEqualIID(riid, IID_ITfLangBarItemSink))
+            return CONNECT_E_CANNOTCONNECT;
+        if (m_cSinks >= _countof(m_sinks))
+            return CONNECT_E_ADVISELIMIT;
+
+        hr = punk->QueryInterface(IID_ITfLangBarItemSink, (void **)&pSink);
+        if (FAILED(hr) || !pSink)
+            return FAILED(hr) ? hr : E_NOINTERFACE;
+
+        dwCookie = m_dwNextCookie++;
+        if (dwCookie == 0 || dwCookie == TF_INVALID_COOKIE)
+            dwCookie = m_dwNextCookie++;
+        m_sinks[m_cSinks] = pSink;
+        m_cookies[m_cSinks] = dwCookie;
+        ++m_cSinks;
+        *pdwCookie = dwCookie;
+        return S_OK;
+    }
+
+    STDMETHODIMP UnadviseSink(DWORD dwCookie) override
+    {
+        for (ULONG i = 0; i < m_cSinks; ++i)
+        {
+            if (m_cookies[i] == dwCookie)
+            {
+                m_sinks[i]->Release();
+                for (ULONG j = i + 1; j < m_cSinks; ++j)
+                {
+                    m_sinks[j - 1] = m_sinks[j];
+                    m_cookies[j - 1] = m_cookies[j];
+                }
+                --m_cSinks;
+                m_sinks[m_cSinks] = NULL;
+                m_cookies[m_cSinks] = 0;
+                return S_OK;
+            }
+        }
+        return CONNECT_E_NOCONNECTION;
+    }
+
+private:
+    LONG m_cRefs;
+    CLiberPyTextService *m_pTip;
+    ITfLangBarItemSink *m_sinks[8];
+    DWORD m_cookies[8];
+    ULONG m_cSinks;
+    DWORD m_dwNextCookie;
 };
 
 static const ULONG LIBERPY_MAX_REPLACED_CHARS = 32768;
@@ -467,6 +789,7 @@ class CLiberPyTextService final
     , public ITfTextLayoutSink
     , public ITfCompositionSink
     , public ITfDisplayAttributeProvider
+    , public ITfCompartmentEventSink
 {
 public:
     CLiberPyTextService();
@@ -510,6 +833,17 @@ public:
     STDMETHODIMP EnumDisplayAttributeInfo(IEnumTfDisplayAttributeInfo **ppEnum) override;
     STDMETHODIMP GetDisplayAttributeInfo(REFGUID guid, ITfDisplayAttributeInfo **ppInfo) override;
 
+    // ITfCompartmentEventSink
+    STDMETHODIMP OnChange(REFGUID rguid) override;
+
+    BOOL IsEffectiveChineseMode() const { return m_Core.bOpen && m_Core.bChineseMode; }
+    BOOL IsImeOpen() const { return m_Core.bOpen; }
+    BOOL IsChineseMode() const { return m_Core.bChineseMode; }
+    BOOL IsChinesePunct() const { return m_Core.bChinesePunct; }
+    void HandleLangBarLeftClick();
+    void HandleLangBarRightClick(_In_ POINT pt, _In_opt_ const RECT *prcArea);
+    void HandleLangBarMenuSelect(_In_ UINT uMenuId);
+
     HRESULT ExecuteEditSession(
         _In_ TfEditCookie ec,
         _In_ ITfContext *pContext,
@@ -520,6 +854,7 @@ public:
         _In_opt_ const LIBERPY_KEY_EVENT *pKey,
         _In_ UINT uCandIndex,
         _In_ BOOL bCommitRaw,
+        _In_ BOOL bTargetState,
         _Out_ BOOL *pbEaten);
 
     void OnPendingSessionExecuting(_In_ ULONG ulGeneration, _In_ BOOL bTracked);
@@ -560,6 +895,16 @@ private:
     void UpdateUiForRange(_In_ TfEditCookie ec, _In_ ITfContext *pContext, _In_opt_ ITfContextView *pViewOpt, _In_ ITfRange *pRange);
     void UpdateUiForActiveComposition(_In_ TfEditCookie ec, _In_ ITfContext *pContext, _In_opt_ ITfContextView *pViewOpt);
     BOOL IsContextReadOnly(_In_ ITfContext *pContext);
+    void InitCompartments(_In_ ITfThreadMgr *pThreadMgr, _In_ TfClientId tid, _In_ ULONGLONG ullActivationSeq);
+    void InitLangBar(_In_ ITfThreadMgr *pThreadMgr, _In_ ULONGLONG ullActivationSeq);
+    HRESULT WriteCompartmentDword(_In_opt_ ITfCompartment *pComp, _In_ LONG lValue);
+    HRESULT ReadCompartmentDword(_In_opt_ ITfCompartment *pComp, _Out_ LONG *plValue);
+    void NotifyInputModeChanged(_In_ DWORD dwFlags);
+    void SyncCoreToCompartments(_In_ BOOL bPrevOpen, _In_ BOOL bPrevChinese, _In_ DWORD dwPrevConv);
+    void ApplyExternalOpenState(_In_ BOOL bOpen);
+    void ApplyExternalConversionMode(_In_ DWORD dwConversion);
+    void ApplyUserOpenMode(_In_ BOOL bOpen);
+    void ApplyUserChineseMode(_In_ BOOL bChineseMode, _In_ BOOL bCommitRaw);
 
     LONG m_cRefs;
     ITfThreadMgr *m_pThreadMgr;
@@ -567,6 +912,16 @@ private:
     DWORD m_dwThreadMgrEventSinkCookie;
     DWORD m_dwThreadFocusSinkCookie;
     DWORD m_dwTextLayoutSinkCookie;
+    ITfCompartment *m_pCompOpenClose;
+    ITfCompartment *m_pCompConversion;
+    DWORD m_dwOpenCloseSinkCookie;
+    DWORD m_dwConversionSinkCookie;
+    DWORD m_dwConversionMode;
+    ITfLangBarItemMgr *m_pLangBarItemMgr;
+    CLiberPyInputModeButton *m_pInputModeButton;
+    BOOL m_bLangBarAdded;
+    ULONG m_cInternalCompWrite;
+    ULONG m_cNotifyDepth;
     BOOL m_bKeySinkAdvised;
     BOOL m_bPreservedKey;
     BOOL m_bDictAcquired;
@@ -699,7 +1054,8 @@ public:
         _In_ BOOL bRequireFocused,
         _In_opt_ const LIBERPY_KEY_EVENT *pKey,
         _In_ UINT uCandIndex,
-        _In_ BOOL bCommitRaw)
+        _In_ BOOL bCommitRaw,
+        _In_ BOOL bTargetState = FALSE)
         : m_bRan(FALSE)
         , m_bEaten(FALSE)
         , m_hrResult(S_OK)
@@ -714,6 +1070,7 @@ public:
         , m_bRequireFocused(bRequireFocused)
         , m_uCandIndex(uCandIndex)
         , m_bCommitRaw(bCommitRaw)
+        , m_bTargetState(bTargetState)
     {
         LiberPyDllAddRef();
         m_pTip->AddRef();
@@ -775,6 +1132,7 @@ public:
                                                 &m_Key,
                                                 m_uCandIndex,
                                                 m_bCommitRaw,
+                                                m_bTargetState,
                                                 &m_bEaten);
         return m_hrResult;
     }
@@ -796,6 +1154,7 @@ private:
     LIBERPY_KEY_EVENT m_Key;
     UINT m_uCandIndex;
     BOOL m_bCommitRaw;
+    BOOL m_bTargetState;
 };
 
 class CLiberPyLayoutSession final : public CLiberPyHeapObj, public ITfEditSession
@@ -859,6 +1218,98 @@ private:
     ULONG m_ulGeneration;
 };
 
+STDMETHODIMP CLiberPyInputModeButton::GetTooltipString(BSTR *pbstrToolTip)
+{
+    LPCWSTR pszTip = L"LiberPy";
+
+    if (!pbstrToolTip)
+        return E_INVALIDARG;
+    *pbstrToolTip = NULL;
+
+    if (m_pTip)
+    {
+        if (!m_pTip->IsImeOpen())
+            pszTip = L"LiberPy (已关闭)";
+        else if (m_pTip->IsChineseMode())
+            pszTip = L"LiberPy (中文)";
+        else
+            pszTip = L"LiberPy (英文)";
+    }
+
+    *pbstrToolTip = SysAllocString(pszTip);
+    return *pbstrToolTip ? S_OK : E_OUTOFMEMORY;
+}
+
+STDMETHODIMP CLiberPyInputModeButton::GetText(BSTR *pbstrText)
+{
+    BOOL bChinese = (m_pTip != NULL) && m_pTip->IsEffectiveChineseMode();
+
+    if (!pbstrText)
+        return E_INVALIDARG;
+    *pbstrText = SysAllocString(bChinese ? L"中" : L"英");
+    return *pbstrText ? S_OK : E_OUTOFMEMORY;
+}
+
+STDMETHODIMP CLiberPyInputModeButton::GetIcon(HICON *phIcon)
+{
+    BOOL bChinese = (m_pTip != NULL) && m_pTip->IsEffectiveChineseMode();
+
+    if (!phIcon)
+        return E_INVALIDARG;
+    *phIcon = CreateInputModeIcon(bChinese);
+    return *phIcon ? S_OK : E_OUTOFMEMORY;
+}
+
+STDMETHODIMP CLiberPyInputModeButton::InitMenu(ITfMenu *pMenu)
+{
+    static const WCHAR s_szCn[] = L"中文模式 (Chinese)";
+    static const WCHAR s_szOpen[] = L"开启输入法 (IME Open)";
+    static const WCHAR s_szPunct[] = L"中文标点 (Chinese Punctuation)";
+
+    if (!pMenu)
+        return E_INVALIDARG;
+    if (!m_pTip)
+        return S_OK;
+
+    pMenu->AddMenuItem(LIBERPY_MENU_TOGGLE_CN_EN,
+                       m_pTip->IsChineseMode() ? TF_LBMENUF_CHECKED : 0,
+                       NULL, NULL, s_szCn, (ULONG)(_countof(s_szCn) - 1), NULL);
+    pMenu->AddMenuItem(LIBERPY_MENU_TOGGLE_OPEN,
+                       m_pTip->IsImeOpen() ? TF_LBMENUF_CHECKED : 0,
+                       NULL, NULL, s_szOpen, (ULONG)(_countof(s_szOpen) - 1), NULL);
+    pMenu->AddMenuItem(LIBERPY_MENU_TOGGLE_PUNCT,
+                       m_pTip->IsChinesePunct() ? TF_LBMENUF_CHECKED : 0,
+                       NULL, NULL, s_szPunct, (ULONG)(_countof(s_szPunct) - 1), NULL);
+    return S_OK;
+}
+
+STDMETHODIMP CLiberPyInputModeButton::OnMenuSelect(UINT wID)
+{
+    CLiberPyTextService *pTip = m_pTip;
+    if (!pTip)
+        return S_OK;
+
+    pTip->AddRef();
+    pTip->HandleLangBarMenuSelect(wID);
+    pTip->Release();
+    return S_OK;
+}
+
+STDMETHODIMP CLiberPyInputModeButton::OnClick(TfLBIClick click, POINT pt, const RECT *prcArea)
+{
+    CLiberPyTextService *pTip = m_pTip;
+    if (!pTip)
+        return S_OK;
+
+    pTip->AddRef();
+    if (click == TF_LBI_CLK_LEFT)
+        pTip->HandleLangBarLeftClick();
+    else if (click == TF_LBI_CLK_RIGHT)
+        pTip->HandleLangBarRightClick(pt, prcArea);
+    pTip->Release();
+    return S_OK;
+}
+
 CLiberPyTextService::CLiberPyTextService()
     : m_cRefs(1)
     , m_pThreadMgr(NULL)
@@ -866,6 +1317,16 @@ CLiberPyTextService::CLiberPyTextService()
     , m_dwThreadMgrEventSinkCookie(TF_INVALID_COOKIE)
     , m_dwThreadFocusSinkCookie(TF_INVALID_COOKIE)
     , m_dwTextLayoutSinkCookie(TF_INVALID_COOKIE)
+    , m_pCompOpenClose(NULL)
+    , m_pCompConversion(NULL)
+    , m_dwOpenCloseSinkCookie(TF_INVALID_COOKIE)
+    , m_dwConversionSinkCookie(TF_INVALID_COOKIE)
+    , m_dwConversionMode(LIBERPY_DEFAULT_CONVERSION)
+    , m_pLangBarItemMgr(NULL)
+    , m_pInputModeButton(NULL)
+    , m_bLangBarAdded(FALSE)
+    , m_cInternalCompWrite(0)
+    , m_cNotifyDepth(0)
     , m_bKeySinkAdvised(FALSE)
     , m_bPreservedKey(FALSE)
     , m_bDictAcquired(FALSE)
@@ -928,6 +1389,8 @@ STDMETHODIMP CLiberPyTextService::QueryInterface(REFIID riid, void **ppvObj)
         *ppvObj = static_cast<ITfCompositionSink *>(this);
     else if (IsEqualIID(riid, IID_ITfDisplayAttributeProvider))
         *ppvObj = static_cast<ITfDisplayAttributeProvider *>(this);
+    else if (IsEqualIID(riid, IID_ITfCompartmentEventSink))
+        *ppvObj = static_cast<ITfCompartmentEventSink *>(this);
     else
         return E_NOINTERFACE;
 
@@ -987,6 +1450,7 @@ STDMETHODIMP CLiberPyTextService::Activate(ITfThreadMgr *ptim, TfClientId tid)
     m_gaDisplayAttrInput = TF_INVALID_GUIDATOM;
     ++m_ulGeneration;
     ++m_ulShiftEpoch;
+    m_dwConversionMode = LIBERPY_DEFAULT_CONVERSION;
     LiberPyCoreInit(&m_Core, NULL);
     ClearPendingQueue();
     LiberPyUiInit(&m_Ui, g_hInst, OnCandidateSelected, this);
@@ -1154,6 +1618,20 @@ STDMETHODIMP CLiberPyTextService::Activate(ITfThreadMgr *ptim, TfClientId tid)
         }
     }
 
+    InitCompartments(pThreadMgr, tid, ullActivationSeq);
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        hr = E_ABORT;
+        goto Exit;
+    }
+
+    InitLangBar(pThreadMgr, ullActivationSeq);
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        hr = E_ABORT;
+        goto Exit;
+    }
+
     hr = S_OK;
     goto Exit;
 
@@ -1192,6 +1670,13 @@ HRESULT CLiberPyTextService::DeactivateInternal()
     ITfComposition *pOldComp;
     PWSTR pwszRestore;
     ULONG cchRestore;
+    ITfCompartment *pCompOpenClose;
+    ITfCompartment *pCompConversion;
+    DWORD dwOpenCloseSinkCookie;
+    DWORD dwConversionSinkCookie;
+    ITfLangBarItemMgr *pLangBar;
+    CLiberPyInputModeButton *pInputModeButton;
+    BOOL bLangBarAdded;
     ITfSource *pSource = NULL;
     ITfKeystrokeMgr *pKeyMgr = NULL;
 
@@ -1209,6 +1694,20 @@ HRESULT CLiberPyTextService::DeactivateInternal()
     m_dwThreadMgrEventSinkCookie = TF_INVALID_COOKIE;
     dwThreadFocusSinkCookie = m_dwThreadFocusSinkCookie;
     m_dwThreadFocusSinkCookie = TF_INVALID_COOKIE;
+    pCompOpenClose = m_pCompOpenClose;
+    m_pCompOpenClose = NULL;
+    pCompConversion = m_pCompConversion;
+    m_pCompConversion = NULL;
+    dwOpenCloseSinkCookie = m_dwOpenCloseSinkCookie;
+    m_dwOpenCloseSinkCookie = TF_INVALID_COOKIE;
+    dwConversionSinkCookie = m_dwConversionSinkCookie;
+    m_dwConversionSinkCookie = TF_INVALID_COOKIE;
+    pLangBar = m_pLangBarItemMgr;
+    m_pLangBarItemMgr = NULL;
+    pInputModeButton = m_pInputModeButton;
+    m_pInputModeButton = NULL;
+    bLangBarAdded = m_bLangBarAdded;
+    m_bLangBarAdded = FALSE;
     bKeySinkAdvised = m_bKeySinkAdvised;
     m_bKeySinkAdvised = FALSE;
     bPreservedKey = m_bPreservedKey;
@@ -1260,6 +1759,45 @@ HRESULT CLiberPyTextService::DeactivateInternal()
             }
         }
         pFocusContext->Release();
+    }
+
+    if (pInputModeButton)
+    {
+        pInputModeButton->Detach();
+        if (bLangBarAdded && pLangBar)
+            pLangBar->RemoveItem(static_cast<ITfLangBarItem *>(pInputModeButton));
+        pInputModeButton->Release();
+    }
+
+    if (pLangBar)
+        pLangBar->Release();
+
+    if (pCompConversion)
+    {
+        if (dwConversionSinkCookie != TF_INVALID_COOKIE)
+        {
+            ITfSource *pCompSource = NULL;
+            if (SUCCEEDED(pCompConversion->QueryInterface(IID_ITfSource, (void **)&pCompSource)) && pCompSource)
+            {
+                pCompSource->UnadviseSink(dwConversionSinkCookie);
+                pCompSource->Release();
+            }
+        }
+        pCompConversion->Release();
+    }
+
+    if (pCompOpenClose)
+    {
+        if (dwOpenCloseSinkCookie != TF_INVALID_COOKIE)
+        {
+            ITfSource *pCompSource = NULL;
+            if (SUCCEEDED(pCompOpenClose->QueryInterface(IID_ITfSource, (void **)&pCompSource)) && pCompSource)
+            {
+                pCompSource->UnadviseSink(dwOpenCloseSinkCookie);
+                pCompSource->Release();
+            }
+        }
+        pCompOpenClose->Release();
     }
 
     if (pThreadMgr)
@@ -1722,11 +2260,16 @@ HRESULT CLiberPyTextService::ExecuteEditSession(
     _In_opt_ const LIBERPY_KEY_EVENT *pKey,
     _In_ UINT uCandIndex,
     _In_ BOOL bCommitRaw,
+    _In_ BOOL bTargetState,
     _Out_ BOOL *pbEaten)
 {
     LIBERPY_CORE NextCore;
     LIBERPY_KEY_RESULT Res;
     BOOL bCreatedHere = FALSE;
+    BOOL bPrevOpen = m_Core.bOpen;
+    BOOL bPrevChinese = m_Core.bChineseMode;
+    DWORD dwPrevConv = m_dwConversionMode;
+    BOOL bExternalOp = (Op == LIBERPY_OP_SET_CHINESE_MODE || Op == LIBERPY_OP_SET_OPEN);
     HRESULT hr = S_OK;
 
     *pbEaten = FALSE;
@@ -1764,10 +2307,42 @@ HRESULT CLiberPyTextService::ExecuteEditSession(
             if (m_cPendingOps == 0)
                 m_PredictedCore = m_Core;
             LiberPyUiHide(&m_Ui);
+            SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
             *pbEaten = TRUE;
             return S_OK;
         }
         LiberPyCoreToggleChineseMode(&NextCore, bCommitRaw, &Res);
+    }
+    else if (Op == LIBERPY_OP_SET_CHINESE_MODE)
+    {
+        if (NextCore.bComposing && (!m_pComposition || !IsSameComObject(pContext, m_pCompContext)))
+        {
+            m_Core.bChineseMode = (bTargetState != FALSE);
+            m_Core.bShiftTap = FALSE;
+            if (m_cPendingOps == 0)
+                m_PredictedCore = m_Core;
+            LiberPyUiHide(&m_Ui);
+            NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+            return S_OK;
+        }
+        LiberPyCoreSetChineseMode(&NextCore, bTargetState, bCommitRaw, &Res);
+    }
+    else if (Op == LIBERPY_OP_SET_OPEN || Op == LIBERPY_OP_USER_SET_OPEN)
+    {
+        if (NextCore.bComposing && (!m_pComposition || !IsSameComObject(pContext, m_pCompContext)))
+        {
+            m_Core.bOpen = (bTargetState != FALSE);
+            m_Core.bShiftTap = FALSE;
+            if (m_cPendingOps == 0)
+                m_PredictedCore = m_Core;
+            LiberPyUiHide(&m_Ui);
+            if (bExternalOp)
+                NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+            else
+                SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
+            return S_OK;
+        }
+        LiberPyCoreSetOpen(&NextCore, bTargetState, &Res);
     }
 
     *pbEaten = Res.bEaten;
@@ -1790,6 +2365,13 @@ HRESULT CLiberPyTextService::ExecuteEditSession(
             UpdateUiForActiveComposition(ec, pContext, NULL);
         else if (Res.uActions & LIBERPY_ACTION_CLOSE_CANDIDATES)
             LiberPyUiHide(&m_Ui);
+        if (Res.uActions & LIBERPY_ACTION_MODE_CHANGED)
+        {
+            if (bExternalOp)
+                NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+            else
+                SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
+        }
         return S_OK;
     }
 
@@ -1824,17 +2406,30 @@ HRESULT CLiberPyTextService::ExecuteEditSession(
         {
             hr = pInsert->InsertTextAtSelection(ec, TF_IAS_QUERYONLY, NULL, 0, &pInsertRange);
             pInsert->Release();
+            if (FAILED(hr) && pInsertRange)
+            {
+                pInsertRange->Release();
+                pInsertRange = NULL;
+            }
         }
-        else
+
+        if (FAILED(hr) || !pInsertRange)
         {
             TF_SELECTION sel;
             ULONG cFetched = 0;
             ZeroMemory(&sel, sizeof(sel));
             hr = pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel, &cFetched);
-            if (SUCCEEDED(hr) && cFetched > 0)
+            if (SUCCEEDED(hr) && cFetched > 0 && sel.range)
+            {
                 pInsertRange = sel.range;
-            else if (SUCCEEDED(hr))
-                hr = E_FAIL;
+            }
+            else
+            {
+                if (sel.range)
+                    sel.range->Release();
+                if (SUCCEEDED(hr))
+                    hr = TF_E_NOSELECTION;
+            }
         }
 
         if (SUCCEEDED(hr) && pInsertRange)
@@ -1904,6 +2499,13 @@ HRESULT CLiberPyTextService::ExecuteEditSession(
         if (m_cPendingOps == 0)
             m_PredictedCore = m_Core;
         LiberPyUiHide(&m_Ui);
+        if (Res.uActions & LIBERPY_ACTION_MODE_CHANGED)
+        {
+            if (bExternalOp)
+                NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+            else
+                SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
+        }
         return hr;
     }
 
@@ -2000,6 +2602,13 @@ HRESULT CLiberPyTextService::ExecuteEditSession(
             if (m_cPendingOps == 0)
                 m_PredictedCore = m_Core;
             LiberPyUiHide(&m_Ui);
+            if (Res.uActions & LIBERPY_ACTION_MODE_CHANGED)
+            {
+                if (bExternalOp)
+                    NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+                else
+                    SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
+            }
         }
         else
         {
@@ -2242,6 +2851,10 @@ HRESULT CLiberPyTextService::HandleKey(
 
     if (!bHasPendingOnPic && !IsDocEditAction(PreviewRes.uActions))
     {
+        BOOL bPrevOpen = m_Core.bOpen;
+        BOOL bPrevChinese = m_Core.bChineseMode;
+        DWORD dwPrevConv = m_dwConversionMode;
+
         if (bDifferentCompContext)
         {
             m_Core.bShiftTap = Preview.bShiftTap;
@@ -2258,6 +2871,8 @@ HRESULT CLiberPyTextService::HandleKey(
             RequestLayoutRefresh(pic, NULL);
         else if (PreviewRes.uActions & LIBERPY_ACTION_CLOSE_CANDIDATES)
             LiberPyUiHide(&m_Ui);
+        if (PreviewRes.uActions & LIBERPY_ACTION_MODE_CHANGED)
+            SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
         return S_OK;
     }
 
@@ -2321,6 +2936,13 @@ STDMETHODIMP CLiberPyTextService::OnPreservedKey(ITfContext *pic, REFGUID rguid,
     if (!m_pThreadMgr || !IsEqualGUID(rguid, GUID_LiberPyToggleModeKey))
         return S_OK;
 
+    if (!m_Core.bOpen)
+    {
+        ApplyUserOpenMode(TRUE);
+        *pfEaten = TRUE;
+        return S_OK;
+    }
+
     BOOL bPendingSame = (pic && m_cPendingOps > 0 && m_pPendingContext && IsSameComObject(pic, m_pPendingContext));
     BOOL bCompSame = (pic && m_Core.bComposing && m_pCompContext && m_pComposition &&
                       IsSameComObject(pic, m_pCompContext));
@@ -2354,12 +2976,17 @@ STDMETHODIMP CLiberPyTextService::OnPreservedKey(ITfContext *pic, REFGUID rguid,
     }
     else
     {
+        BOOL bPrevOpen = m_Core.bOpen;
+        BOOL bPrevChinese = m_Core.bChineseMode;
+        DWORD dwPrevConv = m_dwConversionMode;
+
         ++m_ulShiftEpoch;
         m_Core.bShiftTap = FALSE;
         m_Core.bChineseMode = !m_Core.bChineseMode;
         if (m_cPendingOps == 0)
             m_PredictedCore = m_Core;
         LiberPyUiHide(&m_Ui);
+        SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
     }
 
     *pfEaten = TRUE;
@@ -2476,6 +3103,7 @@ STDMETHODIMP CLiberPyTextService::OnSetThreadFocus()
     {
         RequestLayoutRefresh(m_pFocusContext, NULL);
     }
+    NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
     return S_OK;
 }
 
@@ -2549,6 +3177,688 @@ STDMETHODIMP CLiberPyTextService::GetDisplayAttributeInfo(REFGUID guid, ITfDispl
         return E_OUTOFMEMORY;
 
     *ppInfo = pInfo;
+    return S_OK;
+}
+
+HRESULT CLiberPyTextService::ReadCompartmentDword(_In_opt_ ITfCompartment *pComp, _Out_ LONG *plValue)
+{
+    VARIANT var;
+    HRESULT hr;
+
+    if (!plValue)
+        return E_POINTER;
+    *plValue = 0;
+    if (!pComp)
+        return E_POINTER;
+
+    VariantInit(&var);
+    hr = pComp->GetValue(&var);
+    if (hr == S_OK)
+    {
+        if (var.vt == VT_I4)
+        {
+            *plValue = var.lVal;
+            VariantClear(&var);
+            return S_OK;
+        }
+        VariantClear(&var);
+        return DISP_E_TYPEMISMATCH;
+    }
+    if (hr == S_FALSE && var.vt == VT_EMPTY)
+    {
+        VariantClear(&var);
+        return S_FALSE;
+    }
+    VariantClear(&var);
+    return FAILED(hr) ? hr : E_UNEXPECTED;
+}
+
+HRESULT CLiberPyTextService::WriteCompartmentDword(_In_opt_ ITfCompartment *pComp, _In_ LONG lValue)
+{
+    VARIANT var;
+    HRESULT hr;
+
+    if (!pComp || !m_pThreadMgr || m_tid == TF_CLIENTID_NULL)
+        return S_OK;
+
+    VariantInit(&var);
+    var.vt = VT_I4;
+    var.lVal = lValue;
+
+    ++m_cInternalCompWrite;
+    hr = pComp->SetValue(m_tid, &var);
+    --m_cInternalCompWrite;
+    return hr;
+}
+
+void CLiberPyTextService::InitCompartments(
+    _In_ ITfThreadMgr *pThreadMgr,
+    _In_ TfClientId tid,
+    _In_ ULONGLONG ullActivationSeq)
+{
+    ITfCompartmentMgr *pCompMgr = NULL;
+    ITfCompartment *pOpen = NULL;
+    ITfCompartment *pConv = NULL;
+    ITfSource *pSource = NULL;
+    DWORD dwOpenCookie = TF_INVALID_COOKIE;
+    DWORD dwConvCookie = TF_INVALID_COOKIE;
+    LONG lVal = 0;
+    HRESULT hr;
+
+    UNREFERENCED_PARAMETER(tid);
+
+    if (FAILED(pThreadMgr->QueryInterface(IID_ITfCompartmentMgr, (void **)&pCompMgr)) || !pCompMgr)
+        return;
+
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        pCompMgr->Release();
+        return;
+    }
+
+    if (SUCCEEDED(pCompMgr->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &pOpen)) && pOpen)
+    {
+        if (!IsActivationCurrent(ullActivationSeq))
+        {
+            pOpen->Release();
+            pCompMgr->Release();
+            return;
+        }
+
+        m_pCompOpenClose = pOpen;
+        hr = ReadCompartmentDword(pOpen, &lVal);
+        if (!IsActivationCurrent(ullActivationSeq))
+        {
+            pCompMgr->Release();
+            return;
+        }
+        if (hr == S_OK)
+        {
+            m_Core.bOpen = (lVal != 0);
+        }
+        else if (hr == S_FALSE)
+        {
+            m_Core.bOpen = TRUE;
+            WriteCompartmentDword(pOpen, 1);
+            if (!IsActivationCurrent(ullActivationSeq))
+            {
+                pCompMgr->Release();
+                return;
+            }
+        }
+
+        if (SUCCEEDED(pOpen->QueryInterface(IID_ITfSource, (void **)&pSource)) && pSource)
+        {
+            hr = pSource->AdviseSink(IID_ITfCompartmentEventSink,
+                                     static_cast<ITfCompartmentEventSink *>(this),
+                                     &dwOpenCookie);
+            if (!IsActivationCurrent(ullActivationSeq))
+            {
+                if (SUCCEEDED(hr) && dwOpenCookie != TF_INVALID_COOKIE)
+                    pSource->UnadviseSink(dwOpenCookie);
+                pSource->Release();
+                pCompMgr->Release();
+                return;
+            }
+            if (SUCCEEDED(hr))
+                m_dwOpenCloseSinkCookie = dwOpenCookie;
+            pSource->Release();
+            pSource = NULL;
+        }
+    }
+
+    if (SUCCEEDED(pCompMgr->GetCompartment(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, &pConv)) && pConv)
+    {
+        if (!IsActivationCurrent(ullActivationSeq))
+        {
+            pConv->Release();
+            pCompMgr->Release();
+            return;
+        }
+
+        m_pCompConversion = pConv;
+        hr = ReadCompartmentDword(pConv, &lVal);
+        if (!IsActivationCurrent(ullActivationSeq))
+        {
+            pCompMgr->Release();
+            return;
+        }
+        if (hr == S_OK)
+        {
+            m_dwConversionMode = (DWORD)lVal;
+            m_Core.bChineseMode = ((m_dwConversionMode & TF_CONVERSIONMODE_NATIVE) != 0);
+        }
+        else if (hr == S_FALSE)
+        {
+            m_dwConversionMode = LIBERPY_DEFAULT_CONVERSION;
+            m_Core.bChineseMode = TRUE;
+            WriteCompartmentDword(pConv, (LONG)m_dwConversionMode);
+            if (!IsActivationCurrent(ullActivationSeq))
+            {
+                pCompMgr->Release();
+                return;
+            }
+        }
+
+        if (SUCCEEDED(pConv->QueryInterface(IID_ITfSource, (void **)&pSource)) && pSource)
+        {
+            hr = pSource->AdviseSink(IID_ITfCompartmentEventSink,
+                                     static_cast<ITfCompartmentEventSink *>(this),
+                                     &dwConvCookie);
+            if (!IsActivationCurrent(ullActivationSeq))
+            {
+                if (SUCCEEDED(hr) && dwConvCookie != TF_INVALID_COOKIE)
+                    pSource->UnadviseSink(dwConvCookie);
+                pSource->Release();
+                pCompMgr->Release();
+                return;
+            }
+            if (SUCCEEDED(hr))
+                m_dwConversionSinkCookie = dwConvCookie;
+            pSource->Release();
+        }
+    }
+
+    m_PredictedCore = m_Core;
+    pCompMgr->Release();
+}
+
+void CLiberPyTextService::InitLangBar(
+    _In_ ITfThreadMgr *pThreadMgr,
+    _In_ ULONGLONG ullActivationSeq)
+{
+    ITfLangBarItemMgr *pLangBar = NULL;
+    CLiberPyInputModeButton *pBtn = NULL;
+    HRESULT hr;
+
+    if (FAILED(pThreadMgr->QueryInterface(IID_ITfLangBarItemMgr, (void **)&pLangBar)) || !pLangBar)
+        return;
+
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        pLangBar->Release();
+        return;
+    }
+
+    pBtn = new CLiberPyInputModeButton(this);
+    if (!pBtn)
+    {
+        pLangBar->Release();
+        return;
+    }
+
+    m_pLangBarItemMgr = pLangBar;
+    m_pInputModeButton = pBtn;
+    pLangBar->AddRef();
+    pBtn->AddRef();
+    hr = pLangBar->AddItem(static_cast<ITfLangBarItem *>(pBtn));
+    if (!IsActivationCurrent(ullActivationSeq))
+    {
+        if (SUCCEEDED(hr) && m_pInputModeButton != pBtn)
+            pLangBar->RemoveItem(static_cast<ITfLangBarItem *>(pBtn));
+        pBtn->Release();
+        pLangBar->Release();
+        return;
+    }
+
+    if (SUCCEEDED(hr))
+    {
+        m_bLangBarAdded = TRUE;
+    }
+    else
+    {
+        m_pInputModeButton = NULL;
+        m_pLangBarItemMgr = NULL;
+        pBtn->Detach();
+        pBtn->Release();
+        pLangBar->Release();
+    }
+
+    pBtn->Release();
+    pLangBar->Release();
+}
+
+void CLiberPyTextService::NotifyInputModeChanged(_In_ DWORD dwFlags)
+{
+    CLiberPyInputModeButton *pBtn = m_pInputModeButton;
+    if (!pBtn || m_cNotifyDepth >= 4)
+        return;
+
+    ++m_cNotifyDepth;
+    AddRef();
+    pBtn->AddRef();
+    pBtn->NotifyUpdate(dwFlags);
+    pBtn->Release();
+    --m_cNotifyDepth;
+    Release();
+}
+
+void CLiberPyTextService::SyncCoreToCompartments(
+    _In_ BOOL bPrevOpen,
+    _In_ BOOL bPrevChinese,
+    _In_ DWORD dwPrevConv)
+{
+    if (!m_pThreadMgr || m_cDeactivating > 0)
+        return;
+
+    AddRef();
+    ULONGLONG ullSeq = m_ullActivationSeq;
+
+    if (m_Core.bOpen != bPrevOpen)
+    {
+        HRESULT hr = WriteCompartmentDword(m_pCompOpenClose, m_Core.bOpen ? 1 : 0);
+        if (!IsActivationCurrent(ullSeq))
+        {
+            Release();
+            return;
+        }
+        if (FAILED(hr))
+            m_Core.bOpen = bPrevOpen;
+    }
+
+    if (m_Core.bChineseMode != bPrevChinese)
+    {
+        DWORD dwTargetConv = m_Core.bChineseMode
+                                 ? (dwPrevConv | TF_CONVERSIONMODE_NATIVE)
+                                 : (dwPrevConv & ~TF_CONVERSIONMODE_NATIVE);
+        HRESULT hr = WriteCompartmentDword(m_pCompConversion, (LONG)dwTargetConv);
+        if (!IsActivationCurrent(ullSeq))
+        {
+            Release();
+            return;
+        }
+        if (FAILED(hr))
+        {
+            m_Core.bChineseMode = bPrevChinese;
+            m_dwConversionMode = dwPrevConv;
+        }
+        else
+        {
+            m_dwConversionMode = dwTargetConv;
+        }
+    }
+
+    if (m_cPendingOps == 0)
+        m_PredictedCore = m_Core;
+
+    NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+    Release();
+}
+
+void CLiberPyTextService::ApplyExternalOpenState(_In_ BOOL bOpen)
+{
+    BOOL bNewOpen = (bOpen != FALSE);
+    if (m_Core.bOpen == bNewOpen && (!m_Core.bComposing || bNewOpen))
+        return;
+
+    ++m_ulShiftEpoch;
+    m_Core.bShiftTap = FALSE;
+
+    if (!bNewOpen && m_Core.bComposing && m_pCompContext && m_pComposition)
+    {
+        ULONGLONG ullSeq = m_ullActivationSeq;
+        ITfContext *pCtx = m_pCompContext;
+        pCtx->AddRef();
+        CLiberPyEditSession *pSession = new CLiberPyEditSession(this,
+                                                                pCtx,
+                                                                LIBERPY_OP_SET_OPEN,
+                                                                m_ulGeneration,
+                                                                m_ulShiftEpoch,
+                                                                FALSE,
+                                                                NULL,
+                                                                0,
+                                                                FALSE,
+                                                                FALSE);
+        if (pSession)
+        {
+            HRESULT hrSession = S_OK;
+            HRESULT hr = pCtx->RequestEditSession(m_tid, pSession, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hrSession);
+            if ((FAILED(hr) || FAILED(hrSession)) && IsActivationCurrent(ullSeq))
+            {
+                m_Core.bOpen = FALSE;
+                DetachAndCancelActiveComposition(m_pThreadMgr, m_tid);
+                if (m_cPendingOps == 0)
+                    m_PredictedCore = m_Core;
+                NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+            }
+            pSession->Release();
+        }
+        else
+        {
+            m_Core.bOpen = FALSE;
+            DetachAndCancelActiveComposition(m_pThreadMgr, m_tid);
+            if (m_cPendingOps == 0)
+                m_PredictedCore = m_Core;
+            NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+        }
+        pCtx->Release();
+        return;
+    }
+
+    m_Core.bOpen = bNewOpen;
+    if (!bNewOpen)
+        LiberPyUiHide(&m_Ui);
+
+    if (m_cPendingOps == 0)
+        m_PredictedCore = m_Core;
+
+    NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+}
+
+void CLiberPyTextService::ApplyExternalConversionMode(_In_ DWORD dwConversion)
+{
+    BOOL bNewChinese = ((dwConversion & TF_CONVERSIONMODE_NATIVE) != 0);
+    BOOL bModeChanged = (m_Core.bChineseMode != bNewChinese);
+
+    m_dwConversionMode = dwConversion;
+    if (!bModeChanged)
+        return;
+
+    ++m_ulShiftEpoch;
+    m_Core.bShiftTap = FALSE;
+
+    if (!bNewChinese && m_Core.bComposing && m_pCompContext && m_pComposition)
+    {
+        ULONGLONG ullSeq = m_ullActivationSeq;
+        ITfContext *pCtx = m_pCompContext;
+        pCtx->AddRef();
+        CLiberPyEditSession *pSession = new CLiberPyEditSession(this,
+                                                                pCtx,
+                                                                LIBERPY_OP_SET_CHINESE_MODE,
+                                                                m_ulGeneration,
+                                                                m_ulShiftEpoch,
+                                                                FALSE,
+                                                                NULL,
+                                                                0,
+                                                                TRUE,
+                                                                FALSE);
+        if (pSession)
+        {
+            HRESULT hrSession = S_OK;
+            HRESULT hr = pCtx->RequestEditSession(m_tid, pSession, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hrSession);
+            if ((FAILED(hr) || FAILED(hrSession)) && IsActivationCurrent(ullSeq))
+            {
+                m_Core.bChineseMode = FALSE;
+                DetachAndCancelActiveComposition(m_pThreadMgr, m_tid);
+                if (m_cPendingOps == 0)
+                    m_PredictedCore = m_Core;
+                NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+            }
+            pSession->Release();
+        }
+        else
+        {
+            m_Core.bChineseMode = FALSE;
+            DetachAndCancelActiveComposition(m_pThreadMgr, m_tid);
+            if (m_cPendingOps == 0)
+                m_PredictedCore = m_Core;
+            NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+        }
+        pCtx->Release();
+        return;
+    }
+
+    m_Core.bChineseMode = bNewChinese;
+    if (!bNewChinese)
+        LiberPyUiHide(&m_Ui);
+    if (m_cPendingOps == 0)
+        m_PredictedCore = m_Core;
+
+    NotifyInputModeChanged(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP | TF_LBI_STATUS);
+}
+
+void CLiberPyTextService::ApplyUserOpenMode(_In_ BOOL bOpen)
+{
+    BOOL bNewOpen = (bOpen != FALSE);
+    BOOL bPrevOpen = m_Core.bOpen;
+    BOOL bPrevChinese = m_Core.bChineseMode;
+    DWORD dwPrevConv = m_dwConversionMode;
+
+    if (!m_pThreadMgr || m_cDeactivating > 0 || bPrevOpen == bNewOpen)
+        return;
+
+    ++m_ulShiftEpoch;
+    m_Core.bShiftTap = FALSE;
+
+    if (!bNewOpen && m_Core.bComposing && m_pCompContext && m_pComposition)
+    {
+        ULONGLONG ullSeq = m_ullActivationSeq;
+        ITfContext *pCtx = m_pCompContext;
+        pCtx->AddRef();
+        CLiberPyEditSession *pSession = new CLiberPyEditSession(this,
+                                                                pCtx,
+                                                                LIBERPY_OP_USER_SET_OPEN,
+                                                                m_ulGeneration,
+                                                                m_ulShiftEpoch,
+                                                                FALSE,
+                                                                NULL,
+                                                                0,
+                                                                FALSE,
+                                                                FALSE);
+        if (pSession)
+        {
+            HRESULT hrSession = S_OK;
+            HRESULT hr = pCtx->RequestEditSession(m_tid, pSession, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hrSession);
+            if ((FAILED(hr) || FAILED(hrSession)) && IsActivationCurrent(ullSeq))
+            {
+                m_Core.bOpen = FALSE;
+                DetachAndCancelActiveComposition(m_pThreadMgr, m_tid);
+                if (m_cPendingOps == 0)
+                    m_PredictedCore = m_Core;
+                SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
+            }
+            pSession->Release();
+        }
+        else
+        {
+            m_Core.bOpen = FALSE;
+            DetachAndCancelActiveComposition(m_pThreadMgr, m_tid);
+            if (m_cPendingOps == 0)
+                m_PredictedCore = m_Core;
+            SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
+        }
+        pCtx->Release();
+        return;
+    }
+
+    m_Core.bOpen = bNewOpen;
+    if (!bNewOpen)
+        LiberPyUiHide(&m_Ui);
+
+    if (m_cPendingOps == 0)
+        m_PredictedCore = m_Core;
+
+    SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
+}
+
+void CLiberPyTextService::ApplyUserChineseMode(_In_ BOOL bChineseMode, _In_ BOOL bCommitRaw)
+{
+    BOOL bNewMode = (bChineseMode != FALSE);
+    BOOL bPrevOpen = m_Core.bOpen;
+    BOOL bPrevChinese = m_Core.bChineseMode;
+    DWORD dwPrevConv = m_dwConversionMode;
+
+    if (!m_pThreadMgr || m_cDeactivating > 0 || bPrevChinese == bNewMode)
+        return;
+
+    if (!bNewMode && m_Core.bComposing && m_pCompContext && m_pComposition)
+    {
+        ULONGLONG ullSeq = m_ullActivationSeq;
+        ITfContext *pCtx = m_pCompContext;
+        pCtx->AddRef();
+        CLiberPyEditSession *pSession = new CLiberPyEditSession(this,
+                                                                pCtx,
+                                                                LIBERPY_OP_TOGGLE_MODE,
+                                                                m_ulGeneration,
+                                                                m_ulShiftEpoch,
+                                                                FALSE,
+                                                                NULL,
+                                                                0,
+                                                                bCommitRaw);
+        if (pSession)
+        {
+            HRESULT hrSession = S_OK;
+            HRESULT hr = pCtx->RequestEditSession(m_tid, pSession, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hrSession);
+            if ((FAILED(hr) || FAILED(hrSession)) && IsActivationCurrent(ullSeq))
+            {
+                m_Core.bChineseMode = bNewMode;
+                DetachAndCancelActiveComposition(m_pThreadMgr, m_tid);
+                if (m_cPendingOps == 0)
+                    m_PredictedCore = m_Core;
+                SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
+            }
+            pSession->Release();
+        }
+        else
+        {
+            m_Core.bChineseMode = bNewMode;
+            DetachAndCancelActiveComposition(m_pThreadMgr, m_tid);
+            if (m_cPendingOps == 0)
+                m_PredictedCore = m_Core;
+            SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
+        }
+        pCtx->Release();
+        return;
+    }
+
+    ++m_ulShiftEpoch;
+    m_Core.bShiftTap = FALSE;
+    m_Core.bChineseMode = bNewMode;
+    if (!bNewMode)
+        LiberPyUiHide(&m_Ui);
+    if (m_cPendingOps == 0)
+        m_PredictedCore = m_Core;
+
+    SyncCoreToCompartments(bPrevOpen, bPrevChinese, dwPrevConv);
+}
+
+void CLiberPyTextService::HandleLangBarLeftClick()
+{
+    if (!m_pThreadMgr || m_cDeactivating > 0)
+        return;
+
+    AddRef();
+    ULONGLONG ullSeq = m_ullActivationSeq;
+    if (!m_Core.bOpen)
+    {
+        ApplyUserOpenMode(TRUE);
+        if (IsActivationCurrent(ullSeq) && m_Core.bOpen && !m_Core.bChineseMode)
+            ApplyUserChineseMode(TRUE, TRUE);
+    }
+    else
+    {
+        ApplyUserChineseMode(!m_Core.bChineseMode, TRUE);
+    }
+    Release();
+}
+
+void CLiberPyTextService::HandleLangBarMenuSelect(_In_ UINT uMenuId)
+{
+    if (!m_pThreadMgr || m_cDeactivating > 0)
+        return;
+
+    switch (uMenuId)
+    {
+        case LIBERPY_MENU_TOGGLE_CN_EN:
+            ApplyUserChineseMode(!m_Core.bChineseMode, TRUE);
+            break;
+
+        case LIBERPY_MENU_TOGGLE_OPEN:
+            ApplyUserOpenMode(!m_Core.bOpen);
+            break;
+
+        case LIBERPY_MENU_TOGGLE_PUNCT:
+            m_Core.bChinesePunct = !m_Core.bChinesePunct;
+            if (m_cPendingOps == 0)
+                m_PredictedCore = m_Core;
+            NotifyInputModeChanged(TF_LBI_TOOLTIP);
+            break;
+
+        default:
+            break;
+    }
+}
+
+void CLiberPyTextService::HandleLangBarRightClick(_In_ POINT pt, _In_opt_ const RECT *prcArea)
+{
+    HMENU hMenu;
+    HWND hwndOwner;
+    INT yPopup;
+    UINT uCmd;
+
+    if (!m_pThreadMgr || m_cDeactivating > 0)
+        return;
+
+    hMenu = CreatePopupMenu();
+    if (!hMenu)
+        return;
+
+    AppendMenuW(hMenu,
+                MF_STRING | (m_Core.bChineseMode ? MF_CHECKED : MF_UNCHECKED),
+                LIBERPY_MENU_TOGGLE_CN_EN,
+                L"中文模式 (Chinese)");
+    AppendMenuW(hMenu,
+                MF_STRING | (m_Core.bOpen ? MF_CHECKED : MF_UNCHECKED),
+                LIBERPY_MENU_TOGGLE_OPEN,
+                L"开启输入法 (IME Open)");
+    AppendMenuW(hMenu,
+                MF_STRING | (m_Core.bChinesePunct ? MF_CHECKED : MF_UNCHECKED),
+                LIBERPY_MENU_TOGGLE_PUNCT,
+                L"中文标点 (Chinese Punctuation)");
+
+    hwndOwner = GetFocus();
+    if (!hwndOwner)
+        hwndOwner = GetActiveWindow();
+    if (!hwndOwner)
+    {
+        HWND hwndFg = GetForegroundWindow();
+        if (hwndFg && GetWindowThreadProcessId(hwndFg, NULL) == GetCurrentThreadId())
+            hwndOwner = hwndFg;
+    }
+    if (hwndOwner)
+        hwndOwner = GetAncestor(hwndOwner, GA_ROOT);
+    if (!hwndOwner)
+        hwndOwner = GetDesktopWindow();
+
+    yPopup = (prcArea && prcArea->top > 0) ? prcArea->top : pt.y;
+    {
+        ULONGLONG ullSeq = m_ullActivationSeq;
+        SetForegroundWindow(hwndOwner);
+        uCmd = (UINT)TrackPopupMenuEx(hMenu,
+                                      TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+                                      pt.x, yPopup,
+                                      hwndOwner,
+                                      NULL);
+        PostMessageW(hwndOwner, WM_NULL, 0, 0);
+        DestroyMenu(hMenu);
+
+        if (uCmd != 0 && IsActivationCurrent(ullSeq))
+            HandleLangBarMenuSelect(uCmd);
+    }
+}
+
+STDMETHODIMP CLiberPyTextService::OnChange(REFGUID rguid)
+{
+    LONG lVal = 0;
+
+    if (!m_pThreadMgr || m_cDeactivating > 0 || m_cInternalCompWrite > 0)
+        return S_OK;
+
+    AddRef();
+    ULONGLONG ullSeq = m_ullActivationSeq;
+
+    if (IsEqualGUID(rguid, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE))
+    {
+        if (ReadCompartmentDword(m_pCompOpenClose, &lVal) == S_OK && IsActivationCurrent(ullSeq))
+            ApplyExternalOpenState(lVal != 0);
+    }
+    else if (IsEqualGUID(rguid, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION))
+    {
+        if (ReadCompartmentDword(m_pCompConversion, &lVal) == S_OK && IsActivationCurrent(ullSeq))
+            ApplyExternalConversionMode((DWORD)lVal);
+    }
+
+    Release();
     return S_OK;
 }
 

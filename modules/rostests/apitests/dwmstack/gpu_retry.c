@@ -55,9 +55,27 @@ TestStart(void)
     ok_int(Start.Failures, DWM_GPU_RETRY_MAX_DOUBLINGS);
 }
 
+static void
+TestWindowFailure(void)
+{
+    ULONG Frames = 0, Index;
+
+    ok_int(DwmGpuWindowFailure(FALSE, FALSE), DWM_WINDOW_LEFT_OUT);
+    ok_int(DwmGpuWindowFailure(TRUE, FALSE), DWM_WINDOW_RETRY_FRAME);
+    ok_int(DwmGpuWindowFailure(FALSE, TRUE), DWM_WINDOW_DEVICE_FAILED);
+    ok_int(DwmGpuWindowFailure(TRUE, TRUE), DWM_WINDOW_DEVICE_FAILED);
+    for (Index = 0; Index < DWM_GPU_LEFT_OUT_REDRAWS; Index++)
+        ok_int(DwmGpuRedrawAfterLeftOut(&Frames, TRUE), TRUE);
+    ok_int(DwmGpuRedrawAfterLeftOut(&Frames, TRUE), FALSE);
+    ok_int(DwmGpuRedrawAfterLeftOut(&Frames, FALSE), FALSE);
+    ok_int(Frames, 0);
+    ok_int(DwmGpuRedrawAfterLeftOut(&Frames, TRUE), TRUE);
+}
+
 START_TEST(gpu_retry)
 {
     TestStart();
+    TestWindowFailure();
     ok_int(DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_FAILED), TRUE);
     ok_int(DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_READY), FALSE);
     ok_int(DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_PENDING), FALSE);

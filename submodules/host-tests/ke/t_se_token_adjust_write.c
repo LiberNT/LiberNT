@@ -29,7 +29,6 @@ static VOID Protect(SIZE_T Page, int Protection)
     HOST_CHECK(mprotect(Caller + Page * PageSize, PageSize, Protection) == 0);
 }
 
-KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return UserMode; }
 
 ULONG NTAPI RtlLengthSid(PSID Sid)
 {
@@ -168,6 +167,7 @@ static VOID CheckTooSmall(VOID)
 
 int main(void)
 {
+    KeGetCurrentThread()->PreviousMode = UserMode;
     PageSize = (SIZE_T)sysconf(_SC_PAGESIZE);
     Caller = mmap(NULL, 2 * PageSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     HOST_CHECK(Caller != MAP_FAILED);

@@ -12,19 +12,16 @@
 #include <hostrt.h>
 
 static ULONG Untold, Told, HeardByWin32k;
+static UCHAR OnlySession;
 
-static NTSTATUS NTAPI DisplayEvent(PWIN32_POWEREVENT_PARAMETERS Parameters);
-PKWIN32_POWEREVENT_CALLOUT PopEventCallout = DisplayEvent;
+BOOLEAN NTAPI PsWin32CalloutsEstablished(VOID) { return TRUE; }
+ULONG NTAPI MmGetSessionIdEx(PEPROCESS Process) { return 1; }
+PVOID NTAPI MmGetNextSession(PVOID Session) { return Session == NULL ? &OnlySession : NULL; }
+NTSTATUS NTAPI MmAttachSession(PVOID Session, PKAPC_STATE ApcState) { return STATUS_SUCCESS; }
+VOID NTAPI MmDetachSession(PVOID Session, PKAPC_STATE ApcState) { }
 
 BOOLEAN NTAPI PopLockConsoleOnWake(VOID) { return FALSE; }
 ULONG NTAPI PopGetVideoTimeout(VOID) { return 0; }
-VOID NTAPI PopLeaveConsoleSession(PVOID Session, PKAPC_STATE ApcState) { }
-
-BOOLEAN NTAPI PopEnterConsoleSession(PVOID *Session, PKAPC_STATE ApcState)
-{
-    *Session = NULL;
-    return TRUE;
-}
 
 NTSTATUS NTAPI PoRegisterPowerSettingCallback(PDEVICE_OBJECT DeviceObject, LPCGUID Guid, PPOWER_SETTING_CALLBACK Callback, PVOID Context, PVOID *Handle)
 {
@@ -50,17 +47,17 @@ static VOID Win32kHears(VOID)
     HOST_CHECK_MSG(Told != 0 && Untold == 0, "win32k hears of the change before the drivers: %u values told, %u not", (unsigned)Told, (unsigned)Untold);
 }
 
-static NTSTATUS NTAPI DisplayEvent(PWIN32_POWEREVENT_PARAMETERS Parameters)
+NTSTATUS NTAPI PsInvokeWin32Callout(W32_CALLOUT_OPERATION Operation, PVOID Parameters)
 {
-    HOST_CHECK(Parameters->EventNumber == PsW32DisplayState);
+    PW32_POWER_EVENT_CALLOUT Power = Parameters;
+
+    HOST_CHECK(Operation == W32CalloutPowerEvent && *Power->Header.SessionId == 1);
+    if (PopAoAc && PopDisplayState == PowerMonitorOff)
+        HOST_CHECK(Power->Event == W32_POWER_TASK && Power->Argument == W32_POWER_TASK_DISPLAY_OFF);
+    else
+        HOST_CHECK(Power->Event == W32_POWER_EVENT && Power->Argument == W32_POWER_EVENT_DISPLAY_STATE && Power->Code == PopDisplayState);
     Win32kHears();
     return STATUS_SUCCESS;
-}
-
-VOID PopSleepCallWin32(POWERSTATETASK Task, POWER_ACTION SystemAction, SYSTEM_POWER_STATE SystemState, ULONG Flags)
-{
-    HOST_CHECK(Task == PowerState_MonitorOff);
-    Win32kHears();
 }
 
 NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)

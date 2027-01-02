@@ -118,6 +118,16 @@ NTSTATUS
 BthUsbConfigure(
     _In_ PBTHUSB_DEVICE Dev);
 
+NTSTATUS
+BthUsbControlTransfer(
+    _In_ PBTHUSB_DEVICE Dev,
+    _In_ UCHAR RequestType,
+    _In_ UCHAR Request,
+    _In_ USHORT Value,
+    _In_ USHORT Index,
+    _Inout_updates_bytes_(*Length) PVOID Buffer,
+    _Inout_ PULONG Length);
+
 VOID
 BthUsbUnconfigure(
     _In_ PBTHUSB_DEVICE Dev);
