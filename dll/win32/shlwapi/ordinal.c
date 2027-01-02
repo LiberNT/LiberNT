@@ -3711,7 +3711,11 @@ HRESULT WINAPI SHLoadRegUIStringW(HKEY hkey, LPCWSTR value, LPWSTR buf, DWORD si
 HRESULT WINAPI IUnknown_TranslateAcceleratorIO(IUnknown *lpUnknown, LPMSG lpMsg)
 {
   IInputObject* lpInput = NULL;
+#ifdef __LIBERNT__
+  HRESULT hRet = E_FAIL;
+#else
   HRESULT hRet = E_INVALIDARG;
+#endif
 
   TRACE("(%p,%p)\n", lpUnknown, lpMsg);
   if (lpUnknown)
@@ -3743,7 +3747,11 @@ HRESULT WINAPI IUnknown_TranslateAcceleratorIO(IUnknown *lpUnknown, LPMSG lpMsg)
 HRESULT WINAPI IUnknown_HasFocusIO(IUnknown *lpUnknown)
 {
   IInputObject* lpInput = NULL;
+#ifdef __LIBERNT__
+  HRESULT hRet = E_FAIL;
+#else
   HRESULT hRet = E_INVALIDARG;
+#endif
 
   TRACE("(%p)\n", lpUnknown);
   if (lpUnknown)

@@ -13,6 +13,7 @@ list(APPEND SOURCE
     CharUpperNoDBCS.cpp
     StrCmpICA.c
     IShellFolderHelpers.cpp
+    InputObject.c
     PathIsFileSpecA.c
     IsOS.c
     StrCmpNCA.c
