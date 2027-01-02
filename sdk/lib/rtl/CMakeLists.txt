@@ -163,6 +163,12 @@ elseif(ARCH STREQUAL "amd64")
         set_property(SOURCE amd64/framewalk.c PROPERTY SKIP_PRECOMPILE_HEADERS ON)
         set_property(SOURCE amd64/framewalk.c APPEND PROPERTY COMPILE_OPTIONS -Xclang -fasync-exceptions)
     endif()
+elseif(ARCH STREQUAL "alpha")
+    list(APPEND SOURCE
+        alpha/context.c
+        riscv64/slist.c)
+    set_property(SOURCE exception.c APPEND PROPERTY COMPILE_DEFINITIONS
+        "RTLP_RAISE_DEBUG_CONTEXT_FLAGS=(CONTEXT_ALL&~CONTEXT_FULL)")
 elseif(ARCH STREQUAL "arm")
     list(APPEND ASM_SOURCE
         arm/context_asm.S
@@ -241,6 +247,18 @@ add_dependencies(rtl psdk asm)
 
 add_library(rtl_winedebug winetrace.c winetraceprint.c)
 add_dependencies(rtl_winedebug psdk)
+
+if(ARCH STREQUAL "alpha" AND ALPHA_KERNEL_NATIVE_PSEH)
+    set(RTL_KERNEL_SOURCE ${SOURCE})
+    list(REMOVE_ITEM RTL_KERNEL_SOURCE riscv64/slist.c)
+    list(APPEND RTL_KERNEL_SOURCE alpha/slist-core.c alpha/slist-kernel.c)
+    set_source_files_properties(alpha/slist-core.c alpha/slist-kernel.c PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    add_library(rtl_kernel ${RTL_KERNEL_SOURCE} ${rtl_asm})
+    target_include_directories(rtl_kernel PRIVATE ${REACTOS_SOURCE_DIR}/ntos/include)
+    target_link_libraries(rtl_kernel PRIVATE pseh_kernel)
+    add_pch(rtl_kernel rtl.h SOURCE)
+    add_dependencies(rtl_kernel psdk asm)
+endif()
 
 if(ARCH STREQUAL "arm64")
     # The kernel must preserve its current PCR in x18 across a context restore.

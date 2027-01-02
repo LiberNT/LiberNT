@@ -43,6 +43,11 @@ extern "C" {
 
 #define MEMORY_BARRIER()
 
+#elif defined(_M_ALPHA64)
+
+#include <wdm.h>
+#define MEMORY_BARRIER() KeMemoryBarrier()
+
 #elif defined(_M_RISCV64)
 
 /* Port-space translation stays behind the HAL: a port number is not

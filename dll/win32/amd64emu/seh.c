@@ -7,8 +7,19 @@
 
 #include "chpeamd64.h"
 
+#ifndef UNW_FLAG_NHANDLER
+#define UNW_FLAG_NHANDLER  0x0
+#define UNW_FLAG_EHANDLER  0x1
+#define UNW_FLAG_UHANDLER  0x2
+#define UNW_FLAG_CHAININFO 0x4
+#endif
+
 #define EMU_X64_MAX_FRAMES 1024
+#ifdef _M_ALPHA
+#define EMU_RUN_FRAME_SIZE 96
+#else
 #define EMU_RUN_FRAME_SIZE 128
+#endif
 
 extern UCHAR EmuBoundaryResume[];
 
@@ -334,7 +345,7 @@ EmuBoundaryHandler(
     _Inout_ PVOID NativeDispatcherContext)
 {
     PDISPATCHER_CONTEXT Dispatcher = NativeDispatcherContext;
-    PEMU_BOUNDARY Boundary = *(PEMU_BOUNDARY *)(ULONG_PTR)Dispatcher->ContextRecord->Sp;
+    PEMU_BOUNDARY Boundary = *(PEMU_BOUNDARY *)(ULONG_PTR)EMU_CTX_SP(Dispatcher->ContextRecord);
     PEMU_X64_UNWIND Unwind;
 
     UNREFERENCED_PARAMETER(EstablisherFrame);
@@ -396,7 +407,12 @@ EmuX64UnwindEx(
 
     if (!TargetFrame)
     {
+#ifdef _M_ALPHA
+        UNREFERENCED_PARAMETER(Native);
+        RtlUnwind(NULL, NULL, Record, (PVOID)(ULONG_PTR)ReturnValue);
+#else
         RtlUnwindEx(NULL, NULL, Record, (PVOID)(ULONG_PTR)ReturnValue, &Native, NULL);
+#endif
         RtlRaiseStatus(STATUS_INVALID_UNWIND_TARGET);
     }
 
@@ -417,8 +433,13 @@ EmuX64UnwindEx(
     Unwind->TargetFrame = TargetFrame;
     Unwind->TargetIp = TargetIp;
     Unwind->ReturnValue = ReturnValue;
+#ifdef _M_ALPHA
+    RtlUnwind((PVOID)(ULONG_PTR)(Boundary->RunFrame + EmuBoundaryEstablisher), EmuBoundaryResume, Unwind->Record,
+              Boundary);
+#else
     RtlUnwindEx((PVOID)(ULONG_PTR)(Boundary->RunFrame + EmuBoundaryEstablisher), EmuBoundaryResume, Unwind->Record,
                 Boundary, &Native, NULL);
+#endif
     RtlRaiseStatus(STATUS_INVALID_UNWIND_TARGET);
 }
 
@@ -682,6 +703,9 @@ EmuX64InitializeDispatch(VOID)
 {
     UCHAR Code[] = { 0x4C, 0x8B, 0xD1, 0xB8, 0, 0, 0, 0, 0x0F, 0x05, 0xCC };
     ULONG Service = EMU_DISPATCH_SERVICE;
+#ifdef _M_ALPHA
+    EmuBoundaryEstablisher = EMU_RUN_FRAME_SIZE;
+#else
     PRISCV64_UNWIND_INFO_V1 UnwindInfo;
     PRUNTIME_FUNCTION FunctionEntry;
     ULONG64 ImageBase;
@@ -690,6 +714,7 @@ EmuX64InitializeDispatch(VOID)
     if (!FunctionEntry) return STATUS_BAD_FUNCTION_TABLE;
     UnwindInfo = (PRISCV64_UNWIND_INFO_V1)(ULONG_PTR)(ImageBase + FunctionEntry->UnwindData);
     EmuBoundaryEstablisher = EMU_RUN_FRAME_SIZE + UnwindInfo->EstablisherFrameOffset;
+#endif
 
     RtlCopyMemory(&Code[4], &Service, sizeof(Service));
     EmuProcess.KiUserExceptionDispatcher = EmuCreateStub(Code, sizeof(Code));

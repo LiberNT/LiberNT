@@ -480,6 +480,10 @@ Zw\Name:
     .set SyscallId, SyscallId + 1
     .endm
 
+#elif defined(_M_ALPHA)
+
+#include <alpha/syscalls.inc>
+
 #elif defined(_M_PPC)
 
 #include <asm/ksppc.h>

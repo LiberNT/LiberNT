@@ -36,6 +36,11 @@ typedef unsigned int dev_t;
 # endif
 #endif
 
+#ifndef _OFF64_T_DEFINED
+#define _OFF64_T_DEFINED
+__MINGW_EXTENSION typedef long long _off64_t;
+#endif
+
 #ifndef _PID_T_
 #define	_PID_T_
 #ifndef _WIN64
@@ -48,6 +53,14 @@ typedef __int64	_pid_t;
 typedef _pid_t	pid_t;
 #endif
 #endif	/* Not _PID_T_ */
+
+#ifndef _MODE_T_
+#define _MODE_T_
+typedef unsigned short _mode_t;
+#ifndef NO_OLDNAMES
+typedef _mode_t mode_t;
+#endif
+#endif
 
 #ifndef _SSIZE_T_DEFINED
 #ifdef _WIN64

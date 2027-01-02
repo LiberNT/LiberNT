@@ -659,6 +659,8 @@ static const WCHAR current_archW[] = L"arm";
 static const WCHAR current_archW[] = L"ppc";
 #elif defined _M_RISCV64 || (defined __riscv && __riscv_xlen == 64)
 static const WCHAR current_archW[] = L"riscv64";
+#elif defined _M_ALPHA || defined __alpha__
+static const WCHAR current_archW[] = L"alpha";
 #else
 static const WCHAR current_archW[] = L"none";
 #endif

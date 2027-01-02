@@ -479,6 +479,7 @@ static unsigned int get_stack_size( const var_t *var, unsigned int *stack_align,
             break;
         case CPU_i386:
         case CPU_POWERPC:
+        case CPU_ALPHA64:
             align = pointer_size;
             by_val = 1;
             break;
@@ -1357,7 +1358,7 @@ static unsigned int write_new_procformatstring_type(FILE *file, int indent, cons
     if (flags & IsBasetype) strcat( buffer, " base type," );
     if (flags & IsByValue) strcat( buffer, " by value," );
     if (flags & IsSimpleRef) strcat( buffer, " simple ref," );
-    if (flags >> 13) snprintf( buffer + strlen(buffer), sizeof(buffer) - strlen(buffer), " srv size=%u,", (flags >> 13) * 8 );
+    if (flags >> 13) snprintf( buffer + strlen(buffer), sizeof(buffer) - strlen(buffer), " srv size=%u,", (flags >> 13) * 8u );
     strcpy( buffer + strlen( buffer ) - 1, " */" );
     print_file( file, indent, "NdrFcShort(0x%hx),\t%s\n", flags, buffer );
     print_file( file, indent, "NdrFcShort(0x%x),	/* stack offset = %u */\n",
@@ -1757,6 +1758,7 @@ static void write_proc_func_interp( FILE *file, int indent, const type_t *iface,
     }
     case CPU_i386:
     case CPU_POWERPC:
+    case CPU_ALPHA64:
         print_file( file, indent, "0x%02x,\n", extra_size );
         print_file( file, indent, "0x%02x,\n", ext_flags );
         print_file( file, indent, "NdrFcShort(0x0),\n" );  /* server corr hint */
@@ -5021,7 +5023,7 @@ unsigned int get_size_typeformatstring(const statement_list_t *stmts, type_pred_
 void declare_stub_args( FILE *file, int indent, const var_t *func )
 {
     int in_attr, out_attr;
-    int i = 0;
+    unsigned int i = 0;
     var_t *var = type_function_get_retval(func->declspec.type);
 
     /* declare return value */
@@ -5087,7 +5089,8 @@ void declare_stub_args( FILE *file, int indent, const var_t *func )
 void assign_stub_out_args( FILE *file, int indent, const var_t *func, const char *local_var_prefix )
 {
     int in_attr, out_attr;
-    int i = 0, sep = 0;
+    unsigned int i = 0;
+    int sep = 0;
     const var_t *var;
     type_t *ref;
 

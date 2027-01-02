@@ -747,7 +747,9 @@ KiRetireDpcList(
      * enabled, so that one taking its time still lets the clock in; the
      * caller gets them back off for the stack it has to put back.
      */
+#ifndef _ALPHA64_
     _enable();
+#endif
 
     for (;;)
     {
@@ -785,7 +787,9 @@ KiRetireDpcList(
         }
     }
 
+#ifndef _ALPHA64_
     _disable();
+#endif
 
     DpcData->ActiveDpc = NULL;
     Prcb->DpcRoutineActive = FALSE;

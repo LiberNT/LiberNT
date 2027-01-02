@@ -39,6 +39,9 @@ else()
         -D__NO_CTYPE_INLINES
         -DCMLIB_HOST)
     add_library(cmlibhost ${SOURCE})
+    if(ARCH STREQUAL "alpha")
+        target_compile_definitions(cmlibhost PUBLIC PAGE_SIZE=8192)
+    endif()
     target_include_directories(cmlibhost INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 
     if(NOT MSVC)

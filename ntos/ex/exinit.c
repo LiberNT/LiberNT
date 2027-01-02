@@ -1338,6 +1338,15 @@ NTAPI
 Phase1Initialization(
     _In_ PVOID Context)
 {
+#ifdef _ALPHA64_
+    UNREFERENCED_PARAMETER(Context);
+    for (;;)
+    {
+        LARGE_INTEGER Delay;
+        Delay.QuadPart = -600000000LL;
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+#endif
     Phase1InitializationDiscard(Context);
 
     /*

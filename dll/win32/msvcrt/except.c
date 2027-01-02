@@ -43,7 +43,9 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(seh);
 #ifndef __i386__
+#ifndef _M_ALPHA64
 WINE_DECLARE_DEBUG_CHANNEL(unwind);
+#endif
 #endif
 
 #if _MSVCR_VER>=70 && _MSVCR_VER<=71

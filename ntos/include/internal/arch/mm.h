@@ -33,6 +33,8 @@
 #include <internal/riscv64/mm.h>
 #elif defined(_M_ARM)
 #include <internal/arm/mm.h>
+#elif defined(_M_ALPHA64)
+#include <internal/alpha/mm.h>
 #else
 #error "Unknown processor"
 #endif

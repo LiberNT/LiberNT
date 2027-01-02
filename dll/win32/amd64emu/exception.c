@@ -177,10 +177,16 @@ EmuVectoredHandler(
         Status = EmuDispatchException(Thread, &GuestRecord);
         if (!NT_SUCCESS(Status))
         {
-            DbgPrint("AMD64EMU: exception %08lx at %p cannot be dispatched: %08lx\n",
+            PEMU_REGISTERS Regs = EmuCoreGetRegisters(Thread->Cpu);
+            DbgPrint("AMD64EMU: exception %08lx at %p cannot be dispatched: %08lx (RSP=%p FaultAddr=%p Base=%p Lim=%p Dealloc=%p)\n",
                      GuestRecord.ExceptionCode,
                      GuestRecord.ExceptionAddress,
-                     Status);
+                     Status,
+                     (PVOID)(ULONG_PTR)Regs->Gpr[EmuRsp],
+                     GuestRecord.NumberParameters >= 2 ? (PVOID)GuestRecord.ExceptionInformation[1] : NULL,
+                     Thread->GuestTeb ? Thread->GuestTeb->NtTib.StackBase : NULL,
+                     Thread->GuestTeb ? Thread->GuestTeb->NtTib.StackLimit : NULL,
+                     Thread->GuestTeb ? Thread->GuestTeb->DeallocationStack : NULL);
             NtTerminateProcess(NtCurrentProcess(), GuestRecord.ExceptionCode);
         }
     }

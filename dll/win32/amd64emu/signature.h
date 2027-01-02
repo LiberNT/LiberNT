@@ -17,7 +17,6 @@
 #define EMU_ARGUMENT_UINT8  5
 
 #ifdef __cplusplus
-#include <type_traits>
 
 struct EMU_UNTYPED_SERVICE
 {
@@ -27,10 +26,10 @@ template <typename Type>
 constexpr ULONG64 EmuArgumentKind()
 {
     static_assert(sizeof(Type) <= sizeof(ULONG64));
-    if (sizeof(Type) == sizeof(ULONG64)) return EMU_ARGUMENT_NATIVE;
-    if (sizeof(Type) == sizeof(ULONG)) return EMU_ARGUMENT_INT32;
-    if (sizeof(Type) == sizeof(USHORT)) return std::is_signed<Type>::value ? EMU_ARGUMENT_INT16 : EMU_ARGUMENT_UINT16;
-    return std::is_signed<Type>::value ? EMU_ARGUMENT_INT8 : EMU_ARGUMENT_UINT8;
+    if constexpr (sizeof(Type) == sizeof(ULONG64)) return EMU_ARGUMENT_NATIVE;
+    else if constexpr (sizeof(Type) == sizeof(ULONG)) return EMU_ARGUMENT_INT32;
+    else if constexpr (sizeof(Type) == sizeof(USHORT)) return (static_cast<Type>(-1) < static_cast<Type>(0)) ? EMU_ARGUMENT_INT16 : EMU_ARGUMENT_UINT16;
+    else return (static_cast<Type>(-1) < static_cast<Type>(0)) ? EMU_ARGUMENT_INT8 : EMU_ARGUMENT_UINT8;
 }
 
 template <ULONG Count, typename Function, bool Exact = true>
@@ -48,6 +47,7 @@ struct EMU_SIGNATURE<Count, Result (NTAPI *)(Types...), Exact>
 
         if (Exact && sizeof...(Types) != Count) return 0;
         ((Signature |= EmuArgumentKind<Types>() << Shift, Shift += EMU_ARGUMENT_BITS), ...);
+        (void)Shift;
         return Signature;
     }
 };

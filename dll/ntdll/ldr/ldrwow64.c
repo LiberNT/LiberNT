@@ -186,6 +186,25 @@ LdrpInitializeWow64(VOID)
     PVOID Module, Initialize, Prepare;
     LDRP_NAME_BUFFER Path;
     NTSTATUS Status;
+#ifdef _M_ALPHA64
+    PIMAGE_NT_HEADERS MainHeader = RtlImageNtHeader(NtCurrentPeb()->ImageBaseAddress);
+    if (MainHeader && MainHeader->FileHeader.Machine == IMAGE_FILE_MACHINE_ALPHA)
+    {
+        LdrpInitializeNameBuffer(&Path);
+        Status = LdrpAppendSystemPath(&Path, L"\\System32\\wow64axp32.dll");
+        if (NT_SUCCESS(Status))
+            Status = LdrLoadDll(NULL, NULL, &Path.Name, &Module);
+        LdrpFreeNameBuffer(&Path);
+        if (!NT_SUCCESS(Status))
+            return Status;
+
+        Initialize = RtlFindExportedRoutineByName(Module, "Wow64Axp32LdrpInitialize");
+        if (Initialize == NULL)
+            return STATUS_ENTRYPOINT_NOT_FOUND;
+        LdrpWow64LdrpInitialize = Initialize;
+        return STATUS_SUCCESS;
+    }
+#endif
 
     Status = LdrpPrepareWow64Ntdll();
     if (!NT_SUCCESS(Status))

@@ -20,7 +20,7 @@ typedef VOID (NTAPI *WOW64_PREPARE_FOR_EXCEPTION)(PEXCEPTION_RECORD, PCONTEXT);
 extern PRTLP_UNHANDLED_EXCEPTION_FILTER RtlpUnhandledExceptionFilter;
 
 /* AMD64 dispatches exceptions in assembly and defines this there. */
-#if defined(_M_ARM64) || defined(_M_RISCV64)
+#if defined(_M_ARM64) || defined(_M_RISCV64) || defined(_M_ALPHA64)
 PVOID LdrpWow64PrepareForException = NULL;
 #endif
 
@@ -38,7 +38,7 @@ KiUserExceptionDispatcherWorker(PEXCEPTION_RECORD ExceptionRecord,
     NTSTATUS Status;
 
     /* Dispatch the exception and check the result */
-#if defined(_M_ARM64) || defined(_M_RISCV64)
+#if defined(_M_ARM64) || defined(_M_RISCV64) || defined(_M_ALPHA64)
     if (LdrpWow64PrepareForException != NULL)
     {
         ((WOW64_PREPARE_FOR_EXCEPTION)LdrpWow64PrepareForException)(ExceptionRecord, Context);

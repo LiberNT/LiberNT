@@ -20,6 +20,14 @@
 
 #include <stdarg.h>
 #include <setjmp.h>
+#if defined(_M_ALPHA64)
+extern int wow64_alpha_setjmp(jmp_buf buf) __attribute__((returns_twice));
+extern void wow64_alpha_longjmp(jmp_buf buf, int val) __attribute__((noreturn));
+#undef setjmp
+#define setjmp wow64_alpha_setjmp
+#undef longjmp
+#define longjmp wow64_alpha_longjmp
+#endif
 #ifdef __LIBERNT__
 #include <wchar.h>
 #endif
@@ -1071,6 +1079,7 @@ static const WCHAR *get_cpu_dll_name(void)
         RtlInitUnicodeString( &nameW, L"\\Registry\\Machine\\Software\\Microsoft\\Wow64\\x86" );
         if (native_machine == IMAGE_FILE_MACHINE_ARM64) ret = L"xtajit.dll";
         else if (native_machine == IMAGE_FILE_MACHINE_RISCV64) ret = L"wow64felix.dll";
+        else if (native_machine == IMAGE_FILE_MACHINE_ALPHA64) ret = L"wow64x86.dll";
         else ret = L"wow64cpu.dll";
         break;
     case IMAGE_FILE_MACHINE_ARMNT:
@@ -1305,6 +1314,10 @@ static void thread_init(void)
 
 
 #ifdef __LIBERNT__
+#if defined(_M_ALPHA64) || defined(__alpha__)
+static inline ULONG_PTR host_context_pc( const CONTEXT *ctx ) { return (ULONG_PTR)ctx->Fir; }
+static inline ULONG_PTR host_context_param( const CONTEXT *ctx, UINT index ) { return index == 0 ? (ULONG_PTR)ctx->IntA0 : (ULONG_PTR)ctx->IntA1; }
+#endif
 static BOOL init_native_thread( CONTEXT *context )
 {
     /* the kernel gives every 32-bit thread its 32-bit stack and state when it creates it */

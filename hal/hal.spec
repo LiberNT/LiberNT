@@ -108,16 +108,18 @@
 @ stdcall KeFlushWriteBuffer()
 @ stdcall -arch=i386 KeGetCurrentIrql()
 @ stdcall -arch=x86_64 KeGetCurrentIrql()
-@ stdcall -arch=riscv64 KeGetCurrentIrql() ntoskrnl.KeGetCurrentIrql
+@ stdcall -arch=riscv64,alpha KeGetCurrentIrql() ntoskrnl.KeGetCurrentIrql
 @ stdcall -arch=i386 KeLowerIrql(long)
 @ stdcall -arch=win64 KeLowerIrql(long) ntoskrnl.KeLowerIrql
 @ stdcall KeQueryPerformanceCounter(ptr)
 @ stdcall -arch=i386 KeRaiseIrql(long ptr)
 @ stdcall -arch=x86_64 KeRaiseIrql(long ptr)
+@ stdcall -arch=alpha KeRaiseIrql(long ptr) ntoskrnl.KeRaiseIrql
 @ stdcall -arch=i386 KeRaiseIrqlToDpcLevel()
 @ stdcall -arch=win64 KeRaiseIrqlToDpcLevel() ntoskrnl.KeRaiseIrqlToDpcLevel
 @ stdcall -arch=i386 KeRaiseIrqlToSynchLevel()
 @ stdcall -arch=x86_64 KeRaiseIrqlToSynchLevel()
+@ stdcall -arch=alpha KeRaiseIrqlToSynchLevel() ntoskrnl.KeRaiseIrqlToSynchLevel
 @ fastcall -arch=i386 KeReleaseInStackQueuedSpinLock(ptr)
 @ fastcall -arch=i386 KeReleaseQueuedSpinLock(ptr long)
 @ stdcall -arch=i386 KeReleaseSpinLock(ptr long)
@@ -135,7 +137,7 @@
 @ fastcall -arch=i386 KfReleaseSpinLock(ptr long)
 @ stdcall -arch=x86_64 KfAcquireSpinLock(ptr)
 @ stdcall -arch=x86_64 KfLowerIrql(long)
-@ stdcall -arch=riscv64 KfLowerIrql(long) ntoskrnl.KfLowerIrql
+@ stdcall -arch=riscv64,alpha KfLowerIrql(long) ntoskrnl.KfLowerIrql
 @ stdcall -arch=win64 KfRaiseIrql(long) ntoskrnl.KfRaiseIrql
 @ stdcall -arch=x86_64 KfReleaseSpinLock(ptr long)
 @ stdcall READ_PORT_BUFFER_UCHAR(ptr ptr long)

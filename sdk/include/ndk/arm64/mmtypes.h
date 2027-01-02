@@ -23,7 +23,9 @@ extern "C" {
 
 #if !defined(RC_INVOKED)
 extern NTSYSAPI ULONG64 MmUserProbeAddress;
+#ifndef MM_USER_PROBE_ADDRESS
 #define MM_USER_PROBE_ADDRESS MmUserProbeAddress
+#endif
 extern NTSYSAPI PVOID MmSystemRangeStart;
 #define MM_SYSTEM_RANGE_START MmSystemRangeStart
 extern NTSYSAPI PVOID MmHighestUserAddress;

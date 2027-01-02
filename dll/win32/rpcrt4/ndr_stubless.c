@@ -1142,6 +1142,27 @@ CLIENT_CALL_RETURN RPC_VAR_ENTRY NdrClientCall2( PMIDL_STUB_DESC desc, PFORMAT_S
     va_end( args );
     return result;
 }
+#elif defined(__alpha__)
+__ASM_GLOBAL_FUNC( NdrClientCall2,
+                   "ldgp $29, 0($27)\n\t"
+                   "lda $30, -48($30)\n\t"
+                   "stq $26, 0($30)\n\t"
+                   "stq $16, 8($30)\n\t"
+                   "stq $19, 24($30)\n\t"
+                   "stq $20, 32($30)\n\t"
+                   "stq $21, 40($30)\n\t"
+                   "mov $17, $16\n\t"
+                   "mov $18, $17\n\t"
+                   "lda $18, 24($30)\n\t"
+                   "mov $31, $19\n\t"
+                   "jsr $26, NdrpClientCall2\n\t"
+                   "ldgp $29, 0($26)\n\t"
+                   "ldq $1, 8($30)\n\t"
+                   "stq $0, 0($1)\n\t"
+                   "mov $1, $0\n\t"
+                   "ldq $26, 0($30)\n\t"
+                   "lda $30, 48($30)\n\t"
+                   "ret $31, ($26), 1\n\t" )
 #endif
 
 #if defined(__aarch64__) || defined(__arm__)
@@ -2110,6 +2131,26 @@ __asm__( ".text\n\t"
          ".long ..NdrAsyncClientCall\n\t"
          ".long .toc\n\t"
          ".text" );
+#elif defined(__alpha__)
+__ASM_GLOBAL_FUNC( NdrAsyncClientCall,
+                   "ldgp $29, 0($27)\n\t"
+                   "lda $30, -48($30)\n\t"
+                   "stq $26, 0($30)\n\t"
+                   "stq $16, 8($30)\n\t"
+                   "stq $19, 24($30)\n\t"
+                   "stq $20, 32($30)\n\t"
+                   "stq $21, 40($30)\n\t"
+                   "mov $17, $16\n\t"
+                   "mov $18, $17\n\t"
+                   "lda $18, 24($30)\n\t"
+                   "jsr $26, ndr_async_client_call\n\t"
+                   "ldgp $29, 0($26)\n\t"
+                   "ldq $1, 8($30)\n\t"
+                   "stq $0, 0($1)\n\t"
+                   "mov $1, $0\n\t"
+                   "ldq $26, 0($30)\n\t"
+                   "lda $30, 48($30)\n\t"
+                   "ret $31, ($26), 1\n\t" )
 #endif
 
 RPCRTAPI LONG RPC_ENTRY NdrAsyncStubCall(struct IRpcStubBuffer* pThis,
@@ -2509,6 +2550,26 @@ __ASM_GLOBAL_FUNC( NdrClientCall3,
                    __ASM_SEH(".seh_set_cfa x2, 0\n\t")
                    "ret\n\t"
                    __ASM_SEH(".seh_endepilogue") )
+#elif defined(__alpha__)
+__ASM_GLOBAL_FUNC( NdrClientCall3,
+                   "ldgp $29, 0($27)\n\t"
+                   "lda $30, -48($30)\n\t"
+                   "stq $26, 0($30)\n\t"
+                   "stq $16, 8($30)\n\t"
+                   "stq $20, 32($30)\n\t"
+                   "stq $21, 40($30)\n\t"
+                   "mov $17, $16\n\t"
+                   "mov $18, $17\n\t"
+                   "mov $19, $18\n\t"
+                   "lda $19, 32($30)\n\t"
+                   "jsr $26, ndr64_client_call\n\t"
+                   "ldgp $29, 0($26)\n\t"
+                   "ldq $1, 8($30)\n\t"
+                   "stq $0, 0($1)\n\t"
+                   "mov $1, $0\n\t"
+                   "ldq $26, 0($30)\n\t"
+                   "lda $30, 48($30)\n\t"
+                   "ret $31, ($26), 1\n\t" )
 #endif
 
 LONG_PTR CDECL ndr64_async_client_call( MIDL_STUBLESS_PROXY_INFO *info,
@@ -2603,4 +2664,25 @@ __ASM_GLOBAL_FUNC( Ndr64AsyncClientCall,
                    __ASM_SEH(".seh_set_cfa x2, 0\n\t")
                    "ret\n\t"
                    __ASM_SEH(".seh_endepilogue") )
+#elif defined(__alpha__)
+__ASM_GLOBAL_FUNC( Ndr64AsyncClientCall,
+                   "ldgp $29, 0($27)\n\t"
+                   "lda $30, -48($30)\n\t"
+                   "stq $26, 0($30)\n\t"
+                   "stq $16, 8($30)\n\t"
+                   "stq $20, 32($30)\n\t"
+                   "stq $21, 40($30)\n\t"
+                   "mov $17, $16\n\t"
+                   "mov $18, $17\n\t"
+                   "mov $19, $18\n\t"
+                   "lda $19, 32($30)\n\t"
+                   "mov $31, $20\n\t"
+                   "jsr $26, ndr64_async_client_call\n\t"
+                   "ldgp $29, 0($26)\n\t"
+                   "ldq $1, 8($30)\n\t"
+                   "stq $0, 0($1)\n\t"
+                   "mov $1, $0\n\t"
+                   "ldq $26, 0($30)\n\t"
+                   "lda $30, 48($30)\n\t"
+                   "ret $31, ($26), 1\n\t" )
 #endif
