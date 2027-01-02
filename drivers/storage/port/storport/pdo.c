@@ -611,7 +611,11 @@ static NTSTATUS NTAPI PortDumpWrite(_In_ PVOID Context, _In_ ULONG64 DiskByteOff
 
 static NTSTATUS NTAPI PortDumpFlush(_In_ PVOID Context)
 {
+    PPORT_DUMP_CONTEXT DumpContext = Context;
     PHYSICAL_ADDRESS Buffer = {{0}};
+
+    if (!DumpContext->PdoExtension->FdoExtension->Miniport.PortConfig.CachesData)
+        return STATUS_SUCCESS;
 
     return PortDumpSubmit(Context, SRB_FUNCTION_FLUSH, 0, Buffer, 0);
 }
@@ -1118,6 +1122,17 @@ PortPdoScsi(
         Irp->IoStatus.Status = Status;
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
         return Status;
+    }
+
+    /* Miniports with CachesData == FALSE may reject SRB_FUNCTION_FLUSH; SRB_FUNCTION_SHUTDOWN stays forwarded. */
+    if ((Srb->Function == SRB_FUNCTION_FLUSH) &&
+        !FdoExtension->Miniport.PortConfig.CachesData)
+    {
+        Srb->SrbStatus = SRB_STATUS_SUCCESS;
+        Irp->IoStatus.Information = 0;
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_SUCCESS;
     }
 
     if (!PortFdoStartRequest(FdoExtension, Irp, FALSE))
@@ -1805,9 +1820,16 @@ PortPdoPnp(
             break;
 
         case IRP_MN_REMOVE_DEVICE:
+        {
+            KLOCK_QUEUE_HANDLE LockHandle;
+
+            KeAcquireInStackQueuedSpinLock(&PdoExtension->FdoExtension->PdoListLock, &LockHandle);
+            PdoExtension->DeviceClaimed = FALSE;
+            KeReleaseInStackQueuedSpinLock(&LockHandle);
             PdoExtension->PnpState = dsRemoved;
             Status = STATUS_SUCCESS;
             break;
+        }
 
         case IRP_MN_QUERY_ID:
             Information = 0;

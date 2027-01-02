@@ -1410,6 +1410,191 @@ PortRegistryStringType(
 
 
 static
+VOID
+NTAPI
+PortPoFxComponentActiveCondition(
+    _In_ PVOID Context,
+    _In_ ULONG Component)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Component);
+}
+
+static
+VOID
+NTAPI
+PortPoFxComponentIdleCondition(
+    _In_ PVOID Context,
+    _In_ ULONG Component)
+{
+    PFDO_DEVICE_EXTENSION DeviceExtension = Context;
+
+    if (DeviceExtension->PoFxHandle != NULL)
+        PoFxCompleteIdleCondition(DeviceExtension->PoFxHandle, Component);
+}
+
+static
+VOID
+NTAPI
+PortPoFxComponentIdleState(
+    _In_ PVOID Context,
+    _In_ ULONG Component,
+    _In_ ULONG State)
+{
+    PFDO_DEVICE_EXTENSION DeviceExtension = Context;
+
+    UNREFERENCED_PARAMETER(State);
+    if (DeviceExtension->PoFxHandle != NULL)
+        PoFxCompleteIdleState(DeviceExtension->PoFxHandle, Component);
+}
+
+static
+ULONG
+PortInitializePoFxPower(
+    _In_ PVOID HwDeviceExtension,
+    _In_opt_ PSTOR_ADDRESS Address,
+    _In_ PSTOR_POFX_DEVICE Device,
+    _Inout_opt_ PBOOLEAN D3ColdEnabled)
+{
+    PFDO_DEVICE_EXTENSION DeviceExtension;
+    PPO_FX_DEVICE_V2 PoFxDevice;
+    PPO_FX_COMPONENT_IDLE_STATE IdleStates;
+    POHANDLE PoFxHandle = NULL;
+    ULONG HeaderSize;
+    ULONG Offset;
+    ULONG Index;
+    ULONG StateIndex;
+    ULONG TotalStates = 0;
+    SIZE_T DeviceBytes;
+    SIZE_T StateBytes;
+    NTSTATUS RegStatus;
+
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return STOR_STATUS_INVALID_IRQL;
+
+    if (!HwDeviceExtension || !Device)
+        return STOR_STATUS_INVALID_PARAMETER;
+
+    /* TODO: support unit-level PoFx registration when Address is non-NULL */
+    if (Address != NULL)
+        return STOR_STATUS_NOT_IMPLEMENTED;
+
+    DeviceExtension = PortMiniportFdo(HwDeviceExtension);
+    if (!DeviceExtension || !DeviceExtension->PhysicalDevice)
+        return STOR_STATUS_UNSUCCESSFUL;
+
+    if (DeviceExtension->PoFxHandle != NULL)
+        return STOR_STATUS_UNSUCCESSFUL;
+
+    switch (Device->Version)
+    {
+        case STOR_POFX_DEVICE_VERSION_V1:
+            HeaderSize = FIELD_OFFSET(STOR_POFX_DEVICE, Components);
+            break;
+        case STOR_POFX_DEVICE_VERSION_V2:
+            HeaderSize = STOR_POFX_DEVICE_V2_SIZE;
+            break;
+        case STOR_POFX_DEVICE_VERSION_V3:
+            HeaderSize = STOR_POFX_DEVICE_V3_SIZE;
+            break;
+        default:
+            return STOR_STATUS_INVALID_PARAMETER;
+    }
+
+    if (Device->Size < HeaderSize || Device->ComponentCount == 0)
+        return STOR_STATUS_INVALID_PARAMETER;
+
+    Offset = HeaderSize;
+    for (Index = 0; Index < Device->ComponentCount; Index++)
+    {
+        const STOR_POFX_COMPONENT *Component;
+        ULONG CompHeaderSize;
+
+        if (Device->Size - Offset < sizeof(ULONG) * 2)
+            return STOR_STATUS_INVALID_PARAMETER;
+        Component = (const STOR_POFX_COMPONENT *)((const UCHAR *)Device + Offset);
+        switch (Component->Version)
+        {
+            case STOR_POFX_COMPONENT_VERSION_V1:
+                CompHeaderSize = STOR_POFX_COMPONENT_SIZE;
+                break;
+            case STOR_POFX_COMPONENT_VERSION_V2:
+                CompHeaderSize = STOR_POFX_COMPONENT_V2_SIZE;
+                break;
+            default:
+                return STOR_STATUS_INVALID_PARAMETER;
+        }
+        if (Component->Size < CompHeaderSize || Device->Size - Offset < Component->Size)
+            return STOR_STATUS_INVALID_PARAMETER;
+        if (Component->FStateCount == 0 || Component->DeepestWakeableFState >= Component->FStateCount)
+            return STOR_STATUS_INVALID_PARAMETER;
+        if (Component->FStateCount > (Component->Size - CompHeaderSize) / sizeof(STOR_POFX_COMPONENT_IDLE_STATE))
+            return STOR_STATUS_INVALID_PARAMETER;
+        if (Component->FStateCount > MAXULONG - TotalStates)
+            return STOR_STATUS_INVALID_PARAMETER;
+        TotalStates += Component->FStateCount;
+        Offset += Component->Size;
+    }
+
+    DeviceBytes = FIELD_OFFSET(PO_FX_DEVICE_V2, Components);
+    if (Device->ComponentCount > (MAXSIZE_T - DeviceBytes) / sizeof(PO_FX_COMPONENT_V2))
+        return STOR_STATUS_INSUFFICIENT_RESOURCES;
+    DeviceBytes += Device->ComponentCount * sizeof(PO_FX_COMPONENT_V2);
+
+    if (TotalStates > (MAXSIZE_T - DeviceBytes) / sizeof(PO_FX_COMPONENT_IDLE_STATE))
+        return STOR_STATUS_INSUFFICIENT_RESOURCES;
+    StateBytes = TotalStates * sizeof(PO_FX_COMPONENT_IDLE_STATE);
+
+    PoFxDevice = ExAllocatePoolZero(NonPagedPool, DeviceBytes + StateBytes, TAG_POFX);
+    if (PoFxDevice == NULL)
+        return STOR_STATUS_INSUFFICIENT_RESOURCES;
+
+    PoFxDevice->Version = PO_FX_VERSION_V2;
+    PoFxDevice->ComponentActiveConditionCallback = PortPoFxComponentActiveCondition;
+    PoFxDevice->ComponentIdleConditionCallback = PortPoFxComponentIdleCondition;
+    PoFxDevice->ComponentIdleStateCallback = PortPoFxComponentIdleState;
+    PoFxDevice->DeviceContext = DeviceExtension;
+    PoFxDevice->ComponentCount = Device->ComponentCount;
+
+    IdleStates = (PPO_FX_COMPONENT_IDLE_STATE)((PUCHAR)PoFxDevice + DeviceBytes);
+    Offset = HeaderSize;
+    for (Index = 0; Index < Device->ComponentCount; Index++)
+    {
+        const STOR_POFX_COMPONENT *Component = (const STOR_POFX_COMPONENT *)((const UCHAR *)Device + Offset);
+        ULONG CompHeaderSize = (Component->Version == STOR_POFX_COMPONENT_VERSION_V2)
+                                   ? STOR_POFX_COMPONENT_V2_SIZE
+                                   : STOR_POFX_COMPONENT_SIZE;
+        const STOR_POFX_COMPONENT_IDLE_STATE *SrcStates =
+            (const STOR_POFX_COMPONENT_IDLE_STATE *)((const UCHAR *)Component + CompHeaderSize);
+        PPO_FX_COMPONENT_V2 Dst = &PoFxDevice->Components[Index];
+
+        Dst->Id = Component->Id;
+        Dst->DeepestWakeableIdleState = Component->DeepestWakeableFState;
+        Dst->IdleStateCount = Component->FStateCount;
+        Dst->IdleStates = IdleStates;
+        for (StateIndex = 0; StateIndex < Component->FStateCount; StateIndex++)
+        {
+            IdleStates[StateIndex].TransitionLatency = SrcStates[StateIndex].TransitionLatency;
+            IdleStates[StateIndex].ResidencyRequirement = SrcStates[StateIndex].ResidencyRequirement;
+            IdleStates[StateIndex].NominalPower = SrcStates[StateIndex].NominalPower;
+        }
+        IdleStates += Component->FStateCount;
+        Offset += Component->Size;
+    }
+
+    RegStatus = PoFxRegisterDevice(DeviceExtension->PhysicalDevice, (PPO_FX_DEVICE)PoFxDevice, &PoFxHandle);
+    ExFreePoolWithTag(PoFxDevice, TAG_POFX);
+    if (!NT_SUCCESS(RegStatus) || PoFxHandle == NULL)
+        return STOR_STATUS_UNSUCCESSFUL;
+
+    DeviceExtension->PoFxHandle = PoFxHandle;
+    PoFxStartDevicePowerManagement(PoFxHandle);
+    if (D3ColdEnabled != NULL)
+        *D3ColdEnabled = FALSE;
+    return STOR_STATUS_SUCCESS;
+}
+
+static
 NTSTATUS
 PortRegistryValueName(
     _In_ PUCHAR ValueName,
@@ -2900,7 +3085,313 @@ StorPortExtendedFunction(
             break;
         }
 
-        /* TODO: ExtFunctionInitializePoFxPower and the other PoFx functions (runtime power management); miniports get STOR_STATUS_NOT_IMPLEMENTED */
+        case ExtFunctionInitializeSListHead:
+        {
+            PSLIST_HEADER SListHead = va_arg(Args, PSLIST_HEADER);
+
+            if (!SListHead)
+            {
+                Status = STOR_STATUS_INVALID_PARAMETER;
+                break;
+            }
+            InitializeSListHead(SListHead);
+            Status = STOR_STATUS_SUCCESS;
+            break;
+        }
+
+        case ExtFunctionInterlockedFlushSList:
+        {
+            PSLIST_HEADER SListHead = va_arg(Args, PSLIST_HEADER);
+            PSLIST_ENTRY *Result = va_arg(Args, PSLIST_ENTRY *);
+
+            if (!SListHead || !Result)
+            {
+                Status = STOR_STATUS_INVALID_PARAMETER;
+                break;
+            }
+            *Result = InterlockedFlushSList(SListHead);
+            Status = STOR_STATUS_SUCCESS;
+            break;
+        }
+
+        case ExtFunctionInterlockedPopEntrySList:
+        {
+            PSLIST_HEADER SListHead = va_arg(Args, PSLIST_HEADER);
+            PSLIST_ENTRY *Result = va_arg(Args, PSLIST_ENTRY *);
+
+            if (!SListHead || !Result)
+            {
+                Status = STOR_STATUS_INVALID_PARAMETER;
+                break;
+            }
+            *Result = InterlockedPopEntrySList(SListHead);
+            Status = STOR_STATUS_SUCCESS;
+            break;
+        }
+
+        case ExtFunctionInterlockedPushEntrySList:
+        {
+            PSLIST_HEADER SListHead = va_arg(Args, PSLIST_HEADER);
+            PSLIST_ENTRY SListEntry = va_arg(Args, PSLIST_ENTRY);
+            PSLIST_ENTRY *Result = va_arg(Args, PSLIST_ENTRY *);
+
+            if (!SListHead || !SListEntry || !Result)
+            {
+                Status = STOR_STATUS_INVALID_PARAMETER;
+                break;
+            }
+            *Result = InterlockedPushEntrySList(SListHead, SListEntry);
+            Status = STOR_STATUS_SUCCESS;
+            break;
+        }
+
+        case ExtFunctionQueryDepthSList:
+        {
+            PSLIST_HEADER SListHead = va_arg(Args, PSLIST_HEADER);
+            PSHORT Result = va_arg(Args, PSHORT);
+
+            if (!SListHead || !Result)
+            {
+                Status = STOR_STATUS_INVALID_PARAMETER;
+                break;
+            }
+            *Result = (SHORT)ExQueryDepthSList(SListHead);
+            Status = STOR_STATUS_SUCCESS;
+            break;
+        }
+
+        case ExtFunctionInitializePoFxPower:
+        {
+            PSTOR_ADDRESS Address = va_arg(Args, PSTOR_ADDRESS);
+            PSTOR_POFX_DEVICE Device = va_arg(Args, PSTOR_POFX_DEVICE);
+            PBOOLEAN D3ColdEnabled = va_arg(Args, PBOOLEAN);
+
+            Status = PortInitializePoFxPower(HwDeviceExtension, Address, Device, D3ColdEnabled);
+            break;
+        }
+
+        case ExtFunctionPoFxSetComponentLatency:
+        {
+            PSTOR_ADDRESS Address = va_arg(Args, PSTOR_ADDRESS);
+            ULONG Component = va_arg(Args, ULONG);
+            ULONGLONG Latency = va_arg(Args, ULONGLONG);
+            PFDO_DEVICE_EXTENSION DeviceExtension;
+
+            if (!HwDeviceExtension)
+            {
+                Status = STOR_STATUS_INVALID_PARAMETER;
+                break;
+            }
+            if (Address != NULL)
+            {
+                Status = STOR_STATUS_NOT_IMPLEMENTED;
+                break;
+            }
+            DeviceExtension = PortMiniportFdo(HwDeviceExtension);
+            if (!DeviceExtension || DeviceExtension->PoFxHandle == NULL)
+            {
+                Status = STOR_STATUS_UNSUCCESSFUL;
+                break;
+            }
+            PoFxSetComponentLatency(DeviceExtension->PoFxHandle, Component, Latency);
+            Status = STOR_STATUS_SUCCESS;
+            break;
+        }
+
+        case ExtFunctionPoFxSetComponentResidency:
+        {
+            PSTOR_ADDRESS Address = va_arg(Args, PSTOR_ADDRESS);
+            ULONG Component = va_arg(Args, ULONG);
+            ULONGLONG Residency = va_arg(Args, ULONGLONG);
+            PFDO_DEVICE_EXTENSION DeviceExtension;
+
+            if (!HwDeviceExtension)
+            {
+                Status = STOR_STATUS_INVALID_PARAMETER;
+                break;
+            }
+            if (Address != NULL)
+            {
+                Status = STOR_STATUS_NOT_IMPLEMENTED;
+                break;
+            }
+            DeviceExtension = PortMiniportFdo(HwDeviceExtension);
+            if (!DeviceExtension || DeviceExtension->PoFxHandle == NULL)
+            {
+                Status = STOR_STATUS_UNSUCCESSFUL;
+                break;
+            }
+            PoFxSetComponentResidency(DeviceExtension->PoFxHandle, Component, Residency);
+            Status = STOR_STATUS_SUCCESS;
+            break;
+        }
+
+        case ExtFunctionPoFxSetPerfState:
+        case ExtFunctionMiniportEtwEvent2:
+        case ExtFunctionMiniportEtwEvent4:
+        case ExtFunctionMiniportEtwEvent8:
+        case ExtFunctionMiniportTelemetry:
+        case ExtFunctionMiniportTelemetryEx:
+        case ExtFunctionMiniportChannelEtwEvent2:
+        case ExtFunctionMiniportChannelEtwEvent4:
+        case ExtFunctionMiniportChannelEtwEvent8:
+        {
+            /* TODO: implement PoFx perf states and ETW/telemetry emission */
+            Status = STOR_STATUS_SUCCESS;
+            break;
+        }
+
+        case ExtFunctionInitializeRpmb:
+        {
+            PSTOR_ADDRESS StorAddress = va_arg(Args, PSTOR_ADDRESS);
+            PVOID RpmbCapabilities = va_arg(Args, PVOID);
+
+            UNREFERENCED_PARAMETER(StorAddress);
+            if (!HwDeviceExtension || !RpmbCapabilities)
+            {
+                Status = STOR_STATUS_INVALID_PARAMETER;
+                break;
+            }
+            /* TODO: implement RPMB IOCTLs */
+            Status = STOR_STATUS_SUCCESS;
+            break;
+        }
+
+        case ExtFunctionRegistryReadAdapterKey:
+        {
+            PUCHAR SubKeyName = va_arg(Args, PUCHAR);
+            PUCHAR ValueName = va_arg(Args, PUCHAR);
+            ULONG ValueType = va_arg(Args, ULONG);
+            PVOID *ValueData = va_arg(Args, PVOID *);
+            PULONG ValueDataLength = va_arg(Args, PULONG);
+            PFDO_DEVICE_EXTENSION DeviceExtension;
+            HANDLE DeviceKey = NULL;
+            HANDLE TargetKey = NULL;
+            UNICODE_STRING SubKeyU = { 0 };
+            UNICODE_STRING ValueNameU = { 0 };
+            PKEY_VALUE_PARTIAL_INFORMATION Information = NULL;
+            OBJECT_ATTRIBUTES ObjectAttributes;
+            ULONG Size = 0;
+            NTSTATUS RegStatus;
+
+            if (!HwDeviceExtension || !ValueName || !ValueData || !*ValueData || !ValueDataLength)
+            {
+                Status = STOR_STATUS_INVALID_PARAMETER;
+                break;
+            }
+            if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+            {
+                Status = STOR_STATUS_INVALID_IRQL;
+                break;
+            }
+
+            DeviceExtension = PortMiniportFdo(HwDeviceExtension);
+            if (!DeviceExtension || !DeviceExtension->PhysicalDevice)
+            {
+                Status = STOR_STATUS_UNSUCCESSFUL;
+                break;
+            }
+
+            RegStatus = PortRegistryValueName(ValueName, &ValueNameU);
+            if (!NT_SUCCESS(RegStatus))
+            {
+                Status = STOR_STATUS_INVALID_PARAMETER;
+                break;
+            }
+
+            RegStatus = IoOpenDeviceRegistryKey(DeviceExtension->PhysicalDevice,
+                                                PLUGPLAY_REGKEY_DEVICE,
+                                                KEY_READ,
+                                                &DeviceKey);
+            if (NT_SUCCESS(RegStatus))
+            {
+                if (SubKeyName != NULL && SubKeyName[0] != ANSI_NULL)
+                {
+                    RegStatus = PortRegistryValueName(SubKeyName, &SubKeyU);
+                    if (NT_SUCCESS(RegStatus))
+                    {
+                        InitializeObjectAttributes(&ObjectAttributes,
+                                                   &SubKeyU,
+                                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                                                   DeviceKey,
+                                                   NULL);
+                        RegStatus = ZwOpenKey(&TargetKey, KEY_READ, &ObjectAttributes);
+                    }
+                }
+                else
+                {
+                    TargetKey = DeviceKey;
+                    DeviceKey = NULL;
+                }
+            }
+
+            if (NT_SUCCESS(RegStatus))
+            {
+                RegStatus = ZwQueryValueKey(TargetKey,
+                                            &ValueNameU,
+                                            KeyValuePartialInformation,
+                                            NULL,
+                                            0,
+                                            &Size);
+                if (RegStatus == STATUS_BUFFER_TOO_SMALL || RegStatus == STATUS_BUFFER_OVERFLOW)
+                {
+                    Information = ExAllocatePoolWithTag(PagedPool, Size, TAG_REGISTRY_BUFFER);
+                    if (Information != NULL)
+                    {
+                        RegStatus = ZwQueryValueKey(TargetKey,
+                                                    &ValueNameU,
+                                                    KeyValuePartialInformation,
+                                                    Information,
+                                                    Size,
+                                                    &Size);
+                    }
+                    else
+                    {
+                        RegStatus = STATUS_INSUFFICIENT_RESOURCES;
+                    }
+                }
+            }
+
+            if (NT_SUCCESS(RegStatus) && Information != NULL)
+            {
+                if (ValueType != REG_NONE && Information->Type != ValueType)
+                {
+                    Status = STOR_STATUS_UNSUCCESSFUL;
+                }
+                else if (Information->DataLength > *ValueDataLength)
+                {
+                    *ValueDataLength = Information->DataLength;
+                    Status = STOR_STATUS_BUFFER_TOO_SMALL;
+                }
+                else
+                {
+                    RtlCopyMemory(*ValueData, Information->Data, Information->DataLength);
+                    *ValueDataLength = Information->DataLength;
+                    Status = STOR_STATUS_SUCCESS;
+                }
+            }
+            else if (RegStatus == STATUS_INSUFFICIENT_RESOURCES)
+            {
+                Status = STOR_STATUS_INSUFFICIENT_RESOURCES;
+            }
+            else
+            {
+                Status = STOR_STATUS_UNSUCCESSFUL;
+            }
+
+            if (Information != NULL)
+                ExFreePoolWithTag(Information, TAG_REGISTRY_BUFFER);
+            if (TargetKey != NULL)
+                ZwClose(TargetKey);
+            if (DeviceKey != NULL)
+                ZwClose(DeviceKey);
+            if (SubKeyU.Buffer != NULL)
+                RtlFreeUnicodeString(&SubKeyU);
+            if (ValueNameU.Buffer != NULL)
+                RtlFreeUnicodeString(&ValueNameU);
+            break;
+        }
+
         default:
             DPRINT1("StorPortExtendedFunction(%d %p ...) not supported\n",
                     FunctionCode, HwDeviceExtension);

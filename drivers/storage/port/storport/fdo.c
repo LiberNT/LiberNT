@@ -2448,6 +2448,12 @@ PortFdoRemoveDevice(
     DeviceExtension->PnpState = dsRemoved;
     PortFdoReleaseRequests(DeviceExtension, STATUS_NO_SUCH_DEVICE);
     PortFdoReleaseAdapter(DeviceExtension);
+    if (DeviceExtension->PoFxHandle != NULL)
+    {
+        POHANDLE PoFxHandle = InterlockedExchangePointer((PVOID *)&DeviceExtension->PoFxHandle, NULL);
+        if (PoFxHandle != NULL)
+            PoFxUnregisterDevice(PoFxHandle);
+    }
     RegistryBuffer = InterlockedExchangePointer(&DeviceExtension->RegistryBuffer, NULL);
     if (RegistryBuffer != NULL)
         ExFreePoolWithTag(RegistryBuffer, TAG_REGISTRY_BUFFER);

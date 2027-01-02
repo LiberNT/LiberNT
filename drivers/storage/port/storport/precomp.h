@@ -45,6 +45,7 @@
 #define TAG_RESET_REQUEST   'RRtS'
 #define TAG_LU_EXTENSION    'ULtS'
 #define TAG_REGISTRY_BUFFER 'BRtS'
+#define TAG_POFX            'xFoP'
 
 /* Each SRB extension must be contiguous for the device, the whole pool need not be */
 #define PORT_SRB_EXTENSION_BLOCK (4 * 1024 * 1024)
@@ -91,7 +92,8 @@ typedef struct _DRIVER_OBJECT_EXTENSION
 typedef struct _MINIPORT_DEVICE_EXTENSION
 {
     struct _MINIPORT *Miniport;
-    UCHAR HwDeviceExtension[0];
+    /* Keep HwDeviceExtension 16-byte aligned for SLIST_HEADER and cmpxchg16b. */
+    DECLSPEC_ALIGN(16) UCHAR HwDeviceExtension[0];
 } MINIPORT_DEVICE_EXTENSION, *PMINIPORT_DEVICE_EXTENSION;
 
 typedef struct _MINIPORT
@@ -244,6 +246,7 @@ typedef struct _FDO_DEVICE_EXTENSION
     KEVENT RequestsDrained;
     DEVICE_POWER_STATE DevicePowerState;
     SYSTEM_POWER_STATE SystemPowerState;
+    POHANDLE PoFxHandle;
     PORT_USAGE_COUNTS Usage;
 
     KSPIN_LOCK ActiveLock;
