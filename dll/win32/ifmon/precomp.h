@@ -50,4 +50,7 @@ DWORD
 WINAPI
 RegisterWlanHelper(VOID);
 
+DWORD
+ShowIpInterfaces(ADDRESS_FAMILY Family, LPWSTR *argv, DWORD dwCurrentIndex, DWORD dwArgCount);
+
 #endif /* PRECOMP_H */
