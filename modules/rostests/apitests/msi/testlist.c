@@ -19,6 +19,7 @@ extern void func_shareddll(void);
 extern void func_targetdir(void);
 extern void func_textcolor(void);
 extern void func_uiphase(void);
+extern void func_upgradereboot(void);
 
 const struct test winetest_testlist[] =
 {
@@ -40,5 +41,6 @@ const struct test winetest_testlist[] =
     { "targetdir", func_targetdir },
     { "textcolor", func_textcolor },
     { "uiphase", func_uiphase },
+    { "upgradereboot", func_upgradereboot },
     { 0, 0 }
 };

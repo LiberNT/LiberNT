@@ -7846,7 +7846,9 @@ static UINT ITERATE_RemoveExistingProducts( MSIRECORD *rec, LPVOID param )
     MSIPACKAGE *package = param;
     const WCHAR *property = MSI_RecordGetString( rec, 7 );
     int attrs = MSI_RecordGetInteger( rec, 5 );
-    UINT len = ARRAY_SIZE( L"msiexec /qn /i %s REMOVE=%s" );
+    static const WCHAR format[] = L"msiexec /qn /i %s REMOVE=%s REBOOT=ReallySuppress";
+    UINT len = ARRAY_SIZE( format );
+    DWORD exit_code;
     WCHAR *product, *features, *cmd;
     STARTUPINFOW si;
     PROCESS_INFORMATION info;
@@ -7869,7 +7871,7 @@ static UINT ITERATE_RemoveExistingProducts( MSIRECORD *rec, LPVOID param )
         free( features );
         return ERROR_OUTOFMEMORY;
     }
-    swprintf( cmd, len, L"msiexec /qn /i %s REMOVE=%s", product, features ? features : L"ALL" );
+    swprintf( cmd, len, format, product, features ? features : L"ALL" );
     free( product );
     free( features );
 
@@ -7880,6 +7882,8 @@ static UINT ITERATE_RemoveExistingProducts( MSIRECORD *rec, LPVOID param )
     CloseHandle( info.hThread );
 
     WaitForSingleObject( info.hProcess, INFINITE );
+    if (GetExitCodeProcess( info.hProcess, &exit_code ) && exit_code == ERROR_SUCCESS_REBOOT_REQUIRED)
+        package->need_reboot_at_end = 1;
     CloseHandle( info.hProcess );
     return ERROR_SUCCESS;
 }

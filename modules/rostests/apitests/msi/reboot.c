@@ -35,7 +35,7 @@ static const PCWSTR Schedule[] =
     NULL
 };
 
-static const PCWSTR Force[] =
+static const PCWSTR Feature[] =
 {
     L"CREATE TABLE `Directory` (`Directory` CHAR(72) NOT NULL, `Directory_Parent` CHAR(72), `DefaultDir` CHAR(255) NOT NULL LOCALIZABLE PRIMARY KEY `Directory`)",
     L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('TARGETDIR', '', 'SourceDir')",
@@ -45,6 +45,11 @@ static const PCWSTR Force[] =
     L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('c', '', 'TARGETDIR', 0, '', '')",
     L"CREATE TABLE `FeatureComponents` (`Feature_` CHAR(38) NOT NULL, `Component_` CHAR(72) NOT NULL PRIMARY KEY `Feature_`, `Component_`)",
     L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('f', 'c')",
+    NULL
+};
+
+static const PCWSTR Force[] =
+{
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostInitialize', 100)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('FileCost', 200)",
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostFinalize', 300)",
@@ -79,7 +84,8 @@ static BOOL run_queries(MSIHANDLE db, const PCWSTR *queries)
     return TRUE;
 }
 
-static BOOL create_package(PCWSTR path, const PCWSTR *sequence, PCWSTR product)
+static BOOL build_package(PCWSTR path, PCWSTR product, PCWSTR revision, const PCWSTR *setup,
+                          const PCWSTR *sequence, const PCWSTR *extra)
 {
     WCHAR query[128];
     PCWSTR queries[] = { query, NULL };
@@ -91,13 +97,15 @@ static BOOL create_package(PCWSTR path, const PCWSTR *sequence, PCWSTR product)
     DeleteFileW(path);
     if (MsiOpenDatabaseW(path, (LPCWSTR)MSIDBOPEN_CREATE, &db) != ERROR_SUCCESS)
         return FALSE;
-    res = run_queries(db, Base) && run_queries(db, queries) && run_queries(db, sequence);
+    res = run_queries(db, Base) && run_queries(db, queries);
+    if (res && setup)
+        res = run_queries(db, setup);
+    res = res && run_queries(db, sequence) && (!extra || run_queries(db, extra));
 
     if (res && MsiGetSummaryInformationW(db, NULL, 5, &summary) == ERROR_SUCCESS)
     {
         res = MsiSummaryInfoSetPropertyW(summary, PID_TEMPLATE, VT_LPSTR, 0, NULL, L"Intel;1033") == ERROR_SUCCESS &&
-              MsiSummaryInfoSetPropertyW(summary, PID_REVNUMBER, VT_LPSTR, 0, NULL,
-                                         L"{0E1F4B2C-5A63-4C8D-B7E9-3D2A6F1C8B42}") == ERROR_SUCCESS &&
+              MsiSummaryInfoSetPropertyW(summary, PID_REVNUMBER, VT_LPSTR, 0, NULL, revision) == ERROR_SUCCESS &&
               MsiSummaryInfoSetPropertyW(summary, PID_PAGECOUNT, VT_I4, 200, NULL, NULL) == ERROR_SUCCESS &&
               MsiSummaryInfoSetPropertyW(summary, PID_WORDCOUNT, VT_I4, 2, NULL, NULL) == ERROR_SUCCESS &&
               MsiSummaryInfoPersist(summary) == ERROR_SUCCESS;
@@ -111,6 +119,11 @@ static BOOL create_package(PCWSTR path, const PCWSTR *sequence, PCWSTR product)
     res = res && MsiDatabaseCommit(db) == ERROR_SUCCESS;
     MsiCloseHandle(db);
     return res;
+}
+
+static BOOL create_package(PCWSTR path, const PCWSTR *sequence, PCWSTR product, const PCWSTR *setup)
+{
+    return build_package(path, product, L"{0E1F4B2C-5A63-4C8D-B7E9-3D2A6F1C8B42}", setup, sequence, NULL);
 }
 
 static INT CALLBACK ui_handler(LPVOID context, UINT type, MSIHANDLE record)
@@ -242,11 +255,12 @@ START_TEST(reboot)
     GetTempPathW(ARRAYSIZE(temp), temp);
     StringCbPrintfW(plain, sizeof(plain), L"%lsmsi_reboot_plain.msi", temp);
     StringCbPrintfW(schedule, sizeof(schedule), L"%lsmsi_reboot_schedule.msi", temp);
-    created = create_package(plain, Plain, Products[0]) && create_package(schedule, Schedule, Products[0]);
+    created = create_package(plain, Plain, Products[0], NULL) &&
+              create_package(schedule, Schedule, Products[0], NULL);
     for (i = 0; i < ARRAYSIZE(force); i++)
     {
         StringCbPrintfW(force[i], sizeof(force[i]), L"%lsmsi_reboot_force%u.msi", temp, i);
-        created = created && create_package(force[i], Force, Products[i + 1]);
+        created = created && create_package(force[i], Force, Products[i + 1], Feature);
     }
     if (!created)
     {
@@ -301,4 +315,139 @@ cleanup:
     DeleteFileW(schedule);
     for (i = 0; i < ARRAYSIZE(force); i++)
         DeleteFileW(force[i]);
+}
+
+static const PCWSTR UpgradeBase[] =
+{
+    L"CREATE TABLE `Media` (`DiskId` SHORT NOT NULL, `LastSequence` LONG NOT NULL, `DiskPrompt` CHAR(64), `Cabinet` CHAR(255), `VolumeLabel` CHAR(32), `Source` CHAR(72) PRIMARY KEY `DiskId`)",
+    L"INSERT INTO `Media` (`DiskId`, `LastSequence`) VALUES (1, 0)",
+    L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('UpgradeCode', '{88CA1629-505B-4B01-AC56-2977C2EE2818}')",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostInitialize', 100)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('FileCost', 200)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostFinalize', 300)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallValidate', 400)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallInitialize', 500)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('ProcessComponents', 550)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('RegisterProduct', 600)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('PublishFeatures', 650)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('PublishProduct', 700)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallFinalize', 800)",
+    NULL
+};
+
+static const PCWSTR Replacement[] =
+{
+    L"UPDATE `Property` SET `Value` = '2.0.0' WHERE `Property` = 'ProductVersion'",
+    L"CREATE TABLE `Upgrade` (`UpgradeCode` CHAR(38) NOT NULL, `VersionMin` CHAR(20), `VersionMax` CHAR(20), "
+    L"`Language` CHAR(255), `Attributes` LONG NOT NULL, `Remove` CHAR(255), `ActionProperty` CHAR(72) NOT NULL "
+    L"PRIMARY KEY `UpgradeCode`, `VersionMin`, `VersionMax`, `Language`, `Attributes`)",
+    L"INSERT INTO `Upgrade` (`UpgradeCode`, `VersionMax`, `Attributes`, `ActionProperty`) "
+    L"VALUES ('{88CA1629-505B-4B01-AC56-2977C2EE2818}', '2.0.0', 0, 'OLDPRODUCTS')",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('FindRelatedProducts', 'NOT Installed', 50)",
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('RemoveExistingProducts', 'OLDPRODUCTS', 450)",
+    NULL
+};
+
+static INT CALLBACK upgrade_action(LPVOID context, UINT type, MSIHANDLE record)
+{
+    WCHAR action[64];
+    DWORD size = ARRAYSIZE(action);
+
+    if ((type & 0xff000000) == INSTALLMESSAGE_ACTIONSTART &&
+        MsiRecordGetStringW(record, 1, action, &size) == ERROR_SUCCESS &&
+        !lstrcmpW(action, L"RemoveExistingProducts"))
+        *(BOOL *)context = TRUE;
+    return 0;
+}
+
+static void test_upgrade(PCWSTR first, PCWSTR next, BOOL schedule)
+{
+    static const PCWSTR OldProduct = L"{13881FC0-25AE-4303-B105-2642CC9A6DF5}";
+    static const PCWSTR NewProduct = L"{77C48C29-160D-4792-A44E-DC4340FD03FB}";
+    /* Windows does not copy the parent REBOOT property into the nested uninstall.
+     * Suppress automatic restarts in the original package as well. */
+    static const PCWSTR RequestRestart[] =
+    {
+        L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('REBOOT', 'ReallySuppress')",
+        L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) "
+        L"VALUES ('ScheduleReboot', 'REMOVE AND REBOOT = \"ReallySuppress\"', 750)",
+        NULL
+    };
+    /* The control never schedules a restart and has no REBOOT default. On
+     * LiberNT require the nested msiexec to supply it or leave the old
+     * product installed. Windows handles nested removal internally. */
+    static const PCWSTR RequireSuppression[] =
+    {
+        L"CREATE TABLE `LaunchCondition` (`Condition` CHAR(255) NOT NULL, `Description` CHAR(255) NOT NULL PRIMARY KEY `Condition`)",
+        L"INSERT INTO `LaunchCondition` (`Condition`, `Description`) "
+        L"VALUES ('REBOOT = \"ReallySuppress\"', 'Expected restart suppression during removal')",
+        L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('LaunchConditions', 'REMOVE', 50)",
+        NULL
+    };
+    const PCWSTR *extra = schedule ? RequestRestart : (is_reactos() ? RequireSuppression : NULL);
+    UINT r;
+
+    if (MsiQueryProductStateW(OldProduct) != INSTALLSTATE_UNKNOWN ||
+        MsiQueryProductStateW(NewProduct) != INSTALLSTATE_UNKNOWN)
+    {
+        skip("Upgrade test products already installed\n");
+        return;
+    }
+    if (!build_package(first, OldProduct, schedule ? L"{7089967B-C977-44DA-A28C-7AE1FA1FA69F}" :
+                                                    L"{3054F003-465C-44B9-A18F-89679A94B376}",
+                       Feature, UpgradeBase, extra) ||
+        !build_package(next, NewProduct, L"{2FE7A9D0-2CD0-42D5-8D27-2B48CE01A71D}",
+                       Feature, UpgradeBase, Replacement))
+    {
+        ok(FALSE, "Could not create the upgrade packages\n");
+        return;
+    }
+    r = MsiInstallProductW(first, L"REBOOT=ReallySuppress");
+    ok(r == ERROR_SUCCESS, "Original install returned %u\n", r);
+    if (r == ERROR_SUCCESS)
+    {
+        BOOL removed = FALSE;
+
+        ok(MsiQueryProductStateW(OldProduct) == INSTALLSTATE_DEFAULT, "Missing original product\n");
+        MsiSetExternalUIRecord(upgrade_action, INSTALLLOGMODE_ACTIONSTART, &removed, NULL);
+        r = MsiInstallProductW(next, L"REBOOT=ReallySuppress");
+        MsiSetExternalUIRecord(NULL, 0, NULL, NULL);
+        ok(removed, "RemoveExistingProducts did not start, schedule %d\n", schedule);
+        ok(r == (schedule ? ERROR_SUCCESS_REBOOT_REQUIRED : ERROR_SUCCESS),
+           "ScheduleReboot %d, upgrade returned %u\n", schedule, r);
+        ok(MsiQueryProductStateW(OldProduct) == INSTALLSTATE_UNKNOWN, "Original product remains after removal, schedule %d\n", schedule);
+        ok(MsiQueryProductStateW(NewProduct) == INSTALLSTATE_DEFAULT, "Missing replacement product\n");
+    }
+    if (MsiQueryProductStateW(NewProduct) != INSTALLSTATE_UNKNOWN)
+        MsiInstallProductW(next, L"REMOVE=ALL REBOOT=ReallySuppress");
+    if (MsiQueryProductStateW(OldProduct) != INSTALLSTATE_UNKNOWN)
+        MsiInstallProductW(first, L"REMOVE=ALL REBOOT=ReallySuppress");
+    ok(MsiQueryProductStateW(OldProduct) == INSTALLSTATE_UNKNOWN, "Original cleanup failed\n");
+    ok(MsiQueryProductStateW(NewProduct) == INSTALLSTATE_UNKNOWN, "Replacement cleanup failed\n");
+}
+
+START_TEST(upgradereboot)
+{
+    WCHAR temp[MAX_PATH], dir[MAX_PATH], first[MAX_PATH], next[MAX_PATH];
+    INSTALLUILEVEL ui;
+
+    if (!GetTempPathW(ARRAYSIZE(temp), temp) || !GetTempFileNameW(temp, L"msi", 0, dir) ||
+        !DeleteFileW(dir) || !CreateDirectoryW(dir, NULL))
+    {
+        skip("Cannot create temporary directory\n");
+        return;
+    }
+    if (SUCCEEDED(StringCbPrintfW(first, sizeof(first), L"%ls\\old.msi", dir)) &&
+        SUCCEEDED(StringCbPrintfW(next, sizeof(next), L"%ls\\new.msi", dir)))
+    {
+        ui = MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+        test_upgrade(first, next, FALSE);
+        test_upgrade(first, next, TRUE);
+        MsiSetInternalUI(ui, NULL);
+        DeleteFileW(first);
+        DeleteFileW(next);
+    }
+    else
+        skip("Temporary path too long\n");
+    RemoveDirectoryW(dir);
 }
