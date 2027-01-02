@@ -142,6 +142,7 @@ extern void func_TraceEnable(void);
 extern void func_TraceQueryInformation(void);
 extern void func_CredProtect(void);
 extern void func_SddlNullAcl(void);
+extern void func_SddlObjectAce(void);
 extern void func_SetSecurityInfoKey(void);
 extern void func_TokenRegLsaAppMgmt(void);
 const struct test winetest_testlist[] =
@@ -285,6 +286,7 @@ const struct test winetest_testlist[] =
     { "TraceQueryInformation", func_TraceQueryInformation },
     { "CredProtect", func_CredProtect },
     { "SddlNullAcl", func_SddlNullAcl },
+    { "SddlObjectAce", func_SddlObjectAce },
     { "SetSecurityInfoKey", func_SetSecurityInfoKey },
     { "TokenRegLsaAppMgmt", func_TokenRegLsaAppMgmt },
     { 0, 0 }
