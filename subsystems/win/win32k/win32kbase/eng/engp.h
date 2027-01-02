@@ -22,6 +22,11 @@
 #define W32K_TAG_SURFACE 'bK3W'
 #define W32K_TAG_ENGINE 'eK3W'
 
+/* The display of a session that does not own the console has no display device */
+#define W32K_STUB_DISPLAY_DRIVER L"StubDisp"
+#define W32K_STUB_DISPLAY_NAME L"WinDisc"
+#define W32kIsStubDisplay(Pdev) ((Pdev)->Device == NULL)
+
 /* How long the desktop waits for a monitor to come back when the last one it was on went away */
 #define W32K_UNPLUGGED_WAIT_MS 500
 
@@ -61,6 +66,8 @@ BOOLEAN W32kSetSourceOnDesktop(_In_ PW32K_PDEV Pdev, _In_ BOOLEAN OnDesktop);
 BOOLEAN W32kSourceHasMonitor(_In_ PW32K_PDEV Pdev);
 BOOLEAN W32kQueryDriverMode(_In_ PW32K_PDEV Pdev, _Inout_ PDEVMODEW Mode);
 
+BOOL APIENTRY W32kStubEnableDriver(_In_ ULONG iEngineVersion, _In_ ULONG cj, _Inout_updates_bytes_(cj) DRVENABLEDATA *pded);
+NTSTATUS W32kDisplayName(_In_ PW32K_PDEV Pdev, _Out_writes_(CCHDEVICENAME) PWCHAR Name);
 ULONG W32kQueryDisplayPdevs(_Out_writes_to_(Count, return) PW32K_PDEV *Pdevs, _In_ ULONG Count);
 PW32K_PDEV W32kOpenDetachedPdev(_In_ ULONG DeviceNumber);
 VOID W32kCloseDetachedPdev(_In_ PW32K_PDEV Pdev);
