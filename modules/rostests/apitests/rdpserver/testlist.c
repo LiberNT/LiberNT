@@ -38,6 +38,7 @@ extern void func_SameUserEarly(void);
 extern void func_SessionBusy(void);
 extern void func_SessionBusyNo(void);
 extern void func_SessionBusyYes(void);
+extern void func_SessionBusyMany(void);
 extern void func_SessionControl(void);
 extern void func_ServiceStop(void);
 extern void func_TileKey(void);
@@ -84,6 +85,7 @@ const struct test winetest_testlist[] =
     { "SessionBusy", func_SessionBusy },
     { "SessionBusyNo", func_SessionBusyNo },
     { "SessionBusyYes", func_SessionBusyYes },
+    { "SessionBusyMany", func_SessionBusyMany },
     { "SessionControl", func_SessionControl },
     { "ServiceStop", func_ServiceStop },
     { "TileKey", func_TileKey },

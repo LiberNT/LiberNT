@@ -40,12 +40,21 @@ typedef struct _RDP_TEST_SETUP
     BOOL Started;
 } RDP_TEST_SETUP, *PRDP_TEST_SETUP;
 
+typedef struct _RDP_SESSION_SET
+{
+    BOOL Complete;
+    DWORD Count;
+    DWORD Ids[64];
+} RDP_SESSION_SET, *PRDP_SESSION_SET;
+
 BOOL RdpTestLiberNTServer(VOID);
 BOOL RdpTestEnableDebugPrivilege(VOID);
 const char *RdpTestPassword(VOID);
 BOOL RdpTestStart(PRDP_TEST_SETUP Setup);
 VOID RdpTestEnd(PRDP_TEST_SETUP Setup);
 BOOL RdpTestAddUser(PCWSTR Name);
+BOOL RdpTestSessions(PRDP_SESSION_SET Set);
+BOOL RdpTestNewSession(const RDP_SESSION_SET *Before, DWORD Session);
 BOOL RdpTestCreateJunction(PCWSTR Directory, PCWSTR NtTarget);
 BOOL RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser);
 BOOL RdpClientStartAs(PRDP_CLIENT Client, const char *User, const char *Password);

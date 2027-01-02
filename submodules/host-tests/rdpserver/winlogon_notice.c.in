@@ -1,0 +1,272 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that Winlogon names its own session in the logon notices of its client (MS-RDPBCGR 2.2.10.1.1.4.1.1)
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+typedef uint32_t ULONG, DWORD;
+typedef int32_t LONG, INT, HRESULT;
+typedef int BOOL;
+typedef unsigned char UCHAR;
+typedef wchar_t WCHAR;
+typedef WCHAR *PWSTR;
+typedef const WCHAR *PCWSTR;
+typedef void VOID, *PVOID, *HANDLE, *HWND, *HDESK, *PSID, *HINSTANCE;
+typedef uintptr_t WPARAM, LPARAM;
+
+#define TRUE 1
+#define FALSE 0
+#define _In_
+#define _Out_writes_bytes_(x)
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define SUCCEEDED(hr) ((hr) >= 0)
+#define ERR(...) ((void)0)
+#define INFINITE 0xFFFFFFFF
+#define SECURITY_MAX_SID_SIZE 68
+#define ERROR_SUCCESS 0
+#define ERROR_ACCESS_DENIED 5
+#define ERROR_NOT_SUPPORTED 50
+#define ERROR_ALREADY_EXISTS 183
+#define ERROR_BROKEN_PIPE 109
+#define ERROR_BUSY 170
+#define ERROR_CANCELLED 1223
+#define ERROR_IO_PENDING 997
+#define IDYES 6
+#define IDNO 7
+#define MB_OK 0
+#define MB_YESNO 4
+#define MB_DEFBUTTON2 0x100
+#define MB_SETFOREGROUND 0x10000
+#define MB_TOPMOST 0x40000
+#define WLX_VERSION_1_3 0x10003
+#define WLX_WM_SAS 0x659
+#define WLX_WM_REMOTE_CONTENTION 0x504
+#define WLX_SAS_TYPE_AUTHENTICATED 7
+#define IDS_CONSOLE_CONTENTION 1712
+#define IDS_CONSOLE_CONTENTION_TITLE 1713
+#define IDS_CONSOLE_CONTENTION_WAIT 1714
+#define IDS_CONTENTION_REFUSED 1717
+#define WTS_CONSOLE_DISCONNECT 2
+#define WTS_REMOTE_CONNECT 3
+#define WTS_SESSION_LOCK 7
+#define SDC_APPLY 0x80
+#define SDC_TOPOLOGY_EXTERNAL 0x8
+#define ROS_CONSOLE_DETACH 1
+#define SESSION_MANAGER_CONSOLE_BUMP 2
+#define SESSION_MANAGER_REMOTE_SIGNIN 3
+#define SESSION_MANAGER_DROP_CLIENT 4
+#define SESSION_MANAGER_SESSION_ENDS 0x00000001
+#define ERRINFO_RPC_INITIATED_DISCONNECT 0x00000001
+#define ERRINFO_LOGOFF_BY_USER 0x0000000C
+#define LOGON_MSG_DISCONNECT_REFUSED 0xFFFFFFF9
+#define LOGON_MSG_BUMP_OPTIONS 0xFFFFFFFB
+#define LOGON_MSG_SESSION_TERMINATE 0xFFFFFFFD
+#define LOGON_FAILED_OTHER 0x00000002
+#define LOGON_WARNING 0x00000003
+
+typedef enum
+{
+    STATE_INIT,
+    STATE_LOGGED_OFF,
+    STATE_LOGGED_OFF_SAS,
+    STATE_LOGGED_ON,
+    STATE_LOGGED_ON_SAS,
+    STATE_LOCKED,
+    STATE_LOCKED_SAS
+} LOGON_STATE;
+
+typedef struct
+{
+    BOOL Initialized;
+    DWORD Version;
+    HANDLE Context;
+    struct
+    {
+        BOOL (*WlxDisplayStatusMessage)(HANDLE, HDESK, DWORD, PWSTR, PWSTR);
+    } Functions;
+} GINAINSTANCE;
+
+typedef struct
+{
+    GINAINSTANCE Gina;
+    HWND SASWindow;
+    PWSTR UserName;
+    PWSTR Domain;
+    HDESK WinlogonDesktop;
+    LOGON_STATE LogonState;
+} WLSESSION, *PWLSESSION;
+
+typedef struct
+{
+    ULONG Code;
+    ULONG Connection;
+    WCHAR UserName[257];
+    WCHAR Domain[256];
+    WCHAR Password[256];
+} REMOTE_CONSOLE_MESSAGE, *PREMOTE_CONSOLE_MESSAGE;
+
+typedef struct
+{
+    ULONG Code;
+    ULONG Status;
+    ULONG Session;
+    UCHAR Sid[68];
+    WCHAR User[514];
+    ULONG Notice;
+    ULONG NoticeData;
+    ULONG Flags;
+} SESSION_MANAGER_MESSAGE, *PSESSION_MANAGER_MESSAGE;
+
+static DWORD RemoteSessionId = 7;
+static BOOL RemoteConnected, RemoteLeftSession, RemoteLogonPending, RemoteContention, RemoteContentionLogon;
+static HANDLE RemoteLogonDone = (HANDLE)1;
+static WCHAR RemoteLogonUser[257], RemoteLogonDomain[256], RemoteLogonPassword[256];
+static ULONG RemoteContentionConnection;
+static UCHAR RemoteContentionSid[SECURITY_MAX_SID_SIZE];
+static WCHAR RemoteContentionUser[514];
+static HINSTANCE hAppInstance;
+
+static SESSION_MANAGER_MESSAGE Sent[4];
+static ULONG SentCount, ManagerStatus, Checks, Failures;
+static INT ConsoleAnswer;
+
+static BOOL CallSessionManager(PSESSION_MANAGER_MESSAGE Message)
+{
+    Message->Session = RemoteSessionId;
+    assert(SentCount < ARRAYSIZE(Sent));
+    Sent[SentCount++] = *Message;
+    Message->Status = Message->Code == SESSION_MANAGER_DROP_CLIENT ? ERROR_SUCCESS : ManagerStatus;
+    wcscpy(Message->User, L"console");
+    return TRUE;
+}
+static BOOL CopySid(DWORD Size, PVOID Target, PVOID Source) { memcpy(Target, Source, Size); return TRUE; }
+static HRESULT StringCchCopyW(PWSTR Target, size_t Count, PCWSTR Source)
+{
+    wcsncpy(Target, Source, Count - 1);
+    Target[Count - 1] = 0;
+    return 0;
+}
+static HRESULT StringCchPrintfW(PWSTR Target, size_t Count, PCWSTR Format, ...)
+{
+    (void)Format;
+    if (Count) Target[0] = 0;
+    return 0;
+}
+static int _wcsicmp(PCWSTR Left, PCWSTR Right) { return wcscasecmp(Left, Right); }
+static BOOL AccountSid(PCWSTR User, PCWSTR Domain, UCHAR *Sid) { (void)User; (void)Domain; memset(Sid, 1, SECURITY_MAX_SID_SIZE); return TRUE; }
+static BOOL GetSessionUserSid(PWLSESSION Session, UCHAR *Sid, DWORD Size) { (void)Session; memset(Sid, 2, Size); return TRUE; }
+static BOOL PostMessageW(HWND Window, ULONG Message, WPARAM wParam, LPARAM lParam) { (void)Window; (void)Message; (void)wParam; (void)lParam; return TRUE; }
+static BOOL ResetEvent(HANDLE Event) { (void)Event; return TRUE; }
+static BOOL RemoteOnlySession(VOID) { return FALSE; }
+static BOOL IsConsoleSession(VOID) { return FALSE; }
+static VOID NotifyWindows(DWORD Event) { (void)Event; }
+static VOID NotifyServices(DWORD Event, DWORD Session) { (void)Event; (void)Session; }
+static VOID NotifyTimeChange(VOID) {}
+static VOID SetRemoteRecord(BOOL Present, BOOL Connected, ULONG Connection) { (void)Present; (void)Connected; (void)Connection; }
+static LONG SetDisplayConfig(ULONG Paths, PVOID PathArray, ULONG Modes, PVOID ModeArray, ULONG Flags)
+{
+    (void)Paths; (void)PathArray; (void)Modes; (void)ModeArray; (void)Flags;
+    return ERROR_SUCCESS;
+}
+static ULONG NtUserCallTwoParam(ULONG First, ULONG Second, ULONG Routine) { (void)First; (void)Second; (void)Routine; return 0; }
+static VOID UnlockForClient(PWLSESSION Session, BOOL bLocked) { (void)Session; (void)bLocked; }
+static VOID RemoveStatusMessage(PWLSESSION Session) { (void)Session; }
+static INT AskOnDesktop(HDESK Desktop, ULONG Text, ULONG Title, PCWSTR Argument, ULONG Flags, DWORD Timeout)
+{
+    (void)Desktop; (void)Text; (void)Title; (void)Argument; (void)Flags; (void)Timeout;
+    return Text == IDS_CONSOLE_CONTENTION ? ConsoleAnswer : 0;
+}
+static INT LoadStringW(HINSTANCE Instance, ULONG Id, PWSTR Buffer, INT Count) { (void)Instance; (void)Id; (void)Buffer; (void)Count; return 0; }
+static VOID EndRemoteOnlySession(VOID) {}
+static VOID SecureZeroMemory(PVOID Data, size_t Size) { memset(Data, 0, Size); }
+
+@contention@
+
+@connect@
+
+static VOID Check(const char *What, ULONG Notice)
+{
+    ULONG Index;
+    BOOL Found = FALSE;
+
+    for (Index = 0; Index < SentCount; Index++)
+    {
+        if (Sent[Index].Notice != Notice)
+            continue;
+        Found = TRUE;
+        ++Checks;
+        if (Sent[Index].NoticeData != RemoteSessionId)
+        {
+            fprintf(stderr, "%s names session %u, not session %u of this Winlogon\n", What, Sent[Index].NoticeData,
+                    RemoteSessionId);
+            ++Failures;
+        }
+    }
+    assert(Found);
+}
+
+static VOID Reset(VOID)
+{
+    SentCount = 0;
+    RemoteConnected = RemoteContention = RemoteContentionLogon = RemoteLogonPending = FALSE;
+    RemoteContentionConnection = 0;
+    ManagerStatus = ERROR_BUSY;
+}
+
+int main(void)
+{
+    WLSESSION Session;
+    REMOTE_CONSOLE_MESSAGE Message = { 0 };
+    static WCHAR User[] = L"user";
+
+    memset(&Session, 0, sizeof(Session));
+
+    wcscpy(Message.UserName, L"user");
+    wcscpy(Message.Password, L"password");
+    Message.Connection = 5;
+
+    Reset();
+    Session.LogonState = STATE_LOGGED_OFF;
+    assert(ConnectRemote(&Session, &Message) == ERROR_SUCCESS);
+    assert(RemoteContention && RemoteContentionLogon);
+    assert(RemoteContentionConnection == Message.Connection);
+    assert(!RemoteLogonPending);
+    Check("the bump question before sign-in", LOGON_MSG_BUMP_OPTIONS);
+
+    ConsoleAnswer = IDYES;
+    ManagerStatus = ERROR_SUCCESS;
+    SentCount = 0;
+    ResolveRemoteContention(&Session);
+    assert(!RemoteContention && RemoteContentionLogon);
+    assert(RemoteLogonPending);
+    Check("the bump before sign-in that the console user allowed", LOGON_MSG_DISCONNECT_REFUSED);
+
+    Reset();
+    Session.LogonState = STATE_LOCKED;
+    Session.UserName = User;
+    ConnectRemote(&Session, &Message);
+    assert(RemoteContention);
+    Check("the bump question of a locked session", LOGON_MSG_BUMP_OPTIONS);
+
+    ConsoleAnswer = IDNO;
+    SentCount = 0;
+    ResolveRemoteContention(&Session);
+    Check("the end after the client said no", LOGON_MSG_SESSION_TERMINATE);
+
+    Reset();
+    RemoteContention = TRUE;
+    ConsoleAnswer = IDYES;
+    ManagerStatus = ERROR_CANCELLED;
+    ResolveRemoteContention(&Session);
+    Check("the refusal of the console user", LOGON_MSG_DISCONNECT_REFUSED);
+
+    printf("%lu checks, %lu failed\n", (unsigned long)Checks, (unsigned long)Failures);
+    return Failures ? 1 : 0;
+}

@@ -1,0 +1,262 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that the RDP server names the session of each logon notice (MS-RDPBCGR 2.2.10.1.1.4.1.1)
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef uint32_t ULONG, DWORD, UINT32;
+typedef int32_t LONG;
+typedef uint64_t ULONG64;
+typedef int BOOL;
+typedef unsigned char BYTE;
+typedef uint16_t WCHAR;
+typedef void *HANDLE, *HSWDEVICE;
+typedef struct { int Unused; } CRITICAL_SECTION;
+typedef struct AGENT AGENT;
+typedef struct { int Unused; } rdpSettings;
+typedef struct { int Unused; } rdpRdp;
+typedef struct { const char *hostname; } freerdp_peer;
+typedef struct
+{
+    UINT32 ErrorNotificationType;
+    UINT32 ErrorNotificationData;
+} logon_info_ex;
+
+#define TRUE 1
+#define FALSE 0
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define SECURITY_MAX_SID_SIZE 68
+#define MAX_DEVICE_ID_LEN 200
+#define AGENT_PIPE_KEY_CHARS 32
+#define CP_UTF8 65001
+#define ERROR_ACCESS_DENIED 5
+#define ERRINFO_SERVER_DENIED_CONNECTION 0x00000007
+#define ERRINFO_LOGOFF_BY_USER 0x0000000C
+#define ERRINFO_OUT_OF_MEMORY 0x00000006
+#define ERRINFO_CLOSE_STACK_ON_DRIVER_FAILURE 0x0000000F
+#define LOGON_MSG_SESSION_BUSY_OPTIONS 0xFFFFFFF8
+#define LOGON_MSG_SESSION_TERMINATE 0xFFFFFFFD
+#define LOGON_MSG_SESSION_CONTINUE 0xFFFFFFFE
+#define LOGON_WARNING 0x00000003
+#define AGENT_ATTACH 1
+#define AGENT_ATTACH_BUSY 0x00000001
+#define AGENT_ATTACH_TIMEOUT 90000
+#define AGENT_BUSY_ASKING 0
+#define AGENT_BUSY_YES 1
+#define AGENT_BUSY_NO 2
+#define AGENT_BUSY_TIMEOUT 3
+#define FreeRDP_PerformanceFlags 1
+#define FreeRDP_ConnectionType 2
+
+typedef struct
+{
+    ULONG Code;
+    LONG ClientWidth, ClientHeight;
+    UINT32 PerformanceFlags, ConnectionType;
+    ULONG Flags;
+    ULONG BusyMinutes;
+    BYTE Sid[SECURITY_MAX_SID_SIZE];
+    WCHAR UserName[257];
+    WCHAR Domain[256];
+    WCHAR Password[256];
+} AGENT_ATTACH_REQUEST;
+
+typedef struct
+{
+    ULONG Code;
+    UINT32 Error;
+    ULONG ConsoleStatus;
+    ULONG BusyAnswer;
+} AGENT_FRAME_REPLY;
+
+typedef struct
+{
+    struct
+    {
+        rdpSettings *settings;
+        freerdp_peer *peer;
+        rdpRdp *rdp;
+    } rdp;
+    AGENT *Agent;
+    AGENT_FRAME_REPLY Frame;
+    BYTE NlaSid[SECURITY_MAX_SID_SIZE];
+    char NlaUser[257], NlaDomain[256], NlaPassword[256];
+    LONG ClientWidth, ClientHeight, Owner;
+    BOOL Asking, Refresh, PointerSent;
+} DESKTOP_CONTEXT;
+
+static LONG InterlockedExchange(volatile LONG *target, LONG value)
+{
+    LONG old = *target;
+    *target = value;
+    return old;
+}
+
+static LONG InterlockedCompareExchange(volatile LONG *target, LONG value, LONG comparand)
+{
+    LONG old = *target;
+    if (old == comparand) *target = value;
+    return old;
+}
+
+@agent_struct@
+
+static AGENT UserAgent, QuestionAgent;
+static BOOL UserBusy;
+static UINT32 TakenOver, SentType, SentData, SentCount, Checks, Failures;
+
+static void Log(const char *format, ...) { (void)format; }
+static AGENT *StartNewSession(const BYTE *sid, const WCHAR *user, BOOL question)
+{
+    (void)sid;
+    (void)user;
+    assert(question);
+    QuestionAgent.Question = TRUE;
+    return &QuestionAgent;
+}
+static AGENT *ConnectAgent(AGENT *agent, const WCHAR *user) { (void)user; return agent; }
+static LONG TakeOver(AGENT *agent, UINT32 info) { (void)agent; TakenOver = info; return 1; }
+static AGENT *BrokerConnect(const BYTE *sid, const WCHAR *user) { (void)sid; (void)user; return &UserAgent; }
+static BOOL AgentBusy(AGENT *agent) { return agent == &UserAgent && UserBusy; }
+static ULONG AgentBusyMinutes(AGENT *agent) { (void)agent; return 0; }
+static void BrokerDisconnect(AGENT *agent) { (void)agent; }
+static void AgentAbandon(AGENT *agent) { (void)agent; }
+static BOOL AgentSignInBegin(AGENT *agent) { (void)agent; return FALSE; }
+static void AgentSignInEnd(AGENT *agent, BOOL began) { (void)agent; (void)began; }
+static BOOL AgentEnter(AGENT *agent, LONG owner) { (void)agent; (void)owner; return TRUE; }
+static void AgentLeave(AGENT *agent) { (void)agent; }
+static BOOL AgentWrite(AGENT *agent, const void *data, DWORD size) { (void)agent; (void)data; (void)size; return TRUE; }
+static BOOL AgentRead(AGENT *agent, void *data, DWORD size, DWORD *read, DWORD timeout)
+{
+    AGENT_FRAME_REPLY *reply = data;
+    (void)agent;
+    (void)timeout;
+    memset(reply, 0, size);
+    reply->Code = AGENT_ATTACH;
+    *read = size;
+    return TRUE;
+}
+static BOOL MapSurface(DESKTOP_CONTEXT *ctx, AGENT_FRAME_REPLY *reply) { (void)ctx; (void)reply; return TRUE; }
+static int MultiByteToWideChar(unsigned page, DWORD flags, const char *text, int length, WCHAR *wide, int count)
+{
+    int i;
+    (void)page;
+    (void)flags;
+    (void)length;
+    for (i = 0; i < count - 1 && text[i]; ++i) wide[i] = (WCHAR)text[i];
+    if (count) wide[i] = 0;
+    return i + 1;
+}
+static BOOL CopySid(DWORD size, BYTE *target, const BYTE *source) { memcpy(target, source, size); return TRUE; }
+static WCHAR *lstrcpynW(WCHAR *target, const WCHAR *source, int count)
+{
+    int i;
+    for (i = 0; i < count - 1 && source[i]; ++i) target[i] = source[i];
+    target[i] = 0;
+    return target;
+}
+static UINT32 freerdp_settings_get_uint32(rdpSettings *settings, int id) { (void)settings; (void)id; return 0; }
+static void SecureZeroMemory(void *data, size_t size) { memset(data, 0, size); }
+static void freerdp_set_error_info(rdpRdp *rdp, UINT32 info) { (void)rdp; (void)info; }
+static BOOL freerdp_send_error_info(rdpRdp *rdp) { (void)rdp; return TRUE; }
+static void DetachAgent(DESKTOP_CONTEXT *ctx) { ctx->Agent = NULL; }
+static void SendLogonInfo(DESKTOP_CONTEXT *ctx, logon_info_ex *info)
+{
+    (void)ctx;
+    SentType = info->ErrorNotificationType;
+    SentData = info->ErrorNotificationData;
+    ++SentCount;
+}
+
+@broker_notice@
+
+@broker_question@
+
+@broker_end@
+
+@broker_session@
+
+@attach@
+
+static freerdp_peer Peer = {"client"};
+
+static void Reset(DESKTOP_CONTEXT *ctx)
+{
+    memset(ctx, 0, sizeof(*ctx));
+    memset(&UserAgent, 0, sizeof(UserAgent));
+    memset(&QuestionAgent, 0, sizeof(QuestionAgent));
+    UserAgent.Session = 2;
+    QuestionAgent.Session = 7;
+    UserBusy = TRUE;
+    TakenOver = SentType = SentData = SentCount = 0;
+    ctx->rdp.peer = &Peer;
+    strcpy(ctx->NlaUser, "user");
+    strcpy(ctx->NlaPassword, "password");
+}
+
+static void Ask(DESKTOP_CONTEXT *ctx)
+{
+    UINT32 type, data;
+    Reset(ctx);
+    AttachAgent(ctx, TRUE, 0);
+    assert(ctx->Asking);
+    assert(ctx->Agent == &QuestionAgent);
+    assert(AgentTakeNotice(&QuestionAgent, &type, &data));
+    assert(type == LOGON_MSG_SESSION_BUSY_OPTIONS);
+    ++Checks;
+    if (data != 7)
+    {
+        fprintf(stderr, "the busy question names session %u, not session 7 where it is shown\n", data);
+        ++Failures;
+    }
+}
+
+static void Answer(DESKTOP_CONTEXT *ctx, ULONG answer)
+{
+    Ask(ctx);
+    ctx->Frame.BusyAnswer = answer;
+    AnswerBusySession(ctx);
+}
+
+int main(void)
+{
+    DESKTOP_CONTEXT ctx;
+    UINT32 type, data;
+
+    Ask(&ctx);
+
+    Answer(&ctx, AGENT_BUSY_NO);
+    assert(TakenOver == ERRINFO_LOGOFF_BY_USER);
+    assert(AgentTakeNotice(&QuestionAgent, &type, &data));
+    assert(type == LOGON_MSG_SESSION_TERMINATE);
+    ++Checks;
+    if (data != 7)
+    {
+        fprintf(stderr, "the end of the question names session %u, not session 7 that ends\n", data);
+        ++Failures;
+    }
+
+    Answer(&ctx, AGENT_BUSY_TIMEOUT);
+    assert(TakenOver == ERRINFO_LOGOFF_BY_USER);
+    assert(!AgentTakeNotice(&QuestionAgent, &type, &data));
+
+    Answer(&ctx, AGENT_BUSY_YES);
+    assert(ctx.Agent == &UserAgent);
+    assert(SentCount == 1);
+    assert(SentType == LOGON_MSG_SESSION_CONTINUE);
+    ++Checks;
+    if (SentData != 7)
+    {
+        fprintf(stderr, "the client is told to go on in session %u, not session 7 where it was asked\n", SentData);
+        ++Failures;
+    }
+    printf("%u checks, %u failed\n", Checks, Failures);
+    return Failures ? 1 : 0;
+}

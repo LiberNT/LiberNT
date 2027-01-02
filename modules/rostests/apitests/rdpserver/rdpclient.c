@@ -190,6 +190,65 @@ typedef struct _CLIENT_CONTEXT
     PRDP_CLIENT Client;
 } CLIENT_CONTEXT, *PCLIENT_CONTEXT;
 
+typedef BOOL (WINAPI *ENUMERATE_SESSIONS)(HANDLE, DWORD, DWORD, PWTS_SESSION_INFOW *, DWORD *);
+typedef VOID (WINAPI *FREE_MEMORY)(PVOID);
+
+/* winpr links WTS functions of its own, so the system's come from wtsapi32.dll */
+BOOL
+RdpTestSessions(PRDP_SESSION_SET Set)
+{
+    static ENUMERATE_SESSIONS EnumerateSessions;
+    static FREE_MEMORY FreeMemory;
+    WTS_SESSION_INFOW *Sessions;
+    HMODULE Wtsapi;
+    DWORD Count, Index;
+
+    Set->Complete = FALSE;
+    Set->Count = 0;
+    if (!FreeMemory && (Wtsapi = LoadLibraryW(L"wtsapi32.dll")))
+    {
+        EnumerateSessions = (ENUMERATE_SESSIONS)(void *)GetProcAddress(Wtsapi, "WTSEnumerateSessionsW");
+        FreeMemory = (FREE_MEMORY)(void *)GetProcAddress(Wtsapi, "WTSFreeMemory");
+    }
+    if (!EnumerateSessions || !FreeMemory || !EnumerateSessions(WTS_CURRENT_SERVER_HANDLE, 0, 1, &Sessions, &Count))
+        return FALSE;
+    Set->Complete = TRUE;
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Sessions[Index].State == WTSListen)
+            continue;
+        if (Set->Count == ARRAYSIZE(Set->Ids))
+        {
+            Set->Complete = FALSE;
+            break;
+        }
+        Set->Ids[Set->Count++] = Sessions[Index].SessionId;
+    }
+    FreeMemory(Sessions);
+    return Set->Complete;
+}
+
+BOOL
+RdpTestNewSession(const RDP_SESSION_SET *Before, DWORD Session)
+{
+    RDP_SESSION_SET Now;
+    DWORD Index;
+    BOOL Found = FALSE;
+
+    if (!Before->Complete)
+        return FALSE;
+    for (Index = 0; Index < Before->Count; Index++)
+    {
+        if (Before->Ids[Index] == Session)
+            return FALSE;
+    }
+    if (!RdpTestSessions(&Now))
+        return FALSE;
+    for (Index = 0; Index < Now.Count && !Found; Index++)
+        Found = Now.Ids[Index] == Session;
+    return Found;
+}
+
 static BOOL
 SaveSessionInfo(rdpContext *Context, UINT32 Type, const void *Data)
 {

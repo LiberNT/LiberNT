@@ -388,10 +388,10 @@ AGENT *BrokerConnect(const BYTE *sid, const WCHAR *user)
     return ConnectAgent(agent, user);
 }
 
-AGENT *BrokerConnectQuestion(const BYTE *sid, const WCHAR *user, UINT32 notice, UINT32 data)
+AGENT *BrokerConnectQuestion(const BYTE *sid, const WCHAR *user, UINT32 notice)
 {
     AGENT *agent = StartNewSession(sid, user, TRUE);
-    if (agent) SetNotice(agent, notice, data);
+    if (agent) SetNotice(agent, notice, agent->Session);
     return ConnectAgent(agent, user);
 }
 
@@ -467,10 +467,10 @@ void AgentSignInEnd(AGENT *agent, BOOL began)
     if (began) InterlockedDecrement(&agent->SigningIn);
 }
 
-void AgentEndQuestion(AGENT *agent, UINT32 notice, UINT32 data, UINT32 info)
+void AgentEndQuestion(AGENT *agent, UINT32 notice, UINT32 info)
 {
     assert(agent->Question);
-    if (notice) SetNotice(agent, notice, data);
+    if (notice) SetNotice(agent, notice, agent->Session);
     TakeOver(agent, info);
 }
 

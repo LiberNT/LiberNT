@@ -12,6 +12,9 @@
 
 #define USER "rdpsame"
 #define ERRINFO_RPC_INITIATED_DISCONNECT 0x00000001
+#define LOGON_MSG_SESSION_BUSY_OPTIONS   0xFFFFFFF8
+#define LOGON_MSG_SESSION_TERMINATE      0xFFFFFFFD
+#define LOGON_MSG_SESSION_CONTINUE       0xFFFFFFFE
 
 typedef BOOL (WINAPI *ENUMERATE_PROCESSES)(HANDLE, DWORD, DWORD, PWTS_PROCESS_INFOW *, DWORD *);
 typedef BOOL (WINAPI *QUERY_SESSION)(HANDLE, DWORD, WTS_INFO_CLASS, LPWSTR *, DWORD *);
@@ -131,6 +134,7 @@ START_TEST(SameUserEarly)
 {
     RDP_TEST_SETUP Setup;
     RDP_CLIENT First, Second;
+    RDP_SESSION_SET Before;
     DWORD Wait, Console, Bumped, NewConsole = MAXDWORD;
     LONG Index;
 
@@ -154,8 +158,14 @@ START_TEST(SameUserEarly)
             Bumped = GetTickCount();
             Sleep(1000);
             ok(!DesktopStarted(), "the desktop started before the second connection\n");
+            ok(RdpTestSessions(&Before), "the sessions before the second connection could not be listed\n");
             RdpClientStart(&Second, USER, NULL);
             ok(RdpClientWaitConnected(&Second), "the second connection could not connect: 0x%08x\n", Second.Error);
+            ok(RdpClientWaitNotify(&Second, LOGON_MSG_SESSION_BUSY_OPTIONS, 20000),
+               "the second connection was not asked about the busy session\n");
+            ok(Second.NotifyCount >= 1 && Second.NotifyType[0] == LOGON_MSG_SESSION_BUSY_OPTIONS &&
+               RdpTestNewSession(&Before, Second.NotifyData[0]),
+               "the busy question names session %u, not the one of the second connection\n", Second.NotifyData[0]);
             for (Wait = 0; Wait < 900 && !Second.Disconnected; Wait++)
                 Sleep(100);
             for (Index = 0; Index < Second.NotifyCount; Index++)
@@ -164,8 +174,6 @@ START_TEST(SameUserEarly)
             ok(Second.Disconnected, "the second connection stayed\n");
             ok(Second.ErrorInfo == ERRINFO_LOGOFF_BY_USER, "the second connection ended with error info 0x%x\n",
                Second.ErrorInfo);
-            ok(Second.NotifyCount >= 1 && Second.NotifyType[0] == 0xFFFFFFF8 && Second.NotifyData[0] == 3,
-               "the second connection was not asked about the busy session\n");
             for (Wait = 0; Wait < 180 && !DesktopStarted(); Wait++)
                 Sleep(1000);
             ok(DesktopStarted(), "the desktop of the first connection did not start\n");
@@ -190,11 +198,6 @@ START_TEST(SameUserEarly)
     RdpTestEnd(&Setup);
 }
 
-#define LOGON_MSG_SESSION_BUSY_OPTIONS 0xFFFFFFF8
-#define LOGON_MSG_BUMP_OPTIONS         0xFFFFFFFB
-#define LOGON_MSG_SESSION_TERMINATE    0xFFFFFFFD
-#define LOGON_MSG_SESSION_CONTINUE     0xFFFFFFFE
-#define LOGON_WARNING                  3
 #define SCANCODE_TAB                   0x0F
 #define SCANCODE_RETURN                0x1C
 
@@ -223,7 +226,8 @@ TestSessionBusy(BUSY_ANSWER Answer)
 {
     static const char *Names[] = { "no answer", "No", "Yes" };
     RDP_CLIENT First, Second;
-    DWORD Wait, Asked;
+    RDP_SESSION_SET Before;
+    DWORD Wait, Asked, Question = 0;
     LONG Index;
 
     if (!RdpTestAddUser(L"" USER))
@@ -244,6 +248,8 @@ TestSessionBusy(BUSY_ANSWER Answer)
         }
         Sleep(3000);
         ok(!DesktopStarted(), "%s: the desktop started before the second connection\n", Names[Answer]);
+        ok(RdpTestSessions(&Before), "%s: the sessions before the second connection could not be listed\n",
+           Names[Answer]);
         RdpClientStart(&Second, USER, NULL);
         ok(RdpClientWaitConnected(&Second), "%s: the second connection could not connect: 0x%08x\n", Names[Answer],
            Second.Error);
@@ -253,8 +259,10 @@ TestSessionBusy(BUSY_ANSWER Answer)
         Index = FindNotify(&Second, LOGON_MSG_SESSION_BUSY_OPTIONS);
         if (Index >= 0)
         {
-            ok(Second.NotifyData[Index] == LOGON_WARNING, "%s: the busy question came with data %u\n", Names[Answer],
-               Second.NotifyData[Index]);
+            Question = Second.NotifyData[Index];
+            ok(RdpTestNewSession(&Before, Question),
+               "%s: the busy question names session %lu, not the one of the second connection\n", Names[Answer],
+               Question);
             Sleep(3000);
             if (Answer == BusyYes)
             {
@@ -281,8 +289,10 @@ TestSessionBusy(BUSY_ANSWER Answer)
             for (Wait = 0; Wait < 100 && FindNotify(&Second, LOGON_MSG_SESSION_CONTINUE) < 0; Wait++)
                 Sleep(100);
             Index = FindNotify(&Second, LOGON_MSG_SESSION_CONTINUE);
-            ok(Index >= 0 && Second.NotifyData[Index] == LOGON_WARNING,
-               "%s: the second connection was not told the session goes on\n", Names[Answer]);
+            ok(Index >= 0, "%s: the second connection was not told the session goes on\n", Names[Answer]);
+            if (Index >= 0)
+                ok(Second.NotifyData[Index] == Question, "%s: the session goes on in session %u, not %lu\n",
+                   Names[Answer], Second.NotifyData[Index], Question);
         }
         else
         {
@@ -292,8 +302,10 @@ TestSessionBusy(BUSY_ANSWER Answer)
             Index = FindNotify(&Second, LOGON_MSG_SESSION_TERMINATE);
             if (Answer == BusyNo)
             {
-                ok(Index >= 0 && Second.NotifyData[Index] == LOGON_WARNING,
-                   "%s: the second connection was not told the session ends\n", Names[Answer]);
+                ok(Index >= 0, "%s: the second connection was not told the session ends\n", Names[Answer]);
+                if (Index >= 0)
+                    ok(Second.NotifyData[Index] == Question, "%s: the end is told for session %u, not %lu\n",
+                       Names[Answer], Second.NotifyData[Index], Question);
                 /* TODO: how soon a "no" answer ends the second connection needs a non-timing check */
             }
             else
@@ -339,4 +351,65 @@ START_TEST(SessionBusyNo)
 START_TEST(SessionBusyYes)
 {
     RunSessionBusy(BusyYes);
+}
+
+#define BUSY_EXTRA 3
+
+/* Each further connection that comes while a busy question of the same user is open is asked in a session of its own */
+START_TEST(SessionBusyMany)
+{
+    RDP_TEST_SETUP Setup;
+    RDP_SESSION_SET Before;
+    RDP_CLIENT First, Extra[BUSY_EXTRA + 1];
+    DWORD Wait, Session[BUSY_EXTRA + 1] = { 0 };
+    LONG Index, Other, Found;
+
+    if (!RdpTestStart(&Setup))
+        return;
+    if (!RdpTestAddUser(L"" USER))
+    {
+        RdpTestEnd(&Setup);
+        return;
+    }
+    RdpClientStart(&First, USER, NULL);
+    ok(RdpClientWaitConnected(&First), "the first connection could not connect: 0x%08x\n", First.Error);
+    if (First.Alive && !RdpClientAcceptBump(&First))
+    {
+        skip("nobody is active at the console, so the first connection does not wait for anyone\n");
+    }
+    else if (First.Alive)
+    {
+        ok(RdpTestSessions(&Before), "the sessions before the extra connections could not be listed\n");
+        for (Index = 0; Index <= BUSY_EXTRA; Index++)
+            RdpClientStart(&Extra[Index], USER, NULL);
+        for (Index = 0; Index <= BUSY_EXTRA; Index++)
+        {
+            ok(RdpClientWaitConnected(&Extra[Index]), "connection %ld could not connect: 0x%08x\n", Index + 2,
+               Extra[Index].Error);
+            ok(RdpClientWaitNotify(&Extra[Index], LOGON_MSG_SESSION_BUSY_OPTIONS, 20000),
+               "connection %ld was not asked about the busy session\n", Index + 2);
+            Found = FindNotify(&Extra[Index], LOGON_MSG_SESSION_BUSY_OPTIONS);
+            if (Found >= 0)
+                Session[Index] = Extra[Index].NotifyData[Found];
+        }
+        for (Index = 0; Index <= BUSY_EXTRA; Index++)
+        {
+            ok(RdpTestNewSession(&Before, Session[Index]), "connection %ld was asked in session %lu, which is not new\n",
+               Index + 2, Session[Index]);
+            for (Other = 0; Other < Index; Other++)
+                ok(Session[Other] != Session[Index], "connections %ld and %ld were both asked in session %lu\n",
+                   Other + 2, Index + 2, Session[Index]);
+            ok(!Extra[Index].Disconnected, "connection %ld ended: error info 0x%x\n", Index + 2,
+               Extra[Index].ErrorInfo);
+        }
+        ok(!First.Disconnected, "the first connection ended: error info 0x%x\n", First.ErrorInfo);
+        for (Wait = 0; Wait < 180 && !DesktopStarted(); Wait++)
+            Sleep(1000);
+        for (Index = BUSY_EXTRA; Index >= 0; Index--)
+            RdpClientStop(&Extra[Index]);
+    }
+    RdpClientStop(&First);
+    LogoffUser();
+    NetUserDel(NULL, L"" USER);
+    RdpTestEnd(&Setup);
 }
