@@ -90,6 +90,7 @@ BOOL get_active_textservice(REFCLSID rclsid, TF_LANGUAGEPROFILE *lp);
 BOOL get_active_textservice_by_category(REFGUID catid, TF_LANGUAGEPROFILE *profile);
 HRESULT activate_textservices(ITfThreadMgrEx *tm);
 HRESULT activate_default_textservice(LANGID langid);
+void stop_textservices(ITfThreadMgrEx *tm);
 void deactivate_textservice_by_category(REFGUID catid);
 HRESULT deactivate_textservices(ITfThreadMgrEx *tm);
 void free_textservices(struct list *list);

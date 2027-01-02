@@ -373,6 +373,13 @@ CicBridge::DeactivateIMMX(
             pThreadMgr->Deactivate();
         }
 
+        ILntThreadMgrBridge *pBridge;
+        if (SUCCEEDED(pThreadMgr->QueryInterface(IID_ILntThreadMgrBridge, (void **)&pBridge)))
+        {
+            pBridge->OnBridgeDeactivated();
+            pBridge->Release();
+        }
+
         if (pSource)
             pSource->Release();
     }

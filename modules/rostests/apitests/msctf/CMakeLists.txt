@@ -2,6 +2,7 @@
 add_definitions(-DINITGUID)
 
 list(APPEND SOURCE
+    activeflags.cpp
     category.cpp
     compartment.cpp
     composition.cpp

@@ -28,6 +28,13 @@ struct ITfThreadMgr_P : ITfThreadMgr
     STDMETHOD(ActivateEx)(TfClientId*, DWORD) = 0;
 };
 
+DEFINE_GUID(IID_ILntThreadMgrBridge, 0x23D80E9D, 0x1A60, 0x4D51, 0xA6, 0xAD, 0x95, 0x46, 0xAC, 0xE1, 0x9C, 0xCF);
+
+struct ILntThreadMgrBridge : IUnknown
+{
+    STDMETHOD(OnBridgeDeactivated)() = 0;
+};
+
 DEFINE_GUID(IID_ITfKeystrokeMgr_P, 0x53FA1BEC, 0x5BE1, 0x458E, 0xAE, 0x70, 0xA9, 0xF1, 0xDC, 0x84, 0x3E, 0x81);
 
 // FIXME: ITfKeystrokeMgr_P
