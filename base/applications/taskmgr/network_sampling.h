@@ -36,7 +36,7 @@ static inline void TmSampleAdapters(NetworkSample& sample, const MIB_IF_ROW2* ro
         if (old)
             net = *old;
         else
-            ZeroMemory(&net, sizeof(net));
+            net = NetSnapshot{};
 
         net.luid = row.InterfaceLuid.Value;
         net.ifIndex = row.InterfaceIndex;
