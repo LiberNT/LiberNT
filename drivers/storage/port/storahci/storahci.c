@@ -245,6 +245,7 @@ AhciBuildPrdtFromSrb(
 {
     PSTOR_SCATTER_GATHER_LIST List;
     ULONG Count = 0;
+    ULONG Remaining = Srb->DataTransferLength;
     ULONG i;
 
     *PrdCount = 0;
@@ -260,8 +261,11 @@ AhciBuildPrdtFromSrb(
         ULONGLONG Address = List->List[i].PhysicalAddress.QuadPart;
         ULONG Length = List->List[i].Length;
 
-        if (!Adapter->Dma64 && (Address >> 32) != 0)
+        if (Length > Remaining ||
+            (Length && Address > ~(ULONGLONG)0 - (Length - 1)) ||
+            (!Adapter->Dma64 && Length && Address + Length - 1 > MAXULONG))
             return FALSE;
+        Remaining -= Length;
 
         while (Length != 0)
         {
@@ -274,6 +278,9 @@ AhciBuildPrdtFromSrb(
             Length -= Chunk;
         }
     }
+
+    if (Remaining != 0)
+        return FALSE;
 
     *PrdCount = Count;
     return TRUE;
@@ -1059,13 +1066,15 @@ AhciAtaReadWriteVerify(
     ULONGLONG Lba;
     ULONGLONG Limit;
     ULONG Count;
-    BOOLEAN Verify = Cdb[0] == SCSIOP_VERIFY || Cdb[0] == SCSIOP_VERIFY16;
+    BOOLEAN Verify = Cdb[0] == SCSIOP_VERIFY || Cdb[0] == SCSIOP_VERIFY12 ||
+                     Cdb[0] == SCSIOP_VERIFY16;
     BOOLEAN Write;
     BOOLEAN ForceUnitAccess;
     PAHCI_FIS_H2D Fis;
 
-    if (Verify && (Srb->CdbLength < (Cdb[0] == SCSIOP_VERIFY ? 10 : 16) ||
-                   (Cdb[1] & ~0x10) != 0))
+    if (Verify && (Srb->CdbLength != (Cdb[0] == SCSIOP_VERIFY ? 10 :
+                                       (Cdb[0] == SCSIOP_VERIFY12 ? 12 : 16)) ||
+                   Srb->DataTransferLength != 0 || (Cdb[1] & ~0x10) != 0))
     {
         AhciInvalidField(Adapter, Srb);
         return;
@@ -1086,6 +1095,7 @@ AhciAtaReadWriteVerify(
             Count = ((ULONG)Cdb[7] << 8) | Cdb[8];
             break;
 
+        case SCSIOP_VERIFY12:
         case SCSIOP_READ12:
         case SCSIOP_WRITE12:
             Lba = AhciGetBe32(&Cdb[2]);
@@ -1366,6 +1376,19 @@ AhciCommandDone(
     ASSERT(Srb != NULL);
     ASSERT(Port->ActiveKind != AhciCommandIdle);
 
+    /* Slot 0 uses non-NCQ DMA. A following FUA flush has no PRDs,
+     * and still carries the original write length on the SRB. */
+    if ((Operation == AhciOperationData || Operation == AhciOperationWriteThenFlush) &&
+        (Port->CommandList[0].Flags >> AHCI_HEADER_PRDTL_SHIFT) != 0 &&
+        Transferred != Srb->DataTransferLength)
+    {
+        Port->ActiveKind = AhciCommandIdle;
+        Port->ActiveSrb = NULL;
+        Srb->DataTransferLength = 0;
+        AhciCompleteWithSense(Adapter, Srb, SCSI_SENSE_ABORTED_COMMAND, 0, 0);
+        return;
+    }
+
     if (Operation == AhciOperationWriteThenFlush)
     {
         /* The flush continues the write's request, so the port is never published idle in between */
@@ -1628,6 +1651,7 @@ AhciExecuteScsi(
             break;
 
         case SCSIOP_VERIFY:
+        case SCSIOP_VERIFY12:
         case SCSIOP_VERIFY16:
         case SCSIOP_READ6:
         case SCSIOP_WRITE6:
@@ -1678,20 +1702,29 @@ AhciHwStartIo(
 
         case SRB_FUNCTION_FLUSH:
         case SRB_FUNCTION_SHUTDOWN:
-            if (Srb->PathId < AHCI_MAX_PORTS &&
-                (Adapter->PortsImplemented & (1u << Srb->PathId)) &&
-                Adapter->Ports[Srb->PathId].DeviceType == AhciDeviceAta)
+            /* A detached disk cannot confirm a flush. Match the regular
+             * command path while preserving the no-op for a present ATAPI unit. */
+            if (Srb->PathId >= AHCI_MAX_PORTS ||
+                !(Adapter->PortsImplemented & (1u << Srb->PathId)))
             {
-                Port = &Adapter->Ports[Srb->PathId];
-                if (Port->ActiveKind == AhciCommandIdle)
-                    AhciAtaFlush(Adapter, Port, Srb);
-                else
-                    AhciCompleteSrb(Adapter, Srb, SRB_STATUS_BUSY);
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_INVALID_PATH_ID);
+                break;
             }
+            Port = &Adapter->Ports[Srb->PathId];
+            if (Srb->TargetId != 0)
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SELECTION_TIMEOUT);
+            else if (Srb->Lun != 0)
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_INVALID_LUN);
+            else if (Port->StartState != AhciStartIdle)
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_BUSY);
+            else if (Port->DeviceType == AhciDeviceNone)
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_NO_DEVICE);
+            else if (Port->ActiveKind != AhciCommandIdle)
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_BUSY);
+            else if (Port->DeviceType == AhciDeviceAta)
+                AhciAtaFlush(Adapter, Port, Srb);
             else
-            {
                 AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
-            }
             break;
 
         case SRB_FUNCTION_RESET_DEVICE:
