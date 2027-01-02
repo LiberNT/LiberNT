@@ -9,6 +9,14 @@
 
 UINT Random(VOID);
 
+NTSTATUS
+TcpipRandomInitialize(
+    VOID);
+
+VOID
+TcpipRandomShutdown(
+    VOID);
+
 NTSTATUS MapTransferBuffer(PNDIS_BUFFER Buffer, UINT Length, PCHAR *Data);
 
 UINT CopyBufferToBufferChain(

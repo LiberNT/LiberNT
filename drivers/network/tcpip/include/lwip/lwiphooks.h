@@ -38,3 +38,4 @@ err_t LibTCPJoinOnly(void *Context, struct tcp_pcb *Child, err_t Error);
 #define LWIP_HOOK_TCP_JOIN_ONLY LibTCPJoinOnly
 #define LWIP_HOOK_TCP_UNMATCHED_SYN MpUnmatchedSyn
 void LibTCPInitialRto(struct tcp_pcb *pcb);
+u32_t LibTCPIsnHook(const ip_addr_t *LocalIp, u16_t LocalPort, const ip_addr_t *RemoteIp, u16_t RemotePort);

@@ -7,29 +7,6 @@
 
 #include "precomp.h"
 
-UINT
-Random(VOID)
-{
-    static volatile LONG State;
-    ULONG Previous, Value, Observed;
-    ULONG Tick = (ULONG)KeQueryPerformanceCounter(NULL).QuadPart;
-
-    Previous = ReadAcquire(&State);
-    do
-    {
-        Value = Previous ^ Tick;
-        if (!Value)
-            Value = 0x9E3779B9;
-        Value ^= Value << 13;
-        Value ^= Value >> 17;
-        Value ^= Value << 5;
-        Observed = InterlockedCompareExchange(&State, (LONG)Value, (LONG)Previous);
-        if (Observed == Previous)
-            break;
-        Previous = Observed;
-    } while (TRUE);
-    return Value;
-}
 
 #if DBG
 VOID

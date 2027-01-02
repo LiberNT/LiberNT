@@ -77,6 +77,8 @@ int LibIPMergeInput(struct tcpip_msg *Head, struct pbuf *Next);
 #define LWIP_TCP_PCB_NUM_EXT_ARGS       1
 #define LWIP_HOOK_TCP_INPACKET_PCB(pcb, hdr, optlen, opt1len, opt2, p) LibTCPWfpInPacket(pcb, hdr)
 #define LWIP_HOOK_TCP_INITIAL_RTO(pcb) LibTCPInitialRto(pcb)
+#define LWIP_HOOK_TCP_ISN(local_ip, local_port, remote_ip, remote_port) \
+    LibTCPIsnHook(local_ip, local_port, remote_ip, remote_port)
 
 #define LWIP_IPV6_FORWARD               1
 

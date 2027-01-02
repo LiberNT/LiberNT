@@ -139,6 +139,7 @@ InetUnload(PDRIVER_OBJECT Driver)
         TransportCount--;
         Transports[TransportCount].Stop();
     }
+    TcpipRandomShutdown();
     if (IpStarted)
     {
         IPShutdown();
@@ -237,6 +238,9 @@ DriverEntry(PDRIVER_OBJECT Driver, PUNICODE_STRING RegistryPath)
     if (!NT_SUCCESS(Status))
         goto Failed;
     Workers = TRUE;
+    Status = TcpipRandomInitialize();
+    if (!NT_SUCCESS(Status))
+        goto Failed;
     Status = IPStartup(RegistryPath);
     if (!NT_SUCCESS(Status))
         goto Failed;

@@ -5,6 +5,7 @@ list(APPEND SOURCE
     lwip_glue/ip6.c
     lwip_glue/ip6cfg.c
     lwip_glue/pool.c
+    lwip_glue/random.c
     lwip_glue/runtime.c
     lwip_glue/corelock.c
     lwip_glue/wfpreceive.c
