@@ -959,6 +959,7 @@ list(APPEND KMTEST_SOURCE
     tcpip/TcpIp_user.c
     netio/wskdatagram/wskdatagram_user.c
     netio/wskname/wskname_user.c
+    netio/iftable/iftable_user.c
     wfp/wfp_context/wfp_context_user.c
     wfp/wfp_listen/wfp_listen_user.c
     wfp/wfp_state/wfp_state_user.c
