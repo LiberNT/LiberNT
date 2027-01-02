@@ -844,7 +844,12 @@ static DWORD WINAPI SessionManagerMain(void *unused)
     }
     while (WaitForSingleObject(BrokerStopEvent, 0) == WAIT_TIMEOUT)
     {
-        if (!ConnectNamedPipe(pipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) break;
+        if (!ConnectNamedPipe(pipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED)
+        {
+            if (GetLastError() != ERROR_NO_DATA) break;
+            DisconnectNamedPipe(pipe);
+            continue;
+        }
         if (WaitForSingleObject(BrokerStopEvent, 0) != WAIT_TIMEOUT) break;
         if (ReadFile(pipe, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message) &&
             message.Code >= SESSION_MANAGER_CONSOLE_SIGNIN && message.Code <= SESSION_MANAGER_DROP_CLIENT &&
