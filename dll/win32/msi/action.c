@@ -4609,6 +4609,100 @@ static WCHAR *get_ini_file_name( MSIPACKAGE *package, MSIRECORD *row )
     return ret;
 }
 
+#ifdef __LIBERNT__
+static UINT save_ini_value( MSIPACKAGE *package, const WCHAR *section, const WCHAR *key, const WCHAR *filename,
+                            BOOL removed )
+{
+    MSIINIVALUE *ini;
+    DWORD len, size = 128;
+    WCHAR *value = NULL, *tmp;
+
+    if (!section || !key) return ERROR_INSTALL_FAILURE;
+
+    do
+    {
+        size *= 2;
+        if (!(tmp = realloc( value, size * sizeof(WCHAR) )))
+        {
+            free( value );
+            return ERROR_OUTOFMEMORY;
+        }
+        value = tmp;
+        len = GetPrivateProfileStringW( section, key, NULL, value, size, filename );
+    } while (len == size - 1);
+
+    if (!value[0])
+    {
+        free( value );
+        value = NULL;
+    }
+
+    if (!(ini = calloc( 1, sizeof(*ini) )))
+    {
+        free( value );
+        return ERROR_OUTOFMEMORY;
+    }
+    ini->filename = wcsdup( filename );
+    ini->section = wcsdup( section );
+    ini->key = wcsdup( key );
+    ini->value = value;
+    ini->removed = removed;
+    if (!ini->filename || !ini->section || !ini->key)
+    {
+        free( ini->filename );
+        free( ini->section );
+        free( ini->key );
+        free( ini->value );
+        free( ini );
+        return ERROR_OUTOFMEMORY;
+    }
+    list_add_head( &package->ini_values, &ini->entry );
+    return ERROR_SUCCESS;
+}
+
+static UINT write_ini_value( MSIPACKAGE *package, const WCHAR *section, const WCHAR *key, const WCHAR *value,
+                             const WCHAR *filename )
+{
+    WCHAR *folder;
+
+    if (!(folder = wcsdup( filename ))) return ERROR_OUTOFMEMORY;
+    if (PathRemoveFileSpecW( folder )) msi_create_full_path( package, folder );
+    free( folder );
+
+    if (!WritePrivateProfileStringW( section, key, value, filename ))
+        WARN( "unable to write key %lu\n", GetLastError() );
+    return ERROR_SUCCESS;
+}
+
+static void remove_ini_value( const WCHAR *section, const WCHAR *key, const WCHAR *filename )
+{
+    WCHAR buffer[3];
+
+    if (!WritePrivateProfileStringW( section, key, NULL, filename ))
+    {
+        WARN( "unable to remove key %lu\n", GetLastError() );
+        return;
+    }
+    if (!GetPrivateProfileStringW( section, NULL, NULL, buffer, ARRAY_SIZE(buffer), filename ))
+        WritePrivateProfileStringW( section, NULL, NULL, filename );
+    if (!GetPrivateProfileSectionNamesW( buffer, ARRAY_SIZE(buffer), filename ))
+        DeleteFileW( filename );
+}
+
+static UINT restore_ini_values( MSIPACKAGE *package, BOOL removed )
+{
+    MSIINIVALUE *ini;
+
+    LIST_FOR_EACH_ENTRY( ini, &package->ini_values, MSIINIVALUE, entry )
+    {
+        if (ini->removed != removed) continue;
+        if (ini->value) write_ini_value( package, ini->section, ini->key, ini->value, ini->filename );
+        else remove_ini_value( ini->section, ini->key, ini->filename );
+    }
+    return ERROR_SUCCESS;
+}
+#endif
+
 static UINT ITERATE_WriteIniValues(MSIRECORD *row, LPVOID param)
 {
     MSIPACKAGE *package = param;
@@ -4617,6 +4711,9 @@ static UINT ITERATE_WriteIniValues(MSIRECORD *row, LPVOID param)
     MSIRECORD * uirow;
     INT action;
     MSICOMPONENT *comp;
+#ifdef __LIBERNT__
+    UINT rc = ERROR_SUCCESS;
+#endif
 
     component = MSI_RecordGetString(row, 8);
     comp = msi_get_loaded_component(package,component);
@@ -4653,8 +4750,17 @@ static UINT ITERATE_WriteIniValues(MSIRECORD *row, LPVOID param)
         TRACE("Adding value %s to section %s in %s\n",
                 debugstr_w(deformated_key), debugstr_w(deformated_section),
                 debugstr_w(fullname));
+#ifdef __LIBERNT__
+        if (fullname)
+        {
+            rc = save_ini_value( package, deformated_section, deformated_key, fullname, FALSE );
+            if (rc == ERROR_SUCCESS)
+                rc = write_ini_value( package, deformated_section, deformated_key, deformated_value, fullname );
+        }
+#else
         WritePrivateProfileStringW(deformated_section, deformated_key,
                                    deformated_value, fullname);
+#endif
     }
     else if (action == 1)
     {
@@ -4667,12 +4773,25 @@ static UINT ITERATE_WriteIniValues(MSIRECORD *row, LPVOID param)
                     debugstr_w(deformated_key), debugstr_w(deformated_section),
                     debugstr_w(fullname));
 
+#ifdef __LIBERNT__
+            if (fullname)
+            {
+                rc = save_ini_value( package, deformated_section, deformated_key, fullname, FALSE );
+                if (rc == ERROR_SUCCESS)
+                    rc = write_ini_value( package, deformated_section, deformated_key, deformated_value, fullname );
+            }
+#else
             WritePrivateProfileStringW(deformated_section, deformated_key,
                                        deformated_value, fullname);
+#endif
         }
     }
     else if (action == 3)
         FIXME("Append to existing section not yet implemented\n");
+
+#ifdef __LIBERNT__
+    if (rc != ERROR_SUCCESS) goto done;
+#endif
 
     uirow = MSI_CreateRecord(4);
     MSI_RecordSetStringW(uirow,1,identifier);
@@ -4682,11 +4801,18 @@ static UINT ITERATE_WriteIniValues(MSIRECORD *row, LPVOID param)
     MSI_ProcessMessage(package, INSTALLMESSAGE_ACTIONDATA, uirow);
     msiobj_release( &uirow->hdr );
 
+#ifdef __LIBERNT__
+done:
+#endif
     free(fullname);
     free(deformated_key);
     free(deformated_value);
     free(deformated_section);
+#ifdef __LIBERNT__
+    return rc;
+#else
     return ERROR_SUCCESS;
+#endif
 }
 
 static UINT ACTION_WriteIniValues(MSIPACKAGE *package)
@@ -4696,6 +4822,9 @@ static UINT ACTION_WriteIniValues(MSIPACKAGE *package)
 
     if (package->script == SCRIPT_NONE)
         return msi_schedule_action(package, SCRIPT_INSTALL, L"WriteIniValues");
+#ifdef __LIBERNT__
+    if (package->need_rollback) return restore_ini_values( package, TRUE );
+#endif
 
     rc = MSI_DatabaseOpenViewW(package->db, L"SELECT * FROM `IniFile`", &view);
     if (rc != ERROR_SUCCESS)
@@ -4714,6 +4843,9 @@ static UINT ITERATE_RemoveIniValuesOnUninstall( MSIRECORD *row, LPVOID param )
     MSICOMPONENT *comp;
     MSIRECORD *uirow;
     INT action;
+#ifdef __LIBERNT__
+    UINT rc = ERROR_SUCCESS;
+#endif
 
     component = MSI_RecordGetString( row, 8 );
     comp = msi_get_loaded_component( package, component );
@@ -4750,15 +4882,27 @@ static UINT ITERATE_RemoveIniValuesOnUninstall( MSIRECORD *row, LPVOID param )
         TRACE("Removing key %s from section %s in %s\n",
                debugstr_w(deformated_key), debugstr_w(deformated_section), debugstr_w(filename));
 
+#ifdef __LIBERNT__
+        if (filename && section && key)
+        {
+            rc = save_ini_value( package, deformated_section, deformated_key, filename, TRUE );
+            if (rc == ERROR_SUCCESS) remove_ini_value( deformated_section, deformated_key, filename );
+        }
+#else
         if (!WritePrivateProfileStringW( deformated_section, deformated_key, NULL, filename ))
         {
             WARN( "unable to remove key %lu\n", GetLastError() );
         }
+#endif
         free( filename );
     }
     else
         FIXME("Unsupported action %d\n", action);
 
+
+#ifdef __LIBERNT__
+    if (rc != ERROR_SUCCESS) goto done;
+#endif
 
     uirow = MSI_CreateRecord( 4 );
     MSI_RecordSetStringW( uirow, 1, identifier );
@@ -4768,10 +4912,17 @@ static UINT ITERATE_RemoveIniValuesOnUninstall( MSIRECORD *row, LPVOID param )
     MSI_ProcessMessage(package, INSTALLMESSAGE_ACTIONDATA, uirow);
     msiobj_release( &uirow->hdr );
 
+#ifdef __LIBERNT__
+done:
+#endif
     free( deformated_key );
     free( deformated_value );
     free( deformated_section );
+#ifdef __LIBERNT__
+    return rc;
+#else
     return ERROR_SUCCESS;
+#endif
 }
 
 static UINT ITERATE_RemoveIniValuesOnInstall( MSIRECORD *row, LPVOID param )
@@ -4782,6 +4933,9 @@ static UINT ITERATE_RemoveIniValuesOnInstall( MSIRECORD *row, LPVOID param )
     MSICOMPONENT *comp;
     MSIRECORD *uirow;
     INT action;
+#ifdef __LIBERNT__
+    UINT rc = ERROR_SUCCESS;
+#endif
 
     component = MSI_RecordGetString( row, 8 );
     comp = msi_get_loaded_component( package, component );
@@ -4818,14 +4972,26 @@ static UINT ITERATE_RemoveIniValuesOnInstall( MSIRECORD *row, LPVOID param )
         TRACE("Removing key %s from section %s in %s\n",
                debugstr_w(deformated_key), debugstr_w(deformated_section), debugstr_w(filename));
 
+#ifdef __LIBERNT__
+        if (filename)
+        {
+            rc = save_ini_value( package, deformated_section, deformated_key, filename, TRUE );
+            if (rc == ERROR_SUCCESS) remove_ini_value( deformated_section, deformated_key, filename );
+        }
+#else
         if (!WritePrivateProfileStringW( deformated_section, deformated_key, NULL, filename ))
         {
             WARN( "unable to remove key %lu\n", GetLastError() );
         }
+#endif
         free( filename );
     }
     else
         FIXME("Unsupported action %d\n", action);
+
+#ifdef __LIBERNT__
+    if (rc != ERROR_SUCCESS) goto done;
+#endif
 
     uirow = MSI_CreateRecord( 4 );
     MSI_RecordSetStringW( uirow, 1, identifier );
@@ -4835,10 +5001,17 @@ static UINT ITERATE_RemoveIniValuesOnInstall( MSIRECORD *row, LPVOID param )
     MSI_ProcessMessage(package, INSTALLMESSAGE_ACTIONDATA, uirow);
     msiobj_release( &uirow->hdr );
 
+#ifdef __LIBERNT__
+done:
+#endif
     free( deformated_key );
     free( deformated_value );
     free( deformated_section );
+#ifdef __LIBERNT__
+    return rc;
+#else
     return ERROR_SUCCESS;
+#endif
 }
 
 static UINT ACTION_RemoveIniValues( MSIPACKAGE *package )
@@ -4848,6 +5021,9 @@ static UINT ACTION_RemoveIniValues( MSIPACKAGE *package )
 
     if (package->script == SCRIPT_NONE)
         return msi_schedule_action(package, SCRIPT_INSTALL, L"RemoveIniValues");
+#ifdef __LIBERNT__
+    if (package->need_rollback) return restore_ini_values( package, FALSE );
+#endif
 
     rc = MSI_DatabaseOpenViewW( package->db, L"SELECT * FROM `IniFile`", &view );
     if (rc == ERROR_SUCCESS)

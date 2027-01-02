@@ -425,6 +425,9 @@ typedef struct tagMSIPACKAGE
     struct list files;
     struct list filepatches;
     struct list tempfiles;
+#ifdef __LIBERNT__
+    struct list ini_values;
+#endif
     struct list folders;
     struct list binaries;
     struct list cabinet_streams;
@@ -657,6 +660,18 @@ typedef struct tagMSIFILE
     MSIFILEHASHINFO hash;
     UINT disk_id;
 } MSIFILE;
+
+#ifdef __LIBERNT__
+typedef struct tagMSIINIVALUE
+{
+    struct list entry;
+    WCHAR *filename;
+    WCHAR *section;
+    WCHAR *key;
+    WCHAR *value;
+    BOOL removed;
+} MSIINIVALUE;
+#endif
 
 typedef struct tagMSIFILEPATCH
 {

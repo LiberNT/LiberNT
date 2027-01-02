@@ -324,6 +324,20 @@ static void free_package_structures( MSIPACKAGE *package )
         free( cab );
     }
 
+#ifdef __LIBERNT__
+    LIST_FOR_EACH_SAFE( item, cursor, &package->ini_values )
+    {
+        MSIINIVALUE *ini = LIST_ENTRY( item, MSIINIVALUE, entry );
+
+        list_remove( &ini->entry );
+        free( ini->filename );
+        free( ini->section );
+        free( ini->key );
+        free( ini->value );
+        free( ini );
+    }
+#endif
+
     LIST_FOR_EACH_SAFE( item, cursor, &package->patches )
     {
         MSIPATCHINFO *patch = LIST_ENTRY( item, MSIPATCHINFO, entry );
@@ -995,6 +1009,9 @@ static MSIPACKAGE *alloc_package( void )
         list_init( &package->files );
         list_init( &package->filepatches );
         list_init( &package->tempfiles );
+#ifdef __LIBERNT__
+        list_init( &package->ini_values );
+#endif
         list_init( &package->folders );
         list_init( &package->subscriptions );
         list_init( &package->appids );
