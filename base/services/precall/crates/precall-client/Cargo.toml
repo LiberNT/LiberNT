@@ -1,0 +1,80 @@
+# PROJECT:     PreCall
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     precall-client crate manifest
+# COPYRIGHT:   Copyright 2026 Erkin Alp Güney <erkinalp9035@gmail.com>
+
+[package]
+name = "precall-client"
+description = "Precall capture client for Windows 11: DXGI Desktop Duplication, WASAPI audio, metadata extraction, reverse-RDP streaming"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+precall-proto.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tokio-rustls.workspace = true
+rustls.workspace = true
+rustls-pemfile.workspace = true
+webpki-roots.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+bytes.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+futures-util.workspace = true
+image.workspace = true
+sha2.workspace = true
+base64.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Services",
+    "Win32_UI_HiDpi",
+    "Win32_System_LibraryLoader",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Imaging",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_Storage_FileSystem",
+    "Win32_NetworkManagement_WindowsFilteringPlatform",
+    "Win32_System_Registry",
+    "Win32_System_Variant",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Storage_Packaging_Appx",
+    "Media_Ocr",
+    "Globalization",
+    "Graphics_Imaging",
+    "Storage_Streams",
+    "Foundation",
+    "Foundation_Collections",
+    "Win32_System_Diagnostics_Debug",
+] }
+windows-service = "0.8.1"
+
+
+[dev-dependencies]
+tempfile.workspace = true

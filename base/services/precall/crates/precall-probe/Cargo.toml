@@ -1,0 +1,16 @@
+# PROJECT:     PreCall
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     precall-probe crate manifest
+# COPYRIGHT:   Copyright 2026 Erkin Alp Güney <erkinalp9035@gmail.com>
+
+[package]
+name = "precall-probe"
+description = "Reports which Windows 10/11 capture, OCR and metadata APIs this system implements"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+precall-client.workspace = true
+clap.workspace = true
+serde_json.workspace = true

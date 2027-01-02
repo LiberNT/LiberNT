@@ -1,0 +1,15 @@
+# PROJECT:     PreCall
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     precall-service crate manifest
+# COPYRIGHT:   Copyright 2026 Erkin Alp Güney <erkinalp9035@gmail.com>
+
+[package]
+name = "precall-service"
+description = "Service Control Manager host shared by the PreCall server binaries"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+windows-service = "0.8.1"
+tracing = { workspace = true }
