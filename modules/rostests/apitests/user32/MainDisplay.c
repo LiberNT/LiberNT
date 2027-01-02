@@ -72,7 +72,7 @@ CheckDisplays(PCSTR Step, ULONG Main, LONG x, LONG y)
 {
     DISPLAY_DEVICEW Device;
     DEVMODEW Mode;
-    ULONG Index, Display;
+    ULONG Index, Display, Seen = 0;
     BOOL Primary;
 
     Device.cb = sizeof(Device);
@@ -82,6 +82,7 @@ CheckDisplays(PCSTR Step, ULONG Main, LONG x, LONG y)
             ;
         if (Display == 2)
             continue;
+        Seen++;
         Primary = (Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0;
         ok(Primary == (Display == Main), "%s: display %lu %s the main one\n", Step, Display + 1, Primary ? "is" : "is not");
         ZeroMemory(&Mode, sizeof(Mode));
@@ -91,6 +92,7 @@ CheckDisplays(PCSTR Step, ULONG Main, LONG x, LONG y)
            "%s: display %lu is at (%ld,%ld), the other one belongs at (%ld,%ld)\n", Step, Display + 1, Mode.dmPosition.x,
            Mode.dmPosition.y, x, y);
     }
+    ok(Seen == 2, "%s: %lu of the two displays are listed\n", Step, Seen);
 }
 
 static void
@@ -155,8 +157,8 @@ START_TEST(MainDisplay)
     TestTakenOrigin("above", 0, -Heights[1]);
 
     First = Start[0].x == 0 && Start[0].y == 0 ? 0 : 1;
-    Place(First, 0, 0, STORE | CDS_SET_PRIMARY);
-    Place(!First, Start[!First].x, Start[!First].y, STORE);
-    Apply();
+    ok(Place(First, 0, 0, STORE | CDS_SET_PRIMARY) == DISP_CHANGE_SUCCESSFUL, "The main display was not stored again\n");
+    ok(Place(!First, Start[!First].x, Start[!First].y, STORE) == DISP_CHANGE_SUCCESSFUL, "The other display was not stored again\n");
+    ok(Apply() == DISP_CHANGE_SUCCESSFUL, "The first arrangement was not applied again\n");
     CheckDisplays("restored", First, Start[!First].x, Start[!First].y);
 }

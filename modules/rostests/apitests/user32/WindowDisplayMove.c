@@ -145,19 +145,30 @@ TestMove(PCSTR Name, LONG FromX, LONG FromY, LONG x, LONG y)
 
 START_TEST(WindowDisplayMove)
 {
-    HANDLE Thread;
+    POINTL First;
+    HANDLE Thread = NULL;
 
     if (!FindDisplays())
     {
         skip("The test needs exactly two displays on the desktop\n");
         return;
     }
+    First = Start[1];
     Own.x = 30;
     Own.y = 40;
     Ready = CreateEventW(NULL, FALSE, FALSE, NULL);
     Idle = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(Ready != NULL && Idle != NULL, "The events could not be created: %lu\n", GetLastError());
+    if (Ready == NULL || Idle == NULL)
+        goto Cleanup;
     Thread = CreateThread(NULL, 0, WindowThread, NULL, 0, NULL);
+    ok(Thread != NULL, "The thread could not be created: %lu\n", GetLastError());
+    if (Thread == NULL)
+        goto Cleanup;
     WaitForSingleObject(Ready, INFINITE);
+    ok(Windows[0] != NULL && Windows[1] != NULL, "The windows could not be created\n");
+    if (Windows[0] == NULL || Windows[1] == NULL)
+        goto Quit;
 
     TestMove("right to left", Widths[0], 0, -Widths[1], 0);
     TestMove("left to right", -Widths[1], 0, Widths[0], 0);
@@ -165,9 +176,16 @@ START_TEST(WindowDisplayMove)
     TestMove("above to below", 0, -Heights[1], 0, Heights[0]);
 
     Place(Start[1].x, Start[1].y);
+    ok(FindDisplays() && Start[1].x == First.x && Start[1].y == First.y, "The second display did not go back to (%ld,%ld)\n", First.x, First.y);
+
+Quit:
     PostThreadMessageW(GetThreadId(Thread), WM_QUIT, 0, 0);
     WaitForSingleObject(Thread, INFINITE);
     CloseHandle(Thread);
-    CloseHandle(Ready);
-    CloseHandle(Idle);
+
+Cleanup:
+    if (Ready != NULL)
+        CloseHandle(Ready);
+    if (Idle != NULL)
+        CloseHandle(Idle);
 }
