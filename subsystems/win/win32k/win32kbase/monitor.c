@@ -37,6 +37,9 @@ typedef struct _W32K_DISPLAY_MEMORY
     ULONG BitsPerPixel;
     ULONG Frequency;
     ULONG Orientation;
+    /* The size before the first change of its mode, 0 until then */
+    ULONG StartWidth;
+    ULONG StartHeight;
 } W32K_DISPLAY_MEMORY, *PW32K_DISPLAY_MEMORY;
 
 typedef struct _W32K_MONITOR_SESSION
@@ -2181,10 +2184,21 @@ W32kFullDisplayMode(
     _In_opt_ const DEVMODEW *Requested,
     _Out_ PDEVMODEW Full)
 {
+    PW32K_DISPLAY_MEMORY Memory = &W32kDisplayMemory[Snapshot->Pdev->DeviceNumber];
+    BOOLEAN Sized = TRUE;
     DEVMODEW Current;
 
     PAGED_CODE();
+    ASSERT(W32kIsTopologyLocked());
+    ASSERT(Snapshot->Pdev->DeviceNumber <= W32K_MAX_DEVICE_NUMBER);
 
+    W32kInitDisplayMode(Snapshot->Pdev, &Current);
+    W32kCurrentDisplaySettings(Snapshot, &Current);
+    if (Memory->StartWidth == 0)
+    {
+        Memory->StartWidth = Current.dmPelsWidth;
+        Memory->StartHeight = Current.dmPelsHeight;
+    }
     W32kInitDisplayMode(Snapshot->Pdev, Full);
     if (Requested != NULL)
     {
@@ -2206,22 +2220,24 @@ W32kFullDisplayMode(
         return FALSE;
     if ((Full->dmFields & (DM_PELSWIDTH | DM_PELSHEIGHT)) != (DM_PELSWIDTH | DM_PELSHEIGHT))
         return FALSE;
-    if (W32kIsDetachedMode(Full))
-        return FALSE;
-    if (Full->dmPelsWidth == 0 || Full->dmPelsHeight == 0 || !(Full->dmFields & DM_POSITION))
+    if (!(Full->dmFields & DM_POSITION))
     {
-        W32kInitDisplayMode(Snapshot->Pdev, &Current);
-        W32kCurrentDisplaySettings(Snapshot, &Current);
-        if (Full->dmPelsWidth == 0)
-            Full->dmPelsWidth = Current.dmPelsWidth;
-        if (Full->dmPelsHeight == 0)
-            Full->dmPelsHeight = Current.dmPelsHeight;
-        if (!(Full->dmFields & DM_POSITION))
-        {
-            Full->dmPosition = Current.dmPosition;
-            Full->dmFields |= DM_POSITION;
-        }
+        Full->dmPosition = Current.dmPosition;
+        Full->dmFields |= DM_POSITION;
     }
+    if (Full->dmPelsWidth == 0 || Full->dmPelsHeight == 0)
+    {
+        Sized = FALSE;
+        Full->dmPelsWidth = Memory->StartWidth;
+        Full->dmPelsHeight = Memory->StartHeight;
+        Full->dmPosition = Current.dmPosition;
+    }
+    if (W32kMatchDisplayMode(Snapshot->Pdev, Full))
+        return TRUE;
+    if (Sized)
+        return FALSE;
+    Full->dmPelsWidth = Current.dmPelsWidth;
+    Full->dmPelsHeight = Current.dmPelsHeight;
     return W32kMatchDisplayMode(Snapshot->Pdev, Full);
 }
 
