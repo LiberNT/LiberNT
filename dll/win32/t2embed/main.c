@@ -25,9 +25,13 @@
 #include "winreg.h"
 #include "t2embapi.h"
 #include "wine/debug.h"
+#ifdef __LIBERNT__
+#include "t2embed_private.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(t2embed);
 
+#ifndef __LIBERNT__
 LONG WINAPI TTLoadEmbeddedFont(HANDLE *phFontReference, ULONG ulFlags,
                                ULONG *pulPrivStatus, ULONG ulPrivs,
                                ULONG *pulStatus, READEMBEDPROC lpfnReadFromStream,
@@ -54,10 +58,15 @@ LONG WINAPI TTEmbedFont(HDC hDC, ULONG ulFlags, ULONG ulCharSet, ULONG *pulPrivS
 
     return E_API_NOTIMPL;
 }
+#endif
 
 LONG WINAPI TTGetEmbeddingType(HDC hDC, ULONG *status)
 {
     OUTLINETEXTMETRICW otm;
+#ifdef __LIBERNT__
+    ULONG size;
+    BYTE *os2;
+#endif
     WORD fsType;
 
     TRACE("(%p %p)\n", hDC, status);
@@ -72,6 +81,12 @@ LONG WINAPI TTGetEmbeddingType(HDC hDC, ULONG *status)
     if (!status)
         return E_PERMISSIONSINVALID;
 
+#ifdef __LIBERNT__
+    os2 = GetFontTable(hDC, TAG_OS2, &size);
+    fsType = os2 && size >= 10 ? GetBe16(os2 + 8) : LICENSE_NOEMBEDDING;
+    *status = GetEmbeddingPrivileges(fsType);
+    HeapFree(GetProcessHeap(), 0, os2);
+#else
     otm.otmfsType = (fsType = otm.otmfsType) & 0xf;
     if (otm.otmfsType == LICENSE_INSTALLABLE)
         *status = EMBED_INSTALLABLE;
@@ -86,6 +101,7 @@ LONG WINAPI TTGetEmbeddingType(HDC hDC, ULONG *status)
         WARN("unrecognized flags, %#x\n", otm.otmfsType);
         *status = EMBED_INSTALLABLE;
     }
+#endif
 
     TRACE("fsType 0x%04x, status %lu\n", fsType, *status);
     return E_NONE;
@@ -161,8 +177,10 @@ LONG WINAPI TTIsEmbeddingEnabled(HDC hDC, BOOL *enabled)
     return ret;
 }
 
+#ifndef __LIBERNT__
 LONG WINAPI TTDeleteEmbeddedFont(HANDLE hFontReference, ULONG flags, ULONG *status)
 {
     FIXME("%p, %#lx, %p stub\n", hFontReference, flags, status);
     return E_API_NOTIMPL;
 }
+#endif
