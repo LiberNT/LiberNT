@@ -21,7 +21,23 @@
 #define TEST_LANGUAGE MAKELANGID(LANG_DANISH, SUBLANG_DANISH_DENMARK)
 #define TEST_LAYOUT   L"0406:00000406"
 
+typedef struct
+{
+    DWORD dwProfileType;
+    LANGID langid;
+    CLSID clsid;
+    GUID guidProfile;
+    GUID catid;
+    DWORD dwSubstituteLayout;
+    DWORD dwFlags;
+    WCHAR szId[MAX_PATH];
+} LAYOUTORTIPPROFILE;
+
 typedef BOOL (WINAPI *PFN_INSTALLLAYOUTORTIP)(PCWSTR, DWORD);
+typedef UINT (WINAPI *PFN_ENUMENABLEDLAYOUTORTIP)(PCWSTR, PCWSTR, PCWSTR, LAYOUTORTIPPROFILE *, UINT);
+
+static PFN_INSTALLLAYOUTORTIP pInstallLayoutOrTip;
+static PFN_ENUMENABLEDLAYOUTORTIP pEnumEnabledLayoutOrTip;
 
 static HWND MenuWindow;
 static HKL NewLayout;
@@ -52,6 +68,18 @@ IsLoaded(LANGID Language)
             return TRUE;
     }
     return FALSE;
+}
+
+static UINT
+CountProfiles(LANGID Language, UINT *InLanguage)
+{
+    static LAYOUTORTIPPROFILE Profiles[128];
+    UINT i, Count = pEnumEnabledLayoutOrTip(NULL, NULL, NULL, Profiles, ARRAYSIZE(Profiles));
+
+    *InLanguage = 0;
+    for (i = 0; i < Count; ++i)
+        *InLanguage += Profiles[i].langid == Language;
+    return Count < ARRAYSIZE(Profiles) ? Count : 0;
 }
 
 static BOOL
@@ -119,27 +147,55 @@ TestMenu(HWND Indicator, HWND Window)
     UnhookWinEvent(Hook);
 }
 
-START_TEST(InputMenu)
+static VOID
+TestWithProfile(HWND Indicator, HWND Window, HKL Default, UINT Profiles)
 {
-    HWND Window, Indicator = FindWindowW(L"Indicator", NULL);
-    HMODULE Input = LoadLibraryW(L"input.dll");
-    PFN_INSTALLLAYOUTORTIP pInstall = NULL;
-    HKL Default = NULL, Previous = GetKeyboardLayout(0);
-    WNDCLASSW Class = {0};
+    HKL Previous = GetKeyboardLayout(0), Current = NULL;
+    BOOL Installed;
+    UINT InLanguage;
 
-    if (Input)
-        pInstall = (PFN_INSTALLLAYOUTORTIP)GetProcAddress(Input, "InstallLayoutOrTip");
-    if (!Indicator || !pInstall)
+    Installed = pInstallLayoutOrTip(TEST_LAYOUT, ILOT_NOAPPLYTOCURRENTSESSION);
+    ok(Installed, "InstallLayoutOrTip failed: %lu\n", GetLastError());
+    if (!Installed)
+        return;
+
+    ok(!IsLoaded(TEST_LANGUAGE), "InstallLayoutOrTip loaded the layout\n");
+    TestMenu(Indicator, Window);
+
+    ActivateKeyboardLayout(Previous, 0);
+    SystemParametersInfoW(SPI_SETDEFAULTINPUTLANG, 0, &Default, 0);
+    ok(pInstallLayoutOrTip(TEST_LAYOUT, ILOT_UNINSTALL), "Removing the layout failed: %lu\n", GetLastError());
+
+    ok(CountProfiles(TEST_LANGUAGE, &InLanguage) == Profiles && !InLanguage, "The profiles are not the same\n");
+    ok(!IsLoaded(TEST_LANGUAGE), "The layout is still loaded\n");
+    ok(GetKeyboardLayout(0) == Previous, "The thread has %p, not %p\n", GetKeyboardLayout(0), Previous);
+    SystemParametersInfoW(SPI_GETDEFAULTINPUTLANG, 0, &Current, 0);
+    ok(Current == Default, "The default is %p, not %p\n", Current, Default);
+}
+
+static VOID
+TestIndicator(HWND Indicator)
+{
+    HKL Default = NULL;
+    HWND Window;
+    WNDCLASSW Class = {0};
+    UINT InLanguage, Profiles = CountProfiles(TEST_LANGUAGE, &InLanguage);
+
+    if (!Profiles)
     {
-        skip("There is no input indicator\n");
+        skip("The enabled languages are not known\n");
         return;
     }
-    if (IsLoaded(TEST_LANGUAGE))
+    if (InLanguage || IsLoaded(TEST_LANGUAGE))
     {
-        skip("The layout is loaded already\n");
+        skip("The language is enabled or loaded already\n");
         return;
     }
-    SystemParametersInfoW(SPI_GETDEFAULTINPUTLANG, 0, &Default, 0);
+    if (!SystemParametersInfoW(SPI_GETDEFAULTINPUTLANG, 0, &Default, 0) || !Default)
+    {
+        skip("The default layout is not known: %lu\n", GetLastError());
+        return;
+    }
 
     Class.lpfnWndProc = WindowProc;
     Class.hInstance = GetModuleHandleW(NULL);
@@ -148,16 +204,30 @@ START_TEST(InputMenu)
     Window = CreateWindowExW(0, Class.lpszClassName, L"InputMenu", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 200,
                              NULL, NULL, Class.hInstance, NULL);
     ok(Window != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
-    SetForegroundWindow(Window);
-
-    ok(pInstall(TEST_LAYOUT, ILOT_NOAPPLYTOCURRENTSESSION), "InstallLayoutOrTip failed: %lu\n", GetLastError());
-    ok(!IsLoaded(TEST_LANGUAGE), "InstallLayoutOrTip loaded the layout\n");
-
-    TestMenu(Indicator, Window);
-
-    ActivateKeyboardLayout(Previous, 0);
-    SystemParametersInfoW(SPI_SETDEFAULTINPUTLANG, 0, &Default, 0);
-    ok(pInstall(TEST_LAYOUT, ILOT_UNINSTALL), "Removing the layout failed: %lu\n", GetLastError());
-    DestroyWindow(Window);
+    if (Window)
+    {
+        SetForegroundWindow(Window);
+        TestWithProfile(Indicator, Window, Default, Profiles);
+        DestroyWindow(Window);
+    }
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
+}
+
+START_TEST(InputMenu)
+{
+    HWND Indicator = FindWindowW(L"Indicator", NULL);
+    HMODULE Input = LoadLibraryW(L"input.dll");
+
+    if (Input)
+    {
+        pInstallLayoutOrTip = (PFN_INSTALLLAYOUTORTIP)GetProcAddress(Input, "InstallLayoutOrTip");
+        pEnumEnabledLayoutOrTip = (PFN_ENUMENABLEDLAYOUTORTIP)GetProcAddress(Input, "EnumEnabledLayoutOrTip");
+    }
+    if (Indicator && pInstallLayoutOrTip && pEnumEnabledLayoutOrTip)
+        TestIndicator(Indicator);
+    else
+        skip("There is no input indicator\n");
+
+    if (Input)
+        FreeLibrary(Input);
 }
