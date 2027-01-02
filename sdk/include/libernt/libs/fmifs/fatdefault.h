@@ -40,7 +40,7 @@ GetDefaultFatFileSystem(
                 {
                     case PARTITION_FAT32:
                     case PARTITION_FAT32_XINT13:
-                        Fat32Length = FAT32_MIN_VOLUME_SIZE;
+                        Fat32Length = GetFat32MinVolumeSize(Geometry.BytesPerSector);
                         break;
 
                     case PARTITION_FAT_12:

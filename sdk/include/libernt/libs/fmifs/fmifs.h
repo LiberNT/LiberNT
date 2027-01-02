@@ -48,10 +48,26 @@ typedef struct _DEVICE_INFORMATION
 #define DEVICE_HOTPLUG 0x40
 #define DEVICE_MEMORYSTICK 0x41
 
-/* Windows 11 formats no smaller volume as FAT32, measured with 512-byte sectors */
-#define FAT32_MIN_VOLUME_SIZE (73719 * 512)
-
 #define FAT16_MAX_CLUSTERS 65524
+
+FORCEINLINE
+ULONGLONG
+GetFat32MinVolumeSize(
+    _In_ ULONG BytesPerSector)
+{
+    ULONG FatEntries = BytesPerSector / 4;
+    ULONG FatSectors = (FAT16_MAX_CLUSTERS + 1 + 2 + FatEntries - 1) / FatEntries;
+    ULONG Sectors = 32 + 2 * FatSectors + FAT16_MAX_CLUSTERS + 1;
+
+    /* Windows 11 formats no smaller volume as FAT32 */
+    if (BytesPerSector == 512)
+        Sectors = 73719;
+    else if (BytesPerSector == 4096)
+        Sectors = 66551;
+    /* TODO: measure the limit of Windows 11 for sectors of 1024 and 2048 bytes */
+
+    return (ULONGLONG)Sectors * BytesPerSector;
+}
 
 /* The largest volume that fits FAT16: clusters of 64 KB, two FATs of 128 KB and 512 root entries */
 #define FAT16_MAX_VOLUME_SIZE ((FAT16_MAX_CLUSTERS + 1ULL) * 65536 + 2 * 131072 + 512 * 32)
