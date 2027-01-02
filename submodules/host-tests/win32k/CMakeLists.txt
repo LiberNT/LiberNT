@@ -104,3 +104,40 @@ host_c_test(NAME win32k.metafile_exttextout SOURCE t_metafile_exttextout.c COMPO
 host_c_test(NAME win32k.linebreak_bounds SOURCE t_linebreak_bounds.c COMPONENT gdi32full OPTIONS -fsanitize=address LIBS -fsanitize=address)
 
 host_c_test(NAME win32k.wow64_pointer_info SOURCE t_wow64_pointer_info.c COMPONENT wow64win)
+
+function(drag_fixture Header Source First Last)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${Source}")
+    file(READ "${Source}" Text)
+    string(FIND "\n${Text}" "\n${First}" Begin)
+    if(Begin LESS 0)
+        message(FATAL_ERROR "Missing start of ${Header} in ${Source}")
+    endif()
+    string(SUBSTRING "${Text}" ${Begin} -1 Text)
+    string(FIND "${Text}" "\n${Last}" End)
+    if(End LESS 0)
+        message(FATAL_ERROR "Missing end of ${Header} in ${Source}")
+    endif()
+    string(SUBSTRING "${Text}" ${End} -1 Tail)
+    string(REGEX MATCH "^\n[^\n]*" LastLine "${Tail}")
+    string(SUBSTRING "${Text}" 0 ${End} Body)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${Header}" CONTENT "${Body}${LastLine}\n")
+endfunction()
+
+set(DragSource ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull)
+set(DragDwm ${LIBERNT_HOST_SOURCE_ROOT}/base/system/dwm)
+drag_fixture(drag_flags.h ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/dwmframe.h
+    "#define DWM_LWA_COLORKEY " "#define DWM_WINDOW_DX_UNSCALED ")
+drag_fixture(shadow_effects.h ${DragDwm}/settings.h
+    "#define DWM_EFFECT_ANIMATIONS " "#define DWM_EFFECT_ALL ")
+drag_fixture(apply_shadow.h ${DragDwm}/settings.c
+    "    if (!(Effects & DWM_EFFECT_SHADOWS)" "        Window->LayerFlags &= ~DWM_WINDOW_NC_SHADOW;")
+drag_fixture(drag_position.h ${DragSource}/defwnd.c
+    "            RECT Before = Window->WindowRect;" "            }")
+drag_fixture(drag_cleanup.h ${DragSource}/defwnd.c
+    "    if (MouseDrag && W32kWindowAlive(Window))" "    }")
+
+foreach(Test IN ITEMS drag_shadow drag_position)
+    add_executable(win32k_${Test} t_${Test}.c)
+    target_include_directories(win32k_${Test} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME win32k.${Test} COMMAND win32k_${Test})
+endforeach()

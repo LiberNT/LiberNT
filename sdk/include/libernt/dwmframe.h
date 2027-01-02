@@ -306,6 +306,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_LWA_ALPHA    0x00000002u
 
 /* Compositor-owned attributes carried in the unused high LayerFlags bits. */
+#define DWM_WINDOW_MOUSE_DRAG 0x00010000u
 #define DWM_WINDOW_HAS_CHILD_LAYERS 0x00200000u /* its topmost composition target is drawn with the last child */
 #define DWM_WINDOW_LAST_CHILD_LAYER 0x00400000u
 #define DWM_WINDOW_DX_FLIP     0x00040000u /* the frame is not part of the window for GDI */

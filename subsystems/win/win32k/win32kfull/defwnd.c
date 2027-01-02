@@ -727,6 +727,7 @@ W32kDefSizeMoveLocked(
     BOOLEAN DragFull = TRUE;
     BOOLEAN Moved = FALSE;
     BOOLEAN Escaped = FALSE;
+    BOOLEAN MouseDrag = FALSE;
     RECT Sizing;
     RECT Mouse;
     RECT Original;
@@ -977,9 +978,27 @@ W32kDefSizeMoveLocked(
         if (Dc != NULL)
             W32kDefDrawMovingFrame(Dc, Window, &Sizing, ThickFrame);
         else
+        {
+            RECT Before = Window->WindowRect;
+
             W32kDefSetSizeMovePos(Window, &Sizing, HitTest);
+            if (!MouseDrag && Command == SC_MOVE && (WParam & 0x0F) == HTCAPTION &&
+                Message.message == WM_MOUSEMOVE && (Message.wParam & MK_LBUTTON) &&
+                W32kWindowAlive(Window) && !(Window->BehaviorFlags & W32K_BEHAVIOR_MOUSE_DRAG) &&
+                (Before.left != Window->WindowRect.left || Before.top != Window->WindowRect.top))
+            {
+                Window->BehaviorFlags |= W32K_BEHAVIOR_MOUSE_DRAG;
+                MouseDrag = TRUE;
+                W32kCompositionWindowChanged(Window);
+            }
+        }
     }
 
+    if (MouseDrag && W32kWindowAlive(Window))
+    {
+        Window->BehaviorFlags &= ~W32K_BEHAVIOR_MOUSE_DRAG;
+        W32kCompositionWindowChanged(Window);
+    }
     if (Moved && Dc != NULL && W32kWindowAlive(Window))
         W32kDefDrawMovingFrame(Dc, Window, &Sizing, ThickFrame);
     if ((PW32K_WINDOW)Input->MoveSize == Window || (PW32K_WINDOW)Input->Capture == Window)

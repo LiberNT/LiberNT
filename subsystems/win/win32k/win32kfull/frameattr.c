@@ -117,6 +117,8 @@ W32kFillFrameLayerFlags(
         (((Window->ExStyle & WS_EX_WINDOWEDGE) && W32kHasFrameEdge(Window)) || Window->Fnid == (W32K_FNID_BUILTIN | W32kProcMenu)))
     {
         Out->LayerFlags |= DWM_WINDOW_NC_SHADOW;
+        if (Window->BehaviorFlags & W32K_BEHAVIOR_MOUSE_DRAG)
+            Out->LayerFlags |= DWM_WINDOW_MOUSE_DRAG;
     }
     if (W32kGetForegroundWindow() == Window)
         Out->LayerFlags |= DWM_WINDOW_ACTIVE;

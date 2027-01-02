@@ -62,6 +62,9 @@ DwmSettingsCheckControls(HWND Dialog, const DWM_SETTINGS_UI_STATE *State)
     for (Index = 0; Index < 5; ++Index)
         CheckDlgButton(Dialog, IDC_ANIMATIONS + Index, (State->Effects & (1u << Index)) ? BST_CHECKED : BST_UNCHECKED);
 
+    CheckDlgButton(Dialog, IDC_HIDE_REMOTE_DRAG_SHADOW,
+                   (State->Effects & DWM_EFFECT_HIDE_REMOTE_DRAG_SHADOW) ? BST_CHECKED : BST_UNCHECKED);
+    EnableWindow(GetDlgItem(Dialog, IDC_HIDE_REMOTE_DRAG_SHADOW), !!(State->Effects & DWM_EFFECT_SHADOWS));
     EnableWindow(GetDlgItem(Dialog, IDC_ACRYLIC), State->Themed);
     EnableWindow(GetDlgItem(Dialog, IDC_BLUR), Glass);
     EnableWindow(GetDlgItem(Dialog, IDC_CONTENT_BLUR), Glass);
@@ -75,12 +78,10 @@ DwmSettingsCheckControls(HWND Dialog, const DWM_SETTINGS_UI_STATE *State)
 static void
 DwmSettingsNotify(HWND Dialog, const DWM_SETTINGS_UI_STATE *State, BOOL Reload)
 {
-    HWND Compositor = FindWindowExW(HWND_MESSAGE, NULL, DWM_SETTINGS_CLASS, NULL);
+    HWND Compositor = FindWindowW(DWM_SETTINGS_CLASS, NULL);
     DWORD_PTR Reply = 0;
     UINT String;
 
-    /* Message-only windows do not receive HWND_BROADCAST. Registry handles
-     * are already closed before this bounded call into the render thread. */
     if (Compositor == NULL ||
         !SendMessageTimeoutW(Compositor, Reload ? WM_SETTINGCHANGE : DWM_SETTINGS_QUERY, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &Reply) ||
         (Reply & 0xffff0000u) != DWM_SETTINGS_REPLY)
@@ -135,9 +136,11 @@ DwmSettingsDialogProc(HWND Dialog, UINT Message, WPARAM WParam, LPARAM LParam)
             if (HIWORD(WParam) != BN_CLICKED)
                 break;
 
-            if (Control >= IDC_ANIMATIONS && Control <= IDC_CONTENT_BLUR)
+            if ((Control >= IDC_ANIMATIONS && Control <= IDC_CONTENT_BLUR) ||
+                Control == IDC_HIDE_REMOTE_DRAG_SHADOW)
             {
-                Effect = 1u << (Control - IDC_ANIMATIONS);
+                Effect = Control == IDC_HIDE_REMOTE_DRAG_SHADOW ? DWM_EFFECT_HIDE_REMOTE_DRAG_SHADOW :
+                         1u << (Control - IDC_ANIMATIONS);
                 Enabled = IsDlgButtonChecked(Dialog, Control) == BST_CHECKED;
                 Error = DwmSettingsWrite(Effect, Enabled);
                 if (Error == ERROR_SUCCESS)

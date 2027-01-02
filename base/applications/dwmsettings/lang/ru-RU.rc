@@ -5,24 +5,25 @@
 
 LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
 
-IDD_SETTINGS DIALOGEX 0, 0, 282, 284
+IDD_SETTINGS DIALOGEX 0, 0, 282, 302
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Параметры DWM"
 FONT 9, "MS Shell Dlg"
 BEGIN
     LTEXT "Настройте эффекты окон рабочего стола. Каждое изменение сохраняется сразу.", -1, 12, 12, 258, 26
-    GROUPBOX "Эффекты окон на GPU", IDC_EFFECTS_GROUP, 12, 42, 258, 110
+    GROUPBOX "Эффекты окон на GPU", IDC_EFFECTS_GROUP, 12, 42, 258, 128
     AUTOCHECKBOX "Анимация &окон", IDC_ANIMATIONS, 24, 58, 230, 12
     AUTOCHECKBOX "&Тени окон", IDC_SHADOWS, 24, 76, 230, 12
-    AUTOCHECKBOX "Включить &стеклянный вид", IDC_ACRYLIC, 24, 94, 230, 12
-    AUTOCHECKBOX "Размытие &заголовков окон", IDC_BLUR, 36, 112, 218, 12
-    AUTOCHECKBOX "Размытие со&держимого окон", IDC_CONTENT_BLUR, 36, 130, 218, 12
-    GROUPBOX "Цветовая схема", IDC_SCHEME_GROUP, 12, 158, 258, 60
-    AUTORADIOBUTTON "С&ветлая", IDC_SCHEME_LIGHT, 24, 176, 100, 12, WS_GROUP
-    AUTORADIOBUTTON "Т&емная", IDC_SCHEME_DARK, 140, 176, 100, 12
-    LTEXT "Сначала выберите визуальный стиль Windows 8, чтобы использовать стеклянный вид и цветовую схему.", IDC_THEME_NOTE, 24, 194, 238, 18
-    LTEXT "", IDC_STATUS, 12, 228, 258, 28
-    DEFPUSHBUTTON "Закрыть", IDCANCEL, 210, 262, 60, 14
+    AUTOCHECKBOX "Скрывать тени при перетаскивании по RDP", IDC_HIDE_REMOTE_DRAG_SHADOW, 36, 94, 226, 12
+    AUTOCHECKBOX "Включить &стеклянный вид", IDC_ACRYLIC, 24, 112, 230, 12
+    AUTOCHECKBOX "Размытие &заголовков окон", IDC_BLUR, 36, 130, 218, 12
+    AUTOCHECKBOX "Размытие со&держимого окон", IDC_CONTENT_BLUR, 36, 148, 218, 12
+    GROUPBOX "Цветовая схема", IDC_SCHEME_GROUP, 12, 176, 258, 60
+    AUTORADIOBUTTON "С&ветлая", IDC_SCHEME_LIGHT, 24, 194, 100, 12, WS_GROUP
+    AUTORADIOBUTTON "Т&емная", IDC_SCHEME_DARK, 140, 194, 100, 12
+    LTEXT "Сначала выберите визуальный стиль Windows 8, чтобы использовать стеклянный вид и цветовую схему.", IDC_THEME_NOTE, 24, 212, 238, 18
+    LTEXT "", IDC_STATUS, 12, 246, 258, 28
+    DEFPUSHBUTTON "Закрыть", IDCANCEL, 210, 280, 60, 14
 END
 
 STRINGTABLE
