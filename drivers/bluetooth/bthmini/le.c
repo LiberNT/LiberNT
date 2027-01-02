@@ -399,6 +399,8 @@ BthLeConnect(
 {
     NTSTATUS Status;
 
+    if (Remote->Held)
+        return STATUS_DEVICE_NOT_CONNECTED;
     if (Remote->LeDisconnecting)
         return STATUS_DEVICE_BUSY;
     if (Remote->LeConnected)
@@ -452,7 +454,7 @@ BthLeAutoConnect(
     {
         PBTHMINI_REMOTE Remote = CONTAINING_RECORD(Entry, BTHMINI_REMOTE, Link);
 
-        if (Remote->HasLeKey && !Remote->LeConnected)
+        if (Remote->HasLeKey && !Remote->LeConnected && !Remote->Held)
             Wanted = TRUE;
     }
     if (!Wanted)
@@ -496,7 +498,7 @@ BthLeAutoConnect(
             PBTHMINI_REMOTE Remote = CONTAINING_RECORD(Entry, BTHMINI_REMOTE, Link);
             UCHAR Parameters[7];
 
-            if (!Remote->HasLeKey)
+            if (!Remote->HasLeKey || Remote->Held)
                 continue;
             Parameters[0] = Remote->LeAddressType;
             BthWriteAddress(Parameters + 1, Remote->Address);
@@ -535,6 +537,8 @@ BthLeConnectFailed(
     if (Dev->LeConnectPending == Remote)
         Dev->LeConnectPending = NULL;
     DPRINT1("BTHMINI: LE connection to %012I64x failed 0x%08lx\n", Remote->Address, Status);
+    if (!Remote->Connecting)
+        BthConnFinishConnect(Remote, Status);
     BthSmpLinkDown(Dev, Remote, Status);
     BthGattLinkDown(Dev, Remote, Status);
 }
@@ -621,6 +625,14 @@ BthLeConnectionComplete(
     BthRadioReportInRange(Dev, Remote, Previous);
     DPRINT("BTHMINI: LE connected to %012I64x, handle 0x%03x, role %u\n",
             Remote->Address, Remote->LeHandle, Parameters[3]);
+    if (Remote->Held && !Parameters[3])
+    {
+        BthLeDisconnect(Dev, Remote);
+        return;
+    }
+    Remote->Held = FALSE;
+    if (!Remote->Connecting)
+        BthConnFinishConnect(Remote, STATUS_SUCCESS);
     BthSmpLinkUp(Dev, Remote);
     if (!Remote->Smp && !Remote->LeDisconnecting && (!Remote->HasLeKey || Remote->LeEncrypted))
         BthGattLinkReady(Dev, Remote);

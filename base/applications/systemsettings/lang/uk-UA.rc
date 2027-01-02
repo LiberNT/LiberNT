@@ -228,6 +228,7 @@ BEGIN
     IDS_BT_DEVICES "Ваші пристрої"
     IDS_BT_NO_DEVICES "Із цим ПК не сполучено жодного пристрою."
     IDS_BT_CONNECTED "Підключено"
+    IDS_BT_CONNECTING "Підключення…"
     IDS_BT_PAIRED "Сполучено"
     IDS_BT_REMEMBERED "Запам’ятано"
     IDS_BT_REMOVE_TITLE "Видалити %s?"

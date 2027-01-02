@@ -28,6 +28,7 @@ add_delay_importlibs(stobject gdiplus)
 
 add_importlibs(stobject
     setupapi
+    cfgmgr32
     advapi32
     winmm
     ole32

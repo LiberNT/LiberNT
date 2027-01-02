@@ -228,6 +228,7 @@ BEGIN
     IDS_BT_DEVICES "أجهزتك"
     IDS_BT_NO_DEVICES "لا توجد أجهزة مقترنة بهذا الكمبيوتر."
     IDS_BT_CONNECTED "متصل"
+    IDS_BT_CONNECTING "جارٍ الاتصال…"
     IDS_BT_PAIRED "مقترن"
     IDS_BT_REMEMBERED "محفوظ"
     IDS_BT_REMOVE_TITLE "إزالة %s؟"

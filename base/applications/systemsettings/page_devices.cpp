@@ -17,6 +17,7 @@
 #include <devguid.h>
 #include <winspool.h>
 #include "../../../drivers/bluetooth/include/radiostate.h"
+#include "../../../drivers/bluetooth/include/radiolink.h"
 
 typedef INT_PTR (WINAPI *PFN_DEVICEPROPERTIES)(HWND, LPCWSTR, LPCWSTR, BOOL);
 
@@ -205,6 +206,27 @@ PairDevice(SettingsHost *host, BLUETOOTH_DEVICE_INFO device)
                      delete result;
                      FoundDevices.clear();
                      Searched = false;
+                     host->Refresh();
+                 });
+}
+
+static BTH_RADIO_WATCH RadioWatch;
+static ULONGLONG ChangingDevice;
+
+static void
+SetConnection(SettingsHost *host, ULONGLONG address, bool connect)
+{
+    DWORD *result = new DWORD(ERROR_SUCCESS);
+
+    ChangingDevice = address;
+    host->Refresh();
+    host->RunJob([address, connect, result]() { *result = BthSetConnection(address, connect); },
+                 [host, result]()
+                 {
+                     ChangingDevice = 0;
+                     if (*result != ERROR_SUCCESS)
+                         ShowError(host->Window(), *result);
+                     delete result;
                      host->Refresh();
                  });
 }
@@ -438,6 +460,7 @@ BuildBluetooth(PageBuilder &page)
         page.Hero(Str(IDS_PAGE_BLUETOOTH), Str(IDS_BT_NO_RADIO), L"bluetooth_20_regular");
         return;
     }
+    BthWatchStart(&RadioWatch, host->Window(), WM_SETTINGS_REFRESH);
     discoverable = BluetoothIsDiscoverable(radio);
     connectable = BluetoothIsConnectable(radio);
     page.Hero(info.szName[0] ? info.szName : Str(IDS_PAGE_BLUETOOTH),
@@ -483,18 +506,29 @@ BuildBluetooth(PageBuilder &page)
     {
         BLUETOOTH_DEVICE_INFO device = devices[i];
         UINT state = device.fAuthenticated ? (device.fConnected ? IDS_BT_CONNECTED : IDS_BT_PAIRED) : IDS_BT_REMEMBERED;
+        bool changing = ChangingDevice == device.Address.ullLong;
+        if (changing && !device.fConnected)
+            state = IDS_BT_CONNECTING;
         SettingRow &row = page.Button(device.szName[0] ? device.szName : BluetoothAddressText(device.Address),
-                                      Str(state), BluetoothIcon(device.ulClassofDevice), Str(IDS_REMOVE),
-                                      [host, device](int)
+                                      Str(state), BluetoothIcon(device.ulClassofDevice), std::wstring(),
+                                      [host, device](int action)
                                       {
                                           BLUETOOTH_ADDRESS address = device.Address;
+                                          if (device.fAuthenticated && action == 0)
+                                          {
+                                              SetConnection(host, address.ullLong, !device.fConnected);
+                                              return;
+                                          }
                                           if (!Confirm(host->Window(), Format(IDS_BT_REMOVE_TITLE, device.szName),
                                                        Str(IDS_BT_REMOVE_TEXT), Str(IDS_REMOVE)))
                                               return;
                                           if (BluetoothRemoveDevice(&address) != ERROR_SUCCESS)
                                               ShowError(host->Window(), ERROR_NOT_FOUND);
                                       });
-        UNREFERENCED_PARAMETER(row);
+        if (device.fAuthenticated)
+            row.Actions.push_back(Str(device.fConnected ? IDS_DISCONNECT : IDS_CONNECT));
+        row.Actions.push_back(Str(IDS_REMOVE));
+        row.Enabled = !ChangingDevice;
     }
 
     page.Group(Str(IDS_BT_ADD_GROUP));

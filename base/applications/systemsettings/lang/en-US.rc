@@ -228,6 +228,7 @@ BEGIN
     IDS_BT_DEVICES "Your devices"
     IDS_BT_NO_DEVICES "No devices are paired with this PC."
     IDS_BT_CONNECTED "Connected"
+    IDS_BT_CONNECTING "Connecting…"
     IDS_BT_PAIRED "Paired"
     IDS_BT_REMEMBERED "Remembered"
     IDS_BT_REMOVE_TITLE "Remove %s?"

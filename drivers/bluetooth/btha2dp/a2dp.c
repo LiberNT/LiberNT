@@ -165,6 +165,7 @@ struct _A2DP_CONTEXT
     USHORT Sequence;
     ULONG Timestamp;
     ULONGLONG RetryAfter;
+    volatile LONG ConnectRequested;
     ULONGLONG IdleSince;
     ULONG ConnectAttempts;
     UCHAR Packet[A2DP_TRANSFER_SIZE];
@@ -399,6 +400,12 @@ A2dpServerIndication(
     PA2DP_TRANSFER Transfer;
     BOOLEAN Accept;
 
+    if (Indication == BTHMINI_INDICATION_CONNECT && Parameters->BtAddress == Context->Address)
+    {
+        InterlockedExchange(&Context->ConnectRequested, TRUE);
+        KeSetEvent(&Context->Wake, IO_NO_INCREMENT, FALSE);
+        return;
+    }
     if (Indication != IndicationRemoteConnect || Parameters->BtAddress != Context->Address ||
         Parameters->Parameters.Connect.Request.PSM != PSM_AVDTP)
         return;
@@ -1499,6 +1506,11 @@ A2dpWorker(
 
         A2dpProcessEvents(Context);
         Now = A2dpNowMs();
+        if (InterlockedExchange(&Context->ConnectRequested, FALSE))
+        {
+            Context->ConnectAttempts = min(Context->ConnectAttempts, A2DP_CONNECT_ATTEMPTS - 1);
+            Context->RetryAfter = 0;
+        }
         if ((Context->Running || Context->ConnectAttempts < A2DP_CONNECT_ATTEMPTS) &&
             Context->State < A2DP_STATE_OPEN && Now >= Context->RetryAfter)
         {

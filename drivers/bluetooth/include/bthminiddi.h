@@ -19,6 +19,9 @@
 #define IOCTL_INTERNAL_BTHMINI_GATT \
     CTL_CODE(FILE_DEVICE_BLUETOOTH, 0x801, METHOD_NEITHER, FILE_ANY_ACCESS)
 
+/* Sent to a registered L2CAP server when the user asks for its device to be connected */
+#define BTHMINI_INDICATION_CONNECT      ((INDICATION_CODE)0x4C4E0001)
+
 typedef enum _BTHMINI_GATT_OPERATION
 {
     BthMiniGattGetDeviceInfo,

@@ -238,6 +238,8 @@ typedef struct _BTHMINI_REMOTE
     UCHAR RemoteIoCapability;
     UCHAR RemoteAuthentication;
     BOOLEAN Securing;
+    BOOLEAN Held;
+    WDFREQUEST ConnectRequest;
     WDFREQUEST AuthRequest;
     ULONGLONG AuthDeadline;
     BOOLEAN Prompting;
@@ -720,6 +722,16 @@ NTSTATUS
 BthConnRemoveDevice(
     _In_ PBTHMINI_DEVICE Dev,
     _In_ WDFREQUEST Request);
+
+NTSTATUS
+BthConnSetConnection(
+    _In_ PBTHMINI_DEVICE Dev,
+    _In_ WDFREQUEST Request);
+
+VOID
+BthConnFinishConnect(
+    _In_ PBTHMINI_REMOTE Remote,
+    _In_ NTSTATUS Status);
 
 VOID
 BthConnTick(
@@ -1261,6 +1273,11 @@ VOID
 BthBrbRemoteConnect(
     _In_ PBTHMINI_DEVICE Dev,
     _In_ PBTHMINI_CHANNEL Channel);
+
+VOID
+BthBrbUserConnect(
+    _In_ PBTHMINI_DEVICE Dev,
+    _In_ BTH_ADDR Address);
 
 VOID
 BthBrbInternalControl(

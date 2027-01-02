@@ -228,6 +228,7 @@ BEGIN
     IDS_BT_DEVICES "お使いのデバイス"
     IDS_BT_NO_DEVICES "この PC とペアリングされているデバイスはありません。"
     IDS_BT_CONNECTED "接続済み"
+    IDS_BT_CONNECTING "接続しています…"
     IDS_BT_PAIRED "ペアリング済み"
     IDS_BT_REMEMBERED "記憶済み"
     IDS_BT_REMOVE_TITLE "%s を削除しますか?"

@@ -22,6 +22,10 @@ host_c_test(NAME bluetooth.tray_radio SOURCE t_tray_radio.cpp COMPONENT explorer
 host_c_test(NAME bluetooth.scan_removal SOURCE t_scan_removal.cpp COMPONENT systemsettings
     INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
     DEFINES _ATL_NO_EXCEPTIONS)
+host_c_test(NAME bluetooth.radio_link SOURCE t_radio_link.cpp COMPONENT systemsettings
+    INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
+    DEFINES _ATL_NO_EXCEPTIONS)
+host_c_test(NAME bluetooth.connection SOURCE t_connection.c COMPONENT bthmini)
 host_c_test(NAME bluetooth.gatt SOURCE t_gatt.c COMPONENT bthmini)
 host_c_test(NAME bluetooth.sdp_one_channel SOURCE t_sdp_one_channel.c COMPONENT bthmini)
 host_c_test(NAME bluetooth.comport_cleanup_order SOURCE t_comport_cleanup_order.c COMPONENT bthmini)

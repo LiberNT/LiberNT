@@ -228,6 +228,7 @@ BEGIN
     IDS_BT_DEVICES "你的设备"
     IDS_BT_NO_DEVICES "没有设备与这台电脑配对。"
     IDS_BT_CONNECTED "已连接"
+    IDS_BT_CONNECTING "正在连接…"
     IDS_BT_PAIRED "已配对"
     IDS_BT_REMEMBERED "已记住"
     IDS_BT_REMOVE_TITLE "要删除 %s 吗?"
