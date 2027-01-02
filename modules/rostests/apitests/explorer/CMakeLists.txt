@@ -5,6 +5,7 @@ list(APPEND SOURCE
     DesktopShellWindow.c
     ExplorerPin.c
     DockRunningDots.c
+    ExplorerStrings.c
     FilesChrome.c
     FilesDarkFrame.c
     FilesNavCutRow.c
@@ -17,6 +18,7 @@ list(APPEND SOURCE
     MinimizeTarget.c
     OpenFolderCalls.c
     OpenFolderHotkey.c
+    PowerFlyoutStrings.c
     QuickLinks.c
     RoundShapes.c
     RunOnce.c

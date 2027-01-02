@@ -3,6 +3,7 @@
 #include <commctrl.h>
 
 #include "resource.h"
+#include "lntresource.h"
 #include "res/startmenuitem.rc"
 #include "res/quicklinks.rc"
 
@@ -139,12 +140,6 @@ IDB_START                           BITMAP "res/bmp/143.bmp"
 
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "explorer.exe.manifest"
 
-STRINGTABLE
-BEGIN
-    //IDS_HELP_COMMAND "helpctr.exe>-FromStartHelp"
-    IDS_HELP_COMMAND "https://libernt.com/"
-END
-
 IDA_TASKBAR  ACCELERATORS
 BEGIN
     "s", IDMA_START, ALT
@@ -167,6 +162,8 @@ END
 /* UTF-8 */
 #pragma code_page(65001)
 
+#include "lang/lnt-neutral.rc"
+
 #ifdef LANGUAGE_AR_SA
     #include "lang/ar-SA.rc"
 #endif
@@ -182,6 +179,7 @@ END
 #endif
 #ifdef LANGUAGE_EN_US
     #include "lang/en-US.rc"
+    #include "lang/lnt-en-US.rc"
 #endif
 #ifdef LANGUAGE_ES_ES
     #include "lang/es-ES.rc"
@@ -215,6 +213,7 @@ END
 #endif
 #ifdef LANGUAGE_JA_JP
     #include "lang/ja-JP.rc"
+    #include "lang/lnt-ja-JP.rc"
 #endif
 #ifdef LANGUAGE_KO_KR
     #include "lang/ko-KR.rc"
