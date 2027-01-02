@@ -22,9 +22,12 @@ static HANDLE ConnectPortHandle = NULL;
 static HANDLE MessagePortHandle = NULL;
 extern BOOL onLiveCD;
 
-/* Writing to a failing disk reports one more I/O error to this port: wait this long before the next attempt */
+/* Writing to a failing disk reports one more I/O error to this port: wait this long before the same error is written again */
 #define WRITE_RETRY_DELAY 1000
+#define FAILED_ERRORS_MAX 8
 static ULONGLONG WriteRetryTime = 0;
+static ULONG FailedErrors[FAILED_ERRORS_MAX];
+static ULONG FailedErrorCount = 0;
 
 /* FUNCTIONS ****************************************************************/
 
@@ -194,10 +197,65 @@ IsFileFailure(
            Status != STATUS_INVALID_PARAMETER;
 }
 
+/* The error code, the driver and the strings, which name the device */
+static ULONG
+GetErrorIdentity(
+    _In_ NTSTATUS ErrorCode,
+    _In_ PCUNICODE_STRING SourceName,
+    _In_opt_ PCWSTR Strings,
+    _In_ USHORT NumberOfStrings)
+{
+    ULONG Hash = (ULONG)ErrorCode;
+    ULONG Index;
+
+    for (Index = 0; Index < SourceName->Length / sizeof(WCHAR); Index++)
+        Hash = (Hash ^ SourceName->Buffer[Index]) * 0x01000193;
+    while (NumberOfStrings != 0)
+    {
+        Hash = (Hash ^ *Strings) * 0x01000193;
+        if (*Strings++ == UNICODE_NULL)
+            NumberOfStrings--;
+    }
+    return Hash;
+}
+
+/* With no room for one more error all of them wait, so a failing disk never gets more than a few attempts at a time */
+static BOOLEAN
+IsWaitingError(
+    _In_ ULONG Identity)
+{
+    ULONG Index;
+
+    if (GetTickCount64() >= WriteRetryTime)
+        return FALSE;
+    for (Index = 0; Index < FailedErrorCount; Index++)
+    {
+        if (FailedErrors[Index] == Identity)
+            return TRUE;
+    }
+    return FailedErrorCount == FAILED_ERRORS_MAX;
+}
+
+static VOID
+KeepFailedError(
+    _In_ ULONG Identity)
+{
+    ULONGLONG Now = GetTickCount64();
+
+    if (Now >= WriteRetryTime)
+    {
+        FailedErrorCount = 0;
+        WriteRetryTime = Now + WRITE_RETRY_DELAY;
+    }
+    if (FailedErrorCount < FAILED_ERRORS_MAX)
+        FailedErrors[FailedErrorCount++] = Identity;
+}
+
 NTSTATUS ProcessPortMessage(VOID)
 {
     NTSTATUS Status;
     PLOGFILE SystemLog = NULL;
+    ULONG Identity;
     UCHAR Buffer[PORT_MAXIMUM_MESSAGE_LENGTH]; // IO_ERROR_LOG_MESSAGE_LENGTH
     PELF_API_MSG Message = (PELF_API_MSG)Buffer;
     PIO_ERROR_LOG_MESSAGE ErrorMessage;
@@ -273,7 +331,8 @@ NTSTATUS ProcessPortMessage(VOID)
                 continue;
             }
 
-            if (GetTickCount64() < WriteRetryTime)
+            Identity = GetErrorIdentity(ErrorMessage->EntryData.ErrorCode, &SourceName, Strings, NumberOfStrings);
+            if (IsWaitingError(Identity))
                 continue;
 
             dwComputerNameLength = ARRAYSIZE(szComputerName);
@@ -341,7 +400,7 @@ NTSTATUS ProcessPortMessage(VOID)
                     DPRINT1("ERROR writing to event log `%S' (Status 0x%08lx)\n",
                             SystemLog->LogName, Status);
                     if (IsFileFailure(Status))
-                        WriteRetryTime = GetTickCount64() + WRITE_RETRY_DELAY;
+                        KeepFailedError(Identity);
                 }
             }
             else

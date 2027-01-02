@@ -21,6 +21,11 @@ static unsigned Checks, Failures, Queued, Received, Writes, Written, Records;
 static ULONGLONG Clock;
 static NTSTATUS DiskStatus;
 static BOOL DiskReports;
+/* The errors a test sends, then the ones of the failing disk; Step tells the sent ones apart */
+static unsigned Sent;
+static NTSTATUS SentError = STATUS_IO_DEVICE_ERROR;
+static ULONG Step;
+static const WCHAR *SentDevice = L"";
 
 ULONGLONG WINAPI GetTickCount64(VOID) { return Clock; }
 
@@ -57,7 +62,8 @@ NTSTATUS NTAPI NtAlpcSendWaitReceivePort(HANDLE Port, ULONG Flags, PPORT_MESSAGE
                                          PLARGE_INTEGER Timeout)
 {
     PELF_API_MSG Message = (PELF_API_MSG)Receive;
-    ULONG DataLength = FIELD_OFFSET(IO_ERROR_LOG_MESSAGE, EntryData) + sizeof(IO_ERROR_LOG_PACKET);
+    PIO_ERROR_LOG_PACKET Packet = &Message->IoErrorMessage.EntryData;
+    ULONG DataLength = FIELD_OFFSET(IO_ERROR_LOG_MESSAGE, EntryData) + sizeof(IO_ERROR_LOG_PACKET) + 4 * sizeof(WCHAR);
 
     if (Queued == 0 || Received == MESSAGE_LIMIT)
         return STATUS_PORT_DISCONNECTED;
@@ -66,7 +72,19 @@ NTSTATUS NTAPI NtAlpcSendWaitReceivePort(HANDLE Port, ULONG Flags, PPORT_MESSAGE
     memset(Message, 0, FIELD_OFFSET(ELF_API_MSG, IoErrorMessage) + DataLength);
     Message->Header.u1.s1.DataLength = (CSHORT)DataLength;
     Message->Header.u2.s2.Type = LPC_DATAGRAM;
-    Message->IoErrorMessage.EntryData.ErrorCode = STATUS_IO_DEVICE_ERROR;
+    Packet->ErrorCode = STATUS_IO_DEVICE_ERROR;
+    if (Sent != 0)
+    {
+        Sent--;
+        Packet->ErrorCode = SentError;
+        SentError += Step;
+        if (SentDevice[0] != UNICODE_NULL)
+        {
+            Packet->NumberOfStrings = 1;
+            Packet->StringOffset = sizeof(IO_ERROR_LOG_PACKET);
+            *(PWSTR)((PUCHAR)Packet + Packet->StringOffset) = SentDevice[0];
+        }
+    }
     return STATUS_SUCCESS;
 }
 
@@ -105,7 +123,7 @@ NTSTATUS LogfWriteRecord(PLOGFILE LogFile, PEVENTLOGRECORD Entry, SIZE_T Size)
 
 static void Deliver(unsigned Count)
 {
-    Queued = Count;
+    Queued = Sent = Count;
     Received = Writes = Written = 0;
     CHECK(ProcessPortMessage() == STATUS_PORT_DISCONNECTED);
     CHECK(Records == 0);
@@ -162,6 +180,44 @@ int main(void)
         Deliver(1);
         CHECK(Written == 1);
     }
+
+    Case = "another error during the wait";
+    DiskReports = FALSE;
+    for (Index = 0; Index < 2; Index++)
+    {
+        Clock += 1000;
+        SentError = STATUS_IO_DEVICE_ERROR;
+        DiskStatus = STATUS_IO_DEVICE_ERROR;
+        Deliver(1);
+        CHECK(Writes == 1);
+        DiskStatus = STATUS_SUCCESS;
+        Clock += Index == 0 ? 1 : 999;
+        Deliver(1);
+        CHECK(Writes == 0);
+        SentError = STATUS_DEVICE_NOT_READY;
+        Deliver(2);
+        CHECK(Written == 2);
+        SentError = STATUS_IO_DEVICE_ERROR;
+        SentDevice = L"1";
+        Deliver(1);
+        CHECK(Written == 1);
+        SentDevice = L"";
+    }
+
+    Case = "many errors on a failing disk";
+    Clock += 1000;
+    DiskStatus = STATUS_IO_DEVICE_ERROR;
+    DiskReports = TRUE;
+    SentError = STATUS_DEVICE_NOT_READY;
+    Deliver(1);
+    CHECK(Writes == 2);
+    CHECK(Received == 3);
+    SentError = STATUS_DEVICE_NOT_READY + 1;
+    Step = 1;
+    Deliver(40);
+    CHECK(Writes != 0 && Writes < 10);
+    CHECK(Received < MESSAGE_LIMIT);
+    Step = 0;
 
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
