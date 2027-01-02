@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_Parameters(void);
 extern void func_Command(void);
 extern void func_Connection(void);
 extern void func_ConnectionConfiguration(void);
@@ -18,6 +19,7 @@ extern void func_RecordsetConfiguration(void);
 
 const struct test winetest_testlist[] =
 {
+    { "Parameters", func_Parameters },
     { "Command", func_Command },
     { "Connection", func_Connection },
     { "ConnectionConfiguration", func_ConnectionConfiguration },

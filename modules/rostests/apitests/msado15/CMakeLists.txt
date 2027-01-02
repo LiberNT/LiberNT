@@ -6,3 +6,5 @@ set_module_type(msado15_apitest win32cui)
 target_sources(msado15_apitest PRIVATE Recordset.c)
 add_importlibs(msado15_apitest oleaut32 ole32 msvcrt kernel32)
 add_rostests_file(TARGET msado15_apitest)
+
+target_sources(msado15_apitest PRIVATE Parameters.c)
