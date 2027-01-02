@@ -28,10 +28,15 @@ enum
 
 static ULONG RecordPrint(const char *Format, va_list Arguments)
 {
-    if (strncmp(Format, "\n*** Assertion failed", 21) == 0)
+    if (strcmp(Format, "\n*** Assertion failed: %s%s\n***   Source File: %s, line %lu\n\n") == 0)
     {
+        PSTR Message = va_arg(Arguments, PSTR);
+        PSTR Assertion = va_arg(Arguments, PSTR);
+        PSTR File = va_arg(Arguments, PSTR);
+        ULONG Line = va_arg(Arguments, ULONG);
+
         Reports++;
-        vsnprintf(LastReport, sizeof(LastReport), Format, Arguments);
+        snprintf(LastReport, sizeof(LastReport), Format, Message, Assertion, File, (unsigned long)Line);
     }
     else if (strncmp(Format, "Execute '.cxr", 13) == 0)
     {
