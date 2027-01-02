@@ -52,7 +52,7 @@ typedef struct _BUS_DEVICE
     int RestartEmpty;
     struct _BUS_POWER_REQUEST { struct _BUS_DEVICE *Device; struct _IRP *Irp; int Work; } PowerRequests[2];
     int PowerCalls, CurrentState, Removing, Started, Reported, Missing, AmlStopping, WakeStopped;
-    int BusNumber, Debugger;
+    int BusNumber, Debugger, Screen;
     struct { struct { struct { int DeviceNumber, FunctionNumber; } bits; } u; } SlotNumber;
     struct { int HeaderType; } PciConfig;
 } BUS_DEVICE, *PBUS_DEVICE, *PDEVICE_OBJECT;
@@ -92,7 +92,7 @@ typedef INTERFACE *PUNICODE_STRING;
 #define PCI_BRIDGE_TYPE 1
 #define PowerActionNone 0
 #define LbpDebuggerPath(device) ((device)->Debugger)
-#define LbpBootPath(device) LbpDebuggerPath(device)
+#define LbpBootPath(device) (LbpDebuggerPath(device) || (device)->Screen)
 #define ObReferenceObject(device) (++(device)->References)
 #define ObDereferenceObject(device) Dereference(device)
 #define ExFreePoolWithTag(pool,tag) FreePool(pool)
@@ -716,12 +716,12 @@ TestRemoval(void)
     HOST_CHECK(!LbpFunctions && !Bus.References && Head->Flink == Head && Head->Blink == Head);
 }
 
-/* A PCI device that stays listed is switched off, and goes together with its bus */
+/* A PCI device that stays listed is switched off, unless it holds the boot screen, and goes together with its bus */
 static void
 TestBusRemoval(void)
 {
-    BUS_DEVICE Plain = {0}, Bridge = {0}, Debugger = {0}, Failing = {0}, Unseen = {0};
-    PBUS_DEVICE Devices[] = {&Plain, &Bridge, &Debugger, &Failing};
+    BUS_DEVICE Plain = {0}, Bridge = {0}, Debugger = {0}, Screen = {0}, Failing = {0}, Unseen = {0};
+    PBUS_DEVICE Devices[] = {&Plain, &Bridge, &Debugger, &Screen, &Failing};
     IRP Irp = {.Child = &Bus, .Stack = {.MajorFunction = IRP_MJ_PNP, .MinorFunction = IRP_MN_REMOVE_DEVICE}};
     int Calls = FunctionCalls;
 
@@ -730,6 +730,7 @@ TestBusRemoval(void)
     Bus.Pci = 1;
     Bridge.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
     Debugger.Debugger = 1;
+    Screen.Screen = 1;
     for (unsigned I = 0; I < sizeof(Devices) / sizeof(Devices[0]); ++I)
     {
         PBUS_DEVICE Device = Devices[I];
@@ -746,7 +747,7 @@ TestBusRemoval(void)
     FirmwareStatus = STATUS_SUCCESS;
     HOST_CHECK(FunctionCalls == Calls + 3 && Warnings == 1);
     Attach(&Unseen);
-    HOST_CHECK(Bus.References == 6);
+    HOST_CHECK(Bus.References == 7);
 
     Below.References = 1;
     Bus.Lower = Bus.Physical = Bus.Bridge = &Below;
@@ -755,7 +756,7 @@ TestBusRemoval(void)
     Below.PciConfig.HeaderType = PCI_BRIDGE_TYPE;
     HOST_CHECK(LbpDispatch(&Bus, &Irp) == STATUS_SUCCESS);
     HOST_CHECK(!Below.RestartEmpty && !Below.Lock.OwnerThread);
-    HOST_CHECK(Plain.Deleted && Bridge.Deleted && Debugger.Deleted && Failing.Deleted && Unseen.Deleted);
+    HOST_CHECK(Plain.Deleted && Bridge.Deleted && Debugger.Deleted && Screen.Deleted && Failing.Deleted && Unseen.Deleted);
     HOST_CHECK(Bus.Deleted && !Below.References && !LbpFunctions && Irp.Skipped == 1);
     for (int Boot = 0; Boot < 2; ++Boot)
     {
