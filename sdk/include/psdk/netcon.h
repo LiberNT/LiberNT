@@ -7,7 +7,8 @@ extern "C" {
 
 typedef enum
 {
-    NCME_DEFAULT                = 0
+    NCME_DEFAULT                = 0,
+    NCME_HIDDEN                 = 1
 }NETCONMGR_ENUM_FLAGS;
 
 typedef enum
@@ -259,6 +260,7 @@ EXTERN_C const IID IID_INetConnectionPropertyUi2;
 
 
 VOID WINAPI NcFreeNetconProperties (NETCON_PROPERTIES* pProps);
+BOOL WINAPI NcIsValidConnectionName(PCWSTR pszwName);
 
 #ifdef __cplusplus
 }

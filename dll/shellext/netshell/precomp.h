@@ -43,8 +43,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(shell);
 #include <menuglyphs.h>
 
 
-#define USE_CUSTOM_CONMGR 1
-
 /* globals */
 extern HINSTANCE netshell_hInstance;
 

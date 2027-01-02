@@ -100,7 +100,7 @@ HRESULT ILGetConnection(PCITEMID_CHILD pidl, INetConnection ** pItem)
         return E_FAIL;
 
     /* get an instance to of IConnectionManager */
-    hr = CNetConnectionManager_CreateInstance(IID_PPV_ARG(INetConnectionManager, &pNetConMan));
+    hr = CreateConnectionManager(&pNetConMan);
     if (FAILED_UNEXPECTEDLY(hr))
         return hr;
 
@@ -110,6 +110,7 @@ HRESULT ILGetConnection(PCITEMID_CHILD pidl, INetConnection ** pItem)
 
     while (TRUE)
     {
+        INetCon.Release();
         hr = pEnumCon->Next(1, &INetCon, &Count);
         if (hr != S_OK)
             return E_FAIL;
@@ -124,6 +125,9 @@ HRESULT ILGetConnection(PCITEMID_CHILD pidl, INetConnection ** pItem)
 
         if (bSame)
         {
+            hr = AllowImpersonation(INetCon);
+            if (FAILED_UNEXPECTEDLY(hr))
+                return hr;
             *pItem = INetCon.Detach();
             return S_OK;
         }
@@ -236,7 +240,7 @@ CEnumIDList::Initialize()
     PITEMID_CHILD pidl;
 
     /* get an instance to of IConnectionManager */
-    hr = CNetConnectionManager_CreateInstance(IID_PPV_ARG(INetConnectionManager, &pNetConMan));
+    hr = CreateConnectionManager(&pNetConMan);
     if (FAILED_UNEXPECTEDLY(hr))
         return S_OK;
 
