@@ -16,6 +16,7 @@ extern void func_RawHeaders(void);
 extern void func_RedirectPath(void);
 extern void func_Renegotiation(void);
 extern void func_SecureFailure(void);
+extern void func_SendHeaders(void);
 extern void func_TimeFromSystemTime(void);
 extern void func_WinHttpOpen(void);
 
@@ -35,6 +36,7 @@ const struct test winetest_testlist[] =
     { "RedirectPath", func_RedirectPath },
     { "Renegotiation", func_Renegotiation },
     { "SecureFailure", func_SecureFailure },
+    { "SendHeaders", func_SendHeaders },
     { "TimeFromSystemTime", func_TimeFromSystemTime },
     { "WinHttpOpen", func_WinHttpOpen },
 

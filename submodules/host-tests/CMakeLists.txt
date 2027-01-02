@@ -36,6 +36,7 @@ if(BUILD_TESTING)
     add_subdirectory(iphlpapi)
     add_subdirectory(tcpip)
     add_subdirectory(taskmgr)
+    add_subdirectory(winhttp)
 endif()
 
 option(HOST_TEST_MMCC "Build native memory-manager and cache-manager tests" ON)

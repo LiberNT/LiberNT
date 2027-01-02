@@ -760,13 +760,26 @@ static BOOL valid_token_char( WCHAR c )
 static struct header *parse_header( const WCHAR *string, size_t string_len, BOOL reply )
 {
     const WCHAR *p, *q, *name_end;
+#ifdef __LIBERNT__
+    const WCHAR *end = string + string_len;
+#endif
     struct header *header;
     int len;
 
     p = string;
+#ifdef __LIBERNT__
+    for (q = p; q < end && *q != ':'; ++q)
+        ;
+    if (q == end)
+#else
     if (!(q = wcschr( p, ':' )))
+#endif
     {
+#ifdef __LIBERNT__
+        WARN("no ':' in line %s\n", debugstr_wn(string, string_len));
+#else
         WARN("no ':' in line %s\n", debugstr_w(string));
+#endif
         return NULL;
     }
     name_end = q;
@@ -780,14 +793,22 @@ static struct header *parse_header( const WCHAR *string, size_t string_len, BOOL
     }
     if (name_end == string)
     {
+#ifdef __LIBERNT__
+        WARN("empty field name in line %s\n", debugstr_wn(string, string_len));
+#else
         WARN("empty field name in line %s\n", debugstr_w(string));
+#endif
         return NULL;
     }
     while (p != name_end)
     {
         if (!valid_token_char( *p ))
         {
+#ifdef __LIBERNT__
+            WARN("invalid character in field name %s\n", debugstr_wn(string, string_len));
+#else
             WARN("invalid character in field name %s\n", debugstr_w(string));
+#endif
             return NULL;
         }
         p++;
@@ -803,7 +824,11 @@ static struct header *parse_header( const WCHAR *string, size_t string_len, BOOL
     header->field[len] = 0;
 
     q++; /* skip past colon */
+#ifdef __LIBERNT__
+    while (q < end && *q == ' ') q++;
+#else
     while (*q == ' ') q++;
+#endif
     len = (string + string_len) - q;
 
     if (!(header->value = malloc( (len + 1) * sizeof(WCHAR) )))
@@ -938,6 +963,35 @@ DWORD process_header( struct request *request, const WCHAR *field, const WCHAR *
     return ERROR_SUCCESS;
 }
 
+#ifdef __LIBERNT__
+DWORD add_request_headers( struct request *request, const WCHAR *headers, DWORD len, DWORD flags )
+{
+    const WCHAR *p, *q, *end;
+    struct header *header;
+    DWORD ret;
+
+    if (len == ~0u) len = lstrlenW( headers );
+    end = headers + len;
+    if (len > 1 && !end[-1] && end[-2] != '\r' && end[-2] != '\n') --end;
+
+    for (p = headers; ; p = q)
+    {
+        while (p < end && (*p == '\r' || *p == '\n')) ++p;
+        if (p == end) return ERROR_SUCCESS;
+        for (q = p; q < end; ++q)
+        {
+            if (!*q) return ERROR_INVALID_PARAMETER;
+            if (*q != '\r' && *q != '\n') continue;
+            if (end - q < 3 || q[0] != '\r' || q[1] != '\n' || (q[2] != ' ' && q[2] != '\t')) break;
+            q += 2;
+        }
+        if (!(header = parse_header( p, q - p, FALSE ))) return ERROR_INVALID_PARAMETER;
+        ret = request ? process_header( request, header->field, header->value, flags, TRUE ) : ERROR_SUCCESS;
+        free_header( header );
+        if (ret) return ret;
+    }
+}
+#else
 DWORD add_request_headers( struct request *request, const WCHAR *headers, DWORD len, DWORD flags )
 {
     DWORD ret = ERROR_WINHTTP_INVALID_HEADER;
@@ -970,6 +1024,7 @@ DWORD add_request_headers( struct request *request, const WCHAR *headers, DWORD 
 
     return ret;
 }
+#endif
 
 /***********************************************************************
  *          WinHttpAddRequestHeaders (winhttp.@)
@@ -981,7 +1036,11 @@ BOOL WINAPI WinHttpAddRequestHeaders( HINTERNET hrequest, const WCHAR *headers, 
 
     TRACE( "%p, %s, %lu, %#lx\n", hrequest, debugstr_wn(headers, len), len, flags );
 
+#ifdef __LIBERNT__
+    if (!headers || !len || (len == ~0u && !headers[0]))
+#else
     if (!headers || !len)
+#endif
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
@@ -998,6 +1057,9 @@ BOOL WINAPI WinHttpAddRequestHeaders( HINTERNET hrequest, const WCHAR *headers, 
         return FALSE;
     }
 
+#ifdef __LIBERNT__
+    if (!(ret = add_request_headers( NULL, headers, len, flags )))
+#endif
     ret = add_request_headers( request, headers, len, flags );
 
     release_object( &request->hdr );
@@ -2597,6 +2659,9 @@ static DWORD send_request( struct request *request, const WCHAR *headers, DWORD 
 
     request->reply_len = 0;
     request->state = REQUEST_STATE_NONE;
+#ifdef __LIBERNT__
+    if (context) request->hdr.context = context;
+#endif
 
     if (request->flags & REQUEST_FLAG_WEBSOCKET_UPGRADE
         && request->websocket_set_send_buffer_size < MIN_WEBSOCKET_SEND_BUFFER_SIZE)
@@ -2644,7 +2709,11 @@ static DWORD send_request( struct request *request, const WCHAR *headers, DWORD 
         process_header( request, L"Upgrade", L"websocket", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
         process_header( request, L"Connection", L"Upgrade", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
         process_header( request, L"Sec-WebSocket-Version", L"13", WINHTTP_ADDREQ_FLAG_ADD_IF_NEW, TRUE );
+#ifdef __LIBERNT__
+        if ((ret = add_websocket_key_header( request ))) goto end;
+#else
         if ((ret = add_websocket_key_header( request ))) return ret;
+#endif
     }
     else if (!(request->hdr.disable_flags & WINHTTP_DISABLE_KEEP_ALIVE))
     {
@@ -2659,7 +2728,11 @@ static DWORD send_request( struct request *request, const WCHAR *headers, DWORD 
                                                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE )))
     {
         TRACE( "failed to add request headers: %lu\n", ret );
+#ifdef __LIBERNT__
+        goto end;
+#else
         return ret;
+#endif
     }
     if (request->hdr.decompression)
     {
@@ -2672,7 +2745,11 @@ static DWORD send_request( struct request *request, const WCHAR *headers, DWORD 
     if (!(request->hdr.disable_flags & WINHTTP_DISABLE_COOKIES) && (ret = add_cookie_headers( request )))
     {
         WARN( "failed to add cookie headers: %lu\n", ret );
+#ifdef __LIBERNT__
+        goto end;
+#else
         return ret;
+#endif
     }
 
     if (context) request->hdr.context = context;
@@ -2755,7 +2832,17 @@ BOOL WINAPI WinHttpSendRequest( HINTERNET hrequest, const WCHAR *headers, DWORD 
         return FALSE;
     }
 
+#ifdef __LIBERNT__
+    if (headers && (!headers_len || headers_len == ~0u || !headers[0])) headers_len = lstrlenW( headers );
+    if (headers && (ret = add_request_headers( NULL, headers, headers_len, 0 )))
+    {
+        release_object( &request->hdr );
+        SetLastError( ret );
+        return FALSE;
+    }
+#else
     if (headers && !headers_len) headers_len = lstrlenW( headers );
+#endif
 
     if (request->connect->hdr.flags & WINHTTP_FLAG_ASYNC)
     {
@@ -2767,7 +2854,22 @@ BOOL WINAPI WinHttpSendRequest( HINTERNET hrequest, const WCHAR *headers, DWORD 
             SetLastError( ERROR_OUTOFMEMORY );
             return FALSE;
         }
+#ifdef __LIBERNT__
+        s->headers      = NULL;
+        if (headers_len && headers)
+        {
+            if (!(s->headers = malloc( headers_len * sizeof(WCHAR) )))
+            {
+                free( s );
+                release_object( &request->hdr );
+                SetLastError( ERROR_OUTOFMEMORY );
+                return FALSE;
+            }
+            memcpy( s->headers, headers, headers_len * sizeof(WCHAR) );
+        }
+#else
         s->headers      = wcsdup( headers );
+#endif
         s->headers_len  = headers_len;
         s->optional     = optional;
         s->optional_len = optional_len;
@@ -3522,7 +3624,12 @@ static DWORD receive_response( struct request *request )
     else goto done;
 
     request->state = REQUEST_STATE_RECURSIVE_REQUEST;
+#ifdef __LIBERNT__
+    if (!async) return receive_response( request );
+    if (!(ret = queue_receive_response( request ))) return ERROR_SUCCESS;
+#else
     return async ? queue_receive_response( request ) : receive_response( request );
+#endif
 
 done:
     if (!ret)
