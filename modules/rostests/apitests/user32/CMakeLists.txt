@@ -225,6 +225,7 @@ list(APPEND SOURCE
     LookupIconIdFromDirectoryEx.c
     LowColorModes.c
     LowLevelHooks.c
+    MainDisplay.c
     MainDisplaySettings.c
     MaximizedCaptionClick.c
     MaximizedCaptionDrag.c

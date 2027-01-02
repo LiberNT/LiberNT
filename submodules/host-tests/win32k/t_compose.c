@@ -367,6 +367,8 @@ VOID W32kRedrawWindow(PW32K_WINDOW Window, const W32K_RGN *Region, ULONG Flags)
 }
 
 PW32K_PDEV NTAPI W32kGetPrimaryPdev(VOID) { return &Pdev; }
+static RECT VirtualScreen = { 0, 0, 640, 480 };
+VOID NTAPI W32kGetVirtualScreenLocked(PRECT Rect) { *Rect = VirtualScreen; }
 VOID NTAPI W32kAcquireDynamicModeChangeLockShared(VOID) { ModeLockDepth++; }
 VOID NTAPI W32kReleaseDynamicModeChangeLockShared(VOID)
 {
@@ -1117,6 +1119,32 @@ static VOID TestChildFrames(VOID)
     RemoveEntryList(&High.SiblingLink);
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     HOST_CHECK(Frame.Header.Count == 1 && !(Win(0)->LayerFlags & DWM_WINDOW_HAS_CHILD_LAYERS));
+}
+
+/* The main display keeps its size and its place, and the displays beside it come, move and go */
+static VOID TestDesktopSize(VOID)
+{
+    static const RECT Desktops[] =
+    {
+        { 0, 0, 1280, 480 }, { 0, -480, 640, 480 }, { -640, 0, 640, 480 }, { 0, 0, 640, 960 }, { 0, 0, 640, 480 },
+    };
+    const RECT *Desktop;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Desktops); Index++)
+    {
+        Desktop = &Desktops[Index];
+        HOST_CHECK(Pull() == STATUS_SUCCESS);
+        HOST_CHECK(!Frame.Header.FullDamage);
+        VirtualScreen = *Desktop;
+        HOST_CHECK(Pull() == STATUS_SUCCESS);
+        HOST_CHECK_MSG(Frame.Header.ScreenW == (ULONG)(Desktop->right - Desktop->left) &&
+                       Frame.Header.ScreenH == (ULONG)(Desktop->bottom - Desktop->top),
+                       "the frame of desktop %lu is %lux%lu", (unsigned long)Index, (unsigned long)Frame.Header.ScreenW,
+                       (unsigned long)Frame.Header.ScreenH);
+        HOST_CHECK_MSG(Frame.Header.FullDamage && DamageIs(Desktop->left, Desktop->top, Desktop->right, Desktop->bottom),
+                       "the resized desktop %lu is not drawn whole", (unsigned long)Index);
+    }
 }
 
 static VOID TestFrames(VOID)
@@ -2043,6 +2071,7 @@ int main(void)
     TestUndrawn();
     TestUnfinished();
     TestCompositionContent();
+    TestDesktopSize();
     TestOpenSurface();
     TestClosed();
     TestDesktopSettings();

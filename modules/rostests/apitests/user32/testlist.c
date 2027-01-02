@@ -230,6 +230,7 @@ extern void func_LookupIconSize(void);
 extern void func_LookupIconDepth(void);
 extern void func_LowColorModes(void);
 extern void func_LowLevelHooks(void);
+extern void func_MainDisplay(void);
 extern void func_MainDisplaySettings(void);
 extern void func_MaximizedCaptionClick(void);
 extern void func_MaximizedCaptionDrag(void);
@@ -640,6 +641,7 @@ const struct test winetest_testlist[] =
     { "LookupIconDepth", func_LookupIconDepth },
     { "LowColorModes", func_LowColorModes },
     { "LowLevelHooks", func_LowLevelHooks },
+    { "MainDisplay", func_MainDisplay },
     { "MainDisplaySettings", func_MainDisplaySettings },
     { "MaximizedCaptionClick", func_MaximizedCaptionClick },
     { "MaximizedCaptionDrag", func_MaximizedCaptionDrag },

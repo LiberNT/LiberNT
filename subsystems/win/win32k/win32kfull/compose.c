@@ -1233,6 +1233,7 @@ W32kBuildFrame(
     RECTL Rect;
     RECT Place;
     RECT Client;
+    RECT Virtual;
     SIZEL Screen;
     ULONG ShapeCount = 0;
     ULONG BlurCount = 0;
@@ -1254,12 +1255,9 @@ W32kBuildFrame(
     Pdev = W32kGetPrimaryPdev();
     if (DesktopWindow == NULL || Pdev == NULL)
         return STATUS_DEVICE_NOT_READY;
-    Screen.cx = 0;
-    Screen.cy = 0;
-    W32kAcquireDynamicModeChangeLockShared();
-    if (Pdev->PrimarySurface != NULL)
-        Screen = Pdev->PrimarySurface->SurfObj.sizlBitmap;
-    W32kReleaseDynamicModeChangeLockShared();
+    W32kGetVirtualScreenLocked(&Virtual);
+    Screen.cx = Virtual.right - Virtual.left;
+    Screen.cy = Virtual.bottom - Virtual.top;
     if (Screen.cx <= 0 || Screen.cy <= 0)
         return STATUS_DEVICE_NOT_READY;
 
@@ -1527,10 +1525,7 @@ W32kBuildFrame(
     }
     if (Full)
     {
-        Damage.left = 0;
-        Damage.top = 0;
-        Damage.right = Screen.cx;
-        Damage.bottom = Screen.cy;
+        W32kScreenRectl(&Virtual, &Damage);
     }
     ASSERT(BlurCount <= DWM_MAX_BLUR_RECTS);
     ASSERT(ShapeCount <= DWM_MAX_SHAPE_RECTS);

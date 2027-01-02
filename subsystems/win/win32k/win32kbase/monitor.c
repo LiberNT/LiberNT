@@ -2526,6 +2526,36 @@ W32kMakeLayoutPrimary(
 }
 
 static
+BOOLEAN
+W32kIsAtOrigin(
+    _In_ const DEVMODEW *Mode)
+{
+    return Mode->dmPosition.x == 0 && Mode->dmPosition.y == 0;
+}
+
+/* The display at the origin is the main one. The main display keeps the origin when others have it too, and when none has it. */
+static
+VOID
+W32kFindLayoutPrimary(
+    _Inout_ PW32K_DISPLAY_LAYOUT Layout)
+{
+    const W32K_LAYOUT_DISPLAY *Display;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Layout->Count != 0);
+
+    for (Index = 0; Index < Layout->Count; Index++)
+    {
+        Display = &Layout->Displays[Index];
+        if (Display->Place && W32kIsAtOrigin(&Display->Mode))
+            break;
+    }
+    if (Index != 0 && Index < Layout->Count)
+        W32kMakeLayoutPrimary(Layout, Index);
+}
+
+static
 LONG
 W32kEditDesktopDisplay(
     _Inout_ PW32K_DISPLAY_LAYOUT Layout,
@@ -2553,8 +2583,6 @@ W32kEditDesktopDisplay(
         return DISP_CHANGE_NOTUPDATED;
     Layout->Displays[Index].Mode = Full;
     Layout->Displays[Index].Force = (Flags & CDS_RESET) != 0;
-    if ((Flags & CDS_SET_PRIMARY) && Index != 0)
-        W32kMakeLayoutPrimary(Layout, Index);
     return DISP_CHANGE_SUCCESSFUL;
 }
 
@@ -2592,9 +2620,102 @@ W32kEditDetachedDisplay(
     Display->Number = Snapshot->Pdev->DeviceNumber;
     Display->Mode = Full;
     Display->Place = Requested != NULL && (Requested->dmFields & DM_POSITION);
-    if (Flags & CDS_SET_PRIMARY)
-        W32kMakeLayoutPrimary(Layout, Layout->Count - 1);
     return DISP_CHANGE_SUCCESSFUL;
+}
+
+/* The place of the main display is not free: a display that asks for it goes to the right of the others, with CDS_SET_PRIMARY too */
+static
+VOID
+W32kLeaveOrigin(
+    _Inout_ PW32K_DISPLAY_LAYOUT Layout,
+    _In_ ULONG Number)
+{
+    ULONG Index = W32kFindLayoutDisplay(Layout, Number);
+
+    ASSERT(Layout->Count != 0);
+
+    if (Index != 0 && Index < Layout->Count && W32kIsAtOrigin(&Layout->Displays[Index].Mode) &&
+        W32kIsAtOrigin(&Layout->Displays[0].Mode))
+    {
+        Layout->Displays[Index].Place = FALSE;
+    }
+}
+
+/* The stored places, one for each display of the layout. Of several displays at the origin the first is the main one, and the others
+   go to the right as displays that were never placed. Without a display at the origin the current main display stays. */
+static
+VOID
+W32kUseStoredPlaces(
+    _Inout_ PW32K_DISPLAY_LAYOUT Layout,
+    _In_reads_(Layout->Count) const POINTL *Places)
+{
+    PW32K_LAYOUT_DISPLAY Display;
+    BOOLEAN Attached;
+    BOOLEAN Origin;
+    ULONG Main = 0;
+    BOOLEAN Found = FALSE;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Layout->Count != 0);
+
+    for (Index = 0; Index < Layout->Count; Index++)
+    {
+        Display = &Layout->Displays[Index];
+        ASSERT(Display->Place);
+        Origin = Places[Index].x == 0 && Places[Index].y == 0;
+        if (Origin && !Found && (!W32kStoredDisplayAttach(Display->Number, &Attached) || Attached))
+        {
+            Found = TRUE;
+            Main = Index;
+        }
+        else if (Origin)
+        {
+            Display->Place = FALSE;
+        }
+        Display->Mode.dmPosition = Places[Index];
+    }
+    if (Main != 0)
+        W32kMakeLayoutPrimary(Layout, Main);
+}
+
+/* A session starts with the displays where they were placed last and with the same main one */
+VOID
+W32kRestoreDisplayPlaces(VOID)
+{
+    PW32K_PDEV Pdevs[W32K_MAX_MONITORS];
+    POINTL Places[W32K_MAX_MONITORS];
+    PW32K_DISPLAY_LAYOUT Layout;
+    W32K_LAYOUT_CHANGE Change;
+    DEVMODEW Mode;
+    ULONG Index;
+
+    PAGED_CODE();
+
+    W32kLockTopology();
+    Layout = W32kCaptureDisplayLayout();
+    if (Layout == NULL)
+    {
+        W32kUnlockTopology();
+        return;
+    }
+    Index = W32kQueryDisplayPdevs(Pdevs, RTL_NUMBER_OF(Pdevs));
+    ASSERT(Index == Layout->Count);
+    RtlZeroMemory(Places, sizeof(Places));
+    for (Index = 0; Index < Layout->Count; Index++)
+    {
+        ASSERT(Pdevs[Index]->DeviceNumber == Layout->Displays[Index].Number);
+        if (W32kRegistryDisplaySettings(Pdevs[Index], &Mode))
+            Places[Index] = Mode.dmPosition;
+    }
+    W32kUseStoredPlaces(Layout, Places);
+    if (W32kApplyDisplayLayout(Layout, &Change) != DISP_CHANGE_SUCCESSFUL)
+        DPRINT1("win32kbase: the displays do not take their stored places\n");
+    W32kFreeDisplayLayout(Layout);
+    W32kUnlockTopology();
+    ASSERT(!Change.ModesSet);
+    if (Change.Old != NULL)
+        ExFreePoolWithTag(Change.Old, W32K_TAG_DISPLAY_CHANGE);
 }
 
 /* Every display goes back to what the registry holds for it, on the desktop or off it */
@@ -2605,6 +2726,7 @@ W32kLoadStoredLayout(
     _In_ DWORD Flags)
 {
     ULONG Numbers[W32K_MAX_MONITORS];
+    POINTL Places[W32K_MAX_MONITORS];
     W32K_DISPLAY_SNAPSHOT Snapshot;
     UNICODE_STRING Empty = { 0 };
     PW32K_LAYOUT_DISPLAY Display;
@@ -2618,6 +2740,8 @@ W32kLoadStoredLayout(
     PAGED_CODE();
     ASSERT(Layout->Count != 0);
 
+    for (Index = 0; Index < Layout->Count; Index++)
+        Places[Index] = Layout->Displays[Index].Mode.dmPosition;
     Count = W32kQueryConnectedDisplays(Layout, Numbers, RTL_NUMBER_OF(Numbers));
     /* Each display is asked for once, before any leaves or joins the layout */
     for (Index = 0; Index < Count; Index++)
@@ -2642,12 +2766,11 @@ W32kLoadStoredLayout(
         W32kCloseDisplaySnapshot(&Snapshot);
         if (!Valid)
             return DISP_CHANGE_BADMODE;
-        /* FIXME: a display stored at the origin next to the main one was never placed; it keeps its place */
-        if (Index != 0 && Full.dmPosition.x == 0 && Full.dmPosition.y == 0)
-            Full.dmPosition = Display->Mode.dmPosition;
+        Places[Index] = Full.dmPosition;
         Display->Mode = Full;
         Display->Force = (Flags & CDS_RESET) != 0;
     }
+    W32kUseStoredPlaces(Layout, Places);
     for (Index = Layout->Count - 1; Index != 0; Index--)
     {
         if (Layout->Displays[Index].Detached)
@@ -2697,6 +2820,8 @@ W32kChangeDisplayMode(
             Result = W32kEditDetachedDisplay(Layout, &Snapshot, Requested, Flags);
         else
             Result = W32kEditDesktopDisplay(Layout, &Snapshot, Requested, Flags);
+        if (Result == DISP_CHANGE_SUCCESSFUL && Requested != NULL && (Requested->dmFields & DM_POSITION))
+            W32kLeaveOrigin(Layout, Snapshot.Pdev->DeviceNumber);
         W32kCloseDisplaySnapshot(&Snapshot);
     }
     else
@@ -2771,16 +2896,7 @@ W32kChangeDisplaySet(
     if (Result == DISP_CHANGE_SUCCESSFUL)
     {
         ASSERT(Layout->Count == Count);
-        for (Index = 0; Index < Layout->Count; Index++)
-        {
-            if (Layout->Displays[Index].Place && Layout->Displays[Index].Mode.dmPosition.x == 0 &&
-                Layout->Displays[Index].Mode.dmPosition.y == 0)
-            {
-                break;
-            }
-        }
-        if (Index != 0 && Index < Layout->Count)
-            W32kMakeLayoutPrimary(Layout, Index);
+        W32kFindLayoutPrimary(Layout);
         if (!(Flags & (CDS_TEST | CDS_NORESET)))
         {
             Result = W32kApplyDisplayLayout(Layout, &Change);
