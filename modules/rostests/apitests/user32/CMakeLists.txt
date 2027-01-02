@@ -55,6 +55,7 @@ list(APPEND SOURCE
     ConsoleControl.c
     ClipboardAccess.c
     ClipboardData.c
+    ClipboardFormatListener.c
     DeleteItemMessage.c
     FrameMetrics.c
     ComboBox.c
