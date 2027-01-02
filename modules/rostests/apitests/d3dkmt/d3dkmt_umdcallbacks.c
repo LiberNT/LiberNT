@@ -2084,6 +2084,151 @@ static void Test_RenderHandsBackAUsableBuffer(D3DKMT_HANDLE hAdapter, D3DKMT_HAN
     pfnDestroyCallbacks(hRuntimeDevice);
 }
 
+#if (LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= \
+     D3D_UMD_INTERFACE_VERSION_WDDM2_2_1)
+/*
+ * The hardware context/queue tail the 2.2_1, 2.4_2 and 2.5_2 guards add.
+ * No adapter in the tree schedules in hardware, so a wired entry must either
+ * reach the kernel and be refused or reject the request locally -- an entry
+ * that reports success without the kernel seeing the work would be the lie
+ * the table builder comment forbids.
+ */
+static void Test_Wddm22HwQueueTailThroughCallbacks(D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hDevice)
+{
+    D3DDDI_DEVICECALLBACKS Callbacks;
+    D3DDDICB_CREATEHWCONTEXT CreateHwContext;
+    D3DDDICB_DESTROYHWCONTEXT DestroyHwContext;
+    D3DDDICB_CREATEHWQUEUE CreateHwQueue;
+    D3DDDICB_DESTROYHWQUEUE DestroyHwQueue;
+    D3DDDICB_SUBMITCOMMANDTOHWQUEUE SubmitCommand;
+    D3DDDICB_SUBMITWAITFORSYNCOBJECTSTOHWQUEUE WaitSync;
+    D3DDDICB_SUBMITSIGNALSYNCOBJECTSTOHWQUEUE SignalSync;
+    HRESULT hr;
+    HANDLE hRuntimeDevice = NULL;
+
+    memset(&Callbacks, 0xCC, sizeof(Callbacks));
+    hr = pfnCreateCallbacks(hAdapter, hDevice, &Callbacks, &hRuntimeDevice);
+    ok(hr == S_OK, "building the callback table failed 0x%08lX\n", (long)hr);
+    if (hr != S_OK)
+        return;
+
+    ok(Callbacks.pfnCreateHwContextCb != NULL, "no pfnCreateHwContextCb\n");
+    ok(Callbacks.pfnDestroyHwContextCb != NULL, "no pfnDestroyHwContextCb\n");
+    ok(Callbacks.pfnCreateHwQueueCb != NULL, "no pfnCreateHwQueueCb\n");
+    ok(Callbacks.pfnDestroyHwQueueCb != NULL, "no pfnDestroyHwQueueCb\n");
+    ok(Callbacks.pfnSubmitCommandToHwQueueCb != NULL, "no pfnSubmitCommandToHwQueueCb\n");
+    ok(Callbacks.pfnSubmitWaitForSyncObjectsToHwQueueCb != NULL,
+       "no pfnSubmitWaitForSyncObjectsToHwQueueCb\n");
+    ok(Callbacks.pfnSubmitSignalSyncObjectsToHwQueueCb != NULL,
+       "no pfnSubmitSignalSyncObjectsToHwQueueCb\n");
+#if (LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= \
+     D3D_UMD_INTERFACE_VERSION_WDDM2_4_2)
+    ok(Callbacks.pfnSubmitPresentBltToHwQueueCb != NULL,
+       "no pfnSubmitPresentBltToHwQueueCb\n");
+#endif
+#if (LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= \
+     D3D_UMD_INTERFACE_VERSION_WDDM2_5_2)
+    ok(Callbacks.pfnSubmitPresentToHwQueueCb != NULL, "no pfnSubmitPresentToHwQueueCb\n");
+#endif
+
+    /* A driver calling with no request block must be refused, not dereferenced. */
+    ok(Callbacks.pfnCreateHwContextCb(hRuntimeDevice, NULL) == E_INVALIDARG,
+       "pfnCreateHwContextCb accepted a NULL request\n");
+    ok(Callbacks.pfnDestroyHwContextCb(hRuntimeDevice, NULL) == E_INVALIDARG,
+       "pfnDestroyHwContextCb accepted a NULL request\n");
+    ok(Callbacks.pfnCreateHwQueueCb(hRuntimeDevice, NULL) == E_INVALIDARG,
+       "pfnCreateHwQueueCb accepted a NULL request\n");
+    ok(Callbacks.pfnDestroyHwQueueCb(hRuntimeDevice, NULL) == E_INVALIDARG,
+       "pfnDestroyHwQueueCb accepted a NULL request\n");
+    ok(Callbacks.pfnSubmitCommandToHwQueueCb(hRuntimeDevice, NULL) == E_INVALIDARG,
+       "pfnSubmitCommandToHwQueueCb accepted a NULL request\n");
+    ok(Callbacks.pfnSubmitWaitForSyncObjectsToHwQueueCb(hRuntimeDevice, NULL) == E_INVALIDARG,
+       "pfnSubmitWaitForSyncObjectsToHwQueueCb accepted a NULL request\n");
+    ok(Callbacks.pfnSubmitSignalSyncObjectsToHwQueueCb(hRuntimeDevice, NULL) == E_INVALIDARG,
+       "pfnSubmitSignalSyncObjectsToHwQueueCb accepted a NULL request\n");
+
+    /* Kernel handles are 32-bit; a runtime handle above MAXDWORD cannot name one. */
+    memset(&DestroyHwContext, 0, sizeof(DestroyHwContext));
+    DestroyHwContext.hHwContext = (HANDLE)(ULONG_PTR)0x100000000ULL;
+    ok(Callbacks.pfnDestroyHwContextCb(hRuntimeDevice, &DestroyHwContext) == E_INVALIDARG,
+       "pfnDestroyHwContextCb accepted a handle above MAXDWORD\n");
+
+    /*
+     * Well-formed requests against a device that exists: the kernel has no
+     * hardware scheduling, so every one must come back failed.
+     */
+    memset(&CreateHwContext, 0, sizeof(CreateHwContext));
+    hr = Callbacks.pfnCreateHwContextCb(hRuntimeDevice, &CreateHwContext);
+    ok(FAILED(hr), "pfnCreateHwContextCb reported success without hardware scheduling\n");
+
+    memset(&DestroyHwContext, 0, sizeof(DestroyHwContext));
+    DestroyHwContext.hHwContext = (HANDLE)(ULONG_PTR)1;
+    hr = Callbacks.pfnDestroyHwContextCb(hRuntimeDevice, &DestroyHwContext);
+    ok(FAILED(hr), "pfnDestroyHwContextCb reported success for a queue that cannot exist\n");
+
+    memset(&CreateHwQueue, 0, sizeof(CreateHwQueue));
+    CreateHwQueue.hHwContext = (HANDLE)(ULONG_PTR)1;
+    hr = Callbacks.pfnCreateHwQueueCb(hRuntimeDevice, &CreateHwQueue);
+    ok(FAILED(hr), "pfnCreateHwQueueCb reported success without hardware scheduling\n");
+
+    memset(&DestroyHwQueue, 0, sizeof(DestroyHwQueue));
+    DestroyHwQueue.hHwQueue = (HANDLE)(ULONG_PTR)1;
+    hr = Callbacks.pfnDestroyHwQueueCb(hRuntimeDevice, &DestroyHwQueue);
+    ok(FAILED(hr), "pfnDestroyHwQueueCb reported success for a queue that cannot exist\n");
+
+    memset(&SubmitCommand, 0, sizeof(SubmitCommand));
+    SubmitCommand.hHwQueue = (HANDLE)(ULONG_PTR)1;
+    SubmitCommand.CommandLength = 0;
+    hr = Callbacks.pfnSubmitCommandToHwQueueCb(hRuntimeDevice, &SubmitCommand);
+    ok(FAILED(hr), "pfnSubmitCommandToHwQueueCb reported success without hardware scheduling\n");
+
+    memset(&WaitSync, 0, sizeof(WaitSync));
+    WaitSync.hHwQueue = (HANDLE)(ULONG_PTR)1;
+    WaitSync.ObjectCount = 1;
+    hr = Callbacks.pfnSubmitWaitForSyncObjectsToHwQueueCb(hRuntimeDevice, &WaitSync);
+    ok(FAILED(hr), "pfnSubmitWaitForSyncObjectsToHwQueueCb reported success\n");
+
+    memset(&SignalSync, 0, sizeof(SignalSync));
+    SignalSync.ObjectCount = 1;
+    SignalSync.BroadcastHwQueueCount = 1;
+    hr = Callbacks.pfnSubmitSignalSyncObjectsToHwQueueCb(hRuntimeDevice, &SignalSync);
+    ok(FAILED(hr), "pfnSubmitSignalSyncObjectsToHwQueueCb reported success\n");
+
+#if (LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= \
+     D3D_UMD_INTERFACE_VERSION_WDDM2_4_2)
+    {
+        D3DDDICB_SUBMITPRESENTBLTTOHWQUEUE PresentBlt;
+
+        memset(&PresentBlt, 0, sizeof(PresentBlt));
+        PresentBlt.hSrcAllocation = 1;
+        PresentBlt.hDstAllocation = 2;
+        PresentBlt.hHwQueue = (HANDLE)(ULONG_PTR)1;
+        hr = Callbacks.pfnSubmitPresentBltToHwQueueCb(hRuntimeDevice, &PresentBlt);
+        ok(FAILED(hr), "pfnSubmitPresentBltToHwQueueCb reported success\n");
+    }
+#endif
+#if (LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= \
+     D3D_UMD_INTERFACE_VERSION_WDDM2_5_2)
+    {
+        D3DDDICB_SUBMITPRESENTTOHWQUEUE PresentQueue;
+        HANDLE HwQueues[1];
+
+        HwQueues[0] = (HANDLE)(ULONG_PTR)1;
+        memset(&PresentQueue, 0, sizeof(PresentQueue));
+        PresentQueue.hHwQueues = HwQueues;
+        PresentQueue.BroadcastHwQueueCount = 1;
+        hr = Callbacks.pfnSubmitPresentToHwQueueCb(hRuntimeDevice, &PresentQueue);
+        ok(FAILED(hr), "pfnSubmitPresentToHwQueueCb reported success\n");
+
+        ok(Callbacks.pfnSubmitPresentToHwQueueCb(hRuntimeDevice, NULL) == E_INVALIDARG,
+           "pfnSubmitPresentToHwQueueCb accepted a NULL request\n");
+    }
+#endif
+
+    pfnDestroyCallbacks(hRuntimeDevice);
+}
+#endif /* LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= WDDM2_2_1 */
+
 START_TEST(umdcallbacks)
 {
     HMODULE Runtime;
@@ -2145,6 +2290,10 @@ START_TEST(umdcallbacks)
     Test_Wddm2GpuVaUpdateThroughCallbacks(hAdapter, hDevice);
     Test_Wddm2InvalidateCacheThroughCallbacks(hAdapter, hDevice);
     Test_Wddm2ResourcePresentPrivateDataThroughCallbacks(hAdapter, hDevice);
+#endif
+#if (LIBERNT_EXPECTED_UMD_INTERFACE_VERSION >= \
+     D3D_UMD_INTERFACE_VERSION_WDDM2_2_1)
+    Test_Wddm22HwQueueTailThroughCallbacks(hAdapter, hDevice);
 #endif
     Test_RenderHandsBackAUsableBuffer(hAdapter, hDevice);
     Test_TeardownIsOrdered(hAdapter, hDevice);

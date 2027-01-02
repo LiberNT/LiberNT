@@ -415,9 +415,13 @@ set(LIBERNT_WDDM_TARGET_LEVEL 3200)
 set(LIBERNT_WDDM_TARGET_INTERFACE_VERSION 0x11007)
 set(LIBERNT_WDDM_TARGET_UMD_INTERFACE_VERSION 0x11000)
 
-# Runtime callbacks currently complete the WDDM 2.1 tail. This is an
-# implementation ceiling, not a second selectable OS contract.
-set(LIBERNT_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION 0x6003)
+# Runtime callbacks currently complete the WDDM 2.5_2 tail: the 2.2_1
+# hardware context/queue entries and the 2.4_2 and 2.5_2 queue present
+# entries are real forwarders over published D3DKMT entry points. The 2.6_4
+# history-sequence entry has no published D3DKMT entry point, so the ceiling
+# stops at 2.5_2. This is an implementation ceiling, not a second selectable
+# OS contract.
+set(LIBERNT_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION 0xA001)
 
 set(DLL_EXPORT_VERSION "${LIBERNT_TARGET_NT}" CACHE INTERNAL
 "The NT version the user mode DLLs target." FORCE)
