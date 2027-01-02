@@ -10,7 +10,7 @@
 #include <hostrt.h>
 #include <stdlib.h>
 
-static BOOLEAN Awake, Passed, FailWake, FailIssue;
+static BOOLEAN Awake, Passed, FailWake, FailIssue, MissFirst, StopBeforeRetry;
 static ULONG Requests, Accesses, Shutdowns, LastCode, LastType;
 
 static ULONG Control[32];
@@ -105,7 +105,7 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Object, UCHAR Minor, POWER_STATE
 
     Requests++;
     HOST_CHECK(Passed && Minor == IRP_MN_SET_POWER && !Out);
-    if (FailIssue)
+    if (FailIssue || (MissFirst && Requests == 1))
         return STATUS_INSUFFICIENT_RESOURCES;
     Irp = Packet(Object, IRP_MJ_POWER);
     Stack = IoGetCurrentIrpStackLocation(Irp);
@@ -134,11 +134,17 @@ static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
     HostIrql = (Object->Flags & DO_POWER_PAGABLE) ? PASSIVE_LEVEL : DISPATCH_LEVEL;
     Tpm2Power(Object, Irp);
     HostIrql = PASSIVE_LEVEL;
+    if (StopBeforeRetry)
+    {
+        HOST_CHECK(HostQueuedWorkItems() == 1);
+        Tpm2StopHardware(Object->DeviceExtension);
+        Accesses = 0;
+    }
     HostRunWorkItems();
-    HOST_CHECK(Passed && Requests == 1);
+    HOST_CHECK(Passed && Requests == ((MissFirst || FailIssue) && !StopBeforeRetry ? 2 : 1));
     HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
-    HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
-    Awake = State == PowerSystemWorking && !FailIssue && !FailWake;
+    HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake && !StopBeforeRetry));
+    Awake = State == PowerSystemWorking && !FailIssue && !FailWake && !StopBeforeRetry;
     free(Irp);
 }
 
@@ -212,17 +218,36 @@ static void Cycle(ULONG Flags)
     HOST_CHECK(Shutdowns == 1);
     SystemSet(Object, PowerSystemHibernate);
     HOST_CHECK(Shutdowns == 2 && LastCode == 0x145 && LastType == 1);
+    /* One notification must suffice when only the first allocation fails. */
+    MissFirst = TRUE;
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(Submit(Object) == STATUS_SUCCESS);
+    HOST_CHECK(!Device->Suspended);
+    HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
+    HOST_CHECK(!HostQueuedWorkItems());
+    SystemSet(Object, PowerSystemSleeping3);
+    HOST_CHECK(Shutdowns == 3 && LastCode == 0x145 && LastType == 1);
+    MissFirst = FALSE;
     FailIssue = TRUE;
     SystemSet(Object, PowerSystemWorking);
+    Accesses = 0;
+    HOST_CHECK(Submit(Object) == STATUS_DEVICE_NOT_READY);
+    HOST_CHECK(!Accesses && !HostQueuedWorkItems());
+    HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
     FailIssue = FALSE;
     FailWake = TRUE;
     SystemSet(Object, PowerSystemWorking);
     FailWake = FALSE;
     SystemSet(Object, PowerSystemWorking);
-    HOST_CHECK(Submit(Object) == STATUS_SUCCESS && Shutdowns == 2);
+    HOST_CHECK(Submit(Object) == STATUS_SUCCESS && Shutdowns == 3);
     SystemSet(Object, PowerSystemShutdown);
-    HOST_CHECK(Shutdowns == 3 && LastCode == 0x145 && LastType == 0);
+    HOST_CHECK(Shutdowns == 4 && LastCode == 0x145 && LastType == 0);
     HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
+    StopBeforeRetry = MissFirst = TRUE;
+    SystemSet(Object, PowerSystemWorking);
+    StopBeforeRetry = MissFirst = FALSE;
+    HOST_CHECK(!Accesses && !Device->Started);
+    HOST_CHECK(!HostQueuedWorkItems() && Device->RemoveLock.Common.IoCount == 1);
     PIRP Irp = Packet(Object, IRP_MJ_PNP);
     IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
     Bus.MajorFunction[IRP_MJ_PNP] = Remove;

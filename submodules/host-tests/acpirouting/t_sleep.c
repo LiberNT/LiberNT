@@ -33,7 +33,9 @@ NTSTATUS NTAPI IoRegisterDeviceInterface(PDEVICE_OBJECT Object, const GUID *Guid
 
 static NTSTATUS NTAPI Remove(PDEVICE_OBJECT Object, PIRP Irp)
 {
-    HOST_CHECK(IoGetCurrentIrpStackLocation(Irp)->MinorFunction == IRP_MN_REMOVE_DEVICE);
+    UCHAR Minor = IoGetCurrentIrpStackLocation(Irp)->MinorFunction;
+
+    HOST_CHECK(Minor == IRP_MN_REMOVE_DEVICE || Minor == IRP_MN_SURPRISE_REMOVAL || Minor == IRP_MN_STOP_DEVICE);
     Irp->IoStatus.Status = STATUS_SUCCESS;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return STATUS_SUCCESS;
@@ -85,6 +87,8 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Object, UCHAR Minor, POWER_STATE
     PIO_STACK_LOCATION Stack;
     KIRQL Old = HostIrql;
 
+    if (Requests)
+        HOST_CHECK(State.DeviceState == PowerDeviceD0 && Old == PASSIVE_LEVEL);
     Requests++;
     HOST_CHECK(Passed && Minor == IRP_MN_SET_POWER && !Out);
     if (FailIssue)
@@ -104,7 +108,7 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Object, UCHAR Minor, POWER_STATE
     return STATUS_PENDING;
 }
 
-static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
+static PIRP BeginSystem(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
 {
     PIRP Irp = Packet(Object, IRP_MJ_POWER);
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
@@ -116,8 +120,15 @@ static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
     HostIrql = (Object->Flags & DO_POWER_PAGABLE) ? PASSIVE_LEVEL : DISPATCH_LEVEL;
     IntelPmcPower(Object, Irp);
     HostIrql = PASSIVE_LEVEL;
+    return Irp;
+}
+
+static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
+{
+    PIRP Irp = BeginSystem(Object, State);
+
     HostRunWorkItems();
-    HOST_CHECK(Passed && Requests == 1);
+    HOST_CHECK(Passed && Requests == (FailIssue && State == PowerSystemWorking ? 2 : 1));
     HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
     HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
     Awake = State == PowerSystemWorking && !FailIssue && !FailWake;
@@ -164,7 +175,38 @@ VOID NTAPI MmUnmapIoSpace(PVOID Address, SIZE_T Length)
     HOST_CHECK(Address != NULL && Length != 0);
 }
 
-static void Cycle(ULONG Flags)
+static void MissPower(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State, BOOLEAN Stop)
+{
+    PINTELPMC_DEVICE_EXTENSION Device = Object->DeviceExtension;
+    PIRP Irp;
+
+    FailIssue = TRUE;
+    Irp = BeginSystem(Object, State);
+    FailIssue = FALSE;
+    HOST_CHECK(Passed && Requests == 1 && Awake == (State != PowerSystemWorking));
+    HOST_CHECK(HostQueuedWorkItems() == 1 && Irp->CurrentLocation == 2);
+    HOST_CHECK(Device->RemoveLock.Common.IoCount == 2);
+    if (Stop)
+    {
+        PIRP StopIrp = Packet(Object, IRP_MJ_PNP);
+
+        IoGetCurrentIrpStackLocation(StopIrp)->MinorFunction = IRP_MN_STOP_DEVICE;
+        HOST_CHECK(IntelPmcPnp(Object, StopIrp) == STATUS_SUCCESS && !Device->Started);
+        free(StopIrp);
+    }
+    HOST_CHECK(HostRunWorkItems() == 1 && !HostQueuedWorkItems());
+    if (State == PowerSystemWorking)
+        HOST_CHECK(Requests == (Stop ? 1 : 2) && Awake == !Stop);
+    else
+        HOST_CHECK(Requests == 1);
+    HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
+    HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
+    free(Irp);
+}
+
+typedef enum { NoStop, StopAtWake, StopAtSleep } STOP_POINT;
+
+static void Cycle(ULONG Flags, BOOLEAN Surprise, NTSTATUS WakeStatus, STOP_POINT Stop)
 {
     DRIVER_OBJECT Driver = {0}, Bus = {0};
     DEVICE_OBJECT Lower = {0};
@@ -197,6 +239,21 @@ static void Cycle(ULONG Flags)
     SystemSet(Object, PowerSystemWorking);
     HOST_CHECK(!Device->SleepPrepared && *Ignore == 0x10 && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
     HOST_CHECK(Query(Object, &Info) == STATUS_SUCCESS && Info.LtrIgnore == 0x10);
+    MissPower(Object, PowerSystemSleeping3, FALSE);
+    HOST_CHECK(Device->SleepPrepared && Msr == 1);
+    Awake = FALSE;
+    *Ignore = 0;
+    Accesses = 0;
+    HOST_CHECK(Query(Object, &Info) == STATUS_DEVICE_NOT_READY && !Accesses);
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(Query(Object, &Info) == STATUS_SUCCESS && Info.LtrIgnore == 0x10);
+    HOST_CHECK(!Device->SleepPrepared && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
+    *Ignore = 0x10;
+    SystemSet(Object, PowerSystemSleeping3);
+    *Ignore = 0;
+    MissPower(Object, PowerSystemWorking, FALSE);
+    HOST_CHECK(Query(Object, &Info) == STATUS_SUCCESS && Info.LtrIgnore == 0x10);
+    HOST_CHECK(!Device->SleepPrepared && *Ignore == 0x10 && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
     SystemSet(Object, PowerSystemSleeping3);
     FailIssue = TRUE;
     SystemSet(Object, PowerSystemWorking);
@@ -206,11 +263,44 @@ static void Cycle(ULONG Flags)
     FailWake = FALSE;
     SystemSet(Object, PowerSystemWorking);
     HOST_CHECK(!Device->SleepPrepared && *Ignore == 0x10 && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
+    if (!NT_SUCCESS(WakeStatus))
+    {
+        SystemSet(Object, PowerSystemSleeping3);
+        FailIssue = WakeStatus == STATUS_INSUFFICIENT_RESOURCES;
+        FailWake = WakeStatus == STATUS_DEVICE_REMOVED;
+        SystemSet(Object, PowerSystemWorking);
+        FailIssue = FailWake = FALSE;
+        HOST_CHECK(!Awake && Device->SleepPrepared && Msr == 1);
+    }
+    Accesses = 0;
+    if (!Awake)
+        HOST_CHECK(Query(Object, &Info) == STATUS_DEVICE_NOT_READY && !Accesses);
+    Bus.MajorFunction[IRP_MJ_PNP] = Remove;
+    if (Stop == StopAtSleep)
+    {
+        MissPower(Object, PowerSystemSleeping3, TRUE);
+        HOST_CHECK(!Accesses && !Device->SleepPrepared && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
+    }
+    if (Stop == StopAtWake)
+    {
+        SystemSet(Object, PowerSystemSleeping3);
+        Accesses = 0;
+        MissPower(Object, PowerSystemWorking, TRUE);
+        HOST_CHECK(!Accesses && !Device->SleepPrepared && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
+    }
+    if (Surprise)
+    {
+        PIRP SurpriseIrp = Packet(Object, IRP_MJ_PNP);
+        IoGetCurrentIrpStackLocation(SurpriseIrp)->MinorFunction = IRP_MN_SURPRISE_REMOVAL;
+        HOST_CHECK(IntelPmcPnp(Object, SurpriseIrp) == STATUS_SUCCESS);
+        HOST_CHECK(!Accesses && !Device->SleepPrepared && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
+        free(SurpriseIrp);
+    }
     HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
     PIRP Irp = Packet(Object, IRP_MJ_PNP);
     IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
-    Bus.MajorFunction[IRP_MJ_PNP] = Remove;
     HOST_CHECK(IntelPmcPnp(Object, Irp) == STATUS_SUCCESS);
+    HOST_CHECK(!Accesses && Msr == (INTELPMC_C1_AUTO_DEMOTE | 1));
     HOST_CHECK(!Lower.AttachedDevice && !Driver.DeviceObject && Irp->CurrentLocation == 3);
     free(Irp);
     HOST_CHECK(!HostQueuedWorkItems() && HostPoolAllocations == HostPoolFrees);
@@ -218,8 +308,16 @@ static void Cycle(ULONG Flags)
 
 int main(void)
 {
-    Cycle(0);
-    Cycle(DO_POWER_PAGABLE);
+    for (ULONG Flags = 0; Flags <= DO_POWER_PAGABLE; Flags += DO_POWER_PAGABLE)
+    {
+        Cycle(Flags, FALSE, STATUS_SUCCESS, NoStop);
+        Cycle(Flags, FALSE, STATUS_SUCCESS, StopAtWake);
+        Cycle(Flags, FALSE, STATUS_SUCCESS, StopAtSleep);
+        Cycle(Flags, FALSE, STATUS_DEVICE_REMOVED, NoStop);
+        Cycle(Flags, TRUE, STATUS_DEVICE_REMOVED, NoStop);
+        Cycle(Flags, FALSE, STATUS_INSUFFICIENT_RESOURCES, NoStop);
+        Cycle(Flags, TRUE, STATUS_INSUFFICIENT_RESOURCES, NoStop);
+    }
     return HOST_CHECK_DONE();
 }
 
@@ -717,8 +815,38 @@ UseLine(PVOID Parameter)
     return StartLine(*(PULONG)Parameter, 0);
 }
 
+/* Every line chosen for a link moves the start of the next search by one; 420 starts bring every list tried here back to its first line */
+static ULONG Chosen;
+
+static ULONG
+Choose(AML_CONTEXT *Context, AML_NODE *Link)
+{
+    HAL_ACPI_PCI_ROUTE_ENTRY Route = {0};
+
+    if (!LbpLink(Context, Link, 0, &Route))
+        return 0;
+    ++Chosen;
+    return Route.Gsi;
+}
+
 static VOID
-TestDisabledLink(PCSTR Path, ULONG Gsi, const UCHAR *Expected, ULONG Size)
+StartAt(AML_CONTEXT *Context, AML_NODE *Link, ULONG Turn)
+{
+    UCHAR Bytes[] = {0x23, 0x20, 0, 0x18, 0x79, 0};
+    AML_NODE *Prs = AmlChild(Link, "_PRS");
+    AML_VALUE Saved = Prs->Value, Single = {.Kind = AmlBuffer, .Size = sizeof(Bytes), .Bytes = Bytes};
+
+    Prs->Value = Single;
+    while (Chosen % 420 != Turn)
+    {
+        HOST_CHECK(Choose(Context, Link) == 5);
+        LbpDiscardLinks();
+    }
+    Prs->Value = Saved;
+}
+
+static VOID
+TestDisabledLink(PCSTR Path, ULONG Turn, ULONG Gsi, const UCHAR *Expected, ULONG Size)
 {
     HAL_ACPI_PCI_ROUTE_ENTRY Route = {.Pin = 1};
     BUS_HEAP Heap = {0};
@@ -730,7 +858,9 @@ TestDisabledLink(PCSTR Path, ULONG Gsi, const UCHAR *Expected, ULONG Size)
 
     LbpAcquireAml();
     LbpOpenContext(&Context, &Heap);
+    StartAt(&Context, Link, Turn);
     Found = LbpLink(&Context, Link, 0, &Route);
+    Chosen += Found;
     HOST_CHECK(!LbpLink(&Context, Link, 1, &Route));
     LbpFreeHeap(&Heap);
     LbpReleaseAml();
@@ -777,6 +907,72 @@ TestDisabledLink(PCSTR Path, ULONG Gsi, const UCHAR *Expected, ULONG Size)
 }
 
 static VOID
+TestLinkOrder(VOID)
+{
+    /* The lines two links got, one after the other, in three boots of Windows 11 */
+    static const struct
+    {
+        ULONG Start, Count;
+        struct { UCHAR Extended, Lines[7]; ULONG First, Second; } Steps[7];
+    } Boots[] = {
+        {4, 4, {{0, {5, 10, 11}, 10, 11}, {0, {5, 6, 10, 11}, 10, 11}, {0, {4, 5, 6, 10, 11, 14, 15}, 5, 6}, {0, {3, 5, 7, 10, 11}, 3, 5}}},
+        {5, 7, {{0, {5, 10, 11}, 11, 5}, {0, {5, 6, 10, 11}, 11, 5}, {0, {4, 5, 6, 10, 11, 14, 15}, 6, 10}, {0, {3, 5, 7, 10, 11}, 5, 10},
+                {0, {5, 10, 11}, 10, 11}, {0, {5, 6, 10, 11}, 11, 5}, {0, {4, 5, 6, 10, 11, 14, 15}, 10, 11}}},
+        {5, 6, {{1, {5, 10, 11}, 11, 5}, {1, {5, 6, 10, 11}, 11, 5}, {1, {11, 10, 6, 5}, 10, 6}, {1, {16, 17, 18, 19, 20}, 17, 18},
+                {1, {22, 18, 16, 21, 19}, 21, 19}, {1, {5, 10, 11}, 5, 10}}}
+    };
+    AML_NODE *A = Firmware("\\_SB.LNKC"), *B = Firmware("\\_SB.LNKD");
+    AML_NODE *PrsA = AmlChild(A, "_PRS"), *PrsB = AmlChild(B, "_PRS");
+    AML_VALUE SavedA = PrsA->Value, SavedB = PrsB->Value;
+    BUS_HEAP Heap = {0};
+    AML_CONTEXT Context;
+
+    LbpAcquireAml();
+    LbpOpenContext(&Context, &Heap);
+    for (ULONG I = 0; I < RTL_NUMBER_OF(Boots); ++I)
+    {
+        StartAt(&Context, A, Boots[I].Start);
+        for (ULONG J = 0; J < Boots[I].Count; ++J)
+        {
+            UCHAR Bytes[5 + 4 * 7 + 2] = {0x23, 0, 0, 0x18, 0x79, 0};
+            AML_VALUE List = {.Kind = AmlBuffer, .Size = 6, .Bytes = Bytes};
+            const UCHAR *Lines = Boots[I].Steps[J].Lines;
+            ULONG Count = 0, First, Second;
+
+            while (Count < 7 && Lines[Count])
+                ++Count;
+            if (Boots[I].Steps[J].Extended)
+            {
+                Bytes[0] = 0x89;
+                Bytes[1] = (UCHAR)(2 + 4 * Count);
+                Bytes[2] = 0;
+                Bytes[3] = 0xd;
+                Bytes[4] = (UCHAR)Count;
+                for (ULONG K = 0; K < Count; ++K)
+                    Bytes[5 + 4 * K] = Lines[K];
+                Bytes[5 + 4 * Count] = 0x79;
+                List.Size = 7 + 4 * Count;
+            }
+            else
+            {
+                for (ULONG K = 0; K < Count; ++K)
+                    Bytes[1 + Lines[K] / 8] |= (UCHAR)(1u << (Lines[K] % 8));
+            }
+            PrsA->Value = PrsB->Value = List;
+            First = Choose(&Context, A);
+            Second = Choose(&Context, B);
+            HOST_CHECK_MSG(First == Boots[I].Steps[J].First && Second == Boots[I].Steps[J].Second,
+                           "boot %u step %u chose %u and %u", I, J, First, Second);
+            LbpDiscardLinks();
+        }
+    }
+    PrsA->Value = SavedA;
+    PrsB->Value = SavedB;
+    LbpFreeHeap(&Heap);
+    LbpReleaseAml();
+}
+
+static VOID
 TestLinkChoices(VOID)
 {
     static const struct
@@ -808,9 +1004,12 @@ TestLinkChoices(VOID)
     PrsA->Value = PrsB->Value = Mask;
     for (I = 0; I < RTL_NUMBER_OF(Cases); ++I)
     {
+        StartAt(&Context, A, 2);
         memcpy(Bytes + 1, &Cases[I].Mask, 2);
-        HOST_CHECK_MSG(LbpLink(&Context, A, 0, &Route) && Route.Gsi == Cases[I].First, "mask %x first %u", Cases[I].Mask, Route.Gsi);
-        HOST_CHECK_MSG(LbpLink(&Context, B, 0, &Route) && Route.Gsi == Cases[I].Second, "mask %x second %u", Cases[I].Mask, Route.Gsi);
+        Route.Gsi = Choose(&Context, A);
+        HOST_CHECK_MSG(Route.Gsi == Cases[I].First, "mask %x first %u", Cases[I].Mask, Route.Gsi);
+        Route.Gsi = Choose(&Context, B);
+        HOST_CHECK_MSG(Route.Gsi == Cases[I].Second, "mask %x second %u", Cases[I].Mask, Route.Gsi);
         HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == Cases[I].First);
         LbpDiscardLinks();
     }
@@ -824,8 +1023,8 @@ TestLinkChoices(VOID)
     LbpDiscardLinks();
     Bytes[1] |= 1u << 5;
     Extended[5] = 18;
-    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 5);
-    HOST_CHECK(LbpLink(&Context, B, 0, &Route) && Route.Gsi == 18);
+    HOST_CHECK(Choose(&Context, A) == 5);
+    HOST_CHECK(Choose(&Context, B) == 18);
     LbpDiscardLinks();
     PrsA->Value = SavedA;
     PrsB->Value = SavedB;
@@ -834,33 +1033,40 @@ TestLinkChoices(VOID)
     Interrupt->u.Interrupt.Vector = 10;
     Owner->Binding = &Device;
     Device.Resources = &Boot;
-    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 11);
+    StartAt(&Context, A, 2);
+    HOST_CHECK(Choose(&Context, A) == 11);
     LbpDiscardLinks();
     Device.FirmwareDisabled = TRUE;
-    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 10);
+    StartAt(&Context, A, 2);
+    HOST_CHECK(Choose(&Context, A) == 10);
     LbpDiscardLinks();
     Device.FirmwareDisabled = FALSE;
     Owner->Absent = TRUE;
-    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 10);
+    StartAt(&Context, A, 2);
+    HOST_CHECK(Choose(&Context, A) == 10);
     LbpDiscardLinks();
     Owner->Absent = FALSE;
     Interrupt->u.Interrupt.Vector = 18;
-    HOST_CHECK(LbpLink(&Context, B, 0, &Route) && Route.Gsi == 19);
+    StartAt(&Context, B, 2);
+    HOST_CHECK(Choose(&Context, B) == 20);
     LbpDiscardLinks();
     Interrupt->u.Interrupt.Vector = 4;
     PrsA->Value = Mask;
     Bytes[1] = 0x10;
     Bytes[2] = 0x04;
-    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 10);
+    StartAt(&Context, A, 2);
+    HOST_CHECK(Choose(&Context, A) == 10);
     LbpDiscardLinks();
     Bytes[2] = 0;
-    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 4);
+    StartAt(&Context, A, 2);
+    HOST_CHECK(Choose(&Context, A) == 4);
     LbpDiscardLinks();
     Owner->Binding = NULL;
     PrsA->Value = SavedA;
     Sta->Value.Number = 0;
     AmlChild(A, "_CRS")->Value.Bytes[2] = 8;
-    HOST_CHECK(LbpLink(&Context, A, 0, &Route) && Route.Gsi == 10);
+    StartAt(&Context, A, 2);
+    HOST_CHECK(Choose(&Context, A) == 10);
     LbpDiscardLinks();
     AmlChild(A, "_CRS")->Value.Bytes[2] = 0;
     Sta->Value.Number = 9;
@@ -1089,10 +1295,11 @@ main(void)
     TestTypes();
     TestOff();
     TestSleepAndWake();
-    TestLinks();
-    TestDisabledLink("\\_SB.LNKC", 10, (UCHAR[]){0x23, 0, 4, 0x18, 0x79, 0xe8, 0}, 7);
-    TestDisabledLink("\\_SB.LNKD", 18, (UCHAR[]){0x89, 6, 0, 0xd, 1, 18, 0, 0, 0, 0x79, 0, 0}, 12);
+    TestLinkOrder();
     TestLinkChoices();
+    TestDisabledLink("\\_SB.LNKC", 0, 10, (UCHAR[]){0x23, 0, 4, 0x18, 0x79, 0xe8, 0}, 7);
+    TestDisabledLink("\\_SB.LNKD", 2, 18, (UCHAR[]){0x89, 6, 0, 0xd, 1, 18, 0, 0, 0, 0x79, 0, 0}, 12);
+    TestLinks();
     TestUnrepresentable();
     TestPowerResources();
     TestFixedHardware(FALSE, FALSE);

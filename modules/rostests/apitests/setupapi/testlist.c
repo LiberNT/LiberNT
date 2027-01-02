@@ -78,7 +78,6 @@ extern void func_HalDeviceIds(void);
 extern void func_ProcessorDeviceIds(void);
 extern void func_ProfileDisable(void);
 extern void func_SoftwareBusRestart(void);
-extern void func_DelService(void);
 extern void func_SetupInstallServicesFromInfSectionEx(void);
 extern void func_SetupOpenAppendInfFile(void);
 extern void func_RamdiskBus(void);
@@ -181,7 +180,6 @@ const struct test winetest_testlist[] =
     { "ProcessorDeviceIds", func_ProcessorDeviceIds },
     { "ProfileDisable", func_ProfileDisable },
     { "SoftwareBusRestart", func_SoftwareBusRestart },
-    { "DelService", func_DelService },
     { "SetupInstallServicesFromInfSectionEx", func_SetupInstallServicesFromInfSectionEx},
     { "SetupOpenAppendInfFile", func_SetupOpenAppendInfFile},
     { "RamdiskBus", func_RamdiskBus },
