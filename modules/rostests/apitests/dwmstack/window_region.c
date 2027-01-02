@@ -100,24 +100,32 @@ RegionCreateFramed(WNDPROC Proc, INT X, INT Y)
     BOOL Disabled = TRUE;
 
     ok(Window != NULL, "The framed window could not be created: %lu\n", GetLastError());
+    ok(SetAttribute != NULL, "DwmSetWindowAttribute is missing\n");
     if (Window == NULL)
         return NULL;
     SetWindowLongPtrW(Window, GWLP_USERDATA, (LONG_PTR)REGION_FRONT_COLOR);
     SetWindowLongPtrW(Window, GWLP_WNDPROC, (LONG_PTR)Proc);
     SetWindowPos(Window, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     if (SetAttribute != NULL)
-        SetAttribute(Window, DWMWA_TRANSITIONS_FORCEDISABLED, &Disabled, sizeof(Disabled));
+    {
+        HRESULT Hr = SetAttribute(Window, DWMWA_TRANSITIONS_FORCEDISABLED, &Disabled, sizeof(Disabled));
+
+        ok(Hr == S_OK, "The transitions could not be turned off: 0x%08lx\n", Hr);
+    }
     return Window;
 }
 
 static void
 RegionShow(HWND Window, INT Command, PFN_DWM_FLUSH Flush)
 {
+    HRESULT Hr;
+
     ShowWindow(Window, Command);
     InvalidateRect(Window, NULL, FALSE);
     UpdateWindow(Window);
     Flush();
-    Flush();
+    Hr = Flush();
+    ok(Hr == S_OK, "DwmFlush returned 0x%08lx\n", Hr);
 }
 
 /* The region counts from the corner of the window, also when the frame has an invisible border to resize it */
@@ -129,10 +137,11 @@ TestFramed(PCSTR Name, WNDPROC Proc, PFN_DWM_FLUSH Flush)
     POINT Client = { 0, 0 };
     RECT Place;
 
+    ok(Back != NULL, "%s: the window behind could not be created: %lu\n", Name, GetLastError());
     if (Back != NULL && Window != NULL)
     {
-        ClientToScreen(Window, &Client);
-        GetWindowRect(Window, &Place);
+        ok(ClientToScreen(Window, &Client), "%s: ClientToScreen failed\n", Name);
+        ok(GetWindowRect(Window, &Place), "%s: GetWindowRect failed\n", Name);
         OffsetRect(&Place, -Client.x, -Client.y);
         ok(SetWindowRgn(Window, CreateRectRgn(40 - Place.left, 30 - Place.top, 140 - Place.left, 90 - Place.top), TRUE) != 0,
            "SetWindowRgn failed\n");
@@ -159,15 +168,20 @@ TestMaximized(PCSTR Name, WNDPROC Proc, PFN_DWM_FLUSH Flush)
     POINT Client = { 0, 0 };
     INT Top, Middle;
     RECT Work;
+    BOOL HaveWork = SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
 
-    if (Back != NULL && Window != NULL && SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0))
+    ok(HaveWork, "%s: the work area could not be read: %lu\n", Name, GetLastError());
+    ok(Back != NULL, "%s: the window behind could not be created: %lu\n", Name, GetLastError());
+    if (Back != NULL && Window != NULL && HaveWork)
     {
-        SetCursorPos((Work.left + Work.right) / 2, (Work.top + Work.bottom) / 2);
-        SetWindowPos(Back, NULL, Work.left, Work.top, Work.right - Work.left, Work.bottom - Work.top,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
+        ok(SetCursorPos((Work.left + Work.right) / 2, (Work.top + Work.bottom) / 2),
+           "%s: the pointer could not be moved away from the edges: %lu\n", Name, GetLastError());
+        ok(SetWindowPos(Back, NULL, Work.left, Work.top, Work.right - Work.left, Work.bottom - Work.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE), "%s: the window behind could not be placed: %lu\n", Name, GetLastError());
         UpdateWindow(Back);
         RegionShow(Window, SW_MAXIMIZE, Flush);
-        ClientToScreen(Window, &Client);
+        ok(IsZoomed(Window), "%s: the window is not maximized\n", Name);
+        ok(ClientToScreen(Window, &Client), "%s: ClientToScreen failed\n", Name);
         Top = max(Client.y, Work.top);
         Middle = (Work.top + Work.bottom) / 2 + 40;
         CheckScreen(Name, Work.left, Middle, REGION_FRONT_COLOR);
@@ -192,7 +206,8 @@ START_TEST(window_region)
     HMODULE DwmApi;
     HWND Back, Front;
     HRGN Region, Leg;
-    BOOL Enabled = FALSE;
+    BOOL Enabled = FALSE, HaveCursor;
+    POINT Cursor;
     HRESULT Hr;
 
     DwmApi = LoadLibraryW(L"dwmapi.dll");
@@ -248,8 +263,12 @@ START_TEST(window_region)
     Front = Back = NULL;
     TestFramed("with a caption", RegionWndProc, Flush);
     TestFramed("with its own caption", RegionClientCaptionProc, Flush);
+    HaveCursor = GetCursorPos(&Cursor);
+    ok(HaveCursor, "The place of the pointer could not be read: %lu\n", GetLastError());
     TestMaximized("maximized", RegionWndProc, Flush);
     TestMaximized("maximized with its own frame", RegionClientFrameProc, Flush);
+    if (HaveCursor)
+        ok(SetCursorPos(Cursor.x, Cursor.y), "The pointer could not be put back: %lu\n", GetLastError());
 
 Cleanup:
     if (Front)
