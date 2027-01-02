@@ -184,11 +184,6 @@ BOOL WINAPI CtfImmAppCompatEnableIMEonProtectedCode(void)
     return FALSE;
 }
 
-LRESULT WINAPI CtfImmDispatchDefImeMessage(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
-{
-    return 0;
-}
-
 HKL WINAPI CtfImmGetCompatibleKeyboardLayout(HKL Layout)
 {
     return NULL;
@@ -199,20 +194,6 @@ HRESULT WINAPI CtfImmGetGlobalIMEStatus(DWORD *Conversion, DWORD *Sentence)
     *Conversion = 0;
     *Sentence = 0;
     return S_OK;
-}
-
-HRESULT WINAPI CtfImmGetGuidAtom(HIMC Context, BYTE Attribute, DWORD *Atom)
-{
-    if (Atom)
-        *Atom = 0;
-    return E_FAIL;
-}
-
-BOOL WINAPI CtfImmIsGuidMapEnable(HIMC Context)
-{
-    if (!NtUserQueryInputContext(Context, NtUserInputContextThreadId))
-        SetLastError(ERROR_INVALID_HANDLE);
-    return FALSE;
 }
 
 UINT WINAPI CtfImmGetIMEFileName(WCHAR *Buffer, UINT Length)
@@ -233,11 +214,6 @@ BOOL WINAPI CtfImmIsTextFrameServiceDisabled(void)
     return FALSE;
 }
 
-HRESULT WINAPI CtfImmLastEnabledWndDestroy(BOOL Create)
-{
-    return S_OK;
-}
-
 HRESULT WINAPI CtfImmNotify(DWORD Notification, WPARAM WParam, LPARAM LParam)
 {
     return S_OK;
@@ -246,10 +222,4 @@ HRESULT WINAPI CtfImmNotify(DWORD Notification, WPARAM WParam, LPARAM LParam)
 HRESULT WINAPI CtfImmSetDefaultRemoteKeyboardLayout(DWORD Layout, DWORD Flags)
 {
     return S_OK;
-}
-
-HRESULT WINAPI TextInputActivate(DWORD Flags, HKL Layout)
-{
-    /* TODO: activate the text services framework in the thread */
-    return E_NOTIMPL;
 }

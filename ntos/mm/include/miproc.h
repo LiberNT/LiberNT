@@ -20,6 +20,7 @@ typedef struct _MI_PROCESS
     LIST_ENTRY SystemLink;
     LIST_ENTRY SessionLink;
     PEPROCESS SessionProcess;
+    volatile ULONG SessionNumber;
     MI_ADDRESS_SPACE Space;
     ULONG64 WorkingSetMinimum;
     ULONG64 WorkingSetMaximum;

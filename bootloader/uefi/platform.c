@@ -729,6 +729,47 @@ UefiLoadImage(
     return Status;
 }
 
+static
+BOOLEAN
+FwSecureBootActive(VOID)
+{
+    static EFI_GUID GlobalVariableGuid = EFI_GLOBAL_VARIABLE;
+    UINT8 Mode = 0;
+    UINTN Size = sizeof(Mode);
+    EFI_STATUS Status;
+
+    Status = GlobalSystemTable->RuntimeServices->GetVariable(EFI_SECURE_BOOT_MODE_NAME,
+                                                             &GlobalVariableGuid,
+                                                             NULL,
+                                                             &Size,
+                                                             &Mode);
+    if (Status == EFI_NOT_FOUND)
+        return FALSE;
+
+    return EFI_ERROR(Status) || Mode != 0;
+}
+
+BOOLEAN
+FwVerifyImage(
+    _In_reads_bytes_(Size) PVOID Image,
+    _In_ ULONG Size)
+{
+    static EFI_GUID ShimLockGuid =
+        {0x605dab50, 0xe046, 0x4300, {0xab, 0xb6, 0x3d, 0xd8, 0x10, 0xdd, 0x8b, 0x23}};
+    FW_SHIM_LOCK* ShimLock = NULL;
+
+    ASSERT(!BootServicesExitedFlag);
+
+    if (!FwSecureBootActive())
+        return TRUE;
+
+    /* TODO: check the image against db and dbx when the firmware started the loader without a shim; it loads unverified */
+    if (EFI_ERROR(GlobalSystemTable->BootServices->LocateProtocol(&ShimLockGuid, NULL, (VOID**)&ShimLock)))
+        return TRUE;
+
+    return FW_SHIM_CALLABLE && !EFI_ERROR(ShimLock->Verify(Image, Size));
+}
+
 BOOLEAN
 FwStartImage(
     _In_z_ PCWSTR Path,

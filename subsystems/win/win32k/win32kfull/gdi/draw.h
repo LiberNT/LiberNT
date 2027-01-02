@@ -22,6 +22,7 @@ typedef struct _W32K_DRAW
     PW32K_DC Dc;
     PW32K_BITMAP Bitmap;
     SURFOBJ *Surface;
+    SURFOBJ *Opened; /* stays the screen when a capture replaces Surface */
     W32K_DC_ATTR Attr;
     W32K_CLIP Clip;
     PW32K_PALETTE Palette;

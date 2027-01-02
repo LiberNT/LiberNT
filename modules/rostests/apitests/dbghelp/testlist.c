@@ -2,6 +2,8 @@
 #define STANDALONE
 #include <wine/test.h>
 
+extern void func_DebugFileNames(void);
+extern void func_DebugFileNameLimits(void);
 extern void func_LegacyHelpers(void);
 extern void func_LongImageName(void);
 extern void func_LongPaths(void);
@@ -17,6 +19,8 @@ extern void func_TypeFromName(void);
 
 const struct test winetest_testlist[] =
 {
+    { "DebugFileNames", func_DebugFileNames },
+    { "DebugFileNameLimits", func_DebugFileNameLimits },
     { "LegacyHelpers", func_LegacyHelpers },
     { "LongImageName", func_LongImageName },
     { "LongPaths", func_LongPaths },

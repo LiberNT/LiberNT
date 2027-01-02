@@ -198,6 +198,7 @@ list(APPEND SOURCE
     NtOpenKey.c
     NtOpenKeyEx.c
     NtOpenProcessToken.c
+    NtOpenTransactionManager.c
     NtOpenThreadToken.c
     NtPowerInformation.c
     NtProtectVirtualMemory.c

@@ -418,13 +418,18 @@ NtUserGetDisplayConfigBufferSizes(
     if (!W32kValidQueryFlags(Flags))
         return ERROR_INVALID_PARAMETER;
 
-    Error = W32kCaptureDisplayConfig(FALSE, &Config);
-    if (Error != ERROR_SUCCESS)
-        return Error;
-    /* FIXME: QDC_ALL_PATHS and QDC_DATABASE_CURRENT size the active paths only */
-    PathCount = Config->Count;
-    ModeCount = PathCount * ((Flags & QDC_VIRTUAL_MODE_AWARE) ? 3 : 2);
-    W32kFreeDisplayConfig(Config);
+    PathCount = 0;
+    ModeCount = 0;
+    if (W32kSessionOwnsConsole())
+    {
+        Error = W32kCaptureDisplayConfig(FALSE, &Config);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+        /* FIXME: QDC_ALL_PATHS and QDC_DATABASE_CURRENT size the active paths only */
+        PathCount = Config->Count;
+        ModeCount = PathCount * ((Flags & QDC_VIRTUAL_MODE_AWARE) ? 3 : 2);
+        W32kFreeDisplayConfig(Config);
+    }
 
     _SEH2_TRY
     {

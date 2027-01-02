@@ -18,6 +18,17 @@ EFI_HANDLE GlobalImageHandle;
 EFI_SYSTEM_TABLE* GlobalSystemTable;
 volatile BOOLEAN BootServicesExitedFlag;
 
+/* The shim refuses a boot manager without this section; raise the LiberNT generation to revoke older loaders */
+#ifdef _MSC_VER
+#pragma section(".sbat", read)
+__declspec(allocate(".sbat"))
+#else
+__attribute__((section(".sbat"), used))
+#endif
+const CHAR UefiSbat[] =
+    "sbat,1,SBAT Version,sbat,1,https://github.com/rhboot/shim/blob/main/SBAT.md\n"
+    "libernt,1,LiberNT,libernt,1,https://libernt.com\n";
+
 static EFI_GUID FwLoadedImageGuid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
 static EFI_GUID FwFileSystemGuid = EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
 static EFI_GUID FwFileInfoGuid = EFI_FILE_INFO_ID;

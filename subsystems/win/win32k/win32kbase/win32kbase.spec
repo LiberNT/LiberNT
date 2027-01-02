@@ -526,6 +526,8 @@
 @ stdcall W32kIsThemeActive()
 @ stdcall W32kSetDialogBaseUnits(long)
 @ stdcall W32kPublishWindowProcHook(long)
+@ stdcall W32kKeyStateChanged()
+@ stdcall W32kGetKeyStateGeneration()
 @ stdcall W32kToUnicode(ptr long long ptr ptr long)
 @ stdcall W32kVkFromScan(ptr long long)
 @ stdcall W32kNlsKeyFunction(ptr long long ptr)

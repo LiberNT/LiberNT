@@ -1297,7 +1297,7 @@ W32kComputeMetrics(
     Metrics[SM_CXFRAME] = Frame;
     Metrics[SM_CYFRAME] = Frame;
     Metrics[SM_CYKANJIWINDOW] = 0;
-    Metrics[SM_MOUSEPRESENT] = 1;
+    Metrics[SM_MOUSEPRESENT] = W32kSessionOwnsConsole();
     Metrics[SM_CYVSCROLL] = Metrics[SM_CYVTHUMB];
     Metrics[SM_CXHSCROLL] = Metrics[SM_CYVTHUMB];
     Metrics[SM_DEBUG] = 0;
@@ -1318,7 +1318,7 @@ W32kComputeMetrics(
     Metrics[SM_PENWINDOWS] = 0;
     /* User32 handles double-byte characters when the system ANSI code page is a DBCS one */
     Metrics[SM_DBCSENABLED] = NLS_MB_CODE_PAGE_TAG ? TRUE : FALSE;
-    Metrics[SM_CMOUSEBUTTONS] = 3;
+    Metrics[SM_CMOUSEBUTTONS] = W32kSessionOwnsConsole() ? 3 : 0;
     Metrics[SM_SECURE] = 0;
     Metrics[SM_CXEDGE] = 2 * Line;
     Metrics[SM_CYEDGE] = 2 * Line;
@@ -1350,7 +1350,7 @@ W32kComputeMetrics(
     Metrics[SM_CYMENUCHECK] = Metrics[SM_CXMENUCHECK];
     Metrics[SM_SLOWMACHINE] = 0;
     Metrics[SM_MIDEASTENABLED] = 0;
-    Metrics[SM_MOUSEWHEELPRESENT] = 1;
+    Metrics[SM_MOUSEWHEELPRESENT] = W32kSessionOwnsConsole();
     Metrics[SM_XVIRTUALSCREEN] = Virtual->left;
     Metrics[SM_YVIRTUALSCREEN] = Virtual->top;
     Metrics[SM_CXVIRTUALSCREEN] = Virtual->right - Virtual->left;
@@ -2712,9 +2712,15 @@ W32kSystemParametersLocked(
                 return FALSE;
             Buffer->Layout = W32kDefaultLayoutHandleLocked();
             if (Buffer->Layout == NULL)
+            {
+                W32kSetLastError(ERROR_NOT_READY);
                 return FALSE;
+            }
             *OutSize = sizeof(HKL);
             return TRUE;
+
+        case SPI_SETDEFAULTINPUTLANG:
+            return HasBuffer && W32kSetDefaultLayoutLocked(Buffer->Layout);
 
         case SPI_GETANIMATION:
             if (!HasBuffer || Buffer->Animation.cbSize != sizeof(ANIMATIONINFO))
@@ -2823,6 +2829,8 @@ W32kSpiInputSize(
         case SPI_GETMINIMIZEDMETRICS:
         case SPI_SETMINIMIZEDMETRICS:
             return sizeof(MINIMIZEDMETRICS);
+        case SPI_SETDEFAULTINPUTLANG:
+            return sizeof(HKL);
         case SPI_GETMOUSE:
         case SPI_SETMOUSE:
             return 3 * sizeof(INT);
@@ -2911,6 +2919,7 @@ W32kSpiChangesSetting(
         case SPI_SETANIMATION:
         case SPI_SETAUDIODESCRIPTION:
         case SPI_SETCURSORS:
+        case SPI_SETDEFAULTINPUTLANG:
         case SPI_SETDESKPATTERN:
         case SPI_SETDESKWALLPAPER:
         case SPI_SETDOCKMOVING:
@@ -2950,6 +2959,7 @@ W32kSpiReadsBuffer(
         case SPI_SETMOUSE:
         case SPI_SETWORKAREA:
         case SPI_SETAUDIODESCRIPTION:
+        case SPI_SETDEFAULTINPUTLANG:
         case SPI_GETNONCLIENTMETRICS:
         case SPI_GETICONMETRICS:
         case SPI_GETMINIMIZEDMETRICS:
@@ -3504,6 +3514,33 @@ W32kPublishWindowProcHook(
     Count = Added ? InterlockedIncrement(&System->WindowProcHooks) : InterlockedDecrement(&System->WindowProcHooks);
     ASSERT(Count >= (Added ? 1 : 0));
     DBG_UNREFERENCED_LOCAL_VARIABLE(Count);
+}
+
+/* A thread that cached key states has to ask again */
+VOID
+NTAPI
+W32kKeyStateChanged(VOID)
+{
+    PW32K_USER_SYSTEM_INFO System = W32kGetSharedSystemInfo();
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (System == NULL)
+        return;
+    if (InterlockedIncrement(&System->KeyStateGeneration) == 0)
+        InterlockedIncrement(&System->KeyStateGeneration);
+}
+
+/* 0 before the first change, when nothing may be cached */
+LONG
+NTAPI
+W32kGetKeyStateGeneration(VOID)
+{
+    PW32K_USER_SYSTEM_INFO System = W32kGetSharedSystemInfo();
+
+    ASSERT(W32kIsUserLocked());
+
+    return System != NULL ? ReadNoFence(&System->KeyStateGeneration) : 0;
 }
 
 VOID

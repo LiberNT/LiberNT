@@ -7,10 +7,14 @@ extern void func_MirroredScrollLook(void);
 extern void func_MirroredScrollBar(void);
 extern void func_EditMirroring(void);
 extern void func_CompositionInputSink(void);
+extern void func_DefaultInputLanguage(void);
 extern void func_DelegateInput(void);
 extern void func_FrameChangeUpdateRegion(void);
 extern void func_FrameworkExports(void);
 extern void func_UserExports(void);
+extern void func_BackgroundRestore(void);
+extern void func_BackgroundOrder(void);
+extern void func_LateActivation(void);
 extern void func_LayeredHitTest(void);
 extern void func_LayeredNoAttributes(void);
 extern void func_LayeredWindowAlpha(void);
@@ -319,6 +323,7 @@ extern void func_ScrollRangeDefault(void);
 extern void func_ScrollWindowEx(void);
 extern void func_UnhookWinEvent(void);
 extern void func_SendMessageTimeout(void);
+extern void func_ServiceDisplay(void);
 extern void func_SendMessageTimeoutBuffer(void);
 extern void func_SendMessageBadPointer(void);
 extern void func_SendMessageInvalidNestedPointer(void);
@@ -415,11 +420,15 @@ const struct test winetest_testlist[] =
     { "MirroredScrollBar", func_MirroredScrollBar },
     { "EditMirroring", func_EditMirroring },
     { "CompositionInputSink", func_CompositionInputSink },
+    { "DefaultInputLanguage", func_DefaultInputLanguage },
     { "DelegateInput", func_DelegateInput },
     { "FocusInputLanguage", func_FocusInputLanguage },
     { "FrameChangeUpdateRegion", func_FrameChangeUpdateRegion },
     { "FrameworkExports", func_FrameworkExports },
     { "UserExports", func_UserExports },
+    { "BackgroundRestore", func_BackgroundRestore },
+    { "BackgroundOrder", func_BackgroundOrder },
+    { "LateActivation", func_LateActivation },
     { "LayeredHitTest", func_LayeredHitTest },
     { "LayeredNoAttributes", func_LayeredNoAttributes },
     { "LayeredWindowAlpha", func_LayeredWindowAlpha },
@@ -725,6 +734,7 @@ const struct test winetest_testlist[] =
     { "ScrollWindowEx", func_ScrollWindowEx },
     { "UnhookWinEvent", func_UnhookWinEvent },
     { "SendMessageTimeout", func_SendMessageTimeout },
+    { "ServiceDisplay", func_ServiceDisplay },
     { "SendMessageTimeoutBuffer", func_SendMessageTimeoutBuffer },
     { "SendMessageBadPointer", func_SendMessageBadPointer },
     { "SendMessageInvalidNestedPointer", func_SendMessageInvalidNestedPointer },
