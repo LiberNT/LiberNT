@@ -345,20 +345,26 @@ lc_nt_free(void *ptr)
 static MEMORY_CACHING_TYPE LcNtCacheType(int cache);
 
 void *
-lc_nt_alloc_pages(size_t size, uint64_t highest_address, int cache, uint64_t *pfns, size_t pfn_count)
+lc_nt_alloc_pages(size_t size, uint64_t highest_address, int cache, uint64_t *pfns, size_t pfn_count, int no_wait)
 {
     PHYSICAL_ADDRESS Low, High, Skip;
     PPFN_NUMBER Pfn;
     PMDL Mdl;
+    ULONG Flags;
     size_t Index;
 
+    if (!size || !pfn_count || !pfns)
+        return NULL;
     Low.QuadPart = 0;
     High.QuadPart = (LONGLONG)highest_address;
     Skip.QuadPart = 0;
-    Mdl = MmAllocatePagesForMdlEx(Low, High, Skip, size, LcNtCacheType(cache), MM_ALLOCATE_FULLY_REQUIRED);
+    Flags = MM_ALLOCATE_FULLY_REQUIRED;
+    if (no_wait)
+        Flags |= MM_ALLOCATE_NO_WAIT;
+    Mdl = MmAllocatePagesForMdlEx(Low, High, Skip, size, LcNtCacheType(cache), Flags);
     if (!Mdl)
         return NULL;
-    if (MmGetMdlByteCount(Mdl) < size)
+    if (MmGetMdlByteCount(Mdl) < size || (MmGetMdlByteCount(Mdl) >> PAGE_SHIFT) < pfn_count)
     {
         MmFreePagesFromMdl(Mdl);
         ExFreePool(Mdl);

@@ -54,7 +54,7 @@ void lc_nt_free(void *ptr);
 #define LC_NT_CACHE_UNCACHED 1
 #define LC_NT_CACHE_WRITECOMBINED 2
 
-void *lc_nt_alloc_pages(size_t size, uint64_t highest_address, int cache, uint64_t *pfns, size_t pfn_count);
+void *lc_nt_alloc_pages(size_t size, uint64_t highest_address, int cache, uint64_t *pfns, size_t pfn_count, int no_wait);
 void lc_nt_free_pages(void *allocation);
 void *lc_nt_map_pfns(const uint64_t *pfns, size_t count, int cache, int user, void **map_cookie);
 void lc_nt_unmap_pfns(void *va, void *map_cookie);
