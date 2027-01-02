@@ -1,142 +1,26 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The connection id ACPI derives reaches the resource hub as the file name its parser reads back
+ * PURPOSE:     The connection id the kernel bus gives reaches the resource hub as the file name its parser reads back
  * COPYRIGHT:   Copyright 2026 LiberNT
  *
  * The bus code of the kernel numbers the connections of the ACPI devices (ntos/bus/firmres.c), HID over I2C renders the
  * id it got in a connection descriptor into \Device\RESOURCE_HUB\<16 hex digits> (drivers/hid/hidi2c) and the
  * resource hub parses that name back into the id it stored (drivers/bus/reshub). Three modules, one number. The
- * functions below are the real ones, extracted verbatim by host_extract; the types they need are the published shapes of
- * the SDK headers they include.
+ * sources are compiled whole, in this file.
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdarg.h>
-#include <stdint.h>
-
-#define VOID void
-#define FALSE 0
-#define TRUE 1
-#define _In_
-#define _In_opt_
-#define _Inout_
-#define _Out_
-#define _In_reads_bytes_(n)
-
-#define STATUS_SUCCESS ((NTSTATUS)0)
-#define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000D)
-#define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023)
-#define STATUS_DEVICE_CONFIGURATION_ERROR ((NTSTATUS)0xC0000182)
-#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
-
-#define FILE_READ_DATA 0x0001
-#define FILE_WRITE_DATA 0x0002
-
-/* -fshort-wchar makes the host wchar_t 16 bits, which is what WCHAR means on Windows; a check below pins it. */
-typedef wchar_t WCHAR;
-typedef WCHAR *PWCHAR;
-typedef unsigned char UCHAR, BOOLEAN, *PUCHAR;
-typedef unsigned short USHORT, *PUSHORT;
-typedef unsigned int ULONG, *PULONG;
-typedef int32_t LONG, NTSTATUS;
-typedef unsigned long long ULONGLONG, ULONG_PTR; /* ULONG_PTR is pointer sized; the long long keeps %llx honest */
-typedef long long LONGLONG;
-typedef void *PVOID;
-typedef ULONG_PTR KAFFINITY;
-typedef union _LARGE_INTEGER
-{
-    struct { LONG LowPart; ULONG HighPart; };
-    LONGLONG QuadPart;
-} LARGE_INTEGER, *PLARGE_INTEGER;
-typedef struct _UNICODE_STRING { USHORT Length; USHORT MaximumLength; PWCHAR Buffer; } UNICODE_STRING, *PUNICODE_STRING;
-typedef struct { int References; } FILE_OBJECT, *PFILE_OBJECT;
-typedef struct { int References; } DEVICE_OBJECT, *PDEVICE_OBJECT;
-typedef enum _KINTERRUPT_MODE { LevelSensitive, Latched } KINTERRUPT_MODE; /* xdk/ketypes.h */
-#define UNICODE_NULL ((WCHAR)0) /* xdk/ntbasedef.h:632, the terminator the hub file size reserves a slot for */
-
-/* The fields HidI2cParseResources and HidI2cOpenBus use, with the types hidi2c.c gives them */
-typedef struct _HIDI2C_DEVICE_EXTENSION
-{
-    LARGE_INTEGER ConnectionId;
-    KINTERRUPT_MODE InterruptMode;
-    KAFFINITY InterruptAffinity;
-    ULONG InterruptVector;
-    BOOLEAN HaveConnection;
-    BOOLEAN HaveInterrupt;
-    BOOLEAN InterruptShared;
-    PFILE_OBJECT BusFileObject;
-    PDEVICE_OBJECT BusDeviceObject;
-} HIDI2C_DEVICE_EXTENSION, *PHIDI2C_DEVICE_EXTENSION;
-
-/* xdk/cmtypes.h:148-251 and :380-396, the connection and interrupt members of the translated descriptor */
-typedef struct _CM_PARTIAL_RESOURCE_DESCRIPTOR
-{
-    UCHAR Type;
-    UCHAR ShareDisposition;
-    USHORT Flags;
-    union
-    {
-        struct { ULONG Level; ULONG Vector; KAFFINITY Affinity; } Interrupt;
-        struct { UCHAR Class; UCHAR Type; UCHAR Reserved1; UCHAR Reserved2; ULONG IdLowPart; ULONG IdHighPart; } Connection;
-    } u;
-} CM_PARTIAL_RESOURCE_DESCRIPTOR, *PCM_PARTIAL_RESOURCE_DESCRIPTOR;
-/* wdm.h, the connection member of the requirement descriptor */
-typedef struct _IO_RESOURCE_DESCRIPTOR
-{
-    UCHAR Option;
-    UCHAR Type;
-    UCHAR ShareDisposition;
-    UCHAR Spare1;
-    USHORT Flags;
-    USHORT Spare2;
-    union
-    {
-        struct { ULONG MinimumVector; ULONG MaximumVector; } Interrupt;
-        struct { UCHAR Class; UCHAR Type; UCHAR Reserved1; UCHAR Reserved2; ULONG IdLowPart; ULONG IdHighPart; } Connection;
-    } u;
-} IO_RESOURCE_DESCRIPTOR, *PIO_RESOURCE_DESCRIPTOR;
-typedef struct { LARGE_INTEGER Id; } BUS_CONNECTION; /* LbpIdentifyConnection uses only this field */
-typedef struct _CM_PARTIAL_RESOURCE_LIST
-{
-    USHORT Version;
-    USHORT Revision;
-    ULONG Count;
-    CM_PARTIAL_RESOURCE_DESCRIPTOR PartialDescriptors[1];
-} CM_PARTIAL_RESOURCE_LIST, *PCM_PARTIAL_RESOURCE_LIST;
-typedef struct _CM_FULL_RESOURCE_DESCRIPTOR
-{
-    ULONG InterfaceType;
-    ULONG BusNumber;
-    CM_PARTIAL_RESOURCE_LIST PartialResourceList;
-} CM_FULL_RESOURCE_DESCRIPTOR, *PCM_FULL_RESOURCE_DESCRIPTOR;
-typedef struct _CM_RESOURCE_LIST { ULONG Count; CM_FULL_RESOURCE_DESCRIPTOR List[1]; } CM_RESOURCE_LIST, *PCM_RESOURCE_LIST;
-
-#include "i2chid_cmtypes.h"
-#include "i2chid_hub_names.h"
-#include "i2chid_hub_ids.h"
+#include "ntos/bus/firmres.c"
+#define DriverEntry ReshubDriverEntry
+#include "drivers/bus/reshub/reshub.c"
+#undef DriverEntry
+#define DriverEntry HidI2cDriverEntry
+#include "drivers/hid/hidi2c/hidi2c.c"
+#undef DriverEntry
+#include <hostrt.h>
 
 static const char *Scenario;
 #define CHECK(e, Format, ...) HOST_CHECK_MSG(e, "[%s] " Format, Scenario, ##__VA_ARGS__)
-
-static volatile LONGLONG LbpConnectionId;
-#define InterlockedIncrement64(p) __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST)
-#define ASSERT(e) CHECK(e, "an assertion of the bus code")
-
-static void Wide(WCHAR *Dst, const char *Src)
-{
-    while (*Src) *Dst++ = (WCHAR)(unsigned char)*Src++;
-    *Dst = 0;
-}
-
-void
-AcpiOsFree(void *Memory)
-{
-    free(Memory);
-    FreedPaths++;
-}
 
 static void Wide(WCHAR *Dst, const char *Src)
 {
@@ -170,10 +54,6 @@ IoGetDeviceObjectPointer(PUNICODE_STRING Name, ACCESS_MASK Access, PFILE_OBJECT 
     *DeviceObject = &HubDevice;
     return STATUS_SUCCESS;
 }
-
-#include "i2chid_connection_firmres.h"
-#include "i2chid_connection_reshub.h"
-#include "i2chid_connection_hidi2c.h"
 
 /* The name a connection id has to be written as, spelled here without the driver's format string: the prefix the hub
    header defines, then the id high part first, eight lower case hex digits per part. */

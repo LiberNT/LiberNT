@@ -161,7 +161,8 @@ W32kIsInputDesktop(
 {
     PVOID Input = ReadPointerNoFence((PVOID volatile *)&W32kSession.InputDesktop);
 
-    return Input == NULL || Input == Desktop;
+    /* Until the console has its first desktop all of them draw; a session without the console never has one */
+    return Input == Desktop || (Input == NULL && W32kSessionOwnsConsole());
 }
 
 /* Programs know these atoms by number: each takes the next free one of a new table, from 0xC001 on */

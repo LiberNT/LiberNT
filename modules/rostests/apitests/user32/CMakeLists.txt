@@ -3,10 +3,13 @@ add_subdirectory(makeimg)
 list(APPEND SOURCE
     ChildFramePaint.c
     CompositionInputSink.c
+    DefaultInputLanguage.c
     DelegateInput.c
     FrameChangeUpdateRegion.c
     FrameworkExports.c
     UserExports.c
+    BackgroundOrder.c
+    LateActivation.c
     LayeredHitTest.c
     LayeredNoAttributes.c
     LayeredWindowAlpha.c
@@ -311,6 +314,7 @@ list(APPEND SOURCE
     ScrollWindowEx.c
     UnhookWinEvent.c
     SendMessageTimeout.c
+    ServiceDisplay.c
     SendMessageTimeoutBuffer.c
     SendMessageBadPointer.c
     SendMessageInvalidNestedPointer.c

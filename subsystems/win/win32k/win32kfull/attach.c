@@ -140,6 +140,7 @@ W32kMoveThreadInput(
     To->CursorLevel += Queue->CursorLevel;
     To->Threads++;
     Queue->Input = To;
+    W32kKeyStateChanged();
     W32kReleaseInputQueue(From);
 }
 

@@ -9,6 +9,7 @@ set(sanitize -fsanitize=address -fno-omit-frame-pointer)
 
 host_c_test(NAME config.app_hive_close SOURCE t_app_hive_close.c COMPONENT ntoskrnl)
 host_c_test(NAME config.hive_flush_hard_errors SOURCE t_hive_flush_hard_errors.c COMPONENT ntoskrnl)
+host_c_test(NAME config.recovered_hive_write SOURCE t_recovered_hive_write.c COMPONENT ntoskrnl)
 host_c_test(NAME config.two_key_locks SOURCE t_two_key_locks.c COMPONENT ntoskrnl)
 host_c_test(NAME config.security_cache_lock SOURCE t_security_cache_lock.c COMPONENT ntoskrnl)
 host_c_test(NAME config.rename_key SOURCE t_rename_key.c COMPONENT ntoskrnl INCLUDES ${CMLIB}

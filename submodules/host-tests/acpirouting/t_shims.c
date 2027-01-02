@@ -336,6 +336,11 @@ main(int argc, char **argv)
     if (argc != 2 || chdir(argv[1]))
         errx(1, "expected a build directory");
     const char *KernelPath = "ntos/ntoskrnl.exe";
+    if (access(KernelPath, F_OK) && access("drivers/bus/pci/pci.sys", F_OK) && access("drivers/bus/acpi/acpi.sys", F_OK))
+    {
+        puts("skipped: this build directory has no kernel and bus driver images");
+        return 77;
+    }
     IMAGE Kernel = Parse(KernelPath);
     for (unsigned Acpi = 0; Acpi < 2; ++Acpi)
     {

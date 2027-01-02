@@ -17,6 +17,21 @@ static const PCW32K_SESSION_PART HostBaseParts[] = { &W32kMonitorSessionPart, &W
 
 W32K_FULL_CALLBACKS W32kFullCallbacks;
 
+BOOLEAN NTAPI W32kSessionOwnsConsole(VOID) { return TRUE; }
+NTSTATUS W32kDisplayName(PW32K_PDEV Pdev, PWCHAR Name)
+{
+    HOST_CHECK(Pdev->DeviceNumber < 9);
+    wcscpy(Name, L"\\\\.\\DISPLAY1");
+    Name[11] += (WCHAR)Pdev->DeviceNumber;
+    return STATUS_SUCCESS;
+}
+
+DWORD APIENTRY EngDeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD InSize, LPVOID Out, DWORD OutSize, LPDWORD Returned)
+{
+    (VOID)Device; (VOID)Code; (VOID)In; (VOID)InSize; (VOID)Out; (VOID)OutSize; (VOID)Returned;
+    return ERROR_INVALID_FUNCTION;
+}
+
 static LONG LockDepth;
 static BOOLEAN SystemThread;
 static W32K_PDEV Pdevs[3];
@@ -179,6 +194,7 @@ static BOOLEAN RectIs(const RECT *Rect, LONG Left, LONG Top, LONG Right, LONG Bo
 
 static VOID SetupPdevs(VOID)
 {
+    Pdevs[0].Device = Pdevs[1].Device = Pdevs[2].Device = (PVOID)&DeviceFile;
     Pdevs[0].DeviceFile = Pdevs[1].DeviceFile = Pdevs[2].DeviceFile = &DeviceFile;
     Pdevs[0].DeviceNumber = 0;
     Pdevs[0].GdiInfo.ulHorzRes = 1440;

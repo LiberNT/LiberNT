@@ -2810,6 +2810,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         SetColor(Data.Brush, FrameFill);
         Data.Brush[3] = 1.0f;
     }
+    ID3D11ShaderResourceView *Backdrop = NULL;
     if (ShellGlass)
     {
         SetColor(Data.Brush, Window->BackdropColor);
@@ -2817,6 +2818,16 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         Data.Flags[0] = 1.0f;
         Data.Flags[1] = 1.0f;
         Data.Extra[0] = min(Window->BackdropOpacity, 255u) / 255.0f;
+        if (const DwmGpuBlurResult *Blur = DwmBackdropPanelCapture(Window))
+        {
+            Data.FrameKey[0] = (FLOAT)Blur->Bounds.left;
+            Data.FrameKey[1] = (FLOAT)Blur->Bounds.top;
+            Data.FrameKey[2] = 1.0f / max(1L, Blur->Bounds.right - Blur->Bounds.left);
+            Data.FrameKey[3] = 1.0f / max(1L, Blur->Bounds.bottom - Blur->Bounds.top);
+            Data.Extra[1] = DWM_BACKDROP_GLASS_SATURATION(Window->BackdropGlass) / 100.0f;
+            SetSampleExtent(Data, *Blur->Texture, Blur->Width, Blur->Height);
+            Backdrop = Blur->Texture->View;
+        }
     }
     if (Material)
     {
@@ -2847,7 +2858,10 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     }
     BOOL Exact = Data.Flags[2] == 0 && Width > 0 && Height > 0 && !Material &&
                  TexelsX == (ULONGLONG)Width && TexelsY == (ULONGLONG)Height;
-    ID3D11ShaderResourceView *Backdrop = Material ? Blur.Texture->View : NULL;
+    if (Backdrop)
+        Exact = FALSE;
+    if (Material)
+        Backdrop = Blur.Texture->View;
     BOOL Opaque = Alpha == 1.0f && Window->AnimFlags == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 && !Frame &&
                   !Premultiplied && !Glass && PlainVariant(DwmShaderWindow, Data) == DwmShaderWindowPlain;
     /* The content of a frame window is opaque: only its frame blends. */

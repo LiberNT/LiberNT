@@ -247,7 +247,7 @@ W32kIsLastSibling(
     return Window->Parent != NULL && Window->Parent->Children.Blink == &Window->SiblingLink;
 }
 
-/* Whether HWND_TOP leaves the window where it is: at the top of its band, and not below its own topmost owner */
+/* Whether HWND_TOP leaves the window where it is: at its place at the top of its band, and not below its own topmost owner */
 static
 BOOLEAN
 W32kIsTopOfBand(
@@ -255,6 +255,7 @@ W32kIsTopOfBand(
 {
     PW32K_WINDOW Sibling;
     PLIST_ENTRY Entry;
+    PLIST_ENTRY Place;
 
     ASSERT(W32kIsUserLocked());
 
@@ -267,13 +268,19 @@ W32kIsTopOfBand(
     for (Entry = Window->Parent->Children.Flink; Entry != &Window->SiblingLink; Entry = Entry->Flink)
     {
         Sibling = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
-        /* The IME windows of a window stay above it */
-        if (W32kImeOwner(Sibling) == Window)
-            continue;
-        if (!(Sibling->ExStyle & WS_EX_TOPMOST) || Sibling == Window->Owner)
+        if (!(Sibling->ExStyle & WS_EX_TOPMOST))
+            break;
+        if (Sibling == Window->Owner && W32kImeOwner(Sibling) != Window)
             return FALSE;
     }
-    return TRUE;
+    Place = W32kTopPlace(Window, Window->Parent, Entry);
+    for (; Place != &Window->SiblingLink && Place != &Window->Parent->Children; Place = Place->Flink)
+    {
+        /* The IME windows of a window stay above it */
+        if (W32kImeOwner(CONTAINING_RECORD(Place, W32K_WINDOW, SiblingLink)) != Window)
+            break;
+    }
+    return Place == &Window->SiblingLink || Place == Window->SiblingLink.Flink;
 }
 
 /* The windows of the topmost band count too, whatever part of the screen they cover */
@@ -974,7 +981,7 @@ W32kApplyPlacement(
         W32kNotifyWinEvent(EVENT_OBJECT_HIDE, Window, OBJID_WINDOW, 0);
         if (W32kWindowAlive(Window))
             W32kHideWindowCaret(Window);
-        if (W32kWindowAlive(Window) && !(Window->Flags & W32K_WINDOW_DESTROYING) && W32kIsTaskWindow(Window))
+        if (W32kWindowAlive(Window) && W32kIsTaskWindow(Window))
             W32kShellNotifyWindow(Window, HSHELL_WINDOWDESTROYED, 0, FALSE);
     }
     else if (Pos->flags & SWP_SHOWWINDOW)
@@ -1330,8 +1337,7 @@ W32kPlaceWindow(
         }
         W32kPushPoolLock(List, W32K_TAG_PLACEMENT, &PoolLock);
     }
-    /* A move of its own does not activate a WS_EX_NOACTIVATE window, one of a batch does */
-    Passive = (Mode & W32K_PLACEMENT_PASSIVE) || (Window->ExStyle & WS_EX_NOACTIVATE);
+    Passive = (Mode & W32K_PLACEMENT_PASSIVE) != 0;
     Count = W32kPlanPlacement(List, Limit, Window, &Pos, Passive);
     ASSERT(Count <= Limit);
     for (Index = 0; Index < Count; Index++)
@@ -1990,12 +1996,11 @@ W32kMinMaximize(
         W32kFollowRestoredDpi(Window);
         /* The active window hears of its activation before it moves back */
         if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && Window->Thread == W32kGetCurrentThread() &&
-            W32kIsActiveWindow(Window))
+            W32kIsActiveWindow(Window) && Window != W32kGetForegroundWindow())
         {
-            if (W32kGetForegroundWindow() == NULL)
+            if (W32kMayReturnToForeground(Window))
                 W32kGrantForegroundRight(Window);
-            if (Window != W32kGetForegroundWindow())
-                W32kSetForegroundWindowLocked(Window, FALSE);
+            W32kActivateTopLevel(Window->Thread, Window, FALSE, FALSE);
         }
         W32kThreadUnlock(&Lock);
         if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
@@ -2351,10 +2356,12 @@ W32kShowWindow(
     W32K_THREAD_LOCK NextLock;
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_FULL_PROCESS FullProcess = (W32Thread != NULL) ? W32kFullProcess(W32Thread->Process) : NULL;
+    BOOLEAN Alone;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
+    Alone = (Style & WS_MINIMIZE) && W32kMayReturnToForeground(Window);
     if (WasVisible)
         Window->Flags &= ~W32K_WINDOW_NEED_SIZE;
     if (FullProcess != NULL &&
@@ -2502,13 +2509,18 @@ W32kShowWindow(
     }
     else
     {
-        if ((Style & WS_MINIMIZE) && !(Window->Style & WS_MINIMIZE) && !(Flags & SWP_NOACTIVATE) &&
-            Window->Thread == W32kGetCurrentThread() && Window != (PW32K_WINDOW)W32kThreadInput(Window->Thread)->Active)
+        if (Alone && !(Window->Style & WS_MINIMIZE) && !(Flags & SWP_NOACTIVATE) &&
+            W32kWindowInput(Window) != W32kGetForegroundInputQueue())
         {
             W32kGrantForegroundRight(Window);
         }
         W32kSetWindowPos(Window, InsertAfter, NewPos.left, NewPos.top, NewPos.right - NewPos.left,
                          NewPos.bottom - NewPos.top, Flags);
+        if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && (Style & WS_MINIMIZE) && !(Window->Style & WS_MINIMIZE) &&
+            !(Flags & SWP_NOACTIVATE) && !Child)
+        {
+            W32kActivateRestoredWindow(Window);
+        }
     }
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && ((Style ^ Window->Style) & WS_MINIMIZE))
     {
