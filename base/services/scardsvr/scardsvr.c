@@ -108,7 +108,7 @@ ScPowerCard(
     _In_ DWORD Disposition)
 {
     BYTE Atr[SCARDSVR_MAX_ATR];
-    DWORD Minor, Returned = 0, State = SCARD_UNKNOWN, Error;
+    DWORD Minor, AtrLength = 0, Returned = 0, State = SCARD_UNKNOWN, Error;
 
     switch (Disposition)
     {
@@ -130,7 +130,7 @@ ScPowerCard(
         default:
             return SCARD_S_SUCCESS;
     }
-    Error = ScIoctl(Reader, IOCTL_SMARTCARD_POWER, &Minor, sizeof(Minor), Atr, sizeof(Atr), &Returned);
+    Error = ScIoctl(Reader, IOCTL_SMARTCARD_POWER, &Minor, sizeof(Minor), Atr, sizeof(Atr), &AtrLength);
     if (Minor != SCARD_POWER_DOWN && Error != ERROR_SUCCESS)
     {
         DPRINT1("SCARDSVR: powering the card in '%s' failed %lu\n", Reader->Name, Error);
@@ -145,7 +145,7 @@ ScPowerCard(
     }
     if (ScIoctl(Reader, IOCTL_SMARTCARD_GET_STATE, NULL, 0, &State, sizeof(State), &Returned) != ERROR_SUCCESS)
         State = SCARD_UNKNOWN;
-    ScUpdateCard(Reader, State, Atr, Minor == SCARD_POWER_DOWN ? 0 : Returned, FALSE);
+    ScUpdateCard(Reader, State, Atr, Minor == SCARD_POWER_DOWN ? 0 : AtrLength, FALSE);
     EnterCriticalSection(&ScLock);
     ++Reader->Resets;
     LeaveCriticalSection(&ScLock);

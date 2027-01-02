@@ -89,6 +89,7 @@ CheckUlong(
 }
 
 static const BYTE TestAtr[] = { 0x3b, 0x02, 0x14, 0x50 };
+static const BYTE LongTestAtr[] = { 0x3b, 0x07, 'L', 'i', 'b', 'e', 'r', 'N', 'T' };
 
 static
 VOID
@@ -165,6 +166,31 @@ WaitForState(
 
 static
 VOID
+CheckAtr(
+    SCARDCONTEXT Context,
+    LPCWSTR Reader,
+    SCARDHANDLE Card,
+    const BYTE *Expected,
+    DWORD ExpectedLength,
+    LPCSTR Name)
+{
+    SCARD_READERSTATEW State = { 0 };
+    WCHAR Names[256];
+    BYTE Atr[36];
+    DWORD NamesLength = RTL_NUMBER_OF(Names), AtrLength = sizeof(Atr), CardState, CardProtocol;
+
+    ok_hex(SCardStatusW(Card, Names, &NamesLength, &CardState, &CardProtocol, Atr, &AtrLength), SCARD_S_SUCCESS);
+    ok(AtrLength == ExpectedLength && !memcmp(Atr, Expected, ExpectedLength),
+       "%s: SCardStatus ATR length %lu, expected %lu\n", Name, AtrLength, ExpectedLength);
+    State.szReader = Reader;
+    State.dwCurrentState = SCARD_STATE_UNAWARE;
+    ok_hex(SCardGetStatusChangeW(Context, 0, &State, 1), SCARD_S_SUCCESS);
+    ok(State.cbAtr == ExpectedLength && !memcmp(State.rgbAtr, Expected, ExpectedLength),
+       "%s: SCardGetStatusChange ATR length %lu, expected %lu\n", Name, State.cbAtr, ExpectedLength);
+}
+
+static
+VOID
 CheckRemoved(
     SCARDHANDLE Card)
 {
@@ -186,7 +212,9 @@ static
 VOID
 TestCard(
     SCARDCONTEXT Context,
-    LPCWSTR Reader)
+    LPCWSTR Reader,
+    const BYTE *ExpectedAtr,
+    DWORD ExpectedAtrLength)
 {
     static const BYTE Select[] = { 0x00, 0xa4, 0x04, 0x00, 0x05, 0xf0, 0x01, 0x02, 0x03, 0x04 };
     static const BYTE GetData[] = { 0x80, 0xca, 0x00, 0x00, 0x04 };
@@ -214,11 +242,14 @@ TestCard(
     ok_hex(SCardStatusW(Card, Name, &NameLength, &CardState, &CardProtocol, Atr, &AtrLength), SCARD_S_SUCCESS);
     ok_hex(CardState, SCARD_SPECIFIC);
     ok_hex(CardProtocol, SCARD_PROTOCOL_T0);
-    ok(AtrLength == sizeof(TestAtr) && !memcmp(Atr, TestAtr, sizeof(TestAtr)), "Status ATR length %lu\n", AtrLength);
+    ok(AtrLength == ExpectedAtrLength && !memcmp(Atr, ExpectedAtr, ExpectedAtrLength),
+       "Status ATR length %lu, expected %lu\n", AtrLength, ExpectedAtrLength);
 
     Length = sizeof(Atr);
     ok_hex(SCardGetAttrib(Card, SCARD_ATTR_ATR_STRING, Atr, &Length), SCARD_S_SUCCESS);
-    ok(Length == sizeof(TestAtr) && !memcmp(Atr, TestAtr, sizeof(TestAtr)), "ATR attribute length %lu\n", Length);
+    ok(Length == ExpectedAtrLength && !memcmp(Atr, ExpectedAtr, ExpectedAtrLength),
+       "ATR attribute length %lu, expected %lu\n", Length, ExpectedAtrLength);
+    CheckAtr(Context, Reader, Card, ExpectedAtr, ExpectedAtrLength, "After connecting");
     CheckUlong(Card, SCARD_ATTR_CURRENT_PROTOCOL_TYPE, SCARD_PROTOCOL_T0);
     Length = sizeof(Value);
     ok_hex(SCardGetAttrib(Card, SCARD_ATTR_ICC_PRESENCE, Value, &Length), SCARD_S_SUCCESS);
@@ -257,6 +288,7 @@ TestCard(
     ok_hex(Protocol, SCARD_PROTOCOL_T0);
     CheckTransmit(Card, SCARD_PCI_T0, GetData, sizeof(GetData), 64, SCARD_S_SUCCESS, Data, sizeof(Data),
                   "GET DATA after reset");
+    CheckAtr(Context, Reader, Card, ExpectedAtr, ExpectedAtrLength, "After reset");
 
     WaitForState(Context, Reader, SCARD_STATE_PRESENT, &Before);
     CheckTransmit(Card, SCARD_PCI_T0, Remove, sizeof(Remove), 64, SCARD_S_SUCCESS, Ok, sizeof(Ok), "REMOVE");
@@ -277,6 +309,7 @@ TestCard(
         return;
     CheckTransmit(Card, SCARD_PCI_T0, GetData, sizeof(GetData), 64, SCARD_S_SUCCESS, Data, sizeof(Data),
                   "GET DATA after insertion");
+    CheckAtr(Context, Reader, Card, ExpectedAtr, ExpectedAtrLength, "After insertion");
     ok_hex(SCardDisconnect(Card, SCARD_UNPOWER_CARD), SCARD_S_SUCCESS);
 }
 
@@ -295,7 +328,7 @@ TestReader(
     BYTE Atr[36];
     DWORD NameLength, AtrLength, CardState, CardProtocol;
     SCARDHANDLE Second;
-    BOOLEAN Qemu, TestAtrPresent;
+    BOOLEAN Qemu;
     WAITER Waiter;
     HANDLE Thread;
     LONG Result;
@@ -312,7 +345,6 @@ TestReader(
        Reader, State.dwEventState);
 
     TraceBytes("Reader ATR", SCARD_S_SUCCESS, State.rgbAtr, State.cbAtr);
-    TestAtrPresent = Present && State.cbAtr == sizeof(TestAtr) && !memcmp(State.rgbAtr, TestAtr, sizeof(TestAtr));
 
     State.dwCurrentState = State.dwEventState & ~SCARD_STATE_CHANGED;
     ok_hex(SCardGetStatusChangeW(Context, 20, &State, 1), SCARD_E_TIMEOUT);
@@ -444,8 +476,32 @@ TestReader(
         if (Result == SCARD_S_SUCCESS)
             SCardDisconnect(Card, SCARD_LEAVE_CARD);
     }
-    if (TestAtrPresent)
-        TestCard(Context, Reader);
+    if (!Present || (State.dwEventState & SCARD_STATE_MUTE))
+    {
+        skip("Reader '%S' has no card that answers\n", Reader);
+        return;
+    }
+
+    Card = 0;
+    ok_hex(SCardConnectW(Context, Reader, SCARD_SHARE_SHARED, SCARD_PROTOCOL_T0 | SCARD_PROTOCOL_T1, &Card,
+                         &Protocol), SCARD_S_SUCCESS);
+    if (!Card)
+        return;
+    AtrLength = sizeof(Atr);
+    Result = SCardGetAttrib(Card, SCARD_ATTR_ATR_STRING, Atr, &AtrLength);
+    ok_hex(Result, SCARD_S_SUCCESS);
+    if (Result == SCARD_S_SUCCESS)
+    {
+        ok(AtrLength >= 2 && AtrLength <= sizeof(Atr), "ATR attribute length %lu\n", AtrLength);
+        CheckAtr(Context, Reader, Card, Atr, AtrLength, "ATR attribute");
+    }
+    ok_hex(SCardDisconnect(Card, SCARD_LEAVE_CARD), SCARD_S_SUCCESS);
+    if (Result != SCARD_S_SUCCESS)
+        return;
+    if (AtrLength == sizeof(TestAtr) && !memcmp(Atr, TestAtr, sizeof(TestAtr)))
+        TestCard(Context, Reader, TestAtr, sizeof(TestAtr));
+    else if (AtrLength == sizeof(LongTestAtr) && !memcmp(Atr, LongTestAtr, sizeof(LongTestAtr)))
+        TestCard(Context, Reader, LongTestAtr, sizeof(LongTestAtr));
 }
 
 START_TEST(SmartCard)
