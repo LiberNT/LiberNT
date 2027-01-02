@@ -3,6 +3,7 @@ spec2def(advapi32.dll advapi32.spec ADD_IMPORTLIB)
 add_definitions(-D_ADVAPI32_)
 
 include_directories(
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers/ksecdd
     ${LIBERNT_SOURCE_DIR}/sdk/lib/cryptlib

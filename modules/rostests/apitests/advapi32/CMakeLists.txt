@@ -55,6 +55,7 @@ list(APPEND SOURCE
     LogonUserExEx.c
     LogonUserGroups.c
     LogonUserNetwork.c
+    LogonUserVirtual.c
     IsTextUnicode.c
     LocalSystemPrivileges.c
     LockServiceDatabase.c
