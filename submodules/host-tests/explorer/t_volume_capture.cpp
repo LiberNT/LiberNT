@@ -67,10 +67,11 @@ Send(Window &Wnd, UINT Message, LPARAM Param)
     HOST_CHECK(Result == 0);
 }
 
-/* Slider -1 is the master volume, slider 0 the volume of the first program */
-template <class Window>
+/* The mixer has the master volume as slider -1 and the first program as slider 0; the flyout has the master volume only */
+template <class Window, class State>
 static void
-CheckCapture(Window &Wnd, int Window::*Drag, const int &Percent, int Slider, HWND Next, LPARAM Press, LPARAM Move, LPARAM Late)
+CheckCapture(Window &Wnd, State Window::*Drag, State Held, State Idle, const int &Percent, unsigned Expected, HWND Next,
+             LPARAM Press, LPARAM Move, LPARAM Late)
 {
     int Pressed, Moved;
 
@@ -78,19 +79,19 @@ CheckCapture(Window &Wnd, int Window::*Drag, const int &Percent, int Slider, HWN
     Wnd.m_bAudioLoaded = TRUE;
     Captures = Writes = 0;
     Send(Wnd, WM_LBUTTONDOWN, Press);
-    HOST_CHECK(Captures == 1 && Wnd.*Drag == Slider);
+    HOST_CHECK(Captures == 1 && Wnd.*Drag == Held);
     Pressed = Percent;
     Send(Wnd, WM_MOUSEMOVE, Move);
     Moved = Percent;
-    HOST_CHECK(Moved != Pressed && Writes == (Slider < 0 ? 0u : 2u));
+    HOST_CHECK(Moved != Pressed && Writes == Expected);
 
     Redraws = 0;
     Send(Wnd, WM_CAPTURECHANGED, (LPARAM)SELF);
-    HOST_CHECK(Wnd.*Drag == Slider && Redraws == 0);
+    HOST_CHECK(Wnd.*Drag == Held && Redraws == 0);
     Send(Wnd, WM_CAPTURECHANGED, (LPARAM)Next);
-    HOST_CHECK(Wnd.*Drag == -2 && Redraws == 1);
+    HOST_CHECK(Wnd.*Drag == Idle && Redraws == 1);
     Send(Wnd, WM_MOUSEMOVE, Late);
-    HOST_CHECK(Percent == Moved && Writes == (Slider < 0 ? 0u : 2u));
+    HOST_CHECK(Percent == Moved && Writes == Expected);
 
     Redraws = 0;
     Send(Wnd, WM_CAPTURECHANGED, 0);
@@ -99,22 +100,17 @@ CheckCapture(Window &Wnd, int Window::*Drag, const int &Percent, int Slider, HWN
 }
 
 static void
-CheckFlyout(int Slider, HWND Next)
+CheckFlyout(HWND Next)
 {
     CTrayVolumeWnd Wnd;
-    TFYMIXROW Row = {};
-    int Y = Slider < 0 ? 20 : 60;
 
     SetRect(&Wnd.m_rcMasterRow, 0, 0, 200, 40);
     SetRect(&Wnd.m_rcMasterMute, 0, 0, 20, 40);
     SetRect(&Wnd.m_rcMasterSlider, 50, 18, 150, 22);
     SetRect(&Wnd.m_rcMixerLink, 0, 100, 200, 120);
-    Row.pVolume = &Session;
-    SetRect(&Row.rcRow, 0, 50, 200, 70);
-    SetRect(&Row.rcSlider, 50, 58, 150, 62);
-    Wnd.m_Rows.Add(Row);
-    CheckCapture(Wnd, &CTrayVolumeWnd::m_iDragRow, Slider < 0 ? Wnd.m_nMaster : Wnd.m_Rows[0].nPercent, Slider, Next,
-                 MAKELPARAM(70, Y), MAKELPARAM(90, Y), MAKELPARAM(130, Y));
+    SetRect(&Wnd.m_rcDevice, 0, 200, 200, 220);
+    CheckCapture(Wnd, &CTrayVolumeWnd::m_bDragging, TRUE, FALSE, Wnd.m_nMaster, 0, Next,
+                 MAKELPARAM(70, 20), MAKELPARAM(90, 20), MAKELPARAM(130, 20));
 }
 
 static void
@@ -129,17 +125,18 @@ CheckMixer(int Slider, HWND Next)
     Column.pVolume = &Session;
     SetRect(&Column.rcSlider, 58, 0, 62, 112);
     Wnd.m_Cols.Add(Column);
-    CheckCapture(Wnd, &CVolumeMixerWnd::m_iDragCol, Slider < 0 ? Wnd.m_nMaster : Wnd.m_Cols[0].nPercent, Slider, Next,
+    CheckCapture(Wnd, &CVolumeMixerWnd::m_iDragCol, Slider, -2, Slider < 0 ? Wnd.m_nMaster : Wnd.m_Cols[0].nPercent,
+                 Slider < 0 ? 0 : 2, Next,
                  MAKELPARAM(X, 90), MAKELPARAM(X, 70), MAKELPARAM(X, 30));
 }
 
 int
 main(void)
 {
+    CheckFlyout(NULL);
+    CheckFlyout(OTHER);
     for (int Slider = -1; Slider <= 0; ++Slider)
     {
-        CheckFlyout(Slider, NULL);
-        CheckFlyout(Slider, OTHER);
         CheckMixer(Slider, NULL);
         CheckMixer(Slider, OTHER);
     }

@@ -3916,19 +3916,6 @@ struct TFYVOLUME
     }
 };
 
-struct TFYMIXROW
-{
-    ISimpleAudioVolume *pVolume;
-    IAudioSessionControl2 *pControl;
-    WCHAR szName[96];
-    DWORD dwPid;
-    int nPercent;
-    BOOL bMute;
-    RECT rcRow;
-    RECT rcSlider;
-    RECT rcMute;
-};
-
 static const PROPERTYKEY TFY_PKEY_Device_FriendlyName =
     { { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 14 };
 
@@ -5839,28 +5826,28 @@ public:
     CComPtr<IMMDeviceEnumerator> m_pEnum;
     CComPtr<IMMDevice> m_pDevice;
     CComPtr<IAudioEndpointVolume> m_pEndpointVolume;
-    CComPtr<IAudioSessionManager2> m_pSessionMgr;
-    CAtlArray<TFYMIXROW> m_Rows;
+    CAtlArray<TFYAUDIODEV> m_Devices;
     BOOL m_bComVolume;
     BOOL m_bAudioLoaded;
-    BOOL m_bOpenBelow;
     HFONT m_hFont;
     HFONT m_hFontSmall;
-    WCHAR m_szDevice[96];
+    WCHAR m_szDevice[128];
     int m_nMaster;
     BOOL m_bMasterMute;
-    int m_iDragRow;
-    int m_iHotRow;
+    BOOL m_bDragging;
+    BOOL m_bMenu;
+    BOOL m_bHotDevice;
     BOOL m_bHotMute;
     BOOL m_bHotMixer;
     BOOL m_bTracking;
     SIZE m_size;
-    RECT m_rcMasterRow, m_rcMasterSlider, m_rcMasterMute, m_rcMixerLink;
+    RECT m_rcMasterRow, m_rcMasterSlider, m_rcMasterMute, m_rcMixerLink, m_rcDevice;
 
-    CTrayVolumeWnd() : m_bComVolume(FALSE), m_bAudioLoaded(FALSE), m_bOpenBelow(FALSE),
+    CTrayVolumeWnd() : m_bComVolume(FALSE), m_bAudioLoaded(FALSE),
                        m_hFont(NULL), m_hFontSmall(NULL),
                        m_nMaster(0), m_bMasterMute(FALSE),
-                       m_iDragRow(-2), m_iHotRow(-2), m_bHotMute(FALSE), m_bHotMixer(FALSE),
+                       m_bDragging(FALSE), m_bMenu(FALSE), m_bHotDevice(FALSE),
+                       m_bHotMute(FALSE), m_bHotMixer(FALSE),
                        m_bTracking(FALSE)
     {
         ZeroMemory(&m_Pal, sizeof(m_Pal));
@@ -5872,52 +5859,9 @@ public:
 
     int Sc(int v) const { return ShellScaleForDpi(v); }
 
-    VOID FreeRows()
-    {
-        for (SIZE_T i = 0; i < m_Rows.GetCount(); i++)
-        {
-            if (m_Rows[i].pVolume)
-                m_Rows[i].pVolume->Release();
-            if (m_Rows[i].pControl)
-                m_Rows[i].pControl->Release();
-        }
-        m_Rows.SetCount(0);
-    }
-
-    VOID ResolveSessionName(TFYMIXROW *pRow)
-    {
-        if (pRow->szName[0])
-            return;
-
-        if (pRow->dwPid)
-        {
-            HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pRow->dwPid);
-            if (!hProcess)
-                hProcess = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pRow->dwPid);
-            if (hProcess)
-            {
-                WCHAR szPath[MAX_PATH];
-                DWORD cch = _countof(szPath);
-                if (QueryFullProcessImageNameW(hProcess, 0, szPath, &cch))
-                {
-                    LPCWSTR pszFile = PathFindFileNameW(szPath);
-                    StringCchCopyW(pRow->szName, _countof(pRow->szName), pszFile);
-                    PathRemoveExtensionW(pRow->szName);
-                }
-                CloseHandle(hProcess);
-            }
-        }
-
-        if (!pRow->szName[0])
-            StringCchCopyW(pRow->szName, _countof(pRow->szName), L"System Sounds");
-    }
-
     VOID BuildAudio()
     {
-        CComPtr<IAudioSessionEnumerator> pSessions;
-        int nCount = 0;
-        FreeRows();
-        m_pSessionMgr.Release();
+        m_Devices.SetCount(0);
         m_pEndpointVolume.Release();
         m_pDevice.Release();
         m_pEnum.Release();
@@ -5942,55 +5886,7 @@ public:
                     m_bComVolume = TRUE;
                 }
             }
-
-            if (SUCCEEDED(m_pDevice->Activate(IID_IAudioSessionManager2, CLSCTX_INPROC_SERVER,
-                                              NULL, (void **)&m_pSessionMgr)) &&
-                SUCCEEDED(m_pSessionMgr->GetSessionEnumerator(&pSessions)) &&
-                SUCCEEDED(pSessions->GetCount(&nCount)))
-            {
-                for (int i = 0; i < nCount && m_Rows.GetCount() < 8; i++)
-                {
-                    CComPtr<IAudioSessionControl> pControl;
-                    TFYMIXROW row;
-                    AudioSessionState state;
-                    LPWSTR pszName = NULL;
-
-                    ZeroMemory(&row, sizeof(row));
-
-                    if (FAILED(pSessions->GetSession(i, &pControl)))
-                        continue;
-                    if (FAILED(pControl->QueryInterface(IID_PPV_ARG(IAudioSessionControl2, &row.pControl))))
-                        continue;
-                    if (SUCCEEDED(row.pControl->GetState(&state)) &&
-                        state == AudioSessionStateExpired)
-                    {
-                        row.pControl->Release();
-                        continue;
-                    }
-                    if (FAILED(pControl->QueryInterface(IID_PPV_ARG(ISimpleAudioVolume, &row.pVolume))))
-                    {
-                        row.pControl->Release();
-                        continue;
-                    }
-
-                    row.pControl->GetProcessId(&row.dwPid);
-                    if (SUCCEEDED(row.pControl->GetDisplayName(&pszName)) && pszName)
-                    {
-                        StringCchCopyW(row.szName, _countof(row.szName), pszName);
-                        CoTaskMemFree(pszName);
-                    }
-                    ResolveSessionName(&row);
-
-                    float fLevel = 1.0f;
-                    BOOL bMute = FALSE;
-                    row.pVolume->GetMasterVolume(&fLevel);
-                    row.pVolume->GetMute(&bMute);
-                    row.nPercent = (int)(fLevel * 100.0f + 0.5f);
-                    row.bMute = bMute;
-
-                    m_Rows.Add(row);
-                }
-            }
+            TfyEnumRenderDevices(m_pEnum, m_Devices);
         }
 
         if (!m_bComVolume && m_Fallback.Open())
@@ -6017,37 +5913,16 @@ public:
         m_size.cx = Sc(320);
         int y = Sc(10);
 
+        SetRect(&m_rcDevice, Sc(8), Sc(7), m_size.cx - Sc(8), Sc(7) + Sc(20));
         y += Sc(20);
         SetRect(&m_rcMasterRow, Sc(8), y, m_size.cx - Sc(8), y + Sc(40));
         LayoutSliderRow(&m_rcMasterRow, &m_rcMasterMute, &m_rcMasterSlider);
         y += Sc(40) + Sc(6);
 
-        if (m_Rows.GetCount() > 0)
-        {
-            y += Sc(9);
-            for (SIZE_T i = 0; i < m_Rows.GetCount(); i++)
-            {
-                TFYMIXROW &row = m_Rows[i];
-                SetRect(&row.rcRow, Sc(8), y + Sc(16), m_size.cx - Sc(8), y + Sc(16) + Sc(36));
-                LayoutSliderRow(&row.rcRow, &row.rcMute, &row.rcSlider);
-                y += Sc(54);
-            }
-        }
-
         y += Sc(6);
         SetRect(&m_rcMixerLink, Sc(12), y, m_size.cx - Sc(12), y + Sc(22));
         y += Sc(22) + Sc(10);
         m_size.cy = y;
-    }
-
-    VOID Reposition()
-    {
-        RECT rcWin;
-        GetWindowRect(&rcWin);
-        m_ptFinal.x = rcWin.right - m_size.cx;
-        m_ptFinal.y = m_bOpenBelow ? rcWin.top : rcWin.bottom - m_size.cy;
-        SetWindowPos(NULL, m_ptFinal.x, m_ptFinal.y, m_size.cx, m_size.cy,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     VOID EnsureAudioLoaded()
@@ -6056,8 +5931,6 @@ public:
             return;
         KillTimer(TFY_TIMER_AUDIOLOAD);
         BuildAudio();
-        Layout();
-        Reposition();
         InvalidateRect(NULL, FALSE);
     }
 
@@ -6076,7 +5949,6 @@ public:
         TfyW11Position(hwndOwner, prcAnchor, m_size, FALSE, &ptRef);
         xPos = ptRef.x;
         yPos = ptRef.y;
-        m_bOpenBelow = (yPos >= prcAnchor->bottom);
 
         BeginFlyoutOpen(m_hWnd, xPos, yPos, m_size.cx, m_size.cy, m_Pal.PanelBg);
         SetTimer(TFY_TIMER_AUDIOLOAD, TFY_ANIM_OPEN_MS + TFY_ANIM_INTERVAL, NULL);
@@ -6127,23 +5999,94 @@ public:
         UpdateWindow();
     }
 
-    VOID ApplySession(int iRow, int nPercent)
+    BOOL HasDeviceChoice() const
     {
-        if (iRow < 0 || iRow >= (int)m_Rows.GetCount())
-            return;
-        TFYMIXROW &row = m_Rows[iRow];
-        row.nPercent = nPercent;
-        if (row.pVolume)
+        return m_Devices.GetCount() > 1;
+    }
+
+    VOID SelectDevice(const TFYAUDIODEV &Device)
+    {
+        CComPtr<IMMDevice> pDevice;
+        DWORD dwState = 0;
+
+        ASSERT(m_pEnum != NULL);
+        if (SUCCEEDED(m_pEnum->GetDevice(Device.szId, &pDevice)) &&
+            SUCCEEDED(pDevice->GetState(&dwState)) && dwState == DEVICE_STATE_ACTIVE)
         {
-            row.pVolume->SetMasterVolume((float)nPercent / 100.0f, NULL);
-            if (row.bMute && nPercent > 0)
-            {
-                row.bMute = FALSE;
-                row.pVolume->SetMute(FALSE, NULL);
-            }
+            TrayAudio_SetDefaultDevice(Device.szId, FALSE);
         }
+        BuildAudio();
+    }
+
+    VOID ShowDeviceMenu()
+    {
+        ASSERT(!m_bMenu);
+        ASSERT(m_pEnum != NULL);
+        TfyEnumRenderDevices(m_pEnum, m_Devices);
         InvalidateRect(NULL, FALSE);
-        UpdateWindow();
+        if (!HasDeviceChoice())
+            return;
+
+        HMENU hMenu = CreatePopupMenu();
+        if (!hMenu)
+            return;
+        for (SIZE_T i = 0; i < m_Devices.GetCount(); i++)
+        {
+            AppendMenuW(hMenu, MF_STRING | (m_Devices[i].bDefault ? MF_CHECKED : 0),
+                        (UINT_PTR)(i + 1), m_Devices[i].szName);
+            ShellFrame::SetMenuGlyph(hMenu, (UINT)(i + 1), FALSE, L"speaker_2_20_regular");
+        }
+
+        RECT rcDevice = m_rcDevice;
+        MapWindowPoints(NULL, &rcDevice);
+        TPMPARAMS Params = { sizeof(Params), rcDevice };
+        m_bMenu = TRUE;
+        int cmd = TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_VERTICAL | TPM_RETURNCMD | TPM_NONOTIFY,
+                                   rcDevice.left, rcDevice.bottom, m_hWnd, &Params);
+        m_bMenu = FALSE;
+        DestroyMenu(hMenu);
+        if (!IsWindow())
+            return;
+        if (cmd > 0 && (SIZE_T)cmd <= m_Devices.GetCount() && !m_Devices[cmd - 1].bDefault)
+        {
+            const TFYAUDIODEV Device = m_Devices[cmd - 1];
+            SelectDevice(Device);
+        }
+        if (GetForegroundWindow() != m_hWnd)
+            FadeOut();
+        InvalidateRect(NULL, FALSE);
+    }
+
+    VOID DrawDevice(HDC hdc)
+    {
+        WCHAR szBuf[160];
+        RECT rcText = { m_rcDevice.left + Sc(4), m_rcDevice.top, m_rcDevice.right - Sc(4), m_rcDevice.bottom };
+
+        SetTextColor(hdc, m_Pal.DimText);
+        if (HasDeviceChoice())
+        {
+            RECT rcArrow = { m_rcDevice.right - Sc(16), (m_rcDevice.top + m_rcDevice.bottom) / 2 - Sc(6),
+                             m_rcDevice.right - Sc(4), (m_rcDevice.top + m_rcDevice.bottom) / 2 + Sc(6) };
+
+            if (m_bHotDevice || m_bMenu)
+            {
+                HBRUSH hbrFill = CreateSolidBrush(TfyMix(m_Pal.PanelBg, m_Pal.HotFill, 140));
+                FillRect(hdc, &m_rcDevice, hbrFill);
+                DeleteObject(hbrFill);
+            }
+            HBRUSH hbrFrame = CreateSolidBrush((m_bHotDevice || m_bMenu) ? m_Pal.HotBorder
+                                               : TfyMix(m_Pal.PanelBg, m_Pal.DimText, 90));
+            FrameRect(hdc, &m_rcDevice, hbrFrame);
+            DeleteObject(hbrFrame);
+            TfyDrawFluent(hdc, &rcArrow, IDI_FLU_CHEVDOWN);
+            rcText.right = rcArrow.left - Sc(4);
+            SetTextColor(hdc, m_Pal.PanelText);
+            StringCchCopyW(szBuf, _countof(szBuf), m_szDevice);
+        }
+        else
+            StringCchPrintfW(szBuf, _countof(szBuf), L"%s \x2014 %d", m_szDevice, m_nMaster);
+        DrawTextW(hdc, szBuf, -1, &rcText,
+                  DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
 
     VOID DrawSpeakerGlyph(HDC hdc, const RECT *prc, BOOL bMute, BOOL bHot)
@@ -6199,16 +6142,11 @@ public:
         SetBkMode(hdcMem, TRANSPARENT);
         HGDIOBJ hFontOld = SelectObject(hdcMem, m_hFontSmall);
 
-        WCHAR szBuf[128];
-        RECT rcDevice = { Sc(12), Sc(8), rc.right - Sc(12), Sc(8) + Sc(18) };
-        SetTextColor(hdcMem, m_Pal.DimText);
-        StringCchPrintfW(szBuf, _countof(szBuf), L"%s \x2014 %d", m_szDevice, m_nMaster);
-        DrawTextW(hdcMem, szBuf, -1, &rcDevice,
-                  DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        WCHAR szBuf[16];
+        DrawDevice(hdcMem);
 
-        DrawSpeakerGlyph(hdcMem, &m_rcMasterMute, m_bMasterMute,
-                         m_iHotRow == -1 && m_bHotMute);
-        DrawSlider(hdcMem, &m_rcMasterSlider, m_nMaster, m_iDragRow == -1);
+        DrawSpeakerGlyph(hdcMem, &m_rcMasterMute, m_bMasterMute, m_bHotMute);
+        DrawSlider(hdcMem, &m_rcMasterSlider, m_nMaster, m_bDragging);
 
         SelectObject(hdcMem, m_hFont);
         SetTextColor(hdcMem, m_Pal.PanelText);
@@ -6217,39 +6155,6 @@ public:
         StringCchPrintfW(szBuf, _countof(szBuf), L"%d", m_nMaster);
         DrawTextW(hdcMem, szBuf, -1, &rcMasterVal,
                   DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
-
-        if (m_Rows.GetCount() > 0)
-        {
-            RECT rcSep = { Sc(12), m_rcMasterRow.bottom + Sc(8),
-                           rc.right - Sc(12), m_rcMasterRow.bottom + Sc(9) };
-            HBRUSH hbrSep = CreateSolidBrush(TfyMix(m_Pal.PanelBg, m_Pal.DimText, 90));
-            FillRect(hdcMem, &rcSep, hbrSep);
-            DeleteObject(hbrSep);
-        }
-
-        for (SIZE_T i = 0; i < m_Rows.GetCount(); i++)
-        {
-            TFYMIXROW &row = m_Rows[i];
-
-            RECT rcName = { row.rcRow.left + Sc(4), row.rcRow.top - Sc(16),
-                            row.rcRow.right - Sc(4), row.rcRow.top };
-            SelectObject(hdcMem, m_hFontSmall);
-            SetTextColor(hdcMem, m_Pal.PanelText);
-            DrawTextW(hdcMem, row.szName, -1, &rcName,
-                      DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-
-            DrawSpeakerGlyph(hdcMem, &row.rcMute, row.bMute,
-                             m_iHotRow == (int)i && m_bHotMute);
-            DrawSlider(hdcMem, &row.rcSlider, row.nPercent, m_iDragRow == (int)i);
-
-            SelectObject(hdcMem, m_hFont);
-            SetTextColor(hdcMem, m_Pal.PanelText);
-            RECT rcVal = { row.rcSlider.right + Sc(6), row.rcRow.top,
-                           row.rcRow.right, row.rcRow.bottom };
-            StringCchPrintfW(szBuf, _countof(szBuf), L"%d", row.nPercent);
-            DrawTextW(hdcMem, szBuf, -1, &rcVal,
-                      DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
-        }
 
         SelectObject(hdcMem, m_hFontSmall);
         SetTextColor(hdcMem, m_bHotMixer ? m_Pal.HotBorder : m_Pal.DimText);
@@ -6288,66 +6193,31 @@ public:
         return 0;
     }
 
-    int RowHitTest(POINT pt, BOOL *pbMute, const RECT **pprcSlider)
+    BOOL HitTestSlider(POINT pt) const
     {
-        RECT rcMasterHit = m_rcMasterRow;
-        InflateRect(&rcMasterHit, 0, Sc(4));
-        *pbMute = FALSE;
-        *pprcSlider = NULL;
-
-        if (PtInRect(&m_rcMasterMute, pt))
-        {
-            *pbMute = TRUE;
-            return -1;
-        }
-        if (PtInRect(&rcMasterHit, pt))
-        {
-            *pprcSlider = &m_rcMasterSlider;
-            return -1;
-        }
-
-        for (SIZE_T i = 0; i < m_Rows.GetCount(); i++)
-        {
-            RECT rcRowHit = m_Rows[i].rcRow;
-            InflateRect(&rcRowHit, 0, Sc(4));
-            if (PtInRect(&m_Rows[i].rcMute, pt))
-            {
-                *pbMute = TRUE;
-                return (int)i;
-            }
-            if (PtInRect(&rcRowHit, pt))
-            {
-                *pprcSlider = &m_Rows[i].rcSlider;
-                return (int)i;
-            }
-        }
-        return -2;
+        RECT rcHit = m_rcMasterRow;
+        InflateRect(&rcHit, 0, Sc(4));
+        return PtInRect(&rcHit, pt) && !PtInRect(&m_rcMasterMute, pt) &&
+               !(HasDeviceChoice() && PtInRect(&m_rcDevice, pt));
     }
 
     LRESULT OnMouseMove(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
 
-        if (m_iDragRow != -2)
+        if (m_bDragging)
         {
-            const RECT *prcSlider = (m_iDragRow == -1) ? &m_rcMasterSlider
-                                    : &m_Rows[m_iDragRow].rcSlider;
-            int pct = SliderPercentFromX(prcSlider, pt.x);
-            if (m_iDragRow == -1)
-                ApplyMaster(pct);
-            else
-                ApplySession(m_iDragRow, pct);
+            ApplyMaster(SliderPercentFromX(&m_rcMasterSlider, pt.x));
             return 0;
         }
 
-        BOOL bMute;
-        const RECT *prcSlider;
-        int iRow = RowHitTest(pt, &bMute, &prcSlider);
+        BOOL bDevice = HasDeviceChoice() && PtInRect(&m_rcDevice, pt);
+        BOOL bMute = PtInRect(&m_rcMasterMute, pt);
         BOOL bMixer = PtInRect(&m_rcMixerLink, pt);
 
-        if (iRow != m_iHotRow || bMute != m_bHotMute || bMixer != m_bHotMixer)
+        if (bDevice != m_bHotDevice || bMute != m_bHotMute || bMixer != m_bHotMixer)
         {
-            m_iHotRow = iRow;
+            m_bHotDevice = bDevice;
             m_bHotMute = bMute;
             m_bHotMixer = bMixer;
             InvalidateRect(NULL, FALSE);
@@ -6364,9 +6234,9 @@ public:
     LRESULT OnMouseLeave(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         m_bTracking = FALSE;
-        if (m_iHotRow != -2 || m_bHotMixer)
+        if (m_bHotDevice || m_bHotMute || m_bHotMixer)
         {
-            m_iHotRow = -2;
+            m_bHotDevice = FALSE;
             m_bHotMute = FALSE;
             m_bHotMixer = FALSE;
             InvalidateRect(NULL, FALSE);
@@ -6377,28 +6247,23 @@ public:
     LRESULT OnLButtonDown(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-        BOOL bMute;
-        const RECT *prcSlider;
-        int iRow = RowHitTest(pt, &bMute, &prcSlider);
 
-        if (iRow != -2 && !bMute && prcSlider)
+        if (HasDeviceChoice() && PtInRect(&m_rcDevice, pt))
+            ShowDeviceMenu();
+        else if (HitTestSlider(pt))
         {
-            m_iDragRow = iRow;
+            m_bDragging = TRUE;
             SetCapture();
-            int pct = SliderPercentFromX(prcSlider, pt.x);
-            if (iRow == -1)
-                ApplyMaster(pct);
-            else
-                ApplySession(iRow, pct);
+            ApplyMaster(SliderPercentFromX(&m_rcMasterSlider, pt.x));
         }
         return 0;
     }
 
     LRESULT OnCaptureChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
-        if ((HWND)lParam != m_hWnd && m_iDragRow != -2)
+        if ((HWND)lParam != m_hWnd && m_bDragging)
         {
-            m_iDragRow = -2;
+            m_bDragging = FALSE;
             InvalidateRect(NULL, FALSE);
         }
         return 0;
@@ -6408,40 +6273,26 @@ public:
     {
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
 
-        if (m_iDragRow != -2)
+        if (m_bDragging)
         {
-            m_iDragRow = -2;
+            m_bDragging = FALSE;
             ReleaseCapture();
             InvalidateRect(NULL, FALSE);
             return 0;
         }
 
-        BOOL bMute;
-        const RECT *prcSlider;
-        int iRow = RowHitTest(pt, &bMute, &prcSlider);
-
-        if (bMute)
+        if (PtInRect(&m_rcMasterMute, pt))
         {
-            if (iRow == -1)
+            EnsureAudioLoaded();
+            m_bMasterMute = !m_bMasterMute;
+            if (m_bComVolume && m_pEndpointVolume)
             {
-                EnsureAudioLoaded();
-                m_bMasterMute = !m_bMasterMute;
-                if (m_bComVolume && m_pEndpointVolume)
-                {
-                    if (!TfyRequestMaster(m_pDevice, -1, m_bMasterMute))
-                        m_pEndpointVolume->SetMute(m_bMasterMute, NULL);
-                }
-                else
-                    m_Fallback.SetMute(m_bMasterMute);
-                InterlockedExchange(&g_TfyAudioMute, m_bMasterMute);
+                if (!TfyRequestMaster(m_pDevice, -1, m_bMasterMute))
+                    m_pEndpointVolume->SetMute(m_bMasterMute, NULL);
             }
-            else if (iRow >= 0 && iRow < (int)m_Rows.GetCount())
-            {
-                TFYMIXROW &row = m_Rows[iRow];
-                row.bMute = !row.bMute;
-                if (row.pVolume)
-                    row.pVolume->SetMute(row.bMute, NULL);
-            }
+            else
+                m_Fallback.SetMute(m_bMasterMute);
+            InterlockedExchange(&g_TfyAudioMute, m_bMasterMute);
             InvalidateRect(NULL, FALSE);
         }
         else if (PtInRect(&m_rcMixerLink, pt))
@@ -6467,7 +6318,7 @@ public:
 
     LRESULT OnActivate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
-        if (LOWORD(wParam) == WA_INACTIVE)
+        if (LOWORD(wParam) == WA_INACTIVE && !m_bMenu)
             FadeOut();
         return 0;
     }
@@ -6487,8 +6338,6 @@ public:
     {
         KillTimer(TFY_TIMER_ANIM);
         KillTimer(TFY_TIMER_AUDIOLOAD);
-        FreeRows();
-        m_pSessionMgr.Release();
         m_pEndpointVolume.Release();
         m_pDevice.Release();
         m_pEnum.Release();
@@ -6500,7 +6349,7 @@ public:
 
     LRESULT OnVolumeChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
-        if (m_iDragRow != -1)
+        if (!m_bDragging)
         {
             m_nMaster = (int)InterlockedCompareExchange(&g_TfyAudioPercent, 0, 0);
             m_bMasterMute = InterlockedCompareExchange(&g_TfyAudioMute, 0, 0) != 0;
