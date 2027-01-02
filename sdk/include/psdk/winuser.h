@@ -1208,6 +1208,7 @@ extern "C" {
 #define OIC_BANG 32515
 #define OIC_NOTE 32516
 #define OIC_WINLOGO 32517
+#define OIC_SHIELD 32518
 #define OIC_WARNING OIC_BANG
 #define OIC_ERROR OIC_HAND
 #define OIC_INFORMATION OIC_NOTE
@@ -3788,7 +3789,7 @@ typedef struct tagMOUSEHOOKSTRUCTEX : public tagMOUSEHOOKSTRUCT
 #else
 typedef struct tagMOUSEHOOKSTRUCTEX
 {
-        MOUSEHOOKSTRUCT MOUSEHOOKSTRUCT;
+        MOUSEHOOKSTRUCT DUMMYSTRUCTNAME;
         DWORD   mouseData;
 } MOUSEHOOKSTRUCTEX, *LPMOUSEHOOKSTRUCTEX, *PMOUSEHOOKSTRUCTEX;
 #endif
@@ -6449,6 +6450,34 @@ typedef MONITORINFOEXA MONITORINFOEX, *LPMONITORINFOEX;
 
 #ifdef __WINESRC__
 
+#ifndef ES_COMBO
+#define ES_COMBO 0x200
+#endif
+#ifndef LB_CARETON
+#define LB_CARETON 0x000001a3
+#endif
+#ifndef LB_CARETOFF
+#define LB_CARETOFF 0x000001a4
+#endif
+#ifndef WM_BEGINDRAG
+#define WM_BEGINDRAG 0x0000022C
+#endif
+#ifndef WM_CTLCOLOR
+#define WM_CTLCOLOR 25
+#endif
+#ifndef WM_ISACTIVEICON
+#define WM_ISACTIVEICON 0x00000035
+#endif
+#ifndef WM_LBTRACKPOINT
+#define WM_LBTRACKPOINT 0x00000131
+#endif
+#ifndef WM_SETVISIBLE
+#define WM_SETVISIBLE 0x00000009
+#endif
+#ifndef WS_EX_DRAGDETECT
+#define WS_EX_DRAGDETECT 0x00000002
+#endif
+
 /* Uxtheme hook functions and struct. */
 enum SCROLL_HITTEST
 {
@@ -6489,9 +6518,6 @@ struct user_api_hook
     LRESULT (WINAPI *pScrollBarWndProc)(HWND, UINT, WPARAM, LPARAM, BOOL);
 };
 
-WINUSERAPI BOOL WINAPI RegisterUserApiHook(const struct user_api_hook *new_hook,
-                                            struct user_api_hook *old_hook);
-WINUSERAPI void WINAPI UnregisterUserApiHook(void);
 #endif /* __WINESRC__ */
 
 #ifdef _WINE

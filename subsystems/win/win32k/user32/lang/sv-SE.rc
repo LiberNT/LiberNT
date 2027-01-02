@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     sv-SE resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine sv.po translation
+ */
+
+LANGUAGE LANG_SWEDISH, SUBLANG_NEUTRAL
+
+SYSMENU MENU
+{
+    MENUITEM "&Återställ", 61728
+    MENUITEM "&Flytta", 61456
+    MENUITEM "&Storlek", 61440
+    MENUITEM "Mi&nimera", 61472
+    MENUITEM "Ma&ximera", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Stäng\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Återställ", 61728
+    MENUITEM "&Flytta", 61456
+    MENUITEM "&Storlek", 61440
+    MENUITEM "Mi&nimera", 61472
+    MENUITEM "Ma&ximera", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Stäng\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "&Nästa\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Ångra", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "Klipp &ut", WM_CUT
+        MENUITEM "&Kopiera", WM_COPY
+        MENUITEM "Klistra &in", WM_PASTE
+        MENUITEM "&Ta bort", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "&Markera allt", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Fel"
+    IDS_MDI_MOREWINDOWS "&Fler fönster..."
+    IDS_STRING_OK, "OK"
+    IDS_STRING_CANCEL, "Avbryt"
+    IDS_STRING_ABORT, "&Avbryt"
+    IDS_STRING_RETRY, "&Försök igen"
+    IDS_STRING_IGNORE, "&Ignorera"
+    IDS_STRING_YES, "&Ja"
+    IDS_STRING_NO, "&Nej"
+    IDS_STRING_CLOSE, "St&äng"
+    IDS_STRING_HELP, "Hjälp"
+    IDS_STRING_TRYAGAIN, "&Försök igen"
+    IDS_STRING_CONTINUE, "For&tsätt"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Välj fönster"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Avbryt", IDCANCEL, 120, 100, 35, 14
+END

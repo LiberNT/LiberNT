@@ -96,11 +96,12 @@ CheckTaskDialog(FN_TaskDialogIndirect pTaskDialogIndirect, PCSTR Name, DWORD Com
     for (i = 0; i < Result.Count; i++)
     {
         LONG Width = Result.Rects[i].right - Result.Rects[i].left, Height = Result.Rects[i].bottom - Result.Rects[i].top;
-        LONG Expected = max(MulDiv(74, Dpi, 96), Result.Ideal[i].cx + MulDiv(28, Dpi, 96));
+        LONG Padded = Result.Ideal[i].cx + MulDiv(28, Dpi, 96);
 
-        ok(Width == Expected && Height == MulDiv(23, Dpi, 96),
-           "%s task dialog button %u is %ldx%ld instead of %ldx%d (ideal width %ld)\n", Name, i, Width, Height, Expected,
-           MulDiv(23, Dpi, 96), Result.Ideal[i].cx);
+        /* The visual style says how wide a short button is at least, and short buttons can get the width of the widest one */
+        ok(Width >= Padded && Width >= MulDiv(68, Dpi, 96) && Width <= max(MulDiv(74, Dpi, 96), Padded) &&
+           Height == MulDiv(23, Dpi, 96), "%s task dialog button %u is %ldx%ld, its ideal width is %ld\n", Name, i, Width, Height,
+           Result.Ideal[i].cx);
         if (i > 0 && Result.Rects[i].top == Result.Rects[i - 1].top)
             ok(Result.Rects[i].left - Result.Rects[i - 1].right == MulDiv(6, Dpi, 96),
                "%s task dialog buttons %u and %u are %ld px apart instead of 6\n", Name, i - 1, i,
@@ -115,9 +116,23 @@ START_TEST(DialogButtonHeight)
         (FN_TaskDialogIndirect)GetProcAddress(LoadLibraryW(L"comctl32.dll"), "TaskDialogIndirect");
     HDC Screen = GetDC(NULL);
     INT Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+    TEXTMETRICW Text;
+    HGDIOBJ Old;
+    HFONT Font;
+    LONG Expected;
     UINT i;
 
+    /* A dialog uses the message font one pixel smaller, and a button is 14 dialog units high */
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+    Metrics.lfMessageFont.lfHeight++;
+    Font = CreateFontIndirectW(&Metrics.lfMessageFont);
+    Old = SelectObject(Screen, Font);
+    ok(GetTextMetricsW(Screen, &Text), "GetTextMetrics failed, error %lu\n", GetLastError());
+    SelectObject(Screen, Old);
+    DeleteObject(Font);
     ReleaseDC(NULL, Screen);
+    Expected = MulDiv(14, Text.tmHeight, 8);
     ZeroMemory(&s_Result, sizeof(s_Result));
     s_Hook = SetWindowsHookExW(WH_CBT, MessageBoxHook, NULL, GetCurrentThreadId());
     ok(s_Hook != NULL, "The CBT hook could not be set, error %lu\n", GetLastError());
@@ -129,8 +144,8 @@ START_TEST(DialogButtonHeight)
         LONG Width = s_Result.Rects[i].right - s_Result.Rects[i].left;
         LONG Height = s_Result.Rects[i].bottom - s_Result.Rects[i].top;
 
-        ok(Width == MulDiv(75, Dpi, 96) && Height == MulDiv(23, Dpi, 96),
-           "Message box button %u is %ldx%ld instead of 75x23 at 96 DPI\n", i, Width, Height);
+        ok(Width == MulDiv(75, Dpi, 96) && Height == Expected, "Message box button %u is %ldx%ld instead of %dx%ld\n", i, Width,
+           Height, MulDiv(75, Dpi, 96), Expected);
     }
 
     if (!pTaskDialogIndirect)

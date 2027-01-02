@@ -4,6 +4,7 @@
 extern void func_ArcRotation(void);
 extern void func_BitmapCost(void);
 extern void func_BitmapSourceEffect(void);
+extern void func_BlendTransform(void);
 extern void func_BuiltinEffects(void);
 extern void func_ClearTypeComposite(void);
 extern void func_ColorContext(void);
@@ -11,6 +12,7 @@ extern void func_CommandList(void);
 extern void func_CubicCurves(void);
 extern void func_DrawTargets(void);
 extern void func_EffectDraw(void);
+extern void func_ImageComposite(void);
 extern void func_EffectGraph(void);
 extern void func_GradientStops(void);
 extern void func_EffectImpl(void);
@@ -32,6 +34,7 @@ const struct test winetest_testlist[] =
     { "ArcRotation", func_ArcRotation },
     { "BitmapCost", func_BitmapCost },
     { "BitmapSourceEffect", func_BitmapSourceEffect },
+    { "BlendTransform", func_BlendTransform },
     { "BuiltinEffects", func_BuiltinEffects },
     { "ClearTypeComposite", func_ClearTypeComposite },
     { "ColorContext", func_ColorContext },
@@ -39,6 +42,7 @@ const struct test winetest_testlist[] =
     { "CubicCurves", func_CubicCurves },
     { "DrawTargets", func_DrawTargets },
     { "EffectDraw", func_EffectDraw },
+    { "ImageComposite", func_ImageComposite },
     { "EffectGraph", func_EffectGraph },
     { "GradientStops", func_GradientStops },
     { "EffectImpl", func_EffectImpl },

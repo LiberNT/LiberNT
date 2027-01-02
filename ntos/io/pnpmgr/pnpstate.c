@@ -7,6 +7,7 @@
 
 #include <ntoskrnl.h>
 #include "../ioint.h"
+#include "../pnpio.h"
 #include <umpnpmgr/sysguid.h>
 #include <wdmguid.h>
 #include <devpkey.h>
@@ -428,9 +429,16 @@ PiReserveBootConfiguration(
 
     if (NT_SUCCESS(PiIrpQueryResources(DeviceNode, &BootResources)) && BootResources != NULL)
     {
+        NTSTATUS Status = IopResDbReserveBoot(DeviceNode, BootResources);
+
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("PnP: cannot reserve boot configuration for %p (%lx)\n", DeviceNode->PhysicalDeviceObject, Status);
+            ExFreePool(BootResources);
+            return;
+        }
         DeviceNode->BootResources = BootResources;
         PiSetDevNodeFlag(DeviceNode, DNF_HAS_BOOT_CONFIG);
-        IopResDbReserveBoot(DeviceNode, BootResources);
     }
 }
 
@@ -1187,6 +1195,12 @@ PiAttachDeviceDrivers(
         return STATUS_SUCCESS;
     }
 
+    if (LbpWaitingForController(DeviceNode->PhysicalDeviceObject))
+    {
+        PiSetDevNodeProblem(DeviceNode, CM_PROB_WAITING_ON_DEPENDENCY);
+        return STATUS_SUCCESS;
+    }
+
     RtlZeroMemory(&List, sizeof(List));
     List.FunctionIndex = MAXULONG;
 
@@ -1207,6 +1221,17 @@ PiAttachDeviceDrivers(
         (List.FunctionIndex == MAXULONG) &&
         !(PiGetDwordValue(InstanceKey, L"Capabilities", 0) & PI_CAPABILITY_RAW_DEVICE_OK))
     {
+        PIO_RESOURCE_REQUIREMENTS_LIST Requirements;
+
+        ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
+        if (!DeviceNode->ResourceRequirements &&
+            NT_SUCCESS(PiIrpQueryResourceRequirements(DeviceNode, &Requirements)) && Requirements)
+        {
+            ASSERT(Requirements->ListSize >= FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List));
+            DeviceNode->ResourceRequirements = Requirements;
+            PiSetDevNodeFlag(DeviceNode, DNF_RESOURCE_REQUIREMENTS_NEED_FILTERED);
+        }
+
         ConfigFlags = PiGetDwordValue(InstanceKey, L"ConfigFlags", 0);
 
         /* Configured with a null driver (AddService = ,2): Windows 11 leaves it down, without a problem */
@@ -1774,6 +1799,58 @@ PiCompleteStartDevice(
                                &DeviceNode->InstancePath);
 }
 
+/* A bridge forwards more to a device that does not fit behind it, as long as no other device behind it was given resources */
+static
+BOOLEAN
+PiRebalanceParent(
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    PDEVICE_NODE Parent = DeviceNode->Parent;
+    PCM_RESOURCE_LIST Translated;
+    PCM_RESOURCE_LIST Raw;
+    PDEVICE_NODE Sibling;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Parent == NULL || Parent->State != DeviceNodeStarted || Parent->ResourceList == NULL) return FALSE;
+
+    for (Sibling = Parent->Child; Sibling != NULL; Sibling = Sibling->Sibling)
+    {
+        if (Sibling->ResourceList != NULL) return FALSE;
+    }
+
+    Status = PiIrpQueryStopDevice(Parent);
+    if (NT_SUCCESS(Status)) Status = IopReassignDeviceResources(Parent, &Raw, &Translated);
+    if (!NT_SUCCESS(Status))
+    {
+        PiIrpCancelStopDevice(Parent);
+        return FALSE;
+    }
+
+    PiIrpStopDevice(Parent);
+
+    Status = PiIrpStartDevice(Parent);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("PnP: %wZ did not start with other resources (%lx)\n", &Parent->InstancePath, Status);
+
+        IopRestoreDeviceResources(Parent, &Raw, &Translated);
+        Status = PiIrpStartDevice(Parent);
+        if (!NT_SUCCESS(Status))
+        {
+            PiSetDevNodeProblemStatus(Parent, CM_PROB_FAILED_START, Status);
+            PiQueueDeviceAction(Parent->PhysicalDeviceObject, PiActionRemoveDevice, NULL, NULL);
+        }
+        return FALSE;
+    }
+
+    IopReleaseDeviceLists(&Raw, &Translated);
+    IopUpdateControlKeyWithResources(Parent);
+    IopUpdateResourceMapForPnPDevice(Parent);
+    return TRUE;
+}
+
 /* A start the stack holds pending is finished once it completes; the walk goes on with the other devices */
 static
 VOID
@@ -1792,6 +1869,8 @@ PiProcessStartDevice(
         return;
 
     Status = IopAssignDeviceResources(DeviceNode);
+    if (!NT_SUCCESS(Status) && PiRebalanceParent(DeviceNode))
+        Status = IopAssignDeviceResources(DeviceNode);
     if (!NT_SUCCESS(Status))
     {
         PiSetDevNodeProblem(DeviceNode, CM_PROB_NORMAL_CONFLICT);

@@ -953,6 +953,7 @@ KiSatisfyMutantWait(
     if (--Mutant->Header.SignalState != 0)
         return;
 
+    ASSERT(Mutant->OwnerThread == NULL);
     Mutant->OwnerThread = Thread;
     Thread->KernelApcDisable -= Mutant->ApcDisable;
     if (Mutant->Abandoned)

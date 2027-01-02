@@ -77,6 +77,40 @@ HKCU,"Control Panel\Mouse","MouseHoverHeight",0x00000002,"4"
 HKCU,"Control Panel\Mouse","DoubleClickWidth",0x00000002,"4"
 HKCU,"Control Panel\Mouse","DoubleClickHeight",0x00000002,"4"
 
+HKCU,"Control Panel\Input Method\Hot Keys\00000010","Key Modifiers",0x00000001,02,c0,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000010","Target IME",0x00000001,00,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000010","Virtual Key",0x00000001,20,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000011","Key Modifiers",0x00000001,04,c0,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000011","Target IME",0x00000001,00,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000011","Virtual Key",0x00000001,20,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000012","Key Modifiers",0x00000001,02,c0,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000012","Target IME",0x00000001,00,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000012","Virtual Key",0x00000001,be,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000070","Key Modifiers",0x00000001,02,c0,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000070","Target IME",0x00000001,00,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000070","Virtual Key",0x00000001,20,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000071","Key Modifiers",0x00000001,04,c0,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000071","Target IME",0x00000001,00,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000071","Virtual Key",0x00000001,20,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000072","Key Modifiers",0x00000001,03,c0,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000072","Target IME",0x00000001,00,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000072","Virtual Key",0x00000001,bc,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000104","Key Modifiers",0x00000001,06,c0,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000104","Target IME",0x00000001,11,04,01,e0
+HKCU,"Control Panel\Input Method\Hot Keys\00000104","Virtual Key",0x00000001,30,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000200","Key Modifiers",0x00000001,03,c0,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000200","Target IME",0x00000001,00,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000200","Virtual Key",0x00000001,47,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000201","Key Modifiers",0x00000001,03,c0,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000201","Target IME",0x00000001,00,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000201","Virtual Key",0x00000001,4b,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000202","Key Modifiers",0x00000001,03,c0,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000202","Target IME",0x00000001,00,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000202","Virtual Key",0x00000001,4c,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000203","Key Modifiers",0x00000001,03,c0,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000203","Target IME",0x00000001,00,00,00,00
+HKCU,"Control Panel\Input Method\Hot Keys\00000203","Virtual Key",0x00000001,56,00,00,00
+
 HKCU,"Control Panel\Keyboard","InitialKeyboardIndicators",2,"0x80000000"
 HKCU,"Control Panel\Keyboard","KeyboardDelay",2,"1"
 HKCU,"Control Panel\Keyboard","KeyboardSpeed",2,"31"
@@ -1937,8 +1971,7 @@ HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced","ListviewShad
 HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced","HideFileExt",0x00010003,0x00000001
 HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced","PreferDateOverWeekday",0x00010003,0x00000001
 HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced","StartMenuLogoff",0x00010003,0x00000001
-; "Hidden" to be changed to 2 if we later want to have "Hide hidden files by default"
-HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced","Hidden",0x00010003,1
+HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced","Hidden",0x00010003,2
 HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced","ShowSuperHidden",0x00010003,0
 HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",0x00010003,0x00000000
 HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize","SystemUsesLightTheme",0x00010003,0x00000000

@@ -104,6 +104,65 @@ static void CheckFrames(BOOL Legacy)
     CheckWindow(WS_POPUP | WS_CAPTION | WS_THICKFRAME, 0, 200, 100, 8);
 }
 
+/* The short structure and older programs have the padded border in iBorderWidth, and its share never grows */
+static void CheckBorderSplit(BOOL Legacy)
+{
+    const UINT ShortW = FIELD_OFFSET(NONCLIENTMETRICSW, iPaddedBorderWidth);
+    const UINT ShortA = FIELD_OFFSET(NONCLIENTMETRICSA, iPaddedBorderWidth);
+    NONCLIENTMETRICSW Original, Wide, Now;
+    NONCLIENTMETRICSA Ansi;
+    int Width, Padded, Total, ExpectedPadded, ExpectedBorder;
+    UINT Case;
+    BOOL ret;
+
+    Original.cbSize = sizeof(Original);
+    ret = SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, 0, &Original, 0);
+    ok(ret, "SPI_GETNONCLIENTMETRICS failed, error %lu\n", GetLastError());
+    if (!ret)
+        return;
+    for (Padded = 0; Padded <= 6; Padded += 2)
+    {
+        for (Width = 0; Width <= 8; Width++)
+        {
+            for (Case = 0; Case < 3; Case++)
+            {
+                Wide = Original;
+                Wide.iBorderWidth = 1;
+                Wide.iPaddedBorderWidth = Padded;
+                ret = SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, 0, &Wide, 0);
+                ok(ret, "the padded border %d was refused, error %lu\n", Padded, GetLastError());
+                if (Case == 2)
+                {
+                    Ansi.cbSize = ShortA;
+                    SystemParametersInfoA(SPI_GETNONCLIENTMETRICS, 0, &Ansi, 0);
+                    Ansi.iBorderWidth = Width;
+                    ret = SystemParametersInfoA(SPI_SETNONCLIENTMETRICS, 0, &Ansi, 0);
+                }
+                else
+                {
+                    Wide.iBorderWidth = Width;
+                    Wide.cbSize = Case ? ShortW : sizeof(Wide);
+                    ret = SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, 0, &Wide, 0);
+                }
+                ok(ret, "case %u, border %d: failed, error %lu\n", Case, Width, GetLastError());
+                Total = max(Width, 1) + (Case ? 0 : Padded);
+                ExpectedPadded = Legacy ? 0 : min(Padded, Case ? Total - 1 : Padded);
+                ExpectedBorder = (Case || Legacy) ? Total - ExpectedPadded : max(Width, 1);
+                Now.cbSize = sizeof(Now);
+                ret = SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, 0, &Now, 0);
+                ok(ret && Now.iBorderWidth == ExpectedBorder && Now.iPaddedBorderWidth == ExpectedPadded,
+                   "case %u, border %d of padded %d: %d and %d, expected %d and %d\n", Case, Width, Padded, Now.iBorderWidth,
+                   Now.iPaddedBorderWidth, ExpectedBorder, ExpectedPadded);
+                ok(GetSystemMetrics(SM_CXPADDEDBORDER) == ExpectedPadded && GetSystemMetrics(SM_CXFRAME) == 3 + ExpectedBorder,
+                   "case %u, border %d of padded %d: metrics %d and %d\n", Case, Width, Padded,
+                   GetSystemMetrics(SM_CXPADDEDBORDER), GetSystemMetrics(SM_CXFRAME));
+            }
+        }
+    }
+    ret = SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, 0, &Original, 0);
+    ok(ret, "the metrics were not restored, error %lu\n", GetLastError());
+}
+
 static void RunLegacyCopy(void)
 {
     WCHAR Self[MAX_PATH], Dir[MAX_PATH], Copy[MAX_PATH + 16], Command[MAX_PATH + 64];
@@ -148,6 +207,7 @@ START_TEST(FrameMetrics)
     char **Argv;
     int Argc = winetest_get_mainargs(&Argv);
     BOOL Legacy = IsLegacyImage();
+    NONCLIENTMETRICSW Original;
     HDC Screen = GetDC(NULL);
     int Dpi = GetDeviceCaps(Screen, LOGPIXELSX);
 
@@ -164,6 +224,13 @@ START_TEST(FrameMetrics)
         return;
 
     CheckFrames(Legacy);
+    Original.cbSize = sizeof(Original);
+    ok(SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, 0, &Original, 0), "SPI_GETNONCLIENTMETRICS failed: %lu\n", GetLastError());
+    CheckBorderSplit(Legacy);
     if (Argc <= 2)
+    {
         RunLegacyCopy();
+        /* The copy can only store the border and its padding as one width */
+        ok(SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, 0, &Original, 0), "the metrics were not restored: %lu\n", GetLastError());
+    }
 }

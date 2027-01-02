@@ -124,6 +124,12 @@ HRESULT __RPC_STUB IDispatchEx_InvokeEx_Stub(IDispatchEx* This, DISPID id, LCID 
     VariantInit(result);
     memset(pei, 0, sizeof(*pei));
 
+#ifdef __LIBERNT__
+    if(byref_args > pdp->cArgs) return E_INVALIDARG;
+    for(arg = 0; arg < byref_args; arg++)
+        if(ref_idx[arg] >= pdp->cArgs) return E_INVALIDARG;
+#endif
+
     for(arg = 0; arg < byref_args; arg++)
         pdp->rgvarg[ref_idx[arg]] = ref_arg[arg];
 

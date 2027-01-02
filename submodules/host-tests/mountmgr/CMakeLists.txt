@@ -26,7 +26,7 @@ if(TARGET mountmgr_redirect_saved_link)
     target_compile_options(mountmgr_redirect_saved_link PRIVATE
         -include "${CMAKE_CURRENT_SOURCE_DIR}/list_offset.h"
         -fsanitize=address,undefined -fno-omit-frame-pointer
-        -DIoCreateSymbolicLink=TestIoCreateSymbolicLink -DIoDeleteSymbolicLink=TestIoDeleteSymbolicLink)
+        -DIoCreateSymbolicLink2=TestIoCreateSymbolicLink2 -DIoDeleteSymbolicLink=TestIoDeleteSymbolicLink)
     target_link_options(mountmgr_redirect_saved_link PRIVATE -fsanitize=address,undefined)
 endif()
 host_c_test(NAME mountmgr.arrival_link_record SOURCE t_arrival_link_record.c COMPONENT mountmgr

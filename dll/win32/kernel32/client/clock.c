@@ -263,14 +263,9 @@ WINAPI
 GetSystemTimeAdjustment(PDWORD Adjustment, PDWORD Increment, PBOOL Disabled)
 {
     SYSTEM_QUERY_TIME_ADJUST_INFORMATION Info;
-    NTSTATUS Status;
 
-    Status = NtQuerySystemInformation(SystemTimeAdjustmentInformation, &Info, sizeof(Info), NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
+    if (!BasepStatusResult(NtQuerySystemInformation(SystemTimeAdjustmentInformation, &Info, sizeof(Info), NULL)))
         return FALSE;
-    }
     *Adjustment = Info.TimeAdjustment;
     *Increment = Info.TimeIncrement;
     *Disabled = Info.Enable;
@@ -281,18 +276,9 @@ BOOL
 WINAPI
 SetSystemTimeAdjustment(DWORD Adjustment, BOOL Disabled)
 {
-    SYSTEM_SET_TIME_ADJUST_INFORMATION Info = {0};
-    NTSTATUS Status;
+    SYSTEM_SET_TIME_ADJUST_INFORMATION Request = { .TimeAdjustment = Adjustment, .Enable = (BOOLEAN)Disabled };
 
-    Info.TimeAdjustment = Adjustment;
-    Info.Enable = Disabled != FALSE;
-    Status = NtSetSystemInformation(SystemTimeAdjustmentInformation, &Info, sizeof(Info));
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-    return TRUE;
+    return BasepStatusResult(NtSetSystemInformation(SystemTimeAdjustmentInformation, &Request, sizeof(Request)));
 }
 
 BOOL

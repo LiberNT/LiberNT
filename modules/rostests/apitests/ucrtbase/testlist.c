@@ -39,6 +39,14 @@ extern void func_stdio_lock_file(void);
 extern void func_stdio_open_close(void);
 extern void func_stdio_file_management(void);
 extern void func_lowio_create(void);
+extern void func_lowio_read(void);
+extern void func_lowio_write(void);
+extern void func_lowio_pipe_create(void);
+extern void func_lowio_pipe_binary(void);
+extern void func_lowio_pipe_text(void);
+extern void func_lowio_dup(void);
+extern void func_lowio_dup2(void);
+extern void func_lowio_close(void);
 extern void func_locking_modes(void);
 extern void func_locking_regions(void);
 extern void func_locking_validation(void);
@@ -234,6 +242,8 @@ extern void func_fpcontrol(void);
 extern void func_fpcontrol_set(void);
 extern void func_fpcontrol_reset(void);
 extern void func_fpcontrol_native(void);
+extern void func_fmod(void);
+extern void func__cabs(void);
 extern void func_fmod_special(void);
 extern void func_float_legacy(void);
 extern void func__wctomb_l(void);
@@ -287,6 +297,7 @@ extern void func_iswprint(void);
 extern void func_ceil(void);
 extern void func_strstr(void);
 extern void func_iswupper(void);
+extern void func_floor(void);
 extern void func_nearbyint(void);
 extern void func__mblen_l(void);
 extern void func_iswalpha(void);
@@ -334,9 +345,14 @@ extern void func_ldexp(void);
 extern void func__wcsnicoll_l(void);
 extern void func_gmtime32(void);
 extern void func_heap_alloc(void);
+extern void func_heap_base(void);
+extern void func_heap_handle_check(void);
+extern void func_heap_minimize(void);
+extern void func_heap_walk(void);
 extern void func_heap_resize(void);
 extern void func_heap_aligned_alloc(void);
 extern void func_heap_aligned_realloc(void);
+extern void func_heap_aligned_offset_realloc(void);
 extern void func_ldexp_status(void);
 extern void func_bsearch(void);
 extern void func_wcsnset_s(void);
@@ -438,6 +454,9 @@ extern void func_strpbrk(void);
 extern void func_mbtowc(void);
 extern void func_splitpath_s(void);
 extern void func_strcat_s(void);
+extern void func_strncnt_narrow(void);
+extern void func_strncnt_wide(void);
+extern void func_strncnt_edges(void);
 extern void func_strncat_s(void);
 extern void func_wcstombs_s(void);
 extern void func_sqrt(void);
@@ -579,6 +598,8 @@ extern void func_math_internal_longdouble(void);
 extern void func_math_poly_log(void);
 extern void func_math_trig_internal(void);
 extern void func_math_dint(void);
+extern void func_complex_variants(void);
+extern void func_math_longdouble(void);
 extern void func_unexpected_handler(void);
 
 const struct test winetest_testlist[] =
@@ -615,6 +636,14 @@ const struct test winetest_testlist[] =
     { "lowio_locking", func_lowio_locking },
     { "lowio_state", func_lowio_state },
 { "lowio_create", func_lowio_create },
+    { "lowio_read", func_lowio_read },
+    { "lowio_write", func_lowio_write },
+    { "lowio_pipe_create", func_lowio_pipe_create },
+    { "lowio_pipe_binary", func_lowio_pipe_binary },
+    { "lowio_pipe_text", func_lowio_pipe_text },
+    { "lowio_dup", func_lowio_dup },
+    { "lowio_dup2", func_lowio_dup2 },
+    { "lowio_close", func_lowio_close },
     { "locking_modes", func_locking_modes },
     { "locking_regions", func_locking_regions },
     { "locking_validation", func_locking_validation },
@@ -732,6 +761,8 @@ const struct test winetest_testlist[] =
     { "fpcontrol_set", func_fpcontrol_set },
     { "fpcontrol_reset", func_fpcontrol_reset },
     { "fpcontrol_native", func_fpcontrol_native },
+    { "fmod", func_fmod },
+    { "_cabs", func__cabs },
     { "fmod_special", func_fmod_special },
     { "float_legacy", func_float_legacy },
     { "_wctomb_l", func__wctomb_l },
@@ -785,6 +816,7 @@ const struct test winetest_testlist[] =
     { "ceil", func_ceil },
     { "strstr", func_strstr },
     { "iswupper", func_iswupper },
+    { "floor", func_floor },
     { "nearbyint", func_nearbyint },
     { "_mblen_l", func__mblen_l },
     { "iswalpha", func_iswalpha },
@@ -832,9 +864,14 @@ const struct test winetest_testlist[] =
     { "_wcsnicoll_l", func__wcsnicoll_l },
     { "gmtime32", func_gmtime32 },
     { "heap_alloc", func_heap_alloc },
+    { "heap_base", func_heap_base },
+    { "heap_handle_check", func_heap_handle_check },
+    { "heap_minimize", func_heap_minimize },
+    { "heap_walk", func_heap_walk },
     { "heap_resize", func_heap_resize },
     { "heap_aligned_alloc", func_heap_aligned_alloc },
     { "heap_aligned_realloc", func_heap_aligned_realloc },
+    { "heap_aligned_offset_realloc", func_heap_aligned_offset_realloc },
     { "ldexp_status", func_ldexp_status },
     { "bsearch", func_bsearch },
     { "wcsnset_s", func_wcsnset_s },
@@ -936,6 +973,9 @@ const struct test winetest_testlist[] =
     { "mbtowc", func_mbtowc },
     { "splitpath_s", func_splitpath_s },
     { "strcat_s", func_strcat_s },
+    { "strncnt_narrow", func_strncnt_narrow },
+    { "strncnt_wide", func_strncnt_wide },
+    { "strncnt_edges", func_strncnt_edges },
     { "strncat_s", func_strncat_s },
     { "wcstombs_s", func_wcstombs_s },
     { "sqrt", func_sqrt },
@@ -1087,6 +1127,8 @@ const struct test winetest_testlist[] =
     { "math_poly_log", func_math_poly_log },
     { "math_trig_internal", func_math_trig_internal },
     { "math_dint", func_math_dint },
+    { "complex_variants", func_complex_variants },
+    { "math_longdouble", func_math_longdouble },
     { "unexpected_handler", func_unexpected_handler },
     { "splitpath", func_splitpath },
     { "splitpath_invalid", func_splitpath_invalid },

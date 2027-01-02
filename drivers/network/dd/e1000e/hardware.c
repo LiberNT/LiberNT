@@ -2191,12 +2191,7 @@ E1000SetupLink(
     E1000_WRITE_REG(Adapter, E1000_REG_CTRL, CtrlValue);
 
     if (Adapter->IsIgc)
-    {
-        NDIS_STATUS Status = E1000IgcStartQueues(Adapter);
-
-        if (Status != NDIS_STATUS_SUCCESS)
-            return Status;
-    }
+        E1000IgcPrepareQueues(Adapter);
 
     /* Enable transmitter */
     TctlValue = E1000_READ_REG(Adapter, E1000_REG_TCTL) & ~(E1000_TCTL_CT_MASK | E1000_TCTL_COLD_MASK);
@@ -2219,6 +2214,14 @@ E1000SetupLink(
                 E1000_RCTL_BAM |         /* Accept broadcast */
                 (E1000_RCTL_BSIZE_2048 << E1000_RCTL_BSIZE_SHIFT);
     E1000_WRITE_REG(Adapter, E1000_REG_RCTL, RctlValue);
+
+    if (Adapter->IsIgc)
+    {
+        NDIS_STATUS Status = E1000IgcStartQueues(Adapter);
+
+        if (Status != NDIS_STATUS_SUCCESS)
+            return Status;
+    }
 
     if (Adapter->IsPchLan)
         E1000PchSetupLink(Adapter);

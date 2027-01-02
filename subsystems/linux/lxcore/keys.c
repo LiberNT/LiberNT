@@ -140,6 +140,7 @@ typedef struct _LX_KEY_AUTH
     PUCHAR Callout;
     ULONG CalloutLength;
     LX_KEY_CRED Cred;
+    struct _LX_KEY_AUTH *NextDead;
 } LX_KEY_AUTH, *PLX_KEY_AUTH;
 
 struct _LX_KEY
@@ -203,6 +204,7 @@ static RTL_RB_TREE LxKeyTree;
 static LIST_ENTRY LxKeyList;
 static LIST_ENTRY LxKeyNames;
 static LIST_ENTRY LxKeyDead;
+static PLX_KEY_AUTH LxKeyDeadAuths;
 static LIST_ENTRY LxKeyUsers;
 static LONG64 LxKeyNextGc = LX_KEY_PERMANENT;
 static LONG LxKeyMaxKeys = 200;
@@ -238,13 +240,24 @@ static
 VOID
 LxKeyRelease(VOID)
 {
+    PLX_KEY_AUTH Auth, Next;
+
     while (!IsListEmpty(&LxKeyDead))
     {
         PLX_KEY Key = CONTAINING_RECORD(RemoveHeadList(&LxKeyDead), LX_KEY, DeadLink);
 
         LxKeyDestroy(Key);
     }
+    Auth = LxKeyDeadAuths;
+    LxKeyDeadAuths = NULL;
     ExReleaseFastMutex(&LxKeyLock);
+
+    for (; Auth != NULL; Auth = Next)
+    {
+        Next = Auth->NextDead;
+        LxNsDereference(Auth->Cred.UserNs);
+        LxFree(Auth);
+    }
 }
 
 static
@@ -535,10 +548,9 @@ LxKeyAuthFree(
     LxKeyPut(Auth->Target);
     LxKeyPut(Auth->Dest);
     LxKeyCredReleaseRefs(&Auth->Cred);
-    if (Auth->Cred.UserNs != NULL)
-        LxNsDereference(Auth->Cred.UserNs);
     LxFree(Auth->Callout);
-    LxFree(Auth);
+    Auth->NextDead = LxKeyDeadAuths;
+    LxKeyDeadAuths = Auth;
 }
 
 static

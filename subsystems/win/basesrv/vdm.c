@@ -253,7 +253,12 @@ NTSTATUS BaseSrvCreatePairWaitHandles(PHANDLE ServerEvent, PHANDLE ClientEvent)
                                0,
                                DUPLICATE_SAME_ATTRIBUTES | DUPLICATE_SAME_ACCESS);
 
-    if (!NT_SUCCESS(Status)) NtClose(*ServerEvent);
+    if (!NT_SUCCESS(Status))
+    {
+        NtClose(*ServerEvent);
+        *ServerEvent = NULL;
+        *ClientEvent = NULL;
+    }
     return Status;
 }
 
@@ -603,6 +608,7 @@ CSR_API(BaseSrvCheckVDM)
     PRTL_CRITICAL_SECTION CriticalSection = NULL;
     PVDM_CONSOLE_RECORD ConsoleRecord = NULL;
     PVDM_DOS_RECORD DosRecord = NULL;
+    VDM_DOS_RECORD Task = { { NULL } };
     BOOLEAN NewConsoleRecord = FALSE;
     BOOLEAN NewDosRecord = FALSE;
 
@@ -626,6 +632,14 @@ CSR_API(BaseSrvCheckVDM)
                                      (PVOID*)&CheckVdmRequest->CurDirectory,
                                      CheckVdmRequest->CurDirectoryLen,
                                      sizeof(*CheckVdmRequest->CurDirectory))
+        || !CsrValidateMessageBuffer(ApiMessage,
+                                     (PVOID*)&CheckVdmRequest->Env,
+                                     CheckVdmRequest->EnvLen,
+                                     sizeof(*CheckVdmRequest->Env))
+        || !CsrValidateMessageBuffer(ApiMessage,
+                                     (PVOID*)&CheckVdmRequest->StartupInfo,
+                                     1,
+                                     sizeof(STARTUPINFOA))
         || !CsrValidateMessageBuffer(ApiMessage,
                                      (PVOID*)&CheckVdmRequest->Desktop,
                                      CheckVdmRequest->DesktopLen,
@@ -682,7 +696,7 @@ CSR_API(BaseSrvCheckVDM)
             NewConsoleRecord = TRUE;
         }
 
-        if (!NewConsoleRecord)
+        if (!NewConsoleRecord && !IsListEmpty(&ConsoleRecord->DosListHead))
         {
             /* Get the primary DOS record */
             DosRecord = (PVDM_DOS_RECORD)CONTAINING_RECORD(ConsoleRecord->DosListHead.Flink,
@@ -720,31 +734,37 @@ CSR_API(BaseSrvCheckVDM)
             NewDosRecord = TRUE;
         }
 
-        /* Initialize the DOS record */
-        DosRecord->State = VDM_NOT_READY;
-        DosRecord->ExitCode = 0;
+        /* A finished task is left alone until the new one is complete */
+        Task.State = VDM_NOT_READY;
 
-        /* Translate the input structure into a VDM command structure and set it in the DOS record */
-        if (!BaseSrvCopyCommand(CheckVdmRequest, DosRecord))
+        /* Translate the input structure into a VDM command structure */
+        if (!BaseSrvCopyCommand(CheckVdmRequest, &Task))
         {
             /* The only possibility is that an allocation failure occurred */
             Status = STATUS_NO_MEMORY;
             goto Cleanup;
         }
 
+        if (!NewConsoleRecord)
+        {
+            Status = BaseSrvCreatePairWaitHandles(&Task.ServerEvent, &Task.ClientEvent);
+            if (!NT_SUCCESS(Status)) goto Cleanup;
+
+            /* Return the client event handle */
+            CheckVdmRequest->WaitObjectForParent = Task.ClientEvent;
+        }
+
+        if (DosRecord->CommandInfo) BaseSrvFreeVDMInfo(DosRecord->CommandInfo);
+        DosRecord->State = Task.State;
+        DosRecord->ExitCode = Task.ExitCode;
+        DosRecord->ServerEvent = Task.ServerEvent;
+        DosRecord->ClientEvent = Task.ClientEvent;
+        DosRecord->CommandInfo = Task.CommandInfo;
+
         if (NewDosRecord)
         {
             /* Add the DOS record */
             InsertHeadList(&ConsoleRecord->DosListHead, &DosRecord->Entry);
-        }
-
-        if (!NewConsoleRecord)
-        {
-            Status = BaseSrvCreatePairWaitHandles(&DosRecord->ServerEvent, &DosRecord->ClientEvent);
-            if (!NT_SUCCESS(Status)) goto Cleanup;
-
-            /* Return the client event handle */
-            CheckVdmRequest->WaitObjectForParent = DosRecord->ClientEvent;
         }
 
         // FIXME: We may notify ONLY if ConsoleRecord->nReEntrancy is > 0
@@ -776,13 +796,13 @@ Cleanup:
     /* Check if it failed */
     if (!NT_SUCCESS(Status))
     {
+        BaseSrvDestroyPairWaitHandles(Task.ServerEvent, Task.ClientEvent);
+        if (Task.CommandInfo) BaseSrvFreeVDMInfo(Task.CommandInfo);
+
         /* Free the DOS record if it was allocated here */
         if (NewDosRecord)
         {
             ASSERT(DosRecord != NULL);
-
-            BaseSrvDestroyPairWaitHandles(DosRecord->ServerEvent,
-                                          DosRecord->ClientEvent);
 
             RtlFreeHeap(BaseSrvHeap, 0, DosRecord);
             DosRecord = NULL;
@@ -836,6 +856,12 @@ CSR_API(BaseSrvUpdateVDMEntry)
         }
 
         if (!NT_SUCCESS(Status)) goto Cleanup;
+
+        if (IsListEmpty(&ConsoleRecord->DosListHead))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+            goto Cleanup;
+        }
 
         /* Get the primary DOS record */
         DosRecord = (PVDM_DOS_RECORD)CONTAINING_RECORD(ConsoleRecord->DosListHead.Flink,
@@ -1399,6 +1425,7 @@ CSR_API(BaseSrvGetVDMCurDirs)
     NTSTATUS Status;
     PBASE_GETSET_VDM_CURDIRS VDMCurrentDirsRequest = &((PBASE_API_MESSAGE)ApiMessage)->Data.VDMCurrentDirsRequest;
     PVDM_CONSOLE_RECORD ConsoleRecord;
+    ULONG BufferLength = VDMCurrentDirsRequest->cchCurDirs;
 
     /* Validate the output buffer */
     if (!CsrValidateMessageBuffer(ApiMessage,
@@ -1420,7 +1447,7 @@ CSR_API(BaseSrvGetVDMCurDirs)
     VDMCurrentDirsRequest->cchCurDirs = ConsoleRecord->CurDirsLength;
 
     /* Check if the buffer is large enough */
-    if (VDMCurrentDirsRequest->cchCurDirs < ConsoleRecord->CurDirsLength)
+    if (BufferLength < ConsoleRecord->CurDirsLength)
     {
         Status = STATUS_BUFFER_TOO_SMALL;
         goto Cleanup;

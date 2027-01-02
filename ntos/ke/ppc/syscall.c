@@ -8,6 +8,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -107,7 +108,7 @@ KiPpcSystemServiceDispatch(_Inout_ PKTRAP_FRAME Frame)
     KeGetCurrentPrcb()->KeSystemCalls++;
     _enable();
 
-    if (((Service >> TABLE_OFFSET_BITS) == WIN32K_SERVICE_INDEX) && !KiPpcIsGuiThread(Thread) && KeServiceDescriptorTableShadow[WIN32K_SERVICE_INDEX].Base && PspW32ProcessCallout && PspW32ThreadCallout)
+    if (((Service >> TABLE_OFFSET_BITS) == WIN32K_SERVICE_INDEX) && !KiPpcIsGuiThread(Thread) && KeServiceDescriptorTableShadow[WIN32K_SERVICE_INDEX].Base && PsWin32CalloutsEstablished())
     {
         Status = PsConvertToGuiThread();
         /* The conversion moves the kernel stack with this frame on it. */

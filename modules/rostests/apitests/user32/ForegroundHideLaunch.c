@@ -9,6 +9,7 @@
 
 #define READY_EVENT L"ForegroundHideLaunchReady"
 #define QUIT_EVENT L"ForegroundHideLaunchQuit"
+#define BACK_EVENT L"ForegroundHideLaunchBack"
 
 static void PumpMessages(DWORD dwMilliseconds)
 {
@@ -27,10 +28,11 @@ static int RunBehind(DWORD dwLauncher)
 {
     HANDLE hReady = OpenEventW(EVENT_MODIFY_STATE, FALSE, READY_EVENT);
     HANDLE hQuit = OpenEventW(SYNCHRONIZE, FALSE, QUIT_EVENT);
+    HANDLE hBack = OpenEventW(EVENT_MODIFY_STATE, FALSE, BACK_EVENT);
     HWND hwnd;
     MSG msg;
 
-    if (!hReady || !hQuit)
+    if (!hReady || !hQuit || !hBack)
         return 2;
     hwnd = CreateWindowExW(0, L"STATIC", L"ForegroundHideLaunch behind", WS_OVERLAPPEDWINDOW, 150, 150, 300, 200, NULL,
                            NULL, GetModuleHandleW(NULL), NULL);
@@ -41,10 +43,12 @@ static int RunBehind(DWORD dwLauncher)
     PumpMessages(300);
     AllowSetForegroundWindow(dwLauncher);
     SetEvent(hReady);
-    while (WaitForSingleObject(hQuit, 300) == WAIT_TIMEOUT)
+    while (MsgWaitForMultipleObjects(1, &hQuit, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
     {
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&msg);
+        if (GetForegroundWindow() == hwnd)
+            SetEvent(hBack);
     }
     DestroyWindow(hwnd);
     return 0;
@@ -102,13 +106,14 @@ static void InjectKey(void)
 static void TestLaunch(BOOL bInput)
 {
     PROCESS_INFORMATION piBehind = { 0 }, piLaunched = { 0 };
-    HANDLE hReady, hQuit;
+    HANDLE hReady, hQuit, hBack;
     HWND hwndBehind, hwndDlg, hwndFore;
     char szTitle[64];
 
     winetest_push_context("%s", bInput ? "input" : "no input");
     hReady = CreateEventW(NULL, TRUE, FALSE, READY_EVENT);
     hQuit = CreateEventW(NULL, TRUE, FALSE, QUIT_EVENT);
+    hBack = CreateEventW(NULL, TRUE, FALSE, BACK_EVENT);
     ok(StartChild("behind", &piBehind), "CreateProcessA failed with %lu\n", GetLastError());
     ok_int(WaitForSingleObject(hReady, 10000), WAIT_OBJECT_0);
     hwndBehind = FindWindowW(L"STATIC", L"ForegroundHideLaunch behind");
@@ -128,8 +133,10 @@ static void TestLaunch(BOOL bInput)
         PumpMessages(200);
     }
 
+    ResetEvent(hBack);
     ShowWindow(hwndDlg, SW_HIDE);
-    PumpMessages(300);
+    while (MsgWaitForMultipleObjects(1, &hBack, FALSE, 10000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+        PumpMessages(0);
     hwndFore = GetForegroundWindow();
     szTitle[0] = 0;
     if (hwndFore)
@@ -146,6 +153,7 @@ static void TestLaunch(BOOL bInput)
     DestroyWindow(hwndDlg);
     CloseHandle(hReady);
     CloseHandle(hQuit);
+    CloseHandle(hBack);
     winetest_pop_context();
 }
 

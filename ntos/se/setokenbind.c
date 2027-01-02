@@ -389,7 +389,7 @@ SepOpenThreadToken(
     }
 
     Status = STATUS_SUCCESS;
-    if (CopyOnOpen)
+    if (CopyOnOpen || EffectiveOnly)
     {
         /* The thread keeps wearing its token; the caller gets a copy it cannot share */
         Status = SepCopyImpersonationToken(Worn,

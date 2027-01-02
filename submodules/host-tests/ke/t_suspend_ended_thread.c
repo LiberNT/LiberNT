@@ -111,10 +111,16 @@ NTSTATUS NTAPI ObCreateObject(KPROCESSOR_MODE ProbeMode, POBJECT_TYPE Type, POBJ
     return STATUS_SUCCESS;
 }
 
-NTSTATUS NTAPI ObInsertObject(PVOID Object, PACCESS_STATE AccessState, ACCESS_MASK Access, ULONG Bias,
-                              PVOID *NewObject, PHANDLE Handle)
+NTSTATUS NTAPI PspInsertNewObject(PVOID Object, POBJECT_TYPE Type, ACCESS_MASK Access, KPROCESSOR_MODE Mode,
+                                  PPSP_CREATOR_ACCESS Creator)
 {
-    (void)Object; (void)AccessState; (void)Access; (void)Bias; (void)NewObject;
+    (void)Object; (void)Type; (void)Access; (void)Mode; (void)Creator;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI PspOpenNewObject(PVOID Object, POBJECT_TYPE Type, PPSP_CREATOR_ACCESS Creator, PHANDLE Handle)
+{
+    (void)Object; (void)Type; (void)Creator;
     if (NoHandle) return STATUS_INSUFFICIENT_RESOURCES;
     *Handle = (HANDLE)(ULONG_PTR)4;
     return STATUS_SUCCESS;
@@ -187,7 +193,7 @@ static NTSTATUS Create(ULONG Flags)
     InitializeListHead(&Process.Pcb.ThreadListHead);
     Process.PicoCreated = TRUE;
     return PspCreateThread(&Handle, THREAD_ALL_ACCESS, NULL, NULL, &Process, NULL, &Context, NULL, NULL,
-                           Flags, NULL, NULL, NULL, NULL);
+                           Flags, NULL, NULL, NULL, NULL, NULL);
 }
 
 static VOID TestCreate(VOID)

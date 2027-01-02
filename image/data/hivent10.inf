@@ -3,3 +3,12 @@ Signature = "$ReactOS$"
 
 [AddReg]
 HKLM,"SYSTEM\CurrentControlSet\Control\Windows","CSDVersion",0x00010001,0x00000000
+
+HKLM,"SYSTEM\CurrentControlSet\Services\cdd","Description",0x00000000,"@%SystemRoot%\system32\cdd.dll,-102"
+HKLM,"SYSTEM\CurrentControlSet\Services\cdd","DisplayName",0x00000000,"@%SystemRoot%\system32\cdd.dll,-101"
+HKLM,"SYSTEM\CurrentControlSet\Services\cdd","ErrorControl",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\cdd","Group",0x00000000,"Video Init"
+HKLM,"SYSTEM\CurrentControlSet\Services\cdd","ImagePath",0x00020000,"\SystemRoot\System32\cdd.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\cdd","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\cdd","Tag",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\cdd","Type",0x00010001,0x00000001

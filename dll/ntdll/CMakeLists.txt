@@ -1,5 +1,7 @@
 
-spec2def(ntdll.dll def/ntdll.spec ADD_IMPORTLIB)
+include(${LIBERNT_SOURCE_DIR}/sdk/cmake/wow64guest.cmake)
+wow64_guest_spec(NTDLL_SPEC def/ntdll.spec)
+spec2def(ntdll.dll ${NTDLL_SPEC} ADD_IMPORTLIB)
 spec2def(ntdll_chpe.dll chpebridge.spec ADD_IMPORTLIB)
 
 # Link GCC stack protector lib
@@ -53,26 +55,49 @@ list(APPEND SOURCE
     alpc.c
     rtl/capability.c
     dbg/dbgui.c
-    ldr/ldrapi.c
+    ldr/dllname.c
+    ldr/ldrattach.c
+    ldr/ldrcall.c
     ldr/ldrchecksum.c
     ldr/ldrcfg.c
+    ldr/ldrcompat.c
+    ldr/ldrcookie.c
+    ldr/ldrcor.c
+    ldr/ldrdelay.c
+    ldr/ldrdll.c
     ldr/ldremul.c
+    ldr/ldrentry.c
     ldr/ldrfind.c
     ldr/ldrguard.c
     ldr/ldrimgidx.c
-    ldr/ldrinit.c
+    ldr/ldrload.c
+    ldr/ldrlock.c
+    ldr/ldrmap.c
+    ldr/ldrname.c
     ldr/ldrnotify.c
     ldr/ldrmui.c
+    ldr/ldroptions.c
+    ldr/ldrparams.c
     ldr/ldrpath.c
     ldr/ldrpe.c
+    ldr/ldrproc.c
+    ldr/ldrprocess.c
+    ldr/ldrquery.c
+    ldr/ldrrelease.c
     ldr/ldrddag.c
     ldr/ldrunload.c
-    ldr/ldrutils.c
+    ldr/ldrshim.c
+    ldr/ldrshimdata.c
+    ldr/ldrstart.c
+    ldr/ldrthread.c
+    ldr/ldrtls.c
+    ldr/ldrwow64.c
     ldr/verifier.c
     rtl/barrier.c
     rtl/exit.c
     rtl/mui.c
     rtl/nls.c
+    rtl/package.c
     rtl/placeholder.c
     rtl/reflect.c
     rtl/secmem.c
@@ -102,6 +127,7 @@ elseif(ARCH STREQUAL "amd64")
     list(APPEND ASM_SOURCE
         dispatch/amd64/dispatch.S
         compat/amd64/msys2.S)
+    list(APPEND SOURCE dispatch/amd64/callback.c)
 elseif(ARCH STREQUAL "arm")
     list(APPEND ASM_SOURCE dispatch/arm/dispatch.S)
 elseif(ARCH STREQUAL "arm64")

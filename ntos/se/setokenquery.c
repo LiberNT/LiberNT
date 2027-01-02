@@ -94,6 +94,7 @@ static const SEP_TOKEN_QUESTION SepTokenQuestions[] =
     {TokenChildProcessFlags, sizeof(ULONG), 0, TOKEN_ADJUST_DEFAULT},
     {TokenSingletonAttributes, sizeof(CLAIM_SECURITY_ATTRIBUTES_INFORMATION), TOKEN_QUERY, 0},
     {TokenIsAppSilo, sizeof(ULONG), TOKEN_QUERY, 0},
+    {TokenLoggingInformation, SEP_VARIES, TOKEN_QUERY, 0},
 };
 
 /* PRIVATE FUNCTIONS **********************************************************/
@@ -931,6 +932,58 @@ SepAnswerAboutToken(
         case TokenAccessInformation:
             return SepAnswerAccessInformation(Token, Buffer, Length, Placed, Needed);
 
+        case TokenLoggingInformation:
+        {
+            PTOKEN_LOGGING_INFORMATION Answer = Buffer;
+            ULONG GroupCount;
+            ULONG UserRoom;
+            ULONG GroupRoom;
+            PSID_AND_ATTRIBUTES Groups;
+            PUCHAR Bodies;
+
+            ASSERT(Token->UserAndGroupCount != 0);
+            GroupCount = Token->UserAndGroupCount - 1;
+            UserRoom = RtlLengthSid(Token->UserAndGroups[0].Sid);
+            GroupRoom = SepRoomForHolders(0, GroupCount, &Token->UserAndGroups[1]);
+            Room = (ULONG)sizeof(TOKEN_LOGGING_INFORMATION) + GroupRoom + UserRoom;
+            *Needed = Room;
+
+            if (Buffer == NULL || Length < Room) return STATUS_BUFFER_TOO_SMALL;
+
+            RtlZeroMemory(Buffer, Room);
+            Groups = (PSID_AND_ATTRIBUTES)(Answer + 1);
+            Bodies = (PUCHAR)(Groups + GroupCount);
+
+            RtlCopyMemory(Bodies, Token->UserAndGroups[0].Sid, UserRoom);
+            Answer->User.Sid = SepPlaced(Buffer, Placed, Bodies);
+            Answer->User.Attributes = Token->UserAndGroups[0].Attributes;
+            Bodies += UserRoom;
+
+            Bodies = SepAnswerWithHolders(Groups, GroupCount, &Token->UserAndGroups[1], Bodies, Buffer, Placed);
+            ASSERT(Bodies == (PUCHAR)Buffer + Room);
+
+            Answer->TokenType = Token->TokenType;
+            Answer->TokenElevation.TokenIsElevated = SeTokenIsAdmin(Token) ? 1 : 0;
+            /* TODO: a token is never one of a pair, so it stands on its own */
+            Answer->TokenElevationType = TokenElevationTypeDefault;
+            Answer->ImpersonationLevel = Token->ImpersonationLevel;
+            if (Token->IntegrityLevelIndex != MAXULONG)
+            {
+                PSID Label = Token->UserAndGroups[Token->IntegrityLevelIndex].Sid;
+
+                Answer->IntegrityLevel = *RtlSubAuthoritySid(Label, *RtlSubAuthorityCountSid(Label) - 1);
+            }
+            /* TODO: protected process trust levels are not kept in tokens, so no token has one */
+            Answer->TrustLevelSid = NULL;
+            Answer->SessionId = Token->SessionId;
+            Answer->AppContainerNumber = (Token->LowboxNumberEntry != NULL) ? Token->LowboxNumberEntry->LowboxNumber : 0;
+            Answer->AuthenticationId = Token->AuthenticationId;
+            Answer->GroupCount = GroupCount;
+            Answer->GroupsLength = GroupRoom;
+            Answer->Groups = (GroupCount != 0) ? SepPlaced(Buffer, Placed, Groups) : NULL;
+            break;
+        }
+
         default:
             return STATUS_INVALID_INFO_CLASS;
     }
@@ -1050,28 +1103,24 @@ SeTokenIsInert(
     return (Token->TokenFlags & TOKEN_SANDBOX_INERT) != 0;
 }
 
-/* Whether the token speaks for somebody who may administer the system */
+/*
+ * Whether the token speaks for somebody who may administer the system. The
+ * token of a package never does, nor that of a client who may only be
+ * identified, and a restricted token has to name the group on both its lists.
+ */
 BOOLEAN
 NTAPI
 SeTokenIsAdmin(
     _In_ PACCESS_TOKEN _Token)
 {
     PTOKEN Token = _Token;
-    ULONG i;
 
-    for (i = 0; i < Token->UserAndGroupCount; i++)
-    {
-        if (Token->UserAndGroups[i].Sid == NULL) continue;
-        if (!RtlEqualSid(Token->UserAndGroups[i].Sid, SeAliasAdminsSid)) continue;
+    if (Token->TokenFlags & TOKEN_LOWBOX) return FALSE;
+    if (Token->TokenType == TokenImpersonation && Token->ImpersonationLevel < SecurityImpersonation) return FALSE;
+    if (!SepSidInToken(Token, SeAliasAdminsSid)) return FALSE;
 
-        /* A holder that is only counted against grants nothing */
-        if (Token->UserAndGroups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY)
-            return FALSE;
-
-        return (Token->UserAndGroups[i].Attributes & SE_GROUP_ENABLED) != 0;
-    }
-
-    return FALSE;
+    return !SeTokenIsRestricted(Token) ||
+           SepSidInTokenEx(Token, NULL, SeAliasAdminsSid, FALSE, SEP_SID_SET_RESTRICTED);
 }
 
 NTSTATUS
@@ -1118,29 +1167,21 @@ SeGetTokenControlInformation(
     SepReleaseTokenLock(Token);
 }
 
-/*
- * Reads one thing out of a token into room the kernel takes for the caller,
- * which is how a driver asks without having to measure first.
- */
-NTSTATUS
-NTAPI
-SeQueryInformationToken(
-    _In_ PACCESS_TOKEN Token,
-    _In_ TOKEN_INFORMATION_CLASS TokenInformationClass,
-    _Outptr_result_buffer_(_Inexpressible_(token-dependent)) PVOID *TokenInformation)
+/* How SeQueryInformationToken hands each class back: in pool, or the value itself where the pointer would go */
+typedef enum _SEP_KERNEL_ANSWER
 {
-    PTOKEN Real = Token;
-    PVOID Answer;
-    ULONG Needed = 0;
-    NTSTATUS Status;
-    PSID Label;
+    SepKernelAnswerRefused,
+    SepKernelAnswerPool,
+    SepKernelAnswerByte,
+    SepKernelAnswerUlong
+} SEP_KERNEL_ANSWER;
 
-    PAGED_CODE();
-
-    *TokenInformation = NULL;
-
-    /* A driver may ask for fewer things than the system call answers */
-    switch (TokenInformationClass)
+static
+SEP_KERNEL_ANSWER
+SepKernelAnswerForm(
+    _In_ TOKEN_INFORMATION_CLASS Class)
+{
+    switch (Class)
     {
         case TokenUser:
         case TokenGroups:
@@ -1150,16 +1191,77 @@ SeQueryInformationToken(
         case TokenDefaultDacl:
         case TokenSource:
         case TokenType:
-        case TokenImpersonationLevel:
         case TokenStatistics:
-        case TokenSessionId:
         case TokenGroupsAndPrivileges:
-        case TokenIntegrityLevel:
+        case TokenElevationType:
+        case TokenElevation:
         case TokenAccessInformation:
-            break;
+        case TokenCapabilities:
+        case TokenAppContainerSid:
+        case TokenUserClaimAttributes:
+        case TokenDeviceClaimAttributes:
+        case TokenDeviceGroups:
+        case TokenProcessTrustLevel:
+        case TokenBnoIsolation:
+        case TokenLoggingInformation:
+            return SepKernelAnswerPool;
+
+        case TokenHasRestrictions:
+        case TokenIsSandboxed:
+            return SepKernelAnswerByte;
+
+        case TokenSessionId:
+        case TokenVirtualizationAllowed:
+        case TokenVirtualizationEnabled:
+        case TokenIntegrityLevel:
+        case TokenUIAccess:
+        case TokenIsAppContainer:
+        case TokenAppContainerNumber:
+        case TokenPrivateNameSpace:
+        case TokenIsLessPrivilegedAppContainer:
+        case TokenIsAppSilo:
+        case TokenLearningMode:
+            return SepKernelAnswerUlong;
 
         default:
-            return STATUS_INVALID_INFO_CLASS;
+            return SepKernelAnswerRefused;
+    }
+}
+
+/*
+ * Reads one thing out of a token into room the kernel takes for the caller,
+ * which is how a driver asks without having to measure first. A flag or a
+ * number comes back in place of the pointer, as wide as the class says.
+ */
+NTSTATUS
+NTAPI
+SeQueryInformationToken(
+    _In_ PACCESS_TOKEN Token,
+    _In_ TOKEN_INFORMATION_CLASS TokenInformationClass,
+    _Outptr_result_buffer_(_Inexpressible_(token-dependent)) PVOID *TokenInformation)
+{
+    SEP_KERNEL_ANSWER Form;
+    PTOKEN Real = Token;
+    PVOID Answer;
+    ULONG Needed = 0;
+    ULONG Value;
+    NTSTATUS Status;
+    PSID Label;
+
+    PAGED_CODE();
+    ASSERT(Token != NULL);
+    ASSERT(TokenInformation != NULL);
+
+    Form = SepKernelAnswerForm(TokenInformationClass);
+    if (Form == SepKernelAnswerRefused)
+        return STATUS_INVALID_INFO_CLASS;
+
+    /* The system call does not answer these */
+    if (TokenInformationClass == TokenIsLessPrivilegedAppContainer || TokenInformationClass == TokenLearningMode)
+    {
+        /* TODO: an app container token's less privileged and learning mode markers are not kept, so every token answers no */
+        *(PULONG)TokenInformation = 0;
+        return STATUS_SUCCESS;
     }
 
     SepAcquireTokenLockShared(Real);
@@ -1170,11 +1272,13 @@ SeQueryInformationToken(
                                  0,
                                  0,
                                  &Needed);
-    if (Status != STATUS_BUFFER_TOO_SMALL && !NT_SUCCESS(Status))
+    if (Status != STATUS_BUFFER_TOO_SMALL && Status != STATUS_INFO_LENGTH_MISMATCH)
     {
+        ASSERT(!NT_SUCCESS(Status));
         SepReleaseTokenLock(Real);
         return Status;
     }
+    ASSERT(Needed != 0);
 
     Answer = ExAllocatePoolWithTag(PagedPool, Needed, TAG_SE);
     if (Answer == NULL)
@@ -1198,23 +1302,33 @@ SeQueryInformationToken(
         return Status;
     }
 
-    /* The session and the integrity level are handed back as the value itself, in place of the pointer */
-    if (TokenInformationClass == TokenSessionId)
+    if (Form == SepKernelAnswerPool)
     {
-        *TokenInformation = UlongToPtr(*(PULONG)Answer);
-        ExFreePoolWithTag(Answer, TAG_SE);
+        *TokenInformation = Answer;
         return STATUS_SUCCESS;
     }
 
     if (TokenInformationClass == TokenIntegrityLevel)
     {
         Label = ((PTOKEN_MANDATORY_LABEL)Answer)->Label.Sid;
-        *TokenInformation = UlongToPtr(*RtlSubAuthoritySid(Label, *RtlSubAuthorityCountSid(Label) - 1));
-        ExFreePoolWithTag(Answer, TAG_SE);
-        return STATUS_SUCCESS;
+        Value = *RtlSubAuthoritySid(Label, *RtlSubAuthorityCountSid(Label) - 1);
     }
+    else if (Needed == sizeof(BOOLEAN))
+    {
+        ASSERT(Form == SepKernelAnswerByte);
+        Value = *(PBOOLEAN)Answer;
+    }
+    else
+    {
+        ASSERT(Needed == sizeof(ULONG));
+        Value = *(PULONG)Answer;
+    }
+    ExFreePoolWithTag(Answer, TAG_SE);
 
-    *TokenInformation = Answer;
+    if (Form == SepKernelAnswerByte)
+        *(PUCHAR)TokenInformation = (UCHAR)Value;
+    else
+        *(PULONG)TokenInformation = Value;
     return STATUS_SUCCESS;
 }
 
@@ -1239,6 +1353,10 @@ NtQueryInformationToken(
     NTSTATUS Status;
 
     PAGED_CODE();
+
+    /* The logging form is answered to the kernel only */
+    if (TokenInformationClass == TokenLoggingInformation)
+        return STATUS_INVALID_INFO_CLASS;
 
     Question = SepFindTokenQuestion(TokenInformationClass);
     if (Question == NULL || Question->ToAsk == 0)
