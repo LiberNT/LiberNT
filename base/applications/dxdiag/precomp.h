@@ -170,6 +170,15 @@ typedef struct
 BOOL CollectDriverFiles(HSPFILEQ hQueue, PDRIVER_FILES Files);
 VOID FreeDriverFiles(PDRIVER_FILES Files);
 
+typedef struct
+{
+    BOOL Xml;
+    WCHAR Path[MAX_PATH];
+} REPORT_OPTIONS, *PREPORT_OPTIONS;
+
+BOOL ParseReportCommandLine(PCWSTR CommandLine, PREPORT_OPTIONS Options);
+BOOL SaveReport(PDXDIAG_CONTEXT pContext, const REPORT_OPTIONS *Options);
+
 BOOL FormatFeatureLevels(UINT MaxLevel, PWSTR Text, SIZE_T Count);
 BOOL FormatDriverModel(UINT Version, PWSTR Text, SIZE_T Count);
 BOOL QueryDisplayFeatureLevel(PCWSTR DisplayName, PUINT MaxLevel);

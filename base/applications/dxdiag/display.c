@@ -176,6 +176,8 @@ InitializeDialog(HWND hwndDlg, PDISPLAY_DEVICEW pDispDevice)
     D3DADAPTER_IDENTIFIER9 Identifier;
     HRESULT hResult;
 
+    SendDlgItemMessageW(hwndDlg, IDC_STATIC_ADAPTER_ID, WM_SETTEXT, 0, (LPARAM)pDispDevice->DeviceString);
+
     szText[0] = L'\0';
 
     /* fix wine */

@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include "precomp.h"
+#include <winver.h>
 
 #define SYSTEM_DIR L"C:\\Windows\\system32"
 #define MANY_FILES 300
@@ -14,6 +15,42 @@
 static BOOL QueueFile(HSPFILEQ hQueue, PCWSTR Directory, PCWSTR Name)
 {
     return SetupQueueCopyW(hQueue, L"C:\\source", NULL, Name, NULL, NULL, Directory, NULL, 0);
+}
+
+static void CheckVersion(void)
+{
+    WCHAR Path[MAX_PATH], Block[64], Version[100];
+    PWORD Translation;
+    PWSTR Text = NULL;
+    PVOID Info;
+    SIZE_T Length;
+    BOOL Result;
+    UINT Size;
+
+    GetSystemDirectoryW(Path, ARRAYSIZE(Path));
+    StringCchCatW(Path, ARRAYSIZE(Path), L"\\kernel32.dll");
+    Size = GetFileVersionInfoSizeW(Path, NULL);
+    Info = HeapAlloc(GetProcessHeap(), 0, Size);
+    if (GetFileVersionInfoW(Path, 0, Size, Info) &&
+        VerQueryValueW(Info, L"\\VarFileInfo\\Translation", (PVOID *)&Translation, &Size))
+    {
+        StringCchPrintfW(Block, ARRAYSIZE(Block), L"\\StringFileInfo\\%04x%04x\\FileVersion", Translation[0],
+                         Translation[1]);
+        VerQueryValueW(Info, Block, (PVOID *)&Text, &Size);
+    }
+    ok(Text != NULL, "%S has no version\n", Path);
+    if (Text)
+    {
+        Length = wcscspn(Text, L" ");
+        Result = GetFileVersion(Path, Version, ARRAYSIZE(Version));
+        ok(Result, "GetFileVersion failed\n");
+        if (Result)
+        {
+            ok(!wcsncmp(Version, Text, Length) && Version[Length] == L' ',
+               "version '%S', expected the start of '%S'\n", Version, Text);
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, Info);
 }
 
 START_TEST(DriverFiles)
@@ -24,6 +61,7 @@ START_TEST(DriverFiles)
     SIZE_T Expected = 0;
     UINT i;
 
+    CheckVersion();
     hQueue = SetupOpenFileQueue();
     ok(hQueue != INVALID_HANDLE_VALUE, "SetupOpenFileQueue failed: %lu\n", GetLastError());
     if (hQueue == INVALID_HANDLE_VALUE)
@@ -54,8 +92,10 @@ START_TEST(DriverFiles)
     ok(CollectDriverFiles(hQueue, &Files), "no file listed\n");
     ok(Files.Length == Expected, "length %Iu, expected %Iu\n", (size_t)Files.Length, (size_t)Expected);
     ok(Files.Text && Files.Text[Files.Length] == UNICODE_NULL, "list not terminated\n");
-    ok(Files.Text && !wcsncmp(Files.Text, L"file000.dll,file001.dll,", 24), "list starts %S\n", Files.Text ? Files.Text : L"");
-    ok(Files.Text && !wcscmp(Files.Text + Files.Length - 11, L"file299.dll"), "list ends %S\n", Files.Text ? Files.Text + Files.Length - 11 : L"");
+    ok(Files.Text && !wcsncmp(Files.Text, L"file000.dll,file001.dll,", 24),
+       "list starts %S\n", Files.Text ? Files.Text : L"");
+    ok(Files.Text && !wcscmp(Files.Text + Files.Length - 11, L"file299.dll"),
+       "list ends %S\n", Files.Text ? Files.Text + Files.Length - 11 : L"");
     FreeDriverFiles(&Files);
     SetupCloseFileQueue(hQueue);
 }
