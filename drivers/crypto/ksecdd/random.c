@@ -269,7 +269,7 @@ KsecReadMachineSpecificCounters(
         *MachineSpecificCounters = TimeBase;
     }
 #else
-    #error Implement me!
+    *MachineSpecificCounters = (ULONG)ReadTimeStampCounter();
 #endif
 }
 
