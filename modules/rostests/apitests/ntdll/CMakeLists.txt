@@ -50,7 +50,6 @@ add_dependencies(ntdll_crt_test_lib psdk)
 set(ALPC_SOURCE
     AlpcCompletionList.c
     AlpcMessageAttribute.c
-    GrowFunctionTable.c
     NtAlpcCallback.c
     NtAlpcConnectMatrix.c
     NtAlpcImpersonateConnection.c
@@ -403,6 +402,7 @@ list(APPEND SOURCE
     RtlImageHeaders.c
     LdrVerifyImageMatchesChecksum.c
     RtlFunctionTables.c
+    GrowFunctionTable.c
     RtlRaiseException.c
     RtlVectoredHandlers.c
     RtlCriticalSectionState.c
