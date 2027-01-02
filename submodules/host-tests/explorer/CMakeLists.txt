@@ -30,6 +30,7 @@ host_c_test(NAME windows_storage.link_lengths SOURCE t_link_lengths.cpp
 host_c_test(NAME windows_storage.drive_enum SOURCE t_drive_enum.cpp ${shell} OPTIONS -fno-access-control)
 host_c_test(NAME windows_storage.pidl_oom SOURCE t_pidl_oom.c COMPONENT shell32
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/wine ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32)
+host_c_test(NAME shell32.about_memory SOURCE t_about_memory.c COMPONENT shell32)
 host_c_test(NAME shell32.format_enum SOURCE t_format_enum.cpp ${shell})
 host_c_test(NAME shell32.findcomputer_activation SOURCE t_shellfind.cpp ${shell})
 

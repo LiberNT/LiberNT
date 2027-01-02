@@ -2410,13 +2410,15 @@ static INT_PTR CALLBACK AboutDlgProc( HWND hWnd, UINT msg, WPARAM wParam, LPARAM
                 MemStat.dwLength = sizeof(MemStat);
                 if (GlobalMemoryStatusEx(&MemStat))
                 {
-                    WCHAR szBuf[12];
+                    WCHAR szBuf[ARRAY_SIZE(L"16383...99 PB")];
 
                     if (MemStat.ullTotalPhys > 1024 * 1024 * 1024)
                     {
                         double dTotalPhys;
                         WCHAR szDecimalSeparator[4];
                         WCHAR szUnits[3];
+                        UCHAR uDecimals;
+                        UINT uIntegral;
 
                         // We're dealing with GBs or more
                         MemStat.ullTotalPhys /= 1024 * 1024;
@@ -2447,19 +2449,17 @@ static INT_PTR CALLBACK AboutDlgProc( HWND hWnd, UINT msg, WPARAM wParam, LPARAM
                         }
 
                         // We need the decimal point of the current locale to display the RAM size correctly
-                        if (GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SDECIMAL,
-                            szDecimalSeparator,
-                            ARRAY_SIZE(szDecimalSeparator)) > 0)
+                        if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SDECIMAL,
+                                            szDecimalSeparator, ARRAY_SIZE(szDecimalSeparator)))
                         {
-                            UCHAR uDecimals;
-                            UINT uIntegral;
-
-                            uIntegral = (UINT)dTotalPhys;
-                            uDecimals = (UCHAR)((UINT)(dTotalPhys * 100) - uIntegral * 100);
-
-                            // Display the RAM size with 2 decimals
-                            swprintf(szBuf, _countof(szBuf), L"%u%s%02u %s", uIntegral, szDecimalSeparator, uDecimals, szUnits);
+                            wcscpy(szDecimalSeparator, L".");
                         }
+
+                        uIntegral = (UINT)dTotalPhys;
+                        uDecimals = (UCHAR)((UINT)(dTotalPhys * 100) - uIntegral * 100);
+
+                        // Display the RAM size with 2 decimals
+                        swprintf(szBuf, _countof(szBuf), L"%u%s%02u %s", uIntegral, szDecimalSeparator, uDecimals, szUnits);
                     }
                     else
                     {
