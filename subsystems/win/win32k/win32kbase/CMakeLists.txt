@@ -51,12 +51,7 @@ target_compile_definitions(win32kbase PRIVATE
 
 # The loops over pixels need the vectorizer in every build type
 if(NOT MSVC)
-    set(pixel_options -O2)
-    # Checked accesses of a pixel loop keep it from being vectorized
-    if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
-        list(APPEND pixel_options -fno-sanitize=local-bounds)
-    endif()
-    set_source_files_properties(eng/engblt.c eng/engpal.c eng/engsurf.c PROPERTIES COMPILE_OPTIONS "${pixel_options}")
+    set_source_files_properties(eng/engblt.c eng/engpal.c eng/engsurf.c PROPERTIES COMPILE_OPTIONS -O2)
 endif()
 
 set_module_type(win32kbase kernelmodedriver)

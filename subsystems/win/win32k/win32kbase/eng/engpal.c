@@ -390,7 +390,7 @@ W32kInitChannelPath(
     Path->KeptMask = Path->Kept && To != 0 ? Source & ~((1UL << (Path->Down + From - To)) - 1) : 0;
 }
 
-W32K_PIXEL_LOOP
+W32K_PIXEL_STEP
 FORCEINLINE
 ULONG
 W32kMoveChannel(

@@ -209,8 +209,10 @@ columns. Smooth text works out a mixture of text color and background once for
 each background color it meets.
 
 The files with these loops are built with `-O2` in every build type, and the
-loops themselves without the undefined behavior checks (`W32K_PIXEL_LOOP`),
-which would keep them from being vectorized.
+loops themselves without the undefined behavior and bounds checks, which would
+keep them from being vectorized. Such a loop is a function of its own
+(`W32K_PIXEL_LOOP`), so the code around it keeps its checks; a helper that works
+on one pixel inside a loop is a `W32K_PIXEL_STEP`.
 
 ### Display
 

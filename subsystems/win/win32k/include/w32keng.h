@@ -287,10 +287,12 @@ W32KBASEAPI ULONG NTAPI W32kEngBitsPerPixel(_In_ ULONG Format);
 W32KBASEAPI ULONG NTAPI W32kEngStride(_In_ ULONG Format, _In_ LONG Width);
 W32KBASEAPI ULONG NTAPI W32kEngGetPixel(_In_ SURFOBJ *Surface, _In_ LONG X, _In_ LONG Y);
 W32KBASEAPI VOID NTAPI W32kEngPutPixel(_In_ SURFOBJ *Surface, _In_ LONG X, _In_ LONG Y, _In_ ULONG Color);
-/* A loop over pixels: the undefined behavior checks of a debug build would keep it from being vectorized */
+/* A loop over pixels: the checks of a debug build would keep it from being vectorized. It stays a function of its own, because its caller keeps them. */
 #if defined(__clang__) || defined(__GNUC__)
-#define W32K_PIXEL_LOOP __attribute__((no_sanitize("undefined")))
+#define W32K_PIXEL_STEP __attribute__((no_sanitize("undefined", "bounds")))
+#define W32K_PIXEL_LOOP __attribute__((noinline)) W32K_PIXEL_STEP
 #else
+#define W32K_PIXEL_STEP
 #define W32K_PIXEL_LOOP
 #endif
 

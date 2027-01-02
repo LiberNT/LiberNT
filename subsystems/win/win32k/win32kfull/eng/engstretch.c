@@ -875,7 +875,7 @@ W32kBlendPixel(
     return Result;
 }
 
-W32K_PIXEL_LOOP
+W32K_PIXEL_STEP
 static
 ULONG
 W32kDividePair(
@@ -886,7 +886,7 @@ W32kDividePair(
     return ((Value + 0x00010001 + ((Value >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
 }
 
-W32K_PIXEL_LOOP
+W32K_PIXEL_STEP
 static
 ULONG
 W32kBlendPair(

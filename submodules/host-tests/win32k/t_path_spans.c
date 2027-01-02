@@ -77,7 +77,7 @@ static VOID TestPolygon(ULONG Points, LONG Grid, BOOLEAN Winding)
     Brush.BrushObj.iSolidColor = 0x5A;
     InitSurface(&Surface, BMF_8BPP, Bits, Width, Height, Width);
     for (Index = 0; Index < sizeof(Bits); Index++)
-        Bits[0][Index] = Expected[0][Index] = (UCHAR)NextRandom();
+        Bits[Index / Width][Index % Width] = Expected[Index / Width][Index % Width] = (UCHAR)NextRandom();
     for (Index = 0; Index < Points; Index++)
     {
         Edges[Index].X1 = (Below((Width + 60) * W32K_FIX_ONE) - 30 * W32K_FIX_ONE) / Grid * Grid;
