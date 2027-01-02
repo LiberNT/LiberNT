@@ -61,6 +61,91 @@ PackageFamilyNameFromId(
     return ERROR_SUCCESS;
 }
 
+NTSYSAPI ULONG NTAPI RtlIsDosDeviceName_U(_In_ PCWSTR Path);
+
+static
+PCWSTR
+SkipPackageNameField(PCWSTR Field, UINT32 Minimum, UINT32 Maximum)
+{
+    static const WCHAR Allowed[] = L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-";
+    WCHAR Stem[51];
+    SIZE_T Length = wcsspn(Field, Allowed);
+
+    if (Length < Minimum || Length > Maximum || Length >= ARRAYSIZE(Stem) || Field[Length] != L'_')
+        return NULL;
+    if (Length)
+    {
+        SIZE_T Index;
+
+        for (Index = 0; Index < Length && Field[Index] != L'.'; ++Index)
+            Stem[Index] = Field[Index];
+        Stem[Index] = 0;
+        if (Field[Length - 1] == L'.' || RtlIsDosDeviceName_U(Stem))
+            return NULL;
+    }
+    return Field + Length + 1;
+}
+
+static
+BOOL
+IsValidStagedPackageName(PCWSTR FullName)
+{
+    static const PCWSTR Architectures[] =
+    {
+        L"x86_", L"x64_", L"arm_", L"arm64_", L"neutral_", L"x86a64_", L"unknown_"
+    };
+    static const WCHAR PublisherChars[] = L"0123456789abcdefghjkmnpqrstvwxyzABCDEFGHJKMNPQRSTVWXYZ";
+    PCWSTR Field = SkipPackageNameField(FullName, 3, 50);
+    UINT32 Index;
+
+    if (!Field)
+        return FALSE;
+
+    for (Index = 0; Index < 4; ++Index)
+    {
+        UINT32 Value = 0, Digits = 0;
+
+        while (*Field >= L'0' && *Field <= L'9')
+        {
+            if (++Digits > 5)
+                return FALSE;
+            Value = Value * 10 + (*Field++ - L'0');
+        }
+        if (Value > 65535 || *Field != (Index == 3 ? L'_' : L'.'))
+            return FALSE;
+        ++Field;
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(Architectures); ++Index)
+    {
+        SIZE_T Length = lstrlenW(Architectures[Index]);
+
+        if (!_wcsnicmp(Field, Architectures[Index], Length))
+        {
+            Field = SkipPackageNameField(Field + Length, 0, 30);
+            return Field && wcsspn(Field, PublisherChars) == PUBLISHER_ID_LENGTH &&
+                   !Field[PUBLISHER_ID_LENGTH];
+        }
+    }
+    return FALSE;
+}
+
+LONG
+WINAPI
+GetStagedPackagePathByFullName(
+    _In_ PCWSTR PackageFullName,
+    _Inout_ UINT32 *PathLength,
+    _Out_writes_opt_(*PathLength) PWSTR Path)
+{
+    if (!PackageFullName || !PathLength || (*PathLength && !Path))
+        return ERROR_INVALID_PARAMETER;
+    if (!*PackageFullName)
+        return ERROR_MORE_DATA;
+    if (!IsValidStagedPackageName(PackageFullName))
+        return ERROR_INVALID_PARAMETER;
+    return ERROR_NOT_FOUND;
+}
+
 LONG
 WINAPI
 OpenPackageInfoByFullName(
