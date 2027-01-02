@@ -16,8 +16,12 @@
 #define ADO_E_ILLEGAL_OPERATION ((HRESULT)0x800a0c93)
 #define ADO_E_OBJECT_CLOSED ((HRESULT)0x800a0e78)
 #define ADO_E_OBJECT_OPEN ((HRESULT)0x800a0e79)
+#define ADO_E_FEATURE_NOT_AVAILABLE ((HRESULT)0x800a0cb3)
+#define ADO_E_INVALID_CONNECTION ((HRESULT)0x800a0e7d)
+#define OLEDB_E_ERRORS_OCCURRED ((HRESULT)0x80040e21)
 #define OLEDB_S_ERROR_OCCURRED ((HRESULT)0x00040eda)
 
+static const CLSID CLSID_Command = {0x00000507, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 static const CLSID CLSID_Connection = {0x00000514, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 static const IID IID_Connection15 = {0x00000515, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
 static const IID IID__Connection = {0x00000550, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x6d, 0x2e, 0xa4}};
@@ -349,6 +353,18 @@ static const CLSID CLSID_ProbeProvider = {0x69d51182, 0x4fd3, 0x41a6, {0x91, 0xa
 static IDBInitialize MockInit;
 static IDBProperties MockProps;
 static IOpenRowset MockRowset;
+static IDBCreateCommand MockCreateCommand;
+static ICommandText MockCommand;
+static ICommandProperties MockCommandProperties;
+static BOOL EnableCommandProvider;
+static ULONG CreateCommandCalls;
+static LONG ProviderCommandRefs;
+static ULONG ProviderTimeoutCalls;
+static LONG ProviderTimeout;
+static BOOL RejectProviderTimeout;
+static ULONG SetCommandTextCalls, ExecuteCommandCalls;
+static PCWSTR ExpectedCommandText;
+static HRESULT ProviderExecuteResult;
 static IGetDataSource MockGetSource;
 static IPersist MockPersist;
 
@@ -358,6 +374,7 @@ static HRESULT mock_qi(REFIID iid, void **out)
     if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_IDBInitialize)) *out = &MockInit;
     else if (IsEqualIID(iid, &IID_IDBProperties)) *out = &MockProps;
     else if (IsEqualIID(iid, &IID_IOpenRowset)) *out = &MockRowset;
+    else if (EnableCommandProvider && IsEqualIID(iid, &IID_IDBCreateCommand)) *out = &MockCreateCommand;
     else if (IsEqualIID(iid, &IID_IGetDataSource)) *out = &MockGetSource;
     else if (IsEqualIID(iid, &IID_IPersist)) *out = &MockPersist;
     else return E_NOINTERFACE;
@@ -381,6 +398,7 @@ static ULONG WINAPI name##_release(type *iface) \
 MOCK_IUNKNOWN(init, IDBInitialize)
 MOCK_IUNKNOWN(props, IDBProperties)
 MOCK_IUNKNOWN(rowset, IOpenRowset)
+MOCK_IUNKNOWN(factory, IDBCreateCommand)
 MOCK_IUNKNOWN(source, IGetDataSource)
 MOCK_IUNKNOWN(persist, IPersist)
 
@@ -465,6 +483,134 @@ static HRESULT WINAPI persist_get(IPersist *iface, CLSID *id)
     return S_OK;
 }
 
+static HRESULT WINAPI command_qi(ICommandText *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_ICommand) || IsEqualIID(iid, &IID_ICommandText))
+        *out = &MockCommand;
+    else if (IsEqualIID(iid, &IID_ICommandProperties)) *out = &MockCommandProperties;
+    else return E_NOINTERFACE;
+    InterlockedIncrement(&ProviderCommandRefs);
+    return S_OK;
+}
+
+static ULONG WINAPI command_addref(ICommandText *iface)
+{
+    return InterlockedIncrement(&ProviderCommandRefs);
+}
+
+static ULONG WINAPI command_release(ICommandText *iface)
+{
+    return InterlockedDecrement(&ProviderCommandRefs);
+}
+
+static HRESULT WINAPI command_props_qi(ICommandProperties *iface, REFIID iid, void **out)
+{
+    return command_qi(&MockCommand, iid, out);
+}
+
+static ULONG WINAPI command_props_addref(ICommandProperties *iface)
+{
+    return command_addref(&MockCommand);
+}
+
+static ULONG WINAPI command_props_release(ICommandProperties *iface)
+{
+    return command_release(&MockCommand);
+}
+
+static HRESULT WINAPI factory_create(IDBCreateCommand *iface, IUnknown *outer, REFIID iid, IUnknown **out)
+{
+    ++CreateCommandCalls;
+    ok(outer == NULL, "Provider aggregation was requested\n");
+    ok(IsEqualIID(iid, &IID_ICommand), "CreateCommand requested %s\n", wine_dbgstr_guid(iid));
+    return command_qi(&MockCommand, iid, (void **)out);
+}
+
+static HRESULT WINAPI command_cancel(ICommandText *iface)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI command_execute(ICommandText *iface, IUnknown *outer, REFIID iid, DBPARAMS *params,
+                                    DBROWCOUNT *affected, IUnknown **rowset)
+{
+    ++ExecuteCommandCalls;
+    ok(!outer && !params, "Provider Execute received an outer object or parameters\n");
+    ok(IsEqualIID(iid, &IID_NULL), "Provider Execute requested %s\n", wine_dbgstr_guid(iid));
+    ok(affected && rowset, "Provider Execute omitted an output argument\n");
+    if (affected) *affected = 7;
+    if (rowset) *rowset = NULL;
+    return ProviderExecuteResult;
+}
+
+static HRESULT WINAPI command_get_session(ICommandText *iface, REFIID iid, IUnknown **out)
+{
+    return mock_qi(iid, (void **)out);
+}
+
+static HRESULT WINAPI command_get_text(ICommandText *iface, GUID *dialect, OLECHAR **text)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI command_set_text(ICommandText *iface, REFGUID dialect, const OLECHAR *text)
+{
+    static const GUID DefaultDialect = {0xc8b521fb, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+
+    ++SetCommandTextCalls;
+    ok(IsEqualGUID(dialect, &DefaultDialect), "SetCommandText dialect was %s\n", wine_dbgstr_guid(dialect));
+    ok(ExpectedCommandText ? text && !wcscmp(text, ExpectedCommandText) : !text,
+       "SetCommandText received %s, expected %s\n", wine_dbgstr_w(text), wine_dbgstr_w(ExpectedCommandText));
+    return S_OK;
+}
+
+static HRESULT WINAPI command_get_props(ICommandProperties *iface, ULONG count, const DBPROPIDSET ids[],
+                                       ULONG *out_count, DBPROPSET **sets)
+{
+    *out_count = 0;
+    *sets = NULL;
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI command_set_props(ICommandProperties *iface, ULONG count, DBPROPSET sets[])
+{
+    static const GUID RowsetProperties = {0xc8b522be, 0x5cf3, 0x11ce, {0xad, 0xe5, 0, 0xaa, 0, 0x44, 0x77, 0x3d}};
+    DBPROP *Property;
+
+    ok(count == 1, "Provider SetProperties got %lu sets\n", count);
+    if (count != 1)
+        return E_INVALIDARG;
+    ok(IsEqualGUID(&sets[0].guidPropertySet, &RowsetProperties), "Unexpected provider property set %s\n",
+       wine_dbgstr_guid(&sets[0].guidPropertySet));
+    ok(sets[0].cProperties == 1, "Provider SetProperties got %lu properties\n", sets[0].cProperties);
+    if (sets[0].cProperties != 1)
+        return E_INVALIDARG;
+    Property = sets[0].rgProperties;
+    ok(Property->dwPropertyID == DBPROP_COMMANDTIMEOUT && Property->dwOptions == DBPROPOPTIONS_OPTIONAL,
+       "Unexpected provider property %lu with options %lu\n", Property->dwPropertyID, Property->dwOptions);
+    ok(V_VT(&Property->vValue) == VT_I4, "Provider CommandTimeout had type %u\n", V_VT(&Property->vValue));
+    ProviderTimeout = V_I4(&Property->vValue);
+    ++ProviderTimeoutCalls;
+    if (RejectProviderTimeout)
+    {
+        Property->dwStatus = DBPROPSTATUS_NOTSUPPORTED;
+        return OLEDB_E_ERRORS_OCCURRED;
+    }
+    Property->dwStatus = DBPROPSTATUS_OK;
+    return S_OK;
+}
+
+static IDBCreateCommandVtbl factory_vtbl = {factory_qi, factory_addref, factory_release, factory_create};
+static ICommandTextVtbl command_vtbl = {command_qi, command_addref, command_release,
+                                        command_cancel, command_execute, command_get_session,
+                                        command_get_text, command_set_text};
+static ICommandPropertiesVtbl command_props_vtbl = {command_props_qi, command_props_addref,
+                                                   command_props_release, command_get_props, command_set_props};
+static IDBCreateCommand MockCreateCommand = {&factory_vtbl};
+static ICommandText MockCommand = {&command_vtbl};
+static ICommandProperties MockCommandProperties = {&command_props_vtbl};
+
 static IDBInitializeVtbl init_vtbl = {init_qi, init_addref, init_release, init_noop, init_noop};
 static IDBPropertiesVtbl props_vtbl = {props_qi, props_addref, props_release, props_get, props_info, props_set};
 static IOpenRowsetVtbl rowset_vtbl = {rowset_qi, rowset_addref, rowset_release, rowset_open};
@@ -477,14 +623,225 @@ static IGetDataSource MockGetSource = {&source_vtbl};
 static IPersist MockPersist = {&persist_vtbl};
 
 static void
+CheckCommandConnection(IDispatch *Command, WORD Flags, IDispatch *Input, IDispatch *ExpectedObject, HRESULT Expected)
+{
+    PWSTR Name = L"ActiveConnection";
+    VARIANT Arg = {0}, Result = {0};
+    EXCEPINFO Exception = {0};
+    DISPID Id, Put = DISPID_PROPERTYPUT;
+    DISPPARAMS Params = {0};
+    HRESULT hr;
+
+    if (Flags != DISPATCH_PROPERTYGET)
+    {
+        V_VT(&Arg) = VT_DISPATCH;
+        V_DISPATCH(&Arg) = Input;
+        Params = (DISPPARAMS){&Arg, &Put, 1, 1};
+    }
+    hr = IDispatch_GetIDsOfNames(Command, &IID_NULL, &Name, 1, LOCALE_USER_DEFAULT, &Id);
+    ok(hr == S_OK, "Looking up ActiveConnection returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IDispatch_Invoke(Command, Id, &IID_NULL, LOCALE_USER_DEFAULT, Flags, &Params, &Result, &Exception, NULL);
+    CheckPropertyResult(Name, hr, Expected, &Exception);
+    if (Flags == DISPATCH_PROPERTYGET)
+        ok(V_VT(&Result) == VT_DISPATCH && V_DISPATCH(&Result) == ExpectedObject,
+           "ActiveConnection returned an unexpected object or type %u\n", V_VT(&Result));
+    VariantClear(&Result);
+}
+
+static void
+ExecuteCommandWithoutRecords(IDispatch *Command, VARIANT *Affected, HRESULT Expected)
+{
+    enum { adCmdText = 1, adExecuteNoRecords = 128 };
+    PWSTR Name = L"Execute";
+    VARIANT Args[3] = {0};
+    DISPPARAMS Params = {Args, NULL, ARRAY_SIZE(Args), 0};
+    EXCEPINFO Exception = {0};
+    DISPID Id;
+    HRESULT hr;
+
+    V_VT(&Args[0]) = VT_I4;
+    V_I4(&Args[0]) = adCmdText | adExecuteNoRecords;
+    V_VT(&Args[1]) = VT_ERROR;
+    V_ERROR(&Args[1]) = DISP_E_PARAMNOTFOUND;
+    V_VT(&Args[2]) = VT_VARIANT | VT_BYREF;
+    V_VARIANTREF(&Args[2]) = Affected;
+    hr = IDispatch_GetIDsOfNames(Command, &IID_NULL, &Name, 1, LOCALE_USER_DEFAULT, &Id);
+    ok(hr == S_OK, "Finding Execute returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDispatch_Invoke(Command, Id, &IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_METHOD, &Params, NULL, &Exception, NULL);
+    CheckPropertyResult(Name, hr, Expected, &Exception);
+}
+
+static void
+CheckCommandProviderExecute(IDispatch *Command)
+{
+    static const HRESULT ProviderError = (HRESULT)0x80040e14;
+    VARIANT Affected = {0};
+    ULONG Created = CreateCommandCalls;
+
+    SetCommandTextCalls = ExecuteCommandCalls = 0;
+    ExpectedCommandText = NULL;
+    ProviderExecuteResult = S_OK;
+    ExecuteCommandWithoutRecords(Command, &Affected, S_OK);
+    ok(V_VT(&Affected) == VT_I4 && V_I4(&Affected) == 7, "Expected seven affected rows, got type %u value %ld\n",
+       V_VT(&Affected), V_I4(&Affected));
+
+    ExpectedCommandText = L"SELECT 1";
+    SetString(Command, L"CommandText", ExpectedCommandText, S_OK);
+    ExecuteCommandWithoutRecords(Command, &Affected, S_OK);
+    ok(V_VT(&Affected) == VT_I4 && V_I4(&Affected) == 7, "Expected seven affected rows, got type %u value %ld\n",
+       V_VT(&Affected), V_I4(&Affected));
+
+    V_I4(&Affected) = 42;
+    ProviderExecuteResult = ProviderError;
+    ExecuteCommandWithoutRecords(Command, &Affected, ProviderError);
+    ok(V_VT(&Affected) == VT_I4 && V_I4(&Affected) == 42, "Failed Execute changed the affected row count\n");
+    ok(SetCommandTextCalls == 2, "SetCommandText ran %lu times, expected twice\n", SetCommandTextCalls);
+    ok(ExecuteCommandCalls == 3, "Provider Execute ran %lu times, expected three\n", ExecuteCommandCalls);
+    ok(CreateCommandCalls == Created, "Execute created another provider command\n");
+
+    ProviderExecuteResult = S_OK;
+    ExpectedCommandText = NULL;
+    VariantClear(&Affected);
+}
+
+static void
+CheckCommandProvider(IDispatch *Connection)
+{
+    IDispatch *Command = NULL, *Closed = NULL;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_Command, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Command);
+    ok(hr == S_OK, "Creating a Command returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    CreateCommandCalls = ProviderTimeoutCalls = 0;
+    SetLong(Command, L"CommandTimeout", 19, S_OK);
+    ok(!ProviderTimeoutCalls, "A disconnected command called the provider\n");
+    CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, Connection, NULL, ADO_E_FEATURE_NOT_AVAILABLE);
+    CheckCommandConnection(Command, DISPATCH_PROPERTYPUT, Connection, NULL, ADO_E_FEATURE_NOT_AVAILABLE);
+    CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, NULL, S_OK);
+    ok(!CreateCommandCalls, "Unsupported provider created %lu commands\n", CreateCommandCalls);
+
+    EnableCommandProvider = TRUE;
+    CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, Connection, NULL, S_OK);
+    CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, Connection, S_OK);
+    ok(ProviderCommandRefs > 0, "Bound provider command was released\n");
+    ok(ProviderTimeoutCalls == 1 && ProviderTimeout == 19,
+       "First binding set timeout %ld across %lu calls\n", ProviderTimeout, ProviderTimeoutCalls);
+    RejectProviderTimeout = TRUE;
+    CheckCommandConnection(Command, DISPATCH_PROPERTYPUT, Connection, NULL, S_OK);
+    CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, Connection, S_OK);
+    ok(CreateCommandCalls == 2, "Supported provider created %lu commands\n", CreateCommandCalls);
+    ok(ProviderTimeoutCalls == 2 && ProviderTimeout == 19,
+       "Rebinding set timeout %ld across %lu calls\n", ProviderTimeout, ProviderTimeoutCalls);
+    SetLong(Command, L"CommandTimeout", 21, S_OK);
+    CheckLong(Command, L"CommandTimeout", 21);
+    ok(ProviderTimeoutCalls == 3 && ProviderTimeout == 21,
+       "Setting CommandTimeout set timeout %ld across %lu calls\n", ProviderTimeout, ProviderTimeoutCalls);
+    RejectProviderTimeout = FALSE;
+
+    hr = CoCreateInstance(&CLSID_Connection, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Closed);
+    ok(hr == S_OK, "Creating a closed Connection returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, Closed, NULL, ADO_E_INVALID_CONNECTION);
+        CheckCommandConnection(Command, DISPATCH_PROPERTYPUT, Closed, NULL, ADO_E_INVALID_CONNECTION);
+        CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, Connection, S_OK);
+        IDispatch_Release(Closed);
+    }
+    EnableCommandProvider = FALSE;
+    CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, Connection, NULL, ADO_E_FEATURE_NOT_AVAILABLE);
+    CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, NULL, S_OK);
+    ok(!ProviderCommandRefs, "Failed reassignment left %ld provider references\n", ProviderCommandRefs);
+
+    EnableCommandProvider = TRUE;
+    CheckCommandConnection(Command, DISPATCH_PROPERTYPUT, Connection, NULL, S_OK);
+    CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, Connection, S_OK);
+    ok(CreateCommandCalls == 3, "Supported provider created %lu commands after reassignment\n", CreateCommandCalls);
+    CheckCommandProviderExecute(Command);
+    CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, NULL, NULL, S_OK);
+    CheckCommandConnection(Command, DISPATCH_PROPERTYGET, NULL, NULL, S_OK);
+    ok(!ProviderCommandRefs, "Clearing the connection left %ld provider references\n", ProviderCommandRefs);
+
+    CheckCommandConnection(Command, DISPATCH_PROPERTYPUTREF, Connection, NULL, S_OK);
+    IDispatch_Release(Command);
+    ok(!ProviderCommandRefs, "Releasing the command left %ld provider references\n", ProviderCommandRefs);
+    EnableCommandProvider = FALSE;
+}
+
+static HRESULT
+CloseProbeConnection(IDispatch *Connection)
+{
+    PWSTR Name = L"Close";
+    DISPPARAMS Params = {0};
+    DISPID Id;
+    HRESULT hr;
+
+    hr = IDispatch_GetIDsOfNames(Connection, &IID_NULL, &Name, 1, LOCALE_USER_DEFAULT, &Id);
+    ok(hr == S_OK, "Finding Close returned %#lx\n", hr);
+    if (FAILED(hr))
+        return hr;
+    hr = IDispatch_Invoke(Connection, Id, &IID_NULL, LOCALE_USER_DEFAULT,
+                          DISPATCH_METHOD, &Params, NULL, NULL, NULL);
+    ok(hr == S_OK, "Closing the connection returned %#lx\n", hr);
+    return hr;
+}
+
+static void
+CheckCommandProviderClose(IDispatch *Connection, ProbeConstruction *Construction)
+{
+    IDispatch *Commands[2] = {0};
+    HRESULT hr;
+    UINT i;
+
+    EnableCommandProvider = TRUE;
+    for (i = 0; i < ARRAY_SIZE(Commands); ++i)
+    {
+        hr = CoCreateInstance(&CLSID_Command, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Commands[i]);
+        ok(hr == S_OK, "Creating command %u returned %#lx\n", i, hr);
+        if (Commands[i])
+            CheckCommandConnection(Commands[i], DISPATCH_PROPERTYPUTREF, Connection, NULL, S_OK);
+    }
+    if (SUCCEEDED(CloseProbeConnection(Connection)))
+    {
+        ok(!ProviderCommandRefs, "Closing the connection left %ld provider references\n", ProviderCommandRefs);
+        for (i = 0; i < ARRAY_SIZE(Commands); ++i)
+        {
+            if (Commands[i])
+                CheckCommandConnection(Commands[i], DISPATCH_PROPERTYGET, NULL, NULL, S_OK);
+        }
+        hr = Construction->lpVtbl->Wrap(Construction, (IUnknown *)&MockInit, (IUnknown *)&MockRowset);
+        ok(hr == S_OK, "Reopening the connection returned %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            for (i = 0; i < ARRAY_SIZE(Commands); ++i)
+            {
+                if (Commands[i])
+                    CheckCommandConnection(Commands[i], DISPATCH_PROPERTYGET, NULL, NULL, S_OK);
+            }
+            CloseProbeConnection(Connection);
+        }
+    }
+    for (i = 0; i < ARRAY_SIZE(Commands); ++i)
+    {
+        if (Commands[i])
+            IDispatch_Release(Commands[i]);
+    }
+    EnableCommandProvider = FALSE;
+}
+
+static void
 CheckOpenConfiguration(void)
 {
     IDispatch *Connection;
     ProbeConstruction *Construction;
     LONG Timeout, Mode;
-    DISPPARAMS Params = {0};
-    DISPID Id;
-    PWSTR Close = L"Close";
     HRESULT hr;
 
     hr = CoCreateInstance(&CLSID_Connection, NULL, CLSCTX_INPROC_SERVER, &IID_IDispatch, (void **)&Connection);
@@ -498,11 +855,14 @@ CheckOpenConfiguration(void)
     {
         hr = Construction->lpVtbl->Wrap(Construction, (IUnknown *)&MockInit, (IUnknown *)&MockRowset);
         ok(hr == S_OK, "Wrapping the local data source and session returned %#lx\n", hr);
-        Construction->lpVtbl->Release(Construction);
-    }
-    if (SUCCEEDED(hr))
-    {
+        if (FAILED(hr))
+        {
+            Construction->lpVtbl->Release(Construction);
+            IDispatch_Release(Connection);
+            return;
+        }
         CheckLong(Connection, L"State", 1);
+        CheckCommandProvider(Connection);
         if (ReadLong(Connection, L"ConnectionTimeout", &Timeout) && ReadLong(Connection, L"Mode", &Mode))
         {
             SetLong(Connection, L"ConnectionTimeout", Timeout != 11 ? 11 : 12, ADO_E_OBJECT_OPEN);
@@ -510,14 +870,8 @@ CheckOpenConfiguration(void)
             SetLong(Connection, L"Mode", Mode != 1 ? 1 : 2, ADO_E_OBJECT_OPEN);
             CheckLong(Connection, L"Mode", Mode);
         }
-        hr = IDispatch_GetIDsOfNames(Connection, &IID_NULL, &Close, 1, LOCALE_USER_DEFAULT, &Id);
-        ok(hr == S_OK, "Finding Close returned %#lx\n", hr);
-        if (SUCCEEDED(hr))
-        {
-            hr = IDispatch_Invoke(Connection, Id, &IID_NULL, LOCALE_USER_DEFAULT,
-                                  DISPATCH_METHOD, &Params, NULL, NULL, NULL);
-            ok(hr == S_OK, "Closing the connection returned %#lx\n", hr);
-        }
+        CheckCommandProviderClose(Connection, Construction);
+        Construction->lpVtbl->Release(Construction);
         CheckLong(Connection, L"State", 0);
         SetLong(Connection, L"ConnectionTimeout", 11, S_OK);
         CheckLong(Connection, L"ConnectionTimeout", 11);

@@ -8,6 +8,7 @@
 #include "precomp.h"
 #include "stream.h"
 #include <libernt/drivers/qosmark.h>
+#include <libernt/drivers/tcpsettings.h>
 
 NTSTATUS
 TCPAssociate(PCONNECTION_ENDPOINT Connection, PADDRESS_FILE File)
@@ -66,7 +67,7 @@ SetOption(PADDRESS_FILE File, PCONNECTION_ENDPOINT Connection, ULONG Option, PVO
     }
     if (Option == TCP_SOCKET_NODELAY)
         Length = sizeof(BOOLEAN);
-    else if (Option == TCP_SOCKET_KEEPALIVEVALS)
+    else if (Option == TCP_SET_PROBE_TIMES)
         Length = sizeof(Values);
     else
         Length = sizeof(ULONG);
@@ -83,7 +84,7 @@ SetOption(PADDRESS_FILE File, PCONNECTION_ENDPOINT Connection, ULONG Option, PVO
     Enabled = Values[0] != 0;
     switch (Option)
     {
-        case TCP_SOCKET_INITIAL_RTO:
+        case TCP_SET_INITIAL_RTO:
             if (!File || File->Protocol != IPPROTO_TCP || Size != sizeof(ULONG) || (Values[0] >> 16) > MAXUCHAR)
                 return TDI_INVALID_PARAMETER;
             File->InitialRto = Values[0];
@@ -98,26 +99,26 @@ SetOption(PADDRESS_FILE File, PCONNECTION_ENDPOINT Connection, ULONG Option, PVO
             File->PendingNoDelaySet = TRUE;
             File->PendingNoDelay = Enabled;
             break;
-        case TCP_SOCKET_KEEPALIVE:
-        case TCP_SOCKET_KEEPALIVEVALS:
+        case TCP_SET_PROBING:
+        case TCP_SET_PROBE_TIMES:
             if (!Deferred)
             {
                 NTSTATUS Status = TCPSetKeepAlive(Connection, Enabled);
 
-                if (!NT_SUCCESS(Status) || Option == TCP_SOCKET_KEEPALIVE)
+                if (!NT_SUCCESS(Status) || Option == TCP_SET_PROBING)
                     return Status;
                 return TCPSetKeepAliveValues(Connection, Values[1], Values[2]);
             }
             File->PendingKeepAliveSet = TRUE;
             File->PendingKeepAlive = Enabled;
-            if (Option == TCP_SOCKET_KEEPALIVEVALS)
+            if (Option == TCP_SET_PROBE_TIMES)
             {
                 File->PendingKeepAliveValuesSet = TRUE;
                 File->PendingKeepAliveTime = Values[1];
                 File->PendingKeepAliveInterval = Values[2];
             }
             break;
-        case TCP_SOCKET_KEEPALIVECOUNT:
+        case TCP_SET_PROBE_COUNT:
             if (!Deferred)
                 return TCPSetKeepAliveCount(Connection, Values[0]);
             File->PendingKeepAliveCountSet = TRUE;

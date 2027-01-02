@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     zh-HK resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine zh_TW.po translation
+ */
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_HONGKONG
+
+SYSMENU MENU
+{
+    MENUITEM "回復(&R)", 61728
+    MENUITEM "移動(&M)", 61456
+    MENUITEM "大小(&S)", 61440
+    MENUITEM "最小化(&N)", 61472
+    MENUITEM "最大化(&X)", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "關閉(&C)\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "回復(&R)", 61728
+    MENUITEM "移動(&M)", 61456
+    MENUITEM "大小(&S)", 61440
+    MENUITEM "最小化(&N)", 61472
+    MENUITEM "最大化(&X)", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "關閉(&C)\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "下一個(&T)\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "復原(&U)", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "剪下(&T)", WM_CUT
+        MENUITEM "複製(&C)", WM_COPY
+        MENUITEM "貼上(&P)", WM_PASTE
+        MENUITEM "刪除(&D)", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "全選(&A)", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "錯誤"
+    IDS_MDI_MOREWINDOWS "更多視窗(&M)..."
+    IDS_STRING_OK, "確定"
+    IDS_STRING_CANCEL, "取消"
+    IDS_STRING_ABORT, "中止(&A)"
+    IDS_STRING_RETRY, "重試(&R)"
+    IDS_STRING_IGNORE, "略過(&I)"
+    IDS_STRING_YES, "是(&Y)"
+    IDS_STRING_NO, "否(&N)"
+    IDS_STRING_CLOSE, "關閉(&C)"
+    IDS_STRING_HELP, "說明"
+    IDS_STRING_TRYAGAIN, "再試一次(&T)"
+    IDS_STRING_CONTINUE, "繼續(&C)"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "選擇視窗"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "確定", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "取消", IDCANCEL, 120, 100, 35, 14
+END

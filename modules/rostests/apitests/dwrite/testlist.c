@@ -9,6 +9,7 @@ extern void func_FamilySubstitute(void);
 extern void func_FontAxisMetadata(void);
 extern void func_FontFallbackLocale(void);
 extern void func_FontFallbackSource(void);
+extern void func_FontFamilySubstitution(void);
 extern void func_FontListOrder(void);
 extern void func_FontNameLength(void);
 extern void func_FontSetMatchingFonts(void);
@@ -20,6 +21,7 @@ extern void func_LayoutChanges(void);
 extern void func_LocaleLength(void);
 extern void func_RenderingModeTransform(void);
 extern void func_SystemFontFallback(void);
+extern void func_SystemFontList(void);
 extern void func_TrailingWhitespace(void);
 
 const struct test winetest_testlist[] =
@@ -32,6 +34,7 @@ const struct test winetest_testlist[] =
     { "FontAxisMetadata", func_FontAxisMetadata },
     { "FontFallbackLocale", func_FontFallbackLocale },
     { "FontFallbackSource", func_FontFallbackSource },
+    { "FontFamilySubstitution", func_FontFamilySubstitution },
     { "FontListOrder", func_FontListOrder },
     { "FontNameLength", func_FontNameLength },
     { "FontSetMatchingFonts", func_FontSetMatchingFonts },
@@ -43,6 +46,7 @@ const struct test winetest_testlist[] =
     { "LocaleLength", func_LocaleLength },
     { "RenderingModeTransform", func_RenderingModeTransform },
     { "SystemFontFallback", func_SystemFontFallback },
+    { "SystemFontList", func_SystemFontList },
     { "TrailingWhitespace", func_TrailingWhitespace },
 
     { 0, 0 }

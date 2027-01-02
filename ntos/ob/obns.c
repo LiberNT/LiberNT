@@ -163,7 +163,12 @@ ObpCheckBoundaryAccess(
     NTSTATUS Status = STATUS_SUCCESS;
 
     SeCaptureSubjectContext(&SubjectContext);
-    Token = SeQuerySubjectContextToken(&SubjectContext);
+    Token = SepQueryDecidingToken(&SubjectContext);
+    if (Token == NULL)
+    {
+        SeReleaseSubjectContext(&SubjectContext);
+        return STATUS_ACCESS_DENIED;
+    }
 
     for (Index = 0; Index < Descriptor->Items && NT_SUCCESS(Status); Index++)
     {

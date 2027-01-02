@@ -225,8 +225,6 @@ START_TEST(RemoteDisplayModeRemoval)
             SwDeviceClose(SwDevice);
             break;
         }
-        ok(GetMonitor(Result.InstanceId, Monitor, ARRAYSIZE(Monitor)), "%lu: the adapter has no monitor\n", Cycle);
-
         for (Change = 0; Change < MODE_CHANGES; Change++)
         {
             const ULONG *Mode = Modes[(Cycle + Change) % ARRAYSIZE(Modes)];
@@ -234,6 +232,9 @@ START_TEST(RemoteDisplayModeRemoval)
 
             ok(Status == STATUS_SUCCESS, "%lu.%lu: SET_MODE %lux%lu returned 0x%08lx\n",
                Cycle, Change, Mode[0], Mode[1], Status);
+            /* The first mode plugs the monitor in */
+            if (Change == 0)
+                ok(GetMonitor(Result.InstanceId, Monitor, ARRAYSIZE(Monitor)), "%lu: the adapter has no monitor\n", Cycle);
             Sleep((Change * 37) % 120);
         }
 

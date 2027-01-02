@@ -76,3 +76,9 @@ add_test(NAME buildsys.utf8_manifest_read
             -DCC=${CMAKE_C_COMPILER}
             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/utf8-manifest-read
             -P ${CMAKE_CURRENT_SOURCE_DIR}/utf8_manifest_read.cmake)
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME buildsys.depcheck_paths
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_depcheck_paths.py)
+endif()

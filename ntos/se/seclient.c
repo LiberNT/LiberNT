@@ -25,6 +25,7 @@ NTSTATUS
 SepCreateClientSecurity(
     _In_ PACCESS_TOKEN Token,
     _In_ SECURITY_IMPERSONATION_LEVEL ClientLevel,
+    _In_ BOOLEAN ClientEffectiveOnly,
     _In_ PSECURITY_QUALITY_OF_SERVICE ClientSecurityQos,
     _In_ BOOLEAN ServerIsRemote,
     _Out_ PSECURITY_CLIENT_CONTEXT ClientContext)
@@ -64,7 +65,7 @@ SepCreateClientSecurity(
         ClientContext->ClientToken = Token;
         ClientContext->DirectlyAccessClientToken = TRUE;
         ClientContext->DirectAccessEffectiveOnly =
-            ClientSecurityQos->EffectiveOnly;
+            ClientEffectiveOnly || ClientSecurityQos->EffectiveOnly;
 
         return STATUS_SUCCESS;
     }
@@ -92,7 +93,7 @@ SeCreateClientSecurity(
 {
     SECURITY_IMPERSONATION_LEVEL ClientLevel = SecurityAnonymous;
     BOOLEAN CopyOnOpen;
-    BOOLEAN EffectiveOnly;
+    BOOLEAN EffectiveOnly = FALSE;
     PACCESS_TOKEN Token;
     NTSTATUS Status;
 
@@ -111,6 +112,7 @@ SeCreateClientSecurity(
 
     Status = SepCreateClientSecurity(Token,
                                      ClientLevel,
+                                     EffectiveOnly,
                                      ClientSecurityQos,
                                      RemoteSession,
                                      ClientContext);
@@ -139,6 +141,7 @@ SeCreateClientSecurityFromSubjectContext(
 
     return SepCreateClientSecurity(Token,
                                    SubjectContext->ImpersonationLevel,
+                                   FALSE,
                                    ClientSecurityQos,
                                    ServerIsRemote,
                                    ClientContext);

@@ -28,6 +28,7 @@ list(APPEND SOURCE
     AddressStringErrors.c
     BadPointers.c
     ConnectMessages.c
+    OverlappedControls.c
     OverlappedIoctl.c
     SocketOptionValues.c
     ProtocolOptions.c
@@ -60,15 +61,18 @@ list(APPEND SOURCE
     getservbyport.c
     helpers.c
     loopback_pingpong.c
+    InterfaceList.c
     LoopbackRange.c
     memory.c
     ioctlsocket.c
+    LargeSend.c
     nonblocking.c
     nostartup.c
     open_osfhandle.c
     pollable_event.c
     recv.c
     SelectManySockets.c
+    SelectWritable.c
     SendAfterReset.c
     SendBuffers.c
     send.c

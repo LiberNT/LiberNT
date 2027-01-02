@@ -97,6 +97,17 @@ BasepFailure(
     return FALSE;
 }
 
+DWORD
+BaseTimeZoneId(
+    _In_ const TIME_ZONE_INFORMATION *Zone);
+
+BOOL
+BaseGetTimeZoneInformationForYear(
+    _In_ USHORT wYear,
+    _In_opt_ CONST DYNAMIC_TIME_ZONE_INFORMATION *pdtzi,
+    _Out_ LPTIME_ZONE_INFORMATION ptzi,
+    _In_ BOOL ForConversion);
+
 BOOLEAN
 WINAPI
 Basep8BitStringToDynamicUnicodeString(

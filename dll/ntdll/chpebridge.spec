@@ -11,8 +11,8 @@
 67 stdcall -version=0x600+ EtwEventUnregister(int64) ChpeEtwEventUnregister
 68 stdcall -version=0x600+ EtwEventWrite(int64 ptr long ptr) ChpeEtwEventWrite
 74 stdcall -version=0x600+ EtwEventWriteTransfer(int64 ptr ptr ptr long ptr) ChpeEtwEventWriteTransfer
-1922 cdecl __C_specific_handler(ptr long ptr ptr) ChpeCSpecificHandler
-2090 stdcall ChpeDispatchExceptionNative(ptr ptr)
+1928 cdecl __C_specific_handler(ptr long ptr ptr) ChpeCSpecificHandler
+2104 stdcall ChpeDispatchExceptionNative(ptr ptr)
 108 stdcall KiUserExceptionDispatcher(ptr ptr) ChpeKiUserExceptionDispatcher
 111 stdcall LdrAccessResource(ptr ptr ptr ptr) ChpeLdrAccessResource
 114 stdcall LdrAddRefDll(long ptr) ChpeLdrAddRefDll
@@ -57,10 +57,10 @@
 268 stdcall NtCreateKey(ptr long ptr long ptr long ptr) ChpeAutoNtCreateKey
 442 stdcall NtQueryInformationThread(long long ptr long ptr) ChpeAutoNtQueryInformationThread
 440 stdcall NtQueryInformationProcess(ptr long ptr long ptr) ChpeAutoNtQueryInformationProcess
-909 stdcall RtlFormatCurrentUserKeyPath(ptr) ChpeRtlFormatCurrentUserKeyPath
-920 stdcall RtlFreeUnicodeString(ptr) ChpeRtlFreeUnicodeString
+910 stdcall RtlFormatCurrentUserKeyPath(ptr) ChpeRtlFormatCurrentUserKeyPath
+921 stdcall RtlFreeUnicodeString(ptr) ChpeRtlFreeUnicodeString
 387 stdcall NtOpenKey(ptr long ptr) ChpeAutoNtOpenKey
-857 stdcall NtOpenKeyEx(ptr long ptr long) ChpeAutoNtOpenKeyEx
+858 stdcall NtOpenKeyEx(ptr long ptr long) ChpeAutoNtOpenKeyEx
 472 stdcall NtQueryValueKey(long ptr long ptr long ptr) ChpeAutoNtQueryValueKey
 572 stdcall NtSetValueKey(long ptr long long ptr long) ChpeAutoNtSetValueKey
 303 stdcall NtDeleteKey(long) ChpeAutoNtDeleteKey
@@ -74,7 +74,7 @@
 474 stdcall NtQueryVolumeInformationFile(long ptr ptr long long) ChpeAutoNtQueryVolumeInformationFile
 454 stdcall NtQueryObject(long long long long long) ChpeAutoNtQueryObject
 467 stdcall NtQuerySystemInformation(long ptr long ptr) ChpeAutoNtQuerySystemInformation
-958 stdcall RtlGetNativeSystemInformation(long ptr long ptr) ChpeRtlGetNativeSystemInformation
+960 stdcall RtlGetNativeSystemInformation(long ptr long ptr) ChpeRtlGetNativeSystemInformation
 473 stdcall NtQueryVirtualMemory(long ptr long ptr long ptr) ChpeAutoNtQueryVirtualMemory
 480 stdcall NtRaiseException(ptr ptr long) ChpeNtRaiseException
 482 stdcall NtReadFile(long long ptr ptr ptr ptr long ptr ptr) ChpeAutoNtReadFile
@@ -95,9 +95,9 @@
 660 stdcall RtlAddVectoredContinueHandler(long ptr) ChpeRtlAddVectoredContinueHandler
 661 stdcall RtlAddVectoredExceptionHandler(long ptr) ChpeRtlAddVectoredExceptionHandler
 667 stdcall RtlAllocateHeap(ptr long ptr) ChpeRtlAllocateHeap
-931 stdcall RtlGetCurrentPeb() ChpeRtlGetCurrentPeb
-965 stdcall RtlGetProcessHeaps(long ptr) ChpeRtlGetProcessHeaps
-1151 stdcall RtlQueryEnvironmentVariable(ptr ptr long ptr long ptr) ChpeRtlQueryEnvironmentVariable
+933 stdcall RtlGetCurrentPeb() ChpeRtlGetCurrentPeb
+968 stdcall RtlGetProcessHeaps(long ptr) ChpeRtlGetProcessHeaps
+1155 stdcall RtlQueryEnvironmentVariable(ptr ptr long ptr long ptr) ChpeRtlQueryEnvironmentVariable
 630 stdcall RtlAcquirePrivilege(ptr long long ptr) ChpeRtlAcquirePrivilege
 633 stdcall RtlAcquireSRWLockExclusive(ptr) ChpeRtlAcquireSRWLockExclusive
 634 stdcall RtlAcquireSRWLockShared(ptr) ChpeRtlAcquireSRWLockShared
@@ -111,167 +111,168 @@
 795 stdcall RtlDeleteCriticalSection(ptr) ChpeRtlDeleteCriticalSection
 798 cdecl RtlDeleteFunctionTable(ptr) ChpeRtlDeleteFunctionTable
 799 stdcall RtlDeleteGrowableFunctionTable(ptr) ChpeRtlDeleteGrowableFunctionTable
-839 stdcall RtlEnterCriticalSection(ptr) ChpeRtlEnterCriticalSection
-837 stdcall RtlEncodePointer(ptr) ChpeRtlEncodePointer
-838 stdcall RtlEncodeSystemPointer(ptr) ChpeRtlEncodeSystemPointer
-877 stdcall RtlExitUserThread(long) ChpeRtlExitUserThread
-882 stdcall RtlFillMemory(ptr long long) ChpeRtlFillMemory
-904 stdcall RtlFlsAlloc(ptr ptr) ChpeRtlFlsAlloc
-905 stdcall RtlFlsFree(long) ChpeRtlFlsFree
-906 stdcall RtlFlsGetValue(long ptr) ChpeRtlFlsGetValue
-907 stdcall RtlFlsSetValue(long ptr) ChpeRtlFlsSetValue
-915 stdcall RtlFreeHeap(long long long) ChpeRtlFreeHeap
-949 stdcall RtlGetFunctionTableListHead() ChpeRtlGetFunctionTableListHead
-952 stdcall RtlGetLastNtStatus() ChpeRtlGetLastNtStatus
-953 stdcall RtlGetLastWin32Error() ChpeRtlGetLastWin32Error
-2068 stdcall -version=0x601+ RtlSetSearchPathMode(long) ChpeRtlSetSearchPathMode
-932 stdcall RtlGetCurrentProcessorNumber() ChpeRtlGetCurrentProcessorNumber
-933 stdcall -version=0x601+ RtlGetCurrentProcessorNumberEx(ptr) ChpeRtlGetCurrentProcessorNumberEx
-966 stdcall -version=0x600+ RtlGetProductInfo(long long long long ptr) ChpeRtlGetProductInfo
-980 stdcall RtlGetVersion(ptr) ChpeRtlGetVersion
-1032 stdcall RtlGrowFunctionTable(ptr long) ChpeRtlGrowFunctionTable
-1005 stdcall RtlInitUnicodeString(ptr wstr) ChpeRtlInitUnicodeString
-1010 stdcall -version=0x600+ RtlInitializeConditionVariable(ptr) ChpeRtlInitializeConditionVariable
-1012 stdcall RtlInitializeCriticalSection(ptr) ChpeRtlInitializeCriticalSection
-1023 stdcall RtlInitializeSListHead(ptr) ChpeRtlInitializeSListHead
-1024 stdcall -version=0x600+ RtlInitializeSRWLock(ptr) ChpeRtlInitializeSRWLock
-1031 cdecl RtlInstallFunctionTableCallback(double double long ptr ptr ptr) ChpeRtlInstallFunctionTableCallback
-1036 stdcall RtlInterlockedFlushSList(ptr) ChpeRtlInterlockedFlushSList
-1037 stdcall RtlInterlockedPopEntrySList(ptr) ChpeRtlInterlockedPopEntrySList
-1038 stdcall RtlInterlockedPushEntrySList(ptr ptr) ChpeRtlInterlockedPushEntrySList
-1039 stdcall RtlInterlockedPushListSList(ptr ptr ptr long) ChpeRtlInterlockedPushListSList
-1040 stdcall -version=0x602+ RtlInterlockedPushListSListEx(ptr ptr ptr long) ChpeRtlInterlockedPushListSListEx
-1072 stdcall RtlIsProcessorFeaturePresent(long) ChpeRtlIsProcessorFeaturePresent
-1082 stdcall RtlLeaveCriticalSection(ptr) ChpeRtlLeaveCriticalSection
-1104 stdcall RtlLookupFunctionEntry(long ptr ptr) ChpeRtlLookupFunctionEntry
-1105 stdcall RtlLookupFunctionTable(int64 ptr ptr) ChpeRtlLookupFunctionTable
-1095 stdcall -version=0xA00+ RtlLogUnexpectedCodepath(ptr) ChpeRtlLogUnexpectedCodepath
-1109 stdcall RtlMoveMemory(ptr ptr long) ChpeRtlMoveMemory
-1123 stdcall RtlNtStatusToDosError(long) ChpeRtlNtStatusToDosError
-1136 stdcall RtlPcToFileHeader(ptr ptr) ChpeRtlPcToFileHeader
-1148 stdcall RtlQueryDepthSList(ptr) ChpeRtlQueryDepthSList
-1172 stdcall -norelay RtlRaiseException(ptr) ChpeRtlRaiseException
-1173 stdcall RtlRaiseStatus(long) ChpeRtlRaiseStatus
-1174 stdcall RtlRandom(ptr) ChpeRtlRandom
-1178 stdcall RtlReAllocateHeap(long long ptr long) ChpeRtlReAllocateHeap
-1191 stdcall RtlReleasePrivilege(ptr) ChpeRtlReleasePrivilege
-1194 stdcall RtlReleaseSRWLockExclusive(ptr) ChpeRtlReleaseSRWLockExclusive
-1195 stdcall RtlReleaseSRWLockShared(ptr) ChpeRtlReleaseSRWLockShared
-1198 stdcall RtlRemoveVectoredContinueHandler(ptr) ChpeRtlRemoveVectoredContinueHandler
-1199 stdcall RtlRemoveVectoredExceptionHandler(ptr) ChpeRtlRemoveVectoredExceptionHandler
-1206 stdcall RtlRestoreContext(ptr ptr) ChpeRtlRestoreContext
-1207 stdcall RtlRestoreLastWin32Error(long) ChpeRtlRestoreLastWin32Error
-1214 stdcall -version=0x600+ RtlRunOnceExecuteOnce(ptr ptr ptr ptr) ChpeRtlRunOnceExecuteOnce
-1215 stdcall -version=0x600+ RtlRunOnceInitialize(ptr) ChpeRtlRunOnceInitialize
-1269 stdcall RtlSizeHeap(long long ptr) ChpeRtlSizeHeap
-1227 stdcall RtlSetCriticalSectionSpinCount(ptr long) ChpeRtlSetCriticalSectionSpinCount
-1241 stdcall RtlSetLastWin32Error(long) ChpeRtlSetLastWin32Error
-1297 stdcall RtlTryAcquireSRWLockExclusive(ptr) ChpeRtlTryAcquireSRWLockExclusive
-1298 stdcall RtlTryAcquireSRWLockShared(ptr) ChpeRtlTryAcquireSRWLockShared
-1299 stdcall RtlTryEnterCriticalSection(ptr) ChpeRtlTryEnterCriticalSection
-1305 stdcall -version=0x601+ RtlUTF8ToUnicodeN(ptr long ptr str long) ChpeRtlUTF8ToUnicodeN
-1323 stdcall RtlUnwind(ptr ptr ptr ptr) ChpeRtlUnwind
-1324 stdcall RtlUnwindEx(ptr ptr ptr ptr ptr ptr) ChpeRtlUnwindEx
-1348 stdcall RtlVirtualUnwind(long int64 int64 ptr ptr ptr ptr ptr) ChpeRtlVirtualUnwind
-1349 stdcall RtlVirtualUnwind2(long int64 int64 ptr ptr ptr ptr ptr ptr ptr ptr ptr long) ChpeRtlVirtualUnwind2
-1350 stdcall -version=0x602+ RtlWaitOnAddress(ptr ptr long ptr) ChpeRtlWaitOnAddress
-1352 stdcall -version=0x602+ RtlWakeAddressAll(ptr) ChpeRtlWakeAddressAll
-1353 stdcall -version=0x602+ RtlWakeAddressSingle(ptr) ChpeRtlWakeAddressSingle
-1351 stdcall RtlWakeAllConditionVariable(ptr) ChpeRtlWakeAllConditionVariable
-1354 stdcall RtlWakeConditionVariable(ptr) ChpeRtlWakeConditionVariable
-1379 stdcall RtlZeroMemory(ptr long) ChpeRtlZeroMemory
-1433 stdcall -version=0x600+ TpCallbackLeaveCriticalSectionOnCompletion(ptr ptr) ChpeTpCallbackLeaveCriticalSectionOnCompletion
-1435 stdcall -version=0x600+ TpCallbackReleaseMutexOnCompletion(ptr ptr) ChpeTpCallbackReleaseMutexOnCompletion
-1436 stdcall -version=0x600+ TpCallbackReleaseSemaphoreOnCompletion(ptr ptr long) ChpeTpCallbackReleaseSemaphoreOnCompletion
-1439 stdcall -version=0x600+ TpCallbackSetEventOnCompletion(ptr ptr) ChpeTpCallbackSetEventOnCompletion
-1440 stdcall -version=0x600+ TpCallbackUnloadDllOnCompletion(ptr ptr) ChpeTpCallbackUnloadDllOnCompletion
-1441 stdcall -version=0x600+ TpCancelAsyncIoOperation(ptr) ChpeTpCancelAsyncIoOperation
-1446 stdcall -version=0x600+ TpDisassociateCallback(ptr) ChpeTpDisassociateCallback
-1447 stdcall -version=0x600+ TpIsTimerSet(ptr) ChpeTpIsTimerSet
-1448 stdcall -version=0x600+ TpPostWork(ptr) ChpeTpPostWork
-1451 stdcall -version=0x600+ TpReleaseCleanupGroup(ptr) ChpeTpReleaseCleanupGroup
-1452 stdcall -version=0x600+ TpReleaseCleanupGroupMembers(ptr long ptr) ChpeTpReleaseCleanupGroupMembers
-1453 stdcall -version=0x600+ TpReleaseIoCompletion(ptr) ChpeTpReleaseIoCompletion
-1454 stdcall -version=0x600+ TpReleasePool(ptr) ChpeTpReleasePool
-1455 stdcall TpReleaseTimer(ptr) ChpeTpReleaseTimer
-1456 stdcall TpReleaseWait(ptr) ChpeTpReleaseWait
-1457 stdcall -version=0x600+ TpReleaseWork(ptr) ChpeTpReleaseWork
-1458 stdcall -version=0x600+ TpSetPoolMaxThreads(ptr long) ChpeTpSetPoolMaxThreads
-1459 stdcall -version=0x600+ TpSetPoolMinThreads(ptr long) ChpeTpSetPoolMinThreads
-1461 stdcall TpSetTimer(ptr ptr long long) ChpeTpSetTimer
-1462 stdcall -version=0x602+ TpSetTimerEx(ptr ptr long long) ChpeTpSetTimerEx
-1463 stdcall TpSetWait(ptr long ptr) ChpeTpSetWait
-1464 stdcall -version=0x602+ TpSetWaitEx(ptr long ptr ptr) ChpeTpSetWaitEx
-1466 stdcall -version=0x600+ TpStartAsyncIoOperation(ptr) ChpeTpStartAsyncIoOperation
-1468 stdcall -version=0x600+ TpWaitForIoCompletion(ptr long) ChpeTpWaitForIoCompletion
-1469 stdcall TpWaitForTimer(ptr long) ChpeTpWaitForTimer
-1470 stdcall -version=0x600+ TpWaitForWait(ptr long) ChpeTpWaitForWait
-1471 stdcall -version=0x600+ TpWaitForWork(ptr long) ChpeTpWaitForWork
-1472 stdcall -ret64 VerSetConditionMask(double long long) ChpeVerSetConditionMask
-1944 varargs _snprintf(ptr long str) ChpeSnprintf
-1946 varargs _snwprintf(ptr long wstr) ChpeSnwprintf
-1955 varargs _swprintf(ptr wstr) ChpeSwprintf
-2013 varargs sprintf(ptr str) ChpeSprintf
-2035 varargs swprintf(ptr wstr) ChpeSwprintf
-1945 varargs _snprintf_s(ptr long long str) ChpeSnprintf_s
-1947 varargs _snwprintf_s(ptr long long wstr) ChpeSnwprintf_s
-1923 cdecl __chkstk() ChpeChkStk
-1937 cdecl _local_unwind(ptr ptr) ChpeLocalUnwind
-2007 cdecl memcpy(ptr ptr long) ChpeMemcpy
-2091 stdcall ChpeEmulationDispatch(ptr)
-2092 cdecl __chkstk_arm64ec()
-1368 stdcall RtlWow64GetThreadSelectorEntry(ptr ptr long ptr) ChpeRtlWow64GetThreadSelectorEntry
+840 stdcall RtlEnterCriticalSection(ptr) ChpeRtlEnterCriticalSection
+838 stdcall RtlEncodePointer(ptr) ChpeRtlEncodePointer
+839 stdcall RtlEncodeSystemPointer(ptr) ChpeRtlEncodeSystemPointer
+878 stdcall RtlExitUserThread(long) ChpeRtlExitUserThread
+883 stdcall RtlFillMemory(ptr long long) ChpeRtlFillMemory
+905 stdcall RtlFlsAlloc(ptr ptr) ChpeRtlFlsAlloc
+906 stdcall RtlFlsFree(long) ChpeRtlFlsFree
+907 stdcall RtlFlsGetValue(long ptr) ChpeRtlFlsGetValue
+908 stdcall RtlFlsSetValue(long ptr) ChpeRtlFlsSetValue
+916 stdcall RtlFreeHeap(long long long) ChpeRtlFreeHeap
+951 stdcall RtlGetFunctionTableListHead() ChpeRtlGetFunctionTableListHead
+954 stdcall RtlGetLastNtStatus() ChpeRtlGetLastNtStatus
+955 stdcall RtlGetLastWin32Error() ChpeRtlGetLastWin32Error
+2082 stdcall -version=0x601+ RtlSetSearchPathMode(long) ChpeRtlSetSearchPathMode
+934 stdcall RtlGetCurrentProcessorNumber() ChpeRtlGetCurrentProcessorNumber
+935 stdcall -version=0x601+ RtlGetCurrentProcessorNumberEx(ptr) ChpeRtlGetCurrentProcessorNumberEx
+969 stdcall -version=0x600+ RtlGetProductInfo(long long long long ptr) ChpeRtlGetProductInfo
+983 stdcall RtlGetVersion(ptr) ChpeRtlGetVersion
+1036 stdcall RtlGrowFunctionTable(ptr long) ChpeRtlGrowFunctionTable
+1009 stdcall RtlInitUnicodeString(ptr wstr) ChpeRtlInitUnicodeString
+1014 stdcall -version=0x600+ RtlInitializeConditionVariable(ptr) ChpeRtlInitializeConditionVariable
+1016 stdcall RtlInitializeCriticalSection(ptr) ChpeRtlInitializeCriticalSection
+1027 stdcall RtlInitializeSListHead(ptr) ChpeRtlInitializeSListHead
+1028 stdcall -version=0x600+ RtlInitializeSRWLock(ptr) ChpeRtlInitializeSRWLock
+1035 cdecl RtlInstallFunctionTableCallback(double double long ptr ptr ptr) ChpeRtlInstallFunctionTableCallback
+1040 stdcall RtlInterlockedFlushSList(ptr) ChpeRtlInterlockedFlushSList
+1041 stdcall RtlInterlockedPopEntrySList(ptr) ChpeRtlInterlockedPopEntrySList
+1042 stdcall RtlInterlockedPushEntrySList(ptr ptr) ChpeRtlInterlockedPushEntrySList
+1043 stdcall RtlInterlockedPushListSList(ptr ptr ptr long) ChpeRtlInterlockedPushListSList
+1044 stdcall -version=0x602+ RtlInterlockedPushListSListEx(ptr ptr ptr long) ChpeRtlInterlockedPushListSListEx
+1076 stdcall RtlIsProcessorFeaturePresent(long) ChpeRtlIsProcessorFeaturePresent
+1086 stdcall RtlLeaveCriticalSection(ptr) ChpeRtlLeaveCriticalSection
+1108 stdcall RtlLookupFunctionEntry(long ptr ptr) ChpeRtlLookupFunctionEntry
+1109 stdcall RtlLookupFunctionTable(int64 ptr ptr) ChpeRtlLookupFunctionTable
+1099 stdcall -version=0xA00+ RtlLogUnexpectedCodepath(ptr) ChpeRtlLogUnexpectedCodepath
+1113 stdcall RtlMoveMemory(ptr ptr long) ChpeRtlMoveMemory
+1127 stdcall RtlNtStatusToDosError(long) ChpeRtlNtStatusToDosError
+1140 stdcall RtlPcToFileHeader(ptr ptr) ChpeRtlPcToFileHeader
+1152 stdcall RtlQueryDepthSList(ptr) ChpeRtlQueryDepthSList
+1177 stdcall -norelay RtlRaiseException(ptr) ChpeRtlRaiseException
+1178 stdcall RtlRaiseStatus(long) ChpeRtlRaiseStatus
+1179 stdcall RtlRandom(ptr) ChpeRtlRandom
+1183 stdcall RtlReAllocateHeap(long long ptr long) ChpeRtlReAllocateHeap
+1196 stdcall RtlReleasePrivilege(ptr) ChpeRtlReleasePrivilege
+1199 stdcall RtlReleaseSRWLockExclusive(ptr) ChpeRtlReleaseSRWLockExclusive
+1200 stdcall RtlReleaseSRWLockShared(ptr) ChpeRtlReleaseSRWLockShared
+1203 stdcall RtlRemoveVectoredContinueHandler(ptr) ChpeRtlRemoveVectoredContinueHandler
+1204 stdcall RtlRemoveVectoredExceptionHandler(ptr) ChpeRtlRemoveVectoredExceptionHandler
+1211 stdcall RtlRestoreContext(ptr ptr) ChpeRtlRestoreContext
+1212 stdcall RtlRestoreLastWin32Error(long) ChpeRtlRestoreLastWin32Error
+1219 stdcall -version=0x600+ RtlRunOnceExecuteOnce(ptr ptr ptr ptr) ChpeRtlRunOnceExecuteOnce
+1220 stdcall -version=0x600+ RtlRunOnceInitialize(ptr) ChpeRtlRunOnceInitialize
+1274 stdcall RtlSizeHeap(long long ptr) ChpeRtlSizeHeap
+1232 stdcall RtlSetCriticalSectionSpinCount(ptr long) ChpeRtlSetCriticalSectionSpinCount
+1246 stdcall RtlSetLastWin32Error(long) ChpeRtlSetLastWin32Error
+1303 stdcall RtlTryAcquireSRWLockExclusive(ptr) ChpeRtlTryAcquireSRWLockExclusive
+1304 stdcall RtlTryAcquireSRWLockShared(ptr) ChpeRtlTryAcquireSRWLockShared
+1305 stdcall RtlTryEnterCriticalSection(ptr) ChpeRtlTryEnterCriticalSection
+1311 stdcall -version=0x601+ RtlUTF8ToUnicodeN(ptr long ptr str long) ChpeRtlUTF8ToUnicodeN
+1329 stdcall RtlUnwind(ptr ptr ptr ptr) ChpeRtlUnwind
+1330 stdcall RtlUnwindEx(ptr ptr ptr ptr ptr ptr) ChpeRtlUnwindEx
+1354 stdcall RtlVirtualUnwind(long int64 int64 ptr ptr ptr ptr ptr) ChpeRtlVirtualUnwind
+1355 stdcall RtlVirtualUnwind2(long int64 int64 ptr ptr ptr ptr ptr ptr ptr ptr ptr long) ChpeRtlVirtualUnwind2
+1356 stdcall -version=0x602+ RtlWaitOnAddress(ptr ptr long ptr) ChpeRtlWaitOnAddress
+1358 stdcall -version=0x602+ RtlWakeAddressAll(ptr) ChpeRtlWakeAddressAll
+1359 stdcall -version=0x602+ RtlWakeAddressSingle(ptr) ChpeRtlWakeAddressSingle
+1357 stdcall RtlWakeAllConditionVariable(ptr) ChpeRtlWakeAllConditionVariable
+1360 stdcall RtlWakeConditionVariable(ptr) ChpeRtlWakeConditionVariable
+1385 stdcall RtlZeroMemory(ptr long) ChpeRtlZeroMemory
+1439 stdcall -version=0x600+ TpCallbackLeaveCriticalSectionOnCompletion(ptr ptr) ChpeTpCallbackLeaveCriticalSectionOnCompletion
+1441 stdcall -version=0x600+ TpCallbackReleaseMutexOnCompletion(ptr ptr) ChpeTpCallbackReleaseMutexOnCompletion
+1442 stdcall -version=0x600+ TpCallbackReleaseSemaphoreOnCompletion(ptr ptr long) ChpeTpCallbackReleaseSemaphoreOnCompletion
+1445 stdcall -version=0x600+ TpCallbackSetEventOnCompletion(ptr ptr) ChpeTpCallbackSetEventOnCompletion
+1446 stdcall -version=0x600+ TpCallbackUnloadDllOnCompletion(ptr ptr) ChpeTpCallbackUnloadDllOnCompletion
+1447 stdcall -version=0x600+ TpCancelAsyncIoOperation(ptr) ChpeTpCancelAsyncIoOperation
+1452 stdcall -version=0x600+ TpDisassociateCallback(ptr) ChpeTpDisassociateCallback
+1453 stdcall -version=0x600+ TpIsTimerSet(ptr) ChpeTpIsTimerSet
+1454 stdcall -version=0x600+ TpPostWork(ptr) ChpeTpPostWork
+1457 stdcall -version=0x600+ TpReleaseCleanupGroup(ptr) ChpeTpReleaseCleanupGroup
+1458 stdcall -version=0x600+ TpReleaseCleanupGroupMembers(ptr long ptr) ChpeTpReleaseCleanupGroupMembers
+1459 stdcall -version=0x600+ TpReleaseIoCompletion(ptr) ChpeTpReleaseIoCompletion
+1460 stdcall -version=0x600+ TpReleasePool(ptr) ChpeTpReleasePool
+1461 stdcall TpReleaseTimer(ptr) ChpeTpReleaseTimer
+1462 stdcall TpReleaseWait(ptr) ChpeTpReleaseWait
+1463 stdcall -version=0x600+ TpReleaseWork(ptr) ChpeTpReleaseWork
+1464 stdcall -version=0x600+ TpSetPoolMaxThreads(ptr long) ChpeTpSetPoolMaxThreads
+1465 stdcall -version=0x600+ TpSetPoolMinThreads(ptr long) ChpeTpSetPoolMinThreads
+1467 stdcall TpSetTimer(ptr ptr long long) ChpeTpSetTimer
+1468 stdcall -version=0x602+ TpSetTimerEx(ptr ptr long long) ChpeTpSetTimerEx
+1469 stdcall TpSetWait(ptr long ptr) ChpeTpSetWait
+1470 stdcall -version=0x602+ TpSetWaitEx(ptr long ptr ptr) ChpeTpSetWaitEx
+1472 stdcall -version=0x600+ TpStartAsyncIoOperation(ptr) ChpeTpStartAsyncIoOperation
+1474 stdcall -version=0x600+ TpWaitForIoCompletion(ptr long) ChpeTpWaitForIoCompletion
+1475 stdcall TpWaitForTimer(ptr long) ChpeTpWaitForTimer
+1476 stdcall -version=0x600+ TpWaitForWait(ptr long) ChpeTpWaitForWait
+1477 stdcall -version=0x600+ TpWaitForWork(ptr long) ChpeTpWaitForWork
+1478 stdcall -ret64 VerSetConditionMask(double long long) ChpeVerSetConditionMask
+1950 varargs _snprintf(ptr long str) ChpeSnprintf
+1952 varargs _snwprintf(ptr long wstr) ChpeSnwprintf
+1961 varargs _swprintf(ptr wstr) ChpeSwprintf
+2021 varargs sprintf(ptr str) ChpeSprintf
+2044 varargs swprintf(ptr wstr) ChpeSwprintf
+1951 varargs _snprintf_s(ptr long long str) ChpeSnprintf_s
+1953 varargs _snwprintf_s(ptr long long wstr) ChpeSnwprintf_s
+2045 varargs swprintf_s(ptr long wstr) ChpeSwprintf_s
+1929 cdecl __chkstk() ChpeChkStk
+1943 cdecl _local_unwind(ptr ptr) ChpeLocalUnwind
+2013 cdecl memcpy(ptr ptr long) ChpeMemcpy
+2105 stdcall ChpeEmulationDispatch(ptr)
+2106 cdecl __chkstk_arm64ec()
+1374 stdcall RtlWow64GetThreadSelectorEntry(ptr ptr long ptr) ChpeRtlWow64GetThreadSelectorEntry
 
 285 stdcall NtCreateThread(ptr long ptr long ptr ptr ptr long) ChpeNtCreateThread
 335 stdcall NtFsControlFile(long long ptr ptr ptr long ptr long ptr long) ChpeAutoNtFsControlFile
 568 stdcall NtSetTimer(long ptr ptr ptr long long ptr) ChpeAutoNtSetTimer
 774 stdcall RtlCreateUserThread(long ptr long long ptr ptr ptr ptr ptr) ChpeRtlCreateUserThread
 787 stdcall RtlDecompressFragment(long ptr long ptr long long ptr ptr) ChpeRtlDecompressFragment
-923 stdcall RtlGenerate8dot3Name(ptr long ptr ptr) ChpeRtlGenerate8dot3Name
-955 stdcall RtlGetLengthWithoutLastFullDosOrNtPathElement(long ptr ptr) ChpeRtlGetLengthWithoutLastFullDosOrNtPathElement
-976 stdcall RtlGetUnloadEventTrace() ChpeRtlGetUnloadEventTrace
-1171 stdcall RtlQueueWorkItem(ptr ptr long) ChpeRtlQueueWorkItem
-1186 stdcall RtlRegisterWait(ptr ptr ptr ptr long long) ChpeRtlRegisterWait
-1381 stdcall RtlpApplyLengthFunction(long long ptr ptr) ChpeRtlpApplyLengthFunction
-2042 stdcall vDbgPrintEx(long long str ptr) ChpevDbgPrintEx
-2043 stdcall vDbgPrintExWithPrefix(str long long str ptr) ChpevDbgPrintExWithPrefix
-856 stdcall LdrGetDllFullName(ptr ptr) ChpeLdrGetDllFullName
-893 stdcall RtlFindExportedRoutineByName(ptr str) ChpeRtlFindExportedRoutineByName
-859 stdcall RtlIsEcCode(ptr) ChpeRtlIsEcCode
-937 stdcall -version=0x600+ RtlGetEnabledExtendedFeatures(int64) ChpeRtlGetEnabledExtendedFeatures
-868 stdcall RtlLocateExtendedFeature(ptr long ptr) ChpeRtlLocateExtendedFeature
-869 stdcall RtlLocateExtendedFeature2(ptr long ptr ptr) ChpeRtlLocateExtendedFeature2
-871 stdcall RtlQueryPerformanceCounter(ptr) ChpeRtlQueryPerformanceCounter
-872 stdcall RtlQueryPerformanceFrequency(ptr) ChpeRtlQueryPerformanceFrequency
-874 stdcall RtlQuerySystemTime(ptr) ChpeRtlQuerySystemTime
-875 stdcall RtlSystemTimeToTimeFields(ptr ptr) ChpeRtlSystemTimeToTimeFields
+924 stdcall RtlGenerate8dot3Name(ptr long ptr ptr) ChpeRtlGenerate8dot3Name
+957 stdcall RtlGetLengthWithoutLastFullDosOrNtPathElement(long ptr ptr) ChpeRtlGetLengthWithoutLastFullDosOrNtPathElement
+979 stdcall RtlGetUnloadEventTrace() ChpeRtlGetUnloadEventTrace
+1176 stdcall RtlQueueWorkItem(ptr ptr long) ChpeRtlQueueWorkItem
+1191 stdcall RtlRegisterWait(ptr ptr ptr ptr long long) ChpeRtlRegisterWait
+1387 stdcall RtlpApplyLengthFunction(long long ptr ptr) ChpeRtlpApplyLengthFunction
+2052 stdcall vDbgPrintEx(long long str ptr) ChpevDbgPrintEx
+2053 stdcall vDbgPrintExWithPrefix(str long long str ptr) ChpevDbgPrintExWithPrefix
+857 stdcall LdrGetDllFullName(ptr ptr) ChpeLdrGetDllFullName
+894 stdcall RtlFindExportedRoutineByName(ptr str) ChpeRtlFindExportedRoutineByName
+860 stdcall RtlIsEcCode(ptr) ChpeRtlIsEcCode
+939 stdcall -version=0x600+ RtlGetEnabledExtendedFeatures(int64) ChpeRtlGetEnabledExtendedFeatures
+869 stdcall RtlLocateExtendedFeature(ptr long ptr) ChpeRtlLocateExtendedFeature
+870 stdcall RtlLocateExtendedFeature2(ptr long ptr ptr) ChpeRtlLocateExtendedFeature2
+872 stdcall RtlQueryPerformanceCounter(ptr) ChpeRtlQueryPerformanceCounter
+873 stdcall RtlQueryPerformanceFrequency(ptr) ChpeRtlQueryPerformanceFrequency
+875 stdcall RtlQuerySystemTime(ptr) ChpeRtlQuerySystemTime
+876 stdcall RtlSystemTimeToTimeFields(ptr ptr) ChpeRtlSystemTimeToTimeFields
 43 varargs DbgPrintReturnControlC(str) ChpeDbgPrintReturnControlC
 57 stdcall DbgUserBreakPoint() ChpeDbgUserBreakPoint
 90 varargs EtwTraceMessage(int64 long ptr long) ChpeEtwTraceMessage
-1339 stdcall RtlUserThreadStart(long long) ntdll.RtlUserThreadStart
-2015 varargs sscanf(str str) ChpeSscanf
-2062 cdecl ChpeVsscanf(str str ptr) ChpeAutoVsscanf
-2016 varargs sscanf_s(str str) ChpeSscanf_s
-2036 varargs swscanf_s(wstr wstr) ChpeSwscanf_s
-1948 varargs _snwscanf_s(wstr long wstr) ChpeSnwscanf_s
-2063 cdecl ChpeVsscanf_s(str str ptr) ChpeAutoVsscanf_s
-2064 cdecl ChpeVswscanf_s(wstr wstr ptr) ChpeAutoVswscanf_s
-2065 cdecl ChpeVsnwscanf_s(wstr long wstr ptr) ChpeAutoVsnwscanf_s
-2066 stdcall ChpeVDbgPrintReturnControlC(str ptr) ChpeAutoVDbgPrintReturnControlC
-1930 cdecl -private _errno() ChpeErrno
-1936 cdecl _lfind(ptr ptr ptr long ptr) ChpeLfind
-1979 cdecl bsearch(ptr ptr long long ptr) ChpeBsearch
-2011 cdecl qsort(ptr long long ptr) ChpeQsort
-1942 cdecl _setjmp(ptr ptr) ChpeSetJmpX64
-1943 cdecl _setjmpex(ptr ptr) ChpeSetJmpX64
-2003 cdecl longjmp(ptr long) ChpeLongJmp
+1345 stdcall RtlUserThreadStart(long long) ntdll.RtlUserThreadStart
+2023 varargs sscanf(str str) ChpeSscanf
+2076 cdecl ChpeVsscanf(str str ptr) ChpeAutoVsscanf
+2024 varargs sscanf_s(str str) ChpeSscanf_s
+2046 varargs swscanf_s(wstr wstr) ChpeSwscanf_s
+1954 varargs _snwscanf_s(wstr long wstr) ChpeSnwscanf_s
+2077 cdecl ChpeVsscanf_s(str str ptr) ChpeAutoVsscanf_s
+2078 cdecl ChpeVswscanf_s(wstr wstr ptr) ChpeAutoVswscanf_s
+2079 cdecl ChpeVsnwscanf_s(wstr long wstr ptr) ChpeAutoVsnwscanf_s
+2080 stdcall ChpeVDbgPrintReturnControlC(str ptr) ChpeAutoVDbgPrintReturnControlC
+1936 cdecl -private _errno() ChpeErrno
+1942 cdecl _lfind(ptr ptr ptr long ptr) ChpeLfind
+1985 cdecl bsearch(ptr ptr long long ptr) ChpeBsearch
+2019 cdecl qsort(ptr long long ptr) ChpeQsort
+1948 cdecl _setjmp(ptr ptr) ChpeSetJmpX64
+1949 cdecl _setjmpex(ptr ptr) ChpeSetJmpX64
+2009 cdecl longjmp(ptr long) ChpeLongJmp
 619 stdcall -version=0x600+ NtdllDefWindowProc_A(ptr long long long) ChpeNtdllDefWindowProc_A
 620 stdcall -version=0x600+ NtdllDefWindowProc_W(ptr long long long) ChpeNtdllDefWindowProc_W
 621 stdcall -version=0x600+ NtdllDialogWndProc_A(ptr long long long) ChpeNtdllDialogWndProc_A
 622 stdcall -version=0x600+ NtdllDialogWndProc_W(ptr long long long) ChpeNtdllDialogWndProc_W
 716 stdcall -version=0x600+ RtlConnectToSm(ptr ptr long ptr) ChpeRtlConnectToSm
-2084 varargs RtlInitializeSidEx(ptr ptr long) ChpeRtlInitializeSidEx
-1221 stdcall -version=0x600+ RtlSendMsgToSm(ptr ptr) ChpeRtlSendMsgToSm
+2098 varargs RtlInitializeSidEx(ptr ptr long) ChpeRtlInitializeSidEx
+1226 stdcall -version=0x600+ RtlSendMsgToSm(ptr ptr) ChpeRtlSendMsgToSm
 99 stdcall ExpInterlockedPopEntrySListEnd() ChpeUnsupportedKernelEntry
 101 stdcall ExpInterlockedPopEntrySListFault() ChpeUnsupportedKernelEntry
 103 stdcall ExpInterlockedPopEntrySListResume() ChpeUnsupportedKernelEntry
@@ -996,1106 +997,1119 @@
 832 stdcall RtlDuplicateUnicodeString(long ptr ptr) ChpeAutoRtlDuplicateUnicodeString
 833 stdcall RtlEmptyAtomTable(ptr long) ChpeAutoRtlEmptyAtomTable
 834 stdcall RtlEndEnumerationHashTable(ptr ptr) ChpeAutoRtlEndEnumerationHashTable
-835 stdcall RtlEndWeakEnumerationHashTable(ptr ptr) ChpeAutoRtlEndWeakEnumerationHashTable
-836 stdcall  RtlEnableEarlyCriticalSectionEventCreation() ChpeStubRtlEnableEarlyCriticalSectionEventCreation
-840 stdcall RtlEnumProcessHeaps(ptr ptr) ChpeAutoRtlEnumProcessHeaps
-841 stdcall RtlEnumerateEntryHashTable(ptr ptr) ChpeAutoRtlEnumerateEntryHashTable
-842 stdcall RtlEnumerateGenericTable(ptr long) ChpeAutoRtlEnumerateGenericTable
-843 stdcall RtlEnumerateGenericTableAvl(ptr long) ChpeAutoRtlEnumerateGenericTableAvl
-844 stdcall RtlEnumerateGenericTableLikeADirectory(ptr ptr ptr long ptr ptr ptr) ChpeAutoRtlEnumerateGenericTableLikeADirectory
-845 stdcall RtlEnumerateGenericTableWithoutSplaying(ptr ptr) ChpeAutoRtlEnumerateGenericTableWithoutSplaying
-846 stdcall RtlEnumerateGenericTableWithoutSplayingAvl(ptr ptr) ChpeAutoRtlEnumerateGenericTableWithoutSplayingAvl
-847 stdcall RtlEqualComputerName(ptr ptr) ChpeAutoRtlEqualComputerName
-848 stdcall RtlEqualDomainName(ptr ptr) ChpeAutoRtlEqualDomainName
-849 stdcall RtlEqualLuid(ptr ptr) ChpeAutoRtlEqualLuid
-850 stdcall RtlExpandHashTable(ptr) ChpeAutoRtlExpandHashTable
-851 stdcall RtlEqualPrefixSid(ptr ptr) ChpeAutoRtlEqualPrefixSid
-852 stdcall RtlEqualSid(long long) ChpeAutoRtlEqualSid
-853 stdcall RtlEqualString(ptr ptr long) ChpeAutoRtlEqualString
-854 stdcall RtlEqualUnicodeString(ptr ptr long) ChpeAutoRtlEqualUnicodeString
-855 stdcall RtlEraseUnicodeString(ptr) ChpeAutoRtlEraseUnicodeString
-858 stdcall RtlWow64GetCurrentCpuArea(ptr ptr ptr) ChpeAutoRtlWow64GetCurrentCpuArea
-860 stdcall ChpeMarkEcCodeRange(ptr long) ChpeAutoChpeMarkEcCodeRange
-861 stdcall ChpeCanContinueToGuest() ChpeAutoChpeCanContinueToGuest
-862 stdcall ChpeContinueToGuest(ptr) ChpeAutoChpeContinueToGuest
-863 stdcall ChpeContinueToGuestEx(ptr long) ChpeAutoChpeContinueToGuestEx
-864 stdcall ProcessPendingCrossProcessEmulatorWork() ChpeAutoProcessPendingCrossProcessEmulatorWork
-865 stdcall ChpeIsProcessorFeaturePresent(long) ChpeAutoChpeIsProcessorFeaturePresent
-866 stdcall RtlWow64PopAllCrossProcessWorkFromWorkList(ptr ptr) ChpeAutoRtlWow64PopAllCrossProcessWorkFromWorkList
-867 stdcall RtlWow64PushCrossProcessWorkOntoFreeList(ptr ptr) ChpeAutoRtlWow64PushCrossProcessWorkOntoFreeList
-870 stdcall -version=0x600+ RtlLocateLegacyContext(ptr ptr) ChpeAutoRtlLocateLegacyContext
-873 stdcall -version=0x601+ RtlQueryUnbiasedInterruptTime(ptr) ChpeAutoRtlQueryUnbiasedInterruptTime
-876 stdcall RtlExitUserProcess(long) ChpeAutoRtlExitUserProcess
-878 stdcall -version=0x600+ RtlExpandEnvironmentStrings(long ptr long ptr long ptr) ChpeAutoRtlExpandEnvironmentStrings
-879 stdcall RtlExpandEnvironmentStrings_U(ptr ptr ptr ptr) ChpeAutoRtlExpandEnvironmentStrings_U
-880 stdcall -version=0x600+ RtlExtendMemoryBlockLookaside(long) ChpeStubRtlExtendMemoryBlockLookaside
-881 stdcall -version=0x600+ RtlExtendMemoryZone(long long) ChpeStubRtlExtendMemoryZone
-883 stdcall RtlFillMemoryUlong(ptr long long) ChpeAutoRtlFillMemoryUlong
-884 stdcall RtlFinalReleaseOutOfProcessMemoryStream(ptr) ChpeAutoRtlFinalReleaseOutOfProcessMemoryStream
-885 stdcall -version=0x600+ RtlFindAceByType(ptr long ptr) ChpeAutoRtlFindAceByType
-886 stdcall RtlFindActivationContextSectionGuid(long ptr long ptr ptr) ChpeAutoRtlFindActivationContextSectionGuid
-887 stdcall RtlFindActivationContextSectionString(long ptr long ptr ptr) ChpeAutoRtlFindActivationContextSectionString
-888 stdcall RtlFindCharInUnicodeString(long ptr ptr ptr) ChpeAutoRtlFindCharInUnicodeString
-889 stdcall RtlFindClearBits(ptr long long) ChpeAutoRtlFindClearBits
-890 stdcall RtlFindClearBitsAndSet(ptr long long) ChpeAutoRtlFindClearBitsAndSet
-891 stdcall RtlFindClearRuns(ptr ptr long long) ChpeAutoRtlFindClearRuns
-892 stdcall -version=0x600+ RtlFindClosestEncodableLength(int64 ptr) ChpeAutoRtlFindClosestEncodableLength
-894 stdcall RtlFindLastBackwardRunClear(ptr long ptr) ChpeAutoRtlFindLastBackwardRunClear
-895 stdcall RtlFindLeastSignificantBit(double) ChpeAutoRtlFindLeastSignificantBit
-896 stdcall RtlFindLongestRunClear(ptr long) ChpeAutoRtlFindLongestRunClear
-897 stdcall RtlFindMessage(long long long long ptr) ChpeAutoRtlFindMessage
-898 stdcall RtlFindMostSignificantBit(double) ChpeAutoRtlFindMostSignificantBit
-899 stdcall RtlFindNextForwardRunClear(ptr long ptr) ChpeAutoRtlFindNextForwardRunClear
-900 stdcall RtlFindSetBits(ptr long long) ChpeAutoRtlFindSetBits
-901 stdcall RtlFindSetBitsAndClear(ptr long long) ChpeAutoRtlFindSetBitsAndClear
-902 stdcall RtlFirstEntrySList(ptr) ChpeAutoRtlFirstEntrySList
-903 stdcall RtlFirstFreeAce(ptr ptr) ChpeAutoRtlFirstFreeAce
-908 stdcall RtlFlushSecureMemoryCache(ptr ptr) ChpeAutoRtlFlushSecureMemoryCache
-910 stdcall RtlFormatMessage(ptr long long long long ptr ptr long ptr) ChpeAutoRtlFormatMessage
-911 stdcall RtlFormatMessageEx(ptr long long long long ptr ptr long ptr ptr) ChpeAutoRtlFormatMessageEx
-912 stdcall RtlFreeActivationContextStack(ptr) ChpeAutoRtlFreeActivationContextStack
-913 stdcall RtlFreeAnsiString(long) ChpeAutoRtlFreeAnsiString
-914 stdcall RtlFreeHandle(ptr ptr) ChpeAutoRtlFreeHandle
-916 stdcall -version=0x600+ RtlFreeMemoryBlockLookaside(long long) ChpeStubRtlFreeMemoryBlockLookaside
-917 stdcall RtlFreeOemString(ptr) ChpeAutoRtlFreeOemString
-918 stdcall RtlFreeSid(long) ChpeAutoRtlFreeSid
-919 stdcall RtlFreeThreadActivationContextStack() ChpeAutoRtlFreeThreadActivationContextStack
-921 stdcall -version=0x600+ RtlFreeUserStack(ptr) ChpeAutoRtlFreeUserStack
-922 stdcall RtlGUIDFromString(ptr ptr) ChpeAutoRtlGUIDFromString
-924 stdcall RtlGetAce(ptr long ptr) ChpeAutoRtlGetAce
-925 stdcall RtlGetActiveActivationContext(ptr) ChpeAutoRtlGetActiveActivationContext
-926 stdcall RtlGetCallersAddress(ptr ptr) ChpeAutoRtlGetCallersAddress
-927 stdcall RtlGetCompressionWorkSpaceSize(long ptr ptr) ChpeAutoRtlGetCompressionWorkSpaceSize
-928 stdcall RtlGetControlSecurityDescriptor(ptr ptr ptr) ChpeAutoRtlGetControlSecurityDescriptor
-929 stdcall RtlGetCriticalSectionRecursionCount(ptr) ChpeAutoRtlGetCriticalSectionRecursionCount
-930 stdcall RtlGetCurrentDirectory_U(long ptr) ChpeAutoRtlGetCurrentDirectory_U
-934 stdcall -version=0x600+ RtlGetCurrentTransaction() ChpeAutoRtlGetCurrentTransaction
-935 stdcall RtlGetDaclSecurityDescriptor(ptr ptr ptr ptr) ChpeAutoRtlGetDaclSecurityDescriptor
-936 stdcall -version=0xA00+ RtlGetDeviceFamilyInfoEnum(ptr ptr ptr) ChpeAutoRtlGetDeviceFamilyInfoEnum
-938 stdcall RtlGetElementGenericTable(ptr long) ChpeAutoRtlGetElementGenericTable
-939 stdcall RtlGetElementGenericTableAvl(ptr long) ChpeAutoRtlGetElementGenericTableAvl
-940 stdcall -version=0x600+ RtlGetExtendedContextLength(long ptr) ChpeAutoRtlGetExtendedContextLength
-941 stdcall -version=0x600+ RtlGetExePath(wstr ptr) ChpeAutoRtlGetExePath
-942 stdcall -version=0x600+ RtlGetExtendedContextLength2(long ptr int64) ChpeAutoRtlGetExtendedContextLength2
-943 stdcall -version=0x600+ -ret64 RtlGetExtendedFeaturesMask(ptr) ChpeAutoRtlGetExtendedFeaturesMask
-944 stdcall -version=0x600+ RtlGetFileMUIPath(long long ptr ptr long long ptr) ChpeStubRtlGetFileMUIPath
-945 stdcall RtlGetFrame() ChpeAutoRtlGetFrame
-946 stdcall RtlGetFullPathName_U(wstr long ptr ptr) ChpeAutoRtlGetFullPathName_U
-947 stdcall RtlGetFullPathName_UEx(wstr long ptr ptr ptr) ChpeAutoRtlGetFullPathName_UEx
-948 stdcall RtlGetFullPathName_UstrEx(ptr ptr ptr ptr ptr ptr ptr ptr) ChpeAutoRtlGetFullPathName_UstrEx
-950 stdcall RtlGetGroupSecurityDescriptor(ptr ptr ptr) ChpeAutoRtlGetGroupSecurityDescriptor
-951 stdcall -version=0x600+ RtlGetIntegerAtom(wstr ptr) ChpeAutoRtlGetIntegerAtom
-954 stdcall -version=0x600+ RtlGetLocaleFileMappingAddress(ptr ptr ptr) ChpeAutoRtlGetLocaleFileMappingAddress
-956 stdcall RtlGetLengthWithoutTrailingPathSeperators(long ptr ptr) ChpeAutoRtlGetLengthWithoutTrailingPathSeperators
-957 stdcall RtlGetLongestNtPathLength() ChpeAutoRtlGetLongestNtPathLength
-959 stdcall RtlGetNtGlobalFlags() ChpeAutoRtlGetNtGlobalFlags
-960 stdcall RtlGetNtProductType(ptr) ChpeAutoRtlGetNtProductType
-961 stdcall RtlGetNtVersionNumbers(ptr ptr ptr) ChpeAutoRtlGetNtVersionNumbers
-962 stdcall RtlGetOwnerSecurityDescriptor(ptr ptr ptr) ChpeAutoRtlGetOwnerSecurityDescriptor
-963 stdcall -version=0x600+ RtlGetParentLocaleName(wstr long long long) ChpeStubRtlGetParentLocaleName
-964 stdcall -version=0x600+ RtlGetProcessPreferredUILanguages(long ptr ptr ptr) ChpeAutoRtlGetProcessPreferredUILanguages
-967 stdcall RtlGetSaclSecurityDescriptor(ptr ptr ptr ptr) ChpeAutoRtlGetSaclSecurityDescriptor
-968 stdcall -version=0x600+ RtlGetSearchPath(ptr) ChpeAutoRtlGetSearchPath
-969 stdcall RtlGetSecurityDescriptorRMControl(ptr ptr) ChpeAutoRtlGetSecurityDescriptorRMControl
-970 stdcall RtlGetSetBootStatusData(ptr long long ptr long long) ChpeAutoRtlGetSetBootStatusData
-971 stdcall -version=0x600+ RtlGetSystemPreferredUILanguages(long long ptr ptr ptr) ChpeAutoRtlGetSystemPreferredUILanguages
-972 stdcall RtlGetThreadErrorMode() ChpeAutoRtlGetThreadErrorMode
-973 stdcall -version=0x600+ RtlGetThreadLangIdByIndex(long long ptr ptr) ChpeStubRtlGetThreadLangIdByIndex
-974 stdcall -version=0x600+ RtlGetThreadPreferredUILanguages(long ptr ptr ptr) ChpeAutoRtlGetThreadPreferredUILanguages
-975 stdcall -version=0x600+ RtlGetUILanguageInfo(long ptr long ptr ptr) ChpeStubRtlGetUILanguageInfo
-977 stdcall -version=0x600+ RtlGetUnloadEventTraceEx(ptr ptr ptr) ChpeAutoRtlGetUnloadEventTraceEx
-978 stdcall RtlGetUserInfoHeap(ptr long ptr ptr ptr) ChpeAutoRtlGetUserInfoHeap
-979 stdcall -version=0x600+ RtlGetUserPreferredUILanguages(long long ptr ptr ptr) ChpeAutoRtlGetUserPreferredUILanguages
-981 stdcall RtlHashUnicodeString(ptr long long ptr) ChpeAutoRtlHashUnicodeString
-982 stdcall -version=0x600+ RtlHeapTrkInitialize(ptr) ChpeStubRtlHeapTrkInitialize
-983 stdcall RtlIdentifierAuthoritySid(ptr) ChpeAutoRtlIdentifierAuthoritySid
-984 stdcall -version=0x600+ RtlIdnToAscii(long wstr long ptr ptr) ChpeAutoRtlIdnToAscii
-985 stdcall -version=0x600+ RtlIdnToNameprepUnicode(long wstr long ptr ptr) ChpeAutoRtlIdnToNameprepUnicode
-986 stdcall -version=0x600+ RtlIdnToUnicode(long wstr long ptr ptr) ChpeAutoRtlIdnToUnicode
-987 stdcall RtlImageDirectoryEntryToData(ptr long long ptr) ChpeAutoRtlImageDirectoryEntryToData
-988 stdcall RtlImageNtHeader(long) ChpeAutoRtlImageNtHeader
-989 stdcall RtlImageNtHeaderEx(long ptr double ptr) ChpeAutoRtlImageNtHeaderEx
-990 stdcall RtlImageRvaToSection(ptr long long) ChpeAutoRtlImageRvaToSection
-991 stdcall RtlImageRvaToVa(ptr long long ptr) ChpeAutoRtlImageRvaToVa
-992 stdcall RtlImpersonateSelf(long) ChpeAutoRtlImpersonateSelf
-993 stdcall -version=0x600+ RtlImpersonateSelfEx(long long ptr) ChpeAutoRtlImpersonateSelfEx
-994 stdcall RtlInitAnsiString(ptr str) ChpeAutoRtlInitAnsiString
-995 stdcall RtlInitAnsiStringEx(ptr str) ChpeAutoRtlInitAnsiStringEx
-996 stdcall -version=0xA00+ RtlInitUTF8String(ptr str) ChpeAutoRtlInitUTF8String
-997 stdcall RtlInitBarrier(ptr long long) ChpeAutoRtlInitBarrier
-998 stdcall RtlInitCodePageTable(ptr ptr) ChpeAutoRtlInitCodePageTable
-999 stdcall RtlInitMemoryStream(ptr) ChpeAutoRtlInitMemoryStream
-1000 stdcall RtlInitNlsTables(ptr ptr ptr ptr) ChpeAutoRtlInitNlsTables
-1001 stdcall RtlInitOutOfProcessMemoryStream(ptr) ChpeAutoRtlInitOutOfProcessMemoryStream
-1002 stdcall RtlInitString(ptr str) ChpeAutoRtlInitString
-1003 stdcall RtlGetNextEntryHashTable(ptr ptr) ChpeAutoRtlGetNextEntryHashTable
-1004 stdcall RtlInitEnumerationHashTable(ptr ptr) ChpeAutoRtlInitEnumerationHashTable
-1006 stdcall RtlInitWeakEnumerationHashTable(ptr ptr) ChpeAutoRtlInitWeakEnumerationHashTable
-1007 stdcall RtlInitUnicodeStringEx(ptr wstr) ChpeAutoRtlInitUnicodeStringEx
-1008 stdcall  RtlInitializeAtomPackage(ptr) ChpeStubRtlInitializeAtomPackage
-1009 stdcall RtlInitializeBitMap(ptr long long) ChpeAutoRtlInitializeBitMap
-1011 stdcall RtlInitializeContext(ptr ptr ptr ptr ptr) ChpeAutoRtlInitializeContext
-1013 stdcall RtlInitializeCriticalSectionAndSpinCount(ptr long) ChpeAutoRtlInitializeCriticalSectionAndSpinCount
-1014 stdcall -version=0x600+ RtlInitializeCriticalSectionEx(ptr long long) ChpeAutoRtlInitializeCriticalSectionEx
-1015 stdcall -version=0x600+ RtlInitializeExtendedContext(ptr long ptr) ChpeAutoRtlInitializeExtendedContext
-1016 stdcall -version=0x600+ RtlInitializeExtendedContext2(ptr long ptr int64) ChpeAutoRtlInitializeExtendedContext2
-1017 stdcall RtlInitializeGenericTable(ptr ptr ptr ptr ptr) ChpeAutoRtlInitializeGenericTable
-1018 stdcall RtlInitializeGenericTableAvl(ptr ptr ptr ptr ptr) ChpeAutoRtlInitializeGenericTableAvl
-1019 stdcall RtlInitializeHandleTable(long long ptr) ChpeAutoRtlInitializeHandleTable
-1020 stdcall -version=0x600+ RtlInitializeNtUserPfn(ptr long ptr long ptr long) ChpeAutoRtlInitializeNtUserPfn
-1021 stdcall RtlInitializeRXact(ptr long ptr) ChpeAutoRtlInitializeRXact
-1022 stdcall RtlInitializeResource(ptr) ChpeAutoRtlInitializeResource
-1025 stdcall RtlInitializeSid(ptr ptr long) ChpeAutoRtlInitializeSid
-1026 stdcall RtlInsertElementGenericTable(ptr ptr long ptr) ChpeAutoRtlInsertElementGenericTable
-1027 stdcall RtlInsertEntryHashTable(ptr ptr long ptr) ChpeAutoRtlInsertEntryHashTable
-1028 stdcall RtlInsertElementGenericTableAvl(ptr ptr long ptr) ChpeAutoRtlInsertElementGenericTableAvl
-1029 stdcall RtlInsertElementGenericTableFull(ptr ptr long ptr ptr long) ChpeAutoRtlInsertElementGenericTableFull
-1030 stdcall RtlInsertElementGenericTableFullAvl(ptr ptr long ptr ptr long) ChpeAutoRtlInsertElementGenericTableFullAvl
-1033 stdcall RtlInt64ToUnicodeString(double long ptr) ChpeAutoRtlInt64ToUnicodeString
-1034 stdcall RtlIntegerToChar(long long long ptr) ChpeAutoRtlIntegerToChar
-1035 stdcall RtlIntegerToUnicodeString(long long ptr) ChpeAutoRtlIntegerToUnicodeString
-1041 stdcall -version=0x600+ RtlIoDecodeMemIoResource(ptr ptr ptr ptr) ChpeAutoRtlIoDecodeMemIoResource
-1042 stdcall -version=0x600+ RtlIoEncodeMemIoResource(ptr long int64 int64 int64 int64) ChpeAutoRtlIoEncodeMemIoResource
-1043 stdcall RtlIpv4AddressToStringA(ptr ptr) ChpeAutoRtlIpv4AddressToStringA
-1044 stdcall RtlIpv4AddressToStringExA(ptr long ptr ptr) ChpeAutoRtlIpv4AddressToStringExA
-1045 stdcall RtlIpv4AddressToStringExW(ptr long ptr ptr) ChpeAutoRtlIpv4AddressToStringExW
-1046 stdcall RtlIpv4AddressToStringW(ptr ptr) ChpeAutoRtlIpv4AddressToStringW
-1047 stdcall RtlIpv4StringToAddressA(str long ptr ptr) ChpeAutoRtlIpv4StringToAddressA
-1048 stdcall RtlIpv4StringToAddressExA(str long ptr ptr) ChpeAutoRtlIpv4StringToAddressExA
-1049 stdcall RtlIpv4StringToAddressExW(wstr long ptr ptr) ChpeAutoRtlIpv4StringToAddressExW
-1050 stdcall RtlIpv4StringToAddressW(wstr long ptr ptr) ChpeAutoRtlIpv4StringToAddressW
-1051 stdcall RtlIpv6AddressToStringA(ptr ptr) ChpeAutoRtlIpv6AddressToStringA
-1052 stdcall RtlIpv6AddressToStringExA(ptr long long ptr ptr) ChpeAutoRtlIpv6AddressToStringExA
-1053 stdcall RtlIpv6AddressToStringExW(ptr long long ptr ptr) ChpeAutoRtlIpv6AddressToStringExW
-1054 stdcall RtlIpv6AddressToStringW(ptr ptr) ChpeAutoRtlIpv6AddressToStringW
-1055 stdcall RtlIpv6StringToAddressA(str ptr ptr) ChpeAutoRtlIpv6StringToAddressA
-1056 stdcall RtlIpv6StringToAddressExA(str ptr ptr ptr) ChpeAutoRtlIpv6StringToAddressExA
-1057 stdcall RtlIpv6StringToAddressExW(wstr ptr ptr ptr) ChpeAutoRtlIpv6StringToAddressExW
-1058 stdcall RtlIpv6StringToAddressW(wstr ptr ptr) ChpeAutoRtlIpv6StringToAddressW
-1059 stdcall RtlIsActivationContextActive(ptr) ChpeAutoRtlIsActivationContextActive
-1060 stdcall RtlIsCriticalSectionLocked(ptr) ChpeAutoRtlIsCriticalSectionLocked
-1061 stdcall RtlIsCriticalSectionLockedByThread(ptr) ChpeAutoRtlIsCriticalSectionLockedByThread
-1062 stdcall -version=0x600+ RtlIsCurrentProcess(ptr) ChpeAutoRtlIsCurrentProcess
-1063 stdcall -version=0x600+ RtlIsCurrentThreadAttachExempt() ChpeStubRtlIsCurrentThreadAttachExempt
-1064 stdcall RtlIsDosDeviceName_U(wstr) ChpeAutoRtlIsDosDeviceName_U
-1065 stdcall RtlIsGenericTableEmpty(ptr) ChpeAutoRtlIsGenericTableEmpty
-1066 stdcall RtlIsGenericTableEmptyAvl(ptr) ChpeAutoRtlIsGenericTableEmptyAvl
-1067 stdcall -version=0x601+ RtlIsNameInExpression(ptr ptr long ptr) ChpeAutoRtlIsNameInExpression
-1068 stdcall RtlIsMultiSessionSku() ChpeAutoRtlIsMultiSessionSku
-1069 stdcall RtlIsMultiUsersInSessionSku() ChpeAutoRtlIsMultiUsersInSessionSku
-1070 stdcall RtlIsNameLegalDOS8Dot3(ptr ptr ptr) ChpeAutoRtlIsNameLegalDOS8Dot3
-1071 stdcall -version=0x600+ RtlIsNormalizedString(long ptr long ptr) ChpeAutoRtlIsNormalizedString
-1073 stdcall RtlIsStateSeparationEnabled() ChpeAutoRtlIsStateSeparationEnabled
-1074 stdcall RtlIsTextUnicode(ptr long ptr) ChpeAutoRtlIsTextUnicode
-1075 stdcall RtlIsThreadWithinLoaderCallout() ChpeAutoRtlIsThreadWithinLoaderCallout
-1076 stdcall RtlIsValidHandle(ptr ptr) ChpeAutoRtlIsValidHandle
-1077 stdcall RtlIsValidIndexHandle(ptr long ptr) ChpeAutoRtlIsValidIndexHandle
-1078 stdcall -version=0x600+ RtlIsValidLocaleName(wstr long) ChpeAutoRtlIsValidLocaleName
-1079 stdcall -version=0x600+ RtlLCIDToCultureName(long ptr) ChpeAutoRtlLCIDToCultureName
-1080 stdcall RtlLargeIntegerToChar(ptr long long ptr) ChpeAutoRtlLargeIntegerToChar
-1081 stdcall -version=0x600+ RtlLcidToLocaleName(long ptr long long) ChpeAutoRtlLcidToLocaleName
-1083 stdcall RtlLengthRequiredSid(long) ChpeAutoRtlLengthRequiredSid
-1084 stdcall RtlLengthSecurityDescriptor(ptr) ChpeAutoRtlLengthSecurityDescriptor
-1085 stdcall RtlLengthSid(ptr) ChpeAutoRtlLengthSid
-1086 stdcall RtlLocalTimeToSystemTime(ptr ptr) ChpeAutoRtlLocalTimeToSystemTime
-1087 stdcall -version=0x600+ RtlLocaleNameToLcid(wstr ptr long) ChpeAutoRtlLocaleNameToLcid
-1088 stdcall RtlLockBootStatusData(ptr) ChpeAutoRtlLockBootStatusData
-1089 stdcall -version=0x600+ RtlLockCurrentThread() ChpeStubRtlLockCurrentThread
-1090 stdcall RtlLockHeap(long) ChpeAutoRtlLockHeap
-1091 stdcall -version=0x600+ RtlLockMemoryBlockLookaside(long) ChpeStubRtlLockMemoryBlockLookaside
-1092 stdcall RtlLockMemoryStreamRegion(ptr int64 int64 long) ChpeAutoRtlLockMemoryStreamRegion
-1093 stdcall -version=0x600+ RtlLockMemoryZone(long) ChpeStubRtlLockMemoryZone
-1094 stdcall -version=0x600+ RtlLockModuleSection(long) ChpeStubRtlLockModuleSection
-1096 stdcall  RtlLogStackBackTrace() ChpeStubRtlLogStackBackTrace
-1097 stdcall RtlLookupAtomInAtomTable(ptr wstr ptr) ChpeAutoRtlLookupAtomInAtomTable
-1098 stdcall RtlLookupElementGenericTable(ptr ptr) ChpeAutoRtlLookupElementGenericTable
-1099 stdcall RtlLookupEntryHashTable(ptr long ptr) ChpeAutoRtlLookupEntryHashTable
-1100 stdcall RtlRemoveEntryHashTable(ptr ptr ptr) ChpeAutoRtlRemoveEntryHashTable
-1101 stdcall RtlLookupElementGenericTableAvl(ptr ptr) ChpeAutoRtlLookupElementGenericTableAvl
-1102 stdcall RtlLookupElementGenericTableFull(ptr ptr ptr long) ChpeAutoRtlLookupElementGenericTableFull
-1103 stdcall RtlLookupElementGenericTableFullAvl(ptr ptr ptr long) ChpeAutoRtlLookupElementGenericTableFullAvl
-1106 stdcall RtlMakeSelfRelativeSD(ptr ptr ptr) ChpeAutoRtlMakeSelfRelativeSD
-1107 stdcall RtlMapGenericMask(long ptr) ChpeAutoRtlMapGenericMask
-1108 stdcall RtlMapSecurityErrorToNtStatus(long) ChpeAutoRtlMapSecurityErrorToNtStatus
-1110 stdcall RtlMultiAppendUnicodeStringBuffer(ptr long ptr) ChpeAutoRtlMultiAppendUnicodeStringBuffer
-1111 stdcall RtlMultiByteToUnicodeN(ptr long ptr ptr long) ChpeAutoRtlMultiByteToUnicodeN
-1112 stdcall RtlMultiByteToUnicodeSize(ptr str long) ChpeAutoRtlMultiByteToUnicodeSize
-1113 stdcall RtlMultipleAllocateHeap(ptr long ptr long ptr) ChpeAutoRtlMultipleAllocateHeap
-1114 stdcall RtlMultipleFreeHeap(ptr long long ptr) ChpeAutoRtlMultipleFreeHeap
-1115 stdcall RtlNewInstanceSecurityObject(long long ptr ptr ptr ptr ptr long ptr ptr) ChpeAutoRtlNewInstanceSecurityObject
-1116 stdcall RtlNewSecurityGrantedAccess(long ptr ptr ptr ptr ptr) ChpeAutoRtlNewSecurityGrantedAccess
-1117 stdcall RtlNewSecurityObject(ptr ptr ptr long ptr ptr) ChpeAutoRtlNewSecurityObject
-1118 stdcall RtlNewSecurityObjectEx(ptr ptr ptr ptr long long ptr ptr) ChpeAutoRtlNewSecurityObjectEx
-1119 stdcall RtlNewSecurityObjectWithMultipleInheritance(ptr ptr ptr ptr long long long ptr ptr) ChpeAutoRtlNewSecurityObjectWithMultipleInheritance
-1120 stdcall RtlNormalizeProcessParams(ptr) ChpeAutoRtlNormalizeProcessParams
-1121 stdcall -version=0x600+ RtlNormalizeString(long ptr long ptr ptr) ChpeAutoRtlNormalizeString
-1122 stdcall RtlNtPathNameToDosPathName(long ptr ptr ptr) ChpeAutoRtlNtPathNameToDosPathName
-1124 stdcall RtlNtStatusToDosErrorNoTeb(long) ChpeAutoRtlNtStatusToDosErrorNoTeb
-1125 stub -version=0x600+ RtlNtdllName
-1126 stdcall RtlNumberGenericTableElements(ptr) ChpeAutoRtlNumberGenericTableElements
-1127 stdcall RtlNumberGenericTableElementsAvl(ptr) ChpeAutoRtlNumberGenericTableElementsAvl
-1128 stdcall RtlNumberOfClearBits(ptr) ChpeAutoRtlNumberOfClearBits
-1129 stdcall RtlNumberOfSetBits(ptr) ChpeAutoRtlNumberOfSetBits
-1130 stdcall -version=0x600+ RtlNumberOfSetBitsUlongPtr(long) ChpeAutoRtlNumberOfSetBitsUlongPtr
-1131 stdcall RtlOemStringToUnicodeSize(ptr) ChpeAutoRtlOemStringToUnicodeSize
-1132 stdcall RtlOemStringToUnicodeString(ptr ptr long) ChpeAutoRtlOemStringToUnicodeString
-1133 stdcall RtlOemToUnicodeN(ptr long ptr ptr long) ChpeAutoRtlOemToUnicodeN
-1134 stdcall RtlOpenCurrentUser(long ptr) ChpeAutoRtlOpenCurrentUser
-1135 stdcall -version=0x600+ RtlOwnerAcesPresent(ptr) ChpeAutoRtlOwnerAcesPresent
-1137 stdcall RtlPinAtomInAtomTable(ptr long) ChpeAutoRtlPinAtomInAtomTable
-1138 stdcall RtlPopFrame(ptr) ChpeAutoRtlPopFrame
-1139 stdcall RtlPrefixString(ptr ptr long) ChpeAutoRtlPrefixString
-1140 stdcall RtlPrefixUnicodeString(ptr ptr long) ChpeAutoRtlPrefixUnicodeString
-1141 stdcall -version=0x600+ RtlPrepareForProcessCloning() ChpeStubRtlPrepareForProcessCloning
-1142 stdcall -version=0x600+ RtlProcessFlsData(ptr long) ChpeAutoRtlProcessFlsData
-1143 stdcall RtlProtectHeap(ptr long) ChpeAutoRtlProtectHeap
-1144 stdcall RtlPushFrame(ptr) ChpeAutoRtlPushFrame
-1145 stdcall -version=0x600+ RtlQueryActivationContextApplicationSettings(long ptr wstr wstr ptr ptr ptr) ChpeAutoRtlQueryActivationContextApplicationSettings
-1146 stdcall RtlQueryAtomInAtomTable(ptr long ptr ptr ptr ptr) ChpeAutoRtlQueryAtomInAtomTable
-1147 stdcall -version=0x600+ RtlQueryCriticalSectionOwner(ptr) ChpeStubRtlQueryCriticalSectionOwner
-1149 stdcall -version=0x600+ RtlQueryDynamicTimeZoneInformation(ptr) ChpeAutoRtlQueryDynamicTimeZoneInformation
-1150 stdcall -version=0x600+ RtlQueryElevationFlags(ptr) ChpeAutoRtlQueryElevationFlags
-1152 stdcall RtlQueryEnvironmentVariable_U(ptr ptr ptr) ChpeAutoRtlQueryEnvironmentVariable_U
-1153 stdcall RtlQueryHeapInformation(long long ptr long ptr) ChpeAutoRtlQueryHeapInformation
-1154 stdcall RtlQueryInformationAcl(ptr ptr long long) ChpeAutoRtlQueryInformationAcl
-1155 stdcall RtlQueryInformationActivationContext(long long ptr long ptr long ptr) ChpeAutoRtlQueryInformationActivationContext
-1156 stdcall RtlQueryInformationActiveActivationContext(long ptr long ptr) ChpeAutoRtlQueryInformationActiveActivationContext
-1157 stdcall RtlQueryInterfaceMemoryStream(ptr ptr ptr) ChpeAutoRtlQueryInterfaceMemoryStream
-1158 stdcall -version=0x600+ RtlQueryModuleInformation(ptr long ptr) ChpeStubRtlQueryModuleInformation
-1159 stdcall  RtlQueryProcessBackTraceInformation(ptr) ChpeStubRtlQueryProcessBackTraceInformation
-1160 stdcall RtlQueryProcessDebugInformation(long long ptr) ChpeAutoRtlQueryProcessDebugInformation
-1161 stdcall RtlQueryProcessHeapInformation(ptr) ChpeAutoRtlQueryProcessHeapInformation
-1162 stdcall  RtlQueryProcessLockInformation(ptr) ChpeStubRtlQueryProcessLockInformation
-1163 stdcall RtlQueryProcessPlaceholderCompatibilityMode() ChpeAutoRtlQueryProcessPlaceholderCompatibilityMode
-1164 stdcall RtlQueryRegistryValues(long ptr ptr ptr ptr) ChpeAutoRtlQueryRegistryValues
-1165 stdcall RtlQueryRegistryValuesEx(long ptr ptr ptr ptr) ChpeAutoRtlQueryRegistryValuesEx
-1166 stdcall RtlQuerySecurityObject(ptr long ptr long ptr) ChpeAutoRtlQuerySecurityObject
-1167 stdcall RtlQueryTagHeap(ptr long long long ptr) ChpeAutoRtlQueryTagHeap
-1168 stdcall RtlQueryThreadPlaceholderCompatibilityMode() ChpeAutoRtlQueryThreadPlaceholderCompatibilityMode
-1169 stdcall RtlQueryTimeZoneInformation(ptr) ChpeAutoRtlQueryTimeZoneInformation
-1170 stdcall RtlQueueApcWow64Thread(ptr ptr ptr ptr ptr) ChpeAutoRtlQueueApcWow64Thread
-1175 stdcall RtlRandomEx(ptr) ChpeAutoRtlRandomEx
-1176 stdcall -version=0x602+ RtlRbInsertNodeEx(ptr ptr long ptr) ChpeAutoRtlRbInsertNodeEx
-1177 stdcall -version=0x602+ RtlRbRemoveNode(ptr ptr) ChpeAutoRtlRbRemoveNode
-1179 stdcall RtlReadMemoryStream(ptr ptr long ptr) ChpeAutoRtlReadMemoryStream
-1180 stdcall RtlReadOutOfProcessMemoryStream(ptr ptr long ptr) ChpeAutoRtlReadOutOfProcessMemoryStream
-1181 stdcall RtlRealPredecessor(ptr) ChpeAutoRtlRealPredecessor
-1182 stdcall RtlRealSuccessor(ptr) ChpeAutoRtlRealSuccessor
-1183 stdcall RtlRegisterSecureMemoryCacheCallback(ptr) ChpeAutoRtlRegisterSecureMemoryCacheCallback
-1184 stdcall RtlRegisterCfgTargetRange(ptr long) ChpeAutoRtlRegisterCfgTargetRange
-1185 stdcall -version=0x600+ RtlRegisterThreadWithCsrss() ChpeStubRtlRegisterThreadWithCsrss
-1187 stdcall RtlReleaseActivationContext(ptr) ChpeAutoRtlReleaseActivationContext
-1188 stdcall RtlReleaseMemoryStream(ptr) ChpeAutoRtlReleaseMemoryStream
-1189 stdcall -version=0x600+ RtlReleasePath(ptr) ChpeAutoRtlReleasePath
-1190 stdcall RtlReleasePebLock() ChpeAutoRtlReleasePebLock
-1192 stdcall RtlReleaseRelativeName(ptr) ChpeAutoRtlReleaseRelativeName
-1193 stdcall RtlReleaseResource(ptr) ChpeAutoRtlReleaseResource
-1196 stdcall RtlRemoteCall(ptr ptr ptr long ptr long long) ChpeAutoRtlRemoteCall
-1197 stdcall -version=0x600+ RtlRemovePrivileges(ptr ptr long) ChpeAutoRtlRemovePrivileges
-1200 stdcall -version=0x600+ RtlReportException(long long long) ChpeStubRtlReportException
-1201 stdcall -version=0x601+ RtlReportSilentProcessExit(ptr long) ChpeAutoRtlReportSilentProcessExit
-1202 stdcall -version=0x600+ RtlResetMemoryBlockLookaside(long) ChpeStubRtlResetMemoryBlockLookaside
-1203 stdcall -version=0x600+ RtlResetMemoryZone(long) ChpeStubRtlResetMemoryZone
-1204 stdcall -version=0x600+ RtlResetNtUserPfn() ChpeAutoRtlResetNtUserPfn
-1205 stdcall RtlResetRtlTranslations(ptr) ChpeAutoRtlResetRtlTranslations
-1208 stdcall -version=0x600+ RtlRetrieveNtUserPfn(ptr ptr ptr) ChpeAutoRtlRetrieveNtUserPfn
-1209 stdcall RtlRevertMemoryStream(ptr) ChpeAutoRtlRevertMemoryStream
-1210 stdcall RtlRunDecodeUnicodeString(long ptr) ChpeAutoRtlRunDecodeUnicodeString
-1211 stdcall RtlRunEncodeUnicodeString(long ptr) ChpeAutoRtlRunEncodeUnicodeString
-1212 stdcall -version=0x600+ RtlRunOnceBeginInitialize(ptr long ptr) ChpeAutoRtlRunOnceBeginInitialize
-1213 stdcall -version=0x600+ RtlRunOnceComplete(ptr long ptr) ChpeAutoRtlRunOnceComplete
-1216 stdcall RtlSecondsSince1970ToTime(long ptr) ChpeAutoRtlSecondsSince1970ToTime
-1217 stdcall RtlSecondsSince1980ToTime(long ptr) ChpeAutoRtlSecondsSince1980ToTime
-1218 stdcall RtlSeekMemoryStream(ptr int64 long ptr) ChpeAutoRtlSeekMemoryStream
-1219 stdcall RtlSelfRelativeToAbsoluteSD2(ptr ptr) ChpeAutoRtlSelfRelativeToAbsoluteSD2
-1220 stdcall RtlSelfRelativeToAbsoluteSD(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) ChpeAutoRtlSelfRelativeToAbsoluteSD
-1222 stdcall RtlSetAllBits(ptr) ChpeAutoRtlSetAllBits
-1223 stdcall RtlSetAttributesSecurityDescriptor(ptr long ptr) ChpeAutoRtlSetAttributesSecurityDescriptor
-1224 stdcall RtlSetBits(ptr long long) ChpeAutoRtlSetBits
-1225 stdcall RtlSetCfgTargetValidity(ptr long long ptr) ChpeAutoRtlSetCfgTargetValidity
-1226 stdcall RtlSetControlSecurityDescriptor(ptr long long) ChpeAutoRtlSetControlSecurityDescriptor
-1228 stdcall RtlSetCurrentDirectory_U(ptr) ChpeAutoRtlSetCurrentDirectory_U
-1229 stdcall RtlSetCurrentEnvironment(wstr ptr) ChpeAutoRtlSetCurrentEnvironment
-1230 stdcall -version=0x600+ RtlSetCurrentTransaction(ptr) ChpeAutoRtlSetCurrentTransaction
-1231 stdcall RtlSetDaclSecurityDescriptor(ptr long ptr long) ChpeAutoRtlSetDaclSecurityDescriptor
-1232 stdcall -version=0x600+ RtlSetDynamicTimeZoneInformation(ptr) ChpeAutoRtlSetDynamicTimeZoneInformation
-1233 stdcall RtlSetEnvironmentStrings(wstr long) ChpeAutoRtlSetEnvironmentStrings
-1234 stdcall -version=0x600+ RtlSetEnvironmentVar(ptr ptr long ptr long) ChpeStubRtlSetEnvironmentVar
-1235 stdcall RtlSetEnvironmentVariable(ptr ptr ptr) ChpeAutoRtlSetEnvironmentVariable
-1236 stdcall -version=0x600+ RtlSetExtendedFeaturesMask(ptr int64) ChpeAutoRtlSetExtendedFeaturesMask
-1237 stdcall RtlSetGroupSecurityDescriptor(ptr ptr long) ChpeAutoRtlSetGroupSecurityDescriptor
-1238 stdcall RtlSetHeapInformation(ptr long ptr ptr) ChpeAutoRtlSetHeapInformation
-1239 stdcall RtlSetInformationAcl(ptr ptr long long) ChpeAutoRtlSetInformationAcl
-1240 stdcall RtlSetIoCompletionCallback(long ptr long) ChpeAutoRtlSetIoCompletionCallback
-1242 stdcall RtlSetLastWin32ErrorAndNtStatusFromNtStatus(long) ChpeAutoRtlSetLastWin32ErrorAndNtStatusFromNtStatus
-1243 stdcall RtlSetMemoryStreamSize(ptr int64) ChpeAutoRtlSetMemoryStreamSize
-1244 stdcall RtlSetOwnerSecurityDescriptor(ptr ptr long) ChpeAutoRtlSetOwnerSecurityDescriptor
-1245 stdcall -version=0x602+ RtlSetPortableOperatingSystem(long) ChpeAutoRtlSetPortableOperatingSystem
-1246 stdcall -version=0x600+ RtlSetProcessDebugInformation(ptr long ptr) ChpeStubRtlSetProcessDebugInformation
-1247 stdcall -version=0x600+ RtlSetProcessPreferredUILanguages(long ptr ptr) ChpeAutoRtlSetProcessPreferredUILanguages
-1248 cdecl RtlSetProcessIsCritical(long ptr long) ChpeAutoRtlSetProcessIsCritical
-1249 stdcall RtlSetProcessPlaceholderCompatibilityMode(long) ChpeAutoRtlSetProcessPlaceholderCompatibilityMode
-1250 stdcall RtlSetSaclSecurityDescriptor(ptr long ptr long) ChpeAutoRtlSetSaclSecurityDescriptor
-1251 stdcall RtlSetSecurityDescriptorRMControl(ptr ptr) ChpeAutoRtlSetSecurityDescriptorRMControl
-1252 stdcall RtlSetSecurityObject(long ptr ptr ptr ptr) ChpeAutoRtlSetSecurityObject
-1253 stdcall RtlSetSecurityObjectEx(long ptr ptr long ptr ptr) ChpeAutoRtlSetSecurityObjectEx
-1254 stdcall RtlSetThreadErrorMode(long ptr) ChpeAutoRtlSetThreadErrorMode
-1255 cdecl RtlSetThreadIsCritical(long ptr long) ChpeAutoRtlSetThreadIsCritical
-1256 stdcall RtlSetThreadPlaceholderCompatibilityMode(long) ChpeAutoRtlSetThreadPlaceholderCompatibilityMode
-1257 stdcall RtlSetThreadPoolStartFunc(ptr ptr) ChpeAutoRtlSetThreadPoolStartFunc
-1258 stdcall -version=0x600+ RtlSetThreadPreferredUILanguages(long ptr ptr) ChpeAutoRtlSetThreadPreferredUILanguages
-1259 stdcall RtlSetTimeZoneInformation(ptr) ChpeAutoRtlSetTimeZoneInformation
-1260 stdcall RtlSetTimer(ptr ptr ptr ptr long long long) ChpeAutoRtlSetTimer
-1261 stdcall RtlSetUnhandledExceptionFilter(ptr) ChpeAutoRtlSetUnhandledExceptionFilter
-1262 stdcall RtlSetUserFlagsHeap(ptr long ptr long long) ChpeAutoRtlSetUserFlagsHeap
-1263 stdcall RtlSetUserValueHeap(ptr long ptr ptr) ChpeAutoRtlSetUserValueHeap
-1264 stdcall -version=0x600+ RtlSidDominates(long long ptr) ChpeStubRtlSidDominates
-1265 stdcall -version=0x600+ RtlSidEqualLevel(long long ptr) ChpeStubRtlSidEqualLevel
-1266 stdcall -version=0x600+ RtlSidHashInitialize(ptr long ptr) ChpeAutoRtlSidHashInitialize
-1267 stdcall -version=0x600+ RtlSidHashLookup(ptr ptr) ChpeAutoRtlSidHashLookup
-1268 stdcall -version=0x600+ RtlSidIsHigherLevel(long long ptr) ChpeStubRtlSidIsHigherLevel
-1270 stdcall -version=0x600+ RtlSleepConditionVariableCS(ptr ptr ptr) ChpeAutoRtlSleepConditionVariableCS
-1271 stdcall -version=0x600+ RtlSleepConditionVariableSRW(ptr ptr ptr long) ChpeAutoRtlSleepConditionVariableSRW
-1272 stdcall RtlSplay(ptr) ChpeAutoRtlSplay
-1273 stdcall RtlStartRXact(ptr) ChpeAutoRtlStartRXact
-1274 stdcall RtlStatMemoryStream(ptr ptr long) ChpeAutoRtlStatMemoryStream
-1275 stdcall RtlStringFromGUID(ptr ptr) ChpeAutoRtlStringFromGUID
-1276 stdcall RtlStringFromGUIDEx(ptr ptr long) ChpeAutoRtlStringFromGUIDEx
-1277 stdcall RtlSubAuthorityCountSid(ptr) ChpeAutoRtlSubAuthorityCountSid
-1278 stdcall RtlSubAuthoritySid(ptr long) ChpeAutoRtlSubAuthoritySid
-1279 stdcall RtlSubtreePredecessor(ptr) ChpeAutoRtlSubtreePredecessor
-1280 stdcall RtlSubtreeSuccessor(ptr) ChpeAutoRtlSubtreeSuccessor
-1281 stdcall RtlSystemTimeToLocalTime(ptr ptr) ChpeAutoRtlSystemTimeToLocalTime
-1282 stdcall -version=0x600+ RtlTestBit(ptr long) ChpeAutoRtlTestBit
-1283 stdcall RtlTimeFieldsToTime(ptr ptr) ChpeAutoRtlTimeFieldsToTime
-1284 stdcall RtlTimeToElapsedTimeFields(long long) ChpeAutoRtlTimeToElapsedTimeFields
-1285 stdcall RtlTimeToSecondsSince1970(ptr ptr) ChpeAutoRtlTimeToSecondsSince1970
-1286 stdcall RtlTimeToSecondsSince1980(ptr ptr) ChpeAutoRtlTimeToSecondsSince1980
-1287 stdcall RtlTimeToTimeFields(long long) ChpeAutoRtlTimeToTimeFields
-1288 stdcall RtlTraceDatabaseAdd(ptr long ptr ptr) ChpeAutoRtlTraceDatabaseAdd
-1289 stdcall RtlTraceDatabaseCreate(long ptr long long ptr) ChpeAutoRtlTraceDatabaseCreate
-1290 stdcall RtlTraceDatabaseDestroy(ptr) ChpeAutoRtlTraceDatabaseDestroy
-1291 stdcall RtlTraceDatabaseEnumerate(ptr ptr ptr) ChpeAutoRtlTraceDatabaseEnumerate
-1292 stdcall RtlTraceDatabaseFind(ptr long ptr ptr) ChpeAutoRtlTraceDatabaseFind
-1293 stdcall RtlTraceDatabaseLock(ptr) ChpeAutoRtlTraceDatabaseLock
-1294 stdcall RtlTraceDatabaseUnlock(ptr) ChpeAutoRtlTraceDatabaseUnlock
-1295 stdcall RtlTraceDatabaseValidate(ptr) ChpeAutoRtlTraceDatabaseValidate
-1296 stdcall RtlTryAcquirePebLock() ChpeAutoRtlTryAcquirePebLock
-1300 stdcall RtlUnhandledExceptionFilter2(ptr long) ChpeAutoRtlUnhandledExceptionFilter2
-1301 stdcall RtlUnhandledExceptionFilter(ptr) ChpeAutoRtlUnhandledExceptionFilter
-1302 stdcall RtlUnicodeStringToAnsiSize(ptr) ChpeAutoRtlUnicodeStringToAnsiSize
-1303 stdcall -version=0x601+ RtlUnicodeToUTF8N(ptr long ptr wstr long) ChpeAutoRtlUnicodeToUTF8N
-1304 stdcall -version=0xA00+ RtlUTF8StringToUnicodeString(ptr ptr long) ChpeAutoRtlUTF8StringToUnicodeString
-1306 stdcall RtlUnicodeStringToAnsiString(ptr ptr long) ChpeAutoRtlUnicodeStringToAnsiString
-1307 stdcall RtlUnicodeStringToCountedOemString(ptr ptr long) ChpeAutoRtlUnicodeStringToCountedOemString
-1308 stdcall RtlUnicodeStringToInteger(ptr long ptr) ChpeAutoRtlUnicodeStringToInteger
-1309 stdcall RtlUnicodeStringToOemSize(ptr) ChpeAutoRtlUnicodeStringToOemSize
-1310 stdcall RtlUnicodeStringToOemString(ptr ptr long) ChpeAutoRtlUnicodeStringToOemString
-1311 stdcall RtlUnicodeToCustomCPN(ptr ptr long ptr wstr long) ChpeAutoRtlUnicodeToCustomCPN
-1312 stdcall RtlUnicodeToMultiByteN(ptr long ptr ptr long) ChpeAutoRtlUnicodeToMultiByteN
-1313 stdcall RtlUnicodeToMultiByteSize(ptr ptr long) ChpeAutoRtlUnicodeToMultiByteSize
-1314 stdcall RtlUnicodeToOemN(ptr long ptr ptr long) ChpeAutoRtlUnicodeToOemN
-1315 stdcall RtlUniform(ptr) ChpeAutoRtlUniform
-1316 stdcall RtlUnlockBootStatusData(ptr) ChpeAutoRtlUnlockBootStatusData
-1317 stdcall -version=0x600+ RtlUnlockCurrentThread() ChpeStubRtlUnlockCurrentThread
-1318 stdcall RtlUnlockHeap(long) ChpeAutoRtlUnlockHeap
-1319 stdcall -version=0x600+ RtlUnlockMemoryBlockLookaside(long) ChpeStubRtlUnlockMemoryBlockLookaside
-1320 stdcall RtlUnlockMemoryStreamRegion(ptr int64 int64 long) ChpeAutoRtlUnlockMemoryStreamRegion
-1321 stdcall -version=0x600+ RtlUnlockMemoryZone(long) ChpeStubRtlUnlockMemoryZone
-1322 stdcall -version=0x600+ RtlUnlockModuleSection(long) ChpeStubRtlUnlockModuleSection
-1325 stdcall RtlUnregisterCfgTargetRange(ptr) ChpeAutoRtlUnregisterCfgTargetRange
-1326 stdcall RtlUpcaseUnicodeChar(long) ChpeAutoRtlUpcaseUnicodeChar
-1327 stdcall RtlUpcaseUnicodeString(ptr ptr long) ChpeAutoRtlUpcaseUnicodeString
-1328 stdcall RtlUpcaseUnicodeStringToAnsiString(ptr ptr long) ChpeAutoRtlUpcaseUnicodeStringToAnsiString
-1329 stdcall RtlUpcaseUnicodeStringToCountedOemString(ptr ptr long) ChpeAutoRtlUpcaseUnicodeStringToCountedOemString
-1330 stdcall RtlUpcaseUnicodeStringToOemString(ptr ptr long) ChpeAutoRtlUpcaseUnicodeStringToOemString
-1331 stdcall RtlUpcaseUnicodeToCustomCPN(ptr ptr long ptr wstr long) ChpeAutoRtlUpcaseUnicodeToCustomCPN
-1332 stdcall RtlUpcaseUnicodeToMultiByteN(ptr long ptr ptr long) ChpeAutoRtlUpcaseUnicodeToMultiByteN
-1333 stdcall RtlUpcaseUnicodeToOemN(ptr long ptr ptr long) ChpeAutoRtlUpcaseUnicodeToOemN
-1334 stdcall -version=0x600+ RtlUpdateClonedCriticalSection(long) ChpeStubRtlUpdateClonedCriticalSection
-1335 stdcall -version=0x600+ RtlUpdateClonedSRWLock(ptr long) ChpeStubRtlUpdateClonedSRWLock
-1336 stdcall RtlUpdateTimer(ptr ptr long long) ChpeAutoRtlUpdateTimer
-1337 stdcall RtlUpperChar(long) ChpeAutoRtlUpperChar
-1338 stdcall RtlUpperString(ptr ptr) ChpeAutoRtlUpperString
-1340 stdcall RtlValidAcl(ptr) ChpeAutoRtlValidAcl
-1341 stdcall RtlValidRelativeSecurityDescriptor(ptr long long) ChpeAutoRtlValidRelativeSecurityDescriptor
-1342 stdcall RtlValidSecurityDescriptor(ptr) ChpeAutoRtlValidSecurityDescriptor
-1343 stdcall RtlValidSid(ptr) ChpeAutoRtlValidSid
-1344 stdcall RtlValidateHeap(long long ptr) ChpeAutoRtlValidateHeap
-1345 stdcall RtlValidateProcessHeaps() ChpeAutoRtlValidateProcessHeaps
-1346 stdcall RtlValidateUnicodeString(long ptr) ChpeAutoRtlValidateUnicodeString
-1347 stdcall RtlVerifyVersionInfo(ptr long double) ChpeAutoRtlVerifyVersionInfo
-1355 stdcall RtlWalkFrameChain(ptr long long) ChpeAutoRtlWalkFrameChain
-1356 stdcall RtlWeaklyEnumerateEntryHashTable(ptr ptr) ChpeAutoRtlWeaklyEnumerateEntryHashTable
-1357 stdcall RtlWalkHeap(long ptr) ChpeAutoRtlWalkHeap
-1358 stdcall -version=0x600+ RtlWerpReportException(long long ptr long long ptr) ChpeStubRtlWerpReportException
-1359 stdcall -version=0x600+ RtlWow64CallFunction64() ChpeStubRtlWow64CallFunction64
-1360 stdcall RtlWow64EnableFsRedirection(long) ChpeAutoRtlWow64EnableFsRedirection
-1361 stdcall RtlWow64EnableFsRedirectionEx(long ptr) ChpeAutoRtlWow64EnableFsRedirectionEx
-1362 stdcall -version=0x600+ RtlOpenCrossProcessEmulatorWorkConnection(ptr ptr ptr) ChpeAutoRtlOpenCrossProcessEmulatorWorkConnection
-1363 stdcall -version=0x600+ RtlWow64GetCpuAreaInfo(ptr long ptr) ChpeAutoRtlWow64GetCpuAreaInfo
-1364 stdcall -version=0x600+ RtlWow64GetCurrentMachine() ChpeAutoRtlWow64GetCurrentMachine
-1365 stdcall -version=0x600+ RtlWow64GetProcessMachines(ptr ptr ptr) ChpeAutoRtlWow64GetProcessMachines
-1366 stdcall -version=0x600+ RtlWow64GetSharedInfoProcess(ptr ptr ptr) ChpeAutoRtlWow64GetSharedInfoProcess
-1367 stdcall -version=0x600+ RtlWow64GetThreadContext(ptr ptr) ChpeAutoRtlWow64GetThreadContext
-1369 stdcall -version=0x600+ RtlWow64IsWowGuestMachineSupported(long ptr) ChpeAutoRtlWow64IsWowGuestMachineSupported
-1370 stdcall -version=0x600+ RtlWow64LogMessageInEventLogger(long long long) ChpeStubRtlWow64LogMessageInEventLogger
-1371 stdcall -version=0x600+ RtlWow64PopCrossProcessWorkFromFreeList(ptr) ChpeAutoRtlWow64PopCrossProcessWorkFromFreeList
-1372 stdcall -version=0x600+ RtlWow64PushCrossProcessWorkOntoWorkList(ptr ptr ptr) ChpeAutoRtlWow64PushCrossProcessWorkOntoWorkList
-1373 stdcall -version=0x600+ RtlWow64RequestCrossProcessHeavyFlush(ptr) ChpeAutoRtlWow64RequestCrossProcessHeavyFlush
-1374 stdcall -version=0x600+ RtlWow64SetThreadContext(ptr ptr) ChpeAutoRtlWow64SetThreadContext
-1375 stdcall -version=0x600+ RtlWow64SuspendThread(ptr ptr) ChpeAutoRtlWow64SuspendThread
-1376 stdcall RtlWriteMemoryStream(ptr ptr long ptr) ChpeAutoRtlWriteMemoryStream
-1377 stdcall RtlWriteRegistryValue(long ptr ptr long ptr long) ChpeAutoRtlWriteRegistryValue
-1378 stdcall RtlZeroHeap(ptr long) ChpeAutoRtlZeroHeap
-1380 stdcall RtlZombifyActivationContext(ptr) ChpeAutoRtlZombifyActivationContext
-1382 stdcall -version=0x600+ RtlpCheckDynamicTimeZoneInformation(ptr long) ChpeStubRtlpCheckDynamicTimeZoneInformation
-1383 stdcall -version=0x600+ RtlpCleanupRegistryKeys() ChpeStubRtlpCleanupRegistryKeys
-1384 stdcall -version=0x600+ RtlpConvertCultureNamesToLCIDs(wstr ptr) ChpeStubRtlpConvertCultureNamesToLCIDs
-1385 stdcall -version=0x600+ RtlpConvertLCIDsToCultureNames(wstr ptr) ChpeStubRtlpConvertLCIDsToCultureNames
-1386 stdcall -version=0x600+ RtlpCreateProcessRegistryInfo(ptr) ChpeStubRtlpCreateProcessRegistryInfo
-1387 stdcall RtlpEnsureBufferSize(long ptr long) ChpeAutoRtlpEnsureBufferSize
-1388 stdcall -version=0x600+ RtlpGetLCIDFromLangInfoNode(long long ptr) ChpeStubRtlpGetLCIDFromLangInfoNode
-1389 stdcall -version=0x600+ RtlpGetNameFromLangInfoNode(long long long) ChpeStubRtlpGetNameFromLangInfoNode
-1390 stdcall -version=0x600+ RtlpGetSystemDefaultUILanguage(ptr long) ChpeStubRtlpGetSystemDefaultUILanguage
-1391 stdcall -version=0x600+ RtlpGetUserOrMachineUILanguage4NLS(long long ptr) ChpeStubRtlpGetUserOrMachineUILanguage4NLS
-1392 stdcall -version=0x600+ RtlpInitializeLangRegistryInfo(ptr) ChpeStubRtlpInitializeLangRegistryInfo
-1393 stdcall -version=0x600+ RtlpIsQualifiedLanguage(long ptr long) ChpeStubRtlpIsQualifiedLanguage
-1394 stdcall -version=0x600+ RtlpLoadMachineUIByPolicy(ptr long ptr) ChpeStubRtlpLoadMachineUIByPolicy
-1395 stdcall -version=0x600+ RtlpLoadUserUIByPolicy(ptr long ptr) ChpeStubRtlpLoadUserUIByPolicy
-1396 stdcall -version=0x600+ RtlpMuiFreeLangRegistryInfo(long) ChpeStubRtlpMuiFreeLangRegistryInfo
-1397 stdcall -version=0x600+ RtlpMuiRegCreateRegistryInfo() ChpeStubRtlpMuiRegCreateRegistryInfo
-1398 stdcall -version=0x600+ RtlpMuiRegFreeRegistryInfo(long long) ChpeStubRtlpMuiRegFreeRegistryInfo
-1399 stdcall -version=0x600+ RtlpMuiRegLoadRegistryInfo(long long) ChpeStubRtlpMuiRegLoadRegistryInfo
-1400 stdcall RtlpNotOwnerCriticalSection(ptr) ChpeAutoRtlpNotOwnerCriticalSection
-1401 stdcall RtlpNtCreateKey(ptr long ptr long ptr ptr) ChpeAutoRtlpNtCreateKey
-1402 stdcall RtlpNtEnumerateSubKey(ptr ptr long long) ChpeAutoRtlpNtEnumerateSubKey
-1403 stdcall RtlpNtMakeTemporaryKey(ptr) ChpeAutoRtlpNtMakeTemporaryKey
-1404 stdcall RtlpNtOpenKey(ptr long ptr long) ChpeAutoRtlpNtOpenKey
-1405 stdcall RtlpNtQueryValueKey(ptr ptr ptr ptr long) ChpeAutoRtlpNtQueryValueKey
-1406 stdcall RtlpNtSetValueKey(ptr long ptr long) ChpeAutoRtlpNtSetValueKey
-1407 stdcall -version=0x600+ RtlpQueryDefaultUILanguage(ptr long) ChpeStubRtlpQueryDefaultUILanguage
-1408 stdcall -version=0x600+ RtlpQueryProcessDebugInformationFromWow64(long ptr) ChpeStubRtlpQueryProcessDebugInformationFromWow64
-1409 stdcall -version=0x600+ RtlpRefreshCachedUILanguage(wstr long) ChpeStubRtlpRefreshCachedUILanguage
-1410 stdcall -version=0x600+ RtlpSetInstallLanguage(long ptr) ChpeStubRtlpSetInstallLanguage
-1411 stdcall -version=0x600+ RtlpSetPreferredUILanguages(long ptr ptr) ChpeStubRtlpSetPreferredUILanguages
-1412 stdcall RtlpUnWaitCriticalSection(ptr) ChpeAutoRtlpUnWaitCriticalSection
-1413 stdcall -version=0x600+ RtlpVerifyAndCommitUILanguageSettings(long) ChpeStubRtlpVerifyAndCommitUILanguageSettings
-1414 stdcall RtlpWaitForCriticalSection(ptr) ChpeAutoRtlpWaitForCriticalSection
-1415 stdcall RtlxAnsiStringToUnicodeSize(ptr) ChpeAutoRtlxAnsiStringToUnicodeSize
-1416 stdcall RtlxOemStringToUnicodeSize(ptr) ChpeAutoRtlxOemStringToUnicodeSize
-1417 stdcall RtlxUnicodeStringToAnsiSize(ptr) ChpeAutoRtlxUnicodeStringToAnsiSize
-1418 stdcall RtlxUnicodeStringToOemSize(ptr) ChpeAutoRtlxUnicodeStringToOemSize
-1419 stdcall -version=0x600+ ShipAssert(long long) ChpeStubShipAssert
-1420 stdcall -version=0x600+ ShipAssertGetBufferInfo(ptr ptr) ChpeStubShipAssertGetBufferInfo
-1421 stdcall -version=0x600+ ShipAssertMsgA(long long) ChpeStubShipAssertMsgA
-1422 stdcall -version=0x600+ ShipAssertMsgW(long long) ChpeStubShipAssertMsgW
-1423 stdcall -version=0x600+ TpAllocAlpcCompletion(ptr ptr ptr ptr ptr) ChpeAutoTpAllocAlpcCompletion
-1424 stdcall -version=0x600+ TpAllocAlpcCompletionEx(ptr ptr ptr ptr ptr) ChpeAutoTpAllocAlpcCompletionEx
-1425 stdcall -version=0x600+ TpAllocCleanupGroup(ptr) ChpeAutoTpAllocCleanupGroup
-1426 stdcall -version=0x600+ TpAllocIoCompletion(ptr ptr ptr ptr ptr) ChpeAutoTpAllocIoCompletion
-1427 stdcall -version=0x600+ TpAllocPool(ptr ptr) ChpeAutoTpAllocPool
-1428 stdcall -version=0x600+ TpAllocTimer(ptr ptr ptr ptr) ChpeAutoTpAllocTimer
-1429 stdcall -version=0x600+ TpAllocWait(ptr ptr ptr ptr) ChpeAutoTpAllocWait
-1430 stdcall -version=0x600+ TpAllocWork(ptr ptr ptr ptr) ChpeAutoTpAllocWork
-1431 stdcall -version=0x600+ TpAlpcRegisterCompletionList(ptr) ChpeAutoTpAlpcRegisterCompletionList
-1432 stdcall -version=0x600+ TpAlpcUnregisterCompletionList(ptr) ChpeAutoTpAlpcUnregisterCompletionList
-1434 stdcall -version=0x600+ TpCallbackMayRunLong(ptr) ChpeAutoTpCallbackMayRunLong
-1437 stdcall -version=0x600+ TpCallbackSendAlpcMessageOnCompletion(ptr ptr long ptr) ChpeAutoTpCallbackSendAlpcMessageOnCompletion
-1438 stdcall -version=0x600+ TpCallbackSendPendingAlpcMessage(ptr) ChpeAutoTpCallbackSendPendingAlpcMessage
-1442 stdcall -version=0x600+ TpCaptureCaller(long) ChpeStubTpCaptureCaller
-1443 stdcall -version=0x600+ TpCheckTerminateWorker(ptr) ChpeAutoTpCheckTerminateWorker
-1444 stdcall -version=0x600+ TpDbgDumpHeapUsage(long ptr long) ChpeStubTpDbgDumpHeapUsage
-1445 stdcall -version=0x600+ TpDbgSetLogRoutine() ChpeStubTpDbgSetLogRoutine
-1449 stdcall -version=0x601+ TpQueryPoolStackInformation(ptr ptr) ChpeAutoTpQueryPoolStackInformation
-1450 stdcall -version=0x600+ TpReleaseAlpcCompletion(ptr) ChpeAutoTpReleaseAlpcCompletion
-1460 stdcall -version=0x601+ TpSetPoolStackInformation(ptr ptr) ChpeAutoTpSetPoolStackInformation
-1465 stdcall -version=0x600+ TpSimpleTryPost(ptr ptr ptr) ChpeAutoTpSimpleTryPost
-1467 stdcall -version=0x600+ TpWaitForAlpcCompletion(ptr) ChpeAutoTpWaitForAlpcCompletion
-1473 stdcall -version=0x600+ WerCheckEventEscalation(long ptr) ChpeStubWerCheckEventEscalation
-1474 stdcall -version=0x600+ WerReportSQMEvent(long long long) ChpeStubWerReportSQMEvent
-1475 stdcall -version=0x600+ WerReportWatsonEvent(long long long long) ChpeStubWerReportWatsonEvent
-1476 stdcall -version=0x600+ WinSqmAddToStream(ptr long long long) ChpeStubWinSqmAddToStream
-1477 stdcall -version=0x600+ WinSqmAddToStreamEx(ptr long long ptr long) ChpeStubWinSqmAddToStreamEx
-1478 stdcall -version=0x600+ WinSqmEndSession(ptr) ChpeAutoWinSqmEndSession
-1479 stdcall -version=0x600+ WinSqmEventEnabled(long ptr) ChpeAutoWinSqmEventEnabled
-1480 stdcall -version=0x600+ WinSqmEventWrite(long long long) ChpeStubWinSqmEventWrite
-1481 stdcall -version=0x600+ WinSqmIncrementDWORD(long long long) ChpeAutoWinSqmIncrementDWORD
-1482 stdcall -version=0x600+ WinSqmIsOptedIn() ChpeAutoWinSqmIsOptedIn
-1483 stdcall -version=0x600+ WinSqmSetDWORD(ptr long long) ChpeAutoWinSqmSetDWORD
-1484 stdcall -version=0x600+ WinSqmSetDWORD64(ptr long int64) ChpeAutoWinSqmSetDWORD64
-1485 stdcall -version=0x600+ WinSqmSetString(ptr long ptr) ChpeStubWinSqmSetString
-1486 stdcall -version=0x600+ WinSqmStartSession(ptr long long) ChpeAutoWinSqmStartSession
-1487 stdcall ZwAcceptConnectPort(ptr long ptr long long ptr) ChpeAutoZwAcceptConnectPort
-1488 stdcall ZwAccessCheck(ptr long long ptr ptr ptr ptr ptr) ChpeAutoZwAccessCheck
-1489 stdcall ZwAccessCheckAndAuditAlarm(ptr long ptr ptr ptr long ptr long ptr ptr ptr) ChpeAutoZwAccessCheckAndAuditAlarm
-1490 stdcall ZwAccessCheckByType(ptr ptr ptr long ptr long ptr ptr long ptr ptr) ChpeAutoZwAccessCheckByType
-1491 stdcall ZwAccessCheckByTypeAndAuditAlarm(ptr ptr ptr ptr ptr ptr long long long ptr long ptr long ptr ptr ptr) ChpeAutoZwAccessCheckByTypeAndAuditAlarm
-1492 stdcall ZwAccessCheckByTypeResultList(ptr ptr ptr long ptr long ptr ptr long ptr ptr) ChpeAutoZwAccessCheckByTypeResultList
-1493 stdcall ZwAccessCheckByTypeResultListAndAuditAlarm(ptr ptr ptr ptr ptr ptr long long long ptr long ptr long ptr ptr ptr) ChpeAutoZwAccessCheckByTypeResultListAndAuditAlarm
-1494 stdcall ZwAccessCheckByTypeResultListAndAuditAlarmByHandle(ptr ptr ptr ptr ptr ptr ptr long long long ptr long ptr long ptr ptr ptr) ChpeAutoZwAccessCheckByTypeResultListAndAuditAlarmByHandle
-1495 stub -version=0x600+ ZwAcquireCMFViewOwnership
-1496 stdcall ZwAddAtom(ptr long ptr) ChpeAutoZwAddAtom
-1497 stdcall ZwAddBootEntry(ptr long) ChpeAutoZwAddBootEntry
-1498 stdcall ZwAddDriverEntry(ptr long) ChpeAutoZwAddDriverEntry
-1499 stdcall ZwAdjustGroupsToken(long long long long long long) ChpeAutoZwAdjustGroupsToken
-1500 stdcall ZwAdjustPrivilegesToken(long long long long long long) ChpeAutoZwAdjustPrivilegesToken
-1501 stdcall ZwAlertResumeThread(long ptr) ChpeAutoZwAlertResumeThread
-1502 stdcall -version=0xA00+ ZwAlertMultipleThreadByThreadId(ptr long ptr ptr) ChpeAutoZwAlertMultipleThreadByThreadId
-1503 stdcall ZwAlertThread(long) ChpeAutoZwAlertThread
-1504 stdcall ZwAlertThreadByThreadId(long) ChpeAutoZwAlertThreadByThreadId
-1505 stdcall ZwAllocateLocallyUniqueId(ptr) ChpeAutoZwAllocateLocallyUniqueId
-1506 stdcall -version=0x600+ ZwAllocateReserveObject(ptr ptr long) ChpeAutoZwAllocateReserveObject
-1507 stdcall ZwAllocateUserPhysicalPages(ptr ptr ptr) ChpeAutoZwAllocateUserPhysicalPages
-1508 stdcall ZwAllocateUuids(ptr ptr ptr ptr) ChpeAutoZwAllocateUuids
-1509 stdcall ZwAllocateVirtualMemory(long ptr ptr ptr long long) ChpeAutoZwAllocateVirtualMemory
-1510 stdcall ZwAllocateVirtualMemoryEx(long ptr ptr long long ptr long) ChpeAutoZwAllocateVirtualMemoryEx
-1511 stdcall -version=0x600+ ZwAlpcAcceptConnectPort(ptr ptr long ptr ptr ptr ptr ptr long) ChpeAutoZwAlpcAcceptConnectPort
-1512 stdcall -version=0x600+ ZwAlpcCancelMessage(ptr long ptr) ChpeAutoZwAlpcCancelMessage
-1513 stdcall -version=0x600+ ZwAlpcConnectPort(ptr ptr ptr ptr long ptr ptr ptr ptr ptr ptr) ChpeAutoZwAlpcConnectPort
-1514 stdcall -version=0x602+ ZwAlpcConnectPortEx(ptr ptr ptr ptr long ptr ptr ptr ptr ptr ptr) ChpeAutoZwAlpcConnectPortEx
-1515 stdcall -version=0x600+ ZwAlpcCreatePort(ptr ptr ptr) ChpeAutoZwAlpcCreatePort
-1516 stdcall -version=0x600+ ZwAlpcCreatePortSection(ptr long ptr long ptr ptr) ChpeAutoZwAlpcCreatePortSection
-1517 stdcall -version=0x600+ ZwAlpcCreateResourceReserve(ptr long long ptr) ChpeAutoZwAlpcCreateResourceReserve
-1518 stdcall -version=0x600+ ZwAlpcCreateSectionView(ptr long ptr) ChpeAutoZwAlpcCreateSectionView
-1519 stdcall -version=0x600+ ZwAlpcCreateSecurityContext(ptr long ptr) ChpeAutoZwAlpcCreateSecurityContext
-1520 stdcall -version=0x600+ ZwAlpcDeletePortSection(ptr long ptr) ChpeAutoZwAlpcDeletePortSection
-1521 stdcall -version=0x600+ ZwAlpcDeleteResourceReserve(ptr long long) ChpeAutoZwAlpcDeleteResourceReserve
-1522 stdcall -version=0x600+ ZwAlpcDeleteSectionView(ptr long ptr) ChpeAutoZwAlpcDeleteSectionView
-1523 stdcall -version=0x600+ ZwAlpcDeleteSecurityContext(ptr long ptr) ChpeAutoZwAlpcDeleteSecurityContext
-1524 stdcall -version=0x600+ ZwAlpcDisconnectPort(ptr long) ChpeAutoZwAlpcDisconnectPort
-1525 stdcall -version=0x600+ ZwAlpcImpersonateClientOfPort(ptr ptr ptr) ChpeAutoZwAlpcImpersonateClientOfPort
-1526 stdcall -version=0xA00+ ZwAlpcImpersonateClientContainerOfPort(ptr ptr long) ChpeAutoZwAlpcImpersonateClientContainerOfPort
-1527 stdcall -version=0x600+ ZwAlpcOpenSenderProcess(ptr ptr ptr long long ptr) ChpeAutoZwAlpcOpenSenderProcess
-1528 stdcall -version=0x600+ ZwAlpcOpenSenderThread(ptr ptr ptr long long ptr) ChpeAutoZwAlpcOpenSenderThread
-1529 stdcall -version=0x600+ ZwAlpcQueryInformation(ptr long ptr long ptr) ChpeAutoZwAlpcQueryInformation
-1530 stdcall -version=0x600+ ZwAlpcQueryInformationMessage(ptr ptr long ptr long ptr) ChpeAutoZwAlpcQueryInformationMessage
-1531 stdcall -version=0x600+ ZwAlpcRevokeSecurityContext(ptr long ptr) ChpeAutoZwAlpcRevokeSecurityContext
-1532 stdcall -version=0x600+ ZwAlpcSendWaitReceivePort(ptr long ptr ptr ptr ptr ptr ptr) ChpeAutoZwAlpcSendWaitReceivePort
-1533 stdcall -version=0x600+ ZwAlpcSetInformation(ptr long ptr long) ChpeAutoZwAlpcSetInformation
-1534 stdcall ZwApphelpCacheControl(long ptr) ChpeAutoZwApphelpCacheControl
-1535 stdcall ZwAreMappedFilesTheSame(ptr ptr) ChpeAutoZwAreMappedFilesTheSame
-1536 stdcall ZwAssignProcessToJobObject(long long) ChpeAutoZwAssignProcessToJobObject
-1537 stdcall ZwCallbackReturn(ptr long long) ChpeAutoZwCallbackReturn
-1538 stdcall ZwCancelDeviceWakeupRequest(ptr) ChpeAutoZwCancelDeviceWakeupRequest
-1539 stdcall ZwCancelIoFile(long ptr) ChpeAutoZwCancelIoFile
-1540 stdcall -version=0x600+ ZwCancelIoFileEx(ptr ptr ptr) ChpeAutoZwCancelIoFileEx
-1541 stdcall -version=0x600+ ZwCancelSynchronousIoFile(ptr ptr ptr) ChpeAutoZwCancelSynchronousIoFile
-1542 stdcall ZwCancelTimer(long ptr) ChpeAutoZwCancelTimer
-1543 stdcall ZwClearEvent(long) ChpeAutoZwClearEvent
-1544 stdcall ZwClose(long) ChpeAutoZwClose
-1545 stdcall ZwCloseObjectAuditAlarm(ptr ptr long) ChpeAutoZwCloseObjectAuditAlarm
-1546 stdcall -version=0x600+ ZwCommitComplete(ptr ptr) ChpeAutoZwCommitComplete
-1547 stdcall -version=0x600+ ZwCommitEnlistment(ptr ptr) ChpeAutoZwCommitEnlistment
-1548 stdcall -version=0x600+ ZwCommitTransaction(ptr long) ChpeAutoZwCommitTransaction
-1549 stdcall ZwCompactKeys(long ptr) ChpeAutoZwCompactKeys
-1550 stdcall -version=0x600+ ZwCompareObjects(ptr ptr) ChpeAutoZwCompareObjects
-1551 stdcall ZwCompareTokens(ptr ptr ptr) ChpeAutoZwCompareTokens
-1552 stdcall ZwCompleteConnectPort(ptr) ChpeAutoZwCompleteConnectPort
-1553 stdcall ZwCompressKey(ptr) ChpeAutoZwCompressKey
-1554 stdcall ZwConnectPort(ptr ptr ptr ptr ptr ptr ptr ptr) ChpeAutoZwConnectPort
-1555 stdcall ZwContinue(ptr long) ChpeAutoZwContinue
-1556 stdcall -version=0xA00+ ZwContinueEx(ptr ptr) ChpeAutoZwContinueEx
-1557 stdcall -version=0xA00+ ZwConvertBetweenAuxiliaryCounterAndPerformanceCounter(long ptr ptr ptr) ChpeAutoZwConvertBetweenAuxiliaryCounterAndPerformanceCounter
-1558 stdcall ZwCopyFileChunk(ptr ptr ptr ptr long ptr ptr ptr ptr long) ChpeAutoZwCopyFileChunk
-1559 stdcall ZwCreateDebugObject(ptr long ptr long) ChpeAutoZwCreateDebugObject
-1560 stdcall ZwCreateDirectoryObject(long long long) ChpeAutoZwCreateDirectoryObject
-1561 stdcall -version=0x600+ ZwCreateEnlistment(ptr long ptr ptr ptr long long ptr) ChpeAutoZwCreateEnlistment
-1562 stdcall ZwCreateEvent(long long long long long) ChpeAutoZwCreateEvent
-1563 stdcall ZwCreateEventPair(ptr long ptr) ChpeAutoZwCreateEventPair
-1564 stdcall ZwCreateFile(ptr long ptr ptr long long long ptr long long ptr) ChpeAutoZwCreateFile
-1565 stdcall ZwCreateIoCompletion(ptr long ptr long) ChpeAutoZwCreateIoCompletion
-1566 stdcall -version=0x602+ ZwCreateWaitCompletionPacket(ptr long ptr) ChpeAutoZwCreateWaitCompletionPacket
-1567 stdcall -version=0x602+ ZwAssociateWaitCompletionPacket(ptr ptr ptr ptr ptr long ptr ptr) ChpeAutoZwAssociateWaitCompletionPacket
-1568 stdcall -version=0x602+ ZwCancelWaitCompletionPacket(ptr long) ChpeAutoZwCancelWaitCompletionPacket
-1569 stdcall ZwCreateJobObject(ptr long ptr) ChpeAutoZwCreateJobObject
-1570 stdcall ZwCreateJobSet(long ptr long) ChpeAutoZwCreateJobSet
-1571 stdcall ZwCreateKey(ptr long ptr long ptr long long) ChpeAutoZwCreateKey
-1572 stdcall -version=0x600+ ZwCreateKeyTransacted(ptr long ptr long ptr long ptr ptr) ChpeAutoZwCreateKeyTransacted
-1573 stdcall ZwCreateKeyedEvent(ptr long ptr long) ChpeAutoZwCreateKeyedEvent
-1574 stdcall ZwCreateMailslotFile(long long long long long long long long) ChpeAutoZwCreateMailslotFile
-1575 stdcall ZwCreateMutant(ptr long ptr long) ChpeAutoZwCreateMutant
-1576 stdcall ZwCreateNamedPipeFile(ptr long ptr ptr long long long long long long long long long ptr) ChpeAutoZwCreateNamedPipeFile
-1577 stdcall ZwCreatePagingFile(ptr ptr ptr long) ChpeAutoZwCreatePagingFile
-1578 stdcall ZwCreatePort(ptr ptr long long long) ChpeAutoZwCreatePort
-1579 stdcall ZwCreateProcess(ptr long ptr ptr long ptr ptr ptr) ChpeAutoZwCreateProcess
-1580 stdcall ZwCreateProcessEx(ptr long ptr ptr long ptr ptr ptr long) ChpeAutoZwCreateProcessEx
-1581 stdcall ZwCreateProfile(ptr ptr ptr long long ptr long long long) ChpeAutoZwCreateProfile
-1582 stdcall -version=0x600+ ZwCreateResourceManager(ptr long ptr ptr ptr long ptr) ChpeAutoZwCreateResourceManager
-1583 stdcall ZwCreateSection(ptr long ptr ptr long long long) ChpeAutoZwCreateSection
-1584 stdcall ZwCreateSectionEx(ptr long ptr ptr long long ptr ptr long) ChpeAutoZwCreateSectionEx
-1585 stdcall ZwCreateSemaphore(ptr long ptr long long) ChpeAutoZwCreateSemaphore
-1586 stdcall ZwCreateSymbolicLinkObject(ptr long ptr ptr) ChpeAutoZwCreateSymbolicLinkObject
-1587 stdcall ZwCreateThread(ptr long ptr ptr ptr ptr ptr long) ChpeAutoZwCreateThread
-1588 stdcall -version=0x600+ ZwCreateThreadEx(ptr long ptr ptr ptr ptr long long long long ptr) ChpeAutoZwCreateThreadEx
-1589 stdcall ZwCreateTimer(ptr long ptr long) ChpeAutoZwCreateTimer
-1590 stdcall ZwCreateTimer2(ptr ptr ptr long long) ChpeAutoZwCreateTimer2
-1591 stdcall ZwCreateToken(ptr long ptr long ptr ptr ptr ptr ptr ptr ptr ptr ptr) ChpeAutoZwCreateToken
-1592 stdcall -version=0x600+ ZwCreateTransaction(ptr long ptr ptr ptr long long long ptr ptr) ChpeAutoZwCreateTransaction
-1593 stdcall -version=0x600+ ZwCreateTransactionManager(ptr long ptr ptr long long) ChpeAutoZwCreateTransactionManager
-1594 stdcall -version=0x600+ ZwCreateUserProcess(ptr ptr long long ptr ptr long long ptr ptr ptr) ChpeAutoZwCreateUserProcess
-1595 stdcall ZwCreateWaitablePort(ptr ptr long long long) ChpeAutoZwCreateWaitablePort
-1596 stdcall -version=0x602+ ZwCreateWnfStateName(ptr long long long ptr long ptr) ChpeAutoZwCreateWnfStateName
-1597 stdcall -version=0x600+ ZwCreateWorkerFactory(ptr long ptr ptr ptr ptr ptr long long long) ChpeStubZwCreateWorkerFactory
-1598 stdcall ZwDebugActiveProcess(ptr ptr) ChpeAutoZwDebugActiveProcess
-1599 stdcall ZwDebugContinue(ptr ptr long) ChpeAutoZwDebugContinue
-1600 stdcall ZwDelayExecution(long ptr) ChpeAutoZwDelayExecution
-1601 stdcall ZwDeleteAtom(long) ChpeAutoZwDeleteAtom
-1602 stdcall ZwDeleteBootEntry(long) ChpeAutoZwDeleteBootEntry
-1603 stdcall ZwDeleteDriverEntry(long) ChpeAutoZwDeleteDriverEntry
-1604 stdcall ZwDeleteFile(ptr) ChpeAutoZwDeleteFile
-1605 stdcall ZwDeleteKey(long) ChpeAutoZwDeleteKey
-1606 stdcall ZwDeleteObjectAuditAlarm(ptr ptr long) ChpeAutoZwDeleteObjectAuditAlarm
-1607 stdcall -version=0x600+ ZwDeletePrivateNamespace(ptr) ChpeAutoZwDeletePrivateNamespace
-1608 stdcall ZwDeleteValueKey(long ptr) ChpeAutoZwDeleteValueKey
-1609 stdcall -version=0x602+ ZwDeleteWnfStateData(ptr ptr) ChpeAutoZwDeleteWnfStateData
-1610 stdcall -version=0x602+ ZwDeleteWnfStateName(ptr) ChpeAutoZwDeleteWnfStateName
-1611 stdcall ZwDeviceIoControlFile(long long long long long long long long long long) ChpeAutoZwDeviceIoControlFile
-1612 stdcall ZwDisplayString(ptr) ChpeAutoZwDisplayString
-1613 stdcall ZwDuplicateObject(long long long ptr long long long) ChpeAutoZwDuplicateObject
-1614 stdcall ZwDuplicateToken(long long long long long long) ChpeAutoZwDuplicateToken
-1615 stdcall ZwEnumerateBootEntries(ptr ptr) ChpeAutoZwEnumerateBootEntries
-1616 stdcall ZwEnumerateDriverEntries(ptr ptr) ChpeAutoZwEnumerateDriverEntries
-1617 stdcall ZwEnumerateKey(long long long ptr long ptr) ChpeAutoZwEnumerateKey
-1618 stdcall ZwEnumerateSystemEnvironmentValuesEx(long ptr long) ChpeAutoZwEnumerateSystemEnvironmentValuesEx
-1619 stdcall -version=0x600+ ZwEnumerateTransactionObject(ptr long ptr long ptr) ChpeAutoZwEnumerateTransactionObject
-1620 stdcall ZwEnumerateValueKey(long long long ptr long ptr) ChpeAutoZwEnumerateValueKey
-1621 stdcall ZwExtendSection(ptr ptr) ChpeAutoZwExtendSection
-1622 stdcall ZwFilterToken(ptr long ptr ptr ptr ptr) ChpeAutoZwFilterToken
-1623 stdcall -version=0x602+ ZwCreateLowBoxToken(ptr ptr long ptr ptr long ptr long ptr) ChpeAutoZwCreateLowBoxToken
-1624 stdcall -version=0x600+ ZwCreatePrivateNamespace(ptr long ptr ptr) ChpeAutoZwCreatePrivateNamespace
-1625 stdcall ZwFindAtom(ptr long ptr) ChpeAutoZwFindAtom
-1626 stdcall ZwFlushBuffersFile(long ptr) ChpeAutoZwFlushBuffersFile
-1627 stdcall ZwFlushBuffersFileEx(long long ptr long ptr) ChpeAutoZwFlushBuffersFileEx
-1628 stdcall -version=0x600+ ZwFlushInstallUILanguage(long long) ChpeStubZwFlushInstallUILanguage
-1629 stdcall ZwFlushInstructionCache(long ptr long) ChpeAutoZwFlushInstructionCache
-1630 stdcall ZwFlushKey(long) ChpeAutoZwFlushKey
-1631 stdcall -version=0x600+ ZwFlushProcessWriteBuffers() ChpeAutoZwFlushProcessWriteBuffers
-1632 stdcall ZwFlushVirtualMemory(ptr ptr ptr ptr) ChpeAutoZwFlushVirtualMemory
-1633 stdcall ZwFlushWriteBuffer() ChpeAutoZwFlushWriteBuffer
-1634 stdcall ZwFreeUserPhysicalPages(ptr ptr ptr) ChpeAutoZwFreeUserPhysicalPages
-1635 stdcall ZwFreeVirtualMemory(long ptr ptr long) ChpeAutoZwFreeVirtualMemory
-1636 stdcall -version=0x600+ ZwFreezeRegistry(long) ChpeStubZwFreezeRegistry
-1637 stdcall -version=0x600+ ZwFreezeTransactions(ptr ptr) ChpeStubZwFreezeTransactions
-1638 stdcall ZwFsControlFile(long long long long long long long long long long) ChpeAutoZwFsControlFile
-1639 stdcall ZwGetCachedSigningLevel(ptr ptr ptr ptr ptr ptr) ChpeAutoZwGetCachedSigningLevel
-1640 stdcall ZwGetContextThread(long ptr) ChpeAutoZwGetContextThread
-1641 stdcall ZwGetCurrentProcessorNumber() ChpeAutoZwGetCurrentProcessorNumber
-1642 stdcall -version=0xA00+ ZwGetCurrentProcessorNumberEx(ptr) ChpeAutoZwGetCurrentProcessorNumberEx
-1643 stdcall ZwGetDevicePowerState(ptr ptr) ChpeAutoZwGetDevicePowerState
-1644 stdcall -version=0x600+ ZwGetMUIRegistryInfo(long ptr ptr) ChpeStubZwGetMUIRegistryInfo
-1645 stdcall -version=0x600+ ZwGetNextProcess(ptr long long long ptr) ChpeStubZwGetNextProcess
-1646 stdcall -version=0x600+ ZwGetNextThread(ptr ptr long long long ptr) ChpeAutoZwGetNextThread
-1647 stdcall -version=0x600+ ZwGetNlsSectionPtr(long long ptr ptr ptr) ChpeAutoZwGetNlsSectionPtr
-1648 stdcall -version=0x600+ ZwGetNotificationResourceManager(ptr ptr long ptr ptr long ptr) ChpeAutoZwGetNotificationResourceManager
-1649 stdcall ZwGetPlugPlayEvent(long long ptr long) ChpeAutoZwGetPlugPlayEvent
-1650 stdcall ZwGetWriteWatch(long long ptr long ptr ptr ptr) ChpeAutoZwGetWriteWatch
-1651 stdcall ZwImpersonateAnonymousToken(ptr) ChpeAutoZwImpersonateAnonymousToken
-1652 stdcall ZwImpersonateClientOfPort(ptr ptr) ChpeAutoZwImpersonateClientOfPort
-1653 stdcall ZwImpersonateThread(ptr ptr ptr) ChpeAutoZwImpersonateThread
-1654 stdcall -version=0x600+ ZwInitializeNlsFiles(ptr ptr ptr ptr) ChpeStubZwInitializeNlsFiles
-1655 stdcall ZwInitializeRegistry(long) ChpeAutoZwInitializeRegistry
-1656 stdcall ZwInitiatePowerAction(long long long long) ChpeAutoZwInitiatePowerAction
-1657 stdcall ZwIsProcessInJob(long long) ChpeAutoZwIsProcessInJob
-1658 stdcall ZwIsSystemResumeAutomatic() ChpeAutoZwIsSystemResumeAutomatic
-1659 stdcall -version=0x600+ ZwIsUILanguageComitted() ChpeStubZwIsUILanguageComitted
-1660 stdcall ZwListenPort(ptr ptr) ChpeAutoZwListenPort
-1661 stdcall ZwLoadDriver(ptr) ChpeAutoZwLoadDriver
-1662 stdcall ZwLoadKey2(ptr ptr long) ChpeAutoZwLoadKey2
-1663 stdcall ZwLoadKey(ptr ptr) ChpeAutoZwLoadKey
-1664 stdcall ZwLoadKeyEx(ptr ptr long ptr ptr long ptr ptr) ChpeAutoZwLoadKeyEx
-1665 stdcall ZwLockFile(long long ptr ptr ptr ptr ptr ptr long long) ChpeAutoZwLockFile
-1666 stdcall ZwLockProductActivationKeys(ptr ptr) ChpeAutoZwLockProductActivationKeys
-1667 stdcall ZwLockRegistryKey(ptr) ChpeAutoZwLockRegistryKey
-1668 stdcall ZwLockVirtualMemory(long ptr ptr long) ChpeAutoZwLockVirtualMemory
-1669 stdcall ZwMakePermanentObject(ptr) ChpeAutoZwMakePermanentObject
-1670 stdcall ZwMakeTemporaryObject(long) ChpeAutoZwMakeTemporaryObject
-1671 stdcall -version=0x600+ ZwMapCMFModule(long long ptr ptr ptr) ChpeStubZwMapCMFModule
-1672 stdcall ZwMapUserPhysicalPages(ptr ptr ptr) ChpeAutoZwMapUserPhysicalPages
-1673 stdcall ZwMapUserPhysicalPagesScatter(ptr ptr ptr) ChpeAutoZwMapUserPhysicalPagesScatter
-1674 stdcall ZwMapViewOfSection(long long ptr long long ptr ptr long long long) ChpeAutoZwMapViewOfSection
-1675 stdcall ZwMapViewOfSectionEx(long long ptr ptr ptr long long ptr long) ChpeAutoZwMapViewOfSectionEx
-1676 stdcall ZwModifyBootEntry(ptr) ChpeAutoZwModifyBootEntry
-1677 stdcall ZwModifyDriverEntry(ptr) ChpeAutoZwModifyDriverEntry
-1678 stdcall ZwNotifyChangeDirectoryFile(long long ptr ptr ptr ptr long long long) ChpeAutoZwNotifyChangeDirectoryFile
-1679 stdcall ZwNotifyChangeDirectoryFileEx(long long ptr ptr ptr ptr long long long long) ChpeAutoZwNotifyChangeDirectoryFileEx
-1680 stdcall ZwNotifyChangeKey(long long ptr ptr ptr long long ptr long long) ChpeAutoZwNotifyChangeKey
-1681 stdcall ZwNotifyChangeMultipleKeys(ptr long ptr ptr ptr ptr ptr long long ptr long long) ChpeAutoZwNotifyChangeMultipleKeys
-1682 stdcall ZwOpenDirectoryObject(long long long) ChpeAutoZwOpenDirectoryObject
-1683 stdcall -version=0x600+ ZwOpenEnlistment(ptr long ptr ptr ptr) ChpeAutoZwOpenEnlistment
-1684 stdcall ZwOpenEvent(long long long) ChpeAutoZwOpenEvent
-1685 stdcall ZwOpenEventPair(ptr long ptr) ChpeAutoZwOpenEventPair
-1686 stdcall ZwOpenFile(ptr long ptr ptr long long) ChpeAutoZwOpenFile
-1687 stdcall ZwOpenIoCompletion(ptr long ptr) ChpeAutoZwOpenIoCompletion
-1688 stdcall ZwOpenJobObject(ptr long ptr) ChpeAutoZwOpenJobObject
-1689 stdcall ZwOpenKey(ptr long ptr) ChpeAutoZwOpenKey
-1690 stdcall ZwOpenKeyEx(ptr long ptr long) ChpeAutoZwOpenKeyEx
-1691 stdcall -version=0x600+ ZwOpenKeyTransacted(ptr long ptr ptr) ChpeAutoZwOpenKeyTransacted
-1692 stdcall ZwOpenKeyedEvent(ptr long ptr) ChpeAutoZwOpenKeyedEvent
-1693 stdcall -version=0x600+ ZwOpenKeyTransactedEx(ptr long ptr long ptr) ChpeAutoZwOpenKeyTransactedEx
-1694 stdcall ZwOpenMutant(ptr long ptr) ChpeAutoZwOpenMutant
-1695 stdcall ZwOpenObjectAuditAlarm(ptr ptr ptr ptr ptr ptr long long ptr long long ptr) ChpeAutoZwOpenObjectAuditAlarm
-1696 stdcall -version=0x600+ ZwOpenPrivateNamespace(ptr long ptr ptr) ChpeAutoZwOpenPrivateNamespace
-1697 stdcall ZwOpenProcess(ptr long ptr ptr) ChpeAutoZwOpenProcess
-1698 stdcall ZwOpenProcessToken(long long ptr) ChpeAutoZwOpenProcessToken
-1699 stdcall ZwOpenProcessTokenEx(long long long ptr) ChpeAutoZwOpenProcessTokenEx
-1700 stdcall -version=0x600+ ZwOpenResourceManager(ptr long ptr ptr ptr) ChpeAutoZwOpenResourceManager
-1701 stdcall ZwOpenSection(ptr long ptr) ChpeAutoZwOpenSection
-1702 stdcall ZwOpenSemaphore(long long ptr) ChpeAutoZwOpenSemaphore
-1703 stdcall -version=0x600+ ZwOpenSession(ptr long ptr) ChpeStubZwOpenSession
-1704 stdcall ZwOpenSymbolicLinkObject(ptr long ptr) ChpeAutoZwOpenSymbolicLinkObject
-1705 stdcall ZwOpenThread(ptr long ptr ptr) ChpeAutoZwOpenThread
-1706 stdcall ZwOpenThreadToken(long long long ptr) ChpeAutoZwOpenThreadToken
-1707 stdcall ZwOpenThreadTokenEx(long long long long ptr) ChpeAutoZwOpenThreadTokenEx
-1708 stdcall ZwOpenTimer(ptr long ptr) ChpeAutoZwOpenTimer
-1709 stdcall -version=0x600+ ZwOpenTransaction(ptr long ptr ptr ptr) ChpeAutoZwOpenTransaction
-1710 stdcall -version=0x600+ ZwOpenTransactionManager(ptr long ptr ptr ptr long) ChpeAutoZwOpenTransactionManager
-1711 stdcall ZwPlugPlayControl(ptr ptr long) ChpeAutoZwPlugPlayControl
-1712 stdcall ZwPowerInformation(long ptr long ptr long) ChpeAutoZwPowerInformation
-1713 stdcall -version=0x600+ ZwPrePrepareComplete(ptr ptr) ChpeAutoZwPrePrepareComplete
-1714 stdcall -version=0x600+ ZwPrePrepareEnlistment(ptr ptr) ChpeAutoZwPrePrepareEnlistment
-1715 stdcall -version=0x600+ ZwPrepareComplete(ptr ptr) ChpeAutoZwPrepareComplete
-1716 stdcall -version=0x600+ ZwPrepareEnlistment(ptr ptr) ChpeAutoZwPrepareEnlistment
-1717 stdcall ZwPrivilegeCheck(ptr ptr ptr) ChpeAutoZwPrivilegeCheck
-1718 stdcall ZwPrivilegeObjectAuditAlarm(ptr ptr ptr long ptr long) ChpeAutoZwPrivilegeObjectAuditAlarm
-1719 stdcall ZwPrivilegedServiceAuditAlarm(ptr ptr ptr ptr long) ChpeAutoZwPrivilegedServiceAuditAlarm
-1720 stdcall -version=0x600+ ZwPropagationComplete(ptr long long ptr) ChpeAutoZwPropagationComplete
-1721 stdcall -version=0x600+ ZwPropagationFailed(ptr long long) ChpeAutoZwPropagationFailed
-1722 stdcall ZwProtectVirtualMemory(long ptr ptr long ptr) ChpeAutoZwProtectVirtualMemory
-1723 stdcall ZwPulseEvent(long ptr) ChpeAutoZwPulseEvent
-1724 stdcall ZwQueryAttributesFile(ptr ptr) ChpeAutoZwQueryAttributesFile
-1725 stdcall ZwQueryBootEntryOrder(ptr ptr) ChpeAutoZwQueryBootEntryOrder
-1726 stdcall ZwQueryBootOptions(ptr ptr) ChpeAutoZwQueryBootOptions
-1727 stdcall ZwQueryDebugFilterState(long long) ChpeAutoZwQueryDebugFilterState
-1728 stdcall ZwQueryDefaultLocale(long ptr) ChpeAutoZwQueryDefaultLocale
-1729 stdcall ZwQueryDefaultUILanguage(ptr) ChpeAutoZwQueryDefaultUILanguage
-1730 stdcall ZwQueryDirectoryFile(long long ptr ptr ptr ptr long long long ptr long) ChpeAutoZwQueryDirectoryFile
-1731 stdcall ZwQueryDirectoryFileEx(long long ptr ptr ptr ptr long long long ptr) ChpeAutoZwQueryDirectoryFileEx
-1732 stdcall ZwQueryDirectoryObject(long ptr long long long ptr ptr) ChpeAutoZwQueryDirectoryObject
-1733 stdcall ZwQueryDriverEntryOrder(ptr ptr) ChpeAutoZwQueryDriverEntryOrder
-1734 stdcall ZwQueryEaFile(long ptr ptr long long ptr long ptr long) ChpeAutoZwQueryEaFile
-1735 stdcall ZwQueryEvent(long long ptr long ptr) ChpeAutoZwQueryEvent
-1736 stdcall ZwQueryFullAttributesFile(ptr ptr) ChpeAutoZwQueryFullAttributesFile
-1737 stdcall ZwQueryInformationAtom(long long ptr long ptr) ChpeAutoZwQueryInformationAtom
-1738 stdcall ZwQueryInformationByName(ptr ptr ptr long long) ChpeAutoZwQueryInformationByName
-1739 stdcall -version=0x600+ ZwQueryInformationEnlistment(ptr long ptr long ptr) ChpeAutoZwQueryInformationEnlistment
-1740 stdcall ZwQueryInformationFile(long ptr ptr long long) ChpeAutoZwQueryInformationFile
-1741 stdcall ZwQueryInformationJobObject(long long ptr long ptr) ChpeAutoZwQueryInformationJobObject
-1742 stdcall ZwQueryInformationPort(ptr long ptr long ptr) ChpeAutoZwQueryInformationPort
-1743 stdcall ZwQueryInformationProcess(long long ptr long ptr) ChpeAutoZwQueryInformationProcess
-1744 stdcall -version=0x600+ ZwQueryInformationResourceManager(ptr long ptr long ptr) ChpeAutoZwQueryInformationResourceManager
-1745 stdcall ZwQueryInformationThread(long long ptr long ptr) ChpeAutoZwQueryInformationThread
-1746 stdcall ZwQueryInformationToken(long long ptr long ptr) ChpeAutoZwQueryInformationToken
-1747 stdcall -version=0x600+ ZwQueryInformationTransaction(ptr long ptr long ptr) ChpeAutoZwQueryInformationTransaction
-1748 stdcall -version=0x600+ ZwQueryInformationTransactionManager(ptr long ptr long ptr) ChpeAutoZwQueryInformationTransactionManager
-1749 stdcall -version=0x600+ ZwQueryInformationWorkerFactory(ptr long ptr long ptr) ChpeStubZwQueryInformationWorkerFactory
-1750 stdcall ZwQueryInstallUILanguage(ptr) ChpeAutoZwQueryInstallUILanguage
-1751 stdcall ZwQueryIntervalProfile(long ptr) ChpeAutoZwQueryIntervalProfile
-1752 stdcall ZwQueryIoCompletion(long long ptr long ptr) ChpeAutoZwQueryIoCompletion
-1753 stdcall ZwQueryKey(long long ptr long ptr) ChpeAutoZwQueryKey
-1754 stdcall -version=0x600+ ZwQueryLicenseValue(ptr ptr ptr long ptr) ChpeAutoZwQueryLicenseValue
-1755 stdcall ZwQueryMultipleValueKey(long ptr long ptr long ptr) ChpeAutoZwQueryMultipleValueKey
-1756 stdcall ZwQueryMutant(long long ptr long ptr) ChpeAutoZwQueryMutant
-1757 stdcall ZwQueryObject(long long long long long) ChpeAutoZwQueryObject
-1758 stdcall ZwQueryOpenSubKeys(ptr ptr) ChpeAutoZwQueryOpenSubKeys
-1759 stdcall ZwQueryOpenSubKeysEx(ptr long ptr ptr) ChpeAutoZwQueryOpenSubKeysEx
-1760 stdcall ZwQueryPerformanceCounter(long long) ChpeAutoZwQueryPerformanceCounter
-1761 stdcall ZwQueryPortInformationProcess() ChpeAutoZwQueryPortInformationProcess
-1762 stdcall ZwQueryQuotaInformationFile(ptr ptr ptr long long ptr long ptr long) ChpeAutoZwQueryQuotaInformationFile
-1763 stdcall ZwQuerySection(long long long long long) ChpeAutoZwQuerySection
-1764 stdcall ZwQuerySecurityAttributesToken(ptr ptr long ptr long ptr) ChpeAutoZwQuerySecurityAttributesToken
-1765 stdcall ZwQuerySecurityObject(long long long long long) ChpeAutoZwQuerySecurityObject
-1766 stdcall ZwQuerySemaphore(long long long long long) ChpeAutoZwQuerySemaphore
-1767 stdcall ZwQuerySymbolicLinkObject(long ptr ptr) ChpeAutoZwQuerySymbolicLinkObject
-1768 stdcall ZwQuerySystemEnvironmentValue(ptr ptr long ptr) ChpeAutoZwQuerySystemEnvironmentValue
-1769 stdcall ZwQuerySystemEnvironmentValueEx(ptr ptr ptr ptr ptr) ChpeAutoZwQuerySystemEnvironmentValueEx
-1770 stdcall ZwQuerySystemInformation(long long long long) ChpeAutoZwQuerySystemInformation
-1771 stdcall -version=0x601+ ZwQuerySystemInformationEx(long ptr long ptr long ptr) ChpeAutoZwQuerySystemInformationEx
-1772 stdcall ZwQuerySystemTime(ptr) ChpeAutoZwQuerySystemTime
-1773 stdcall ZwQueryTimer(ptr long ptr long ptr) ChpeAutoZwQueryTimer
-1774 stdcall ZwQueryTimerResolution(long long long) ChpeAutoZwQueryTimerResolution
-1775 stdcall ZwQueryValueKey(long ptr long ptr long ptr) ChpeAutoZwQueryValueKey
-1776 stdcall ZwQueryVirtualMemory(long ptr long ptr long ptr) ChpeAutoZwQueryVirtualMemory
-1777 stdcall ZwQueryVolumeInformationFile(long ptr ptr long long) ChpeAutoZwQueryVolumeInformationFile
-1778 stdcall -version=0x602+ ZwQueryWnfStateData(ptr ptr ptr ptr ptr ptr) ChpeAutoZwQueryWnfStateData
-1779 stdcall -version=0x602+ ZwQueryWnfStateNameInformation(ptr long ptr ptr long) ChpeAutoZwQueryWnfStateNameInformation
-1780 stdcall ZwQueueApcThread(long ptr long long long) ChpeAutoZwQueueApcThread
-1781 stdcall -version=0x601+ ZwQueueApcThreadEx(long long ptr long long long) ChpeAutoZwQueueApcThreadEx
-1782 stdcall -version=0xA00+ ZwQueueApcThreadEx2(long long long ptr long long long) ChpeAutoZwQueueApcThreadEx2
-1783 stdcall ZwRaiseException(ptr ptr long) ChpeAutoZwRaiseException
-1784 stdcall ZwRaiseHardError(long long long ptr long ptr) ChpeAutoZwRaiseHardError
-1785 stdcall ZwReadFile(long long ptr ptr ptr ptr long ptr ptr) ChpeAutoZwReadFile
-1786 stdcall ZwReadFileScatter(long long ptr ptr ptr ptr long ptr ptr) ChpeAutoZwReadFileScatter
-1787 stdcall -version=0x600+ ZwReadOnlyEnlistment(ptr ptr) ChpeAutoZwReadOnlyEnlistment
-1788 stdcall ZwReadRequestData(ptr ptr long ptr long ptr) ChpeAutoZwReadRequestData
-1789 stdcall ZwReadVirtualMemory(long ptr ptr long ptr) ChpeAutoZwReadVirtualMemory
-1790 stdcall -version=0x600+ ZwRecoverEnlistment(ptr ptr) ChpeAutoZwRecoverEnlistment
-1791 stdcall -version=0x600+ ZwRecoverResourceManager(ptr) ChpeAutoZwRecoverResourceManager
-1792 stdcall -version=0x600+ ZwRecoverTransactionManager(ptr) ChpeAutoZwRecoverTransactionManager
-1793 stdcall -version=0x600+ ZwRegisterProtocolAddressInformation(ptr ptr long ptr long) ChpeAutoZwRegisterProtocolAddressInformation
-1794 stdcall ZwRegisterThreadTerminatePort(ptr) ChpeAutoZwRegisterThreadTerminatePort
-1795 stdcall -version=0x600+ ZwReleaseCMFViewOwnership() ChpeStubZwReleaseCMFViewOwnership
-1796 stdcall ZwReleaseKeyedEvent(ptr ptr long ptr) ChpeAutoZwReleaseKeyedEvent
-1797 stdcall ZwReleaseMutant(long ptr) ChpeAutoZwReleaseMutant
-1798 stdcall ZwReleaseSemaphore(long long ptr) ChpeAutoZwReleaseSemaphore
-1799 stdcall -version=0x600+ ZwReleaseWorkerFactoryWorker(ptr) ChpeStubZwReleaseWorkerFactoryWorker
-1800 stdcall ZwRemoveIoCompletion(ptr ptr ptr ptr ptr) ChpeAutoZwRemoveIoCompletion
-1801 stdcall -version=0x600+ ZwRemoveIoCompletionEx(ptr ptr long ptr ptr long) ChpeAutoZwRemoveIoCompletionEx
-1802 stdcall ZwRemoveProcessDebug(ptr ptr) ChpeAutoZwRemoveProcessDebug
-1803 stdcall ZwRenameKey(ptr ptr) ChpeAutoZwRenameKey
-1804 stdcall -version=0x600+ ZwRenameTransactionManager(ptr ptr) ChpeAutoZwRenameTransactionManager
-1805 stdcall ZwReplaceKey(ptr long ptr) ChpeAutoZwReplaceKey
-1806 stdcall -version=0x600+ ZwReplacePartitionUnit(wstr wstr long) ChpeStubZwReplacePartitionUnit
-1807 stdcall ZwReplyPort(ptr ptr) ChpeAutoZwReplyPort
-1808 stdcall ZwReplyWaitReceivePort(ptr ptr ptr ptr) ChpeAutoZwReplyWaitReceivePort
-1809 stdcall ZwReplyWaitReceivePortEx(ptr ptr ptr ptr ptr) ChpeAutoZwReplyWaitReceivePortEx
-1810 stdcall ZwReplyWaitReplyPort(ptr ptr) ChpeAutoZwReplyWaitReplyPort
-1811 stdcall ZwRequestDeviceWakeup(ptr) ChpeAutoZwRequestDeviceWakeup
-1812 stdcall ZwRequestPort(ptr ptr) ChpeAutoZwRequestPort
-1813 stdcall ZwRequestWaitReplyPort(ptr ptr ptr) ChpeAutoZwRequestWaitReplyPort
-1814 stdcall ZwRequestWakeupLatency(long) ChpeAutoZwRequestWakeupLatency
-1815 stdcall ZwResetEvent(long ptr) ChpeAutoZwResetEvent
-1816 stdcall ZwResetWriteWatch(long ptr long) ChpeAutoZwResetWriteWatch
-1817 stdcall ZwRestoreKey(long long long) ChpeAutoZwRestoreKey
-1818 stdcall ZwResumeProcess(ptr) ChpeAutoZwResumeProcess
-1819 stdcall ZwResumeThread(long long) ChpeAutoZwResumeThread
-1820 stdcall -version=0x600+ ZwRollbackComplete(ptr ptr) ChpeAutoZwRollbackComplete
-1821 stdcall -version=0x600+ ZwRollbackEnlistment(ptr ptr) ChpeAutoZwRollbackEnlistment
-1822 stdcall -version=0x600+ ZwRollbackTransaction(ptr long) ChpeAutoZwRollbackTransaction
-1823 stdcall -version=0x600+ ZwRollforwardTransactionManager(ptr ptr) ChpeAutoZwRollforwardTransactionManager
-1824 stdcall ZwSaveKey(long long) ChpeAutoZwSaveKey
-1825 stdcall ZwSaveKeyEx(ptr ptr long) ChpeAutoZwSaveKeyEx
-1826 stdcall ZwSaveMergedKeys(ptr ptr ptr) ChpeAutoZwSaveMergedKeys
-1827 stdcall ZwSecureConnectPort(ptr ptr ptr ptr ptr ptr ptr ptr ptr) ChpeAutoZwSecureConnectPort
-1828 stdcall ZwSerializeBoot() ChpeAutoZwSerializeBoot
-1829 stdcall ZwSetBootEntryOrder(ptr ptr) ChpeAutoZwSetBootEntryOrder
-1830 stdcall ZwSetBootOptions(ptr long) ChpeAutoZwSetBootOptions
-1831 stdcall ZwSetCachedSigningLevel(long long ptr long ptr) ChpeAutoZwSetCachedSigningLevel
-1832 stdcall ZwSetContextThread(long ptr) ChpeAutoZwSetContextThread
-1833 stdcall ZwSetDebugFilterState(long long long) ChpeAutoZwSetDebugFilterState
-1834 stdcall ZwSetDefaultHardErrorPort(ptr) ChpeAutoZwSetDefaultHardErrorPort
-1835 stdcall ZwSetDefaultLocale(long long) ChpeAutoZwSetDefaultLocale
-1836 stdcall ZwSetDefaultUILanguage(long) ChpeAutoZwSetDefaultUILanguage
-1837 stdcall ZwSetDriverEntryOrder(ptr ptr) ChpeAutoZwSetDriverEntryOrder
-1838 stdcall ZwSetEaFile(long ptr ptr long) ChpeAutoZwSetEaFile
-1839 stdcall ZwSetEvent(long long) ChpeAutoZwSetEvent
-1840 stdcall ZwSetEventBoostPriority(ptr) ChpeAutoZwSetEventBoostPriority
-1841 stdcall ZwSetHighEventPair(ptr) ChpeAutoZwSetHighEventPair
-1842 stdcall ZwSetHighWaitLowEventPair(ptr) ChpeAutoZwSetHighWaitLowEventPair
-1843 stdcall ZwSetInformationDebugObject(ptr long ptr long ptr) ChpeAutoZwSetInformationDebugObject
-1844 stdcall -version=0x600+ ZwSetInformationEnlistment(ptr long ptr long) ChpeAutoZwSetInformationEnlistment
-1845 stdcall ZwSetInformationFile(long long long long long) ChpeAutoZwSetInformationFile
-1846 stdcall ZwSetInformationJobObject(long long ptr long) ChpeAutoZwSetInformationJobObject
-1847 stdcall ZwSetInformationKey(long long ptr long) ChpeAutoZwSetInformationKey
-1848 stdcall ZwSetInformationObject(long long ptr long) ChpeAutoZwSetInformationObject
-1849 stdcall ZwSetInformationProcess(long long long long) ChpeAutoZwSetInformationProcess
-1850 stdcall -version=0x600+ ZwSetInformationResourceManager(ptr long ptr long) ChpeAutoZwSetInformationResourceManager
-1851 stdcall ZwSetInformationThread(long long ptr long) ChpeAutoZwSetInformationThread
-1852 stdcall ZwSetInformationToken(long long ptr long) ChpeAutoZwSetInformationToken
-1853 stdcall -version=0x600+ ZwSetInformationTransaction(ptr long ptr long) ChpeAutoZwSetInformationTransaction
-1854 stdcall -version=0x600+ ZwSetInformationTransactionManager(ptr long ptr long) ChpeAutoZwSetInformationTransactionManager
-1855 stdcall ZwSetInformationVirtualMemory(ptr long ptr ptr ptr long) ChpeAutoZwSetInformationVirtualMemory
-1856 stdcall -version=0x600+ ZwSetInformationWorkerFactory(ptr long ptr long) ChpeStubZwSetInformationWorkerFactory
-1857 stdcall ZwSetIntervalProfile(long long) ChpeAutoZwSetIntervalProfile
-1858 stdcall ZwSetIoCompletion(ptr long ptr long long) ChpeAutoZwSetIoCompletion
-1859 stdcall -version=0x600+ ZwSetIoCompletionEx(ptr ptr long long long long) ChpeAutoZwSetIoCompletionEx
-1860 stdcall ZwSetLdtEntries(long int64 long int64) ChpeAutoZwSetLdtEntries
-1861 stdcall ZwSetLowEventPair(ptr) ChpeAutoZwSetLowEventPair
-1862 stdcall ZwSetLowWaitHighEventPair(ptr) ChpeAutoZwSetLowWaitHighEventPair
-1863 stdcall ZwSetQuotaInformationFile(ptr ptr ptr long) ChpeAutoZwSetQuotaInformationFile
-1864 stdcall ZwSetSecurityObject(long long ptr) ChpeAutoZwSetSecurityObject
-1865 stdcall ZwSetSystemEnvironmentValue(ptr ptr) ChpeAutoZwSetSystemEnvironmentValue
-1866 stdcall ZwSetSystemEnvironmentValueEx(ptr ptr ptr ptr ptr) ChpeAutoZwSetSystemEnvironmentValueEx
-1867 stdcall ZwSetSystemInformation(long ptr long) ChpeAutoZwSetSystemInformation
-1868 stdcall ZwSetSystemPowerState(long long long) ChpeAutoZwSetSystemPowerState
-1869 stdcall ZwSetSystemTime(ptr ptr) ChpeAutoZwSetSystemTime
-1870 stdcall ZwSetThreadExecutionState(long ptr) ChpeAutoZwSetThreadExecutionState
-1871 stdcall ZwSetTimer(long ptr ptr ptr long long ptr) ChpeAutoZwSetTimer
-1872 stdcall ZwSetTimerEx(long long ptr long) ChpeAutoZwSetTimerEx
-1873 stdcall ZwSetTimerResolution(long long ptr) ChpeAutoZwSetTimerResolution
-1874 stdcall ZwSetUuidSeed(ptr) ChpeAutoZwSetUuidSeed
-1875 stdcall ZwSetValueKey(long long long long long long) ChpeAutoZwSetValueKey
-1876 stdcall ZwSetVolumeInformationFile(long ptr ptr long long) ChpeAutoZwSetVolumeInformationFile
-1877 stdcall ZwShutdownSystem(long) ChpeAutoZwShutdownSystem
-1878 stdcall -version=0x600+ ZwShutdownWorkerFactory(ptr ptr) ChpeStubZwShutdownWorkerFactory
-1879 stdcall ZwSignalAndWaitForSingleObject(long long long ptr) ChpeAutoZwSignalAndWaitForSingleObject
-1880 stdcall -version=0x600+ ZwSinglePhaseReject(ptr ptr) ChpeAutoZwSinglePhaseReject
-1881 stdcall ZwStartProfile(ptr) ChpeAutoZwStartProfile
-1882 stdcall ZwStopProfile(ptr) ChpeAutoZwStopProfile
-1883 stdcall -version=0x602+ ZwSubscribeWnfStateChange(ptr long long ptr) ChpeAutoZwSubscribeWnfStateChange
-1884 stdcall ZwSuspendProcess(ptr) ChpeAutoZwSuspendProcess
-1885 stdcall ZwSuspendThread(long ptr) ChpeAutoZwSuspendThread
-1886 stdcall ZwSystemDebugControl(long ptr long ptr long ptr) ChpeAutoZwSystemDebugControl
-1887 stdcall ZwTerminateJobObject(ptr long) ChpeAutoZwTerminateJobObject
-1888 stdcall ZwTerminateProcess(ptr long) ChpeAutoZwTerminateProcess
-1889 stdcall ZwTerminateThread(ptr long) ChpeAutoZwTerminateThread
-1890 stdcall ZwTestAlert() ChpeAutoZwTestAlert
-1891 stdcall -version=0x600+ ZwThawRegistry() ChpeStubZwThawRegistry
-1892 stdcall -version=0x600+ ZwThawTransactions() ChpeStubZwThawTransactions
-1893 stdcall -version=0x600+ ZwTraceControl(long ptr long ptr long ptr) ChpeAutoZwTraceControl
-1894 stdcall ZwTraceEvent(ptr long long ptr) ChpeAutoZwTraceEvent
-1895 stdcall ZwTranslateFilePath(ptr long ptr long) ChpeAutoZwTranslateFilePath
-1896 stdcall ZwUnloadDriver(ptr) ChpeAutoZwUnloadDriver
-1897 stdcall ZwUnloadKey2(ptr long) ChpeAutoZwUnloadKey2
-1898 stdcall ZwUnloadKey(long) ChpeAutoZwUnloadKey
-1899 stdcall ZwUnloadKeyEx(ptr ptr) ChpeAutoZwUnloadKeyEx
-1900 stdcall ZwUnlockFile(long ptr ptr ptr ptr) ChpeAutoZwUnlockFile
-1901 stdcall ZwUnlockVirtualMemory(long ptr ptr long) ChpeAutoZwUnlockVirtualMemory
-1902 stdcall ZwUnmapViewOfSection(long ptr) ChpeAutoZwUnmapViewOfSection
-1903 stdcall ZwUnmapViewOfSectionEx(long ptr long) ChpeAutoZwUnmapViewOfSectionEx
-1904 stdcall -version=0x602+ ZwUnsubscribeWnfStateChange(ptr) ChpeAutoZwUnsubscribeWnfStateChange
-1905 stdcall -version=0x602+ ZwUpdateWnfStateData(ptr ptr long ptr ptr long long) ChpeAutoZwUpdateWnfStateData
-1906 stdcall ZwVdmControl(long ptr) ChpeAutoZwVdmControl
-1907 stdcall ZwWaitForDebugEvent(ptr long ptr ptr) ChpeAutoZwWaitForDebugEvent
-1908 stdcall ZwWaitForKeyedEvent(ptr ptr long ptr) ChpeAutoZwWaitForKeyedEvent
-1909 stdcall ZwWaitForAlertByThreadId(ptr ptr) ChpeAutoZwWaitForAlertByThreadId
-1910 stdcall ZwWaitForMultipleObjects32(long ptr long long ptr) ChpeAutoZwWaitForMultipleObjects32
-1911 stdcall ZwWaitForMultipleObjects(long ptr long long ptr) ChpeAutoZwWaitForMultipleObjects
-1912 stdcall ZwWaitForSingleObject(long long long) ChpeAutoZwWaitForSingleObject
-1913 stdcall -version=0x600+ ZwWaitForWorkViaWorkerFactory(ptr ptr long ptr ptr) ChpeStubZwWaitForWorkViaWorkerFactory
-1914 stdcall ZwWaitHighEventPair(ptr) ChpeAutoZwWaitHighEventPair
-1915 stdcall ZwWaitLowEventPair(ptr) ChpeAutoZwWaitLowEventPair
-1916 stdcall -version=0x600+ ZwWorkerFactoryWorkerReady(ptr) ChpeStubZwWorkerFactoryWorkerReady
-1917 stdcall ZwWriteFile(long long ptr ptr ptr ptr long ptr ptr) ChpeAutoZwWriteFile
-1918 stdcall ZwWriteFileGather(long long ptr ptr ptr ptr long ptr ptr) ChpeAutoZwWriteFileGather
-1919 stdcall ZwWriteRequestData(ptr ptr long ptr long ptr) ChpeAutoZwWriteRequestData
-1920 stdcall ZwWriteVirtualMemory(long ptr ptr long ptr) ChpeAutoZwWriteVirtualMemory
-1921 stdcall ZwYieldExecution() ChpeAutoZwYieldExecution
-1924 cdecl __isascii(long) ChpeAuto__isascii
-1925 cdecl __iscsym(long) ChpeAuto__iscsym
-1926 cdecl __iscsymf(long) ChpeAuto__iscsymf
-1927 cdecl -version=0x600+ __misaligned_access() ChpeStub__misaligned_access
-1928 cdecl __toascii(long) ChpeAuto__toascii
-1929 cdecl -ret64 _atoi64(str) ChpeAuto_atoi64
-1931 extern _fltused ntdll._fltused
-1932 cdecl _i64toa(double ptr long) ChpeAuto_i64toa
-1933 cdecl _i64tow(double ptr long) ChpeAuto_i64tow
-1934 cdecl _itoa(long ptr long) ChpeAuto_itoa
-1935 cdecl _itow(long ptr long) ChpeAuto_itow
-1938 cdecl _ltoa(long ptr long) ChpeAuto_ltoa
-1939 cdecl _ltow(long ptr long) ChpeAuto_ltow
-1940 cdecl _memccpy(ptr ptr long long) ChpeAuto_memccpy
-1941 cdecl _memicmp(str str long) ChpeAuto_memicmp
-1949 cdecl _splitpath(str ptr ptr ptr ptr) ChpeAuto_splitpath
-1950 cdecl _strcmpi(str str) ChpeAuto_strcmpi
-1951 cdecl _stricmp(str str) ChpeAuto_stricmp
-1952 cdecl _strlwr(str) ChpeAuto_strlwr
-1953 cdecl _strnicmp(str str long) ChpeAuto_strnicmp
-1954 cdecl _strupr(str) ChpeAuto_strupr
-1956 cdecl _ui64toa(double ptr long) ChpeAuto_ui64toa
-1957 cdecl _ui64tow(double ptr long) ChpeAuto_ui64tow
-1958 cdecl _ultoa(long ptr long) ChpeAuto_ultoa
-1959 cdecl _ultow(long ptr long) ChpeAuto_ultow
-1960 cdecl _vscwprintf(wstr ptr) ChpeAuto_vscwprintf
-1961 cdecl _vsnprintf(ptr long str ptr) ChpeAuto_vsnprintf
-1962 cdecl _vsnprintf_s(ptr long long str ptr) ChpeAuto_vsnprintf_s
-1963 cdecl _vsnwprintf(ptr long wstr ptr) ChpeAuto_vsnwprintf
-1964 cdecl _vsnwprintf_s(ptr long long wstr ptr) ChpeAuto_vsnwprintf_s
-1965 cdecl -version=0x600+ _vswprintf(ptr wstr ptr) ChpeAuto_vswprintf
-1966 cdecl _wcsicmp(wstr wstr) ChpeAuto_wcsicmp
-1967 cdecl _wcslwr(wstr) ChpeAuto_wcslwr
-1968 cdecl _wcsnicmp(wstr wstr long) ChpeAuto_wcsnicmp
-1969 cdecl _wcstoui64(wstr ptr long) ChpeAuto_wcstoui64
-1970 cdecl _wcsupr(wstr) ChpeAuto_wcsupr
-1971 cdecl _wtoi(wstr) ChpeAuto_wtoi
-1972 cdecl _wtoi64(wstr) ChpeAuto_wtoi64
-1973 cdecl _wtol(wstr) ChpeAuto_wtol
-1974 cdecl abs(long) ChpeAutoabs
-1975 cdecl atan(double) ChpeAutoatan
-1976 cdecl atan2(double double) ChpeAutoatan2
-1977 cdecl atoi(str) ChpeAutoatoi
-1978 cdecl atol(str) ChpeAutoatol
-1980 cdecl ceil(double) ChpeAutoceil
-1981 cdecl cos(double) ChpeAutocos
-1982 cdecl fabs(double) ChpeAutofabs
-1983 cdecl floor(double) ChpeAutofloor
-1984 cdecl isalnum(long) ChpeAutoisalnum
-1985 cdecl isalpha(long) ChpeAutoisalpha
-1986 cdecl iscntrl(long) ChpeAutoiscntrl
-1987 cdecl isdigit(long) ChpeAutoisdigit
-1988 cdecl isgraph(long) ChpeAutoisgraph
-1989 cdecl islower(long) ChpeAutoislower
-1990 cdecl isprint(long) ChpeAutoisprint
-1991 cdecl ispunct(long) ChpeAutoispunct
-1992 cdecl isspace(long) ChpeAutoisspace
-1993 cdecl isupper(long) ChpeAutoisupper
-1994 cdecl iswalpha(long) ChpeAutoiswalpha
-1995 cdecl iswctype(long long) ChpeAutoiswctype
-1996 cdecl iswdigit(long) ChpeAutoiswdigit
-1997 cdecl iswlower(long) ChpeAutoiswlower
-1998 cdecl iswspace(long) ChpeAutoiswspace
-1999 cdecl iswxdigit(long) ChpeAutoiswxdigit
-2000 cdecl isxdigit(long) ChpeAutoisxdigit
-2001 cdecl labs(long) ChpeAutolabs
-2002 cdecl log(double) ChpeAutolog
-2004 cdecl mbstowcs(ptr str long) ChpeAutombstowcs
-2005 cdecl memchr(ptr long long) ChpeAutomemchr
-2006 cdecl memcmp(ptr ptr long) ChpeAutomemcmp
-2008 cdecl memmove(ptr ptr long) ChpeAutomemmove
-2009 cdecl memset(ptr long long) ChpeAutomemset
-2010 cdecl pow(double double) ChpeAutopow
-2012 cdecl sin(double) ChpeAutosin
-2014 cdecl sqrt(double) ChpeAutosqrt
-2017 cdecl strcat(str str) ChpeAutostrcat
-2018 cdecl strchr(str long) ChpeAutostrchr
-2019 cdecl strcmp(str str) ChpeAutostrcmp
-2020 cdecl strcpy(ptr str) ChpeAutostrcpy
-2021 cdecl -version=0x600+ strcpy_s(ptr long str) ChpeAutostrcpy_s
-2022 cdecl -version=0x600+ strcat_s(ptr long str) ChpeAutostrcat_s
-2023 cdecl -version=0x600+ strncpy_s(ptr long str long) ChpeAutostrncpy_s
-2024 cdecl strcspn(str str) ChpeAutostrcspn
-2025 cdecl strlen(str) ChpeAutostrlen
-2026 cdecl strncat(str str long) ChpeAutostrncat
-2027 cdecl strncmp(str str long) ChpeAutostrncmp
-2028 cdecl strncpy(ptr str long) ChpeAutostrncpy
-2029 cdecl strpbrk(str str) ChpeAutostrpbrk
-2030 cdecl strrchr(str long) ChpeAutostrrchr
-2031 cdecl strspn(str str) ChpeAutostrspn
-2032 cdecl strstr(str str) ChpeAutostrstr
-2033 cdecl strtol(str ptr long) ChpeAutostrtol
-2034 cdecl strtoul(str ptr long) ChpeAutostrtoul
-2037 cdecl tan(double) ChpeAutotan
-2038 cdecl tolower(long) ChpeAutotolower
-2039 cdecl toupper(long) ChpeAutotoupper
-2040 cdecl towlower(long) ChpeAutotowlower
-2041 cdecl towupper(long) ChpeAutotowupper
-2044 cdecl vsprintf(ptr str ptr) ChpeAutovsprintf
-2045 cdecl wcscat(wstr wstr) ChpeAutowcscat
-2046 cdecl wcschr(wstr long) ChpeAutowcschr
-2047 cdecl wcscmp(wstr wstr) ChpeAutowcscmp
-2048 cdecl wcscpy(ptr wstr) ChpeAutowcscpy
-2049 cdecl wcscspn(wstr wstr) ChpeAutowcscspn
-2050 cdecl wcslen(wstr) ChpeAutowcslen
-2051 cdecl wcsncat(wstr wstr long) ChpeAutowcsncat
-2052 cdecl wcsncmp(wstr wstr long) ChpeAutowcsncmp
-2053 cdecl wcsncpy(ptr wstr long) ChpeAutowcsncpy
-2054 cdecl wcsnlen(wstr long) ChpeAutowcsnlen
-2055 cdecl wcspbrk(wstr wstr) ChpeAutowcspbrk
-2056 cdecl wcsrchr(wstr long) ChpeAutowcsrchr
-2057 cdecl wcsspn(wstr wstr) ChpeAutowcsspn
-2058 cdecl wcsstr(wstr wstr) ChpeAutowcsstr
-2059 cdecl wcstol(wstr ptr long) ChpeAutowcstol
-2060 cdecl wcstombs(ptr ptr long) ChpeAutowcstombs
-2061 cdecl wcstoul(wstr ptr long) ChpeAutowcstoul
-2067 stdcall -version=0x602+ -ret64 RtlGetSystemTimePrecise() ChpeAutoRtlGetSystemTimePrecise
-2069 fastcall RtlUshortByteSwap(long) ChpeAutoRtlUshortByteSwap
-2070 fastcall RtlUlongByteSwap(long) ChpeAutoRtlUlongByteSwap
-2071 fastcall -ret64 RtlUlonglongByteSwap(int64) ChpeAutoRtlUlonglongByteSwap
-2072 stdcall RtlFillMemoryUlonglong(ptr long int64) ChpeAutoRtlFillMemoryUlonglong
-2073 stdcall RtlEthernetAddressToStringA(ptr ptr) ChpeAutoRtlEthernetAddressToStringA
-2074 stdcall RtlEthernetAddressToStringW(ptr ptr) ChpeAutoRtlEthernetAddressToStringW
-2075 stdcall RtlEthernetStringToAddressA(str ptr ptr) ChpeAutoRtlEthernetStringToAddressA
-2076 stdcall RtlEthernetStringToAddressW(wstr ptr ptr) ChpeAutoRtlEthernetStringToAddressW
-2077 stdcall RtlCheckBootStatusIntegrity(ptr ptr) ChpeAutoRtlCheckBootStatusIntegrity
-2078 stdcall RtlCheckSystemBootStatusIntegrity(ptr) ChpeAutoRtlCheckSystemBootStatusIntegrity
-2079 stdcall RtlGetSystemBootStatus(long ptr long ptr) ChpeAutoRtlGetSystemBootStatus
-2080 stdcall RtlRestoreBootStatusDefaults(ptr) ChpeAutoRtlRestoreBootStatusDefaults
-2081 stdcall RtlRestoreSystemBootStatusDefaults() ChpeAutoRtlRestoreSystemBootStatusDefaults
-2082 stdcall RtlSetSystemBootStatus(long ptr long ptr) ChpeAutoRtlSetSystemBootStatus
-2083 stdcall RtlAllocateAndInitializeSidEx(ptr long ptr ptr) ChpeAutoRtlAllocateAndInitializeSidEx
-2085 stdcall RtlIsPackageSid(ptr) ChpeAutoRtlIsPackageSid
-2086 stdcall RtlLengthSidAsUnicodeString(ptr ptr) ChpeAutoRtlLengthSidAsUnicodeString
-2087 stdcall RtlCrc32(ptr long long) ChpeAutoRtlCrc32
-2088 stdcall RtlCrc64(ptr long int64) ChpeAutoRtlCrc64
-2089 stdcall -version=0xa00+ RtlAreLongPathsEnabled() ChpeAutoRtlAreLongPathsEnabled
+835 stdcall RtlEndStrongEnumerationHashTable(ptr ptr) ChpeAutoRtlEndStrongEnumerationHashTable
+836 stdcall RtlEndWeakEnumerationHashTable(ptr ptr) ChpeAutoRtlEndWeakEnumerationHashTable
+837 stdcall  RtlEnableEarlyCriticalSectionEventCreation() ChpeStubRtlEnableEarlyCriticalSectionEventCreation
+841 stdcall RtlEnumProcessHeaps(ptr ptr) ChpeAutoRtlEnumProcessHeaps
+842 stdcall RtlEnumerateEntryHashTable(ptr ptr) ChpeAutoRtlEnumerateEntryHashTable
+843 stdcall RtlEnumerateGenericTable(ptr long) ChpeAutoRtlEnumerateGenericTable
+844 stdcall RtlEnumerateGenericTableAvl(ptr long) ChpeAutoRtlEnumerateGenericTableAvl
+845 stdcall RtlEnumerateGenericTableLikeADirectory(ptr ptr ptr long ptr ptr ptr) ChpeAutoRtlEnumerateGenericTableLikeADirectory
+846 stdcall RtlEnumerateGenericTableWithoutSplaying(ptr ptr) ChpeAutoRtlEnumerateGenericTableWithoutSplaying
+847 stdcall RtlEnumerateGenericTableWithoutSplayingAvl(ptr ptr) ChpeAutoRtlEnumerateGenericTableWithoutSplayingAvl
+848 stdcall RtlEqualComputerName(ptr ptr) ChpeAutoRtlEqualComputerName
+849 stdcall RtlEqualDomainName(ptr ptr) ChpeAutoRtlEqualDomainName
+850 stdcall RtlEqualLuid(ptr ptr) ChpeAutoRtlEqualLuid
+851 stdcall RtlExpandHashTable(ptr) ChpeAutoRtlExpandHashTable
+852 stdcall RtlEqualPrefixSid(ptr ptr) ChpeAutoRtlEqualPrefixSid
+853 stdcall RtlEqualSid(long long) ChpeAutoRtlEqualSid
+854 stdcall RtlEqualString(ptr ptr long) ChpeAutoRtlEqualString
+855 stdcall RtlEqualUnicodeString(ptr ptr long) ChpeAutoRtlEqualUnicodeString
+856 stdcall RtlEraseUnicodeString(ptr) ChpeAutoRtlEraseUnicodeString
+859 stdcall RtlWow64GetCurrentCpuArea(ptr ptr ptr) ChpeAutoRtlWow64GetCurrentCpuArea
+861 stdcall ChpeMarkEcCodeRange(ptr long) ChpeAutoChpeMarkEcCodeRange
+862 stdcall ChpeCanContinueToGuest() ChpeAutoChpeCanContinueToGuest
+863 stdcall ChpeContinueToGuest(ptr) ChpeAutoChpeContinueToGuest
+864 stdcall ChpeContinueToGuestEx(ptr long) ChpeAutoChpeContinueToGuestEx
+865 stdcall ProcessPendingCrossProcessEmulatorWork() ChpeAutoProcessPendingCrossProcessEmulatorWork
+866 stdcall ChpeIsProcessorFeaturePresent(long) ChpeAutoChpeIsProcessorFeaturePresent
+867 stdcall RtlWow64PopAllCrossProcessWorkFromWorkList(ptr ptr) ChpeAutoRtlWow64PopAllCrossProcessWorkFromWorkList
+868 stdcall RtlWow64PushCrossProcessWorkOntoFreeList(ptr ptr) ChpeAutoRtlWow64PushCrossProcessWorkOntoFreeList
+871 stdcall -version=0x600+ RtlLocateLegacyContext(ptr ptr) ChpeAutoRtlLocateLegacyContext
+874 stdcall -version=0x601+ RtlQueryUnbiasedInterruptTime(ptr) ChpeAutoRtlQueryUnbiasedInterruptTime
+877 stdcall RtlExitUserProcess(long) ChpeAutoRtlExitUserProcess
+879 stdcall -version=0x600+ RtlExpandEnvironmentStrings(long ptr long ptr long ptr) ChpeAutoRtlExpandEnvironmentStrings
+880 stdcall RtlExpandEnvironmentStrings_U(ptr ptr ptr ptr) ChpeAutoRtlExpandEnvironmentStrings_U
+881 stdcall -version=0x600+ RtlExtendMemoryBlockLookaside(long) ChpeStubRtlExtendMemoryBlockLookaside
+882 stdcall -version=0x600+ RtlExtendMemoryZone(long long) ChpeStubRtlExtendMemoryZone
+884 stdcall RtlFillMemoryUlong(ptr long long) ChpeAutoRtlFillMemoryUlong
+885 stdcall RtlFinalReleaseOutOfProcessMemoryStream(ptr) ChpeAutoRtlFinalReleaseOutOfProcessMemoryStream
+886 stdcall -version=0x600+ RtlFindAceByType(ptr long ptr) ChpeAutoRtlFindAceByType
+887 stdcall RtlFindActivationContextSectionGuid(long ptr long ptr ptr) ChpeAutoRtlFindActivationContextSectionGuid
+888 stdcall RtlFindActivationContextSectionString(long ptr long ptr ptr) ChpeAutoRtlFindActivationContextSectionString
+889 stdcall RtlFindCharInUnicodeString(long ptr ptr ptr) ChpeAutoRtlFindCharInUnicodeString
+890 stdcall RtlFindClearBits(ptr long long) ChpeAutoRtlFindClearBits
+891 stdcall RtlFindClearBitsAndSet(ptr long long) ChpeAutoRtlFindClearBitsAndSet
+892 stdcall RtlFindClearRuns(ptr ptr long long) ChpeAutoRtlFindClearRuns
+893 stdcall -version=0x600+ RtlFindClosestEncodableLength(int64 ptr) ChpeAutoRtlFindClosestEncodableLength
+895 stdcall RtlFindLastBackwardRunClear(ptr long ptr) ChpeAutoRtlFindLastBackwardRunClear
+896 stdcall RtlFindLeastSignificantBit(double) ChpeAutoRtlFindLeastSignificantBit
+897 stdcall RtlFindLongestRunClear(ptr long) ChpeAutoRtlFindLongestRunClear
+898 stdcall RtlFindMessage(long long long long ptr) ChpeAutoRtlFindMessage
+899 stdcall RtlFindMostSignificantBit(double) ChpeAutoRtlFindMostSignificantBit
+900 stdcall RtlFindNextForwardRunClear(ptr long ptr) ChpeAutoRtlFindNextForwardRunClear
+901 stdcall RtlFindSetBits(ptr long long) ChpeAutoRtlFindSetBits
+902 stdcall RtlFindSetBitsAndClear(ptr long long) ChpeAutoRtlFindSetBitsAndClear
+903 stdcall RtlFirstEntrySList(ptr) ChpeAutoRtlFirstEntrySList
+904 stdcall RtlFirstFreeAce(ptr ptr) ChpeAutoRtlFirstFreeAce
+909 stdcall RtlFlushSecureMemoryCache(ptr ptr) ChpeAutoRtlFlushSecureMemoryCache
+911 stdcall RtlFormatMessage(ptr long long long long ptr ptr long ptr) ChpeAutoRtlFormatMessage
+912 stdcall RtlFormatMessageEx(ptr long long long long ptr ptr long ptr ptr) ChpeAutoRtlFormatMessageEx
+913 stdcall RtlFreeActivationContextStack(ptr) ChpeAutoRtlFreeActivationContextStack
+914 stdcall RtlFreeAnsiString(long) ChpeAutoRtlFreeAnsiString
+915 stdcall RtlFreeHandle(ptr ptr) ChpeAutoRtlFreeHandle
+917 stdcall -version=0x600+ RtlFreeMemoryBlockLookaside(long long) ChpeStubRtlFreeMemoryBlockLookaside
+918 stdcall RtlFreeOemString(ptr) ChpeAutoRtlFreeOemString
+919 stdcall RtlFreeSid(long) ChpeAutoRtlFreeSid
+920 stdcall RtlFreeThreadActivationContextStack() ChpeAutoRtlFreeThreadActivationContextStack
+922 stdcall -version=0x600+ RtlFreeUserStack(ptr) ChpeAutoRtlFreeUserStack
+923 stdcall RtlGUIDFromString(ptr ptr) ChpeAutoRtlGUIDFromString
+925 stdcall RtlGetAce(ptr long ptr) ChpeAutoRtlGetAce
+926 stdcall RtlGetActiveActivationContext(ptr) ChpeAutoRtlGetActiveActivationContext
+927 stdcall RtlGetActiveConsoleId() ChpeAutoRtlGetActiveConsoleId
+928 stdcall RtlGetCallersAddress(ptr ptr) ChpeAutoRtlGetCallersAddress
+929 stdcall RtlGetCompressionWorkSpaceSize(long ptr ptr) ChpeAutoRtlGetCompressionWorkSpaceSize
+930 stdcall RtlGetControlSecurityDescriptor(ptr ptr ptr) ChpeAutoRtlGetControlSecurityDescriptor
+931 stdcall RtlGetCriticalSectionRecursionCount(ptr) ChpeAutoRtlGetCriticalSectionRecursionCount
+932 stdcall RtlGetCurrentDirectory_U(long ptr) ChpeAutoRtlGetCurrentDirectory_U
+936 stdcall -version=0x600+ RtlGetCurrentTransaction() ChpeAutoRtlGetCurrentTransaction
+937 stdcall RtlGetDaclSecurityDescriptor(ptr ptr ptr ptr) ChpeAutoRtlGetDaclSecurityDescriptor
+938 stdcall -version=0xA00+ RtlGetDeviceFamilyInfoEnum(ptr ptr ptr) ChpeAutoRtlGetDeviceFamilyInfoEnum
+940 stdcall RtlGetElementGenericTable(ptr long) ChpeAutoRtlGetElementGenericTable
+941 stdcall RtlGetElementGenericTableAvl(ptr long) ChpeAutoRtlGetElementGenericTableAvl
+942 stdcall -version=0x600+ RtlGetExtendedContextLength(long ptr) ChpeAutoRtlGetExtendedContextLength
+943 stdcall -version=0x600+ RtlGetExePath(wstr ptr) ChpeAutoRtlGetExePath
+944 stdcall -version=0x600+ RtlGetExtendedContextLength2(long ptr int64) ChpeAutoRtlGetExtendedContextLength2
+945 stdcall -version=0x600+ -ret64 RtlGetExtendedFeaturesMask(ptr) ChpeAutoRtlGetExtendedFeaturesMask
+946 stdcall -version=0x600+ RtlGetFileMUIPath(long long ptr ptr long long ptr) ChpeStubRtlGetFileMUIPath
+947 stdcall RtlGetFrame() ChpeAutoRtlGetFrame
+948 stdcall RtlGetFullPathName_U(wstr long ptr ptr) ChpeAutoRtlGetFullPathName_U
+949 stdcall RtlGetFullPathName_UEx(wstr long ptr ptr ptr) ChpeAutoRtlGetFullPathName_UEx
+950 stdcall RtlGetFullPathName_UstrEx(ptr ptr ptr ptr ptr ptr ptr ptr) ChpeAutoRtlGetFullPathName_UstrEx
+952 stdcall RtlGetGroupSecurityDescriptor(ptr ptr ptr) ChpeAutoRtlGetGroupSecurityDescriptor
+953 stdcall -version=0x600+ RtlGetIntegerAtom(wstr ptr) ChpeAutoRtlGetIntegerAtom
+956 stdcall -version=0x600+ RtlGetLocaleFileMappingAddress(ptr ptr ptr) ChpeAutoRtlGetLocaleFileMappingAddress
+958 stdcall RtlGetLengthWithoutTrailingPathSeperators(long ptr ptr) ChpeAutoRtlGetLengthWithoutTrailingPathSeperators
+959 stdcall RtlGetLongestNtPathLength() ChpeAutoRtlGetLongestNtPathLength
+961 stdcall RtlGetNtGlobalFlags() ChpeAutoRtlGetNtGlobalFlags
+962 stdcall RtlGetNtProductType(ptr) ChpeAutoRtlGetNtProductType
+963 stdcall RtlGetNtVersionNumbers(ptr ptr ptr) ChpeAutoRtlGetNtVersionNumbers
+964 stdcall RtlGetOwnerSecurityDescriptor(ptr ptr ptr) ChpeAutoRtlGetOwnerSecurityDescriptor
+965 stdcall -version=0x600+ RtlGetParentLocaleName(wstr long long long) ChpeStubRtlGetParentLocaleName
+966 stdcall RtlGetPersistedStateLocation(wstr wstr wstr long ptr long ptr) ChpeAutoRtlGetPersistedStateLocation
+967 stdcall -version=0x600+ RtlGetProcessPreferredUILanguages(long ptr ptr ptr) ChpeAutoRtlGetProcessPreferredUILanguages
+970 stdcall RtlGetSaclSecurityDescriptor(ptr ptr ptr ptr) ChpeAutoRtlGetSaclSecurityDescriptor
+971 stdcall -version=0x600+ RtlGetSearchPath(ptr) ChpeAutoRtlGetSearchPath
+972 stdcall RtlGetSecurityDescriptorRMControl(ptr ptr) ChpeAutoRtlGetSecurityDescriptorRMControl
+973 stdcall RtlGetSetBootStatusData(ptr long long ptr long long) ChpeAutoRtlGetSetBootStatusData
+974 stdcall -version=0x600+ RtlGetSystemPreferredUILanguages(long long ptr ptr ptr) ChpeAutoRtlGetSystemPreferredUILanguages
+975 stdcall RtlGetThreadErrorMode() ChpeAutoRtlGetThreadErrorMode
+976 stdcall -version=0x600+ RtlGetThreadLangIdByIndex(long long ptr ptr) ChpeStubRtlGetThreadLangIdByIndex
+977 stdcall -version=0x600+ RtlGetThreadPreferredUILanguages(long ptr ptr ptr) ChpeAutoRtlGetThreadPreferredUILanguages
+978 stdcall -version=0x600+ RtlGetUILanguageInfo(long ptr long ptr ptr) ChpeStubRtlGetUILanguageInfo
+980 stdcall -version=0x600+ RtlGetUnloadEventTraceEx(ptr ptr ptr) ChpeAutoRtlGetUnloadEventTraceEx
+981 stdcall RtlGetUserInfoHeap(ptr long ptr ptr ptr) ChpeAutoRtlGetUserInfoHeap
+982 stdcall -version=0x600+ RtlGetUserPreferredUILanguages(long long ptr ptr ptr) ChpeAutoRtlGetUserPreferredUILanguages
+984 stdcall RtlHashUnicodeString(ptr long long ptr) ChpeAutoRtlHashUnicodeString
+985 stdcall -version=0x600+ RtlHeapTrkInitialize(ptr) ChpeStubRtlHeapTrkInitialize
+986 stdcall RtlIdentifierAuthoritySid(ptr) ChpeAutoRtlIdentifierAuthoritySid
+987 stdcall -version=0x600+ RtlIdnToAscii(long wstr long ptr ptr) ChpeAutoRtlIdnToAscii
+988 stdcall -version=0x600+ RtlIdnToNameprepUnicode(long wstr long ptr ptr) ChpeAutoRtlIdnToNameprepUnicode
+989 stdcall -version=0x600+ RtlIdnToUnicode(long wstr long ptr ptr) ChpeAutoRtlIdnToUnicode
+990 stdcall RtlImageDirectoryEntryToData(ptr long long ptr) ChpeAutoRtlImageDirectoryEntryToData
+991 stdcall RtlImageNtHeader(long) ChpeAutoRtlImageNtHeader
+992 stdcall RtlImageNtHeaderEx(long ptr double ptr) ChpeAutoRtlImageNtHeaderEx
+993 stdcall RtlImageRvaToSection(ptr long long) ChpeAutoRtlImageRvaToSection
+994 stdcall RtlImageRvaToVa(ptr long long ptr) ChpeAutoRtlImageRvaToVa
+995 stdcall RtlImpersonateSelf(long) ChpeAutoRtlImpersonateSelf
+996 stdcall -version=0x600+ RtlImpersonateSelfEx(long long ptr) ChpeAutoRtlImpersonateSelfEx
+997 stdcall RtlInitAnsiString(ptr str) ChpeAutoRtlInitAnsiString
+998 stdcall RtlInitAnsiStringEx(ptr str) ChpeAutoRtlInitAnsiStringEx
+999 stdcall -version=0xA00+ RtlInitUTF8String(ptr str) ChpeAutoRtlInitUTF8String
+1000 stdcall RtlInitBarrier(ptr long long) ChpeAutoRtlInitBarrier
+1001 stdcall RtlInitCodePageTable(ptr ptr) ChpeAutoRtlInitCodePageTable
+1002 stdcall RtlInitMemoryStream(ptr) ChpeAutoRtlInitMemoryStream
+1003 stdcall RtlInitNlsTables(ptr ptr ptr ptr) ChpeAutoRtlInitNlsTables
+1004 stdcall RtlInitOutOfProcessMemoryStream(ptr) ChpeAutoRtlInitOutOfProcessMemoryStream
+1005 stdcall RtlInitString(ptr str) ChpeAutoRtlInitString
+1006 stdcall RtlGetNextEntryHashTable(ptr ptr) ChpeAutoRtlGetNextEntryHashTable
+1007 stdcall RtlInitEnumerationHashTable(ptr ptr) ChpeAutoRtlInitEnumerationHashTable
+1008 stdcall RtlInitStrongEnumerationHashTable(ptr ptr) ChpeAutoRtlInitStrongEnumerationHashTable
+1010 stdcall RtlInitWeakEnumerationHashTable(ptr ptr) ChpeAutoRtlInitWeakEnumerationHashTable
+1011 stdcall RtlInitUnicodeStringEx(ptr wstr) ChpeAutoRtlInitUnicodeStringEx
+1012 stdcall  RtlInitializeAtomPackage(ptr) ChpeStubRtlInitializeAtomPackage
+1013 stdcall RtlInitializeBitMap(ptr long long) ChpeAutoRtlInitializeBitMap
+1015 stdcall RtlInitializeContext(ptr ptr ptr ptr ptr) ChpeAutoRtlInitializeContext
+1017 stdcall RtlInitializeCriticalSectionAndSpinCount(ptr long) ChpeAutoRtlInitializeCriticalSectionAndSpinCount
+1018 stdcall -version=0x600+ RtlInitializeCriticalSectionEx(ptr long long) ChpeAutoRtlInitializeCriticalSectionEx
+1019 stdcall -version=0x600+ RtlInitializeExtendedContext(ptr long ptr) ChpeAutoRtlInitializeExtendedContext
+1020 stdcall -version=0x600+ RtlInitializeExtendedContext2(ptr long ptr int64) ChpeAutoRtlInitializeExtendedContext2
+1021 stdcall RtlInitializeGenericTable(ptr ptr ptr ptr ptr) ChpeAutoRtlInitializeGenericTable
+1022 stdcall RtlInitializeGenericTableAvl(ptr ptr ptr ptr ptr) ChpeAutoRtlInitializeGenericTableAvl
+1023 stdcall RtlInitializeHandleTable(long long ptr) ChpeAutoRtlInitializeHandleTable
+1024 stdcall -version=0x600+ RtlInitializeNtUserPfn(ptr long ptr long ptr long) ChpeAutoRtlInitializeNtUserPfn
+1025 stdcall RtlInitializeRXact(ptr long ptr) ChpeAutoRtlInitializeRXact
+1026 stdcall RtlInitializeResource(ptr) ChpeAutoRtlInitializeResource
+1029 stdcall RtlInitializeSid(ptr ptr long) ChpeAutoRtlInitializeSid
+1030 stdcall RtlInsertElementGenericTable(ptr ptr long ptr) ChpeAutoRtlInsertElementGenericTable
+1031 stdcall RtlInsertEntryHashTable(ptr ptr long ptr) ChpeAutoRtlInsertEntryHashTable
+1032 stdcall RtlInsertElementGenericTableAvl(ptr ptr long ptr) ChpeAutoRtlInsertElementGenericTableAvl
+1033 stdcall RtlInsertElementGenericTableFull(ptr ptr long ptr ptr long) ChpeAutoRtlInsertElementGenericTableFull
+1034 stdcall RtlInsertElementGenericTableFullAvl(ptr ptr long ptr ptr long) ChpeAutoRtlInsertElementGenericTableFullAvl
+1037 stdcall RtlInt64ToUnicodeString(double long ptr) ChpeAutoRtlInt64ToUnicodeString
+1038 stdcall RtlIntegerToChar(long long long ptr) ChpeAutoRtlIntegerToChar
+1039 stdcall RtlIntegerToUnicodeString(long long ptr) ChpeAutoRtlIntegerToUnicodeString
+1045 stdcall -version=0x600+ RtlIoDecodeMemIoResource(ptr ptr ptr ptr) ChpeAutoRtlIoDecodeMemIoResource
+1046 stdcall -version=0x600+ RtlIoEncodeMemIoResource(ptr long int64 int64 int64 int64) ChpeAutoRtlIoEncodeMemIoResource
+1047 stdcall RtlIpv4AddressToStringA(ptr ptr) ChpeAutoRtlIpv4AddressToStringA
+1048 stdcall RtlIpv4AddressToStringExA(ptr long ptr ptr) ChpeAutoRtlIpv4AddressToStringExA
+1049 stdcall RtlIpv4AddressToStringExW(ptr long ptr ptr) ChpeAutoRtlIpv4AddressToStringExW
+1050 stdcall RtlIpv4AddressToStringW(ptr ptr) ChpeAutoRtlIpv4AddressToStringW
+1051 stdcall RtlIpv4StringToAddressA(str long ptr ptr) ChpeAutoRtlIpv4StringToAddressA
+1052 stdcall RtlIpv4StringToAddressExA(str long ptr ptr) ChpeAutoRtlIpv4StringToAddressExA
+1053 stdcall RtlIpv4StringToAddressExW(wstr long ptr ptr) ChpeAutoRtlIpv4StringToAddressExW
+1054 stdcall RtlIpv4StringToAddressW(wstr long ptr ptr) ChpeAutoRtlIpv4StringToAddressW
+1055 stdcall RtlIpv6AddressToStringA(ptr ptr) ChpeAutoRtlIpv6AddressToStringA
+1056 stdcall RtlIpv6AddressToStringExA(ptr long long ptr ptr) ChpeAutoRtlIpv6AddressToStringExA
+1057 stdcall RtlIpv6AddressToStringExW(ptr long long ptr ptr) ChpeAutoRtlIpv6AddressToStringExW
+1058 stdcall RtlIpv6AddressToStringW(ptr ptr) ChpeAutoRtlIpv6AddressToStringW
+1059 stdcall RtlIpv6StringToAddressA(str ptr ptr) ChpeAutoRtlIpv6StringToAddressA
+1060 stdcall RtlIpv6StringToAddressExA(str ptr ptr ptr) ChpeAutoRtlIpv6StringToAddressExA
+1061 stdcall RtlIpv6StringToAddressExW(wstr ptr ptr ptr) ChpeAutoRtlIpv6StringToAddressExW
+1062 stdcall RtlIpv6StringToAddressW(wstr ptr ptr) ChpeAutoRtlIpv6StringToAddressW
+1063 stdcall RtlIsActivationContextActive(ptr) ChpeAutoRtlIsActivationContextActive
+1064 stdcall RtlIsCriticalSectionLocked(ptr) ChpeAutoRtlIsCriticalSectionLocked
+1065 stdcall RtlIsCriticalSectionLockedByThread(ptr) ChpeAutoRtlIsCriticalSectionLockedByThread
+1066 stdcall -version=0x600+ RtlIsCurrentProcess(ptr) ChpeAutoRtlIsCurrentProcess
+1067 stdcall -version=0x600+ RtlIsCurrentThreadAttachExempt() ChpeStubRtlIsCurrentThreadAttachExempt
+1068 stdcall RtlIsDosDeviceName_U(wstr) ChpeAutoRtlIsDosDeviceName_U
+1069 stdcall RtlIsGenericTableEmpty(ptr) ChpeAutoRtlIsGenericTableEmpty
+1070 stdcall RtlIsGenericTableEmptyAvl(ptr) ChpeAutoRtlIsGenericTableEmptyAvl
+1071 stdcall -version=0x601+ RtlIsNameInExpression(ptr ptr long ptr) ChpeAutoRtlIsNameInExpression
+1072 stdcall RtlIsMultiSessionSku() ChpeAutoRtlIsMultiSessionSku
+1073 stdcall RtlIsMultiUsersInSessionSku() ChpeAutoRtlIsMultiUsersInSessionSku
+1074 stdcall RtlIsNameLegalDOS8Dot3(ptr ptr ptr) ChpeAutoRtlIsNameLegalDOS8Dot3
+1075 stdcall -version=0x600+ RtlIsNormalizedString(long ptr long ptr) ChpeAutoRtlIsNormalizedString
+1077 stdcall RtlIsStateSeparationEnabled() ChpeAutoRtlIsStateSeparationEnabled
+1078 stdcall RtlIsTextUnicode(ptr long ptr) ChpeAutoRtlIsTextUnicode
+1079 stdcall RtlIsThreadWithinLoaderCallout() ChpeAutoRtlIsThreadWithinLoaderCallout
+1080 stdcall RtlIsValidHandle(ptr ptr) ChpeAutoRtlIsValidHandle
+1081 stdcall RtlIsValidIndexHandle(ptr long ptr) ChpeAutoRtlIsValidIndexHandle
+1082 stdcall -version=0x600+ RtlIsValidLocaleName(wstr long) ChpeAutoRtlIsValidLocaleName
+1083 stdcall -version=0x600+ RtlLCIDToCultureName(long ptr) ChpeAutoRtlLCIDToCultureName
+1084 stdcall RtlLargeIntegerToChar(ptr long long ptr) ChpeAutoRtlLargeIntegerToChar
+1085 stdcall -version=0x600+ RtlLcidToLocaleName(long ptr long long) ChpeAutoRtlLcidToLocaleName
+1087 stdcall RtlLengthRequiredSid(long) ChpeAutoRtlLengthRequiredSid
+1088 stdcall RtlLengthSecurityDescriptor(ptr) ChpeAutoRtlLengthSecurityDescriptor
+1089 stdcall RtlLengthSid(ptr) ChpeAutoRtlLengthSid
+1090 stdcall RtlLocalTimeToSystemTime(ptr ptr) ChpeAutoRtlLocalTimeToSystemTime
+1091 stdcall -version=0x600+ RtlLocaleNameToLcid(wstr ptr long) ChpeAutoRtlLocaleNameToLcid
+1092 stdcall RtlLockBootStatusData(ptr) ChpeAutoRtlLockBootStatusData
+1093 stdcall -version=0x600+ RtlLockCurrentThread() ChpeStubRtlLockCurrentThread
+1094 stdcall RtlLockHeap(long) ChpeAutoRtlLockHeap
+1095 stdcall -version=0x600+ RtlLockMemoryBlockLookaside(long) ChpeStubRtlLockMemoryBlockLookaside
+1096 stdcall RtlLockMemoryStreamRegion(ptr int64 int64 long) ChpeAutoRtlLockMemoryStreamRegion
+1097 stdcall -version=0x600+ RtlLockMemoryZone(long) ChpeStubRtlLockMemoryZone
+1098 stdcall -version=0x600+ RtlLockModuleSection(long) ChpeStubRtlLockModuleSection
+1100 stdcall  RtlLogStackBackTrace() ChpeStubRtlLogStackBackTrace
+1101 stdcall RtlLookupAtomInAtomTable(ptr wstr ptr) ChpeAutoRtlLookupAtomInAtomTable
+1102 stdcall RtlLookupElementGenericTable(ptr ptr) ChpeAutoRtlLookupElementGenericTable
+1103 stdcall RtlLookupEntryHashTable(ptr long ptr) ChpeAutoRtlLookupEntryHashTable
+1104 stdcall RtlRemoveEntryHashTable(ptr ptr ptr) ChpeAutoRtlRemoveEntryHashTable
+1105 stdcall RtlLookupElementGenericTableAvl(ptr ptr) ChpeAutoRtlLookupElementGenericTableAvl
+1106 stdcall RtlLookupElementGenericTableFull(ptr ptr ptr long) ChpeAutoRtlLookupElementGenericTableFull
+1107 stdcall RtlLookupElementGenericTableFullAvl(ptr ptr ptr long) ChpeAutoRtlLookupElementGenericTableFullAvl
+1110 stdcall RtlMakeSelfRelativeSD(ptr ptr ptr) ChpeAutoRtlMakeSelfRelativeSD
+1111 stdcall RtlMapGenericMask(long ptr) ChpeAutoRtlMapGenericMask
+1112 stdcall RtlMapSecurityErrorToNtStatus(long) ChpeAutoRtlMapSecurityErrorToNtStatus
+1114 stdcall RtlMultiAppendUnicodeStringBuffer(ptr long ptr) ChpeAutoRtlMultiAppendUnicodeStringBuffer
+1115 stdcall RtlMultiByteToUnicodeN(ptr long ptr ptr long) ChpeAutoRtlMultiByteToUnicodeN
+1116 stdcall RtlMultiByteToUnicodeSize(ptr str long) ChpeAutoRtlMultiByteToUnicodeSize
+1117 stdcall RtlMultipleAllocateHeap(ptr long ptr long ptr) ChpeAutoRtlMultipleAllocateHeap
+1118 stdcall RtlMultipleFreeHeap(ptr long long ptr) ChpeAutoRtlMultipleFreeHeap
+1119 stdcall RtlNewInstanceSecurityObject(long long ptr ptr ptr ptr ptr long ptr ptr) ChpeAutoRtlNewInstanceSecurityObject
+1120 stdcall RtlNewSecurityGrantedAccess(long ptr ptr ptr ptr ptr) ChpeAutoRtlNewSecurityGrantedAccess
+1121 stdcall RtlNewSecurityObject(ptr ptr ptr long ptr ptr) ChpeAutoRtlNewSecurityObject
+1122 stdcall RtlNewSecurityObjectEx(ptr ptr ptr ptr long long ptr ptr) ChpeAutoRtlNewSecurityObjectEx
+1123 stdcall RtlNewSecurityObjectWithMultipleInheritance(ptr ptr ptr ptr long long long ptr ptr) ChpeAutoRtlNewSecurityObjectWithMultipleInheritance
+1124 stdcall RtlNormalizeProcessParams(ptr) ChpeAutoRtlNormalizeProcessParams
+1125 stdcall -version=0x600+ RtlNormalizeString(long ptr long ptr ptr) ChpeAutoRtlNormalizeString
+1126 stdcall RtlNtPathNameToDosPathName(long ptr ptr ptr) ChpeAutoRtlNtPathNameToDosPathName
+1128 stdcall RtlNtStatusToDosErrorNoTeb(long) ChpeAutoRtlNtStatusToDosErrorNoTeb
+1129 stub -version=0x600+ RtlNtdllName
+1130 stdcall RtlNumberGenericTableElements(ptr) ChpeAutoRtlNumberGenericTableElements
+1131 stdcall RtlNumberGenericTableElementsAvl(ptr) ChpeAutoRtlNumberGenericTableElementsAvl
+1132 stdcall RtlNumberOfClearBits(ptr) ChpeAutoRtlNumberOfClearBits
+1133 stdcall RtlNumberOfSetBits(ptr) ChpeAutoRtlNumberOfSetBits
+1134 stdcall -version=0x600+ RtlNumberOfSetBitsUlongPtr(long) ChpeAutoRtlNumberOfSetBitsUlongPtr
+1135 stdcall RtlOemStringToUnicodeSize(ptr) ChpeAutoRtlOemStringToUnicodeSize
+1136 stdcall RtlOemStringToUnicodeString(ptr ptr long) ChpeAutoRtlOemStringToUnicodeString
+1137 stdcall RtlOemToUnicodeN(ptr long ptr ptr long) ChpeAutoRtlOemToUnicodeN
+1138 stdcall RtlOpenCurrentUser(long ptr) ChpeAutoRtlOpenCurrentUser
+1139 stdcall -version=0x600+ RtlOwnerAcesPresent(ptr) ChpeAutoRtlOwnerAcesPresent
+1141 stdcall RtlPinAtomInAtomTable(ptr long) ChpeAutoRtlPinAtomInAtomTable
+1142 stdcall RtlPopFrame(ptr) ChpeAutoRtlPopFrame
+1143 stdcall RtlPrefixString(ptr ptr long) ChpeAutoRtlPrefixString
+1144 stdcall RtlPrefixUnicodeString(ptr ptr long) ChpeAutoRtlPrefixUnicodeString
+1145 stdcall -version=0x600+ RtlPrepareForProcessCloning() ChpeStubRtlPrepareForProcessCloning
+1146 stdcall -version=0x600+ RtlProcessFlsData(ptr long) ChpeAutoRtlProcessFlsData
+1147 stdcall RtlProtectHeap(ptr long) ChpeAutoRtlProtectHeap
+1148 stdcall RtlPushFrame(ptr) ChpeAutoRtlPushFrame
+1149 stdcall -version=0x600+ RtlQueryActivationContextApplicationSettings(long ptr wstr wstr ptr ptr ptr) ChpeAutoRtlQueryActivationContextApplicationSettings
+1150 stdcall RtlQueryAtomInAtomTable(ptr long ptr ptr ptr ptr) ChpeAutoRtlQueryAtomInAtomTable
+1151 stdcall -version=0x600+ RtlQueryCriticalSectionOwner(ptr) ChpeStubRtlQueryCriticalSectionOwner
+1153 stdcall -version=0x600+ RtlQueryDynamicTimeZoneInformation(ptr) ChpeAutoRtlQueryDynamicTimeZoneInformation
+1154 stdcall -version=0x600+ RtlQueryElevationFlags(ptr) ChpeAutoRtlQueryElevationFlags
+1156 stdcall RtlQueryEnvironmentVariable_U(ptr ptr ptr) ChpeAutoRtlQueryEnvironmentVariable_U
+1157 stdcall RtlQueryHeapInformation(long long ptr long ptr) ChpeAutoRtlQueryHeapInformation
+1158 stdcall RtlQueryInformationAcl(ptr ptr long long) ChpeAutoRtlQueryInformationAcl
+1159 stdcall RtlQueryInformationActivationContext(long long ptr long ptr long ptr) ChpeAutoRtlQueryInformationActivationContext
+1160 stdcall RtlQueryInformationActiveActivationContext(long ptr long ptr) ChpeAutoRtlQueryInformationActiveActivationContext
+1161 stdcall RtlQueryInterfaceMemoryStream(ptr ptr ptr) ChpeAutoRtlQueryInterfaceMemoryStream
+1162 stdcall -version=0x600+ RtlQueryModuleInformation(ptr long ptr) ChpeStubRtlQueryModuleInformation
+1163 stdcall RtlQueryPackageClaims(ptr ptr ptr ptr ptr ptr ptr ptr) ChpeAutoRtlQueryPackageClaims
+1164 stdcall  RtlQueryProcessBackTraceInformation(ptr) ChpeStubRtlQueryProcessBackTraceInformation
+1165 stdcall RtlQueryProcessDebugInformation(long long ptr) ChpeAutoRtlQueryProcessDebugInformation
+1166 stdcall RtlQueryProcessHeapInformation(ptr) ChpeAutoRtlQueryProcessHeapInformation
+1167 stdcall  RtlQueryProcessLockInformation(ptr) ChpeStubRtlQueryProcessLockInformation
+1168 stdcall RtlQueryProcessPlaceholderCompatibilityMode() ChpeAutoRtlQueryProcessPlaceholderCompatibilityMode
+1169 stdcall RtlQueryRegistryValues(long ptr ptr ptr ptr) ChpeAutoRtlQueryRegistryValues
+1170 stdcall RtlQueryRegistryValuesEx(long ptr ptr ptr ptr) ChpeAutoRtlQueryRegistryValuesEx
+1171 stdcall RtlQuerySecurityObject(ptr long ptr long ptr) ChpeAutoRtlQuerySecurityObject
+1172 stdcall RtlQueryTagHeap(ptr long long long ptr) ChpeAutoRtlQueryTagHeap
+1173 stdcall RtlQueryThreadPlaceholderCompatibilityMode() ChpeAutoRtlQueryThreadPlaceholderCompatibilityMode
+1174 stdcall RtlQueryTimeZoneInformation(ptr) ChpeAutoRtlQueryTimeZoneInformation
+1175 stdcall RtlQueueApcWow64Thread(ptr ptr ptr ptr ptr) ChpeAutoRtlQueueApcWow64Thread
+1180 stdcall RtlRandomEx(ptr) ChpeAutoRtlRandomEx
+1181 stdcall -version=0x602+ RtlRbInsertNodeEx(ptr ptr long ptr) ChpeAutoRtlRbInsertNodeEx
+1182 stdcall -version=0x602+ RtlRbRemoveNode(ptr ptr) ChpeAutoRtlRbRemoveNode
+1184 stdcall RtlReadMemoryStream(ptr ptr long ptr) ChpeAutoRtlReadMemoryStream
+1185 stdcall RtlReadOutOfProcessMemoryStream(ptr ptr long ptr) ChpeAutoRtlReadOutOfProcessMemoryStream
+1186 stdcall RtlRealPredecessor(ptr) ChpeAutoRtlRealPredecessor
+1187 stdcall RtlRealSuccessor(ptr) ChpeAutoRtlRealSuccessor
+1188 stdcall RtlRegisterSecureMemoryCacheCallback(ptr) ChpeAutoRtlRegisterSecureMemoryCacheCallback
+1189 stdcall RtlRegisterCfgTargetRange(ptr long) ChpeAutoRtlRegisterCfgTargetRange
+1190 stdcall -version=0x600+ RtlRegisterThreadWithCsrss() ChpeStubRtlRegisterThreadWithCsrss
+1192 stdcall RtlReleaseActivationContext(ptr) ChpeAutoRtlReleaseActivationContext
+1193 stdcall RtlReleaseMemoryStream(ptr) ChpeAutoRtlReleaseMemoryStream
+1194 stdcall -version=0x600+ RtlReleasePath(ptr) ChpeAutoRtlReleasePath
+1195 stdcall RtlReleasePebLock() ChpeAutoRtlReleasePebLock
+1197 stdcall RtlReleaseRelativeName(ptr) ChpeAutoRtlReleaseRelativeName
+1198 stdcall RtlReleaseResource(ptr) ChpeAutoRtlReleaseResource
+1201 stdcall RtlRemoteCall(ptr ptr ptr long ptr long long) ChpeAutoRtlRemoteCall
+1202 stdcall -version=0x600+ RtlRemovePrivileges(ptr ptr long) ChpeAutoRtlRemovePrivileges
+1205 stdcall -version=0x600+ RtlReportException(long long long) ChpeStubRtlReportException
+1206 stdcall -version=0x601+ RtlReportSilentProcessExit(ptr long) ChpeAutoRtlReportSilentProcessExit
+1207 stdcall -version=0x600+ RtlResetMemoryBlockLookaside(long) ChpeStubRtlResetMemoryBlockLookaside
+1208 stdcall -version=0x600+ RtlResetMemoryZone(long) ChpeStubRtlResetMemoryZone
+1209 stdcall -version=0x600+ RtlResetNtUserPfn() ChpeAutoRtlResetNtUserPfn
+1210 stdcall RtlResetRtlTranslations(ptr) ChpeAutoRtlResetRtlTranslations
+1213 stdcall -version=0x600+ RtlRetrieveNtUserPfn(ptr ptr ptr) ChpeAutoRtlRetrieveNtUserPfn
+1214 stdcall RtlRevertMemoryStream(ptr) ChpeAutoRtlRevertMemoryStream
+1215 stdcall RtlRunDecodeUnicodeString(long ptr) ChpeAutoRtlRunDecodeUnicodeString
+1216 stdcall RtlRunEncodeUnicodeString(long ptr) ChpeAutoRtlRunEncodeUnicodeString
+1217 stdcall -version=0x600+ RtlRunOnceBeginInitialize(ptr long ptr) ChpeAutoRtlRunOnceBeginInitialize
+1218 stdcall -version=0x600+ RtlRunOnceComplete(ptr long ptr) ChpeAutoRtlRunOnceComplete
+1221 stdcall RtlSecondsSince1970ToTime(long ptr) ChpeAutoRtlSecondsSince1970ToTime
+1222 stdcall RtlSecondsSince1980ToTime(long ptr) ChpeAutoRtlSecondsSince1980ToTime
+1223 stdcall RtlSeekMemoryStream(ptr int64 long ptr) ChpeAutoRtlSeekMemoryStream
+1224 stdcall RtlSelfRelativeToAbsoluteSD2(ptr ptr) ChpeAutoRtlSelfRelativeToAbsoluteSD2
+1225 stdcall RtlSelfRelativeToAbsoluteSD(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) ChpeAutoRtlSelfRelativeToAbsoluteSD
+1227 stdcall RtlSetAllBits(ptr) ChpeAutoRtlSetAllBits
+1228 stdcall RtlSetAttributesSecurityDescriptor(ptr long ptr) ChpeAutoRtlSetAttributesSecurityDescriptor
+1229 stdcall RtlSetBits(ptr long long) ChpeAutoRtlSetBits
+1230 stdcall RtlSetCfgTargetValidity(ptr long long ptr) ChpeAutoRtlSetCfgTargetValidity
+1231 stdcall RtlSetControlSecurityDescriptor(ptr long long) ChpeAutoRtlSetControlSecurityDescriptor
+1233 stdcall RtlSetCurrentDirectory_U(ptr) ChpeAutoRtlSetCurrentDirectory_U
+1234 stdcall RtlSetCurrentEnvironment(wstr ptr) ChpeAutoRtlSetCurrentEnvironment
+1235 stdcall -version=0x600+ RtlSetCurrentTransaction(ptr) ChpeAutoRtlSetCurrentTransaction
+1236 stdcall RtlSetDaclSecurityDescriptor(ptr long ptr long) ChpeAutoRtlSetDaclSecurityDescriptor
+1237 stdcall -version=0x600+ RtlSetDynamicTimeZoneInformation(ptr) ChpeAutoRtlSetDynamicTimeZoneInformation
+1238 stdcall RtlSetEnvironmentStrings(wstr long) ChpeAutoRtlSetEnvironmentStrings
+1239 stdcall -version=0x600+ RtlSetEnvironmentVar(ptr ptr long ptr long) ChpeStubRtlSetEnvironmentVar
+1240 stdcall RtlSetEnvironmentVariable(ptr ptr ptr) ChpeAutoRtlSetEnvironmentVariable
+1241 stdcall -version=0x600+ RtlSetExtendedFeaturesMask(ptr int64) ChpeAutoRtlSetExtendedFeaturesMask
+1242 stdcall RtlSetGroupSecurityDescriptor(ptr ptr long) ChpeAutoRtlSetGroupSecurityDescriptor
+1243 stdcall RtlSetHeapInformation(ptr long ptr ptr) ChpeAutoRtlSetHeapInformation
+1244 stdcall RtlSetInformationAcl(ptr ptr long long) ChpeAutoRtlSetInformationAcl
+1245 stdcall RtlSetIoCompletionCallback(long ptr long) ChpeAutoRtlSetIoCompletionCallback
+1247 stdcall RtlSetLastWin32ErrorAndNtStatusFromNtStatus(long) ChpeAutoRtlSetLastWin32ErrorAndNtStatusFromNtStatus
+1248 stdcall RtlSetMemoryStreamSize(ptr int64) ChpeAutoRtlSetMemoryStreamSize
+1249 stdcall RtlSetOwnerSecurityDescriptor(ptr ptr long) ChpeAutoRtlSetOwnerSecurityDescriptor
+1250 stdcall -version=0x602+ RtlSetPortableOperatingSystem(long) ChpeAutoRtlSetPortableOperatingSystem
+1251 stdcall -version=0x600+ RtlSetProcessDebugInformation(ptr long ptr) ChpeStubRtlSetProcessDebugInformation
+1252 stdcall -version=0x600+ RtlSetProcessPreferredUILanguages(long ptr ptr) ChpeAutoRtlSetProcessPreferredUILanguages
+1253 cdecl RtlSetProcessIsCritical(long ptr long) ChpeAutoRtlSetProcessIsCritical
+1254 stdcall RtlSetProcessPlaceholderCompatibilityMode(long) ChpeAutoRtlSetProcessPlaceholderCompatibilityMode
+1255 stdcall RtlSetSaclSecurityDescriptor(ptr long ptr long) ChpeAutoRtlSetSaclSecurityDescriptor
+1256 stdcall RtlSetSecurityDescriptorRMControl(ptr ptr) ChpeAutoRtlSetSecurityDescriptorRMControl
+1257 stdcall RtlSetSecurityObject(long ptr ptr ptr ptr) ChpeAutoRtlSetSecurityObject
+1258 stdcall RtlSetSecurityObjectEx(long ptr ptr long ptr ptr) ChpeAutoRtlSetSecurityObjectEx
+1259 stdcall RtlSetThreadErrorMode(long ptr) ChpeAutoRtlSetThreadErrorMode
+1260 cdecl RtlSetThreadIsCritical(long ptr long) ChpeAutoRtlSetThreadIsCritical
+1261 stdcall RtlSetThreadPlaceholderCompatibilityMode(long) ChpeAutoRtlSetThreadPlaceholderCompatibilityMode
+1262 stdcall RtlSetThreadPoolStartFunc(ptr ptr) ChpeAutoRtlSetThreadPoolStartFunc
+1263 stdcall -version=0x600+ RtlSetThreadPreferredUILanguages(long ptr ptr) ChpeAutoRtlSetThreadPreferredUILanguages
+1264 stdcall RtlSetTimeZoneInformation(ptr) ChpeAutoRtlSetTimeZoneInformation
+1265 stdcall RtlSetTimer(ptr ptr ptr ptr long long long) ChpeAutoRtlSetTimer
+1266 stdcall RtlSetUnhandledExceptionFilter(ptr) ChpeAutoRtlSetUnhandledExceptionFilter
+1267 stdcall RtlSetUserFlagsHeap(ptr long ptr long long) ChpeAutoRtlSetUserFlagsHeap
+1268 stdcall RtlSetUserValueHeap(ptr long ptr ptr) ChpeAutoRtlSetUserValueHeap
+1269 stdcall -version=0x600+ RtlSidDominates(long long ptr) ChpeStubRtlSidDominates
+1270 stdcall -version=0x600+ RtlSidEqualLevel(long long ptr) ChpeStubRtlSidEqualLevel
+1271 stdcall -version=0x600+ RtlSidHashInitialize(ptr long ptr) ChpeAutoRtlSidHashInitialize
+1272 stdcall -version=0x600+ RtlSidHashLookup(ptr ptr) ChpeAutoRtlSidHashLookup
+1273 stdcall -version=0x600+ RtlSidIsHigherLevel(long long ptr) ChpeStubRtlSidIsHigherLevel
+1275 stdcall -version=0x600+ RtlSleepConditionVariableCS(ptr ptr ptr) ChpeAutoRtlSleepConditionVariableCS
+1276 stdcall -version=0x600+ RtlSleepConditionVariableSRW(ptr ptr ptr long) ChpeAutoRtlSleepConditionVariableSRW
+1277 stdcall RtlSplay(ptr) ChpeAutoRtlSplay
+1278 stdcall RtlStartRXact(ptr) ChpeAutoRtlStartRXact
+1279 stdcall RtlStatMemoryStream(ptr ptr long) ChpeAutoRtlStatMemoryStream
+1280 stdcall RtlStringFromGUID(ptr ptr) ChpeAutoRtlStringFromGUID
+1281 stdcall RtlStringFromGUIDEx(ptr ptr long) ChpeAutoRtlStringFromGUIDEx
+1282 stdcall RtlStronglyEnumerateEntryHashTable(ptr ptr) ChpeAutoRtlStronglyEnumerateEntryHashTable
+1283 stdcall RtlSubAuthorityCountSid(ptr) ChpeAutoRtlSubAuthorityCountSid
+1284 stdcall RtlSubAuthoritySid(ptr long) ChpeAutoRtlSubAuthoritySid
+1285 stdcall RtlSubtreePredecessor(ptr) ChpeAutoRtlSubtreePredecessor
+1286 stdcall RtlSubtreeSuccessor(ptr) ChpeAutoRtlSubtreeSuccessor
+1287 stdcall RtlSystemTimeToLocalTime(ptr ptr) ChpeAutoRtlSystemTimeToLocalTime
+1288 stdcall -version=0x600+ RtlTestBit(ptr long) ChpeAutoRtlTestBit
+1289 stdcall RtlTimeFieldsToTime(ptr ptr) ChpeAutoRtlTimeFieldsToTime
+1290 stdcall RtlTimeToElapsedTimeFields(long long) ChpeAutoRtlTimeToElapsedTimeFields
+1291 stdcall RtlTimeToSecondsSince1970(ptr ptr) ChpeAutoRtlTimeToSecondsSince1970
+1292 stdcall RtlTimeToSecondsSince1980(ptr ptr) ChpeAutoRtlTimeToSecondsSince1980
+1293 stdcall RtlTimeToTimeFields(long long) ChpeAutoRtlTimeToTimeFields
+1294 stdcall RtlTraceDatabaseAdd(ptr long ptr ptr) ChpeAutoRtlTraceDatabaseAdd
+1295 stdcall RtlTraceDatabaseCreate(long ptr long long ptr) ChpeAutoRtlTraceDatabaseCreate
+1296 stdcall RtlTraceDatabaseDestroy(ptr) ChpeAutoRtlTraceDatabaseDestroy
+1297 stdcall RtlTraceDatabaseEnumerate(ptr ptr ptr) ChpeAutoRtlTraceDatabaseEnumerate
+1298 stdcall RtlTraceDatabaseFind(ptr long ptr ptr) ChpeAutoRtlTraceDatabaseFind
+1299 stdcall RtlTraceDatabaseLock(ptr) ChpeAutoRtlTraceDatabaseLock
+1300 stdcall RtlTraceDatabaseUnlock(ptr) ChpeAutoRtlTraceDatabaseUnlock
+1301 stdcall RtlTraceDatabaseValidate(ptr) ChpeAutoRtlTraceDatabaseValidate
+1302 stdcall RtlTryAcquirePebLock() ChpeAutoRtlTryAcquirePebLock
+1306 stdcall RtlUnhandledExceptionFilter2(ptr long) ChpeAutoRtlUnhandledExceptionFilter2
+1307 stdcall RtlUnhandledExceptionFilter(ptr) ChpeAutoRtlUnhandledExceptionFilter
+1308 stdcall RtlUnicodeStringToAnsiSize(ptr) ChpeAutoRtlUnicodeStringToAnsiSize
+1309 stdcall -version=0x601+ RtlUnicodeToUTF8N(ptr long ptr wstr long) ChpeAutoRtlUnicodeToUTF8N
+1310 stdcall -version=0xA00+ RtlUTF8StringToUnicodeString(ptr ptr long) ChpeAutoRtlUTF8StringToUnicodeString
+1312 stdcall RtlUnicodeStringToAnsiString(ptr ptr long) ChpeAutoRtlUnicodeStringToAnsiString
+1313 stdcall RtlUnicodeStringToCountedOemString(ptr ptr long) ChpeAutoRtlUnicodeStringToCountedOemString
+1314 stdcall RtlUnicodeStringToInteger(ptr long ptr) ChpeAutoRtlUnicodeStringToInteger
+1315 stdcall RtlUnicodeStringToOemSize(ptr) ChpeAutoRtlUnicodeStringToOemSize
+1316 stdcall RtlUnicodeStringToOemString(ptr ptr long) ChpeAutoRtlUnicodeStringToOemString
+1317 stdcall RtlUnicodeToCustomCPN(ptr ptr long ptr wstr long) ChpeAutoRtlUnicodeToCustomCPN
+1318 stdcall RtlUnicodeToMultiByteN(ptr long ptr ptr long) ChpeAutoRtlUnicodeToMultiByteN
+1319 stdcall RtlUnicodeToMultiByteSize(ptr ptr long) ChpeAutoRtlUnicodeToMultiByteSize
+1320 stdcall RtlUnicodeToOemN(ptr long ptr ptr long) ChpeAutoRtlUnicodeToOemN
+1321 stdcall RtlUniform(ptr) ChpeAutoRtlUniform
+1322 stdcall RtlUnlockBootStatusData(ptr) ChpeAutoRtlUnlockBootStatusData
+1323 stdcall -version=0x600+ RtlUnlockCurrentThread() ChpeStubRtlUnlockCurrentThread
+1324 stdcall RtlUnlockHeap(long) ChpeAutoRtlUnlockHeap
+1325 stdcall -version=0x600+ RtlUnlockMemoryBlockLookaside(long) ChpeStubRtlUnlockMemoryBlockLookaside
+1326 stdcall RtlUnlockMemoryStreamRegion(ptr int64 int64 long) ChpeAutoRtlUnlockMemoryStreamRegion
+1327 stdcall -version=0x600+ RtlUnlockMemoryZone(long) ChpeStubRtlUnlockMemoryZone
+1328 stdcall -version=0x600+ RtlUnlockModuleSection(long) ChpeStubRtlUnlockModuleSection
+1331 stdcall RtlUnregisterCfgTargetRange(ptr) ChpeAutoRtlUnregisterCfgTargetRange
+1332 stdcall RtlUpcaseUnicodeChar(long) ChpeAutoRtlUpcaseUnicodeChar
+1333 stdcall RtlUpcaseUnicodeString(ptr ptr long) ChpeAutoRtlUpcaseUnicodeString
+1334 stdcall RtlUpcaseUnicodeStringToAnsiString(ptr ptr long) ChpeAutoRtlUpcaseUnicodeStringToAnsiString
+1335 stdcall RtlUpcaseUnicodeStringToCountedOemString(ptr ptr long) ChpeAutoRtlUpcaseUnicodeStringToCountedOemString
+1336 stdcall RtlUpcaseUnicodeStringToOemString(ptr ptr long) ChpeAutoRtlUpcaseUnicodeStringToOemString
+1337 stdcall RtlUpcaseUnicodeToCustomCPN(ptr ptr long ptr wstr long) ChpeAutoRtlUpcaseUnicodeToCustomCPN
+1338 stdcall RtlUpcaseUnicodeToMultiByteN(ptr long ptr ptr long) ChpeAutoRtlUpcaseUnicodeToMultiByteN
+1339 stdcall RtlUpcaseUnicodeToOemN(ptr long ptr ptr long) ChpeAutoRtlUpcaseUnicodeToOemN
+1340 stdcall -version=0x600+ RtlUpdateClonedCriticalSection(long) ChpeStubRtlUpdateClonedCriticalSection
+1341 stdcall -version=0x600+ RtlUpdateClonedSRWLock(ptr long) ChpeStubRtlUpdateClonedSRWLock
+1342 stdcall RtlUpdateTimer(ptr ptr long long) ChpeAutoRtlUpdateTimer
+1343 stdcall RtlUpperChar(long) ChpeAutoRtlUpperChar
+1344 stdcall RtlUpperString(ptr ptr) ChpeAutoRtlUpperString
+1346 stdcall RtlValidAcl(ptr) ChpeAutoRtlValidAcl
+1347 stdcall RtlValidRelativeSecurityDescriptor(ptr long long) ChpeAutoRtlValidRelativeSecurityDescriptor
+1348 stdcall RtlValidSecurityDescriptor(ptr) ChpeAutoRtlValidSecurityDescriptor
+1349 stdcall RtlValidSid(ptr) ChpeAutoRtlValidSid
+1350 stdcall RtlValidateHeap(long long ptr) ChpeAutoRtlValidateHeap
+1351 stdcall RtlValidateProcessHeaps() ChpeAutoRtlValidateProcessHeaps
+1352 stdcall RtlValidateUnicodeString(long ptr) ChpeAutoRtlValidateUnicodeString
+1353 stdcall RtlVerifyVersionInfo(ptr long double) ChpeAutoRtlVerifyVersionInfo
+1361 stdcall RtlWalkFrameChain(ptr long long) ChpeAutoRtlWalkFrameChain
+1362 stdcall RtlWeaklyEnumerateEntryHashTable(ptr ptr) ChpeAutoRtlWeaklyEnumerateEntryHashTable
+1363 stdcall RtlWalkHeap(long ptr) ChpeAutoRtlWalkHeap
+1364 stdcall -version=0x600+ RtlWerpReportException(long long ptr long long ptr) ChpeStubRtlWerpReportException
+1365 stdcall -version=0x600+ RtlWow64CallFunction64() ChpeStubRtlWow64CallFunction64
+1366 stdcall RtlWow64EnableFsRedirection(long) ChpeAutoRtlWow64EnableFsRedirection
+1367 stdcall RtlWow64EnableFsRedirectionEx(long ptr) ChpeAutoRtlWow64EnableFsRedirectionEx
+1368 stdcall -version=0x600+ RtlOpenCrossProcessEmulatorWorkConnection(ptr ptr ptr) ChpeAutoRtlOpenCrossProcessEmulatorWorkConnection
+1369 stdcall -version=0x600+ RtlWow64GetCpuAreaInfo(ptr long ptr) ChpeAutoRtlWow64GetCpuAreaInfo
+1370 stdcall -version=0x600+ RtlWow64GetCurrentMachine() ChpeAutoRtlWow64GetCurrentMachine
+1371 stdcall -version=0x600+ RtlWow64GetProcessMachines(ptr ptr ptr) ChpeAutoRtlWow64GetProcessMachines
+1372 stdcall -version=0x600+ RtlWow64GetSharedInfoProcess(ptr ptr ptr) ChpeAutoRtlWow64GetSharedInfoProcess
+1373 stdcall -version=0x600+ RtlWow64GetThreadContext(ptr ptr) ChpeAutoRtlWow64GetThreadContext
+1375 stdcall -version=0x600+ RtlWow64IsWowGuestMachineSupported(long ptr) ChpeAutoRtlWow64IsWowGuestMachineSupported
+1376 stdcall -version=0x600+ RtlWow64LogMessageInEventLogger(long long long) ChpeStubRtlWow64LogMessageInEventLogger
+1377 stdcall -version=0x600+ RtlWow64PopCrossProcessWorkFromFreeList(ptr) ChpeAutoRtlWow64PopCrossProcessWorkFromFreeList
+1378 stdcall -version=0x600+ RtlWow64PushCrossProcessWorkOntoWorkList(ptr ptr ptr) ChpeAutoRtlWow64PushCrossProcessWorkOntoWorkList
+1379 stdcall -version=0x600+ RtlWow64RequestCrossProcessHeavyFlush(ptr) ChpeAutoRtlWow64RequestCrossProcessHeavyFlush
+1380 stdcall -version=0x600+ RtlWow64SetThreadContext(ptr ptr) ChpeAutoRtlWow64SetThreadContext
+1381 stdcall -version=0x600+ RtlWow64SuspendThread(ptr ptr) ChpeAutoRtlWow64SuspendThread
+1382 stdcall RtlWriteMemoryStream(ptr ptr long ptr) ChpeAutoRtlWriteMemoryStream
+1383 stdcall RtlWriteRegistryValue(long ptr ptr long ptr long) ChpeAutoRtlWriteRegistryValue
+1384 stdcall RtlZeroHeap(ptr long) ChpeAutoRtlZeroHeap
+1386 stdcall RtlZombifyActivationContext(ptr) ChpeAutoRtlZombifyActivationContext
+1388 stdcall -version=0x600+ RtlpCheckDynamicTimeZoneInformation(ptr long) ChpeStubRtlpCheckDynamicTimeZoneInformation
+1389 stdcall -version=0x600+ RtlpCleanupRegistryKeys() ChpeStubRtlpCleanupRegistryKeys
+1390 stdcall -version=0x600+ RtlpConvertCultureNamesToLCIDs(wstr ptr) ChpeStubRtlpConvertCultureNamesToLCIDs
+1391 stdcall -version=0x600+ RtlpConvertLCIDsToCultureNames(wstr ptr) ChpeStubRtlpConvertLCIDsToCultureNames
+1392 stdcall -version=0x600+ RtlpCreateProcessRegistryInfo(ptr) ChpeStubRtlpCreateProcessRegistryInfo
+1393 stdcall RtlpEnsureBufferSize(long ptr long) ChpeAutoRtlpEnsureBufferSize
+1394 stdcall -version=0x600+ RtlpGetLCIDFromLangInfoNode(long long ptr) ChpeStubRtlpGetLCIDFromLangInfoNode
+1395 stdcall -version=0x600+ RtlpGetNameFromLangInfoNode(long long long) ChpeStubRtlpGetNameFromLangInfoNode
+1396 stdcall -version=0x600+ RtlpGetSystemDefaultUILanguage(ptr long) ChpeStubRtlpGetSystemDefaultUILanguage
+1397 stdcall -version=0x600+ RtlpGetUserOrMachineUILanguage4NLS(long long ptr) ChpeStubRtlpGetUserOrMachineUILanguage4NLS
+1398 stdcall -version=0x600+ RtlpInitializeLangRegistryInfo(ptr) ChpeStubRtlpInitializeLangRegistryInfo
+1399 stdcall -version=0x600+ RtlpIsQualifiedLanguage(long ptr long) ChpeStubRtlpIsQualifiedLanguage
+1400 stdcall -version=0x600+ RtlpLoadMachineUIByPolicy(ptr long ptr) ChpeStubRtlpLoadMachineUIByPolicy
+1401 stdcall -version=0x600+ RtlpLoadUserUIByPolicy(ptr long ptr) ChpeStubRtlpLoadUserUIByPolicy
+1402 stdcall -version=0x600+ RtlpMuiFreeLangRegistryInfo(long) ChpeStubRtlpMuiFreeLangRegistryInfo
+1403 stdcall -version=0x600+ RtlpMuiRegCreateRegistryInfo() ChpeStubRtlpMuiRegCreateRegistryInfo
+1404 stdcall -version=0x600+ RtlpMuiRegFreeRegistryInfo(long long) ChpeStubRtlpMuiRegFreeRegistryInfo
+1405 stdcall -version=0x600+ RtlpMuiRegLoadRegistryInfo(long long) ChpeStubRtlpMuiRegLoadRegistryInfo
+1406 stdcall RtlpNotOwnerCriticalSection(ptr) ChpeAutoRtlpNotOwnerCriticalSection
+1407 stdcall RtlpNtCreateKey(ptr long ptr long ptr ptr) ChpeAutoRtlpNtCreateKey
+1408 stdcall RtlpNtEnumerateSubKey(ptr ptr long long) ChpeAutoRtlpNtEnumerateSubKey
+1409 stdcall RtlpNtMakeTemporaryKey(ptr) ChpeAutoRtlpNtMakeTemporaryKey
+1410 stdcall RtlpNtOpenKey(ptr long ptr long) ChpeAutoRtlpNtOpenKey
+1411 stdcall RtlpNtQueryValueKey(ptr ptr ptr ptr long) ChpeAutoRtlpNtQueryValueKey
+1412 stdcall RtlpNtSetValueKey(ptr long ptr long) ChpeAutoRtlpNtSetValueKey
+1413 stdcall -version=0x600+ RtlpQueryDefaultUILanguage(ptr long) ChpeStubRtlpQueryDefaultUILanguage
+1414 stdcall -version=0x600+ RtlpQueryProcessDebugInformationFromWow64(long ptr) ChpeStubRtlpQueryProcessDebugInformationFromWow64
+1415 stdcall -version=0x600+ RtlpRefreshCachedUILanguage(wstr long) ChpeStubRtlpRefreshCachedUILanguage
+1416 stdcall -version=0x600+ RtlpSetInstallLanguage(long ptr) ChpeStubRtlpSetInstallLanguage
+1417 stdcall -version=0x600+ RtlpSetPreferredUILanguages(long ptr ptr) ChpeStubRtlpSetPreferredUILanguages
+1418 stdcall RtlpUnWaitCriticalSection(ptr) ChpeAutoRtlpUnWaitCriticalSection
+1419 stdcall -version=0x600+ RtlpVerifyAndCommitUILanguageSettings(long) ChpeStubRtlpVerifyAndCommitUILanguageSettings
+1420 stdcall RtlpWaitForCriticalSection(ptr) ChpeAutoRtlpWaitForCriticalSection
+1421 stdcall RtlxAnsiStringToUnicodeSize(ptr) ChpeAutoRtlxAnsiStringToUnicodeSize
+1422 stdcall RtlxOemStringToUnicodeSize(ptr) ChpeAutoRtlxOemStringToUnicodeSize
+1423 stdcall RtlxUnicodeStringToAnsiSize(ptr) ChpeAutoRtlxUnicodeStringToAnsiSize
+1424 stdcall RtlxUnicodeStringToOemSize(ptr) ChpeAutoRtlxUnicodeStringToOemSize
+1425 stdcall -version=0x600+ ShipAssert(long long) ChpeStubShipAssert
+1426 stdcall -version=0x600+ ShipAssertGetBufferInfo(ptr ptr) ChpeStubShipAssertGetBufferInfo
+1427 stdcall -version=0x600+ ShipAssertMsgA(long long) ChpeStubShipAssertMsgA
+1428 stdcall -version=0x600+ ShipAssertMsgW(long long) ChpeStubShipAssertMsgW
+1429 stdcall -version=0x600+ TpAllocAlpcCompletion(ptr ptr ptr ptr ptr) ChpeAutoTpAllocAlpcCompletion
+1430 stdcall -version=0x600+ TpAllocAlpcCompletionEx(ptr ptr ptr ptr ptr) ChpeAutoTpAllocAlpcCompletionEx
+1431 stdcall -version=0x600+ TpAllocCleanupGroup(ptr) ChpeAutoTpAllocCleanupGroup
+1432 stdcall -version=0x600+ TpAllocIoCompletion(ptr ptr ptr ptr ptr) ChpeAutoTpAllocIoCompletion
+1433 stdcall -version=0x600+ TpAllocPool(ptr ptr) ChpeAutoTpAllocPool
+1434 stdcall -version=0x600+ TpAllocTimer(ptr ptr ptr ptr) ChpeAutoTpAllocTimer
+1435 stdcall -version=0x600+ TpAllocWait(ptr ptr ptr ptr) ChpeAutoTpAllocWait
+1436 stdcall -version=0x600+ TpAllocWork(ptr ptr ptr ptr) ChpeAutoTpAllocWork
+1437 stdcall -version=0x600+ TpAlpcRegisterCompletionList(ptr) ChpeAutoTpAlpcRegisterCompletionList
+1438 stdcall -version=0x600+ TpAlpcUnregisterCompletionList(ptr) ChpeAutoTpAlpcUnregisterCompletionList
+1440 stdcall -version=0x600+ TpCallbackMayRunLong(ptr) ChpeAutoTpCallbackMayRunLong
+1443 stdcall -version=0x600+ TpCallbackSendAlpcMessageOnCompletion(ptr ptr long ptr) ChpeAutoTpCallbackSendAlpcMessageOnCompletion
+1444 stdcall -version=0x600+ TpCallbackSendPendingAlpcMessage(ptr) ChpeAutoTpCallbackSendPendingAlpcMessage
+1448 stdcall -version=0x600+ TpCaptureCaller(long) ChpeStubTpCaptureCaller
+1449 stdcall -version=0x600+ TpCheckTerminateWorker(ptr) ChpeAutoTpCheckTerminateWorker
+1450 stdcall -version=0x600+ TpDbgDumpHeapUsage(long ptr long) ChpeStubTpDbgDumpHeapUsage
+1451 stdcall -version=0x600+ TpDbgSetLogRoutine() ChpeStubTpDbgSetLogRoutine
+1455 stdcall -version=0x601+ TpQueryPoolStackInformation(ptr ptr) ChpeAutoTpQueryPoolStackInformation
+1456 stdcall -version=0x600+ TpReleaseAlpcCompletion(ptr) ChpeAutoTpReleaseAlpcCompletion
+1466 stdcall -version=0x601+ TpSetPoolStackInformation(ptr ptr) ChpeAutoTpSetPoolStackInformation
+1471 stdcall -version=0x600+ TpSimpleTryPost(ptr ptr ptr) ChpeAutoTpSimpleTryPost
+1473 stdcall -version=0x600+ TpWaitForAlpcCompletion(ptr) ChpeAutoTpWaitForAlpcCompletion
+1479 stdcall -version=0x600+ WerCheckEventEscalation(long ptr) ChpeStubWerCheckEventEscalation
+1480 stdcall -version=0x600+ WerReportSQMEvent(long long long) ChpeStubWerReportSQMEvent
+1481 stdcall -version=0x600+ WerReportWatsonEvent(long long long long) ChpeStubWerReportWatsonEvent
+1482 stdcall -version=0x600+ WinSqmAddToStream(ptr long long long) ChpeStubWinSqmAddToStream
+1483 stdcall -version=0x600+ WinSqmAddToStreamEx(ptr long long ptr long) ChpeStubWinSqmAddToStreamEx
+1484 stdcall -version=0x600+ WinSqmEndSession(ptr) ChpeAutoWinSqmEndSession
+1485 stdcall -version=0x600+ WinSqmEventEnabled(long ptr) ChpeAutoWinSqmEventEnabled
+1486 stdcall -version=0x600+ WinSqmEventWrite(long long long) ChpeStubWinSqmEventWrite
+1487 stdcall -version=0x600+ WinSqmIncrementDWORD(long long long) ChpeAutoWinSqmIncrementDWORD
+1488 stdcall -version=0x600+ WinSqmIsOptedIn() ChpeAutoWinSqmIsOptedIn
+1489 stdcall -version=0x600+ WinSqmSetDWORD(ptr long long) ChpeAutoWinSqmSetDWORD
+1490 stdcall -version=0x600+ WinSqmSetDWORD64(ptr long int64) ChpeAutoWinSqmSetDWORD64
+1491 stdcall -version=0x600+ WinSqmSetString(ptr long ptr) ChpeStubWinSqmSetString
+1492 stdcall -version=0x600+ WinSqmStartSession(ptr long long) ChpeAutoWinSqmStartSession
+1493 stdcall ZwAcceptConnectPort(ptr long ptr long long ptr) ChpeAutoZwAcceptConnectPort
+1494 stdcall ZwAccessCheck(ptr long long ptr ptr ptr ptr ptr) ChpeAutoZwAccessCheck
+1495 stdcall ZwAccessCheckAndAuditAlarm(ptr long ptr ptr ptr long ptr long ptr ptr ptr) ChpeAutoZwAccessCheckAndAuditAlarm
+1496 stdcall ZwAccessCheckByType(ptr ptr ptr long ptr long ptr ptr long ptr ptr) ChpeAutoZwAccessCheckByType
+1497 stdcall ZwAccessCheckByTypeAndAuditAlarm(ptr ptr ptr ptr ptr ptr long long long ptr long ptr long ptr ptr ptr) ChpeAutoZwAccessCheckByTypeAndAuditAlarm
+1498 stdcall ZwAccessCheckByTypeResultList(ptr ptr ptr long ptr long ptr ptr long ptr ptr) ChpeAutoZwAccessCheckByTypeResultList
+1499 stdcall ZwAccessCheckByTypeResultListAndAuditAlarm(ptr ptr ptr ptr ptr ptr long long long ptr long ptr long ptr ptr ptr) ChpeAutoZwAccessCheckByTypeResultListAndAuditAlarm
+1500 stdcall ZwAccessCheckByTypeResultListAndAuditAlarmByHandle(ptr ptr ptr ptr ptr ptr ptr long long long ptr long ptr long ptr ptr ptr) ChpeAutoZwAccessCheckByTypeResultListAndAuditAlarmByHandle
+1501 stub -version=0x600+ ZwAcquireCMFViewOwnership
+1502 stdcall ZwAddAtom(ptr long ptr) ChpeAutoZwAddAtom
+1503 stdcall ZwAddBootEntry(ptr long) ChpeAutoZwAddBootEntry
+1504 stdcall ZwAddDriverEntry(ptr long) ChpeAutoZwAddDriverEntry
+1505 stdcall ZwAdjustGroupsToken(long long long long long long) ChpeAutoZwAdjustGroupsToken
+1506 stdcall ZwAdjustPrivilegesToken(long long long long long long) ChpeAutoZwAdjustPrivilegesToken
+1507 stdcall ZwAlertResumeThread(long ptr) ChpeAutoZwAlertResumeThread
+1508 stdcall -version=0xA00+ ZwAlertMultipleThreadByThreadId(ptr long ptr ptr) ChpeAutoZwAlertMultipleThreadByThreadId
+1509 stdcall ZwAlertThread(long) ChpeAutoZwAlertThread
+1510 stdcall ZwAlertThreadByThreadId(long) ChpeAutoZwAlertThreadByThreadId
+1511 stdcall ZwAllocateLocallyUniqueId(ptr) ChpeAutoZwAllocateLocallyUniqueId
+1512 stdcall -version=0x600+ ZwAllocateReserveObject(ptr ptr long) ChpeAutoZwAllocateReserveObject
+1513 stdcall ZwAllocateUserPhysicalPages(ptr ptr ptr) ChpeAutoZwAllocateUserPhysicalPages
+1514 stdcall ZwAllocateUuids(ptr ptr ptr ptr) ChpeAutoZwAllocateUuids
+1515 stdcall ZwAllocateVirtualMemory(long ptr ptr ptr long long) ChpeAutoZwAllocateVirtualMemory
+1516 stdcall ZwAllocateVirtualMemoryEx(long ptr ptr long long ptr long) ChpeAutoZwAllocateVirtualMemoryEx
+1517 stdcall -version=0x600+ ZwAlpcAcceptConnectPort(ptr ptr long ptr ptr ptr ptr ptr long) ChpeAutoZwAlpcAcceptConnectPort
+1518 stdcall -version=0x600+ ZwAlpcCancelMessage(ptr long ptr) ChpeAutoZwAlpcCancelMessage
+1519 stdcall -version=0x600+ ZwAlpcConnectPort(ptr ptr ptr ptr long ptr ptr ptr ptr ptr ptr) ChpeAutoZwAlpcConnectPort
+1520 stdcall -version=0x602+ ZwAlpcConnectPortEx(ptr ptr ptr ptr long ptr ptr ptr ptr ptr ptr) ChpeAutoZwAlpcConnectPortEx
+1521 stdcall -version=0x600+ ZwAlpcCreatePort(ptr ptr ptr) ChpeAutoZwAlpcCreatePort
+1522 stdcall -version=0x600+ ZwAlpcCreatePortSection(ptr long ptr long ptr ptr) ChpeAutoZwAlpcCreatePortSection
+1523 stdcall -version=0x600+ ZwAlpcCreateResourceReserve(ptr long long ptr) ChpeAutoZwAlpcCreateResourceReserve
+1524 stdcall -version=0x600+ ZwAlpcCreateSectionView(ptr long ptr) ChpeAutoZwAlpcCreateSectionView
+1525 stdcall -version=0x600+ ZwAlpcCreateSecurityContext(ptr long ptr) ChpeAutoZwAlpcCreateSecurityContext
+1526 stdcall -version=0x600+ ZwAlpcDeletePortSection(ptr long ptr) ChpeAutoZwAlpcDeletePortSection
+1527 stdcall -version=0x600+ ZwAlpcDeleteResourceReserve(ptr long long) ChpeAutoZwAlpcDeleteResourceReserve
+1528 stdcall -version=0x600+ ZwAlpcDeleteSectionView(ptr long ptr) ChpeAutoZwAlpcDeleteSectionView
+1529 stdcall -version=0x600+ ZwAlpcDeleteSecurityContext(ptr long ptr) ChpeAutoZwAlpcDeleteSecurityContext
+1530 stdcall -version=0x600+ ZwAlpcDisconnectPort(ptr long) ChpeAutoZwAlpcDisconnectPort
+1531 stdcall -version=0x600+ ZwAlpcImpersonateClientOfPort(ptr ptr ptr) ChpeAutoZwAlpcImpersonateClientOfPort
+1532 stdcall -version=0xA00+ ZwAlpcImpersonateClientContainerOfPort(ptr ptr long) ChpeAutoZwAlpcImpersonateClientContainerOfPort
+1533 stdcall -version=0x600+ ZwAlpcOpenSenderProcess(ptr ptr ptr long long ptr) ChpeAutoZwAlpcOpenSenderProcess
+1534 stdcall -version=0x600+ ZwAlpcOpenSenderThread(ptr ptr ptr long long ptr) ChpeAutoZwAlpcOpenSenderThread
+1535 stdcall -version=0x600+ ZwAlpcQueryInformation(ptr long ptr long ptr) ChpeAutoZwAlpcQueryInformation
+1536 stdcall -version=0x600+ ZwAlpcQueryInformationMessage(ptr ptr long ptr long ptr) ChpeAutoZwAlpcQueryInformationMessage
+1537 stdcall -version=0x600+ ZwAlpcRevokeSecurityContext(ptr long ptr) ChpeAutoZwAlpcRevokeSecurityContext
+1538 stdcall -version=0x600+ ZwAlpcSendWaitReceivePort(ptr long ptr ptr ptr ptr ptr ptr) ChpeAutoZwAlpcSendWaitReceivePort
+1539 stdcall -version=0x600+ ZwAlpcSetInformation(ptr long ptr long) ChpeAutoZwAlpcSetInformation
+1540 stdcall ZwApphelpCacheControl(long ptr) ChpeAutoZwApphelpCacheControl
+1541 stdcall ZwAreMappedFilesTheSame(ptr ptr) ChpeAutoZwAreMappedFilesTheSame
+1542 stdcall ZwAssignProcessToJobObject(long long) ChpeAutoZwAssignProcessToJobObject
+1543 stdcall ZwCallbackReturn(ptr long long) ChpeAutoZwCallbackReturn
+1544 stdcall ZwCancelDeviceWakeupRequest(ptr) ChpeAutoZwCancelDeviceWakeupRequest
+1545 stdcall ZwCancelIoFile(long ptr) ChpeAutoZwCancelIoFile
+1546 stdcall -version=0x600+ ZwCancelIoFileEx(ptr ptr ptr) ChpeAutoZwCancelIoFileEx
+1547 stdcall -version=0x600+ ZwCancelSynchronousIoFile(ptr ptr ptr) ChpeAutoZwCancelSynchronousIoFile
+1548 stdcall ZwCancelTimer(long ptr) ChpeAutoZwCancelTimer
+1549 stdcall ZwClearEvent(long) ChpeAutoZwClearEvent
+1550 stdcall ZwClose(long) ChpeAutoZwClose
+1551 stdcall ZwCloseObjectAuditAlarm(ptr ptr long) ChpeAutoZwCloseObjectAuditAlarm
+1552 stdcall -version=0x600+ ZwCommitComplete(ptr ptr) ChpeAutoZwCommitComplete
+1553 stdcall -version=0x600+ ZwCommitEnlistment(ptr ptr) ChpeAutoZwCommitEnlistment
+1554 stdcall -version=0x600+ ZwCommitTransaction(ptr long) ChpeAutoZwCommitTransaction
+1555 stdcall ZwCompactKeys(long ptr) ChpeAutoZwCompactKeys
+1556 stdcall -version=0x600+ ZwCompareObjects(ptr ptr) ChpeAutoZwCompareObjects
+1557 stdcall ZwCompareTokens(ptr ptr ptr) ChpeAutoZwCompareTokens
+1558 stdcall ZwCompleteConnectPort(ptr) ChpeAutoZwCompleteConnectPort
+1559 stdcall ZwCompressKey(ptr) ChpeAutoZwCompressKey
+1560 stdcall ZwConnectPort(ptr ptr ptr ptr ptr ptr ptr ptr) ChpeAutoZwConnectPort
+1561 stdcall ZwContinue(ptr long) ChpeAutoZwContinue
+1562 stdcall -version=0xA00+ ZwContinueEx(ptr ptr) ChpeAutoZwContinueEx
+1563 stdcall -version=0xA00+ ZwConvertBetweenAuxiliaryCounterAndPerformanceCounter(long ptr ptr ptr) ChpeAutoZwConvertBetweenAuxiliaryCounterAndPerformanceCounter
+1564 stdcall ZwCopyFileChunk(ptr ptr ptr ptr long ptr ptr ptr ptr long) ChpeAutoZwCopyFileChunk
+1565 stdcall ZwCreateDebugObject(ptr long ptr long) ChpeAutoZwCreateDebugObject
+1566 stdcall ZwCreateDirectoryObject(long long long) ChpeAutoZwCreateDirectoryObject
+1567 stdcall -version=0x600+ ZwCreateEnlistment(ptr long ptr ptr ptr long long ptr) ChpeAutoZwCreateEnlistment
+1568 stdcall ZwCreateEvent(long long long long long) ChpeAutoZwCreateEvent
+1569 stdcall ZwCreateEventPair(ptr long ptr) ChpeAutoZwCreateEventPair
+1570 stdcall ZwCreateFile(ptr long ptr ptr long long long ptr long long ptr) ChpeAutoZwCreateFile
+1571 stdcall ZwCreateIoCompletion(ptr long ptr long) ChpeAutoZwCreateIoCompletion
+1572 stdcall -version=0x602+ ZwCreateWaitCompletionPacket(ptr long ptr) ChpeAutoZwCreateWaitCompletionPacket
+1573 stdcall -version=0x602+ ZwAssociateWaitCompletionPacket(ptr ptr ptr ptr ptr long ptr ptr) ChpeAutoZwAssociateWaitCompletionPacket
+1574 stdcall -version=0x602+ ZwCancelWaitCompletionPacket(ptr long) ChpeAutoZwCancelWaitCompletionPacket
+1575 stdcall ZwCreateJobObject(ptr long ptr) ChpeAutoZwCreateJobObject
+1576 stdcall ZwCreateJobSet(long ptr long) ChpeAutoZwCreateJobSet
+1577 stdcall ZwCreateKey(ptr long ptr long ptr long long) ChpeAutoZwCreateKey
+1578 stdcall -version=0x600+ ZwCreateKeyTransacted(ptr long ptr long ptr long ptr ptr) ChpeAutoZwCreateKeyTransacted
+1579 stdcall ZwCreateKeyedEvent(ptr long ptr long) ChpeAutoZwCreateKeyedEvent
+1580 stdcall ZwCreateMailslotFile(long long long long long long long long) ChpeAutoZwCreateMailslotFile
+1581 stdcall ZwCreateMutant(ptr long ptr long) ChpeAutoZwCreateMutant
+1582 stdcall ZwCreateNamedPipeFile(ptr long ptr ptr long long long long long long long long long ptr) ChpeAutoZwCreateNamedPipeFile
+1583 stdcall ZwCreatePagingFile(ptr ptr ptr long) ChpeAutoZwCreatePagingFile
+1584 stdcall ZwCreatePort(ptr ptr long long long) ChpeAutoZwCreatePort
+1585 stdcall ZwCreateProcess(ptr long ptr ptr long ptr ptr ptr) ChpeAutoZwCreateProcess
+1586 stdcall ZwCreateProcessEx(ptr long ptr ptr long ptr ptr ptr long) ChpeAutoZwCreateProcessEx
+1587 stdcall ZwCreateProfile(ptr ptr ptr long long ptr long long long) ChpeAutoZwCreateProfile
+1588 stdcall -version=0x600+ ZwCreateResourceManager(ptr long ptr ptr ptr long ptr) ChpeAutoZwCreateResourceManager
+1589 stdcall ZwCreateSection(ptr long ptr ptr long long long) ChpeAutoZwCreateSection
+1590 stdcall ZwCreateSectionEx(ptr long ptr ptr long long ptr ptr long) ChpeAutoZwCreateSectionEx
+1591 stdcall ZwCreateSemaphore(ptr long ptr long long) ChpeAutoZwCreateSemaphore
+1592 stdcall ZwCreateSymbolicLinkObject(ptr long ptr ptr) ChpeAutoZwCreateSymbolicLinkObject
+1593 stdcall ZwCreateThread(ptr long ptr ptr ptr ptr ptr long) ChpeAutoZwCreateThread
+1594 stdcall -version=0x600+ ZwCreateThreadEx(ptr long ptr ptr ptr ptr long long long long ptr) ChpeAutoZwCreateThreadEx
+1595 stdcall ZwCreateTimer(ptr long ptr long) ChpeAutoZwCreateTimer
+1596 stdcall ZwCreateTimer2(ptr ptr ptr long long) ChpeAutoZwCreateTimer2
+1597 stdcall ZwCreateToken(ptr long ptr long ptr ptr ptr ptr ptr ptr ptr ptr ptr) ChpeAutoZwCreateToken
+1598 stdcall -version=0x600+ ZwCreateTransaction(ptr long ptr ptr ptr long long long ptr ptr) ChpeAutoZwCreateTransaction
+1599 stdcall -version=0x600+ ZwCreateTransactionManager(ptr long ptr ptr long long) ChpeAutoZwCreateTransactionManager
+1600 stdcall -version=0x600+ ZwCreateUserProcess(ptr ptr long long ptr ptr long long ptr ptr ptr) ChpeAutoZwCreateUserProcess
+1601 stdcall ZwCreateWaitablePort(ptr ptr long long long) ChpeAutoZwCreateWaitablePort
+1602 stdcall -version=0x602+ ZwCreateWnfStateName(ptr long long long ptr long ptr) ChpeAutoZwCreateWnfStateName
+1603 stdcall -version=0x600+ ZwCreateWorkerFactory(ptr long ptr ptr ptr ptr ptr long long long) ChpeStubZwCreateWorkerFactory
+1604 stdcall ZwDebugActiveProcess(ptr ptr) ChpeAutoZwDebugActiveProcess
+1605 stdcall ZwDebugContinue(ptr ptr long) ChpeAutoZwDebugContinue
+1606 stdcall ZwDelayExecution(long ptr) ChpeAutoZwDelayExecution
+1607 stdcall ZwDeleteAtom(long) ChpeAutoZwDeleteAtom
+1608 stdcall ZwDeleteBootEntry(long) ChpeAutoZwDeleteBootEntry
+1609 stdcall ZwDeleteDriverEntry(long) ChpeAutoZwDeleteDriverEntry
+1610 stdcall ZwDeleteFile(ptr) ChpeAutoZwDeleteFile
+1611 stdcall ZwDeleteKey(long) ChpeAutoZwDeleteKey
+1612 stdcall ZwDeleteObjectAuditAlarm(ptr ptr long) ChpeAutoZwDeleteObjectAuditAlarm
+1613 stdcall -version=0x600+ ZwDeletePrivateNamespace(ptr) ChpeAutoZwDeletePrivateNamespace
+1614 stdcall ZwDeleteValueKey(long ptr) ChpeAutoZwDeleteValueKey
+1615 stdcall -version=0x602+ ZwDeleteWnfStateData(ptr ptr) ChpeAutoZwDeleteWnfStateData
+1616 stdcall -version=0x602+ ZwDeleteWnfStateName(ptr) ChpeAutoZwDeleteWnfStateName
+1617 stdcall ZwDeviceIoControlFile(long long long long long long long long long long) ChpeAutoZwDeviceIoControlFile
+1618 stdcall ZwDisplayString(ptr) ChpeAutoZwDisplayString
+1619 stdcall ZwDuplicateObject(long long long ptr long long long) ChpeAutoZwDuplicateObject
+1620 stdcall ZwDuplicateToken(long long long long long long) ChpeAutoZwDuplicateToken
+1621 stdcall ZwEnumerateBootEntries(ptr ptr) ChpeAutoZwEnumerateBootEntries
+1622 stdcall ZwEnumerateDriverEntries(ptr ptr) ChpeAutoZwEnumerateDriverEntries
+1623 stdcall ZwEnumerateKey(long long long ptr long ptr) ChpeAutoZwEnumerateKey
+1624 stdcall ZwEnumerateSystemEnvironmentValuesEx(long ptr long) ChpeAutoZwEnumerateSystemEnvironmentValuesEx
+1625 stdcall -version=0x600+ ZwEnumerateTransactionObject(ptr long ptr long ptr) ChpeAutoZwEnumerateTransactionObject
+1626 stdcall ZwEnumerateValueKey(long long long ptr long ptr) ChpeAutoZwEnumerateValueKey
+1627 stdcall ZwExtendSection(ptr ptr) ChpeAutoZwExtendSection
+1628 stdcall ZwFilterToken(ptr long ptr ptr ptr ptr) ChpeAutoZwFilterToken
+1629 stdcall -version=0x602+ ZwCreateLowBoxToken(ptr ptr long ptr ptr long ptr long ptr) ChpeAutoZwCreateLowBoxToken
+1630 stdcall -version=0x600+ ZwCreatePrivateNamespace(ptr long ptr ptr) ChpeAutoZwCreatePrivateNamespace
+1631 stdcall ZwFindAtom(ptr long ptr) ChpeAutoZwFindAtom
+1632 stdcall ZwFlushBuffersFile(long ptr) ChpeAutoZwFlushBuffersFile
+1633 stdcall ZwFlushBuffersFileEx(long long ptr long ptr) ChpeAutoZwFlushBuffersFileEx
+1634 stdcall -version=0x600+ ZwFlushInstallUILanguage(long long) ChpeStubZwFlushInstallUILanguage
+1635 stdcall ZwFlushInstructionCache(long ptr long) ChpeAutoZwFlushInstructionCache
+1636 stdcall ZwFlushKey(long) ChpeAutoZwFlushKey
+1637 stdcall -version=0x600+ ZwFlushProcessWriteBuffers() ChpeAutoZwFlushProcessWriteBuffers
+1638 stdcall ZwFlushVirtualMemory(ptr ptr ptr ptr) ChpeAutoZwFlushVirtualMemory
+1639 stdcall ZwFlushWriteBuffer() ChpeAutoZwFlushWriteBuffer
+1640 stdcall ZwFreeUserPhysicalPages(ptr ptr ptr) ChpeAutoZwFreeUserPhysicalPages
+1641 stdcall ZwFreeVirtualMemory(long ptr ptr long) ChpeAutoZwFreeVirtualMemory
+1642 stdcall -version=0x600+ ZwFreezeRegistry(long) ChpeStubZwFreezeRegistry
+1643 stdcall -version=0x600+ ZwFreezeTransactions(ptr ptr) ChpeStubZwFreezeTransactions
+1644 stdcall ZwFsControlFile(long long long long long long long long long long) ChpeAutoZwFsControlFile
+1645 stdcall ZwGetCachedSigningLevel(ptr ptr ptr ptr ptr ptr) ChpeAutoZwGetCachedSigningLevel
+1646 stdcall ZwGetContextThread(long ptr) ChpeAutoZwGetContextThread
+1647 stdcall ZwGetCurrentProcessorNumber() ChpeAutoZwGetCurrentProcessorNumber
+1648 stdcall -version=0xA00+ ZwGetCurrentProcessorNumberEx(ptr) ChpeAutoZwGetCurrentProcessorNumberEx
+1649 stdcall ZwGetDevicePowerState(ptr ptr) ChpeAutoZwGetDevicePowerState
+1650 stdcall -version=0x600+ ZwGetMUIRegistryInfo(long ptr ptr) ChpeStubZwGetMUIRegistryInfo
+1651 stdcall -version=0x600+ ZwGetNextProcess(ptr long long long ptr) ChpeStubZwGetNextProcess
+1652 stdcall -version=0x600+ ZwGetNextThread(ptr ptr long long long ptr) ChpeAutoZwGetNextThread
+1653 stdcall -version=0x600+ ZwGetNlsSectionPtr(long long ptr ptr ptr) ChpeAutoZwGetNlsSectionPtr
+1654 stdcall -version=0x600+ ZwGetNotificationResourceManager(ptr ptr long ptr ptr long ptr) ChpeAutoZwGetNotificationResourceManager
+1655 stdcall ZwGetPlugPlayEvent(long long ptr long) ChpeAutoZwGetPlugPlayEvent
+1656 stdcall ZwGetWriteWatch(long long ptr long ptr ptr ptr) ChpeAutoZwGetWriteWatch
+1657 stdcall ZwImpersonateAnonymousToken(ptr) ChpeAutoZwImpersonateAnonymousToken
+1658 stdcall ZwImpersonateClientOfPort(ptr ptr) ChpeAutoZwImpersonateClientOfPort
+1659 stdcall ZwImpersonateThread(ptr ptr ptr) ChpeAutoZwImpersonateThread
+1660 stdcall -version=0x600+ ZwInitializeNlsFiles(ptr ptr ptr ptr) ChpeStubZwInitializeNlsFiles
+1661 stdcall ZwInitializeRegistry(long) ChpeAutoZwInitializeRegistry
+1662 stdcall ZwInitiatePowerAction(long long long long) ChpeAutoZwInitiatePowerAction
+1663 stdcall ZwIsProcessInJob(long long) ChpeAutoZwIsProcessInJob
+1664 stdcall ZwIsSystemResumeAutomatic() ChpeAutoZwIsSystemResumeAutomatic
+1665 stdcall -version=0x600+ ZwIsUILanguageComitted() ChpeStubZwIsUILanguageComitted
+1666 stdcall ZwListenPort(ptr ptr) ChpeAutoZwListenPort
+1667 stdcall ZwLoadDriver(ptr) ChpeAutoZwLoadDriver
+1668 stdcall ZwLoadKey2(ptr ptr long) ChpeAutoZwLoadKey2
+1669 stdcall ZwLoadKey(ptr ptr) ChpeAutoZwLoadKey
+1670 stdcall ZwLoadKeyEx(ptr ptr long ptr ptr long ptr ptr) ChpeAutoZwLoadKeyEx
+1671 stdcall ZwLockFile(long long ptr ptr ptr ptr ptr ptr long long) ChpeAutoZwLockFile
+1672 stdcall ZwLockProductActivationKeys(ptr ptr) ChpeAutoZwLockProductActivationKeys
+1673 stdcall ZwLockRegistryKey(ptr) ChpeAutoZwLockRegistryKey
+1674 stdcall ZwLockVirtualMemory(long ptr ptr long) ChpeAutoZwLockVirtualMemory
+1675 stdcall ZwMakePermanentObject(ptr) ChpeAutoZwMakePermanentObject
+1676 stdcall ZwMakeTemporaryObject(long) ChpeAutoZwMakeTemporaryObject
+1677 stdcall -version=0x600+ ZwMapCMFModule(long long ptr ptr ptr) ChpeStubZwMapCMFModule
+1678 stdcall ZwMapUserPhysicalPages(ptr ptr ptr) ChpeAutoZwMapUserPhysicalPages
+1679 stdcall ZwMapUserPhysicalPagesScatter(ptr ptr ptr) ChpeAutoZwMapUserPhysicalPagesScatter
+1680 stdcall ZwMapViewOfSection(long long ptr long long ptr ptr long long long) ChpeAutoZwMapViewOfSection
+1681 stdcall ZwMapViewOfSectionEx(long long ptr ptr ptr long long ptr long) ChpeAutoZwMapViewOfSectionEx
+1682 stdcall ZwModifyBootEntry(ptr) ChpeAutoZwModifyBootEntry
+1683 stdcall ZwModifyDriverEntry(ptr) ChpeAutoZwModifyDriverEntry
+1684 stdcall ZwNotifyChangeDirectoryFile(long long ptr ptr ptr ptr long long long) ChpeAutoZwNotifyChangeDirectoryFile
+1685 stdcall ZwNotifyChangeDirectoryFileEx(long long ptr ptr ptr ptr long long long long) ChpeAutoZwNotifyChangeDirectoryFileEx
+1686 stdcall ZwNotifyChangeKey(long long ptr ptr ptr long long ptr long long) ChpeAutoZwNotifyChangeKey
+1687 stdcall ZwNotifyChangeMultipleKeys(ptr long ptr ptr ptr ptr ptr long long ptr long long) ChpeAutoZwNotifyChangeMultipleKeys
+1688 stdcall ZwOpenDirectoryObject(long long long) ChpeAutoZwOpenDirectoryObject
+1689 stdcall -version=0x600+ ZwOpenEnlistment(ptr long ptr ptr ptr) ChpeAutoZwOpenEnlistment
+1690 stdcall ZwOpenEvent(long long long) ChpeAutoZwOpenEvent
+1691 stdcall ZwOpenEventPair(ptr long ptr) ChpeAutoZwOpenEventPair
+1692 stdcall ZwOpenFile(ptr long ptr ptr long long) ChpeAutoZwOpenFile
+1693 stdcall ZwOpenIoCompletion(ptr long ptr) ChpeAutoZwOpenIoCompletion
+1694 stdcall ZwOpenJobObject(ptr long ptr) ChpeAutoZwOpenJobObject
+1695 stdcall ZwOpenKey(ptr long ptr) ChpeAutoZwOpenKey
+1696 stdcall ZwOpenKeyEx(ptr long ptr long) ChpeAutoZwOpenKeyEx
+1697 stdcall -version=0x600+ ZwOpenKeyTransacted(ptr long ptr ptr) ChpeAutoZwOpenKeyTransacted
+1698 stdcall ZwOpenKeyedEvent(ptr long ptr) ChpeAutoZwOpenKeyedEvent
+1699 stdcall -version=0x600+ ZwOpenKeyTransactedEx(ptr long ptr long ptr) ChpeAutoZwOpenKeyTransactedEx
+1700 stdcall ZwOpenMutant(ptr long ptr) ChpeAutoZwOpenMutant
+1701 stdcall ZwOpenObjectAuditAlarm(ptr ptr ptr ptr ptr ptr long long ptr long long ptr) ChpeAutoZwOpenObjectAuditAlarm
+1702 stdcall -version=0x600+ ZwOpenPrivateNamespace(ptr long ptr ptr) ChpeAutoZwOpenPrivateNamespace
+1703 stdcall ZwOpenProcess(ptr long ptr ptr) ChpeAutoZwOpenProcess
+1704 stdcall ZwOpenProcessToken(long long ptr) ChpeAutoZwOpenProcessToken
+1705 stdcall ZwOpenProcessTokenEx(long long long ptr) ChpeAutoZwOpenProcessTokenEx
+1706 stdcall -version=0x600+ ZwOpenResourceManager(ptr long ptr ptr ptr) ChpeAutoZwOpenResourceManager
+1707 stdcall ZwOpenSection(ptr long ptr) ChpeAutoZwOpenSection
+1708 stdcall ZwOpenSemaphore(long long ptr) ChpeAutoZwOpenSemaphore
+1709 stdcall -version=0x600+ ZwOpenSession(ptr long ptr) ChpeStubZwOpenSession
+1710 stdcall ZwOpenSymbolicLinkObject(ptr long ptr) ChpeAutoZwOpenSymbolicLinkObject
+1711 stdcall ZwOpenThread(ptr long ptr ptr) ChpeAutoZwOpenThread
+1712 stdcall ZwOpenThreadToken(long long long ptr) ChpeAutoZwOpenThreadToken
+1713 stdcall ZwOpenThreadTokenEx(long long long long ptr) ChpeAutoZwOpenThreadTokenEx
+1714 stdcall ZwOpenTimer(ptr long ptr) ChpeAutoZwOpenTimer
+1715 stdcall -version=0x600+ ZwOpenTransaction(ptr long ptr ptr ptr) ChpeAutoZwOpenTransaction
+1716 stdcall -version=0x600+ ZwOpenTransactionManager(ptr long ptr ptr ptr long) ChpeAutoZwOpenTransactionManager
+1717 stdcall ZwPlugPlayControl(ptr ptr long) ChpeAutoZwPlugPlayControl
+1718 stdcall ZwPowerInformation(long ptr long ptr long) ChpeAutoZwPowerInformation
+1719 stdcall -version=0x600+ ZwPrePrepareComplete(ptr ptr) ChpeAutoZwPrePrepareComplete
+1720 stdcall -version=0x600+ ZwPrePrepareEnlistment(ptr ptr) ChpeAutoZwPrePrepareEnlistment
+1721 stdcall -version=0x600+ ZwPrepareComplete(ptr ptr) ChpeAutoZwPrepareComplete
+1722 stdcall -version=0x600+ ZwPrepareEnlistment(ptr ptr) ChpeAutoZwPrepareEnlistment
+1723 stdcall ZwPrivilegeCheck(ptr ptr ptr) ChpeAutoZwPrivilegeCheck
+1724 stdcall ZwPrivilegeObjectAuditAlarm(ptr ptr ptr long ptr long) ChpeAutoZwPrivilegeObjectAuditAlarm
+1725 stdcall ZwPrivilegedServiceAuditAlarm(ptr ptr ptr ptr long) ChpeAutoZwPrivilegedServiceAuditAlarm
+1726 stdcall -version=0x600+ ZwPropagationComplete(ptr long long ptr) ChpeAutoZwPropagationComplete
+1727 stdcall -version=0x600+ ZwPropagationFailed(ptr long long) ChpeAutoZwPropagationFailed
+1728 stdcall ZwProtectVirtualMemory(long ptr ptr long ptr) ChpeAutoZwProtectVirtualMemory
+1729 stdcall ZwPulseEvent(long ptr) ChpeAutoZwPulseEvent
+1730 stdcall ZwQueryAttributesFile(ptr ptr) ChpeAutoZwQueryAttributesFile
+1731 stdcall ZwQueryBootEntryOrder(ptr ptr) ChpeAutoZwQueryBootEntryOrder
+1732 stdcall ZwQueryBootOptions(ptr ptr) ChpeAutoZwQueryBootOptions
+1733 stdcall ZwQueryDebugFilterState(long long) ChpeAutoZwQueryDebugFilterState
+1734 stdcall ZwQueryDefaultLocale(long ptr) ChpeAutoZwQueryDefaultLocale
+1735 stdcall ZwQueryDefaultUILanguage(ptr) ChpeAutoZwQueryDefaultUILanguage
+1736 stdcall ZwQueryDirectoryFile(long long ptr ptr ptr ptr long long long ptr long) ChpeAutoZwQueryDirectoryFile
+1737 stdcall ZwQueryDirectoryFileEx(long long ptr ptr ptr ptr long long long ptr) ChpeAutoZwQueryDirectoryFileEx
+1738 stdcall ZwQueryDirectoryObject(long ptr long long long ptr ptr) ChpeAutoZwQueryDirectoryObject
+1739 stdcall ZwQueryDriverEntryOrder(ptr ptr) ChpeAutoZwQueryDriverEntryOrder
+1740 stdcall ZwQueryEaFile(long ptr ptr long long ptr long ptr long) ChpeAutoZwQueryEaFile
+1741 stdcall ZwQueryEvent(long long ptr long ptr) ChpeAutoZwQueryEvent
+1742 stdcall ZwQueryFullAttributesFile(ptr ptr) ChpeAutoZwQueryFullAttributesFile
+1743 stdcall ZwQueryInformationAtom(long long ptr long ptr) ChpeAutoZwQueryInformationAtom
+1744 stdcall ZwQueryInformationByName(ptr ptr ptr long long) ChpeAutoZwQueryInformationByName
+1745 stdcall -version=0x600+ ZwQueryInformationEnlistment(ptr long ptr long ptr) ChpeAutoZwQueryInformationEnlistment
+1746 stdcall ZwQueryInformationFile(long ptr ptr long long) ChpeAutoZwQueryInformationFile
+1747 stdcall ZwQueryInformationJobObject(long long ptr long ptr) ChpeAutoZwQueryInformationJobObject
+1748 stdcall ZwQueryInformationPort(ptr long ptr long ptr) ChpeAutoZwQueryInformationPort
+1749 stdcall ZwQueryInformationProcess(long long ptr long ptr) ChpeAutoZwQueryInformationProcess
+1750 stdcall -version=0x600+ ZwQueryInformationResourceManager(ptr long ptr long ptr) ChpeAutoZwQueryInformationResourceManager
+1751 stdcall ZwQueryInformationThread(long long ptr long ptr) ChpeAutoZwQueryInformationThread
+1752 stdcall ZwQueryInformationToken(long long ptr long ptr) ChpeAutoZwQueryInformationToken
+1753 stdcall -version=0x600+ ZwQueryInformationTransaction(ptr long ptr long ptr) ChpeAutoZwQueryInformationTransaction
+1754 stdcall -version=0x600+ ZwQueryInformationTransactionManager(ptr long ptr long ptr) ChpeAutoZwQueryInformationTransactionManager
+1755 stdcall -version=0x600+ ZwQueryInformationWorkerFactory(ptr long ptr long ptr) ChpeStubZwQueryInformationWorkerFactory
+1756 stdcall ZwQueryInstallUILanguage(ptr) ChpeAutoZwQueryInstallUILanguage
+1757 stdcall ZwQueryIntervalProfile(long ptr) ChpeAutoZwQueryIntervalProfile
+1758 stdcall ZwQueryIoCompletion(long long ptr long ptr) ChpeAutoZwQueryIoCompletion
+1759 stdcall ZwQueryKey(long long ptr long ptr) ChpeAutoZwQueryKey
+1760 stdcall -version=0x600+ ZwQueryLicenseValue(ptr ptr ptr long ptr) ChpeAutoZwQueryLicenseValue
+1761 stdcall ZwQueryMultipleValueKey(long ptr long ptr long ptr) ChpeAutoZwQueryMultipleValueKey
+1762 stdcall ZwQueryMutant(long long ptr long ptr) ChpeAutoZwQueryMutant
+1763 stdcall ZwQueryObject(long long long long long) ChpeAutoZwQueryObject
+1764 stdcall ZwQueryOpenSubKeys(ptr ptr) ChpeAutoZwQueryOpenSubKeys
+1765 stdcall ZwQueryOpenSubKeysEx(ptr long ptr ptr) ChpeAutoZwQueryOpenSubKeysEx
+1766 stdcall ZwQueryPerformanceCounter(long long) ChpeAutoZwQueryPerformanceCounter
+1767 stdcall ZwQueryPortInformationProcess() ChpeAutoZwQueryPortInformationProcess
+1768 stdcall ZwQueryQuotaInformationFile(ptr ptr ptr long long ptr long ptr long) ChpeAutoZwQueryQuotaInformationFile
+1769 stdcall ZwQuerySection(long long long long long) ChpeAutoZwQuerySection
+1770 stdcall ZwQuerySecurityAttributesToken(ptr ptr long ptr long ptr) ChpeAutoZwQuerySecurityAttributesToken
+1771 stdcall ZwQuerySecurityObject(long long long long long) ChpeAutoZwQuerySecurityObject
+1772 stdcall ZwQuerySemaphore(long long long long long) ChpeAutoZwQuerySemaphore
+1773 stdcall ZwQuerySymbolicLinkObject(long ptr ptr) ChpeAutoZwQuerySymbolicLinkObject
+1774 stdcall ZwQuerySystemEnvironmentValue(ptr ptr long ptr) ChpeAutoZwQuerySystemEnvironmentValue
+1775 stdcall ZwQuerySystemEnvironmentValueEx(ptr ptr ptr ptr ptr) ChpeAutoZwQuerySystemEnvironmentValueEx
+1776 stdcall ZwQuerySystemInformation(long long long long) ChpeAutoZwQuerySystemInformation
+1777 stdcall -version=0x601+ ZwQuerySystemInformationEx(long ptr long ptr long ptr) ChpeAutoZwQuerySystemInformationEx
+1778 stdcall ZwQuerySystemTime(ptr) ChpeAutoZwQuerySystemTime
+1779 stdcall ZwQueryTimer(ptr long ptr long ptr) ChpeAutoZwQueryTimer
+1780 stdcall ZwQueryTimerResolution(long long long) ChpeAutoZwQueryTimerResolution
+1781 stdcall ZwQueryValueKey(long ptr long ptr long ptr) ChpeAutoZwQueryValueKey
+1782 stdcall ZwQueryVirtualMemory(long ptr long ptr long ptr) ChpeAutoZwQueryVirtualMemory
+1783 stdcall ZwQueryVolumeInformationFile(long ptr ptr long long) ChpeAutoZwQueryVolumeInformationFile
+1784 stdcall -version=0x602+ ZwQueryWnfStateData(ptr ptr ptr ptr ptr ptr) ChpeAutoZwQueryWnfStateData
+1785 stdcall -version=0x602+ ZwQueryWnfStateNameInformation(ptr long ptr ptr long) ChpeAutoZwQueryWnfStateNameInformation
+1786 stdcall ZwQueueApcThread(long ptr long long long) ChpeAutoZwQueueApcThread
+1787 stdcall -version=0x601+ ZwQueueApcThreadEx(long long ptr long long long) ChpeAutoZwQueueApcThreadEx
+1788 stdcall -version=0xA00+ ZwQueueApcThreadEx2(long long long ptr long long long) ChpeAutoZwQueueApcThreadEx2
+1789 stdcall ZwRaiseException(ptr ptr long) ChpeAutoZwRaiseException
+1790 stdcall ZwRaiseHardError(long long long ptr long ptr) ChpeAutoZwRaiseHardError
+1791 stdcall ZwReadFile(long long ptr ptr ptr ptr long ptr ptr) ChpeAutoZwReadFile
+1792 stdcall ZwReadFileScatter(long long ptr ptr ptr ptr long ptr ptr) ChpeAutoZwReadFileScatter
+1793 stdcall -version=0x600+ ZwReadOnlyEnlistment(ptr ptr) ChpeAutoZwReadOnlyEnlistment
+1794 stdcall ZwReadRequestData(ptr ptr long ptr long ptr) ChpeAutoZwReadRequestData
+1795 stdcall ZwReadVirtualMemory(long ptr ptr long ptr) ChpeAutoZwReadVirtualMemory
+1796 stdcall -version=0x600+ ZwRecoverEnlistment(ptr ptr) ChpeAutoZwRecoverEnlistment
+1797 stdcall -version=0x600+ ZwRecoverResourceManager(ptr) ChpeAutoZwRecoverResourceManager
+1798 stdcall -version=0x600+ ZwRecoverTransactionManager(ptr) ChpeAutoZwRecoverTransactionManager
+1799 stdcall -version=0x600+ ZwRegisterProtocolAddressInformation(ptr ptr long ptr long) ChpeAutoZwRegisterProtocolAddressInformation
+1800 stdcall ZwRegisterThreadTerminatePort(ptr) ChpeAutoZwRegisterThreadTerminatePort
+1801 stdcall -version=0x600+ ZwReleaseCMFViewOwnership() ChpeStubZwReleaseCMFViewOwnership
+1802 stdcall ZwReleaseKeyedEvent(ptr ptr long ptr) ChpeAutoZwReleaseKeyedEvent
+1803 stdcall ZwReleaseMutant(long ptr) ChpeAutoZwReleaseMutant
+1804 stdcall ZwReleaseSemaphore(long long ptr) ChpeAutoZwReleaseSemaphore
+1805 stdcall -version=0x600+ ZwReleaseWorkerFactoryWorker(ptr) ChpeStubZwReleaseWorkerFactoryWorker
+1806 stdcall ZwRemoveIoCompletion(ptr ptr ptr ptr ptr) ChpeAutoZwRemoveIoCompletion
+1807 stdcall -version=0x600+ ZwRemoveIoCompletionEx(ptr ptr long ptr ptr long) ChpeAutoZwRemoveIoCompletionEx
+1808 stdcall ZwRemoveProcessDebug(ptr ptr) ChpeAutoZwRemoveProcessDebug
+1809 stdcall ZwRenameKey(ptr ptr) ChpeAutoZwRenameKey
+1810 stdcall -version=0x600+ ZwRenameTransactionManager(ptr ptr) ChpeAutoZwRenameTransactionManager
+1811 stdcall ZwReplaceKey(ptr long ptr) ChpeAutoZwReplaceKey
+1812 stdcall -version=0x600+ ZwReplacePartitionUnit(wstr wstr long) ChpeStubZwReplacePartitionUnit
+1813 stdcall ZwReplyPort(ptr ptr) ChpeAutoZwReplyPort
+1814 stdcall ZwReplyWaitReceivePort(ptr ptr ptr ptr) ChpeAutoZwReplyWaitReceivePort
+1815 stdcall ZwReplyWaitReceivePortEx(ptr ptr ptr ptr ptr) ChpeAutoZwReplyWaitReceivePortEx
+1816 stdcall ZwReplyWaitReplyPort(ptr ptr) ChpeAutoZwReplyWaitReplyPort
+1817 stdcall ZwRequestDeviceWakeup(ptr) ChpeAutoZwRequestDeviceWakeup
+1818 stdcall ZwRequestPort(ptr ptr) ChpeAutoZwRequestPort
+1819 stdcall ZwRequestWaitReplyPort(ptr ptr ptr) ChpeAutoZwRequestWaitReplyPort
+1820 stdcall ZwRequestWakeupLatency(long) ChpeAutoZwRequestWakeupLatency
+1821 stdcall ZwResetEvent(long ptr) ChpeAutoZwResetEvent
+1822 stdcall ZwResetWriteWatch(long ptr long) ChpeAutoZwResetWriteWatch
+1823 stdcall ZwRestoreKey(long long long) ChpeAutoZwRestoreKey
+1824 stdcall ZwResumeProcess(ptr) ChpeAutoZwResumeProcess
+1825 stdcall ZwResumeThread(long long) ChpeAutoZwResumeThread
+1826 stdcall -version=0x600+ ZwRollbackComplete(ptr ptr) ChpeAutoZwRollbackComplete
+1827 stdcall -version=0x600+ ZwRollbackEnlistment(ptr ptr) ChpeAutoZwRollbackEnlistment
+1828 stdcall -version=0x600+ ZwRollbackTransaction(ptr long) ChpeAutoZwRollbackTransaction
+1829 stdcall -version=0x600+ ZwRollforwardTransactionManager(ptr ptr) ChpeAutoZwRollforwardTransactionManager
+1830 stdcall ZwSaveKey(long long) ChpeAutoZwSaveKey
+1831 stdcall ZwSaveKeyEx(ptr ptr long) ChpeAutoZwSaveKeyEx
+1832 stdcall ZwSaveMergedKeys(ptr ptr ptr) ChpeAutoZwSaveMergedKeys
+1833 stdcall ZwSecureConnectPort(ptr ptr ptr ptr ptr ptr ptr ptr ptr) ChpeAutoZwSecureConnectPort
+1834 stdcall ZwSerializeBoot() ChpeAutoZwSerializeBoot
+1835 stdcall ZwSetBootEntryOrder(ptr ptr) ChpeAutoZwSetBootEntryOrder
+1836 stdcall ZwSetBootOptions(ptr long) ChpeAutoZwSetBootOptions
+1837 stdcall ZwSetCachedSigningLevel(long long ptr long ptr) ChpeAutoZwSetCachedSigningLevel
+1838 stdcall ZwSetContextThread(long ptr) ChpeAutoZwSetContextThread
+1839 stdcall ZwSetDebugFilterState(long long long) ChpeAutoZwSetDebugFilterState
+1840 stdcall ZwSetDefaultHardErrorPort(ptr) ChpeAutoZwSetDefaultHardErrorPort
+1841 stdcall ZwSetDefaultLocale(long long) ChpeAutoZwSetDefaultLocale
+1842 stdcall ZwSetDefaultUILanguage(long) ChpeAutoZwSetDefaultUILanguage
+1843 stdcall ZwSetDriverEntryOrder(ptr ptr) ChpeAutoZwSetDriverEntryOrder
+1844 stdcall ZwSetEaFile(long ptr ptr long) ChpeAutoZwSetEaFile
+1845 stdcall ZwSetEvent(long long) ChpeAutoZwSetEvent
+1846 stdcall ZwSetEventBoostPriority(ptr) ChpeAutoZwSetEventBoostPriority
+1847 stdcall ZwSetHighEventPair(ptr) ChpeAutoZwSetHighEventPair
+1848 stdcall ZwSetHighWaitLowEventPair(ptr) ChpeAutoZwSetHighWaitLowEventPair
+1849 stdcall ZwSetInformationDebugObject(ptr long ptr long ptr) ChpeAutoZwSetInformationDebugObject
+1850 stdcall -version=0x600+ ZwSetInformationEnlistment(ptr long ptr long) ChpeAutoZwSetInformationEnlistment
+1851 stdcall ZwSetInformationFile(long long long long long) ChpeAutoZwSetInformationFile
+1852 stdcall ZwSetInformationJobObject(long long ptr long) ChpeAutoZwSetInformationJobObject
+1853 stdcall ZwSetInformationKey(long long ptr long) ChpeAutoZwSetInformationKey
+1854 stdcall ZwSetInformationObject(long long ptr long) ChpeAutoZwSetInformationObject
+1855 stdcall ZwSetInformationProcess(long long long long) ChpeAutoZwSetInformationProcess
+1856 stdcall -version=0x600+ ZwSetInformationResourceManager(ptr long ptr long) ChpeAutoZwSetInformationResourceManager
+1857 stdcall ZwSetInformationThread(long long ptr long) ChpeAutoZwSetInformationThread
+1858 stdcall ZwSetInformationToken(long long ptr long) ChpeAutoZwSetInformationToken
+1859 stdcall -version=0x600+ ZwSetInformationTransaction(ptr long ptr long) ChpeAutoZwSetInformationTransaction
+1860 stdcall -version=0x600+ ZwSetInformationTransactionManager(ptr long ptr long) ChpeAutoZwSetInformationTransactionManager
+1861 stdcall ZwSetInformationVirtualMemory(ptr long ptr ptr ptr long) ChpeAutoZwSetInformationVirtualMemory
+1862 stdcall -version=0x600+ ZwSetInformationWorkerFactory(ptr long ptr long) ChpeStubZwSetInformationWorkerFactory
+1863 stdcall ZwSetIntervalProfile(long long) ChpeAutoZwSetIntervalProfile
+1864 stdcall ZwSetIoCompletion(ptr long ptr long long) ChpeAutoZwSetIoCompletion
+1865 stdcall -version=0x600+ ZwSetIoCompletionEx(ptr ptr long long long long) ChpeAutoZwSetIoCompletionEx
+1866 stdcall ZwSetLdtEntries(long int64 long int64) ChpeAutoZwSetLdtEntries
+1867 stdcall ZwSetLowEventPair(ptr) ChpeAutoZwSetLowEventPair
+1868 stdcall ZwSetLowWaitHighEventPair(ptr) ChpeAutoZwSetLowWaitHighEventPair
+1869 stdcall ZwSetQuotaInformationFile(ptr ptr ptr long) ChpeAutoZwSetQuotaInformationFile
+1870 stdcall ZwSetSecurityObject(long long ptr) ChpeAutoZwSetSecurityObject
+1871 stdcall ZwSetSystemEnvironmentValue(ptr ptr) ChpeAutoZwSetSystemEnvironmentValue
+1872 stdcall ZwSetSystemEnvironmentValueEx(ptr ptr ptr ptr ptr) ChpeAutoZwSetSystemEnvironmentValueEx
+1873 stdcall ZwSetSystemInformation(long ptr long) ChpeAutoZwSetSystemInformation
+1874 stdcall ZwSetSystemPowerState(long long long) ChpeAutoZwSetSystemPowerState
+1875 stdcall ZwSetSystemTime(ptr ptr) ChpeAutoZwSetSystemTime
+1876 stdcall ZwSetThreadExecutionState(long ptr) ChpeAutoZwSetThreadExecutionState
+1877 stdcall ZwSetTimer(long ptr ptr ptr long long ptr) ChpeAutoZwSetTimer
+1878 stdcall ZwSetTimerEx(long long ptr long) ChpeAutoZwSetTimerEx
+1879 stdcall ZwSetTimerResolution(long long ptr) ChpeAutoZwSetTimerResolution
+1880 stdcall ZwSetUuidSeed(ptr) ChpeAutoZwSetUuidSeed
+1881 stdcall ZwSetValueKey(long long long long long long) ChpeAutoZwSetValueKey
+1882 stdcall ZwSetVolumeInformationFile(long ptr ptr long long) ChpeAutoZwSetVolumeInformationFile
+1883 stdcall ZwShutdownSystem(long) ChpeAutoZwShutdownSystem
+1884 stdcall -version=0x600+ ZwShutdownWorkerFactory(ptr ptr) ChpeStubZwShutdownWorkerFactory
+1885 stdcall ZwSignalAndWaitForSingleObject(long long long ptr) ChpeAutoZwSignalAndWaitForSingleObject
+1886 stdcall -version=0x600+ ZwSinglePhaseReject(ptr ptr) ChpeAutoZwSinglePhaseReject
+1887 stdcall ZwStartProfile(ptr) ChpeAutoZwStartProfile
+1888 stdcall ZwStopProfile(ptr) ChpeAutoZwStopProfile
+1889 stdcall -version=0x602+ ZwSubscribeWnfStateChange(ptr long long ptr) ChpeAutoZwSubscribeWnfStateChange
+1890 stdcall ZwSuspendProcess(ptr) ChpeAutoZwSuspendProcess
+1891 stdcall ZwSuspendThread(long ptr) ChpeAutoZwSuspendThread
+1892 stdcall ZwSystemDebugControl(long ptr long ptr long ptr) ChpeAutoZwSystemDebugControl
+1893 stdcall ZwTerminateJobObject(ptr long) ChpeAutoZwTerminateJobObject
+1894 stdcall ZwTerminateProcess(ptr long) ChpeAutoZwTerminateProcess
+1895 stdcall ZwTerminateThread(ptr long) ChpeAutoZwTerminateThread
+1896 stdcall ZwTestAlert() ChpeAutoZwTestAlert
+1897 stdcall -version=0x600+ ZwThawRegistry() ChpeStubZwThawRegistry
+1898 stdcall -version=0x600+ ZwThawTransactions() ChpeStubZwThawTransactions
+1899 stdcall -version=0x600+ ZwTraceControl(long ptr long ptr long ptr) ChpeAutoZwTraceControl
+1900 stdcall ZwTraceEvent(ptr long long ptr) ChpeAutoZwTraceEvent
+1901 stdcall ZwTranslateFilePath(ptr long ptr long) ChpeAutoZwTranslateFilePath
+1902 stdcall ZwUnloadDriver(ptr) ChpeAutoZwUnloadDriver
+1903 stdcall ZwUnloadKey2(ptr long) ChpeAutoZwUnloadKey2
+1904 stdcall ZwUnloadKey(long) ChpeAutoZwUnloadKey
+1905 stdcall ZwUnloadKeyEx(ptr ptr) ChpeAutoZwUnloadKeyEx
+1906 stdcall ZwUnlockFile(long ptr ptr ptr ptr) ChpeAutoZwUnlockFile
+1907 stdcall ZwUnlockVirtualMemory(long ptr ptr long) ChpeAutoZwUnlockVirtualMemory
+1908 stdcall ZwUnmapViewOfSection(long ptr) ChpeAutoZwUnmapViewOfSection
+1909 stdcall ZwUnmapViewOfSectionEx(long ptr long) ChpeAutoZwUnmapViewOfSectionEx
+1910 stdcall -version=0x602+ ZwUnsubscribeWnfStateChange(ptr) ChpeAutoZwUnsubscribeWnfStateChange
+1911 stdcall -version=0x602+ ZwUpdateWnfStateData(ptr ptr long ptr ptr long long) ChpeAutoZwUpdateWnfStateData
+1912 stdcall ZwVdmControl(long ptr) ChpeAutoZwVdmControl
+1913 stdcall ZwWaitForDebugEvent(ptr long ptr ptr) ChpeAutoZwWaitForDebugEvent
+1914 stdcall ZwWaitForKeyedEvent(ptr ptr long ptr) ChpeAutoZwWaitForKeyedEvent
+1915 stdcall ZwWaitForAlertByThreadId(ptr ptr) ChpeAutoZwWaitForAlertByThreadId
+1916 stdcall ZwWaitForMultipleObjects32(long ptr long long ptr) ChpeAutoZwWaitForMultipleObjects32
+1917 stdcall ZwWaitForMultipleObjects(long ptr long long ptr) ChpeAutoZwWaitForMultipleObjects
+1918 stdcall ZwWaitForSingleObject(long long long) ChpeAutoZwWaitForSingleObject
+1919 stdcall -version=0x600+ ZwWaitForWorkViaWorkerFactory(ptr ptr long ptr ptr) ChpeStubZwWaitForWorkViaWorkerFactory
+1920 stdcall ZwWaitHighEventPair(ptr) ChpeAutoZwWaitHighEventPair
+1921 stdcall ZwWaitLowEventPair(ptr) ChpeAutoZwWaitLowEventPair
+1922 stdcall -version=0x600+ ZwWorkerFactoryWorkerReady(ptr) ChpeStubZwWorkerFactoryWorkerReady
+1923 stdcall ZwWriteFile(long long ptr ptr ptr ptr long ptr ptr) ChpeAutoZwWriteFile
+1924 stdcall ZwWriteFileGather(long long ptr ptr ptr ptr long ptr ptr) ChpeAutoZwWriteFileGather
+1925 stdcall ZwWriteRequestData(ptr ptr long ptr long ptr) ChpeAutoZwWriteRequestData
+1926 stdcall ZwWriteVirtualMemory(long ptr ptr long ptr) ChpeAutoZwWriteVirtualMemory
+1927 stdcall ZwYieldExecution() ChpeAutoZwYieldExecution
+1930 cdecl __isascii(long) ChpeAuto__isascii
+1931 cdecl __iscsym(long) ChpeAuto__iscsym
+1932 cdecl __iscsymf(long) ChpeAuto__iscsymf
+1933 cdecl -version=0x600+ __misaligned_access() ChpeStub__misaligned_access
+1934 cdecl __toascii(long) ChpeAuto__toascii
+1935 cdecl -ret64 _atoi64(str) ChpeAuto_atoi64
+1937 extern _fltused ntdll._fltused
+1938 cdecl _i64toa(double ptr long) ChpeAuto_i64toa
+1939 cdecl _i64tow(double ptr long) ChpeAuto_i64tow
+1940 cdecl _itoa(long ptr long) ChpeAuto_itoa
+1941 cdecl _itow(long ptr long) ChpeAuto_itow
+1944 cdecl _ltoa(long ptr long) ChpeAuto_ltoa
+1945 cdecl _ltow(long ptr long) ChpeAuto_ltow
+1946 cdecl _memccpy(ptr ptr long long) ChpeAuto_memccpy
+1947 cdecl _memicmp(str str long) ChpeAuto_memicmp
+1955 cdecl _splitpath(str ptr ptr ptr ptr) ChpeAuto_splitpath
+1956 cdecl _strcmpi(str str) ChpeAuto_strcmpi
+1957 cdecl _stricmp(str str) ChpeAuto_stricmp
+1958 cdecl _strlwr(str) ChpeAuto_strlwr
+1959 cdecl _strnicmp(str str long) ChpeAuto_strnicmp
+1960 cdecl _strupr(str) ChpeAuto_strupr
+1962 cdecl _ui64toa(double ptr long) ChpeAuto_ui64toa
+1963 cdecl _ui64tow(double ptr long) ChpeAuto_ui64tow
+1964 cdecl _ultoa(long ptr long) ChpeAuto_ultoa
+1965 cdecl _ultow(long ptr long) ChpeAuto_ultow
+1966 cdecl _vscwprintf(wstr ptr) ChpeAuto_vscwprintf
+1967 cdecl _vsnprintf(ptr long str ptr) ChpeAuto_vsnprintf
+1968 cdecl _vsnprintf_s(ptr long long str ptr) ChpeAuto_vsnprintf_s
+1969 cdecl _vsnwprintf(ptr long wstr ptr) ChpeAuto_vsnwprintf
+1970 cdecl _vsnwprintf_s(ptr long long wstr ptr) ChpeAuto_vsnwprintf_s
+1971 cdecl -version=0x600+ _vswprintf(ptr wstr ptr) ChpeAuto_vswprintf
+1972 cdecl _wcsicmp(wstr wstr) ChpeAuto_wcsicmp
+1973 cdecl _wcslwr(wstr) ChpeAuto_wcslwr
+1974 cdecl _wcsnicmp(wstr wstr long) ChpeAuto_wcsnicmp
+1975 cdecl _wcstoui64(wstr ptr long) ChpeAuto_wcstoui64
+1976 cdecl _wcsupr(wstr) ChpeAuto_wcsupr
+1977 cdecl _wtoi(wstr) ChpeAuto_wtoi
+1978 cdecl _wtoi64(wstr) ChpeAuto_wtoi64
+1979 cdecl _wtol(wstr) ChpeAuto_wtol
+1980 cdecl abs(long) ChpeAutoabs
+1981 cdecl atan(double) ChpeAutoatan
+1982 cdecl atan2(double double) ChpeAutoatan2
+1983 cdecl atoi(str) ChpeAutoatoi
+1984 cdecl atol(str) ChpeAutoatol
+1986 cdecl ceil(double) ChpeAutoceil
+1987 cdecl cos(double) ChpeAutocos
+1988 cdecl fabs(double) ChpeAutofabs
+1989 cdecl floor(double) ChpeAutofloor
+1990 cdecl isalnum(long) ChpeAutoisalnum
+1991 cdecl isalpha(long) ChpeAutoisalpha
+1992 cdecl iscntrl(long) ChpeAutoiscntrl
+1993 cdecl isdigit(long) ChpeAutoisdigit
+1994 cdecl isgraph(long) ChpeAutoisgraph
+1995 cdecl islower(long) ChpeAutoislower
+1996 cdecl isprint(long) ChpeAutoisprint
+1997 cdecl ispunct(long) ChpeAutoispunct
+1998 cdecl isspace(long) ChpeAutoisspace
+1999 cdecl isupper(long) ChpeAutoisupper
+2000 cdecl iswalpha(long) ChpeAutoiswalpha
+2001 cdecl iswctype(long long) ChpeAutoiswctype
+2002 cdecl iswdigit(long) ChpeAutoiswdigit
+2003 cdecl iswlower(long) ChpeAutoiswlower
+2004 cdecl iswspace(long) ChpeAutoiswspace
+2005 cdecl iswxdigit(long) ChpeAutoiswxdigit
+2006 cdecl isxdigit(long) ChpeAutoisxdigit
+2007 cdecl labs(long) ChpeAutolabs
+2008 cdecl log(double) ChpeAutolog
+2010 cdecl mbstowcs(ptr str long) ChpeAutombstowcs
+2011 cdecl memchr(ptr long long) ChpeAutomemchr
+2012 cdecl memcmp(ptr ptr long) ChpeAutomemcmp
+2014 cdecl memcpy_s(ptr long ptr long) ChpeAutomemcpy_s
+2015 cdecl memmove(ptr ptr long) ChpeAutomemmove
+2016 cdecl memmove_s(ptr long ptr long) ChpeAutomemmove_s
+2017 cdecl memset(ptr long long) ChpeAutomemset
+2018 cdecl pow(double double) ChpeAutopow
+2020 cdecl sin(double) ChpeAutosin
+2022 cdecl sqrt(double) ChpeAutosqrt
+2025 cdecl strcat(str str) ChpeAutostrcat
+2026 cdecl strchr(str long) ChpeAutostrchr
+2027 cdecl strcmp(str str) ChpeAutostrcmp
+2028 cdecl strcpy(ptr str) ChpeAutostrcpy
+2029 cdecl -version=0x600+ strcpy_s(ptr long str) ChpeAutostrcpy_s
+2030 cdecl -version=0x600+ strcat_s(ptr long str) ChpeAutostrcat_s
+2031 cdecl -version=0x600+ strncpy_s(ptr long str long) ChpeAutostrncpy_s
+2032 cdecl strcspn(str str) ChpeAutostrcspn
+2033 cdecl strlen(str) ChpeAutostrlen
+2034 cdecl strncat(str str long) ChpeAutostrncat
+2035 cdecl strncmp(str str long) ChpeAutostrncmp
+2036 cdecl strncpy(ptr str long) ChpeAutostrncpy
+2037 cdecl strnlen(ptr long) ChpeAutostrnlen
+2038 cdecl strpbrk(str str) ChpeAutostrpbrk
+2039 cdecl strrchr(str long) ChpeAutostrrchr
+2040 cdecl strspn(str str) ChpeAutostrspn
+2041 cdecl strstr(str str) ChpeAutostrstr
+2042 cdecl strtol(str ptr long) ChpeAutostrtol
+2043 cdecl strtoul(str ptr long) ChpeAutostrtoul
+2047 cdecl tan(double) ChpeAutotan
+2048 cdecl tolower(long) ChpeAutotolower
+2049 cdecl toupper(long) ChpeAutotoupper
+2050 cdecl towlower(long) ChpeAutotowlower
+2051 cdecl towupper(long) ChpeAutotowupper
+2054 cdecl vsprintf(ptr str ptr) ChpeAutovsprintf
+2055 cdecl wcscat(wstr wstr) ChpeAutowcscat
+2056 cdecl wcscat_s(wstr long wstr) ChpeAutowcscat_s
+2057 cdecl wcschr(wstr long) ChpeAutowcschr
+2058 cdecl wcscmp(wstr wstr) ChpeAutowcscmp
+2059 cdecl wcscpy(ptr wstr) ChpeAutowcscpy
+2060 cdecl wcscpy_s(ptr long wstr) ChpeAutowcscpy_s
+2061 cdecl wcscspn(wstr wstr) ChpeAutowcscspn
+2062 cdecl wcslen(wstr) ChpeAutowcslen
+2063 cdecl wcsncat(wstr wstr long) ChpeAutowcsncat
+2064 cdecl wcsncat_s(wstr long wstr long) ChpeAutowcsncat_s
+2065 cdecl wcsncmp(wstr wstr long) ChpeAutowcsncmp
+2066 cdecl wcsncpy(ptr wstr long) ChpeAutowcsncpy
+2067 cdecl wcsncpy_s(ptr long wstr long) ChpeAutowcsncpy_s
+2068 cdecl wcsnlen(wstr long) ChpeAutowcsnlen
+2069 cdecl wcspbrk(wstr wstr) ChpeAutowcspbrk
+2070 cdecl wcsrchr(wstr long) ChpeAutowcsrchr
+2071 cdecl wcsspn(wstr wstr) ChpeAutowcsspn
+2072 cdecl wcsstr(wstr wstr) ChpeAutowcsstr
+2073 cdecl wcstol(wstr ptr long) ChpeAutowcstol
+2074 cdecl wcstombs(ptr ptr long) ChpeAutowcstombs
+2075 cdecl wcstoul(wstr ptr long) ChpeAutowcstoul
+2081 stdcall -version=0x602+ -ret64 RtlGetSystemTimePrecise() ChpeAutoRtlGetSystemTimePrecise
+2083 fastcall RtlUshortByteSwap(long) ChpeAutoRtlUshortByteSwap
+2084 fastcall RtlUlongByteSwap(long) ChpeAutoRtlUlongByteSwap
+2085 fastcall -ret64 RtlUlonglongByteSwap(int64) ChpeAutoRtlUlonglongByteSwap
+2086 stdcall RtlFillMemoryUlonglong(ptr long int64) ChpeAutoRtlFillMemoryUlonglong
+2087 stdcall RtlEthernetAddressToStringA(ptr ptr) ChpeAutoRtlEthernetAddressToStringA
+2088 stdcall RtlEthernetAddressToStringW(ptr ptr) ChpeAutoRtlEthernetAddressToStringW
+2089 stdcall RtlEthernetStringToAddressA(str ptr ptr) ChpeAutoRtlEthernetStringToAddressA
+2090 stdcall RtlEthernetStringToAddressW(wstr ptr ptr) ChpeAutoRtlEthernetStringToAddressW
+2091 stdcall RtlCheckBootStatusIntegrity(ptr ptr) ChpeAutoRtlCheckBootStatusIntegrity
+2092 stdcall RtlCheckSystemBootStatusIntegrity(ptr) ChpeAutoRtlCheckSystemBootStatusIntegrity
+2093 stdcall RtlGetSystemBootStatus(long ptr long ptr) ChpeAutoRtlGetSystemBootStatus
+2094 stdcall RtlRestoreBootStatusDefaults(ptr) ChpeAutoRtlRestoreBootStatusDefaults
+2095 stdcall RtlRestoreSystemBootStatusDefaults() ChpeAutoRtlRestoreSystemBootStatusDefaults
+2096 stdcall RtlSetSystemBootStatus(long ptr long ptr) ChpeAutoRtlSetSystemBootStatus
+2097 stdcall RtlAllocateAndInitializeSidEx(ptr long ptr ptr) ChpeAutoRtlAllocateAndInitializeSidEx
+2099 stdcall RtlIsPackageSid(ptr) ChpeAutoRtlIsPackageSid
+2100 stdcall RtlLengthSidAsUnicodeString(ptr ptr) ChpeAutoRtlLengthSidAsUnicodeString
+2101 stdcall RtlCrc32(ptr long long) ChpeAutoRtlCrc32
+2102 stdcall RtlCrc64(ptr long int64) ChpeAutoRtlCrc64
+2103 stdcall -version=0xa00+ RtlAreLongPathsEnabled() ChpeAutoRtlAreLongPathsEnabled
 # END typed bridge wrappers

@@ -95,7 +95,7 @@ PresentRefused(void)
 }
 
 /* The display takes a frame at its next refresh; the frames up to Finishing are complete before that */
-extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Argument, DWORD Routine)
+extern "C" LONG NTAPI DwmKmDxSurface(ULONG_PTR Argument)
 {
     DWM_PRIMARY_PUBLICATION *Publication = reinterpret_cast<DWM_PRIMARY_PUBLICATION *>(Argument);
     UINT Frame = Publication->Frame.Slot - Chain->desc.BufferCount;

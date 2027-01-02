@@ -1092,6 +1092,18 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             goto Complete;
         }
         ASSERT(!PagingIo || Bounce != Buffer);
+        if (!PagingIo && !Irp->MdlAddress && !Irp->AssociatedIrp.SystemBuffer)
+        {
+            Status = NtfsLockTransferBuffer(Irp, RequestedLength, IoWriteAccess);
+            if (!NT_SUCCESS(Status))
+                goto Complete;
+            Buffer = (PUCHAR)GetBuffer(Irp);
+            if (!Buffer)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto Complete;
+            }
+        }
 
         // Copy data from $DATA into file buffer.
         NtfsAcquireMetadata(VolCB);

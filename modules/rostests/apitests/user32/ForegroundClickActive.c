@@ -71,6 +71,7 @@ WindowProc(HWND hWnd, UINT Message, WPARAM wParam, LPARAM lParam)
 static VOID CALLBACK
 ForegroundProc(HWINEVENTHOOK Hook, DWORD Event, HWND hWnd, LONG Object, LONG Child, DWORD Thread, DWORD Time)
 {
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
 }
 
 static BOOL

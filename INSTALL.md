@@ -20,6 +20,12 @@ Boot `LiberNT.iso` in a virtual machine or on a PC, and follow the instructions 
 
 In an EFI VM with an installed disk attached, mount `LiberNT.iso` as a virtual DVD and choose the DVD in the firmware's boot manager. VirtualBox's **Boot Device Order** setting applies to BIOS guests. [VirtualBox motherboard settings](https://docs.oracle.com/en/virtualization/virtualbox/7.2/user/working-with-vms.html#settings-motherboard)
 
+## Booting from Ventoy
+
+`LiberNT.iso` boots from Ventoy. This was tested with Ventoy 1.1.19, an MBR layout, and the `LiberNT.iso` of master copied to the data partition.
+
+In UEFI mode Ventoy starts `\EFI\LiberNT\Boot\bootmgfw.efi` without a prompt. In BIOS mode Ventoy starts the ISO's boot sector, and you have to press a key at **Press any key to boot from CD or DVD**, the same prompt Windows install media show. Without the key press the boot sector falls back to the hard disk, which is Ventoy again, so the boot loops back to the Ventoy menu. After the key press, the LiberNT Boot Manager and the OS loader start from Ventoy's emulated CD drive, boot drive `0xE0`.
+
 ## Using the preinstalled disk
 
 `LiberNT.img` needs no setup. Start it in a virtual machine such as QEMU, or write it to a USB drive or an SD card and boot the machine from it. Use `LiberNT.vhd` for virtual machines that take VHD disks, and `LiberNT.vhdx` for Hyper-V Generation 2 virtual machines, with Secure Boot turned off.

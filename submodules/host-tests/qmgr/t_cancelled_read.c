@@ -32,6 +32,9 @@ BOOL transitionJobState(BackgroundCopyJobImpl *job, BG_JOB_STATE from, BG_JOB_ST
     return TRUE;
 }
 
+/* The file of the job is opened as its owner (owner.c) */
+HRESULT impersonate_job_owner(BackgroundCopyJobImpl *job) { return S_OK; }
+void stop_impersonation(void) { }
 void notify_job(BackgroundCopyJobImpl *job, ULONG event) { }
 void notify_job_state(BackgroundCopyJobImpl *job, BG_JOB_STATE state) { }
 int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File,
@@ -131,7 +134,7 @@ int main(void)
 
     File.IBackgroundCopyFile2_iface.lpVtbl = &BackgroundCopyFile2Vtbl;
     Job.IBackgroundCopyJob4_iface.lpVtbl = &JobVtbl;
-    Job.state = BG_JOB_STATE_QUEUED;
+    Job.state = BG_JOB_STATE_CONNECTING; /* processFile has claimed the job */
     JobReferences = 1;
 
     HOST_CHECK(!transfer_file_http(&File, &Url, Local));

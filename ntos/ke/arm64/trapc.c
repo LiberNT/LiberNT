@@ -1764,8 +1764,15 @@ KiArm64DeliverServiceUserApc(
     }
 
     ExceptionFrame = KiArm64FillServiceContext(TrapFrame, ServiceContext, Registers, Vectors);
-    KiArm64DeliverPendingUserApc(ExceptionFrame, TrapFrame, TRUE);
-    _disable();
+
+    /* The context holds the registers now. A caller that masked interrupts keeps them masked, and its APC waits */
+    if (!(TrapFrame->Spsr & ARM64_PSTATE_IRQ_MASK))
+    {
+        _enable();
+        KiArm64DeliverPendingUserApc(ExceptionFrame, TrapFrame, TRUE);
+        _disable();
+    }
+
     Thread->TrapFrame = KiGetLinkedTrapFrame(TrapFrame);
     KiTrapReturn(TrapFrame, ExceptionFrame);
     UNREACHABLE;
@@ -1828,12 +1835,12 @@ KiArm64UserServiceComplete(
 {
     PKTHREAD Thread = KeGetCurrentThread();
 
+    _disable();
     if (Thread->ApcState.UserApcPending)
     {
         return TRUE;
     }
 
-    _disable();
     Thread->TrapFrame = KiGetLinkedTrapFrame(TrapFrame);
     KiArm64RestorePreviousModeForTrap(Thread, TrapFrame);
     return FALSE;

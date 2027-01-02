@@ -17,8 +17,7 @@ REDIRECT_HOSTS = {
     'combase.dll': 'ole32.dll',
     'ucrtbase.dll': 'msvcrt.dll',
     'shcore.dll': 'shell32.dll',
-    'winmmbase.dll': 'winmm.dll',
-    'gdi32full.dll': 'gdi32.dll'
+    'winmmbase.dll': 'winmm.dll'
 }
 
 # These contracts are implemented by a more specific ReactOS host than the

@@ -285,6 +285,16 @@ ArbArbiterHandler(
 CODE_SEG("PAGE")
 NTSTATUS
 NTAPI
+ArbReadOrderingValue(
+    _In_ PCWSTR KeyName,
+    _In_ PCWSTR ValueName,
+    _Out_ PIO_RESOURCE_REQUIREMENTS_LIST *Requirements,
+    _Out_ PULONG Size
+);
+
+CODE_SEG("PAGE")
+NTSTATUS
+NTAPI
 ArbBuildAssignmentOrdering(
     _Inout_ PARBITER_INSTANCE Arbiter,
     _In_ PCWSTR OrderName,

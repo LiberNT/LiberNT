@@ -29,16 +29,63 @@ static void SplitDocument(PCWSTR Line, PCWSTR Folder, CStringW &File, CStringW &
     Parameters = Blank + 1;
 }
 
-HRESULT WINAPI ShellExecCmdLine(HWND Window, LPCWSTR Command, LPCWSTR Folder, int Show, LPVOID Unused, DWORD Flags)
+static BOOL IsExplicitProgramPath(PCWSTR Command)
+{
+    if (*Command == L'"')
+        Command++;
+    return PathIsUNCW(Command) ||
+           (Command[0] && Command[1] == L':' && (Command[2] == L'\\' || Command[2] == L'/') &&
+            PathGetDriveNumberW(Command) >= 0);
+}
+
+static void AppendFolderPrefix(CStringW &Command, PCWSTR Folder)
+{
+    size_t Length = wcslen(Folder);
+    Command += Folder;
+    if (Length && Folder[Length - 1] != L'\\' && Folder[Length - 1] != L'/')
+        Command += L'\\';
+}
+
+static BOOL RootRelativeCommand(PCWSTR Command, PCWSTR Folder, CStringW &Rooted)
+{
+    if (StrIsNullOrEmpty(Folder))
+        return FALSE;
+    if (*Command != L'"')
+    {
+        if (!PathIsRelativeW(Command))
+            return FALSE;
+        AppendFolderPrefix(Rooted, Folder);
+        Rooted += Command;
+        return TRUE;
+    }
+
+    PCWSTR End = wcschr(Command + 1, L'"');
+    CStringW Program;
+    if (!End || End == Command + 1)
+        return FALSE;
+    Program.SetString(Command + 1, (INT)(End - Command - 1));
+    if (!PathIsRelativeW(Program))
+        return FALSE;
+    Rooted = L"\"";
+    AppendFolderPrefix(Rooted, Folder);
+    Rooted += Program;
+    Rooted += End;
+    return TRUE;
+}
+
+static HRESULT ExecCmdLine(HWND Window, LPCWSTR Command, LPCWSTR Folder, int Show, DWORD Flags, BOOL UseExecutableDirectory)
 {
     CComHeapPtr<WCHAR> Program, Rest;
     SHELLEXECUTEINFOW Info = { sizeof(Info) };
     CStringW Line, File, Parameters;
+    WCHAR ExecutableDirectory[MAX_PATH];
+    BOOL UseResolvedDirectory;
     DWORD Size = 0;
     HRESULT hr;
 
     /* No command at all is a fault of the caller, which it learns by an exception. Blanks around the command stay */
     Line.SetString(Command, (INT)wcslen(Command));
+    UseResolvedDirectory = UseExecutableDirectory && IsExplicitProgramPath(Line);
 
     if (PathIsURLW(Line) || UrlIsW(Line, URLIS_APPLIABLE))
     {
@@ -46,7 +93,12 @@ HRESULT WINAPI ShellExecCmdLine(HWND Window, LPCWSTR Command, LPCWSTR Folder, in
     }
     else
     {
-        hr = SHEvaluateSystemCommandTemplate(Line, &Program, NULL, &Rest);
+        CStringW Rooted;
+        hr = E_FAIL;
+        if (UseExecutableDirectory && RootRelativeCommand(Line, Folder, Rooted))
+            hr = SHEvaluateSystemCommandTemplate(Rooted, &Program, NULL, &Rest);
+        if (FAILED(hr))
+            hr = SHEvaluateSystemCommandTemplate(Line, &Program, NULL, &Rest);
         if (SUCCEEDED(hr))
         {
             File = Program;
@@ -77,8 +129,24 @@ HRESULT WINAPI ShellExecCmdLine(HWND Window, LPCWSTR Command, LPCWSTR Folder, in
     if (!Parameters.IsEmpty())
         Info.lpParameters = Parameters;
     Info.lpDirectory = Folder;
+    if (UseResolvedDirectory && !PathIsRelativeW(File) && !lstrcmpiW(PathFindExtensionW(File), L".exe") &&
+        SUCCEEDED(StringCchCopyW(ExecutableDirectory, _countof(ExecutableDirectory), File)) &&
+        PathRemoveFileSpecW(ExecutableDirectory))
+    {
+        Info.lpDirectory = ExecutableDirectory;
+    }
     Info.nShow = Show;
     return ShellExecuteExW(&Info) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+}
+
+HRESULT WINAPI ShellExecCmdLine(HWND Window, LPCWSTR Command, LPCWSTR Folder, int Show, LPVOID Unused, DWORD Flags)
+{
+    return ExecCmdLine(Window, Command, Folder, Show, Flags, FALSE);
+}
+
+HRESULT SHELL_ExecuteRunCommand(HWND Window, LPCWSTR Command, LPCWSTR Directory)
+{
+    return ExecCmdLine(Window, Command, Directory, SW_SHOWNORMAL, SECL_ALLOW_NONEXE | SECL_NO_UI, TRUE);
 }
 
 static BOOL QualifyPath(CStringW &Path, DWORD Flags)

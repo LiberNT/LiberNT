@@ -421,6 +421,7 @@ extern UCHAR KiTimeIncrementShiftCount;
 extern ULONG KiTimeLimitIsrMicroseconds;
 
 extern ULONG KiServiceLimit;
+extern KSERVICE_TABLE_DESCRIPTOR KeServiceDescriptorTableFilter[SSDT_MAX_ENTRIES];
 
 extern LIST_ENTRY KeBugcheckCallbackListHead, KeBugcheckReasonCallbackListHead;
 
@@ -1538,6 +1539,24 @@ NTSTATUS
 NTAPI
 KiGetGuiServiceFailureStatus(
     _In_ ULONG ServiceNumber);
+
+VOID
+NTAPI
+KeCompactServiceTable(
+    _In_ PVOID ImageBase,
+    _Inout_updates_(Limit) PULONG Table,
+    _In_ ULONG Limit,
+    _In_reads_(Limit) const UCHAR *Arguments);
+
+VOID
+NTAPI
+KiRecordCompactServiceTable(
+    _In_ PVOID Table);
+
+BOOLEAN
+NTAPI
+KiIsCompactServiceTable(
+    _In_opt_ const VOID *Base);
 
 KHETERO_CPU_POLICY
 NTAPI

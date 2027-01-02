@@ -2078,6 +2078,8 @@ static BOOL match_connection_policy( const struct netconn *netconn, const struct
 {
     const CERT_CONTEXT *cert = request->client_cert;
 
+    /* The server may treat all further requests on the connection as coming from that user */
+    if (netconn->auth_session_id && netconn->auth_session_id != request->connect->session->id) return FALSE;
     if (!netconn->secure) return TRUE;
     if (netconn->target_port != get_target_port( request->connect ) ||
         wcsicmp( netconn->target_host, request->connect->hostname )) return FALSE;
@@ -2087,6 +2089,21 @@ static BOOL match_connection_policy( const struct netconn *netconn, const struct
     if (netconn->secure_protocols != request->connect->session->secure_protocols) return FALSE;
     if (!cert || !netconn->client_cert) return cert == netconn->client_cert;
     return CertCompareCertificate( X509_ASN_ENCODING, cert->pCertInfo, netconn->client_cert->pCertInfo );
+}
+
+static BOOL has_connection_credentials( const struct request *request )
+{
+    unsigned int i;
+
+    for (i = 0; i < request->num_headers; i++)
+    {
+        const struct header *header = &request->headers[i];
+
+        if (!header->is_request) continue;
+        if (wcsicmp( header->field, L"Authorization" ) && wcsicmp( header->field, L"Proxy-Authorization" )) continue;
+        if (!wcsnicmp( header->value, L"NTLM ", 5 ) || !wcsnicmp( header->value, L"Negotiate ", 10 )) return TRUE;
+    }
+    return FALSE;
 }
 #endif
 
@@ -2678,6 +2695,9 @@ static DWORD send_request( struct request *request, const WCHAR *headers, DWORD 
     if (context) request->hdr.context = context;
 
     if ((ret = open_connection( request ))) goto end;
+#ifdef __LIBERNT__
+    if (has_connection_credentials( request )) request->netconn->auth_session_id = session->id;
+#endif
     if (!(wire_req = build_wire_request( request, &len )))
     {
         ret = ERROR_OUTOFMEMORY;

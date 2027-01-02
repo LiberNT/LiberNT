@@ -191,6 +191,25 @@ void CCabinet::NormalizePath(std::string& Path)
 }
 
 
+static bool HasParentComponent(const char* Name)
+{
+    if (Name[0] && Name[1] == ':')
+        Name += 2;
+
+    for (;; Name++)
+    {
+        size_t Length = strcspn(Name, "\\/");
+
+        if (Length == 2 && Name[0] == '.' && Name[1] == '.')
+            return true;
+
+        Name += Length;
+        if (*Name == '\0')
+            return false;
+    }
+}
+
+
 char* CCabinet::GetCabinetName()
 /*
  * FUNCTION: Returns pointer to cabinet file name
@@ -705,7 +724,13 @@ ULONG CCabinet::ExtractFile(const char* FileName)
         (UINT)File->DataBlock->AbsoluteOffset,
         (UINT)File->DataBlock->UncompOffset));
 
-    strcpy(DestName, DestPath.c_str());
+    /* Without a destination, a name that starts with a separator or a drive letter stays below the current folder */
+    std::string Destination = DestPath.empty() ? "./" : DestPath;
+
+    if (HasParentComponent(FileName) || Destination.length() + strlen(FileName) >= sizeof(DestName))
+        return CAB_STATUS_CANNOT_CREATE;
+
+    strcpy(DestName, Destination.c_str());
     strcat(DestName, FileName);
 
     /* Create destination file, fail if it already exists */

@@ -34,12 +34,11 @@ NTSTATUS APIENTRY D3DKMTGetDeviceState(D3DKMT_GETDEVICESTATE *Query)
     return STATUS_SUCCESS;
 }
 
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+LONG NTAPI DwmKmDxSurface(ULONG_PTR Param)
 {
     const DWM_DX_SURFACE_EXCHANGE *Exchange = (const DWM_DX_SURFACE_EXCHANGE *)Param;
 
     ++Reservations;
-    CHECK(Routine == DWM_ROUTINE_DXSURFACE);
     CHECK(Exchange->StructSize == sizeof(*Exchange) && Exchange->Action == DWM_DX_SURFACE_RESERVE);
     return STATUS_SUCCESS;
 }

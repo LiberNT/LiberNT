@@ -6,6 +6,7 @@
 host_c_test(NAME bluetooth.a2dp_shutdown_events SOURCE t_a2dp_shutdown_events.c COMPONENT btha2dp)
 host_c_test(NAME bluetooth.a2dp_stop_position SOURCE t_a2dp_stop_position.c COMPONENT btha2dp)
 host_c_test(NAME bluetooth.bthusb_pending_reads SOURCE t_bthusb_pending_reads.c COMPONENT bthusb)
+host_c_test(NAME bluetooth.bthusb_mediatek SOURCE t_bthusb_mediatek.c COMPONENT bthusb)
 host_c_test(NAME bluetooth.vbthhci_d0exit_ready SOURCE t_vbthhci_d0exit_ready.c COMPONENT vbthhci)
 
 host_c_test(NAME bluetooth.rtk_core SOURCE t_rtk_core.c COMPONENT rtkbtfw)

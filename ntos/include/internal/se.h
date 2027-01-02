@@ -545,6 +545,11 @@ VOID
 NTAPI
 SepInitPrivileges(VOID);
 
+PTOKEN
+NTAPI
+SepQueryDecidingToken(
+    _In_ PSECURITY_SUBJECT_CONTEXT SubjectContext);
+
 BOOLEAN
 NTAPI
 SepPrivilegeCheck(

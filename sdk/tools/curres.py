@@ -80,6 +80,7 @@ def read_list(path):
 def read_names(path):
     names = {}
     for text in open(path, errors="replace"):
+        text = re.sub(r"/\*.*?\*/", "", text)
         match = re.match(r"^\s*#\s*define\s+(\w+)\s+(\d+)\s*$", text)
         if match:
             names[match.group(1)] = int(match.group(2))

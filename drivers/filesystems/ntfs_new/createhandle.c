@@ -230,8 +230,12 @@ NtfsCheckSharing(
     NtfsLockStreamBucket(Create->VolCB, StreamCB->FileReference);
     if (!StreamCB->PagingFile)
     {
-        Status = IoCheckShareAccess(FileCB->DesiredAccess, Create->IrpSp->Parameters.Create.ShareAccess,
-                                    Create->FileObject, &StreamCB->ShareAccess, Take);
+        Status = Take ? NtfsTxfCheckOutsideOpen(Create->VolCB, FileCB, Create->IrpSp) : STATUS_SUCCESS;
+        if (NT_SUCCESS(Status))
+        {
+            Status = IoCheckShareAccess(FileCB->DesiredAccess, Create->IrpSp->Parameters.Create.ShareAccess,
+                                        Create->FileObject, &StreamCB->ShareAccess, Take);
+        }
     }
     if (Take && NT_SUCCESS(Status))
     {
