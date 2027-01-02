@@ -3170,7 +3170,14 @@ static void LISTVIEW_NextIconPosTop(LISTVIEW_INFO *infoPtr, LPPOINT lpPos)
         LISTVIEW_NextIconPosInFirstArea(infoPtr, FALSE, lpPos);
         return;
     }
-#endif
+    if (infoPtr->currIconPos.x && infoPtr->currIconPos.x > nListWidth - infoPtr->nItemWidth)
+    {
+        infoPtr->currIconPos.x = 0;
+        infoPtr->currIconPos.y += infoPtr->nItemHeight;
+    }
+    *lpPos = infoPtr->currIconPos;
+    infoPtr->currIconPos.x += infoPtr->nItemWidth;
+#else
     *lpPos = infoPtr->currIconPos;
     
     infoPtr->currIconPos.x += infoPtr->nItemWidth;
@@ -3178,6 +3185,7 @@ static void LISTVIEW_NextIconPosTop(LISTVIEW_INFO *infoPtr, LPPOINT lpPos)
 
     infoPtr->currIconPos.x  = 0;
     infoPtr->currIconPos.y += infoPtr->nItemHeight;
+#endif
 }
 
 /***
@@ -3202,7 +3210,14 @@ static void LISTVIEW_NextIconPosLeft(LISTVIEW_INFO *infoPtr, LPPOINT lpPos)
         LISTVIEW_NextIconPosInFirstArea(infoPtr, TRUE, lpPos);
         return;
     }
-#endif
+    if (infoPtr->currIconPos.y && infoPtr->currIconPos.y > nListHeight - infoPtr->nItemHeight)
+    {
+        infoPtr->currIconPos.y = 0;
+        infoPtr->currIconPos.x += infoPtr->nItemWidth;
+    }
+    *lpPos = infoPtr->currIconPos;
+    infoPtr->currIconPos.y += infoPtr->nItemHeight;
+#else
     *lpPos = infoPtr->currIconPos;
     
     infoPtr->currIconPos.y += infoPtr->nItemHeight;
@@ -3210,6 +3225,7 @@ static void LISTVIEW_NextIconPosLeft(LISTVIEW_INFO *infoPtr, LPPOINT lpPos)
 
     infoPtr->currIconPos.x += infoPtr->nItemWidth;
     infoPtr->currIconPos.y  = 0;
+#endif
 }
 
 /***
