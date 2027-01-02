@@ -23,6 +23,7 @@ list(APPEND SOURCE
     KLID.c
     PrivateImmExports.c
     StatusWindowNotify.c
+    UiWindowLayoutChange.c
     testlist.c
     resource.rc)
 

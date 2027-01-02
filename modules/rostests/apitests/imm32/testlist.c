@@ -22,6 +22,7 @@ extern void func_ImmIsUIMessage(void);
 extern void func_KLID(void);
 extern void func_PrivateImmExports(void);
 extern void func_StatusWindowNotify(void);
+extern void func_UiWindowLayoutChange(void);
 extern void func_JapanImeConvTestA(void);
 extern void func_JapanImeConvTestW(void);
 
@@ -47,6 +48,7 @@ const struct test winetest_testlist[] =
     { "KLID", func_KLID },
     { "PrivateImmExports", func_PrivateImmExports },
     { "StatusWindowNotify", func_StatusWindowNotify },
+    { "UiWindowLayoutChange", func_UiWindowLayoutChange },
     { "JapanImeConvTestA", func_JapanImeConvTestA },
     { "JapanImeConvTestW", func_JapanImeConvTestW },
     { 0, 0 }
