@@ -234,6 +234,56 @@ TestStoredTypes(VOID)
     HOST_CHECK(LbpDebuggerCount == 0 && !HostRegistryOverruns);
 }
 
+/* The firmware left one range of the display without an address */
+static VOID
+TestDisplayRange(BOOLEAN Screen)
+{
+    BUS_DEVICE Bus = {.Pci = TRUE, .Fdo = TRUE, .BusNumber = 3, .LastBus = MAXUCHAR};
+    PCM_RESOURCE_LIST Given = calloc(1, sizeof(*Given) + 3 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR));
+    PCM_PARTIAL_RESOURCE_LIST List = &Given->List->PartialResourceList;
+    FUNCTION *F = Find(3, 0);
+    PULONG Bars = F->Config.u.type0.BaseAddresses;
+    ULONG Saved[2] = {Bars[0], Bars[1]};
+    USHORT Command = 7;
+
+    Bars[1] = 0;
+    F->Protected = FALSE;
+    LbpScreen.Present = Screen;
+    Bus.Lock.OwnerThread = KeGetCurrentThread();
+    InitializeListHead(&Bus.Children);
+    ChildCount = 0;
+    HOST_CHECK(LbpDiscoverPci(&Bus) == STATUS_SUCCESS && ChildCount == 1);
+    HOST_CHECK(Children[0].RangeCount == 2 && !Children[0].Ranges[1].Start);
+    Given->Count = 1;
+    List->Count = 4;
+    for (ULONG I = 0; I < 2; ++I)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &List->PartialDescriptors[2 * I];
+
+        Item->Type = CmResourceTypeMemory;
+        Item->Flags = CM_RESOURCE_MEMORY_BAR;
+        Item->u.Memory.Start.QuadPart = I ? 0xF3000000 : F->Base;
+        Item->u.Memory.Length = I ? 0x10000 : 0x1000;
+        Item[1].Type = CmResourceTypeDevicePrivate;
+        Item[1].u.DevicePrivate.Data[0] = LBP_PRIVATE_RANGE;
+        Item[1].u.DevicePrivate.Data[1] = I;
+    }
+    HOST_CHECK(LbpPlaceRanges(&Children[0], Given, &Command) == STATUS_SUCCESS);
+    HOST_CHECK(Bars[0] == Saved[0] && Bars[1] == 0xF3000000 && Children[0].Ranges[1].Start == 0xF3000000);
+    HOST_CHECK(Command == (Screen ? 7 : 4) && F->Config.Command == Command);
+    /* A range that is in use stays */
+    Command = F->Config.Command = 7;
+    List->PartialDescriptors[0].u.Memory.Start.QuadPart = 0xF4000000;
+    HOST_CHECK(NT_SUCCESS(LbpPlaceRanges(&Children[0], Given, &Command)) == !Screen);
+    HOST_CHECK(Bars[0] == (Screen ? Saved[0] : 0xF4000000));
+    Bars[0] = Saved[0];
+    Bars[1] = Saved[1];
+    F->Config.Command = 7;
+    F->Protected = TRUE;
+    LbpScreen.Present = TRUE;
+    free(Given);
+}
+
 int
 main(void)
 {
@@ -276,5 +326,7 @@ main(void)
     HOST_CHECK(OpenStops == 0);
     HOST_CHECK(ClosedStops == 4);
     HOST_CHECK(Broadcasts == 4);
+    TestDisplayRange(FALSE);
+    TestDisplayRange(TRUE);
     return HOST_CHECK_DONE();
 }

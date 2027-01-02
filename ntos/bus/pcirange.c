@@ -175,6 +175,7 @@ LbpPlaceRanges(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PUSHORT Command)
     BUS_PLACEMENT Changes[PCI_TYPE0_ADDRESSES];
     ULONG I, Count = 0, Seen = 0;
     USHORT Quiet = *Command & ~LBP_DECODES, Moving = 0;
+    BOOLEAN InUse = LbpBootPath(Device);
 
     PAGED_CODE();
     C_ASSERT(FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses) == FIELD_OFFSET(PCI_COMMON_CONFIG, u.type1.BaseAddresses));
@@ -211,15 +212,21 @@ LbpPlaceRanges(PBUS_DEVICE Device, PCM_RESOURCE_LIST Resources, PUSHORT Command)
             return STATUS_DEVICE_CONFIGURATION_ERROR;
         if (Start != Range->Start || !RtlEqualMemory(Change->Saved, Change->Values, Change->Size))
         {
+            /* The screen or the debugger goes on using the ranges it has */
+            if (InUse && Range->Start)
+                return STATUS_DEVICE_CONFIGURATION_ERROR;
             Moving |= Range->Port ? PCI_ENABLE_IO_SPACE : PCI_ENABLE_MEMORY_SPACE;
             ++Count;
         }
     }
     if (!Count)
         return STATUS_SUCCESS;
-    if (LbpBootPath(Device) || (*Command != Quiet && !LbpWriteCommand(Device, Quiet, Moving)))
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
-    *Command = Quiet;
+    if (!InUse)
+    {
+        if (*Command != Quiet && !LbpWriteCommand(Device, Quiet, Moving))
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        *Command = Quiet;
+    }
     for (I = 0; I < Count; ++I)
     {
         BUS_PLACEMENT *Change = &Changes[I];
