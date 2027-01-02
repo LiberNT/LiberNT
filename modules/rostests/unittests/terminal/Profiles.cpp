@@ -289,6 +289,65 @@ static void TestPersistence(void)
     DeleteFileW(tempFile);
 }
 
+static void RemoveProfile(Settings &settings, const wchar_t *name)
+{
+    for (size_t i = 0; i < settings.Profiles.size(); i++)
+    {
+        if (!_wcsicmp(settings.Profiles[i].Name.c_str(), name))
+        {
+            settings.Profiles.erase(settings.Profiles.begin() + i);
+            return;
+        }
+    }
+    ok(false, "there is no %ls profile to remove\n", name);
+}
+
+static void TestLastSavedProfile(void)
+{
+    const std::wstring path = Base + L"\\last.json";
+    DetectedPrograms found, none;
+    Settings settings;
+
+    found.PowerShell = Base + L"\\Native\\7\\pwsh.exe";
+    found.Ubuntu = true;
+    settings.DefaultProfile = L"Work";
+    settings.Profiles.push_back(Named(L"Work", L"work.exe"));
+    ok(SettingsStore::SaveToPath(path, settings, NULL), "could not save the Work profile\n");
+
+    settings = SettingsStore::LoadFromPath(path, found, NULL);
+    RemoveProfile(settings, L"Ubuntu");
+    RemoveProfile(settings, L"Work");
+    settings.DefaultProfile = L"PowerShell";
+    ok(SettingsStore::SaveToPath(path, settings, NULL), "could not save the removed profiles\n");
+    for (int i = 0; i < 2; i++)
+    {
+        settings = SettingsStore::LoadFromPath(path, found, NULL);
+        ok(settings.Profiles.size() == 1, "load %d: %u profiles\n", i, (unsigned)settings.Profiles.size());
+        ok(settings.FindProfile(L"PowerShell") != NULL, "load %d: PowerShell is missing\n", i);
+        ok(settings.DefaultProfile == L"PowerShell", "load %d: the default is %ls\n", i, settings.DefaultProfile.c_str());
+        ok(SettingsStore::SaveToPath(path, settings, NULL), "load %d: could not save again\n", i);
+    }
+
+    settings = SettingsStore::LoadFromPath(path, none, NULL);
+    ok(settings.Profiles.size() == 1 && settings.Profiles[0].Name == L"Command Prompt",
+       "%u profiles remain without an installed program\n", (unsigned)settings.Profiles.size());
+    DeleteFileW(path.c_str());
+}
+
+static void TestMissingFile(void)
+{
+    const std::wstring path = Base + L"\\missing.json";
+    const FILETIME before = SettingsStore::LastWrite();
+    DetectedPrograms none;
+    Settings settings = SettingsStore::LoadFromPath(path, none, NULL);
+    const FILETIME after = SettingsStore::LastWrite();
+
+    ok(settings.Profiles.size() == 1, "%u default profiles\n", (unsigned)settings.Profiles.size());
+    ok(GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES, "the requested file was not created\n");
+    ok(CompareFileTime(&before, &after) == 0, "loading another file wrote the user's settings\n");
+    DeleteFileW(path.c_str());
+}
+
 static void TestSchemes(void)
 {
     Settings settings = SettingsStore::Defaults();
@@ -326,6 +385,8 @@ START_TEST(Profiles)
     TestRoots();
     TestMerge();
     TestPersistence();
+    TestLastSavedProfile();
+    TestMissingFile();
     TestSchemes();
     RemoveTree(Base);
 }

@@ -689,7 +689,7 @@ LoadSettingsFile(const std::wstring &path, const Settings &defaults, const Detec
         error->clear();
     if (!ReadFileText(path, text))
     {
-        Save(defaults, NULL);
+        SaveToPath(path, defaults, NULL);
         return defaults;
     }
     if (!Json::Parse(text, root, &line) || !root.IsObject())
@@ -718,7 +718,7 @@ LoadSettingsFile(const std::wstring &path, const Settings &defaults, const Detec
 
     if (const Json::Value *profiles = root.Find(U"profiles"))
     {
-        if (profiles->IsArray() && profiles->Size() > 0)
+        if (profiles->IsArray() && (profiles->Size() > 0 || root.Find(U"generatedProfiles")))
         {
             Profile base = defaults.Profiles.front();
 
@@ -744,9 +744,11 @@ LoadSettingsFile(const std::wstring &path, const Settings &defaults, const Detec
                 if (!profile.Name.empty() && !profile.CommandLine.empty())
                     settings.Profiles.push_back(profile);
             }
-            if (settings.Profiles.empty())
+            if (settings.Profiles.empty() && profiles->Size() > 0)
                 settings.Profiles = defaults.Profiles;
             MergeDetectedProfiles(settings, base, found);
+            if (settings.Profiles.empty())
+                settings.Profiles = defaults.Profiles;
         }
     }
 
