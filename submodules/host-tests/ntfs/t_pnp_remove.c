@@ -14,7 +14,7 @@ static VolumeContextBlock Volume;
 static FILE_OBJECT Stream, Owner;
 static VPB Vpb;
 static NTSTATUS FlushStatus, LowerStatus;
-static ULONG Flushes, Forwards, Dismounts;
+static ULONG Flushes, Forwards, Dismounts, Releases;
 static BOOLEAN SpinHeld;
 
 VOID NTAPI IoAcquireVpbSpinLock(PKIRQL Irql)
@@ -38,6 +38,14 @@ VOID NtfsUsnDismountVolume(PVolumeContextBlock VolCB)
 {
     HOST_CHECK(VolCB->Dismounted);
     Dismounts++;
+}
+
+VOID NtfsDiskReleaseKm(PDEVICE_OBJECT DeviceObject)
+{
+    HOST_CHECK(DeviceObject == &Storage);
+    HOST_CHECK(!SpinHeld && !Volume.VolumeStateMutex.Owner);
+    HOST_CHECK(Volume.Dismounted && !Volume.StreamFileObject);
+    Releases++;
 }
 
 NTSTATUS NtfsFlushVolume(PVolumeContextBlock VolCB, BOOLEAN Purge)
@@ -120,5 +128,14 @@ int main(void)
     Send(IRP_MN_REMOVE_DEVICE, 2, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, NULL);
     HOST_CHECK(Volume.StreamFileObject == &Stream);
     HOST_CHECK(Dismounts != 0 && Flushes == 4 && Forwards == 8);
+    HOST_CHECK(Releases == 0);
+
+    ObReferenceObject(&Stream);
+    Volume.OpenHandleCount = 0;
+    NtfsReleaseDismountedVolume(&Device);
+    HOST_CHECK(Volume.StreamFileObject == NULL);
+    HOST_CHECK(Releases == 1);
+    NtfsReleaseDismountedVolume(&Device);
+    HOST_CHECK(Releases == 1);
     return HOST_CHECK_DONE();
 }

@@ -117,6 +117,7 @@ NtfsReleaseDismountedVolume(
 
     if (StreamFileObject)
     {
+        NtfsDiskReleaseKm(VolCB->StorageDevice);
         ObDereferenceObject(StreamFileObject);
         /* FIXME: Delete the volume device and free the volume context once its last file object is closed. */
     }
