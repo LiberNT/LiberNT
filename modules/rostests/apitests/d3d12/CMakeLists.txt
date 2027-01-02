@@ -116,7 +116,7 @@ set_module_type(d3d12_apitest win32cui)
 target_compile_definitions(d3d12_apitest PRIVATE WIDL_EXPLICIT_AGGREGATE_RETURNS)
 set_source_files_properties(legacy_barriers.cpp PROPERTIES COMPILE_FLAGS "-UD3D_UMD_INTERFACE_VERSION -DD3D_UMD_INTERFACE_VERSION=0x11000")
 target_link_libraries(d3d12_apitest uuid dxguid cpprt)
-add_importlibs(d3d12_apitest d3d12 dxgi d3dcompiler_47 user32 gdi32 advapi32 msvcrt kernel32)
+add_importlibs(d3d12_apitest d3d12 dxgi d3dcompiler_47 user32 gdi32 advapi32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET d3d12_apitest)
 
 spec2def(vkhardware.dll vkhardware.spec)
