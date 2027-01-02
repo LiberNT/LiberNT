@@ -411,6 +411,7 @@ HRESULT CicInputContext::OnEndEdit(_In_ TfEditCookie ec)
         compStart = min(max(compStart, 0), docEnd);
         compEnd = min(max(compEnd, compStart), docEnd);
     }
+    m_lCompStart = bComposing ? compStart : 0;
 
     LONG committedStart = min(m_lCommitted, docEnd);
     LONG committedEnd = bComposing ? max(committedStart, compStart) : docEnd;
@@ -700,12 +701,13 @@ HRESULT CALLBACK CicInputContext::OwnerCallback(UINT uType, LPVOID args, LPVOID 
     return static_cast<CicInputContext *>(param)->OnOwnerCallback(uType, args);
 }
 
-HRESULT CicInputContext::GetTextExt(_Out_ RECT *prc, _Out_ BOOL *pfClipped)
+HRESULT CicInputContext::GetTextExt(_In_ LONG acpStart, _In_ LONG acpEnd, _Out_ RECT *prc,
+                                    _Out_ BOOL *pfClipped)
 {
     *pfClipped = FALSE;
     SetRectEmpty(prc);
 
-    if (CCompositionWindow::GetVisibleRect(prc))
+    if (CCompositionWindow::GetTextExtent(acpStart - m_lCompStart, acpEnd - m_lCompStart, prc))
         return S_OK;
 
     CicIMCLock imcLock(m_hIMC);
@@ -768,7 +770,7 @@ HRESULT CicInputContext::OnOwnerCallback(_In_ UINT uType, _Inout_ LPVOID args)
         case 1:
         {
             TEXT_EXT_ARGS *pArgs = (TEXT_EXT_ARGS *)args;
-            return GetTextExt(pArgs->prc, pArgs->pfClipped);
+            return GetTextExt(pArgs->acpStart, pArgs->acpEnd, pArgs->prc, pArgs->pfClipped);
         }
         case 2:
         {

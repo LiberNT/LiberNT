@@ -128,6 +128,7 @@ public:
     DWORD m_cchLastComp;
     DWORD m_dwLastCursor;
     LONG m_lCommitted;
+    LONG m_lCompStart;
 
 public:
     CicInputContext(
@@ -172,7 +173,7 @@ public:
     HRESULT OnEndEdit(_In_ TfEditCookie ec);
     HRESULT OnOwnerCallback(_In_ UINT uType, _Inout_ LPVOID args);
     static HRESULT CALLBACK OwnerCallback(UINT uType, LPVOID args, LPVOID param);
-    HRESULT GetTextExt(_Out_ RECT *prc, _Out_ BOOL *pfClipped);
+    HRESULT GetTextExt(_In_ LONG acpStart, _In_ LONG acpEnd, _Out_ RECT *prc, _Out_ BOOL *pfClipped);
     HRESULT TerminateComposition(_In_ BOOL bCancel);
     HRESULT RemoveCommittedText();
     HRESULT DoRemoveCommitted(_In_ TfEditCookie ec);

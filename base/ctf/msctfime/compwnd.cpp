@@ -11,10 +11,19 @@
 
 static ATOM s_CompWndAtom = 0;
 
+#define CARET_TIMER_ID 1
+
 CCompositionWindow::CCompositionWindow(HWND hwndUI)
     : m_hwndUI(hwndUI)
-    , m_hWnd(NULL)
+    , m_hwndTarget(NULL)
+    , m_hwndCaret(NULL)
     , m_hFont(NULL)
+    , m_pLines(NULL)
+    , m_pcxText(NULL)
+    , m_cLines(0)
+    , m_cyText(0)
+    , m_bFirstLineEmpty(FALSE)
+    , m_bCaretOn(FALSE)
     , m_pszText(NULL)
     , m_pDispAttr(NULL)
     , m_pClauseStart(NULL)
@@ -22,23 +31,29 @@ CCompositionWindow::CCompositionWindow(HWND hwndUI)
     , m_dwCursor(0)
     , m_bAllowed(TRUE)
 {
+    ZeroMemory(m_ahWnd, sizeof(m_ahWnd));
 }
 
 CCompositionWindow::~CCompositionWindow()
 {
-    if (m_hWnd)
-        ::DestroyWindow(m_hWnd);
+    for (UINT i = 0; i < WINDOW_COUNT; ++i)
+    {
+        if (m_ahWnd[i])
+            ::DestroyWindow(m_ahWnd[i]);
+    }
     if (m_hFont)
         ::DeleteObject(m_hFont);
+    cicMemFree(m_pLines);
+    cicMemFree(m_pcxText);
     cicMemFree(m_pszText);
     cicMemFree(m_pDispAttr);
     cicMemFree(m_pClauseStart);
 }
 
-BOOL CCompositionWindow::EnsureWindow()
+HWND CCompositionWindow::EnsureWindow(_In_ UINT iWindow)
 {
-    if (m_hWnd && ::IsWindow(m_hWnd))
-        return TRUE;
+    if (m_ahWnd[iWindow])
+        return m_ahWnd[iWindow];
 
     if (!s_CompWndAtom)
     {
@@ -51,29 +66,60 @@ BOOL CCompositionWindow::EnsureWindow()
         wc.lpszClassName = COMPWND_CLASS;
         s_CompWndAtom = ::RegisterClassExW(&wc);
         if (!s_CompWndAtom && ::GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-            return FALSE;
+            return NULL;
     }
 
-    m_hWnd = ::CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, COMPWND_CLASS, NULL,
-                               WS_POPUP | WS_DISABLED, 0, 0, 0, 0, m_hwndUI, NULL, g_hInst, this);
-    return m_hWnd != NULL;
+    m_ahWnd[iWindow] = ::CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, COMPWND_CLASS, NULL,
+                                         WS_POPUP | WS_DISABLED, 0, 0, 0, 0, m_hwndUI, NULL, g_hInst, this);
+    return m_ahWnd[iWindow];
 }
 
 void CCompositionWindow::Hide()
 {
-    if (m_hWnd && ::IsWindowVisible(m_hWnd))
-        ::ShowWindow(m_hWnd, SW_HIDE);
+    SetCaretWindow(NULL);
+    m_cLines = 0;
+    for (UINT i = 0; i < WINDOW_COUNT; ++i)
+    {
+        if (m_ahWnd[i] && ::IsWindowVisible(m_ahWnd[i]))
+            ::ShowWindow(m_ahWnd[i], SW_HIDE);
+    }
 }
 
-BOOL CCompositionWindow::GetVisibleRect(_Out_ RECT *prc)
+INT CCompositionWindow::GetTextWidth(_In_ DWORD ichStart, _In_ DWORD ichEnd) const
 {
+    return (ichEnd ? m_pcxText[ichEnd - 1] : 0) - (ichStart ? m_pcxText[ichStart - 1] : 0);
+}
+
+BOOL CCompositionWindow::GetTextExtent(_In_ LONG ichStart, _In_ LONG ichEnd, _Out_ RECT *prc)
+{
+    const CCompositionWindow *pThis = NULL;
     HWND hWnd = NULL;
-    while ((hWnd = ::FindWindowExW(NULL, hWnd, COMPWND_CLASS, NULL)) != NULL)
+    while (!pThis && (hWnd = ::FindWindowExW(NULL, hWnd, COMPWND_CLASS, NULL)) != NULL)
     {
         if (::GetWindowThreadProcessId(hWnd, NULL) == ::GetCurrentThreadId() && ::IsWindowVisible(hWnd))
-            return ::GetWindowRect(hWnd, prc);
+            pThis = (const CCompositionWindow *)::GetWindowLongPtrW(hWnd, 0);
     }
-    return FALSE;
+    if (!pThis || !pThis->m_cLines)
+        return FALSE;
+
+    const LINE *pLast = &pThis->m_pLines[pThis->m_cLines - 1];
+    DWORD start = (DWORD)max(ichStart, 0), end = (DWORD)max(ichEnd, 0);
+    if (start > pLast->ichEnd)
+        return FALSE;
+    end = min(max(end, start), pLast->ichEnd);
+
+    const LINE *pStart = pThis->m_pLines;
+    while (pStart < pLast && start >= pStart->ichEnd)
+        ++pStart;
+    const LINE *pEnd = pStart;
+    while (pEnd < pLast && end > pEnd->ichEnd)
+        ++pEnd;
+
+    INT xStart = pStart->pt.x + pThis->GetTextWidth(pStart->ichStart, start);
+    INT xEnd = pEnd->pt.x + pThis->GetTextWidth(pEnd->ichStart, end);
+    ::SetRect(prc, min(xStart, xEnd), pStart->pt.y, max(xStart, xEnd), pEnd->pt.y + pThis->m_cyText + 2);
+    ::MapWindowPoints(pThis->m_hwndTarget, NULL, (POINT *)prc, 2);
+    return TRUE;
 }
 
 void CCompositionWindow::UnregisterWndClass()
@@ -127,6 +173,7 @@ void CCompositionWindow::Update(HIMC hIMC)
         m_pDispAttr = NULL;
         m_pClauseStart = NULL;
         m_cchText = 0;
+        m_cLines = 0;
         if (cchText)
         {
             m_pszText = (LPWSTR)cicMemAlloc(cchText * sizeof(WCHAR));
@@ -159,7 +206,7 @@ void CCompositionWindow::Update(HIMC hIMC)
             CopyMemory(m_pDispAttr, pDispAttr, m_cchText * sizeof(TF_DISPLAYATTRIBUTE));
     }
 
-    if (!m_cchText || !hwndTarget || !EnsureWindow())
+    if (!m_cchText || !hwndTarget)
     {
         Hide();
         return;
@@ -180,22 +227,181 @@ void CCompositionWindow::Update(HIMC hIMC)
     }
 
     POINT pt = { 0, 0 };
-    if (imcLock.get().cfCompForm.dwStyle & (CFS_POINT | CFS_FORCE_POSITION | CFS_RECT))
+    DWORD dwStyle = imcLock.get().cfCompForm.dwStyle;
+    RECT rcArea = imcLock.get().cfCompForm.rcArea;
+    if (dwStyle & (CFS_POINT | CFS_FORCE_POSITION | CFS_RECT))
         pt = imcLock.get().cfCompForm.ptCurrentPos;
     else if (!::GetCaretPos(&pt))
         pt.x = pt.y = 0;
-    ::ClientToScreen(hwndTarget, &pt);
     imcLock.unlock();
 
-    HDC hDC = ::GetDC(m_hWnd);
+    if (!BreakLines(hwndTarget, pt, dwStyle, &rcArea))
+    {
+        Hide();
+        return;
+    }
+    ShowLines(hwndTarget);
+}
+
+BOOL CCompositionWindow::BreakLines(_In_ HWND hwndTarget, _In_ POINT pt, _In_ DWORD dwStyle, _In_ const RECT *prcArea)
+{
+    m_cLines = 0;
+    m_bFirstLineEmpty = FALSE;
+
+    cicMemFree(m_pLines);
+    cicMemFree(m_pcxText);
+    m_pLines = (LINE *)cicMemAlloc(m_cchText * sizeof(LINE));
+    m_pcxText = (INT *)cicMemAllocClear(m_cchText * sizeof(INT));
+    if (!m_pLines || !m_pcxText)
+        return FALSE;
+
+    HDC hDC = ::GetDC(hwndTarget);
     HGDIOBJ hOldFont = ::SelectObject(hDC, m_hFont ? (HGDIOBJ)m_hFont : ::GetStockObject(DEFAULT_GUI_FONT));
     SIZE size = { 0, 0 };
-    ::GetTextExtentPoint32W(hDC, m_pszText, m_cchText, &size);
+    BOOL bMeasured = ::GetTextExtentExPointW(hDC, m_pszText, m_cchText, 0, NULL, m_pcxText, &size);
     ::SelectObject(hDC, hOldFont);
-    ::ReleaseDC(m_hWnd, hDC);
+    ::ReleaseDC(hwndTarget, hDC);
+    if (!bMeasured)
+        return FALSE;
+    m_cyText = size.cy;
 
-    ::SetWindowPos(m_hWnd, HWND_TOPMOST, pt.x, pt.y, size.cx + 1, size.cy + 2, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    ::InvalidateRect(m_hWnd, NULL, TRUE);
+    RECT rcArea;
+    BOOL bWrap;
+    if (dwStyle & CFS_RECT)
+    {
+        rcArea = *prcArea;
+        if (!::PtInRect(&rcArea, pt))
+            return FALSE;
+        bWrap = TRUE;
+    }
+    else
+    {
+        ::GetClientRect(hwndTarget, &rcArea);
+        bWrap = ::PtInRect(&rcArea, pt);
+    }
+
+    DWORD start = 0;
+    POINT ptLine = pt;
+    while (start < m_cchText)
+    {
+        DWORD end = m_cchText;
+        if (bWrap)
+        {
+            end = start;
+            while (end < m_cchText && ptLine.x + GetTextWidth(start, end + 1) < rcArea.right)
+                ++end;
+            if (end > start && end < m_cchText && IS_SURROGATE_PAIR(m_pszText[end - 1], m_pszText[end]))
+                --end;
+        }
+        if (end == start)
+        {
+            if (start || ptLine.x == rcArea.left)
+                break;
+            m_bFirstLineEmpty = TRUE;
+            ptLine.y += m_cyText;
+        }
+        else
+        {
+            LINE *pLine = &m_pLines[m_cLines++];
+            pLine->ichStart = start;
+            pLine->ichEnd = end;
+            pLine->pt = ptLine;
+            pLine->cx = GetTextWidth(start, end);
+            ptLine.y += m_cyText + 2;
+            start = end;
+        }
+        ptLine.x = rcArea.left;
+    }
+    return m_cLines != 0;
+}
+
+UINT CCompositionWindow::GetWindowLines(_In_ UINT iWindow, _Out_ UINT *piFirst) const
+{
+    UINT cFirst = (m_cLines && !m_bFirstLineEmpty) ? 1 : 0;
+    UINT cLast = (m_cLines > cFirst) ? 1 : 0;
+
+    switch (iWindow)
+    {
+        case FIRST_LINE:
+            *piFirst = 0;
+            return cFirst;
+        case MIDDLE_LINES:
+            *piFirst = cFirst;
+            return m_cLines - cFirst - cLast;
+        default:
+            *piFirst = m_cLines - cLast;
+            return cLast;
+    }
+}
+
+const CCompositionWindow::LINE *CCompositionWindow::FindCaretLine() const
+{
+    for (UINT i = 0; i < m_cLines; ++i)
+    {
+        if (m_dwCursor <= m_pLines[i].ichEnd)
+            return &m_pLines[i];
+    }
+    return NULL;
+}
+
+BOOL CCompositionWindow::IsCaretAtLineEnd(_In_ const LINE *pLine) const
+{
+    return pLine == FindCaretLine() && m_dwCursor == pLine->ichEnd;
+}
+
+void CCompositionWindow::SetCaretWindow(_In_opt_ HWND hWnd)
+{
+    if (hWnd == m_hwndCaret)
+        return;
+    if (m_hwndCaret)
+        ::KillTimer(m_hwndCaret, CARET_TIMER_ID);
+    if (!hWnd || !m_hwndCaret)
+        m_bCaretOn = FALSE;
+    m_hwndCaret = hWnd;
+    if (!hWnd)
+        return;
+
+    UINT uBlinkTime = ::GetCaretBlinkTime();
+    if (uBlinkTime == INFINITE)
+        m_bCaretOn = TRUE;
+    else
+        ::SetTimer(hWnd, CARET_TIMER_ID, uBlinkTime, NULL);
+}
+
+void CCompositionWindow::ShowLines(_In_ HWND hwndTarget)
+{
+    const LINE *pCaretLine = FindCaretLine();
+    HWND hwndCaret = NULL;
+
+    m_hwndTarget = hwndTarget;
+    for (UINT i = 0; i < WINDOW_COUNT; ++i)
+    {
+        UINT iFirst, cLines = GetWindowLines(i, &iFirst);
+        if (!cLines)
+        {
+            if (m_ahWnd[i])
+                ::ShowWindow(m_ahWnd[i], SW_HIDE);
+            continue;
+        }
+
+        HWND hWnd = EnsureWindow(i);
+        if (!hWnd)
+            continue;
+
+        INT cx = 0;
+        for (const LINE *pLine = &m_pLines[iFirst]; pLine < &m_pLines[iFirst + cLines]; ++pLine)
+        {
+            cx = max(cx, pLine->cx + (IsCaretAtLineEnd(pLine) ? 2 : 0));
+            if (pLine == pCaretLine)
+                hwndCaret = hWnd;
+        }
+
+        POINT pt = m_pLines[iFirst].pt;
+        ::ClientToScreen(hwndTarget, &pt);
+        ::SetWindowPos(hWnd, HWND_TOPMOST, pt.x, pt.y, cx, cLines * (m_cyText + 2), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        ::InvalidateRect(hWnd, NULL, TRUE);
+    }
+    SetCaretWindow(hwndCaret);
 }
 
 static COLORREF
@@ -222,14 +428,13 @@ FillPixels(_In_ HDC hDC, _In_ INT x0, _In_ INT x1, _In_ INT y, _In_ HBRUSH hbr)
 }
 
 static void
-DrawDisplayAttributeLine(_In_ HDC hDC, _In_ const TF_DISPLAYATTRIBUTE *pda, _In_ INT x, _In_ INT cx, _In_ INT cy,
+DrawDisplayAttributeLine(_In_ HDC hDC, _In_ const TF_DISPLAYATTRIBUTE *pda, _In_ INT x, _In_ INT cx, _In_ INT yLine,
                          _In_ COLORREF crLine)
 {
     if (pda->lsStyle == TF_LS_NONE || cx <= 0)
         return;
 
     HBRUSH hbr = ::CreateSolidBrush(crLine);
-    INT yLine = cy - 2;
     INT xEnd = x + cx - 1;
     if (pda->lsStyle == TF_LS_SQUIGGLE)
     {
@@ -266,58 +471,62 @@ DrawDisplayAttributeLine(_In_ HDC hDC, _In_ const TF_DISPLAYATTRIBUTE *pda, _In_
     ::DeleteObject(hbr);
 }
 
-void CCompositionWindow::Paint(HDC hDC)
+void CCompositionWindow::PaintLine(HDC hDC, _In_ const LINE *pLine, INT x, INT y)
 {
-    RECT rcClient;
-    ::GetClientRect(m_hWnd, &rcClient);
-    ::FillRect(hDC, &rcClient, ::GetSysColorBrush(COLOR_WINDOW));
-    if (!m_cchText)
-        return;
-
-    HGDIOBJ hOldFont = ::SelectObject(hDC, m_hFont ? (HGDIOBJ)m_hFont : ::GetStockObject(DEFAULT_GUI_FONT));
-    ::SetBkMode(hDC, TRANSPARENT);
-
-    TEXTMETRICW tm;
-    ::GetTextMetricsW(hDC, &tm);
-    INT y = 0;
-    INT baseline = y + tm.tmHeight;
-    INT cy = rcClient.bottom - rcClient.top;
-
-    DWORD start = 0;
-    INT x = 0;
-    while (start < m_cchText)
+    INT xLine = x;
+    DWORD start = pLine->ichStart;
+    while (start < pLine->ichEnd)
     {
         DWORD end = start + 1;
-        while (end < m_cchText && !m_pClauseStart[end] &&
+        while (end < pLine->ichEnd && !m_pClauseStart[end] &&
                !memcmp(&m_pDispAttr[end], &m_pDispAttr[start], sizeof(TF_DISPLAYATTRIBUTE)))
             ++end;
 
         const TF_DISPLAYATTRIBUTE *pda = &m_pDispAttr[start];
-        SIZE size;
-        ::GetTextExtentPoint32W(hDC, m_pszText + start, end - start, &size);
+        INT cx = GetTextWidth(start, end);
         if (pda->crBk.type != TF_CT_NONE)
         {
             HBRUSH hbrBk = ::CreateSolidBrush(DisplayAttributeColor(&pda->crBk, ::GetSysColor(COLOR_WINDOW)));
-            RECT rcBk = { x, 0, x + size.cx, cy };
+            RECT rcBk = { x, y, x + cx, y + m_cyText + 2 };
             ::FillRect(hDC, &rcBk, hbrBk);
             ::DeleteObject(hbrBk);
         }
         COLORREF crText = DisplayAttributeColor(&pda->crText, ::GetSysColor(COLOR_WINDOWTEXT));
         ::SetTextColor(hDC, crText);
         ::ExtTextOutW(hDC, x, y, 0, NULL, m_pszText + start, end - start, NULL);
-        INT cxLine = (end < m_cchText) ? size.cx - (tm.tmHeight - 4) / 4 : size.cx;
-        DrawDisplayAttributeLine(hDC, pda, x, cxLine, cy, DisplayAttributeColor(&pda->crLine, crText));
+        INT cxLine = (end < pLine->ichEnd) ? cx - (m_cyText - 4) / 4 : cx;
+        DrawDisplayAttributeLine(hDC, pda, x, cxLine, y + m_cyText, DisplayAttributeColor(&pda->crLine, crText));
 
-        x += size.cx;
+        x += cx;
         start = end;
     }
 
-    SIZE caret = { 0, 0 };
-    if (m_dwCursor)
-        ::GetTextExtentPoint32W(hDC, m_pszText, m_dwCursor, &caret);
-    RECT rcCaret = { caret.cx, y, caret.cx + 1, baseline };
-    ::FillRect(hDC, &rcCaret, ::GetSysColorBrush(COLOR_WINDOWTEXT));
+    if (m_bCaretOn && pLine == FindCaretLine())
+    {
+        INT xCaret = xLine + GetTextWidth(pLine->ichStart, m_dwCursor);
+        if (!IsCaretAtLineEnd(pLine))
+            --xCaret;
+        RECT rcCaret = { xCaret, y, xCaret + 2, y + m_cyText + 2 };
+        ::InvertRect(hDC, &rcCaret);
+    }
+}
 
+void CCompositionWindow::Paint(HWND hWnd, HDC hDC)
+{
+    RECT rcClient;
+    ::GetClientRect(hWnd, &rcClient);
+    ::FillRect(hDC, &rcClient, ::GetSysColorBrush(COLOR_WINDOW));
+
+    HGDIOBJ hOldFont = ::SelectObject(hDC, m_hFont ? (HGDIOBJ)m_hFont : ::GetStockObject(DEFAULT_GUI_FONT));
+    ::SetBkMode(hDC, TRANSPARENT);
+    for (UINT i = 0; i < WINDOW_COUNT; ++i)
+    {
+        UINT iFirst, cLines = GetWindowLines(i, &iFirst);
+        if (hWnd != m_ahWnd[i])
+            continue;
+        for (UINT iLine = 0; iLine < cLines; ++iLine)
+            PaintLine(hDC, &m_pLines[iFirst + iLine], 0, iLine * (m_cyText + 2));
+    }
     ::SelectObject(hDC, hOldFont);
 }
 
@@ -338,17 +547,29 @@ LRESULT CALLBACK CCompositionWindow::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam
             PAINTSTRUCT ps;
             HDC hDC = ::BeginPaint(hWnd, &ps);
             if (pThis)
-                pThis->Paint(hDC);
+                pThis->Paint(hWnd, hDC);
             ::EndPaint(hWnd, &ps);
             return 0;
         }
+        case WM_TIMER:
+            if (pThis && wParam == CARET_TIMER_ID)
+            {
+                pThis->m_bCaretOn = !pThis->m_bCaretOn;
+                ::InvalidateRect(hWnd, NULL, FALSE);
+            }
+            return 0;
         case WM_ERASEBKGND:
             return TRUE;
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
         case WM_NCDESTROY:
-            if (pThis)
-                pThis->m_hWnd = NULL;
+            for (UINT i = 0; pThis && i < WINDOW_COUNT; ++i)
+            {
+                if (pThis->m_ahWnd[i] == hWnd)
+                    pThis->m_ahWnd[i] = NULL;
+            }
+            if (pThis && pThis->m_hwndCaret == hWnd)
+                pThis->m_hwndCaret = NULL;
             break;
         default:
             break;
