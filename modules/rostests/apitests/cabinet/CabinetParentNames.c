@@ -150,11 +150,11 @@ static DWORD Run(PSTR Command)
     return Result;
 }
 
-enum { ExpandFiles, ExpandFlat, ExpandOne, Extract, ExtractFiles, ExtractListed, Tools };
+enum { Extrac32, ExpandFiles, ExpandFlat, ExpandOne, Extract, ExtractFiles, ExtractListed, Tools };
 
 static const char *const ToolNames[Tools] =
 {
-    "expand -F", "expand -F -I", "expand -r", "Extract", "ExtractFiles", "ExtractFiles with a list"
+    "extrac32", "expand -F", "expand -F -I", "expand -r", "Extract", "ExtractFiles", "ExtractFiles with a list"
 };
 
 /* Runs one extractor on a new cabinet in Folder\r\a\out, and lists what is below Folder\r afterwards */
@@ -176,6 +176,10 @@ static DWORD Unpack(ULONG Tool, PCSTR Member, PSTR List, size_t Length)
 
     switch (Tool)
     {
+        case Extrac32:
+            StringCbPrintfA(Command, sizeof(Command), "extrac32.exe /Y /E /L \"%s\" \"%s\"", Out, Path);
+            Result = Run(Command);
+            break;
         case ExpandFiles:
             StringCbPrintfA(Command, sizeof(Command), "expand.exe \"%s\" -F:* \"%s\"", Path, Out);
             Result = Run(Command);
@@ -250,7 +254,7 @@ static void Check(ULONG Tool, const CASE *Case, PCSTR Inside, DWORD Result, PCST
     }
     else if (Case->Kind == Parent)
     {
-        if (Tool == ExpandFiles)
+        if (Tool == ExpandFiles || (Tool == Extrac32 && is_reactos()))
         {
             Status = 1;
             /* Windows expand stops at the name, LiberNT goes on with the other files */

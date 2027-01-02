@@ -33,6 +33,23 @@ WINE_DEFAULT_DEBUG_CHANNEL(extrac32);
 
 static BOOL force_mode;
 static BOOL show_content;
+#ifdef __LIBERNT__
+static BOOL refused_name;
+
+static BOOL has_parent_folder( LPCWSTR name )
+{
+    for (;; name++)
+    {
+        size_t len = wcscspn( name, L"\\/" );
+
+        if (len == 2 && name[0] == '.' && name[1] == '.')
+            return TRUE;
+        name += len;
+        if (!*name)
+            return FALSE;
+    }
+}
+#endif
 
 static void create_target_directory(LPWSTR Target)
 {
@@ -87,6 +104,12 @@ static UINT WINAPI ExtCabCallback(PVOID Context, UINT Notification, UINT_PTR Par
             else
             {
 #ifdef __LIBERNT__
+                if (has_parent_folder(pInfo->NameInCabinet))
+                {
+                    WINE_ERR("%s names a parent folder\n", wine_dbgstr_w(pInfo->NameInCabinet));
+                    refused_name = TRUE;
+                    return FILEOP_SKIP;
+                }
                 if (lstrlenW((LPCWSTR)Context) + lstrlenW(pInfo->NameInCabinet) >= MAX_PATH)
                 {
                     WINE_ERR("The path of %s is too long\n", wine_dbgstr_w(pInfo->NameInCabinet));
@@ -352,5 +375,9 @@ int PASCAL wWinMain(HINSTANCE hInstance, HINSTANCE prev, LPWSTR cmdline, int sho
             extract(cabfile, path);
             break;
     }
+#ifdef __LIBERNT__
+    if (refused_name)
+        return 1;
+#endif
     return 0;
 }
