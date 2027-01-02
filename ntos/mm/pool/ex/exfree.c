@@ -29,7 +29,7 @@ ExFreePoolWithTag(
     if (P == NULL)
         return;
 
-    if ((ExpPoolFlags & EX_POOL_FLAG_SPECIAL_POOL) && MmIsSpecialPoolAddress(P))
+    if (MmIsSpecialPoolAddress(P))
     {
         MmFreeSpecialPool(P);
         return;

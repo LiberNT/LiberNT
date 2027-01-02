@@ -28,6 +28,9 @@ ExQueryPoolBlockSize(
 
     *QuotaCharged = FALSE;
 
+    if (MmIsSpecialPoolAddress(PoolBlock))
+        return MmQuerySpecialPoolSize(PoolBlock);
+
     Heap = ExpPoolHeapFromAddress(PoolBlock, &HeapIndex);
     if (Heap == NULL || !PoolHeapQuery(Heap, PoolBlock, &Info))
         return PAGE_SIZE;
