@@ -189,6 +189,10 @@ ASSOC without parameters displays current file associations.\n\
 If used with only a file extension, displays the current association.\n\
 Specifying no file type after the equal sign removes the current\n\
 association, if any.\n"
+#ifdef __LIBERNT__
+    WCMD_COLOR, "COLOR [attr]\n\nUse one or two hexadecimal digits to specify console colors.\n\
+The last digit selects the foreground. A preceding digit selects the background.\n"
+#endif
     WCMD_FTYPE, "FTYPE shows or modifies open commands associated with file types.\n\
 \n\
 Syntax: FTYPE [fileType[=[openCommand]]]\n\
