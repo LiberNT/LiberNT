@@ -157,11 +157,6 @@ typedef struct _WDDM_BRIDGE_COMPLETION_CONTEXT
 
 /* The mutex serializes state publication; rundown protects concurrent IOCTLs. */
 
-static BOOLEAN
-WddmBridgeIsExpectedControlStatus(
-    _In_ ULONG IoControlCode,
-    _In_ NTSTATUS Status);
-
 static NTSTATUS
 WddmBridgeSendIoctlToDevice(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -1028,61 +1023,10 @@ WddmBridgeSendIoctlWithInformation(
     {
         if (Information != NULL)
             *Information = DirectInformation;
-        if (!NT_SUCCESS(Status) && !WddmBridgeIsExpectedControlStatus(IoControlCode, Status))
-        {
-            DPRINT1("WddmBridgeSendIoctl: IOCTL 0x%08lX failed with 0x%08lX\n",
-                    IoControlCode, Status);
-        }
     }
     if (RundownAcquired)
         ExReleaseRundownProtection(&g_WddmBridgeRundown);
     return Status;
-}
-
-static BOOLEAN
-WddmBridgeIsExpectedControlStatus(
-    _In_ ULONG IoControlCode,
-    _In_ NTSTATUS Status)
-{
-    if (Status == STATUS_DEVICE_BUSY || Status == STATUS_NOT_SUPPORTED)
-        return TRUE;
-    if ((IoControlCode == IOCTL_D3DKMT_PRESENT ||
-         IoControlCode == IOCTL_D3DKMT_WAITFORVERTICALBLANKEVENT ||
-         IoControlCode == IOCTL_D3DKMT_WAITFORVERTICALBLANKEVENT2 ||
-         IoControlCode == IOCTL_D3DKMT_CHECKVIDPNEXCLUSIVEOWNERSHIP) &&
-        Status == STATUS_GRAPHICS_PRESENT_OCCLUDED)
-        return TRUE;
-    if (IoControlCode == IOCTL_D3DKMT_QUERYSTATISTICS &&
-        Status == STATUS_INVALID_PARAMETER)
-        return TRUE;
-    /* QueryAdapterInfo validates its query-specific contract and emits the
-     * useful type/size diagnostic itself.  Do not print the same refusal a
-     * second time at the transport layer. */
-    if (IoControlCode == IOCTL_D3DKMT_QUERYADAPTERINFO &&
-        (Status == STATUS_INVALID_PARAMETER ||
-         Status == STATUS_OBJECT_NAME_NOT_FOUND))
-        return TRUE;
-    /* MapGpuVirtualAddress retries a provisional address after a competing
-     * reservation.  The caller reports a conflict only if retries fail. */
-    if (IoControlCode == IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS &&
-        Status == STATUS_CONFLICTING_ADDRESSES)
-        return TRUE;
-    /* A driver-private escape fails with the driver's own answer, which its caller handles */
-    if (IoControlCode == IOCTL_D3DKMT_ESCAPE)
-        return TRUE;
-    if (IoControlCode == IOCTL_D3DKMT_PUBLIC_OPERATION && (Status == STATUS_INVALID_HANDLE || Status == STATUS_INVALID_PARAMETER || Status == STATUS_GRAPHICS_VAIL_STATE_CHANGED))
-        return TRUE;
-#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
-    if (Status == STATUS_NOT_IMPLEMENTED &&
-        (IoControlCode == IOCTL_D3DKMT_CREATEHWCONTEXT ||
-         IoControlCode == IOCTL_D3DKMT_DESTROYHWCONTEXT))
-    {
-        return TRUE;
-    }
-#else
-    UNREFERENCED_PARAMETER(IoControlCode);
-#endif
-    return FALSE;
 }
 
 static NTSTATUS
@@ -1156,14 +1100,6 @@ WddmBridgeSendIoctlToDevice(
 
     if (Information != NULL)
         *Information = IoStatus.Information;
-
-    /* Queue backpressure and verified terminal public contracts are expected
-     * control flow; keep diagnostics for other failures. */
-    if (!NT_SUCCESS(Status) && !WddmBridgeIsExpectedControlStatus(IoControlCode, Status))
-    {
-        DPRINT1("WddmBridgeSendIoctl: IOCTL 0x%08lX failed with 0x%08lX\n",
-                IoControlCode, Status);
-    }
 
     return Status;
 }
