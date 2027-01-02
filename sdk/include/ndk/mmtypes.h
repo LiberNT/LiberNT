@@ -567,46 +567,8 @@ typedef struct _SEGMENT_FLAGS
     ULONG Spare:20;
 } SEGMENT_FLAGS, *PSEGMENT_FLAGS;
 
-typedef struct _SEGMENT
-{
-    struct _CONTROL_AREA *ControlArea;
-    ULONG TotalNumberOfPtes;
-    ULONG NonExtendedPtes;
-    ULONG Spare0;
-    ULONGLONG SizeOfSegment;
-    MMPTE SegmentPteTemplate;
-    ULONG NumberOfCommittedPages;
-    PMMEXTEND_INFO ExtendInfo;
-    SEGMENT_FLAGS SegmentFlags;
-    PVOID BasedAddress;
-    union
-    {
-        SIZE_T ImageCommitment;
-        PEPROCESS CreatingProcess;
-    } u1;
-    union
-    {
-        PSECTION_IMAGE_INFORMATION ImageInformation;
-        PVOID FirstMappedVa;
-    } u2;
-    PMMPTE PrototypePte;
-    MMPTE ThePtes[1];
-} SEGMENT, *PSEGMENT;
-
-typedef struct _MAPPED_FILE_SEGMENT
-{
-    struct _CONTROL_AREA *ControlArea;
-    ULONG TotalNumberOfPtes;
-    ULONG NonExtendedPtes;
-    ULONG Spare0;
-    UINT64 SizeOfSegment;
-    MMPTE SegmentPteTemplate;
-    SIZE_T NumberOfCommittedPages;
-    PMMEXTEND_INFO ExtendInfo;
-    SEGMENT_FLAGS SegmentFlags;
-    PVOID BasedAddress;
-    struct _MSUBSECTION *LastSubsectionHint;
-} MAPPED_FILE_SEGMENT, *PMAPPED_FILE_SEGMENT;
+typedef struct _SEGMENT SEGMENT, *PSEGMENT;
+typedef struct _MAPPED_FILE_SEGMENT MAPPED_FILE_SEGMENT, *PMAPPED_FILE_SEGMENT;
 
 //
 // Event Counter Structure
@@ -985,80 +947,11 @@ typedef struct _SECTION
 //
 // Memory Manager Working Set Structures
 //
-typedef struct _MMWSLENTRY
-{
-    ULONG_PTR Valid:1;
-    ULONG_PTR LockedInWs:1;
-    ULONG_PTR LockedInMemory:1;
-    ULONG_PTR Protection:5;
-    ULONG_PTR Hashed:1;
-    ULONG_PTR Direct:1;
-    ULONG_PTR Age:2;
-    ULONG_PTR VirtualPageNumber: MM_PAGE_FRAME_NUMBER_SIZE;
-} MMWSLENTRY, *PMMWSLENTRY;
-
-typedef struct _MMWSLE_FREE_ENTRY
-{
-    ULONG MustBeZero:1;
-#ifdef _WIN64
-    ULONG PreviousFree: 31;
-    LONG NextFree;
-#define MMWSLE_PREVIOUS_FREE_MASK 0x7FFFFFFF
-#else
-    ULONG PreviousFree: 11;
-#define MMWSLE_PREVIOUS_FREE_MASK 0x7FF
-#define MMWSLE_PREVIOUS_FREE_JUMP 0x800
-    LONG NextFree: 20;
-#endif
-} MMWSLE_FREE_ENTRY, *PMMWSLE_FREE_ENTRY;
-
-typedef struct _MMWSLE
-{
-    union
-    {
-        PVOID VirtualAddress;
-        ULONG_PTR Long;
-        MMWSLENTRY e1;
-        MMWSLE_FREE_ENTRY Free;
-    } u1;
-} MMWSLE, *PMMWSLE;
-
-typedef struct _MMWSLE_HASH
-{
-    PVOID Key;
-    ULONG Index;
-} MMWSLE_HASH, *PMMWSLE_HASH;
-
-typedef struct _MMWSL
-{
-    ULONG FirstFree;
-    ULONG FirstDynamic;
-    ULONG LastEntry;
-    ULONG NextSlot;
-    PMMWSLE Wsle;
-    ULONG LastInitializedWsle;
-    ULONG NonDirectCount;
-    PMMWSLE_HASH HashTable;
-    ULONG HashTableSize;
-    ULONG NumberOfCommittedPageTables;
-    PVOID HashTableStart;
-    PVOID HighestPermittedHashAddress;
-    ULONG NumberOfImageWaiters;
-    ULONG VadBitMapHint;
-#ifndef _M_AMD64
-    USHORT UsedPageTableEntries[768];
-    ULONG CommittedPageTables[24];
-#else
-    VOID* HighestUserAddress;
-    ULONG MaximumUserPageTablePages;
-    ULONG MaximumUserPageDirectoryPages;
-    ULONG* CommittedPageTables;
-    ULONG NumberOfCommittedPageDirectories;
-    ULONG* CommittedPageDirectories;
-    ULONG NumberOfCommittedPageDirectoryParents;
-    ULONGLONG CommittedPageDirectoryParents[1];
-#endif
-} MMWSL, *PMMWSL;
+typedef struct _MMWSLENTRY MMWSLENTRY, *PMMWSLENTRY;
+typedef struct _MMWSLE_FREE_ENTRY MMWSLE_FREE_ENTRY, *PMMWSLE_FREE_ENTRY;
+typedef struct _MMWSLE MMWSLE, *PMMWSLE;
+typedef struct _MMWSLE_HASH MMWSLE_HASH, *PMMWSLE_HASH;
+typedef struct _MMWSL MMWSL, *PMMWSL;
 
 //
 // Flags for Memory Support Structure
@@ -1298,6 +1191,8 @@ extern POBJECT_TYPE NTSYSAPI MmSectionObjectType;
 #ifdef __cplusplus
 }; // extern "C"
 #endif
+
+#include NDK_MM_LAYOUT_HEADER
 
 #endif // !NTOS_MODE_USER
 

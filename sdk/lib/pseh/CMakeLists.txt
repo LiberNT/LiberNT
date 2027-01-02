@@ -15,6 +15,14 @@ if(MSVC OR ((CMAKE_C_COMPILER_ID STREQUAL "Clang") AND CLANG_NATIVE_SEH))
     add_asm_files(pseh_asm ${ASM_SOURCE})
     add_library(pseh ${SOURCE} ${pseh_asm})
     add_dependencies(pseh asm)
+elseif(ARCH STREQUAL "alpha")
+    add_library(alpha_otsdiv STATIC ../crt/misc/alpha/otsdiv.c)
+    add_library(pseh STATIC alpha/pseh_user.c ../crt/misc/alpha/otsdiv.c)
+    option(ALPHA_KERNEL_NATIVE_PSEH "Build kernel targets with experimental native Alpha exceptions" OFF)
+    if(ALPHA_KERNEL_NATIVE_PSEH)
+        target_compile_definitions(pseh INTERFACE
+            $<$<COMPILE_LANGUAGE:C>:ALPHA_NATIVE_PSEH_EXPERIMENT=1>)
+    endif()
 elseif((CMAKE_C_COMPILER_ID STREQUAL "GNU") AND (ARCH STREQUAL "amd64"))
     if(USE_DUMMY_PSEH)
         list(APPEND SOURCE dummy.c)
@@ -54,6 +62,18 @@ else()
 endif()
 
 target_include_directories(pseh INTERFACE include)
+
+add_library(pseh_kernel INTERFACE)
+if(ARCH STREQUAL "alpha")
+    target_include_directories(pseh_kernel INTERFACE include)
+    option(ALPHA_KERNEL_NATIVE_PSEH "Build kernel targets with experimental native Alpha exceptions" OFF)
+    if(ALPHA_KERNEL_NATIVE_PSEH)
+        target_compile_definitions(pseh_kernel INTERFACE
+            $<$<COMPILE_LANGUAGE:C>:ALPHA_NATIVE_PSEH_EXPERIMENT=1>)
+    endif()
+else()
+    target_link_libraries(pseh_kernel INTERFACE pseh)
+endif()
 
 # Make it clear that we are using PSEH2
 if ((CMAKE_C_COMPILER_ID STREQUAL "GNU") OR

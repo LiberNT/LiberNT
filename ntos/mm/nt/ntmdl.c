@@ -11,7 +11,7 @@
 
 #define MI_MDL_PFN_END ((PFN_NUMBER)-1)
 
-BOOLEAN MmTrackLockedPages = FALSE;
+ULONG MmTrackLockedPages = FALSE;
 
 static
 ULONG

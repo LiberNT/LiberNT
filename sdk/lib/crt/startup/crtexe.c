@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <tchar.h>
 #include <sect_attribs.h>
+#include "ehandler.h"
 #include <locale.h>
 #ifdef _MBCS
 #include <mbstring.h>
@@ -267,9 +268,8 @@ __tmainCRTStartup (void)
 
     _pei386_runtime_relocator ();
     __mingw_oldexcpt_handler = SetUnhandledExceptionFilter (_gnu_exception_handler);
-#ifdef _WIN64
-    __mingw_init_ehandler ();
-#endif
+    if (!__mingw_init_ehandler ())
+      abort ();
     __mingw_prepare_except_for_msvcr80_and_higher ();
 
     _fpreset ();

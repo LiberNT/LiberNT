@@ -44,3 +44,45 @@ unsigned char PsUILanguageComitted = 0;
 
 /* Build GUID (16 bytes). */
 unsigned char NtBuildGUID[16] = { 0 };
+
+#if defined(_M_ALPHA64) || defined(_M_ALPHA)
+extern void *memmove(void *, const void *, unsigned long long);
+extern void *memset(void *, int, unsigned long long);
+extern unsigned char KeGetCurrentIrql(void);
+void RtlMoveMemory(void *d, const void *s, unsigned long long n) { memmove(d, s, n); }
+void RtlZeroMemory(void *d, unsigned long long n) { memset(d, 0, n); }
+void RtlFillMemory(void *d, unsigned long long n, unsigned char c) { memset(d, c, n); }
+void KeFlushIoBuffers(void *m, unsigned char r, unsigned char d) { (void)m; (void)r; (void)d; __asm__ __volatile__("mb" ::: "memory"); }
+unsigned char KeInvalidateAllCaches(void) { __asm__ __volatile__("mb\n\tcall_pal 0x86" ::: "memory"); return 1; }
+unsigned char KeGetEffectiveIrql(void) { return KeGetCurrentIrql(); }
+void KeFlushEntireTb(unsigned char i, unsigned char a) { (void)i; (void)a; __asm__ __volatile__("mb" ::: "memory"); }
+void KeSetDmaIoCoherency(unsigned int a) { (void)a; }
+unsigned char KeSynchronizeExecution(void *i, unsigned char (*r)(void *), void *c) { (void)i; return r ? r(c) : 0; }
+long KeDispatchSecondaryInterrupt(unsigned int a, void *b, unsigned int c) { (void)a; (void)b; (void)c; return (long)0xC0000002L; }
+void KeRestoreExtendedProcessorState(void *a) { (void)a; }
+long KeSaveExtendedProcessorState(unsigned long long a, void *b) { (void)a; (void)b; return 0; }
+long KxRestoreFloatingPointState(void *a) { (void)a; return 0; }
+long KxSaveFloatingPointState(void *a) { (void)a; return 0; }
+unsigned char RtlAreBitsClear64(void *a, unsigned long long b, unsigned long long c) { (void)a; (void)b; (void)c; return 0; }
+void RtlClearAllBits64(void *a) { (void)a; }
+void RtlClearBit64(void *a, unsigned long long b) { (void)a; (void)b; }
+void RtlCopyBitMap64(void *a, void *b, unsigned long long c) { (void)a; (void)b; (void)c; }
+unsigned long long RtlFindClearBitsAndSet64(void *a, unsigned long long b, unsigned long long c) { (void)a; (void)b; (void)c; return ~0ULL; }
+unsigned long long RtlFindSetBits64(void *a, unsigned long long b, unsigned long long c) { (void)a; (void)b; (void)c; return ~0ULL; }
+unsigned long long RtlGetEnabledExtendedFeatures(unsigned long long a) { (void)a; return 0; }
+void RtlInitializeBitMap64(void *a, unsigned long long *b, unsigned long long c) { (void)a; (void)b; (void)c; }
+void RtlIntersectBitMaps64(void *a, void *b) { (void)a; (void)b; }
+void *RtlLookupFunctionEntry(unsigned long long a, unsigned long long *b, void *c) { (void)a; (void)b; (void)c; return 0; }
+unsigned long long RtlNumberOfSetBitsInRange64(void *a, unsigned long long b, unsigned long long c) { (void)a; (void)b; (void)c; return 0; }
+void RtlRestoreContext(void *a, void *b) { (void)a; (void)b; }
+void RtlSetBit64(void *a, unsigned long long b) { (void)a; (void)b; }
+unsigned char RtlTestBit64(void *a, unsigned long long b) { (void)a; (void)b; return 0; }
+void RtlUnwind(void *a, void *b, void *c, void *d) { (void)a; (void)b; (void)c; (void)d; }
+void RtlUnwindEx(void *a, void *b, void *c, void *d, void *e, void *f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; }
+void *RtlVirtualUnwind(unsigned int a, unsigned long long b, unsigned long long c, void *d, void *e, void **f, unsigned long long *g, void *h) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; return 0; }
+long RtlVirtualUnwind2(unsigned int a, unsigned long long b, unsigned long long c, void *d, void *e, void *f, void **g, unsigned long long *h, void *i, unsigned long long *j, unsigned long long *k, void *l, unsigned int m) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; (void)j; (void)k; (void)l; (void)m; return (long)0xC0000002L; }
+int __C_specific_handler(void *a, void *b, void *c, void *d) { (void)a; (void)b; (void)c; (void)d; return 1; }
+void _local_unwind(void *a, void *b) { (void)a; (void)b; }
+int _setjmpex(void *a, void *b) { (void)a; (void)b; return 0; }
+void longjmp(void *a, int b) { (void)a; (void)b; for (;;) {} }
+#endif

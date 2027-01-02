@@ -248,6 +248,24 @@ typedef struct __JUMP_BUFFER {
     unsigned long Type;
 } _JUMP_BUFFER;
 
+#elif defined(_M_ALPHA64)
+
+#define _JBLEN 24
+#define _JBTYPE double
+
+  typedef struct __JUMP_BUFFER {
+    unsigned __int64 Fp, Pc, Seb;
+    unsigned long Type, Type_Fill;
+    double FltF2, FltF3, FltF4, FltF5, FltF6, FltF7, FltF8, FltF9;
+    double IntS0, IntS1, IntS2, IntS3, IntS4, IntS5, IntS6;
+    double IntSp, Fir;
+    double Fill[3];
+  } _JUMP_BUFFER;
+
+#if defined(__GNUC__)
+  int __MINGW_NOTHROW __cdecl _setjmp(_JBTYPE _Buf[_JBLEN]) __attribute__((returns_twice));
+#endif
+
 #else
 
 #error Define Setjmp for this architecture!

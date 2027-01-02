@@ -130,6 +130,9 @@ $include(arm64/mm.h)
 #elif defined(_M_RISCV64)
 $include(riscv64/ke.h)
 $include(riscv64/mm.h)
+#elif defined(_M_ALPHA64)
+$include(alpha/ke.h)
+$include(alpha/mm.h)
 #else
 #error Unknown Architecture
 #endif

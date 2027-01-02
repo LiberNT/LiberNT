@@ -249,7 +249,11 @@ KeInitThread(
 
     Thread->InitialStack = KernelStack;
     Thread->StackBase = KernelStack;
+#ifdef _M_ALPHA
+    Thread->StackLimit = (ULONG_PTR)KernelStack - KERNEL_LARGE_STACK_SIZE;
+#else
     Thread->StackLimit = (ULONG_PTR)KernelStack - KERNEL_STACK_SIZE;
+#endif
     Thread->KernelStack = KernelStack;
 
     Thread->Priority = (SCHAR)Process->BasePriority;

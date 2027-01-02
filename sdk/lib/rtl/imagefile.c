@@ -234,6 +234,28 @@ LdrProcessRelocationBlockLongLong(
                 *(UNALIGNED ULONGLONG *)Fixup += Delta;
                 break;
 
+#ifndef IMAGE_REL_BASED_HIGH3ADJ
+#define IMAGE_REL_BASED_HIGH3ADJ 11
+#endif
+            case IMAGE_REL_BASED_HIGH3ADJ:
+            {
+                LONGLONG Temp;
+                if (Remaining < 3)
+                    return NULL;
+                TypeOffset++;
+                Remaining--;
+                Temp = (LONGLONG)(SHORT)*TypeOffset;
+                TypeOffset++;
+                Remaining--;
+                Temp += ((LONGLONG)(SHORT)*TypeOffset << 16);
+                Temp += ((LONGLONG)(SHORT)*(UNALIGNED USHORT *)Fixup << 32);
+                Temp += Delta;
+                Temp += 0x8000LL;
+                Temp += 0x80000000LL;
+                *(UNALIGNED USHORT *)Fixup = (USHORT)((ULONGLONG)Temp >> 32);
+                break;
+            }
+
             default:
                 return NULL;
         }
@@ -252,6 +274,7 @@ RtlpFixupWidth(
         case IMAGE_REL_BASED_HIGH:
         case IMAGE_REL_BASED_LOW:
         case IMAGE_REL_BASED_HIGHADJ:
+        case IMAGE_REL_BASED_HIGH3ADJ:
             return sizeof(USHORT);
 
         case IMAGE_REL_BASED_HIGHLOW:
