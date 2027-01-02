@@ -586,6 +586,34 @@ share: the USER handle table, object references and the thread lock chain.
   are sent to dxgkrnl under that lock, a published frame is shown outside
   it and the state checked again afterwards. Not written yet: the direct display of a window on a
   monitor another display mirrors.
+- `HWND_TOP`, a new window and a shown one go where `W32kTopPlace` in `window.c`
+  says. It is the thread of the window that counts, not the caller: a window of
+  the foreground queue goes above all that are not topmost, and so does one of a
+  thread that may still take the foreground (`W32kHoldsForegroundRight`). That
+  right ends with the activation it was for, or with the first visible window
+  with `WS_EX_NOACTIVATE`. Any other goes above the highest visible window of its
+  own thread that is not topmost, and stays if it is that one or above it; a
+  thread without one has its window below the last visible window of the
+  foreground queue. A program in the background so never covers the window in use.
+- A thread that was given the foreground has it from then on, before it handles
+  the activation and while its hooks and windows are told of it (`Activating`).
+  A window that is active in its thread already gets `WM_NCACTIVATE` and goes to
+  the top then, whichever thread brought it back. A window shown meanwhile takes
+  the foreground only with the right of its thread.
+- A move or show that activates a window of another input queue uses the rights
+  of the caller: the window comes to the foreground if the caller may set it, and
+  does not become active at all otherwise (`W32kActivateShownWindow`). Only a
+  minimized window that another thread restores is then activated by its own
+  thread (`W32kActivateRestoredWindow`).
+- A `WS_EX_NOACTIVATE` window is activated like any other among the windows of
+  its queue. It does not take the foreground from another queue, and its thread
+  loses the right to.
+- Restoring a window in the background does not take the foreground, unless it is
+  the only window of its thread on the screen (`W32kMayReturnToForeground`).
+- Minimizing a window that is not the active one activates the window that was
+  active before the active one (`PreviousActive`), in the background too. Tool
+  windows and windows that are hidden, minimized or disabled are not taken, and
+  no other window takes their place.
 - Right to take the foreground (`W32kMaySetForeground` in `focus.c`): the
   sender of the last keyboard or mouse input has it until anybody else sends
   input, and so has the process whose window got the last key. `SetCursorPos`
@@ -600,7 +628,8 @@ share: the USER handle table, object references and the thread lock chain.
 - The thread that switches to another desktop gets the thread's right described
   next, and input for other processes leaves that one alone.
 - A thread whose foreground window is destroyed or hidden keeps a right for its
-  next activation (`ForegroundRight`). `SetFocus` uses it up, while activating
+  next activation (`ForegroundRight`), unless another window of the thread takes
+  the foreground over. `SetFocus` uses it up, while activating
   a window that is not visible keeps it. A hidden foreground window that is
   destroyed leaves no right.
 - The foreground belongs to the desktop that is shown: a window of another

@@ -11,6 +11,9 @@ extern void func_DelegateInput(void);
 extern void func_FrameChangeUpdateRegion(void);
 extern void func_FrameworkExports(void);
 extern void func_UserExports(void);
+extern void func_BackgroundRestore(void);
+extern void func_BackgroundOrder(void);
+extern void func_LateActivation(void);
 extern void func_LayeredHitTest(void);
 extern void func_LayeredNoAttributes(void);
 extern void func_LayeredWindowAlpha(void);
@@ -421,6 +424,9 @@ const struct test winetest_testlist[] =
     { "FrameChangeUpdateRegion", func_FrameChangeUpdateRegion },
     { "FrameworkExports", func_FrameworkExports },
     { "UserExports", func_UserExports },
+    { "BackgroundRestore", func_BackgroundRestore },
+    { "BackgroundOrder", func_BackgroundOrder },
+    { "LateActivation", func_LateActivation },
     { "LayeredHitTest", func_LayeredHitTest },
     { "LayeredNoAttributes", func_LayeredNoAttributes },
     { "LayeredWindowAlpha", func_LayeredWindowAlpha },

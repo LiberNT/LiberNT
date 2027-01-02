@@ -383,6 +383,8 @@ typedef struct _W32K_INPUT_QUEUE
     BOOLEAN FocusEmptied;
     /* The window an activation from another queue is on its way to */
     HWND Activating;
+    /* The window that was active before the active one, or before the queue lost its active window */
+    HWND PreviousActive;
     W32K_CARET Caret;
     LIST_ENTRY Messages;
     UCHAR KeyState[256];

@@ -901,7 +901,8 @@ W32kPrepareClick(
     ASSERT(W32kIsUserLockedExclusive());
 
     /* A window that became active in the background comes forward without a WM_MOUSEACTIVATE */
-    if (Active != NULL && W32kGetForegroundInputQueue() != Input && W32kRootWindow(Window) == Active)
+    if (Active != NULL && !(Active->ExStyle & WS_EX_NOACTIVATE) && W32kGetForegroundInputQueue() != Input &&
+        W32kRootWindow(Window) == Active)
     {
         W32kThreadLock(Active, &Lock);
         (VOID)W32kActivateForMouse(Active);
