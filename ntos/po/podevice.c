@@ -247,7 +247,10 @@ PopAskedPowerComplete(
                                   &Irp->IoStatus);
     }
 
-    if (Asked->MinorFunction != IRP_MN_WAIT_WAKE) PopEndPowerTurn(Asked);
+    if (Asked->MinorFunction == IRP_MN_WAIT_WAKE)
+        ASSERT(Asked->Turn.State == PopPowerTurnDone);
+    else
+        PopEndPowerTurn(Asked);
 
     IoFreeIrp(Irp);
 
@@ -281,9 +284,7 @@ PopDeliverAskedPower(
     Stack = IoGetNextIrpStackLocation(Irp);
     ASSERT(Stack->MajorFunction == IRP_MJ_POWER);
     ASSERT(Stack->MinorFunction == Asked->MinorFunction);
-    ASSERT(Stack->MinorFunction == IRP_MN_QUERY_POWER ||
-           Stack->MinorFunction == IRP_MN_SET_POWER ||
-           Stack->MinorFunction == IRP_MN_WAIT_WAKE);
+    ASSERT(Stack->MinorFunction == IRP_MN_QUERY_POWER || Stack->MinorFunction == IRP_MN_SET_POWER);
 
     KeAcquireSpinLock(&PopPowerTurnLock, &OldIrql);
 
@@ -299,10 +300,6 @@ PopDeliverAskedPower(
     IoCallDriver(Top, Irp);
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-
-    /* A device waits for its wake signal while its power changes */
-    /* FIXME: A wait-wake request still waits for a change that was asked for before it */
-    if (Asked->MinorFunction == IRP_MN_WAIT_WAKE) PopEndPowerTurn(Asked);
 
     PopReleaseAskedPower(Asked);
 }
@@ -454,6 +451,16 @@ PoRequestPowerIrp(
     }
 
     if (IrpOut != NULL) *IrpOut = Irp;
+
+    /* A device waits for its wake signal while its power changes, and a driver may hold that change until the wake is
+     * armed, so the request takes no turn and goes to the stack from here */
+    if (MinorFunction == IRP_MN_WAIT_WAKE)
+    {
+        Asked->Turn.State = PopPowerTurnDone;
+        IoCallDriver(Top, Irp);
+        PopReleaseAskedPower(Asked);
+        return STATUS_PENDING;
+    }
 
     ExInitializeWorkItem(&Asked->WorkItem, PopDeliverAskedPower, Asked);
     Asked->Turn.DeviceObject = Top;
