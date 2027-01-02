@@ -394,6 +394,10 @@ HalpGetPCIData(
 
 ULONG
 NTAPI
+HalpSetPciBusData(PBUS_HANDLER Bus, ULONG Slot, PVOID Buffer, ULONG Offset, ULONG Length);
+
+ULONG
+NTAPI
 HalpSetPCIData(
     IN PBUS_HANDLER BusHandler,
     IN PBUS_HANDLER RootBusHandler,

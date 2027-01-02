@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Check paging retries and the state left by empty synchronous writes
+ * PURPOSE:     Check paging retries, user buffers and the state left by empty synchronous writes
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -19,7 +19,9 @@ static FileRecordHeader Header;
 static Attribute AttributeData;
 static UCHAR Page[PAGE_SIZE], Data[PAGE_SIZE];
 static ULONG Transfers, Depth, Refreshes, SizeWrites;
-static BOOLEAN Gate, DismountOnAcquire;
+static BOOLEAN Gate, DismountOnAcquire, UserRead;
+static UCHAR Mapping[PAGE_SIZE];
+static KPROCESSOR_MODE LockMode;
 
 VOID NTAPI KeEnterCriticalRegion(VOID) { Depth++; }
 VOID NTAPI KeLeaveCriticalRegion(VOID) { HOST_CHECK(Depth); Depth--; }
@@ -68,8 +70,33 @@ NTSTATUS NTAPI FsRtlCheckOplock(POPLOCK Oplock, PIRP Irp, PVOID Context,
 }
 BOOLEAN NTAPI FsRtlCheckLockForWriteAccess(PFILE_LOCK Lock, PIRP Irp) { return TRUE; }
 
+BOOLEAN NTAPI FsRtlCheckLockForReadAccess(PFILE_LOCK Lock, PIRP Irp) { return TRUE; }
+
+VOID NTAPI MmProbeAndLockPages(PMDL Mdl, KPROCESSOR_MODE AccessMode, LOCK_OPERATION Operation)
+{
+    HOST_CHECK(!UserRead || Operation == IoWriteAccess);
+    LockMode = AccessMode;
+    Mdl->MdlFlags |= MDL_PAGES_LOCKED;
+}
+
+PVOID NTAPI MmMapLockedPagesSpecifyCache(PMDL Mdl, KPROCESSOR_MODE AccessMode, MEMORY_CACHING_TYPE CacheType,
+                                         PVOID RequestedAddress, ULONG BugCheckOnFailure, ULONG Priority)
+{
+    Mdl->MappedSystemVa = UserRead ? Mapping : MmGetMdlVirtualAddress(Mdl);
+    Mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
+    return Mdl->MappedSystemVa;
+}
+
 static VOID CheckTransfer(PUCHAR Buffer, ULONG Length)
 {
+    if (UserRead)
+    {
+        HOST_CHECK(ExIsResourceAcquiredSharedLite(&Stream.MainResource));
+        HOST_CHECK(Buffer == Mapping);
+        HOST_CHECK(Length == sizeof(Page));
+        Transfers++;
+        return;
+    }
     HOST_CHECK(Gate);
     HOST_CHECK(ExIsResourceAcquiredSharedLite(&Stream.PagingIoResource));
     HOST_CHECK(Buffer != Page);
@@ -183,6 +210,51 @@ static VOID Transfer(BOOLEAN Write, BOOLEAN Fail)
     IoFreeIrp(Irp);
 }
 
+static VOID ReadToUserBuffer(AttributeType Type, BOOLEAN Fail)
+{
+    PIRP Irp = HostAllocateIrp(1);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    ULONG Completed = HostCompletedIrps;
+    NTSTATUS Status;
+
+    Transfers = 0;
+    LockMode = KernelMode;
+    RtlZeroMemory(Page, sizeof(Page));
+    RtlZeroMemory(Mapping, sizeof(Mapping));
+    RtlFillMemory(Data, sizeof(Data), 0x3c);
+    Stack->FileObject = &Object;
+    Stack->MajorFunction = IRP_MJ_READ;
+    Stack->Parameters.Read.Length = sizeof(Page);
+    Irp->RequestorMode = UserMode;
+    Irp->UserBuffer = Page;
+    File.RequestedType = Type;
+    UserRead = TRUE;
+    HostPoolFailAfter = Fail ? 0 : -1;
+    Status = NtfsFsdRead(&Device, Irp);
+    HostPoolFailAfter = -1;
+    HOST_CHECK(Status == (Fail ? STATUS_INSUFFICIENT_RESOURCES : STATUS_SUCCESS));
+    HOST_CHECK(Irp->IoStatus.Status == Status);
+    HOST_CHECK(Irp->IoStatus.Information == (Fail ? 0 : sizeof(Page)));
+    HOST_CHECK(HostCompletedIrps == Completed + 1);
+    HOST_CHECK(Transfers == !Fail);
+    HOST_CHECK(Page[0] == 0);
+    HOST_CHECK(Mapping[0] == (Fail ? 0 : 0x3c));
+    HOST_CHECK(Fail || LockMode == UserMode);
+    HOST_CHECK(Fail == !Irp->MdlAddress);
+    HOST_CHECK(!Depth && !Gate);
+    HOST_CHECK(!ExIsResourceAcquiredSharedLite(&Stream.MainResource));
+    HOST_CHECK(!ExIsResourceAcquiredSharedLite(&Volume.MetadataResource));
+    UserRead = FALSE;
+    File.RequestedType = TypeData;
+    if (Irp->MdlAddress)
+    {
+        MmUnlockPages(Irp->MdlAddress);
+        IoFreeMdl(Irp->MdlAddress);
+        Irp->MdlAddress = NULL;
+    }
+    IoFreeIrp(Irp);
+}
+
 static VOID CheckSizeOnCleanup(BOOLEAN Dismounted, BOOLEAN DuringAcquire)
 {
     NTSTATUS Status;
@@ -251,6 +323,9 @@ int main(void)
     EmptyWrite(1, FILE_READ_DATA, FALSE, STATUS_ACCESS_DENIED);
     EmptyWrite(8, FILE_WRITE_DATA, TRUE, STATUS_SUCCESS);
     EmptyWrite(12, FILE_WRITE_DATA, TRUE, STATUS_SUCCESS);
+    ReadToUserBuffer(TypeBitmap, FALSE);
+    ReadToUserBuffer(TypeIndexAllocation, FALSE);
+    ReadToUserBuffer(TypeBitmap, TRUE);
     CheckSizeOnCleanup(FALSE, FALSE);
     CheckSizeOnCleanup(TRUE, FALSE);
     CheckSizeOnCleanup(FALSE, TRUE);

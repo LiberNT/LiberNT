@@ -44,6 +44,13 @@ FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreNeedsRebuildLocked(_In_ volatile const LO
     return *Generation != RebuiltGeneration;
 }
 
+/* A monitor is announced once the rebuild of its connection is over: whoever hears of it finds its modes */
+FORCEINLINE BOOLEAN DxgkHotPlugWorkCoreAwaitsRebuildLocked(_In_ BOOLEAN Connected, _In_ ULONG64 ConnectSequence, _In_ LONG64 RebuiltGeneration)
+{
+    ASSERT(RebuiltGeneration >= 0);
+    return Connected && ConnectSequence > (ULONG64)RebuiltGeneration;
+}
+
 FORCEINLINE LONG64 DxgkHotPlugWorkCoreBeginEnumerationEpochLocked(_Inout_ volatile LONG64 *Epoch, _Inout_ volatile LONG *Enumerated)
 {
     LONG64 NextEpoch = InterlockedIncrement64(Epoch);

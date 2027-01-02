@@ -23,6 +23,7 @@
 #include "gpucomp.h"
 #include "windowshape.h"
 #include "gpupointer.h"
+#include "gpumoves.h"
 #include "gpuretry.h"
 #include "presenttrace.h"
 #include "settings.h"
@@ -30,7 +31,6 @@
 #include "visualtree.h"
 #include "viewprune.h"
 
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...);
 #include "flipobserve.h"
 static void DwmLog(const char *s) { DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", s); }
@@ -119,7 +119,7 @@ DwmGetSurfaceView(const DWM_WIN *w)
     req.SurfaceId = w->SurfaceId;
     req.Generation = w->Generation;
     req.hSection = NULL;
-    if ((LONG)NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_OPENSURFACE) < 0 ||
+    if ((LONG)DwmKmOpenSurface((DWORD_PTR)&req) < 0 ||
         req.hSection == NULL)
         return NULL;
 
@@ -604,6 +604,7 @@ DwmUnionDamage(LONG *Left, LONG *Top, LONG *Right, LONG *Bottom,
 }
 
 static DWM_POINTER g_pointer;
+static DWM_PLACES g_places;
 
 static VOID
 DwmCreateSessionShutdownEvent(VOID)
@@ -623,10 +624,10 @@ DwmPointerSelectPath(HDC hdcScreen)
 {
     LONG Hardware = 1;
 
-    if (!DwmPointerDeviceChanged(&g_pointer, DwmGpuComposeSupportsPointer()))
-        return;
-    g_pointer.Composed =
-        ExtEscape(hdcScreen, CDD_ESCAPE_HW_POINTER, 0, NULL, sizeof(Hardware), (LPSTR)&Hardware) > 0 && !Hardware;
+    if (DwmPointerDeviceChanged(&g_pointer, DwmGpuComposeSupportsPointer()))
+        g_pointer.NoHardware =
+            ExtEscape(hdcScreen, CDD_ESCAPE_HW_POINTER, 0, NULL, sizeof(Hardware), (LPSTR)&Hardware) > 0 && !Hardware;
+    g_pointer.Composed = DwmPointerComposed(&g_pointer);
 }
 
 static BOOL
@@ -721,8 +722,13 @@ DwmPointerUpdate(HDC hdcScreen, const DWM_FRAME_HEADER *Frame)
     BOOL ImageChanged = DwmPointerImageChanged(&g_pointer, Frame->PointerHandle, Frame->PointerStep,
                                                DwmGpuComposeHasPointerImage());
 
+    g_pointer.Software = Frame->PointerSoftware != 0;
     if (!g_pointer.Composed)
-        return FALSE;
+    {
+        /* A pointer the compositor stopped drawing is erased by one more frame */
+        SetRectEmpty(&g_pointer.Rect);
+        return !IsRectEmpty(&g_pointer.Drawn);
+    }
     if (ImageChanged)
     {
         g_pointer.Handle = Frame->PointerHandle;
@@ -1113,6 +1119,114 @@ DwmCreateSettingsWindow(void *Context)
     return DwmSettingsCreateWindow(GetModuleHandleW(NULL), (DWM_SETTINGS *)Context);
 }
 
+/* A window the copy for screen reads leaves out: its region is empty */
+static BOOL
+DwmLeftOut(const DWM_WIN *Window)
+{
+    return (Window->LayerFlags & (DWM_WINDOW_CAPTURE_EXCLUDED | DWM_WINDOW_SHAPED)) ==
+               (DWM_WINDOW_CAPTURE_EXCLUDED | DWM_WINDOW_SHAPED) && Window->ShapeRectCount == 0;
+}
+
+static BOOL
+DwmComposeWindows(PDWM_WIN wins, ULONG Count, const RECTL *BlurRects, ULONG BlurRectCount, BOOL *gpuStale, BOOL *LeftOut)
+{
+    BOOL gpuFrame = TRUE;
+    ULONG i;
+
+    for (i = 0; gpuFrame && i < Count; i++)
+    {
+        const BYTE *gpix = NULL;
+
+        if (DwmLeftOut(&wins[i]))
+            continue;
+        if (DwmGpuComposeNeedsSurfacePixels(&wins[i]))
+        {
+            gpix = DwmGetSurfaceView(&wins[i]);
+            if (gpix == NULL)
+            {
+                *gpuStale = TRUE;
+                gpuFrame = FALSE;
+                break;
+            }
+        }
+        DwmGpuComposePrepareWindow(&wins[i], i);
+        if (wins[i].BlurRectBase > BlurRectCount ||
+            wins[i].BlurRectCount > BlurRectCount - wins[i].BlurRectBase)
+        {
+            gpuFrame = FALSE;
+            break;
+        }
+        {
+            const RECTL *blurRects = wins[i].BlurRectCount != 0 ?
+                &BlurRects[wins[i].BlurRectBase] : NULL;
+            ULONG blurRadius = DwmBlurRadius();
+
+            if (wins[i].AnimFlags != 0)
+            {
+                if (!DwmComposeWindowShadow(g_W, g_H, &wins[i]) ||
+                    !DwmGpuComposeAnimatedWindow(&wins[i], gpix, g_originX, g_originY))
+                {
+                    gpuFrame = FALSE;
+                }
+            }
+            else if (!DwmGpuComposeCaptureBackdrop(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
+                     !DwmComposeWindowShadow(g_W, g_H, &wins[i]) ||
+                     !DwmGpuComposeBlurWindow(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
+                     !DwmGpuFrameOutline(&wins[i]) ||
+                     !DwmGpuComposeWindow(&wins[i], gpix, g_originX, g_originY) ||
+                     !DwmGpuComposeWindowExtendedButtons(&wins[i], g_originX, g_originY) ||
+                     !DwmGpuComposeVisualTree(&wins[i], FALSE, g_originX, g_originY) ||
+                     !DwmGpuComposeVisualTree(&wins[i], TRUE, g_originX, g_originY) ||
+                     !DwmGpuComposeWindowChrome(&wins[i], g_originX, g_originY))
+            {
+                gpuFrame = FALSE;
+            }
+            else
+            {
+                DwmGpuComposeCommitStableWindow(&wins[i]);
+            }
+            if (!gpuFrame && DwmGpuComposeWindowFailure() == DWM_WINDOW_LEFT_OUT)
+            {
+                *LeftOut = TRUE;
+                gpuFrame = TRUE;
+            }
+        }
+    }
+    return gpuFrame;
+}
+
+/* Adds a screen rectangle. Without room the last part grows. */
+static void
+DwmAddDamage(RECT *Damage, ULONG *Count, ULONG Capacity, RECT Area)
+{
+    assert(Capacity >= 1);
+    assert(*Count <= Capacity);
+    OffsetRect(&Area, -g_originX, -g_originY);
+    if (*Count < Capacity)
+        Damage[(*Count)++] = Area;
+    else
+        UnionRect(&Damage[Capacity - 1], &Damage[Capacity - 1], &Area);
+}
+
+/* What a window can cover on the screen, its shadow and an animation included */
+static RECT
+DwmWindowCover(const DWM_WIN *Window)
+{
+    RECT Area = {Window->x, Window->y, Window->x + Window->cx, Window->y + Window->cy};
+
+    if (Window->AnimFlags != 0)
+    {
+        RECT Animated = {Window->AnimX, Window->AnimY, Window->AnimX + Window->AnimCx, Window->AnimY + Window->AnimCy};
+
+        UnionRect(&Area, &Area, &Animated);
+    }
+    Area.left -= g_shadowMarginLeft;
+    Area.top -= g_shadowMarginTop;
+    Area.right += g_shadowMarginRight;
+    Area.bottom += g_shadowMarginBottom;
+    return Area;
+}
+
 static void
 DwmComposeLoop(HANDLE hStopEvent)
 {
@@ -1137,6 +1251,8 @@ DwmComposeLoop(HANDLE hStopEvent)
     ULONG screenRead = 0;
     ULONG screenCaptureProbes = 0;
     LONG screenMirrorNeeded = 0;
+    ULONG captureStamp = 0;
+    ULONG leftOutFrames = 0;
     BOOL screenMirrorPrimed = FALSE;
     BOOL gpuDeferred = FALSE;
     BOOL occludedService = FALSE;
@@ -1191,7 +1307,7 @@ DwmComposeLoop(HANDLE hStopEvent)
 
     RtlZeroMemory(&att, sizeof(att));
     att.Attach = 1;
-    if ((LONG)NtUserCallOneParam((DWORD_PTR)&att, DWM_ROUTINE_ATTACH) < 0)
+    if ((LONG)DwmKmAttach((DWORD_PTR)&att) < 0)
     {
         DwmLog("DWM: attach refused\n");
         ReleaseDC(NULL, hdcScreen);
@@ -1211,7 +1327,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         DwmLog("DWM: composition connection creation failed\n");
         RtlZeroMemory(&att, sizeof(att));
         att.Attach = 0;
-        (void)NtUserCallOneParam((DWORD_PTR)&att, DWM_ROUTINE_ATTACH);
+        (void)DwmKmAttach((DWORD_PTR)&att);
         CloseHandle(hWake);
         ReleaseDC(NULL, hdcScreen);
         return;
@@ -1312,7 +1428,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             gpuLastOutputCheck = GetTickCount();
             if (Output == DWM_GPU_DEFERRED)
             {
-                NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
+                DwmKmPresented(DWM_PRESENTED_OCCLUDED);
                 continue;
             }
             gpuDeferred = FALSE;
@@ -1398,12 +1514,13 @@ DwmComposeLoop(HANDLE hStopEvent)
             ExtEscape(hdcScreen, CDD_ESCAPE_MIRROR_NEEDED, 0, NULL,
                       sizeof(screenMirrorNeeded), (LPSTR)&screenMirrorNeeded);
         }
-        hdr->ScreenMirror = g_pointer.GpuActive && screenMirrorNeeded != 0;
+        hdr->ScreenMirror = !g_pointer.GpuActive ? 0 :
+                            DWM_MIRROR_POSSIBLE | (screenMirrorNeeded != 0 ? DWM_MIRROR_NEEDED : 0);
         hdr->ScreenReadServed = screenRead;
 
         DwmStatCounter(&statFetchStart);
         FetchTrace = DptBegin(&g_DwmPresentTrace, DPT_FETCH);
-        st = (LONG)NtUserCallOneParam((DWORD_PTR)g_buf, DWM_ROUTINE_GETFRAME);
+        st = (LONG)DwmKmGetFrame((DWORD_PTR)g_buf);
         DptEnd(&g_DwmPresentTrace, FetchTrace, st >= 0, 0);
         DwmStatCounter(&statFetchEnd);
         g_frameFetchTicks = (ULONGLONG)(statFetchEnd.QuadPart - statFetchStart.QuadPart);
@@ -1426,8 +1543,9 @@ DwmComposeLoop(HANDLE hStopEvent)
             screenRead = hdr->ScreenReadRequest;
             if (screenRead != 0)
             {
-                if (DwmGpuComposeIsActive())
-                    DwmGpuComposeMirror(hdcScreen, screenRead);
+                /* The canvas shows the windows excluded from capture; the last copy does not */
+                if (DwmGpuComposeIsActive() && captureStamp == 0)
+                    DwmGpuComposeMirror(hdcScreen, screenRead, 0);
                 continue;
             }
             if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE, hdr->IdleRetryMs, QS_ALLINPUT) ==
@@ -1474,7 +1592,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 if (wins[i].WindowHandle == hdr->ChromeWindow)
                     break;
             if (!DwmGpuComposeReadChrome(i < hdr->Count ? &wins[i] : NULL, hdr->ChromeRequest, hdr->ChromeContent,
-                                         g_originX, g_originY))
+                                         g_originX, g_originY, DwmGetSurfaceView))
                 forceFull = TRUE;
         }
         DwmGhostIntake(hdr);
@@ -1575,6 +1693,7 @@ DwmComposeLoop(HANDLE hStopEvent)
 
         pointerChanged = DwmPointerUpdate(hdcScreen, hdr);
         screenRead = hdr->ScreenReadRequest;
+        captureStamp = hdr->CaptureStamp;
         if (occludedService)
         {
             BOOL newDxFrame = DwmHasNewDxFrame(wins, hdr->Count);
@@ -1591,7 +1710,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                         DwmDxAcknowledgeSurface(&wins[i]);
                     DwmDxIdleFrames(NULL, 0);
                     DwmVisualTreeAcknowledge(dcompBatchSeq);
-                    NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
+                    DwmKmPresented(DWM_PRESENTED_OCCLUDED);
                     continue;
                 }
                 if (sinceCompose < DWM_OCCLUDED_FRAME_MS)
@@ -1776,7 +1895,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                                        (LONGLONG)hdr->ContentB - g_originY);
                     }
                 }
-                if (g_pointer.Composed)
+                if (g_pointer.Composed || !IsRectEmpty(&g_pointer.Drawn))
                 {
                     DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
                                    ARRAYSIZE(damageParts), &damageOverflow,
@@ -1813,12 +1932,15 @@ DwmComposeLoop(HANDLE hStopEvent)
                 DPT_SCOPE FrameTrace;
                 DPT_SCOPE AckTrace;
                 ULONGLONG TraceDrawStart = 0, TraceDrawEnd = 0, TracePresentEnd = 0;
-                BOOL gpuFrame, gpuStale = FALSE;
+                BOOL gpuFrame = TRUE, gpuStale = FALSE, leftOut = FALSE;
+                const RECTL *blurRectArray = (const RECTL *)(g_buf + hdr->BlurRectArrayBase);
                 DWM_GPU_RESULT gpuResult;
                 RECT gpuDamage[ARRAYSIZE(damageParts)] = {{pl, pt, pr, pb}};
                 ULONG gpuDamageCount = 1;
                 RECT gpuShadowMargins = {g_shadowMarginLeft, g_shadowMarginTop,
                                          g_shadowMarginRight, g_shadowMarginBottom};
+                RECT canvas = {g_originX, g_originY, g_originX + g_W, g_originY + g_H};
+                DWM_MOVE move = {0};
 
                 if (backdropStale)
                 {
@@ -1853,13 +1975,44 @@ DwmComposeLoop(HANDLE hStopEvent)
                     memcpy(gpuDamage, damageParts, damagePartCount * sizeof(damageParts[0]));
                     gpuDamageCount = damagePartCount;
                 }
-                DwmGpuComposeScene(wins, hdr->Count,
-                                   (const RECTL *)(g_buf + hdr->BlurRectArrayBase),
+                if (captureStamp != 0 && (screenRead != 0 || (screenMirrorNeeded != 0 && !screenMirrorPrimed)))
+                {
+                    static DWM_WIN captureWins[DWM_MAX_WINDOWS];
+                    RECT excluded[ARRAYSIZE(gpuDamage)];
+                    ULONG excludedCount = 0;
+
+                    memcpy(captureWins, wins, hdr->Count * sizeof(wins[0]));
+                    for (i = 0; i < hdr->Count; ++i)
+                    {
+                        if (!(wins[i].LayerFlags & DWM_WINDOW_CAPTURE_EXCLUDED))
+                            continue;
+                        captureWins[i].LayerFlags |= DWM_WINDOW_SHAPED;
+                        captureWins[i].ShapeRectCount = 0;
+                        DwmAddDamage(gpuDamage, &gpuDamageCount, ARRAYSIZE(gpuDamage), DwmWindowCover(&wins[i]));
+                        DwmAddDamage(excluded, &excludedCount, ARRAYSIZE(excluded), DwmWindowCover(&wins[i]));
+                    }
+                    DwmGpuComposeScene(captureWins, hdr->Count, blurRectArray,
+                                       hdr->BlurRectCount, g_originX, g_originY,
+                                       redrawAll, DwmBlurRadius(), &gpuShadowMargins);
+                    gpuFrame = DwmGpuComposeBegin(GetSysColor(COLOR_DESKTOP), g_backdropBits, backdropStale,
+                                                  redrawAll ? NULL : gpuDamage, gpuDamageCount, TRUE);
+                    if (gpuFrame)
+                        backdropStale = FALSE;
+                    gpuFrame = gpuFrame &&
+                               DwmComposeWindows(captureWins, hdr->Count, blurRectArray, hdr->BlurRectCount, &gpuStale, &leftOut);
+                    if (gpuFrame && DwmGpuComposeMirror(hdcScreen, screenRead, captureStamp))
+                        screenMirrorPrimed = TRUE;
+                    memcpy(gpuDamage, excluded, excludedCount * sizeof(excluded[0]));
+                    gpuDamageCount = excludedCount;
+                    if (g_pointer.Composed && g_pointer.Valid)
+                        DwmAddDamage(gpuDamage, &gpuDamageCount, ARRAYSIZE(gpuDamage), g_pointer.Rect);
+                    redrawAll = FALSE;
+                }
+                DwmGpuComposeScene(wins, hdr->Count, blurRectArray,
                                    hdr->BlurRectCount, g_originX, g_originY,
                                    redrawAll, DwmBlurRadius(), &gpuShadowMargins);
-                gpuFrame = DwmGpuComposeBegin(GetSysColor(COLOR_DESKTOP),
-                                              g_backdropBits, backdropStale,
-                                              redrawAll ? NULL : gpuDamage, gpuDamageCount);
+                gpuFrame = gpuFrame && DwmGpuComposeBegin(GetSysColor(COLOR_DESKTOP), g_backdropBits, backdropStale,
+                                                          redrawAll ? NULL : gpuDamage, gpuDamageCount, FALSE);
                 if (gpuFrame)
                     backdropStale = FALSE;
 
@@ -1868,62 +2021,11 @@ DwmComposeLoop(HANDLE hStopEvent)
                     TraceDrawStart = DptNow();
 
                 DwmStatThreadTime(&statDrawCpuStart);
-                for (i = 0; gpuFrame && i < hdr->Count; i++)
+                gpuFrame = gpuFrame && DwmComposeWindows(wins, hdr->Count, blurRectArray, hdr->BlurRectCount, &gpuStale, &leftOut);
+
+                if (gpuFrame && captureStamp == 0 && (screenRead != 0 || (screenMirrorNeeded != 0 && !screenMirrorPrimed)))
                 {
-                    const BYTE *gpix = NULL;
-
-                    if (DwmGpuComposeNeedsSurfacePixels(&wins[i]))
-                    {
-                        gpix = DwmGetSurfaceView(&wins[i]);
-                        if (gpix == NULL)
-                        {
-                            gpuStale = TRUE;
-                            gpuFrame = FALSE;
-                            break;
-                        }
-                    }
-                    DwmGpuComposePrepareWindow(&wins[i], i);
-                    if (wins[i].BlurRectBase > hdr->BlurRectCount ||
-                        wins[i].BlurRectCount > hdr->BlurRectCount - wins[i].BlurRectBase)
-                    {
-                        gpuFrame = FALSE;
-                        break;
-                    }
-                    {
-                        const RECTL *blurRects = wins[i].BlurRectCount != 0 ?
-                            &((const RECTL *)(g_buf + hdr->BlurRectArrayBase))[wins[i].BlurRectBase] : NULL;
-                        ULONG blurRadius = DwmBlurRadius();
-
-                        if (wins[i].AnimFlags != 0)
-                        {
-                            if (!DwmComposeWindowShadow(g_W, g_H, &wins[i]) ||
-                                !DwmGpuComposeAnimatedWindow(&wins[i], gpix, g_originX, g_originY))
-                            {
-                                gpuFrame = FALSE;
-                            }
-                        }
-                        else if (!DwmGpuComposeCaptureBackdrop(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
-                                 !DwmComposeWindowShadow(g_W, g_H, &wins[i]) ||
-                                 !DwmGpuComposeBlurWindow(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
-                                 !DwmGpuFrameOutline(&wins[i]) ||
-                                 !DwmGpuComposeWindow(&wins[i], gpix, g_originX, g_originY) ||
-                                 !DwmGpuComposeWindowExtendedButtons(&wins[i], g_originX, g_originY) ||
-                                 !DwmGpuComposeVisualTree(&wins[i], FALSE, g_originX, g_originY) ||
-                                 !DwmGpuComposeVisualTree(&wins[i], TRUE, g_originX, g_originY) ||
-                                 !DwmGpuComposeWindowChrome(&wins[i], g_originX, g_originY))
-                        {
-                            gpuFrame = FALSE;
-                        }
-                        else
-                        {
-                            DwmGpuComposeCommitStableWindow(&wins[i]);
-                        }
-                    }
-                }
-
-                if (gpuFrame && (screenRead != 0 || (screenMirrorNeeded != 0 && !screenMirrorPrimed)))
-                {
-                    if (DwmGpuComposeMirror(hdcScreen, screenRead))
+                    if (DwmGpuComposeMirror(hdcScreen, screenRead, 0))
                         screenMirrorPrimed = TRUE;
                 }
                 if (gpuFrame && g_pointer.Composed && g_pointer.Valid)
@@ -1933,6 +2035,17 @@ DwmComposeLoop(HANDLE hStopEvent)
                     OffsetRect(&PointerRect, -g_originX, -g_originY);
                     gpuFrame = DwmGpuComposePointer(&PointerRect);
                 }
+                if (gpuFrame && !leftOut && !dcompAnimating && !dcompChanged && !fading &&
+                    DwmFindMove(&g_places, wins, hdr->Count, &gpuShadowMargins, &canvas, &g_pointer, &move))
+                {
+                    OffsetRect(&move.Rect, -g_originX, -g_originY);
+                    DwmGpuComposeMoved(&move.Rect, move.Offset);
+                }
+                else
+                {
+                    DwmGpuComposeMoved(NULL, move.Offset);
+                }
+                g_places.Valid = FALSE;
                 g_pointer.Drawn = g_pointer.Rect;
 
                 DwmStatThreadTime(&statDrawCpuEnd);
@@ -1979,8 +2092,10 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (gpuResult == DWM_GPU_COMPLETE)
                 {
+                    if (!leftOut)
+                        DwmRecordPlaces(&g_places, wins, hdr->Count, &gpuShadowMargins, &canvas);
                     DwmObserveFlip(hdr, wins, g_pointer.Composed && hdr->PointerHandle ? &g_pointer.Rect : NULL, dcompAnimating || dcompChanged || fading);
-                    NtUserCallOneParam(DWM_PRESENTED_FRAME, DWM_ROUTINE_PRESENTED);
+                    DwmKmPresented(DWM_PRESENTED_FRAME);
                     if (screenMirrorNeeded == 0 && screenCaptureProbes < 16)
                     {
                         ++screenCaptureProbes;
@@ -2000,6 +2115,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                     if ((g_frameSeq & 255) == 0)
                         DwmSweepViews();
                     forceFull = screenMirrorNeeded != 0 && !screenMirrorPrimed;
+                    if (DwmGpuRedrawAfterLeftOut(&leftOutFrames, leftOut))
+                        forceFull = TRUE;
                     continue;
                 }
                 DptEnd(&g_DwmPresentTrace, FrameTrace, gpuResult == DWM_GPU_DEFERRED, 0);
@@ -2017,7 +2134,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     gpuLastOutputCheck = GetTickCount();
                     forceFull = TRUE;
                     DwmDxScanoutStopped();
-                    NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
+                    DwmKmPresented(DWM_PRESENTED_OCCLUDED);
                     continue;
                 }
                 DwmGpuComposeShutdown();
@@ -2066,7 +2183,7 @@ Cleanup:
     (void)NtDCompositionDestroyConnection(hConnection);
     RtlZeroMemory(&att, sizeof(att));
     att.Attach = 0;
-    (void)NtUserCallOneParam((DWORD_PTR)&att, DWM_ROUTINE_ATTACH);
+    (void)DwmKmAttach((DWORD_PTR)&att);
     CloseHandle(hWake);
     ReleaseDC(NULL, hdcScreen);
 }

@@ -35,3 +35,14 @@ add_library(mmunload_drv MODULE MmUnloadHelper.c)
 set_module_type(mmunload_drv kernelmodedriver)
 add_importlibs(mmunload_drv ntoskrnl)
 add_rostests_file(TARGET mmunload_drv)
+#
+# MmSessionView
+#
+add_library(mmsessionview_drv MODULE
+    ../kmtest_drv/kmtest_standalone.c
+    MmSessionView_drv.c)
+set_module_type(mmsessionview_drv kernelmodedriver)
+target_link_libraries(mmsessionview_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(mmsessionview_drv ntoskrnl hal)
+target_compile_definitions(mmsessionview_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET mmsessionview_drv)

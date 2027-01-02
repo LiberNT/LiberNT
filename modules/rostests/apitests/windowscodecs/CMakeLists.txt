@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     DecoderStream.c
     ImageSizes.c
+    Interpolation.c
     LargePalette.c
     testlist.c)
 

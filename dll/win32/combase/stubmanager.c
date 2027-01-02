@@ -739,7 +739,10 @@ static HRESULT ipid_to_ifstub(const IPID *ipid, struct apartment **stub_apt,
     return S_OK;
 }
 
-static HRESULT ipid_to_stub_manager(const IPID *ipid, struct apartment **stub_apt, struct stub_manager **stub)
+#ifndef __LIBERNT__
+static
+#endif
+HRESULT ipid_to_stub_manager(const IPID *ipid, struct apartment **stub_apt, struct stub_manager **stub)
 {
     struct ifstub *ifstub;
     return ipid_to_ifstub(ipid, stub_apt, stub, &ifstub);
@@ -1005,6 +1008,9 @@ static HRESULT WINAPI Rundown_RemAddRef(IRundown *iface,
     {
         struct apartment *apt;
         struct stub_manager *stubmgr;
+#ifdef __LIBERNT__
+        struct ifstub *ifstub;
+#endif
 
         pResults[i] = ipid_to_stub_manager(&InterfaceRefs[i].ipid, &apt, &stubmgr);
         if (pResults[i] != S_OK)
@@ -1014,8 +1020,14 @@ static HRESULT WINAPI Rundown_RemAddRef(IRundown *iface,
         }
 
 #ifdef __LIBERNT__
-        stub_manager_ext_addref_ex(stubmgr, stub_manager_ipid_to_ifstub(stubmgr, &InterfaceRefs[i].ipid),
-                                   InterfaceRefs[i].cPublicRefs, FALSE);
+        ifstub = stub_manager_ipid_to_ifstub(stubmgr, &InterfaceRefs[i].ipid);
+        if (!ifstub || (ifstub->flags & MSHLFLAGSP_REMUNKNOWN))
+        {
+            pResults[i] = E_INVALIDARG;
+            hr = S_FALSE;
+        }
+        else
+            stub_manager_ext_addref_ex(stubmgr, ifstub, InterfaceRefs[i].cPublicRefs, FALSE);
 #else
         stub_manager_ext_addref(stubmgr, InterfaceRefs[i].cPublicRefs, FALSE);
 #endif
@@ -1042,6 +1054,9 @@ static HRESULT WINAPI Rundown_RemRelease(IRundown *iface,
     {
         struct apartment *apt;
         struct stub_manager *stubmgr;
+#ifdef __LIBERNT__
+        struct ifstub *ifstub;
+#endif
 
         hr = ipid_to_stub_manager(&InterfaceRefs[i].ipid, &apt, &stubmgr);
         if (hr != S_OK)
@@ -1052,7 +1067,14 @@ static HRESULT WINAPI Rundown_RemRelease(IRundown *iface,
         }
 
 #ifdef __LIBERNT__
-        stub_manager_ext_release_ipid(stubmgr, &InterfaceRefs[i].ipid, InterfaceRefs[i].cPublicRefs, FALSE, TRUE);
+        ifstub = stub_manager_ipid_to_ifstub(stubmgr, &InterfaceRefs[i].ipid);
+        if (!ifstub || (ifstub->flags & MSHLFLAGSP_REMUNKNOWN))
+        {
+            stub_manager_int_release(stubmgr);
+            apartment_release(apt);
+            return E_INVALIDARG;
+        }
+        stub_manager_ext_release_ex(stubmgr, ifstub, InterfaceRefs[i].cPublicRefs, FALSE, TRUE);
 #else
         stub_manager_ext_release(stubmgr, InterfaceRefs[i].cPublicRefs, FALSE, TRUE);
 #endif

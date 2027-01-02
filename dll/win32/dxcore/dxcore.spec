@@ -87,8 +87,16 @@
 87 stdcall -noname -private D3DKMTOutputDuplReleaseFrame(ptr) win32u.NtGdiDdDDIOutputDuplReleaseFrame
 88 stdcall -noname -private D3DKMTOutputDuplPresent(ptr) win32u.NtGdiDdDDIOutputDuplPresent
 89 stdcall -noname -private D3DKMTGetSharedResourceAdapterLuid(ptr) win32u.NtGdiDdDDIGetSharedResourceAdapterLuid
-95 stdcall -noname -private DxcD3DKMTNetDispStartMiracastDisplayDevice(ptr)
-96 stdcall -noname -private DxcD3DKMTNetDispStartMiracastDisplayDevice2(ptr)
+90 stdcall -noname -private D3DKMTSetStereoEnabled(ptr) win32u.NtGdiDdDDISetStereoEnabled
+91 stdcall -noname -private D3DKMTGetCachedHybridQueryValue(ptr) win32u.NtGdiDdDDIGetCachedHybridQueryValue
+92 stdcall -noname -private D3DKMTCacheHybridQueryValue(ptr) win32u.NtGdiDdDDICacheHybridQueryValue
+93 stdcall -noname -private D3DKMTNetDispGetNextChunkInfo(ptr ptr ptr ptr ptr ptr ptr) win32u.NtGdiDdDDINetDispGetNextChunkInfo
+94 stdcall -noname -private D3DKMTNetDispQueryMiracastDisplayDeviceSupport(ptr) win32u.NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport
+95 stdcall -noname -private DxcD3DKMTNetDispStartMiracastDisplayDevice(ptr ptr)
+96 stdcall -noname -private DxcD3DKMTNetDispStartMiracastDisplayDevice2(ptr ptr ptr)
+97 stdcall -noname -private D3DKMTNetDispStartMiracastDisplayDevice(ptr) win32u.NtGdiDdDDINetDispStartMiracastDisplayDevice
+98 stdcall -noname -private D3DKMTNetDispStopMiracastDisplayDevice(ptr ptr) win32u.NtGdiDdDDINetDispStopMiracastDisplayDevice
+99 stdcall -noname -private D3DKMTNetDispQueryMiracastDisplayDeviceStatus(ptr ptr) win32u.NtGdiDdDDINetDispQueryMiracastDisplayDeviceStatus
 100 stdcall -noname -private D3DKMTDestroyAllocation2(ptr) win32u.NtGdiDdDDIDestroyAllocation2
 101 stdcall -noname -private D3DKMTMakeResident(ptr) win32u.NtGdiDdDDIMakeResident
 102 stdcall -noname -private D3DKMTEvict(ptr) win32u.NtGdiDdDDIEvict
@@ -161,6 +169,16 @@
 169 stdcall -noname -private D3DKMTGetAllocationPriority(ptr) win32u.NtGdiDdDDIGetAllocationPriority
 170 stdcall -noname -private D3DKMTGetMultiPlaneOverlayCaps(ptr) win32u.NtGdiDdDDIGetMultiPlaneOverlayCaps
 171 stdcall -noname -private D3DKMTGetPostCompositionCaps(ptr) win32u.NtGdiDdDDIGetPostCompositionCaps
+172 stdcall -noname -private D3DKMTSetYieldPercentage(ptr) win32u.NtGdiDdDDISetYieldPercentage
+173 stdcall -noname -private D3DKMTSetProcessSchedulingPriorityBand(ptr) win32u.NtGdiDdDDISetProcessSchedulingPriorityBand
+174 stdcall -noname -private D3DKMTSetMemoryBudgetTarget(ptr) win32u.NtGdiDdDDISetMemoryBudgetTarget
+175 stdcall -noname -private D3DKMTGetYieldPercentage(ptr) win32u.NtGdiDdDDIGetYieldPercentage
+176 stdcall -noname -private D3DKMTGetProcessSchedulingPriorityBand(ptr) win32u.NtGdiDdDDIGetProcessSchedulingPriorityBand
+177 stdcall -noname -private D3DKMTGetMemoryBudgetTarget(ptr) win32u.NtGdiDdDDIGetMemoryBudgetTarget
+178 stdcall -noname -private D3DKMTDDisplayEnum(ptr) win32u.NtGdiDdDDIDDisplayEnum
+179 stdcall -noname -private D3DKMTDispMgrCreate(ptr) win32u.NtGdiDdDDIDispMgrCreate
+180 stdcall -noname -private D3DKMTDispMgrTargetOperation(ptr) win32u.NtGdiDdDDIDispMgrTargetOperation
+181 stdcall -noname -private D3DKMTDispMgrSourceOperation(ptr) win32u.NtGdiDdDDIDispMgrSourceOperation
 182 stdcall -noname -private D3DKMTSetVidPnSourceOwner2(ptr) win32u.NtGdiDdDDISetVidPnSourceOwner
 183 stdcall -noname -private D3DKMTSetMonitorColorSpaceTransform(ptr) win32u.NtGdiDdDDISetMonitorColorSpaceTransform
 184 stdcall -noname -private D3DKMTCreateProtectedSession(ptr) win32u.NtGdiDdDDICreateProtectedSession
@@ -170,6 +188,7 @@
 188 stdcall -noname -private D3DKMTOpenProtectedSessionFromNtHandle(ptr) win32u.NtGdiDdDDIOpenProtectedSessionFromNtHandle
 189 stdcall -noname -private D3DKMTCreateBundleObject(ptr) win32u.NtGdiDdDDICreateBundleObject
 190 stdcall -noname -private D3DKMTExtractBundleObject(ptr) win32u.NtGdiDdDDIExtractBundleObject
+191 stdcall -noname -private D3DKMTSetProcessDeviceRemovalSupport(ptr) win32u.NtGdiDdDDISetProcessDeviceRemovalSupport
 192 stdcall -noname -private D3DKMTGetProcessDeviceRemovalSupport(ptr) win32u.NtGdiDdDDIGetProcessDeviceRemovalSupport
 193 stdcall -noname -private D3DKMTPresentRedirected(ptr) win32u.NtGdiDdDDIPresentRedirected
 194 stdcall -noname -private D3DKMTAddSurfaceToSwapChain(ptr) win32u.NtGdiDdDDIAddSurfaceToSwapChain
@@ -177,19 +196,38 @@
 196 stdcall -noname -private D3DKMTUnOrderedPresentSwapChain(ptr) win32u.NtGdiDdDDIUnOrderedPresentSwapChain
 197 stdcall -noname -private D3DKMTOpenKeyedMutexFromNtHandle(ptr) win32u.NtGdiDdDDIOpenKeyedMutexFromNtHandle
 198 stdcall -noname -private D3DKMTRegisterVailProcess(ptr) win32u.NtDxgkRegisterVailProcess
+199 stdcall -noname -private D3DKMTVailConnect() win32u.NtDxgkVailConnect
+200 stdcall -noname -private D3DKMTVailDisconnect() win32u.NtDxgkVailDisconnect
+201 stdcall -noname -private D3DKMTVailPromoteCompositionSurface(ptr ptr) win32u.NtDxgkVailPromoteCompositionSurface
 202 stdcall -noname -private D3DKMTSubmitPresentBltToHwQueue(ptr) win32u.NtDxgkSubmitPresentBltToHwQueue
+203 stdcall -noname -private D3DKMTGetProcessList(ptr) win32u.NtDxgkGetProcessList
+204 stdcall -noname -private D3DKMTOpenBundleObjectNtHandleFromName(ptr) win32u.NtGdiDdDDIOpenBundleObjectNtHandleFromName
 205 stdcall -noname -private D3DKMTSetContextInProcessSchedulingPriority(ptr) win32u.NtGdiDdDDISetContextInProcessSchedulingPriority
 206 stdcall -noname -private D3DKMTSubmitPresentToHwQueue(ptr) win32u.NtDxgkSubmitPresentToHwQueue
+207 stdcall -noname -private D3DKMTCreateTrackedWorkload(ptr) win32u.NtDxgkCreateTrackedWorkload
+208 stdcall -noname -private D3DKMTDestroyTrackedWorkload(ptr) win32u.NtDxgkDestroyTrackedWorkload
+209 stdcall -noname -private D3DKMTGetAvailableTrackedWorkloadIndex(ptr) win32u.NtDxgkGetAvailableTrackedWorkloadIndex
+210 stdcall -noname -private D3DKMTUpdateTrackedWorkload(ptr) win32u.NtDxgkUpdateTrackedWorkload
 211 stdcall DXCoreCreateAdapterFactory(ptr ptr)
+212 stdcall -noname -private D3DKMTGetTrackedWorkloadStatistics(ptr) win32u.NtDxgkGetTrackedWorkloadStatistics
+213 stdcall -noname -private D3DKMTResetTrackedWorkloadStatistics(ptr) win32u.NtDxgkResetTrackedWorkloadStatistics
 214 stdcall -noname -private D3DKMTOutputDuplPresentToHwQueue(ptr) win32u.NtDxgkOutputDuplPresentToHwQueue
+215 stdcall -noname -private D3DKMTDispMgrOperation(ptr) win32u.NtDxgkDispMgrOperation
+216 stdcall -noname -private D3DKMTDuplicateHandle(ptr) win32u.NtDxgkDuplicateHandle
 217 stdcall -noname -private D3DKMTEnumAdapters3(ptr) win32u.NtDxgkEnumAdapters3
 218 stdcall -noname -private DxcCreateOrdinal218Object(ptr ptr)
+220 stdcall -noname -private D3DKMTPinResources(ptr) win32u.NtDxgkPinResources
+221 stdcall -noname -private D3DKMTUnpinResources(ptr) win32u.NtDxgkUnpinResources
+222 stdcall -noname -private D3DKMTDisplayPortOperation(ptr) win32u.NtDxgkDisplayPortOperation
+223 stdcall -noname -private D3DKMTSetProperties(ptr) win32u.NtDxgkSetProperties
+224 stdcall -noname -private D3DKMTGetProperties(ptr) win32u.NtDxgkGetProperties
+225 stdcall -noname -private D3DKMTGetSwapChainSurfacePhysicalAddress(ptr) win32u.NtGdiDdDDIGetSwapChainSurfacePhysicalAddress
+226 stdcall -noname -private D3DKMTCheckSinglePlaneForMultiPlaneOverlaySupport(ptr) win32u.NtDxgkCheckSinglePlaneForMultiPlaneOverlaySupport
 227 stdcall -noname -private D3DKMTCancelPresents(ptr) win32u.NtDxgkCancelPresents
+228 stdcall -noname -private D3DKMTEnumProcesses(ptr) win32u.NtDxgkEnumProcesses
 229 stdcall -noname -private D3DKMTCreateNativeFence(ptr) win32u.NtDxgkCreateNativeFence
 230 stdcall -noname -private D3DKMTOpenNativeFenceFromNtHandle(ptr) win32u.NtDxgkOpenNativeFenceFromNtHandle
 231 stdcall -noname -private D3DKMTCreateDoorbell(ptr) win32u.NtDxgkCreateDoorbell
 232 stdcall -noname -private D3DKMTConnectDoorbell(ptr) win32u.NtDxgkConnectDoorbell
 233 stdcall -noname -private D3DKMTDestroyDoorbell(ptr) win32u.NtDxgkDestroyDoorbell
 234 stdcall -noname -private D3DKMTNotifyWorkSubmission(ptr) win32u.NtDxgkNotifyWorkSubmission
-# TODO: ordinals 90-94, 97-99, 172-181, 191, 199-201, 203-204, 207-210, 212-213, 215-216, 220-226, 228 forward to win32u services LiberNT does not export yet
-# TODO: ordinals 95, 96, 135, 136 and 218 are DXCore code LiberNT does not implement yet

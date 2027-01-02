@@ -634,7 +634,7 @@ MmGetSessionId(
 
     MiSessionLockAcquire();
     Session = MiSessionOfProcess(Process);
-    Id = MiIsSessionLeader(Process) || Session == NULL ? 0 : Session->SessionId;
+    Id = Session == NULL ? 0 : Session->SessionId;
     KeReleaseGuardedMutex(&MiSessionLock);
     return Id;
 }
@@ -649,7 +649,7 @@ MmGetSessionIdEx(
 
     MiSessionLockAcquire();
     Session = MiSessionOfProcess(Process);
-    Id = MiIsSessionLeader(Process) || Session == NULL ? (ULONG)-1 : Session->SessionId;
+    Id = Session == NULL ? (ULONG)-1 : Session->SessionId;
     KeReleaseGuardedMutex(&MiSessionLock);
     return Id;
 }

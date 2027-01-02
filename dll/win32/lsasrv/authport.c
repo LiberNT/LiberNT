@@ -41,6 +41,7 @@ LsapFreeLogonContext(PLSAP_LOGON_CONTEXT LogonContext)
     if (LogonContext == NULL)
         return;
 
+    LsapDeleteLocalCalls(LogonContext);
     RemoveEntryList(&LogonContext->Entry);
 
     if (LogonContext->ClientProcessHandle != NULL)
@@ -314,7 +315,8 @@ AuthPortThreadRoutine(PVOID Param)
                 if (LogonContext == NULL &&
                     (RequestMsg.ApiNumber == LSASS_REQUEST_CALL_AUTHENTICATION_PACKAGE ||
                      RequestMsg.ApiNumber == LSASS_REQUEST_LOGON_USER ||
-                     RequestMsg.ApiNumber == LSASS_REQUEST_SSPI_NETWORK_LOGON))
+                     RequestMsg.ApiNumber == LSASS_REQUEST_SSPI_NETWORK_LOGON ||
+                     RequestMsg.ApiNumber == LSASS_REQUEST_LOCAL_CALL))
                 {
                     RequestMsg.Status = STATUS_ACCESS_DENIED;
                     ReplyMsg = &RequestMsg;
@@ -346,6 +348,12 @@ AuthPortThreadRoutine(PVOID Param)
                     case LSASS_REQUEST_SSPI_NETWORK_LOGON:
                         RequestMsg.Status = LsapSspiNetworkLogon(&RequestMsg,
                                                                  LogonContext);
+                        ReplyMsg = &RequestMsg;
+                        break;
+
+                    case LSASS_REQUEST_LOCAL_CALL:
+                        RequestMsg.Status = LsapLocalCall(&RequestMsg,
+                                                          LogonContext);
                         ReplyMsg = &RequestMsg;
                         break;
 

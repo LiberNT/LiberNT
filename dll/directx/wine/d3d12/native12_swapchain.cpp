@@ -21,7 +21,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
 
-extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
 
 #define NATIVE12_MAX_CHAIN_LATENCY 40
 #define NATIVE12_SWAPCHAIN_BUFFERS 16
@@ -358,7 +357,7 @@ public:
         DWM_DCOMP_EXCHANGE req = {};
         req.StructSize = sizeof(req);
         req.Op = DWM_DCOMP_OP_SURFACE_CREATE;
-        NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
+        NTSTATUS status = static_cast<NTSTATUS>(DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req)));
         if (status < 0) return Native12StatusToHresult(status);
         dcomp_surface_token = req.SurfaceToken;
         return S_OK;
@@ -370,7 +369,7 @@ public:
         req.StructSize = sizeof(req);
         req.Op = DWM_DCOMP_OP_SURFACE_DESTROY;
         req.SurfaceToken = dcomp_surface_token;
-        NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+        DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req));
         dcomp_surface_token = 0;
         dcomp_published = false;
     }
@@ -1651,7 +1650,7 @@ HRESULT Native12SwapChain::RetirePublication()
             req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
             req.SurfaceToken = dcomp_surface_token;
             req.Flags = DWM_DCOMP_SURFACE_CLEAR;
-            NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+            DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req));
             dcomp_published = false;
         }
         DWORD started = GetTickCount();
@@ -1672,8 +1671,7 @@ HRESULT Native12SwapChain::RetirePublication()
     }
     DWM_DX_SURFACE_EXCHANGE exchange = publication;
     exchange.Action = DWM_DX_SURFACE_UNREGISTER;
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange),
-            DWM_ROUTINE_DXSURFACE));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&exchange)));
     HRESULT hr = status == STATUS_NOT_FOUND ? S_OK : Native12StatusToHresult(status);
     if (SUCCEEDED(hr))
     {
@@ -1794,8 +1792,7 @@ HRESULT Native12SwapChain::ReserveSurface()
     exchange.Action = DWM_DX_SURFACE_RESERVE;
     exchange.Window = reinterpret_cast<ULONG_PTR>(window);
     exchange.Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP;
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange),
-            DWM_ROUTINE_DXSURFACE));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&exchange)));
     if (status == STATUS_INSUFFICIENT_RESOURCES) return E_OUTOFMEMORY;
     if (status >= 0) InterlockedExchange(&surface_reserved, 1);
     return S_OK;
@@ -1811,7 +1808,7 @@ void Native12SwapChain::ReturnReservation()
     exchange.StructSize = sizeof(exchange);
     exchange.Action = DWM_DX_SURFACE_UNREGISTER;
     exchange.Window = reinterpret_cast<ULONG_PTR>(window);
-    NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE);
+    DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&exchange));
 }
 
 HRESULT Native12SwapChain::StartWorker()
@@ -1981,7 +1978,7 @@ void Native12SwapChain::PublishRecord(const Native12PresentRecord &record, bool 
         if (record.composition)
         {
             DWM_DCOMP_EXCHANGE dcomp = record.dcomp_exchange;
-            status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&dcomp), DWM_ROUTINE_DCOMP));
+            status = static_cast<NTSTATUS>(DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&dcomp)));
             if (status >= 0) dcomp_published = true;
         }
         else
@@ -1998,8 +1995,7 @@ void Native12SwapChain::PublishRecord(const Native12PresentRecord &record, bool 
                 extended.Frame.Interval = record.interval;
                 extended.Frame.Released = reinterpret_cast<ULONG_PTR>(scanout_done[record.buffer]);
             }
-            status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&extended),
-                    DWM_ROUTINE_DXSURFACE));
+            status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&extended)));
             if (status >= 0) publication = extended.Exchange;
             else InterlockedExchange(&surface_reserved, 0);
             if (status == DWM_PRIMARY_LATCHED) statistics.Latched(record.count, primaries.Device);

@@ -75,8 +75,9 @@ static ULONG HwResets, HwResetWhileRunning, HwMisuse, HwMicroSeconds, HwFrames, 
 static UCHAR HwPortDevice[16];
 static ULONG HwPortResetStuck;
 
-/* So many reads of the port still show the reset after its end */
-static ULONG HwPortResetReads, HwPortResetShown;
+/* So many microseconds the port still shows the reset after its end */
+static ULONG HwPortResetLag;
+static ULONG64 HwPortResetEnd;
 
 /* How often a port was reset or resumed, and how long the last time, in microseconds */
 static ULONG HwPortResets[16], HwPortResetTime[16], HwPortResumes[16], HwPortResumeTime[16];
@@ -300,6 +301,7 @@ static BOOLEAN HwExecute(PULONG Qh)
     Pipe = HwFindPipe(Address, Endpoint, In);
     if (!Pipe)
     {
+        Qh[6] &= ~0xC00;
         HwRetire(Qh, 0x48);
         return FALSE;
     }
@@ -606,11 +608,8 @@ ULONG HwRead(volatile ULONG *Register)
     HwPass(1);
     if (HwGone)
         return MAXULONG;
-    if (HwPortResetShown && Offset >= HW_CAPLENGTH + OP_PORT && Offset < HW_CAPLENGTH + OP_PORT + HwPorts * 4)
-    {
-        HwPortResetShown--;
+    if (HostGetInterruptTime() < HwPortResetEnd && Offset >= HW_CAPLENGTH + OP_PORT && Offset < HW_CAPLENGTH + OP_PORT + HwPorts * 4)
         return (HwRegisters[Offset / 4] & ~4) | 0x100;
-    }
     if (Offset == HW_CAPLENGTH + OP_COMMAND && (HwOp(OP_COMMAND) & 2) && !HwResetStuck && HwResetReads++ >= 3)
         HwResetRegisters();
     return HwRegisters[Offset / 4];
@@ -666,7 +665,7 @@ static VOID HwWritePort(ULONG Port, ULONG Value)
     else if ((Old & 0x100) && !(Value & 0x100) && !(HwPortResetStuck & (1u << Port)))
     {
         New &= ~0x100;
-        HwPortResetShown = HwPortResetReads;
+        HwPortResetEnd = HostGetInterruptTime() + HwPortResetLag * 10ull;
         if (HwPortDevice[Port] == 3 || (HwTdi && HwPortDevice[Port]))
             New |= 4;
     }
@@ -729,6 +728,8 @@ VOID HwWrite(volatile ULONG *Register, ULONG Value)
             break;
 
         case OP_CONFIG:
+            if (Value & ~1)
+                HwBad("the configuration flag is written like a port");
             HwSetOp(Offset, Value & 1);
             for (Port = 1; Port <= HwPorts && ((Value ^ Old) & 1); Port++)
                 HwUpdatePort(Port, (Value & 1) ? HwOp(OP_PORT + (Port - 1) * 4) & ~0x2000 : HwOp(OP_PORT + (Port - 1) * 4) | 0x2000);
@@ -750,7 +751,7 @@ static ULONG RootHubCalls, EndpointCalls, SoftInterrupts, ResetRequests, Surpris
 static UCHAR ConfigSpace[256];
 static BOOLEAN ConfigFails;
 static ULONG BiosReleasesAfter, BiosReads, ConfigReads;
-static ULONG RegistryFladj = MAXULONG, RegistryIdle = MAXULONG;
+static ULONG RegistryIdle = MAXULONG;
 
 typedef struct _TEST_CALLBACK
 {
@@ -855,7 +856,7 @@ static MPSTATUS NTAPI PortConfigSpace(PVOID Ext, BOOLEAN IsRead, PVOID Buffer, U
 
 static MPSTATUS NTAPI PortRegistry(PVOID Ext, BOOL Software, PCWSTR Name, SIZE_T NameLength, PVOID Buffer, SIZE_T Length)
 {
-    ULONG Value = Name[0] == L'F' ? RegistryFladj : Name[0] == L'E' ? RegistryIdle : MAXULONG;
+    ULONG Value = Name[0] == L'E' ? RegistryIdle : MAXULONG;
 
     if (Value == MAXULONG)
         return MP_STATUS_UNSUCCESSFUL;
@@ -927,6 +928,7 @@ static VOID LoadDriver(VOID)
 
     Memory = mmap(NULL, PA_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     HostSetInterruptTime(10000000);
+    HwPortResetEnd = 0;
     HOST_CHECK(DriverEntry(&Driver, &Path) == STATUS_SUCCESS && Packet);
     Extension = calloc(1, Packet->MiniPortExtensionSize);
 
@@ -982,6 +984,22 @@ static ULONG PipesOpened;
 static ULONG OpenAt = MAXULONG;
 
 static BOOLEAN ExactBuffers;
+
+/* The miniport decides where in the memory of an endpoint it is */
+static PULONG QueueHeadOf(PTEST_PIPE Pipe)
+{
+    ULONG_PTR Place = Pipe->Properties.BufferVA;
+    PULONG Qh;
+
+    for (; Place < Pipe->Properties.BufferVA + Pipe->Properties.BufferLength; Place += 0x20)
+    {
+        Qh = (PULONG)Place;
+        if ((Qh[1] & 0x7F) == Pipe->Hw->Address && ((Qh[1] >> 16) & 0x7FF) == Pipe->Hw->MaxPacket)
+            return Qh;
+    }
+    HOST_CHECK_MSG(FALSE, "no queue head for the endpoint");
+    return (PULONG)Pipe->Properties.BufferVA;
+}
 
 static MPSTATUS TryOpen(PTEST_PIPE Pipe, ULONG Type, USB_DEVICE_SPEED Speed, BOOLEAN In, ULONG MaxPacket, UCHAR Period, ULONG Offset)
 {
@@ -1041,22 +1059,10 @@ static MPSTATUS TryOpen(PTEST_PIPE Pipe, ULONG Type, USB_DEVICE_SPEED Speed, BOO
     Pipe->Hw->CompleteMask = Pipe->Properties.SplitCompletionMask;
 
     Status = Packet->OpenEndpoint(Extension, &Pipe->Properties, Pipe->Endpoint);
-    if (Status == MP_STATUS_SUCCESS && Type == USBPORT_TRANSFER_TYPE_INTERRUPT && Speed == UsbHighSpeed)
-    {
-        /* The miniport chooses the microframes of a high speed endpoint */
-        PULONG Qh;
-        ULONG i;
 
-        for (i = 0; i < Requirements.HeaderBufferSize; i += 0x80)
-        {
-            Qh = (PULONG)(Pipe->Properties.BufferVA + i);
-            if ((Qh[1] & 0x7F) == Pipe->Hw->Address && ((Qh[1] >> 16) & 0x7FF) == MaxPacket)
-            {
-                Pipe->Hw->StartMask = (UCHAR)Qh[2];
-                break;
-            }
-        }
-    }
+    /* The miniport chooses the microframes of a high speed endpoint */
+    if (Status == MP_STATUS_SUCCESS && Type == USBPORT_TRANSFER_TYPE_INTERRUPT && Speed == UsbHighSpeed)
+        Pipe->Hw->StartMask = (UCHAR)QueueHeadOf(Pipe)[2];
     return Status;
 }
 

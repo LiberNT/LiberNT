@@ -25,6 +25,7 @@
 #include "msxml6.h"
 #ifdef __LIBERNT__
 #include "wingdi.h"
+#include "objsafe.h"
 #endif
 #include "mshtml.h"
 #include "mshtmhst.h"
@@ -67,6 +68,9 @@ typedef struct
 
     IMoniker *mon;
     IStream *stream;
+#ifdef __LIBERNT__
+    BOOL refused;
+#endif
 } BindStatusCallback;
 
 typedef struct
@@ -295,6 +299,52 @@ static HRESULT WINAPI XMLView_BindStatusCallback_OnLowResource(
     return E_NOTIMPL;
 }
 
+#ifdef __LIBERNT__
+static IUri *moniker_get_uri(IMoniker *mon)
+{
+    IUri *uri = NULL;
+    IBindCtx *pbc;
+    LPOLESTR url;
+
+    if (SUCCEEDED(CreateBindCtx(0, &pbc)))
+    {
+        if (SUCCEEDED(IMoniker_GetDisplayName(mon, pbc, NULL, &url)))
+        {
+            if (FAILED(CreateUri(url, Uri_CREATE_ALLOW_IMPLICIT_FILE_SCHEME, 0, &uri)))
+                uri = NULL;
+            CoTaskMemFree(url);
+        }
+        IBindCtx_Release(pbc);
+    }
+    return uri;
+}
+
+static void follow_redirect(BindStatusCallback *This, const WCHAR *url)
+{
+    IUri *origin = moniker_get_uri(This->mon), *uri = NULL;
+    IMoniker *mon;
+
+    if (!url || FAILED(CreateUri(url, 0, 0, &uri)))
+        uri = NULL;
+
+    if (FAILED(check_uri_origin(origin, uri)) || FAILED(CreateURLMoniker(NULL, url, &mon)))
+    {
+        WARN("The document was redirected to %s.\n", debugstr_w(url));
+        This->refused = TRUE;
+    }
+    else
+    {
+        IMoniker_Release(This->mon);
+        This->mon = mon;
+    }
+
+    if (origin)
+        IUri_Release(origin);
+    if (uri)
+        IUri_Release(uri);
+}
+
+#endif
 static HRESULT WINAPI XMLView_BindStatusCallback_OnProgress(
         IBindStatusCallback *iface, ULONG ulProgress, ULONG ulProgressMax,
         ULONG ulStatusCode, LPCWSTR szStatusText)
@@ -303,6 +353,14 @@ static HRESULT WINAPI XMLView_BindStatusCallback_OnProgress(
     TRACE("%p, %lu, %lu, %lu, %s.\n", iface, ulProgress, ulProgressMax,
             ulStatusCode, debugstr_w(szStatusText));
 
+#ifdef __LIBERNT__
+    if (ulStatusCode == BINDSTATUS_REDIRECTING)
+    {
+        follow_redirect(This, szStatusText);
+        return S_OK;
+    }
+
+#endif
     switch(ulStatusCode) {
     case BINDSTATUS_BEGINDOWNLOADDATA:
         return IBindStatusCallback_OnProgress(This->bsc, ulProgress,
@@ -380,6 +438,18 @@ static void dom_document_use_xpath(IXMLDOMDocument3 *doc)
     VariantClear(&v);
 }
 
+#ifdef __LIBERNT__
+static void dom_document_restrict(IXMLDOMDocument3 *doc, IMoniker *mon)
+{
+    IUri *uri = moniker_get_uri(mon);
+
+    dom_document_set_safety(doc, INTERFACESAFE_FOR_UNTRUSTED_CALLER | INTERFACESAFE_FOR_UNTRUSTED_DATA
+            | INTERFACE_USES_SECURITY_MANAGER, uri);
+    if (uri)
+        IUri_Release(uri);
+}
+#endif
+
 static inline HRESULT handle_xml_load(BindStatusCallback *This)
 {
     IXMLDOMDocument3 *xml = NULL, *xsl = NULL;
@@ -398,11 +468,18 @@ static inline HRESULT handle_xml_load(BindStatusCallback *This)
     hres = IStream_Seek(This->stream, off, STREAM_SEEK_SET, NULL);
     if(FAILED(hres))
         return display_error_page(This);
+#ifdef __LIBERNT__
+    if (This->refused)
+        return display_error_page(This);
+#endif
 
     hres = dom_document_create(MSXML_DEFAULT, (void **)&xml);
     if(FAILED(hres))
         return display_error_page(This);
     dom_document_use_xpath(xml);
+#ifdef __LIBERNT__
+    dom_document_restrict(xml, This->mon);
+#endif
 
     V_VT(&var) = VT_UNKNOWN;
     V_UNKNOWN(&var) = (IUnknown*)This->stream;
@@ -483,6 +560,9 @@ static inline HRESULT handle_xml_load(BindStatusCallback *This)
         return display_error_page(This);
     }
     dom_document_use_xpath(xsl);
+#ifdef __LIBERNT__
+    dom_document_restrict(xsl, This->mon);
+#endif
 
     /* TODO: do the binding asynchronously */
     hres = IXMLDOMDocument3_load(xsl, var, &succ);

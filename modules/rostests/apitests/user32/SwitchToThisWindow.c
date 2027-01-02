@@ -65,7 +65,9 @@ DoMessage(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     {
         ok(InSendMessageEx(NULL) == ISMEX_NOSEND,
            "InSendMessageEx(NULL) was 0x%08lX\n", InSendMessageEx(NULL));
-        ++s_nWM_NCACTIVATE;
+        /* A refused switch flashes the frame, which starts with FALSE */
+        if (wParam)
+            ++s_nWM_NCACTIVATE;
     }
 
     if (uMsg == WM_WINDOWPOSCHANGING)   // 0x0046
@@ -87,6 +89,8 @@ DoMessage(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 static void
 OnTimer(HWND hwnd, UINT id)
 {
+    INT nSwitched;
+
     KillTimer(hwnd, id);
     switch (id)
     {
@@ -153,13 +157,17 @@ OnTimer(HWND hwnd, UINT id)
         case 5: // tracing done
             s_bTracing = FALSE;
             trace("SwitchToThisWindow(FALSE): tracing done\n");
-            ok(GetForegroundWindow() == NULL, "GetForegroundWindow() != NULL\n");
+            /* The switch needs the right to set the foreground window */
+            nSwitched = (GetForegroundWindow() != NULL);
+            ok(!nSwitched || GetForegroundWindow() == hwnd, "GetForegroundWindow() %p\n", GetForegroundWindow());
+            ok(IsIconic(hwnd), "The window was restored\n");
             ok(GetActiveWindow() == hwnd, "GetActiveWindow() != hwnd\n");
             ok(GetFocus() == NULL, "GetFocus() != NULL\n");
             ok(!s_nWM_SYSCOMMAND_SC_RESTORE, "WM_SYSCOMMAND SC_RESTORE: %d\n", s_nWM_SYSCOMMAND_SC_RESTORE);
             ok(!s_nWM_SYSCOMMAND_NOT_SC_RESTORE, "WM_SYSCOMMAND non-SC_RESTORE: %d\n", s_nWM_SYSCOMMAND_NOT_SC_RESTORE);
-            ok(!s_nWM_NCACTIVATE, "WM_NCACTIVATE: %d\n", s_nWM_NCACTIVATE);
-            ok(!s_nWM_WINDOWPOSCHANGING, "WM_WINDOWPOSCHANGING: %d\n", s_nWM_WINDOWPOSCHANGING);
+            ok(s_nWM_NCACTIVATE == nSwitched, "WM_NCACTIVATE: %d, expected %d\n", s_nWM_NCACTIVATE, nSwitched);
+            ok(s_nWM_WINDOWPOSCHANGING == nSwitched, "WM_WINDOWPOSCHANGING: %d, expected %d\n",
+               s_nWM_WINDOWPOSCHANGING, nSwitched);
             ok(!s_nWM_ACTIVATE, "WM_ACTIVATE: %d\n", s_nWM_ACTIVATE);
             break;
         default: // finish

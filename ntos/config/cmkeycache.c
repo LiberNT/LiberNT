@@ -560,35 +560,25 @@ CmpCleanUpSubKeyInfo(
     Kcb->ExtFlags |= CM_KCB_INVALID_CACHED_INFO;
 }
 
-/* A parent may only reach zero under its own bucket, which a reviving lookup holds; buckets have no order, so it is tried */
 static
-VOID
-CmpDereferenceParentKcb(
-    _In_ PCM_KEY_CONTROL_BLOCK Parent)
-{
-    ULONG ConvKey = Parent->ConvKey;
-
-    if (CmpTestRegistryLockExclusive() || CmpIsKcbLockedExclusive(Parent))
-    {
-        CmpDereferenceKeyControlBlockWithLock(Parent, TRUE);
-        return;
-    }
-
-    if (CmpTryToAcquireKcbLockExclusiveByKey(ConvKey))
-    {
-        CmpDereferenceKeyControlBlockWithLock(Parent, TRUE);
-        CmpReleaseKcbLockByKey(ConvKey);
-        return;
-    }
-
-    CmpDelayDerefKeyControlBlock(Parent);
-}
-
-VOID
-NTAPI
-CmpCleanUpKcbCacheWithLock(
+BOOLEAN
+CmpReleaseKcbReference(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb,
     _In_ BOOLEAN LockHeldExclusively)
+{
+    ASSERT_KCB_VALID(Kcb);
+
+    if (InterlockedDecrement((PLONG)&Kcb->RefCount) != 0) return FALSE;
+
+    if (Kcb->Delete || (Kcb->ExtFlags & CM_KCB_NO_DELAY_CLOSE)) return TRUE;
+
+    return !CmpAddToDelayedClose(Kcb, LockHeldExclusively);
+}
+
+static
+PCM_KEY_CONTROL_BLOCK
+CmpDestroyKcb(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb)
 {
     PCM_KEY_CONTROL_BLOCK Parent;
 
@@ -614,7 +604,42 @@ CmpCleanUpKcbCacheWithLock(
 
     CmpFreeKeyControlBlock(Kcb);
 
-    if (Parent != NULL) CmpDereferenceParentKcb(Parent);
+    return Parent;
+}
+
+VOID
+NTAPI
+CmpCleanUpKcbCacheWithLock(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb,
+    _In_ BOOLEAN LockHeldExclusively)
+{
+    PCM_KEY_CONTROL_BLOCK Parent;
+    BOOLEAN Acquired;
+    ULONG ConvKey;
+
+    Parent = CmpDestroyKcb(Kcb);
+    while (Parent != NULL)
+    {
+        Kcb = Parent;
+        ConvKey = Kcb->ConvKey;
+        Acquired = FALSE;
+
+        /* A parent may only reach zero under its own bucket, which a reviving lookup holds; buckets have no order, so it is tried */
+        if (!CmpTestRegistryLockExclusive() && !CmpIsKcbLockedExclusive(Kcb))
+        {
+            if (!CmpTryToAcquireKcbLockExclusiveByKey(ConvKey))
+            {
+                CmpDelayDerefKeyControlBlock(Kcb);
+                return;
+            }
+
+            Acquired = TRUE;
+        }
+
+        Parent = CmpReleaseKcbReference(Kcb, TRUE) ? CmpDestroyKcb(Kcb) : NULL;
+
+        if (Acquired) CmpReleaseKcbLockByKey(ConvKey);
+    }
 }
 
 VOID
@@ -623,17 +648,8 @@ CmpDereferenceKeyControlBlockWithLock(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb,
     _In_ BOOLEAN LockHeldExclusively)
 {
-    ASSERT_KCB_VALID(Kcb);
-
-    if (InterlockedDecrement((PLONG)&Kcb->RefCount) != 0) return;
-
-    if (Kcb->Delete || (Kcb->ExtFlags & CM_KCB_NO_DELAY_CLOSE))
-    {
+    if (CmpReleaseKcbReference(Kcb, LockHeldExclusively))
         CmpCleanUpKcbCacheWithLock(Kcb, LockHeldExclusively);
-        return;
-    }
-
-    CmpAddToDelayedClose(Kcb, LockHeldExclusively);
 }
 
 VOID
@@ -943,6 +959,14 @@ CmpReleaseTwoKcbLockByKey(
     ULONG Index1 = GET_HASH_INDEX(ConvKey1);
     ULONG Index2 = GET_HASH_INDEX(ConvKey2);
 
+    /* The lower bucket was locked first, so it is given back last */
+    if (Index1 < Index2)
+    {
+        CmpReleaseKcbLockByIndex(Index2);
+        CmpReleaseKcbLockByIndex(Index1);
+        return;
+    }
+
     CmpReleaseKcbLockByIndex(Index1);
     if (Index1 != Index2) CmpReleaseKcbLockByIndex(Index2);
 }
@@ -974,6 +998,49 @@ CmpPrepareKeyControlBlockRename(
     return Rename;
 }
 
+BOOLEAN
+NTAPI
+CmpIsDescendantKcb(
+    _In_ PCM_KEY_CONTROL_BLOCK Kcb,
+    _In_ PCM_KEY_CONTROL_BLOCK Root)
+{
+    PCM_KEY_CONTROL_BLOCK Ancestor;
+
+    for (Ancestor = Kcb->ParentKcb; Ancestor != NULL && Ancestor != Root; Ancestor = Ancestor->ParentKcb)
+    {
+        NOTHING;
+    }
+
+    return Ancestor != NULL;
+}
+
+ULONG
+NTAPI
+CmpGetDeepestDescendantLevel(
+    _In_ PCM_KEY_CONTROL_BLOCK Root)
+{
+    PCM_KEY_CONTROL_BLOCK Kcb;
+    PCM_KEY_HASH Hash;
+    ULONG Deepest = Root->TotalLevels;
+    ULONG i;
+
+    CMP_ASSERT_EXCLUSIVE_REGISTRY_LOCK();
+
+    for (i = 0; i < CmpHashTableSize; i++)
+    {
+        for (Hash = CmpCacheTable[i].Entry; Hash != NULL; Hash = Hash->NextHash)
+        {
+            Kcb = CONTAINING_RECORD(Hash, CM_KEY_CONTROL_BLOCK, KeyHash);
+            if (Kcb->TotalLevels > Deepest && CmpIsDescendantKcb(Kcb, Root))
+            {
+                Deepest = Kcb->TotalLevels;
+            }
+        }
+    }
+
+    return Deepest;
+}
+
 /* Every key below a renamed one is known by a hash of its path, so the whole
    subtree has to be hashed again under the new name */
 static
@@ -982,18 +1049,19 @@ CmpRehashSubtree(
     _In_ PCM_KEY_CONTROL_BLOCK Root)
 {
     PCM_KEY_CONTROL_BLOCK Kcb;
-    PCM_KEY_CONTROL_BLOCK Ancestor;
     PCM_KEY_HASH Hash;
     PCM_KEY_HASH Next;
     UNICODE_STRING Name;
     WCHAR Buffer[256];
+    ULONG Deepest;
     ULONG Levels;
     ULONG Index;
     ULONG i;
 
     CMP_ASSERT_EXCLUSIVE_REGISTRY_LOCK();
 
-    for (Levels = Root->TotalLevels + 1; Levels <= CMP_SUBKEY_LEVELS_DEPTH_LIMIT; Levels++)
+    Deepest = CmpGetDeepestDescendantLevel(Root);
+    for (Levels = Root->TotalLevels + 1; Levels <= Deepest; Levels++)
     {
         for (i = 0; i < CmpHashTableSize; i++)
         {
@@ -1005,14 +1073,9 @@ CmpRehashSubtree(
                 if (Kcb->TotalLevels != Levels) continue;
                 if (Kcb->NameBlock == NULL) continue;
 
-                for (Ancestor = Kcb->ParentKcb;
-                     Ancestor != NULL && Ancestor != Root;
-                     Ancestor = Ancestor->ParentKcb)
-                {
-                    NOTHING;
-                }
+                if (!CmpIsDescendantKcb(Kcb, Root)) continue;
 
-                if (Ancestor != Root) continue;
+                ASSERT(Kcb->TotalLevels == Kcb->ParentKcb->TotalLevels + 1);
 
                 Index = CmpNameCharCount(Kcb->NameBlock);
                 if (Index > RTL_NUMBER_OF(Buffer)) continue;

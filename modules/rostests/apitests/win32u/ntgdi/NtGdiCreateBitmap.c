@@ -96,7 +96,7 @@ void Test_NtGdiCreateBitmap_Params(void)
     SetLastError(ERROR_SUCCESS);
     ok((hBmp = NtGdiCreateBitmap(1, 1, 0, 1, NULL)) != NULL, "hBmp was NULL.\n");
     ok_long(GetLastError(), ERROR_SUCCESS);
-    ok_int(GetObject(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
+    ok_int(GetObjectW(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
     ok_int(bitmap.bmType, 0);
     ok_int(bitmap.bmWidth, 1);
     ok_int(bitmap.bmHeight, 1);
@@ -118,7 +118,7 @@ void Test_NtGdiCreateBitmap_Params(void)
     SetLastError(ERROR_SUCCESS);
     ok((hBmp = NtGdiCreateBitmap(1, 1, 1, 0, NULL)) != NULL, "hBmp was NULL.\n");
     ok_long(GetLastError(), ERROR_SUCCESS);
-    ok_int(GetObject(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
+    ok_int(GetObjectW(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
     ok_int(bitmap.bmType, 0);
     ok_int(bitmap.bmWidth, 1);
     ok_int(bitmap.bmHeight, 1);
@@ -135,32 +135,32 @@ void Test_NtGdiCreateBitmap_Params(void)
     /* Test bad cBPP */
     SetLastError(ERROR_SUCCESS);
     ok((hBmp = NtGdiCreateBitmap(1, 1, 1, 3, NULL)) != NULL, "hBmp was NULL.\n");
-    ok_int(GetObject(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
+    ok_int(GetObjectW(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
     ok_int(bitmap.bmBitsPixel, 4);
     DeleteObject(hBmp);
 
     ok((hBmp = NtGdiCreateBitmap(1, 1, 1, 6, NULL)) != NULL, "hBmp was NULL.\n");
-    ok_int(GetObject(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
+    ok_int(GetObjectW(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
     ok_int(bitmap.bmBitsPixel, 8);
     DeleteObject(hBmp);
 
     ok((hBmp = NtGdiCreateBitmap(1, 1, 1, 15, NULL)) != NULL, "hBmp was NULL.\n");
-    ok_int(GetObject(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
+    ok_int(GetObjectW(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
     ok_int(bitmap.bmBitsPixel, 16);
     DeleteObject(hBmp);
 
     ok((hBmp = NtGdiCreateBitmap(1, 1, 1, 17, NULL)) != NULL, "hBmp was NULL.\n");
-    ok_int(GetObject(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
+    ok_int(GetObjectW(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
     ok_int(bitmap.bmBitsPixel, 24);
     DeleteObject(hBmp);
 
     ok((hBmp = NtGdiCreateBitmap(1, 1, 3, 7, NULL)) != NULL, "hBmp was NULL.\n");
-    ok_int(GetObject(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
+    ok_int(GetObjectW(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
     ok_int(bitmap.bmBitsPixel, 24);
     DeleteObject(hBmp);
 
     ok((hBmp = NtGdiCreateBitmap(1, 1, 1, 25, NULL)) != NULL, "hBmp was NULL.\n");
-    ok_int(GetObject(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
+    ok_int(GetObjectW(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
     ok_int(bitmap.bmBitsPixel, 32);
     DeleteObject(hBmp);
 
@@ -186,7 +186,7 @@ void Test_NtGdiCreateBitmap_Params(void)
     SetLastError(ERROR_SUCCESS);
     ok((hBmp = NtGdiCreateBitmap(5, 7, 2, 4, NULL)) != NULL, "hBmp was NULL.\n");
     ok_long(GetLastError(), ERROR_SUCCESS);
-    ok_int(GetObject(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
+    ok_int(GetObjectW(hBmp, sizeof(BITMAP), &bitmap), (int)sizeof(BITMAP));
     ok_int(bitmap.bmType, 0);
     ok_int(bitmap.bmWidth, 5);
     ok_int(bitmap.bmHeight, 7);

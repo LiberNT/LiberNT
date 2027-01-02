@@ -12,21 +12,18 @@
 #include <dwmapi.h>
 #include <libernt/dwmframe.h>
 #include <ntstatus.h>
+#include <apitest_dwmcall.h>
 
 #define SIZE 160
 #define FRAMES 3
 #define HALFWAY 501
 #define FINISHED 1001
 
-typedef DWORD_PTR (NTAPI *PFN_NTUSERCALLONEPARAM)(DWORD_PTR, DWORD);
-
 typedef struct
 {
     ID3D11Texture2D *Texture;
     HANDLE Share, Released;
 } FRAME;
-
-static PFN_NTUSERCALLONEPARAM pNtUserCallOneParam;
 
 static BOOL
 IsReleased(const FRAME *Frame)
@@ -52,7 +49,7 @@ Publish(HWND Window, const LUID *Luid, const FRAME *Frame)
     Exchange.Info.Width = Exchange.Info.Height = SIZE;
     Exchange.Info.Format = DWM_DX_FORMAT_B8G8R8A8_UNORM;
     Exchange.UpdateRect.right = Exchange.UpdateRect.bottom = SIZE;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == 0, "PUBLISH returned 0x%08lx\n", Status);
     ok(!IsReleased(Frame), "A frame was released as soon as it was published\n");
     return Status == 0;
@@ -180,9 +177,9 @@ START_TEST(minimized_buffer)
         skip("Desktop composition is off\n");
         return;
     }
-    pNtUserCallOneParam = (PFN_NTUSERCALLONEPARAM)GetProcAddress(GetModuleHandleW(L"win32u.dll"), "NtUserCallOneParam");
-    ok(pNtUserCallOneParam != NULL, "win32u.dll has no NtUserCallOneParam\n");
-    if (!pNtUserCallOneParam)
+    RealExtEscape = FindExtEscape();
+    ok(RealExtEscape != NULL, "win32u.dll has no NtGdiExtEscape\n");
+    if (!RealExtEscape)
         return;
 
     hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
@@ -289,11 +286,11 @@ START_TEST(publish_flags)
         skip("Desktop composition is off\n");
         return;
     }
-    pNtUserCallOneParam = (PFN_NTUSERCALLONEPARAM)GetProcAddress(GetModuleHandleW(L"win32u.dll"), "NtUserCallOneParam");
+    RealExtEscape = FindExtEscape();
     Released = CreateEventW(NULL, TRUE, TRUE, NULL);
     Window = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", NULL, WS_POPUP | WS_VISIBLE, 200, 160, SIZE, SIZE, NULL, NULL,
                              GetModuleHandleW(NULL), NULL);
-    ok(pNtUserCallOneParam && Released && Window, "The test could not be set up, error %lu\n", GetLastError());
+    ok(RealExtEscape && Released && Window, "The test could not be set up, error %lu\n", GetLastError());
     ok_hr(CreateDXGIFactory(&IID_IDXGIFactory, (void **)&Factory), S_OK);
     if (Factory && SUCCEEDED(IDXGIFactory_EnumAdapters(Factory, 0, &Adapter)))
     {
@@ -316,12 +313,12 @@ START_TEST(publish_flags)
     Exchange.Info.Format = DWM_DX_FORMAT_B8G8R8A8_UNORM;
     Exchange.UpdateRect.right = Exchange.UpdateRect.bottom = SIZE;
     Exchange.LayerClip = Exchange.UpdateRect;
-    for (Index = 0; pNtUserCallOneParam && Released && Window && Index < ARRAYSIZE(Tests); ++Index)
+    for (Index = 0; RealExtEscape && Released && Window && Index < ARRAYSIZE(Tests); ++Index)
     {
         NTSTATUS Status;
 
         Exchange.Flags = Tests[Index].Flags;
-        Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+        Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
         ok(Status == Tests[Index].Status, "Flags %#lx: PUBLISH returned 0x%08lx, expected 0x%08lx\n", Tests[Index].Flags,
            Status, Tests[Index].Status);
     }

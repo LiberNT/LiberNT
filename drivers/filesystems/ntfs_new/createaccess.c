@@ -367,3 +367,83 @@ NtfsAuthorizeOpen(
         return STATUS_SUCCESS;
     return NtfsChangesWimDataSource(Create) ? STATUS_SHARING_VIOLATION : NtfsCheckFileAttributes(Create);
 }
+
+/* The check that an open inside a transaction passes before the file is locked or copied */
+NTSTATUS
+NtfsCheckTransactedOpen(_In_ PVolumeContextBlock VolCB,
+                        _In_ PIRP Irp,
+                        _In_ PCUNICODE_STRING Name,
+                        _In_ ULONGLONG FileReference,
+                        _Out_ PACCESS_MASK Access,
+                        _Out_ PBOOLEAN StreamExisted)
+{
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    PIO_SECURITY_CONTEXT SecurityContext = IrpSp->Parameters.Create.SecurityContext;
+    PACCESS_STATE AccessState = SecurityContext->AccessState;
+    UCHAR Disposition = GetDisposition(IrpSp->Parameters.Create.Options);
+    KPROCESSOR_MODE AccessMode = (IrpSp->Flags & SL_FORCE_ACCESS_CHECK) ? UserMode : Irp->RequestorMode;
+    ACCESS_MASK DesiredAccess = SecurityContext->DesiredAccess;
+    ACCESS_MASK PreviouslyGrantedAccess = AccessState ? AccessState->PreviouslyGrantedAccess : 0;
+    ACCESS_MASK RemainingDesiredAccess = AccessState ? AccessState->RemainingDesiredAccess : 0;
+    PNtfsMasterFileTable Mft;
+    PNtfsFileRecord File = NULL;
+    AttributeType RequestedType;
+    PWSTR RequestedStream = NULL;
+    ULONG RemainingNameLength = 0;
+    BOOLEAN Named = FALSE;
+    NTSTATUS Status;
+
+    *Access = 0;
+    *StreamExisted = TRUE;
+    KeEnterCriticalRegion();
+    NtfsAcquireMetadata(VolCB);
+    Status = NtfsQueryVolumeOpenState(VolCB);
+    if (!NT_SUCCESS(Status))
+        goto Done;
+    Mft = NtfsVolumeGetMft(VolCB->DiskVolume);
+    Status = NtfsMasterFileTableGetFileRecordFromQueryEx(Mft, Name->Buffer, Name->Length / sizeof(WCHAR), TRUE,
+                                                         &RemainingNameLength, &File);
+    if (NT_SUCCESS(Status) && (RemainingNameLength != 0 || !File))
+        Status = STATUS_OBJECT_NAME_NOT_FOUND;
+    if (NT_SUCCESS(Status) && NtfsFileRecordGetReference(File) != FileReference)
+        Status = STATUS_TRANSACTIONAL_CONFLICT;
+    if (NT_SUCCESS(Status))
+        Status = NtfsVolumeGetADSPreference(VolCB->DiskVolume, &IrpSp->FileObject->FileName, &RequestedType,
+                                            &RequestedStream);
+    if (NT_SUCCESS(Status))
+    {
+        Named = RequestedType == TypeData && RequestedStream && RequestedStream[0];
+        if (Named)
+            Status = NtfsCheckNamedStreamDisposition(File, RequestedStream, Disposition, StreamExisted);
+    }
+    if (!NT_SUCCESS(Status))
+        goto Done;
+
+    Status = NtfsCheckOpenAccess(Mft, File, (PUNICODE_STRING)Name, SecurityContext,
+                                 *StreamExisted ? Disposition : FILE_CREATE, !*StreamExisted, AccessMode, FALSE);
+    if (NT_SUCCESS(Status))
+    {
+        *Access = SecurityContext->DesiredAccess;
+    }
+    else if (NtfsFileRecordGetAttribute(File, TypeReparsePoint, NULL) &&
+             !(IrpSp->Parameters.Create.Options & FILE_OPEN_REPARSE_POINT))
+    {
+        *StreamExisted = TRUE;
+        Status = STATUS_SUCCESS;
+    }
+    SecurityContext->DesiredAccess = DesiredAccess;
+    if (AccessState)
+    {
+        AccessState->PreviouslyGrantedAccess = PreviouslyGrantedAccess;
+        AccessState->RemainingDesiredAccess = RemainingDesiredAccess;
+    }
+
+Done:
+    if (RequestedStream)
+        ExFreePool(RequestedStream);
+    if (File)
+        NtfsFileRecordDestroy(File);
+    NtfsReleaseMetadata(VolCB);
+    KeLeaveCriticalRegion();
+    return Status;
+}
