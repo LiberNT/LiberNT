@@ -7,6 +7,7 @@ include_directories(
     ${LIBERNT_SOURCE_DIR}/sdk/lib/tzlib)
 
 list(APPEND SOURCE
+    appstrings.c
     imageroot.c
     package.c
     setupfont.c

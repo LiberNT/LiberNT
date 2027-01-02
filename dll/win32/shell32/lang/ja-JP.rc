@@ -92,7 +92,7 @@ IDM_DVSELECT MENU
 BEGIN
     POPUP ""
     BEGIN
-        MENUITEM "Se&lect", 0
+        MENUITEM "選択(&L)", 0
     END
 END
 
@@ -769,6 +769,12 @@ BEGIN
     IDS_RENAME "名前の変更"
     IDS_PASTE "貼り付け"
     IDS_EJECT "取り出し"
+    IDS_DISCIMAGEFILE "ディスク イメージ ファイル"
+    IDS_MOUNT_VERB "マウント"
+    IDS_MOUNT_ERROR_TITLE "ファイルをマウントできませんでした"
+    IDS_MOUNT_ERROR_TEXT "ファイルのマウント中に問題が発生しました。"
+    IDS_VHDFILE "ハード ディスク イメージ ファイル"
+    IDS_MOUNT_NO_VOLUME_TEXT "ディスク イメージはマウントされましたが、ドライブ文字のあるボリュームがありません。ディスクの管理でディスクを初期化するか、ボリュームにドライブ文字を割り当ててください。"
     IDS_DISCONNECT "接続の切断"
     IDS_OPENFILELOCATION "ファイルの場所を開く(&I)"
     IDS_SENDTO_MENU "送る(&N)"
@@ -939,7 +945,7 @@ BEGIN
     IDS_ANY_FILE "%s ファイル"
 
     IDS_OPEN_VERB "開く(&O)"
-    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_OPEN_NEW_WINDOW_VERB "新しいウィンドウで開く(&E)"
     IDS_FOLDER_EMPTY "このフォルダーは空です。"
     IDS_EXPLORE_VERB "エクスプローラーで開く(&X)"
     IDS_RUNAS_VERB "別のユーザーとして実行..."

@@ -87,7 +87,7 @@ BEGIN
     GROUPBOX "方向", grp1, 8, 66, 64, 56, BS_GROUPBOX
     AUTORADIOBUTTON "縦向き(&P)", rad1, 16, 80, 52, 12, WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "横向き(&L)", rad2, 16, 100, 52, 12
-    GROUPBOX "Borders", grp4, 80, 66, 152, 56, BS_GROUPBOX
+    GROUPBOX "余白", grp4, 80, 66, 152, 56, BS_GROUPBOX
     LTEXT "左(&E):", stc15, 88, 82, 30, 8
     EDITTEXT edt4, 119, 80, 36, 12, WS_TABSTOP | WS_GROUP | WS_BORDER
     LTEXT "右(&R):", stc16, 159, 82, 30, 8
@@ -155,9 +155,9 @@ BEGIN
     STRING_CANNOTFIND "'%s' が見つかりませんでした。"
     STRING_ANSI "ANSI"
     STRING_UNICODE "Unicode"
-    STRING_UNICODE_BE "Unicode (big endian)"
+    STRING_UNICODE_BE "Unicode (ビッグ エンディアン)"
     STRING_UTF8 "UTF-8"
-    STRING_UTF8_BOM "UTF-8 with BOM"
+    STRING_UTF8_BOM "UTF-8 (BOM 付き)"
     STRING_CRLF "Windows (CR + LF)"
     STRING_LF "Unix (LF)"
     STRING_CR "Mac (CR)"
