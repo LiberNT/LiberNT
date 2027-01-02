@@ -86,6 +86,7 @@ static void CheckSelectors(PVOID Context)
         { 0, NO_ERROR, 0 },
         { NET4(0u, 0, 0, 1), NO_ERROR, 1 },
         { NET4(0u, 0, 0, 3), NO_ERROR, 3 },
+        { NET4(0u, 0, 0, 4), NO_ERROR, 4 },
         { NET4(0u, 0, 0, 2), WSAEINVAL, 0 },
         { NET4(0u, 255, 255, 255), WSAEINVAL, 0 },
         { NET4(127u, 0, 1, 5), NO_ERROR, 1 },

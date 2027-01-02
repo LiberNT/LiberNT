@@ -108,6 +108,13 @@ void WINAPI FreeMibTable(void *Table)
     free(Table);
 }
 
+/* Interface 4 is a card that waits for its first address */
+DWORD WINAPI GetIpInterfaceEntry(PMIB_IPINTERFACE_ROW Row)
+{
+    assert(Row->Family == AF_INET && !Row->InterfaceLuid.Value);
+    return Row->InterfaceIndex == 1 || Row->InterfaceIndex == 3 || Row->InterfaceIndex == 4 ? NO_ERROR : ERROR_NOT_FOUND;
+}
+
 DWORD WINAPI GetIfEntry2(MIB_IF_ROW2 *Row)
 {
     assert(Row->InterfaceIndex == 1 || Row->InterfaceIndex == 3);
