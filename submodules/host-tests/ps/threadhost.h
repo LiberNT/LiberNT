@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "ntos/ex/exprobe.c"
 #include "ntos/ps/psjob.c"
 #include "ntos/ps/psprocess.c"
 #include "ntos/ps/psuserprocess.c"
