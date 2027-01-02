@@ -15,6 +15,7 @@ extern void func_FontSetMatchingFonts(void);
 extern void func_GlyphJustification(void);
 extern void func_GlyphRunGdiClearType(void);
 extern void func_GlyphRunSizes(void);
+extern void func_GlyphTextures(void);
 extern void func_HasVariations(void);
 extern void func_LayoutChanges(void);
 extern void func_LocaleLength(void);
@@ -39,6 +40,7 @@ const struct test winetest_testlist[] =
     { "GlyphJustification", func_GlyphJustification },
     { "GlyphRunGdiClearType", func_GlyphRunGdiClearType },
     { "GlyphRunSizes", func_GlyphRunSizes },
+    { "GlyphTextures", func_GlyphTextures },
     { "HasVariations", func_HasVariations },
     { "LayoutChanges", func_LayoutChanges },
     { "LocaleLength", func_LocaleLength },
