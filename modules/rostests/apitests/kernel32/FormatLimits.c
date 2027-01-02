@@ -154,6 +154,17 @@ TestNumbers(void)
     ok(!wcscmp(Buffer, L"0.00"), "%S\n", Buffer);
     ok_long(GetNumberFormatW(ENGLISH, 0, L"-0.001", &Plain, Buffer, RTL_NUMBER_OF(Buffer)), 5);
     ok(!wcscmp(Buffer, L"0.00"), "%S\n", Buffer);
+
+    /* Without digits after the point and without a leading zero, a zero still stays */
+    Number = Plain;
+    Number.NumDigits = Number.LeadingZero = 0;
+    ok_long(GetNumberFormatW(ENGLISH, 0, L"0", &Number, Buffer, RTL_NUMBER_OF(Buffer)), 2);
+    ok(!wcscmp(Buffer, L"0"), "%S\n", Buffer);
+    ok_long(GetNumberFormatW(ENGLISH, 0, L"000.4", &Number, Buffer, RTL_NUMBER_OF(Buffer)), 2);
+    ok(!wcscmp(Buffer, L"0"), "%S\n", Buffer);
+    Number.NumDigits = 1;
+    ok_long(GetNumberFormatW(ENGLISH, 0, L"0", &Number, Buffer, RTL_NUMBER_OF(Buffer)), 3);
+    ok(!wcscmp(Buffer, L".0"), "%S\n", Buffer);
 }
 
 START_TEST(FormatLimits)
