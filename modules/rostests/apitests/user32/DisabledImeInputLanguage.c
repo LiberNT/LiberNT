@@ -460,7 +460,7 @@ START_TEST(DisabledImeInputLanguage)
 
     CloseHandle(s_Changed);
     CloseHandle(s_KeyUp);
+    ActivateKeyboardLayout(OldLayout, 0);
     DestroyWindow(s_MainWnd);
     UnregisterClassW(CLASSNAME, wc.hInstance);
-    ActivateKeyboardLayout(OldLayout, 0);
 }
