@@ -112,6 +112,7 @@
 @ stdcall GetIpNetTable( ptr ptr long )
 @ stdcall GetIpNetTable2( long ptr )
 @ stub GetIpNetTableFromStack
+@ stdcall GetIpNetworkConnectionBandwidthEstimates( long long ptr )
 @ stdcall GetIpPathEntry( ptr )
 @ stdcall GetIpPathTable( long ptr )
 @ stdcall GetIpStatisticsEx( ptr long )
