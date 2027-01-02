@@ -12,6 +12,7 @@
 #define __writegsbyte HostIntrinsic__writegsbyte
 #define __writegsword HostIntrinsic__writegsword
 #define __writegsdword HostIntrinsic__writegsdword
+#define __addgsdword HostIntrinsic__addgsdword
 #define __writegsqword HostIntrinsic__writegsqword
 #define __readmsr HostIntrinsic__readmsr
 #define __writemsr HostIntrinsic__writemsr

@@ -161,6 +161,7 @@ list(APPEND SOURCE
     PipeTransactMoreData.c
     PipeZeroLengthRead.c
     WaitNamedPipeName.c
+    WTSGetServiceSessionId.c
     DefaultActCtx.c
     DeleteFileCase.c
     DeleteFileOpenHandle.c
@@ -212,6 +213,7 @@ list(APPEND SOURCE
     GetLocaleInfo.c
     GetBinaryType.c
     GetModuleFileName.c
+    GetPersistedRegistryLocationW.c
     GetNumberOfConsoleMouseButtons.c
     GetNumaNodeProcessorMaskEx.c
     GetOsSafeBootMode.c

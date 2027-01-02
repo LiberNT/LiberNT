@@ -7,8 +7,6 @@
 #include <kmt_test.h>
 
 KMT_TESTFUNC Test_CddDisplay;
-KMT_TESTFUNC Test_GdiDcAttrEntry;
-KMT_TESTFUNC Test_GdiHandleCount;
 KMT_TESTFUNC Test_CmSecurity;
 KMT_TESTFUNC Test_DxgkBootDisplayOwner;
 KMT_TESTFUNC Test_DxgkDeviceWork;
@@ -24,6 +22,7 @@ KMT_TESTFUNC Test_UsbAudioMidi;
 KMT_TESTFUNC Test_UsbAudioPace;
 KMT_TESTFUNC Test_UsbAudioTopology;
 KMT_TESTFUNC Test_WdSessionManager;
+KMT_TESTFUNC Test_DxgkWin32kImports;
 KMT_TESTFUNC Test_DxgkPresentMoves;
 KMT_TESTFUNC Test_DxgkPresentUserSource;
 KMT_TESTFUNC Test_MonitorBrightnessKey;
@@ -150,6 +149,7 @@ KMT_TESTFUNC Test_WheaFatalReport;
 KMT_TESTFUNC Test_IoStartDependencyReserve;
 KMT_TESTFUNC Test_IoStartDependencyResolve;
 KMT_TESTFUNC Test_ExPushLock;
+KMT_TESTFUNC Test_ExPriorityRegionShared;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
 KMT_TESTFUNC Test_ExTimerExtra;
@@ -230,6 +230,8 @@ KMT_TESTFUNC Test_PsThreadPriorityBoost;
 KMT_TESTFUNC Test_PsUnEstablishWin32Callouts;
 KMT_TESTFUNC Test_PsWddmFault;
 KMT_TESTFUNC Test_PsWddmWindow;
+KMT_TESTFUNC Test_PsWin32Callouts;
+KMT_TESTFUNC Test_PsWin32Thread;
 KMT_TESTFUNC Test_RtlStringSupportKM;
 #ifdef KMT_SMP_TESTS
 KMT_TESTFUNC Test_KeArm64Apc;
@@ -399,6 +401,7 @@ KMT_TESTFUNC Test_IoInterfaceOrderCheck;
 KMT_TESTFUNC Test_IoResourceSearch;
 KMT_TESTFUNC Test_IoMessageInterruptClaim;
 KMT_TESTFUNC Test_IoCreateDriverContext;
+KMT_TESTFUNC Test_IoCreateDriverImage;
 KMT_TESTFUNC Test_IoBuildFsdRequest;
 KMT_TESTFUNC Test_IoDefaultDispatch;
 KMT_TESTFUNC Test_PciLineInterrupt;
@@ -468,6 +471,7 @@ KMT_TESTFUNC Test_KsecBcrypt;
 KMT_TESTFUNC Test_KsecBcryptKeyPair;
 KMT_TESTFUNC Test_KsecBcryptSign;
 KMT_TESTFUNC Test_KeWddmExports;
+KMT_TESTFUNC Test_KeWin32kImports;
 KMT_TESTFUNC Test_KeApc;
 KMT_TESTFUNC Test_KeApcInject;
 KMT_TESTFUNC Test_KeApcScheduling;
@@ -638,6 +642,8 @@ KMT_TESTFUNC Test_PoDisplayStateOff;
 KMT_TESTFUNC Test_PoDisplayStateOn;
 KMT_TESTFUNC Test_PoPowerButton;
 KMT_TESTFUNC Test_PoSettingSession;
+KMT_TESTFUNC Test_PoSessionPowerInit;
+KMT_TESTFUNC Test_PoSystemVideoState;
 KMT_TESTFUNC Test_PoSetSystemState;
 KMT_TESTFUNC Test_PoSleepInformation;
 KMT_TESTFUNC Test_PoPepVersions;
@@ -673,6 +679,7 @@ KMT_TESTFUNC Test_SeLogonSession;
 KMT_TESTFUNC Test_SeSddl;
 KMT_TESTFUNC Test_SeSddlListOrder;
 KMT_TESTFUNC Test_SeQueryInfoToken;
+KMT_TESTFUNC Test_SeQueryTokenClasses;
 KMT_TESTFUNC Test_SeTokenFiltering;
 KMT_TESTFUNC Test_SeTokenLayoutKM;
 KMT_TESTFUNC Test_SePrimaryTokenRelease;
@@ -788,8 +795,6 @@ KMT_TESTFUNC Test_ZwWaitForMultipleObjects;
 const KMT_TEST TestList[] =
 {
     { "CddDisplay",                         Test_CddDisplay },
-    { "GdiDcAttrEntry",                     Test_GdiDcAttrEntry },
-    { "GdiHandleCount",                     Test_GdiHandleCount },
     { "CmSecurity",                         Test_CmSecurity },
     { "DxgkDeviceWork",                    Test_DxgkDeviceWork },
     { "-DxgkBootDisplayOwner",             Test_DxgkBootDisplayOwner },
@@ -805,6 +810,7 @@ const KMT_TEST TestList[] =
     { "UsbAudioPace",                       Test_UsbAudioPace },
     { "UsbAudioTopology",                   Test_UsbAudioTopology },
     { "WdSessionManager",                   Test_WdSessionManager },
+    { "DxgkWin32kImports",                  Test_DxgkWin32kImports },
     { "DxgkPresentMoves",                  Test_DxgkPresentMoves },
     { "DxgkPresentUserSource",             Test_DxgkPresentUserSource },
     { "DxgkGpuVaAddress",                   Test_DxgkGpuVaAddress },
@@ -930,6 +936,7 @@ const KMT_TEST TestList[] =
     { "-IoStartDependencyReserve",     Test_IoStartDependencyReserve },
     { "-IoStartDependencyResolve",     Test_IoStartDependencyResolve },
     { "ExPushLock",                         Test_ExPushLock },
+    { "ExPriorityRegionShared",             Test_ExPriorityRegionShared },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },
     { "ExTimerExtra",                       Test_ExTimerExtra },
@@ -1098,6 +1105,7 @@ const KMT_TEST TestList[] =
     { "IoResourceSearch",                   Test_IoResourceSearch },
     { "IoMessageInterruptClaim",            Test_IoMessageInterruptClaim },
     { "IoCreateDriverContext",              Test_IoCreateDriverContext },
+    { "IoCreateDriverImage",                Test_IoCreateDriverImage },
     { "IoBuildFsdRequest",                  Test_IoBuildFsdRequest },
     { "IoDefaultDispatch",                  Test_IoDefaultDispatch },
     { "PciLineInterrupt",                   Test_PciLineInterrupt },
@@ -1227,6 +1235,7 @@ const KMT_TEST TestList[] =
     { "KsecBcryptKeyPair",                  Test_KsecBcryptKeyPair },
     { "KsecBcryptSign",                     Test_KsecBcryptSign },
     { "KeWddmExports",                      Test_KeWddmExports },
+    { "KeWin32kImports",                    Test_KeWin32kImports },
     { "KeApc",                              Test_KeApc },
     { "KeApcInject",                        Test_KeApcInject },
     { "KeApcScheduling",                    Test_KeApcScheduling },
@@ -1389,6 +1398,8 @@ const KMT_TEST TestList[] =
     { "-PoDisplayStateOn",                  Test_PoDisplayStateOn },
     { "-PoPowerButton",                     Test_PoPowerButton },
     { "-PoSettingSession",                  Test_PoSettingSession },
+    { "PoSessionPowerInit",                 Test_PoSessionPowerInit },
+    { "PoSystemVideoState",                 Test_PoSystemVideoState },
     { "PoSetSystemState",                   Test_PoSetSystemState },
     { "-PoSleepInformation",                Test_PoSleepInformation },
     { "PoPepVersions",                      Test_PoPepVersions },
@@ -1465,7 +1476,9 @@ const KMT_TEST TestList[] =
     { "PsUnEstablishWin32Callouts",         Test_PsUnEstablishWin32Callouts },
     { "PsWddmFault",                        Test_PsWddmFault },
     { "PsWddmWindow",                       Test_PsWddmWindow },
+    { "PsWin32Callouts",                    Test_PsWin32Callouts },
     { "PsQuota",                            Test_PsQuota },
+    { "PsWin32Thread",                      Test_PsWin32Thread },
     { "SeAccessCheckKM",                    Test_SeAccessCheckKM },
     { "RtlAvlTreeKM",                       Test_RtlAvlTree },
     { "RtlAtomEx",                          Test_RtlAtomEx },
@@ -1558,6 +1571,7 @@ const KMT_TEST TestList[] =
     { "SeSddl",                             Test_SeSddl },
     { "SeSddlListOrder",                    Test_SeSddlListOrder },
     { "SeQueryInfoToken",                   Test_SeQueryInfoToken },
+    { "SeQueryTokenClasses",                Test_SeQueryTokenClasses },
     { "SeTokenFiltering",                   Test_SeTokenFiltering },
     { "-SeTokenLayoutKM",                   Test_SeTokenLayoutKM },
     { "SePrimaryTokenRelease",              Test_SePrimaryTokenRelease },

@@ -54,6 +54,7 @@ PCALLBACK_OBJECT PowerStateCallback;
 ULONG KeProcessorCount = 1;
 static LONG PortHeld;
 
+BOOLEAN NTAPI PsWin32CalloutsEstablished(VOID) { return FALSE; }
 VOID NTAPI KdpPortLock(VOID) { PortHeld++; }
 VOID NTAPI KdpPortUnlock(VOID) { PortHeld--; }
 
@@ -70,6 +71,7 @@ const KD_LINK *KdpDebugLink = &Link;
 VOID NTAPI ExNotifyCallback(PCALLBACK_OBJECT Callback, PVOID Argument1, PVOID Argument2) { (void)Callback; (void)Argument1; (void)Argument2; }
 BOOLEAN NTAPI ExAcquireTimeRefreshLock(BOOLEAN Wait) { (void)Wait; return FALSE; }
 VOID NTAPI PopFlushVolumes(BOOLEAN Wait) { (void)Wait; }
+ULONG NTAPI IoPnPDeliverServicePowerNotification(POWER_ACTION PowerOperation, ULONG PowerNotificationCode, ULONG PowerNotificationData, BOOLEAN Synchronous) { return 0; }
 BOOLEAN NTAPI PopLockConsoleOnWake(VOID) { return FALSE; }
 VOID NTAPI PopPpmResumeFromSystemState(SYSTEM_POWER_STATE SystemState) { (void)SystemState; }
 

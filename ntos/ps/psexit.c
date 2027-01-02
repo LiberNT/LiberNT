@@ -7,6 +7,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #include "pspriv.h"
 #ifdef KDBG
 #include "../kdbg/kdbbreak.h"
@@ -248,6 +249,8 @@ PspExitThread(
 {
     PETHREAD Thread = PsGetCurrentThread();
     PEPROCESS Process = THREAD_TO_PROCESS(Thread);
+    W32_PROCESS_CALLOUT ProcessParameters;
+    W32_THREAD_CALLOUT ThreadParameters;
     BOOLEAN LastThread;
     PTEB Teb;
 
@@ -291,8 +294,13 @@ PspExitThread(
     if (Thread->PicoNotifyExit) PspPicoThreadExit(Thread);
 
     /* The windowing kernel takes its per-thread state down while the thread can still run */
-    if ((Thread->Tcb.Win32Thread != NULL) && (PspW32ThreadCallout != NULL))
-        PspW32ThreadCallout(Thread, PsW32ThreadCalloutExit);
+    if (Thread->Tcb.Win32Thread != NULL)
+    {
+        RtlZeroMemory(&ThreadParameters, sizeof(ThreadParameters));
+        ThreadParameters.Thread = Thread;
+        ThreadParameters.Event = W32_THREAD_ENDING;
+        (VOID)PsInvokeWin32Callout(W32CalloutThread, &ThreadParameters);
+    }
 
     KeRundownThread();
 
@@ -328,8 +336,12 @@ PspExitThread(
      * and this is the last thread that can still reach it.
      */
     /* Its per-process state goes before the handles and the address space it refers to */
-    if (LastThread && (Process->Win32Process != NULL) && (PspW32ProcessCallout != NULL))
-        PspW32ProcessCallout(Process, FALSE);
+    if (LastThread && (Process->Win32Process != NULL))
+    {
+        RtlZeroMemory(&ProcessParameters, sizeof(ProcessParameters));
+        ProcessParameters.Process = Process;
+        (VOID)PsInvokeWin32Callout(W32CalloutProcess, &ProcessParameters);
+    }
 
     if (LastThread) PspExitProcess(TRUE, Process);
 

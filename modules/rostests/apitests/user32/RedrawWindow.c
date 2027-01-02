@@ -216,23 +216,14 @@ typedef struct STRUCT_TestRedrawWindowCompare
     int resultPaintIndex;
 } STRUCT_TestRedrawWindowCompare;
 
-void ServeSomeMessages(int messageTime, int messageCount)
+static void ServeMessages(void)
 {
-    DWORD startTime;
+    MSG msg;
 
-    MSG msg = { 0 };
-    startTime = GetTickCount();
-    while (GetTickCount() - startTime < messageTime * messageCount)
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
     {
-        if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
-        {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        else
-        {
-            Sleep(messageTime);
-        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
     }
 }
 
@@ -311,14 +302,14 @@ void TestRedrawWindow(STRUCT_TestRedrawWindow* ptestRW)
 
     if (ptestRW->testChild)
     {
-        ServeSomeMessages(10, 10);
+        ServeMessages();
     }
 
     ptestRW->resultRedraw = RedrawWindow(hwnd, prect, RgnUpdate, ptestRW->flags);
 
     if (ptestRW->testChild)
     {
-        ServeSomeMessages(10, 10);
+        ServeMessages();
     }
 
     hdc = GetDC(hwnd);

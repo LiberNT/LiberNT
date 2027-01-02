@@ -18,6 +18,7 @@ list(APPEND SOURCE
     EditImeContext.c
     EditMirroring.c
     imagelist.c
+    ListBoxScrollTimer.c
     ListViewActivate.c
     ListViewEmptyMarkup.c
     ListViewArrangeScroll.c

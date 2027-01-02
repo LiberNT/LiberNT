@@ -39,7 +39,7 @@ static void Test_NtGdiSetPixel_generic(void)
 
     /* Test bounds */
     BITMAP bm = { 0 };
-    GetObject(ghbmpDIB32, sizeof(BITMAP), &bm);
+    GetObjectW(ghbmpDIB32, sizeof(BITMAP), &bm);
     cr = NtGdiSetPixel(ghdcDIB32, -1, 0, 0x123456);
     ok_eq_hex(cr, CLR_INVALID);
     cr = NtGdiSetPixel(ghdcDIB32, 0, -1, 0x123456);

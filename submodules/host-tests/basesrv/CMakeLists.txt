@@ -4,3 +4,4 @@
 # COPYRIGHT:   Copyright 2027 LiberNT
 
 host_c_test(NAME basesrv.vdm_process SOURCE t_vdm_process.c COMPONENT basesrv)
+host_c_test(NAME basesrv.sound_sentry SOURCE t_sound_sentry.c COMPONENT basesrv)

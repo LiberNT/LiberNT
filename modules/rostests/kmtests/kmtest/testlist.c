@@ -48,6 +48,7 @@ KMT_TESTFUNC Test_DxgkDisplayOnlyRender;
 KMT_TESTFUNC Test_DxgkDriverCapsOnce;
 KMT_TESTFUNC Test_DxgkEnumHeldRelations;
 KMT_TESTFUNC Test_DxgkPowerStart;
+KMT_TESTFUNC Test_DxgkWin32kHandOver;
 KMT_TESTFUNC Test_DisplayClassInstall;
 KMT_TESTFUNC Test_IoAsyncStart;
 KMT_TESTFUNC Test_IoAsyncEnum;
@@ -104,6 +105,8 @@ KMT_TESTFUNC Test_IoSwDeviceRemoveInUse;
 KMT_TESTFUNC Test_IoSwDeviceUninstallInUse;
 KMT_TESTFUNC Test_MmLoadedImageFile;
 KMT_TESTFUNC Test_MmMapLockedPagesSpecifyCache;
+KMT_TESTFUNC Test_MmSessionView;
+KMT_TESTFUNC Test_MmSessionViewCommitted;
 KMT_TESTFUNC Test_NtCreateSection;
 KMT_TESTFUNC Test_NtSystemDebugControl;
 KMT_TESTFUNC Test_NtUserPhysicalPages;
@@ -113,6 +116,8 @@ KMT_TESTFUNC Test_PoHibernate;
 KMT_TESTFUNC Test_PoSettingSession;
 KMT_TESTFUNC Test_PoSleepInformation;
 KMT_TESTFUNC Test_PoExecutionState;
+KMT_TESTFUNC Test_PoSessionPowerInitUser;
+KMT_TESTFUNC Test_PoSystemVideoStateUser;
 KMT_TESTFUNC Test_PoShutdownPersist;
 KMT_TESTFUNC Test_PoShutdownTime;
 KMT_TESTFUNC Test_PoInitiatePowerAction;
@@ -120,7 +125,6 @@ KMT_TESTFUNC Test_BatteryClassNotify;
 KMT_TESTFUNC Test_KsBda;
 KMT_TESTFUNC Test_KsPinInstances;
 KMT_TESTFUNC Test_KsPinKeepsFilter;
-KMT_TESTFUNC Test_XpdmVersion;
 KMT_TESTFUNC Test_KeWaitTerminate;
 KMT_TESTFUNC Test_PoIrp;
 KMT_TESTFUNC Test_PoBatteryState;
@@ -211,6 +215,7 @@ const KMT_TEST TestList[] =
     { "DxgkDriverCapsOnce",           Test_DxgkDriverCapsOnce },
     { "DxgkEnumHeldRelations",        Test_DxgkEnumHeldRelations },
     { "DxgkPowerStart",               Test_DxgkPowerStart },
+    { "DxgkWin32kHandOver",           Test_DxgkWin32kHandOver },
     { "DisplayClassInstall",          Test_DisplayClassInstall },
     { "IoAsyncStart",                 Test_IoAsyncStart },
     { "IoAsyncEnum",                  Test_IoAsyncEnum },
@@ -264,6 +269,8 @@ const KMT_TEST TestList[] =
     { "IoSwDeviceUninstallInUse",     Test_IoSwDeviceUninstallInUse },
     { "MmLoadedImageFile",            Test_MmLoadedImageFile },
     { "MmMapLockedPagesSpecifyCache", Test_MmMapLockedPagesSpecifyCache },
+    { "MmSessionView",                Test_MmSessionView },
+    { "MmSessionViewCommitted",       Test_MmSessionViewCommitted },
     { "NtCreateSection",              Test_NtCreateSection },
     { "NdisSgDma",                    Test_NdisSgDma },
     { "NdisCheckForHang",             Test_NdisCheckForHang },
@@ -279,6 +286,8 @@ const KMT_TEST TestList[] =
     { "PoSettingSession",             Test_PoSettingSession },
     { "PoSleepInformation",           Test_PoSleepInformation },
     { "PoExecutionState",             Test_PoExecutionState },
+    { "PoSessionPowerInitUser",       Test_PoSessionPowerInitUser },
+    { "PoSystemVideoStateUser",       Test_PoSystemVideoStateUser },
     { "-PoShutdownPersist",           Test_PoShutdownPersist },
     { "-PoShutdownTime",              Test_PoShutdownTime },
     { "-PoInitiatePowerAction",       Test_PoInitiatePowerAction },
@@ -292,7 +301,6 @@ const KMT_TEST TestList[] =
     { "KsBda",                        Test_KsBda },
     { "KsPinInstances",               Test_KsPinInstances },
     { "KsPinKeepsFilter",             Test_KsPinKeepsFilter },
-    { "XpdmVersion",                  Test_XpdmVersion },
     { "KeWaitTerminate",              Test_KeWaitTerminate },
     { "PoIrp",                        Test_PoIrp },
     { "RtlAvlTree",                   Test_RtlAvlTree },

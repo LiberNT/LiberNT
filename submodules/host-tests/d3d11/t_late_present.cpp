@@ -87,7 +87,7 @@ DWORD WINAPI GetTickCount(VOID) { return 1; }
 ULONGLONG WINAPI GetTickCount64(VOID) { return Time; }
 BOOL WINAPI IsWindow(HWND Window) { return Window == OutputWindow || Window == ClientWindow; }
 HANDLE WINAPI GetPropW(HWND Window, LPCWSTR Name) { return (HANDLE)(ULONG_PTR)(Window == OutputWindow); }
-extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+extern "C" LONG NTAPI DwmKmDxSurface(ULONG_PTR Param)
 {
     if (reinterpret_cast<DWM_DX_SURFACE_EXCHANGE *>(Param)->Action == DWM_DX_SURFACE_PUBLISH)
     {

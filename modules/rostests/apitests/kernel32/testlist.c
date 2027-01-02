@@ -158,6 +158,7 @@ extern void func_PipeRelisten(void);
 extern void func_PipeTransactMoreData(void);
 extern void func_PipeZeroLengthRead(void);
 extern void func_WaitNamedPipeName(void);
+extern void func_WTSGetServiceSessionId(void);
 extern void func_DefaultActCtx(void);
 extern void func_DeleteFileCase(void);
 extern void func_DeleteFileOpenHandle(void);
@@ -207,6 +208,7 @@ extern void func_GetLocaleInfo(void);
 extern void func_GetLocaleKeyboardProfiles(void);
 extern void func_GetBinaryType(void);
 extern void func_GetModuleFileName(void);
+extern void func_GetPersistedRegistryLocationW(void);
 extern void func_GetNumberOfConsoleMouseButtons(void);
 extern void func_GetNumaNodeProcessorMaskEx(void);
 extern void func_GetOsSafeBootMode(void);
@@ -585,6 +587,7 @@ const struct test winetest_testlist[] =
     { "PipeTransactMoreData",        func_PipeTransactMoreData },
     { "PipeZeroLengthRead",          func_PipeZeroLengthRead },
     { "WaitNamedPipeName",           func_WaitNamedPipeName },
+    { "WTSGetServiceSessionId",      func_WTSGetServiceSessionId },
     { "DefaultActCtx",               func_DefaultActCtx },
     { "DeleteFileCase",              func_DeleteFileCase },
     { "DeleteFileOpenHandle",        func_DeleteFileOpenHandle },
@@ -634,6 +637,7 @@ const struct test winetest_testlist[] =
     { "GetLocaleKeyboardProfiles",   func_GetLocaleKeyboardProfiles },
     { "GetBinaryType",               func_GetBinaryType },
     { "GetModuleFileName",           func_GetModuleFileName },
+    { "GetPersistedRegistryLocationW", func_GetPersistedRegistryLocationW },
     { "GetNumberOfConsoleMouseButtons",  func_GetNumberOfConsoleMouseButtons },
     { "GetNumaNodeProcessorMaskEx",  func_GetNumaNodeProcessorMaskEx },
     { "GetOsSafeBootMode",           func_GetOsSafeBootMode },

@@ -95,6 +95,7 @@ list(APPEND SOURCE
     arm64_chpe.c
     wow64_startup.c
     wow64_native_process.c
+    Wow64Transition.c
     KnownDlls.c
     FilterManagerErrors.c
     LdrBaseAddressIndex.c
@@ -301,6 +302,7 @@ list(APPEND SOURCE
     ObjectQuotaLimit.c
     ObjectAceInheritance.c
     ObjectTypeIndex.c
+    Win32kObjectTypes.c
     ObjectHandleTotal.c
     ObHandleRace.c
     LinkReparseLimit.c
@@ -326,7 +328,11 @@ list(APPEND SOURCE
     RtlGetLengthWithoutLastFullDosOrNtPathElement.c
     RtlGetLengthWithoutTrailingPathSeperators.c
     RtlGetLongestNtPathLength.c
+    RtlGetActiveConsoleId.c
     RtlGetNtProductType.c
+    RtlGetPersistedStateLocation.c
+    RtlStrongEnumerationHashTable.c
+    SecureCrt.c
     RtlGetVersion.c
     RtlTimeToSecondsSince1980.c
     RtlGetProcessHeaps.c
@@ -411,6 +417,7 @@ list(APPEND SOURCE
     RtlpEnsureBufferSize.c
     RtlEnvironmentBlock.c
     RtlQueryEnvironmentVariable.c
+    RtlQueryPackageClaims.c
     RtlQueryRegistryValues.c
     RtlQueryEnvironmentVariable_U.c
     RtlQueryTimeZoneInfo.c
@@ -522,7 +529,7 @@ add_rostests_file(TARGET ntdll_apitest SUBDIR testdata)
 # Keep the emulation regressions runnable independently of unrelated NTDLL
 # imports in the umbrella executable. Use the same test sources and assertions.
 add_executable(emulation_apitest EXCLUDE_FROM_ALL
-    arm64_chpe.c wow64_startup.c Wow64AddressLimit.c LdrFindResource_U.c LdrLoadDll.c ResourceFile.c emulation.rc emulation_testlist.c)
+    arm64_chpe.c wow64_startup.c Wow64AddressLimit.c Wow64Transition.c LdrFindResource_U.c LdrLoadDll.c ResourceFile.c emulation.rc emulation_testlist.c)
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     add_asm_files(emulation_apitest_asm ${ARCH}/NtContinue.S)
     target_sources(emulation_apitest PRIVATE NtContinue.c UserModeException.c ${emulation_apitest_asm})

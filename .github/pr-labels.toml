@@ -159,7 +159,7 @@ paths = [
 name = "input method"
 color = "c4b5fd"
 description = "Text services and input methods"
-paths = ["base/ctf/**", "dll/win32/msctfp/**", "subsystems/win/win32k/user/imm32/**"]
+paths = ["base/ctf/**", "dll/win32/msctfp/**", "subsystems/win/win32k/imm32/**"]
 
 [[label]]
 name = "applications"
