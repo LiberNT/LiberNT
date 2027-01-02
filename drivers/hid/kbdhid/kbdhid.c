@@ -674,6 +674,7 @@ KbdHid_InternalDeviceControl(
 {
     PIO_STACK_LOCATION IoStack;
     PKBDHID_DEVICE_EXTENSION DeviceExtension;
+    KIRQL OldIrql;
     PCONNECT_DATA Data;
     PKEYBOARD_ATTRIBUTES Attributes;
 
@@ -771,9 +772,11 @@ KbdHid_InternalDeviceControl(
             }
 
             /* copy indicators */
+            KeAcquireSpinLock(&DeviceExtension->LedLock, &OldIrql);
             RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer,
                           &DeviceExtension->KeyboardIndicator,
                           sizeof(KEYBOARD_INDICATOR_PARAMETERS));
+            KeReleaseSpinLock(&DeviceExtension->LedLock, OldIrql);
 
             /* complete request */
             Irp->IoStatus.Status = STATUS_SUCCESS;

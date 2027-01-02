@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Setting the keyboard indicators sends them to the lamps of the keyboard, outside the caller, until the device stops
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "drivers/hid/kbdhid/kbdhid.h"
@@ -10,16 +10,21 @@
 
 static NTSTATUS WaitForLeds(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout);
 
+static KBDHID_DEVICE_EXTENSION Extension;
+static int LedLocks;
+
+#undef KeAcquireSpinLock
+#define KeAcquireSpinLock(Lock, Irql) (LedLocks += (Lock) == &Extension.LedLock, *(Irql) = KeAcquireSpinLockRaiseToDpc(Lock))
 #define KeWaitForSingleObject WaitForLeds
 #include "drivers/hid/kbdhid/kbdhid.c"
 #undef KeWaitForSingleObject
 
 #define TEST_REPORT_ID 3
 
-static KBDHID_DEVICE_EXTENSION Extension;
 static DEVICE_OBJECT Device = { .DeviceExtension = &Extension }, Lower;
 static int Transfers, NextFlags = -1, StopWaits;
 static BOOLEAN StopDuringTransfer;
+static USHORT LastUnit;
 static UCHAR Sent[2];
 static USAGE MissingUsage;
 
@@ -60,7 +65,7 @@ NTSTATUS NTAPI HidP_SetUsages(HIDP_REPORT_TYPE ReportType, USAGE UsagePage, USHO
 
 static void SetIndicators(USHORT Flags)
 {
-    KEYBOARD_INDICATOR_PARAMETERS Indicators = { 0, Flags };
+    KEYBOARD_INDICATOR_PARAMETERS Indicators = { ++LastUnit, Flags };
     IO_STATUS_BLOCK Completed = { .Status = STATUS_PENDING };
     PIRP Irp = HostAllocateIrp(1);
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
@@ -75,6 +80,27 @@ static void SetIndicators(USHORT Flags)
     HOST_CHECK(Completed.Status == STATUS_SUCCESS);
     HOST_CHECK_MSG(Transfers == Before, "the caller waited for the transfer");
     HOST_CHECK(Extension.KeyboardIndicator.LedFlags == Flags);
+    free(Irp);
+}
+
+static void QueryIndicators(USHORT Flags)
+{
+    KEYBOARD_INDICATOR_PARAMETERS Indicators = { 0xffff, 0xffff };
+    IO_STATUS_BLOCK Completed = { .Status = STATUS_PENDING };
+    PIRP Irp = HostAllocateIrp(1);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    int Before = LedLocks;
+
+    Stack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
+    Stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_KEYBOARD_QUERY_INDICATORS;
+    Stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(Indicators);
+    Irp->AssociatedIrp.SystemBuffer = &Indicators;
+    Irp->UserIosb = &Completed;
+    HOST_CHECK(KbdHid_InternalDeviceControl(&Device, Irp) == STATUS_SUCCESS);
+    HOST_CHECK(Completed.Status == STATUS_SUCCESS && Completed.Information == sizeof(Indicators));
+    HOST_CHECK(Indicators.UnitId == LastUnit && Indicators.LedFlags == Flags);
+    HOST_CHECK_MSG(LedLocks == Before + 1, "the query read the indicators without the lock that setting them takes");
+    HOST_CHECK(HostIrql == PASSIVE_LEVEL);
     free(Irp);
 }
 
@@ -103,7 +129,10 @@ NTSTATUS IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
     NextFlags = -1;
     if (Flags >= 0)
+    {
         SetIndicators((USHORT)Flags);
+        QueryIndicators((USHORT)Flags);
+    }
     if (StopDuringTransfer)
         KbdHid_StopLeds(&Extension);
     return STATUS_SUCCESS;
