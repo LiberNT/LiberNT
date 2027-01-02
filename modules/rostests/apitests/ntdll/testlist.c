@@ -177,6 +177,7 @@ extern void func_NtKeDispatcherTransitions(void);
 extern void func_NtKeHandoff(void);
 extern void func_NtKeyedEvent(void);
 extern void func_NtMutant(void);
+extern void func_PendingRenameMutex(void);
 extern void func_NtNotifyChangeMultipleKeys(void);
 extern void func_NtOpenKey(void);
 extern void func_NtOpenKeyEx(void);
@@ -664,6 +665,7 @@ const struct test winetest_testlist[] =
     { "NtKeHandoff",                     func_NtKeHandoff },
     { "NtKeyedEvent",                    func_NtKeyedEvent },
     { "NtMutant",                       func_NtMutant },
+    { "PendingRenameMutex",             func_PendingRenameMutex },
     { "NtNotifyChangeMultipleKeys",     func_NtNotifyChangeMultipleKeys },
     { "NtOpenKeyEx",                    func_NtOpenKeyEx },
     { "NtOpenKey",                      func_NtOpenKey },
