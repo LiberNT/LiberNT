@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CabinetNames.c
+    CabinetParentNames.c
     DamagedCabinets.c
     testlist.c)
 
