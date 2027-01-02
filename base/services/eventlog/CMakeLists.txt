@@ -17,6 +17,7 @@ list(APPEND SOURCE
     eventsource.c
     logport.c
     newsource.c
+    notify.c
     rpc.c
     file.c
     eventlog.h

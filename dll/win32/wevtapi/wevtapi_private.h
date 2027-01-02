@@ -9,6 +9,7 @@
 
 #include "eventquery.h"
 #include "eventrender.h"
+#include "subscription.h"
 
 #define EVENT_LOG_KEY L"SYSTEM\\CurrentControlSet\\Services\\EventLog"
 
@@ -30,7 +31,8 @@ enum channel_kind
     CHANNEL_PUBLISHER,
     CHANNEL_PUBLISHER_ENUM,
     CHANNEL_OBJECT_ARRAY,
-    CHANNEL_BOOKMARK
+    CHANNEL_BOOKMARK,
+    CHANNEL_SUBSCRIPTION
 };
 
 struct channel_handle
@@ -44,6 +46,8 @@ struct channel_handle
     PCHANNEL_SETTINGS settings;
     HANDLE log;
     PEVENT_QUERY query;
+    LONG cancelled;
+    PSUBSCRIPTION subscription;
     EVENTLOGRECORD *record;
     PBOOKMARK bookmark;
     LANGID language;
@@ -57,9 +61,11 @@ struct channel_handle
 
 struct channel_handle *alloc_channel( enum channel_kind kind );
 struct channel_handle *acquire_channel( EVT_HANDLE handle, enum channel_kind kind );
+struct channel_handle *acquire_any_channel( EVT_HANDLE handle );
 void release_channel( struct channel_handle *channel );
 PBOOKMARK AcquireHandleBookmark( struct channel_handle *channel );
 EVT_HANDLE register_channel( struct channel_handle *channel );
+DWORD OpenNextEvent( PEVENT_QUERY query, EVT_HANDLE *result );
 DWORD validate_channel_path( const WCHAR *path );
 DWORD collect_channels( struct channel_path **paths );
 void free_channel_paths( struct channel_path *paths );

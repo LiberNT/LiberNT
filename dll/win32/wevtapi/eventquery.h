@@ -47,6 +47,25 @@ SeekEventQuery(
     _In_ BOOL Strict);
 
 DWORD
+PeekQueryEvent(
+    _Inout_ PEVENT_QUERY Query);
+
+DWORD
+SkipOldEvents(
+    _Inout_ PEVENT_QUERY Query);
+
+DWORD
+SkipToEventAfter(
+    _Inout_ PEVENT_QUERY Query,
+    _In_ const BOOKMARK *Bookmark,
+    _In_ BOOL Strict);
+
+DWORD
+WatchEventQuery(
+    _Inout_ PEVENT_QUERY Query,
+    _In_ HANDLE Event);
+
+DWORD
 GetEventQueryProperty(
     _In_ const EVENT_QUERY *Query,
     _In_ EVT_QUERY_PROPERTY_ID Id,

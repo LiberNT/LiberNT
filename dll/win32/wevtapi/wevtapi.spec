@@ -1,5 +1,5 @@
 @ stdcall EvtArchiveExportedLog(ptr wstr long long)
-@ stub EvtCancel
+@ stdcall EvtCancel(ptr)
 @ stdcall EvtClearLog(ptr wstr wstr long)
 @ stdcall EvtClose(ptr)
 @ stdcall EvtCreateBookmark(wstr)
