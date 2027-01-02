@@ -209,6 +209,11 @@ host_c_test(NAME ke.arm64_counter_read SOURCE t_arm64_counter_read.c COMPONENT n
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/arch/arm64/include)
 host_c_test(NAME ke.arm64_counter_read_user SOURCE t_arm64_counter_read_user.c COMPONENT ntdll ARCH arm64)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cm_decode.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/cmresource.c
+    FUNCTIONS RtlCmDecodeMemIoResource)
+host_c_test(NAME io.pnp_window_conflict SOURCE t_pnp_window_conflict.c COMPONENT ntoskrnl
+            INCLUDES ${CMAKE_CURRENT_BINARY_DIR} SOURCES ${CMAKE_CURRENT_BINARY_DIR}/cm_decode.h)
+
 host_c_test(NAME ke.riscv_idle_clock SOURCE t_riscv_idle_clock.c COMPONENT ntoskrnl ARCH riscv64)
 host_c_test(NAME ke.arm_boot_mark SOURCE t_arm_boot_mark.c COMPONENT ntoskrnl ARCH arm
     OPTIONS -fsanitize=address,undefined -fno-sanitize-recover=all LIBS -fsanitize=address,undefined)
