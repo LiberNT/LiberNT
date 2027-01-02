@@ -230,7 +230,7 @@ START_TEST(VolumeFlyout)
     ok(Shown == Height, "With %u application sessions the flyout is %ld pixels high instead of %ld\n", Sessions, Shown, Height);
 
     if (Count > 1)
-        TestChooseOutput(Flyout, Enumerator, Outputs, Count, Height);
+        TestChooseOutput(Flyout, Enumerator, Outputs, Count, Shown);
     else
         skip("Only one audio output, its name has nothing to choose\n");
     SendMessageW(Flyout, WM_KEYDOWN, VK_ESCAPE, 0);

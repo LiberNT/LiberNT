@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Stop applying volume on mouse moves after the slider loses capture
+ * PURPOSE:     Stop applying volume after the slider loses capture and keep the height of the flyout in step with the DPI
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -15,6 +15,7 @@
 #define OTHER ((HWND)(ULONG_PTR)0x20)
 
 static unsigned Captures, Redraws, Writes;
+static int Dpi = 96;
 
 /* The constructors of the ATL module */
 extern "C" BOOL WINAPI GetModuleHandleExW(DWORD Options, LPCWSTR Name, HMODULE *Module)
@@ -33,12 +34,11 @@ extern "C" BOOL WINAPI FlushInstructionCache(HANDLE Process, LPCVOID Address, SI
 
 VOID ShellClosePlasmaStyle(HLNTSTYLE *Style) { }
 
-/* A screen at 100% */
 extern "C" HDC WINAPI GetDC(HWND Window) { return (HDC)1; }
 extern "C" int WINAPI ReleaseDC(HWND Window, HDC Dc) { return 1; }
-extern "C" int WINAPI GetDeviceCaps(HDC Dc, int Index) { HOST_CHECK(Index == LOGPIXELSX || Index == LOGPIXELSY); return 96; }
+extern "C" int WINAPI GetDeviceCaps(HDC Dc, int Index) { HOST_CHECK(Index == LOGPIXELSX || Index == LOGPIXELSY); return Dpi; }
 
-extern "C" int WINAPI MulDiv(int Number, int Numerator, int Denominator) { return (int)((LONGLONG)Number * Numerator / Denominator); }
+extern "C" int WINAPI MulDiv(int Number, int Numerator, int Denominator) { return (int)(((LONGLONG)Number * Numerator + Denominator / 2) / Denominator); }
 extern "C" BOOL WINAPI InvalidateRect(HWND Window, const RECT *Rect, BOOL Erase) { Redraws++; return TRUE; }
 extern "C" BOOL WINAPI UpdateWindow(HWND Window) { return TRUE; }
 extern "C" BOOL WINAPI TrackMouseEvent(LPTRACKMOUSEEVENT Event) { return TRUE; }
@@ -130,9 +130,26 @@ CheckMixer(int Slider, HWND Next)
                  MAKELPARAM(X, 90), MAKELPARAM(X, 70), MAKELPARAM(X, 30));
 }
 
+static void
+CheckHeight(int ScreenDpi)
+{
+    CTrayVolumeWnd Wnd;
+
+    Dpi = ScreenDpi;
+    Wnd.Layout();
+    HOST_CHECK(Wnd.m_size.cy == MulDiv(114, ScreenDpi, 96));
+    HOST_CHECK(Wnd.m_rcDevice.bottom <= Wnd.m_rcMasterRow.top + 1 && Wnd.m_rcMasterRow.bottom < Wnd.m_rcMixerLink.top);
+    HOST_CHECK(Wnd.m_rcMixerLink.bottom < Wnd.m_size.cy);
+    Dpi = 96;
+}
+
 int
 main(void)
 {
+    static const int Dpis[] = { 96, 120, 144, 168, 192 };
+
+    for (int ScreenDpi : Dpis)
+        CheckHeight(ScreenDpi);
     CheckFlyout(NULL);
     CheckFlyout(OTHER);
     for (int Slider = -1; Slider <= 0; ++Slider)

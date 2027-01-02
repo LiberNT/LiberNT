@@ -5921,8 +5921,8 @@ public:
 
         y += Sc(6);
         SetRect(&m_rcMixerLink, Sc(12), y, m_size.cx - Sc(12), y + Sc(22));
-        y += Sc(22) + Sc(10);
-        m_size.cy = y;
+        m_size.cy = Sc(114);
+        ASSERT(m_rcMixerLink.bottom < m_size.cy);
     }
 
     VOID EnsureAudioLoaded()
