@@ -723,6 +723,7 @@ W32kDefSizeMoveLocked(
     ULONG Style = Window->Style;
     UINT HitTest = (UINT)(WParam & 0x0F);
     UINT Command = (UINT)(WParam & 0xFFF0);
+    BOOLEAN FinishSize = FALSE;
     BOOLEAN ThickFrame;
     BOOLEAN DragFull = TRUE;
     BOOLEAN Moved = FALSE;
@@ -834,7 +835,7 @@ W32kDefSizeMoveLocked(
     if (W32kWindowAlive(Window))
         W32kSetCaptureModeLocked(Input, Window, GUI_INMOVESIZE);
 
-    while (W32kWindowAlive(Window))
+    while (!FinishSize && W32kWindowAlive(Window))
     {
         if (!W32kDefGetTrackMessage(W32Thread, 0, 0, &Message) || !W32kWindowAlive(Window))
             break;
@@ -849,7 +850,11 @@ W32kDefSizeMoveLocked(
             else if (Moved && Command == SC_SIZE && W32kDefOnTopBorder(HitTest) && W32kMayArrange(Window, SPI_GETSNAPSIZING) &&
                      (W32kArrangeZoneAt(Message.pt, &Area) & W32K_ARRANGE_TOP) && Message.pt.y < Area.top + W32K_ARRANGE_TOP_ZONE)
                 Zone = W32K_ARRANGE_TALL;
-            break;
+            if (Command != SC_SIZE || !(WParam & 0x0F) || HitTest < HTLEFT || HitTest > HTBOTTOMRIGHT ||
+                (Window->Style & WS_MAXIMIZE) || Zone != 0)
+                break;
+            FinishSize = TRUE;
+            Message.message = WM_MOUSEMOVE;
         }
         if (Message.message == WM_KEYDOWN && (Message.wParam == VK_RETURN || Message.wParam == VK_ESCAPE))
         {
