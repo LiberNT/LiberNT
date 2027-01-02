@@ -413,6 +413,32 @@ TestResetPaths(BOOLEAN Started, BOOLEAN Native, BOOLEAN Flr, BOOLEAN Power)
     CheckAwake(0, Before);
 }
 
+static ULONG Scans;
+
+VOID NTAPI
+IoInvalidateDeviceRelations(PDEVICE_OBJECT Object, DEVICE_RELATION_TYPE Type)
+{
+    HOST_CHECK(Object == Devices[0].Self && Type == BusRelations && !Devices[0].Lock.OwnerThread);
+    ++Scans;
+}
+
+/* A scan that came too early is made up for once, as soon as the bridge is back */
+static VOID
+TestSkippedScan(VOID)
+{
+    Prepare();
+    Scans = 0;
+    HOST_CHECK(LbpSetFunctionSystem(&Devices[0], PowerSystemSleeping3) == STATUS_SUCCESS);
+    Devices[0].Idle.ScanSkipped = TRUE;
+    HOST_CHECK(LbpSetFunctionSystem(&Devices[0], PowerSystemSleeping3) == STATUS_SUCCESS && !Scans);
+    HOST_CHECK(LbpSetFunctionSystem(&Devices[0], PowerSystemWorking) == STATUS_SUCCESS && Scans == 1);
+    HOST_CHECK(LbpSetFunctionSystem(&Devices[0], PowerSystemWorking) == STATUS_SUCCESS && Scans == 1);
+    HOST_CHECK(LbpSetFunctionPower(&Devices[0], PowerDeviceD3, PowerActionNone) == STATUS_SUCCESS);
+    Devices[0].Idle.ScanSkipped = TRUE;
+    HOST_CHECK(LbpSetFunctionPower(&Devices[0], PowerDeviceD0, PowerActionNone) == STATUS_SUCCESS && Scans == 2);
+    HOST_CHECK(!Devices[0].Idle.ScanSkipped);
+}
+
 static VOID
 TestHeldReset(VOID)
 {
@@ -529,6 +555,7 @@ main(void)
     TestResetPaths(FALSE, FALSE, TRUE, TRUE);
     TestResetPaths(TRUE, FALSE, TRUE, TRUE);
     TestHeldReset();
+    TestSkippedScan();
     TestRom();
     return HOST_CHECK_DONE();
 }

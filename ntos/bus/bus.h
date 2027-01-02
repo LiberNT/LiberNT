@@ -78,7 +78,7 @@ typedef struct _BUS_MESSAGES
 /* What a function has to get back when it returns to D0 */
 typedef struct _BUS_FUNCTION_POWER
 {
-    BOOLEAN Saved, Slept, ColdEnabled, Rediscovered;
+    BOOLEAN Saved, Slept, ColdEnabled, Rediscovered, ScanSkipped;
     UCHAR ControlCount;
     USHORT Express, Controls[4];
     UCHAR Header[PCI_COMMON_HDR_LENGTH];

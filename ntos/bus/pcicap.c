@@ -496,10 +496,24 @@ LbpSuspendFunction(PBUS_DEVICE Device, DEVICE_POWER_STATE State, BOOLEAN Cold)
     return Status;
 }
 
+/* Whether the bus behind a bridge that is back was to be scanned in the meantime */
+static BOOLEAN
+LbpTakeSkippedScan(PBUS_DEVICE Device)
+{
+    BOOLEAN Skipped = Device->Idle.ScanSkipped;
+
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    if (!Skipped || !LbpAwake(Device) || Device->Idle.Slept)
+        return FALSE;
+    Device->Idle.ScanSkipped = FALSE;
+    return TRUE;
+}
+
 NTSTATUS
 LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION Action)
 {
     NTSTATUS Status;
+    BOOLEAN Scan;
 
     PAGED_CODE();
     ASSERT(Device->Pci && !Device->Fdo);
@@ -527,7 +541,10 @@ LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION A
     if (Device->Pme && (State == PowerDeviceD0 ? NT_SUCCESS(Status) : !NT_SUCCESS(Status)))
         LbpPowerPme(Device, TRUE);
     ASSERT(!NT_SUCCESS(Status) || State != PowerDeviceD0 || (!Device->Idle.Saved && !Device->PowerLost));
+    Scan = LbpTakeSkippedScan(Device);
     KeReleaseMutex(&Device->Lock, FALSE);
+    if (Scan)
+        IoInvalidateDeviceRelations(Device->Self, BusRelations);
     if (NT_SUCCESS(Status) && State == PowerDeviceD0 && LbpPhysicalLink(Device))
         LbpUpdateLinkPower(Device);
     return Status;
@@ -538,6 +555,7 @@ NTSTATUS
 LbpSetFunctionSystem(PBUS_DEVICE Device, SYSTEM_POWER_STATE State)
 {
     NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Scan;
 
     PAGED_CODE();
     ASSERT(Device->Pci && !Device->Fdo);
@@ -550,7 +568,10 @@ LbpSetFunctionSystem(PBUS_DEVICE Device, SYSTEM_POWER_STATE State)
     }
     else if (State >= PowerSystemSleeping2 && State <= PowerSystemHibernate)
         LbpHoldFunction(Device);
+    Scan = LbpTakeSkippedScan(Device);
     KeReleaseMutex(&Device->Lock, FALSE);
+    if (Scan)
+        IoInvalidateDeviceRelations(Device->Self, BusRelations);
     if (NT_SUCCESS(Status) && State == PowerSystemWorking && LbpPhysicalLink(Device))
         LbpUpdateLinkPower(Device);
     return Status;

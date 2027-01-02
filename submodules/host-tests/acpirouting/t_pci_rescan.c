@@ -623,6 +623,24 @@ TestSilence(VOID)
     StopBus();
 }
 
+/* After a sleep a port has no bus numbers until its own request, and _WAK may ask for a scan before that */
+static VOID
+TestResume(VOID)
+{
+    StartBus();
+    Plug(1, 0, ID(1));
+    Discover();
+    HOST_CHECK(Relations() == 0x0100);
+    Bridge.Idle.Saved = Bridge.Idle.Slept = TRUE;
+    Functions[1][0].Present = FALSE;
+    HOST_CHECK(Relations() == 0x0100);
+    HOST_CHECK(Child(1, 0, FALSE) && !Child(1, 0, FALSE)->Absent && Bridge.Idle.ScanSkipped);
+    Bridge.Idle.Saved = Bridge.Idle.Slept = Bridge.Idle.ScanSkipped = FALSE;
+    Functions[1][0].Present = TRUE;
+    HOST_CHECK(Relations() == 0x0100 && !Bridge.Idle.ScanSkipped);
+    StopBus();
+}
+
 /* A function whose registers cannot be written does not take the others with it */
 static VOID
 TestBroken(VOID)
@@ -1917,6 +1935,7 @@ main(void)
     TestSwitchPayload();
     TestSlotBounce();
     TestSilence();
+    TestResume();
     TestBroken();
     TestOffer();
     TestPlace();

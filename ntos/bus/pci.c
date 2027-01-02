@@ -617,11 +617,13 @@ LbpRefreshPci(PBUS_DEVICE Bus)
     if (Bus->Bridge)
     {
         KeWaitForSingleObject(&Bus->Bridge->Lock, Executive, KernelMode, FALSE, NULL);
-        Awake = LbpAwake(Bus->Bridge);
+        Awake = LbpAwake(Bus->Bridge) && !Bus->Bridge->Idle.Slept;
         Blocked = Bus->Bridge->SlotBlocked;
+        if (!Awake)
+            Bus->Bridge->Idle.ScanSkipped = TRUE;
         KeReleaseMutex(&Bus->Bridge->Lock, FALSE);
     }
-    /* Nothing answers behind a bridge that sleeps */
+    /* Nothing answers behind a bridge that sleeps or has not got its bus numbers back; it asks again once it has */
     if (!Awake || Blocked)
         return;
     for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Next)
