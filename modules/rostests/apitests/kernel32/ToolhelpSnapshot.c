@@ -315,15 +315,15 @@ TestReadMemory(void)
     SIZE_T Read = 77;
 
     EXPECT(Toolhelp32ReadProcessMemory(Self, Source, Target, sizeof(Target), &Read), TRUE, KEPT);
-    ok(Read == sizeof(Target) && !memcmp(Source, Target, sizeof(Target)), "read %Iu\n", Read);
+    ok(Read == sizeof(Target) && !memcmp(Source, Target, sizeof(Target)), "read %Iu\n", (size_t)Read);
     EXPECT(Toolhelp32ReadProcessMemory(Self, Source, Target, sizeof(Target), NULL), TRUE, KEPT);
     EXPECT(Toolhelp32ReadProcessMemory(Self, (PVOID)8, Target, sizeof(Target), &Read), FALSE, ERROR_PARTIAL_COPY);
-    ok(Read == 0, "read %Iu\n", Read);
+    ok(Read == 0, "read %Iu\n", (size_t)Read);
     Read = 77;
     EXPECT(Toolhelp32ReadProcessMemory(0, Source, Target, sizeof(Target), &Read), FALSE, ERROR_INVALID_PARAMETER);
     EXPECT(Toolhelp32ReadProcessMemory(0x7FFFFFF0, Source, Target, sizeof(Target), &Read), FALSE, ERROR_INVALID_PARAMETER);
     EXPECT(Toolhelp32ReadProcessMemory(4, Source, Target, sizeof(Target), &Read), FALSE, ERROR_ACCESS_DENIED);
-    ok(Read == 77, "read %Iu\n", Read);
+    ok(Read == 77, "read %Iu\n", (size_t)Read);
 }
 
 START_TEST(ToolhelpSnapshot)

@@ -309,10 +309,10 @@ START_TEST(ThreadActCtx)
     Size = 0;
     ok_result(QueryActCtxW(QUERY_ACTCTX_FLAG_USE_ACTIVE_ACTCTX, NULL, NULL, ActivationContextBasicInformation, &Basic, sizeof(Basic),
                            &Size), TRUE, KEPT);
-    ok(Size == sizeof(Basic) && Basic.hActCtx == Context, "size %Iu, context %p\n", Size, Basic.hActCtx);
+    ok(Size == sizeof(Basic) && Basic.hActCtx == Context, "size %Iu, context %p\n", (size_t)Size, Basic.hActCtx);
     ReleaseActCtx(Basic.hActCtx);
     ok_result(QueryActCtxW(0, Context, NULL, ActivationContextBasicInformation, NULL, 0, &Size), FALSE, ERROR_INSUFFICIENT_BUFFER);
-    ok(Size == sizeof(Basic), "size %Iu\n", Size);
+    ok(Size == sizeof(Basic), "size %Iu\n", (size_t)Size);
     ok_result(QueryActCtxW(0, Context, NULL, 99, &Basic, sizeof(Basic), &Size), FALSE, ERROR_INVALID_PARAMETER);
 
     for (i = 0; i < RTL_NUMBER_OF(Bad); i++)
@@ -321,7 +321,7 @@ START_TEST(ThreadActCtx)
         Size = 99;
         ok_result(QueryActCtxW(Bad[i].Flags, (Bad[i].Flags & ACTIVE) ? NULL : Context, Bad[i].SubInstance ? &Index : NULL, Bad[i].Class,
                                Buffer, sizeof(Buffer), &Size), FALSE, ERROR_INVALID_PARAMETER);
-        ok(Size == 0, "size %Iu\n", Size);
+        ok(Size == 0, "size %Iu\n", (size_t)Size);
         winetest_pop_context();
     }
 
@@ -331,7 +331,7 @@ START_TEST(ThreadActCtx)
         Size = 0;
         ok_result(QueryActCtxW(Good[i].Flags, Good[i].Handle, NULL, ActivationContextBasicInformation, &Basic, sizeof(Basic), &Size),
                   TRUE, KEPT);
-        ok(Size == sizeof(Basic), "size %Iu\n", Size);
+        ok(Size == sizeof(Basic), "size %Iu\n", (size_t)Size);
         ok(Basic.hActCtx == (Good[i].Handle ? NULL : Context), "context %p\n", Basic.hActCtx);
         ReleaseActCtx(Basic.hActCtx);
         winetest_pop_context();

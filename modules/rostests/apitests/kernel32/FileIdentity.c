@@ -17,7 +17,7 @@ static WCHAR Directory[MAX_PATH];
     SetLastError(KEPT); \
     Value_ = (ULONG_PTR)(Call); \
     Error_ = GetLastError(); \
-    ok(Value_ == (ULONG_PTR)(Result), #Call ": %Ix\n", Value_); \
+    ok(Value_ == (ULONG_PTR)(Result), #Call ": %Ix\n", (size_t)Value_); \
     ok(Error_ == (DWORD)(LastError), #Call ": error %lu, expected %lu\n", Error_, (DWORD)(LastError)); \
 } while (0)
 

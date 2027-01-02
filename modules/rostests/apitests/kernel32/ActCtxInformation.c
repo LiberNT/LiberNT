@@ -132,14 +132,14 @@ TestIdentities(void)
             Length = Tests[i].Identity ? wcslen(Tests[i].Identity) * sizeof(WCHAR) : 0;
             ok_hex(Query(0, Context, &Index, ASSEMBLY_INFORMATION, sizeof(Buffer), &Size), STATUS_SUCCESS);
             ok(Information->ulEncodedAssemblyIdentityLength == Length, "length %lu, expected %Iu\n",
-               Information->ulEncodedAssemblyIdentityLength, Length);
+               Information->ulEncodedAssemblyIdentityLength, (size_t)Length);
             if (!Tests[i].Identity)
                 ok_ptr(Information->lpAssemblyEncodedAssemblyIdentity, NULL);
             else
                 ok(!wcscmp(Information->lpAssemblyEncodedAssemblyIdentity, Tests[i].Identity), "identity %s, expected %s\n",
                    wine_dbgstr_w(Information->lpAssemblyEncodedAssemblyIdentity), wine_dbgstr_w(Tests[i].Identity));
             ok(Size == sizeof(*Information) + (Length ? Length + sizeof(WCHAR) : 0) + Information->ulManifestPathLength + sizeof(WCHAR),
-               "size %Iu\n", Size);
+               "size %Iu\n", (size_t)Size);
             ok(Information->liPolicyLastWriteTime.QuadPart == 0, "time %I64x\n", Information->liPolicyLastWriteTime.QuadPart);
             ok_long(Information->ulFileCount, 0);
             Index = 2;
@@ -226,15 +226,15 @@ TestFiles(void)
             else if (Total && Index.ulFileIndexInAssembly >= Tests[i].Files[Index.ulAssemblyIndex])
                 Expected = STATUS_SXS_CORRUPTION;
             ok_hex(Query(0, Context, &Index, FILE_INFORMATION, 0, &Size), Expected ? Expected : STATUS_BUFFER_TOO_SMALL);
-            ok((Size != 0) == (!Expected && Total), "size %Iu\n", Size);
+            ok((Size != 0) == (!Expected && Total), "size %Iu\n", (size_t)Size);
             ok_hex(Query(0, Context, &Index, FILE_INFORMATION, sizeof(Buffer), &Size), Expected);
-            ok(Size == ((Expected || Total) ? 0 : Zeroes), "size %Iu\n", Size);
+            ok(Size == ((Expected || Total) ? 0 : Zeroes), "size %Iu\n", (size_t)Size);
             if (!Expected && !Total)
             {
                 ok(IsZero(Zeroes), "unexpected data\n");
                 ok_hex(Query(0, Context, &Index, FILE_INFORMATION, Zeroes, &Size), STATUS_SUCCESS);
                 ok_hex(Query(0, Context, &Index, FILE_INFORMATION, Zeroes - 1, &Size), STATUS_BUFFER_TOO_SMALL);
-                ok(Size == 0, "size %Iu\n", Size);
+                ok(Size == 0, "size %Iu\n", (size_t)Size);
             }
             winetest_pop_context();
         }
@@ -280,15 +280,15 @@ TestNoContext(void)
         {
             winetest_push_context("lookup %lu, class %lu", i, Tests[j].Class);
             ok_hex(Query(Lookups[i].Flags, Lookups[i].Handle, &Index, Tests[j].Class, sizeof(Buffer), &Size), STATUS_SUCCESS);
-            ok(Size == Tests[j].Length, "size %Iu\n", Size);
+            ok(Size == Tests[j].Length, "size %Iu\n", (size_t)Size);
             ok(IsZero(Tests[j].Written), "unexpected data\n");
             ok_hex(Query(Lookups[i].Flags, Lookups[i].Handle, &Index, Tests[j].Class, 0, &Size),
                    Tests[j].Length ? STATUS_BUFFER_TOO_SMALL : STATUS_SUCCESS);
-            ok(Size == Tests[j].Small, "size %Iu\n", Size);
+            ok(Size == Tests[j].Small, "size %Iu\n", (size_t)Size);
             if (Tests[j].Length)
             {
                 ok_hex(Query(Lookups[i].Flags, Lookups[i].Handle, &Index, Tests[j].Class, Tests[j].Length - 1, &Size), STATUS_BUFFER_TOO_SMALL);
-                ok(Size == Tests[j].Small, "size %Iu\n", Size);
+                ok(Size == Tests[j].Small, "size %Iu\n", (size_t)Size);
                 ok_hex(Query(Lookups[i].Flags, Lookups[i].Handle, &Index, Tests[j].Class, Tests[j].Length, &Size), STATUS_SUCCESS);
             }
             winetest_pop_context();
@@ -305,7 +305,7 @@ TestCompatibility(void)
 
     ok(Context != INVALID_HANDLE_VALUE, "error %lu\n", GetLastError());
     ok_hex(Query(0, Context, NULL, CompatibilityInformationInActivationContext, sizeof(Buffer), &Size), STATUS_SUCCESS);
-    ok(Size == 8, "size %Iu\n", Size);
+    ok(Size == 8, "size %Iu\n", (size_t)Size);
     ok(IsZero(8), "unexpected data\n");
     ReleaseActCtx(Context);
 }

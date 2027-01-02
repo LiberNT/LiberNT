@@ -70,6 +70,7 @@ START_TEST(RaiseExceptionRecord)
         Raise(0xe0001234, 0, Counts[i], Arguments);
         ok_long(Record.NumberParameters, min(Counts[i], EXCEPTION_MAXIMUM_PARAMETERS));
         for (k = 0; k < Record.NumberParameters && k < EXCEPTION_MAXIMUM_PARAMETERS; k++)
-            ok(Record.ExceptionInformation[k] == Arguments[k], "%lu: argument %lu is %Iu\n", Counts[i], k, Record.ExceptionInformation[k]);
+            ok(Record.ExceptionInformation[k] == Arguments[k], "%lu: argument %lu is %Iu\n",
+               Counts[i], k, (size_t)Record.ExceptionInformation[k]);
     }
 }
