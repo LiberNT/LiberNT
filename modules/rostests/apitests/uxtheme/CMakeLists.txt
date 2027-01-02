@@ -8,8 +8,8 @@ list(APPEND SOURCE
     BufferedPaintSetAlpha.c
     ButtonTheme.c
     CaptionGlyphs.c
+    ClientCaptionBorder.c
     ClientCaptionButtons.c
-    ClientCaptionEdge.c
     ClassList.c
     CloseThemeData.c
     CompositedText.c
