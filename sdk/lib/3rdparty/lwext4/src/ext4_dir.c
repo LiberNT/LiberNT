@@ -673,9 +673,14 @@ int ext4_dir_find_in_block(struct ext4_block *block, struct ext4_sblock *sb,
 
 	/* Walk through the block and check entries */
 	while ((uint8_t *)de < addr_limit) {
-		/* Termination condition */
-		if ((uint8_t *)de + name_len > addr_limit)
-			break;
+		if (addr_limit - (uint8_t *)de < (ptrdiff_t)sizeof(struct ext4_fake_dir_entry))
+			return EIO;
+
+		uint16_t rec_len = ext4_dir_en_get_entry_len(de);
+		if (rec_len < sizeof(struct ext4_fake_dir_entry) || (rec_len % 4) ||
+		    rec_len > addr_limit - (uint8_t *)de ||
+		    ext4_dir_en_get_name_len(sb, de) > rec_len - sizeof(struct ext4_fake_dir_entry))
+			return EIO;
 
 		/* Valid entry - check it */
 		if (ext4_dir_en_get_inode(de) != 0) {
@@ -690,14 +695,8 @@ int ext4_dir_find_in_block(struct ext4_block *block, struct ext4_sblock *sb,
 			}
 		}
 
-		uint16_t de_len = ext4_dir_en_get_entry_len(de);
-
-		/* Corrupted entry */
-		if (de_len == 0)
-			return EINVAL;
-
 		/* Jump to next entry */
-		de = (struct ext4_dir_en *)((uint8_t *)de + de_len);
+		de = (struct ext4_dir_en *)((uint8_t *)de + rec_len);
 	}
 
 	/* Entry not found */

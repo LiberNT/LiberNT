@@ -56,3 +56,5 @@ Fixes
   record was found, because MSVC 14.52 rejects the pointer.
 - The superblock, the journal superblock, extent headers, the extra inode size, in-inode attribute headers and the
   directory entries an insertion walks are checked against the limits of the on-disk format before they are used.
+- `ext4_dir_find_in_block()` checks each directory entry against the block before it reads the entry's name, like
+  the directory iterator, and reports an entry that does not fit as `EIO`.
