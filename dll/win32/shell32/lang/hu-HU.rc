@@ -835,10 +835,10 @@ BEGIN
     IDS_SHORTCUT_RUN_MAX "Maximized"
 
     /* Shell folder path default values. See also: dll/win32/userenv/lang */
-    IDS_PROGRAMS "Start menü\\Programok"
+    IDS_PROGRAMS "Programok"
     IDS_PERSONAL "Dokumentumok"
     IDS_FAVORITES "Kedvencek"
-    IDS_STARTUP "Start menü\\Programok\\Automatikus indítás" /* MS style: Indítópult */
+    IDS_STARTUP "Automatikus indítás" /* MS style: Indítópult */
     IDS_RECENT "Legutóbbi dokumentumok"
     IDS_SENDTO "SendTo"
     IDS_STARTMENU "Start menü"
@@ -857,7 +857,7 @@ BEGIN
     IDS_MYPICTURES "Képek"
     IDS_PROGRAM_FILES_COMMON "Programfájlok\\Common Files"
     IDS_COMMON_DOCUMENTS "Dokumentumok"
-    IDS_ADMINTOOLS "Start menü\\Programok\\Felügyeleti eszközök"
+    IDS_ADMINTOOLS "Felügyeleti eszközök"
     IDS_COMMON_MUSIC "Dokumentumok\\Zenék"
     IDS_COMMON_PICTURES "Dokumentumok\\Képek"
     IDS_COMMON_VIDEO "Dokumentumok\\Videók"

@@ -845,10 +845,10 @@ BEGIN
     /* ATTENTION: DO NOT change English folder names into Chinese unless necessary,
      * or it may cause problems in the system. */
     /* Shell folder path default values. See also: dll/win32/userenv/lang */
-    IDS_PROGRAMS "「開始」功能表\\程式"
+    IDS_PROGRAMS "程式"
     IDS_PERSONAL "文件"
     IDS_FAVORITES "我的最愛"
-    IDS_STARTUP "「開始」功能表\\程式\\啟動"
+    IDS_STARTUP "啟動"
     IDS_RECENT "Recent"
     IDS_SENDTO "SendTo"
     IDS_STARTMENU "「開始」功能表"
@@ -867,7 +867,7 @@ BEGIN
     IDS_MYPICTURES "我的圖片"
     IDS_PROGRAM_FILES_COMMON "Program Files\\Common Files"
     IDS_COMMON_DOCUMENTS "Documents"
-    IDS_ADMINTOOLS "「開始」功能表\\程式\\Administrative Tools"
+    IDS_ADMINTOOLS "Administrative Tools"
     IDS_COMMON_MUSIC "Documents\\My Music"
     IDS_COMMON_PICTURES "Documents\\My Pictures"
     IDS_COMMON_VIDEO "Documents\\My Videos"

@@ -845,10 +845,10 @@ BEGIN
     IDS_SHORTCUT_RUN_MAX "Развёрнутое на весь экран"
 
     /* Shell folder path default values. See also: dll/win32/userenv/lang */
-    IDS_PROGRAMS "Главное меню\\Программы"
+    IDS_PROGRAMS "Программы"
     IDS_PERSONAL "Документы"
     IDS_FAVORITES "Избранное"
-    IDS_STARTUP "Главное меню\\Программы\\Автозагрузка"
+    IDS_STARTUP "Автозагрузка"
     IDS_RECENT "Недавние документы"
     IDS_SENDTO "Отправить"
     IDS_STARTMENU "Главное меню"
@@ -867,7 +867,7 @@ BEGIN
     IDS_MYPICTURES "Мои рисунки"
     IDS_PROGRAM_FILES_COMMON "Program Files\\Common Files"
     IDS_COMMON_DOCUMENTS "Общие документы"
-    IDS_ADMINTOOLS "Главное меню\\Программы\\Администрирование"
+    IDS_ADMINTOOLS "Администрирование"
     IDS_COMMON_MUSIC "Общие документы\\Моя музыка"
     IDS_COMMON_PICTURES "Общие документы\\Мои рисунки"
     IDS_COMMON_VIDEO "Общие документы\\Мои видеозаписи"

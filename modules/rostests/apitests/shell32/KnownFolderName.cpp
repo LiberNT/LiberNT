@@ -19,6 +19,9 @@ static void test_known_folder(REFKNOWNFOLDERID id, PCSTR what, BOOL sameItemName
     HRESULT hr;
 
     hr = SHGetKnownFolderPath(id, KF_FLAG_CREATE | KF_FLAG_INIT, NULL, &path);
+    BOOL denied = hr == E_ACCESSDENIED;
+    if (denied)
+        hr = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, NULL, &path);
     ok(hr == S_OK, "%s: SHGetKnownFolderPath hr 0x%lx\n", what, hr);
     if (FAILED(hr))
         return;
@@ -29,6 +32,12 @@ static void test_known_folder(REFKNOWNFOLDERID id, PCSTR what, BOOL sameItemName
 
     module[0] = 0;
     hr = SHGetLocalizedName(path, module, ARRAYSIZE(module), &resource);
+    if (denied && hr == E_FAIL && IsEqualGUID(id, FOLDERID_Favorites))
+    {
+        skip("%s: the system does not trust this folder\n", what);
+        CoTaskMemFree(path);
+        return;
+    }
     ok(hr == S_OK, "%s: SHGetLocalizedName hr 0x%lx\n", what, hr);
     if (FAILED(hr))
     {
@@ -41,6 +50,7 @@ static void test_known_folder(REFKNOWNFOLDERID id, PCSTR what, BOOL sameItemName
     StringCchPrintfW(indirect, ARRAYSIZE(indirect), L"@%ls,-%d", module, resource);
     hr = SHLoadIndirectString(indirect, expected, ARRAYSIZE(expected), NULL);
     ok(hr == S_OK && expected[0], "%s: SHLoadIndirectString('%ls') hr 0x%lx\n", what, indirect, hr);
+    ok(!wcspbrk(expected, L"\\/"), "%s: '%ls' is not the name of one folder\n", what, expected);
 
     hr = SHCreateItemFromParsingName(path, NULL, IID_IShellItem, (void **)&item);
     ok(hr == S_OK, "%s: SHCreateItemFromParsingName hr 0x%lx\n", what, hr);
@@ -91,6 +101,14 @@ START_TEST(KnownFolderName)
     test_known_folder(FOLDERID_Music, "Music", TRUE);
     test_known_folder(FOLDERID_Pictures, "Pictures", TRUE);
     test_known_folder(FOLDERID_Videos, "Videos", TRUE);
+    test_known_folder(FOLDERID_StartMenu, "StartMenu", TRUE);
+    test_known_folder(FOLDERID_Programs, "Programs", TRUE);
+    test_known_folder(FOLDERID_CommonStartMenu, "CommonStartMenu", TRUE);
+    test_known_folder(FOLDERID_CommonPrograms, "CommonPrograms", TRUE);
+    test_known_folder(FOLDERID_Startup, "Startup", TRUE);
+    test_known_folder(FOLDERID_AdminTools, "AdminTools", TRUE);
+    test_known_folder(FOLDERID_CommonStartup, "CommonStartup", TRUE);
+    test_known_folder(FOLDERID_CommonAdminTools, "CommonAdminTools", TRUE);
 
     CoUninitialize();
 }

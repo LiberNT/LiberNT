@@ -843,10 +843,10 @@ BEGIN
     IDS_SHORTCUT_RUN_MAX "Maximized"
 
     /* Shell folder path default values. See also: dll/win32/userenv/lang */
-    IDS_PROGRAMS "Fillo Menu\\Programe"
+    IDS_PROGRAMS "Programe"
     IDS_PERSONAL "Dokumente"
     IDS_FAVORITES "Preferuarat"
-    IDS_STARTUP "Fillo Menu\\Programe\\Fillimi"
+    IDS_STARTUP "Fillimi"
     IDS_RECENT "Fundift"
     IDS_SENDTO "DërguarTek"
     IDS_STARTMENU "Fillo Menu"
@@ -865,7 +865,7 @@ BEGIN
     IDS_MYPICTURES "Fotot e'mia"
     IDS_PROGRAM_FILES_COMMON "Dokumente Programi\\Dokumente Zakonshëm"
     IDS_COMMON_DOCUMENTS "Dokumente"
-    IDS_ADMINTOOLS "Fillo Menu\\Programe\\Vegla Administrative"
+    IDS_ADMINTOOLS "Vegla Administrative"
     IDS_COMMON_MUSIC "Dokumente\\Muzika Ime"
     IDS_COMMON_PICTURES "Dokumente\\Fotot e'mia"
     IDS_COMMON_VIDEO "Dokumente\\Video e'mia"

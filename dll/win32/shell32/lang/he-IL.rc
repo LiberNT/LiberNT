@@ -843,10 +843,10 @@ BEGIN
     IDS_SHORTCUT_RUN_MAX "Maximized"
 
     /* Shell folder path default values. See also: dll/win32/userenv/lang */
-    IDS_PROGRAMS "תפריט ההתחלה\\תכניות"
+    IDS_PROGRAMS "תכניות"
     IDS_PERSONAL "מסמכים"
     IDS_FAVORITES "מועדפים"
-    IDS_STARTUP "תפריט ההתחלה\\תכניות\\הפעלה"
+    IDS_STARTUP "הפעלה"
     IDS_RECENT "אחרונים"
     IDS_SENDTO "שלח אל"
     IDS_STARTMENU "תפריט ההתחלה"
@@ -865,7 +865,7 @@ BEGIN
     IDS_MYPICTURES "התמונות שלי"
     IDS_PROGRAM_FILES_COMMON "Program Files\\Common Files"
     IDS_COMMON_DOCUMENTS "מסמכים"
-    IDS_ADMINTOOLS "תפריט ההתחלה\\תכניות\\כלי ניהול"
+    IDS_ADMINTOOLS "כלי ניהול"
     IDS_COMMON_MUSIC "מסמכים\\המוזיקה שלי"
     IDS_COMMON_PICTURES "מסמכים\\התמונות שלי"
     IDS_COMMON_VIDEO "מסמכים\\הוידאו שלי"

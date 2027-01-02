@@ -5932,7 +5932,8 @@ static const CSIDL_DATA CSIDL_Data[] =
         CSIDL_Type_User,
         L"Programs",
         L"AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs",
-        0
+        0,
+        IDS_PROGRAMS
     },
     { /* 0x03 - CSIDL_CONTROLS (.CPL files) */
         &FOLDERID_ControlPanelFolder,
@@ -5968,7 +5969,9 @@ static const CSIDL_DATA CSIDL_Data[] =
         &FOLDERID_Startup,
         CSIDL_Type_User,
         L"StartUp",
-        L"AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"
+        L"AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup",
+        0,
+        IDS_STARTUP
     },
     { /* 0x08 - CSIDL_RECENT */
         &FOLDERID_Recent,
@@ -5994,7 +5997,8 @@ static const CSIDL_DATA CSIDL_Data[] =
         CSIDL_Type_User,
         L"Start Menu",
         L"AppData\\Roaming\\Microsoft\\Windows\\Start Menu",
-        -IDI_SHELL_TSKBAR_STARTMENU
+        -IDI_SHELL_TSKBAR_STARTMENU,
+        IDS_STARTMENU
     },
     { /* 0x0c - CSIDL_MYDOCUMENTS */
         &GUID_NULL,
@@ -6072,20 +6076,24 @@ static const CSIDL_DATA CSIDL_Data[] =
         CSIDL_Type_ProgramData,
         L"Common Start Menu",
         L"Microsoft\\Windows\\Start Menu",
-        -IDI_SHELL_TSKBAR_STARTMENU
+        -IDI_SHELL_TSKBAR_STARTMENU,
+        IDS_STARTMENU
     },
     { /* 0x17 - CSIDL_COMMON_PROGRAMS */
         &FOLDERID_CommonPrograms,
         CSIDL_Type_ProgramData,
         L"Common Programs",
         L"Microsoft\\Windows\\Start Menu\\Programs",
-        0
+        0,
+        IDS_PROGRAMS
     },
     { /* 0x18 - CSIDL_COMMON_STARTUP */
         &FOLDERID_CommonStartup,
         CSIDL_Type_ProgramData,
         L"Common StartUp",
-        L"Microsoft\\Windows\\Start Menu\\Programs\\Startup"
+        L"Microsoft\\Windows\\Start Menu\\Programs\\Startup",
+        0,
+        IDS_STARTUP
     },
     { /* 0x19 - CSIDL_COMMON_DESKTOPDIRECTORY */
         &FOLDERID_PublicDesktop,
@@ -6236,13 +6244,17 @@ static const CSIDL_DATA CSIDL_Data[] =
         &FOLDERID_CommonAdminTools,
         CSIDL_Type_ProgramData,
         L"Common Administrative Tools",
-        L"Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools"
+        L"Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools",
+        0,
+        IDS_ADMINTOOLS
     },
     { /* 0x30 - CSIDL_ADMINTOOLS */
         &FOLDERID_AdminTools,
         CSIDL_Type_User,
         L"Administrative Tools",
-        L"AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools"
+        L"AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools",
+        0,
+        IDS_ADMINTOOLS
     },
     { /* 0x31 - CSIDL_CONNECTIONS */
         &FOLDERID_ConnectionsFolder,
