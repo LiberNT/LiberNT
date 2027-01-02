@@ -486,11 +486,11 @@ share: the USER handle table, object references and the thread lock chain.
   size.
 - The display that is placed at the origin is the main one, as on Windows 11.
   `CDS_SET_PRIMARY` by itself changes nothing. The main display keeps the origin
-  when another one asks for it, and the other one goes to the right. A session
-  starts with the places the registry holds, in the modes the drivers start
-  with. When a display joins later and no layout is remembered for the connected
-  displays, all of them take those places (`W32kTakeStoredPlaces`). Each frame
-  tells the compositor the size of the whole desktop.
+  when another one asks for it, and the other one goes to the right. The console
+  session starts with the places the registry holds, in the modes the drivers
+  start with. When a display joins later and no layout is remembered for the
+  connected displays, all of them take those places (`W32kTakeStoredPlaces`).
+  Each frame tells the compositor the size of the whole desktop.
 - A display DC takes the new primary surface at its next lock after a mode
   change (`W32kDcFollowMode`). Without a window it covers the new screen, larger
   or smaller. The region of a window's DC is only cut to the new screen there,

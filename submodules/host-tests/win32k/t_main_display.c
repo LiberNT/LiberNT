@@ -28,6 +28,8 @@ static PW32K_PDEV Primary;
 static LONG UserDepth, TopologyDepth;
 static ULONG AttachReads[DISPLAYS], OtherAttach;
 static BOOLEAN OffDesktop[DISPLAYS];
+static BOOLEAN Console = TRUE;
+static ULONG KeyOpens;
 static W32K_DISPLAY_SIGNALS Signals;
 static struct { WCHAR Name[40]; ULONG Data; } Stored[DISPLAYS][STORED_VALUES];
 
@@ -70,7 +72,19 @@ BOOLEAN W32kQueryOtherDisplayDevice(const ULONG *Known, ULONG Count, ULONG Index
     }
     return FALSE;
 }
-BOOLEAN NTAPI W32kSessionOwnsConsole(VOID) { return TRUE; }
+BOOLEAN NTAPI W32kSessionOwnsConsole(VOID) { return Console; }
+NTSTATUS W32kDisplayName(PW32K_PDEV Pdev, PWCHAR Name)
+{
+    wcscpy(Name, W32kIsStubDisplay(Pdev) ? W32K_STUB_DISPLAY_NAME : L"\\\\.\\DISPLAY1");
+    if (!W32kIsStubDisplay(Pdev))
+        Name[11] += (WCHAR)Pdev->DeviceNumber;
+    return STATUS_SUCCESS;
+}
+DWORD APIENTRY EngDeviceIoControl(HANDLE Device, DWORD Code, LPVOID In, DWORD InSize, LPVOID Out, DWORD OutSize, LPDWORD Returned)
+{
+    (VOID)Device; (VOID)Code; (VOID)In; (VOID)InSize; (VOID)Out; (VOID)OutSize; (VOID)Returned;
+    return ERROR_INVALID_FUNCTION;
+}
 VOID W32kLeavePdev(PW32K_PDEV Pdev) { HOST_CHECK(!OffDesktop[Pdev->DeviceNumber]); OffDesktop[Pdev->DeviceNumber] = TRUE; }
 PW32K_PDEV W32kOpenDetachedPdev(ULONG Number) { HOST_CHECK(OffDesktop[Number]); return &Pdevs[Number]; }
 VOID W32kCloseDetachedPdev(PW32K_PDEV Pdev) { HOST_CHECK(OffDesktop[Pdev->DeviceNumber]); }
@@ -147,6 +161,7 @@ NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Att
     WCHAR Last = Name->Buffer[Name->Length / sizeof(WCHAR) - 1];
 
     (VOID)Access;
+    KeyOpens++;
     *Key = (HANDLE)(ULONG_PTR)(Last == L'O' ? MAP_KEY : DISPLAY_KEY + (Last - L'0'));
     return STATUS_SUCCESS;
 }
@@ -371,6 +386,40 @@ static VOID TestMainReturns(ULONG Case)
     Check("the main display is back", Case, 1, -Beside[Case].x, -Beside[Case].y);
 }
 
+/* The display in memory has the number of the first display, whose stored place is not its own */
+static VOID TestServiceSession(ULONG Case)
+{
+    const RECT *Monitor = &W32kMonitorViews[0].Monitor;
+    PW32K_MONITOR Created;
+    ULONG Index;
+
+    TestStoredFirst(Case, CDS_SET_PRIMARY);
+    for (Index = 0; Index < W32kMonitorCount; Index++)
+        free(W32kMonitors[Index]);
+    W32kMonitorCount = 0;
+    Console = FALSE;
+    OffDesktop[0] = FALSE;
+    OffDesktop[1] = TRUE;
+    Primary = &Pdevs[0];
+    Pdevs[0].Device = NULL;
+    Pdevs[0].DeviceFile = NULL;
+    HOST_CHECK(NT_SUCCESS(W32kCreateMonitors()));
+    Created = W32kMonitors[0];
+    KeyOpens = 0;
+    W32kRestoreDisplayPlaces();
+    HOST_CHECK_MSG(KeyOpens == 0, "a service, case %lu: %lu keys of a real display opened", (unsigned long)Case, (unsigned long)KeyOpens);
+    HOST_CHECK(W32kMonitorCount == 1 && W32kMonitors[0] == Created && Primary == &Pdevs[0]);
+    HOST_CHECK(wcscmp(W32kMonitorViews[0].Device, W32K_STUB_DISPLAY_NAME) == 0);
+    HOST_CHECK_MSG(Monitor->left == 0 && Monitor->top == 0 && Monitor->right == WIDTH && Monitor->bottom == HEIGHT,
+                   "a service, case %lu: its display is at (%ld,%ld)", (unsigned long)Case, (long)Monitor->left, (long)Monitor->top);
+    HOST_CHECK(UserDepth == 0 && TopologyDepth == 0);
+    Pdevs[0].Device = (PVOID)&DeviceFile;
+    Pdevs[0].DeviceFile = &DeviceFile;
+    OffDesktop[1] = FALSE;
+    Console = TRUE;
+    StartSession();
+}
+
 int main(void)
 {
     ULONG Index;
@@ -381,6 +430,7 @@ int main(void)
     for (Index = 0; Index < DISPLAYS; Index++)
     {
         Pdevs[Index].DeviceNumber = Index;
+        Pdevs[Index].Device = (PVOID)&DeviceFile;
         Pdevs[Index].DeviceFile = &DeviceFile;
         Pdevs[Index].Driver = &Driver;
         Pdevs[Index].GdiInfo.ulHorzRes = WIDTH;
@@ -404,6 +454,7 @@ int main(void)
         TestLateDisplay(Index, 1);
         TestLateDisplay(Index, 0);
         TestMainReturns(Index);
+        TestServiceSession(Index);
     }
     return HOST_CHECK_DONE();
 }

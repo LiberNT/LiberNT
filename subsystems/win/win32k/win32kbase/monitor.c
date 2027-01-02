@@ -2730,6 +2730,8 @@ W32kRestoreDisplayPlaces(VOID)
 
     PAGED_CODE();
 
+    if (!W32kSessionOwnsConsole())
+        return;
     W32kLockTopology();
     Layout = W32kCaptureDisplayLayout();
     if (Layout == NULL)
