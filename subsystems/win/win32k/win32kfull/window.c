@@ -852,11 +852,17 @@ W32kDestroyWindow(
 
     if (Nested)
         NOTHING;
-    else if ((Window->Style & WS_CHILD) && !(Window->ExStyle & WS_EX_NOPARENTNOTIFY) && Window->Parent != NULL)
+    else if ((Window->Style & WS_CHILD) && !(Window->ExStyle & WS_EX_NOPARENTNOTIFY) && Window->Parent != NULL &&
+             Window->Parent != W32kGetDesktopWindow(Window->Desktop))
+    {
         W32kSendMessage(Window->Parent, WM_PARENTNOTIFY, MAKEWPARAM(WM_DESTROY, (WORD)Window->Id),
                         (LPARAM)W32kWindowHandle(Window), FALSE);
-    else if (W32kIsTaskWindow(Window))
-        W32kShellNotifyWindow(Window, HSHELL_WINDOWDESTROYED, 0, FALSE);
+    }
+    else if ((!(Window->Style & WS_VISIBLE) || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)) && W32kIsTaskWindow(Window))
+    {
+        /* Hiding a visible window reports it, to the shell hooks as well */
+        W32kPostShellHookWindows(Window->Desktop, HSHELL_WINDOWDESTROYED, (LPARAM)W32kWindowHandle(Window), FALSE);
+    }
 
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && (Window->Style & WS_VISIBLE))
     {

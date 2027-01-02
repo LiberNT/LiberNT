@@ -981,7 +981,7 @@ W32kApplyPlacement(
         W32kNotifyWinEvent(EVENT_OBJECT_HIDE, Window, OBJID_WINDOW, 0);
         if (W32kWindowAlive(Window))
             W32kHideWindowCaret(Window);
-        if (W32kWindowAlive(Window) && !(Window->Flags & W32K_WINDOW_DESTROYING) && W32kIsTaskWindow(Window))
+        if (W32kWindowAlive(Window) && W32kIsTaskWindow(Window))
             W32kShellNotifyWindow(Window, HSHELL_WINDOWDESTROYED, 0, FALSE);
     }
     else if (Pos->flags & SWP_SHOWWINDOW)
