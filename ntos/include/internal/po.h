@@ -43,8 +43,6 @@ extern volatile LONG64 PopLastWakeTime;
 
 #define POP_MAX_CACHED_POWER_SETTINGS 64
 
-#define POP_MAX_POWER_SETTING_VALUE_LENGTH 1024
-
 typedef struct _POP_TTM_PROVIDER
 {
     NTSTATUS
@@ -286,7 +284,7 @@ ULONG
 NTAPI
 PopGetVideoTimeout(VOID);
 
-VOID
+BOOLEAN
 NTAPI
 PopInitializeEventSupport(VOID);
 
@@ -395,7 +393,8 @@ PopInitializeStandby(VOID);
 VOID
 NTAPI
 PopNoteDisplayActivity(
-    _In_ EXECUTION_STATE Reason);
+    _In_ EXECUTION_STATE Reason,
+    _In_ BOOLEAN TurnOn);
 
 VOID
 NTAPI
@@ -490,6 +489,15 @@ PopSetPowerSettingValue(
     _In_ SYSTEM_POWER_CONDITION PowerCondition,
     _In_reads_bytes_(ValueLength) PVOID Value,
     _In_ ULONG ValueLength);
+
+SYSTEM_POWER_CONDITION
+NTAPI
+PopQueryPowerSource(VOID);
+
+VOID
+NTAPI
+PopSetPowerSource(
+    _In_ SYSTEM_POWER_CONDITION PowerSource);
 
 NTSTATUS
 NTAPI

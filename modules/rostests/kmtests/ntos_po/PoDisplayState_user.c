@@ -49,6 +49,30 @@ TestPlatformInformation(VOID)
     ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
 }
 
+/* A program can neither tell the power source nor keep a long value in the kernel */
+static
+VOID
+TestSettingsFromProgram(VOID)
+{
+    static struct
+    {
+        ULONG Version;
+        GUID Guid;
+        SYSTEM_POWER_CONDITION PowerCondition;
+        ULONG DataLength;
+        ULONG Data[257];
+    } Setting = { 1, { 0x5d3e9a59, 0xe9d5, 0x4b00, { 0xa6, 0xbd, 0xff, 0x34, 0xff, 0x51, 0x65, 0x48 } }, PoAc, sizeof(ULONG) };
+    NTSTATUS Status;
+
+    Status = NtPowerInformation(SetPowerSettingValue, &Setting, FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data) + sizeof(ULONG), NULL, 0);
+    ok_eq_hex(Status, STATUS_ACCESS_DENIED);
+
+    Setting.Guid.Data1++;
+    Setting.DataLength = sizeof(Setting.Data);
+    Status = NtPowerInformation(SetPowerSettingValue, &Setting, sizeof(Setting), NULL, 0);
+    ok_eq_hex(Status, STATUS_ACCESS_DENIED);
+}
+
 START_TEST(PoDisplayState)
 {
     EXECUTION_STATE Previous = 0;
@@ -56,9 +80,10 @@ START_TEST(PoDisplayState)
     NTSTATUS Status;
 
     TestPlatformInformation();
+    TestSettingsFromProgram();
 
     Status = NtPowerInformation(SessionDisplayState, &State, sizeof(State), NULL, 0);
-    ok_eq_hex(Status, STATUS_NOT_IMPLEMENTED);
+    ok_eq_hex(Status, STATUS_ACCESS_DENIED);
 
     KmtRunKernelTest("PoDisplayStateOff");
 
@@ -67,6 +92,10 @@ START_TEST(PoDisplayState)
     Status = NtSetThreadExecutionState(ES_CONTINUOUS, &Previous);
     ok_eq_hex(Status, STATUS_SUCCESS);
     ok_eq_hex(Previous, ES_CONTINUOUS | ES_DISPLAY_REQUIRED);
+
+    /* Only a requirement that is not to stand turns the display on */
+    Status = NtSetThreadExecutionState(ES_DISPLAY_REQUIRED, &Previous);
+    ok_eq_hex(Status, STATUS_SUCCESS);
 
     KmtRunKernelTest("PoDisplayStateOn");
 }

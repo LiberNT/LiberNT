@@ -6,300 +6,503 @@
 
 #include <kmt_test.h>
 
-typedef struct _POWER_SETTING_ULONG_BUFFER
+#define HEADER_SIZE FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data)
+#define LONG_VALUE 65536
+#define CALLS 64
+#define LIMIT_MS 10000
+
+typedef struct _CALL
 {
-    ULONG Version;
-    GUID Guid;
-    SYSTEM_POWER_CONDITION PowerCondition;
-    ULONG DataLength;
     ULONG Value;
-} POWER_SETTING_ULONG_BUFFER, *PPOWER_SETTING_ULONG_BUFFER;
+    ULONG Length;
+    KIRQL Irql;
+} CALL;
 
-typedef struct _POWER_SETTING_OVERSIZED_BUFFER
+typedef struct _WATCH
 {
-    ULONG Version;
-    GUID Guid;
-    SYSTEM_POWER_CONDITION PowerCondition;
-    ULONG DataLength;
-    UCHAR Value[1025];
-} POWER_SETTING_OVERSIZED_BUFFER, *PPOWER_SETTING_OVERSIZED_BUFFER;
-
-typedef struct _POWER_SETTING_TEST_CONTEXT
-{
+    LPCGUID Setting;
+    PVOID Handle;
     KSEMAPHORE Called;
-    volatile LONG CallbackCount;
-    ULONG LastValue;
-    ULONG LastValueLength;
-    BOOLEAN UnregisterOnCallback;
-    PVOID RegistrationHandle;
-    NTSTATUS UnregisterStatus;
-} POWER_SETTING_TEST_CONTEXT, *PPOWER_SETTING_TEST_CONTEXT;
+    volatile LONG Count;
+    LONG Taken;
+    BOOLEAN UnregisterItself;
+    NTSTATUS UnregisterStatus[2];
+    CALL Calls[CALLS];
+} WATCH, *PWATCH;
 
-C_ASSERT(FIELD_OFFSET(POWER_SETTING_ULONG_BUFFER, Value) == FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data));
+static const GUID OwnSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x07 } };
+static const GUID OtherSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x08 } };
+static const GUID BeforeSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x0d } };
+static const GUID AfterSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x0b } };
+static const GUID HoldSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x0c } };
+static WATCH Watch, Other, Preference, Holder, Before, After;
+static KEVENT Entered, LetGo;
+static volatile LONG HoldNext;
+static PSET_POWER_SETTING_VALUE Buffer;
+static SYSTEM_POWER_CONDITION Current, NotCurrent;
 
-#ifdef KMT_PERSISTENT_POWER_TESTS
-static POWER_SETTING_TEST_CONTEXT PersistentContext;
-#endif
+/* A limit only turns a hang into a failure, no result depends on it */
+static
+BOOLEAN
+WaitFor(
+    _In_ PVOID Object)
+{
+    LARGE_INTEGER Limit;
+
+    Limit.QuadPart = -10000LL * LIMIT_MS;
+    return KeWaitForSingleObject(Object, Executive, KernelMode, FALSE, &Limit) == STATUS_SUCCESS;
+}
 
 static
 NTSTATUS
 NTAPI
-PowerSettingCallback(
+SettingCallback(
     _In_ LPCGUID SettingGuid,
     _In_reads_bytes_(ValueLength) PVOID Value,
     _In_ ULONG ValueLength,
     _Inout_opt_ PVOID Context)
 {
-    PPOWER_SETTING_TEST_CONTEXT TestContext = Context;
+    PWATCH Me = Context;
+    CALL *Call = &Me->Calls[Me->Count % CALLS];
 
-    ok(TestContext != NULL, "Context is NULL\n");
-    if (!TestContext)
-        return STATUS_INVALID_PARAMETER;
-    ok_irql(PASSIVE_LEVEL);
-    ok(RtlCompareMemory(SettingGuid, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE, sizeof(*SettingGuid)) == sizeof(*SettingGuid), "Unexpected setting GUID\n");
-
-    TestContext->LastValueLength = ValueLength;
-    if (Value && ValueLength == sizeof(ULONG))
-        TestContext->LastValue = *(PULONG)Value;
-    InterlockedIncrement(&TestContext->CallbackCount);
-    if (TestContext->UnregisterOnCallback)
+    ok(RtlCompareMemory(SettingGuid, Me->Setting, sizeof(GUID)) == sizeof(GUID), "Unexpected setting GUID\n");
+    Call->Irql = KeGetCurrentIrql();
+    Call->Length = ValueLength;
+    Call->Value = 0;
+    RtlCopyMemory(&Call->Value, Value, min(ValueLength, sizeof(Call->Value)));
+    if (Me->UnregisterItself)
     {
-        TestContext->UnregisterOnCallback = FALSE;
-        TestContext->UnregisterStatus = PoUnregisterPowerSettingCallback(TestContext->RegistrationHandle);
+        Me->UnregisterItself = FALSE;
+        Me->UnregisterStatus[0] = PoUnregisterPowerSettingCallback(Me->Handle);
+        Me->UnregisterStatus[1] = PoUnregisterPowerSettingCallback(Me->Handle);
     }
-    KeReleaseSemaphore(&TestContext->Called, IO_NO_INCREMENT, 1, FALSE);
+    if (Me == &Holder && InterlockedExchange(&HoldNext, FALSE))
+    {
+        KeSetEvent(&Entered, IO_NO_INCREMENT, FALSE);
+        ok(WaitFor(&LetGo), "the held call was not let go\n");
+    }
+    InterlockedIncrement(&Me->Count);
+    KeReleaseSemaphore(&Me->Called, IO_NO_INCREMENT, 1, FALSE);
     return STATUS_SUCCESS;
 }
 
-/* The callback runs on a system thread, after the call that caused it may have returned */
 static
-VOID
-WaitForCall(
-    _Inout_ PPOWER_SETTING_TEST_CONTEXT Context)
+NTSTATUS
+Register(
+    _Out_ PWATCH Me,
+    _In_ LPCGUID Setting)
 {
-    KeWaitForSingleObject(&Context->Called, Executive, KernelMode, FALSE, NULL);
+    RtlZeroMemory(Me, sizeof(*Me));
+    Me->Setting = Setting;
+    KeInitializeSemaphore(&Me->Called, 0, MAXLONG);
+    return PoRegisterPowerSettingCallback(NULL, Setting, SettingCallback, Me, &Me->Handle);
+}
+
+/* Windows 11 calls from a thread of its own, so a call is waited for */
+static
+CALL *
+NextCall(
+    _Inout_ PWATCH Me)
+{
+    if (!WaitFor(&Me->Called))
+    {
+        ok(FALSE, "no call came\n");
+        return NULL;
+    }
+    return &Me->Calls[Me->Taken++ % CALLS];
 }
 
 static
 NTSTATUS
-SetEnergyPreferenceBuffer(
+SetBuffer(
+    _In_ LPCGUID Setting,
     _In_ ULONG Version,
-    _In_ SYSTEM_POWER_CONDITION PowerCondition,
-    _In_ ULONG DataLength,
+    _In_ SYSTEM_POWER_CONDITION Condition,
     _In_ ULONG Value,
+    _In_ ULONG DataLength,
     _In_ ULONG InputLength)
 {
-    POWER_SETTING_ULONG_BUFFER Setting;
-
-    RtlZeroMemory(&Setting, sizeof(Setting));
-    Setting.Version = Version;
-    Setting.Guid = GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE;
-    Setting.PowerCondition = PowerCondition;
-    Setting.DataLength = DataLength;
-    Setting.Value = Value;
-    return ZwPowerInformation(SetPowerSettingValue, &Setting, InputLength, NULL, 0);
+    RtlZeroMemory(Buffer, HEADER_SIZE + LONG_VALUE);
+    Buffer->Version = Version;
+    Buffer->Guid = *Setting;
+    Buffer->PowerCondition = Condition;
+    Buffer->DataLength = DataLength;
+    RtlCopyMemory(Buffer->Data, &Value, sizeof(Value));
+    return ZwPowerInformation(SetPowerSettingValue, Buffer, InputLength, NULL, 0);
 }
 
 static
 NTSTATUS
-SetEnergyPreference(
-    _In_ SYSTEM_POWER_CONDITION PowerCondition,
+Set(
+    _In_ LPCGUID Setting,
+    _In_ SYSTEM_POWER_CONDITION Condition,
     _In_ ULONG Value)
 {
-    return SetEnergyPreferenceBuffer(POWER_SETTING_VALUE_VERSION, PowerCondition, sizeof(ULONG), Value, sizeof(POWER_SETTING_ULONG_BUFFER));
+    return SetBuffer(Setting, POWER_SETTING_VALUE_VERSION, Condition, Value, sizeof(Value), HEADER_SIZE + sizeof(Value));
+}
+
+/* Keeps the calls in one that is under way. What is asked for from here on is told once ExpectCalls lets go */
+static
+BOOLEAN
+HoldCalls(VOID)
+{
+    NTSTATUS Status;
+    BOOLEAN Held = FALSE;
+
+    KeClearEvent(&Entered);
+    KeClearEvent(&LetGo);
+    InterlockedExchange(&HoldNext, TRUE);
+    Status = Set(&HoldSetting, Current, 2 + Holder.Count);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        Held = WaitFor(&Entered);
+    ok(Held, "the calls are not held\n");
+    if (!Held)
+        return FALSE;
+
+    Status = Set(&BeforeSetting, Current, 2 + Before.Count);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        KeSetEvent(&LetGo, IO_NO_INCREMENT, FALSE);
+    return NT_SUCCESS(Status);
+}
+
+/*
+ * The calls come one after another, but LiberNT and Windows 11 order them differently. One marker was asked for and
+ * registered before everything under test and the other one after it, so either order has told it all when both came.
+ */
+static
+VOID
+ExpectCalls(
+    _Inout_ PWATCH Me,
+    _In_ LONG Expected,
+    _In_ PCSTR What)
+{
+    NTSTATUS Status;
+    LONG Count;
+
+    Status = Register(&After, &AfterSetting);
+    KeSetEvent(&LetGo, IO_NO_INCREMENT, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NextCall(&Before) != NULL && NT_SUCCESS(Status) && NextCall(&After) != NULL)
+    {
+        Count = Me->Count - Me->Taken;
+        ok(Count == Expected, "%s: told %ld times, expected %ld\n", What, Count, Expected);
+        while (Me->Taken != Me->Count && NextCall(Me) != NULL);
+    }
+    if (NT_SUCCESS(Status))
+        ok_eq_hex(PoUnregisterPowerSettingCallback(After.Handle), STATUS_SUCCESS);
 }
 
 static
-NTSTATUS
-SetPowerSource(
-    _In_ SYSTEM_POWER_CONDITION PowerCondition)
+VOID
+ExpectCall(
+    _Inout_ PWATCH Me,
+    _In_ ULONG Value,
+    _In_ ULONG Length)
 {
-    POWER_SETTING_ULONG_BUFFER Setting;
+    CALL *Call = NextCall(Me);
 
-    RtlZeroMemory(&Setting, sizeof(Setting));
-    Setting.Version = POWER_SETTING_VALUE_VERSION;
-    Setting.Guid = GUID_ACDC_POWER_SOURCE;
-    Setting.PowerCondition = PowerCondition;
-    Setting.DataLength = sizeof(Setting.Value);
-    Setting.Value = PowerCondition;
-    return ZwPowerInformation(SetPowerSettingValue, &Setting, sizeof(Setting), NULL, 0);
+    if (Call == NULL)
+        return;
+    ok(Call->Value == Value && Call->Length == Length, "told 0x%lx of %lu bytes, expected 0x%lx of %lu\n",
+       Call->Value, Call->Length, Value, Length);
+    ok(Call->Irql == PASSIVE_LEVEL, "called at IRQL %u\n", Call->Irql);
+}
+
+/* No value stored, no call to wait for */
+static
+BOOLEAN
+SetAndExpectCall(
+    _Inout_ PWATCH Me,
+    _In_ ULONG Value)
+{
+    NTSTATUS Status = Set(Me->Setting, Current, Value);
+
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    ExpectCall(Me, Value, sizeof(ULONG));
+    return TRUE;
+}
+
+static
+VOID
+TestLengths(
+    _Inout_ PWATCH Me)
+{
+    static const ULONG Lengths[] = { 1, 3, 4, 5, 8, 1024, 1025, 4096, LONG_VALUE };
+    ULONG Index, Value;
+    NTSTATUS Status;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Lengths); Index++)
+    {
+        Value = 200 + Index;
+        Status = SetBuffer(Me->Setting, POWER_SETTING_VALUE_VERSION, Current, Value, Lengths[Index], HEADER_SIZE + Lengths[Index]);
+        ok(Status == STATUS_SUCCESS, "%lu bytes: 0x%08lx\n", Lengths[Index], Status);
+        if (NT_SUCCESS(Status))
+            ExpectCall(Me, Value, Lengths[Index]);
+    }
+}
+
+static
+VOID
+TestRefused(VOID)
+{
+    ULONG Length;
+
+    if (!HoldCalls())
+        return;
+    ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION - 1, Current, 90, 4, HEADER_SIZE + 4), STATUS_UNKNOWN_REVISION);
+    ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION + 1, Current, 90, 4, HEADER_SIZE + 4), STATUS_UNKNOWN_REVISION);
+    ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION, PoConditionMaximum, 90, 4, HEADER_SIZE + 4), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION, Current, 90, 0, HEADER_SIZE), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION, Current, 90, 5, HEADER_SIZE + 4), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION, Current, 90, MAXULONG, HEADER_SIZE + 4), STATUS_INTEGER_OVERFLOW);
+    ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION + 1, Current, 90, 5, HEADER_SIZE + 4), STATUS_UNKNOWN_REVISION);
+    ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION + 1, Current, 90, 4, HEADER_SIZE), STATUS_UNKNOWN_REVISION);
+    ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION, Current, 90, 0, HEADER_SIZE + 4), STATUS_INVALID_PARAMETER);
+    for (Length = 0; Length <= HEADER_SIZE; Length += sizeof(ULONG))
+        ok_eq_hex(SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION, Current, 90, 4, Length), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(ZwPowerInformation(SetPowerSettingValue, NULL, 0, NULL, 0), STATUS_INVALID_PARAMETER);
+    ExpectCalls(&Watch, 0, "refused values");
+}
+
+static
+VOID
+TestPowerSource(
+    _In_ BOOLEAN AcOnLine)
+{
+    SYSTEM_BATTERY_STATE State;
+
+    if (!HoldCalls())
+        return;
+    /* A caller cannot change the power source: the value is stored like any other */
+    ok_eq_hex(Set(&GUID_ACDC_POWER_SOURCE, NotCurrent, NotCurrent), STATUS_SUCCESS);
+    ok_eq_hex(ZwPowerInformation(SystemBatteryState, NULL, 0, &State, sizeof(State)), STATUS_SUCCESS);
+    ok_eq_uint(State.AcOnLine, AcOnLine);
+    ok_eq_hex(Set(&GUID_ACDC_POWER_SOURCE, Current, Current), STATUS_SUCCESS);
+    ExpectCalls(&Watch, 0, "the power source set by a caller");
+}
+
+static
+VOID
+TestPowerSourceValue(VOID)
+{
+    NTSTATUS Status;
+
+    Status = Register(&Other, &GUID_ACDC_POWER_SOURCE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    ExpectCall(&Other, Current, sizeof(ULONG));
+    if (SetAndExpectCall(&Other, 5))
+        SetAndExpectCall(&Other, Current);
+    ok_eq_hex(PoUnregisterPowerSettingCallback(Other.Handle), STATUS_SUCCESS);
+}
+
+/* Registers for the value stored last and takes the first call */
+static
+BOOLEAN
+RegisterOther(
+    _In_ ULONG Value)
+{
+    NTSTATUS Status;
+
+    Status = Set(&OtherSetting, Current, Value);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    Status = Register(&Other, &OtherSetting);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    ExpectCall(&Other, Value, sizeof(ULONG));
+    return TRUE;
+}
+
+static
+VOID
+TestUnregister(VOID)
+{
+    if (!RegisterOther(90))
+        return;
+    ok_eq_hex(PoUnregisterPowerSettingCallback(Other.Handle), STATUS_SUCCESS);
+    ok_eq_hex(PoUnregisterPowerSettingCallback(Other.Handle), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(PoUnregisterPowerSettingCallback(NULL), STATUS_INVALID_PARAMETER);
+    if (!HoldCalls())
+        return;
+    ok_eq_hex(Set(&OtherSetting, Current, 91), STATUS_SUCCESS);
+    ExpectCalls(&Other, 0, "an unregistered callback");
+
+    if (!RegisterOther(92))
+        return;
+    Other.UnregisterItself = TRUE;
+    SetAndExpectCall(&Other, 93);
+    ok_eq_hex(Other.UnregisterStatus[0], STATUS_SUCCESS);
+    ok_eq_hex(Other.UnregisterStatus[1], STATUS_INVALID_PARAMETER);
+    ok_eq_hex(PoUnregisterPowerSettingCallback(Other.Handle), STATUS_INVALID_PARAMETER);
+    if (!HoldCalls())
+        return;
+    ok_eq_hex(Set(&OtherSetting, Current, 94), STATUS_SUCCESS);
+    ExpectCalls(&Other, 0, "a callback that unregistered itself");
+}
+
+/* The documentation allows both calls at PASSIVE_LEVEL only, Windows 11 takes them at APC_LEVEL as well */
+static
+VOID
+TestApcLevel(VOID)
+{
+    NTSTATUS Status, UnregisterStatus = STATUS_UNSUCCESSFUL;
+    LONG Count;
+    KIRQL OldIrql;
+
+    KeRaiseIrql(APC_LEVEL, &OldIrql);
+    Status = Register(&Other, &OwnSetting);
+    if (NT_SUCCESS(Status))
+        UnregisterStatus = PoUnregisterPowerSettingCallback(Other.Handle);
+    Count = Other.Count;
+    KeLowerIrql(OldIrql);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(UnregisterStatus, STATUS_SUCCESS);
+    ok(Count == 0 || Count == 1, "called %ld times\n", Count);
+    if (!NT_SUCCESS(UnregisterStatus))
+        return;
+    ok_eq_hex(PoUnregisterPowerSettingCallback(Other.Handle), STATUS_INVALID_PARAMETER);
+    if (HoldCalls())
+        ExpectCalls(&Other, Count, "a callback unregistered at APC_LEVEL");
+}
+
+static
+VOID
+TestValue(
+    _In_ SYSTEM_POWER_CONDITION Condition,
+    _In_ ULONG Value,
+    _In_ LONG Expected,
+    _In_ PCSTR What)
+{
+    if (!HoldCalls())
+        return;
+    ok_eq_hex(Set(Watch.Setting, Condition, Value), STATUS_SUCCESS);
+    ExpectCalls(&Watch, Expected, What);
+}
+
+/* A setting the system knows is not checked either */
+static
+VOID
+TestPreference(VOID)
+{
+    ULONG Original;
+    ULONG High;
+    NTSTATUS Status;
+    CALL *Call;
+
+    Status = Register(&Preference, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Call = NextCall(&Preference);
+    if (Call == NULL)
+    {
+        ok_eq_hex(PoUnregisterPowerSettingCallback(Preference.Handle), STATUS_SUCCESS);
+        return;
+    }
+    Original = Call->Value;
+    ok_eq_ulong(Call->Length, sizeof(ULONG));
+    ok(Original <= 100, "Initial EPP value %lu exceeds 100\n", Original);
+    ok_eq_uint(Call->Irql, PASSIVE_LEVEL);
+    High = (Original == 101) ? 102 : 101;
+    if (SetAndExpectCall(&Preference, High))
+        SetAndExpectCall(&Preference, Original);
+    ok_eq_hex(PoUnregisterPowerSettingCallback(Preference.Handle), STATUS_SUCCESS);
+}
+
+/* A known value first, whatever an earlier run left */
+static
+BOOLEAN
+Start(
+    _Out_ PWATCH Me,
+    _In_ LPCGUID Setting)
+{
+    NTSTATUS Status;
+
+    Status = Set(Setting, Current, 1);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    Status = Register(Me, Setting);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    ok(Me->Handle != NULL, "Registration handle is NULL\n");
+    ExpectCall(Me, 1, sizeof(ULONG));
+    return TRUE;
+}
+
+static
+VOID
+TestCalls(
+    _In_ BOOLEAN AcOnLine)
+{
+    NTSTATUS Status;
+
+    /* Without the first of these the markers prove nothing */
+    TestValue(Current, 70, 1, "a changed value");
+    TestValue(Current, 70, 0, "a value that did not change");
+    TestValue(NotCurrent, 72, 0, "a value for the other power source");
+    TestValue(Current, 71, 1, "another changed value");
+    TestRefused();
+    TestPowerSource(AcOnLine);
+    TestUnregister();
+    Status = SetBuffer(Watch.Setting, POWER_SETTING_VALUE_VERSION, Current, 73, sizeof(ULONG), HEADER_SIZE + 100);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        ExpectCall(&Watch, 73, sizeof(ULONG));
+    TestLengths(&Watch);
+    TestPowerSourceValue();
+    TestApcLevel();
 }
 
 START_TEST(PoPowerSettings)
 {
-    POWER_SETTING_TEST_CONTEXT Context;
-    POWER_SETTING_TEST_CONTEXT ApcContext;
-    POWER_SETTING_TEST_CONTEXT SelfContext;
-    POWER_SETTING_OVERSIZED_BUFFER OversizedSetting;
-    SYSTEM_BATTERY_STATE BatteryState;
-    SYSTEM_POWER_CONDITION CurrentCondition;
-    SYSTEM_POWER_CONDITION OtherCondition;
-    PVOID Handle = NULL;
-    PVOID ApcHandle = NULL;
-    PVOID SelfHandle = NULL;
-    ULONG OriginalValue;
-    ULONG OtherOriginalValue;
-    ULONG OtherTestValue;
-    ULONG TestValue;
-    LONG CallbackCount;
-    KIRQL OldIrql;
-    NTSTATUS ApcUnregisterStatus = STATUS_UNSUCCESSFUL;
+    PWATCH Watches[] = { &Holder, &Before, &Watch };
+    LPCGUID Settings[] = { &HoldSetting, &BeforeSetting, &OwnSetting };
+    ULONG Started = 0;
+    SYSTEM_BATTERY_STATE State;
     NTSTATUS Status;
 
-    Status = ZwPowerInformation(SystemBatteryState, NULL, 0, &BatteryState, sizeof(BatteryState));
+    Status = ZwPowerInformation(SystemBatteryState, NULL, 0, &State, sizeof(State));
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
         return;
-    CurrentCondition = BatteryState.AcOnLine ? PoAc : PoDc;
-    OtherCondition = CurrentCondition == PoAc ? PoDc : PoAc;
+    Current = State.AcOnLine ? PoAc : PoDc;
+    NotCurrent = State.AcOnLine ? PoDc : PoAc;
 
-    RtlZeroMemory(&OversizedSetting, sizeof(OversizedSetting));
-    OversizedSetting.Version = POWER_SETTING_VALUE_VERSION;
-    OversizedSetting.Guid = GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE;
-    OversizedSetting.PowerCondition = CurrentCondition;
-    OversizedSetting.DataLength = sizeof(OversizedSetting.Value);
-    Status = ZwPowerInformation(SetPowerSettingValue, &OversizedSetting, sizeof(OversizedSetting), NULL, 0);
-    ok_eq_hex(Status, STATUS_INVALID_BUFFER_SIZE);
-
-    RtlZeroMemory(&Context, sizeof(Context));
-    KeInitializeSemaphore(&Context.Called, 0, MAXLONG);
-    Status = PoRegisterPowerSettingCallback(NULL, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE, PowerSettingCallback, &Context, &Handle);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    ok(Handle != NULL, "Registration handle is NULL\n");
-    if (!NT_SUCCESS(Status) || !Handle)
+    Buffer = ExAllocatePoolWithTag(NonPagedPool, HEADER_SIZE + LONG_VALUE, 'SPmK');
+    if (skip(Buffer != NULL, "No memory\n"))
         return;
 
-    WaitForCall(&Context);
-    ok_eq_long(Context.CallbackCount, 1);
-    ok_eq_ulong(Context.LastValueLength, sizeof(ULONG));
-    ok(Context.LastValue <= 100, "Initial EPP value %lu exceeds 100\n", Context.LastValue);
-    OriginalValue = Context.LastValue;
-    TestValue = OriginalValue == 67 ? 68 : 67;
+    KeInitializeEvent(&Entered, NotificationEvent, FALSE);
+    KeInitializeEvent(&LetGo, NotificationEvent, FALSE);
+    InterlockedExchange(&HoldNext, FALSE);
+    TestPreference();
 
-    Status = SetPowerSource(OtherCondition);
+    Status = Set(&AfterSetting, Current, 1);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    ok_eq_hex(ZwPowerInformation(SystemBatteryState, NULL, 0, &BatteryState, sizeof(BatteryState)), STATUS_SUCCESS);
-    if (BatteryState.AcOnLine == (OtherCondition == PoAc))
-    {
-        WaitForCall(&Context);
-        ok_eq_long(Context.CallbackCount, 2);
-        OtherOriginalValue = Context.LastValue;
-        OtherTestValue = OtherOriginalValue == 72 ? 73 : 72;
-
-        Status = SetPowerSource(CurrentCondition);
-        ok_eq_hex(Status, STATUS_SUCCESS);
-        WaitForCall(&Context);
-        ok_eq_long(Context.CallbackCount, 3);
-        ok_eq_ulong(Context.LastValue, OriginalValue);
-
-        CallbackCount = Context.CallbackCount;
-        Status = SetEnergyPreference(OtherCondition, OtherTestValue);
-        ok_eq_hex(Status, STATUS_SUCCESS);
-        ok_eq_long(Context.CallbackCount, CallbackCount);
-        Status = SetPowerSource(OtherCondition);
-        ok_eq_hex(Status, STATUS_SUCCESS);
-        WaitForCall(&Context);
-        ok_eq_long(Context.CallbackCount, CallbackCount + 1);
-        ok_eq_ulong(Context.LastValue, OtherTestValue);
-        Status = SetPowerSource(CurrentCondition);
-        ok_eq_hex(Status, STATUS_SUCCESS);
-        WaitForCall(&Context);
-        ok_eq_long(Context.CallbackCount, CallbackCount + 2);
-        ok_eq_ulong(Context.LastValue, OriginalValue);
-        Status = SetEnergyPreference(OtherCondition, OtherOriginalValue);
-        ok_eq_hex(Status, STATUS_SUCCESS);
-        ok_eq_long(Context.CallbackCount, CallbackCount + 2);
-    }
-    else
-    {
-        /* A battery or Windows 11 decides the source here; a new registration leaves no call of the attempt behind */
-        (void)SetPowerSource(CurrentCondition);
-        ok_eq_hex(PoUnregisterPowerSettingCallback(Handle), STATUS_SUCCESS);
-        RtlZeroMemory(&Context, sizeof(Context));
-        KeInitializeSemaphore(&Context.Called, 0, MAXLONG);
-        Status = PoRegisterPowerSettingCallback(NULL, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE, PowerSettingCallback, &Context, &Handle);
-        ok_eq_hex(Status, STATUS_SUCCESS);
-        if (!NT_SUCCESS(Status))
-            return;
-        WaitForCall(&Context);
-    }
-
-    CallbackCount = Context.CallbackCount;
-
-    Status = SetEnergyPreference(CurrentCondition, TestValue);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    WaitForCall(&Context);
-    ok_eq_long(Context.CallbackCount, CallbackCount + 1);
-    ok_eq_ulong(Context.LastValueLength, sizeof(ULONG));
-    ok_eq_ulong(Context.LastValue, TestValue);
-
-    Status = SetEnergyPreference(CurrentCondition, 101);
-    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
-    ok_eq_long(Context.CallbackCount, CallbackCount + 1);
-    Status = SetEnergyPreferenceBuffer(POWER_SETTING_VALUE_VERSION + 1, CurrentCondition, sizeof(ULONG), TestValue, sizeof(POWER_SETTING_ULONG_BUFFER));
-    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
-    ok_eq_long(Context.CallbackCount, CallbackCount + 1);
-    Status = SetEnergyPreferenceBuffer(POWER_SETTING_VALUE_VERSION, PoConditionMaximum, sizeof(ULONG), TestValue, sizeof(POWER_SETTING_ULONG_BUFFER));
-    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
-    ok_eq_long(Context.CallbackCount, CallbackCount + 1);
-    Status = SetEnergyPreferenceBuffer(POWER_SETTING_VALUE_VERSION, CurrentCondition, sizeof(ULONG) + 1, TestValue, sizeof(POWER_SETTING_ULONG_BUFFER));
-    ok_eq_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
-    ok_eq_long(Context.CallbackCount, CallbackCount + 1);
-    Status = SetEnergyPreferenceBuffer(POWER_SETTING_VALUE_VERSION, CurrentCondition, 0, TestValue, FIELD_OFFSET(POWER_SETTING_ULONG_BUFFER, Value));
-    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
-    ok_eq_long(Context.CallbackCount, CallbackCount + 1);
-
-    Status = PoUnregisterPowerSettingCallback(Handle);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    Status = PoUnregisterPowerSettingCallback(Handle);
-    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
-
-    Status = SetEnergyPreference(CurrentCondition, OriginalValue);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    ok_eq_long(Context.CallbackCount, CallbackCount + 1);
-
-    RtlZeroMemory(&ApcContext, sizeof(ApcContext));
-    KeInitializeSemaphore(&ApcContext.Called, 0, MAXLONG);
-    KeRaiseIrql(APC_LEVEL, &OldIrql);
-    Status = PoRegisterPowerSettingCallback(NULL, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE, PowerSettingCallback, &ApcContext, &ApcHandle);
-    if (NT_SUCCESS(Status) && ApcHandle)
-        ApcUnregisterStatus = PoUnregisterPowerSettingCallback(ApcHandle);
-    KeLowerIrql(OldIrql);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    ok(ApcHandle != NULL, "APC-level registration handle is NULL\n");
-    ok(ApcContext.CallbackCount <= 1, "called %ld times\n", ApcContext.CallbackCount);
-    ok_eq_hex(ApcUnregisterStatus, STATUS_SUCCESS);
-
-    RtlZeroMemory(&SelfContext, sizeof(SelfContext));
-    KeInitializeSemaphore(&SelfContext.Called, 0, MAXLONG);
-    SelfContext.UnregisterStatus = STATUS_UNSUCCESSFUL;
-    Status = PoRegisterPowerSettingCallback(NULL, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE, PowerSettingCallback, &SelfContext, &SelfHandle);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    ok(SelfHandle != NULL, "Self-unregister registration handle is NULL\n");
-    if (!NT_SUCCESS(Status) || !SelfHandle)
-        return;
-    WaitForCall(&SelfContext);
-    ok_eq_long(SelfContext.CallbackCount, 1);
-    SelfContext.RegistrationHandle = SelfHandle;
-    SelfContext.UnregisterOnCallback = TRUE;
-    Status = SetEnergyPreference(CurrentCondition, TestValue);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    WaitForCall(&SelfContext);
-    ok_eq_long(SelfContext.CallbackCount, 2);
-    ok_eq_hex(SelfContext.UnregisterStatus, STATUS_SUCCESS);
-    Status = SetEnergyPreference(CurrentCondition, OriginalValue);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    ok_eq_long(SelfContext.CallbackCount, 2);
-    Status = PoUnregisterPowerSettingCallback(SelfHandle);
-    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    while (NT_SUCCESS(Status) && Started < RTL_NUMBER_OF(Watches) && Start(Watches[Started], Settings[Started]))
+        Started++;
+    if (Started == RTL_NUMBER_OF(Watches))
+        TestCalls(State.AcOnLine);
+    while (Started != 0)
+        ok_eq_hex(PoUnregisterPowerSettingCallback(Watches[--Started]->Handle), STATUS_SUCCESS);
+    ExFreePoolWithTag(Buffer, 'SPmK');
 
 #ifdef KMT_PERSISTENT_POWER_TESTS
-    RtlZeroMemory(&PersistentContext, sizeof(PersistentContext));
-    KeInitializeSemaphore(&PersistentContext.Called, 0, MAXLONG);
-    Status = PoRegisterPowerSettingCallback(KmtDriverObject->DeviceObject, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE, PowerSettingCallback, &PersistentContext, NULL);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    WaitForCall(&PersistentContext);
-    ok_eq_long(PersistentContext.CallbackCount, 1);
+    RtlZeroMemory(&Watch, sizeof(Watch));
+    Watch.Setting = &OwnSetting;
+    KeInitializeSemaphore(&Watch.Called, 0, MAXLONG);
+    ok_eq_hex(PoRegisterPowerSettingCallback(KmtDriverObject->DeviceObject, Watch.Setting, SettingCallback, &Watch, NULL), STATUS_SUCCESS);
+    (VOID)NextCall(&Watch);
     trace("The no-handle callback remains registered; do not unload kmtest_drv\n");
 #else
     skip(1, "Enable KMT_PERSISTENT_POWER_TESTS to exercise no-handle registration\n");

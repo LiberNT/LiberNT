@@ -21,12 +21,20 @@ static VOID ReleaseLock(PKGUARDED_MUTEX Mutex);
 #define KeAcquireGuardedMutex AcquireLock
 #define KeReleaseGuardedMutex ReleaseLock
 
-static LONG Watchers;
+static LONG Watchers, Values;
+static POOL_TYPE ValuePool;
+static SIZE_T ValueBytes;
 
 static PVOID CountAllocate(POOL_TYPE Type, SIZE_T Size, ULONG Tag)
 {
     if (Tag == 'cPoP')
         __atomic_add_fetch(&Watchers, 1, __ATOMIC_SEQ_CST);
+    if (Tag == 'vPoP')
+    {
+        __atomic_add_fetch(&Values, 1, __ATOMIC_SEQ_CST);
+        ValuePool = Type;
+        ValueBytes = Size;
+    }
     return ExAllocatePoolWithTag(Type, Size, Tag);
 }
 
@@ -34,6 +42,8 @@ static VOID CountFree(PVOID Block, ULONG Tag)
 {
     if (Tag == 'cPoP')
         __atomic_sub_fetch(&Watchers, 1, __ATOMIC_SEQ_CST);
+    if (Tag == 'vPoP')
+        __atomic_sub_fetch(&Values, 1, __ATOMIC_SEQ_CST);
     ExFreePoolWithTag(Block, Tag);
 }
 
@@ -59,7 +69,7 @@ static const GUID Setting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x
 static const GUID OtherSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x08 } };
 static const GUID UnsetSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x09 } };
 static const GUID LongSetting = { 0x7b1e3a52, 0x0c4d, 0x4f1e, { 0x9a, 0x10, 0x5d, 0x2f, 0x6c, 0x33, 0x81, 0x0a } };
-static WATCH First, Second;
+static WATCH First, Second, Source;
 static sem_t InCallback, Leave;
 static ULONG Waits;
 static BOOLEAN LeaveOnWait;
@@ -94,6 +104,19 @@ static VOID ReleaseLock(PKGUARDED_MUTEX Mutex)
 }
 
 VOID NTAPI PopNoteDisplayCallback(PVOID Routine) { }
+
+static ULONG DisplayTurnedOn, DisplayKeptOn;
+static ULONG KeepOn;
+
+VOID NTAPI PopNoteDisplayActivity(EXECUTION_STATE Reason, BOOLEAN TurnOn)
+{
+    HOST_CHECK(Reason == ES_DISPLAY_REQUIRED);
+    if (TurnOn) DisplayTurnedOn++; else DisplayKeptOn++;
+}
+
+VOID NTAPI PoSetSystemState(EXECUTION_STATE Flags) { HOST_CHECK(!(Flags & ES_CONTINUOUS)); }
+PVOID NTAPI PoRegisterSystemState(PVOID StateHandle, EXECUTION_STATE Flags) { KeepOn = Flags; return &KeepOn; }
+EXECUTION_STATE NTAPI PopQuerySystemState(PVOID StateHandle) { return StateHandle != NULL ? KeepOn : 0; }
 BOOLEAN NTAPI MmIsSessionAddress(PVOID Address) { return FALSE; }
 
 static void *RunWork(void *Item)
@@ -198,6 +221,19 @@ static NTSTATUS SetFor(LPCGUID Guid, SYSTEM_POWER_CONDITION Condition, ULONG Val
     return Status;
 }
 
+static VOID SetSource(SYSTEM_POWER_CONDITION NewSource)
+{
+    ULONG ReleasesBefore = Releases;
+    ULONG Value;
+
+    Changing = TRUE;
+    PopSetPowerSource(NewSource);
+    Changing = FALSE;
+    HOST_CHECK_MSG(Releases == ReleasesBefore + 1, "the source and the setting do not change together");
+    HOST_CHECK(PopQueryPowerSource() == NewSource);
+    HOST_CHECK(PopReadPowerSetting(&GUID_ACDC_POWER_SOURCE, &Value, sizeof(Value)) && Value == (ULONG)NewSource);
+}
+
 static NTSTATUS Set(ULONG Value)
 {
     return SetFor(&Setting, PoAc, Value);
@@ -209,6 +245,7 @@ static NTSTATUS NTAPI Callback(LPCGUID Guid, PVOID Value, ULONG Length, PVOID Co
     DEED Deed = Watch->Deed;
 
     HOST_CHECK(IsEqualGUID(Guid, Watch->Guid) && Length == sizeof(ULONG));
+    HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL);
     HOST_CHECK_MSG(!Changing, "a callback on the thread that changed the value");
     HOST_CHECK_MSG(RunningCalls++ == 0, "two callbacks at the same time");
     Watch->Calls++;
@@ -219,6 +256,7 @@ static NTSTATUS NTAPI Callback(LPCGUID Guid, PVOID Value, ULONG Length, PVOID Co
     {
         sem_post(&InCallback);
         sem_wait(&Leave);
+        HOST_CHECK_MSG(*(PULONG)Value == Watch->Last, "the value changed under a running callback");
     }
     else if (Deed == Unregister)
     {
@@ -241,6 +279,8 @@ static NTSTATUS NTAPI Callback(LPCGUID Guid, PVOID Value, ULONG Length, PVOID Co
     }
     Watch->Running--;
     RunningCalls--;
+    /* What a driver does to its buffer stays its own business */
+    *(PULONG)Value = 0xDEAD;
     return STATUS_SUCCESS;
 }
 
@@ -404,6 +444,30 @@ static VOID WaitWhileChanging(VOID)
     End(&First);
 }
 
+/* The calls are held while the same value is set again and a marker after it, so nothing hides behind the marker */
+static VOID SetEqualWhileHeld(VOID)
+{
+    HOST_CHECK(SetFor(&OtherSetting, PoAc, 1) == STATUS_SUCCESS);
+    Begin(FALSE);
+    Second.Guid = &OtherSetting;
+    HOST_CHECK(PoRegisterPowerSettingCallback(NULL, &OtherSetting, Callback, &Second, &Second.Handle) == STATUS_SUCCESS);
+    Drain();
+    HOST_CHECK(Set(2) == STATUS_SUCCESS);
+    Drain();
+    HOST_CHECK(First.Calls == 2 && Second.Calls == 1);
+    Second.Deed = Hold;
+    HOST_CHECK(SetFor(&OtherSetting, PoAc, 2) == STATUS_SUCCESS);
+    sem_wait(&InCallback);
+    HOST_CHECK(Set(2) == STATUS_SUCCESS);
+    HOST_CHECK(SetFor(&OtherSetting, PoAc, 3) == STATUS_SUCCESS);
+    sem_post(&Leave);
+    Drain();
+    HOST_CHECK(Second.Calls == 3 && Second.Last == 3);
+    HOST_CHECK_MSG(First.Calls == 2, "told of a value that did not change while another call was held");
+    End(&First);
+    End(&Second);
+}
+
 static ULONG64 LongValue;
 static ULONG LongLength;
 
@@ -449,6 +513,110 @@ static VOID WaitWithoutCall(VOID)
     End(&Second);
 }
 
+/* A caller stores the power source like any other value, until the kernel tells the source again */
+static VOID StoreSource(VOID)
+{
+    RtlZeroMemory(&Source, sizeof(Source));
+    Source.Guid = &GUID_ACDC_POWER_SOURCE;
+    HOST_CHECK(PoRegisterPowerSettingCallback(NULL, &GUID_ACDC_POWER_SOURCE, Callback, &Source, &Source.Handle) == STATUS_SUCCESS);
+    HOST_CHECK(SetFor(&GUID_ACDC_POWER_SOURCE, PoAc, 5) == STATUS_SUCCESS);
+    Drain();
+    HOST_CHECK(PopQueryPowerSource() == PoAc && Source.Last == 5);
+    SetSource(PoAc);
+    Drain();
+    HOST_CHECK_MSG(Source.Last == PoAc, "still told source %u", (unsigned)Source.Last);
+    End(&Source);
+}
+
+static VOID SetFromCallers(VOID)
+{
+    static ULONG Storage[1024];
+    PSET_POWER_SETTING_VALUE Input = (PSET_POWER_SETTING_VALUE)Storage;
+    ULONG Header = FIELD_OFFSET(SET_POWER_SETTING_VALUE, Data);
+
+    Input->Version = POWER_SETTING_VALUE_VERSION;
+    Input->Guid = Setting;
+    Input->PowerCondition = PoAc;
+    Input->DataLength = 1025;
+    HOST_CHECK(PopSetPowerSettingValueFromCaller(Input, Header + 1025, UserMode) == STATUS_ACCESS_DENIED);
+    HOST_CHECK(PopSetPowerSettingValueFromCaller(Input, Header + 1025, KernelMode) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(ValueBytes >= FIELD_OFFSET(POP_SETTING_VALUE, Data) + 1032 + 1025, "no room for the copy that callbacks get");
+    HOST_CHECK_MSG(ValuePool == NonPagedPool, "a long value is compared under the lock and can be paged out");
+    HOST_CHECK(PopSetPowerSettingValueFromCaller(Input, Header + 1024, KernelMode) == STATUS_INVALID_PARAMETER);
+    Input->DataLength = 1024;
+    HOST_CHECK(PopSetPowerSettingValueFromCaller(Input, Header + 1024, UserMode) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(ValuePool == NonPagedPool, "a value the kernel reads during a resume can be paged out");
+    Input->Guid = GUID_ACDC_POWER_SOURCE;
+    Input->DataLength = sizeof(ULONG);
+    HOST_CHECK(PopSetPowerSettingValueFromCaller(Input, Header + sizeof(ULONG), UserMode) == STATUS_ACCESS_DENIED);
+    *(PULONG)Input->Data = PoDc;
+    HOST_CHECK(PopSetPowerSettingValueFromCaller(Input, Header + sizeof(ULONG), KernelMode) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(PopQueryPowerSource() == PoAc, "a caller switched the power source");
+
+    /* The power source changes without new memory */
+    HostPoolFailAfter = 0;
+    SetSource(PoDc);
+    SetSource(PoAc);
+    HOST_CHECK(HostPoolFailAfter == 0);
+    HostPoolFailAfter = -1;
+}
+
+/* Only a display requirement that is not to stand turns the display on */
+static VOID RequireDisplay(VOID)
+{
+    EXECUTION_STATE Was;
+
+    HOST_CHECK(NtSetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED, &Was) == STATUS_SUCCESS);
+    HOST_CHECK(Was == ES_CONTINUOUS && KeepOn == ES_DISPLAY_REQUIRED);
+    HOST_CHECK_MSG(DisplayTurnedOn == 0 && DisplayKeptOn == 1, "a standing requirement turns the display on");
+    HOST_CHECK(NtSetThreadExecutionState(ES_CONTINUOUS, &Was) == STATUS_SUCCESS);
+    HOST_CHECK(Was == (ES_CONTINUOUS | ES_DISPLAY_REQUIRED) && KeepOn == 0);
+    HOST_CHECK(NtSetThreadExecutionState(ES_SYSTEM_REQUIRED, &Was) == STATUS_SUCCESS);
+    HOST_CHECK(DisplayTurnedOn == 0 && DisplayKeptOn == 1);
+    HOST_CHECK(NtSetThreadExecutionState(ES_DISPLAY_REQUIRED, &Was) == STATUS_SUCCESS);
+    HOST_CHECK(DisplayTurnedOn == 1 && DisplayKeptOn == 1);
+}
+
+/* One setting more than there is room for */
+static VOID FillSettings(VOID)
+{
+    GUID Guid = Setting;
+
+    while (PopCachedSettingCount < POP_MAX_CACHED_POWER_SETTINGS)
+    {
+        Guid.Data1++;
+        HOST_CHECK(SetFor(&Guid, PoAc, 1) == STATUS_SUCCESS);
+    }
+    Guid.Data1++;
+    HOST_CHECK(SetFor(&Guid, PoAc, 1) == STATUS_INSUFFICIENT_RESOURCES);
+    HOST_CHECK(Set(3) == STATUS_SUCCESS);
+}
+
+/* Every value left is stored somewhere, and nobody else holds on to it */
+static VOID CheckReferences(VOID)
+{
+    LONG Stored = 0, Sources = 0;
+    ULONG Index, Condition;
+    PPOP_SETTING_VALUE Value;
+
+    for (Index = 0; Index < PopCachedSettingCount; Index++)
+    {
+        for (Condition = 0; Condition < PoConditionMaximum; Condition++)
+        {
+            Value = PopCachedSettings[Index].Value[Condition];
+            if (Value == PopSourceValues[PoAc])
+                Sources++;
+            else if (Value != NULL)
+            {
+                HOST_CHECK(Value->References == 1);
+                Stored++;
+            }
+        }
+    }
+    HOST_CHECK(PopSourceValues[PoAc]->References == Sources + 1 && PopSourceValues[PoDc]->References == 1);
+    HOST_CHECK_MSG(Values == Stored + 2, "%d values are left, %d are stored", (int)Values, (int)Stored + 2);
+}
+
 int main(void)
 {
     pthread_t Thread;
@@ -457,7 +625,7 @@ int main(void)
     sem_init(&Leave, 0, 0);
     sem_init(&SecondWaits, 0, 0);
     sem_init(&StartWorker, 0, 0);
-    PopInitializeEventSupport();
+    HOST_CHECK(PopInitializeEventSupport());
 
     Begin(FALSE);
     UnregisterRunning(SetSeven, "a changed value");
@@ -481,17 +649,18 @@ int main(void)
     Drain();
     HOST_CHECK(First.Status == STATUS_SUCCESS && First.Calls == 2 && Waits == 0);
 
-    /* Nobody is told twice without a reason */
+    /* Nobody is told of a value that did not change */
     Begin(TRUE);
     HOST_CHECK(Set(2) == STATUS_SUCCESS);
     Drain();
     HOST_CHECK(First.Calls == 2 && Second.Calls == 2 && Second.Last == 2);
     HOST_CHECK(Set(2) == STATUS_SUCCESS);
     Drain();
-    HOST_CHECK(First.Calls == 3 && Second.Calls == 3);
+    HOST_CHECK(First.Calls == 2 && Second.Calls == 2);
     End(&First);
     End(&Second);
     HOST_CHECK(Waits == 0);
+    SetEqualWhileHeld();
 
     /* An older value waits in the first callback while a newer one is told to both */
     Begin(TRUE);
@@ -531,12 +700,12 @@ int main(void)
     First.Deed = Hold;
     pthread_create(&Thread, NULL, SetSeven, NULL);
     sem_wait(&InCallback);
-    HOST_CHECK(SetFor(&GUID_ACDC_POWER_SOURCE, PoAc, PoDc) == STATUS_SUCCESS);
+    SetSource(PoDc);
     sem_post(&Leave);
     pthread_join(Thread, NULL);
     Drain();
     HOST_CHECK_MSG(First.Last == 20 && Second.Last == 20, "told %u and %u last on battery, not 20", (unsigned)First.Last, (unsigned)Second.Last);
-    HOST_CHECK(SetFor(&GUID_ACDC_POWER_SOURCE, PoAc, PoAc) == STATUS_SUCCESS);
+    SetSource(PoAc);
     Drain();
     HOST_CHECK(First.Last == 7 && Second.Last == 7);
     First.Calls = Second.Calls = 0;
@@ -559,6 +728,11 @@ int main(void)
     LongValues();
     WaitWithoutCall();
     UnregisterEachOther();
+    StoreSource();
+    SetFromCallers();
+    RequireDisplay();
+    FillSettings();
+    CheckReferences();
     HOST_CHECK(IsListEmpty(&PopSettingWatchers) && IsListEmpty(&PopPendingWatchers));
     HOST_CHECK_MSG(Watchers == 0, "%d registrations were never freed", (int)Watchers);
     return HOST_CHECK_DONE();
