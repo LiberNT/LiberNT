@@ -10,6 +10,15 @@
 #include <float.h>
 #include <stdlib.h>
 
+#if defined(_M_ARM64)
+/* One bit of FPCR flushes operands and results together */
+#define DN_OPERANDS_CONTROL 0x0108001fu
+#define DN_RESULTS_CONTROL 0x0108001fu
+#else
+#define DN_OPERANDS_CONTROL 0x0208001fu
+#define DN_RESULTS_CONTROL 0x0308001fu
+#endif
+
 typedef int (__cdecl *CONTROLFPS)(unsigned int *, unsigned int, unsigned int);
 typedef unsigned int (__cdecl *CONTROLFP)(unsigned int, unsigned int);
 typedef unsigned int (__cdecl *STATUSFP)(void);
@@ -153,8 +162,8 @@ START_TEST(runtime_controlfp_secure)
     CheckSuccess("clear-denormal-mask-ignored", 0, _EM_DENORMAL, InitialControl);
 
     CheckSuccess("denormal-flush", _DN_FLUSH, _MCW_DN, 0x0108001fu);
-    CheckSuccess("denormal-flush-operands", _DN_FLUSH_OPERANDS_SAVE_RESULTS, _MCW_DN, 0x0208001fu);
-    CheckSuccess("denormal-save-operands-flush-results", _DN_SAVE_OPERANDS_FLUSH_RESULTS, _MCW_DN, 0x0308001fu);
+    CheckSuccess("denormal-flush-operands", _DN_FLUSH_OPERANDS_SAVE_RESULTS, _MCW_DN, DN_OPERANDS_CONTROL);
+    CheckSuccess("denormal-save-operands-flush-results", _DN_SAVE_OPERANDS_FLUSH_RESULTS, _MCW_DN, DN_RESULTS_CONTROL);
     CheckSuccess("denormal-save", _DN_SAVE, _MCW_DN, InitialControl);
 
     ResetControl();

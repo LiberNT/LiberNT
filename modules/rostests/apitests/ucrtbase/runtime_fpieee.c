@@ -14976,6 +14976,10 @@ START_TEST(runtime_fpieee)
     char ExePath[MAX_PATH];
     DWORD Length = GetModuleFileNameA(NULL, ExePath, ARRAYSIZE(ExePath));
 
+#if !defined(_M_AMD64)
+    skip("The cases are instructions of amd64\n");
+    return;
+#endif
     ok(Length != 0 && Length < ARRAYSIZE(ExePath), "GetModuleFileNameA returned %lu\n", Length);
     if (Length == 0 || Length >= ARRAYSIZE(ExePath))
         return;
