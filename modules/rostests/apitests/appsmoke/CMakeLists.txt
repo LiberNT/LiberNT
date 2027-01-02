@@ -3,6 +3,7 @@
 add_executable(appsmoke_apitest
     DwmSettingsRussian.c
     SettingsSidebarReselect.cpp
+    claude_code.c
     d3dkmt.c
     display.c
     graphics.cpp

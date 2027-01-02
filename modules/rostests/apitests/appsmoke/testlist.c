@@ -3,6 +3,7 @@
 
 extern void func_alert_wait(void);
 extern void func_child_start(void);
+extern void func_claude_code(void);
 extern void func_d3d12_device(void);
 extern void func_d3dkmt(void);
 extern void func_dc_from_memory(void);
@@ -47,6 +48,7 @@ const struct test winetest_testlist[] =
     { "SettingsSidebarReselect", func_SettingsSidebarReselect },
     { "alert_wait", func_alert_wait },
     { "child_start", func_child_start },
+    { "claude_code", func_claude_code },
     { "d3d12_device", func_d3d12_device },
     { "d3dkmt", func_d3dkmt },
     { "dc_from_memory", func_dc_from_memory },
