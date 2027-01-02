@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     The rounding functions that math.h defines itself, against those of ucrtbase
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
