@@ -4161,10 +4161,14 @@ static void CRYPT_MakeCertInfo(PCERT_INFO info, const CRYPT_DATA_BLOB *pSerialNu
     assert(pSubjectIssuerBlob);
     assert(pubKey);
 
+#ifdef __LIBERNT__
+    info->dwVersion = CERT_V3;
+#else
     if (pExtensions && pExtensions->cExtension)
         info->dwVersion = CERT_V3;
     else
         info->dwVersion = CERT_V1;
+#endif
     info->SerialNumber.cbData = pSerialNumber->cbData;
     info->SerialNumber.pbData = pSerialNumber->pbData;
     if (pSignatureAlgorithm)
@@ -4196,6 +4200,25 @@ static void CRYPT_MakeCertInfo(PCERT_INFO info, const CRYPT_DATA_BLOB *pSerialNu
     info->Subject.cbData = pSubjectIssuerBlob->cbData;
     info->Subject.pbData = pSubjectIssuerBlob->pbData;
     info->SubjectPublicKeyInfo = *pubKey;
+#ifdef __LIBERNT__
+    if (!strcmp(pubKey->Algorithm.pszObjId, szOID_RSA_RSA))
+    {
+        static BYTE nullParams[] = { ASN_NULL, 0 };
+
+        if (!info->SubjectPublicKeyInfo.Algorithm.Parameters.cbData)
+        {
+            info->SubjectPublicKeyInfo.Algorithm.Parameters.cbData = sizeof(nullParams);
+            info->SubjectPublicKeyInfo.Algorithm.Parameters.pbData = nullParams;
+        }
+        if (info->SignatureAlgorithm.pszObjId &&
+            !strncmp(info->SignatureAlgorithm.pszObjId, szOID_PKCS_1 ".", sizeof(szOID_PKCS_1)) &&
+            !info->SignatureAlgorithm.Parameters.cbData)
+        {
+            info->SignatureAlgorithm.Parameters.cbData = sizeof(nullParams);
+            info->SignatureAlgorithm.Parameters.pbData = nullParams;
+        }
+    }
+#endif
     if (pExtensions)
     {
         info->cExtension = pExtensions->cExtension;

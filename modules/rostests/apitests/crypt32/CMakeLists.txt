@@ -38,6 +38,7 @@ list(APPEND SOURCE
     RevocationDate.c
     RevocationTimeout.c
     RootProgram.c
+    SelfSignedCert.c
     SerializedStore.c
     SmimeCapabilities.c
     StoredKeySign.c
