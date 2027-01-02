@@ -1274,6 +1274,12 @@ W32kBuildFrame(
     Frame->BlurRectArrayBase = DWM_BLURRECTARRAY_BASE;
     Frame->ShapeRectArrayBase = DWM_SHAPERECTARRAY_BASE;
     W32kFlipRecheck(State);
+    for (Entry = State->Redirections.Flink; Entry != &State->Redirections; Entry = Entry->Flink)
+    {
+        Redirection = CONTAINING_RECORD(Entry, W32K_REDIRECTION, Link);
+        if (Redirection->OpenPaints == 0)
+            Redirection->PaintSince = 0;
+    }
     if (W32kCompositionHeld(DesktopWindow))
     {
         Frame->Held = 1;

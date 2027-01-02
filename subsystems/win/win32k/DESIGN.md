@@ -390,7 +390,8 @@ share: the USER handle table, object references and the thread lock chain.
   `W32K_HELD_PICTURE_TIME`. A new window appears once no window of its tree
   waits for a `WM_PAINT` (`W32kDefersPicture`), unless a program reads it, its
   thread calls `DwmFlush`, or it is drawn with `UpdateLayeredWindow`. Between
-  `BeginPaint` and `EndPaint` the picture from before stays. A resized window
+  `BeginPaint` and `EndPaint` the picture from before stays; successive
+  paints share that time until a frame finds none open. A resized window
   keeps the bitmap, size and generation the screen shows (`Held` of the
   composition entry) until its tree has painted. A `WM_PAINT` that drew nothing
   into the client area belongs to a program that draws from another thread, so

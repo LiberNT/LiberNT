@@ -1468,7 +1468,26 @@ static VOID TestUnfinished(VOID)
     Clock += W32K_HELD_PICTURE_TIME;
     HOST_CHECK(Pull() == STATUS_SUCCESS);
     HOST_CHECK_MSG(Win(1)->BaseUpdateId > Shown, "a WM_PAINT that never ends stops the window");
+    HOST_CHECK_MSG(RB.PaintSince != 0, "a frame forgets when an open WM_PAINT began");
     RB.OpenPaints = 0;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(RB.PaintSince == 0, "a frame without an open WM_PAINT leaves less time to the next one");
+    RB.PaintSince = Clock;
+    B.Flags |= W32K_WINDOW_LAYERED_DRAWN;
+    HOST_CHECK(Pull() == STATUS_SUCCESS);
+    HOST_CHECK_MSG(RB.PaintSince == 0, "a layered window keeps the time of a finished WM_PAINT");
+    B.Flags &= ~W32K_WINDOW_LAYERED_DRAWN;
+    RB.PaintSince = Clock;
+    B.Style &= ~WS_VISIBLE;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Count == 1);
+    HOST_CHECK_MSG(RB.PaintSince == 0, "a hidden window keeps the time of a finished WM_PAINT");
+    B.Style |= WS_VISIBLE;
+    RB.PaintSince = Clock;
+    W32kComposeState()->UpdatesLocker = PsGetCurrentProcess();
+    HOST_CHECK(Pull() == STATUS_SUCCESS && Frame.Header.Held);
+    HOST_CHECK_MSG(RB.PaintSince == 0, "a held composition keeps the time of a finished WM_PAINT");
+    W32kComposeState()->UpdatesLocker = NULL;
+    HOST_CHECK(Pull() == STATUS_SUCCESS && !Frame.Header.Held);
 
     BitmapCalls = 0;
     HOST_CHECK(Pull() == STATUS_SUCCESS && BitmapCalls == 0);

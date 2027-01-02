@@ -681,7 +681,7 @@ W32kCompositionPaintOpened(
 
     if (Redirection == NULL || Redirection->OpenPaints == MAXULONG)
         return;
-    if (Redirection->OpenPaints++ == 0)
+    if (Redirection->OpenPaints++ == 0 && Redirection->PaintSince == 0)
         Redirection->PaintSince = KeQueryInterruptTime();
 }
 
