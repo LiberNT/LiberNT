@@ -3,6 +3,9 @@
 @ stdcall -private DllRegisterServer()
 @ stdcall -private DllUnregisterServer()
 @ stdcall WinHttpAddRequestHeaders(ptr wstr long long)
+#ifdef __LIBERNT__
+@ stdcall WinHttpAddRequestHeadersEx(ptr long int64 int64 long ptr)
+#endif
 @ stdcall WinHttpCheckPlatform()
 @ stdcall WinHttpCloseHandle(ptr)
 @ stdcall WinHttpConnect(ptr wstr long long)
@@ -26,8 +29,14 @@
 @ stdcall WinHttpQueryAuthSchemes(ptr ptr ptr ptr)
 @ stdcall WinHttpQueryDataAvailable(ptr ptr)
 @ stdcall WinHttpQueryHeaders(ptr long wstr ptr ptr ptr)
+#ifdef __LIBERNT__
+@ stdcall WinHttpQueryHeadersEx(ptr long int64 long ptr ptr ptr ptr ptr ptr)
+#endif
 @ stdcall WinHttpQueryOption(ptr long ptr ptr)
 @ stdcall WinHttpReadData(ptr ptr long ptr)
+#ifdef __LIBERNT__
+@ stdcall WinHttpReadDataEx(ptr ptr long ptr int64 long ptr)
+#endif
 @ stdcall WinHttpReadProxySettings(ptr wstr long long ptr ptr ptr)
 @ stdcall WinHttpReceiveResponse(ptr ptr)
 @ stdcall WinHttpResetAutoProxy(ptr long)

@@ -66,7 +66,11 @@ static DWORD read_data_stream( struct request *request, char *buf, DWORD to_read
 {
     DWORD ret = ERROR_SUCCESS, size = 0;
 
+#ifdef __LIBERNT__
+    if (!request->read.size)
+#else
     if (request->read.size < to_read)
+#endif
         ret = request->data_stream->vtbl->fill_buffer( request->data_stream, request, &request->read );
     if (ret) return ret;
 
@@ -196,7 +200,9 @@ static BOOL chunked_end_of_data( struct data_stream *stream, struct request *req
     {
     case CHUNKED_STREAM_STATE_DISCARD_EOL_AT_END:
     case CHUNKED_STREAM_STATE_END_OF_STREAM:
+#ifndef __LIBERNT__
     case CHUNKED_STREAM_STATE_ERROR:
+#endif
         return TRUE;
     default:
         return FALSE;
@@ -219,6 +225,9 @@ static DWORD chunked_fill_buffer( struct data_stream *stream, struct request *re
     char ch;
 
     if (chunked_end_of_data( stream, request ) || buf->size) return ERROR_SUCCESS;
+#ifdef __LIBERNT__
+    if (chunked_stream->state == CHUNKED_STREAM_STATE_ERROR) return ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
+#endif
 
     if (buf->pos)
     {
@@ -307,6 +316,13 @@ static DWORD chunked_fill_buffer( struct data_stream *stream, struct request *re
             }
             else
             {
+#ifdef __LIBERNT__
+                if (buf->size)
+                {
+                    continue_read = FALSE;
+                    break;
+                }
+#endif
                 ret = netconn_recv( request->netconn, buf->buf + offset, read_bytes, 0, (int *)&read_bytes );
                 if (ret != ERROR_SUCCESS)
                 {
@@ -350,6 +366,10 @@ static DWORD chunked_fill_buffer( struct data_stream *stream, struct request *re
         }
     } while (continue_read);
 
+#ifdef __LIBERNT__
+    if (!ret && !buf->size && chunked_stream->state == CHUNKED_STREAM_STATE_ERROR)
+        ret = ERROR_WINHTTP_INVALID_SERVER_RESPONSE;
+#endif
     return ret;
 }
 
@@ -416,6 +436,9 @@ static DWORD gzip_fill_buffer( struct data_stream *stream, struct request *reque
     {
         if (!gzip_stream->buf.size)
         {
+#ifdef __LIBERNT__
+            if (offset) break;
+#endif
             if (gzip_stream->buf.pos)
             {
                 if (gzip_stream->buf.size)
@@ -877,6 +900,34 @@ static void remove_header( struct request *request, const WCHAR *header, BOOL re
     if (index != -1) delete_header( request, index );
 }
 
+#ifdef __LIBERNT__
+static DWORD update_header( struct header *header, const WCHAR *field, const WCHAR *value, WCHAR separator )
+{
+    size_t len = separator ? wcslen( header->value ) + 2 : 0;
+    WCHAR *new_field, *new_value;
+
+    if (!(new_field = wcsdup( field ))) return ERROR_OUTOFMEMORY;
+    if (!(new_value = malloc( (len + wcslen( value ) + 1) * sizeof(WCHAR) )))
+    {
+        free( new_field );
+        return ERROR_OUTOFMEMORY;
+    }
+    if (separator)
+    {
+        wcscpy( new_value, header->value );
+        new_value[len - 2] = separator;
+        new_value[len - 1] = ' ';
+    }
+    wcscpy( new_value + len, value );
+
+    free( header->field );
+    free( header->value );
+    header->field = new_field;
+    header->value = new_value;
+    return ERROR_SUCCESS;
+}
+
+#endif
 DWORD process_header( struct request *request, const WCHAR *field, const WCHAR *value, DWORD flags, BOOL request_only )
 {
     int index;
@@ -893,6 +944,9 @@ DWORD process_header( struct request *request, const WCHAR *field, const WCHAR *
     {
         if (index >= 0)
         {
+#ifdef __LIBERNT__
+            if (value && value[0]) return update_header( &request->headers[index], field, value, 0 );
+#endif
             delete_header( request, index );
             if (!value || !value[0]) return ERROR_SUCCESS;
         }
@@ -909,6 +963,11 @@ DWORD process_header( struct request *request, const WCHAR *field, const WCHAR *
         if ((flags & (WINHTTP_ADDREQ_FLAG_COALESCE_WITH_COMMA | WINHTTP_ADDREQ_FLAG_COALESCE_WITH_SEMICOLON)) &&
             index >= 0)
         {
+#ifdef __LIBERNT__
+            if (!value[0]) return ERROR_SUCCESS;
+            return update_header( &request->headers[index], field, value,
+                                  (flags & WINHTTP_ADDREQ_FLAG_COALESCE_WITH_COMMA) ? ',' : ';' );
+#else
             WCHAR *tmp;
             int len, len_orig, len_value;
             struct header *header = &request->headers[index];
@@ -925,6 +984,7 @@ DWORD process_header( struct request *request, const WCHAR *field, const WCHAR *
             memcpy( &header->value[len_orig], value, len_value * sizeof(WCHAR) );
             header->value[len] = 0;
             return ERROR_SUCCESS;
+#endif
         }
         else
         {
@@ -1005,6 +1065,134 @@ BOOL WINAPI WinHttpAddRequestHeaders( HINTERNET hrequest, const WCHAR *headers, 
     return !ret;
 }
 
+#ifdef __LIBERNT__
+#define MAX_HEADER_STRING_LEN 65535
+
+static BOOL is_ansi_string( const WCHAR *str, DWORD len )
+{
+    BOOL used = FALSE;
+
+    if (!len || GetACP() == CP_UTF8) return TRUE;
+    return WideCharToMultiByte( CP_ACP, WC_NO_BEST_FIT_CHARS, str, len, NULL, 0, NULL, &used ) && !used;
+}
+
+static DWORD append_header_part( WCHAR *lines, size_t *pos, const void *str, BOOL unicode, const WCHAR *end )
+{
+    size_t len = unicode ? wcslen( str ) : strlen( str );
+
+    if (len > MAX_HEADER_STRING_LEN || *pos > MAXLONG / sizeof(WCHAR) - len - 3) return ERROR_INVALID_PARAMETER;
+    if (!lines)
+    {
+        if (unicode && !is_ansi_string( str, len )) return ERROR_INVALID_PARAMETER;
+    }
+    else
+    {
+        if (unicode) memcpy( lines + *pos, str, len * sizeof(WCHAR) );
+        else if (len) len = MultiByteToWideChar( CP_ACP, 0, str, len, lines + *pos, len );
+        wcscpy( lines + *pos + len, end );
+    }
+    *pos += len + 2;
+    return ERROR_SUCCESS;
+}
+
+static DWORD build_header_lines( const WINHTTP_EXTENDED_HEADER *headers, DWORD count, BOOL unicode, WCHAR **ret_lines )
+{
+    WCHAR *lines = NULL;
+    size_t pos;
+    DWORD i, ret;
+
+    for (;;)
+    {
+        for (i = 0, pos = 0; i < count; i++)
+        {
+            const void *name = headers[i].pwszName, *value = headers[i].pwszValue;
+
+            if (!name || !(unicode ? *(const WCHAR *)name : *(const char *)name)) return ERROR_INVALID_PARAMETER;
+            if (!value)
+            {
+                if (!unicode) return ERROR_INVALID_PARAMETER;
+                value = L"";
+            }
+            if ((ret = append_header_part( lines, &pos, name, unicode, L": " )) ||
+                (ret = append_header_part( lines, &pos, value, unicode, L"\r\n" ))) return ret;
+        }
+        if (lines) break;
+        if (!(lines = malloc( (pos + 1) * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
+    }
+    *ret_lines = lines;
+    return ERROR_SUCCESS;
+}
+
+/* A value can hold line breaks: they start another header, or continue the value before a space or a tab */
+static DWORD process_header_lines( struct request *request, WCHAR *lines, DWORD flags, BOOL check_only )
+{
+    WCHAR *field, *value, *end, *next;
+    DWORD ret;
+
+    for (field = lines; *field; field = next)
+    {
+        for (value = field; *value != ':'; value++)
+        {
+            if (*value <= ' ' || *value >= 127 || wcschr( L"\"'(),/;<=>?@[]{}", *value )) return ERROR_INVALID_PARAMETER;
+        }
+        if (value == field) return ERROR_INVALID_PARAMETER;
+
+        next = value;
+        do
+        {
+            end = wcspbrk( next, L"\r\n" );
+            next = end + wcsspn( end, L"\r\n" );
+        } while (*next == ' ' || *next == '\t');
+        if (check_only) continue;
+
+        *value++ = 0;
+        *end = 0;
+        if (*value == ' ' || *value == '\t') value++;
+        if (!*value && (flags & WINHTTP_ADDREQ_FLAG_REPLACE) && get_header_index( request, field, 0, TRUE ) == -1)
+            return ERROR_WINHTTP_HEADER_NOT_FOUND;
+        if ((ret = process_header( request, field, value, flags, TRUE ))) return ret;
+    }
+    return ERROR_SUCCESS;
+}
+
+/***********************************************************************
+ *          WinHttpAddRequestHeadersEx (winhttp.@)
+ */
+DWORD WINAPI WinHttpAddRequestHeadersEx( HINTERNET hrequest, DWORD modifiers, ULONGLONG flags, ULONGLONG extra,
+                                         DWORD count, WINHTTP_EXTENDED_HEADER *headers )
+{
+    static const DWORD coalesce = WINHTTP_ADDREQ_FLAG_COALESCE_WITH_COMMA | WINHTTP_ADDREQ_FLAG_COALESCE_WITH_SEMICOLON;
+    static const DWORD valid = WINHTTP_ADDREQ_INDEX_MASK | WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_ADD_IF_NEW |
+                               WINHTTP_ADDREQ_FLAG_COALESCE_WITH_COMMA | WINHTTP_ADDREQ_FLAG_COALESCE_WITH_SEMICOLON |
+                               WINHTTP_ADDREQ_FLAG_REPLACE;
+    struct request *request;
+    WCHAR *lines;
+    DWORD ret;
+
+    TRACE( "%p, %#lx, %#I64x, %#I64x, %lu, %p\n", hrequest, modifiers, flags, extra, count, headers );
+
+    if (!count || !headers || extra || (flags & ~(ULONGLONG)WINHTTP_EXTENDED_HEADER_FLAG_UNICODE) || (modifiers & ~valid))
+        return ERROR_INVALID_PARAMETER;
+    if ((ret = build_header_lines( headers, count, flags & WINHTTP_EXTENDED_HEADER_FLAG_UNICODE, &lines ))) return ret;
+
+    if (!(request = (struct request *)grab_object( hrequest )))
+    {
+        free( lines );
+        return ERROR_INVALID_HANDLE;
+    }
+    if (request->hdr.type != WINHTTP_HANDLE_TYPE_REQUEST)
+        ret = ERROR_WINHTTP_INCORRECT_HANDLE_TYPE;
+    else if ((modifiers & coalesce) == coalesce || ((modifiers & coalesce) && (modifiers & WINHTTP_ADDREQ_FLAG_REPLACE)))
+        ret = ERROR_INVALID_PARAMETER;
+    else if (!(ret = process_header_lines( request, lines, modifiers, TRUE )))
+        ret = process_header_lines( request, lines, modifiers, FALSE );
+
+    release_object( &request->hdr );
+    free( lines );
+    return ret;
+}
+
+#endif
 static WCHAR *build_absolute_request_path( struct request *request, const WCHAR **path )
 {
     const WCHAR *scheme;
@@ -1305,6 +1493,216 @@ BOOL WINAPI WinHttpQueryHeaders( HINTERNET hrequest, DWORD level, const WCHAR *n
     return !ret;
 }
 
+#ifdef __LIBERNT__
+/* Windows returns these response headers first, in this order, then the others as they were received */
+static const WCHAR *response_header_order[] =
+{
+    L"Cache-Control", L"Connection", L"Proxy-Connection", L"Date", L"Keep-Alive", L"Pragma", L"Trailer",
+    L"Transfer-Encoding", L"Upgrade", L"Via", L"Warning", L"Allow", L"Content-Length", L"Content-Type",
+    L"Content-Encoding", L"Content-Language", L"Content-Location", L"Content-MD5", L"Content-Range", L"Expires",
+    L"Last-Modified", L"Accept-Ranges", L"Age", L"Authentication-Info", L"ETag", L"Location", L"P3P",
+    L"Proxy-Authenticate", L"Proxy-Support", L"Retry-After", L"Server", L"Set-Cookie", L"Vary", L"WWW-Authenticate"
+};
+
+static DWORD select_headers( struct request *request, const WCHAR *name, DWORD index, BOOL request_only,
+                             const struct header **selected )
+{
+    DWORD i, rank, count = 0, unordered = 0;
+    BOOL status = !request_only;
+
+    for (i = 0; i < request->num_headers; i++)
+    {
+        const struct header *header = &request->headers[i];
+
+        if (!header->is_request != !request_only) continue;
+        /* the first one holds the status code of the response */
+        if (status && !wcsicmp( header->field, L"Status" ))
+        {
+            status = FALSE;
+            continue;
+        }
+        if (!name) selected[unordered++] = header;
+        else if (!wcsicmp( header->field, name ) && !index--)
+        {
+            selected[0] = header;
+            return 1;
+        }
+    }
+    if (name || request_only) return unordered;
+
+    for (rank = 0; rank < ARRAY_SIZE(response_header_order); rank++)
+    {
+        for (i = count; i < unordered; i++)
+        {
+            const struct header *header = selected[i];
+
+            if (wcsicmp( header->field, response_header_order[rank] )) continue;
+            memmove( &selected[count + 1], &selected[count], (i - count) * sizeof(*selected) );
+            selected[count++] = header;
+        }
+    }
+    return unordered;
+}
+
+static DWORD copy_header_string( const WCHAR *str, DWORD len, BOOL wire, UINT codepage, char *buffer, DWORD *pos )
+{
+    char *dst = buffer ? buffer + *pos : NULL, *ansi;
+    DWORD size = 0, ansi_len = 0;
+
+    if (!wire && (codepage == CP_ACP || codepage == GetACP()))
+    {
+        size = (len + 1) * sizeof(WCHAR);
+        if (dst)
+        {
+            memcpy( dst, str, len * sizeof(WCHAR) );
+            memset( dst + len * sizeof(WCHAR), 0, sizeof(WCHAR) );
+        }
+        *pos += size;
+        return ERROR_SUCCESS;
+    }
+
+    if (len) ansi_len = WideCharToMultiByte( CP_ACP, 0, str, len, NULL, 0, NULL, NULL );
+    if (wire)
+    {
+        if (dst)
+        {
+            if (len) WideCharToMultiByte( CP_ACP, 0, str, len, dst, ansi_len, NULL, NULL );
+            dst[ansi_len] = 0;
+        }
+        *pos += ansi_len + 1;
+        return ERROR_SUCCESS;
+    }
+
+    if (!(ansi = malloc( ansi_len + 1 ))) return ERROR_OUTOFMEMORY;
+    if (len) WideCharToMultiByte( CP_ACP, 0, str, len, ansi, ansi_len, NULL, NULL );
+    ansi[ansi_len] = 0;
+    size = MultiByteToWideChar( codepage, 0, ansi, ansi_len + 1, (WCHAR *)dst, dst ? ansi_len + 1 : 0 );
+    free( ansi );
+    if (!size) return ERROR_INVALID_PARAMETER;
+    *pos += size * sizeof(WCHAR);
+    return ERROR_SUCCESS;
+}
+
+static DWORD copy_headers( const struct header **selected, DWORD count, BOOL request_only, BOOL wire, UINT codepage,
+                           char *buffer, DWORD *size )
+{
+    WINHTTP_EXTENDED_HEADER entry;
+    DWORD i, ret;
+
+    *size = count * sizeof(entry);
+    for (i = 0; i < count; i++)
+    {
+        const WCHAR *value = selected[i]->value;
+        DWORD len = wcslen( value );
+
+        if (!request_only)
+        {
+            while (len && (*value == ' ' || *value == '\t')) value++, len--;
+            while (len && (value[len - 1] == ' ' || value[len - 1] == '\t')) len--;
+        }
+        entry.pszName = buffer ? buffer + *size : NULL;
+        if ((ret = copy_header_string( selected[i]->field, wcslen( selected[i]->field ), wire, codepage, buffer, size )))
+            return ret;
+        entry.pszValue = buffer ? buffer + *size : NULL;
+        if ((ret = copy_header_string( value, len, wire, codepage, buffer, size ))) return ret;
+        if (buffer) memcpy( buffer + i * sizeof(entry), &entry, sizeof(entry) );
+    }
+    return ERROR_SUCCESS;
+}
+
+static DWORD query_headers_ex( struct request *request, DWORD attr, DWORD flags, UINT codepage, DWORD index,
+                               const WCHAR *name, char *buffer, DWORD *buflen, WINHTTP_EXTENDED_HEADER **headers,
+                               DWORD *headers_count )
+{
+    BOOL request_only = !!(flags & WINHTTP_QUERY_FLAG_REQUEST_HEADERS), wire = !!(flags & WINHTTP_QUERY_FLAG_WIRE_ENCODING);
+    const struct header **selected;
+    DWORD ret, count, size;
+
+    if (!request_only && request->state < REQUEST_STATE_RESPONSE_RECEIVED) return ERROR_WINHTTP_INCORRECT_HANDLE_STATE;
+    if (flags & WINHTTP_QUERY_FLAG_TRAILERS)
+    {
+        if (!end_of_data_stream( request )) return ERROR_WINHTTP_INCORRECT_HANDLE_STATE;
+        return ERROR_WINHTTP_HEADER_NOT_FOUND;
+    }
+    if (attr == WINHTTP_QUERY_EX_ALL_HEADERS) name = NULL;
+    else if (attr != WINHTTP_QUERY_CUSTOM && (attr >= ARRAY_SIZE(attribute_table) || !(name = attribute_table[attr])))
+    {
+        FIXME( "attribute %lu not implemented\n", attr );
+        return ERROR_WINHTTP_HEADER_NOT_FOUND;
+    }
+
+    if (!(selected = malloc( max( request->num_headers, 1 ) * sizeof(*selected) ))) return ERROR_OUTOFMEMORY;
+    count = select_headers( request, name, index, request_only, selected );
+    if (!count && name) ret = ERROR_WINHTTP_HEADER_NOT_FOUND;
+    else
+    {
+        if (headers_count) *headers_count = count;
+        if (!(ret = copy_headers( selected, count, request_only, wire, codepage, NULL, &size )))
+        {
+            if (size > *buflen || (size && !buffer)) ret = ERROR_INSUFFICIENT_BUFFER;
+            else ret = copy_headers( selected, count, request_only, wire, codepage, buffer, &size );
+            if (!ret && headers) *headers = (WINHTTP_EXTENDED_HEADER *)buffer;
+            if (!ret || ret == ERROR_INSUFFICIENT_BUFFER) *buflen = size;
+        }
+    }
+    free( selected );
+    return ret;
+}
+
+/***********************************************************************
+ *          WinHttpQueryHeadersEx (winhttp.@)
+ */
+DWORD WINAPI WinHttpQueryHeadersEx( HINTERNET hrequest, DWORD level, ULONGLONG flags, UINT codepage, DWORD *index,
+                                    WINHTTP_HEADER_NAME *name, void *buffer, DWORD *buflen,
+                                    WINHTTP_EXTENDED_HEADER **headers, DWORD *count )
+{
+    static const DWORD modifiers = WINHTTP_QUERY_FLAG_REQUEST_HEADERS | WINHTTP_QUERY_FLAG_WIRE_ENCODING |
+                                   WINHTTP_QUERY_FLAG_TRAILERS;
+    DWORD ret, attr = level & ~modifiers;
+    struct request *request;
+    WCHAR *custom = NULL;
+
+    TRACE( "%p, %#lx, %#I64x, %u, %p, %p, %p, %p, %p, %p\n", hrequest, level, flags, codepage, index, name, buffer,
+           buflen, headers, count );
+
+    if (headers) *headers = NULL;
+    if (count) *count = 0;
+
+    if (flags || !buflen || (attr > WINHTTP_QUERY_MAX && attr != WINHTTP_QUERY_CUSTOM)) return ERROR_INVALID_PARAMETER;
+    if ((level & WINHTTP_QUERY_FLAG_TRAILERS) && (level & WINHTTP_QUERY_FLAG_REQUEST_HEADERS)) return ERROR_INVALID_PARAMETER;
+    switch (attr)
+    {
+    case WINHTTP_QUERY_VERSION:
+    case WINHTTP_QUERY_STATUS_CODE:
+    case WINHTTP_QUERY_STATUS_TEXT:
+    case WINHTTP_QUERY_RAW_HEADERS_CRLF:
+        return ERROR_INVALID_PARAMETER;
+    case WINHTTP_QUERY_CUSTOM:
+        if (!name || !name->pwszName) return ERROR_INVALID_PARAMETER;
+        if (level & WINHTTP_QUERY_FLAG_WIRE_ENCODING) custom = strdupAW( name->pszName );
+        else if (!is_ansi_string( name->pwszName, wcslen( name->pwszName ) )) return ERROR_INVALID_PARAMETER;
+        else custom = wcsdup( name->pwszName );
+        if (!custom) return ERROR_OUTOFMEMORY;
+        break;
+    default:
+        break;
+    }
+
+    if (!(request = (struct request *)grab_object( hrequest )))
+    {
+        free( custom );
+        return ERROR_INVALID_HANDLE;
+    }
+    if (request->hdr.type != WINHTTP_HANDLE_TYPE_REQUEST) ret = ERROR_WINHTTP_INCORRECT_HANDLE_TYPE;
+    else ret = query_headers_ex( request, attr, level & modifiers, codepage, index ? *index : 0, custom, buffer, buflen,
+                                 headers, count );
+
+    release_object( &request->hdr );
+    free( custom );
+    return ret;
+}
+
+#endif
 static const struct
 {
     const WCHAR *str;
@@ -2528,6 +2926,18 @@ static char *build_wire_path( struct request *request, DWORD *ret_len )
     return ret;
 }
 
+#ifdef __LIBERNT__
+static DWORD header_to_wire( const WCHAR *src, char *dst )
+{
+    DWORD len, src_len = wcslen( src );
+
+    if (!src_len || !is_ansi_string( src, src_len )) return str_to_wire( src, src_len, dst, 0 );
+    len = WideCharToMultiByte( CP_ACP, 0, src, src_len, NULL, 0, NULL, NULL );
+    if (dst) WideCharToMultiByte( CP_ACP, 0, src, src_len, dst, len, NULL, NULL );
+    return len;
+}
+
+#endif
 static char *build_wire_request( struct request *request, DWORD *len )
 {
     char *path, *ptr, *ret;
@@ -2543,8 +2953,13 @@ static char *build_wire_request( struct request *request, DWORD *len )
     {
         if (request->headers[i].is_request)
         {
+#ifdef __LIBERNT__
+            *len += header_to_wire( request->headers[i].field, NULL ) + 2; /* ': ' */
+            *len += header_to_wire( request->headers[i].value, NULL ) + 2; /* '\r\n' */
+#else
             *len += str_to_wire( request->headers[i].field, -1, NULL, 0 ) + 2; /* ': ' */
             *len += str_to_wire( request->headers[i].value, -1, NULL, 0 ) + 2; /* '\r\n' */
+#endif
         }
     }
     *len += 4; /* '\r\n\r\n' */
@@ -2564,10 +2979,18 @@ static char *build_wire_request( struct request *request, DWORD *len )
             {
                 *ptr++ = '\r';
                 *ptr++ = '\n';
+#ifdef __LIBERNT__
+                ptr += header_to_wire( request->headers[i].field, ptr );
+#else
                 ptr += str_to_wire( request->headers[i].field, -1, ptr, 0 );
+#endif
                 *ptr++ = ':';
                 *ptr++ = ' ';
+#ifdef __LIBERNT__
+                ptr += header_to_wire( request->headers[i].value, ptr );
+#else
                 ptr += str_to_wire( request->headers[i].value, -1, ptr, 0 );
+#endif
             }
         }
         memcpy( ptr, "\r\n\r\n", sizeof("\r\n\r\n") );
@@ -3615,6 +4038,10 @@ BOOL WINAPI WinHttpReceiveResponse( HINTERNET hrequest, LPVOID reserved )
 #define RECURSION_LIMIT 3
 static BOOL skip_async_queue( struct request *request, BOOL *wont_block, DWORD to_read )
 {
+#ifdef __LIBERNT__
+    /* the length of a chunked or compressed body is not known before its end */
+    if (request->data_stream == &request->netconn_stream.data_stream)
+#endif
     to_read = min( to_read, request->content_length - request->content_read );
     *wont_block = end_of_data_stream( request ) || request->read.size >= to_read;
     return request->hdr.recursion_count <= RECURSION_LIMIT && *wont_block;
@@ -3624,7 +4051,11 @@ static DWORD query_data_available( struct request *request, DWORD *available, BO
 {
     DWORD ret = ERROR_SUCCESS, count = 0;
 
+#ifdef __LIBERNT__
+    if (end_of_data_stream( request )) goto done;
+#else
     if (!request->content_length || end_of_data_stream( request )) goto done;
+#endif
 
     ret = query_data_stream( request, &count );
 
@@ -3744,7 +4175,11 @@ BOOL WINAPI WinHttpQueryDataAvailable( HINTERNET hrequest, LPDWORD available )
     return !ret || ret == ERROR_IO_PENDING;
 }
 
+#ifdef __LIBERNT__
+static DWORD read_data( struct request *request, char *buffer, DWORD size, DWORD *read, BOOL async, BOOL fill )
+#else
 static DWORD read_data( struct request *request, char *buffer, DWORD size, DWORD *read, BOOL async )
+#endif
 {
     DWORD bytes_read = 0, count, ret = ERROR_SUCCESS;
 
@@ -3753,10 +4188,17 @@ static DWORD read_data( struct request *request, char *buffer, DWORD size, DWORD
         if ((ret = read_data_stream( request, buffer + bytes_read, size, &count )) || !count) break;
         bytes_read += count;
         size -= count;
+#ifdef __LIBERNT__
+        if (!fill) break;
+#endif
     }
 
     TRACE( "%lu bytes read\n", bytes_read );
+#ifdef __LIBERNT__
+    if (request->state >= REQUEST_STATE_RESPONSE_RECEIVED && end_of_data_stream( request )) finished_reading( request );
+#else
     if (end_of_data_stream( request )) finished_reading( request );
+#endif
     if (async)
     {
         if (!ret) send_callback( &request->hdr, WINHTTP_CALLBACK_STATUS_READ_COMPLETE, buffer, bytes_read );
@@ -3781,9 +4223,64 @@ static void task_read_data( void *ctx, BOOL abort )
     if (abort) return;
 
     TRACE("running %p\n", ctx);
+#ifdef __LIBERNT__
+    read_data( request, r->buffer, r->to_read, NULL, TRUE, r->fill );
+#else
     read_data( request, r->buffer, r->to_read, r->read, TRUE );
+#endif
 }
 
+#ifdef __LIBERNT__
+static DWORD start_read_data( struct request *request, void *buffer, DWORD to_read, DWORD *read, BOOL fill )
+{
+    BOOL async = request->connect->hdr.flags & WINHTTP_FLAG_ASYNC, wont_block = FALSE;
+    DWORD ret;
+
+    if (!async || skip_async_queue( request, &wont_block, fill ? to_read : min( to_read, 1 ) ))
+        return read_data( request, buffer, to_read, read, async, fill );
+
+    if (wont_block)
+    {
+        /* Data available but recursion limit reached, only queue callback. */
+        struct send_callback *s;
+
+        if (!(s = malloc( sizeof(*s) ))) return ERROR_OUTOFMEMORY;
+
+        if (!(ret = read_data( request, buffer, to_read, &s->count, FALSE, fill )))
+        {
+            if (read) *read = s->count;
+            s->status = WINHTTP_CALLBACK_STATUS_READ_COMPLETE;
+            s->info = buffer;
+            s->buflen = s->count;
+        }
+        else
+        {
+            s->result.dwResult = API_READ_DATA;
+            s->result.dwError  = ret;
+            s->status = WINHTTP_CALLBACK_STATUS_REQUEST_ERROR;
+            s->info = &s->result;
+            s->buflen = sizeof(s->result);
+        }
+
+        if ((ret = queue_task( &request->queue, task_send_callback, &s->task_hdr, &request->hdr ))) free( s );
+        else ret = ERROR_IO_PENDING;
+    }
+    else
+    {
+        struct read_data *r;
+
+        if (!(r = malloc( sizeof(*r) ))) return ERROR_OUTOFMEMORY;
+        r->buffer  = buffer;
+        r->to_read = to_read;
+        r->fill    = fill;
+
+        if ((ret = queue_task( &request->queue, task_read_data, &r->task_hdr, &request->hdr ))) free( r );
+        else ret = ERROR_IO_PENDING;
+    }
+    return ret;
+}
+
+#endif
 /***********************************************************************
  *          WinHttpReadData (winhttp.@)
  */
@@ -3791,8 +4288,10 @@ BOOL WINAPI WinHttpReadData( HINTERNET hrequest, void *buffer, DWORD to_read, DW
 {
     DWORD ret;
     struct request *request;
+#ifndef __LIBERNT__
     BOOL async;
     BOOL wont_block = FALSE;
+#endif
 
     TRACE( "%p, %p, %lu, %p\n", hrequest, buffer, to_read, read );
 
@@ -3808,6 +4307,9 @@ BOOL WINAPI WinHttpReadData( HINTERNET hrequest, void *buffer, DWORD to_read, DW
         return FALSE;
     }
 
+#ifdef __LIBERNT__
+    ret = start_read_data( request, buffer, to_read, read, TRUE );
+#else
     if (!(async = request->connect->hdr.flags & WINHTTP_FLAG_ASYNC) || skip_async_queue( request, &wont_block, to_read ))
     {
         ret = read_data( request, buffer, to_read, read, async );
@@ -3861,11 +4363,37 @@ BOOL WINAPI WinHttpReadData( HINTERNET hrequest, void *buffer, DWORD to_read, DW
         else ret = ERROR_IO_PENDING;
     }
 
+#endif
     release_object( &request->hdr );
     SetLastError( ret );
     return !ret || ret == ERROR_IO_PENDING;
 }
 
+#ifdef __LIBERNT__
+/***********************************************************************
+ *          WinHttpReadDataEx (winhttp.@)
+ */
+DWORD WINAPI WinHttpReadDataEx( HINTERNET hrequest, void *buffer, DWORD to_read, DWORD *read, ULONGLONG flags,
+                                DWORD property_size, void *property )
+{
+    struct request *request;
+    DWORD ret;
+
+    TRACE( "%p, %p, %lu, %p, %#I64x, %lu, %p\n", hrequest, buffer, to_read, read, flags, property_size, property );
+
+    if ((flags & ~WINHTTP_READ_DATA_EX_FLAG_FILL_BUFFER) || property_size || property || (to_read && !buffer))
+        return ERROR_INVALID_PARAMETER;
+
+    if (!(request = (struct request *)grab_object( hrequest ))) return ERROR_INVALID_HANDLE;
+    if (request->hdr.type != WINHTTP_HANDLE_TYPE_REQUEST) ret = ERROR_WINHTTP_INCORRECT_HANDLE_TYPE;
+    else if (to_read && request->state < REQUEST_STATE_RESPONSE_RECEIVED) ret = ERROR_WINHTTP_INCORRECT_HANDLE_STATE;
+    else ret = start_read_data( request, buffer, to_read, read, flags & WINHTTP_READ_DATA_EX_FLAG_FILL_BUFFER );
+
+    release_object( &request->hdr );
+    return ret;
+}
+
+#endif
 static DWORD write_data( struct request *request, const void *buffer, DWORD to_write, DWORD *written, BOOL async )
 {
     DWORD ret;
