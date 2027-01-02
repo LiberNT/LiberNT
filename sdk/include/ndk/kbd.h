@@ -5,6 +5,13 @@
 extern "C" {
 #endif
 
+/* A 32-bit layout file of a 64-bit system has pointers of 64 bits, for the kernel */
+#ifdef BUILD_WOW6432
+#define KBD_POINTER(Type) union DECLSPEC_ALIGN(8) { Type Pointer; ULONGLONG Value; }
+#else
+#define KBD_POINTER(Type) Type
+#endif
+
 /* Virtual key flags */
 #define KBDEXT     0x100  /* Extended key code */
 #define KBDMULTIVK 0x200  /* Multi-key */
@@ -25,7 +32,7 @@ extern "C" {
   } VK_TO_BIT, *PVK_TO_BIT;
 
   typedef struct _MODIFIERS {
-    PVK_TO_BIT pVkToBit;
+    KBD_POINTER(PVK_TO_BIT) pVkToBit;
     WORD wMaxModBits;
     BYTE ModNumber[];
   } MODIFIERS, *PMODIFIERS;
@@ -49,7 +56,7 @@ extern "C" {
   TYPEDEF_VK_TO_WCHARS(10)
 
   typedef struct _VK_TO_WCHAR_TABLE {
-    PVK_TO_WCHARS1 pVkToWchars;
+    KBD_POINTER(PVK_TO_WCHARS1) pVkToWchars;
     BYTE nModifications;
     BYTE cbSize;
   } VK_TO_WCHAR_TABLE, *PVK_TO_WCHAR_TABLE;
@@ -60,13 +67,13 @@ extern "C" {
     USHORT uFlags;
   } DEADKEY, *PDEADKEY;
 
-  typedef WCHAR *DEADKEY_LPWSTR;
+  typedef KBD_POINTER(LPWSTR) DEADKEY_LPWSTR;
 
 #define DKF_DEAD 1
 
   typedef struct _VSC_LPWSTR {
     BYTE vsc;
-    LPWSTR pwsz;
+    KBD_POINTER(LPWSTR) pwsz;
   } VSC_LPWSTR, *PVSC_LPWSTR;
 
   typedef struct _VSC_VK {
@@ -94,20 +101,20 @@ typedef struct _LIGATURE ## i { \
 #define KLLF_LRM_RLM   0x4
 
   typedef struct _KBDTABLES {
-    PMODIFIERS pCharModifiers;
-    PVK_TO_WCHAR_TABLE pVkToWcharTable;
-    PDEADKEY pDeadKey;
-    VSC_LPWSTR *pKeyNames;
-    VSC_LPWSTR *pKeyNamesExt;
-    LPWSTR *pKeyNamesDead;
-    USHORT *pusVSCtoVK;
+    KBD_POINTER(PMODIFIERS) pCharModifiers;
+    KBD_POINTER(PVK_TO_WCHAR_TABLE) pVkToWcharTable;
+    KBD_POINTER(PDEADKEY) pDeadKey;
+    KBD_POINTER(VSC_LPWSTR *) pKeyNames;
+    KBD_POINTER(VSC_LPWSTR *) pKeyNamesExt;
+    KBD_POINTER(DEADKEY_LPWSTR *) pKeyNamesDead;
+    KBD_POINTER(USHORT *) pusVSCtoVK;
     BYTE bMaxVSCtoVK;
-    PVSC_VK pVSCtoVK_E0;
-    PVSC_VK pVSCtoVK_E1;
+    KBD_POINTER(PVSC_VK) pVSCtoVK_E0;
+    KBD_POINTER(PVSC_VK) pVSCtoVK_E1;
     DWORD fLocaleFlags;
     BYTE nLgMax;
     BYTE cbLgEntry;
-    PLIGATURE1 pLigature;
+    KBD_POINTER(PLIGATURE1) pLigature;
     DWORD dwType;
     DWORD dwSubType;
   } KBDTABLES, *PKBDTABLES;
@@ -557,9 +564,9 @@ struct tagKbdNlsLayer
     USHORT OEMIdentifier;
     USHORT LayoutInformation;
     UINT NumOfVkToF;
-    PVK_F pVkToF;
+    KBD_POINTER(PVK_F) pVkToF;
     INT NumOfMouseVKey;
-    USHORT *pusMouseVKey;
+    KBD_POINTER(USHORT *) pusMouseVKey;
 };
 
 typedef struct tagKbdNlsLayer KBDNLSTABLES;

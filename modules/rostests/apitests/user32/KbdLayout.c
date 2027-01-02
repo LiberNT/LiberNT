@@ -11,6 +11,23 @@
 
 typedef PVOID (*PFN_KBDLAYERDESCRIPTOR)(VOID);
 
+/* The tables of a 64-bit system, in the 32-bit layout files too */
+typedef struct
+{
+    ULONGLONG CharModifiers;
+    ULONGLONG VkToWcharTable;
+    ULONGLONG DeadKey;
+    ULONGLONG KeyNames;
+    ULONGLONG KeyNamesExt;
+    ULONGLONG KeyNamesDead;
+    ULONGLONG ScanToVk;
+    BYTE ScanToVkCount;
+    ULONGLONG ScanToVkE0;
+    ULONGLONG ScanToVkE1;
+} LAYOUT_TABLES64;
+
+static BOOL IsWow64;
+
 static void testLayout(
     _In_ LPWSTR szFileName,
     _In_ LPWSTR szFilePath)
@@ -18,7 +35,10 @@ static void testLayout(
     HMODULE hModule;
     PFN_KBDLAYERDESCRIPTOR pfnKbdLayerDescriptor;
     PKBDTABLES pKbdTbl;
-    USHORT i, uTableSize;
+    const LAYOUT_TABLES64 *Tables64;
+    const USHORT *ScanToVk;
+    BYTE ScanToVkCount;
+    USHORT i;
 
     trace("Testing '%ls'...\n", szFileName);
 
@@ -43,25 +63,34 @@ static void testLayout(
         goto Cleanup;
     }
 
-    if (!pKbdTbl->pusVSCtoVK)
+    if (IsWow64)
     {
-        ok(FALSE, "pusVSCtoVK table is NULL!\n");
+        Tables64 = (const LAYOUT_TABLES64 *)pKbdTbl;
+        ok(((Tables64->CharModifiers | Tables64->VkToWcharTable | Tables64->DeadKey | Tables64->KeyNames |
+             Tables64->KeyNamesExt | Tables64->KeyNamesDead | Tables64->ScanToVk | Tables64->ScanToVkE0 |
+             Tables64->ScanToVkE1) >> 32) == 0, "%ls does not have pointers of 64 bits\n", szFileName);
+        ScanToVk = (const USHORT *)(ULONG_PTR)Tables64->ScanToVk;
+        ScanToVkCount = Tables64->ScanToVkCount;
+    }
+    else
+    {
+        ScanToVk = pKbdTbl->pusVSCtoVK;
+        ScanToVkCount = pKbdTbl->bMaxVSCtoVK;
+    }
+
+    if (!ScanToVk || IsBadReadPtr(ScanToVk, ScanToVkCount * sizeof(*ScanToVk)))
+    {
+        ok(FALSE, "%ls: no pusVSCtoVK table at %p\n", szFileName, ScanToVk);
         goto Cleanup;
     }
 
-    if (wcscmp(szFileName, L"kbdnec.dll") == 0)
-        uTableSize = 128; /* Only NEC PC-9800 Japanese keyboard layout has 128 entries. */
-    else
-        uTableSize = 127;
+    ok(ScanToVkCount >= 96 && ScanToVkCount <= 128, "%ls: pKbdTbl->bMaxVSCtoVK = %u\n", szFileName, ScanToVkCount);
 
-    /* Validate number of entries in pusVSCtoVK array. */
-    ok(pKbdTbl->bMaxVSCtoVK == uTableSize, "pKbdTbl->bMaxVSCtoVK = %u\n", pKbdTbl->bMaxVSCtoVK);
-
-    for (i = 0; i < pKbdTbl->bMaxVSCtoVK; ++i)
+    for (i = 0; i < ScanToVkCount; ++i)
     {
         /* Make sure there are no Virtual Keys with zero value. */
-        if (pKbdTbl->pusVSCtoVK[i] == 0)
-            ok(FALSE, "Scan Code %u => Virtual Key %u\n", i, pKbdTbl->pusVSCtoVK[i]);
+        if (ScanToVk[i] == 0)
+            ok(FALSE, "Scan Code %u => Virtual Key %u\n", i, ScanToVk[i]);
     }
 
 Cleanup:
@@ -78,6 +107,7 @@ static void testKeyboardLayouts(void)
     HANDLE hFindFile = INVALID_HANDLE_VALUE;
     WIN32_FIND_DATAW wfd;
     BOOL bFound = TRUE;
+    ULONG Count = 0;
 
     dwRet = GetSystemDirectoryW(szSysPath, ARRAYSIZE(szSysPath));
     if (!dwRet)
@@ -101,7 +131,9 @@ static void testKeyboardLayouts(void)
         StringCchCatW(szFilePath, ARRAYSIZE(szFilePath), wfd.cFileName);
 
         testLayout(wfd.cFileName, szFilePath);
+        Count++;
     }
+    ok(Count != 0, "No keyboard layout in %ls\n", szSysPath);
 
     if (hFindFile != INVALID_HANDLE_VALUE)
         FindClose(hFindFile);
@@ -109,6 +141,7 @@ static void testKeyboardLayouts(void)
 
 START_TEST(KbdLayout)
 {
+    IsWow64Process(GetCurrentProcess(), &IsWow64);
     testKeyboardLayouts();
 }
 

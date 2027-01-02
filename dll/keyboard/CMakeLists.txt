@@ -88,6 +88,8 @@ list(APPEND _keyboard_layouts
     kbdycc
     kbdycl)
 
+set_property(GLOBAL PROPERTY KEYBOARD_LAYOUT_TARGETS ${_keyboard_layouts})
+
 foreach(_keyboard_layout ${_keyboard_layouts})
     spec2def(${_keyboard_layout}.dll ${_keyboard_layout}/${_keyboard_layout}.spec)
 
@@ -97,6 +99,10 @@ foreach(_keyboard_layout ${_keyboard_layouts})
         ${CMAKE_CURRENT_BINARY_DIR}/${_keyboard_layout}.def)
 
     target_include_directories(${_keyboard_layout} PRIVATE ${LIBERNT_SOURCE_DIR}/ntos/include)
+    if(WOW64_I386_RUNTIME)
+        target_compile_definitions(${_keyboard_layout} PRIVATE BUILD_WOW6432)
+        target_compile_options(${_keyboard_layout} PRIVATE $<$<NOT:$<C_COMPILER_ID:MSVC>>:-Wno-missing-braces>)
+    endif()
     set_entrypoint(${_keyboard_layout} 0)
     if(NOT (MSVC AND ARCH STREQUAL "arm64"))
         set_image_base(${_keyboard_layout} 0x5FFF0000)
