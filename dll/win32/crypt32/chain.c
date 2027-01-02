@@ -2120,8 +2120,14 @@ static void CRYPT_CheckSimpleChain(CertificateChainEngine *engine,
             chain->rgpElement[i]->TrustStatus.dwErrorStatus |=
              CERT_TRUST_INVALID_EXTENSION;
         }
+#ifdef __LIBERNT__
+        /* A CA certificate that is valid now passes for any requested time */
+        if (CertVerifyTimeValidity(time, chain->rgpElement[i]->pCertContext->pCertInfo) &&
+            (!i || CertVerifyTimeValidity(NULL, chain->rgpElement[i]->pCertContext->pCertInfo)))
+#else
         if (CertVerifyTimeValidity(time,
          chain->rgpElement[i]->pCertContext->pCertInfo) != 0)
+#endif
             chain->rgpElement[i]->TrustStatus.dwErrorStatus |=
              CERT_TRUST_IS_NOT_TIME_VALID;
         if (i != 0)

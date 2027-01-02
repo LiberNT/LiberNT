@@ -14,6 +14,7 @@ list(APPEND SOURCE
     ChainPolicy.c
     ChainRevocation.c
     ChainServerName.c
+    ChainTime.c
     CmsEnvelope.c
     Countersign.c
     CryptBinaryToStringHex.c
