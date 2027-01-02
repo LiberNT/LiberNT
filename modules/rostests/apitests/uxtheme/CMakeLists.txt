@@ -9,6 +9,7 @@ list(APPEND SOURCE
     ButtonTheme.c
     CaptionGlyphs.c
     ClientCaptionButtons.c
+    ClientCaptionEdge.c
     ClassList.c
     CloseThemeData.c
     CompositedText.c
