@@ -26,73 +26,8 @@ UINT        g_uACP          = CP_ACP;   // The active codepage
 BOOL        g_fWinLogon     = FALSE;    // Is it a log-on process?
 HANDLE      g_hCicMutex     = NULL;     // The Cicero mutex
 BOOL        g_bOnWow64      = FALSE;    // Is the app running on WoW64?
-BOOL        g_fNoRunKey     = FALSE;    // Don't write registry key "Run"?
-BOOL        g_fJustRunKey   = FALSE;    // Just write registry key "Run"?
 DWORD       g_dwOsInfo      = 0;        // The OS version info. See cicGetOSInfo
 CLoaderWnd* g_pLoaderWnd    = NULL;     // Tipbar loader window
-
-static VOID
-ParseCommandLine(
-    _In_ LPCTSTR pszCmdLine)
-{
-    g_fNoRunKey = g_fJustRunKey = FALSE;
-
-    for (LPCTSTR pch = pszCmdLine; *pch; ++pch)
-    {
-        // Skip space
-        while (*pch == TEXT(' '))
-            ++pch;
-
-        if (*pch == TEXT('\0'))
-            return;
-
-        if ((*pch == TEXT('-')) || (*pch == TEXT('/')))
-        {
-            ++pch;
-            switch (*pch)
-            {
-                case TEXT('N'): case TEXT('n'): // Found "/N" option
-                    g_fNoRunKey = TRUE;
-                    break;
-
-                case TEXT('R'): case TEXT('r'): // Found "/R" option
-                    g_fJustRunKey = TRUE;
-                    break;
-
-                case UNICODE_NULL:
-                    return;
-
-                default:
-                    break;
-            }
-        }
-    }
-}
-
-static VOID
-WriteRegRun(VOID)
-{
-    if (g_fNoRunKey) // If "/N" option is specified
-        return; // Don't write
-
-    // Open "Run" key
-    HKEY hKey;
-    LSTATUS error = ::RegCreateKey(HKEY_CURRENT_USER,
-                                   TEXT("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
-                                   &hKey);
-    if (error != ERROR_SUCCESS)
-        return;
-
-    // Write the module path
-    CicSystemModulePath ModPath;
-    if (ModPath.Init(TEXT("ctfmon.exe"), FALSE))
-    {
-        DWORD cbData = (ModPath.m_cchPath + 1) * sizeof(TCHAR);
-        ::RegSetValueEx(hKey, TEXT("ctfmon.exe"), 0, REG_SZ, (BYTE*)ModPath.m_szPath, cbData);
-    }
-
-    ::RegCloseKey(hKey);
-}
 
 static HRESULT
 GetGlobalCompartment(
@@ -199,9 +134,6 @@ InitApp(
     if (!g_hCicMutex)
         return FALSE;
 
-    // Write to "Run" registry key for starting up
-    WriteRegRun();
-
     // Call SetProcessShutdownParameters if possible
     if (g_dwOsInfo & CIC_OSINFO_NT)
     {
@@ -232,10 +164,6 @@ InitApp(
                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
     }
 
-    // Display Tipbar Popup if x86/x64 native and necessary
-    if (!g_bOnWow64)
-        GetPopupTipbar(g_pLoaderWnd->m_hWnd, g_fWinLogon);
-
     // Initialize x64-specific support
     CheckX64System(lpCmdLine);
 
@@ -245,9 +173,6 @@ InitApp(
 VOID
 UninitApp(VOID)
 {
-    // Close Tipbar Popup
-    ClosePopupTipbar();
-
     // Close the mutex
     ::CloseHandle(g_hCicMutex);
     g_hCicMutex = NULL;
@@ -349,16 +274,6 @@ _tWinMain(
 {
     UNREFERENCED_PARAMETER(hPrevInst);
     UNREFERENCED_PARAMETER(nCmdShow);
-
-    // Parse command line
-    ParseCommandLine(lpCmdLine);
-
-    if (g_fJustRunKey) // If "/R" option is specified
-    {
-        // Just write registry and exit
-        WriteRegRun();
-        return 1;
-    }
 
     // Initialize the application
     if (!InitApp(hInstance, lpCmdLine))

@@ -262,16 +262,28 @@ TF_CreateCategoryMgr(_Out_ ITfCategoryMgr **ppcat)
 /***********************************************************************
  *      TF_CreateCicLoadMutex (MSCTF.@)
  *
- * @unimplemented
+ * @implemented
  */
 EXTERN_C HANDLE WINAPI
 TF_CreateCicLoadMutex(_Out_ LPBOOL pfWinLogon)
 {
-    FIXME("(%p)\n", pfWinLogon);
+    TRACE("(%p)\n", pfWinLogon);
     if (!pfWinLogon)
         return NULL;
-    *pfWinLogon = FALSE;
-    return NULL;
+
+    TCHAR szName[MAX_PATH];
+    GetDesktopUniqueName(TEXT("CtfmonInstMutex"), szName, _countof(szName));
+
+    HANDLE hMutex = ::CreateMutex(NULL, FALSE, szName);
+    if (hMutex && ::GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        ::CloseHandle(hMutex);
+        return NULL;
+    }
+
+    if (hMutex)
+        *pfWinLogon = FALSE;
+    return hMutex;
 }
 
 /***********************************************************************

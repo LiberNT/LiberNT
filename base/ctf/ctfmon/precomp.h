@@ -19,7 +19,6 @@
 #include <ctfutb.h>
 #include <ctffunc.h>
 #include <cicbase.h>
-#include <cicutb.h>
 
 #include "resource.h"
 
@@ -35,15 +34,14 @@ typedef enum WATCH_INDEX
     WI_TOGGLE           = 0,
     WI_MACHINE_TIF      = 1,
     WI_PRELOAD          = 2,
-    WI_RUN              = 3,
-    WI_USER_TIF         = 4,
-    WI_USER_SPEECH      = 5,
-    WI_APPEARANCE       = 6,
-    WI_COLORS           = 7,
-    WI_WINDOW_METRICS   = 8,
-    WI_MACHINE_SPEECH   = 9,
-    WI_KEYBOARD_LAYOUT  = 10,
-    WI_ASSEMBLIES       = 11,
+    WI_USER_TIF         = 3,
+    WI_USER_SPEECH      = 4,
+    WI_APPEARANCE       = 5,
+    WI_COLORS           = 6,
+    WI_WINDOW_METRICS   = 7,
+    WI_MACHINE_SPEECH   = 8,
+    WI_KEYBOARD_LAYOUT  = 9,
+    WI_ASSEMBLIES       = 10,
     WI_REGEVTS_MAX,
     WI_DESKTOP_SWITCH   = WI_REGEVTS_MAX,
 } WATCH_INDEX;

@@ -985,6 +985,7 @@ HandleLogon(
         goto cleanup;
     }
 
+    SetSessionLogon(Session->UserToken);
     CallNotificationDlls(Session, LogonHandler);
 
     /* Connect remote resources */
@@ -1045,6 +1046,7 @@ cleanup:
         UpdateNamedObjectAccess(Session->UserToken, FALSE);
 
         /* Switch back to default SYSTEM user */
+        SetSessionLogon(NULL);
         CloseHandle(Session->UserToken);
         Session->UserToken = NULL;
         Session->LogonId = LuidNone;
@@ -1054,7 +1056,6 @@ cleanup:
         SwitchDesktop(Session->ApplicationDesktop);
         RemoveStatusMessage(Session);
         Session->LogonState = STATE_LOGGED_ON;
-        SetSessionLogon(Session->UserToken);
     }
     return ret;
 }
