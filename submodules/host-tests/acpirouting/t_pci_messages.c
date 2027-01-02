@@ -20,12 +20,14 @@ NTSTATUS NTAPI KeDelayExecutionThread(KPROCESSOR_MODE Mode, BOOLEAN Alertable, P
 #define MSIX_AT 0x70
 #define TABLE_BASE 0xF0002000ULL
 #define FIRST_VECTOR 0x60
+#define REQUESTER 0x03A5
 
 static UCHAR Space[256];
 static MSIX_ENTRY Table[8];
 static BOOLEAN PolicySet, RouteFails, Debugger;
 static ULONG Policy, PolicyLimit, PolicyType = REG_DWORD, PolicySize = sizeof(ULONG), References, Mapped;
 static BUS_DEVICE Device;
+static ULONG Routed, Released, RoutedIndex[8];
 
 static VOID
 WriteTable(volatile ULONG *Register, ULONG Value)
@@ -50,8 +52,20 @@ PDEVICE_NODE FASTCALL IopGetDeviceNode(PDEVICE_OBJECT Object) { return NULL; }
 NTSTATUS NTAPI
 HalpGetMessageRoutingInfo(PHAL_MESSAGE_ROUTING_INFO Info)
 {
+    PHAL_REQUESTER_ROUTING_INFO Requester = CONTAINING_RECORD(Info, HAL_REQUESTER_ROUTING_INFO, Routing);
+
+    if (Info->Flags & HAL_MSI_ROUTING_RELEASE_REQUESTER)
+    {
+        HOST_CHECK(Requester->RequesterId == REQUESTER);
+        ++Released;
+        return STATUS_SUCCESS;
+    }
     if (RouteFails)
         return STATUS_UNSUCCESSFUL;
+    HOST_CHECK((Info->Flags & HAL_MSI_ROUTING_REQUESTER) && Requester->RequesterId == REQUESTER);
+    HOST_CHECK(Requester->MessageIndex + Info->MessageCount <= Requester->RequesterMessages);
+    HOST_CHECK(Requester->RequesterMessages == max(Device.Messages.Entries, Device.Messages.MsiCount));
+    RoutedIndex[Routed++ % RTL_NUMBER_OF(RoutedIndex)] = Requester->MessageIndex;
     HOST_CHECK(Info->Version == HAL_MESSAGE_ROUTING_INFO_VERSION && Info->MessageCount != 0);
     Info->MessageAddress.QuadPart = 0xFEE00000 | ((ULONG)Info->TargetProcessors << 12);
     Info->MessageData = (USHORT)Info->Vector;
@@ -108,6 +122,9 @@ Setup(BOOLEAN Msi, BOOLEAN Msix)
     memset(Table, 0, sizeof(Table));
     memset(&Device, 0, sizeof(Device));
     Device.Pci = TRUE;
+    Device.BusNumber = 3;
+    Device.SlotNumber.u.bits.DeviceNumber = 0x14;
+    Device.SlotNumber.u.bits.FunctionNumber = 5;
     Device.Self = (PDEVICE_OBJECT)&Device;
     Device.Lock.OwnerThread = KeGetCurrentThread();
     PolicySet = TRUE;
@@ -345,6 +362,26 @@ Start(ULONG Descriptors, ULONG Block)
 }
 
 static VOID
+TestRequester(VOID)
+{
+    Setup(FALSE, TRUE);
+    Routed = Released = 0;
+    HOST_CHECK(Start(3, 1) == STATUS_SUCCESS);
+    HOST_CHECK(Routed == 3 && RoutedIndex[0] == 0 && RoutedIndex[1] == 1 && RoutedIndex[2] == 2 && Released == 0);
+    LbpStopMessages(&Device);
+    HOST_CHECK(Released == 1);
+    LbpStopMessages(&Device);
+    HOST_CHECK(Released == 1);
+
+    Setup(TRUE, FALSE);
+    Routed = Released = 0;
+    HOST_CHECK(Start(1, 4) == STATUS_SUCCESS);
+    HOST_CHECK(Routed == 1 && RoutedIndex[0] == 0);
+    LbpStopMessages(&Device);
+    HOST_CHECK(Released == 1);
+}
+
+static VOID
 TestMsi(VOID)
 {
     Setup(TRUE, FALSE);
@@ -464,6 +501,7 @@ main(void)
     TestRequirements();
     TestPolicy();
     TestInstalledPolicy();
+    TestRequester();
     TestMsi();
     TestMsix();
     TestAssignedAlternative();

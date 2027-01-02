@@ -366,24 +366,27 @@ LbpTableAddress(PBUS_DEVICE Device, PPHYSICAL_ADDRESS Address)
     return TRUE;
 }
 
-/* TODO: a HAL that routes messages per requester (GICv3 ITS) needs the function's requester ID here. */
 static NTSTATUS
-LbpRouteMessage(ULONG Vector, KAFFINITY Affinity, ULONG Count, PMSIX_ENTRY Route)
+LbpRouteMessage(PBUS_DEVICE Device, ULONG Index, ULONG Vector, KAFFINITY Affinity, ULONG Count, PMSIX_ENTRY Route)
 {
-    HAL_MESSAGE_ROUTING_INFO Info;
+    HAL_REQUESTER_ROUTING_INFO Info;
     NTSTATUS Status;
 
     RtlZeroMemory(&Info, sizeof(Info));
-    Info.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
-    Info.TargetProcessors = Affinity;
-    Info.Vector = Vector;
-    Info.MessageCount = Count;
-    Status = HalpGetMessageRoutingInfo(&Info);
+    Info.Routing.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
+    Info.Routing.Flags = HAL_MSI_ROUTING_REQUESTER;
+    Info.Routing.TargetProcessors = Affinity;
+    Info.Routing.Vector = Vector;
+    Info.Routing.MessageCount = Count;
+    Info.RequesterId = LbpRequester(Device);
+    Info.MessageIndex = Index;
+    Info.RequesterMessages = max(Device->Messages.Entries, Device->Messages.MsiCount);
+    Status = HalpGetMessageRoutingInfo(&Info.Routing);
     if (!NT_SUCCESS(Status))
         return Status;
-    Route->AddressLow = Info.MessageAddress.LowPart;
-    Route->AddressHigh = (ULONG)Info.MessageAddress.HighPart;
-    Route->Data = Info.MessageData;
+    Route->AddressLow = Info.Routing.MessageAddress.LowPart;
+    Route->AddressHigh = (ULONG)Info.Routing.MessageAddress.HighPart;
+    Route->Data = Info.Routing.MessageData;
     Route->Control = 0;
     return STATUS_SUCCESS;
 }
@@ -469,12 +472,20 @@ VOID
 LbpFreeMessages(PBUS_DEVICE Device)
 {
     BUS_MESSAGES *Messages = &Device->Messages;
+    HAL_REQUESTER_ROUTING_INFO Info;
 
     PAGED_CODE();
     if (Messages->Table)
         MmUnmapIoSpace(Messages->Table, Messages->Entries * sizeof(MSIX_ENTRY));
     if (Messages->Routes)
+    {
+        RtlZeroMemory(&Info, sizeof(Info));
+        Info.Routing.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
+        Info.Routing.Flags = HAL_MSI_ROUTING_RELEASE_REQUESTER;
+        Info.RequesterId = LbpRequester(Device);
+        HalpGetMessageRoutingInfo(&Info.Routing);
         ExFreePoolWithTag(Messages->Routes, BUS_TAG);
+    }
     Messages->Table = Messages->Routes = Messages->Saved = NULL;
     Messages->Numbers = NULL;
     Messages->Active = 0;
@@ -533,8 +544,9 @@ LbpProgramMessages(PBUS_DEVICE Device, PCM_PARTIAL_RESOURCE_LIST Raw, PCM_PARTIA
         if (Block > (Messages->Extended ? 1 : Messages->MsiCount) || (Block & (Block - 1)))
             return STATUS_DEVICE_CONFIGURATION_ERROR;
         Descriptor = &Translated->PartialDescriptors[I];
-        Status = LbpRouteMessage(Descriptor->u.MessageInterrupt.Translated.Vector,
-                                 Descriptor->u.MessageInterrupt.Translated.Affinity, Block, &Routes[Next++]);
+        Status = LbpRouteMessage(Device, Next, Descriptor->u.MessageInterrupt.Translated.Vector,
+                                 Descriptor->u.MessageInterrupt.Translated.Affinity, Block, &Routes[Next]);
+        ++Next;
         if (!NT_SUCCESS(Status))
             return Status;
         Messages->Active = Messages->Extended ? Next : Block;

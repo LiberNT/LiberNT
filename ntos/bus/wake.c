@@ -79,12 +79,6 @@ LbpReleasePort(BUS_PME_PORT *Port)
     }
 }
 
-static USHORT
-LbpRequester(PBUS_DEVICE Device)
-{
-    return (USHORT)((Device->BusNumber << 8) | (Device->SlotNumber.u.bits.DeviceNumber << 3) | Device->SlotNumber.u.bits.FunctionNumber);
-}
-
 static BOOLEAN
 LbpPmeBelow(BUS_PME_PORT *Port, PBUS_DEVICE Device)
 {
