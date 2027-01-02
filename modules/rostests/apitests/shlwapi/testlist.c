@@ -9,6 +9,7 @@ extern void func_PathIsPrefixA(void);
 extern void func_CharUpperNoDBCS(void);
 extern void func_StrCmpICA(void);
 extern void func_IShellFolderHelpers(void);
+extern void func_InputObject(void);
 extern void func_PathIsFileSpecA(void);
 extern void func_IsOS(void);
 extern void func_StrCmpNCA(void);
@@ -84,6 +85,7 @@ const struct test winetest_testlist[] =
     { "CharUpperNoDBCS", func_CharUpperNoDBCS },
     { "StrCmpICA", func_StrCmpICA },
     { "IShellFolderHelpers", func_IShellFolderHelpers },
+    { "InputObject", func_InputObject },
     { "PathIsFileSpecA", func_PathIsFileSpecA },
     { "IsOS", func_IsOS },
     { "StrCmpNCA", func_StrCmpNCA },
