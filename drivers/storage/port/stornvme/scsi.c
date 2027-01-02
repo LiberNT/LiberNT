@@ -647,6 +647,7 @@ NvmeDecodeLba(_In_ PSCSI_REQUEST_BLOCK Srb, _Out_ PULONGLONG Lba, _Out_ PULONG B
 
         case SCSIOP_READ12:
         case SCSIOP_WRITE12:
+        case SCSIOP_VERIFY12:
             *Lba = ((ULONGLONG)Cdb->CDB12.LogicalBlock[0] << 24) |
                    ((ULONGLONG)Cdb->CDB12.LogicalBlock[1] << 16) |
                    ((ULONGLONG)Cdb->CDB12.LogicalBlock[2] << 8) |
@@ -659,6 +660,7 @@ NvmeDecodeLba(_In_ PSCSI_REQUEST_BLOCK Srb, _Out_ PULONGLONG Lba, _Out_ PULONG B
 
         case SCSIOP_READ16:
         case SCSIOP_WRITE16:
+        case SCSIOP_VERIFY16:
         {
             ULONG Index;
 
@@ -819,9 +821,86 @@ NvmeSubmitFlush(_In_ PNVME_DEVICE_EXTENSION Device,
 {
     NVME_COMMAND Command;
 
+    if (Namespace == NULL || !Device->ControllerStarted || Device->IoQueueCount == 0)
+    {
+        NvmeCompleteSrb(Device, Srb, SRB_STATUS_NO_DEVICE);
+        return TRUE;
+    }
+    if (!Device->VolatileWriteCache)
+    {
+        NvmeCompleteSrb(Device, Srb, SRB_STATUS_SUCCESS);
+        return TRUE;
+    }
+
     RtlZeroMemory(&Command, sizeof(Command));
     NVME_COMMAND_SET_OPCODE(&Command, NVME_NVM_FLUSH, 0);
     Command.NSID = Namespace->Nsid;
+    return NvmeSubmitIoCommand(Device, NvmeSelectQueue(Device, Srb), Srb, &Command);
+}
+
+/* NVM Express 1.4, Identify Controller ONCS bit 7 and NVM Verify. */
+#define LNT_NVME_ONCS_VERIFY 0x0080
+#define LNT_NVME_NVM_VERIFY  0x0C
+
+static
+BOOLEAN
+NvmeSubmitVerify(_In_ PNVME_DEVICE_EXTENSION Device,
+                 _In_ PNVME_NAMESPACE Namespace,
+                 _In_ PSCSI_REQUEST_BLOCK Srb)
+{
+    NVME_COMMAND Command;
+    ULONGLONG Lba;
+    ULONG Blocks;
+    UCHAR Length;
+
+    if (Namespace == NULL || !Device->ControllerStarted || Device->IoQueueCount == 0)
+    {
+        NvmeCompleteSrb(Device, Srb, SRB_STATUS_NO_DEVICE);
+        return TRUE;
+    }
+
+    switch (Srb->Cdb[0])
+    {
+        case SCSIOP_VERIFY:   Length = 10; break;
+        case SCSIOP_VERIFY12: Length = 12; break;
+        case SCSIOP_VERIFY16: Length = 16; break;
+        default:
+            NvmeSetSenseAndComplete(Device, Srb, SCSI_SENSE_ILLEGAL_REQUEST, 0x20);
+            return TRUE;
+    }
+
+    /* Only plain no-data verification. DPO is an optional cache hint. */
+    if (Srb->CdbLength != Length || (Srb->Cdb[1] & ~0x10) != 0 ||
+        Srb->DataTransferLength != 0 || !NvmeDecodeLba(Srb, &Lba, &Blocks) ||
+        Blocks > 65536)
+    {
+        NvmeSetSenseAndComplete(Device, Srb, SCSI_SENSE_ILLEGAL_REQUEST, 0x24);
+        return TRUE;
+    }
+    if (Blocks == 0)
+    {
+        NvmeCompleteSrb(Device, Srb, SRB_STATUS_SUCCESS);
+        return TRUE;
+    }
+    if (Lba >= Namespace->Blocks || Blocks > Namespace->Blocks - Lba)
+    {
+        NvmeSetSenseAndComplete(Device, Srb, SCSI_SENSE_ILLEGAL_REQUEST, 0x21);
+        return TRUE;
+    }
+    if ((Device->Oncs & LNT_NVME_ONCS_VERIFY) == 0 ||
+        Device->Transport != NULL || Namespace->ProtectionType != 0)
+    {
+        NvmeSetSenseAndComplete(Device, Srb, SCSI_SENSE_ILLEGAL_REQUEST, 0x20);
+        return TRUE;
+    }
+
+    RtlZeroMemory(&Command, sizeof(Command));
+    NVME_COMMAND_SET_OPCODE(&Command, LNT_NVME_NVM_VERIFY, 0);
+    Command.NSID = Namespace->Nsid;
+    Command.CDW10 = (ULONG)Lba;
+    Command.CDW11 = (ULONG)(Lba >> 32);
+    /* Verify committed media. The block count is zero-based. */
+    Command.CDW12 = (1u << 30) | (Blocks - 1);
     return NvmeSubmitIoCommand(Device, NvmeSelectQueue(Device, Srb), Srb, &Command);
 }
 
@@ -933,14 +1012,7 @@ NvmeHwStartIo(_In_ PVOID DeviceExtension, _In_ PSCSI_REQUEST_BLOCK Srb)
     {
         if (Srb->Function == SRB_FUNCTION_FLUSH || Srb->Function == SRB_FUNCTION_SHUTDOWN)
         {
-            Namespace = NvmeGetNamespace(Device, Srb);
-            if (Namespace != NULL && Device->VolatileWriteCache)
-            {
-                NvmeSubmitFlush(Device, Namespace, Srb);
-                return TRUE;
-            }
-            NvmeCompleteSrb(Device, Srb, SRB_STATUS_SUCCESS);
-            return TRUE;
+            return NvmeSubmitFlush(Device, NvmeGetNamespace(Device, Srb), Srb);
         }
         NvmeCompleteSrb(Device, Srb, SRB_STATUS_INVALID_REQUEST);
         return TRUE;
@@ -1021,16 +1093,10 @@ NvmeHwStartIo(_In_ PVOID DeviceExtension, _In_ PSCSI_REQUEST_BLOCK Srb)
         case SCSIOP_VERIFY:
         case SCSIOP_VERIFY12:
         case SCSIOP_VERIFY16:
-            NvmeCompleteSrb(Device, Srb, SRB_STATUS_SUCCESS);
-            return TRUE;
+            return NvmeSubmitVerify(Device, Namespace, Srb);
 
         case SCSIOP_SYNCHRONIZE_CACHE:
         case SCSIOP_SYNCHRONIZE_CACHE16:
-            if (!Device->VolatileWriteCache)
-            {
-                NvmeCompleteSrb(Device, Srb, SRB_STATUS_SUCCESS);
-                return TRUE;
-            }
             return NvmeSubmitFlush(Device, Namespace, Srb);
 
         case SCSIOP_UNMAP:
