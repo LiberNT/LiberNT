@@ -65,6 +65,7 @@ list(APPEND SOURCE
     MsdtcKey.c
     MaximumAllowedServiceAccess.c
     NotifyBootConfigStatus.c
+    OpenSystemProcessToken.c
     WindowsVersionValues.c
     OpenTrace.c
     PrivilegeNames.c

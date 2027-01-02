@@ -54,6 +54,7 @@ extern void func_MachineGuid(void);
 extern void func_MsdtcKey(void);
 extern void func_MaximumAllowedServiceAccess(void);
 extern void func_NotifyBootConfigStatus(void);
+extern void func_OpenSystemProcessToken(void);
 extern void func_WindowsVersionValues(void);
 extern void func_OpenTrace(void);
 extern void func_KernelLogger(void);
@@ -199,6 +200,7 @@ const struct test winetest_testlist[] =
     { "MsdtcKey", func_MsdtcKey },
     { "MaximumAllowedServiceAccess", func_MaximumAllowedServiceAccess },
     { "NotifyBootConfigStatus", func_NotifyBootConfigStatus },
+    { "OpenSystemProcessToken", func_OpenSystemProcessToken },
     { "WindowsVersionValues", func_WindowsVersionValues },
     { "OpenTrace", func_OpenTrace },
     { "KernelLogger", func_KernelLogger },
