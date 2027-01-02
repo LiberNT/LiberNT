@@ -98,6 +98,7 @@ extern void func_ItemizeSpaces(void);
 extern void func_LPtoDP(void);
 extern void func_LongFamilyName(void);
 extern void func_MarlettGlyphs(void);
+extern void func_LogFontWidth(void);
 extern void func_MaskBlt(void);
 extern void func_MirroredMapping(void);
 extern void func_NtGdiAddFontResource(void);
@@ -252,6 +253,7 @@ const struct test winetest_testlist[] =
     { "LPtoDP", func_LPtoDP },
     { "LongFamilyName", func_LongFamilyName },
     { "MarlettGlyphs", func_MarlettGlyphs },
+    { "LogFontWidth", func_LogFontWidth },
     { "MaskBlt", func_MaskBlt },
     { "MirroredMapping", func_MirroredMapping },
     { "NtGdiAddFontResource", func_NtGdiAddFontResource},

@@ -2271,6 +2271,22 @@ enum matrices_index
     matrix_unrotated
 };
 
+/* pixels per em across, in units of 1/32, as Windows rounds them for an average width */
+static FT_Long get_average_width_ppem( struct gdi_font *font, FT_Face face )
+{
+    if (!FT_IS_SCALABLE( face ) || !font->ntmAvgWidth || face->size->metrics.x_scale <= 0) return 0;
+    return pFT_MulDiv( font->aveWidth * 32, face->units_per_EM, font->ntmAvgWidth );
+}
+
+static double get_width_ratio( struct gdi_font *font )
+{
+    FT_Face ft_face = get_ft_face( font );
+    FT_Long ppem = get_average_width_ppem( font, ft_face );
+
+    if (ppem) return ppem * 2.0 * 65536.0 / ((double)ft_face->units_per_EM * ft_face->size->metrics.x_scale);
+    return (double)font->aveWidth / font->otm.otmTextMetrics.tmAveCharWidth;
+}
+
 static FT_Matrix *get_transform_matrices( struct gdi_font *font, BOOL vertical, const MAT2 *user_transform,
                                           FT_Matrix matrices[3] )
 {
@@ -2285,8 +2301,7 @@ static FT_Matrix *get_transform_matrices( struct gdi_font *font, BOOL vertical, 
     if (font->aveWidth)
     {
         if (!freetype_set_outline_text_metrics( font )) freetype_set_bitmap_text_metrics( font );
-        width_ratio = (double)font->aveWidth;
-        width_ratio /= (double)font->otm.otmTextMetrics.tmAveCharWidth;
+        width_ratio = get_width_ratio( font );
     }
     else
         width_ratio = font->scale_y;
@@ -3362,6 +3377,34 @@ static FT_Pos get_scaled_advance( FT_Face face )
     return pFT_MulFix( advance, scale ) << 6;
 }
 
+static void set_average_width_advance( struct gdi_font *font, FT_Face face, const FT_Matrix *matrix,
+                                       GLYPHMETRICS *gm, ABC *abc )
+{
+    FT_Long ppem = get_average_width_ppem( font, face );
+    const FT_Fixed slack = 16;
+    FT_Fixed ratio, across, along;
+    BOOL horizontal;
+    INT advance;
+
+    if (!ppem) return;
+    ratio = FT_FixedFromFloat( get_width_ratio( font ) );
+    horizontal = labs( matrix->xx ) > labs( matrix->yx );
+    along = labs( horizontal ? matrix->xx : matrix->yx );
+    across = labs( horizontal ? matrix->yx : matrix->xx );
+    if (across > slack || labs( along - ratio ) > slack) return;
+    if (labs( labs( horizontal ? matrix->yy : matrix->xy ) - (1 << 16) ) > slack) return;
+
+    advance = pFT_MulDiv( face->glyph->linearHoriAdvance, 64, face->size->metrics.x_scale );
+    if (horizontal)
+        advance = pFT_MulDiv( advance, ppem, face->units_per_EM * 32 );
+    else
+        advance = (pFT_MulDiv( advance * 16, font->aveWidth, font->ntmAvgWidth ) + 8) >> 4;
+    if (font->fake_bold) advance++;
+    abc->abcC = advance - abc->abcA - (INT)abc->abcB;
+    gm->gmCellIncX = horizontal ? (matrix->xx < 0 ? -advance : advance) : 0;
+    gm->gmCellIncY = horizontal ? 0 : (matrix->yx > 0 ? -advance : advance);
+}
+
 /*************************************************************
  * freetype_get_glyph_outline
  */
@@ -3434,6 +3477,8 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT 
 
     bbox = get_transformed_bbox( &metrics, matrices );
     compute_metrics( font, bbox, &metrics, tategaki, vertical_metrics, matrices, lpgm, abc );
+    if (matrices && font->aveWidth && !tategaki && FT_IS_SCALABLE( ft_face ))
+        set_average_width_advance( font, ft_face, &matrices[matrix_hori], lpgm, abc );
     if (format == GGO_METRICS || format == GGO_BITMAP)
     {
         FT_BBox ink = get_mono_ink_box( ft_face->glyph, bbox, font->fake_bold, matrices );
