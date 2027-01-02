@@ -10,6 +10,7 @@
 #include <string.h>
 
 #define MESSAGE_LIMIT 100
+#define KEPT_ERRORS 8
 #define CHECK(e) do { Checks++; if (!(e)) { Failures++; printf("%s:%d: %s\n", Case, __LINE__, #e); } } while (0)
 
 BOOL onLiveCD = FALSE;
@@ -218,6 +219,30 @@ int main(void)
     CHECK(Writes != 0 && Writes < 10);
     CHECK(Received < MESSAGE_LIMIT);
     Step = 0;
+
+    Case = "the last error that is kept apart";
+    DiskReports = FALSE;
+    for (Index = KEPT_ERRORS - 1; Index <= KEPT_ERRORS; Index++)
+    {
+        Clock += 1000;
+        DiskStatus = STATUS_IO_DEVICE_ERROR;
+        SentError = STATUS_DEVICE_NOT_READY + 1;
+        Step = 1;
+        Deliver(Index);
+        CHECK(Writes == Index);
+        Step = 0;
+        DiskStatus = STATUS_SUCCESS;
+        SentError = STATUS_DEVICE_NOT_READY;
+        Clock += 1;
+        Deliver(1);
+        CHECK(Written == (Index < KEPT_ERRORS));
+        Clock += 998;
+        Deliver(1);
+        CHECK(Written == (Index < KEPT_ERRORS));
+        Clock += 1;
+        Deliver(1);
+        CHECK(Written == 1);
+    }
 
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
