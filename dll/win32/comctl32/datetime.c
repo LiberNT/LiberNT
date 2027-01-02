@@ -1647,6 +1647,37 @@ DATETIME_Destroy (DATETIME_INFO *infoPtr)
 }
 
 
+static void
+DATETIME_GetDateTimePickerInfo (const DATETIME_INFO *infoPtr, DATETIMEPICKERINFO *info)
+{
+    DWORD visible_state = IsWindowVisible(infoPtr->hwndSelf) ? 0 : STATE_SYSTEM_INVISIBLE;
+    DWORD disabled_state = IsWindowEnabled(infoPtr->hwndSelf) ? 0 : STATE_SYSTEM_UNAVAILABLE;
+
+    if (!info || info->cbSize != sizeof(*info))
+        return;
+
+    memset(info, 0, sizeof(*info));
+    info->cbSize = sizeof(*info);
+    if (infoPtr->dwStyle & DTS_SHOWNONE)
+    {
+        LRESULT checked;
+
+        info->rcCheck = infoPtr->checkbox;
+        checked = infoPtr->hwndCheckbut ? SendMessageW(infoPtr->hwndCheckbut, BM_GETCHECK, 0, 0) : BST_UNCHECKED;
+        info->stateCheck = visible_state | disabled_state |
+                (checked == BST_CHECKED ? STATE_SYSTEM_CHECKED : 0);
+    }
+    else
+        info->stateCheck = STATE_SYSTEM_INVISIBLE;
+
+    info->rcButton = infoPtr->calbutton;
+    info->stateButton = visible_state | disabled_state |
+            (infoPtr->bCalDepressed ? STATE_SYSTEM_PRESSED : 0) |
+            (infoPtr->dwStyle & DTS_UPDOWN ? STATE_SYSTEM_INVISIBLE : 0);
+    info->hwndUD = infoPtr->hUpdown;
+    info->hwndDropDown = infoPtr->hMonthCal;
+}
+
 static INT
 DATETIME_GetText (const DATETIME_INFO *infoPtr, INT count, LPWSTR dst)
 {
@@ -1728,6 +1759,10 @@ DATETIME_WindowProc (HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
     case DTM_GETIDEALSIZE:
         return DATETIME_GetIdealSize(infoPtr, (SIZE *)lParam);
+
+    case DTM_GETDATETIMEPICKERINFO:
+        DATETIME_GetDateTimePickerInfo(infoPtr, (DATETIMEPICKERINFO *)lParam);
+        return 0;
 
     case WM_NOTIFY:
 	return DATETIME_Notify (infoPtr, (LPNMHDR)lParam);

@@ -336,8 +336,23 @@ static HRESULT WINAPI Accessible_get_accName(IAccessible *iface, VARIANT childid
 
 static HRESULT WINAPI Accessible_get_accValue(IAccessible *iface, VARIANT childid, BSTR *value)
 {
-    FIXME("%p\n", iface);
-    return E_NOTIMPL;
+    SYSLINK_ACC *This = impl_from_IAccessible(iface);
+    HRESULT hr;
+    DOC_ITEM *item;
+
+    TRACE("%p, %s\n", iface, debugstr_variant(&childid));
+
+    if (!value)
+        return E_POINTER;
+    *value = NULL;
+    hr = Accessible_FindChild(This, childid, &item);
+    if (FAILED(hr))
+        return hr;
+    if (!item)
+        return S_FALSE;
+
+    *value = SysAllocString(item->u.Link.szUrl ? item->u.Link.szUrl : L"");
+    return *value ? S_OK : E_OUTOFMEMORY;
 }
 
 static HRESULT WINAPI Accessible_get_accDescription(IAccessible *iface, VARIANT childid, BSTR *description)
@@ -438,8 +453,20 @@ static HRESULT WINAPI Accessible_get_accFocus(IAccessible *iface, VARIANT *child
 
 static HRESULT WINAPI Accessible_get_accSelection(IAccessible *iface, VARIANT *childid)
 {
-    FIXME("%p\n", iface);
-    return E_NOTIMPL;
+    SYSLINK_ACC *This = impl_from_IAccessible(iface);
+
+    TRACE("%p\n", iface);
+
+    if (!childid)
+        return E_POINTER;
+    if (!This->infoPtr)
+    {
+        WARN("control was destroyed\n");
+        return E_FAIL;
+    }
+
+    V_VT(childid) = VT_EMPTY;
+    return S_OK;
 }
 
 static HRESULT WINAPI Accessible_get_accDefaultAction(IAccessible *iface, VARIANT childid, BSTR *action)

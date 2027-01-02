@@ -65,4 +65,44 @@
 #define IDS_CURSOR_APP_START        0x200c
 #define IDS_CURSOR_HELP             0x200d
 #define IDS_CURSOR_PEN              0x200e
+
+#define IDS_ACTION_PRESS             0x2010
+#define IDS_ACTION_CHECK             0x2011
+#define IDS_ACTION_UNCHECK           0x2012
+#define IDS_ACTION_TOGGLE            0x2013
+#define IDS_ACTION_OPEN              0x2014
+#define IDS_ACTION_DOUBLE_CLICK      0x2015
+#define IDS_ACTION_CLICK             0x2016
+#define IDS_ACTION_EXPAND            0x2017
+#define IDS_ACTION_COLLAPSE          0x2018
+
+#define IDS_NC_SYSTEM                0x2020
+#define IDS_NC_APPLICATION           0x2021
+#define IDS_NC_VERTICAL              0x2022
+#define IDS_NC_HORIZONTAL            0x2023
+#define IDS_NC_SIZE_BOX              0x2024
+#define IDS_NC_IME                   0x2025
+#define IDS_NC_MINIMIZE              0x2026
+#define IDS_NC_MAXIMIZE              0x2027
+#define IDS_NC_RESTORE               0x2028
+#define IDS_NC_CONTEXT_HELP          0x2029
+#define IDS_NC_CLOSE                 0x202a
+#define IDS_NC_LINE_UP               0x202b
+#define IDS_NC_LINE_DOWN             0x202c
+#define IDS_NC_PAGE_UP               0x202d
+#define IDS_NC_PAGE_DOWN             0x202e
+#define IDS_NC_POSITION              0x202f
+#define IDS_NC_COLUMN_LEFT           0x2030
+#define IDS_NC_COLUMN_RIGHT          0x2031
+#define IDS_NC_PAGE_LEFT             0x2032
+#define IDS_NC_PAGE_RIGHT            0x2033
+
+#define IDS_UPDOWN_MORE              0x2040
+#define IDS_UPDOWN_LESS              0x2041
+#define IDS_CONTROL_HEADER           0x2042
+#define IDS_HOTKEY_NONE             0x2043
+#define IDS_MONTHCAL_CONTROL         0x2044
+#define IDS_MONTHCAL_NEXT            0x2045
+#define IDS_MONTHCAL_PREV            0x2046
+#define IDS_MONTHCAL_TODAY           0x2047
 #endif

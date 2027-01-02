@@ -69,6 +69,9 @@ typedef struct tagTREEVIEW_INFO
   UINT          uInternalStatus;
   INT           Timer;
   UINT          uNumItems;      /* number of valid TREEVIEW_ITEMs */
+#ifdef __LIBERNT__
+  UINT          nextAccId;
+#endif
   INT           cdmode;         /* last custom draw setting */
   UINT          uScrollTime;	/* max. time for scrolling in milliseconds */
   BOOL          bRedraw;        /* if FALSE we validate but don't redraw in TREEVIEW_Paint() */
@@ -186,6 +189,7 @@ typedef struct _TREEITEM    /* HTREEITEM is a _TREEINFO *. */
   const TREEVIEW_INFO *infoPtr; /* tree data this item belongs to */
 #ifdef __LIBERNT__
   BOOL      childrenSet;
+  UINT      accId;
 #endif
 } TREEVIEW_ITEM;
 
@@ -1401,6 +1405,9 @@ TREEVIEW_InsertItemT(TREEVIEW_INFO *infoPtr, const TVINSERTSTRUCTW *ptdi, BOOL i
 
     /* After this point, nothing can fail. (Except for TVI_SORT.) */
 
+#ifdef __LIBERNT__
+    newItem->accId = infoPtr->nextAccId++;
+#endif
     infoPtr->uNumItems++;
 
     switch ((DWORD_PTR)insertAfter)
@@ -2457,6 +2464,34 @@ TREEVIEW_GetCount(const TREEVIEW_INFO *infoPtr)
     TRACE(" %d\n", infoPtr->uNumItems);
     return (LRESULT)infoPtr->uNumItems;
 }
+
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
+static LRESULT
+TREEVIEW_MapAccIDToHTREEITEM(const TREEVIEW_INFO *infoPtr, UINT accId)
+{
+    INT index, count;
+
+    if (!accId)
+        return 0;
+    count = DPA_GetPtrCount(infoPtr->items);
+    for (index = 0; index < count; index++)
+    {
+        TREEVIEW_ITEM *item = DPA_GetPtr(infoPtr->items, index);
+
+        if (item && item->accId == accId)
+            return (LRESULT)item;
+    }
+    return 0;
+}
+
+static LRESULT
+TREEVIEW_MapHTREEITEMToAccID(const TREEVIEW_INFO *infoPtr, HTREEITEM item)
+{
+    if (!TREEVIEW_ValidItem(infoPtr, item) || item == infoPtr->root)
+        return 0;
+    return item->accId;
+}
+#endif
 
 static VOID
 TREEVIEW_ToggleItemState(TREEVIEW_INFO *infoPtr, TREEVIEW_ITEM *item)
@@ -5515,6 +5550,9 @@ TREEVIEW_Create(HWND hwnd, const CREATESTRUCTW *lpcs)
     infoPtr->dwStyle = GetWindowLongW(hwnd, GWL_STYLE);
     infoPtr->Timer = 0;
     infoPtr->uNumItems = 0;
+#ifdef __LIBERNT__
+    infoPtr->nextAccId = 1;
+#endif
     infoPtr->cdmode = 0;
     infoPtr->uScrollTime = 300;	/* milliseconds */
     infoPtr->bRedraw = TRUE;
@@ -6174,6 +6212,14 @@ TREEVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
     case TVM_HITTEST:
 	return (LRESULT)TREEVIEW_HitTest(infoPtr, (TVHITTESTINFO*)lParam);
+
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
+    case TVM_MAPACCIDTOHTREEITEM:
+        return TREEVIEW_MapAccIDToHTREEITEM(infoPtr, (UINT)wParam);
+
+    case TVM_MAPHTREEITEMTOACCID:
+        return TREEVIEW_MapHTREEITEMToAccID(infoPtr, (HTREEITEM)wParam);
+#endif
 
     case TVM_INSERTITEMA:
     case TVM_INSERTITEMW:

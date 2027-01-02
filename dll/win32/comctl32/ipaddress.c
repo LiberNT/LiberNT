@@ -280,6 +280,12 @@ static LRESULT IPADDRESS_Create (HWND hwnd, const CREATESTRUCTA *lpCreate)
         EnableWindow(part->EditHwnd, infoPtr->Enabled);
     }
 
+#ifdef __LIBERNT__
+    for (i = 0; i < 4; i++)
+        SetWindowPos(infoPtr->Part[i].EditHwnd, HWND_TOP, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+#endif
+
     IPADDRESS_UpdateText (infoPtr);
     COMCTL32_OpenThemeForWindow (infoPtr->Self, WC_EDITW);
 

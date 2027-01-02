@@ -57,6 +57,7 @@ extern "C" {
 #define LB_CARETOFF         0x000001a4
 #define LBCB_STARTTRACK     0x000001ae
 #define LBCB_ENDTRACK       0x000001af
+#define LBCB_GETCOMBOBOX    0x000001b4
 #define MN_SETHMENU         0x000001e0
 #define WM_DROPOBJECT       0x0000022A
 #define WM_QUERYDROPOBJECT  0x0000022B
