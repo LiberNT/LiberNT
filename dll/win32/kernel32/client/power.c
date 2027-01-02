@@ -1,18 +1,11 @@
 /*
- *
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            dll/win32/kernel32/client/power.c
- * PURPOSE:         Power Management Functions
- * PROGRAMMER:      Dmitry Chapyshev <dmitry@reactos.org>
- *
- * UPDATE HISTORY:
- *                  01/15/2009 Created
- * COPYRIGHT:       Copyright 2026 LiberNT
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Power state, power requests and battery status
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <k32.h>
-#include <ndk/pofuncs.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -20,16 +13,6 @@
 static const GUID BasepPowerSavingStatus = {0xe00958c0, 0xc213, 0x4ace, {0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5}};
 
 /* TODO: device wake-up, wake-up latency and message indicator requests have no driver support */
-
-static BOOL
-BasepPowerResult(
-    _In_ NTSTATUS Status)
-{
-    if (NT_SUCCESS(Status))
-        return TRUE;
-    BaseSetLastNTError(Status);
-    return FALSE;
-}
 
 BOOL
 WINAPI
@@ -41,7 +24,7 @@ GetSystemPowerStatus(LPSYSTEM_POWER_STATUS PowerStatus)
 
     Status = NtPowerInformation(SystemBatteryState, NULL, 0, &Battery, sizeof(Battery));
     if (!NT_SUCCESS(Status))
-        return BasepPowerResult(Status);
+        return BasepStatusResult(Status);
 
     PowerStatus->ACLineStatus = Battery.AcOnLine ? AC_LINE_ONLINE : AC_LINE_OFFLINE;
     PowerStatus->BatteryFlag = BATTERY_FLAG_NO_BATTERY;
@@ -77,7 +60,7 @@ BOOL
 WINAPI
 SetSystemPowerState(BOOL fSuspend, BOOL fForce)
 {
-    return BasepPowerResult(NtInitiatePowerAction(fSuspend ? PowerActionSleep : PowerActionHibernate,
+    return BasepStatusResult(NtInitiatePowerAction(fSuspend ? PowerActionSleep : PowerActionHibernate,
                                                   fSuspend ? PowerSystemSleeping1 : PowerSystemHibernate,
                                                   fForce ? 0 : POWER_ACTION_QUERY_ALLOWED | POWER_ACTION_UI_ALLOWED,
                                                   FALSE));
@@ -92,7 +75,7 @@ GetDevicePowerState(HANDLE hDevice, BOOL *pfOn)
 
     if (NT_SUCCESS(Status))
         *pfOn = State == PowerDeviceD0 || State == PowerDeviceUnspecified;
-    return BasepPowerResult(Status);
+    return BasepStatusResult(Status);
 }
 
 BOOL
@@ -107,7 +90,7 @@ WINAPI
 RequestDeviceWakeup(HANDLE hDevice)
 {
     UNREFERENCED_PARAMETER(hDevice);
-    return BasepPowerResult(STATUS_NOT_IMPLEMENTED);
+    return BasepStatusResult(STATUS_NOT_IMPLEMENTED);
 }
 
 BOOL
@@ -115,7 +98,7 @@ WINAPI
 CancelDeviceWakeupRequest(HANDLE hDevice)
 {
     UNREFERENCED_PARAMETER(hDevice);
-    return BasepPowerResult(STATUS_NOT_IMPLEMENTED);
+    return BasepStatusResult(STATUS_NOT_IMPLEMENTED);
 }
 
 BOOL
@@ -123,7 +106,7 @@ WINAPI
 RequestWakeupLatency(LATENCY_TIME latency)
 {
     UNREFERENCED_PARAMETER(latency);
-    return BasepPowerResult(STATUS_NOT_IMPLEMENTED);
+    return BasepStatusResult(STATUS_NOT_IMPLEMENTED);
 }
 
 BOOL
@@ -132,7 +115,7 @@ SetMessageWaitingIndicator(HANDLE hMsgIndicator, ULONG ulMsgCount)
 {
     UNREFERENCED_PARAMETER(hMsgIndicator);
     UNREFERENCED_PARAMETER(ulMsgCount);
-    return BasepPowerResult(STATUS_NOT_IMPLEMENTED);
+    return BasepStatusResult(STATUS_NOT_IMPLEMENTED);
 }
 
 EXECUTION_STATE
@@ -141,7 +124,7 @@ SetThreadExecutionState(EXECUTION_STATE esFlags)
 {
     EXECUTION_STATE Previous;
 
-    return BasepPowerResult(NtSetThreadExecutionState(esFlags, &Previous)) ? Previous : 0;
+    return BasepStatusResult(NtSetThreadExecutionState(esFlags, &Previous)) ? Previous : 0;
 }
 
 typedef struct _BASE_POWER_REQUEST_ACTION
@@ -255,7 +238,7 @@ BasepChangePowerRequest(
 {
     BASE_POWER_REQUEST_ACTION Action = { Request, Type, Set, NULL };
 
-    return BasepPowerResult(NtPowerInformation(PowerRequestAction, &Action, sizeof(Action), NULL, 0));
+    return BasepStatusResult(NtPowerInformation(PowerRequestAction, &Action, sizeof(Action), NULL, 0));
 }
 
 BOOL

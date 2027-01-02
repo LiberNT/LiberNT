@@ -10,10 +10,10 @@
 #include <winreg.h>
 #include <commctrl.h>
 #include <libernt/displayscale.h>
-#include "gdi/eng/displayattach.h"
-#include "gdi/eng/multilayout.h"
-#include "user/ntuser/multiwork.h"
-#include "user/user32/wine/displaysource.h"
+#include "displayattach.h"
+#include "multilayout.h"
+#include "multiwork.h"
+#include "displaysource.h"
 
 #define MAX_MONITORS 16
 #define SNAP_RELEASE_SLACK_TEST 12

@@ -6,6 +6,7 @@
  */
 
 #include <rtl.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -76,12 +77,13 @@ RtlAssert(
 
     do
     {
-        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "\n*** Assertion failed: %s%s\n"
-                 "***   Source File: %s, line %lu\n\n",
-                 (Message != NULL) ? Message : "",
-                 (PSTR)FailedAssertion,
-                 (PSTR)FileName,
-                 LineNumber);
+        DbgPrintEx(DPFLTR_DEFAULT_ID,
+                   DPFLTR_ERROR_LEVEL,
+                   "\n*** Assertion failed: %s%s\n***   Source File: %s, line %lu\n\n",
+                   Message ? Message : "",
+                   (PCSTR)FailedAssertion,
+                   (PCSTR)FileName,
+                   LineNumber);
 
         if (RtlGetNtGlobalFlags() & FLG_DISABLE_DEBUG_PROMPTS)
             RtlRaiseStatus(STATUS_ASSERTION_FAILURE);

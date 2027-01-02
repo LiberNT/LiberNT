@@ -2067,7 +2067,6 @@ void WINAPI SHFlushSFCache(void)
 #include "shell32_main.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
-WINE_DECLARE_DEBUG_CHANNEL(pidl);
 
 #ifdef __LIBERNT__
 #include <comctl32_undoc.h>
@@ -2127,7 +2126,7 @@ DWORD WINAPI ParseFieldA(
 	}
 
 	/* copy part till the next ',' to dst */
-	while ( *src!='\0' && *src!=',' && (len--)>0 ) *(dst++)=*(src++);
+	while ( *src!='\0' && *src!=',' && --len > 0 ) *(dst++)=*(src++);
 
 	/* finalize the string */
 	*dst=0x0;
@@ -2157,7 +2156,7 @@ DWORD WINAPI ParseFieldW(LPCWSTR src, DWORD nField, LPWSTR dst, DWORD len)
 	}
 
 	/* copy part till the next ',' to dst */
-	while ( *src != 0x0 && *src != ',' && (len--)>0 ) *(dst++) = *(src++);
+	while ( *src != 0x0 && *src != ',' && --len > 0 ) *(dst++) = *(src++);
 
 	/* finalize the string */
 	*dst = 0x0;
@@ -4593,57 +4592,6 @@ void WINAPI SHDestroyPropSheetExtArray(HPSXA hpsxa)
 
         LocalFree(psxa);
     }
-}
-
-/*************************************************************************
- *      CIDLData_CreateFromIDArray	[SHELL32.83]
- *
- *  Create IDataObject from PIDLs??
- */
-HRESULT WINAPI CIDLData_CreateFromIDArray(
-	PCIDLIST_ABSOLUTE pidlFolder,
-    UINT cpidlFiles,
-	PCUIDLIST_RELATIVE_ARRAY lppidlFiles,
-	LPDATAOBJECT *ppdataObject)
-{
-    UINT i;
-    HWND hwnd = 0;   /*FIXME: who should be hwnd of owner? set to desktop */
-    HRESULT hResult;
-
-    TRACE("(%p, %d, %p, %p)\n", pidlFolder, cpidlFiles, lppidlFiles, ppdataObject);
-    if (TRACE_ON(pidl))
-    {
-	pdump (pidlFolder);
-	for (i=0; i<cpidlFiles; i++) pdump (lppidlFiles[i]);
-    }
-    hResult = IDataObject_Constructor(hwnd, pidlFolder, lppidlFiles, cpidlFiles, TRUE, ppdataObject);
-    return hResult;
-}
-
-/*************************************************************************
- * SHCreateStdEnumFmtEtc			[SHELL32.74]
- *
- * NOTES
- *
- */
-HRESULT WINAPI SHCreateStdEnumFmtEtc(
-	UINT cFormats,
-	const FORMATETC *lpFormats,
-	LPENUMFORMATETC *ppenumFormatetc)
-{
-	IEnumFORMATETC *pef;
-	HRESULT hRes;
-	TRACE("cf=%d fe=%p pef=%p\n", cFormats, lpFormats, ppenumFormatetc);
-
-	hRes = IEnumFORMATETC_Constructor(cFormats, lpFormats, &pef);
-	if (FAILED(hRes))
-	    return hRes;
-
-	IEnumFORMATETC_AddRef(pef);
-	hRes = IEnumFORMATETC_QueryInterface(pef, &IID_IEnumFORMATETC, (LPVOID*)ppenumFormatetc);
-	IEnumFORMATETC_Release(pef);
-
-	return hRes;
 }
 
 /*************************************************************************

@@ -23,7 +23,9 @@
     (DWORD)((DeviceType) << 16) | ((Access) << 14) | ((Function) << 2) | (Method) \
 )
 
+#ifndef DEVICE_TYPE
 #define DEVICE_TYPE DWORD
+#endif
 
 #define FILE_DEVICE_BEEP                0x00000001
 #define FILE_DEVICE_CD_ROM              0x00000002

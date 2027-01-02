@@ -219,16 +219,16 @@ ExpSetTimeAdjustment(
 
     Captured = *Information;
 
-    /* Enable carries SetSystemTimeAdjustment's bTimeAdjustmentDisabled: TRUE puts the clock back on its own step */
+    /* Enable carries SetSystemTimeAdjustment's bTimeAdjustmentDisabled, which a query returns unchanged */
     if (Captured.Enable)
     {
-        KiSetTimeAdjustment(KeMaximumIncrement, FALSE);
+        KiSetTimeAdjustment(KeMaximumIncrement, Captured.Enable);
         return STATUS_SUCCESS;
     }
 
     if (Captured.TimeAdjustment == 0) return STATUS_INTEGER_DIVIDE_BY_ZERO;
 
-    KiSetTimeAdjustment(Captured.TimeAdjustment, TRUE);
+    KiSetTimeAdjustment(Captured.TimeAdjustment, FALSE);
 
     return STATUS_SUCCESS;
 }
@@ -383,6 +383,7 @@ ExpExtendServiceTable(
     PVOID ModuleObject = NULL;
     PVOID ImageBase = NULL;
     UNICODE_STRING Name;
+    BOOLEAN Loaded;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -403,24 +404,31 @@ ExpExtendServiceTable(
         return Status;
     }
 
-    /* TODO: load it into the session's own space, once per session */
+    /* One image serves every session: a later session finds it loaded and enters it again */
     Status = MmLoadSystemImage(&Name,
                                NULL,
                                NULL,
-                               EXP_LOAD_IMAGE_IN_SESSION,
+                               0,
                                &ModuleObject,
                                &ImageBase);
 
     ExpFreeCapturedUnicodeString(&Name);
 
+    Loaded = (Status != STATUS_IMAGE_ALREADY_LOADED);
+    if (!Loaded)
+    {
+        Status = STATUS_SUCCESS;
+    }
     if (!NT_SUCCESS(Status))
     {
         return Status;
     }
 
     Entry = ModuleObject;
+    ASSERT(Entry != NULL);
     ASSERT(Entry->DllBase == ImageBase);
-    ASSERT(MmIsSessionAddress(ImageBase));
+    ASSERT(!MmIsSessionAddress(ImageBase));
+    ASSERT(Entry->EntryPoint != NULL);
 
     /* A driver starts as a call from the kernel, though the session's process asked for it */
     CallerMode = Thread->PreviousMode;
@@ -430,7 +438,10 @@ ExpExtendServiceTable(
 
     if (!NT_SUCCESS(Status))
     {
-        MmUnloadSystemImage(ModuleObject);
+        if (Loaded)
+        {
+            MmUnloadSystemImage(ModuleObject);
+        }
         return Status;
     }
 
@@ -443,7 +454,10 @@ ExpExtendServiceTable(
     if (!NT_SUCCESS(Status))
     {
         IoUnloadSessionDriver(DriverObject);
-        MmUnloadSystemImage(ModuleObject);
+        if (Loaded)
+        {
+            MmUnloadSystemImage(ModuleObject);
+        }
     }
 
     return Status;

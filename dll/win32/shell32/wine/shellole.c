@@ -260,7 +260,7 @@ static HRESULT SH32_CoCreateInstance(LPCWSTR aclsid, const CLSID *clsid, IUnknow
     WCHAR key_name[MAX_PATH], class_id[60], dll_path[MAX_PATH];
     IClassFactory *factory = NULL;
     HKEY key = NULL;
-    DWORD size;
+    DWORD size, status;
     HRESULT hr;
 
     if (!obj) return E_POINTER;
@@ -293,10 +293,17 @@ static HRESULT SH32_CoCreateInstance(LPCWSTR aclsid, const CLSID *clsid, IUnknow
 
     SHStringFromGUIDW(requested_clsid, class_id, ARRAY_SIZE(class_id));
     swprintf(key_name, ARRAY_SIZE(key_name), L"CLSID\\%s\\InprocServer32", class_id);
-    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, key_name, 0, KEY_READ, &key)) return E_ACCESSDENIED;
+    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, key_name, 0, KEY_READ, &key))
+        return CoCreateInstance(requested_clsid, outer, context, riid, obj);
 
     size = sizeof(dll_path);
-    if ((context & CLSCTX_INPROC_SERVER) && !SHQueryValueExW(key, NULL, NULL, NULL, dll_path, &size) &&
+    status = SHQueryValueExW(key, NULL, NULL, NULL, dll_path, &size);
+    if ((context & CLSCTX_INPROC_SERVER) && status == ERROR_MORE_DATA)
+    {
+        RegCloseKey(key);
+        return HRESULT_FROM_WIN32(ERROR_MORE_DATA);
+    }
+    if ((context & CLSCTX_INPROC_SERVER) && !status &&
         !lstrcmpiW(PathFindFileNameW(dll_path), L"windows.storage.dll") &&
         SUCCEEDED(SH32_GetStorageClassObject(requested_clsid, &IID_IClassFactory, (void **)&factory)))
     {
@@ -312,17 +319,17 @@ static HRESULT SH32_CoCreateInstance(LPCWSTR aclsid, const CLSID *clsid, IUnknow
         typedef HRESULT (CALLBACK *get_class_object_func)(REFCLSID, REFIID, void **);
         get_class_object_func get_class_object;
 
-        size = sizeof(dll_path);
-        SHQueryValueExW(key, NULL, NULL, NULL, dll_path, &size);
-        if (!(module = LoadLibraryExW(dll_path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH)))
+        if (status) dll_path[0] = 0;
+        module = dll_path[0] ? LoadLibraryExW(dll_path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH) : NULL;
+        if (!module)
         {
-            hr = E_ACCESSDENIED;
+            hr = dll_path[0] ? HRESULT_FROM_WIN32(GetLastError()) : REGDB_E_CLASSNOTREG;
             goto done;
         }
         if (!(get_class_object = (get_class_object_func)GetProcAddress(module, "DllGetClassObject")))
         {
             FreeLibrary(module);
-            hr = E_ACCESSDENIED;
+            hr = CO_E_ERRORINDLL;
             goto done;
         }
         if (FAILED(hr = get_class_object(requested_clsid, &IID_IClassFactory, (void **)&factory))) goto done;

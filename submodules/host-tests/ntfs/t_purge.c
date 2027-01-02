@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/filesystems/ntfs_new/fileinfo.c"
+#include "drivers/filesystems/ntfs_new/filesizes.c"
 #include <hostrt.h>
 
 static FileContextBlock File;

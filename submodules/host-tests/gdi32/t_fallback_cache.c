@@ -30,7 +30,7 @@ static void ReleaseSRWLockShared(TEST_LOCK *Lock) { HOST_CHECK(Lock->Readers == 
 static void AcquireSRWLockExclusive(TEST_LOCK *Lock) { HOST_CHECK(!Lock->Readers && !Lock->Writers); Lock->Writers++; Locked++; }
 static void ReleaseSRWLockExclusive(TEST_LOCK *Lock) { HOST_CHECK(Lock->Writers == 1); Lock->Writers--; Locked--; }
 
-#include "subsystems/win/win32k/gdi/gdi32/wine/uniscribe/fallback_cache.c"
+#include "subsystems/win/win32k/gdi32full/uniscribe/fallback_cache.c"
 
 static const WCHAR Segoe[] = { 'S', 'e', 'g', 'o', 'e', 0 }, Arial[] = { 'A', 'r', 'i', 'a', 'l', 0 }, None[] = { 0 };
 

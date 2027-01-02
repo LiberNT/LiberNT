@@ -40,6 +40,63 @@ BridgeTrace(const std::string &Text)
     OutputDebugStringA(("lntweb: " + Text + "\n").c_str());
 }
 
+ULONG
+BridgeBase::ReleaseBridge(BridgeOwner *Owner)
+{
+    static SRWLOCK Lock = SRWLOCK_INIT;
+    static BridgeBase *Released[64];
+    static UINT Next;
+    LONG Refs = InterlockedDecrement(&m_BridgeRefs);
+    BridgeBase *Oldest;
+
+    if (Refs)
+        return Refs;
+    m_BridgeRefs = 0x8000;
+    AcquireSRWLockExclusive(&Lock);
+    Oldest = Released[Next];
+    Released[Next] = this;
+    Next = (Next + 1) % ARRAYSIZE(Released);
+    ReleaseSRWLockExclusive(&Lock);
+    delete Oldest;
+    Owner->BridgeRelease();
+    return 0;
+}
+
+IUnknown *
+NewBridge(const BridgeEntry *Entry, BridgeOwner *Owner)
+{
+    BridgeBase *Created = Entry->Create(Owner);
+
+    if (!Created)
+        return nullptr;
+    Owner->BridgeAddRef();
+    return Created->Unknown();
+}
+
+IUnknown *
+QueryBridge(REFIID Iid, BridgeOwner *Owner, const std::vector<std::string> &Allowed)
+{
+    const BridgeEntry *Entry = FindBridge(Iid);
+
+    if (!Entry || std::find(Allowed.begin(), Allowed.end(), Entry->Name) == Allowed.end())
+        return nullptr;
+    return NewBridge(Entry, Owner);
+}
+
+HRESULT
+NewBridgeInvoke(const BridgeEntry *Entry, BridgeOwner *Owner, DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
+                EXCEPINFO *Exception, UINT *ArgError, IServiceProvider *Caller)
+{
+    IUnknown *Typed = NewBridge(Entry, Owner);
+    HRESULT hr;
+
+    if (!Typed)
+        return E_OUTOFMEMORY;
+    hr = BridgeInvoke(Typed, *Entry->Iid, Id, Flags, Params, Result, Exception, ArgError, Caller);
+    Typed->Release();
+    return hr;
+}
+
 const BridgeEntry *
 FindBridge(REFIID Iid)
 {

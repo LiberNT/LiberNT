@@ -421,6 +421,7 @@ extern UCHAR KiTimeIncrementShiftCount;
 extern ULONG KiTimeLimitIsrMicroseconds;
 
 extern ULONG KiServiceLimit;
+extern KSERVICE_TABLE_DESCRIPTOR KeServiceDescriptorTableFilter[SSDT_MAX_ENTRIES];
 
 extern LIST_ENTRY KeBugcheckCallbackListHead, KeBugcheckReasonCallbackListHead;
 
@@ -458,7 +459,7 @@ extern ULONG KeTimeIncrement;
 
 extern ULONG KeTimeAdjustment;
 
-extern BOOLEAN KiTimeAdjustmentEnabled;
+extern BOOLEAN KiTimeAdjustmentDisabled;
 
 extern BOOLEAN KiRelaxedTiming;
 
@@ -1010,7 +1011,7 @@ VOID
 NTAPI
 KiQueryTimeAdjustment(
     _Out_ PULONG Adjustment,
-    _Out_ PBOOLEAN Enabled);
+    _Out_ PBOOLEAN Disabled);
 
 VOID
 NTAPI
@@ -1033,7 +1034,7 @@ VOID
 NTAPI
 KiSetTimeAdjustment(
     ULONG Adjustment,
-    BOOLEAN Enabled);
+    BOOLEAN Disabled);
 
 VOID
 NTAPI
@@ -1539,6 +1540,24 @@ NTAPI
 KiGetGuiServiceFailureStatus(
     _In_ ULONG ServiceNumber);
 
+VOID
+NTAPI
+KeCompactServiceTable(
+    _In_ PVOID ImageBase,
+    _Inout_updates_(Limit) PULONG Table,
+    _In_ ULONG Limit,
+    _In_reads_(Limit) const UCHAR *Arguments);
+
+VOID
+NTAPI
+KiRecordCompactServiceTable(
+    _In_ PVOID Table);
+
+BOOLEAN
+NTAPI
+KiIsCompactServiceTable(
+    _In_opt_ const VOID *Base);
+
 KHETERO_CPU_POLICY
 NTAPI
 KeQueryHeteroCpuPolicyThread(
@@ -1669,6 +1688,12 @@ NTAPI
 KeSetGroupAffinityThread(
     _Inout_ PKTHREAD Thread,
     _In_ USHORT Group,
+    _In_ KAFFINITY Affinity);
+
+BOOLEAN
+NTAPI
+KeSetLegacyAffinityThread(
+    _Inout_ PKTHREAD Thread,
     _In_ KAFFINITY Affinity);
 
 NTSTATUS

@@ -198,8 +198,8 @@ DwmSettingsApplyWindow(const DWM_SETTINGS *Settings, DWM_WIN *Window)
         Effects &= ~(DWM_EFFECT_BLUR | DWM_EFFECT_ACRYLIC | DWM_EFFECT_CONTENT_BLUR);
     }
     if (!(Effects & DWM_EFFECT_SHADOWS) ||
-        ((Effects & DWM_EFFECT_HIDE_REMOTE_DRAG_SHADOW) &&
-         (Window->LayerFlags & DWM_WINDOW_REMOTE_DRAG)))
+        (Settings->Remote && (Effects & DWM_EFFECT_HIDE_REMOTE_DRAG_SHADOW) &&
+         (Window->LayerFlags & DWM_WINDOW_MOUSE_DRAG)))
         Window->LayerFlags &= ~DWM_WINDOW_NC_SHADOW;
     if (Window->ContentBackdrop &&
         Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW)

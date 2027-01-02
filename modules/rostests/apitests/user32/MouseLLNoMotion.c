@@ -39,6 +39,23 @@ CountMouseMoves(HWND hWnd)
     return Moves;
 }
 
+/* The move a window gets when any program changes the windows on the screen comes from the system */
+static ULONG
+CountInputMoves(HWND hWnd)
+{
+    INPUT_MESSAGE_SOURCE Source;
+    MSG Msg;
+    ULONG Moves = 0;
+
+    while (PeekMessageW(&Msg, hWnd, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE))
+    {
+        ok(GetCurrentInputMessageSource(&Source), "GetCurrentInputMessageSource failed: %lu\n", GetLastError());
+        if (Msg.message == WM_MOUSEMOVE && Source.originId != IMO_SYSTEM)
+            Moves++;
+    }
+    return Moves;
+}
+
 static void
 SendMove(LONG dx, LONG dy, DWORD Flags)
 {
@@ -76,7 +93,7 @@ START_TEST(MouseLLNoMotion)
 {
     WNDCLASSW Class = { 0 };
     HHOOK Hook;
-    HWND hWnd;
+    HWND hWnd, Other;
     POINT Pos;
     MSG Msg;
 
@@ -104,10 +121,14 @@ START_TEST(MouseLLNoMotion)
 
     HookCount = 0;
     SendMove(0, 0, 0);
+    Other = CreateWindowExW(WS_EX_NOACTIVATE, Class.lpszClassName, L"", WS_POPUP | WS_VISIBLE,
+                            320, 320, 10, 10, NULL, NULL, Class.hInstance, NULL);
+    ok(Other != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
     ok_int(HookCount, 0);
     GetCursorPos(&Pos);
     ok(Pos.x == 100 && Pos.y == 100, "cursor at (%ld,%ld)\n", Pos.x, Pos.y);
-    ok_int(CountMouseMoves(hWnd), 0);
+    ok_int(CountInputMoves(hWnd), 0);
+    DestroyWindow(Other);
 
     ok(SetCursorPos(0, 100), "SetCursorPos failed: %lu\n", GetLastError());
     CountMouseMoves(hWnd);

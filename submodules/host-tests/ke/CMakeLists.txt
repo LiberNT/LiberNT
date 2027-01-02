@@ -22,6 +22,13 @@ host_c_test(NAME ke.thread_flags_alert SOURCE t_thread_flags_alert.c COMPONENT n
 host_c_test(NAME ke.thread_flags_preempt SOURCE t_thread_flags_preempt.c COMPONENT ntoskrnl)
 host_c_test(NAME io.error_log_references SOURCE t_error_log_references.c COMPONENT ntoskrnl)
 host_c_test(NAME io.hard_error_requester SOURCE t_hard_error_requester.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.service_tables SOURCE t_service_tables.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.compact_service_table SOURCE t_compact_service_table.c COMPONENT ntoskrnl)
+host_c_test(NAME io.load_driver_name SOURCE t_load_driver_name.c COMPONENT ntoskrnl)
+host_c_test(NAME ex.extend_service_table SOURCE t_extend_service_table.c COMPONENT ntoskrnl)
+host_c_test(NAME ps.win32_callouts SOURCE t_win32_callouts.c COMPONENT ntoskrnl)
+host_c_test(NAME ps.energy_components SOURCE t_energy_components.c COMPONENT ntoskrnl)
+host_c_test(NAME po.power_action_callout SOURCE t_power_action_callout.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_stack_drivers SOURCE t_pnp_stack_drivers.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.boot_dump_volume_lock SOURCE t_boot_dump_volume_lock.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.system_start_devices SOURCE t_system_start_devices.c COMPONENT ntoskrnl LIBS pthread)
@@ -38,8 +45,6 @@ endif()
 set(KE_ARM_HAL ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/armcommon)
 set(KE_ARM_HAL_INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/arm64 ${KE_ARM_HAL} ${KE_ARM_HAL}/include ${KE_ARM_HAL}/gic
     ${LIBERNT_HOST_SOURCE_ROOT}/hal/arch/common/include ${LIBERNT_BINARY_DIR}/hal/arch/common)
-host_c_test(NAME hal.acpi_ecam_offset SOURCE t_acpi_ecam_offset.c COMPONENT ntoskrnl ARCH arm64
-    INCLUDES ${KE_ARM_HAL_INCLUDES} DEFINES _NTHAL_ _NTHALDLL_)
 host_c_test(NAME ke.arm64_cpacr_fp_simd SOURCE t_arm64_cpacr_fp_simd.c COMPONENT ntoskrnl ARCH arm64
     INCLUDES ${KE_ARM_HAL_INCLUDES} DEFINES _NTHAL_ _NTHALDLL_)
 host_c_test(NAME io.pnp_boot_setting_allocation SOURCE t_pnp_boot_setting_allocation.c COMPONENT ntoskrnl
@@ -72,6 +77,7 @@ host_c_test(NAME mm.contiguous_irql SOURCE t_mm_contiguous_irql.c COMPONENT ntos
 host_c_test(NAME kd.live_dump_copy SOURCE t_live_dump_copy.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.crash_dump_transfers SOURCE t_crash_dump_transfers.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_cache_range_flush SOURCE t_amd64_cache_range_flush.c COMPONENT ntoskrnl ARCH amd64)
+host_c_test(NAME ke.amd64_syscall_params SOURCE t_amd64_syscall_params.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME kd.file_io_silent SOURCE t_kd_file_io_silent.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.workqueue_dynamic_exit SOURCE t_workqueue_dynamic_exit.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.time_zone_clock SOURCE t_ex_time_zone_clock.c COMPONENT ntoskrnl)
@@ -82,6 +88,9 @@ host_c_test(NAME io.object_flags SOURCE t_io_object_flags.c COMPONENT ntoskrnl)
 host_c_test(NAME mm.system_image_keeps_section SOURCE t_mm_system_image_section.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_targets SOURCE t_amd64_freeze_targets.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME ke.amd64_freeze_switch SOURCE t_amd64_freeze_switch.c COMPONENT ntoskrnl ARCH amd64)
+host_c_test(NAME mm.session_import_in_session SOURCE t_mm_session_import.c COMPONENT ntoskrnl)
+host_c_test(NAME mm.load_flags SOURCE t_mm_load_flags.c COMPONENT ntoskrnl)
+host_c_test(NAME mm.import_names SOURCE t_mm_import_names.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.switch_processor SOURCE t_kd_switch_processor.c COMPONENT ntoskrnl)
 
 host_c_test(NAME kd.switch_unavailable_arm SOURCE t_kd_switch_unavailable.c COMPONENT ntoskrnl ARCH arm
@@ -104,6 +113,30 @@ host_c_test(NAME ke.apc_delivery_order SOURCE t_apc_delivery_order.c COMPONENT n
 add_test(NAME ke.apc_delivery_order_control COMMAND ke_apc_delivery_order lose-interrupts)
 set_tests_properties(ke.apc_delivery_order_control PROPERTIES WILL_FAIL TRUE)
 
+# TODO: compile trapc.c and usercall.c themselves in this test
+function(ke_extract OUTPUT)
+    cmake_parse_arguments(E "" "SOURCE" "FUNCTIONS" ${ARGN})
+    add_custom_command(OUTPUT ${OUTPUT}
+        COMMAND ${CMAKE_COMMAND} "-DSOURCE=${E_SOURCE}" "-DOUTPUT=${OUTPUT}" "-DFUNCTIONS=${E_FUNCTIONS}"
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/extract.cmake
+        DEPENDS ${E_SOURCE} ${CMAKE_CURRENT_SOURCE_DIR}/extract.cmake
+        VERBATIM)
+endfunction()
+ke_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_service_leave.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include/internal/arm64/ke.h
+    FUNCTIONS KiLeaveServiceException)
+ke_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_service_exit.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm64/usercall.c
+    FUNCTIONS KiExceptionExit)
+ke_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_service_frame_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm64/trapc.c
+    FUNCTIONS KiArm64LinkServiceFrame? KiArm64HandleSystemService KiArm64DeliverServiceUserApc KiArm64UserServiceInstruction
+              KiArm64UserServiceDispatch KiArm64UserServiceComplete)
+add_executable(ke_arm64_service_frame t_arm64_service_frame.c
+    ${CMAKE_CURRENT_BINARY_DIR}/arm64_service_leave.h
+    ${CMAKE_CURRENT_BINARY_DIR}/arm64_service_exit.h
+    ${CMAKE_CURRENT_BINARY_DIR}/arm64_service_frame_code.h)
+target_compile_options(ke_arm64_service_frame PRIVATE -std=gnu11 -Wall)
+target_include_directories(ke_arm64_service_frame PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.arm64_service_frame COMMAND ke_arm64_service_frame ${LIBERNT_HOST_SOURCE_ROOT}/ntos/ke/arm64/trapvec.S)
+
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     find_program(KE_ARM64_CLANG NAMES clang)
     find_program(KE_ARM64_LD NAMES ld.lld)
@@ -116,6 +149,7 @@ host_c_test(NAME kd.dump_registry_type SOURCE t_registry_value_type.c COMPONENT 
 host_c_test(NAME ex.sysinfo_registry_type SOURCE t_registry_value_type.c COMPONENT ntoskrnl DEFINES CASE_SYSINFO)
 host_c_test(NAME io.interface_name SOURCE t_io_interface_name.c COMPONENT ntoskrnl)
 host_c_test(NAME ob.rollback_handle_count SOURCE t_ob_rollback_handle_count.c COMPONENT ntoskrnl)
+host_c_test(NAME ob.creator_access SOURCE t_ob_creator_access.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.shared_flag_words SOURCE t_shared_flag_words.c COMPONENT ntoskrnl)
 host_c_test(NAME dbgk.queue_message SOURCE t_dbgk_queue_message.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_attributes SOURCE t_se_token_attributes.c COMPONENT ntoskrnl)
@@ -129,10 +163,32 @@ host_c_test(NAME se.access_filter_lock SOURCE t_se_access_filter_lock.c COMPONEN
 host_c_test(NAME se.token_adjust_write SOURCE t_se_token_adjust_write.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_dynamic_part SOURCE t_se_token_dynamic_part.c COMPONENT ntoskrnl)
 host_c_test(NAME se.token_set_lock SOURCE t_se_token_set_lock.c COMPONENT ntoskrnl)
+host_c_test(NAME se.privilege_level SOURCE t_se_privilege_level.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+        ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
+host_c_test(NAME se.process_token SOURCE t_se_process_token.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables> -Wl,--gc-sections
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+        ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl
+    OPTIONS -ffunction-sections -fdata-sections)
+host_c_test(NAME ob.token_label SOURCE t_ob_token_label.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+        ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
+host_c_test(NAME se.creator_sacl SOURCE t_se_creator_sacl.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/acl.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sd.c
+        ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/accessmask.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
+host_c_test(NAME se.audit_client SOURCE t_se_audit_client.c COMPONENT ntoskrnl)
+host_c_test(NAME se.token_admin SOURCE t_se_token_admin.c COMPONENT ntoskrnl LIBS $<TARGET_OBJECTS:ke_rtl_tables>
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/sidhash.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
 host_c_test(NAME fsrtl.notify_name SOURCE t_fsrtl_notify_name.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.display_release SOURCE t_inbv_display_release.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.stop_screen SOURCE t_kd_stop_screen.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.unanswered_prompt SOURCE t_kd_unanswered_prompt.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.early_screen_rotation SOURCE t_early_screen_rotation.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.boot_screen_query SOURCE t_inbv_boot_screen_query.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.memory_display SOURCE t_inbv_memory_display.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.memory_display_once SOURCE t_inbv_memory_display_once.c COMPONENT ntoskrnl)
@@ -245,11 +301,6 @@ endif()
 set(KE_IOARCNAME ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/iomgr/ioarcname.c)
 host_c_test(NAME ke.arc_system_partition_wait SOURCE t_arc_system_partition_wait.c COMPONENT ntoskrnl)
 
-set(KE_ACPI_SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/acpi)
-host_c_test(NAME ke.acpi_pdo_power_state SOURCE t_acpi_pdo_power_state.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES
-    SOURCES ${KE_ACPI_SOURCE}/busmgr/bus.c ${KE_ACPI_SOURCE}/busmgr/power.c)
-host_c_test(NAME ke.acpi_power_resource_gpio SOURCE t_acpi_power_resource_gpio.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES
-    SOURCES ${KE_ACPI_SOURCE}/busmgr/bus.c)
 
 if(CMAKE_C_COMPILER_ID MATCHES "Clang")
     set(FrameLimit -Wframe-larger-than=640 -Werror=frame-larger-than)
@@ -264,3 +315,9 @@ host_c_test(NAME ke.cmbatt_trip_point SOURCE t_cmbatt_trip_point.c COMPONENT cmb
 host_c_test(NAME ke.stack_expansion_wait SOURCE t_stack_expansion_wait.c COMPONENT ntoskrnl TIMEOUT 60)
 
 host_c_test(NAME ex.user_locale SOURCE t_ex_user_locale.c COMPONENT ntoskrnl)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/short-fadt.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/hal/arch/common/acpi/tables.c
+    FUNCTIONS HalpAcpiSelectFadtPointer HalpAcpiGetTableFromBios)
+host_c_test(NAME hal.short_fadt SOURCE t_short_fadt.c COMPONENT lib_hal_smp INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+if(TARGET hal_short_fadt)
+    target_sources(hal_short_fadt PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/short-fadt.h)
+endif()

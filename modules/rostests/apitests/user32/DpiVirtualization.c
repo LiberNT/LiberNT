@@ -10,10 +10,14 @@
 typedef DPI_AWARENESS_CONTEXT (WINAPI *PSETTHREADDPIAWARENESSCONTEXT)(DPI_AWARENESS_CONTEXT);
 typedef UINT (WINAPI *PGETDPIFORSYSTEM)(VOID);
 typedef UINT (WINAPI *PGETDPIFORWINDOW)(HWND);
+typedef INT (WINAPI *PGETSYSTEMMETRICSFORDPI)(INT, UINT);
+typedef BOOL (WINAPI *PADJUSTWINDOWRECTEXFORDPI)(LPRECT, DWORD, BOOL, DWORD, UINT);
 
 static PSETTHREADDPIAWARENESSCONTEXT pSetThreadDpiAwarenessContext;
 static PGETDPIFORSYSTEM pGetDpiForSystem;
 static PGETDPIFORWINDOW pGetDpiForWindow;
+static PGETSYSTEMMETRICSFORDPI pGetSystemMetricsForDpi;
+static PADJUSTWINDOWRECTEXFORDPI pAdjustWindowRectExForDpi;
 static INT CreateCx = -1, SizeCx = -1, SizeCy = -1;
 
 static LRESULT CALLBACK
@@ -56,9 +60,33 @@ ok_scaled_(const char *file, int line, LONG Logical, LONG Physical, UINT Dpi, co
 }
 #define ok_scaled(Logical, Physical, Dpi, What) ok_scaled_(__FILE__, __LINE__, Logical, Physical, Dpi, What)
 
+/* Metrics that depend on the screen or on nothing at all are the same for every DPI, as the caller sees them */
+static void
+TestFixedMetrics(const char *Context)
+{
+    static const INT Fixed[] =
+    {
+        SM_CXSCREEN, SM_CYSCREEN, SM_CXFULLSCREEN, SM_CYFULLSCREEN, SM_CXMINIMIZED, SM_CYMINIMIZED, SM_CXMINSPACING,
+        SM_CYMINSPACING, SM_CXMAXTRACK, SM_CYMAXTRACK, SM_CXMAXIMIZED, SM_CYMAXIMIZED, SM_CXVIRTUALSCREEN,
+        SM_CYVIRTUALSCREEN,
+    };
+    static const UINT Dpis[] = { 96, 120, 144, 192, 288 };
+    UINT Index, i;
+
+    for (Index = 0; Index < _countof(Fixed); Index++)
+    {
+        for (i = 0; i < _countof(Dpis); i++)
+            ok(pGetSystemMetricsForDpi(Fixed[Index], Dpis[i]) == GetSystemMetrics(Fixed[Index]),
+               "%s: metric %d is %d, at %u DPI %d\n", Context, Fixed[Index], GetSystemMetrics(Fixed[Index]), Dpis[i],
+               pGetSystemMetricsForDpi(Fixed[Index], Dpis[i]));
+    }
+}
+
 static void
 TestMetrics(UINT Dpi)
 {
+    MINIMIZEDMETRICS Minimized = {sizeof(Minimized)}, AwareMinimized = {sizeof(AwareMinimized)};
+    INT MinimizedCx, AwareMinimizedCx;
     DPI_AWARENESS_CONTEXT Previous;
     NONCLIENTMETRICSW Unaware = {sizeof(Unaware)}, Aware = {sizeof(Aware)};
     HDC hDC;
@@ -77,12 +105,22 @@ TestMetrics(UINT Dpi)
     ok_int(ScreenCx, HorzRes);
     ok(SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Unaware), &Unaware, 0), "SPI_GETNONCLIENTMETRICS failed\n");
 
+    ok(SystemParametersInfoW(SPI_GETMINIMIZEDMETRICS, sizeof(Minimized), &Minimized, 0), "SPI_GETMINIMIZEDMETRICS failed\n");
+    MinimizedCx = GetSystemMetrics(SM_CXMINIMIZED);
+    TestFixedMetrics("unaware");
+
     Previous = pSetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+    ok(SystemParametersInfoW(SPI_GETMINIMIZEDMETRICS, sizeof(AwareMinimized), &AwareMinimized, 0),
+       "SPI_GETMINIMIZEDMETRICS failed\n");
+    AwareMinimizedCx = GetSystemMetrics(SM_CXMINIMIZED);
+    TestFixedMetrics("aware");
     AwareScreenCx = GetSystemMetrics(SM_CXSCREEN);
     ok(SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Aware), &Aware, 0), "SPI_GETNONCLIENTMETRICS failed\n");
     pSetThreadDpiAwarenessContext(Previous);
 
     ok_int(AwareScreenCx, DesktopHorzRes);
+    ok_int(MinimizedCx, AwareMinimizedCx);
+    ok_int(Minimized.iWidth, AwareMinimized.iWidth);
     ok_scaled(Unaware.iCaptionHeight, Aware.iCaptionHeight, Dpi, "iCaptionHeight");
     ok_scaled(Unaware.lfMessageFont.lfHeight, Aware.lfMessageFont.lfHeight, Dpi, "lfMessageFont.lfHeight");
 }
@@ -92,7 +130,8 @@ TestWindow(UINT Dpi)
 {
     DPI_AWARENESS_CONTEXT Previous;
     WNDCLASSW Class = {0};
-    RECT Window, Client, AwareWindow;
+    RECT Window, Client, AwareWindow, AwareClient, Adjusted;
+    HDC hDC;
     POINT Origin = {0, 0}, Mapped = {0, 0}, Cursor, AwareCursor;
     HWND hWnd;
 
@@ -133,11 +172,22 @@ TestWindow(UINT Dpi)
     ok(Client.right == SizeCx && Client.bottom == SizeCy, "Client %ldx%ld, WM_SIZE %dx%d\n",
        Client.right, Client.bottom, SizeCx, SizeCy);
 
+    SetRect(&Adjusted, 0, 0, Client.right, Client.bottom);
+    pAdjustWindowRectExForDpi(&Adjusted, WS_OVERLAPPEDWINDOW, FALSE, 0, USER_DEFAULT_SCREEN_DPI);
+    ok(Adjusted.right - Adjusted.left == 420 && Adjusted.bottom - Adjusted.top == 320,
+       "The frame of 96 DPI makes %ldx%ld of the client area\n", Adjusted.right - Adjusted.left,
+       Adjusted.bottom - Adjusted.top);
+    hDC = GetWindowDC(hWnd);
+    ok(GetDCOrgEx(hDC, &Mapped) && Mapped.x == Window.left && Mapped.y == Window.top,
+       "The window DC starts at %ld,%ld\n", Mapped.x, Mapped.y);
+    ReleaseDC(hWnd, hDC);
+
     SetCursorPos(Origin.x + 30, Origin.y + 40);
     GetCursorPos(&Cursor);
 
     Previous = pSetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     GetWindowRect(hWnd, &AwareWindow);
+    GetClientRect(hWnd, &AwareClient);
     GetCursorPos(&AwareCursor);
     pSetThreadDpiAwarenessContext(Previous);
 
@@ -145,6 +195,8 @@ TestWindow(UINT Dpi)
     ok_scaled(Window.top, AwareWindow.top, Dpi, "aware window top");
     ok_scaled(Window.right - Window.left, AwareWindow.right - AwareWindow.left, Dpi, "aware window width");
     ok_scaled(Window.bottom - Window.top, AwareWindow.bottom - AwareWindow.top, Dpi, "aware window height");
+    ok_scaled(Client.right, AwareClient.right, Dpi, "aware client width");
+    ok_scaled(Client.bottom, AwareClient.bottom, Dpi, "aware client height");
     ok(Cursor.x == Origin.x + 30 && Cursor.y == Origin.y + 40, "Cursor %ld,%ld\n", Cursor.x, Cursor.y);
     ok_scaled(Cursor.x, AwareCursor.x, Dpi, "aware cursor x");
     ok_scaled(Cursor.y, AwareCursor.y, Dpi, "aware cursor y");
@@ -161,7 +213,10 @@ START_TEST(DpiVirtualization)
     pSetThreadDpiAwarenessContext = (PSETTHREADDPIAWARENESSCONTEXT)GetProcAddress(User32, "SetThreadDpiAwarenessContext");
     pGetDpiForSystem = (PGETDPIFORSYSTEM)GetProcAddress(User32, "GetDpiForSystem");
     pGetDpiForWindow = (PGETDPIFORWINDOW)GetProcAddress(User32, "GetDpiForWindow");
-    if (!pSetThreadDpiAwarenessContext || !pGetDpiForSystem || !pGetDpiForWindow)
+    pGetSystemMetricsForDpi = (PGETSYSTEMMETRICSFORDPI)GetProcAddress(User32, "GetSystemMetricsForDpi");
+    pAdjustWindowRectExForDpi = (PADJUSTWINDOWRECTEXFORDPI)GetProcAddress(User32, "AdjustWindowRectExForDpi");
+    if (!pSetThreadDpiAwarenessContext || !pGetDpiForSystem || !pGetDpiForWindow || !pGetSystemMetricsForDpi ||
+        !pAdjustWindowRectExForDpi)
     {
         skip("DPI awareness APIs are not exported\n");
         return;
