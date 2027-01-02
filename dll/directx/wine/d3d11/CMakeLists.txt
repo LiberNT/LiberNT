@@ -30,6 +30,11 @@ add_dependencies(d3d11 d3d_idl_headers wineheaders)
 add_cd_file(TARGET d3d11 DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(d3d11)
 
+# Every call of a program that draws runs through this file
+if(NOT MSVC)
+    set_source_files_properties(native.cpp PROPERTIES COMPILE_OPTIONS -O2)
+endif()
+
 if(MSVC)
     remove_target_compile_option(d3d11 "/we4098")
     remove_target_compile_option(d3d11 "/we4133")

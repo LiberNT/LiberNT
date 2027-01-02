@@ -820,6 +820,8 @@ public:
     ID3D11DomainShader *domain_shader = NULL;
     ID3D11ComputeShader *compute_shader = NULL;
     ID3D11ShaderResourceView *shader_resources[6][128] = {};
+    /* No slot from here on has held a view */
+    UINT shader_resource_end[6] = {};
     ID3D11SamplerState *samplers[6][16] = {};
     ID3D11Buffer *constant_buffers[6][14] = {};
     UINT constant_first[6][14] = {}, constant_counts[6][14] = {};
@@ -1120,6 +1122,12 @@ public:
     {
         NativeDevice *owner = device;
         if (owner->retired_first) owner->ReclaimRetired();
+        for (LONG held = ReadNoFence(&private_references); held > 1;)
+        {
+            LONG seen = InterlockedCompareExchange(&private_references, held - 1, held);
+            if (seen == held) return;
+            held = seen;
+        }
         {
             /* A cache lookup must not resurrect a child whose final private
              * reference is already being destroyed. ChildRelease stays outside
@@ -1677,16 +1685,12 @@ struct NativeTextureInfo
 static NativeTextureInfo *GetNativeTexture(ID3D11Resource *resource, NativeDevice *device, NativeTextureInfo *info)
 {
     if (!resource) return NULL;
-    ID3D11Device *owner = NULL;
-    resource->GetDevice(&owner);
-    bool same = owner == static_cast<ID3D11Device *>(device);
-    if (owner) owner->Release();
-    if (!same) return NULL;
     D3D11_RESOURCE_DIMENSION dimension;
     resource->GetType(&dimension);
     if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE1D)
     {
         NativeTexture1D *texture = static_cast<NativeTexture1D *>(static_cast<ID3D11Texture1D *>(resource));
+        if (texture->device != device) return NULL;
         info->min_lod = &texture->min_lod;
         info->desc = {};
         info->desc.Width = texture->desc.Width;
@@ -1706,6 +1710,7 @@ static NativeTextureInfo *GetNativeTexture(ID3D11Resource *resource, NativeDevic
     else if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D)
     {
         NativeTexture2D *texture = static_cast<NativeTexture2D *>(static_cast<ID3D11Texture2D *>(resource));
+        if (texture->device != device) return NULL;
         info->min_lod = &texture->min_lod;
         info->desc = texture->desc;
         info->handle = texture->handle;
@@ -1717,6 +1722,7 @@ static NativeTextureInfo *GetNativeTexture(ID3D11Resource *resource, NativeDevic
     else if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D)
     {
         NativeTexture3D *texture = static_cast<NativeTexture3D *>(static_cast<ID3D11Texture3D *>(resource));
+        if (texture->device != device) return NULL;
         info->min_lod = &texture->min_lod;
         info->desc = {};
         info->desc.Width = texture->desc.Width;
@@ -2348,6 +2354,7 @@ static NativeViewRange NativeRange(ID3D11DepthStencilView *object)
 
 template<class A, class B> static bool NativeViewsOverlap(A *a, B *b)
 {
+    if (!a || !b) return false;
     NativeViewRange x = NativeRange(a), y = NativeRange(b);
     return x.resource && x.resource == y.resource && x.plane == y.plane
             && x.mip < y.mip + y.mips && y.mip < x.mip + x.mips
@@ -3664,11 +3671,8 @@ static NativeBuffer *GetNativeBuffer(ID3D11Resource *resource, NativeDevice *dev
     D3D11_RESOURCE_DIMENSION dimension;
     resource->GetType(&dimension);
     if (dimension != D3D11_RESOURCE_DIMENSION_BUFFER) return NULL;
-    ID3D11Device *owner = NULL;
-    resource->GetDevice(&owner);
-    bool same = owner == static_cast<ID3D11Device *>(device);
-    if (owner) owner->Release();
-    return same ? static_cast<NativeBuffer *>(static_cast<ID3D11Buffer *>(resource)) : NULL;
+    NativeBuffer *buffer = static_cast<NativeBuffer *>(static_cast<ID3D11Buffer *>(resource));
+    return buffer->device == device ? buffer : NULL;
 }
 
 static bool NativeBufferMapped(ID3D11Resource *resource, NativeDevice *device, bool *mapped)
@@ -4322,11 +4326,8 @@ static NativeTexture2D *NativeTexture(ID3D11Resource *resource, NativeDevice *de
     D3D11_RESOURCE_DIMENSION dimension;
     resource->GetType(&dimension);
     if (dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D) return NULL;
-    ID3D11Device *owner = NULL;
-    resource->GetDevice(&owner);
-    bool same = owner == static_cast<ID3D11Device *>(device);
-    if (owner) owner->Release();
-    return same ? static_cast<NativeTexture2D *>(static_cast<ID3D11Texture2D *>(resource)) : NULL;
+    NativeTexture2D *texture = static_cast<NativeTexture2D *>(static_cast<ID3D11Texture2D *>(resource));
+    return texture->device == device ? texture : NULL;
 }
 
 static void NativeWaitPendingRelease(NativeTexture2D *texture)
@@ -8176,8 +8177,10 @@ void NativeContext::SetShaderResources(UINT stage, UINT start, UINT count, ID3D1
         return;
     }
     NativeLock guard(device);
-    D3D10DDI_HSHADERRESOURCEVIEW handles[128] = {};
-    ID3D11ShaderResourceView *accepted[128] = {};
+    D3D10DDI_HSHADERRESOURCEVIEW handles[128];
+    ID3D11ShaderResourceView *accepted[128];
+    memset(handles, 0, count * sizeof(handles[0]));
+    memset(accepted, 0, count * sizeof(accepted[0]));
     const UINT compute_end = NativeSlotEnd(compute_uavs), pixel_end = NativeSlotEnd(pixel_uavs);
     for (UINT i = 0; i < count; ++i)
     {
@@ -8205,7 +8208,11 @@ void NativeContext::SetShaderResources(UINT stage, UINT start, UINT count, ID3D1
         if (Captured(values)) Record([=](NativeContext *context) { context->SetShaderResources(stage, start, count, values.Data()); });
     }
     if (!deferred) set(device->driver_device, start, count, handles);
-    for (UINT i = 0; i < count; ++i) ReplaceObject(shader_resources[stage][start + i], accepted[i]);
+    for (UINT i = 0; i < count; ++i)
+    {
+        if (accepted[i]) shader_resource_end[stage] = max(shader_resource_end[stage], start + i + 1);
+        ReplaceObject(shader_resources[stage][start + i], accepted[i]);
+    }
 }
 void STDMETHODCALLTYPE NativeContext::VSSetShaderResources(UINT start, UINT count, ID3D11ShaderResourceView *const *views) { if (StateCallIgnored()) return; SetShaderResources(0, start, count, views); }
 void STDMETHODCALLTYPE NativeContext::PSSetShaderResources(UINT start, UINT count, ID3D11ShaderResourceView *const *views) { if (StateCallIgnored()) return; SetShaderResources(1, start, count, views); }
@@ -12098,11 +12105,13 @@ void STDMETHODCALLTYPE NativeContext::IASetVertexBuffers(UINT start, UINT count,
     if (start > 32 || count > 32 - start || (buffers && count && (!strides || !offsets))
             || !device->functions.pfnIaSetVertexBuffers) return;
     NativeLock guard(device);
-    D3D10DDI_HRESOURCE handles[32] = {};
-    ID3D11Buffer *accepted[32] = {};
-    UINT new_strides[32] = {}, new_offsets[32] = {};
+    D3D10DDI_HRESOURCE handles[32];
+    ID3D11Buffer *accepted[32];
+    UINT new_strides[32], new_offsets[32];
     for (UINT i = 0; i < count; ++i)
     {
+        handles[i] = {};
+        accepted[i] = NULL;
         new_strides[i] = strides ? strides[i] : 0;
         new_offsets[i] = offsets ? offsets[i] : 0;
         if (!buffers || !buffers[i]) continue;

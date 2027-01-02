@@ -9,10 +9,11 @@
 template<class Interface, UINT Count> class NativeBindingSnapshot
 {
     Interface *objects[Count];
+    UINT used;
 public:
-    explicit NativeBindingSnapshot(Interface *const *slots)
+    explicit NativeBindingSnapshot(Interface *const *slots, UINT end = Count) : used(end)
     {
-        for (UINT i = 0; i < Count; ++i)
+        for (UINT i = 0; i < used; ++i)
         {
             objects[i] = slots[i];
             if (objects[i]) NativeBindingObject(objects[i])->Retain();
@@ -20,7 +21,7 @@ public:
     }
     ~NativeBindingSnapshot()
     {
-        for (UINT i = 0; i < Count; ++i) if (objects[i]) NativeBindingObject(objects[i])->Drop();
+        for (UINT i = 0; i < used; ++i) if (objects[i]) NativeBindingObject(objects[i])->Drop();
     }
 };
 
@@ -217,7 +218,7 @@ template<class View> static void NativeUnbindInputs(NativeContext *context, View
         }
     if (stream_changed) context->RefreshStreamOutput();
     for (UINT stage = 0; stage < 6; ++stage)
-        for (UINT slot = 0; slot < 128; ++slot)
+        for (UINT slot = 0; slot < context->shader_resource_end[stage]; ++slot)
             if (NativeViewsOverlap(view, context->shader_resources[stage][slot]))
             {
                 ID3D11ShaderResourceView *null_view = NULL;
@@ -309,8 +310,16 @@ void STDMETHODCALLTYPE NativeContext::OMSetRenderTargetsAndUnorderedAccessViews(
     if (!keep_uavs && (start > uav_slots || count > uav_slots - start)) return;
     if (!device->functions.pfnSetRenderTargets) return;
     NativeLock guard(device);
+    if (!deferred && !keep_targets && !count && depth == depth_view && min(target_count, start) == render_target_count
+            && !NativeSlotEnd(pixel_uavs) && !memcmp(render_targets, targets, render_target_count * sizeof(*targets))
+            && NativeSlotEnd(render_targets) <= render_target_count)
+    {
+        for (UINT i = 0; i < render_target_count; ++i)
+            if (targets[i]) NativeWaitPendingRelease(static_cast<NativeRenderTargetView *>(targets[i])->texture, device);
+        return;
+    }
     NativeBindingSnapshot<ID3D11RenderTargetView, 8> old_targets(render_targets);
-    NativeBindingSnapshot<ID3D11UnorderedAccessView, D3D11_1_UAV_SLOT_COUNT> old_pixel_uavs(pixel_uavs);
+    NativeBindingSnapshot<ID3D11UnorderedAccessView, D3D11_1_UAV_SLOT_COUNT> old_pixel_uavs(pixel_uavs, NativeSlotEnd(pixel_uavs));
     NativeBindingSnapshot<ID3D11DepthStencilView, 1> old_depth(&depth_view);
     ID3D11RenderTargetView *next_targets[8] = {};
     ID3D11UnorderedAccessView *next_uavs[D3D11_1_UAV_SLOT_COUNT] = {};
@@ -352,14 +361,16 @@ void STDMETHODCALLTYPE NativeContext::OMSetRenderTargetsAndUnorderedAccessViews(
         }
     }
     /* Retain all new objects before unbinding conflicting old references. */
-    NativeCommandArray<ID3D11RenderTargetView *> retained_targets(8, next_targets);
-    NativeCommandArray<ID3D11UnorderedAccessView *> retained_uavs(uav_slots, next_uavs);
-    NativeCommandRef<ID3D11DepthStencilView> retained_depth(depth);
-    if (!Captured(retained_targets) || !Captured(retained_uavs)) return;
+    NativeBindingSnapshot<ID3D11RenderTargetView, 8> held_targets(next_targets);
+    NativeBindingSnapshot<ID3D11UnorderedAccessView, D3D11_1_UAV_SLOT_COUNT> held_uavs(next_uavs, uav_end);
+    NativeBindingSnapshot<ID3D11DepthStencilView, 1> held_depth(&depth);
     if (deferred && !recording_disabled)
     {
+        NativeCommandArray<ID3D11RenderTargetView *> retained_targets(8, next_targets);
+        NativeCommandArray<ID3D11UnorderedAccessView *> retained_uavs(uav_slots, next_uavs);
+        NativeCommandRef<ID3D11DepthStencilView> retained_depth(depth);
         NativeCommandArray<UINT> copied(uav_slots, counts);
-        if (!Captured(copied)) return;
+        if (!Captured(retained_targets) || !Captured(retained_uavs) || !Captured(copied)) return;
         Record([=](NativeContext *context) {
             context->OMSetRenderTargetsAndUnorderedAccessViews(target_count, retained_targets.Data(), retained_depth.Get(),
                     target_count, uav_slots - target_count, retained_uavs.Data() + target_count, copied.Data() + target_count);
@@ -388,7 +399,7 @@ void STDMETHODCALLTYPE NativeContext::OMSetRenderTargetsAndUnorderedAccessViews(
     }
     if (depth_target)
         for (UINT stage = 0; stage < 6; ++stage)
-            for (UINT slot = 0; slot < 128; ++slot)
+            for (UINT slot = 0; slot < shader_resource_end[stage]; ++slot)
                 if (depth_target->ConflictsWith(static_cast<NativeShaderResourceView *>(shader_resources[stage][slot])))
                 {
                     ID3D11ShaderResourceView *empty = NULL;
