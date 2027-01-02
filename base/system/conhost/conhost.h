@@ -235,7 +235,8 @@ void vt_destroy( struct screen_buffer *screen_buffer );
 
 #define CELL_WIDE_FLAGS (COMMON_LVB_LEADING_BYTE | COMMON_LVB_TRAILING_BYTE)
 
-unsigned int console_char_width( unsigned int ch );
+unsigned int console_char_width( struct console *console, unsigned int ch );
+BOOL is_wide_in_window_font( struct console *console, WCHAR ch );
 #define PUT_CELLS_LEFT  1
 #define PUT_CELLS_RIGHT 2
 

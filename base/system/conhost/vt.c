@@ -313,7 +313,8 @@ static void vt_put( struct screen_buffer *screen_buffer, struct vt_state *vt, WC
     }
     if (IS_LOW_SURROGATE( ch ))
     {
-        if (high && console_char_width( 0x10000 + ((high - 0xd800) << 10) + (ch - 0xdc00) ) == 2)
+        if (high && console_char_width( screen_buffer->console,
+                                        0x10000 + ((high - 0xd800) << 10) + (ch - 0xdc00) ) == 2)
             vt_put_cells( screen_buffer, vt, high, ch, 2, rect );
         else
             vt_put_cells( screen_buffer, vt, 0xfffd, 0xfffd, 1, rect );
@@ -321,7 +322,7 @@ static void vt_put( struct screen_buffer *screen_buffer, struct vt_state *vt, WC
     }
     if (high) vt_put_cells( screen_buffer, vt, 0xfffd, 0xfffd, 1, rect );
     if (vt->pen.line_drawing && ch >= 0x60 && ch <= 0x7e) ch = line_drawing_map[ch - 0x60];
-    vt_put_cells( screen_buffer, vt, ch, ch, console_char_width( ch ), rect );
+    vt_put_cells( screen_buffer, vt, ch, ch, console_char_width( screen_buffer->console, ch ), rect );
 }
 
 static unsigned int vt_nearest_color( struct screen_buffer *screen_buffer, unsigned int r,

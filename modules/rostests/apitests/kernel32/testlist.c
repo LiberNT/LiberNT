@@ -112,6 +112,7 @@ extern void func_ConsoleCloseEvent(void);
 extern void func_ConsoleCommandHistory(void);
 extern void func_CompressedAllocation(void);
 extern void func_ConsoleCP(void);
+extern void func_ConsoleAmbiguousWidth(void);
 extern void func_ConsoleFontInfo(void);
 extern void func_ConsoleHostStart(void);
 extern void func_ConsoleInputSignal(void);
@@ -545,6 +546,7 @@ const struct test winetest_testlist[] =
     { "ConsoleCommandHistory",     func_ConsoleCommandHistory },
     { "CompressedAllocation",        func_CompressedAllocation },
     { "ConsoleCP",                   func_ConsoleCP },
+    { "ConsoleAmbiguousWidth",     func_ConsoleAmbiguousWidth },
     { "ConsoleFontInfo",           func_ConsoleFontInfo },
     { "ConsoleHostStart",          func_ConsoleHostStart },
     { "ConsoleInputSignal",          func_ConsoleInputSignal },

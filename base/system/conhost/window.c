@@ -60,6 +60,9 @@ struct console_window
     unsigned int      ui_charset;      /* default UI charset */
     WCHAR            *config_key;      /* config registry key name */
     LONG              ext_leading;     /* external leading for font */
+#ifdef __LIBERNT__
+    unsigned char    *char_widths;     /* known widths of ambiguous characters in the font */
+#endif
 
     BOOL              quick_edit;      /* whether mouse ops are sent to app or used for content selection */
     unsigned int      menu_mask;       /* MK_CONTROL MK_SHIFT mask to drive submenu opening */
@@ -920,6 +923,35 @@ static void fill_logfont( LOGFONTW *lf, const WCHAR *face_name, size_t face_name
     lf->lfFaceName[face_name_size / sizeof(WCHAR)] = 0;
 }
 
+#ifdef __LIBERNT__
+BOOL is_wide_in_window_font( struct console *console, WCHAR ch )
+{
+    enum { WIDTH_UNKNOWN, WIDTH_NARROW, WIDTH_WIDE };
+    struct console_window *window = console->window;
+    HGDIOBJ old_font;
+    BOOL wide = FALSE;
+    INT width;
+    HDC dc;
+
+    if (!console->win || !window || !window->font) return FALSE;
+    if (!window->char_widths && !(window->char_widths = calloc( 0x10000, 1 ))) return FALSE;
+    if (window->char_widths[ch] != WIDTH_UNKNOWN) return window->char_widths[ch] == WIDTH_WIDE;
+
+    if (!(dc = GetDC( console->win ))) return FALSE;
+    if ((old_font = SelectObject( dc, window->font )))
+    {
+        if (GetCharWidth32W( dc, ch, ch, &width ))
+        {
+            wide = width > console->active->font.width;
+            window->char_widths[ch] = wide ? WIDTH_WIDE : WIDTH_NARROW;
+        }
+        SelectObject( dc, old_font );
+    }
+    ReleaseDC( console->win, dc );
+    return wide;
+}
+#endif
+
 static BOOL set_console_font( struct console *console, const LOGFONTW *logfont )
 {
     struct font_info *font_info = &console->active->font;
@@ -974,6 +1006,10 @@ static BOOL set_console_font( struct console *console, const LOGFONTW *logfont )
 
     if (console->window->font) DeleteObject( console->window->font );
     console->window->font = font;
+#ifdef __LIBERNT__
+    free( console->window->char_widths );
+    console->window->char_widths = NULL;
+#endif
     console->window->ext_leading = tm.tmExternalLeading;
 
     if (console->window->bitmap)
