@@ -50,7 +50,10 @@ ICMPReply(PIP_INTERFACE Interface, PIP_PACKET Request, UCHAR Type, UCHAR Code)
 
     Neighbor = RouteGetRouteToDestination(&Request->SrcAddr);
     if (!Neighbor)
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
         return;
+    }
     ASSERT(Neighbor->Interface);
     ASSERT(Neighbor->Address.Type == IP_ADDRESS_V4);
     if (IsInterfaceAddress(Interface, &Request->DstAddr))
@@ -98,9 +101,14 @@ ICMPReceive(PIP_INTERFACE Interface, PIP_PACKET Packet)
     PICMP_HEADER Message = Packet->Data;
 
     ASSERT(Packet->Type == IP_ADDRESS_V4);
+    TCPIP_STATS_INC(IcmpSnmpStats.icmpInStats.dwMsgs);
     if (Packet->TotalSize < Packet->HeaderSize + sizeof(*Message) ||
         !IPv4CorrectChecksum(Message, Packet->TotalSize - Packet->HeaderSize))
+    {
+        TCPIP_STATS_INC(IcmpSnmpStats.icmpInStats.dwErrors);
         return;
+    }
+    TCPIP_STATS_INC(IcmpSnmpStats.icmpInStats.rgdwTypeCount[Message->Type]);
     RawIpReceive(Interface, Packet);
     switch (Message->Type)
     {

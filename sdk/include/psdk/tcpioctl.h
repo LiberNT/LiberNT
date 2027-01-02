@@ -191,4 +191,9 @@ typedef struct IPInterfaceInfo
     UCHAR iii_addr[1];
 } IPInterfaceInfo;
 
+/* LiberNT-private TOIID for the ICMP statistics. The public MIB stat ids
+ * are all 1 and the NL entities already carry the IP statistics there,
+ * so the ICMP statistics get their own private id. */
+#define ICMP_MIB_STATS_ID               0x111
+
 #endif/*_TCPIOCTL_H*/

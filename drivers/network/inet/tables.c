@@ -7,8 +7,7 @@
 
 #include "precomp.h"
 #include <nldef.h>
-typedef UCHAR BYTE;
-#include <ipmib.h>
+#include <info.h>
 #include <tcpip_undoc.h>
 #include "../tcpip/ip/lwip_glue/lwip_glue.h"
 #include "../tcpip/ip/stream/stream.h"
@@ -31,7 +30,27 @@ InfoTdiQueryGetIPSnmpInfo(TDIEntityID Id, PIP_INTERFACE Interface, PNDIS_BUFFER 
     if (!Data.ipsi_numaddr)
         Data.ipsi_numaddr = 1;
     Data.ipsi_numroutes = CountFIBs(Interface);
+    Data.ipsi_inreceives = IPSnmpStats.ipsi_inreceives;
+    Data.ipsi_inhdrerrors = IPSnmpStats.ipsi_inhdrerrors;
+    Data.ipsi_inaddrerrors = IPSnmpStats.ipsi_inaddrerrors;
+    Data.ipsi_forwdatagrams = IPSnmpStats.ipsi_forwdatagrams;
+    Data.ipsi_indiscards = IPSnmpStats.ipsi_indiscards;
+    Data.ipsi_outrequests = IPSnmpStats.ipsi_outrequests;
+    Data.ipsi_outnoroutes = IPSnmpStats.ipsi_outnoroutes;
+    Data.ipsi_outdiscards = IPSnmpStats.ipsi_outdiscards;
+    Data.ipsi_reasmreqds = IPSnmpStats.ipsi_reasmreqds;
+    Data.ipsi_reasmoks = IPSnmpStats.ipsi_reasmoks;
+    Data.ipsi_reasmfails = IPSnmpStats.ipsi_reasmfails;
+    Data.ipsi_fragoks = IPSnmpStats.ipsi_fragoks;
+    Data.ipsi_fragfails = IPSnmpStats.ipsi_fragfails;
+    Data.ipsi_fragcreates = IPSnmpStats.ipsi_fragcreates;
     return InfoCopyOut((PCHAR)&Data, sizeof(Data), Output, Length);
+}
+
+TDI_STATUS
+InfoTdiQueryGetIcmpStats(PNDIS_BUFFER Output, PUINT Length)
+{
+    return InfoCopyOut((PCHAR)&IcmpSnmpStats, sizeof(IcmpSnmpStats), Output, Length);
 }
 
 TDI_STATUS

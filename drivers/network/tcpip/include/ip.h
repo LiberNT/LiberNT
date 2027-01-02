@@ -96,6 +96,7 @@ typedef struct _IP_PACKET {
 } IP_PACKET, *PIP_PACKET;
 
 #define IP_PACKET_FLAG_RAW      0x01    /* Raw IP packet */
+#define IP_PACKET_FLAG_FORWARDED 0x02   /* Transit datagram */
 
 
 /* Packet context */

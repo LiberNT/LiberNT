@@ -422,7 +422,10 @@ static VOID SendError(PIP_INTERFACE Interface, PIP_PACKET IPPacket, PVOID Transp
 
     NCE = RouteGetRouteToDestination(&IPPacket->SrcAddr);
     if (!NCE)
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
         return;
+    }
 
     Message = ExAllocatePoolZero(NonPagedPool, DataSize, PMTU_TAG);
     if (!Message)

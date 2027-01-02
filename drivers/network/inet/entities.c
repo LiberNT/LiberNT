@@ -112,6 +112,8 @@ QueryLink(TDIObjectID *Id, PNDIS_BUFFER Output, PUINT Length, PVOID Context)
                 Status = InfoTdiQueryGetIPSnmpInfo(Entity, Interface, Output, Length);
             else if (Selector == IP_MIB_ARPTABLE_ENTRY_ID)
                 Status = InfoTdiQueryGetRouteTable(Interface, Output, Length);
+            else if (Selector == ICMP_MIB_STATS_ID)
+                Status = InfoTdiQueryGetIcmpStats(Output, Length);
             break;
         case AT_ENTITY:
             if (Selector == IP_MIB_ARPTABLE_ENTRY_ID)

@@ -101,9 +101,14 @@ Fragment(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor, UINT Mtu)
         Header->FlagsFragOfs = WH2N(Field);
         Status = Submit(Neighbor, Frame, Header, Size + Length, Packet);
         if (!NT_SUCCESS(Status))
+        {
+            TCPIP_STATS_INC(IPSnmpStats.ipsi_fragfails);
             return Status;
+        }
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_fragcreates);
         Offset += Length;
     }
+    TCPIP_STATS_INC(IPSnmpStats.ipsi_fragoks);
     return STATUS_SUCCESS;
 }
 
@@ -114,6 +119,7 @@ IPSendDatagramOnPath(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor, ULONGLON
     PIPv4_HEADER Header = Packet->Header;
     PCHAR Data;
     UINT Available, Mtu;
+    BOOLEAN Icmp = FALSE;
 
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     ASSERT(Neighbor && Neighbor->Interface);
@@ -128,6 +134,17 @@ IPSendDatagramOnPath(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor, ULONGLON
     if (Data != (PCHAR)Header || Available != Packet->TotalSize || !Packet->MappedHeader ||
         (Header->VerIHL >> 4) != 4 || (Header->VerIHL & 15) * 4 != Packet->HeaderSize)
         goto Done;
+    if (!(Packet->Flags & IP_PACKET_FLAG_FORWARDED) && Header->Protocol == IPPROTO_ICMP &&
+        !(WN2H(Header->FlagsFragOfs) & IPv4_FRAGOFS_MASK) && Packet->TotalSize > Packet->HeaderSize)
+    {
+        UCHAR Type = *((PUCHAR)Header + Packet->HeaderSize);
+
+        TCPIP_STATS_INC(IcmpSnmpStats.icmpOutStats.dwMsgs);
+        TCPIP_STATS_INC(IcmpSnmpStats.icmpOutStats.rgdwTypeCount[Type]);
+        Icmp = TRUE;
+    }
+    if (!(Packet->Flags & IP_PACKET_FLAG_FORWARDED))
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outrequests);
     Mtu = PmtuQuery(Neighbor, Header->DstAddr);
     *PathId = PathTouch(Neighbor->Interface, Header->SrcAddr, Header->DstAddr, Neighbor->Address.Address.IPv4Address);
     if (Packet->TotalSize > Mtu)
@@ -141,6 +158,12 @@ IPSendDatagramOnPath(PIP_PACKET Packet, PNEIGHBOR_CACHE_ENTRY Neighbor, ULONGLON
         Status = Submit(Neighbor, Frame, Header, Packet->TotalSize, Packet);
     }
 Done:
+    if (!NT_SUCCESS(Status))
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outdiscards);
+        if (Icmp)
+            TCPIP_STATS_INC(IcmpSnmpStats.icmpOutStats.dwErrors);
+    }
     Packet->Free(Packet);
     return Status;
 }

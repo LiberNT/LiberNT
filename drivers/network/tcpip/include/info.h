@@ -42,6 +42,18 @@ LibIP6FlushPaths(VOID);
 #include <tcpioctl.h>
 /* FIXME */
 #define DWORD ULONG
+#ifndef TCPIP_MIB_TYPES_GUARD
+#define TCPIP_MIB_TYPES_GUARD
+typedef UCHAR BYTE;
+#include <ipmib.h>
+#endif
+
+/* System-wide IPv4 counters, updated on the send and receive paths. */
+extern IPSNMPInfo IPSnmpStats;
+extern MIB_ICMP_EX IcmpSnmpStats;
+
+#define TCPIP_STATS_INC(Field) (void)InterlockedIncrement((PLONG)&(Field))
+
 #include <in6addr.h>
 #include <tcpmib.h>
 #include <udpmib.h>
@@ -160,6 +172,9 @@ TDI_STATUS InfoTdiQueryGetIPSnmpInfo( TDIEntityID ID,
 TDI_STATUS InfoTdiQueryGetRouteTable( PIP_INTERFACE IF,
                                       PNDIS_BUFFER Buffer,
                                       PUINT BufferSize );
+
+TDI_STATUS InfoTdiQueryGetIcmpStats( PNDIS_BUFFER Buffer,
+                                     PUINT BufferSize );
 
 TDI_STATUS InfoTdiQueryGetConnectionTcpTable( PADDRESS_FILE AddrFile,
                                               PNDIS_BUFFER Buffer,

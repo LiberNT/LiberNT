@@ -301,6 +301,7 @@ static NTSTATUS UDPSendToAddress(
         NCE = RouteGetMulticastRoute(&RemoteAddress, Selector);
         if (!NCE)
         {
+            TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
             UnlockObject(AddrFile);
             return STATUS_NETWORK_UNREACHABLE;
         }
@@ -325,6 +326,7 @@ static NTSTATUS UDPSendToAddress(
         NCE = RouteIPv4(&RemoteAddress, NULL, Flow);
         if (!NCE)
         {
+            TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
             UnlockObject(AddrFile);
             return STATUS_NETWORK_UNREACHABLE;
         }
@@ -342,6 +344,7 @@ static NTSTATUS UDPSendToAddress(
         NCE = RouteIPv4(&RemoteAddress, Interface->WeakHostSend || Interface == Loopback ? NULL : Interface, Flow);
         IPDereferenceInterface(Interface);
         if (!NCE) {
+            TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
             UnlockObject(AddrFile);
             return STATUS_NETWORK_UNREACHABLE;
         }

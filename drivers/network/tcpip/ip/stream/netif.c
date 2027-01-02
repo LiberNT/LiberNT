@@ -177,6 +177,7 @@ TCPSendDataCallback(struct netif *Netif, struct pbuf *Buffer, const ip4_addr_t *
     Neighbor = RouteTransportIPv4(&Packet.DstAddr, Header->SrcAddr, Header->Protocol, Ports[0], Ports[1]);
     if (!Neighbor)
     {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
         Error = ERR_RTE;
         goto Fail;
     }

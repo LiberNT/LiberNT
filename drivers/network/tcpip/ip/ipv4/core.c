@@ -6,6 +6,10 @@
  */
 
 #include "precomp.h"
+
+IPSNMPInfo IPSnmpStats;
+MIB_ICMP_EX IcmpSnmpStats;
+
 #include <icmp.h>
 #include <lwip/netif.h>
 
@@ -71,9 +75,19 @@ IPDispatchProtocol(PIP_INTERFACE Interface, PIP_PACKET Packet, UCHAR Protocol)
         return FALSE;
     NBResetNeighborTimeout(Interface, &Packet->SrcAddr);
     if (Handler)
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_indelivers);
         Handler(Interface, Packet);
-    else if (!RawIpReceive(Interface, Packet) && !IsInterfaceBroadcast(Interface, &Packet->DstAddr) &&
-             (DN2H(Packet->DstAddr.Address.IPv4Address) >> 28) < 14)
+        return TRUE;
+    }
+    if (RawIpReceive(Interface, Packet))
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_indelivers);
+        return TRUE;
+    }
+    TCPIP_STATS_INC(IPSnmpStats.ipsi_inunknownprotos);
+    if (!IsInterfaceBroadcast(Interface, &Packet->DstAddr) &&
+        (DN2H(Packet->DstAddr.Address.IPv4Address) >> 28) < 14)
         ICMPSendDestinationUnreachable(Interface, Packet, Packet->Data, ICMP_CODE_DU_PROTOCOL_UNREACH, 0);
     return TRUE;
 }

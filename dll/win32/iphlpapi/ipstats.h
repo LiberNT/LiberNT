@@ -39,7 +39,7 @@ DWORD getInterfaceStatsByIndex(DWORD index, PMIB_IFROW entry);
 /* Gets ICMP statistics into stats.  Returns ERROR_INVALID_PARAMETER if stats is
  * NULL, NO_ERROR otherwise.
  */
-DWORD getICMPStats(MIB_ICMP *stats);
+DWORD getICMPStats(MIB_ICMP_EX *stats);
 
 /* Gets IP statistics into stats.  Returns ERROR_INVALID_PARAMETER if stats is
  * NULL, NO_ERROR otherwise.

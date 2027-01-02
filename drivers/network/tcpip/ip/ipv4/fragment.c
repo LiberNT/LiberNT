@@ -131,6 +131,8 @@ Sweep(PIP_INTERFACE Interface, BOOLEAN Age)
             Next = Link->Flink;
             if ((Interface && Entry->Interface != Interface) || (Age && Entry->Deadline > Now))
                 continue;
+            if (Age)
+                TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmfails);
             RemoveEntryList(Link);
             InsertTailList(&Retired, Link);
         }
@@ -270,7 +272,10 @@ Ip4Reassemble(PIP_INTERFACE Interface, PIP_PACKET Packet)
     KIRQL Irql;
 
     if (!Length || (More && (Length & 7)) || Start + Length > 65535 - sizeof(IPv4_HEADER))
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmfails);
         return FALSE;
+    }
     TcpipAcquireSpinLock(&Bin->Lock, &Irql);
     if (!ReadBooleanAcquire(&Interface->Registered))
         goto Done;
@@ -320,5 +325,7 @@ Done:
             Complete = Assemble(Entry, Packet);
         Destroy(Entry);
     }
+    if (Complete)
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmoks);
     return Complete;
 }

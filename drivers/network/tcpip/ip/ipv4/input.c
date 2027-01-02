@@ -63,6 +63,7 @@ IPv4Forward(PIP_INTERFACE Interface, PIP_PACKET Packet)
     Neighbor = RouteForwardIPv4(&Packet->DstAddr, Interface, Flow);
     if (!Neighbor)
     {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
         if (CanReport)
             ICMPSendDestinationUnreachable(Interface, Packet, Packet->Data, ICMP_CODE_DU_NET_UNREACH, 0);
         return;
@@ -94,6 +95,8 @@ IPv4Forward(PIP_INTERFACE Interface, PIP_PACKET Packet)
     Copy.SrcAddr = Packet->SrcAddr;
     Copy.DstAddr = Packet->DstAddr;
     Copy.WfpTag = Packet->WfpTag;
+    Copy.Flags |= IP_PACKET_FLAG_FORWARDED;
+    TCPIP_STATS_INC(IPSnmpStats.ipsi_forwdatagrams);
     IPSendDatagram(&Copy, Neighbor);
 Done:
     NBDereferenceNeighbor(Neighbor);
@@ -113,6 +116,7 @@ ReceiveV4(PIP_INTERFACE Interface, PIP_PACKET Packet, UINT Available)
 
     if (Available < sizeof(*Header))
         return TRUE;
+    TCPIP_STATS_INC(IPSnmpStats.ipsi_inreceives);
     /* Ethernet does not guarantee natural alignment for IPv4. */
     RtlCopyMemory(Header, Packet->Header, sizeof(*Header));
     Flags = WN2H(Header->FlagsFragOfs);
@@ -123,13 +127,22 @@ ReceiveV4(PIP_INTERFACE Interface, PIP_PACKET Packet, UINT Available)
     Length = WN2H(Header->TotalLength);
     if (Size < sizeof(*Header) || Length < Size || Length > Available ||
         !IPv4CorrectChecksum(Packet->Header, Size))
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_inhdrerrors);
         return TRUE;
+    }
     if (Interface != Loopback && ((DN2H(Header->DstAddr) >> 24) == 127 || (DN2H(Header->SrcAddr) >> 24) == 127))
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_inaddrerrors);
         return TRUE;
+    }
     Fragment = !!(Flags & (IPv4_MF_MASK | IPv4_FRAGOFS_MASK));
     if (Fragment && ((Length == Size) || ((Flags & IPv4_MF_MASK) && ((Length - Size) & 7)) ||
                      ((Flags & IPv4_FRAGOFS_MASK) * 8 + Length > 65535)))
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_inhdrerrors);
         return TRUE;
+    }
     Packet->Type = IP_ADDRESS_V4;
     Packet->TotalSize = Length;
     Packet->Position = Packet->HeaderSize = Size;
@@ -147,10 +160,17 @@ ReceiveV4(PIP_INTERFACE Interface, PIP_PACKET Packet, UINT Available)
         }
         if (Fragment || Header->Protocol != IPPROTO_UDP || Length - Size < 8 ||
             Data[2] != 0 || Data[3] != IP_DHCP_CLIENT_PORT)
+        {
+            TCPIP_STATS_INC(IPSnmpStats.ipsi_inaddrerrors);
+            return TRUE;
+        }
+    }
+    if (Fragment)
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmreqds);
+        if (!Ip4Reassemble(Interface, Packet))
             return TRUE;
     }
-    if (Fragment && !Ip4Reassemble(Interface, Packet))
-        return TRUE;
     if (TransportValid(Packet, Header->Protocol))
         return IPDispatchProtocol(Interface, Packet, Header->Protocol);
     return TRUE;
@@ -200,7 +220,10 @@ IPReceive(PIP_INTERFACE Interface, PIP_PACKET Packet)
             goto Done;
         Data = ExAllocatePoolWithTag(NonPagedPool, Available, PACKET_BUFFER_TAG);
         if (!Data)
+        {
+            TCPIP_STATS_INC(IPSnmpStats.ipsi_indiscards);
             goto Done;
+        }
         Packet->MappedHeader = FALSE;
         Packet->Header = Data;
         if (CopyPacketToBuffer(Data, Packet->NdisPacket, Packet->Position, Available) != Available)

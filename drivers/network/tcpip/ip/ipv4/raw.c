@@ -169,6 +169,7 @@ RawIPSendDatagram(PADDRESS_FILE File, PTDI_CONNECTION_INFORMATION Info, PCHAR Da
     Hop = SelectRoute(File, &Local, &Remote);
     if (!Hop)
     {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
         Status = File->UnicastInterface ? STATUS_INVALID_ADDRESS : STATUS_NETWORK_UNREACHABLE;
         UnlockObject(File);
         return Status;
