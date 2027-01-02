@@ -690,6 +690,28 @@ KiEnterDispatcher(VOID)
 
 FORCEINLINE
 VOID
+KiEnterDispatcherForWait(
+    _Inout_ PKTHREAD Thread)
+{
+    KIRQL OldIrql;
+
+    ASSERT(Thread == KeGetCurrentThread());
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    OldIrql = KiEnterDispatcher();
+    if (Thread->WaitNext)
+    {
+        ASSERT(Thread->WaitIrql <= DISPATCH_LEVEL);
+        KiClearThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
+    }
+    else
+    {
+        Thread->WaitIrql = OldIrql;
+    }
+}
+
+FORCEINLINE
+VOID
 KiInsertDeferredReadyList(IN PKTHREAD Thread)
 {
     PKPRCB Prcb = KeGetCurrentPrcb();

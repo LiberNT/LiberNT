@@ -15,9 +15,9 @@
 /* PRIVATE FUNCTIONS **********************************************************/
 
 /*
- * Ends a signalling operation. With Wait the dispatcher is kept, raised, for
- * the wait the caller is about to make: that is what lets a driver signal one
- * object and wait on another without anything running in between.
+ * Ends a signalling operation. With Wait the caller stays at DISPATCH_LEVEL
+ * until the wait it is about to make: that is what lets a driver signal one
+ * object and wait on another without another thread running here in between.
  */
 FORCEINLINE
 VOID
@@ -27,6 +27,7 @@ KiCompleteSignalling(
 {
     PKTHREAD Thread;
 
+    ASSERT(OldIrql <= DISPATCH_LEVEL);
     if (!Wait)
     {
         KiExitDispatcher(OldIrql);
@@ -36,6 +37,7 @@ KiCompleteSignalling(
     Thread = KeGetCurrentThread();
     KiSetThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
     Thread->WaitIrql = OldIrql;
+    KeLowerIrql(DISPATCH_LEVEL);
 }
 
 /*
