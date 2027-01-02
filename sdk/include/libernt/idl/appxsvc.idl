@@ -26,10 +26,39 @@ interface IAppxDeployment
 
     LONG
     __stdcall
+    AppxRpcAdd(
+        [in] handle_t Binding,
+        [in, ref, string] const WCHAR *PackagePath,
+        [in] DWORD Options,
+        [out, ref] LONG *Detail,
+        [out, ref, string] WCHAR **Text);
+
+    LONG
+    __stdcall
     AppxRpcRemove(
         [in] handle_t Binding,
         [in, ref, string] const WCHAR *FullName,
         [in] DWORD Options,
         [out, ref] LONG *Detail,
         [out, ref, string] WCHAR **Text);
+
+    LONG
+    __stdcall
+    AppxRpcLaunch(
+        [in] handle_t Binding,
+        [in, ref, string] const WCHAR *ApplicationUserModelId,
+        [in, unique, string] const WCHAR *Arguments,
+        [in, ref, string] const WCHAR *Directory,
+        [out, ref] DWORD *ProcessId);
+
+    /* The handle is one of the calling process, whose creation time tells it from a later process with the same ID */
+    LONG
+    __stdcall
+    AppxRpcOpenToken(
+        [in] handle_t Binding,
+        [in, ref, string] const WCHAR *Family,
+        [in, ref, string] const WCHAR *ApplicationUserModelId,
+        [in, ref, string] const WCHAR *Program,
+        [in] hyper ProcessCreated,
+        [out, ref] DWORD *Token);
 }

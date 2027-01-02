@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A deployment stopped or refused at any registry write leaves each user one working version of a package
+ * PURPOSE:     A deployment stopped or refused at any write leaves each user one working version of a package and no other files
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -44,11 +44,13 @@ typedef enum _STOP_KIND
     StopErrorsFromNow
 } STOP_KIND;
 
-static KEY Keys[32], Saved[32];
+static KEY Keys[64], Saved[64];
 static ULONGLONG Clock;
 static STOP_KIND StopKind;
 static unsigned Checks, Failures, Writes, StopWrite, RecoveryWrite, OpenKeys;
 static const char *Case = "";
+static BOOL Signed, Held;
+static BYTE BlockMapHash[APPX_BLOCK_MAP_HASH_SIZE] = { 1, 2, 3 };
 static jmp_buf Stopped;
 
 HANDLE WINAPI GetProcessHeap(VOID) { return (HANDLE)1; }
@@ -145,9 +147,20 @@ static KEY *AddKey(PCWSTR Path)
     return &Keys[i];
 }
 
+static PCWSTR PathOf(HKEY Root, PCWSTR Path)
+{
+    static WCHAR Full[256];
+
+    if (Root == HKEY_LOCAL_MACHINE)
+        return Path;
+    if (_snwprintf(Full, ARRAYSIZE(Full), L"%s\\%s", ((KEY *)Root)->Path, Path) >= (int)ARRAYSIZE(Full) - 1)
+        abort();
+    return Full;
+}
+
 LSTATUS WINAPI RegOpenKeyExW(HKEY Root, LPCWSTR Path, DWORD Options, REGSAM Access, PHKEY Result)
 {
-    KEY *Key = FindKey(Path);
+    KEY *Key = FindKey(PathOf(Root, Path));
 
     if (!Key)
         return ERROR_FILE_NOT_FOUND;
@@ -159,6 +172,7 @@ LSTATUS WINAPI RegOpenKeyExW(HKEY Root, LPCWSTR Path, DWORD Options, REGSAM Acce
 LSTATUS WINAPI RegCreateKeyExW(HKEY Root, LPCWSTR Path, DWORD Reserved, LPWSTR Class, DWORD Options, REGSAM Access,
                                const LPSECURITY_ATTRIBUTES Attributes, PHKEY Result, LPDWORD Disposition)
 {
+    Path = PathOf(Root, Path);
     if (!FindKey(Path) && !BeforeWrite())
         return ERROR_DISK_FULL;
     OpenKeys++;
@@ -259,30 +273,95 @@ LSTATUS WINAPI RegEnumKeyExW(HKEY Key, DWORD Index, LPWSTR Name, LPDWORD Length,
 
 LSTATUS WINAPI RegDeleteKeyExW(HKEY Parent, LPCWSTR Name, REGSAM Access, DWORD Reserved)
 {
-    WCHAR Path[256];
-    KEY *Key;
+    KEY *Key = FindKey(PathOf(Parent, Name));
 
-    _snwprintf(Path, ARRAYSIZE(Path), L"%s\\%s", ((KEY *)Parent)->Path, Name);
-    Key = FindKey(Path);
     if (!Key)
         return ERROR_FILE_NOT_FOUND;
+    if (Child(Key, 0))
+        return ERROR_ACCESS_DENIED;
     if (!BeforeWrite())
         return ERROR_DISK_FULL;
     Key->Used = FALSE;
-    Touch((KEY *)Parent);
+    Touch(ParentOf(Key));
+    return ERROR_SUCCESS;
+}
+
+/* The folders of the packages are kept as keys too */
+static KEY *FindFiles(PCWSTR FullName)
+{
+    WCHAR Path[256];
+
+    _snwprintf(Path, ARRAYSIZE(Path), L"Files\\%s", FullName);
+    return FindKey(Path);
+}
+
+LONG AppxStageRemove(PCWSTR FullName)
+{
+    KEY *Files = FindFiles(FullName);
+
+    CHECK(AppxIndexReadState(APPX_INDEX_PACKAGES, NULL, FullName) != APPX_STATE_READY);
+    if (Files && (Held || !BeforeWrite()))
+        return ERROR_SHARING_VIOLATION;
+    if (Files)
+        Files->Used = FALSE;
+    return ERROR_SUCCESS;
+}
+
+BOOL AppxStageExists(PCWSTR FullName) { return FindFiles(FullName) != NULL; }
+
+LONG AppxStageCommit(PCWSTR Folder, PCWSTR FullName)
+{
+    WCHAR Path[256];
+
+    CHECK(!wcscmp(Folder, L"staged"));
+    CHECK(AppxIndexReadState(APPX_INDEX_PACKAGES, NULL, FullName) == APPX_STATE_PENDING && !FindFiles(FullName));
+    if (!BeforeWrite())
+        return ERROR_DISK_FULL;
+    _snwprintf(Path, ARRAYSIZE(Path), L"Files\\%s", FullName);
+    AddKey(Path);
     return ERROR_SUCCESS;
 }
 
 static LONG Deploy(PCWSTR Sid, PCWSTR FullName, PCWSTR OldFullName)
 {
+    static APPX_APPLICATION Applications[] = { { L"App", L"a.exe", L"First" }, { L"Second.App", L"b\\b.exe", L"Second" } };
     static APPX_MANIFEST Manifest;
     APPX_INDEX_ENTRY Entry = { FullName, FullName, &Manifest };
 
+    if (Signed)
+    {
+        Entry.BlockMapHash = BlockMapHash;
+        Entry.StagedFolder = L"staged";
+    }
     wcscpy(Manifest.Publisher, L"CN=Test");
     wcscpy(Manifest.DisplayName, FullName);
     wcscpy(Manifest.PublisherDisplayName, L"Test");
     wcscpy(Manifest.Logo, L"logo.png");
+    Manifest.ApplicationCount = ARRAYSIZE(Applications);
+    Manifest.Applications = Applications;
     return AppxIndexUpdate(Sid, &Entry, OldFullName, 42);
+}
+
+static void CheckApplication(PCWSTR FullName, PCWSTR Id, PCWSTR Value, PCWSTR Expected)
+{
+    PWSTR Text;
+
+    CHECK(AppxIndexReadApplication(FullName, Id, Value, &Text) == ERROR_SUCCESS);
+    CHECK(Text && !wcscmp(Text, Expected));
+    AppxIndexFree(Text);
+}
+
+static void CheckApplications(PCWSTR FullName)
+{
+    PWSTR Text;
+
+    CheckApplication(FullName, L"App", APPX_VALUE_EXECUTABLE, L"a.exe");
+    CheckApplication(FullName, L"App", APPX_VALUE_ENTRY_POINT, L"First");
+    CheckApplication(FullName, L"Second.App", APPX_VALUE_EXECUTABLE, L"b\\b.exe");
+    CheckApplication(FullName, L"second.app", APPX_VALUE_ENTRY_POINT, L"Second");
+    CHECK(AppxIndexReadApplication(FullName, L"Third", APPX_VALUE_EXECUTABLE, &Text) == ERROR_FILE_NOT_FOUND && !Text);
+    CHECK(AppxIndexReadApplication(FullName, L"", APPX_VALUE_EXECUTABLE, &Text) == ERROR_FILE_NOT_FOUND && !Text);
+    CHECK(AppxIndexReadApplication(FullName, L"..\\App", APPX_VALUE_EXECUTABLE, &Text) == ERROR_FILE_NOT_FOUND && !Text);
 }
 
 /* Which of the two versions the user sees: 0 none, 1 the old one, 2 the new one, -1 anything else */
@@ -310,6 +389,7 @@ static int Visible(PCWSTR Sid)
         CHECK(AppxIndexReadInstallTime(Sid, Names->Names[i], &Time) == ERROR_SUCCESS && Time == 42);
         CHECK(AppxIndexSameManifest(Names->Names[i], Hash));
         CHECK(AppxIndexHasUser(Sid, Names->Names[i]));
+        CheckApplications(Names->Names[i]);
         if (!wcscmp(Names->Names[i], OTHER))
             continue;
         Result = Result ? -1 : !wcscmp(Names->Names[i], OLD) ? 1 : !wcscmp(Names->Names[i], NEW) ? 2 : -1;
@@ -339,7 +419,7 @@ static void Reset(BOOL Installed, BOOL SecondUser)
     if (Installed)
         CHECK(Deploy(USER_A, OLD, NULL) == ERROR_SUCCESS);
     if (SecondUser)
-        CHECK(AppxIndexRegister(USER_B, OLD, 42) == ERROR_SUCCESS);
+        CHECK((Installed ? AppxIndexRegister(USER_B, OLD, 42) : Deploy(USER_B, OLD, NULL)) == ERROR_SUCCESS);
     CHECK(Visible(USER_A) == Installed);
     OpenKeys = 0;
 }
@@ -361,6 +441,8 @@ static void CheckReady(PCWSTR FullName)
         AppxIndexFree(Text);
     }
     CHECK(AppxIndexSameManifest(FullName, Hash));
+    CheckApplications(FullName);
+    CHECK((FindFiles(FullName) != NULL) == Signed);
 }
 
 /* Recovery changes nothing a reader sees and leaves no entry a reader does not see */
@@ -371,6 +453,7 @@ static void CheckRecovered(int Seen, BOOL SecondUser)
     CHECK(AppxIndexHasUser(USER_A, OTHER));
     CHECK(Entries(APPX_INDEX_USERS L"\\" USER_A) == 1 + (Seen != 0));
     CHECK(Entries(APPX_INDEX_PACKAGES) == 1 + (Seen != 0) + (SecondUser && Seen != 1));
+    CHECK(Entries(L"Files") == (Signed ? Entries(APPX_INDEX_PACKAGES) : 0));
 }
 
 static void Recover(int Seen, BOOL SecondUser)
@@ -399,6 +482,7 @@ static void Recover(int Seen, BOOL SecondUser)
 }
 
 typedef LONG OPERATION(VOID);
+static LONG InstallOld(VOID) { return Deploy(USER_A, OLD, NULL); }
 static LONG Install(VOID) { return Deploy(USER_A, NEW, NULL); }
 static LONG Update(VOID) { return Deploy(USER_A, NEW, OLD); }
 static LONG Remove(VOID) { return AppxIndexUnregister(USER_A, OLD); }
@@ -459,15 +543,69 @@ static void TestOperation(const char *Name, OPERATION *Operation, int Before, in
     StopWrite = 0;
 }
 
+/* A folder that cannot be removed serves the same package again, but only when its installation had ended */
+static void TestHeldFolder(void)
+{
+    static unsigned Write;
+    static BOOL Finished;
+    static unsigned Partial;
+    BOOL Left;
+
+    Case = "folder held open";
+    Reset(TRUE, FALSE);
+    Held = TRUE;
+    CHECK(Remove() == ERROR_SHARING_VIOLATION && Visible(USER_A) == 0);
+    CHECK(AppxIndexRecover() == ERROR_SUCCESS && Visible(USER_A) == 0 && FindFiles(OLD));
+    CHECK(Deploy(USER_B, OLD, NULL) == ERROR_SUCCESS && Visible(USER_B) == 1);
+    CheckReady(OLD);
+    CHECK(AppxIndexUnregister(USER_B, OLD) == ERROR_SHARING_VIOLATION);
+    BlockMapHash[0] ^= 1;
+    CHECK(Deploy(USER_A, OLD, NULL) == ERROR_SHARING_VIOLATION && Visible(USER_A) == 0);
+    Held = FALSE;
+    CHECK(Deploy(USER_A, OLD, NULL) == ERROR_SUCCESS && Visible(USER_A) == 1);
+    BlockMapHash[0] ^= 1;
+
+    for (Write = 1, Finished = FALSE; !Finished; Write++)
+    {
+        Reset(FALSE, FALSE);
+        Writes = 0;
+        StopWrite = Write;
+        StopKind = StopProcess;
+        if (!setjmp(Stopped))
+        {
+            InstallOld();
+            Finished = Writes < Write;
+        }
+        StopKind = StopNever;
+        Left = AppxIndexReadState(APPX_INDEX_PACKAGES, NULL, OLD) == APPX_STATE_PENDING && FindFiles(OLD);
+        Held = TRUE;
+        if (Left)
+        {
+            Partial++;
+            CHECK(InstallOld() == ERROR_SHARING_VIOLATION && Visible(USER_A) == 0);
+        }
+        Held = FALSE;
+    }
+    CHECK(Partial);
+    StopWrite = 0;
+}
+
 int main(void)
 {
     CHECK(AppxNameVersion(OLD) == 0x0001000000000000ULL && AppxNameVersion(NEW) == 0x0001000A00000000ULL);
     CHECK(AppxNameSameSlot(OLD, NEW) && !AppxNameSameSlot(OLD, OTHER));
-    TestOperation("install", Install, 0, 2, FALSE);
-    TestOperation("update", Update, 1, 2, FALSE);
-    TestOperation("remove", Remove, 1, 0, FALSE);
-    TestOperation("update, second user", Update, 1, 2, TRUE);
-    TestOperation("remove, second user", Remove, 1, 0, TRUE);
+    for (Signed = FALSE; Signed <= TRUE; Signed++)
+    {
+        TestOperation(Signed ? "install, signed" : "install", Install, 0, 2, FALSE);
+        TestOperation(Signed ? "update, signed" : "update", Update, 1, 2, FALSE);
+        TestOperation(Signed ? "remove, signed" : "remove", Remove, 1, 0, FALSE);
+        TestOperation(Signed ? "update, second user, signed" : "update, second user", Update, 1, 2, TRUE);
+        TestOperation(Signed ? "remove, second user, signed" : "remove, second user", Remove, 1, 0, TRUE);
+    }
+    /* Only the files of a signed package are shared by users */
+    Signed = TRUE;
+    TestOperation("install what the second user has", InstallOld, 0, 1, TRUE);
+    TestHeldFolder();
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
 }

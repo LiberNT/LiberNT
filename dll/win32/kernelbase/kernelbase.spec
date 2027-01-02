@@ -398,7 +398,7 @@
 @ stdcall -thunk GetCurrentDirectoryA(long ptr) kernel32.GetCurrentDirectoryA
 @ stdcall -thunk GetCurrentDirectoryW(long ptr) kernel32.GetCurrentDirectoryW
 @ stdcall GetCurrentPackageFamilyName(ptr ptr)
-@ stdcall -thunk -version=0x602+ GetCurrentPackageFullName(ptr ptr) kernel32.GetCurrentPackageFullName
+@ stdcall GetCurrentPackageFullName(ptr ptr)
 @ stdcall GetCurrentPackageId(ptr ptr)
 @ stdcall GetCurrentPackageInfo(long ptr ptr ptr)
 @ stdcall GetCurrentPackagePath(ptr ptr)

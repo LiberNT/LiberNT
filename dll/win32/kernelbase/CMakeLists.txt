@@ -25,7 +25,6 @@ add_library(kernelbase MODULE
     ConsoleLegacy.c
     CpuSets.c
     DllMain.c
-    AppModelToken.c
     FileApis.c
     FileInformation.c
     IntegratedDisplay.c
@@ -33,6 +32,7 @@ add_library(kernelbase MODULE
     NlsScripts.c
     OfferMemory.c
     PackageFamily.c
+    PackageIdentity.c
     PackageIndex.c
     PackageInfo.c
     PackageNames.c

@@ -59,6 +59,7 @@ HRESULT vector_inspectable_create( const struct vector_iids *iids, IVector_IInsp
 
 enum deployment_action
 {
+    DEPLOYMENT_ADD,
     DEPLOYMENT_REGISTER,
     DEPLOYMENT_REMOVE,
 };

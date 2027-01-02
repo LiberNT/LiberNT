@@ -69,20 +69,6 @@ SetWaitableTimerEx(
     return SetWaitableTimer(hTimer, lpDueTime, lPeriod, pfnCompletionRoutine, lpArgToCompletionRoutine, WakeContext != NULL);
 }
 
-LONG
-WINAPI
-GetCurrentPackageFullName(
-    _Inout_ UINT32 *packageFullNameLength,
-    _Out_writes_opt_(*packageFullNameLength) PWSTR packageFullName)
-{
-    UNREFERENCED_PARAMETER(packageFullName);
-
-    if (!packageFullNameLength)
-        return ERROR_INVALID_PARAMETER;
-
-    return APPMODEL_ERROR_NO_PACKAGE;
-}
-
 HRESULT
 WINAPI
 CopyFile2(

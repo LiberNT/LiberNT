@@ -684,6 +684,7 @@ BOOL COpenWithList::LoadAppList(HKEY hKey)
     return TRUE;
 }
 
+/* TODO: programs with a DelegateExecute instead of a command, such as those of packages */
 VOID COpenWithList::LoadFromProgIdKey(HKEY hKey, LPCWSTR pwszExt, LPCWSTR pwszProgId)
 {
     WCHAR wszCmd[MAX_PATH], wszPath[MAX_PATH];

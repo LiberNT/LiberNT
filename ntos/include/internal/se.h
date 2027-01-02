@@ -797,6 +797,11 @@ BOOLEAN
 SepAnswersToAllPackages(
     _In_ PTOKEN Token);
 
+VOID
+SepApplyDesktopAppPolicy(
+    _Inout_ PTOKEN Token,
+    _In_ ULONG Policy);
+
 NTSTATUS
 SepInheritSecurityAttributes(
     _Inout_ PTOKEN Token);
@@ -827,6 +832,11 @@ SepSetLinkedToken(
     _In_ PTOKEN Token,
     _In_ HANDLE LinkedToken,
     _In_ KPROCESSOR_MODE PreviousMode);
+
+BOOLEAN
+SepSecurityAttributesMatch(
+    _In_ PTOKEN First,
+    _In_ PTOKEN Second);
 
 NTSTATUS
 SepSetSecurityAttributes(

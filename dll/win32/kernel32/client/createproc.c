@@ -32,6 +32,7 @@ typedef struct _BASEP_PROGRAM
     SECTION_IMAGE_INFORMATION Image;
     HANDLE Token;
     HANDLE Job;
+    HANDLE AliasToken;
     BOOLEAN CodeChecked;
     BOOLEAN Shell;
     BOOLEAN ImageKeyMissing;
@@ -207,6 +208,32 @@ BasepForgetProgram(
     RtlFreeHeap(RtlGetProcessHeap(), 0, Program->Path);
     Program->Path = NULL;
     Program->Application = NULL;
+    /* What runs instead of the program of a package does not get the identity of the package */
+    if (Program->AliasToken)
+        NtClose(Program->AliasToken);
+    Program->AliasToken = NULL;
+}
+
+/* Goes on to the program behind an execution alias, which keeps the command line of the alias */
+static
+BOOLEAN
+BasepFollowAlias(
+    _Inout_ PBASEP_PROGRAM Program,
+    _In_opt_ HANDLE UserToken)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Token;
+    PWSTR Path;
+
+    if (Program->AliasToken)
+        return FALSE;
+    InitializeObjectAttributes(&Attributes, &Program->NtName, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(BasepOpenAlias(&Attributes, UserToken, &Path, &Token)))
+        return FALSE;
+    BasepForgetProgram(Program);
+    Program->Path = Path;
+    Program->AliasToken = Token;
+    return TRUE;
 }
 
 /* A batch file is run by the command processor, found like any other program */
@@ -487,6 +514,11 @@ BasepOpenProcessProgram(
             return FALSE;
         }
         Status = BasepOpenProgram(&Program->NtName, &Program->File, &Section);
+        if (Status == STATUS_IO_REPARSE_TAG_NOT_HANDLED && BasepFollowAlias(Program, UserToken))
+        {
+            Replaced = TRUE;
+            continue;
+        }
         if (!Program->File)
         {
             BaseSetLastNTError(Status);
@@ -494,7 +526,7 @@ BasepOpenProcessProgram(
         }
         if (Status == STATUS_INVALID_IMAGE_NOT_MZ && !Program->Shell && BasepIsBatchFile(&Program->NtName))
         {
-            if (!BasepCheckCode(Program, UserToken) || !BasepRunBatchFile(Program))
+            if (!BasepCheckCode(Program, Program->AliasToken ? Program->AliasToken : UserToken) || !BasepRunBatchFile(Program))
                 return FALSE;
             Replaced = TRUE;
             continue;
@@ -516,7 +548,7 @@ BasepOpenProcessProgram(
             return FALSE;
     } while (Replaced);
 
-    return BasepCheckCode(Program, UserToken);
+    return BasepCheckCode(Program, Program->AliasToken ? Program->AliasToken : UserToken);
 }
 
 /* The path of the program for its parameters. A plain path on a drive only loses the blanks at its end */
@@ -705,7 +737,7 @@ BasepChooseConsole(
 typedef struct _BASEP_ATTRIBUTE_BUILDER
 {
     SIZE_T TotalLength;
-    PS_ATTRIBUTE Attributes[16];
+    PS_ATTRIBUTE Attributes[17];
     ULONG Count;
 } BASEP_ATTRIBUTE_BUILDER, *PBASEP_ATTRIBUTE_BUILDER;
 
@@ -836,7 +868,7 @@ BasepStartProgram(
     HANDLE Process = NULL, Thread = NULL, Token = Program->Token ? Program->Token : UserToken, LowBox = NULL;
     HANDLE Console;
     PVOID LargePagePrivilege = NULL, PriorityPrivilege = NULL;
-    ULONG Privilege = SE_LOCK_MEMORY_PRIVILEGE, ProcessFlags = 0, IsolationCount = 0;
+    ULONG Privilege = SE_LOCK_MEMORY_PRIVILEGE, ProcessFlags = 0, IsolationCount = 0, DesktopAppPolicy;
     BOOLEAN DuplicateHandles;
     CLIENT_ID ClientId = { 0 };
     UCHAR Priority;
@@ -897,6 +929,10 @@ BasepStartProgram(
         BasepAddAttribute(&List, PS_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, sizeof(ULONG),
                           (ULONG_PTR)&Create->AllPackagesPolicy);
     }
+    DesktopAppPolicy = BasepGetDesktopAppPolicy(Token, Create->ParentProcess ? Create->ParentProcess : NtCurrentProcess(),
+                                                Parameters->ImagePathName.Buffer, Create->DesktopAppPolicy);
+    if (DesktopAppPolicy)
+        BasepAddAttribute(&List, PS_ATTRIBUTE_DESKTOP_APP_POLICY, sizeof(DesktopAppPolicy), (ULONG_PTR)&DesktopAppPolicy);
     if (Create->HasComponentFilter)
     {
         BasepAddAttribute(&List, PS_ATTRIBUTE_COMPONENT_FILTER, sizeof(Create->ComponentFilter),
@@ -1154,8 +1190,12 @@ CreateProcessInternalW(
         goto Cleanup;
     }
 
-    Result = BasepStartProgram(&Program, &Create, Parameters, hUserToken, lpProcessAttributes, lpThreadAttributes,
-                               bInheritHandles, dwCreationFlags, lpStartupInfo, ShimData, ShimDataSize, lpProcessInformation);
+    /* BasepGetDesktopAppPolicy looks for the package of the user of the thread, who can be another than that of the token */
+    if (Program.AliasToken)
+        Create.DesktopAppPolicy |= PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_OVERRIDE;
+    Result = BasepStartProgram(&Program, &Create, Parameters, Program.AliasToken ? Program.AliasToken : hUserToken,
+                               lpProcessAttributes, lpThreadAttributes, bInheritHandles, dwCreationFlags, lpStartupInfo,
+                               ShimData, ShimDataSize, lpProcessInformation);
     if (Result && hUserToken && hNewToken)
     {
         *hNewToken = Program.Token;

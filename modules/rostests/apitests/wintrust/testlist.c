@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AppxSip(void);
 extern void func_Asn1Codecs(void);
 extern void func_BerForms(void);
 extern void func_CatalogFromHash(void);
@@ -22,6 +23,7 @@ extern void func_TrustedRoot(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AppxSip", func_AppxSip },
     { "Asn1Codecs", func_Asn1Codecs },
     { "BerForms", func_BerForms },
     { "CatalogFromHash", func_CatalogFromHash },

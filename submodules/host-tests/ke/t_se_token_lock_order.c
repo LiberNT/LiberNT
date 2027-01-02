@@ -51,6 +51,12 @@ ULONG NTAPI SepGetTokenIntegrityRid(PACCESS_TOKEN Token)
     return SECURITY_MANDATORY_MEDIUM_RID;
 }
 
+BOOLEAN SepSecurityAttributesMatch(PTOKEN First, PTOKEN Second)
+{
+    HOST_CHECK_MSG(HeldCount == 2, "the attributes are compared with %u locks held", HeldCount);
+    return TRUE;
+}
+
 static VOID Check(PCSTR What, PTOKEN Low, PTOKEN High)
 {
     HOST_CHECK(HeldCount == 0);

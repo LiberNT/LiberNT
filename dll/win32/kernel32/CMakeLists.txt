@@ -38,6 +38,8 @@ set(KERNEL32_API_SOURCE
     client/GetOverlappedResultEx.c
     client/GetProcessGroupAffinity.c
     client/onetime.c
+    client/AppAlias.c
+    client/PackagePolicy.c
     client/Packages.c
     client/PrefetchVirtualMemory.c
     client/ProcessInformation.c

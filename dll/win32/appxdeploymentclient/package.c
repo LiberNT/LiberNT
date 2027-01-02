@@ -140,6 +140,26 @@ static HRESULT has_dependencies( IIterable_Uri *dependencies, boolean *value )
     return hr;
 }
 
+static HRESULT deploy_from_uri( enum deployment_action action, IUriRuntimeClass *uri, IIterable_Uri *dependencies, DeploymentOptions options,
+                                IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
+{
+    boolean needs_packages;
+    WCHAR *path;
+    HRESULT hr;
+
+    if (!operation) return E_POINTER;
+    if (FAILED(hr = has_dependencies( dependencies, &needs_packages ))) return hr;
+    /* TODO: dependency packages; none can be installed yet */
+    if (needs_packages)
+        return deployment_operation_create_failed( HRESULT_FROM_WIN32( ERROR_INSTALL_FAILED ),
+                                                   HRESULT_FROM_WIN32( ERROR_NOT_SUPPORTED ), operation );
+    if (FAILED(hr = get_uri_path( uri, &path )))
+        return deployment_operation_create_failed( HRESULT_FROM_WIN32( ERROR_INSTALL_OPEN_PACKAGE_FAILED ), hr, operation );
+    hr = deployment_operation_start( action, path, options, operation );
+    free( path );
+    return hr;
+}
+
 static HRESULT remove_package( HSTRING name, RemovalOptions options,
                                IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
 {
@@ -151,10 +171,10 @@ static HRESULT remove_package( HSTRING name, RemovalOptions options,
 static HRESULT WINAPI package_manager_AddPackageAsync( IPackageManager *iface, IUriRuntimeClass *uri,
     IIterable_Uri *dependencies, DeploymentOptions options, IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
 {
-    FIXME( "iface %p, uri %p, dependencies %p, options %d, operation %p stub!\n", iface, uri, dependencies, options, operation );
+    TRACE( "iface %p, uri %p, dependencies %p, options %d, operation %p.\n", iface, uri, dependencies, options, operation );
 
     if (!uri || (options & DeploymentOptions_DevelopmentMode)) return E_INVALIDARG;
-    return E_NOTIMPL;
+    return deploy_from_uri( DEPLOYMENT_ADD, uri, dependencies, options, operation );
 }
 
 static HRESULT WINAPI package_manager_UpdatePackageAsync( IPackageManager *iface, IUriRuntimeClass *uri, IIterable_Uri *dependencies,
@@ -181,24 +201,10 @@ static HRESULT WINAPI package_manager_StagePackageAsync( IPackageManager *iface,
 static HRESULT WINAPI package_manager_RegisterPackageAsync( IPackageManager *iface, IUriRuntimeClass *uri, IIterable_Uri *dependencies,
     DeploymentOptions options, IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
 {
-    boolean needs_packages;
-    WCHAR *path;
-    HRESULT hr;
-
     TRACE( "iface %p, uri %p, dependencies %p, options %d, operation %p.\n", iface, uri, dependencies, options, operation );
 
     if (!uri) return E_INVALIDARG;
-    if (!operation) return E_POINTER;
-    if (FAILED(hr = has_dependencies( dependencies, &needs_packages ))) return hr;
-    /* TODO: dependency packages; none can be installed yet */
-    if (needs_packages)
-        return deployment_operation_create_failed( HRESULT_FROM_WIN32( ERROR_INSTALL_FAILED ),
-                                                   HRESULT_FROM_WIN32( ERROR_NOT_SUPPORTED ), operation );
-    if (FAILED(hr = get_uri_path( uri, &path )))
-        return deployment_operation_create_failed( HRESULT_FROM_WIN32( ERROR_INSTALL_OPEN_PACKAGE_FAILED ), hr, operation );
-    hr = deployment_operation_start( DEPLOYMENT_REGISTER, path, options, operation );
-    free( path );
-    return hr;
+    return deploy_from_uri( DEPLOYMENT_REGISTER, uri, dependencies, options, operation );
 }
 
 static HRESULT WINAPI package_manager_FindPackages( IPackageManager *iface, IIterable_Package **packages )

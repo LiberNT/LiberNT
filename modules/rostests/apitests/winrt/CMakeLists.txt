@@ -1,4 +1,7 @@
 
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
+add_rpc_files(client ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/appxsvc.idl)
+
 list(APPEND SOURCE
     AnalyticsInfo.c
     AppInstallManager.c
@@ -25,6 +28,7 @@ list(APPEND SOURCE
     PowerManager.c
     RoRegistration.c
     shortcut.c
+    SignedPackage.c
     StringList.c
     ToastHistory.c
     ToastNotification.c
@@ -33,10 +37,10 @@ list(APPEND SOURCE
     XmlDocument.c
     testlist.c)
 
-add_executable(winrt_apitest ${SOURCE})
-target_link_libraries(winrt_apitest uuid mfuuid)
+add_executable(winrt_apitest ${SOURCE} ${CMAKE_CURRENT_BINARY_DIR}/appxsvc_c.c)
+target_link_libraries(winrt_apitest ${PSEH_LIB} uuid mfuuid)
 set_module_type(winrt_apitest win32cui)
-add_importlibs(winrt_apitest wintypes combase netapi32 ole32 shell32 advapi32 user32 gdi32 ws2_32 msvcrt kernel32)
+add_importlibs(winrt_apitest wintypes combase netapi32 ole32 shell32 crypt32 rpcrt4 advapi32 user32 gdi32 ws2_32 msvcrt kernel32 ntdll)
 add_delay_importlibs(winrt_apitest mfplat)
 add_dependencies(winrt_apitest psdk)
 add_rostests_file(TARGET winrt_apitest)

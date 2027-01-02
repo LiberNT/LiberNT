@@ -34,6 +34,7 @@ typedef struct _BASEP_CREATE_ATTRIBUTES
     BOOLEAN HasChildPolicy;
     ULONG AllPackagesPolicy;
     BOOLEAN HasAllPackagesPolicy;
+    ULONG DesktopAppPolicy;
     PS_PROTECTION Protection;
     BOOLEAN HasProtection;
     COMPONENT_FILTER ComponentFilter;
@@ -109,6 +110,21 @@ BasepIsWideMachine(
 BOOLEAN
 BasepIsSupportedMachine(
     _In_ USHORT Machine);
+
+/* Finds the program behind an execution alias. Token has the identity of its package */
+NTSTATUS
+BasepOpenAlias(
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ HANDLE UserToken,
+    _Outptr_ PWSTR *Program,
+    _Out_ PHANDLE Token);
+
+ULONG
+BasepGetDesktopAppPolicy(
+    _In_opt_ HANDLE Token,
+    _In_ HANDLE ParentProcess,
+    _In_ PCWSTR ImagePath,
+    _In_ ULONG Policy);
 
 UCHAR
 BasepTakePriorityClass(

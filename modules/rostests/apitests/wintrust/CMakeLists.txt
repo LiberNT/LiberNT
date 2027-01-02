@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    AppxSip.c
     Asn1Codecs.c
     BerForms.c
     CatalogFromHash.c

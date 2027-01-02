@@ -524,6 +524,96 @@ static BOOL GetUserChoiceProgId(PCWSTR szKey, PWSTR szProgId, DWORD cchProgId)
     return TRUE;
 }
 
+static BOOL HasProgram(PCWSTR szProgId)
+{
+    WCHAR verb[MAX_PATH], command[MAX_PATH + 20];
+    BOOL found;
+    HKEY hKey;
+
+    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, szProgId, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+        return FALSE;
+    found = HCR_GetDefaultVerbW(hKey, NULL, verb, _countof(verb)) &&
+            SUCCEEDED(StringCchPrintfW(command, _countof(command), L"shell\\%s\\command", verb)) &&
+            (RegGetValueW(hKey, command, NULL, RRF_RT_REG_SZ, NULL, NULL, NULL) == ERROR_SUCCESS ||
+             RegGetValueW(hKey, command, L"DelegateExecute", RRF_RT_REG_SZ, NULL, NULL, NULL) == ERROR_SUCCESS);
+    RegCloseKey(hKey);
+    return found;
+}
+
+/* TODO: Windows 11 asks the user when another program is added to a file type */
+static BOOL GetOnlyOfferedProgId(PCWSTR szExtension, PWSTR szProgId, DWORD cchProgId)
+{
+    WCHAR key[MAX_PATH], name[MAX_PATH];
+    DWORD index, size, count = 0;
+    LONG err;
+    HKEY hKey;
+
+    if (FAILED(StringCchPrintfW(key, _countof(key), L"%s\\OpenWithProgids", szExtension)) ||
+        RegOpenKeyExW(HKEY_CLASSES_ROOT, key, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+        return FALSE;
+    if (HasProgram(szExtension) ||
+        (GetRegString(HKEY_CLASSES_ROOT, szExtension, NULL, name, _countof(name)) == ERROR_SUCCESS && HasProgram(name)))
+    {
+        RegCloseKey(hKey);
+        return FALSE;
+    }
+    for (index = 0; count < 2; index++)
+    {
+        size = _countof(name);
+        err = RegEnumValueW(hKey, index, name, &size, NULL, NULL, NULL, NULL);
+        if (err == ERROR_MORE_DATA)
+            continue;
+        if (err != ERROR_SUCCESS)
+            break;
+        if (!name[0] || !HasProgram(name))
+            continue;
+        if (++count == 1 && FAILED(StringCchCopyW(szProgId, cchProgId, name)))
+            break;
+    }
+    RegCloseKey(hKey);
+    return count == 1 && err == ERROR_NO_MORE_ITEMS;
+}
+
+/* TODO: Windows 11 asks the user when there are several, and prefers the only one to the class */
+static BOOL GetOnlyRegisteredProgId(PCWSTR szScheme, PWSTR szProgId, DWORD cchProgId)
+{
+    static const HKEY roots[] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+    WCHAR name[MAX_PATH], path[512], progid[MAX_PATH];
+    DWORD root, index, size;
+    BOOL found = FALSE;
+    LONG err;
+    HKEY hKey;
+
+    if (HasProgram(szScheme))
+        return FALSE;
+    for (root = 0; root < _countof(roots); root++)
+    {
+        if (RegOpenKeyExW(roots[root], L"Software\\RegisteredApplications", 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+            continue;
+        for (index = 0;; index++)
+        {
+            size = _countof(name);
+            err = RegEnumValueW(hKey, index, name, &size, NULL, NULL, NULL, NULL);
+            if (err == ERROR_MORE_DATA)
+                continue;
+            if (err != ERROR_SUCCESS)
+                break;
+            if (GetRegString(hKey, NULL, name, path, _countof(path)) != ERROR_SUCCESS ||
+                FAILED(StringCchCatW(path, _countof(path), L"\\URLAssociations")) ||
+                GetRegString(roots[root], path, szScheme, progid, _countof(progid)) != ERROR_SUCCESS || !HasProgram(progid))
+                continue;
+            if ((found && lstrcmpiW(progid, szProgId)) || FAILED(StringCchCopyW(szProgId, cchProgId, progid)))
+            {
+                RegCloseKey(hKey);
+                return FALSE;
+            }
+            found = TRUE;
+        }
+        RegCloseKey(hKey);
+    }
+    return found;
+}
+
 BOOL HCR_GetUserChoiceProgIdW(PCWSTR szExtension, PWSTR szProgId, DWORD cchProgId)
 {
     WCHAR key[MAX_PATH];
@@ -533,7 +623,7 @@ BOOL HCR_GetUserChoiceProgIdW(PCWSTR szExtension, PWSTR szProgId, DWORD cchProgI
                                 L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\%s\\UserChoice",
                                 szExtension)))
         return FALSE;
-    return GetUserChoiceProgId(key, szProgId, cchProgId);
+    return GetUserChoiceProgId(key, szProgId, cchProgId) || GetOnlyOfferedProgId(szExtension, szProgId, cchProgId);
 }
 
 BOOL HCR_GetUrlUserChoiceProgIdW(PCWSTR szScheme, PWSTR szProgId, DWORD cchProgId)
@@ -545,7 +635,7 @@ BOOL HCR_GetUrlUserChoiceProgIdW(PCWSTR szScheme, PWSTR szProgId, DWORD cchProgI
                                 L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\%s\\UserChoice",
                                 szScheme)))
         return FALSE;
-    return GetUserChoiceProgId(key, szProgId, cchProgId);
+    return GetUserChoiceProgId(key, szProgId, cchProgId) || GetOnlyRegisteredProgId(szScheme, szProgId, cchProgId);
 }
 
 HRESULT HCR_GetProgIdKeyOfExtension(PCWSTR szExtension, PHKEY phKey, BOOL AllowFallback)

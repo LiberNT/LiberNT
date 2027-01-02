@@ -155,6 +155,12 @@ BasepCaptureCreateAttribute(
             Create->HasAllPackagesPolicy = TRUE;
             return STATUS_SUCCESS;
 
+        case PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY:
+            if (Size != sizeof(DWORD))
+                return STATUS_INVALID_PARAMETER;
+            Create->DesktopAppPolicy = *(PDWORD)Value;
+            return STATUS_SUCCESS;
+
         case PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES:
             if (Size != sizeof(SECURITY_CAPABILITIES))
                 return STATUS_INVALID_PARAMETER;

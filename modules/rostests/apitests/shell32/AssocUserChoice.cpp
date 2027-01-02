@@ -459,6 +459,94 @@ static void test_shortcut_choice(void)
     cleanup_shortcut_fixture(&fixture);
 }
 
+#define ONLY_EXT L".lntonlyprogram"
+#define ONLY_KEY L"Software\\Classes\\" ONLY_EXT
+#define ONLY_PROTOCOL L"lntonlyprogram"
+#define ONLY_CAPABILITIES L"Software\\LiberNT.UserChoiceTest"
+
+static void check_command(PCWSTR name, ASSOCF flags, PCWSTR expected, int line)
+{
+    WCHAR command[MAX_PATH * 2] = {};
+    DWORD size = _countof(command);
+    HRESULT hr = AssocQueryStringW(flags, ASSOCSTR_COMMAND, name, L"open", command, &size);
+
+    trace("%ls: 0x%lx '%ls'\n", name, hr, command);
+    if (expected)
+        ok_(__FILE__, line)(hr == S_OK && wcsstr(command, expected), "%ls: 0x%lx '%ls', expected %ls\n", name, hr, command, expected);
+    else
+        ok_(__FILE__, line)(!wcsstr(command, ExeA) && !wcsstr(command, ExeB), "%ls: '%ls'\n", name, command);
+}
+
+static void check_not_command(PCWSTR name, ASSOCF flags, PCWSTR refused, int line)
+{
+    WCHAR command[MAX_PATH * 2] = {};
+    DWORD size = _countof(command);
+    HRESULT hr = AssocQueryStringW(flags, ASSOCSTR_COMMAND, name, L"open", command, &size);
+
+    ok_(__FILE__, line)(hr == S_OK && command[0] && !wcsstr(command, refused), "%ls: 0x%lx '%ls'\n", name, hr, command);
+}
+
+static void offer(PCWSTR progid)
+{
+    ok_long(RegSetKeyValueW(HKEY_CURRENT_USER, ONLY_KEY L"\\OpenWithProgids", progid, REG_NONE, NULL, 0), ERROR_SUCCESS);
+}
+
+static void remove_only(void)
+{
+    RegDeleteTreeW(HKEY_CURRENT_USER, ONLY_KEY);
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" ONLY_PROTOCOL);
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" ONLY_PROTOCOL L"2");
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\" ONLY_PROTOCOL L"3");
+    RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Classes\\LiberNT.UserChoiceTest.Empty");
+    RegDeleteTreeW(HKEY_CURRENT_USER, ONLY_CAPABILITIES);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", L"LiberNT.UserChoiceTest.1");
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", L"LiberNT.UserChoiceTest.2");
+}
+
+static void register_program(PCWSTR name, PCWSTR capabilities, PCWSTR protocol, PCWSTR progid)
+{
+    WCHAR key[MAX_PATH];
+
+    wsprintfW(key, L"%s\\URLAssociations", capabilities);
+    set_string(key, protocol, progid);
+    set_string(capabilities, L"ApplicationName", name);
+    set_string(L"Software\\RegisteredApplications", name, capabilities);
+}
+
+static void test_only_program(void)
+{
+    remove_only();
+    offer(PROGID_A);
+    check_command(ONLY_EXT, ASSOCF_NONE, ExeA, __LINE__);
+    offer(L"LiberNT.UserChoiceTest.Missing");
+    check_command(ONLY_EXT, ASSOCF_NONE, ExeA, __LINE__);
+    set_string(L"Software\\Classes\\LiberNT.UserChoiceTest.Empty", NULL, L"No program");
+    set_string(ONLY_KEY, NULL, L"LiberNT.UserChoiceTest.Empty");
+    check_command(ONLY_EXT, ASSOCF_NONE, ExeA, __LINE__);
+    RegDeleteTreeW(HKEY_CURRENT_USER, ONLY_KEY);
+    offer(PROGID_A);
+    offer(PROGID_B);
+    check_command(ONLY_EXT, ASSOCF_NONE, NULL, __LINE__);
+    RegDeleteTreeW(HKEY_CURRENT_USER, ONLY_KEY);
+    set_string(ONLY_KEY, NULL, PROGID_A);
+    offer(PROGID_B);
+    check_not_command(ONLY_EXT, ASSOCF_NONE, ExeB, __LINE__);
+
+    /* Windows 11 keeps what it read once, so all of it is there before the first question */
+    set_string(L"Software\\Classes\\" ONLY_PROTOCOL, L"URL Protocol", L"");
+    set_string(L"Software\\Classes\\" ONLY_PROTOCOL L"2", L"URL Protocol", L"");
+    register_program(L"LiberNT.UserChoiceTest.1", ONLY_CAPABILITIES L"\\1", ONLY_PROTOCOL, PROGID_A);
+    register_program(L"LiberNT.UserChoiceTest.1", ONLY_CAPABILITIES L"\\1", ONLY_PROTOCOL L"2", PROGID_A);
+    register_program(L"LiberNT.UserChoiceTest.2", ONLY_CAPABILITIES L"\\2", ONLY_PROTOCOL L"2", PROGID_B);
+    set_string(L"Software\\Classes\\" ONLY_PROTOCOL L"3", L"URL Protocol", L"");
+    set_string(L"Software\\Classes\\" ONLY_PROTOCOL L"3\\shell\\open\\command", NULL, ExeA);
+    register_program(L"LiberNT.UserChoiceTest.2", ONLY_CAPABILITIES L"\\2", ONLY_PROTOCOL L"3", PROGID_B);
+    check_command(ONLY_PROTOCOL, ASSOCF_IS_PROTOCOL, ExeA, __LINE__);
+    todo_if(is_reactos()) check_command(ONLY_PROTOCOL L"3", ASSOCF_IS_PROTOCOL, ExeB, __LINE__);
+    check_command(ONLY_PROTOCOL L"2", ASSOCF_IS_PROTOCOL, NULL, __LINE__);
+    remove_only();
+}
+
 #define MENU_EXT L".lntmenutest"
 #define MENU_CLASS L"LiberNT.MenuTest"
 #define MENU_APP L"Applications\\LntMenuTest.exe"
@@ -698,6 +786,7 @@ START_TEST(AssocUserChoice)
 
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" EXT);
     test_make_default();
+    test_only_program();
     test_url_choice();
     test_shortcut_choice();
 

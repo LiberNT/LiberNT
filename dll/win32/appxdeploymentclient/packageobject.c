@@ -56,6 +56,7 @@ struct package
     LONG ref;
     WCHAR *strings[STRING_COUNT];
     ULONGLONG install_time;
+    boolean is_signed;
     WCHAR full_name[APPX_FULL_NAME_SIZE];
     WCHAR family_name[APPX_FAMILY_NAME_SIZE];
     struct
@@ -781,7 +782,7 @@ static HRESULT WINAPI package2_get_IsBundle( IPackage2 *iface, boolean *value )
 static HRESULT WINAPI package2_get_IsDevelopmentMode( IPackage2 *iface, boolean *value )
 {
     TRACE( "iface %p, value %p.\n", iface, value );
-    return get_boolean( TRUE, value );
+    return get_boolean( !impl_from_IPackage2( iface )->is_signed, value );
 }
 
 static const struct IPackage2Vtbl package2_vtbl =
@@ -858,7 +859,8 @@ static HRESULT WINAPI package4_get_SignatureKind( IPackage4 *iface, PackageSigna
     TRACE( "iface %p, value %p.\n", iface, value );
 
     if (!value) return E_POINTER;
-    *value = PackageSignatureKind_None;
+    /* TODO: Windows 11 tells the store and enterprise certificates apart */
+    *value = impl_from_IPackage4( iface )->is_signed ? PackageSignatureKind_Developer : PackageSignatureKind_None;
     return S_OK;
 }
 
@@ -914,6 +916,7 @@ static BOOL split_full_name( struct package *impl )
 /* Fails with ERROR_FILE_NOT_FOUND when the package was removed after its name was read */
 HRESULT package_create( const WCHAR *sid, const WCHAR *full_name, IPackage **out )
 {
+    BYTE hash[APPX_BLOCK_MAP_HASH_SIZE];
     struct package *impl;
     LONG error;
     UINT i;
@@ -932,6 +935,12 @@ HRESULT package_create( const WCHAR *sid, const WCHAR *full_name, IPackage **out
     if (!error) error = AppxIndexReadInstallTime( sid, full_name, &impl->install_time );
     for (i = 0; i < STRING_COUNT && !error; i++)
         error = AppxIndexReadString( full_name, string_values[i], &impl->strings[i] );
+    if (!error)
+    {
+        error = AppxIndexReadBlockMapHash( full_name, hash );
+        impl->is_signed = !error;
+        if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
+    }
     if (error)
     {
         package_destroy( impl );

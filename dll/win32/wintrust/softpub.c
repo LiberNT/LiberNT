@@ -359,6 +359,13 @@ static BOOL SOFTPUB_HashPEFile(HANDLE file, HCRYPTHASH hash)
 }
 
 #ifdef __LIBERNT__
+static BOOL SOFTPUB_IsImageSubject(CRYPT_PROVIDER_DATA *data)
+{
+    static const GUID imageSubject = { 0xC689AAB8, 0x8E78, 0x11D0, { 0x8C,0x47,0x00,0xC0,0x4F,0xC2,0x95,0xEE } };
+
+    return IsEqualGUID(&data->pPDSip->gSubject, &imageSubject);
+}
+
 static DWORD SOFTPUB_VerifySubjectHash(CRYPT_PROVIDER_DATA *data)
 {
     DWORD err;
@@ -384,6 +391,9 @@ static DWORD SOFTPUB_VerifyImageHash(CRYPT_PROVIDER_DATA *data, HANDLE file)
     ALG_ID algID;
 
     if (((ULONG_PTR)indirect->Data.pszObjId >> 16) == 0 ||
+#ifdef __LIBERNT__
+        !SOFTPUB_IsImageSubject(data) ||
+#endif
         strcmp(indirect->Data.pszObjId, SPC_PE_IMAGE_DATA_OBJID))
     {
 #ifdef __LIBERNT__
@@ -1186,6 +1196,19 @@ static DWORD WINTRUST_VerifySigner(CRYPT_PROVIDER_DATA *data, DWORD signerIdx)
     return err;
 }
 
+#ifdef __LIBERNT__
+static BOOL SOFTPUB_SameContentType(HCRYPTMSG first, HCRYPTMSG second)
+{
+    char types[2][64];
+    DWORD size = sizeof(types[0]);
+
+    if (!CryptMsgGetParam(first, CMSG_INNER_CONTENT_TYPE_PARAM, 0, types[0], &size))
+        return FALSE;
+    size = sizeof(types[1]);
+    return CryptMsgGetParam(second, CMSG_INNER_CONTENT_TYPE_PARAM, 0, types[1], &size) && !strcmp(types[0], types[1]);
+}
+#endif
+
 static void load_secondary_signatures(CRYPT_PROVIDER_DATA *data, HCRYPTMSG msg)
 {
     CRYPT_PROVIDER_SIGSTATE *s = data->pSigState;
@@ -1228,8 +1251,18 @@ static void load_secondary_signatures(CRYPT_PROVIDER_DATA *data, HCRYPTMSG msg)
                 CryptMsgClose(msg);
                 goto done;
             }
+#ifdef __LIBERNT__
+            /* Windows ignores a message with other contents, which would be taken for those of the first signature */
+            if (!SOFTPUB_SameContentType(s->hPrimarySig, msg))
+            {
+                CryptMsgClose(msg);
+                continue;
+            }
+            s->rhSecondarySigs[s->cSecondarySigs++] = msg;
+#else
             s->rhSecondarySigs[j] = msg;
             ++s->cSecondarySigs;
+#endif
         }
         break;
     }

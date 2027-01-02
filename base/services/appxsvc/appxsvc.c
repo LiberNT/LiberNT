@@ -78,6 +78,8 @@ ServiceMain(
     Error = AppxIndexCreate();
     if (Error == ERROR_SUCCESS)
         Error = AppxIndexRecover();
+    /* No deployment runs yet, so nothing in the folder for deleted packages is in use. The files are deleted in the background. */
+    AppxStageSweep();
     if (Error == ERROR_SUCCESS)
         Error = AppxStartRpcServer();
     if (Error != ERROR_SUCCESS)

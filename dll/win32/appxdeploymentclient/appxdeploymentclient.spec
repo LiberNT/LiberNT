@@ -80,3 +80,5 @@
 @ stdcall -private DllCanUnloadNow()
 @ stdcall -private DllGetActivationFactory(ptr ptr)
 @ stdcall -private DllGetClassObject(ptr ptr ptr)
+@ stdcall LntActivateApplication(wstr wstr ptr)
+@ stdcall LntOpenApplicationToken(wstr wstr wstr ptr)
