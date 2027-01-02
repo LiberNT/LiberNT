@@ -15,9 +15,11 @@ extern void func_SchemaQName(void);
 extern void func_SchemaUtf16Patterns(void);
 extern void func_SchemaWordBoundary(void);
 extern void func_SelectionRemoveAll(void);
+extern void func_StringCompare(void);
 extern void func_StylesheetProperties(void);
 extern void func_StylesheetScript(void);
 extern void func_TextNodeValue(void);
+extern void func_XPathId(void);
 extern void func_XsltOutput(void);
 
 const struct test winetest_testlist[] =
@@ -36,9 +38,11 @@ const struct test winetest_testlist[] =
     { "SchemaUtf16Patterns", func_SchemaUtf16Patterns },
     { "SchemaWordBoundary", func_SchemaWordBoundary },
     { "SelectionRemoveAll", func_SelectionRemoveAll },
+    { "StringCompare", func_StringCompare },
     { "StylesheetProperties", func_StylesheetProperties },
     { "StylesheetScript", func_StylesheetScript },
     { "TextNodeValue", func_TextNodeValue },
+    { "XPathId", func_XPathId },
     { "XsltOutput", func_XsltOutput },
     { 0, 0 }
 };

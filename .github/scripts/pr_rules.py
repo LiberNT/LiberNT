@@ -39,6 +39,7 @@ RESULT = re.compile(r"^\d[\d,]*\s*/\s*\d[\d,]*$")
 EMPTY_CELL = re.compile(r"^[-\u2013\u2014\s]*$")
 NO_REASON = re.compile(r"^(n\s*/?\s*a|none|not applicable|skipped)\W*$", re.I)
 EXEMPT = re.compile(r"^\W*no test table\s*:\s*(\S.*?)\s*$", re.I | re.M)
+NO_WINDOWS = re.compile(r"^\W*no windows 11 test\s*:\s*\w.*$", re.I | re.M)
 WINDOWS = re.compile(r"\bwin(dows)?\s*11\b|\bwindows pe\b", re.I)
 COMMITS_SHOWN = 10
 TRAILER = r"(?:co-authored-by|signed-off-by|generated-by|assisted-by)\s*:.*"
@@ -55,6 +56,7 @@ def load_config(path):
         rf"^[ \t]*(?:{TRAILER}{name}.*|.*\bgenerated (?:with|by) \[?{name}.*|.*\U0001F916.*)$", re.I | re.M)
     config["table"]["code_regex"] = [glob_to_regex("**/" + p) for p in config["table"]["code"]]
     config["table"]["exempt_regex"] = [glob_to_regex(p) for p in config["table"]["exempt"]]
+    config["table"]["dll_regex"] = [glob_to_regex(p) for p in config["table"]["dll"]]
     return config
 
 
@@ -142,7 +144,20 @@ def needs_table(files, config):
     return False
 
 
-def check_table(body, needed):
+def changed_dll(files, config):
+    return next((f["filename"] for f in files if f.get("additions", 0) > 0
+                 and any(r.match(f["filename"]) for r in config["table"]["dll_regex"])), None)
+
+
+def windows_ran(found):
+    for header, rows in found:
+        i = next((i for i, h in enumerate(header) if WINDOWS.search(h)), None)
+        if i is not None and any(i < len(row) and RESULT.match(re.sub(r"[`*_]", "", row[i]).strip()) for row in rows):
+            return True
+    return False
+
+
+def check_table(body, needed, dll=None):
     lines = clean(body)
     exempt = EXEMPT.search("\n".join(lines))
     if exempt:
@@ -183,6 +198,8 @@ def check_table(body, needed):
         bare = next((row[0] for row in rows if windows is not None and NO_REASON.match(cell(row, windows))), None)
         if bare is not None:
             findings.append(("table_windows_reason", bare))
+        if dll and windows is not None and rows and not windows_ran(found) and not NO_WINDOWS.search("\n".join(lines)):
+            findings.append(("table_dll", dll))
         return findings, ("table_ok", ", ".join(h for h in header[1:] if h))
     if any(WINDOWS.search(h) or "libernt" in h.lower() for header, _ in found for h in header):
         return [("table_columns", None)], None
@@ -208,7 +225,8 @@ def check_commits(commits, config):
 
 def evaluate(pr, files, commits, config):
     ai_state, ai_what = ai_declaration(pr["body"], config)
-    table, table_state = check_table(pr["body"], needs_table(files, config))
+    dll = changed_dll(files, config) if pr.get("number", 0) > config["table"]["dll_after"] else None
+    table, table_state = check_table(pr["body"], needs_table(files, config), dll)
     return {
         "title": check_title(pr["title"]),
         "ai": [] if ai_state == "ok" else [f"ai_{ai_state}"],

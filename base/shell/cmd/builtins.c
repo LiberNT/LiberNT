@@ -64,7 +64,11 @@ const WCHAR inbuilt[][10] = {
         L"GOTO",
         L"HELP",
         L"IF",
+#ifdef __LIBERNT__
+        L"",
+#else
         L"LABEL",
+#endif
         L"MD",
         L"MKDIR",
         L"MOVE",
@@ -100,6 +104,9 @@ const WCHAR inbuilt[][10] = {
 };
 static const WCHAR externals[][10] = {
         L"ATTRIB",
+#ifdef __LIBERNT__
+        L"LABEL",
+#endif
         L"XCOPY"
 };
 
@@ -318,19 +325,44 @@ static BOOL WCMD_ask_confirm(const WCHAR *message, BOOL showSureText, BOOL *opti
     }
 }
 
+#ifdef __LIBERNT__
+static BOOL WCMD_has_switch(const WCHAR *args)
+{
+    const WCHAR *p = wcspbrk(args, L"/\"");
+
+    if (!p || *p == L'/')
+        return p != NULL;
+    return p[1] == L'/' && (p == args || wcschr(L" \t,;=", p[-1]));
+}
+
+static RETURN_CODE WCMD_syntax_error(void)
+{
+    WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
+    return errorlevel = ERROR_INVALID_FUNCTION;
+}
+#endif
+
 /****************************************************************************
  * WCMD_clear_screen
  *
  * Clear the terminal screen.
  */
 
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_clear_screen(WCHAR *args)
+#else
 RETURN_CODE WCMD_clear_screen(void)
+#endif
 {
   /* Emulate by filling the screen from the top left to bottom right with
         spaces, then moving the cursor to the top left afterwards */
   CONSOLE_SCREEN_BUFFER_INFO consoleInfo;
   HANDLE hStdOut = GetStdHandle(STD_OUTPUT_HANDLE);
 
+#ifdef __LIBERNT__
+  if (WCMD_has_switch(args))
+      return WCMD_syntax_error();
+#endif
   if (*quals)
       return errorlevel = ERROR_INVALID_FUNCTION;
   if (GetConsoleScreenBufferInfo(hStdOut, &consoleInfo))
@@ -348,7 +380,10 @@ RETURN_CODE WCMD_clear_screen(void)
   }
 #ifdef __LIBERNT__
   else
+  {
       WCMD_output_asis(L"\f");
+      WCMD_output_flush();
+  }
 #endif
   return NO_ERROR;
 }
@@ -1788,7 +1823,11 @@ RETURN_CODE WCMD_delete(WCHAR *args)
  */
 RETURN_CODE WCMD_echo(const WCHAR *args)
 {
+#ifdef __LIBERNT__
+    const WCHAR *toskip = L".:;/(,=+[]";
+#else
     const WCHAR *toskip = L".:;/(";
+#endif
     const WCHAR *skipped = NULL;
     WCHAR *trimmed;
 
@@ -1803,7 +1842,11 @@ RETURN_CODE WCMD_echo(const WCHAR *args)
              *WCMD_skip_leading_spaces(trimmed + 3) == L'\0' && !skipped)
         echo_mode = FALSE;
     else if (!trimmed[0] && !skipped)
+#ifdef __LIBERNT__
+        WCMD_output(WCMD_LoadMessage(WCMD_ECHOPROMPT), echo_mode ? L"on" : L"off");
+#else
         WCMD_output(WCMD_LoadMessage(WCMD_ECHOPROMPT), echo_mode ? L"ON" : L"OFF");
+#endif
     else
     {
         WCMD_output_asis(args);
@@ -1884,9 +1927,29 @@ static int find_in_array(const WCHAR array[][10], size_t sz, const WCHAR *what)
 
 RETURN_CODE WCMD_give_help(WCHAR *args)
 {
+#ifdef __LIBERNT__
+    WCHAR *other;
+    WCHAR *help_on;
+
+    WCMD_parameter_with_delims(args, 1, &other, FALSE, FALSE, L" \t");
+    help_on = WCMD_parameter_with_delims(args, 0, NULL, FALSE, FALSE, L" \t");
+    if (other || !wcscmp(help_on, L"/?"))
+    {
+        WCMD_output_asis(WCMD_LoadMessage(WCMD_HELP));
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+#else
     WCHAR *help_on = WCMD_parameter(args, 0, NULL, FALSE, FALSE);
+#endif
 
     /* yes, return code / errorlevel look inverted, but native does it this way */
+#ifdef __LIBERNT__
+    if (!*help_on && *args)
+    {
+        WCMD_output(WCMD_LoadMessage(WCMD_NOCMDHELP), help_on);
+        return errorlevel = NO_ERROR;
+    }
+#endif
     if (!*help_on)
         WCMD_output_asis(WCMD_LoadMessage(WCMD_ALLHELP));
     else
@@ -2374,11 +2437,21 @@ RETURN_CODE WCMD_move(void)
 RETURN_CODE WCMD_pause(void)
 {
   RETURN_CODE return_code = NO_ERROR;
-  WCMD_output_asis(anykey);
+#ifdef __LIBERNT__
+  WCHAR prompt[100];
+  if (LoadStringW(GetModuleHandleW(NULL), WCMD_LNT_PAUSE_PROMPT, prompt, ARRAY_SIZE(prompt)))
+      WCMD_output_asis(prompt);
+  else
+#endif
+      WCMD_output_asis(anykey);
   WCMD_output_flush();
   return_code = WCMD_wait_for_input(GetStdHandle(STD_INPUT_HANDLE));
   WCMD_output_asis(L"\r\n");
 
+#ifdef __LIBERNT__
+  if (return_code == ERROR_INVALID_FUNCTION)
+      return NO_ERROR;
+#endif
   return return_code;
 }
 
@@ -2598,6 +2671,7 @@ RETURN_CODE WCMD_setlocal(WCHAR *args)
   BOOL newdelay;
 #ifdef __LIBERNT__
   BOOL newext;
+  RETURN_CODE result = NO_ERROR;
 #endif
   int argno = 0;
   WCHAR *argN = args;
@@ -2611,7 +2685,11 @@ RETURN_CODE WCMD_setlocal(WCHAR *args)
 #endif
   while (argN)
   {
+#ifdef __LIBERNT__
+      WCHAR *thisArg = WCMD_parameter(args, argno++, &argN, TRUE, FALSE);
+#else
       WCHAR *thisArg = WCMD_parameter (args, argno++, &argN, FALSE, FALSE);
+#endif
       if (!thisArg || !*thisArg) break;
       if (!wcsicmp(thisArg, L"ENABLEDELAYEDEXPANSION"))
           newdelay = TRUE;
@@ -2629,7 +2707,15 @@ RETURN_CODE WCMD_setlocal(WCHAR *args)
       {}
 #endif
       else
+#ifdef __LIBERNT__
+      {
+          WCMD_output_asis_stderr(WCMD_LoadMessage(WCMD_LNT_SETLOCALERR));
+          result = ERROR_INVALID_FUNCTION;
+          break;
+      }
+#else
           return errorlevel = ERROR_INVALID_FUNCTION;
+#endif
       TRACE("Setting delayed expansion to %d\n", newdelay);
   }
 
@@ -2657,7 +2743,11 @@ RETURN_CODE WCMD_setlocal(WCHAR *args)
     free(env_copy);
 
   FreeEnvironmentStringsW (env);
+#ifdef __LIBERNT__
+  return errorlevel = result;
+#else
   return errorlevel = NO_ERROR;
+#endif
 }
 
 /*****************************************************************************
@@ -3908,7 +3998,12 @@ RETURN_CODE WCMD_setshow_path(const WCHAR *args)
 {
   WCHAR string[1024];
 
+#ifdef __LIBERNT__
+  args += wcsspn(args, L" \t,=");
+  if (!*args) {
+#else
   if (!*param1 && !*param2) {
+#endif
     if (!GetEnvironmentVariableW(L"PATH", string, ARRAY_SIZE(string)))
       wcscpy(string, L"(null)");
     WCMD_output_asis(L"PATH=");
@@ -3916,8 +4011,12 @@ RETURN_CODE WCMD_setshow_path(const WCHAR *args)
     WCMD_output_asis(L"\r\n");
   }
   else {
+#ifdef __LIBERNT__
+    if (*args == L';' && !args[wcsspn(args, L" \t,=;")]) args = NULL;
+#else
     if (*args == '=') args++; /* Skip leading '=' */
     if (args[0] == L';' && *WCMD_skip_leading_spaces((WCHAR *)(args + 1)) == L'\0') args = NULL;
+#endif
     if (!SetEnvironmentVariableW(L"PATH", args))
     {
         WCMD_print_error();
@@ -3933,6 +4032,18 @@ RETURN_CODE WCMD_setshow_path(const WCHAR *args)
  * Set or show the command prompt.
  */
 
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_setshow_prompt(const WCHAR *args)
+{
+    args += wcsspn(args, L" \t,=;");
+    if (!SetEnvironmentVariableW(L"PROMPT", *args ? args : NULL))
+    {
+        WCMD_print_error();
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+    return WCMD_is_in_context(L".bat") ? NO_ERROR : (errorlevel = NO_ERROR);
+}
+#else
 RETURN_CODE WCMD_setshow_prompt(void)
 {
 
@@ -3951,6 +4062,7 @@ RETURN_CODE WCMD_setshow_prompt(void)
   }
   return WCMD_is_in_context(L".bat") ? NO_ERROR : (errorlevel = NO_ERROR);
 }
+#endif
 
 /****************************************************************************
  * WCMD_setshow_time
@@ -4130,6 +4242,22 @@ RETURN_CODE WCMD_shift(const WCHAR *args)
 {
   int start;
 
+#ifdef __LIBERNT__
+  if (WCMD_is_in_context(NULL)) {
+    int i;
+
+    args += wcsspn(args, L" \t,;=");
+    if (!extensions || !*args)
+      start = 0;
+    else if (args[0] == L'/' && args[1] >= L'0' && args[1] <= L'8')
+      start = args[1] - L'0';
+    else
+    {
+      WCMD_output_asis_stderr(WCMD_LoadMessage(WCMD_LNT_SHIFTERR));
+      return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+
+#else
   if (context != NULL) {
     WCHAR *pos = wcschr(args, '/');
     int   i;
@@ -4144,6 +4272,7 @@ RETURN_CODE WCMD_shift(const WCHAR *args)
       return errorlevel = ERROR_INVALID_FUNCTION;
     }
 
+#endif
     WINE_TRACE("Shifting variables, starting at %d\n", start);
     for (i=start;i<=8;i++) {
       context -> shift_count[i] = context -> shift_count[i+1] + 1;
@@ -4354,70 +4483,22 @@ static BOOL WCMD_type_copy(HANDLE in, HANDLE out, BOOL ascii)
         if (!ok || !bytesread) break;
         have += bytesread;
         count = have / sizeof(WCHAR);
+        if (count && IS_HIGH_SURROGATE(text[count - 1])) count--;
         if (!count) continue;
         if (!WriteConsoleW(out, text, count, &written, NULL))
         {
-            length = WideCharToMultiByte(GetOEMCP(), 0, text, count, converted, sizeof(converted), "?", NULL);
+            length = WideCharToMultiByte(WCMD_output_code_page(), 0, text, count, converted, sizeof(converted), NULL, NULL);
             WriteFile(out, converted, length, &written, NULL);
         }
         have -= count * sizeof(WCHAR);
-        if (have) bytes[0] = bytes[count * sizeof(WCHAR)];
+        if (have) memmove(bytes, bytes + count * sizeof(WCHAR), have);
     }
     return ok;
 }
 #endif
 
 #ifdef __LIBERNT__
-static int WCMD_type_slash_scan(const WCHAR *args)
-{
-    const WCHAR *p;
-    BOOL quoted = FALSE;
-    int result = 0;
-
-    for (p = args; *p; ++p)
-    {
-        if (*p == L'"')
-            quoted = !quoted;
-        else if (!quoted && *p == L'/')
-        {
-            const WCHAR *option = p + 1 + wcsspn(p + 1, L" \t,;=");
-            if (*option == L'?')
-                result |= 1;
-            else
-                result |= 2;
-            if (*option && *option != L'"')
-                p = option;
-        }
-    }
-    return result;
-}
-
-static BOOL WCMD_type_quoted_help_token(const WCHAR *args)
-{
-    static const WCHAR separators[] = L" \t,;=";
-    const WCHAR *p = args;
-
-    while (*p)
-    {
-        BOOL quoted = FALSE;
-
-        p += wcsspn(p, separators);
-        if (!*p)
-            break;
-        if (p[0] == L'"' && p[1] == L'/' && p[2] == L'?' && p[3] == L'"' &&
-            (!p[4] || wcschr(separators, p[4])))
-            return TRUE;
-        while (*p && (quoted || !wcschr(separators, *p)))
-        {
-            if (*p == L'"')
-                quoted = !quoted;
-            ++p;
-        }
-    }
-    return FALSE;
-}
-
-static int WCMD_type_parameter_count(WCHAR *args)
+static int WCMD_parameter_count(WCHAR *args)
 {
     int count = 0;
     WCHAR *start = args;
@@ -4459,23 +4540,12 @@ RETURN_CODE WCMD_type(WCHAR *args)
   DWORD file_share_access_flags;
   BOOL multipleFiles = FALSE;
 #ifdef __LIBERNT__
-  int slash_scan = WCMD_type_slash_scan(args);
-  int parameter_count = WCMD_type_parameter_count(args);
+  int parameter_count = WCMD_parameter_count(args);
 
   multipleFiles = parameter_count > 1;
 
-  if (!parameter_count || WCMD_type_quoted_help_token(args) ||
-      ((slash_scan & 2) && !(slash_scan & 1)))
-  {
-    WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_SYNTAXERR));
-    return errorlevel = ERROR_INVALID_FUNCTION;
-  }
-
-  if (slash_scan & 1)
-  {
-    WCMD_output_asis(WCMD_LoadMessage(WCMD_TYPE));
-    return ERROR_INVALID_FUNCTION;
-  }
+  if (!parameter_count || WCMD_has_switch(args))
+    return WCMD_syntax_error();
 
   if (multipleFiles) writeHeaders = TRUE;
 #else
@@ -4530,7 +4600,7 @@ RETURN_CODE WCMD_type(WCHAR *args)
 #endif
 #ifdef __LIBERNT__
           if (multipleFiles) {
-            WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_PROCESSFAIL), thisArg);
+            WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_PROCESSING), thisArg);
           }
 #else
           WCMD_output_stderr(WCMD_LoadMessage(WCMD_READFAIL), thisArg);
@@ -4625,7 +4695,7 @@ RETURN_CODE WCMD_type(WCHAR *args)
 #endif
 #ifdef __LIBERNT__
             if (multipleFiles) {
-              WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_PROCESSFAIL), thisArg);
+              WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_PROCESSING), thisArg);
             }
 #else
             WCMD_output_stderr(WCMD_LoadMessage(WCMD_READFAIL), thisArg);
@@ -4766,6 +4836,30 @@ RETURN_CODE WCMD_more(WCHAR *args)
  * it...
  */
 
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_verify(const WCHAR *args)
+{
+    size_t length = wcslen(args);
+
+    if (WCMD_has_switch(args))
+        return WCMD_syntax_error();
+    while (length && (args[length - 1] == L' ' || args[length - 1] == L'\t'))
+        --length;
+    if (!length)
+        WCMD_output(WCMD_LoadMessage(WCMD_VERIFYPROMPT), verify_mode ? L"on" : L"off");
+    else if (length == 2 && !_wcsnicmp(args, L"on", length))
+        verify_mode = TRUE;
+    else if (length == 3 && !_wcsnicmp(args, L"off", length))
+        verify_mode = FALSE;
+    else
+    {
+        if (wcscspn(args, L" \t") >= length)
+            WCMD_output_stderr(WCMD_LoadMessage(WCMD_VERIFYERR));
+        return errorlevel = ERROR_INVALID_FUNCTION;
+    }
+    return errorlevel = NO_ERROR;
+}
+#else
 RETURN_CODE WCMD_verify(void)
 {
     RETURN_CODE return_code = NO_ERROR;
@@ -4783,6 +4877,7 @@ RETURN_CODE WCMD_verify(void)
     }
     return errorlevel = return_code;
 }
+#endif
 
 /****************************************************************************
  * WCMD_version
@@ -4790,6 +4885,17 @@ RETURN_CODE WCMD_verify(void)
  * Display version info.
  */
 
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_version(const WCHAR *args)
+{
+    if (WCMD_has_switch(args))
+        return WCMD_syntax_error();
+
+    WCMD_output_asis(L"\r\n");
+    WCMD_output_asis(version_string);
+    return errorlevel = NO_ERROR;
+}
+#else
 RETURN_CODE WCMD_version(void)
 {
     RETURN_CODE return_code;
@@ -4807,9 +4913,11 @@ RETURN_CODE WCMD_version(void)
     }
     return errorlevel = return_code;
 }
+#endif
 
-BOOL WCMD_print_volume_information(const WCHAR *path)
+static BOOL WCMD_print_volume_details(const WCHAR *path, BOOL blank_line)
 {
+    WCHAR *format;
     WCHAR label[MAX_PATH];
     DWORD serial;
 
@@ -4826,8 +4934,23 @@ BOOL WCMD_print_volume_information(const WCHAR *path)
 #ifdef __LIBERNT__
     WCMD_output_asis(L" ");
 #endif
-    WCMD_output(WCMD_LoadMessage(WCMD_VOLUMESERIALNO), HIWORD(serial), LOWORD(serial));
+    format = WCMD_LoadMessage(WCMD_VOLUMESERIALNO);
+    if (!blank_line)
+    {
+        WCHAR *end = format + wcslen(format);
+        while (end > format && (end[-1] == L'\r' || end[-1] == L'\n'))
+            --end;
+        *end = 0;
+    }
+    WCMD_output(format, HIWORD(serial), LOWORD(serial));
+    if (!blank_line)
+        WCMD_output_asis(L"\r\n");
     return TRUE;
+}
+
+BOOL WCMD_print_volume_information(const WCHAR *path)
+{
+    return WCMD_print_volume_details(path, TRUE);
 }
 
 /****************************************************************************
@@ -4883,8 +5006,58 @@ RETURN_CODE WCMD_label(void)
     return errorlevel = NO_ERROR;
 }
 
-RETURN_CODE WCMD_volume(void)
+#ifdef __LIBERNT__
+static DWORD WCMD_volume_drive(const WCHAR *operand)
 {
+    WCHAR root[MAX_PATH];
+    if (!*operand)
+    {
+        DWORD length = GetCurrentDirectoryW(ARRAY_SIZE(root), root);
+        if (!length)
+            return GetLastError();
+        if (length >= ARRAY_SIZE(root) || root[1] != L':')
+            return ERROR_INVALID_DRIVE;
+    }
+    else
+    {
+        if (operand[1] != L':' || operand[2])
+            return ERROR_INVALID_DRIVE;
+        root[0] = operand[0];
+        root[1] = L':';
+    }
+    root[0] = towupper(root[0]);
+    if (root[0] < L'A' || root[0] > L'Z')
+        return ERROR_INVALID_DRIVE;
+    root[2] = L'\\';
+    root[3] = 0;
+    return WCMD_print_volume_details(root, FALSE) ? NO_ERROR : GetLastError();
+}
+#endif
+
+RETURN_CODE WCMD_volume(WCHAR *args)
+{
+#ifdef __LIBERNT__
+    int count = WCMD_parameter_count(args), index;
+    RETURN_CODE result = NO_ERROR;
+
+    if (WCMD_has_switch(args))
+        return WCMD_syntax_error();
+
+    for (index = 0; index < max(1, count); ++index)
+    {
+        const WCHAR *operand = WCMD_parameter(args, index, NULL, FALSE, FALSE);
+        DWORD error = WCMD_volume_drive(operand);
+        if (error == NO_ERROR)
+            continue;
+        WCMD_output_asis(L"\r\n");
+        WCMD_print_system_message(error);
+        if (count > 1)
+            WCMD_output_stderr(WCMD_LoadMessage(WCMD_LNT_PROCESSING), operand);
+        result = ERROR_INVALID_FUNCTION;
+    }
+    return errorlevel = result;
+#else
+    UNREFERENCED_PARAMETER(args);
     WCHAR curdir[MAX_PATH];
     RETURN_CODE return_code = NO_ERROR;
 
@@ -4909,6 +5082,7 @@ RETURN_CODE WCMD_volume(void)
         WCMD_print_error();
     }
     return errorlevel = return_code;
+#endif
 }
 
 /**************************************************************************
@@ -4918,6 +5092,41 @@ RETURN_CODE WCMD_volume(void)
  *
  */
 
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_exit(const WCHAR *args)
+{
+    BOOL batch = args[0] == L'/' && (args[1] == L'b' || args[1] == L'B');
+    BOOL inBatch = batch && WCMD_is_in_context(NULL);
+    DWORD code = inBatch ? 0 : errorlevel;
+    BOOL negative;
+
+    if (batch)
+        args += 2 + wcsspn(args + 2, L" \t");
+    else if (*args == L'/')
+        args = param1;
+
+    negative = *args == L'-';
+
+    if (negative || *args == L'+')
+        ++args;
+    if (*args >= L'0' && *args <= L'9')
+    {
+        code = 0;
+        while (*args >= L'0' && *args <= L'9')
+            code = code * 10 + (*args++ - L'0');
+        if (negative)
+            code = 0 - code;
+    }
+
+    if (inBatch)
+    {
+        errorlevel = code;
+        context->file_position.QuadPart = WCMD_FILE_POSITION_EOF;
+        return RETURN_CODE_ABORTED;
+    }
+    ExitProcess(code);
+}
+#else
 RETURN_CODE WCMD_exit(void)
 {
     int rc = wcstol(param1, NULL, 10); /* Note: wcstol of empty parameter is 0 */
@@ -4930,6 +5139,7 @@ RETURN_CODE WCMD_exit(void)
     }
     ExitProcess(rc);
 }
+#endif
 
 
 /*****************************************************************************

@@ -3,470 +3,316 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     CopyTo and MoveTo implementation
  * COPYRIGHT:   Copyright 2020-2023 Katayama Hirofumi MZ (katayama.hirofumi.mz@gmail.com)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "precomp.h"
+#include <menuglyphs.h>
 
-WINE_DEFAULT_DEBUG_CHANNEL(shell);
+EXTERN_C HRESULT WINAPI IUnknown_EnableModeless(IUnknown *Object, BOOL Enable);
 
-enum { IDC_ACTION = 0 };
+#define LAST_FOLDER_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CopyMoveTo"
+#define LAST_FOLDER_VALUE L"LastFolder"
 
-CCopyMoveToMenu::CCopyMoveToMenu() :
-    m_fnOldWndProc(NULL),
-    m_bIgnoreTextBoxChange(FALSE)
+static const struct
 {
+    PCSTR Verb;
+    PCWSTR WideVerb;
+    UINT MenuText, Caption, Title, Button;
+    DWORD Effect, Keys;
+}
+Commands[] =
+{
+    { "copyto", L"copyto", IDS_COPYTOMENU, IDS_COPYITEMS, IDS_COPYTOTITLE, IDS_COPYBUTTON, DROPEFFECT_COPY, MK_LBUTTON | MK_CONTROL },
+    { "moveto", L"moveto", IDS_MOVETOMENU, IDS_MOVEITEMS, IDS_MOVETOTITLE, IDS_MOVEBUTTON, DROPEFFECT_MOVE, MK_LBUTTON | MK_SHIFT },
+};
+
+static const GUID ControlPanelCategories = { 0x26EE0668, 0xA00A, 0x44D7, { 0x93, 0x71, 0xBE, 0xB0, 0x64, 0xC9, 0x86, 0x83 } };
+
+/* A number stands for itself. The wide verb counts if the caller has one */
+static int GetCommand(LPCMINVOKECOMMANDINFO Info)
+{
+    LPCMINVOKECOMMANDINFOEX Extended = (LPCMINVOKECOMMANDINFOEX)Info;
+    BOOL Wide = Info->cbSize >= FIELD_OFFSET(CMINVOKECOMMANDINFOEX, ptInvoke) && (Info->fMask & CMIC_MASK_UNICODE) && Extended->lpVerbW;
+
+    if (IS_INTRESOURCE(Info->lpVerb))
+        return LOWORD(Info->lpVerb);
+    for (UINT i = 0; i < _countof(Commands); i++)
+    {
+        if (Wide ? !_wcsicmp(Extended->lpVerbW, Commands[i].WideVerb) : !_stricmp(Info->lpVerb, Commands[i].Verb))
+            return i;
+    }
+    return -1;
 }
 
-static BOOL
-IsValidTarget(CCopyMoveToMenu *pThis, LPCITEMIDLIST pidl)
+/* The folder of the last time, unless it is gone. The dialog has a folder of its own to begin with */
+static LPITEMIDLIST GetLastFolder(void)
 {
-    WCHAR szPath[MAX_PATH];
+    SFGAOF Attributes = SFGAO_VALIDATE;
+    LPITEMIDLIST Folder = NULL;
+    CComPtr<IShellFolder> Parent;
+    CComPtr<IStream> Stream;
+    PCUITEMID_CHILD Child;
 
-    if (ILIsEqual(pidl, pThis->m_pidlFolder))
-        return pThis->GetFileOp() == FO_COPY;
-
-    szPath[0] = UNICODE_NULL;
-    SHGetPathFromIDListW(pidl, szPath);
-    return _ILIsDesktop(pidl) || PathFileExistsW(szPath);
+    Stream.Attach(SHOpenRegStream2W(HKEY_CURRENT_USER, LAST_FOLDER_KEY, LAST_FOLDER_VALUE, STGM_READ));
+    if (!Stream || FAILED(ILLoadFromStreamEx(Stream, &Folder)) || !Folder)
+        return NULL;
+    if (SUCCEEDED(SHBindToParent(Folder, IID_PPV_ARG(IShellFolder, &Parent), &Child)) &&
+        SUCCEEDED(Parent->GetAttributesOf(1, &Child, &Attributes)))
+    {
+        return Folder;
+    }
+    ILFree(Folder);
+    return SHCloneSpecialIDList(NULL, CSIDL_PERSONAL, FALSE);
 }
 
-static LRESULT CALLBACK
-WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+static void SetLastFolder(LPCITEMIDLIST Folder)
 {
-    WCHAR szPath[MAX_PATH];
-    CCopyMoveToMenu *this_ =
-        reinterpret_cast<CCopyMoveToMenu *>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
+    CComPtr<IStream> Stream;
+    WCHAR Path[MAX_PATH];
 
-    switch (uMsg)
-    {
-        case WM_COMMAND:
-        {
-            switch (LOWORD(wParam))
-            {
-                case IDC_BROWSE_FOR_FOLDER_FOLDER_TEXT:
-                {
-                    if (HIWORD(wParam) == EN_CHANGE)
-                    {
-                        if (!this_->m_bIgnoreTextBoxChange)
-                        {
-                            // get the text
-                            GetDlgItemTextW(hwnd, IDC_BROWSE_FOR_FOLDER_FOLDER_TEXT, szPath, _countof(szPath));
-                            StrTrimW(szPath, L" \t");
-
-                            // update OK button
-                            BOOL bValid = !PathIsRelative(szPath) && PathIsDirectoryW(szPath);
-                            SendMessageW(hwnd, BFFM_ENABLEOK, 0, bValid);
-
-                            return 0;
-                        }
-
-                        // reset flag
-                        this_->m_bIgnoreTextBoxChange = FALSE;
-                    }
-                    break;
-                }
-            }
-            break;
-        }
-    }
-    return CallWindowProcW(this_->m_fnOldWndProc, hwnd, uMsg, wParam, lParam);
+    if (FAILED(SHGetNameAndFlagsW(Folder, SHGDN_FORPARSING, Path, _countof(Path), NULL)) || PathIsNetworkPathW(Path))
+        return;
+    Stream.Attach(SHOpenRegStream2W(HKEY_CURRENT_USER, LAST_FOLDER_KEY, LAST_FOLDER_VALUE, STGM_WRITE));
+    if (Stream)
+        ILSaveToStream(Stream, Folder);
 }
 
-static INT CALLBACK
-BrowseCallbackProc(HWND hwnd, UINT uMsg, LPARAM lParam, LPARAM lpData)
+STDMETHODIMP CCopyMoveToMenu::QueryContextMenu(HMENU Menu, UINT Position, UINT First, UINT Last, UINT Flags)
 {
-    CCopyMoveToMenu *this_ = reinterpret_cast<CCopyMoveToMenu*>(lpData);
+    CStringW Text;
 
-    switch (uMsg)
-    {
-        case BFFM_INITIALIZED:
-        {
-            // Set caption
-            CString strCaption(MAKEINTRESOURCEW(this_->GetCaptionStringID()));
-            SetWindowTextW(hwnd, strCaption);
-
-            // Set OK button text
-            CString strCopyOrMove(MAKEINTRESOURCEW(this_->GetButtonStringID()));
-            SetDlgItemText(hwnd, IDOK, strCopyOrMove);
-
-            // Subclassing
-            // TODO: Replace this with BIF_VALIDATE
-            SetWindowLongPtr(hwnd, GWLP_USERDATA, lpData);
-            this_->m_fnOldWndProc =
-                reinterpret_cast<WNDPROC>(
-                    SetWindowLongPtr(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(WindowProc)));
-
-            // Expand "My Computer"
-            CComHeapPtr<ITEMIDLIST> drivesPidl(SHCloneSpecialIDList(hwnd, CSIDL_DRIVES, TRUE));
-            if (drivesPidl)
-                SendMessageW(hwnd, BFFM_SETEXPANDED, FALSE, (LPARAM)(LPITEMIDLIST)drivesPidl);
-
-            // Select initial directory
-            // TODO: Remember the last directory used by the user
-            CComHeapPtr<ITEMIDLIST> pidl(SHCloneSpecialIDList(hwnd, CSIDL_PERSONAL, TRUE));
-            if (pidl)
-                SendMessageW(hwnd, BFFM_SETSELECTION, FALSE, (LPARAM)(LPITEMIDLIST)pidl);
-
-            SendMessageW(hwnd, BFFM_ENABLEOK, 0, pidl && IsValidTarget(this_, pidl));
-            break;
-        }
-        case BFFM_IUNKNOWN:
-        {
-            CComPtr<IFolderFilterSite> pSite;
-            IUnknown *punk = reinterpret_cast<IUnknown *>(lParam);
-            if (punk && SUCCEEDED(punk->QueryInterface(IID_PPV_ARG(IFolderFilterSite, &pSite))))
-                pSite->SetFilter(static_cast<IFolderFilter *>(this_));
-            break;
-        }
-        case BFFM_SELCHANGED:
-        {
-            LPCITEMIDLIST pidl = reinterpret_cast<LPCITEMIDLIST>(lParam);
-            PostMessageW(hwnd, BFFM_ENABLEOK, 0, IsValidTarget(this_, pidl));
-
-            // the text box will be updated later soon, ignore it
-            this_->m_bIgnoreTextBoxChange = TRUE;
-            break;
-        }
-    }
-
-    return FALSE;
-}
-
-HRESULT
-CCopyMoveToMenu::DoRealFileOp(const CIDA *pCIDA, LPCMINVOKECOMMANDINFO lpici, PCUIDLIST_ABSOLUTE pidlDestination)
-{
-    // TODO: Use SH32_SimulateDropWithSite instead
-    CStringW strFiles;
-    WCHAR szPath[MAX_PATH];
-    BOOL bVirtual = FALSE;
-    for (UINT n = 0; n < pCIDA->cidl; ++n)
-    {
-        CComHeapPtr<ITEMIDLIST> pidlCombine(SHELL_CIDA_ILCloneFull(pCIDA, n));
-        if (!pidlCombine)
-            return E_FAIL;
-
-        if (!SHGetPathFromIDListW(pidlCombine, szPath))
-        {
-            if (GetFileOp() != FO_COPY)
-                return E_FAIL;
-            bVirtual = TRUE;
-            break;
-        }
-
-        if (n > 0)
-            strFiles += L'|';
-        strFiles += szPath;
-    }
-
-    strFiles += L'|'; // double null-terminated
-    strFiles.Replace(L'|', L'\0');
-
-    if (_ILIsDesktop(pidlDestination))
-        SHGetSpecialFolderPathW(lpici->hwnd, szPath, CSIDL_DESKTOPDIRECTORY, TRUE);
-    else
-        SHGetPathFromIDListW(pidlDestination, szPath);
-    INT cchPath = lstrlenW(szPath);
-    if (cchPath + 1 < MAX_PATH)
-    {
-        szPath[cchPath + 1] = 0; // double null-terminated
-    }
-    else
-    {
-        ERR("Too long path\n");
-        return E_FAIL;
-    }
-
-    if (bVirtual)
-    {
-        CComPtr<IDropTarget> pDropTarget;
-        HRESULT hr = CFSDropTarget_CreateInstance(szPath, IID_PPV_ARG(IDropTarget, &pDropTarget));
-        if (FAILED_UNEXPECTEDLY(hr))
-            return hr;
-
-        IUnknown_SetSite(pDropTarget, m_pSite);
-        SHSimulateDrop(pDropTarget, m_pDataObject, MK_CONTROL, NULL, NULL);
-        return S_OK;
-    }
-
-    SHFILEOPSTRUCTW op = { lpici->hwnd, GetFileOp(), strFiles, szPath };
-    op.fFlags = FOF_ALLOWUNDO;
-    int res = SHFileOperationW(&op);
-    if (res)
-    {
-        ERR("SHFileOperationW failed with 0x%x\n", res);
-        return E_FAIL;
-    }
-    return S_OK;
-}
-
-static HRESULT
-DoGetFileTitle(const CIDA *pCIDA, CStringW& strTitle)
-{
-    CComHeapPtr<ITEMIDLIST> pidlCombine(SHELL_CIDA_ILCloneFull(pCIDA, 0));
-    if (!pidlCombine)
-        return E_OUTOFMEMORY;
-
-    WCHAR szPath[MAX_PATH];
-    HRESULT hr = SHGetNameAndFlagsW(pidlCombine, SHGDN_INFOLDER, szPath, _countof(szPath), NULL);
-    strTitle = SUCCEEDED(hr) ? szPath : L"";
-    if (strTitle.IsEmpty())
-        return E_FAIL;
-
-    if (pCIDA->cidl > 1)
-        strTitle += L" ...";
-    return S_OK;
-}
-
-HRESULT CCopyMoveToMenu::DoAction(LPCMINVOKECOMMANDINFO lpici)
-{
-    WCHAR wszPath[MAX_PATH];
-    TRACE("(%p)\n", lpici);
-
-    CDataObjectHIDA pCIDA(m_pDataObject);
-    HRESULT hr = pCIDA.hr();
-    if (FAILED_UNEXPECTEDLY(hr))
-    {
-        ERR("Failed to get CIDA, %#x\n", hr);
-        return hr;
-    }
-
-    if (!SHGetPathFromIDListW(m_pidlFolder, wszPath))
-    {
-        ERR("SHGetPathFromIDListW failed\n");
-        return E_FAIL;
-    }
-
-    CStringW strFileTitle;
-    hr = DoGetFileTitle(pCIDA, strFileTitle);
-    if (FAILED(hr))
-        return hr;
-
-    CStringW strTitle;
-    strTitle.Format(GetActionTitleStringID(), static_cast<LPCWSTR>(strFileTitle));
-
-    BROWSEINFOW info = { lpici->hwnd };
-    info.pidlRoot = NULL;
-    info.lpszTitle = strTitle;
-    info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_USENEWUI;
-    info.lpfn = BrowseCallbackProc;
-    info.lParam = reinterpret_cast<LPARAM>(this);
-    CComHeapPtr<ITEMIDLIST> pidl(SHBrowseForFolder(&info));
-    if (pidl)
-        hr = DoRealFileOp(pCIDA, lpici, pidl);
-
-    return hr;
-}
-
-static BOOL
-GetPreviousMenuItemInfo(HMENU hMenu, UINT iItem, LPMENUITEMINFOW lpmii)
-{
-    BOOL bSuccess = FALSE;
-
-    while (iItem > 0)
-    {
-        bSuccess = GetMenuItemInfoW(hMenu, --iItem, TRUE, lpmii);
-        if (bSuccess || (!bSuccess && GetLastError() != ERROR_MENU_ITEM_NOT_FOUND))
-            break;
-    }
-
-    return bSuccess;
-}
-
-STDMETHODIMP
-CCopyToMenu::QueryContextMenu(HMENU hMenu,
-                              UINT indexMenu,
-                              UINT idCmdFirst,
-                              UINT idCmdLast,
-                              UINT uFlags)
-{
-    TRACE("CCopyToMenu::QueryContextMenu(%p, %u, %u, %u, %u)\n",
-          hMenu, indexMenu, idCmdFirst, idCmdLast, uFlags);
-    return QueryContextMenuImpl(TRUE, hMenu, indexMenu, idCmdFirst, idCmdLast, uFlags);
-}
-
-STDMETHODIMP
-CMoveToMenu::QueryContextMenu(HMENU hMenu,
-                              UINT indexMenu,
-                              UINT idCmdFirst,
-                              UINT idCmdLast,
-                              UINT uFlags)
-{
-    TRACE("CMoveToMenu::QueryContextMenu(%p, %u, %u, %u, %u)\n",
-          hMenu, indexMenu, idCmdFirst, idCmdLast, uFlags);
-    return QueryContextMenuImpl(FALSE, hMenu, indexMenu, idCmdFirst, idCmdLast, uFlags);
-}
-
-STDMETHODIMP
-CCopyMoveToMenu::QueryContextMenuImpl(BOOL IsCopyOp, HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags)
-{
-    if (uFlags & (CMF_NOVERBS | CMF_VERBSONLY))
+    /* The command is never the default of an item, and no verb of it */
+    if (Flags & (CMF_DEFAULTONLY | CMF_VERBSONLY))
         return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
-
-    UINT idHighest = 0;
-    CStringW strCopyTo(MAKEINTRESOURCEW(IDS_COPYTOMENU)), strMoveTo;
-    LPWSTR itemText = strCopyTo.GetBuffer();
-    if (!IsCopyOp)
-    {
-        strMoveTo.LoadString(IDS_MOVETOMENU);
-        itemText = strMoveTo.GetBuffer();
-    }
-
-    // Insert separator if necessary
-    WCHAR szBuff[128];
-    MENUITEMINFOW mii = { sizeof(mii), MIIM_FTYPE | MIIM_STRING };
-    mii.dwTypeData = szBuff;
-    mii.cch = _countof(szBuff);
-    if (GetPreviousMenuItemInfo(hMenu, indexMenu, &mii) &&
-        mii.fType != MFT_SEPARATOR &&
-        (IsCopyOp || !(mii.fType == MFT_STRING && !wcscmp(szBuff, strCopyTo.GetBuffer()))))
-    {
-        mii.fMask = MIIM_TYPE;
-        mii.fType = MFT_SEPARATOR;
-        mii.dwTypeData = NULL;
-        mii.cch = 0;
-        if (InsertMenuItemW(hMenu, indexMenu, TRUE, &mii))
-        {
-            ++indexMenu;
-        }
-    }
-
-    // Insert the menu item
-    mii.fMask = MIIM_ID | MIIM_TYPE;
-    mii.fType = MFT_STRING;
-    mii.dwTypeData = itemText;
-    mii.wID = idCmdFirst + IDC_ACTION;
-    if (InsertMenuItemW(hMenu, indexMenu, TRUE, &mii))
-    {
-        idHighest = max(idHighest, mii.wID);
-        ++indexMenu;
-    }
-    return idHighest >= idCmdFirst ? MAKE_HRESULT(SEVERITY_SUCCESS, 0, idHighest - idCmdFirst + 1) : E_FAIL;
+    Text.LoadString(Commands[m_Command].MenuText);
+    if (InsertMenuW(Menu, Position, MF_BYPOSITION | MF_STRING, First + m_Command, Text))
+        ShellFrame::SetMenuVerbGlyph(Menu, First + m_Command, FALSE, Commands[m_Command].WideVerb);
+    return MAKE_HRESULT(SEVERITY_SUCCESS, 0, _countof(Commands));
 }
 
-STDMETHODIMP
-CCopyMoveToMenu::InvokeCommand(LPCMINVOKECOMMANDINFO lpici)
+STDMETHODIMP CCopyMoveToMenu::InvokeCommand(LPCMINVOKECOMMANDINFO Info)
 {
-    HRESULT hr = E_FAIL;
-    TRACE("CCopyMoveToMenu::InvokeCommand(%p)\n", lpici);
+    CComHeapPtr<ITEMIDLIST> Folder;
+    BROWSEINFOW Browse = {};
+    CStringW Title;
+    HRESULT hr;
 
-    if (IS_INTRESOURCE(lpici->lpVerb))
-    {
-        if (LOWORD(lpici->lpVerb) == IDC_ACTION)
-            hr = DoAction(lpici);
-    }
-    else
-    {
-        if (::lstrcmpiA(lpici->lpVerb, GetVerb()) == 0)
-            hr = DoAction(lpici);
-    }
+    if (GetCommand(Info) != (int)m_Command || !m_Items)
+        return E_INVALIDARG;
 
+    Title = GetTitle();
+    Browse.hwndOwner = Info->hwnd;
+    Browse.lpszTitle = Title;
+    Browse.ulFlags = BIF_EDITBOX | BIF_NEWDIALOGSTYLE | BIF_UAHINT | BIF_NOTRANSLATETARGETS;
+    Browse.lpfn = BrowseCallback;
+    Browse.lParam = reinterpret_cast<LPARAM>(this);
+    IUnknown_EnableModeless(m_Site, FALSE);
+    Folder.Attach(SHBrowseForFolderW(&Browse));
+    IUnknown_EnableModeless(m_Site, TRUE);
+    if (!Folder)
+        return E_FAIL;
+
+    /* TODO: Tell the user when the folder does not take the items */
+    hr = OfferItems(Folder, Info->hwnd, TRUE);
+    if (hr == S_OK)
+    {
+        SHAddToRecentDocs(SHARD_PIDL, Folder);
+        SetLastFolder(Folder);
+    }
     return hr;
 }
 
-STDMETHODIMP
-CCopyMoveToMenu::GetCommandString(
-    UINT_PTR idCmd,
-    UINT uType,
-    UINT *pwReserved,
-    LPSTR pszName,
-    UINT cchMax)
+STDMETHODIMP CCopyMoveToMenu::GetCommandString(UINT_PTR Command, UINT Type, UINT *Reserved, LPSTR Text, UINT Count)
 {
-#if 1 // Windows does not implement any of these but we will continue to do so as long as we (incorrectly) show them in the context menu
-    if ((uType | GCS_UNICODE) == GCS_VALIDATEW)
-        return idCmd == IDC_ACTION ? S_OK : S_FALSE;
-
-    if (uType == GCS_VERBW && idCmd == IDC_ACTION)
-        return SHAnsiToUnicode(GetVerb(), (LPWSTR)pszName, cchMax);
-#endif
     return E_NOTIMPL;
 }
 
-STDMETHODIMP
-CCopyMoveToMenu::ShouldShow(IShellFolder *psf, PCIDLIST_ABSOLUTE pidlFolder, PCUITEMID_CHILD pidlItem)
+STDMETHODIMP CCopyMoveToMenu::Initialize(PCIDLIST_ABSOLUTE Folder, IDataObject *Items, HKEY Class)
 {
-    SFGAOF attrs = SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_FILESYSANCESTOR;
-
-    if (!psf || !pidlItem)
+    if (!Items)
         return E_INVALIDARG;
-    if (FAILED(psf->GetAttributesOf(1, &pidlItem, &attrs)))
-        return S_FALSE;
-    if (!(attrs & SFGAO_FOLDER) || !(attrs & (SFGAO_FILESYSTEM | SFGAO_FILESYSANCESTOR)))
-        return S_FALSE;
-    return S_OK;
-}
-
-STDMETHODIMP
-CCopyMoveToMenu::GetEnumFlags(IShellFolder *psf, PCIDLIST_ABSOLUTE pidlFolder, HWND *phwnd, DWORD *pgrfFlags)
-{
-    if (!pgrfFlags)
-        return E_POINTER;
-    *pgrfFlags = SHCONTF_FOLDERS;
-    return S_OK;
-}
-
-STDMETHODIMP
-CCopyMoveToMenu::Initialize(PCIDLIST_ABSOLUTE pidlFolder, IDataObject *pdtobj, HKEY hkeyProgID)
-{
-    m_pDataObject = pdtobj;
-    HRESULT hr = E_FAIL;
-    if (pidlFolder)
+    m_Items = Items;
+    if (Folder)
     {
-        hr = SHILClone(pidlFolder, const_cast<PIDLIST_ABSOLUTE*>(&pidlFolder));
+        m_Source.Attach(ILClone(Folder));
+        return m_Source ? S_OK : E_OUTOFMEMORY;
+    }
+    m_Source.Attach(SHELL_DataObject_ILCloneFullItem(Items, 0));
+    return m_Source && ILRemoveLastID(m_Source) ? S_OK : E_INVALIDARG;
+}
+
+STDMETHODIMP CCopyMoveToMenu::SetSite(IUnknown *Site)
+{
+    m_Site = Site;
+    return S_OK;
+}
+
+STDMETHODIMP CCopyMoveToMenu::GetSite(REFIID Id, void **Object)
+{
+    *Object = NULL;
+    return m_Site ? m_Site->QueryInterface(Id, Object) : E_FAIL;
+}
+
+/* The dialog shows no control panel, and the recycle bin only to those who move something there */
+STDMETHODIMP CCopyMoveToMenu::ShouldShow(IShellFolder *Folder, PCIDLIST_ABSOLUTE FolderId, PCUITEMID_CHILD Item)
+{
+    WCHAR Name[MAX_PATH];
+    STRRET Text;
+    CLSID Id;
+
+    if (!Folder || !Item || FAILED(Folder->GetDisplayNameOf(Item, SHGDN_INFOLDER | SHGDN_FORPARSING, &Text)) ||
+        FAILED(StrRetToBufW(&Text, Item, Name, _countof(Name))) || wcsncmp(Name, L"::{", 3) || FAILED(CLSIDFromString(Name + 2, &Id)))
+    {
+        return S_OK;
+    }
+    return Id == CLSID_ControlPanel || Id == ControlPanelCategories || (Id == CLSID_RecycleBin && Commands[m_Command].Effect == DROPEFFECT_COPY) ?
+           S_FALSE : S_OK;
+}
+
+STDMETHODIMP CCopyMoveToMenu::GetEnumFlags(IShellFolder *Folder, PCIDLIST_ABSOLUTE FolderId, HWND *Window, DWORD *Flags)
+{
+    return E_NOTIMPL;
+}
+
+CStringW CCopyMoveToMenu::GetTitle()
+{
+    CComHeapPtr<ITEMIDLIST> Item(SHELL_DataObject_ILCloneFullItem(m_Items, 0));
+    WCHAR Name[MAX_PATH] = L"";
+    CStringW Title;
+
+    if (Item)
+        SHGetNameAndFlagsW(Item, SHGDN_INFOLDER, Name, _countof(Name), NULL);
+    Title.Format(Commands[m_Command].Title, (PCWSTR)(DataObject_GetHIDACount(m_Items) > 1 ? CStringW(Name) + L" ..." : CStringW(Name)));
+    return Title;
+}
+
+/*
+ * Lets the folder say whether it takes the items, and gives them to it if the caller wants that.
+ * A folder that expects a copy on another drive refuses a move at first and takes it when the items are over it.
+ */
+HRESULT CCopyMoveToMenu::OfferItems(PCIDLIST_ABSOLUTE Folder, HWND Window, BOOL Drop)
+{
+    const DWORD Wanted = Commands[m_Command].Effect, Keys = Commands[m_Command].Keys;
+    CComPtr<IShellFolder> Object;
+    CComPtr<IDropTarget> Target;
+    DWORD Effect = Wanted;
+    POINTL Point = {};
+    HRESULT hr = SHBindToObject(NULL, Folder, NULL, IID_PPV_ARG(IShellFolder, &Object));
+
+    if (SUCCEEDED(hr))
+        hr = Object->CreateViewObject(Window, IID_PPV_ARG(IDropTarget, &Target));
+    if (FAILED(hr))
+        return hr;
+
+    IUnknown_SetSite(Target, m_Site);
+    hr = Target->DragEnter(m_Items, Keys, Point, &Effect);
+    if (SUCCEEDED(hr) && !(Effect & Wanted))
+    {
+        Effect = Wanted;
+        hr = Target->DragOver(Keys, Point, &Effect);
+    }
+    if (SUCCEEDED(hr))
+        hr = Effect & Wanted ? S_OK : S_FALSE;
+    if (hr == S_OK && Drop)
+    {
+        Effect = Wanted;
+        hr = Target->Drop(m_Items, Keys, Point, &Effect);
     }
     else
     {
-        pidlFolder = SHELL_DataObject_ILCloneFullItem(pdtobj, 0);
-        if (pidlFolder)
-        {
-            ILRemoveLastID(const_cast<PIDLIST_ABSOLUTE>(pidlFolder));
-            hr = S_OK;
-        }
+        Target->DragLeave();
     }
-
-    if (SUCCEEDED(hr))
-        m_pidlFolder.Attach(const_cast<PIDLIST_ABSOLUTE>(pidlFolder));
+    IUnknown_SetSite(Target, NULL);
     return hr;
 }
 
-STDMETHODIMP
-CCopyMoveToMenu::SetSite(IUnknown *pUnkSite)
+BOOL CCopyMoveToMenu::IsTarget(PCIDLIST_ABSOLUTE Folder, HWND Window)
 {
-    m_pSite = pUnkSite;
-    return S_OK;
+    if (!Folder || (Commands[m_Command].Effect == DROPEFFECT_MOVE && ILIsEqual(Folder, m_Source)))
+        return FALSE;
+    return OfferItems(Folder, Window, FALSE) == S_OK;
 }
 
-STDMETHODIMP
-CCopyMoveToMenu::GetSite(REFIID riid, void **ppvSite)
+void CCopyMoveToMenu::PrepareDialog(HWND Dialog)
 {
-    if (!m_pSite)
-        return E_FAIL;
+    CComHeapPtr<ITEMIDLIST> Drives(SHCloneSpecialIDList(Dialog, CSIDL_DRIVES, FALSE)), Last(GetLastFolder());
+    CStringW Caption(MAKEINTRESOURCEW(Commands[m_Command].Caption)), Button(MAKEINTRESOURCEW(Commands[m_Command].Button));
 
-    return m_pSite->QueryInterface(riid, ppvSite);
+    SetWindowTextW(Dialog, Caption);
+    SendMessageW(Dialog, BFFM_SETOKTEXT, 0, (LPARAM)(PCWSTR)Button);
+    SetWindowSubclass(Dialog, DialogProc, 0, reinterpret_cast<DWORD_PTR>(this));
+    if (Drives)
+        SendMessageW(Dialog, BFFM_SETEXPANDED, FALSE, (LPARAM)(LPITEMIDLIST)Drives);
+    if (Last)
+        SendMessageW(Dialog, BFFM_SETSELECTIONW, FALSE, (LPARAM)(LPITEMIDLIST)Last);
 }
 
-HRESULT
-CCopyMoveToMenu::DoCopyMoveToFolder(BOOL Copy, HWND hWnd, IUnknown *pSite,
-                                    IShellFolder *pSF, UINT cidl, PCUITEMID_CHILD_ARRAY pidls)
+/* Text that is no folder would leave the items to the folder in the tree */
+/* TODO: Let BIF_VALIDATE do this when the dialog has it */
+void CCopyMoveToMenu::CheckTypedFolder(HWND Dialog)
 {
-    SFGAOF attr = SFGAO_CANCOPY | SFGAO_CANMOVE;
-    HRESULT hr = pSF->GetAttributesOf(cidl, pidls, &attr);
-    if (FAILED_UNEXPECTEDLY(hr))
+    CComHeapPtr<ITEMIDLIST> Folder;
+    WCHAR Path[MAX_PATH];
+
+    GetDlgItemTextW(Dialog, IDC_BROWSE_FOR_FOLDER_FOLDER_TEXT, Path, _countof(Path));
+    StrTrimW(Path, L" \t");
+    if (!PathIsRelativeW(Path) && PathIsDirectoryW(Path))
+        Folder.Attach(ILCreateFromPathW(Path));
+    SendMessageW(Dialog, BFFM_ENABLEOK, 0, IsTarget(Folder, Dialog));
+}
+
+LRESULT CALLBACK CCopyMoveToMenu::DialogProc(HWND Dialog, UINT Message, WPARAM Wide, LPARAM Long, UINT_PTR Id, DWORD_PTR Context)
+{
+    if (Message == WM_COMMAND && Wide == MAKEWPARAM(IDC_BROWSE_FOR_FOLDER_FOLDER_TEXT, EN_CHANGE))
+        reinterpret_cast<CCopyMoveToMenu *>(Context)->CheckTypedFolder(Dialog);
+    else if (Message == WM_NCDESTROY)
+        RemoveWindowSubclass(Dialog, DialogProc, Id);
+    return DefSubclassProc(Dialog, Message, Wide, Long);
+}
+
+int CALLBACK CCopyMoveToMenu::BrowseCallback(HWND Dialog, UINT Message, LPARAM Value, LPARAM Context)
+{
+    CCopyMoveToMenu *Menu = reinterpret_cast<CCopyMoveToMenu *>(Context);
+    CComPtr<IFolderFilterSite> Site;
+
+    switch (Message)
+    {
+        case BFFM_INITIALIZED:
+            Menu->PrepareDialog(Dialog);
+            break;
+
+        case BFFM_SELCHANGED:
+            /* The dialog sets the button itself after this call */
+            PostMessageW(Dialog, BFFM_ENABLEOK, 0, Menu->IsTarget(reinterpret_cast<LPCITEMIDLIST>(Value), Dialog));
+            break;
+
+        case BFFM_IUNKNOWN:
+            if (Value && SUCCEEDED(reinterpret_cast<IUnknown *>(Value)->QueryInterface(IID_PPV_ARG(IFolderFilterSite, &Site))))
+                Site->SetFilter(static_cast<IFolderFilter *>(Menu));
+            break;
+    }
+    return 0;
+}
+
+HRESULT CCopyMoveToMenu::DoCopyMoveToFolder(BOOL Copy, HWND Window, IUnknown *Site, IShellFolder *Folder, UINT Count, PCUITEMID_CHILD_ARRAY Items)
+{
+    const UINT Command = Copy ? 0 : 1;
+    CMINVOKECOMMANDINFO Info = { sizeof(Info), 0, Window, MAKEINTRESOURCEA(Command), NULL, NULL, SW_SHOW };
+    SFGAOF Attributes = SFGAO_CANCOPY | SFGAO_CANMOVE;
+    CComPtr<IDataObject> Object;
+    CComPtr<IContextMenu> Menu;
+    HRESULT hr = Folder->GetAttributesOf(Count, Items, &Attributes);
+
+    if (FAILED(hr))
         return hr;
-    if (!(attr & (Copy ? SFGAO_CANCOPY : SFGAO_CANMOVE)))
+    if (!(Attributes & (Copy ? SFGAO_CANCOPY : SFGAO_CANMOVE)))
         return E_INVALIDARG;
-
-    CComPtr<IDataObject> pDO;
-    hr = pSF->GetUIObjectOf(hWnd, cidl, pidls, IID_NULL_PPV_ARG(IDataObject, &pDO));
-    if (FAILED_UNEXPECTEDLY(hr))
+    hr = Folder->GetUIObjectOf(Window, Count, Items, IID_IDataObject, NULL, reinterpret_cast<void **>(&Object));
+    if (SUCCEEDED(hr))
+        hr = SHELL_InitializeExtension(Copy ? CLSID_CopyToMenu : CLSID_MoveToMenu, NULL, Object, NULL, IID_PPV_ARG(IContextMenu, &Menu));
+    if (FAILED(hr))
         return hr;
-
-    REFCLSID clsid = Copy ? CLSID_CopyToMenu : CLSID_MoveToMenu;
-    CComPtr<IContextMenu> pCM;
-    hr = SHELL_InitializeExtension(clsid, NULL, pDO, NULL, IID_PPV_ARG(IContextMenu, &pCM));
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
-    IUnknown_SetSite(pCM, pSite);
-
-    CMINVOKECOMMANDINFO ici = { sizeof(ici), 0, hWnd, MAKEINTRESOURCEA(IDC_ACTION), NULL, NULL, SW_SHOW };
-    return pCM->InvokeCommand(&ici);
+    IUnknown_SetSite(Menu, Site);
+    return Menu->InvokeCommand(&Info);
 }

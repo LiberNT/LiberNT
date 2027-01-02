@@ -7,10 +7,25 @@
 
 #include "drivers/usb/usbport/usbport.h"
 #include <hostatomic.h>
-#include "drivers/usb/usbport/endpoint.c"
+#include "usbport_endpoint.h"
+#include "drivers/usb/usbport/abort.c"
+#include "drivers/usb/usbport/complete.c"
+#include "drivers/usb/usbport/irpqueue.c"
 #include "drivers/usb/usbport/queue.c"
-#include "drivers/usb/usbport/urb.c"
-#include "drivers/usb/usbport/usbport.c"
+#include "drivers/usb/usbport/piperequest.c"
+#include "drivers/usb/usbport/async.c"
+#include "drivers/usb/usbport/miniport.c"
+#include "drivers/usb/usbport/services.c"
+#include "drivers/usb/usbport/buffer.c"
+#include "drivers/usb/usbport/bounce.c"
+#include "drivers/usb/usbport/transfer.c"
+#include "drivers/usb/usbport/map.c"
+#include "drivers/usb/usbport/timer.c"
+#include "drivers/usb/usbport/ttclear.c"
+#include "drivers/usb/usbport/idle.c"
+#include "drivers/usb/usbport/companion.c"
+#include "drivers/usb/usbport/interrupt.c"
+#include "drivers/usb/usbport/worker.c"
 #include <hostrt.h>
 
 static USBPORT_ENDPOINT Endpoint;
@@ -37,57 +52,59 @@ static VOID Check(const char *Change, ULONG Set, ULONG Clear)
 
 int main(void)
 {
-    static USBPORT_DEVICE_EXTENSION Extension;
+    static USBPORT_CONTROLLER Extension;
     static USBPORT_MINIPORT_INTERFACE Interface;
-    static USBPORT_DEVICE_HANDLE Device;
-    static USBPORT_PIPE_HANDLE Pipe;
+    static USBPORT_DEVICE Device;
+    static USBPORT_PIPE Pipe;
     static USBPORT_TRANSFER Transfer;
     static DEVICE_OBJECT Fdo;
     static URB Submit, Reset;
 
     Fdo.DeviceExtension = &Extension;
     Extension.MiniPortInterface = &Interface;
-    Extension.Flags = USBPORT_FLAG_HC_SUSPEND;
+    Extension.Flags = USBPORT_HC_SUSPENDED;
     InitializeListHead(&Extension.EndpointList);
-    KeInitializeSpinLock(&Extension.EndpointListSpinLock);
+    InitializeListHead(&Extension.ClosedEndpoints);
+    KeInitializeSpinLock(&Extension.EndpointListLock);
     KeInitializeSpinLock(&Extension.MiniportSpinLock);
-    KeInitializeSpinLock(&Extension.FlushPendingTransferSpinLock);
+    KeInitializeSpinLock(&Extension.StartLock);
     Interface.Packet.OpenEndpoint = OpenEndpoint;
     Interface.Packet.CloseEndpoint = CloseEndpoint;
     Interface.Packet.SetEndpointStatus = SetEndpointStatus;
     Endpoint.FdoDevice = &Fdo;
     Endpoint.EndpointProperties.TransferType = USBPORT_TRANSFER_TYPE_BULK;
-    KeInitializeSpinLock(&Endpoint.EndpointSpinLock);
-    InitializeListHead(&Endpoint.PendingTransferList);
+    KeInitializeSpinLock(&Endpoint.EndpointLock);
+    InitializeListHead(&Endpoint.WaitingTransfers);
     InitializeListHead(&Endpoint.TransferList);
     InsertTailList(&Extension.EndpointList, &Endpoint.EndpointLink);
-    InitializeListHead(&Device.PipeHandleList);
-    InsertTailList(&Device.PipeHandleList, &Pipe.PipeLink);
+    InitializeListHead(&Device.OpenPipes);
+    InsertTailList(&Device.OpenPipes, &Pipe.PipeLink);
     Pipe.Endpoint = &Endpoint;
-    Endpoint.Flags = ENDPOINT_FLAG_CLOSED;
+    Endpoint.Flags = USBPORT_ENDPOINT_IS_CLOSED;
     HostAtomicWatch(&Endpoint.Flags);
 
     MiniportOpenEndpoint(&Fdo, &Endpoint);
-    Check("opening the endpoint", ENDPOINT_FLAG_OPENED, ENDPOINT_FLAG_CLOSED);
+    Check("opening the endpoint", USBPORT_ENDPOINT_OPENED, USBPORT_ENDPOINT_IS_CLOSED);
 
     Reset.UrbHeader.UsbdDeviceHandle = &Device;
     Reset.UrbPipeRequest.PipeHandle = &Pipe;
-    USBPORT_ResetPipe(&Fdo, NULL, &Reset);
-    Check("resetting the pipe", ENDPOINT_FLAG_QUEUENE_EMPTY, 0);
+    HOST_CHECK(USBPORT_HandleResetPipe(&Fdo, NULL, &Reset) == STATUS_SUCCESS);
+    Check("resetting the pipe", USBPORT_ENDPOINT_DRAINED, 0);
 
     Transfer.Endpoint = &Endpoint;
+    Transfer.Urb = &Submit;
     Submit.UrbHeader.UsbdDeviceHandle = &Device;
     Submit.UrbControlTransfer.hca.Reserved8[0] = &Transfer;
-    Device.DeviceHandleLock = 1;
+    Device.DeviceUsers = 1;
     USBPORT_QueueTransferUrb(&Submit);
-    Check("submitting a transfer", 0, ENDPOINT_FLAG_QUEUENE_EMPTY);
-    HOST_CHECK_MSG(Endpoint.PendingTransferList.Flink == &Transfer.TransferLink && !Device.DeviceHandleLock,
+    Check("submitting a transfer", 0, USBPORT_ENDPOINT_DRAINED);
+    HOST_CHECK_MSG(Endpoint.WaitingTransfers.Flink == &Transfer.TransferLink && !Device.DeviceUsers,
                    "the submitted transfer was not queued");
 
-    USBPORT_NukeAllEndpoints(&Fdo);
-    Check("nuking the endpoints", ENDPOINT_FLAG_NUKE, 0);
+    USBPORT_LoseEndpoints(&Fdo);
+    Check("nuking the endpoints", USBPORT_ENDPOINT_LOST, 0);
 
     MiniportCloseEndpoint(&Fdo, &Endpoint);
-    Check("closing the endpoint", ENDPOINT_FLAG_CLOSED, ENDPOINT_FLAG_OPENED);
+    Check("closing the endpoint", USBPORT_ENDPOINT_IS_CLOSED, USBPORT_ENDPOINT_OPENED);
     return HOST_CHECK_DONE();
 }

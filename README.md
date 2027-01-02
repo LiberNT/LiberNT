@@ -125,7 +125,7 @@ Choose the setup CD or a preinstalled disk image for your architecture on the [L
 > [!NOTE]
 > These are Clang Debug builds, made by GitHub Actions from the `master` branch.
 
-If the download ends in `.zip`, extract it once. On Windows, right-click the ZIP and choose **Extract All**. On Linux with `unzip` installed, run `unzip "name-of-your-download.zip"` using the actual filename. Use the resulting image file in the steps below.
+If the download ends in `.zip`, extract it once with any ZIP tool: on Windows, right-click the ZIP and choose **Extract All** (7-Zip and WinRAR work too), on macOS double-click it, and on Linux with `unzip` installed run `unzip "name-of-your-download.zip"` using the actual filename. Extract only the archive: the `.iso` or `.img` it holds is the file to use, and an `.iso` must not be unpacked further because it is a disc image. Use the resulting file in the steps below.
 
 ### Step 2: Boot It
 
@@ -285,7 +285,7 @@ LiberNT/
 
 ## Contributing
 
-Report bugs and suggest features in [Issues](https://github.com/LiberNT/LiberNT/issues), and find guides and notes in the [Wiki](https://github.com/LiberNT/LiberNT/wiki).
+Report bugs and suggest features in [Issues](https://github.com/LiberNT/LiberNT/issues), and find guides and notes in the [Wiki](https://libernt.com/wiki/).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [PULL_REQUEST_MANAGEMENT.md](PULL_REQUEST_MANAGEMENT.md). If you're planning a larger change, ask in [Issues](https://github.com/LiberNT/LiberNT/issues) or on [Discord](https://discord.gg/ETvp4kxHDZ) first.
 
@@ -326,10 +326,10 @@ LiberNT is an independent project. It is not affiliated with, endorsed by or spo
 
 ## About
 
-LiberNT is built by the **LiberNT contributors**. It was started by [Ahmed Arif](https://github.com/ahmedarif193) and is maintained by [Ahmed Arif](https://github.com/ahmedarif193), [Ostap Brehin](https://github.com/osbre), [Vivyy](https://github.com/enginelesscc) and [mikuta0407](https://github.com/mikuta0407).
+LiberNT is built by the **LiberNT contributors**. It was started by [Ahmed Arif](https://github.com/ahmedarif193) and is maintained by [Ahmed Arif](https://github.com/ahmedarif193), [Ostap Brehin](https://github.com/osbre), [Vivyy](https://github.com/enginelesscc), [mikuta0407](https://github.com/mikuta0407), [EARZU CHAN](https://github.com/EarzuChan) and [eitan3](https://github.com/eitan3).
 
 - [Visit the LiberNT organization](https://github.com/LiberNT)
 - [Website](https://libernt.com)
 - [Download the latest build](https://github.com/LiberNT/LiberNT/releases)
-- [Wiki](https://github.com/LiberNT/LiberNT/wiki)
+- [Wiki](https://libernt.com/wiki/)
 - Chat on [Discord](https://discord.gg/ETvp4kxHDZ) or [Matrix](https://matrix.to/#/#libernt:matrix.org)

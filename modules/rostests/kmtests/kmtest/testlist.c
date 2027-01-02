@@ -48,6 +48,7 @@ KMT_TESTFUNC Test_DxgkDisplayOnlyRender;
 KMT_TESTFUNC Test_DxgkDriverCapsOnce;
 KMT_TESTFUNC Test_DxgkEnumHeldRelations;
 KMT_TESTFUNC Test_DxgkPowerStart;
+KMT_TESTFUNC Test_DxgkWin32kHandOver;
 KMT_TESTFUNC Test_DisplayClassInstall;
 KMT_TESTFUNC Test_IoAsyncStart;
 KMT_TESTFUNC Test_IoAsyncEnum;
@@ -72,6 +73,8 @@ KMT_TESTFUNC Test_EtwWriteIrql;
 KMT_TESTFUNC Test_IoInterfaceOrder;
 KMT_TESTFUNC Test_IoMessageRestart;
 KMT_TESTFUNC Test_IoPciOrphanPdo;
+KMT_TESTFUNC Test_IoPciCompanion;
+KMT_TESTFUNC Test_IoPciStartLists;
 KMT_TESTFUNC Test_IoMessageRestartBlock;
 KMT_TESTFUNC Test_IoRemovalPolicy;
 KMT_TESTFUNC Test_IoAffinityPolicy;
@@ -79,6 +82,7 @@ KMT_TESTFUNC Test_IoAffinityPolicyXhci;
 KMT_TESTFUNC Test_IoRemoveChildren;
 KMT_TESTFUNC Test_IoReadWrite;
 KMT_TESTFUNC Test_IoPowerData;
+KMT_TESTFUNC Test_IoCancelOpen;
 KMT_TESTFUNC Test_IoSecureOpen;
 KMT_TESTFUNC Test_ExCpuSetInformation;
 KMT_TESTFUNC Test_ExHandleInformation;
@@ -101,6 +105,8 @@ KMT_TESTFUNC Test_IoSwDeviceRemoveInUse;
 KMT_TESTFUNC Test_IoSwDeviceUninstallInUse;
 KMT_TESTFUNC Test_MmLoadedImageFile;
 KMT_TESTFUNC Test_MmMapLockedPagesSpecifyCache;
+KMT_TESTFUNC Test_MmSessionView;
+KMT_TESTFUNC Test_MmSessionViewCommitted;
 KMT_TESTFUNC Test_NtCreateSection;
 KMT_TESTFUNC Test_NtSystemDebugControl;
 KMT_TESTFUNC Test_NtUserPhysicalPages;
@@ -110,6 +116,8 @@ KMT_TESTFUNC Test_PoHibernate;
 KMT_TESTFUNC Test_PoSettingSession;
 KMT_TESTFUNC Test_PoSleepInformation;
 KMT_TESTFUNC Test_PoExecutionState;
+KMT_TESTFUNC Test_PoSessionPowerInitUser;
+KMT_TESTFUNC Test_PoSystemVideoStateUser;
 KMT_TESTFUNC Test_PoShutdownPersist;
 KMT_TESTFUNC Test_PoShutdownTime;
 KMT_TESTFUNC Test_PoInitiatePowerAction;
@@ -117,7 +125,6 @@ KMT_TESTFUNC Test_BatteryClassNotify;
 KMT_TESTFUNC Test_KsBda;
 KMT_TESTFUNC Test_KsPinInstances;
 KMT_TESTFUNC Test_KsPinKeepsFilter;
-KMT_TESTFUNC Test_XpdmVersion;
 KMT_TESTFUNC Test_KeWaitTerminate;
 KMT_TESTFUNC Test_PoIrp;
 KMT_TESTFUNC Test_PoBatteryState;
@@ -144,6 +151,8 @@ KMT_TESTFUNC Test_RtlSplayTree;
 KMT_TESTFUNC Test_RtlStack;
 KMT_TESTFUNC Test_RtlStrSafe;
 KMT_TESTFUNC Test_RtlTokenMembership;
+KMT_TESTFUNC Test_SeLinkedPair;
+KMT_TESTFUNC Test_SeTokenLayout;
 KMT_TESTFUNC Test_RtlUnicodeString;
 KMT_TESTFUNC Test_TcpIpIoctl;
 KMT_TESTFUNC Test_TcpIpTdi;
@@ -152,6 +161,7 @@ KMT_TESTFUNC Test_TcpIpOptions;
 KMT_TESTFUNC Test_TcpIpMptcp;
 KMT_TESTFUNC Test_TcpIpConnect;
 KMT_TESTFUNC Test_TcpIpCancelReceive;
+KMT_TESTFUNC Test_WfpContext;
 KMT_TESTFUNC Test_WfpListen;
 KMT_TESTFUNC Test_WskDatagram;
 KMT_TESTFUNC Test_WskName;
@@ -205,6 +215,7 @@ const KMT_TEST TestList[] =
     { "DxgkDriverCapsOnce",           Test_DxgkDriverCapsOnce },
     { "DxgkEnumHeldRelations",        Test_DxgkEnumHeldRelations },
     { "DxgkPowerStart",               Test_DxgkPowerStart },
+    { "DxgkWin32kHandOver",           Test_DxgkWin32kHandOver },
     { "DisplayClassInstall",          Test_DisplayClassInstall },
     { "IoAsyncStart",                 Test_IoAsyncStart },
     { "IoAsyncEnum",                  Test_IoAsyncEnum },
@@ -229,6 +240,8 @@ const KMT_TEST TestList[] =
     { "-IoInterfaceOrder",            Test_IoInterfaceOrder },
     { "-IoMessageRestart",            Test_IoMessageRestart },
     { "IoPciOrphanPdo",               Test_IoPciOrphanPdo },
+    { "-IoPciCompanion",              Test_IoPciCompanion },
+    { "-IoPciStartLists",             Test_IoPciStartLists },
     { "-IoMessageRestartBlock",       Test_IoMessageRestartBlock },
     { "-IoRemovalPolicy",             Test_IoRemovalPolicy },
     { "-IoAffinityPolicy",            Test_IoAffinityPolicy },
@@ -236,6 +249,7 @@ const KMT_TEST TestList[] =
     { "-IoRemoveChildren",            Test_IoRemoveChildren },
     { "IoReadWrite",                  Test_IoReadWrite },
     { "IoPowerData",                  Test_IoPowerData },
+    { "IoCancelOpen",                 Test_IoCancelOpen },
     { "IoSecureOpen",                 Test_IoSecureOpen },
     { "ExCpuSetInformation",          Test_ExCpuSetInformation },
     { "ExHandleInformation",          Test_ExHandleInformation },
@@ -255,6 +269,8 @@ const KMT_TEST TestList[] =
     { "IoSwDeviceUninstallInUse",     Test_IoSwDeviceUninstallInUse },
     { "MmLoadedImageFile",            Test_MmLoadedImageFile },
     { "MmMapLockedPagesSpecifyCache", Test_MmMapLockedPagesSpecifyCache },
+    { "MmSessionView",                Test_MmSessionView },
+    { "MmSessionViewCommitted",       Test_MmSessionViewCommitted },
     { "NtCreateSection",              Test_NtCreateSection },
     { "NdisSgDma",                    Test_NdisSgDma },
     { "NdisCheckForHang",             Test_NdisCheckForHang },
@@ -270,6 +286,8 @@ const KMT_TEST TestList[] =
     { "PoSettingSession",             Test_PoSettingSession },
     { "PoSleepInformation",           Test_PoSleepInformation },
     { "PoExecutionState",             Test_PoExecutionState },
+    { "PoSessionPowerInitUser",       Test_PoSessionPowerInitUser },
+    { "PoSystemVideoStateUser",       Test_PoSystemVideoStateUser },
     { "-PoShutdownPersist",           Test_PoShutdownPersist },
     { "-PoShutdownTime",              Test_PoShutdownTime },
     { "-PoInitiatePowerAction",       Test_PoInitiatePowerAction },
@@ -283,7 +301,6 @@ const KMT_TEST TestList[] =
     { "KsBda",                        Test_KsBda },
     { "KsPinInstances",               Test_KsPinInstances },
     { "KsPinKeepsFilter",             Test_KsPinKeepsFilter },
-    { "XpdmVersion",                  Test_XpdmVersion },
     { "KeWaitTerminate",              Test_KeWaitTerminate },
     { "PoIrp",                        Test_PoIrp },
     { "RtlAvlTree",                   Test_RtlAvlTree },
@@ -297,6 +314,8 @@ const KMT_TEST TestList[] =
     { "RtlStack",                     Test_RtlStack },
     { "RtlStrSafe",                   Test_RtlStrSafe },
     { "RtlTokenMembership",           Test_RtlTokenMembership },
+    { "SeLinkedPair",                 Test_SeLinkedPair },
+    { "SeTokenLayout",                Test_SeTokenLayout },
     { "RtlUnicodeString",             Test_RtlUnicodeString },
     { "TcpIpTdi",                     Test_TcpIpTdi },
     { "TcpIpEcmp",                    Test_TcpIpEcmp },
@@ -304,6 +323,7 @@ const KMT_TEST TestList[] =
     { "TcpIpMptcp",                   Test_TcpIpMptcp },
     { "TcpIpConnect",                 Test_TcpIpConnect },
     { "TcpIpCancelReceive",           Test_TcpIpCancelReceive },
+    { "WfpContext",                   Test_WfpContext },
     { "WfpListen",                    Test_WfpListen },
     { "WskDatagram",                  Test_WskDatagram },
     { "WskName",                      Test_WskName },

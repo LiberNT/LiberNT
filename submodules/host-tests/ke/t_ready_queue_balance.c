@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "ntos/ke/dpcobj.c"
 #include "ntos/ke/schedule.c"
 #include "ntos/ke/dispint.c"
 #include <hostrt.h>
@@ -27,7 +28,6 @@ BOOLEAN SmpDbgEnabled;
 VOID FASTCALL KiGetNonParkedProcessorSet(KAFFINITY *NonParkedSet) { KiCopyProcessorSet(NonParkedSet, KeActiveProcessors.Bitmap); }
 VOID FASTCALL KiHeteroPreferredProcessorSet(PKTHREAD Thread, KAFFINITY *ProcessorSet) { (void)Thread; (void)ProcessorSet; }
 VOID FASTCALL KiCheckProcessorUnpark(PKTHREAD Thread) { (void)Thread; }
-BOOLEAN FASTCALL KiIsDpcThreadBusy(PKPRCB Prcb, PKTHREAD Thread) { (void)Prcb; (void)Thread; return FALSE; }
 BOOLEAN FASTCALL KiShouldVacateProcessor(PKTHREAD Thread, PKPRCB Prcb) { (void)Thread; (void)Prcb; return FALSE; }
 
 /* The switch itself is the processor block's business: by now it names the thread that runs next */
@@ -69,7 +69,7 @@ static VOID Reset(VOID)
     {
         PKPRCB Prcb = &Pcr[Cpu].Prcb;
 
-        Pcr[Cpu].Self = (PKPCR)&Pcr[Cpu];
+        Pcr[Cpu].Self = (PVOID)&Pcr[Cpu];
         Pcr[Cpu].CurrentPrcb = Prcb;
         Prcb->Number = Cpu;
         for (Level = 0; Level < MAXIMUM_PRIORITY; Level++)
@@ -217,6 +217,41 @@ static BOOLEAN PrefixInPlace(ULONG Count, KPRIORITY Priority)
 
 static BOOLEAN QueuedOn(PKTHREAD Thread, ULONG Cpu);
 
+/* Force deferral so that a higher-priority thread is ready but has not been selected. */
+static VOID CheckDeferredYield(VOID)
+{
+    static KTHREAD Higher;
+    PKPRCB Prcb = &Pcr[1].Prcb;
+
+    Reset();
+    Busy[1].DeferPreemption = TRUE;
+    Higher.State = DeferredReady;
+    Higher.Priority = Higher.BasePriority = Busy[1].Priority + 1;
+    Higher.NextProcessor = Higher.IdealProcessor = 1;
+    AllowAll(&Higher);
+    PinTo(&Higher, 1);
+    KiDeferredReadyThread(&Higher);
+
+    HOST_CHECK(Prcb->CurrentThread == &Busy[1]);
+    HOST_CHECK(Higher.Priority > Busy[1].Priority);
+    HOST_CHECK(QueuedOn(&Higher, 1));
+    HOST_CHECK(Prcb->ReadySummary == PRIORITY_MASK(Higher.Priority));
+    HOST_CHECK(Busy[1].QueueDeferPreemption);
+    HOST_CHECK(Prcb->NextThread == NULL);
+    HOST_CHECK(Prcb->DpcData[DPC_NORMAL].DpcQueueDepth == 0);
+    HOST_CHECK(!Prcb->QuantumEnd);
+    HOST_CHECK(!KeShouldYieldProcessor());
+
+    /* At quantum end the processor must yield and run the queued thread. */
+    Prcb->QuantumEnd = TRUE;
+    HOST_CHECK(KeShouldYieldProcessor());
+    KiQuantumEnd();
+    HOST_CHECK(Prcb->CurrentThread == &Higher);
+    HOST_CHECK(Higher.State == Running);
+    HOST_CHECK(!Busy[1].QueueDeferPreemption);
+    HOST_CHECK(!Busy[1].DeferPreemption);
+}
+
 /* Processors 3 and Cpu may run the thread */
 static VOID SharedWith(PKTHREAD Thread, ULONG Cpu)
 {
@@ -289,12 +324,18 @@ static BOOLEAN QueuedOn(PKTHREAD Thread, ULONG Cpu)
 }
 
 static ULONG DispatchMask;
+static PKTHREAD Moved;
 
-VOID FASTCALL KiIpiSendProcessor(ULONG Number, ULONG Request)
+VOID FASTCALL (KiIpiSendProcessor)(ULONG Number, ULONG Request)
 {
     HOST_CHECK(Number < CPUS);
     HOST_CHECK(Number != KeGetCurrentPrcb()->Number);
     HOST_CHECK(Request == IPI_DPC);
+    if (Moved != NULL)
+    {
+        HOST_CHECK(Pcr[Number].Prcb.NextThread == Moved);
+        HOST_CHECK(Moved->ThreadLock == 0);
+    }
     HOST_CHECK(KiProcessorBlock[Number]->PrcbLock == 0);
     DispatchMask |= 1u << Number;
 }
@@ -489,7 +530,9 @@ static VOID CheckBalancedPreemption(VOID)
     Queue(&Crowd[1], 3, 9, 1);
     Crowd[1].BasePriority = 8;
     Crowd[1].DecayBoost = 1;
+    Moved = &Crowd[1];
     HOST_CHECK(KiBalanceReadyQueues(Target, KiBalanceQuantum));
+    Moved = NULL;
     HOST_CHECK(QueuedOn(&Crowd[0], 3));
     HOST_CHECK(Target->NextThread == &Crowd[1]);
     HOST_CHECK(Crowd[1].Priority == 9);
@@ -896,5 +939,6 @@ int main(void)
     HOST_CHECK(QueuedOn(&Busy[1], 1));
     HOST_CHECK(Pcr[3].Prcb.ReadySummary == 0);
 
+    CheckDeferredYield();
     return HOST_CHECK_DONE();
 }

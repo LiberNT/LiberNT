@@ -69,8 +69,7 @@ HANDLE _CreateActCtxFromFile(LPCWSTR FileName, int line)
     SetLastError(0xdeaddead);
     h = CreateActCtxW(&ActCtx);
     ok_(__FILE__, line)(h != INVALID_HANDLE_VALUE, "CreateActCtx failed for %S\n", FileName);
-    // In win10 last error is unchanged and in win2k3 it is ERROR_BAD_EXE_FORMAT
-    ok_(__FILE__, line)(GetLastError() == ERROR_BAD_EXE_FORMAT || GetLastError() == 0xdeaddead, "Wrong last error %lu\n", GetLastError());
+    ok_(__FILE__, line)(GetLastError() == ERROR_SUCCESS, "Wrong last error %lu\n", GetLastError());
 
     return h;
 }
@@ -397,6 +396,7 @@ START_TEST(RtlDosApplyFileIsolationRedirection_Ustr)
         if (h != INVALID_HANDLE_VALUE)
             bactivated = ActivateActCtx(h, &cookie);
 
+        NtCurrentPeb()->ProcessParameters->Flags |= RTL_USER_PROCESS_PARAMETERS_PRIVATE_DLL_PATH;
         TestRedirection();
         TestBuffers();
 

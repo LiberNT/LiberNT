@@ -7,6 +7,9 @@
 
 #include <apitest.h>
 #include <wincrypt.h>
+#include <wininet.h>
+
+#include "NameConstraintForms.h"
 
 static const BYTE RootCert[] =
 {
@@ -457,6 +460,21 @@ static const struct
 };
 
 static
+VOID
+CheckServerName(
+    _In_ PCCERT_CHAIN_CONTEXT Chain,
+    _In_ PCWSTR Host,
+    _In_ DWORD Expected)
+{
+    SSL_EXTRA_CERT_CHAIN_POLICY_PARA Ssl = { { sizeof(Ssl) }, AUTHTYPE_SERVER, 0, (PWSTR)Host };
+    CERT_CHAIN_POLICY_PARA Para = { sizeof(Para), 0, &Ssl };
+    CERT_CHAIN_POLICY_STATUS Status = { sizeof(Status) };
+
+    ok(CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, Chain, &Para, &Status), "policy failed\n");
+    ok(Status.dwError == Expected, "SSL policy 0x%lx, expected 0x%lx\n", Status.dwError, Expected);
+}
+
+static
 PCCERT_CHAIN_CONTEXT
 BuildChain(
     _In_ HCERTCHAINENGINE Engine,
@@ -478,18 +496,77 @@ BuildChain(
 
 static
 HCERTCHAINENGINE
-CreateEngine(VOID)
+CreateEngine(
+    _In_reads_bytes_(Size) const BYTE *Root,
+    _In_ DWORD Size)
 {
     CERT_CHAIN_ENGINE_CONFIG Config = { sizeof(Config) };
     HCERTCHAINENGINE Engine = NULL;
 
     Config.hExclusiveRoot = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
-    ok(CertAddEncodedCertificateToStore(Config.hExclusiveRoot, X509_ASN_ENCODING, RootCert, sizeof(RootCert),
+    ok(CertAddEncodedCertificateToStore(Config.hExclusiveRoot, X509_ASN_ENCODING, Root, Size,
                                         CERT_STORE_ADD_ALWAYS, NULL), "cannot add the root 0x%lx\n", GetLastError());
     ok(CertCreateCertificateChainEngine(&Config, &Engine), "CertCreateCertificateChainEngine failed 0x%lx\n",
        GetLastError());
     CertCloseStore(Config.hExclusiveRoot, 0);
     return Engine;
+}
+
+static
+VOID
+CheckForm(
+    _In_ HCERTCHAINENGINE Engine,
+    _In_ HCERTSTORE Store,
+    _In_reads_bytes_(Size) const BYTE *Certificate,
+    _In_ DWORD Size,
+    _In_ DWORD Error,
+    _In_opt_ PCWSTR Host)
+{
+    PCCERT_CHAIN_CONTEXT Chain = BuildChain(Engine, Store, Certificate, Size);
+
+    if (!Chain)
+        return;
+    ok(Chain->TrustStatus.dwErrorStatus == Error, "chain error 0x%lx, expected 0x%lx\n",
+       Chain->TrustStatus.dwErrorStatus, Error);
+    ok(Chain->rgpChain[0]->cElement == 3, "%lu elements\n", Chain->rgpChain[0]->cElement);
+    if (Chain->rgpChain[0]->cElement == 3)
+        ok(Chain->rgpChain[0]->rgpElement[1]->TrustStatus.dwErrorStatus == Error, "issuer error 0x%lx\n",
+           Chain->rgpChain[0]->rgpElement[1]->TrustStatus.dwErrorStatus);
+    if (Host)
+        CheckServerName(Chain, Host, Error ? CERT_E_CN_NO_MATCH : NO_ERROR);
+    CertFreeCertificateChain(Chain);
+}
+
+static
+VOID
+TestConstraintForms(VOID)
+{
+    HCERTCHAINENGINE Engine = CreateEngine(FormRoot, sizeof(FormRoot));
+    HCERTSTORE Store;
+    ULONG i;
+
+    Store = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
+    for (i = 0; i < ARRAYSIZE(FormIssuers); i++)
+        CertAddEncodedCertificateToStore(Store, X509_ASN_ENCODING, FormIssuers[i].Certificate, FormIssuers[i].Size,
+                                         CERT_STORE_ADD_ALWAYS, NULL);
+    for (i = 0; i < ARRAYSIZE(FormCases); i++)
+    {
+        winetest_push_context("%s", FormCases[i].Name);
+        CheckForm(Engine, Store, FormCases[i].Certificate, FormCases[i].Size, FormCases[i].Error, FormCases[i].Host);
+        winetest_pop_context();
+    }
+    /* Windows 11 calls such a name an invalid constraint, LiberNT counts it as excluded and not permitted */
+    for (i = 0; i < ARRAYSIZE(FormUndecodable); i++)
+    {
+        winetest_push_context("%s", FormUndecodable[i].Name);
+        CheckForm(Engine, Store, FormUndecodable[i].Certificate, FormUndecodable[i].Size,
+                  is_reactos() ? FormUndecodable[i].Error
+                               : CERT_TRUST_INVALID_EXTENSION | CERT_TRUST_INVALID_NAME_CONSTRAINTS,
+                  NULL);
+        winetest_pop_context();
+    }
+    CertFreeCertificateChainEngine(Engine);
+    CertCloseStore(Store, 0);
 }
 
 START_TEST(ChainNameConstraints)
@@ -499,7 +576,7 @@ START_TEST(ChainNameConstraints)
         { ExcludedCert, sizeof(ExcludedCert) }, { PermittedCert, sizeof(PermittedCert) },
         { PermittedMailCert, sizeof(PermittedMailCert) }, { PermittedTwoCert, sizeof(PermittedTwoCert) },
     };
-    HCERTCHAINENGINE Engine = CreateEngine();
+    HCERTCHAINENGINE Engine = CreateEngine(RootCert, sizeof(RootCert));
     PCCERT_CHAIN_CONTEXT Chain;
     HCERTSTORE Store;
     ULONG i;
@@ -526,4 +603,5 @@ START_TEST(ChainNameConstraints)
     }
     CertFreeCertificateChainEngine(Engine);
     CertCloseStore(Store, 0);
+    TestConstraintForms();
 }

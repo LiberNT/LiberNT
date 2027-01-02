@@ -29,7 +29,7 @@
 #include <ddk/d3dkmthk.h>
 
 #ifndef W32KAPI
-# if defined(__LIBERNT__) && defined(_GDI32_)
+# if defined(__LIBERNT__) && (defined(_GDI32_) || defined(_W32KCLIENT_))
 #  define W32KAPI
 # elif defined(_WIN32U_) || defined(WINE_UNIX_LIB)
 #  define W32KAPI DECLSPEC_EXPORT
@@ -76,8 +76,9 @@ typedef struct _GDI_HANDLE_ENTRY
 #define NTGDI_OBJ_ENHMETAFILE     0x460000
 #define NTGDI_OBJ_METADC          0x660000
 #define NTGDI_OBJ_PAL             0x080000
-#define NTGDI_OBJ_BITMAP          0x090000
+#define NTGDI_OBJ_BITMAP          NTGDI_OBJ_SURF
 #define NTGDI_OBJ_FONT            0x0a0000
+#define NTGDI_OBJ_COLORSPACE      0x090000
 #define NTGDI_OBJ_BRUSH           0x100000
 #define NTGDI_OBJ_PEN             0x300000
 #define NTGDI_OBJ_EXTPEN          0x500000
@@ -114,8 +115,9 @@ enum
 
 enum
 {
-    NtGdiLPtoDP,
     NtGdiDPtoLP,
+    NtGdiLPtoDP,
+    NtGdiLPtoFX,
 };
 
 enum
@@ -155,6 +157,7 @@ enum
     NtGdiGetBrushOrgEx,
     NtGdiGetCurrentPosition,
     NtGdiGetDCOrg,
+    NtGdiGetViewportExt,
 };
 
 enum
@@ -176,6 +179,12 @@ enum
 #define MWT_SET  4
 
 /* structs not compatible with native Windows */
+typedef struct _LOGCOLORSPACEEXW
+{
+    LOGCOLORSPACEW lcsColorSpace;
+    DWORD          dwFlags;
+} LOGCOLORSPACEEXW, *PLOGCOLORSPACEEXW;
+
 #ifdef __WINESRC__
 
 typedef struct DC_ATTR
@@ -214,6 +223,8 @@ typedef struct DC_ATTR
     UINT64    emf;                 /* client EMF record pointer */
     UINT64    abort_proc;          /* AbortProc for printing */
     UINT64    print;               /* client printer info pointer */
+    UINT      color_space;         /* selected colour space handle */
+    UINT      icm_mode;            /* ICM_ON, ICM_OFF or ICM_DONE_OUTSIDEDC */
 } DC_ATTR;
 
 struct font_enum_entry
@@ -315,6 +326,7 @@ W32KAPI BOOL     WINAPI NtGdiCancelDC( HDC hdc );
 W32KAPI BOOL     WINAPI NtGdiCloseFigure( HDC hdc );
 W32KAPI INT      WINAPI NtGdiCombineRgn( HRGN dest, HRGN src1, HRGN src2, INT mode );
 W32KAPI BOOL     WINAPI NtGdiComputeXformCoefficients( HDC hdc );
+W32KAPI HANDLE   WINAPI NtGdiCreateColorSpace( LOGCOLORSPACEEXW *logcs );
 W32KAPI HBITMAP  WINAPI NtGdiCreateBitmap( INT width, INT height, UINT planes,
                                            UINT bpp, const void *bits );
 W32KAPI HANDLE   WINAPI NtGdiCreateClientObj( ULONG type );
@@ -347,10 +359,13 @@ W32KAPI INT      WINAPI NtGdiDescribePixelFormat( HDC hdc, INT format, UINT size
 W32KAPI LONG     WINAPI NtGdiDoPalette( HGDIOBJ handle, WORD start, WORD count, void *entries,
                                         DWORD func, BOOL inbound );
 W32KAPI BOOL     WINAPI NtGdiDrawStream( HDC hdc, ULONG in, void *pvin );
+W32KAPI BOOL     WINAPI NtGdiDeleteColorSpace( HANDLE colorspace );
+W32KAPI INT      WINAPI NtGdiDrawEscape( HDC hdc, INT escape, INT size, char *data );
 W32KAPI BOOL     WINAPI NtGdiEllipse( HDC hdc, INT left, INT top, INT right, INT bottom );
 W32KAPI INT      WINAPI NtGdiEndDoc( HDC hdc );
 W32KAPI BOOL     WINAPI NtGdiEndPath( HDC hdc );
 W32KAPI INT      WINAPI NtGdiEndPage( HDC hdc );
+W32KAPI ULONG    WINAPI NtGdiEnumObjects( HDC hdc, INT type, ULONG size, void *buffer );
 W32KAPI BOOL     WINAPI NtGdiEnumFonts( HDC hdc, ULONG type, ULONG win32_compat, ULONG face_name_len,
                                         const WCHAR *face_name, ULONG charset, ULONG *count, void *buf );
 W32KAPI BOOL     WINAPI NtGdiEqualRgn( HRGN hrgn1, HRGN hrgn2 );
@@ -444,7 +459,8 @@ W32KAPI INT      WINAPI NtGdiOffsetClipRgn( HDC hdc, INT x, INT y );
 W32KAPI INT      WINAPI NtGdiOffsetRgn( HRGN hrgn, INT x, INT y );
 W32KAPI HDC      WINAPI NtGdiOpenDCW( UNICODE_STRING *device, const DEVMODEW *devmode,
                                       UNICODE_STRING *output, ULONG type, BOOL is_display,
-                                      HANDLE hspool, DRIVER_INFO_2W *driver_info, void *pdev );
+                                      BOOL skip_redirection, HANDLE hspool, DRIVER_INFO_2W *driver_info,
+                                      void *pdev );
 W32KAPI BOOL     WINAPI NtGdiPatBlt( HDC hdc, INT left, INT top, INT width, INT height, DWORD rop );
 W32KAPI HRGN     WINAPI NtGdiPathToRegion( HDC hdc );
 W32KAPI BOOL     WINAPI NtGdiPlgBlt( HDC hdc, const POINT *point, HDC hdc_src, INT x_src, INT y_src,
@@ -482,6 +498,205 @@ W32KAPI BOOL     WINAPI NtGdiSetBitmapDimension( HBITMAP hbitmap, INT x, INT y, 
 W32KAPI BOOL     WINAPI NtGdiSetBrushOrg( HDC hdc, INT x, INT y, POINT *prev_org );
 W32KAPI UINT     WINAPI NtGdiSetBoundsRect( HDC hdc, const RECT *rect, UINT flags );
 W32KAPI BOOL     WINAPI NtGdiSetColorAdjustment( HDC hdc, const COLORADJUSTMENT *ca );
+W32KAPI BOOL     WINAPI NtGdiSetColorSpace( HDC hdc, HCOLORSPACE colorspace );
+#ifndef ICM_SET_MODE
+#define ICM_SET_MODE 1
+#endif
+W32KAPI BOOL     WINAPI NtGdiSetIcmMode( HDC hdc, ULONG command, ULONG mode );
+W32KAPI BOOL     WINAPI NtGdiAnyLinkedFonts( void );
+W32KAPI BOOL     WINAPI NtGdiCombineTransform( LPXFORM pxfDst, LPXFORM pxfSrc1, LPXFORM pxfSrc2 );
+W32KAPI ULONG    WINAPI NtGdiDdQueryVisRgnUniqueness( void );
+W32KAPI ULONG_PTR WINAPI NtGdiGetColorSpaceforBitmap( HBITMAP handle );
+W32KAPI void *   WINAPI NtGdiGetDhpdev( HANDLE device );
+W32KAPI UINT     WINAPI NtGdiGetPublicFontTableChangeCookie( void );
+W32KAPI BOOL     WINAPI NtGdiGetTextExtent( HDC handle, LPWSTR string, INT count, LPSIZE size, UINT flags );
+W32KAPI BOOL     WINAPI NtGdiMakeInfoDC( HDC hdc, BOOL bSet );
+W32KAPI BOOL     WINAPI NtGdiMonoBitmap( HBITMAP handle );
+W32KAPI DWORD    WINAPI NtGdiGetCharacterPlacementW( HDC hdc, WCHAR *str, INT count, INT max_extent, GCP_RESULTSW *results, DWORD flags );
+W32KAPI BOOL     WINAPI NtGdiPolyTextOutW( HDC hdc, POLYTEXTW *texts, UINT count, DWORD codepage );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDICacheHybridQueryValue( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetCachedHybridQueryValue( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDIDDisplayEnum( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDIDispMgrCreate( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDIDispMgrSourceOperation( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDIDispMgrTargetOperation( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetMemoryBudgetTarget( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDISetMemoryBudgetTarget( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetProcessSchedulingPriorityBand( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDISetProcessSchedulingPriorityBand( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetYieldPercentage( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDISetYieldPercentage( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetSharedResourceAdapterLuidFlipManager( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetSwapChainSurfacePhysicalAddress( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDINetDispGetNextChunkInfo( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3, ULONG_PTR arg4, ULONG_PTR arg5, ULONG_PTR arg6, ULONG_PTR arg7 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDINetDispQueryMiracastDisplayDeviceStatus( ULONG_PTR arg1, ULONG_PTR arg2 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDINetDispQueryMiracastDisplayDeviceSupport( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDINetDispStartMiracastDisplayDevice( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDINetDispStopMiracastDisplayDevice( ULONG_PTR arg1, ULONG_PTR arg2 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDIOpenBundleObjectNtHandleFromName( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDISetProcessDeviceRemovalSupport( ULONG_PTR arg1 );
+W32KAPI NTSTATUS WINAPI NtGdiDdDDISetStereoEnabled( BOOL enabled );
+W32KAPI HANDLE   WINAPI NtGdiCreateServerMetaFile( DWORD type, ULONG size, BYTE * data, DWORD mm, DWORD xext, DWORD yext );
+W32KAPI ULONG    WINAPI NtGdiGetServerMetaFileBits( HANDLE handle, ULONG size, BYTE * data, DWORD * type, DWORD * mm, DWORD * xext, DWORD * yext );
+W32KAPI NTSTATUS WINAPI NtGdiEnsureDpiDepDefaultGuiFontForPlateau( INT dpi );
+W32KAPI NTSTATUS WINAPI NtGdiGetCurrentDpiInfo( HMONITOR monitor, void * info );
+W32KAPI HANDLE   WINAPI NtGdiCreateColorTransform( HDC hdc, LOGCOLORSPACEW * cs, void * src, ULONG src_size, void * dst, ULONG dst_size, void * target, ULONG target_size );
+W32KAPI BOOL     WINAPI NtGdiDeleteColorTransform( HDC hdc, HANDLE transform );
+W32KAPI BOOL     WINAPI NtGdiCheckBitmapBits( HDC hdc, HANDLE transform, void * bits, ULONG format, DWORD width, DWORD height, DWORD stride, BYTE * results );
+W32KAPI ULONG    WINAPI NtGdiColorCorrectPalette( HDC hdc, HPALETTE palette, ULONG first, ULONG count, PALETTEENTRY * entries, ULONG command );
+W32KAPI LONG     WINAPI NtGdiGetDCDpiScaleValue( HDC hdc );
+W32KAPI LONG     WINAPI NtGdiGetBitmapDpiScaleValue( HBITMAP bitmap );
+W32KAPI HBITMAP  WINAPI NtGdiCreateSessionMappedDIBSection( HDC hdc, HANDLE section, DWORD offset, BITMAPINFO * info, DWORD usage, UINT header_size, ULONG flags, ULONG_PTR color_space );
+W32KAPI HBITMAP  WINAPI NtGdiCreateBitmapFromDxSurface( HDC hdc, UINT width, UINT height, DWORD format, HANDLE surface );
+W32KAPI HBITMAP  WINAPI NtGdiCreateBitmapFromDxSurface2( HDC hdc, UINT width, UINT height, DWORD format, DWORD subresource, BOOL nt_handle, HANDLE surface );
+W32KAPI BOOL     WINAPI NtGdiBeginGdiRendering( HBITMAP bitmap, BOOL discard, void * device );
+W32KAPI BOOL     WINAPI NtGdiEndGdiRendering( HBITMAP bitmap, BOOL discard, BOOL * removed, void * device );
+W32KAPI BOOL     WINAPI NtGdiDwmCreatedBitmapRemotingOutput( void );
+W32KAPI BOOL     WINAPI NtGdiGetUFI( HDC hdc, void * ufi, DESIGNVECTOR * dv, ULONG * dv_size, ULONG * checksum, ULONG * flags );
+W32KAPI BOOL     WINAPI NtGdiGetEmbUFI( HDC hdc, void * ufi, DESIGNVECTOR * dv, ULONG * dv_size, ULONG * checksum, ULONG * flags, void ** embed_id );
+W32KAPI INT      WINAPI NtGdiQueryFonts( void * ufis, ULONG count, LARGE_INTEGER * timestamp );
+W32KAPI BOOL     WINAPI NtGdiForceUFIMapping( HDC hdc, void * ufi );
+W32KAPI BOOL     WINAPI NtGdiGetUFIPathname( void * ufi, ULONG * chars, WCHAR * path, ULONG * files, ULONG flags, BOOL * mem_font, ULONG * view_size, void * view, BOOL * ttc, ULONG * ttc_index );
+W32KAPI INT      WINAPI NtGdiGetLinkedUFIs( HDC hdc, void * ufis, INT count );
+W32KAPI BOOL     WINAPI NtGdiSetLinkedUFIs( HDC hdc, void * ufis, ULONG count );
+W32KAPI BOOL     WINAPI NtGdiGetFontResourceInfoInternalW( WCHAR * files, ULONG chars, ULONG count, UINT size, DWORD * written, void * buffer, DWORD type );
+W32KAPI BOOL     WINAPI NtGdiGetETM( HDC hdc, void * etm );
+W32KAPI BOOL     WINAPI NtGdiGetWidthTable( HDC hdc, ULONG special, const WCHAR * chars, ULONG count, USHORT * widths, void * width_data, ULONG * info );
+W32KAPI UINT     WINAPI NtGdiGetStringBitmapW( HDC hdc, WCHAR * str, UINT count, UINT size, BYTE * bitmap );
+W32KAPI BOOL     WINAPI NtGdiSetFontXform( HDC hdc, DWORD xscale, DWORD yscale );
+W32KAPI BOOL     WINAPI NtGdiScaleRgn( HDC hdc, HRGN region );
+W32KAPI BOOL     WINAPI NtGdiGetDeviceCapsAll( HDC hdc, void * caps );
+W32KAPI BOOL     WINAPI NtGdiGetMonitorID( HDC hdc, DWORD size, WCHAR * id );
+W32KAPI NTSTATUS WINAPI NtGdiFullscreenControl( ULONG command, void *input, DWORD input_length,
+                                                void *output, ULONG *output_length );
+W32KAPI BOOL     WINAPI NtGdiHLSurfGetInformation( HANDLE surface, ULONG info_class, void * info, ULONG * length );
+W32KAPI BOOL     WINAPI NtGdiHLSurfSetInformation( HANDLE surface, ULONG info_class, void * info, ULONG length );
+W32KAPI NTSTATUS WINAPI NtGdiDdCreateFullscreenSprite( HDC hdc, COLORREF key, HANDLE * sprite, HDC * sprite_dc );
+W32KAPI NTSTATUS WINAPI NtGdiDdDestroyFullscreenSprite( HDC hdc, HANDLE sprite );
+W32KAPI NTSTATUS WINAPI NtGdiDdNotifyFullscreenSpriteUpdate( HDC hdc, HANDLE sprite );
+W32KAPI NTSTATUS WINAPI NtGdiGetPhysicalMonitorFromTarget( void *reserved1, void *reserved2, void *reserved3, void *reserved4 );
+W32KAPI BOOL     WINAPI NtGdiBRUSHOBJ_DeleteRbrush( void * pbo, void * pboB );
+W32KAPI HANDLE   WINAPI NtGdiBRUSHOBJ_hGetColorTransform( void * pbo );
+W32KAPI void *   WINAPI NtGdiBRUSHOBJ_pvAllocRbrush( void * pbo, ULONG cj );
+W32KAPI void *   WINAPI NtGdiBRUSHOBJ_pvGetRbrush( void * pbo );
+W32KAPI ULONG    WINAPI NtGdiBRUSHOBJ_ulGetBrushColor( void * pbo );
+W32KAPI BOOL     WINAPI NtGdiCLIPOBJ_bEnum( void * pco, ULONG cj, void * pul );
+W32KAPI ULONG    WINAPI NtGdiCLIPOBJ_cEnumStart( void * pco, BOOL bAll, ULONG iType, ULONG iDirection, ULONG cLimit );
+W32KAPI void *   WINAPI NtGdiCLIPOBJ_ppoGetPath( void * pco );
+W32KAPI BOOL     WINAPI NtGdiEngAlphaBlend( void * psoDest, void * psoSrc, void * pco, void * pxlo, void * prclDest, void * prclSrc, void * pBlendObj );
+W32KAPI BOOL     WINAPI NtGdiEngAssociateSurface( HANDLE hsurf, HANDLE hdev, ULONG flHooks );
+W32KAPI BOOL     WINAPI NtGdiEngBitBlt( void * psoDst, void * psoSrc, void * psoMask, void * pco, void * pxlo, void * prclDst, void * pptlSrc, void * pptlMask, void * pbo, void * pptlBrush, ULONG rop4 );
+W32KAPI BOOL     WINAPI NtGdiEngCheckAbort( void * pso );
+W32KAPI void *   WINAPI NtGdiEngComputeGlyphSet( INT nCodePage, INT nFirstChar, INT cChars );
+W32KAPI BOOL     WINAPI NtGdiEngCopyBits( void * psoDst, void * psoSrc, void * pco, void * pxlo, void * prclDst, void * pptlSrc );
+W32KAPI HANDLE   WINAPI NtGdiEngCreateBitmap( SIZEL sizl, LONG lWidth, ULONG iFormat, ULONG fl, void * pvBits );
+W32KAPI void *   WINAPI NtGdiEngCreateClip( void );
+W32KAPI HANDLE   WINAPI NtGdiEngCreateDeviceBitmap( HANDLE dhsurf, SIZEL sizl, ULONG iFormatCompat );
+W32KAPI HANDLE   WINAPI NtGdiEngCreateDeviceSurface( HANDLE dhsurf, SIZEL sizl, ULONG iFormatCompat );
+W32KAPI HANDLE   WINAPI NtGdiEngCreatePalette( ULONG iMode, ULONG cColors, void * pulColors, ULONG flRed, ULONG flGreen, ULONG flBlue );
+W32KAPI NTSTATUS WINAPI NtGdiEngDeleteClip( void * pco );
+W32KAPI BOOL     WINAPI NtGdiEngDeletePalette( HANDLE hPal );
+W32KAPI NTSTATUS WINAPI NtGdiEngDeletePath( void * ppo );
+W32KAPI BOOL     WINAPI NtGdiEngDeleteSurface( HANDLE hsurf );
+W32KAPI BOOL     WINAPI NtGdiEngEraseSurface( void * pso, void * prcl, ULONG iColor );
+W32KAPI BOOL     WINAPI NtGdiEngFillPath( void * pso, void * ppo, void * pco, void * pbo, void * pptlBrushOrg, ULONG mix, ULONG flOptions );
+W32KAPI BOOL     WINAPI NtGdiEngGradientFill( void * psoDest, void * pco, void * pxlo, void * pVertex, ULONG nVertex, void * pMesh, ULONG nMesh, void * prclExtents, void * pptlDitherOrg, ULONG ulMode );
+W32KAPI BOOL     WINAPI NtGdiEngLineTo( void * pso, void * pco, void * pbo, LONG x1, LONG y1, LONG x2, LONG y2, void * prclBounds, ULONG mix );
+W32KAPI void *   WINAPI NtGdiEngLockSurface( HANDLE hsurf );
+W32KAPI BOOL     WINAPI NtGdiEngMarkBandingSurface( HANDLE hsurf );
+W32KAPI BOOL     WINAPI NtGdiEngPaint( void * pso, void * pco, void * pbo, void * pptlBrushOrg, ULONG mix );
+W32KAPI BOOL     WINAPI NtGdiEngPlgBlt( void * psoTrg, void * psoSrc, void * psoMsk, void * pco, void * pxlo, void * pca, void * pptlBrushOrg, void * pptfxDest, void * prclSrc, void * pptlMask, ULONG iMode );
+W32KAPI BOOL     WINAPI NtGdiEngStretchBlt( void * psoDest, void * psoSrc, void * psoMask, void * pco, void * pxlo, void * pca, void * pptlHTOrg, void * prclDest, void * prclSrc, void * pptlMask, ULONG iMode );
+W32KAPI BOOL     WINAPI NtGdiEngStretchBltROP( void * psoTrg, void * psoSrc, void * psoMask, void * pco, void * pxlo, void * pca, void * pptlBrushOrg, void * prclTrg, void * prclSrc, void * pptlMask, ULONG iMode, void * pbo, ULONG rop4 );
+W32KAPI BOOL     WINAPI NtGdiEngStrokeAndFillPath( void * pso, void * ppo, void * pco, void * pxo, void * pboStroke, void * plineattrs, void * pboFill, void * pptlBrushOrg, ULONG mix, ULONG flOptions );
+W32KAPI BOOL     WINAPI NtGdiEngStrokePath( void * pso, void * ppo, void * pco, void * pxo, void * pbo, void * pptlBrushOrg, void * plineattrs, ULONG mix );
+W32KAPI BOOL     WINAPI NtGdiEngTextOut( void * pso, void * pstro, void * pfo, void * pco, void * prclExtra, void * prclOpaque, void * pboFore, void * pboOpaque, void * pptlOrg, ULONG mix );
+W32KAPI BOOL     WINAPI NtGdiEngTransparentBlt( void * psoDst, void * psoSrc, void * pco, void * pxlo, void * prclDst, void * prclSrc, ULONG iTransColor, ULONG ulReserved );
+W32KAPI NTSTATUS WINAPI NtGdiEngUnlockSurface( void * pso );
+W32KAPI ULONG    WINAPI NtGdiFONTOBJ_cGetAllGlyphHandles( void * pfo, void * phg );
+W32KAPI ULONG    WINAPI NtGdiFONTOBJ_cGetGlyphs( void * pfo, ULONG iMode, ULONG cGlyph, void * phg, void * ppvGlyph );
+W32KAPI void *   WINAPI NtGdiFONTOBJ_pQueryGlyphAttrs( void * pfo, ULONG iMode );
+W32KAPI void *   WINAPI NtGdiFONTOBJ_pfdg( void * pfo );
+W32KAPI void *   WINAPI NtGdiFONTOBJ_pifi( void * pfo );
+W32KAPI void *   WINAPI NtGdiFONTOBJ_pvTrueTypeFontFile( void * pfo, void * pcjFile );
+W32KAPI void *   WINAPI NtGdiFONTOBJ_pxoGetXform( void * pfo );
+W32KAPI NTSTATUS WINAPI NtGdiFONTOBJ_vGetInfo( void * pfo, ULONG cjSize, void * pfi );
+W32KAPI LONG     WINAPI NtGdiHT_Get8BPPFormatPalette( void * pPaletteEntry, USHORT RedGamma, USHORT GreenGamma, USHORT BlueGamma );
+W32KAPI LONG     WINAPI NtGdiHT_Get8BPPMaskPalette( void * pPaletteEntry, BOOL Use8BPPMaskPal, BYTE CMYMask, USHORT RedGamma, USHORT GreenGamma, USHORT BlueGamma );
+W32KAPI BOOL     WINAPI NtGdiPATHOBJ_bEnum( void * ppo, void * ppd );
+W32KAPI BOOL     WINAPI NtGdiPATHOBJ_bEnumClipLines( void * ppo, ULONG cb, void * pcl );
+W32KAPI NTSTATUS WINAPI NtGdiPATHOBJ_vEnumStart( void * ppo );
+W32KAPI NTSTATUS WINAPI NtGdiPATHOBJ_vEnumStartClipLines( void * ppo, void * pco, void * pso, void * pla );
+W32KAPI NTSTATUS WINAPI NtGdiPATHOBJ_vGetBounds( void * ppo, void * prectfx );
+W32KAPI BOOL     WINAPI NtGdiSTROBJ_bEnum( void * pstro, void * pc, void * ppgpos );
+W32KAPI BOOL     WINAPI NtGdiSTROBJ_bEnumPositionsOnly( void * pstro, void * pc, void * ppgpos );
+W32KAPI BOOL     WINAPI NtGdiSTROBJ_bGetAdvanceWidths( void * pstro, ULONG iFirst, ULONG c, void * pptqD );
+W32KAPI DWORD    WINAPI NtGdiSTROBJ_dwGetCodePage( void * pstro );
+W32KAPI NTSTATUS WINAPI NtGdiSTROBJ_vEnumStart( void * pstro );
+W32KAPI BOOL     WINAPI NtGdiXFORMOBJ_bApplyXform( void * pxo, ULONG iMode, ULONG cPoints, void * pvIn, void * pvOut );
+W32KAPI ULONG    WINAPI NtGdiXFORMOBJ_iGetXform( void * pxo, void * pxform );
+W32KAPI ULONG    WINAPI NtGdiXLATEOBJ_cGetPalette( void * pxlo, ULONG iPal, ULONG cPal, void * pPal );
+W32KAPI HANDLE   WINAPI NtGdiXLATEOBJ_hGetColorTransform( void * pxlo );
+W32KAPI ULONG    WINAPI NtGdiXLATEOBJ_iXlate( void * pxlo, ULONG iColor );
+W32KAPI DWORD    WINAPI NtGdiGetGlyphIndicesWInternal( HDC hdc, WCHAR * str, INT count, WORD * indices, DWORD mode, BOOL subset );
+W32KAPI ULONG    WINAPI NtGdiSetFontEnumeration( ULONG type );
+W32KAPI ULONG    WINAPI NtGdiQueryFontAssocInfo( HDC hdc );
+W32KAPI BOOL     WINAPI NtGdiEnableEudc( BOOL enable );
+W32KAPI BOOL     WINAPI NtGdiEudcLoadUnloadLink( const WCHAR * face, UINT face_len, const WCHAR * path, UINT path_len, INT priority, INT type, BOOL load );
+W32KAPI ULONG    WINAPI NtGdiGetEudcTimeStampEx( WCHAR * face, ULONG face_len, BOOL system );
+W32KAPI ULONG    WINAPI NtGdiGetEmbedFonts( void );
+W32KAPI BOOL     WINAPI NtGdiAddEmbFontToDC( HDC hdc, void ** id );
+W32KAPI BOOL     WINAPI NtGdiChangeGhostFont( void ** id, BOOL load );
+W32KAPI BOOL     WINAPI NtGdiUnmapMemFont( void * view );
+W32KAPI BOOL     WINAPI NtGdiRemoveMergeFont( HDC hdc, void * ufi );
+W32KAPI BOOL     WINAPI NtGdiAddRemoteMMInstanceToDC( HDC hdc, void * ddv, ULONG size );
+W32KAPI BOOL     WINAPI NtGdiAddRemoteFontToDC( HDC hdc, void * buffer, ULONG size, void * ufi );
+W32KAPI NTSTATUS WINAPI NtGdiAddInitialFonts( void );
+W32KAPI NTSTATUS WINAPI NtGdiGetProcessSessionFonts( HANDLE process, HANDLE * files, DWORD * count, WCHAR * paths, DWORD * size );
+W32KAPI ULONG_PTR WINAPI NtGdiInit2( void );
+W32KAPI BOOL     WINAPI NtGdiDisableUMPDSandboxing( void );
+W32KAPI NTSTATUS WINAPI NtGdiSetUMPDSandboxState( BOOL enabled );
+W32KAPI NTSTATUS WINAPI NtGdiGetStats( HANDLE process, INT index, INT pid_type, void * results, UINT size );
+W32KAPI BOOL     WINAPI NtGdiDoBanding( HDC hdc, BOOL start, POINTL * origin, SIZE * size );
+W32KAPI ULONG    WINAPI NtGdiGetPerBandInfo( HDC hdc, void * info );
+W32KAPI BOOL     WINAPI NtGdiUnloadPrinterDriver( WCHAR * name, ULONG size );
+W32KAPI BOOL     WINAPI NtGdiSetPUMPDOBJ( HANDLE umpd, BOOL store, HANDLE * out, BOOL * wow64 );
+W32KAPI BOOL     WINAPI NtGdiUMPDEngFreeUserMem( void ** mem );
+W32KAPI NTSTATUS WINAPI NtGdiGetNumberOfPhysicalMonitors( UNICODE_STRING * name, DWORD * count );
+W32KAPI NTSTATUS WINAPI NtGdiGetPhysicalMonitors( UNICODE_STRING * name, DWORD size, DWORD * count, HANDLE * handles );
+W32KAPI NTSTATUS WINAPI NtGdiDestroyPhysicalMonitor( HANDLE monitor );
+W32KAPI NTSTATUS WINAPI NtGdiGetPhysicalMonitorDescription( HANDLE monitor, DWORD chars, WCHAR * description );
+W32KAPI NTSTATUS WINAPI NtGdiDDCCIGetVCPFeature( HANDLE monitor, DWORD code, void * type, DWORD * current, DWORD * maximum );
+W32KAPI NTSTATUS WINAPI NtGdiDDCCISetVCPFeature( HANDLE monitor, DWORD code, DWORD value );
+W32KAPI NTSTATUS WINAPI NtGdiDDCCISaveCurrentSettings( HANDLE monitor );
+W32KAPI NTSTATUS WINAPI NtGdiDDCCIGetCapabilitiesStringLength( HANDLE monitor, DWORD * length );
+W32KAPI NTSTATUS WINAPI NtGdiDDCCIGetCapabilitiesString( HANDLE monitor, char * str, DWORD length );
+W32KAPI NTSTATUS WINAPI NtGdiDDCCIGetTimingReport( HANDLE monitor, void * report );
+W32KAPI NTSTATUS WINAPI NtGdiCreateOPMProtectedOutputs( UNICODE_STRING * name, ULONG semantics, DWORD size, DWORD * count, HANDLE * handles );
+W32KAPI NTSTATUS WINAPI NtGdiCreateOPMProtectedOutput( void * luid, ULONG target, ULONG semantics, HANDLE * handle );
+W32KAPI NTSTATUS WINAPI NtGdiGetSuggestedOPMProtectedOutputArraySize( UNICODE_STRING * name, DWORD * size );
+W32KAPI NTSTATUS WINAPI NtGdiDestroyOPMProtectedOutput( HANDLE output );
+W32KAPI NTSTATUS WINAPI NtGdiGetOPMInformation( HANDLE output, void * params, void * info );
+W32KAPI NTSTATUS WINAPI NtGdiGetCOPPCompatibleOPMInformation( HANDLE output, void * params, void * info );
+W32KAPI NTSTATUS WINAPI NtGdiConfigureOPMProtectedOutput( HANDLE output, void * params, ULONG size, void * additional );
+W32KAPI NTSTATUS WINAPI NtGdiGetOPMRandomNumber( HANDLE output, void * random );
+W32KAPI NTSTATUS WINAPI NtGdiSetOPMSigningKeyAndSequenceNumbers( HANDLE output, void * params );
+W32KAPI NTSTATUS WINAPI NtGdiGetCertificate( UNICODE_STRING * name, ULONG type, BYTE * cert, ULONG size );
+W32KAPI NTSTATUS WINAPI NtGdiGetCertificateSize( UNICODE_STRING * name, ULONG type, ULONG * size );
+W32KAPI NTSTATUS WINAPI NtGdiGetCertificateByHandle( HANDLE output, ULONG type, BYTE * cert, ULONG size );
+W32KAPI NTSTATUS WINAPI NtGdiGetCertificateSizeByHandle( HANDLE output, ULONG type, ULONG * size );
+W32KAPI HBITMAP  WINAPI NtGdiSetBitmapAttributes( HBITMAP hbm, DWORD flags );
+W32KAPI HBITMAP  WINAPI NtGdiClearBitmapAttributes( HBITMAP hbm, DWORD flags );
+W32KAPI HBRUSH   WINAPI NtGdiSetBrushAttributes( HBRUSH hbr, DWORD flags );
+W32KAPI HBRUSH   WINAPI NtGdiClearBrushAttributes( HBRUSH hbr, DWORD flags );
+W32KAPI BOOL     WINAPI NtGdiMakeObjectXferable( HANDLE handle, DWORD pid );
+W32KAPI BOOL     WINAPI NtGdiMakeObjectUnXferable( HANDLE handle );
+W32KAPI BOOL     WINAPI NtGdiSetSizeDevice( HDC hdc, INT cx, INT cy );
+W32KAPI LONG     WINAPI NtGdiMirrorWindowOrg( HDC hdc );
+W32KAPI LONG     WINAPI NtGdiConvertMetafileRect( HDC hdc, RECTL * rect );
+W32KAPI BOOL     WINAPI NtGdiScaleValues( HDC hdc, LONG * values, UINT count );
+W32KAPI BOOL     WINAPI NtGdiUpdateTransform( HDC handle );
+W32KAPI BOOL     WINAPI NtGdiWaitForTextReady( void );
 W32KAPI INT      WINAPI NtGdiSetDIBitsToDeviceInternal( HDC hdc, INT x_dst, INT y_dst, DWORD cx,
                                                         DWORD cy, INT x_src, INT y_src, UINT startscan,
                                                         UINT lines, const void *bits, const BITMAPINFO *bmi,

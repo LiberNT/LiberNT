@@ -23,16 +23,39 @@
 
 HRESULT Command_create( void ** );
 HRESULT Connection_create( void ** );
+#ifdef __LIBERNT__
+struct Errors;
+HRESULT Errors_create( struct Errors ** );
+HRESULT Errors_record( struct Errors *, HRESULT, IErrorInfo * );
+#endif
 HRESULT Recordset_create( void ** );
 HRESULT Stream_create( void ** );
 
+#ifdef __LIBERNT__
+struct _Connection;
+struct list;
+void connection_add_command( struct _Connection *connection, struct list *entry );
+void command_disconnect( struct list *entry );
+#endif
+
 HRESULT create_client_cursor( int, const DBCOLUMNINFO *, IUnknown ** );
+#ifdef __LIBERNT__
+HRESULT client_cursor_discard_last( IRowset *, HROW );
+HRESULT client_cursor_delete_row( IRowset *, HROW );
+BOOL client_cursor_row_deleted( IRowset *, HROW );
+HRESULT client_cursor_begin_edit( IRowset *, HROW );
+void client_cursor_finish_edit( IRowset *, BOOL );
+#endif
 HRESULT create_server_cursor( IUnknown *, IUnknown ** );
 
 typedef enum tid_t {
     ADORecordsetConstruction_tid,
     Command_tid,
     Connection_tid,
+#ifdef __LIBERNT__
+    Error_tid,
+    Errors_tid,
+#endif
     Field_tid,
     Fields_tid,
     Parameter_tid,

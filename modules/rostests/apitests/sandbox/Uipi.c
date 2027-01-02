@@ -302,7 +302,7 @@ SetupFilterApi(void)
     ok(ChangeWindowMessageFilterEx(gWindow, WM_SBX_WINDOW_ALLOWED, MSGFLT_ALLOW, &Filter), "ChangeWindowMessageFilterEx(allow) failed %lu\n", GetLastError());
     ok(Filter.ExtStatus == MSGFLTINFO_NONE, "first allow ExtStatus %lu\n", Filter.ExtStatus);
     ok(ChangeWindowMessageFilterEx(gWindow, WM_SBX_WINDOW_ALLOWED, MSGFLT_ALLOW, &Filter), "second allow failed %lu\n", GetLastError());
-    ok(Filter.ExtStatus == MSGFLTINFO_NONE, "second allow ExtStatus %lu\n", Filter.ExtStatus);
+    ok(Filter.ExtStatus == MSGFLTINFO_ALREADYALLOWED_FORWND, "second allow ExtStatus %lu\n", Filter.ExtStatus);
     ok(ChangeWindowMessageFilter(WM_SBX_PROCESS_ALLOWED, MSGFLT_ADD), "ChangeWindowMessageFilter(add) failed %lu\n", GetLastError());
     ok(ChangeWindowMessageFilterEx(gWindow, WM_SBX_PROCESS_ALLOWED, MSGFLT_ALLOW, &Filter), "allow over process filter failed %lu\n", GetLastError());
     ok(Filter.ExtStatus == MSGFLTINFO_NONE, "process-allowed ExtStatus %lu\n", Filter.ExtStatus);
@@ -319,8 +319,9 @@ TestInvalidFilterApi(void)
        GetLastError() == ERROR_INVALID_PARAMETER,
        "native window reset behavior %lu\n", GetLastError());
     ok(!ChangeWindowMessageFilterEx(gWindow, WM_USER + 101, 7, NULL), "invalid action accepted\n");
-    ok(ChangeWindowMessageFilter(WM_USER + 100, MSGFLT_RESET),
-       "legacy MSGFLT_RESET failed %lu\n", GetLastError());
+    SetLastError(0xdeadbeef);
+    ok(!ChangeWindowMessageFilter(WM_USER + 100, MSGFLT_RESET) && GetLastError() == ERROR_INVALID_PARAMETER,
+       "legacy MSGFLT_RESET: error %lu\n", GetLastError());
     Filter.cbSize = 1;
     ok(!ChangeWindowMessageFilterEx(gWindow, WM_USER + 102, MSGFLT_ALLOW, &Filter), "bad cbSize accepted\n");
 }

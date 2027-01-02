@@ -28,7 +28,6 @@ enum class BouncePolicy : ULONG
 };
 
 // Wrapper for a DMA transfer of a *single* NET_PACKET.
-// It makes sure to free DMA resources on destruction
 class NxDmaTransfer
 {
 public:
@@ -44,10 +43,6 @@ public:
 
     NxDmaTransfer(
         _In_ NxDmaTransfer &&Other
-    );
-
-    ~NxDmaTransfer(
-        void
     );
 
     operator bool(

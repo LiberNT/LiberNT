@@ -383,6 +383,28 @@ static void test_digit_redirections(void)
     delete_file("digitredir.cmd");
 }
 
+static void test_numeric_for_modifiers(void)
+{
+    write_file("numeric.cmd",
+        "@echo off\r\n"
+        "for %%0 in (item.txt) do echo [%~nx0][%%~nx0]\r\n"
+        "for %%1 in (item.txt) do echo [%~nx1][%%~nx1]\r\n"
+        "for %%9 in (item.txt) do echo [%~nx9][%%~nx9]\r\n"
+        "shift /1\r\n"
+        "for %%0 in (item.txt) do echo [%~nx0][%%~nx0]\r\n"
+        "for %%1 in (item.txt) do echo [%~nx1][%%~nx1]\r\n"
+        "for %%9 in (item.txt) do echo [%~nx9][%%~nx9]\r\n");
+    check_cmd(__LINE__, "cmd /d /a /e:on /c numeric.cmd one.txt two.txt 3 4 5 6 7 8 nine.txt ten.txt",
+              NULL, 0,
+              "[numeric.cmd][item.txt]\r\n"
+              "[one.txt][item.txt]\r\n"
+              "[nine.txt][item.txt]\r\n"
+              "[numeric.cmd][item.txt]\r\n"
+              "[two.txt][item.txt]\r\n"
+              "[ten.txt][item.txt]\r\n", TRUE);
+    delete_file("numeric.cmd");
+}
+
 static void test_all_arguments(void)
 {
     write_file("bar.bat", "@echo [%*]\r\n");
@@ -562,6 +584,7 @@ static void test_external_help(void)
     {
         { "cmd /d /c xcopy /?", "cmd /d /c help xcopy" },
         { "cmd /d /c attrib /?", "cmd /d /c help AtTrIb" },
+        { "cmd /d /c label /?", "cmd /d /c help label" },
     };
     static char usage[16384], help[16384];
     unsigned int i;
@@ -583,6 +606,19 @@ static void test_external_help(void)
         ok(code == 1, "%s returned %lu\n", cases[i].help, code);
         ok(!strcmp(usage, help), "%s output differs from %s\n", cases[i].help, cases[i].usage);
     }
+}
+
+static void test_external_label(void)
+{
+    static char usage[16384], program[16384];
+    DWORD code = 0xdeadbeef, program_code = 0xbeefdead;
+
+    ok(run_cmd("cmd /d /c label /?", NULL, &code, usage, sizeof(usage)), "label failed with %lu\n", GetLastError());
+    ok(run_cmd("label.exe /?", NULL, &program_code, program, sizeof(program)), "label.exe failed with %lu\n",
+       GetLastError());
+    ok(code == program_code, "label returned %lu, label.exe %lu\n", code, program_code);
+    ok(usage[0] && !strcmp(usage, program), "label does not run label.exe\n");
+    check_cmd(__LINE__, "cmd /d /c \"set PATH=& label /?\"", NULL, 1, "", TRUE);
 }
 
 /* DIR takes a path that starts with two backslashes as it is, not as a path on the current drive */
@@ -962,6 +998,7 @@ START_TEST(script)
     test_set_filter_redirections();
     test_echo_on_noecho_chains();
     test_digit_redirections();
+    test_numeric_for_modifiers();
     test_all_arguments();
     test_syntax_errors();
     test_choice_options();
@@ -970,6 +1007,7 @@ START_TEST(script)
     test_redirection_before_block();
     test_for_f_code_page();
     test_external_help();
+    test_external_label();
     test_dir_double_backslash();
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
@@ -1066,4 +1104,128 @@ START_TEST(pushd_stack)
     if (made_first)
         RemoveDirectoryA(first);
     RemoveDirectoryA(s_dir);
+}
+
+static BOOL encode_vol_label(PCWSTR input, char *output, DWORD size)
+{
+    UINT code_page = GetConsoleOutputCP() ? GetConsoleOutputCP() : GetOEMCP();
+    DWORD length = WideCharToMultiByte(code_page, 0, input, -1, output, size, NULL, NULL);
+
+    ok(length != 0, "WideCharToMultiByte(%u) failed with %lu\n", code_page, GetLastError());
+    return length != 0;
+}
+
+static void test_vol_output_encoding(void)
+{
+    static const struct
+    {
+        UINT code_page;
+        const char *text;
+    } cases[] = { { 437, "Caf\x82" }, { CP_UTF8, "Caf\xC3\xA9" } };
+    UINT previous = GetConsoleOutputCP(), i;
+    char encoded[32];
+
+    if (!previous || GetACP() != 1252)
+    {
+        skip("The output encoding check needs a console and code page 1252\n");
+        return;
+    }
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        if (!SetConsoleOutputCP(cases[i].code_page))
+        {
+            skip("Code page %u is not available\n", cases[i].code_page);
+            continue;
+        }
+        if (encode_vol_label(L"Caf\xE9", encoded, sizeof(encoded)))
+            ok(!strcmp(encoded, cases[i].text), "The label encodes as '%s' in code page %u\n", encoded, cases[i].code_page);
+        check_cmd(__LINE__, "cmd /d /a /c echo Caf\xE9", NULL, 0, cases[i].text, FALSE);
+    }
+    ok(SetConsoleOutputCP(previous), "Restoring code page %u failed with %lu\n", previous, GetLastError());
+}
+
+START_TEST(vol)
+{
+    static const char syntax[] = "The syntax of the command is incorrect.\r\n";
+    static const char help[] =
+        "Displays the disk volume label and serial number, if they exist.\r\n\r\nVOL [drive:]\r\n";
+    char root[] = "C:\\";
+    WCHAR root_w[] = L"C:\\";
+    WCHAR label_w[MAX_PATH];
+    char label[MAX_PATH], command[128], expected[MAX_PATH + 100], listing[2 * (MAX_PATH + 100)];
+    char drive;
+    DWORD length, serial, drives;
+    BOOL info;
+
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
+    {
+        skip("VOL output assertions require English resources\n");
+        return;
+    }
+
+    length = GetWindowsDirectoryA(s_dir, sizeof(s_dir));
+    ok(length >= 2 && length < sizeof(s_dir) && s_dir[1] == ':',
+       "GetWindowsDirectoryA returned %lu, directory %s\n", length, s_dir);
+    if (length < 2 || length >= sizeof(s_dir) || s_dir[1] != ':')
+        return;
+    drive = s_dir[0];
+    if (drive >= 'a' && drive <= 'z')
+        drive -= 'a' - 'A';
+    root[0] = drive;
+    root_w[0] = drive;
+    info = GetVolumeInformationW(root_w, label_w, ARRAYSIZE(label_w), &serial, NULL, NULL, NULL, 0);
+    ok(info, "GetVolumeInformationW(%s) failed with %lu\n", root, GetLastError());
+    if (!info || !encode_vol_label(label_w, label, sizeof(label)))
+        return;
+    test_vol_output_encoding();
+    if (label[0])
+        StringCbPrintfA(expected, sizeof(expected),
+                       " Volume in drive %c is %s\r\n Volume Serial Number is %04X-%04X\r\n",
+                       drive, label, (UINT)HIWORD(serial), (UINT)LOWORD(serial));
+    else
+        StringCbPrintfA(expected, sizeof(expected),
+                       " Volume in drive %c has no label.\r\n Volume Serial Number is %04X-%04X\r\n",
+                       drive, (UINT)HIWORD(serial), (UINT)LOWORD(serial));
+    StringCbPrintfA(listing, sizeof(listing), "%s%s", expected, expected);
+
+    check_cmd(__LINE__, "cmd /d /a /c vol", NULL, 0, expected, TRUE);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c vol %c:", drive - 'A' + 'a');
+    check_cmd(__LINE__, command, NULL, 0, expected, TRUE);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c vol %c: %c:", drive, drive);
+    check_cmd(__LINE__, command, NULL, 0, listing, TRUE);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c \"vol %c: \"\"\"", drive);
+    check_cmd(__LINE__, command, NULL, 0, listing, TRUE);
+    StringCbPrintfA(listing, sizeof(listing), "%s\r\n Directory of ", expected);
+    check_cmd(__LINE__, "cmd /d /a /c dir", NULL, 0, listing, FALSE);
+
+    check_cmd(__LINE__, "cmd /d /a /c \"vol invalid 2>&1\"", NULL, 1,
+              "\r\nThe system cannot find the drive specified.\r\n", TRUE);
+    StringCbPrintfA(listing, sizeof(listing), "\r\n%s", expected);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c vol invalid %c:", drive);
+    check_cmd(__LINE__, command, NULL, 1, listing, TRUE);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c \"vol invalid %c: 2>&1\"", drive);
+    check_cmd(__LINE__, command, NULL, 1, "Error occurred while processing: invalid.\r\n", FALSE);
+    drives = GetLogicalDrives();
+    ok(drives, "GetLogicalDrives failed with %lu\n", GetLastError());
+    for (drive = 'Z'; drive >= 'A'; --drive)
+    {
+        if (!(drives & (1u << (drive - 'A'))))
+            break;
+    }
+    if (drive >= 'A')
+    {
+        StringCbPrintfA(command, sizeof(command), "cmd /d /a /c \"vol %c: 2>&1\"", drive);
+        check_cmd(__LINE__, command, NULL, 1, "\r\nThe system cannot find the path specified.\r\n", TRUE);
+    }
+    else
+        skip("No unused drive letter for the missing-volume check\n");
+
+    check_cmd(__LINE__, "cmd /d /a /c \"vol /x 2>&1\"", NULL, 1, syntax, TRUE);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c \"vol %c: /x 2>&1\"", root[0]);
+    check_cmd(__LINE__, command, NULL, 1, syntax, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c vol /?", NULL, 1, help, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c vol /x /?", NULL, 1, help, TRUE);
+    check_cmd(__LINE__, "cmd /d /a /c \"vol \"/?\" 2>&1\"", NULL, 1, syntax, TRUE);
+    StringCbPrintfA(command, sizeof(command), "cmd /d /a /c vol %c: /?", root[0]);
+    check_cmd(__LINE__, command, NULL, 1, help, TRUE);
 }

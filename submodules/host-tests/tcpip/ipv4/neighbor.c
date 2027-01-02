@@ -5,73 +5,35 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "precomp.h"
+#include "drivers/network/tcpip/ip/precomp.h"
+#include "../ndis-packets.h"
+
+#define Allocations (HostPoolAllocations - HostPoolFrees)
 
 static IP_INTERFACE Link;
-static UINT Completed, Failed, Unreachable, Arp, Data, Conflicts;
+static UINT Completed, Failed, Unreachable, Arp, Data, Conflicts, References;
+static PIRP Query, Cancel;
+static BOOLEAN QueryDone, CancelDone;
 static UCHAR Local[6] = {2, 1, 2, 3, 4, 5};
 static UCHAR Remote[6] = {2, 6, 7, 8, 9, 10};
 static UCHAR Wire[28];
 static BOOLEAN Reenter;
-ULONG Allocations;
-BOOLEAN Fail;
-ULONGLONG TestClock;
 
-static KSPIN_LOCK CancelLock;
-
-VOID KeAcquireSpinLock(PKSPIN_LOCK Lock, KIRQL *Irql)
+VOID NTAPI IofCompleteRequest(PIRP Irp, CCHAR Boost)
 {
-    TcpipAcquireSpinLock(Lock, Irql);
+    KIRQL Irql;
+
+    IoAcquireCancelSpinLock(&Irql);
+    HOST_CHECK(!Irp->CancelRoutine);
+    IoReleaseCancelSpinLock(Irql);
+    HOST_CHECK(IoGetCurrentIrpStackLocation(Irp)->Control & SL_PENDING_RETURNED);
+    HOST_CHECK(Boost == (Irp->Cancel ? IO_NO_INCREMENT : IO_NETWORK_INCREMENT));
+    HOST_CHECK(!*(Irp == Cancel ? &CancelDone : &QueryDone));
+    *(Irp == Cancel ? &CancelDone : &QueryDone) = TRUE;
 }
 
-VOID KeReleaseSpinLock(PKSPIN_LOCK Lock, KIRQL Irql)
-{
-    TcpipReleaseSpinLock(Lock, Irql);
-}
-
-VOID IoAcquireCancelSpinLock(KIRQL *Irql)
-{
-    KeAcquireSpinLock(&CancelLock, Irql);
-}
-
-VOID IoReleaseCancelSpinLock(KIRQL Irql)
-{
-    KeReleaseSpinLock(&CancelLock, Irql);
-}
-
-PDRIVER_CANCEL IoSetCancelRoutine(PIRP Irp, PDRIVER_CANCEL Routine)
-{
-    PDRIVER_CANCEL Old = Irp->CancelRoutine;
-
-    ASSERT(CancelLock);
-    Irp->CancelRoutine = Routine;
-    return Old;
-}
-
-VOID IoCompleteRequest(PIRP Irp, int Boost)
-{
-    ASSERT(Irp->Pending && !Irp->Completed);
-    ASSERT(!CancelLock && !Irp->CancelRoutine);
-    ASSERT(Boost == (Irp->Cancel ? IO_NO_INCREMENT : IO_NETWORK_INCREMENT));
-    Irp->Completed = TRUE;
-}
-
-PVOID TestAllocate(UINT Size)
-{
-    if (Fail) return NULL;
-    Allocations++;
-    return calloc(1, Size);
-}
-
-VOID TestFree(PVOID Pointer)
-{
-    ASSERT(Allocations && Pointer);
-    Allocations--;
-    free(Pointer);
-}
-
-BOOLEAN IPReferenceInterface(PIP_INTERFACE If) { If->Rundown++; return TRUE; }
-VOID IPDereferenceInterface(PIP_INTERFACE If) { ASSERT(If->Rundown > 0); If->Rundown--; }
+BOOLEAN IPReferenceInterface(PIP_INTERFACE If) { References++; return TRUE; }
+VOID IPDereferenceInterface(PIP_INTERFACE If) { HOST_CHECK(References > 0); References--; }
 BOOLEAN AddrIsEqual(PIP_ADDRESS A, PIP_ADDRESS B) { return A->Address.IPv4Address == B->Address.IPv4Address; }
 BOOLEAN AddrIsUnspecified(PIP_ADDRESS A) { return !A->Address.IPv4Address; }
 BOOLEAN IsInterfaceAddress(PIP_INTERFACE If, PIP_ADDRESS A) { return AddrIsEqual(A, &If->Unicast); }
@@ -85,27 +47,20 @@ BOOLEAN GetInterfaceSourceAddress(PIP_INTERFACE If, PIP_ADDRESS A, PIP_ADDRESS H
 VOID PathConfirm(PIP_INTERFACE Interface, ULONG Destination) { }
 VOID PathUnreachable(PIP_INTERFACE If, ULONG Address) { Unreachable++; }
 VOID NteDadConflict(PIP_INTERFACE If, ULONG Source, ULONG Target, PVOID Mac) { Conflicts++; }
-VOID FreeNdisPacket(PNDIS_PACKET Packet) { TestFree(Packet); }
-
-NDIS_STATUS AllocatePacketWithBuffer(PNDIS_PACKET *Packet, PCHAR Source, UINT Size)
+static PIRP NewQuery(PVOID Buffer, ULONG Length)
 {
-    *Packet = TestAllocate(sizeof(**Packet) + Size);
-    if (!*Packet) return STATUS_INSUFFICIENT_RESOURCES;
-    (*Packet)->Size = Size;
-    if (Source) memcpy((*Packet)->Data, Source, Size);
-    return 0;
-}
+    PIRP Irp = IoAllocateIrp(1, FALSE);
 
-UINT CopyPacketToBuffer(PCHAR Buffer, PNDIS_PACKET Packet, UINT Offset, UINT Length)
-{
-    ASSERT(Packet->Size >= Offset + Length);
-    memcpy(Buffer, Packet->Data + Offset, Length);
-    return Length;
+    IoSetNextIrpStackLocation(Irp);
+    Irp->AssociatedIrp.SystemBuffer = Buffer;
+    IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.OutputBufferLength = Length;
+    Irp->Tail.Overlay.DriverContext[0] = &Link;
+    return Irp;
 }
 
 static VOID Complete(PVOID Context, PNDIS_PACKET Frame, NDIS_STATUS Status)
 {
-    ASSERT(Context == &Link);
+    HOST_CHECK(Context == &Link);
     if (Status) Failed++;
     Completed++;
     FreeNdisPacket(Frame);
@@ -118,16 +73,16 @@ static VOID Complete(PVOID Context, PNDIS_PACKET Frame, NDIS_STATUS Status)
 
 static VOID Send(PVOID Context, PNDIS_PACKET Frame, UINT Offset, PVOID Address, USHORT Type)
 {
-    ASSERT(!Offset);
+    HOST_CHECK(!Offset);
     if (Type == LAN_PROTO_ARP)
     {
-        ASSERT(Frame->Size == 28);
-        memcpy(Wire, Frame->Data, sizeof(Wire));
+        HOST_CHECK(FrameSize(Frame) == 28);
+        memcpy(Wire, FrameData(Frame), sizeof(Wire));
         Arp++;
     }
     else
     {
-        ASSERT(Type == LAN_PROTO_IPv4 && Address && !memcmp(Address, Remote, 6));
+        HOST_CHECK(Type == LAN_PROTO_IPv4 && Address && !memcmp(Address, Remote, 6));
         Data++;
     }
     PC(Frame)->DLComplete(PC(Frame)->Context, Frame, 0);
@@ -150,9 +105,9 @@ static VOID Receive(ULONG Sender, UINT Length)
     memcpy(Wire + 24, &Link.Unicast.Address.IPv4Address, 4);
     Packet.TotalSize = sizeof(Wire);
     Packet.Free = Release;
-    ASSERT(!AllocatePacketWithBuffer(&Packet.NdisPacket, (PCHAR)Wire, sizeof(Wire)));
+    HOST_CHECK(!AllocatePacketWithBuffer(&Packet.NdisPacket, (PCHAR)Wire, sizeof(Wire)));
     ARPReceive(&Link, &Packet);
-    ASSERT(!Packet.Free);
+    HOST_CHECK(!Packet.Free);
 }
 
 int main(void)
@@ -162,8 +117,6 @@ int main(void)
     IP_ADDRESS Address = {0};
     IPARP_ENTRY Row;
     UCHAR Mac[8];
-    IRP Query = {0}, Cancel = {0};
-    PDRIVER_CANCEL Routine;
     NTSTATUS Status;
 
     Link.Registered = TRUE;
@@ -176,71 +129,67 @@ int main(void)
     AddrInitIPv4(&Link.Unicast, DH2N(0xc0000201));
     AddrInitIPv4(&Address, DH2N(0xc0000202));
     NBStartup();
-    ASSERT(ARPTransmitDad(&Link, Address.Address.IPv4Address, FALSE));
-    ASSERT(!memcmp(Wire + 14, "\0\0\0\0", 4));
-    ASSERT(!memcmp(Wire + 24, &Address.Address.IPv4Address, 4));
+    HOST_CHECK(ARPTransmitDad(&Link, Address.Address.IPv4Address, FALSE));
+    HOST_CHECK(!memcmp(Wire + 14, "\0\0\0\0", 4));
+    HOST_CHECK(!memcmp(Wire + 24, &Address.Address.IPv4Address, 4));
     Entry = NBFindOrCreateNeighbor(&Link, &Address);
     Other = NBFindOrCreateNeighbor(&Link, &Address);
-    ASSERT(Entry && Entry == Other && Link.Rundown == 1);
+    HOST_CHECK(Entry && Entry == Other && References == 1);
     NBDereferenceNeighbor(Other);
-    ASSERT(!AllocatePacketWithBuffer(&Frame, NULL, 64));
-    Fail = TRUE;
-    ASSERT(!NBQueuePacket(Entry, Frame, Complete, &Link));
-    Fail = FALSE;
-    ASSERT(NBQueuePacket(Entry, Frame, Complete, &Link));
-    ASSERT(!Completed && Arp == 2 && Entry->Pending == 1);
-    Query.AssociatedIrp.SystemBuffer = Mac;
-    Query.Parameters.DeviceIoControl.OutputBufferLength = sizeof(Mac);
-    Query.Tail.Overlay.DriverContext[0] = &Link;
-    Cancel = Query;
-    Status = NBResolveAddress(Entry, &Query);
-    ASSERT(Status == STATUS_PENDING && Query.Pending && Entry->Pending == 2);
-    Status = NBResolveAddress(Entry, &Cancel);
-    ASSERT(Status == STATUS_PENDING && Cancel.Pending && Entry->Pending == 3);
-    IoAcquireCancelSpinLock(&Cancel.CancelIrql);
-    Cancel.Cancel = TRUE;
-    Routine = IoSetCancelRoutine(&Cancel, NULL);
-    ASSERT(Routine);
-    Routine(NULL, &Cancel);
-    ASSERT(Cancel.Completed && Cancel.IoStatus.Status == STATUS_CANCELLED);
-    ASSERT(Cancel.Tail.Overlay.DriverContext[0] == &Link);
-    ASSERT(!Query.Completed && Entry->Pending == 2);
+    HOST_CHECK(!AllocatePacketWithBuffer(&Frame, NULL, 64));
+    HostPoolFailAfter = 0;
+    HOST_CHECK(!NBQueuePacket(Entry, Frame, Complete, &Link));
+    HostPoolFailAfter = -1;
+    HOST_CHECK(NBQueuePacket(Entry, Frame, Complete, &Link));
+    HOST_CHECK(!Completed && Arp == 2 && Entry->Pending == 1);
+    Query = NewQuery(Mac, sizeof(Mac));
+    Cancel = NewQuery(Mac, sizeof(Mac));
+    Status = NBResolveAddress(Entry, Query);
+    HOST_CHECK(Status == STATUS_PENDING && Entry->Pending == 2);
+    HOST_CHECK(IoGetCurrentIrpStackLocation(Query)->Control & SL_PENDING_RETURNED);
+    Status = NBResolveAddress(Entry, Cancel);
+    HOST_CHECK(Status == STATUS_PENDING && Entry->Pending == 3);
+    HOST_CHECK(IoCancelIrp(Cancel));
+    HOST_CHECK(CancelDone && Cancel->IoStatus.Status == STATUS_CANCELLED);
+    HOST_CHECK(Cancel->Tail.Overlay.DriverContext[0] == &Link);
+    HOST_CHECK(!QueryDone && Entry->Pending == 2);
     Receive(Address.Address.IPv4Address, 5);
-    ASSERT(!Conflicts && !Completed);
+    HOST_CHECK(!Conflicts && !Completed);
     Receive(Address.Address.IPv4Address, 6);
-    ASSERT(Conflicts == 1 && Completed == 1 && Data == 1 && Arp == 3 && Wire[7] == 2);
-    ASSERT(Query.Completed && Query.IoStatus.Status == STATUS_SUCCESS);
-    ASSERT(Query.IoStatus.Information == 6 && !memcmp(Mac, Remote, 6));
-    ASSERT(Query.Tail.Overlay.DriverContext[0] == &Link);
-    ASSERT(NBCopyLinkAddress(Entry, Mac) && !memcmp(Mac, Remote, 6));
-    ASSERT(NBCopyNeighbors(&Link, &Row, 1) == 1 && Row.Type == ARP_ENTRY_DYNAMIC);
-    ASSERT(!AllocatePacketWithBuffer(&Frame, NULL, 64));
-    ASSERT(NBQueuePacket(Entry, Frame, Complete, &Link));
-    ASSERT(Completed == 2 && Data == 2);
+    HOST_CHECK(Conflicts == 1 && Completed == 1 && Data == 1 && Arp == 3 && Wire[7] == 2);
+    HOST_CHECK(QueryDone && Query->IoStatus.Status == STATUS_SUCCESS);
+    HOST_CHECK(Query->IoStatus.Information == 6 && !memcmp(Mac, Remote, 6));
+    HOST_CHECK(Query->Tail.Overlay.DriverContext[0] == &Link);
+    HOST_CHECK(NBCopyLinkAddress(Entry, Mac) && !memcmp(Mac, Remote, 6));
+    HOST_CHECK(NBCopyNeighbors(&Link, &Row, 1) == 1 && Row.Type == ARP_ENTRY_DYNAMIC);
+    HOST_CHECK(!AllocatePacketWithBuffer(&Frame, NULL, 64));
+    HOST_CHECK(NBQueuePacket(Entry, Frame, Complete, &Link));
+    HOST_CHECK(Completed == 2 && Data == 2);
     NBInvalidateNeighborsForInterface(&Link);
-    ASSERT(!NBCopyLinkAddress(Entry, Mac));
-    ASSERT(!AllocatePacketWithBuffer(&Frame, NULL, 64));
-    ASSERT(NBQueuePacket(Entry, Frame, Complete, &Link));
+    HOST_CHECK(!NBCopyLinkAddress(Entry, Mac));
+    HOST_CHECK(!AllocatePacketWithBuffer(&Frame, NULL, 64));
+    HOST_CHECK(NBQueuePacket(Entry, Frame, Complete, &Link));
     Reenter = TRUE;
     for (UINT i = 0; i < 3; i++)
     {
-        TestClock += 10000000;
+        HostSetInterruptTime(HostGetInterruptTime() + 10000000);
         NBFastTimeout();
     }
-    ASSERT(!Reenter && Unreachable == 1 && Completed == 3 && Failed == 1);
-    ASSERT(!NBLocateNeighbor(&Address, &Link));
+    HOST_CHECK(!Reenter && Unreachable == 1 && Completed == 3 && Failed == 1);
+    HOST_CHECK(!NBLocateNeighbor(&Address, &Link));
     NBRemoveNeighbor(Entry);
     NBDereferenceNeighbor(Entry);
     Entry = NBAddNeighbor(&Link, &Address, Local, 6, NUD_PERMANENT);
     NBUpdateNeighbor(Entry, Remote, 0);
-    ASSERT(NBCopyLinkAddress(Entry, Mac) && !memcmp(Mac, Local, 6));
+    HOST_CHECK(NBCopyLinkAddress(Entry, Mac) && !memcmp(Mac, Local, 6));
     Link.Registered = FALSE;
     NBDestroyNeighborsForInterface(&Link);
-    ASSERT(!NBFindOrCreateNeighbor(&Link, &Address));
-    ASSERT(!NBCopyLinkAddress(Entry, Mac));
+    HOST_CHECK(!NBFindOrCreateNeighbor(&Link, &Address));
+    HOST_CHECK(!NBCopyLinkAddress(Entry, Mac));
     NBDereferenceNeighbor(Entry);
     NBShutdown();
-    ASSERT(!Link.Rundown && !Allocations);
-    puts("ARP, neighbor expiry, reentrant completions and teardown passed");
-    return 0;
+    IoFreeIrp(Query);
+    IoFreeIrp(Cancel);
+    HOST_CHECK(!References && !Allocations);
+    return HOST_CHECK_DONE();
 }

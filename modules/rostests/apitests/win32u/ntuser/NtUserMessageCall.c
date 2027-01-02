@@ -14,7 +14,7 @@ TestDefWindowProc(UINT Msg, WPARAM wParam, LPARAM lParam, BOOL Ansi)
     BOOL Ret;
 
     SetLastError(0xdeadbeef);
-    Ret = NtUserMessageCall(NULL, Msg, wParam, lParam, (ULONG_PTR)&Result, FNID_DEFWINDOWPROC, Ansi);
+    Ret = NtUserMessageCall(NULL, Msg, wParam, lParam, &Result, NtUserDefWindowProc, Ansi);
     ok(Ret == FALSE, "0x%04x/%d: Ret = %d\n", Msg, Ansi, Ret);
     ok(Result == 0x55, "0x%04x/%d: Result = %p\n", Msg, Ansi, (PVOID)Result);
     ok(GetLastError() == ERROR_INVALID_WINDOW_HANDLE, "0x%04x/%d: GetLastError() = %lu\n",

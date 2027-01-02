@@ -536,7 +536,7 @@ PnpSwCreateDevice(
     Device->Parent = ParentNode->PhysicalDeviceObject;
     Device->PhysicalDeviceObject = Pdo;
 
-    Pdo->Flags &= ~DO_DEVICE_INITIALIZING;
+    InterlockedAnd((PLONG)&Pdo->Flags, ~DO_DEVICE_INITIALIZING);
 
     InsertTailList(&PnpSwDeviceList, &Device->ListEntry);
 

@@ -148,6 +148,7 @@ wmain(
         LxKeepResolvConf(FullRoot);
     }
 
+    Launch.SearchPath = TRUE;
     Launch.Terminal = ForceTty || (LxIsConsole(STD_INPUT_HANDLE) && LxIsConsole(STD_OUTPUT_HANDLE));
     return LxLaunch(&Launch);
 }

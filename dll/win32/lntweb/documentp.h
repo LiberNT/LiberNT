@@ -363,20 +363,10 @@ static const std::vector<std::string> WindowBridges = {
 bool
 SameObject(IUnknown *First, IUnknown *Second);
 
-class BridgeSet
+struct HostEntry
 {
-public:
-    BridgeSet() = default;
-    BridgeSet(const BridgeSet &) = delete;
-    BridgeSet &operator=(const BridgeSet &) = delete;
-    ~BridgeSet();
-
-    IUnknown *Find(REFIID Iid, BridgeOwner *Owner, const std::vector<std::string> &Allowed);
-    IUnknown *Find(const BridgeEntry *Entry, BridgeOwner *Owner);
-
-private:
-    SRWLOCK m_Lock = SRWLOCK_INIT;
-    std::map<const BridgeEntry *, BridgeBase *> m_Items;
+    IUnknown *Object;
+    IUnknown *Identity;
 };
 
 class TypedNames
@@ -454,7 +444,6 @@ private:
     Document *m_Owner;
     double m_Handle;
     std::vector<std::string> m_Interfaces;
-    BridgeSet m_Bridges;
     TypedNames m_Typed;
     std::vector<DISPID> m_PluginIds;
     std::vector<DISPID> m_Builtins;
@@ -1010,7 +999,6 @@ private:
     LONG m_Refs = 1;
     Document *m_Owner;
     ScriptSite *m_ScriptSite = nullptr;
-    BridgeSet m_Bridges;
     TypedNames m_Typed;
     ConnectionPoint m_EventsPoint{ static_cast<IHTMLWindow2 *>(this), DIID_HTMLWindowEvents };
     ConnectionPoint m_Events2Point{ static_cast<IHTMLWindow2 *>(this), DIID_HTMLWindowEvents2 };
@@ -1445,6 +1433,7 @@ public:
     void Chain(IBindStatusCallback *Previous);
     void SetPost(std::string &&Body, std::string &&ContentType);
     void Abort();
+    bool Started() const { return m_Started; }
 
 private:
     virtual ~LoadCallback();
@@ -1459,6 +1448,7 @@ private:
     bool m_Post = false;
     IBindStatusCallback *m_Previous = nullptr;
     IBinding *m_Binding = nullptr;
+    bool m_Started = false;
     bool m_Done = false;
     bool m_Headers = false;
 };
@@ -1613,7 +1603,8 @@ public:
 
         return SUCCEEDED(get_parentWindow(&Window)) ? Window : nullptr;
     }
-    bool FrameNavigating(IUnknown *Frame, std::string &Url, bool First) override;
+    void FrameAddress(std::string &Url) override;
+    bool FrameNavigating(IUnknown *Frame, const std::string &Name, std::string &Url, bool First) override;
     void FrameNavigated(IUnknown *Frame) override;
     void FrameLoaded(IUnknown *Frame, const std::string &Url) override;
     void FrameState(const std::string &Id, const std::string &State) override
@@ -1690,6 +1681,7 @@ public:
 
     bool Evaluate(const std::string &Code, ScriptValue &Result, bool Report = false);
     HRESULT HostSecurity(REFIID Iid, void **Object);
+    HRESULT CreateActiveX(const std::string &ProgId, IDispatch **Result);
     HRESULT DynamicIds(const std::string &Target, LPOLESTR *Names, UINT Count, DISPID *Ids);
     HRESULT DynamicId(const std::string &Target, const std::string &Name, bool Ensure, DISPID *Id);
     HRESULT DynamicNext(const std::string &Target, DISPID Id, DISPID *Next);
@@ -1773,6 +1765,7 @@ private:
                         bool Replace, bool FromHistory = false);
     void UpdateHistory();
     void NavigateTask();
+    void ReportUnknownProtocol(const std::string &Url);
     void ExecDocView37();
     void QueryPendingUrl();
     void QueueDownload(const std::wstring &Url, bool SetDownload);
@@ -1865,12 +1858,11 @@ private:
     MonikerProp m_MonikerProp{ this };
     HlinkTarget m_HlinkTarget{ this };
     DispatchEx m_DispatchEx{ this };
-    BridgeSet m_Bridges;
     TypedNames m_Typed;
     std::map<double, ScriptObject *> m_Objects;
     bool m_CustomUI = false;
     SRWLOCK m_HostLock = SRWLOCK_INIT;
-    std::map<double, IUnknown *> m_Hosts;
+    std::map<double, HostEntry> m_Hosts;
     double m_NextHost = 1;
     LONG m_DownloadControl = 0;
     IOleAdviseHolder *m_AdviseHolder = nullptr;
@@ -1917,6 +1909,8 @@ private:
     std::string m_AddressUrl;
     std::string m_PendingAddress;
     IMoniker *m_PendingNavigate = nullptr;
+    bool m_Tentative = false;
+    DocumentInfo m_KeptInfo;
     bool m_PendingPost = false;
     std::string m_PendingBody;
     std::string m_PendingContentType;

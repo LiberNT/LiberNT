@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Michael Burch <me@michaelburch.net>
  */
 
-#include "dll/win32/wshtcpip/wshtcpip.c"
+#include "dll/win32/wshtcpip/helper.c"
 #undef NDEBUG
 #include <assert.h>
 #include <hostcheck.h>
@@ -27,12 +27,13 @@ BOOL WINAPI HeapFree(HANDLE heap, DWORD flags, PVOID p)
     return TRUE;
 }
 
-static unsigned LibraryLoads;
+static unsigned RouteQueries;
 
-HMODULE WINAPI LoadLibraryW(PCWSTR Name)
+DWORD WINAPI GetBestRoute2(NET_LUID *Luid, NET_IFINDEX Index, const SOCKADDR_INET *From, const SOCKADDR_INET *To, ULONG Options,
+                           PMIB_IPFORWARD_ROW2 Route, SOCKADDR_INET *Source)
 {
-    LibraryLoads++;
-    return NULL;
+    RouteQueries++;
+    return ERROR_NETWORK_UNREACHABLE;
 }
 
 static const IN6_ADDR V4Mapped = {{{0,0,0,0,0,0,0,0,0,0,0xff,0xff}}};
@@ -138,7 +139,7 @@ int main(void)
         Input.List.Address[Index].iSockaddrLength = sizeof(SOCKADDR_IN6);
     }
 
-    HOST_CHECK(WSHIoctl_AddressListSort(&Input, sizeof(Input), &Output, sizeof(Output), &Returned) == NO_ERROR);
+    HOST_CHECK(SortDestinations(&Input, sizeof(Input), &Output, sizeof(Output), &Returned) == NO_ERROR);
     HOST_CHECK(Output.List.iAddressCount == 4);
     if (Output.List.iAddressCount != 4)
         return HOST_CHECK_DONE();
@@ -154,7 +155,7 @@ int main(void)
     HOST_CHECK(!memcmp(&Sorted[2]->sin6_addr, &Mapped, 16));
     HOST_CHECK(!memcmp(&Sorted[3]->sin6_addr, &Dead6, 16));
 
-    HOST_CHECK(LibraryLoads == 0);
+    HOST_CHECK(RouteQueries == 0);
     HOST_CHECK(Ioctls == 4);
     HOST_CHECK(Opens <= 2 && Closes == Opens);
     puts("address list sort resolves each destination with one kernel query");

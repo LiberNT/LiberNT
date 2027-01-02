@@ -11,8 +11,8 @@ add_library(dmusic32 MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/dmusic32.def)
 
 set_module_type(dmusic32 win32dll)
-target_include_directories(dmusic32 PRIVATE ${REACTOS_SOURCE_DIR}/dll/directx/wine/dmusic)
+target_include_directories(dmusic32 PRIVATE ${LIBERNT_SOURCE_DIR}/dll/directx/wine/dmusic)
 target_link_libraries(dmusic32 dxguid uuid wine)
 add_importlibs(dmusic32  msvcrt kernel32 ntdll)
-add_cd_file(TARGET dmusic32 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET dmusic32 DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(dmusic32) # CORE-5743: No CONST_VTABLE

@@ -349,9 +349,8 @@ wmain(
 {
     PCWSTR Argument;
     PWSTR Path, Prefix, CommandLine;
-    WCHAR Root[MAX_PATH], Label[MAX_PATH + 1], Display[MAX_PATH + 3], FileSystem[MAX_PATH + 1];
+    WCHAR Root[MAX_PATH], Label[MAX_PATH + 1], Display[MAX_PATH + 3];
     DWORD Mode, Serial = 0, Attributes, Length;
-    BOOL CdfsRoot;
 
     UNREFERENCED_PARAMETER(argc);
     UNREFERENCED_PARAMETER(argv);
@@ -388,20 +387,13 @@ wmain(
         Root[3] = UNICODE_NULL;
     }
     Label[0] = UNICODE_NULL;
-    CdfsRoot = GetVolumeInformationW(Root, Label, _countof(Label), &Serial, NULL, NULL,
-                                     FileSystem, _countof(FileSystem)) &&
-               Length == 3 && Path[1] == L':' && Path[2] == L'\\' && _wcsicmp(FileSystem, L"CDFS") == 0;
+    GetVolumeInformationW(Root, Label, _countof(Label), &Serial, NULL, NULL, NULL, 0);
 
     if (Label[0] != UNICODE_NULL)
         TreeMessage(IDS_FOLDER_LISTING_VOLUME, Label);
     else
-        /* FIXME: the header of a volume without a label is not verified against Windows 11 */
         TreeMessage(IDS_FOLDER_LISTING);
-    /* FIXME: Windows 11 prints a varying value of unknown meaning before the serial number */
-    if (CdfsRoot)
-        TreeMessage(IDS_VOLUME_SERIAL_CDFS, HIWORD(Serial), LOWORD(Serial));
-    else
-        TreeMessage(IDS_VOLUME_SERIAL, 0, HIWORD(Serial), LOWORD(Serial));
+    TreeMessage(IDS_VOLUME_SERIAL, HIWORD(Serial), LOWORD(Serial));
 
     if (Argument != NULL)
     {

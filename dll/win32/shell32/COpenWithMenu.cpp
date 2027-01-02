@@ -850,6 +850,10 @@ BOOL COpenWithList::SetDefaultHandler(SApp *pApp, LPCWSTR pwszFilename)
     if (!pwszExt[0] || !pwszExt[1])
         return FALSE;
 
+    /* Windows 11 reports success here and leaves the shortcut type alone */
+    if (!_wcsicmp(pwszExt, L".lnk"))
+        return TRUE;
+
     if (pApp->wszProgId[0])
     {
         StringCbCopyW(wszProgId, sizeof(wszProgId), pApp->wszProgId);

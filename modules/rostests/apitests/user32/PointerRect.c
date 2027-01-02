@@ -6,7 +6,7 @@
  */
 
 #include "precomp.h"
-#include "gdi/eng/pointerrect.h"
+#include "pointerrect.h"
 
 typedef struct _POINTER_CASE
 {

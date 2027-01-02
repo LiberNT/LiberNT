@@ -465,7 +465,7 @@ Ext4VerifyVolume(
     Status = Ext4ProbeSuperblock(Vpb->RealDevice, Vcb->DeviceSectorSize);
     if (NT_SUCCESS(Status))
     {
-        Vpb->RealDevice->Flags &= ~DO_VERIFY_VOLUME;
+        InterlockedAnd((PLONG)&Vpb->RealDevice->Flags, ~DO_VERIFY_VOLUME);
         return STATUS_SUCCESS;
     }
 

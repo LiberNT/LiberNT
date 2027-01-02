@@ -74,7 +74,7 @@
 /*
  * d3dukmdt.h (pulled in transitively by d3dkmddi.h) uses UINT before any
  * kernel header defines that type.  windef.h supplies it via minwindef.h.
- * This is safe in kernel mode — other ReactOS kernel drivers do the same.
+ * This is safe in kernel mode — other LiberNT kernel drivers do the same.
  */
 #include <windef.h>
 
@@ -93,7 +93,7 @@
 #include <libernt/drivers/directx/dxgmms2.h>
 #include "d3dkmt.h"
 
-/* ---- ReactOS WDDM private adapter-level interface ---------------------- */
+/* ---- LiberNT WDDM private adapter-level interface ---------------------- */
 #include <libernt/rddm/rxgkinterface.h>
 
 struct _DXGK_REDIRECTION_SURFACE_CREATE;
@@ -177,6 +177,7 @@ typedef struct _DXGKVMM_RESOURCE DXGKVMM_RESOURCE, *PDXGKVMM_RESOURCE;
 #define TAG_DXGK_CONTEXT    'CxgD'   /* DXGC - per-context                */
 #define TAG_DXGK_ALLOC      'LxgD'   /* DXGL - per-allocation             */
 #define TAG_DXGK_PROCESS    'PxgD'   /* DXGP - per-process state          */
+#define TAG_DXGK_THREAD     'ExgD'
 #define TAG_DXGK_SYNC       'YxgD'   /* DXGY - sync objects               */
 #define TAG_DXGK_REGISTRY   'RxgD'   /* DXGR - registry path buffer       */
 #define TAG_DXGK_RESOURCES  'SxgD'   /* DXGS - segment/child descriptors  */
@@ -401,7 +402,7 @@ struct _DXGKRNL_MINIPORT_CONTEXT
     BOOLEAN                     UseDodLayout;
 
     /* TRUE for the in-box basic-display fallback miniport (softgpu) —
-     * the ReactOS equivalent of Windows' MSBDD.  The fallback only holds
+     * the LiberNT equivalent of Windows' MSBDD.  The fallback only holds
      * the boot display until a real miniport acquires POST display
      * ownership, at which point dxgkrnl stops it (see
      * DxgkCbAcquirePostDisplayOwnership).  OS-side policy knob only; no
@@ -457,6 +458,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     RECT                        RefreshDstRect;
     BOOLEAN                     RefreshSharedPrimaryOnRetire;
     BOOLEAN                     ProgramSourceScanoutOnRetire;
+    BOOLEAN                     UsesSharedSurface;
     BOOLEAN                     SharedSurfaceRundownHeld;
     ULONG64                     SharedSurfaceGeneration;
     BOOLEAN                     SourceIsSharedPrimary;
@@ -485,12 +487,13 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     /* ResetFenceIdentities invalidates ownership from older epochs. */
     BOOLEAN                     FenceIdentityOwned;
     ULONG                       FenceIdentityEpoch;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* PASSIVE retire worker outcome; failed GPU work must never publish. */
     BOOLEAN                     CleanupAsCompleted;
 #endif
     PDXGKRNL_DEVICE_WORK        DeviceWork;
     BOOLEAN                     DeviceWorkSupplied;
+    BOOLEAN                     PresentPending;
     DXGK_SUBMISSION_ACCOUNTING  SubmissionAccounting;
 
     /* Optional monitored-fence signal fired when this submission's
@@ -500,7 +503,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     ULONG64                     SignalFenceValue;
     /* Owner of the fence when the packet itself belongs to no device. */
     PDXGKRNL_DEVICE             SignalDevice;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     /* The DMA stream writes the value; retirement retains lifetime only. */
     BOOLEAN                     SignalWrittenByGpu;
 #endif
@@ -636,6 +639,18 @@ typedef struct _DXGKRNL_POWER_COMPONENT
 /* MPO return info names a failing plane in 4 bits: at most 16 layers. */
 #define DXGKP_MPO_MAX_LAYERS 16
 #define DXGKP_GAMMA_SOURCES 16
+#define DXGKP_SCAN_STATE_SOURCES 16
+
+typedef struct _DXGKP_SOURCE_SCAN_STATE
+{
+    ULONG64 Generation;
+    ULONG Width;
+    ULONG Height;
+    D3DDDIFORMAT Format;
+    D3DDDI_ROTATION Rotation;
+    BOOLEAN HasPath;
+    BOOLEAN PathLost;
+} DXGKP_SOURCE_SCAN_STATE, *PDXGKP_SOURCE_SCAN_STATE;
 
 typedef struct _DXGKP_ACPI_EVENTS
 {
@@ -671,6 +686,14 @@ typedef struct _DXGKRNL_SOURCE_PRIMARY
     D3DDDIFORMAT                Format;
     BOOLEAN                     ScannedOut;
 } DXGKRNL_SOURCE_PRIMARY, *PDXGKRNL_SOURCE_PRIMARY;
+
+/* What the miniport says about its hardware pointer; the sizes are zero without one */
+typedef struct _DXGKRNL_POINTER_CAPS
+{
+    BOOLEAN                     Supported;
+    ULONG                       MaxWidth;
+    ULONG                       MaxHeight;
+} DXGKRNL_POINTER_CAPS, *PDXGKRNL_POINTER_CAPS;
 
 typedef struct _DXGKRNL_SOURCE_POINTER
 {
@@ -1089,7 +1112,7 @@ struct _DXGKRNL_ADAPTER
      */
     DXGK_PERIODIC_INTERRUPT_CORE PeriodicInterruptCore;
     BOOLEAN                     PeriodicInterruptOverflowReported;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     /* Type-11 notifications coalesce by node until the adapter DPC evaluates
      * the GPU-written regular monitored-fence pages. */
     volatile LONG               MonitoredFencePendingNodes;
@@ -1204,6 +1227,7 @@ struct _DXGKRNL_ADAPTER
     EX_RUNDOWN_REF              SharedSurfaceRundown;
     ULONG64                     SharedSurfaceGeneration;
     ULONG                       SharedSurfaceMutationDepth;
+    DXGKP_SOURCE_SCAN_STATE     SourceScanStates[DXGKP_SCAN_STATE_SOURCES];
     volatile LONG               SharedSurfaceAvailable;
 
     /*
@@ -1236,6 +1260,7 @@ struct _DXGKRNL_ADAPTER
     LIST_ENTRY                  ChildListHead;
     ULONG                       ChildPdoCount;
     PVOID                       DisplayPowerSettingHandle;
+    volatile LONG               ConsoleDisplayOff;
 
     /*
      * List of DXGKRNL_DEVICE instances created against this adapter.
@@ -1278,7 +1303,7 @@ struct _DXGKRNL_ADAPTER
     /*
      * Shadow framebuffer tracking for DOD (Display Only Driver) present path.
      * ShadowFb is the kernel VA of the NonPagedPool shadow framebuffer that
-     * framebuf.dll renders into. ShadowFbPitch is the byte stride and
+     * cdd renders into. ShadowFbPitch is the byte stride and
      * ShadowFbSize is the total byte count.
      * Set during IOCTL_VIDEO_MAP_VIDEO_MEMORY; cleared at adapter stop.
      */
@@ -1414,10 +1439,10 @@ struct _DXGKRNL_ADAPTER
      * DxgkDdiQueryAdapterInfo(DXGKQAITYPE_DRIVERCAPS), queried once.
      * All state is written from the display IOCTL dispatch at PASSIVE_LEVEL.
      */
+    KSPIN_LOCK                  PointerCapsLock;        /* guards the next three; never held across a miniport call */
     BOOLEAN                     PointerCapsQueried;
-    BOOLEAN                     PointerHwSupported;
-    ULONG                       PointerMaxWidth;
-    ULONG                       PointerMaxHeight;
+    ULONG                       PointerCapsChanges;     /* counts what DxgkCbNotifyCursorSupportChange reported */
+    DXGKRNL_POINTER_CAPS        PointerCaps;
     /* One pointer per VidPn source, driven by that source's display device */
     DXGKRNL_SOURCE_POINTER      Pointers[DXGKRNL_MAX_SOURCE_PRIMARIES];
 
@@ -1439,6 +1464,8 @@ struct _DXGKRNL_ADAPTER
     WORK_QUEUE_ITEM             TdrWorkItem;
     volatile LONG               TdrWorkQueued;
     ULONG                       TdrWorkFence;
+    ULONG                       TdrWorkCompletedFence;
+    LONG64                      TdrWorkCompletedPreemptions;
     ULONG                       TdrWorkPreemption;
     ULONG                       TdrWorkNode;
     ULONG                       TdrWorkEngine;
@@ -1448,12 +1475,14 @@ struct _DXGKRNL_ADAPTER
     /* Evictions whose freed memory is still reachable through old GPU mappings. */
     volatile LONG               StaleMappingRetries;
     volatile LONG               StaleMappingsUntilReset;
+    volatile LONG               HeldPlacements;
     /* The requested reset gives the display back after a debugger stop, so it is no GPU failure */
     volatile LONG               TdrStopScreenReset;
     ULONG                       TdrLastObservedFence;
     ULONG                       TdrLastObservedNode;
     ULONG                       TdrLastObservedEngine;
     ULONG                       TdrLastObservedCompletedFence;
+    LONG64                      TdrLastObservedPreemptions;
     ULONG                       TdrStuckTicks;
     ULONGLONG                   TdrLastProgressTime100ns;
     volatile LONG               TdrTimerActive;
@@ -1489,6 +1518,7 @@ struct _DXGKRNL_ADAPTER
     /* Mode sets the miniport accepted for each source. */
     DECLSPEC_ALIGN(8) volatile LONG64 ScanoutModeSetGeneration[32];
     DECLSPEC_ALIGN(8) volatile LONG64 ScanoutSourceSize[32];
+    volatile LONG               ScanoutSourceFormat[32];
     /* What each v-sync notification reported.  The sequence selects the
      * sample of the latest v-sync with its low bit; the ISR writes the other
      * one before the sequence advances. */
@@ -1554,6 +1584,7 @@ struct _DXGKRNL_ADAPTER
     FAST_MUTEX                  RetiredBackingLock;
     LIST_ENTRY                  RetiredBackingListHead;
     SIZE_T                      RetiredBackingBytes;
+    SINGLE_LIST_ENTRY           RetiredPageTables;
     KSPIN_LOCK                  DmaBufferCacheLock;
     LIST_ENTRY                  DmaBufferCacheListHead;
     ULONG                       DmaBufferCacheCount;
@@ -1784,7 +1815,7 @@ struct _DXGKRNL_DEVICE
 
     DXGKRNL_GPUVA_UPDATE_QUEUE  GpuVaUpdateQueue;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* Last valid WDDM 2.0 page-fault report for D3DKMTGetDeviceState. */
     KSPIN_LOCK                  PageFaultLock;
     volatile LONG               PageFaultValid;
@@ -1907,14 +1938,14 @@ struct _DXGKRNL_CONTEXT
     UINT                        EngineAffinity;
     volatile LONG               SchedulingPriority;
     volatile LONG               AbsoluteSchedulingPriority;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
     volatile LONG               InProcessSchedulingPriority;
 #endif
 
     /* TRUE when created through D3DKMTCreateContextVirtual. */
     BOOLEAN                     VirtualAddressing;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* Serialized by the context stream worker. A reset invalidates the
      * miniport association even when VidMm retains the same root address. */
     BOOLEAN                     RootPageTablePublished;
@@ -2198,6 +2229,8 @@ typedef struct _DXGKVMM_HOST_APERTURE_RUN
 typedef struct _DXGKRNL_GPUVA_PAGE_TABLE
 {
     LIST_ENTRY                  PageTableListEntry;
+    SINGLE_LIST_ENTRY           RetiredListEntry;
+    ULONG                       UnfinishedPagingFenceId;
 
     LIST_ENTRY                  ChangedListEntry;
     BOOLEAN                     Changed;
@@ -2267,6 +2300,7 @@ typedef struct _DXGKRNL_GPUVA_PAGE_TABLE
     DXGK_PTE                    *Entries64KB;
 
     D3DGPU_VIRTUAL_ADDRESS      PagingVa;
+    BOOLEAN                     FromPool;
 
     /* Child table pointers (non-leaf only, EntryCount entries), else NULL. */
     struct _DXGKRNL_GPUVA_PAGE_TABLE **Children;
@@ -2389,7 +2423,7 @@ struct _DXGKRNL_PROCESS
      * submission below it runs at PASSIVE_LEVEL.
      */
     KMUTEX                      PageTableFlushMutex;
-    /* Last page-table packet nobody waited for, under PageTableFlushMutex. */
+    /* Last page-table packet nobody waited for to its end, under PageTableFlushMutex. */
     ULONG                       PageTableFenceId;
     /* Counts the recorded page-table changes, under GpuVaLock. */
     volatile LONG               PageTableUpdateSequence;
@@ -2522,7 +2556,7 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     LIST_ENTRY                  SemaphoreWaitQueue;
     PKEVENT                     CpuNotificationEvent;
     BOOLEAN                     CpuNotificationEventReferenced;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
     /*
      * WDDM 3.0 SignalByKmd CPU notification ownership.  hKmdCpuEvent is
      * supplied by DxgkDdiCreateCpuEvent and remains private to the miniport.
@@ -2556,7 +2590,7 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     /* The storage page whose slot holds the value; NULL when the fence owns a page of its own. */
     PDXGKRNL_FENCE_STORAGE_PAGE FenceStoragePage;
     ULONG                       FenceStorageSlot;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     UINT                        MonitoredEngineAffinity;
     EX_RUNDOWN_REF              MonitoredInterruptRundown;
     ULONG                       MonitoredInterruptSequence;
@@ -3079,7 +3113,7 @@ DxgkYieldKmdTransactionForContextRoom(
     _In_ ULONGLONG Deadline,
     _Inout_ PBOOLEAN TransactionHeld);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
 NTSTATUS
 DxgkQueryFeatureState(
     _In_opt_ PDXGKRNL_ADAPTER Adapter,
@@ -3308,6 +3342,11 @@ NTSTATUS
 DxgkGpuVaCreateProcess(
     _In_  PDXGKRNL_ADAPTER  Adapter,
     _In_  PDXGKRNL_PROCESS  Process);
+
+VOID
+DxgkGpuVaReapRetiredPageTables(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Force);
 
 VOID
 DxgkGpuVaDestroyProcess(
@@ -3994,7 +4033,7 @@ VOID
 DxgkpDereferenceSyncObject(
     _In_ PDXGKRNL_SYNC_OBJECT SyncObj);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
 NTSTATUS
 APIENTRY
 DxgkCbSignalEvent(
@@ -4132,7 +4171,7 @@ DxgkSyncObjectReferenceTrackedSignal(
     _In_ PDXGKRNL_DEVICE Device,
     _Outptr_ PVOID *Reference);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
 NTSTATUS
 NTAPI
 DxgkSyncObjectQueryTrackedSignalAddress(
@@ -4308,6 +4347,11 @@ VOID
 DxgkAcpiEventsStop(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+VOID
+DxgkpChildFollowDisplayState(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDEVICE_OBJECT Monitor);
+
 /* adapter.c: IRP_MN_QUERY_INTERFACE to the top of the adapter's stack. */
 NTSTATUS
 DxgkpQueryPdoInterface(
@@ -4415,6 +4459,28 @@ DxgkDestroyRedirectionSurface(
 
 VOID
 DxgkRedirectionInitialize(VOID);
+
+#define IOCTL_DXGK_WIN32K_HANDOVER CTL_CODE(FILE_DEVICE_VIDEO, 0x815, METHOD_NEITHER, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+#define IOCTL_DXGK_GDI_INIT_WIN32K_CALLBACKS CTL_CODE(FILE_DEVICE_VIDEO, 0x807, METHOD_NEITHER, FILE_ANY_ACCESS)
+#define IOCTL_DXGK_GDI_USE_DEVICE_IN_SESSION CTL_CODE(FILE_DEVICE_VIDEO, 0x80A, METHOD_NEITHER, FILE_ANY_ACCESS)
+#define IOCTL_DXGK_GDI_QUERY_ADAPTER CTL_CODE(FILE_DEVICE_VIDEO, 0x80C, METHOD_NEITHER, FILE_ANY_ACCESS)
+
+/* The answer to the window manager's adapter query on a display device: 32 bytes, output only */
+typedef struct _DXGKP_GDI_ADAPTER_ANSWER
+{
+    ULONG Kind;
+    PVOID Adapter;
+    LUID AdapterLuid;
+    ULONG64 Reserved;
+} DXGKP_GDI_ADAPTER_ANSWER, *PDXGKP_GDI_ADAPTER_ANSWER;
+
+C_ASSERT(sizeof(DXGKP_GDI_ADAPTER_ANSWER) == 0x20 || sizeof(PVOID) != 8);
+C_ASSERT(FIELD_OFFSET(DXGKP_GDI_ADAPTER_ANSWER, AdapterLuid) == 0x10 || sizeof(PVOID) != 8);
+
+NTSTATUS
+DxgkpDispatchWin32kHandOver(
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION Stack);
 
 NTSTATUS
 DxgkRegisterWin32kCddInterface(
@@ -4537,14 +4603,14 @@ NTAPI
 DxgkVidPnAnySourceExclusivelyOwned(VOID);
 
 /* ========================================================================
- * Function prototypes — display.c  (WDDM ↔ win32ss display bridge)
+ * Function prototypes — display.c  (WDDM ↔ win32k display bridge)
  * ====================================================================== */
 
 /*
  * DxgkDisplayRegister
  *
  * Creates \Device\Video0 and populates DEVICEMAP\VIDEO registry entries
- * so that win32ss can discover the WDDM adapter.  Called from
+ * so that win32k can discover the WDDM adapter.  Called from
  * DxgkAdapterStart after the miniport has been successfully started.
  */
 NTSTATUS
@@ -4581,6 +4647,45 @@ DxgkDisplayResolveVideoDevice(
     _In_ PCUNICODE_STRING DeviceName,
     _Out_ PDXGKRNL_ADAPTER *Adapter,
     _Out_ D3DDDI_VIDEO_PRESENT_SOURCE_ID *SourceId);
+
+NTSTATUS
+DxgkDisplayResolveDeviceObject(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Outptr_ PDXGKRNL_ADAPTER *Adapter,
+    _Out_ D3DDDI_VIDEO_PRESENT_SOURCE_ID *SourceId);
+
+NTSTATUS
+DxgkDisplayCopyTargetEdid(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_writes_bytes_opt_(BufferSize) PUCHAR Buffer,
+    _In_ ULONG BufferSize,
+    _Out_ PULONG EdidSize);
+
+NTSTATUS
+DxgkW32kEnumAdapters2(
+    _Inout_ D3DKMT_ENUMADAPTERS2 *Enum,
+    _In_ KPROCESSOR_MODE BufferMode);
+
+NTSTATUS
+NTAPI
+DxgkCloseAdapter(
+    _In_ CONST D3DKMT_CLOSEADAPTER *pCloseAdapter);
+
+NTSTATUS
+DxgkW32kPollDisplayChildren(
+    _In_ CONST D3DKMT_POLLDISPLAYCHILDREN *Poll);
+
+NTSTATUS
+DxgkW32kRegisterDwmProcess(VOID);
+
+BOOLEAN
+DxgkW32kIsDwmProcess(
+    _In_ PEPROCESS Process);
+
+NTSTATUS
+DxgkW32kGetSharedResourceAdapterLuid(
+    _Inout_ D3DKMT_GETSHAREDRESOURCEADAPTERLUID *Query);
 
 BOOLEAN
 DxgkDisplayBeginRemove(
@@ -4663,6 +4768,10 @@ DxgkDisplaySaveOutputOrders(
     _Inout_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
+DxgkDisplayRequestDesktopFrame(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
 DxgkDisplayRepaintDesktop(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
@@ -4699,8 +4808,13 @@ DxgkPresentScanOutSourcePrimary(
     _In_ ULONG Width,
     _In_ ULONG Height);
 
+ULONG
+DxgkVidPnGetSourceOrientation(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
 BOOLEAN
-DxgkVidPnGetSourcePrimarySize(
+DxgkVidPnGetSourceDesktopSize(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
     _Out_ PULONG Width,
@@ -4832,6 +4946,7 @@ DxgkDisplayPresentRect(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_opt_ const RECT *DirtyRect);
 
+struct _DWM_MOVE_RECT;
 NTSTATUS
 DxgkDisplayPresentCrossAdapter(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -4841,6 +4956,8 @@ DxgkDisplayPresentCrossAdapter(
     _In_ SIZE_T SourceSize,
     _In_reads_opt_(RectCount) const RECT *Rects,
     _In_ ULONG RectCount,
+    _In_reads_(MoveCount) const struct _DWM_MOVE_RECT *Moves,
+    _In_ ULONG MoveCount,
     _In_ ULONG64 CompositorGeneration);
 
 NTSTATUS
@@ -4888,6 +5005,15 @@ DxgkPresentBeginStop(
 
 VOID
 DxgkPresentResume(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkTakeTrackedSurface(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry);
+
+VOID
+DxgkPresentSubmissionsOpened(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
@@ -5029,7 +5155,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     D3DKMT_HANDLE                   hSignalSyncObject;
     ULONG64                         SignalFenceValue;
     PDXGKRNL_DEVICE                 SignalDevice;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     /* Borrowed pre-reference while an op16 signal is built. */
     PVOID                           SignalSyncObjectReference;
     BOOLEAN                         SignalWrittenByGpu;
@@ -5041,6 +5167,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     BOOLEAN                         MemoryWork;
     BOOLEAN                         EnforceSubmissionQuota;
     BOOLEAN                         QueuedPresent;
+    struct _DXGK_PRESENT_DISPATCH   *PresentDispatch;
     PDXGKRNL_DEVICE_WORK            DeviceWork;
     PDXGKRNL_CONTEXT                Context;
     PDXGKVMM_ALLOCATION             SourceAllocation;
@@ -5354,6 +5481,10 @@ DxgkPagingWaitForFence(
     _In_ ULONG PagingFenceId,
     _In_ ULONG TimeoutMs);
 
+ULONG
+DxgkPagingNewestFinishedFence(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 BOOLEAN
 DxgkPagingFenceCompleted(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -5460,14 +5591,14 @@ DxgkDeviceSetExecutionState(
     _In_ PDXGKRNL_DEVICE Device,
     _In_ D3DKMT_DEVICEEXECUTION_STATE ExecutionState);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 VOID
 DxgkDeviceCompleteHungRecovery(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_DEVICE Device);
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 BOOLEAN
 DxgkDeviceSetDmaFaultExecutionState(
     _In_ PDXGKRNL_DEVICE Device);
@@ -5639,7 +5770,7 @@ NTAPI
 DxgkCancelTrackedDmaBuffer(
     _In_opt_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 BOOLEAN
 NTAPI
 DxgkFailTrackedDmaBuffer(

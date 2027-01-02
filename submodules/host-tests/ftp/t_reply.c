@@ -5,44 +5,31 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <ctype.h>
-#include <signal.h>
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "ftphost.h"
 #include <sys/mman.h>
 #include <sys/wait.h>
-#include <unistd.h>
-
-#define register
-#define IAC 255
-#define DONT 254
-#define DO 253
-#define WONT 252
-#define WILL 251
-#define SOCKET_ERROR (-1)
-#define ERROR 0
+#include "base/applications/network/ftp/fake.c"
+#include "base/applications/network/ftp/ftp.c"
 
 #define CHECK(condition) do { results->checks++; if (!(condition)) { results->failures++; \
     printf("%s:%d: %s\n", __FILE__, __LINE__, #condition); } } while (0)
 
 static struct { int checks, failures; } *results;
 
-char pasv[64], reply_string[BUFSIZ];
-int code, cpend, verbose, proxflag, abrtflag, cin = 1, cout = 2;
-char *hostname = "server";
+char pasv[64];
+SOCKET cin = 1, cout = 2;
+int code, cpend, verbose, proxflag;
 
 static const char *input;
 static size_t input_length;
 static int input_error, lost, answered;
 static char answer[32];
 
-static int recv_scripted(int s, char *buffer, int size, int flags)
+int PASCAL
+recv(SOCKET s, char *buffer, int size, int flags)
 {
     int length = input_length < (size_t)size ? (int)input_length : size;
 
-    (void)s; (void)flags;
     if (!length) return input_error ? SOCKET_ERROR : 0;
     memcpy(buffer, input, length);
     input += length;
@@ -50,37 +37,19 @@ static int recv_scripted(int s, char *buffer, int size, int flags)
     return length;
 }
 
-#define recv recv_scripted
-static int fgetcSocket(int s)
+int PASCAL
+send(SOCKET s, const char *buffer, int length, int flags)
 {
-#include "fgetcsocket.h"
-#undef recv
-
-static void lostpeer(void)
-{
-    lost++;
+    memcpy(answer + answered, buffer, length);
+    answered += length;
+    return length;
 }
 
-static void cmdabort(int sig)
-{
-    (void)sig;
-}
-
-static const char *fprintfSocket(int s, const char *format, ...)
-{
-    va_list args;
-
-    (void)s;
-    va_start(args, format);
-    answered += vsnprintf(answer, sizeof(answer), format, args);
-    va_end(args);
-    return NULL;
-}
-
-#include "getreply.h"
+void lostpeer(void) { lost++; }
 
 static int reply(const char *text, size_t length, int error)
 {
+    hostname = "server";
     input = text;
     input_length = length;
     input_error = error;

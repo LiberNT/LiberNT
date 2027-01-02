@@ -19,11 +19,30 @@
  * FIFO with an entire producer backlog. Admission capacity is unchanged. */
 #define DXGMMS2_SCHED_MAX_DISPATCHED 2
 
+typedef VOID (NTAPI *PDXGMMS2_REBIND_FENCE)(ULONGLONG Cookie, ULONG Previous, ULONG Fence, BOOLEAN Dispatched);
+
+typedef struct _DXGMMS2_SCHED_ADMIT
+{
+    DXGMMS2_SCHEDULER_ADMIT_INFO_V1 Info;
+    ULONGLONG DeviceCookie;
+    PDXGMMS2_REBIND_FENCE Rebind;
+} DXGMMS2_SCHED_ADMIT;
+
+typedef struct _DXGMMS2_SCHED_WATCH
+{
+    DXGMMS2_SCHEDULER_ENGINE_STATUS_V1 Status;
+    ULONGLONG Start;
+    ULONG Fence;
+    BOOLEAN Available;
+} DXGMMS2_SCHED_WATCH;
+
 typedef struct _DXGMMS2_SCHED_PACKET
 {
     LIST_ENTRY Entry;
     ULONGLONG  PacketCookie;
     ULONGLONG  OwnerCookie;
+    ULONGLONG  DeviceCookie;
+    PDXGMMS2_REBIND_FENCE Rebind;
     ULONGLONG  ClaimToken;
     ULONG      SubmissionFenceId;
     ULONG      NodeOrdinal;
@@ -35,7 +54,6 @@ typedef struct _DXGMMS2_SCHED_PACKET
     BOOLEAN    Claimed;         /* a dispatch claim is outstanding */
     BOOLEAN    Ready;
     BOOLEAN    FenceBound;
-    BOOLEAN    PriorityReady;
     BOOLEAN    PriorityTarget;
     ULONG      ReplayFenceId;
     NTSTATUS   ReplayCancelStatus;
@@ -52,6 +70,10 @@ typedef struct _DXGMMS2_SCHED_ENGINE
     volatile LONG NextFenceId;
     ULONGLONG  NextClaimToken;
     ULONGLONG  LastDispatchedOwner;
+    ULONGLONG  WatchStart;
+    ULONG      WatchFence;
+    BOOLEAN    PriorityReplay;
+    BOOLEAN    ReplayPrepared;
 } DXGMMS2_SCHED_ENGINE, *PDXGMMS2_SCHED_ENGINE;
 
 typedef struct _DXGMMS2_SCHED_CORE
@@ -79,6 +101,7 @@ VOID Dxgmms2SchedCoreInitialize(_Out_ PDXGMMS2_SCHED_CORE Core);
 NTSTATUS Dxgmms2SchedCoreStart(_Inout_ PDXGMMS2_SCHED_CORE Core, _In_ ULONG EngineCount);
 VOID Dxgmms2SchedCoreSetAdmission(_Inout_ PDXGMMS2_SCHED_CORE Core, _In_ BOOLEAN Open);
 NTSTATUS Dxgmms2SchedCoreAdmit(_Inout_ PDXGMMS2_SCHED_CORE Core, _In_ const DXGMMS2_SCHEDULER_ADMIT_INFO_V1 *Info, _Inout_ PDXGMMS2_SCHED_PACKET Packet, _Out_ PULONG OutFenceId);
+VOID Dxgmms2SchedCoreOrderReplay(_Inout_ PDXGMMS2_SCHED_ENGINE Engine);
 VOID Dxgmms2SchedCorePlanReplay(_Inout_ PDXGMMS2_SCHED_ENGINE Engine, _Inout_ PDXGMMS2_SCHED_PACKET Winner, _In_reads_(Running) const ULONG *Reservations, _In_ ULONG Running);
 BOOLEAN Dxgmms2SchedCoreClaim(_Inout_ PDXGMMS2_SCHED_CORE Core, _In_ ULONG EngineOrdinal, _Out_ DXGMMS2_SCHEDULER_CLAIM_V1 *Claim);
 NTSTATUS Dxgmms2SchedCorePublishDispatch(_Inout_ PDXGMMS2_SCHED_CORE Core, _In_ ULONG EngineOrdinal, _In_ ULONGLONG ClaimToken);

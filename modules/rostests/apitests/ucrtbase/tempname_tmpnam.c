@@ -13,6 +13,9 @@
 #include <string.h>
 #include <wchar.h>
 
+typedef DWORD (WINAPI *PFN_GETTEMPPATH2A)(DWORD, LPSTR);
+typedef DWORD (WINAPI *PFN_GETTEMPPATH2W)(DWORD, LPWSTR);
+
 static void Base36(unsigned long Value, char Out[16])
 {
     static const char Digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
@@ -30,14 +33,15 @@ static void Base36(unsigned long Value, char Out[16])
     Out[Count] = 0;
 }
 
-static void CheckTmpnamPath8(const char *Name, const char *Path, char Marker, const char *Unique)
+static void CheckTmpnamPath8(PFN_GETTEMPPATH2A pGetTempPath2A, const char *Name, const char *Path,
+                             char Marker, const char *Unique)
 {
     char Temp[MAX_PATH];
     char Pid[16];
     const char *Tail;
     DWORD Length;
 
-    Length = GetTempPath2A(ARRAY_SIZE(Temp), Temp);
+    Length = pGetTempPath2A(ARRAY_SIZE(Temp), Temp);
     ok(Length != 0 && Length < ARRAY_SIZE(Temp), "%s temp path length %lu\n", Name, (unsigned long)Length);
     ok(strncmp(Path, Temp, Length) == 0, "%s temp prefix mismatch\n", Name);
     Tail = Path + Length;
@@ -51,7 +55,8 @@ static void CheckTmpnamPath8(const char *Name, const char *Path, char Marker, co
     ok(_access(Path, 0) == -1, "%s file exists\n", Name);
 }
 
-static void CheckTmpnamPathW(const char *Name, const wchar_t *Path, wchar_t Marker, const wchar_t *Unique)
+static void CheckTmpnamPathW(PFN_GETTEMPPATH2W pGetTempPath2W, const char *Name, const wchar_t *Path,
+                             wchar_t Marker, const wchar_t *Unique)
 {
     wchar_t Temp[MAX_PATH];
     char Pid[16];
@@ -59,7 +64,7 @@ static void CheckTmpnamPathW(const char *Name, const wchar_t *Path, wchar_t Mark
     DWORD Length;
     size_t i;
 
-    Length = GetTempPath2W(ARRAY_SIZE(Temp), Temp);
+    Length = pGetTempPath2W(ARRAY_SIZE(Temp), Temp);
     ok(Length != 0 && Length < ARRAY_SIZE(Temp), "%s temp path length %lu\n", Name, (unsigned long)Length);
     ok(wcsncmp(Path, Temp, Length) == 0, "%s temp prefix mismatch\n", Name);
     Tail = Path + Length;
@@ -86,6 +91,15 @@ START_TEST(tempname_tmpnam)
     char *Result;
     wchar_t *WideResult;
     int i;
+    HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
+    PFN_GETTEMPPATH2A pGetTempPath2A = (PFN_GETTEMPPATH2A)GetProcAddress(Kernel32, "GetTempPath2A");
+    PFN_GETTEMPPATH2W pGetTempPath2W = (PFN_GETTEMPPATH2W)GetProcAddress(Kernel32, "GetTempPath2W");
+
+    if (!pGetTempPath2A || !pGetTempPath2W)
+    {
+        skip("GetTempPath2A/W are not exported\n");
+        return;
+    }
 
     _mkdir("tn-env");
     _putenv("TMP=tn-env");
@@ -95,14 +109,14 @@ START_TEST(tempname_tmpnam)
     ok(StaticFirst != NULL, "narrow null first result\n");
     ok(errno == 7, "narrow null first errno %d\n", errno);
     if (StaticFirst)
-        CheckTmpnamPath8("narrow-null-first", StaticFirst, 's', "0");
+        CheckTmpnamPath8(pGetTempPath2A, "narrow-null-first", StaticFirst, 's', "0");
 
     memset(Narrow, 0x55, sizeof(Narrow));
     errno = 7;
     Result = tmpnam(Narrow);
     ok(Result == Narrow, "narrow buffer result %p expected %p\n", Result, Narrow);
     ok(errno == 7, "narrow buffer errno %d\n", errno);
-    CheckTmpnamPath8("narrow-buffer", Narrow, 's', "1");
+    CheckTmpnamPath8(pGetTempPath2A, "narrow-buffer", Narrow, 's', "1");
     ok(StaticFirst == NULL || strcmp(StaticFirst, Narrow) != 0, "narrow names not unique\n");
 
     errno = 7;
@@ -111,14 +125,14 @@ START_TEST(tempname_tmpnam)
     ok(StaticSecond == StaticFirst, "narrow static buffers differ\n");
     ok(errno == 7, "narrow null second errno %d\n", errno);
     if (StaticSecond)
-        CheckTmpnamPath8("narrow-null-second", StaticSecond, 's', "2");
+        CheckTmpnamPath8(pGetTempPath2A, "narrow-null-second", StaticSecond, 's', "2");
 
     errno = 7;
     WideResult = _wtmpnam(NULL);
     ok(WideResult != NULL, "wide null first result\n");
     ok(errno == 7, "wide null first errno %d\n", errno);
     if (WideResult)
-        CheckTmpnamPathW("wide-null-first", WideResult, L'v', L"0");
+        CheckTmpnamPathW(pGetTempPath2W, "wide-null-first", WideResult, L'v', L"0");
 
     for (i = 0; i < L_tmpnam; i++)
         Wide[i] = 0x5555;
@@ -126,7 +140,7 @@ START_TEST(tempname_tmpnam)
     WideResult = _wtmpnam(Wide);
     ok(WideResult == Wide, "wide buffer result %p expected %p\n", WideResult, Wide);
     ok(errno == 7, "wide buffer errno %d\n", errno);
-    CheckTmpnamPathW("wide-buffer", Wide, L'v', L"1");
+    CheckTmpnamPathW(pGetTempPath2W, "wide-buffer", Wide, L'v', L"1");
 
     _rmdir("tn-env");
 }

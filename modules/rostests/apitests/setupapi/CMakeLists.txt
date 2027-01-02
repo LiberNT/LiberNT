@@ -4,23 +4,29 @@ list(APPEND SOURCE
     CM_Set_DevNode_Registry_Property.c
     CopyFilesRenameList.c
     AcpiDeviceCapabilities.c
+    AcpiDeviceNames.c
     ClassAddProperty.c
     CfgMgr32EnumSubkeys.c
     ClassInstallParams.c
     devclass.c
+    DeviceBusText.c
     DevicePropertySurvey.c
+    DelService.c
     DeviceClassName.c
     DeviceDescription.c
     DeviceDisableScope.c
     DeviceExtension.c
+    DeviceIdChange.c
     DeviceInterfaceAlias.c
     DeviceSecurityAlias.c
     DisabledService.c
     NewClassInstall.c
     DeviceListLowIntegrity.c
+    InterfaceInfLines.c
     InterfaceKeySection.c
     InterfaceListLowIntegrity.c
     InterfaceNeedsSection.c
+    InterfacesNullDriver.c
     KmdfServiceSection.c
     PackageRootDevice.c
     DriverFeatureScore.c

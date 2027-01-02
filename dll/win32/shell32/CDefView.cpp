@@ -4800,7 +4800,9 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
             m_HostGridHot = 0;
             return FALSE;
         case LVN_INSERTITEM:
-            TRACE("-- LVN_INSERTITEM (STUB)%p\n", this);
+            TRACE("-- LVN_INSERTITEM %p\n", this);
+            if (m_ListView.GetItemCount() == 1)
+                m_ListView.InvalidateRect(NULL, TRUE);
             break;
         case LVN_ITEMACTIVATE:
             TRACE("-- LVN_ITEMACTIVATE %p\n", this);

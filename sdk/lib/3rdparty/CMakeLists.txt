@@ -6,6 +6,7 @@ if(NOT MSVC)
     # TODO: build FluidSynth with MSVC; its GLib shim uses GCC attributes and variadic macros
     add_subdirectory(fluidsynth)
 endif()
+add_subdirectory(brotli)
 add_subdirectory(freetype)
 add_subdirectory(jxr)
 add_subdirectory(libgsm)
@@ -18,7 +19,6 @@ if(NOT MSVC)
     endif()
 endif()
 if(ENABLE_LNTWEB AND NOT MSVC)
-    add_subdirectory(brotli)
     add_subdirectory(litehtml)
     add_subdirectory(quickjs)
     add_subdirectory(woff2)
@@ -55,9 +55,9 @@ if(ENABLE_RDPSERVER AND RDPSERVER_FROM_SOURCE)
             "-DAR=${CMAKE_AR}"
             "-DLIBRARIES=${_rdpserver_payload_libraries}"
             "-DINCLUDES=$<JOIN:$<TARGET_PROPERTY:libcrypto,INTERFACE_INCLUDE_DIRECTORIES>,|>|$<JOIN:$<TARGET_PROPERTY:winpr,INTERFACE_INCLUDE_DIRECTORIES>,|>|$<JOIN:$<TARGET_PROPERTY:bzip2,INTERFACE_INCLUDE_DIRECTORIES>,|>"
-            "-DLICENSES=FreeRDP-LICENSE=${REACTOS_SOURCE_DIR}/submodules/freerdp/LICENSE|OpenSSL-LICENSE=${REACTOS_SOURCE_DIR}/submodules/openssl/LICENSE.txt|bzip2-LICENSE=${REACTOS_SOURCE_DIR}/submodules/bzip2/LICENSE"
-            -P "${REACTOS_SOURCE_DIR}/submodules/rdpserver-payload-pack.cmake"
-        DEPENDS libcrypto libssl winpr freerdp freerdp-server bzip2 "${REACTOS_SOURCE_DIR}/submodules/rdpserver-payload-pack.cmake"
+            "-DLICENSES=FreeRDP-LICENSE=${LIBERNT_SOURCE_DIR}/submodules/freerdp/LICENSE|OpenSSL-LICENSE=${LIBERNT_SOURCE_DIR}/submodules/openssl/LICENSE.txt|bzip2-LICENSE=${LIBERNT_SOURCE_DIR}/submodules/bzip2/LICENSE"
+            -P "${LIBERNT_SOURCE_DIR}/submodules/rdpserver-payload-pack.cmake"
+        DEPENDS libcrypto libssl winpr freerdp freerdp-server bzip2 "${LIBERNT_SOURCE_DIR}/submodules/rdpserver-payload-pack.cmake"
         VERBATIM)
     add_custom_target(rdpserver_payload DEPENDS "${_rdpserver_payload}")
 endif()

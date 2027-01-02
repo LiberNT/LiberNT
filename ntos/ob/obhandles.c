@@ -93,6 +93,24 @@ ObpSaclHasAuditAces(
     _In_ PISECURITY_DESCRIPTOR SecurityDescriptor);
 
 /*
+ * Whether the caller still has to be allowed to see the system ACL. A
+ * descriptor whose system ACL audits anything can only be acted on by such a
+ * caller, whether it asked for that or not.
+ */
+static
+BOOLEAN
+ObpIsSystemSecurityWanted(
+    _In_ PACCESS_STATE AccessState)
+{
+    PISECURITY_DESCRIPTOR Descriptor = AccessState->SecurityDescriptor;
+
+    if (AccessState->PreviouslyGrantedAccess & ACCESS_SYSTEM_SECURITY) return FALSE;
+    if (AccessState->RemainingDesiredAccess & ACCESS_SYSTEM_SECURITY) return TRUE;
+
+    return Descriptor != NULL && (Descriptor->Control & SE_SACL_PRESENT) && ObpSaclHasAuditAces(Descriptor);
+}
+
+/*
  * A handle may only carry rights its type defines. A request for whatever the
  * object allows is left to the access check when there is one, which grants
  * what the descriptor allows; without a check it is everything the mapping
@@ -107,7 +125,6 @@ ObpValidateAccessMask(
     _In_ BOOLEAN Checked,
     _In_ KPROCESSOR_MODE AccessMode)
 {
-    PISECURITY_DESCRIPTOR Descriptor;
     BOOLEAN MaximumAllowed;
 
     MaximumAllowed = (AccessState->RemainingDesiredAccess & MAXIMUM_ALLOWED) != 0;
@@ -134,18 +151,59 @@ ObpValidateAccessMask(
     if (MaximumAllowed && Checked)
         AccessState->RemainingDesiredAccess |= MAXIMUM_ALLOWED;
 
-    /* A descriptor whose system ACL audits anything can only be acted on by a
-     * caller allowed to see that ACL */
-    Descriptor = AccessState->SecurityDescriptor;
-    if (Descriptor != NULL &&
-        (Descriptor->Control & SE_SACL_PRESENT) &&
-        ObpSaclHasAuditAces(Descriptor) &&
-        !(AccessState->PreviouslyGrantedAccess & ACCESS_SYSTEM_SECURITY))
-    {
+    if (ObpIsSystemSecurityWanted(AccessState))
         AccessState->RemainingDesiredAccess |= ACCESS_SYSTEM_SECURITY;
-    }
 
     return STATUS_SUCCESS;
+}
+
+/*
+ * No descriptor decides about the system ACL, so creating an object that will
+ * have a descriptor takes the same privilege for it as opening one.
+ */
+static
+NTSTATUS
+ObpCheckCreatorPrivilege(
+    _Inout_ PACCESS_STATE AccessState,
+    _In_ KPROCESSOR_MODE AccessMode)
+{
+    PSECURITY_SUBJECT_CONTEXT Subject = &AccessState->SubjectSecurityContext;
+    ACCESS_MASK Wanted = ACCESS_SYSTEM_SECURITY;
+    ACCESS_MASK Granted = 0;
+
+    if (!ObpIsSystemSecurityWanted(AccessState)) return STATUS_SUCCESS;
+
+    AccessState->RemainingDesiredAccess |= ACCESS_SYSTEM_SECURITY;
+
+    /* A client that may only be identified lends none of its privileges */
+    if (AccessMode != KernelMode && Subject->ClientToken != NULL && Subject->ImpersonationLevel < SecurityImpersonation)
+        return STATUS_PRIVILEGE_NOT_HELD;
+
+    /* TODO: audit a refusal, and note the privilege that was used in the access state */
+    return SePrivilegePolicyCheck(&Wanted,
+                                  &Granted,
+                                  Subject,
+                                  NULL,
+                                  NULL,
+                                  AccessMode);
+}
+
+/*
+ * Whoever creates an object is given the access it asked for; the
+ * descriptor it supplied governs the opens that come after, so the
+ * only thing filtered here is what the type does not define.
+ */
+static
+VOID
+ObpGrantCreatorAccess(
+    _In_ POBJECT_TYPE ObjectType,
+    _Inout_ PACCESS_STATE AccessState)
+{
+    AccessState->PreviouslyGrantedAccess =
+        (AccessState->RemainingDesiredAccess |
+         AccessState->PreviouslyGrantedAccess) &
+        (ObjectType->TypeInfo.ValidAccessMask | ACCESS_SYSTEM_SECURITY);
+    AccessState->RemainingDesiredAccess = 0;
 }
 
 /*
@@ -168,7 +226,7 @@ ObpChargeQuotaForObject(
     if (ObjectHeader->Flags & OB_FLAG_CREATE_INFO)
     {
         ObjectCreateInfo = ObjectHeader->ObjectCreateInfo;
-        ObjectHeader->Flags &= ~OB_FLAG_CREATE_INFO;
+        InterlockedAnd8((PCHAR)&ObjectHeader->Flags, (CHAR)~OB_FLAG_CREATE_INFO);
         ObjectHeader->QuotaBlockCharged = NULL;
         *NewObject = TRUE;
 
@@ -242,7 +300,7 @@ ObpIncrementHandleDataBase(
         Database->HandleCountEntries[1].HandleCount = 1;
 
         HandleInfo->HandleCountDatabase = Database;
-        ObjectHeader->Flags &= ~OB_FLAG_SINGLE_PROCESS;
+        InterlockedAnd8((PCHAR)&ObjectHeader->Flags, (CHAR)~OB_FLAG_SINGLE_PROCESS);
 
         *NewCount = 1;
         return STATUS_SUCCESS;
@@ -355,7 +413,7 @@ ObpFreeHandleDataBase(
 
     /* A handle made later from a reference starts again from the inline entry */
     RtlZeroMemory(&HandleInfo->SingleEntry, sizeof(HandleInfo->SingleEntry));
-    ObjectHeader->Flags |= OB_FLAG_SINGLE_PROCESS;
+    InterlockedOr8((PCHAR)&ObjectHeader->Flags, OB_FLAG_SINGLE_PROCESS);
 }
 
 /* CARRIED-OVER NT10 HELPERS **************************************************/
@@ -496,21 +554,35 @@ ObpReleaseHandleCachedReferences(IN PHANDLE_TABLE HandleTable,
 #endif
 }
 
+/* A list that is named but not there counts as one that audits; labels, attributes and filters audit nothing */
 static
 BOOLEAN
-ObpSaclHasAuditAces(IN PISECURITY_DESCRIPTOR SecurityDescriptor)
+ObpSaclHasAuditAces(
+    _In_ PISECURITY_DESCRIPTOR SecurityDescriptor)
 {
-    PACL Sacl;
+    PACL Sacl = SepGetSaclFromDescriptor(SecurityDescriptor);
     PACE_HEADER Ace;
     ULONG Index;
 
-    Sacl = SepGetSaclFromDescriptor(SecurityDescriptor);
-    if (!Sacl) return FALSE;
+    if (Sacl == NULL) return TRUE;
+
     for (Index = 0; Index < Sacl->AceCount; Index++)
     {
-        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID*)&Ace))) break;
-        if (Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE) return TRUE;
+        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace))) return TRUE;
+
+        switch (Ace->AceType)
+        {
+            case SYSTEM_MANDATORY_LABEL_ACE_TYPE:
+            case SYSTEM_RESOURCE_ATTRIBUTE_ACE_TYPE:
+            case SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE:
+            case SYSTEM_ACCESS_FILTER_ACE_TYPE:
+                break;
+
+            default:
+                return TRUE;
+        }
     }
+
     return FALSE;
 }
 
@@ -713,17 +785,8 @@ ObpIncrementHandleCount(
 
         if (OpenReason == ObCreateHandle)
         {
-            /*
-             * Whoever creates an object is given the access it asked for; the
-             * descriptor it supplied governs the opens that come after, so the
-             * only thing filtered here is what the type does not define.
-             */
             /* TODO: no object-creation audit alarm is raised */
-            AccessState->PreviouslyGrantedAccess =
-                (AccessState->RemainingDesiredAccess |
-                 AccessState->PreviouslyGrantedAccess) &
-                (ObjectType->TypeInfo.ValidAccessMask | ACCESS_SYSTEM_SECURITY);
-            AccessState->RemainingDesiredAccess = 0;
+            ObpGrantCreatorAccess(ObjectType, AccessState);
         }
         else if (CheckMode != KernelMode && CheckObjectAccess &&
                  OpenReason == ObOpenHandle &&
@@ -972,6 +1035,7 @@ ObpCreateHandleWorker(
     _In_ ULONG AdditionalReferences,
     _In_ ULONG HandleAttributes,
     _In_opt_ POBP_LOOKUP_CONTEXT Context,
+    _In_ BOOLEAN AccessChecked,
     _In_ KPROCESSOR_MODE AccessMode,
     _Outptr_opt_ PVOID *ReturnedObject,
     _Out_ PHANDLE ReturnedHandle)
@@ -986,15 +1050,13 @@ ObpCreateHandleWorker(
 
     PAGED_CODE();
 
-    /* The walk parks the entry it resolved; anything else came from a parse */
     Status = ObpIncrementHandleCount(Object,
                                       AccessState,
                                       AccessMode,
                                       HandleAttributes,
                                       PsGetCurrentProcess(),
                                       OpenReason,
-                                      (BOOLEAN)(Context == NULL ||
-                                                Context->Object == Object));
+                                      (BOOLEAN)!AccessChecked);
     if (!NT_SUCCESS(Status))
     {
         return Status;
@@ -1058,6 +1120,7 @@ ObpCreateHandle(
     _In_ ULONG AdditionalReferences,
     _In_ ULONG HandleAttributes,
     _In_opt_ POBP_LOOKUP_CONTEXT Context,
+    _In_ BOOLEAN AccessChecked,
     _In_ KPROCESSOR_MODE AccessMode,
     _Outptr_opt_ PVOID *ReturnedObject,
     _Out_ PHANDLE ReturnedHandle)
@@ -1098,6 +1161,7 @@ ObpCreateHandle(
                                    AdditionalReferences,
                                    HandleAttributes,
                                    Context,
+                                   AccessChecked,
                                    AccessMode,
                                    ReturnedObject,
                                    ReturnedHandle);
@@ -1842,6 +1906,7 @@ ObOpenObjectByPointer(
                              0,
                              HandleAttributes,
                              NULL,
+                             FALSE,
                              AccessMode,
                              NULL,
                              Handle);
@@ -1866,6 +1931,7 @@ ObOpenObjectByName(
     POB_TEMP_BUFFER TempBuffer;
     PACCESS_STATE AccessState = PassedAccessState;
     UNICODE_STRING ObjectName;
+    BOOLEAN AccessChecked;
     NTSTATUS Status;
     PVOID Object;
 
@@ -1939,7 +2005,8 @@ ObOpenObjectByName(
                                  NULL,
                                  AccessState,
                                  &TempBuffer->LookupContext,
-                                 &Object);
+                                 &Object,
+                                 &AccessChecked);
     if (NT_SUCCESS(Status))
     {
         Status = ObpCreateHandle(ObOpenHandle,
@@ -1949,6 +2016,7 @@ ObOpenObjectByName(
                                  0,
                                  TempBuffer->ObjectCreateInfo.Attributes,
                                  &TempBuffer->LookupContext,
+                                 AccessChecked,
                                  AccessMode,
                                  NULL,
                                  Handle);
@@ -1994,7 +2062,9 @@ ObInsertObject(
     AUX_ACCESS_DATA AuxData;
     BOOLEAN SdAllocated = FALSE;
     BOOLEAN IsNewObject;
+    BOOLEAN IsSecured;
     BOOLEAN PublishDriveLetter = FALSE;
+    BOOLEAN AccessChecked = FALSE;
     NTSTATUS Status, RealStatus, ChargeStatus;
     PVOID FoundObject = Object;
 
@@ -2033,6 +2103,29 @@ ObInsertObject(
     if (ObjectCreateInfo != NULL)
         AccessState->SecurityDescriptor = ObjectCreateInfo->SecurityDescriptor;
 
+    IsSecured = ObjectName != NULL ||
+                ObjectType->TypeInfo.SecurityRequired ||
+                (ObjectCreateInfo != NULL && ObjectCreateInfo->SecurityDescriptor != NULL);
+
+    /* A creator that is refused leaves no name behind, and is not told whether the name was taken */
+    if (IsSecured && (Handle != NULL || PassedAccessState != NULL))
+    {
+        Status = ObpCheckCreatorPrivilege(AccessState,
+                                          (ObjectCreateInfo != NULL &&
+                                           (ObjectCreateInfo->Attributes & OBJ_FORCE_ACCESS_CHECK)) ?
+                                          UserMode : ExGetPreviousMode());
+        if (!NT_SUCCESS(Status))
+        {
+            ObpDereferenceNameInfo(ObjectNameInfo);
+            ObDereferenceObject(Object);
+
+            if (AccessState == &LocalAccessState)
+                SeDeleteAccessState(AccessState);
+
+            return Status;
+        }
+    }
+
     /* A named object has to take its place in the namespace first, which is
      * also where a collision is discovered */
     if (ObjectName != NULL)
@@ -2048,7 +2141,8 @@ ObInsertObject(
                                      Object,
                                      AccessState,
                                      &Context,
-                                     &FoundObject);
+                                     &FoundObject,
+                                     &AccessChecked);
 
         if (NT_SUCCESS(Status) && FoundObject != Object)
         {
@@ -2104,10 +2198,7 @@ ObInsertObject(
     /* A new object is secured from the directory it was named in */
     if (FoundObject == Object)
     {
-        if (ObjectName != NULL ||
-            ObjectType->TypeInfo.SecurityRequired ||
-            (ObjectCreateInfo != NULL &&
-             ObjectCreateInfo->SecurityDescriptor != NULL))
+        if (IsSecured)
         {
             if (ObjectNameInfo != NULL && ObjectNameInfo->Directory != NULL)
             {
@@ -2175,6 +2266,7 @@ ObInsertObject(
                                      (ObjectCreateInfo != NULL) ?
                                      ObjectCreateInfo->Attributes : 0,
                                      &Context,
+                                     AccessChecked,
                                      (Header->Flags & OB_FLAG_KERNEL_MODE) ?
                                      KernelMode : UserMode,
                                      NewObject,
@@ -2202,6 +2294,12 @@ ObInsertObject(
     else
     {
         RealStatus = ChargeStatus;
+
+        if (NT_SUCCESS(RealStatus) && PassedAccessState != NULL && FoundObject == Object)
+        {
+            RealStatus = ObpValidateAccessMask(ObjectType, AccessState, TRUE, FALSE, KernelMode);
+            if (NT_SUCCESS(RealStatus)) ObpGrantCreatorAccess(ObjectType, AccessState);
+        }
 
         if (!NT_SUCCESS(RealStatus)) ObDereferenceObject(Object);
 

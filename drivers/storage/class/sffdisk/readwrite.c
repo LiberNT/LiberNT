@@ -280,7 +280,7 @@ SffdiskReadWrite(
 
     if (!DeviceExtension->MediaPresent)
     {
-        DeviceObject->Flags |= DO_VERIFY_VOLUME;
+        InterlockedOr((PLONG)&DeviceObject->Flags, DO_VERIFY_VOLUME);
         Status = STATUS_NO_MEDIA_IN_DEVICE;
         goto Complete;
     }
@@ -355,7 +355,7 @@ SffdiskReadWrite(
 
     MdlVa = MmGetMdlVirtualAddress(Mdl);
 
-    Status = SffdiskAcquireBusRequest(DeviceExtension, IrpSp->FileObject);
+    Status = SffdiskAcquireBusRequest(DeviceExtension, Irp, FALSE);
     if (!NT_SUCCESS(Status))
     {
         goto Complete;

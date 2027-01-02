@@ -15,24 +15,28 @@
 #define CHOICE_KEY  L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" EXT L"\\UserChoice"
 #define SCHEME      L"lntuserchoice"
 #define PROGID_URL  L"LiberNT.UserChoiceTest.Url"
+#define LNK_FILEEXT L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.lnk"
+#define LNK_CLASS   L"Software\\Classes\\.lnk"
+#define EVENT_NAME  L"LiberNT.UserChoiceTest."
 #define URL_CHOICE  L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\" SCHEME L"\\UserChoice"
 
 static WCHAR ExeA[MAX_PATH], ExeB[MAX_PATH];
 
-static void set_string(PCWSTR key, PCWSTR name, PCWSTR value, HKEY root = HKEY_CURRENT_USER)
+static BOOL set_string(PCWSTR key, PCWSTR name, PCWSTR value, HKEY root = HKEY_CURRENT_USER)
 {
     LSTATUS err = RegSetKeyValueW(root, key, name, REG_SZ, value,
                                   (DWORD)((wcslen(value) + 1) * sizeof(WCHAR)));
     ok(err == ERROR_SUCCESS, "RegSetKeyValueW %ls: %ld\n", key, err);
+    return err == ERROR_SUCCESS;
 }
 
-static void register_progid(PCWSTR progid, PCWSTR exe)
+static BOOL register_progid(PCWSTR progid, PCWSTR exe)
 {
     WCHAR key[MAX_PATH], command[MAX_PATH + 16];
 
     wsprintfW(key, L"Software\\Classes\\%s\\shell\\open\\command", progid);
     wsprintfW(command, L"\"%s\" \"%%1\"", exe);
-    set_string(key, NULL, command);
+    return set_string(key, NULL, command);
 }
 
 static void cleanup(void)
@@ -70,18 +74,15 @@ static void query(PCWSTR what, PWSTR command, DWORD cch, PWSTR progid, DWORD cch
     reg->Release();
 }
 
-static void test_make_default(void)
+static void make_default(PCWSTR ext)
 {
-    WCHAR command[MAX_PATH * 2], progid[MAX_PATH], current[MAX_PATH], choice[MAX_PATH];
     IEnumAssocHandlers *handlers = NULL;
     IAssocHandler *handler;
     ULONG fetched;
     HRESULT hr, hrMake = E_FAIL;
-    DWORD cb;
-    LSTATUS err;
     BOOL found = FALSE;
 
-    hr = SHAssocEnumHandlers(EXT, ASSOC_FILTER_RECOMMENDED, &handlers);
+    hr = SHAssocEnumHandlers(ext, ASSOC_FILTER_RECOMMENDED, &handlers);
     ok(hr == S_OK, "SHAssocEnumHandlers hr 0x%lx\n", hr);
     while (SUCCEEDED(hr) && handlers->Next(1, &handler, &fetched) == S_OK && fetched == 1)
     {
@@ -100,6 +101,15 @@ static void test_make_default(void)
     ok(found, "the OpenWithProgids handler is not listed\n");
     trace("MakeDefault hr 0x%lx\n", hrMake);
     ok(hrMake == S_OK, "MakeDefault hr 0x%lx\n", hrMake);
+}
+
+static void test_make_default(void)
+{
+    WCHAR command[MAX_PATH * 2], progid[MAX_PATH], current[MAX_PATH], choice[MAX_PATH];
+    DWORD cb;
+    LSTATUS err;
+
+    make_default(EXT);
 
     cb = sizeof(choice);
     choice[0] = UNICODE_NULL;
@@ -112,14 +122,14 @@ static void test_make_default(void)
     ok(!lstrcmpiW(current, PROGID_B), "make default current '%ls'\n", current);
 }
 
-static void register_handler(PCWSTR name, PCWSTR tag)
+static BOOL register_handler(PCWSTR name, PCWSTR tag)
 {
     WCHAR self[MAX_PATH], key[MAX_PATH], command[MAX_PATH * 2];
 
     GetModuleFileNameW(NULL, self, _countof(self));
     wsprintfW(key, L"Software\\Classes\\%s\\shell\\open\\command", name);
     wsprintfW(command, L"\"%s\" AssocUserChoice child %s \"%%1\"", self, tag);
-    set_string(key, NULL, command);
+    return set_string(key, NULL, command);
 }
 
 static void query_url(PCWSTR what, PWSTR command, DWORD cch, PWSTR current, DWORD cchCurrent)
@@ -186,6 +196,267 @@ static void test_url_choice(void)
     query_url(L"missing url choice", command, _countof(command), current, _countof(current));
     ok(wcsstr(command, L"child scheme") != NULL, "missing url choice command '%ls'\n", command);
     ok_long(execute_url(), 1);
+}
+
+static void get_type_name(PCWSTR file, PWSTR name, DWORD cch)
+{
+    SHFILEINFOW info = { 0 };
+
+    ok(SHGetFileInfoW(file, 0, &info, sizeof(info), SHGFI_TYPENAME) != 0, "SHGetFileInfoW failed\n");
+    lstrcpynW(name, info.szTypeName, cch);
+}
+
+static void check_shortcut(PCWSTR what, PCWSTR file, const HANDLE *events, PCWSTR type)
+{
+    WCHAR name[80];
+    HINSTANCE result;
+    DWORD wait;
+
+    ResetEvent(events[0]);
+    ResetEvent(events[1]);
+    result = ShellExecuteW(NULL, NULL, file, NULL, NULL, SW_SHOWNORMAL);
+    ok((INT_PTR)result > 32, "%ls: ShellExecuteW returned %Id\n", what, (INT_PTR)result);
+    wait = (INT_PTR)result > 32 ? WaitForMultipleObjects(2, events, FALSE, 5000) : WAIT_FAILED;
+    ok(wait == WAIT_OBJECT_0, "%ls: wait %lu, the target of the shortcut did not start\n", what, wait);
+    get_type_name(file, name, _countof(name));
+    ok(!lstrcmpW(name, type), "%ls: type '%ls', expected '%ls'\n", what, name, type);
+}
+
+static void remove_empty_key(HKEY parent, PCWSTR name)
+{
+    HKEY key;
+    DWORD subkeys, values;
+    if (RegOpenKeyExW(parent, name, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return;
+    LSTATUS err = RegQueryInfoKeyW(key, NULL, NULL, NULL, &subkeys, NULL, NULL, &values, NULL, NULL, NULL, NULL);
+    RegCloseKey(key);
+    if (err == ERROR_SUCCESS && !subkeys && !values)
+    {
+        err = RegDeleteKeyW(parent, name);
+        if (err != ERROR_SUCCESS)
+            ok(FALSE, "remove empty key %ls: %ld\n", name, err);
+    }
+}
+
+struct SHORTCUT_FIXTURE
+{
+    WCHAR directory[MAX_PATH], file[MAX_PATH], missing[MAX_PATH], self[MAX_PATH], type[80];
+    WCHAR guid[40], progid[80], classKey[MAX_PATH], tags[2][64];
+    IShellLinkW *link;
+    IPersistFile *persist;
+    HANDLE events[2];
+    HKEY fileExt, choice, shortcutClass, openWith, key;
+    BOOL ownDirectory, ownChoice, ownProgId, addedHandler;
+    DWORD extDisposition, classDisposition, openWithDisposition;
+};
+
+static void cleanup_shortcut_fixture(SHORTCUT_FIXTURE *fixture)
+{
+    LSTATUS err;
+    UINT i;
+
+    if (fixture->persist)
+        fixture->persist->Release();
+    if (fixture->link)
+        fixture->link->Release();
+    for (i = 0; i < _countof(fixture->events); i++)
+        if (fixture->events[i])
+            CloseHandle(fixture->events[i]);
+    if (fixture->addedHandler)
+    {
+        err = RegDeleteValueW(fixture->openWith, fixture->progid);
+        if (err != ERROR_SUCCESS)
+            ok(FALSE, "remove test shortcut handler: %ld\n", err);
+    }
+    if (fixture->openWith)
+        RegCloseKey(fixture->openWith);
+    if (fixture->openWithDisposition == REG_CREATED_NEW_KEY)
+        remove_empty_key(fixture->shortcutClass, L"OpenWithProgids");
+    if (fixture->shortcutClass)
+        RegCloseKey(fixture->shortcutClass);
+    if (fixture->classDisposition == REG_CREATED_NEW_KEY)
+        remove_empty_key(HKEY_CURRENT_USER, LNK_CLASS);
+    if (fixture->choice)
+        RegCloseKey(fixture->choice);
+    if (fixture->ownChoice)
+    {
+        HKEY current;
+        if (RegOpenKeyExW(fixture->fileExt, L"UserChoice", 0, KEY_READ | KEY_SET_VALUE, &current) == ERROR_SUCCESS)
+        {
+            WCHAR registered[80];
+            DWORD size = sizeof(registered);
+            if (RegGetValueW(current, NULL, L"ProgId", RRF_RT_REG_SZ, NULL, registered, &size) == ERROR_SUCCESS &&
+                !lstrcmpW(registered, fixture->progid))
+            {
+                err = RegDeleteValueW(current, L"ProgId");
+                if (err != ERROR_SUCCESS)
+                    ok(FALSE, "remove test shortcut UserChoice: %ld\n", err);
+            }
+            RegCloseKey(current);
+        }
+        remove_empty_key(fixture->fileExt, L"UserChoice");
+    }
+    if (fixture->fileExt)
+        RegCloseKey(fixture->fileExt);
+    if (fixture->extDisposition == REG_CREATED_NEW_KEY)
+        remove_empty_key(HKEY_CURRENT_USER, LNK_FILEEXT);
+    if (fixture->key)
+        RegCloseKey(fixture->key);
+    if (fixture->ownProgId)
+    {
+        err = RegDeleteTreeW(HKEY_CURRENT_USER, fixture->classKey);
+        if (err != ERROR_SUCCESS)
+            ok(FALSE, "remove test shortcut ProgID: %ld\n", err);
+    }
+    if (fixture->ownDirectory)
+    {
+        DeleteFileW(fixture->file);
+        ok(RemoveDirectoryW(fixture->directory), "remove shortcut directory: %lu\n", GetLastError());
+    }
+}
+
+static BOOL reserve_shortcut_keys(SHORTCUT_FIXTURE *fixture)
+{
+    DWORD disposition;
+    LSTATUS err;
+
+    StringCchPrintfW(fixture->progid, _countof(fixture->progid), L"LiberNT.UserChoiceTest.%ls", fixture->guid);
+    StringCchPrintfW(fixture->classKey, _countof(fixture->classKey), L"Software\\Classes\\%ls", fixture->progid);
+    err = RegCreateKeyExW(HKEY_CURRENT_USER, LNK_FILEEXT, 0, NULL, 0, KEY_READ | KEY_CREATE_SUB_KEY | DELETE,
+                          NULL, &fixture->fileExt, &fixture->extDisposition);
+    ok(err == ERROR_SUCCESS, "open shortcut settings: %ld\n", err);
+    if (err != ERROR_SUCCESS)
+        return FALSE;
+    err = RegCreateKeyExW(fixture->fileExt, L"UserChoice", 0, NULL, 0, KEY_READ | KEY_SET_VALUE,
+                          NULL, &fixture->choice, &disposition);
+    ok(err == ERROR_SUCCESS, "reserve shortcut UserChoice: %ld\n", err);
+    if (err != ERROR_SUCCESS)
+        return FALSE;
+    if (disposition != REG_CREATED_NEW_KEY)
+    {
+        skip("the user already has a choice for shortcuts\n");
+        return FALSE;
+    }
+    fixture->ownChoice = TRUE;
+
+    err = RegCreateKeyExW(HKEY_CURRENT_USER, fixture->classKey, 0, NULL, 0, KEY_READ, NULL,
+                          &fixture->key, &disposition);
+    ok(err == ERROR_SUCCESS && disposition == REG_CREATED_NEW_KEY, "reserve shortcut ProgID: %ld\n", err);
+    if (err != ERROR_SUCCESS || disposition != REG_CREATED_NEW_KEY)
+        return FALSE;
+    fixture->ownProgId = TRUE;
+    return TRUE;
+}
+
+static BOOL reserve_shortcut_events(SHORTCUT_FIXTURE *fixture)
+{
+    WCHAR name[128];
+    UINT i;
+
+    StringCchPrintfW(fixture->tags[0], _countof(fixture->tags[0]), L"shortcut-%ls", fixture->guid);
+    StringCchPrintfW(fixture->tags[1], _countof(fixture->tags[1]), L"choice-%ls", fixture->guid);
+    for (i = 0; i < _countof(fixture->events); i++)
+    {
+        StringCchPrintfW(name, _countof(name), EVENT_NAME L"%ls", fixture->tags[i]);
+        SetLastError(ERROR_SUCCESS);
+        fixture->events[i] = CreateEventW(NULL, TRUE, FALSE, name);
+        BOOL owned = fixture->events[i] && GetLastError() != ERROR_ALREADY_EXISTS;
+        ok(owned, "reserve event %u: %lu\n", i, GetLastError());
+        if (!owned)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL create_shortcut_file(SHORTCUT_FIXTURE *fixture)
+{
+    WCHAR arguments[112];
+    HRESULT hr;
+
+    StringCchPrintfW(arguments, _countof(arguments), L"AssocUserChoice child %ls", fixture->tags[0]);
+    hr = CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_IShellLinkW, (void **)&fixture->link);
+    if (SUCCEEDED(hr))
+        hr = fixture->link->SetPath(fixture->self);
+    if (SUCCEEDED(hr))
+        hr = fixture->link->SetArguments(arguments);
+    if (SUCCEEDED(hr))
+        hr = fixture->link->QueryInterface(IID_IPersistFile, (void **)&fixture->persist);
+    if (SUCCEEDED(hr))
+        hr = fixture->persist->Save(fixture->file, TRUE);
+    ok(hr == S_OK, "create shortcut: 0x%lx\n", hr);
+    return hr == S_OK;
+}
+
+static BOOL prepare_shortcut_fixture(SHORTCUT_FIXTURE *fixture)
+{
+    WCHAR temp[MAX_PATH];
+    GUID identity;
+    DWORD length = GetTempPathW(_countof(temp), temp);
+    DWORD selfLength = GetModuleFileNameW(NULL, fixture->self, _countof(fixture->self));
+    BOOL named = length && length < _countof(temp) && selfLength && selfLength < _countof(fixture->self) &&
+                 SUCCEEDED(CoCreateGuid(&identity)) && StringFromGUID2(identity, fixture->guid, _countof(fixture->guid)) &&
+                 SUCCEEDED(StringCchPrintfW(fixture->directory, _countof(fixture->directory), L"%ls%ls", temp, fixture->guid)) &&
+                 SUCCEEDED(StringCchPrintfW(fixture->file, _countof(fixture->file), L"%ls\\shortcut.lnk", fixture->directory)) &&
+                 SUCCEEDED(StringCchPrintfW(fixture->missing, _countof(fixture->missing), L"%ls\\missing.exe", fixture->directory));
+
+    fixture->ownDirectory = named && CreateDirectoryW(fixture->directory, NULL);
+    ok(fixture->ownDirectory, "could not reserve shortcut directory: %lu\n", GetLastError());
+    if (!fixture->ownDirectory)
+        return FALSE;
+    return reserve_shortcut_keys(fixture) && reserve_shortcut_events(fixture) && create_shortcut_file(fixture);
+}
+
+static void run_shortcut_choice_tests(SHORTCUT_FIXTURE *fixture)
+{
+    LSTATUS err;
+
+    get_type_name(fixture->file, fixture->type, _countof(fixture->type));
+    check_shortcut(L"no shortcut choice", fixture->file, fixture->events, fixture->type);
+
+    if (!register_handler(fixture->progid, fixture->tags[1]))
+        return;
+    err = RegSetValueExW(fixture->choice, L"ProgId", 0, REG_SZ, (const BYTE *)fixture->progid,
+                         (wcslen(fixture->progid) + 1) * sizeof(WCHAR));
+    ok(err == ERROR_SUCCESS, "set shortcut UserChoice: %ld\n", err);
+    if (err != ERROR_SUCCESS)
+        return;
+    check_shortcut(L"shortcut choice", fixture->file, fixture->events, fixture->type);
+
+    if (!register_progid(fixture->progid, fixture->missing))
+        return;
+    check_shortcut(L"shortcut choice without its program", fixture->file, fixture->events, fixture->type);
+    err = RegDeleteValueW(fixture->choice, L"ProgId");
+    ok(err == ERROR_SUCCESS, "clear test shortcut UserChoice: %ld\n", err);
+    if (err != ERROR_SUCCESS || !register_progid(fixture->progid, ExeB))
+        return;
+
+    err = RegCreateKeyExW(HKEY_CURRENT_USER, LNK_CLASS, 0, NULL, 0, KEY_READ | KEY_CREATE_SUB_KEY,
+                          NULL, &fixture->shortcutClass, &fixture->classDisposition);
+    ok(err == ERROR_SUCCESS, "open shortcut class: %ld\n", err);
+    if (err != ERROR_SUCCESS)
+        return;
+    err = RegCreateKeyExW(fixture->shortcutClass, L"OpenWithProgids", 0, NULL, 0, KEY_READ | KEY_SET_VALUE,
+                          NULL, &fixture->openWith, &fixture->openWithDisposition);
+    ok(err == ERROR_SUCCESS, "open shortcut handlers: %ld\n", err);
+    if (err != ERROR_SUCCESS)
+        return;
+    err = RegSetValueExW(fixture->openWith, fixture->progid, 0, REG_NONE, NULL, 0);
+    ok(err == ERROR_SUCCESS, "add test shortcut handler: %ld\n", err);
+    if (err != ERROR_SUCCESS)
+        return;
+    fixture->addedHandler = TRUE;
+    make_default(L".lnk");
+    err = RegGetValueW(HKEY_CURRENT_USER, LNK_FILEEXT L"\\UserChoice", L"ProgId", RRF_RT_REG_SZ, NULL, NULL, NULL);
+    ok(err == ERROR_FILE_NOT_FOUND, "MakeDefault on .lnk: UserChoice %ld\n", err);
+}
+
+static void test_shortcut_choice(void)
+{
+    SHORTCUT_FIXTURE fixture = {};
+
+    if (prepare_shortcut_fixture(&fixture))
+        run_shortcut_choice_tests(&fixture);
+    cleanup_shortcut_fixture(&fixture);
 }
 
 #define MENU_EXT L".lntmenutest"
@@ -386,7 +657,18 @@ START_TEST(AssocUserChoice)
     int argc = winetest_get_mainargs(&argv);
 
     if (argc > 3 && !strcmp(argv[2], "child"))
+    {
+        if (SUCCEEDED(StringCchPrintfW(key, _countof(key), EVENT_NAME L"%S", argv[3])))
+        {
+            HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, key);
+            if (event)
+            {
+                SetEvent(event);
+                CloseHandle(event);
+            }
+        }
         ExitProcess(!strcmp(argv[3], "choice") ? 2 : 1);
+    }
 
     CoInitialize(NULL);
     cleanup();
@@ -417,6 +699,7 @@ START_TEST(AssocUserChoice)
     RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" EXT);
     test_make_default();
     test_url_choice();
+    test_shortcut_choice();
 
     cleanup();
     CoUninitialize();

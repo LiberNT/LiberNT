@@ -17,6 +17,8 @@ MsafdCompletionError(_In_ NTSTATUS Status)
     {
         case STATUS_SUCCESS:
         case STATUS_RECEIVE_EXPEDITED:
+        case STATUS_RECEIVE_PARTIAL:
+        case STATUS_RECEIVE_PARTIAL_EXPEDITED:
         case STATUS_TIMEOUT:
             return NO_ERROR;
         case STATUS_PENDING:
@@ -59,6 +61,7 @@ MsafdCompletionError(_In_ NTSTATUS Status)
         case STATUS_INVALID_CONNECTION:
             return WSAENOTCONN;
         case STATUS_INVALID_HANDLE:
+        case STATUS_OBJECT_TYPE_MISMATCH:
             return WSAENOTSOCK;
         case STATUS_IO_TIMEOUT:
             return WSAETIMEDOUT;
@@ -106,6 +109,8 @@ TranslateNtStatusError(NTSTATUS Status)
             return WSAEWOULDBLOCK;
         case STATUS_TIMEOUT:
             return WSAETIMEDOUT;
+        case STATUS_CANCELLED:
+            return WSAEINTR;
         case STATUS_FILE_CLOSED:
             return WSAECONNRESET;
         case STATUS_END_OF_FILE:
@@ -115,6 +120,12 @@ TranslateNtStatusError(NTSTATUS Status)
         default:
             return MsafdCompletionError(Status);
     }
+}
+
+INT
+MsafdRoutineError(_In_ NTSTATUS Status)
+{
+    return Status == STATUS_CANCELLED ? WSA_OPERATION_ABORTED : TranslateNtStatusError(Status);
 }
 
 ULONG

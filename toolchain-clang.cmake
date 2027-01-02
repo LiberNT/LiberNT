@@ -53,7 +53,7 @@ set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
     ARCH
     ARM64EC_RUNTIME
     CLANG_VERSION
-    REACTOS_CLANG_LLVM_MINGW_ROOT)
+    LIBERNT_CLANG_LLVM_MINGW_ROOT)
 set(CMAKE_SYSTEM_NAME Windows)
 
 if(ARCH STREQUAL "i386")
@@ -78,28 +78,34 @@ endif()
 
 set(triplet ${CMAKE_SYSTEM_PROCESSOR}-w64-mingw32)
 
-if(NOT DEFINED REACTOS_CLANG_LLVM_MINGW_ROOT OR NOT REACTOS_CLANG_LLVM_MINGW_ROOT)
+# Output directories configured before the rename have the old name in their cache
+if(NOT LIBERNT_CLANG_LLVM_MINGW_ROOT AND REACTOS_CLANG_LLVM_MINGW_ROOT)
+    set(LIBERNT_CLANG_LLVM_MINGW_ROOT "${REACTOS_CLANG_LLVM_MINGW_ROOT}" CACHE PATH
+        "RosBE LLVM toolchain root")
+endif()
+
+if(NOT DEFINED LIBERNT_CLANG_LLVM_MINGW_ROOT OR NOT LIBERNT_CLANG_LLVM_MINGW_ROOT)
     _detect_llvm_mingw_root(_llvm_mingw_root)
     if(_llvm_mingw_root)
-        set(REACTOS_CLANG_LLVM_MINGW_ROOT "${_llvm_mingw_root}" CACHE PATH
+        set(LIBERNT_CLANG_LLVM_MINGW_ROOT "${_llvm_mingw_root}" CACHE PATH
             "RosBE LLVM toolchain root")
     endif()
 endif()
 
-if(REACTOS_CLANG_LLVM_MINGW_ROOT AND CMAKE_C_COMPILER)
+if(LIBERNT_CLANG_LLVM_MINGW_ROOT AND CMAKE_C_COMPILER)
     get_filename_component(_cached_compiler_dir "${CMAKE_C_COMPILER}" DIRECTORY)
     get_filename_component(_cached_compiler_dir "${_cached_compiler_dir}" ABSOLUTE)
-    get_filename_component(_llvm_bin_dir "${REACTOS_CLANG_LLVM_MINGW_ROOT}/bin" ABSOLUTE)
+    get_filename_component(_llvm_bin_dir "${LIBERNT_CLANG_LLVM_MINGW_ROOT}/bin" ABSOLUTE)
     if(NOT _cached_compiler_dir STREQUAL _llvm_bin_dir)
         message(FATAL_ERROR "This build directory was configured with ${CMAKE_C_COMPILER}, "
-            "not the RosBE LLVM toolchain in ${REACTOS_CLANG_LLVM_MINGW_ROOT}. "
+            "not the RosBE LLVM toolchain in ${LIBERNT_CLANG_LLVM_MINGW_ROOT}. "
             "Run configure.sh again for this output directory.")
     endif()
 endif()
 
 set(_llvm_tool_bin_hints)
-if(REACTOS_CLANG_LLVM_MINGW_ROOT)
-    list(APPEND _llvm_tool_bin_hints "${REACTOS_CLANG_LLVM_MINGW_ROOT}/bin")
+if(LIBERNT_CLANG_LLVM_MINGW_ROOT)
+    list(APPEND _llvm_tool_bin_hints "${LIBERNT_CLANG_LLVM_MINGW_ROOT}/bin")
 endif()
 
 require_llvm_program(CMAKE_C_COMPILER clang)
@@ -136,9 +142,9 @@ set(CMAKE_ASM_CREATE_STATIC_LIBRARY ${CMAKE_C_CREATE_STATIC_LIBRARY})
 set(CMAKE_C_STANDARD_LIBRARIES "" CACHE STRING "Standard C Libraries")
 set(CMAKE_CXX_STANDARD_LIBRARIES "" CACHE STRING "Standard C++ Libraries")
 
-set(REACTOS_CLANG_BASE_LINKER_FLAGS "-nostdlib -fuse-ld=lld --ld-path=\"${CMAKE_LINKER}\" -Wl,--enable-auto-image-base,--disable-auto-import")
-set(CMAKE_SHARED_LINKER_FLAGS_INIT "${REACTOS_CLANG_BASE_LINKER_FLAGS}")
-set(CMAKE_MODULE_LINKER_FLAGS_INIT "${REACTOS_CLANG_BASE_LINKER_FLAGS}")
-set(CMAKE_EXE_LINKER_FLAGS_INIT "${REACTOS_CLANG_BASE_LINKER_FLAGS}")
+set(LIBERNT_CLANG_BASE_LINKER_FLAGS "-nostdlib -fuse-ld=lld --ld-path=\"${CMAKE_LINKER}\" -Wl,--enable-auto-image-base,--disable-auto-import")
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "${LIBERNT_CLANG_BASE_LINKER_FLAGS}")
+set(CMAKE_MODULE_LINKER_FLAGS_INIT "${LIBERNT_CLANG_BASE_LINKER_FLAGS}")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "${LIBERNT_CLANG_BASE_LINKER_FLAGS}")
 
 set(CMAKE_USER_MAKE_RULES_OVERRIDE "${CMAKE_CURRENT_LIST_DIR}/overrides-gcc.cmake")

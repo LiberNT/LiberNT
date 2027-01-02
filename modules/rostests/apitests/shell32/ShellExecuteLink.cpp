@@ -584,9 +584,8 @@ static void TestMissingVerb(PCWSTR Link, PCSTR Name, PCWSTR Verb, ULONG Mask)
         CloseHandle(Info.hProcess);
 }
 
-static void TestMessages(PCWSTR Link, PCSTR Name, ULONG Mask)
+static UINT ExecuteWatched(SHELLEXECUTEINFOW *Info, PCSTR Name, DWORD ExpectedError, UINT ExpectedInstance)
 {
-    SHELLEXECUTEINFOW Info = { sizeof(Info) };
     MESSAGE_WATCH Watch = { CreateEventW(NULL, TRUE, FALSE, NULL), 0 };
     DWORD Thread, Hooked = FALSE, Error;
     HANDLE Watcher;
@@ -598,14 +597,12 @@ static void TestMessages(PCWSTR Link, PCSTR Name, ULONG Mask)
     if (!Watcher)
     {
         CloseHandle(Watch.Ready);
-        return;
+        return 0;
     }
     WaitForSingleObject(Watch.Ready, INFINITE);
-    Info.fMask = SEE_MASK_NOASYNC | Mask;
-    Info.lpFile = Link;
-    Info.nShow = SW_SHOWMINNOACTIVE;
+    Info->nShow = SW_SHOWMINNOACTIVE;
     SetLastError(0xdeadbeef);
-    Success = ShellExecuteExW(&Info);
+    Success = ShellExecuteExW(Info);
     Error = GetLastError();
     PostThreadMessageW(Thread, WM_QUIT, 0, 0);
     WaitForSingleObject(Watcher, INFINITE);
@@ -614,9 +611,77 @@ static void TestMessages(PCWSTR Link, PCSTR Name, ULONG Mask)
     CloseHandle(Watch.Ready);
     ok(Hooked, "%s: SetWinEventHook failed\n", Name);
     ok(!Success, "%s: ShellExecuteExW succeeded\n", Name);
-    ok(Error == ERROR_CANCELLED, "%s: error %lu\n", Name, Error);
-    ok((UINT_PTR)Info.hInstApp == SE_ERR_ACCESSDENIED, "%s: hInstApp is %Iu\n", Name, (UINT_PTR)Info.hInstApp);
-    ok(Watch.Count == 1, "%s: %u messages\n", Name, Watch.Count);
+    ok(Error == ExpectedError, "%s: error %lu\n", Name, Error);
+    ok((UINT_PTR)Info->hInstApp == ExpectedInstance, "%s: hInstApp is %Iu\n", Name, (UINT_PTR)Info->hInstApp);
+    return Watch.Count;
+}
+
+static void TestMessages(PCWSTR Link, PCSTR Name, ULONG Mask)
+{
+    SHELLEXECUTEINFOW Info = { sizeof(Info), SEE_MASK_NOASYNC | Mask };
+    UINT Count;
+
+    Info.lpFile = Link;
+    Count = ExecuteWatched(&Info, Name, ERROR_CANCELLED, SE_ERR_ACCESSDENIED);
+    ok(Count == 1, "%s: %u messages\n", Name, Count);
+}
+
+static void TestMissingItem(PCWSTR Path, PCSTR Name, DWORD Error)
+{
+    PIDLIST_ABSOLUTE List = SHSimpleIDListFromPath(Path);
+    UINT i, Count;
+
+    ok(List != NULL, "%s: no item list\n", Name);
+    for (i = List ? 0 : 2; i < 4; i++)
+    {
+        SHELLEXECUTEINFOW Info = { sizeof(Info), SEE_MASK_NOASYNC | SEE_MASK_INVOKEIDLIST };
+        BOOL Quiet = i & 1;
+        DWORD Expected = i < 2 ? Error : ERROR_FILE_NOT_FOUND;
+
+        if (i < 2)
+            Info.lpIDList = List;
+        else
+            Info.lpFile = Path;
+        if (Quiet)
+            Info.fMask |= SEE_MASK_FLAG_NO_UI;
+        winetest_push_context(i < 2 ? "list" : "path");
+        Count = ExecuteWatched(&Info, Name, Quiet ? Expected : ERROR_CANCELLED, Expected);
+        ok(Count == !Quiet, "%s: %u messages\n", Name, Count);
+        winetest_pop_context();
+    }
+    ILFree(List);
+}
+
+static void TestBrokenProgram(PCWSTR Folder, PCWSTR Link)
+{
+    static const char Text[] = "This is not a program";
+    static const ULONG Masks[] = { 0, SEE_MASK_INVOKEIDLIST };
+    WCHAR Broken[MAX_PATH];
+    DWORD Written;
+    HANDLE File;
+    HRESULT hr;
+    UINT i, j;
+
+    StringCchPrintfW(Broken, ARRAYSIZE(Broken), L"%sselink-broken.exe", Folder);
+    File = CreateFileW(Broken, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
+    WriteFile(File, Text, sizeof(Text), &Written, NULL);
+    CloseHandle(File);
+    hr = CreateLink(Link, Broken, L"");
+    ok_hex(hr, S_OK);
+    for (i = 0; i < ARRAYSIZE(Masks); i++)
+    {
+        for (j = 0; j < 2; j++)
+        {
+            SHELLEXECUTEINFOW Info = { sizeof(Info), SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | Masks[i] };
+
+            Info.lpFile = j ? Link : Broken;
+            Info.nShow = SW_SHOWMINNOACTIVE;
+            ok(!ShellExecuteExW(&Info), "mask %lx: the broken %s was started\n", Masks[i], j ? "shortcut" : "program");
+            ok((UINT_PTR)Info.hInstApp <= 32, "mask %lx, %u: hInstApp is %Iu\n", Masks[i], j, (UINT_PTR)Info.hInstApp);
+        }
+    }
+    DeleteFileW(Broken);
 }
 
 static void TestTargets(PCWSTR Folder)
@@ -670,8 +735,12 @@ static void TestTargets(PCWSTR Folder)
     TestMessages(Link, "missing program", 0);
     TestMessages(Link, "missing program, menu", SEE_MASK_INVOKEIDLIST);
     TestMessages(Link, "missing program, process", SEE_MASK_NOCLOSEPROCESS);
+    TestMissingItem(Target, "missing program", ERROR_FILE_NOT_FOUND);
+    StringCchPrintfW(Target, ARRAYSIZE(Target), L"%sselink-nowhere\\gone.exe", Folder);
+    TestMissingItem(Target, "program in a missing folder", ERROR_PATH_NOT_FOUND);
     ok_hex(InvokeLink(Link, "open"), HRESULT_FROM_WIN32(ERROR_CANCELLED));
     ok_hex(InvokeLink(Link, "runas"), HRESULT_FROM_WIN32(ERROR_CANCELLED));
+    TestBrokenProgram(Folder, Link);
     DeleteFileW(Link);
 }
 

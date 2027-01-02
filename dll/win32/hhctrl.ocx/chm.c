@@ -518,10 +518,20 @@ void SetChmPath(ChmPath *file, LPCWSTR base_file, LPCWSTR path)
         if(p)
             *p = 0;
 
+#ifdef __LIBERNT__
+        chm_file[0] = 0;
+        if(ptr-path < ARRAY_SIZE(rel_path)) {
+            memcpy(rel_path, path, (ptr-path)*sizeof(WCHAR));
+            rel_path[ptr-path] = 0;
+
+            PathCombineW(chm_file, base_path, rel_path);
+        }
+#else
         memcpy(rel_path, path, (ptr-path)*sizeof(WCHAR));
         rel_path[ptr-path] = 0;
 
         PathCombineW(chm_file, base_path, rel_path);
+#endif
 
         file->chm_file = wcsdup(chm_file);
         ptr += 2;

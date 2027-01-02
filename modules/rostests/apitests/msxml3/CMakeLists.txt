@@ -14,9 +14,11 @@ list(APPEND SOURCE
     SchemaUtf16Patterns.c
     SchemaWordBoundary.c
     SelectionRemoveAll.c
+    StringCompare.c
     StylesheetProperties.c
     StylesheetScript.c
     TextNodeValue.c
+    XPathId.c
     XsltOutput.c
     testlist.c)
 
