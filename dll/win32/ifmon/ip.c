@@ -43,6 +43,7 @@ static FN_HANDLE_CMD IpSetDns;
 static FN_HANDLE_CMD IpShowAddresses;
 static FN_HANDLE_CMD IpShowConfig;
 static FN_HANDLE_CMD IpShowDns;
+static FN_HANDLE_CMD IpShowInterfaces;
 static FN_HANDLE_CMD IpReset;
 
 static
@@ -76,7 +77,8 @@ IpShowCommands[] =
 {
     {L"addresses", IpShowAddresses, IDS_HLP_IP_SHOW_ADDRESSES, IDS_HLP_IP_SHOW_ADDRESSES_EX, 0},
     {L"config", IpShowConfig, IDS_HLP_IP_SHOW_CONFIG, IDS_HLP_IP_SHOW_CONFIG_EX, 0},
-    {L"dns", IpShowDns, IDS_HLP_IP_SHOW_DNS, IDS_HLP_IP_SHOW_DNS_EX, 0}
+    {L"dns", IpShowDns, IDS_HLP_IP_SHOW_DNS, IDS_HLP_IP_SHOW_DNS_EX, 0},
+    {L"interfaces", IpShowInterfaces, IDS_HLP_IPV6_SHOW_INTERFACES, IDS_HLP_IPV6_SHOW_INTERFACES_EX, 0}
 };
 
 static
@@ -2273,6 +2275,21 @@ IpReset(
 static
 DWORD
 WINAPI
+IpShowInterfaces(
+    LPCWSTR pwszMachine,
+    LPWSTR *argv,
+    DWORD dwCurrentIndex,
+    DWORD dwArgCount,
+    DWORD dwFlags,
+    LPCVOID pvData,
+    BOOL *pbDone)
+{
+    return ShowIpInterfaces(AF_INET, argv, dwCurrentIndex, dwArgCount);
+}
+
+static
+DWORD
+WINAPI
 IpDumpFn(
     _In_ LPCWSTR pwszRouter,
     _In_ LPWSTR *ppwcArguments,
@@ -2407,6 +2424,10 @@ IpStart(
 
     ContextAttributes.pfnDumpFn = IpDumpFn;
 
+    RegisterContext(&ContextAttributes);
+
+    ContextAttributes.pwszContext = L"ipv4";
+    ContextAttributes.pfnDumpFn = NULL;
     RegisterContext(&ContextAttributes);
 
     return ERROR_SUCCESS;

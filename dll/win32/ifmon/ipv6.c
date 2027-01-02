@@ -103,7 +103,7 @@ Ipv6GetAdapters(VOID)
 }
 
 static
-VOID
+BOOL
 Ipv6InterfaceName(PIP_ADAPTER_ADDRESSES pList, NET_IFINDEX Index, PWSTR Name, SIZE_T Count)
 {
     for (; pList; pList = pList->Next)
@@ -111,13 +111,12 @@ Ipv6InterfaceName(PIP_ADAPTER_ADDRESSES pList, NET_IFINDEX Index, PWSTR Name, SI
         if (pList->Ipv6IfIndex == Index || pList->IfIndex == Index)
         {
             if (pList->IfType == IF_TYPE_SOFTWARE_LOOPBACK)
-                StringCchPrintfW(Name, Count, L"Loopback Pseudo-Interface %lu", Index);
-            else
-                StringCchCopyW(Name, Count, pList->FriendlyName);
-            return;
+                return SUCCEEDED(StringCchPrintfW(Name, Count, L"Loopback Pseudo-Interface %lu", Index));
+            return SUCCEEDED(StringCchCopyW(Name, Count, pList->FriendlyName)) ||
+                   ConvertInterfaceLuidToNameW(&pList->Luid, Name, Count) == NO_ERROR;
         }
     }
-    StringCchPrintfW(Name, Count, L"%lu", Index);
+    return SUCCEEDED(StringCchPrintfW(Name, Count, L"%lu", Index));
 }
 
 static
@@ -125,7 +124,7 @@ DWORD
 Ipv6ResolveInterface(PCWSTR Text, NET_IFINDEX *Index)
 {
     PIP_ADAPTER_ADDRESSES pList, pAdapter;
-    WCHAR Name[256];
+    WCHAR Name[IF_MAX_STRING_SIZE];
     PWSTR End;
     DWORD Value = wcstoul(Text, &End, 10);
 
@@ -138,10 +137,10 @@ Ipv6ResolveInterface(PCWSTR Text, NET_IFINDEX *Index)
     pList = Ipv6GetAdapters();
     for (pAdapter = pList; pAdapter; pAdapter = pAdapter->Next)
     {
-        Ipv6InterfaceName(pList, pAdapter->Ipv6IfIndex ? pAdapter->Ipv6IfIndex : pAdapter->IfIndex, Name, ARRAYSIZE(Name));
-        if (!_wcsicmp(Name, Text))
+        Value = pAdapter->Ipv6IfIndex ? pAdapter->Ipv6IfIndex : pAdapter->IfIndex;
+        if (Ipv6InterfaceName(pList, Value, Name, ARRAYSIZE(Name)) && !_wcsicmp(Name, Text))
         {
-            *Index = pAdapter->Ipv6IfIndex ? pAdapter->Ipv6IfIndex : pAdapter->IfIndex;
+            *Index = Value;
             HeapFree(GetProcessHeap(), 0, pList);
             return ERROR_SUCCESS;
         }
@@ -983,14 +982,21 @@ Ipv6CompareInterfaces(const void *Left, const void *Right)
 
 static
 PMIB_IPINTERFACE_TABLE
-Ipv6GetInterfaces(VOID)
+IpGetInterfaces(ADDRESS_FAMILY Family)
 {
     PMIB_IPINTERFACE_TABLE Table = NULL;
 
-    if (GetIpInterfaceTable(AF_INET6, &Table) != ERROR_SUCCESS)
+    if (GetIpInterfaceTable(Family, &Table) != ERROR_SUCCESS)
         return NULL;
     qsort(Table->Table, Table->NumEntries, sizeof(Table->Table[0]), Ipv6CompareInterfaces);
     return Table;
+}
+
+static
+PMIB_IPINTERFACE_TABLE
+Ipv6GetInterfaces(VOID)
+{
+    return IpGetInterfaces(AF_INET6);
 }
 
 static
@@ -1003,8 +1009,9 @@ Ipv6ShowAddresses(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD
     PMIB_UNICASTIPADDRESS_TABLE Addresses = NULL;
     PIP_ADAPTER_ADDRESSES pList;
     NET_IFINDEX Filter = 0;
-    WCHAR Name[256], Valid[32], Preferred[32], Text[INET6_ADDRSTRLEN + 16], Line[512];
+    WCHAR Name[IF_MAX_STRING_SIZE], Valid[32], Preferred[32], Text[INET6_ADDRSTRLEN + 16], Line[512];
     ULONG i, j;
+    DWORD Error = ERROR_SUCCESS;
 
     if (dwArgCount - dwCurrentIndex > 1)
         return ERROR_SHOW_USAGE;
@@ -1036,7 +1043,11 @@ Ipv6ShowAddresses(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD
 
         if (Filter && Index != Filter)
             continue;
-        Ipv6InterfaceName(pList, Index, Name, ARRAYSIZE(Name));
+        if (!Ipv6InterfaceName(pList, Index, Name, ARRAYSIZE(Name)))
+        {
+            Error = ERROR_INSUFFICIENT_BUFFER;
+            break;
+        }
         PrintMessageFromModule(hDllInstance, IDS_IPV6_ADDRESS_HEADER, Index, Name);
         for (j = 0; j < Addresses->NumEntries; j++)
         {
@@ -1081,7 +1092,7 @@ Ipv6ShowAddresses(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD
         HeapFree(GetProcessHeap(), 0, pList);
     FreeMibTable(Addresses);
     FreeMibTable(Interfaces);
-    return ERROR_SUCCESS;
+    return Error;
 }
 
 static
@@ -1092,8 +1103,9 @@ Ipv6ShowRoute(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD dwA
 {
     PMIB_IPFORWARD_TABLE2 Table = NULL;
     PIP_ADAPTER_ADDRESSES pList;
-    WCHAR Prefix[INET6_ADDRSTRLEN + 8], Gateway[256], Line[512];
+    WCHAR Prefix[INET6_ADDRSTRLEN + 8], Gateway[IF_MAX_STRING_SIZE], Line[512];
     ULONG i;
+    DWORD Error = ERROR_SUCCESS;
 
     if (GetIpForwardTable2(AF_INET6, &Table) != ERROR_SUCCESS)
         return ERROR_SUPPRESS_OUTPUT;
@@ -1108,10 +1120,13 @@ Ipv6ShowRoute(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD dwA
         RtlIpv6AddressToStringW(&Row->DestinationPrefix.Prefix.Ipv6.sin6_addr, Prefix);
         StringCchPrintfW(Prefix + wcslen(Prefix), ARRAYSIZE(Prefix) - wcslen(Prefix), L"/%u",
                          Row->DestinationPrefix.PrefixLength);
-        if (IN6_IS_ADDR_UNSPECIFIED(&Row->NextHop.Ipv6.sin6_addr))
-            Ipv6InterfaceName(pList, Row->InterfaceIndex, Gateway, ARRAYSIZE(Gateway));
-        else
+        if (!IN6_IS_ADDR_UNSPECIFIED(&Row->NextHop.Ipv6.sin6_addr))
             RtlIpv6AddressToStringW(&Row->NextHop.Ipv6.sin6_addr, Gateway);
+        else if (!Ipv6InterfaceName(pList, Row->InterfaceIndex, Gateway, ARRAYSIZE(Gateway)))
+        {
+            Error = ERROR_INSUFFICIENT_BUFFER;
+            break;
+        }
         if (Row->Origin == NlroRouterAdvertisement)
             Type = L"Autoconf";
         else if (Row->Protocol == MIB_IPPROTO_NETMGMT)
@@ -1127,7 +1142,116 @@ Ipv6ShowRoute(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD dwA
     if (pList)
         HeapFree(GetProcessHeap(), 0, pList);
     FreeMibTable(Table);
-    return ERROR_SUCCESS;
+    return Error;
+}
+
+static
+BOOL
+IpMatchInterface(PCWSTR Text, NET_IFINDEX Index, PCWSTR Name)
+{
+    PWSTR End;
+    ULONG Value = wcstoul(Text, &End, 10);
+
+    if (!*Text)
+        return FALSE;
+    return *End ? MatchToken(Text, Name) : Value == Index;
+}
+
+DWORD
+ShowIpInterfaces(ADDRESS_FAMILY Family, LPWSTR *argv, DWORD dwCurrentIndex, DWORD dwArgCount)
+{
+    enum { InterfaceTag, RefreshTag, LevelTag, StoreTag };
+    static const TOKEN_VALUE Levels[] = {{L"normal", FALSE}, {L"verbose", TRUE}};
+    static const TOKEN_VALUE Stores[] = {{L"active", FALSE}, {L"persistent", TRUE}};
+    TAG_TYPE Tags[] = {{L"interface", NS_REQ_ZERO, FALSE}, {L"rr", NS_REQ_ZERO, FALSE},
+                       {L"level", NS_REQ_ZERO, FALSE}, {L"store", NS_REQ_ZERO, FALSE}};
+    PMIB_IPINTERFACE_TABLE Interfaces;
+    PIP_ADAPTER_ADDRESSES pList;
+    WCHAR Name[IF_MAX_STRING_SIZE], Line[512];
+    PCWSTR Wanted = NULL;
+    NET_LUID Luid;
+    DWORD Verbose = FALSE, Persistent = FALSE, Refresh = 0;
+    DWORD Error, i;
+    PDWORD TagTypes;
+    PWSTR End;
+    BOOL Found = FALSE;
+
+    TagTypes = HeapAlloc(GetProcessHeap(), 0, (dwArgCount - dwCurrentIndex + 1) * sizeof(DWORD));
+    if (!TagTypes)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Error = PreprocessCommand(hDllInstance, argv, dwCurrentIndex, dwArgCount, Tags, ARRAYSIZE(Tags), 0,
+                              ARRAYSIZE(Tags), TagTypes);
+    for (i = 0; Error == ERROR_SUCCESS && i < dwArgCount - dwCurrentIndex; i++)
+    {
+        PCWSTR Value = argv[dwCurrentIndex + i];
+
+        switch (TagTypes[i])
+        {
+            case InterfaceTag:
+                Wanted = Value;
+                break;
+            case RefreshTag:
+                Refresh = wcstoul(Value, &End, 10);
+                if (!*Value || *End)
+                    Error = ERROR_INVALID_PARAMETER;
+                break;
+            case LevelTag:
+                if (MatchEnumTag(hDllInstance, Value, ARRAYSIZE(Levels), Levels, &Verbose) != ERROR_SUCCESS)
+                    Error = ERROR_INVALID_PARAMETER;
+                break;
+            case StoreTag:
+                if (MatchEnumTag(hDllInstance, Value, ARRAYSIZE(Stores), Stores, &Persistent) != ERROR_SUCCESS)
+                    Error = ERROR_INVALID_PARAMETER;
+                break;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, TagTypes);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    if (Wanted && !Tags[LevelTag].bPresent)
+        Verbose = TRUE;
+
+    Interfaces = IpGetInterfaces(Family);
+    if (!Interfaces)
+        return ERROR_SUPPRESS_OUTPUT;
+    pList = Ipv6GetAdapters();
+
+    for (i = 0; Wanted && !Found && i < Interfaces->NumEntries; i++)
+    {
+        NET_IFINDEX Index = Interfaces->Table[i].InterfaceIndex;
+
+        Found = Ipv6InterfaceName(pList, Index, Name, ARRAYSIZE(Name)) && IpMatchInterface(Wanted, Index, Name);
+    }
+    if (Wanted && !Found)
+        Error = !*Wanted || !ConvertInterfaceAliasToLuid(Wanted, &Luid) ? ERROR_NOT_FOUND : ERROR_INVALID_NAME;
+    /* TODO: the verbose level, the persistent store and the refresh interval */
+    else if (Verbose || Persistent || Refresh)
+        Error = ERROR_NOT_SUPPORTED;
+
+    if (Error == ERROR_SUCCESS)
+        PrintMessageFromModule(hDllInstance, IDS_IPV6_INTERFACE_HEADER);
+    for (i = 0; Error == ERROR_SUCCESS && i < Interfaces->NumEntries; i++)
+    {
+        PMIB_IPINTERFACE_ROW Row = &Interfaces->Table[i];
+
+        if (!Ipv6InterfaceName(pList, Row->InterfaceIndex, Name, ARRAYSIZE(Name)))
+        {
+            Error = ERROR_INSUFFICIENT_BUFFER;
+            break;
+        }
+        if (Wanted && !IpMatchInterface(Wanted, Row->InterfaceIndex, Name))
+            continue;
+        StringCchPrintfW(Line, ARRAYSIZE(Line), L"%3lu  %10lu  %10lu  %-12s  %s\n", Row->InterfaceIndex, Row->Metric,
+                         Row->NlMtu, Row->Connected ? L"connected" : L"disconnected", Name);
+        PrintMessage(L"%s", Line);
+    }
+    if (Error == ERROR_SUCCESS)
+        PrintMessage(L"\n");
+
+    if (pList)
+        HeapFree(GetProcessHeap(), 0, pList);
+    FreeMibTable(Interfaces);
+    return Error;
 }
 
 static
@@ -1136,31 +1260,7 @@ WINAPI
 Ipv6ShowInterfaces(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD dwArgCount,
                    DWORD dwFlags, LPCVOID pvData, BOOL *pbDone)
 {
-    PMIB_IPINTERFACE_TABLE Interfaces = Ipv6GetInterfaces();
-    PIP_ADAPTER_ADDRESSES pList;
-    WCHAR Name[256], Line[512];
-    ULONG i;
-
-    if (!Interfaces)
-        return ERROR_SUPPRESS_OUTPUT;
-    pList = Ipv6GetAdapters();
-
-    PrintMessageFromModule(hDllInstance, IDS_IPV6_INTERFACE_HEADER);
-    for (i = 0; i < Interfaces->NumEntries; i++)
-    {
-        PMIB_IPINTERFACE_ROW Row = &Interfaces->Table[i];
-
-        Ipv6InterfaceName(pList, Row->InterfaceIndex, Name, ARRAYSIZE(Name));
-        StringCchPrintfW(Line, ARRAYSIZE(Line), L"%3lu  %10lu  %10lu  %-12s  %s\n", Row->InterfaceIndex, Row->Metric,
-                         Row->NlMtu, Row->Connected ? L"connected" : L"disconnected", Name);
-        PrintMessage(L"%s", Line);
-    }
-    PrintMessage(L"\n");
-
-    if (pList)
-        HeapFree(GetProcessHeap(), 0, pList);
-    FreeMibTable(Interfaces);
-    return ERROR_SUCCESS;
+    return ShowIpInterfaces(AF_INET6, argv, dwCurrentIndex, dwArgCount);
 }
 
 static
@@ -1172,9 +1272,10 @@ Ipv6ShowNeighbors(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD
     PMIB_IPINTERFACE_TABLE Interfaces;
     PMIB_IPNET_TABLE2 Neighbors = NULL;
     PIP_ADAPTER_ADDRESSES pList;
-    WCHAR Name[256], Text[INET6_ADDRSTRLEN], Physical[64], Line[512];
+    WCHAR Name[IF_MAX_STRING_SIZE], Text[INET6_ADDRSTRLEN], Physical[64], Line[512];
     NET_IFINDEX Filter = 0;
     ULONG i, j;
+    DWORD Error = ERROR_SUCCESS;
 
     if (dwArgCount > dwCurrentIndex)
     {
@@ -1204,7 +1305,11 @@ Ipv6ShowNeighbors(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD
 
         if (Filter && Index != Filter)
             continue;
-        Ipv6InterfaceName(pList, Index, Name, ARRAYSIZE(Name));
+        if (!Ipv6InterfaceName(pList, Index, Name, ARRAYSIZE(Name)))
+        {
+            Error = ERROR_INSUFFICIENT_BUFFER;
+            break;
+        }
         PrintMessageFromModule(hDllInstance, IDS_IPV6_NEIGHBOR_HEADER, Index, Name);
         for (j = 0; j < Neighbors->NumEntries; j++)
         {
@@ -1239,7 +1344,7 @@ Ipv6ShowNeighbors(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWORD
         HeapFree(GetProcessHeap(), 0, pList);
     FreeMibTable(Neighbors);
     FreeMibTable(Interfaces);
-    return ERROR_SUCCESS;
+    return Error;
 }
 
 static
@@ -1249,8 +1354,8 @@ Ipv6ShowDnsServers(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWOR
                    DWORD dwFlags, LPCVOID pvData, BOOL *pbDone)
 {
     PIP_ADAPTER_ADDRESSES pList = Ipv6GetAdapters(), pAdapter;
-    WCHAR Name[256], Text[INET6_ADDRSTRLEN + 16], Static[1024];
-    DWORD Size;
+    WCHAR Name[IF_MAX_STRING_SIZE], Text[INET6_ADDRSTRLEN + 16], Static[1024];
+    DWORD Error = ERROR_SUCCESS, Size;
     HKEY Key;
 
     for (pAdapter = pList; pAdapter; pAdapter = pAdapter->Next)
@@ -1260,7 +1365,11 @@ Ipv6ShowDnsServers(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWOR
 
         if (!pAdapter->Ipv6IfIndex)
             continue;
-        Ipv6InterfaceName(pList, pAdapter->Ipv6IfIndex, Name, ARRAYSIZE(Name));
+        if (!Ipv6InterfaceName(pList, pAdapter->Ipv6IfIndex, Name, ARRAYSIZE(Name)))
+        {
+            Error = ERROR_INSUFFICIENT_BUFFER;
+            break;
+        }
         PrintMessageFromModule(hDllInstance, IDS_IPV6_DNS_HEADER, Name);
 
         Static[0] = UNICODE_NULL;
@@ -1295,7 +1404,7 @@ Ipv6ShowDnsServers(LPCWSTR pwszMachine, LPWSTR *argv, DWORD dwCurrentIndex, DWOR
 
     if (pList)
         HeapFree(GetProcessHeap(), 0, pList);
-    return ERROR_SUCCESS;
+    return Error;
 }
 
 static
