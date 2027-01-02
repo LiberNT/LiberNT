@@ -51,6 +51,8 @@ START_TEST(PoExtras)
         ok_eq_hex(KeWaitForSingleObject(&ModeDelivered, Executive, KernelMode, FALSE, &Timeout), STATUS_SUCCESS);
         ok_eq_long(CallsOnRegisteringThread, 0L);
         ok_eq_pointer(LastContext, (PVOID)0x1234);
+        ok(LastMode >= PoEffectivePowerModeBatterySaver && LastMode <= PoEffectivePowerModeMixedReality,
+           "effective power mode %d\n", LastMode);
         trace("effective power mode %d\n", LastMode);
         ok_eq_hex(PoUnregisterFromEffectivePowerModeNotifications(Handle), STATUS_SUCCESS);
     }
