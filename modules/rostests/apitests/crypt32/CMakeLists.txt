@@ -21,6 +21,8 @@ list(APPEND SOURCE
     CryptStringToBinary.c
     CryptStringToBinaryHex.c
     CryptStringToBinaryHexDump.c
+    DpapiHeader.c
+    DpapiHeaderCxx.cpp
     CutItems.c
     EncryptionOids.c
     FileStoreOpen.c

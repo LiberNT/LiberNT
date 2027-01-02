@@ -125,6 +125,8 @@ interface IPropertyStorage : IUnknown
 #endif
     [case(VT_I4)]                         long lVal;
     [case(VT_UI4)]                        ULONG ulVal;
+    [case(VT_INT)]                        INT intVal;
+    [case(VT_UINT)]                       UINT uintVal;
     [case(VT_R4)]                         float fltVal;
     [case(VT_ERROR)]                      SCODE scode;
     [case(VT_I8)]                         LARGE_INTEGER hVal;

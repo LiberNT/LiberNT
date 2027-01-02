@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CacheRequest.c
+    EventIds.c
     ClassFactory.c
     testlist.c)
 
