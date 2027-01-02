@@ -150,6 +150,7 @@ option(HOST_TEST_DISK "Build native disk class driver tests" ON)
 option(HOST_TEST_MSAFD "Build native socket provider tests" ON)
 option(HOST_TEST_SFFDISK "Build native SD storage driver tests" ON)
 option(HOST_TEST_VHDMP "Build native virtual hard disk driver tests" ON)
+option(HOST_TEST_LNTUAS "Build native USB Attached SCSI driver tests" ON)
 option(HOST_TEST_SDPORT "Build the SD port driver host tests" ON)
 option(HOST_TEST_NFS "Build native NFS redirector tests" ON)
 option(HOST_TEST_NPFS "Build native named pipe file system tests" ON)
@@ -507,6 +508,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_VHDMP)
     add_subdirectory(vhdmp)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_LNTUAS)
+    add_subdirectory(lntuas)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_SDPORT)
