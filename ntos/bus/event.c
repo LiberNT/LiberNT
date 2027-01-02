@@ -98,7 +98,7 @@ struct _AML_EVENTS
     volatile uint32_t *GlobalLock;
     uint32_t LockSequence;
     int LockHeld;
-    int Draining;
+    int Draining, Sleeping;
     AML_GPE *Deferred;
 };
 
@@ -160,7 +160,7 @@ AmlEnableGpeHardware(AML_GPE *Gpe, int Enable)
 static int
 AmlApplyGpe(AML_GPE *Gpe)
 {
-    return AmlEnableGpeHardware(Gpe, AmlGpeWanted(Gpe));
+    return AmlEnableGpeHardware(Gpe, Gpe->Block->Events->Sleeping ? Gpe->WakeEnabled : AmlGpeWanted(Gpe));
 }
 
 static int
@@ -277,6 +277,8 @@ AmlDispatchGpe(AML_GPE *Gpe)
     int Edge;
 
     State = Host->Lock();
+    if (Block->Events->Sleeping && Gpe->WakeEnabled && !Gpe->Handler)
+        Host->Wake();
     if (!AmlGpeWanted(Gpe))
     {
         if (!Gpe->WakeEnabled)
@@ -1259,6 +1261,20 @@ AmlDisableAllEvents(AML_EVENTS *Events)
 AML_EVENT_STATUS
 AmlEnableAllEvents(AML_EVENTS *Events, int Wake)
 {
+    const AML_EVENT_HOST *Host = Events->Host;
+    AML_GPE_BLOCK *Block;
+    unsigned I;
+    uintptr_t State;
+
+    Host->Enter();
+    State = Host->Lock();
+    Events->Sleeping = !!Wake;
+    for (Block = Events->Blocks; Wake && Block; Block = Block->Next)
+        for (I = 0; I < Block->Registers * 8; ++I)
+            if (Block->Items[I].WakeEnabled && Block->Items[I].Pending)
+                Host->Wake();
+    Host->Unlock(State);
+    Host->Leave();
     return AmlWriteAllEvents(Events, !Wake, Wake);
 }
 

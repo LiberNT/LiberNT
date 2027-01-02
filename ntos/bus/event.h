@@ -67,6 +67,7 @@ typedef struct _AML_EVENT_HOST
     void (*DeleteWork)(void *);
     void (*Queue)(void *, int, void (*)(void *), void *);
     void (*Drain)(void);
+    void (*Wake)(void);
     int (*Connect)(uint32_t, unsigned (*)(void *), void *, void **);
     void (*Disconnect)(void *);
     void (*Evaluate)(AML_NODE *const volatile *);

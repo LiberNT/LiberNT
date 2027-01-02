@@ -1240,7 +1240,11 @@ LbpEndWaitsLocked(PBUS_DEVICE Device, NTSTATUS Status, BOOLEAN Removed)
         Next = Link->Flink;
         if (!IoSetCancelRoutine(Irp, NULL))
             continue;
-        Wake->Signalled |= NT_SUCCESS(Status);
+        if (NT_SUCCESS(Status))
+        {
+            Wake->Signalled = TRUE;
+            PopReportWake(IoGetCurrentIrpStackLocation(Irp)->Parameters.WaitWake.PowerState);
+        }
         LbpEndWait(Device, Irp, Status);
     }
 }
@@ -1572,7 +1576,7 @@ LbpSleepPme(SYSTEM_POWER_STATE State)
 
 /*
  * Every device has its state by now: what can end this sleep is left able to, the others are told that they must not.
- * TODO: a signal that arrives from here on is served as usual and does not call the sleep off.
+ * A signal that arrives from here on calls the sleep off: PopReportWake.
  */
 VOID
 LbpArmSleep(SYSTEM_POWER_STATE State)

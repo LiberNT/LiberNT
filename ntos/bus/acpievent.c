@@ -486,11 +486,17 @@ LbpExchangeLock(volatile uint32_t *Target, uint32_t Value, uint32_t Expected)
     return (uint32_t)InterlockedCompareExchange((volatile LONG *)Target, (LONG)Value, (LONG)Expected);
 }
 
+static void
+LbpReportWake(void)
+{
+    PopReportWake(PowerSystemMaximum - 1);
+}
+
 static const AML_EVENT_HOST LbpEventHost = {
     .Allocate = LbpEventAllocate, .Free = LbpEventFree, .Lock = LbpLockEvents, .Unlock = LbpUnlockEvents,
     .Enter = LbpEnterEvents, .Leave = LbpLeaveEvents, .EnterNamespace = LbpAcquireAml, .LeaveNamespace = LbpReleaseAml,
     .Map = LbpMapEventRegister, .Unmap = LbpUnmapEventRegister, .Read = LbpReadEventRegister, .Write = LbpWriteEventRegister,
-    .CreateWork = LbpCreateWork, .DeleteWork = LbpDeleteWork, .Queue = LbpQueueWork, .Drain = LbpDrainEvents,
+    .CreateWork = LbpCreateWork, .DeleteWork = LbpDeleteWork, .Queue = LbpQueueWork, .Drain = LbpDrainEvents, .Wake = LbpReportWake,
     .Connect = LbpConnectEvent, .Disconnect = LbpDisconnectEvent, .Evaluate = LbpEvaluateEvent,
     .WaitGlobalLock = LbpWaitGlobalLock, .SignalGlobalLock = LbpSignalGlobalLock, .Exchange = LbpExchangeLock
 };

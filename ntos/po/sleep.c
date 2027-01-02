@@ -1389,6 +1389,29 @@ PopReadRealTimeClock(
         RtlTimeFieldsToTime(&TimeFields, Time);
 }
 
+/* PowerSystemUnspecified: no device is on its way to sleep. PowerSystemMaximum: a wake signal came on the way. */
+static volatile LONG PopSleepTarget;
+
+VOID
+NTAPI
+PopReportWake(
+    _In_ SYSTEM_POWER_STATE State)
+{
+    LONG Target = ReadAcquire(&PopSleepTarget);
+
+    ASSERT(State >= PowerSystemUnspecified);
+    ASSERT(State < PowerSystemMaximum);
+    if (Target > PowerSystemWorking && (LONG)State >= Target)
+        InterlockedCompareExchange(&PopSleepTarget, PowerSystemMaximum, Target);
+}
+
+static
+BOOLEAN
+PopWakeReported(VOID)
+{
+    return ReadAcquire(&PopSleepTarget) == PowerSystemMaximum;
+}
+
 static
 ULONG_PTR
 NTAPI
@@ -1402,7 +1425,7 @@ PopSleepIpiWorker(
 
     if (KeGetCurrentPrcb()->Number == 0)
     {
-        if (!PopAlarmValid(&Call->Alarm))
+        if (!PopAlarmValid(&Call->Alarm) || PopWakeReported())
         {
             Call->Status = STATUS_CANCELLED;
             WriteRelease(&Call->Ready, -1);
@@ -1478,6 +1501,7 @@ PopSleepSystem(
     LIST_ENTRY Devices;
     BOOLEAN Prepared = FALSE;
     NTSTATUS QueryStatus;
+    LONG Target;
     SYSTEM_POWER_STATE SystemState;
     PDEVICE_OBJECT PowerPdo;
     PDEVICE_OBJECT PowerDevice = NULL;
@@ -1564,12 +1588,14 @@ PopSleepSystem(
             if (!NT_SUCCESS(QueryStatus))
                 PopSleepSendDevices(&Devices, PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionSleep, PowerSystemWorking);
 
+            Target = InterlockedExchange(&PopSleepTarget, SystemState);
+            ASSERT(Target == PowerSystemUnspecified);
             Status = PopArmAlarm(&Call.Alarm, SystemState, Call.Handler.RtcWake);
             if (NT_SUCCESS(Status))
                 PopSleepSendDevices(&Devices, PowerDevice, IRP_MN_SET_POWER, SystemState, SystemAction, PowerSystemWorking);
         }
     }
-    if (NT_SUCCESS(Status) && !PopCheckAlarm(&Call.Alarm))
+    if (NT_SUCCESS(Status) && (!PopCheckAlarm(&Call.Alarm) || PopWakeReported()))
         Status = STATUS_CANCELLED;
     if (NT_SUCCESS(Status))
     {
@@ -1598,6 +1624,8 @@ PopSleepSystem(
                     SystemState - PowerSystemWorking, Status);
     }
 
+    Target = InterlockedExchange(&PopSleepTarget, PowerSystemUnspecified);
+    ASSERT(Target == PowerSystemUnspecified || Target == PowerSystemMaximum || Target == (LONG)SystemState);
     if (Call.Alarm.Rtc)
         PopDisarmAlarm(&Call.Alarm);
     if (Prepared)

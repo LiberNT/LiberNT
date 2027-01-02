@@ -45,6 +45,7 @@ static ULONG AerAccesses;
 static BOOLEAN WriteSlot(ULONG Offset, USHORT Value);
 
 static int LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code) { return 1; }
+VOID NTAPI PopReportWake(SYSTEM_POWER_STATE State) { }
 AML_NODE *LbpFirmwareRoot(VOID) { return LbpNamespace; }
 PBUS_DEVICE LbpOurDevice(PDEVICE_OBJECT Object) { return Object ? Object->DeviceExtension : NULL; }
 BOOLEAN LbpSleepOffered(SYSTEM_POWER_STATE State) { return TRUE; }

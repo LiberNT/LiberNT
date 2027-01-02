@@ -208,6 +208,11 @@ PopEndSleep(VOID);
 
 VOID
 NTAPI
+PopReportWake(
+    _In_ SYSTEM_POWER_STATE State);
+
+VOID
+NTAPI
 PopReadShutdownPolicy(VOID);
 
 NTSTATUS

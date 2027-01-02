@@ -1365,12 +1365,17 @@ HostExchange(volatile uint32_t *Target, uint32_t New, uint32_t Old)
     return Old;
 }
 
+static void
+HostWake(void)
+{
+}
+
 static const AML_EVENT_HOST EventHost = {
     .Allocate = uacpi_kernel_alloc, .Free = uacpi_kernel_free, .Lock = HostLock, .Unlock = HostUnlock,
     .Enter = HostEnter, .Leave = HostLeave, .EnterNamespace = Lock, .LeaveNamespace = Unlock,
     .Map = HostMap, .Unmap = HostUnmap, .Read = HostRead, .Write = HostWrite,
     .CreateWork = uacpi_kernel_create_work_item, .DeleteWork = uacpi_kernel_free_work_item,
-    .Queue = HostQueue, .Drain = HostDrain, .Connect = HostConnect, .Disconnect = HostDisconnect,
+    .Queue = HostQueue, .Drain = HostDrain, .Wake = HostWake, .Connect = HostConnect, .Disconnect = HostDisconnect,
     .Evaluate = HostEvaluate, .WaitGlobalLock = HostWaitGlobalLock, .SignalGlobalLock = HostSignalGlobalLock,
     .Exchange = HostExchange
 };

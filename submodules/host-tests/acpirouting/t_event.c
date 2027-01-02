@@ -330,11 +330,20 @@ HostExchange(volatile uint32_t *Target, uint32_t Value, uint32_t Expected)
     return Expected;
 }
 
+static unsigned Wakes;
+
+static void
+HostWake(void)
+{
+    HOST_CHECK(Pc.Locked);
+    ++Wakes;
+}
+
 static const AML_EVENT_HOST Host = {
     .Allocate = HostAllocate, .Free = free, .Lock = HostLock, .Unlock = HostUnlock, .Enter = HostEnter, .Leave = HostLeave,
     .EnterNamespace = HostEnterNamespace, .LeaveNamespace = HostLeaveNamespace, .Map = HostMap, .Unmap = HostUnmap,
     .Read = HostRead, .Write = HostWrite, .CreateWork = HostCreateWork, .DeleteWork = HostDeleteWork, .Queue = HostQueue,
-    .Drain = HostDrain, .Connect = HostConnect, .Disconnect = HostDisconnect, .Evaluate = HostEvaluate,
+    .Drain = HostDrain, .Wake = HostWake, .Connect = HostConnect, .Disconnect = HostDisconnect, .Evaluate = HostEvaluate,
     .WaitGlobalLock = HostWaitGlobalLock, .SignalGlobalLock = HostSignalGlobalLock, .Exchange = HostExchange
 };
 
@@ -628,6 +637,59 @@ TestHeldLevel(void)
     HOST_CHECK(!Pc.Gpe[4] && !Pc.Gpe[6]);
 }
 
+/* On the way to sleep a wake event that arrives, or that is still being served, is a reason to stay awake */
+static void
+TestSleepEntry(void)
+{
+    AML_NODE *Wake = AmlPath(Context.Root, "\\_SB.WAKE", 9);
+    AML_EVENTS *Events;
+
+    memset(&Pc, 0, sizeof(Pc));
+    Wakes = 0;
+    Events = Start();
+    if (!Events)
+        return;
+    AmlFinalizeEvents(Events);
+    HOST_CHECK(AmlSetupWakeEvent(Events, NULL, 2, Wake) == AmlEventSuccess);
+    HOST_CHECK(AmlEnableEvent(Events, NULL, 2) == AmlEventSuccess);
+    HOST_CHECK(AmlEnableWakeEvent(Events, NULL, 2, 1) == AmlEventSuccess);
+
+    /* While the system works it is an event like any other */
+    Pc.Gpe[0] |= 0x04;
+    Interrupt();
+    HOST_CHECK(RunWork() == 1 && !Wakes);
+
+    /* Nothing arrives: only the wake events stay on */
+    HOST_CHECK(AmlEnableAllEvents(Events, 1) == AmlEventSuccess && !Wakes && Pc.Gpe[4] == 0x04);
+    Pc.Gpe[0] |= 0x02;
+    Interrupt();
+    HOST_CHECK(!RunWork() && !Wakes);
+    Pc.Gpe[0] = 0;
+
+    /* The event arrives after the switch */
+    Pc.Gpe[0] |= 0x04;
+    Interrupt();
+    HOST_CHECK(Wakes == 1 && RunWork() == 1 && Pc.Gpe[4] == 0x04);
+    HOST_CHECK(AmlResumeEvents(Events) == AmlEventSuccess && Pc.Gpe[4] == 0x06);
+    Pc.Gpe[0] |= 0x04;
+    Interrupt();
+    HOST_CHECK(Wakes == 1 && RunWork() == 1);
+
+    /* The events were taken before the switch and their methods have not run: only the wake event counts */
+    Pc.Gpe[0] |= 0x02;
+    Interrupt();
+    HOST_CHECK(AmlEnableAllEvents(Events, 1) == AmlEventSuccess && Wakes == 1);
+    HOST_CHECK(RunWork() == 1 && Pc.Gpe[4] == 0x04);
+    HOST_CHECK(AmlResumeEvents(Events) == AmlEventSuccess);
+    Pc.Gpe[0] |= 0x04;
+    Interrupt();
+    HOST_CHECK(AmlEnableAllEvents(Events, 1) == AmlEventSuccess && Wakes == 2);
+    HOST_CHECK(RunWork() == 1);
+    HOST_CHECK(AmlResumeEvents(Events) == AmlEventSuccess && Pc.Gpe[4] == 0x06 && Wakes == 2);
+    HOST_CHECK(!Pc.Storm);
+    Stop(Events);
+}
+
 static void
 TestFixedEvents(void)
 {
@@ -766,6 +828,7 @@ main(int argc, char **argv)
     TestFirmwareLeftovers();
     TestMethods();
     TestHeldLevel();
+    TestSleepEntry();
     TestFixedEvents();
     TestControllerQueries();
     TestAllocationFailures();

@@ -35,6 +35,9 @@ static BOOLEAN PrepareFails;
 static VOID (*DuringSwitch)(BOOLEAN Enable);
 
 static int LbpNotify(AML_CONTEXT *Context, AML_NODE *Node, uint64_t Code) { return 1; }
+static ULONG Reports;
+static SYSTEM_POWER_STATE Reported;
+VOID NTAPI PopReportWake(SYSTEM_POWER_STATE State) { HOST_CHECK(KeGetCurrentIrql() == DISPATCH_LEVEL); ++Reports; Reported = max(Reported, State); }
 AML_NODE *LbpFirmwareRoot(VOID) { HOST_CHECK(LbpAmlOwned()); return LbpNamespace; }
 PBUS_DEVICE LbpOurDevice(PDEVICE_OBJECT Object) { return Object ? Object->DeviceExtension : NULL; }
 BOOLEAN LbpSleepOffered(SYSTEM_POWER_STATE State) { return State != PowerSystemSleeping2; }
@@ -231,6 +234,7 @@ TestRequests(PBUS_DEVICE Device, ULONG On, ULONG Off, ULONG Woken)
     HOST_CHECK(IoCancelIrp(&Second.Irp));
     HostRunWorkItems();
     HOST_CHECK(Result(&Second) == STATUS_CANCELLED && Order() == (((ULONGLONG)Off << 8) | DONE));
+    HOST_CHECK(!Reports);
     Idle(Device);
 
     HOST_CHECK(Wait(&First, Device, PowerSystemWorking) == STATUS_PENDING);
@@ -243,6 +247,9 @@ TestRequests(PBUS_DEVICE Device, ULONG On, ULONG Off, ULONG Woken)
     HOST_CHECK(Order() == (((ULONGLONG)Woken << 16) | (DONE << 8) | DONE));
     LbpSignalWake(Device);
     HostRunWorkItems();
+    HOST_CHECK(Reports == 2 && Reported == PowerSystemSleeping1);
+    Reports = 0;
+    Reported = PowerSystemUnspecified;
     Idle(Device);
 }
 
