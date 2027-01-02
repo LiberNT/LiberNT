@@ -483,6 +483,69 @@ SetSystemEnvironment(PWSTR* Environment)
 }
 
 
+static
+VOID
+SetShellFolderVariable(
+    _Inout_ PWSTR *Environment,
+    _In_opt_ HKEY hKeyFolders,
+    _In_ PCWSTR pszProfile,
+    _In_ PCWSTR pszValueName,
+    _In_ PCWSTR pszDefault,
+    _In_ PWSTR pszVariable)
+{
+    static const WCHAR szProfileVariable[] = L"%USERPROFILE%";
+    PCWSTR pszFolder = pszDefault;
+    PCWSTR pszSeparator = L"";
+    PWSTR pszValue = NULL;
+    PWSTR pszPath;
+    SIZE_T cchPath;
+    DWORD dwType = REG_NONE;
+    DWORD dwSize = 0;
+
+    if (hKeyFolders != NULL &&
+        RegQueryValueExW(hKeyFolders, pszValueName, NULL, NULL, NULL, &dwSize) == ERROR_SUCCESS)
+    {
+        pszValue = LocalAlloc(LPTR, dwSize + sizeof(WCHAR));
+        if (pszValue == NULL)
+            return;
+
+        if (RegQueryValueExW(hKeyFolders, pszValueName, NULL, &dwType, (LPBYTE)pszValue, &dwSize) == ERROR_SUCCESS &&
+            (dwType == REG_SZ || dwType == REG_EXPAND_SZ) &&
+            dwSize != 0 && dwSize % sizeof(WCHAR) == 0)
+        {
+            pszFolder = pszValue;
+        }
+    }
+
+    if (_wcsnicmp(pszFolder, szProfileVariable, ARRAYSIZE(szProfileVariable) - 1) == 0)
+    {
+        pszFolder += ARRAYSIZE(szProfileVariable) - 1;
+        if (*pszFolder != UNICODE_NULL)
+            pszFolder++;
+        pszSeparator = L"\\";
+    }
+    else
+    {
+        pszProfile = L"";
+    }
+
+    cchPath = wcslen(pszProfile) + wcslen(pszSeparator) + wcslen(pszFolder) + 1;
+    pszPath = LocalAlloc(LPTR, cchPath * sizeof(WCHAR));
+    if (pszPath != NULL)
+    {
+        StringCchPrintfW(pszPath, cchPath, L"%s%s%s", pszProfile, pszSeparator, pszFolder);
+        if ((iswascii(pszPath[0]) && iswalpha(pszPath[0]) && pszPath[1] == L':') ||
+            (pszPath[0] == L'\\' && pszPath[1] == L'\\'))
+        {
+            SetUserEnvironmentVariable(Environment, pszVariable, pszPath, FALSE);
+        }
+        LocalFree(pszPath);
+    }
+
+    LocalFree(pszValue);
+}
+
+
 BOOL
 WINAPI
 CreateEnvironmentBlock(OUT LPVOID *lpEnvironment,
@@ -496,6 +559,7 @@ CreateEnvironmentBlock(OUT LPVOID *lpEnvironment,
     DWORD dwType;
     HKEY hKey;
     HKEY hKeyUser;
+    HKEY hKeyFolders;
     LPWSTR lpUserName = NULL;
     LPWSTR lpDomainName = NULL;
     WCHAR Buffer[MAX_PATH];
@@ -679,6 +743,21 @@ CreateEnvironmentBlock(OUT LPVOID *lpEnvironment,
                                    L"USERPROFILE",
                                    Buffer,
                                    FALSE);
+
+        if (RegOpenKeyExW(hKeyUser,
+                          L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+                          0,
+                          KEY_QUERY_VALUE,
+                          &hKeyFolders) != ERROR_SUCCESS)
+        {
+            hKeyFolders = NULL;
+        }
+        SetShellFolderVariable(Environment, hKeyFolders, Buffer,
+                               L"AppData", L"%USERPROFILE%\\AppData\\Roaming", L"APPDATA");
+        SetShellFolderVariable(Environment, hKeyFolders, Buffer,
+                               L"Local AppData", L"%USERPROFILE%\\AppData\\Local", L"LOCALAPPDATA");
+        if (hKeyFolders != NULL)
+            RegCloseKey(hKeyFolders);
 
         // FIXME: Strangely enough the following two environment variables
         // are not set by userenv.dll in Windows... See r68284 / CORE-9875
