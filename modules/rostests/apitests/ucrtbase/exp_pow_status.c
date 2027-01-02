@@ -36,6 +36,16 @@
 #define D_EIGHT   0x4020000000000000ULL
 #define D_M1030   0xc090180000000000ULL
 #define D_2M1030  0x0000100000000000ULL
+#define D_MINSUB  0x0000000000000001ULL
+#define D_NMINSUB 0x8000000000000001ULL
+#define D_1EM310  0x000012688b70e62bULL
+#define D_N1EM310 0x800012688b70e62bULL
+#define D_321M308 0x00171516d8909bffULL
+#define D_N321M308 0x80171516d8909bffULL
+#define D_322M308 0x0017277f6401822aULL
+#define D_N322M308 0x8017277f6401822aULL
+#define D_1EM300  0x01a56e1fc2f8f359ULL
+#define D_N1EM300 0x81a56e1fc2f8f359ULL
 #define D_M7445   0xc087410000000000ULL  /* -744.5 */
 #define D_M7440   0xc087400000000000ULL  /* -744.0 */
 #define D_EXP_DENTH 0xc0874046dfefd9d0ULL /* exp denormal threshold */
@@ -131,6 +141,16 @@ static const ROW Rows[] =
     { Exp2,  "exp2(3)",         D_THREE, 0,       D_EIGHT, ERRNO_KEPT, 0 },
     { Exp2,  "exp2(-1080)",     D_M1080, 0,       D_ZERO,  ERRNO_KEPT, 0 },
     { Exp2,  "exp2(-1030)",     D_M1030, 0,       D_2M1030, ERRNO_KEPT, _SW_DENORMAL | _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp2,  "exp2(minsub)",    D_MINSUB, 0,      D_ONE,   ERRNO_KEPT, _SW_DENORMAL | _SW_INEXACT },
+    { Exp2,  "exp2(-minsub)",   D_NMINSUB, 0,     D_ONE,   ERRNO_KEPT, _SW_DENORMAL | _SW_INEXACT },
+    { Exp2,  "exp2(1e-310)",    D_1EM310, 0,      D_ONE,   ERRNO_KEPT, _SW_DENORMAL | _SW_INEXACT },
+    { Exp2,  "exp2(-1e-310)",   D_N1EM310, 0,     D_ONE,   ERRNO_KEPT, _SW_DENORMAL | _SW_INEXACT },
+    { Exp2,  "exp2(3.21e-308)", D_321M308, 0,     D_ONE,   ERRNO_KEPT, _SW_INEXACT },
+    { Exp2,  "exp2(-3.21e-308)", D_N321M308, 0,   D_ONE,   ERRNO_KEPT, _SW_INEXACT },
+    { Exp2,  "exp2(3.22e-308)", D_322M308, 0,     D_ONE,   ERRNO_KEPT, _SW_INEXACT },
+    { Exp2,  "exp2(-3.22e-308)", D_N322M308, 0,   D_ONE,   ERRNO_KEPT, _SW_INEXACT },
+    { Exp2,  "exp2(1e-300)",    D_1EM300, 0,      D_ONE,   ERRNO_KEPT, _SW_INEXACT },
+    { Exp2,  "exp2(-1e-300)",   D_N1EM300, 0,     D_ONE,   ERRNO_KEPT, _SW_INEXACT },
     { Exp2F, "exp2f(qnan)",     F_QNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
     { Exp2F, "exp2f(snan)",     F_SNAN,  0,       F_QNAN,  ERRNO_KEPT, _SW_INVALID },
     { Exp2F, "exp2f(128)",      F_128,   0,       F_INF,   ERANGE,     _SW_OVERFLOW | _SW_INEXACT },
@@ -246,6 +266,45 @@ static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, int *Errno, unsigne
         *Status |= _SW_UNDERFLOW;
         *Errno = ERRNO_KEPT;
     }
+
+    /* Measured on Windows 11 WoW64: the x87 paths diverge from the SSE2 behavior the rows pin.
+       exp2 with a subnormal double result raises only the denormal load exception. */
+    if (Row->Function == Exp2 && (Row->X == D_M1074 || Row->X == D_M1030))
+        *Status &= ~(_SW_UNDERFLOW | _SW_INEXACT);
+    /* exp2f with a subnormal float result raises denormal and inexact but not underflow */
+    if (Row->Function == Exp2F && Row->X == F_M1405)
+        *Status &= ~_SW_UNDERFLOW;
+    /* A hard underflow to zero raises underflow and inexact and sets ERANGE */
+    if ((Row->Function == Exp2 && Row->X == D_M1080) ||
+        (Row->Function == Exp2F && (Row->X == F_M150 || Row->X == F_M160)))
+    {
+        *Status |= _SW_UNDERFLOW | _SW_INEXACT;
+        *Errno = ERANGE;
+    }
+    /* The x87 f2xm1 path signals invalid for a signaling NaN input */
+    if (Row->Function == Exp && Row->X == D_SNAN)
+        *Status |= _SW_INVALID;
+    /* The pinned NaN payloads use low payload bits; the x87 fyl2x/frndint pow
+       sequence leaves inexact raised for them, including the quiet input. */
+    if (Row->Function == Pow &&
+        ((Row->X == D_QNAN && (Row->Y == D_ZERO || Row->Y == D_TWO)) ||
+         (Row->X == D_SNAN && Row->Y == D_TWO)))
+        *Status |= _SW_INEXACT;
+
+    /* The x87 evaluation rounds the x*ln2 term through double precision:
+       below DBL_MIN/ln2 = 3.2101e-308 the intermediate is a subnormal
+       inexact result and Windows raises underflow; amd64 never does
+       (measured x290/x291 on Windows 11). */
+    if (Row->Function == Exp2 &&
+        (Row->X == D_MINSUB || Row->X == D_NMINSUB ||
+         Row->X == D_1EM310 || Row->X == D_N1EM310 ||
+         Row->X == D_321M308 || Row->X == D_N321M308))
+        *Status |= _SW_UNDERFLOW;
+    /* Measured x299 on Windows 11 WoW64: at 3.21e-308 the x87 x*ln2
+       intermediate is itself subnormal, and loading it raises the
+       denormal exception in addition (raised 0x80003). */
+    if (Row->Function == Exp2 && (Row->X == D_321M308 || Row->X == D_N321M308))
+        *Status |= _SW_DENORMAL;
 #endif
 
     *Status &= STATUS_MASK;

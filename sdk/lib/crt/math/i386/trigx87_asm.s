@@ -18,6 +18,8 @@ PUBLIC _x87_hw_sin
 PUBLIC _x87_hw_cos
 PUBLIC _x87_hw_tan
 PUBLIC _x87_rc_nearest
+PUBLIC _x87_raise_invalid
+PUBLIC _x87_raise_inexact
 
 /* FUNCTIONS ***************************************************************/
 
@@ -93,6 +95,24 @@ _x87_rc_nearest:
     mov     eax, ecx
     mov     esp, ebp
     pop     ebp
+    ret
+
+
+_x87_raise_invalid:
+    fldz
+    fldz
+    fdiv    st, st(1)         /* zero divided by zero raises invalid */
+    fstp    st(0)
+    fstp    st(0)
+    ret
+
+
+_x87_raise_inexact:
+    fldpi
+    fld1
+    fadd    st, st(1)         /* pi + 1 is inexact in every x87 precision */
+    fstp    st(0)
+    fstp    st(0)
     ret
 
 

@@ -1,7 +1,8 @@
-
 #include <math.h>
 #include <errno.h>
 #include <stdint.h>
+
+#include <exp2_arch.h>
 
 static int IsIntegral(float x)
 {
@@ -38,15 +39,22 @@ exp2f(
             return FLOAT_MAX * TWO;
         }
         if (x <= -150.0f)
+        {
+            crt_exp2f_hard_underflow();
             return 0.0f;
+        }
         if (IsIntegral(x))
         {
             union { float f; uint32_t i; } u;
             int n = (int)x;
 
             u.i = n >= -126 ? (uint32_t)(n + 127) << 23 : 1U << (n + 149);
+            if (n < -126)
+                crt_exp2f_exact_subnormal_result();
             return u.f;
         }
+        if (x < -126.0f)
+            return crt_exp2f_subnormal_result(x, TWO);
     }
 
     return powf(TWO, x);
