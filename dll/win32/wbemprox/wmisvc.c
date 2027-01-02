@@ -831,8 +831,11 @@ WmiServices_ExecQueryAsync(IWbemServices *Iface, const BSTR Language, const BSTR
 {
     IWbemClassObject **Results = NULL;
     ULONG Count = 0;
-    HRESULT hr = WmiQuery(WmiServicesFromIface(Iface), Language, Query, &Count, &Results);
+    HRESULT hr;
 
+    if (!Sink || !Language || !Query || !*Query)
+        return WBEM_E_INVALID_PARAMETER;
+    hr = WmiQuery(WmiServicesFromIface(Iface), Language, Query, &Count, &Results);
     hr = WmiDeliver(Sink, hr, Count, Results);
     WmiFreeObjects(Count, Results);
     return hr;
@@ -944,6 +947,14 @@ WmiRepoOwnsClass(const WCHAR *Namespace, const WCHAR *Class)
     return TRUE;
 }
 
+static BOOL
+WmiRepoReadsClass(const WCHAR *Namespace, const WCHAR *Class)
+{
+    if (Class && !_wcsicmp(Class, L"__SystemSecurity") && !_wcsicmp(Namespace, L"cimv2"))
+        return FALSE;
+    return WmiRepoOwnsClass(Namespace, Class);
+}
+
 HRESULT
 WmiBuiltinNamespaceHook(const WCHAR *Namespace, const WCHAR *Operation, const WCHAR *Text, IWbemClassObject *Object,
                         LONG Flags, IWbemClassObject **Result, BOOL *Handled)
@@ -978,7 +989,8 @@ WmiBuiltinNamespaceHook(const WCHAR *Namespace, const WCHAR *Operation, const WC
     if (SUCCEEDED(WmiParsePath(Text, &Path)))
     {
         Class = Path.Class;
-        *Handled = WmiRepoOwnsClass(Services.Namespace, Class);
+        *Handled = _wcsicmp(Operation, L"GetObject") ? WmiRepoOwnsClass(Services.Namespace, Class) :
+                                                       WmiRepoReadsClass(Services.Namespace, Class);
         WmiFreePath(&Path);
     }
     else if (!_wcsicmp(Operation, L"ExecQuery") || !_wcsicmp(Operation, L"CreateInstanceEnum"))
@@ -1022,7 +1034,7 @@ WmiBuiltinNamespaceEnum(const WCHAR *Namespace, const WCHAR *Operation, const WC
             return S_OK;
         Class = WmiQueryClass(Query);
     }
-    if (WmiRepoOwnsClass(Services.Namespace, Class))
+    if (WmiRepoReadsClass(Services.Namespace, Class))
     {
         BSTR Language = SysAllocString(L"WQL"), String = SysAllocString(Text);
 

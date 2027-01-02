@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    AsyncQuery.c
     ClassDefinition.c
     ClassEnum.c
     BaseClass.c
@@ -13,6 +14,7 @@ list(APPEND SOURCE
     MarshalObject.c
     NetClass.c
     NetModules.c
+    NewClass.c
     ObjectPath.c
     PhysicalMemory.c
     PlainString.c
