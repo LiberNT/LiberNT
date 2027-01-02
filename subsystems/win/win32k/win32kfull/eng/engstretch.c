@@ -255,6 +255,132 @@ W32kAveragePixels(
     return TRUE;
 }
 
+/* The weighted channels of the source columns, added up over the source rows of one target row */
+typedef struct _W32K_HALFTONE_SUMS
+{
+    PULONG Channels[3];
+    LONG First;
+    LONG Count;
+} W32K_HALFTONE_SUMS, *PW32K_HALFTONE_SUMS;
+
+/* More rows than this could overflow the 32 bits of a sum */
+#define W32K_HALFTONE_ROWS (MAXULONG / (W32K_CELL_WEIGHT * 0xFF))
+
+C_ASSERT(W32K_HALFTONE_ROWS >= 4096);
+
+W32K_PIXEL_LOOP
+static
+VOID
+W32kAddHalftoneRun(
+    _Inout_updates_(Count) PULONG Blue,
+    _Inout_updates_(Count) PULONG Green,
+    _Inout_updates_(Count) PULONG Red,
+    _In_reads_(Count) const ULONG *Colors,
+    _In_ LONG Count,
+    _In_ ULONG Weight)
+{
+    LONG Index;
+
+    for (Index = 0; Index < Count; Index++)
+        Blue[Index] += Weight * (Colors[Index] & 0xFF);
+    for (Index = 0; Index < Count; Index++)
+        Green[Index] += Weight * ((Colors[Index] >> 8) & 0xFF);
+    for (Index = 0; Index < Count; Index++)
+        Red[Index] += Weight * ((Colors[Index] >> 16) & 0xFF);
+}
+
+/* W32kAveragePixels for a row: the weight of a source pixel is a product, so columns and rows add up apart */
+W32K_PIXEL_LOOP
+static
+VOID
+W32kHalftoneRow(
+    _In_ SURFOBJ *Target,
+    _In_ SURFOBJ *Source,
+    _In_opt_ XLATEOBJ *Xlate,
+    _In_ LONG Left,
+    _In_ LONG Right,
+    _In_ LONG Y,
+    _In_ const W32K_STRETCH_CELL *Columns,
+    _In_ const W32K_STRETCH_CELL *Row,
+    _Inout_ PW32K_HALFTONE_SUMS Sums)
+{
+    ULONG Colors[W32K_ENG_RUN];
+    ULONG RowTotal = 0, Weight;
+    LONG SourceX, SourceY, Count, X, Bottom = min(Row->Last, Source->sizlBitmap.cy);
+
+    ASSERT(Row->Last - Row->First <= (LONG)W32K_HALFTONE_ROWS);
+    RtlZeroMemory(Sums->Channels[0], (SIZE_T)Sums->Count * 3 * sizeof(ULONG));
+    for (SourceY = max(Row->First, 0); SourceY < Bottom; SourceY++)
+    {
+        Weight = SourceY == Row->First ? Row->FirstWeight : SourceY == Row->Last - 1 ? Row->LastWeight : W32K_CELL_WEIGHT;
+        RowTotal += Weight;
+        for (X = 0; X < Sums->Count; X += Count)
+        {
+            Count = min(Sums->Count - X, W32K_ENG_RUN);
+            W32kEngReadRun(Source, Sums->First + X, SourceY, Count, Colors);
+            W32kEngTranslateRun(Xlate, Colors, Count);
+            W32kAddHalftoneRun(Sums->Channels[0] + X, Sums->Channels[1] + X, Sums->Channels[2] + X, Colors, Count,
+                               Weight);
+        }
+    }
+    if (RowTotal == 0)
+        return;
+    for (X = Left; X < Right; X++, Columns++)
+    {
+        LONG Last = min(Columns->Last, Source->sizlBitmap.cx);
+        ULONGLONG Blue = 0, Green = 0, Red = 0, Total = 0;
+
+        for (SourceX = max(Columns->First, 0); SourceX < Last; SourceX++)
+        {
+            LONG Index = SourceX - Sums->First;
+
+            ASSERT(Index >= 0 && Index < Sums->Count);
+            Weight = SourceX == Columns->First ? Columns->FirstWeight
+                     : SourceX == Columns->Last - 1 ? Columns->LastWeight : W32K_CELL_WEIGHT;
+            Blue += (ULONGLONG)Weight * Sums->Channels[0][Index];
+            Green += (ULONGLONG)Weight * Sums->Channels[1][Index];
+            Red += (ULONGLONG)Weight * Sums->Channels[2][Index];
+            Total += Weight;
+        }
+        if (Total == 0)
+            continue;
+        Total *= RowTotal;
+        Weight = (ULONG)((Blue + Total / 2) / Total) | ((ULONG)((Green + Total / 2) / Total) << 8) |
+                 ((ULONG)((Red + Total / 2) / Total) << 16);
+        if (Target->iBitmapFormat == BMF_32BPP)
+            ((PULONG)((PUCHAR)Target->pvScan0 + (LONG_PTR)Y * Target->lDelta))[X] = Weight;
+        else
+            W32kEngPutPixel(Target, X, Y, Weight);
+    }
+}
+
+/* Without memory for the sums, or with a source that is drawn on, each pixel is averaged on its own */
+static
+BOOLEAN
+W32kAllocHalftoneSums(
+    _In_ const SURFOBJ *Target,
+    _In_ const SURFOBJ *Source,
+    _In_reads_(Count) const W32K_STRETCH_CELL *Columns,
+    _In_ LONG Count,
+    _Out_ PW32K_HALFTONE_SUMS Sums)
+{
+    LONG Last;
+
+    ASSERT(Count > 0);
+    Sums->First = max(min(Columns[0].First, Columns[Count - 1].First), 0);
+    Last = min(max(Columns[0].Last, Columns[Count - 1].Last), Source->sizlBitmap.cx);
+    Sums->Count = Last - Sums->First;
+    Sums->Channels[0] = NULL;
+    if (Sums->Count <= 0 || Source->pvScan0 == Target->pvScan0 || Source->pvBits == Target->pvBits)
+        return FALSE;
+    Sums->Channels[0] = ExAllocatePoolWithTag(PagedPool, (SIZE_T)Sums->Count * 3 * sizeof(ULONG), W32K_TAG_DRAW);
+    if (Sums->Channels[0] == NULL)
+        return FALSE;
+    Sums->Channels[1] = Sums->Channels[0] + Sums->Count;
+    Sums->Channels[2] = Sums->Channels[1] + Sums->Count;
+    return TRUE;
+}
+
 static
 BOOLEAN
 W32kStretchSource(
@@ -352,6 +478,7 @@ W32kApplyRop3Full(
     return Result;
 }
 
+W32K_PIXEL_LOOP
 static
 BOOLEAN
 W32kStretchCopyRow(
@@ -365,7 +492,7 @@ W32kStretchCopyRow(
 {
     PULONG TargetRow = (PULONG)((PUCHAR)Target->pvScan0 + (LONG_PTR)Y * Target->lDelta);
     const ULONG *SourceRow = (const ULONG *)((PUCHAR)Source->pvScan0 + (LONG_PTR)SourceY * Source->lDelta);
-    LONG X, SourceX;
+    LONG X, Width = Source->sizlBitmap.cx;
 
     ASSERT(Target->iBitmapFormat == BMF_32BPP);
     ASSERT(Source->iBitmapFormat == BMF_32BPP);
@@ -373,12 +500,14 @@ W32kStretchCopyRow(
     ASSERT(Left >= 0 && Right <= Target->sizlBitmap.cx);
     if (SourceY < 0 || SourceY >= Source->sizlBitmap.cy)
         return FALSE;
-    for (X = Left; X < Right; X++)
-    {
-        SourceX = Columns[X - Left].Sample;
-        if (SourceX >= 0 && SourceX < Source->sizlBitmap.cx)
-            TargetRow[X] = SourceRow[SourceX];
-    }
+    /* The samples run one way, so those outside the source are at the ends */
+    for (; Left < Right && (ULONG)Columns->Sample >= (ULONG)Width; Left++)
+        Columns++;
+    while (Left < Right && (ULONG)Columns[Right - Left - 1].Sample >= (ULONG)Width)
+        Right--;
+    TargetRow += Left;
+    for (X = 0; X < Right - Left; X++)
+        TargetRow[X] = SourceRow[Columns[X].Sample];
     return TRUE;
 }
 
@@ -406,8 +535,10 @@ W32kEngStretchFrom(
     RECTL Bounds, Rect;
     ULONG State = 0, Bits, Mask32;
     UCHAR Foreground = (UCHAR)(Rop4 & 0xFF), Background = (UCHAR)((Rop4 >> 8) & 0xFF);
-    BOOLEAN UsesSource = W32kRopUsesSource(Foreground) || W32kRopUsesSource(Background), Direct;
+    BOOLEAN UsesSource = W32kRopUsesSource(Foreground) || W32kRopUsesSource(Background), Direct, Whole = FALSE;
     LONG X, Y, Width, Height, CountX, CountY;
+    W32K_HALFTONE_SUMS Sums;
+    BOOLEAN Summed = FALSE;
 
     if (!W32kIsDrawable(Target) || TargetRect == NULL || SourceRect == NULL)
         return FALSE;
@@ -455,6 +586,8 @@ W32kEngStretchFrom(
     W32kStretchAxis(Rows, CountY, Bounds.top - Stretch.Target.top, Stretch.SourceTop, Stretch.SourceHeight, Height,
                     Stretch.MirrorY, Dib, Kind);
 
+    if (Kind == W32kStretchHalftone)
+        Summed = W32kAllocHalftoneSums(Target, Source, Columns, CountX, &Sums);
     Direct = Kind == W32kStretchPoint && Mask == NULL && Rop4 == 0xCCCC && Target->iBitmapFormat == BMF_32BPP &&
              Source->iBitmapFormat == BMF_32BPP && (Xlate == NULL || (Xlate->flXlate & XO_TRIVIAL));
     Bits = W32kEngBitsPerPixel(Target->iBitmapFormat);
@@ -466,8 +599,25 @@ W32kEngStretchFrom(
             Row = &Rows[Y - Bounds.top];
             if (Direct)
             {
-                W32kStretchCopyRow(Target, Source, Y, Rect.left, Rect.right, Row->Sample,
-                                   &Columns[Rect.left - Bounds.left]);
+                /* An enlarged row is the one above it again, unless the source lacks some of its columns */
+                if (Y > Rect.top && Row->Sample == Row[-1].Sample && Whole)
+                {
+                    RtlCopyMemory((PULONG)((PUCHAR)Target->pvScan0 + (LONG_PTR)Y * Target->lDelta) + Rect.left,
+                                  (PULONG)((PUCHAR)Target->pvScan0 + (LONG_PTR)(Y - 1) * Target->lDelta) + Rect.left,
+                                  (SIZE_T)(Rect.right - Rect.left) * sizeof(ULONG));
+                    continue;
+                }
+                Whole = W32kStretchCopyRow(Target, Source, Y, Rect.left, Rect.right, Row->Sample,
+                                           &Columns[Rect.left - Bounds.left]) &&
+                        Source->pvScan0 != Target->pvScan0 &&
+                        (ULONG)Columns[Rect.left - Bounds.left].Sample < (ULONG)Source->sizlBitmap.cx &&
+                        (ULONG)Columns[Rect.right - Bounds.left - 1].Sample < (ULONG)Source->sizlBitmap.cx;
+                continue;
+            }
+            if (Summed && Row->Last - Row->First <= (LONG)W32K_HALFTONE_ROWS)
+            {
+                W32kHalftoneRow(Target, Source, Xlate, Rect.left, Rect.right, Y, &Columns[Rect.left - Bounds.left], Row,
+                                &Sums);
                 continue;
             }
             for (X = Rect.left; X < Rect.right; X++)
@@ -512,6 +662,8 @@ W32kEngStretchFrom(
             }
         }
     }
+    if (Summed)
+        ExFreePoolWithTag(Sums.Channels[0], W32K_TAG_DRAW);
     ExFreePoolWithTag(Columns, W32K_TAG_DRAW);
     Target->iUniq++;
     return TRUE;
@@ -723,6 +875,7 @@ W32kBlendPixel(
     return Result;
 }
 
+W32K_PIXEL_STEP
 static
 ULONG
 W32kDividePair(
@@ -733,6 +886,7 @@ W32kDividePair(
     return ((Value + 0x00010001 + ((Value >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
 }
 
+W32K_PIXEL_STEP
 static
 ULONG
 W32kBlendPair(
@@ -746,6 +900,7 @@ W32kBlendPair(
     return Value & 0x00FF00FF;
 }
 
+W32K_PIXEL_LOOP
 static
 VOID
 W32kBlendRow(
@@ -757,31 +912,25 @@ W32kBlendRow(
     ULONG Constant = Function->SourceConstantAlpha, Low, High, Inverse;
     LONG Index;
 
+    if (!(Function->AlphaFormat & AC_SRC_ALPHA))
+    {
+        for (Index = 0; Index < Count; Index++)
+        {
+            Low = (Source[Index] & 0x00FF00FF) * Constant + (Target[Index] & 0x00FF00FF) * (255 - Constant);
+            High = ((Source[Index] >> 8) & 0x00FF00FF) * Constant +
+                   ((Target[Index] >> 8) & 0x00FF00FF) * (255 - Constant);
+            Target[Index] = W32kDividePair(Low) | (W32kDividePair(High) << 8);
+        }
+        return;
+    }
+    /* With nothing left of the target the sum is the source: no pixel needs a case of its own */
     for (Index = 0; Index < Count; Index++)
     {
-        ULONG TargetLow = Target[Index] & 0x00FF00FF, TargetHigh = (Target[Index] >> 8) & 0x00FF00FF;
-
-        Low = Source[Index] & 0x00FF00FF;
-        High = (Source[Index] >> 8) & 0x00FF00FF;
-        if (!(Function->AlphaFormat & AC_SRC_ALPHA))
-        {
-            Low = W32kDividePair(Low * Constant + TargetLow * (255 - Constant));
-            High = W32kDividePair(High * Constant + TargetHigh * (255 - Constant));
-        }
-        else
-        {
-            if (Constant != 255)
-            {
-                Low = W32kDividePair(Low * Constant);
-                High = W32kDividePair(High * Constant);
-            }
-            Inverse = 255 - (High >> 16);
-            if (Inverse != 0)
-            {
-                Low = W32kBlendPair(Low, TargetLow, Inverse);
-                High = W32kBlendPair(High, TargetHigh, Inverse);
-            }
-        }
+        Low = W32kDividePair((Source[Index] & 0x00FF00FF) * Constant);
+        High = W32kDividePair(((Source[Index] >> 8) & 0x00FF00FF) * Constant);
+        Inverse = 255 - (High >> 16);
+        Low = W32kBlendPair(Low, Target[Index] & 0x00FF00FF, Inverse);
+        High = W32kBlendPair(High, (Target[Index] >> 8) & 0x00FF00FF, Inverse);
         Target[Index] = Low | (High << 8);
     }
 }

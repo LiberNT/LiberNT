@@ -201,6 +201,24 @@ documented calls.
   key and button messages calls `W32kKeyStateChanged` under the exclusive user
   lock. A new reason for a key to read differently needs that call as well.
 
+### Drawing in memory
+
+`EngBitBlt` and halftone stretches take the pixels of a row in runs of up to
+`W32K_ENG_RUN`: `W32kEngReadRun` turns them into 32-bit values,
+`W32kEngTranslateRun` translates the colors, and `W32kEngWriteRun` stores them.
+A run stays inside one row of a surface. The result is the one `W32kEngGetPixel`,
+`W32kEngTranslate` and `W32kEngPutPixel` give pixel by pixel, and the host tests
+compare the two.
+
+A path fill hands `EngBitBlt` one rectangle for the rows that cover the same
+columns. Smooth text works out a mixture of text color and background once for
+each background color it meets.
+
+The files with these loops are built with `-O2` in every build type, and the
+loops themselves without the undefined behavior and bounds checks, which would
+keep them from being vectorized. Such a loop is a function of its own
+(`W32K_PIXEL_LOOP`), so the code around it keeps its checks; a helper that works
+on one pixel inside a loop is a `W32K_PIXEL_STEP`.
 
 ### Display
 

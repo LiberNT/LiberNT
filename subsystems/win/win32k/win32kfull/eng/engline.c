@@ -402,6 +402,23 @@ W32kSortCrossings(
 }
 
 static
+VOID
+W32kFillSpan(
+    _In_ SURFOBJ *Surface,
+    _In_opt_ CLIPOBJ *Clip,
+    _In_ BRUSHOBJ *Brush,
+    _In_opt_ POINTL *BrushOrigin,
+    _In_ ULONG Rop3,
+    _In_ RECTL *Span)
+{
+    if (Span->left < Span->right)
+        EngBitBlt(Surface, NULL, NULL, Clip, NULL, Span, NULL, NULL, Brush, BrushOrigin, (ROP4)((Rop3 << 8) | Rop3));
+}
+
+#define W32K_NO_EDGE MAXULONG
+
+/* An edge waits in the list of the first row it crosses and is active from there to its end */
+static
 BOOL
 W32kFillFlatPath(
     _In_ SURFOBJ *Surface,
@@ -413,9 +430,11 @@ W32kFillFlatPath(
     _In_ const W32K_FLAT_PATH *Flat)
 {
     W32K_CROSSING *Crossings;
+    PULONG Next, Active, Waiting;
     LONG Top = MAXLONG, Bottom = MINLONG, Y;
-    ULONG Index, Count, Rop3;
+    ULONG Index, Count, Kept, Edges = 0, Rop3;
     BOOLEAN Winding = (Options & FP_WINDINGMODE) != 0;
+    RECTL Pending = { 0, 0, 0, 0 };
 
     if (Flat->Count == 0)
         return TRUE;
@@ -427,10 +446,29 @@ W32kFillFlatPath(
     }
     Top = max(W32kFixToFirstPixel(Top), 0);
     Bottom = min(W32kFixToFirstPixel(Bottom), Surface->sizlBitmap.cy);
+    if (Top >= Bottom)
+        return TRUE;
 
-    Crossings = ExAllocatePoolWithTag(PagedPool, Flat->Count * sizeof(W32K_CROSSING), W32K_TAG_DRAW);
+    Crossings = ExAllocatePoolWithTag(PagedPool,
+                                      (SIZE_T)Flat->Count * (sizeof(W32K_CROSSING) + 2 * sizeof(ULONG)) +
+                                          (SIZE_T)(Bottom - Top) * sizeof(ULONG),
+                                      W32K_TAG_DRAW);
     if (Crossings == NULL)
         return FALSE;
+    Next = (PULONG)(Crossings + Flat->Count);
+    Active = Next + Flat->Count;
+    Waiting = Active + Flat->Count;
+    for (Y = 0; Y < Bottom - Top; Y++)
+        Waiting[Y] = W32K_NO_EDGE;
+    for (Index = 0; Index < Flat->Count; Index++)
+    {
+        LONG First = max(W32kFixToFirstPixel(min(Flat->Edges[Index].Y1, Flat->Edges[Index].Y2)), Top);
+
+        if (First >= Bottom || First * W32K_FIX_ONE >= max(Flat->Edges[Index].Y1, Flat->Edges[Index].Y2))
+            continue;
+        Next[Index] = Waiting[First - Top];
+        Waiting[First - Top] = Index;
+    }
 
     Rop3 = W32kEngRop2ToRop3(Mix & 0xFF);
     for (Y = Top; Y < Bottom; Y++)
@@ -438,44 +476,55 @@ W32kFillFlatPath(
         LONG Center = Y * W32K_FIX_ONE;
         LONG Depth = 0;
 
-        Count = 0;
-        for (Index = 0; Index < Flat->Count; Index++)
+        for (Index = Waiting[Y - Top]; Index != W32K_NO_EDGE; Index = Next[Index])
         {
-            const W32K_EDGE *Edge = &Flat->Edges[Index];
-            LONG Y1 = Edge->Y1, Y2 = Edge->Y2;
-
-            if (Y1 == Y2)
-                continue;
-            if ((Center >= min(Y1, Y2)) && (Center < max(Y1, Y2)))
-            {
-                Crossings[Count].X = W32kEdgeCrossing(Edge, Center);
-                Crossings[Count].Winding = Y2 > Y1 ? 1 : -1;
-                Count++;
-            }
+            ASSERT(Edges < Flat->Count);
+            Active[Edges++] = Index;
         }
+        Count = 0;
+        Kept = 0;
+        for (Index = 0; Index < Edges; Index++)
+        {
+            const W32K_EDGE *Edge = &Flat->Edges[Active[Index]];
+
+            if (Center >= max(Edge->Y1, Edge->Y2))
+                continue;
+            ASSERT(Center >= min(Edge->Y1, Edge->Y2));
+            Active[Kept++] = Active[Index];
+            Crossings[Count].X = W32kEdgeCrossing(Edge, Center);
+            Crossings[Count].Winding = Edge->Y2 > Edge->Y1 ? 1 : -1;
+            Count++;
+        }
+        Edges = Kept;
         W32kSortCrossings(Crossings, Count);
 
         for (Index = 0; Index + 1 < Count; Index++)
         {
             BOOLEAN Inside;
-            RECTL Span;
+            LONG Left, Right;
 
             Depth += Crossings[Index].Winding;
             Inside = Winding ? (Depth != 0) : ((Index & 1) == 0);
             if (!Inside)
                 continue;
 
-            Span.left = max(Crossings[Index].X, 0);
-            Span.right = min(Crossings[Index + 1].X, Surface->sizlBitmap.cx);
-            Span.top = Y;
-            Span.bottom = Y + 1;
-            if (Span.left < Span.right)
+            Left = max(Crossings[Index].X, 0);
+            Right = min(Crossings[Index + 1].X, Surface->sizlBitmap.cx);
+            if (Left >= Right)
+                continue;
+            if (Pending.left == Left && Pending.right == Right && Pending.bottom == Y)
             {
-                EngBitBlt(Surface, NULL, NULL, Clip, NULL, &Span, NULL, NULL, Brush, BrushOrigin,
-                          (ROP4)((Rop3 << 8) | Rop3));
+                Pending.bottom++;
+                continue;
             }
+            W32kFillSpan(Surface, Clip, Brush, BrushOrigin, Rop3, &Pending);
+            Pending.left = Left;
+            Pending.right = Right;
+            Pending.top = Y;
+            Pending.bottom = Y + 1;
         }
     }
+    W32kFillSpan(Surface, Clip, Brush, BrushOrigin, Rop3, &Pending);
 
     ExFreePoolWithTag(Crossings, W32K_TAG_DRAW);
     return TRUE;

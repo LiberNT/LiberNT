@@ -78,6 +78,22 @@ typedef struct _W32K_PALETTE
 
 #define W32K_PALETTE_OF(ppalo) CONTAINING_RECORD((ppalo), W32K_PALETTE, PalObj)
 
+/* How a channel gets from one set of masks to another: W32kExpandChannel and W32kPackChannel as shifts */
+typedef struct _W32K_CHANNEL_PATH
+{
+    ULONG Mask;
+    ULONG Down;
+    ULONG WidenUp;
+    ULONG WidenDown;
+    ULONG Repeat;
+    ULONG PackUp;
+    ULONG PackDown;
+    ULONG Up;
+    BOOLEAN Kept;
+    ULONG KeptMask;
+    ULONG KeptDown;
+} W32K_CHANNEL_PATH, *PW32K_CHANNEL_PATH;
+
 typedef struct _W32K_XLATE
 {
     XLATEOBJ XlateObj;
@@ -91,6 +107,9 @@ typedef struct _W32K_XLATE
     FLONG DestinationBlue;
     PW32K_PALETTE SourcePalette;
     PW32K_PALETTE DestinationPalette;
+    /* Worked out by the first run that needs them */
+    BOOLEAN PathsKnown;
+    W32K_CHANNEL_PATH Paths[3];
     ULONG Table[256];
 } W32K_XLATE, *PW32K_XLATE;
 
@@ -273,6 +292,20 @@ W32KBASEAPI ULONG NTAPI W32kEngBitsPerPixel(_In_ ULONG Format);
 W32KBASEAPI ULONG NTAPI W32kEngStride(_In_ ULONG Format, _In_ LONG Width);
 W32KBASEAPI ULONG NTAPI W32kEngGetPixel(_In_ SURFOBJ *Surface, _In_ LONG X, _In_ LONG Y);
 W32KBASEAPI VOID NTAPI W32kEngPutPixel(_In_ SURFOBJ *Surface, _In_ LONG X, _In_ LONG Y, _In_ ULONG Color);
+/* A loop over pixels: the checks of a debug build would keep it from being vectorized. It stays a function of its own, because its caller keeps them. */
+#if defined(__clang__) || defined(__GNUC__)
+#define W32K_PIXEL_STEP __attribute__((no_sanitize("undefined", "bounds")))
+#define W32K_PIXEL_LOOP __attribute__((noinline)) W32K_PIXEL_STEP
+#else
+#define W32K_PIXEL_STEP
+#define W32K_PIXEL_LOOP
+#endif
+
+/* Runs of pixels inside one row; what a pixel has beyond the depth of the surface is ignored */
+#define W32K_ENG_RUN 128
+W32KBASEAPI VOID NTAPI W32kEngReadRun(_In_ SURFOBJ *Surface, _In_ LONG X, _In_ LONG Y, _In_ LONG Count, _Out_writes_(Count) PULONG Colors);
+W32KBASEAPI VOID NTAPI W32kEngWriteRun(_In_ SURFOBJ *Surface, _In_ LONG X, _In_ LONG Y, _In_ LONG Count, _In_reads_(Count) const ULONG *Colors);
+W32KBASEAPI VOID NTAPI W32kEngTranslateRun(_In_opt_ XLATEOBJ *Xlate, _Inout_updates_(Count) PULONG Colors, _In_ LONG Count);
 W32KBASEAPI ULONG NTAPI W32kEngTranslate(_In_opt_ XLATEOBJ *Xlate, _In_ ULONG Color);
 W32KBASEAPI ULONG NTAPI W32kEngPaletteToRgb(_In_ PW32K_PALETTE Palette, _In_ ULONG Color);
 W32KBASEAPI ULONG NTAPI W32kEngPaletteFromRgb(_In_ PW32K_PALETTE Palette, _In_ COLORREF Rgb);

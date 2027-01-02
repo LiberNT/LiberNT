@@ -45,6 +45,11 @@ host_extract(${mono_ink}
 host_c_test(NAME win32k.mono_ink SOURCE t_mono_ink.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${mono_ink})
 host_c_test(NAME win32k.mono_fill SOURCE t_mono_fill.c COMPONENT win32kbase SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engclip.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engpal.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engsurf.c)
+host_c_test(NAME win32k.blt_runs SOURCE t_blt_runs.c COMPONENT win32kbase SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engclip.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engpal.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engsurf.c)
+host_c_test(NAME win32k.halftone_rows SOURCE t_halftone_rows.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engclip.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engpal.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engsurf.c)
+host_c_test(NAME win32k.path_spans SOURCE t_path_spans.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engblt.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engclip.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engpal.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engsurf.c)
+host_c_test(NAME win32k.glyph_rows SOURCE t_glyph_rows.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engblt.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/eng/engline.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engclip.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engpal.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engsurf.c)
+host_c_test(NAME win32k.subpixel_rows SOURCE t_subpixel_rows.c COMPONENT win32kfull)
 host_c_test(NAME win32k.timer_ticks SOURCE t_timer_ticks.c COMPONENT win32kfull)
 host_c_test(NAME win32k.hook_bitness SOURCE t_hook_bitness.c COMPONENT win32kfull)
 host_c_test(NAME win32k.bezier_points SOURCE t_bezier_points.c COMPONENT win32kfull OPTIONS -fsanitize=shift -fsanitize-trap=shift)

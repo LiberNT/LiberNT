@@ -1043,8 +1043,46 @@ W32kDrawFitLevels(
     return Result;
 }
 
+#define W32K_LEVEL_STEPS (W32K_SUBPIXEL_LEVELS + 1)
+#define W32K_LEVEL_KNOWN 0x80000000UL
+
+/* W32kDrawFitLevels searches all levels: what it finds is kept, every thread finds the same */
+static
+ULONG
+W32kDrawFittedLevels(
+    _In_ ULONG Levels)
+{
+    static ULONG Fitted[W32K_LEVEL_STEPS * W32K_LEVEL_STEPS * W32K_LEVEL_STEPS];
+    ULONG Index = (((Levels >> 16) & 0xFF) * W32K_LEVEL_STEPS + ((Levels >> 8) & 0xFF)) * W32K_LEVEL_STEPS + (Levels & 0xFF);
+    ULONG Result;
+
+    ASSERT(Index < RTL_NUMBER_OF(Fitted));
+    Result = ReadULongNoFence(&Fitted[Index]);
+    if (!(Result & W32K_LEVEL_KNOWN))
+    {
+        Result = W32kDrawFitLevels(Levels) | W32K_LEVEL_KNOWN;
+        WriteULongNoFence(&Fitted[Index], Result);
+    }
+    return Result & ~W32K_LEVEL_KNOWN;
+}
+
+/* (Coverage * W32K_SUBPIXEL_LEVELS + 0x7F) / 0xFF of each color, in one multiplication of three lanes of 21 bits */
+FORCEINLINE
+ULONG
+W32kDrawLevelsOf(
+    _In_ ULONG Coverage)
+{
+    ULONG64 Lanes = (Coverage & 0xFF) | ((ULONG64)(Coverage & 0xFF00) << 13) | ((ULONG64)(Coverage & 0xFF0000) << 26);
+
+    Lanes = Lanes * (W32K_SUBPIXEL_LEVELS * 0x101) + 0x8080 * (1 | (1ULL << 21) | (1ULL << 42));
+    return (ULONG)((Lanes >> 16) & 0x1F) | (ULONG)((Lanes >> 29) & 0x1F00) | (ULONG)((Lanes >> 42) & 0x1F0000);
+}
+
+C_ASSERT((W32K_SUBPIXEL_LEVELS * 0x101) * 0xFF + 0x8080 < (1 << 21));
+
 /* Where the glyphs of a string overlap their levels add up */
 static
+W32K_PIXEL_LOOP
 VOID
 W32kDrawMergeSubpixelGlyph(
     _Inout_ PULONG Levels,
@@ -1063,54 +1101,116 @@ W32kDrawMergeSubpixelGlyph(
         for (X = max(0, Box->left - Glyph->Origin.x); X < Glyph->Size.cx && Glyph->Origin.x + X < Box->right; X++)
         {
             PULONG Target = &Row[Glyph->Origin.x + X - Box->left];
-            ULONG Sum = 0;
+            ULONG Sum;
 
             if ((Source[X] & 0x00FFFFFF) == 0)
                 continue;
-            for (Shift = 0; Shift < 24; Shift += 8)
+            Sum = W32kDrawLevelsOf(Source[X]) + *Target;
+            if (*Target != 0)
             {
-                ULONG Level = (((Source[X] >> Shift) & 0xFF) * W32K_SUBPIXEL_LEVELS + 0x7F) / 0xFF;
+                ULONG Full = 0;
 
-                Level += (*Target >> Shift) & 0xFF;
-                Sum |= min(Level, W32K_SUBPIXEL_LEVELS) << Shift;
+                for (Shift = 0; Shift < 24; Shift += 8)
+                    Full |= min((Sum >> Shift) & 0xFF, W32K_SUBPIXEL_LEVELS) << Shift;
+                Sum = Full;
             }
-            *Target = W32kDrawFitLevels(Sum);
+            *Target = W32kDrawFittedLevels(Sum);
         }
     }
 }
 
+/* Blends Part, in the coordinates of the target; the levels are those of Box, which holds it */
 static
 VOID
 W32kDrawBlendSubpixelRows(
     _Inout_ SURFOBJ *Target,
+    _In_ const RECTL *Part,
+    _In_ const RECTL *Box,
     _In_ const ULONG *Levels,
     _In_ ULONG Fore,
     _In_reads_(256) const UCHAR *Linear,
     _In_reads_(256) const UCHAR *Curve)
 {
+    UCHAR Mixed[3][W32K_LEVEL_STEPS];
+    ULONG MixedBack = 0, Valid = 0, Channel;
     LONG X, Y;
 
     ASSERT(Target->iBitmapFormat == BMF_32BPP);
-    for (Y = 0; Y < Target->sizlBitmap.cy; Y++)
+    ASSERT(Part->left >= Box->left && Part->right <= Box->right);
+    ASSERT(Part->top >= Box->top && Part->bottom <= Box->bottom);
+    ASSERT(Part->left >= 0 && Part->right <= Target->sizlBitmap.cx);
+    ASSERT(Part->top >= 0 && Part->bottom <= Target->sizlBitmap.cy);
+    for (Y = Part->top; Y < Part->bottom; Y++)
     {
         PULONG Row = (PULONG)((PUCHAR)Target->pvScan0 + (LONG_PTR)Y * Target->lDelta);
+        const ULONG *Level = Levels + (SIZE_T)(Y - Box->top) * (SIZE_T)(Box->right - Box->left) + (Part->left - Box->left);
 
-        for (X = 0; X < Target->sizlBitmap.cx; X++, Levels++)
+        for (X = Part->left; X < Part->right; X++, Level++)
         {
-            ULONG Level = *Levels, Back = Row[X], Blend;
+            ULONG Back, Blend = 0;
 
-            if (Level == 0)
+            if (*Level == 0)
                 continue;
-            Blend = W32kDrawBlendChannel(Back & 0xFF, Fore & 0xFF, Level & 0xFF, Linear, Curve) |
-                    (W32kDrawBlendChannel((Back >> 8) & 0xFF, (Fore >> 8) & 0xFF, (Level >> 8) & 0xFF,
-                                          Linear, Curve) << 8) |
-                    (W32kDrawBlendChannel((Back >> 16) & 0xFF, (Fore >> 16) & 0xFF, (Level >> 16) & 0xFF,
-                                          Linear, Curve) << 16);
+            Back = Row[X];
+            /* Most text lies on one color: its mixtures are worked out once */
+            if (Back != MixedBack)
+            {
+                MixedBack = Back;
+                Valid = 0;
+            }
+            for (Channel = 0; Channel < 3; Channel++)
+            {
+                ULONG Shift = Channel * 8, Step = (*Level >> Shift) & 0xFF, Known = 1UL << (Channel * W32K_LEVEL_STEPS + Step);
+
+                if (!(Valid & Known))
+                {
+                    Mixed[Channel][Step] = (UCHAR)W32kDrawBlendChannel((Back >> Shift) & 0xFF, (Fore >> Shift) & 0xFF, Step,
+                                                                      Linear, Curve);
+                    Valid |= Known;
+                }
+                Blend |= (ULONG)Mixed[Channel][Step] << Shift;
+            }
             /* A pixel too thinly covered to change its color keeps its alpha */
             if (Blend != (Back & 0x00FFFFFF))
                 Row[X] = Blend;
         }
     }
+}
+
+C_ASSERT(3 * W32K_LEVEL_STEPS <= 32);
+
+/* Text on a bitmap the engine draws itself is blended in place, when its pixels are in the order of the blend */
+static
+BOOLEAN
+W32kDrawSubpixelInPlace(
+    _Inout_ PW32K_DRAW Draw,
+    _Inout_ PW32K_XLATE Xlate,
+    _In_ const RECTL *Box,
+    _In_ const ULONG *Levels,
+    _In_ COLORREF Color,
+    _In_reads_(256) const UCHAR *Linear,
+    _In_reads_(256) const UCHAR *Curve)
+{
+    SURFOBJ *Surface = Draw->Surface;
+    W32K_PALETTE Order;
+    ULONG State = 0;
+    RECTL Part;
+
+    if (Surface->iBitmapFormat != BMF_32BPP || Surface->pvScan0 == NULL || Draw->Palette == NULL ||
+        (W32K_SURFACE_OF(Surface)->Hooks & HOOK_BITBLT))
+    {
+        return FALSE;
+    }
+    RtlZeroMemory(&Order, sizeof(Order));
+    Order.Mode = PAL_BGR;
+    W32kEngInitXlate(Xlate, Draw->Palette, &Order);
+    if (!(Xlate->XlateObj.flXlate & XO_TRIVIAL))
+        return FALSE;
+    while (W32kEngClipNext(&Draw->Clip.ClipObj, Box, CD_RIGHTDOWN, &State, &Part))
+        W32kDrawBlendSubpixelRows(Surface, &Part, Box, Levels, W32kDrawColor(Draw, Color) & 0x00FFFFFF, Linear, Curve);
+    Surface->iUniq++;
+    W32kDrawAddBounds(Draw, Box);
+    return TRUE;
 }
 
 BOOLEAN
@@ -1157,6 +1257,12 @@ W32kDrawSubpixelText(
     }
     for (Index = 0; Index < Count; Index++)
         W32kDrawMergeSubpixelGlyph(Levels, &Box, &Glyphs[Index]);
+    if (W32kDrawSubpixelInPlace(Draw, &Xlates->Read, &Box, Levels, Color, Linear, Curve))
+    {
+        ExFreePoolWithTag(Levels, W32K_TAG_GDIFULL);
+        ExFreePoolWithTag(Xlates, W32K_TAG_GDIFULL);
+        return TRUE;
+    }
     /* The order of a 32 bpp bitmap: its pixels are copied as they are, their alpha included */
     PaletteHandle = EngCreatePalette(PAL_BGR, 0, NULL, 0, 0, 0);
     if (PaletteHandle != NULL)
@@ -1179,7 +1285,7 @@ W32kDrawSubpixelText(
         if (EngBitBlt(Temp, Draw->Surface, NULL, NULL, &Xlates->Read.XlateObj, &Local, &Corner, NULL, NULL, NULL, 0xCCCC))
         {
             Fore = W32kEngTranslate(&Xlates->Read.XlateObj, W32kDrawColor(Draw, Color)) & 0x00FFFFFF;
-            W32kDrawBlendSubpixelRows(Temp, Levels, Fore, Linear, Curve);
+            W32kDrawBlendSubpixelRows(Temp, &Local, &Local, Levels, Fore, Linear, Curve);
             Result = W32kDrawBlt(Draw, &Box, Temp, &Zero, &Xlates->Write.XlateObj, NULL, 0xCCCC);
         }
     }

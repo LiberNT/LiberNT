@@ -50,6 +50,11 @@ target_include_directories(win32kbase PRIVATE
 target_compile_definitions(win32kbase PRIVATE
     LIBERNT_WDDM_TARGET_LEVEL=${LIBERNT_WDDM_TARGET_LEVEL})
 
+# The loops over pixels need the vectorizer in every build type
+if(NOT MSVC)
+    set_source_files_properties(eng/engblt.c eng/engpal.c eng/engsurf.c PROPERTIES COMPILE_OPTIONS -O2)
+endif()
+
 set_module_type(win32kbase kernelmodedriver)
 target_link_libraries(win32kbase ${PSEH_LIB} libcntpr)
 add_importlibs(win32kbase win32k watchdog ntoskrnl hal)

@@ -148,6 +148,11 @@ add_library(win32kfull MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/win32kfull.def)
 
 target_compile_definitions(win32kfull PRIVATE _ENGINE_EXPORT_)
+# The loops over pixels need the vectorizer in every build type
+if(NOT MSVC)
+    set_source_files_properties(eng/engstretch.c eng/engtext.c gdi/draw.c PROPERTIES COMPILE_OPTIONS -O2)
+endif()
+
 set_module_type(win32kfull kernelmodedriver)
 target_link_libraries(win32kfull ${PSEH_LIB} libcntpr)
 add_importlibs(win32kfull win32kbase win32k hidparse ntoskrnl hal)

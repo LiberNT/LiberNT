@@ -193,6 +193,303 @@ W32kFillMonoRect(
     }
 }
 
+/* The first row is filled by doubling what it has, the others are copies of it */
+static
+VOID
+W32kFillRows(
+    _Out_ PUCHAR Line,
+    _In_ LONG Delta,
+    _In_ LONG Width,
+    _In_ LONG Height,
+    _In_ ULONG PixelBytes,
+    _In_ ULONG Color)
+{
+    SIZE_T Bytes = (SIZE_T)Width * PixelBytes, Done;
+    const UCHAR *First = Line;
+
+    ASSERT(Width > 0 && Height > 0);
+    ASSERT(PixelBytes >= 1 && PixelBytes <= 4);
+
+    if (PixelBytes == 1 || (PixelBytes == 2 && (Color & 0xFF) == ((Color >> 8) & 0xFF)) ||
+        (PixelBytes == 3 && (Color & 0xFFFFFF) == (Color & 0xFF) * 0x010101) ||
+        (PixelBytes == 4 && Color == (Color & 0xFF) * 0x01010101))
+    {
+        for (; Height > 0; Height--, Line += Delta)
+            RtlFillMemory(Line, Bytes, (UCHAR)Color);
+        return;
+    }
+    for (Done = 0; Done < PixelBytes; Done++)
+        Line[Done] = (UCHAR)(Color >> (Done * 8));
+    for (; Done < Bytes; Done += min(Done, Bytes - Done))
+        RtlCopyMemory(Line + Done, Line, min(Done, Bytes - Done));
+    while (--Height > 0)
+    {
+        Line += Delta;
+        RtlCopyMemory(Line, First, Bytes);
+    }
+}
+
+/* The colors W32kEngBrushColor has for a run: the row of the pattern is read once and repeated */
+W32K_PIXEL_LOOP
+static
+VOID
+W32kBrushRun(
+    _In_opt_ BRUSHOBJ *Brush,
+    _In_opt_ const POINTL *Origin,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _In_ LONG Count,
+    _Out_writes_(Count) PULONG Colors)
+{
+    PW32K_BRUSH Engine;
+    SURFOBJ *Pattern;
+    LONG Index, Width, First, Size;
+    ULONG Solid = 0;
+
+    Engine = Brush != NULL && Brush->iSolidColor == 0xFFFFFFFF ? W32K_BRUSH_OF(Brush) : NULL;
+    Pattern = Engine != NULL ? Engine->Pattern : NULL;
+    if (Pattern == NULL || Pattern->pvScan0 == NULL || Pattern->sizlBitmap.cx <= 0 || Pattern->sizlBitmap.cy <= 0)
+    {
+        if (Brush != NULL && Brush->iSolidColor != 0xFFFFFFFF)
+            Solid = Brush->iSolidColor;
+        for (Index = 0; Index < Count; Index++)
+            Colors[Index] = Solid;
+        return;
+    }
+    Width = Pattern->sizlBitmap.cx;
+    First = W32kWrap(X - (Origin != NULL ? Origin->x : 0), Width);
+    Y = W32kWrap(Y - (Origin != NULL ? Origin->y : 0), Pattern->sizlBitmap.cy);
+    Size = min(Count, Width);
+    Index = min(Size, Width - First);
+    W32kEngReadRun(Pattern, First, Y, Index, Colors);
+    if (Index < Size)
+        W32kEngReadRun(Pattern, 0, Y, Size - Index, Colors + Index);
+    if ((Engine->PatternXlate.XlateObj.flXlate & (XO_TABLE | XO_TO_MONO)) || Engine->PatternXlate.SourcePalette != NULL)
+        W32kEngTranslateRun(&Engine->PatternXlate.XlateObj, Colors, Size);
+    for (Index = Size; Index < Count; Index++)
+        Colors[Index] = Colors[Index - Size];
+}
+
+/* W32kApplyRop3 for a run. The operands an operation does not use are not read. */
+W32K_PIXEL_LOOP
+static
+VOID
+W32kApplyRop3Run(
+    _In_ UCHAR Rop3,
+    _In_reads_(Count) const ULONG *Pattern,
+    _In_reads_(Count) const ULONG *Source,
+    _In_reads_(Count) const ULONG *Destination,
+    _Out_writes_(Count) PULONG Result,
+    _In_ LONG Count)
+{
+    ULONG Index, InvertPattern, InvertSource, InvertDestination;
+    LONG Pixel;
+
+    switch (Rop3)
+    {
+        case 0xCC: /* SRCCOPY */
+            RtlCopyMemory(Result, Source, (SIZE_T)Count * sizeof(ULONG));
+            return;
+        case 0xF0: /* PATCOPY */
+            RtlCopyMemory(Result, Pattern, (SIZE_T)Count * sizeof(ULONG));
+            return;
+        case 0x88: /* SRCAND */
+            for (Pixel = 0; Pixel < Count; Pixel++)
+                Result[Pixel] = Source[Pixel] & Destination[Pixel];
+            return;
+        case 0xEE: /* SRCPAINT */
+            for (Pixel = 0; Pixel < Count; Pixel++)
+                Result[Pixel] = Source[Pixel] | Destination[Pixel];
+            return;
+        case 0x66: /* SRCINVERT */
+            for (Pixel = 0; Pixel < Count; Pixel++)
+                Result[Pixel] = Source[Pixel] ^ Destination[Pixel];
+            return;
+        case 0x5A: /* PATINVERT */
+            for (Pixel = 0; Pixel < Count; Pixel++)
+                Result[Pixel] = Pattern[Pixel] ^ Destination[Pixel];
+            return;
+        case 0x55: /* DSTINVERT */
+            for (Pixel = 0; Pixel < Count; Pixel++)
+                Result[Pixel] = ~Destination[Pixel];
+            return;
+    }
+    RtlZeroMemory(Result, (SIZE_T)Count * sizeof(ULONG));
+    for (Index = 0; Index < 8; Index++)
+    {
+        if (!(Rop3 & (1 << Index)))
+            continue;
+        InvertPattern = (Index & 4) ? 0 : MAXULONG;
+        InvertSource = (Index & 2) ? 0 : MAXULONG;
+        InvertDestination = (Index & 1) ? 0 : MAXULONG;
+        for (Pixel = 0; Pixel < Count; Pixel++)
+        {
+            Result[Pixel] |= (Pattern[Pixel] ^ InvertPattern) & (Source[Pixel] ^ InvertSource) &
+                             (Destination[Pixel] ^ InvertDestination);
+        }
+    }
+}
+
+/* The operations of one operand with a 32 bpp target, in place */
+W32K_PIXEL_LOOP
+static
+BOOLEAN
+W32kCombineRun(
+    _In_ UCHAR Rop3,
+    _Inout_updates_(Count) PULONG Target,
+    _In_reads_(Count) const ULONG *Operand,
+    _In_ LONG Count)
+{
+    LONG Index;
+
+    switch (Rop3)
+    {
+        case 0x88: /* SRCAND */
+            for (Index = 0; Index < Count; Index++)
+                Target[Index] &= Operand[Index];
+            return TRUE;
+        case 0xEE: /* SRCPAINT */
+            for (Index = 0; Index < Count; Index++)
+                Target[Index] |= Operand[Index];
+            return TRUE;
+        case 0x66: /* SRCINVERT */
+        case 0x5A: /* PATINVERT */
+            for (Index = 0; Index < Count; Index++)
+                Target[Index] ^= Operand[Index];
+            return TRUE;
+        case 0x55: /* DSTINVERT */
+            for (Index = 0; Index < Count; Index++)
+                Target[Index] = ~Target[Index];
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* A monochrome source in two colors on a 32 bpp target: every four of its pixels are one of sixteen groups */
+W32K_PIXEL_LOOP
+static
+VOID
+W32kExpandMonoRows(
+    _In_ SURFOBJ *Target,
+    _In_ SURFOBJ *Source,
+    _In_ const RECTL *Rect,
+    _In_ LONG SourceX,
+    _In_ LONG SourceY,
+    _In_reads_(2) const ULONG *Colors)
+{
+    ULONG Groups[16][4], Index, Bit;
+    LONG Width = Rect->right - Rect->left, X, Y;
+
+    ASSERT(Source->iBitmapFormat == BMF_1BPP && Target->iBitmapFormat == BMF_32BPP);
+    ASSERT(SourceX >= 0 && SourceX <= Source->sizlBitmap.cx - Width);
+
+    for (Index = 0; Index < 16; Index++)
+        for (Bit = 0; Bit < 4; Bit++)
+            Groups[Index][Bit] = Colors[(Index >> (3 - Bit)) & 1];
+    for (Y = Rect->top; Y < Rect->bottom; Y++)
+    {
+        PULONG Line = (PULONG)((PUCHAR)Target->pvScan0 + (LONG_PTR)Y * Target->lDelta) + Rect->left;
+        const UCHAR *Row = (const UCHAR *)Source->pvScan0 + (LONG_PTR)(SourceY + Y - Rect->top) * Source->lDelta;
+
+        for (X = 0; X < Width && ((SourceX + X) & 7) != 0; X++)
+            Line[X] = Colors[(Row[(SourceX + X) >> 3] >> (7 - ((SourceX + X) & 7))) & 1];
+        for (; X <= Width - 8; X += 8)
+        {
+            const ULONG *High = Groups[Row[(SourceX + X) >> 3] >> 4], *Low = Groups[Row[(SourceX + X) >> 3] & 0x0F];
+
+            for (Bit = 0; Bit < 4; Bit++)
+            {
+                Line[X + Bit] = High[Bit];
+                Line[X + 4 + Bit] = Low[Bit];
+            }
+        }
+        for (; X < Width; X++)
+            Line[X] = Colors[(Row[(SourceX + X) >> 3] >> (7 - ((SourceX + X) & 7))) & 1];
+    }
+}
+
+/* One run of a blit. All of it is read before any of it is written, so a source on the same row may overlap it. */
+W32K_PIXEL_LOOP
+static
+VOID
+W32kBltRun(
+    _In_ SURFOBJ *Target,
+    _In_opt_ SURFOBJ *Source,
+    _In_opt_ SURFOBJ *Mask,
+    _In_opt_ XLATEOBJ *Xlate,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _In_ LONG SourceX,
+    _In_ LONG SourceY,
+    _In_ LONG MaskX,
+    _In_ LONG MaskY,
+    _In_ LONG Count,
+    _In_opt_ BRUSHOBJ *Brush,
+    _In_opt_ const POINTL *BrushOrigin,
+    _In_ UCHAR Foreground,
+    _In_ UCHAR Background)
+{
+    ULONG Patterns[W32K_ENG_RUN], Sources[W32K_ENG_RUN], Destinations[W32K_ENG_RUN], Results[W32K_ENG_RUN];
+    LONG Index;
+
+    ASSERT(Count > 0 && Count <= W32K_ENG_RUN);
+
+    if (Mask == NULL && Foreground == W32K_ROP3_SRCCOPY && Source != NULL)
+    {
+        W32kEngReadRun(Source, SourceX, SourceY, Count, Sources);
+        W32kEngTranslateRun(Xlate, Sources, Count);
+        W32kEngWriteRun(Target, X, Y, Count, Sources);
+        return;
+    }
+    if (Mask == NULL && Foreground == W32K_ROP3_PATCOPY)
+    {
+        W32kBrushRun(Brush, BrushOrigin, X, Y, Count, Patterns);
+        W32kEngWriteRun(Target, X, Y, Count, Patterns);
+        return;
+    }
+    if (Mask == NULL && Target->iBitmapFormat == BMF_32BPP && (Source != NULL || !W32kRopUsesSource(Foreground)))
+    {
+        PULONG Line = (PULONG)((PUCHAR)Target->pvScan0 + (LONG_PTR)Y * Target->lDelta) + X;
+
+        if (Foreground == 0x5A)
+        {
+            W32kBrushRun(Brush, BrushOrigin, X, Y, Count, Sources);
+        }
+        else if (Foreground == 0x88 || Foreground == 0xEE || Foreground == 0x66)
+        {
+            W32kEngReadRun(Source, SourceX, SourceY, Count, Sources);
+            W32kEngTranslateRun(Xlate, Sources, Count);
+        }
+        if (W32kCombineRun(Foreground, Line, Sources, Count))
+            return;
+    }
+    if (W32kRopUsesPattern(Foreground) || (Mask != NULL && W32kRopUsesPattern(Background)))
+        W32kBrushRun(Brush, BrushOrigin, X, Y, Count, Patterns);
+    else
+        RtlZeroMemory(Patterns, (SIZE_T)Count * sizeof(ULONG));
+    if (Source != NULL && (W32kRopUsesSource(Foreground) || (Mask != NULL && W32kRopUsesSource(Background))))
+    {
+        W32kEngReadRun(Source, SourceX, SourceY, Count, Sources);
+        W32kEngTranslateRun(Xlate, Sources, Count);
+    }
+    else
+    {
+        RtlZeroMemory(Sources, (SIZE_T)Count * sizeof(ULONG));
+    }
+    W32kEngReadRun(Target, X, Y, Count, Destinations);
+    W32kApplyRop3Run(Foreground, Patterns, Sources, Destinations, Results, Count);
+    if (Mask != NULL)
+    {
+        ULONG Second[W32K_ENG_RUN];
+
+        W32kApplyRop3Run(Background, Patterns, Sources, Destinations, Second, Count);
+        W32kEngReadRun(Mask, MaskX, MaskY, Count, Patterns);
+        for (Index = 0; Index < Count; Index++)
+            Results[Index] = Patterns[Index] != 0 ? Results[Index] : Second[Index];
+    }
+    W32kEngWriteRun(Target, X, Y, Count, Results);
+}
+
 static
 VOID
 W32kBltRect(
@@ -217,7 +514,7 @@ W32kBltRect(
     ULONG Bits = W32kEngBitsPerPixel(Target->iBitmapFormat);
     LONG Width = Rect->right - Rect->left;
     LONG Height = Rect->bottom - Rect->top;
-    LONG Row, Column, X, Y;
+    LONG Row, Column, Count, X, Y;
     BOOLEAN TrivialXlate = Xlate == NULL || (Xlate->flXlate & XO_TRIVIAL);
 
     ASSERT(Width > 0 && Height > 0);
@@ -241,20 +538,21 @@ W32kBltRect(
             return;
         }
 
-        if (Bits == 32 && (Foreground == W32K_ROP3_BLACKNESS || Foreground == W32K_ROP3_WHITENESS ||
-                           (Foreground == W32K_ROP3_PATCOPY && Brush != NULL && Brush->iSolidColor != 0xFFFFFFFF)))
+        if (Foreground == W32K_ROP3_SRCCOPY && Source != NULL && Xlate != NULL && (Xlate->flXlate & XO_TABLE) &&
+            Xlate->cEntries == 2 && Source->iBitmapFormat == BMF_1BPP && Target->iBitmapFormat == BMF_32BPP)
+        {
+            W32kExpandMonoRows(Target, Source, Rect, SourceX, SourceY, Xlate->pulXlate);
+            return;
+        }
+
+        if (Foreground == W32K_ROP3_BLACKNESS || Foreground == W32K_ROP3_WHITENESS ||
+            (Foreground == W32K_ROP3_PATCOPY && Brush != NULL && Brush->iSolidColor != 0xFFFFFFFF))
         {
             ULONG Color = Foreground == W32K_ROP3_BLACKNESS ? 0 :
                           Foreground == W32K_ROP3_WHITENESS ? MAXULONG : Brush->iSolidColor;
 
-            for (Row = 0; Row < Height; Row++)
-            {
-                PULONG Line = (PULONG)((PUCHAR)Target->pvScan0 + (LONG_PTR)(Rect->top + Row) * Target->lDelta) +
-                              Rect->left;
-
-                for (Column = 0; Column < Width; Column++)
-                    Line[Column] = Color;
-            }
+            W32kFillRows((PUCHAR)Target->pvScan0 + (LONG_PTR)Rect->top * Target->lDelta + (SIZE_T)Rect->left * (Bits / 8),
+                         Target->lDelta, Width, Height, Bits / 8, Color);
             return;
         }
     }
@@ -265,6 +563,41 @@ W32kBltRect(
     {
         W32kFillMonoRect(Target, Rect, Foreground == W32K_ROP3_WHITENESS ||
                                            (Foreground == W32K_ROP3_PATCOPY && (Brush->iSolidColor & 1)));
+        return;
+    }
+
+    if (Foreground == Background)
+        Mask = NULL;
+    if (Brush == NULL || Brush->iSolidColor != 0xFFFFFFFF || W32K_BRUSH_OF(Brush)->PatternMask == NULL ||
+        (!W32kRopUsesPattern(Foreground) && !W32kRopUsesPattern(Background)))
+    {
+        LONG Repeat = MAXLONG;
+
+        /* A pattern that covers the target comes back after its own height */
+        if (Mask == NULL && Foreground == W32K_ROP3_PATCOPY && Bits >= 8 && !BottomUp && Brush != NULL &&
+            W32K_BRUSH_OF(Brush)->Pattern != NULL && W32K_BRUSH_OF(Brush)->Pattern->sizlBitmap.cy > 0)
+        {
+            Repeat = W32K_BRUSH_OF(Brush)->Pattern->sizlBitmap.cy;
+        }
+        for (Row = 0; Row < Height; Row++)
+        {
+            Y = BottomUp ? Height - 1 - Row : Row;
+            if (Row >= Repeat)
+            {
+                PUCHAR Line = (PUCHAR)Target->pvScan0 + (LONG_PTR)(Rect->top + Row) * Target->lDelta +
+                              (SIZE_T)Rect->left * (Bits / 8);
+
+                RtlCopyMemory(Line, Line - (LONG_PTR)Repeat * Target->lDelta, (SIZE_T)Width * (Bits / 8));
+                continue;
+            }
+            for (Column = 0; Column < Width; Column += Count)
+            {
+                Count = min(Width - Column, W32K_ENG_RUN);
+                X = RightToLeft ? Width - Column - Count : Column;
+                W32kBltRun(Target, Source, Mask, Xlate, Rect->left + X, Rect->top + Y, SourceX + X, SourceY + Y,
+                           MaskX + X, MaskY + Y, Count, Brush, BrushOrigin, Foreground, Background);
+            }
+        }
         return;
     }
 

@@ -366,6 +366,147 @@ W32kEngTranslate(
                                               W32kPaletteToRgb(Xlate->SourcePalette, Color)));
 }
 
+static
+VOID
+W32kInitChannelPath(
+    _Out_ PW32K_CHANNEL_PATH Path,
+    _In_ FLONG Source,
+    _In_ FLONG Destination)
+{
+    ULONG From = W32kMaskWidth(Source), To = W32kMaskWidth(Destination);
+
+    Path->Mask = Source;
+    Path->Down = W32kMaskShift(Source);
+    Path->WidenUp = From >= 8 ? 0 : 8 - From;
+    Path->WidenDown = From >= 8 ? From - 8 : 0;
+    Path->Repeat = From >= 8 ? 31 : From;
+    Path->PackUp = To >= 8 ? To - 8 : 0;
+    Path->PackDown = To >= 8 ? 0 : 8 - To;
+    Path->Up = W32kMaskShift(Destination);
+    /* A channel that gets no wider keeps its upper bits: one mask and one shift */
+    Path->Kept = To <= From && To <= 8 && Path->Down + From >= Path->Up + To && Path->Down + From - Path->Up - To < 32 &&
+                 (Source >> Path->Down) == (FLONG)((1ULL << From) - 1);
+    Path->KeptDown = Path->Kept ? Path->Down + From - Path->Up - To : 0;
+    Path->KeptMask = Path->Kept && To != 0 ? Source & ~((1UL << (Path->Down + From - To)) - 1) : 0;
+}
+
+W32K_PIXEL_STEP
+FORCEINLINE
+ULONG
+W32kMoveChannel(
+    _In_ const W32K_CHANNEL_PATH *Path,
+    _In_ ULONG Color)
+{
+    ULONG Value = (((Color & Path->Mask) >> Path->Down) << Path->WidenUp) >> Path->WidenDown;
+
+    Value = (Value | (Value >> Path->Repeat)) & 0xFF;
+    return ((Value << Path->PackUp) >> Path->PackDown) << Path->Up;
+}
+
+/* The nearest entry of a palette takes a search: the colors of a run seldom differ much */
+#define W32K_NEAREST_CACHE 32
+
+static
+VOID
+W32kTranslateRunToEntries(
+    _In_ XLATEOBJ *Xlate,
+    _Inout_updates_(Count) PULONG Colors,
+    _In_ LONG Count)
+{
+    ULONG Keys[W32K_NEAREST_CACHE], Values[W32K_NEAREST_CACHE], Slot, Used = 0;
+    LONG Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        Slot = (Colors[Index] ^ (Colors[Index] >> 5) ^ (Colors[Index] >> 11) ^ (Colors[Index] >> 19)) %
+               W32K_NEAREST_CACHE;
+        if (!(Used & (1UL << Slot)) || Keys[Slot] != Colors[Index])
+        {
+            Used |= 1UL << Slot;
+            Keys[Slot] = Colors[Index];
+            Values[Slot] = W32kEngTranslate(Xlate, Colors[Index]);
+        }
+        Colors[Index] = Values[Slot];
+    }
+}
+
+W32K_PIXEL_LOOP
+VOID
+NTAPI
+W32kEngTranslateRun(
+    _In_opt_ XLATEOBJ *XlateObj,
+    _Inout_updates_(Count) PULONG Colors,
+    _In_ LONG Count)
+{
+    FLONG SourceMasks[3], DestinationMasks[3];
+    W32K_CHANNEL_PATH Red, Green, Blue;
+    const ULONG *Table;
+    PW32K_XLATE Xlate;
+    LONG Index;
+
+    ASSERT(Count > 0);
+    ASSERT(Count <= W32K_ENG_RUN);
+    if (XlateObj == NULL || (XlateObj->flXlate & XO_TRIVIAL))
+        return;
+    Table = XlateObj->pulXlate;
+    if (XlateObj->flXlate & XO_TO_MONO)
+    {
+        ULONG One = Table[0];
+
+        for (Index = 0; Index < Count; Index++)
+            Colors[Index] = Colors[Index] == One;
+        return;
+    }
+    if (XlateObj->flXlate & XO_TABLE)
+    {
+        if (XlateObj->cEntries == 2)
+        {
+            ULONG Zero = Table[0], Change = Table[0] ^ Table[1];
+
+            for (Index = 0; Index < Count; Index++)
+                Colors[Index] = Colors[Index] < 2 ? Zero ^ (Change & (0 - Colors[Index])) : 0;
+            return;
+        }
+        for (Index = 0; Index < Count; Index++)
+            Colors[Index] = Colors[Index] < XlateObj->cEntries ? Table[Colors[Index]] : 0;
+        return;
+    }
+    Xlate = CONTAINING_RECORD(XlateObj, W32K_XLATE, XlateObj);
+    ASSERT(Xlate->SourcePalette != NULL);
+    ASSERT(Xlate->DestinationPalette != NULL);
+    if (Xlate->SourcePalette->Mode == PAL_INDEXED || Xlate->DestinationPalette->Mode == PAL_INDEXED)
+    {
+        W32kTranslateRunToEntries(XlateObj, Colors, Count);
+        return;
+    }
+    if (!Xlate->PathsKnown)
+    {
+        W32kPaletteMasks(Xlate->SourcePalette, SourceMasks);
+        W32kPaletteMasks(Xlate->DestinationPalette, DestinationMasks);
+        for (Index = 0; Index < 3; Index++)
+            W32kInitChannelPath(&Xlate->Paths[Index], SourceMasks[Index], DestinationMasks[Index]);
+        Xlate->PathsKnown = TRUE;
+    }
+    Red = Xlate->Paths[0];
+    Green = Xlate->Paths[1];
+    Blue = Xlate->Paths[2];
+    if (Red.Kept && Green.Kept && Blue.Kept)
+    {
+        for (Index = 0; Index < Count; Index++)
+        {
+            Colors[Index] = ((Colors[Index] & Red.KeptMask) >> Red.KeptDown) |
+                            ((Colors[Index] & Green.KeptMask) >> Green.KeptDown) |
+                            ((Colors[Index] & Blue.KeptMask) >> Blue.KeptDown);
+        }
+        return;
+    }
+    for (Index = 0; Index < Count; Index++)
+    {
+        Colors[Index] = W32kMoveChannel(&Red, Colors[Index]) | W32kMoveChannel(&Green, Colors[Index]) |
+                        W32kMoveChannel(&Blue, Colors[Index]);
+    }
+}
+
 ENGAPI
 ULONG
 APIENTRY
