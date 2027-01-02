@@ -21,6 +21,9 @@
 #define TEST_LANGUAGE MAKELANGID(LANG_DANISH, SUBLANG_DANISH_DENMARK)
 #define TEST_LAYOUT   L"0406:00000406"
 
+/* EnumEnabledLayoutOrTip of LiberNT never returns more */
+#define PROFILE_LIMIT 64
+
 typedef struct
 {
     DWORD dwProfileType;
@@ -36,8 +39,11 @@ typedef struct
 typedef BOOL (WINAPI *PFN_INSTALLLAYOUTORTIP)(PCWSTR, DWORD);
 typedef UINT (WINAPI *PFN_ENUMENABLEDLAYOUTORTIP)(PCWSTR, PCWSTR, PCWSTR, LAYOUTORTIPPROFILE *, UINT);
 
+typedef UINT (WINAPI *PFN_GETKEYBOARDLAYOUTLIST)(int, HKL *);
+
 static PFN_INSTALLLAYOUTORTIP pInstallLayoutOrTip;
 static PFN_ENUMENABLEDLAYOUTORTIP pEnumEnabledLayoutOrTip;
+static PFN_GETKEYBOARDLAYOUTLIST pGetKeyboardLayoutList = GetKeyboardLayoutList;
 
 static HWND MenuWindow;
 static HKL NewLayout;
@@ -57,29 +63,40 @@ WindowProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 }
 
 static BOOL
-IsLoaded(LANGID Language)
+CountLoaded(LANGID Language, UINT *InLanguage)
 {
     HKL Layouts[64];
-    int i, Count = GetKeyboardLayoutList(ARRAYSIZE(Layouts), Layouts);
-
-    for (i = 0; i < Count; ++i)
-    {
-        if (LOWORD(Layouts[i]) == Language)
-            return TRUE;
-    }
-    return FALSE;
-}
-
-static UINT
-CountProfiles(LANGID Language, UINT *InLanguage)
-{
-    static LAYOUTORTIPPROFILE Profiles[128];
-    UINT i, Count = pEnumEnabledLayoutOrTip(NULL, NULL, NULL, Profiles, ARRAYSIZE(Profiles));
+    UINT i, Count = pGetKeyboardLayoutList(ARRAYSIZE(Layouts), Layouts);
 
     *InLanguage = 0;
     for (i = 0; i < Count; ++i)
-        *InLanguage += Profiles[i].langid == Language;
-    return Count < ARRAYSIZE(Profiles) ? Count : 0;
+        *InLanguage += LOWORD(Layouts[i]) == Language;
+    return Count > 0 && Count < ARRAYSIZE(Layouts);
+}
+
+static BOOL
+CountProfiles(LANGID Language, UINT *Profiles, UINT *InLanguage)
+{
+    static LAYOUTORTIPPROFILE Buffer[PROFILE_LIMIT + 1];
+    UINT i;
+
+    *Profiles = pEnumEnabledLayoutOrTip(NULL, NULL, NULL, Buffer, ARRAYSIZE(Buffer));
+    *InLanguage = 0;
+    for (i = 0; i < *Profiles; ++i)
+        *InLanguage += Buffer[i].langid == Language;
+    return *Profiles > 0 && *Profiles < PROFILE_LIMIT;
+}
+
+static PCSTR
+CheckStart(UINT *Profiles)
+{
+    UINT Enabled, Loaded;
+
+    if (!CountProfiles(TEST_LANGUAGE, Profiles, &Enabled))
+        return "The enabled languages are not known";
+    if (!CountLoaded(TEST_LANGUAGE, &Loaded))
+        return "The loaded layouts are not known";
+    return Enabled || Loaded ? "The language is enabled or loaded already" : NULL;
 }
 
 static BOOL
@@ -123,6 +140,7 @@ TestMenu(HWND Indicator, HWND Window)
 {
     DWORD_PTR Result;
     DWORD Process = 0;
+    UINT Loaded;
     HWINEVENTHOOK Hook;
 
     GetWindowThreadProcessId(Indicator, &Process);
@@ -142,7 +160,7 @@ TestMenu(HWND Indicator, HWND Window)
         ok(WaitUntilSet(&NewLayout), "The window did not get another layout\n");
         ok(LOWORD(NewLayout) == TEST_LANGUAGE, "The window got %p\n", NewLayout);
         ok(LOWORD(GetKeyboardLayout(0)) == TEST_LANGUAGE, "The thread has %p\n", GetKeyboardLayout(0));
-        ok(IsLoaded(TEST_LANGUAGE), "The layout is not loaded\n");
+        ok(CountLoaded(TEST_LANGUAGE, &Loaded) && Loaded, "The layout is not loaded\n");
     }
     UnhookWinEvent(Hook);
 }
@@ -152,50 +170,40 @@ TestWithProfile(HWND Indicator, HWND Window, HKL Default, UINT Profiles)
 {
     HKL Previous = GetKeyboardLayout(0), Current = NULL;
     BOOL Installed;
-    UINT InLanguage;
+    UINT Enabled, Loaded, Now;
 
     Installed = pInstallLayoutOrTip(TEST_LAYOUT, ILOT_NOAPPLYTOCURRENTSESSION);
     ok(Installed, "InstallLayoutOrTip failed: %lu\n", GetLastError());
     if (!Installed)
         return;
 
-    ok(!IsLoaded(TEST_LANGUAGE), "InstallLayoutOrTip loaded the layout\n");
+    ok(CountLoaded(TEST_LANGUAGE, &Loaded) && !Loaded, "InstallLayoutOrTip loaded the layout\n");
     TestMenu(Indicator, Window);
 
     ActivateKeyboardLayout(Previous, 0);
     SystemParametersInfoW(SPI_SETDEFAULTINPUTLANG, 0, &Default, 0);
     ok(pInstallLayoutOrTip(TEST_LAYOUT, ILOT_UNINSTALL), "Removing the layout failed: %lu\n", GetLastError());
 
-    ok(CountProfiles(TEST_LANGUAGE, &InLanguage) == Profiles && !InLanguage, "The profiles are not the same\n");
-    ok(!IsLoaded(TEST_LANGUAGE), "The layout is still loaded\n");
+    ok(CountProfiles(TEST_LANGUAGE, &Now, &Enabled) && Now == Profiles && !Enabled, "The profiles are not the same\n");
+    ok(CountLoaded(TEST_LANGUAGE, &Loaded) && !Loaded, "The layout is still loaded\n");
     ok(GetKeyboardLayout(0) == Previous, "The thread has %p, not %p\n", GetKeyboardLayout(0), Previous);
     SystemParametersInfoW(SPI_GETDEFAULTINPUTLANG, 0, &Current, 0);
     ok(Current == Default, "The default is %p, not %p\n", Current, Default);
 }
 
-static VOID
+static PCSTR
 TestIndicator(HWND Indicator)
 {
     HKL Default = NULL;
     HWND Window;
     WNDCLASSW Class = {0};
-    UINT InLanguage, Profiles = CountProfiles(TEST_LANGUAGE, &InLanguage);
+    UINT Profiles;
+    PCSTR Reason = CheckStart(&Profiles);
 
-    if (!Profiles)
-    {
-        skip("The enabled languages are not known\n");
-        return;
-    }
-    if (InLanguage || IsLoaded(TEST_LANGUAGE))
-    {
-        skip("The language is enabled or loaded already\n");
-        return;
-    }
+    if (Reason)
+        return Reason;
     if (!SystemParametersInfoW(SPI_GETDEFAULTINPUTLANG, 0, &Default, 0) || !Default)
-    {
-        skip("The default layout is not known: %lu\n", GetLastError());
-        return;
-    }
+        return "The default layout is not known";
 
     Class.lpfnWndProc = WindowProc;
     Class.hInstance = GetModuleHandleW(NULL);
@@ -211,12 +219,80 @@ TestIndicator(HWND Indicator)
         DestroyWindow(Window);
     }
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
+    return NULL;
+}
+
+static UINT FakeProfiles, FakeLoaded, InstallCalls;
+
+static BOOL WINAPI
+FakeInstall(PCWSTR Profile, DWORD Flags)
+{
+    ++InstallCalls;
+    return FALSE;
+}
+
+static UINT WINAPI
+FakeEnum(PCWSTR User, PCWSTR System, PCWSTR Software, LAYOUTORTIPPROFILE *Buffer, UINT Size)
+{
+    UINT i, Count = min(FakeProfiles, Size);
+
+    ZeroMemory(Buffer, Size * sizeof(*Buffer));
+    for (i = 0; i < Count; ++i)
+        Buffer[i].langid = MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
+    return Count;
+}
+
+static UINT WINAPI
+FakeLayoutList(int Size, HKL *Buffer)
+{
+    UINT i, Count = min(FakeLoaded, (UINT)Size);
+
+    for (i = 0; i < Count; ++i)
+        Buffer[i] = (HKL)0x04090409;
+    return Count;
+}
+
+static VOID
+TestUnknownStart(VOID)
+{
+    static const struct
+    {
+        UINT Profiles, Loaded;
+        BOOL Known;
+    } Cases[] =
+    {
+        { 1, 1, TRUE }, { PROFILE_LIMIT - 1, 1, TRUE }, { PROFILE_LIMIT, 1, FALSE }, { 0, 1, FALSE },
+        { 1, 63, TRUE }, { 1, 64, FALSE }, { 1, 0, FALSE },
+    };
+    PFN_INSTALLLAYOUTORTIP Install = pInstallLayoutOrTip;
+    PFN_ENUMENABLEDLAYOUTORTIP Enum = pEnumEnabledLayoutOrTip;
+    UINT i, Profiles;
+
+    pInstallLayoutOrTip = FakeInstall;
+    pEnumEnabledLayoutOrTip = FakeEnum;
+    pGetKeyboardLayoutList = FakeLayoutList;
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        FakeProfiles = Cases[i].Profiles;
+        FakeLoaded = Cases[i].Loaded;
+        InstallCalls = 0;
+        ok((CheckStart(&Profiles) == NULL) == Cases[i].Known, "%u profiles, %u layouts: known %d\n", FakeProfiles, FakeLoaded,
+           !Cases[i].Known);
+        if (Cases[i].Known)
+            continue;
+        ok(TestIndicator(NULL) != NULL, "%u profiles, %u layouts: the test ran\n", FakeProfiles, FakeLoaded);
+        ok(!InstallCalls, "%u profiles, %u layouts: %u installs\n", FakeProfiles, FakeLoaded, InstallCalls);
+    }
+    pInstallLayoutOrTip = Install;
+    pEnumEnabledLayoutOrTip = Enum;
+    pGetKeyboardLayoutList = GetKeyboardLayoutList;
 }
 
 START_TEST(InputMenu)
 {
     HWND Indicator = FindWindowW(L"Indicator", NULL);
     HMODULE Input = LoadLibraryW(L"input.dll");
+    PCSTR Reason = "There is no input indicator";
 
     if (Input)
     {
@@ -224,9 +300,12 @@ START_TEST(InputMenu)
         pEnumEnabledLayoutOrTip = (PFN_ENUMENABLEDLAYOUTORTIP)GetProcAddress(Input, "EnumEnabledLayoutOrTip");
     }
     if (Indicator && pInstallLayoutOrTip && pEnumEnabledLayoutOrTip)
-        TestIndicator(Indicator);
-    else
-        skip("There is no input indicator\n");
+    {
+        TestUnknownStart();
+        Reason = TestIndicator(Indicator);
+    }
+    if (Reason)
+        skip("%s\n", Reason);
 
     if (Input)
         FreeLibrary(Input);
