@@ -34,6 +34,52 @@ MatchesLongSerialLine(PCSTR Line, DWORD Serial)
     return !strncmp(Line + 9, Expected, strlen(Expected));
 }
 
+static BOOL
+TreeCleanupPathFits(size_t FolderLength)
+{
+    static const WCHAR CleanupSuffix[] = L"\\space child\\child\\*";
+
+    return FolderLength + ARRAYSIZE(CleanupSuffix) <= MAX_PATH;
+}
+
+static BOOL
+GetTestFolderLength(PCWSTR Prefix, size_t *Result)
+{
+    WCHAR Temp[MAX_PATH], Long[MAX_PATH], Process[16];
+    DWORD Length;
+    int Written;
+
+    Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!Length || Length >= ARRAYSIZE(Temp))
+        return FALSE;
+    Length = GetLongPathNameW(Temp, Long, ARRAYSIZE(Long));
+    if (!Length || Length >= ARRAYSIZE(Long))
+        return FALSE;
+    Written = _snwprintf(Process, ARRAYSIZE(Process), L"%lu", GetCurrentProcessId());
+    if (Written < 0 || Written >= ARRAYSIZE(Process))
+        return FALSE;
+    *Result = wcslen(Long) + wcslen(Prefix) + wcslen(Process);
+    return TRUE;
+}
+
+static BOOL
+CreateTreeTestFolder(PWSTR Folder)
+{
+    PCWSTR Prefix = L"cmdutils";
+    size_t Length;
+
+    if (GetTestFolderLength(Prefix, &Length) && !TreeCleanupPathFits(Length))
+        Prefix = L"t";
+    if (!CreateTestFolderWithPrefix(Folder, Prefix))
+        return FALSE;
+    if (TreeCleanupPathFits(wcslen(Folder)))
+        return TRUE;
+
+    skip("The shortest owned temporary root leaves no room for the tree cleanup path\n");
+    DeleteTestFolder(Folder);
+    return FALSE;
+}
+
 static VOID
 CheckCdfsRoot(VOID)
 {
@@ -86,7 +132,9 @@ CheckOrdinaryVolume(VOID)
     DWORD Serial, Result;
     int LabelLength, Written;
 
-    if (!CreateTestFolder(Folder))
+    ok(TreeCleanupPathFits(239), "A 239-character parent must fit the cleanup path\n");
+    ok(!TreeCleanupPathFits(240), "A 240-character parent must not fit the cleanup path\n");
+    if (!CreateTreeTestFolder(Folder))
         return;
     CreateTestFile(Folder, L"space child", NULL);
     CreateTestFile(Folder, L"space child\\child", NULL);

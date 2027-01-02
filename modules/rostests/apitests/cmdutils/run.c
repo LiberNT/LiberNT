@@ -214,7 +214,7 @@ CheckTool(PCWSTR Tool, const TOOL_TEST *Tests, ULONG Count)
 }
 
 BOOL
-CreateTestFolder(PWSTR Folder)
+CreateTestFolderWithPrefix(PWSTR Folder, PCWSTR Prefix)
 {
     WCHAR Temp[MAX_PATH], Long[MAX_PATH];
     DWORD Length;
@@ -233,7 +233,7 @@ CreateTestFolder(PWSTR Folder)
         ok(0, "Invalid expanded path length %lu\n", Length);
         return FALSE;
     }
-    Written = _snwprintf(Folder, MAX_PATH, L"%lscmdutils%lu", Long, GetCurrentProcessId());
+    Written = _snwprintf(Folder, MAX_PATH, L"%ls%ls%lu", Long, Prefix, GetCurrentProcessId());
     if (Written < 0 || Written >= MAX_PATH)
     {
         ok(0, "Test folder path is too long\n");
@@ -244,6 +244,12 @@ CreateTestFolder(PWSTR Folder)
     Created = CreateDirectoryW(Folder, NULL);
     ok(Created, "cannot create '%ls': %lu\n", Folder, GetLastError());
     return Created;
+}
+
+BOOL
+CreateTestFolder(PWSTR Folder)
+{
+    return CreateTestFolderWithPrefix(Folder, L"cmdutils");
 }
 
 VOID

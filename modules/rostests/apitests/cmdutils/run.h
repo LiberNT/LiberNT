@@ -60,6 +60,7 @@ VOID CheckTool(PCWSTR Tool, const TOOL_TEST *Tests, ULONG Count);
 BOOL RunToolClosedOutput(PCWSTR Tool, PCWSTR Arguments, PDWORD Result);
 VOID CheckClosedOutput(PCWSTR Tool, const CLOSED_OUTPUT_TEST *Tests, ULONG Count);
 VOID CheckRedirectedInput(PCWSTR Tool, const REDIRECT_TEST *Tests, ULONG Count);
+BOOL CreateTestFolderWithPrefix(PWSTR Folder, PCWSTR Prefix);
 BOOL CreateTestFolder(PWSTR Folder);
 VOID CreateTestFile(PCWSTR Folder, PCWSTR Name, PCSTR Text);
 VOID DeleteTestFolder(PCWSTR Folder);
