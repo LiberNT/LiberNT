@@ -1899,6 +1899,8 @@ HalpArm64DeferInterrupt(
     {
         if (HalpArm64DeferredIntId[Cpu][Slot] == (IntId + 1))
         {
+            if (HalpGicIsVirtualTimer(IntId))
+                HalpGicDisableInterrupt(IntId);
             HalpArm64UnlockInterruptState(Daif);
             return EdgeTriggered;
         }

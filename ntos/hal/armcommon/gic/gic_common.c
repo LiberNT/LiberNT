@@ -683,6 +683,34 @@ HalpGicEndInterrupt(
  * ============================================================================
  */
 
+#define HALP_VIRTUAL_TIMER_INTID 27
+#define HALP_CNTV_CTL_IMASK      0x2ULL
+
+BOOLEAN
+HalpGicIsVirtualTimer(
+    _In_ ULONG IntId)
+{
+    return IntId == HALP_VIRTUAL_TIMER_INTID && HalpArchHasGenericTimer();
+}
+
+/* Apple's hypervisor keeps signalling the virtual timer while its enable bit is clear; only the timer's own mask stops it. */
+static
+VOID
+HalpGicMaskVirtualTimer(
+    _In_ ULONG IntId,
+    _In_ BOOLEAN Mask)
+{
+    ULONGLONG Control;
+
+    if (!HalpGicIsVirtualTimer(IntId))
+        return;
+
+    Control = ARM64_READ_SYSREG(CNTV_CTL_EL0);
+    Control = Mask ? (Control | HALP_CNTV_CTL_IMASK) : (Control & ~HALP_CNTV_CTL_IMASK);
+    ARM64_WRITE_SYSREG(CNTV_CTL_EL0, Control);
+    ARM64_ISB();
+}
+
 /*
  * HalpGicEnableInterrupt - Enable an interrupt in the GIC
  *
@@ -751,6 +779,7 @@ HalpGicEnableInterrupt(
     }
 
     ARM64_DSB(SY);
+    HalpGicMaskVirtualTimer(IntId, FALSE);
 }
 
 /*
@@ -817,6 +846,7 @@ HalpGicDisableInterrupt(
     }
 
     ARM64_DSB(SY);
+    HalpGicMaskVirtualTimer(IntId, TRUE);
 }
 
 /*
