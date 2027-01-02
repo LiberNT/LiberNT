@@ -363,6 +363,7 @@ static DWORD APIENTRY GetTurnedModes(HANDLE Driver, DWORD Size, DEVMODEW *Modes)
 
 static BOOLEAN AskMode(ULONG Turn, ULONG Width, ULONG Height, DWORD Fields, ULONG AskedTurn, PDEVMODEW Full)
 {
+    BOOLEAN Result;
     W32K_DISPLAY_SNAPSHOT Snapshot;
     DEVMODEW Asked;
 
@@ -379,7 +380,10 @@ static BOOLEAN AskMode(ULONG Turn, ULONG Width, ULONG Height, DWORD Fields, ULON
     Asked.dmPelsHeight = Height;
     Asked.dmDisplayFrequency = 60;
     Asked.dmDisplayOrientation = AskedTurn;
-    return W32kFullDisplayMode(&Snapshot, &Asked, Full);
+    W32kLockTopology();
+    Result = W32kFullDisplayMode(&Snapshot, &Asked, Full);
+    W32kUnlockTopology();
+    return Result;
 }
 
 /* A size without an orientation stays in the current one when it has the size, and takes another one otherwise */
@@ -417,6 +421,236 @@ static VOID TestTurnedMode(VOID)
         W32kLeaveUser();
     }
     HOST_CHECK(Listed != 0);
+}
+
+static ULONG StoredWidth, StoredHeight;
+static BOOLEAN SizeStored;
+static ULONG StoredAttach, StoredFrequency;
+static ULONG AttachReads, AttachReadLimit, OtherAttach;
+static BOOLEAN AttachStored, AttachChanges, OtherDisplay;
+
+NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
+{
+    (VOID)Access;
+    (VOID)Attributes;
+    *Key = (HANDLE)(ULONG_PTR)0x44;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwClose(HANDLE Key)
+{
+    HOST_CHECK(Key == (HANDLE)(ULONG_PTR)0x44);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwQueryValueKey(HANDLE Key, PUNICODE_STRING Name, KEY_VALUE_INFORMATION_CLASS Class, PVOID Buffer, ULONG Length,
+                               PULONG Returned)
+{
+    static const WCHAR Service[] = L"\\Registry\\Machine\\System\\Video1";
+    PKEY_VALUE_PARTIAL_INFORMATION Info = Buffer;
+    const VOID *Data;
+    ULONG Size = sizeof(ULONG);
+
+    HOST_CHECK(Key == (HANDLE)(ULONG_PTR)0x44 && Class == KeyValuePartialInformation);
+    Info->Type = REG_DWORD;
+    if (wcscmp(Name->Buffer, L"\\Device\\Video1") == 0 || (AttachStored && wcsncmp(Name->Buffer, L"\\Device\\Video", 13) == 0))
+    {
+        OtherDisplay = Name->Buffer[13] != L'1';
+        Info->Type = REG_SZ;
+        Data = Service;
+        Size = sizeof(Service);
+    }
+    else if (OtherDisplay)
+    {
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    else if (SizeStored && wcscmp(Name->Buffer, L"DefaultSettings.XResolution") == 0)
+    {
+        Data = &StoredWidth;
+    }
+    else if (SizeStored && wcscmp(Name->Buffer, L"DefaultSettings.YResolution") == 0)
+    {
+        Data = &StoredHeight;
+    }
+    else if (AttachStored && wcscmp(Name->Buffer, L"DefaultSettings.VRefresh") == 0)
+    {
+        Data = &StoredFrequency;
+    }
+    else if (AttachStored && wcscmp(Name->Buffer, L"Attach.ToDesktop") == 0)
+    {
+        OtherAttach = !StoredAttach;
+        Data = &StoredAttach;
+        if (AttachReads++ >= AttachReadLimit)
+        {
+            if (!AttachChanges)
+                return STATUS_OBJECT_NAME_NOT_FOUND;
+            Data = &OtherAttach;
+        }
+    }
+    else
+    {
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    Info->DataLength = Size;
+    *Returned = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + Size;
+    HOST_CHECK(*Returned <= Length);
+    memcpy(Info->Data, Data, Size);
+    return STATUS_SUCCESS;
+}
+
+/* A display without a stored size is not a detached one: the mode of the registry takes its size from the current mode */
+static VOID TestStoredMode(VOID)
+{
+    W32K_DISPLAY_SNAPSHOT Snapshot;
+    DEVMODEW Requested;
+    DEVMODEW Full;
+
+    W32kLockTopology();
+    memset(&Snapshot, 0, sizeof(Snapshot));
+    Snapshot.Pdev = &Pdevs[1];
+    Snapshot.Monitor.left = 1440;
+    Snapshot.Monitor.right = 2080;
+    Snapshot.Monitor.bottom = 480;
+    Pdevs[1].DevMode.dmDisplayOrientation = DMDO_DEFAULT;
+
+    SizeStored = FALSE;
+    W32kDisplayMemory[Pdevs[1].DeviceNumber].StartWidth = 0;
+    HOST_CHECK_MSG(W32kFullDisplayMode(&Snapshot, NULL, &Full), "a display without a stored size has no mode");
+    HOST_CHECK_MSG(Full.dmPelsWidth == 640 && Full.dmPelsHeight == 480, "a display without a stored size gets %ux%u",
+                   (unsigned)Full.dmPelsWidth, (unsigned)Full.dmPelsHeight);
+
+    SizeStored = TRUE;
+    HOST_CHECK(W32kFullDisplayMode(&Snapshot, NULL, &Full) && Full.dmPelsWidth == 640 && Full.dmPelsHeight == 480);
+    StoredWidth = 800;
+    StoredHeight = 600;
+    HOST_CHECK(W32kFullDisplayMode(&Snapshot, NULL, &Full) && Full.dmPelsWidth == 800 && Full.dmPelsHeight == 600);
+    StoredWidth = 1024;
+    StoredHeight = 768;
+    HOST_CHECK_MSG(!W32kFullDisplayMode(&Snapshot, NULL, &Full), "a stored size the display does not have is taken");
+
+    SizeStored = FALSE;
+    memset(&Requested, 0, sizeof(Requested));
+    Requested.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+    Requested.dmPelsWidth = 800;
+    Requested.dmPelsHeight = 600;
+    HOST_CHECK(W32kFullDisplayMode(&Snapshot, &Requested, &Full) && Full.dmPelsWidth == 800 && Full.dmPelsHeight == 600);
+    Snapshot.Monitor.right = 1440 + 800;
+    Snapshot.Monitor.bottom = 600;
+    HOST_CHECK_MSG(W32kFullDisplayMode(&Snapshot, NULL, &Full) && Full.dmPelsWidth == 640 && Full.dmPelsHeight == 480,
+                   "a changed display without a stored size goes back to %ux%u, not to the size it started with",
+                   (unsigned)Full.dmPelsWidth, (unsigned)Full.dmPelsHeight);
+    HOST_CHECK_MSG(Full.dmPosition.x == 1440 && Full.dmPosition.y == 0, "a display that was never placed goes to (%ld,%ld)",
+                   (long)Full.dmPosition.x, (long)Full.dmPosition.y);
+    W32kDisplayMemory[Pdevs[1].DeviceNumber].StartWidth = 1024;
+    W32kDisplayMemory[Pdevs[1].DeviceNumber].StartHeight = 768;
+    HOST_CHECK_MSG(W32kFullDisplayMode(&Snapshot, NULL, &Full) && Full.dmPelsWidth == 800 && Full.dmPelsHeight == 600,
+                   "a display that lost the size it started with does not keep the current one");
+    W32kUnlockTopology();
+}
+
+ULONG W32kQueryConnectedDisplays(const W32K_DISPLAY_LAYOUT *Layout, PULONG Numbers, ULONG Count)
+{
+    ULONG Index;
+
+    HOST_CHECK(Layout->Count <= Count);
+    for (Index = 0; Index < Layout->Count; Index++)
+        Numbers[Index] = Layout->Displays[Index].Number;
+    if (AttachStored && W32kFindLayoutDisplay(Layout, 1) == Layout->Count)
+        Numbers[Index++] = 1;
+    return Index;
+}
+
+ULONG W32kFindLayoutDisplay(const W32K_DISPLAY_LAYOUT *Layout, ULONG Number)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Layout->Count && Layout->Displays[Index].Number != Number; Index++);
+    return Index;
+}
+
+VOID W32kRemoveLayoutDisplay(PW32K_DISPLAY_LAYOUT Layout, ULONG Index)
+{
+    HOST_CHECK(Index < Layout->Count);
+    Layout->Count--;
+    memmove(&Layout->Displays[Index], &Layout->Displays[Index + 1], (Layout->Count - Index) * sizeof(Layout->Displays[0]));
+}
+
+static const SIZEL DesktopModes[] = { { 1440, 900 }, { 1024, 768 }, { 800, 600 } };
+
+static DWORD APIENTRY GetDesktopModes(HANDLE Device, DWORD Size, DEVMODEW *Modes)
+{
+    ULONG Index;
+
+    (VOID)Device;
+    if (Modes == NULL)
+        return sizeof(DesktopModes) / sizeof(DesktopModes[0]) * sizeof(*Modes);
+    HOST_CHECK(Size == RTL_NUMBER_OF(DesktopModes) * sizeof(*Modes));
+    memset(Modes, 0, Size);
+    for (Index = 0; Index < RTL_NUMBER_OF(DesktopModes); Index++)
+    {
+        Modes[Index].dmSize = sizeof(*Modes);
+        Modes[Index].dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY | DM_DISPLAYORIENTATION | DM_DISPLAYFLAGS;
+        Modes[Index].dmPelsWidth = DesktopModes[Index].cx;
+        Modes[Index].dmPelsHeight = DesktopModes[Index].cy;
+        Modes[Index].dmBitsPerPel = 32;
+        Modes[Index].dmDisplayFrequency = 60;
+    }
+    return Size;
+}
+
+typedef enum { LaterSame, LaterMissing, LaterOther, LaterCount } LATER_READ;
+
+/* The stored settings say whether the display is on the desktop, not where it was. They are read once: a second read could differ. */
+static VOID TestStoredDetach(VOID)
+{
+    static const ULONG Frequencies[] = { 0, 60, 74 };
+    static const char *const Laters[] = { "the same", "missing", "the other value" };
+    static W32K_DISPLAY_LAYOUT Layout;
+    ULONG Index, Case, Later, Desktop;
+    LONG Result;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Pdevs); Index++)
+    {
+        Pdevs[Index].GdiInfo.cBitsPixel = 32;
+        Pdevs[Index].GdiInfo.cPlanes = 1;
+        Pdevs[Index].GdiInfo.ulVRefresh = 60;
+        Pdevs[Index].Driver = &Driver;
+        W32kDisplayMemory[Index].StartWidth = 0;
+    }
+    Driver.Functions[INDEX_DrvGetModes] = (PFN)GetDesktopModes;
+    AttachStored = SizeStored = TRUE;
+    StoredWidth = 1024;
+    StoredHeight = 768;
+    W32kLockTopology();
+    for (Case = 0; Case < 4 * LaterCount * RTL_NUMBER_OF(Frequencies); Case++)
+    {
+        StoredAttach = Case % 2;
+        Desktop = Case / 2 % 2;
+        Later = Case / 4 % LaterCount;
+        StoredFrequency = Frequencies[Case / (4 * LaterCount)];
+        if (StoredAttach != 0 && Desktop != 0 && StoredFrequency == 74)
+            continue;
+        memset(&Layout, 0, sizeof(Layout));
+        Layout.Count = Desktop ? 3 : 1;
+        for (Index = 0; Index < Layout.Count; Index++)
+        {
+            Layout.Displays[Index].Number = Index;
+            Layout.Displays[Index].Place = TRUE;
+        }
+        AttachReads = 0;
+        AttachReadLimit = Later == LaterSame ? MAXULONG : 1;
+        AttachChanges = Later == LaterOther;
+        Result = W32kLoadStoredLayout(&Layout, 0);
+        HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL, "%lu Hz, stored %lu, was %lu, then %s: the stored settings give %ld",
+                       (unsigned long)StoredFrequency, (unsigned long)StoredAttach, (unsigned long)Desktop, Laters[Later], (long)Result);
+        HOST_CHECK_MSG((W32kFindLayoutDisplay(&Layout, 1) < Layout.Count) == (StoredAttach != 0) && Layout.Count == 1 + Desktop + StoredAttach,
+                       "%lu Hz, stored %lu, was %lu, then %s: %lu displays", (unsigned long)StoredFrequency,
+                       (unsigned long)StoredAttach, (unsigned long)Desktop, Laters[Later], (unsigned long)Layout.Count);
+        HOST_CHECK_MSG(AttachReads == 1, "%lu Hz, stored %lu, was %lu, then %s: read %lu times", (unsigned long)StoredFrequency,
+                       (unsigned long)StoredAttach, (unsigned long)Desktop, Laters[Later], (unsigned long)AttachReads);
+    }
+    W32kUnlockTopology();
+    AttachStored = SizeStored = FALSE;
 }
 
 static BOOL Enumerate(HDC Dc, const RECT *Rect)
@@ -533,6 +767,8 @@ int main(void)
     TestWorkArea();
     TestEnumerate();
     TestTurnedMode();
+    TestStoredMode();
+    TestStoredDetach();
     TestReplace();
     TestMovePoint();
     TestNoMonitors();

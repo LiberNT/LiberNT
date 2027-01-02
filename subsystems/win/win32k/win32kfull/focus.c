@@ -1203,6 +1203,55 @@ W32kReturnToForeground(
     W32kThreadUnlock(&WindowLock);
 }
 
+static
+VOID
+W32kRunDisplayEvent(
+    _In_ PW32K_QUEUE Queue,
+    _In_ const W32K_QUEUE_EVENT *Event)
+{
+    PW32K_WINDOW Window = W32kValidateWindow(Event->Window);
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Event->Type == W32kQueueEventFollowDisplay || Event->Type == W32kQueueEventReturnToDisplay);
+
+    if (!W32kWindowAlive(Window) || Window->Thread != Queue->Thread || !W32kIsTopLevelPlacement(Window))
+        return;
+    if (Event->Type == W32kQueueEventReturnToDisplay)
+        W32kReturnToDisplay(Window);
+    else
+        W32kFollowDisplay(Window, Event->Distance);
+}
+
+/* A window moves with its display before it hears of the change, so that a place it then takes is kept */
+VOID
+W32kRunDisplayEvents(
+    _Inout_ PW32K_QUEUE Queue,
+    _In_ HWND Window)
+{
+    PW32K_QUEUE_EVENT Event;
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue->Thread == W32kGetCurrentThread());
+
+    Entry = Queue->Events.Flink;
+    while (Entry != &Queue->Events)
+    {
+        Event = CONTAINING_RECORD(Entry, W32K_QUEUE_EVENT, Link);
+        Entry = Entry->Flink;
+        if (Event->Window != Window ||
+            (Event->Type != W32kQueueEventFollowDisplay && Event->Type != W32kQueueEventReturnToDisplay))
+        {
+            continue;
+        }
+        RemoveEntryList(&Event->Link);
+        W32kRunDisplayEvent(Queue, Event);
+        ExFreePoolWithTag(Event, W32K_TAG_QUEUE_EVENT);
+        /* The move calls the window, so the list may have changed */
+        Entry = Queue->Events.Flink;
+    }
+}
+
 VOID
 W32kProcessQueueEvents(
     _Inout_ PW32K_QUEUE Queue)
@@ -1278,14 +1327,7 @@ W32kProcessQueueEvents(
         }
         else if (Event->Type == W32kQueueEventFollowDisplay || Event->Type == W32kQueueEventReturnToDisplay)
         {
-            Window = W32kValidateWindow(Event->Window);
-            if (W32kWindowAlive(Window) && Window->Thread == Queue->Thread && W32kIsTopLevelPlacement(Window))
-            {
-                if (Event->Type == W32kQueueEventReturnToDisplay)
-                    W32kReturnToDisplay(Window);
-                else
-                    W32kFollowDisplay(Window, Event->Distance);
-            }
+            W32kRunDisplayEvent(Queue, Event);
         }
         else if (Event->Type == W32kQueueEventActivateShown)
         {

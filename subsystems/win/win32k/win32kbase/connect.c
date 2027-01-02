@@ -191,6 +191,7 @@ W32kStartDisplay(
         DPRINT1("win32kbase: no monitor objects: 0x%08lx\n", Status);
         return Status;
     }
+    W32kRestoreDisplayPlaces();
     W32kPublishSystemInfo();
     return Status;
 }

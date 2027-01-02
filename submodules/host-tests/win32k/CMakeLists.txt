@@ -12,6 +12,7 @@ host_c_test(NAME win32k.defer_window_pos SOURCE t_defer_window_pos.c COMPONENT w
 host_c_test(NAME win32k.window_owner_tree SOURCE t_window_owner_tree.c COMPONENT win32kfull
     SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/region.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/threadlock.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/ownertree.c)
 host_c_test(NAME win32k.monitor SOURCE t_monitor.c COMPONENT win32kbase)
+host_c_test(NAME win32k.main_display SOURCE t_main_display.c COMPONENT win32kbase)
 host_c_test(NAME win32k.turned_config SOURCE t_turned_config.c COMPONENT win32kbase)
 host_c_test(NAME win32k.session_start SOURCE t_session_start.c COMPONENT win32kbase)
 host_c_test(NAME win32k.defwnd SOURCE t_defwnd.c COMPONENT win32kfull)

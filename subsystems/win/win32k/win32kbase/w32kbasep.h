@@ -161,6 +161,7 @@ VOID W32kEndCursorClip(VOID);
 VOID W32kLoadSystemDpi(VOID);
 ULONG W32kReadUserObjectQuota(_In_ ULONG Default, _In_ ULONG Minimum, _In_ ULONG Maximum);
 NTSTATUS W32kCreateMonitors(VOID);
+VOID W32kRestoreDisplayPlaces(VOID);
 #define W32K_SCALE_NAME_CHARS 80
 VOID W32kLoadMonitorScales(_In_ BOOLEAN DefaultUser);
 LONG W32kLoadMonitorScale(_In_ BOOLEAN DefaultUser, _In_ PCWSTR Monitor);
