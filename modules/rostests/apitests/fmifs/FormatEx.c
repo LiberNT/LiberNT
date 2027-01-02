@@ -19,7 +19,7 @@
 #define FORMAT_LABEL L"LNTFMTNTFS"
 #define MAX_COMMANDS 64
 #define TOOL_TIMEOUT 60000
-#define SMALL_VOLUME (73719 * 512)
+#define MAX_SECTOR_SIZE 4096
 
 typedef VOID (NTAPI *PFORMATEX)(PWCHAR, FMIFS_MEDIA_FLAG, PWCHAR, PWCHAR, BOOLEAN, ULONG, PFMIFSCALLBACK);
 typedef NTSTATUS (NTAPI *PNTDEVICEIOCONTROLFILE)(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, ULONG,
@@ -50,6 +50,7 @@ static BOOLEAN DoneSuccess;
 static PNTDEVICEIOCONTROLFILE pNtDeviceIoControlFile;
 static DISK_FAULT DiskFault;
 static ULONG FaultCount;
+static ULONG SectorSize;
 
 static BOOLEAN NTAPI
 FormatCallback(
@@ -162,6 +163,44 @@ GetPartitionInfo(
     return Ret;
 }
 
+/* Windows 11 formats no smaller volume as FAT32 */
+static BOOL
+GetSmallestFat32Volume(
+    _In_ PCWSTR Device,
+    _Out_ PULONGLONG Size)
+{
+    DISK_GEOMETRY Geometry;
+    HANDLE Volume;
+    DWORD Bytes;
+    BOOL Ret;
+
+    Volume = CreateFileW(Device, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(Volume != INVALID_HANDLE_VALUE, "CreateFile(%ls) failed, error %lu\n", Device, GetLastError());
+    if (Volume == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Ret = DeviceIoControl(Volume, IOCTL_DISK_GET_DRIVE_GEOMETRY, NULL, 0, &Geometry, sizeof(Geometry), &Bytes, NULL);
+    ok(Ret, "IOCTL_DISK_GET_DRIVE_GEOMETRY failed, error %lu\n", GetLastError());
+    CloseHandle(Volume);
+    if (!Ret)
+        return FALSE;
+
+    SectorSize = Geometry.BytesPerSector;
+    if (SectorSize == 512)
+    {
+        *Size = 73719 * 512;
+    }
+    else if (SectorSize == 4096)
+    {
+        *Size = 66551 * 4096;
+    }
+    else
+    {
+        skip("Windows 11 was not measured on sectors of %lu bytes\n", SectorSize);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 static VOID
 CheckPartitionType(
     _In_ PCWSTR Device,
@@ -197,7 +236,7 @@ FormatHeld(
     WCHAR Label[MAX_PATH + 1];
     WCHAR What[16];
     PARTITION_INFORMATION_EX Before;
-    BYTE Sector[512];
+    BYTE Sector[MAX_SECTOR_SIZE];
     HANDLE Held;
     DWORD Read;
     BOOL Ret;
@@ -247,7 +286,7 @@ FormatHeld(
     if (Holder == HoldVolumeData)
     {
         SetFilePointer(Held, 0, NULL, FILE_BEGIN);
-        Ret = ReadFile(Held, Sector, sizeof(Sector), &Read, NULL);
+        Ret = ReadFile(Held, Sector, SectorSize, &Read, NULL);
         ok(Ret, "Holder %d: the held volume handle no longer reads, error %lu\n", Holder, GetLastError());
     }
     CloseHandle(Held);
@@ -319,7 +358,7 @@ FormatSetsPartitionType(
 static BOOL
 ReadBootSector(
     _In_ PCWSTR Device,
-    _Out_writes_bytes_(512) PBYTE Sector)
+    _Out_writes_bytes_(MAX_SECTOR_SIZE) PBYTE Sector)
 {
     HANDLE Volume;
     DWORD Read = 0;
@@ -329,10 +368,10 @@ ReadBootSector(
     ok(Volume != INVALID_HANDLE_VALUE, "CreateFile(%ls) failed, error %lu\n", Device, GetLastError());
     if (Volume == INVALID_HANDLE_VALUE)
         return FALSE;
-    Ret = ReadFile(Volume, Sector, 512, &Read, NULL);
-    ok(Ret && Read == 512, "read %lu bytes of the boot sector, error %lu\n", Read, GetLastError());
+    Ret = ReadFile(Volume, Sector, SectorSize, &Read, NULL);
+    ok(Ret && Read == SectorSize, "read %lu bytes of the boot sector, error %lu\n", Read, GetLastError());
     CloseHandle(Volume);
-    return Ret && Read == 512;
+    return Ret && Read == SectorSize;
 }
 
 static VOID
@@ -343,8 +382,8 @@ SmallVolumeRefusesFat32(
     WCHAR Device[] = L"\\\\.\\?:";
     WCHAR Format[] = L"FAT32";
     WCHAR FileSystem[MAX_PATH + 1];
-    BYTE OldSector[512];
-    BYTE NewSector[512];
+    BYTE OldSector[MAX_SECTOR_SIZE];
+    BYTE NewSector[MAX_SECTOR_SIZE];
     PARTITION_INFORMATION_EX Before;
     BOOL Ret;
 
@@ -371,7 +410,7 @@ SmallVolumeRefusesFat32(
     if (Ret)
         ok(wcscmp(FileSystem, L"FAT") == 0, "Small FAT32: file system is %ls\n", FileSystem);
     if (ReadBootSector(Device, NewSector))
-        ok(memcmp(OldSector, NewSector, sizeof(OldSector)) == 0, "Small FAT32: the boot sector changed\n");
+        ok(memcmp(OldSector, NewSector, SectorSize) == 0, "Small FAT32: the boot sector changed\n");
     CheckPartitionType(Device, L"Small FAT32", &Before, Before.Mbr.PartitionType);
 }
 
@@ -628,6 +667,7 @@ START_TEST(FormatEx)
     ULONG_PTR Original;
     WCHAR Device[] = L"\\\\.\\?:";
     PARTITION_INFORMATION_EX Info;
+    ULONGLONG SmallestFat32;
     BOOL HaveInfo;
     WCHAR Letter;
 
@@ -649,8 +689,13 @@ START_TEST(FormatEx)
         return;
 
     Device[4] = Letter;
+    if (!GetSmallestFat32Volume(Device, &SmallestFat32))
+    {
+        FreeLibrary(Module);
+        return;
+    }
     HaveInfo = GetPartitionInfo(Device, L"Scratch volume", &Info);
-    if (HaveInfo && Info.PartitionLength.QuadPart < SMALL_VOLUME)
+    if (HaveInfo && (ULONGLONG)Info.PartitionLength.QuadPart < SmallestFat32)
     {
         FormatSetsPartitionType(Letter, L"FAT", PARTITION_XINT13);
         SmallVolumeRefusesFat32(Letter);
