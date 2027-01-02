@@ -347,6 +347,13 @@ HRESULT WINAPI IUnknown_GetSite(IUnknown *unk, REFIID iid, void **site)
 
     TRACE("(%p, %s, %p)\n", unk, debugstr_guid(iid), site);
 
+#ifdef __LIBERNT__
+    if (site)
+        *site = NULL;
+    if (!unk)
+        return E_FAIL;
+#endif
+
     if (unk && iid && site)
     {
         hr = IUnknown_QueryInterface(unk, &IID_IObjectWithSite, (void **)&obj);
@@ -370,10 +377,16 @@ HRESULT WINAPI IUnknown_QueryService(IUnknown *obj, REFGUID sid, REFIID iid, voi
 
     *out = NULL;
 
+#ifdef __LIBERNT__
+    if (!obj || IUnknown_QueryInterface(obj, &IID_IServiceProvider, (void **)&provider) != S_OK)
+        return E_NOTIMPL;
+    hr = S_OK;
+#else
     if (!obj)
         return E_FAIL;
 
     hr = IUnknown_QueryInterface(obj, &IID_IServiceProvider, (void **)&provider);
+#endif
     if (hr == S_OK && provider)
     {
         TRACE("Using provider %p.\n", provider);
