@@ -6,6 +6,7 @@
  */
 
 #include "app.h"
+#include "shell_restart.h"
 
 #define PGD_CLASS L"TM11PageDetails"
 
@@ -19,8 +20,10 @@ struct DetailsPage : Page, ITreeListOwner
     Vec<TLRow> rows;
     Vec<ProcRow*> list;
     ULONG pendingSelPid;
+    BOOL explorerSelected;
 
-    DetailsPage() : tl(NULL), sortCol(DC_NAME), sortDesc(FALSE), pendingSelPid(0) {}
+    DetailsPage() : tl(NULL), sortCol(DC_NAME), sortDesc(FALSE), pendingSelPid(0),
+        explorerSelected(FALSE) {}
 
     const WCHAR* Title() { return L"Details"; }
     BOOL WantSearch() { return TRUE; }
@@ -213,7 +216,7 @@ struct DetailsPage : Page, ITreeListOwner
             { 3, L"Set priority", canAct ? 0u : MIF_DISABLED, prio, _countof(prio) },
             { 4, L"Set affinity", canAct ? 0u : MIF_DISABLED, NULL, 0 },
             { 5, L"Efficiency mode",
-              (canAct ? 0u : MIF_DISABLED) | (eff ? MIF_CHECKED : 0u), NULL, 0 },
+              (canAct && !TmIsExplorerProcess(p->pid) ? 0u : MIF_DISABLED) | (eff ? MIF_CHECKED : 0u), NULL, 0 },
             { 0, NULL, MIF_SEP, NULL, 0 },
             { 6, L"Open file location",
               (p->x && p->x->path[0]) ? 0u : MIF_DISABLED, NULL, 0 },
@@ -280,11 +283,21 @@ struct DetailsPage : Page, ITreeListOwner
     {
         s.Add(CMD_RUNTASK, L"Run new task", IC_RUNTASK, BS_OUTLINE);
         s.Add(CMD_ENDTASK, L"End task", IC_ENDTASK, BS_ACCENT, FALSE);
+        if (explorerSelected)
+            s.Add(CMD_RESTARTTASK, L"Restart task", IC_REFRESH, BS_OUTLINE);
     }
 
     void UpdateCommands(BtnStrip& s)
     {
         ProcRow* p = PR(TL_GetSelData(tl));
+        BOOL explorer = p && TmIsExplorerProcess(p->pid);
+        if (explorer != explorerSelected)
+        {
+            explorerSelected = explorer;
+            s.Clear();
+            BuildCommands(s);
+            Frame_LayoutCommands();
+        }
         s.SetEnabled(CMD_ENDTASK, p && p->pid > 4);
     }
 
@@ -303,6 +316,9 @@ struct DetailsPage : Page, ITreeListOwner
         }
         case CMD_ENDTASK:
             if (p) Action_EndTask(hwnd, p, TRUE);
+            break;
+        case CMD_RESTARTTASK:
+            Action_RestartExplorer(hwnd, p);
             break;
         }
     }

@@ -29,6 +29,7 @@ static int       s_tipCount;
 static HWND s_search;
 static HICON s_trayIcon;
 static BOOL s_trayAdded;
+static UINT s_taskbarCreated;
 static int s_trayBar = -1;
 static int s_trayPct = -1;
 
@@ -626,6 +627,12 @@ static void DoTick(HWND hwnd)
 
 }
 
+void Frame_LayoutCommands(void)
+{
+    LayoutChildren(g_app.hFrame);
+    InvalidateRect(g_app.hFrame, NULL, FALSE);
+}
+
 void App_UpdateNow(void)
 {
     HWND hwnd = g_app.hFrame;
@@ -802,6 +809,13 @@ static void ShrinkToWork(HWND hwnd)
 
 static LRESULT CALLBACK FrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if (msg == s_taskbarCreated && s_taskbarCreated)
+    {
+        RemoveTray(hwnd);
+        UpdateTray(hwnd);
+        return 0;
+    }
+
     switch (msg)
     {
     case WM_ERASEBKGND:
@@ -1074,6 +1088,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
     }
 
     g_app.hInst = hInstance;
+    s_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 
     /* Match Windows Task Manager's process priority. */
     SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
@@ -1141,6 +1156,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPWSTR lpCmdLine, int 
     if (!g_app.hFrame)
         return 1;
 
+    /* The shell may run without the elevation of Task Manager */
+    ChangeWindowMessageFilterEx(g_app.hFrame, s_taskbarCreated, MSGFLT_ALLOW, NULL);
     SetPropW(g_app.hFrame, UXTHEME_PROP_STABLE_DARK_FRAME, (HANDLE)1);
     DwmSetWindowAttribute(g_app.hFrame, DWMWA_USE_IMMERSIVE_DARK_MODE, &g_t.dark, sizeof(g_t.dark));
 

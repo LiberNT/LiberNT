@@ -978,6 +978,7 @@ enum
     CMD_OPENAPP,
     CMD_EXPANDALL,
     CMD_COLLAPSEALL,
+    CMD_RESTARTTASK,
 };
 
 struct Page
@@ -1011,6 +1012,7 @@ Page* CreateSettingsPage(void);
 /* main.cpp helpers used by pages */
 const WCHAR* PageTitle(int id);         /* rail label for a PageId     */
 void Frame_UpdateCommandStates(void);   /* call when selection changes */
+void Frame_LayoutCommands(void);        /* call when the buttons change */
 void Frame_SwitchToDetails(ULONG pid);  /* "Go to details"             */
 void Frame_SwitchToServices(void);
 void DetailsPage_SelectPid(ULONG pid);  /* implemented by details page */
@@ -1031,5 +1033,6 @@ struct ProcTarget
 };
 
 void Action_EndTask(HWND owner, ProcRow* p, BOOL confirm);
+void Action_RestartExplorer(HWND owner, ProcRow* p);
 void Action_ToggleEfficiency(HWND owner, ProcRow* p);
 BOOL GetFileCompany(const WCHAR* path, WCHAR* buf, int cch);

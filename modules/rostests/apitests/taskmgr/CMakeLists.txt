@@ -7,15 +7,18 @@
 add_executable(taskmgr_apitest
     battery.c
     button_strip.cpp
+    explorer_restart.c
     gpu_graph.cpp
     gpu_list.c
     hardware_text.c
     launch.c
     performance_layout.c
+    shell_restart.c
     shortcuts.c
     small_layout.c
     small_screen.c
     testlist.c
+    tray_icon.c
     wheel_scroll.c
     ${LIBERNT_SOURCE_DIR}/base/applications/taskmgr/controls.cpp
     ${LIBERNT_SOURCE_DIR}/base/applications/taskmgr/icons.cpp

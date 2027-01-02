@@ -23,7 +23,8 @@ enum Change { Stable, Reorder, Leave, Reuse };
 static Change InMenu, InDialog;
 static UINT Command;
 static int Calls, Dialogs;
-static BOOL Confirm;
+static BOOL Confirm, Explorer, EfficiencyEnabled;
+static UINT FirstItem;
 static DWORD_PTR ChosenMask;
 static WCHAR Prompt[512];
 static Dlg* Open;
@@ -39,8 +40,12 @@ void Settings_Save(void) { HOST_CHECK(FALSE); }
 void Frame_UpdateCommandStates(void) {}
 void Frame_SwitchToDetails(ULONG) { HOST_CHECK(FALSE); }
 
-UINT Menu_Show(HWND, POINT, const MItem*, int)
+UINT Menu_Show(HWND, POINT, const MItem* items, int n)
 {
+    FirstItem = items[0].id;
+    for (int i = 0; i < n; ++i)
+        if (items[i].text && !wcscmp(items[i].text, L"Efficiency mode"))
+            EfficiencyEnabled = !(items[i].flags & MIF_DISABLED);
     Refresh(InMenu);
     return Command;
 }
@@ -48,6 +53,26 @@ UINT Menu_Show(HWND, POINT, const MItem*, int)
 void BtnStrip::Add(int, const WCHAR*, IconId, UINT, BOOL) {}
 
 extern "C" {
+
+/* Every process is the shell when Explorer is set, and another program otherwise */
+DWORD WINAPI GetCurrentProcessId(void) { return 1; }
+BOOL WINAPI ProcessIdToSessionId(DWORD, DWORD* Session) { *Session = 1; return TRUE; }
+HWND WINAPI GetShellWindow(void) { return (HWND)1; }
+LSTATUS WINAPI RegGetValueW(HKEY, LPCWSTR, LPCWSTR, DWORD, LPDWORD, PVOID, LPDWORD) { return ERROR_FILE_NOT_FOUND; }
+
+UINT WINAPI
+GetWindowsDirectoryW(LPWSTR Path, UINT)
+{
+    lstrcpyW(Path, L"C:\\Windows");
+    return lstrlenW(Path);
+}
+
+BOOL WINAPI
+QueryFullProcessImageNameW(HANDLE, DWORD, LPWSTR Path, PDWORD)
+{
+    lstrcpyW(Path, Explorer ? L"C:\\Windows\\explorer.exe" : L"C:\\Windows\\notepad.exe");
+    return TRUE;
+}
 
 ATOM WINAPI RegisterClassW(const WNDCLASSW*) { return 1; }
 HCURSOR WINAPI LoadCursorW(HINSTANCE, LPCWSTR) { return NULL; }

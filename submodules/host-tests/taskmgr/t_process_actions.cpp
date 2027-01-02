@@ -7,10 +7,11 @@
 
 #include "pages.h"
 
-static ULONG Ended, Efficiency, Priority, Queried, Affinity;
+static ULONG Ended, Restarted, Efficiency, Priority, Queried, Affinity;
 static DWORD_PTR AppliedMask;
 static BOOL Tree, CanQuery;
 
+#define SHELL 100
 #define CHILD 300
 
 static void
@@ -38,14 +39,24 @@ DWORD WINAPI GetPriorityClass(HANDLE) { return NORMAL_PRIORITY_CLASS; }
 NTSTATUS NTAPI NtSetInformationProcess(HANDLE, PROCESSINFOCLASS, PVOID, ULONG) { return STATUS_SUCCESS; }
 
 BOOL WINAPI
-TerminateProcess(HANDLE Process, UINT)
+TerminateProcess(HANDLE Process, UINT ExitCode)
 {
     ++Calls;
-    if ((ULONG_PTR)Process == CHILD)
+    /* Winlogon starts the shell again after this exit code */
+    if (!ExitCode)
+        Restarted = (ULONG)(ULONG_PTR)Process;
+    else if ((ULONG_PTR)Process == CHILD)
         Tree = TRUE;
     else
         Ended = (ULONG)(ULONG_PTR)Process;
     return TRUE;
+}
+
+DWORD WINAPI
+GetWindowThreadProcessId(HWND, LPDWORD Pid)
+{
+    *Pid = SHELL;
+    return 1;
 }
 
 BOOL WINAPI
@@ -93,7 +104,8 @@ Reset()
     rows[2].ppid = 100;
     InMenu = InDialog = Stable;
     Ended = Efficiency = Priority = Calls = Dialogs = 0;
-    Queried = Affinity = 0;
+    Queried = Affinity = Restarted = FirstItem = 0;
+    Explorer = EfficiencyEnabled = FALSE;
     ChosenMask = 2;
     AppliedMask = 0;
     CanQuery = TRUE;
@@ -126,6 +138,15 @@ main(void)
         }
 
         ProcRow* row = Reset();
+        InMenu = change;
+        Explorer = TRUE;
+        Command = 7;
+        processes.TLOnContext(reinterpret_cast<LPARAM>(row), {});
+        HOST_CHECK(FirstItem == 7 && !EfficiencyEnabled);
+        HOST_CHECK(Calls == expected && !Dialogs);
+        HOST_CHECK(Restarted == pid);
+
+        row = Reset();
         InDialog = change;
         Action_EndTask(NULL, row, TRUE);
         HOST_CHECK(Dialogs == 1);
@@ -189,6 +210,17 @@ main(void)
     }
 
     ProcRow* row = Reset();
+    processes.TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    HOST_CHECK(FirstItem == 1 && EfficiencyEnabled);
+    row = Reset();
+    details.TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    HOST_CHECK(FirstItem == 1 && EfficiencyEnabled);
+    row = Reset();
+    Explorer = TRUE;
+    details.TLOnContext(reinterpret_cast<LPARAM>(row), {});
+    HOST_CHECK(FirstItem == 1 && !EfficiencyEnabled);
+
+    row = Reset();
     Command = 4;
     Confirm = FALSE;
     details.TLOnContext(reinterpret_cast<LPARAM>(row), {});
