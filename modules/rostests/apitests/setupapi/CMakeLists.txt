@@ -78,6 +78,7 @@ list(APPEND SOURCE
     SetupDiOpenDeviceInterface.c
     SetupDiGetActualModelsSection.c
     SetupDiGetDeviceInterfaceDetail.c
+    SetupDiGetHwProfileList.c
     SetupInstallFile.c
     SetupInstallRegisterDlls.c
     AddRegRegistryView.c
