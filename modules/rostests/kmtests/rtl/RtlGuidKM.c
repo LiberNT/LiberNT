@@ -39,6 +39,17 @@ START_TEST(RtlGuidKM)
     Status = RtlGUIDFromString(&Expected, &Parsed);
     ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
 
+    /* Only a terminator may follow the closing brace */
+    RtlInitUnicodeString(&Expected, L"{12345678-9abc-def0-1234-56789abcdef0}x");
+    Status = RtlGUIDFromString(&Expected, &Parsed);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    Expected.Buffer = L"{12345678-9abc-def0-1234-56789abcdef0}\0x";
+    Expected.Length = Expected.MaximumLength = 40 * sizeof(WCHAR);
+    RtlZeroMemory(&Parsed, sizeof(Parsed));
+    Status = RtlGUIDFromString(&Expected, &Parsed);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(RtlCompareMemory(&Parsed, &TestGuid, sizeof(GUID)) == sizeof(GUID), "GUID before a terminator mismatch\n");
+
     RtlInitUnicodeString(&Expected, L"12345678-9abc-def0-1234-56789abcdef0}");
     Status = RtlGUIDFromString(&Expected, &Parsed);
     ok_eq_hex(Status, STATUS_INVALID_PARAMETER);

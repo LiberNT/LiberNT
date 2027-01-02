@@ -54,7 +54,8 @@ RtlGUIDFromString(PUNICODE_STRING String, GUID *Guid)
     if (Count <= 14 || Text[14] != L'-' || !RtlpReadGuidField(Text, Count, 15, 4, &Value))
         return STATUS_INVALID_PARAMETER;
     Guid->Data3 = (USHORT)Value;
-    if (Count != RTL_GUID_TEXT_LENGTH || Text[19] != L'-' || Text[24] != L'-' || Text[37] != L'}')
+    /* Only a terminator may follow */
+    if (Count < RTL_GUID_TEXT_LENGTH || (Count > RTL_GUID_TEXT_LENGTH && Text[RTL_GUID_TEXT_LENGTH]) || Text[19] != L'-' || Text[24] != L'-' || Text[37] != L'}')
         return STATUS_INVALID_PARAMETER;
 
     for (Index = 0; Index < ARRAYSIZE(Tail); ++Index)

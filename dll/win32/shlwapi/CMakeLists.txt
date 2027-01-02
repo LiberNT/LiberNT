@@ -12,6 +12,7 @@ spec2def(shlwapi.dll shlwapi.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     appcompat.c
     clist.c
+    guidtext.c
     istream.c
     kernelbase.c
     msgbox.c

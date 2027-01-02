@@ -282,8 +282,8 @@
 700 stdcall CDefFolderMenu_Create(ptr ptr long ptr ptr ptr ptr ptr ptr)
 701 stdcall CDefFolderMenu_Create2(ptr ptr long ptr ptr ptr long ptr ptr)
 702 stdcall -noname CDefFolderMenu_MergeMenu(ptr long long ptr)
-703 stdcall -noname GUIDFromStringA(str ptr)
-704 stdcall -noname GUIDFromStringW(wstr ptr)
+703 stdcall -noname GUIDFromStringA(str ptr) shlwapi.#269
+704 stdcall -noname GUIDFromStringW(wstr ptr) shlwapi.#270
 707 stdcall -noname SHOpenPropSheetA(str ptr long ptr ptr ptr str)
 708 stdcall -noname SHGetSetFolderCustomSettingsA(ptr str long)
 709 stdcall SHGetSetFolderCustomSettingsW(ptr wstr long)
