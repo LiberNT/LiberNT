@@ -216,17 +216,20 @@ static DWORD WINAPI HiddenSetFocusThread(LPVOID Parameter)
     return 0;
 }
 
-static void RunThread(LPTHREAD_START_ROUTINE Routine)
+static BOOL RunThread(LPTHREAD_START_ROUTINE Routine)
 {
     HANDLE thread;
+    DWORD Result;
 
     GiveForeground(HelperWindow);
     thread = CreateThread(NULL, 0, Routine, NULL, 0, NULL);
     ok(thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
     if (!thread)
-        return;
-    WaitForSingleObject(thread, 10000);
+        return FALSE;
+    Result = WaitForSingleObject(thread, 600000);
+    ok(Result == WAIT_OBJECT_0, "The test thread did not end: %lu\n", Result);
     CloseHandle(thread);
+    return Result == WAIT_OBJECT_0;
 }
 
 START_TEST(ForegroundRetake)
@@ -247,12 +250,9 @@ START_TEST(ForegroundRetake)
     {
         skip("The helper window is not the foreground window\n");
     }
-    else
+    else if (RunThread(RestoreThread) && RunThread(HiddenDialogThread) && RunThread(HiddenWindowThread) &&
+             RunThread(HiddenSetWindowPosThread))
     {
-        RunThread(RestoreThread);
-        RunThread(HiddenDialogThread);
-        RunThread(HiddenWindowThread);
-        RunThread(HiddenSetWindowPosThread);
         RunThread(HiddenSetFocusThread);
     }
 
