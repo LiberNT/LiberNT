@@ -322,6 +322,9 @@ Enter HELP <command> for further information on any of the above commands.\n"
 /* TODO: translations of the move, mklink and copy messages */
 STRINGTABLE
 {
+#ifdef __LIBERNT__
+    WCMD_LNT_SETLOCALERR, "Invalid parameter to SETLOCAL command\r\n"
+#endif
     WCMD_LNT_SYNTAXERR, "The syntax of the command is incorrect.\n"
     WCMD_LNT_FILESMOVED, "%1!9u! file(s) moved.\n"
     WCMD_LNT_DIRSMOVED, "%1!9u! dir(s) moved.\n"
