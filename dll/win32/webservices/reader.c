@@ -399,6 +399,8 @@ struct reader
     ULONG                        input_size;
     ULONG                        text_conv_offset;
     unsigned char               *stream_buf;
+    ULONG                        stream_bufsize;
+    BOOL                         stream_refill;
 #ifdef __LIBERNT__
     BOOL                         stream_charset_pending;
 #endif
@@ -663,6 +665,7 @@ static HRESULT read_more_data( struct reader *reader, ULONG min_size, const WS_A
     if (reader->read_size - reader->read_pos >= min_size) return S_OK;
 #endif
     if (reader->input_type != WS_XML_READER_INPUT_TYPE_STREAM) return WS_E_INVALID_FORMAT;
+    if (!reader->stream_refill) return reader->read_size ? WS_E_INVALID_FORMAT : WS_E_QUOTA_EXCEEDED;
     if (min_size > reader->input_size) return WS_E_QUOTA_EXCEEDED;
 
     if (reader->read_pos)
@@ -683,6 +686,106 @@ static HRESULT read_more_data( struct reader *reader, ULONG min_size, const WS_A
     return S_OK;
 }
 
+/* let the parser wait for more data itself, for the readers of our own channels */
+void reader_enable_refill( WS_XML_READER *handle )
+{
+    ((struct reader *)handle)->stream_refill = TRUE;
+}
+
+struct fill
+{
+    struct reader          *reader;
+    ULONG                   min_size;
+    ULONG                   received;
+    BOOL                    pending;
+    WS_ASYNC_CONTEXT        step;
+    const WS_ASYNC_CONTEXT *step_ptr;
+    WS_ASYNC_CONTEXT        user;
+    WS_ERROR               *error;
+};
+
+static HRESULT get_stream_space( struct reader *reader )
+{
+    unsigned char *buf;
+
+    assert( reader->read_pos <= reader->read_size );
+    assert( reader->read_size <= reader->input_size );
+    if (reader->read_size < reader->input_size) return S_OK;
+
+    if (reader->input_size > ~0u / 2) return WS_E_QUOTA_EXCEEDED;
+    if (!(buf = realloc( reader->stream_buf, reader->input_size * 2 ))) return E_OUTOFMEMORY;
+    reader->read_bufptr = reader->stream_buf = buf;
+    reader->stream_bufsize = reader->input_size = reader->input_size * 2;
+    return S_OK;
+}
+
+static HRESULT run_fill( struct fill *fill, HRESULT hr )
+{
+    struct reader *reader = fill->reader;
+    BOOL end = FALSE;
+
+    for (;;)
+    {
+        if (fill->pending)
+        {
+            fill->pending = FALSE;
+            if (hr != S_OK) return hr;
+            assert( fill->received <= reader->input_size - reader->read_size );
+            reader->read_size += fill->received;
+            end = !fill->received;
+        }
+
+        if (end || reader->read_size - reader->read_pos >= fill->min_size)
+        {
+#ifdef __LIBERNT__
+            if (detect_stream_charset( reader ) && !end) continue;
+#endif
+            return S_OK;
+        }
+
+        if ((hr = get_stream_space( reader )) != S_OK) return hr;
+        fill->received = 0;
+        fill->pending  = TRUE;
+        hr = reader->input_cb( reader->input_cb_state, reader->stream_buf + reader->read_size,
+                               reader->input_size - reader->read_size, &fill->received, fill->step_ptr, fill->error );
+        /* the completion may already be waiting for the lock, so fill is not ours any more */
+        if (hr == WS_S_ASYNC) return hr;
+    }
+}
+
+static void CALLBACK fill_callback( HRESULT hr, WS_CALLBACK_MODEL model, void *state )
+{
+    struct fill *fill = state;
+    struct reader *reader = fill->reader;
+    WS_ASYNC_CONTEXT user = fill->user;
+
+    EnterCriticalSection( &reader->cs );
+    hr = run_fill( fill, hr );
+    LeaveCriticalSection( &reader->cs );
+    if (hr == WS_S_ASYNC) return;
+
+    free( fill );
+    user.callback( hr, model, user.callbackState );
+}
+
+static HRESULT fill_stream( struct reader *reader, ULONG min_size, const WS_ASYNC_CONTEXT *ctx, WS_ERROR *error )
+{
+    struct fill *fill, local = { reader, min_size };
+    HRESULT hr;
+
+    local.error = error;
+    if (!ctx) return run_fill( &local, S_OK );
+
+    if (!(fill = malloc( sizeof(*fill) ))) return E_OUTOFMEMORY;
+    *fill = local;
+    fill->user               = *ctx;
+    fill->step.callback      = fill_callback;
+    fill->step.callbackState = fill;
+    fill->step_ptr           = &fill->step;
+    if ((hr = run_fill( fill, S_OK )) != WS_S_ASYNC) free( fill );
+    return hr;
+}
+
 /**************************************************************************
  *          WsFillReader		[webservices.@]
  */
@@ -694,7 +797,6 @@ HRESULT WINAPI WsFillReader( WS_XML_READER *handle, ULONG min_size, const WS_ASY
 
     TRACE( "%p %lu %p %p\n", handle, min_size, ctx, error );
     if (error) FIXME( "ignoring error parameter\n" );
-    if (ctx) FIXME( "ignoring ctx parameter\n" );
 
     if (!reader) return E_INVALIDARG;
 
@@ -708,7 +810,7 @@ HRESULT WINAPI WsFillReader( WS_XML_READER *handle, ULONG min_size, const WS_ASY
 
     if (reader->input_type == WS_XML_READER_INPUT_TYPE_STREAM)
     {
-        hr = read_more_data( reader, min_size, ctx, error );
+        hr = fill_stream( reader, min_size, ctx, error );
     }
     else
     {
@@ -7491,13 +7593,25 @@ static HRESULT set_input_buffer( struct reader *reader, const unsigned char *dat
     return S_OK;
 }
 
-static void set_input_stream( struct reader *reader, WS_READ_CALLBACK callback, void *state )
+static HRESULT set_input_stream( struct reader *reader, WS_READ_CALLBACK callback, void *state, ULONG bufsize )
 {
+    if (!bufsize) bufsize = STREAM_BUFSIZE;
+    if (!reader->stream_refill || !reader->stream_buf || reader->input_type != WS_XML_READER_INPUT_TYPE_STREAM)
+        reader->read_pos = reader->read_size = 0;
+    if (!reader->stream_buf || (!reader->stream_refill && reader->stream_bufsize != bufsize))
+    {
+        unsigned char *buf;
+        if (!(buf = malloc( bufsize ))) return E_OUTOFMEMORY;
+        free( reader->stream_buf );
+        reader->stream_buf     = buf;
+        reader->stream_bufsize = bufsize;
+    }
+
     reader->input_type     = WS_XML_READER_INPUT_TYPE_STREAM;
     reader->input_cb       = callback;
     reader->input_cb_state = state;
     reader->input_buf      = NULL;
-    reader->input_size     = STREAM_BUFSIZE;
+    reader->input_size     = reader->stream_bufsize;
 
     if (reader->read_pos >= reader->read_size) reader->read_size = 0;
     else
@@ -7508,6 +7622,7 @@ static void set_input_stream( struct reader *reader, WS_READ_CALLBACK callback, 
     reader->read_pos         = 0;
     reader->read_bufptr      = reader->stream_buf;
     reader->text_conv_offset = 0;
+    return S_OK;
 }
 
 /**************************************************************************
@@ -7519,7 +7634,7 @@ HRESULT WINAPI WsSetInput( WS_XML_READER *handle, const WS_XML_READER_ENCODING *
 {
     struct reader *reader = (struct reader *)handle;
     struct node *node;
-    ULONG i, offset = 0;
+    ULONG i, offset = 0, bufsize = 0;
     HRESULT hr;
 
     TRACE( "%p %p %p %p %lu %p\n", handle, encoding, input, properties, count, error );
@@ -7540,6 +7655,7 @@ HRESULT WINAPI WsSetInput( WS_XML_READER *handle, const WS_XML_READER_ENCODING *
         hr = prop_set( reader->prop, reader->prop_count, properties[i].id, properties[i].value,
                        properties[i].valueSize );
         if (hr != S_OK) goto done;
+        if (properties[i].id == WS_XML_READER_PROPERTY_STREAM_BUFFER_SIZE) bufsize = *(ULONG *)properties[i].value;
     }
 
     if ((hr = init_reader( reader )) != S_OK) goto done;
@@ -7594,12 +7710,8 @@ HRESULT WINAPI WsSetInput( WS_XML_READER *handle, const WS_XML_READER_ENCODING *
     case WS_XML_READER_INPUT_TYPE_STREAM:
     {
         const WS_XML_READER_STREAM_INPUT *stream = (const WS_XML_READER_STREAM_INPUT *)input;
-        if (!reader->stream_buf && !(reader->stream_buf = malloc( STREAM_BUFSIZE )))
-        {
-            hr = E_OUTOFMEMORY;
-            goto done;
-        }
-        set_input_stream( reader, stream->readCallback, stream->readCallbackState );
+        hr = set_input_stream( reader, stream->readCallback, stream->readCallbackState, bufsize );
+        if (hr != S_OK) goto done;
         break;
     }
     default:

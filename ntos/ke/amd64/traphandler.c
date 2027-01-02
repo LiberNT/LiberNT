@@ -9,6 +9,9 @@
 #include <libernt/smpdbg.h>
 
 
+C_ASSERT(MAX_SYSCALL_PARAMS * sizeof(ULONG64) <= MAX_SYSCALL_PARAM_SIZE);
+C_ASSERT(((sizeof(KTRAP_FRAME) + MAX_SYSCALL_PARAM_SIZE) % 16) == 0);
+
 VOID
 KiRetireDpcListInDpcStack(
     _In_ PKPRCB Prcb,
@@ -180,17 +183,24 @@ KiFlushGdiBatch(VOID)
 
 static
 PVOID
-KiServiceRoutineOf(
+KiServiceTableRoutine(
     _In_ PKSERVICE_TABLE_DESCRIPTOR Table,
-    _In_ ULONG TableIndex,
-    _In_ ULONG ServiceNumber)
+    _In_ ULONG ServiceNumber,
+    _Out_ PULONG ArgumentCount)
 {
+    LONG Entry;
+
+    ASSERT(Table != NULL);
     ASSERT(ServiceNumber < Table->Limit);
 
-    /* TODO: the window manager still registers full pointers instead of a compact table */
-    if (TableIndex == WIN32K_SERVICE_INDEX)
+    if (!KiIsCompactServiceTable(Table->Base))
+    {
+        *ArgumentCount = Table->Number[ServiceNumber] / sizeof(ULONG64);
         return (PVOID)Table->Base[ServiceNumber];
+    }
 
+    Entry = ((PLONG)Table->Base)[ServiceNumber];
+    *ArgumentCount = KI_REGISTER_PARAMS + (ULONG)(Entry & KI_SERVICE_STACK_PARAMS_MASK);
     return KiCompactServiceRoutine((PLONG)Table->Base, ServiceNumber);
 }
 
@@ -205,6 +215,7 @@ KiSystemCallHandler(
     PULONG64 KernelParams, UserParams;
     ULONG ServiceNumber, TableIndex, Count, Index;
     ULONG64 UserRsp;
+    PVOID Routine;
 
     KiTrackInstrumentation(Thread);
 
@@ -216,7 +227,7 @@ KiSystemCallHandler(
         UserRsp = MmUserProbeAddress;
 
     UserParams = (PULONG64)UserRsp + 1;
-    KernelParams = (PULONG64)TrapFrame - MAX_SYSCALL_PARAMS;
+    KernelParams = (PULONG64)((PUCHAR)TrapFrame - MAX_SYSCALL_PARAM_SIZE);
 
     ServiceNumber = (ULONG)TrapFrame->Rax;
     Thread->SystemCallNumber = ServiceNumber;
@@ -251,16 +262,18 @@ KiSystemCallHandler(
     }
 
     /* The first four parameters arrive in registers; only the rest are copied from the user stack */
-    Count = Table->Number[ServiceNumber] / sizeof(ULONG64);
+    Routine = KiServiceTableRoutine(Table, ServiceNumber, &Count);
     ASSERT(Count <= MAX_SYSCALL_PARAMS);
+    if (Count > MAX_SYSCALL_PARAMS)
+    {
+        TrapFrame->Rax = STATUS_INVALID_SYSTEM_SERVICE;
+        return (PVOID)NtSyscallFailure;
+    }
 
     _SEH2_TRY
     {
-        if (Count <= MAX_SYSCALL_PARAMS)
-        {
-            for (Index = KI_REGISTER_PARAMS; Index < Count; Index++)
-                KernelParams[Index] = UserParams[Index];
-        }
+        for (Index = KI_REGISTER_PARAMS; Index < Count; Index++)
+            KernelParams[Index] = UserParams[Index];
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -269,5 +282,5 @@ KiSystemCallHandler(
     }
     _SEH2_END;
 
-    return KiServiceRoutineOf(Table, TableIndex, ServiceNumber);
+    return Routine;
 }

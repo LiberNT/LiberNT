@@ -3407,12 +3407,18 @@ SamrGetAliasMembership(IN SAMPR_HANDLE DomainHandle,
     ULONG ValueCount;
     ULONG DataLength;
     ULONG i, j;
-    ULONG RidIndex;
+    ULONG RidIndex = 0;
     NTSTATUS Status;
     WCHAR NameBuffer[9];
 
     TRACE("SamrGetAliasMembership(%p %p %p)\n",
           DomainHandle, SidArray, Membership);
+
+    for (i = 0; i < SidArray->Count; i++)
+    {
+        if (!RtlValidSid(SidArray->Sids[i].SidPointer))
+            return STATUS_INVALID_PARAMETER;
+    }
 
     RtlAcquireResourceShared(&SampResource,
                              TRUE);
@@ -3450,7 +3456,9 @@ SamrGetAliasMembership(IN SAMPR_HANDLE DomainHandle,
 
     for (i = 0; i < SidArray->Count; i++)
     {
-        ConvertSidToStringSid(SidArray->Sids[i].SidPointer, &MemberSidString);
+        Status = SampConvertSidToString(SidArray->Sids[i].SidPointer, &MemberSidString);
+        if (!NT_SUCCESS(Status))
+            goto done;
 TRACE("Open %S\n", MemberSidString);
 
         Status = SampRegOpenKey(MembersKeyHandle,
@@ -3475,7 +3483,7 @@ TRACE("Open %S\n", MemberSidString);
         if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
             Status = STATUS_SUCCESS;
 
-        LocalFree(MemberSidString);
+        RtlFreeHeap(RtlGetProcessHeap(), 0, MemberSidString);
     }
 
     if (MaxSidCount == 0)
@@ -3492,10 +3500,11 @@ TRACE("Open %S\n", MemberSidString);
         goto done;
     }
 
-    RidIndex = 0;
     for (i = 0; i < SidArray->Count; i++)
     {
-        ConvertSidToStringSid(SidArray->Sids[i].SidPointer, &MemberSidString);
+        Status = SampConvertSidToString(SidArray->Sids[i].SidPointer, &MemberSidString);
+        if (!NT_SUCCESS(Status))
+            goto done;
 TRACE("Open %S\n", MemberSidString);
 
         Status = SampRegOpenKey(MembersKeyHandle,
@@ -3512,7 +3521,7 @@ TRACE("Open %S\n", MemberSidString);
             {
                 TRACE("Found %lu values\n", ValueCount);
 
-                for (j = 0; j < ValueCount; j++)
+                for (j = 0; j < ValueCount && RidIndex < MaxSidCount; j++)
                 {
                     DataLength = 9 * sizeof(WCHAR);
                     Status = SampRegEnumerateValue(MemberKeyHandle,
@@ -3537,7 +3546,7 @@ TRACE("Open %S\n", MemberSidString);
         if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
             Status = STATUS_SUCCESS;
 
-        LocalFree(MemberSidString);
+        RtlFreeHeap(RtlGetProcessHeap(), 0, MemberSidString);
     }
 
 done:
@@ -3546,7 +3555,7 @@ done:
 
     if (NT_SUCCESS(Status))
     {
-        Membership->Count = MaxSidCount;
+        Membership->Count = RidIndex;
         Membership->Element = RidArray;
     }
     else

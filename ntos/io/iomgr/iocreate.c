@@ -927,6 +927,12 @@ IoCheckQuotaBufferValidity(
         EntryLength = FIELD_OFFSET(FILE_QUOTA_INFORMATION, Sid) +
                       Current->SidLength;
 
+        if (EntryLength < Current->SidLength)
+        {
+            *ErrorOffset = Offset;
+            return STATUS_INVALID_SID;
+        }
+
         if (EntryLength > Remaining)
         {
             *ErrorOffset = Offset;

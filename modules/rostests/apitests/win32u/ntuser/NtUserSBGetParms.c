@@ -9,8 +9,8 @@
 
 START_TEST(NtUserSBGetParms)
 {
+    struct { INT posMin, posMax, page, pos; } Data;
     SCROLLINFO Info;
-    SBDATA Data;
     HWND hWnd;
 
     hWnd = CreateWindowExW(0, L"STATIC", L"", WS_POPUP | WS_VSCROLL, 0, 0, 100, 100,

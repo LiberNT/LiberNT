@@ -1,30 +1,28 @@
 /*
  * PROJECT:     LiberNT WDDM DirectX Graphics Kernel
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     WDDM display device registration for win32ss integration
+ * PURPOSE:     WDDM display device registration for win32k integration
  * COPYRIGHT:   Copyright 2024-2025 LiberNT WDDM Team
  *
  * Overview
  * --------
  * This file bridges the gap between dxgkrnl's WDDM adapter lifecycle and
- * the win32ss display subsystem (win32k) which discovers display adapters
+ * the win32k display subsystem (win32k) which discovers display adapters
  * through the XPDM-era \Device\VideoN device objects and the
  * HARDWARE\DEVICEMAP\VIDEO registry key.
  *
  * After DxgkAdapterStart succeeds we:
  *   1. Create a \Device\Video0 device object owned by dxgkrnl
- *   2. Write the DEVICEMAP\VIDEO registry entries that win32ss reads
- *   3. Write InstalledDisplayDrivers=cdd for full WDDM adapters, or
- *      framebuf for display-only fallbacks
- *   4. Handle IOCTL_VIDEO_* requests from the display driver/win32ss
+ *   2. Write the DEVICEMAP\VIDEO registry entries that win32k reads
+ *   3. Write InstalledDisplayDrivers=cdd
+ *   4. Handle IOCTL_VIDEO_* requests from the display driver/win32k
  *
  * GPU scanout pipeline:
  *   SET_CURRENT_MODE  -> CommitVidPn (creates GPU resource, sets scanout)
  *   MAP_VIDEO_MEMORY  -> Allocate the display-only system-memory source
  *   CDD completed flush -> DxgkDdiPresentDisplayOnly (push pixels to GPU)
  *
- * This enables the existing win32ss EngpUpdateGraphicsDeviceList path to
- * discover the WDDM adapter without any changes to win32ss itself.
+ * win32k then enumerates the WDDM adapter as a graphics device.
  *
  * x86/amd64 notes
  * ---------------
@@ -89,6 +87,9 @@ typedef struct _DXGKP_DISPLAY_BRIDGE
     LONG                        DetachedFbMapCount;
     BOOLEAN                     DetachPending;
     PDXGKRNL_ADAPTER            DetachOwner;
+    /* Held while the adapter goes; guards the screen memory that win32k still maps then */
+    KMUTEX                      LeaveMutex;
+    PDXGKP_RETIRED_SHADOW_FB    LeftFbs;
 } DXGKP_DISPLAY_BRIDGE, *PDXGKP_DISPLAY_BRIDGE;
 
 static KSPIN_LOCK g_DisplayBridgeLock;
@@ -191,18 +192,7 @@ PCWSTR
 DxgkpSelectDisplayDriver(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
-    /*
-     * cdd.dll (ReactOS Canonical Display Driver, win32ss/drivers/displays/cdd)
-     * is the WDDM GDI display driver for EVERY WDDM adapter, exactly as on
-     * Windows — including display-only (DOD) miniports such as viogpudo. It
-     * stands up the primary surface, lets the GDI engine draw into it, and
-     * presents through the WDDM path (dxgkrnl's shadow framebuffer + present
-     * timer -> firmware GOP for Option A; a dxgkrnl-owned D3DKMT primary for
-     * Option B), and exposes the DWM composition escape contract. framebuf is
-     * written after cdd in the InstalledDisplayDrivers multi-sz as the
-     * load/enable fallback (see DxgkpRegWriteDisplayDrivers), so a cdd failure
-     * still boots the desktop.
-     */
+    /* cdd is the GDI display driver of every WDDM adapter, display-only miniports included */
     UNREFERENCED_PARAMETER(Adapter);
     return L"cdd";
 }
@@ -802,7 +792,6 @@ DxgkpSessionMayUseAdapter(
     BOOLEAN May;
 
     PAGED_CODE();
-    ASSERT(SessionId != 0);
 
     *ForNewSession = FALSE;
     InstanceId = DxgkpAdapterInstanceId(Adapter);
@@ -812,6 +801,9 @@ DxgkpSessionMayUseAdapter(
     Tail = DxgkpRemoteDisplayTail(InstanceId);
     if (Tail == NULL)
         May = Console == 0 || Console == SessionId;
+    /* TODO: a remote display adapter asked for by session 0; refused */
+    else if (SessionId == 0)
+        May = FALSE;
     else if (_wcsnicmp(Tail, NewSession, RTL_NUMBER_OF(NewSession) - 1) == 0 &&
              (Tail[RTL_NUMBER_OF(NewSession) - 1] == UNICODE_NULL || Tail[RTL_NUMBER_OF(NewSession) - 1] == L'_'))
     {
@@ -856,8 +848,6 @@ DxgkpUseAdapterInSession(
         return STATUS_SUCCESS;
     }
 
-    if (SessionId == 0)
-        return STATUS_SUCCESS;
     May = DxgkpSessionMayUseAdapter(Adapter, SessionId, &ForNewSession);
 
     KeAcquireSpinLock(&g_DisplayWin32kProcessLock, &OldIrql);
@@ -1382,40 +1372,25 @@ DxgkpRegWriteString(
                          (ULONG)((wcslen(Value) + 1) * sizeof(WCHAR)));
 }
 
-/* ========================================================================
- * Write InstalledDisplayDrivers as the ordered list {Primary, "framebuf"}.
- * win32k tries the entries in order, so cdd is loaded first and framebuf is
- * the load/enable fallback that keeps the desktop coming up if cdd fails.
- * ====================================================================== */
+/* InstalledDisplayDrivers names the display driver win32k loads for the adapter */
 static NTSTATUS
 DxgkpRegWriteDisplayDrivers(
     _In_ HANDLE  KeyHandle,
     _In_ PCWSTR  Primary)
 {
     UNICODE_STRING Name;
-    static const WCHAR Fallback[] = L"framebuf";
-    SIZE_T PrimCch = wcslen(Primary);
-    SIZE_T FbCch = (wcscmp(Primary, Fallback) != 0) ? wcslen(Fallback) : 0;
-    /* REG_MULTI_SZ: Primary '\0' [Fallback '\0'] final '\0' */
-    ULONG Len = (ULONG)((PrimCch + 1 + (FbCch ? FbCch + 1 : 0) + 1) * sizeof(WCHAR));
-    PWCHAR Buffer, p;
+    SIZE_T Characters = wcslen(Primary);
+    ULONG Length = (ULONG)((Characters + 2) * sizeof(WCHAR));
+    PWCHAR Buffer;
     NTSTATUS Status;
 
+    ASSERT(Characters != 0);
     RtlInitUnicodeString(&Name, L"InstalledDisplayDrivers");
-
-    Buffer = ExAllocatePoolWithTag(PagedPool, Len, TAG_DXGK_DISPLAY);
-    if (!Buffer)
+    Buffer = ExAllocatePoolZero(PagedPool, Length, TAG_DXGK_DISPLAY);
+    if (Buffer == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-
-    RtlZeroMemory(Buffer, Len);
-    p = Buffer;
-    wcscpy(p, Primary);
-    p += PrimCch + 1;
-    if (FbCch)
-        wcscpy(p, Fallback);
-    /* trailing double-NUL already zeroed by RtlZeroMemory */
-
-    Status = ZwSetValueKey(KeyHandle, &Name, 0, REG_MULTI_SZ, Buffer, Len);
+    RtlCopyMemory(Buffer, Primary, Characters * sizeof(WCHAR));
+    Status = ZwSetValueKey(KeyHandle, &Name, 0, REG_MULTI_SZ, Buffer, Length);
     ExFreePoolWithTag(Buffer, TAG_DXGK_DISPLAY);
     return Status;
 }
@@ -2639,6 +2614,84 @@ DxgkpCopyTargetEdid(
     }
     KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
     return HaveEdid;
+}
+
+/* A 1/1024 CIE coordinate of the EDID in the 1/10000 units of the video color capabilities */
+static LONG
+DxgkpColorCapabilityCoordinate(
+    _In_ LONG Coordinate)
+{
+    ASSERT(Coordinate >= 0 && Coordinate < 1024);
+    return (Coordinate * 10000 + 512) / 1024;
+}
+
+/*
+ * The color capabilities an EDID states: its primaries and white point, its
+ * display gamma (byte 23, the gamma times 100 less 100) and whether the
+ * display shows color (byte 24 bits 3 and 4, an RGB encoding on a digital
+ * input from EDID 1.4); every value is times 10000.
+ */
+static VOID
+DxgkpEdidColorCapabilities(
+    _In_reads_bytes_(128) CONST UCHAR *Edid,
+    _In_reads_(ExtensionCount) UCHAR (*Extensions)[128],
+    _In_ UCHAR ExtensionCount,
+    _Out_ PVIDEO_COLOR_CAPABILITIES Capabilities)
+{
+    DXGK_COLORIMETRY Colorimetry;
+    BOOLEAN Digital = (Edid[20] & 0x80) != 0;
+    BOOLEAN Color = (Edid[24] & 0x18) != 0 || (Digital && Edid[18] == 1 && Edid[19] >= 4);
+    LONG Gamma;
+
+    DxgkpEdidColorimetry(Edid, Extensions, ExtensionCount, &Colorimetry);
+    RtlZeroMemory(Capabilities, sizeof(*Capabilities));
+    Capabilities->Length = sizeof(*Capabilities);
+    Capabilities->AttributeFlags = Color ? VIDEO_DEVICE_COLOR : 0;
+    Capabilities->RedChromaticity_x = DxgkpColorCapabilityCoordinate(Colorimetry.RedPoint.cx);
+    Capabilities->RedChromaticity_y = DxgkpColorCapabilityCoordinate(Colorimetry.RedPoint.cy);
+    Capabilities->GreenChromaticity_x = DxgkpColorCapabilityCoordinate(Colorimetry.GreenPoint.cx);
+    Capabilities->GreenChromaticity_y = DxgkpColorCapabilityCoordinate(Colorimetry.GreenPoint.cy);
+    Capabilities->BlueChromaticity_x = DxgkpColorCapabilityCoordinate(Colorimetry.BluePoint.cx);
+    Capabilities->BlueChromaticity_y = DxgkpColorCapabilityCoordinate(Colorimetry.BluePoint.cy);
+    Capabilities->WhiteChromaticity_x = DxgkpColorCapabilityCoordinate(Colorimetry.WhitePoint.cx);
+    Capabilities->WhiteChromaticity_y = DxgkpColorCapabilityCoordinate(Colorimetry.WhitePoint.cy);
+    Capabilities->WhiteChromaticity_Y = 10000;
+    /* TODO: a gamma byte of 0xFF leaves the gamma to a display information extension, which is not read */
+    Gamma = Edid[23] != 0xFF ? ((LONG)Edid[23] + 100) * 100 : 0;
+    Capabilities->WhiteGamma = Gamma;
+    Capabilities->RedGamma = Gamma;
+    Capabilities->GreenGamma = Gamma;
+    Capabilities->BlueGamma = Gamma;
+}
+
+/* The color capabilities of the monitor a source shows on, from its EDID */
+static NTSTATUS
+DxgkpQueryColorCapabilities(
+    _In_opt_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _Out_writes_bytes_opt_(OutputLength) PVOID Output,
+    _In_ ULONG OutputLength,
+    _Out_ PULONG BytesReturned)
+{
+    UCHAR Edid[128];
+    UCHAR Extensions[DXGKP_EDID_MAX_EXTENSIONS][128];
+    UCHAR ExtensionCount = 0;
+    D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId;
+
+    PAGED_CODE();
+
+    *BytesReturned = 0;
+    if (Output == NULL || OutputLength < sizeof(VIDEO_COLOR_CAPABILITIES))
+        return STATUS_BUFFER_TOO_SMALL;
+    if (Adapter == NULL || !NT_SUCCESS(DxgkVidPnResolveTargetForSource(Adapter, VidPnSourceId, &TargetId)) ||
+        !DxgkpCopyTargetEdid(Adapter, TargetId, Edid, Extensions, &ExtensionCount))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    ASSERT(ExtensionCount <= DXGKP_EDID_MAX_EXTENSIONS);
+    DxgkpEdidColorCapabilities(Edid, Extensions, ExtensionCount, (PVIDEO_COLOR_CAPABILITIES)Output);
+    *BytesReturned = sizeof(VIDEO_COLOR_CAPABILITIES);
+    return STATUS_SUCCESS;
 }
 
 /* Whether the miniport can be asked for an HDR output at all. */
@@ -5546,6 +5599,8 @@ DxgkDisplayPresentCrossAdapter(
     _In_ SIZE_T SourceSize,
     _In_reads_opt_(RectCount) const RECT *Rects,
     _In_ ULONG RectCount,
+    _In_reads_(MoveCount) const DWM_MOVE_RECT *Moves,
+    _In_ ULONG MoveCount,
     _In_ ULONG64 CompositorGeneration)
 {
     C_ASSERT(sizeof(RECT) == sizeof(RECTL));
@@ -5565,8 +5620,8 @@ DxgkDisplayPresentCrossAdapter(
                                    SourceSize,
                                    (const RECTL *)Rects,
                                    RectCount,
-                                   NULL,
-                                   0,
+                                   Moves,
+                                   MoveCount,
                                    CompositorGeneration,
                                    "cross-adapter");
 }
@@ -6321,14 +6376,14 @@ DxgkpEnumMonitorPdos(
 static
 BOOLEAN
 DxgkpUnmapRetiredShadowFbLocked(
-    _Inout_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKP_RETIRED_SHADOW_FB *List,
     _In_ PVOID Fb,
     _Inout_ PVOID *FreeFb)
 {
     PDXGKP_RETIRED_SHADOW_FB *Link;
     PDXGKP_RETIRED_SHADOW_FB Retired;
 
-    for (Link = &Adapter->RetiredShadowFbs; *Link != NULL; Link = &(*Link)->Next)
+    for (Link = List; *Link != NULL; Link = &(*Link)->Next)
     {
         Retired = *Link;
         if (Retired->Fb != Fb)
@@ -6410,8 +6465,114 @@ DxgkpRedirectionSurfaceControl(
 /* ========================================================================
  * DxgkpDisplayDispatch -- IRP_MJ_DEVICE_CONTROL handler for \Device\Video0
  *
- * Handles IOCTL_VIDEO_* requests from framebuf.dll and win32ss.
+ * Handles IOCTL_VIDEO_* requests from cdd and win32k.
  * ====================================================================== */
+/* The window manager's graphics requests: internal, kernel mode, METHOD_NEITHER, one structure in and out */
+static
+BOOLEAN
+DxgkpDisplayResolveRequest(
+    _In_ PIRP Irp,
+    _Out_ PULONG IoControlCode,
+    _Outptr_result_maybenull_ PVOID *Buffer)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    ULONG Code = Stack->Parameters.DeviceIoControl.IoControlCode;
+
+    *IoControlCode = Code;
+    *Buffer = Irp->AssociatedIrp.SystemBuffer;
+    if (Code == IOCTL_DXGK_GDI_INIT_WIN32K_CALLBACKS)
+        *IoControlCode = IOCTL_VIDEO_INIT_WIN32K_CALLBACKS;
+    else if (Code == IOCTL_DXGK_GDI_USE_DEVICE_IN_SESSION)
+        *IoControlCode = IOCTL_VIDEO_USE_DEVICE_IN_SESSION;
+    else if (Code != IOCTL_DXGK_GDI_QUERY_ADAPTER)
+        return TRUE;
+
+    *Buffer = NULL;
+    if (Stack->MajorFunction != IRP_MJ_INTERNAL_DEVICE_CONTROL || Irp->RequestorMode != KernelMode)
+        return FALSE;
+    if (Stack->Parameters.DeviceIoControl.InputBufferLength != 0 &&
+        Stack->Parameters.DeviceIoControl.Type3InputBuffer != Irp->UserBuffer)
+    {
+        return FALSE;
+    }
+    *Buffer = Irp->UserBuffer;
+    return TRUE;
+}
+
+/* FIXME: Kind takes the value 2 measured for a display-only adapter and Adapter this graphics kernel's adapter object; what the engine does with either is unmeasured */
+static
+NTSTATUS
+DxgkpGdiQueryAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_writes_bytes_opt_(OutputLength) PVOID Buffer,
+    _In_ ULONG OutputLength,
+    _Out_ PULONG_PTR BytesReturned)
+{
+    PDXGKP_GDI_ADAPTER_ANSWER Answer = (PDXGKP_GDI_ADAPTER_ANSWER)Buffer;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+
+    *BytesReturned = 0;
+    if (Answer == NULL || OutputLength < sizeof(*Answer))
+        return STATUS_BUFFER_TOO_SMALL;
+    RtlZeroMemory(Answer, sizeof(*Answer));
+    Answer->Kind = 2;
+    Answer->Adapter = Adapter;
+    Answer->AdapterLuid = Adapter->AdapterLuid;
+    *BytesReturned = sizeof(*Answer);
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN
+DxgkpDisplayUnmapLeftFb(
+    _In_ PDXGKP_DISPLAY_BRIDGE Bridge,
+    _In_opt_ PVOID Fb)
+{
+    PVOID FreeFb = NULL;
+    BOOLEAN Unmapped;
+
+    PAGED_CODE();
+    if (Fb == NULL)
+        return FALSE;
+    (VOID)KeWaitForSingleObject(&Bridge->LeaveMutex, Executive, KernelMode, FALSE, NULL);
+    Unmapped = DxgkpUnmapRetiredShadowFbLocked(&Bridge->LeftFbs, Fb, &FreeFb);
+    KeReleaseMutex(&Bridge->LeaveMutex, FALSE);
+    ASSERT(FreeFb == NULL || Unmapped);
+    ASSERT(FreeFb == NULL || FreeFb == Fb);
+    if (FreeFb != NULL)
+    {
+        ExFreePoolWithTag(FreeFb, TAG_DXGK_DISPLAY);
+        DXGKRNL_INFO("DISPLAY_BRIDGE: win32k left the screen %p of a removed adapter\n", Fb);
+    }
+    return Unmapped;
+}
+
+/* win32k hears of a removed display on its own thread, so it unmaps the screen after the adapter went */
+static NTSTATUS
+DxgkpDisplayUnmapAfterRemoval(
+    _In_ PDXGKP_DISPLAY_BRIDGE Bridge,
+    _In_ PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PVOID RequestBuffer;
+    ULONG IoControlCode;
+    PVOID Fb;
+
+    PAGED_CODE();
+    if (!DxgkpDisplayResolveRequest(Irp, &IoControlCode, &RequestBuffer) ||
+        IoControlCode != IOCTL_VIDEO_UNMAP_VIDEO_MEMORY ||
+        RequestBuffer == NULL ||
+        Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(VIDEO_MEMORY))
+    {
+        return STATUS_DEVICE_REMOVED;
+    }
+    Fb = ((PVIDEO_MEMORY)RequestBuffer)->RequestedVirtualAddress;
+    if (DxgkpDisplayUnmapDetachedFb(Bridge, Fb) || DxgkpDisplayUnmapLeftFb(Bridge, Fb))
+        return STATUS_SUCCESS;
+    return STATUS_DEVICE_REMOVED;
+}
+
 static NTSTATUS
 NTAPI
 DxgkpDisplayDispatch(
@@ -6422,27 +6583,49 @@ DxgkpDisplayDispatch(
     NTSTATUS           Status = STATUS_NOT_SUPPORTED;
     ULONG              BytesReturned = 0;
     PDXGKRNL_ADAPTER   Adapter;
+    ULONG              IoControlCode;
+    PVOID              RequestBuffer;
 
     if (!ExAcquireRundownProtection(&Bridge->Rundown))
     {
-        Irp->IoStatus.Status = STATUS_DEVICE_REMOVED;
+        Status = DxgkpDisplayUnmapAfterRemoval(Bridge, Irp);
+        Irp->IoStatus.Status = Status;
         Irp->IoStatus.Information = 0;
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_DEVICE_REMOVED;
+        return Status;
     }
     Adapter = Bridge->Adapter;
 
-    switch (Stack->Parameters.DeviceIoControl.IoControlCode)
+    if (!DxgkpDisplayResolveRequest(Irp, &IoControlCode, &RequestBuffer))
     {
+        ExReleaseRundownProtection(&Bridge->Rundown);
+        Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
+    switch (IoControlCode)
+    {
+        case IOCTL_DXGK_GDI_QUERY_ADAPTER:
+        {
+            ULONG_PTR Returned = 0;
+
+            Status = Adapter != NULL ?
+                     DxgkpGdiQueryAdapter(Adapter, RequestBuffer, Stack->Parameters.DeviceIoControl.OutputBufferLength, &Returned) :
+                     STATUS_DEVICE_REMOVED;
+            BytesReturned = (ULONG)Returned;
+            break;
+        }
+
         case IOCTL_VIDEO_INIT_WIN32K_CALLBACKS:
         {
             /*
-             * win32ss sends this to register its VideoPortCallout callback
+             * win32k sends this to register its VideoPortCallout callback
              * and retrieve the physical device object.  We fill in the PDO
-             * from the adapter so win32ss can use it for PnP queries.
+             * from the adapter so win32k can use it for PnP queries.
              */
-            PVIDEO_WIN32K_CALLBACKS Callbacks =
-                (PVIDEO_WIN32K_CALLBACKS)Irp->AssociatedIrp.SystemBuffer;
+            PVIDEO_WIN32K_CALLBACKS Callbacks = (PVIDEO_WIN32K_CALLBACKS)RequestBuffer;
 
             DXGKRNL_TRACE("DxgkpDisplayDispatch: IOCTL_VIDEO_INIT_WIN32K_CALLBACKS\n");
 
@@ -6473,8 +6656,7 @@ DxgkpDisplayDispatch(
 
         case IOCTL_VIDEO_USE_DEVICE_IN_SESSION:
         {
-            PVIDEO_DEVICE_SESSION_STATUS SessionStatus =
-                (PVIDEO_DEVICE_SESSION_STATUS)Irp->AssociatedIrp.SystemBuffer;
+            PVIDEO_DEVICE_SESSION_STATUS SessionStatus = (PVIDEO_DEVICE_SESSION_STATUS)RequestBuffer;
 
             if (Irp->RequestorMode != KernelMode)
             {
@@ -6516,12 +6698,12 @@ DxgkpDisplayDispatch(
         case IOCTL_VIDEO_ENUM_MONITOR_PDO:
         {
             /*
-             * win32ss calls this to get a POINTER to an array of
+             * win32k calls this to get a POINTER to an array of
              * VIDEO_MONITOR_DEVICE structures.  The output buffer is
              * &pMonitorDevices (a pointer-sized slot).
              *
-             * The caller (EngpUpdateMonitorDevices) will iterate until
-             * it finds pdo==NULL, then free the array with ExFreePool.
+             * The caller walks it up to the entry whose pdo is NULL, then
+             * frees the array with ExFreePool.
              */
             DXGKRNL_TRACE("DxgkpDisplayDispatch: IOCTL_VIDEO_ENUM_MONITOR_PDO\n");
 
@@ -6693,7 +6875,7 @@ DxgkpDisplayDispatch(
         case IOCTL_VIDEO_MAP_VIDEO_MEMORY:
         {
             /*
-             * framebuf.dll requests a mapping of the video framebuffer.
+             * The display driver requests a mapping of the video framebuffer.
              *
              * For DOD (Display Only Driver) miniports like viogpudo, there
              * is no memory-mapped framebuffer BAR.  The GPU uses
@@ -6772,7 +6954,7 @@ DxgkpDisplayDispatch(
 
                 /*
                  * Allocate the system-memory primary from NonPagedPool. This
-                 * is where framebuf.dll and cdd render completed GDI updates.
+                 * is where cdd renders completed GDI updates.
                  */
                 FbVa = ExAllocatePoolZero(NonPagedPool, FbSize, TAG_DXGK_DISPLAY);
                 if (FbVa == NULL)
@@ -6878,7 +7060,7 @@ DxgkpDisplayDispatch(
             {
                 RequestedVa = VideoMemory->RequestedVirtualAddress;
             }
-            if (DxgkpDisplayUnmapDetachedFb(Bridge, RequestedVa))
+            if (DxgkpDisplayUnmapDetachedFb(Bridge, RequestedVa) || DxgkpDisplayUnmapLeftFb(Bridge, RequestedVa))
             {
                 Status = STATUS_SUCCESS;
                 break;
@@ -6892,7 +7074,7 @@ DxgkpDisplayDispatch(
                 LONG MapCount;
 
                 (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
-                if (RequestedVa != NULL && DxgkpUnmapRetiredShadowFbLocked(Adapter, RequestedVa, &OldFb))
+                if (RequestedVa != NULL && DxgkpUnmapRetiredShadowFbLocked(&Adapter->RetiredShadowFbs, RequestedVa, &OldFb))
                 {
                     NOTHING;
                 }
@@ -6951,7 +7133,7 @@ DxgkpDisplayDispatch(
                     }
                     else if (UnmappedFb != NULL)
                     {
-                        (VOID)DxgkpUnmapRetiredShadowFbLocked(Adapter, UnmappedFb, &OldFb);
+                        (VOID)DxgkpUnmapRetiredShadowFbLocked(&Adapter->RetiredShadowFbs, UnmappedFb, &OldFb);
                     }
                     DxgkpEndSharedSurfaceMutationLocked(Adapter);
                     KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
@@ -7235,7 +7417,8 @@ DxgkpDisplayDispatch(
         case IOCTL_VIDEO_QUERY_COLOR_CAPABILITIES:
         {
             DXGKRNL_TRACE("DxgkpDisplayDispatch: IOCTL_VIDEO_QUERY_COLOR_CAPABILITIES\n");
-            Status = STATUS_NOT_SUPPORTED;
+            Status = DxgkpQueryColorCapabilities(Adapter, 0, Irp->AssociatedIrp.SystemBuffer,
+                                                 Stack->Parameters.DeviceIoControl.OutputBufferLength, &BytesReturned);
             break;
         }
 
@@ -7752,6 +7935,9 @@ DxgkpSourceDisplayControl(
     Live = DxgkVidPnGetSourceDesktopSize(Adapter, Display->VidPnSourceId, &Width, &Height);
     switch (IoControlCode)
     {
+        case IOCTL_DXGK_GDI_QUERY_ADAPTER:
+            return DxgkpGdiQueryAdapter(Adapter, Buffer, OutputLength, BytesReturned);
+
         case IOCTL_VIDEO_INIT_WIN32K_CALLBACKS:
         {
             PVIDEO_WIN32K_CALLBACKS Callbacks = (PVIDEO_WIN32K_CALLBACKS)Buffer;
@@ -7929,6 +8115,15 @@ DxgkpSourceDisplayControl(
         case IOCTL_VIDEO_RESET_DEVICE:
             return STATUS_SUCCESS;
 
+        case IOCTL_VIDEO_QUERY_COLOR_CAPABILITIES:
+        {
+            ULONG ColorBytes;
+
+            Status = DxgkpQueryColorCapabilities(Adapter, Display->VidPnSourceId, Buffer, OutputLength, &ColorBytes);
+            *BytesReturned = ColorBytes;
+            return Status;
+        }
+
         case IOCTL_VIDEO_ENABLE_POINTER:
         case IOCTL_VIDEO_DISABLE_POINTER:
         case IOCTL_VIDEO_SET_POINTER_ATTR:
@@ -7952,9 +8147,18 @@ DxgkpSourceDisplayDispatch(
     ULONG_PTR BytesReturned = 0;
     PDXGKRNL_ADAPTER SurfaceAdapter = NULL;
     BOOLEAN Protected;
+    ULONG IoControlCode;
+    PVOID RequestBuffer;
     NTSTATUS Status;
 
     PAGED_CODE();
+    if (!DxgkpDisplayResolveRequest(Irp, &IoControlCode, &RequestBuffer))
+    {
+        Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
     (VOID)KeWaitForSingleObject(&Display->Mutex, Executive, KernelMode, FALSE, NULL);
     if (Display->Adapter == NULL &&
         Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_VIDEO_UNMAP_VIDEO_MEMORY)
@@ -7984,9 +8188,9 @@ DxgkpSourceDisplayDispatch(
     else
     {
         Status = DxgkpSourceDisplayControl(Display,
-                                           Stack->Parameters.DeviceIoControl.IoControlCode,
+                                           IoControlCode,
                                            Irp->RequestorMode,
-                                           Irp->AssociatedIrp.SystemBuffer,
+                                           RequestBuffer,
                                            Stack->Parameters.DeviceIoControl.InputBufferLength,
                                            Stack->Parameters.DeviceIoControl.OutputBufferLength,
                                            &BytesReturned);
@@ -8713,7 +8917,7 @@ DxgkpDisplayCreateVideoDevice(
  * Called after DxgkAdapterStart succeeds.  Creates a \Device\VideoN
  * device object (trying Video0 first, then Video1, Video2, etc. if
  * the name is already taken by videoprt / VGA) and populates the
- * registry entries so that win32ss can discover the WDDM adapter.
+ * registry entries so that win32k can discover the WDDM adapter.
  *
  * When another driver (typically videoprt for the VGA/BIOS framebuffer)
  * already owns \Device\Video0, we:
@@ -8800,6 +9004,7 @@ DxgkDisplayRegister(
         Bridge->DeviceObject = DeviceObject;
         ExInitializeRundownProtection(&Bridge->Rundown);
         KeInitializeSpinLock(&Bridge->DetachLock);
+        KeInitializeMutex(&Bridge->LeaveMutex, 0);
         Bridge->DeviceNumber = DeviceNumber;
     }
 
@@ -8845,8 +9050,6 @@ DxgkDisplayRegister(
         Bridge->InitialModePending = !Bridge->PersistentSettings || Disposition == REG_CREATED_NEW_KEY;
         DisplayDriverName = DxgkpSelectDisplayDriver(Adapter);
 
-        /* cdd is the canonical GDI driver for every WDDM adapter; framebuf is
-         * appended as the load/enable fallback so a cdd failure still boots. */
         DxgkpRegWriteDisplayDrivers(hDriverKey, DisplayDriverName);
 
         /* Write Device Description */
@@ -8866,10 +9069,7 @@ DxgkDisplayRegister(
             }
             else
             {
-                DxgkpRegWriteString(hDriverKey, L"Device Description",
-                                    (DisplayDriverName[0] == L'c')
-                                        ? L"WDDM Display Adapter (dxgkrnl/cdd)"
-                                        : L"WDDM Display-Only Adapter (dxgkrnl/framebuf)");
+                DxgkpRegWriteString(hDriverKey, L"Device Description", L"WDDM Display Adapter (dxgkrnl/cdd)");
             }
         }
 
@@ -9014,6 +9214,59 @@ Cleanup:
     return Status;
 }
 
+/* The display device keeps the screen memory that win32k maps until the last mapping goes; the rest is freed */
+static VOID
+DxgkpDisplayLeaveShadowFbs(
+    _Inout_ PDXGKP_DISPLAY_BRIDGE Bridge,
+    _Inout_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGKP_RETIRED_SHADOW_FB Retired;
+    PVOID Fb;
+    LONG MapCount;
+
+    PAGED_CODE();
+    ASSERT(Bridge->Adapter == NULL);
+    ASSERT(KeReadStateMutex(&Bridge->LeaveMutex) <= 0);
+    ASSERT(KeReadStateMutex(&Adapter->SharedPrimaryMutex) <= 0);
+    while (Adapter->RetiredShadowFbs != NULL)
+    {
+        Retired = Adapter->RetiredShadowFbs;
+        ASSERT(Retired->MapCount > 0);
+        Adapter->RetiredShadowFbs = Retired->Next;
+        Retired->Next = Bridge->LeftFbs;
+        Bridge->LeftFbs = Retired;
+    }
+    /* FIXME: screen memory that is an allocation of the driver goes with the adapter although win32k may still map it */
+    if (!Adapter->ShadowFbPoolOwned)
+        return;
+    Fb = Adapter->ShadowFb;
+    MapCount = Adapter->ShadowFbMapCount;
+    ASSERT(MapCount >= 0);
+    Adapter->ShadowFb = NULL;
+    Adapter->ShadowFbPitch = 0;
+    Adapter->ShadowFbSize = 0;
+    Adapter->ShadowFbPoolOwned = FALSE;
+    Adapter->ShadowFbMapCount = 0;
+    if (MapCount == 0)
+    {
+        if (Fb != NULL)
+            ExFreePoolWithTag(Fb, TAG_DXGK_DISPLAY);
+        return;
+    }
+    ASSERT(Fb != NULL);
+    Retired = ExAllocatePoolZero(NonPagedPool, sizeof(*Retired), TAG_DXGK_DISPLAY);
+    if (Retired == NULL)
+    {
+        DXGKRNL_WARN("DISPLAY_BRIDGE: no memory to note the mapped screen %p, it is never freed\n", Fb);
+        return;
+    }
+    DXGKRNL_INFO("DISPLAY_BRIDGE: screen %p of removed adapter %p stays for %ld mappings\n", Fb, Adapter, MapCount);
+    Retired->Fb = Fb;
+    Retired->MapCount = MapCount;
+    Retired->Next = Bridge->LeftFbs;
+    Bridge->LeftFbs = Retired;
+}
+
 /* ========================================================================
  * DxgkDisplayUnregister
  *
@@ -9025,7 +9278,6 @@ VOID
 DxgkDisplayUnregister(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
-    PVOID OldFb = NULL;
     PDXGKP_DISPLAY_BRIDGE Bridge;
 
     PAGED_CODE();
@@ -9036,33 +9288,15 @@ DxgkDisplayUnregister(
     if (Adapter->DisplayBridge == NULL)
         return;
     Bridge = Adapter->DisplayBridge;
+    (VOID)KeWaitForSingleObject(&Bridge->LeaveMutex, Executive, KernelMode, FALSE, NULL);
     DxgkpCloseDisplayBridge(Adapter, Bridge);
-    {
-        DxgkpStopPresentTimer(Adapter);
-        (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
-        DxgkpBeginSharedSurfaceMutationLocked(Adapter);
-        if (Adapter->ShadowFbPoolOwned)
-        {
-            OldFb = Adapter->ShadowFb;
-            Adapter->ShadowFb = NULL;
-            Adapter->ShadowFbPitch = 0;
-            Adapter->ShadowFbSize = 0;
-            Adapter->ShadowFbPoolOwned = FALSE;
-            Adapter->ShadowFbMapCount = 0;
-        }
-        while (Adapter->RetiredShadowFbs != NULL)
-        {
-            PDXGKP_RETIRED_SHADOW_FB Retired = Adapter->RetiredShadowFbs;
-
-            Adapter->RetiredShadowFbs = Retired->Next;
-            ExFreePoolWithTag(Retired->Fb, TAG_DXGK_DISPLAY);
-            ExFreePoolWithTag(Retired, TAG_DXGK_DISPLAY);
-        }
-        DxgkpEndSharedSurfaceMutationLocked(Adapter);
-        KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
-        if (OldFb != NULL)
-            ExFreePoolWithTag(OldFb, TAG_DXGK_DISPLAY);
-    }
+    DxgkpStopPresentTimer(Adapter);
+    (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
+    DxgkpBeginSharedSurfaceMutationLocked(Adapter);
+    DxgkpDisplayLeaveShadowFbs(Bridge, Adapter);
+    DxgkpEndSharedSurfaceMutationLocked(Adapter);
+    KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
+    KeReleaseMutex(&Bridge->LeaveMutex, FALSE);
 
     Adapter->DisplayDeviceName[0] = L'\0';
     if (DxgkpDisplayBridgeDetached(Bridge))
@@ -9079,9 +9313,8 @@ DxgkDisplayUnregister(
 /* ========================================================================
  * DxgkpDisplayPnpDispatch -- IRP_MJ_PNP handler for \Device\Video0
  *
- * Handles PnP IRPs that win32ss sends to the display device object.
- * In particular, EngpPnPTargetRelationRequest sends
- * IRP_MN_QUERY_DEVICE_RELATIONS(TargetDeviceRelation) which must return
+ * Handles PnP IRPs that win32k sends to the display device object.
+ * In particular, its IRP_MN_QUERY_DEVICE_RELATIONS(TargetDeviceRelation) must return
  * a DEVICE_RELATIONS pointing to the physical device object.
  * ====================================================================== */
 static NTSTATUS
@@ -9274,4 +9507,95 @@ DxgkDisplayDispatchClose(
 
     *Status = DxgkpDisplayClose(DeviceObject, Irp);
     return TRUE;
+}
+
+/* The adapter and source a display device object stands for; the adapter comes back referenced */
+NTSTATUS
+DxgkDisplayResolveDeviceObject(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Outptr_ PDXGKRNL_ADAPTER *Adapter,
+    _Out_ D3DDDI_VIDEO_PRESENT_SOURCE_ID *SourceId)
+{
+    PDXGKRNL_ADAPTER Started[MAX_ENUM_ADAPTERS];
+    PDXGKP_SOURCE_DISPLAY Display;
+    PDXGKP_DISPLAY_BRIDGE Bridge;
+    ULONG Count;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(DeviceObject != NULL);
+    ASSERT(Adapter != NULL);
+    ASSERT(SourceId != NULL);
+
+    *Adapter = NULL;
+    *SourceId = D3DDDI_ID_UNINITIALIZED;
+
+    Display = DxgkpSourceDisplayFromDevice(DeviceObject);
+    if (Display != NULL)
+    {
+        KeWaitForSingleObject(&Display->Mutex, Executive, KernelMode, FALSE, NULL);
+        if (Display->Adapter != NULL && DxgkReferenceAdapter(Display->Adapter))
+        {
+            *Adapter = Display->Adapter;
+            *SourceId = Display->VidPnSourceId;
+        }
+        KeReleaseMutex(&Display->Mutex, FALSE);
+        return (*Adapter != NULL) ? STATUS_SUCCESS : STATUS_DEVICE_DOES_NOT_EXIST;
+    }
+
+    if (DxgkpDisplayBridgeFromDevice(DeviceObject) == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Count = DxgkReferenceStartedAdapters(Started, RTL_NUMBER_OF(Started));
+    ASSERT(Count <= RTL_NUMBER_OF(Started));
+    for (Index = 0; Index < Count; Index++)
+    {
+        BOOLEAN Match = FALSE;
+
+        Bridge = DxgkpAcquireDisplayBridge(Started[Index]);
+        if (Bridge != NULL)
+        {
+            Match = (Bridge->DeviceObject == DeviceObject);
+            ExReleaseRundownProtection(&Bridge->Rundown);
+        }
+        if (Match && *Adapter == NULL)
+        {
+            *Adapter = Started[Index];
+            *SourceId = 0;
+            continue;
+        }
+        DxgkDereferenceAdapter(Started[Index]);
+    }
+    return (*Adapter != NULL) ? STATUS_SUCCESS : STATUS_DEVICE_DOES_NOT_EXIST;
+}
+
+/* The EDID of the monitor on a target, its extension blocks after the base block */
+NTSTATUS
+DxgkDisplayCopyTargetEdid(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_writes_bytes_opt_(BufferSize) PUCHAR Buffer,
+    _In_ ULONG BufferSize,
+    _Out_ PULONG EdidSize)
+{
+    UCHAR Edid[128];
+    UCHAR Extensions[DXGKP_EDID_MAX_EXTENSIONS][128];
+    UCHAR ExtensionCount;
+    ULONG Size;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(EdidSize != NULL);
+
+    *EdidSize = 0;
+    if (!DxgkpCopyTargetEdid(Adapter, TargetId, Edid, Extensions, &ExtensionCount))
+        return STATUS_NOT_FOUND;
+    ASSERT(ExtensionCount <= DXGKP_EDID_MAX_EXTENSIONS);
+
+    Size = sizeof(Edid) + ExtensionCount * (ULONG)sizeof(Extensions[0]);
+    *EdidSize = Size;
+    if (Buffer == NULL || BufferSize < Size)
+        return STATUS_BUFFER_TOO_SMALL;
+    RtlCopyMemory(Buffer, Edid, sizeof(Edid));
+    RtlCopyMemory(Buffer + sizeof(Edid), Extensions, ExtensionCount * sizeof(Extensions[0]));
+    return STATUS_SUCCESS;
 }

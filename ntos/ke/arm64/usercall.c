@@ -7,6 +7,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -237,7 +238,7 @@ KiSystemService(
 #else
             (Thread->ServiceTable == KeServiceDescriptorTable) &&
 #endif
-            (PspW32ProcessCallout != NULL) && (PspW32ThreadCallout != NULL))
+            PsWin32CalloutsEstablished())
         {
             return TRUE;
         }
@@ -258,6 +259,7 @@ KiSystemService(
         }
     }
 
+    /* TODO: a table the loader compacted is not decoded here; the amd64 dispatcher reads it through KiServiceTableRoutine */
     SystemCall = (PVOID)DescriptorTable->Base[ServiceNumber];
     ArgumentCount = DescriptorTable->Number[ServiceNumber] / sizeof(ULONG_PTR);
     if (ArgumentCount > KI_ARM64_MAX_SYSCALL_ARGUMENTS)

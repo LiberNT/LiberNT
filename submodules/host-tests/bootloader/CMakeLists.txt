@@ -90,6 +90,8 @@ host_c_test(NAME bootloader.virtual_disk SOURCE t_virtual_disk.c COMPONENT winlo
             ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/uefi/uefi.c ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/winload/lpb.c
             ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/winload/ramdisk.c)
 host_c_test(NAME bootloader.boot_menu_logo_key SOURCE t_boot_menu_logo_key.c COMPONENT winload)
+host_c_test(NAME bootloader.image_signature SOURCE t_image_signature.c COMPONENT winload
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/bootloader/lib/pe.c)
 host_c_test(NAME bootloader.arm_page_tables SOURCE t_arm_page_tables.c COMPONENT winload ARCH arm)
 host_c_test(NAME bootloader.arm_acpi_place SOURCE t_arm_acpi_place.c COMPONENT winload ARCH arm)
 host_c_test(NAME bootloader.arm_par_access SOURCE t_arm_par_access.c COMPONENT winload ARCH arm)

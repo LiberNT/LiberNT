@@ -40,6 +40,9 @@
 #endif
 
 #include "wine/debug.h"
+#ifdef __LIBERNT__
+#include <libernt/capialgid.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(wintrust);
 
@@ -3241,7 +3244,11 @@ static BOOL sip_create_indirect_data(SIP_SUBJECTINFO* pSubjectInfo, DWORD* pcbIn
     }
 
     SetLastError(ERROR_SUCCESS);
+#ifdef __LIBERNT__
+    if (!(alg = CapiAlgIdFromOid(pSubjectInfo->DigestAlgorithm.pszObjId)) || GET_ALG_CLASS(alg) != ALG_CLASS_HASH)
+#else
     if (!(alg = CertOIDToAlgId(pSubjectInfo->DigestAlgorithm.pszObjId)) || GET_ALG_CLASS(alg) != ALG_CLASS_HASH)
+#endif
         return FALSE;
     if (pSubjectInfo->hProv)
         prov = pSubjectInfo->hProv;

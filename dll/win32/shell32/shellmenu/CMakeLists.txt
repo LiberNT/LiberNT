@@ -5,22 +5,23 @@ add_definitions(
     -D_UNICODE)
 
 if(DBG)
-    add_definitions(-D_DEBUG=1) # CORE-17505
+    add_definitions(-D_DEBUG=1)
 endif()
 
 list(APPEND SOURCE
-    CMenuDeskBar.cpp
-    CMenuFocusManager.cpp
-    CMenuSite.cpp
-    CMergedFolder.cpp
-    CStartMenu.cpp
     CTrackShellMenu.cpp
+    foldersource.cpp
     menuband.cpp
-    menufolder.cpp
-    menuitems.cpp
-    menuselect.cpp
-    menutoolbar.cpp
-    menutracking.cpp)
+    menuentry.cpp
+    menuinput.cpp
+    menulook.cpp
+    menuopen.cpp
+    menupane.cpp
+    menupopup.cpp
+    menusite.cpp
+    menutracker.cpp
+    mergedfolder.cpp
+    systemsource.cpp)
 
 add_library(shellmenu OBJECT ${SOURCE})
 target_link_libraries(shellmenu PRIVATE atl_classes cppstl)

@@ -523,7 +523,8 @@ static NTSTATUS load_norm_table( ULONG form, const struct norm_table **info )
     NTSTATUS status;
 
     if (!form) return STATUS_INVALID_PARAMETER;
-    if (form >= RTL_NUMBER_OF(norm_tables)) return STATUS_OBJECT_NAME_NOT_FOUND;
+    form = (UCHAR)form;
+    if (!form || form >= RTL_NUMBER_OF(norm_tables)) return STATUS_OBJECT_NAME_NOT_FOUND;
 
     if (!norm_tables[form])
     {

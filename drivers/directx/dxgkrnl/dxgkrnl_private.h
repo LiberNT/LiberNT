@@ -74,7 +74,7 @@
 /*
  * d3dukmdt.h (pulled in transitively by d3dkmddi.h) uses UINT before any
  * kernel header defines that type.  windef.h supplies it via minwindef.h.
- * This is safe in kernel mode — other ReactOS kernel drivers do the same.
+ * This is safe in kernel mode — other LiberNT kernel drivers do the same.
  */
 #include <windef.h>
 
@@ -93,7 +93,7 @@
 #include <libernt/drivers/directx/dxgmms2.h>
 #include "d3dkmt.h"
 
-/* ---- ReactOS WDDM private adapter-level interface ---------------------- */
+/* ---- LiberNT WDDM private adapter-level interface ---------------------- */
 #include <libernt/rddm/rxgkinterface.h>
 
 struct _DXGK_REDIRECTION_SURFACE_CREATE;
@@ -177,6 +177,7 @@ typedef struct _DXGKVMM_RESOURCE DXGKVMM_RESOURCE, *PDXGKVMM_RESOURCE;
 #define TAG_DXGK_CONTEXT    'CxgD'   /* DXGC - per-context                */
 #define TAG_DXGK_ALLOC      'LxgD'   /* DXGL - per-allocation             */
 #define TAG_DXGK_PROCESS    'PxgD'   /* DXGP - per-process state          */
+#define TAG_DXGK_THREAD     'ExgD'
 #define TAG_DXGK_SYNC       'YxgD'   /* DXGY - sync objects               */
 #define TAG_DXGK_REGISTRY   'RxgD'   /* DXGR - registry path buffer       */
 #define TAG_DXGK_RESOURCES  'SxgD'   /* DXGS - segment/child descriptors  */
@@ -401,7 +402,7 @@ struct _DXGKRNL_MINIPORT_CONTEXT
     BOOLEAN                     UseDodLayout;
 
     /* TRUE for the in-box basic-display fallback miniport (softgpu) —
-     * the ReactOS equivalent of Windows' MSBDD.  The fallback only holds
+     * the LiberNT equivalent of Windows' MSBDD.  The fallback only holds
      * the boot display until a real miniport acquires POST display
      * ownership, at which point dxgkrnl stops it (see
      * DxgkCbAcquirePostDisplayOwnership).  OS-side policy knob only; no
@@ -1302,7 +1303,7 @@ struct _DXGKRNL_ADAPTER
     /*
      * Shadow framebuffer tracking for DOD (Display Only Driver) present path.
      * ShadowFb is the kernel VA of the NonPagedPool shadow framebuffer that
-     * framebuf.dll renders into. ShadowFbPitch is the byte stride and
+     * cdd renders into. ShadowFbPitch is the byte stride and
      * ShadowFbSize is the total byte count.
      * Set during IOCTL_VIDEO_MAP_VIDEO_MEMORY; cleared at adapter stop.
      */
@@ -2299,6 +2300,7 @@ typedef struct _DXGKRNL_GPUVA_PAGE_TABLE
     DXGK_PTE                    *Entries64KB;
 
     D3DGPU_VIRTUAL_ADDRESS      PagingVa;
+    BOOLEAN                     FromPool;
 
     /* Child table pointers (non-leaf only, EntryCount entries), else NULL. */
     struct _DXGKRNL_GPUVA_PAGE_TABLE **Children;
@@ -4458,6 +4460,28 @@ DxgkDestroyRedirectionSurface(
 VOID
 DxgkRedirectionInitialize(VOID);
 
+#define IOCTL_DXGK_WIN32K_HANDOVER CTL_CODE(FILE_DEVICE_VIDEO, 0x815, METHOD_NEITHER, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+#define IOCTL_DXGK_GDI_INIT_WIN32K_CALLBACKS CTL_CODE(FILE_DEVICE_VIDEO, 0x807, METHOD_NEITHER, FILE_ANY_ACCESS)
+#define IOCTL_DXGK_GDI_USE_DEVICE_IN_SESSION CTL_CODE(FILE_DEVICE_VIDEO, 0x80A, METHOD_NEITHER, FILE_ANY_ACCESS)
+#define IOCTL_DXGK_GDI_QUERY_ADAPTER CTL_CODE(FILE_DEVICE_VIDEO, 0x80C, METHOD_NEITHER, FILE_ANY_ACCESS)
+
+/* The answer to the window manager's adapter query on a display device: 32 bytes, output only */
+typedef struct _DXGKP_GDI_ADAPTER_ANSWER
+{
+    ULONG Kind;
+    PVOID Adapter;
+    LUID AdapterLuid;
+    ULONG64 Reserved;
+} DXGKP_GDI_ADAPTER_ANSWER, *PDXGKP_GDI_ADAPTER_ANSWER;
+
+C_ASSERT(sizeof(DXGKP_GDI_ADAPTER_ANSWER) == 0x20 || sizeof(PVOID) != 8);
+C_ASSERT(FIELD_OFFSET(DXGKP_GDI_ADAPTER_ANSWER, AdapterLuid) == 0x10 || sizeof(PVOID) != 8);
+
+NTSTATUS
+DxgkpDispatchWin32kHandOver(
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION Stack);
+
 NTSTATUS
 DxgkRegisterWin32kCddInterface(
     _In_ const DXGKRNL_WIN32K_CDD_INTERFACE *Interface);
@@ -4579,14 +4603,14 @@ NTAPI
 DxgkVidPnAnySourceExclusivelyOwned(VOID);
 
 /* ========================================================================
- * Function prototypes — display.c  (WDDM ↔ win32ss display bridge)
+ * Function prototypes — display.c  (WDDM ↔ win32k display bridge)
  * ====================================================================== */
 
 /*
  * DxgkDisplayRegister
  *
  * Creates \Device\Video0 and populates DEVICEMAP\VIDEO registry entries
- * so that win32ss can discover the WDDM adapter.  Called from
+ * so that win32k can discover the WDDM adapter.  Called from
  * DxgkAdapterStart after the miniport has been successfully started.
  */
 NTSTATUS
@@ -4623,6 +4647,45 @@ DxgkDisplayResolveVideoDevice(
     _In_ PCUNICODE_STRING DeviceName,
     _Out_ PDXGKRNL_ADAPTER *Adapter,
     _Out_ D3DDDI_VIDEO_PRESENT_SOURCE_ID *SourceId);
+
+NTSTATUS
+DxgkDisplayResolveDeviceObject(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Outptr_ PDXGKRNL_ADAPTER *Adapter,
+    _Out_ D3DDDI_VIDEO_PRESENT_SOURCE_ID *SourceId);
+
+NTSTATUS
+DxgkDisplayCopyTargetEdid(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_writes_bytes_opt_(BufferSize) PUCHAR Buffer,
+    _In_ ULONG BufferSize,
+    _Out_ PULONG EdidSize);
+
+NTSTATUS
+DxgkW32kEnumAdapters2(
+    _Inout_ D3DKMT_ENUMADAPTERS2 *Enum,
+    _In_ KPROCESSOR_MODE BufferMode);
+
+NTSTATUS
+NTAPI
+DxgkCloseAdapter(
+    _In_ CONST D3DKMT_CLOSEADAPTER *pCloseAdapter);
+
+NTSTATUS
+DxgkW32kPollDisplayChildren(
+    _In_ CONST D3DKMT_POLLDISPLAYCHILDREN *Poll);
+
+NTSTATUS
+DxgkW32kRegisterDwmProcess(VOID);
+
+BOOLEAN
+DxgkW32kIsDwmProcess(
+    _In_ PEPROCESS Process);
+
+NTSTATUS
+DxgkW32kGetSharedResourceAdapterLuid(
+    _Inout_ D3DKMT_GETSHAREDRESOURCEADAPTERLUID *Query);
 
 BOOLEAN
 DxgkDisplayBeginRemove(
@@ -4883,6 +4946,7 @@ DxgkDisplayPresentRect(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_opt_ const RECT *DirtyRect);
 
+struct _DWM_MOVE_RECT;
 NTSTATUS
 DxgkDisplayPresentCrossAdapter(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -4892,6 +4956,8 @@ DxgkDisplayPresentCrossAdapter(
     _In_ SIZE_T SourceSize,
     _In_reads_opt_(RectCount) const RECT *Rects,
     _In_ ULONG RectCount,
+    _In_reads_(MoveCount) const struct _DWM_MOVE_RECT *Moves,
+    _In_ ULONG MoveCount,
     _In_ ULONG64 CompositorGeneration);
 
 NTSTATUS

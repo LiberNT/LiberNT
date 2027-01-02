@@ -5,18 +5,24 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "subsystems/win/win32k/user/ntuser/input.c"
-#define DbgDefaultChannel PowerDebugChannel
-#include "subsystems/win/win32k/user/ntuser/power.c"
+#include "subsystems/win/win32k/win32kbase/input.c"
+#include "subsystems/win/win32k/win32kbase/power.c"
 #include <hostrt.h>
+#include "session.h"
 
-static SERVERINFO Server;
-PSERVERINFO gpsi = &Server;
-BOOLEAN gbConsoleSession;
+static const PCW32K_SESSION_PART HostBaseParts[] = { &W32kInputSessionPart };
+
+W32K_FULL_CALLBACKS W32kFullCallbacks;
+static W32K_SESSION Session;
+static ULONG SessionId;
 static ULONG Asked;
 
-ULONGLONG APIENTRY EngGetTickCount(VOID) { return 1000; }
-PVOID NTAPI PsGetCurrentProcessWin32Process(VOID) { return NULL; }
+PW32K_SESSION W32kCurrentSession(VOID) { return &Session; }
+BOOLEAN NTAPI W32kIsUserLocked(VOID) { return TRUE; }
+BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return TRUE; }
+ULONG NTAPI PsGetCurrentProcessSessionId(VOID) { return SessionId; }
+ULONG NTAPI RtlGetActiveConsoleId(VOID) { return 1; }
+NTSTATUS NTAPI RtlSetSystemGlobalData(RTL_SYSTEM_GLOBAL_DATA_ID DataId, PVOID Buffer, ULONG Size) { return STATUS_SUCCESS; }
 
 VOID NTAPI PoSetSystemState(EXECUTION_STATE Flags)
 {
@@ -31,36 +37,26 @@ NTSTATUS NTAPI ZwPowerInformation(POWER_INFORMATION_LEVEL Level, PVOID Input, UL
     return STATUS_SUCCESS;
 }
 
-static VOID Learn(MONITOR_DISPLAY_STATE State)
-{
-    WIN32_POWEREVENT_PARAMETERS Parameters = { PsW32DisplayState, State };
-
-    IntHandlePowerEventWorker(&Parameters);
-}
-
 static VOID CheckInput(PCSTR What, ULONG Expected)
 {
     Asked = 0;
-    IntLastInputTick(TRUE);
+    W32kUpdateLastInputTime(FALSE);
     HOST_CHECK_MSG(Asked == Expected, "%s: input asked %u times for the display", What, (unsigned)Asked);
 }
 
 int main(void)
 {
-    InitializeListHead(&gPowerNotifyList);
-    gbConsoleSession = TRUE;
+    HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
+    SessionId = 1;
+    W32kSetConsoleDisplayState(PowerMonitorOn);
     CheckInput("the display goes off and win32k does not know yet", 1);
-    Learn(PowerMonitorOff);
+    W32kSetConsoleDisplayState(PowerMonitorOff);
     CheckInput("the display is off", 1);
     CheckInput("the first wake was taken back", 1);
-    Learn(PowerMonitorOn);
+    W32kSetConsoleDisplayState(PowerMonitorOn);
     CheckInput("the display is on", 1);
 
-    Asked = 0;
-    IntLastInputTick(FALSE);
-    HOST_CHECK(Asked == 0);
-
-    gbConsoleSession = FALSE;
+    SessionId = 2;
     CheckInput("a remote session", 0);
     return HOST_CHECK_DONE();
 }

@@ -17,6 +17,7 @@
 
 #define NDEBUG
 #include <debug.h>
+#include <libernt/capialgid.h>
 
 #define PS_LINE_LENGTH 64
 #define PS_MAXIMUM_FILE_SIZE (256 * 1024 * 1024)
@@ -483,7 +484,7 @@ PsOpenHash(
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    AlgorithmId = CertOIDToAlgId(Algorithm);
+    AlgorithmId = CapiAlgIdFromOid(Algorithm);
     if (GET_ALG_CLASS(AlgorithmId) != ALG_CLASS_HASH)
     {
         SetLastError(NTE_BAD_ALGID);

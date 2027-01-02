@@ -434,6 +434,7 @@ static VOID Mount(VOID)
     Object.FsContext2 = &File;
     File.IsVolumeOpen = TRUE;
     File.DesiredAccess = FILE_READ_DATA | FILE_WRITE_DATA;
+    File.ManageVolumeAccess = TRUE;
     Volume.StorageDevice = &Storage;
     Volume.DiskVolume = (PNtfsVolume)&Volume;
     Volume.OpenHandleCount = 1;
@@ -514,6 +515,7 @@ static VOID CheckShrinkLock(VOID)
     Fresh = &Another;
     Another.FsContext2 = &Next;
     Next.IsVolumeOpen = TRUE;
+    Next.ManageVolumeAccess = TRUE;
     Volume.VolumeHandleCount++;
     Volume.VolumeShareAccess.OpenCount++;
     HOST_CHECK(NtfsAddOpenHandle(&Volume) == STATUS_SUCCESS);
@@ -652,6 +654,7 @@ static VOID CheckUnlock(BOOLEAN CloseOldFirst)
     Fresh = &Another;
     Another.FsContext2 = &Next;
     Next.IsVolumeOpen = TRUE;
+    Next.ManageVolumeAccess = TRUE;
     Volume.VolumeHandleCount++;
     Volume.VolumeShareAccess.OpenCount++;
     HOST_CHECK(NtfsAddOpenHandle(&Volume) == STATUS_SUCCESS);

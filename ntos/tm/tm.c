@@ -534,6 +534,25 @@ TmInitializeTransactionManager(
     return STATUS_SUCCESS;
 }
 
+/* The system has every access to a manager that the kernel makes, and administrators may query it */
+static SECURITY_DESCRIPTOR TmpKernelManagerSecurity;
+static ULONG TmpKernelManagerDacl[32];
+
+static
+BOOLEAN
+TmpInitializeKernelManagerSecurity(VOID)
+{
+    PACL Dacl = (PACL)TmpKernelManagerDacl;
+
+    return NT_SUCCESS(RtlCreateAcl(Dacl, sizeof(TmpKernelManagerDacl), ACL_REVISION)) &&
+           NT_SUCCESS(RtlAddAccessAllowedAce(Dacl, ACL_REVISION, TRANSACTIONMANAGER_ALL_ACCESS, SeLocalSystemSid)) &&
+           NT_SUCCESS(RtlAddAccessAllowedAce(Dacl, ACL_REVISION, TRANSACTIONMANAGER_QUERY_INFORMATION, SeAliasAdminsSid)) &&
+           NT_SUCCESS(RtlCreateSecurityDescriptor(&TmpKernelManagerSecurity, SECURITY_DESCRIPTOR_REVISION)) &&
+           NT_SUCCESS(RtlSetOwnerSecurityDescriptor(&TmpKernelManagerSecurity, SeLocalSystemSid, FALSE)) &&
+           NT_SUCCESS(RtlSetGroupSecurityDescriptor(&TmpKernelManagerSecurity, SeLocalSystemSid, FALSE)) &&
+           NT_SUCCESS(RtlSetDaclSecurityDescriptor(&TmpKernelManagerSecurity, TRUE, Dacl, FALSE));
+}
+
 NTSTATUS
 NTAPI
 NtCreateTransactionManager(
@@ -545,6 +564,7 @@ NtCreateTransactionManager(
     _In_opt_ ULONG CommitStrength)
 {
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    OBJECT_ATTRIBUTES Secured;
     HANDLE Handle;
     NTSTATUS Status;
     PKTM Tm;
@@ -564,6 +584,17 @@ NtCreateTransactionManager(
     if (!(CreateOptions & TRANSACTION_MANAGER_VOLATILE))
     {
         return STATUS_NOT_SUPPORTED;
+    }
+
+    /* Every user can list the identifiers, so a manager of the kernel is not left for anyone to open */
+    if (PreviousMode == KernelMode && (ObjectAttributes == NULL || ObjectAttributes->SecurityDescriptor == NULL))
+    {
+        if (ObjectAttributes != NULL)
+            Secured = *ObjectAttributes;
+        else
+            InitializeObjectAttributes(&Secured, NULL, 0, NULL, NULL);
+        Secured.SecurityDescriptor = &TmpKernelManagerSecurity;
+        ObjectAttributes = &Secured;
     }
 
     Status = ObCreateObject(PreviousMode,
@@ -1023,7 +1054,8 @@ TmpInitSystem(VOID)
                            FIELD_OFFSET(KTM, NamespaceLink),
                            FIELD_OFFSET(KTM, TmIdentity));
 
-    if (!NT_SUCCESS(TmpCreateObjectType(L"TmTm",
+    if (!TmpInitializeKernelManagerSecurity() ||
+        !NT_SUCCESS(TmpCreateObjectType(L"TmTm",
                                         &TmpTransactionManagerMapping,
                                         TRANSACTIONMANAGER_ALL_ACCESS,
                                         sizeof(KTM),

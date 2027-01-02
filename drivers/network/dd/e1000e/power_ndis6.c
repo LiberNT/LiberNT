@@ -214,7 +214,11 @@ E1000ConfigureWakeOnLan(
     E1000_WRITE_REG(Adapter, E1000_REG_WUC, E1000_WUC_PME_EN);
 
     /* The filters work on what the receiver accepts, so it stays on, without a buffer to write to */
-    E1000_WRITE_REG(Adapter, E1000_REG_RDT, E1000_READ_REG(Adapter, E1000_REG_RDH));
+    if (Adapter->IsIgc)
+        E1000_WRITE_REG(Adapter, E1000_REG_IGC_RXDCTL,
+                        E1000_READ_REG(Adapter, E1000_REG_IGC_RXDCTL) & ~E1000_IGC_DCTL_ENABLE);
+    else
+        E1000_WRITE_REG(Adapter, E1000_REG_RDT, E1000_READ_REG(Adapter, E1000_REG_RDH));
     E1000_WRITE_REG(Adapter, E1000_REG_RCTL, E1000_RCTL_EN | E1000_RCTL_BAM);
 
     DPRINT1("E1000: Wake-on-LAN configured - WUFC=0x%08x\n", Filters);

@@ -11,6 +11,7 @@
 #include <libernt/fdtlib.h>
 #include "../include/halpnp.h"
 #include "../include/halfdt.h"
+#include "../include/halfdtpci.h"
 #include <libernt/hal/acpi_pci.h>
 #include <libernt/drivers/reshubio.h>
 
@@ -444,42 +445,24 @@ HalpFdtDescribePciHost(
     _Out_opt_ PHALP_FDT_PCI_HOST Host)
 {
     HALP_FDT_PCI_HOST Local;
-    ULONG Length, ParentCells, Unused, Entry, Flags;
-    ULONG64 BusAddress, CpuAddress, Size;
-    const VOID *Property;
+    HALP_FDT_PCI_RANGES Ranges;
+    HALP_FDT_PCI_WINDOW Window;
 
     if (!HalpFdtIsCompatible(Node, "pci-host-ecam-generic"))
         return FALSE;
     if (!Host)
         Host = &Local;
     RtlZeroMemory(Host, sizeof(*Host));
-    Host->LastBus = 255;
-    Property = FdtGetProperty(&HalpFdt, Node, "bus-range", &Length);
-    if (Property && Length == 2 * sizeof(ULONG))
-    {
-        Host->FirstBus = FdtReadBigEndian32(Property);
-        Host->LastBus = FdtReadBigEndian32((const UCHAR *)Property + sizeof(ULONG));
-    }
-    if (Host->FirstBus > Host->LastBus || Host->LastBus > 255)
+    if (!HalpFdtOpenPciRanges(&HalpFdt, Node, Parent, &Host->FirstBus, &Host->LastBus, &Ranges))
         return FALSE;
-    FdtGetCellCounts(&HalpFdt, Parent, &ParentCells, &Unused);
-    Property = FdtGetProperty(&HalpFdt, Node, "ranges", &Length);
-    for (Entry = 0; Property && ParentCells <= 2 && (Entry + 1) * (5 + ParentCells) * sizeof(ULONG) <= Length &&
-         Host->WindowCount < HALP_FDT_MAX_PCI_WINDOWS; ++Entry)
+    while (Host->WindowCount < HALP_FDT_MAX_PCI_WINDOWS && HalpFdtNextPciWindow(&Ranges, &Window))
     {
-        ULONG Base = Entry * (5 + ParentCells);
-
-        Flags = FdtReadBigEndian32((const UCHAR *)Property + Base * sizeof(ULONG));
-        if (!FdtReadCells(Property, Length, Base + 1, 2, &BusAddress) ||
-            !FdtReadCells(Property, Length, Base + 3, ParentCells, &CpuAddress) ||
-            !FdtReadCells(Property, Length, Base + 3 + ParentCells, 2, &Size))
-            break;
-        if (((Flags >> 24) & 3) < 2 || !Size || Size > MAXULONG || BusAddress != CpuAddress ||
-            !HalpFdtTranslateAddress(Parent, &CpuAddress))
+        if (Window.Io || Window.Size > MAXULONG || Window.BusAddress != Window.ParentAddress ||
+            !HalpFdtTranslateAddress(Parent, &Window.ParentAddress))
             continue;
-        Host->WindowBase[Host->WindowCount] = CpuAddress;
-        Host->WindowSize[Host->WindowCount] = (ULONG)Size;
-        Host->WindowPrefetchable[Host->WindowCount] = (Flags & 0x40000000) != 0;
+        Host->WindowBase[Host->WindowCount] = Window.ParentAddress;
+        Host->WindowSize[Host->WindowCount] = (ULONG)Window.Size;
+        Host->WindowPrefetchable[Host->WindowCount] = Window.Prefetchable;
         Host->WindowCount++;
     }
     return TRUE;

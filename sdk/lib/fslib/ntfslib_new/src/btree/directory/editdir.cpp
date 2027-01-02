@@ -2819,27 +2819,38 @@ CutEntryInNodeHeader(
 }
 
 /*
- * Copies only the key of an index entry: file reference, stream, and no
- * child slot. The caller reattaches a child through BuildPromotedEntry
- * when the key replaces an internal entry.
+ * Copies an index entry without its child slot: file reference and stream,
+ * or the key and the data of a view index. The caller reattaches a child
+ * through BuildPromotedEntry when the key replaces an internal entry.
  */
 static NTSTATUS
 BuildKeyOnlyEntry(
     _In_ PIndexEntry Source,
+    _In_ BOOLEAN ViewIndex,
     _Outptr_result_bytebuffer_(*KeyLength)
         PIndexEntry* KeyEntry,
     _Out_ PULONG KeyLength)
 {
     PIndexEntry Entry;
+    ULONG ContentLength;
     ULONG Length;
 
     *KeyEntry = NULL;
     *KeyLength = 0;
     if (Source->StreamLength == 0)
         return STATUS_FILE_CORRUPT_ERROR;
-    Length = ALIGN_UP_BY(
+    ContentLength =
         FIELD_OFFSET(IndexEntry, IndexStream) +
-            Source->StreamLength,
+        Source->StreamLength;
+    if (ViewIndex && Source->Data.ViewIndex.DataLength != 0)
+    {
+        ContentLength =
+            (ULONG)Source->Data.ViewIndex.DataOffset +
+            Source->Data.ViewIndex.DataLength;
+    }
+    ASSERT(ContentLength <= Source->EntryLength);
+    Length = ALIGN_UP_BY(
+        ContentLength,
         sizeof(ULONGLONG));
     Entry =
         reinterpret_cast<PIndexEntry>(
@@ -2850,13 +2861,9 @@ BuildKeyOnlyEntry(
     if (!Entry)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(Entry, Length);
-    Entry->Data.Directory.IndexedFile =
-        Source->Data.Directory.IndexedFile;
+    RtlCopyMemory(Entry, Source, ContentLength);
     Entry->EntryLength = (USHORT)Length;
-    Entry->StreamLength = Source->StreamLength;
-    RtlCopyMemory(Entry->IndexStream,
-                  Source->IndexStream,
-                  Source->StreamLength);
+    Entry->Flags = 0;
     *KeyEntry = Entry;
     *KeyLength = Length;
     return STATUS_SUCCESS;
@@ -2997,7 +3004,7 @@ FindSubtreeMaximum(
         if (!NT_SUCCESS(Status))
             return Status;
     }
-    Status = BuildKeyOnlyEntry(LastReal, KeyEntry, KeyLength);
+    Status = BuildKeyOnlyEntry(LastReal, ViewIndex, KeyEntry, KeyLength);
     if (!NT_SUCCESS(Status))
         return Status;
     if (LastReal->Flags & INDEX_ENTRY_NODE)
@@ -3438,7 +3445,7 @@ Directory::JoinIndexNodes(
     if (NT_SUCCESS(Status) && Internal != !!(EndEntry->Flags & INDEX_ENTRY_NODE))
         Status = STATUS_FILE_CORRUPT_ERROR;
     if (NT_SUCCESS(Status))
-        Status = BuildKeyOnlyEntry(Separator, &Key, &KeyLength);
+        Status = BuildKeyOnlyEntry(Separator, ViewIndex, &Key, &KeyLength);
     if (NT_SUCCESS(Status) && Internal)
     {
         LeftEnd = *GetSubnodeVCN(EndEntry);
@@ -4343,7 +4350,7 @@ Directory::RemoveIndexEntryOnce(
                 DiskVolume,
                 DirectoryFile,
                 IndexName,
-                FALSE,
+                Key.CollationRule != ATTRDEF_COLLATION_FILENAME,
                 IndexRecordSize,
                 AllocationUnit,
                 VisitedVcns,

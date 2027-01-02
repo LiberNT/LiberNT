@@ -54,8 +54,9 @@ static void TestSecond()
     HOST_CHECK(Menu.SetFolder(1, HOST_KEY(1), SMSET_TOP, 3) == S_OK);
     HOST_CHECK(Menu.SetFolder(2, HOST_KEY(2), SMSET_BOTTOM, 4) == S_OK);
     HOST_CHECK(!HostClosed[1] && !HostClosed[2]);
-    HOST_CHECK(HostFolders == 1);
-    HOST_CHECK(Menu.Band->GetShellFolder(&Flags, &Item, IID_PPV_ARG(IShellFolder, &Folder)) == S_OK);
+    /* The folder and the one around it */
+    HOST_CHECK(HostFolders == 2);
+    HOST_CHECK(Menu.Band->GetShellFolder(&Flags, &Item, IID_PPV_ARGS(&Folder)) == S_OK);
     HOST_CHECK(Folder && static_cast<HostFolder *>(Folder.p)->Number == 2 && HostNumber(Item) == 4);
     HOST_CHECK_MSG(Flags == SMSET_TOP, "flags %x", Flags);
     ILFree(Item);
@@ -86,12 +87,12 @@ static void TestNoFolder()
     HostCurrent = &Menu;
     HOST_CHECK(Menu.Band->SetShellFolder(NULL, NULL, HOST_KEY(1), SMSET_BOTTOM) == S_OK);
     HOST_CHECK(Menu.Band->GetShellFolder(&Flags, NULL, IID_NULL, NULL) == S_OK && Flags == SMSET_BOTTOM);
-    HOST_CHECK(Menu.Band->GetShellFolder(NULL, NULL, IID_PPV_ARG(IShellFolder, &Folder)) == E_FAIL && !Folder);
+    HOST_CHECK(Menu.Band->GetShellFolder(NULL, NULL, IID_PPV_ARGS(&Folder)) == E_FAIL && !Folder);
     HOST_CHECK(Menu.Band->SetShellFolder(NULL, NULL, HOST_KEY(2), SMSET_TOP) == E_INVALIDARG);
     Menu.Open();
     HOST_CHECK(Menu.Buttons() && !Menu.Buttons()->Count);
     HOST_CHECK(Menu.SetFolder(2, HOST_KEY(2), SMSET_TOP) == S_OK);
-    HOST_CHECK(Menu.Band->GetShellFolder(&Flags, NULL, IID_PPV_ARG(IShellFolder, &Folder)) == S_OK && Folder && Flags == SMSET_BOTTOM);
+    HOST_CHECK(Menu.Band->GetShellFolder(&Flags, NULL, IID_PPV_ARGS(&Folder)) == S_OK && Folder && Flags == SMSET_BOTTOM);
     Folder.Release();
     Menu.Finish();
     HOST_CHECK_MSG(HostClosed[1] == 1 && !HostClosed[2], "closed %u and %u times", HostClosed[1], HostClosed[2]);

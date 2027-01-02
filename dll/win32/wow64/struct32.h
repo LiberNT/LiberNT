@@ -21,6 +21,8 @@
 #ifndef __WOW64_STRUCT32_H
 #define __WOW64_STRUCT32_H
 
+#include "iostatus32.h"
+
 typedef struct
 {
     ULONG Length;
@@ -30,16 +32,6 @@ typedef struct
     ULONG SecurityDescriptor;
     ULONG SecurityQualityOfService;
 } OBJECT_ATTRIBUTES32;
-
-typedef struct
-{
-    union
-    {
-        NTSTATUS Status;
-        ULONG Pointer;
-    };
-    ULONG Information;
-} IO_STATUS_BLOCK32;
 
 typedef struct
 {

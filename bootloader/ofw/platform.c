@@ -1415,6 +1415,17 @@ OfwDetectMachine(VOID)
 }
 
 BOOLEAN
+FwVerifyImage(
+    _In_reads_bytes_(Size) PVOID Image,
+    _In_ ULONG Size)
+{
+    UNREFERENCED_PARAMETER(Image);
+    UNREFERENCED_PARAMETER(Size);
+
+    return TRUE;
+}
+
+BOOLEAN
 FwStartImage(
     _In_z_ PCWSTR Path,
     _In_reads_bytes_(Size) PVOID Image,
