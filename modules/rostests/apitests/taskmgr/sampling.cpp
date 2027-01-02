@@ -33,10 +33,11 @@ static void TestAdapters()
     ok(sample.available && sample.adapters.n == 9, "Include ninth NIC and skip loopback and tunnel\n");
     if (sample.adapters.n != 9)
         return;
-    rows[8].InOctets = 1000000;
-    rows[8].OutOctets = 2000000;
-    TmSampleAdapters(sample, rows, _countof(rows), 1, CountRefresh);
-    ok(sample.recvBps == 1000000 && sample.sendBps == 2000000, "Include all interfaces in totals\n");
+    rows[8].InOctets = 4600000000ULL;
+    rows[8].OutOctets = 9500000000ULL;
+    TmSampleAdapters(sample, rows, _countof(rows), 4, CountRefresh);
+    ok(sample.recvBps == 1150000000.0 && sample.sendBps == 2375000000.0,
+       "Include full-width traffic from the ninth interface in both totals\n");
 
     ULONGLONG selected = sample.adapters[8].luid;
     MIB_IF_ROW2 first = rows[0];
