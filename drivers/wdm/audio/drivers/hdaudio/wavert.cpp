@@ -326,12 +326,37 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::UnregisterNotificationEvent(PKEVENT No
 
 STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::SetFormat(PKSDATAFORMAT DataFormat)
 {
+    PHDAUDIO_BUS_INTERFACE_V2 Bus = m_Adapter->Bus();
     const WAVEFORMATEX *Format = HdaWaveFormat(DataFormat);
+    HDAUDIO_STREAM_FORMAT StreamFormat;
+    HDAUDIO_CONVERTER_FORMAT Converter;
+    SIZE_T CopySize;
+    NTSTATUS Status;
 
     if (Format == NULL || !HdaFormatSupported(&m_Adapter->Endpoint(m_Index)->Info, Format))
         return STATUS_INVALID_PARAMETER;
-    /* TODO: change the format of an allocated DMA engine through ChangeBandwidthAllocation */
-    return RtlEqualMemory(Format, &m_Format, sizeof(WAVEFORMATEX)) ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+
+    CopySize = Format->wFormatTag == WAVE_FORMAT_EXTENSIBLE ? sizeof(WAVEFORMATEXTENSIBLE) : sizeof(WAVEFORMATEX);
+    if (RtlEqualMemory(Format, &m_Format, CopySize))
+        return STATUS_SUCCESS;
+
+    if (m_State != KSSTATE_STOP || m_Mdl != NULL || m_Engine == NULL)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    StreamFormat.SampleRate = Format->nSamplesPerSec;
+    StreamFormat.ContainerSize = Format->wBitsPerSample;
+    StreamFormat.ValidBitsPerSample = (Format->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
+        ? ((const WAVEFORMATEXTENSIBLE *)Format)->Samples.wValidBitsPerSample
+        : Format->wBitsPerSample;
+    StreamFormat.NumberOfChannels = Format->nChannels;
+
+    Status = Bus->ChangeBandwidthAllocation(Bus->Context, m_Engine, &StreamFormat, &Converter);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&m_Format, sizeof(m_Format));
+    RtlCopyMemory(&m_Format, Format, CopySize);
+    return STATUS_SUCCESS;
 }
 
 STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::SetState(KSSTATE State)
@@ -435,16 +460,37 @@ STDMETHODIMP_(VOID) CHdaWaveRTStream::GetHWLatency(KSRTAUDIO_HWLATENCY *Latency)
 
 STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::GetPositionRegister(KSRTAUDIO_HWREGISTER *Register)
 {
-    UNREFERENCED_PARAMETER(Register);
-    /* TODO: map the link position register for clients that read it directly */
-    return STATUS_NOT_SUPPORTED;
+    if (Register == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (m_Position == NULL)
+        return STATUS_NOT_SUPPORTED;
+
+    Register->Register = m_Position;
+    Register->Width = 32;
+    Register->Numerator = 0;
+    Register->Denominator = 0;
+    Register->Accuracy = m_FifoSize;
+    return STATUS_SUCCESS;
 }
 
 STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::GetClockRegister(KSRTAUDIO_HWREGISTER *Register)
 {
-    UNREFERENCED_PARAMETER(Register);
-    /* TODO: map the wall clock register for clients that read it directly */
-    return STATUS_NOT_SUPPORTED;
+    PHDAUDIO_BUS_INTERFACE_V2 Bus = m_Adapter->Bus();
+    PULONG WallClock = NULL;
+
+    if (Register == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Bus->GetWallClockRegister(Bus->Context, &WallClock);
+    if (WallClock == NULL)
+        return STATUS_NOT_SUPPORTED;
+
+    Register->Register = WallClock;
+    Register->Width = 32;
+    Register->Numerator = 24000000;
+    Register->Denominator = 1;
+    Register->Accuracy = 1;
+    return STATUS_SUCCESS;
 }
 
 /* The filter */
