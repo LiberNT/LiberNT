@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     FileLocation.c
+    SchemeProvider.c
     UrlRetrieval.c
     testlist.c)
 

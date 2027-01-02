@@ -15,6 +15,8 @@
 static const char *Case = "";
 static unsigned Checks, Failures, Allocations, FileOpens;
 static DWORD Error;
+static BOOL FailAllocation, FailConversion;
+static unsigned Lookups, ProviderCalls;
 
 void WINAPI SetLastError(DWORD Code)
 {
@@ -28,8 +30,10 @@ DWORD WINAPI GetLastError(void)
 
 LPVOID WINAPI CryptMemAlloc(ULONG Size)
 {
-    char *Block = malloc(Size + SLACK);
+    char *Block = FailAllocation ? NULL : malloc(Size + SLACK);
 
+    if (!Block)
+        return NULL;
     memset(Block, 'z', Size + SLACK);
     Block[Size + SLACK - 1] = 0;
     Allocations++;
@@ -107,6 +111,50 @@ HANDLE WINAPI CreateFileW(LPCWSTR Name, DWORD Access, DWORD Share, LPSECURITY_AT
     return INVALID_HANDLE_VALUE;
 }
 
+int WINAPI WideCharToMultiByte(UINT CodePage, DWORD Flags, LPCWSTR Source, int Length, LPSTR Target, int Size,
+                               LPCSTR Default, LPBOOL Used)
+{
+    int i;
+
+    if (!Target)
+        return Length;
+    if (FailConversion || Size < Length)
+    {
+        Error = ERROR_NO_UNICODE_TRANSLATION;
+        return 0;
+    }
+    for (i = 0; i < Length; i++)
+        Target[i] = (char)Source[i];
+    return Length;
+}
+
+static BOOL WINAPI Provider(LPCWSTR Url, LPCSTR Oid, DWORD Flags, DWORD Timeout, PCRYPT_BLOB_ARRAY Object,
+                            PFN_FREE_ENCODED_OBJECT_FUNC *Free, void **FreeContext, HCRYPTASYNC Async,
+                            PCRYPT_CREDENTIALS Credentials, PCRYPT_RETRIEVE_AUX_INFO Info)
+{
+    ProviderCalls++;
+    Error = ERROR_CANCELLED;
+    return FALSE;
+}
+
+HCRYPTOIDFUNCSET WINAPI CryptInitOIDFunctionSet(LPCSTR Name, DWORD Flags)
+{
+    return (HCRYPTOIDFUNCSET)1;
+}
+
+BOOL WINAPI CryptGetOIDFunctionAddress(HCRYPTOIDFUNCSET Set, DWORD Encoding, LPCSTR Name, DWORD Flags, void **Function,
+                                       HCRYPTOIDFUNCADDR *Handle)
+{
+    Lookups++;
+    if (!strcmp(Name, "lntx"))
+    {
+        *Function = Provider;
+        return TRUE;
+    }
+    Error = ERROR_FILE_NOT_FOUND;
+    return FALSE;
+}
+
 static void Retrieve(const WCHAR *Url, DWORD Flags, DWORD Expected, unsigned Opens)
 {
     void *Object = NULL;
@@ -138,9 +186,40 @@ static void TestFileReader(void)
         Retrieve(L"file://C:\\a.cer", Permitted[i], ERROR_FILE_NOT_FOUND, 1);
 }
 
+static void CheckProvider(const WCHAR *Url, DWORD Expected, unsigned Looked, unsigned Called)
+{
+    Lookups = ProviderCalls = 0;
+    Retrieve(Url, 0, Expected, 0);
+    CHECK(Lookups == Looked);
+    CHECK(ProviderCalls == Called);
+}
+
+static void TestProviderName(void)
+{
+    Case = "the registered scheme";
+    CheckProvider(L"lntx://host/a", ERROR_CANCELLED, 1, 1);
+
+    Case = "a longer scheme";
+    CheckProvider(L"lntxy://host/a", ERROR_FILE_NOT_FOUND, 1, 0);
+
+    Case = "a shorter scheme";
+    CheckProvider(L"lnt://host/a", ERROR_FILE_NOT_FOUND, 1, 0);
+
+    Case = "the name is not converted";
+    FailConversion = TRUE;
+    CheckProvider(L"lntx://host/a", ERROR_NO_UNICODE_TRANSLATION, 0, 0);
+    FailConversion = FALSE;
+
+    Case = "no memory for the name";
+    FailAllocation = TRUE;
+    CheckProvider(L"lntx://host/a", ERROR_OUTOFMEMORY, 0, 0);
+    FailAllocation = FALSE;
+}
+
 int main(void)
 {
     TestFileReader();
+    TestProviderName();
 
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
