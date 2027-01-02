@@ -104,6 +104,7 @@ extern void func_EditCompositionForm(void);
 extern void func_EmptyClipboard(void);
 extern void func_ClipboardAccess(void);
 extern void func_ClipboardData(void);
+extern void func_ClipboardFormatListener(void);
 extern void func_EnableScrollBar(void);
 extern void func_EditCreationTitle(void);
 extern void func_DisplayConfigTarget(void);
@@ -431,6 +432,7 @@ const struct test winetest_testlist[] =
     { "EditCompositionForm", func_EditCompositionForm },
     { "EmptyClipboard", func_EmptyClipboard },
     { "ClipboardAccess", func_ClipboardAccess },
+    { "ClipboardFormatListener", func_ClipboardFormatListener },
     { "ClipboardData", func_ClipboardData },
     { "EnableScrollBar", func_EnableScrollBar },
     { "EditCreationTitle", func_EditCreationTitle },
