@@ -1197,6 +1197,24 @@ done:
 }
 
 
+#ifdef __LIBERNT__
+static void COMCTL32_DetachStack (HWND hWnd, LPSUBCLASS_INFO stack)
+{
+   TRACE("Last Subclass removed, cleaning up\n");
+   if (IsWindow (hWnd) && (WNDPROC)GetWindowLongPtrW (hWnd, GWLP_WNDPROC) != COMCTL32_SubclassProc) {
+      WARN("Window procedure has been modified, skipping restore\n");
+      if (!stack->destroyed)
+         return;
+   }
+   else if (stack->is_unicode)
+      SetWindowLongPtrW (hWnd, GWLP_WNDPROC, (DWORD_PTR)stack->origproc);
+   else
+      SetWindowLongPtrA (hWnd, GWLP_WNDPROC, (DWORD_PTR)stack->origproc);
+   Free (stack);
+   RemovePropW( hWnd, COMCTL32_wSubclass );
+}
+#endif
+
 /***********************************************************************
  * RemoveWindowSubclass [COMCTL32.412]
  *
@@ -1247,6 +1265,10 @@ BOOL WINAPI RemoveWindowSubclass(HWND hWnd, SUBCLASSPROC pfnSubclass, UINT_PTR u
       proc = proc->next;
    }
    
+#ifdef __LIBERNT__
+   if (!stack->SubclassProcs && !stack->running)
+      COMCTL32_DetachStack (hWnd, stack);
+#else
    if (!stack->SubclassProcs && !stack->running) {
       TRACE("Last Subclass removed, cleaning up\n");
       /* clean up our heap and reset the original window procedure */
@@ -1259,6 +1281,7 @@ BOOL WINAPI RemoveWindowSubclass(HWND hWnd, SUBCLASSPROC pfnSubclass, UINT_PTR u
       Free (stack);
       RemovePropW( hWnd, COMCTL32_wSubclass );
    }
+#endif
    
    return ret;
 }
@@ -1287,10 +1310,18 @@ static LRESULT WINAPI COMCTL32_SubclassProc (HWND hWnd, UINT uMsg, WPARAM wParam
    proc = stack->stackpos;
    stack->stackpos = stack->SubclassProcs;
    stack->running++;
+#ifdef __LIBERNT__
+   if (uMsg == WM_NCDESTROY)
+      stack->destroyed = TRUE;
+#endif
    ret = DefSubclassProc(hWnd, uMsg, wParam, lParam);
    stack->running--;
    stack->stackpos = proc;
     
+#ifdef __LIBERNT__
+   if (!stack->SubclassProcs && !stack->running)
+      COMCTL32_DetachStack (hWnd, stack);
+#else
    if (!stack->SubclassProcs && !stack->running) {
       TRACE("Last Subclass removed, cleaning up\n");
       /* clean up our heap and reset the original window procedure */
@@ -1301,6 +1332,7 @@ static LRESULT WINAPI COMCTL32_SubclassProc (HWND hWnd, UINT uMsg, WPARAM wParam
       Free (stack);
       RemovePropW( hWnd, COMCTL32_wSubclass );
    }
+#endif
    return ret;
 }
 

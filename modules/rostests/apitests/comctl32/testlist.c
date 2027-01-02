@@ -78,6 +78,7 @@ extern void func_ToolbarExtras(void);
 extern void func_ToolbarLayout(void);
 extern void func_ToolbarMixedButtons(void);
 extern void func_tooltipv6(void);
+extern void func_WindowSubclass(void);
 
 const struct test winetest_testlist[] =
 {
@@ -158,5 +159,6 @@ const struct test winetest_testlist[] =
     { "ToolbarLayout", func_ToolbarLayout },
     { "ToolbarMixedButtons", func_ToolbarMixedButtons },
     { "tooltipv6", func_tooltipv6 },
+    { "WindowSubclass", func_WindowSubclass },
     { 0, 0 }
 };
