@@ -5521,6 +5521,13 @@ static UINT ACTION_InstallFinalize(MSIPACKAGE *package)
     if (is_full_uninstall(package))
         rc = ACTION_UnpublishProduct(package);
 
+#ifdef __LIBERNT__
+    if (rc == ERROR_SUCCESS)
+    {
+        msi_free_action_script( package, SCRIPT_ROLLBACK );
+        msi_free_backups( package );
+    }
+#endif
     return rc;
 }
 
@@ -8476,7 +8483,13 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
     {
         WARN("installation failed, running rollback script\n");
         execute_script( package, SCRIPT_ROLLBACK );
+#ifdef __LIBERNT__
+        msi_restore_backups( package );
+#endif
     }
+#ifdef __LIBERNT__
+    msi_free_backups( package );
+#endif
     free( reinstall );
     free( action );
 

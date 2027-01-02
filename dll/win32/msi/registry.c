@@ -266,7 +266,11 @@ BOOL msi_reg_get_val_dword( HKEY hkey, LPCWSTR name, DWORD *val)
     return r == ERROR_SUCCESS && type == REG_DWORD;
 }
 
+#ifdef __LIBERNT__
+WCHAR *get_user_sid(void)
+#else
 static WCHAR *get_user_sid(void)
+#endif
 {
     HANDLE token;
     DWORD size = 256;

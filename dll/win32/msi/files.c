@@ -45,6 +45,7 @@
 #include "shlwapi.h"
 #include "patchapi.h"
 #ifdef __LIBERNT__
+#include "sddl.h"
 #include "sfc.h"
 #endif
 #include "wine/debug.h"
@@ -150,6 +151,313 @@ BOOL msi_move_file( MSIPACKAGE *package, const WCHAR *from, const WCHAR *to, DWO
     msi_revert_fs_redirection( package );
     return ret;
 }
+
+#ifdef __LIBERNT__
+static BOOL is_administrator(void)
+{
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD size = sizeof(sid);
+    BOOL member;
+
+    return CreateWellKnownSid( WinBuiltinAdministratorsSid, NULL, sid, &size ) &&
+           CheckTokenMembership( NULL, sid, &member ) && member;
+}
+
+static WCHAR *create_backup_folder( const WCHAR *root, BOOL admin )
+{
+    SECURITY_ATTRIBUTES sa = { sizeof(sa) };
+    WCHAR sddl[256], *path, *sid = NULL;
+    DWORD len = lstrlenW( root ) + 32, id = GetTickCount();
+    BOOL ret = FALSE;
+    UINT i;
+
+    if (admin) lstrcpyW( sddl, L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" );
+    else
+    {
+        if (!(sid = get_user_sid())) return NULL;
+        swprintf( sddl, ARRAY_SIZE(sddl), L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;%s)", sid );
+        LocalFree( sid );
+    }
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW( sddl, SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL ))
+        return NULL;
+
+    if ((path = malloc( len * sizeof(WCHAR) )))
+    {
+        for (i = 0; i < 100 && !ret; i++)
+        {
+            swprintf( path, len, L"%sConfig.Msi.%08lx", root, id + i );
+            ret = CreateDirectoryW( path, &sa );
+            if (!ret && GetLastError() != ERROR_ALREADY_EXISTS) break;
+        }
+        if (ret) SetFileAttributesW( path, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM );
+        else
+        {
+            free( path );
+            path = NULL;
+        }
+    }
+    LocalFree( sa.lpSecurityDescriptor );
+    return path;
+}
+
+static MSIBACKUPFOLDER *get_backup_folder( MSIPACKAGE *package, const WCHAR *file )
+{
+    WCHAR other[MAX_PATH + 1], *volume;
+    MSIBACKUPFOLDER *folder;
+    DWORD len = lstrlenW( file ) + 2;
+    BOOL admin;
+
+    if (!(volume = malloc( len * sizeof(WCHAR) ))) return NULL;
+    if (!GetVolumePathNameW( file, volume, len ))
+    {
+        free( volume );
+        return NULL;
+    }
+    LIST_FOR_EACH_ENTRY( folder, &package->backup_folders, MSIBACKUPFOLDER, entry )
+    {
+        if (!wcsicmp( folder->volume, volume ))
+        {
+            free( volume );
+            return folder;
+        }
+    }
+    if (!(folder = calloc( 1, sizeof(*folder) )))
+    {
+        free( volume );
+        return NULL;
+    }
+    admin = is_administrator();
+    folder->volume = volume;
+    if (GetDriveTypeW( volume ) != DRIVE_REMOTE) folder->path = create_backup_folder( volume, admin );
+    if (!folder->path)
+    {
+        /* Only administrators can write to the Windows folder, so nobody else can replace the backups. */
+        if (admin ? GetWindowsDirectoryW( other, MAX_PATH ) : GetTempPathW( MAX_PATH, other ))
+        {
+            PathAddBackslashW( other );
+            folder->path = create_backup_folder( other, admin );
+        }
+    }
+    if (!folder->path) WARN( "no backup folder for %s\n", debugstr_w(volume) );
+    list_add_tail( &package->backup_folders, &folder->entry );
+    return folder;
+}
+
+static void free_backup( MSIBACKUP *backup )
+{
+    free( backup->path );
+    free( backup->saved );
+    free( backup );
+}
+
+static MSIBACKUP *create_backup( MSIPACKAGE *package, const WCHAR *path )
+{
+    DWORD len, err = ERROR_SUCCESS;
+    MSIBACKUPFOLDER *folder;
+    MSIBACKUP *backup;
+
+    if (!(backup = calloc( 1, sizeof(*backup) ))) return NULL;
+    if (!(backup->path = wcsdup( path ))) goto failed;
+
+    msi_disable_fs_redirection( package );
+    if (!GetFileAttributesExW( path, GetFileExInfoStandard, &backup->data )) err = GetLastError();
+    msi_revert_fs_redirection( package );
+    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return backup;
+    if (err) goto failed;
+
+    if (!(folder = get_backup_folder( package, path )) || !folder->path) goto failed;
+    len = lstrlenW( folder->path ) + 16;
+    if (!(backup->saved = malloc( len * sizeof(WCHAR) ))) goto failed;
+    swprintf( backup->saved, len, L"%s\\%08x.rbf", folder->path, folder->count++ );
+    return backup;
+
+failed:
+    free_backup( backup );
+    return NULL;
+}
+
+static void prepare_backups( MSIPACKAGE *package )
+{
+    WCHAR *reinstall = msi_dup_property( package->db, L"REINSTALL" );
+
+    package->backup_files = !reinstall && !msi_get_property_int( package->db, L"RollbackDisabled", 0 );
+    free( reinstall );
+}
+
+static void save_file( MSIPACKAGE *package, const WCHAR *path )
+{
+    MSIBACKUP *backup;
+
+    if (!package->backup_files || package->need_rollback) return;
+    if (!(backup = create_backup( package, path )))
+    {
+        WARN( "cannot back up %s\n", debugstr_w(path) );
+        return;
+    }
+    if (backup->saved && !msi_copy_file( package, path, backup->saved, FALSE ))
+    {
+        WARN( "cannot back up %s (%lu)\n", debugstr_w(path), GetLastError() );
+        SetFileAttributesW( backup->saved, FILE_ATTRIBUTE_NORMAL );
+        DeleteFileW( backup->saved );
+        free_backup( backup );
+        return;
+    }
+    list_add_head( &package->backups, &backup->entry );
+}
+
+static BOOL can_delete_file( MSIPACKAGE *package, const WCHAR *path )
+{
+    FILE_DISPOSITION_INFO info = { TRUE };
+    HANDLE handle;
+    BOOL ret;
+
+    msi_disable_fs_redirection( package );
+    handle = CreateFileW( path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                          OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL );
+    msi_revert_fs_redirection( package );
+    if (handle == INVALID_HANDLE_VALUE) return FALSE;
+    if ((ret = SetFileInformationByHandle( handle, FileDispositionInfo, &info, sizeof(info) )))
+    {
+        info.DeleteFile = FALSE;
+        ret = SetFileInformationByHandle( handle, FileDispositionInfo, &info, sizeof(info) );
+    }
+    CloseHandle( handle );
+    return ret;
+}
+
+static BOOL remove_file( MSIPACKAGE *package, const WCHAR *path, BOOL force )
+{
+    MSIBACKUP *backup = package->backup_files ? create_backup( package, path ) : NULL;
+    BOOL ret;
+
+    if (force) msi_set_file_attributes( package, path, FILE_ATTRIBUTE_NORMAL );
+    if (backup && backup->saved)
+    {
+        if (can_delete_file( package, path ) &&
+            msi_move_file( package, path, backup->saved, MOVEFILE_COPY_ALLOWED ))
+        {
+            backup->moved = TRUE;
+            list_add_head( &package->backups, &backup->entry );
+            return TRUE;
+        }
+        WARN( "cannot back up %s (%lu)\n", debugstr_w(path), GetLastError() );
+    }
+    if (backup) free_backup( backup );
+    if ((ret = msi_delete_file( package, path ))) package->backup_failed = 1;
+    return ret;
+}
+
+static BOOL has_same_data( HANDLE file1, HANDLE file2 )
+{
+    const DWORD size = 65536;
+    BYTE *buffer = malloc( 2 * size );
+    DWORD read1, read2;
+    BOOL ret;
+
+    if (!buffer) return FALSE;
+    do
+    {
+        ret = ReadFile( file1, buffer, size, &read1, NULL ) && ReadFile( file2, buffer + size, size, &read2, NULL ) &&
+              read1 == read2 && !memcmp( buffer, buffer + size, read1 );
+    } while (ret && read1);
+    free( buffer );
+    return ret;
+}
+
+/* Returns TRUE only if the file has the same data and write time as the backup. */
+static BOOL is_unchanged( MSIPACKAGE *package, const MSIBACKUP *backup )
+{
+    const DWORD sharing = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE file, saved;
+    FILETIME time;
+    BOOL ret;
+
+    file = msi_create_file( package, backup->path, GENERIC_READ, sharing, OPEN_EXISTING, 0 );
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    saved = CreateFileW( backup->saved, GENERIC_READ, sharing, NULL, OPEN_EXISTING, 0, NULL );
+    if (saved == INVALID_HANDLE_VALUE)
+    {
+        CloseHandle( file );
+        return FALSE;
+    }
+    ret = GetFileTime( file, NULL, NULL, &time ) && !CompareFileTime( &time, &backup->data.ftLastWriteTime ) &&
+          has_same_data( file, saved );
+    CloseHandle( saved );
+    CloseHandle( file );
+    return ret;
+}
+
+static BOOL restore_file( MSIPACKAGE *package, MSIBACKUP *backup )
+{
+    BOOL ret = TRUE;
+    WCHAR *folder;
+
+    msi_set_file_attributes( package, backup->path, FILE_ATTRIBUTE_NORMAL );
+    if (!backup->saved)
+    {
+        if (!msi_delete_file( package, backup->path ))
+            WARN( "failed to delete %s (%lu)\n", debugstr_w(backup->path), GetLastError() );
+        return TRUE;
+    }
+    if ((folder = wcsdup( backup->path )) && PathRemoveFileSpecW( folder )) msi_create_full_path( package, folder );
+    free( folder );
+
+    if (!(backup->moved && msi_move_file( package, backup->saved, backup->path, MOVEFILE_COPY_ALLOWED )) &&
+        !msi_copy_file( package, backup->saved, backup->path, FALSE ))
+    {
+        ERR( "failed to restore %s from %s (%lu)\n", debugstr_w(backup->path), debugstr_w(backup->saved), GetLastError() );
+        ret = is_unchanged( package, backup );
+    }
+    msi_set_file_attributes( package, backup->path, backup->data.dwFileAttributes );
+    return ret;
+}
+
+static void delete_backup( MSIBACKUP *backup )
+{
+    list_remove( &backup->entry );
+    if (backup->saved)
+    {
+        SetFileAttributesW( backup->saved, FILE_ATTRIBUTE_NORMAL );
+        DeleteFileW( backup->saved );
+    }
+    free_backup( backup );
+}
+
+void msi_restore_backups( MSIPACKAGE *package )
+{
+    MSIBACKUP *backup, *next;
+
+    LIST_FOR_EACH_ENTRY_SAFE( backup, next, &package->backups, MSIBACKUP, entry )
+    {
+        if (restore_file( package, backup )) delete_backup( backup );
+        else
+        {
+            list_remove( &backup->entry );
+            free_backup( backup );
+        }
+    }
+}
+
+void msi_free_backups( MSIPACKAGE *package )
+{
+    MSIBACKUP *backup, *next;
+    MSIBACKUPFOLDER *folder, *next_folder;
+
+    LIST_FOR_EACH_ENTRY_SAFE( backup, next, &package->backups, MSIBACKUP, entry )
+    {
+        delete_backup( backup );
+    }
+    LIST_FOR_EACH_ENTRY_SAFE( folder, next_folder, &package->backup_folders, MSIBACKUPFOLDER, entry )
+    {
+        list_remove( &folder->entry );
+        if (folder->path && !RemoveDirectoryW( folder->path ))
+            WARN( "failed to remove %s (%lu)\n", debugstr_w(folder->path), GetLastError() );
+        free( folder->volume );
+        free( folder->path );
+        free( folder );
+    }
+}
+#endif
 
 static BOOL apply_filepatch( MSIPACKAGE *package, const WCHAR *patch, const WCHAR *old, const WCHAR *new )
 {
@@ -560,7 +868,8 @@ static void schedule_install_files(MSIPACKAGE *package)
         }
 #ifdef __LIBERNT__
         /* Windows Installer skips a file Windows Resource Protection owns, logs it and goes on */
-        if (file->state == msifs_overwrite && skip_protected_install( package, file ))
+        if (file->state == msifs_overwrite &&
+            (package->need_rollback || skip_protected_install( package, file )))
             file->state = msifs_skipped;
 #endif
     }
@@ -689,6 +998,9 @@ static BOOL installfiles_cb(MSIPACKAGE *package, LPCWSTR filename, DWORD action,
         {
             create_folder( package, file->Component->Directory );
         }
+#ifdef __LIBERNT__
+        if (!msi_is_global_assembly( file->Component )) save_file( package, file->TargetPath );
+#endif
         *path = wcsdup( file->TargetPath );
         *attrs = file->Attributes;
         *(MSIFILE **)user = file;
@@ -736,6 +1048,15 @@ UINT ACTION_InstallFiles(MSIPACKAGE *package)
 
     if (package->script == SCRIPT_NONE)
         return msi_schedule_action(package, SCRIPT_INSTALL, L"InstallFiles");
+
+#ifdef __LIBERNT__
+    if (package->need_rollback)
+    {
+        msi_restore_backups( package );
+        if (!package->backup_failed) return ERROR_SUCCESS;
+    }
+    else prepare_backups( package );
+#endif
 
     schedule_install_files(package);
     mi = calloc(1, sizeof(MSIMEDIAINFO));
@@ -798,6 +1119,9 @@ UINT ACTION_InstallFiles(MSIPACKAGE *package)
             if (!is_global_assembly)
             {
                 create_folder(package, file->Component->Directory);
+#ifdef __LIBERNT__
+                save_file( package, file->TargetPath );
+#endif
             }
             rc = copy_install_file(package, file, source);
             if (rc != ERROR_SUCCESS)
@@ -1663,7 +1987,11 @@ static UINT ITERATE_RemoveFiles(MSIRECORD *row, LPVOID param)
         lstrcatW(path, filename);
 
         TRACE("Deleting misc file: %s\n", debugstr_w(path));
+#ifdef __LIBERNT__
+        remove_file( package, path, FALSE );
+#else
         msi_delete_file( package, path );
+#endif
     }
     else
     {
@@ -1707,6 +2035,15 @@ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
 
     if (package->script == SCRIPT_NONE)
         return msi_schedule_action(package, SCRIPT_INSTALL, L"RemoveFiles");
+
+#ifdef __LIBERNT__
+    if (package->need_rollback)
+    {
+        msi_restore_backups( package );
+        goto folders;
+    }
+    prepare_backups( package );
+#endif
 
     r = MSI_DatabaseOpenViewW(package->db, L"SELECT * FROM `RemoveFile`", &view);
     if (r == ERROR_SUCCESS)
@@ -1762,8 +2099,12 @@ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
 
         TRACE("removing %s\n", debugstr_w(file->File) );
 
+#ifdef __LIBERNT__
+        if (!remove_file( package, file->TargetPath, TRUE ))
+#else
         msi_set_file_attributes( package, file->TargetPath, FILE_ATTRIBUTE_NORMAL );
         if (!msi_delete_file( package, file->TargetPath ))
+#endif
         {
             WARN( "failed to delete %s (%lu)\n",  debugstr_w(file->TargetPath), GetLastError() );
         }
@@ -1776,6 +2117,9 @@ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
         msiobj_release( &uirow->hdr );
     }
 
+#ifdef __LIBERNT__
+folders:
+#endif
     LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
     {
         comp->Action = msi_get_component_action( package, comp );
