@@ -260,6 +260,33 @@ CheckRange(PBUS_DEVICE Device, ULONG Index, ULONG Count, UCHAR Type, ULONGLONG A
         ExFreePoolWithTag(Wanted, BUS_TAG);
 }
 
+static VOID
+TestLineRequest(VOID)
+{
+    BUS_DEVICE Device;
+    ULONG_PTR Information = 0;
+    PIO_RESOURCE_REQUIREMENTS_LIST Wanted;
+
+    Function(&Device);
+    Config.u.type0.InterruptPin = 2;
+    Config.u.type0.InterruptLine = 11;
+    HOST_CHECK(Discover(&Device) == STATUS_SUCCESS);
+    HOST_CHECK(Device.Resources && Device.Resources->List->PartialResourceList.Count == 1);
+    HOST_CHECK(Device.Resources->List->PartialResourceList.PartialDescriptors[0].u.Interrupt.Vector == 11);
+    HOST_CHECK(LbpQueryResources(&Device, TRUE, &Information) == STATUS_SUCCESS);
+    Wanted = (PVOID)Information;
+    HOST_CHECK(Wanted && Wanted->List->Count == 1);
+    if (Wanted)
+    {
+        PIO_RESOURCE_DESCRIPTOR Request = Wanted->List->Descriptors;
+
+        HOST_CHECK(Request->Type == CmResourceTypeInterrupt && Request->ShareDisposition == CmResourceShareShared && !Request->Option);
+        HOST_CHECK(!Request->u.Interrupt.MinimumVector && Request->u.Interrupt.MaximumVector == MAXULONG);
+        ExFreePoolWithTag(Wanted, BUS_TAG);
+    }
+    ExFreePoolWithTag(Device.Resources, BUS_TAG);
+}
+
 /* A 64-bit range of any size, with an ordinary one and a port range after it */
 static VOID
 TestSizes(VOID)
@@ -575,6 +602,7 @@ int main(void)
 {
     TestInterrupt();
     TestSizes();
+    TestLineRequest();
     TestWindows();
     TestListLimits();
     HOST_CHECK(!Allocated);

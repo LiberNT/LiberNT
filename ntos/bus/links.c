@@ -134,37 +134,30 @@ LbpLinePriority(ULONG Vector)
     return Vector == 7 ? 2 : 3;
 }
 
+/* One count for every link: each line chosen moves the start of the next search on by one */
+static ULONG LbpLineTurn;
+
 static ULONG
-LbpLegacyLine(ULONG Mask)
+LbpChooseLine(const ULONG *Lines, ULONG Count)
 {
-    ULONG Lines[16], Count = 0, First = 2, Best = 0, Selected = 0;
-    PBUS_LINK Link;
+    ULONG Best = 0, Selected = 0;
 
     ASSERT(LbpAmlOwned());
-    ASSERT(Mask != 0);
-    for (ULONG I = 0; I < RTL_NUMBER_OF(Lines); ++I)
-        if (Mask & (1u << I))
-            Lines[Count++] = I;
     ASSERT(Count > 0);
-    /* FIXME: starting at slot two, rotating per link and demoting IRQ 7 approximate the measured pairs, not Windows arbitration order. */
-    for (Link = LbpLinks; Link; Link = Link->Next)
-        if (Link->Routes && Link->Routes->Entry.Gsi < 16 && (Mask & (1u << Link->Routes->Entry.Gsi)))
-            ++First;
-    for (ULONG I = 0; I < Count; ++I)
+    for (ULONG I = 0; I < Count && Best < 3; ++I)
     {
-        ULONG Vector = Lines[(First + I) % Count];
+        ULONG Vector = Lines[(LbpLineTurn % Count + I) % Count];
         ULONG Priority = LbpLinePriority(Vector);
 
         if (Priority > Best)
         {
             Best = Priority;
             Selected = Vector;
-            if (Best == 3)
-                break;
         }
     }
-    ASSERT(Selected || Mask == 1);
-    ASSERT(Mask & (1u << Selected));
+    ASSERT(!Selected == !Best);
+    if (Selected)
+        ++LbpLineTurn;
     return Selected;
 }
 
@@ -172,7 +165,7 @@ static BOOLEAN
 LbpChooseInterrupt(const AML_VALUE *Possible, HAL_ACPI_PCI_ROUTE_ENTRY *Route, AML_VALUE *Settings)
 {
     const uint8_t *At = Possible->Bytes, *End = At + Possible->Size, *Data;
-    ULONG Size, Vector, Mask, J;
+    ULONG Lines[MAXUCHAR], Count = 0, Size, Vector, Mask;
     UCHAR Type;
     PUCHAR Bytes = Settings->Bytes;
 
@@ -185,7 +178,10 @@ LbpChooseInterrupt(const AML_VALUE *Possible, HAL_ACPI_PCI_ROUTE_ENTRY *Route, A
         Mask = (ULONG)LbpLittle(Data, 2);
         if (!Mask)
             return FALSE;
-        Vector = LbpLegacyLine(Mask);
+        for (ULONG I = 0; I < 16; ++I)
+            if (Mask & (1u << I))
+                Lines[Count++] = I;
+        Vector = LbpChooseLine(Lines, Count);
         if (!Vector)
             return FALSE;
         Mask = 1u << Vector;
@@ -203,23 +199,9 @@ LbpChooseInterrupt(const AML_VALUE *Possible, HAL_ACPI_PCI_ROUTE_ENTRY *Route, A
     }
     else if (Type == 0x89 && Size >= 6 && Data[1] && Size == 2u + 4u * Data[1])
     {
-        ULONG Best = 0;
-
-        Vector = 0;
-        for (J = Data[1]; J; --J)
-        {
-            ULONG Line = (ULONG)LbpLittle(Data + 2 + (SIZE_T)4 * (J - 1), 4);
-            ULONG Priority = LbpLinePriority(Line);
-
-            if (Priority > Best)
-            {
-                Best = Priority;
-                Vector = Line;
-                if (Best == 3)
-                    break;
-            }
-        }
-        ASSERT(Vector || !Best);
+        for (; Count < Data[1]; ++Count)
+            Lines[Count] = (ULONG)LbpLittle(Data + 2 + (SIZE_T)4 * Count, 4);
+        Vector = LbpChooseLine(Lines, Count);
         if (!Vector)
             return FALSE;
         Bytes[0] = Type;
