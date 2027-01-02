@@ -14,6 +14,7 @@ list(APPEND SOURCE
     authpackage.c
     authport.c
     database.c
+    domaininfo.c
     dssetup.c
     localcall.c
     lookup.c
