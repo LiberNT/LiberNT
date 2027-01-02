@@ -72,6 +72,7 @@ KeDelayExecutionThread(KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER D
     {
         PullDuringSettle = FALSE;
         SLOT_STATUS = 8;
+        LINK_STATUS = 0;
         HOST_CHECK(Interrupt(0, 0));
     }
     if (LateLink)
@@ -542,15 +543,20 @@ TestInterleavings(VOID)
     HOST_CHECK(!Changes && Port.Device.SlotBlocked);
     Stop();
 
-    MakeSlot(PciExpressRootPort, 0x7b, 0, FALSE);
-    LINK_STATUS = 0x2000;
-    PullDuringSettle = TRUE;
-    ServeSlot(0x48);
-    HOST_CHECK(!PullDuringSettle && Port.Device.SlotBlocked && !Changes);
-    Drain();
-    HostRunWorkItems();
-    HOST_CHECK(Port.Device.SlotBlocked && Changes == 1);
-    Stop();
+    for (ULONG I = 0; I < 2; ++I)
+    {
+        NoLinkReport = I;
+        MakeSlot(PciExpressRootPort, 0x7b, 0, FALSE);
+        NoLinkReport = FALSE;
+        LINK_STATUS = 0x2000;
+        PullDuringSettle = TRUE;
+        ServeSlot(0x48);
+        HOST_CHECK(!PullDuringSettle && Port.Device.SlotBlocked && !Changes);
+        Drain();
+        HostRunWorkItems();
+        HOST_CHECK(Port.Device.SlotBlocked && Changes == 1);
+        Stop();
+    }
 
     MakeSlot(PciExpressRootPort, 0x7b, 0, FALSE);
     FailAck = TRUE;
