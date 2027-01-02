@@ -453,6 +453,8 @@ public:
         }
         g_tip.tid = tid;
         TestKeystrokeMgrInActivate(ptim, tid);
+        if (g_tip.hActivated)
+            SetEvent(g_tip.hActivated);
         return S_OK;
     }
     STDMETHODIMP Deactivate() override

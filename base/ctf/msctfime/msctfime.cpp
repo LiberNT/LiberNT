@@ -851,16 +851,12 @@ ProcessAppDocumentKey(ITfThreadMgrEx *pThreadMgr, WPARAM wParam, LPARAM lParam)
     if (fOwn)
         return FALSE;
 
-    ITfKeystrokeMgr *pKeystrokeMgr = NULL;
-    if (FAILED(pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr, (void **)&pKeystrokeMgr)))
+    ITfMessageKeyRoute *pKeyRoute = NULL;
+    if (FAILED(pThreadMgr->QueryInterface(IID_ITfMessageKeyRoute, (void **)&pKeyRoute)))
         return FALSE;
     BOOL fEaten = FALSE;
-    HRESULT hr;
-    if (lParam & 0x80000000)
-        hr = pKeystrokeMgr->KeyUp(wParam, lParam, &fEaten);
-    else
-        hr = pKeystrokeMgr->KeyDown(wParam, lParam, &fEaten);
-    pKeystrokeMgr->Release();
+    HRESULT hr = pKeyRoute->RouteKey(wParam, lParam, FALSE, &fEaten);
+    pKeyRoute->Release();
     return SUCCEEDED(hr) && fEaten;
 }
 

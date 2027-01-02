@@ -17,6 +17,7 @@ struct TEST_TIP_STATE
     TfClientId tid;
     ULONG cActivate;
     ULONG cDeactivate;
+    HANDLE hActivated;
     HRESULT hrAdviseProvider;
     HRESULT hrUnadviseProvider;
     ULONG cTerminated;
