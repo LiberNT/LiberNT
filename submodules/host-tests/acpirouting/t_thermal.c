@@ -178,6 +178,25 @@ Prepare(REQUEST *Request, UCHAR Major, UCHAR Minor)
     return Stack;
 }
 
+/* The last reference to an object may outlive its deletion, so the memory goes at the end of the test */
+static PDEVICE_OBJECT Deleted[16];
+static ULONG DeletedCount;
+
+VOID NTAPI
+IoDeleteDevice(PDEVICE_OBJECT Object)
+{
+    PDEVICE_OBJECT *Link = &Object->DriverObject->DeviceObject;
+    ULONG Index = InterlockedIncrement((PLONG)&DeletedCount) - 1;
+
+    while (*Link && *Link != Object)
+        Link = &(*Link)->NextDevice;
+    if (*Link)
+        *Link = Object->NextDevice;
+    HOST_CHECK(Index < RTL_NUMBER_OF(Deleted));
+    if (Index < RTL_NUMBER_OF(Deleted))
+        Deleted[Index] = Object;
+}
+
 static NTSTATUS
 Send(REQUEST *Request, PBUS_DEVICE Target)
 {
@@ -473,10 +492,10 @@ TestActiveCooling(VOID)
 
     /* A fan runs while any zone needs it */
     HOST_CHECK(Cool("\\_SB.TZ01", 1) == STATUS_SUCCESS && FanA());
-    HOST_CHECK(Read("\\CLVL") == 90 && Read("\\DLVL") == 100);
+    HOST_CHECK(Read("\\CLVL") == 0xFF && Read("\\DLVL") == 0xFF);
     HOST_CHECK(Cool("\\_SB.TZ00", MAX_ACTIVE_COOLING_LEVELS) == STATUS_SUCCESS && FanA());
     HOST_CHECK(Cool("\\_SB.TZ01", MAX_ACTIVE_COOLING_LEVELS) == STATUS_SUCCESS && !FanA());
-    HOST_CHECK(!Read("\\CLVL") && !Read("\\DLVL"));
+    HOST_CHECK(Read("\\CLVL") == 0xFF && Read("\\DLVL") == 0xFF);
     HOST_CHECK(Read("\\AON") == Read("\\AOFF") && Read("\\AON") == 1);
 
     /* The kernel names "no trip point reached" by the number of trip points that the zone reported */
@@ -647,7 +666,7 @@ TestRemoval(VOID)
     HOST_CHECK(Cool("\\_SB.TZ00", 1) == STATUS_SUCCESS && Cool("\\_SB.TZ01", 1) == STATUS_SUCCESS && FanA());
     Remove("\\_SB.FANA");
     HOST_CHECK(!FanA() && !Firmware("\\_SB.PFNA")->PowerUsers);
-    HOST_CHECK(Cool("\\_SB.TZ01", 1) == STATUS_SUCCESS && Read("\\CLVL") == 90);
+    HOST_CHECK(Cool("\\_SB.TZ01", 1) == STATUS_SUCCESS && Read("\\CLVL") == 0xFF);
     HOST_CHECK(Cool("\\_SB.TZ00", 1) == STATUS_NO_SUCH_DEVICE);
 
     /* A zone goes away while a fan runs for it: the fan keeps running */
@@ -690,7 +709,7 @@ TestSystemWake(VOID)
     ULONG On, Off, ResourceOn, Stamp, Users;
 
     HOST_CHECK(Cool("\\_SB.TZ00", 0) == STATUS_SUCCESS && Cool("\\_SB.TZ01", 1) == STATUS_SUCCESS);
-    HOST_CHECK(FanA() && FanB() && Read("\\CLVL") == 90 && Read("\\DLVL") == 100);
+    HOST_CHECK(FanA() && FanB() && Read("\\CLVL") == 0xFF && Read("\\DLVL") == 0xFF);
     HOST_CHECK(Query(&Request, "\\_SB.TZ03", 0) == STATUS_SUCCESS);
     Stamp = Request.Buffer.Info.ThermalStamp;
     HOST_CHECK(Query(&Request, "\\_SB.TZ03", Stamp) == STATUS_PENDING);
@@ -699,12 +718,10 @@ TestSystemWake(VOID)
     ResourceOn = Read("\\AON");
     Users = Firmware("\\_SB.PFNA")->PowerUsers;
     Set("\\_SB.PFNA.STAT", 0);
-    Set("\\CLVL", 0);
-    Set("\\DLVL", 0);
     WakeBus();
     HOST_CHECK(FanA() && Read("\\AON") == ResourceOn + 1 && Firmware("\\_SB.PFNA")->PowerUsers == Users);
     HOST_CHECK(FanB() && Read("\\BON") == On + 1 && Read("\\BOFF") == Off);
-    HOST_CHECK(Read("\\CLVL") == 90 && Read("\\DLVL") == 100);
+    HOST_CHECK(Read("\\CLVL") == 0xFF && Read("\\DLVL") == 0xFF);
     HOST_CHECK(Finish(&Request) == STATUS_SUCCESS && Request.Buffer.Info.ThermalStamp != Stamp);
 
     /* A fan that nobody needs is turned off when the firmware left it on */
@@ -712,9 +729,8 @@ TestSystemWake(VOID)
     HOST_CHECK(Cool("\\_SB.TZ01", MAX_ACTIVE_COOLING_LEVELS) == STATUS_SUCCESS && !FanA() && !FanB());
     On = Read("\\BON");
     Off = Read("\\BOFF");
-    Set("\\CLVL", 100);
     WakeBus();
-    HOST_CHECK(!FanA() && !FanB() && Read("\\BON") == On && Read("\\BOFF") == Off + 1 && !Read("\\CLVL"));
+    HOST_CHECK(!FanA() && !FanB() && Read("\\BON") == On && Read("\\BOFF") == Off + 1 && Read("\\CLVL") == 0xFF);
 }
 
 int
@@ -748,6 +764,8 @@ main(void)
         if (Firmware(Paths[I])->Binding)
             Remove(Paths[I]);
     HOST_CHECK(!Cpu.Requests && !Gpu.Requests && IsListEmpty(&Bus.Children));
+    for (I = 0; I < DeletedCount; ++I)
+        ExFreePool(Deleted[I]);
     LbpFreeHeap(&LbpNamespaceHeap);
     return HOST_CHECK_DONE();
 }

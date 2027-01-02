@@ -108,7 +108,8 @@ SetTemperature(
 
 static
 PDEVICE_OBJECT
-FindZone(VOID)
+FindZoneWith(
+    _In_ ULONG Method)
 {
     UNICODE_STRING DriverName = RTL_CONSTANT_STRING(L"\\Driver\\ACPI");
     PDEVICE_OBJECT *List, Found = NULL;
@@ -131,7 +132,7 @@ FindZone(VOID)
             for (Index = 0; Index < Count; Index++)
             {
                 if ((Found == NULL) && (List[Index]->Flags & DO_BUS_ENUMERATED_DEVICE) &&
-                    NT_SUCCESS(EvaluateInteger(List[Index], 'PCSG', &Value)))
+                    NT_SUCCESS(EvaluateInteger(List[Index], Method, &Value)))
                 {
                     Found = List[Index];
                     continue;
@@ -144,6 +145,13 @@ FindZone(VOID)
 
     ObDereferenceObject(Driver);
     return Found;
+}
+
+static
+PDEVICE_OBJECT
+FindZone(VOID)
+{
+    return FindZoneWith('PCSG');
 }
 
 static
@@ -484,5 +492,50 @@ START_TEST(PoThermalZoneFailedRead)
 
     ok_eq_hex(SetTemperature(Zone, TZ_COLD), STATUS_SUCCESS);
     ok(WaitFan(Zone, 0) != MAXULONG, "The fan of _AL0 stayed on below _AC0\n");
+    ObDereferenceObject(Zone);
+}
+
+/* The zone and fans of PoThermalFan.asl. Power has a byte for each fan with a power resource, in the lists of _AC0 and _AC1 */
+START_TEST(PoThermalFanSpeed)
+{
+    static const struct
+    {
+        ULONG Temperature;
+        ULONG Power;
+        PCSTR Name;
+    } Steps[] =
+    {
+        { 3000, 0x0000, "below _AC2" },
+        { 3450, 0x0000, "above _AC2" },
+        { 3550, 0x0101, "above _AC1" },
+        { 3650, 0x0101, "above _AC0" },
+        { 3450, 0x0000, "back below _AC1" },
+        { 3650, 0x0101, "straight above _AC0" },
+        { 3000, 0x0000, "straight below _AC2" },
+    };
+    PDEVICE_OBJECT Zone;
+    ULONG Index, Waited, Levels, Power;
+
+    Zone = FindZoneWith('LVLG');
+    if (!Zone)
+    {
+        skip(FALSE, "No test thermal zone with fan speeds\n");
+        return;
+    }
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Steps); Index++)
+    {
+        ok_eq_hex(SetTemperature(Zone, Steps[Index].Temperature), STATUS_SUCCESS);
+        for (Waited = 0; Waited <= TZ_WAIT_MS; Waited += TZ_STEP_MS)
+        {
+            if (!NT_SUCCESS(EvaluateInteger(Zone, 'RWPG', &Power)) || (Power == Steps[Index].Power))
+                break;
+            Sleep(TZ_STEP_MS);
+        }
+        ok(Power == Steps[Index].Power, "%s: power 0x%04lx, expected 0x%04lx\n", Steps[Index].Name, Power, Steps[Index].Power);
+        ok_eq_hex(EvaluateInteger(Zone, 'LVLG', &Levels), STATUS_SUCCESS);
+        ok(Levels == 0xEEEEEEEE, "%s: _FSL was called, levels 0x%08lx\n", Steps[Index].Name, Levels);
+    }
+
     ObDereferenceObject(Zone);
 }

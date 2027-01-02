@@ -13,8 +13,6 @@
 #define THERMAL_ICE_POINT   2732
 #define THERMAL_NO_LIMIT    100
 #define THERMAL_TOLERANCE   5
-#define FAN_FULL_SPEED      100
-#define FAN_UNKNOWN_SPEED   MAXULONG
 
 typedef struct _BUS_COOLER
 {
@@ -293,45 +291,6 @@ LbpStopThermal(PBUS_DEVICE Zone, BOOLEAN Removed)
     }
 }
 
-/* TODO: a fan with speed levels runs at its highest one, not at the one _FPS gives for the trip point reached */
-static BOOLEAN
-LbpFanMaximum(AML_CONTEXT *Context, AML_NODE *Fan, uint64_t *Level)
-{
-    BOOLEAN Found = FALSE, Known, FastestKnown = FALSE;
-    AML_VALUE Value;
-    AML_VALUE *Field;
-    uint64_t Fastest = 0;
-    ULONG I;
-
-    if (!AmlEvaluate(Context, AmlChild(Fan, "_FIF"), NULL, 0, &Value) || Value.Kind != AmlPackage || Value.Size < 2 ||
-        Value.Items[1].Kind != AmlInteger)
-        return FALSE;
-    if (Value.Items[1].Number)
-    {
-        *Level = FAN_FULL_SPEED;
-        return TRUE;
-    }
-    if (!AmlEvaluate(Context, AmlChild(Fan, "_FPS"), NULL, 0, &Value) || Value.Kind != AmlPackage)
-        return FALSE;
-    for (I = 1; I < Value.Size; ++I)
-    {
-        Field = Value.Items[I].Items;
-        if (Value.Items[I].Kind != AmlPackage || Value.Items[I].Size < 3 || Field[0].Kind != AmlInteger ||
-            Field[1].Kind != AmlInteger || Field[2].Kind != AmlInteger || !Field[0].Number)
-            continue;
-        Known = Field[2].Number < FAN_UNKNOWN_SPEED;
-        /* Without speeds, the state of _AC0 is the one for the hottest trip point */
-        if (!Found || (Known && (!FastestKnown || Field[2].Number > Fastest)) || (!Known && !FastestKnown && !Field[1].Number))
-        {
-            *Level = Field[0].Number;
-            Fastest = Field[2].Number;
-            FastestKnown = Known;
-            Found = TRUE;
-        }
-    }
-    return Found;
-}
-
 static BOOLEAN
 LbpCoolingWanted(PBUS_DEVICE Device)
 {
@@ -346,36 +305,18 @@ LbpCoolingWanted(PBUS_DEVICE Device)
     return Device->CoolingAsked;
 }
 
+/* Like Windows 11, this leaves the speed of a fan to the firmware: _FSL is never called, _FIF and _FPS are not read */
 static NTSTATUS
 LbpDriveCooler(PBUS_DEVICE Device)
 {
-    AML_VALUE Level = {.Kind = AmlInteger}, Result;
-    BOOLEAN On = LbpCoolingWanted(Device), Speed = FALSE, Set = FALSE;
-    BUS_HEAP Heap = {0};
-    AML_CONTEXT Context;
-    AML_NODE *Method;
-    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN On = LbpCoolingWanted(Device);
+    NTSTATUS Status;
 
     ASSERT(!Device->Pci && !Device->Fdo);
     /* Only LbpDeleteChild takes the node away, and it holds the cooling lock for that */
     if (!Device->Node)
         return STATUS_NO_SUCH_DEVICE;
-    if (On)
-        Status = LbpSetPower(Device, PowerDeviceD0, FALSE);
-    LbpAcquireAml();
-    Method = AmlChild(Device->Node, "_FSL");
-    if (Method)
-    {
-        Speed = TRUE;
-        LbpOpenThermal(&Context, &Heap, Device);
-        Set = (!On || LbpFanMaximum(&Context, Device->Node, &Level.Number)) && AmlEvaluate(&Context, Method, &Level, 1, &Result);
-        LbpFreeHeap(&Heap);
-    }
-    LbpReleaseAml();
-    if (On && Speed && !Set)
-        Status = STATUS_ACPI_INVALID_DATA;
-    else if (!On && !Set)
-        Status = LbpSetPower(Device, PowerDeviceD3, FALSE);
+    Status = LbpSetPower(Device, On ? PowerDeviceD0 : PowerDeviceD3, FALSE);
     if (!NT_SUCCESS(Status))
         DPRINT1("ACPI: cooling device %ws could not be turned %s: 0x%08lx\n", Device->Names->Ids[BusQueryDeviceID], On ? "on" : "off", Status);
     return Status;
