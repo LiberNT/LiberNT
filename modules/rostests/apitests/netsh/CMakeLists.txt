@@ -1,5 +1,5 @@
 
-add_executable(netsh_apitest commandline.c interface.c testlist.c)
+add_executable(netsh_apitest commandline.c ifmonstrings.c interface.c testlist.c)
 set_module_type(netsh_apitest win32cui)
 target_link_libraries(netsh_apitest uuid)
 add_importlibs(netsh_apitest iphlpapi setupapi ole32 msvcrt kernel32)

@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <winuser.h>
 
 /* The SE_*_NAME strings of winnt.h, indexed from SE_MIN_WELL_KNOWN_PRIVILEGE (2), with their user right names in English (Privilege Constants) */
 static const struct
@@ -51,6 +52,102 @@ static const struct
     {L"SeDelegateSessionUserImpersonatePrivilege", L"Obtain an impersonation token for another user in the same session"},
 };
 
+typedef struct _FIND_LANGUAGE
+{
+    LANGID Lang;
+    BOOL Found;
+} FIND_LANGUAGE;
+
+static BOOL CALLBACK
+FindLanguage(HMODULE Module, LPCWSTR Type, LPCWSTR Name, WORD Lang, LONG_PTR Param)
+{
+    FIND_LANGUAGE *Find = (FIND_LANGUAGE *)Param;
+
+    if (Lang == Find->Lang)
+        Find->Found = TRUE;
+    return TRUE;
+}
+
+static const WCHAR *
+GetStringBlock(HMODULE Module, UINT Block, LANGID Lang)
+{
+    FIND_LANGUAGE Find = { Lang, FALSE };
+    HRSRC Resource;
+    HGLOBAL Data;
+
+    EnumResourceLanguagesW(Module, (PCWSTR)RT_STRING, MAKEINTRESOURCEW(Block), FindLanguage, (LONG_PTR)&Find);
+    if (!Find.Found)
+        return NULL;
+    Resource = FindResourceExW(Module, (PCWSTR)RT_STRING, MAKEINTRESOURCEW(Block), Lang);
+    Data = Resource ? LoadResource(Module, Resource) : NULL;
+    return Data ? (const WCHAR *)LockResource(Data) : NULL;
+}
+
+static BOOL
+GetStringEntry(const WCHAR *Block, UINT Index, PCWSTR *Text, UINT *Length)
+{
+    UINT i;
+
+    if (!Block)
+        return FALSE;
+    for (i = 0; i < Index; i++)
+        Block += *Block + 1;
+    *Length = *Block;
+    *Text = Block + 1;
+    return *Length != 0;
+}
+
+static VOID
+TestJapaneseDisplayNames(VOID)
+{
+    WCHAR Path[MAX_PATH];
+    HMODULE Module;
+    ULONG Index;
+    UINT Block, Entry, Length, JapaneseLength;
+    PCWSTR Text, Japanese;
+    BOOL Found, HasJapanese;
+
+    if (!is_reactos())
+    {
+        skip("The Japanese strings of the LiberNT lsasrv.dll are checked on LiberNT only\n");
+        return;
+    }
+    GetSystemDirectoryW(Path, RTL_NUMBER_OF(Path));
+    StringCchCatW(Path, RTL_NUMBER_OF(Path), L"\\lsasrv.dll");
+    Module = LoadLibraryExW(Path, NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    ok(Module != NULL, "lsasrv.dll could not be loaded: %lu\n", GetLastError());
+    if (!Module)
+        return;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(WellKnownNames); Index++)
+    {
+        Found = FALSE;
+        for (Block = 1; Block <= 4096 && !Found; Block++)
+        {
+            const WCHAR *English = GetStringBlock(Module, Block, MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US));
+
+            for (Entry = 0; English && Entry < 16 && !Found; Entry++)
+            {
+                if (!GetStringEntry(English, Entry, &Text, &Length) ||
+                    Length != wcslen(WellKnownNames[Index].DisplayName) ||
+                    wcsncmp(Text, WellKnownNames[Index].DisplayName, Length) != 0)
+                    continue;
+                Found = TRUE;
+                HasJapanese = GetStringEntry(GetStringBlock(Module, Block, MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT)),
+                                             Entry, &Japanese, &JapaneseLength);
+                ok(HasJapanese, "%ls has no Japanese display name\n", WellKnownNames[Index].Name);
+                if (HasJapanese)
+                {
+                    ok(JapaneseLength != Length || wcsncmp(Japanese, Text, Length) != 0,
+                       "%ls is shown in English to Japanese users\n", WellKnownNames[Index].Name);
+                }
+            }
+        }
+        ok(Found, "%ls has no English display name in lsasrv.dll\n", WellKnownNames[Index].Name);
+    }
+    FreeLibrary(Module);
+}
+
 START_TEST(PrivilegeNames)
 {
     WCHAR Name[64], DisplayName[256];
@@ -91,4 +188,5 @@ START_TEST(PrivilegeNames)
                WellKnownNames[Index].Name, DisplayName, WellKnownNames[Index].DisplayName);
         }
     }
+    TestJapaneseDisplayNames();
 }
