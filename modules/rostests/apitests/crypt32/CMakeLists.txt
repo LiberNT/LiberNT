@@ -41,6 +41,7 @@ list(APPEND SOURCE
     SerializedStore.c
     SmimeCapabilities.c
     StoredKeySign.c
+    StoreRemoval.c
     StrToName.c
     UserNotice.c
     SystemStoreCa.c

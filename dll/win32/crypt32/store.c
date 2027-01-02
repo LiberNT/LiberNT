@@ -139,6 +139,19 @@ void CRYPT_FreeStore(WINECRYPT_CERTSTORE *store)
     CryptMemFree(store);
 }
 
+#ifdef __LIBERNT__
+/* An enumeration through another store changes the hCertStore of the context */
+static void CRYPT_DeleteContextFromStore(WINECRYPT_CERTSTORE *store, DWORD type, const void *context)
+{
+    const CONTEXT_FUNCS * const funcs[] = { &store->vtbl->certs, &store->vtbl->crls, &store->vtbl->ctls };
+
+    assert(store->dwMagic == WINE_CRYPTCERTSTORE_MAGIC);
+    assert(type < ARRAY_SIZE(funcs));
+    if (funcs[type]->delete(store, context_from_ptr(context)))
+        CertControlStore(store, CERT_STORE_CTRL_COMMIT_FORCE_FLAG, CERT_STORE_CTRL_COMMIT, NULL);
+}
+#endif
+
 BOOL WINAPI I_CertUpdateStore(HCERTSTORE store1, HCERTSTORE store2, DWORD unk0,
  DWORD unk1)
 {
@@ -170,8 +183,12 @@ BOOL WINAPI I_CertUpdateStore(HCERTSTORE store1, HCERTSTORE store2, DWORD unk0,
                 interfaces[i]->freeContext(context2);
                 continue;
             }
+#ifdef __LIBERNT__
+            CRYPT_DeleteContextFromStore(store1, i, context);
+#else
             context2 = interfaces[i]->duplicateContext(context);
             interfaces[i]->deleteFromStore(context2);
+#endif
         }
         context = NULL;
         while ((context = interfaces[i]->enumContextsInStore(store2, context)))
