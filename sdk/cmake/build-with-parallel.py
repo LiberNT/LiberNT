@@ -166,9 +166,24 @@ def open_console():
             return None
     except (AttributeError, ValueError):
         return None
+    if os.name == 'nt':
+        try:
+            return open('CONOUT$', 'wb', buffering=0)
+        except OSError:
+            return None
+    fd = None
     try:
-        return open('CONOUT$' if os.name == 'nt' else '/dev/tty', 'wb', buffering=0)
+        fd = os.open('/dev/tty', os.O_WRONLY | os.O_NONBLOCK)
+        if os.tcgetpgrp(fd) != os.getpgrp():
+            os.close(fd)
+            return None
+        return os.fdopen(fd, 'wb', buffering=0)
     except OSError:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         return None
 
 
