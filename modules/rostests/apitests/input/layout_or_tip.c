@@ -733,10 +733,14 @@ static void TestEnumSoftwareRoot(void)
             if (apszSubKeys[i])
             {
                 StringCchPrintfW(szKey, _countof(szKey), L"%s\\%s", szRoot, apszSubKeys[i]);
-                ok_long(CreateNewKey(HKEY_LOCAL_MACHINE, szKey), ERROR_SUCCESS);
+                lError = CreateNewKey(HKEY_LOCAL_MACHINE, szKey);
+                ok_long(lError, ERROR_SUCCESS);
             }
-            check_str(GetEnum, "0409:00000409/2/1");
+            if (lError == ERROR_SUCCESS)
+                check_str(GetEnum, "0409:00000409/2/1");
             winetest_pop_context();
+            if (lError != ERROR_SUCCESS)
+                break;
         }
         ok_long(RegDeleteTreeW(HKEY_LOCAL_MACHINE, szRoot), ERROR_SUCCESS);
     }
