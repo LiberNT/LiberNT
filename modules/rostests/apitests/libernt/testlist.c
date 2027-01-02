@@ -5,6 +5,7 @@ extern void func_imageroot(void);
 extern void func_package(void);
 extern void func_setupfont(void);
 extern void func_stagedir(void);
+extern void func_tasklist(void);
 extern void func_timezone(void);
 
 const struct test winetest_testlist[] =
@@ -13,6 +14,7 @@ const struct test winetest_testlist[] =
     { "package", func_package },
     { "setupfont", func_setupfont },
     { "stagedir", func_stagedir },
+    { "tasklist", func_tasklist },
     { "timezone", func_timezone },
     { 0, 0 }
 };
