@@ -927,10 +927,11 @@ OslBuildRamdisk(
 
         File.Size = FileSize;
         OslTrace("RAM disk: %ls is %lu bytes", Path, FileSize);
-        if (File.Memory)
-            HaveMedium = FALSE;
-        else if (!HaveMedium || !RdLoadIsoFile(&Medium, Descriptor, Path, &File))
+        if (!File.Memory &&
+            (!HaveMedium || !RdLoadIsoFile(&Medium, Descriptor, Path, &File)))
+        {
             File.Size = 0;
+        }
     }
 
     if (Path[0] == UNICODE_NULL && !HaveMedium && DkOpenBcdDevice(&Parent, Device))
@@ -1005,6 +1006,78 @@ OslBuildRamdisk(
         FsMemoryReader = RdReadFile;
         FsMemoryDriverName = L"fastfat";
     }
+    return TRUE;
+}
+
+BOOLEAN
+OslLoadVirtualDisk(
+    _Inout_ PDK_DEVICE Device)
+{
+    UCHAR Sector[RD_SECTOR_SIZE];
+    DK_DEVICE Disk = *Device;
+    RD_SOURCE Volume;
+    ULONG Signature;
+    BOOLEAN Success;
+
+    ASSERT(Device->Firmware != NULL);
+    ASSERT(Device->Memory == NULL);
+    ASSERT(Device->Length != 0);
+    ASSERT(RdBase == NULL);
+
+    Disk.Offset = 0;
+    Disk.Length = sizeof(Sector);
+    if (Device->BlockSize != RD_SECTOR_SIZE || !DkRead(&Disk, 0, sizeof(Sector), Sector))
+    {
+        FwPrint(L"The disk image cannot be loaded into memory.\r\n");
+        return FALSE;
+    }
+
+    if (Device->Length > RD_MAX_SIZE - RD_VOLUME_START)
+    {
+        FwPrint(L"The RAM disk is larger than 4 GB.\r\n");
+        return FALSE;
+    }
+
+    RdSize = ALIGN_UP_BY(RD_VOLUME_START + Device->Length, MM_PAGE_SIZE);
+    RdBase = MmAllocateMemoryWithType((SIZE_T)RdSize, LoaderXIPRom);
+    if (!RdBase)
+        RdBase = MmAllocateHighMemoryWithType((SIZE_T)RdSize, LoaderXIPRom);
+    if (!RdBase)
+    {
+        FwPrint(L"Not enough memory for a %I64u MB RAM disk.\r\n", RdSize >> 20);
+        return FALSE;
+    }
+
+    RtlZeroMemory(RdBase, RD_VOLUME_START);
+    RtlZeroMemory(RdBase + RD_VOLUME_START + Device->Length,
+                  (SIZE_T)(RdSize - RD_VOLUME_START - Device->Length));
+
+    Signature = LeUlong(Sector + MBR_DISK_SIGNATURE);
+    if (Signature == 0)
+        Signature = RamDiskDeriveDiskSignature(RdBase, RdSize);
+    RdWriteMbr(RdBase, Device->Length, Signature);
+
+    RtlZeroMemory(&Volume, sizeof(Volume));
+    Volume.Device = *Device;
+    Volume.Size = Device->Length;
+    RdTotalBytes = Volume.Size;
+    RdCopiedBytes = 0;
+    RdPercent = 0;
+    Success = RdRead(&Volume, 0, RdBase + RD_VOLUME_START, Volume.Size);
+    FwPrint(L"\r                      \r");
+    OslTrace("RAM disk: virtual disk %s, %I64u MB", Success ? "loaded" : "failed", RdSize >> 20);
+    if (!Success)
+    {
+        FwPrint(L"The disk image could not be read.\r\n");
+        return FALSE;
+    }
+
+    RtlZeroMemory(Device, sizeof(*Device));
+    Device->Memory = RdBase;
+    Device->BlockSize = RD_SECTOR_SIZE;
+    Device->Offset = RD_VOLUME_START;
+    Device->Length = Volume.Size;
+    FsMemoryReader = NULL;
     return TRUE;
 }
 

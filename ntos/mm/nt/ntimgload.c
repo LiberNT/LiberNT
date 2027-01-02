@@ -30,7 +30,7 @@ MiAllocateSystemImage(
 
     do
     {
-        Status = MiReserveSystemPtesEx(&MiSystem, Pages, &Base);
+        Status = MiReserveSystemImage(&MiSystem, Pages, &Base);
     } while (Status == STATUS_NO_MEMORY && NT_SUCCESS(MiWaitForMemory(Status, &Attempts)));
     if (!NT_SUCCESS(Status))
         return Status;
@@ -44,7 +44,7 @@ MiAllocateSystemImage(
 
     if (!NT_SUCCESS(Status))
     {
-        MiReleaseSystemPtes(&MiSystem, Base, Pages);
+        MiReleaseSystemImage(&MiSystem, Base, Pages);
         return Status;
     }
 
@@ -57,7 +57,7 @@ BOOLEAN
 MiIsLoadedSystemImage(
     _In_ PVOID ImageBase)
 {
-    return MiSystemPtesContain(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, 1);
+    return MiSystemImagesContain(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, 1);
 }
 
 static
@@ -70,7 +70,7 @@ MiFreeSystemImage(
         return;
 
     MiSystemDecommitPages(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, Pages);
-    MiReleaseSystemPtes(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, Pages);
+    MiReleaseSystemImage(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase, Pages);
 }
 
 static
@@ -239,6 +239,40 @@ MiLoadImageSection(_Inout_ PSECTION *SectionPtr,
 
 static
 VOID
+MiCompactServiceTables(
+    _In_ PVOID ImageBase)
+{
+    static const PCSTR Names[][3] =
+    {
+        {"W32pServiceTable", "W32pServiceLimit", "W32pArgumentTable"},
+        {"W32pServiceTableFilter", "W32pServiceLimitFilter", "W32pArgumentTableFilter"},
+    };
+    PIMAGE_NT_HEADERS NtHeaders;
+    PULONG Table;
+    PULONG Limit;
+    PUCHAR Arguments;
+    ULONG i;
+
+    PAGED_CODE();
+
+    NtHeaders = RtlImageNtHeader(ImageBase);
+    if (NtHeaders == NULL || NtHeaders->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+        return;
+
+    for (i = 0; i < RTL_NUMBER_OF(Names); i++)
+    {
+        Table = RtlFindExportedRoutineByName(ImageBase, Names[i][0]);
+        Limit = RtlFindExportedRoutineByName(ImageBase, Names[i][1]);
+        Arguments = RtlFindExportedRoutineByName(ImageBase, Names[i][2]);
+        if (Table == NULL || Limit == NULL || Arguments == NULL)
+            continue;
+
+        KeCompactServiceTable(ImageBase, Table, *Limit, Arguments);
+    }
+}
+
+static
+VOID
 MiWriteProtectSystemImage(
     _In_ PVOID ImageBase)
 {
@@ -390,21 +424,9 @@ MmVerifyImageIsOkForMpUse(
 static
 NTSTATUS
 MiValidateMappedSystemImage(
-    _In_ HANDLE FileHandle,
-    _In_ PVOID View,
-    _In_ SIZE_T ViewSize)
+    _In_ PVOID View)
 {
-    FILE_STANDARD_INFORMATION Standard;
-    IO_STATUS_BLOCK IoStatus;
     PIMAGE_NT_HEADERS Headers;
-    NTSTATUS Status;
-
-    Status = ZwQueryInformationFile(FileHandle, &IoStatus, &Standard, sizeof(Standard), FileStandardInformation);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    if (!LdrVerifyMappedImageMatchesChecksum(View, ViewSize, Standard.EndOfFile.LowPart))
-        return STATUS_IMAGE_CHECKSUM_MISMATCH;
 
     Headers = RtlImageNtHeader(View);
     if (Headers == NULL)
@@ -443,7 +465,7 @@ MmCheckSystemImage(
     Status = ZwMapViewOfSection(SectionHandle, NtCurrentProcess(), &View, 0, 0, NULL, &ViewSize, ViewShare, 0, PAGE_EXECUTE);
     if (NT_SUCCESS(Status))
     {
-        Status = MiValidateMappedSystemImage(ImageHandle, View, ViewSize);
+        Status = MiValidateMappedSystemImage(View);
         ZwUnmapViewOfSection(NtCurrentProcess(), View);
     }
 
@@ -497,7 +519,8 @@ MmPrepareSystemImage(
     }
 
     InitializeObjectAttributes(&Attributes, NULL, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwCreateSection(&SectionHandle, Flags ? (SECTION_MAP_READ | SECTION_MAP_EXECUTE) : SECTION_ALL_ACCESS,
+    Status = ZwCreateSection(&SectionHandle,
+                             (Flags & MI_LOAD_IMAGE_IN_SESSION) ? (SECTION_MAP_READ | SECTION_MAP_EXECUTE) : SECTION_ALL_ACCESS,
                              &Attributes, NULL, PAGE_EXECUTE, SEC_IMAGE, PreparedImage->FileHandle);
     if (!NT_SUCCESS(Status))
         goto Fail;
@@ -505,6 +528,8 @@ MmPrepareSystemImage(
     Status = ObReferenceObjectByHandle(SectionHandle, SECTION_MAP_EXECUTE, MmSectionObjectType, KernelMode,
                                        &PreparedImage->Section, NULL);
     ZwClose(SectionHandle);
+    if (NT_SUCCESS(Status))
+        Status = MiValidateDriverSigning(PreparedImage->Section, FileName);
     if (NT_SUCCESS(Status))
         return STATUS_SUCCESS;
 
@@ -536,6 +561,7 @@ MiCreateImageEntry(
     Entry->EntryPoint = (PUCHAR)ImageBase + Headers->OptionalHeader.AddressOfEntryPoint;
     Entry->SizeOfImage = ImageSize;
     Entry->CheckSum = Headers->OptionalHeader.CheckSum;
+    Entry->TimeDateStamp = Headers->FileHeader.TimeDateStamp;
     Entry->SectionPointer = Section;
     Entry->LoadCount = 1;
     Entry->LoadedImports = MM_SYSLDR_NO_IMPORTS;
@@ -688,6 +714,7 @@ MiSessionLoadExistingImage(
     MiDropImportReferences(LoadedImports);
     MiFreeImportList(LoadedImports);
 
+    MiCompactServiceTables(ImageBase);
     MiWriteProtectSystemImage(ImageBase);
     MiInitializeImageCookie(LdrEntry);
 
@@ -728,7 +755,7 @@ MmLoadSystemImageEx(
     _Out_ PVOID *ModuleObject,
     _Out_ PVOID *ImageBaseAddress)
 {
-    BOOLEAN SessionLoad = (BOOLEAN)(Flags != 0);
+    BOOLEAN SessionLoad = (BOOLEAN)((Flags & MI_LOAD_IMAGE_IN_SESSION) != 0);
     UNICODE_STRING Directory, BaseName, FullName;
     PKLDR_DATA_TABLE_ENTRY Entry;
     MM_PREPARED_SYSTEM_IMAGE Prepared = { NULL, NULL };
@@ -878,6 +905,7 @@ MmLoadSystemImageEx(
     Entry->Flags |= LDRP_SYSTEM_MAPPED | LDRP_ENTRY_PROCESSED | LDRP_MM_LOADED;
     Entry->Flags &= ~LDRP_LOAD_IN_PROGRESS;
 
+    MiCompactServiceTables(ImageBase);
     MiWriteProtectSystemImage(ImageBase);
     MiInitializeImageCookie(Entry);
     ASSERT(!SessionLoad || MiSessionHasImage(PsGetCurrentProcess(), Entry));
@@ -939,7 +967,10 @@ MmUnloadSystemImage(
 
     Published = (BOOLEAN)(Entry->InLoadOrderLinks.Flink != NULL);
     if (Published)
+    {
         MiWithdrawSystemImage(Entry);
+        MiRememberUnloadedDriver(Entry);
+    }
 
     MiFreeSystemImage(Entry->DllBase, (ULONG)(ROUND_TO_PAGES(Entry->SizeOfImage) >> PAGE_SHIFT));
 

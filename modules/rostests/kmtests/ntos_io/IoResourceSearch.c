@@ -17,7 +17,9 @@ static UNICODE_STRING RegistryPath = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\
 
 static
 NTSTATUS
-Assign(
+AssignOnBus(
+    _In_ INTERFACE_TYPE Type,
+    _In_ ULONG Bus,
     _In_ PIO_RESOURCE_DESCRIPTOR Requirement,
     _Out_ PULONGLONG Start)
 {
@@ -27,7 +29,8 @@ Assign(
 
     RtlZeroMemory(&List, sizeof(List));
     List.ListSize = sizeof(List);
-    List.InterfaceType = Internal;
+    List.InterfaceType = Type;
+    List.BusNumber = Bus;
     List.AlternativeLists = 1;
     List.List[0].Version = 1;
     List.List[0].Revision = 1;
@@ -42,6 +45,15 @@ Assign(
         ExFreePool(Allocated);
     }
     return Status;
+}
+
+static
+NTSTATUS
+Assign(
+    _In_ PIO_RESOURCE_DESCRIPTOR Requirement,
+    _Out_ PULONGLONG Start)
+{
+    return AssignOnBus(Internal, 0, Requirement, Start);
 }
 
 static
@@ -326,6 +338,97 @@ CheckClaimOwners(VOID)
     ok_once(ClaimPage(Device, CLAIM_B, 0x1000, &Conflict), STATUS_CONFLICTING_ADDRESSES);
 }
 
+/* The memory the first PCI host bridge forwards, from its firmware settings */
+static
+PCM_RESOURCE_LIST
+ReadHostWindows(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Driver\\ACPI");
+    PDEVICE_OBJECT Devices[256];
+    PCM_RESOURCE_LIST Windows = NULL;
+    PDRIVER_OBJECT Driver;
+    WCHAR Id[64];
+    ULONG Count, Length, I;
+
+    if (!NT_SUCCESS(ObReferenceObjectByName(&Name, OBJ_CASE_INSENSITIVE, NULL, 0, IoDriverObjectType, KernelMode, NULL, (PVOID *)&Driver)))
+        return NULL;
+    if (!NT_SUCCESS(IoEnumerateDeviceObjectList(Driver, Devices, sizeof(Devices), &Count)))
+        Count = 0;
+    for (I = 0; I < Count; I++)
+    {
+        RtlZeroMemory(Id, sizeof(Id));
+        if (!Windows && IoGetAttachedDevice(Devices[I]) != Devices[I] &&
+            NT_SUCCESS(IoGetDeviceProperty(Devices[I], DevicePropertyHardwareID, sizeof(Id) - sizeof(WCHAR), Id, &Length)) &&
+            (!_wcsicmp(Id, L"ACPI\\PNP0A08") || !_wcsicmp(Id, L"ACPI\\PNP0A03")))
+        {
+            Windows = ExAllocatePoolZero(PagedPool, PAGE_SIZE, 'sRmK');
+            if (Windows && !NT_SUCCESS(IoGetDeviceProperty(Devices[I], DevicePropertyBootConfiguration, PAGE_SIZE, Windows, &Length)))
+            {
+                ExFreePoolWithTag(Windows, 'sRmK');
+                Windows = NULL;
+            }
+        }
+        ObDereferenceObject(Devices[I]);
+    }
+    ObDereferenceObject(Driver);
+    return Windows;
+}
+
+/* A range asked for on a PCI bus by number comes from the windows of the host bridge, also on the bus behind a bridge */
+static
+VOID
+CheckPciBuses(VOID)
+{
+    PCM_RESOURCE_LIST Windows = ReadHostWindows();
+    PCM_PARTIAL_RESOURCE_LIST Partial;
+    IO_RESOURCE_DESCRIPTOR Requirement;
+    PCI_COMMON_CONFIG Config;
+    PCI_SLOT_NUMBER Slot;
+    BOOLEAN Present[256] = { FALSE };
+    ULONGLONG Start, Anywhere, First, Length;
+    ULONG Bus, Device, Index;
+    BOOLEAN Inside;
+
+    if (skip(Windows != NULL, "No PCI host bridge\n")) return;
+    Partial = &Windows->List[0].PartialResourceList;
+
+    Present[0] = TRUE;
+    for (Bus = 0; Bus < 256; Bus++)
+    {
+        for (Device = 0; Present[Bus] && Device < PCI_MAX_DEVICES; Device++)
+        {
+            Slot.u.AsULONG = 0;
+            Slot.u.bits.DeviceNumber = Device;
+            if (HalGetBusDataByOffset(PCIConfiguration, Bus, Slot.u.AsULONG, &Config, 0, PCI_COMMON_HDR_LENGTH) == PCI_COMMON_HDR_LENGTH &&
+                Config.VendorID != PCI_INVALID_VENDORID && PCI_CONFIGURATION_TYPE(&Config) == PCI_BRIDGE_TYPE && Config.u.type1.SecondaryBus > Bus)
+                Present[Config.u.type1.SecondaryBus] = TRUE;
+        }
+    }
+
+    DescribeMemory(&Requirement, 0, MAXULONG, 0x1000, 0x1000);
+    ok_once(Assign(&Requirement, &Anywhere), STATUS_SUCCESS);
+    for (Bus = 0; Bus < 256; Bus++)
+    {
+        if (!Present[Bus] && Bus != 255) continue;
+        ok_once(AssignOnBus(PCIBus, Bus, &Requirement, &Start), STATUS_SUCCESS);
+        Inside = FALSE;
+        for (Index = 0; Index < Partial->Count; Index++)
+        {
+            if (Partial->PartialDescriptors[Index].Type != CmResourceTypeMemory && Partial->PartialDescriptors[Index].Type != CmResourceTypeMemoryLarge)
+                continue;
+            Length = RtlCmDecodeMemIoResource(&Partial->PartialDescriptors[Index], &First);
+            if (Length >= 0x1000 && Start >= First && Start - First <= Length - 0x1000)
+                Inside = TRUE;
+        }
+        if (Present[Bus])
+            ok(Inside, "bus %lu got 0x%I64x outside the windows of the host bridge\n", Bus, Start);
+        else
+            ok(Start == Anywhere, "a bus that does not exist got 0x%I64x instead of 0x%I64x\n", Start, Anywhere);
+    }
+
+    ExFreePoolWithTag(Windows, 'sRmK');
+}
+
 START_TEST(IoResourceSearch)
 {
     IO_RESOURCE_DESCRIPTOR Requirement;
@@ -377,6 +480,7 @@ START_TEST(IoResourceSearch)
 
     CheckDescriptorsOfOneList();
     CheckTightWindow();
+    CheckPciBuses();
     CheckClaimOwners();
     CheckConcurrentAssignments();
 }

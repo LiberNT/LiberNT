@@ -1,6 +1,6 @@
 spec2def(nsi.dll nsi.spec ADD_IMPORTLIB)
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/tdilib)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/lib/tdilib)
 
 add_library(nsi MODULE
     nsi.c
@@ -11,5 +11,5 @@ add_library(nsi MODULE
 set_module_type(nsi win32dll)
 target_link_libraries(nsi iphlpapi_native uuid wine tdilib)
 add_importlibs(nsi advapi32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET nsi DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET nsi DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(nsi)

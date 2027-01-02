@@ -83,6 +83,35 @@ typedef struct _ICCVID_Info
 
 
 /* ------------------------------------------------------------------------ */
+#ifdef __LIBERNT__
+static SRWLOCK decode_lock = SRWLOCK_INIT;
+static const unsigned char *in_buffer, *in_end;
+static unsigned char uiclip[1024], *uiclp = NULL;
+
+static inline unsigned char get_byte(void)
+{
+    return in_buffer < in_end ? *in_buffer++ : 0;
+}
+
+static inline void skip_byte(void)
+{
+    if (in_buffer < in_end) in_buffer++;
+}
+
+static inline unsigned short get_word(void)
+{
+    unsigned short high = get_byte();
+
+    return high << 8 | get_byte();
+}
+
+static inline unsigned long get_long(void)
+{
+    unsigned long high = get_word();
+
+    return high << 16 | get_word();
+}
+#else
 static unsigned char *in_buffer, uiclip[1024], *uiclp = NULL;
 
 #define get_byte() *(in_buffer++)
@@ -91,6 +120,7 @@ static unsigned char *in_buffer, uiclip[1024], *uiclp = NULL;
     (in_buffer[-2] << 8 | in_buffer[-1])))
 #define get_long() ((unsigned long)(in_buffer += 4, \
     (in_buffer[-4] << 24 | in_buffer[-3] << 16 | in_buffer[-2] << 8 | in_buffer[-1])))
+#endif
 
 
 /* ---------------------------------------------------------------------- */
@@ -718,6 +748,32 @@ typedef void (*fn_cvid_v4)(unsigned char *frm, unsigned char *limit,
                            cvid_codebook *cb0, cvid_codebook *cb1,
                            cvid_codebook *cb2, cvid_codebook *cb3);
 
+#ifdef __LIBERNT__
+/* A block at the right or lower edge can be larger than what is left of the picture */
+static void draw_block(unsigned char *output, unsigned long x, unsigned long y, unsigned int width, unsigned int height,
+                       int stride, int bpp, BOOL inverted, fn_cvid_v1 cvid_v1, fn_cvid_v4 cvid_v4,
+                       cvid_codebook *cb0, cvid_codebook *cb1, cvid_codebook *cb2, cvid_codebook *cb3)
+{
+    BOOL whole = x + 4 <= width && y + 4 <= height;
+    unsigned long temp[4 * 4], row;
+    unsigned char *block = (unsigned char *)temp, *frm = block, *limit = block;
+
+    if (x >= width || y >= height) return;
+    if (whole)
+    {
+        frm = output + get_addr(inverted, x, y, stride, bpp, height);
+        limit = output;
+    }
+    if (cb1)
+        cvid_v4(frm, limit, whole ? stride : 16, whole ? inverted : TRUE, cb0, cb1, cb2, cb3);
+    else
+        cvid_v1(frm, limit, whole ? stride : 16, whole ? inverted : TRUE, cb0);
+    if (whole) return;
+    for (row = 0; row < 4 && y + row < height; row++)
+        memcpy(output + get_addr(inverted, x, y + row, stride, bpp, height), block + row * 16, min(4, width - x) * bpp);
+}
+#endif
+
 /* ------------------------------------------------------------------------
  * This function decodes a buffer containing a Cinepak encoded frame.
  *
@@ -739,8 +795,15 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
     unsigned long x, y, y_bottom, cnum, strip_id, chunk_id,
                   x0, y0, x1, y1, ci, flag, mask;
     long top_size, chunk_size;
+#ifndef __LIBERNT__
     unsigned char *frm_ptr;
+#endif
+#ifdef __LIBERNT__
+    cvid_codebook unused;
+    unsigned int i, cur_strip;
+#else
     unsigned int i, cur_strip, addr;
+#endif
     int d0, d1, d2, d3, bpp = 3;
     fn_cvid_v1 cvid_v1 = cvid_v1_24;
     fn_cvid_v4 cvid_v4 = cvid_v4_24;
@@ -756,6 +819,9 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
     y = 0;
     y_bottom = 0;
     in_buffer = buf;
+#ifdef __LIBERNT__
+    in_end = buf + size;
+#endif
 
     frame.flags = get_byte();
     frame.length = get_byte() << 16;
@@ -791,7 +857,9 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
             break;
         }
 
+#ifndef __LIBERNT__
     frm_ptr = output;
+#endif
 
     if(frame.length != size)
         {
@@ -817,20 +885,36 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
 
         for(i = cvinfo->strip_num; i < frame.strips; i++)
             {
+#ifdef __LIBERNT__
+            if((cvinfo->v4_codebook[i] = calloc(260, sizeof(cvid_codebook))) == NULL)
+#else
             if((cvinfo->v4_codebook[i] = malloc(sizeof(cvid_codebook) * 260)) == NULL)
+#endif
                 {
                 ERR("CVID: codebook v4 alloc err\n");
                 return;
                 }
 
+#ifdef __LIBERNT__
+            if((cvinfo->v1_codebook[i] = calloc(260, sizeof(cvid_codebook))) == NULL)
+#else
             if((cvinfo->v1_codebook[i] = malloc(sizeof(cvid_codebook) * 260)) == NULL)
+#endif
                 {
                 ERR("CVID: codebook v1 alloc err\n");
+#ifdef __LIBERNT__
+                free(cvinfo->v4_codebook[i]);
+#endif
                 return;
                 }
+#ifdef __LIBERNT__
+            cvinfo->strip_num = i + 1;
+#endif
             }
         }
+#ifndef __LIBERNT__
     cvinfo->strip_num = frame.strips;
+#endif
 
     TRACE("CVID: %ux%u, strips %u, length %lu\n",
           frame.width, frame.height, frame.strips, frame.length);
@@ -854,6 +938,9 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
         x1 = get_word();
 
         y_bottom += y1;
+#ifdef __LIBERNT__
+        if (y_bottom > out_height) y_bottom = out_height;
+#endif
         top_size -= 12;
         x = 0;
         if(x1 != out_width)
@@ -868,6 +955,9 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
             chunk_size = get_word();
 
             TRACE("        %04lx %04ld\n", chunk_id, chunk_size);
+#ifdef __LIBERNT__
+            if (chunk_size < 4) return;
+#endif
             top_size -= chunk_size;
             chunk_size -= 4;
 
@@ -878,14 +968,22 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
                 case 0x2200:
                     codebook = (chunk_id == 0x2200 ? v1_codebook : v4_codebook);
                     cnum = chunk_size/6;
+#ifdef __LIBERNT__
+                    for(i = 0; i < cnum; i++) read_codebook(i < 256 ? codebook+i : &unused, 0);
+#else
                     for(i = 0; i < cnum; i++) read_codebook(codebook+i, 0);
+#endif
                     break;
 
                 case 0x2400:
                 case 0x2600:        /* 8 bit per pixel */
                     codebook = (chunk_id == 0x2600 ? v1_codebook : v4_codebook);
                     cnum = chunk_size/4;
+#ifdef __LIBERNT__
+                    for(i = 0; i < cnum; i++) read_codebook(i < 256 ? codebook+i : &unused, 1);
+#else
                     for(i = 0; i < cnum; i++) read_codebook(codebook+i, 1);
+#endif
                     break;
 
                 case 0x2100:
@@ -903,7 +1001,11 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
                             if(flag & 0x80000000)
                                 {
                                 chunk_size -= 6;
+#ifdef __LIBERNT__
+                                read_codebook(ci < 256 ? codebook+ci : &unused, 0);
+#else
                                 read_codebook(codebook+ci, 0);
+#endif
                                 }
 
                             ci++;
@@ -928,7 +1030,11 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
                             if(flag & 0x80000000)
                                 {
                                 chunk_size -= 4;
+#ifdef __LIBERNT__
+                                read_codebook(ci < 256 ? codebook+ci : &unused, 1);
+#else
                                 read_codebook(codebook+ci, 1);
+#endif
                                 }
 
                             ci++;
@@ -956,13 +1062,23 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
                                 d3 = get_byte();
                                 chunk_size -= 4;
 
+#ifdef __LIBERNT__
+                                draw_block(output, x, y, out_width, out_height, frm_stride, bpp, inverted, cvid_v1, cvid_v4,
+                                           v4_codebook+d0, v4_codebook+d1, v4_codebook+d2, v4_codebook+d3);
+#else
                                 addr = get_addr(inverted, x, y, frm_stride, bpp, out_height);
                                 cvid_v4(frm_ptr + addr, output, frm_stride, inverted, v4_codebook+d0, v4_codebook+d1, v4_codebook+d2, v4_codebook+d3);
+#endif
                                 }
                             else        /* 1 byte per block */
                                 {
+#ifdef __LIBERNT__
+                                draw_block(output, x, y, out_width, out_height, frm_stride, bpp, inverted, cvid_v1, cvid_v4,
+                                           v1_codebook + get_byte(), NULL, NULL, NULL);
+#else
                                 addr = get_addr(inverted, x, y, frm_stride, bpp, out_height);
                                 cvid_v1(frm_ptr + addr, output, frm_stride, inverted, v1_codebook + get_byte());
+#endif
 
                                 chunk_size--;
                                 }
@@ -1008,15 +1124,25 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
                                     d3 = get_byte();
                                     chunk_size -= 4;
 
+#ifdef __LIBERNT__
+                                    draw_block(output, x, y, out_width, out_height, frm_stride, bpp, inverted, cvid_v1, cvid_v4,
+                                               v4_codebook+d0, v4_codebook+d1, v4_codebook+d2, v4_codebook+d3);
+#else
                                     addr = get_addr(inverted, x, y, frm_stride, bpp, out_height);
                                     cvid_v4(frm_ptr + addr, output, frm_stride, inverted, v4_codebook+d0, v4_codebook+d1, v4_codebook+d2, v4_codebook+d3);
+#endif
                                     }
                                 else        /* V1 */
                                     {
                                     chunk_size--;
 
+#ifdef __LIBERNT__
+                                    draw_block(output, x, y, out_width, out_height, frm_stride, bpp, inverted, cvid_v1, cvid_v4,
+                                               v1_codebook + get_byte(), NULL, NULL, NULL);
+#else
                                     addr = get_addr(inverted, x, y, frm_stride, bpp, out_height);
                                     cvid_v1(frm_ptr + addr, output, frm_stride, inverted, v1_codebook + get_byte());
+#endif
                                     }
                                 }        /* else SKIP */
 
@@ -1036,8 +1162,13 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
                 case 0x3200:        /* each byte is a V1 codebook */
                     while((chunk_size > 0) && (y < y_bottom))
                         {
+#ifdef __LIBERNT__
+                        draw_block(output, x, y, out_width, out_height, frm_stride, bpp, inverted, cvid_v1, cvid_v4,
+                                   v1_codebook + get_byte(), NULL, NULL, NULL);
+#else
                         addr = get_addr(inverted, x, y, frm_stride, bpp, out_height);
                         cvid_v1(frm_ptr + addr, output, frm_stride, inverted, v1_codebook + get_byte());
+#endif
 
                         chunk_size--;
                         x += 4;
@@ -1235,7 +1366,13 @@ static LRESULT decompress_begin( ICCVID_Info *info, ICDECOMPRESSEX *params )
 
     if( info->cvinfo )
         free_cvinfo( info->cvinfo );
+#ifdef __LIBERNT__
+    AcquireSRWLockExclusive( &decode_lock );
+#endif
     info->cvinfo = decode_cinepak_init();
+#ifdef __LIBERNT__
+    ReleaseSRWLockExclusive( &decode_lock );
+#endif
 
     return ICERR_OK;
 }
@@ -1258,8 +1395,16 @@ static LRESULT decompress( ICCVID_Info *info, ICDECOMPRESSEX *params )
     dst += params->yDst * stride;
     dst += params->xDst * params->lpbiDst->biBitCount / 8;
 
+#ifdef __LIBERNT__
+    if (!params->lpbiSrc->biSizeImage) return ICERR_ERROR;
+
+    AcquireSRWLockExclusive( &decode_lock );
+#endif
     decode_cinepak( info->cvinfo, params->lpSrc, params->lpbiSrc->biSizeImage, dst,
             params->dxDst, params->dyDst, stride, info->bits_per_pixel, params->lpbiDst->biHeight < 0 );
+#ifdef __LIBERNT__
+    ReleaseSRWLockExclusive( &decode_lock );
+#endif
 
     return ICERR_OK;
 }

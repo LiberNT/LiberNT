@@ -245,6 +245,8 @@ BOOL SendRequest( PCHAR pInBuffer,
             return FALSE;
         }
 
+        if( j < 12 ) continue;
+
         ResponseID = ntohs( ((PSHORT)&pOutBuffer[0])[0] );
 
         if( ResponseID == RequestID ) bWait = FALSE;
@@ -300,97 +302,79 @@ BOOL IsValidIP( PCHAR pInput )
            inet_pton( AF_INET, pInput, &Address4 ) == 1;
 }
 
-int ExtractName( PCHAR pBuffer, PCHAR pOutput, USHORT Offset, UCHAR Limit )
+int DecodeName( const UCHAR *Packet, int Length, int Offset, PCHAR Out, int OutSize )
 {
-    int c = 0, d = 0, i = 0, j = 0, k = 0, l = 0, m = 0;
+    int Next = -1, Jumps = 0, o = 0;
 
-    i = Offset;
-
-    /* If Limit == 0, then we assume "no" limit. */
-    d = Limit;
-    if( 0 == Limit ) d = 255;
-
-    while( d > 0 )
+    for( ;; )
     {
-        l = pBuffer[i] & 0xFF;
-        i += 1;
-        if( !m ) c += 1;
+        UCHAR Label;
 
-        if( 0xC0 == (l & 0xC0) )
+        if( Offset >= Length ) return -1;
+        Label = Packet[Offset];
+        if( (Label & 0xC0) == 0xC0 )
         {
-            if( !m ) c += 1;
-            m = 1;
-            d += (255 - Limit);
-            i = ((l & 0x3F) << 8) | (pBuffer[i] & 0xFF);
+            if( Offset + 1 >= Length || ++Jumps > 32 ) return -1;
+            if( Next < 0 ) Next = Offset + 2;
+            Offset = ((Label & 0x3F) << 8) | Packet[Offset + 1];
+            continue;
         }
-        else
-        {
-            for( j = 0; j < l; j += 1 )
-            {
-                pOutput[k] = pBuffer[i];
-
-                i += 1;
-                if( !m ) c += 1;
-                k += 1;
-                d -= 1;
-            }
-
-            d -= 1;
-
-            if( !pBuffer[i] || (d < 1) ) break;
-
-            pOutput[k] = '.';
-            k += 1;
-        }
-    };
-
-    if( !m )
-    {
-        if( !Limit ) c += 1;
+        Offset += 1;
+        if( !Label ) break;
+        if( Offset + Label > Length || o + Label + 2 > OutSize ) return -1;
+        if( o ) Out[o++] = '.';
+        memcpy( &Out[o], &Packet[Offset], Label );
+        o += Label;
+        Offset += Label;
     }
-
-    pOutput[k] = '\0';
-
-    return c;
+    Out[o] = '\0';
+    return (Next >= 0) ? Next : Offset;
 }
 
-int ExtractIP( PCHAR pBuffer, PCHAR pOutput, USHORT Offset )
+int DecodeRecord( const UCHAR *Packet, int Length, int Offset, PCHAR Name, int NameSize, PDNS_RECORD_INFO Record )
 {
-    int c = 0, l = 0, i = 0, v = 0;
+    Offset = DecodeName( Packet, Length, Offset, Name, NameSize );
+    if( Offset < 0 || Offset + 10 > Length ) return -1;
 
-    i = Offset;
+    Record->Type = (Packet[Offset] << 8) | Packet[Offset + 1];
+    Record->Class = (Packet[Offset + 2] << 8) | Packet[Offset + 3];
+    Record->TTL = ((ULONG)Packet[Offset + 4] << 24) | (Packet[Offset + 5] << 16) |
+                  (Packet[Offset + 6] << 8) | Packet[Offset + 7];
+    Record->DataLength = (Packet[Offset + 8] << 8) | Packet[Offset + 9];
+    Offset += 10;
+    if( Offset + Record->DataLength > Length ) return -1;
+    return Offset;
+}
 
-    v = (UCHAR)pBuffer[i];
-    l += 1;
-    i += 1;
+BOOL DecodeFirstAnswer( const UCHAR *Packet, int Length, PCHAR Result, int ResultSize, PUSHORT Type )
+{
+    DNS_RECORD_INFO Record;
+    CHAR Name[256];
+    int Questions, Offset = 12;
 
-    sprintf( &pOutput[c], "%d.", v );
-    c += strlen( &pOutput[c] );
+    if( Length < 12 || !(Packet[6] | Packet[7]) ) return FALSE;
 
-    v = (UCHAR)pBuffer[i];
-    l += 1;
-    i += 1;
+    for( Questions = (Packet[4] << 8) | Packet[5]; Questions > 0; Questions -= 1 )
+    {
+        Offset = DecodeName( Packet, Length, Offset, Name, sizeof(Name) );
+        if( Offset < 0 ) return FALSE;
+        Offset += 4;
+    }
 
-    sprintf( &pOutput[c], "%d.", v );
-    c += strlen( &pOutput[c] );
+    Offset = DecodeRecord( Packet, Length, Offset, Name, sizeof(Name), &Record );
+    if( Offset < 0 ) return FALSE;
 
-    v = (UCHAR)pBuffer[i];
-    l += 1;
-    i += 1;
-
-    sprintf( &pOutput[c], "%d.", v );
-    c += strlen( &pOutput[c] );
-
-    v = (UCHAR)pBuffer[i];
-    l += 1;
-    i += 1;
-
-    sprintf( &pOutput[c], "%d", v );
-    c += strlen( &pOutput[c] );
-
-    pOutput[c] = '\0';
-
-    return l;
+    *Type = Record.Type;
+    if( TYPE_PTR == Record.Type )
+    {
+        if( DecodeName( Packet, Length, Offset, Name, sizeof(Name) ) < 0 ) return FALSE;
+        if( (int)strlen( Name ) >= ResultSize ) return FALSE;
+        strcpy( Result, Name );
+        return TRUE;
+    }
+    if( TYPE_A == Record.Type && Record.DataLength == 4 )
+        return inet_ntop( AF_INET, &Packet[Offset], Result, ResultSize ) != NULL;
+    return FALSE;
 }
 
 void PrintD2( PCHAR pBuffer, DWORD BufferLength )
@@ -399,7 +383,8 @@ void PrintD2( PCHAR pBuffer, DWORD BufferLength )
     UCHAR Header1, Header2;
     USHORT NumQuestions, NumAnswers, NumAuthority, NumAdditional;
     USHORT Type, Class;
-    CHAR pName[255];
+    const UCHAR *Packet = (const UCHAR *)pBuffer;
+    CHAR pName[256];
     int i = 0, k = 0;
 
     RequestID = ntohs( ((PUSHORT)&pBuffer[i])[0] );
@@ -448,15 +433,14 @@ void PrintD2( PCHAR pBuffer, DWORD BufferLength )
 
         for( k = 0; k < NumQuestions; k += 1 )
         {
-            i += ExtractName( pBuffer, pName, i, 0 );
+            i = DecodeName( Packet, BufferLength, i, pName, sizeof(pName) );
+            if( i < 0 || i + 4 > (int)BufferLength ) goto done;
 
             _tprintf( _T("        %s"), pName );
 
-            Type = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
-
-            Class = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
+            Type = (Packet[i] << 8) | Packet[i + 1];
+            Class = (Packet[i + 2] << 8) | Packet[i + 3];
+            i += 4;
 
             _tprintf( _T(", type = %s, class = %s\n"),
                       TypeIDtoTypeName( Type ),
@@ -464,6 +448,7 @@ void PrintD2( PCHAR pBuffer, DWORD BufferLength )
         }
     }
 
+done:
     _tprintf( _T("\n------------\n") );
 }
 
@@ -473,9 +458,10 @@ void PrintDebug( PCHAR pBuffer, DWORD BufferLength )
     UCHAR Header1, Header2;
     USHORT NumQuestions, NumAnswers, NumAuthority, NumAdditional;
     USHORT Type, Class;
-    ULONG TTL;
-    CHAR pName[255];
-    int d = 0, i = 0, k = 0;
+    DNS_RECORD_INFO Record;
+    const UCHAR *Packet = (const UCHAR *)pBuffer;
+    CHAR pName[256];
+    int i = 0, k = 0, Data;
 
     ResponseID = ntohs( ((PUSHORT)&pBuffer[i])[0] );
     i += 2;
@@ -524,15 +510,14 @@ void PrintDebug( PCHAR pBuffer, DWORD BufferLength )
 
         for( k = 0; k < NumQuestions; k += 1 )
         {
-            i += ExtractName( pBuffer, pName, i, 0 );
+            i = DecodeName( Packet, BufferLength, i, pName, sizeof(pName) );
+            if( i < 0 || i + 4 > (int)BufferLength ) goto done;
 
             _tprintf( _T("        %s"), pName );
 
-            Type = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
-
-            Class = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
+            Type = (Packet[i] << 8) | Packet[i + 1];
+            Class = (Packet[i + 2] << 8) | Packet[i + 3];
+            i += 4;
 
             _tprintf( _T(", type = %s, class = %s\n"),
                       TypeIDtoTypeName( Type ),
@@ -546,46 +531,28 @@ void PrintDebug( PCHAR pBuffer, DWORD BufferLength )
 
         for( k = 0; k < NumAnswers; k += 1 )
         {
-            _tprintf( _T("    ->  ") );
+            Data = DecodeRecord( Packet, BufferLength, i, pName, sizeof(pName), &Record );
+            if( Data < 0 ) goto done;
+            i = Data + Record.DataLength;
 
-            /* Print out the name. */
-            i += ExtractName( pBuffer, pName, i, 0 );
-
-            _tprintf( _T("%s\n"), pName );
-
-            /* Print out the type, class and data length. */
-            Type = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
-
-            Class = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
-
-            TTL = ntohl( ((PULONG)&pBuffer[i])[0] );
-            i += 4;
-
-            d = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
-
+            _tprintf( _T("    ->  %s\n"), pName );
             _tprintf( _T("        type = %s, class = %s, dlen = %d\n"),
-                      TypeIDtoTypeName( Type ),
-                      ClassIDtoClassName( Class ),
-                      d );
+                      TypeIDtoTypeName( Record.Type ),
+                      ClassIDtoClassName( Record.Class ),
+                      Record.DataLength );
 
             /* Print out the answer. */
-            if( TYPE_A == Type )
+            if( TYPE_A == Record.Type && Record.DataLength == 4 )
             {
-                i += ExtractIP( pBuffer, pName, i );
-
+                inet_ntop( AF_INET, &Packet[Data], pName, sizeof(pName) );
                 _tprintf( _T("        internet address = %s\n"), pName );
             }
-            else
+            else if( DecodeName( Packet, i, Data, pName, sizeof(pName) ) > 0 )
             {
-                i += ExtractName( pBuffer, pName, i, d );
-
                 _tprintf( _T("        name = %s\n"), pName );
             }
 
-            _tprintf( _T("        ttl = %d ()\n"), (int)TTL );
+            _tprintf( _T("        ttl = %d ()\n"), (int)Record.TTL );
         }
     }
 
@@ -595,51 +562,37 @@ void PrintDebug( PCHAR pBuffer, DWORD BufferLength )
 
         for( k = 0; k < NumAuthority; k += 1 )
         {
-            /* Print out the zone name. */
-            i += ExtractName( pBuffer, pName, i, 0 );
+            Data = DecodeRecord( Packet, BufferLength, i, pName, sizeof(pName), &Record );
+            if( Data < 0 ) goto done;
+            i = Data + Record.DataLength;
 
             _tprintf( _T("    ->  %s\n"), pName );
-
-            /* Print out the type, class, data length and TTL. */
-            Type = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
-
-            Class = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
-
-            TTL = ntohl( ((PULONG)&pBuffer[i])[0] );
-            i += 4;
-
-            d = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
-
             _tprintf( _T("        type = %s, class = %s, dlen = %d\n"),
-                      TypeIDtoTypeName( Type ),
-                      ClassIDtoClassName( Class ),
-                      d );
+                      TypeIDtoTypeName( Record.Type ),
+                      ClassIDtoClassName( Record.Class ),
+                      Record.DataLength );
 
             /* TODO: There might be more types? */
-            if( TYPE_NS == Type )
+            if( TYPE_NS == Record.Type )
             {
                 /* Print out the NS. */
-                i += ExtractName( pBuffer, pName, i, d );
+                if( DecodeName( Packet, i, Data, pName, sizeof(pName) ) > 0 )
+                    _tprintf( _T("        nameserver = %s\n"), pName );
 
-                _tprintf( _T("        nameserver = %s\n"), pName );
-
-                _tprintf( _T("        ttl = %d ()\n"), (int)TTL );
+                _tprintf( _T("        ttl = %d ()\n"), (int)Record.TTL );
             }
-            else if( TYPE_SOA == Type )
+            else if( TYPE_SOA == Record.Type )
             {
-                _tprintf( _T("        ttl = %d ()\n"), (int)TTL );
+                _tprintf( _T("        ttl = %d ()\n"), (int)Record.TTL );
 
                 /* Print out the primary NS. */
-                i += ExtractName( pBuffer, pName, i, 0 );
-
+                Data = DecodeName( Packet, i, Data, pName, sizeof(pName) );
+                if( Data < 0 ) continue;
                 _tprintf( _T("        primary name server = %s\n"), pName );
 
                 /* Print out the responsible mailbox. */
-                i += ExtractName( pBuffer, pName, i, 0 );
-
+                Data = DecodeName( Packet, i, Data, pName, sizeof(pName) );
+                if( Data < 0 ) continue;
                 _tprintf( _T("        responsible mail addr = %s\n"), pName );
 
                 /* Print out the serial, refresh, retry, expire and default TTL. */
@@ -648,7 +601,6 @@ void PrintDebug( PCHAR pBuffer, DWORD BufferLength )
                 _tprintf( _T("        retry = ()\n") );
                 _tprintf( _T("        expire = ()\n") );
                 _tprintf( _T("        default TTL = ()\n") );
-                i += 20;
             }
         }
     }
@@ -659,42 +611,27 @@ void PrintDebug( PCHAR pBuffer, DWORD BufferLength )
 
         for( k = 0; k < NumAdditional; k += 1 )
         {
-            /* Print the name. */
-            i += ExtractName( pBuffer, pName, i, 0 );
+            Data = DecodeRecord( Packet, BufferLength, i, pName, sizeof(pName), &Record );
+            if( Data < 0 ) goto done;
+            i = Data + Record.DataLength;
 
             _tprintf( _T("    ->  %s\n"), pName );
-
-            /* Print out the type, class, data length and TTL. */
-            Type = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
-
-            Class = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
-
-            TTL = ntohl( ((PULONG)&pBuffer[i])[0] );
-            i += 4;
-
-            d = ntohs( ((PUSHORT)&pBuffer[i])[0] );
-            i += 2;
-
             _tprintf( _T("        type = %s, class = %s, dlen = %d\n"),
-                      TypeIDtoTypeName( Type ),
-                      ClassIDtoClassName( Class ),
-                      d );
+                      TypeIDtoTypeName( Record.Type ),
+                      ClassIDtoClassName( Record.Class ),
+                      Record.DataLength );
 
             /* TODO: There might be more types? */
-            if( TYPE_A == Type )
+            if( TYPE_A == Record.Type && Record.DataLength == 4 )
             {
-                /* Print out the NS. */
-                i += ExtractIP( pBuffer, pName, i );
-
+                inet_ntop( AF_INET, &Packet[Data], pName, sizeof(pName) );
                 _tprintf( _T("        internet address = %s\n"), pName );
-
-                _tprintf( _T("        ttl = %d ()\n"), (int)TTL );
+                _tprintf( _T("        ttl = %d ()\n"), (int)Record.TTL );
             }
         }
     }
 
+done:
     _tprintf( _T("\n------------\n") );
 }
 

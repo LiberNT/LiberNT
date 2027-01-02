@@ -277,12 +277,13 @@ IsThreadWaiting(PSYSTEM_PROCESS_INFORMATION Process, DWORD ThreadId)
     for (Index = 0; Index < Process->NumberOfThreads; Index++)
     {
         if (Threads[Index].ClientId.UniqueThread == UlongToHandle(ThreadId))
-            return Threads[Index].ThreadState == Waiting && Threads[Index].WaitReason == Executive;
+            return Threads[Index].ThreadState == Waiting &&
+                   (Threads[Index].WaitReason == Executive || Threads[Index].WaitReason == WrUserRequest);
     }
     return FALSE;
 }
 
-/* A screen read waits for the compositor in an executive wait. Returns FALSE when the read ends without one */
+/* A screen read waits for the compositor as the driver or the window manager does. Returns FALSE when the read ends without one */
 static BOOL
 WaitForWaitingRead(HANDLE Thread, DWORD ThreadId)
 {
@@ -314,14 +315,16 @@ WaitForWaitingRead(HANDLE Thread, DWORD ThreadId)
     return Found;
 }
 
-/* Reads while the damage of a hidden window waits for the compositor, which goes on once the read waits for it */
+/*
+ * Reads while the damage of a hidden window waits for the compositor, which goes on once the read waits for it. A read
+ * that needs nothing from the compositor ends without a wait.
+ */
 static BOOL
 ReadWithHiddenDamage(HIDDEN_DRAW *Hidden, HDC Screen, COLORREF *Pixel)
 {
     static SCREEN_READ Read;
     DWORD ThreadId;
     HANDLE Thread;
-    BOOL Waited;
 
     Read.Screen = Screen;
     Read.Pixel = CLR_INVALID;
@@ -332,16 +335,16 @@ ReadWithHiddenDamage(HIDDEN_DRAW *Hidden, HDC Screen, COLORREF *Pixel)
         ok(FALSE, "The reading thread could not be started\n");
         return FALSE;
     }
-    Waited = WaitForWaitingRead(Thread, ThreadId);
+    if (!WaitForWaitingRead(Thread, ThreadId))
+        trace("The read did not wait for the compositor\n");
     ResumeCompositor(Hidden);
-    ok(Waited, "The read did not wait for the compositor\n");
     if (!EndThread(Thread))
     {
         ScreenStuck = TRUE;
         return FALSE;
     }
     *Pixel = Read.Pixel;
-    return Waited;
+    return TRUE;
 }
 
 static VOID

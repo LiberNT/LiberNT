@@ -7,10 +7,10 @@ cmake_minimum_required(VERSION 3.16)
 project(hdacodec_host_tests C)
 enable_testing()
 
-if(NOT DEFINED REACTOS_HOST_SOURCE_ROOT)
-    get_filename_component(REACTOS_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+if(NOT DEFINED LIBERNT_HOST_SOURCE_ROOT)
+    get_filename_component(LIBERNT_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 endif()
-set(HDAUDIO_DIR "${REACTOS_HOST_SOURCE_ROOT}/drivers/wdm/audio/drivers/hdaudio")
+set(HDAUDIO_DIR "${LIBERNT_HOST_SOURCE_ROOT}/drivers/wdm/audio/drivers/hdaudio")
 
 set_source_files_properties("${HDAUDIO_DIR}/hdacodec.c" PROPERTIES
     INCLUDE_DIRECTORIES "${HDAUDIO_DIR}/compat;${HDAUDIO_DIR}/freebsd;${HDAUDIO_DIR}/freebsd/dev/sound/pci/hda"
@@ -18,7 +18,7 @@ set_source_files_properties("${HDAUDIO_DIR}/hdacodec.c" PROPERTIES
 foreach(Test hdacodec hdacodec_display)
     add_executable(${Test} t_${Test}.c "${HDAUDIO_DIR}/hdacodec.c")
     target_include_directories(${Test} PRIVATE "${HDAUDIO_DIR}")
-    target_compile_options(${Test} PRIVATE -std=gnu11 -Wall -Werror -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(${Test} PRIVATE -std=gnu11 -Wall -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
     target_link_options(${Test} PRIVATE -fsanitize=address,undefined)
     add_test(NAME ${Test} COMMAND ${Test})
     set_tests_properties(${Test} PROPERTIES TIMEOUT 20)

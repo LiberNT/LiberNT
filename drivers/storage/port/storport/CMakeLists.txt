@@ -2,7 +2,7 @@
 spec2def(storport.sys storport.spec ADD_IMPORTLIB)
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/sptilib)
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/sptilib)
 
 list(APPEND SOURCE
     adapter.c
@@ -28,4 +28,4 @@ add_pch(storport precomp.h "${PCH_SKIP_SOURCE}")
 set_module_type(storport kernelmodedriver)
 target_link_libraries(storport sptilib ${PSEH_LIB})
 add_importlibs(storport ntoskrnl hal)
-add_cd_file(TARGET storport DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET storport DESTINATION libernt/system32/drivers NO_CAB FOR all)

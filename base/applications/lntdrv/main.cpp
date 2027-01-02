@@ -12,6 +12,7 @@
 #include "trust.hpp"
 
 #include <commctrl.h>
+#include <libernt/dwmframe.h>
 #include <libernt/pkgqueue.h>
 #include <dwmapi.h>
 #include <setupapi.h>
@@ -445,6 +446,7 @@ static DWORD CheckChildFunctions(HWND owner, const DeviceInfo &device, const Cat
           L" working before");
     if (!LeavesFunctionsDriverless(before, after))
         return ERROR_SUCCESS;
+    /* TODO: search the catalog for the functions under their new IDs before the roll back */
     if (FindDevice(device.InstanceId, current))
     {
         entry.Inf = current.Inf;
@@ -1801,6 +1803,7 @@ private:
             ReleaseDC(m_hwnd, hdc);
         margins.cxLeftWidth = m_WatermarkSize.cx + m_Corner;
         margins.cyTopHeight = m_Corner;
+        SetPropW(m_hwnd, DWM_PROP_OPAQUE_FRAME_PAINT, (HANDLE)1);
         DwmExtendFrameIntoClientArea(m_hwnd, &margins);
 
         GetWindowRect(GetDlgItem(m_hwnd, IDC_FRAME_PAGE), &rc);

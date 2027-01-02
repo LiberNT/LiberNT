@@ -249,8 +249,10 @@ ExpWriteProcessInformation(
     _In_ ULONG ThreadCount)
 {
     PMMSUPPORT_INSTANCE Vm = &Process->Vm.Instance;
+    SIZE_T VirtualSize, PeakVirtualSize;
 
     MmUpdateProcessCounters(Process);
+    MmQueryProcessVirtualSize(Process, &VirtualSize, &PeakVirtualSize);
     RtlZeroMemory(Info, sizeof(*Info));
 
     Info->NumberOfThreads = ThreadCount;
@@ -267,17 +269,19 @@ ExpWriteProcessInformation(
     Info->WorkingSetPrivateSize.QuadPart =
         (LONGLONG)((ULONGLONG)Vm->WorkingSetPrivateSize << PAGE_SHIFT);
 
-    Info->PeakVirtualSize = Process->PeakVirtualSize;
-    Info->VirtualSize = Process->VirtualSize;
+    Info->PeakVirtualSize = PeakVirtualSize;
+    Info->VirtualSize = VirtualSize;
     Info->PageFaultCount = Vm->PageFaultCount;
     Info->PeakWorkingSetSize = (SIZE_T)Vm->PeakWorkingSetSize << PAGE_SHIFT;
     Info->WorkingSetSize = (SIZE_T)Vm->WorkingSetSize << PAGE_SHIFT;
-    Info->QuotaPeakPagedPoolUsage = 0;
-    Info->QuotaPagedPoolUsage = 0;
-    Info->QuotaPeakNonPagedPoolUsage = 0;
-    Info->QuotaNonPagedPoolUsage = 0;
+    Info->QuotaPagedPoolUsage = ReadULongPtrAcquire(&Process->ProcessQuotaUsage[1]);
+    Info->QuotaPeakPagedPoolUsage =
+        max(Info->QuotaPagedPoolUsage, ReadULongPtrAcquire(&Process->ProcessQuotaPeak[1]));
+    Info->QuotaNonPagedPoolUsage = ReadULongPtrAcquire(&Process->ProcessQuotaUsage[0]);
+    Info->QuotaPeakNonPagedPoolUsage =
+        max(Info->QuotaNonPagedPoolUsage, ReadULongPtrAcquire(&Process->ProcessQuotaPeak[0]));
     Info->PagefileUsage = Process->CommitCharge << PAGE_SHIFT;
-    Info->PeakPagefileUsage = Info->PagefileUsage;
+    Info->PeakPagefileUsage = max(Process->CommitCharge, Process->CommitChargePeak) << PAGE_SHIFT;
     Info->PrivatePageCount = Process->CommitCharge << PAGE_SHIFT;
 
     Info->ReadOperationCount = Process->ReadOperationCount;
@@ -530,32 +534,26 @@ ExpQueryProcessIdInformation(
 NTSTATUS
 NTAPI
 ExpQuerySessionProcessInformation(
-    _Inout_ PSYSTEM_SESSION_PROCESS_INFORMATION Information,
+    _In_ PSYSTEM_SESSION_PROCESS_INFORMATION Information,
     _Out_ PULONG ReturnLength)
 {
-    NTSTATUS Status;
-    ULONG Used = 0;
+    SYSTEM_SESSION_PROCESS_INFORMATION Captured = *(volatile SYSTEM_SESSION_PROCESS_INFORMATION *)Information;
 
     PAGED_CODE();
 
-    if (Information->Buffer == NULL)
+    if (ExGetPreviousMode() != KernelMode)
     {
-        return STATUS_INVALID_PARAMETER;
+        ProbeForWrite(Captured.Buffer, Captured.SizeOfBuf, sizeof(ULONG));
     }
 
     /* TODO: whether the session form carries the per-process extension is not known */
-    Status = ExpQueryProcessInformation(Information->Buffer,
-                                        Information->SizeOfBuf,
-                                        &Used,
-                                        FALSE,
-                                        FALSE,
-                                        Information->SessionId,
-                                        TRUE);
-
-    Information->SizeOfBuf = Used;
-    *ReturnLength = (ULONG)sizeof(SYSTEM_SESSION_PROCESS_INFORMATION);
-
-    return Status;
+    return ExpQueryProcessInformation(Captured.Buffer,
+                                      Captured.SizeOfBuf,
+                                      ReturnLength,
+                                      FALSE,
+                                      FALSE,
+                                      Captured.SessionId,
+                                      TRUE);
 }
 
 /* EOF */

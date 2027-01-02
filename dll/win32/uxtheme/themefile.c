@@ -82,11 +82,28 @@ FindName(LPWSTR Names, LPCWSTR Name)
 }
 
 static LPWSTR
+NameOrDefault(LPWSTR Names, LPCWSTR Name)
+{
+    LPWSTR Entry = Name ? FindName(Names, Name) : NULL;
+
+    return Entry ? Entry : Names;
+}
+
+static LPWSTR
 LoadNames(HMODULE Module, LPCWSTR Type)
 {
     HRSRC Resource = FindResourceW(Module, MAKEINTRESOURCEW(1), Type);
+    LPWSTR Names = Resource ? LoadResource(Module, Resource) : NULL;
+    DWORD Count = Names ? SizeofResource(Module, Resource) / sizeof(WCHAR) : 0;
+    BOOL EntryStart = TRUE;
 
-    return Resource ? LoadResource(Module, Resource) : NULL;
+    for (DWORD i = 0; i < Count; i++)
+    {
+        if (!Names[i] && EntryStart)
+            return Names;
+        EntryStart = !Names[i];
+    }
+    return NULL;
 }
 
 HRESULT
@@ -217,8 +234,8 @@ MSSTYLES_IsActiveTheme(LPCWSTR pszThemeFile, LPCWSTR pszColorName, LPCWSTR pszSi
         return FALSE;
     Active = ThemeFile->loaded && GetFullPathNameW(pszThemeFile, ARRAY_SIZE(FullPath), FullPath, NULL) &&
              !lstrcmpiW(FullPath, ThemeFile->szThemeFile) &&
-             !lstrcmpiW(pszColorName ? pszColorName : ThemeFile->pszAvailColors, ThemeFile->pszSelectedColor) &&
-             !lstrcmpiW(pszSizeName ? pszSizeName : ThemeFile->pszAvailSizes, ThemeFile->pszSelectedSize) &&
+             NameOrDefault(ThemeFile->pszAvailColors, pszColorName) == ThemeFile->pszSelectedColor &&
+             NameOrDefault(ThemeFile->pszAvailSizes, pszSizeName) == ThemeFile->pszSelectedSize &&
              FileUnchanged(ThemeFile);
     if (Active)
     {
@@ -474,6 +491,9 @@ FindListedClass(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR DefaultAppName, 
     if (AppName || *QualifiedSeen)
         return FALSE;
     *QualifiedSeen = TRUE;
+    DarkModeAppName = UXTHEME_DarkModeAppName(EntryApp);
+    if (DarkModeAppName && UXTHEME_IsDarkModeClass(DarkModeAppName, FoundClass))
+        DefaultAppName = DarkModeAppName;
     return FindAppClass(ThemeFile, EntryApp[0] ? EntryApp : NULL, DefaultAppName, FoundClass, FoundApp);
 }
 

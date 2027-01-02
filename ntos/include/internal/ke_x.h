@@ -6,6 +6,8 @@
  *              Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#include "smpcheck.h"
+
 #ifndef KI_ARCH_THREAD_HANDOFF_USES_RUNNING
 #define KI_ARCH_THREAD_HANDOFF_USES_RUNNING 0
 #endif
@@ -611,6 +613,7 @@ KiAcquireDispatcherObject(IN DISPATCHER_HEADER* Object)
             YieldProcessor();
         } while (Object->Lock & KOBJECT_LOCK_BIT);
     }
+    KI_SMP_CHECK(KiTrackAcquireObject(Object, FALSE));
 }
 
 FORCEINLINE
@@ -620,6 +623,7 @@ KiReleaseDispatcherObject(IN DISPATCHER_HEADER* Object)
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
 
+    KI_SMP_CHECK(KiTrackReleaseObject(Object));
     InterlockedAnd(&Object->Lock, ~KOBJECT_LOCK_BIT);
 }
 
@@ -661,7 +665,11 @@ KiTryAcquireDispatcherObject(IN DISPATCHER_HEADER* Object)
 {
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
 
-    return (BOOLEAN)((InterlockedOr(&Object->Lock, KOBJECT_LOCK_BIT) & KOBJECT_LOCK_BIT) == 0);
+    if (InterlockedOr(&Object->Lock, KOBJECT_LOCK_BIT) & KOBJECT_LOCK_BIT)
+        return FALSE;
+
+    KI_SMP_CHECK(KiTrackAcquireObject(Object, TRUE));
+    return TRUE;
 }
 
 FORCEINLINE
@@ -676,6 +684,7 @@ FORCEINLINE
 KIRQL
 KiEnterDispatcher(VOID)
 {
+    KI_SMP_CHECK(KiSmpJitter(KiJitterEnterDispatcher));
     return KeRaiseIrqlToSynchLevel();
 }
 
@@ -742,6 +751,7 @@ KiAcquirePrcbLock(
     _Inout_ PKPRCB Prcb)
 {
     KiAcquireFlagLock(&Prcb->PrcbLock);
+    KI_SMP_CHECK(KiTrackAcquire(KiLockPrcb, FALSE));
 }
 
 FORCEINLINE
@@ -749,6 +759,7 @@ VOID
 KiReleasePrcbLock(
     _Inout_ PKPRCB Prcb)
 {
+    KI_SMP_CHECK(KiTrackRelease(KiLockPrcb));
     KiReleaseFlagLock(&Prcb->PrcbLock);
 }
 
@@ -758,6 +769,7 @@ KiAcquireThreadLock(
     _Inout_ PKTHREAD Thread)
 {
     KiAcquireFlagLock(&Thread->ThreadLock);
+    KI_SMP_CHECK(KiTrackAcquire(KiLockThread, FALSE));
 }
 
 FORCEINLINE
@@ -765,6 +777,7 @@ VOID
 KiReleaseThreadLock(
     _Inout_ PKTHREAD Thread)
 {
+    KI_SMP_CHECK(KiTrackRelease(KiLockThread));
     KiReleaseFlagLock(&Thread->ThreadLock);
 }
 
@@ -812,6 +825,7 @@ KiAcquireTimerLock(IN ULONG Hand)
     LockQueue = KiPrcbTimerTableLockQueue(KeGetCurrentPrcb(), LockIndex);
 
     KeAcquireQueuedSpinLockAtDpcLevel(LockQueue);
+    KI_SMP_CHECK(KiTrackAcquire(KiLockTimer, FALSE));
     return LockQueue;
 }
 
@@ -821,6 +835,7 @@ KiReleaseTimerLock(IN PKSPIN_LOCK_QUEUE LockQueue)
 {
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
 
+    KI_SMP_CHECK(KiTrackRelease(KiLockTimer));
     KeReleaseQueuedSpinLockFromDpcLevel(LockQueue);
 }
 
@@ -831,6 +846,7 @@ KiAcquireApcLockRaiseToSynch(IN PKTHREAD Thread,
 {
 
     KeAcquireInStackQueuedSpinLockRaiseToSynch(&Thread->ApcQueueLock, Handle);
+    KI_SMP_CHECK(KiTrackAcquire(KiLockApc, FALSE));
 }
 
 FORCEINLINE
@@ -841,6 +857,7 @@ KiAcquireApcLockAtSynchLevel(IN PKTHREAD Thread,
 
     ASSERT(KeGetCurrentIrql() >= SYNCH_LEVEL);
     KeAcquireInStackQueuedSpinLockAtDpcLevel(&Thread->ApcQueueLock, Handle);
+    KI_SMP_CHECK(KiTrackAcquire(KiLockApc, FALSE));
 }
 
 FORCEINLINE
@@ -848,6 +865,7 @@ VOID
 KiReleaseApcLock(IN PKLOCK_QUEUE_HANDLE Handle)
 {
 
+    KI_SMP_CHECK(KiTrackRelease(KiLockApc));
     KeReleaseInStackQueuedSpinLock(Handle);
 }
 
@@ -856,6 +874,7 @@ VOID
 KiReleaseApcLockFromSynchLevel(IN PKLOCK_QUEUE_HANDLE Handle)
 {
 
+    KI_SMP_CHECK(KiTrackRelease(KiLockApc));
     KeReleaseInStackQueuedSpinLockFromDpcLevel(Handle);
 }
 
@@ -866,6 +885,7 @@ KiAcquireProcessLockRaiseToSynch(IN PKPROCESS Process,
 {
 
     KeAcquireInStackQueuedSpinLockRaiseToSynch(&Process->ProcessLock, Handle);
+    KI_SMP_CHECK(KiTrackAcquire(KiLockProcess, FALSE));
 }
 
 FORCEINLINE
@@ -873,6 +893,7 @@ VOID
 KiReleaseProcessLock(IN PKLOCK_QUEUE_HANDLE Handle)
 {
 
+    KI_SMP_CHECK(KiTrackRelease(KiLockProcess));
     KeReleaseInStackQueuedSpinLock(Handle);
 }
 
@@ -881,6 +902,7 @@ VOID
 KiReleaseProcessLockFromSynchLevel(IN PKLOCK_QUEUE_HANDLE Handle)
 {
 
+    KI_SMP_CHECK(KiTrackRelease(KiLockProcess));
     KeReleaseInStackQueuedSpinLockFromDpcLevel(Handle);
 }
 
@@ -931,6 +953,7 @@ KiSatisfyMutantWait(
     if (--Mutant->Header.SignalState != 0)
         return;
 
+    ASSERT(Mutant->OwnerThread == NULL);
     Mutant->OwnerThread = Thread;
     Thread->KernelApcDisable -= Mutant->ApcDisable;
     if (Mutant->Abandoned)
@@ -1365,6 +1388,7 @@ FORCEINLINE
 BOOLEAN
 KxTryBeginThreadWait(IN PKTHREAD Thread)
 {
+    KI_SMP_CHECK(KiSmpJitter(KiJitterWaitCommit));
     KiAcquireThreadLock(Thread);
     if ((Thread->WaitRegister.State != KI_WAIT_IN_PROGRESS) ||
         KiIsKernelApcDeliverable(Thread, Thread->WaitIrql) ||
@@ -1407,25 +1431,25 @@ KxCommitThreadWait(IN PKTHREAD Thread,
 
 #define KxChainTimerOnly()                                                  \
     Thread->WaitBlockCount = 1;                                             \
-    Thread->TimerActive = FALSE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE)
 
 #define KxChainNextBlock(Array, Index)                                      \
     NOTHING
 
 #define KxChainLastBlock(Array, Count)                                      \
     Thread->WaitBlockCount = (UCHAR)(Count);                                \
-    Thread->TimerActive = FALSE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE)
 
 #define KxChainTimerToArray(Array)                                          \
-    Thread->TimerActive = TRUE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, TRUE)
 
 #define KxChainSingleWithTimer()                                            \
     Thread->WaitBlockCount = 1;                                             \
-    Thread->TimerActive = TRUE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, TRUE)
 
 #define KxChainSingleOnly()                                                 \
     Thread->WaitBlockCount = 1;                                             \
-    Thread->TimerActive = FALSE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE)
 
 #define KxPublishTimerWaitBlock()                                           \
     InsertTailList(&Timer->Header.WaitListHead,                             \
@@ -1488,7 +1512,7 @@ KiCompleteThreadSwitch(
     ASSERT(OldThread->NextProcessor == Prcb->Number);
     ReadyTransition = OldThread->ReadyTransition;
     if (ReadyTransition)
-        OldThread->ReadyTransition = FALSE;
+        KiClearThreadMiscFlag(OldThread, KTHREAD_READY_TRANSITION_BIT);
     ReapThread = (OldThread->State == Terminated);
     ASSERT(!ReadyTransition || (OldThread->State == DeferredReady));
     ASSERT(!ReadyTransition || !ReapThread);
@@ -1558,7 +1582,7 @@ KiDeferReadyWhileLeavingProcessor(
     if (Leaving)
     {
         ASSERT(!Thread->ReadyTransition);
-        Thread->ReadyTransition = TRUE;
+        KiSetThreadMiscFlag(Thread, KTHREAD_READY_TRANSITION_BIT);
     }
     KiReleasePrcbLock(Prcb);
     return Leaving;
@@ -1638,6 +1662,26 @@ KiReadyQueueRemove(
     }
     if (Marks->Chosen[Priority] == &Thread->WaitListEntry)
         Marks->Chosen[Priority] = NULL;
+
+    if (Marks->ScanNext == &Thread->WaitListEntry)
+    {
+        ASSERT(Marks->ScanPriority == Priority);
+        if (Marks->ScanLast == Marks->ScanNext)
+        {
+            Marks->ScanNext = &Prcb->DispatcherReadyListHead[Priority];
+            Marks->ScanLast = NULL;
+        }
+        else
+        {
+            Marks->ScanNext = Thread->WaitListEntry.Flink;
+        }
+    }
+    else if (Marks->ScanLast == &Thread->WaitListEntry)
+    {
+        ASSERT(Marks->ScanPriority == Priority);
+        ASSERT(Marks->ScanNext != NULL);
+        Marks->ScanLast = Thread->WaitListEntry.Blink;
+    }
 
     if (RemoveEntryList(&Thread->WaitListEntry))
         Prcb->ReadySummary &= ~PRIORITY_MASK(Priority);
@@ -1789,6 +1833,35 @@ KiApplyPriorityFloor(IN PKTHREAD Thread,
     return Priority;
 }
 
+#define KI_UNUSUAL_BOOST_SHIFT 4
+#define KI_FOREGROUND_BOOST_MASK ((1u << KI_UNUSUAL_BOOST_SHIFT) - 1)
+
+C_ASSERT(LOW_REALTIME_PRIORITY - 1 <= KI_FOREGROUND_BOOST_MASK);
+
+FORCEINLINE
+LONG
+KiResourceBoost(PKTHREAD Thread)
+{
+    ASSERT(Thread->ThreadLock != 0);
+    return (UCHAR)Thread->PriorityDecrement >> KI_UNUSUAL_BOOST_SHIFT;
+}
+
+FORCEINLINE
+LONG
+KiPriorityDecrement(PKTHREAD Thread)
+{
+    return (LONG)(Thread->PriorityDecrement & KI_FOREGROUND_BOOST_MASK) + KiResourceBoost(Thread);
+}
+
+FORCEINLINE
+VOID
+KiSetResourceBoost(PKTHREAD Thread, LONG Boost)
+{
+    ASSERT(Thread->ThreadLock != 0);
+    ASSERT((ULONG)Boost <= KI_FOREGROUND_BOOST_MASK);
+    Thread->PriorityDecrement = (Thread->PriorityDecrement & KI_FOREGROUND_BOOST_MASK) | (Boost << KI_UNUSUAL_BOOST_SHIFT);
+}
+
 FORCEINLINE
 SCHAR
 KiComputeNewPriority(
@@ -1796,14 +1869,15 @@ KiComputeNewPriority(
     _In_ SCHAR Adjustment)
 {
     LONG Priority = (SCHAR)KiGetUnflooredPriority(Thread);
+    LONG Decrement = KiPriorityDecrement(Thread);
 
-    ASSERT(Thread->PriorityDecrement >= 0 && Thread->PriorityDecrement <= Priority);
+    ASSERT(Decrement >= 0 && Decrement <= Priority);
     ASSERT(Priority < LOW_REALTIME_PRIORITY || Thread->PriorityDecrement == 0);
 
     /* Only the variable range decays toward the base priority */
     if (Priority < LOW_REALTIME_PRIORITY)
     {
-        Priority = max(Priority - Thread->PriorityDecrement - Adjustment, (LONG)Thread->BasePriority);
+        Priority = max(Priority - Decrement - Adjustment, (LONG)Thread->BasePriority);
         Thread->PriorityDecrement = 0;
     }
 
@@ -1839,6 +1913,26 @@ KiGuardedMutexOwner(
     return ReadPointerAcquire((PVOID const volatile *)&GuardedMutex->Owner);
 }
 
+C_ASSERT(FM_LOCK_BIT == GM_LOCK_BIT);
+C_ASSERT(FM_LOCK_BIT_V == GM_LOCK_BIT_V);
+C_ASSERT(FM_LOCK_WAITER_INC == GM_LOCK_WAITER_INC);
+C_ASSERT(FM_LOCK_WAITER_WOKEN == GM_LOCK_WAITER_WOKEN);
+
+FORCEINLINE
+VOID
+KiPublishMutexOwner(PVOID Mutex, volatile LONG *Count, PVOID volatile *Owner, PKTHREAD Thread)
+{
+    PVOID Previous = InterlockedExchangePointer(Owner, Thread);
+    LONG State = ReadAcquire(Count);
+
+    ASSERT(Thread == KeGetCurrentThread());
+    ASSERT(Previous == NULL);
+    ASSERT(!(State & FM_LOCK_BIT));
+    UNREFERENCED_PARAMETER(Previous);
+    if (State)
+        KiInheritMutexPriority(Mutex);
+}
+
 FORCEINLINE
 VOID
 KiTakeGuardedMutex(
@@ -1847,12 +1941,10 @@ KiTakeGuardedMutex(
 {
     ASSERT(KiGuardedMutexOwner(GuardedMutex) != Thread);
 
-    if (!InterlockedBitTestAndReset(&GuardedMutex->Count, GM_LOCK_BIT_V))
-        KiAcquireGuardedMutex(GuardedMutex);
-
-    ASSERT((ReadNoFence(&GuardedMutex->Count) & GM_LOCK_BIT) == 0);
-    ASSERT(KiGuardedMutexOwner(GuardedMutex) == NULL);
-    InterlockedExchangePointer((PVOID volatile *)&GuardedMutex->Owner, Thread);
+    if (InterlockedBitTestAndReset(&GuardedMutex->Count, GM_LOCK_BIT_V))
+        KiPublishMutexOwner(GuardedMutex, &GuardedMutex->Count, (PVOID volatile *)&GuardedMutex->Owner, Thread);
+    else
+        KiWaitForMutex(GuardedMutex, TRUE);
 }
 
 FORCEINLINE
@@ -1860,23 +1952,9 @@ VOID
 KiGiveGuardedMutex(
     _Inout_ PKGUARDED_MUTEX GuardedMutex)
 {
-    LONG Before, Expected;
-
-    InterlockedExchangePointer((PVOID volatile *)&GuardedMutex->Owner, NULL);
-
-    Before = InterlockedExchangeAdd(&GuardedMutex->Count, GM_LOCK_BIT);
-    ASSERT((Before & GM_LOCK_BIT) == 0);
-
-    /* Waiters are counted below the lock bit; wake one unless one is already on its way */
-    if (Before == 0 || (Before & GM_LOCK_WAITER_WOKEN))
-        return;
-
-    Expected = Before + GM_LOCK_BIT;
-    if (InterlockedCompareExchange(&GuardedMutex->Count, Expected + GM_LOCK_WAITER_WOKEN - GM_LOCK_WAITER_INC,
-                                   Expected) == Expected)
-    {
-        KeSignalGateBoostPriority(&GuardedMutex->Gate);
-    }
+    WritePointerRelease((PVOID volatile *)&GuardedMutex->Owner, NULL);
+    if (InterlockedCompareExchange(&GuardedMutex->Count, GM_LOCK_BIT, 0) != 0)
+        KiReleaseContendedMutex(GuardedMutex, TRUE);
 }
 
 FORCEINLINE
@@ -1948,7 +2026,7 @@ _KeTryToAcquireGuardedMutex(
     ASSERT((ReadNoFence(&GuardedMutex->Count) & GM_LOCK_BIT) == 0);
     ASSERT(KiGuardedMutexOwner(GuardedMutex) == NULL);
 
-    InterlockedExchangePointer((PVOID volatile *)&GuardedMutex->Owner, Thread);
+    KiPublishMutexOwner(GuardedMutex, &GuardedMutex->Count, (PVOID volatile *)&GuardedMutex->Owner, Thread);
     GuardedMutex->SpecialApcDisable = Thread->SpecialApcDisable;
     return TRUE;
 }

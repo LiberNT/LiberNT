@@ -11,21 +11,19 @@
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <libernt/dwmframe.h>
+#include <ntstatus.h>
+#include <apitest_dwmcall.h>
 
 #define SIZE 160
 #define FRAMES 3
 #define HALFWAY 501
 #define FINISHED 1001
 
-typedef DWORD_PTR (NTAPI *PFN_NTUSERCALLONEPARAM)(DWORD_PTR, DWORD);
-
 typedef struct
 {
     ID3D11Texture2D *Texture;
     HANDLE Share, Released;
 } FRAME;
-
-static PFN_NTUSERCALLONEPARAM pNtUserCallOneParam;
 
 static BOOL
 IsReleased(const FRAME *Frame)
@@ -51,7 +49,7 @@ Publish(HWND Window, const LUID *Luid, const FRAME *Frame)
     Exchange.Info.Width = Exchange.Info.Height = SIZE;
     Exchange.Info.Format = DWM_DX_FORMAT_B8G8R8A8_UNORM;
     Exchange.UpdateRect.right = Exchange.UpdateRect.bottom = SIZE;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == 0, "PUBLISH returned 0x%08lx\n", Status);
     ok(!IsReleased(Frame), "A frame was released as soon as it was published\n");
     return Status == 0;
@@ -179,9 +177,9 @@ START_TEST(minimized_buffer)
         skip("Desktop composition is off\n");
         return;
     }
-    pNtUserCallOneParam = (PFN_NTUSERCALLONEPARAM)GetProcAddress(GetModuleHandleW(L"win32u.dll"), "NtUserCallOneParam");
-    ok(pNtUserCallOneParam != NULL, "win32u.dll has no NtUserCallOneParam\n");
-    if (!pNtUserCallOneParam)
+    RealExtEscape = FindExtEscape();
+    ok(RealExtEscape != NULL, "win32u.dll has no NtGdiExtEscape\n");
+    if (!RealExtEscape)
         return;
 
     hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
@@ -256,4 +254,76 @@ Done:
     if (DxgiDevice)
         IDXGIDevice_Release(DxgiDevice);
     ID3D11Device_Release(Device);
+}
+
+/* The share handle is made up, so a frame whose flags are accepted fails with STATUS_INVALID_HANDLE */
+START_TEST(publish_flags)
+{
+    static const struct
+    {
+        ULONG Flags;
+        NTSTATUS Status;
+    } Tests[] =
+    {
+        { DWM_DX_PUBLISH_RETAINED, STATUS_INVALID_HANDLE },
+        { DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP, STATUS_INVALID_HANDLE },
+        { DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_LAYER, STATUS_INVALID_HANDLE },
+        { DWM_DX_PUBLISH_FLIP, STATUS_INVALID_PARAMETER },
+        { DWM_DX_PUBLISH_FLIP | DWM_DX_PUBLISH_LAYER, STATUS_INVALID_PARAMETER },
+        { DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_FLIP | DWM_DX_PUBLISH_LAYER, STATUS_INVALID_PARAMETER },
+    };
+    DWM_DX_SURFACE_EXCHANGE Exchange = { 0 };
+    DXGI_ADAPTER_DESC AdapterDesc = { { 0 } };
+    IDXGIFactory *Factory = NULL;
+    IDXGIAdapter *Adapter = NULL;
+    BOOL Enabled = FALSE;
+    HANDLE Released;
+    HWND Window;
+    UINT Index;
+
+    if (FAILED(DwmIsCompositionEnabled(&Enabled)) || !Enabled)
+    {
+        skip("Desktop composition is off\n");
+        return;
+    }
+    RealExtEscape = FindExtEscape();
+    Released = CreateEventW(NULL, TRUE, TRUE, NULL);
+    Window = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", NULL, WS_POPUP | WS_VISIBLE, 200, 160, SIZE, SIZE, NULL, NULL,
+                             GetModuleHandleW(NULL), NULL);
+    ok(RealExtEscape && Released && Window, "The test could not be set up, error %lu\n", GetLastError());
+    ok_hr(CreateDXGIFactory(&IID_IDXGIFactory, (void **)&Factory), S_OK);
+    if (Factory && SUCCEEDED(IDXGIFactory_EnumAdapters(Factory, 0, &Adapter)))
+    {
+        ok_hr(IDXGIAdapter_GetDesc(Adapter, &AdapterDesc), S_OK);
+        IDXGIAdapter_Release(Adapter);
+    }
+    if (Factory)
+        IDXGIFactory_Release(Factory);
+    ok(AdapterDesc.AdapterLuid.LowPart || AdapterDesc.AdapterLuid.HighPart, "There is no adapter\n");
+
+    Exchange.StructSize = sizeof(Exchange);
+    Exchange.Action = DWM_DX_SURFACE_PUBLISH;
+    Exchange.Window = (ULONGLONG)(ULONG_PTR)Window;
+    Exchange.AdapterLuid = AdapterDesc.AdapterLuid;
+    Exchange.GlobalShare = 0xdeadbeef;
+    Exchange.ReadyEvent = (ULONGLONG)(ULONG_PTR)Released;
+    Exchange.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
+    Exchange.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
+    Exchange.Info.Width = Exchange.Info.Height = SIZE;
+    Exchange.Info.Format = DWM_DX_FORMAT_B8G8R8A8_UNORM;
+    Exchange.UpdateRect.right = Exchange.UpdateRect.bottom = SIZE;
+    Exchange.LayerClip = Exchange.UpdateRect;
+    for (Index = 0; RealExtEscape && Released && Window && Index < ARRAYSIZE(Tests); ++Index)
+    {
+        NTSTATUS Status;
+
+        Exchange.Flags = Tests[Index].Flags;
+        Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
+        ok(Status == Tests[Index].Status, "Flags %#lx: PUBLISH returned 0x%08lx, expected 0x%08lx\n", Tests[Index].Flags,
+           Status, Tests[Index].Status);
+    }
+    if (Window)
+        DestroyWindow(Window);
+    if (Released)
+        CloseHandle(Released);
 }

@@ -59,10 +59,12 @@ START_TEST(BlankPassword)
         RdpClientStop(&Client);
 
         ok(SetLimit(Key, 0), "cannot lift the blank password limit\n");
-        RdpClientStartAs(&Client, USER, "");
+        RdpClientStartSizedAs(&Client, USER, "", 800, 600);
         ok(RdpClientWaitConnected(&Client), "an account without a password could not connect: 0x%08x\n",
            Client.Error);
         RdpClientAcceptBump(&Client);
+        ok(RdpClientCopyFrame(&Client), "an account without a password got no desktop: error info 0x%x\n",
+           Client.ErrorInfo);
         RdpClientStop(&Client);
     }
     if (Present)

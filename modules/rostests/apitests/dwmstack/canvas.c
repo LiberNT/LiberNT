@@ -27,9 +27,10 @@ START_TEST(canvas)
         ok(Viewport.x == 0 && Viewport.y == 0, "a primary at the canvas origin stays: %ld,%ld\n", Viewport.x, Viewport.y);
     }
 
-    ok_int(DwmOutputsChanged(L"\\\\.\\DISPLAY1", L"\\\\.\\DISPLAY1", 1, 1), FALSE);
-    ok_int(DwmOutputsChanged(L"\\\\.\\DISPLAY1", L"\\\\.\\display1", 2, 2), FALSE);
-    ok(DwmOutputsChanged(L"\\\\.\\DISPLAY1", L"\\\\.\\DISPLAY1", 1, 2), "a display that duplicates the main one left the outputs as they were\n");
-    ok(DwmOutputsChanged(L"\\\\.\\DISPLAY1", L"\\\\.\\DISPLAY1", 2, 1), "a duplicate that left the desktop left the outputs as they were\n");
-    ok(DwmOutputsChanged(L"\\\\.\\DISPLAY1", L"\\\\.\\DISPLAY2", 2, 2), "another main display left the outputs as they were\n");
+    ok_int(DwmOutputsChanged(L"\\\\.\\DISPLAY1", L"\\\\.\\DISPLAY1", 1, 1, 0, 0), FALSE);
+    ok_int(DwmOutputsChanged(L"\\\\.\\DISPLAY1", L"\\\\.\\display1", 2, 2, 0, 0), FALSE);
+    ok(DwmOutputsChanged(L"\\\\.\\DISPLAY1", L"\\\\.\\DISPLAY1", 1, 2, 0, 0), "a display that duplicates the main one left the outputs as they were\n");
+    ok(DwmOutputsChanged(L"\\\\.\\DISPLAY1", L"\\\\.\\DISPLAY1", 2, 1, 0, 0), "a duplicate that left the desktop left the outputs as they were\n");
+    ok(DwmOutputsChanged(L"\\\\.\\DISPLAY1", L"\\\\.\\DISPLAY1", 2, 2, 0, DMDO_180 << 2), "a display turned upside down left the outputs as they were\n");
+    ok(DwmOutputsChanged(L"\\\\.\\DISPLAY1", L"\\\\.\\DISPLAY2", 2, 2, 0, 0), "another main display left the outputs as they were\n");
 }

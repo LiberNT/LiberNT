@@ -269,7 +269,7 @@ static void resolveWhitespace(int baselevel, const WORD *pcls, BYTE *plevel, int
              Array of levels
 
 ------------------------------------------------------------------------*/
-static void BidiLines(int baselevel, LPWSTR pszOutLine, LPCWSTR pszLine, const WORD * pclsLine,
+static void BidiLines(int baselevel, LPWSTR pszOutLine, UINT *order, int first, LPCWSTR pszLine, const WORD * pclsLine,
                       BYTE * plevelLine, int cchPara, const BOOL * pbrk)
 {
     int cchLine = 0;
@@ -291,13 +291,18 @@ static void BidiLines(int baselevel, LPWSTR pszOutLine, LPCWSTR pszLine, const W
         /* resolve whitespace */
         resolveWhitespace(baselevel, pclsLine, plevelLine, cchLine);
 
-        if (pszOutLine)
+        if (pszOutLine || order)
         {
             int i;
             /* reorder each line in place */
             ScriptLayout(cchLine, plevelLine, NULL, run);
             for (i = 0; i < cchLine; i++)
-                pszOutLine[done+run[i]] = pszLine[i];
+            {
+                if (pszOutLine)
+                    pszOutLine[done+run[i]] = pszLine[i];
+                if (order)
+                    order[done + i] = first + done + run[i];
+            }
         }
 
         pszLine += cchLine;
@@ -464,7 +469,7 @@ BOOL BIDI_Reorder(
             HeapFree(GetProcessHeap(), 0, run_glyphs);
             return FALSE;
         }
-        psva = HeapAlloc(GetProcessHeap(),0,sizeof(SCRIPT_VISATTR) * uCount);
+        psva = HeapAlloc(GetProcessHeap(),0,sizeof(SCRIPT_VISATTR) * cMaxGlyphs);
         if (!psva)
         {
             WARN("Out of memory\n");
@@ -541,36 +546,13 @@ BOOL BIDI_Reorder(
                     levels[k] = pItems[j].a.s.uBidiLevel;
             }
 
-        if (lpOutString)
+        if (lpOutString || lpOrder)
         {
             /* assign directional types again, but for WS, S this time */
             classify(lpString + done, chartype, i);
 
-            BidiLines(State.uBidiLevel, lpOutString + done, lpString + done,
-                        chartype, levels, i, 0);
-        }
-
-        if (lpOrder)
-        {
-            int k, lastgood;
-            for (j = lastgood = 0; j < i; ++j)
-                if (levels[j] != levels[lastgood])
-                {
-                    --j;
-                    if (odd(levels[lastgood]))
-                        for (k = j; k >= lastgood; --k)
-                            lpOrder[done + k] = done + j - k;
-                    else
-                        for (k = lastgood; k <= j; ++k)
-                            lpOrder[done + k] = done + k;
-                    lastgood = ++j;
-                }
-            if (odd(levels[lastgood]))
-                for (k = j - 1; k >= lastgood; --k)
-                    lpOrder[done + k] = done + j - 1 - k;
-            else
-                for (k = lastgood; k < j; ++k)
-                    lpOrder[done + k] = done + k;
+            BidiLines(State.uBidiLevel, lpOutString ? lpOutString + done : NULL, lpOrder ? lpOrder + done : NULL, done,
+                      lpString + done, chartype, levels, i, 0);
         }
 
         if (lpGlyphs && doGlyphs)
@@ -610,9 +592,17 @@ BOOL BIDI_Reorder(
                 res = ScriptShape(hDC, &psc, lpString + done + curItem->iCharPos, cChars, cMaxGlyphs, &curItem->a, run_glyphs, pwLogClust, psva, &cOutGlyphs);
                 while (res == E_OUTOFMEMORY)
                 {
+                    WORD *new_glyphs;
+                    SCRIPT_VISATTR *new_psva;
+
                     cMaxGlyphs *= 2;
-                    run_glyphs = HeapReAlloc(GetProcessHeap(), 0, run_glyphs, sizeof(WORD) * cMaxGlyphs);
-                    if (!run_glyphs)
+                    new_glyphs = HeapReAlloc(GetProcessHeap(), 0, run_glyphs, sizeof(WORD) * cMaxGlyphs);
+                    new_psva = HeapReAlloc(GetProcessHeap(), 0, psva, sizeof(*psva) * cMaxGlyphs);
+                    if (new_glyphs)
+                        run_glyphs = new_glyphs;
+                    if (new_psva)
+                        psva = new_psva;
+                    if (!new_glyphs || !new_psva)
                     {
                         WARN("Out of memory\n");
                         HeapFree(GetProcessHeap(), 0, runOrder);
@@ -620,6 +610,7 @@ BOOL BIDI_Reorder(
                         HeapFree(GetProcessHeap(), 0, chartype);
                         HeapFree(GetProcessHeap(), 0, levels);
                         HeapFree(GetProcessHeap(), 0, pItems);
+                        HeapFree(GetProcessHeap(), 0, run_glyphs);
                         HeapFree(GetProcessHeap(), 0, psva);
                         HeapFree(GetProcessHeap(), 0, pwLogClust);
                         HeapFree(GetProcessHeap(), 0, *lpGlyphs);

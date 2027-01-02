@@ -70,6 +70,9 @@ static HRESULT WINAPI tables_QueryInterface(IMetaDataTables *iface, REFIID iid, 
     }
 
     FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
+#ifdef __LIBERNT__
+    *out = NULL;
+#endif
     return E_NOINTERFACE;
 }
 
@@ -156,11 +159,19 @@ static HRESULT WINAPI tables_GetTableInfo(IMetaDataTables *iface, ULONG idx_tbl,
 
     if (FAILED(hr = assembly_get_table(impl->assembly, idx_tbl, &table))) return hr;
 
+#ifdef __LIBERNT__
+    if (row_size) *row_size = table.row_size;
+    if (num_rows) *num_rows = table.num_rows;
+    if (num_cols) *num_cols = table.num_columns;
+    if (idx_key) *idx_key = table.key_idx;
+    if (name) *name = table.name;
+#else
     *row_size = table.row_size;
     *num_rows = table.num_rows;
     *num_cols = table.num_columns;
     *idx_key = table.key_idx;
     *name = table.name;
+#endif
     return S_OK;
 }
 
@@ -175,10 +186,17 @@ static HRESULT WINAPI tables_GetColumnInfo(IMetaDataTables *iface, ULONG idx_tbl
 
     if (FAILED(hr = assembly_get_column(impl->assembly, idx_tbl, idx_col, &column))) return hr;
 
+#ifdef __LIBERNT__
+    if (offset) *offset = column.offset;
+    if (col_size) *col_size = column.size;
+    if (type) *type = column.type;
+    if (name) *name = column.name;
+#else
     *offset = column.offset;
     *col_size = column.size;
     *type = column.type;
     *name = column.name;
+#endif
     return S_OK;
 }
 
@@ -199,7 +217,9 @@ static HRESULT WINAPI tables_GetRow(IMetaDataTables *iface, ULONG idx_tbl, ULONG
 
     if (FAILED(hr = assembly_get_table(impl->assembly, idx_tbl, &table))) return hr;
 
+#ifndef __LIBERNT__
     assert(table.start);
+#endif
     idx_row--; /* Row indices are 1-based. */
     if (idx_row >= table.num_rows) return E_INVALIDARG;
     *(const BYTE **)row = table.start + (size_t)(table.row_size * idx_row);
@@ -221,6 +241,10 @@ static HRESULT WINAPI tables_GetColumn(IMetaDataTables *iface, ULONG idx_tbl, UL
     memcpy(&raw_val, row + offset, size);
     if (type >= 64 && type <= 95) /* IsCodedTokenType */
         raw_val = metadata_coded_value_as_token(idx_tbl, idx_col, raw_val);
+#ifdef __LIBERNT__
+    else if (type < TABLE_MAX)
+        raw_val = TokenFromRid(raw_val, type << 24);
+#endif
     *val = raw_val;
     return S_OK;
 }
@@ -229,7 +253,11 @@ static HRESULT WINAPI tables_GetString(IMetaDataTables *iface, ULONG idx, const 
 {
     struct metadata_tables *impl = impl_from_IMetaDataTables(iface);
     TRACE("(%p, %lu, %p)\n", iface, idx, str);
+#ifdef __LIBERNT__
+    return (*str = assembly_get_string(impl->assembly, idx)) ? S_OK : CLDB_E_INDEX_NOTFOUND;
+#else
     return (*str = assembly_get_string(impl->assembly, idx)) ? S_OK : E_INVALIDARG;
+#endif
 }
 
 static HRESULT WINAPI tables_GetBlob(IMetaDataTables *iface, ULONG idx, ULONG *size, const BYTE **blob)
@@ -243,7 +271,11 @@ static HRESULT WINAPI tables_GetGuid(IMetaDataTables *iface, ULONG idx, const GU
 {
     struct metadata_tables *impl = impl_from_IMetaDataTables(iface);
     TRACE("(%p, %lu, %p)!\n", iface, idx, guid);
+#ifdef __LIBERNT__
+    return (*guid = assembly_get_guid(impl->assembly, idx)) ? S_OK : CLDB_E_INDEX_NOTFOUND;
+#else
     return (*guid = assembly_get_guid(impl->assembly, idx)) ? S_OK : E_INVALIDARG;
+#endif
 }
 
 static HRESULT WINAPI tables_GetUserString(IMetaDataTables *iface, ULONG idx, ULONG *size, const BYTE **string)
@@ -562,9 +594,20 @@ static struct clr_type_path type_split_name(const char *nameA)
     struct clr_type_path path;
     const char *sep;
 
+#ifdef __LIBERNT__
+    sep = strrchr(nameA, '.');
+    if (sep && sep != nameA && sep[-1] == '.')
+        sep--;
+    else if (sep == nameA)
+        sep = NULL;
+    if (sep)
+    {
+        path.namespace = sep == nameA ? "" : nameA;
+#else
     if ((sep = strrchr(nameA, '.')))
     {
         path.namespace = nameA;
+#endif
         path.ns_len = sep - nameA;
         path.type_name = &sep[1];
     }
@@ -586,10 +629,34 @@ static BOOL clr_type_path_equals(const struct clr_type_path *path1, const struct
            !strcmp(path1->type_name, path2->type_name);
 }
 
+#ifdef __LIBERNT__
+static BOOL name_to_wide(const char *name, WCHAR *out, ULONG out_len, ULONG *needed)
+{
+    WCHAR *full_name;
+
+    *needed = MultiByteToWideChar(CP_UTF8, 0, name, -1, NULL, 0);
+    if (!out || !out_len) return TRUE;
+    if (*needed <= out_len)
+    {
+        MultiByteToWideChar(CP_UTF8, 0, name, -1, out, out_len);
+        return TRUE;
+    }
+    if (!(full_name = malloc(*needed * sizeof(*full_name)))) return FALSE;
+    MultiByteToWideChar(CP_UTF8, 0, name, -1, full_name, *needed);
+    memcpy(out, full_name, (out_len - 1) * sizeof(*out));
+    out[out_len - 1] = L'\0';
+    free(full_name);
+    return TRUE;
+}
+#endif
+
 static BOOL clr_type_path_join(const struct clr_type_path *path, WCHAR *out, ULONG out_len, ULONG *needed)
 {
     ULONG full_name_len;
     char *full_name;
+#ifdef __LIBERNT__
+    BOOL ret;
+#endif
 
     assert(!!path->ns_len == !!path->namespace[0]);
 
@@ -601,6 +668,11 @@ static BOOL clr_type_path_join(const struct clr_type_path *path, WCHAR *out, ULO
         snprintf(full_name, full_name_len, "%s.%s", path->namespace, path->type_name);
     else
         strcpy(full_name, path->ns_len ? path->namespace : path->type_name);
+#ifdef __LIBERNT__
+    ret = name_to_wide(full_name, out, out_len, needed);
+    free(full_name);
+    return ret;
+#else
     *needed = MultiByteToWideChar(CP_ACP, 0, full_name, -1, NULL, 0);
     if (out && out_len)
     {
@@ -609,6 +681,7 @@ static BOOL clr_type_path_join(const struct clr_type_path *path, WCHAR *out, ULO
     }
     free(full_name);
     return TRUE;
+#endif
 }
 
 static HRESULT table_get_column_as_string(IMetaDataTables *iface, enum table table, ULONG col, ULONG row,
@@ -672,6 +745,9 @@ static HRESULT WINAPI import_FindTypeDefByName(IMetaDataImport *iface, const WCH
     TRACE("(%p, %s, %s, %p)\n", iface, debugstr_w(name), debugstr_mdToken(enclosing_class), type_def);
 
     if (!name) return E_INVALIDARG;
+#ifdef __LIBERNT__
+    *type_def = mdTypeDefNil;
+#endif
     if (!IsNilToken(enclosing_class) && enclosing_class != TokenFromRid(1, mdtModule))
     {
         CorTokenType type = TypeFromToken(enclosing_class);
@@ -681,9 +757,15 @@ static HRESULT WINAPI import_FindTypeDefByName(IMetaDataImport *iface, const WCH
         return CLDB_E_RECORD_NOTFOUND;
     }
 
+#ifdef __LIBERNT__
+    len = WideCharToMultiByte(CP_UTF8, 0, name, -1, NULL, 0, NULL, NULL);
+    if (!(nameA = malloc(len))) return E_OUTOFMEMORY;
+    WideCharToMultiByte(CP_UTF8, 0, name, -1, nameA, len, NULL, NULL);
+#else
     len = WideCharToMultiByte(CP_ACP, 0, name, -1, NULL, 0, NULL, NULL);
     if (!(nameA = malloc(len))) return E_OUTOFMEMORY;
     WideCharToMultiByte(CP_ACP, 0, name, -1, nameA, len, NULL, NULL);
+#endif
     type_path = type_split_name(nameA);
 
     hr = IMetaDataImport_EnumTypeDefs(&impl->IMetaDataImport_iface, &henum, NULL, 0, NULL);
@@ -839,7 +921,15 @@ static HRESULT table_create_enum_from_token_list(IMetaDataTables *iface, enum ta
     {
         /* Use the next row to get the last token. */
         if (FAILED((hr = IMetaDataTables_GetColumn(iface, table, col, row + 1, &row_end)))) return hr;
+#ifdef __LIBERNT__
+        row_end = RidFromToken(row_end);
+        if (row_end)
+            row_end--;
+        else if (FAILED((hr = table_get_num_rows(iface, list_table, &row_end))))
+            return hr;
+#else
         row_end = RidFromToken(row_end) - 1;
+#endif
     }
     /* This is the last row, so the final token can be derived from the number of rows in list_table. */
     else if (FAILED((hr = table_get_num_rows(iface, list_table, &row_end))))
@@ -922,7 +1012,11 @@ static HRESULT WINAPI import_EnumMethodsWithName(IMetaDataImport *iface, HCORENU
 
             hr = IMetaDataImport_GetMethodProps(iface, cur_method, NULL, cur_name, cur_name_len, &reqd, NULL, NULL,
                                                 NULL, NULL, NULL);
+#ifdef __LIBERNT__
+            if (hr == CLDB_S_TRUNCATION)
+#else
             if (hr == CLDB_E_TRUNCATION)
+#endif
             {
                 cur_name_len = reqd;
                 if (!(tmp = realloc(cur_name, sizeof(WCHAR) * cur_name_len)))
@@ -1026,7 +1120,11 @@ static HRESULT WINAPI import_EnumFieldsWithName(IMetaDataImport *iface, HCORENUM
 
             hr = IMetaDataImport_GetFieldProps(iface, cur_field, NULL, cur_name, cur_name_len, &reqd, NULL, NULL, NULL,
                                                NULL, NULL, NULL);
+#ifdef __LIBERNT__
+            if (hr == CLDB_S_TRUNCATION)
+#else
             if (hr == CLDB_E_TRUNCATION)
+#endif
             {
                 cur_name_len = reqd;
                 if (!(tmp = realloc(cur_name, sizeof(WCHAR) * cur_name_len)))
@@ -1113,11 +1211,20 @@ static HRESULT WINAPI import_FindMethod(IMetaDataImport *iface, mdTypeDef type_d
     {
         const COR_SIGNATURE *cur_sig;
         ULONG cur_sig_len;
+#ifdef __LIBERNT__
+        ULONG flags;
+
+        hr = IMetaDataImport_GetMethodProps(iface, cur_method, NULL, NULL, 0, NULL, &flags, &cur_sig, &cur_sig_len, NULL,
+                                            NULL);
+        if (FAILED(hr)) break;
+        if ((flags & mdMemberAccessMask) && (!(len && sig_blob) || (len == cur_sig_len && !memcmp(cur_sig, sig_blob, len))))
+#else
 
         hr = IMetaDataImport_GetMethodProps(iface, cur_method, NULL, NULL, 0, NULL, NULL, &cur_sig, &cur_sig_len, NULL,
                                             NULL);
         if (FAILED(hr)) break;
         if (!(len && sig_blob) || (len == cur_sig_len && !memcmp(cur_sig, sig_blob, len)))
+#endif
         {
             found = TRUE;
             break;
@@ -1149,11 +1256,20 @@ static HRESULT WINAPI import_FindField(IMetaDataImport *iface, mdTypeDef type_de
     {
         const COR_SIGNATURE *cur_sig;
         ULONG cur_sig_len;
+#ifdef __LIBERNT__
+        ULONG flags;
+
+        hr = IMetaDataImport_GetFieldProps(iface, cur_field, NULL, NULL, 0, NULL, &flags, &cur_sig, &cur_sig_len, NULL,
+                                           NULL, NULL);
+        if (FAILED(hr)) break;
+        if ((flags & fdFieldAccessMask) && (!(len && sig_blob) || (len == cur_sig_len && !memcmp(cur_sig, sig_blob, len))))
+#else
 
         hr = IMetaDataImport_GetFieldProps(iface, cur_field, NULL, NULL, 0, NULL, NULL, &cur_sig, &cur_sig_len, NULL,
                                            NULL, NULL);
         if (FAILED(hr)) break;
         if (!(len && sig_blob) || (len && sig_blob && len == cur_sig_len && !memcmp(cur_sig, sig_blob, len)))
+#endif
         {
             found = TRUE;
             break;
@@ -1265,12 +1381,16 @@ static HRESULT WINAPI import_GetMethodProps(IMetaDataImport *iface, mdMethodDef 
         if (FAILED((hr = methoddef_get_parent_typedef(iface, method_def, &parent))))
             return hr;
 
+#ifdef __LIBERNT__
+        if (!name_to_wide(nameA, method_name, name_len, &name_needed)) return E_OUTOFMEMORY;
+#else
         name_needed = MultiByteToWideChar(CP_ACP, 0, nameA, -1, NULL, 0);
         if (method_name && name_len)
         {
             ULONG n = MultiByteToWideChar(CP_ACP, 0, nameA, min(strlen(nameA), name_len - 1), method_name, name_len - 1);
             method_name[n] = L'\0';
         }
+#endif
     }
     if (ret_parent)
         *ret_parent = parent;
@@ -1322,7 +1442,11 @@ static HRESULT WINAPI import_EnumProperties(IMetaDataImport *iface, HCORENUM *re
             hr = IMetaDataTables_GetColumn(&impl->IMetaDataTables_iface, TABLE_PROPERTYMAP, 0, i, &parent);
             if (FAILED(hr)) return hr;
 
+#ifdef __LIBERNT__
+            if (parent == type_def)
+#else
             if (parent == RidFromToken(type_def))
+#endif
             {
                 hr = table_create_enum_from_token_list(&impl->IMetaDataTables_iface, TABLE_PROPERTYMAP, TABLE_PROPERTY,
                                                        i, 1, ret_henum);
@@ -1360,7 +1484,7 @@ static HRESULT WINAPI import_EnumEvents(IMetaDataImport *iface, HCORENUM *henum,
             hr = IMetaDataTables_GetColumn(&impl->IMetaDataTables_iface, TABLE_EVENTMAP, 0, i, &parent);
             if (FAILED(hr)) return hr;
 
-            if (parent == RidFromToken(type_def))
+            if (parent == type_def)
             {
                 hr = table_create_enum_from_token_list(&impl->IMetaDataTables_iface, TABLE_EVENTMAP, TABLE_EVENT,
                                                        i, 1, henum);
@@ -1442,12 +1566,7 @@ static HRESULT WINAPI import_GetEventProps(IMetaDataImport *iface, mdEvent event
                 other_methods[others++] = TokenFromRid(method, mdtMethodDef);
         }
 
-        name_needed = MultiByteToWideChar(CP_ACP, 0, nameA, -1, NULL, 0);
-        if (name && name_len)
-        {
-            ULONG n = MultiByteToWideChar(CP_ACP, 0, nameA, min(strlen(nameA), name_len - 1), name, name_len - 1);
-            name[n] = L'\0';
-        }
+        if (!name_to_wide(nameA, name, name_len, &name_needed)) return E_OUTOFMEMORY;
     }
     if (class_typedef)
         *class_typedef = parent;
@@ -1708,12 +1827,16 @@ static HRESULT WINAPI import_GetFieldProps(IMetaDataImport *iface, mdFieldDef fi
         if (FAILED((hr = token_get_constant_value(iface, fielddef, &val_type, &val_blob, &val_len))))
             return hr;
 
+#ifdef __LIBERNT__
+        if (!name_to_wide(nameA, field_name, name_len, &name_needed)) return E_OUTOFMEMORY;
+#else
         name_needed = MultiByteToWideChar(CP_ACP, 0, nameA, -1, NULL, 0);
         if (field_name && name_len)
         {
             ULONG n = MultiByteToWideChar(CP_ACP, 0, nameA, min(strlen(nameA), name_len - 1), field_name, name_len - 1);
             field_name[n] = L'\0';
         }
+#endif
     }
     if (type_def)
         *type_def = parent;
@@ -1803,12 +1926,16 @@ static HRESULT WINAPI import_GetPropertyProps(IMetaDataImport *iface, mdProperty
                 other_methods[other_count++] = TokenFromRid(method, mdtMethodDef);
         }
 
+#ifdef __LIBERNT__
+        if (!name_to_wide(nameA, name, name_len, &name_needed)) return E_OUTOFMEMORY;
+#else
         name_needed = MultiByteToWideChar(CP_ACP, 0, nameA, -1, NULL, 0);
         if (name && name_len)
         {
             ULONG n = MultiByteToWideChar(CP_ACP, 0, nameA, min(strlen(nameA), name_len - 1), name, name_len - 1);
             name[n] = L'\0';
         }
+#endif
     }
     if (type_def)
         *type_def = parent;
@@ -1863,6 +1990,14 @@ static HRESULT token_memberrefparent_get_type_path(IMetaDataImport *iface, mdTok
             return hr;
         return token_memberrefparent_get_type_path(&impl->IMetaDataImport_iface, parent, path);
     }
+#ifdef __LIBERNT__
+    case mdtTypeSpec:
+        /* TODO: Read the name of the class from the signature */
+        FIXME("Unsupported token: %s\n", debugstr_mdToken(token));
+        return S_FALSE;
+    default:
+        return COR_E_BADIMAGEFORMAT;
+#else
     case mdtModuleRef:
     case mdtTypeSpec:
         FIXME("Unsupported token: %s\n", debugstr_mdToken(token));
@@ -1870,6 +2005,7 @@ static HRESULT token_memberrefparent_get_type_path(IMetaDataImport *iface, mdTok
     default:
         ERR("Unexpected MemberRefParent token: %s\n", debugstr_mdToken(token));
         return S_FALSE;
+#endif
     }
 }
 
@@ -1885,7 +2021,11 @@ static HRESULT token_hascustomattribute_get_name(IMetaDataImport *iface, mdToken
 
     TRACE("(%p, %s, %p, %p)\n", iface, debugstr_mdToken(token), ctor_name, attr_type_path);
 
+#ifdef __LIBERNT__
+    if (type != mdtMemberRef && type != mdtMethodDef) return COR_E_BADIMAGEFORMAT;
+#else
     assert(type == mdtMemberRef || type == mdtMethodDef);
+#endif
 
     if (type == mdtMemberRef)
     {
@@ -1893,7 +2033,11 @@ static HRESULT token_hascustomattribute_get_name(IMetaDataImport *iface, mdToken
 
         hr = IMetaDataTables_GetColumn(&impl->IMetaDataTables_iface, TABLE_MEMBERREF, 0, row, &parent_class);
         if (FAILED(hr)) return hr;
+#ifdef __LIBERNT__
+        if ((hr = token_memberrefparent_get_type_path(iface, parent_class, attr_type_path)) != S_OK) return hr;
+#else
         if (FAILED((hr = token_memberrefparent_get_type_path(iface, parent_class, attr_type_path)))) return hr;
+#endif
         hr = table_get_column_as_string(&impl->IMetaDataTables_iface, TABLE_MEMBERREF, 1, row, ctor_name);
     }
     else /* mdtMethodDef */
@@ -1924,9 +2068,15 @@ static HRESULT WINAPI import_GetCustomAttributeByName(IMetaDataImport *iface, md
      * CustomAttribute table itself." */
     if (!name || IsNilToken(obj) || TypeFromToken(obj) == mdtCustomAttribute) return S_FALSE;
 
+#ifdef __LIBERNT__
+    lenA = WideCharToMultiByte(CP_UTF8, 0, name, -1, NULL, 0, NULL, NULL);
+    if (!(nameA = calloc(lenA, sizeof(*nameA)))) return E_OUTOFMEMORY;
+    WideCharToMultiByte(CP_UTF8, 0, name, -1, nameA, lenA, NULL, NULL);
+#else
     lenA = WideCharToMultiByte(0, 0, name, -1, NULL, 0, NULL, NULL);
     if (!(nameA = calloc(lenA, sizeof(*nameA)))) return E_OUTOFMEMORY;
     WideCharToMultiByte(0, 0, name, -1, nameA, lenA, NULL, NULL);
+#endif
     attr_type_path = type_split_name(nameA);
 
     if (FAILED((hr = table_get_num_rows(&impl->IMetaDataTables_iface, TABLE_CUSTOMATTRIBUTE, &num_rows)))) goto done;
@@ -1945,6 +2095,9 @@ static HRESULT WINAPI import_GetCustomAttributeByName(IMetaDataImport *iface, md
             if (FAILED(hr)) goto done;
             hr = token_hascustomattribute_get_name(&impl->IMetaDataImport_iface, type, &cur_ctor_name, &cur_type_path);
             if (FAILED(hr)) goto done;
+#ifdef __LIBERNT__
+            if (hr != S_OK) continue;
+#endif
 
             if (strcmp(COR_CTOR_METHOD_NAME, cur_ctor_name))
             {
@@ -2179,13 +2332,21 @@ HRESULT IMetaDataTables_create_from_file(const WCHAR *path, IMetaDataTables **if
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+HRESULT IMetaDataTables_create_from_data(const BYTE *data, ULONG data_size, BOOL copy, IMetaDataTables **iface)
+#else
 HRESULT IMetaDataTables_create_from_data(const BYTE *data, ULONG data_size, IMetaDataTables **iface)
+#endif
 {
     struct metadata_tables *impl;
     HRESULT hr;
 
     if (!(impl = calloc(1, sizeof(*impl)))) return E_OUTOFMEMORY;
+#ifdef __LIBERNT__
+    if (FAILED((hr = assembly_open_from_data(data, data_size, copy, &impl->assembly))))
+#else
     if (FAILED((hr = assembly_open_from_data(data, data_size, &impl->assembly))))
+#endif
     {
         free(impl);
         return hr;

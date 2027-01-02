@@ -1,49 +1,96 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-# PURPOSE:     Drive the TCP handshake timer without a network or a system clock
+# PURPOSE:     Tests of the TCP/IP driver
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(tcpip "${REACTOS_HOST_SOURCE_ROOT}/drivers/network/tcpip")
+set(tcpip "${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/tcpip")
 set(core "${tcpip}/lwip/src/core")
-set(hook "${CMAKE_CURRENT_BINARY_DIR}/initial-rto.h")
-host_extract("${hook}" SOURCE "${tcpip}/ip/lwip_glue/tcp.c" FUNCTIONS LibTCPInitialRto)
+set(inet "${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/inet")
+set(LWIP_CORE "${core}/tcp.c" "${core}/tcp_out.c" "${core}/pbuf.c" "${core}/mem.c" "${core}/memp.c" "${core}/inet_chksum.c"
+    "${core}/def.c" "${core}/stats.c" "${core}/ipv4/ip4_addr.c"
+    "${inet}/mptcp.c" "${inet}/mptcp_tcp.c" "${inet}/mptcp_paths.c" "${inet}/mptcp_wire.c")
+set(wire ${LWIP_CORE} "${core}/tcp_in.c" "${tcpip}/ip/stream/initial-rto.c")
+set(join_wire ${wire})
+list(REMOVE_ITEM join_wire "${core}/tcp_out.c")
 
-set(options "${tcpip}/include/lwip/lwipopts.h")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${options}")
-file(STRINGS "${options}" timers REGEX "^#define (ETH_PAD_SIZE |MEM_ALIGNMENT |TCP_MSS |TCP_TMR_INTERVAL |TCP_MAXRTX |TCP_SYNMAXRTX |LWIP_HOOK_TCP_INITIAL_RTO\\()")
-string(REPLACE ";" "\n" timers "${timers}")
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/lwipopts.h" CONTENT "${timers}\n")
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/arch/cc.h" CONTENT "")
+host_c_test(NAME tcpip.initial_rto SOURCE initial-rto.c COMPONENT ip SOURCES ${wire})
 
-add_executable(tcpip_initial_rto initial-rto.c "${hook}"
-    "${core}/tcp.c" "${core}/tcp_out.c" "${core}/pbuf.c" "${core}/mem.c"
-    "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")
-target_include_directories(tcpip_initial_rto PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
-target_compile_definitions(tcpip_initial_rto PRIVATE
-    NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0
-    MEM_LIBC_MALLOC=1 MEMP_MEM_MALLOC=1 LWIP_STATS=0
-    LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS LWIP_HOOK_FILENAME="test-hooks.h")
-target_compile_features(tcpip_initial_rto PRIVATE c_std_11)
-add_test(NAME tcpip.initial_rto COMMAND tcpip_initial_rto)
+host_c_test(NAME tcpip.loopback_ack SOURCE loopback-ack.c COMPONENT ip SOURCES ${wire})
 
-set(timeout "${CMAKE_CURRENT_BINARY_DIR}/connect-timeout.h")
-host_extract("${timeout}.tcp" SOURCE "${tcpip}/ip/transport/tcp/tcp.c" FUNCTIONS TCPTranslateError)
-host_extract("${timeout}.event" SOURCE "${tcpip}/ip/transport/tcp/event.c" FUNCTIONS TCPFinEventHandler TCPConnectEventHandler)
-host_extract("${timeout}.glue" SOURCE "${tcpip}/ip/lwip_glue/tcp.c" FUNCTIONS InternalErrorEventHandler)
-file(GENERATE OUTPUT "${timeout}" CONTENT "#include \"connect-timeout.h.tcp\"\n#include \"connect-timeout.h.event\"\n#include \"connect-timeout.h.glue\"\n")
-add_executable(tcpip_connect_timeout connect-timeout.c "${timeout}.tcp" "${timeout}.event" "${timeout}.glue")
-target_include_directories(tcpip_connect_timeout PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
-target_compile_definitions(tcpip_connect_timeout PRIVATE NO_SYS=1 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0)
-target_compile_features(tcpip_connect_timeout PRIVATE c_std_11)
-add_test(NAME tcpip.connect_timeout COMMAND tcpip_connect_timeout)
+host_c_test(NAME tcpip.join_wire SOURCE join-wire.c COMPONENT ip SOURCES ${join_wire})
 
-set(route "${CMAKE_CURRENT_BINARY_DIR}/route-create.h")
-host_extract("${route}.router" SOURCE "${tcpip}/ip/network/router.c" FUNCTIONS RouterCreateRoute)
-host_extract("${route}.info" SOURCE "${tcpip}/tcpip/ninfo.c" FUNCTIONS InfoTdiSetRoute)
-file(GENERATE OUTPUT "${route}" CONTENT "#include \"route-create.h.router\"\n#include \"route-create.h.info\"\n")
-add_executable(tcpip_route_create route-create.c "${route}.router" "${route}.info")
-target_include_directories(tcpip_route_create PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_compile_features(tcpip_route_create PRIVATE c_std_11)
-add_test(NAME tcpip.route_create COMMAND tcpip_route_create)
+host_c_test(NAME tcpip.connect_refused SOURCE connect-refused.c COMPONENT ip SOURCES ${wire})
+
+host_c_test(NAME tcpip.timers SOURCE t_timers.c COMPONENT ip SOURCES "${core}/mem.c" "${core}/memp.c" "${core}/def.c")
+
+set(routes ipv4/route-fixture.c "${tcpip}/ip/ipv4/route.c" "${tcpip}/ip/ipv4/source.c")
+set(sums "${tcpip}/ip/ipv4/checksum.c" "${tcpip}/tcpip/chksum.c" "${core}/inet_chksum.c" "${core}/def.c")
+host_c_test(NAME tcpip.path SOURCE ipv4/path.c COMPONENT ip SOURCES ${routes} "${core}/def.c")
+
+host_c_test(NAME tcpip.route SOURCE ipv4/route.c COMPONENT ip SOURCES ${routes})
+
+host_c_test(NAME tcpip.route_create SOURCE route-create.c COMPONENT ip SOURCES ${routes})
+
+host_c_test(NAME tcpip.loopback_destination SOURCE loopback-destination.c COMPONENT ip)
+
+host_c_test(NAME tcpip.connect_timeout SOURCE connect-timeout.c COMPONENT ip)
+
+host_c_test(NAME tcpip.packet SOURCE ipv4/packet.c COMPONENT ip SOURCES "${tcpip}/ip/packet.c"
+    "${tcpip}/ip/ipv4/fragment.c" "${tcpip}/ip/ipv4/input.c" "${tcpip}/ip/ipv4/output.c" ${sums})
+
+host_c_test(NAME tcpip.echo SOURCE ipv4/echo.c COMPONENT ip SOURCES "${tcpip}/ip/packet.c" "${tcpip}/ip/ipv4/input.c"
+    "${tcpip}/ip/ipv4/destination.c" "${tcpip}/ip/ipv4/icmp.c" "${tcpip}/ip/ipv4/output.c" ${routes} ${sums})
+
+host_c_test(NAME tcpip.neighbor SOURCE ipv4/neighbor.c COMPONENT ip SOURCES "${tcpip}/ip/packet.c"
+    "${tcpip}/ip/ipv4/neighbor.c" "${tcpip}/ip/ipv4/arp.c")
+
+host_c_test(NAME tcpip.pool SOURCE pool/test.c COMPONENT ip)
+
+host_c_test(NAME tcpip.input_worker SOURCE t_input_worker.c COMPONENT ip)
+host_c_test(NAME tcpip.input_append SOURCE t_input_append.c COMPONENT ip)
+
+host_c_test(NAME tcpip.requests SOURCE stream/cancellation.c COMPONENT ip)
+
+host_c_test(NAME tcpip.injection SOURCE stream/injection.c COMPONENT ip)
+
+host_c_test(NAME tcpip.ports SOURCE ipv4/ports.c COMPONENT ip)
+
+host_c_test(NAME tcpip.control SOURCE ipv4/control.c COMPONENT ip)
+
+host_c_test(NAME tcpip.handoff SOURCE handoff.c COMPONENT ip)
+
+host_c_test(NAME tcpip.buffers SOURCE buffers.c COMPONENT ip)
+
+host_c_test(NAME tcpip.lifecycle SOURCE lifecycle.c COMPONENT tcpip)
+
+find_package(OpenSSL QUIET COMPONENTS Crypto)
+if(OpenSSL_FOUND)
+    add_library(tcpip_digest STATIC digest.c)
+    target_include_directories(tcpip_digest PRIVATE "${inet}")
+    target_link_libraries(tcpip_digest PRIVATE OpenSSL::Crypto)
+
+    host_c_test(NAME tcpip.primary SOURCE primary.c COMPONENT ip SOURCES ${wire} LIBS tcpip_digest OpenSSL::Crypto)
+
+    add_executable(tcpip_mptcp mptcp.c "${inet}/mptcp.c")
+    target_include_directories(tcpip_mptcp PRIVATE "${inet}")
+    target_link_libraries(tcpip_mptcp PRIVATE tcpip_digest OpenSSL::Crypto)
+    target_compile_features(tcpip_mptcp PRIVATE c_std_11)
+    add_test(NAME tcpip.mptcp COMMAND tcpip_mptcp)
+endif()
+
+foreach(test held_receive held_send input_drop bulk_transfer)
+    string(REPLACE "_" "-" source ${test})
+    set(extra "")
+    set(defines "")
+    if(test STREQUAL input_drop)
+        set(extra "${core}/tcp_in.c")
+        set(defines REAL_TCP_INPUT=1)
+    endif()
+    host_c_test(NAME tcpip.${test} SOURCE ${source}.c COMPONENT ip SOURCES ${LWIP_CORE} ${extra} DEFINES ${defines}
+        OPTIONS "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/wfp-malloc.h" -fsanitize=address,undefined -fno-omit-frame-pointer
+        LIBS -fsanitize=address,undefined)
+endforeach()
+
+host_c_test(NAME tcpip.octets SOURCE t_octets.c COMPONENT ip)
+host_c_test(NAME tcpip.entity_list SOURCE t_entity_list.c COMPONENT tcpip DEFINES _POSIX_C_SOURCE=200809L)
+host_c_test(NAME tcpip.core_lock SOURCE t_core_lock.c COMPONENT ip)

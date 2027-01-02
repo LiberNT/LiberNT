@@ -103,6 +103,7 @@ windows/inf/wdmaudio.inf
 windows/inf/winusb.inf
 windows/inf/wmiacpi.inf
 windows/inf/wpdmtp.inf
+windows/inf/xinputhid.inf
 windows/microsoft.net/framework/v2.0.50727/fusion.dll
 windows/microsoft.net/framework/v4.0.30319/fusion.dll
 windows/microsoft.net/framework64/v2.0.50727/fusion.dll
@@ -125,6 +126,7 @@ windows/system32/apphelp.dll
 windows/system32/appwiz.cpl
 windows/system32/appxalluserstore.dll
 windows/system32/appxdeploymentclient.dll
+windows/system32/appxsvc.dll
 windows/system32/arp.exe
 windows/system32/at.exe
 windows/system32/atl.dll
@@ -261,6 +263,7 @@ windows/system32/cabinet.dll
 windows/system32/cabview.dll
 windows/system32/cacls.exe
 windows/system32/calc.exe
+windows/system32/capture.exe
 windows/system32/cdd.dll
 windows/system32/certlm.msc
 windows/system32/certmgr.dll
@@ -273,6 +276,7 @@ windows/system32/chkdsk.exe
 windows/system32/choice.exe
 windows/system32/cleanmgr.exe
 windows/system32/clip.exe
+windows/system32/clbcatq.dll
 windows/system32/clusapi.dll
 windows/system32/cmd.exe
 windows/system32/colorcnv.dll
@@ -284,6 +288,7 @@ windows/system32/coml2.dll
 windows/system32/comp.exe
 windows/system32/compmgmt.msc
 windows/system32/compstui.dll
+windows/system32/comsvcs.dll
 windows/system32/conhost.exe
 windows/system32/control.exe
 windows/system32/coremessaging.dll
@@ -312,6 +317,7 @@ windows/system32/d3d8thk.dll
 windows/system32/d3d9.dll
 windows/system32/d3dcompiler_47.dll
 windows/system32/d3dim700.dll
+windows/system32/dataclen.dll
 windows/system32/dbgcore.dll
 windows/system32/dbgeng.dll
 windows/system32/dbghelp.dll
@@ -456,7 +462,6 @@ windows/system32/drivers/usbstor.sys
 windows/system32/drivers/usbuhci.sys
 windows/system32/drivers/usbvideo.sys
 windows/system32/drivers/usbxhci.sys
-windows/system32/drivers/videoprt.sys
 windows/system32/drivers/vmbus.sys
 windows/system32/drivers/vwifibus.sys
 windows/system32/drivers/watchdog.sys
@@ -469,6 +474,7 @@ windows/system32/drivers/winusb.sys
 windows/system32/drivers/wmiacpi.sys
 windows/system32/drivers/wmilib.sys
 windows/system32/drivers/wpprecorder.sys
+windows/system32/drivers/xinputhid.sys
 windows/system32/drvstore.dll
 windows/system32/dsdmo.dll
 windows/system32/dsound.dll
@@ -515,6 +521,7 @@ windows/system32/fwpuclnt.dll
 windows/system32/gameux.dll
 windows/system32/gamingtcui.dll
 windows/system32/gdi32.dll
+windows/system32/gdi32full.dll
 windows/system32/gdiplus.dll
 windows/system32/getmac.exe
 windows/system32/getuname.dll
@@ -529,6 +536,7 @@ windows/system32/hnetcfg.dll
 windows/system32/hostname.exe
 windows/system32/hotplug.dll
 windows/system32/httpapi.dll
+windows/system32/icacls.exe
 windows/system32/icmp.dll
 windows/system32/icu.dll
 windows/system32/icuin.dll
@@ -684,6 +692,7 @@ windows/system32/mfplay.dll
 windows/system32/mfreadwrite.dll
 windows/system32/mfsrcsnk.dll
 windows/system32/mgmtapi.dll
+windows/system32/mi.dll
 windows/system32/midimap.dll
 windows/system32/mlang.dll
 windows/system32/mmc.exe
@@ -832,6 +841,7 @@ windows/system32/robocopy.exe
 windows/system32/route.exe
 windows/system32/rpcrt4.dll
 windows/system32/rsaenh.dll
+windows/system32/rshx32.dll
 windows/system32/rstrtmgr.dll
 windows/system32/rtworkq.dll
 windows/system32/runas.exe
@@ -891,6 +901,7 @@ windows/system32/stobject.dll
 windows/system32/storprop.dll
 windows/system32/streamci.dll
 windows/system32/subst.exe
+windows/system32/sudoku.exe
 windows/system32/svchost.exe
 windows/system32/sxs.dll
 windows/system32/sysdm.cpl
@@ -916,6 +927,7 @@ windows/system32/timeout.exe
 windows/system32/tracert.exe
 windows/system32/traffic.dll
 windows/system32/tree.com
+windows/system32/twinapi.appcore.dll
 windows/system32/twinapi.dll
 windows/system32/tzres.dll
 windows/system32/ucrtbase.dll
@@ -944,7 +956,6 @@ windows/system32/wbem/mofcomp.exe
 windows/system32/wbem/mofd.dll
 windows/system32/wbem/wbemdisp.dll
 windows/system32/wbem/wbemprox.dll
-windows/system32/wbem/wmic.exe
 windows/system32/wbem/wmisvc.dll
 windows/system32/wbem/wmiutils.dll
 windows/system32/wdmaud.drv
@@ -952,10 +963,13 @@ windows/system32/webservices.dll
 windows/system32/wer.dll
 windows/system32/werfault.exe
 windows/system32/wevtapi.dll
+windows/system32/wevtutil.exe
 windows/system32/wevtsvc.dll
 windows/system32/where.exe
 windows/system32/whoami.exe
 windows/system32/win32k.sys
+windows/system32/win32kbase.sys
+windows/system32/win32kfull.sys
 windows/system32/win32u.dll
 windows/system32/windows.applicationmodel.dll
 windows/system32/windows.data.pdf.dll
@@ -1033,6 +1047,8 @@ windows/system32/wldp.dll
 windows/system32/wmi.dll
 windows/system32/wmvcore.dll
 windows/system32/wow64.dll
+windows/system32/wow64base.dll
+windows/system32/wow64con.dll
 windows/system32/wow64cpu.dll
 windows/system32/wow64win.dll
 windows/system32/wpd_ci.dll
@@ -1070,6 +1086,7 @@ windows/syswow64/advpack.dll
 windows/syswow64/amstream.dll
 windows/syswow64/apphelp.dll
 windows/syswow64/appxalluserstore.dll
+windows/syswow64/appxdeploymentclient.dll
 windows/syswow64/arp.exe
 windows/syswow64/at.exe
 windows/syswow64/atl.dll
@@ -1097,6 +1114,7 @@ windows/syswow64/chkdsk.exe
 windows/syswow64/choice.exe
 windows/syswow64/cleanmgr.exe
 windows/syswow64/clip.exe
+windows/syswow64/clbcatq.dll
 windows/syswow64/clusapi.dll
 windows/syswow64/cmd.exe
 windows/syswow64/colorcnv.dll
@@ -1107,6 +1125,7 @@ windows/syswow64/comdlg32.dll
 windows/syswow64/coml2.dll
 windows/syswow64/comp.exe
 windows/syswow64/compstui.dll
+windows/syswow64/comsvcs.dll
 windows/syswow64/control.exe
 windows/syswow64/credui.dll
 windows/syswow64/crypt32.dll
@@ -1132,6 +1151,7 @@ windows/syswow64/d3d9.dll
 windows/syswow64/d3dcompiler_47.dll
 windows/syswow64/d3dim700.dll
 windows/syswow64/d3dxof.dll
+windows/syswow64/dataclen.dll
 windows/syswow64/dbgcore.dll
 windows/syswow64/dbghelp.dll
 windows/syswow64/dciman32.dll
@@ -1201,6 +1221,7 @@ windows/syswow64/fwpuclnt.dll
 windows/syswow64/gameux.dll
 windows/syswow64/gamingtcui.dll
 windows/syswow64/gdi32.dll
+windows/syswow64/gdi32full.dll
 windows/syswow64/gdiplus.dll
 windows/syswow64/getmac.exe
 windows/syswow64/getuname.dll
@@ -1212,6 +1233,7 @@ windows/syswow64/hlink.dll
 windows/syswow64/hnetcfg.dll
 windows/syswow64/hostname.exe
 windows/syswow64/httpapi.dll
+windows/syswow64/icacls.exe
 windows/syswow64/iccvid.dll
 windows/syswow64/icmp.dll
 windows/syswow64/icu.dll
@@ -1271,6 +1293,7 @@ windows/syswow64/mfplay.dll
 windows/syswow64/mfreadwrite.dll
 windows/syswow64/mfsrcsnk.dll
 windows/syswow64/mgmtapi.dll
+windows/syswow64/mi.dll
 windows/syswow64/midimap.dll
 windows/syswow64/mlang.dll
 windows/syswow64/mmc.exe
@@ -1317,6 +1340,7 @@ windows/syswow64/mstask.dll
 windows/syswow64/mstsc.exe
 windows/syswow64/msutb.dll
 windows/syswow64/msvcirt.dll
+windows/syswow64/msvcp_win.dll
 windows/syswow64/msvcrt.dll
 windows/syswow64/msvcrt20.dll
 windows/syswow64/msvcrt40.dll
@@ -1458,6 +1482,7 @@ windows/syswow64/timeout.exe
 windows/syswow64/tracert.exe
 windows/syswow64/traffic.dll
 windows/syswow64/tree.com
+windows/syswow64/twinapi.appcore.dll
 windows/syswow64/twinapi.dll
 windows/syswow64/tzres.dll
 windows/syswow64/ucrtbase.dll
@@ -1476,6 +1501,7 @@ windows/syswow64/vbscript.dll
 windows/syswow64/verifier.dll
 windows/syswow64/version.dll
 windows/syswow64/vssapi.dll
+windows/syswow64/wbem/mofd.dll
 windows/syswow64/wbem/wbemdisp.dll
 windows/syswow64/wbem/wbemprox.dll
 windows/syswow64/wbem/wmiutils.dll
@@ -1484,6 +1510,7 @@ windows/syswow64/webservices.dll
 windows/syswow64/wer.dll
 windows/syswow64/werfault.exe
 windows/syswow64/wevtapi.dll
+windows/syswow64/wevtutil.exe
 windows/syswow64/where.exe
 windows/syswow64/whoami.exe
 windows/syswow64/win32u.dll

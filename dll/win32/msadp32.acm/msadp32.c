@@ -253,9 +253,13 @@ static	void cvtSSms16K(const ACMDRVSTREAMINSTANCE *adsi,
          * invalid data after a valid sequence of blocks */
         if (*src > 6 || *(src + 1) > 6)
         {
+#ifdef __LIBERNT__
+            *ndst = 0;
+#else
             /* Recalculate the amount of used output buffer. We are not changing
              * nsrc, let's assume the bad data was parsed */
             *ndst -= nblock * nsamp_blk * adsi->pwfxDst->nBlockAlign;
+#endif
             WARN("Invalid ADPCM data, stopping conversion\n");
             break;
         }
@@ -355,6 +359,7 @@ static	void cvtMMms16K(const ACMDRVSTREAMINSTANCE *adsi,
         if (*src > 6)
         {
                 WARN("Invalid ADPCM data, stopping conversion\n");
+                written = 0;
                 break;
         }
         coeff = MSADPCM_CoeffSet[*src++];
@@ -674,6 +679,20 @@ static	void	ADPCM_Reset(PACMDRVSTREAMINSTANCE adsi, AcmAdpcmData* aad)
 {
 }
 
+#ifdef __LIBERNT__
+static BOOL ADPCM_HasValidBlocks(const ADPCMWAVEFORMAT *awfx)
+{
+    WORD header = 7 * awfx->wfx.nChannels;
+
+    if (awfx->wfx.cbSize < 32 || awfx->wfx.nBlockAlign < header)
+        return FALSE;
+    if (awfx->wSamplesPerBlock != (WORD)((awfx->wfx.nBlockAlign - header) * 2 / awfx->wfx.nChannels + 2))
+        return FALSE;
+    return awfx->wNumCoef == ARRAY_SIZE(MSADPCM_CoeffSet) &&
+           !memcmp(awfx->aCoef, MSADPCM_CoeffSet, sizeof(MSADPCM_CoeffSet));
+}
+
+#endif
 /***********************************************************************
  *           ADPCM_StreamOpen
  *
@@ -705,6 +724,10 @@ static	LRESULT	ADPCM_StreamOpen(PACMDRVSTREAMINSTANCE adsi)
 	if (adsi->pwfxSrc->nSamplesPerSec != adsi->pwfxDst->nSamplesPerSec ||
 	    adsi->pwfxSrc->nChannels != adsi->pwfxDst->nChannels)
 	    goto theEnd;
+#ifdef __LIBERNT__
+	if (!ADPCM_HasValidBlocks((const ADPCMWAVEFORMAT*)adsi->pwfxSrc))
+	    goto theEnd;
+#endif
 
 #if 0
         {

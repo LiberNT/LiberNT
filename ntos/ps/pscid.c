@@ -19,12 +19,15 @@
  * the object is what keeps it alive once the entry is let go.
  */
 static
+DECLSPEC_NOINLINE
 NTSTATUS
 PspLookupCidObject(
     _In_ HANDLE Cid,
     _In_ POBJECT_TYPE ObjectType,
     _Outptr_ PVOID *Object)
 {
+    /* Drivers find the table through the first load of the routine that the exported lookups call first */
+    PHANDLE_TABLE Table = PspCidTable;
     PHANDLE_TABLE_ENTRY Entry;
     PVOID Found;
 
@@ -32,18 +35,18 @@ PspLookupCidObject(
 
     KeEnterCriticalRegion();
 
-    Entry = ExMapHandleToPointer(PspCidTable, Cid);
+    Entry = ExMapHandleToPointer(Table, Cid);
     if (Entry == NULL)
     {
         KeLeaveCriticalRegion();
         return STATUS_INVALID_CID;
     }
 
-    Found = (PVOID)((ULONG_PTR)Entry->Object & ~OBJ_HANDLE_ATTRIBUTES);
+    Found = ExGetEntryPointer(Entry);
 
     if (Found == NULL || ObGetObjectType(Found) != ObjectType)
     {
-        ExUnlockHandleTableEntry(PspCidTable, Entry);
+        ExUnlockHandleTableEntry(Table, Entry);
         KeLeaveCriticalRegion();
         return STATUS_INVALID_CID;
     }
@@ -51,12 +54,12 @@ PspLookupCidObject(
     /* A process or thread that has exited is still named until its object is deleted */
     if (!ObReferenceObjectSafe(Found))
     {
-        ExUnlockHandleTableEntry(PspCidTable, Entry);
+        ExUnlockHandleTableEntry(Table, Entry);
         KeLeaveCriticalRegion();
         return STATUS_INVALID_CID;
     }
 
-    ExUnlockHandleTableEntry(PspCidTable, Entry);
+    ExUnlockHandleTableEntry(Table, Entry);
     KeLeaveCriticalRegion();
 
     *Object = Found;
@@ -81,9 +84,7 @@ PspInsertCid(
 
     PAGED_CODE();
 
-    RtlZeroMemory(&Entry, sizeof(Entry));
-    Entry.Object = Object;
-    Entry.GrantedAccess = 0;
+    ExInitializeEntry(&Entry, Object, 0, 0);
 
     Handle = ExCreateHandle(PspCidTable, &Entry);
     if (Handle == NULL) return STATUS_INSUFFICIENT_RESOURCES;
@@ -114,8 +115,6 @@ PsLookupProcessByProcessId(
     _In_ HANDLE ProcessId,
     _Outptr_ PEPROCESS *Process)
 {
-    PAGED_CODE();
-
     return PspLookupCidObject(ProcessId, PsProcessType, (PVOID*)Process);
 }
 
@@ -126,8 +125,6 @@ PsLookupThreadByThreadId(
     _In_ HANDLE ThreadId,
     _Outptr_ PETHREAD *Thread)
 {
-    PAGED_CODE();
-
     return PspLookupCidObject(ThreadId, PsThreadType, (PVOID*)Thread);
 }
 

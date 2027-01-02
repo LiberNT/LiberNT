@@ -307,6 +307,7 @@ ObReferenceObjectByName(
     OBP_LOOKUP_CONTEXT LookupContext;
     AUX_ACCESS_DATA AuxData;
     UNICODE_STRING Captured;
+    BOOLEAN AccessChecked;
     NTSTATUS Status;
     PVOID Found;
 
@@ -347,7 +348,8 @@ ObReferenceObjectByName(
                                  NULL,
                                  AccessState,
                                  &LookupContext,
-                                 &Found);
+                                 &Found,
+                                 &AccessChecked);
 
     /* The lookup hands its own reference to us, so the context can let go */
     ObpReleaseLookupContext(&LookupContext);
@@ -506,7 +508,7 @@ ObReferenceObjectByHandle(
         return STATUS_OBJECT_TYPE_MISMATCH;
     }
 
-    Granted = Entry->GrantedAccess & ~ObpAccessProtectCloseBit;
+    Granted = Entry->GrantedAccessBits;
 
     /* The kernel is trusted with whatever the handle names */
     if (AccessMode != KernelMode && (DesiredAccess & ~Granted) != 0)
@@ -520,8 +522,7 @@ ObReferenceObjectByHandle(
 
     if (HandleInformation != NULL)
     {
-        HandleInformation->HandleAttributes =
-            (ULONG)(Entry->ObAttributes & OBJ_HANDLE_ATTRIBUTES);
+        HandleInformation->HandleAttributes = ExGetEntryAttributes(Entry);
         HandleInformation->GrantedAccess = Granted;
     }
 

@@ -12,6 +12,8 @@
 #include <math.h>
 #include <string.h>
 
+double __cdecl __acrt_report_math_error(int type, const char *name, double arg1, double arg2, double retval, int error);
+
 float scale_overflow_resultf(float value)
 {
     uint32_t bits;
@@ -39,6 +41,12 @@ static void RaiseFloatInexact(void)
     volatile float inexact = one / three;
 
     (void)inexact;
+}
+
+static float ReportFloatOverflow(float value, long scale)
+{
+    RaiseFloatOverflow();
+    return (float)__acrt_report_math_error(_OVERFLOW, "_scalbf", value, scale, scale_overflow_resultf(value), ERANGE);
 }
 
 float __cdecl _scalbf(float value, long scale)
@@ -83,11 +91,7 @@ float __cdecl _scalbf(float value, long scale)
             leading_bit++;
         result_exponent = (int64_t)leading_bit - 149 + scale;
         if (result_exponent > 127)
-        {
-            RaiseFloatOverflow();
-            errno = ERANGE;
-            return scale_overflow_resultf(value);
-        }
+            return ReportFloatOverflow(value, scale);
         if (result_exponent >= -126)
         {
             unsigned int shift = 23 - leading_bit;
@@ -111,11 +115,7 @@ float __cdecl _scalbf(float value, long scale)
 
     scaled_exponent = (int64_t)exponent + scale;
     if (scaled_exponent >= 0xff)
-    {
-        RaiseFloatOverflow();
-        errno = ERANGE;
-        return scale_overflow_resultf(value);
-    }
+        return ReportFloatOverflow(value, scale);
     if (scaled_exponent == 0)
     {
         uint32_t result_bits = sign | mantissa;

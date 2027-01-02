@@ -4,7 +4,7 @@
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
 set(FELIX86_AVAILABLE OFF)
-set(FELIX86_SOURCE_DIR "${REACTOS_SOURCE_DIR}/submodules/felix86")
+set(FELIX86_SOURCE_DIR "${LIBERNT_SOURCE_DIR}/submodules/felix86")
 set(_felix86_external "${FELIX86_SOURCE_DIR}/external")
 
 if(NOT EXISTS "${FELIX86_SOURCE_DIR}/src/felix86/v2/recompiler.cpp")
@@ -140,7 +140,7 @@ set(FELIX86_ZYDIS_DEFINITIONS
     ZYDIS_STATIC_BUILD
     ZYCORE_STATIC_BUILD)
 
-file(RELATIVE_PATH _felix86_relative "${REACTOS_SOURCE_DIR}" "${FELIX86_SOURCE_DIR}")
+file(RELATIVE_PATH _felix86_relative "${LIBERNT_SOURCE_DIR}" "${FELIX86_SOURCE_DIR}")
 string(LENGTH "/${_felix86_relative}/" FELIX86_SOURCE_PATH_SIZE)
 
 set(FELIX86_AVAILABLE ON)

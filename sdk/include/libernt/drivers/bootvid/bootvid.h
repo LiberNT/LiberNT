@@ -29,17 +29,14 @@ typedef struct _VID_DISPLAY_INFO
     ULONG Dpi;
 } VID_DISPLAY_INFO, *PVID_DISPLAY_INFO;
 
+#define VID_MEMORY_DISPLAY_WIDTH 1024
+#define VID_MEMORY_DISPLAY_HEIGHT 768
+#define VID_MEMORY_DISPLAY_SIZE (VID_MEMORY_DISPLAY_WIDTH * VID_MEMORY_DISPLAY_HEIGHT * sizeof(ULONG))
+
 BOOLEAN
 NTAPI
 VidInitialize(
     _In_ BOOLEAN SetMode);
-
-/* Draws into memory only, as 32-bit X8R8G8B8, for a display write routine to show */
-BOOLEAN
-NTAPI
-VidInitializeMemory(
-    _In_ ULONG Width,
-    _In_ ULONG Height);
 
 BOOLEAN
 NTAPI

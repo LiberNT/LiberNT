@@ -5,7 +5,6 @@ include("${CMAKE_CURRENT_LIST_DIR}/compat_runtime_targets.cmake")
 set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     activeds.tlb
     atl100
-    atlthunk
     d3d8thk
     difxapi
     dmusic
@@ -25,9 +24,8 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     olethk32
     stdole2.tlb
     stdole32.tlb
-    windows_applicationmodel
+    timedate
     windows_energy
-    windows_system_profile_systemid
     windows_web_http
     winsqlite3
 )
@@ -37,8 +35,9 @@ endif()
 if(ENABLE_LNTWEB)
     list(APPEND WOW64_I386_MODULES lntweb)
 endif()
-set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90)
+set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90 iexplore powershell)
 set(WOW64_I386_ALIASES ${COMPAT_RUNTIME_ALIASES})
+list(APPEND WOW64_I386_AUXILIARY_MODULES w32time)
 
 set(WOW64_I386_EXECUTABLES
     arp
@@ -87,6 +86,7 @@ set(WOW64_I386_EXECUTABLES
     glmark2
     glmark2_runner
     hostname
+    icacls
     infdefaultinstall
     ipconfig
     label
@@ -133,9 +133,11 @@ set(WOW64_I386_EXECUTABLES
     timeout
     tracert
     tree
+    tzutil
     userinit
     utilman
     werfault
+    wevtutil
     wglgears_runner
     where
     whoami
@@ -148,6 +150,7 @@ if(ENABLE_ROSTESTS)
     list(APPEND WOW64_I386_EXECUTABLES
         cmd_apitest
         ieframe_apitest
+        iexplore_apitest
         kmtwow64
         ntdll_apitest
         user32_winetest

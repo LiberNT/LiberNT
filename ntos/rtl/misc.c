@@ -118,41 +118,67 @@ RtlIsServicePackVersionInstalled(
     return ((Version >> 8) & 0xFF) <= ((CmNtCSDVersion >> 8) & 0xFF);
 }
 
+/* An app container counts only for a caller that asks for its kind */
 NTSTATUS
-__cdecl
-RtlInitializeSidEx(
-    _Out_writes_bytes_(SECURITY_SID_SIZE(SubAuthorityCount)) PSID Sid,
-    _In_ PSID_IDENTIFIER_AUTHORITY IdentifierAuthority,
-    _In_ UCHAR SubAuthorityCount,
-    ...)
+NTAPI
+RtlCheckTokenMembershipEx(
+    _In_opt_ HANDLE TokenHandle,
+    _In_ PSID SidToCheck,
+    _In_ ULONG Flags,
+    _Out_ PBOOLEAN IsMember)
 {
-    NTSTATUS Status;
-    ULONG Index;
-    va_list Arguments;
+    SECURITY_SUBJECT_CONTEXT SubjectContext;
+    PTOKEN Token;
+    ULONG Asked;
+    BOOLEAN Member;
+    NTSTATUS Status = STATUS_SUCCESS;
 
-    if (SubAuthorityCount > SID_MAX_SUB_AUTHORITIES)
+    PAGED_CODE();
+
+    if (IsMember == NULL)
         return STATUS_INVALID_PARAMETER;
 
-    Status = RtlInitializeSid(Sid, IdentifierAuthority, SubAuthorityCount);
-    if (!NT_SUCCESS(Status))
-        return Status;
+    *IsMember = FALSE;
 
-    /* The published ABI uses UCHAR as the final named parameter. Clang warns
-     * about its default promotion even though the Windows ABI va-list builtin
-     * handles the promoted register or stack slot. */
-#ifdef __clang__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wvarargs"
-#endif
-    va_start(Arguments, SubAuthorityCount);
-#ifdef __clang__
-#pragma clang diagnostic pop
-#endif
-    for (Index = 0; Index < SubAuthorityCount; ++Index)
-        *RtlSubAuthoritySid(Sid, Index) = va_arg(Arguments, ULONG);
-    va_end(Arguments);
+    if (SidToCheck == NULL || !RtlValidSid(SidToCheck) || (Flags & ~CTMF_VALID_FLAGS))
+        return STATUS_INVALID_PARAMETER;
 
-    return STATUS_SUCCESS;
+    if (TokenHandle != NULL)
+    {
+        Status = ObReferenceObjectByHandle(TokenHandle, TOKEN_QUERY, SeTokenObjectType, KernelMode, (PVOID *)&Token, NULL);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    else
+    {
+        SeCaptureSubjectContext(&SubjectContext);
+        Token = SubjectContext.ClientToken != NULL ? SubjectContext.ClientToken : SubjectContext.PrimaryToken;
+    }
+
+    if (Token->TokenType == TokenImpersonation && Token->ImpersonationLevel < SecurityImpersonation)
+    {
+        Status = STATUS_BAD_IMPERSONATION_LEVEL;
+    }
+    else
+    {
+        SepAcquireTokenLockShared(Token);
+        Asked = CTMF_VALID_FLAGS;
+        if (Token->Package != NULL)
+            Asked = Flags & (SepAnswersToAllPackages(Token) ? CTMF_VALID_FLAGS : CTMF_INCLUDE_LPAC);
+        Member = Asked != 0 &&
+                 SepSidInToken(Token, SidToCheck) &&
+                 (Token->RestrictedSidCount == 0 ||
+                  SepSidInTokenEx(Token, NULL, SidToCheck, FALSE, SEP_SID_SET_RESTRICTED));
+        SepReleaseTokenLock(Token);
+        *IsMember = Member;
+    }
+
+    if (TokenHandle != NULL)
+        ObDereferenceObject(Token);
+    else
+        SeReleaseSubjectContext(&SubjectContext);
+
+    return Status;
 }
 
 NTSTATUS
@@ -162,47 +188,9 @@ RtlCheckTokenMembership(
     _In_ PSID SidToCheck,
     _Out_ PBOOLEAN IsMember)
 {
-    SECURITY_SUBJECT_CONTEXT SubjectContext;
-    PACCESS_TOKEN Token;
-    BOOLEAN CapturedSubject = FALSE;
-    NTSTATUS Status = STATUS_SUCCESS;
+    PAGED_CODE();
 
-    if (IsMember == NULL || SidToCheck == NULL || !RtlValidSid(SidToCheck))
-        return STATUS_INVALID_PARAMETER;
-
-    *IsMember = FALSE;
-
-    if (TokenHandle != NULL)
-    {
-        Status = ObReferenceObjectByHandle(TokenHandle, TOKEN_QUERY, SeTokenObjectType, ExGetPreviousMode(), (PVOID *)&Token, NULL);
-        if (!NT_SUCCESS(Status))
-            return Status;
-
-        SepAcquireTokenLockShared((PTOKEN)Token);
-    }
-    else
-    {
-        SeCaptureSubjectContext(&SubjectContext);
-        SeLockSubjectContext(&SubjectContext);
-        CapturedSubject = TRUE;
-        Token = SubjectContext.ClientToken != NULL ?
-                    SubjectContext.ClientToken : SubjectContext.PrimaryToken;
-    }
-
-    *IsMember = SepSidInToken((PTOKEN)Token, SidToCheck);
-
-    if (CapturedSubject)
-    {
-        SeUnlockSubjectContext(&SubjectContext);
-        SeReleaseSubjectContext(&SubjectContext);
-    }
-    else
-    {
-        SepReleaseTokenLock((PTOKEN)Token);
-        ObDereferenceObject(Token);
-    }
-
-    return STATUS_SUCCESS;
+    return RtlCheckTokenMembershipEx(TokenHandle, SidToCheck, 0, IsMember);
 }
 
 NTSTATUS

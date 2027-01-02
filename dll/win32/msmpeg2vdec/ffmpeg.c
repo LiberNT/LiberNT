@@ -468,6 +468,7 @@ static HRESULT set_audio_output(struct transform *transform, IMFMediaType *type)
     transform->output_format = format;
     transform->output_rate = rate;
     transform->block_align = channels * bits / 8;
+    transform->audio_pts = 0;
     swr_free(&transform->converter);
     transform->audio_size = transform->audio_offset = 0;
     return S_OK;
@@ -563,7 +564,6 @@ HRESULT wg_transform_create_mf(IMFMediaType *input_type, IMFMediaType *output_ty
     InitializeCriticalSection(&transform->cs);
     transform->attrs = *attrs;
     transform->queue_size = attrs->input_queue_length + 1;
-    transform->audio_pts = AV_NOPTS_VALUE;
 
     if (!(transform->queue = calloc(transform->queue_size, sizeof(*transform->queue)))
             || !(transform->frame = av_frame_alloc()))
@@ -1188,7 +1188,8 @@ static HRESULT convert_audio_frame(struct transform *transform, const AVFrame *f
 
     transform->audio_size = samples * transform->block_align;
     transform->audio_offset = 0;
-    transform->audio_pts = frame->best_effort_timestamp;
+    if (frame->best_effort_timestamp != AV_NOPTS_VALUE)
+        transform->audio_pts = frame->best_effort_timestamp;
     return S_OK;
 }
 
@@ -1207,6 +1208,9 @@ static HRESULT read_audio(struct transform *transform, struct wg_sample *sample)
             return hr;
     }
 
+    assert(transform->block_align);
+    assert(transform->output_rate);
+    assert(transform->audio_offset < transform->audio_size);
     offset = transform->audio_offset;
     size = transform->audio_size - offset;
     if (size > sample->max_size)
@@ -1219,14 +1223,11 @@ static HRESULT read_audio(struct transform *transform, struct wg_sample *sample)
     sample->size = size;
     transform->audio_offset += size;
 
-    if (transform->audio_pts != AV_NOPTS_VALUE)
-    {
-        sample->pts = transform->audio_pts
-                + (INT64)(offset / transform->block_align) * MF_TIME_BASE / transform->output_rate;
-        sample->flags |= WG_SAMPLE_FLAG_HAS_PTS;
-    }
-    sample->duration = (UINT64)(size / transform->block_align) * MF_TIME_BASE / transform->output_rate;
-    sample->flags |= WG_SAMPLE_FLAG_HAS_DURATION | WG_SAMPLE_FLAG_SYNC_POINT;
+    sample->pts = transform->audio_pts;
+    sample->duration = (UINT64)(transform->audio_offset / transform->block_align) * MF_TIME_BASE / transform->output_rate
+            - (UINT64)(offset / transform->block_align) * MF_TIME_BASE / transform->output_rate;
+    transform->audio_pts += sample->duration;
+    sample->flags |= WG_SAMPLE_FLAG_HAS_PTS | WG_SAMPLE_FLAG_HAS_DURATION | WG_SAMPLE_FLAG_SYNC_POINT;
     return S_OK;
 }
 
@@ -1254,7 +1255,7 @@ bool wg_transform_get_status(wg_transform_t handle, bool *accepts_input)
     struct transform *transform = get_transform(handle);
 
     EnterCriticalSection(&transform->cs);
-    *accepts_input = transform->queue_count < transform->queue_size;
+    *accepts_input = !transform->draining && transform->queue_count < transform->queue_size;
     LeaveCriticalSection(&transform->cs);
     return true;
 }
@@ -1328,12 +1329,12 @@ HRESULT wg_transform_set_output_type(wg_transform_t handle, IMFMediaType *media_
     {
         transform->output_subtype = subtype;
         transform->output_info = info;
+        transform->stream_aspect = aspect;
         if (!transform->attrs.allow_format_change)
         {
             transform->stream_width = info.dwWidth;
             transform->stream_height = info.dwHeight;
             transform->stream_aperture = info.MinimumDisplayAperture;
-            transform->stream_aspect = aspect;
         }
     }
 
@@ -1366,6 +1367,7 @@ HRESULT wg_transform_flush(wg_transform_t handle)
     transform->draining = transform->drain_sent = FALSE;
     swr_free(&transform->converter);
     transform->audio_size = transform->audio_offset = 0;
+    transform->audio_pts = 0;
     LeaveCriticalSection(&transform->cs);
     return S_OK;
 }

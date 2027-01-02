@@ -1,0 +1,79 @@
+; PROJECT:     LiberNT Marvell Native 802.11 Miniport
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Marvell 88W8797 SDIO Native Wi-Fi miniport installation file
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = Net
+ClassGUID   = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider    = %LiberNT%
+DriverVer   = 12/20/2026,1.0.0.0
+CatalogFile = mrvlwifi.cat
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%LiberNT% = Models,NTamd64,NTARM,NTARM64
+
+[Models]
+%mrvl8797.DeviceDesc% = mrvl.ndi, SD\VID_02DF&PID_9129&FN_1
+
+[Models.NTamd64]
+%mrvl8797.DeviceDesc% = mrvl.ndi, SD\VID_02DF&PID_9129&FN_1
+
+[Models.NTARM]
+%mrvl8797.DeviceDesc% = mrvl.ndi, SD\VID_02DF&PID_9129&FN_1
+
+[Models.NTARM64]
+%mrvl8797.DeviceDesc% = mrvl.ndi, SD\VID_02DF&PID_9129&FN_1
+
+[mrvl.ndi]
+Characteristics = 0x84
+*IfType            = 71
+*MediaType         = 16
+*PhysicalMediaType = 9
+AddReg          = mrvl.reg
+CopyFiles       = mrvl.CopyFiles
+
+[mrvl.ndi.Services]
+AddService = mrvlwifi, 2, mrvl.Service, mrvl.EventLog
+
+[mrvl.reg]
+HKR, ,                   *IfType,    0x00010001, 71
+HKR, ,                   *MediaType, 0x00010001, 16
+HKR, ,                   *PhysicalMediaType, 0x00010001, 9
+HKR, Ndi,               Service,    0, "mrvlwifi"
+HKR, Ndi\Interfaces,    UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces,    LowerRange, 0, "nativewifi"
+
+[mrvl.CopyFiles]
+mrvlwifi.sys
+
+[mrvl.Service]
+DisplayName    = %mrvl.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\mrvlwifi.sys
+LoadOrderGroup = NDIS
+
+[mrvl.EventLog]
+AddReg = mrvl.EventLog.Reg
+
+[mrvl.EventLog.Reg]
+HKR, , EventMessageFile, 0x00020000, "%%SystemRoot%%\System32\netevent.dll"
+HKR, , TypesSupported,   0x00010001, 7
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+mrvlwifi.sys = 1
+
+[Strings]
+LiberNT             = "LiberNT Team"
+mrvl8797.DeviceDesc = "Marvell Avastar 88W8797 SDIO WiFi Adapter"
+mrvl.ServiceDesc    = "LiberNT Marvell 88W8797 WiFi Driver"
+DiskName            = "LiberNT Marvell 88W8797 WiFi Driver Installation Disk"

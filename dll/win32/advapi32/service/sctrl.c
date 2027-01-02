@@ -586,11 +586,41 @@ ScControlService(PACTIVE_SERVICE lpService,
 
 
 static BOOL
+ScReadControlPacket(HANDLE hPipe,
+                    PSCM_CONTROL_PACKET *ControlPacket,
+                    PDWORD BufferSize)
+{
+    PSCM_CONTROL_PACKET LargePacket;
+    DWORD Count, Remaining;
+
+    if (ReadFile(hPipe, *ControlPacket, *BufferSize, &Count, NULL))
+        return TRUE;
+    if (GetLastError() != ERROR_MORE_DATA ||
+        !PeekNamedPipe(hPipe, NULL, 0, NULL, NULL, &Remaining) ||
+        Remaining == 0)
+    {
+        return FALSE;
+    }
+
+    LargePacket = RtlReAllocateHeap(RtlGetProcessHeap(), 0, *ControlPacket, *BufferSize + Remaining);
+    if (LargePacket == NULL)
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    *ControlPacket = LargePacket;
+    *BufferSize += Remaining;
+    return ReadFile(hPipe, (PBYTE)LargePacket + *BufferSize - Remaining, Remaining, &Count, NULL);
+}
+
+
+static BOOL
 ScServiceDispatcher(HANDLE hPipe,
-                    PSCM_CONTROL_PACKET ControlPacket,
+                    PSCM_CONTROL_PACKET *ControlPacketBuffer,
                     DWORD dwBufferSize,
                     PBOOL Accepted)
 {
+    PSCM_CONTROL_PACKET ControlPacket;
     DWORD Count;
     BOOL bResult;
     BOOL bRunning = TRUE;
@@ -600,19 +630,16 @@ ScServiceDispatcher(HANDLE hPipe,
     DWORD dwError;
 
     TRACE("ScServiceDispatcher(%p %p %lu)\n",
-          hPipe, ControlPacket, dwBufferSize);
+          hPipe, *ControlPacketBuffer, dwBufferSize);
 
-    if (ControlPacket == NULL || dwBufferSize < sizeof(SCM_CONTROL_PACKET))
+    if (*ControlPacketBuffer == NULL || dwBufferSize < sizeof(SCM_CONTROL_PACKET))
         return FALSE;
 
     while (bRunning)
     {
         /* Read command from the control pipe */
-        bResult = ReadFile(hPipe,
-                           ControlPacket,
-                           dwBufferSize,
-                           &Count,
-                           NULL);
+        bResult = ScReadControlPacket(hPipe, ControlPacketBuffer, &dwBufferSize);
+        ControlPacket = *ControlPacketBuffer;
         if (bResult == FALSE)
         {
             ERR("Pipe read failed (Error: %lu)\n", GetLastError());
@@ -1253,7 +1280,7 @@ StartServiceCtrlDispatcherA(const SERVICE_TABLE_ENTRYA *lpServiceStartTable)
     InitOnceExecuteOnce(&StatusBindingOnce, ScCreateStatusBinding, NULL, NULL);
 
     /* Call the dispatcher loop */
-    ScServiceDispatcher(hPipe, ControlPacket, dwBufSize, &Accepted);
+    ScServiceDispatcher(hPipe, &ControlPacket, dwBufSize, &Accepted);
     if (!Accepted)
     {
         dwError = ERROR_FAILED_SERVICE_CONTROLLER_CONNECT;
@@ -1362,7 +1389,7 @@ StartServiceCtrlDispatcherW(const SERVICE_TABLE_ENTRYW *lpServiceStartTable)
     InitOnceExecuteOnce(&StatusBindingOnce, ScCreateStatusBinding, NULL, NULL);
 
     /* Call the dispatcher loop */
-    ScServiceDispatcher(hPipe, ControlPacket, dwBufSize, &Accepted);
+    ScServiceDispatcher(hPipe, &ControlPacket, dwBufSize, &Accepted);
     if (!Accepted)
     {
         dwError = ERROR_FAILED_SERVICE_CONTROLLER_CONNECT;

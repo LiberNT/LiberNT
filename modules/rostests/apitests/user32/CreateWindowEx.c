@@ -7,6 +7,7 @@
  */
 
 #include "precomp.h"
+#include <uxtheme.h>
 
 static void Test_Params(void)
 {
@@ -269,10 +270,36 @@ IsWindows8OrGreater()
     return VerifyVersionInfoW(&osvi, VER_MAJORVERSION | VER_MINORVERSION | VER_SERVICEPACKMAJOR, dwlConditionMask) != FALSE;
 }
 
+/* Without composition the theme sets a window region, which sends a second WM_NCCALCSIZE */
+static BOOL HasThemeRegion(void)
+{
+    return IsThemeActive() && !IsCompositionActive();
+}
+
+static HWND CreateFrameChangeWindow(LPCWSTR ClassName, DWORD Style, BOOL *ThemeRegion)
+{
+    HWND hWnd;
+
+    /* Composition can start or stop meanwhile, so keep only a window created in a single state */
+    for (;;)
+    {
+        *ThemeRegion = HasThemeRegion();
+        hWnd = CreateWindowExW(WS_EX_CLIENTEDGE, ClassName, L"", Style, 10, 20,
+                               200, 210, NULL, NULL, 0, NULL);
+        if (HasThemeRegion() == *ThemeRegion)
+            return hWnd;
+
+        DestroyWindow(hWnd);
+        g_TestWindow = g_ChildWindow = NULL;
+        EMPTY_CACHE();
+    }
+}
+
 static void Test_Messages(void)
 {
     HWND hWnd;
     BOOL Below8NonServer = !IsWindows8OrGreater() && !IsWindowsServer();
+    BOOL ThemeRegion;
 
     RegisterSimpleClass(MSGTestProc, L"Test_Message_Window_XX");
 
@@ -307,11 +334,10 @@ static void Test_Messages(void)
     g_ExpectStyle = g_NcExpectStyle = 0;
     g_ExpectExStyle = g_NcExpectExStyle = WS_EX_CLIENTEDGE;
     g_FaultLine = __LINE__ + 1;
-    hWnd = CreateWindowExW(WS_EX_CLIENTEDGE, L"Test_Message_Window_XX", L"", 0, 10, 20,
-                           200, 210, NULL, NULL, 0, NULL);
+    hWnd = CreateFrameChangeWindow(L"Test_Message_Window_XX", 0, &ThemeRegion);
 
     ok(hWnd == g_TestWindow, "We are testing with %p instead of %p\n", g_TestWindow, hWnd);
-    COMPARE_CACHE(Below8NonServer ? create_chain_modify_below8_nonsrv : create_chain_modify);
+    COMPARE_CACHE((Below8NonServer || ThemeRegion) ? create_chain_modify_below8_nonsrv : create_chain_modify);
     DestroyWindow(hWnd);
     g_TestWindow = g_ChildWindow = NULL;
     EMPTY_CACHE();
@@ -319,11 +345,10 @@ static void Test_Messages(void)
     g_ExpectStyle = g_NcExpectStyle = WS_OVERLAPPEDWINDOW;
     g_ExpectExStyle = g_NcExpectExStyle = WS_EX_OVERLAPPEDWINDOW;
     g_FaultLine = __LINE__ + 1;
-    hWnd = CreateWindowExW(WS_EX_CLIENTEDGE, L"Test_Message_Window_XX", L"", WS_OVERLAPPEDWINDOW, 10, 20,
-                           200, 210, NULL, NULL, 0, NULL);
+    hWnd = CreateFrameChangeWindow(L"Test_Message_Window_XX", WS_OVERLAPPEDWINDOW, &ThemeRegion);
 
     ok(hWnd == g_TestWindow, "We are testing with %p instead of %p\n", g_TestWindow, hWnd);
-    COMPARE_CACHE(Below8NonServer ? create_chain_modify_below8_nonsrv : create_chain_modify);
+    COMPARE_CACHE((Below8NonServer || ThemeRegion) ? create_chain_modify_below8_nonsrv : create_chain_modify);
     DestroyWindow(hWnd);
     g_TestWindow = g_ChildWindow = NULL;
     EMPTY_CACHE();
@@ -579,6 +604,7 @@ static void Test_Messages_Child(void)
 {
     HWND hWnd;
     BOOL Below8NonServer = !IsWindows8OrGreater() && !IsWindowsServer();
+    BOOL ThemeRegion;
 
     RegisterSimpleClass(MSGTestProc2, L"Test_Message_Window_X2");
     RegisterSimpleClass(MSGChildProc2, L"Test_Message_Window_Child2");
@@ -620,11 +646,10 @@ static void Test_Messages_Child(void)
     g_ChildExpectStyle = g_ChildNcExpectStyle = WS_CHILD;
     g_ChildExpectExStyle = g_ChildNcExpectExStyle = 0;
     g_FaultLine = __LINE__ + 1;
-    hWnd = CreateWindowExW(WS_EX_CLIENTEDGE, L"Test_Message_Window_X2", L"", 0, 10, 20,
-                           200, 210, NULL, NULL, 0, NULL);
+    hWnd = CreateFrameChangeWindow(L"Test_Message_Window_X2", 0, &ThemeRegion);
 
     ok(hWnd == g_TestWindow, "We are testing with %p instead of %p\n", g_TestWindow, hWnd);
-    COMPARE_CACHE(Below8NonServer ? child_create_chain_modify_below8_nonsrv : child_create_chain_modify);
+    COMPARE_CACHE((Below8NonServer || ThemeRegion) ? child_create_chain_modify_below8_nonsrv : child_create_chain_modify);
     DestroyWindow(hWnd);
     g_TestWindow = g_ChildWindow = NULL;
     EMPTY_CACHE();
@@ -634,11 +659,10 @@ static void Test_Messages_Child(void)
     g_ChildExpectStyle = g_ChildNcExpectStyle = WS_CHILD;
     g_ChildExpectExStyle = g_ChildNcExpectExStyle = 0;
     g_FaultLine = __LINE__ + 1;
-    hWnd = CreateWindowExW(WS_EX_CLIENTEDGE, L"Test_Message_Window_X2", L"", WS_OVERLAPPEDWINDOW, 10, 20,
-                           200, 210, NULL, NULL, 0, NULL);
+    hWnd = CreateFrameChangeWindow(L"Test_Message_Window_X2", WS_OVERLAPPEDWINDOW, &ThemeRegion);
 
     ok(hWnd == g_TestWindow, "We are testing with %p instead of %p\n", g_TestWindow, hWnd);
-    COMPARE_CACHE(Below8NonServer ? child_create_chain_modify_below8_nonsrv : child_create_chain_modify);
+    COMPARE_CACHE((Below8NonServer || ThemeRegion) ? child_create_chain_modify_below8_nonsrv : child_create_chain_modify);
     DestroyWindow(hWnd);
     g_TestWindow = g_ChildWindow = NULL;
     EMPTY_CACHE();
@@ -1089,6 +1113,7 @@ static void Test_Messages_MDI_Child(void)
 
     BOOL Below8 = !IsWindows8OrGreater();
     BOOL Below8NonServer = !IsWindows8OrGreater() && !IsWindowsServer();
+    BOOL ThemeRegion;
 
     RegisterSimpleClass(MSGTestProcMDI2, L"Test_Message_MDI_Window_X2");
     RegisterSimpleClass(MSGChildProcMDI2, L"Test_Message_MDI_Window_Child2");
@@ -1098,11 +1123,10 @@ static void Test_Messages_MDI_Child(void)
     g_ChildExpectStyle = g_ChildNcExpectStyle = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_MAXIMIZE | WS_OVERLAPPEDWINDOW;
     g_ChildExpectExStyle = g_ChildNcExpectExStyle = WS_EX_WINDOWEDGE | WS_EX_MDICHILD;
     g_FaultLine = __LINE__ + 1;
-    hWnd = CreateWindowExW(WS_EX_CLIENTEDGE, L"Test_Message_MDI_Window_X2", L"", 0, 10, 20,
-                           200, 210, NULL, NULL, 0, NULL);
+    hWnd = CreateFrameChangeWindow(L"Test_Message_MDI_Window_X2", 0, &ThemeRegion);
 
     ok(hWnd == g_TestWindow, "We are testing with %p instead of %p\n", g_TestWindow, hWnd);
-    COMPARE_CACHE(Below8NonServer ? (child_create_chain_MDI_below8_nonsrv) : (Below8 ? child_create_chain_MDI_below8 : child_create_chain_MDI));
+    COMPARE_CACHE((Below8NonServer || ThemeRegion) ? (child_create_chain_MDI_below8_nonsrv) : (Below8 ? child_create_chain_MDI_below8 : child_create_chain_MDI));
     DestroyWindow(hWnd);
     g_TestWindow = g_ChildWindow = NULL;
     EMPTY_CACHE();
@@ -1112,11 +1136,10 @@ static void Test_Messages_MDI_Child(void)
     g_ChildExpectStyle = g_ChildNcExpectStyle = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_MAXIMIZE | WS_OVERLAPPEDWINDOW;
     g_ChildExpectExStyle = g_ChildNcExpectExStyle = WS_EX_WINDOWEDGE | WS_EX_MDICHILD;
     g_FaultLine = __LINE__ + 1;
-    hWnd = CreateWindowExW(WS_EX_CLIENTEDGE, L"Test_Message_MDI_Window_X2", L"", WS_OVERLAPPEDWINDOW, 10, 20,
-                           200, 210, NULL, NULL, 0, NULL);
+    hWnd = CreateFrameChangeWindow(L"Test_Message_MDI_Window_X2", WS_OVERLAPPEDWINDOW, &ThemeRegion);
 
     ok(hWnd == g_TestWindow, "We are testing with %p instead of %p\n", g_TestWindow, hWnd);
-    COMPARE_CACHE(Below8NonServer ? (child_create_chain_MDI_below8_nonsrv) : (Below8 ? child_create_chain_MDI_below8 : child_create_chain_MDI));
+    COMPARE_CACHE((Below8NonServer || ThemeRegion) ? (child_create_chain_MDI_below8_nonsrv) : (Below8 ? child_create_chain_MDI_below8 : child_create_chain_MDI));
     DestroyWindow(hWnd);
     g_TestWindow = g_ChildWindow = NULL;
     EMPTY_CACHE();

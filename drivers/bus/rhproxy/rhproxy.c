@@ -90,6 +90,7 @@ typedef struct _RHP_FILE_CONTEXT
 {
     RHP_FILE_KIND Kind;
     PRHP_I2C_BUS Bus;
+    EX_PUSH_LOCK SettingsLock;
     BOOLEAN SettingsValid;
     RHPROXY_I2C_CONNECTION_SETTINGS Settings;
     LARGE_INTEGER AllocatedConnectionId;
@@ -1021,6 +1022,7 @@ RhpCreate(
             UNICODE_STRING GpioName = RTL_CONSTANT_STRING(RHPROXY_GPIO_REFERENCE_STRING);
 
             RtlZeroMemory(Context, sizeof(*Context));
+            ExInitializePushLock(&Context->SettingsLock);
             if (RtlEqualUnicodeString(&Component, &GpioName, TRUE))
                 Status = RhpCreateGpio(Extension, IrpStack, &Remainder, Context);
             else if (Remainder.Length == 0 && (Context->Bus = RhpFindI2cBus(Extension, &Component)) != NULL)
@@ -1125,13 +1127,14 @@ RhpI2cSetConnectionSettings(
     NTSTATUS Status;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(KeAreApcsDisabled());
+    if (Context->SettingsValid)
+        return STATUS_INVALID_DEVICE_STATE;
     if (IrpStack->Parameters.DeviceIoControl.InputBufferLength < sizeof(Settings))
         return STATUS_BUFFER_TOO_SMALL;
     RtlCopyMemory(&Settings, Irp->AssociatedIrp.SystemBuffer, sizeof(Settings));
     if (!RhpI2cSettingsValid(&Settings))
         return STATUS_INVALID_PARAMETER;
-    if (Context->SettingsValid)
-        return STATUS_INVALID_DEVICE_STATE;
 
     Slot = Settings.SlaveAddress + (Settings.AddressingMode == RHPROXY_I2C_ADDRESSING_MODE_10_BIT ? 0x80 : 0);
     ASSERT(Slot < RHP_I2C_ADDRESS_SLOTS);
@@ -1176,7 +1179,7 @@ RhpI2cSetConnectionSettings(
     Context->AllocatedConnectionId = Allocated.ConnectionId;
     Context->Target = Target;
     Context->TargetDevice = TargetDevice;
-    Context->SettingsValid = TRUE;
+    WriteBooleanRelease(&Context->SettingsValid, TRUE);
     return STATUS_SUCCESS;
 }
 
@@ -1190,7 +1193,7 @@ RhpForwardToConnection(
     PIO_STACK_LOCATION Next;
     NTSTATUS Status;
 
-    if (!Context->SettingsValid)
+    if (!ReadBooleanAcquire(&Context->SettingsValid))
         Status = STATUS_INVALID_DEVICE_STATE;
     else if (Irp->CurrentLocation <= Context->TargetDevice->StackSize)
         Status = NT_SUCCESS(IoAdjustStackSizeForRedirection(Extension->Self, Context->TargetDevice, NULL)) ? STATUS_RETRY : STATUS_UNSUCCESSFUL;
@@ -1332,11 +1335,15 @@ RhpDispatchIo(
             return RhpForwardToConnection(Extension, Context, Irp);
         if (Code == IOCTL_RHPROXY_I2C_SET_CONNECTION_SETTINGS)
         {
+            KeEnterCriticalRegion();
+            ExAcquirePushLockExclusive(&Context->SettingsLock);
             Status = RhpI2cSetConnectionSettings(Extension, Context, Irp, IrpStack);
+            ExReleasePushLockExclusive(&Context->SettingsLock);
+            KeLeaveCriticalRegion();
         }
         else if (Code == IOCTL_RHPROXY_I2C_GET_CONNECTION_SETTINGS)
         {
-            if (!Context->SettingsValid)
+            if (!ReadBooleanAcquire(&Context->SettingsValid))
                 Status = STATUS_INVALID_DEVICE_STATE;
             else if (IrpStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(Context->Settings))
                 Status = STATUS_BUFFER_TOO_SMALL;

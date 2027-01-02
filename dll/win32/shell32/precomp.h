@@ -66,7 +66,7 @@
 #include "CEnumIDListBase.h"
 #include "shfldr.h"
 #include "CShellItem.h"
-#include "CShellLink.h"
+#include "linkobject.h"
 #include "CFolderItemVerbs.h"
 #include "CFolderItems.h"
 #include "CFolder.h"
@@ -97,11 +97,11 @@
 #include "dialogs/filedefext.h"
 #include "dialogs/drvdefext.h"
 #include "CQueryAssociations.h"
-#include "shellmenu/CMenuBand.h"
-#include "shellmenu/CMenuDeskBar.h"
-#include "shellmenu/CMenuSite.h"
-#include "shellmenu/CMergedFolder.h"
-#include "shellmenu/shellmenu.h"
+#include "shellmenu/menuband.h"
+#include "shellmenu/menupopup.h"
+#include "shellmenu/menusite.h"
+#include "shellmenu/mergedfolder.h"
+#include "shellmenu/menus.h"
 #include "CUserNotification.h"
 #include <oleacc.h>
 #include <shdeprecated.h>
@@ -130,7 +130,6 @@ HRESULT SHELL_GetExplorerCommandTitle(HKEY hkVerb, IDataObject *pDataObj, PCIDLI
 
 extern const GUID CLSID_AdminFolderShortcut;
 extern const GUID CLSID_FontsFolderShortcut;
-extern const GUID CLSID_StartMenu;
 extern const GUID CLSID_MenuBandSite;
 extern const GUID CLSID_OpenWith;
 extern const GUID CLSID_UnixFolder;
@@ -147,6 +146,7 @@ extern const GUID SHELL32_AdvtShortcutComponent;
 #define SHV_FILL_LIST       (WM_USER + 0x1113)
 #define SHV_ARRANGE_COMPUTER (WM_USER + 0x1114)
 #define SHV_FILL_BACKGROUND_MENU (WM_USER + 0x1115)
+#define SHV_ICONS_LOADED    (WM_USER + 0x1116)
 
 extern inline
 BOOL
@@ -378,6 +378,8 @@ struct FILEOP_PROGRESS
 };
 int SHELL32_FileOperation(LPSHFILEOPSTRUCTW lpFileOp, FILEOPCALLBACK Callback, void *CallerData, FILEOP_PROGRESS *Progress = NULL);
 HRESULT SHELL32_CountFileOperation(PCWSTR Path, ULONGLONG *Bytes, ULONGLONG *Items, IOperationsProgressDialog *Dialog = NULL);
+int SHELL_ConfirmOverwriteFile(HWND hWnd, LPCWSTR pszPath, BOOL bYesToAll);
+HRESULT SHELL_SaveDataObjectFile(IDataObject *pDataObject, LPCWSTR pszPath, FILEOP_PROGRESS *pProgress);
 EXTERN_C HRESULT SHELL_SingleFileOperation(HWND hWnd, UINT Op, PCWSTR Src, PCWSTR Dest, UINT Flags, PWSTR *ppNewName);
 
 #include "CFileOperation.h"

@@ -17,6 +17,20 @@ target_compile_definitions(iocreatefile_drv PRIVATE KMT_STANDALONE_DRIVER)
 add_rostests_file(TARGET iocreatefile_drv)
 
 #
+# IoCancelOpen
+#
+list(APPEND IOCANCELOPEN_DRV_SOURCE
+    ../kmtest_drv/kmtest_standalone.c
+    IoCancelOpen_drv.c)
+
+add_library(iocancelopen_drv MODULE ${IOCANCELOPEN_DRV_SOURCE})
+set_module_type(iocancelopen_drv kernelmodedriver)
+target_link_libraries(iocancelopen_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(iocancelopen_drv ntoskrnl hal)
+target_compile_definitions(iocancelopen_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET iocancelopen_drv)
+
+#
 # IoSecureOpen
 #
 list(APPEND IOSECUREOPEN_DRV_SOURCE
@@ -50,12 +64,12 @@ add_rostests_file(TARGET iodeviceobject_drv)
 #
 list(APPEND IOI8042STARTINFORMATION_DRV_SOURCE
     ../kmtest_drv/kmtest_standalone.c
-    ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt/hook_core.c
+    ${LIBERNT_SOURCE_DIR}/drivers/input/i8042prt/hook_core.c
     IoI8042StartInformation_drv.c)
 
 add_library(ioi8042startinformation_drv MODULE ${IOI8042STARTINFORMATION_DRV_SOURCE})
 set_module_type(ioi8042startinformation_drv kernelmodedriver)
-target_include_directories(ioi8042startinformation_drv PRIVATE ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt)
+target_include_directories(ioi8042startinformation_drv PRIVATE ${LIBERNT_SOURCE_DIR}/drivers/input/i8042prt)
 target_link_libraries(ioi8042startinformation_drv kmtest_printf ${PSEH_LIB})
 add_importlibs(ioi8042startinformation_drv ntoskrnl hal)
 target_compile_definitions(ioi8042startinformation_drv PRIVATE KMT_STANDALONE_DRIVER)
@@ -144,6 +158,14 @@ add_importlibs(iofilterrequirements_drv ntoskrnl hal)
 add_rostests_file(TARGET iofilterrequirements_drv)
 
 #
+# IoPowerData
+#
+add_library(iopowerdata_drv MODULE IoPowerData_drv.c)
+set_module_type(iopowerdata_drv kernelmodedriver)
+add_importlibs(iopowerdata_drv ntoskrnl hal)
+add_rostests_file(TARGET iopowerdata_drv)
+
+#
 # IoRemoveChild
 #
 add_library(ioremovechild_drv MODULE IoRemoveChild_drv.c)
@@ -204,3 +226,8 @@ add_importlibs(ioreadwrite_drv ntoskrnl hal)
 target_compile_definitions(ioreadwrite_drv PRIVATE KMT_STANDALONE_DRIVER)
 #add_pch(ioreadwrite_drv ../include/kmt_test.h)
 add_rostests_file(TARGET ioreadwrite_drv)
+
+add_library(iopcistartlists_drv MODULE IoPciStartLists_drv.c)
+set_module_type(iopcistartlists_drv kernelmodedriver)
+add_importlibs(iopcistartlists_drv ntoskrnl hal)
+add_rostests_file(TARGET iopcistartlists_drv)

@@ -6,311 +6,169 @@
  * PROGRAMMER:      Ariadne (ariadne@xs4all.nl)
  * UPDATE HISTORY:
  *                  Created 01/11/98
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
-
-/* INCLUDES *******************************************************************/
 
 #include <ntdll.h>
 
 #define NDEBUG
 #include <debug.h>
 
-/* RtlGetDeviceFamilyInfoEnum is implemented independently of the SDK target. */
-#ifndef UNIFIEDBUILDREVISION_KEY
-#define UNIFIEDBUILDREVISION_KEY L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion"
-#define UNIFIEDBUILDREVISION_VALUE L"UBR"
-#define UNIFIEDBUILDREVISION_MIN 0x00000000
-#define DEVICEFAMILYDEVICEFORM_KEY L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion\\OEM"
-#define DEVICEFAMILYDEVICEFORM_VALUE L"DeviceForm"
-#define DEVICEFAMILYINFOENUM_DESKTOP 0x00000003
-#define DEVICEFAMILYINFOENUM_SERVER 0x00000009
-#define DEVICEFAMILYDEVICEFORM_UNKNOWN 0x00000000
-#define DEVICEFAMILYDEVICEFORM_MAX 0x0000002F
-#endif
+#define CHECKED_BUILD_NUMBER 0xC0000000
+#define FREE_BUILD_NUMBER 0xF0000000
+#define ELEVATION_FLAGS_SHIFT 1
+#define ELEVATION_FLAGS_MASK 7
+#define ELEVATION_FLAGS_ALWAYS 8
 
-/* FUNCTIONS ******************************************************************/
-
-static signed char g_ReportProductType = 0;
-
-/* HACK: ReactOS specific changes, see bug-reports CORE-6611 and CORE-4620 (aka. #5003) */
-static VOID NTAPI
-SetRosSpecificInfo(IN OUT PRTL_OSVERSIONINFOEXW VersionInformation)
+typedef struct _RTLP_OSVERSIONINFOEX2
 {
-    CHAR Buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG)];
-    PKEY_VALUE_PARTIAL_INFORMATION kvpInfo = (PVOID)Buffer;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    HANDLE hKey;
-    ULONG Length;
-    NTSTATUS Status;
-    UNICODE_STRING KeyName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\ReactOS\\Settings\\Version");
-    UNICODE_STRING ValName = RTL_CONSTANT_STRING(L"ReportAsWorkstation");
+    RTL_OSVERSIONINFOEXW Ex;
+    ULONG SuiteMask;
+    ULONG Reserved;
+} RTLP_OSVERSIONINFOEX2, *PRTLP_OSVERSIONINFOEX2;
 
-    InitializeObjectAttributes(&ObjectAttributes,
-                               &KeyName,
-                               OBJ_OPENIF | OBJ_CASE_INSENSITIVE,
-                               NULL,
-                               NULL);
+C_ASSERT(sizeof(RTL_OSVERSIONINFOEXW) == 284);
+C_ASSERT(sizeof(RTLP_OSVERSIONINFOEX2) == 292);
 
-    /* Don't change anything if the key doesn't exist */
-    Status = (g_ReportProductType == 0) ? NtOpenKey(&hKey, KEY_READ, &ObjectAttributes) : STATUS_CANCELLED;
-    if (NT_SUCCESS(Status))
-    {
-        /* Get the value from the registry and make sure it's a 32-bit value */
-        Status = NtQueryValueKey(hKey,
-                                 &ValName,
-                                 KeyValuePartialInformation,
-                                 kvpInfo,
-                                 sizeof(Buffer),
-                                 &Length);
-        if (NT_SUCCESS(Status) &&
-            (kvpInfo->Type == REG_DWORD) &&
-            (kvpInfo->DataLength == sizeof(ULONG)))
-        {
-            BOOLEAN IsWorkstation = SharedUserData->NtProductType == NtProductWinNt;
-            BOOLEAN ReportAsWorkstation = (*(PULONG)kvpInfo->Data) != 0;
-            if (IsWorkstation != ReportAsWorkstation)
-            {
-                g_ReportProductType = ReportAsWorkstation ? VER_NT_WORKSTATION : VER_NT_SERVER;
-            }
-        }
+static
+USHORT
+RtlpReportedSuiteMask(VOID)
+{
+    USHORT SuiteMask = (USHORT)SharedUserData->SuiteMask;
 
-        /* Close the handle */
-        NtClose(hKey);
-    }
-
-    if (g_ReportProductType > 0)
-    {
-        VersionInformation->wProductType = g_ReportProductType;
-        DPRINT("We modified the reported OS product type from %d to %d\n",
-                SharedUserData->NtProductType, VersionInformation->wProductType);
-    }
-    else
-    {
-        g_ReportProductType = -1; /* No override, caller gets the real value */
-    }
+    /* A terminal server that serves one user only reports the single-user suite */
+    if (SuiteMask & VER_SUITE_SINGLEUSERTS)
+        SuiteMask &= ~VER_SUITE_TERMINAL;
+    return SuiteMask;
 }
 
-/**********************************************************************
- * NAME                         EXPORTED
- *  RtlGetNtProductType
- *
- * DESCRIPTION
- *  Retrieves the OS product type.
- *
- * ARGUMENTS
- *  ProductType Pointer to the product type variable.
- *
- * RETURN VALUE
- *  TRUE if successful, otherwise FALSE
- *
- * NOTE
- *  ProductType can be one of the following values:
- *    1 Workstation (WinNT)
- *    2 Server (LanmanNT)
- *    3 Advanced Server (ServerNT)
- *
- * REVISIONS
- *  2000-08-10 ekohl
- *
- * @implemented
- */
-BOOLEAN NTAPI
-RtlGetNtProductType(_Out_ PNT_PRODUCT_TYPE ProductType)
+NTSTATUS
+NTAPI
+RtlGetVersion(
+    _Out_ PRTL_OSVERSIONINFOW Info)
 {
-    *ProductType = SharedUserData->NtProductType;
-
-    if (g_ReportProductType == 0)
-    {
-        /* Initialize cached value */
-        RTL_OSVERSIONINFOEXW ovi;
-        ovi.dwOSVersionInfoSize = sizeof(ovi);
-        ovi.wProductType = *ProductType;
-        SetRosSpecificInfo(&ovi);
-    }
-
-    if (g_ReportProductType > 0)
-    {
-        *ProductType = g_ReportProductType;
-        DPRINT("Overriding RtlGetNtProductType to return %d\n", *ProductType);
-    }
-    return TRUE;
-}
-
-/**********************************************************************
- * NAME                         EXPORTED
- *  RtlGetNtVersionNumbers
- *
- * DESCRIPTION
- *  Get the version numbers of the run time library.
- *
- * ARGUMENTS
- *  pMajorVersion [OUT] Destination for the Major version
- *  pMinorVersion [OUT] Destination for the Minor version
- *  pBuildNumber  [OUT] Destination for the Build version
- *
- * RETURN VALUE
- *  Nothing.
- *
- * NOTES
- *  - Introduced in Windows XP (NT 5.1)
- *  - Since this call didn't exist before XP, we report at least the version
- *    5.1. This fixes the loading of msvcrt.dll as released with XP Home,
- *    which fails in DLLMain() if the major version isn't 5.
- *
- * @implemented
- */
-VOID NTAPI
-RtlGetNtVersionNumbers(OUT PULONG pMajorVersion,
-                       OUT PULONG pMinorVersion,
-                       OUT PULONG pBuildNumber)
-{
-    PPEB pPeb = NtCurrentPeb();
-
-    if (pMajorVersion)
-    {
-        *pMajorVersion = pPeb->OSMajorVersion < 5 ? 5 : pPeb->OSMajorVersion;
-    }
-
-    if (pMinorVersion)
-    {
-        if ( (pPeb->OSMajorVersion  < 5) ||
-            ((pPeb->OSMajorVersion == 5) && (pPeb->OSMinorVersion < 1)) )
-            *pMinorVersion = 1;
-        else
-            *pMinorVersion = pPeb->OSMinorVersion;
-    }
-
-    if (pBuildNumber)
-    {
-        /* Windows really does this! */
-        *pBuildNumber = (0xF0000000 | pPeb->OSBuildNumber);
-    }
-}
-
-/*
- * @implemented
- * @note User-mode version of RtlGetVersion in ntoskrnl/rtl/misc.c
- */
-NTSTATUS NTAPI
-RtlGetVersion(IN OUT PRTL_OSVERSIONINFOW lpVersionInformation)
-{
-    SIZE_T Length;
     PPEB Peb = NtCurrentPeb();
+    PRTL_OSVERSIONINFOEXW Ex = (PRTL_OSVERSIONINFOEXW)Info;
+    ULONG Length = 0;
 
-    lpVersionInformation->dwMajorVersion = Peb->OSMajorVersion;
-    lpVersionInformation->dwMinorVersion = Peb->OSMinorVersion;
-    lpVersionInformation->dwBuildNumber = Peb->OSBuildNumber;
-    lpVersionInformation->dwPlatformId = Peb->OSPlatformId;
+    Info->dwMajorVersion = Peb->OSMajorVersion;
+    Info->dwMinorVersion = Peb->OSMinorVersion;
+    Info->dwBuildNumber = Peb->OSBuildNumber;
+    Info->dwPlatformId = Peb->OSPlatformId;
 
-    /* If we have a CSD version string, initialized by Application Compatibility... */
-    if (Peb->CSDVersion.Length && Peb->CSDVersion.Buffer && Peb->CSDVersion.Buffer[0] != UNICODE_NULL)
+    if (Peb->CSDVersion.Buffer)
     {
-        /* ... copy it... */
-        Length = min(wcslen(Peb->CSDVersion.Buffer), ARRAYSIZE(lpVersionInformation->szCSDVersion) - 1);
-        wcsncpy(lpVersionInformation->szCSDVersion, Peb->CSDVersion.Buffer, Length);
+        Length = min(Peb->CSDVersion.Length / sizeof(WCHAR), RTL_NUMBER_OF(Info->szCSDVersion) - 1);
+        RtlCopyMemory(Info->szCSDVersion, Peb->CSDVersion.Buffer, Length * sizeof(WCHAR));
     }
-    else
+    Info->szCSDVersion[Length] = UNICODE_NULL;
+
+    if (Info->dwOSVersionInfoSize != sizeof(RTL_OSVERSIONINFOEXW) &&
+        Info->dwOSVersionInfoSize != sizeof(RTLP_OSVERSIONINFOEX2))
     {
-        /* ... otherwise we just null-terminate it */
-        Length = 0;
-    }
-
-    /* Always null-terminate the user CSD version string */
-    lpVersionInformation->szCSDVersion[Length] = UNICODE_NULL;
-
-    if (lpVersionInformation->dwOSVersionInfoSize == sizeof(RTL_OSVERSIONINFOEXW))
-    {
-        PRTL_OSVERSIONINFOEXW InfoEx = (PRTL_OSVERSIONINFOEXW)lpVersionInformation;
-        InfoEx->wServicePackMajor = (Peb->OSCSDVersion >> 8) & 0xFF;
-        InfoEx->wServicePackMinor = Peb->OSCSDVersion & 0xFF;
-        InfoEx->wSuiteMask = SharedUserData->SuiteMask & 0xFFFF;
-        if (InfoEx->wSuiteMask & VER_SUITE_SINGLEUSERTS)
-            InfoEx->wSuiteMask &= ~VER_SUITE_TERMINAL;
-        InfoEx->wProductType = SharedUserData->NtProductType;
-
-        /* HACK: ReactOS specific changes, see bug-reports CORE-6611 and CORE-4620 (aka. #5003) */
-        SetRosSpecificInfo(InfoEx);
+        return STATUS_SUCCESS;
     }
 
+    Ex->wServicePackMajor = HIBYTE(Peb->OSCSDVersion);
+    Ex->wServicePackMinor = LOBYTE(Peb->OSCSDVersion);
+    Ex->wSuiteMask = RtlpReportedSuiteMask();
+    Ex->wProductType = (UCHAR)SharedUserData->NtProductType;
+    if (Info->dwOSVersionInfoSize == sizeof(RTLP_OSVERSIONINFOEX2))
+        ((PRTLP_OSVERSIONINFOEX2)Info)->SuiteMask = RtlpReportedSuiteMask();
     return STATUS_SUCCESS;
 }
 
-static ULONG
+VOID
+NTAPI
+RtlGetNtVersionNumbers(
+    _Out_opt_ PULONG MajorVersion,
+    _Out_opt_ PULONG MinorVersion,
+    _Out_opt_ PULONG BuildNumber)
+{
+    PPEB Peb = NtCurrentPeb();
+
+    if (MajorVersion)
+        *MajorVersion = Peb->OSMajorVersion;
+    if (MinorVersion)
+        *MinorVersion = Peb->OSMinorVersion;
+    if (BuildNumber)
+        *BuildNumber = Peb->OSBuildNumber | (DBG ? CHECKED_BUILD_NUMBER : FREE_BUILD_NUMBER);
+}
+
+BOOLEAN
+NTAPI
+RtlGetNtProductType(
+    _Out_ PNT_PRODUCT_TYPE ProductType)
+{
+    *ProductType = SharedUserData->NtProductType;
+    return SharedUserData->ProductTypeIsValid;
+}
+
+static
+ULONG
 RtlpQueryDeviceFamilyValue(
     _In_ PCWSTR KeyPath,
     _In_ PCWSTR ValueName,
     _In_ ULONG DefaultValue)
 {
-    union
+    struct
     {
-        KEY_VALUE_PARTIAL_INFORMATION Info;
-        ULONG_PTR Alignment;
-        UCHAR Bytes[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG)];
+        KEY_VALUE_PARTIAL_INFORMATION Information;
+        ULONG Tail;
     } Buffer;
-    PKEY_VALUE_PARTIAL_INFORMATION kvpInfo = (PVOID)Buffer.Bytes;
+    UNICODE_STRING Name;
     OBJECT_ATTRIBUTES ObjectAttributes;
-    UNICODE_STRING KeyName;
-    UNICODE_STRING ValName;
-    HANDLE hKey;
-    ULONG Length;
-    ULONG Value = DefaultValue;
+    ULONG Length, Value = DefaultValue;
     NTSTATUS Status;
+    HANDLE Key;
 
-    RtlInitUnicodeString(&KeyName, KeyPath);
-    RtlInitUnicodeString(&ValName, ValueName);
-
-    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE, NULL, NULL);
-
-    Status = NtOpenKey(&hKey, KEY_READ, &ObjectAttributes);
+    RtlInitUnicodeString(&Name, KeyPath);
+    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenKey(&Key, KEY_QUERY_VALUE, &ObjectAttributes);
     if (!NT_SUCCESS(Status))
-        return Value;
+        return DefaultValue;
 
-    Status = NtQueryValueKey(hKey, &ValName, KeyValuePartialInformation, kvpInfo, sizeof(Buffer), &Length);
-    if (NT_SUCCESS(Status) &&
-        (kvpInfo->Type == REG_DWORD) &&
-        (kvpInfo->DataLength == sizeof(ULONG)))
+    RtlInitUnicodeString(&Name, ValueName);
+    Status = NtQueryValueKey(Key, &Name, KeyValuePartialInformation, &Buffer, sizeof(Buffer), &Length);
+    if (NT_SUCCESS(Status) && Buffer.Information.Type == REG_DWORD &&
+        Buffer.Information.DataLength == sizeof(Value))
     {
-        Value = *(PULONG)kvpInfo->Data;
+        RtlCopyMemory(&Value, Buffer.Information.Data, sizeof(Value));
     }
-
-    NtClose(hKey);
+    NtClose(Key);
     return Value;
 }
 
 VOID
 NTAPI
 RtlGetDeviceFamilyInfoEnum(
-    _Out_opt_ PULONGLONG pullUAPInfo,
-    _Out_opt_ PULONG pulDeviceFamily,
-    _Out_opt_ PULONG pulDeviceForm)
+    _Out_opt_ PULONGLONG UapInfo,
+    _Out_opt_ PULONG DeviceFamily,
+    _Out_opt_ PULONG DeviceForm)
 {
     PPEB Peb = NtCurrentPeb();
+    ULARGE_INTEGER Version;
+    ULONG Value;
 
-    if (pullUAPInfo != NULL)
+    if (UapInfo)
     {
-        ULONG Ubr = RtlpQueryDeviceFamilyValue(UNIFIEDBUILDREVISION_KEY, UNIFIEDBUILDREVISION_VALUE, UNIFIEDBUILDREVISION_MIN);
-
-        *pullUAPInfo = ((ULONGLONG)(Peb->OSMajorVersion & 0xFFFF) << 48) |
-                       ((ULONGLONG)(Peb->OSMinorVersion & 0xFFFF) << 32) |
-                       ((ULONGLONG)(Peb->OSBuildNumber & 0xFFFF) << 16) |
-                       ((ULONGLONG)(Ubr & 0xFFFF));
+        Value = RtlpQueryDeviceFamilyValue(UNIFIEDBUILDREVISION_KEY, UNIFIEDBUILDREVISION_VALUE, UNIFIEDBUILDREVISION_MIN);
+        Version.HighPart = MAKELONG(Peb->OSMinorVersion, Peb->OSMajorVersion);
+        Version.LowPart = MAKELONG(Value, Peb->OSBuildNumber);
+        *UapInfo = Version.QuadPart;
     }
 
-    if (pulDeviceFamily != NULL)
+    if (DeviceFamily)
     {
-        *pulDeviceFamily = (SharedUserData->NtProductType == NtProductWinNt) ?
-                           DEVICEFAMILYINFOENUM_DESKTOP :
-                           DEVICEFAMILYINFOENUM_SERVER;
+        *DeviceFamily = SharedUserData->NtProductType == NtProductWinNt ? DEVICEFAMILYINFOENUM_DESKTOP :
+                                                                         DEVICEFAMILYINFOENUM_SERVER;
     }
 
-    if (pulDeviceForm != NULL)
+    if (DeviceForm)
     {
-        ULONG DeviceForm = RtlpQueryDeviceFamilyValue(DEVICEFAMILYDEVICEFORM_KEY, DEVICEFAMILYDEVICEFORM_VALUE, DEVICEFAMILYDEVICEFORM_UNKNOWN);
-
-        if (DeviceForm > DEVICEFAMILYDEVICEFORM_MAX)
-            DeviceForm = DEVICEFAMILYDEVICEFORM_UNKNOWN;
-
-        *pulDeviceForm = DeviceForm;
+        Value = RtlpQueryDeviceFamilyValue(DEVICEFAMILYDEVICEFORM_KEY, DEVICEFAMILYDEVICEFORM_VALUE,
+                                           DEVICEFAMILYDEVICEFORM_UNKNOWN);
+        *DeviceForm = Value <= DEVICEFAMILYDEVICEFORM_MAX ? Value : DEVICEFAMILYDEVICEFORM_UNKNOWN;
     }
 }
 
@@ -325,29 +183,23 @@ RtlConvertDeviceFamilyInfoToString(
 {
     static const WCHAR Family[] = L"Windows.Desktop";
     static const WCHAR Form[] = L"Unknown";
+    BOOLEAN Fits = *DeviceFamilySize >= sizeof(Family) && *DeviceFormSize >= sizeof(Form);
 
-    if (*DeviceFamilySize < sizeof(Family) || *DeviceFormSize < sizeof(Form))
-    {
-        *DeviceFamilySize = sizeof(Family);
-        *DeviceFormSize = sizeof(Form);
+    *DeviceFamilySize = sizeof(Family);
+    *DeviceFormSize = sizeof(Form);
+    if (!Fits)
         return STATUS_BUFFER_TOO_SMALL;
-    }
 
     RtlCopyMemory(DeviceFamily, Family, sizeof(Family));
     RtlCopyMemory(DeviceForm, Form, sizeof(Form));
     return STATUS_SUCCESS;
 }
 
-/* EOF */
-
 NTSTATUS
 NTAPI
 RtlQueryElevationFlags(
     _Out_ PULONG Flags)
 {
-    if (Flags == NULL)
-        return STATUS_INVALID_PARAMETER;
-
-    *Flags = ((SharedUserData->SharedDataFlags >> 1) & 7) | 8;
+    *Flags = ((SharedUserData->SharedDataFlags >> ELEVATION_FLAGS_SHIFT) & ELEVATION_FLAGS_MASK) | ELEVATION_FLAGS_ALWAYS;
     return STATUS_SUCCESS;
 }

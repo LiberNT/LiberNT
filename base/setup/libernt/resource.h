@@ -78,6 +78,10 @@
 #define IDD_LANGUAGEPAGE     2250
 #define IDC_LANGUAGELIST     2251
 #define IDC_LAYOUTLIST       2252
+#define IDC_SECONDLAYOUTLABEL 2253
+#define IDC_SECONDLAYOUTLIST 2254
+#define IDC_IMEHINT          2255
+#define IDC_SECONDHINT       2256
 
 #define IDD_APPSPAGE         2260
 #define IDC_APPLIST          2261
@@ -354,6 +358,7 @@
 #define IDS_PKGQ_INSTALLED          5635
 #define IDS_PKGQ_FAILED             5636
 #define IDS_PKGQ_CANCELLED          5637
+#define IDS_OOBE_RESTART_REQUIRED   5638
 #define IDS_PKGQ_SUMMARY            5639
 #define IDS_PKGQ_ACTIVE             5640
 #define IDS_LICENSE_CAPTION         5641
@@ -362,6 +367,9 @@
 #define IDS_LICENSE_ACCEPT          5644
 #define IDS_LICENSE_DECLINE         5645
 #define IDS_OOBE_APP_SUBSTITUTED    5646
+#define IDS_TERMS_INTRO             5647
+#define IDS_TERMS_CONFIRM           5648
+#define IDS_OOBE_SECOND_NONE        5649
 
 #define IDS_TYPETITLE               5700
 #define IDS_TYPESUBTITLE            5701
@@ -433,6 +441,7 @@
 #define IDS_UPDATE_COMPLETE_RETRYLOGON 5881
 #define IDS_UPDATE_COMPLETE_NOSPACE    5882
 #define IDS_UPDATE_COMPLETE_DAMAGED    5883
+#define IDS_UPDATE_UNKNOWNBUILD        5884
 
 #define IDS_HOST_STARTTITLE          5900
 #define IDS_HOST_STARTSUBTITLE       5901

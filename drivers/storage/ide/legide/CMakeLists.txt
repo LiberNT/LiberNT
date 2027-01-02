@@ -13,5 +13,5 @@ else()
 endif()
 
 add_importlibs(legide pciidex ntoskrnl hal)
-add_cd_file(TARGET legide DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET legide DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_registry_inf(legide_reg.inf)

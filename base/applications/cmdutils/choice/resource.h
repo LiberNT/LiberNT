@@ -19,3 +19,4 @@
 #define IDS_TIMEOUT_RANGE   109
 #define IDS_TIMEOUT_INVALID 110
 #define IDS_NO_INPUT        111
+#define IDS_TIMEOUT_EMPTY   112

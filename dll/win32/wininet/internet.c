@@ -2547,7 +2547,11 @@ static INTERNET_SCHEME GetInternetSchemeW(LPCWSTR lpszScheme, DWORD nMaxCmp)
         return INTERNET_SCHEME_UNKNOWN;
 
     for (i = 0; i < ARRAY_SIZE(url_schemes); i++)
+#ifdef __LIBERNT__
+        if (wcslen(url_schemes[i]) == nMaxCmp && !wcsnicmp(lpszScheme, url_schemes[i], nMaxCmp))
+#else
         if (!wcsnicmp(lpszScheme, url_schemes[i], nMaxCmp))
+#endif
             return INTERNET_SCHEME_FIRST + i;
 
     return INTERNET_SCHEME_UNKNOWN;
@@ -2857,6 +2861,55 @@ BOOL WINAPI InternetCrackUrlW(const WCHAR *lpszUrl, DWORD dwUrlLength, DWORD dwF
         if (lpUC->dwUrlPathLength && lpUC->lpszUrlPath &&
                 lpUC->nScheme == INTERNET_SCHEME_FILE)
         {
+#ifdef __LIBERNT__
+            DWORD size = dwUrlLength + 4;
+            WCHAR *tmppath = NULL;
+            BOOL ret;
+
+            if (dwUrlLength < MAXDWORD / sizeof(WCHAR) - 4)
+                tmppath = malloc(size * sizeof(WCHAR));
+            if (!tmppath)
+            {
+                SetLastError(ERROR_OUTOFMEMORY);
+                return FALSE;
+            }
+            if (*lpszcp == '/')
+            {
+                WCHAR *url = strndupW(lpszUrl, dwUrlLength);
+                HRESULT hr = E_OUTOFMEMORY;
+
+                len = size - 1;
+                if (url)
+                    hr = PathCreateFromUrlW(url, tmppath, &len, 0);
+                free(url);
+                if (FAILED(hr))
+                {
+                    free(tmppath);
+                    SetLastError(hr == E_OUTOFMEMORY ? ERROR_OUTOFMEMORY : ERROR_INSUFFICIENT_BUFFER);
+                    return FALSE;
+                }
+            }
+            else
+            {
+                DWORD i;
+
+                for (i = 0; i < len; i++)
+                    tmppath[i] = lpszcp[i] == '/' ? '\\' : lpszcp[i];
+                tmppath[len] = 0;
+            }
+            /* if ends in \. or \.. append a backslash */
+            if (len >= 2 && tmppath[len - 1] == '.' &&
+                    (tmppath[len - 2] == '\\' ||
+                     (len >= 3 && tmppath[len - 2] == '.' && tmppath[len - 3] == '\\')))
+            {
+                tmppath[len++] = '\\';
+                tmppath[len] = 0;
+            }
+            ret = set_url_component(&lpUC->lpszUrlPath, &lpUC->dwUrlPathLength, tmppath, len);
+            free(tmppath);
+            if (!ret)
+                return FALSE;
+#else
             WCHAR tmppath[MAX_PATH];
             if (*lpszcp == '/')
             {
@@ -2890,6 +2943,7 @@ BOOL WINAPI InternetCrackUrlW(const WCHAR *lpszUrl, DWORD dwUrlLength, DWORD dwF
             }
             if(!set_url_component(&lpUC->lpszUrlPath, &lpUC->dwUrlPathLength, tmppath, len))
                 return FALSE;
+#endif
         }
         else if(!set_url_component(&lpUC->lpszUrlPath, &lpUC->dwUrlPathLength, lpszcp, len))
             return FALSE;
@@ -4849,12 +4903,18 @@ BOOL WINAPI InternetCheckConnectionW( LPCWSTR lpszUrl, DWORD dwFlags, DWORD dwRe
  */
 
   BOOL   rc = FALSE;
+#ifdef __LIBERNT__
+  WCHAR *host;
+  DWORD host_len;
+  INTERNET_PORT port;
+#else
   static const CHAR ping[] = "ping -c 1 ";
   static const CHAR redirect[] = " >/dev/null 2>/dev/null";
   WCHAR *host;
   DWORD len, host_len;
   INTERNET_PORT port;
   int status = -1;
+#endif
 
   FIXME("(%s %lx %lx)\n", debugstr_w(lpszUrl), dwFlags, dwReserved);
 
@@ -4888,7 +4948,9 @@ BOOL WINAPI InternetCheckConnectionW( LPCWSTR lpszUrl, DWORD dwFlags, DWORD dwRe
      TRACE("host name: %s port: %d\n",debugstr_wn(host, host_len), port);
   }
 
+#ifndef __LIBERNT__
   if (dwFlags & FLAG_ICC_FORCE_CONNECTION)
+#endif
   {
       struct server_addr *addr;
       WCHAR *host_z;
@@ -4903,7 +4965,11 @@ BOOL WINAPI InternetCheckConnectionW( LPCWSTR lpszUrl, DWORD dwFlags, DWORD dwRe
       if(!addr)
           goto End;
       init_winsock();
+#ifdef __LIBERNT__
+      fd = create_connect_socket(addr, AF_UNSPEC, (dwFlags & FLAG_ICC_FORCE_CONNECTION) ? INFINITE : 5000, NULL, 0);
+#else
       fd = create_connect_socket(addr, AF_UNSPEC, INFINITE, NULL, 0);
+#endif
       if (fd != -1)
       {
           rc = TRUE;
@@ -4911,6 +4977,7 @@ BOOL WINAPI InternetCheckConnectionW( LPCWSTR lpszUrl, DWORD dwFlags, DWORD dwRe
       }
       free(addr);
   }
+#ifndef __LIBERNT__
   else
   {
       /*
@@ -4942,6 +5009,7 @@ BOOL WINAPI InternetCheckConnectionW( LPCWSTR lpszUrl, DWORD dwFlags, DWORD dwRe
       if (status == 0)
          rc = TRUE;
   }
+#endif
 
 End:
   if (rc == FALSE)
