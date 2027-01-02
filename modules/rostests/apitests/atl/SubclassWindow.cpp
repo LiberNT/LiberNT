@@ -89,8 +89,37 @@ MyWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return 0;
 }
 
+static LRESULT CALLBACK ThunkTarget(HWND window, UINT, WPARAM, LPARAM)
+{
+    return reinterpret_cast<LRESULT>(window);
+}
+
+static void CheckThunkProtection()
+{
+    ATL::CWndProcThunk thunk;
+    MEMORY_BASIC_INFORMATION info = {};
+    BOOL ready = thunk.Init(NULL, NULL);
+    ok(ready, "Thunk allocation failed\n");
+    if (!ready) return;
+    SIZE_T size = VirtualQuery(reinterpret_cast<const void *>(thunk.GetWNDPROC()), &info, sizeof(info));
+    ok(size == sizeof(info) && info.Protect == PAGE_READWRITE,
+       "Initial thunk protection %#lx\n", info.Protect);
+    for (ULONG_PTR cookie = 1; cookie <= 2; ++cookie)
+    {
+        ready = thunk.Init(ThunkTarget, reinterpret_cast<void *>(cookie));
+        ok(ready, "Thunk setup failed\n");
+        if (!ready) return;
+        size = VirtualQuery(reinterpret_cast<const void *>(thunk.GetWNDPROC()), &info, sizeof(info));
+        ok(size == sizeof(info) && info.Protect == PAGE_EXECUTE_READ,
+           "Callback protection %#lx\n", info.Protect);
+        ok(thunk.GetWNDPROC()(NULL, 0, 0, 0) == static_cast<LRESULT>(cookie),
+           "Callback received the wrong window context\n");
+    }
+}
+
 START_TEST(SubclassWindow)
 {
+    CheckThunkProtection();
     const DWORD style = WS_POPUPWINDOW | ES_MULTILINE;
     HWND hwnd1, hwnd2;
     WNDPROC fn1, fn2;
