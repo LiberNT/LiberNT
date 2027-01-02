@@ -45,6 +45,14 @@ if(MSVC)
     )
 elseif(WOW64_I386_RUNTIME)
     target_compile_options(gdiplus PRIVATE -msse2 -mfpmath=sse)
+elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND ARCH STREQUAL "amd64")
+    # Clang SLP can combine scalar divisions into DIVPS with 0/0 in unused
+    # lanes, raising invalid operation when callers enable floating-point traps.
+    target_compile_options(gdiplus PRIVATE $<$<COMPILE_LANGUAGE:C>:-fno-slp-vectorize>)
+
+    # Even without SLP, Clang can round one coordinate with CVTTPS2DQ.
+    # Unused lanes can contain NaNs when GdipCloneBitmapArea runs.
+    set_property(SOURCE image.c APPEND PROPERTY COMPILE_OPTIONS -ffp-exception-behavior=maytrap)
 endif()
 
 set_module_type(gdiplus win32dll)
