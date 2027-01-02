@@ -26,6 +26,7 @@ Tool GroupOf(Tool tool)
     switch (tool)
     {
         case Tool::SelectEllipse: return Tool::SelectRect;
+        case Tool::SelectMagnet:
         case Tool::SelectPolygon: return Tool::SelectFree;
         case Tool::Clone:
         case Tool::Heal: return Tool::Brush;
@@ -39,7 +40,7 @@ Tool GroupOf(Tool tool)
     }
 }
 
-static int ToolMenu(int slot)
+int ToolMenu(int slot)
 {
     switch ((Tool)slot)
     {
@@ -59,7 +60,9 @@ int BrushName(int preset)
 
 int ToolName(Tool tool)
 {
-    return tool == Tool::Heal ? IDS_TOOL_HEAL : (int)tool < ToolSlots ? IDS_TOOL_MOVE + (int)tool : IDS_TOOL_ELLIPSE + (int)tool - ToolSlots;
+    if (tool == Tool::Heal || tool == Tool::SelectMagnet)
+        return tool == Tool::Heal ? IDS_TOOL_HEAL : IDS_TOOL_MAGNET;
+    return (int)tool < ToolSlots ? IDS_TOOL_MOVE + (int)tool : IDS_TOOL_ELLIPSE + (int)tool - ToolSlots;
 }
 
 int BlendName(Blend mode)
@@ -71,6 +74,8 @@ int BlendName(Blend mode)
 
 int EffectName(Effect kind)
 {
+    if (kind == Effect::Rim)
+        kind = Effect::Outline;
     return kind > Effect::Rotate ? IDS_EFFECT_MORE + (int)kind - (int)Effect::ChannelMixer :
                                    IDS_EFFECT_FIRST + (int)kind - 1;
 }
@@ -156,18 +161,20 @@ bool ValidSettings(const Settings *s)
 
 Studio::Studio(Device *device) :
     m_Device(device), m_Painter(device), m_Width(0), m_Height(0), m_Scale(1), m_Active(true),
-    m_TabCount(0), m_Current(0), m_Untitled(0), m_RowScroll(0), m_LayersTop(0), m_ShowSteps(false),
+    m_TabCount(0), m_Current(0), m_Untitled(0), m_RowScroll(0), m_Pages(),
     m_StepSeen(-1), m_GuideAxis(0), m_GuideStart(0), m_Pattern(NULL), m_Tip(NULL), m_Focus(-1), m_Notice(0),
-    m_WheelImage(NULL), m_WheelHue(-1), m_Drag(Drag::None), m_X(0), m_Y(0), m_Inside(false), m_SpaceDown(false), m_StartX(0),
-    m_StartY(0), m_Handle(0), m_DropRow(-1), m_DropAt(0), m_DropDepth(0), m_RowCount(0), m_PickSlot(0), m_StrokeModifiers(0), m_HasCrop(false), m_Lifted(NULL),
+    m_Drag(Drag::None), m_X(0), m_Y(0), m_Inside(false), m_SpaceDown(false), m_StartX(0),
+    m_StartY(0), m_Handle(0), m_DropRow(-1), m_DropAt(0), m_DropDepth(0), m_FieldFrom(0), m_RowCount(0), m_PickSlot(0), m_StrokeModifiers(0), m_HasCrop(false), m_Lifted(NULL),
     m_MoveMask(NULL), m_SnapStroke(false), m_MoveCopy(false), m_Polygon(false), m_HasClone(false),
     m_CloneAligned(false), m_CloneX(0), m_CloneY(0), m_PlaceX(-1), m_PlaceY(-1), m_Transforming(false),
-    m_EffectOpen(false), m_EffectLayer(false), m_Effect(Effect::None), m_TryMask(NULL), m_Seed(0), m_Typing(false), m_CaretOn(false), m_TypedCount(0), m_CaretAt(0)
+    m_EffectOpen(false), m_EffectLayer(false), m_LookOpen(false), m_Effect(Effect::None), m_TryMask(NULL), m_Seed(0), m_Typing(false), m_CaretOn(false), m_TypedCount(0), m_CaretAt(0),
+    m_TextLayer(false), m_TextFresh(false)
 {
+    memset(&m_LookOld, 0, sizeof(m_LookOld));
     memset(m_Tabs, 0, sizeof(m_Tabs));
     memset(&m_CanvasBox, 0, sizeof(m_CanvasBox));
     m_PullBox = m_PanelBox = m_ToolBox = m_RowsBox = m_TabsBox = m_CropBox = m_CropStart = m_CanvasBox;
-    m_LiftedBox = m_MoveBox = m_TextBox = m_CanvasBox;
+    m_LiftedBox = m_MoveBox = m_TextBox = m_TextOld = m_CanvasBox;
     memset(&m_Hot, 0, sizeof(m_Hot));
     m_Press = m_Hot;
     memset(&m_StartView, 0, sizeof(m_StartView));
@@ -188,7 +195,6 @@ Studio::~Studio()
     CancelTool();
     while (m_TabCount)
         CloseTab(m_TabCount - 1);
-    Drop(m_WheelImage);
     Drop(m_TryMask);
     Drop(m_Pattern);
     Drop(m_Tip);
@@ -255,8 +261,7 @@ void Studio::SetActive(bool active)
 void Studio::Say(int id)
 {
     m_Notice = id;
-    Layout();
-    m_Device->Invalidate(MakeBox(0, 0, m_Width, S(BarHeight)));
+    m_Device->Invalidate(m_StatusBox);
 }
 
 void Studio::Changed(const Box &area)
@@ -277,6 +282,8 @@ void Studio::Refresh()
             if (Doc()->LayerAt(i).Closed)
                 Doc()->CloseGroup(i, true);
         }
+        if (Doc()->Bare())
+            Say(IDS_NO_MEMORY);
     }
     Layout();
     if (Doc() && m_Tabs[m_Current]->Look.Fit)
@@ -367,6 +374,8 @@ void Studio::FinishPending()
         return;
     if (Tracking())
         CancelTool();
+    if (m_LookOpen)
+        EndLook(m_LookOld, false);
     if (m_EffectOpen)
         EndEffect(m_EffectOld, false);
     if (m_Polygon)
@@ -462,7 +471,7 @@ void Studio::SetHot(const Control &control)
         m_Device->Invalidate(m_Hot.Area);
     if (control.Id != Part::Canvas)
         m_Device->Invalidate(control.Area);
-    if (m_Hot.Id == Part::LayerRow || m_Hot.Id == Part::LayerEye || m_Hot.Id == Part::LayerInfo)
+    if (m_Hot.Id == Part::LayerRow || m_Hot.Id == Part::LayerEye)
         m_Device->Invalidate(m_RowsBox);
     m_Hot = control;
 }
@@ -474,9 +483,11 @@ Cursor Studio::CursorAt(float x, float y) const
 
     if (m_Drag == Drag::Pan || m_Drag == Drag::Turn || (m_SpaceDown && control.Id == Part::Canvas))
         return Cursor::Pan;
+    if (m_Drag == Drag::Number || FieldOf(control) != Field::Count)
+        return Cursor::Slide;
     if (control.Id == Part::Option)
-        return control.Index == (int)Option::Name || control.Index == (int)Option::Info ? Cursor::Arrow : Cursor::Hand;
-    if (control.Id == Part::Code || control.Id == Part::View || control.Id == Part::LayerInfo)
+        return control.Index || OptionMenu(Option::Name) ? Cursor::Hand : Cursor::Arrow;
+    if (control.Id == Part::Code || control.Id == Part::View || control.Id == Part::LayerMode)
         return Cursor::Hand;
     if (control.Id == Part::LayerMask || control.Id == Part::LayerFold)
         return Cursor::Hand;
@@ -503,6 +514,7 @@ bool Studio::Hint(const Control &control, wchar_t *out, int size) const
     {
         case Part::Undo: id = IDS_UNDO; break;
         case Part::Redo: id = IDS_REDO; break;
+        case Part::Zoom: id = control.Index ? CMD_ZOOM_IN : CMD_ZOOM_OUT; break;
         case Part::Tool:
         {
             wchar_t name[64], format[64];
@@ -512,7 +524,27 @@ bool Studio::Hint(const Control &control, wchar_t *out, int size) const
             return true;
         }
         case Part::LayerMask: id = IDS_MASK_HINT; break;
-        case Part::Swatch: id = control.Index ? IDS_BACKGROUND : IDS_FOREGROUND; break;
+        case Part::Swatch:
+        {
+            static const int Names[] = { IDS_FOREGROUND, IDS_BACKGROUND, IDS_SWAP_COLORS, IDS_DEFAULT_COLORS };
+            id = Names[control.Index];
+            break;
+        }
+        case Part::Option:
+        case Part::Field:
+        {
+            wchar_t name[64], format[64];
+            if (FieldOf(control) == Field::Count)
+                return false;
+            Load(FieldName(FieldOf(control)), name, 64);
+            Load(IDS_NUMBER_HINT, format, 64);
+            Format(out, size, format, name, 0, 0);
+            return true;
+        }
+        case Part::LayerMode: id = IDS_BLEND_MODE; break;
+        case Part::LayerCover: id = IDS_NEW_MASK; break;
+        case Part::LayerAdjust: id = IDS_NEW_ADJUSTMENT; break;
+        case Part::LayerGroup: id = IDS_NEW_GROUP; break;
         case Part::Code: id = IDS_HEX; break;
         case Part::AddLayer: id = IDS_ADD_LAYER; break;
         case Part::DeleteLayer: id = IDS_DELETE_LAYER; break;
@@ -533,12 +565,12 @@ int Studio::RowTop(int index) const
 
     while (row < m_RowCount && m_RowList[row] != index)
         row++;
-    return m_RowsBox.Top + row * S(RowPitch) - m_RowScroll;
+    return m_RowsBox.Top + row * S(RowHeight) - m_RowScroll;
 }
 
 void Studio::DropAt(float y)
 {
-    float place = (y - m_RowsBox.Top + m_RowScroll) / S(RowPitch);
+    float place = (y - m_RowsBox.Top + m_RowScroll) / S(RowHeight);
     int above, below;
 
     m_DropRow = Clamp((int)floorf(place + 0.5f), 0, m_RowCount);
@@ -557,22 +589,8 @@ void Studio::DropAt(float y)
         m_DropDepth = below < 0 ? 0 : Doc()->LayerAt(below).Depth;
 }
 
-void Studio::DragWheel(float x, float y)
+void Studio::ApplyHsv()
 {
-    const Box &box = Find(Part::Wheel, 0)->Area;
-    float unit = box.Width() / 160.0f, dx = (x - box.Left) / unit - 80, dy = (y - box.Top) / unit - 80;
-
-    if (m_Drag == Drag::Wheel)
-    {
-        m_Hsv.H = atan2f(dx, -dy) * 57.29578f;
-        if (m_Hsv.H < 0)
-            m_Hsv.H += 360;
-    }
-    else
-    {
-        m_Hsv.S = Clamp((dx + 34) / 68, 0.0f, 1.0f);
-        m_Hsv.V = Clamp(1 - (dy + 34) / 68, 0.0f, 1.0f);
-    }
     m_Settings.Colors[0] = FromHsv(m_Hsv);
     if (m_Typing)
         DrawTyped();
@@ -580,23 +598,114 @@ void Studio::DragWheel(float x, float y)
     m_Device->Invalidate(m_ToolBox);
 }
 
-void Studio::DragSlider(float x)
+void Studio::DragColor(float x, float y)
 {
-    const Box &box = Find(m_Drag == Drag::Size ? Part::SizeSlider : Part::OpacitySlider, 0)->Area;
-    float part = Clamp((x - box.Left) / box.Width(), 0.0f, 1.0f);
-    int slot = Slot();
+    const Box &box = Find(m_Drag == Drag::Hue ? Part::Hue : Part::Shade, 0)->Area;
+    float across = Clamp((x - box.Left) / box.Width(), 0.0f, 1.0f);
 
-    if (m_Drag == Drag::Size)
-        m_Settings.Size[slot] = floorf(1 + 499 * powf(part, 2.7f) + 0.5f);
+    if (m_Drag == Drag::Hue)
+        m_Hsv.H = across * 359;
     else
     {
-        m_Settings.Opacity[slot] = Max(1, Round(part * 100));
-        if (m_Typing)
-            DrawTyped();
+        m_Hsv.S = across;
+        m_Hsv.V = 1 - Clamp((y - box.Top) / box.Height(), 0.0f, 1.0f);
+    }
+    ApplyHsv();
+}
+
+static void FieldRange(Field field, int *low, int *high)
+{
+    *low = field == Field::Size || field == Field::Opacity ? 1 : 0;
+    *high = field == Field::Size ? 500 : field == Field::Tolerance ? 255 : 100;
+}
+
+float PartOf(Field field, int value)
+{
+    int low, high;
+
+    FieldRange(field, &low, &high);
+    float part = Clamp((float)(value - low) / (high - low), 0.0f, 1.0f);
+    return field == Field::Size ? powf(part, 1 / 2.7f) : part;
+}
+
+static int ValueOf(Field field, float part)
+{
+    int low, high;
+
+    FieldRange(field, &low, &high);
+    part = Clamp(part, 0.0f, 1.0f);
+    return low + Round((high - low) * (field == Field::Size ? powf(part, 2.7f) : part));
+}
+
+void Studio::DragSlider(float x)
+{
+    const Box &box = Find(Part::Slider, m_Press.Index)->Area;
+
+    PutField((Field)m_Press.Index, ValueOf((Field)m_Press.Index, (x - box.Left) / box.Width()));
+}
+
+void Studio::PutField(Field field, int value)
+{
+    int low, high;
+
+    FieldRange(field, &low, &high);
+    value = Clamp(value, low, high);
+    switch (field)
+    {
+        case Field::Size: m_Settings.Size[Slot()] = (float)value; break;
+        case Field::Opacity:
+            m_Settings.Opacity[Slot()] = value;
+            if (m_Typing)
+                DrawTyped();
+            break;
+        case Field::Tolerance: m_Settings.Tolerance = value; break;
+        case Field::Hardness: m_Settings.Hardness = value; break;
+        case Field::Smoothing: m_Settings.Smoothing = value; break;
+        case Field::LayerOpacity:
+        {
+            LayerLook look = LookOf(Doc()->ActiveLayer());
+            look.Opacity = (uint8_t)((value * 255 + 50) / 100);
+            Doc()->TryLook(look);
+            Changed(Doc()->Bounds());
+            break;
+        }
+        default: break;
     }
     Layout();
+    InvalidateCanvas();
     m_Device->Invalidate(m_PanelBox);
     m_Device->Invalidate(MakeBox(0, 0, m_Width, S(BarHeight)));
+}
+
+void Studio::EnterField(Field field, int value)
+{
+    int low, high;
+
+    if (field < Field::LayerOpacity)
+    {
+        PutField(field, value);
+        return;
+    }
+    if (!Doc() || Tracking() || m_EffectOpen)
+        return;
+    FinishPending();
+    FieldRange(field, &low, &high);
+    value = Clamp(value, low, high);
+    if (value == FieldValue(field))
+        return;
+    Name(IDS_OPACITY);
+    bool good = Doc()->SetLayerOpacity(Doc()->ActiveIndex(), (uint8_t)((value * 255 + 50) / 100));
+    Refresh();
+    if (!good)
+        Say(IDS_NO_MEMORY);
+}
+
+void Studio::DragField(float x)
+{
+    Field field = FieldOf(m_Press);
+    float reach = field == Field::Size ? 300.0f : field == Field::Tolerance ? 255.0f : 200.0f;
+
+    PutField(field, ValueOf(field, PartOf(field, m_FieldFrom) + (x - m_StartX) / (m_Scale * reach)));
 }
 
 void Studio::Activate(const Control &control, int modifiers)
@@ -606,8 +715,29 @@ void Studio::Activate(const Control &control, int modifiers)
         case Part::Undo: Command(CMD_UNDO); break;
         case Part::Redo: Command(CMD_REDO); break;
         case Part::View: Command(CMD_ROTATE_RESET); Command(CMD_ZOOM_FIT); break;
-        case Part::Tool: SetTool((Tool)m_Settings.Shown[control.Index]); break;
-        case Part::Swatch: Command(CMD_SWAP); break;
+        case Part::Tool:
+            if (m_Settings.CurrentTool == m_Settings.Shown[control.Index] && ToolMenu(control.Index))
+                m_Device->Menu(ToolMenu(control.Index), control.Area);
+            else
+                SetTool((Tool)m_Settings.Shown[control.Index]);
+            break;
+        case Part::Zoom: Command(control.Index ? CMD_ZOOM_IN : CMD_ZOOM_OUT); break;
+        case Part::Sample: SetColor(0, SampleColor(control.Index)); break;
+        case Part::Swatch: Command(control.Index == 3 ? CMD_DEFAULT_COLORS : CMD_SWAP); break;
+        case Part::Field:
+            if (Doc() || FieldOf(control) < Field::LayerOpacity)
+                m_Device->EditNumber(ValueBox(control), control.Index, FieldValue((Field)control.Index));
+            break;
+        case Part::LayerMode:
+            if (Doc())
+                m_Device->Menu(IDM_BLEND, control.Area);
+            break;
+        case Part::LayerAdjust:
+            if (Doc())
+                m_Device->Menu(IDM_ADJUST, control.Area);
+            break;
+        case Part::LayerCover: Command(modifiers & ModAlt ? CMD_MASK_HIDE : CMD_MASK_SHOW); break;
+        case Part::LayerGroup: Command(CMD_LAYER_GROUP); break;
         case Part::Tab: SelectTab(control.Index); break;
         case Part::Code: m_Device->EditColorCode(control.Area); break;
         case Part::Preset: SetPreset(control.Index); break;
@@ -620,7 +750,7 @@ void Studio::Activate(const Control &control, int modifiers)
             Refresh();
             break;
         case Part::Page:
-            m_ShowSteps = control.Index != 0;
+            m_Pages[control.Index / 2] = control.Index & 1;
             m_RowScroll = 0;
             m_StepSeen = -1;
             Layout();
@@ -652,7 +782,6 @@ void Studio::Activate(const Control &control, int modifiers)
                 Doc()->ShowLayer(control.Index, !Doc()->LayerAt(control.Index).Visible);
             Refresh();
             break;
-        case Part::LayerInfo: m_Device->Menu(IDM_BLEND, control.Area); break;
         case Part::LayerFold:
             FinishPending();
             Doc()->CloseGroup(control.Index, !Doc()->LayerAt(control.Index).Closed);
@@ -661,18 +790,26 @@ void Studio::Activate(const Control &control, int modifiers)
         case Part::Option:
             switch ((Option)control.Index)
             {
-                case Option::Size: m_Device->Menu(IDM_SIZE, control.Area); break;
-                case Option::Opacity: m_Device->Menu(IDM_OPACITY, control.Area); break;
-                case Option::Tolerance: m_Device->Menu(IDM_TOLERANCE, control.Area); break;
+                case Option::Size:
+                case Option::Opacity:
+                case Option::Tolerance:
+                case Option::Hardness:
+                case Option::Smoothing:
+                    m_Device->EditNumber(ValueBox(control), (int)FieldOf(control), FieldValue(FieldOf(control)));
+                    break;
+                case Option::Name:
                 case Option::ShapeKind:
-                case Option::ShapeMode: m_Device->Menu(IDM_SHAPE, control.Area); break;
+                case Option::ShapeMode:
+                case Option::GradientKind:
+                    if (OptionMenu((Option)control.Index))
+                        m_Device->Menu(OptionMenu((Option)control.Index), control.Area);
+                    break;
                 case Option::Pressure: Command(CMD_PRESSURE); break;
                 case Option::Connected: Command(CMD_CONTIGUOUS); break;
                 case Option::Font: m_Device->Run(CMD_FONT); break;
-                case Option::Hardness: m_Device->Menu(IDM_HARDNESS, control.Area); break;
-                case Option::Smoothing: m_Device->Menu(IDM_SMOOTHING, control.Area); break;
-                case Option::GradientKind: m_Device->Menu(IDM_GRADIENT, control.Area); break;
                 case Option::GradientFade: Command(CMD_GRADIENT_FADE); break;
+                case Option::Subject: m_Device->Run(CMD_SELECT_SUBJECT); break;
+                case Option::SmartFill: m_Device->Run(CMD_SMART_FILL); break;
                 default: break;
             }
             break;
@@ -731,7 +868,14 @@ void Studio::PointerDown(float x, float y, int button, int modifiers, float pres
             m_Device->Menu(ToolMenu(control.Index), control.Area);
             return;
         }
-        if (control.Id == Part::LayerRow || control.Id == Part::LayerInfo || control.Id == Part::LayerEye ||
+        if (control.Id == Part::Option && OptionMenu((Option)control.Index))
+        {
+            m_Device->Menu(OptionMenu((Option)control.Index), control.Area);
+            return;
+        }
+        if (control.Id == Part::Sample)
+            SetColor(1, SampleColor(control.Index));
+        if (control.Id == Part::LayerRow || control.Id == Part::LayerEye ||
             control.Id == Part::LayerMask || control.Id == Part::LayerFold)
         {
             Control row = { Part::LayerRow, control.Index, control.Area };
@@ -745,18 +889,15 @@ void Studio::PointerDown(float x, float y, int button, int modifiers, float pres
         case Part::None:
             return;
 
-        case Part::Wheel:
-        {
-            float unit = control.Area.Width() / 160.0f;
-            float dx = (x - control.Area.Left) / unit - 80, dy = (y - control.Area.Top) / unit - 80;
-            m_Drag = fabsf(dx) <= 38 && fabsf(dy) <= 38 ? Drag::Square : Drag::Wheel;
-            DragWheel(x, y);
+        case Part::Shade:
+        case Part::Hue:
+            m_Drag = control.Id == Part::Hue ? Drag::Hue : Drag::Shade;
+            DragColor(x, y);
             return;
-        }
 
-        case Part::SizeSlider:
-        case Part::OpacitySlider:
-            m_Drag = control.Id == Part::SizeSlider ? Drag::Size : Drag::Opacity;
+        case Part::Slider:
+            m_Press = control;
+            m_Drag = Drag::Slider;
             DragSlider(x);
             return;
 
@@ -797,12 +938,15 @@ void Studio::PointerMove(float x, float y, int modifiers, float pressure)
         if (control.Id != Part::Canvas || !Doc()->Bounds().Contains(px, py))
             px = py = -1;
         if (px != m_PlaceX || py != m_PlaceY)
-            m_Device->Invalidate(PlaceBox());
+            m_Device->Invalidate(m_StatusBox);
         m_PlaceX = px;
         m_PlaceY = py;
         if (m_Polygon && m_Drag == Drag::None)
         {
-            m_To = at;
+            if (CurrentTool() == Tool::SelectMagnet)
+                MagnetMove(at, true);
+            else
+                m_To = at;
             InvalidateCanvas();
         }
     }
@@ -813,7 +957,24 @@ void Studio::PointerMove(float x, float y, int modifiers, float pressure)
                 ToolMove(x, y, modifiers, pressure);
             break;
 
+        case Drag::Number:
+            DragField(x);
+            break;
+
         case Drag::Press:
+            if (FieldOf(m_Press) != Field::Count && fabsf(x - m_StartX) > S(3) &&
+                (Doc() || FieldOf(m_Press) < Field::LayerOpacity))
+            {
+                if (FieldOf(m_Press) >= Field::LayerOpacity)
+                {
+                    FinishPending();
+                    m_LookOld = LookOf(Doc()->ActiveLayer());
+                }
+                m_FieldFrom = FieldValue(FieldOf(m_Press));
+                m_Drag = Drag::Number;
+                DragField(x);
+                break;
+            }
             if (m_Press.Id == Part::LayerRow && fabsf(y - m_StartY) > S(6) && Doc()->LayerCount() > 1)
             {
                 m_Drag = Drag::Row;
@@ -827,13 +988,12 @@ void Studio::PointerMove(float x, float y, int modifiers, float pressure)
             m_Device->Invalidate(m_RowsBox);
             break;
 
-        case Drag::Wheel:
-        case Drag::Square:
-            DragWheel(x, y);
+        case Drag::Shade:
+        case Drag::Hue:
+            DragColor(x, y);
             break;
 
-        case Drag::Size:
-        case Drag::Opacity:
+        case Drag::Slider:
             DragSlider(x);
             break;
 
@@ -876,6 +1036,20 @@ void Studio::PointerUp(float x, float y, int modifiers)
                 Activate(control, modifiers);
             break;
 
+        case Drag::Number:
+        {
+            Field field = FieldOf(press);
+            int value = FieldValue(field);
+            m_Drag = Drag::None;
+            if (field >= Field::LayerOpacity)
+            {
+                Doc()->TryLook(m_LookOld);
+                EnterField(field, value);
+                Refresh();
+            }
+            break;
+        }
+
         case Drag::Row:
         {
             int from = press.Index;
@@ -887,10 +1061,9 @@ void Studio::PointerUp(float x, float y, int modifiers)
             break;
         }
 
-        case Drag::Wheel:
-        case Drag::Square:
-        case Drag::Size:
-        case Drag::Opacity:
+        case Drag::Shade:
+        case Drag::Hue:
+        case Drag::Slider:
         case Drag::Pan:
         case Drag::Turn:
             m_Drag = Drag::None;
@@ -905,6 +1078,8 @@ void Studio::PointerUp(float x, float y, int modifiers)
 
 void Studio::PointerCancel()
 {
+    if (m_Drag == Drag::Number)
+        CancelTool();
     m_Press.Id = Part::None;
     m_DropRow = -1;
     if (Tracking())
@@ -918,8 +1093,15 @@ void Studio::PointerLeave()
     InvalidateRing();
     m_Inside = false;
     m_PlaceX = m_PlaceY = -1;
-    m_Device->Invalidate(PlaceBox());
+    m_Device->Invalidate(m_StatusBox);
     SetHot(none);
+}
+
+void Studio::EditName(int index)
+{
+    Box box = NameBox(index);
+
+    m_Device->EditLayerName(index, MakeBox(box.Left - S(4), box.Top + S(3), box.Right, box.Top + S(27)));
 }
 
 void Studio::DoubleClick(float x, float y)
@@ -928,15 +1110,26 @@ void Studio::DoubleClick(float x, float y)
 
     if (control.Id == Part::LayerRow)
     {
-        int top = RowTop(control.Index), indent = Indent(control.Index);
+        Box box = NameBox(control.Index);
+        bool picture = x < box.Left;
         PointerCancel();
-        if (x < m_RowsBox.Left + indent + S(93) && Doc()->LayerAt(control.Index).Adjust.Kind != Effect::None)
+        if (picture && Doc()->LayerAt(control.Index).Adjust.Kind != Effect::None)
         {
             m_Device->Run(CMD_ADJUST_EDIT);
             return;
         }
-        m_Device->EditLayerName(control.Index, MakeBox(m_RowsBox.Left + indent + S(95), top + S(2), m_RowsBox.Right - S(1),
-                                                       top + S(26)));
+        if (picture && Doc()->LayerAt(control.Index).Words)
+        {
+            OpenText(control.Index);
+            return;
+        }
+        const wchar_t *name = Doc()->LayerAt(control.Index).Name;
+        if (picture || x > box.Left + m_Device->TextWidth(name, (int)wcslen(name), Font(12)) + S(8))
+        {
+            m_Device->Run(CMD_STYLE_EDIT);
+            return;
+        }
+        EditName(control.Index);
     }
     else if (control.Id == Part::Canvas && m_Transforming)
         EndTransform(true);
@@ -961,15 +1154,9 @@ void Studio::Wheel(float x, float y, float notches, int modifiers, bool sideways
         m_Device->Invalidate(m_RowsBox);
         return;
     }
-    if (control.Id == Part::SizeSlider || control.Id == Part::OpacitySlider)
+    if (FieldOf(control) < Field::LayerOpacity)
     {
-        Drag drag = m_Drag;
-        const Settings &s = m_Settings;
-        int slot = Slot();
-        m_Drag = control.Id == Part::SizeSlider ? Drag::Size : Drag::Opacity;
-        float part = m_Drag == Drag::Size ? powf((s.Size[slot] - 1) / 499, 1 / 2.7f) : s.Opacity[slot] / 100.0f;
-        DragSlider(control.Area.Left + (part + notches * 0.02f) * control.Area.Width());
-        m_Drag = drag;
+        PutField(FieldOf(control), FieldValue(FieldOf(control)) + Round(notches * (modifiers & ModShift ? 10 : 1)));
         return;
     }
     if (control.Id != Part::Canvas || !Doc() || Tracking())
@@ -1001,8 +1188,7 @@ void Studio::MoveFocus(int direction)
     {
         at = (at + direction + m_Controls.Count()) % m_Controls.Count();
         const Control &control = m_Controls[at];
-        bool label = control.Id == Part::Option &&
-                     (control.Index == (int)Option::Name || control.Index == (int)Option::Info);
+        bool label = control.Id == Part::Option && control.Index == (int)Option::Name && !OptionMenu(Option::Name);
         if (!label && !control.Area.Empty())
             break;
     }
@@ -1010,22 +1196,27 @@ void Studio::MoveFocus(int direction)
     m_Device->Invalidate(MakeBox(0, 0, m_Width, m_Height));
 }
 
-void Studio::StepFocused(int direction)
+void Studio::StepFocused(int direction, bool across)
 {
     Control control = m_Controls[m_Focus];
 
-    if (control.Id == Part::Wheel)
+    if (control.Id == Part::Hue)
     {
         m_Hsv.H = fmodf(m_Hsv.H + direction * 5 + 360, 360.0f);
         if (m_Hsv.S == 0)
             m_Hsv.S = 1;
         if (m_Hsv.V == 0)
             m_Hsv.V = 1;
-        m_Settings.Colors[0] = FromHsv(m_Hsv);
-        m_Device->Invalidate(MakeBox(0, 0, m_Width, m_Height));
+        ApplyHsv();
     }
-    else if (control.Id == Part::SizeSlider || control.Id == Part::OpacitySlider)
-        Wheel((control.Area.Left + control.Area.Right) / 2.0f, control.Area.Top + 1.0f, (float)direction, 0, false);
+    else if (control.Id == Part::Shade)
+    {
+        float &part = across ? m_Hsv.S : m_Hsv.V;
+        part = Clamp(part + direction * 0.05f, 0.0f, 1.0f);
+        ApplyHsv();
+    }
+    else if (FieldOf(control) != Field::Count)
+        EnterField(FieldOf(control), FieldValue(FieldOf(control)) + direction);
     else
         MoveFocus(direction);
 }
@@ -1106,7 +1297,7 @@ bool Studio::Key(int code, int modifiers)
         }
         if (code >= KeyLeft && code <= KeyDown)
         {
-            StepFocused(code == KeyRight || code == KeyUp ? 1 : -1);
+            StepFocused(code == KeyRight || code == KeyUp ? 1 : -1, code == KeyLeft || code == KeyRight);
             return true;
         }
     }
@@ -1126,7 +1317,9 @@ bool Studio::Key(int code, int modifiers)
     {
         if (code == KeyReturn)
             ClosePolygon();
-        else if (m_Path.Count() > 1)
+        else if (m_Stops.Count() > 1)
+            MagnetBack();
+        else if (!m_Stops.Count() && m_Path.Count() > 1)
             m_Path.Remove(m_Path.Count() - 1);
         else
             CancelTool();
@@ -1158,6 +1351,11 @@ bool Studio::Key(int code, int modifiers)
         if ((group == Tool::SelectRect || group == Tool::SelectFree || group == Tool::Wand) && Doc()->Selection())
         {
             MoveOutline(dx, dy);
+            return true;
+        }
+        if (group == Tool::Move && CanMoveGroup())
+        {
+            MoveGroup(dx, dy);
             return true;
         }
         if (group != Tool::Move || !CanEditLayer() || !StartMove(false))
@@ -1363,6 +1561,11 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
         *checked = m_Settings.Hardness == PartChoices[id - CMD_HARDNESS_FIRST];
     else if (id >= CMD_SMOOTHING_FIRST && id < CMD_SMOOTHING_FIRST + PartCount)
         *checked = m_Settings.Smoothing == PartChoices[id - CMD_SMOOTHING_FIRST];
+    else if (id >= CMD_BRUSH_FIRST && id < CMD_BRUSH_FIRST + BrushCount)
+    {
+        *enabled = id < CMD_BRUSH_FIRST + BrushCount - 1 || m_Tip;
+        *checked = m_Settings.Preset == id - CMD_BRUSH_FIRST;
+    }
     else if (id >= CMD_GRADIENT_FIRST && id < CMD_GRADIENT_FIRST + (int)Gradient::Count)
         *checked = m_Settings.CurrentGradient == id - CMD_GRADIENT_FIRST;
     else if (id >= CMD_MIRROR_FIRST && id <= CMD_MIRROR_FIRST + 3)
@@ -1373,8 +1576,7 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
         EffectClass type = ClassOf(kind);
         *enabled = doc && !m_EffectOpen &&
                    (type != EffectClass::Select || kind == Effect::ColorRange || doc->Selection()) &&
-                   (type != EffectClass::Layer || (IsPlain(doc->ActiveLayer()) &&
-                                                   doc->LayerCount() < MaxLayers));
+                   (type != EffectClass::Layer || IsPlain(doc->ActiveLayer()));
     }
     else if (id > CMD_ADJUST_FIRST && id < CMD_ADJUST_FIRST + (int)Effect::Count)
         *enabled = doc && doc->LayerCount() < MaxLayers;
@@ -1399,6 +1601,8 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
         case CMD_LAYER_COPY: *enabled = doc && doc->LayerCount() < MaxLayers; break;
         case CMD_LAYER_DELETE: *enabled = doc && doc->CanDelete(); break;
         case CMD_LAYER_GROUP: *enabled = doc && doc->CanGroup(); break;
+        case CMD_STYLE_CLEAR:
+        case CMD_STYLE_LAYERS: *enabled = doc && HasStyles(doc->ActiveLayer()); break;
         case CMD_LAYER_UNGROUP:
             *enabled = doc && (doc->ActiveLayer().Group ? doc->CanMergeDown() : doc->ActiveLayer().Depth != 0);
             break;
@@ -1431,6 +1635,9 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
             *enabled = doc != NULL;
             *checked = doc && doc->QuickMask();
             break;
+        case CMD_CUTOUT: *enabled = doc && IsPlain(doc->ActiveLayer()) && !doc->QuickMask(); break;
+        case CMD_SELECT_SUBJECT: *enabled = doc && !doc->QuickMask(); break;
+        case CMD_SMART_FILL: *enabled = doc && doc->Selection() && doc->CanEdit(); break;
         case CMD_PATTERN_FILL: *enabled = doc && m_Pattern; break;
         case CMD_GUIDE_CLEAR:
             *enabled = doc && (m_Tabs[m_Current]->GuideCount[0] || m_Tabs[m_Current]->GuideCount[1]);
@@ -1447,6 +1654,7 @@ bool Studio::Query(int id, bool *enabled, bool *checked) const
             *checked = doc && doc->ActiveLayer().Clipped;
             break;
         case CMD_LAYER_LOCK: *checked = doc && doc->ActiveLayer().Locked; break;
+        case CMD_STYLE_EDIT: *enabled = doc && !m_EffectOpen; break;
         case CMD_ADJUST_EDIT: *enabled = doc && doc->ActiveLayer().Adjust.Kind != Effect::None; break;
         case CMD_MASK_SHOW:
         case CMD_MASK_HIDE: *enabled = doc && !doc->ActiveLayer().Cover; break;
@@ -1537,6 +1745,11 @@ bool Studio::Command(int id)
             DrawTyped();
         Layout();
         m_Device->Invalidate(MakeBox(0, 0, m_Width, m_Height));
+        return true;
+    }
+    if (id >= CMD_BRUSH_FIRST && id < CMD_BRUSH_FIRST + BrushCount)
+    {
+        SetPreset(id - CMD_BRUSH_FIRST);
         return true;
     }
     if (id == CMD_SWAP)
@@ -1663,6 +1876,9 @@ bool Studio::Command(int id)
             break;
         }
         case CMD_QUICK_MASK: done = doc->UseQuickMask(!doc->QuickMask()); break;
+        case CMD_SMART_FILL: done = !CanEditLayer() || SmartFill(); break;
+        case CMD_CUTOUT:
+        case CMD_SELECT_SUBJECT: done = SelectSubject(id == CMD_CUTOUT); break;
         case CMD_PATTERN_FILL: done = !m_Pattern || !CanEditLayer() || doc->FillPattern(m_Pattern); break;
         case CMD_AUTO_TONE: done = !CanEditLayer() || doc->StretchLevels(true); break;
         case CMD_AUTO_CONTRAST: done = !CanEditLayer() || doc->StretchLevels(false); break;
@@ -1715,6 +1931,19 @@ bool Studio::Command(int id)
             done = doc->GroupLayer(name);
             break;
         case CMD_LAYER_UNGROUP: done = doc->Ungroup(); break;
+        case CMD_STYLE_CLEAR: done = doc->ClearStyles(); break;
+        case CMD_STYLE_LAYERS:
+        {
+            wchar_t names[StyleCount][MaxName];
+            const wchar_t *list[StyleCount];
+            for (int i = 0; i < StyleCount; i++)
+            {
+                Load(EffectName(StyleKind(i)), names[i], MaxName);
+                list[i] = names[i];
+            }
+            done = doc->StylesToLayers(list);
+            break;
+        }
         case CMD_LAYER_CLIP: done = doc->ClipLayer(doc->ActiveIndex(), !doc->ActiveLayer().Clipped); break;
         case CMD_LAYER_LOCK: done = doc->LockLayer(doc->ActiveIndex(), !doc->ActiveLayer().Locked); break;
         case CMD_MASK_SHOW: done = doc->AddCover(false); break;
@@ -1742,15 +1971,11 @@ bool Studio::Command(int id)
         case CMD_LAYER_FLIP_H: done = doc->FlipLayer(true); break;
         case CMD_LAYER_FLIP_V: done = doc->FlipLayer(false); break;
         case CMD_LAYER_RENAME:
-        {
-            const Control *row;
-            m_ShowSteps = false;
+            m_Pages[2] = 0;
             Layout();
-            row = Find(Part::LayerRow, doc->ActiveIndex());
-            if (row)
-                DoubleClick(row->Area.Left + (float)S(150), row->Area.Top + 2.0f);
+            if (Find(Part::LayerRow, doc->ActiveIndex()))
+                EditName(doc->ActiveIndex());
             return true;
-        }
         case CMD_SELECT_ALL: done = doc->SelectAll(); break;
         case CMD_SELECT_NONE: done = doc->Deselect(); break;
         case CMD_SELECT_INVERT: done = doc->InvertSelection(); break;
@@ -1780,11 +2005,11 @@ bool Studio::StartEffect(Effect kind, bool onLayer, Tuning *tuning)
         return true;
     }
     type = ClassOf(kind);
+    if (type == EffectClass::Layer)
+        return false;
     if (kind == Effect::ColorRange || kind == Effect::PhotoFilter || kind == Effect::Outline ||
-        kind == Effect::GradientMap || kind == Effect::Clouds || kind == Effect::ColorOverlay)
+        kind == Effect::GradientMap || kind == Effect::Clouds)
         DefaultTuning(kind, m_Settings.Colors[0], m_Settings.Colors[1], tuning);
-    else if (kind == Effect::OuterGlow)
-        DefaultTuning(kind, 0xFFFFFFFF, 0xFFFFFFFF, tuning);
     else
         DefaultTuning(kind, 0xFF000000, 0xFFFFFFFF, tuning);
     if (Seeded(kind))
@@ -1832,7 +2057,7 @@ void Studio::TryEffect(const Tuning &tuning, bool preview)
 {
     Document *doc = Doc();
 
-    if (!m_EffectOpen)
+    if (!m_EffectOpen || m_LookOpen)
         return;
     if (m_EffectLayer)
         doc->TryAdjustment(preview ? tuning : m_EffectOld);
@@ -1857,9 +2082,8 @@ bool Studio::EndEffect(const Tuning &tuning, bool keep)
 {
     Document *doc = Doc();
     bool good = true;
-    wchar_t name[MaxName];
 
-    if (!m_EffectOpen)
+    if (!m_EffectOpen || m_LookOpen)
         return false;
     m_EffectOpen = false;
     Drop(m_TryMask);
@@ -1888,10 +2112,6 @@ bool Studio::EndEffect(const Tuning &tuning, bool keep)
             case EffectClass::Select:
                 good = doc->Select(EffectMask(tuning), Combine::Replace);
                 break;
-            case EffectClass::Layer:
-                Load(EffectName(m_Effect), name, MaxName);
-                good = doc->AddStyle(name, tuning);
-                break;
             case EffectClass::Picture:
                 good = doc->Rotate(tuning.Values[0] / 10.0f);
                 m_Tabs[m_Current]->Look.Fit = true;
@@ -1899,6 +2119,41 @@ bool Studio::EndEffect(const Tuning &tuning, bool keep)
             default: break;
         }
     }
+    Refresh();
+    if (!good)
+        Say(IDS_NO_MEMORY);
+    return good;
+}
+
+bool Studio::StartLook(LayerLook *look)
+{
+    FinishPending();
+    if (!Doc() || Tracking() || m_EffectOpen)
+        return false;
+    *look = m_LookOld = LookOf(Doc()->ActiveLayer());
+    m_EffectOpen = m_LookOpen = true;
+    return true;
+}
+
+void Studio::TryLook(const LayerLook &look, bool preview)
+{
+    if (!m_LookOpen)
+        return;
+    Doc()->TryLook(preview ? look : m_LookOld);
+    Changed(Doc()->Bounds());
+    InvalidateCanvas();
+}
+
+bool Studio::EndLook(const LayerLook &look, bool keep)
+{
+    bool good;
+
+    if (!m_LookOpen)
+        return false;
+    TryLook(look, false);
+    m_EffectOpen = m_LookOpen = false;
+    Name(IDS_LAYER_STYLE);
+    good = !keep || Doc()->SetLook(look);
     Refresh();
     if (!good)
         Say(IDS_NO_MEMORY);

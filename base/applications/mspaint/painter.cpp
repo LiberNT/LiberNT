@@ -136,6 +136,11 @@ static plutovg_path_t *ParseIcon(const char *data, int size)
     return path;
 }
 
+static float GridOf(Icon icon)
+{
+    return icon == Icon::Swap ? 16.0f : icon == Icon::Open || icon == Icon::Check ? 12.0f : 20.0f;
+}
+
 void Painter::Glyph(Icon icon, const Box &box, int size, Pixel color)
 {
     plutovg_path_t *&path = m_Icons[(int)icon];
@@ -149,7 +154,7 @@ void Painter::Glyph(Icon icon, const Box &box, int size, Pixel color)
     plutovg_canvas_save(m_Canvas);
     plutovg_canvas_translate(m_Canvas, (float)(box.Left + (box.Width() - size) / 2),
                              (float)(box.Top + (box.Height() - size) / 2));
-    plutovg_canvas_scale(m_Canvas, size / 20.0f, size / 20.0f);
+    plutovg_canvas_scale(m_Canvas, size / GridOf(icon), size / GridOf(icon));
     SetColor(color);
     plutovg_canvas_fill_path(m_Canvas, path);
     plutovg_canvas_restore(m_Canvas);

@@ -37,6 +37,7 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "用绘图色填充(&F)\tCtrl+Backspace", CMD_FILL
         MENUITEM "用第二色填充(&E)\tCtrl+Shift+Backspace", CMD_FILL_SECOND
+        MENUITEM "用周围内容智能填充(&Q)\tShift+F5", CMD_SMART_FILL
         MENUITEM "用图案填充(&N)", CMD_PATTERN_FILL
         MENUITEM "将选区用作图案(&G)", CMD_PATTERN_SET
         MENUITEM "将选区用作笔尖(&I)", CMD_TIP_SET
@@ -144,6 +145,7 @@ BEGIN
             MENUITEM "阈值(&Z)...", CMD_ADJUST_FIRST + 12
             MENUITEM "反相(&I)", CMD_ADJUST_FIRST + 13
         END
+        MENUITEM "抠除背景(&T)", CMD_CUTOUT
         MENUITEM "编辑调整(&E)...", CMD_ADJUST_EDIT
         POPUP "蒙版(&K)"
         BEGIN
@@ -163,10 +165,16 @@ BEGIN
         MENUITEM "锁定透明像素(&L)", CMD_LAYER_LOCK
         POPUP "图层效果(&Y)"
         BEGIN
+            MENUITEM "混合选项(&B)...", CMD_STYLE_EDIT
+            MENUITEM SEPARATOR
             MENUITEM "投影(&D)...", CMD_EFFECT_FIRST + 33
             MENUITEM "内阴影(&I)...", CMD_EFFECT_FIRST + 45
             MENUITEM "外发光(&G)...", CMD_EFFECT_FIRST + 46
             MENUITEM "颜色叠加(&C)...", CMD_EFFECT_FIRST + 47
+            MENUITEM "描边(&O)...", CMD_EFFECT_FIRST + 48
+            MENUITEM SEPARATOR
+            MENUITEM "转换为图层(&L)", CMD_STYLE_LAYERS
+            MENUITEM "移除效果(&R)", CMD_STYLE_CLEAR
         END
         MENUITEM SEPARATOR
         POPUP "混合模式(&B)"
@@ -231,6 +239,7 @@ BEGIN
         MENUITEM "快速蒙版(&Q)\tQ", CMD_QUICK_MASK
         MENUITEM SEPARATOR
         MENUITEM "色彩范围(&N)...", CMD_EFFECT_FIRST + 31
+        MENUITEM "主体(&J)", CMD_SELECT_SUBJECT
         MENUITEM "图层像素(&L)", CMD_SELECT_LAYER
         MENUITEM "图层蒙版(&M)", CMD_SELECT_MASK
         MENUITEM SEPARATOR
@@ -418,6 +427,18 @@ BEGIN
     END
 END
 
+IDM_BRUSH MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "油画，平头", CMD_BRUSH_FIRST
+        MENUITEM "墨水", CMD_BRUSH_FIRST + 1
+        MENUITEM "干粉笔", CMD_BRUSH_FIRST + 2
+        MENUITEM "柔气笔", CMD_BRUSH_FIRST + 3
+        MENUITEM "自定义笔尖", CMD_BRUSH_FIRST + 4
+    END
+END
+
 IDM_GRADIENT MENU
 BEGIN
     POPUP ""
@@ -447,6 +468,7 @@ BEGIN
     BEGIN
         MENUITEM "自由选择\tL", CMD_TOOL_FIRST + 2
         MENUITEM "多边形选择\tL", CMD_TOOL_FIRST + 17
+        MENUITEM "磁性选择\tL", CMD_TOOL_FIRST + 26
     END
 END
 
@@ -513,6 +535,7 @@ END
 STRINGTABLE
 BEGIN
     IDS_APP "画图"
+    IDS_COLOR "颜色"
     IDS_TOOL_MOVE "移动 (V)"
     IDS_TOOL_SELECT "矩形选择 (M)"
     IDS_TOOL_LASSO "自由选择 (L)"
@@ -559,20 +582,20 @@ BEGIN
     IDS_SHAPE_BOTH "填充并描边"
     IDS_SIZE "大小"
     IDS_OPACITY "不透明度"
-    IDS_SIZE_VALUE "大小 %d"
-    IDS_OPACITY_VALUE "不透明度 %d%%"
-    IDS_TOLERANCE_VALUE "容差 %d"
+    IDS_FILL "填充"
+    IDS_LAYER_COUNT "%d 个图层"
+    IDS_TOLERANCE "容差"
     IDS_PIXELS "%d 像素"
     IDS_PERCENT "%d%%"
-    IDS_PRESSURE_ON "压感开"
-    IDS_PRESSURE_OFF "压感关"
+    IDS_PRESSURE "压感"
+    IDS_ONE_LAYER "1 个图层"
     IDS_VIEW_VALUE "旋转 %d°，%d%%"
     IDS_CROP_HINT "按 Enter 裁剪，按 Esc 取消"
     IDS_RULER_VALUE "%d 像素，%d°"
     IDS_SELECTION_VALUE "%d x %d 像素"
     IDS_LAYERS "图层"
-    IDS_HIDDEN "隐藏"
-    IDS_LAYER_INFO "%s，%d%%"
+    IDS_NEW_MASK "添加图层蒙版"
+    IDS_NEW_ADJUSTMENT "新建调整图层"
     IDS_UNDO "撤销 (Ctrl+Z)"
     IDS_REDO "重做 (Ctrl+Y)"
     IDS_ADD_LAYER "添加图层"
@@ -588,7 +611,7 @@ BEGIN
     IDS_PASTED_LAYER "已粘贴"
     IDS_UNTITLED "未命名 %d"
     IDS_CONTIGUOUS "相连区域"
-    IDS_EVERYWHERE "整幅图片"
+    IDS_SWATCHES "色板"
     IDS_LAYER_HIDDEN "此图层已隐藏。请显示后再在其上绘画。"
     IDS_NO_MEMORY "内存不足，无法完成此操作。"
     IDS_OPEN_FAILED "画图无法打开“%s”。"
@@ -665,7 +688,7 @@ BEGIN
     IDS_GRADIENT_ANGLE "角度"
     IDS_GRADIENT_REFLECTED "对称"
     IDS_GRADIENT_DIAMOND "菱形"
-    IDS_GRADIENT_COLORS "双色"
+    IDS_BRUSHES "画笔"
     IDS_GRADIENT_FADE "颜色到透明"
     IDS_BRIGHTNESS "亮度"
     IDS_CONTRAST "对比度"
@@ -719,15 +742,15 @@ BEGIN
     IDS_FUZZINESS "容差"
     IDS_WIDTH "宽度"
     IDS_PLACE "由内向外"
-    IDS_HARDNESS_VALUE "硬度 %d%%"
-    IDS_SMOOTHING_VALUE "平滑 %d%%"
+    IDS_HARDNESS "硬度"
+    IDS_SMOOTHING "平滑"
     IDS_TRANSFORM "自由变换"
     IDS_TRANSFORM_HINT "%s，%d°。按 Enter 应用，按 Esc 取消"
     IDS_POLYGON_HINT "按 Enter 或双击闭合形状"
     IDS_CLONE_HINT "按住 Alt 单击要仿制的区域。"
     IDS_ADJUST_ONLY "此调整图层没有像素。请添加蒙版后在其上绘画。"
     IDS_LAYER_EMPTY "此图层为空。"
-    IDS_LOCKED_INFO "%s，已锁定"
+    IDS_NEW_GROUP "编组"
     IDS_MORE_TOOLS "%s。右键单击查看更多工具"
     IDS_MASK_HINT "图层蒙版。单击可在其上绘画，按住 Shift 单击可关闭"
     IDS_SHARP "锐利（最适合照片）"
@@ -772,4 +795,20 @@ BEGIN
     IDS_GROUP_NAME "组"
     IDS_GROUP_ONLY "这是一个组。请选择其中的图层进行绘画。"
     IDS_FOLD_GROUP "展开或折叠组"
+    IDS_TOO_MANY_LAYERS "一幅图片最多可以有 128 个图层。请先合并一些图层，再添加文字。"
+    IDS_TOOL_SETTINGS "工具设置"
+    CMD_ZOOM_IN "放大"
+    CMD_ZOOM_OUT "缩小"
+    IDS_BLEND_MODE "混合模式"
+    IDS_DEFAULT_COLORS "黑白默认颜色"
+    IDS_NUMBER_HINT "%s。拖动可更改，单击可输入"
+    IDS_SWAP_COLORS "交换颜色"
+    IDS_LAYER_STYLE "图层样式"
+    IDS_BLENDING "混合选项"
+    IDS_TOOL_MAGNET "磁性选择 (L)"
+    IDS_MAGNET_HINT "沿边缘移动。按 Enter 或双击可闭合选区"
+    IDS_SUBJECT "选择主体"
+    IDS_SMART_FILL "智能填充"
+    IDS_NO_SUBJECT "找不到突出的主体。请先在主体周围画一个大致的选区。"
+    IDS_NO_SURROUNDINGS "选区周围没有足够的图片内容可用于填充，或者选区太大。"
 END

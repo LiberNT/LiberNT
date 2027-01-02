@@ -645,48 +645,256 @@ Styled(Effect Kind, int Opacity, Pixel Color, bool Clipped)
         Doc->ClipLayer(2, true);
     DefaultTuning(Kind, Color, 0, &Values);
     Values.Values[0] = Opacity;
-    ok(Doc->AddStyle(L"Style", Values), "Effect %d fails\n", (int)Kind);
+    ok(Doc->SetStyle(StyleSlot(Kind), ToStyle(Values)), "Effect %d fails\n", (int)Kind);
     return Doc;
+}
+
+static void
+SameAsFresh(Document *Doc, const char *What)
+{
+    List<uint8_t> Bytes;
+    Document *Read;
+
+    ok(SaveLayers(Doc, &Bytes), "%s: no file\n", What);
+    Read = LoadLayers(Bytes.Data(), (size_t)Bytes.Count());
+    ok(Read && !memcmp(Read->Flat()->Data, Doc->Flat()->Data, Doc->Flat()->Bytes()), "%s: the picture is stale\n", What);
+    for (int i = 0; Read && i < Doc->LayerCount(); i++)
+    {
+        for (int k = 0; k < StyleCount; k++)
+            ok(Read->LayerAt(i).Styles[k].Same(Doc->LayerAt(i).Styles[k]), "%s: effect %d changes\n", What, k);
+    }
+    delete Read;
+}
+
+static void
+SameAsLayers(Document *Doc, const char *What)
+{
+    static const wchar_t *const Names[StyleCount] = { L"0", L"1", L"2", L"3", L"4" };
+    Image *Before = Doc->Flat()->Clone();
+    int Position = Doc->Position(), Active = Doc->ActiveIndex();
+    Document *Plain = Doc->WithoutStyles();
+
+    ok(Plain && !memcmp(Plain->Flat()->Data, Before->Data, Before->Bytes()), "%s: without effects it looks different\n",
+       What);
+    delete Plain;
+    ok(Doc->StylesToLayers(Names) && !HasStyles(Doc->ActiveLayer()), "%s: no layers\n", What);
+    ok(!wcscmp(Doc->ActiveLayer().Name, L"Ink"), "%s: another layer is active\n", What);
+    ok(!memcmp(Doc->Flat()->Data, Before->Data, Before->Bytes()), "%s: the layers look different\n", What);
+    ok(Doc->Undo() && Doc->Position() == Position && Doc->ActiveIndex() == Active, "%s: no single step\n", What);
+    ok(!memcmp(Doc->Flat()->Data, Before->Data, Before->Bytes()), "%s: undo looks different\n", What);
+    Before->Release();
 }
 
 static void
 TestStyles()
 {
+    static const Effect Kinds[StyleCount] = { Effect::Shadow, Effect::OuterGlow, Effect::InnerShadow, Effect::ColorOverlay,
+                                                Effect::Rim };
     Document *Doc = Styled(Effect::ColorOverlay, 100, 0xFF00FF00, false);
+    Style Next;
+    LayerLook Look;
+    Tuning Values;
 
-    ok(Doc->LayerCount() == 3 && Doc->ActiveIndex() == 1, "Wrong layers\n");
-    ok(Doc->LayerAt(2).Clipped && !wcscmp(Doc->LayerAt(2).Name, L"Style"), "The color is not on its layer\n");
+    ok(Doc->LayerCount() == 2 && Doc->ActiveIndex() == 1, "Wrong layers\n");
     ok_hex(Flat(Doc, 15, 15), 0xFF00FF00);
     ok_hex(Flat(Doc, 9, 15), 0xFFFFFFFF);
-    ok(Doc->Undo() && Doc->LayerCount() == 2, "One step does not undo it\n");
+    ok(Doc->Undo() && !HasStyles(Doc->ActiveLayer()), "One step does not undo it\n");
+    ok_hex(Flat(Doc, 15, 15), 0xFFFF0000);
+    ok(Doc->Redo() && HasStyles(Doc->ActiveLayer()), "One step does not redo it\n");
+    ok_hex(Flat(Doc, 15, 15), 0xFF00FF00);
+    ok(Doc->ClearStyles() && !Doc->ClearStyles(), "Wrong clearing\n");
     ok_hex(Flat(Doc, 15, 15), 0xFFFF0000);
     delete Doc;
 
     Doc = Styled(Effect::InnerShadow, 100, 0xFF000000, false);
-    ok(Doc->LayerCount() == 3 && Doc->ActiveIndex() == 1 && Doc->LayerAt(2).Clipped, "Wrong layers\n");
     ok(RedOf(Flat(Doc, 10, 10)) < RedOf(Flat(Doc, 19, 19)), "The shadow is not at the light side\n");
     ok_hex(Flat(Doc, 9, 9), 0xFFFFFFFF);
     delete Doc;
 
-    Doc = Styled(Effect::OuterGlow, 100, 0xFF0000FF, false);
-    ok(Doc->LayerCount() == 3 && Doc->ActiveIndex() == 2, "Wrong layers\n");
-    ok(AlphaOf(Doc->LayerAt(1).Pixels->Row(15)[8]) > 64 &&
-       AlphaOf(Doc->LayerAt(1).Pixels->Row(15)[8]) > AlphaOf(Doc->LayerAt(1).Pixels->Row(15)[2]) + 16, "Wrong glow\n");
+    for (int Place = -1; Place <= 1; Place++)
+    {
+        Doc = Styled(Effect::Rim, 100, 0xFF00FF00, false);
+        Next = Doc->ActiveLayer().Styles[RimSlot];
+        Next.Distance = (int16_t)Place;
+        Next.Size = 4;
+        ok(Doc->SetStyle(RimSlot, Next), "No outline\n");
+        ok_hex(Flat(Doc, Place < 0 ? 9 : Place > 0 ? 5 : 7, 15), 0xFFFFFFFF);
+        ok_hex(Flat(Doc, Place < 0 ? 10 : Place > 0 ? 6 : 8, 15), 0xFF00FF00);
+        ok_hex(Flat(Doc, Place < 0 ? 13 : Place > 0 ? 9 : 11, 15), 0xFF00FF00);
+        ok_hex(Flat(Doc, Place < 0 ? 14 : Place > 0 ? 10 : 12, 15), 0xFFFF0000);
+        Doc->AddLayer(L"Top", NULL);
+        Doc->Fill(0xFF0000FF, NULL);
+        Doc->ClipLayer(2, true);
+        ok_hex(Flat(Doc, 15, 15), 0xFF0000FF);
+        ok_hex(Flat(Doc, Place < 0 ? 13 : Place > 0 ? 9 : 11, 15), 0xFF00FF00);
+        SameAsFresh(Doc, "outline under a clipped layer");
+        Doc->Activate(1);
+        SameAsLayers(Doc, "outline under a clipped layer");
+        Doc->Activate(2);
+        Image *Before = Doc->Flat()->Clone();
+        ok(Doc->MergeDown(), "No merging\n");
+        ok(!memcmp(Doc->Flat()->Data, Before->Data, Before->Bytes()), "Merging moves the outline\n");
+        Before->Release();
+        delete Doc;
+    }
+
+    for (int k = 0; k < 2 * StyleCount; k++)
+    {
+        int Slot = k / 2, Position;
+        bool Clipped = k & 1;
+        char What[32];
+        Doc = Styled(Kinds[Slot], 80, 0xFF2060C0, Clipped);
+        sprintf(What, "effect %d%s", Slot, Clipped ? ", clipped" : "");
+        ToTuning(Slot, Doc->ActiveLayer().Styles[Slot], &Values);
+        ok(ToStyle(Values).Same(Doc->ActiveLayer().Styles[Slot]) && Values.Values[0] == 80, "%s: other values\n", What);
+        SameAsFresh(Doc, What);
+        SameAsLayers(Doc, What);
+        Position = Doc->Position();
+
+        Doc->Select(Block(Doc, MakeBox(24, 12, 34, 30)), Combine::Replace);
+        ok(Doc->Fill(0xFF00C000, NULL), "%s: no fill\n", What);
+        SameAsFresh(Doc, What);
+        ok(Doc->Undo(), "%s: no undo\n", What);
+        SameAsFresh(Doc, What);
+        ok(Doc->Redo(), "%s: no redo\n", What);
+        SameAsFresh(Doc, What);
+        ok(Doc->AddCover(false), "%s: no mask\n", What);
+        SameAsFresh(Doc, What);
+        Doc->Select(Block(Doc, MakeBox(5, 26, 40, 28)), Combine::Replace);
+        Doc->TargetCover(true);
+        ok(Doc->Fill(0xFFFFFFFF, NULL), "%s: no fill in the mask\n", What);
+        SameAsFresh(Doc, What);
+        SameAsLayers(Doc, What);
+        ok(Doc->UseCover(false), "%s: the mask stays\n", What);
+        SameAsFresh(Doc, What);
+        ok(Doc->DuplicateLayer(L"Twin"), "%s: no copy\n", What);
+        SameAsFresh(Doc, What);
+        Doc->Deselect();
+        ok(Doc->Fill(0xFF101010, NULL), "%s: no fill in the copy\n", What);
+        SameAsFresh(Doc, What);
+        while (Doc->Position() > Position)
+            Doc->Undo();
+        SameAsFresh(Doc, What);
+
+        Next = Doc->ActiveLayer().Styles[Slot];
+        Next.Opacity = 30;
+        Look = LookOf(Doc->ActiveLayer());
+        Look.Styles[Slot] = Next;
+        Doc->TryLook(Look);
+        ok(Doc->Position() == Position, "%s: trying makes a step\n", What);
+        SameAsFresh(Doc, What);
+        for (int i = 0; i < StyleCount; i++)
+        {
+            DefaultTuning(Kinds[i], 0xFF402010 + 0x3000 * i, 0, &Values);
+            ok(Doc->SetStyle(i, ToStyle(Values)), "%s: no effect %d beside it\n", What, i);
+        }
+        SameAsFresh(Doc, What);
+        SameAsLayers(Doc, What);
+        Position = Doc->Position();
+        ok(Doc->SetStyle(Slot, Doc->ActiveLayer().Styles[Slot]) && Doc->Position() == Position, "%s: an empty step\n", What);
+        if (Doc->CanMergeDown() && !Clipped)
+        {
+            Image *Before = Doc->Flat()->Clone();
+            ok(Doc->MergeDown() && !HasStyles(Doc->ActiveLayer()), "%s: no merging\n", What);
+            ok(!memcmp(Doc->Flat()->Data, Before->Data, Before->Bytes()), "%s: merging looks different\n", What);
+            Before->Release();
+        }
+        Doc->GroupLayer(L"Group");
+        ok(!Doc->SetStyle(0, Next), "%s: a group takes an effect\n", What);
+        delete Doc;
+    }
+}
+
+static void
+TestFill()
+{
+    static const Effect Kinds[StyleCount] = { Effect::Shadow, Effect::OuterGlow, Effect::InnerShadow, Effect::ColorOverlay,
+                                              Effect::Rim };
+    Document *Doc = Styled(Effect::Rim, 100, 0xFF00FF00, false), *Read;
+    Image *Full, *Half;
+    List<uint8_t> Bytes;
+    LayerLook Look;
+    int Position = Doc->Position();
+
+    ok_int(Doc->ActiveLayer().Fill, 255);
+    Look = LookOf(Doc->ActiveLayer());
+    Look.Opacity = 255;
+    Look.Fill = 0;
+    Doc->TryLook(Look);
+    ok_hex(Flat(Doc, 15, 15), 0xFFFFFFFF);
+    ok_hex(Flat(Doc, 8, 15), 0xFF00FF00);
+    ok_int(Doc->Position(), Position);
+    Look.Fill = 255;
+    Doc->TryLook(Look);
     ok_hex(Flat(Doc, 15, 15), 0xFFFF0000);
+    ok(Doc->SetLayerFill(1, 0) && !Doc->SetLayerFill(1, 0), "No fill\n");
+    ok_int(Doc->Position(), Position + 1);
+    ok_hex(Flat(Doc, 15, 15), 0xFFFFFFFF);
+    ok_hex(Flat(Doc, 8, 15), 0xFF00FF00);
+    Doc->AddLayer(L"Top", NULL);
+    Doc->Fill(0xFF0000FF, NULL);
+    Doc->ClipLayer(2, true);
+    ok_hex(Flat(Doc, 15, 15), 0xFF0000FF);
+    ok_hex(Flat(Doc, 8, 15), 0xFF00FF00);
+    ok_hex(Flat(Doc, 3, 15), 0xFFFFFFFF);
+    SameAsFresh(Doc, "clipped on an empty fill");
+    Full = Doc->Flat()->Clone();
+    ok(Doc->MergeDown(), "No merging\n");
+    ok(!memcmp(Doc->Flat()->Data, Full->Data, Full->Bytes()), "Merging changes the picture\n");
+    ok_int(Doc->ActiveLayer().Fill, 255);
+    Full->Release();
     delete Doc;
 
-    for (int k = 0; k < 4; k++)
+    Doc = Styled(Effect::ColorOverlay, 100, 0xFF00FF00, false);
+    Doc->SetLayerFill(1, 0);
+    ok_hex(Flat(Doc, 15, 15), 0xFF00FF00);
+    ok_hex(Flat(Doc, 25, 25), 0xFFFFFFFF);
+    delete Doc;
+
+    Doc = Styled(Effect::Shadow, 100, 0xFF000000, false);
+    Full = Doc->Flat()->Clone();
+    Doc->SetLayerFill(1, 0);
+    ok_hex(Flat(Doc, 15, 15), 0xFFFFFFFF);
+    ok(Flat(Doc, 21, 21) != 0xFFFFFFFF && Flat(Doc, 21, 21) == Full->Row(21)[21], "The shadow fades\n");
+    Full->Release();
+    delete Doc;
+
+    Doc = Sample();
+    for (int i = 0; i < Doc->LayerCount(); i++)
     {
-        static const Effect Kinds[4] = { Effect::Shadow, Effect::InnerShadow, Effect::OuterGlow, Effect::ColorOverlay };
-        Doc = Styled(Kinds[k], 100, 0xFF00FF00, true);
-        ok(Doc->LayerAt(2).Clipped && Doc->LayerAt(3).Clipped, "Effect %d leaves the group\n", k);
-        ok_hex(Flat(Doc, 31, 25), 0xFFFFFFFF);
-        if (k & 1)
-            ok_hex(Flat(Doc, 9, 15), 0xFF808080);
-        if (k == 0 || k == 2)
-            ok_hex(Flat(Doc, 15, 15), 0xFFFF0000);
-        if (k == 3)
-            ok_hex(Flat(Doc, 15, 15), 0xFF00FF00);
+        if (HasStyles(Doc->LayerAt(i)))
+            continue;
+        uint8_t Old = Doc->LayerAt(i).Opacity;
+        Doc->SetLayerOpacity(i, (uint8_t)Mul255(Old, 100));
+        Half = Doc->Flat()->Clone();
+        Doc->SetLayerOpacity(i, Old);
+        ok(Doc->SetLayerFill(i, 100), "Layer %d: no fill\n", i);
+        ok(i + 1 < Doc->LayerCount() && Doc->LayerAt(i + 1).Clipped ? true : Farthest(Doc->Flat(), Half) <= 2,
+           "Layer %d: fill differs from opacity by %d\n", i, Farthest(Doc->Flat(), Half));
+        Half->Release();
+    }
+    SameAsFresh(Doc, "every layer half filled");
+    ok(SavePsd(Doc, &Bytes), "No file\n");
+    Read = LoadPsd(Bytes.Data(), (size_t)Bytes.Count(), L"Background");
+    ok(Read != NULL, "The file does not open\n");
+    for (int i = 0; Read && i < Doc->LayerCount(); i++)
+        ok_int(Read->LayerAt(i).Fill, Doc->LayerAt(i).Fill);
+    ok(Read && Farthest(Read->Flat(), Doc->Flat()) <= 1, "Photoshop files change the picture\n");
+    delete Read;
+    delete Doc;
+
+    for (int k = 0; k < 4 * StyleCount; k++)
+    {
+        Document *Plain;
+        Doc = Styled(Kinds[k / 4], 80, 0xFF2060C0, k & 1);
+        if (k & 2)
+            Doc->SetLayerOpacity(Doc->ActiveIndex(), 150);
+        Doc->SetLayerFill(Doc->ActiveIndex(), 90);
+        SameAsFresh(Doc, "an effect on a half filled layer");
+        Plain = Doc->WithoutStyles();
+        ok(Plain && ((k & 1) || Farthest(Plain->Flat(), Doc->Flat()) <= 2), "Effect %d, %d: the layers are off by %d\n", k / 4, k & 3,
+           Plain ? Farthest(Plain->Flat(), Doc->Flat()) : 0);
+        delete Plain;
         delete Doc;
     }
 }
@@ -727,7 +935,7 @@ TestSetsInFiles()
         At++;
     ok(!memcmp(Bytes.Data() + At, Mark, sizeof(Mark)), "The values are not in the file\n");
     Older.Append(Bytes.Data(), 54);
-    Older.Append(Bytes.Data() + 55, At - 56);
+    Older.Append(Bytes.Data() + 57, At - 60);
     Older.Append(Bytes.Data() + At, 4);
     Older.Append(Bytes.Data() + At + 6, OldValues * 4);
     Older.Append(Bytes.Data() + At + 6 + MaxValues * 4, Bytes.Count() - At - 6 - MaxValues * 4);
@@ -995,7 +1203,7 @@ Change(Document *Doc, int Which)
         case 20: return Doc->Undo();
         case 21:
             DefaultTuning(Effect::Shadow, 0xFF000000, 0, &Values);
-            return Doc->AddStyle(L"Shadow", Values);
+            return Doc->SetStyle(StyleSlot(Values.Kind), ToStyle(Values));
         case 22:
         case 23:
         case 24:
@@ -1010,7 +1218,7 @@ Change(Document *Doc, int Which)
         case 27:
         case 28:
             DefaultTuning(Which == 27 ? Effect::InnerShadow : Effect::OuterGlow, 0xFF000000, 0, &Values);
-            return Doc->AddStyle(L"Style", Values);
+            return Doc->SetStyle(StyleSlot(Values.Kind), ToStyle(Values));
         case 29:
         case 30:
         case 31:
@@ -1038,6 +1246,7 @@ Change(Document *Doc, int Which)
         case 43: return Doc->DuplicateLayer(L"Copy");
         case 44: return Doc->PlaceLayer(3, 0, 0);
         case 45: return Doc->DeleteLayer();
+        case 46: return Doc->StylesToLayers(NULL);
         case 39:
         {
             Mask *Shape = Block(Doc, MakeBox(0, 0, 40, 20));
@@ -1065,7 +1274,7 @@ TestLowMemory()
 {
     long Start = LiveBlocks;
 
-    for (int Turn = 0; Turn < 92; Turn++)
+    for (int Turn = 0; Turn < 94; Turn++)
     {
         int Which = Turn / 2;
         bool Done = false;
@@ -1075,7 +1284,16 @@ TestLowMemory()
         {
             Document *Doc = Sample();
             Doc->Activate(1);
-            if (Which > 40)
+            if (Which == 46)
+            {
+                Tuning Values;
+                for (int i = 0; i < StyleCount; i++)
+                {
+                    DefaultTuning(StyleKind(i), 0xFF000000, 0, &Values);
+                    Doc->SetStyle(i, ToStyle(Values));
+                }
+            }
+            else if (Which > 40)
                 Doc->GroupLayer(L"Group");
             uint32_t Before = Print(Doc);
             Refusals = 0;
@@ -1087,6 +1305,7 @@ TestLowMemory()
             if (!Done)
             {
                 ok(Print(Doc) == Before, "Change %d stops halfway at block %d\n", Which, (int)Limit);
+                ok(!Doc->Bare(), "Change %d loses an effect at block %d\n", Which, (int)Limit);
                 Points++;
             }
             if (!Done && !Hit)
@@ -1157,6 +1376,7 @@ START_TEST(editing)
     TestGroupsAtRandom();
     TestHistorySize();
     TestStyles();
+    TestFill();
     TestSetsInFiles();
     TestFiles();
     TestPhotoshop();

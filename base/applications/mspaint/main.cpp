@@ -69,6 +69,7 @@ public:
     void Menu(int id, const Box &anchor);
     void EditLayerName(int index, const Box &box);
     void EditColorCode(const Box &box);
+    void EditNumber(const Box &box, int field, int value);
     void Run(int command);
     void TitleChanged();
 
@@ -102,6 +103,7 @@ private:
     void NewPicture();
     void SizeDialog(bool canvas);
     void RunEffect(Effect kind, bool onLayer);
+    void RunStyle(int slot);
     void NewAdjustment(Effect kind);
     bool AcceptsLoss(Tab *item, const wchar_t *path);
     void Recover();
@@ -363,10 +365,45 @@ void Shell::PrepareMenu(HMENU menu)
     }
 }
 
+static RECT WorkArea(HMONITOR monitor)
+{
+    MONITORINFO info = { sizeof(info) };
+
+    if (!GetMonitorInfoW(monitor, &info))
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &info.rcWork, 0);
+    return info.rcWork;
+}
+
+static void FitDesktop(RECT *window)
+{
+    RECT desk = WorkArea(MonitorFromRect(window, MONITOR_DEFAULTTONEAREST));
+    LONG width = Min(window->right - window->left, desk.right - desk.left);
+    LONG height = Min(window->bottom - window->top, desk.bottom - desk.top);
+
+    window->left = Clamp(window->left, desk.left, desk.right - width);
+    window->top = Clamp(window->top, desk.top, desk.bottom - height);
+    window->right = window->left + width;
+    window->bottom = window->top + height;
+}
+
+static HMENU MenuWith(HMENU menu, UINT command)
+{
+    for (int i = GetMenuItemCount(menu) - 1; i >= 0; i--)
+    {
+        HMENU sub = GetSubMenu(menu, i), found = sub ? MenuWith(sub, command) : NULL;
+        if (found)
+            return found;
+        if (GetMenuItemID(menu, i) == command)
+            return menu;
+    }
+    return NULL;
+}
+
 void Shell::Menu(int id, const Box &anchor)
 {
-    HMENU bar = id == IDM_LAYER ? NULL : LoadMenuW(m_Instance, MAKEINTRESOURCEW(id));
-    HMENU menu = bar ? GetSubMenu(bar, 0) : GetSubMenu(GetMenu(m_Window), LayerMenu);
+    HMENU layers = GetSubMenu(GetMenu(m_Window), LayerMenu);
+    HMENU bar = id == IDM_LAYER || id == IDM_ADJUST ? NULL : LoadMenuW(m_Instance, MAKEINTRESOURCEW(id));
+    HMENU menu = bar ? GetSubMenu(bar, 0) : id == IDM_LAYER ? layers : MenuWith(layers, CMD_ADJUST_FIRST + 1);
     POINT at = { anchor.Left, anchor.Bottom };
     TPMPARAMS avoid = { sizeof(avoid), { anchor.Left, anchor.Top, anchor.Right, anchor.Bottom } };
     UINT command;
@@ -391,7 +428,7 @@ void Shell::Menu(int id, const Box &anchor)
 
 void Shell::StartEdit(int index, const Box &box, const wchar_t *text)
 {
-    Face face = { NULL, 14.0f * m_Dpi / 96, index < 0 ? 400 : 600, false, false };
+    Face face = { NULL, 12.0f * m_Dpi / 96, 400, false, false };
 
     FinishEdit(true);
     m_EditIndex = index;
@@ -449,6 +486,13 @@ void Shell::FinishEdit(bool keep)
         return;
     if (m_EditIndex >= 0)
         m_Studio->RenameLayer(m_EditIndex, text);
+    else if (m_EditIndex < -1)
+    {
+        wchar_t *end;
+        long value = wcstol(text, &end, 10);
+        if (end != text)
+            m_Studio->EnterField((Field)(-2 - m_EditIndex), (int)Clamp(value, 0L, 1000L));
+    }
     else if (ParseColor(text, &color))
         m_Studio->SetColor(0, color);
 }
@@ -464,6 +508,14 @@ void Shell::EditColorCode(const Box &box)
 
     StringCchPrintfW(text, ARRAYSIZE(text), L"%06X", m_Studio->Options().Colors[0] & 0xFFFFFF);
     StartEdit(-1, box, text);
+}
+
+void Shell::EditNumber(const Box &box, int field, int value)
+{
+    wchar_t text[16];
+
+    StringCchPrintfW(text, ARRAYSIZE(text), L"%d", value);
+    StartEdit(-2 - field, box, text);
 }
 
 LRESULT CALLBACK Shell::EditProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, UINT_PTR id,
@@ -505,7 +557,8 @@ void Shell::TitleChanged()
         return;
     Text(IDS_APP, app, ARRAYSIZE(app));
     if (m_Studio->Doc())
-        StringCchPrintfW(title, ARRAYSIZE(title), L"%s - %s", m_Studio->At(m_Studio->CurrentTab())->Title, app);
+        StringCchPrintfW(title, ARRAYSIZE(title), L"%s%s - %s", m_Studio->At(m_Studio->CurrentTab())->Title,
+                         m_Studio->Doc()->Modified() ? L" *" : L"", app);
     else
         StringCchCopyW(title, ARRAYSIZE(title), app);
     SetWindowTextW(m_Window, title);
@@ -939,6 +992,18 @@ void Shell::RunEffect(Effect kind, bool onLayer)
     m_Studio->EndEffect(tuning, keep);
 }
 
+void Shell::RunStyle(int slot)
+{
+    LayerLook look;
+    bool keep;
+
+    if (!m_Studio->StartLook(&look))
+        return;
+    keep = AskStyle(m_Instance, m_Window, m_Studio, slot, &look);
+    SetCursor(LoadCursorW(NULL, IDC_WAIT));
+    m_Studio->EndLook(look, keep);
+}
+
 void Shell::NewAdjustment(Effect kind)
 {
     const Settings &settings = m_Studio->Options();
@@ -1060,7 +1125,11 @@ void Shell::Run(int command)
         return;
     if (command > CMD_EFFECT_FIRST && command < CMD_EFFECT_FIRST + (int)Effect::Count)
     {
-        RunEffect((Effect)(command - CMD_EFFECT_FIRST), false);
+        int slot = StyleSlot((Effect)(command - CMD_EFFECT_FIRST));
+        if (slot >= 0)
+            RunStyle(slot);
+        else
+            RunEffect((Effect)(command - CMD_EFFECT_FIRST), false);
         return;
     }
     if (command > CMD_ADJUST_FIRST && command < CMD_ADJUST_FIRST + (int)Effect::Count)
@@ -1070,6 +1139,7 @@ void Shell::Run(int command)
     }
     switch (command)
     {
+        case CMD_STYLE_EDIT: RunStyle(-1); break;
         case CMD_ADJUST_EDIT: RunEffect(Effect::None, true); break;
         case CMD_NEW: NewPicture(); break;
         case CMD_OPEN: OpenDialog(); break;
@@ -1095,6 +1165,12 @@ void Shell::Run(int command)
             ShellAboutW(m_Window, app, about, LoadIconW(m_Instance, MAKEINTRESOURCEW(IDI_PAINT)));
             break;
         }
+        case CMD_CUTOUT:
+        case CMD_SELECT_SUBJECT:
+        case CMD_SMART_FILL:
+            SetCursor(LoadCursorW(NULL, IDC_WAIT));
+            m_Studio->Command(command);
+            break;
         default: m_Studio->Command(command); break;
     }
 }
@@ -1313,8 +1389,9 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
         case WM_GETMINMAXINFO:
         {
             MINMAXINFO *info = (MINMAXINFO *)lParam;
-            info->ptMinTrackSize.x = MulDiv(MinWidth, m_Dpi, 96);
-            info->ptMinTrackSize.y = MulDiv(MinHeight, m_Dpi, 96);
+            RECT desk = WorkArea(MonitorFromWindow(m_Window, MONITOR_DEFAULTTONEAREST));
+            info->ptMinTrackSize.x = Min<LONG>(MulDiv(MinWidth, m_Dpi, 96), desk.right - desk.left);
+            info->ptMinTrackSize.y = Min<LONG>(MulDiv(MinHeight, m_Dpi, 96), desk.bottom - desk.top);
             return 0;
         }
 
@@ -1348,7 +1425,7 @@ LRESULT Shell::Handle(UINT message, WPARAM wParam, LPARAM lParam)
             if (LOWORD(lParam) == HTCLIENT && (HWND)wParam == m_Window)
             {
                 static const LPCWSTR Cursors[] = { IDC_ARROW, IDC_HAND, IDC_CROSS, IDC_SIZEALL, IDC_IBEAM, NULL,
-                                                   IDC_SIZEALL };
+                                                   IDC_SIZEALL, IDC_SIZEWE };
                 POINT at;
                 GetCursorPos(&at);
                 ScreenToClient(m_Window, &at);
@@ -1611,10 +1688,18 @@ int Shell::Run(int argc, wchar_t **argv, int show)
             placement.showCmd = (UINT)show;
         else if (placement.showCmd == SW_SHOWMINIMIZED)
             placement.showCmd = SW_SHOWNORMAL;
+        FitDesktop(&placement.rcNormalPosition);
         SetWindowPlacement(m_Window, &placement);
     }
     else
+    {
+        RECT place;
+        GetWindowRect(m_Window, &place);
+        FitDesktop(&place);
+        SetWindowPos(m_Window, NULL, place.left, place.top, place.right - place.left, place.bottom - place.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
         ShowWindow(m_Window, show);
+    }
     UpdateWindow(m_Window);
     TitleChanged();
     while (GetMessageW(&message, NULL, 0, 0) > 0)
@@ -1629,6 +1714,10 @@ int Shell::Run(int argc, wchar_t **argv, int show)
 
 }
 
+#if DBG
+extern "C" int SelfTest();
+#endif
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show)
 {
     INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES };
@@ -1637,6 +1726,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show)
     int argc = 0, result = 1;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
 
+#if DBG
+    int failed = SelfTest();
+    if (failed >= 0)
+        return failed;
+#endif
     if (!argv || FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED)))
         return 1;
     InitCommonControlsEx(&controls);

@@ -14,6 +14,7 @@ namespace Paint
 
 const int MaxLayers = 128;
 const int MaxDepth = 10;
+const int MaxTyped = 1024;
 const int MaxName = 64;
 
 enum class Blend : uint8_t
@@ -48,10 +49,63 @@ enum class Blend : uint8_t
     Count
 };
 
+struct Wording
+{
+    wchar_t Font[32];
+    float Size;
+    int Weight;
+    bool Italic, Underline;
+    Pixel Color;
+    int Opacity;
+    float X, Y;
+    int Count;
+    wchar_t Text[MaxTyped];
+    int Refs;
+
+    static Wording *Create();
+    Wording *AddRef()
+    {
+        Refs++;
+        return this;
+    }
+    void Release()
+    {
+        if (!--Refs)
+            Free(this);
+    }
+    Wording *Moved(int dx, int dy) const;
+    bool Same(const Wording *other) const;
+};
+
+const int StyleCount = 5;
+const int StylesBelow = 2;
+const int RimSlot = 4;
+
+struct Style
+{
+    bool On;
+    uint8_t Opacity;
+    int16_t Angle, Distance, Size;
+    Pixel Color;
+
+    bool Same(const Style &other) const
+    {
+        return On == other.On && (!On || (Opacity == other.Opacity && Angle == other.Angle &&
+                                          Distance == other.Distance && Size == other.Size && Color == other.Color));
+    }
+};
+
+int StyleSlot(Effect kind);
+Effect StyleKind(int slot);
+bool ValidStyle(int slot, const Style &style);
+Style ToStyle(const Tuning &tuning);
+void ToTuning(int slot, const Style &style, Tuning *tuning);
+
 struct Layer
 {
     Image *Pixels;
     Mask *Cover;
+    Wording *Words;
     wchar_t Name[MaxName];
     bool Visible;
     bool Clipped;
@@ -60,10 +114,26 @@ struct Layer
     bool Group;
     bool Closed;
     uint8_t Depth;
-    uint8_t Opacity;
+    uint8_t Opacity, Fill;
     Blend Mode;
     Tuning Adjust;
+    Style Styles[StyleCount];
 };
+
+bool HasStyles(const Layer &layer);
+
+inline unsigned Strength(const Layer &layer) { return Mul255(layer.Opacity, layer.Fill); }
+
+struct LayerLook
+{
+    Blend Mode;
+    uint8_t Opacity, Fill;
+    Style Styles[StyleCount];
+
+    bool Same(const LayerLook &other) const;
+};
+
+LayerLook LookOf(const Layer &layer);
 
 inline bool IsPlain(const Layer &layer) { return layer.Adjust.Kind == Effect::None && !layer.Group; }
 
@@ -120,7 +190,11 @@ public:
     bool AddAdjustment(const wchar_t *name, const Tuning &tuning);
     bool SetAdjustment(int index, const Tuning &tuning);
     void TryAdjustment(const Tuning &tuning);
-    bool AddStyle(const wchar_t *name, const Tuning &tuning);
+    bool SetStyle(int slot, const Style &style);
+    bool ClearStyles();
+    bool Bare() const { return m_Bare; }
+    bool StylesToLayers(const wchar_t *const *names);
+    Document *WithoutStyles() const;
     bool DuplicateLayer(const wchar_t *name);
     bool LayerFromSelection(const wchar_t *name, bool cut);
     bool DeleteLayer();
@@ -131,6 +205,8 @@ public:
     int FirstOf(int index) const;
     int ParentOf(int index) const;
     bool Shown(int index) const;
+    Box GroupBox() const;
+    bool MoveGroup(int dx, int dy);
     bool CanGroup() const;
     bool GroupLayer(const wchar_t *name);
     bool Ungroup();
@@ -144,10 +220,14 @@ public:
     bool ShowOnly(int index);
     bool SetLayerBlend(int index, Blend mode);
     bool SetLayerOpacity(int index, uint8_t opacity);
+    bool SetLayerFill(int index, uint8_t fill);
+    bool SetLook(const LayerLook &look);
+    void TryLook(const LayerLook &look);
     bool ClipLayer(int index, bool clipped);
     bool LockLayer(int index, bool locked);
 
     bool AddCover(bool hide);
+    bool CoverWith(Mask *cover);
     bool RemoveCover(bool apply);
     bool UseCover(bool use);
     bool InvertCover();
@@ -171,7 +251,9 @@ public:
     void Edited(const Box &area, bool moved = false);
     void ResetEdit();
     bool CommitEdit();
-    bool CommitMove(Mask *selection);
+    bool CommitMove(Mask *selection, Wording *words = NULL);
+    bool CommitText(Wording *words, const wchar_t *name);
+    void JoinSteps();
     void CancelEdit();
 
     bool Apply(const Tuning &tuning);
@@ -224,6 +306,22 @@ private:
     bool Start(State *state);
     static State *CopyState(const State *from);
     static void FreeState(State *state);
+    struct Look
+    {
+        Image *Pixels;
+        Mask *Cover;
+        Style Styles[StyleCount];
+        Image *Images[StyleCount];
+    };
+
+    static void FreeLook(Look *look);
+    void Dress();
+    bool Undress(const void *changed);
+    void Underlay(int index, int y, int left, int width, Pixel *out, Pixel *room, bool clip) const;
+    const Pixel *Overlay(int index, int y, int left, int width, Pixel *room, bool open) const;
+    void Close(int index, int y, int left, int width, Pixel *row) const;
+    void Edge(int index, int y, int left, int width, Pixel *out, bool clip) const;
+    static bool Unfold(State *state, int index, const wchar_t *const *names);
     bool MakeFlat(const State *state, Image **flat, Image **rows) const;
     void Show(State *state, Image *flat, Image *rows);
     bool Replace(State *state);
@@ -231,7 +329,7 @@ private:
     static size_t Dropped(const State *from, const State *to);
     static void FreeStep(Step &step);
     bool Travel(bool back);
-    bool Commit(bool move, Mask *selection);
+    bool Commit(bool move, Mask *selection, Wording *words, const wchar_t *name);
     static void PasteBits(const Step &step, const Pixel *bits);
     Mask *Target() const { return m_State->Quick ? m_State->Selection : OnCover() ? ActiveLayer().Cover : NULL; }
     void PutCover(const Box &area);
@@ -247,9 +345,11 @@ private:
     Image *m_Flat;
     Image *m_Rows;
     Tuner *m_Tuners;
+    Look *m_Looks, *m_OldLooks;
     Image *m_Before;
     Image *m_Work;
     bool m_CoverTarget;
+    bool m_Bare;
     Mask *m_LastSelection;
     Box m_Dirty;
     List<Step> m_Steps;

@@ -7,6 +7,8 @@
 
 #include "resource.h"
 #include "studio.h"
+#include "cutout.h"
+#include "repair.h"
 
 #include <wchar.h>
 
@@ -287,6 +289,12 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
                 m_Drag = Drag::Guide;
                 break;
             }
+            if (CanMoveGroup())
+            {
+                m_PullBox = Doc()->GroupBox();
+                m_Drag = Drag::Group;
+                break;
+            }
             if (CanEditLayer() && StartMove((modifiers & ModAlt) != 0))
                 m_Drag = Drag::Move;
             break;
@@ -310,6 +318,10 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
             m_Path.Clear();
             m_Path.Add(at);
             m_Drag = Drag::Lasso;
+            break;
+
+        case Tool::SelectMagnet:
+            MagnetPress(at, modifiers);
             break;
 
         case Tool::SelectPolygon:
@@ -404,8 +416,8 @@ void Studio::ToolDown(float x, float y, int modifiers, float pressure)
         case Tool::Text:
             if (m_Typing)
                 EndText(true);
-            else if (CanEditLayer())
-                StartText(at);
+            else
+                StartText(at, TextLayerAt(at));
             break;
 
         case Tool::Ruler:
@@ -514,6 +526,7 @@ void Studio::ToolMove(float x, float y, int modifiers, float pressure)
         }
 
         case Drag::Move:
+        case Drag::Group:
             m_To = at;
             if (modifiers & ModShift)
             {
@@ -523,7 +536,9 @@ void Studio::ToolMove(float x, float y, int modifiers, float pressure)
                     m_To.X = m_From.X;
             }
             PullMove();
-            ApplyMove(Round(m_To.X - m_From.X), Round(m_To.Y - m_From.Y));
+            InvalidateCanvas();
+            if (m_Drag == Drag::Move)
+                ApplyMove(Round(m_To.X - m_From.X), Round(m_To.Y - m_From.Y));
             break;
 
         case Drag::Outline:
@@ -601,6 +616,10 @@ void Studio::ToolUp(float x, float y, int modifiers)
             EndMove(Round(m_To.X - m_From.X), Round(m_To.Y - m_From.Y));
             break;
 
+        case Drag::Group:
+            MoveGroup(Round(m_To.X - m_From.X), Round(m_To.Y - m_From.Y));
+            break;
+
         case Drag::Guide:
         {
             int *guides = tab->Guides[m_GuideAxis], place = guides[m_Handle];
@@ -662,11 +681,23 @@ void Studio::CancelTool()
         memcpy(m_Quad, m_QuadStart, sizeof(m_Quad));
         DrawTransform(true);
     }
+    else if (m_Drag == Drag::Number)
+    {
+        Drag drag = m_Drag;
+        m_Drag = Drag::None;
+        if (FieldOf(m_Press) < Field::LayerOpacity)
+            PutField(FieldOf(m_Press), m_FieldFrom);
+        else
+            Doc()->TryLook(m_LookOld);
+        m_Drag = drag;
+    }
     else if (m_Drag == Drag::Crop)
         m_HasCrop = false;
     else if (m_Drag == Drag::Guide)
         m_Tabs[m_Current]->Guides[m_GuideAxis][m_Handle] = m_GuideStart;
     m_Path.Clear();
+    m_Trail.Clear();
+    m_Stops.Clear();
     m_Polygon = false;
     m_Drag = Drag::None;
     if (Doc())
@@ -733,8 +764,125 @@ void Studio::SelectShape(int modifiers)
         Say(IDS_NO_MEMORY);
 }
 
+bool Studio::SelectSubject(bool cover)
+{
+    Document *doc = Doc();
+    Mask *mask = SubjectMask(cover ? doc->ActiveLayer().Pixels : doc->Flat(), doc->Selection());
+
+    if (!mask)
+        return false;
+    if (MaskBounds(mask).Empty())
+    {
+        mask->Release();
+        Say(IDS_NO_SUBJECT);
+        return true;
+    }
+    return cover ? doc->CoverWith(mask) : doc->Select(mask, Combine::Replace);
+}
+
+bool Studio::SmartFill()
+{
+    Document *doc = Doc();
+    Image *work = doc->BeginEdit();
+    Box box;
+    bool good;
+
+    if (!work)
+        return false;
+    good = Repair(work, doc->Selection(), &box);
+    if (!good || box.Empty())
+    {
+        doc->CancelEdit();
+        if (good)
+            Say(IDS_NO_SURROUNDINGS);
+        return good;
+    }
+    for (int y = box.Top; doc->Locked() && y < box.Bottom; y++)
+    {
+        for (int x = box.Left; x < box.Right; x++)
+            work->Row(y)[x] = Atop(work->Row(y)[x], doc->Before()->Row(y)[x]);
+    }
+    doc->Edited(box);
+    return doc->CommitEdit();
+}
+
+void Studio::MagnetStop(int count)
+{
+    if (count > 0 && !m_Path.Append(m_Trail.Data(), count))
+        return;
+    m_Stops.Add(m_Path.Count());
+    m_Wire.Begin(Doc()->Flat(), Round(m_Path.Last().X), Round(m_Path.Last().Y));
+}
+
+void Studio::MagnetMove(Point at, bool snap)
+{
+    if (snap)
+        at = EdgeNear(Doc()->Flat(), at, Clamp(10 * m_Scale / m_Tabs[m_Current]->Look.Zoom, 1.0f, 32.0f));
+    at.X = Clamp(floorf(at.X + 0.5f), 0.0f, (float)Doc()->Width());
+    at.Y = Clamp(floorf(at.Y + 0.5f), 0.0f, (float)Doc()->Height());
+    m_To = at;
+    while (!m_Wire.Covers((int)at.X, (int)at.Y))
+    {
+        Point edge = m_Wire.Reach(at);
+        if (!m_Wire.Trace((int)edge.X, (int)edge.Y, &m_Trail) || !m_Trail.Count())
+            return;
+        MagnetStop(m_Trail.Count());
+    }
+    m_Wire.Trace((int)at.X, (int)at.Y, &m_Trail);
+    if (m_Trail.Count() > WireReach)
+    {
+        MagnetStop(m_Trail.Count() / 2);
+        m_Wire.Trace((int)at.X, (int)at.Y, &m_Trail);
+    }
+}
+
+void Studio::MagnetPress(Point at, int modifiers)
+{
+    if (!m_Polygon)
+    {
+        m_Path.Clear();
+        m_Trail.Clear();
+        m_Stops.Clear();
+        at = EdgeNear(Doc()->Flat(), at, Clamp(10 * m_Scale / m_Tabs[m_Current]->Look.Zoom, 1.0f, 32.0f));
+        m_MoveBox = MakeBox(modifiers, 0, 0, 0);
+        m_To = at;
+        m_Polygon = m_Path.Add(at);
+        if (m_Polygon)
+            MagnetStop(0);
+    }
+    else
+    {
+        Point first = ToScreen(m_Path[0].X, m_Path[0].Y), here = ToScreen(at.X, at.Y);
+        if (m_Stops.Count() > 1 && hypotf(first.X - here.X, first.Y - here.Y) < S(8))
+        {
+            ClosePolygon();
+            return;
+        }
+        MagnetMove(at, true);
+        if (m_Trail.Count())
+            MagnetStop(m_Trail.Count());
+        m_Trail.Clear();
+    }
+    InvalidateCanvas();
+}
+
+void Studio::MagnetBack()
+{
+    m_Stops.Remove(m_Stops.Count() - 1);
+    m_Path.Resize(m_Stops.Last());
+    m_Wire.Begin(Doc()->Flat(), Round(m_Path.Last().X), Round(m_Path.Last().Y));
+    MagnetMove(m_To, false);
+}
+
 void Studio::ClosePolygon()
 {
+    if (m_Stops.Count())
+    {
+        MagnetMove(m_Path[0], false);
+        m_Path.Append(m_Trail.Data(), m_Trail.Count());
+        m_Trail.Clear();
+        m_Stops.Clear();
+    }
     m_Polygon = false;
     m_StrokeModifiers = m_MoveBox.Left;
     Name(ToolStep());
@@ -814,10 +962,10 @@ static void TraceShape(plutovg_canvas_t *canvas, Shape shape, Point from, Point 
     }
 }
 
-static void Stamp(Document *doc, const Image *scratch, const Box &at, unsigned opacity)
+static void Stamp(Document *doc, const Image *scratch, const Box &at, unsigned opacity, bool whole = false)
 {
     Image *pixels = doc->Work();
-    const Mask *mask = doc->Selection();
+    const Mask *mask = whole ? NULL : doc->Selection();
     Box box = Intersect(at, doc->Bounds());
 
     for (int y = box.Top; y < box.Bottom; y++)
@@ -906,6 +1054,20 @@ void Studio::DrawGradient(Point to, int modifiers)
     InvalidateCanvas();
 }
 
+bool Studio::CanMoveGroup() const
+{
+    return Doc()->ActiveLayer().Group && Doc()->Shown(Doc()->ActiveIndex()) && !Doc()->QuickMask() &&
+           !Doc()->Selection();
+}
+
+void Studio::MoveGroup(int dx, int dy)
+{
+    Name(IDS_TOOL_MOVE);
+    if (!Doc()->MoveGroup(dx, dy))
+        Say(IDS_NO_MEMORY);
+    Refresh();
+}
+
 bool Studio::StartMove(bool copy)
 {
     const Mask *mask = Doc()->Selection();
@@ -976,7 +1138,10 @@ void Studio::EndMove(int dx, int dy)
             moved = CroppedMask(m_MoveMask, Offset(Doc()->Bounds(), -dx, -dy));
         good = moved || !m_MoveMask;
         if (good)
-            good = Doc()->CommitMove(moved);
+        {
+            const Wording *words = m_MoveMask || m_MoveCopy ? NULL : Doc()->ActiveLayer().Words;
+            good = Doc()->CommitMove(moved, words ? words->Moved(dx, dy) : NULL);
+        }
         else
             Doc()->CancelEdit();
     }
@@ -1246,19 +1411,76 @@ void Studio::ApplyCrop()
         Say(IDS_NO_MEMORY);
 }
 
-void Studio::StartText(Point at)
+int Studio::TextLayerAt(Point at) const
 {
-    if (!Doc()->BeginEdit())
+    for (int i = Doc()->LayerCount() - 1; i >= 0 && !Doc()->QuickMask(); i--)
     {
+        const Layer &layer = Doc()->LayerAt(i);
+        if (layer.Words && !layer.Locked && Doc()->Shown(i) &&
+            Inflate(ImageBounds(layer.Pixels), 4).Contains((int)floorf(at.X), (int)floorf(at.Y)))
+            return i;
+    }
+    return -1;
+}
+
+void Studio::OpenText(int index)
+{
+    if (Doc()->LayerAt(index).Locked || !Doc()->Shown(index))
+        return;
+    SetTool(Tool::Text);
+    StartText(Point(), index);
+}
+
+void Studio::StartText(Point at, int index)
+{
+    Document *doc = Doc();
+    int parent = doc->ParentOf(doc->ActiveIndex());
+
+    m_TextLayer = !doc->QuickMask();
+    m_TextFresh = false;
+    m_TypedCount = 0;
+    if (index >= 0)
+    {
+        const Wording *words = doc->LayerAt(index).Words;
+        doc->Activate(index);
+        SetFont(words->Font, words->Size, words->Weight, words->Italic, words->Underline);
+        SetColor(0, words->Color);
+        m_Settings.Opacity[Slot()] = words->Opacity;
+        memcpy(m_Typed, words->Text, (size_t)words->Count * sizeof(wchar_t));
+        m_TypedCount = words->Count;
+        at.X = words->X;
+        at.Y = words->Y;
+    }
+    else if (m_TextLayer)
+    {
+        wchar_t name[MaxName];
+        if (parent >= 0 && !doc->Shown(parent))
+        {
+            Say(IDS_LAYER_HIDDEN);
+            return;
+        }
+        if (doc->LayerCount() == MaxLayers)
+        {
+            Say(IDS_TOO_MANY_LAYERS);
+            return;
+        }
+        NextLayerName(name, MaxName);
+        m_TextFresh = doc->AddLayer(name, NULL);
+    }
+    doc->TargetCover(false);
+    if ((m_TextLayer && index < 0 && !m_TextFresh) || !doc->BeginEdit())
+    {
+        if (m_TextFresh && doc->Undo())
+            doc->DropRedo();
         Say(IDS_NO_MEMORY);
         return;
     }
     m_Typing = true;
     m_CaretOn = true;
-    m_TypedCount = m_CaretAt = 0;
+    m_CaretAt = m_TypedCount;
     m_TextAt = at;
-    m_TextBox = MakeBox(0, 0, 0, 0);
-    InvalidateCanvas();
+    m_TextBox = m_TextOld = index >= 0 ? ImageBounds(doc->Before()) : MakeBox(0, 0, 0, 0);
+    Refresh();
 }
 
 void Studio::DrawTyped()
@@ -1271,6 +1493,11 @@ void Studio::DrawTyped()
     unsigned opacity = (unsigned)(m_Settings.Opacity[Slot()] * 255 + 50) / 100;
 
     Doc()->ResetEdit();
+    if (!m_TextOld.Empty())
+    {
+        Cut(Doc(), m_TextOld, NULL);
+        Doc()->Edited(m_TextOld, true);
+    }
     for (int i = 0; i <= m_TypedCount; i++)
     {
         if (i < m_TypedCount && m_Typed[i] != '\n')
@@ -1284,7 +1511,7 @@ void Studio::DrawTyped()
             for (size_t k = 0; scratch && k < mask->Bytes(); k++)
                 scratch->Data[k] = ScalePixel(color, mask->Data[k]);
             if (scratch)
-                Stamp(Doc(), scratch, box, opacity);
+                Stamp(Doc(), scratch, box, opacity, m_TextLayer);
             all = Unite(all, box);
             Drop(scratch);
             mask->Release();
@@ -1297,17 +1524,80 @@ void Studio::DrawTyped()
     InvalidateCanvas();
 }
 
+static void NameOf(const Wording *words, wchar_t *out)
+{
+    int count = 0;
+
+    for (int i = 0; i < words->Count && count < 31; i++)
+    {
+        if (words->Text[i] == '\n' && count)
+            break;
+        if (words->Text[i] > ' ' || count)
+            out[count++] = words->Text[i];
+    }
+    out[count] = 0;
+}
+
 void Studio::EndText(bool keep)
 {
     if (!m_Typing)
         return;
-    bool good = true;
+    const Wording *old = Doc()->ActiveLayer().Words;
+    Wording *words = NULL;
+    wchar_t name[MaxName], before[MaxName];
+    bool good = true, any = false;
+
     m_Typing = false;
     Name(IDS_TOOL_TEXT);
-    if (keep && m_TypedCount)
+    for (int i = 0; i < m_TypedCount; i++)
+        any |= m_Typed[i] > ' ';
+    if (keep && any && m_TextLayer)
+    {
+        words = Wording::Create();
+        good = words != NULL;
+    }
+    if (words)
+    {
+        memcpy(words->Font, m_Settings.FontName, sizeof(words->Font));
+        words->Size = m_Settings.FontSize;
+        words->Weight = m_Settings.FontWeight;
+        words->Italic = m_Settings.FontItalic;
+        words->Underline = m_Settings.FontUnderline;
+        words->Color = m_Settings.Colors[0];
+        words->Opacity = m_Settings.Opacity[SlotOf(Tool::Text)];
+        words->X = m_TextAt.X;
+        words->Y = m_TextAt.Y;
+        words->Count = m_TypedCount;
+        memcpy(words->Text, m_Typed, (size_t)m_TypedCount * sizeof(wchar_t));
+        NameOf(words, name);
+        if (old)
+            NameOf(old, before);
+    }
+    if (words && old && words->Same(old))
+    {
+        words->Release();
+        Doc()->CancelEdit();
+    }
+    else if (words)
+    {
+        Doc()->Edited(MakeBox(0, 0, 1, 1), true);
+        good = Doc()->CommitText(words, m_TextFresh || !wcscmp(before, Doc()->ActiveLayer().Name) ? name : NULL);
+        if (good && m_TextFresh)
+            Doc()->JoinSteps();
+        else if (m_TextFresh && Doc()->Undo())
+            Doc()->DropRedo();
+    }
+    else if (keep && any && good)
         good = Doc()->CommitEdit();
     else
+    {
         Doc()->CancelEdit();
+        if (m_TextFresh && Doc()->Undo())
+            Doc()->DropRedo();
+        else if (keep && !any && old && Doc()->CanDelete())
+            good = Doc()->DeleteLayer();
+    }
+    m_TextFresh = false;
     Refresh();
     if (!good)
         Say(IDS_NO_MEMORY);

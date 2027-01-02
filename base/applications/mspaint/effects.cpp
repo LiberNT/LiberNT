@@ -93,6 +93,8 @@ static const EffectInfo Infos[] = {
                                { IDS_DISTANCE, 0, 500, 6, 0, false }, { IDS_SIZE, 0, 250, 10, 0, false } } },
     { EffectClass::Layer, 2, { { IDS_OPACITY, 1, 100, 75, 0, false }, { IDS_SIZE, 1, 250, 16, 0, false } } },
     { EffectClass::Layer, 1, { { IDS_OPACITY, 1, 100, 100, 0, false } } },
+    { EffectClass::Layer, 3, { { IDS_OPACITY, 1, 100, 100, 0, false }, { IDS_WIDTH, 1, 250, 3, 0, false },
+                               { IDS_PLACE, -1, 1, 1, 0, false } } },
 };
 
 static_assert(sizeof(Infos) / sizeof(Infos[0]) == (size_t)Effect::Count, "Every effect needs its sliders");

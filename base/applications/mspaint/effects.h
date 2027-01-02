@@ -69,6 +69,7 @@ enum class Effect : uint8_t
     InnerShadow,
     OuterGlow,
     ColorOverlay,
+    Rim,
     Count
 };
 

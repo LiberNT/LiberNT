@@ -197,13 +197,7 @@ START_TEST(launch)
     int Cell = 0;
     Program Run;
 
-    GetSystemDirectoryW(Path, _countof(Path));
-    StringCchCatW(Path, _countof(Path), L"\\sudoku.exe");
-    if (GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES)
-    {
-        skip("There is no %ls\n", Path);
-        return;
-    }
+    GetModuleFileNameW(NULL, Path, _countof(Path));
     CheckResources(Path);
     HKEY Old;
     bool Backup = RegCreateKeyW(HKEY_CURRENT_USER, Kept, &Old) == ERROR_SUCCESS;

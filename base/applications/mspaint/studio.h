@@ -10,20 +10,21 @@
 #include "layerfile.h"
 #include "painter.h"
 #include "stroke.h"
+#include "wire.h"
 
 namespace Paint
 {
 
 const int MaxPathText = 1024;
 const int MaxTabs = 32;
-const int MaxTyped = 1024;
 const int MaxLevels = 8;
 const int ToolSlots = 16;
 const int BarHeight = 34;
-const int TabHeight = 30;
-const int RowHeight = 48;
-const int RowPitch = 49;
-const int StepHeight = 28;
+const int TabHeight = 28;
+const int StatusHeight = 22;
+const int RowHeight = 30;
+const int StepHeight = 24;
+const float IndentWidth = 14;
 
 enum class Tool
 {
@@ -53,6 +54,7 @@ enum class Tool
     Burn,
     Sponge,
     Heal,
+    SelectMagnet,
     Count
 };
 
@@ -80,7 +82,7 @@ enum class ShapeMode
 
 struct Palette
 {
-    Pixel Ink, Muted, Panel, Divider, Accent, OnAccent, Desk, Track, Chosen, OnChosen, Paper;
+    Pixel Ink, Muted, Panel, Divider, Accent, OnAccent, Desk, Track, Chosen, Field, Paper;
 };
 
 enum class Part
@@ -90,20 +92,26 @@ enum class Part
     Redo,
     Option,
     View,
+    Zoom,
     Tool,
     Swatch,
     Tab,
     Canvas,
-    Wheel,
+    Shade,
+    Hue,
+    Sample,
     Code,
     Preset,
-    SizeSlider,
-    OpacitySlider,
+    Slider,
+    Field,
     AddLayer,
     DeleteLayer,
     LayerRow,
     LayerEye,
-    LayerInfo,
+    LayerMode,
+    LayerCover,
+    LayerAdjust,
+    LayerGroup,
     LayerFold,
     LayerMask,
     Page,
@@ -115,17 +123,29 @@ enum class Option
     Name,
     Size,
     Opacity,
-    Pressure,
     Tolerance,
+    Hardness,
+    Smoothing,
+    Pressure,
     Connected,
     ShapeKind,
     ShapeMode,
     Font,
-    Hardness,
-    Smoothing,
     GradientKind,
     GradientFade,
-    Info
+    Subject,
+    SmartFill
+};
+
+enum class Field
+{
+    Size,
+    Opacity,
+    Tolerance,
+    Hardness,
+    Smoothing,
+    LayerOpacity,
+    Count
 };
 
 enum class Cursor
@@ -136,7 +156,8 @@ enum class Cursor
     Move,
     Text,
     None,
-    Pan
+    Pan,
+    Slide
 };
 
 enum Modifier
@@ -231,6 +252,9 @@ int ToolName(Tool tool);
 int BrushName(int preset);
 int BlendName(Blend mode);
 int EffectName(Effect kind);
+int ToolMenu(int slot);
+Pixel SampleColor(int index);
+float PartOf(Field field, int value);
 void Format(wchar_t *out, int size, const wchar_t *format, const wchar_t *text, int first, int second);
 
 class Studio
@@ -282,12 +306,17 @@ public:
     void SetFont(const wchar_t *family, float size, int weight, bool italic, bool underline);
     void FinishPending();
     bool RenameLayer(int index, const wchar_t *name);
+    int FieldValue(Field field) const;
+    void EnterField(Field field, int value);
     bool PasteImage(Image *image);
     bool ResizeImage(int width, int height, Sampling how);
     bool ResizeCanvas(int width, int height, bool center);
     bool StartEffect(Effect kind, bool onLayer, Tuning *tuning);
     void TryEffect(const Tuning &tuning, bool preview);
     bool EndEffect(const Tuning &tuning, bool keep);
+    bool StartLook(LayerLook *look);
+    void TryLook(const LayerLook &look, bool preview);
+    bool EndLook(const LayerLook &look, bool keep);
     bool AddAdjustment(const Tuning &tuning);
     void DropAdjustment();
     bool Transforming() const { return m_Transforming; }
@@ -304,14 +333,15 @@ private:
     {
         None,
         Press,
-        Wheel,
-        Square,
-        Size,
-        Opacity,
+        Shade,
+        Hue,
+        Slider,
+        Number,
         Pan,
         Turn,
         Select,
         Lasso,
+        Group,
         Crop,
         Move,
         Shape,
@@ -339,10 +369,31 @@ private:
 
     void Layout();
     void AddControl(Part part, int index, const Box &box);
-    int LayoutOptions(int left);
-    int OptionSet(const Option **options) const;
-    int OptionLimit() const;
+    void LayoutOptions(int left, int right);
+    const Option *OptionSet() const;
+    int OptionMenu(Option option) const;
+    const bool *OptionCheck(Option option) const;
+    static int FieldName(Field field);
+    static Field FieldOf(Option option);
+    static Field FieldOf(const Control &control);
+    Box ValueBox(const Control &control) const;
+    Box PictureBox(int index) const;
+    Box NameBox(int index) const;
+    void EditName(int index);
+    void PutField(Field field, int value);
+    void DragField(float x);
+    void FieldText(Field field, wchar_t *out, int size) const;
+    void LayoutToolbox(int columns);
+    float LayoutPages(float y, int first, int last);
+    float LayoutColor(float y);
+    float LayoutTool(float y);
+    float LayoutLayers(float y);
+    void PaintField(const Control &control, bool plain);
+    void PaintValue(const Box &box, const wchar_t *text, bool hot, bool menu, bool enabled);
+    void PaintLayerBars();
     void OptionText(Option option, wchar_t *out, int size) const;
+    void StatusText(wchar_t *out, int size) const;
+    void ViewText(wchar_t *out, int size) const;
     void Say(int id);
     bool Hot(Part part, int index) const { return m_Hot.Id == part && m_Hot.Index == index; }
     bool Down(Part part, int index) const { return m_Press.Id == part && m_Press.Index == index && Hot(part, index); }
@@ -352,16 +403,21 @@ private:
     void PaintTabs();
     void PaintCanvas();
     void PaintPanel();
-    void PaintWheel(const Box &box);
+    void PaintStatus();
+    void PaintColor();
+    void PaintBlend(const Box &box, bool down, const Pixel *colors, int count);
+    void PaintStroke(int preset, const Box &box);
+    void PaintRow(const Box &box, bool chosen, bool hot);
     void PaintTip(const Box &box);
     void PaintPreset(const Control &control);
-    void PaintSlider(const Box &box, int label, const wchar_t *value, float part);
+    void PaintSlider(const Control &control);
     void PaintLayer(const Control &control);
     void PaintStep(const Control &control);
     void StepText(int id, wchar_t *out, int size) const;
     void Name(int id);
     int ToolStep() const;
-    int Pitch() const { return S(m_ShowSteps ? StepHeight : RowPitch); }
+    bool ShowsSteps() const { return m_Pages[2] != 0; }
+    int Pitch() const { return S(ShowsSteps() ? StepHeight : RowHeight); }
     void PaintThumbnail(const Box &box, const Image *image, const Mask *mask);
     void PaintArt(const Box &clip);
     void PaintSelection(const Box &clip);
@@ -389,10 +445,11 @@ private:
 
     void Activate(const Control &control, int modifiers);
     void SetHot(const Control &control);
-    void DragWheel(float x, float y);
+    void ApplyHsv();
+    void DragColor(float x, float y);
     void DragSlider(float x);
     void MoveFocus(int direction);
-    void StepFocused(int direction);
+    void StepFocused(int direction, bool across);
     void ToolDown(float x, float y, int modifiers, float pressure);
     void ToolMove(float x, float y, int modifiers, float pressure);
     void ToolUp(float x, float y, int modifiers);
@@ -410,9 +467,17 @@ private:
     void SelectShape(int modifiers);
     void DrawShape(Point from, Point to, int modifiers);
     bool StartMove(bool copy);
+    bool CanMoveGroup() const;
+    void MoveGroup(int dx, int dy);
     void MoveOutline(int dx, int dy);
     void DrawGradient(Point to, int modifiers);
     void ClosePolygon();
+    bool SelectSubject(bool cover);
+    bool SmartFill();
+    void MagnetPress(Point at, int modifiers);
+    void MagnetMove(Point at, bool snap);
+    void MagnetStop(int count);
+    void MagnetBack();
     void StartTransform();
     bool DrawTransform(bool fast);
     void DragTransform(Point at, int modifiers);
@@ -421,19 +486,20 @@ private:
     Mask *EffectMask(const Tuning &tuning) const;
     bool RepeatFilter();
     void CycleTool(int slot);
-    Box PlaceBox() const;
     void ApplyMove(int dx, int dy);
     void EndMove(int dx, int dy);
     void ApplyCrop();
     int CropHandle(float x, float y) const;
-    void StartText(Point at);
+    void StartText(Point at, int index);
     void DrawTyped();
+    int TextLayerAt(Point at) const;
+    void OpenText(int index);
     void EndText(bool keep);
     void TypedCaret(Point *top, float *height) const;
     void NextLayerName(wchar_t *out, int size) const;
     void DropAt(float y);
     int RowTop(int index) const;
-    int Indent(int index) const { return S(10.0f * Min((int)Doc()->LayerAt(index).Depth, 5)); }
+    int Indent(int index) const { return S(IndentWidth * Min((int)Doc()->LayerAt(index).Depth, 5)); }
 
     Device *m_Device;
     Painter m_Painter;
@@ -447,9 +513,9 @@ private:
     int m_Untitled;
 
     List<Control> m_Controls;
-    Box m_CanvasBox, m_PanelBox, m_ToolBox, m_RowsBox, m_TabsBox;
-    int m_RowScroll, m_LayersTop;
-    bool m_ShowSteps;
+    Box m_CanvasBox, m_PanelBox, m_ToolBox, m_RowsBox, m_TabsBox, m_StatusBox;
+    int m_RowScroll;
+    int m_Pages[3];
     int m_StepSeen;
     int m_GuideAxis, m_GuideStart;
     Image *m_Pattern;
@@ -459,8 +525,6 @@ private:
     int m_Focus;
     int m_Notice;
     Hsv m_Hsv;
-    Image *m_WheelImage;
-    float m_WheelHue;
 
     Drag m_Drag;
     Stroke m_Stroke;
@@ -472,10 +536,13 @@ private:
     Point m_From, m_To;
     int m_Handle;
     int m_DropRow, m_DropAt, m_DropDepth;
+    int m_FieldFrom;
     int m_RowList[MaxLayers], m_RowCount;
     int m_PickSlot;
     int m_StrokeModifiers;
-    List<Point> m_Path;
+    List<Point> m_Path, m_Trail;
+    List<int> m_Stops;
+    Wire m_Wire;
     bool m_HasCrop;
     Box m_CropBox, m_CropStart;
     Image *m_Lifted;
@@ -492,9 +559,10 @@ private:
     bool m_Transforming;
     Point m_Quad[4], m_QuadStart[4];
 
-    bool m_EffectOpen, m_EffectLayer;
+    bool m_EffectOpen, m_EffectLayer, m_LookOpen;
     Effect m_Effect;
     Tuning m_EffectOld, m_LastFilter;
+    LayerLook m_LookOld;
     Mask *m_TryMask;
     int m_Seed;
 
@@ -503,7 +571,8 @@ private:
     wchar_t m_Typed[MaxTyped];
     int m_TypedCount, m_CaretAt;
     Point m_TextAt;
-    Box m_TextBox;
+    Box m_TextBox, m_TextOld;
+    bool m_TextLayer, m_TextFresh;
 };
 
 }

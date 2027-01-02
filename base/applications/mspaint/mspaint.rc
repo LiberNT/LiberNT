@@ -54,9 +54,17 @@ IDR_LICENSE_FLUENT RCDATA "res/LICENSE-fluent.txt"
 1029 RCDATA "res/icons/ic_fluent_weather_moon_20_regular.svg"
 1030 RCDATA "res/icons/ic_fluent_drop_20_regular.svg"
 1031 RCDATA "res/icons/ic_fluent_patch_20_regular.svg"
-1032 RCDATA "res/icons/ic_fluent_circle_half_fill_20_regular.svg"
-1033 RCDATA "res/icons/ic_fluent_folder_20_regular.svg"
-1034 RCDATA "res/icons/ic_fluent_folder_open_20_regular.svg"
+1032 RCDATA "res/icons/ic_fluent_bezier_curve_square_20_regular.svg"
+1033 RCDATA "res/icons/ic_fluent_circle_half_fill_20_regular.svg"
+1034 RCDATA "res/icons/ic_fluent_folder_20_regular.svg"
+1035 RCDATA "res/icons/ic_fluent_folder_open_20_regular.svg"
+1036 RCDATA "res/icons/ic_fluent_math_formula_20_regular.svg"
+1037 RCDATA "res/icons/ic_fluent_lock_closed_20_regular.svg"
+1038 RCDATA "res/icons/ic_fluent_circle_image_20_regular.svg"
+1039 RCDATA "res/icons/ic_fluent_arrow_swap_16_regular.svg"
+1040 RCDATA "res/icons/ic_fluent_chevron_down_12_regular.svg"
+1041 RCDATA "res/icons/ic_fluent_zoom_out_20_regular.svg"
+1042 RCDATA "res/icons/ic_fluent_checkmark_12_regular.svg"
 
 MENUGLYPHS RCDATA
 BEGIN
@@ -128,6 +136,7 @@ BEGIN
     "U", CMD_GRAY, VIRTKEY, CONTROL, SHIFT
     "F", CMD_REPEAT_FILTER, VIRTKEY, CONTROL, ALT
     "D", CMD_RESELECT, VIRTKEY, CONTROL, SHIFT
+    VK_F5, CMD_SMART_FILL, VIRTKEY, SHIFT
     VK_F6, CMD_EFFECT_FIRST + 26, VIRTKEY, SHIFT
     "E", CMD_LAYER_MERGE, VIRTKEY, CONTROL
     VK_F2, CMD_LAYER_RENAME, VIRTKEY
