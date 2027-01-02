@@ -71,7 +71,7 @@ static VOID CheckFinal(HINTERNET Request, PCSTR Name, PCSTR ExpectedUrl)
 
 static VOID TestRedirect(HINTERNET Internet, PCSTR Location, PCSTR Line, PCSTR FinalUrl)
 {
-    CHAR Url[128], Notified[256];
+    CHAR Url[128], Notified[sizeof(g_Location) + 32];
     HINTERNET Request;
 
     sprintf(g_Location, Location, g_Port);

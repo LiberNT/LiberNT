@@ -9,6 +9,7 @@
 #include <winreg.h>
 #include <ntsecapi.h>
 #include <sddl.h>
+#include <strsafe.h>
 
 #define KEY_ITSELF L"\\"
 
@@ -657,8 +658,8 @@ START_TEST(reg)
     swprintf(Root, ARRAYSIZE(Root), L"Software\\LiberNTRegTest%08lx%08lx", Random[0], Random[1]);
     swprintf(Key, ARRAYSIZE(Key), L"%ls\\Key", Root);
     swprintf(CopyKey, ARRAYSIZE(CopyKey), L"%ls\\Copy", Root);
-    sprintf(FullKey, "HKEY_CURRENT_USER\\%ls", Key);
-    sprintf(FullCopyKey, "HKEY_CURRENT_USER\\%ls", CopyKey);
+    StringCbPrintfA(FullKey, sizeof(FullKey), "HKEY_CURRENT_USER\\%ls", Key);
+    StringCbPrintfA(FullCopyKey, sizeof(FullCopyKey), "HKEY_CURRENT_USER\\%ls", CopyKey);
     Error = RegCreateKeyExW(HKEY_CURRENT_USER, Root, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_READ, NULL, &Handle, &Disposition);
     ok(Error == ERROR_SUCCESS, "Creating %ls returned %ld\n", Root, Error);
     if (Error != ERROR_SUCCESS)

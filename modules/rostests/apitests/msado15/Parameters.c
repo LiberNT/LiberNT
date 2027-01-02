@@ -421,7 +421,7 @@ AppendNamedParameter(IDispatch *Command, IDispatch *Collection, PCWSTR Name)
 static void
 CheckEnumeration(IEnumVARIANT *Enumerator, ULONG Requested, ULONG Expected, const PCWSTR *Names)
 {
-    VARIANT Items[3] = {{0}};
+    VARIANT Items[3] = {0};
     ULONG Count = 0, i;
     HRESULT hr;
 

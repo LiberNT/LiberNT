@@ -38,7 +38,7 @@ static BOOL HasHardwareRenderKmtAdapter(UINT *DisplayOnlyCount, LUID *DisplayOnl
 
     for (i = 0; i < Enum.NumAdapters && i < ARRAYSIZE(Info); ++i)
     {
-        D3DKMT_ADAPTERTYPE Type = {{0}};
+        D3DKMT_ADAPTERTYPE Type = {{{0}}};
         D3DKMT_QUERYADAPTERINFO Query = {0};
         D3DKMT_CLOSEADAPTER Close = {0};
 

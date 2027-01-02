@@ -32,7 +32,7 @@ static unsigned short ReadX87ControlWord(void)
     return ControlWord;
 }
 
-static unsigned int ReadMxcsr(void)
+static __ATTRIBUTE_SSE__ unsigned int ReadMxcsr(void)
 {
     return _mm_getcsr();
 }

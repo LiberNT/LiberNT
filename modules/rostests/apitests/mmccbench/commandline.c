@@ -136,7 +136,7 @@ START_TEST(exitcode)
 
 START_TEST(wsfixture)
 {
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits = { { { 0 } } };
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits = { { { { 0 } } } };
     HANDLE Job;
     DWORD Result;
 

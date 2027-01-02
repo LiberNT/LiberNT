@@ -529,7 +529,7 @@ WaitForTitle(IWebBrowser2 *Browser, const WCHAR *First, const WCHAR *Second)
 static VOID
 SavePage(const CHAR *Name, const CHAR *Text)
 {
-    CHAR Path[MAX_PATH];
+    CHAR Path[MAX_PATH + 32];
     FILE *File;
 
     sprintf(Path, "%s\\%s", s_Folder, Name);
@@ -544,7 +544,7 @@ SavePage(const CHAR *Name, const CHAR *Text)
 static VOID
 DeletePage(const CHAR *Name)
 {
-    CHAR Path[MAX_PATH];
+    CHAR Path[MAX_PATH + 32];
 
     sprintf(Path, "%s\\%s", s_Folder, Name);
     DeleteFileA(Path);
@@ -553,12 +553,12 @@ DeletePage(const CHAR *Name)
 static VOID
 Navigate(const CHAR *Name)
 {
-    CHAR Path[MAX_PATH];
-    WCHAR Wide[MAX_PATH];
+    CHAR Path[MAX_PATH + 32];
+    WCHAR Wide[MAX_PATH + 32];
     VARIANT Url, Empty;
 
     sprintf(Path, "%s\\%s", s_Folder, Name);
-    MultiByteToWideChar(CP_ACP, 0, Path, -1, Wide, MAX_PATH);
+    MultiByteToWideChar(CP_ACP, 0, Path, -1, Wide, ARRAYSIZE(Wide));
     V_VT(&Url) = VT_BSTR;
     V_BSTR(&Url) = SysAllocString(Wide);
     VariantInit(&Empty);

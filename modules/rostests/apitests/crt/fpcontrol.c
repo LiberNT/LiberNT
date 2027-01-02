@@ -440,7 +440,7 @@ static void WriteMxcsrRaw(unsigned int Csr)
 #endif
 }
 
-static void SseDivide(float Numerator, float Denominator)
+static __ATTRIBUTE_SSE__ void SseDivide(float Numerator, float Denominator)
 {
     /* Raw asm so the probe works when the target codegen lacks the SSE feature
        flag: load both operands into xmm registers and divide packed. */
@@ -461,7 +461,7 @@ static void SseDivide(float Numerator, float Denominator)
 #endif
 }
 
-static void SseDivideScalar(float Numerator, float Denominator)
+static __ATTRIBUTE_SSE__ void SseDivideScalar(float Numerator, float Denominator)
 {
     float In1[4] = { Numerator, Numerator, Numerator, Numerator };
     float In2[4] = { Denominator, Denominator, Denominator, Denominator };

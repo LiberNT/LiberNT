@@ -14,7 +14,7 @@
  */
 static BOOL ImpersonateRestrictedUser(HANDLE *Token, HANDLE *Restricted)
 {
-    SID_IDENTIFIER_AUTHORITY NtAuthority = SECURITY_NT_AUTHORITY;
+    SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
     PSID AdminsSid = NULL;
     SID_AND_ATTRIBUTES DenyOnly = {0};
 

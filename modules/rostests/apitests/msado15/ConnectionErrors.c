@@ -1309,7 +1309,7 @@ static void
 CheckOpenSchema(IDispatch *Connection, IDispatch *Errors, LONG Schema, VARIANT Criteria, VARIANT Id,
                 const GUID *Guid, HRESULT Expected)
 {
-    VARIANT Args[3] = {Id, Criteria, {0}};
+    VARIANT Args[3] = {Id, Criteria};
 
     V_VT(&Args[2]) = VT_I4;
     V_I4(&Args[2]) = Schema;

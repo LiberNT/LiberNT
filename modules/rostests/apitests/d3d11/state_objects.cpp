@@ -86,7 +86,7 @@ static BOOL Wanted(D3D11_SAMPLER_DESC *Desc)
         return FALSE;
     if (!(Desc->MipLODBias >= D3D11_MIP_LOD_BIAS_MIN && Desc->MipLODBias <= D3D11_MIP_LOD_BIAS_MAX))
         return FALSE;
-    if (Desc->MaxAnisotropy > D3D11_MAX_MAXANISOTROPY || isnan(Desc->MinLOD) || isnan(Desc->MaxLOD))
+    if (Desc->MaxAnisotropy > D3D11_MAX_MAXANISOTROPY || _isnan(Desc->MinLOD) || _isnan(Desc->MaxLOD))
         return FALSE;
     if ((Filter & 0x180) == 0x80 && !Between(Desc->ComparisonFunc, 1, 8))
         return FALSE;
@@ -221,7 +221,7 @@ static BOOL Wanted(D3D11_DEPTH_STENCIL_DESC *Desc)
 
 static BOOL Wanted(D3D11_RASTERIZER_DESC *Desc)
 {
-    if (!Between(Desc->FillMode, 2, 3) || !Between(Desc->CullMode, 1, 3) || isnan(Desc->DepthBiasClamp) || isnan(Desc->SlopeScaledDepthBias))
+    if (!Between(Desc->FillMode, 2, 3) || !Between(Desc->CullMode, 1, 3) || _isnan(Desc->DepthBiasClamp) || _isnan(Desc->SlopeScaledDepthBias))
         return FALSE;
     if (Level < D3D_FEATURE_LEVEL_10_0 && (Desc->DepthBiasClamp != 0 || !Desc->DepthClipEnable))
         return FALSE;
@@ -260,7 +260,7 @@ template <typename DESC> static HRESULT RefusedWith(const DESC *Desc)
 
 template <> HRESULT RefusedWith(const D3D11_RASTERIZER_DESC *Desc)
 {
-    if (!Between(Desc->FillMode, 2, 3) || !Between(Desc->CullMode, 1, 3) || isnan(Desc->DepthBiasClamp) || isnan(Desc->SlopeScaledDepthBias))
+    if (!Between(Desc->FillMode, 2, 3) || !Between(Desc->CullMode, 1, 3) || _isnan(Desc->DepthBiasClamp) || _isnan(Desc->SlopeScaledDepthBias))
         return E_INVALIDARG;
     return E_OUTOFMEMORY;
 }
