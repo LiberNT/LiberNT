@@ -59,7 +59,7 @@ NotifyTimeChange(VOID)
 }
 
 static
-VOID
+DWORD
 CallSessionState(
     _Inout_ PSESSION_STATE_MESSAGE Message);
 
@@ -125,7 +125,7 @@ static HANDLE ReportedToken;
 
 /* A session state the session manager is not running to take is reported again when it starts */
 static
-VOID
+DWORD
 CallSessionState(
     _Inout_ PSESSION_STATE_MESSAGE Message)
 {
@@ -140,12 +140,13 @@ CallSessionState(
                            SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
     }
     if (Pipe == INVALID_HANDLE_VALUE)
-        return;
+        return GetLastError();
     if (!GetNamedPipeServerProcessId(Pipe, &Server) || !IsSystemService(Server) ||
         !SetNamedPipeHandleState(Pipe, &Mode, NULL, NULL) ||
         !WriteFile(Pipe, Message, sizeof(*Message), &Length, NULL) ||
         !ReadFile(Pipe, Message, sizeof(*Message), &Length, NULL) || Length != sizeof(*Message))
     {
+        Message->Status = ERROR_BAD_PIPE;
         ERR("WL: The session manager did not take the state of session %lu\n", RemoteSessionId);
     }
     else if (Message->Status != ERROR_SUCCESS)
@@ -153,6 +154,7 @@ CallSessionState(
         ERR("WL: The session manager refused the state of session %lu: %lu\n", RemoteSessionId, Message->Status);
     }
     CloseHandle(Pipe);
+    return Message->Status;
 }
 
 static
@@ -175,13 +177,14 @@ ReportSessionState(VOID)
 }
 
 static
-VOID
+DWORD
 SetRemoteRecord(
     _In_ BOOL Present,
     _In_ BOOL Connected,
     _In_ ULONG Connection)
 {
     SESSION_STATE_MESSAGE Message;
+    DWORD Status;
 
     AcquireSRWLockExclusive(&ReportLock);
     ReportedRemote = Present ? SESSION_STATE_REMOTE_PRESENT : 0;
@@ -192,8 +195,9 @@ SetRemoteRecord(
     Message.Code = SESSION_STATE_REMOTE;
     Message.Flags = ReportedRemote;
     Message.Connection = ReportedConnection;
-    CallSessionState(&Message);
+    Status = CallSessionState(&Message);
     ReleaseSRWLockExclusive(&ReportLock);
+    return Status;
 }
 
 static
@@ -513,28 +517,34 @@ DWORD
 LeaveConsole(
     _In_ PWLSESSION Session)
 {
-    LONG lRet;
+    DWORD Status;
 
     if (RemoteConnected || !IsConsoleSession())
         return ERROR_INVALID_STATE;
-    NotifyWindows(WTS_CONSOLE_DISCONNECT);
-    NotifyServices(WTS_CONSOLE_DISCONNECT, RemoteSessionId);
     if (Session->LogonState == STATE_LOGGED_ON || Session->LogonState == STATE_LOGGED_ON_SAS)
     {
+        if (!SwitchDesktop(Session->WinlogonDesktop))
+        {
+            Status = GetLastError();
+            return Status ? Status : ERROR_ACCESS_DENIED;
+        }
         Session->LogonState = STATE_LOCKED;
-        SwitchDesktop(Session->WinlogonDesktop);
         CloseAllDialogWindows();
         CallNotificationDlls(Session, LockHandler);
         NotifyServices(WTS_SESSION_LOCK, RemoteSessionId);
     }
-    SetRemoteRecord(TRUE, FALSE, 0);
-    /* TODO: hand the console displays over (NtUserRemoteDisconnect through winsrv) */
-    lRet = ERROR_CALL_NOT_IMPLEMENTED;
-    if (lRet != ERROR_SUCCESS)
-        ERR("WL: Session %lu cannot leave the console: %ld\n", RemoteSessionId, lRet);
+    else if (Session->LogonState != STATE_LOCKED)
+        return ERROR_INVALID_STATE;
+
+    /* The incoming session has its own display. Keep the physical display on the locked desktop. */
+    Status = SetRemoteRecord(TRUE, FALSE, 0);
+    if (Status != ERROR_SUCCESS)
+        return Status;
     RemoteLeftSession = TRUE;
+    NotifyWindows(WTS_CONSOLE_DISCONNECT);
+    NotifyServices(WTS_CONSOLE_DISCONNECT, RemoteSessionId);
     PostMessageW(Session->SASWindow, WLX_WM_REMOTE_LOCKED, 0, 0);
-    return lRet;
+    return ERROR_SUCCESS;
 }
 
 /* A session started for a remote client ends when its user signs out, as on Windows */

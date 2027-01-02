@@ -129,6 +129,7 @@ NTSTATUS W32kInitializeGdiHandles(VOID);
 VOID W32kCountDisplayChange(VOID);
 PLONG W32kMapAdapterCounter(VOID);
 NTSTATUS W32kEngInitialize(VOID);
+BOOLEAN W32kSessionHasDisplayDevices(VOID);
 NTSTATUS W32kStartDisplayDevices(VOID);
 NTSTATUS W32kInitializeDisplayDevices(_In_ PDRIVER_OBJECT DriverObject);
 VOID W32kDestroyProcessUserObjects(_In_ PVOID Owner);

@@ -305,11 +305,22 @@ W32kAddDisplayDevice(
     KeLeaveCriticalRegion();
 }
 
-/* A desktop is on the device; FALSE when nothing tells of its removal */
+static
+BOOLEAN
+W32kIsRemoteDisplay(
+    _In_ PW32K_DISPLAY_DEVICE Device)
+{
+    return _wcsicmp(Device->HardwareId, L"RdpVdd_RemoteDisplay") == 0;
+}
+
+/* Each remote display backs a single session. Keep it off the console even on hotplug. */
 BOOLEAN
 W32kUseDisplayDevice(
-    _In_ ULONG Number)
+    _In_ ULONG Number,
+    _Out_ PBOOLEAN Watched)
 {
+    BOOLEAN Console = W32kSessionOwnsConsole();
+    BOOLEAN Allowed;
     PW32K_DISPLAY_DEVICE Device;
 
     PAGED_CODE();
@@ -322,14 +333,23 @@ W32kUseDisplayDevice(
         W32kAddDisplayDevice(Number);
     W32kLockDisplayDevices(TRUE);
     Device = W32kFindDisplayDeviceLocked(Number);
+    /* The console can still use a device without removal notifications. */
+    Allowed = Console;
+    *Watched = FALSE;
     if (Device != NULL)
     {
         ASSERT(Device->Uses >= 0);
-        if (Device->Uses++ == 0)
-            KeClearEvent(&Device->Unused);
+        Allowed = !Device->Leaving && (Console ? !W32kIsRemoteDisplay(Device) :
+                                       W32kIsRemoteDisplay(Device) && Device->Uses == 0);
+        if (Allowed)
+        {
+            if (Device->Uses++ == 0)
+                KeClearEvent(&Device->Unused);
+            *Watched = TRUE;
+        }
     }
     W32kUnlockDisplayDevices();
-    return Device != NULL;
+    return Allowed;
 }
 
 VOID
@@ -501,7 +521,7 @@ W32kQueryOtherDisplayDevice(
         Device = CONTAINING_RECORD(Entry, W32K_DISPLAY_DEVICE, Link);
         for (Scan = 0; Scan < Count && Known[Scan] != Device->Number; Scan++)
             NOTHING;
-        if (Scan < Count || Device->Leaving || Index-- != 0)
+        if (Scan < Count || Device->Leaving || W32kIsRemoteDisplay(Device) || Index-- != 0)
             continue;
         *Number = Device->Number;
         Found = TRUE;

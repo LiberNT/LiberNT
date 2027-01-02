@@ -1755,7 +1755,7 @@ NtUserEnumDisplayDevices(
     Status = W32kCaptureDisplayName(UserDevice, NameBuffer, &Name);
     if (!NT_SUCCESS(Status))
         return (Status == STATUS_OBJECT_NAME_NOT_FOUND) ? STATUS_UNSUCCESSFUL : Status;
-    if (!W32kSessionOwnsConsole())
+    if (!W32kSessionHasDisplayDevices())
         return STATUS_UNSUCCESSFUL;
     if (Name.Length == 0)
     {
@@ -2821,7 +2821,7 @@ NtUserChangeDisplaySettings(
         Requested.dmSize = (WORD)min(Size, sizeof(Requested));
         Requested.dmDriverExtra = 0;
     }
-    if (!W32kSessionOwnsConsole())
+    if (!W32kSessionHasDisplayDevices())
         return DISP_CHANGE_FAILED;
     if (!(Flags & CDS_NORESET))
     {
@@ -2848,7 +2848,7 @@ W32kQueryDisplayPaths(
 
     PAGED_CODE();
 
-    if (!W32kSessionOwnsConsole())
+    if (!W32kSessionHasDisplayDevices())
         return 0;
     for (Index = 0; Index < Count && W32kSnapshotDisplay(&Empty, Index, &Snapshot); Index++)
     {

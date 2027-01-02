@@ -895,13 +895,25 @@ W32kProcessDisplayChanges(VOID)
 
     if (InterlockedExchange(&Signals->Repaint, FALSE))
         W32kRefreshComposition();
-    if (!InterlockedExchange(&Signals->Scan, FALSE) || !W32kSessionOwnsConsole())
+    if (!InterlockedExchange(&Signals->Scan, FALSE))
         return;
 
     RtlZeroMemory(&Change, sizeof(Change));
     W32kLockTopology();
     Changed = (ULONG64)InterlockedExchange64(&Signals->Changed, 0);
     Current = W32kCaptureDisplayLayout();
+    if (!W32kSessionOwnsConsole())
+    {
+        /* Follow the remote adapter's mode without adding displays from the console. */
+        Layout = NULL;
+        if (Current != NULL && Changed != 0)
+        {
+            W32kFollowDriverModes(Current, Changed);
+            if (W32kApplyDisplayLayout(Current, &Change) != DISP_CHANGE_SUCCESSFUL)
+                DPRINT1("win32kbase: the remote desktop did not take its mode\n");
+        }
+        goto Exit;
+    }
     Layout = ExAllocatePoolZero(PagedPool, sizeof(*Layout), W32K_TAG_DISPLAY_LAYOUT);
     if (Current == NULL || Layout == NULL)
         goto Exit;

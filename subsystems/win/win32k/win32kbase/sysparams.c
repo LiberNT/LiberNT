@@ -1297,7 +1297,7 @@ W32kComputeMetrics(
     Metrics[SM_CXFRAME] = Frame;
     Metrics[SM_CYFRAME] = Frame;
     Metrics[SM_CYKANJIWINDOW] = 0;
-    Metrics[SM_MOUSEPRESENT] = W32kSessionOwnsConsole();
+    Metrics[SM_MOUSEPRESENT] = W32kSessionHasDisplayDevices();
     Metrics[SM_CYVSCROLL] = Metrics[SM_CYVTHUMB];
     Metrics[SM_CXHSCROLL] = Metrics[SM_CYVTHUMB];
     Metrics[SM_DEBUG] = 0;
@@ -1318,7 +1318,7 @@ W32kComputeMetrics(
     Metrics[SM_PENWINDOWS] = 0;
     /* User32 handles double-byte characters when the system ANSI code page is a DBCS one */
     Metrics[SM_DBCSENABLED] = NLS_MB_CODE_PAGE_TAG ? TRUE : FALSE;
-    Metrics[SM_CMOUSEBUTTONS] = W32kSessionOwnsConsole() ? 3 : 0;
+    Metrics[SM_CMOUSEBUTTONS] = W32kSessionHasDisplayDevices() ? 3 : 0;
     Metrics[SM_SECURE] = 0;
     Metrics[SM_CXEDGE] = 2 * Line;
     Metrics[SM_CYEDGE] = 2 * Line;
@@ -1350,7 +1350,7 @@ W32kComputeMetrics(
     Metrics[SM_CYMENUCHECK] = Metrics[SM_CXMENUCHECK];
     Metrics[SM_SLOWMACHINE] = 0;
     Metrics[SM_MIDEASTENABLED] = 0;
-    Metrics[SM_MOUSEWHEELPRESENT] = W32kSessionOwnsConsole();
+    Metrics[SM_MOUSEWHEELPRESENT] = W32kSessionHasDisplayDevices();
     Metrics[SM_XVIRTUALSCREEN] = Virtual->left;
     Metrics[SM_YVIRTUALSCREEN] = Virtual->top;
     Metrics[SM_CXVIRTUALSCREEN] = Virtual->right - Virtual->left;

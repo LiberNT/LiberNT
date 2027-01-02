@@ -420,7 +420,7 @@ NtUserGetDisplayConfigBufferSizes(
 
     PathCount = 0;
     ModeCount = 0;
-    if (W32kSessionOwnsConsole())
+    if (W32kSessionHasDisplayDevices())
     {
         Error = W32kCaptureDisplayConfig(FALSE, &Config);
         if (Error != ERROR_SUCCESS)

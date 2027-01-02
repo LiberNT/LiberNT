@@ -9,4 +9,5 @@
 
 #include <windows.h>
 
+BOOL SessionStateUserSidAndFlags(DWORD session, BYTE *sid, ULONG *flags);
 BOOL SessionStateUserSid(DWORD session, BYTE *sid);
