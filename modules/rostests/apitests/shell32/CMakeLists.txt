@@ -68,6 +68,7 @@ list(APPEND SOURCE
     MenuBandSystem.cpp
     Int64ToString.cpp
     FolderViewClosing.cpp
+    FolderTreeDrop.cpp
     FolderViewDuplicateItems.cpp
     FolderViewEmptyMessage.cpp
     FolderViewIconLoading.cpp
@@ -106,6 +107,7 @@ list(APPEND SOURCE
     SHCreateDataObject.cpp
     SHCreateFileDataObject.cpp
     SHCreateFileExtractIconW.cpp
+    SHDoDragDrop.cpp
     SHEvaluateSystemCommandTemplate.cpp
     SHGetComputerDisplayNameW.cpp
     SHGetUnreadMailCountW.cpp

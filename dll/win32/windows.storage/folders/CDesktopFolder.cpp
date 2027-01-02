@@ -857,6 +857,9 @@ HRESULT WINAPI CDesktopFolder::GetUIObjectOf(
     }
     else if (IsEqualIID (riid, IID_IDropTarget) && (cidl == 1))
     {
+        if (self)
+            return CreateViewObject(hwndOwner, riid, ppvOut);
+
         CComPtr<IShellFolder> psfChild;
         hr = this->BindToObject(apidl[0], NULL, IID_PPV_ARG(IShellFolder, &psfChild));
         if (FAILED_UNEXPECTEDLY(hr))
