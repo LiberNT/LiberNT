@@ -266,3 +266,108 @@ AvQuerySystemResponsiveness(
     *SystemResponsivenessValue = Output.SystemResponsiveness;
     return TRUE;
 }
+
+/* Windows 11 has no Thread Ordering Service left: every call fails before any parameter is read */
+static
+BOOL
+AvrtRefuseOrderingGroup(VOID)
+{
+    SetLastError(ERROR_SERVICE_DISABLED);
+    return FALSE;
+}
+
+BOOL
+WINAPI
+AvRtCreateThreadOrderingGroup(
+    _Out_ PHANDLE Context,
+    _In_ PLARGE_INTEGER Period,
+    _Inout_ GUID *ThreadOrderingGuid,
+    _In_opt_ PLARGE_INTEGER Timeout)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Period);
+    UNREFERENCED_PARAMETER(ThreadOrderingGuid);
+    UNREFERENCED_PARAMETER(Timeout);
+
+    return AvrtRefuseOrderingGroup();
+}
+
+BOOL
+WINAPI
+AvRtCreateThreadOrderingGroupExA(
+    _Out_ PHANDLE Context,
+    _In_ PLARGE_INTEGER Period,
+    _Inout_ GUID *ThreadOrderingGuid,
+    _In_opt_ PLARGE_INTEGER Timeout,
+    _In_ LPCSTR TaskName)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Period);
+    UNREFERENCED_PARAMETER(ThreadOrderingGuid);
+    UNREFERENCED_PARAMETER(Timeout);
+    UNREFERENCED_PARAMETER(TaskName);
+
+    return AvrtRefuseOrderingGroup();
+}
+
+BOOL
+WINAPI
+AvRtCreateThreadOrderingGroupExW(
+    _Out_ PHANDLE Context,
+    _In_ PLARGE_INTEGER Period,
+    _Inout_ GUID *ThreadOrderingGuid,
+    _In_opt_ PLARGE_INTEGER Timeout,
+    _In_ LPCWSTR TaskName)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Period);
+    UNREFERENCED_PARAMETER(ThreadOrderingGuid);
+    UNREFERENCED_PARAMETER(Timeout);
+    UNREFERENCED_PARAMETER(TaskName);
+
+    return AvrtRefuseOrderingGroup();
+}
+
+BOOL
+WINAPI
+AvRtJoinThreadOrderingGroup(
+    _Out_ PHANDLE Context,
+    _In_ GUID *ThreadOrderingGuid,
+    _In_ BOOL Before)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(ThreadOrderingGuid);
+    UNREFERENCED_PARAMETER(Before);
+
+    return AvrtRefuseOrderingGroup();
+}
+
+BOOL
+WINAPI
+AvRtWaitOnThreadOrderingGroup(
+    _In_ HANDLE Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+
+    return AvrtRefuseOrderingGroup();
+}
+
+BOOL
+WINAPI
+AvRtLeaveThreadOrderingGroup(
+    _In_ HANDLE Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+
+    return AvrtRefuseOrderingGroup();
+}
+
+BOOL
+WINAPI
+AvRtDeleteThreadOrderingGroup(
+    _In_ HANDLE Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+
+    return AvrtRefuseOrderingGroup();
+}
