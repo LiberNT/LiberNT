@@ -2712,9 +2712,15 @@ W32kSystemParametersLocked(
                 return FALSE;
             Buffer->Layout = W32kDefaultLayoutHandleLocked();
             if (Buffer->Layout == NULL)
+            {
+                W32kSetLastError(ERROR_NOT_READY);
                 return FALSE;
+            }
             *OutSize = sizeof(HKL);
             return TRUE;
+
+        case SPI_SETDEFAULTINPUTLANG:
+            return HasBuffer && W32kSetDefaultLayoutLocked(Buffer->Layout);
 
         case SPI_GETANIMATION:
             if (!HasBuffer || Buffer->Animation.cbSize != sizeof(ANIMATIONINFO))
@@ -2823,6 +2829,8 @@ W32kSpiInputSize(
         case SPI_GETMINIMIZEDMETRICS:
         case SPI_SETMINIMIZEDMETRICS:
             return sizeof(MINIMIZEDMETRICS);
+        case SPI_SETDEFAULTINPUTLANG:
+            return sizeof(HKL);
         case SPI_GETMOUSE:
         case SPI_SETMOUSE:
             return 3 * sizeof(INT);
@@ -2911,6 +2919,7 @@ W32kSpiChangesSetting(
         case SPI_SETANIMATION:
         case SPI_SETAUDIODESCRIPTION:
         case SPI_SETCURSORS:
+        case SPI_SETDEFAULTINPUTLANG:
         case SPI_SETDESKPATTERN:
         case SPI_SETDESKWALLPAPER:
         case SPI_SETDOCKMOVING:
@@ -2950,6 +2959,7 @@ W32kSpiReadsBuffer(
         case SPI_SETMOUSE:
         case SPI_SETWORKAREA:
         case SPI_SETAUDIODESCRIPTION:
+        case SPI_SETDEFAULTINPUTLANG:
         case SPI_GETNONCLIENTMETRICS:
         case SPI_GETICONMETRICS:
         case SPI_GETMINIMIZEDMETRICS:
