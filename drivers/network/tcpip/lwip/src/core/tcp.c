@@ -357,7 +357,7 @@ tcp_close_shutdown(struct tcp_pcb *pcb, u8_t rst_on_unacked_data)
 
       /* don't call tcp_abort here: we must not deallocate the pcb since
          that might not be expected when calling tcp_close */
-      tcp_rst(pcb, pcb->snd_nxt, pcb->rcv_nxt, &pcb->local_ip, &pcb->remote_ip,
+      tcp_rst(pcb, tcp_rst_seqno(pcb), pcb->rcv_nxt, &pcb->local_ip, &pcb->remote_ip,
               pcb->local_port, pcb->remote_port);
 
       tcp_pcb_purge(pcb);
@@ -589,7 +589,7 @@ tcp_abandon(struct tcp_pcb *pcb, int reset)
     int send_rst = 0;
     u16_t local_port = 0;
     enum tcp_state last_state;
-    seqno = pcb->snd_nxt;
+    seqno = tcp_rst_seqno(pcb);
     ackno = pcb->rcv_nxt;
 #if LWIP_CALLBACK_API
     errf = pcb->errf;
@@ -1421,7 +1421,7 @@ tcp_slowtmr_start:
       }
 
       if (pcb_reset) {
-        tcp_rst(pcb, pcb->snd_nxt, pcb->rcv_nxt, &pcb->local_ip, &pcb->remote_ip,
+        tcp_rst(pcb, tcp_rst_seqno(pcb), pcb->rcv_nxt, &pcb->local_ip, &pcb->remote_ip,
                 pcb->local_port, pcb->remote_port);
       }
 

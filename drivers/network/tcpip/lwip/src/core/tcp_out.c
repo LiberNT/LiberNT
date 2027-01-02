@@ -853,7 +853,6 @@ tcp_split_unsent_seg(struct tcp_pcb *pcb, u16_t split)
   struct pbuf *p = NULL;
   u8_t optlen;
   u8_t optflags;
-  u8_t split_flags;
   u8_t remainder_flags;
   u16_t remainder;
   u16_t offset;
@@ -920,19 +919,8 @@ tcp_split_unsent_seg(struct tcp_pcb *pcb, u16_t split)
 
   /* Options are created when calling tcp_output() */
 
-  /* Migrate flags from original segment */
-  split_flags = TCPH_FLAGS(useg->tcphdr);
-  remainder_flags = 0; /* ACK added in tcp_output() */
-
-  if (split_flags & TCP_PSH) {
-    split_flags &= ~TCP_PSH;
-    remainder_flags |= TCP_PSH;
-  }
-  if (split_flags & TCP_FIN) {
-    split_flags &= ~TCP_FIN;
-    remainder_flags |= TCP_FIN;
-  }
-  /* SYN should be left on split, RST should not be present with data */
+  /* SYN stays on the first segment. tcp_output() adds ACK. */
+  remainder_flags = TCPH_FLAGS(useg->tcphdr) & (TCP_PSH | TCP_FIN);
 
   seg = tcp_create_segment(pcb, p, remainder_flags, lwip_ntohl(useg->tcphdr->seqno) + split, optflags);
   if (seg == NULL) {
@@ -955,7 +943,7 @@ tcp_split_unsent_seg(struct tcp_pcb *pcb, u16_t split)
   successfully because we are modifying the original segment */
   pbuf_realloc(useg->p, useg->p->tot_len - remainder);
   useg->len -= remainder;
-  TCPH_SET_FLAG(useg->tcphdr, split_flags);
+  TCPH_UNSET_FLAG(useg->tcphdr, remainder_flags);
 #if TCP_OVERSIZE_DBGCHECK
   /* By trimming, realloc may have actually shrunk the pbuf, so clear oversize_left */
   useg->oversize_left = 0;
@@ -1262,6 +1250,51 @@ tcp_build_wnd_scale_option(u32_t *opts)
 }
 #endif
 
+/* Let the FIN of a segment follow in a segment of its own */
+static err_t
+tcp_detach_fin(struct tcp_pcb *pcb, struct tcp_seg *seg)
+{
+  struct tcp_seg *fin;
+  struct pbuf *p;
+  u8_t optflags = seg->flags;
+
+  LWIP_ASSERT("tcp_detach_fin: FIN with data expected", seg->len > 0 && (TCPH_FLAGS(seg->tcphdr) & TCP_FIN) != 0);
+  LWIP_ASSERT("tcp_detach_fin: nothing follows a FIN", seg->next == NULL);
+
+#if TCP_CHECKSUM_ON_COPY
+  optflags &= ~TF_SEG_DATA_CHECKSUMMED;
+#endif /* TCP_CHECKSUM_ON_COPY */
+  p = pbuf_alloc(PBUF_TRANSPORT, LWIP_TCP_OPT_LENGTH_SEGMENT(optflags, pcb), PBUF_RAM);
+  if (p == NULL) {
+    TCP_STATS_INC(tcp.memerr);
+    return ERR_MEM;
+  }
+  fin = tcp_create_segment(pcb, p, TCP_FIN, lwip_ntohl(seg->tcphdr->seqno) + seg->len, optflags);
+  if (fin == NULL) {
+    TCP_STATS_INC(tcp.memerr);
+    return ERR_MEM;
+  }
+  TCPH_UNSET_FLAG(seg->tcphdr, TCP_FIN);
+  seg->next = fin;
+  pcb->snd_queuelen += pbuf_clen(fin->p);
+#if TCP_OVERSIZE
+  pcb->unsent_oversize = 0;
+#endif /* TCP_OVERSIZE */
+  return ERR_OK;
+}
+
+/* A FIN takes a sequence number, for which the window must have room as well. The data in front of it need not wait for that */
+static int
+tcp_seg_fits(struct tcp_pcb *pcb, struct tcp_seg *seg, u32_t wnd)
+{
+  u32_t end = lwip_ntohl(seg->tcphdr->seqno) - pcb->lastack + seg->len;
+
+  if ((TCPH_FLAGS(seg->tcphdr) & TCP_FIN) == 0 || end != wnd) {
+    return end <= wnd;
+  }
+  return seg->len > 0 && tcp_detach_fin(pcb, seg) == ERR_OK;
+}
+
 /**
  * @ingroup tcp_raw
  * Find out what we can send and send it
@@ -1339,7 +1372,7 @@ tcp_output(struct tcp_pcb *pcb)
   }
 
   /* Handle the current segment not fitting within the window */
-  if (lwip_ntohl(seg->tcphdr->seqno) - pcb->lastack + seg->len > wnd) {
+  if (!tcp_seg_fits(pcb, seg, wnd)) {
     /* We need to start the persistent timer when the next unsent segment does not fit
      * within the remaining (could be 0) send window and RTO timer is not running (we
      * have no in-flight data). If window is still too small after persist timer fires,
@@ -1366,8 +1399,7 @@ tcp_output(struct tcp_pcb *pcb)
     for (; useg->next != NULL; useg = useg->next);
   }
   /* data available and window allows it to be sent? */
-  while (seg != NULL &&
-         lwip_ntohl(seg->tcphdr->seqno) - pcb->lastack + seg->len <= wnd) {
+  while (seg != NULL && tcp_seg_fits(pcb, seg, wnd)) {
     LWIP_ASSERT("RST not expected here!",
                 (TCPH_FLAGS(seg->tcphdr) & TCP_RST) == 0);
     /* Stop sending if the nagle algorithm would prevent it
@@ -2064,6 +2096,15 @@ tcp_rst_common(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
 
   LWIP_DEBUGF(TCP_RST_DEBUG, ("tcp_rst: seqno %"U32_F" ackno %"U32_F".\n", seqno, ackno));
   return p;
+}
+
+/* The next sequence number, but not behind the window, where a probe may have been: the peer must not believe a reset from there */
+u32_t
+tcp_rst_seqno(const struct tcp_pcb *pcb)
+{
+  u32_t edge = pcb->snd_wl2 + pcb->snd_wnd;
+
+  return pcb->state >= ESTABLISHED && TCP_SEQ_LT(edge, pcb->snd_nxt) ? edge : pcb->snd_nxt;
 }
 
 /**
