@@ -61,6 +61,7 @@ extern void func_InboxNullDrivers(void);
 extern void func_InterruptAffinityPolicy(void);
 extern void func_SetupDiGetActualModelsSection(void);
 extern void func_SetupDiGetDeviceInterfaceDetail(void);
+extern void func_SetupDiGetHwProfileList(void);
 extern void func_InvalidDeviceInfoSet(void);
 extern void func_LegacyDeviceParent(void);
 extern void func_NestedNeedsSection(void);
@@ -163,6 +164,7 @@ const struct test winetest_testlist[] =
     { "InterruptAffinityPolicy", func_InterruptAffinityPolicy },
     { "SetupDiGetActualModelsSection", func_SetupDiGetActualModelsSection },
     { "SetupDiGetDeviceInterfaceDetail", func_SetupDiGetDeviceInterfaceDetail },
+    { "SetupDiGetHwProfileList", func_SetupDiGetHwProfileList },
     { "InvalidDeviceInfoSet", func_InvalidDeviceInfoSet },
     { "LegacyDeviceParent", func_LegacyDeviceParent },
     { "NestedNeedsSection", func_NestedNeedsSection },

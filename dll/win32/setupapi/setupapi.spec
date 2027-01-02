@@ -378,9 +378,9 @@
 @ stub SetupDiGetHwProfileFriendlyNameExA
 @ stub SetupDiGetHwProfileFriendlyNameExW
 @ stub SetupDiGetHwProfileFriendlyNameW
-@ stub SetupDiGetHwProfileList
-@ stub SetupDiGetHwProfileListExA
-@ stub SetupDiGetHwProfileListExW
+@ stdcall SetupDiGetHwProfileList(ptr long ptr ptr)
+@ stdcall SetupDiGetHwProfileListExA(ptr long ptr ptr str ptr)
+@ stdcall SetupDiGetHwProfileListExW(ptr long ptr ptr wstr ptr)
 @ stdcall SetupDiGetINFClassA(str ptr ptr long ptr)
 @ stdcall SetupDiGetINFClassW(wstr ptr ptr long ptr)
 @ stdcall SetupDiGetSelectedDevice(ptr ptr)

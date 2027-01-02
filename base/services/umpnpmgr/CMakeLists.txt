@@ -8,6 +8,7 @@ spec2def(umpnpmgr.dll umpnpmgr.spec ADD_IMPORTLIB)
 
 add_library(umpnpmgr MODULE
     disable.c
+    hwprofile.c
     eject.c
     event.c
     install.c
