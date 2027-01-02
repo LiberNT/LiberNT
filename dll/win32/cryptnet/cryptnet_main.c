@@ -1201,7 +1201,11 @@ static BOOL CRYPT_GetRetrieveFunction(LPCWSTR pszURL, DWORD dwRetrievalFlags,
 
             if (len)
             {
+#ifdef __LIBERNT__
+                LPSTR scheme = CryptMemAlloc(len + 1);
+#else
                 LPSTR scheme = CryptMemAlloc(len);
+#endif
 
                 if (scheme)
                 {
@@ -1210,10 +1214,21 @@ static BOOL CRYPT_GetRetrieveFunction(LPCWSTR pszURL, DWORD dwRetrievalFlags,
                     if (!set)
                         set = CryptInitOIDFunctionSet(
                          SCHEME_OID_RETRIEVE_ENCODED_OBJECTW_FUNC, 0);
+#ifdef __LIBERNT__
+                    ret = WideCharToMultiByte(CP_ACP, 0, components.lpszScheme,
+                     components.dwSchemeLength, scheme, len, NULL, NULL) == len;
+                    if (ret)
+                    {
+                        scheme[len] = 0;
+                        ret = CryptGetOIDFunctionAddress(set, X509_ASN_ENCODING,
+                         scheme, 0, (void **)pFunc, phFunc);
+                    }
+#else
                     WideCharToMultiByte(CP_ACP, 0, components.lpszScheme,
                      components.dwSchemeLength, scheme, len, NULL, NULL);
                     ret = CryptGetOIDFunctionAddress(set, X509_ASN_ENCODING,
                      scheme, 0, (void **)pFunc, phFunc);
+#endif
                     CryptMemFree(scheme);
                 }
                 else
