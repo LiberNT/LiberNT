@@ -70,12 +70,21 @@ static VOID CheckAlertKept(const char *What)
     HOST_CHECK_MSG((Thread->Tcb.ThreadFlags & OTHER_FLAGS) == OTHER_FLAGS, "%s: flags %#x", What, Thread->Tcb.ThreadFlags);
 }
 
-static NTSTATUS NTAPI ThreadCallout(PETHREAD Current, PSW32THREADCALLOUTTYPE Type)
+/* The callout for the thread: it arms the page once the window manager has taken the thread */
+static NTSTATUS NTAPI Win32Callout(PVOID Context, PVOID Operation, PVOID Parameters)
 {
-    HOST_CHECK(Current == Thread && Type == PsW32ThreadCalloutInitialize);
+    PW32_THREAD_CALLOUT Starting = Parameters;
+
+    HOST_CHECK((ULONG_PTR)Operation == W32CalloutThread && Starting->Thread == Thread && Starting->Event == W32_THREAD_STARTING);
     Arm();
     return STATUS_SUCCESS;
 }
+
+static UCHAR CalloutBlock[16] __attribute__((aligned(16)));
+PEX_CALLBACK_ROUTINE_BLOCK NTAPI ExReferenceCallBackBlock(PEX_CALLBACK Callback) { return (PVOID)CalloutBlock; }
+VOID NTAPI ExDereferenceCallBackBlock(PEX_CALLBACK Callback, PEX_CALLBACK_ROUTINE_BLOCK Block) { HOST_CHECK(Block == (PVOID)CalloutBlock); }
+PEX_CALLBACK_FUNCTION NTAPI ExGetCallBackBlockRoutine(PEX_CALLBACK_ROUTINE_BLOCK Block) { return Win32Callout; }
+PVOID NTAPI ExGetCallBackBlockContext(PEX_CALLBACK_ROUTINE_BLOCK Block) { return NULL; }
 
 int main(void)
 {
@@ -112,7 +121,7 @@ int main(void)
     Thread->Tcb.Teb = (PVOID)Pcr;
     Thread->Tcb.LargeStack = TRUE;
     Process.Win32Process = (PVOID)Pcr;
-    PspW32ThreadCallout = ThreadCallout;
+    PspWin32Callout.RoutineBlock.Object = CalloutBlock;
     HOST_CHECK(PsConvertToGuiThread() == STATUS_SUCCESS);
     CheckAlertKept("GUI thread");
     HOST_CHECK(Thread->Tcb.GuiThread == 1);

@@ -6,7 +6,7 @@
  */
 
 #include "precomp.h"
-#include <libernt/monitordpi.h>
+#include "monitorscale.h"
 #include <tlhelp32.h>
 #include <strsafe.h>
 
@@ -55,12 +55,6 @@ static DPI_AWARENESS_CONTEXT (WINAPI *pSetThreadDpiAwarenessContext)(DPI_AWARENE
 
 static BOOL (WINAPI *pGetDpiForMonitorInternal)(HMONITOR, UINT, UINT *, UINT *);
 static UINT (WINAPI *pGetDpiForWindow)(HWND);
-
-static BOOL
-SetMonitorScale(HMONITOR Monitor, UINT Dpi)
-{
-    return (BOOL)NtUserCallTwoParam((DWORD_PTR)Monitor, Dpi, ROS_SET_MONITOR_DPI);
-}
 
 static DISPLAYCONFIG_PATH_INFO DisplayPaths[2];
 static WCHAR DisplayNames[2][CCHDEVICENAME];

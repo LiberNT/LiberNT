@@ -337,6 +337,42 @@ DxgkVidPnCoreSelectRotation(
     return D3DKMDT_VPPR_IDENTITY;
 }
 
+ULONG
+DxgkVidPnCoreOrientation(
+    _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation)
+{
+    C_ASSERT(D3DKMDT_VPPR_ROTATE90 == D3DKMDT_VPPR_IDENTITY + 1);
+    C_ASSERT(D3DKMDT_VPPR_ROTATE180 == D3DKMDT_VPPR_IDENTITY + 2);
+    C_ASSERT(D3DKMDT_VPPR_ROTATE270 == D3DKMDT_VPPR_IDENTITY + 3);
+#if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM1_3_PATH_INDEPENDENT_ROTATION)
+    Rotation = D3DKMDT_VPPR_GET_CONTENT_ROTATION(Rotation);
+#endif
+    if (Rotation < D3DKMDT_VPPR_IDENTITY || Rotation > D3DKMDT_VPPR_ROTATE270)
+        return 0;
+    return (ULONG)(Rotation - D3DKMDT_VPPR_IDENTITY);
+}
+
+BOOLEAN
+DxgkVidPnCoreRotationSupported(
+    _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT Support,
+    _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation)
+{
+    switch (Rotation)
+    {
+        case D3DKMDT_VPPR_IDENTITY:
+            return Support.Identity || Support.Rotate90 || Support.Rotate180 || Support.Rotate270;
+        case D3DKMDT_VPPR_ROTATE90:
+            return Support.Rotate90 != 0;
+        case D3DKMDT_VPPR_ROTATE180:
+            return Support.Rotate180 != 0;
+        case D3DKMDT_VPPR_ROTATE270:
+            return Support.Rotate270 != 0;
+        default:
+            ASSERT(FALSE);
+            return FALSE;
+    }
+}
+
 /* EOF */
 
 NTSTATUS

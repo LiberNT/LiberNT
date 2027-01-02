@@ -82,7 +82,7 @@ TextWidth(LPCWSTR Text)
 static BOOL
 MakeLabel(WCHAR *Label, INT Width)
 {
-    static const WCHAR Chars[] = L"nilmarft1W";
+    static const WCHAR Chars[] = L"nilmarft1Ws";
     signed char Last[600];
     INT Advance[_countof(Chars) - 1], i, x, Count = 0;
     WCHAR One[2] = {0};

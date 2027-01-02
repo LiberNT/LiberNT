@@ -824,12 +824,22 @@ DWORD InstalledPackageRank(const DeviceInfo &device)
 
 std::wstring FunctionKey(const std::wstring &instanceId)
 {
-    size_t first = instanceId.find(L'\\'), second;
+    size_t first = instanceId.find(L'\\'), second, revision;
+    std::wstring key;
 
     if (first == std::wstring::npos)
         return instanceId;
     second = instanceId.find(L'\\', first + 1);
-    return instanceId.substr(first + 1, second == std::wstring::npos ? std::wstring::npos : second - first - 1);
+    key = instanceId.substr(first + 1, second == std::wstring::npos ? std::wstring::npos : second - first - 1);
+    /* Not every bus driver puts the revision in the ID of the same function */
+    revision = Upper(key).find(L"&REV_");
+    if (revision != std::wstring::npos)
+    {
+        size_t next = key.find(L'&', revision + 1);
+
+        key.erase(revision, next == std::wstring::npos ? std::wstring::npos : next - revision);
+    }
+    return key;
 }
 
 static bool HasFunction(const std::vector<std::wstring> &functions, const std::wstring &key)

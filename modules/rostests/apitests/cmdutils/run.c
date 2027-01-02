@@ -294,11 +294,20 @@ DeleteTestFolder(PCWSTR Folder)
     ok(RemoveDirectoryW(Folder), "cannot delete '%ls': %lu\n", Folder, GetLastError());
 }
 
-VOID
-EnterTestFolder(PCWSTR Folder)
+BOOL
+TryEnterTestFolder(PCWSTR Folder)
 {
     GetCurrentDirectoryW(ARRAYSIZE(Previous), Previous);
-    ok(SetCurrentDirectoryW(Folder), "cannot enter '%ls': %lu\n", Folder, GetLastError());
+    return SetCurrentDirectoryW(Folder) != FALSE;
+}
+
+BOOL
+EnterTestFolder(PCWSTR Folder)
+{
+    BOOL Entered = TryEnterTestFolder(Folder);
+
+    ok(Entered, "cannot enter '%ls': %lu\n", Folder, GetLastError());
+    return Entered;
 }
 
 VOID

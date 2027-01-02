@@ -1,26 +1,35 @@
 
 set(REALTEK_BT_FIRMWARE_DIR "" CACHE PATH "Directory holding Realtek Bluetooth rtl*_fw.bin and rtl*_config.bin files")
 set(INTEL_BT_FIRMWARE_DIR "" CACHE PATH "Directory holding Intel Bluetooth ibt-*.sfi and ibt-*.ddc files")
+set(MEDIATEK_BT_FIRMWARE_DIR "" CACHE PATH "Directory holding more MediaTek Bluetooth BT_RAM_CODE_MT*_hdr.bin files")
 set(BROADCOM_BT_FIRMWARE_DIR "" CACHE PATH "Directory holding Broadcom Bluetooth BCM*.hcd patch RAM files")
+
+if(MEDIATEK_BT_FIRMWARE_DIR)
+    file(GLOB _mediatek_bt_firmware ${MEDIATEK_BT_FIRMWARE_DIR}/BT_RAM_CODE_MT*_hdr.bin)
+    list(FILTER _mediatek_bt_firmware EXCLUDE REGEX "/BT_RAM_CODE_MT7925_1_1_hdr\\.bin$")
+    foreach(_mediatek_bt_file ${_mediatek_bt_firmware})
+        add_cd_file(FILE ${_mediatek_bt_file} DESTINATION libernt/system32/drivers/mediatek NO_CAB FOR all)
+    endforeach()
+endif()
 
 if(INTEL_BT_FIRMWARE_DIR)
     file(GLOB _intel_bt_firmware ${INTEL_BT_FIRMWARE_DIR}/ibt-*.sfi ${INTEL_BT_FIRMWARE_DIR}/ibt-*.ddc ${INTEL_BT_FIRMWARE_DIR}/LICENCE.ibt_firmware)
     foreach(_intel_bt_file ${_intel_bt_firmware})
-        add_cd_file(FILE ${_intel_bt_file} DESTINATION reactos/system32/drivers/intel NO_CAB FOR all)
+        add_cd_file(FILE ${_intel_bt_file} DESTINATION libernt/system32/drivers/intel NO_CAB FOR all)
     endforeach()
 endif()
 
 if(REALTEK_BT_FIRMWARE_DIR)
     file(GLOB _realtek_bt_firmware ${REALTEK_BT_FIRMWARE_DIR}/rtl*_fw.bin ${REALTEK_BT_FIRMWARE_DIR}/rtl*_config.bin)
     foreach(_realtek_bt_file ${_realtek_bt_firmware})
-        add_cd_file(FILE ${_realtek_bt_file} DESTINATION reactos/system32/drivers/realtek NO_CAB FOR all)
+        add_cd_file(FILE ${_realtek_bt_file} DESTINATION libernt/system32/drivers/realtek NO_CAB FOR all)
     endforeach()
 endif()
 
 if(BROADCOM_BT_FIRMWARE_DIR)
     file(GLOB _broadcom_bt_firmware ${BROADCOM_BT_FIRMWARE_DIR}/BCM*.hcd)
     foreach(_broadcom_bt_file ${_broadcom_bt_firmware})
-        add_cd_file(FILE ${_broadcom_bt_file} DESTINATION reactos/system32/drivers/broadcom NO_CAB FOR all)
+        add_cd_file(FILE ${_broadcom_bt_file} DESTINATION libernt/system32/drivers/broadcom NO_CAB FOR all)
     endforeach()
 endif()
 

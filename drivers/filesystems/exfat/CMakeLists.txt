@@ -8,7 +8,7 @@ list(APPEND SOURCE
     rw.c
     exfat.h)
 
-set(EXFAT_FATFS_SOURCE_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/fatfs)
+set(EXFAT_FATFS_SOURCE_DIR ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/fatfs)
 
 add_library(exfat_fatfs STATIC
     ${EXFAT_FATFS_SOURCE_DIR}/ff.c
@@ -23,4 +23,4 @@ set_module_type(exfat kernelmodedriver)
 target_link_libraries(exfat exfat_fatfs ${PSEH_LIB} memcmp)
 add_importlibs(exfat ntoskrnl hal)
 add_pch(exfat exfat.h SOURCE)
-add_cd_file(TARGET exfat DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET exfat DESTINATION libernt/system32/drivers FOR all)

@@ -971,6 +971,198 @@ static void test_exception(void)
     call_func1(p_basic_string_char_dtor, &str);
 }
 
+#ifdef __LIBERNT__
+struct string_funcs
+{
+    const char *name;
+    size_t char_size;
+    void* (__thiscall *ctor)(basic_string_char*);
+    void (__thiscall *dtor)(basic_string_char*);
+    void* (__thiscall *append)(basic_string_char*, size_t, int);
+    void* (__thiscall *assign)(basic_string_char*, size_t, int);
+    void* (__thiscall *insert)(basic_string_char*, size_t, size_t, int);
+    void (__thiscall *reserve)(basic_string_char*, size_t);
+    BYTE (__thiscall *grow)(basic_string_char*, size_t, int);
+    void (__thiscall *copy)(basic_string_char*, size_t);
+};
+
+static void *string_func(const char *format32, const char *format64, const char *class, char type)
+{
+    const char *format = sizeof(void*) == 8 ? format64 : format32;
+    char name[256];
+    void *func;
+
+    sprintf(name, format, class, type);
+    func = (void*)GetProcAddress(msvcp, name);
+    ok(func != NULL, "Export '%s' not found\n", name);
+    return func;
+}
+
+static BOOL init_string_funcs(struct string_funcs *f, BOOL wide)
+{
+    const char *class = wide ? "?$basic_string@GU?$char_traits@G@std@@V?$allocator@G@2@@std@@"
+            : "?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@";
+    char type = wide ? 'G' : 'D';
+
+    f->name = wide ? "wchar" : "char";
+    f->char_size = wide ? sizeof(wchar_t) : sizeof(char);
+    f->ctor = string_func("??_F%sQAEXXZ", "??_F%sQEAAXXZ", class, type);
+    f->dtor = string_func("??1%sQAE@XZ", "??1%sQEAA@XZ", class, type);
+    f->append = string_func("?append@%sQAEAAV12@I%c@Z", "?append@%sQEAAAEAV12@_K%c@Z", class, type);
+    f->assign = string_func("?assign@%sQAEAAV12@I%c@Z", "?assign@%sQEAAAEAV12@_K%c@Z", class, type);
+    f->insert = string_func("?insert@%sQAEAAV12@II%c@Z", "?insert@%sQEAAAEAV12@_K0%c@Z", class, type);
+    f->reserve = string_func("?reserve@%sQAEXI@Z", "?reserve@%sQEAAX_K@Z", class, type);
+    f->grow = string_func("?_Grow@%sAAE_NI_N@Z", "?_Grow@%sAEAA_N_K_N@Z", class, type);
+    f->copy = string_func("?_Copy@%sAAEXI@Z", "?_Copy@%sAEAAX_K@Z", class, type);
+    return f->ctor && f->dtor && f->append && f->assign && f->insert && f->reserve && f->grow && f->copy;
+}
+
+static BOOL string_is_filled(const struct string_funcs *f, const basic_string_char *str, char ch)
+{
+    size_t i;
+
+    for(i = 0; i < str->size; i++)
+        if((f->char_size == sizeof(char) ? (BYTE)str->ptr[i] : ((const WORD*)str->ptr)[i]) != (BYTE)ch)
+            return FALSE;
+    return !(f->char_size == sizeof(char) ? (BYTE)str->ptr[i] : ((const WORD*)str->ptr)[i]);
+}
+
+#define check_string(str, exp_size, exp_res) check_string_(__LINE__, f, str, exp_size, exp_res, 'x')
+static void check_string_(int line, const struct string_funcs *f, const basic_string_char *str,
+        size_t size, size_t res, char ch)
+{
+    ok_(__FILE__, line)(str->size == size, "%s: size = %lu, expected %lu\n", f->name,
+            (unsigned long)str->size, (unsigned long)size);
+    ok_(__FILE__, line)(str->res == res, "%s: res = %lu, expected %lu\n", f->name,
+            (unsigned long)str->res, (unsigned long)res);
+    ok_(__FILE__, line)(str->ptr && string_is_filled(f, str, ch), "%s: wrong text\n", f->name);
+}
+
+static void test_basic_string_growth(BOOL wide)
+{
+    static const size_t sizes[] = {1, 2, 7, 8, 15, 16, 30, 31, 32, 33, 48, 63, 64, 65, 100, 200, 1000};
+    struct string_funcs funcs, *f = &funcs;
+    basic_string_char str, str2;
+    char *ptr;
+    size_t i;
+    BYTE ret;
+
+    if(!init_string_funcs(f, wide))
+        return;
+
+    for(i = 0; i < ARRAY_SIZE(sizes); i++) {
+        size_t n = sizes[i], res = n | 31;
+
+        call_func1(f->ctor, &str);
+        ok(!str.ptr && !str.size && !str.res, "%s: string is not empty\n", f->name);
+        call_func3(f->append, &str, n, 'x');
+        check_string(&str, n, res);
+        call_func1(f->dtor, &str);
+
+        call_func1(f->ctor, &str);
+        call_func3(f->assign, &str, n, 'x');
+        check_string(&str, n, res);
+        call_func1(f->dtor, &str);
+
+        call_func1(f->ctor, &str);
+        call_func4(f->insert, &str, 0, n, 'x');
+        check_string(&str, n, res);
+        call_func1(f->dtor, &str);
+
+        call_func1(f->ctor, &str);
+        call_func2(f->reserve, &str, n);
+        check_string(&str, 0, res);
+        call_func1(f->dtor, &str);
+
+        call_func1(f->ctor, &str);
+        call_func2(f->copy, &str, n);
+        check_string(&str, 0, res);
+        call_func1(f->dtor, &str);
+    }
+
+    call_func1(f->ctor, &str);
+    ptr = NULL;
+    for(i = 1; i <= 130; i++) {
+        call_func3(f->append, &str, 1, 'x');
+        check_string(&str, i, i | 31);
+        if(i & 31 && i != 1)
+            ok(str.ptr == ptr, "%s: string moved at size %lu\n", f->name, (unsigned long)i);
+        ptr = str.ptr;
+    }
+
+    ret = (BYTE)(ULONG_PTR)call_func3(f->grow, &str, 10, FALSE);
+    ok(ret == TRUE, "%s: ret = %x\n", f->name, ret);
+    ok(str.ptr == ptr, "%s: string moved\n", f->name);
+    check_string(&str, 130, 159);
+    ret = (BYTE)(ULONG_PTR)call_func3(f->grow, &str, 160, FALSE);
+    ok(ret == TRUE, "%s: ret = %x\n", f->name, ret);
+    check_string(&str, 130, 191);
+
+    ret = (BYTE)(ULONG_PTR)call_func3(f->grow, &str, 10, TRUE);
+    ok(ret == TRUE, "%s: ret = %x\n", f->name, ret);
+    check_string(&str, 0, 31);
+
+    call_func3(f->append, &str, 5, 'x');
+    ptr = str.ptr;
+    ret = (BYTE)(ULONG_PTR)call_func3(f->grow, &str, 31, TRUE);
+    ok(ret == TRUE, "%s: ret = %x\n", f->name, ret);
+    ok(str.ptr == ptr, "%s: string moved\n", f->name);
+    check_string(&str, 5, 31);
+    ret = (BYTE)(ULONG_PTR)call_func3(f->grow, &str, 32, TRUE);
+    ok(ret == TRUE, "%s: ret = %x\n", f->name, ret);
+    check_string(&str, 0, 63);
+
+    call_func3(f->append, &str, 5, 'x');
+    ptr = str.ptr;
+    ret = (BYTE)(ULONG_PTR)call_func3(f->grow, &str, 0, FALSE);
+    ok(ret == FALSE, "%s: ret = %x\n", f->name, ret);
+    ok(str.ptr == ptr, "%s: string moved\n", f->name);
+    check_string(&str, 0, 63);
+    ret = (BYTE)(ULONG_PTR)call_func3(f->grow, &str, 0, TRUE);
+    ok(ret == FALSE, "%s: ret = %x\n", f->name, ret);
+    ok(!str.ptr && !str.size && !str.res, "%s: string is not empty\n", f->name);
+
+    call_func3(f->append, &str, 40, 'x');
+    call_func2(f->copy, &str, 100);
+    check_string(&str, 40, 127);
+    call_func2(f->copy, &str, 10);
+    check_string(&str, 31, 31);
+    call_func1(f->dtor, &str);
+
+    for(i = 0; i < 4; i++) {
+        size_t n = i & 1 ? 100 : 10;
+        BOOL trim = i >= 2;
+
+        call_func1(f->ctor, &str);
+        call_func3(f->append, &str, 40, 'x');
+        str2 = str;
+        ((BYTE*)str.ptr)[-1]++;
+        ret = (BYTE)(ULONG_PTR)call_func3(f->grow, &str2, n, trim);
+        ok(ret == TRUE, "%s: ret = %x\n", f->name, ret);
+        ok(str2.ptr != str.ptr, "%s: buffer is still shared\n", f->name);
+        check_string(&str2, n == 10 ? 31 : 40, n | 31);
+        ok(!((BYTE*)str.ptr)[-1], "%s: refs = %u\n", f->name, ((BYTE*)str.ptr)[-1]);
+        check_string(&str, 40, 63);
+        call_func1(f->dtor, &str2);
+        call_func1(f->dtor, &str);
+    }
+
+    for(i = 0; i < 2; i++) {
+        call_func1(f->ctor, &str);
+        call_func3(f->append, &str, 40, 'x');
+        str2 = str;
+        ((BYTE*)str.ptr)[-1]++;
+        ret = (BYTE)(ULONG_PTR)call_func3(f->grow, &str2, 0, i);
+        ok(ret == FALSE, "%s: ret = %x\n", f->name, ret);
+        ok(!str2.ptr && !str2.size && !str2.res, "%s: string is not empty\n", f->name);
+        ok(!((BYTE*)str.ptr)[-1], "%s: refs = %u\n", f->name, ((BYTE*)str.ptr)[-1]);
+        check_string(&str, 40, 63);
+        call_func1(f->dtor, &str2);
+        call_func1(f->dtor, &str);
+    }
+}
+#endif
+
 START_TEST(string)
 {
     if(!init())
@@ -988,6 +1180,8 @@ START_TEST(string)
     test_basic_string_wchar_swap();
     test_wcsrtombs();
 #ifdef __LIBERNT__
+    test_basic_string_growth(FALSE);
+    test_basic_string_growth(TRUE);
     test_mbsrtowcs();
 #endif
     test_exception();

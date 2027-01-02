@@ -502,9 +502,15 @@ static unsigned int histogram_color(struct histogram *h, int r_min, int r_max,
     for (b = b_min; b <= b_max; b++)
     {
         if (!(tmp = h->data[r][g][b])) continue;
+#ifdef __LIBERNT__
+        r_sum += ((r << R_SHIFT) + ((1 << R_SHIFT) / 2)) * (unsigned long long)tmp;
+        g_sum += ((g << G_SHIFT) + ((1 << G_SHIFT) / 2)) * (unsigned long long)tmp;
+        b_sum += ((b << B_SHIFT) + ((1 << B_SHIFT) / 2)) * (unsigned long long)tmp;
+#else
         r_sum += ((r << R_SHIFT) + ((1 << R_SHIFT) / 2)) * tmp;
         g_sum += ((g << G_SHIFT) + ((1 << G_SHIFT) / 2)) * tmp;
         b_sum += ((b << B_SHIFT) + ((1 << B_SHIFT) / 2)) * tmp;
+#endif
         count += tmp;
     }
 

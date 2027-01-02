@@ -352,7 +352,10 @@ NTAPI
 PopGracefulShutdown(
     _In_ PVOID Context)
 {
+    POWER_STATE_HANDLER Handler;
     POWER_ACTION Action;
+    LONG volatile Number = 0;
+    BOOLEAN PowerOff;
 
     UNREFERENCED_PARAMETER(Context);
 
@@ -406,8 +409,12 @@ PopGracefulShutdown(
     }
     else
     {
+        PowerOff = PopGetPowerOffHandler(&Handler);
+
         /* The devices are off: no other processor may go on driving them, nor wait for this one */
         KeFreezeExecution(NULL, NULL);
+        if (PowerOff)
+            Handler.Handler(Handler.Context, NULL, NULL, 1, &Number);
         HalReturnToFirmware(HalPowerDownRoutine);
     }
 }

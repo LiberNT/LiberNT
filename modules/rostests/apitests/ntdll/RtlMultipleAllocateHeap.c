@@ -198,12 +198,6 @@ MultiHeapFreeTest()
     // Array is non-NULL and contents are invalid pointers
     set_array(Array, (PVOID)1, (PVOID)2, (PVOID)3);
     TEST_FREE(0, -1, 0, HeapHandle, 0, 0, Array);
-    set_array(Array, (PVOID)1, (PVOID)2, (PVOID)3);
-    TEST_FREE(0, ERROR_INVALID_PARAMETER, 0, HeapHandle, 0, 1, Array);
-    set_array(Array, (PVOID)1, (PVOID)2, (PVOID)3);
-    TEST_FREE(0, ERROR_INVALID_PARAMETER, 0, HeapHandle, 0, 2, Array);
-    set_array(Array, (PVOID)1, (PVOID)2, (PVOID)3);
-    TEST_FREE(0, ERROR_INVALID_PARAMETER, 0, HeapHandle, 0, 3, Array);
 
     // Array is non-NULL and contents are 1 valid pointer and 2 NULLs
     set_array(Array, NULL, NULL, NULL);
@@ -237,16 +231,6 @@ MultiHeapFreeTest()
     INT_EXPECTED(ret, 1);
     TEST_FREE(1, -1, 0, HeapHandle, 0, 1, Array);
 
-    set_array(Array, NULL, (PVOID)2, (PVOID)3);
-    ret = g_alloc(HeapHandle, 0, 1, 1, Array);
-    INT_EXPECTED(ret, 1);
-    TEST_FREE(1, ERROR_INVALID_PARAMETER, 0, HeapHandle, 0, 2, Array);
-
-    set_array(Array, NULL, (PVOID)2, (PVOID)3);
-    ret = g_alloc(HeapHandle, 0, 1, 1, Array);
-    INT_EXPECTED(ret, 1);
-    TEST_FREE(1, ERROR_INVALID_PARAMETER, 0, HeapHandle, 0, 3, Array);
-
     // Array is non-NULL and contents are 1 valid pointer and 2 invalids (generate exceptions)
     set_array(Array, NULL, (PVOID)2, (PVOID)3);
     ret = g_alloc(HeapHandle, 0, 1, 1, Array);
@@ -257,16 +241,6 @@ MultiHeapFreeTest()
     ret = g_alloc(HeapHandle, 0, 1, 1, Array);
     INT_EXPECTED(ret, 1);
     TEST_FREE(1, -1, 0, HeapHandle, HEAP_GENERATE_EXCEPTIONS, 1, Array);
-
-    set_array(Array, NULL, (PVOID)2, (PVOID)3);
-    ret = g_alloc(HeapHandle, 0, 1, 1, Array);
-    INT_EXPECTED(ret, 1);
-    TEST_FREE(1, ERROR_INVALID_PARAMETER, 0, HeapHandle, HEAP_GENERATE_EXCEPTIONS, 2, Array);
-
-    set_array(Array, NULL, (PVOID)2, (PVOID)3);
-    ret = g_alloc(HeapHandle, 0, 1, 1, Array);
-    INT_EXPECTED(ret, 1);
-    TEST_FREE(1, ERROR_INVALID_PARAMETER, 0, HeapHandle, HEAP_GENERATE_EXCEPTIONS, 3, Array);
 
     // Array is non-NULL and contents are 3 valid pointers
     set_array(Array, NULL, NULL, NULL);

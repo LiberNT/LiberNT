@@ -13,6 +13,7 @@ extern void func_comp(void);
 extern void func_dbgprint(void);
 extern void func_doskey(void);
 extern void func_comp_oem_case(void);
+extern void func_comp_quoted_switches(void);
 extern void func_eventmanifest(void);
 extern void func_fc(void);
 extern void func_fc_text_boundaries(void);
@@ -32,6 +33,9 @@ extern void func_replace(void);
 extern void func_retired(void);
 extern void func_robocopy(void);
 extern void func_setx(void);
+extern void func_setx_file_delimiters(void);
+extern void func_setx_file_encoding(void);
+extern void func_setx_file_eof(void);
 extern void func_sort(void);
 extern void func_sort_file_output(void);
 extern void func_subst(void);
@@ -68,6 +72,7 @@ const struct test winetest_testlist[] =
     { "dbgprint", func_dbgprint },
     { "doskey", func_doskey },
     { "comp_oem_case", func_comp_oem_case },
+    { "comp_quoted_switches", func_comp_quoted_switches },
     { "eventmanifest", func_eventmanifest },
     { "fc", func_fc },
     { "fc_text_boundaries", func_fc_text_boundaries },
@@ -87,6 +92,9 @@ const struct test winetest_testlist[] =
     { "retired", func_retired },
     { "robocopy", func_robocopy },
     { "setx", func_setx },
+    { "setx_file_delimiters", func_setx_file_delimiters },
+    { "setx_file_encoding", func_setx_file_encoding },
+    { "setx_file_eof", func_setx_file_eof },
     { "sort", func_sort },
     { "sort_file_output", func_sort_file_output },
     { "subst", func_subst },

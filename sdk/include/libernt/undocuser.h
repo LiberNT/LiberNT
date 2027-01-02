@@ -416,6 +416,7 @@ BOOL WINAPI RegisterUserApiHook(PUSERAPIHOOKINFO puah);
 BOOL WINAPI UnregisterUserApiHook(VOID);
 #endif
 BOOL WINAPI UserSetLightColorScheme(BOOL Light);
+BOOL WINAPI UserUsesLightColors(VOID);
 BOOL WINAPI UserSetSysColorTable(BOOL Defaults, int cElements, CONST INT *lpaElements, CONST COLORREF *lpaRgbValues);
 BOOL WINAPI UserGetSysColorTable(BOOL Defaults, int cElements, COLORREF *lpaRgbValues);
 

@@ -90,6 +90,140 @@ CheckTraverse(
     NtClose(Token);
 }
 
+/* The caller's token with only Everyone and the logon type groups left, and no way past a directory's DACL */
+static
+HANDLE
+CreateEveryoneToken(VOID)
+{
+    SID_IDENTIFIER_AUTHORITY NtAuthority = { SECURITY_NT_AUTHORITY };
+    ULONG UserBuffer[(sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE) / sizeof(ULONG) + 1];
+    PTOKEN_USER User = (PTOKEN_USER)UserBuffer;
+    struct
+    {
+        TOKEN_GROUPS Groups;
+        SID_AND_ATTRIBUTES More[1];
+    } Disable;
+    TOKEN_PRIVILEGES Delete;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    SECURITY_QUALITY_OF_SERVICE Qos;
+    HANDLE ProcessToken, Filtered = NULL, Token = NULL;
+    PSID Administrators = NULL;
+    ULONG Length;
+    NTSTATUS Status;
+
+    Status = NtOpenProcessToken(NtCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &ProcessToken);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+
+    Status = NtQueryInformationToken(ProcessToken, TokenUser, User, sizeof(UserBuffer), &Length);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        Status = RtlAllocateAndInitializeSid(&NtAuthority, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
+                                             0, 0, 0, 0, 0, 0, &Administrators);
+    if (NT_SUCCESS(Status))
+    {
+        Disable.Groups.GroupCount = 2;
+        Disable.Groups.Groups[0].Sid = User->User.Sid;
+        Disable.Groups.Groups[0].Attributes = 0;
+        Disable.More[0].Sid = Administrators;
+        Disable.More[0].Attributes = 0;
+        Delete.PrivilegeCount = 1;
+        Delete.Privileges[0].Luid.LowPart = SE_CHANGE_NOTIFY_PRIVILEGE;
+        Delete.Privileges[0].Luid.HighPart = 0;
+        Delete.Privileges[0].Attributes = 0;
+        Status = NtFilterToken(ProcessToken, 0, &Disable.Groups, &Delete, NULL, &Filtered);
+        ok_hex(Status, STATUS_SUCCESS);
+        RtlFreeSid(Administrators);
+    }
+    NtClose(ProcessToken);
+    if (Filtered == NULL)
+        return NULL;
+
+    Qos.Length = sizeof(Qos);
+    Qos.ImpersonationLevel = SecurityImpersonation;
+    Qos.ContextTrackingMode = SECURITY_STATIC_TRACKING;
+    Qos.EffectiveOnly = FALSE;
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+    ObjectAttributes.SecurityQualityOfService = &Qos;
+    Status = NtDuplicateToken(Filtered, TOKEN_ALL_ACCESS, &ObjectAttributes, FALSE, TokenImpersonation, &Token);
+    ok_hex(Status, STATUS_SUCCESS);
+    NtClose(Filtered);
+    return NT_SUCCESS(Status) ? Token : NULL;
+}
+
+/* Every directory on the way to the system directory lets Everyone through; the one of a disk does not */
+static
+VOID
+CheckSystemRootPath(VOID)
+{
+    static const struct
+    {
+        PCWSTR Path;
+        NTSTATUS Status;
+    } Directories[] =
+    {
+        { L"\\Device", STATUS_SUCCESS },
+        { L"\\ArcName", STATUS_SUCCESS },
+        { L"\\Device\\Harddisk0", STATUS_ACCESS_DENIED },
+    };
+    static const WCHAR DiskPrefix[] = L"\\Device\\Harddisk";
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING Name, Target;
+    WCHAR Link[MAX_PATH] = L"\\SystemRoot", TargetBuffer[MAX_PATH];
+    HANDLE Handle, Token, NoToken = NULL;
+    PWCHAR End;
+    NTSTATUS Status;
+    ULONG i;
+
+    for (i = 0; i < 8; i++)
+    {
+        /* The volume's own name ends the walk; \\Device\\HarddiskN\\ is a directory of the object manager */
+        ok(_wcsnicmp(Link, DiskPrefix, RTL_NUMBER_OF(DiskPrefix) - 1) || !iswdigit(Link[RTL_NUMBER_OF(DiskPrefix) - 1]),
+           "The system directory is reached through %S\n", Link);
+
+        RtlInitUnicodeString(&Name, Link);
+        InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+        Status = NtOpenSymbolicLinkObject(&Handle, SYMBOLIC_LINK_QUERY, &ObjectAttributes);
+        if (!NT_SUCCESS(Status))
+        {
+            End = wcsrchr(Link, L'\\');
+            if (End == NULL || End == Link)
+                break;
+            *End = UNICODE_NULL;
+            continue;
+        }
+        RtlInitEmptyUnicodeString(&Target, TargetBuffer, sizeof(TargetBuffer) - sizeof(WCHAR));
+        Status = NtQuerySymbolicLinkObject(Handle, &Target, NULL);
+        ok_hex(Status, STATUS_SUCCESS);
+        NtClose(Handle);
+        if (!NT_SUCCESS(Status))
+            break;
+        TargetBuffer[Target.Length / sizeof(WCHAR)] = UNICODE_NULL;
+        trace("%S -> %S\n", Link, TargetBuffer);
+        StringCbCopyW(Link, sizeof(Link), TargetBuffer);
+    }
+
+    Token = CreateEveryoneToken();
+    if (Token == NULL)
+        return;
+
+    for (i = 0; i < RTL_NUMBER_OF(Directories); i++)
+    {
+        RtlInitUnicodeString(&Name, Directories[i].Path);
+        InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+        Status = NtSetInformationThread(NtCurrentThread(), ThreadImpersonationToken, &Token, sizeof(Token));
+        ok_hex(Status, STATUS_SUCCESS);
+        Status = NtOpenDirectoryObject(&Handle, DIRECTORY_TRAVERSE, &ObjectAttributes);
+        NtSetInformationThread(NtCurrentThread(), ThreadImpersonationToken, &NoToken, sizeof(NoToken));
+        ok(Status == Directories[i].Status, "%S: 0x%lx\n", Directories[i].Path, Status);
+        if (NT_SUCCESS(Status))
+            NtClose(Handle);
+    }
+
+    NtClose(Token);
+}
+
 START_TEST(ObTraverse)
 {
     SID_IDENTIFIER_AUTHORITY WorldAuthority = { SECURITY_WORLD_SID_AUTHORITY };
@@ -102,6 +236,8 @@ START_TEST(ObTraverse)
     PSID World = NULL;
     HANDLE Directory, Event;
     NTSTATUS Status;
+
+    CheckSystemRootPath();
 
     Status = RtlAllocateAndInitializeSid(&WorldAuthority, 1, SECURITY_WORLD_RID, 0, 0, 0, 0, 0, 0, 0, &World);
     ok_hex(Status, STATUS_SUCCESS);

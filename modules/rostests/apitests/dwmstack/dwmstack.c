@@ -1120,7 +1120,7 @@ TestDwmApiExports(HMODULE DwmApi)
                     ok_hex(ReadColor, Custom);
 
                     Result = SetWindowAttribute(Window, Attr, &None, sizeof(None));
-                    if (Attr == DWMWA_BORDER_COLOR)
+                    if (Attr != DWMWA_TEXT_COLOR)
                     {
                         ok_hex(Result, S_OK);
                         Result = GetWindowAttribute(Window, Attr, &ReadColor, sizeof(ReadColor));

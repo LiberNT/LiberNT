@@ -4,981 +4,505 @@
  * FILE:        dll/win32/ws2_32/src/async.c
  * PURPOSE:     Async Block Object and Async Thread Management
  * PROGRAMMER:  Alex Ionescu (alex@relsoft.net)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/* INCLUDES ******************************************************************/
 
 #include <ws2_32.h>
 
-/* DATA **********************************************************************/
+#define HOSTENT_ALIGNMENT 8
+
+typedef struct _ASYNC_THREAD
+{
+    LIST_ENTRY Requests;
+    HANDLE Wake;
+    /* The code of the thread stays loaded until the thread ends */
+    HMODULE Library;
+    DWORD Id;
+    HANDLE Current;
+    HANDLE Cancelled;
+} ASYNC_THREAD, *PASYNC_THREAD;
+
+/* The part of the caller's buffer that is still free, nothing fits any more after the first piece that did not */
+typedef struct _REPLY
+{
+    PCHAR Buffer;
+    ULONG Free;
+} REPLY, *PREPLY;
+
+typedef ULONG (*PCOPY_RESULT)(PVOID Buffer, ULONG Length, PVOID Result);
 
 BOOLEAN WsAsyncThreadInitialized;
-LONG WsAsyncTaskHandle;
-PLIST_ENTRY WsAsyncQueue;
-CRITICAL_SECTION WsAsyncCritSect;
-HANDLE WsAsyncEvent;
-HANDLE WsAsyncCurrentTaskHandle;
-HANDLE WsAsyncCancelledTaskHandle;
-HINSTANCE WsAsyncDllHandle;
-
-#define WsAsyncLock()       EnterCriticalSection(&WsAsyncCritSect)
-#define WsAsyncUnlock()     LeaveCriticalSection(&WsAsyncCritSect)
-
-/* FUNCTIONS *****************************************************************/
+static CRITICAL_SECTION AsyncLock;
+/* The thread that takes new requests; one that was told to end is not here any more */
+static PASYNC_THREAD ActiveThread;
+static LONG WsAsyncTaskHandle;
 
 VOID
 WSAAPI
 WsAsyncGlobalInitialize(VOID)
 {
-    /* Initialize the async lock */
-    InitializeCriticalSection(&WsAsyncCritSect);
+    InitializeCriticalSection(&AsyncLock);
 }
 
 VOID
 WSAAPI
 WsAsyncGlobalTerminate(VOID)
 {
-    /* Destroy the async lock */
-    DeleteCriticalSection(&WsAsyncCritSect);
+    DeleteCriticalSection(&AsyncLock);
 }
 
-
-SIZE_T
-WSAAPI
-BytesInHostent(PHOSTENT Hostent)
+static ULONG
+CountItems(PCHAR *List)
 {
-    SIZE_T Bytes;
-    INT i;
+    ULONG Count = 0;
 
-    /* Start with the static stuff */
-    Bytes = sizeof(HOSTENT) + strlen(Hostent->h_name) + sizeof(CHAR);
+    while (List && List[Count])
+        Count++;
 
-    /* Add 2 pointers for the list-terminators */
-    Bytes += 2 * sizeof(ULONG_PTR);
-
-    /* Now loop for the aliases */
-    for (i = 0; Hostent->h_aliases[i]; i++)
-    {
-        /* Add the alias size, plus the space its pointer takes */
-        Bytes += strlen(Hostent->h_aliases[i]) + sizeof(CHAR) + sizeof(ULONG_PTR);
-    }
-
-    /* Now loop for the hostnames  */
-    for (i = 0; Hostent->h_addr_list[i]; i++)
-    {
-        /* Add the alias size, plus the space its pointer takes */
-        Bytes += Hostent->h_length + sizeof(ULONG_PTR);
-    }
-
-    /* Align to 8 bytes */
-    return (Bytes + 7) & ~7;
+    return Count;
 }
 
-SIZE_T
-WSAAPI
-BytesInServent(PSERVENT Servent)
+static ULONG
+SizeOfStrings(PCHAR *List)
 {
-    SIZE_T Bytes;
-    INT i;
+    ULONG Count = CountItems(List), Index, Size = (Count + 1) * sizeof(PCHAR);
 
-    /* Start with the static stuff */
-    Bytes = sizeof(SERVENT) +
-            strlen(Servent->s_name) + sizeof(CHAR) +
-            strlen(Servent->s_proto) + sizeof(CHAR);
+    for (Index = 0; Index < Count; Index++)
+        Size += (ULONG)strlen(List[Index]) + 1;
 
-    /* Add 1 pointers for the list terminator */
-    Bytes += sizeof(ULONG_PTR);
-
-    /* Now loop for the aliases */
-    for (i = 0; Servent->s_aliases[i]; i++)
-    {
-        /* Add the alias size, plus the space its pointer takes */
-        Bytes += strlen(Servent->s_aliases[i]) + sizeof(CHAR) + sizeof(ULONG_PTR);
-    }
-
-    /* return */
-    return Bytes;
+    return Size;
 }
 
-SIZE_T
-WSAAPI
-BytesInProtoent(PPROTOENT Protoent)
+static REPLY
+BeginReply(PVOID Buffer, ULONG Length, ULONG Size)
 {
-    SIZE_T Bytes;
-    INT i;
+    REPLY Reply = { Buffer, Length };
 
-    /* Start with the static stuff */
-    Bytes = sizeof(SERVENT) + strlen(Protoent->p_name) + sizeof(CHAR);
-
-    /* Add 1 pointers for the list terminator */
-    Bytes += sizeof(ULONG_PTR);
-
-    /* Now loop for the aliases */
-    for (i = 0; Protoent->p_aliases[i]; i++)
-    {
-        /* Add the alias size, plus the space its pointer takes */
-        Bytes += strlen(Protoent->p_aliases[i]) + sizeof(CHAR) + sizeof(ULONG_PTR);
-    }
-
-    /* return */
-    return Bytes;
+    ZeroMemory(Buffer, min(Length, Size));
+    return Reply;
 }
 
-SIZE_T
-WSAAPI
-CopyHostentToBuffer(IN PCHAR Buffer,
-                    IN INT BufferLength,
-                    IN PHOSTENT Hostent)
+static PVOID
+Reserve(PREPLY Reply, ULONG Size)
 {
-    SIZE_T BufferSize, CurrentSize, NameSize;
-    PCHAR p = Buffer;
-    DWORD Aliases = 0, Names = 0;
-    DWORD i;
-    PHOSTENT ReturnedHostent = (PHOSTENT)Buffer;
+    PCHAR Place = Reply->Buffer;
 
-    /* Determine the buffer size required */
-    BufferSize = BytesInHostent(Hostent);
-
-    /* Check which size to use */
-    if ((DWORD)BufferLength > BufferSize)
+    if (Size > Reply->Free)
     {
-        /* Zero the buffer */
-        RtlZeroMemory(Buffer, BufferSize);
-    }
-    else
-    {
-        /* Zero the buffer */
-        RtlZeroMemory(Buffer, BufferLength);
+        Reply->Free = 0;
+        return NULL;
     }
 
-    /* Start with the raw Hostent */
-    CurrentSize = sizeof(HOSTENT);
-
-    /* Return the size needed now */
-    if (CurrentSize > (DWORD)BufferLength) return BufferSize;
-
-    /* Copy the Hostent and initialize it */
-    CopyMemory(p, Hostent, sizeof(HOSTENT));
-    p = Buffer + CurrentSize;
-    ReturnedHostent->h_name = NULL;
-    ReturnedHostent->h_aliases = NULL;
-    ReturnedHostent->h_addr_list = NULL;
-
-    /* Find out how many aliases there are */
-    while (Hostent->h_aliases[Aliases])
-    {
-        /* Increase the alias count */
-        Aliases++;
-    }
-
-    /* Add the aliases to the size, and validate it */
-    CurrentSize += (Aliases + 1) * sizeof(ULONG_PTR);
-    if (CurrentSize > (DWORD)BufferLength)
-    {
-        /* Clear the aliases and return */
-        Hostent->h_aliases = NULL;
-        return BufferSize;
-    }
-
-    /* Write the aliases, update the pointer */
-    ReturnedHostent->h_aliases = (PCHAR*)p;
-    p = Buffer + CurrentSize;
-
-    /* Find out how many names there are */
-    while (Hostent->h_addr_list[Names])
-    {
-        /* Increase the alias count */
-        Names++;
-    }
-
-    /* Add the names to the size, and validate it */
-    CurrentSize += (Names + 1) * sizeof(ULONG_PTR);
-    if (CurrentSize > (DWORD)BufferLength)
-    {
-        /* Clear the aliases and return */
-        Hostent->h_addr_list = NULL;
-        return BufferSize;
-    }
-
-    /* Write the names, update the pointer */
-    ReturnedHostent->h_addr_list = (PCHAR*)p;
-    p = Buffer + CurrentSize;
-
-    /* Now add the names */
-    for (i = 0; i < Names; i++)
-    {
-        /* Update size and validate */
-        CurrentSize += Hostent->h_length;
-        if (CurrentSize > (DWORD)BufferLength) return BufferSize;
-
-        /* Write pointer and copy */
-        ReturnedHostent->h_addr_list[i] = p;
-        CopyMemory(p, Hostent->h_addr_list[i], Hostent->h_length);
-
-        /* Update pointer */
-        p = Buffer + CurrentSize;
-    }
-
-    /* Finalize the list */
-    ReturnedHostent->h_addr_list[i] = NULL;
-
-    /* Add the service name to the size, and validate it */
-    NameSize = strlen(Hostent->h_name) + sizeof(CHAR);
-    CurrentSize += NameSize;
-    if (CurrentSize > (DWORD)BufferLength) return BufferSize;
-
-    /* Write the service name and update the pointer */
-    ReturnedHostent->h_name = p;
-    CopyMemory(p, Hostent->h_name, NameSize);
-    p = Buffer + CurrentSize;
-
-    /* Now add the aliases */
-    for (i = 0; i < Aliases; i++)
-    {
-        /* Update size and validate */
-        NameSize = strlen(Hostent->h_aliases[i]) + sizeof(CHAR);
-        CurrentSize += NameSize;
-        if (CurrentSize > (DWORD)BufferLength) return BufferSize;
-
-        /* Write pointer and copy */
-        ReturnedHostent->h_aliases[i] = p;
-        CopyMemory(p, Hostent->h_aliases[i], NameSize);
-
-        /* Update pointer */
-        p = Buffer + CurrentSize;
-    }
-
-    /* Finalize the list and return */
-    ReturnedHostent->h_aliases[i] = NULL;
-    return BufferSize;
+    Reply->Buffer += Size;
+    Reply->Free -= Size;
+    return Place;
 }
 
-SIZE_T
-WSAAPI
-CopyServentToBuffer(IN PCHAR Buffer,
-                    IN INT BufferLength,
-                    IN PSERVENT Servent)
+static PVOID
+Append(PREPLY Reply, const VOID *Data, ULONG Size)
 {
-    SIZE_T BufferSize, CurrentSize, NameSize;
-    PCHAR p = Buffer;
-    DWORD Aliases = 0;
-    DWORD i;
-    PSERVENT ReturnedServent = (PSERVENT)Buffer;
+    PVOID Place = Reserve(Reply, Size);
 
-    /* Determine the buffer size required */
-    BufferSize = BytesInServent(Servent);
+    if (Place)
+        CopyMemory(Place, Data, Size);
 
-    /* Check which size to use */
-    if ((DWORD)BufferLength > BufferSize)
-    {
-        /* Zero the buffer */
-        ZeroMemory(Buffer, BufferSize);
-    }
-    else
-    {
-        /* Zero the buffer */
-        ZeroMemory(Buffer, BufferLength);
-    }
-
-    /* Start with the raw servent */
-    CurrentSize = sizeof(SERVENT);
-
-    /* Return the size needed now */
-    if (CurrentSize > (DWORD)BufferLength) return BufferSize;
-
-    /* Copy the servent and initialize it */
-    CopyMemory(p, Servent, sizeof(SERVENT));
-    p = Buffer + CurrentSize;
-    ReturnedServent->s_name = NULL;
-    ReturnedServent->s_aliases = NULL;
-    ReturnedServent->s_proto = NULL;
-
-    /* Find out how many aliases there are */
-    while (Servent->s_aliases[Aliases])
-    {
-        /* Increase the alias count */
-        Aliases++;
-    }
-
-    /* Add the aliases to the size, and validate it */
-    CurrentSize += (Aliases + 1) * sizeof(ULONG_PTR);
-    if (CurrentSize > (DWORD)BufferLength)
-    {
-        /* Clear the aliases and return */
-        Servent->s_aliases = NULL;
-        return BufferSize;
-    }
-
-    /* Write the aliases, update the pointer */
-    ReturnedServent->s_aliases = (PCHAR*)p;
-    p = Buffer + CurrentSize;
-
-    /* Add the service name to the size, and validate it */
-    NameSize = strlen(Servent->s_name) + sizeof(CHAR);
-    CurrentSize += NameSize;
-    if (CurrentSize > (DWORD)BufferLength) return BufferSize;
-
-    /* Write the service name and update the pointer */
-    ReturnedServent->s_name = p;
-    CopyMemory(p, Servent->s_name, NameSize);
-    p = Buffer + CurrentSize;
-
-    /* Now add the aliases */
-    for (i = 0; i < Aliases; i++)
-    {
-        /* Update size and validate */
-        NameSize = strlen(Servent->s_aliases[i]) + sizeof(CHAR);
-        CurrentSize += NameSize;
-        if (CurrentSize > (DWORD)BufferLength) return BufferSize;
-
-        /* Write pointer and copy */
-        ReturnedServent->s_aliases[i] = p;
-        CopyMemory(p, Servent->s_aliases[i], NameSize);
-
-        /* Update pointer */
-        p = Buffer + CurrentSize;
-    }
-
-    /* Finalize the list and return */
-    ReturnedServent->s_aliases[i] = NULL;
-    return BufferSize;
+    return Place;
 }
 
-SIZE_T
-WSAAPI
-CopyProtoentToBuffer(IN PCHAR Buffer,
-                     IN INT BufferLength,
-                     IN PPROTOENT Protoent)
+static PCHAR
+AppendString(PREPLY Reply, PCSTR String)
 {
-    SIZE_T BufferSize, CurrentSize, NameSize;
-    PCHAR p = Buffer;
-    DWORD Aliases = 0;
-    DWORD i;
-    PPROTOENT ReturnedProtoent = (PPROTOENT)Buffer;
-
-    /* Determine the buffer size required */
-    BufferSize = BytesInProtoent(Protoent);
-
-    /* Check which size to use */
-    if ((DWORD)BufferLength > BufferSize)
-    {
-        /* Zero the buffer */
-        ZeroMemory(Buffer, BufferSize);
-    }
-    else
-    {
-        /* Zero the buffer */
-        ZeroMemory(Buffer, BufferLength);
-    }
-
-    /* Start with the raw servent */
-    CurrentSize = sizeof(PROTOENT);
-
-    /* Return the size needed now */
-    if (CurrentSize > (DWORD)BufferLength) return BufferSize;
-
-    /* Copy the servent and initialize it */
-    CopyMemory(p, Protoent, sizeof(PROTOENT));
-    p = Buffer + CurrentSize;
-    ReturnedProtoent->p_name = NULL;
-    ReturnedProtoent->p_aliases = NULL;
-
-    /* Find out how many aliases there are */
-    while (Protoent->p_aliases[Aliases])
-    {
-        /* Increase the alias count */
-        Aliases++;
-    }
-
-    /* Add the aliases to the size, and validate it */
-    CurrentSize += (Aliases + 1) * sizeof(ULONG_PTR);
-    if (CurrentSize > (DWORD)BufferLength)
-    {
-        /* Clear the aliases and return */
-        Protoent->p_aliases = NULL;
-        return BufferSize;
-    }
-
-    /* Write the aliases, update the pointer */
-    ReturnedProtoent->p_aliases = (PCHAR*)p;
-    p = Buffer + CurrentSize;
-
-    /* Add the service name to the size, and validate it */
-    NameSize = strlen(Protoent->p_name) + sizeof(CHAR);
-    CurrentSize += NameSize;
-    if (CurrentSize > (DWORD)BufferLength) return BufferSize;
-
-    /* Write the service name and update the pointer */
-    ReturnedProtoent->p_name = p;
-    CopyMemory(p, Protoent->p_name, NameSize);
-    p = Buffer + CurrentSize;
-
-    /* Now add the aliases */
-    for (i = 0; i < Aliases; i++)
-    {
-        /* Update size and validate */
-        NameSize = strlen(Protoent->p_aliases[i]) + sizeof(CHAR);
-        CurrentSize += NameSize;
-        if (CurrentSize > (DWORD)BufferLength) return BufferSize;
-
-        /* Write pointer and copy */
-        ReturnedProtoent->p_aliases[i] = p;
-        CopyMemory(p, Protoent->p_aliases[i], NameSize);
-
-        /* Update pointer */
-        p = Buffer + CurrentSize;
-    }
-
-    /* Finalize the list and return */
-    ReturnedProtoent->p_aliases[i] = NULL;
-    return BufferSize;
+    return Append(Reply, String, (ULONG)strlen(String) + 1);
 }
 
-PWSASYNCBLOCK
-WSAAPI
-WsAsyncAllocateBlock(IN SIZE_T ExtraLength)
+/* The list ends behind the last string that fits */
+static void
+AppendStrings(PREPLY Reply, PCHAR *To, PCHAR *From)
 {
-    PWSASYNCBLOCK AsyncBlock;
+    ULONG Count = CountItems(From), Index;
 
-    /* Add the size of the block */
-    ExtraLength += sizeof(WSASYNCBLOCK);
-
-    /* Allocate it */
-    AsyncBlock = HeapAlloc(WsSockHeap, 0, ExtraLength);
-
-    /* Get a handle to it */
-    AsyncBlock->TaskHandle = UlongToPtr(InterlockedIncrement(&WsAsyncTaskHandle));
-
-    /* Return it */
-    return AsyncBlock;
+    for (Index = 0; To && Index < Count; Index++)
+        To[Index] = AppendString(Reply, From[Index]);
 }
 
-BOOL
-WINAPI
-WsAsyncThreadBlockingHook(VOID)
+/* These functions return the size of the whole result, also when the buffer has only room for a part of it */
+static ULONG
+CopyHost(PVOID Buffer, ULONG Length, PVOID Result)
 {
-    /* Check if this task is being cancelled */
-    if (WsAsyncCurrentTaskHandle == WsAsyncCancelledTaskHandle)
+    PHOSTENT Host = Result, Copy;
+    ULONG Addresses = CountItems(Host->h_addr_list), Index, Size;
+    REPLY Reply;
+
+    Size = sizeof(*Host) + SizeOfStrings(Host->h_aliases) + (ULONG)strlen(Host->h_name) + 1 +
+           sizeof(PCHAR) + Addresses * (sizeof(PCHAR) + Host->h_length);
+    Size = ALIGN_UP_BY(Size, HOSTENT_ALIGNMENT);
+
+    Reply = BeginReply(Buffer, Length, Size);
+    Copy = Reserve(&Reply, sizeof(*Copy));
+    if (!Copy)
+        return Size;
+
+    Copy->h_addrtype = Host->h_addrtype;
+    Copy->h_length = Host->h_length;
+    Copy->h_aliases = (PCHAR *)Reserve(&Reply, (CountItems(Host->h_aliases) + 1) * sizeof(PCHAR));
+    Copy->h_addr_list = (PCHAR *)Reserve(&Reply, (Addresses + 1) * sizeof(PCHAR));
+    for (Index = 0; Copy->h_addr_list && Index < Addresses; Index++)
+        Copy->h_addr_list[Index] = Append(&Reply, Host->h_addr_list[Index], Host->h_length);
+
+    Copy->h_name = AppendString(&Reply, Host->h_name);
+    AppendStrings(&Reply, Copy->h_aliases, Host->h_aliases);
+    return Size;
+}
+
+static ULONG
+CopyProtocol(PVOID Buffer, ULONG Length, PVOID Result)
+{
+    PPROTOENT Protocol = Result, Copy;
+    ULONG Size = sizeof(*Protocol) + SizeOfStrings(Protocol->p_aliases) + (ULONG)strlen(Protocol->p_name) + 1;
+    REPLY Reply = BeginReply(Buffer, Length, Size);
+
+    Copy = Reserve(&Reply, sizeof(*Copy));
+    if (!Copy)
+        return Size;
+
+    Copy->p_proto = Protocol->p_proto;
+    Copy->p_aliases = (PCHAR *)Reserve(&Reply, (CountItems(Protocol->p_aliases) + 1) * sizeof(PCHAR));
+    Copy->p_name = AppendString(&Reply, Protocol->p_name);
+    AppendStrings(&Reply, Copy->p_aliases, Protocol->p_aliases);
+    return Size;
+}
+
+static ULONG
+CopyService(PVOID Buffer, ULONG Length, PVOID Result)
+{
+    PSERVENT Service = Result, Copy;
+    ULONG Size = sizeof(*Service) + SizeOfStrings(Service->s_aliases) + (ULONG)strlen(Service->s_name) + 1 +
+                 (ULONG)strlen(Service->s_proto) + 1;
+    REPLY Reply = BeginReply(Buffer, Length, Size);
+
+    Copy = Reserve(&Reply, sizeof(*Copy));
+    if (!Copy)
+        return Size;
+
+    Copy->s_port = Service->s_port;
+    Copy->s_aliases = (PCHAR *)Reserve(&Reply, (CountItems(Service->s_aliases) + 1) * sizeof(PCHAR));
+    Copy->s_name = AppendString(&Reply, Service->s_name);
+    Copy->s_proto = AppendString(&Reply, Service->s_proto);
+    AppendStrings(&Reply, Copy->s_aliases, Service->s_aliases);
+    return Size;
+}
+
+/* A cancelled request gets no message and its buffer is not touched */
+static void
+Answer(PASYNC_THREAD Thread, HANDLE Task, HWND Window, UINT Message, PVOID Buffer, ULONG Length, PCOPY_RESULT Copy,
+       PVOID Result)
+{
+    DWORD Error = Result ? NO_ERROR : GetLastError();
+    ULONG Size = 0;
+    BOOL Cancelled;
+
+    EnterCriticalSection(&AsyncLock);
+    Cancelled = Thread->Cancelled == Task;
+    if (!Cancelled && Result)
     {
-        /* Cancel the blocking call so we can get back */
+        Size = Copy(Buffer, Length, Result);
+        if (Size > Length)
+            Error = WSAENOBUFS;
+    }
+
+    Thread->Current = NULL;
+    LeaveCriticalSection(&AsyncLock);
+    if (Cancelled)
+        return;
+
+    /* The message has only 16 bits for the size */
+    if (Size > MAXWORD)
+        Error = WSAEINVAL;
+
+    WPUPostMessage(Window, Message, (WPARAM)Task, WSAMAKEASYNCREPLY(Size, Error));
+}
+
+static void
+Process(PASYNC_THREAD Thread, PWSASYNCBLOCK Block)
+{
+    PVOID Result;
+
+    switch (Block->Operation)
+    {
+        case WsAsyncGetHostByAddr:
+        case WsAsyncGetHostByName:
+            if (Block->Operation == WsAsyncGetHostByAddr)
+                Result = gethostbyaddr(Block->GetHost.ByWhat, Block->GetHost.Length, Block->GetHost.Type);
+            else
+                Result = gethostbyname(Block->GetHost.ByWhat);
+
+            Answer(Thread, Block->TaskHandle, Block->GetHost.hWnd, Block->GetHost.wMsg, Block->GetHost.Buffer,
+                   Block->GetHost.BufferLength, CopyHost, Result);
+            break;
+
+        case WsAsyncGetProtoByName:
+        case WsAsyncGetProtoByNumber:
+            if (Block->Operation == WsAsyncGetProtoByName)
+                Result = getprotobyname(Block->GetProto.ByWhat);
+            else
+                Result = getprotobynumber(PtrToLong(Block->GetProto.ByWhat));
+
+            Answer(Thread, Block->TaskHandle, Block->GetProto.hWnd, Block->GetProto.wMsg, Block->GetProto.Buffer,
+                   Block->GetProto.BufferLength, CopyProtocol, Result);
+            break;
+
+        case WsAsyncGetServByName:
+        case WsAsyncGetServByPort:
+            if (Block->Operation == WsAsyncGetServByName)
+                Result = getservbyname(Block->GetServ.ByWhat, Block->GetServ.Protocol);
+            else
+                Result = getservbyport(PtrToLong(Block->GetServ.ByWhat), Block->GetServ.Protocol);
+
+            Answer(Thread, Block->TaskHandle, Block->GetServ.hWnd, Block->GetServ.wMsg, Block->GetServ.Buffer,
+                   Block->GetServ.BufferLength, CopyService, Result);
+            break;
+
+        default:
+            break;
+    }
+}
+
+/* The library calls this over and over in a lookup that blocks */
+static BOOL WINAPI
+BlockingHook(VOID)
+{
+    BOOL Cancelled;
+
+    EnterCriticalSection(&AsyncLock);
+    Cancelled = ActiveThread && ActiveThread->Id == GetCurrentThreadId() &&
+                ActiveThread->Cancelled == ActiveThread->Current;
+    LeaveCriticalSection(&AsyncLock);
+
+    if (Cancelled)
         WSACancelBlockingCall();
-    }
 
-    /* Return to system */
     return FALSE;
 }
 
-VOID
-WSAAPI
-WsAsyncFreeBlock(IN PWSASYNCBLOCK AsyncBlock)
+/* Waits for a request, or returns NULL when the thread has to end */
+static PWSASYNCBLOCK
+NextRequest(PASYNC_THREAD Thread)
 {
-    /* Free it */
-    HeapFree(WsSockHeap, 0, AsyncBlock);
+    PWSASYNCBLOCK Block = NULL;
+    BOOL Active = TRUE;
+
+    while (Active && !Block)
+    {
+        EnterCriticalSection(&AsyncLock);
+        Active = ActiveThread == Thread;
+        if (Active && !IsListEmpty(&Thread->Requests))
+        {
+            Block = CONTAINING_RECORD(RemoveHeadList(&Thread->Requests), WSASYNCBLOCK, AsyncQueue);
+            Thread->Current = Block->TaskHandle;
+        }
+
+        LeaveCriticalSection(&AsyncLock);
+        if (Active && !Block)
+            WaitForSingleObject(Thread->Wake, INFINITE);
+    }
+
+    return Block;
 }
 
-VOID
-WSAAPI
-WsAsyncGetServ(IN HANDLE TaskHandle,
-               IN DWORD Operation,
-               IN HWND hWnd,
-               IN UINT wMsg,
-               IN CHAR FAR *ByWhat,
-               IN CHAR FAR *Protocol,
-               IN CHAR FAR *Buffer,
-               IN INT BufferLength)
+static DWORD WINAPI
+AsyncThread(PVOID Parameter)
 {
-    PSERVENT Servent;
-    SIZE_T BufferSize = 0;
-    LPARAM lParam;
-    INT ErrorCode = 0;
+    PASYNC_THREAD Thread = Parameter;
+    HMODULE Library = Thread->Library;
+    PWSASYNCBLOCK Block;
 
-    /* Check the operation */
-    if (Operation == WsAsyncGetServByName)
+    Thread->Id = GetCurrentThreadId();
+    WSASetBlockingHook((FARPROC)BlockingHook);
+    while ((Block = NextRequest(Thread)) != NULL)
     {
-        /* Call the API */
-        Servent = getservbyname(ByWhat, Protocol);
-    }
-    else
-    {
-        /* Call the API */
-        Servent = getservbyport(PtrToUlong(ByWhat), Protocol);
+        Process(Thread, Block);
+        HeapFree(WsSockHeap, 0, Block);
     }
 
-    /* Make sure we got one */
-    if (!Servent) ErrorCode = GetLastError();
+    /* Nobody else knows this thread any more, and the requests that still wait get no answer */
+    while (!IsListEmpty(&Thread->Requests))
+        HeapFree(WsSockHeap, 0, CONTAINING_RECORD(RemoveHeadList(&Thread->Requests), WSASYNCBLOCK, AsyncQueue));
 
-    /* Acquire the lock */
-    WsAsyncLock();
-
-    /* Check if this task got cancelled */
-    if (TaskHandle == WsAsyncCancelledTaskHandle)
-    {
-        /* Return */
-        WsAsyncUnlock();
-        return;
-    }
-
-    /* If we got a Servent back, copy it */
-    if (Servent)
-    {
-        /* Copy it into the buffer */
-        BufferSize = CopyServentToBuffer(Buffer, BufferLength, Servent);
-
-        /* Check if we had enough space */
-        if (BufferSize > (DWORD)BufferLength)
-        {
-            /* Not enough */
-            ErrorCode = WSAENOBUFS;
-        }
-        else
-        {
-            /* Perfect */
-            ErrorCode = NO_ERROR;
-        }
-    }
-
-    /* Not processing anymore */
-    WsAsyncCurrentTaskHandle = NULL;
-
-    /* Release the lock */
-    WsAsyncUnlock();
-
-    /* Make the messed-up lParam reply */
-    lParam = WSAMAKEASYNCREPLY(BufferSize, ErrorCode);
-
-    /* Sent it through the Upcall API */
-    WPUPostMessage(hWnd, wMsg, (WPARAM)TaskHandle, lParam);
+    WSACleanup();
+    CloseHandle(Thread->Wake);
+    HeapFree(WsSockHeap, 0, Thread);
+    FreeLibraryAndExitThread(Library, 0);
 }
 
-VOID
-WSAAPI
-WsAsyncGetProto(IN HANDLE TaskHandle,
-                IN DWORD Operation,
-                IN HWND hWnd,
-                IN UINT wMsg,
-                IN CHAR FAR *ByWhat,
-                IN CHAR FAR *Buffer,
-                IN INT BufferLength)
+/* The caller has started Winsock for the thread */
+static PASYNC_THREAD
+StartThread(void)
 {
-    PPROTOENT Protoent;
-    SIZE_T BufferSize = 0;
-    LPARAM lParam;
-    INT ErrorCode = 0;
+    PASYNC_THREAD Thread;
+    HANDLE Handle;
 
-    /* Check the operation */
-    if (Operation == WsAsyncGetProtoByName)
+    Thread = HeapAlloc(WsSockHeap, HEAP_ZERO_MEMORY, sizeof(*Thread));
+    if (!Thread)
+        return NULL;
+
+    InitializeListHead(&Thread->Requests);
+    Thread->Wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (Thread->Wake)
     {
-        /* Call the API */
-        Protoent = getprotobyname(ByWhat);
-    }
-    else
-    {
-        /* Call the API */
-        Protoent = getprotobynumber(PtrToUlong(ByWhat));
-    }
-
-    /* Make sure we got one */
-    if (!Protoent) ErrorCode = GetLastError();
-
-    /* Acquire the lock */
-    WsAsyncLock();
-
-    /* Check if this task got cancelled */
-    if (TaskHandle == WsAsyncCancelledTaskHandle)
-    {
-        /* Return */
-        WsAsyncUnlock();
-        return;
-    }
-
-    /* If we got a Servent back, copy it */
-    if (Protoent)
-    {
-        /* Copy it into the buffer */
-        BufferSize = CopyProtoentToBuffer(Buffer, BufferLength, Protoent);
-
-        /* Check if we had enough space */
-        if (BufferSize > (DWORD)BufferLength)
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)AsyncThread, &Thread->Library))
         {
-            /* Not enough */
-            ErrorCode = WSAENOBUFS;
-        }
-        else
-        {
-            /* Perfect */
-            ErrorCode = NO_ERROR;
-        }
-    }
-
-    /* Not processing anymore */
-    WsAsyncCurrentTaskHandle = NULL;
-
-    /* Release the lock */
-    WsAsyncUnlock();
-
-    /* Make the messed-up lParam reply */
-    lParam = WSAMAKEASYNCREPLY(BufferSize, ErrorCode);
-
-    /* Sent it through the Upcall API */
-    WPUPostMessage(hWnd, wMsg, (WPARAM)TaskHandle, lParam);
-}
-
-VOID
-WSAAPI
-WsAsyncGetHost(IN HANDLE TaskHandle,
-               IN DWORD Operation,
-               IN HWND hWnd,
-               IN UINT wMsg,
-               IN CHAR FAR *ByWhat,
-               IN INT Length,
-               IN INT Type,
-               IN CHAR FAR *Buffer,
-               IN INT BufferLength)
-{
-    PHOSTENT Hostent;
-    SIZE_T BufferSize = 0;
-    LPARAM lParam;
-    INT ErrorCode = 0;
-
-    /* Check the operation */
-    if (Operation == WsAsyncGetHostByAddr)
-    {
-        /* Call the API */
-        Hostent = gethostbyaddr(ByWhat, Length, Type);
-    }
-    else
-    {
-        /* Call the API */
-        Hostent = gethostbyname(ByWhat);
-    }
-
-    /* Make sure we got one */
-    if (!Hostent) ErrorCode = GetLastError();
-
-    /* Acquire the lock */
-    WsAsyncLock();
-
-    /* Check if this task got cancelled */
-    if (TaskHandle == WsAsyncCancelledTaskHandle)
-    {
-        /* Return */
-        WsAsyncUnlock();
-        return;
-    }
-
-    /* If we got a Servent back, copy it */
-    if (Hostent)
-    {
-        /* Copy it into the buffer */
-        BufferSize = CopyHostentToBuffer(Buffer, BufferLength, Hostent);
-
-        /* Check if we had enough space */
-        if (BufferSize > (DWORD)BufferLength)
-        {
-            /* Not enough */
-            ErrorCode = WSAENOBUFS;
-        }
-        else
-        {
-            /* Perfect */
-            ErrorCode = NO_ERROR;
-        }
-    }
-
-    /* Not processing anymore */
-    WsAsyncCurrentTaskHandle = NULL;
-
-    /* Release the lock */
-    WsAsyncUnlock();
-
-    /* Make the messed-up lParam reply */
-    lParam = WSAMAKEASYNCREPLY(BufferSize, ErrorCode);
-
-    /* Sent it through the Upcall API */
-    WPUPostMessage(hWnd, wMsg, (WPARAM)TaskHandle, lParam);
-}
-
-DWORD
-WINAPI
-WsAsyncThread(IN PVOID ThreadContext)
-{
-    PWSASYNCCONTEXT Context = ThreadContext;
-    PWSASYNCBLOCK AsyncBlock;
-    PLIST_ENTRY Entry;
-    HANDLE AsyncEvent = Context->AsyncEvent;
-    PLIST_ENTRY ListHead = &Context->AsyncQueue;
-
-    /* Set the blocking hook */
-    WSASetBlockingHook((FARPROC)WsAsyncThreadBlockingHook);
-
-    /* Loop */
-    while (TRUE)
-    {
-        /* Wait for the event */
-        WaitForSingleObject(AsyncEvent, INFINITE);
-
-        /* Get the lock */
-        WsAsyncLock();
-
-        /* Process the queue */
-        while (!IsListEmpty(ListHead))
-        {
-            /* Remove this entry and get the async block */
-            Entry = RemoveHeadList(ListHead);
-            AsyncBlock = CONTAINING_RECORD(Entry, WSASYNCBLOCK, AsyncQueue);
-
-            /* Save the current task handle */
-            WsAsyncCurrentTaskHandle = AsyncBlock->TaskHandle;
-
-            /* Release the lock */
-            WsAsyncUnlock();
-
-            /* Check which operation to do */
-            switch (AsyncBlock->Operation)
+            Handle = CreateThread(NULL, 0, AsyncThread, Thread, 0, NULL);
+            if (Handle)
             {
-                /* Get Host by Y */
-                case WsAsyncGetHostByAddr: case WsAsyncGetHostByName:
-
-                    /* Call the handler */
-                    WsAsyncGetHost(AsyncBlock->TaskHandle,
-                                   AsyncBlock->Operation,
-                                   AsyncBlock->GetHost.hWnd,
-                                   AsyncBlock->GetHost.wMsg,
-                                   AsyncBlock->GetHost.ByWhat,
-                                   AsyncBlock->GetHost.Length,
-                                   AsyncBlock->GetHost.Type,
-                                   AsyncBlock->GetHost.Buffer,
-                                   AsyncBlock->GetHost.BufferLength);
-                    break;
-
-                /* Get Proto by Y */
-                case WsAsyncGetProtoByNumber: case WsAsyncGetProtoByName:
-
-                    /* Call the handler */
-                    WsAsyncGetProto(AsyncBlock->TaskHandle,
-                                    AsyncBlock->Operation,
-                                    AsyncBlock->GetProto.hWnd,
-                                    AsyncBlock->GetProto.wMsg,
-                                    AsyncBlock->GetHost.ByWhat,
-                                    AsyncBlock->GetProto.Buffer,
-                                    AsyncBlock->GetProto.BufferLength);
-                    break;
-
-                /* Get Serv by Y */
-                case WsAsyncGetServByPort: case WsAsyncGetServByName:
-
-                    /* Call the handler */
-                    WsAsyncGetServ(AsyncBlock->TaskHandle,
-                                   AsyncBlock->Operation,
-                                   AsyncBlock->GetServ.hWnd,
-                                   AsyncBlock->GetServ.wMsg,
-                                   AsyncBlock->GetServ.ByWhat,
-                                   AsyncBlock->GetServ.Protocol,
-                                   AsyncBlock->GetServ.Buffer,
-                                   AsyncBlock->GetServ.BufferLength);
-                    break;
-
-                /* Termination */
-                case WsAsyncTerminate:
-
-                    /* Clean up the extra reference */
-                    WSACleanup();
-
-                    /* Free the context block */
-                    WsAsyncFreeBlock(AsyncBlock);
-
-                    /* Acquire the lock */
-                    WsAsyncLock();
-
-                    /* Loop the queue and flush it */
-                    while (!IsListEmpty(ListHead))
-                    {
-                        Entry = RemoveHeadList(ListHead);
-                        AsyncBlock = CONTAINING_RECORD(Entry,
-                                                       WSASYNCBLOCK,
-                                                       AsyncQueue);
-                        WsAsyncFreeBlock(AsyncBlock);
-                    }
-
-                    /* Release lock */
-                    WsAsyncUnlock();
-
-                    /* Close the event, free the Context */
-                    CloseHandle(AsyncEvent);
-                    HeapFree(WsSockHeap, 0, Context);
-
-                    /* Remove the extra DLL reference and kill us */
-                    FreeLibraryAndExitThread(WsAsyncDllHandle, 0);
-
-                default:
-                    break;
+                CloseHandle(Handle);
+                return Thread;
             }
 
-            /* Done processing */
-            WsAsyncCurrentTaskHandle = NULL;
-
-            /* Free this block, get lock and reloop */
-            WsAsyncFreeBlock(AsyncBlock);
-            WsAsyncLock();
+            FreeLibrary(Thread->Library);
         }
 
-        /* Release the lock */
-        WsAsyncUnlock();
+        CloseHandle(Thread->Wake);
     }
+
+    HeapFree(WsSockHeap, 0, Thread);
+    return NULL;
 }
 
 BOOL
 WSAAPI
 WsAsyncCheckAndInitThread(VOID)
 {
-    HANDLE ThreadHandle;
-    DWORD Tid;
-    PWSASYNCCONTEXT Context = NULL;
-    WSADATA WsaData;
+    PASYNC_THREAD NewThread = NULL;
+    WSADATA Data;
+    BOOL Started;
 
-    /* Make sure we're not initialized */
-    if (WsAsyncThreadInitialized) return TRUE;
+    EnterCriticalSection(&AsyncLock);
+    Started = ActiveThread != NULL;
+    LeaveCriticalSection(&AsyncLock);
+    if (Started)
+        return TRUE;
 
-    /* Acquire the lock */
-    WsAsyncLock();
+    /*
+     * The thread counts as one more user of Winsock, so the lookups work until it ends.
+     * WSACleanup takes the lock of the start before the one of this file, so start without the latter.
+     */
+    if (WSAStartup(MAKEWORD(2, 2), &Data) != ERROR_SUCCESS)
+        return FALSE;
 
-    /* Make sure we're not initialized */
-    if (!WsAsyncThreadInitialized)
-    {
-        /* Initialize Thread Context */
-        Context = HeapAlloc(WsSockHeap, 0, sizeof(*Context));
-        if (!Context)
-            goto Exit;
+    EnterCriticalSection(&AsyncLock);
+    if (!ActiveThread)
+        ActiveThread = NewThread = StartThread();
 
-        /* Initialize the Queue and event */
-        WsAsyncQueue = &Context->AsyncQueue;
-        InitializeListHead(WsAsyncQueue);
-        Context->AsyncEvent = CreateEvent(NULL, FALSE, FALSE, NULL);
-        WsAsyncEvent = Context->AsyncEvent;
+    Started = ActiveThread != NULL;
+    WsAsyncThreadInitialized = (BOOLEAN)Started;
+    LeaveCriticalSection(&AsyncLock);
+    if (!NewThread)
+        WSACleanup();
 
-        /* Prevent us from ever being killed while running */
-        if (WSAStartup(MAKEWORD(2,2), &WsaData) != ERROR_SUCCESS)
-            goto Fail;
-
-        /* Create the thread */
-        ThreadHandle = CreateThread(NULL,
-                                    0,
-                                    WsAsyncThread,
-                                    Context,
-                                    0,
-                                    &Tid);
-        if (ThreadHandle == NULL)
-        {
-            /* Cleanup and fail */
-            WSACleanup();
-            goto Fail;
-        }
-
-        /* Close the handle and set init */
-        CloseHandle(ThreadHandle);
-        WsAsyncThreadInitialized = TRUE;
-    }
-
-Exit:
-    /* Release the lock */
-    WsAsyncUnlock();
-    return WsAsyncThreadInitialized;
-
-Fail:
-    /* Close the event, free the Context */
-    if (Context->AsyncEvent)
-        CloseHandle(Context->AsyncEvent);
-    HeapFree(WsSockHeap, 0, Context);
-
-    /* Bail out */
-    goto Exit;
+    return Started;
 }
 
+/* The last program part that used Winsock is done, only the thread itself still counts as a user */
 VOID
 WSAAPI
 WsAsyncTerminateThread(VOID)
 {
-    PWSASYNCBLOCK AsyncBlock;
+    EnterCriticalSection(&AsyncLock);
+    if (ActiveThread)
+    {
+        SetEvent(ActiveThread->Wake);
+        ActiveThread = NULL;
+        WsAsyncThreadInitialized = FALSE;
+    }
 
-    /* Make sure we're initialized */
-    if (!WsAsyncThreadInitialized) return;
-
-    /* Allocate a block */
-    AsyncBlock = WsAsyncAllocateBlock(0);
-
-    /* Initialize it for termination */
-    AsyncBlock->Operation = WsAsyncTerminate;
-
-    /* Queue the request and return */
-    WsAsyncQueueRequest(AsyncBlock);
-    WsAsyncThreadInitialized = FALSE;
+    LeaveCriticalSection(&AsyncLock);
 }
 
+PWSASYNCBLOCK
+WSAAPI
+WsAsyncAllocateBlock(IN SIZE_T ExtraLength)
+{
+    PWSASYNCBLOCK Block;
+
+    /* The length may come from the caller as a negative number */
+    if (ExtraLength > MAXLONG)
+        return NULL;
+
+    Block = HeapAlloc(WsSockHeap, 0, sizeof(*Block) + ExtraLength);
+    if (!Block)
+        return NULL;
+
+    do
+    {
+        Block->TaskHandle = LongToHandle(InterlockedIncrement(&WsAsyncTaskHandle));
+    } while (!Block->TaskHandle);
+
+    return Block;
+}
+
+/* A request that comes when Winsock was cleaned up meanwhile gets no answer, like the ones that waited then */
 VOID
 WSAAPI
 WsAsyncQueueRequest(IN PWSASYNCBLOCK AsyncBlock)
 {
-    /* Get the lock */
-    WsAsyncLock();
+    BOOL Queued;
 
-    /* Insert it into the queue */
-    InsertTailList(WsAsyncQueue, &AsyncBlock->AsyncQueue);
+    EnterCriticalSection(&AsyncLock);
+    Queued = ActiveThread != NULL;
+    if (Queued)
+    {
+        InsertTailList(&ActiveThread->Requests, &AsyncBlock->AsyncQueue);
+        SetEvent(ActiveThread->Wake);
+    }
 
-    /* Wake up the thread */
-    SetEvent(WsAsyncEvent);
-
-    /* Release lock and return */
-    WsAsyncUnlock();
+    LeaveCriticalSection(&AsyncLock);
+    if (!Queued)
+        HeapFree(WsSockHeap, 0, AsyncBlock);
 }
 
+static PWSASYNCBLOCK
+FindRequest(PASYNC_THREAD Thread, HANDLE Task)
+{
+    PLIST_ENTRY Entry;
+    PWSASYNCBLOCK Block;
+
+    for (Entry = Thread->Requests.Flink; Entry != &Thread->Requests; Entry = Entry->Flink)
+    {
+        Block = CONTAINING_RECORD(Entry, WSASYNCBLOCK, AsyncQueue);
+        if (Block->TaskHandle == Task)
+            return Block;
+    }
+
+    return NULL;
+}
+
+/* A thread without work takes the handle NULL for its current request, so cancelling that succeeds */
 INT
 WSAAPI
 WsAsyncCancelRequest(IN HANDLE TaskHandle)
 {
-    PLIST_ENTRY Entry;
-    PWSASYNCBLOCK AsyncBlock;
+    PWSASYNCBLOCK Block = NULL;
+    INT Error = WSAEINVAL;
 
-    /* Make sure we're initialized */
-    if (!WsAsyncThreadInitialized) return WSAEINVAL;
-
-    /* Acquire the lock */
-    WsAsyncLock();
-
-    /* Check if we're cancelling the current task */
-    if (TaskHandle == WsAsyncCurrentTaskHandle)
+    EnterCriticalSection(&AsyncLock);
+    if (ActiveThread && ActiveThread->Current == TaskHandle)
     {
-        /* Mark us as cancelled, the async thread will see this later */
-        WsAsyncCancelledTaskHandle = TaskHandle;
-
-        /* Release lock and return */
-        WsAsyncUnlock();
-        return NO_ERROR;
+        ActiveThread->Cancelled = TaskHandle;
+        Error = NO_ERROR;
     }
-
-    /* Loop the queue */
-    Entry = WsAsyncQueue->Flink;
-    while (Entry != WsAsyncQueue)
+    else if (ActiveThread)
     {
-        /* Get the Async Block */
-        AsyncBlock = CONTAINING_RECORD(Entry, WSASYNCBLOCK, AsyncQueue);
-
-        /* Check if this is the one */
-        if (TaskHandle == AsyncBlock->TaskHandle)
+        Block = FindRequest(ActiveThread, TaskHandle);
+        if (Block)
         {
-            /* It is, remove it */
-            RemoveEntryList(Entry);
-
-            /* Release the lock, free the block, and return */
-            WsAsyncUnlock();
-            WsAsyncFreeBlock(AsyncBlock);
-            return NO_ERROR;
+            RemoveEntryList(&Block->AsyncQueue);
+            Error = NO_ERROR;
         }
-
-        /* Move to the next entry */
-        Entry = Entry->Flink;
     }
 
-    /* Nothing found, fail */
-    WsAsyncUnlock();
-    return WSAEINVAL;
+    LeaveCriticalSection(&AsyncLock);
+    if (Block)
+        HeapFree(WsSockHeap, 0, Block);
+
+    return Error;
 }

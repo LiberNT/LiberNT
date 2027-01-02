@@ -7,6 +7,10 @@
 
 #include "../win32nt.h"
 
+#ifndef CBM_CREATDIB
+#define CBM_CREATDIB 2
+#endif
+
 typedef struct _INFO
 {
     BITMAPINFOHEADER Header;

@@ -5,4 +5,4 @@
 add_executable(livedump livedump.c)
 set_module_type(livedump win32cui UNICODE)
 add_importlibs(livedump msvcrt kernel32 ntdll)
-add_cd_file(TARGET livedump DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET livedump DESTINATION libernt/system32 FOR all)

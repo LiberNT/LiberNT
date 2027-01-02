@@ -7,6 +7,7 @@
 
 #include "drivers/filesystems/btrfs/btrfsp.h"
 #include <hostatomic.h>
+#include "drivers/filesystems/btrfs/volume.c"
 #include <hostrt.h>
 
 static DEVICE_OBJECT Device;
@@ -18,13 +19,13 @@ PBTRFS_VCB BtrfsDeviceVcb(PDEVICE_OBJECT DeviceObject)
     return &Vcb;
 }
 
-static NTSTATUS BtrfsReadSuperblock(PDEVICE_OBJECT DeviceObject, PBTRFS_SUPERBLOCK Super)
+NTSTATUS BtrfsReadDevice(PDEVICE_OBJECT DeviceObject, ULONGLONG Offset, PVOID Buffer, ULONG Length, BOOLEAN OverrideVerify)
 {
-    *Super = Vcb.Super;
+    HOST_CHECK(DeviceObject == &Device && OverrideVerify);
+    HOST_CHECK(Offset == BTRFS_SUPERBLOCK_OFFSET && Length == sizeof(Vcb.Super));
+    RtlCopyMemory(Buffer, &Vcb.Super, Length);
     return STATUS_SUCCESS;
 }
-
-#include "btrfs_verify_code.h"
 
 static VOID Check(PCSTR Change, ULONG Expected)
 {
@@ -38,6 +39,13 @@ int main(void)
 {
     static VPB Vpb;
     PIRP Irp = HostAllocateIrp(1);
+    ULONG Crc;
+
+    Vcb.Super.Magic = BTRFS_MAGIC;
+    Vcb.Super.ByteNr = BTRFS_SUPERBLOCK_OFFSET;
+    Vcb.Super.ChecksumType = BTRFS_CSUM_TYPE_CRC32;
+    Crc = ~BtrfsCrc32c(~0U, Vcb.Super.FsId, BTRFS_SUPERBLOCK_SIZE - BTRFS_CSUM_SIZE);
+    RtlCopyMemory(Vcb.Super.Checksum, &Crc, sizeof(Crc));
 
     IoSetNextIrpStackLocation(Irp);
     IoGetCurrentIrpStackLocation(Irp)->Parameters.VerifyVolume.Vpb = &Vpb;

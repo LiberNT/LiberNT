@@ -185,7 +185,9 @@ Window::QueryInterface(REFIID Iid, void **Object)
     }
     else if (!IsEqualIID(Iid, IID_IHTMLWindow2))
     {
-        *Object = m_Bridges.Find(Iid, this, WindowBridges);
+        *Object = QueryBridge(Iid, this, WindowBridges);
+        if (*Object)
+            return S_OK;
     }
     if (!*Object)
     {
@@ -574,12 +576,10 @@ Window::InvokeCaller(DISPID Id, WORD Flags, DISPPARAMS *Params, VARIANT *Result,
 
     if (Entry)
     {
-        IUnknown *Typed = IsEqualIID(*Entry->Iid, IID_IHTMLWindow2) ? static_cast<IHTMLWindow2 *>(this)
-                                                                     : m_Bridges.Find(Entry, this);
-
-        if (!Typed)
-            return E_OUTOFMEMORY;
-        HRESULT hr = BridgeInvoke(Typed, *Entry->Iid, Id, Flags, Params, Result, Exception, ArgError, Caller);
+        HRESULT hr = IsEqualIID(*Entry->Iid, IID_IHTMLWindow2)
+                         ? BridgeInvoke(static_cast<IHTMLWindow2 *>(this), *Entry->Iid, Id, Flags, Params, Result, Exception,
+                                        ArgError, Caller)
+                         : NewBridgeInvoke(Entry, this, Id, Flags, Params, Result, Exception, ArgError, Caller);
         BSTR Name = nullptr;
 
         /* A page may replace a member that the table only reads, as in IE */
