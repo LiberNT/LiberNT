@@ -385,6 +385,425 @@ static void TestInvalid(void)
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "Got error %lu\n", GetLastError());
 }
 
+
+typedef struct _TZ_NAMED_CONVERSION_CASE
+{
+    PCWSTR KeyName;
+    BOOL UtcToLocal;
+    SYSTEMTIME Input;
+    SYSTEMTIME Expected;
+} TZ_NAMED_CONVERSION_CASE;
+
+static void CheckNamedConversions(const TZ_NAMED_CONVERSION_CASE *Cases, ULONG Count)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION Info;
+    SYSTEMTIME Result;
+    ULONG i;
+    BOOL Ret;
+
+    for (i = 0; i < Count; i++)
+    {
+        ZeroMemory(&Info, sizeof(Info));
+        lstrcpyW(Info.TimeZoneKeyName, Cases[i].KeyName);
+        memset(&Result, 0xcc, sizeof(Result));
+        if (Cases[i].UtcToLocal)
+            Ret = pSystemTimeToTzSpecificLocalTimeEx(&Info, &Cases[i].Input, &Result);
+        else
+            Ret = pTzSpecificLocalTimeToSystemTimeEx(&Info, &Cases[i].Input, &Result);
+        ok(Ret, "Case %lu %s conversion failed, error %lu\n", i, wine_dbgstr_w(Cases[i].KeyName), GetLastError());
+        ok(!memcmp(&Result, &Cases[i].Expected, sizeof(Result)),
+           "Case %lu got %04u-%02u-%02u %02u:%02u:%02u.%03u\n", i,
+           Result.wYear, Result.wMonth, Result.wDay, Result.wHour, Result.wMinute, Result.wSecond, Result.wMilliseconds);
+    }
+}
+
+static void TestFractionalTransitions(void)
+{
+    static const TZ_NAMED_CONVERSION_CASE Cases[] =
+    {
+        { L"Argentina Standard Time", TRUE,
+          { 2009, 3, 0, 15, 1, 59, 59, 998 }, { 2009, 3, 6, 14, 23, 59, 59, 998 } },
+        { L"Argentina Standard Time", TRUE,
+          { 2009, 3, 0, 15, 1, 59, 59, 999 }, { 2009, 3, 6, 14, 22, 59, 59, 999 } },
+        { L"Argentina Standard Time", FALSE,
+          { 2009, 3, 6, 14, 23, 59, 59, 998 }, { 2009, 3, 0, 15, 1, 59, 59, 998 } },
+        { L"Argentina Standard Time", FALSE,
+          { 2009, 3, 6, 14, 23, 59, 59, 999 }, { 2009, 3, 0, 15, 2, 59, 59, 999 } },
+        { L"Central Brazilian Standard Time", TRUE,
+          { 2009, 10, 0, 18, 3, 59, 59, 998 }, { 2009, 10, 6, 17, 23, 59, 59, 998 } },
+        { L"Central Brazilian Standard Time", TRUE,
+          { 2009, 10, 0, 18, 3, 59, 59, 999 }, { 2009, 10, 0, 18, 0, 59, 59, 999 } },
+        { L"Egypt Standard Time", FALSE,
+          { 2007, 9, 4, 6, 23, 59, 59, 998 }, { 2007, 9, 4, 6, 20, 59, 59, 998 } },
+        { L"Egypt Standard Time", FALSE,
+          { 2007, 9, 4, 6, 23, 59, 59, 999 }, { 2007, 9, 4, 6, 21, 59, 59, 999 } },
+    };
+
+    CheckNamedConversions(Cases, ARRAY_SIZE(Cases));
+}
+
+static void TestAnnualTransitions(void)
+{
+    static const TZ_NAMED_CONVERSION_CASE Cases[] =
+    {
+        { L"Russian Standard Time", FALSE,
+          { 2011, 1, 6, 1, 0, 0, 0, 0 }, { 2010, 12, 5, 31, 21, 0, 0, 0 } },
+        { L"Russian Standard Time", FALSE,
+          { 2011, 1, 6, 1, 0, 30, 0, 0 }, { 2010, 12, 5, 31, 21, 30, 0, 0 } },
+        { L"Russian Standard Time", TRUE,
+          { 2013, 12, 2, 31, 20, 0, 0, 0 }, { 2014, 1, 3, 1, 0, 0, 0, 0 } },
+        { L"Russian Standard Time", FALSE,
+          { 2014, 1, 3, 1, 0, 30, 0, 0 }, { 2013, 12, 2, 31, 20, 30, 0, 0 } },
+        { L"Samoa Standard Time", TRUE,
+          { 2012, 1, 0, 1, 0, 0, 0, 0 }, { 2011, 12, 6, 31, 14, 0, 0, 0 } },
+        { L"Samoa Standard Time", TRUE,
+          { 2012, 1, 0, 1, 9, 59, 0, 0 }, { 2011, 12, 6, 31, 23, 59, 0, 0 } },
+        { L"Samoa Standard Time", FALSE,
+          { 2012, 1, 0, 1, 0, 0, 0, 0 }, { 2012, 1, 0, 1, 10, 0, 0, 0 } },
+        { L"Samoa Standard Time", FALSE,
+          { 2012, 1, 0, 1, 14, 1, 0, 0 }, { 2012, 1, 1, 2, 0, 1, 0, 0 } },
+        { L"Bangladesh Standard Time", TRUE,
+          { 2009, 12, 4, 31, 16, 59, 59, 999 }, { 2009, 12, 4, 31, 22, 59, 59, 999 } },
+        { L"Bangladesh Standard Time", FALSE,
+          { 2009, 12, 4, 31, 23, 59, 59, 998 }, { 2009, 12, 4, 31, 16, 59, 59, 998 } },
+        { L"Bangladesh Standard Time", FALSE,
+          { 2009, 12, 4, 31, 23, 59, 59, 999 }, { 2009, 12, 4, 31, 17, 59, 59, 999 } },
+        { L"Samoa Standard Time", TRUE,
+          { 2012, 1, 0, 1, 9, 59, 59, 999 }, { 2011, 12, 6, 31, 23, 59, 59, 999 } },
+        { L"Samoa Standard Time", TRUE,
+          { 2012, 1, 0, 1, 10, 0, 0, 0 }, { 2012, 1, 1, 2, 0, 0, 0, 0 } },
+        { L"Samoa Standard Time", FALSE,
+          { 2012, 1, 0, 1, 23, 59, 59, 999 }, { 2012, 1, 1, 2, 9, 59, 59, 999 } },
+        { L"Samoa Standard Time", FALSE,
+          { 2012, 1, 1, 2, 0, 0, 0, 0 }, { 2012, 1, 0, 1, 10, 0, 0, 0 } },
+        { L"Turks And Caicos Standard Time", TRUE,
+          { 2018, 1, 1, 1, 4, 0, 0, 0 }, { 2017, 12, 0, 31, 23, 0, 0, 0 } },
+        { L"Volgograd Standard Time", FALSE,
+          { 2019, 12, 2, 31, 23, 59, 59, 999 }, { 2019, 12, 2, 31, 19, 59, 59, 999 } },
+        { L"Volgograd Standard Time", FALSE,
+          { 2020, 1, 3, 1, 0, 0, 0, 0 }, { 2019, 12, 2, 31, 19, 0, 0, 0 } },
+        { L"Volgograd Standard Time", TRUE,
+          { 2020, 12, 4, 31, 20, 0, 0, 0 }, { 2020, 12, 4, 31, 23, 0, 0, 0 } },
+    };
+
+    CheckNamedConversions(Cases, ARRAY_SIZE(Cases));
+}
+
+static void TestSameMonthTransitions(void)
+{
+    static const TZ_NAMED_CONVERSION_CASE Cases[] =
+    {
+        { L"Fiji Standard Time", TRUE,
+          { 2021, 1, 6, 16, 13, 59, 0, 0 }, { 2021, 1, 0, 17, 2, 59, 0, 0 } },
+        { L"Fiji Standard Time", TRUE,
+          { 2021, 1, 6, 16, 14, 0, 0, 0 }, { 2021, 1, 0, 17, 2, 0, 0, 0 } },
+        { L"Fiji Standard Time", TRUE,
+          { 2021, 7, 4, 1, 0, 0, 0, 0 }, { 2021, 7, 4, 1, 12, 0, 0, 0 } },
+        { L"Fiji Standard Time", FALSE,
+          { 2021, 7, 4, 1, 12, 0, 0, 0 }, { 2021, 7, 4, 1, 0, 0, 0, 0 } },
+        { L"Tonga Standard Time", TRUE,
+          { 2017, 1, 6, 14, 12, 59, 0, 0 }, { 2017, 1, 0, 15, 2, 59, 0, 0 } },
+        { L"Tonga Standard Time", TRUE,
+          { 2017, 1, 6, 14, 13, 0, 0, 0 }, { 2017, 1, 0, 15, 2, 0, 0, 0 } },
+        { L"Tonga Standard Time", TRUE,
+          { 2017, 7, 6, 1, 0, 0, 0, 0 }, { 2017, 7, 6, 1, 13, 0, 0, 0 } },
+        { L"Tonga Standard Time", FALSE,
+          { 2017, 7, 6, 1, 12, 0, 0, 0 }, { 2017, 6, 5, 30, 23, 0, 0, 0 } },
+    };
+
+    CheckNamedConversions(Cases, ARRAY_SIZE(Cases));
+}
+
+
+static void TestYearRuleLimits(BOOL (WINAPI *GetYear)(USHORT, PDYNAMIC_TIME_ZONE_INFORMATION,
+                                                     LPTIME_ZONE_INFORMATION))
+{
+    static const struct
+    {
+        USHORT Year;
+        WORD DaylightMonth;
+        WORD StandardMonth;
+    } Cases[] =
+    {
+        { 0,     4, 10 },
+        { 64535, 3, 11 },
+        { 64536, 3, 11 },
+        { 64537, 4, 10 },
+        { 65535, 4, 10 },
+    };
+    DYNAMIC_TIME_ZONE_INFORMATION Info = { 0 };
+    TIME_ZONE_INFORMATION Rule;
+    ULONG i;
+    BOOL Ret;
+
+    lstrcpyW(Info.TimeZoneKeyName, L"Pacific Standard Time");
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        memset(&Rule, 0xcc, sizeof(Rule));
+        Ret = GetYear(Cases[i].Year, &Info, &Rule);
+        ok(Ret, "Year %u rule failed with error %lu\n", Cases[i].Year, GetLastError());
+        ok(Rule.DaylightDate.wMonth == Cases[i].DaylightMonth,
+           "Year %u got daylight month %u, expected %u\n",
+           Cases[i].Year, Rule.DaylightDate.wMonth, Cases[i].DaylightMonth);
+        ok(Rule.StandardDate.wMonth == Cases[i].StandardMonth,
+           "Year %u got standard month %u, expected %u\n",
+           Cases[i].Year, Rule.StandardDate.wMonth, Cases[i].StandardMonth);
+    }
+}
+
+static void TestTimeZoneNames(BOOL (WINAPI *GetYear)(USHORT, PDYNAMIC_TIME_ZONE_INFORMATION,
+                                                     LPTIME_ZONE_INFORMATION))
+{
+    static const LPCWSTR Keys[] =
+    {
+        L"US Mountain Standard Time", L"UTC-11", L"Russian Standard Time",
+        L"Yakutsk Standard Time", L"Pacific Standard Time",
+    };
+    DWORD (WINAPI *EnumZone)(DWORD, PDYNAMIC_TIME_ZONE_INFORMATION);
+    DYNAMIC_TIME_ZONE_INFORMATION Info, Zones[ARRAY_SIZE(Keys)] = { { 0 } };
+    TIME_ZONE_INFORMATION Rule;
+    HMODULE Advapi32 = LoadLibraryW(L"advapi32.dll");
+    DWORD Index, Found = 0, i;
+    BOOL Ret;
+
+    EnumZone = Advapi32 ? (PVOID)GetProcAddress(Advapi32, "EnumDynamicTimeZoneInformation") : NULL;
+    if (!EnumZone)
+    {
+        skip("EnumDynamicTimeZoneInformation is unavailable\n");
+        if (Advapi32)
+            FreeLibrary(Advapi32);
+        return;
+    }
+
+    for (Index = 0; EnumZone(Index, &Info) == ERROR_SUCCESS; Index++)
+    {
+        for (i = 0; i < ARRAY_SIZE(Keys); i++)
+        {
+            if (!lstrcmpW(Info.TimeZoneKeyName, Keys[i]))
+            {
+                Zones[i] = Info;
+                Found++;
+                break;
+            }
+        }
+        if (Found == ARRAY_SIZE(Keys))
+            break;
+    }
+
+    ok(Zones[0].TimeZoneKeyName[0] != 0, "US Mountain time is missing\n");
+    ok(Zones[1].TimeZoneKeyName[0] != 0, "UTC-11 is missing\n");
+    ok(Zones[0].StandardName[0] && lstrcmpW(Zones[0].StandardName, Zones[1].StandardName),
+       "US Mountain and UTC-11 standard names did not differ\n");
+    ok(Zones[0].DaylightName[0] && lstrcmpW(Zones[0].DaylightName, Zones[1].DaylightName),
+       "US Mountain and UTC-11 daylight names did not differ\n");
+    for (i = 0; i < ARRAY_SIZE(Keys); i++)
+    {
+        memset(&Rule, 0, sizeof(Rule));
+        Ret = GetYear(2024, &Zones[i], &Rule);
+        ok(Ret, "Zone %lu year lookup failed with error %lu\n", i, GetLastError());
+        ok(Rule.StandardName[0] && !lstrcmpW(Rule.StandardName, Zones[i].StandardName),
+           "Zone %lu standard names differ\n", i);
+        ok(Rule.DaylightName[0] && !lstrcmpW(Rule.DaylightName, Zones[i].DaylightName),
+           "Zone %lu daylight names differ\n", i);
+    }
+    FreeLibrary(Advapi32);
+}
+
+static void TestCurrentYearBoundary(void)
+{
+    static const SYSTEMTIME Dates[] =
+    {
+        { 2011, 12, 0, 31, 23, 30, 0, 0 },
+        { 2012, 1, 0, 1, 0, 0, 0, 0 },
+        { 2012, 1, 0, 1, 10, 0, 0, 0 },
+        { 2014, 1, 0, 1, 1, 30, 0, 0 },
+    };
+    BOOL (WINAPI * const Convert[])(const DYNAMIC_TIME_ZONE_INFORMATION *, const SYSTEMTIME *, LPSYSTEMTIME) =
+    {
+        pSystemTimeToTzSpecificLocalTimeEx,
+        pTzSpecificLocalTimeToSystemTimeEx,
+    };
+    DYNAMIC_TIME_ZONE_INFORMATION Info;
+    SYSTEMTIME Current, Explicit;
+    ULONG i, Direction;
+    BOOL Ret, ExplicitRet;
+
+    if (GetDynamicTimeZoneInformation(&Info) == TIME_ZONE_ID_INVALID ||
+        !Info.TimeZoneKeyName[0] || Info.DynamicDaylightTimeDisabled)
+    {
+        skip("The test requires a current dynamic time zone\n");
+        return;
+    }
+
+    trace("Current time zone %s\n", wine_dbgstr_w(Info.TimeZoneKeyName));
+    for (i = 0; i < ARRAY_SIZE(Dates); i++)
+    {
+        for (Direction = 0; Direction < ARRAY_SIZE(Convert); Direction++)
+        {
+            memset(&Current, 0xcc, sizeof(Current));
+            memset(&Explicit, 0xcc, sizeof(Explicit));
+            ExplicitRet = Convert[Direction](&Info, &Dates[i], &Explicit);
+            Ret = Convert[Direction](NULL, &Dates[i], &Current);
+            ok(Ret && ExplicitRet, "Boundary %lu, direction %lu returned %d and %d\n",
+               i, Direction, Ret, ExplicitRet);
+            ok(!memcmp(&Current, &Explicit, sizeof(Current)),
+               "Boundary %lu, direction %lu got %02u:%02u, expected %02u:%02u\n",
+               i, Direction, Current.wHour, Current.wMinute, Explicit.wHour, Explicit.wMinute);
+        }
+    }
+}
+
+static void TestRecordedOpeningDate(void)
+{
+    static const TZ_NAMED_CONVERSION_CASE Cases[] =
+    {
+        { L"Central Brazilian Standard Time", TRUE,
+          { 1900, 1, 1, 1, 2, 0, 0, 0 }, { 1899, 12, 0, 31, 23, 0, 0, 0 } },
+        { L"Central Brazilian Standard Time", TRUE,
+          { 1900, 1, 1, 1, 3, 0, 0, 0 }, { 1899, 12, 0, 31, 23, 0, 0, 0 } },
+        { L"Central Brazilian Standard Time", FALSE,
+          { 1900, 1, 1, 1, 0, 0, 0, 0 }, { 1900, 1, 1, 1, 4, 0, 0, 0 } },
+        { L"Central Brazilian Standard Time", FALSE,
+          { 1900, 1, 1, 1, 0, 0, 0, 1 }, { 1900, 1, 1, 1, 4, 0, 0, 1 } },
+        { L"Central Brazilian Standard Time", FALSE,
+          { 1900, 1, 2, 2, 0, 0, 0, 0 }, { 1900, 1, 2, 2, 4, 0, 0, 0 } },
+        { L"Central Brazilian Standard Time", FALSE,
+          { 1900, 1, 4, 4, 0, 0, 0, 0 }, { 1900, 1, 4, 4, 4, 0, 0, 0 } },
+    };
+
+    CheckNamedConversions(Cases, ARRAY_SIZE(Cases));
+}
+
+
+static void TestParaguayStandardTime(void)
+{
+    static const TZ_NAMED_CONVERSION_CASE Cases[] =
+    {
+        { L"Paraguay Standard Time", TRUE,
+          { 2024, 7, 1, 1, 12, 0, 0, 0 }, { 2024, 7, 1, 1, 8, 0, 0, 0 } },
+        { L"Paraguay Standard Time", FALSE,
+          { 2024, 7, 1, 1, 12, 0, 0, 0 }, { 2024, 7, 1, 1, 16, 0, 0, 0 } },
+        { L"Paraguay Standard Time", TRUE,
+          { 2025, 7, 2, 1, 12, 0, 0, 0 }, { 2025, 7, 2, 1, 9, 0, 0, 0 } },
+        { L"Paraguay Standard Time", FALSE,
+          { 2025, 7, 2, 1, 12, 0, 0, 0 }, { 2025, 7, 2, 1, 15, 0, 0, 0 } },
+        { L"Paraguay Standard Time", TRUE,
+          { 2050, 7, 5, 1, 12, 0, 0, 0 }, { 2050, 7, 5, 1, 9, 0, 0, 0 } },
+        { L"Paraguay Standard Time", FALSE,
+          { 2050, 7, 5, 1, 12, 0, 0, 0 }, { 2050, 7, 5, 1, 15, 0, 0, 0 } },
+    };
+
+    CheckNamedConversions(Cases, ARRAY_SIZE(Cases));
+}
+
+static void TestMoroccoStandardTime(void)
+{
+    static const TZ_NAMED_CONVERSION_CASE Cases[] =
+    {
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 1, 4, 15, 12, 0, 0, 0 }, { 2026, 1, 4, 15, 13, 0, 0, 0 } },
+        { L"Morocco Standard Time", FALSE,
+          { 2026, 1, 4, 15, 13, 0, 0, 0 }, { 2026, 1, 4, 15, 12, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 2, 6, 14, 12, 0, 0, 0 }, { 2026, 2, 6, 14, 13, 0, 0, 0 } },
+        { L"Morocco Standard Time", FALSE,
+          { 2026, 2, 6, 14, 13, 0, 0, 0 }, { 2026, 2, 6, 14, 12, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 2, 0, 15, 1, 59, 59, 999 }, { 2026, 2, 0, 15, 2, 59, 59, 999 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 2, 0, 15, 2, 0, 0, 0 }, { 2026, 2, 0, 15, 2, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 2, 0, 15, 4, 0, 0, 0 }, { 2026, 2, 0, 15, 4, 0, 0, 0 } },
+        { L"Morocco Standard Time", FALSE,
+          { 2026, 2, 0, 15, 1, 30, 0, 0 }, { 2026, 2, 0, 15, 0, 30, 0, 0 } },
+        { L"Morocco Standard Time", FALSE,
+          { 2026, 2, 0, 15, 4, 0, 0, 0 }, { 2026, 2, 0, 15, 4, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 3, 0, 22, 1, 59, 59, 999 }, { 2026, 3, 0, 22, 1, 59, 59, 999 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 3, 0, 22, 2, 0, 0, 0 }, { 2026, 3, 0, 22, 3, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 3, 0, 22, 4, 0, 0, 0 }, { 2026, 3, 0, 22, 5, 0, 0, 0 } },
+        { L"Morocco Standard Time", FALSE,
+          { 2026, 3, 0, 22, 1, 30, 0, 0 }, { 2026, 3, 0, 22, 1, 30, 0, 0 } },
+        { L"Morocco Standard Time", FALSE,
+          { 2026, 3, 0, 22, 4, 0, 0, 0 }, { 2026, 3, 0, 22, 3, 0, 0, 0 } },
+        { L"Morocco Standard Time", TRUE,
+          { 2026, 10, 4, 1, 12, 0, 0, 0 }, { 2026, 10, 4, 1, 13, 0, 0, 0 } },
+    };
+
+    CheckNamedConversions(Cases, ARRAY_SIZE(Cases));
+}
+
+static void TestMoroccoYearRules(void)
+{
+    static const struct
+    {
+        USHORT Year;
+        WORD StandardMonth;
+        WORD StandardWeek;
+        WORD StandardHour;
+        WORD DaylightMonth;
+        WORD DaylightWeek;
+        WORD DaylightHour;
+    } Cases[] =
+    {
+        { 2025, 2, 5, 3, 4, 1, 2 },
+        { 2026, 2, 3, 3, 3, 4, 2 },
+        { 2027, 2, 1, 3, 3, 2, 2 },
+    };
+    DYNAMIC_TIME_ZONE_INFORMATION Info = { 0 };
+    TIME_ZONE_INFORMATION Rule;
+    ULONG i;
+    BOOL Ret;
+
+    lstrcpyW(Info.TimeZoneKeyName, L"Morocco Standard Time");
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        memset(&Rule, 0xcc, sizeof(Rule));
+        Ret = pGetTimeZoneInformationForYear(Cases[i].Year, &Info, &Rule);
+        ok(Ret, "Morocco year %u rule failed with error %lu\n", Cases[i].Year, GetLastError());
+        ok(Rule.Bias == 0 && Rule.StandardBias == 0 && Rule.DaylightBias == -60,
+           "Morocco year %u got biases %ld/%ld/%ld\n", Cases[i].Year,
+           Rule.Bias, Rule.StandardBias, Rule.DaylightBias);
+        ok(Rule.StandardDate.wMonth == Cases[i].StandardMonth &&
+           Rule.StandardDate.wDay == Cases[i].StandardWeek &&
+           Rule.StandardDate.wHour == Cases[i].StandardHour,
+           "Morocco year %u got standard rule %u/%u at %u:00\n", Cases[i].Year,
+           Rule.StandardDate.wMonth, Rule.StandardDate.wDay, Rule.StandardDate.wHour);
+        ok(Rule.DaylightDate.wMonth == Cases[i].DaylightMonth &&
+           Rule.DaylightDate.wDay == Cases[i].DaylightWeek &&
+           Rule.DaylightDate.wHour == Cases[i].DaylightHour,
+           "Morocco year %u got daylight rule %u/%u at %u:00\n", Cases[i].Year,
+           Rule.DaylightDate.wMonth, Rule.DaylightDate.wDay, Rule.DaylightDate.wHour);
+    }
+}
+
+START_TEST(GetTimeZoneInformationForYear)
+{
+    HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
+
+    pGetTimeZoneInformationForYear = (PVOID)GetProcAddress(Kernel32, "GetTimeZoneInformationForYear");
+    pSystemTimeToTzSpecificLocalTimeEx = (PVOID)GetProcAddress(Kernel32, "SystemTimeToTzSpecificLocalTimeEx");
+    pTzSpecificLocalTimeToSystemTimeEx = (PVOID)GetProcAddress(Kernel32, "TzSpecificLocalTimeToSystemTimeEx");
+    if (!pGetTimeZoneInformationForYear || !pSystemTimeToTzSpecificLocalTimeEx || !pTzSpecificLocalTimeToSystemTimeEx)
+    {
+        skip("The time-zone rule or conversion APIs are unavailable\n");
+        return;
+    }
+
+    TestYearRuleLimits(pGetTimeZoneInformationForYear);
+    TestTimeZoneNames(pGetTimeZoneInformationForYear);
+    TestFractionalTransitions();
+    TestAnnualTransitions();
+    TestSameMonthTransitions();
+    TestCurrentYearBoundary();
+    TestRecordedOpeningDate();
+    TestParaguayStandardTime();
+    TestMoroccoYearRules();
+    TestMoroccoStandardTime();
+}
+
 START_TEST(TzSpecificLocalTimeEx)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
