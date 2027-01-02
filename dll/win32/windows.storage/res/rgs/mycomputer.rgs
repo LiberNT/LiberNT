@@ -16,7 +16,7 @@ HKCR
 			{
 				val 'HideOnDesktopPerUser' = s ''
 			}
-			'shell'
+			'shell' = s 'none'
 			{
 				'find' = e '@%%SystemRoot%%\system32\SHELL32.dll,-8503'
 				{
