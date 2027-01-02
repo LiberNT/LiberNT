@@ -205,6 +205,17 @@ static const BYTE CodeSigningCaR36[] =
     0x59, 0x58, 0xa6, 0x54, 0x65, 0xff, 0x51, 0x42, 0x0b, 0xf8, 0x47, 0xeb, 0xcf, 0xf8, 0xe5, 0xbf,
 };
 
+static BOOL IsRootTrusted(PCWSTR Name)
+{
+    HCERTSTORE Store = CertOpenSystemStoreW(0, L"Root");
+    PCCERT_CONTEXT Cert = CertFindCertificateInStore(Store, X509_ASN_ENCODING, 0, CERT_FIND_SUBJECT_STR_W, Name, NULL);
+
+    if (Cert)
+        CertFreeCertificateContext(Cert);
+    CertCloseStore(Store, 0);
+    return Cert != NULL;
+}
+
 START_TEST(TrustedRoot)
 {
     GUID Action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
@@ -250,7 +261,7 @@ START_TEST(TrustedRoot)
     ok(Signer != NULL, "no signer\n");
     if (Signer)
     {
-        ok_long(Signer->csCertChain, 2);
+        ok_long(Signer->csCertChain, IsRootTrusted(L"AAA Certificate Services") ? 3 : 2);
         for (i = 0; i < Signer->csCertChain; i++)
         {
             CRYPT_PROVIDER_CERT *Cert = WTHelperGetProvCertFromChain(Signer, i);
