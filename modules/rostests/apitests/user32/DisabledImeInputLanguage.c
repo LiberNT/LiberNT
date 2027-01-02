@@ -313,8 +313,8 @@ ControlProcess(HWND Parent, HKL English, HKL Japanese)
     ExitProcess(Changed ? 1 : 0);
 }
 
-static BOOL
-RunControlProcess(void)
+static DWORD
+RunChild(PCWSTR Action)
 {
     WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 64];
     STARTUPINFOW Startup = { sizeof(Startup) };
@@ -322,18 +322,60 @@ RunControlProcess(void)
     DWORD ExitCode = 0;
 
     GetModuleFileNameW(NULL, Path, _countof(Path));
-    StringCchPrintfW(CommandLine, _countof(CommandLine), L"\"%ls\" DisabledImeInputLanguage control %Iu", Path,
-                     (SIZE_T)s_MainWnd);
+    StringCchPrintfW(CommandLine, _countof(CommandLine), L"\"%ls\" DisabledImeInputLanguage %ls %Iu", Path,
+                     Action, (SIZE_T)s_MainWnd);
     if (!CreateProcessW(Path, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
     {
         ok(FALSE, "CreateProcessW failed with error %lu\n", GetLastError());
-        return FALSE;
+        return 0;
     }
-    ok(WaitAndReadMessages(Process.hProcess, INFINITE), "the wait for the control process failed\n");
+    ok(WaitAndReadMessages(Process.hProcess, INFINITE), "the wait for the %ls process failed\n", Action);
     GetExitCodeProcess(Process.hProcess, &ExitCode);
     CloseHandle(Process.hThread);
     CloseHandle(Process.hProcess);
-    return ExitCode == 1;
+    return ExitCode;
+}
+
+static BOOL
+IsLoaded(HKL Layout)
+{
+    HKL Layouts[64];
+    int i, Count = GetKeyboardLayoutList(_countof(Layouts), Layouts);
+
+    for (i = 0; i < Count; i++)
+    {
+        if (Layouts[i] == Layout)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static HKL
+LoadLayout(PCWSTR Name, BOOL *Added)
+{
+    int Count = GetKeyboardLayoutList(0, NULL);
+    HKL Layout = LoadKeyboardLayoutW(Name, KLF_NOTELLSHELL);
+
+    *Added = GetKeyboardLayoutList(0, NULL) > Count;
+    return Layout;
+}
+
+// A new process gets the layout that was activated last in the foreground. Activating the current one changes nothing.
+static void
+RestoreLayout(HKL Layout, HKL Other)
+{
+    SetForegroundWindow(s_MainWnd);
+    ok(GetForegroundWindow() == s_MainWnd, "the test window is not the foreground window\n");
+    ActivateKeyboardLayout(Other, 0);
+    ok(ActivateKeyboardLayout(Layout, 0) != NULL, "restoring %p failed with error %lu\n", Layout, GetLastError());
+    ok(GetKeyboardLayout(0) == Layout, "the thread has %p, expected %p\n", GetKeyboardLayout(0), Layout);
+}
+
+static void
+UnloadLayout(HKL Layout)
+{
+    ok(UnloadKeyboardLayout(Layout), "unloading %p failed with error %lu\n", Layout, GetLastError());
+    ok(!IsLoaded(Layout), "%p is still loaded\n", Layout);
 }
 
 static void
@@ -395,7 +437,7 @@ TestKeys(HKL First, HKL Second)
         return;
     }
     // The first process after a change of the language list may not see the keys work at all.
-    if (!RunControlProcess() && !RunControlProcess())
+    if (RunChild(L"control") != 1 && RunChild(L"control") != 1)
     {
         skip("Win+Space does not work with the IME on either\n");
         return;
@@ -419,14 +461,19 @@ START_TEST(DisabledImeInputLanguage)
     WNDCLASSW wc = { 0 };
     HKL OldLayout = GetKeyboardLayout(0);
     HKL English, Japanese;
-    BOOL Started;
+    BOOL Started, EnglishAdded, JapaneseAdded;
+    DWORD NewProcessLayout = 0, Layout;
     char **Arguments;
     BOOL Control = winetest_get_mainargs(&Arguments) >= 4;
 
+    if (Control && !strcmp(Arguments[2], "layout"))
+        ExitProcess((DWORD)(ULONG_PTR)OldLayout);
+    if (!Control)
+        NewProcessLayout = RunChild(L"layout");
     if (!Control)
         ok(ImmDisableIME((DWORD)-1), "ImmDisableIME failed with error %lu\n", GetLastError());
-    English = LoadKeyboardLayoutW(L"00000409", KLF_NOTELLSHELL);
-    Japanese = LoadKeyboardLayoutW(L"00000411", KLF_NOTELLSHELL);
+    English = LoadLayout(L"00000409", &EnglishAdded);
+    Japanese = LoadLayout(L"00000411", &JapaneseAdded);
     ok(English != NULL && Japanese != NULL && English != Japanese, "the layouts are %p and %p\n", English, Japanese);
 
     wc.lpfnWndProc = WindowProc;
@@ -460,7 +507,13 @@ START_TEST(DisabledImeInputLanguage)
 
     CloseHandle(s_Changed);
     CloseHandle(s_KeyUp);
-    ActivateKeyboardLayout(OldLayout, 0);
+    RestoreLayout(OldLayout, OldLayout == English ? Japanese : English);
     DestroyWindow(s_MainWnd);
+    if (EnglishAdded)
+        UnloadLayout(English);
+    if (JapaneseAdded)
+        UnloadLayout(Japanese);
+    Layout = RunChild(L"layout");
+    ok(Layout == NewProcessLayout, "a new process has layout %#lx, expected %#lx\n", Layout, NewProcessLayout);
     UnregisterClassW(CLASSNAME, wc.hInstance);
 }
