@@ -267,7 +267,6 @@ AvQuerySystemResponsiveness(
     return TRUE;
 }
 
-/* Windows 11 has no Thread Ordering Service left: every call fails before any parameter is read */
 static
 BOOL
 AvrtRefuseOrderingGroup(VOID)
