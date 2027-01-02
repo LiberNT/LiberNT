@@ -40,6 +40,13 @@ host_c_test(NAME ndis.basicnet_power SOURCE t_dc21x4_power.c DEFINES TEST_BASICN
 host_c_test(NAME ndis.vmxnet3_power SOURCE t_dc21x4_power.c DEFINES TEST_VMXNET3_POWER NDIS620_MINIPORT NDIS_MINIPORT_DRIVER)
 host_c_test(NAME ndis.netkvm_power SOURCE t_dc21x4_power.c DEFINES TEST_NETKVM_POWER NDIS60_MINIPORT NDIS_MINIPORT_DRIVER
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/dd/netkvm/Common ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/drivers/virtio)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/dc21x4_hang_code.h
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/dd/dc21x4/dc21x4.c
+    FUNCTIONS DcTransmitTimeoutRecoveryWorker DcCheckForHang)
+host_c_test(NAME ndis.dc21x4_hang_irql SOURCE t_dc21x4_hang_irql.c COMPONENT dc21x4
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/dc21x4_hang_code.h
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 enable_language(CXX)
 host_c_test(NAME ndis.netcx_address_type SOURCE t_netcx_address_type.cpp COMPONENT netadaptercx DEFINES __nullptr=nullptr)
 host_c_test(NAME ndis.netcx_dma_transfer SOURCE t_netcx_dma_transfer.cpp COMPONENT netadaptercx DEFINES __nullptr=nullptr)
