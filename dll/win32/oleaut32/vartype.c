@@ -114,7 +114,11 @@ static HRESULT VARIANT_FromDisp(IDispatch* pdispIn, LCID lcid, void* pOut,
   HRESULT hRet;
 
   if (!pdispIn)
+#ifdef __LIBERNT__
+    return DISP_E_TYPEMISMATCH;
+#else
     return DISP_E_BADVARTYPE;
+#endif
 
   /* Get the default 'value' property from the IDispatch */
   VariantInit(&srcVar);
