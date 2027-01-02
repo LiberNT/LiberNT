@@ -16,6 +16,9 @@
 #define GEOID_UNKNOWN     39070
 #define GEOID_WORLD       244
 
+/* Vertical lines that follow one another from left to right */
+#define READING_LAYOUT_VERTICAL 3
+
 C_ASSERT(UNKNOWN_LOCALE_CANDIDATE_LENGTH == RTL_NUMBER_OF_FIELD(UNKNOWN_LOCALE, Language) +
                                             RTL_NUMBER_OF_FIELD(UNKNOWN_LOCALE, Script) +
                                             RTL_NUMBER_OF_FIELD(UNKNOWN_LOCALE, Region));
@@ -208,6 +211,20 @@ IsRightToLeftScript(PCWSTR Script)
     return FALSE;
 }
 
+static BOOL
+IsRightToLeftLanguage(PCWSTR Language)
+{
+    static const WCHAR Languages[][4] = { L"ar", L"dv", L"fa", L"he", L"nqo", L"ps", L"ur", L"yi" };
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Languages); i++)
+    {
+        if (wcscmp(Language, Languages[i]) == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static UNKNOWN_LOCALE_VALUE
 ReturnText(PWSTR Text, PCWSTR Prefix, PCWSTR Value, PCWSTR Suffix)
 {
@@ -303,9 +320,11 @@ GetUnknownLocaleValue(
             return ReturnNumber(Number, !HasRegion);
 
         case LOCALE_IREADINGLAYOUT:
-            if (HasScript)
-                return ReturnNumber(Number, IsRightToLeftScript(Locale->Script));
-            break;
+            if (!HasScript)
+                return ReturnNumber(Number, IsRightToLeftLanguage(Locale->Language));
+            if (wcscmp(Locale->Script, L"Mong") == 0)
+                return ReturnNumber(Number, READING_LAYOUT_VERTICAL);
+            return ReturnNumber(Number, IsRightToLeftScript(Locale->Script));
 
         case LOCALE_IGEOID:
             if (!HasRegion)

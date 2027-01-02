@@ -3373,6 +3373,17 @@ static void TestAdlamDateReadingDirection(void)
         {L"prs-AF-x-lab", 0},
         {L"prs-Arab-AF-x-lab", 1},
         {L"fa-Latn-IR", 0},
+        {L"ur-PK-x-lab", 1},
+        {L"nqo-ZZ", 1},
+        {L"ks-x-lab", 0},
+        {L"ks-Arab-IN-x-lab", 1},
+        {L"sd-Arab-PK-x-lab", 1},
+        {L"ug-CN-x-lab", 0},
+        {L"ja-JP-x-lab", 0},
+        {L"zh-Hant-x-lab", 0},
+        {L"zh-TW-x-lab", 0},
+        {L"mn-Mong-CN-x-lab", 3},
+        {L"mn-MN-x-lab", 0},
     };
     static const struct
     {
