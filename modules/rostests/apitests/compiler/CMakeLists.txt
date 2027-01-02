@@ -9,6 +9,8 @@ list(APPEND SOURCE
     floatconv.c
     pseh.c
     pseh_cpp.cpp
+    pseh_repeat.c
+    pseh_repeat_cpp.cpp
     psehtest2.c
     seh_context.c
     setjmp_align.c

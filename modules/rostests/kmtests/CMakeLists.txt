@@ -686,7 +686,8 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
         ${KMTEST_DRV_ASM}
         hal/HalMessageState.c
         hal/HalPortIo.c
-        ntos_io/IoTimerKM.c)
+        ntos_io/IoTimerKM.c
+        ntos_ke/KeCurrentThread.c)
 endif()
 
 if(ARCH STREQUAL "arm64")
