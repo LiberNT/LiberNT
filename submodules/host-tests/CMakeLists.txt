@@ -763,6 +763,10 @@ if(BUILD_TESTING AND HOST_TEST_MSI)
     add_subdirectory(msi)
 endif()
 
+if(BUILD_TESTING)
+    add_subdirectory(prntvpt)
+endif()
+
 if(BUILD_TESTING AND HOST_TEST_WINMM)
     add_subdirectory(winmm)
 endif()
