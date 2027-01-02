@@ -1151,7 +1151,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetNamedPipeInfo( HANDLE pipe, LPDWORD flags, LPDW
     }
     if (out_size) *out_size = info.OutboundQuota;
     if (in_size) *in_size = info.InboundQuota;
+#ifdef __LIBERNT__
+    if (instances)
+        *instances = info.MaximumInstances == ~0U ? PIPE_UNLIMITED_INSTANCES : info.MaximumInstances;
+#else
     if (instances) *instances = info.MaximumInstances;
+#endif
     return TRUE;
 }
 
