@@ -85,6 +85,7 @@ extern void func_GetDeviceCapsDpi(void);
 extern void func_GetFontResourceInfoW(void);
 extern void func_GetGlyphIndices(void);
 extern void func_GetGlyphOutline(void);
+extern void func_GetGlyphOutlineContours(void);
 extern void func_GetObject(void);
 extern void func_GetPixel(void);
 extern void func_GetRandomRgn(void);
@@ -239,6 +240,7 @@ const struct test winetest_testlist[] =
     { "GetFontResourceInfoW", func_GetFontResourceInfoW },
     { "GetGlyphIndices", func_GetGlyphIndices },
     { "GetGlyphOutline", func_GetGlyphOutline },
+    { "GetGlyphOutlineContours", func_GetGlyphOutlineContours },
     { "GetPixel", func_GetPixel },
     { "GetObject", func_GetObject },
     { "GetRandomRgn", func_GetRandomRgn },
