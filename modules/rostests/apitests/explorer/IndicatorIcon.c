@@ -41,7 +41,7 @@ typedef UINT (WINAPI *PFN_ENUMENABLEDLAYOUTORTIP)(PCWSTR, PCWSTR, PCWSTR, LAYOUT
 static PFN_INSTALLLAYOUTORTIP pInstallLayoutOrTip;
 static PFN_ENUMENABLEDLAYOUTORTIP pEnumEnabledLayoutOrTip;
 static HWND Indicator, AppWindow;
-static BOOL IconPresent, Enabled;
+static BOOL IconPresent, Enabled, DeclineModify, UpdateDuringModify;
 static DWORD ChangeDuring = MAXDWORD;
 static UINT RepeatedAdds;
 
@@ -73,7 +73,17 @@ HandleIcon(DWORD Message)
         ++RepeatedAdds;
     if (Message == NIM_ADD || Message == NIM_DELETE)
         IconPresent = Message == NIM_ADD;
+    if (Message == NIM_MODIFY && DeclineModify)
+    {
+        DeclineModify = FALSE;
+        Result = FALSE;
+    }
 
+    if (Message == NIM_MODIFY && UpdateDuringModify)
+    {
+        UpdateDuringModify = FALSE;
+        UpdateIndicator();
+    }
     if (Message == ChangeDuring)
     {
         ChangeDuring = MAXDWORD;
@@ -98,20 +108,44 @@ TrayProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
 }
 
 static VOID
-TestChange(DWORD During, BOOL Enable)
+TestNextUpdate(PCSTR Case)
+{
+    RepeatedAdds = 0;
+    UpdateIndicator();
+    ok(IconPresent == Enabled, "%s, after the next update: icon %d, language %d\n", Case, IconPresent, Enabled);
+    ok(!RepeatedAdds, "%s: the indicator added its icon again\n", Case);
+}
+
+static VOID
+TestFailedModify(VOID)
+{
+    DeclineModify = TRUE;
+    UpdateIndicator();
+    ok(!DeclineModify, "The indicator did not change its icon\n");
+    DeclineModify = FALSE;
+    TestNextUpdate("Declined change");
+
+    IconPresent = FALSE;
+    UpdateDuringModify = TRUE;
+    RepeatedAdds = 0;
+    UpdateIndicator();
+    ok(!UpdateDuringModify, "The indicator did not change its icon\n");
+    UpdateDuringModify = FALSE;
+    ok(IconPresent, "The indicator did not add its lost icon\n");
+    ok(!RepeatedAdds, "The indicator added its lost icon %u times too often\n", RepeatedAdds);
+    TestNextUpdate("Lost icon");
+}
+
+static VOID
+TestChange(PCSTR Case, DWORD During, BOOL Enable)
 {
     SetEnabled(Enable);
     ChangeDuring = During;
     UpdateIndicator();
-    ok(ChangeDuring == MAXDWORD, "The indicator did not send message %lu\n", During);
+    ok(ChangeDuring == MAXDWORD, "%s: the indicator did not send message %lu\n", Case, During);
     ChangeDuring = MAXDWORD;
-    ok(IconPresent == Enabled, "After a change during message %lu: icon %d, language %d\n", During, IconPresent,
-       Enabled);
-
-    RepeatedAdds = 0;
-    UpdateIndicator();
-    ok(IconPresent == Enabled, "After the next update: icon %d, language %d\n", IconPresent, Enabled);
-    ok(!RepeatedAdds, "The indicator added its icon again\n");
+    ok(IconPresent == Enabled, "%s: icon %d, language %d\n", Case, IconPresent, Enabled);
+    TestNextUpdate(Case);
 }
 
 static VOID
@@ -125,13 +159,18 @@ TestWithTray(HWND Tray)
     UpdateIndicator();
     ok(IconPresent, "The indicator did not add its icon\n");
 
-    TestChange(NIM_DELETE, FALSE);
+    TestFailedModify();
+    TestChange("Enabled during the removal", NIM_DELETE, FALSE);
+
+    DeclineModify = TRUE;
+    TestChange("Disabled during a declined change", NIM_MODIFY, TRUE);
+    DeclineModify = FALSE;
 
     SetEnabled(FALSE);
     UpdateIndicator();
     ok(!IconPresent, "The indicator did not remove its icon\n");
 
-    TestChange(NIM_ADD, TRUE);
+    TestChange("Disabled during the addition", NIM_ADD, TRUE);
 
     if (Enabled)
     {
@@ -165,6 +204,8 @@ START_TEST(IndicatorIcon)
     if (!Indicator || !pInstallLayoutOrTip || !pEnumEnabledLayoutOrTip || !IsOnlyLanguage())
     {
         skip("This needs the input indicator and only one enabled language\n");
+        if (Input)
+            FreeLibrary(Input);
         return;
     }
 
