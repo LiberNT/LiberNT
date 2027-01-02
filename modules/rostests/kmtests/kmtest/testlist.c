@@ -72,6 +72,7 @@ KMT_TESTFUNC Test_IoErrorLogRecord;
 KMT_TESTFUNC Test_EtwWriteIrql;
 KMT_TESTFUNC Test_IoInterfaceOrder;
 KMT_TESTFUNC Test_IoMessageRestart;
+KMT_TESTFUNC Test_IoPciBootDisplay;
 KMT_TESTFUNC Test_IoPciOrphanPdo;
 KMT_TESTFUNC Test_IoPciCompanion;
 KMT_TESTFUNC Test_IoPciStartLists;
@@ -239,6 +240,7 @@ const KMT_TEST TestList[] =
     { "EtwWriteIrql",                 Test_EtwWriteIrql },
     { "-IoInterfaceOrder",            Test_IoInterfaceOrder },
     { "-IoMessageRestart",            Test_IoMessageRestart },
+    { "IoPciBootDisplay",             Test_IoPciBootDisplay },
     { "IoPciOrphanPdo",               Test_IoPciOrphanPdo },
     { "-IoPciCompanion",              Test_IoPciCompanion },
     { "-IoPciStartLists",             Test_IoPciStartLists },

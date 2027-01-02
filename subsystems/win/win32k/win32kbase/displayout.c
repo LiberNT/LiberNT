@@ -453,9 +453,10 @@ W32kApplyDisplayLayout(
     return DISP_CHANGE_SUCCESSFUL;
 }
 
+/* NULL when the display is in memory or its device goes away */
 static
-BOOLEAN
-W32kIsDesktopDisplayConnected(
+PW32K_PDEV
+W32kFindRemainingDisplay(
     _In_ ULONG Number)
 {
     PW32K_PDEV Pdevs[W32K_MAX_MONITORS];
@@ -466,7 +467,23 @@ W32kIsDesktopDisplayConnected(
 
     Pdev = W32kFindPdevOfNumber(Pdevs, W32kQueryDisplayPdevs(Pdevs, RTL_NUMBER_OF(Pdevs)), Number);
     ASSERT(Pdev != NULL);
-    if (Pdev->Watched && !W32kIsDisplayDevicePresent(Number))
+    if (Number == W32K_DISCONNECTED_DISPLAY || (Pdev->Watched && !W32kIsDisplayDevicePresent(Number)))
+        return NULL;
+    return Pdev;
+}
+
+static
+BOOLEAN
+W32kIsDesktopDisplayConnected(
+    _In_ ULONG Number)
+{
+    PW32K_PDEV Pdev;
+
+    PAGED_CODE();
+    ASSERT(W32kIsTopologyLocked());
+
+    Pdev = W32kFindRemainingDisplay(Number);
+    if (Pdev == NULL)
         return FALSE;
     if (W32kSourceHasMonitor(Pdev))
         Pdev->HadMonitor = TRUE;
@@ -886,6 +903,7 @@ W32kProcessDisplayChanges(VOID)
     ULONG64 Changed;
     BOOLEAN Attached;
     BOOLEAN Recalled;
+    ULONG Number;
     ULONG Count;
     ULONG Index;
     LONG Result;
@@ -919,7 +937,7 @@ W32kProcessDisplayChanges(VOID)
         Changed = 0;
         goto Exit;
     }
-    if (Layout->Count != Current->Count && Count != 0)
+    if (Layout->Count != Current->Count && Count != 0 && Current->Displays[0].Number != W32K_DISCONNECTED_DISPLAY)
         W32kRememberDisplayLayout(Current, Connected);
     /* TODO: a new display extends the desktop */
     for (Index = 0; Index < Count && Layout->Count < RTL_NUMBER_OF(Layout->Displays); Index++)
@@ -932,11 +950,19 @@ W32kProcessDisplayChanges(VOID)
         }
         W32kAddLayoutDisplay(Layout, Current, Numbers[Index]);
     }
-    /* The desktop is always somewhere: on a display that was off, or where it is although nothing shows it */
+    /* The desktop is always somewhere: on a display that was off, where it is although nothing shows it, or in memory */
     if (Layout->Count == 0 && Count != 0)
         W32kAddLayoutDisplay(Layout, Current, Numbers[0]);
+    for (Index = 0; Count == 0 && Index < Current->Count; Index++)
+    {
+        if (W32kFindRemainingDisplay(Current->Displays[Index].Number) != NULL)
+            W32kAddLayoutDisplay(Layout, Current, Current->Displays[Index].Number);
+    }
     if (Layout->Count == 0)
-        RtlCopyMemory(Layout, Current, sizeof(*Layout));
+    {
+        W32kAddLayoutDisplay(Layout, Current, W32kFindDisplayWithoutMonitor(Current, &Number) ? Number :
+                             W32K_DISCONNECTED_DISPLAY);
+    }
     Recalled = W32kRecallDisplayLayout(Current, Connected, Layout);
     W32kFollowDriverModes(Layout, Changed);
     Result = W32kApplyDisplayLayout(Layout, &Change);

@@ -345,6 +345,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoPciInterfaceVersion.c
     ntos_io/IoPciEnumeration.c
     ntos_io/IoPciCompanion.c
+    ntos_io/IoPciBootDisplay.c
     ntos_io/IoPciBridgeWindow.c
     ntos_io/IoPciMaxPayload.c
     ntos_io/IoPciRanges.c
@@ -918,6 +919,7 @@ list(APPEND KMTEST_SOURCE
     ntos_etw/EtwWriteIrql_user.c
     ntos_io/IoCancelOpen_user.c
     ntos_io/IoMessageRestart_user.c
+    ntos_io/IoPciBootDisplay_user.c
     ntos_io/IoPciOrphanPdo_user.c
     ntos_io/IoPciCompanion_user.c
     ntos_io/IoPciStartLists_user.c

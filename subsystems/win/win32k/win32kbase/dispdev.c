@@ -383,7 +383,7 @@ W32kScanDisplayDevices(
     {
         Arrivals = ReadAcquire(&W32kDisplayArrivals);
         ASSERT(Arrivals > 0);
-        Last = min(W32kLastDisplayNumber(), W32K_MAX_DEVICE_NUMBER);
+        Last = min(W32kLastDisplayNumber(), W32K_DISCONNECTED_DISPLAY - 1);
         for (Number = 0; Number <= Last; Number++)
             W32kAddDisplayDevice(Number);
         Left = InterlockedExchangeAdd(&W32kDisplayArrivals, -Arrivals) - Arrivals;

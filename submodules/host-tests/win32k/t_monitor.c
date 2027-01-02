@@ -238,6 +238,16 @@ static VOID TestLayout(VOID)
     W32kLeaveUser();
 }
 
+static VOID TestDisplayNames(VOID)
+{
+    WCHAR Name[32];
+
+    W32kFormatDisplayName(1, Name, RTL_NUMBER_OF(Name));
+    HOST_CHECK(wcscmp(Name, L"\\\\.\\DISPLAY2") == 0);
+    W32kFormatDisplayName(W32K_DISCONNECTED_DISPLAY, Name, RTL_NUMBER_OF(Name));
+    HOST_CHECK_MSG(wcscmp(Name, L"WinDisc") == 0, "the display in memory has another name than on Windows 11");
+}
+
 static ULONG Pick(LONG Left, LONG Top, LONG Right, LONG Bottom, ULONG Flags)
 {
     RECT Rect = { Left, Top, Right, Bottom };
@@ -529,6 +539,7 @@ int main(void)
     HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
     SetupPdevs();
     TestLayout();
+    TestDisplayNames();
     TestPick();
     TestWorkArea();
     TestEnumerate();
