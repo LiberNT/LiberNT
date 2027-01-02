@@ -15,6 +15,7 @@ extern void func_FileInformationClasses(void);
 extern void func_FileMappingAccess(void);
 extern void func_FileOperations(void);
 extern void func_FinalPathDevices(void);
+extern void func_FindNLSStringEx(void);
 extern void func_FormatLimits(void);
 extern void func_LocaleDisplayName(void);
 extern void func_CommReadTimeout(void);
@@ -446,6 +447,7 @@ const struct test winetest_testlist[] =
     { "FileIdentity", func_FileIdentity },
     { "FileInformationClasses", func_FileInformationClasses },
     { "FinalPathDevices", func_FinalPathDevices },
+    { "FindNLSStringEx", func_FindNLSStringEx },
     { "FormatLimits", func_FormatLimits },
     { "InitOnceFlags", func_InitOnceFlags },
     { "DosPathToSessionPath", func_DosPathToSessionPath },
