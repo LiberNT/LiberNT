@@ -31,7 +31,7 @@ static const STEP *Script;
 static int Position;
 static PVOID Context;
 static BOOL ContextFreed, PortClosed;
-static int ProcessCloses, PortCloses, Calls, StaleCalls;
+static int ProcessCloses, PortCloses, Calls, StaleCalls, LocalDeletes;
 
 static VOID Fault(int Signal, siginfo_t *Information, PVOID Machine)
 {
@@ -140,8 +140,15 @@ static NTSTATUS Called(PLSAP_LOGON_CONTEXT LogonContext)
 
 NTSTATUS LsapCallAuthenticationPackage(PLSA_API_MSG Message, PLSAP_LOGON_CONTEXT LogonContext) { return Called(LogonContext); }
 NTSTATUS LsapLogonUser(PLSA_API_MSG Message, PLSAP_LOGON_CONTEXT LogonContext) { return Called(LogonContext); }
+NTSTATUS LsapLocalCall(PLSA_API_MSG Message, PLSAP_LOGON_CONTEXT LogonContext) { return Called(LogonContext); }
 NTSTATUS LsapSspiNetworkLogon(PLSA_API_MSG Message, PLSAP_LOGON_CONTEXT LogonContext) { return Called(LogonContext); }
 NTSTATUS LsapLookupAuthenticationPackage(PLSA_API_MSG Message, PLSAP_LOGON_CONTEXT LogonContext) { return Called(LogonContext); }
+
+VOID LsapDeleteLocalCalls(PLSAP_LOGON_CONTEXT LogonContext)
+{
+    HOST_CHECK_MSG(LogonContext == Context && !ContextFreed, "the local calls of a freed context were deleted");
+    LocalDeletes++;
+}
 
 static VOID RunScript(const STEP *Steps, int ExpectedCalls)
 {
@@ -151,6 +158,7 @@ static VOID RunScript(const STEP *Steps, int ExpectedCalls)
     HOST_CHECK_MSG(ContextFreed && IsListEmpty(&LsapLogonContextList), "the context was not freed with the port of the client");
     HOST_CHECK_MSG(ProcessCloses == 1 && PortCloses == 1, "the process handle was closed %d times, the port %d times",
                    ProcessCloses, PortCloses);
+    HOST_CHECK_MSG(LocalDeletes == 1, "the local calls were deleted %d times", LocalDeletes);
     HOST_CHECK_MSG(Calls == ExpectedCalls && !StaleCalls, "%d requests were carried out, %d without a process", Calls, StaleCalls);
 }
 
@@ -170,7 +178,8 @@ static const STEP Late[] =
 {
     { LPC_CONNECTION_REQUEST }, REQUEST(DEREGISTER_LOGON_PROCESS, STATUS_SUCCESS),
     REQUEST(LOGON_USER, STATUS_ACCESS_DENIED), REQUEST(CALL_AUTHENTICATION_PACKAGE, STATUS_ACCESS_DENIED),
-    REQUEST(SSPI_NETWORK_LOGON, STATUS_ACCESS_DENIED), REQUEST(LOOKUP_AUTHENTICATION_PACKAGE, STATUS_SUCCESS),
+    REQUEST(SSPI_NETWORK_LOGON, STATUS_ACCESS_DENIED), REQUEST(LOCAL_CALL, STATUS_ACCESS_DENIED),
+    REQUEST(LOOKUP_AUTHENTICATION_PACKAGE, STATUS_SUCCESS),
     { LPC_PORT_CLOSED }, { 0 }
 };
 static const STEP NoDeregister[] =

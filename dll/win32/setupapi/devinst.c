@@ -20,6 +20,7 @@
  */
 
 #include "setupapi_private.h"
+#include "../cfgmgr32/devtext.h"
 
 #include <pseh/pseh2.h>
 #include <devpkey.h>
@@ -322,6 +323,7 @@ CheckSectionValidEx(
     if (Fields[2] && *Fields[2])
     {
         DWORD MajorVersion, MinorVersion = 0;
+        errno = 0;
         MajorVersion = strtoulW(Fields[2], NULL, 0);
         if ((MajorVersion == 0 || MajorVersion == ULONG_MAX) &&
             (errno == ERANGE || errno == EINVAL))
@@ -331,6 +333,7 @@ CheckSectionValidEx(
         }
         if (Fields[3] && *Fields[3])
         {
+            errno = 0;
             MinorVersion = strtoulW(Fields[3], NULL, 0);
             if ((MinorVersion == 0 || MinorVersion == ULONG_MAX) &&
                 (errno == ERANGE || errno == EINVAL))
@@ -366,6 +369,7 @@ CheckSectionValidEx(
     if (Fields[4] && *Fields[4])
     {
         DWORD CurrentProductType;
+        errno = 0;
         CurrentProductType = strtoulW(Fields[4], NULL, 0);
         if ((CurrentProductType == 0 || CurrentProductType == ULONG_MAX) &&
             (errno == ERANGE || errno == EINVAL))
@@ -386,6 +390,7 @@ CheckSectionValidEx(
     if (Fields[5] && *Fields[5])
     {
         DWORD CurrentSuiteMask;
+        errno = 0;
         CurrentSuiteMask = strtoulW(Fields[5], NULL, 0);
         if ((CurrentSuiteMask == 0 || CurrentSuiteMask == ULONG_MAX) &&
             (errno == ERANGE || errno == EINVAL))
@@ -3811,6 +3816,10 @@ static DWORD get_device_reg_properties(HKEY base_key, DEVPROPKEY *buf, DWORD buf
         len = ARRAY_SIZE(guid_string);
         if ((error = RegEnumKeyExW(properties, i, guid_string, &len, NULL, NULL, NULL, NULL)))
         {
+#ifdef __LIBERNT__
+            if (error == ERROR_MORE_DATA)
+                continue;
+#endif
             if (error == ERROR_NO_MORE_ITEMS)
                 error = ERROR_SUCCESS;
             break;
@@ -3827,16 +3836,31 @@ static DWORD get_device_reg_properties(HKEY base_key, DEVPROPKEY *buf, DWORD buf
         for (j = 0; ; j++)
         {
             DEVPROPID pid;
+#ifdef __LIBERNT__
+            WCHAR key_name[9];
+
+            len = ARRAY_SIZE(key_name);
+#else
             WCHAR key_name[6];
 
             len = 5;
+#endif
             if ((error = RegEnumKeyExW(format_key, j, key_name, &len, NULL, NULL, NULL, NULL)))
             {
+#ifdef __LIBERNT__
+                if (error == ERROR_MORE_DATA)
+                    continue;
+#endif
                 if (error == ERROR_NO_MORE_ITEMS)
                     error = ERROR_SUCCESS;
                 break;
             }
+#ifdef __LIBERNT__
+            /* TODO: Leave out a key that holds no value */
+            pid = wcstoul(key_name, NULL, 16);
+#else
             swscanf(key_name, L"%04X", &pid);
+#endif
             if (++count <= buf_len)
             {
                 keys[count - 1].fmtid = guid;
@@ -3883,7 +3907,10 @@ static DWORD get_device_reg_property(HKEY base_key, const DEVPROPKEY *prop_key,
     if (!(error = RegOpenKeyExW(base_key, prop_path, 0, KEY_QUERY_VALUE, &property)))
     {
         size = buf_size;
-        error = RegQueryValueExW(property, NULL, NULL, &value_type, buf, &size);
+        if (IsEqualDevPropKey(*prop_key, DEVPKEY_Device_BusReportedDeviceDesc))
+            error = LntQueryDeviceText(property, NULL, FALSE, &value_type, buf, &size);
+        else
+            error = RegQueryValueExW(property, NULL, NULL, &value_type, buf, &size);
         RegCloseKey(property);
     }
 
@@ -4232,6 +4259,13 @@ static DWORD get_device_property(struct DeviceInfo *device, HDEVINFO devinfo,
     if (flags)
         return ERROR_INVALID_FLAGS;
 
+    if (IsEqualDevPropKey(*prop_key, DEVPKEY_NAME))
+    {
+        error = get_device_property(device, devinfo, device_data, &DEVPKEY_Device_FriendlyName, prop_type, buf, buf_size, req_size, flags);
+        if (error == ERROR_NOT_FOUND)
+            error = get_device_property(device, devinfo, device_data, &DEVPKEY_Device_DeviceDesc, prop_type, buf, buf_size, req_size, flags);
+        return error;
+    }
     if (IsEqualGUID(&prop_key->fmtid, &DEVPKEY_Device_DeviceDesc.fmtid) && prop_key->pid >= 2)
     {
         DWORD reg_prop = prop_key->pid - 2, size, type;
@@ -4750,8 +4784,10 @@ BOOL WINAPI SetupDiGetDeviceRegistryPropertyW(
             hKey = SETUPDI_OpenDeviceClassKey(set->HKLM, hKey);
         if (hKey != NULL)
         {
-            lError = RegQueryValueExW(hKey, PropertyMap[Property].nameW,
-                     NULL, PropertyRegDataType, PropertyBuffer, &size);
+            if (Property == SPDRP_DEVICEDESC || Property == SPDRP_LOCATION_INFORMATION)
+                lError = LntQueryDeviceText(hKey, PropertyMap[Property].nameW, FALSE, PropertyRegDataType, PropertyBuffer, &size);
+            else
+                lError = RegQueryValueExW(hKey, PropertyMap[Property].nameW, NULL, PropertyRegDataType, PropertyBuffer, &size);
             RegCloseKey(hKey);
         }
         else

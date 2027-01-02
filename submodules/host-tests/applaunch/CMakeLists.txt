@@ -3,9 +3,4 @@
 # PURPOSE:     Application disk launcher host regression tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/applaunch_startopt_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/base/system/applaunch/applaunch.c
-    FUNCTIONS HasStartOption IsAppDriveType)
-add_executable(applaunch_startopt t_startopt.c ${CMAKE_CURRENT_BINARY_DIR}/applaunch_startopt_code.h)
-target_compile_options(applaunch_startopt PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
-target_include_directories(applaunch_startopt PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-add_test(NAME applaunch.startopt COMMAND applaunch_startopt)
+host_c_test(NAME applaunch.startopt SOURCE t_startopt.c COMPONENT applaunch)

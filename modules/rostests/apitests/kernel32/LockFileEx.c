@@ -317,6 +317,47 @@ TestSqliteStress(
     ok(ExclusiveTotal > 0, "no exclusive lock was ever taken\n");
 }
 
+static void
+TestLockCompletion(HANDLE File)
+{
+    OVERLAPPED Request = {0};
+    DWORD Error;
+    BOOL Locked;
+
+    Request.OffsetHigh = 1;
+    Request.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Request.hEvent != NULL, "Event creation failed\n");
+    if (!Request.hEvent)
+        return;
+
+    Request.Internal = 0x1357;
+    Request.InternalHigh = 0x2468;
+    Locked = LockFileEx(File, LOCKFILE_FAIL_IMMEDIATELY, 1, 1, 0, &Request);
+    Error = GetLastError();
+    ok_eq_bool(Locked, FALSE);
+    ok_eq_ulong(Error, ERROR_INVALID_PARAMETER);
+    ok_eq_ulongptr(Request.Internal, 0x1357);
+    ok_eq_ulongptr(Request.InternalHigh, 0x2468);
+
+    Locked = LockFileEx(File, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &Request);
+    ok(Locked, "Lock failed with %lu\n", GetLastError());
+    if (Locked)
+    {
+        ok_eq_ulongptr(Request.Internal, STATUS_SUCCESS);
+        ok_eq_ulongptr(Request.InternalHigh, 0);
+        ok_eq_ulong(WaitForSingleObject(Request.hEvent, 0), WAIT_OBJECT_0);
+        ResetEvent(Request.hEvent);
+        ok(UnlockFileEx(File, 0, 1, 0, &Request), "Unlock failed with %lu\n", GetLastError());
+        ok_eq_ulong(WaitForSingleObject(Request.hEvent, 0), WAIT_TIMEOUT);
+    }
+
+    Locked = LockFile(File, MAXDWORD, 1, 2, 0);
+    ok(Locked, "Lock across 4 GiB boundary failed with %lu\n", GetLastError());
+    if (Locked)
+        ok(UnlockFile(File, MAXDWORD, 1, 2, 0), "Unlock failed with %lu\n", GetLastError());
+    CloseHandle(Request.hEvent);
+}
+
 START_TEST(LockFileEx)
 {
     WCHAR TempPath[MAX_PATH], Path[MAX_PATH];
@@ -340,6 +381,7 @@ START_TEST(LockFileEx)
     if (File == INVALID_HANDLE_VALUE) return;
     ZeroMemory(Zero, sizeof(Zero));
     WriteFile(File, Zero, sizeof(Zero), &Written, NULL);
+    TestLockCompletion(File);
     CloseHandle(File);
 
     TestSemantics(Path);

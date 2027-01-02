@@ -322,24 +322,10 @@ static CComObject<CTaskSwitchWnd> &MainSwitch = *new CComObject<CTaskSwitchWnd>;
 static CComObject<CTaskSwitchWnd> &SideSwitch = *new CComObject<CTaskSwitchWnd>;
 static HWND Trays[2], Desktop;
 
-static struct
-{
-    HWND m_hWnd;
+/* In fullscreendesktop.cpp */
+HWND CreateHostDesktop(void);
 
-    void Create(HWND, LPCRECT, const WCHAR *Name, DWORD, DWORD)
-    {
-        m_hWnd = AddWindow(Name, Screen, DESKTOP_THREAD, TRUE, NULL);
-    }
-
-    HRESULT Initialize()
-    {
-        const WCHAR *szProgmanWindowName = L"Progman";
-#define ChangeWindowMessageFilterEx(Window, Message, Action, Status)
-#include "desktop_create.inc"
-#undef ChangeWindowMessageFilterEx
-        return S_OK;
-    }
-} Browser;
+HWND AddDesktopWindow(void) { return AddWindow(L"Progman", Screen, DESKTOP_THREAD, TRUE, NULL); }
 
 static CTaskSwitchWnd *Switches[] = {&MainSwitch, &SideSwitch};
 
@@ -431,8 +417,8 @@ int main()
     HWND First, Second;
 
     g_TaskbarSettings.sr.AlwaysOnTop = TRUE;
-    CHECK(Browser.Initialize() == S_OK);
-    Desktop = Browser.m_hWnd;
+    Desktop = CreateHostDesktop();
+    CHECK(Desktop != NULL);
     Trays[0] = AddWindow(L"Shell_TrayWnd", {0, 760, 1280, 800}, SHELL_THREAD, TRUE, &MainTray);
     Trays[1] = AddWindow(L"Shell_SecondaryTrayWnd", {1280, 728, 2304, 768}, SHELL_THREAD, TRUE, &SideTray);
     MainTray.m_hWnd = Trays[0];

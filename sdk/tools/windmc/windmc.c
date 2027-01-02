@@ -31,7 +31,7 @@
 
 #define MAX_LANGS 32
 #define MAX_SEVERITIES 16
-#define MAX_FACILITIES 32
+#define MAX_FACILITIES 256
 #define MAX_LINE 4096
 
 /* ========== Language info table ========== */

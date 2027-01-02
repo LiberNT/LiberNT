@@ -53,8 +53,14 @@ START_TEST(IsServerSideWindow)
     ok(!ret, "The window %p is invalid but IsServerSideWindow() returned TRUE\n", hWnd);
     ok_eq_ulong(GetLastError(), ERROR_INVALID_WINDOW_HANDLE);
 
-    /* 2. Window with a kernel-mode WndProc.
-     * ScrollBar is an example of a server-side window that can be created from user-mode code. */
+    /* 2. The menus and the desktop have a kernel-mode WndProc, a scroll bar has not */
+    ret = IsServerSideWindow(GetDesktopWindow());
+    ok(ret, "The desktop window has no kernel-mode WndProc\n");
+    hWnd = CreateWindowExW(0, L"#32768", NULL, WS_POPUP, 0, 0, 10, 10, NULL, NULL, wcx.hInstance, NULL);
+    ok(hWnd != NULL, "CreateWindowExW failed with error %lu\n", GetLastError());
+    ret = IsServerSideWindow(hWnd);
+    ok(ret, "The menu window %p has no kernel-mode WndProc\n", hWnd);
+    DestroyWindow(hWnd);
     hWnd = CreateWindowExW(0,
                            L"ScrollBar",
                            NULL,
@@ -71,7 +77,7 @@ START_TEST(IsServerSideWindow)
 
     SetLastError(0xfeedfab1);
     ret = IsServerSideWindow(hWnd);
-    ok(ret, "The window %p is invalid or doesn't have a valid kernel-mode WndProc\n", hWnd);
+    ok(!ret, "The scroll bar %p has a kernel-mode WndProc\n", hWnd);
     ok_eq_ulong(GetLastError(), 0xfeedfab1); // The last-error shouldn't change.
 
     DestroyWindow(hWnd);

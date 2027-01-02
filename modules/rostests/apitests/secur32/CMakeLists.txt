@@ -3,6 +3,7 @@ include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys)
 list(APPEND SOURCE
     BlankPassword.c
     AppDllNames.c
+    CurrentUser.c
     LocalGroupsBounds.c
     LogonAliasGroups.c
     LogonFailure.c
@@ -10,6 +11,7 @@ list(APPEND SOURCE
     LogonRights.c
     LogonTypes.c
     LsaConnection.c
+    MessageBuffers.c
     Negotiate.c
     S4ULogon.c
     SchannelAlgs.c

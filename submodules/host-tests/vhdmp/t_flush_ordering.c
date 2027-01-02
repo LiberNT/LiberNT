@@ -9,41 +9,21 @@
  * ERROR_INVALID_FUNCTION observed in the virtdisk lane). The flush must also
  * not complete before writes that are still queued: the disk worker is serial,
  * so routing the flush through the same queue is what orders it behind them.
- * This fixture queues a write and a flush through the real VhdmpQueueSrb and
- * runs the real VhdmpWorker drain; the second, empty-queue wait longjmps back
- * to the test instead of blocking, which keeps the run deterministic.
+ * This test queues a write and a flush through the dispatch of the driver and
+ * runs its worker; the second, empty-queue wait longjmps back to the test
+ * instead of blocking, which keeps the run deterministic.
  */
 
-#include <ntddk.h>
-#include <scsi.h>
-#include <ntddscsi.h>
-#include "drivers/storage/vhdmp/vhdmp.h"
+#include "drivers/storage/vhdmp/vhdmp.c"
+#include <hostrt.h>
 #include <setjmp.h>
 
-/* Intercept the waits of the extracted worker: the first one succeeds on the
- * signalled queue event, the second proves the queue drained and leaves the
- * worker without ever blocking */
+/* The first wait of the worker succeeds on the signalled queue event; the second proves that the queue drained and
+ * leaves the worker without ever blocking */
 static sigjmp_buf DrainDone;
 static unsigned Waits;
 
-#define KeWaitForSingleObject HostTestWaitForSingleObject
-static NTSTATUS HostTestWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout);
-
-/* Declarations the extraction normally carries inside vhdmp.c */
-static VOID VhdmpExecuteSrb(PVHDMP_DISK Disk, PIRP Irp);
-static NTSTATUS VhdmpControlDispatch(PVHDMP_CONTROL Control, PIRP Irp);
-static NTSTATUS VhdmpHbaPnp(PVHDMP_HBA Hba, PIRP Irp);
-static NTSTATUS VhdmpHbaDeviceControl(PVHDMP_HBA Hba, PIRP Irp);
-static NTSTATUS VhdmpDiskScsi(PVHDMP_DISK Disk, PIRP Irp);
-static NTSTATUS VhdmpDiskDeviceControl(PVHDMP_DISK Disk, PIRP Irp);
-static NTSTATUS VhdmpDiskPnp(PVHDMP_DISK Disk, PIRP Irp);
-static NTSTATUS VhdmpCheckCreate(PVHDMP_DISK Disk, PIRP Irp);
-
-#include "vhdmp_flush_code.h"
-#undef KeWaitForSingleObject
-#include <hostrt.h>
-
-static NTSTATUS HostTestWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+NTSTATUS NTAPI KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
     (void)Object; (void)Reason; (void)Mode; (void)Alertable; (void)Timeout;
     Waits++;
@@ -79,20 +59,6 @@ NTSTATUS VhdmpImageFlush(PVHDMP_IMAGE Image)
     Record('f');
     return STATUS_SUCCESS;
 }
-
-static VOID VhdmpExecuteSrb(PVHDMP_DISK SrbDisk, PIRP Irp)
-{
-    (void)SrbDisk; (void)Irp;
-    HostFail("no SCSI IRP in this scenario");
-}
-
-static NTSTATUS VhdmpControlDispatch(PVHDMP_CONTROL Control, PIRP Irp) { (void)Control; (void)Irp; return HostFail("unused path"), STATUS_SUCCESS; }
-static NTSTATUS VhdmpHbaPnp(PVHDMP_HBA Hba, PIRP Irp) { (void)Hba; (void)Irp; return HostFail("unused path"), STATUS_SUCCESS; }
-static NTSTATUS VhdmpHbaDeviceControl(PVHDMP_HBA Hba, PIRP Irp) { (void)Hba; (void)Irp; return HostFail("unused path"), STATUS_SUCCESS; }
-static NTSTATUS VhdmpDiskScsi(PVHDMP_DISK DiskArg, PIRP Irp) { (void)DiskArg; (void)Irp; return HostFail("unused path"), STATUS_SUCCESS; }
-static NTSTATUS VhdmpDiskDeviceControl(PVHDMP_DISK DiskArg, PIRP Irp) { (void)DiskArg; (void)Irp; return HostFail("unused path"), STATUS_SUCCESS; }
-static NTSTATUS VhdmpDiskPnp(PVHDMP_DISK DiskArg, PIRP Irp) { (void)DiskArg; (void)Irp; return HostFail("unused path"), STATUS_SUCCESS; }
-static NTSTATUS VhdmpCheckCreate(PVHDMP_DISK DiskArg, PIRP Irp) { (void)DiskArg; (void)Irp; return HostFail("unused path"), STATUS_SUCCESS; }
 
 NTSTATUS NTAPI PsTerminateSystemThread(NTSTATUS Status)
 {

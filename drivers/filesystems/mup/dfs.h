@@ -1,13 +1,22 @@
-#ifndef _DFS_PCH_
-#define _DFS_PCH_
+/*
+ * PROJECT:     LiberNT Multiple UNC Provider
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     What a redirector finds in the file object of a create that comes from the DFS client
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 
-#include <section_attribs.h>
+#ifndef _DFS_H_
+#define _DFS_H_
 
-#define DFS_OPEN_CONTEXT 0xFF444653
-#define DFS_DOWNLEVEL_OPEN_CONTEXT 0x11444653
-#define DFS_CSCAGENT_NAME_CONTEXT 0xAAAAAAAA
-#define DFS_USER_NAME_CONTEXT 0xBBBBBBBB
+/* FileObject->FsContext2 */
+#define DFS_OPEN_CONTEXT            0xFF444653
+#define DFS_DOWNLEVEL_OPEN_CONTEXT  0x11444653
 
+/* DFS_NAME_CONTEXT.NameContextType */
+#define DFS_CSCAGENT_NAME_CONTEXT   0xAAAAAAAA
+#define DFS_USER_NAME_CONTEXT       0xBBBBBBBB
+
+/* FileObject->FsContext */
 typedef struct _DFS_NAME_CONTEXT_
 {
     UNICODE_STRING UNCFileName;
@@ -15,47 +24,4 @@ typedef struct _DFS_NAME_CONTEXT_
     ULONG Flags;
 } DFS_NAME_CONTEXT, *PDFS_NAME_CONTEXT;
 
-NTSTATUS
-NTAPI
-DfsVolumePassThrough(
-    PDEVICE_OBJECT DeviceObject,
-    PIRP Irp
-);
-
-NTSTATUS
-DfsFsdFileSystemControl(
-    PDEVICE_OBJECT DeviceObject,
-    PIRP Irp
-);
-
-NTSTATUS
-DfsFsdCreate(
-    PDEVICE_OBJECT DeviceObject,
-    PIRP Irp
-);
-
-NTSTATUS
-DfsFsdCleanup(
-    PDEVICE_OBJECT DeviceObject,
-    PIRP Irp
-);
-
-NTSTATUS
-DfsFsdClose(
-    PDEVICE_OBJECT DeviceObject,
-    PIRP Irp
-);
-
-VOID
-DfsUnload(
-    PDRIVER_OBJECT DriverObject
-);
-
-CODE_SEG("INIT")
-NTSTATUS
-DfsDriverEntry(
-    PDRIVER_OBJECT DriverObject,
-    PUNICODE_STRING RegistryPath
-);
-
-#endif
+#endif /* _DFS_H_ */

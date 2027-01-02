@@ -135,7 +135,7 @@ OwnedGroup(PVOID Parameter)
     }
 
     ok(GetActiveWindow() == hwndVisible, "The visible owned window is not active\n");
-    ok(NextNotImeLike(hwndIme) == hwndVisible, "Owned window active: the IME window is not directly above it\n");
+    ok(IsAbove(hwndIme, hwndOwner), "Owned window active: the IME window is below the owner of the window\n");
 
     ShowWindow(hwndHidden, SW_SHOWNA);
     SetWindowPos(hwndOwner, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
@@ -155,23 +155,97 @@ static DWORD WINAPI
 ImeLikeCreated(PVOID Parameter)
 {
     WNDCLASSW Class = { CS_IME, DefWindowProcW, 0, 0, GetModuleHandleW(NULL), NULL, NULL, NULL, NULL, L"ImeWindowZOrderUi" };
-    HWND hwndOwner, hwndUi;
+    HWND hwndOwner, hwndUi, hwndSecond, hwndPopup, hwndOther;
 
     RegisterClassW(&Class);
     hwndOwner = CreateWindowW(L"static", L"owner", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 100, 100, NULL, NULL, NULL, NULL);
     hwndUi = CreateWindowW(Class.lpszClassName, L"ime ui", WS_POPUP, 0, 0, 50, 50, hwndOwner, NULL, NULL, NULL);
     ok(hwndUi != NULL, "CreateWindowW failed: %lu\n", GetLastError());
     ok(IsAbove(hwndUi, hwndOwner), "An IME-like window was created below its owner\n");
+    hwndSecond = CreateWindowW(Class.lpszClassName, L"second ime ui", WS_POPUP, 0, 0, 50, 50, hwndOwner, NULL, NULL, NULL);
+    ok(hwndSecond != NULL, "CreateWindowW failed: %lu\n", GetLastError());
+    SetWindowPos(hwndOwner, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    ok(NextNotImeLike(hwndUi) == hwndOwner, "Owner raised: the first IME-like window left its owner\n");
+    ok(NextNotImeLike(hwndSecond) == hwndOwner, "Owner raised: the second IME-like window left its owner\n");
+    SetWindowPos(hwndOwner, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    ok(NextNotImeLike(hwndUi) == hwndOwner, "Owner lowered: the first IME-like window left its owner\n");
+    ok(NextNotImeLike(hwndSecond) == hwndOwner, "Owner lowered: the second IME-like window left its owner\n");
+    SetWindowPos(hwndOwner, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    ok(GetWindowLongW(hwndUi, GWL_EXSTYLE) & WS_EX_TOPMOST, "Owner topmost: the first IME-like window is not\n");
+    ok(GetWindowLongW(hwndSecond, GWL_EXSTYLE) & WS_EX_TOPMOST, "Owner topmost: the second IME-like window is not\n");
+    DestroyWindow(hwndSecond);
+    DestroyWindow(hwndUi);
+    SetWindowPos(hwndOwner, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+
+    /* They are created like any other window: above all windows that are not topmost */
+    hwndPopup = CreateWindowW(L"static", L"popup", WS_POPUP | WS_VISIBLE, 0, 0, 50, 50, hwndOwner, NULL, NULL, NULL);
+    hwndUi = CreateWindowW(Class.lpszClassName, L"ime ui", WS_POPUP, 0, 0, 50, 50, hwndOwner, NULL, NULL, NULL);
+    ok(IsAbove(hwndUi, hwndPopup), "An IME-like window was created below another window of its owner\n");
+    SetWindowPos(hwndOwner, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    ok(IsAbove(hwndUi, hwndPopup), "Owner raised: the IME-like window went below the other window\n");
+    ok(IsAbove(hwndPopup, hwndOwner), "Owner raised: the other window went below its owner\n");
+    DestroyWindow(hwndUi);
+    hwndOther = CreateWindowW(L"static", L"other", WS_POPUP | WS_VISIBLE, 0, 0, 50, 50, NULL, NULL, NULL, NULL);
+    SetWindowPos(hwndOwner, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    ok(IsAbove(hwndOther, hwndPopup), "Owner lowered: its window stayed above the others\n");
+    hwndUi = CreateWindowW(Class.lpszClassName, L"ime ui", WS_POPUP, 0, 0, 50, 50, hwndOwner, NULL, NULL, NULL);
+    ok(IsAbove(hwndUi, hwndOther), "An IME-like window was created below the window that covers its owner\n");
+    DestroyWindow(hwndOther);
+    DestroyWindow(hwndPopup);
     DestroyWindow(hwndUi);
     DestroyWindow(hwndOwner);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
     return 0;
 }
 
-static VOID
-RunThread(LPTHREAD_START_ROUTINE Routine)
+/* The first focus of a thread creates the IME windows of the thread, which must not move the window they belong to */
+static DWORD WINAPI
+FirstWindow(PVOID Parameter)
 {
-    HANDLE Thread = CreateThread(NULL, 0, Routine, NULL, 0, NULL);
+    HWND hwndOther = Parameter;
+    HWND hwndPlain;
+
+    hwndPlain = CreateWindowW(L"static", L"first", WS_POPUP | WS_VISIBLE, 0, 0, 50, 50, NULL, NULL, NULL, NULL);
+    ok(GetFocus() == hwndPlain, "The first window does not have the focus\n");
+    ok(!(GetWindowLongW(hwndPlain, GWL_EXSTYLE) & WS_EX_TOPMOST), "The first window is topmost\n");
+    ok(IsAbove(hwndPlain, hwndOther), "The first window went below the window of another thread\n");
+    DestroyWindow(hwndPlain);
+    return 0;
+}
+
+static DWORD WINAPI
+FirstTopmostWindow(PVOID Parameter)
+{
+    HWND hwndOther = Parameter;
+    HWND hwndTopmost, hwndIme;
+
+    hwndTopmost = CreateWindowExW(WS_EX_TOPMOST, L"static", L"first topmost", WS_POPUP | WS_VISIBLE, 0, 0, 50, 50, NULL, NULL,
+                                  NULL, NULL);
+    ok(GetFocus() == hwndTopmost, "The first topmost window does not have the focus\n");
+    ok(GetWindowLongW(hwndTopmost, GWL_EXSTYLE) & WS_EX_TOPMOST, "The first topmost window is no longer topmost\n");
+    ok(IsAbove(hwndTopmost, hwndOther), "The first topmost window went below the window of another thread\n");
+
+    hwndIme = ImmGetDefaultIMEWnd(hwndTopmost);
+    if (hwndIme)
+    {
+        SetWindowPos(hwndTopmost, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        ok(!(GetWindowLongW(hwndTopmost, GWL_EXSTYLE) & WS_EX_TOPMOST), "The window is still topmost\n");
+        ok(NextNotImeLike(hwndIme) == hwndTopmost, "HWND_NOTOPMOST: the IME window left its owner\n");
+        SetWindowPos(hwndTopmost, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        ok(GetWindowLongW(hwndIme, GWL_EXSTYLE) & WS_EX_TOPMOST, "HWND_TOPMOST: the IME window is not topmost\n");
+    }
+    else
+    {
+        skip("No default IME window\n");
+    }
+    DestroyWindow(hwndTopmost);
+    return 0;
+}
+
+static VOID
+RunThread(LPTHREAD_START_ROUTINE Routine, HWND hwndOther)
+{
+    HANDLE Thread = CreateThread(NULL, 0, Routine, hwndOther, 0, NULL);
 
     ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
     if (!Thread)
@@ -182,7 +256,14 @@ RunThread(LPTHREAD_START_ROUTINE Routine)
 
 START_TEST(ImeWindowZOrder)
 {
-    RunThread(TwoWindows);
-    RunThread(OwnedGroup);
-    RunThread(ImeLikeCreated);
+    HWND hwndOther;
+
+    RunThread(TwoWindows, NULL);
+    RunThread(OwnedGroup, NULL);
+    RunThread(ImeLikeCreated, NULL);
+
+    hwndOther = CreateWindowW(L"static", L"other thread", WS_POPUP | WS_VISIBLE, 0, 0, 50, 50, NULL, NULL, NULL, NULL);
+    RunThread(FirstWindow, hwndOther);
+    RunThread(FirstTopmostWindow, hwndOther);
+    DestroyWindow(hwndOther);
 }

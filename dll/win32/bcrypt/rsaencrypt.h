@@ -20,5 +20,6 @@ typedef struct _RSA_REQUEST
 } RSA_REQUEST;
 
 const SYMCRYPT_HASH *get_hash_from_str(const WCHAR *str);
+NTSTATUS RsaConvertError(SYMCRYPT_ERROR Error);
 NTSTATUS RsaDecryptData(const RSA_REQUEST *Request, ULONG *Size);
 NTSTATUS RsaEncryptData(const RSA_REQUEST *Request, ULONG *Size);

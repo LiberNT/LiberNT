@@ -192,7 +192,17 @@ static BOOL convert_hex_csv_to_hex(struct parser *parser, WCHAR **str)
 
     /* The worst case is 1 digit + 1 comma per byte */
     size = ((lstrlenW(*str) + 1) / 2) + parser->data_size;
+#ifdef __LIBERNT__
+    /* prepare_hex_string_data() adds a terminator */
+    size += 2 * sizeof(WCHAR);
+#endif
+#ifdef __LIBERNT__
+    d = realloc(parser->data, size);
+    if (!d) return FALSE;
+    parser->data = d;
+#else
     parser->data = realloc(parser->data, size);
+#endif
 
     s = *str;
     d = (BYTE *)parser->data + parser->data_size;
@@ -407,7 +417,11 @@ static void prepare_hex_string_data(struct parser *parser)
             WCHAR *data = parser->data;
             DWORD len = parser->data_size / sizeof(WCHAR);
 
+#ifdef __LIBERNT__
+            if (len && parser->data_size % sizeof(WCHAR) == 0 && data[len - 1] != 0)
+#else
             if (data[len - 1] != 0)
+#endif
             {
                 data[len] = 0;
                 parser->data_size += sizeof(WCHAR);
@@ -417,7 +431,11 @@ static void prepare_hex_string_data(struct parser *parser)
         {
             BYTE *data = parser->data;
 
+#ifdef __LIBERNT__
+            if (parser->data_size && data[parser->data_size - 1] != 0)
+#else
             if (data[parser->data_size - 1] != 0)
+#endif
             {
                 data[parser->data_size] = 0;
                 parser->data_size++;

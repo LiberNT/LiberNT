@@ -67,7 +67,7 @@ check_restore(HWND Window, PCSTR How)
        "%s: restore flags 0x%x, expected 0x%x\n", How, RestoreFlags, SWP_NOZORDER | SWP_FRAMECHANGED | SWP_STATECHANGED);
     ok(RestoreShowCmd == SW_SHOWNORMAL, "%s: show command %u during the restore, expected SW_SHOWNORMAL\n",
        How, RestoreShowCmd);
-    ok(CalcSizeCount == 1, "%s: %u WM_NCCALCSIZE, expected 1\n", How, CalcSizeCount);
+    ok(CalcSizeCount == 1 || broken(CalcSizeCount == 2) /* Without the compositor */, "%s: %u WM_NCCALCSIZE, expected 1\n", How, CalcSizeCount);
 }
 
 START_TEST(MaximizedCaptionDrag)

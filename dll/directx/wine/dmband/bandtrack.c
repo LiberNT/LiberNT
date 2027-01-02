@@ -457,10 +457,20 @@ static const IDirectMusicTrack8Vtbl band_track_vtbl =
 static HRESULT parse_lbnd_list(struct band_track *This, IStream *stream, struct chunk_entry *parent)
 {
     struct chunk_entry chunk = {.parent = parent};
+#ifdef __LIBERNT__
+    DMUS_IO_BAND_ITEM_HEADER2 header2 = {0};
+#else
     DMUS_IO_BAND_ITEM_HEADER2 header2;
+#endif
     struct band_entry *entry;
     IDirectMusicBand *band;
     HRESULT hr;
+
+#ifdef __LIBERNT__
+    if (FAILED(hr = CoCreateInstance(&CLSID_DirectMusicBand, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IDirectMusicBand, (void **)&band)))
+        return hr;
+#endif
 
     while ((hr = stream_next_chunk(stream, &chunk)) == S_OK)
     {
@@ -487,10 +497,12 @@ static HRESULT parse_lbnd_list(struct band_track *This, IStream *stream, struct 
         {
             IPersistStream *persist;
 
+#ifndef __LIBERNT__
             if (FAILED(hr = CoCreateInstance(&CLSID_DirectMusicBand, NULL, CLSCTX_INPROC_SERVER,
                     &IID_IDirectMusicBand, (void **)&band)))
                 break;
 
+#endif
             if (SUCCEEDED(hr = IDirectMusicBand_QueryInterface(band, &IID_IPersistStream, (void **)&persist)))
             {
                 if (SUCCEEDED(hr = stream_reset_chunk_start(stream, &chunk)))
@@ -509,12 +521,23 @@ static HRESULT parse_lbnd_list(struct band_track *This, IStream *stream, struct 
         if (FAILED(hr)) break;
     }
 
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && !(entry = calloc(1, sizeof(*entry)))) hr = E_OUTOFMEMORY;
+    if (FAILED(hr))
+    {
+        IDirectMusicBand_Release(band);
+        return hr;
+    }
+#else
     if (FAILED(hr)) return hr;
 
     if (!(entry = calloc(1, sizeof(*entry)))) return E_OUTOFMEMORY;
+#endif
     entry->head = header2;
     entry->band = band;
+#ifndef __LIBERNT__
     IDirectMusicBand_AddRef(band);
+#endif
     list_add_tail(&This->bands, &entry->entry);
 
     return S_OK;

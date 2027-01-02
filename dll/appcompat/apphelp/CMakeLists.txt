@@ -21,6 +21,7 @@ list(APPEND SOURCE
 
 list(APPEND HEADERS
     apphelp.h
+    layer.h
     sdbpapi.h
     sdbstringtable.h
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/appcompat/sdbtagid.h

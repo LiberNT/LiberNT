@@ -985,7 +985,7 @@ IopCreateDriver(
     DriverObject->Size = sizeof(DRIVER_OBJECT);
     DriverObject->Flags = DRVO_BUILTIN_DRIVER;
     DriverObject->DriverInit = InitializationFunction;
-    DriverObject->HardwareDatabase = &IopHardwareDatabaseName;
+    RtlPcToFileHeader((PVOID)InitializationFunction, &DriverObject->DriverStart);
     DriverObject->DriverExtension = (PDRIVER_EXTENSION)(DriverObject + 1);
 
     Extension = IoGetDrvObjExtension(DriverObject);
@@ -1477,12 +1477,15 @@ IopLoadUnloadDriverInSystemProcess(
     _In_ BOOLEAN Unload)
 {
     IOP_LOAD_UNLOAD_PACKET Packet;
+    UNICODE_STRING SystemName;
     NTSTATUS Status;
 
     PAGED_CODE();
 
     ASSERT(DriverServiceName != NULL);
     ASSERT(DriverServiceName->Length != 0);
+    ASSERT((DriverServiceName->Length % sizeof(WCHAR)) == 0);
+    ASSERT(DriverServiceName->Length <= DriverServiceName->MaximumLength);
 
     Packet.DriverServiceName = DriverServiceName;
     Packet.Unload = Unload;
@@ -1494,6 +1497,17 @@ IopLoadUnloadDriverInSystemProcess(
         return Packet.Status;
     }
 
+    /* A session driver's name lies in session space, which the System process does not map */
+    SystemName.Length = DriverServiceName->Length;
+    SystemName.MaximumLength = DriverServiceName->Length;
+    SystemName.Buffer = ExAllocatePoolWithTag(PagedPool, SystemName.Length, TAG_IO_DRIVER_NAME);
+    if (SystemName.Buffer == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    RtlCopyMemory(SystemName.Buffer, DriverServiceName->Buffer, SystemName.Length);
+    Packet.DriverServiceName = &SystemName;
+
     KeInitializeEvent(&Packet.Event, NotificationEvent, FALSE);
     ExInitializeWorkItem(&Packet.WorkItem, IopLoadUnloadDriverWorker, &Packet);
     ExQueueWorkItem(&Packet.WorkItem, DelayedWorkQueue);
@@ -1501,6 +1515,7 @@ IopLoadUnloadDriverInSystemProcess(
     Status = KeWaitForSingleObject(&Packet.Event, UserRequest, KernelMode, FALSE, NULL);
     ASSERT(Status == STATUS_SUCCESS);
 
+    ExFreePoolWithTag(SystemName.Buffer, TAG_IO_DRIVER_NAME);
     return Packet.Status;
 }
 

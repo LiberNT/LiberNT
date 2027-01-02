@@ -1,398 +1,196 @@
-/*
- * COPYRIGHT:            See COPYING in the top level directory
- * PROJECT:              ReactOS
- * FILE:                 dll/opengl/opengl32/wgl.c
- * PURPOSE:              OpenGL32 DLL, WGL functions
+/* Window-specific OpenGL functions implementation.
+ *
+ * Copyright (c) 1999 Lionel Ulmer
+ * Copyright (c) 2005 Raphael Junqueira
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#include "opengl32.h"
+#include <assert.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <math.h>
 
-#include <pseh/pseh2.h>
+#include "ntstatus.h"
+#define WIN32_NO_STATUS
+#include "windef.h"
+#include "winbase.h"
+#include "winreg.h"
+#include "ntuser.h"
+#include "ntgdi.h"
+#include "malloc.h"
 
-WINE_DEFAULT_DEBUG_CHANNEL(wgl);
-
-/* WGL_ARB_make_current_read */
-#ifndef ERROR_INCOMPATIBLE_DEVICE_CONTEXTS_ARB
-#define ERROR_INCOMPATIBLE_DEVICE_CONTEXTS_ARB 0x2054
+#include "unixlib.h"
+#include "private.h"
+#ifdef __LIBERNT__
+#include "liberntgl.h"
+void __cdecl qsort_s( void *base, size_t count, size_t size, int (__cdecl *compare)( void *, const void *, const void * ), void *context );
 #endif
 
-extern BOOL APIENTRY GdiSetPixelFormat(HDC hdc, INT ipfd);
-extern PGDI_TABLE_ENTRY WINAPI GdiQueryTable(VOID);
+#include "wine/debug.h"
+#include "wine/opengl_driver.h"
 
-static BOOL
-is_process_owned_dc(HDC hdc)
+WINE_DEFAULT_DEBUG_CHANNEL(opengl);
+WINE_DECLARE_DEBUG_CHANNEL(fps);
+
+#define WINE_GL_RESERVED_FORMATS_HDC      2
+#define WINE_GL_RESERVED_FORMATS_PTR      3
+#define WINE_GL_RESERVED_FORMATS_NUM      4
+#define WINE_GL_RESERVED_FORMATS_ONSCREEN 5
+
+#ifndef _WIN64
+
+static char **wow64_strings;
+static SIZE_T wow64_strings_count;
+
+static CRITICAL_SECTION wow64_cs;
+static CRITICAL_SECTION_DEBUG wow64_cs_debug =
 {
-    PGDI_TABLE_ENTRY table = GdiQueryTable();
-    DWORD owner;
+    0, 0, &wow64_cs,
+    { &wow64_cs_debug.ProcessLocksList, &wow64_cs_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": wow64_cs") }
+};
+static CRITICAL_SECTION wow64_cs = { &wow64_cs_debug, -1, 0, 0, 0, 0 };
 
-    if (!table)
-        return FALSE;
-
-    owner = table[GDI_HANDLE_GET_INDEX(hdc)].ProcessId & ~1;
-    return owner == HandleToUlong(NtCurrentTeb()->ClientId.UniqueProcess);
-}
-
-static CRITICAL_SECTION dc_data_cs = {NULL, -1, 0, 0, 0, 0};
-static struct wgl_dc_data* dc_data_list = NULL;
-DWORD PixelFormatInitTlsIndex = TLS_OUT_OF_INDEXES;
-
-BOOL
-IntIsPixelFormatInitializing(VOID)
+static void append_wow64_string( char *str )
 {
-    DWORD error = GetLastError();
-    BOOL initializing = TlsGetValue(PixelFormatInitTlsIndex) != NULL;
+    char **tmp;
 
-    /* A vendor may query DXGI before this DC's format data is published. */
-    SetLastError(error);
-    return initializing;
-}
+    EnterCriticalSection( &wow64_cs );
 
-LIST_ENTRY ContextListHead;
-
-/* FIXME: suboptimal */
-static
-struct wgl_dc_data*
-get_dc_data_ex(HDC hdc, INT format, UINT size, PIXELFORMATDESCRIPTOR *descr)
-{
-    HWND hwnd = NULL;
-    struct wgl_dc_data* data;
-    struct wgl_dc_data* existing;
-    PVOID previous_initializing;
-    volatile BOOL initialized = FALSE;
-    volatile BOOL software_icd = FALSE;
-    DWORD objType = GetObjectType(hdc);
-    ULONG flags = 0;
-    union
-    {
-        HWND hwnd;
-        HDC hdc;
-        HANDLE u;
-    } id;
-
-    /* Look for the right data identifier */
-    if(objType == OBJ_DC)
-    {
-        hwnd = WindowFromDC(hdc);
-        if(hwnd)
-        {
-            id.hwnd = hwnd;
-            flags = WGL_DC_OBJ_DC;
-        }
-        else
-        {
-            /* A screen DC has no window but remains owned while checked out.
-             * A released cached window DC is public and must not be reused. */
-            if (!is_process_owned_dc(hdc))
-                return NULL;
-            id.hdc = hdc;
-        }
-    }
-    else if(objType == OBJ_MEMDC)
-    {
-        id.hdc = hdc;
-    }
+    if (!(tmp = realloc( wow64_strings, (wow64_strings_count + 1) * sizeof(*wow64_strings) )))
+        ERR( "Failed to allocate memory for wow64 strings\n" );
     else
     {
-        return NULL;
+        wow64_strings = tmp;
+        wow64_strings[wow64_strings_count] = str;
+        wow64_strings_count += 1;
     }
 
-    EnterCriticalSection(&dc_data_cs);
-    data = dc_data_list;
-    while(data)
-    {
-        if((data->owner.u == id.u) && (data->flags == flags))
-        {
-            LeaveCriticalSection(&dc_data_cs);
-            return data;
-        }
-        data = data->next;
-    }
-    LeaveCriticalSection(&dc_data_cs);
-
-    /* The ICD may call back into us from another thread while holding its
-     * own locks, so never call it with dc_data_cs held. */
-    data= HeapAlloc(GetProcessHeap(), 0, sizeof(*data));
-    if(!data)
-        return NULL;
-
-    previous_initializing = TlsGetValue(PixelFormatInitTlsIndex);
-    if (!TlsSetValue(PixelFormatInitTlsIndex, (PVOID)1))
-    {
-        HeapFree(GetProcessHeap(), 0, data);
-        return NULL;
-    }
-    _SEH2_TRY
-    {
-        /* initialize the structure */
-        data->owner.u = id.u;
-        data->flags = flags;
-        data->pixelformat = 0;
-        data->sw_data = NULL;
-        data->AdapterLuidValid = FALSE;
-        /* Load the driver */
-        software_icd = IntIsSoftwareIcdDc(hdc);
-        if (software_icd)
-            IntBeginSoftwareIcdDc();
-        data->icd_data = IntGetIcdData(hdc, &data->AdapterLuid,
-                                       &data->AdapterLuidValid);
-        /* Get the number of available formats for this DC once and for all */
-        if(data->icd_data)
-            data->nb_icd_formats = data->icd_data->DrvDescribePixelFormat(hdc, format, size, descr);
-        else
-            data->nb_icd_formats = 0;
-        if (software_icd)
-        {
-            software_icd = FALSE;
-            IntEndSoftwareIcdDc();
-        }
-        TRACE("ICD %S has %u formats for HDC %x.\n", data->icd_data ? data->icd_data->DriverName : NULL, data->nb_icd_formats, hdc);
-        data->nb_sw_formats = sw_DescribePixelFormat(hdc, 0, 0, NULL);
-        /* The ICD/software split is decided here once per DC; a loaded ICD
-         * that offers no format is a hardware path silently lost. */
-        if (data->icd_data == NULL || data->nb_icd_formats == 0)
-        {
-            D3DKMT_OPENADAPTERFROMHDC DcAdapter;
-            LUID DcLuid = {0, 0};
-
-            RtlZeroMemory(&DcAdapter, sizeof(DcAdapter));
-            DcAdapter.hDc = hdc;
-            if (NT_SUCCESS(D3DKMTOpenAdapterFromHdc(&DcAdapter)) && DcAdapter.hAdapter != 0)
-            {
-                D3DKMT_CLOSEADAPTER Close = { DcAdapter.hAdapter };
-
-                DcLuid = DcAdapter.AdapterLuid;
-                D3DKMTCloseAdapter(&Close);
-            }
-            ERR("HDC %p: ICD %S offers %u format(s), software offers %u; ICD adapter LUID %08lx-%08lx (%s), DC adapter LUID %08lx-%08lx source %u\n",
-                hdc,
-                data->icd_data ? data->icd_data->DriverName : L"(none)",
-                data->nb_icd_formats,
-                data->nb_sw_formats,
-                data->AdapterLuid.HighPart,
-                data->AdapterLuid.LowPart,
-                data->AdapterLuidValid ? "valid" : "unknown",
-                DcLuid.HighPart,
-                DcLuid.LowPart,
-                DcAdapter.VidPnSourceId);
-        }
-        initialized = TRUE;
-    }
-    _SEH2_FINALLY
-    {
-        if (software_icd)
-            IntEndSoftwareIcdDc();
-        TlsSetValue(PixelFormatInitTlsIndex, previous_initializing);
-        if (!initialized)
-            HeapFree(GetProcessHeap(), 0, data);
-    }
-    _SEH2_END;
-
-    EnterCriticalSection(&dc_data_cs);
-    for (existing = dc_data_list; existing != NULL; existing = existing->next)
-    {
-        if (existing->owner.u == id.u && existing->flags == flags)
-        {
-            /* Another thread completed the same DC while we queried it. */
-            LeaveCriticalSection(&dc_data_cs);
-            HeapFree(GetProcessHeap(), 0, data);
-            return existing;
-        }
-    }
-    data->next = dc_data_list;
-    dc_data_list = data;
-    LeaveCriticalSection(&dc_data_cs);
-    return data;
+    LeaveCriticalSection( &wow64_cs );
 }
 
-static
-struct wgl_dc_data*
-get_dc_data(HDC hdc)
+static void cleanup_wow64_strings(void)
 {
-    return get_dc_data_ex(hdc, 0, 0, NULL);
+    while (wow64_strings_count--) free( wow64_strings[wow64_strings_count] );
+    free( wow64_strings );
 }
 
-struct wgl_dc_data* IntGetDcData(HDC hdc)
+#endif
+
+/***********************************************************************
+ *		wglGetCurrentReadDCARB
+ *
+ * Provided by the WGL_ARB_make_current_read extension.
+ */
+HDC WINAPI wglGetCurrentReadDCARB(void)
 {
-    HWND hwnd;
-    struct wgl_dc_data *data;
-    ULONG flags = 0;
-    union
-    {
-        HWND hwnd;
-        HDC hdc;
-        HANDLE u;
-    } id;
-
-    if (GetObjectType(hdc) == OBJ_DC)
-    {
-        hwnd = WindowFromDC(hdc);
-        if (hwnd != NULL)
-        {
-            id.hwnd = hwnd;
-            flags = WGL_DC_OBJ_DC;
-        }
-        else
-        {
-            if (!is_process_owned_dc(hdc))
-                return NULL;
-            id.hdc = hdc;
-        }
-    }
-    else if (GetObjectType(hdc) == OBJ_MEMDC)
-    {
-        id.hdc = hdc;
-    }
-    else
-    {
-        return NULL;
-    }
-
-    EnterCriticalSection(&dc_data_cs);
-    for (data = dc_data_list; data != NULL; data = data->next)
-    {
-        if ((data->owner.u == id.u) && (data->flags == flags))
-            break;
-    }
-    LeaveCriticalSection(&dc_data_cs);
-    return data;
+    if (!NtCurrentTeb()->glCurrentRC) return 0;
+    return NtCurrentTeb()->glReserved1[1];
 }
 
-void release_dc_data(struct wgl_dc_data* dc_data)
+/***********************************************************************
+ *		wglGetCurrentDC (OPENGL32.@)
+ */
+HDC WINAPI wglGetCurrentDC(void)
 {
-    (void)dc_data;
+    if (!NtCurrentTeb()->glCurrentRC) return 0;
+    return NtCurrentTeb()->glReserved1[0];
 }
 
-struct wgl_context* get_context(HGLRC hglrc)
+/***********************************************************************
+ *		wglGetCurrentContext (OPENGL32.@)
+ */
+HGLRC WINAPI wglGetCurrentContext(void)
 {
-    struct wgl_context* context = (struct wgl_context*)hglrc;
-
-    if(!hglrc)
-        return NULL;
-
-    _SEH2_TRY
-    {
-        if(context->magic != 'GLRC')
-            context = NULL;
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        context = NULL;
-    }
-    _SEH2_END;
-
-    return context;
+    return NtCurrentTeb()->glCurrentRC;
 }
 
-INT WINAPI wglDescribePixelFormat(HDC hdc, INT format, UINT size, PIXELFORMATDESCRIPTOR *descr )
-{
-    struct wgl_dc_data* dc_data = get_dc_data_ex(hdc, format, size, descr);
-    INT ret;
-
-    if(!dc_data)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return 0;
-    }
-
-    ret = dc_data->nb_icd_formats + dc_data->nb_sw_formats;
-
-    if(!descr)
-    {
-        release_dc_data(dc_data);
-        return ret;
-    }
-    if((format <= 0) || (format > ret) || (size < sizeof(*descr)))
-    {
-        release_dc_data(dc_data);
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-
-    /* Query ICD if needed */
-    if(format <= dc_data->nb_icd_formats)
-    {
-        struct ICD_Data* icd_data = dc_data->icd_data;
-        /* SetPixelFormat may have NULLified this */
-        if (!icd_data)
-            icd_data = IntGetIcdData(hdc, NULL, NULL);
-        if(!icd_data->DrvDescribePixelFormat(hdc, format, size, descr))
-        {
-            ret = 0;
-        }
-    }
-    else
-    {
-        /* This is a software format */
-        format -= dc_data->nb_icd_formats;
-        if(!sw_DescribePixelFormat(hdc, format, size, descr))
-        {
-            ret = 0;
-        }
-    }
-
-    release_dc_data(dc_data);
-    return ret;
-}
-
+/***********************************************************************
+ *		wglChoosePixelFormat (OPENGL32.@)
+ */
 INT WINAPI wglChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR* ppfd)
 {
     PIXELFORMATDESCRIPTOR format, best;
     int i, count, best_format;
     int bestDBuffer = -1, bestStereo = -1;
+    DWORD is_memdc;
 
-    TRACE_(wgl)( "%p %p: size %u version %u flags %u type %u color %u %u,%u,%u,%u "
-                 "accum %u depth %u stencil %u aux %u\n",
-                 hdc, ppfd, ppfd->nSize, ppfd->nVersion, ppfd->dwFlags, ppfd->iPixelType,
-                 ppfd->cColorBits, ppfd->cRedBits, ppfd->cGreenBits, ppfd->cBlueBits, ppfd->cAlphaBits,
-                 ppfd->cAccumBits, ppfd->cDepthBits, ppfd->cStencilBits, ppfd->cAuxBuffers );
+    TRACE( "%p %p: size %u version %u flags %lu type %u color %u %u,%u,%u,%u "
+           "accum %u depth %u stencil %u aux %u\n",
+           hdc, ppfd, ppfd->nSize, ppfd->nVersion, ppfd->dwFlags, ppfd->iPixelType,
+           ppfd->cColorBits, ppfd->cRedBits, ppfd->cGreenBits, ppfd->cBlueBits, ppfd->cAlphaBits,
+           ppfd->cAccumBits, ppfd->cDepthBits, ppfd->cStencilBits, ppfd->cAuxBuffers );
 
     count = wglDescribePixelFormat( hdc, 0, 0, NULL );
     if (!count) return 0;
 
+#ifdef __LIBERNT__
+    is_memdc = liberntgl_is_memdc( hdc );
+#else
+    if (!NtGdiGetDCDword( hdc, NtGdiIsMemDC, &is_memdc )) is_memdc = 0;
+#endif
+
     best_format = 0;
-    best.dwFlags = PFD_GENERIC_FORMAT;
+    best.dwFlags = 0;
     best.cAlphaBits = -1;
     best.cColorBits = -1;
     best.cDepthBits = -1;
     best.cStencilBits = -1;
     best.cAuxBuffers = -1;
+    best.cAccumBits = -1;
 
     for (i = 1; i <= count; i++)
     {
         if (!wglDescribePixelFormat( hdc, i, sizeof(format), &format )) continue;
 
-        if ((ppfd->iPixelType == PFD_TYPE_COLORINDEX) !=
-            (format.iPixelType == PFD_TYPE_COLORINDEX))
+        if ((ppfd->iPixelType == PFD_TYPE_COLORINDEX) != (format.iPixelType == PFD_TYPE_COLORINDEX))
         {
             TRACE( "pixel type mismatch for iPixelFormat=%d\n", i );
             continue;
         }
 
-        /* only use bitmap capable formats for bitmap rendering */
+#ifdef __LIBERNT__
+        /* A format of the installed driver that fits wins over the software formats behind it */
+        if (best_format && !(best.dwFlags & PFD_GENERIC_FORMAT) && (format.dwFlags & PFD_GENERIC_FORMAT)) continue;
+#endif
+
         if ((ppfd->dwFlags & PFD_DRAW_TO_BITMAP) && !(format.dwFlags & PFD_DRAW_TO_BITMAP))
         {
-            TRACE( "PFD_DRAW_TO_BITMAP mismatch for iPixelFormat=%d\n", i );
+            TRACE( "PFD_DRAW_TO_BITMAP required but not found for iPixelFormat=%d\n", i );
             continue;
         }
-
-        /* only use window capable formats for window rendering */
         if ((ppfd->dwFlags & PFD_DRAW_TO_WINDOW) && !(format.dwFlags & PFD_DRAW_TO_WINDOW))
         {
-            TRACE( "PFD_DRAW_TO_WINDOW mismatch for iPixelFormat=%d\n", i );
+            TRACE( "PFD_DRAW_TO_WINDOW required but not found for iPixelFormat=%d\n", i );
             continue;
         }
 
-        /* only use opengl capable formats for opengl rendering */
-        if ((ppfd->dwFlags & PFD_SUPPORT_OPENGL) && !(format.dwFlags & PFD_SUPPORT_OPENGL))
-        {
-            TRACE( "PFD_SUPPORT_OPENGL mismatch for iPixelFormat=%d\n", i );
-            continue;
-        }
-
-        /* only use GDI capable formats for GDI rendering */
         if ((ppfd->dwFlags & PFD_SUPPORT_GDI) && !(format.dwFlags & PFD_SUPPORT_GDI))
         {
-            TRACE( "PFD_SUPPORT_GDI mismatch for iPixelFormat=%d\n", i );
+            TRACE( "PFD_SUPPORT_GDI required but not found for iPixelFormat=%d\n", i );
+            continue;
+        }
+        if ((ppfd->dwFlags & PFD_SUPPORT_OPENGL) && !(format.dwFlags & PFD_SUPPORT_OPENGL))
+        {
+            TRACE( "PFD_SUPPORT_OPENGL required but not found for iPixelFormat=%d\n", i );
+            continue;
+        }
+        if (is_memdc && ppfd->cColorBits == 16 && ppfd->cAlphaBits != 1)
+        {
+            TRACE( "Ignoring iPixelFormat=%d RGB565 format on memory DC\n", i );
             continue;
         }
 
@@ -424,6 +222,9 @@ INT WINAPI wglChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR* ppfd)
 
             if (bestDBuffer != -1 && (format.dwFlags & PFD_DOUBLEBUFFER) != bestDBuffer) continue;
         }
+        else if (!best_format)
+            goto found;
+
         /* Stereo, see the comments above. */
         if (!(ppfd->dwFlags & PFD_STEREO_DONTCARE))
         {
@@ -433,10 +234,7 @@ INT WINAPI wglChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR* ppfd)
 
             if (bestStereo != -1 && (format.dwFlags & PFD_STEREO) != bestStereo) continue;
         }
-
-        /* Establish a baseline only after all mandatory capabilities and
-         * preferred boolean flags have been considered. */
-        if (!best_format)
+        else if (!best_format)
             goto found;
 
         /* Below we will do a number of checks to select the 'best' pixelformat.
@@ -471,18 +269,6 @@ INT WINAPI wglChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR* ppfd)
                 continue;
             }
         }
-        if (ppfd->cDepthBits)
-        {
-            if (((ppfd->cDepthBits > best.cDepthBits) && (format.cDepthBits > best.cDepthBits)) ||
-                ((format.cDepthBits >= ppfd->cDepthBits) && (format.cDepthBits < best.cDepthBits)))
-                goto found;
-
-            if (best.cDepthBits != format.cDepthBits)
-            {
-                TRACE( "depth mismatch for iPixelFormat=%d\n", i );
-                continue;
-            }
-        }
         if (ppfd->cStencilBits)
         {
             if (((ppfd->cStencilBits > best.cStencilBits) && (format.cStencilBits > best.cStencilBits)) ||
@@ -492,6 +278,18 @@ INT WINAPI wglChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR* ppfd)
             if (best.cStencilBits != format.cStencilBits)
             {
                 TRACE( "stencil mismatch for iPixelFormat=%d\n", i );
+                continue;
+            }
+        }
+        if (ppfd->cDepthBits && !(ppfd->dwFlags & PFD_DEPTH_DONTCARE))
+        {
+            if (((ppfd->cDepthBits > best.cDepthBits) && (format.cDepthBits > best.cDepthBits)) ||
+                ((format.cDepthBits >= ppfd->cDepthBits) && (format.cDepthBits < best.cDepthBits)))
+                goto found;
+
+            if (best.cDepthBits != format.cDepthBits)
+            {
+                TRACE( "depth mismatch for iPixelFormat=%d\n", i );
                 continue;
             }
         }
@@ -507,12 +305,31 @@ INT WINAPI wglChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR* ppfd)
                 continue;
             }
         }
+        if (ppfd->cAccumBits)
+        {
+            if (((ppfd->cAccumBits > best.cAccumBits) && (format.cAccumBits > best.cAccumBits)) ||
+                ((format.cAccumBits >= ppfd->cAccumBits) && (format.cAccumBits < best.cAccumBits)))
+                goto found;
+
+            if (best.cAccumBits != format.cAccumBits)
+            {
+                TRACE( "cAccumBits mismatch for iPixelFormat=%d\n", i );
+                continue;
+            }
+        }
+        if (ppfd->dwFlags & PFD_DEPTH_DONTCARE)
+        {
+            if (format.cDepthBits < best.cDepthBits)
+                goto found;
+            continue;
+        }
+
+        if (!ppfd->cDepthBits && format.cDepthBits > best.cDepthBits)
+            goto found;
+
         continue;
 
     found:
-        /* Prefer HW accelerated formats */
-        if ((format.dwFlags & PFD_GENERIC_FORMAT) && !(best.dwFlags & PFD_GENERIC_FORMAT))
-            continue;
         best_format = i;
         best = format;
         bestDBuffer = format.dwFlags & PFD_DOUBLEBUFFER;
@@ -523,695 +340,961 @@ INT WINAPI wglChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR* ppfd)
     return best_format;
 }
 
-BOOL WINAPI wglCopyContext(HGLRC hglrcSrc, HGLRC hglrcDst, UINT mask)
+static struct wgl_pixel_format *get_pixel_formats( HDC hdc, UINT *num_formats,
+                                                   UINT *num_onscreen_formats )
 {
-    struct wgl_context* ctx_src = get_context(hglrcSrc);
-    struct wgl_context* ctx_dst = get_context(hglrcDst);
+    struct get_pixel_formats_params args = { .teb = NtCurrentTeb(), .hdc = hdc };
+    PVOID *glReserved = NtCurrentTeb()->glReserved1;
+    NTSTATUS status;
+    DWORD is_memdc;
 
-    if(!ctx_src || !ctx_dst)
+    *num_formats = *num_onscreen_formats = 0;
+#ifdef __LIBERNT__
+    if (!GetObjectType( hdc ))
     {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-
-    /* Check this is the same pixel format */
-    if((ctx_dst->icd_data != ctx_src->icd_data) ||
-        (ctx_dst->pixelformat != ctx_src->pixelformat))
-    {
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        return FALSE;
-    }
-
-    if(ctx_src->icd_data)
-        return ctx_src->icd_data->DrvCopyContext(ctx_src->dhglrc, ctx_dst->dhglrc, mask);
-
-    return sw_CopyContext(ctx_src->dhglrc, ctx_dst->dhglrc, mask);
-}
-
-HGLRC WINAPI wglCreateContext(HDC hdc)
-{
-    struct wgl_dc_data* dc_data = get_dc_data(hdc);
-    struct wgl_context* context;
-    DHGLRC dhglrc;
-
-    TRACE("Creating context for %p.\n", hdc);
-
-    if(!dc_data)
-    {
-        WARN("Not a DC handle!\n");
-        SetLastError(ERROR_INVALID_HANDLE);
+        SetLastError( ERROR_INVALID_HANDLE );
         return NULL;
     }
-
-    if(!dc_data->pixelformat)
+    is_memdc = liberntgl_is_memdc( hdc );
+#else
+    if (!NtGdiGetDCDword( hdc, NtGdiIsMemDC, &is_memdc ))
     {
-        WARN("Pixel format not set!\n");
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
+        SetLastError( ERROR_INVALID_HANDLE );
         return NULL;
     }
+#endif
 
-    if(!dc_data->icd_data)
+    if (glReserved[WINE_GL_RESERVED_FORMATS_HDC] == hdc)
     {
-        TRACE("Calling SW implementation.\n");
-        dhglrc = sw_CreateContext(dc_data);
-        TRACE("done\n");
-    }
-    else
-    {
-        TRACE("Calling ICD.\n");
-        dhglrc = dc_data->icd_data->DrvCreateContext(hdc);
+        *num_formats = PtrToUlong( glReserved[WINE_GL_RESERVED_FORMATS_NUM] );
+        *num_onscreen_formats = PtrToUlong( glReserved[WINE_GL_RESERVED_FORMATS_ONSCREEN] );
+        return glReserved[WINE_GL_RESERVED_FORMATS_PTR];
     }
 
-    if(!dhglrc)
-    {
-        WARN("Failed!\n");
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        return NULL;
-    }
+    if ((status = UNIX_CALL( get_pixel_formats, &args ))) goto error;
+    /* Clear formats memory since not all drivers deal with all wgl_pixel_format
+     * fields at the moment. */
+    if (!(args.formats = calloc( args.num_formats, sizeof(*args.formats) ))) goto error;
+    args.max_formats = args.num_formats;
+    if ((status = UNIX_CALL( get_pixel_formats, &args ))) goto error;
 
-    context = HeapAlloc(GetProcessHeap(), 0, sizeof(*context));
-    if(!context)
-    {
-        WARN("Failed to allocate a context!\n");
-        if(!dc_data->icd_data)
-            sw_DeleteContext(dhglrc);
-        else
-            dc_data->icd_data->DrvDeleteContext(dhglrc);
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
-    /* Copy info from the DC data */
-    context->dhglrc = dhglrc;
-    context->icd_data = dc_data->icd_data;
-    context->pixelformat = dc_data->pixelformat;
-    context->thread_id = 0;
-    context->magic = 'GLRC';
+    if (is_memdc) args.num_onscreen_formats = args.num_formats;
 
-    /* Insert into the list */
-    InsertTailList(&ContextListHead, &context->ListEntry);
+    *num_formats = args.num_formats;
+    *num_onscreen_formats = args.num_onscreen_formats;
 
-    TRACE("Success!\n");
-    return (HGLRC)context;
-}
+    free( glReserved[WINE_GL_RESERVED_FORMATS_PTR] );
+    glReserved[WINE_GL_RESERVED_FORMATS_HDC] = hdc;
+    glReserved[WINE_GL_RESERVED_FORMATS_PTR] = args.formats;
+    glReserved[WINE_GL_RESERVED_FORMATS_NUM] = ULongToPtr( args.num_formats );
+    glReserved[WINE_GL_RESERVED_FORMATS_ONSCREEN] = ULongToPtr( args.num_onscreen_formats );
 
-HGLRC WINAPI wglCreateLayerContext(HDC hdc, int iLayerPlane)
-{
-    struct wgl_dc_data* dc_data = get_dc_data(hdc);
-    struct wgl_context* context;
-    DHGLRC dhglrc;
+    return args.formats;
 
-    if(!dc_data)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return NULL;
-    }
-
-    if(!dc_data->pixelformat)
-    {
-        release_dc_data(dc_data);
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        return NULL;
-    }
-
-    if(!dc_data->icd_data)
-    {
-        if(iLayerPlane != 0)
-        {
-            /* Not supported in SW implementation  */
-            release_dc_data(dc_data);
-            SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-            return NULL;
-        }
-        dhglrc = sw_CreateContext(dc_data);
-    }
-    else
-    {
-        dhglrc = dc_data->icd_data->DrvCreateLayerContext(hdc, iLayerPlane);
-    }
-
-    if(!dhglrc)
-    {
-        release_dc_data(dc_data);
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        return NULL;
-    }
-
-    context = HeapAlloc(GetProcessHeap(), 0, sizeof(*context));
-    if(!context)
-    {
-        if(!dc_data->icd_data)
-            sw_DeleteContext(dhglrc);
-        else
-            dc_data->icd_data->DrvDeleteContext(dhglrc);
-        release_dc_data(dc_data);
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
-    /* Copy info from the DC data */
-    context->dhglrc = dhglrc;
-    context->icd_data = dc_data->icd_data;
-    context->pixelformat = dc_data->pixelformat;
-    context->thread_id = 0;
-    context->magic = 'GLRC';
-
-    /* Insert into the list */
-    InsertTailList(&ContextListHead, &context->ListEntry);
-
-    release_dc_data(dc_data);
-    return (HGLRC)context;
-}
-
-BOOL WINAPI wglDeleteContext(HGLRC hglrc)
-{
-    struct wgl_context* context = get_context(hglrc);
-    LONG thread_id = GetCurrentThreadId();
-
-    if(!context)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-
-    /* Own this context before touching it */
-    if(InterlockedCompareExchange(&context->thread_id, thread_id, 0) != 0)
-    {
-        /* We can't delete a context current to another thread */
-        if(context->thread_id != thread_id)
-        {
-            SetLastError(ERROR_BUSY);
-            return FALSE;
-        }
-
-        /* This is in our thread. Release and try again */
-        if(!wglMakeCurrent(NULL, NULL))
-            return FALSE;
-        return wglDeleteContext(hglrc);
-    }
-
-    if(context->icd_data)
-        context->icd_data->DrvDeleteContext(context->dhglrc);
-    else
-        sw_DeleteContext(context->dhglrc);
-
-    context->magic = 0;
-    RemoveEntryList(&context->ListEntry);
-    HeapFree(GetProcessHeap(), 0, context);
-
-    return TRUE;
-}
-
-BOOL WINAPI wglDescribeLayerPlane(HDC hdc,
-                                  int iPixelFormat,
-                                  int iLayerPlane,
-                                  UINT nBytes,
-                                  LPLAYERPLANEDESCRIPTOR plpd)
-{
-    struct wgl_dc_data* dc_data = get_dc_data(hdc);
-
-    if(!dc_data)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-
-    if(iPixelFormat <= dc_data->nb_icd_formats)
-        return dc_data->icd_data->DrvDescribeLayerPlane(hdc, iPixelFormat, iLayerPlane, nBytes, plpd);
-
-    /* SW implementation doesn't support this */
-    return FALSE;
-}
-
-HGLRC WINAPI wglGetCurrentContext(void)
-{
-    return IntGetCurrentRC();
-}
-
-HDC WINAPI wglGetCurrentDC(void)
-{
-    return IntGetCurrentDC();
-}
-
-PROC WINAPI wglGetDefaultProcAddress(LPCSTR lpszProc)
-{
-    /* undocumented... */
+error:
+    *num_formats = *num_onscreen_formats = 0;
+    free( args.formats );
     return NULL;
 }
 
-int WINAPI wglGetLayerPaletteEntries(HDC hdc, int iLayerPlane, int iStart, int cEntries, COLORREF* pcr )
+static BOOL wgl_attrib_uses_layer( int attrib )
 {
-    struct wgl_dc_data* dc_data = get_dc_data(hdc);
-
-    if(!dc_data)
+    switch (attrib)
     {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return 0;
+    case WGL_ACCELERATION_ARB:
+    case WGL_TRANSPARENT_ARB:
+    case WGL_SHARE_DEPTH_ARB:
+    case WGL_SHARE_STENCIL_ARB:
+    case WGL_SHARE_ACCUM_ARB:
+    case WGL_TRANSPARENT_RED_VALUE_ARB:
+    case WGL_TRANSPARENT_GREEN_VALUE_ARB:
+    case WGL_TRANSPARENT_BLUE_VALUE_ARB:
+    case WGL_TRANSPARENT_ALPHA_VALUE_ARB:
+    case WGL_TRANSPARENT_INDEX_VALUE_ARB:
+    case WGL_SUPPORT_GDI_ARB:
+    case WGL_SUPPORT_OPENGL_ARB:
+    case WGL_DOUBLE_BUFFER_ARB:
+    case WGL_STEREO_ARB:
+    case WGL_PIXEL_TYPE_ARB:
+    case WGL_COLOR_BITS_ARB:
+    case WGL_RED_BITS_ARB:
+    case WGL_RED_SHIFT_ARB:
+    case WGL_GREEN_BITS_ARB:
+    case WGL_GREEN_SHIFT_ARB:
+    case WGL_BLUE_BITS_ARB:
+    case WGL_BLUE_SHIFT_ARB:
+    case WGL_ALPHA_BITS_ARB:
+    case WGL_ALPHA_SHIFT_ARB:
+    case WGL_ACCUM_BITS_ARB:
+    case WGL_ACCUM_RED_BITS_ARB:
+    case WGL_ACCUM_GREEN_BITS_ARB:
+    case WGL_ACCUM_BLUE_BITS_ARB:
+    case WGL_ACCUM_ALPHA_BITS_ARB:
+    case WGL_DEPTH_BITS_ARB:
+    case WGL_STENCIL_BITS_ARB:
+    case WGL_AUX_BUFFERS_ARB:
+    case WGL_SAMPLE_BUFFERS_ARB:
+    case WGL_SAMPLES_ARB:
+    case WGL_FRAMEBUFFER_SRGB_CAPABLE_ARB:
+    case WGL_FLOAT_COMPONENTS_NV:
+        return TRUE;
+    default:
+        return FALSE;
     }
-
-    if(!dc_data->pixelformat)
-    {
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        return 0;
-    }
-
-    if(dc_data->icd_data)
-        return dc_data->icd_data->DrvGetLayerPaletteEntries(hdc, iLayerPlane, iStart, cEntries, pcr);
-
-    /* SW implementation doesn't support this */
-    return 0;
 }
 
-INT WINAPI wglGetPixelFormat(HDC hdc)
+static BOOL wgl_pixel_format_get_attrib( const struct wgl_pixel_format *fmt, int attrib, int *value )
 {
-    INT ret;
-    struct wgl_dc_data* dc_data = get_dc_data(hdc);
+    int val = 0;
+    int valid = -1;
 
-    if(!dc_data)
+    switch (attrib)
     {
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        return 0;
+    case WGL_DRAW_TO_WINDOW_ARB: val = !!(fmt->pfd.dwFlags & PFD_DRAW_TO_WINDOW); break;
+    case WGL_DRAW_TO_BITMAP_ARB: val = !!(fmt->pfd.dwFlags & PFD_DRAW_TO_BITMAP); break;
+    case WGL_ACCELERATION_ARB:
+        if (fmt->pfd.dwFlags & PFD_GENERIC_ACCELERATED)
+            val = WGL_GENERIC_ACCELERATION_ARB;
+        else if (fmt->pfd.dwFlags & PFD_GENERIC_FORMAT)
+            val = WGL_NO_ACCELERATION_ARB;
+        else
+            val = WGL_FULL_ACCELERATION_ARB;
+        break;
+    case WGL_NEED_PALETTE_ARB: val = !!(fmt->pfd.dwFlags & PFD_NEED_PALETTE); break;
+    case WGL_NEED_SYSTEM_PALETTE_ARB: val = !!(fmt->pfd.dwFlags & PFD_NEED_SYSTEM_PALETTE); break;
+    case WGL_SWAP_LAYER_BUFFERS_ARB: val = !!(fmt->pfd.dwFlags & PFD_SWAP_LAYER_BUFFERS); break;
+    case WGL_SWAP_METHOD_ARB: val = fmt->swap_method; break;
+    case WGL_NUMBER_OVERLAYS_ARB:
+    case WGL_NUMBER_UNDERLAYS_ARB:
+        /* We don't support any overlays/underlays. */
+        val = 0;
+        break;
+    case WGL_TRANSPARENT_ARB: val = fmt->transparent; break;
+    case WGL_SHARE_DEPTH_ARB:
+    case WGL_SHARE_STENCIL_ARB:
+    case WGL_SHARE_ACCUM_ARB:
+        /* We support only a main plane at the moment which by definition
+         * shares the depth/stencil/accum buffers with itself. */
+        val = GL_TRUE;
+        break;
+    case WGL_SUPPORT_GDI_ARB: val = !!(fmt->pfd.dwFlags & PFD_SUPPORT_GDI); break;
+    case WGL_SUPPORT_OPENGL_ARB: val = !!(fmt->pfd.dwFlags & PFD_SUPPORT_OPENGL); break;
+    case WGL_DOUBLE_BUFFER_ARB: val = !!(fmt->pfd.dwFlags & PFD_DOUBLEBUFFER); break;
+    case WGL_STEREO_ARB: val = !!(fmt->pfd.dwFlags & PFD_STEREO); break;
+    case WGL_PIXEL_TYPE_ARB: val = fmt->pixel_type; break;
+    case WGL_COLOR_BITS_ARB: val = fmt->pfd.cColorBits; break;
+    case WGL_RED_BITS_ARB: val = fmt->pfd.cRedBits; break;
+    case WGL_RED_SHIFT_ARB: val = fmt->pfd.cRedShift; break;
+    case WGL_GREEN_BITS_ARB: val = fmt->pfd.cGreenBits; break;
+    case WGL_GREEN_SHIFT_ARB: val = fmt->pfd.cGreenShift; break;
+    case WGL_BLUE_BITS_ARB: val = fmt->pfd.cBlueBits; break;
+    case WGL_BLUE_SHIFT_ARB: val = fmt->pfd.cBlueShift; break;
+    case WGL_ALPHA_BITS_ARB: val = fmt->pfd.cAlphaBits; break;
+    case WGL_ALPHA_SHIFT_ARB: val = fmt->pfd.cAlphaShift; break;
+    case WGL_ACCUM_BITS_ARB: val = fmt->pfd.cAccumBits; break;
+    case WGL_ACCUM_RED_BITS_ARB: val = fmt->pfd.cAccumRedBits; break;
+    case WGL_ACCUM_GREEN_BITS_ARB: val = fmt->pfd.cAccumGreenBits; break;
+    case WGL_ACCUM_BLUE_BITS_ARB: val = fmt->pfd.cAccumBlueBits; break;
+    case WGL_ACCUM_ALPHA_BITS_ARB: val = fmt->pfd.cAccumAlphaBits; break;
+    case WGL_DEPTH_BITS_ARB: val = fmt->pfd.cDepthBits; break;
+    case WGL_STENCIL_BITS_ARB: val = fmt->pfd.cStencilBits; break;
+    case WGL_AUX_BUFFERS_ARB: val = fmt->pfd.cAuxBuffers; break;
+    case WGL_DRAW_TO_PBUFFER_ARB: val = fmt->draw_to_pbuffer; break;
+    case WGL_MAX_PBUFFER_PIXELS_ARB: val = fmt->max_pbuffer_pixels; break;
+    case WGL_MAX_PBUFFER_WIDTH_ARB: val = fmt->max_pbuffer_width; break;
+    case WGL_MAX_PBUFFER_HEIGHT_ARB: val = fmt->max_pbuffer_height; break;
+    case WGL_TRANSPARENT_RED_VALUE_ARB:
+        val = fmt->transparent_red_value;
+        valid = !!fmt->transparent_red_value_valid;
+        break;
+    case WGL_TRANSPARENT_GREEN_VALUE_ARB:
+        val = fmt->transparent_green_value;
+        valid = !!fmt->transparent_green_value_valid;
+        break;
+    case WGL_TRANSPARENT_BLUE_VALUE_ARB:
+        val = fmt->transparent_blue_value;
+        valid = !!fmt->transparent_blue_value_valid;
+        break;
+    case WGL_TRANSPARENT_ALPHA_VALUE_ARB:
+        val = fmt->transparent_alpha_value;
+        valid = !!fmt->transparent_alpha_value_valid;
+        break;
+    case WGL_TRANSPARENT_INDEX_VALUE_ARB:
+        val = fmt->transparent_index_value;
+        valid = !!fmt->transparent_index_value_valid;
+        break;
+    case WGL_SAMPLE_BUFFERS_ARB: val = fmt->sample_buffers; break;
+    case WGL_SAMPLES_ARB: val = fmt->samples; break;
+    case WGL_BIND_TO_TEXTURE_RGB_ARB: val = fmt->bind_to_texture_rgb; break;
+    case WGL_BIND_TO_TEXTURE_RGBA_ARB: val = fmt->bind_to_texture_rgba; break;
+    case WGL_BIND_TO_TEXTURE_RECTANGLE_RGB_NV: val = fmt->bind_to_texture_rectangle_rgb; break;
+    case WGL_BIND_TO_TEXTURE_RECTANGLE_RGBA_NV: val = fmt->bind_to_texture_rectangle_rgba; break;
+    case WGL_FRAMEBUFFER_SRGB_CAPABLE_ARB: val = fmt->framebuffer_srgb_capable; break;
+    case WGL_FLOAT_COMPONENTS_NV: val = fmt->float_components; break;
+    default:
+        FIXME( "unsupported 0x%x WGL attribute\n", attrib );
+        valid = 0;
+        break;
     }
 
-    ret = dc_data->pixelformat;
-    release_dc_data(dc_data);
+    /* If we haven't already determined validity, use the default check */
+    if (valid == -1) valid = val != -1;
+    if (valid) *value = val;
+
+    return valid;
+}
+
+enum attrib_match
+{
+    ATTRIB_MATCH_INVALID = -1,
+    ATTRIB_MATCH_IGNORE,
+    ATTRIB_MATCH_EXACT,
+    ATTRIB_MATCH_MINIMUM,
+};
+
+static enum attrib_match wgl_attrib_match_criteria( int attrib )
+{
+    switch (attrib)
+    {
+    case WGL_DRAW_TO_WINDOW_ARB:
+    case WGL_DRAW_TO_BITMAP_ARB:
+    case WGL_ACCELERATION_ARB:
+    case WGL_NEED_PALETTE_ARB:
+    case WGL_NEED_SYSTEM_PALETTE_ARB:
+    case WGL_SWAP_LAYER_BUFFERS_ARB:
+    case WGL_SHARE_DEPTH_ARB:
+    case WGL_SHARE_STENCIL_ARB:
+    case WGL_SHARE_ACCUM_ARB:
+    case WGL_SUPPORT_GDI_ARB:
+    case WGL_SUPPORT_OPENGL_ARB:
+    case WGL_DOUBLE_BUFFER_ARB:
+    case WGL_STEREO_ARB:
+    case WGL_PIXEL_TYPE_ARB:
+    case WGL_DRAW_TO_PBUFFER_ARB:
+    case WGL_BIND_TO_TEXTURE_RGB_ARB:
+    case WGL_BIND_TO_TEXTURE_RGBA_ARB:
+    case WGL_BIND_TO_TEXTURE_RECTANGLE_RGB_NV:
+    case WGL_BIND_TO_TEXTURE_RECTANGLE_RGBA_NV:
+    case WGL_FRAMEBUFFER_SRGB_CAPABLE_ARB:
+    case WGL_FLOAT_COMPONENTS_NV:
+        return ATTRIB_MATCH_EXACT;
+    case WGL_NUMBER_OVERLAYS_ARB:
+    case WGL_NUMBER_UNDERLAYS_ARB:
+    case WGL_COLOR_BITS_ARB:
+    case WGL_RED_BITS_ARB:
+    case WGL_GREEN_BITS_ARB:
+    case WGL_BLUE_BITS_ARB:
+    case WGL_ALPHA_BITS_ARB:
+    case WGL_ACCUM_BITS_ARB:
+    case WGL_ACCUM_RED_BITS_ARB:
+    case WGL_ACCUM_GREEN_BITS_ARB:
+    case WGL_ACCUM_BLUE_BITS_ARB:
+    case WGL_ACCUM_ALPHA_BITS_ARB:
+    case WGL_DEPTH_BITS_ARB:
+    case WGL_STENCIL_BITS_ARB:
+    case WGL_AUX_BUFFERS_ARB:
+    case WGL_SAMPLE_BUFFERS_ARB:
+    case WGL_SAMPLES_ARB:
+        return ATTRIB_MATCH_MINIMUM;
+    case WGL_NUMBER_PIXEL_FORMATS_ARB:
+    case WGL_RED_SHIFT_ARB:
+    case WGL_GREEN_SHIFT_ARB:
+    case WGL_BLUE_SHIFT_ARB:
+    case WGL_ALPHA_SHIFT_ARB:
+    case WGL_TRANSPARENT_ARB:
+    case WGL_TRANSPARENT_RED_VALUE_ARB:
+    case WGL_TRANSPARENT_GREEN_VALUE_ARB:
+    case WGL_TRANSPARENT_BLUE_VALUE_ARB:
+    case WGL_TRANSPARENT_ALPHA_VALUE_ARB:
+    case WGL_TRANSPARENT_INDEX_VALUE_ARB:
+    case WGL_SWAP_METHOD_ARB:
+        return ATTRIB_MATCH_IGNORE;
+    default:
+        return ATTRIB_MATCH_INVALID;
+    }
+}
+
+static void filter_format_array( const struct wgl_pixel_format **array,
+                                 UINT num_formats, int attrib, int value )
+{
+    enum attrib_match match = wgl_attrib_match_criteria( attrib );
+    int fmt_value;
+    UINT i;
+
+    assert(match != ATTRIB_MATCH_INVALID);
+
+    if (match == ATTRIB_MATCH_IGNORE && attrib != WGL_SWAP_METHOD_ARB) return;
+
+    for (i = 0; i < num_formats; ++i)
+    {
+        if (!array[i]) continue;
+        if (!wgl_pixel_format_get_attrib( array[i], attrib, &fmt_value ) ||
+            (match == ATTRIB_MATCH_EXACT && fmt_value != value) ||
+            (match == ATTRIB_MATCH_MINIMUM && fmt_value < value) ||
+            (attrib == WGL_SWAP_METHOD_ARB && ((fmt_value == WGL_SWAP_COPY_ARB) ^ (value == WGL_SWAP_COPY_ARB))))
+        {
+            array[i] = NULL;
+        }
+    }
+}
+
+static int wgl_attrib_sort_priority( int attrib )
+{
+    switch (attrib)
+    {
+    case WGL_DRAW_TO_WINDOW_ARB: return 1;
+    case WGL_DRAW_TO_BITMAP_ARB: return 2;
+    case WGL_ACCELERATION_ARB: return 3;
+    case WGL_COLOR_BITS_ARB: return 4;
+    case WGL_ACCUM_BITS_ARB: return 5;
+    case WGL_PIXEL_TYPE_ARB: return 6;
+    case WGL_ALPHA_BITS_ARB: return 7;
+    case WGL_AUX_BUFFERS_ARB: return 8;
+    case WGL_DEPTH_BITS_ARB: return 9;
+    case WGL_STENCIL_BITS_ARB: return 10;
+    case WGL_DOUBLE_BUFFER_ARB: return 11;
+    case WGL_SWAP_METHOD_ARB: return 12;
+    default: return 100;
+    }
+}
+
+static int compare_attribs( const void *a, const void *b )
+{
+    return wgl_attrib_sort_priority( *(int *)a ) - wgl_attrib_sort_priority( *(int *)b );
+}
+
+static int wgl_attrib_value_priority( int value )
+{
+    switch (value)
+    {
+    case WGL_SWAP_UNDEFINED_ARB: return 1;
+    case WGL_SWAP_EXCHANGE_ARB: return 2;
+    case WGL_SWAP_COPY_ARB: return 3;
+
+    case WGL_FULL_ACCELERATION_ARB: return 1;
+    case WGL_GENERIC_ACCELERATION_ARB: return 2;
+    case WGL_NO_ACCELERATION_ARB: return 3;
+
+    case WGL_TYPE_RGBA_ARB: return 1;
+    case WGL_TYPE_RGBA_FLOAT_ATI: return 2;
+    case WGL_TYPE_RGBA_UNSIGNED_FLOAT_EXT: return 3;
+    case WGL_TYPE_COLORINDEX_ARB: return 4;
+
+    default: return 100;
+    }
+}
+
+struct compare_formats_ctx
+{
+    int attribs[256];
+    UINT num_attribs;
+};
+
+static int compare_formats( void *arg, const void *a, const void *b )
+{
+    const struct wgl_pixel_format *fmt_a = *(void **)a, *fmt_b = *(void **)b;
+    struct compare_formats_ctx *ctx = arg;
+    int attrib, val_a, val_b;
+    UINT i;
+
+    if (!fmt_a) return 1;
+    if (!fmt_b) return -1;
+
+    for (i = 0; i < ctx->num_attribs; ++i)
+    {
+        attrib = ctx->attribs[2 * i];
+        if (wgl_pixel_format_get_attrib( fmt_a, attrib, &val_a ) &&
+            wgl_pixel_format_get_attrib( fmt_b, attrib, &val_b ) &&
+            val_a != val_b)
+        {
+            switch (attrib)
+            {
+            case WGL_ACCELERATION_ARB:
+            case WGL_SWAP_METHOD_ARB:
+            case WGL_PIXEL_TYPE_ARB:
+                return wgl_attrib_value_priority( val_a ) -
+                       wgl_attrib_value_priority( val_b );
+            case WGL_COLOR_BITS_ARB:
+                /* Prefer 32bpp over other values */
+                if (val_a >= 32 && val_b >= 32) return val_a - val_b;
+                else return val_b - val_a;
+            default:
+                /* Smaller values first */
+                return val_a - val_b;
+            }
+        }
+    }
+
+    /* Maintain pixel format id order */
+    return fmt_a - fmt_b;
+}
+
+static void compare_formats_ctx_set_attrib( struct compare_formats_ctx *ctx,
+                                            int attrib, int value )
+{
+    UINT i;
+
+    /* Overwrite attribute if it exists already */
+    for (i = 0; i < ctx->num_attribs; ++i)
+        if (ctx->attribs[2 * i] == attrib) break;
+
+    assert(i < ARRAY_SIZE(ctx->attribs) / 2);
+
+    ctx->attribs[2 * i] = attrib;
+    ctx->attribs[2 * i + 1] = value;
+    if (i == ctx->num_attribs) ++ctx->num_attribs;
+}
+
+/***********************************************************************
+ *		wglChoosePixelFormatARB (OPENGL32.@)
+ */
+BOOL WINAPI wglChoosePixelFormatARB( HDC hdc, const int *attribs_int, const FLOAT *attribs_float,
+                                     UINT max_formats, int *formats, UINT *num_formats )
+{
+    struct wgl_pixel_format *wgl_formats;
+    UINT i, num_wgl_formats, num_wgl_onscreen_formats;
+    const struct wgl_pixel_format **format_array;
+    struct compare_formats_ctx ctx = { 0 };
+    DWORD is_memdc;
+
+    TRACE( "hdc %p, attribs_int %p, attribs_float %p, max_formats %u, formats %p, num_formats %p\n",
+           hdc, attribs_int, attribs_float, max_formats, formats, num_formats );
+
+#ifdef __LIBERNT__
+    is_memdc = liberntgl_is_memdc( hdc );
+#else
+    if (!NtGdiGetDCDword( hdc, NtGdiIsMemDC, &is_memdc )) is_memdc = 0;
+#endif
+
+    wgl_formats = get_pixel_formats( hdc, &num_wgl_formats, &num_wgl_onscreen_formats );
+
+    /* If the driver doesn't yet provide ARB attrib information in
+     * wgl_pixel_format, fall back to an explicit call. */
+    if (num_wgl_formats && !wgl_formats[0].pixel_type)
+    {
+        struct wglChoosePixelFormatARB_params args =
+        {
+            .teb = NtCurrentTeb(),
+            .hdc = hdc,
+            .piAttribIList = attribs_int,
+            .pfAttribFList = attribs_float,
+            .nMaxFormats = max_formats,
+            .piFormats = formats,
+            .nNumFormats = num_formats
+        };
+        NTSTATUS status;
+
+        if ((status = UNIX_CALL( wglChoosePixelFormatARB, &args )))
+            WARN( "wglChoosePixelFormatARB returned %#lx\n", status );
+
+        return args.ret;
+    }
+
+    /* Gather, validate and deduplicate all attributes */
+    for (i = 0; attribs_int && attribs_int[i]; i += 2)
+    {
+        if (wgl_attrib_match_criteria( attribs_int[i] ) == ATTRIB_MATCH_INVALID) return FALSE;
+        compare_formats_ctx_set_attrib( &ctx, attribs_int[i], attribs_int[i + 1] );
+    }
+    for (i = 0; attribs_float && attribs_float[i]; i += 2)
+    {
+        if (wgl_attrib_match_criteria( attribs_float[i] ) == ATTRIB_MATCH_INVALID) return FALSE;
+        compare_formats_ctx_set_attrib( &ctx, attribs_float[i], attribs_float[i + 1] );
+    }
+
+    /* Initialize the format_array with (pointers to) all wgl formats */
+    format_array = malloc( num_wgl_formats * sizeof(*format_array) );
+    if (!format_array) return FALSE;
+    for (i = 0; i < num_wgl_formats; ++i)
+    {
+        struct wgl_pixel_format *format = wgl_formats + i;
+        if (is_memdc && format->pfd.cColorBits == 16 && format->pfd.cAlphaBits != 1) format_array[i] = NULL;
+        else format_array[i] = &wgl_formats[i];
+    }
+
+    /* Remove formats that are not acceptable */
+    for (i = 0; i < ctx.num_attribs; ++i)
+        filter_format_array( format_array, num_wgl_formats, ctx.attribs[2 * i],
+                             ctx.attribs[2 * i + 1] );
+
+    /* Some attributes we always want to sort by (values don't matter for sorting) */
+    compare_formats_ctx_set_attrib( &ctx, WGL_ACCELERATION_ARB, 0 );
+    compare_formats_ctx_set_attrib( &ctx, WGL_COLOR_BITS_ARB, 0 );
+    compare_formats_ctx_set_attrib( &ctx, WGL_ACCUM_BITS_ARB, 0 );
+
+    /* Arrange attributes in the order which we want to check them */
+    qsort( ctx.attribs, ctx.num_attribs, 2 * sizeof(*ctx.attribs), compare_attribs );
+
+    /* Sort pixel formats based on the specified attributes */
+    qsort_s( format_array, num_wgl_formats, sizeof(*format_array), compare_formats, &ctx );
+
+    /* Return the best max_formats format ids */
+    *num_formats = 0;
+    for (i = 0; i < num_wgl_formats && i < max_formats && format_array[i]; ++i)
+    {
+        ++*num_formats;
+        formats[i] = format_array[i] - wgl_formats + 1;
+    }
+
+    free( format_array );
+    return TRUE;
+}
+
+INT WINAPI wglDescribePixelFormat( HDC hdc, int index, UINT size, PIXELFORMATDESCRIPTOR *ppfd )
+{
+    struct wgl_pixel_format *formats;
+    UINT num_formats, num_onscreen_formats;
+
+    TRACE( "hdc %p, index %d, size %u, ppfd %p\n", hdc, index, size, ppfd );
+
+    if (!(formats = get_pixel_formats( hdc, &num_formats, &num_onscreen_formats ))) return 0;
+    if (!ppfd) return num_onscreen_formats;
+    if (size < sizeof(*ppfd)) return 0;
+    if (index <= 0 || index > num_onscreen_formats) return 0;
+
+    *ppfd = formats[index - 1].pfd;
+
+    return num_onscreen_formats;
+}
+
+/***********************************************************************
+ *		wglGetPixelFormatAttribivARB (OPENGL32.@)
+ */
+BOOL WINAPI wglGetPixelFormatAttribivARB( HDC hdc, int index, int plane, UINT count,
+                                          const int *attributes, int *values )
+{
+    static const DWORD invalid_data_error = 0xC007000D;
+    struct wgl_pixel_format *formats;
+    UINT i, num_formats, num_onscreen_formats;
+
+    TRACE( "hdc %p, index %d, plane %d, count %u, attributes %p, values %p\n",
+           hdc, index, plane, count, attributes, values );
+
+    formats = get_pixel_formats( hdc, &num_formats, &num_onscreen_formats );
+
+    /* If the driver doesn't yet provide ARB attrib information in
+     * wgl_pixel_format, fall back to an explicit call. */
+    if (num_formats && !formats[0].pixel_type)
+    {
+        struct wglGetPixelFormatAttribivARB_params args =
+        {
+            .teb = NtCurrentTeb(),
+            .hdc = hdc,
+            .iPixelFormat = index,
+            .iLayerPlane = plane,
+            .nAttributes = count,
+            .piAttributes = attributes,
+            .piValues = values
+        };
+        NTSTATUS status;
+
+        if ((status = UNIX_CALL( wglGetPixelFormatAttribivARB, &args )))
+            WARN( "wglGetPixelFormatAttribivARB returned %#lx\n", status );
+
+        return args.ret;
+    }
+
+    if (!count) return TRUE;
+    if (count == 1 && attributes[0] == WGL_NUMBER_PIXEL_FORMATS_ARB)
+    {
+        values[0] = num_formats;
+        return TRUE;
+    }
+    if (index <= 0 || index > num_formats)
+    {
+        SetLastError( invalid_data_error );
+        return FALSE;
+    }
+
+    for (i = 0; i < count; ++i)
+    {
+        int attrib = attributes[i];
+
+        if (attrib == WGL_NUMBER_PIXEL_FORMATS_ARB)
+        {
+            values[i] = num_formats;
+        }
+        else if ((plane != 0 && wgl_attrib_uses_layer( attrib )) ||
+                 !wgl_pixel_format_get_attrib( &formats[index - 1], attrib, &values[i] ))
+        {
+            SetLastError( invalid_data_error );
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
+/***********************************************************************
+ *		wglGetPixelFormatAttribfvARB (OPENGL32.@)
+ */
+BOOL WINAPI wglGetPixelFormatAttribfvARB( HDC hdc, int index, int plane, UINT count,
+                                          const int *attributes, FLOAT *values )
+{
+    int *ivalues;
+    BOOL ret;
+    UINT i;
+
+    TRACE( "hdc %p, index %d, plane %d, count %u, attributes %p, values %p\n",
+           hdc, index, plane, count, attributes, values );
+
+    if (!(ivalues = malloc( count * sizeof(int) ))) return FALSE;
+
+    /* For now we can piggy-back on wglGetPixelFormatAttribivARB, since we don't support
+     * any non-integer attributes. */
+    ret = wglGetPixelFormatAttribivARB( hdc, index, plane, count, attributes, ivalues );
+    if (ret)
+    {
+        for (i = 0; i < count; i++)
+            values[i] = ivalues[i];
+    }
+
+    free( ivalues );
     return ret;
 }
 
-/* Release the drawable binding through the implementation that established it.
- * A same-context rebind must keep thread ownership throughout the transition. */
-static
-VOID
-IntReleaseContext(struct wgl_context* ctx, BOOL keep_ownership)
+/***********************************************************************
+ *		wglGetPixelFormat (OPENGL32.@)
+ */
+INT WINAPI wglGetPixelFormat(HDC hdc)
 {
-    if(ctx->icd_data)
-        ctx->icd_data->DrvReleaseContext(ctx->dhglrc);
-    else
-        sw_ReleaseContext(ctx->dhglrc);
-    if(!keep_ownership)
-        InterlockedExchange(&ctx->thread_id, 0);
+    struct wglGetPixelFormat_params args = { .teb = NtCurrentTeb(), .hdc = hdc };
+    NTSTATUS status;
+
+    TRACE( "hdc %p\n", hdc );
+
+    if ((status = UNIX_CALL( wglGetPixelFormat, &args )))
+    {
+        WARN( "wglGetPixelFormat returned %#lx\n", status );
+        SetLastError( ERROR_INVALID_PIXEL_FORMAT );
+    }
+
+    return args.ret;
 }
 
-static
-PFN_WGL_MAKE_CONTEXT_CURRENT_ARB
-IntGetMakeContextCurrentARB(struct ICD_Data* icd_data)
+/***********************************************************************
+ *              wglSwapBuffers (OPENGL32.@)
+ */
+BOOL WINAPI DECLSPEC_HOTPATCH wglSwapBuffers( HDC hdc )
 {
-    PFN_WGL_MAKE_CONTEXT_CURRENT_ARB entry = icd_data->MakeContextCurrentARB;
+    struct wglSwapBuffers_params args = { .teb = NtCurrentTeb(), .hdc = hdc };
+    NTSTATUS status;
 
-    if(!entry)
+    if ((status = UNIX_CALL( wglSwapBuffers, &args )))
     {
-        entry = (PFN_WGL_MAKE_CONTEXT_CURRENT_ARB)icd_data->DrvGetProcAddress("wglMakeContextCurrentARB");
-        if(entry)
-            InterlockedCompareExchangePointer((PVOID*)&icd_data->MakeContextCurrentARB, (PVOID)entry, NULL);
+        WARN( "wglSwapBuffers returned %#lx\n", status );
+        if (GetObjectType( hdc ) == OBJ_MEMDC) return TRUE;
+        SetLastError( ERROR_INVALID_HANDLE );
     }
-    return entry;
-}
-
-/* WGL_ARB_make_current_read binds the drawables in the ICD, but the thread's
- * current context, its DC, its GL dispatch and the context's thread ownership
- * are opengl32 state exactly as for wglMakeCurrent. Validate before touching
- * that state, hand ownership over, and let the ICD bind once. */
-static
-BOOL
-WINAPI
-IntMakeContextCurrentARB(HDC hDrawDC, HDC hReadDC, HGLRC hglrc)
-{
-    struct wgl_context* ctx;
-    struct wgl_context* old_ctx = get_context(IntGetCurrentRC());
-    struct wgl_dc_data* draw_data;
-    struct wgl_dc_data* read_data;
-    const GLCLTPROCTABLE* table;
-    PFN_WGL_MAKE_CONTEXT_CURRENT_ARB make_current;
-    LONG thread_id = (LONG)GetCurrentThreadId();
-    LONG owner_thread;
-
-    if(!hglrc)
+    else if (TRACE_ON(fps))
     {
-        if(old_ctx)
+        static long prev_time, start_time;
+        static unsigned long frames, frames_total;
+
+        DWORD time = GetTickCount();
+        frames++;
+        frames_total++;
+        /* every 1.5 seconds */
+        if (time - prev_time > 1500)
         {
-            IntReleaseContext(old_ctx, FALSE);
-            IntMakeCurrent(NULL, NULL, NULL);
-            IntSetCurrentDispatchTable(IntGetNoContextDispatchTable());
-        }
-        return TRUE;
-    }
-
-    ctx = get_context(hglrc);
-    if(!ctx)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-
-    /* A DC released with its window is no longer a drawable. */
-    draw_data = get_dc_data(hDrawDC);
-    read_data = (!hReadDC || hReadDC == hDrawDC) ? draw_data : get_dc_data(hReadDC);
-    if(!draw_data || !read_data)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-
-    /* The software implementation does not expose this extension. */
-    make_current = ctx->icd_data ? IntGetMakeContextCurrentARB(ctx->icd_data) : NULL;
-    if(!make_current)
-    {
-        SetLastError(ERROR_INVALID_FUNCTION);
-        return FALSE;
-    }
-
-    /* Only DrvSetContext returns the ICD's dispatch table, so an ICD that has
-     * never been bound by wglMakeCurrent in this process cannot be bound here. */
-    table = ctx->icd_data->ProcTable;
-    if(!table)
-    {
-        WARN("ICD %S has no dispatch table yet.\n", ctx->icd_data->DriverName);
-        SetLastError(ERROR_INVALID_OPERATION);
-        return FALSE;
-    }
-
-    if((draw_data->icd_data != ctx->icd_data) || (draw_data->pixelformat != ctx->pixelformat))
-    {
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        return FALSE;
-    }
-    if(read_data->icd_data != ctx->icd_data)
-    {
-        SetLastError(ERROR_INCOMPATIBLE_DEVICE_CONTEXTS_ARB);
-        return FALSE;
-    }
-
-    owner_thread = InterlockedCompareExchange(&ctx->thread_id, thread_id, 0);
-    if(owner_thread != 0 && owner_thread != thread_id)
-    {
-        SetLastError(ERROR_BUSY);
-        return FALSE;
-    }
-
-    if(old_ctx)
-        IntReleaseContext(old_ctx, old_ctx == ctx);
-
-    if(!make_current(hDrawDC, hReadDC, hglrc))
-    {
-        /* As for wglMakeCurrent, a failed bind leaves nothing current. */
-        InterlockedExchange(&ctx->thread_id, 0);
-        IntMakeCurrent(NULL, NULL, NULL);
-        IntSetCurrentDispatchTable(IntGetNoContextDispatchTable());
-        return FALSE;
-    }
-
-    IntSetCurrentDispatchTable(&table->glDispatchTable);
-    IntMakeCurrent(hglrc, hDrawDC, draw_data);
-    return TRUE;
-}
-
-PROC WINAPI wglGetProcAddress(LPCSTR name)
-{
-    struct wgl_context* context = get_context(IntGetCurrentRC());
-    if(!context)
-        return NULL;
-
-    /* This shall fail for opengl 1.1 functions */
-#define USE_GL_FUNC(func, w, x, y, z) if(!strcmp(name, "gl" #func)) return NULL;
-#include "glfuncs.h"
-
-    /* Forward */
-    if(context->icd_data)
-    {
-        if(!strcmp(name, "wglMakeContextCurrentARB"))
-            return IntGetMakeContextCurrentARB(context->icd_data) ? (PROC)IntMakeContextCurrentARB : NULL;
-        return context->icd_data->DrvGetProcAddress(name);
-    }
-    return sw_GetProcAddress(name);
-}
-
-void APIENTRY set_api_table(const GLCLTPROCTABLE* table)
-{
-    IntSetCurrentDispatchTable(&table->glDispatchTable);
-}
-
-BOOL WINAPI wglMakeCurrent(HDC hdc, HGLRC hglrc)
-{
-    struct wgl_context* ctx = get_context(hglrc);
-    struct wgl_context* old_ctx = get_context(IntGetCurrentRC());
-    const GLCLTPROCTABLE* apiTable;
-    LONG thread_id = (LONG)GetCurrentThreadId();
-    LONG owner_thread;
-
-    if(ctx)
-    {
-        struct wgl_dc_data* dc_data = get_dc_data(hdc);
-        if(!dc_data)
-        {
-            ERR("wglMakeCurrent was passed an invalid DC handle.\n");
-            SetLastError(ERROR_INVALID_HANDLE);
-            return FALSE;
-        }
-
-        /* Check compatibility */
-        if((ctx->icd_data != dc_data->icd_data) || (ctx->pixelformat != dc_data->pixelformat))
-        {
-            /* That's bad, man */
-            ERR("HGLRC %p and HDC %p are not compatible.\n", hglrc, hdc);
-            release_dc_data(dc_data);
-            SetLastError(ERROR_INVALID_HANDLE);
-            return FALSE;
-        }
-
-        /* Claim an unbound context, or rebind our current context to this DC. */
-        owner_thread = InterlockedCompareExchange(&ctx->thread_id, thread_id, 0);
-        if(owner_thread != 0 && owner_thread != thread_id)
-        {
-            release_dc_data(dc_data);
-            SetLastError(ERROR_BUSY);
-            return FALSE;
-        }
-
-        /* The ICD must drop the previous drawable before DrvSetContext even for
-         * the same context, which keeps its thread ownership meanwhile. */
-        if(old_ctx)
-            IntReleaseContext(old_ctx, old_ctx == ctx);
-
-        /* Call the ICD or SW implementation */
-        if(ctx->icd_data)
-        {
-            PVOID previous_driver_call = TlsGetValue(PixelFormatInitTlsIndex);
-
-            /* Drivers enumerate DXGI adapters while they bind a context */
-            TlsSetValue(PixelFormatInitTlsIndex, (PVOID)1);
-            apiTable = ctx->icd_data->DrvSetContext(hdc, ctx->dhglrc, set_api_table);
-            TlsSetValue(PixelFormatInitTlsIndex, previous_driver_call);
-            if(!apiTable)
-            {
-                ERR("DrvSetContext failed!\n");
-                /* revert */
-                InterlockedExchange(&ctx->thread_id, 0);
-                IntMakeCurrent(NULL, NULL, NULL);
-                IntSetCurrentDispatchTable(IntGetNoContextDispatchTable());
-                SetLastError(ERROR_INVALID_PARAMETER);
-                return FALSE;
-            }
-            set_api_table(apiTable);
-            if(ctx->icd_data->ProcTable != apiTable)
-                InterlockedExchangePointer((PVOID*)&ctx->icd_data->ProcTable, (PVOID)apiTable);
-            /* Make it current */
-            IntMakeCurrent(hglrc, hdc, dc_data);
-        }
-        else
-        {
-            /* We must set current before, SW implementation relies on it */
-            IntMakeCurrent(hglrc, hdc, dc_data);
-            if(!sw_SetContext(dc_data, ctx->dhglrc))
-            {
-                ERR("sw_SetContext failed!\n");
-                /* revert */
-                IntMakeCurrent(NULL, NULL, NULL);
-                InterlockedExchange(&ctx->thread_id, 0);
-                SetLastError(ERROR_INVALID_PARAMETER);
-                return FALSE;
-            }
-        }
-    }
-    else if(old_ctx)
-    {
-        IntReleaseContext(old_ctx, FALSE);
-        /* Unset it */
-        IntMakeCurrent(NULL, NULL, NULL);
-        IntSetCurrentDispatchTable(IntGetNoContextDispatchTable());
-        /* Test conformance (extreme cases) */
-        return hglrc == NULL;
-    }
-    else
-    {
-        /* Winetest conformance */
-        DWORD objType = GetObjectType(hdc);
-        if (objType != OBJ_DC && objType != OBJ_MEMDC)
-        {
-            if (hdc)
-            {
-                ERR("hdc (%p) is not a DC handle (ObjectType: %d)!\n", hdc, objType);
-            }
-            SetLastError( ERROR_INVALID_HANDLE );
-            return FALSE;
+            TRACE_(fps)("@ approx %.2ffps, total %.2ffps\n",
+                        1000.0*frames/(time - prev_time), 1000.0*frames_total/(time - start_time));
+            prev_time = time;
+            frames = 0;
+            if (start_time == 0) start_time = time;
         }
     }
 
-    return TRUE;
+    return args.ret;
 }
 
-BOOL WINAPI wglRealizeLayerPalette(HDC hdc,
-                                   int iLayerPlane,
-                                   BOOL bRealize)
+/***********************************************************************
+ *		wglCreateLayerContext (OPENGL32.@)
+ */
+HGLRC WINAPI wglCreateLayerContext( HDC hdc, int iLayerPlane )
 {
-    struct wgl_dc_data* dc_data = get_dc_data(hdc);
+    TRACE("(%p,%d)\n", hdc, iLayerPlane);
 
-    if(!dc_data)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
+    if (iLayerPlane == 0) return wglCreateContext( hdc );
 
-    if(!dc_data->pixelformat)
-    {
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        return FALSE;
-    }
-
-    if(dc_data->icd_data)
-        return dc_data->icd_data->DrvRealizeLayerPalette(hdc, iLayerPlane, bRealize);
-
-    /* SW implementation doesn't support this */
-    return FALSE;
+    FIXME("no handler for layer %d\n", iLayerPlane);
+    return NULL;
 }
 
-int WINAPI wglSetLayerPaletteEntries(HDC hdc,
-                                     int iLayerPlane,
-                                     int iStart,
-                                     int cEntries,
-                                     const COLORREF *pcr)
+/***********************************************************************
+ *		wglDescribeLayerPlane (OPENGL32.@)
+ */
+BOOL WINAPI wglDescribeLayerPlane(HDC hdc,
+				  int iPixelFormat,
+				  int iLayerPlane,
+				  UINT nBytes,
+				  LPLAYERPLANEDESCRIPTOR plpd) {
+  FIXME("(%p,%d,%d,%d,%p)\n", hdc, iPixelFormat, iLayerPlane, nBytes, plpd);
+
+  return FALSE;
+}
+
+/***********************************************************************
+ *		wglGetLayerPaletteEntries (OPENGL32.@)
+ */
+int WINAPI wglGetLayerPaletteEntries( HDC hdc, int plane, int start, int count, COLORREF *colors )
 {
-    struct wgl_dc_data* dc_data = get_dc_data(hdc);
-
-    if(!dc_data)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return 0;
-    }
-
-    if(!dc_data->pixelformat)
-    {
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        return 0;
-    }
-
-    if(dc_data->icd_data)
-        return dc_data->icd_data->DrvSetLayerPaletteEntries(hdc, iLayerPlane, iStart, cEntries, pcr);
-
-    /* SW implementation doesn't support this */
+    FIXME( "hdc %p, plane %d, start %d, count %d, colors %p, stub!\n", hdc, plane, start, count, colors );
     return 0;
 }
 
-BOOL WINAPI wglSetPixelFormat(HDC hdc, INT format, const PIXELFORMATDESCRIPTOR *descr)
+/***********************************************************************
+ *		wglGetProcAddress (OPENGL32.@)
+ */
+PROC WINAPI wglGetProcAddress( LPCSTR name )
 {
-    struct wgl_dc_data* dc_data = get_dc_data(hdc);
-    INT sw_format;
-    BOOL ret;
+    struct wglGetProcAddress_params args = { .teb = NtCurrentTeb(), .lpszProc = name };
+    const void *proc;
+    NTSTATUS status;
 
-    TRACE("HDC %p, format %i.\n", hdc, format);
+    if (!name) return NULL;
+    if ((status = UNIX_CALL( wglGetProcAddress, &args )))
+        WARN( "wglGetProcAddress %s returned %#lx\n", debugstr_a(name), status );
+    if (args.ret == (void *)-1) return NULL;
 
-    if(!dc_data)
-    {
-        WARN("Not a valid DC!.\n");
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-
-    if(!format)
-    {
-        WARN("format == 0!\n");
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    if(dc_data->pixelformat)
-    {
-        TRACE("DC format already set, %i.\n", dc_data->pixelformat);
-        return (format == dc_data->pixelformat);
-    }
-
-    if(format <= dc_data->nb_icd_formats)
-    {
-        TRACE("Calling ICD.\n");
-        ret = dc_data->icd_data->DrvSetPixelFormat(hdc, format);
-        if(ret)
-        {
-            TRACE("Success!\n");
-            dc_data->pixelformat = format;
-            /* Keep win32k's window/DC bookkeeping in sync with the ICD. */
-            GdiSetPixelFormat(hdc, format);
-        }
-        return ret;
-    }
-
-    sw_format = format - dc_data->nb_icd_formats;
-    if(sw_format <= dc_data->nb_sw_formats)
-    {
-        TRACE("Calling SW implementation.\n");
-        if (dc_data->icd_data != NULL)
-        {
-            ERR("HDC %p: software format %i chosen although ICD %S offers %u format(s)\n",
-                hdc, sw_format, dc_data->icd_data->DriverName, dc_data->nb_icd_formats);
-        }
-        ret = sw_SetPixelFormat(hdc, dc_data, sw_format);
-        if(ret)
-        {
-            TRACE("Success!\n");
-            /* This is now officially a software-only HDC */
-            dc_data->icd_data = NULL;
-            dc_data->pixelformat = format;
-        }
-        return ret;
-    }
-
-    TRACE("Invalid pixel format!\n");
-    SetLastError(ERROR_INVALID_PARAMETER);
-    return FALSE;
+    proc = extension_procs[(UINT_PTR)args.ret];
+    TRACE( "returning %s -> %p\n", name, proc );
+    return (PROC)proc;
 }
 
-BOOL WINAPI wglShareLists(HGLRC hglrcSrc, HGLRC hglrcDst)
-{
-    struct wgl_context* ctx_src = get_context(hglrcSrc);
-    struct wgl_context* ctx_dst = get_context(hglrcDst);
+/***********************************************************************
+ *		wglRealizeLayerPalette (OPENGL32.@)
+ */
+BOOL WINAPI wglRealizeLayerPalette(HDC hdc,
+				   int iLayerPlane,
+				   BOOL bRealize) {
+  FIXME("()\n");
 
-    if(!ctx_src || !ctx_dst)
-    {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return FALSE;
-    }
-
-    if (ctx_dst->icd_data != ctx_src->icd_data)
-    {
-        SetLastError(ERROR_INVALID_PIXEL_FORMAT);
-        return FALSE;
-    }
-
-    if(ctx_src->icd_data)
-        return ctx_src->icd_data->DrvShareLists(ctx_src->dhglrc, ctx_dst->dhglrc);
-
-    return sw_ShareLists(ctx_src->dhglrc, ctx_dst->dhglrc);
+  return FALSE;
 }
 
-/* Clean up on DLL unload */
-void
-IntDeleteAllContexts(void)
+/***********************************************************************
+ *		wglSetLayerPaletteEntries (OPENGL32.@)
+ */
+int WINAPI wglSetLayerPaletteEntries(HDC hdc,
+				     int iLayerPlane,
+				     int iStart,
+				     int cEntries,
+				     const COLORREF *pcr) {
+  FIXME("(): stub!\n");
+
+  return 0;
+}
+
+/***********************************************************************
+ *		wglGetDefaultProcAddress (OPENGL32.@)
+ */
+PROC WINAPI wglGetDefaultProcAddress( LPCSTR name )
 {
-    struct wgl_context* context;
-    LIST_ENTRY* Entry = ContextListHead.Flink;
+    FIXME( "%s: stub\n", debugstr_a(name));
+    return NULL;
+}
 
-    while (Entry != &ContextListHead)
+GLint WINAPI glDebugEntry( GLint unknown1, GLint unknown2 )
+{
+    return 0;
+}
+
+const GLubyte * WINAPI glGetStringi( GLenum name, GLuint index )
+{
+    struct glGetStringi_params args =
     {
-        LIST_ENTRY* Next = Entry->Flink;
+        .teb = NtCurrentTeb(),
+        .name = name,
+        .index = index,
+    };
+    NTSTATUS status;
+#ifndef _WIN64
+    GLubyte *wow64_str = NULL;
+#endif
 
-        context = CONTAINING_RECORD(Entry, struct wgl_context, ListEntry);
-        wglDeleteContext((HGLRC)context);
-        Entry = Next;
+    TRACE( "name %d, index %d\n", name, index );
+
+#ifndef _WIN64
+    if (UNIX_CALL( glGetStringi, &args ) == STATUS_BUFFER_TOO_SMALL) args.ret = wow64_str = malloc( (size_t)args.ret );
+#endif
+    if ((status = UNIX_CALL( glGetStringi, &args ))) WARN( "glGetStringi returned %#lx\n", status );
+#ifndef _WIN64
+    if (args.ret != wow64_str) free( wow64_str );
+    else if (args.ret) append_wow64_string( (char *)args.ret );
+#endif
+    return args.ret;
+}
+
+/***********************************************************************
+ *              glGetString (OPENGL32.@)
+ */
+const GLubyte * WINAPI glGetString( GLenum name )
+{
+    struct glGetString_params args = { .teb = NtCurrentTeb(), .name = name };
+    NTSTATUS status;
+#ifndef _WIN64
+    GLubyte *wow64_str = NULL;
+#endif
+
+    TRACE( "name %d\n", name );
+
+#ifndef _WIN64
+    if (UNIX_CALL( glGetString, &args ) == STATUS_BUFFER_TOO_SMALL) args.ret = wow64_str = malloc( (size_t)args.ret );
+#endif
+    if ((status = UNIX_CALL( glGetString, &args ))) WARN( "glGetString returned %#lx\n", status );
+#ifndef _WIN64
+    if (args.ret != wow64_str) free( wow64_str );
+    else if (args.ret) append_wow64_string( (char *)args.ret );
+#endif
+    return args.ret;
+}
+
+const char * WINAPI wglGetExtensionsStringARB( HDC hdc )
+{
+    struct wglGetExtensionsStringARB_params args = { .teb = NtCurrentTeb(), .hdc = hdc };
+    NTSTATUS status;
+#ifndef _WIN64
+    char *wow64_str = NULL;
+#endif
+
+    TRACE( "hdc %p\n", hdc );
+
+#ifndef _WIN64
+    if (UNIX_CALL( wglGetExtensionsStringARB, &args ) == STATUS_BUFFER_TOO_SMALL) args.ret = wow64_str = malloc( (size_t)args.ret );
+#endif
+    if ((status = UNIX_CALL( wglGetExtensionsStringARB, &args ))) WARN( "wglGetExtensionsStringARB returned %#lx\n", status );
+#ifndef _WIN64
+    if (args.ret != wow64_str) free( wow64_str );
+    else if (args.ret) append_wow64_string( wow64_str );
+#endif
+    return args.ret;
+}
+
+const char * WINAPI wglGetExtensionsStringEXT(void)
+{
+    struct wglGetExtensionsStringEXT_params args = { .teb = NtCurrentTeb() };
+    NTSTATUS status;
+#ifndef _WIN64
+    char *wow64_str = NULL;
+#endif
+
+    TRACE( "\n" );
+
+#ifndef _WIN64
+    if (UNIX_CALL( wglGetExtensionsStringEXT, &args ) == STATUS_BUFFER_TOO_SMALL) args.ret = wow64_str = malloc( (size_t)args.ret );
+#endif
+    if ((status = UNIX_CALL( wglGetExtensionsStringEXT, &args ))) WARN( "wglGetExtensionsStringEXT returned %#lx\n", status );
+#ifndef _WIN64
+    if (args.ret != wow64_str) free( wow64_str );
+    else if (args.ret) append_wow64_string( wow64_str );
+#endif
+    return args.ret;
+}
+
+const GLchar * WINAPI wglQueryCurrentRendererStringWINE( GLenum attribute )
+{
+    struct wglQueryCurrentRendererStringWINE_params args = { .teb = NtCurrentTeb(), .attribute = attribute };
+    NTSTATUS status;
+#ifndef _WIN64
+    char *wow64_str = NULL;
+#endif
+
+    TRACE( "attribute %d\n", attribute );
+
+#ifndef _WIN64
+    if (UNIX_CALL( wglQueryCurrentRendererStringWINE, &args ) == STATUS_BUFFER_TOO_SMALL) args.ret = wow64_str = malloc( (size_t)args.ret );
+#endif
+    if ((status = UNIX_CALL( wglQueryCurrentRendererStringWINE, &args ))) WARN( "wglQueryCurrentRendererStringWINE returned %#lx\n", status );
+#ifndef _WIN64
+    if (args.ret != wow64_str) free( wow64_str );
+    else if (args.ret) append_wow64_string( wow64_str );
+#endif
+    return args.ret;
+}
+
+const GLchar * WINAPI wglQueryRendererStringWINE( HDC dc, GLint renderer, GLenum attribute )
+{
+    struct wglQueryRendererStringWINE_params args =
+    {
+        .teb = NtCurrentTeb(),
+        .dc = dc,
+        .renderer = renderer,
+        .attribute = attribute,
+    };
+    NTSTATUS status;
+#ifndef _WIN64
+    char *wow64_str = NULL;
+#endif
+
+    TRACE( "dc %p, renderer %d, attribute %d\n", dc, renderer, attribute );
+
+#ifndef _WIN64
+    if (UNIX_CALL( wglQueryRendererStringWINE, &args ) == STATUS_BUFFER_TOO_SMALL) args.ret = wow64_str = malloc( (size_t)args.ret );
+#endif
+    if ((status = UNIX_CALL( wglQueryRendererStringWINE, &args ))) WARN( "wglQueryRendererStringWINE returned %#lx\n", status );
+#ifndef _WIN64
+    if (args.ret != wow64_str) free( wow64_str );
+    else if (args.ret) append_wow64_string( wow64_str );
+#endif
+    return args.ret;
+}
+
+typedef void (WINAPI *gl_debug_message)(GLenum, GLenum, GLuint, GLenum, GLsizei, const GLchar *, const void *);
+
+static NTSTATUS WINAPI call_gl_debug_message_callback( void *args, ULONG size )
+{
+    struct gl_debug_message_callback_params *params = args;
+    gl_debug_message callback = (void *)(UINT_PTR)params->debug_callback;
+    const void *user = (void *)(UINT_PTR)params->debug_user;
+    callback( params->source, params->type, params->id, params->severity,
+              params->length, params->message, user );
+    return STATUS_SUCCESS;
+}
+
+/***********************************************************************
+ *           OpenGL initialisation routine
+ */
+BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, LPVOID reserved )
+{
+    struct process_attach_params params =
+    {
+        .call_gl_debug_message_callback = (UINT_PTR)call_gl_debug_message_callback,
+    };
+    NTSTATUS status;
+
+    switch(reason)
+    {
+    case DLL_PROCESS_ATTACH:
+        if ((status = __wine_init_unix_call()) ||
+            (status = UNIX_CALL( process_attach, &params )))
+        {
+            ERR( "Failed to load unixlib, status %#lx\n", status );
+            return FALSE;
+        }
+
+        /* fallthrough */
+    case DLL_THREAD_ATTACH:
+        if ((status = UNIX_CALL( thread_attach, NtCurrentTeb() )))
+        {
+            WARN( "Failed to initialize thread, status %#lx\n", status );
+            return FALSE;
+        }
+        break;
+
+    case DLL_PROCESS_DETACH:
+        if (reserved) break;
+        UNIX_CALL( process_detach, NULL );
+#ifdef __LIBERNT__
+        liberntgl_process_detach();
+#endif
+#ifndef _WIN64
+        cleanup_wow64_strings();
+#endif
+        /* fallthrough */
+    case DLL_THREAD_DETACH:
+        free( NtCurrentTeb()->glReserved1[WINE_GL_RESERVED_FORMATS_PTR] );
+        return TRUE;
     }
+    return TRUE;
 }

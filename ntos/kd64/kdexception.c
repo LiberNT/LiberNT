@@ -347,6 +347,10 @@ KdpStub(
 
         case BREAKPOINT_PROMPT:
 
+            /* Only the process itself can answer a prompt of user mode */
+            if (PreviousMode != KernelMode)
+                return FALSE;
+
             /* Nothing can be read back, so nothing was read */
             KeSetContextReturnRegister(ContextRecord, 0);
             KdpStepPastServiceBreakpoint(ContextRecord);

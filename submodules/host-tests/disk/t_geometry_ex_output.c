@@ -9,7 +9,8 @@
 #include <hostrt.h>
 #include <string.h>
 
-/* The not-supported contract leaves DetectInfo unwritten. */
+/* The not-supported contract leaves DetectInfo unwritten. disk.h makes the call one on a machine without BIOS data. */
+#ifndef DiskGetDetectInfo
 NTSTATUS
 DiskGetDetectInfo(
     IN PFUNCTIONAL_DEVICE_EXTENSION FdoExtension,
@@ -20,6 +21,7 @@ DiskGetDetectInfo(
     (void)DetectInfo;
     return STATUS_NOT_SUPPORTED;
 }
+#endif
 
 typedef struct _TEST_DEVICE {
     DEVICE_OBJECT Device;

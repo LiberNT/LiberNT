@@ -1940,7 +1940,8 @@ NtNotifyChangeMultipleKeys(
 
     CmpLockRegistry();
 
-    Status = CmpNotifyChangeKey(KeyBody,
+    Status = CmpNotifyChangeKey(MasterKeyHandle,
+                                KeyBody,
                                 SlaveBody,
                                 EventObject,
                                 ApcRoutine,

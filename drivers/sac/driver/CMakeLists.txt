@@ -8,10 +8,15 @@ list(APPEND SOURCE
     concmd.c
     conmgr.c
     data.c
+    device.c
     dispatch.c
     init.c
+    machine.c
     memory.c
+    message.c
     rawchan.c
+    registry.c
+    utf8.c
     util.c
     vtutf8chan.c
     sacdrv.h)

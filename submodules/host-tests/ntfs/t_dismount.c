@@ -5,146 +5,177 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "../hostwdk/include/hostcheck.h"
-#include <string.h>
+#include "drivers/filesystems/ntfs_new/dismount.c"
+#include "drivers/filesystems/ntfs_new/flushvolume.c"
+#include <hostrt.h>
 
-unsigned int HostChecks, HostCheckFailures;
-#define _In_
-#define _Inout_
-#define VOID void
-#define TRUE 1
-#define FALSE 0
-#define NT_SUCCESS(s) ((s) >= 0)
-typedef int NTSTATUS, KIRQL;
-typedef struct { unsigned Flags; } Vpb, VPB, *PVPB;
-typedef struct { Vpb *Vpb; void *DeviceExtension; } Device, *PDEVICE_OBJECT;
-static int Mutex, Spin;
-static void ExAcquireFastMutex(int *M) { ++Mutex; }
-static void ExReleaseFastMutex(int *M) { --Mutex; }
-static void IoAcquireVpbSpinLock(KIRQL *Irql) { ++Spin; *Irql = 0; }
-static void IoReleaseVpbSpinLock(KIRQL Irql) { --Spin; }
+static VolumeContextBlock Volume;
+static StreamContextBlock Stream;
+static FileContextBlock File;
+static FILE_OBJECT Object = { .FsContext = &File };
+static DEVICE_OBJECT Device, Disk;
+static VPB Vpb;
+static ULONG Dismounts, Failed, Closed, Flushes, Gate, CacheFlushes, Purges;
+static BOOLEAN RemoveOnWriteback, SpinHeld, Mapped;
+static NTSTATUS CacheStatus, FlushStatus, WriteStatus, DiskStatus;
 
-enum { STATUS_SUCCESS, STATUS_INVALID_PARAMETER = -1, STATUS_VOLUME_DISMOUNTED = -2,
-       STATUS_DEVICE_BUSY = -3, WriteError = -4, STATUS_IO_DEVICE_ERROR = -5, STATUS_INSUFFICIENT_RESOURCES = -6,
-       STATUS_INVALID_DEVICE_REQUEST = -7 };
-enum { IRP_MJ_FLUSH_BUFFERS = 9 };
-enum { VPB_DIRECT_WRITES_ALLOWED = 1, FSRTL_VOLUME_DISMOUNT, FSRTL_VOLUME_DISMOUNT_FAILED };
-typedef struct { int IsVolumeOpen, DismountedVolume, VolumeUnlocked, CleanupComplete; } File, *PFileContextBlock, *PFILE_OBJECT;
-typedef struct { File *FileObject; } Stack, *PIO_STACK_LOCATION;
-typedef struct {
-    int VolumeStateMutex, Dismounting, Dismounted, DeviceRemoved, FileWrites, PagingWrites;
-    Vpb *DismountVpb;
-    Device *StorageDevice;
-} Volume, *PVolumeContextBlock;
-#define NtfsGetFileContext(f) (f)
-#define WriteBooleanRelease(p, v) (*(p) = (v))
-#define ReadBooleanAcquire(p) (*(p))
-#define ASSERT(e) HOST_CHECK(e)
-#define ExAllocatePoolZero(Type, Size, Tag) (++Allocated, calloc(1, Size))
-#define ExFreePoolWithTag(p, Tag) (--Allocated, free(p))
-#define NtfsCompleteDismount(d, v) abort()
-#define NtfsReleaseDismountedVolume(d) abort()
-#define ExWaitForRundownProtectionRelease(p) (++*(p))
-#define ExReInitializeRundownProtection(p) (--*(p))
-#define KeEnterCriticalRegion()
-#define KeLeaveCriticalRegion()
-#define NtfsAcquireMetadata(v)
-#define NtfsReleaseMetadata(v)
-static int Allocated;
-static unsigned Failed, Closed, Flushes;
-static int RemoveOnWriteback;
-static Device Disk, Control;
-static NTSTATUS WriteStatus, DiskStatus;
-static void FsRtlNotifyVolumeEvent(File *F, int Event) { Failed += Event == FSRTL_VOLUME_DISMOUNT_FAILED; }
-static void NtfsUsnDismountVolume(Volume *V) { ++Closed; }
-static NTSTATUS NtfsFlushVolume(Volume *V, int Purge)
+VOID FASTCALL ExfAcquirePushLockExclusive(PEX_PUSH_LOCK Lock) { HOST_CHECK(Lock == &Volume.MetadataGate); Gate++; }
+VOID FASTCALL ExfReleasePushLockExclusive(PEX_PUSH_LOCK Lock) { HOST_CHECK(Lock == &Volume.MetadataGate); Gate--; }
+VOID NTAPI IoAcquireVpbSpinLock(PKIRQL Irql) { HOST_CHECK(!SpinHeld); SpinHeld = TRUE; *Irql = KeGetCurrentIrql(); }
+VOID NTAPI IoReleaseVpbSpinLock(KIRQL Irql) { HOST_CHECK(SpinHeld && Irql == KeGetCurrentIrql()); SpinHeld = FALSE; }
+
+NTSTATUS NTAPI FsRtlNotifyVolumeEvent(PFILE_OBJECT FileObject, ULONG Event)
 {
-    if (!Purge || !V->Dismounting || !V->FileWrites || V->PagingWrites)
-        abort();
+    HOST_CHECK(FileObject == &Object && !Volume.VolumeStateMutex.Owner);
+    HOST_CHECK(Event == FSRTL_VOLUME_DISMOUNT || Event == FSRTL_VOLUME_DISMOUNT_FAILED);
+    Dismounts += Event == FSRTL_VOLUME_DISMOUNT;
+    Failed += Event == FSRTL_VOLUME_DISMOUNT_FAILED;
     return STATUS_SUCCESS;
 }
-static NTSTATUS NtfsDiskFlushVolumeKm(Device *D)
+
+VOID NtfsUsnDismountVolume(PVolumeContextBlock VolCB) { HOST_CHECK(VolCB == &Volume && VolCB->Dismounted); Closed++; }
+
+/* Writing back and purging the streams still needs paging writes; only new file writes are stopped */
+VOID NTAPI CcFlushCache(PSECTION_OBJECT_POINTERS Pointers, PLARGE_INTEGER Offset, ULONG Length, PIO_STATUS_BLOCK Iosb)
 {
-    Volume *V = D->DeviceExtension;
-    if (D != &Disk || !V->PagingWrites || !V->FileWrites || Mutex || Spin)
-        abort();
-    if (RemoveOnWriteback)
+    HOST_CHECK(Pointers == &Stream.SectionObjectPointers && !Offset && !Length);
+    HOST_CHECK(Volume.Dismounting && Volume.FileWrites.Count == 1 && Volume.PagingWrites.Count == 0);
+    HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Stream.MainResource));
+    CacheFlushes++;
+    Iosb->Status = CacheStatus;
+}
+
+BOOLEAN NTAPI CcPurgeCacheSection(PSECTION_OBJECT_POINTERS Pointers, PLARGE_INTEGER Offset, ULONG Length, ULONG Flags)
+{
+    HOST_CHECK(Pointers == &Stream.SectionObjectPointers && !Offset && !Length && Flags == UNINITIALIZE_CACHE_MAPS);
+    HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Stream.MainResource));
+    Purges++;
+    return !Mapped;
+}
+
+VOID NtfsDereferenceStreamContext(PVolumeContextBlock VolCB, PStreamContextBlock StreamCB)
+{
+    HOST_CHECK(VolCB == &Volume && StreamCB == &Stream && Stream.ReferenceCount == 2);
+    Stream.ReferenceCount--;
+}
+
+static VOID CheckDisk(PDEVICE_OBJECT Target)
+{
+    HOST_CHECK(Target == &Disk && Volume.FileWrites.Count == 1 && Volume.PagingWrites.Count == 1);
+    HOST_CHECK(!Volume.VolumeStateMutex.Owner && !SpinHeld && Gate == 0);
+}
+
+NTSTATUS NtfsDiskFlushVolumeKm(PDEVICE_OBJECT Target)
+{
+    if (Volume.PagingWrites.Count == 0)
     {
-        V->DeviceRemoved = TRUE;
-        V->Dismounted = TRUE;
+        HOST_CHECK(Target == &Disk && Volume.FileWrites.Count == 1);
+        return FlushStatus;
     }
+    CheckDisk(Target);
+    if (RemoveOnWriteback)
+        Volume.DeviceRemoved = Volume.Dismounted = TRUE;
     return WriteStatus;
 }
-static NTSTATUS NtfsPerformDiskIo(int Major, Device *D, unsigned long long Offset, unsigned Length, unsigned char *Buffer)
+
+NTSTATUS NtfsDiskFlushMediaKm(PDEVICE_OBJECT Target)
 {
-    Volume *V = D->DeviceExtension;
-    if (D == &Control)
-        return DiskStatus;
-    if (Major != IRP_MJ_FLUSH_BUFFERS || Offset || Length || Buffer || D != &Disk || !V->PagingWrites || !V->FileWrites || Mutex || Spin)
-        abort();
-    ++Flushes;
+    CheckDisk(Target);
+    Flushes++;
     return DiskStatus;
 }
 
-static NTSTATUS
-#include "dismount_media.h"
-#include "dismount.h"
+static VOID Reset(NTSTATUS Write, NTSTATUS Media)
+{
+    ULONG Bucket;
+
+    if (Volume.DismountVpb)
+        ExFreePoolWithTag(Volume.DismountVpb, TAG_NTFS);
+    RtlZeroMemory(&Volume, sizeof(Volume));
+    RtlZeroMemory(&File, sizeof(File));
+    ExInitializeResourceLite(&Volume.MetadataResource);
+    ExInitializeFastMutex(&Volume.VolumeStateMutex);
+    for (Bucket = 0; Bucket < NTFS_STREAM_HASH_BUCKETS; Bucket++)
+        InitializeListHead(&Volume.StreamHash[Bucket]);
+    for (Bucket = 0; Bucket < NTFS_STREAM_BUCKET_LOCKS; Bucket++)
+        ExInitializeFastMutex(&Volume.StreamBucketMutex[Bucket]);
+    ExInitializeResourceLite(&Stream.MainResource);
+    Stream.ReferenceCount = 1;
+    InsertTailList(&Volume.StreamHash[3], &Stream.HashEntry);
+    Volume.StorageDevice = &Disk;
+    File.IsVolumeOpen = TRUE;
+    Vpb.Flags = VPB_MOUNTED;
+    WriteStatus = Write;
+    DiskStatus = Media;
+    RemoveOnWriteback = FALSE;
+}
+
+static VOID Dismount(NTSTATUS Expected, ULONG MediaFlushes)
+{
+    LONG Allocated = HostPoolAllocations - HostPoolFrees;
+    BOOLEAN Done = NT_SUCCESS(Expected);
+
+    Dismounts = Failed = Closed = Flushes = CacheFlushes = Purges = 0;
+    HOST_CHECK(NtfsDismountVolume(&Device, &Object) == Expected);
+    HOST_CHECK(Dismounts == 1 && Failed == !Done && Closed == Done && Flushes == MediaFlushes);
+    HOST_CHECK(CacheFlushes == 1 && Purges == (CacheStatus == STATUS_SUCCESS) && Stream.ReferenceCount == 1);
+    HOST_CHECK(!Volume.Dismounting && Volume.Dismounted == (Done || Volume.DeviceRemoved));
+    HOST_CHECK(Volume.FileWrites.Count == Done && Volume.PagingWrites.Count == Done);
+    HOST_CHECK(File.DismountedVolume == Done && !!Volume.DismountVpb == Done);
+    HOST_CHECK(Vpb.Flags == (Done ? VPB_MOUNTED | VPB_DIRECT_WRITES_ALLOWED : VPB_MOUNTED));
+    HOST_CHECK(HostPoolAllocations - HostPoolFrees == Allocated + Done);
+    HOST_CHECK(!Volume.VolumeStateMutex.Owner && !SpinHeld && KeGetCurrentIrql() == PASSIVE_LEVEL && !KeAreApcsDisabled());
+}
+
+static VOID Refuse(NTSTATUS Expected)
+{
+
+    Dismounts = 0;
+    HOST_CHECK(NtfsDismountVolume(&Device, &Object) == Expected);
+    HOST_CHECK(Dismounts == 0 && !File.DismountedVolume && Volume.FileWrites.Count == 0 && !Volume.VolumeStateMutex.Owner);
+}
 
 int main(void)
 {
-    Vpb V = {0};
-    static Volume Vol = {0};
-    Device D = { &V, &Vol };
-    File F = { .IsVolumeOpen = TRUE };
-    Stack S = { &F };
-    Vol.StorageDevice = &Disk;
-    Disk.DeviceExtension = &Vol;
-
-    WriteStatus = WriteError;
-    HOST_CHECK(NtfsDismountVolume(&D, &S) == WriteError);
-    HOST_CHECK(!Vol.FileWrites && !Vol.PagingWrites && !Flushes && Failed == 1);
-    HOST_CHECK(!Vol.DismountVpb && !Allocated && !Vol.Dismounting && !Vol.Dismounted);
-    HOST_CHECK(!F.DismountedVolume && !V.Flags && !Closed);
+    Device.DeviceExtension = &Volume;
+    Device.Vpb = &Vpb;
+    Reset(STATUS_DISK_FULL, STATUS_SUCCESS);
+    Dismount(STATUS_DISK_FULL, 0);
     WriteStatus = STATUS_SUCCESS;
     DiskStatus = STATUS_IO_DEVICE_ERROR;
-    HOST_CHECK(NtfsDismountVolume(&D, &S) == STATUS_IO_DEVICE_ERROR);
-    HOST_CHECK(!Vol.FileWrites && !Vol.PagingWrites && !Vol.Dismounting);
-    HOST_CHECK(!Vol.Dismounted && !F.DismountedVolume && !V.Flags);
-    HOST_CHECK(!Closed && Failed == 2 && Flushes == 1 && !Vol.DismountVpb && !Allocated);
+    Dismount(STATUS_IO_DEVICE_ERROR, 1);
     DiskStatus = STATUS_SUCCESS;
-    HOST_CHECK(NtfsDismountVolume(&D, &S) == STATUS_SUCCESS);
-    HOST_CHECK(Vol.Dismounted && F.DismountedVolume && V.Flags == VPB_DIRECT_WRITES_ALLOWED);
-    HOST_CHECK(Vol.FileWrites && Vol.PagingWrites && !Vol.Dismounting);
-    HOST_CHECK(Closed == 1 && Flushes == 2 && !Mutex && !Spin);
-    HOST_CHECK(Vol.DismountVpb && Allocated == 1);
-    free(Vol.DismountVpb);
+    Dismount(STATUS_SUCCESS, 1);
 
-    memset(&Vol, 0, sizeof(Vol));
-    Vol.StorageDevice = &Disk;
-    F.DismountedVolume = V.Flags = Allocated = 0;
-    Closed = Flushes = Failed = 0;
-    DiskStatus = STATUS_INVALID_DEVICE_REQUEST;
-    HOST_CHECK(NtfsDiskFlushMediaKm(&Control) == STATUS_INVALID_DEVICE_REQUEST);
-    HOST_CHECK(NtfsDismountVolume(&D, &S) == STATUS_SUCCESS);
-    HOST_CHECK(Vol.Dismounted && F.DismountedVolume && V.Flags == VPB_DIRECT_WRITES_ALLOWED);
-    HOST_CHECK(Closed == 1 && Flushes == 1 && !Failed && Vol.DismountVpb && Allocated == 1);
-    free(Vol.DismountVpb);
-
-    memset(&Vol, 0, sizeof(Vol));
-    Vol.StorageDevice = &Disk;
-    F.DismountedVolume = V.Flags = Allocated = 0;
-    Closed = Flushes = Failed = 0;
-    WriteStatus = STATUS_INVALID_DEVICE_REQUEST;
-    HOST_CHECK(NtfsDismountVolume(&D, &S) == STATUS_INVALID_DEVICE_REQUEST);
-    HOST_CHECK(!Vol.Dismounted && !Vol.DismountVpb && !Allocated && !Flushes);
-    HOST_CHECK(!Vol.FileWrites && !Vol.PagingWrites && !Vol.Dismounting);
-
+    /* A disk without a write cache refuses the flush, but only the media flush may say so */
+    Reset(STATUS_SUCCESS, STATUS_INVALID_DEVICE_REQUEST);
+    Dismount(STATUS_SUCCESS, 1);
+    Reset(STATUS_INVALID_DEVICE_REQUEST, STATUS_SUCCESS);
+    Dismount(STATUS_INVALID_DEVICE_REQUEST, 0);
     WriteStatus = STATUS_SUCCESS;
     RemoveOnWriteback = TRUE;
-    HOST_CHECK(NtfsDismountVolume(&D, &S) == STATUS_VOLUME_DISMOUNTED);
-    HOST_CHECK(Vol.DeviceRemoved && Vol.Dismounted && !Vol.Dismounting);
-    HOST_CHECK(!Vol.FileWrites && !Vol.PagingWrites && !Vol.DismountVpb && !Allocated);
-    HOST_CHECK(!F.DismountedVolume && !V.Flags && !Mutex && !Spin);
-    HOST_CHECK(!Flushes && !Closed && Failed == 2);
+    Dismount(STATUS_VOLUME_DISMOUNTED, 0);
+
+    /* A stream that cannot be written back or purged keeps the volume */
+    Reset(STATUS_SUCCESS, STATUS_SUCCESS);
+    CacheStatus = STATUS_IO_DEVICE_ERROR;
+    Dismount(STATUS_IO_DEVICE_ERROR, 0);
+    CacheStatus = STATUS_SUCCESS;
+    Mapped = TRUE;
+    Dismount(STATUS_USER_MAPPED_FILE, 0);
+    Mapped = FALSE;
+    FlushStatus = STATUS_DISK_FULL;
+    Dismount(STATUS_DISK_FULL, 0);
+    FlushStatus = STATUS_SUCCESS;
+
+    Volume.Dismounting = TRUE;
+    Refuse(STATUS_DEVICE_BUSY);
+    Volume.Dismounting = FALSE;
+    HostPoolFailAfter = 0;
+    Refuse(STATUS_INSUFFICIENT_RESOURCES);
+    HostPoolFailAfter = -1;
+    HOST_CHECK(!Volume.Dismounting);
+    Volume.Dismounted = TRUE;
+    Refuse(STATUS_VOLUME_DISMOUNTED);
     return HOST_CHECK_DONE();
 }

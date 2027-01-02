@@ -162,6 +162,7 @@ typedef VOID (*MI_HOST_PAUSE_HOOK)(PVOID Context);
 
 extern _Thread_local MI_HOST_PAUSE_HOOK MiHostPauseHook;
 extern _Thread_local PVOID MiHostPauseHookContext;
+extern _Thread_local LONG MiHostSuspendBlocks;
 
 KIRQL MiHostRaiseIrql(KIRQL NewIrql);
 VOID MiHostLowerIrql(KIRQL NewIrql);
@@ -170,6 +171,8 @@ VOID MiHostQueueDpc(MI_HOST_DPC_ROUTINE Routine, PVOID Context);
 #define MI_CACHE_ALIGNED                __attribute__((aligned(64)))
 #define MI_CURRENT_CPU()                MiHostCpu
 #define MI_CAN_WAIT()                   (MiHostIrql <= 1)
+#define MI_BLOCK_SUSPEND()              ((void)++MiHostSuspendBlocks)
+#define MI_ALLOW_SUSPEND()              do { MI_ASSERT(MiHostSuspendBlocks > 0); --MiHostSuspendBlocks; } while (0)
 #define MI_RAISE_TO_DISPATCH(i)         (*(i) = MiHostRaiseIrql(2))
 #define MI_RESTORE_IRQL(i)              MiHostLowerIrql(i)
 #define MI_SPIN_INIT(l)                 ((l)->Held = 0)

@@ -7,7 +7,8 @@
 
 #pragma once
 
-#include <defrag.h>
+#include <windows.h>
+#include "sdk/lib/defrag/defrag.h"
 
 #ifdef __cplusplus
 extern "C" {

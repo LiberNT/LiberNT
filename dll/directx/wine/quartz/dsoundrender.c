@@ -94,9 +94,25 @@ static struct dsound_render *impl_from_IAMDirectSound(IAMDirectSound *iface)
     return CONTAINING_RECORD(iface, struct dsound_render, IAMDirectSound_iface);
 }
 
+#ifdef __LIBERNT__
+static WAVEFORMATEX get_current_format(struct dsound_render *filter)
+{
+    WAVEFORMATEX format = {0};
+
+    EnterCriticalSection(&filter->render_cs);
+    memcpy(&format, filter->sink.pin.mt.pbFormat, sizeof(PCMWAVEFORMAT));
+    LeaveCriticalSection(&filter->render_cs);
+    return format;
+}
+#endif
+
 static REFERENCE_TIME time_from_pos(struct dsound_render *filter, DWORD pos)
 {
+#ifdef __LIBERNT__
+    WAVEFORMATEX format = get_current_format(filter), *wfx = &format;
+#else
     WAVEFORMATEX *wfx = (WAVEFORMATEX *)filter->sink.pin.mt.pbFormat;
+#endif
     REFERENCE_TIME ret = 10000000;
     ret = ret * pos / wfx->nAvgBytesPerSec;
     return ret;
@@ -104,7 +120,11 @@ static REFERENCE_TIME time_from_pos(struct dsound_render *filter, DWORD pos)
 
 static DWORD pos_from_time(struct dsound_render *filter, REFERENCE_TIME time)
 {
+#ifdef __LIBERNT__
+    WAVEFORMATEX format = get_current_format(filter), *wfx = &format;
+#else
     WAVEFORMATEX *wfx = (WAVEFORMATEX *)filter->sink.pin.mt.pbFormat;
+#endif
     REFERENCE_TIME ret = time;
     ret *= wfx->nAvgBytesPerSec;
     ret /= 10000000;
@@ -114,7 +134,11 @@ static DWORD pos_from_time(struct dsound_render *filter, REFERENCE_TIME time)
 
 static void update_positions(struct dsound_render *filter, DWORD *seqwritepos, DWORD *minwritepos)
 {
+#ifdef __LIBERNT__
+    WAVEFORMATEX format = get_current_format(filter), *wfx = &format;
+#else
     WAVEFORMATEX *wfx = (WAVEFORMATEX *)filter->sink.pin.mt.pbFormat;
+#endif
     BYTE *buf1, *buf2;
     DWORD size1, size2, playpos, writepos, old_writepos, old_playpos, adv;
     BOOL writepos_set = filter->writepos < filter->buf_size;
@@ -274,7 +298,11 @@ static HRESULT send_sample_data(struct dsound_render *filter,
         }
         else
         {
+#ifdef __LIBERNT__
+            const WAVEFORMATEX format = get_current_format(filter), *wfx = &format;
+#else
             const WAVEFORMATEX *wfx = (const WAVEFORMATEX *)filter->sink.pin.mt.pbFormat;
+#endif
             char silence = (wfx->wBitsPerSample == 8 ? 0x80 : 0);
 
             memset(buf1, silence, size1);
@@ -290,6 +318,51 @@ static HRESULT send_sample_data(struct dsound_render *filter,
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static HRESULT dsound_render_sink_query_accept(struct strmbase_pin *iface, const AM_MEDIA_TYPE *pmt);
+
+static HRESULT configure_buffer(struct dsound_render *filter, IMediaSample *sample)
+{
+    AM_MEDIA_TYPE *current = &filter->sink.pin.mt, *type;
+    const WAVEFORMATEX *old_format, *new_format;
+    HRESULT hr = S_OK;
+
+    if (IMediaSample_GetMediaType(sample, &type) != S_OK)
+        return S_OK;
+
+    if (dsound_render_sink_query_accept(&filter->sink.pin, type) != S_OK)
+    {
+        DeleteMediaType(type);
+        /* TODO: end the stream and send EC_ERRORABORT */
+        return VFW_E_INVALIDMEDIATYPE;
+    }
+
+    old_format = (const WAVEFORMATEX *)current->pbFormat;
+    new_format = (const WAVEFORMATEX *)type->pbFormat;
+
+    if (old_format->wFormatTag != new_format->wFormatTag
+            || old_format->nChannels != new_format->nChannels
+            || old_format->nBlockAlign != new_format->nBlockAlign
+            || old_format->wBitsPerSample != new_format->wBitsPerSample
+            || (new_format->wFormatTag != WAVE_FORMAT_PCM && old_format->cbSize != new_format->cbSize))
+        hr = VFW_E_TYPE_NOT_ACCEPTED;
+    else if (old_format->nSamplesPerSec != new_format->nSamplesPerSec)
+    {
+        if (FAILED(IDirectSoundBuffer_SetFrequency(filter->dsbuffer, new_format->nSamplesPerSec)))
+            hr = VFW_E_TYPE_NOT_ACCEPTED;
+        else
+        {
+            EnterCriticalSection(&filter->render_cs);
+            strmbase_pin_exchange_media_type(&filter->sink.pin, type);
+            LeaveCriticalSection(&filter->render_cs);
+            IMediaSample_SetMediaType(sample, NULL);
+        }
+    }
+
+    DeleteMediaType(type);
+    return hr;
+}
+#else
 static HRESULT configure_buffer(struct dsound_render *filter, IMediaSample *pSample)
 {
     HRESULT hr;
@@ -326,6 +399,7 @@ static HRESULT configure_buffer(struct dsound_render *filter, IMediaSample *pSam
     }
     return S_OK;
 }
+#endif
 
 static HRESULT render_sample(struct dsound_render *filter, IMediaSample *pSample)
 {

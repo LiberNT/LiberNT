@@ -18,9 +18,20 @@ RtlUnwindWrapper(
     _In_ PEXCEPTION_RECORD ExceptionRecord,
     _In_ PVOID ReturnValue);
 
+/* The x86 emulator of ARM64 Windows has the selectors of a 32-bit system */
+static BOOL HasWow64Selectors(VOID)
+{
+    BOOL (WINAPI *pIsWow64Process2)(HANDLE, PUSHORT, PUSHORT);
+    USHORT ProcessMachine, NativeMachine;
+
+    pIsWow64Process2 = (PVOID)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2");
+    return pIsWow64Process2 != NULL &&
+           pIsWow64Process2(GetCurrentProcess(), &ProcessMachine, &NativeMachine) &&
+           NativeMachine == IMAGE_FILE_MACHINE_AMD64;
+}
+
 START_TEST(RtlUnwind)
 {
-    BOOL IsWow64;
 
     RtlZeroMemory(&g_InContext, sizeof(g_InContext));
     RtlZeroMemory(&g_OutContext, sizeof(g_OutContext));
@@ -41,7 +52,7 @@ START_TEST(RtlUnwind)
     ok_eq_hex(g_OutContext.Edx, 0ul);
     ok_eq_hex(g_OutContext.Esi, 0ul);
     ok_eq_hex(g_OutContext.Edi, 0ul);
-    if (IsWow64Process(NtCurrentProcess(), &IsWow64) && IsWow64)
+    if (HasWow64Selectors())
     {
         ok_eq_hex(g_OutContext.SegCs, 0x23ul);
         ok_eq_hex(g_OutContext.SegDs, 0x2bul);

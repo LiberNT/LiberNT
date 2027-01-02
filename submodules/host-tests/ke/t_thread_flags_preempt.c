@@ -94,7 +94,7 @@ int main(void)
     Pages = mmap(NULL, THREAD_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     HOST_CHECK(Pages != MAP_FAILED && sizeof(*Thread) <= THREAD_BYTES - PAGE);
     Thread = (PKTHREAD)(Pages + PAGE - FLAGS_END);
-    Pcr.Self = (PKPCR)&Pcr;
+    Pcr.Self = (PVOID)&Pcr;
     Pcr.CurrentPrcb = Prcb;
     for (Level = 0; Level < MAXIMUM_PRIORITY; Level++)
         InitializeListHead(&Prcb->DispatcherReadyListHead[Level]);
