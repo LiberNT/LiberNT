@@ -265,6 +265,73 @@ BOOL msi_create_full_path( MSIPACKAGE *package, const WCHAR *path )
     return ret;
 }
 
+#ifdef __LIBERNT__
+static HKEY open_folders_key(void)
+{
+    HKEY hkey;
+
+    if (RegCreateKeyExW( HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\Folders", 0, NULL,
+                         0, KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY, NULL, &hkey, NULL )) return NULL;
+    return hkey;
+}
+
+BOOL msi_create_folder( MSIPACKAGE *package, const WCHAR *path, BOOL persistent )
+{
+    WCHAR *dir, *slash;
+    HKEY hkey;
+    BOOL ret;
+
+    if (!path || !(dir = msi_normalize_path( path ))) return FALSE;
+    if ((slash = wcsrchr( dir, '\\' ))) *slash = 0;
+
+    ret = create_directory( package, dir );
+    if (!ret && GetLastError() == ERROR_PATH_NOT_FOUND && wcschr( dir, '\\' ))
+    {
+        WCHAR *parent = wcsrchr( dir, '\\' );
+
+        *parent = 0;
+        ret = msi_create_folder( package, dir, persistent );
+        *parent = '\\';
+        ret = ret && create_directory( package, dir );
+    }
+    if (!ret) ret = GetLastError() == ERROR_ALREADY_EXISTS;
+    else if ((hkey = open_folders_key()))
+    {
+        if (slash) *slash = '\\';
+        msi_reg_set_val_str( hkey, dir, persistent ? L"1" : L"" );
+        RegCloseKey( hkey );
+    }
+    free( dir );
+    return ret;
+}
+
+void msi_remove_folder( MSIPACKAGE *package, const WCHAR *path, BOOL persistent )
+{
+    WCHAR *dir = path ? msi_normalize_path( path ) : NULL, *value, *p;
+    HKEY hkey = open_folders_key();
+    BOOL stop;
+
+    while (hkey && dir && (p = wcsrchr( dir, '\\' )))
+    {
+        if (!(value = msi_reg_get_val_str( hkey, dir ))) break;
+        stop = value[0] && !persistent;
+        free( value );
+        if (stop) break;
+
+        *p = 0;
+        if (!msi_remove_directory( package, dir ) && GetLastError() != ERROR_FILE_NOT_FOUND &&
+            GetLastError() != ERROR_PATH_NOT_FOUND) break;
+        *p = '\\';
+        RegDeleteValueW( hkey, dir );
+        *p = 0;
+        if (!(p = wcsrchr( dir, '\\' ))) break;
+        p[1] = 0;
+    }
+    if (hkey) RegCloseKey( hkey );
+    free( dir );
+}
+#endif
+
 static void file_update_ui( MSIPACKAGE *package, MSIFILE *f, const WCHAR *action )
 {
     MSIRECORD *uirow;
@@ -651,7 +718,11 @@ static UINT create_folder( MSIPACKAGE *package, const WCHAR *dir )
     folder = msi_get_loaded_folder( package, dir );
     if (folder->State == FOLDER_STATE_UNINITIALIZED)
     {
+#ifdef __LIBERNT__
+        msi_create_folder( package, install_path, FALSE );
+#else
         msi_create_full_path( package, install_path );
+#endif
         folder->State = FOLDER_STATE_CREATED;
     }
     return ERROR_SUCCESS;
@@ -1322,7 +1393,11 @@ static UINT ITERATE_MoveFiles( MSIRECORD *rec, LPVOID param )
 
     if (msi_get_file_attributes( package, destdir ) == INVALID_FILE_ATTRIBUTES)
     {
+#ifdef __LIBERNT__
+        if (!msi_create_folder( package, destdir, FALSE ))
+#else
         if (!msi_create_full_path( package, destdir ))
+#endif
         {
             WARN( "failed to create directory %lu\n", GetLastError() );
             goto done;
@@ -1417,7 +1492,11 @@ static WCHAR *get_duplicate_filename( MSIPACKAGE *package, MSIRECORD *row, const
     }
 
     dst = msi_build_directory_name( 2, dst_path, dst_name );
+#ifdef __LIBERNT__
+    msi_create_folder( package, dst_path, FALSE );
+#else
     msi_create_full_path( package, dst_path );
+#endif
 
     free( dst_name );
     free( dst_path );
@@ -1549,6 +1628,10 @@ static UINT ITERATE_RemoveDuplicateFiles( MSIRECORD *row, LPVOID param )
     {
         WARN( "failed to delete duplicate file %s (%lu)\n", debugstr_w(dest), GetLastError() );
     }
+#ifdef __LIBERNT__
+    PathRemoveFileSpecW( dest );
+    msi_remove_folder( package, dest, FALSE );
+#endif
 
     uirow = MSI_CreateRecord( 9 );
     MSI_RecordSetStringW( uirow, 1, MSI_RecordGetString( row, 1 ) );
@@ -1684,6 +1767,7 @@ done:
     return ret;
 }
 
+#ifndef __LIBERNT__
 static void remove_folder( MSIFOLDER *folder )
 {
     FolderList *fl;
@@ -1697,6 +1781,7 @@ static void remove_folder( MSIFOLDER *folder )
         if (RemoveDirectoryW( folder->ResolvedTarget )) folder->State = FOLDER_STATE_REMOVED;
     }
 }
+#endif
 
 UINT ACTION_RemoveFiles( MSIPACKAGE *package )
 {
@@ -1791,7 +1876,11 @@ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
         else
         {
             MSIFOLDER *folder = msi_get_loaded_folder( package, comp->Directory );
+#ifdef __LIBERNT__
+            if (folder) msi_remove_folder( package, folder->ResolvedTarget, FALSE );
+#else
             if (folder) remove_folder( folder );
+#endif
         }
     }
     return ERROR_SUCCESS;

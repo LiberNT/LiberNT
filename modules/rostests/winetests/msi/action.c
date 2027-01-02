@@ -5189,7 +5189,10 @@ static void test_create_remove_folder(void)
     ok(!pf_exists("msitest\\second\\two.txt"), "file not removed\n");
     ok(!pf_exists("msitest\\second"), "directory not removed\n");
     ok(!pf_exists("msitest\\third"), "directory not removed\n");
-    todo_wine ok(!pf_exists("msitest"), "directory not removed\n");
+#ifndef __LIBERNT__
+    todo_wine
+#endif
+    ok(!pf_exists("msitest"), "directory not removed\n");
 
 error:
     DeleteFileA("msitest\\first\\one.txt");
@@ -5822,7 +5825,10 @@ static void test_create_remove_shortcut(void)
 
     ok(!delete_pf("msitest\\shortcut.lnk", TRUE), "file not removed\n");
     ok(!delete_pf("msitest\\target.txt", TRUE), "file not removed\n");
-    todo_wine ok(!delete_pf("msitest", FALSE), "directory not removed\n");
+#ifndef __LIBERNT__
+    todo_wine
+#endif
+    ok(!delete_pf("msitest", FALSE), "directory not removed\n");
 
 error:
     DeleteFileA("msitest\\target.txt");
