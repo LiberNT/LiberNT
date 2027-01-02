@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     Contracts.c
     CorBindToRuntimeEx.c
+    GetRequestedRuntimeInfo.c
     Mono.c
     Runtime.c
     testlist.c)
