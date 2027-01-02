@@ -3,6 +3,12 @@
 # PURPOSE:     Boot loader host-test build configuration
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME bootloader.image_aliases COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/image-alias-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
+
 if(NOT CMAKE_HOST_WIN32)
     set(BOOTLOADER_TEST_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
 
