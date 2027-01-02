@@ -873,6 +873,13 @@ Return Value:
                 return ExceptionCode;
             }
 
+            if (!CdShouldPromptForMedia( IoGetCurrentIrpStackLocation( Irp ), ExceptionCode )) {
+
+                IoSetDeviceToVerify( Thread, NULL );
+                CdCompleteRequest( IrpContext, Irp, ExceptionCode );
+                return ExceptionCode;
+            }
+
             //
             //  This routine actually causes the pop-up.  It usually
             //  does this by queuing an APC to the callers thread,
