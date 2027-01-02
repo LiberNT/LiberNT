@@ -162,6 +162,7 @@ option(HOST_TEST_PARPORT "Build native parallel port driver tests" ON)
 option(HOST_TEST_CDFS "Build native CD-ROM file system tests" ON)
 option(HOST_TEST_UDFS "Build native UDF file system tests" ON)
 option(HOST_TEST_STORPORT "Build native storage port driver tests" ON)
+option(HOST_TEST_STORAHCI "Build native Storport AHCI miniport tests" ON)
 option(HOST_TEST_SERIAL "Build native serial enumerator driver tests" ON)
 option(HOST_TEST_BLUETOOTH "Build native Bluetooth driver tests" ON)
 option(HOST_TEST_EXFAT "Build native exFAT driver tests" ON)
@@ -552,6 +553,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_STORPORT)
     add_subdirectory(storport)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_STORAHCI)
+    add_subdirectory(storahci)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_SERIAL)
