@@ -48,6 +48,8 @@ SessionLifecycle(void)
     SessionProcessInitialize(&Outsider, &Native[2]);
     MiSessionTestCurrent = &Leader;
     CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
+    CHECK(MmGetSessionIdEx(&Leader) == Id);
+    CHECK(MmGetSessionId(&Leader) == Id);
     Status = MmSessionDelete(Id + 1);
     CHECK(Status == STATUS_INVALID_PARAMETER);
     if (Status != STATUS_INVALID_PARAMETER)
@@ -73,6 +75,7 @@ SessionLifecycle(void)
     MiSessionTestCurrent = &Leader;
     CHECK(MmSessionDelete(Id) == STATUS_SUCCESS);
     CHECK(Leader.Session == NULL && !(Leader.Flags & PSF_PROCESS_IN_SESSION_BIT));
+    CHECK(MmGetSessionIdEx(&Leader) == (ULONG)-1);
     CHECK(Child.Session == Session && MmGetSessionId(&Child) == Id);
     CHECK(MmSessionDelete(Id) == STATUS_UNABLE_TO_FREE_VM);
     CHECK(MmSessionCreate(&NextId) == STATUS_SUCCESS && NextId != Id);
@@ -231,9 +234,16 @@ SessionSetKeepsProcess(void)
     MiSessionAddProcess(&Keeper0);
     MiSessionAddProcess(&Mover);
     CHECK(MmSessionDelete(Id0) == STATUS_SUCCESS);
+    CHECK(MmGetNewProcessSessionId() == 0);
     CHECK(MmSessionCreate(&Id1) == STATUS_SUCCESS && Id1 != Id0);
+    CHECK(MmGetSessionId(&Leader) == Id1 && MmGetNewProcessSessionId() == Id1);
     MiSessionAddProcess(&Keeper1);
+    CHECK(MmGetSessionId(&Keeper1) == Id1);
+    MiSessionTestCurrent = &Keeper1;
+    CHECK(MmGetNewProcessSessionId() == Id1);
+    MiSessionTestCurrent = &Leader;
     CHECK(MmSessionDelete(Id1) == STATUS_SUCCESS);
+    CHECK(MmGetNewProcessSessionId() == 0);
     Session0 = Mover.Session;
 
     CHECK(MmSetProcessSession(&Mover, Id0) == STATUS_SUCCESS && Mover.Session == Session0);

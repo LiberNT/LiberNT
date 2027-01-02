@@ -5,6 +5,7 @@
  * PURPOSE:         Battery Class Driver
  * PROGRAMMERS:     Cameron Gutman (cameron.gutman@reactos.org)
  *                  Ahmed ARIF (arif.ing@outlook.com)
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include <battc.h>
@@ -12,14 +13,85 @@
 #define NDEBUG
 #include <debug.h>
 
+static IO_CSQ_INSERT_IRP BattcCsqInsertIrp;
+static IO_CSQ_REMOVE_IRP BattcCsqRemoveIrp;
+static IO_CSQ_PEEK_NEXT_IRP BattcCsqPeekNextIrp;
+static IO_CSQ_ACQUIRE_LOCK BattcCsqAcquireLock;
+static IO_CSQ_RELEASE_LOCK BattcCsqReleaseLock;
+static IO_CSQ_COMPLETE_CANCELED_IRP BattcCsqCompleteCanceledIrp;
+static KDEFERRED_ROUTINE BattcWaitTimerDpc;
+static WORKER_THREAD_ROUTINE BattcWaitWorker;
+
+static const GUID *BattcWmiGuids[] =
+{
+    &BATTERY_STATUS_WMI_GUID,
+    &BATTERY_RUNTIME_WMI_GUID,
+    &BATTERY_TEMPERATURE_WMI_GUID,
+    &BATTERY_FULL_CHARGED_CAPACITY_WMI_GUID,
+    &BATTERY_CYCLE_COUNT_WMI_GUID,
+    &BATTERY_STATIC_DATA_WMI_GUID
+};
+
 NTSTATUS
 NTAPI
-DriverEntry(PDRIVER_OBJECT DriverObject,
-            PUNICODE_STRING RegistryPath)
+DriverEntry(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PUNICODE_STRING RegistryPath)
 {
-    DPRINT("Battery class driver initialized\n");
+    UNREFERENCED_PARAMETER(DriverObject);
+    UNREFERENCED_PARAMETER(RegistryPath);
 
     return STATUS_SUCCESS;
+}
+
+static
+VOID
+BattcRelease(
+    _Inout_ PBATTC_DEVICE Device)
+{
+    LONG References;
+
+    References = InterlockedDecrement(&Device->References);
+    ASSERT(References >= 0);
+    if (References == 0)
+        KeSetEvent(&Device->Released, IO_NO_INCREMENT, FALSE);
+}
+
+static
+BOOLEAN
+BattcAcquire(
+    _Inout_ PBATTC_DEVICE Device)
+{
+    InterlockedIncrement(&Device->References);
+    if (!Device->Removing)
+        return TRUE;
+
+    BattcRelease(Device);
+    return FALSE;
+}
+
+static
+VOID
+BattcCompleteIrp(
+    _Inout_ PIRP Irp,
+    _In_ NTSTATUS Status,
+    _In_ ULONG_PTR Information)
+{
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = Information;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+static
+VOID
+BattcCompleteWait(
+    _Inout_ PBATTC_DEVICE Device,
+    _Inout_ PIRP Irp,
+    _In_ NTSTATUS Status,
+    _In_ ULONG_PTR Information)
+{
+    BattcCompleteIrp(Irp, Status, Information);
+    BattcRelease(Device);
 }
 
 static
@@ -55,38 +127,25 @@ BattcTakeFirstLook(
 
 static
 ULONG
-BattcWaitCode(
+BattcRequestCode(
     _In_ PIRP Irp)
 {
     return IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode;
 }
 
-static IO_CSQ_INSERT_IRP_EX BattcCsqInsertIrp;
-static IO_CSQ_REMOVE_IRP BattcCsqRemoveIrp;
-static IO_CSQ_PEEK_NEXT_IRP BattcCsqPeekNextIrp;
-static IO_CSQ_ACQUIRE_LOCK BattcCsqAcquireLock;
-static IO_CSQ_RELEASE_LOCK BattcCsqReleaseLock;
-static IO_CSQ_COMPLETE_CANCELED_IRP BattcCsqCompleteCanceledIrp;
-
 static
-NTSTATUS
+VOID
 NTAPI
 BattcCsqInsertIrp(
     _In_ PIO_CSQ Csq,
-    _In_ PIRP Irp,
-    _In_ PVOID InsertContext)
+    _In_ PIRP Irp)
 {
-    PBATTERY_CLASS_DATA BattClass = CONTAINING_RECORD(Csq, BATTERY_CLASS_DATA, WaitQueue);
+    PBATTC_DEVICE Device = CONTAINING_RECORD(Csq, BATTC_DEVICE, WaitQueue);
 
-    UNREFERENCED_PARAMETER(InsertContext);
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
-    ASSERT(BattcWaitCode(Irp) == IOCTL_BATTERY_QUERY_TAG || BattcWaitCode(Irp) == IOCTL_BATTERY_QUERY_STATUS);
+    ASSERT(BattcRequestCode(Irp) == IOCTL_BATTERY_QUERY_TAG || BattcRequestCode(Irp) == IOCTL_BATTERY_QUERY_STATUS);
 
-    if (BattClass->QueueClosed)
-        return STATUS_DEVICE_REMOVED;
-
-    InsertTailList(&BattClass->WaitList, &Irp->Tail.Overlay.ListEntry);
-    return STATUS_SUCCESS;
+    InsertTailList(&Device->WaitList, &Irp->Tail.Overlay.ListEntry);
 }
 
 static
@@ -110,14 +169,14 @@ BattcCsqPeekNextIrp(
     _In_opt_ PIRP Irp,
     _In_opt_ PVOID PeekContext)
 {
-    PBATTERY_CLASS_DATA BattClass = CONTAINING_RECORD(Csq, BATTERY_CLASS_DATA, WaitQueue);
+    PBATTC_DEVICE Device = CONTAINING_RECORD(Csq, BATTC_DEVICE, WaitQueue);
     PLIST_ENTRY Entry;
 
     UNREFERENCED_PARAMETER(PeekContext);
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
-    Entry = Irp != NULL ? Irp->Tail.Overlay.ListEntry.Flink : BattClass->WaitList.Flink;
-    if (Entry == &BattClass->WaitList)
+    Entry = Irp != NULL ? Irp->Tail.Overlay.ListEntry.Flink : Device->WaitList.Flink;
+    if (Entry == &Device->WaitList)
         return NULL;
 
     return CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
@@ -131,9 +190,7 @@ BattcCsqAcquireLock(
     _In_ PIO_CSQ Csq,
     _Out_ _At_(*Irql, _IRQL_saves_) PKIRQL Irql)
 {
-    PBATTERY_CLASS_DATA BattClass = CONTAINING_RECORD(Csq, BATTERY_CLASS_DATA, WaitQueue);
-
-    KeAcquireSpinLock(&BattClass->QueueLock, Irql);
+    KeAcquireSpinLock(&CONTAINING_RECORD(Csq, BATTC_DEVICE, WaitQueue)->QueueLock, Irql);
 }
 
 _IRQL_requires_(DISPATCH_LEVEL)
@@ -144,9 +201,7 @@ BattcCsqReleaseLock(
     _In_ PIO_CSQ Csq,
     _In_ _IRQL_restores_ KIRQL Irql)
 {
-    PBATTERY_CLASS_DATA BattClass = CONTAINING_RECORD(Csq, BATTERY_CLASS_DATA, WaitQueue);
-
-    KeReleaseSpinLock(&BattClass->QueueLock, Irql);
+    KeReleaseSpinLock(&CONTAINING_RECORD(Csq, BATTC_DEVICE, WaitQueue)->QueueLock, Irql);
 }
 
 static
@@ -156,167 +211,139 @@ BattcCsqCompleteCanceledIrp(
     _In_ PIO_CSQ Csq,
     _In_ PIRP Irp)
 {
-    UNREFERENCED_PARAMETER(Csq);
-
-    Irp->IoStatus.Status = STATUS_CANCELLED;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    BattcCompleteWait(CONTAINING_RECORD(Csq, BATTC_DEVICE, WaitQueue), Irp, STATUS_CANCELLED, 0);
 }
 
-/* Decides a tag or status wait; on TRUE the IRP holds the status and data to complete it with */
-/* A status read within the interval answers the class, unless a notification or a poll asks for a new one */
 static
 NTSTATUS
 BattcReadStatus(
-    _In_ PBATTERY_CLASS_DATA BattClass,
+    _Inout_ PBATTC_DEVICE Device,
     _In_ ULONG Tag,
     _In_ ULONGLONG Now,
     _In_ BOOLEAN Force,
-    _Out_ PBATTERY_STATUS BattStatus)
+    _Out_ PBATTERY_STATUS BatteryStatus)
 {
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    if (BattClass->StatusValid &&
-        BattClass->StatusTag == Tag &&
-        Now < BattClass->StatusTime + BATTERY_NOTIFY_INTERVAL &&
-        (!Force || BattClass->StatusPass == BattClass->PassNumber))
+    if (Device->StatusValid &&
+        Device->StatusTag == Tag &&
+        Now < Device->StatusTime + BATTC_NOTIFY_INTERVAL &&
+        (!Force || Device->StatusPass == Device->PassNumber))
     {
-        ASSERT(BattClass->StatusTime <= Now);
-        *BattStatus = BattClass->LastStatus;
+        ASSERT(Device->StatusTime <= Now);
+        *BatteryStatus = Device->LastStatus;
         return STATUS_SUCCESS;
     }
 
-    RtlZeroMemory(BattStatus, sizeof(*BattStatus));
-    Status = BattClass->MiniportInfo.QueryStatus(BattClass->MiniportInfo.Context, Tag, BattStatus);
-    BattClass->StatusValid = NT_SUCCESS(Status);
+    RtlZeroMemory(BatteryStatus, sizeof(*BatteryStatus));
+    Status = Device->Miniport.QueryStatus(Device->Miniport.Context, Tag, BatteryStatus);
+    Device->StatusValid = NT_SUCCESS(Status);
     if (!NT_SUCCESS(Status))
         return Status;
 
-    BattClass->LastStatus = *BattStatus;
-    BattClass->StatusTag = Tag;
-    BattClass->StatusTime = Now;
-    BattClass->StatusPass = BattClass->PassNumber;
+    Device->LastStatus = *BatteryStatus;
+    Device->StatusTag = Tag;
+    Device->StatusTime = Now;
+    Device->StatusPass = Device->PassNumber;
     return STATUS_SUCCESS;
 }
 
 static
-BOOLEAN
-BattcWaitDone(
-    _In_ PBATTERY_CLASS_DATA BattClass,
-    _Inout_ PIRP Irp,
-    _In_ ULONGLONG Now,
-    _In_ BOOLEAN Refresh,
-    _In_ BOOLEAN Recheck)
+NTSTATUS
+BattcDecideTagWait(
+    _Inout_ PBATTC_DEVICE Device,
+    _Out_ PULONG BatteryTag,
+    _In_ BOOLEAN Expired)
 {
-    BATTERY_WAIT_STATUS Wait;
-    BATTERY_STATUS BattStatus;
-    BOOLEAN Expired;
+    ULONG Tag = BATTERY_TAG_INVALID;
     NTSTATUS Status;
-    ULONG Tag;
 
     PAGED_CODE();
 
-    Expired = Now >= BattcGetDeadline(Irp);
-    Irp->IoStatus.Information = 0;
-
-    if (BattcWaitCode(Irp) == IOCTL_BATTERY_QUERY_TAG)
+    if (Device->TagState != BattcTagNone)
     {
-        /* With no battery the miniport is asked again only once it notifies */
-        if (BattClass->TagState != BATTERY_TAG_NONE)
+        Status = Device->Miniport.QueryTag(Device->Miniport.Context, &Tag);
+        if (NT_SUCCESS(Status) && Tag != BATTERY_TAG_INVALID)
         {
-            Tag = BATTERY_TAG_INVALID;
-            Status = BattClass->MiniportInfo.QueryTag(BattClass->MiniportInfo.Context, &Tag);
-            if (NT_SUCCESS(Status) && Tag != BATTERY_TAG_INVALID)
-            {
-                BattClass->CachedTag = Tag;
-                BattClass->TagState = BATTERY_TAG_CACHED;
-                *(PULONG)Irp->AssociatedIrp.SystemBuffer = Tag;
-                Irp->IoStatus.Information = sizeof(ULONG);
-                Irp->IoStatus.Status = Status;
-                return TRUE;
-            }
-
-            BattClass->TagState = BATTERY_TAG_NONE;
-            BattClass->StatusValid = FALSE;
+            Device->CachedTag = Tag;
+            Device->TagState = BattcTagCached;
+            *BatteryTag = Tag;
+            return STATUS_SUCCESS;
         }
 
-        if (!Expired)
-            return FALSE;
-
-        *(PULONG)Irp->AssociatedIrp.SystemBuffer = BATTERY_TAG_INVALID;
-        Irp->IoStatus.Information = sizeof(ULONG);
-        Irp->IoStatus.Status = STATUS_NO_SUCH_DEVICE;
-        return TRUE;
+        Device->TagState = BattcTagNone;
+        Device->StatusValid = FALSE;
     }
 
-    ASSERT(BattcWaitCode(Irp) == IOCTL_BATTERY_QUERY_STATUS);
+    if (!Expired)
+        return STATUS_PENDING;
 
-    /* The input and the output share the system buffer, so the criteria are read before any status is written */
-    Wait = *(PBATTERY_WAIT_STATUS)Irp->AssociatedIrp.SystemBuffer;
+    *BatteryTag = BATTERY_TAG_INVALID;
+    return STATUS_NO_SUCH_DEVICE;
+}
 
-    /* A status request names the tag the class last read from the miniport */
-    if (BattClass->TagState != BATTERY_TAG_CACHED || Wait.BatteryTag != BattClass->CachedTag)
-    {
-        Irp->IoStatus.Status = STATUS_NO_SUCH_DEVICE;
-        return TRUE;
-    }
+static
+NTSTATUS
+BattcDecideStatusWait(
+    _Inout_ PBATTC_DEVICE Device,
+    _Inout_ PIRP Irp,
+    _In_ ULONGLONG Now,
+    _In_ BOOLEAN Expired,
+    _In_ BOOLEAN Refresh,
+    _In_ BOOLEAN Recheck)
+{
+    BATTERY_WAIT_STATUS Wait = *(PBATTERY_WAIT_STATUS)Irp->AssociatedIrp.SystemBuffer;
+    BATTERY_STATUS BatteryStatus;
+    NTSTATUS Status;
 
-    /* A waiting request is looked at again only on a notification, a poll, an update or its deadline */
+    PAGED_CODE();
+
+    if (Device->TagState != BattcTagCached || Wait.BatteryTag != Device->CachedTag)
+        return STATUS_NO_SUCH_DEVICE;
+
     if (!BattcTakeFirstLook(Irp) && !Recheck && !Expired)
-        return FALSE;
+        return STATUS_PENDING;
 
-    Status = BattcReadStatus(BattClass, Wait.BatteryTag, Now, Refresh, &BattStatus);
+    Status = BattcReadStatus(Device, Wait.BatteryTag, Now, Refresh, &BatteryStatus);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-    /* A failed query means the tag died: only the waiter can tell its owner to ask for the new one */
-    if (NT_SUCCESS(Status) &&
-        !Expired &&
-        BattStatus.PowerState == Wait.PowerState &&
-        BattStatus.Capacity >= Wait.LowCapacity &&
-        BattStatus.Capacity <= Wait.HighCapacity)
+    if (!Expired &&
+        BatteryStatus.PowerState == Wait.PowerState &&
+        BatteryStatus.Capacity >= Wait.LowCapacity &&
+        BatteryStatus.Capacity <= Wait.HighCapacity)
     {
-        return FALSE;
+        return STATUS_PENDING;
     }
 
-    Irp->IoStatus.Status = Status;
-    if (NT_SUCCESS(Status))
-    {
-        RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer, &BattStatus, sizeof(BattStatus));
-        Irp->IoStatus.Information = sizeof(BattStatus);
-    }
-
-    return TRUE;
+    *(PBATTERY_STATUS)Irp->AssociatedIrp.SystemBuffer = BatteryStatus;
+    return STATUS_SUCCESS;
 }
 
 static
 VOID
 BattcQueueWaitPass(
-    _In_ PBATTERY_CLASS_DATA BattClass)
+    _Inout_ PBATTC_DEVICE Device)
 {
     KIRQL Irql;
 
     ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
 
-    KeAcquireSpinLock(&BattClass->PassLock, &Irql);
-    if (BattClass->Unloading)
+    KeAcquireSpinLock(&Device->PassLock, &Irql);
+    if (Device->PassQueued)
     {
-        ASSERT(BattClass->QueueClosed);
+        Device->PassAgain = TRUE;
     }
-    else if (BattClass->PassQueued)
+    else if (!Device->PassClosed)
     {
-        BattClass->PassAgain = TRUE;
+        Device->PassQueued = TRUE;
+        KeClearEvent(&Device->PassIdle);
+        ExQueueWorkItem(&Device->PassWorkItem, DelayedWorkQueue);
     }
-    else
-    {
-        BattClass->PassQueued = TRUE;
-        KeClearEvent(&BattClass->PassIdle);
-        ExQueueWorkItem(&BattClass->PassWorkItem, DelayedWorkQueue);
-    }
-    KeReleaseSpinLock(&BattClass->PassLock, Irql);
+    KeReleaseSpinLock(&Device->PassLock, Irql);
 }
-
-static KDEFERRED_ROUTINE BattcWaitTimerDpc;
 
 static
 VOID
@@ -338,20 +365,20 @@ BattcWaitTimerDpc(
 static
 VOID
 BattcArmStatusNotify(
-    _In_ PBATTERY_CLASS_DATA BattClass,
+    _Inout_ PBATTC_DEVICE Device,
     _In_ PBATTERY_WAIT_STATUS Wait)
 {
     BATTERY_NOTIFY Notify;
-    NTSTATUS Status;
+    NTSTATUS Status = STATUS_NOT_SUPPORTED;
 
     PAGED_CODE();
 
-    if (BattClass->NotifySet &&
-        BattClass->ArmedArrivals == BattClass->StatusArrivals &&
-        BattClass->NotifyWait.BatteryTag == Wait->BatteryTag &&
-        BattClass->NotifyWait.PowerState == Wait->PowerState &&
-        BattClass->NotifyWait.LowCapacity == Wait->LowCapacity &&
-        BattClass->NotifyWait.HighCapacity == Wait->HighCapacity)
+    if (Device->NotifySet &&
+        Device->ArmedArrivals == Device->StatusArrivals &&
+        Device->NotifyWait.BatteryTag == Wait->BatteryTag &&
+        Device->NotifyWait.PowerState == Wait->PowerState &&
+        Device->NotifyWait.LowCapacity == Wait->LowCapacity &&
+        Device->NotifyWait.HighCapacity == Wait->HighCapacity)
     {
         return;
     }
@@ -359,83 +386,102 @@ BattcArmStatusNotify(
     Notify.PowerState = Wait->PowerState;
     Notify.LowCapacity = Wait->LowCapacity;
     Notify.HighCapacity = Wait->HighCapacity;
-    BattClass->ArmedArrivals = BattClass->StatusArrivals;
-    Status = STATUS_NOT_SUPPORTED;
-    if (BattClass->MiniportInfo.SetStatusNotify != NULL)
-        Status = BattClass->MiniportInfo.SetStatusNotify(BattClass->MiniportInfo.Context, Wait->BatteryTag, &Notify);
-    BattClass->NotifySet = NT_SUCCESS(Status);
-    BattClass->NotifyWait = *Wait;
-    if (!BattClass->NotifySet)
-        DPRINT("SetStatusNotify failed (0x%x), polling instead\n", Status);
+    Device->ArmedArrivals = Device->StatusArrivals;
+    if (Device->Miniport.SetStatusNotify != NULL)
+        Status = Device->Miniport.SetStatusNotify(Device->Miniport.Context, Wait->BatteryTag, &Notify);
+    Device->NotifySet = NT_SUCCESS(Status);
+    Device->NotifyWait = *Wait;
 }
 
-/* Takes every queued wait out, completes the decided ones and queues the others again */
+static
+VOID
+BattcAbortWaits(
+    _Inout_ PBATTC_DEVICE Device)
+{
+    PIRP Irp;
+
+    while ((Irp = IoCsqRemoveNextIrp(&Device->WaitQueue, NULL)) != NULL)
+        BattcCompleteWait(Device, Irp, STATUS_DEVICE_REMOVED, 0);
+}
+
 static
 VOID
 BattcRunWaitPass(
-    _In_ PBATTERY_CLASS_DATA BattClass)
+    _Inout_ PBATTC_DEVICE Device)
 {
     BATTERY_WAIT_STATUS Armed;
     PBATTERY_WAIT_STATUS Wait;
     LARGE_INTEGER DueTime;
     LIST_ENTRY Pending;
-    PLIST_ENTRY Entry;
-    ULONGLONG Now, Next;
-    ULONG StatusWaits = 0;
-    BOOLEAN Mixed = FALSE, Notified, Refresh, StatusDone = FALSE, Updated;
+    ULONGLONG Now, Next = BATTC_WAIT_FOREVER;
+    ULONG StatusWaits = 0, Length;
+    BOOLEAN IsStatus, Expired, Refresh, Updated;
+    BOOLEAN Mixed = FALSE, Notified = FALSE, StatusDone = FALSE;
     NTSTATUS Status;
     PIRP Irp;
 
     PAGED_CODE();
 
-    /* Notifications are acted on at most once per interval; a later one waits for the timer */
-    BattClass->PassNumber++;
-    Now = KeQueryInterruptTime();
-    Next = BATTERY_WAIT_FOREVER;
-    Notified = FALSE;
-    if (BattClass->TagNotified)
+    if (Device->Removing)
     {
-        if (BattClass->LastNotify == 0 || Now >= BattClass->LastNotify + BATTERY_NOTIFY_INTERVAL)
+        BattcAbortWaits(Device);
+        return;
+    }
+
+    Device->PassNumber++;
+    Now = KeQueryInterruptTime();
+    if (Device->TagNotified)
+    {
+        if (Device->LastNotify == 0 || Now >= Device->LastNotify + BATTC_NOTIFY_INTERVAL)
         {
-            Notified = InterlockedExchange(&BattClass->TagNotified, FALSE) != FALSE;
-            BattClass->LastNotify = Now;
+            Notified = InterlockedExchange(&Device->TagNotified, FALSE) != FALSE;
+            Device->LastNotify = Now;
         }
         else
         {
-            Next = BattClass->LastNotify + BATTERY_NOTIFY_INTERVAL;
+            Next = Device->LastNotify + BATTC_NOTIFY_INTERVAL;
         }
     }
 
-    /* A notification lets the miniport be asked for a battery again; a cached tag stays until a status query fails */
-    if (Notified && BattClass->TagState == BATTERY_TAG_NONE)
-        BattClass->TagState = BATTERY_TAG_UNKNOWN;
-    Updated = InterlockedExchange(&BattClass->UpdateRequested, FALSE) != FALSE;
+    if (Notified && Device->TagState == BattcTagNone)
+        Device->TagState = BattcTagUnknown;
+    Updated = InterlockedExchange(&Device->UpdateRequested, FALSE) != FALSE;
     if (Notified || Updated)
-        BattClass->NotifySet = FALSE;
+        Device->NotifySet = FALSE;
 
-    Refresh = Notified || (BattClass->NextPoll != 0 && Now >= BattClass->NextPoll);
+    Refresh = Notified || (Device->NextPoll != 0 && Now >= Device->NextPoll);
 
     InitializeListHead(&Pending);
-    while ((Irp = IoCsqRemoveNextIrp(&BattClass->WaitQueue, NULL)) != NULL)
+    while ((Irp = IoCsqRemoveNextIrp(&Device->WaitQueue, NULL)) != NULL)
         InsertTailList(&Pending, &Irp->Tail.Overlay.ListEntry);
 
     RtlZeroMemory(&Armed, sizeof(Armed));
     while (!IsListEmpty(&Pending))
     {
-        Entry = RemoveHeadList(&Pending);
-        Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
-        if (BattcWaitDone(BattClass, Irp, Now, Refresh, Refresh || Updated))
+        Irp = CONTAINING_RECORD(RemoveHeadList(&Pending), IRP, Tail.Overlay.ListEntry);
+        IsStatus = BattcRequestCode(Irp) == IOCTL_BATTERY_QUERY_STATUS;
+        Expired = Now >= BattcGetDeadline(Irp);
+        if (IsStatus)
         {
-            if (BattcWaitCode(Irp) == IOCTL_BATTERY_QUERY_STATUS && NT_SUCCESS(Irp->IoStatus.Status))
+            Status = BattcDecideStatusWait(Device, Irp, Now, Expired, Refresh, Refresh || Updated);
+            Length = NT_SUCCESS(Status) ? sizeof(BATTERY_STATUS) : 0;
+        }
+        else
+        {
+            Status = BattcDecideTagWait(Device, Irp->AssociatedIrp.SystemBuffer, Expired);
+            Length = sizeof(ULONG);
+        }
+
+        if (Status != STATUS_PENDING)
+        {
+            if (IsStatus && NT_SUCCESS(Status))
                 StatusDone = TRUE;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            BattcCompleteWait(Device, Irp, Status, Length);
             continue;
         }
 
         Next = min(Next, BattcGetDeadline(Irp));
-
-        /* A wait still queued matched the current tag and power state, so one notification covers all of them */
-        if (BattcWaitCode(Irp) == IOCTL_BATTERY_QUERY_STATUS)
+        if (IsStatus)
         {
             Wait = Irp->AssociatedIrp.SystemBuffer;
             if (StatusWaits++ == 0)
@@ -453,58 +499,48 @@ BattcRunWaitPass(
             }
         }
 
-        Status = IoCsqInsertIrpEx(&BattClass->WaitQueue, Irp, NULL, NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            Irp->IoStatus.Status = Status;
-            Irp->IoStatus.Information = 0;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        }
+        IoCsqInsertIrp(&Device->WaitQueue, Irp, NULL);
     }
 
     if (StatusWaits != 0)
     {
         ASSERT(Armed.LowCapacity <= Armed.HighCapacity || Mixed);
-        BattcArmStatusNotify(BattClass, &Armed);
-        if (!BattClass->NotifySet || Mixed)
+        BattcArmStatusNotify(Device, &Armed);
+        if (!Device->NotifySet || Mixed)
         {
-            if (BattClass->NextPoll == 0 || Refresh)
-                BattClass->NextPoll = Now + BATTERY_POLL_INTERVAL;
-            Next = min(Next, BattClass->NextPoll);
+            if (Device->NextPoll == 0 || Refresh)
+                Device->NextPoll = Now + BATTC_POLL_INTERVAL;
+            Next = min(Next, Device->NextPoll);
         }
         else
         {
-            BattClass->NextPoll = 0;
+            Device->NextPoll = 0;
         }
     }
     else
     {
-        BattClass->NextPoll = 0;
-
-        /* The class disables notification once a status request is answered, or on a notification nobody waits for */
+        Device->NextPoll = 0;
         if (StatusDone || Notified)
         {
-            BattClass->NotifySet = FALSE;
-            if (BattClass->MiniportInfo.DisableStatusNotify != NULL)
+            Device->NotifySet = FALSE;
+            if (Device->Miniport.DisableStatusNotify != NULL)
             {
-                Status = BattClass->MiniportInfo.DisableStatusNotify(BattClass->MiniportInfo.Context);
+                Status = Device->Miniport.DisableStatusNotify(Device->Miniport.Context);
                 if (!NT_SUCCESS(Status))
-                    DPRINT("DisableStatusNotify failed (0x%x)\n", Status);
+                    DPRINT1("DisableStatusNotify failed with 0x%08lx\n", Status);
             }
         }
     }
 
-    if (Next == BATTERY_WAIT_FOREVER)
+    if (Next == BATTC_WAIT_FOREVER)
     {
-        KeCancelTimer(&BattClass->WaitTimer);
+        KeCancelTimer(&Device->WaitTimer);
         return;
     }
 
     DueTime.QuadPart = Next > Now ? -(LONGLONG)(Next - Now) : -1;
-    KeSetTimer(&BattClass->WaitTimer, DueTime, &BattClass->WaitDpc);
+    KeSetTimer(&Device->WaitTimer, DueTime, &Device->WaitDpc);
 }
-
-static WORKER_THREAD_ROUTINE BattcWaitWorker;
 
 static
 VOID
@@ -512,7 +548,7 @@ NTAPI
 BattcWaitWorker(
     _In_ PVOID Parameter)
 {
-    PBATTERY_CLASS_DATA BattClass = Parameter;
+    PBATTC_DEVICE Device = Parameter;
     BOOLEAN Again;
     KIRQL Irql;
 
@@ -520,183 +556,313 @@ BattcWaitWorker(
 
     do
     {
-        KeAcquireSpinLock(&BattClass->PassLock, &Irql);
-        ASSERT(BattClass->PassQueued);
-        BattClass->PassAgain = FALSE;
-        KeReleaseSpinLock(&BattClass->PassLock, Irql);
+        KeAcquireSpinLock(&Device->PassLock, &Irql);
+        ASSERT(Device->PassQueued);
+        Device->PassAgain = FALSE;
+        KeReleaseSpinLock(&Device->PassLock, Irql);
 
-        BattcRunWaitPass(BattClass);
+        BattcRunWaitPass(Device);
 
-        KeAcquireSpinLock(&BattClass->PassLock, &Irql);
-        ASSERT(BattClass->PassQueued);
-        Again = BattClass->PassAgain;
+        KeAcquireSpinLock(&Device->PassLock, &Irql);
+        Again = Device->PassAgain;
         if (!Again)
         {
-            BattClass->PassQueued = FALSE;
-            KeSetEvent(&BattClass->PassIdle, IO_NO_INCREMENT, FALSE);
+            Device->PassQueued = FALSE;
+            KeSetEvent(&Device->PassIdle, IO_NO_INCREMENT, FALSE);
         }
-        KeReleaseSpinLock(&BattClass->PassLock, Irql);
+        KeReleaseSpinLock(&Device->PassLock, Irql);
     }
     while (Again);
 }
 
-/* Every tag and status request pends, even with no timeout, and the worker completes it */
 static
-NTSTATUS
+VOID
 BattcStartWait(
-    _In_ PBATTERY_CLASS_DATA BattClass,
+    _Inout_ PBATTC_DEVICE Device,
     _Inout_ PIRP Irp,
     _In_ ULONG Milliseconds)
 {
-    ULONGLONG Now;
+    ULONGLONG Deadline = BATTC_WAIT_FOREVER;
+
+    PAGED_CODE();
+
+    if (Milliseconds != MAXULONG)
+        Deadline = KeQueryInterruptTime() + Milliseconds * 10000ULL;
+    BattcSetDeadline(Irp, Deadline);
+    Irp->Tail.Overlay.DriverContext[2] = NULL;
+
+    if (BattcRequestCode(Irp) == IOCTL_BATTERY_QUERY_STATUS)
+        InterlockedIncrement(&Device->StatusArrivals);
+
+    InterlockedIncrement(&Device->References);
+    IoCsqInsertIrp(&Device->WaitQueue, Irp, NULL);
+    BattcQueueWaitPass(Device);
+}
+
+static
+NTSTATUS
+BattcQueryInformation(
+    _In_ PBATTC_DEVICE Device,
+    _In_ ULONG Tag,
+    _In_ BATTERY_QUERY_INFORMATION_LEVEL Level,
+    _In_ LONG AtRate,
+    _Out_writes_bytes_to_(BufferLength, *ReturnedLength) PVOID Buffer,
+    _In_ ULONG BufferLength,
+    _Out_ PULONG ReturnedLength)
+{
+    PAGED_CODE();
+
+    /* TODO: End the status waits when the miniport answers that the battery is gone */
+    *ReturnedLength = 0;
+    return Device->Miniport.QueryInformation(Device->Miniport.Context, Tag, Level, AtRate,
+                                                 Buffer, BufferLength, ReturnedLength);
+}
+
+static
+NTSTATUS
+BattcSetInformation(
+    _In_ PBATTC_DEVICE Device,
+    _In_reads_bytes_(Length) PBATTERY_SET_INFORMATION Request,
+    _In_ ULONG Length)
+{
+    BATTERY_INFORMATION Information;
+    ULONG DataLength = 0, Returned;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    Now = KeQueryInterruptTime();
-    BattcSetDeadline(Irp, Milliseconds == (ULONG)-1 ? BATTERY_WAIT_FOREVER : Now + Milliseconds * 10000ULL);
-    Irp->Tail.Overlay.DriverContext[2] = NULL;
+    if (Length < FIELD_OFFSET(BATTERY_SET_INFORMATION, Buffer))
+        return STATUS_INVALID_BUFFER_SIZE;
+    Length -= FIELD_OFFSET(BATTERY_SET_INFORMATION, Buffer);
 
-    if (BattcWaitCode(Irp) == IOCTL_BATTERY_QUERY_STATUS)
-        InterlockedIncrement(&BattClass->StatusArrivals);
-
-    /* The queue marks the IRP pending even when it refuses it */
-    Status = IoCsqInsertIrpEx(&BattClass->WaitQueue, Irp, NULL, NULL);
-    if (!NT_SUCCESS(Status))
+    switch (Request->InformationLevel)
     {
-        Irp->IoStatus.Status = Status;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_PENDING;
+        case BatteryCriticalBias:
+            DataLength = sizeof(ULONG);
+            break;
+
+        case BatteryCharge:
+        case BatteryDischarge:
+            break;
+
+        case BatteryChargingSource:
+            Status = BattcQueryInformation(Device, Request->BatteryTag, BatteryInformation, 0,
+                                           &Information, sizeof(Information), &Returned);
+            if (!NT_SUCCESS(Status))
+                return Status;
+
+            DataLength = FIELD_OFFSET(BATTERY_CHARGING_SOURCE, MaxCurrent);
+            if (Information.Capabilities & BATTERY_SET_CHARGINGSOURCE_SUPPORTED)
+                DataLength = sizeof(BATTERY_CHARGING_SOURCE);
+            break;
+
+        case BatteryChargerId:
+            DataLength = sizeof(BATTERY_CHARGER_ID);
+            break;
+
+        case BatteryChargerStatus:
+            if (Length < sizeof(BATTERY_CHARGER_STATUS))
+                return STATUS_INVALID_BUFFER_SIZE;
+            if (((PBATTERY_CHARGER_STATUS)Request->Buffer)->Type != BatteryChargingSourceType_USB)
+                return STATUS_INVALID_PARAMETER;
+
+            DataLength = sizeof(BATTERY_USB_CHARGER_STATUS);
+            break;
+
+        default:
+            return STATUS_INVALID_PARAMETER;
     }
 
-    BattcQueueWaitPass(BattClass);
+    if (Length < DataLength)
+        return STATUS_INVALID_BUFFER_SIZE;
+    if (Device->Miniport.SetInformation == NULL)
+        return STATUS_NOT_SUPPORTED;
+
+    return Device->Miniport.SetInformation(Device->Miniport.Context, Request->BatteryTag,
+                                               Request->InformationLevel, Request->Buffer);
+}
+
+static
+VOID
+BattcStartRequest(
+    _Inout_ PBATTC_DEVICE Device,
+    _Inout_ PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    ULONG InputLength = Stack->Parameters.DeviceIoControl.InputBufferLength;
+    ULONG OutputLength = Stack->Parameters.DeviceIoControl.OutputBufferLength;
+    PVOID Buffer = Irp->AssociatedIrp.SystemBuffer;
+    NTSTATUS Status = STATUS_INVALID_BUFFER_SIZE;
+    PBATTERY_QUERY_INFORMATION Query;
+    ULONG ReturnedLength = 0;
+
+    PAGED_CODE();
+
+    switch (Stack->Parameters.DeviceIoControl.IoControlCode)
+    {
+        case IOCTL_BATTERY_QUERY_TAG:
+            if ((InputLength == 0 || InputLength == sizeof(ULONG)) && OutputLength == sizeof(ULONG))
+            {
+                BattcStartWait(Device, Irp, InputLength != 0 ? *(PULONG)Buffer : 0);
+                return;
+            }
+            break;
+
+        case IOCTL_BATTERY_QUERY_STATUS:
+            if (InputLength == sizeof(BATTERY_WAIT_STATUS) && OutputLength == sizeof(BATTERY_STATUS))
+            {
+                BattcStartWait(Device, Irp, ((PBATTERY_WAIT_STATUS)Buffer)->Timeout);
+                return;
+            }
+            break;
+
+        case IOCTL_BATTERY_QUERY_INFORMATION:
+            if (InputLength == sizeof(BATTERY_QUERY_INFORMATION))
+            {
+                Query = Buffer;
+                Status = BattcQueryInformation(Device, Query->BatteryTag, Query->InformationLevel, Query->AtRate,
+                                               Buffer, OutputLength, &ReturnedLength);
+            }
+            break;
+
+        case IOCTL_BATTERY_SET_INFORMATION:
+            if (OutputLength == 0)
+                Status = BattcSetInformation(Device, Buffer, InputLength);
+            break;
+    }
+
+    BattcCompleteIrp(Irp, Status, ReturnedLength);
+}
+
+BCLASSAPI
+NTSTATUS
+NTAPI
+BatteryClassIoctl(
+    _In_ PVOID ClassData,
+    _Inout_ PIRP Irp)
+{
+    PBATTC_DEVICE Device = ClassData;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+
+    switch (BattcRequestCode(Irp))
+    {
+        case IOCTL_BATTERY_QUERY_TAG:
+        case IOCTL_BATTERY_QUERY_STATUS:
+        case IOCTL_BATTERY_QUERY_INFORMATION:
+        case IOCTL_BATTERY_SET_INFORMATION:
+            break;
+
+        default:
+            /* TODO: Answer IOCTL_BATTERY_QUERY_STATUS_EX and the power meter requests */
+            return STATUS_NOT_SUPPORTED;
+    }
+
+    if (!BattcAcquire(Device))
+    {
+        BattcCompleteIrp(Irp, STATUS_DEVICE_REMOVED, 0);
+        return STATUS_DEVICE_REMOVED;
+    }
+
+    IoMarkIrpPending(Irp);
+    BattcStartRequest(Device, Irp);
+    BattcRelease(Device);
     return STATUS_PENDING;
 }
 
 BCLASSAPI
 NTSTATUS
 NTAPI
-BatteryClassUnload(PVOID ClassData)
+BatteryClassStatusNotify(
+    _In_ PVOID ClassData)
 {
-    PBATTERY_CLASS_DATA BattClass;
-    KIRQL Irql;
-    PIRP Irp;
+    PBATTC_DEVICE Device = ClassData;
 
-    DPRINT("Battery %p is being unloaded\n", ClassData);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Device != NULL);
 
-    PAGED_CODE();
-
-    BattClass = ClassData;
-
-    KeAcquireSpinLock(&BattClass->PassLock, &Irql);
-    BattClass->Unloading = TRUE;
-    KeReleaseSpinLock(&BattClass->PassLock, Irql);
-    KeAcquireSpinLock(&BattClass->QueueLock, &Irql);
-    BattClass->QueueClosed = TRUE;
-    KeReleaseSpinLock(&BattClass->QueueLock, Irql);
-
-    /* A running pass may still arm the timer, so the timer is cancelled once no pass is left */
-    KeWaitForSingleObject(&BattClass->PassIdle, Executive, KernelMode, FALSE, NULL);
-    KeAcquireSpinLock(&BattClass->PassLock, &Irql);
-    ASSERT(!BattClass->PassQueued);
-    KeReleaseSpinLock(&BattClass->PassLock, Irql);
-    KeCancelTimer(&BattClass->WaitTimer);
-    KeFlushQueuedDpcs();
-
-    while ((Irp = IoCsqRemoveNextIrp(&BattClass->WaitQueue, NULL)) != NULL)
-    {
-        Irp->IoStatus.Status = STATUS_DEVICE_REMOVED;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    }
-    ASSERT(IsListEmpty(&BattClass->WaitList));
-    if (BattClass->InterfaceName.Length != 0)
-    {
-        if (!NT_SUCCESS(IoSetDeviceInterfaceState(&BattClass->InterfaceName, FALSE)))
-            DPRINT1("IoSetDeviceInterfaceState(%wZ) failed\n", &BattClass->InterfaceName);
-        RtlFreeUnicodeString(&BattClass->InterfaceName);
-    }
-
-    if (BattClass->WmiGuidList != NULL)
-        ExFreePoolWithTag(BattClass->WmiGuidList, BATTERY_CLASS_DATA_TAG);
-
-    ExFreePoolWithTag(BattClass,
-                      BATTERY_CLASS_DATA_TAG);
-
+    InterlockedExchange(&Device->TagNotified, TRUE);
+    BattcQueueWaitPass(Device);
     return STATUS_SUCCESS;
 }
-
-static const GUID *BatteryWmiGuids[] =
-{
-    &BATTERY_STATUS_WMI_GUID,
-    &BATTERY_RUNTIME_WMI_GUID,
-    &BATTERY_TEMPERATURE_WMI_GUID,
-    &BATTERY_FULL_CHARGED_CAPACITY_WMI_GUID,
-    &BATTERY_CYCLE_COUNT_WMI_GUID,
-    &BATTERY_STATIC_DATA_WMI_GUID
-};
 
 BCLASSAPI
 NTSTATUS
 NTAPI
-BatteryClassSystemControl(PVOID ClassData,
-                          PVOID WmiLibContext,
-                          PDEVICE_OBJECT DeviceObject,
-                          PIRP Irp,
-                          PVOID Disposition)
+BatteryClassUpdateData(
+    _In_ PVOID ClassData,
+    _In_ PBATTERY_MINIPORT_UPDATE_DATA UpdateData)
 {
-    PBATTERY_CLASS_DATA BattClass;
-    PWMILIB_CONTEXT WmiLib;
+    PBATTC_DEVICE Device = ClassData;
+
+    UNREFERENCED_PARAMETER(UpdateData);
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+    ASSERT(UpdateData != NULL);
+
+    /* TODO: Report the charge limit and the charging state of the update */
+    InterlockedExchange(&Device->UpdateRequested, TRUE);
+    BattcQueueWaitPass(Device);
+    return STATUS_SUCCESS;
+}
+
+BCLASSAPI
+NTSTATUS
+NTAPI
+BatteryClassSystemControl(
+    _In_ PVOID ClassData,
+    _In_ PVOID WmiLibContext,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _Out_ PVOID Disposition)
+{
+    PBATTC_DEVICE Device = ClassData;
+    PWMILIB_CONTEXT WmiLib = WmiLibContext;
     PWMIGUIDREGINFO GuidList;
-    ULONG Count, i;
+    ULONG Count, Index;
 
-    BattClass = ClassData;
-    WmiLib = WmiLibContext;
+    PAGED_CODE();
 
-    ExAcquireFastMutex(&BattClass->Mutex);
-    if (WmiLib->GuidList != BattClass->WmiGuidList)
+    ExAcquireFastMutex(&Device->WmiMutex);
+    if (WmiLib->GuidList != Device->WmiGuidList)
     {
-        Count = WmiLib->GuidCount + RTL_NUMBER_OF(BatteryWmiGuids);
-        GuidList = ExAllocatePoolWithTag(PagedPool,
-                                         Count * sizeof(WMIGUIDREGINFO),
-                                         BATTERY_CLASS_DATA_TAG);
+        Count = WmiLib->GuidCount + RTL_NUMBER_OF(BattcWmiGuids);
+        GuidList = ExAllocatePoolWithTag(PagedPool, Count * sizeof(*GuidList), BATTC_TAG);
         if (GuidList != NULL)
         {
             if (WmiLib->GuidCount != 0)
-                RtlCopyMemory(GuidList, WmiLib->GuidList, WmiLib->GuidCount * sizeof(WMIGUIDREGINFO));
+                RtlCopyMemory(GuidList, WmiLib->GuidList, WmiLib->GuidCount * sizeof(*GuidList));
 
-            for (i = 0; i < RTL_NUMBER_OF(BatteryWmiGuids); i++)
+            for (Index = 0; Index < RTL_NUMBER_OF(BattcWmiGuids); Index++)
             {
-                GuidList[WmiLib->GuidCount + i].Guid = BatteryWmiGuids[i];
-                GuidList[WmiLib->GuidCount + i].InstanceCount = 1;
-                GuidList[WmiLib->GuidCount + i].Flags = 0;
+                GuidList[WmiLib->GuidCount + Index].Guid = BattcWmiGuids[Index];
+                GuidList[WmiLib->GuidCount + Index].InstanceCount = 1;
+                GuidList[WmiLib->GuidCount + Index].Flags = 0;
             }
 
-            if (BattClass->WmiGuidList != NULL)
-                ExFreePoolWithTag(BattClass->WmiGuidList, BATTERY_CLASS_DATA_TAG);
+            if (Device->WmiGuidList != NULL)
+                ExFreePoolWithTag(Device->WmiGuidList, BATTC_TAG);
 
-            BattClass->WmiGuidList = GuidList;
-            BattClass->WmiMiniportGuidCount = WmiLib->GuidCount;
+            Device->WmiGuidList = GuidList;
+            Device->WmiMiniportGuidCount = WmiLib->GuidCount;
             WmiLib->GuidList = GuidList;
             WmiLib->GuidCount = Count;
         }
     }
-    ExReleaseFastMutex(&BattClass->Mutex);
+    ExReleaseFastMutex(&Device->WmiMutex);
 
-    return WmiSystemControl(WmiLib,
-                            DeviceObject,
-                            Irp,
-                            (PSYSCTL_IRP_DISPOSITION)Disposition);
+    return WmiSystemControl(WmiLib, DeviceObject, Irp, Disposition);
 }
 
 static
 NTSTATUS
-BatteryClassCopyWmiData(PVOID Data,
-                        ULONG DataSize,
-                        PUCHAR Buffer,
-                        ULONG BufferSize,
-                        PULONG Size)
+BattcCopyWmiData(
+    _In_reads_bytes_(DataSize) const VOID *Data,
+    _In_ ULONG DataSize,
+    _Out_writes_bytes_opt_(BufferSize) PUCHAR Buffer,
+    _In_ ULONG BufferSize,
+    _Out_ PULONG Size)
 {
     *Size = DataSize;
     if (BufferSize < DataSize)
@@ -708,42 +874,33 @@ BatteryClassCopyWmiData(PVOID Data,
 
 static
 NTSTATUS
-BatteryClassQueryInfo(PBATTERY_CLASS_DATA BattClass,
-                      ULONG Tag,
-                      BATTERY_QUERY_INFORMATION_LEVEL Level,
-                      PVOID Buffer,
-                      ULONG BufferLength,
-                      PULONG ReturnedLength)
+BattcReadInformation(
+    _In_ PBATTC_DEVICE Device,
+    _In_ ULONG Tag,
+    _In_ BATTERY_QUERY_INFORMATION_LEVEL Level,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
 {
-    ULONG Length = 0;
-    NTSTATUS Status;
+    ULONG Returned;
 
-    Status = BattClass->MiniportInfo.QueryInformation(BattClass->MiniportInfo.Context,
-                                                      Tag,
-                                                      Level,
-                                                      0,
-                                                      Buffer,
-                                                      BufferLength,
-                                                      &Length);
-    if (ReturnedLength != NULL)
-        *ReturnedLength = Length;
-    return Status;
+    return BattcQueryInformation(Device, Tag, Level, 0, Buffer, Length, &Returned);
 }
 
 static
 ULONG
-BatteryClassAppendWmiString(PBATTERY_CLASS_DATA BattClass,
-                            ULONG Tag,
-                            BATTERY_QUERY_INFORMATION_LEVEL Level,
-                            PUCHAR Buffer,
-                            ULONG BufferSize,
-                            ULONG Offset)
+BattcAppendWmiString(
+    _In_ PBATTC_DEVICE Device,
+    _In_ ULONG Tag,
+    _In_ BATTERY_QUERY_INFORMATION_LEVEL Level,
+    _Inout_updates_bytes_opt_(BufferSize) PUCHAR Buffer,
+    _In_ ULONG BufferSize,
+    _In_ ULONG Offset)
 {
     WCHAR String[MAX_BATTERY_STRING_SIZE];
     ULONG Returned;
     USHORT Length = 0;
 
-    if (NT_SUCCESS(BatteryClassQueryInfo(BattClass, Tag, Level, String, sizeof(String), &Returned)))
+    if (NT_SUCCESS(BattcQueryInformation(Device, Tag, Level, 0, String, sizeof(String), &Returned)))
     {
         Returned = min(Returned, sizeof(String)) / sizeof(WCHAR);
         while (Length / sizeof(WCHAR) < Returned && String[Length / sizeof(WCHAR)] != UNICODE_NULL)
@@ -761,181 +918,172 @@ BatteryClassAppendWmiString(PBATTERY_CLASS_DATA BattClass,
 
 static
 NTSTATUS
-BatteryClassQueryWmiData(PBATTERY_CLASS_DATA BattClass,
-                         ULONG Tag,
-                         ULONG Index,
-                         PUCHAR Buffer,
-                         ULONG BufferSize,
-                         PULONG Size)
+BattcQueryWmiStatus(
+    _In_ PBATTC_DEVICE Device,
+    _In_ ULONG Tag,
+    _Out_ PBATTERY_WMI_STATUS WmiStatus)
 {
-    BATTERY_INFORMATION BattInfo;
-    BATTERY_STATUS BattStatus;
+    BATTERY_STATUS BatteryStatus;
     NTSTATUS Status;
-    ULONG Value;
 
-    switch (Index)
+    RtlZeroMemory(WmiStatus, sizeof(*WmiStatus));
+    Status = Device->Miniport.QueryStatus(Device->Miniport.Context, Tag, &BatteryStatus);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    WmiStatus->Tag = Tag;
+    WmiStatus->RemainingCapacity = BatteryStatus.Capacity;
+    WmiStatus->Voltage = BatteryStatus.Voltage;
+    WmiStatus->PowerOnline = (BatteryStatus.PowerState & BATTERY_POWER_ON_LINE) != 0;
+    WmiStatus->Charging = (BatteryStatus.PowerState & BATTERY_CHARGING) != 0;
+    WmiStatus->Discharging = (BatteryStatus.PowerState & BATTERY_DISCHARGING) != 0;
+    WmiStatus->Critical = (BatteryStatus.PowerState & BATTERY_CRITICAL) != 0;
+    if ((ULONG)BatteryStatus.Rate != BATTERY_UNKNOWN_RATE)
     {
-        case 0:
-        {
-            BATTERY_WMI_STATUS WmiStatus;
-
-            Status = BattClass->MiniportInfo.QueryStatus(BattClass->MiniportInfo.Context,
-                                                         Tag,
-                                                         &BattStatus);
-            if (!NT_SUCCESS(Status))
-                return Status;
-
-            RtlZeroMemory(&WmiStatus, sizeof(WmiStatus));
-            WmiStatus.Tag = Tag;
-            WmiStatus.RemainingCapacity = BattStatus.Capacity;
-            WmiStatus.Voltage = BattStatus.Voltage;
-            WmiStatus.PowerOnline = (BattStatus.PowerState & BATTERY_POWER_ON_LINE) != 0;
-            WmiStatus.Charging = (BattStatus.PowerState & BATTERY_CHARGING) != 0;
-            WmiStatus.Discharging = (BattStatus.PowerState & BATTERY_DISCHARGING) != 0;
-            WmiStatus.Critical = (BattStatus.PowerState & BATTERY_CRITICAL) != 0;
-            if ((ULONG)BattStatus.Rate != BATTERY_UNKNOWN_RATE)
-            {
-                if (BattStatus.Rate > 0)
-                    WmiStatus.ChargeRate = BattStatus.Rate;
-                else
-                    WmiStatus.DischargeRate = -BattStatus.Rate;
-            }
-            return BatteryClassCopyWmiData(&WmiStatus, sizeof(WmiStatus), Buffer, BufferSize, Size);
-        }
-
-        case 1:
-        {
-            BATTERY_WMI_RUNTIME WmiRuntime;
-
-            Status = BatteryClassQueryInfo(BattClass, Tag, BatteryEstimatedTime, &Value, sizeof(Value), NULL);
-            if (!NT_SUCCESS(Status))
-                return Status;
-
-            WmiRuntime.Tag = Tag;
-            WmiRuntime.EstimatedRuntime = Value;
-            return BatteryClassCopyWmiData(&WmiRuntime, sizeof(WmiRuntime), Buffer, BufferSize, Size);
-        }
-
-        case 2:
-        {
-            BATTERY_WMI_TEMPERATURE WmiTemperature;
-
-            Status = BatteryClassQueryInfo(BattClass, Tag, BatteryTemperature, &Value, sizeof(Value), NULL);
-            if (!NT_SUCCESS(Status))
-                return Status;
-
-            WmiTemperature.Tag = Tag;
-            WmiTemperature.Temperature = Value;
-            return BatteryClassCopyWmiData(&WmiTemperature, sizeof(WmiTemperature), Buffer, BufferSize, Size);
-        }
-
-        case 3:
-        {
-            BATTERY_WMI_FULL_CHARGED_CAPACITY WmiCapacity;
-
-            Status = BatteryClassQueryInfo(BattClass, Tag, BatteryInformation, &BattInfo, sizeof(BattInfo), NULL);
-            if (!NT_SUCCESS(Status))
-                return Status;
-
-            WmiCapacity.Tag = Tag;
-            WmiCapacity.FullChargedCapacity = BattInfo.FullChargedCapacity;
-            return BatteryClassCopyWmiData(&WmiCapacity, sizeof(WmiCapacity), Buffer, BufferSize, Size);
-        }
-
-        case 4:
-        {
-            BATTERY_WMI_CYCLE_COUNT WmiCycleCount;
-
-            Status = BatteryClassQueryInfo(BattClass, Tag, BatteryInformation, &BattInfo, sizeof(BattInfo), NULL);
-            if (!NT_SUCCESS(Status))
-                return Status;
-
-            WmiCycleCount.Tag = Tag;
-            WmiCycleCount.CycleCount = BattInfo.CycleCount;
-            return BatteryClassCopyWmiData(&WmiCycleCount, sizeof(WmiCycleCount), Buffer, BufferSize, Size);
-        }
-
-        case 5:
-        {
-            BATTERY_WMI_STATIC_DATA WmiStatic;
-            BATTERY_MANUFACTURE_DATE Date;
-            WCHAR DateText[RTL_NUMBER_OF(WmiStatic.ManufactureDate) + 1];
-            ULONG Offset;
-
-            Status = BatteryClassQueryInfo(BattClass, Tag, BatteryInformation, &BattInfo, sizeof(BattInfo), NULL);
-            if (!NT_SUCCESS(Status))
-                return Status;
-
-            RtlZeroMemory(&WmiStatic, sizeof(WmiStatic));
-            WmiStatic.Tag = Tag;
-            if (NT_SUCCESS(BatteryClassQueryInfo(BattClass, Tag, BatteryManufactureDate, &Date, sizeof(Date), NULL)) &&
-                NT_SUCCESS(RtlStringCchPrintfW(DateText, RTL_NUMBER_OF(DateText), L"%04u%02u%02u000000.000000+000",
-                                               Date.Year, Date.Month, Date.Day)))
-            {
-                RtlCopyMemory(WmiStatic.ManufactureDate, DateText, sizeof(WmiStatic.ManufactureDate));
-            }
-            if (!NT_SUCCESS(BatteryClassQueryInfo(BattClass, Tag, BatteryGranularityInformation,
-                                                  WmiStatic.Granularity, sizeof(WmiStatic.Granularity), NULL)))
-            {
-                RtlZeroMemory(WmiStatic.Granularity, sizeof(WmiStatic.Granularity));
-            }
-            WmiStatic.Capabilities = BattInfo.Capabilities;
-            WmiStatic.Technology = BattInfo.Technology;
-            RtlCopyMemory(&WmiStatic.Chemistry, BattInfo.Chemistry, sizeof(WmiStatic.Chemistry));
-            WmiStatic.DesignedCapacity = BattInfo.DesignedCapacity;
-            WmiStatic.DefaultAlert1 = BattInfo.DefaultAlert1;
-            WmiStatic.DefaultAlert2 = BattInfo.DefaultAlert2;
-            WmiStatic.CriticalBias = BattInfo.CriticalBias;
-
-            Offset = FIELD_OFFSET(BATTERY_WMI_STATIC_DATA, Strings);
-            if (Offset <= BufferSize)
-                RtlCopyMemory(Buffer, &WmiStatic, Offset);
-            Offset = BatteryClassAppendWmiString(BattClass, Tag, BatteryDeviceName, Buffer, BufferSize, Offset);
-            Offset = BatteryClassAppendWmiString(BattClass, Tag, BatteryManufactureName, Buffer, BufferSize, Offset);
-            Offset = BatteryClassAppendWmiString(BattClass, Tag, BatterySerialNumber, Buffer, BufferSize, Offset);
-            Offset = BatteryClassAppendWmiString(BattClass, Tag, BatteryUniqueID, Buffer, BufferSize, Offset);
-
-            *Size = Offset;
-            return Offset <= BufferSize ? STATUS_SUCCESS : STATUS_BUFFER_TOO_SMALL;
-        }
-
-        default:
-            return STATUS_WMI_GUID_NOT_FOUND;
+        if (BatteryStatus.Rate > 0)
+            WmiStatus->ChargeRate = BatteryStatus.Rate;
+        else
+            WmiStatus->DischargeRate = -BatteryStatus.Rate;
     }
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+BattcQueryWmiStaticData(
+    _In_ PBATTC_DEVICE Device,
+    _In_ ULONG Tag,
+    _Out_writes_bytes_opt_(BufferSize) PUCHAR Buffer,
+    _In_ ULONG BufferSize,
+    _Out_ PULONG Size)
+{
+    BATTERY_WMI_STATIC_DATA WmiStatic;
+    BATTERY_INFORMATION Information;
+    BATTERY_MANUFACTURE_DATE Date;
+    WCHAR DateText[RTL_NUMBER_OF(WmiStatic.ManufactureDate) + 1];
+    NTSTATUS Status;
+    ULONG Offset = FIELD_OFFSET(BATTERY_WMI_STATIC_DATA, Strings);
+
+    Status = BattcReadInformation(Device, Tag, BatteryInformation, &Information, sizeof(Information));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&WmiStatic, sizeof(WmiStatic));
+    WmiStatic.Tag = Tag;
+    if (NT_SUCCESS(BattcReadInformation(Device, Tag, BatteryManufactureDate, &Date, sizeof(Date))) &&
+        NT_SUCCESS(RtlStringCchPrintfW(DateText, RTL_NUMBER_OF(DateText), L"%04u%02u%02u000000.000000+000",
+                                       Date.Year, Date.Month, Date.Day)))
+    {
+        RtlCopyMemory(WmiStatic.ManufactureDate, DateText, sizeof(WmiStatic.ManufactureDate));
+    }
+    if (!NT_SUCCESS(BattcReadInformation(Device, Tag, BatteryGranularityInformation,
+                                         WmiStatic.Granularity, sizeof(WmiStatic.Granularity))))
+    {
+        RtlZeroMemory(WmiStatic.Granularity, sizeof(WmiStatic.Granularity));
+    }
+    WmiStatic.Capabilities = Information.Capabilities;
+    WmiStatic.Technology = Information.Technology;
+    RtlCopyMemory(&WmiStatic.Chemistry, Information.Chemistry, sizeof(WmiStatic.Chemistry));
+    WmiStatic.DesignedCapacity = Information.DesignedCapacity;
+    WmiStatic.DefaultAlert1 = Information.DefaultAlert1;
+    WmiStatic.DefaultAlert2 = Information.DefaultAlert2;
+    WmiStatic.CriticalBias = Information.CriticalBias;
+
+    if (Offset <= BufferSize)
+        RtlCopyMemory(Buffer, &WmiStatic, Offset);
+    Offset = BattcAppendWmiString(Device, Tag, BatteryDeviceName, Buffer, BufferSize, Offset);
+    Offset = BattcAppendWmiString(Device, Tag, BatteryManufactureName, Buffer, BufferSize, Offset);
+    Offset = BattcAppendWmiString(Device, Tag, BatterySerialNumber, Buffer, BufferSize, Offset);
+    Offset = BattcAppendWmiString(Device, Tag, BatteryUniqueID, Buffer, BufferSize, Offset);
+
+    *Size = Offset;
+    return Offset <= BufferSize ? STATUS_SUCCESS : STATUS_BUFFER_TOO_SMALL;
+}
+
+static
+NTSTATUS
+BattcQueryWmiData(
+    _In_ PBATTC_DEVICE Device,
+    _In_ ULONG Tag,
+    _In_ const GUID *Guid,
+    _Out_writes_bytes_opt_(BufferSize) PUCHAR Buffer,
+    _In_ ULONG BufferSize,
+    _Out_ PULONG Size)
+{
+    BATTERY_INFORMATION Information;
+    BATTERY_WMI_STATUS WmiStatus;
+    ULONG Values[2] = { Tag, 0 };
+    NTSTATUS Status;
+
+    C_ASSERT(sizeof(BATTERY_WMI_RUNTIME) == sizeof(Values));
+    C_ASSERT(sizeof(BATTERY_WMI_TEMPERATURE) == sizeof(Values));
+    C_ASSERT(sizeof(BATTERY_WMI_FULL_CHARGED_CAPACITY) == sizeof(Values));
+    C_ASSERT(sizeof(BATTERY_WMI_CYCLE_COUNT) == sizeof(Values));
+
+    if (Guid == &BATTERY_STATIC_DATA_WMI_GUID)
+        return BattcQueryWmiStaticData(Device, Tag, Buffer, BufferSize, Size);
+
+    if (Guid == &BATTERY_STATUS_WMI_GUID)
+    {
+        Status = BattcQueryWmiStatus(Device, Tag, &WmiStatus);
+        if (!NT_SUCCESS(Status))
+            return Status;
+
+        return BattcCopyWmiData(&WmiStatus, sizeof(WmiStatus), Buffer, BufferSize, Size);
+    }
+
+    if (Guid == &BATTERY_RUNTIME_WMI_GUID)
+    {
+        Status = BattcReadInformation(Device, Tag, BatteryEstimatedTime, &Values[1], sizeof(Values[1]));
+    }
+    else if (Guid == &BATTERY_TEMPERATURE_WMI_GUID)
+    {
+        Status = BattcReadInformation(Device, Tag, BatteryTemperature, &Values[1], sizeof(Values[1]));
+    }
+    else
+    {
+        Status = BattcReadInformation(Device, Tag, BatteryInformation, &Information, sizeof(Information));
+        if (NT_SUCCESS(Status))
+        {
+            Values[1] = Guid == &BATTERY_CYCLE_COUNT_WMI_GUID ? Information.CycleCount
+                                                              : Information.FullChargedCapacity;
+        }
+    }
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return BattcCopyWmiData(Values, sizeof(Values), Buffer, BufferSize, Size);
 }
 
 BCLASSAPI
 NTSTATUS
 NTAPI
-BatteryClassQueryWmiDataBlock(PVOID ClassData,
-                              PDEVICE_OBJECT DeviceObject,
-                              PIRP Irp,
-                              ULONG GuidIndex,
-                              PULONG InstanceLengthArray,
-                              ULONG OutBufferSize,
-                              PUCHAR Buffer)
+BatteryClassQueryWmiDataBlock(
+    _In_ PVOID ClassData,
+    _Inout_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp,
+    _In_ ULONG GuidIndex,
+    _Out_writes_(1) PULONG InstanceLengthArray,
+    _In_ ULONG OutBufferSize,
+    _Out_writes_bytes_opt_(OutBufferSize) PUCHAR Buffer)
 {
-    PBATTERY_CLASS_DATA BattClass;
+    PBATTC_DEVICE Device = ClassData;
     ULONG Tag, Size = 0;
     NTSTATUS Status;
 
-    BattClass = ClassData;
+    PAGED_CODE();
 
-    if (GuidIndex < BattClass->WmiMiniportGuidCount ||
-        GuidIndex - BattClass->WmiMiniportGuidCount >= RTL_NUMBER_OF(BatteryWmiGuids))
+    if (GuidIndex < Device->WmiMiniportGuidCount ||
+        GuidIndex - Device->WmiMiniportGuidCount >= RTL_NUMBER_OF(BattcWmiGuids))
     {
         return STATUS_WMI_GUID_NOT_FOUND;
     }
 
-    Status = BattClass->MiniportInfo.QueryTag(BattClass->MiniportInfo.Context, &Tag);
+    Status = Device->Miniport.QueryTag(Device->Miniport.Context, &Tag);
     if (NT_SUCCESS(Status))
     {
-        Status = BatteryClassQueryWmiData(BattClass,
-                                          Tag,
-                                          GuidIndex - BattClass->WmiMiniportGuidCount,
-                                          Buffer,
-                                          InstanceLengthArray != NULL ? OutBufferSize : 0,
-                                          &Size);
+        Status = BattcQueryWmiData(Device, Tag, BattcWmiGuids[GuidIndex - Device->WmiMiniportGuidCount], Buffer,
+                                   InstanceLengthArray != NULL ? OutBufferSize : 0, &Size);
     }
 
     if (NT_SUCCESS(Status))
@@ -947,228 +1095,98 @@ BatteryClassQueryWmiDataBlock(PVOID ClassData,
 BCLASSAPI
 NTSTATUS
 NTAPI
-BatteryClassStatusNotify(
-    _In_ PVOID ClassData)
+BatteryClassInitializeDevice(
+    _In_ PBATTERY_MINIPORT_INFO Miniport,
+    _Out_ PVOID *ClassData)
 {
-    DPRINT("Received battery status notification from %p\n", ClassData);
-
-    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
-    ASSERT(ClassData != NULL);
-
-    /* The miniport may notify up to DISPATCH_LEVEL, and it is asked again for the waits at PASSIVE_LEVEL */
-    InterlockedExchange(&((PBATTERY_CLASS_DATA)ClassData)->TagNotified, TRUE);
-    BattcQueueWaitPass(ClassData);
-    return STATUS_SUCCESS;
-}
-
-BCLASSAPI
-NTSTATUS
-NTAPI
-BatteryClassUpdateData(
-    _In_ PVOID ClassData,
-    _In_ PBATTERY_MINIPORT_UPDATE_DATA UpdateData)
-{
-    PAGED_CODE();
-    ASSERT(ClassData != NULL);
-    ASSERT(UpdateData != NULL);
-
-    DPRINT("Battery %p update version %lu, charge limit %lu, charging state %lu\n",
-           ClassData, UpdateData->Version, UpdateData->NotifyEvent.BatteryChargeLimitState,
-           UpdateData->NotifyEvent.BatteryChargingState);
-
-    /* The class arms its notification again and looks at the waits with a status no older than the interval */
-    InterlockedExchange(&((PBATTERY_CLASS_DATA)ClassData)->UpdateRequested, TRUE);
-    BattcQueueWaitPass(ClassData);
-    return STATUS_SUCCESS;
-}
-
-BCLASSAPI
-NTSTATUS
-NTAPI
-BatteryClassInitializeDevice(PBATTERY_MINIPORT_INFO MiniportInfo,
-                             PVOID *ClassData)
-{
+    PBATTC_DEVICE Device;
     NTSTATUS Status;
-    PBATTERY_CLASS_DATA BattClass;
 
     PAGED_CODE();
 
-    /* The battery interface is registered on the PDO */
-    if (MiniportInfo->Pdo == NULL)
+    if (Miniport->MajorVersion != BATTERY_CLASS_MAJOR_VERSION)
+        return STATUS_REVISION_MISMATCH;
+    if (Miniport->Pdo == NULL)
         return STATUS_INVALID_DEVICE_REQUEST;
 
-    BattClass = ExAllocatePoolWithTag(NonPagedPoolNx,
-                                      sizeof(BATTERY_CLASS_DATA),
-                                      BATTERY_CLASS_DATA_TAG);
-    if (BattClass == NULL)
+    Device = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Device), BATTC_TAG);
+    if (Device == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    RtlZeroMemory(BattClass, sizeof(BATTERY_CLASS_DATA));
+    RtlZeroMemory(Device, sizeof(*Device));
+    Device->Miniport = *Miniport;
+    Device->References = 1;
+    KeInitializeEvent(&Device->Released, NotificationEvent, FALSE);
+    ExInitializeFastMutex(&Device->WmiMutex);
 
-    RtlCopyMemory(&BattClass->MiniportInfo,
-                  MiniportInfo,
-                  sizeof(BattClass->MiniportInfo));
-
-    ExInitializeFastMutex(&BattClass->Mutex);
-    KeInitializeSpinLock(&BattClass->QueueLock);
-    InitializeListHead(&BattClass->WaitList);
-    Status = IoCsqInitializeEx(&BattClass->WaitQueue,
-                               BattcCsqInsertIrp,
-                               BattcCsqRemoveIrp,
-                               BattcCsqPeekNextIrp,
-                               BattcCsqAcquireLock,
-                               BattcCsqReleaseLock,
-                               BattcCsqCompleteCanceledIrp);
+    KeInitializeSpinLock(&Device->QueueLock);
+    InitializeListHead(&Device->WaitList);
+    Status = IoCsqInitialize(&Device->WaitQueue,
+                             BattcCsqInsertIrp,
+                             BattcCsqRemoveIrp,
+                             BattcCsqPeekNextIrp,
+                             BattcCsqAcquireLock,
+                             BattcCsqReleaseLock,
+                             BattcCsqCompleteCanceledIrp);
     ASSERT(NT_SUCCESS(Status));
-    KeInitializeSpinLock(&BattClass->PassLock);
-    KeInitializeEvent(&BattClass->PassIdle, NotificationEvent, TRUE);
-    ExInitializeWorkItem(&BattClass->PassWorkItem, BattcWaitWorker, BattClass);
-    KeInitializeTimer(&BattClass->WaitTimer);
-    KeInitializeDpc(&BattClass->WaitDpc, BattcWaitTimerDpc, BattClass);
 
-    if (MiniportInfo->Pdo != NULL)
+    KeInitializeSpinLock(&Device->PassLock);
+    KeInitializeEvent(&Device->PassIdle, NotificationEvent, TRUE);
+    ExInitializeWorkItem(&Device->PassWorkItem, BattcWaitWorker, Device);
+    KeInitializeTimer(&Device->WaitTimer);
+    KeInitializeDpc(&Device->WaitDpc, BattcWaitTimerDpc, Device);
+
+    Status = IoRegisterDeviceInterface(Miniport->Pdo, &GUID_DEVICE_BATTERY, NULL, &Device->InterfaceName);
+    if (!NT_SUCCESS(Status))
     {
-        Status = IoRegisterDeviceInterface(MiniportInfo->Pdo,
-                                           &GUID_DEVICE_BATTERY,
-                                           NULL,
-                                           &BattClass->InterfaceName);
-        if (NT_SUCCESS(Status))
-        {
-            DPRINT("Initialized battery interface: %wZ\n", &BattClass->InterfaceName);
-            Status = IoSetDeviceInterfaceState(&BattClass->InterfaceName, TRUE);
-            if (Status == STATUS_OBJECT_NAME_EXISTS)
-            {
-                DPRINT1("Got STATUS_OBJECT_NAME_EXISTS for SetDeviceInterfaceState\n");
-                Status = STATUS_SUCCESS;
-            }
-        }
-        else
-        {
-            DPRINT1("IoRegisterDeviceInterface failed (0x%x)\n", Status);
-        }
-
-        if (!NT_SUCCESS(Status))
-        {
-            if (BattClass->InterfaceName.Length != 0)
-                RtlFreeUnicodeString(&BattClass->InterfaceName);
-
-            ExFreePoolWithTag(BattClass, BATTERY_CLASS_DATA_TAG);
-            return Status;
-        }
+        ExFreePoolWithTag(Device, BATTC_TAG);
+        return Status;
     }
+    Status = IoSetDeviceInterfaceState(&Device->InterfaceName, TRUE);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("IoSetDeviceInterfaceState failed with 0x%08lx\n", Status);
 
-    *ClassData = BattClass;
-
+    *ClassData = Device;
     return STATUS_SUCCESS;
 }
 
 BCLASSAPI
 NTSTATUS
 NTAPI
-BatteryClassIoctl(PVOID ClassData,
-                  PIRP Irp)
+BatteryClassUnload(
+    _In_ PVOID ClassData)
 {
-    PBATTERY_CLASS_DATA BattClass;
-    PIO_STACK_LOCATION IrpSp;
+    PBATTC_DEVICE Device = ClassData;
     NTSTATUS Status;
-    ULONG WaitTime;
-    PBATTERY_QUERY_INFORMATION BattQueryInfo;
-    PBATTERY_SET_INFORMATION BattSetInfo;
-    ULONG ReturnedLength = 0;
-
-    DPRINT("BatteryClassIoctl(%p %p)\n", ClassData, Irp);
+    KIRQL Irql;
 
     PAGED_CODE();
-    ASSERT(ClassData != NULL);
+    ASSERT(Device != NULL);
 
-    BattClass = ClassData;
+    Status = IoSetDeviceInterfaceState(&Device->InterfaceName, FALSE);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("IoSetDeviceInterfaceState failed with 0x%08lx\n", Status);
 
-    IrpSp = IoGetCurrentIrpStackLocation(Irp);
-    Irp->IoStatus.Information = 0;
+    InterlockedExchange(&Device->Removing, TRUE);
+    BattcQueueWaitPass(Device);
+    BattcRelease(Device);
+    KeWaitForSingleObject(&Device->Released, Executive, KernelMode, FALSE, NULL);
 
-    DPRINT("Received IOCTL %x for %p\n", IrpSp->Parameters.DeviceIoControl.IoControlCode,
-           ClassData);
+    KeAcquireSpinLock(&Device->PassLock, &Irql);
+    Device->PassClosed = TRUE;
+    KeReleaseSpinLock(&Device->PassLock, Irql);
+    KeWaitForSingleObject(&Device->PassIdle, Executive, KernelMode, FALSE, NULL);
+    KeAcquireSpinLock(&Device->PassLock, &Irql);
+    ASSERT(!Device->PassQueued);
+    KeReleaseSpinLock(&Device->PassLock, Irql);
 
-    switch (IrpSp->Parameters.DeviceIoControl.IoControlCode)
-    {
-        case IOCTL_BATTERY_QUERY_TAG:
-            if ((IrpSp->Parameters.DeviceIoControl.InputBufferLength != sizeof(ULONG) && IrpSp->Parameters.DeviceIoControl.InputBufferLength != 0) ||
-                IrpSp->Parameters.DeviceIoControl.OutputBufferLength < sizeof(ULONG))
-            {
-                Status = STATUS_BUFFER_TOO_SMALL;
-                break;
-            }
+    KeCancelTimer(&Device->WaitTimer);
+    KeFlushQueuedDpcs();
+    ASSERT(IsListEmpty(&Device->WaitList));
 
-            WaitTime = IrpSp->Parameters.DeviceIoControl.InputBufferLength == sizeof(ULONG) ? *(PULONG)Irp->AssociatedIrp.SystemBuffer : 0;
-            return BattcStartWait(BattClass, Irp, WaitTime);
-
-        case IOCTL_BATTERY_QUERY_STATUS:
-            if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < sizeof(BATTERY_WAIT_STATUS) ||
-                IrpSp->Parameters.DeviceIoControl.OutputBufferLength < sizeof(BATTERY_STATUS))
-            {
-                Status = STATUS_BUFFER_TOO_SMALL;
-                break;
-            }
-
-            WaitTime = ((PBATTERY_WAIT_STATUS)Irp->AssociatedIrp.SystemBuffer)->Timeout;
-            return BattcStartWait(BattClass, Irp, WaitTime);
-
-        case IOCTL_BATTERY_QUERY_INFORMATION:
-            if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < sizeof(*BattQueryInfo))
-            {
-                Status = STATUS_BUFFER_TOO_SMALL;
-                break;
-            }
-
-            BattQueryInfo = Irp->AssociatedIrp.SystemBuffer;
-
-            Status = BattClass->MiniportInfo.QueryInformation(BattClass->MiniportInfo.Context,
-                                                              BattQueryInfo->BatteryTag,
-                                                              BattQueryInfo->InformationLevel,
-                                                              BattQueryInfo->AtRate,
-                                                              Irp->AssociatedIrp.SystemBuffer,
-                                                              IrpSp->Parameters.DeviceIoControl.OutputBufferLength,
-                                                              &ReturnedLength);
-            Irp->IoStatus.Information = ReturnedLength;
-            if (!NT_SUCCESS(Status))
-            {
-                DPRINT1("QueryInformation failed (0x%x)\n", Status);
-            }
-            break;
-
-        case IOCTL_BATTERY_SET_INFORMATION:
-            if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < sizeof(*BattSetInfo))
-            {
-                Status = STATUS_BUFFER_TOO_SMALL;
-                break;
-            }
-
-            BattSetInfo = Irp->AssociatedIrp.SystemBuffer;
-
-            if (BattClass->MiniportInfo.SetInformation == NULL)
-            {
-                Status = STATUS_NOT_SUPPORTED;
-                break;
-            }
-
-            Status = BattClass->MiniportInfo.SetInformation(BattClass->MiniportInfo.Context,
-                                                            BattSetInfo->BatteryTag,
-                                                            BattSetInfo->InformationLevel,
-                                                            BattSetInfo->Buffer);
-            if (!NT_SUCCESS(Status))
-            {
-                DPRINT1("SetInformation failed (0x%x)\n", Status);
-            }
-            break;
-
-        default:
-            DPRINT1("Received unsupported IRP %x\n", IrpSp->Parameters.DeviceIoControl.IoControlCode);
-            /* Do NOT complete the irp */
-            return STATUS_NOT_SUPPORTED;
-    }
-
-    Irp->IoStatus.Status = Status;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-
-    return Status;
+    RtlFreeUnicodeString(&Device->InterfaceName);
+    if (Device->WmiGuidList != NULL)
+        ExFreePoolWithTag(Device->WmiGuidList, BATTC_TAG);
+    ExFreePoolWithTag(Device, BATTC_TAG);
+    return STATUS_SUCCESS;
 }

@@ -10,6 +10,8 @@ extern void func_ieframe(void);
 extern void func_interfaces(void);
 extern void func_netcfgx(void);
 extern void func_netshell(void);
+extern void func_NetworkClass(void);
+extern void func_NetworkConfiguration(void);
 extern void func_ole32(void);
 extern void func_prnfldr(void);
 extern void func_shdocvw(void);
@@ -28,6 +30,8 @@ const struct test winetest_testlist[] =
     { "interfaces", func_interfaces },
     { "netcfgx", func_netcfgx },
     { "netshell", func_netshell },
+    { "NetworkClass", func_NetworkClass },
+    { "NetworkConfiguration", func_NetworkConfiguration },
     { "ole32", func_ole32 },
     { "prnfldr", func_prnfldr },
     { "shdocvw", func_shdocvw },

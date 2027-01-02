@@ -194,6 +194,9 @@ struct object
     struct list children;
     CRITICAL_SECTION cs;
     BOOL closed;
+#ifdef __LIBERNT__
+    SQLSMALLINT errors_read;
+#endif
 };
 
 struct env_handle

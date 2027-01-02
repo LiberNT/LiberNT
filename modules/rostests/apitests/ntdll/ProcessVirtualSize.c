@@ -143,6 +143,101 @@ TestPlaceholder(VOID)
     ok_grown(Before, 0);
 }
 
+static
+SIZE_T
+MappedSize(
+    _In_ HANDLE Process,
+    _In_ BOOL Wow64)
+{
+    MEMORY_BASIC_INFORMATION Info;
+    ULONG_PTR Address = 0;
+    SIZE_T Total = 0;
+
+    while (VirtualQueryEx(Process, (PVOID)Address, &Info, sizeof(Info)))
+    {
+        Address = (ULONG_PTR)Info.BaseAddress;
+        if (Wow64 && Address >= 0x7FFF0000)
+            break;
+        if (Info.State != MEM_FREE)
+            Total += Info.RegionSize;
+        Address += Info.RegionSize;
+        if (!Address)
+            break;
+    }
+    return Total;
+}
+
+static
+VOID
+TestAddressSpace(VOID)
+{
+    NTSTATUS (NTAPI *pNtWow64AllocateVirtualMemory64)(HANDLE, PULONG64, ULONG64, PULONG64, ULONG, ULONG);
+    HANDLE Previous = Target;
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    PROCESS_INFORMATION Process;
+    WCHAR Path[MAX_PATH] = L"";
+    ULONG64 Base = 0x200000000ULL, Size = 0x180000000ULL;
+    SIZE_T Expected, Actual;
+    BOOL Wow64 = FALSE;
+    NTSTATUS Status;
+
+    Expected = MappedSize(Target, FALSE);
+    Actual = VirtualSize();
+    ok(Actual == Expected, "virtual size %p, mapped %p\n", (PVOID)Actual, (PVOID)Expected);
+
+#ifdef _WIN64
+    GetSystemWow64DirectoryW(Path, RTL_NUMBER_OF(Path));
+#else
+    IsWow64Process(GetCurrentProcess(), &Wow64);
+    if (Wow64)
+    {
+        GetWindowsDirectoryW(Path, RTL_NUMBER_OF(Path));
+        wcscat(Path, L"\\Sysnative");
+    }
+#endif
+    if (!Path[0])
+    {
+        skip("no process of another width\n");
+        return;
+    }
+    wcscat(Path, L"\\rundll32.exe");
+    if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &Startup, &Process))
+    {
+        ok(0, "CreateProcessW %S failed: %lu\n", Path, GetLastError());
+        return;
+    }
+    Target = Process.hProcess;
+    if (Wow64)
+    {
+        pNtWow64AllocateVirtualMemory64 = (PVOID)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtWow64AllocateVirtualMemory64");
+        if (pNtWow64AllocateVirtualMemory64)
+        {
+            Status = pNtWow64AllocateVirtualMemory64(Target, &Base, 0, &Size, MEM_RESERVE, PAGE_READWRITE);
+            ok_ntstatus(Status, STATUS_SUCCESS);
+            Actual = VirtualSize();
+            ok(Actual == ~(SIZE_T)0, "virtual size %p of a larger process\n", (PVOID)Actual);
+        }
+        else
+        {
+            skip("no NtWow64AllocateVirtualMemory64\n");
+        }
+    }
+    else
+    {
+        Expected = MappedSize(Target, TRUE);
+        Actual = VirtualSize();
+        ok(Actual == Expected, "virtual size %p of a 32-bit process, mapped %p\n", (PVOID)Actual, (PVOID)Expected);
+        Status = NtAllocateVirtualMemory(Target, (PVOID *)&Base, 0, (PSIZE_T)&Size, MEM_RESERVE, PAGE_READWRITE);
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        ok_grown(Actual, 0);
+    }
+    TerminateProcess(Process.hProcess, 0);
+    WaitForSingleObject(Process.hProcess, INFINITE);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+    Target = Previous;
+}
+
 START_TEST(ProcessVirtualSize)
 {
     STARTUPINFOW Startup = { sizeof(Startup) };
@@ -178,6 +273,7 @@ START_TEST(ProcessVirtualSize)
     NtClose(File);
 
     TestPlaceholder();
+    TestAddressSpace();
 
     TerminateProcess(Process.hProcess, 0);
     WaitForSingleObject(Process.hProcess, INFINITE);

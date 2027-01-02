@@ -704,9 +704,16 @@ typedef struct _FILE_INTERNAL_INFORMATION
     LARGE_INTEGER IndexNumber;
 } FILE_INTERNAL_INFORMATION, *PFILE_INTERNAL_INFORMATION;
 
+#define FILE_RENAME_REPLACE_IF_EXISTS                     0x00000001
+#define FILE_RENAME_POSIX_SEMANTICS                       0x00000002
+
 typedef struct _FILE_RENAME_INFORMATION
 {
-    BOOLEAN ReplaceIfExists;
+    union
+    {
+        BOOLEAN ReplaceIfExists;
+        ULONG Flags;
+    } DUMMYUNIONNAME;
     HANDLE  RootDirectory;
     ULONG FileNameLength;
     WCHAR FileName[1];
@@ -1106,6 +1113,17 @@ typedef struct _FILE_SYMLINK_SUPPORT_INFORMATION
     BOOLEAN RemoteToLocal;
     BOOLEAN RemoteToRemote;
 } FILE_SYMLINK_SUPPORT_INFORMATION, *PFILE_SYMLINK_SUPPORT_INFORMATION;
+
+//
+// Parameters of IoCreateSymbolicLink2, observed on Windows 11
+//
+#define IO_SYMBOLIC_LINK_KEEP_DEVICE 0x00000001
+
+typedef struct _IO_SYMBOLIC_LINK_PARAMETERS
+{
+    ULONG Flags;
+    UNICODE_STRING DeviceName;
+} IO_SYMBOLIC_LINK_PARAMETERS, *PIO_SYMBOLIC_LINK_PARAMETERS;
 
 //
 // Thread I/O Priority Boost Callback

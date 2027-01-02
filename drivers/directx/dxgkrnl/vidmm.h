@@ -343,6 +343,8 @@ typedef struct _DXGKVMM_ALLOCATION
      */
     ULONG               PendingPresentReferences;
     ULONG               PendingPresentWrites;
+    LONG                TrackedWorkReferences;
+    BOOLEAN             HeldForTrackedWork;
     volatile ULONG      LastRefFenceId[DXGK_MAX_TRACKED_NODES];
     volatile ULONG      LastWriteFenceId[DXGK_MAX_TRACKED_NODES];
 
@@ -498,6 +500,9 @@ typedef struct _DXGKVMM_ALLOCATION
     ULONG               PendingSegmentId;
     ULONGLONG           PendingSegmentOffset;
     ULONG               PagingFenceId;
+
+    /* Newest paging work on this placement that was sent and not waited for to its end */
+    volatile LONG       UnfinishedPagingFenceId;
 
     /*
      * System-memory backing store.
@@ -871,6 +876,12 @@ DxgkVidMmLeaveDeviceToBatches(
     _Inout_ PDXGKRNL_DEVICE Device);
 
 VOID
+DxgkVidMmTrackedWorkEnded(
+    _Inout_ PDXGKRNL_ADAPTER Adapter,
+    _In_reads_opt_(Count) PDXGKVMM_ALLOCATION *Allocations,
+    _In_ UINT Count);
+
+VOID
 DxgkVidMmReleaseKeptMappings(
     _In_ PEPROCESS Process,
     _In_ D3DKMT_HANDLE DeviceHandle);
@@ -1116,12 +1127,14 @@ typedef struct _DXGKVMM_RETIRED_BACKING
 {
     LIST_ENTRY  ListEntry;
     PVOID       SystemMemory;
+    PMDL        SysMemMdl;
     PMDL        SysMemPagesMdl;
     SIZE_T      Size;
     BOOLEAN     SysMemContiguousWc;
     BOOLEAN     SysMemContiguousCached;
     LONG        RefEpoch;
     ULONG       LastRefFenceId[DXGK_MAX_TRACKED_NODES];
+    ULONG       UnfinishedPagingFenceId;
 } DXGKVMM_RETIRED_BACKING, *PDXGKVMM_RETIRED_BACKING;
 
 typedef struct _DXGKVMM_KEPT_MAPPINGS
@@ -1129,7 +1142,7 @@ typedef struct _DXGKVMM_KEPT_MAPPINGS
     LIST_ENTRY                  ListEntry;
     LIST_ENTRY                  MappingList;
     DXGKVMM_RETIRED_BACKING     *Backing;
-    PMDL                        SysMemMdl;
+    PDXGKRNL_ADAPTER            Adapter;
     BOOLEAN                     BackingAttached;
 } DXGKVMM_KEPT_MAPPINGS, *PDXGKVMM_KEPT_MAPPINGS;
 

@@ -114,6 +114,13 @@ struct listener
         {
             SOCKET socket;
         } udp;
+        struct
+        {
+            HANDLE section;
+            HANDLE cancel;
+            GUID   id;
+        } pipe;
+        struct custom_listener *custom;
     } u;
     ULONG                   prop_count;
     struct prop             prop[ARRAY_SIZE( listener_props )];
@@ -155,6 +162,19 @@ static struct listener *alloc_listener(void)
     return ret;
 }
 
+struct custom_listener *listener_get_custom( WS_LISTENER *handle )
+{
+    struct listener *listener = (struct listener *)handle;
+    struct custom_listener *custom = NULL;
+
+    if (!listener) return NULL;
+    EnterCriticalSection( &listener->cs );
+    if (listener->magic == LISTENER_MAGIC && listener->binding == WS_CUSTOM_CHANNEL_BINDING)
+        custom = listener->u.custom;
+    LeaveCriticalSection( &listener->cs );
+    return custom;
+}
+
 static void reset_listener( struct listener *listener )
 {
     listener->state = WS_LISTENER_STATE_CREATED;
@@ -173,6 +193,12 @@ static void reset_listener( struct listener *listener )
         listener->u.udp.socket = -1;
         break;
 
+    case WS_NAMEDPIPE_CHANNEL_BINDING:
+        if (listener->u.pipe.cancel) SetEvent( listener->u.pipe.cancel );
+        if (listener->u.pipe.section) CloseHandle( listener->u.pipe.section );
+        listener->u.pipe.section = NULL;
+        break;
+
     default: break;
     }
 }
@@ -180,6 +206,9 @@ static void reset_listener( struct listener *listener )
 static void free_listener( struct listener *listener )
 {
     reset_listener( listener );
+    if (listener->binding == WS_CUSTOM_CHANNEL_BINDING) custom_listener_free( listener->u.custom );
+    if (listener->binding == WS_NAMEDPIPE_CHANNEL_BINDING && listener->u.pipe.cancel)
+        CloseHandle( listener->u.pipe.cancel );
 
     CloseHandle( listener->wait );
     CloseHandle( listener->cancel );
@@ -222,6 +251,15 @@ static HRESULT create_listener( WS_CHANNEL_TYPE type, WS_CHANNEL_BINDING binding
         listener->u.udp.socket = -1;
         break;
 
+    case WS_NAMEDPIPE_CHANNEL_BINDING:
+        if (!(listener->u.pipe.cancel = CreateEventW( NULL, TRUE, FALSE, NULL )))
+        {
+            hr = HRESULT_FROM_WIN32( GetLastError() );
+            free_listener( listener );
+            return hr;
+        }
+        break;
+
     default: break;
     }
 
@@ -246,12 +284,30 @@ HRESULT WINAPI WsCreateListener( WS_CHANNEL_TYPE type, WS_CHANNEL_BINDING bindin
 
     if (!handle) return E_INVALIDARG;
 
+    if (binding == WS_CUSTOM_CHANNEL_BINDING)
+    {
+        struct custom_listener *custom;
+
+        if ((hr = custom_listener_create( type, properties, count, &custom, error )) != S_OK) return hr;
+        if (!(listener = alloc_listener()))
+        {
+            custom_listener_free( custom );
+            return E_OUTOFMEMORY;
+        }
+        listener->type     = type;
+        listener->binding  = binding;
+        listener->u.custom = custom;
+        *handle = (WS_LISTENER *)listener;
+        return S_OK;
+    }
+    if (binding == WS_NAMEDPIPE_CHANNEL_BINDING && type != WS_CHANNEL_TYPE_DUPLEX_SESSION) return E_INVALIDARG;
     if (type != WS_CHANNEL_TYPE_DUPLEX_SESSION && type != WS_CHANNEL_TYPE_DUPLEX)
     {
         FIXME( "channel type %u not implemented\n", type );
         return E_NOTIMPL;
     }
-    if (binding != WS_TCP_CHANNEL_BINDING && binding != WS_UDP_CHANNEL_BINDING)
+    if (binding != WS_TCP_CHANNEL_BINDING && binding != WS_UDP_CHANNEL_BINDING &&
+        binding != WS_NAMEDPIPE_CHANNEL_BINDING)
     {
         FIXME( "channel binding %u not implemented\n", binding );
         return E_NOTIMPL;
@@ -435,6 +491,16 @@ static HRESULT open_listener_udp( struct listener *listener, const WS_STRING *ur
     return S_OK;
 }
 
+static HRESULT open_listener_pipe( struct listener *listener, const WS_STRING *url )
+{
+    HRESULT hr;
+
+    if ((hr = pipe_publish( url, &listener->u.pipe.section, &listener->u.pipe.id )) != S_OK) return hr;
+    ResetEvent( listener->u.pipe.cancel );
+    listener->state = WS_LISTENER_STATE_OPEN;
+    return S_OK;
+}
+
 static HRESULT open_listener( struct listener *listener, const WS_STRING *url )
 {
     switch (listener->binding)
@@ -444,6 +510,9 @@ static HRESULT open_listener( struct listener *listener, const WS_STRING *url )
 
     case WS_UDP_CHANNEL_BINDING:
         return open_listener_udp( listener, url );
+
+    case WS_NAMEDPIPE_CHANNEL_BINDING:
+        return open_listener_pipe( listener, url );
 
     default:
         ERR( "unhandled binding %u\n", listener->binding );
@@ -458,6 +527,7 @@ HRESULT WINAPI WsOpenListener( WS_LISTENER *handle, const WS_STRING *url, const 
                                WS_ERROR *error )
 {
     struct listener *listener = (struct listener *)handle;
+    struct custom_listener *custom;
     HRESULT hr;
 
     TRACE( "%p %s %p %p\n", handle, url ? debugstr_wn(url->chars, url->length) : "null", ctx, error );
@@ -465,6 +535,8 @@ HRESULT WINAPI WsOpenListener( WS_LISTENER *handle, const WS_STRING *url, const 
     if (ctx) FIXME( "ignoring ctx parameter\n" );
 
     if (!listener || !url) return E_INVALIDARG;
+
+    if ((custom = listener_get_custom( handle ))) return custom_listener_open( custom, url, ctx, error );
 
     EnterCriticalSection( &listener->cs );
 
@@ -494,6 +566,7 @@ static void close_listener( struct listener *listener )
 HRESULT WINAPI WsCloseListener( WS_LISTENER *handle, const WS_ASYNC_CONTEXT *ctx, WS_ERROR *error )
 {
     struct listener *listener = (struct listener *)handle;
+    struct custom_listener *custom;
     HRESULT hr = S_OK;
 
     TRACE( "%p %p %p\n", handle, ctx, error );
@@ -501,6 +574,8 @@ HRESULT WINAPI WsCloseListener( WS_LISTENER *handle, const WS_ASYNC_CONTEXT *ctx
     if (ctx) FIXME( "ignoring ctx parameter\n" );
 
     if (!listener) return E_INVALIDARG;
+
+    if ((custom = listener_get_custom( handle ))) return custom_listener_close( custom, ctx, error );
 
     EnterCriticalSection( &listener->cs );
 
@@ -523,12 +598,15 @@ HRESULT WINAPI WsCloseListener( WS_LISTENER *handle, const WS_ASYNC_CONTEXT *ctx
 HRESULT WINAPI WsResetListener( WS_LISTENER *handle, WS_ERROR *error )
 {
     struct listener *listener = (struct listener *)handle;
+    struct custom_listener *custom;
     HRESULT hr = S_OK;
 
     TRACE( "%p %p\n", handle, error );
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!listener) return E_INVALIDARG;
+
+    if ((custom = listener_get_custom( handle ))) return custom_listener_reset( custom, error );
 
     EnterCriticalSection( &listener->cs );
 
@@ -555,12 +633,17 @@ HRESULT WINAPI WsGetListenerProperty( WS_LISTENER *handle, WS_LISTENER_PROPERTY_
                                       ULONG size, WS_ERROR *error )
 {
     struct listener *listener = (struct listener *)handle;
+    struct custom_listener *custom;
     HRESULT hr = S_OK;
 
     TRACE( "%p %u %p %lu %p\n", handle, id, buf, size, error );
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!listener) return E_INVALIDARG;
+
+    if (id != WS_LISTENER_PROPERTY_CHANNEL_TYPE && id != WS_LISTENER_PROPERTY_CHANNEL_BINDING &&
+        (custom = listener_get_custom( handle )))
+        return custom_listener_get_property( custom, id, buf, size, error );
 
     EnterCriticalSection( &listener->cs );
 
@@ -603,12 +686,15 @@ HRESULT WINAPI WsSetListenerProperty( WS_LISTENER *handle, WS_LISTENER_PROPERTY_
                                       ULONG size, WS_ERROR *error )
 {
     struct listener *listener = (struct listener *)handle;
+    struct custom_listener *custom;
     HRESULT hr;
 
     TRACE( "%p %u %p %lu %p\n", handle, id, value, size, error );
     if (error) FIXME( "ignoring error parameter\n" );
 
     if (!listener) return E_INVALIDARG;
+
+    if ((custom = listener_get_custom( handle ))) return custom_listener_set_property( custom, id, value, size, error );
 
     EnterCriticalSection( &listener->cs );
 
@@ -636,14 +722,21 @@ HRESULT WINAPI WsAcceptChannel( WS_LISTENER *handle, WS_CHANNEL *channel_handle,
                                 WS_ERROR *error )
 {
     struct listener *listener = (struct listener *)handle;
+    struct custom_listener *custom;
     HRESULT hr = E_NOTIMPL;
     HANDLE wait, cancel;
 
     TRACE( "%p %p %p %p\n", handle, channel_handle, ctx, error );
     if (error) FIXME( "ignoring error parameter\n" );
-    if (ctx) FIXME( "ignoring ctx parameter\n" );
+    if (ctx && (!listener || listener->binding != WS_NAMEDPIPE_CHANNEL_BINDING)) FIXME( "ignoring ctx parameter\n" );
 
     if (!listener || !channel_handle) return E_INVALIDARG;
+
+    if ((custom = listener_get_custom( handle )))
+    {
+        struct custom_channel *channel = channel_get_custom( channel_handle );
+        return channel ? custom_listener_accept( custom, channel, ctx, error ) : E_INVALIDARG;
+    }
 
     EnterCriticalSection( &listener->cs );
 
@@ -656,6 +749,16 @@ HRESULT WINAPI WsAcceptChannel( WS_LISTENER *handle, WS_CHANNEL *channel_handle,
     if (listener->state != WS_LISTENER_STATE_OPEN || (listener->channel && listener->channel != channel_handle))
     {
         hr = WS_E_INVALID_OPERATION;
+    }
+    else if (listener->binding == WS_NAMEDPIPE_CHANNEL_BINDING)
+    {
+        GUID id = listener->u.pipe.id;
+
+        cancel = listener->u.pipe.cancel;
+        LeaveCriticalSection( &listener->cs );
+        hr = channel_accept_pipe( channel_handle, &id, cancel, ctx );
+        TRACE( "returning %#lx\n", hr );
+        return hr;
     }
     else
     {

@@ -658,7 +658,10 @@ IopReadRegistryProperty(
             }
 
             /* The string is given with one terminator, whatever the value holds past it */
-            *Type = DEVPROP_TYPE_STRING;
+            if (Property->Key == &DEVPKEY_Device_DeviceDesc || Property->Key == &DEVPKEY_Device_LocationInfo)
+                *Type = PiDeviceTextType((PCWSTR)Bytes, Index);
+            else
+                *Type = DEVPROP_TYPE_STRING;
             *RequiredSize = (ULONG)((Index + 1) * sizeof(WCHAR));
 
             if (*RequiredSize > Size)

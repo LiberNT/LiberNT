@@ -33,6 +33,22 @@ GENERIC_MAPPING ExpProfileMapping =
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
+static
+PEPROCESS
+ExpUnlockProfileBuffer(
+    _Inout_ PEPROFILE Profile)
+{
+    PEPROCESS Process = Profile->Mdl->Process;
+
+    KeStopProfile(Profile->ProfileObject);
+
+    ExUnlockUserBuffer(Profile->Mdl);
+
+    Profile->LockedBufferAddress = NULL;
+    Profile->Mdl = NULL;
+    return Process;
+}
+
 /*
  * Lets go of everything a profile was holding: the pages of the caller's buffer
  * it had locked down, and the process it was watching.
@@ -43,15 +59,12 @@ ExpDeleteProfile(
     _In_ PVOID ObjectBody)
 {
     PEPROFILE Profile = ObjectBody;
+    PEPROCESS BufferProcess;
 
     if (Profile->LockedBufferAddress != NULL)
     {
-        KeStopProfile(Profile->ProfileObject);
-
-        ExUnlockUserBuffer(Profile->Mdl);
-
-        Profile->LockedBufferAddress = NULL;
-        Profile->Mdl = NULL;
+        BufferProcess = ExpUnlockProfileBuffer(Profile);
+        if (BufferProcess != NULL) ObDereferenceObject(BufferProcess);
     }
 
     if (Profile->ProfileObject != NULL)
@@ -308,6 +321,9 @@ NtStartProfile(
     Profile->LockedBufferAddress = MappedAddress;
     Profile->Mdl = Mdl;
 
+    /* The locked pages are charged to the process, which must outlive them */
+    if (Mdl->Process != NULL) ObReferenceObject(Mdl->Process);
+
     KeInitializeProfile(Profile->ProfileObject,
                         (Profile->Process != NULL) ?
                         &Profile->Process->Pcb : NULL,
@@ -331,6 +347,7 @@ NTAPI
 NtStopProfile(
     _In_ HANDLE ProfileHandle)
 {
+    PEPROCESS BufferProcess;
     PEPROFILE Profile;
     NTSTATUS Status;
 
@@ -360,15 +377,11 @@ NtStopProfile(
         return STATUS_SUCCESS;
     }
 
-    KeStopProfile(Profile->ProfileObject);
-
-    ExUnlockUserBuffer(Profile->Mdl);
-
-    Profile->LockedBufferAddress = NULL;
-    Profile->Mdl = NULL;
+    BufferProcess = ExpUnlockProfileBuffer(Profile);
 
     KeReleaseMutant(&ExpProfileMutex, MUTANT_INCREMENT, FALSE, FALSE);
 
+    if (BufferProcess != NULL) ObDereferenceObject(BufferProcess);
     ObDereferenceObject(Profile);
 
     return STATUS_SUCCESS;

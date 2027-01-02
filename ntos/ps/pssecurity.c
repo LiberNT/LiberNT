@@ -120,7 +120,7 @@ PspInitializeProcessSecurity(
     Status = SeSubProcessToken(Parented,
                                &Token,
                                TRUE,
-                               MmGetSessionId(PsGetCurrentProcess()));
+                               MmGetNewProcessSessionId());
     PsDereferencePrimaryToken(Parented);
 
     if (!NT_SUCCESS(Status)) return Status;

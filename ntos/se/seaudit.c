@@ -55,7 +55,7 @@ SepCheckAuditCaller(VOID)
     return Held ? STATUS_SUCCESS : STATUS_PRIVILEGE_NOT_HELD;
 }
 
-/* The client an alarm is raised for is named by a token the caller may query */
+/* The client an alarm is raised for is named by a token the caller may query, and that identifies it */
 static
 NTSTATUS
 SepCheckAuditClient(
@@ -72,8 +72,11 @@ SepCheckAuditClient(
                                        NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
+    if (Token->TokenType == TokenImpersonation && Token->ImpersonationLevel < SecurityIdentification)
+        Status = STATUS_BAD_IMPERSONATION_LEVEL;
+
     ObDereferenceObject(Token);
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 /* A name the caller handed in has to be readable before it is used */
@@ -435,9 +438,7 @@ SeLocateProcessImageName(
 
     if (Settled == NULL)
     {
-        if (Process->SectionObject == NULL) return STATUS_UNSUCCESSFUL;
-
-        FileObject = MmGetFileObjectForSection(Process->SectionObject);
+        FileObject = Process->ImageFilePointer;
         if (FileObject == NULL) return STATUS_UNSUCCESSFUL;
 
         return SeInitializeProcessAuditName(FileObject,

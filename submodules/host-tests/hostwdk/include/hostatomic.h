@@ -7,8 +7,9 @@
 
 #pragma once
 
-static volatile LONG *HostAtomicWord;
-static LONG HostAtomicCopy;
+/* One for all the files of a test */
+volatile LONG *HostAtomicWord __attribute__((weak));
+LONG HostAtomicCopy __attribute__((weak));
 
 static __inline LONG HostAtomicOr(volatile LONG *Target, LONG Value)
 {

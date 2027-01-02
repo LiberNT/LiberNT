@@ -2475,6 +2475,17 @@ ExFatGetSectorCacheBlock(
     {
         NTSTATUS Status;
 
+        if (Vcb->StreamCacheMode == EXFAT_STREAM_CACHE_WRITE &&
+            ExFatSectorRangesOverlap(Vcb->StreamCacheSector,
+                                     Vcb->StreamCacheCount,
+                                     Base,
+                                     Vcb->SectorCacheBlockSectors))
+        {
+            Status = ExFatFlushStreamCache(Vcb);
+            if (!NT_SUCCESS(Status))
+                return Status;
+        }
+
         Status = ExFatFlushSectorCacheSlot(Vcb, Slot);
         if (!NT_SUCCESS(Status))
             return Status;
@@ -2632,7 +2643,8 @@ disk_read(
         WindowOffset = ExFatWindowOffset(Vcb, Buffer, Count << Vcb->SectorShift);
         if (WindowOffset != EXFAT_WINDOW_NONE)
         {
-            ULONG WindowRemaining = Vcb->ActiveReadLength - WindowOffset;
+            /* The rest of a partly used last sector is read through the window of FatFs */
+            ULONG WindowRemaining = (Vcb->ActiveReadLength - WindowOffset) & ~(Vcb->BytesPerSector - 1);
             ULONG RunBytes = ExFatContiguousRunBytes(Vcb,
                                                      Sector,
                                                      Count,

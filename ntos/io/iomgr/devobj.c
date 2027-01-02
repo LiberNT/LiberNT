@@ -118,8 +118,13 @@ IopReferenceDeviceObject(
 
     Extension = IoGetDevObjExtension(DeviceObject);
 
+    if (Extension->ExtensionFlags & DOE_DELETE_PENDING)
+    {
+        KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+        return STATUS_NO_SUCH_DEVICE;
+    }
+
     if (Extension->ExtensionFlags & (DOE_UNLOAD_PENDING |
-                                     DOE_DELETE_PENDING |
                                      DOE_REMOVE_PENDING |
                                      DOE_REMOVE_PROCESSED))
     {
@@ -335,8 +340,9 @@ IopCheckDeviceAndDriver(
 {
     PEXTENDED_DEVOBJ_EXTENSION Extension = IoGetDevObjExtension(DeviceObject);
 
+    if (Extension->ExtensionFlags & DOE_DELETE_PENDING) return STATUS_NO_SUCH_DEVICE;
+
     if (Extension->ExtensionFlags & (DOE_UNLOAD_PENDING |
-                                     DOE_DELETE_PENDING |
                                      DOE_REMOVE_PENDING |
                                      DOE_REMOVE_PROCESSED))
     {

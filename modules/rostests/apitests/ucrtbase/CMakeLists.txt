@@ -43,6 +43,14 @@ list(APPEND SOURCE
     lowio_locking.c
     lowio_state.c
     lowio_create.c
+    lowio_read.c
+    lowio_write.c
+    lowio_pipe_create.c
+    lowio_pipe_binary.c
+    lowio_pipe_text.c
+    lowio_dup.c
+    lowio_dup2.c
+    lowio_close.c
     locking_modes.c
     locking_regions.c
     locking_validation.c
@@ -132,6 +140,8 @@ list(APPEND SOURCE
     math_poly_log.c
     math_trig_internal.c
     math_dint.c
+    complex_variants.c
+    math_longdouble.c
     unexpected_handler.c
     cbrt.c
     _wcslwr_s_l.c
@@ -142,6 +152,8 @@ list(APPEND SOURCE
     mbsconv_to_wide.c
     mbsconv_wctomb.c
     iswxdigit.c
+    ../crt/fmod.c
+    ../crt/_cabs.c
     fmod_special.c
     float_legacy.c
     _wctomb_l.c
@@ -197,6 +209,7 @@ search_lfind.c
     ../crt/ceil.c
     strstr.c
     iswupper.c
+    ../crt/floor.c
     nearbyint.c
     _mblen_l.c
     iswalpha.c
@@ -244,9 +257,14 @@ search_lfind.c
     gmtime32.c
     itoa_boundary.c
     heap_alloc.c
+    heap_base.c
+    heap_handle_check.c
+    heap_minimize.c
+    heap_walk.c
     heap_resize.c
     heap_aligned_alloc.c
     heap_aligned_realloc.c
+    heap_aligned_offset_realloc.c
     ldexp_status.c
     bsearch.c
     ../crt/fma.c
@@ -365,6 +383,9 @@ search_lfind.c
     mbtowc.c
     splitpath_s.c
     strcat_s.c
+    strncnt_narrow.c
+    strncnt_wide.c
+    strncnt_edges.c
     strncat_s.c
     wcstombs_s.c
     ../crt/sqrt.c
@@ -520,6 +541,7 @@ search_lfind.c
     stdio_format_out.c
     stdio_format_in.c
     printfa.c
+    localepin.c
     stdio_wformat_out.c
     stdio_wformat_in.c
     stdio_vformat_in.c

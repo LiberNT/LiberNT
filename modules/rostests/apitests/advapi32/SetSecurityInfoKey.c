@@ -104,6 +104,97 @@ static void TestInherit(BOOL ByHandle)
     }
 }
 
+static void TestKeptEntries(BOOL ByHandle)
+{
+#define MIXED L"D:(A;CI;KR;;;WD)(A;OICIID;KA;;;WD)(A;CIID;KA;;;SY)"
+#define OWN L"D:PAI(A;CI;KR;;;WD)(A;OICI;KA;;;WD)(A;CI;KA;;;SY)"
+#define BELOW L"D:AI(A;CIID;KR;;;WD)(A;OICIID;KA;;;WD)(A;CIID;KA;;;SY)"
+    static const struct
+    {
+        PCSTR Name;
+        SECURITY_INFORMATION Before;
+        SECURITY_INFORMATION Protection;
+        PCWSTR Key;
+        PCWSTR Child;
+    } Tests[] =
+    {
+        { "protect", UP, PROT, OWN, BELOW },
+        { "stay protected", PROT, 0, OWN, BELOW },
+        { "unprotect", PROT, UP, L"D:AI(A;CI;KR;;;WD)(A;CIID;KA;;;WD)(A;CIID;KR;;;AU)",
+          L"D:AI(A;CIID;KR;;;WD)(A;CIID;KA;;;WD)(A;CIID;KR;;;AU)" },
+        { "stay unprotected", UP, 0, L"D:AI(A;CI;KR;;;WD)(A;CIID;KA;;;WD)(A;CIID;KR;;;AU)",
+          L"D:AI(A;CIID;KR;;;WD)(A;CIID;KA;;;WD)(A;CIID;KR;;;AU)" },
+    };
+    PCWSTR Text;
+    DWORD Error;
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        winetest_push_context("%s %s", ByHandle ? "handle" : "name", Tests[i].Name);
+        Error = Set(KEY, Tests[i].Before, L"D:(A;CI;KA;;;WD)", FALSE);
+        ok(Error == ERROR_SUCCESS, "error %lu\n", Error);
+        Error = Set(KEY, Tests[i].Protection, MIXED, ByHandle);
+        ok(Error == ERROR_SUCCESS, "error %lu\n", Error);
+        Text = DaclOf(KEY);
+        ok(!wcscmp(Text, Tests[i].Key), "key %s\n", wine_dbgstr_w(Text));
+        Text = DaclOf(CHILD);
+        ok(!wcscmp(Text, Tests[i].Child), "child %s\n", wine_dbgstr_w(Text));
+        winetest_pop_context();
+    }
+}
+
+static void TestMalformedSid(void)
+{
+    static const struct
+    {
+        PCSTR Name;
+        UCHAR Revision;
+        UCHAR Count;
+        DWORD Expected;
+    } Tests[] =
+    {
+        { "revision 0", 0, 1, ERROR_INVALID_PARAMETER },
+        { "revision 2", 2, 1, ERROR_INVALID_PARAMETER },
+        { "count past the entry", SID_REVISION, 15, ERROR_BAD_INHERITANCE_ACL },
+        { "count past the limit", SID_REVISION, 16, ERROR_BAD_INHERITANCE_ACL },
+    };
+    struct
+    {
+        ACL Acl;
+        ACCESS_ALLOWED_ACE Ace;
+        ULONG Tail[2];
+    } List;
+    SID *Sid = (SID *)&List.Ace.SidStart;
+    PCWSTR Text;
+    DWORD Error;
+    HKEY Key;
+    ULONG i;
+
+    Error = RegOpenKeyExW(HKEY_CURRENT_USER, KEY, 0, KEY_READ | WRITE_DAC, &Key);
+    ok(Error == ERROR_SUCCESS, "error %lu\n", Error);
+    if (Error != ERROR_SUCCESS)
+        return;
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        Error = Set(KEY, PROT, L"D:(A;CI;KA;;;WD)", FALSE);
+        ok(Error == ERROR_SUCCESS, "%s: error %lu\n", Tests[i].Name, Error);
+        ZeroMemory(&List, sizeof(List));
+        List.Acl.AclRevision = ACL_REVISION;
+        List.Acl.AclSize = sizeof(List);
+        List.Acl.AceCount = 1;
+        List.Ace.Header.AceSize = sizeof(List) - sizeof(ACL);
+        List.Ace.Mask = KEY_ALL_ACCESS;
+        Sid->Revision = Tests[i].Revision;
+        Sid->SubAuthorityCount = Tests[i].Count;
+        Error = SetSecurityInfo(Key, SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION | PROT, NULL, NULL, &List.Acl, NULL);
+        ok(Error == Tests[i].Expected, "%s: error %lu, expected %lu\n", Tests[i].Name, Error, Tests[i].Expected);
+        Text = DaclOf(KEY);
+        ok(!wcscmp(Text, L"D:PAI(A;CI;KA;;;WD)"), "%s: key %s\n", Tests[i].Name, wine_dbgstr_w(Text));
+    }
+    RegCloseKey(Key);
+}
+
 START_TEST(SetSecurityInfoKey)
 {
     static const PCWSTR Keys[] = { KEY, CHILD };
@@ -125,6 +216,9 @@ START_TEST(SetSecurityInfoKey)
 
     TestInherit(FALSE);
     TestInherit(TRUE);
+    TestKeptEntries(FALSE);
+    TestKeptEntries(TRUE);
+    TestMalformedSid();
 
     ok(RegDeleteKeyW(HKEY_CURRENT_USER, CHILD) == ERROR_SUCCESS, "the child stays\n");
     ok(RegDeleteKeyW(HKEY_CURRENT_USER, KEY) == ERROR_SUCCESS, "the key stays\n");

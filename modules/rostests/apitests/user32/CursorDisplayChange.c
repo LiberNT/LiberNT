@@ -389,6 +389,8 @@ START_TEST(CursorDisplayChange)
     ok(Window != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
     if (!Window)
         return;
+    /* The pointer stays suppressed until the first mouse input */
+    mouse_event(MOUSEEVENTF_MOVE, 1, 1, 0, 0);
     PumpMessages();
 
     if (!HasHardwarePointer())

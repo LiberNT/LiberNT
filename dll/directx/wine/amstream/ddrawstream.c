@@ -94,6 +94,31 @@ struct ddraw_sample
     bool needs_mt;
 };
 
+#ifdef __LIBERNT__
+static HRESULT create_missing_ddraw(struct ddraw_stream *stream)
+{
+    HRESULT hr;
+
+    if (stream->ddraw)
+        return S_OK;
+    if (FAILED(hr = DirectDrawCreate(NULL, &stream->ddraw, NULL)))
+        return hr;
+    return IDirectDraw_SetCooperativeLevel(stream->ddraw, NULL, DDSCL_NORMAL);
+}
+
+static void get_sample_format(const struct ddraw_stream *stream, DDSURFACEDESC *desc)
+{
+    static const DDPIXELFORMAT default_pf = {sizeof(default_pf), DDPF_RGB, 0, {32}, {0xff0000}, {0x00ff00}, {0x0000ff}};
+
+    memset(desc, 0, sizeof(*desc));
+    desc->dwSize = sizeof(*desc);
+    desc->dwFlags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    desc->dwWidth = stream->format.width;
+    desc->dwHeight = stream->format.height;
+    desc->ddpfPixelFormat = (stream->format.flags & DDSD_PIXELFORMAT) ? stream->format.pf : default_pf;
+}
+#endif
+
 static HRESULT ddrawstreamsample_create(struct ddraw_stream *parent, IDirectDrawSurface *surface,
     const RECT *rect, IDirectDrawStreamSample **ddraw_stream_sample);
 
@@ -173,6 +198,19 @@ static BOOL is_format_compatible(struct ddraw_stream *stream,
     }
     return TRUE;
 }
+
+#ifdef __LIBERNT__
+static BOOL is_same_pixel_format(const DDPIXELFORMAT *pf1, const DDPIXELFORMAT *pf2)
+{
+    static const DWORD type_flags = DDPF_RGB | DDPF_YUV | DDPF_PALETTEINDEXED1 | DDPF_PALETTEINDEXED2
+            | DDPF_PALETTEINDEXED4 | DDPF_PALETTEINDEXED8 | DDPF_PALETTEINDEXEDTO8;
+
+    return pf1->dwSize == pf2->dwSize && !((pf1->dwFlags ^ pf2->dwFlags) & type_flags)
+            && pf1->dwFourCC == pf2->dwFourCC && pf1->dwRGBBitCount == pf2->dwRGBBitCount
+            && pf1->dwRBitMask == pf2->dwRBitMask && pf1->dwGBitMask == pf2->dwGBitMask
+            && pf1->dwBBitMask == pf2->dwBBitMask;
+}
+#endif
 
 static inline struct ddraw_stream *impl_from_IAMMediaStream(IAMMediaStream *iface)
 {
@@ -566,6 +604,15 @@ static unsigned int align(unsigned int n, unsigned int alignment)
 
 static void subtype_from_pf(GUID *subtype, const DDPIXELFORMAT *pf)
 {
+#ifdef __LIBERNT__
+    if (pf->dwFlags & DDPF_FOURCC)
+    {
+        *subtype = MEDIATYPE_Video;
+        subtype->Data1 = pf->dwFourCC;
+        return;
+    }
+#endif
+
     if (pf->dwRGBBitCount == 16 && pf->dwRBitMask == 0x7c00)
         *subtype = MEDIASUBTYPE_RGB555;
     else if (pf->dwRGBBitCount == 16 && pf->dwRBitMask == 0xf800)
@@ -601,6 +648,11 @@ static void set_mt_from_desc(AM_MEDIA_TYPE *mt, const DDSURFACEDESC *format, uns
     videoinfo->bmiHeader.biWidth = pitch * 8 / format->ddpfPixelFormat.dwRGBBitCount;
     videoinfo->bmiHeader.biHeight = -format->dwHeight;
     videoinfo->bmiHeader.biBitCount = format->ddpfPixelFormat.dwRGBBitCount;
+#ifdef __LIBERNT__
+    if (format->ddpfPixelFormat.dwFlags & DDPF_FOURCC)
+        videoinfo->bmiHeader.biCompression = format->ddpfPixelFormat.dwFourCC;
+    else
+#endif
     videoinfo->bmiHeader.biCompression = BI_RGB;
     videoinfo->bmiHeader.biPlanes = 1;
     videoinfo->bmiHeader.biSizeImage = align(pitch * format->dwHeight, 4);
@@ -771,11 +823,45 @@ static HRESULT WINAPI ddrawstream_check_pixel_format(const DDSURFACEDESC *format
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+static HRESULT check_new_format(const struct ddraw_stream *stream, const DDSURFACEDESC *format, BOOL *changed)
+{
+    static const DDPIXELFORMAT default_pf = {sizeof(default_pf), DDPF_RGB, 0, {32}, {0xff0000}, {0x00ff00}, {0x0000ff}};
+    const DDPIXELFORMAT *current_pf = &default_pf;
+    DDSURFACEDESC desc;
+
+    *changed = FALSE;
+    if (!format)
+        return E_POINTER;
+    if (format->dwSize != sizeof(*format))
+        return E_INVALIDARG;
+
+    if (stream->peer || (stream->format.flags & DDSD_PIXELFORMAT))
+        current_pf = &stream->format.pf;
+    if (format->dwFlags & (DDSD_WIDTH | DDSD_HEIGHT))
+        *changed = format->dwWidth != stream->format.width || format->dwHeight != stream->format.height;
+    if ((format->dwFlags & DDSD_PIXELFORMAT) && !is_same_pixel_format(current_pf, &format->ddpfPixelFormat))
+        *changed = TRUE;
+
+    if (!*changed)
+        return S_OK;
+    if (stream->sample_refs > 0)
+        return MS_E_SAMPLEALLOC;
+
+    desc = *format;
+    desc.dwFlags |= DDSD_PIXELFORMAT;
+    return ddrawstream_check_pixel_format(&desc);
+}
+#endif
+
 static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStream *iface,
         const DDSURFACEDESC *format, IDirectDrawPalette *palette)
 {
     struct ddraw_stream *stream = impl_from_IDirectDrawMediaStream(iface);
     struct format old_format;
+#ifdef __LIBERNT__
+    BOOL changed;
+#endif
     IPin *old_peer;
     HRESULT hr;
 
@@ -784,10 +870,20 @@ static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStr
     if (palette)
         FIXME("Retaining the palette is not yet supported.\n");
 
+#ifndef __LIBERNT__
     if (FAILED(hr = ddrawstream_check_pixel_format(format)))
         return hr;
+#endif
 
     EnterCriticalSection(&stream->cs);
+
+#ifdef __LIBERNT__
+    if (FAILED(hr = check_new_format(stream, format, &changed)))
+    {
+        LeaveCriticalSection(&stream->cs);
+        return hr;
+    }
+#endif
 
     old_format = stream->format;
     stream->format.flags = format->dwFlags & (DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT);
@@ -799,7 +895,11 @@ static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStr
     if (format->dwFlags & DDSD_PIXELFORMAT)
         stream->format.pf = format->ddpfPixelFormat;
 
+#ifdef __LIBERNT__
+    if (stream->peer && changed)
+#else
     if (stream->peer && !is_format_compatible(stream, old_format.width, old_format.height, &old_format.pf))
+#endif
     {
         AM_MEDIA_TYPE new_mt;
 
@@ -1033,8 +1133,12 @@ static HRESULT WINAPI enum_media_types_Next(IEnumMediaTypes *iface, ULONG count,
 {
     struct enum_media_types *enum_media_types = impl_from_IEnumMediaTypes(iface);
     struct format *format;
+#ifdef __LIBERNT__
+    DWORD bit_count;
+#else
     DWORD bytes_per_pixel;
     GUID *subtype;
+#endif
 
     TRACE("iface %p, count %lu, mts %p, ret_count %p.\n", iface, count, mts, ret_count);
 
@@ -1045,8 +1149,29 @@ static HRESULT WINAPI enum_media_types_Next(IEnumMediaTypes *iface, ULONG count,
     {
         format = &enum_media_types->stream->format;
         mts[0] = CoTaskMemAlloc(sizeof(AM_MEDIA_TYPE));
+#ifdef __LIBERNT__
+        if (!mts[0])
+        {
+            *ret_count = 0;
+            return E_OUTOFMEMORY;
+        }
+#endif
         memset(mts[0], 0, sizeof(AM_MEDIA_TYPE));
         mts[0]->majortype = MEDIATYPE_Video;
+#ifdef __LIBERNT__
+        if (enum_media_types->stream->peer || (format->flags & DDSD_PIXELFORMAT))
+        {
+            subtype_from_pf(&mts[0]->subtype, &format->pf);
+            bit_count = format->pf.dwRGBBitCount;
+        }
+        else
+        {
+            mts[0]->subtype = MEDIASUBTYPE_RGB8;
+            bit_count = 8;
+        }
+        mts[0]->bFixedSizeSamples = TRUE;
+        mts[0]->lSampleSize = align((format->width * bit_count + 7) / 8, 4) * format->height;
+#else
         if (enum_media_types->stream->peer)
             mts[0]->subtype = enum_media_types->stream->mt.subtype;
         else if (enum_media_types->stream->format.flags & DDSD_PIXELFORMAT)
@@ -1068,6 +1193,7 @@ static HRESULT WINAPI enum_media_types_Next(IEnumMediaTypes *iface, ULONG count,
             bytes_per_pixel = 4;
 
         mts[0]->lSampleSize = format->width * format->height * bytes_per_pixel;
+#endif
         ++enum_media_types->index;
         *ret_count = 1;
         return count == 1 ? S_OK : S_FALSE;
@@ -1286,6 +1412,16 @@ static HRESULT WINAPI ddraw_sink_ReceiveConnection(IPin *iface, IPin *peer, cons
         return VFW_E_TYPE_NOT_ACCEPTED;
     }
 
+#ifdef __LIBERNT__
+    if (stream->sample_refs > 0 && (stream->format.width != width || stream->format.height != height
+            || !is_same_pixel_format(&stream->format.pf, &pf)))
+    {
+        WARN("Outstanding sample references, returning VFW_E_TYPE_NOT_ACCEPTED.\n");
+        LeaveCriticalSection(&stream->cs);
+        return VFW_E_TYPE_NOT_ACCEPTED;
+    }
+#endif
+
     IPin_QueryDirection(peer, &dir);
     if (dir == ddraw_stream_direction(stream))
     {
@@ -1440,6 +1576,9 @@ static HRESULT WINAPI ddraw_sink_QueryId(IPin *iface, WCHAR **id)
 static HRESULT WINAPI ddraw_sink_QueryAccept(IPin *iface, const AM_MEDIA_TYPE *mt)
 {
     struct ddraw_stream *stream = impl_from_IPin(iface);
+#ifdef __LIBERNT__
+    const BITMAPINFOHEADER *header;
+#endif
     GUID subtype;
 
     TRACE("iface %p, mt %p.\n", iface, mt);
@@ -1449,8 +1588,19 @@ static HRESULT WINAPI ddraw_sink_QueryAccept(IPin *iface, const AM_MEDIA_TYPE *m
             || ((VIDEOINFOHEADER *)mt->pbFormat)->bmiHeader.biHeight < 0)
         return VFW_E_TYPE_NOT_ACCEPTED;
 
+#ifdef __LIBERNT__
+    header = &((const VIDEOINFOHEADER *)mt->pbFormat)->bmiHeader;
+    if ((stream->format.flags & DDSD_HEIGHT)
+            && (header->biWidth != stream->format.width || header->biHeight != stream->format.height))
+        return VFW_E_TYPE_NOT_ACCEPTED;
+#endif
+
     if (stream->format.flags & DDSD_PIXELFORMAT)
     {
+#ifdef __LIBERNT__
+        if (stream->format.pf.dwFlags & DDPF_FOURCC)
+            return VFW_E_TYPE_NOT_ACCEPTED;
+#endif
         subtype_from_pf(&subtype, &stream->format.pf);
 
         return IsEqualGUID(&mt->subtype, &subtype) ? S_OK : VFW_E_TYPE_NOT_ACCEPTED;
@@ -2645,6 +2795,16 @@ static HRESULT ddrawstreamsample_create(struct ddraw_stream *parent, IDirectDraw
         if (FAILED(hr = IDirectDrawMediaStream_SetFormat(&parent->IDirectDrawMediaStream_iface, &desc, NULL)))
             return hr;
     }
+#ifdef __LIBERNT__
+    else
+    {
+        if (FAILED(hr = create_missing_ddraw(parent)))
+            return hr;
+        get_sample_format(parent, &desc);
+        if (FAILED(hr = IDirectDrawMediaStream_SetFormat(&parent->IDirectDrawMediaStream_iface, &desc, NULL)))
+            return hr;
+    }
+#endif
 
     if (!(object = calloc(1, sizeof(*object))))
         return E_OUTOFMEMORY;

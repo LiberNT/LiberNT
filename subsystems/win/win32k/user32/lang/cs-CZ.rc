@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     cs-CZ resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine cs.po translation
+ */
+
+LANGUAGE LANG_CZECH, SUBLANG_DEFAULT
+
+SYSMENU MENU
+{
+    MENUITEM "&Obnovit", 61728
+    MENUITEM "Pře&sunout", 61456
+    MENUITEM "&Velikost", 61440
+    MENUITEM "Mi&nimalizovat", 61472
+    MENUITEM "Ma&ximalizovat", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Zavřít\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Obnovit", 61728
+    MENUITEM "Pře&sunout", 61456
+    MENUITEM "&Velikost", 61440
+    MENUITEM "Mi&nimalizovat", 61472
+    MENUITEM "Ma&ximalizovat", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Zavřít\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "Následující\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Zpět", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "Vyjmout", WM_CUT
+        MENUITEM "&Kopírovat", WM_COPY
+        MENUITEM "Vl&ožit", WM_PASTE
+        MENUITEM "O&dstranit", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Vybrat vše", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Chyba"
+    IDS_MDI_MOREWINDOWS "&Více oken..."
+    IDS_STRING_OK, "OK"
+    IDS_STRING_CANCEL, "Storno"
+    IDS_STRING_ABORT, "&Přerušit"
+    IDS_STRING_RETRY, "&Zkusit znovu"
+    IDS_STRING_IGNORE, "&Ignorovat"
+    IDS_STRING_YES, "&Ano"
+    IDS_STRING_NO, "&Ne"
+    IDS_STRING_CLOSE, "&Zavřít"
+    IDS_STRING_HELP, "Nápověda"
+    IDS_STRING_TRYAGAIN, "&Zkusit znovu"
+    IDS_STRING_CONTINUE, "&Pokračovat"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Vybrat okno"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Storno", IDCANCEL, 120, 100, 35, 14
+END

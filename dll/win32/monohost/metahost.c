@@ -2013,6 +2013,11 @@ static BOOL assembly_version_matches(MonoAssembly *assembly, const WORD version[
     get_assembly_name_version(aname, found);
     return !compare_assembly_version(found, version);
 }
+
+static BOOL append_assembly_name(WCHAR *path, const WCHAR *name)
+{
+    return PathAppendW(path, name) && wcslen(path) + wcslen(L".dll") < MAX_PATH;
+}
 #endif
 
 static MonoAssembly* CDECL mono_assembly_preload_hook_fn(MonoAssemblyName *aname, char **assemblies_path, void *user_data)
@@ -2104,9 +2109,16 @@ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyNam
             {
                 /* This is the lookup order used in Mono */
                 /* 1st try: [culture]/[name].dll (culture may be empty) */
+#ifdef __LIBERNT__
+                if (wcslen(private_path[i]) >= MAX_PATH) continue;
+                wcscpy(path, private_path[i]);
+                if (cultureW && !PathAppendW(path, cultureW)) continue;
+                if (!append_assembly_name(path, stringnameW)) continue;
+#else
                 wcscpy(path, private_path[i]);
                 if (cultureW) PathAppendW(path, cultureW);
                 PathAppendW(path, stringnameW);
+#endif
                 wcscat(path, dotdllW);
                 result = mono_assembly_try_load(path);
                 if (result) break;
@@ -2118,7 +2130,11 @@ static MonoAssembly* CDECL wine_mono_assembly_preload_hook_v2_fn(MonoAssemblyNam
 
                 /* 3rd try: [culture]/[name]/[name].dll (culture may be empty) */
                 path[wcslen(path) - wcslen(dotexeW)] = 0;
+#ifdef __LIBERNT__
+                if (!append_assembly_name(path, stringnameW)) continue;
+#else
                 PathAppendW(path, stringnameW);
+#endif
                 wcscat(path, dotdllW);
                 result = mono_assembly_try_load(path);
                 if (result) break;
@@ -2239,13 +2255,19 @@ HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
     IStream *config_stream, DWORD startup_flags, DWORD runtimeinfo_flags,
     BOOL legacy, ICLRRuntimeInfo **result)
 {
+#ifndef __LIBERNT__
     static const WCHAR dotconfig[] = {'.','c','o','n','f','i','g',0};
+#endif
     static const DWORD supported_startup_flags = 0;
     static const DWORD supported_runtime_flags = RUNTIME_INFO_UPGRADE_VERSION;
     int i;
     WCHAR local_version[MAX_PATH];
     ULONG local_version_size = MAX_PATH;
+#ifdef __LIBERNT__
+    WCHAR local_config_file[CONFIG_PATH_SIZE];
+#else
     WCHAR local_config_file[MAX_PATH];
+#endif
     HRESULT hr;
     parsed_config_file parsed_config;
 
@@ -2258,6 +2280,10 @@ HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
     if (exefile && !exefile[0])
         exefile = NULL;
 
+#ifdef __LIBERNT__
+    if (exefile && !config_file && !config_stream && get_config_path(exefile, local_config_file))
+        config_file = local_config_file;
+#else
     if (exefile && !config_file && !config_stream)
     {
         lstrcpyW(local_config_file, exefile);
@@ -2265,6 +2291,7 @@ HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config_file,
 
         config_file = local_config_file;
     }
+#endif
 
     if (config_file || config_stream)
     {

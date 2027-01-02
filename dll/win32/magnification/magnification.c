@@ -600,15 +600,13 @@ MagGetInputTransform(
     return TRUE;
 }
 
+BOOL WINAPI ShowSystemCursor(BOOL Show);
+
 BOOL WINAPI
 MagShowSystemCursor(
     BOOL fShowCursor)
 {
-    if (fShowCursor)
-        return TRUE;
-
-    SetLastError(ERROR_NOT_SUPPORTED);
-    return FALSE;
+    return ShowSystemCursor(fShowCursor);
 }
 
 BOOL WINAPI

@@ -3,6 +3,12 @@ list(APPEND HAL_GENERIC_SOURCE
     generic/beep.c
     generic/cmos.c
     generic/dma.c
+    generic/dmabuf.c
+    generic/dmaisa.c
+    generic/dmamap.c
+    generic/dmareq.c
+    generic/dmasg.c
+    generic/dmaxfer.c
     generic/drive.c
     generic/gsihints.c
     generic/halinit.c

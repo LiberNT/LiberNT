@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #include <libernt/drivers/acpi/acpi.h>
 #define NDEBUG
 #include <debug.h>
@@ -20,7 +21,6 @@ typedef struct _POP_STANDBY_PROCESS
     PEPROCESS Process;
 } POP_STANDBY_PROCESS, *PPOP_STANDBY_PROCESS;
 
-extern PKWIN32_POWEREVENT_CALLOUT PopEventCallout;
 
 BOOLEAN PopAoAc;
 static KMUTEX PopDisplayLock;
@@ -165,12 +165,9 @@ VOID
 PopPublishDisplayState(
     _In_ MONITOR_DISPLAY_STATE State)
 {
-    WIN32_POWEREVENT_PARAMETERS Parameters;
     ULONG MonitorOn = (State != PowerMonitorOff);
     ULONG Value = State;
     ULONG Condition;
-    KAPC_STATE ApcState;
-    PVOID Session;
 
     for (Condition = PoAc; Condition < PoConditionMaximum; Condition++)
     {
@@ -182,16 +179,9 @@ PopPublishDisplayState(
     PopWaitForSettingCalls();
 
     if (PopAoAc && State == PowerMonitorOff)
-    {
-        PopSleepCallWin32(PowerState_MonitorOff, PowerActionSleep, PowerSystemWorking, 0);
-    }
-    else if (PopEventCallout != NULL && PopEnterConsoleSession(&Session, &ApcState))
-    {
-        Parameters.EventNumber = PsW32DisplayState;
-        Parameters.Code = State;
-        (VOID)PopEventCallout(&Parameters);
-        PopLeaveConsoleSession(Session, &ApcState);
-    }
+        PopTellSessions(W32_POWER_TASK, 0, W32_POWER_TASK_DISPLAY_OFF);
+    else
+        PopTellSessions(W32_POWER_EVENT, State, W32_POWER_EVENT_DISPLAY_STATE);
 }
 
 /* A display timeout only turns the screen off; modern standby is entered by a sleep action and left when the display comes back on */
@@ -236,7 +226,7 @@ PopApplyDisplayState(
         ASSERT(PopDisplayState == PowerMonitorOff);
 
         if (PopLockConsoleOnWake())
-            PopSleepCallWin32(PowerState_NotifyWL, PowerActionSleep, PowerSystemWorking, POWER_ACTION_LOCK_CONSOLE);
+            (VOID)PopTellConsoleSession(W32_POWER_TASK, 0, W32_POWER_TASK_LOCK_CONSOLE);
 
         DPRINT1("Modern standby entered\n");
         PopStandbyActive = TRUE;

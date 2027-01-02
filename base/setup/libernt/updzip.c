@@ -226,6 +226,21 @@ IsPlainImage(
            Descriptor[0] == ISO_PRIMARY && memcmp(Descriptor + 1, "CD001", 5) == 0;
 }
 
+BOOL
+IsPlainImageFile(
+    _In_ PCWSTR Path)
+{
+    HANDLE File;
+    BOOL Plain;
+
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Plain = IsPlainImage(File);
+    CloseHandle(File);
+    return Plain;
+}
+
 static BOOL
 FindPackedImage(
     _In_ HANDLE Zip,

@@ -188,6 +188,17 @@ typedef struct
 static LRESULT CALLBACK
 TOOLTIPS_SubclassProc (HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PTR uId, DWORD_PTR dwRef);
 
+static HICON
+TOOLTIPS_GetStandardIcon(UINT_PTR index)
+{
+    static const WORD ids[] = { 0, IDI_TT_INFO_SM, IDI_TT_WARN_SM, IDI_TT_ERROR_SM,
+                                IDI_TT_INFO_MD, IDI_TT_WARN_MD, IDI_TT_ERROR_MD };
+
+    if (index != TTI_NONE && !hTooltipIcons[index])
+        hTooltipIcons[index] = LoadImageW(COMCTL32_hModule, MAKEINTRESOURCEW(ids[index]), IMAGE_ICON, 0, 0, LR_SHARED);
+    return hTooltipIcons[index];
+}
+
 static inline UINT_PTR
 TOOLTIPS_GetTitleIconIndex(HICON hIcon)
 {
@@ -1912,7 +1923,7 @@ TOOLTIPS_SetTitleT (TOOLTIPS_INFO *infoPtr, UINT_PTR uTitleIcon, LPCWSTR pszTitl
     }
 
     if (uTitleIcon <= TTI_ERROR_LARGE)
-        infoPtr->hTitleIcon = hTooltipIcons[uTitleIcon];
+        infoPtr->hTitleIcon = TOOLTIPS_GetStandardIcon(uTitleIcon);
     else
         infoPtr->hTitleIcon = CopyIcon((HICON)uTitleIcon);
 
@@ -2591,18 +2602,4 @@ TOOLTIPS_Register (void)
     wndClass.lpszClassName = TOOLTIPS_CLASSW;
 
     RegisterClassW (&wndClass);
-
-    hTooltipIcons[TTI_NONE] = NULL;
-    hTooltipIcons[TTI_INFO] = LoadImageW(COMCTL32_hModule,
-        (LPCWSTR)MAKEINTRESOURCE(IDI_TT_INFO_SM), IMAGE_ICON, 0, 0, LR_SHARED);
-    hTooltipIcons[TTI_WARNING] = LoadImageW(COMCTL32_hModule,
-        (LPCWSTR)MAKEINTRESOURCE(IDI_TT_WARN_SM), IMAGE_ICON, 0, 0, LR_SHARED);
-    hTooltipIcons[TTI_ERROR] = LoadImageW(COMCTL32_hModule,
-        (LPCWSTR)MAKEINTRESOURCE(IDI_TT_ERROR_SM), IMAGE_ICON, 0, 0, LR_SHARED);
-    hTooltipIcons[TTI_INFO_LARGE] = LoadImageW(COMCTL32_hModule,
-        (LPCWSTR)MAKEINTRESOURCE(IDI_TT_INFO_MD), IMAGE_ICON, 0, 0, LR_SHARED);
-    hTooltipIcons[TTI_WARNING_LARGE] = LoadImageW(COMCTL32_hModule,
-        (LPCWSTR)MAKEINTRESOURCE(IDI_TT_WARN_MD), IMAGE_ICON, 0, 0, LR_SHARED);
-    hTooltipIcons[TTI_ERROR_LARGE] = LoadImageW(COMCTL32_hModule,
-        (LPCWSTR)MAKEINTRESOURCE(IDI_TT_ERROR_MD), IMAGE_ICON, 0, 0, LR_SHARED);
 }
