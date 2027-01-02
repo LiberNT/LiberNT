@@ -36,6 +36,7 @@ list(APPEND SOURCE
     container.cpp
     control.cpp
     document.cpp
+    effects.cpp
     window.cpp
     location.cpp
     oleobj.cpp
@@ -50,6 +51,7 @@ list(APPEND SOURCE
     script.cpp
     view.cpp
     bridges.h
+    effects.h
     lntwebp.h
     markup.h
     ${CMAKE_CURRENT_BINARY_DIR}/bridges.inc

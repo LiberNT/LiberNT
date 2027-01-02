@@ -7,9 +7,14 @@
 
 #include "lntwebp.h"
 #include "messagegate.h"
+#include "pagerequest.h"
+#include "pagetimers.h"
+#include "renderpace.h"
 #include "resource.h"
 #include "scriptscope.h"
 #include "scriptlimit.h"
+#include "scriptmodule.h"
+#include "scriptrejections.h"
 
 #include <objbase.h>
 #include <ntsecapi.h>
@@ -21,7 +26,6 @@
 #include <cassert>
 #include <cwchar>
 
-#define LNTWEB_RENDER_INTERVAL 100
 #define LNTWEB_SCRIPT_STACK (8 * 1024 * 1024)
 #define LNTWEB_SCRIPT_MEMORY (512 * 1024 * 1024)
 #define LNTWEB_SCRIPT_TIME_LIMIT 10000
@@ -32,6 +36,14 @@ namespace lntweb
 {
 
 struct RequestQueue;
+
+enum class RequestPart
+{
+    Whole,
+    Head,
+    Data,
+    End,
+};
 
 struct RequestJob
 {
@@ -45,8 +57,16 @@ struct RequestJob
     SIZE_T Length = 0;
     std::shared_ptr<RequestQueue> Queue;
     bool ScriptText = false;
+    bool Font = false;
+    std::shared_ptr<Resources> Cache;
+    int Width = 0, Height = 0;
     HANDLE Started = nullptr;
     std::string Text;
+    RequestPart Part = RequestPart::Whole;
+    /* Set for a request of a page script, which may not read every answer */
+    std::unique_ptr<PageRequest> Page;
+    PageAnswer Answer;
+    std::string Refused;
 
     ~RequestJob()
     {
@@ -74,8 +94,27 @@ struct RequestQueue
     }
 
     SRWLOCK Lock = SRWLOCK_INIT;
+    void Add(RequestJob *Job)
+    {
+        AcquireSRWLockExclusive(&Lock);
+        Gate.Posted(this);
+        Finished.push_back(Job);
+        ReleaseSRWLockExclusive(&Lock);
+        SetEvent(Wake);
+    }
+
+    bool Wants(int32_t Id)
+    {
+        AcquireSRWLockShared(&Lock);
+        bool Wanted = !Closed && !Stopped.count(Id);
+        ReleaseSRWLockShared(&Lock);
+        return Wanted;
+    }
+
     HANDLE Wake = nullptr;
     std::deque<RequestJob *> Finished;
+    std::set<int32_t> Stopped;
+    bool Closed = false;
 };
 
 class Script
@@ -112,7 +151,8 @@ public:
 
     JSRuntime *Runtime = nullptr;
     JSContext *Context = nullptr;
-    std::map<int32_t, ULONGLONG> Timers;
+    LNTWEB_REJECTIONS Rejections = {};
+    PageTimers Timers;
     ScriptLimit Task;
     ULONGLONG TimeLimit = LNTWEB_SCRIPT_TIME_LIMIT;
     ULONGLONG StepLimit = LNTWEB_SCRIPT_STEPS;
@@ -120,15 +160,31 @@ public:
     bool TickClock = false;
     bool InTask = false;
     LONG SyncSends = 0;
-    ULONGLONG LastRender = 0;
+    RenderPace Pace;
 
     ULONGLONG Clock() const { return TickClock ? Ticks : GetTickCount64(); }
     bool Dirty = false;
     std::string LastHtml;
+    std::string MeasuredHtml;
+    bool MeasuredLast = false;
+    bool NewPictures = false;
+    bool Shown = false;
+    unsigned FontChanges = 0;
+    size_t MeasuredFonts = 0;
+    MeasuredPage<LoadResult> Measured;
+    std::unique_ptr<LoadResult> Returned;
     std::shared_ptr<LayoutSnapshot> Snapshot;
     DocumentInfo Info;
 
     void Measure();
+    std::unique_ptr<LoadResult> BuildPage(const std::string &Text, size_t Fonts);
+    void Draw();
+    void StartPictures();
+
+    bool Stopped() const { return Stopping != 0; }
+    bool PostTimer(int32_t Id) { return PostMessageW(View, WM_LNTWEB_TIMER, (WPARAM)Sequence, (LPARAM)Id) != FALSE; }
+    void MessageSent() { Gate.Sent(this); }
+    void RunTimer(int32_t Id);
 
 private:
     bool Install();
@@ -141,6 +197,7 @@ private:
     std::string Serialize(LONG &Stamp);
     void FireTimers();
     void FinishRequests();
+    void ReceiveRequest(const RequestJob &Job);
     void CloseSyncSends();
     void Render(bool First);
     void Post(const std::string &Text, bool Scripted, bool Rerender, LONG Stamp);
@@ -192,18 +249,59 @@ Owner(JSContext *Context)
     return (Script *)JS_GetContextOpaque(Context);
 }
 
+/* The page only sees the lines of its own scripts in a stack */
+static std::string
+PageStack(const std::string &Text)
+{
+    std::string Result;
+
+    for (size_t Start = 0; Start < Text.size();)
+    {
+        size_t End = std::min(Text.find('\n', Start), Text.size());
+        std::string Line = Text.substr(Start, End - Start);
+
+        if (Line.compare(0, 7, "    at ") != 0 || (Line.find("(bootstrap.js:") == std::string::npos &&
+                                                   Line != "    at evalScript (native)" && Line != "    at evalModule (native)"))
+        {
+            Result += (Result.empty() ? "" : "\n") + Line;
+        }
+        Start = End + 1;
+    }
+    return Result;
+}
+
 static void
-Report(const std::string &Text)
+Report(const Script *Self, const std::string &Text, ULONG Level = LNTWEB_CONSOLE_ERROR)
 {
     OutputDebugStringA(("lntweb: " + Text + "\n").c_str());
+    if (Self && Self->Host.Console)
+        Self->Host.Console(Self->Host.Context, Level, PageStack(Text).c_str());
 }
 
 static void NotifyError(Script *Self, JSContext *Context, JSValueConst Error, const char *Where);
 
+static bool
+PageToldError(JSContext *Context, JSValueConst Error)
+{
+    Script *Self = Owner(Context);
+
+    if (!Self || Self->Stopping || !Self->Info.Browser || JS_IsUncatchableError(Error))
+        return false;
+    ScriptTurn Turn(Self);
+    return LntWebTellError(Context, Error);
+}
+
 static void
 ReportException(JSContext *Context, const char *Where)
 {
+    Script *Self = Owner(Context);
     JSValue Error = JS_GetException(Context);
+
+    if ((Self && Self->Stopping) || PageToldError(Context, Error))
+    {
+        JS_FreeValue(Context, Error);
+        return;
+    }
     std::string Text = std::string("script error in ") + (Where ? Where : "page") + ": " + ToString(Context, Error);
 
     if (JS_IsObject(Error))
@@ -213,8 +311,8 @@ ReportException(JSContext *Context, const char *Where)
             Text += "\n" + ToString(Context, Stack);
         JS_FreeValue(Context, Stack);
     }
-    Report(Text);
-    NotifyError(Owner(Context), Context, Error, Where);
+    Report(Self, Text);
+    NotifyError(Self, Context, Error, Where);
     JS_FreeValue(Context, Error);
 }
 
@@ -423,10 +521,16 @@ static JSValue
 NativeReport(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
     if (Count >= 1)
-        Report(ToString(Context, Arguments[0]));
+        Report(Owner(Context), ToString(Context, Arguments[0]));
     if (Count >= 2)
         NotifyError(Owner(Context), Context, Arguments[1], "event");
     return JS_UNDEFINED;
+}
+
+static JSValue
+NativeRejections(JSContext *Context, JSValueConst, int, JSValueConst *)
+{
+    return LntWebTakeRejections(Context, &Owner(Context)->Rejections);
 }
 
 static JSValue
@@ -515,10 +619,150 @@ NativeNavigate(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
         return JS_UNDEFINED;
     if (!MayNavigate(Self, Request->Url) || !PostMessageW(Self->View, WM_LNTWEB_NAVIGATE, 0, (LPARAM)Request))
     {
-        Report("navigate dropped: " + Request->Url);
+        Report(nullptr, "navigate dropped: " + Request->Url);
         delete Request;
     }
     return JS_UNDEFINED;
+}
+
+static JSValue
+PostSave(JSContext *Context, int Count, JSValueConst *Arguments, bool Menu)
+{
+    Script *Self = Owner(Context);
+
+    if (Count < 2)
+        return JS_UNDEFINED;
+    std::unique_ptr<SaveRequest> Request(new (std::nothrow) SaveRequest);
+    if (!Request)
+        return JS_UNDEFINED;
+    Request->Sequence = Self->Sequence;
+    Request->Menu = Menu;
+    Request->Url = ToString(Context, Arguments[0]);
+    (Menu ? Request->Image : Request->Name) = ToString(Context, Arguments[1]);
+    if (PostMessageW(Self->View, WM_LNTWEB_SAVE, 0, (LPARAM)Request.get()))
+        Request.release();
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeSave(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    return PostSave(Context, Count, Arguments, false);
+}
+
+static JSValue
+NativeMenu(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    return PostSave(Context, Count, Arguments, true);
+}
+
+static bool
+IsUtf8(const char *Data, size_t Length)
+{
+    assert(Data || !Length);
+    return !Length || (Length <= INT_MAX && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, Data, (int)Length, nullptr, 0) > 0);
+}
+
+static void
+AddAnswer(JSContext *Context, JSValueConst Result, const PageAnswer &Answer)
+{
+    JS_SetPropertyStr(Context, Result, "status", JS_NewInt32(Context, (int32_t)Answer.Status));
+    JS_SetPropertyStr(Context, Result, "headers", JS_NewStringLen(Context, Answer.Headers.data(), Answer.Headers.size()));
+    JS_SetPropertyStr(Context, Result, "url", JS_NewStringLen(Context, Answer.Url.data(), Answer.Url.size()));
+    JS_SetPropertyStr(Context, Result, "type", JS_NewString(Context, Answer.Type));
+    JS_SetPropertyStr(Context, Result, "redirected", JS_NewBool(Context, Answer.Redirected));
+}
+
+static JSValue
+PageRequestResult(JSContext *Context, const PageAnswer &Answer, const std::string &Body)
+{
+    JSValue Result = JS_NewObject(Context);
+
+    AddAnswer(Context, Result, Answer);
+    JS_SetPropertyStr(Context, Result, "body", JS_NewStringLen(Context, Body.data(), Body.size()));
+    if (!IsUtf8(Body.data(), Body.size()))
+        JS_SetPropertyStr(Context, Result, "bytes", JS_NewArrayBufferCopy(Context, (const uint8_t *)Body.data(), Body.size()));
+    return Result;
+}
+
+static void
+ReportRefused(Script *Self, const PageRequest &Request, const std::string &Refused)
+{
+    if (!Refused.empty() && Self->Host.Console)
+    {
+        Self->Host.Console(Self->Host.Context, LNTWEB_CONSOLE_ERROR,
+                           ("The request of " + WebOrigin(Request.Page) + " for " + Request.Url + " was blocked: " + Refused).c_str());
+    }
+}
+
+static BOOL CALLBACK
+ReceiveNetwork(PVOID Receiver, ULONG Status, PCSTR Headers, PCSTR Data, SIZE_T Length)
+{
+    try
+    {
+        return (*(const NetworkReceiver *)Receiver)(Status, Headers, Data, Length);
+    }
+    catch (const std::bad_alloc &)
+    {
+        return FALSE;
+    }
+}
+
+static bool
+SendToHost(const LNTWEB_HOST &Host, const PageRequest &Page, const NetworkRequest &Request, const NetworkReceiver &Receive)
+{
+    PCSTR Body = Request.HasBody ? Request.Body.c_str() : nullptr;
+    ULONG Status = 0;
+    PSTR Headers = nullptr, Data = nullptr;
+    SIZE_T Length = 0;
+    bool Done;
+
+    if (Host.Stream)
+    {
+        return Host.Stream(Host.Context, Request.Method.c_str(), Request.Url.c_str(), Request.Headers.c_str(), Body, Request.Body.size(),
+                           Request.Cookies ? 0 : LNTWEB_REQUEST_NO_COOKIES, ReceiveNetwork, (PVOID)&Receive) != FALSE;
+    }
+    /* This routine follows redirects and sends cookies */
+    if (!Host.Request || !SameOrigin(Page.Page, Request.Url))
+        return false;
+    Done = Host.Request(Host.Context, Request.Method.c_str(), Request.Url.c_str(), Request.Headers.c_str(), Body, Request.Body.size(),
+                        &Status, &Headers, &Data, &Length) != FALSE;
+    Done = Done && ReceiveNetwork((PVOID)&Receive, Status, Headers ? Headers : "", nullptr, 0) &&
+           (!Data || !Length || ReceiveNetwork((PVOID)&Receive, Status, nullptr, Data, Length));
+    if (Host.Free && Headers)
+        Host.Free(Host.Context, Headers);
+    if (Host.Free && Data)
+        Host.Free(Host.Context, Data);
+    return Done;
+}
+
+static bool
+RunPageRequest(const LNTWEB_HOST &Host, const PageRequest &Request, std::function<bool(const PageAnswer &)> Head,
+               std::function<bool(const char *, size_t)> Data, std::string &Refused)
+{
+    try
+    {
+        PageRequestRunner Runner;
+        Runner.Send = [&](const NetworkRequest &Next, const NetworkReceiver &Receive) { return SendToHost(Host, Request, Next, Receive); };
+        Runner.Resolve = ResolveUrl;
+        Runner.Head = std::move(Head);
+        Runner.Data = std::move(Data);
+        bool Done = Runner.Run(Request);
+        Refused = std::move(Runner.Refused);
+        return Done;
+    }
+    catch (const std::bad_alloc &)
+    {
+        return false;
+    }
+}
+
+/* Reads the whole answer */
+static bool
+RunPageRequest(const LNTWEB_HOST &Host, const PageRequest &Request, PageAnswer &Answer, std::string &Body, std::string &Refused)
+{
+    return RunPageRequest(Host, Request, [&Answer](const PageAnswer &Head) { Answer = Head; return true; },
+                          [&Body](const char *Data, size_t Length) { Body.append(Data, Length); return true; }, Refused);
 }
 
 static JSValue
@@ -528,6 +772,8 @@ RequestResult(Script *Self, JSContext *Context, ULONG Status, PSTR &Headers, PST
     JS_SetPropertyStr(Context, Result, "status", JS_NewInt32(Context, (int32_t)Status));
     JS_SetPropertyStr(Context, Result, "headers", JS_NewString(Context, Headers ? Headers : ""));
     JS_SetPropertyStr(Context, Result, "body", JS_NewStringLen(Context, Data ? Data : "", Data ? Length : 0));
+    if (Data && !IsUtf8(Data, Length))
+        JS_SetPropertyStr(Context, Result, "bytes", JS_NewArrayBufferCopy(Context, (const uint8_t *)Data, Length));
     if (Self->Host.Free)
     {
         if (Headers)
@@ -569,26 +815,168 @@ RequestThread(LPVOID Parameter)
     std::shared_ptr<RequestQueue> Queue = std::move(Job->Queue);
     HRESULT Com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
-    assert(Queue && Job->Host.Request);
+    assert(Queue && (Job->Page || Job->Host.Request));
     if (Job->Started && RequestStartedSlot != TLS_OUT_OF_INDEXES)
         TlsSetValue(RequestStartedSlot, Job->Started);
-    Job->Done = Job->Host.Request(Job->Host.Context, Job->Method.c_str(), Job->Url.c_str(), Job->Headers.c_str(),
-                                  Job->HasBody ? Job->Body.c_str() : nullptr, Job->Body.size(), &Job->Status,
-                                  &Job->ResponseHeaders, &Job->Data, &Job->Length);
+    if (Job->Page)
+    {
+        Job->Done = RunPageRequest(Job->Host, *Job->Page, Job->Answer, Job->Text, Job->Refused);
+    }
+    else
+    {
+        Job->Done = Job->Host.Request(Job->Host.Context, Job->Method.c_str(), Job->Url.c_str(), Job->Headers.c_str(),
+                                      Job->HasBody ? Job->Body.c_str() : nullptr, Job->Body.size(), &Job->Status,
+                                      &Job->ResponseHeaders, &Job->Data, &Job->Length);
+    }
     NotifyRequestStarted();
     Job->Started = nullptr;
     if (Job->ScriptText && Job->Done && Job->Data)
         Job->Text = DecodeScriptText(std::string(Job->Data, Job->Length));
     if (SUCCEEDED(Com))
         CoUninitialize();
-    AcquireSRWLockExclusive(&Queue->Lock);
-    Gate.Posted(Queue.get());
-    Queue->Finished.push_back(Job);
-    ReleaseSRWLockExclusive(&Queue->Lock);
-    SetEvent(Queue->Wake);
+    Queue->Add(Job);
     return 0;
 }
 
+/* Hands the next part of an answer to the script thread, false when the page does not want it anymore */
+static bool
+PassPart(const RequestJob &Request, RequestPart Part, const PageAnswer *Answer, const char *Data, size_t Length)
+{
+    assert(Request.Queue && Request.Id > 0);
+    if (!Request.Queue->Wants(Request.Id))
+        return false;
+    std::unique_ptr<RequestJob> Job(new RequestJob);
+
+    Job->Id = Request.Id;
+    Job->Part = Part;
+    if (Answer)
+        Job->Answer = *Answer;
+    else
+        Job->Text.assign(Data, Length);
+    Request.Queue->Add(Job.get());
+    (void)Job.release();
+    return true;
+}
+
+static DWORD WINAPI
+StreamThread(LPVOID Parameter)
+{
+    RequestJob *Job = (RequestJob *)Parameter;
+    std::shared_ptr<RequestQueue> Queue = Job->Queue;
+    HRESULT Com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+
+    assert(Queue && Job->Page && Job->Part == RequestPart::End);
+    Job->Done = RunPageRequest(Job->Host, *Job->Page,
+                               [Job](const PageAnswer &Answer) { return PassPart(*Job, RequestPart::Head, &Answer, nullptr, 0); },
+                               [Job](const char *Data, size_t Length) { return PassPart(*Job, RequestPart::Data, nullptr, Data, Length); },
+                               Job->Refused);
+    if (SUCCEEDED(Com))
+        CoUninitialize();
+    Job->Queue.reset();
+    Queue->Add(Job);
+    return 0;
+}
+
+static void
+LoadPicture(LPVOID Parameter)
+{
+    RequestJob *Job = (RequestJob *)Parameter;
+    std::shared_ptr<RequestQueue> Queue = std::move(Job->Queue);
+    HRESULT Com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::wstring Face;
+    Image Found;
+
+    try
+    {
+        if (Job->Font)
+            Job->Cache->LoadFont(Job->Url, Face);
+        else
+            Found = Job->Cache->LoadImageData(Job->Url);
+    }
+    catch (const std::bad_alloc &)
+    {
+        if (Job->Font)
+            Job->Cache->FailFont(Job->Url);
+    }
+    Job->Width = Found.Width;
+    Job->Height = Found.Height;
+    Job->Done = Found.Width > 0 && Found.Height > 0;
+    if (Found.Surface)
+        plutovg_surface_destroy(Found.Surface);
+    if (SUCCEEDED(Com))
+        CoUninitialize();
+    Queue->Add(Job);
+}
+
+static DWORD WINAPI
+ImageThread(LPVOID Parameter)
+{
+    LoadPicture(Parameter);
+    FreeLibraryAndExitThread(Module, 0);
+}
+
+static bool
+OpenRequestQueue(Script *Self)
+{
+    return Self->Requests->Wake || DuplicateHandle(GetCurrentProcess(), Self->Wake, GetCurrentProcess(), &Self->Requests->Wake,
+                                                   0, FALSE, DUPLICATE_SAME_ACCESS);
+}
+
+static bool
+StartImage(Script *Self, const std::string &Url, int32_t Id, bool Font = false)
+{
+    std::unique_ptr<RequestJob> Job(new RequestJob);
+    HMODULE Pinned;
+    HANDLE Thread;
+
+    if (!OpenRequestQueue(Self) ||
+        !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)(void *)ImageThread, &Pinned))
+        return false;
+    Job->Url = Url;
+    Job->Id = Id;
+    Job->Font = Font;
+    Job->Cache = Self->Cache;
+    Job->Queue = Self->Requests;
+    Thread = CreateThread(nullptr, 0, ImageThread, Job.get(), 0, nullptr);
+    if (!Thread)
+    {
+        FreeLibrary(Pinned);
+        return false;
+    }
+    (void)Job.release();
+    CloseHandle(Thread);
+    return true;
+}
+
+void
+Script::StartPictures()
+{
+    std::string Next;
+    bool Font;
+
+    while (Cache->NextPicture(Next, Font))
+    {
+        if (StartImage(this, Next, 0, Font))
+            continue;
+        if (Font)
+            Cache->FailFont(Next);
+        if (Cache->FinishPicture())
+            Dirty = NewPictures = true;
+    }
+}
+
+static JSValue
+NativeLoadImage(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    int32_t Id;
+
+    if (Count < 2 || JS_ToInt32(Context, &Id, Arguments[1]) || Id <= 0)
+        return JS_FALSE;
+    return JS_NewBool(Context, StartImage(Owner(Context), ToString(Context, Arguments[0]), Id));
+}
+
+/* Arguments: method, address, headers, body, id, is a script, in parts, mode, cookies. Only the requests that a script of
+   the page makes have a mode: a page may load the scripts and styles of other sites, but not read them */
 static JSValue
 NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
@@ -604,20 +992,48 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
     std::string Method = ToString(Context, Arguments[0]), Url = ToString(Context, Arguments[1]);
     std::string RequestHeaders = ToString(Context, Arguments[2]);
     bool HasBody = !JS_IsNull(Arguments[3]) && !JS_IsUndefined(Arguments[3]);
-    std::string Body = HasBody ? ToString(Context, Arguments[3]) : std::string();
+    std::string Body;
+    if (JS_GetTypedArrayType(Arguments[3]) == JS_TYPED_ARRAY_UINT8)
+    {
+        size_t BodyLength = 0;
+        const uint8_t *Bytes = JS_GetUint8Array(Context, &BodyLength, Arguments[3]);
+
+        if (!Bytes)
+            return JS_EXCEPTION;
+        Body.assign((const char *)Bytes, BodyLength);
+    }
+    else if (HasBody)
+    {
+        Body = ToString(Context, Arguments[3]);
+    }
 
     if (!IsWebUrl(Url))
         return JS_NULL;
+    std::unique_ptr<PageRequest> Page;
+    if (Count > 8 && JS_IsString(Arguments[7]))
+    {
+        std::string Mode = ToString(Context, Arguments[7]), Cookies = ToString(Context, Arguments[8]);
+
+        Page.reset(new PageRequest);
+        Page->Page = Self->Url;
+        Page->Method = Method;
+        Page->Url = Url;
+        Page->Headers = RequestHeaders;
+        Page->Body = Body;
+        Page->HasBody = HasBody;
+        Page->Mode = Mode == "no-cors" ? RequestMode::NoCors : Mode == "cors" ? RequestMode::Cors : RequestMode::SameOrigin;
+        Page->Cookies = Cookies == "include" ? RequestCookies::Include
+                                             : Cookies == "same-origin" ? RequestCookies::SameOrigin : RequestCookies::Omit;
+    }
     if (Count > 4 && JS_IsNumber(Arguments[4]) && JS_ToInt32(Context, &Id, Arguments[4]) == 0 && Id > 0)
     {
         RequestJob *Job;
         HANDLE Thread;
 
-        if (!Self->Host.Request)
+        bool Stream = Self->Host.Stream && Page && JS_ToBool(Context, Arguments[6]) > 0;
+        if (!Self->Host.Request && !(Page && Self->Host.Stream))
             return JS_NULL;
-        if (!Self->Requests->Wake &&
-            !DuplicateHandle(GetCurrentProcess(), Self->Wake, GetCurrentProcess(), &Self->Requests->Wake, 0, FALSE,
-                             DUPLICATE_SAME_ACCESS))
+        if (!OpenRequestQueue(Self))
             return JS_NULL;
         Job = new (std::nothrow) RequestJob;
         if (!Job)
@@ -631,9 +1047,13 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
         Job->Id = Id;
         Job->Queue = Self->Requests;
         Job->ScriptText = Count > 5 && JS_ToBool(Context, Arguments[5]) > 0;
-        HANDLE Started = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        Job->Page = std::move(Page);
+        if (Stream)
+            Job->Part = RequestPart::End;
+        /* The requests of the MSHTML document start in the order of the calls, those of a browser page do not wait */
+        HANDLE Started = Self->Info.Browser ? nullptr : CreateEventW(nullptr, TRUE, FALSE, nullptr);
         Job->Started = Started;
-        Thread = CreateThread(nullptr, 0, RequestThread, Job, 0, nullptr);
+        Thread = CreateThread(nullptr, 0, Stream ? StreamThread : RequestThread, Job, 0, nullptr);
         if (!Thread)
         {
             if (Started)
@@ -651,6 +1071,18 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
     }
     DWORD Thread = Self->HostThread;
 
+    if (Page)
+    {
+        PageAnswer Answer;
+        std::string Text, Refused;
+
+        BeginSyncRequest(Thread, Self->View);
+        Done = RunPageRequest(Self->Host, *Page, Answer, Text, Refused);
+        EndSyncRequest(Thread);
+        Restart(Self);
+        ReportRefused(Self, *Page, Refused);
+        return Done ? PageRequestResult(Context, Answer, Text) : JS_NULL;
+    }
     BeginSyncRequest(Thread, Self->View);
     if (Self->Host.Request)
     {
@@ -668,6 +1100,45 @@ NativeRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Argumen
     if (!Done)
         return JS_NULL;
     return RequestResult(Self, Context, Status, Headers, Data, Length);
+}
+
+static JSValue
+NativeStopRequest(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    Script *Self = Owner(Context);
+    int32_t Id = 0;
+
+    if (Count < 1 || JS_ToInt32(Context, &Id, Arguments[0]))
+        return JS_ThrowTypeError(Context, "no request");
+    AcquireSRWLockExclusive(&Self->Requests->Lock);
+    Self->Requests->Stopped.insert(Id);
+    ReleaseSRWLockExclusive(&Self->Requests->Lock);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeEncodeText(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    if (Count < 1)
+        return JS_ThrowTypeError(Context, "no text");
+    std::string Text = ToString(Context, Arguments[0]);
+    return JS_NewArrayBufferCopy(Context, (const uint8_t *)Text.data(), Text.size());
+}
+
+static JSValue
+NativeDecodeText(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    const char *Data;
+    size_t Length = 0;
+
+    if (Count < 2)
+        return JS_ThrowTypeError(Context, "no bytes");
+    Data = (const char *)JS_GetUint8Array(Context, &Length, Arguments[0]);
+    if (!Data)
+        return JS_EXCEPTION;
+    if (JS_ToBool(Context, Arguments[1]) > 0 && !IsUtf8(Data, Length))
+        return JS_NULL;
+    return JS_NewStringLen(Context, Data, Length);
 }
 
 static JSValue
@@ -699,6 +1170,63 @@ NativeFetch(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments
     Fetched = Self->Cache->Fetch(ToString(Context, Arguments[0]), Data);
     Restart(Self);
     return Fetched ? JS_NewStringLen(Context, Data.data(), Data.size()) : JS_NULL;
+}
+
+static DWORD WINAPI
+AheadThread(LPVOID Parameter)
+{
+    {
+        std::unique_ptr<std::shared_ptr<Resources>> Cache((std::shared_ptr<Resources> *)Parameter);
+        HRESULT Com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+
+        while ((*Cache)->FetchNextAhead())
+            ;
+        if (SUCCEEDED(Com))
+            CoUninitialize();
+    }
+    FreeLibraryAndExitThread(Module, 0);
+}
+
+static bool
+StartAhead(const std::shared_ptr<Resources> &Cache)
+{
+    std::unique_ptr<std::shared_ptr<Resources>> Holder(new (std::nothrow) std::shared_ptr<Resources>(Cache));
+    HMODULE Pinned;
+    HANDLE Thread;
+
+    if (!Holder || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)(void *)AheadThread, &Pinned))
+        return false;
+    Thread = CreateThread(nullptr, 0, AheadThread, Holder.get(), 0, nullptr);
+    if (!Thread)
+    {
+        FreeLibrary(Pinned);
+        return false;
+    }
+    (void)Holder.release();
+    CloseHandle(Thread);
+    return true;
+}
+
+void
+LoadAhead(const std::shared_ptr<Resources> &Cache, const std::vector<std::string> &Urls)
+{
+    for (size_t Loaders = Cache->WantAhead(Urls); Loaders; Loaders--)
+    {
+        if (!StartAhead(Cache))
+            Cache->FailAhead();
+    }
+}
+
+static JSValue
+NativeFetchAhead(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    Script *Self = Owner(Context);
+    std::vector<std::string> Urls;
+
+    for (int Index = 0; Index < Count; Index++)
+        Urls.push_back(ToString(Context, Arguments[Index]));
+    LoadAhead(Self->Cache, Urls);
+    return JS_UNDEFINED;
 }
 
 ScriptValue
@@ -1075,6 +1603,17 @@ NotifyError(Script *Self, JSContext *Context, JSValueConst Error, const char *Wh
 }
 
 static JSValue
+NativeConsole(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    uint32_t Level = LNTWEB_CONSOLE_LOG;
+
+    if (Count < 2 || JS_ToUint32(Context, &Level, Arguments[0]))
+        return JS_EXCEPTION;
+    Report(Owner(Context), ToString(Context, Arguments[1]), Level);
+    return JS_UNDEFINED;
+}
+
+static JSValue
 NativeState(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
     if (Count >= 1)
@@ -1097,6 +1636,8 @@ NativeScroll(JSContext *Context, JSValueConst, int Count, JSValueConst *Argument
         Request.Set = true;
         Request.X = X == X ? (int)std::max(std::min(X, 1e9), -1e9) : 0;
         Request.Y = Y == Y ? (int)std::max(std::min(Y, 1e9), -1e9) : 0;
+        if (Count >= 3)
+            Request.Box = ToString(Context, Arguments[2]);
     }
     if (!Self->Stopping)
     {
@@ -1115,6 +1656,19 @@ NativeScroll(JSContext *Context, JSValueConst, int Count, JSValueConst *Argument
     JS_SetPropertyUint32(Context, Pair, 0, JS_NewInt32(Context, Answer.X));
     JS_SetPropertyUint32(Context, Pair, 1, JS_NewInt32(Context, Answer.Y));
     return Pair;
+}
+
+static JSValue
+NativeScrollKey(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    Script *Self = Owner(Context);
+    int32_t Code = 0, Keys = 0;
+
+    if (Count < 2 || JS_ToInt32(Context, &Code, Arguments[0]) || JS_ToInt32(Context, &Keys, Arguments[1]))
+        return JS_ThrowTypeError(Context, "bad key");
+    if (!Self->Stopping)
+        PostMessageW(Self->View, WM_LNTWEB_SCROLL_KEY, (WPARAM)Self->Sequence, MAKELPARAM(Code, Keys));
+    return JS_UNDEFINED;
 }
 
 static JSValue
@@ -1165,25 +1719,116 @@ NativeEvalScript(JSContext *Context, JSValueConst, int Count, JSValueConst *Argu
     return JS_UNDEFINED;
 }
 
+static JSValue
+NativeEvalModule(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    Script *Self = Owner(Context);
+    JSValue Result;
+
+    if (Count < 2)
+        return JS_UNDEFINED;
+    bool Interrupted;
+    {
+        ScriptTurn Turn(Self);
+        std::string Code = ToString(Context, Arguments[0]), Name = ToString(Context, Arguments[1]);
+
+        Result = LntWebEvalModule(Context, Code.c_str(), Code.size(), Name.c_str());
+        Interrupted = JS_IsException(Result) && Self->Task.Exceeded(Self->Clock(), Self->TimeLimit, Self->StepLimit);
+        if (JS_IsException(Result))
+        {
+            ReportException(Context, Name.c_str());
+            Result = JS_UNDEFINED;
+        }
+    }
+    if (Interrupted)
+        Restart(Self);
+    return Result;
+}
+
+/* Changes a page that is not used anymore when there is one */
+std::unique_ptr<LoadResult>
+Script::BuildPage(const std::string &Text, size_t Fonts)
+{
+    const PageState State = { Fonts, (int)Width, (int)Height };
+    std::unique_ptr<LoadResult> Page;
+
+    if (Measured.Empty())
+    {
+        AcquireSRWLockExclusive(&Lock);
+        Page.swap(Returned);
+        ReleaseSRWLockExclusive(&Lock);
+        Measured.Keep(std::move(Page));
+    }
+    Page = Measured.TakeAny(State);
+    if (Page && ChangeDocument(*Page, Text))
+        return Page;
+    Page.reset();
+    Page.reset(BuildDocument(Cache, Text, Url, State.Width, State.Height, Dpi));
+    if (Page)
+        Page->State.Fonts = Fonts;
+    return Page;
+}
+
 void
 Script::Measure()
 {
-    JSValue Value = CallGlobal("__lntSerialize", 0, nullptr);
-    std::string Text = JS_IsString(Value) ? ToString(Context, Value) : std::string();
+    JSValue Changed = CallGlobal("__lntMeasureCheck", 0, nullptr);
+    const std::string &Text = MeasuredHtml;
+    size_t Fonts = Cache->FontsLoaded();
     bool Current;
 
-    JS_FreeValue(Context, Value);
+    if (MeasuredHtml.empty() || JS_IsUndefined(Changed) || JS_ToBool(Context, Changed) != 0)
+    {
+        JSValue Value = CallGlobal("__lntSerialize", 0, nullptr);
+
+        MeasuredHtml = JS_IsString(Value) ? ToString(Context, Value) : std::string();
+        MeasuredLast = true;
+        JS_FreeValue(Context, Value);
+    }
+    JS_FreeValue(Context, Changed);
     if (Text.empty() || !Snapshot)
         return;
     AcquireSRWLockShared(&Snapshot->Lock);
-    Current = Snapshot->Html == Text;
+    Current = Snapshot->Html == Text && MeasuredFonts == Fonts;
     ReleaseSRWLockShared(&Snapshot->Lock);
     if (Current)
         return;
-    std::unique_ptr<LoadResult> Result(BuildDocument(Cache, Text, Url, Width, Height, Dpi));
+    MeasuredFonts = Fonts;
+    std::unique_ptr<LoadResult> Result = BuildPage(Text, Fonts);
     if (Result)
-        MeasureDocument(*Result, Width, Height, *Snapshot);
+        MeasureDocument(*Result, Result->State.Width, Result->State.Height, *Snapshot);
+    Measured.Keep(std::move(Result));
     Restart(this);
+}
+
+static JSValue
+NativeFont(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    if (Count < 3)
+        return JS_NewInt32(Context, (int)FontState::Unknown);
+    Script *Self = Owner(Context);
+    std::string Base = ToString(Context, Arguments[1]);
+    std::string Address = ResolveUrl(ToString(Context, Arguments[0]), Base.empty() ? Self->Url : Base);
+    return JS_NewInt32(Context, (int)Self->Cache->LookAtFont(Address, JS_ToBool(Context, Arguments[2]) > 0));
+}
+
+static JSValue
+NativeFontBytes(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    size_t Length = 0;
+    const uint8_t *Bytes = Count < 1 ? nullptr : JS_GetUint8Array(Context, &Length, Arguments[0]);
+
+    if (!Bytes)
+        return Count < 1 ? JS_NULL : JS_EXCEPTION;
+    std::string Data((const char *)Bytes, Length);
+    std::string Address = Owner(Context)->Cache->AddFont(Data);
+    return Address.empty() ? JS_NULL : JS_NewStringLen(Context, Address.data(), Address.size());
+}
+
+static JSValue
+NativeFontsLoading(JSContext *Context, JSValueConst, int, JSValueConst *)
+{
+    return JS_NewInt32(Context, (int)Owner(Context)->Cache->FontsLoading());
 }
 
 static JSValue
@@ -1228,6 +1873,49 @@ NativeMeasure(JSContext *Context, JSValueConst, int, JSValueConst *)
 }
 
 static JSValue
+NativeShow(JSContext *Context, JSValueConst, int, JSValueConst *)
+{
+    Script *Self = Owner(Context);
+
+    if (!Self->Stopped())
+        Self->Draw();
+    Restart(Self);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeWaiting(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    return JS_NewBool(Context, Count > 0 && Owner(Context)->Cache->Waiting(ToString(Context, Arguments[0])));
+}
+
+/* The scroll position of the last layout and whether a script asked for it, null while a newer one is on its way */
+static JSValue
+NativeLayout(JSContext *Context, JSValueConst, int, JSValueConst *)
+{
+    Script *Self = Owner(Context);
+    const std::string &Newest = Self->MeasuredLast ? Self->MeasuredHtml : Self->LastHtml;
+    bool Ready = false;
+    int X = 0, Y = 0;
+
+    if (Self->Snapshot && !Newest.empty())
+    {
+        AcquireSRWLockShared(&Self->Snapshot->Lock);
+        Ready = Self->Snapshot->Html == Newest;
+        X = Self->Snapshot->ScrollX;
+        Y = Self->Snapshot->ScrollY;
+        ReleaseSRWLockShared(&Self->Snapshot->Lock);
+    }
+    if (!Ready)
+        return JS_NULL;
+    JSValue Pair = JS_NewArray(Context);
+    JS_SetPropertyUint32(Context, Pair, 0, JS_NewInt32(Context, X));
+    JS_SetPropertyUint32(Context, Pair, 1, JS_NewInt32(Context, Y));
+    JS_SetPropertyUint32(Context, Pair, 2, JS_NewBool(Context, Self->MeasuredLast));
+    return Pair;
+}
+
+static JSValue
 NativeBox(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
     Script *Self = Owner(Context);
@@ -1259,6 +1947,49 @@ NativeBox(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
     JS_SetPropertyUint32(Context, Result, 8, JS_NewStringLen(Context, Box.FontFamily.data(), Box.FontFamily.size()));
     JS_SetPropertyUint32(Context, Result, 9, JS_NewFloat64(Context, Box.FontSize));
     JS_SetPropertyUint32(Context, Result, 10, JS_NewStringLen(Context, Box.Color.data(), Box.Color.size()));
+    JS_SetPropertyUint32(Context, Result, 11, JS_NewBool(Context, Box.InFixed));
+    JSValue Lines = JS_NewArray(Context);
+    uint32_t Next = 0;
+    for (const auto &Line : Box.Lines)
+    {
+        for (double Part : { (double)Line.x, (double)Line.y, (double)Line.width, (double)Line.height })
+            JS_SetPropertyUint32(Context, Lines, Next++, JS_NewFloat64(Context, Part));
+    }
+    JS_SetPropertyUint32(Context, Result, 12, Lines);
+    Next = 13;
+    for (double Part : { Box.Area.ClientWidth, Box.Area.ClientHeight, Box.Area.ScrollWidth, Box.Area.ScrollHeight,
+                         Box.Area.Left, Box.Area.Top, Box.Area.ClientLeft, Box.Area.ClientTop })
+        JS_SetPropertyUint32(Context, Result, Next++, JS_NewFloat64(Context, Part));
+    return Result;
+}
+
+/* The boxes of the texts directly inside an element: [id of the element before the text, x, y, width, height] for each line */
+static JSValue
+NativeTexts(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
+{
+    Script *Self = Owner(Context);
+    std::vector<TextBox> Texts;
+
+    if (Count >= 1 && Self->Snapshot)
+    {
+        std::string Id = ToString(Context, Arguments[0]);
+        AcquireSRWLockShared(&Self->Snapshot->Lock);
+        auto It = Self->Snapshot->Index.find(Id);
+        if (It != Self->Snapshot->Index.end())
+            Texts = Self->Snapshot->Boxes[It->second].Texts;
+        ReleaseSRWLockShared(&Self->Snapshot->Lock);
+    }
+    JSValue Result = JS_NewArray(Context);
+    uint32_t Next = 0;
+    for (const auto &Text : Texts)
+    {
+        JSValue Row = JS_NewArray(Context);
+        uint32_t Column = 0;
+        JS_SetPropertyUint32(Context, Row, Column++, JS_NewStringLen(Context, Text.After.data(), Text.After.size()));
+        for (double Part : { (double)Text.Box.x, (double)Text.Box.y, (double)Text.Box.width, (double)Text.Box.height })
+            JS_SetPropertyUint32(Context, Row, Column++, JS_NewFloat64(Context, Part));
+        JS_SetPropertyUint32(Context, Result, Next++, Row);
+    }
     return Result;
 }
 
@@ -1711,19 +2442,28 @@ Script::Install()
         int Length;
     } Functions[] = {
         { "report", NativeReport, 1 },
+        { "rejections", NativeRejections, 0 },
         { "setTimer", NativeSetTimer, 2 },
         { "clearTimer", NativeClearTimer, 1 },
         { "messagePosted", NativeMessagePosted, 0 },
         { "messageHandled", NativeMessageHandled, 2 },
         { "navigate", NativeNavigate, 4 },
+        { "save", NativeSave, 2 },
+        { "menu", NativeMenu, 2 },
         { "request", NativeRequest, 4 },
         { "syncSend", NativeSyncSend, 1 },
+        { "stopRequest", NativeStopRequest, 1 },
+        { "encodeText", NativeEncodeText, 1 },
+        { "decodeText", NativeDecodeText, 2 },
         { "storage", NativeStorage, 5 },
         { "fetch", NativeFetch, 1 },
+        { "fetchAhead", NativeFetchAhead, 0 },
         { "stylesheet", NativeStylesheet, 2 },
         { "evalScript", NativeEvalScript, 2 },
+        { "evalModule", NativeEvalModule, 2 },
         { "external", NativeExternal, 1 },
         { "state", NativeState, 1 },
+        { "console", NativeConsole, 2 },
         { "limitScripts", NativeLimitScripts, 0 },
         { "random", NativeRandom, 1 },
         { "discarded", NativeDiscarded, 0 },
@@ -1734,11 +2474,20 @@ Script::Install()
         { "jscriptFunctions", NativeJScriptFunctions, 1 },
         { "plainProtoLiterals", NativePlainProtoLiterals, 1 },
         { "typeofUnknown", NativeTypeofUnknown, 1 },
-        { "scroll", NativeScroll, 2 },
+        { "scroll", NativeScroll, 3 },
+        { "scrollKey", NativeScrollKey, 2 },
+        { "font", NativeFont, 3 },
+        { "fontBytes", NativeFontBytes, 1 },
+        { "fontsLoading", NativeFontsLoading, 0 },
         { "measure", NativeMeasure, 0 },
+        { "show", NativeShow, 0 },
+        { "waiting", NativeWaiting, 1 },
         { "imageSize", NativeImageSize, 1 },
+        { "loadImage", NativeLoadImage, 2 },
+        { "layout", NativeLayout, 0 },
         { "box", NativeBox, 1 },
         { "boxes", NativeBoxes, 0 },
+        { "texts", NativeTexts, 1 },
         { "clipboard", NativeClipboard, 2 },
         { "cookie", NativeCookie, 2 },
         { "fileInfo", NativeFileInfo, 1 },
@@ -1892,6 +2641,8 @@ Script::DrainJobs()
             ReportException(JobContext, "promise job");
         Dirty = true;
     }
+    if (!Stopping && !LntWebTellRejections(Context, &Rejections))
+        ReportException(Context, "rejected promise");
 }
 
 void
@@ -2001,7 +2752,7 @@ Script::WaitHost(volatile LONG &Finished)
 
     if (Waited > Scripts)
         Task.Exclude(Waited - Scripts);
-    /* The signal taken here may stand for a task or for a finished request, which only Run handles */
+    /* The event may stand for a finished request, a picture or an event of the page, which the loop of the thread takes */
     if (Woken)
         SetEvent(Wake);
 }
@@ -2039,35 +2790,52 @@ Script::Evaluate(EvalRequest &Request)
 }
 
 void
+Script::RunTimer(int32_t Id)
+{
+    JSValue Argument = JS_NewInt32(Context, Id);
+
+    JS_FreeValue(Context, CallGlobal("__lntFire", 1, &Argument));
+    DrainJobs();
+    Dirty = true;
+}
+
+void
 Script::FireTimers()
 {
-    ULONGLONG Now = GetTickCount64();
-    std::vector<std::pair<ULONGLONG, int32_t>> Due;
     bool Held = Gate.Holds(this, Wake), Turn = Gate.Turn(this, Wake);
 
-    for (const auto &Timer : Timers)
-    {
-        if (Timer.second <= Now && (Timer.second ? !Held : Turn))
-            Due.emplace_back(Timer.second, Timer.first);
-    }
-    std::sort(Due.begin(), Due.end());
-    for (const auto &Entry : Due)
-    {
-        auto Timer = Timers.find(Entry.second);
-        if (Stopping || Timer == Timers.end() || Timer->second != Entry.first)
-            continue;
-        Timers.erase(Timer);
-        bool Sent = PostMessageW(View, WM_LNTWEB_TIMER, (WPARAM)Sequence, (LPARAM)Entry.second);
+    FireDueTimers(*this, Timers, GetTickCount64(), Turn, !Held, Info.Browser);
+}
 
-        if (!Entry.first)
-            Gate.Sent(this);
-        if (Sent)
-            continue;
-        JSValue Id = JS_NewInt32(Context, Entry.second);
-        JS_FreeValue(Context, CallGlobal("__lntFire", 1, &Id));
-        DrainJobs();
-        Dirty = true;
+void
+Script::ReceiveRequest(const RequestJob &Job)
+{
+    JSValue Arguments[2] = { JS_NewInt32(Context, Job.Id), JS_UNDEFINED };
+
+    assert(Job.Part != RequestPart::Whole && Job.Id > 0);
+    Task.Start(Clock());
+    if (Job.Part == RequestPart::Head)
+    {
+        Arguments[1] = JS_NewObject(Context);
+        AddAnswer(Context, Arguments[1], Job.Answer);
     }
+    else if (Job.Part == RequestPart::Data)
+    {
+        Arguments[1] = JS_NewArrayBufferCopy(Context, (const uint8_t *)Job.Text.data(), Job.Text.size());
+    }
+    else
+    {
+        Arguments[1] = JS_NewBool(Context, Job.Done);
+        ReportRefused(this, *Job.Page, Job.Refused);
+        AcquireSRWLockExclusive(&Requests->Lock);
+        Requests->Stopped.erase(Job.Id);
+        ReleaseSRWLockExclusive(&Requests->Lock);
+    }
+    JS_FreeValue(Context, CallGlobal("__lntRequestPart", 2, Arguments));
+    JS_FreeValue(Context, Arguments[0]);
+    JS_FreeValue(Context, Arguments[1]);
+    DrainJobs();
+    Dirty = true;
 }
 
 void
@@ -2082,12 +2850,31 @@ Script::FinishRequests()
     ReleaseSRWLockExclusive(&Requests->Lock);
     for (RequestJob *Job : Finished)
     {
-        if (!Stopping)
+        if (!Job->Id)
         {
-            JSValue Arguments[2] = { JS_NewInt32(Context, Job->Id),
-                                     Job->Done ? RequestResult(this, Context, Job->Status, Job->ResponseHeaders,
-                                                               Job->Data, Job->Length)
-                                               : JS_NULL };
+            if (Cache->FinishPicture())
+                Dirty = NewPictures = true;
+        }
+        else if (Job->Part != RequestPart::Whole)
+        {
+            if (!Stopping)
+                ReceiveRequest(*Job);
+        }
+        else if (!Stopping)
+        {
+            Task.Start(Clock());
+            JSValue Arguments[2] = { JS_NewInt32(Context, Job->Id), JS_NULL };
+            if (Job->Page)
+                ReportRefused(this, *Job->Page, Job->Refused);
+            if (Job->Done && Job->Page)
+                Arguments[1] = PageRequestResult(Context, Job->Answer, Job->Text);
+            else if (Job->Done)
+                Arguments[1] = RequestResult(this, Context, Job->Status, Job->ResponseHeaders, Job->Data, Job->Length);
+            if (Job->Done && Job->Cache)
+            {
+                JS_SetPropertyStr(Context, Arguments[1], "width", JS_NewInt32(Context, Job->Width));
+                JS_SetPropertyStr(Context, Arguments[1], "height", JS_NewInt32(Context, Job->Height));
+            }
             if (Job->Done && Job->ScriptText)
                 JS_SetPropertyStr(Context, Arguments[1], "body", JS_NewStringLen(Context, Job->Text.data(), Job->Text.size()));
             JS_FreeValue(Context, CallGlobal("__lntRequestDone", 2, Arguments));
@@ -2104,8 +2891,11 @@ Script::FinishRequests()
 void
 Script::Post(const std::string &Text, bool Scripted, bool Rerender, LONG Stamp)
 {
-    LoadResult *Result = BuildDocument(Cache, Text, Url, Width, Height, Dpi);
+    size_t Fonts = Cache->FontsLoaded();
+    LoadResult *Result = Measured.Take(Text, { Fonts, (int)Width, (int)Height }).release();
 
+    if (!Result)
+        Result = BuildPage(Text, Fonts).release();
     if (!Result)
         return;
     Result->Sequence = Sequence;
@@ -2135,26 +2925,44 @@ Script::Render(bool First)
     bool Needed = JS_IsUndefined(Changed) || JS_ToBool(Context, Changed) != 0;
 
     JS_FreeValue(Context, Changed);
-    if (!First && !Needed)
+    bool Again = NewPictures;
+
+    if (Again)
+        Measured.LeaveText();
+    NewPictures = false;
+    if (!First && !Needed && !Again)
     {
         Dirty = false;
-        LastRender = GetTickCount64();
         return;
     }
     std::string Text = Serialize(Stamp);
 
     Dirty = false;
-    LastRender = GetTickCount64();
     if (Text.empty())
     {
         if (First)
             Post(Html, false, false, Stamp);
         return;
     }
-    if (!First && Text == LastHtml)
+    if (!First && !Again && Text == LastHtml)
+    {
+        if (MeasuredLast && MeasuredHtml != Text)
+            JS_FreeValue(Context, CallGlobal("__lntMeasureAgain", 0, nullptr));
         return;
+    }
     LastHtml = Text;
+    MeasuredLast = false;
     Post(Text, true, !First, Stamp);
+}
+
+void
+Script::Draw()
+{
+    ULONGLONG Start = GetTickCount64();
+
+    Render(!Shown);
+    Shown = true;
+    Pace.Finish(Start, GetTickCount64());
 }
 
 void
@@ -2176,6 +2984,9 @@ Script::Run()
         JS_SetMaxStackSize(Runtime, LNTWEB_SCRIPT_STACK - 512 * 1024);
         JS_SetMemoryLimit(Runtime, LNTWEB_SCRIPT_MEMORY);
         JS_SetInterruptHandler(Runtime, Interrupt, this);
+        LntWebSetModuleLoader(Runtime);
+        if (Info.Browser)
+            JS_SetHostPromiseRejectionTracker(Runtime, LntWebNoteRejection, &Rejections);
         Context = JS_NewContext(Runtime);
     }
     if (Context)
@@ -2196,6 +3007,7 @@ Script::Run()
             JS_SetPropertyStr(Context, Arguments[2], "navigationType", JS_NewInt32(Context, Info.NavigationType));
             JS_SetPropertyStr(Context, Arguments[2], "inPlaceActive", JS_NewBool(Context, Info.InPlaceActive));
             JS_SetPropertyStr(Context, Arguments[2], "designMode", JS_NewBool(Context, Info.DesignMode));
+            JS_SetPropertyStr(Context, Arguments[2], "browser", JS_NewBool(Context, Info.Browser));
             JS_SetPropertyStr(Context, Arguments[2], "parentMode", JS_NewInt32(Context, Info.ParentMode));
             JS_SetPropertyStr(Context, Arguments[2], "windowName", JS_NewStringLen(Context, Info.WindowName.data(), Info.WindowName.size()));
             JS_SetPropertyStr(Context, Arguments[2], "mimeName",
@@ -2222,13 +3034,15 @@ Script::Run()
     }
     else
     {
+        if (Info.Browser)
+            Cache->LoadInBackground(Wake);
         JS_FreeValue(Context, CallGlobal("__lntRunScripts", 0, nullptr, false));
         DrainJobs();
         JS_FreeValue(Context, CallGlobal("__lntReady", 0, nullptr));
         DrainJobs();
         Task.Stop();
         if (!Stopping)
-            Render(true);
+            Draw();
     }
 
     while (Loaded && !Stopping)
@@ -2238,13 +3052,14 @@ Script::Run()
         std::deque<ScriptTask> Pending;
         bool Held = Gate.Holds(this, Wake), Turn = Gate.Turn(this, Wake);
 
+        StartPictures();
         for (const auto &Timer : Timers)
         {
             if (Timer.second ? !Held : Turn)
                 Due = std::min(Due, Timer.second);
         }
         if (Dirty)
-            Due = std::min(Due, LastRender + LNTWEB_RENDER_INTERVAL);
+            Due = std::min(Due, Pace.Due());
         if (Due != ~0ULL)
             Wait = Due <= Now ? 0 : (DWORD)std::min<ULONGLONG>(Due - Now, 0x7FFFFFFF);
         WaitForSingleObject(Wake, Wait);
@@ -2274,19 +3089,35 @@ Script::Run()
         }
         Task.Start(Clock());
         FinishRequests();
+        if (Info.Browser && FontChanges != Cache->FontChanges())
+        {
+            FontChanges = Cache->FontChanges();
+            Task.Start(Clock());
+            JS_FreeValue(Context, CallGlobal("__lntFonts", 0, nullptr));
+            DrainJobs();
+        }
         Task.Start(Clock());
         FireTimers();
         DrainJobs();
         CloseSyncSends();
         Task.Stop();
         InTask = false;
-        if (!Stopping && Dirty && GetTickCount64() >= LastRender + LNTWEB_RENDER_INTERVAL)
-            Render(false);
+        if (!Stopping && Dirty && GetTickCount64() >= Pace.Due())
+            Draw();
     }
 
+    AcquireSRWLockExclusive(&Requests->Lock);
+    Requests->Closed = true;
+    ReleaseSRWLockExclusive(&Requests->Lock);
+    Cache->DropAhead();
     Gate.Remove(this);
+    if (Runtime)
+        JS_SetHostPromiseRejectionTracker(Runtime, nullptr, nullptr);
     if (Context)
+    {
+        JS_FreeValue(Context, LntWebTakeRejections(Context, &Rejections));
         JS_FreeContext(Context);
+    }
     if (Runtime)
         JS_FreeRuntime(Runtime);
     Context = nullptr;
@@ -2373,6 +3204,14 @@ ResizeScript(const std::shared_ptr<Script> &Engine, int Width, int Height)
         return;
     InterlockedExchange(&Engine->Width, std::max(Width, 1));
     InterlockedExchange(&Engine->Height, std::max(Height, 1));
+}
+
+void
+GivePageBack(const std::shared_ptr<Script> &Engine, std::unique_ptr<LoadResult> Page)
+{
+    AcquireSRWLockExclusive(&Engine->Lock);
+    Engine->Returned.swap(Page);
+    ReleaseSRWLockExclusive(&Engine->Lock);
 }
 
 void

@@ -53,6 +53,19 @@ list(APPEND SOURCE
     StorageEvent.c
     StylesheetRelation.c
     TextareaInForm.c
+    ViewAhead.c
+    ViewBinary.c
+    ViewErrors.c
+    ViewFontReady.c
+    ViewFonts.c
+    ViewObservers.c
+    ViewOrigins.c
+    ViewParallel.c
+    ViewRepaint.c
+    ViewReply.c
+    ViewScripts.c
+    ViewStream.c
+    ViewWidth.c
     XMLHttpRequestSync.c
     testlist.c)
 

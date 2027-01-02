@@ -39,4 +39,50 @@ BEGIN
     IDS_WEB_PAGES "Web pages"
     IDS_SUBMIT "Submit"
     IDS_NO_SCRIPTS "This page uses scripts, which this build of the browser does not run, so parts of it may be missing."
+    IDS_SAVE_LINK "Save &link as..."
+    IDS_SAVE_PICTURE "Save &picture as..."
+    IDS_SEARCH_ENGINE "Search engine: %s"
+    IDS_GOOGLE "Google"
+    IDS_DUCKDUCKGO "DuckDuckGo"
+    IDS_DOWNLOADS "Downloads"
+    IDS_NO_DOWNLOADS "Files you download appear here"
+    IDS_DOWNLOAD_DONE "%s - Done"
+    IDS_DOWNLOAD_FAILED "The download failed"
+    IDS_DOWNLOAD_CANCELLED "Cancelled"
+    IDS_SHOW_IN_FOLDER "Show in folder"
+    IDS_CANCEL_DOWNLOAD "Cancel"
+    IDS_REMOVE_DOWNLOAD "Remove from the list"
+    IDS_OPEN_DOWNLOAD "Open"
+    IDS_MENU_DOWNLOADS "&Downloads\tCtrl+J"
+    IDS_CLOSE_RUNNING "Files are still being downloaded. Close the browser and cancel them?"
+    IDS_CONSOLE "Console"
+    IDS_CLEAR_CONSOLE "Clear"
+    IDS_CLOSE_CONSOLE "Close"
+    IDS_MENU_CONSOLE "C&onsole\tF12"
+    IDS_NOT_LOADED "Failed to load %s (error %u)"
+    IDS_NOT_LOADED_STATUS "Failed to load %s (status %u)"
+    IDS_ADD_BOOKMARK "Bookmark this page (Ctrl+D)"
+    IDS_EDIT_BOOKMARK "Edit bookmark (Ctrl+D)"
+    IDS_BOOKMARK_ADDED "Bookmark added"
+    IDS_BOOKMARK_FAILED "The bookmark could not be saved."
+    IDS_OPEN_BOOKMARK "&Open"
+    IDS_RENAME_BOOKMARK "Re&name..."
+    IDS_REMOVE_BOOKMARK "&Remove"
+    IDS_SHOW_BOOKMARKS "&Show bookmarks bar\tCtrl+Shift+B"
+    IDS_MENU_BOOKMARK "Book&mark this page\tCtrl+D"
+    IDS_MENU_BOOKMARKS "&Bookmarks"
+    IDS_START_HINT "Search with %s or enter address"
+    IDS_START_HEADING "Recently viewed"
+    IDS_REMOVE_RECENT "Remove from this page"
+END
+
+IDD_BOOKMARK DIALOGEX 0, 0, 220, 62
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Rename bookmark"
+FONT 8, "MS Shell Dlg", 0, 0, 1
+BEGIN
+    LTEXT "&Name:", -1, 7, 10, 28, 8
+    EDITTEXT IDC_BOOKMARK_NAME, 38, 8, 175, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "OK", IDOK, 109, 41, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 163, 41, 50, 14
 END

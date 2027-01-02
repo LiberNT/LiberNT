@@ -21,7 +21,7 @@ target_include_directories(plutovg PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
 target_compile_definitions(plutovg PUBLIC PLUTOVG_BUILD_STATIC
                                    PRIVATE PLUTOVG_BUILD PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD
                                            _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
-target_compile_options(plutovg PRIVATE -w)
+target_compile_options(plutovg PRIVATE -O2 -w)
 if(ARM64EC_RUNTIME)
     target_compile_definitions(plutovg PRIVATE STBI_NO_SIMD)
 endif()

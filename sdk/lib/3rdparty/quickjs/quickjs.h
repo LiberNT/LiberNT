@@ -1315,6 +1315,12 @@ JS_EXTERN int JS_FinishDynamicImport(JSContext *ctx, JSValue token,
 /* return the import.meta object of a module */
 JS_EXTERN JSValue JS_GetImportMeta(JSContext *ctx, JSModuleDef *m);
 JS_EXTERN JSAtom JS_GetModuleName(JSContext *ctx, JSModuleDef *m);
+/* called before the modules that a module imports are loaded, may not throw */
+typedef void JSModuleImportsFunc(JSContext *ctx, JSModuleDef *m);
+JS_EXTERN void JS_SetModuleImportsFunc(JSRuntime *rt, JSModuleImportsFunc *func);
+/* the specifiers of these modules */
+JS_EXTERN int JS_GetModuleRequestCount(JSModuleDef *m);
+JS_EXTERN JSAtom JS_GetModuleRequestName(JSContext *ctx, JSModuleDef *m, int index);
 JS_EXTERN JSValue JS_GetModuleNamespace(JSContext *ctx, JSModuleDef *m);
 
 /* associate a JSValue to a C module */

@@ -19,6 +19,6 @@ target_include_directories(lunasvg PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
                                    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/source)
 target_compile_definitions(lunasvg PUBLIC LUNASVG_BUILD_STATIC
                                    PRIVATE LUNASVG_BUILD LUNASVG_DISABLE_LOAD_SYSTEM_FONTS)
-target_compile_options(lunasvg PRIVATE -w)
+target_compile_options(lunasvg PRIVATE -O2 -w)
 target_link_libraries(lunasvg PUBLIC plutovg cppstl)
 add_dependencies(lunasvg psdk)

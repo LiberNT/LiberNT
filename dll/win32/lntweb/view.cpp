@@ -6,6 +6,10 @@
  */
 
 #include "lntwebp.h"
+#include "pagelayout.h"
+#include "pagescripts.h"
+#include "pagestyle.h"
+#include "fieldbox.h"
 #include "resource.h"
 
 #include <objbase.h>
@@ -18,18 +22,6 @@
 #include <cstring>
 
 #define LNTWEB_CLASS L"LiberNTWebView"
-#define LNTWEB_FORM_CSS \
-    "[hidden], noscript { display: none }\n" \
-    "[data-lnt-scroll] { overflow: scroll; }\n" \
-    "input, select, textarea { border: 1px solid #767676; border-radius: 2px; padding: 1px 2px; background-color: white; }\n" \
-    "input[type=checkbox], input[type=radio] { border: none; padding: 0; margin: 3px 3px 3px 4px; background-color: transparent; }\n" \
-    "input[type=submit], input[type=button], input[type=reset], input[type=image], button { border: 1px solid #767676; " \
-    "border-radius: 3px; padding: 1px 6px; background-color: #efefef; color: black; }\n" \
-    "input[disabled], select[disabled], textarea[disabled], button[disabled] { color: rgba(16, 16, 16, 0.3); " \
-    "border-color: rgba(118, 118, 118, 0.3); }\n" \
-    "input[type=submit][disabled], input[type=button][disabled], input[type=reset][disabled], button[disabled] { " \
-    "background-color: rgba(239, 239, 239, 0.3); }\n" \
-    "iframe { display: inline-block; border: 2px inset; }\n"
 #define LNTWEB_SENT_HISTORY 32
 #define LNTWEB_CONTROL_ID 2000
 #define LNTWEB_LINE 40
@@ -51,6 +43,18 @@ struct LoadJob
     int Dpi = 0;
 };
 
+/* What the window shows once it is painted; gone as soon as something else than a new page changes that */
+struct DrawnPage
+{
+    DrawnPage(int ViewWidth, int ViewHeight, int Scrolled)
+        : List(ViewWidth, ViewHeight), Width(ViewWidth), Height(ViewHeight), ScrollY(Scrolled)
+    {
+    }
+
+    DrawList List;
+    int Width, Height, ScrollY;
+};
+
 struct View
 {
     HWND Hwnd = nullptr;
@@ -63,6 +67,8 @@ struct View
     std::shared_ptr<Script> Engine;
     std::shared_ptr<LayoutSnapshot> Snapshot;
     std::string Html;
+    PageState State;
+    unsigned Changes = 0;
     ViewSink *Sink = nullptr;
     bool WakePosted = false;
     std::map<std::string, std::deque<std::string>> Sent;
@@ -71,6 +77,9 @@ struct View
     std::string Url;
     std::string HoverId;
     std::string PressId;
+    BoxPositions Places;
+    WheelTarget Wheel;
+    KeyTarget Keys;
     POINT Press = {};
     LONG Sequence = 0;
     LONG Adopted = 0;
@@ -78,18 +87,21 @@ struct View
     int ScrollY = 0;
     int ReportedScroll = 0;
     int ContentHeight = 0;
+    uint64_t LayoutGeneration = 0;
     int ViewWidth = -1;
     bool Minimized = false;
     int ViewHeight = -1;
     int Dpi = 96;
     bool Tracking = false;
     bool Scripted = false;
+    bool Browser = false;
     bool Updating = false;
     bool Pressed = false;
     bool Dragged = false;
     bool DoubleClick = false;
     bool Dialog = false;
     ChildFrames *Frames = nullptr;
+    std::unique_ptr<DrawnPage> Drawn;
 };
 
 HINSTANCE Module;
@@ -115,14 +127,58 @@ BuildDocument(const std::shared_ptr<Resources> &Cache, const std::string &Html, 
         Result->Owner->LoadInlineFontFaces(Html);
         Result->Document = litehtml::document::createFromString(litehtml::estring(Html, litehtml::encoding::utf_8),
                                                                  Result->Owner.get(),
-                                                                 std::string(litehtml::master_css) + LNTWEB_FORM_CSS);
+                                                                 std::string(litehtml::master_css) + LNTWEB_PAGE_CSS);
+        if (Result->Document)
+            LayOut(*Result->Document, Width);
     }
     catch (...)
     {
         Result->Document.reset();
     }
     Result->Html = Html;
+    Result->State.Width = Width;
+    Result->State.Height = Height;
     return Result;
+}
+
+/* The page is of no use anymore when this fails */
+bool
+ChangeDocument(LoadResult &Page, const std::string &Html)
+{
+    try
+    {
+        Page.Owner->LookForImages();
+        if (!Page.Document->update_from_string(Html))
+            return false;
+        LayOut(*Page.Document, Page.State.Width);
+        Page.Html = Html;
+        Page.Changes++;
+        return true;
+    }
+    catch (...)
+    {
+        return false;
+    }
+}
+
+/* Lets a page go that the window does not show anymore */
+static void
+GiveBack(View *Self, std::unique_ptr<LoadResult> Page, const std::vector<std::shared_ptr<Control>> &Controls)
+{
+    if (!Self->Engine || !Page->Document || !Page->Owner || !Page->Owner->HasViewport(Page->State.Width, Page->State.Height))
+        return;
+    for (const auto &Field : Controls)
+        Field->Clipped = Field->CutOff = Field->CaretHidden = false;
+    Page->Owner->SetClickHandler(nullptr, nullptr);
+    try
+    {
+        Page->Document->on_mouse_leave([](const litehtml::position &) {});
+    }
+    catch (...)
+    {
+        return;
+    }
+    GivePageBack(Self->Engine, std::move(Page));
 }
 
 static bool
@@ -136,20 +192,20 @@ Inherits(const std::shared_ptr<litehtml::html_tag> &Tag, litehtml::string_id Nam
 static bool
 ZIndexAuto(const litehtml::element::ptr &Element)
 {
-    static const litehtml::css_length Auto = litehtml::css_length::predef_value(0);
+    static const std::optional<int> Auto;
     std::shared_ptr<litehtml::html_tag> Tag = std::dynamic_pointer_cast<litehtml::html_tag>(Element);
 
     if (!Tag)
         return true;
     if (Inherits(Tag, litehtml::_z_index_))
         return !Element->parent() || ZIndexAuto(Element->parent());
-    return Tag->get_property<litehtml::css_length>(litehtml::_z_index_, false, Auto, 0).is_predefined();
+    return !Tag->get_property<std::optional<int>>(litehtml::_z_index_, false, Auto, 0).has_value();
 }
 
 static std::string
 FontFamily(const litehtml::element::ptr &Element)
 {
-    static const litehtml::string None;
+    static const std::string None;
 
     for (litehtml::element::ptr Node = Element; Node; Node = Node->parent())
     {
@@ -157,7 +213,7 @@ FontFamily(const litehtml::element::ptr &Element)
 
         if (!Tag || Inherits(Tag, litehtml::_font_family_))
             continue;
-        const litehtml::string &Family = Tag->get_property<litehtml::string>(litehtml::_font_family_, false, None, 0);
+        const std::string &Family = Tag->get_property<std::string>(litehtml::_font_family_, false, None, 0);
         if (&Family != &None)
             return Family;
     }
@@ -180,7 +236,7 @@ ColorText(const litehtml::web_color &Color)
 }
 
 static void
-AddBoxes(const litehtml::element::ptr &Element, bool InFixed, std::vector<ElementBox> &Boxes)
+AddBoxes(const litehtml::element::ptr &Element, bool InFixed, const ScrollAreas &Areas, std::vector<ElementBox> &Boxes)
 {
     std::shared_ptr<litehtml::render_item> Item = Element->get_render_item();
     bool Fixed = InFixed;
@@ -205,6 +261,28 @@ AddBoxes(const litehtml::element::ptr &Element, bool InFixed, std::vector<Elemen
             Box.Height = Place.height + Padding.height() + Border.height();
             Box.BorderLeft = Border.left;
             Box.BorderTop = Border.top;
+            if (Element->css().get_display() == litehtml::display_inline)
+                Box.Lines = LineBoxes(Element);
+            Box.Texts = TextBoxes(Element);
+            if (!Box.Lines.empty())
+            {
+                double Right = Box.Lines[0].right(), Bottom = Box.Lines[0].bottom();
+
+                Box.X = Box.Lines[0].x;
+                Box.Y = Box.Lines[0].y;
+                for (const auto &Line : Box.Lines)
+                {
+                    Box.X = std::min(Box.X, (double)Line.x);
+                    Box.Y = std::min(Box.Y, (double)Line.y);
+                    Right = std::max(Right, (double)Line.right());
+                    Bottom = std::max(Bottom, (double)Line.bottom());
+                }
+                Box.Width = Right - Box.X;
+                Box.Height = Bottom - Box.Y;
+            }
+            auto Area = Areas.find(Element.get());
+            if (Area != Areas.end())
+                Box.Area = Area->second;
             Box.Positioned = Element->css().get_position() != litehtml::element_position_static;
             Box.Fixed = Own;
             Box.InFixed = Fixed;
@@ -218,24 +296,26 @@ AddBoxes(const litehtml::element::ptr &Element, bool InFixed, std::vector<Elemen
         }
     }
     for (const auto &Child : Element->children())
-        AddBoxes(Child, Fixed, Boxes);
+        AddBoxes(Child, Fixed, Areas, Boxes);
 }
 
 static void
-RecordLayout(LayoutSnapshot &Snapshot, const std::shared_ptr<litehtml::document> &Document, const std::string &Html)
+RecordLayout(LayoutSnapshot &Snapshot, const std::shared_ptr<litehtml::document> &Document, const std::string &Html,
+             const BoxPositions &Places)
 {
     std::vector<ElementBox> Boxes;
     std::map<std::string, size_t> Index;
     double DefaultFontSize = 0;
 
     if (Document && Document->root())
-        AddBoxes(Document->root(), false, Boxes);
+        AddBoxes(Document->root(), false, MeasureScrollAreas(Document), Boxes);
     if (Document && Document->container())
         DefaultFontSize = Document->container()->get_default_font_size();
     for (size_t Item = 0; Item < Boxes.size(); Item++)
         Index.emplace(Boxes[Item].Id, Item);
     AcquireSRWLockExclusive(&Snapshot.Lock);
     Snapshot.Html = Html;
+    Snapshot.Places = Places;
     Snapshot.Boxes.swap(Boxes);
     Snapshot.Index.swap(Index);
     Snapshot.DefaultFontSize = DefaultFontSize;
@@ -245,14 +325,27 @@ RecordLayout(LayoutSnapshot &Snapshot, const std::shared_ptr<litehtml::document>
 void
 MeasureDocument(LoadResult &Result, int Width, int Height, LayoutSnapshot &Snapshot)
 {
+    BoxPositions Places;
+
     if (!Result.Document || !Result.Owner)
         return;
     try
     {
+        AcquireSRWLockShared(&Snapshot.Lock);
+        try
+        {
+            Places = Snapshot.Places;
+        }
+        catch (...)
+        {
+            ReleaseSRWLockShared(&Snapshot.Lock);
+            throw;
+        }
+        ReleaseSRWLockShared(&Snapshot.Lock);
         Result.Owner->SetViewport(std::max(Width, 1), std::max(Height, 1));
-        Result.Document->media_changed();
-        Result.Document->render((litehtml::pixel_t)std::max(Width, 1));
-        RecordLayout(Snapshot, Result.Document, Result.Html);
+        LayOut(*Result.Document, std::max(Width, 1));
+        Places.Restore(Result.Document);
+        RecordLayout(Snapshot, Result.Document, Result.Html, Places);
     }
     catch (...)
     {
@@ -378,13 +471,20 @@ PostKey(View *Self, const char *Type, const std::string &Id, int Code)
     PostInput(Self, std::move(Task));
 }
 
+static litehtml::element::ptr
+ElementAt(View *Self, int X, int Y)
+{
+    litehtml::pixel_t Left = X, Top = Y + Self->ScrollY;
+
+    return Self->Document->root_render()->get_element_by_point(Left, Top, Left, (litehtml::pixel_t)Y, Left, Top, nullptr);
+}
+
 static std::string
 IdAt(View *Self, int X, int Y)
 {
     if (!Self->Document || !Self->Scripted)
         return std::string();
-    litehtml::element::ptr Element = Self->Document->root_render()->get_element_by_point(
-        (litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X, (litehtml::pixel_t)Y, nullptr);
+    litehtml::element::ptr Element = ElementAt(Self, X, Y);
     for (; Element; Element = Element->parent())
     {
         const char *Id = Element->get_attr("data-lntid");
@@ -427,7 +527,7 @@ ShowsCover(View *Self, const Control *Field)
 
     if (!Self->Document || (Placeholder && *Placeholder) || GetWindowTextLengthW(Field->Window))
         return false;
-    litehtml::element::ptr Top = Self->Document->root_render()->get_element_by_point(X, Y, X, Y - Self->ScrollY, nullptr);
+    litehtml::element::ptr Top = Self->Document->root_render()->get_element_by_point(X, Y, X, Y - Self->ScrollY, X, Y, nullptr);
     if (!Top || Top.get() == Field)
         return false;
     for (litehtml::element::ptr Parent = Field->parent(); Parent; Parent = Parent->parent())
@@ -452,6 +552,90 @@ PaintCover(View *Self, HWND Hwnd, HDC Dc)
     SetViewportOrgEx(Dc, Old.x, Old.y, nullptr);
 }
 
+/* Edit controls have CS_PARENTDC, so Windows draws their caret outside of the window region */
+static void
+UpdateCaret(Control &Field)
+{
+    if (Field.CutOff && !Field.CaretHidden)
+        Field.CaretHidden = HideCaret(Field.Window) != FALSE;
+    else if (!Field.CutOff && Field.CaretHidden)
+        Field.CaretHidden = !ShowCaret(Field.Window);
+}
+
+static std::string WindowText(HWND Window);
+
+static void
+UpdateBar(const Control &Field)
+{
+    litehtml::overflow Overflow = Field.css().get_overflow_y();
+    LONG_PTR Style = GetWindowLongPtrW(Field.Window, GWL_STYLE);
+    bool Bar = Overflow == litehtml::overflow_scroll;
+
+    if (!Bar && Overflow != litehtml::overflow_hidden)
+    {
+        HDC Dc = GetDC(Field.Window);
+        HGDIOBJ Old = SelectObject(Dc, (HGDIOBJ)Field.css().get_font());
+        std::wstring Text = Utf8ToWide(WindowText(Field.Window)) + L' ';
+        RECT Client, Area;
+
+        GetClientRect(Field.Window, &Client);
+        SendMessageW(Field.Window, EM_GETRECT, 0, (LPARAM)&Area);
+        Area.right += (Style & WS_VSCROLL) ? GetSystemMetrics(SM_CXVSCROLL) : 0;
+        DrawTextW(Dc, Text.c_str(), -1, &Area,
+                  DT_CALCRECT | DT_NOPREFIX | DT_EXPANDTABS | DT_EDITCONTROL | ((Style & ES_AUTOHSCROLL) ? 0 : DT_WORDBREAK));
+        Bar = Area.bottom > Client.bottom;
+        SelectObject(Dc, Old);
+        ReleaseDC(Field.Window, Dc);
+    }
+    if (Bar != ((Style & WS_VSCROLL) != 0))
+        ShowScrollBar(Field.Window, SB_VERT, Bar);
+}
+
+/* EM_SETCUEBANNER only works on edit controls with one line */
+static void
+DrawHint(Control &Field, HDC Target)
+{
+    std::wstring Hint = Utf8ToWide(Field.get_attr("placeholder", ""));
+    bool Caret = !Target && HideCaret(Field.Window);
+    HDC Dc = Target ? Target : GetDC(Field.Window);
+    HGDIOBJ Old = SelectObject(Dc, (HGDIOBJ)Field.css().get_font());
+    int Mode = SetBkMode(Dc, TRANSPARENT);
+    COLORREF Color = SetTextColor(Dc, GetSysColor(COLOR_GRAYTEXT));
+    RECT Area;
+
+    SendMessageW(Field.Window, EM_GETRECT, 0, (LPARAM)&Area);
+    DrawTextW(Dc, Hint.c_str(), -1, &Area, DT_NOPREFIX | DT_EXPANDTABS | DT_EDITCONTROL | DT_WORDBREAK);
+    SetTextColor(Dc, Color);
+    SetBkMode(Dc, Mode);
+    SelectObject(Dc, Old);
+    if (!Target)
+        ReleaseDC(Field.Window, Dc);
+    if (Caret)
+        ShowCaret(Field.Window);
+}
+
+static LRESULT CALLBACK
+FocusProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD_PTR Data)
+{
+    View *Self = (View *)GetWindowLongPtrW((HWND)Data, GWLP_USERDATA);
+    size_t Index = (size_t)GetDlgCtrlID(Hwnd) - LNTWEB_CONTROL_ID;
+
+    if ((Message == WM_SETFOCUS || Message == WM_KILLFOCUS) && Self && Index < Self->Controls.size())
+    {
+        const char *Id = Self->Controls[Index]->get_attr("data-lntid");
+        HWND Other = (HWND)WParam;
+        bool Outside = Other != (HWND)Data && !IsChild((HWND)Data, Other), Gained = Message == WM_SETFOCUS;
+
+        if (Outside && Gained)
+            PostWindowEvent(Self, "focus");
+        if (Id)
+            PostInput(Self, InputTask(Self, ScriptEvent::Window, Gained ? "focus" : "blur", Id, Outside, 0));
+        if (Outside && !Gained)
+            PostWindowEvent(Self, "blur");
+    }
+    return DefSubclassProc(Hwnd, Message, WParam, LParam);
+}
+
 static LRESULT CALLBACK
 FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD_PTR Data)
 {
@@ -461,15 +645,9 @@ FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD
     if (Self && Index < Self->Controls.size())
     {
         const char *Id = Self->Controls[Index]->get_attr("data-lntid");
-        HWND Other = (HWND)WParam;
-        bool Outside = Other != (HWND)Data && !IsChild((HWND)Data, Other);
 
         if (Id)
             PostKeyMessage(Self, Message, WParam, Id);
-        if (Message == WM_SETFOCUS && Outside)
-            PostWindowEvent(Self, "focus");
-        else if (Message == WM_KILLFOCUS && Outside)
-            PostWindowEvent(Self, "blur");
         if ((Message == WM_PAINT || Message == WM_PRINTCLIENT) && ShowsCover(Self, Self->Controls[Index].get()))
         {
             PAINTSTRUCT Ps;
@@ -479,6 +657,29 @@ FieldProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR, DWORD
             if (!WParam)
                 EndPaint(Hwnd, &Ps);
             return 0;
+        }
+        if (Message == WM_SETFOCUS)
+        {
+            std::shared_ptr<Control> Field = Self->Controls[Index];
+            LRESULT Result = DefSubclassProc(Hwnd, Message, WParam, LParam);
+
+            Field->CaretHidden = false;
+            if (Field->Window == Hwnd)
+                UpdateCaret(*Field);
+            InvalidateRect(Hwnd, nullptr, TRUE);
+            return Result;
+        }
+        if (Message == WM_KILLFOCUS)
+            Self->Controls[Index]->CaretHidden = false;
+        if ((Message == WM_PAINT || Message == WM_PRINTCLIENT) && (GetWindowLongW(Hwnd, GWL_STYLE) & ES_MULTILINE) &&
+            GetWindowTextLengthW(Hwnd) == 0)
+        {
+            std::shared_ptr<Control> Field = Self->Controls[Index];
+            LRESULT Result = DefSubclassProc(Hwnd, Message, WParam, LParam);
+
+            if (Field->Window == Hwnd)
+                DrawHint(*Field, (HDC)WParam);
+            return Result;
         }
     }
     if (Message == WM_SETFOCUS || Message == WM_KILLFOCUS)
@@ -524,7 +725,12 @@ CreateField(View *Self, size_t Index)
         Field->get_text(Value);
         Text = Utf8ToWide(Value);
         Class = WC_EDITW;
-        Style |= ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL;
+        Style |= ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN;
+        if (Field->css().get_white_space() == litehtml::white_space_nowrap || Field->css().get_white_space() == litehtml::white_space_pre ||
+            _stricmp(Field->get_attr("wrap", ""), "off") == 0)
+        {
+            Style |= ES_AUTOHSCROLL;
+        }
     }
     else
     {
@@ -565,8 +771,27 @@ CreateField(View *Self, size_t Index)
             SendMessageW(Field->Window, EM_SETREADONLY, TRUE, 0);
         SetWindowSubclass(Field->Window, FieldProc, 1, (DWORD_PTR)Self->Hwnd);
     }
+    SetWindowSubclass(Field->Window, FocusProc, 2, (DWORD_PTR)Self->Hwnd);
     if (Field->get_attr("disabled"))
         EnableWindow(Field->Window, FALSE);
+}
+
+static void
+UpdateColors(View *Self)
+{
+    for (const auto &Field : Self->Controls)
+    {
+        if (!Field->Window)
+            continue;
+        litehtml::web_color Text = Field->css().get_color(), Back = ColorBehind(Field);
+        COLORREF TextColor = RGB(Text.red, Text.green, Text.blue), BackColor = RGB(Back.red, Back.green, Back.blue);
+
+        if (TextColor == Field->TextColor && BackColor == Field->BackColor)
+            continue;
+        Field->TextColor = TextColor;
+        Field->BackColor = BackColor;
+        InvalidateRect(Field->Window, nullptr, TRUE);
+    }
 }
 
 static void
@@ -580,7 +805,8 @@ PlaceFields(View *Self)
         if (!Field->IsField())
             continue;
         litehtml::position Box = Field->get_placement();
-        bool Shown = Box.width > 0 && Box.height > 0 && Field->css().get_visibility() != litehtml::visibility_hidden;
+        bool Clear = IsClear(Self->Controls[Index]);
+        bool Shown = Box.width.value() > 0 && Box.height.value() > 0 && Field->css().get_visibility() != litehtml::visibility_hidden;
 
         if (Shown && !Field->Window)
             CreateField(Self, Index);
@@ -591,13 +817,34 @@ PlaceFields(View *Self)
             ShowWindow(Field->Window, SW_HIDE);
             continue;
         }
-        int Height = (int)Box.height + (Field->Type() == "select" ? LNTWEB_COMBO_DROP : 0);
+        FieldLine Line = { (int)Box.y, (int)Box.height + (Field->Type() == "select" ? LNTWEB_COMBO_DROP : 0) };
+        if (Field->IsTextLine())
+            Line = CenterLine(Line.Top, Line.Height, (int)std::ceil(Field->css().get_font_metrics().height.value()));
         if (Positions)
         {
-            Positions = DeferWindowPos(Positions, Field->Window, nullptr, (int)Box.x, (int)Box.y - Self->ScrollY,
-                                       (int)Box.width, Height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            Positions = DeferWindowPos(Positions, Field->Window, nullptr, (int)Box.x, Line.Top - Self->ScrollY,
+                                       (int)Box.width, Line.Height,
+                                       SWP_NOZORDER | SWP_NOACTIVATE | (Clear ? SWP_HIDEWINDOW : SWP_SHOWWINDOW));
         }
+        litehtml::position Part = VisiblePart(Self->Controls[Index], Box);
+        bool Clipped = Part.width < Box.width || Part.height < Box.height;
+        if (Clipped)
+        {
+            int Left = (int)(Part.x - Box.x), Top = (int)Part.y - Line.Top;
+            HRGN Region = CreateRectRgn(Left, Top, Left + (int)Part.width, Top + (int)Part.height);
+
+            if (Region && !SetWindowRgn(Field->Window, Region, TRUE))
+                DeleteObject(Region);
+        }
+        else if (Field->Clipped)
+        {
+            SetWindowRgn(Field->Window, nullptr, TRUE);
+        }
+        Field->Clipped = Clipped;
+        Field->CutOff = Part.width.value() <= 0 || Part.height < Box.height;
+        UpdateCaret(*Field);
     }
+    UpdateColors(Self);
     if (Positions)
         EndDeferWindowPos(Positions);
     for (const auto &Field : Self->Controls)
@@ -606,7 +853,22 @@ PlaceFields(View *Self)
 
         if (Field->Window && Kind != "checkbox" && Kind != "radio" && Kind != "select" && !GetWindowTextLengthW(Field->Window))
             InvalidateRect(Field->Window, nullptr, TRUE);
+        if (Field->Window && Field->Type() == "textarea")
+            UpdateBar(*Field);
     }
+}
+
+/* The window still shows the page before until the new one is ready */
+static bool
+ShowsLoadedPage(const View *Self)
+{
+    return Self->Adopted == Self->Sequence;
+}
+
+static int
+LoadedPageScroll(const View *Self)
+{
+    return ShowsLoadedPage(Self) ? Self->ScrollY : 0;
 }
 
 static void
@@ -622,7 +884,7 @@ UpdateScroll(View *Self)
     Info.nPage = Client.bottom;
     Info.nPos = Self->ScrollY;
     SetScrollInfo(Self->Hwnd, SB_VERT, &Info, TRUE);
-    if (Self->Snapshot)
+    if (Self->Snapshot && ShowsLoadedPage(Self))
     {
         AcquireSRWLockExclusive(&Self->Snapshot->Lock);
         Self->Snapshot->ScrollX = 0;
@@ -637,24 +899,124 @@ UpdateScroll(View *Self)
 }
 
 static void
-Layout(View *Self)
+PlaceLayout(View *Self)
 {
-    RECT Client;
-
-    if (!Self->Document)
-        return;
-    GetClientRect(Self->Hwnd, &Client);
-    int Width = Client.right - ((GetWindowLongW(Self->Hwnd, GWL_STYLE) & WS_VSCROLL) ? 0 : GetSystemMetrics(SM_CXVSCROLL));
-    Self->Owner->SetViewport(std::max(Width, 1), (int)Client.bottom);
-    Self->Document->media_changed();
-    Self->Document->render((litehtml::pixel_t)std::max(Width, 1));
-    if (Self->Snapshot)
-        RecordLayout(*Self->Snapshot, Self->Document, Self->Html);
-    Self->ContentHeight = (int)std::ceil(Self->Document->height());
+    Self->LayoutGeneration = Self->Document->layout_generation();
+    Self->Places.Save(Self->Document);
+    if (Self->Snapshot && ShowsLoadedPage(Self))
+        RecordLayout(*Self->Snapshot, Self->Document, Self->Html, Self->Places);
+    for (const std::string &Id : Self->Places.TakeMoved())
+        PostInput(Self, InputTask(Self, ScriptEvent::Window, "scroll", Id, 0, 0));
+    Self->ContentHeight = (int)std::ceil(Self->Document->height().value());
     UpdateScroll(Self);
+    if (Self->Browser)
+        PostWindowEvent(Self, "laidout");
     PlaceFields(Self);
     if (Self->Frames)
         PlaceChildFrames(Self->Frames, Self->Document, Self->ScrollY);
+}
+
+static SIZE
+PageSize(View *Self)
+{
+    RECT Client;
+
+    GetClientRect(Self->Hwnd, &Client);
+    LONG Bar = (GetWindowLongW(Self->Hwnd, GWL_STYLE) & WS_VSCROLL) ? 0 : GetSystemMetrics(SM_CXVSCROLL);
+    return { std::max<LONG>(Client.right - Bar, 1), Client.bottom };
+}
+
+static void
+Layout(View *Self)
+{
+    if (!Self->Document)
+        return;
+    SIZE Size = PageSize(Self);
+    Self->Owner->SetViewport(Size.cx, Size.cy);
+    LayOut(*Self->Document, Size.cx);
+    Self->Document->allow_selection(false);
+    Self->Places.Restore(Self->Document);
+    PlaceLayout(Self);
+}
+
+static void
+Repaint(View *Self)
+{
+    Self->Drawn.reset();
+    InvalidateRect(Self->Hwnd, nullptr, FALSE);
+}
+
+static void
+Restyled(View *Self)
+{
+    if (Self->Document && Self->Document->layout_generation() != Self->LayoutGeneration)
+        PlaceLayout(Self);
+    Repaint(Self);
+}
+
+/* Paints what a new page draws differently than the one before */
+static void
+RepaintChanged(View *Self, const std::unique_ptr<DrawnPage> &Before)
+{
+    std::unique_ptr<DrawnPage> Now;
+    RECT Client;
+    DrawArea Area;
+
+    GetClientRect(Self->Hwnd, &Client);
+    try
+    {
+        if (Self->Document)
+        {
+            Now.reset(new DrawnPage(Client.right, Client.bottom, Self->ScrollY));
+            Self->Owner->ListDrawing(*Self->Document, Now->ScrollY, Now->Width, Now->Height, Now->List);
+        }
+    }
+    catch (...)
+    {
+        Now.reset();
+    }
+    if (!Before || !Now || Before->Width != Now->Width || Before->Height != Now->Height || Before->ScrollY != Now->ScrollY)
+    {
+        InvalidateRect(Self->Hwnd, nullptr, TRUE);
+    }
+    else if (DrawList::Changed(Before->List, Now->List, Area))
+    {
+        const RECT Again = { Area.Left, Area.Top, Area.Right, Area.Bottom };
+        InvalidateRect(Self->Hwnd, &Again, FALSE);
+    }
+    Self->Drawn = std::move(Now);
+}
+
+static PagePoint
+PointAt(View *Self, int X, int Y)
+{
+    return { (litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X, (litehtml::pixel_t)Y };
+}
+
+static void
+HoverAgain(View *Self)
+{
+    POINT Point;
+
+    if (!Self->Document || !Self->Tracking || Self->Owner->ThumbDrag() || !GetCursorPos(&Point) ||
+        !ScreenToClient(Self->Hwnd, &Point))
+    {
+        return;
+    }
+    const PagePoint At = PointAt(Self, Point.x, Point.y);
+    if (Self->Document->on_mouse_over(At.X, At.Y, At.ClientX, At.ClientY, [](const litehtml::position &) {}) &&
+        Self->Document->layout_generation() != Self->LayoutGeneration)
+    {
+        PlaceLayout(Self);
+    }
+}
+
+static void
+BoxScrolled(View *Self)
+{
+    PlaceLayout(Self);
+    HoverAgain(Self);
+    Repaint(Self);
 }
 
 static void
@@ -667,9 +1029,64 @@ ScrollTo(View *Self, int Position)
     Self->ScrollY = std::max(0, std::min(Position, Self->ContentHeight - (int)Client.bottom));
     if (Self->ScrollY == Old)
         return;
+    Self->Drawn.reset();
     ScrollWindowEx(Self->Hwnd, 0, Old - Self->ScrollY, nullptr, nullptr, nullptr, nullptr,
                    SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE);
     UpdateScroll(Self);
+}
+
+static void
+ScrollBox(View *Self, const ScrollRequest &Request)
+{
+    litehtml::element::ptr Box = Self->Document ? FindElement(Self->Document->root(), Request.Box) : nullptr;
+    std::shared_ptr<litehtml::render_item> Item = Box ? Box->get_render_item() : nullptr;
+
+    if (!Item || !Item->uses_overflow_scroll_view())
+        return;
+    litehtml::pixel_t Right = Item->h_scroll((litehtml::pixel_t)Request.X - Item->get_scroll_left());
+    litehtml::pixel_t Down = Item->v_scroll((litehtml::pixel_t)Request.Y - Item->get_scroll_top());
+    if (Right.value() != 0 || Down.value() != 0)
+        BoxScrolled(Self);
+}
+
+static void
+PressKey(View *Self, int Code, int Keys)
+{
+    RECT Client;
+    int Right, Down;
+
+    if (!Self->Document || Self->Owner->ThumbDrag())
+        return;
+    GetClientRect(Self->Hwnd, &Client);
+    if (Self->Keys.Press(Code, Keys))
+        BoxScrolled(Self);
+    else if (KeyDistance(Code, Keys, Client.bottom, Right, Down) && Down != 0)
+        ScrollTo(Self, Self->ScrollY + Down);
+}
+
+static void
+TurnWheel(View *Self, LPARAM Where, int Right, int Down)
+{
+    POINT Point = { GET_X_LPARAM(Where), GET_Y_LPARAM(Where) };
+    RECT Client;
+
+    if (!Self->Document || Self->Owner->ThumbDrag() || (!Right && !Down))
+        return;
+    ScreenToClient(Self->Hwnd, &Point);
+    GetClientRect(Self->Hwnd, &Client);
+    bool PageMoves = Down < 0 ? Self->ScrollY > 0 : Down > 0 && Self->ScrollY < Self->ContentHeight - Client.bottom;
+    switch (Self->Wheel.Turn(Self->Document, PointAt(Self, Point.x, Point.y), (litehtml::pixel_t)Right,
+                             (litehtml::pixel_t)Down, PageMoves, GetTickCount64()))
+    {
+        case WheelTarget::Result::Box:
+            BoxScrolled(Self);
+            break;
+        case WheelTarget::Result::Page:
+            ScrollTo(Self, Self->ScrollY + Down);
+            break;
+        case WheelTarget::Result::Nothing:
+            break;
+    }
 }
 
 static void
@@ -700,13 +1117,13 @@ Render(View *Self, HDC Dc, const RECT &Area)
             plutovg_canvas_t *Canvas = Surface ? plutovg_canvas_create(Surface) : nullptr;
             if (Canvas)
             {
-                DrawContext Context = { Memory, Canvas };
-                litehtml::position Clip((litehtml::pixel_t)Area.left, (litehtml::pixel_t)Area.top,
-                                        (litehtml::pixel_t)(Area.right - Area.left),
-                                        (litehtml::pixel_t)(Area.bottom - Area.top));
-                Self->Owner->SetDrawContext(&Context);
+                Painter Page(Canvas, { (float)Area.left, (float)Area.top, (float)(Area.right - Area.left),
+                                       (float)(Area.bottom - Area.top) });
+                DrawContext Context = { Memory, Page };
+                litehtml::position Clip((int)Area.left, (int)Area.top,
+                                        (int)(Area.right - Area.left),
+                                        (int)(Area.bottom - Area.top));
                 Self->Document->draw((litehtml::uint_ptr)&Context, 0, (litehtml::pixel_t)-Self->ScrollY, &Clip);
-                Self->Owner->SetDrawContext(nullptr);
                 GdiFlush();
                 plutovg_canvas_destroy(Canvas);
             }
@@ -729,6 +1146,7 @@ Paint(View *Self)
     PAINTSTRUCT Ps;
     HDC Dc = BeginPaint(Self->Hwnd, &Ps);
 
+    UpdateColors(Self);
     Render(Self, Dc, Ps.rcPaint);
     EndPaint(Self->Hwnd, &Ps);
 }
@@ -859,6 +1277,9 @@ Reuse(View *Self, std::vector<std::shared_ptr<Control>> &Old)
         std::shared_ptr<Control> Previous = Match->second;
         ById.erase(Match);
         Field->Window = Previous->Window;
+        Field->Clipped = Previous->Clipped;
+        Field->CutOff = Previous->CutOff;
+        Field->CaretHidden = Previous->CaretHidden;
         Previous->Window = nullptr;
         SetWindowLongPtrW(Field->Window, GWLP_ID, (LONG_PTR)(LNTWEB_CONTROL_ID + Index));
         SendMessageW(Field->Window, WM_SETFONT, (WPARAM)Field->css().get_font(), FALSE);
@@ -1018,8 +1439,11 @@ Submit(View *Self, const litehtml::element::ptr &Submitter)
 static void
 ClickAt(View *Self, int X, int Y)
 {
-    litehtml::element::ptr Element = Self->Document->root_render()->get_element_by_point(
-        (litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X, (litehtml::pixel_t)Y, nullptr);
+    litehtml::element::ptr Element = ElementAt(Self, X, Y);
+    auto Text = std::dynamic_pointer_cast<Control>(Element);
+
+    if (Text && Text->Window && Text->IsTextLine() && IsWindowEnabled(Text->Window))
+        SetFocus(Text->Window);
 
     if (Self->Scripted)
     {
@@ -1043,6 +1467,12 @@ ClickAt(View *Self, int X, int Y)
         const char *Tag = Element->get_tagName();
         auto Field = std::dynamic_pointer_cast<Control>(Element);
 
+        if (Field && Field->Window && (Field->Type() == "checkbox" || Field->Type() == "radio"))
+        {
+            /* TODO: :checked rules are not applied again on a page without scripts */
+            SendMessageW(Field->Window, BM_CLICK, 0, 0);
+            return;
+        }
         if (Field && Field->IsButton())
         {
             if (Field->Type() == "submit" || Field->Type() == "image")
@@ -1097,11 +1527,48 @@ ReportHover(View *Self, const std::string &Url)
         Self->Host.Hover(Self->Host.Context, Url.empty() ? nullptr : Url.c_str());
 }
 
+static bool
+IsWebTarget(const std::string &Url)
+{
+    return Url.compare(0, 7, "http://") == 0 || Url.compare(0, 8, "https://") == 0;
+}
+
+static void
+RequestSave(const LNTWEB_HOST &Host, const SaveRequest &Request)
+{
+    bool Link = IsWebTarget(Request.Url), Image = IsWebTarget(Request.Image);
+
+    if (Request.Menu && Host.Menu && (Link || Image))
+        Host.Menu(Host.Context, Link ? Request.Url.c_str() : nullptr, Image ? Request.Image.c_str() : nullptr);
+    else if (!Request.Menu && Host.Save && Link)
+        Host.Save(Host.Context, Request.Url.c_str(), Request.Name.c_str());
+}
+
+static void
+MenuAt(View *Self, int X, int Y)
+{
+    litehtml::element::ptr Element = ElementAt(Self, X, Y);
+    LNTWEB_HOST Host = Self->Host;
+    SaveRequest Request;
+
+    Request.Menu = true;
+    for (; Element; Element = Element->parent())
+    {
+        const char *Tag = Element->get_tagName();
+        const char *Href = Element->get_attr("href"), *Source = Element->get_attr("src");
+
+        if (Tag && strcmp(Tag, "a") == 0 && Href && *Href && Request.Url.empty())
+            Request.Url = Self->Owner->Resolve(Href);
+        if (Tag && strcmp(Tag, "img") == 0 && Source && *Source && Request.Image.empty())
+            Request.Image = Self->Owner->Resolve(Source);
+    }
+    RequestSave(Host, Request);
+}
+
 static void
 HoverAt(View *Self, int X, int Y)
 {
-    litehtml::element::ptr Element = Self->Document->root_render()->get_element_by_point(
-        (litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X, (litehtml::pixel_t)Y, nullptr);
+    litehtml::element::ptr Element = ElementAt(Self, X, Y);
     std::string Url;
 
     for (; Element; Element = Element->parent())
@@ -1120,12 +1587,33 @@ HoverAt(View *Self, int X, int Y)
 static void
 Adopt(View *Self, LoadResult *Result)
 {
+    std::unique_ptr<DrawnPage> Before = std::move(Self->Drawn);
     std::vector<std::shared_ptr<Control>> Old = std::move(Self->Controls);
     std::shared_ptr<litehtml::document> OldDocument = std::move(Self->Document);
     std::unique_ptr<Container> OldOwner = std::move(Self->Owner);
+    std::unique_ptr<LoadResult> OldPage;
     bool Keep = Result->Rerender && Self->Scripted && Result->Document;
     bool HadFocus = IsChild(Self->Hwnd, GetFocus()) != FALSE;
+    litehtml::element::ptr Wheeled = Self->Wheel.Box();
+    const char *WheeledId = Wheeled ? Wheeled->get_attr("data-lntid") : nullptr;
+    litehtml::element::ptr Keyed = Self->Keys.Box();
+    const char *KeyedId = Keyed ? Keyed->get_attr("data-lntid") : nullptr;
 
+    /* TODO: a scroll bar that is being dragged is let go when a script redraws the page */
+    if (OldOwner && OldOwner->ThumbDrag() && GetCapture() == Self->Hwnd)
+        ReleaseCapture();
+    if (Keep && OldDocument && OldOwner)
+    {
+        OldPage.reset(new (std::nothrow) LoadResult);
+        if (OldPage)
+        {
+            OldPage->Html = std::move(Self->Html);
+            OldPage->State = Self->State;
+            OldPage->Changes = Self->Changes;
+        }
+    }
+    Self->State = Result->State;
+    Self->Changes = Result->Changes;
     Self->Controls.clear();
     Self->OptionValues.clear();
     Self->Owner = std::move(Result->Owner);
@@ -1134,13 +1622,28 @@ Adopt(View *Self, LoadResult *Result)
     Self->Scripted = Result->Scripted;
     if (!Keep)
     {
+        Before.reset();
         Self->ScrollY = 0;
         Self->ReportedScroll = 0;
         Self->Sent.clear();
         Self->HoverId.clear();
         Self->PressId.clear();
         Self->Pressed = Self->Dragged = Self->DoubleClick = false;
+        Self->Places.Clear();
+        Self->Wheel.End();
     }
+    if (Wheeled && Keep)
+    {
+        litehtml::element::ptr Box = WheeledId ? FindElement(Self->Document->root(), WheeledId) : nullptr;
+
+        if (Box)
+            Self->Wheel.Replace(Box);
+        else
+            Self->Wheel.End();
+    }
+    Wheeled.reset();
+    Self->Keys.Replace(Keep && KeyedId ? FindElement(Self->Document->root(), KeyedId) : nullptr);
+    Keyed.reset();
     if (Self->Document)
     {
         Self->Owner->SetClickHandler(OnAnchor, Self);
@@ -1153,6 +1656,13 @@ Adopt(View *Self, LoadResult *Result)
     {
         if (Field->Window)
             DestroyWindow(Field->Window);
+        Field->Window = nullptr;
+    }
+    if (OldPage)
+    {
+        OldPage->Document = std::move(OldDocument);
+        OldPage->Owner = std::move(OldOwner);
+        GiveBack(Self, std::move(OldPage), Old);
     }
     Old.clear();
     OldDocument.reset();
@@ -1162,7 +1672,8 @@ Adopt(View *Self, LoadResult *Result)
     if (!Keep)
         ReportHover(Self, std::string());
     Layout(Self);
-    InvalidateRect(Self->Hwnd, nullptr, TRUE);
+    HoverAgain(Self);
+    RepaintChanged(Self, Before);
 }
 
 static bool
@@ -1170,14 +1681,13 @@ Sync(View *Self)
 {
     std::string Html;
     LONG Stamp;
-    RECT Client;
 
     if (!SerializeScript(Self->Engine, Html, Stamp))
         return Self->Document != nullptr;
     assert(Stamp > Self->Stamp);
-    GetClientRect(Self->Hwnd, &Client);
-    int Width = std::max<int>(Client.right - GetSystemMetrics(SM_CXVSCROLL), 1), Height = std::max<int>(Client.bottom, 1);
-    std::unique_ptr<LoadResult> Result(BuildDocument(Self->Cache, Html, Self->Url, Width, Height, Self->Dpi));
+    SIZE Size = PageSize(Self);
+    std::unique_ptr<LoadResult> Result(BuildDocument(Self->Cache, Html, Self->Url, Size.cx, std::max<LONG>(Size.cy, 1),
+                                                     Self->Dpi));
     if (!Result || !Result->Document)
         return Self->Document != nullptr;
     Result->Sequence = Self->Sequence;
@@ -1359,7 +1869,7 @@ static LRESULT CALLBACK
 ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
 {
     View *Self = (View *)GetWindowLongPtrW(Hwnd, GWLP_USERDATA);
-    litehtml::position::vector Boxes;
+    const auto Ignore = [](const litehtml::position &) {};
 
     switch (Message)
     {
@@ -1392,6 +1902,8 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 WatchVisibility(false);
                 StopScript(Self->Engine);
                 Self->Engine.reset();
+                if (Self->Cache)
+                    Self->Cache->DropAhead();
                 Self->Document.reset();
                 Self->Owner.reset();
                 delete Self;
@@ -1407,6 +1919,7 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             if (Self && Result->Sequence == Self->Sequence && Result->Stamp >= Self->Stamp)
             {
                 Self->Stamp = Result->Stamp;
+                Result->Rerender = Result->Rerender || Self->Adopted == Result->Sequence;
                 Self->Adopted = Result->Sequence;
                 Adopt(Self, Result.get());
             }
@@ -1422,6 +1935,17 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                                     Request->HasBody ? Request->Body.c_str() : nullptr, Request->Body.size(),
                                     Request->HasBody && !Request->ContentType.empty() ? Request->ContentType.c_str()
                                                                                        : nullptr);
+            }
+            return 0;
+        }
+
+        case WM_LNTWEB_SAVE:
+        {
+            std::unique_ptr<SaveRequest> Request((SaveRequest *)LParam);
+            if (Self && Request->Sequence == Self->Sequence)
+            {
+                LNTWEB_HOST Host = Self->Host;
+                RequestSave(Host, *Request);
             }
             return 0;
         }
@@ -1479,10 +2003,13 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 if (Request->Set)
                 {
                     Sync(Self);
-                    ScrollTo(Self, Request->Y);
+                    if (Request->Box.empty())
+                        ScrollTo(Self, Request->Y);
+                    else
+                        ScrollBox(Self, *Request);
                 }
                 Request->X = 0;
-                Request->Y = Self->ScrollY;
+                Request->Y = LoadedPageScroll(Self);
             }
             return 0;
 
@@ -1570,9 +2097,9 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
 
                 Self->ViewWidth = Width;
                 Self->ViewHeight = Height;
-                ResizeScript(Self->Engine, Width, Height);
+                ResizeScript(Self->Engine, PageSize(Self).cx, Height);
                 Layout(Self);
-                InvalidateRect(Hwnd, nullptr, FALSE);
+                Repaint(Self);
                 if (Changed)
                     PostWindowEvent(Self, "resize", Width, Height);
             }
@@ -1600,8 +2127,26 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             return 0;
 
         case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL:
             if (Self)
-                ScrollTo(Self, Self->ScrollY - MulDiv(GET_WHEEL_DELTA_WPARAM(WParam), 3 * LNTWEB_LINE, WHEEL_DELTA));
+            {
+                int Delta = MulDiv(GET_WHEEL_DELTA_WPARAM(WParam), 3 * LNTWEB_LINE, WHEEL_DELTA);
+
+                if (Message == WM_MOUSEHWHEEL)
+                    TurnWheel(Self, LParam, Delta, 0);
+                else if (GET_KEYSTATE_WPARAM(WParam) & MK_SHIFT)
+                    TurnWheel(Self, LParam, -Delta, 0);
+                else
+                    TurnWheel(Self, LParam, 0, -Delta);
+            }
+            return 0;
+
+        case WM_CAPTURECHANGED:
+            if (Self && Self->Document && Self->Owner->ThumbDrag() && (HWND)LParam != Hwnd)
+            {
+                Self->Document->on_button_cancel(Ignore);
+                BoxScrolled(Self);
+            }
             return 0;
 
         case WM_SETCURSOR:
@@ -1616,16 +2161,22 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             if (Self && Self->Document)
             {
                 int X = GET_X_LPARAM(LParam), Y = GET_Y_LPARAM(LParam);
+                Self->Wheel.Move(Self->Document, PointAt(Self, X, Y), GetTickCount64());
                 if (!Self->Tracking)
                 {
                     TRACKMOUSEEVENT Track = { sizeof(Track), TME_LEAVE, Hwnd, 0 };
                     Self->Tracking = TrackMouseEvent(&Track) != FALSE;
                 }
                 if (Self->Document->on_mouse_over((litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY),
-                                                  (litehtml::pixel_t)X, (litehtml::pixel_t)Y, Boxes))
+                                                  (litehtml::pixel_t)X, (litehtml::pixel_t)Y, Ignore))
                 {
-                    InvalidateRect(Hwnd, nullptr, FALSE);
+                    if (Self->Owner->ThumbDrag())
+                        BoxScrolled(Self);
+                    else
+                        Restyled(Self);
                 }
+                if (Self->Owner->ThumbDrag())
+                    return 0;
                 HoverAt(Self, X, Y);
                 std::string Id = IdAt(Self, X, Y);
                 if (Id != Self->HoverId)
@@ -1649,8 +2200,8 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             if (Self)
             {
                 Self->Tracking = false;
-                if (Self->Document && Self->Document->on_mouse_leave(Boxes))
-                    InvalidateRect(Hwnd, nullptr, FALSE);
+                if (Self->Document && Self->Document->on_mouse_leave(Ignore))
+                    Restyled(Self);
                 ReportHover(Self, std::string());
                 PostMouse(Self, "mouseout", Self->HoverId, 0, 0, 0);
                 Self->HoverId.clear();
@@ -1664,10 +2215,18 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             {
                 int X = GET_X_LPARAM(LParam), Y = GET_Y_LPARAM(LParam);
                 if (Self->Document->on_lbutton_down((litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY),
-                                                    (litehtml::pixel_t)X, (litehtml::pixel_t)Y, Boxes))
+                                                    (litehtml::pixel_t)X, (litehtml::pixel_t)Y, Ignore))
                 {
-                    InvalidateRect(Hwnd, nullptr, FALSE);
+                    Restyled(Self);
                 }
+                Self->Wheel.End();
+                if (Self->Owner->ThumbDrag())
+                {
+                    SetCapture(Hwnd);
+                    BoxScrolled(Self);
+                    return 0;
+                }
+                Self->Keys.Click(Self->Document, PointAt(Self, X, Y));
                 Self->PressId = IdAt(Self, X, Y);
                 Self->Press = { X, Y };
                 Self->Pressed = true;
@@ -1683,6 +2242,14 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             {
                 int X = GET_X_LPARAM(LParam), Y = GET_Y_LPARAM(LParam);
                 bool Dragged = Self->Dragged, DoubleClick = Self->DoubleClick;
+                if (Self->Owner->ThumbDrag())
+                {
+                    Self->Document->on_lbutton_up((litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY),
+                                                  (litehtml::pixel_t)X, (litehtml::pixel_t)Y, Ignore);
+                    ReleaseCapture();
+                    Repaint(Self);
+                    return 0;
+                }
                 std::string Id = IdAt(Self, X, Y);
                 std::shared_ptr<litehtml::document> Keep = Self->Document;
 
@@ -1691,9 +2258,9 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 if (DoubleClick)
                     PostMouse(Self, "dblclick", Id, X, Y, 0);
                 if (Keep->on_lbutton_up((litehtml::pixel_t)X, (litehtml::pixel_t)(Y + Self->ScrollY), (litehtml::pixel_t)X,
-                                        (litehtml::pixel_t)Y, Boxes))
+                                        (litehtml::pixel_t)Y, Ignore))
                 {
-                    InvalidateRect(Hwnd, nullptr, FALSE);
+                    Restyled(Self);
                 }
                 if (Keep == Self->Document && !Dragged && !DoubleClick)
                     ClickAt(Self, X, Y);
@@ -1734,6 +2301,13 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
                 Task.Button = 2;
                 PostInput(Self, std::move(Task));
             }
+            else if (Self && Self->Document && (HWND)WParam == Hwnd && LParam != -1)
+            {
+                POINT Point = { GET_X_LPARAM(LParam), GET_Y_LPARAM(LParam) };
+
+                ScreenToClient(Hwnd, &Point);
+                MenuAt(Self, Point.x, Point.y);
+            }
             break;
 
         case WM_KEYDOWN:
@@ -1742,8 +2316,21 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         case WM_KEYUP:
         case WM_SYSKEYUP:
             if (Self)
+            {
+                Self->Wheel.End();
                 PostKeyMessage(Self, Message, WParam, std::string());
+                if (Message == WM_KEYDOWN && !Self->Engine)
+                    PressKey(Self, (int)WParam, KeyState());
+            }
             break;
+
+        case WM_GETDLGCODE:
+            return DLGC_WANTARROWS | DLGC_WANTCHARS;
+
+        case WM_LNTWEB_SCROLL_KEY:
+            if (Self && (LONG)WParam == Self->Sequence)
+                PressKey(Self, LOWORD(LParam), HIWORD(LParam));
+            return 0;
 
         case WM_SETFOCUS:
             if (Self && !IsChild(Hwnd, (HWND)WParam))
@@ -1765,6 +2352,12 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
             HWND Field = Self->Controls[Index]->Window;
             if (Field && (HWND)LParam == Field && HIWORD(WParam) == EN_CHANGE && Kind != "select")
                 InvalidateRect(Field, nullptr, TRUE);
+            if (Kind == "textarea" && Field && (HWND)LParam == Field && HIWORD(WParam) == EN_CHANGE)
+            {
+                UpdateBar(*Self->Controls[Index]);
+                if (Self->Controls[Index]->get_attr("placeholder"))
+                    InvalidateRect(Field, nullptr, TRUE);
+            }
             if (Self->Scripted && Field && (HWND)LParam == Field)
             {
                 bool Toggle = Kind == "checkbox" || Kind == "radio";
@@ -1800,9 +2393,22 @@ ViewProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
         case WM_CTLCOLORBTN:
         case WM_CTLCOLOREDIT:
         case WM_CTLCOLORLISTBOX:
+        {
+            size_t Index = (size_t)GetDlgCtrlID((HWND)LParam) - LNTWEB_CONTROL_ID;
+
+            if (Self && Index < Self->Controls.size() && Self->Controls[Index]->Window == (HWND)LParam)
+            {
+                const Control &Field = *Self->Controls[Index];
+
+                SetTextColor((HDC)WParam, Field.TextColor);
+                SetBkColor((HDC)WParam, Field.BackColor);
+                SetDCBrushColor((HDC)WParam, Field.BackColor);
+                return (LRESULT)GetStockObject(DC_BRUSH);
+            }
             SetTextColor((HDC)WParam, RGB(0, 0, 0));
             SetBkColor((HDC)WParam, RGB(255, 255, 255));
             return (LRESULT)GetStockObject(WHITE_BRUSH);
+        }
     }
     return DefWindowProcW(Hwnd, Message, WParam, LParam);
 }
@@ -1853,16 +2459,6 @@ LntWebCreate(HWND Parent, INT Id, const LNTWEB_HOST *Host)
     return CreateViewWindow(Parent, Id, Host, LNTWEB_CLASS, WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN | WS_TABSTOP);
 }
 
-static bool
-HasScripts(const std::string &Html)
-{
-    static const char Tag[] = "<script";
-
-    return std::search(Html.begin(), Html.end(), Tag, Tag + sizeof(Tag) - 1, [](char Left, char Right) {
-               return tolower((unsigned char)Left) == Right;
-           }) != Html.end();
-}
-
 namespace lntweb
 {
 
@@ -1897,7 +2493,7 @@ GetViewScroll(HWND Window)
 {
     View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
 
-    return Self ? Self->ScrollY : 0;
+    return Self ? LoadedPageScroll(Self) : 0;
 }
 
 void
@@ -1918,8 +2514,8 @@ GetViewContentSize(HWND Window, SIZE *Pixels, int *Dpi)
 
     if (!Self || !Sync(Self) || !Self->Document)
         return false;
-    Pixels->cx = (LONG)std::ceil(Self->Document->width());
-    Pixels->cy = (LONG)std::ceil(Self->Document->height());
+    Pixels->cx = (LONG)std::ceil(Self->Document->width().value());
+    Pixels->cy = (LONG)std::ceil(Self->Document->height().value());
     *Dpi = Self->Dpi;
     return true;
 }
@@ -1928,14 +2524,12 @@ BOOL
 LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scripted, const DocumentInfo &Info)
 {
     View *Self = (View *)GetWindowLongPtrW(Window, GWLP_USERDATA);
-    RECT Client;
 
     if (!Self)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    GetClientRect(Window, &Client);
     if (Self->Engine)
     {
         ScriptValue Ignored;
@@ -1954,13 +2548,17 @@ LoadView(HWND Window, const std::string &Html, const std::string &Url, bool Scri
     Self->Dialog = Info.Dialog;
     Self->Url = Url;
     LONG Sequence = InterlockedIncrement(&Self->Sequence);
-    int Width = std::max<int>(Client.right - GetSystemMetrics(SM_CXVSCROLL), 1), Height = std::max<int>(Client.bottom, 1);
+    SIZE Size = PageSize(Self);
+    int Width = Size.cx, Height = std::max<LONG>(Size.cy, 1);
     std::string Page = Html;
+    if (Self->Cache)
+        Self->Cache->DropAhead();
     Self->Cache = std::make_shared<Resources>(Self->Host, Url);
     Self->Snapshot = std::make_shared<LayoutSnapshot>();
 
-    if (Scripted || HasScripts(Page))
+    if (Scripted || lntweb::HasScripts(Page))
     {
+        Self->Browser = Info.Browser;
         Self->Engine = StartScript(Window, Sequence, Self->Host, Self->Cache, Page, Url, Width, Height, Self->Dpi,
                                    Self->Snapshot, Info);
         if (Self->Engine)
@@ -2006,5 +2604,7 @@ LntWebLoad(HWND Window, PCSTR Html, SIZE_T Length, PCSTR Url)
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    return LoadView(Window, std::string(Html, Length), Url, false);
+    DocumentInfo Info;
+    Info.Browser = true;
+    return LoadView(Window, std::string(Html, Length), Url, false, Info);
 }

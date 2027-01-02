@@ -4,6 +4,7 @@ list(APPEND SOURCE
     ChildFramePaint.c
     CompositionInputSink.c
     DelegateInput.c
+    FrameChangeParent.c
     FrameChangeUpdateRegion.c
     FrameworkExports.c
     UserExports.c
@@ -28,6 +29,7 @@ list(APPEND SOURCE
     AnimatedCursor.c
     AttachThreadInput.c
     AttachedInputLanguage.c
+    BroadcastPointer.c
     AttachedQueueMouseMove.c
     BlockScreenText.c
     BoolReturnValues.c
@@ -39,6 +41,7 @@ list(APPEND SOURCE
     MaximizedFrameChange.c
     MinimizeZOrder.c
     CallWindowProc.c
+    Caret.c
     CallbackCallerRegisters.c
     CallbackException.c
     CallbackNesting.c
@@ -214,6 +217,7 @@ list(APPEND SOURCE
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c
+    ListLongText.c
     ListTextReply.c
     LntMenuMetrics.c
     LntScrollMetrics.c

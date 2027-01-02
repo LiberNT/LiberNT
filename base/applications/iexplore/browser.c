@@ -296,6 +296,119 @@ BrowserNormalizeUrl(const char *Input, char *Url, size_t Size)
     }
 }
 
+char *
+BrowserSearchPage(const char *Html, size_t Length, const char *Url, size_t *PageLength)
+{
+    static const char Style[] =
+        "<style>"
+        "@media (min-width:720px){"
+        ".header--html .header__form{float:none!important;width:590px!important;max-width:590px!important;"
+        "margin-left:auto!important;margin-right:auto!important;padding-left:0!important;padding-right:0!important}"
+        "}"
+        ".search--header .search__button,.search--header:hover .search__button{"
+        "background-color:transparent!important;background-image:url(/assets/loupe_gray.png)!important;"
+        "box-sizing:border-box!important;height:44px!important}"
+        "</style>";
+    const char *Head;
+    size_t Index;
+    char *Page;
+
+    *PageLength = 0;
+    if (!Html || !Url || !StartsWithNoCase(Url, "https://html.duckduckgo.com/"))
+        return NULL;
+    Head = FindNoCase(Html, Length, "</head>");
+    if (!Head)
+        return NULL;
+    Index = (size_t)(Head - Html);
+    Page = malloc(Length + sizeof(Style));
+    if (!Page)
+        return NULL;
+    memcpy(Page, Html, Index);
+    memcpy(Page + Index, Style, sizeof(Style) - 1);
+    memcpy(Page + Index + sizeof(Style) - 1, Html + Index, Length - Index);
+    *PageLength = Length + sizeof(Style) - 1;
+    Page[*PageLength] = 0;
+    return Page;
+}
+
+int
+BrowserSearchUrl(BROWSER_SEARCH Engine, const char *Input, char *Url, size_t Size)
+{
+    static const char Digits[] = "0123456789ABCDEF";
+    static const char *const Schemes[] = { "http:", "https:", "file:", "about:", "view-source:", "javascript:",
+                                           "vbscript:", "data:", "mailto:" };
+    const char *Start = Input, *End;
+    const char *Address = Engine == BrowserSearchDuckDuckGo ? "https://html.duckduckgo.com/html/?q="
+                                                            : "https://www.google.com/search?q=";
+    size_t Used = strlen(Address);
+
+    if (!Input || !Url || !Size)
+        return 0;
+    Url[0] = 0;
+    while (*Start && isspace((unsigned char)*Start))
+        Start++;
+    End = Start + strlen(Start);
+    while (End > Start && isspace((unsigned char)End[-1]))
+        End--;
+    if (*Start == '?')
+    {
+        Start++;
+        while (Start < End && isspace((unsigned char)*Start))
+            Start++;
+    }
+    else
+    {
+        size_t Length = (size_t)(End - Start);
+        int Word = 1, Spaces = 0;
+
+        for (size_t Index = 0; Index < sizeof(Schemes) / sizeof(Schemes[0]); Index++)
+        {
+            if (StartsWithNoCase(Start, Schemes[Index]))
+                return 0;
+        }
+        if (*Start == '/' || *Start == '\\' || IsDrivePath(Start, Length))
+            return 0;
+        for (const char *Scan = Start; Scan < End; Scan++)
+        {
+            if (isspace((unsigned char)*Scan))
+                Spaces = 1;
+            else if (strchr(".:/\\?#[", *Scan))
+                Word = 0;
+        }
+        if (!Spaces && (!Word || (Length == 9 && StartsWithNoCase(Start, "localhost"))))
+            return 0;
+    }
+    if (Start == End || Size <= Used)
+        return 0;
+    memcpy(Url, Address, Used);
+    for (; Start < End; Start++)
+    {
+        unsigned char Character = (unsigned char)*Start;
+
+        if (Size - Used < 4)
+        {
+            Url[0] = 0;
+            return 0;
+        }
+        if (isspace(Character))
+        {
+            Url[Used++] = '+';
+        }
+        else if (Character < 0x80 && (isalnum(Character) || strchr("-_.~", Character)))
+        {
+            Url[Used++] = (char)Character;
+        }
+        else
+        {
+            Url[Used++] = '%';
+            Url[Used++] = Digits[Character >> 4];
+            Url[Used++] = Digits[Character & 15];
+        }
+    }
+    Url[Used] = 0;
+    return 1;
+}
+
 static void
 MediaType(const char *ContentType, char *Type, size_t Size)
 {
@@ -575,6 +688,20 @@ PercentDecode(const char *Text, size_t Length, char *Target, size_t Size)
     return Out;
 }
 
+static size_t
+CleanFileName(char *Name, size_t Length)
+{
+    for (size_t Index = 0; Index < Length; Index++)
+    {
+        unsigned char Character = (unsigned char)Name[Index];
+        if (Character < 0x20 || strchr("\\/:*?\"<>|", Character))
+            Name[Index] = '_';
+    }
+    while (Length && (Name[Length - 1] == '.' || Name[Length - 1] == ' '))
+        Name[--Length] = 0;
+    return Length;
+}
+
 void
 BrowserFileName(const char *Disposition, const char *Url, char *Name, size_t Size)
 {
@@ -625,16 +752,25 @@ BrowserFileName(const char *Disposition, const char *Url, char *Name, size_t Siz
         }
     }
 
-    for (size_t Index = 0; Index < Length; Index++)
-    {
-        unsigned char Character = (unsigned char)Name[Index];
-        if (Character < 0x20 || strchr("\\/:*?\"<>|", Character))
-            Name[Index] = '_';
-    }
-    while (Length && (Name[Length - 1] == '.' || Name[Length - 1] == ' '))
-        Name[--Length] = 0;
-    if (!Length)
+    if (!CleanFileName(Name, Length))
         Copy(Name, Size, "download", 8);
+}
+
+void
+BrowserSuggestedName(const char *Suggested, const char *Url, char *Name, size_t Size)
+{
+    size_t Length = Suggested ? strlen(Suggested) : 0;
+
+    if (!Size)
+        return;
+    if (Length >= Size)
+    {
+        Length = Size - 1;
+        while (Length && ((unsigned char)Suggested[Length] & 0xC0) == 0x80)
+            Length--;
+    }
+    if (!Length || !Copy(Name, Size, Suggested, Length) || !CleanFileName(Name, Length))
+        BrowserFileName(NULL, Url, Name, Size);
 }
 
 static char *
@@ -810,4 +946,167 @@ BrowserCommandLineAddress(const char *Tail, char *Address, size_t Size)
     if (Start == End)
         return 0;
     return Copy(Address, Size, Start, (size_t)(End - Start));
+}
+
+/* setup.exe, setup (1).exe, setup (2).exe; the two endings of source.tar.gz stay together */
+int
+BrowserNumberedName(const char *Name, unsigned Number, char *Result, size_t Size)
+{
+    size_t Length = strlen(Name), Stem = Length;
+    int Written;
+
+    while (Stem > 1 && Name[Stem - 1] != '.')
+        Stem--;
+    Stem = Stem > 1 ? Stem - 1 : Length;
+    if (Stem > 4 && Stem < Length && Name[Stem - 4] == '.' && (Name[Stem - 3] | 0x20) == 't' &&
+        (Name[Stem - 2] | 0x20) == 'a' && (Name[Stem - 1] | 0x20) == 'r')
+    {
+        Stem -= 4;
+    }
+    if (Number)
+        Written = snprintf(Result, Size, "%.*s (%u)%s", (int)Stem, Name, Number, Name + Stem);
+    else
+        Written = snprintf(Result, Size, "%s", Name);
+    return Written >= 0 && (size_t)Written < Size;
+}
+
+int
+BrowserBookmarkFile(const char *Title, const char *Url, char *Name, size_t Size)
+{
+    char Stem[121];
+    size_t Length;
+    int Written;
+
+    while (Title && isspace((unsigned char)*Title))
+        Title++;
+    Length = Title ? strlen(Title) : 0;
+    if (Length >= sizeof(Stem))
+    {
+        Length = sizeof(Stem) - 1;
+        while (Length && ((unsigned char)Title[Length] & 0xC0) == 0x80)
+            Length--;
+    }
+    if (Length)
+        memcpy(Stem, Title, Length);
+    Stem[Length] = 0;
+    if (!CleanFileName(Stem, Length))
+    {
+        char Clean[4096];
+        const char *Host = BrowserWithoutLogin(Url, Clean, sizeof(Clean)) ? strstr(Clean, "://") : NULL;
+
+        Host = Host ? Host + 3 : "";
+        Length = strcspn(Host, "/?#");
+        if (Host[0] != '[' && memchr(Host, ':', Length))
+            Length = strcspn(Host, ":");
+        if (!Length || !Copy(Stem, sizeof(Stem), Host, Length) || !CleanFileName(Stem, Length))
+            Copy(Stem, sizeof(Stem), "Bookmark", 8);
+    }
+    Written = snprintf(Name, Size, "%s.url", Stem);
+    return Written >= 0 && (size_t)Written < Size;
+}
+
+int
+BrowserWithoutLogin(const char *Url, char *Result, size_t Size)
+{
+    const char *Host = strstr(Url, "://"), *End, *Start;
+    size_t Head;
+
+    Host = Host ? Host + 3 : Url;
+    End = Host + strcspn(Host, "/?#");
+    for (Start = End; Host != Url && Start > Host && Start[-1] != '@'; Start--)
+        ;
+    Head = (size_t)(Host - Url);
+    if (Head + strlen(Start) >= Size)
+        return 0;
+    memcpy(Result, Url, Head);
+    memcpy(Result + Head, Start, strlen(Start) + 1);
+    return 1;
+}
+
+int
+BrowserShortcutText(const char *Url, char *Text, size_t Size)
+{
+    static const char Head[] = "[InternetShortcut]\r\nURL=", Digits[] = "0123456789ABCDEF";
+    size_t Out = sizeof(Head) - 1;
+    char Clean[4096];
+
+    if (Size < sizeof(Head) || !BrowserWithoutLogin(Url, Clean, sizeof(Clean)))
+        return 0;
+    memcpy(Text, Head, Out);
+    for (Url = Clean; *Url; Url++)
+    {
+        unsigned char Character = (unsigned char)*Url;
+
+        if (Out + 6 > Size)
+            return 0;
+        if (Character > 0x20 && Character < 0x7F)
+        {
+            Text[Out++] = (char)Character;
+            continue;
+        }
+        Text[Out++] = '%';
+        Text[Out++] = Digits[Character >> 4];
+        Text[Out++] = Digits[Character & 15];
+    }
+    if (Out + 3 > Size)
+        return 0;
+    memcpy(Text + Out, "\r\n", 3);
+    return 1;
+}
+
+/* FIXME: shortcuts written as UTF-16 are not read */
+int
+BrowserShortcutUrl(const char *Text, size_t Length, char *Url, size_t Size)
+{
+    const char *End = Text + Length;
+    int Section = 0;
+
+    while (Text < End)
+    {
+        const char *Line = Text, *Stop = memchr(Text, '\n', (size_t)(End - Text)), *Equals;
+
+        Stop = Stop ? Stop : End;
+        Text = Stop < End ? Stop + 1 : End;
+        while (Line < Stop && isspace((unsigned char)*Line))
+            Line++;
+        while (Stop > Line && isspace((unsigned char)Stop[-1]))
+            Stop--;
+        if (Line < Stop && *Line == '[')
+        {
+            Section = Stop - Line == 18 && FindNoCase(Line, 18, "[internetshortcut]") != NULL;
+            continue;
+        }
+        Equals = Section && Line < Stop ? memchr(Line, '=', (size_t)(Stop - Line)) : NULL;
+        if (!Equals || Equals - Line < 3 || FindNoCase(Line, 3, "url") != Line)
+            continue;
+        Line += 3;
+        while (Line < Equals && isspace((unsigned char)*Line))
+            Line++;
+        if (Line != Equals)
+            continue;
+        for (Line++; Line < Stop && isspace((unsigned char)*Line); Line++)
+            ;
+        return Line < Stop && Copy(Url, Size, Line, (size_t)(Stop - Line));
+    }
+    return 0;
+}
+
+/* -1 when the size is not known */
+int
+BrowserDownloadPercent(unsigned long long Received, unsigned long long Total)
+{
+    int Percent;
+
+    if (!Total || Received > Total)
+        return -1;
+    if (Received == Total)
+        return 100;
+    Percent = (int)((double)Received * 100 / (double)Total);
+    return Percent > 99 ? 99 : Percent;
+}
+
+int
+BrowserDownloadComplete(unsigned long long Received, unsigned long long Total)
+{
+    return Received >= Total;
 }

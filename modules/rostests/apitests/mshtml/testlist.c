@@ -45,6 +45,10 @@ extern void func_DocumentNavigateUrl(void);
 extern void func_DocumentOleObject(void);
 extern void func_DocumentRefresh(void);
 extern void func_DocumentSave(void);
+extern void func_DocumentFieldFocus(void);
+extern void func_DocumentFormFields(void);
+extern void func_DocumentTextareaScroll(void);
+extern void func_DocumentTextSmoothing(void);
 extern void func_DocumentView(void);
 extern void func_DocumentModeRules(void);
 extern void func_DocumentModeLiteral(void);
@@ -84,6 +88,7 @@ extern void func_DocumentParserBody(void);
 extern void func_DocumentReadySource(void);
 extern void func_DocumentScriptError(void);
 extern void func_DocumentBodyColor(void);
+extern void func_DocumentLoadScroll(void);
 extern void func_DocumentScrollRender(void);
 extern void func_DocumentForeignObject(void);
 extern void func_DocumentFrameReentry(void);
@@ -107,6 +112,19 @@ extern void func_WebBrowserEmbed(void);
 extern void func_StorageEvent(void);
 extern void func_StylesheetRelation(void);
 extern void func_TextareaInForm(void);
+extern void func_ViewAhead(void);
+extern void func_ViewBinary(void);
+extern void func_ViewErrors(void);
+extern void func_ViewFontReady(void);
+extern void func_ViewFonts(void);
+extern void func_ViewObservers(void);
+extern void func_ViewOrigins(void);
+extern void func_ViewParallel(void);
+extern void func_ViewRepaint(void);
+extern void func_ViewReply(void);
+extern void func_ViewScripts(void);
+extern void func_ViewStream(void);
+extern void func_ViewWidth(void);
 extern void func_XMLHttpRequestSync(void);
 
 const struct test winetest_testlist[] =
@@ -155,6 +173,10 @@ const struct test winetest_testlist[] =
     { "DocumentOleObject", func_DocumentOleObject },
     { "DocumentRefresh", func_DocumentRefresh },
     { "DocumentSave", func_DocumentSave },
+    { "DocumentFieldFocus", func_DocumentFieldFocus },
+    { "DocumentFormFields", func_DocumentFormFields },
+    { "DocumentTextareaScroll", func_DocumentTextareaScroll },
+    { "DocumentTextSmoothing", func_DocumentTextSmoothing },
     { "DocumentView", func_DocumentView },
     { "DocumentModeRules", func_DocumentModeRules },
     { "DocumentModeLiteral", func_DocumentModeLiteral },
@@ -194,6 +216,7 @@ const struct test winetest_testlist[] =
     { "DocumentReadySource", func_DocumentReadySource },
     { "DocumentScriptError", func_DocumentScriptError },
     { "DocumentBodyColor", func_DocumentBodyColor },
+    { "DocumentLoadScroll", func_DocumentLoadScroll },
     { "DocumentScrollRender", func_DocumentScrollRender },
     { "DocumentForeignObject", func_DocumentForeignObject },
     { "DocumentFrameReentry", func_DocumentFrameReentry },
@@ -217,6 +240,19 @@ const struct test winetest_testlist[] =
     { "StorageEvent", func_StorageEvent },
     { "StylesheetRelation", func_StylesheetRelation },
     { "TextareaInForm", func_TextareaInForm },
+    { "ViewAhead", func_ViewAhead },
+    { "ViewBinary", func_ViewBinary },
+    { "ViewErrors", func_ViewErrors },
+    { "ViewFontReady", func_ViewFontReady },
+    { "ViewFonts", func_ViewFonts },
+    { "ViewObservers", func_ViewObservers },
+    { "ViewOrigins", func_ViewOrigins },
+    { "ViewParallel", func_ViewParallel },
+    { "ViewRepaint", func_ViewRepaint },
+    { "ViewReply", func_ViewReply },
+    { "ViewScripts", func_ViewScripts },
+    { "ViewStream", func_ViewStream },
+    { "ViewWidth", func_ViewWidth },
     { "XMLHttpRequestSync", func_XMLHttpRequestSync },
     { 0, 0 }
 };
