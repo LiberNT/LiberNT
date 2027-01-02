@@ -4,10 +4,9 @@
  * PURPOSE:     Pin the lgamma/lgammaf/tgamma edge behavior of Windows 11
  * COPYRIGHT:   Copyright 2026 LiberNT
  *
- * Every value in the table below was measured black-box on Windows 11,
- * on both amd64 and WoW64 i386 (probe rounds x267-x272): result bits,
- * errno after the call with errno preloaded to 7, and the fp status word
- * after the call with all exception flags cleared beforehand.
+ * The table pins Windows 11 result bits, errno after the call with
+ * errno preloaded to 7, and the fp status word after the call with all
+ * exception flags cleared beforehand.
  *
  * The NaN rows pin the Windows pass-through: sign, payload and
  * signaling-ness are preserved bit-exact, no exception flags are raised
@@ -19,8 +18,7 @@
  * Rows with Ulp = 1 are finite non-integer evaluations where the
  * implementation-family approximation differs from Windows by one to
  * four ULP on both architectures; the result is asserted within four
- * ULP of the measured Windows bits there, plus errno and the exception
- * flags.
+ * ULP of the Windows bits there, plus errno and the exception flags.
  */
 
 #include <apitest.h>
@@ -338,6 +336,54 @@ static const GAMMA_DOUBLE_BOUNDARY_ROW DoubleBoundaryRows[] =
     { "neg-normal-min-plus1", 0x8010000000000001ull,
       0x4086232bdd7abcd2ull, 7, 0x80003u,
       0xffcffffffffffffeull, 7, 0x80003u },
+    { "small-exact-pos", 0x0110000000000000ull,
+      0x4085ca72d17ed3ebull, 7, 0x80001u,
+      0x7ed0000000000000ull, 7, 0x80001u },
+    { "small-exact-plus1-pos", 0x0110000000000001ull,
+      0x4085ca72d17ed3ebull, 7, 0x80003u,
+      0x7ecffffffffffffeull, 7, 0x80003u },
+    { "small-upper-pos", 0x0116000000000000ull,
+      0x4085c7e6a006905full, 7, 0x1u,
+      0x7ec745d1745d1746ull, 7, 0x1u },
+    { "small-exact-neg", 0x8110000000000000ull,
+      0x4085ca72d17ed3ebull, 7, 0x80001u,
+      0xfed0000000000000ull, 7, 0x80001u },
+    { "small-exact-plus1-neg", 0x8110000000000001ull,
+      0x4085ca72d17ed3ebull, 7, 0x80003u,
+      0xfecffffffffffffeull, 7, 0x80003u },
+    { "small-upper-neg", 0x8116000000000000ull,
+      0x4085c7e6a006905full, 7, 0x1u,
+      0xfec745d1745d1746ull, 7, 0x1u },
+    { "small-dui-pos", 0x01147a004fd7e3caull,
+      0x4085c879979abb11ull, 7, 0x80003u,
+      0x7ec90112aa521928ull, 7, 0x80003u },
+    { "small-ui-pos", 0x01147a004fd7e3cbull,
+      0x4085c879979abb11ull, 7, 0x3u,
+      0x7ec90112aa521926ull, 7, 0x3u },
+    { "small-i-pos", 0x01147a004fd7e3ccull,
+      0x4085c879979abb11ull, 7, 0x1u,
+      0x7ec90112aa521925ull, 7, 0x1u },
+    { "small-dui-neg", 0x81147a004fd7e3caull,
+      0x4085c879979abb11ull, 7, 0x80003u,
+      0xfec90112aa521928ull, 7, 0x80003u },
+    { "small-ui-neg", 0x81147a004fd7e3cbull,
+      0x4085c879979abb11ull, 7, 0x3u,
+      0xfec90112aa521926ull, 7, 0x3u },
+    { "small-i-neg", 0x81147a004fd7e3ccull,
+      0x4085c879979abb11ull, 7, 0x1u,
+      0xfec90112aa521925ull, 7, 0x1u },
+    { "reciprocal-exact-pos", 0x1000000000000000ull,
+      0x40809d26ae7bece5ull, 7, 0x1u,
+      0x6fe0000000000000ull, 7, 0x1u },
+    { "reciprocal-exact-neg", 0x9000000000000000ull,
+      0x40809d26ae7bece5ull, 7, 0x1u,
+      0xefe0000000000000ull, 7, 0x1u },
+    { "normal-min-plus2-pos", 0x0010000000000002ull,
+      0x4086232bdd7abcd2ull, 7, 0x80003u,
+      0x7fcffffffffffffcull, 7, 0x80003u },
+    { "normal-min-plus2-neg", 0x8010000000000002ull,
+      0x4086232bdd7abcd2ull, 7, 0x80003u,
+      0xffcffffffffffffcull, 7, 0x80003u },
 };
 
 typedef struct
@@ -393,6 +439,51 @@ static const GAMMA_FLOAT_ROW FloatRows[] =
     { "neg-normal-min-plus1", 0x80800001u,
       0x42aeac4fu, 0x42aeac4fu, 7, 0x80003u, 0x80003u, 1,
       0xfe7ffffeu, 0xfe7ffffeu, 7, 0x80003u, 0x80003u, 0 },
+    { "normal-min-plus2-pos", 0x00800002u,
+      0x42aeac4fu, 0x42aeac4fu, 7, 0x80003u, 0x80003u, 1,
+      0x7e7ffffcu, 0x7e7ffffcu, 7, 0x80003u, 0x80003u, 0 },
+    { "neg-normal-min-plus2", 0x80800002u,
+      0x42aeac4fu, 0x42aeac4fu, 7, 0x80003u, 0x80003u, 1,
+      0xfe7ffffcu, 0xfe7ffffcu, 7, 0x80003u, 0x80003u, 0 },
+    { "small-exact-pos", 0x03c00000u,
+      0x42a58b5du, 0x42a58b5du, 7, 0x80001u, 0x80001u, 1,
+      0x7b2aaaabu, 0x7b2aaaabu, 7, 0x80001u, 0x80001u, 0 },
+    { "small-exact-plus1-pos", 0x03c00001u,
+      0x42a58b5du, 0x42a58b5du, 7, 0x80003u, 0x80003u, 1,
+      0x7b2aaaaau, 0x7b2aaaaau, 7, 0x80003u, 0x80003u, 0 },
+    { "small-upper-pos", 0x03d40000u,
+      0x42a558a1u, 0x42a558a1u, 7, 0x1u, 0x1u, 1,
+      0x7b1a90e8u, 0x7b1a90e8u, 7, 0x1u, 0x1u, 0 },
+    { "small-exact-neg", 0x83c00000u,
+      0x42a58b5du, 0x42a58b5du, 7, 0x80001u, 0x80001u, 1,
+      0xfb2aaaabu, 0xfb2aaaabu, 7, 0x80001u, 0x80001u, 0 },
+    { "small-exact-plus1-neg", 0x83c00001u,
+      0x42a58b5du, 0x42a58b5du, 7, 0x80003u, 0x80003u, 1,
+      0xfb2aaaaau, 0xfb2aaaaau, 7, 0x80003u, 0x80003u, 0 },
+    { "small-upper-neg", 0x83d40000u,
+      0x42a558a1u, 0x42a558a1u, 7, 0x1u, 0x1u, 1,
+      0xfb1a90e8u, 0xfb1a90e8u, 7, 0x1u, 0x1u, 0 },
+    { "small-dui-pos", 0x03d3e691u,
+      0x42a558deu, 0x42a558deu, 7, 0x80003u, 0x80003u, 1,
+      0x7b1aa375u, 0x7b1aa375u, 7, 0x80003u, 0x80003u, 0 },
+    { "small-ui-pos", 0x03d3e692u,
+      0x42a558deu, 0x42a558deu, 7, 0x3u, 0x3u, 1,
+      0x7b1aa374u, 0x7b1aa374u, 7, 0x3u, 0x3u, 0 },
+    { "small-i-pos", 0x03d3e693u,
+      0x42a558deu, 0x42a558deu, 7, 0x1u, 0x1u, 1,
+      0x7b1aa374u, 0x7b1aa374u, 7, 0x1u, 0x1u, 0 },
+    { "small-dui-neg", 0x83d3e691u,
+      0x42a558deu, 0x42a558deu, 7, 0x80003u, 0x80003u, 1,
+      0xfb1aa375u, 0xfb1aa375u, 7, 0x80003u, 0x80003u, 0 },
+    { "small-ui-neg", 0x83d3e692u,
+      0x42a558deu, 0x42a558deu, 7, 0x3u, 0x3u, 1,
+      0xfb1aa374u, 0xfb1aa374u, 7, 0x3u, 0x3u, 0 },
+    { "small-i-neg", 0x83d3e693u,
+      0x42a558deu, 0x42a558deu, 7, 0x1u, 0x1u, 1,
+      0xfb1aa374u, 0xfb1aa374u, 7, 0x1u, 0x1u, 0 },
+    { "neg-normal-min", 0x80800000u,
+      0x42aeac4fu, 0x42aeac4fu, 7, 0x80003u, 0x80003u, 1,
+      0xfe800000u, 0xfe800000u, 7, 0x80003u, 0x80003u, 0 },
 };
 #endif
 
