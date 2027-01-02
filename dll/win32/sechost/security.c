@@ -372,10 +372,34 @@ static inline BOOL is_object_ace(BYTE type)
     }
 }
 
+#ifdef __LIBERNT__
+static void print_guid(const GUID *guid, WCHAR **pwptr, ULONG *plen)
+{
+    WCHAR buf[37];
+
+    swprintf(buf, ARRAY_SIZE(buf), L"%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+             guid->Data1, guid->Data2, guid->Data3, guid->Data4[0], guid->Data4[1], guid->Data4[2],
+             guid->Data4[3], guid->Data4[4], guid->Data4[5], guid->Data4[6], guid->Data4[7]);
+    print_string(buf, -1, pwptr, plen);
+}
+
+/* An audit entry belongs in the SACL only, and the object forms of the other types have no string form here */
+static BOOL is_printable_object_ace(BYTE type, BOOL sacl)
+{
+    if (!is_object_ace(type)) return TRUE;
+    if (type == SYSTEM_AUDIT_OBJECT_ACE_TYPE) return sacl;
+    /* TODO: conditional object entries (ZA) */
+    return type == ACCESS_ALLOWED_OBJECT_ACE_TYPE || type == ACCESS_DENIED_OBJECT_ACE_TYPE;
+}
+#endif
+
 static BOOL print_ace(void *pace, WCHAR **pwptr, ULONG *plen)
 {
     ACCESS_ALLOWED_ACE *piace; /* all the supported ACEs have the same memory layout */
     DWORD *sid_start;
+#ifdef __LIBERNT__
+    const GUID *inherited = NULL;
+#endif
 
     piace = pace;
 
@@ -388,6 +412,17 @@ static BOOL print_ace(void *pace, WCHAR **pwptr, ULONG *plen)
     print_string(L"(", -1, pwptr, plen);
     switch (piace->Header.AceType)
     {
+#ifdef __LIBERNT__
+        case ACCESS_ALLOWED_OBJECT_ACE_TYPE:
+            print_string(L"OA", -1, pwptr, plen);
+            break;
+        case ACCESS_DENIED_OBJECT_ACE_TYPE:
+            print_string(L"OD", -1, pwptr, plen);
+            break;
+        case SYSTEM_AUDIT_OBJECT_ACE_TYPE:
+            print_string(L"OU", -1, pwptr, plen);
+            break;
+#endif
         case ACCESS_ALLOWED_ACE_TYPE:
             print_string(L"A", -1, pwptr, plen);
             break;
@@ -427,14 +462,35 @@ static BOOL print_ace(void *pace, WCHAR **pwptr, ULONG *plen)
 
         sid_start++; /* Flags */
         if (objace->Flags & ACE_OBJECT_TYPE_PRESENT)
+#ifdef __LIBERNT__
+        {
+            print_guid((const GUID *)sid_start, pwptr, plen);
+            sid_start += sizeof(GUID) / sizeof(*sid_start);
+        }
+#else
             sid_start += sizeof(GUID) / sizeof(*sid_start); /* ObjectType */
+#endif
         if (objace->Flags & ACE_INHERITED_OBJECT_TYPE_PRESENT)
+#ifdef __LIBERNT__
+        {
+            inherited = (const GUID *)sid_start;
+            sid_start += sizeof(GUID) / sizeof(*sid_start);
+        }
+#else
             sid_start += sizeof(GUID) / sizeof(*sid_start); /* InheritedObjectType */
+#endif
     }
+#ifdef __LIBERNT__
+    print_string(L";", -1, pwptr, plen);
+    if (inherited)
+        print_guid(inherited, pwptr, plen);
+    print_string(L";", -1, pwptr, plen);
+#else
     /* objects not supported */
     print_string(L";", -1, pwptr, plen);
     /* objects not supported */
     print_string(L";", -1, pwptr, plen);
+#endif
     if (!print_sid(sid_start, pwptr, plen))
         return FALSE;
     print_string(L")", -1, pwptr, plen);
@@ -445,7 +501,11 @@ static BOOL print_ace(void *pace, WCHAR **pwptr, ULONG *plen)
 static const WCHAR null_aclW[] = L"NO_ACCESS_CONTROL";
 #endif
 
+#ifdef __LIBERNT__
+static BOOL print_acl(ACL *pacl, WCHAR **pwptr, ULONG *plen, SECURITY_DESCRIPTOR_CONTROL control, BOOL sacl)
+#else
 static BOOL print_acl(ACL *pacl, WCHAR **pwptr, ULONG *plen, SECURITY_DESCRIPTOR_CONTROL control)
+#endif
 {
     WORD count;
     UINT i;
@@ -476,6 +536,13 @@ static BOOL print_acl(ACL *pacl, WCHAR **pwptr, ULONG *plen, SECURITY_DESCRIPTOR
         void *ace;
         if (!GetAce(pacl, i, &ace))
             return FALSE;
+#ifdef __LIBERNT__
+        if (!is_printable_object_ace(((ACE_HEADER *)ace)->AceType, sacl))
+        {
+            SetLastError(ERROR_INVALID_ACL);
+            return FALSE;
+        }
+#endif
         if (!print_ace(ace, pwptr, plen))
             return FALSE;
     }
@@ -534,7 +601,11 @@ static BOOL print_dacl(PSECURITY_DESCRIPTOR sd, WCHAR **pwptr, ULONG *plen)
         return TRUE;
 
     print_string(L"D:", -1, pwptr, plen);
+#ifdef __LIBERNT__
+    if (!print_acl(pacl, pwptr, plen, control, FALSE))
+#else
     if (!print_acl(pacl, pwptr, plen, control))
+#endif
         return FALSE;
     return TRUE;
 }
@@ -557,7 +628,7 @@ static BOOL print_sacl(PSECURITY_DESCRIPTOR sd, WCHAR **pwptr, ULONG *plen)
 
     print_string(L"S:", -1, pwptr, plen);
 #ifdef __LIBERNT__
-    if (!print_acl(pacl, pwptr, plen, control >> 1))
+    if (!print_acl(pacl, pwptr, plen, control >> 1, TRUE))
 #else
     if (!print_acl(pacl, pwptr, plen, control))
 #endif
@@ -826,13 +897,24 @@ static DWORD get_sid_size( const WCHAR *string, const WCHAR **end )
         if (end)
             *end = string;
 
+#ifdef __LIBERNT__
+        if (token_count >= 3 && string[-1] != '-')
+#else
         if (token_count >= 3)
+#endif
             return GetSidLengthRequired( token_count - 2 );
     }
     else /* String constant format  - Only available in winxp and above */
     {
         unsigned int i;
 
+#ifdef __LIBERNT__
+        if (!string[0] || !string[1])
+        {
+            SetLastError( ERROR_NONE_MAPPED );
+            return 0;
+        }
+#endif
         if (end)
             *end = string + 2;
 
@@ -859,7 +941,12 @@ static DWORD get_sid_size( const WCHAR *string, const WCHAR **end )
         }
     }
 
+#ifdef __LIBERNT__
+    SetLastError( ERROR_INVALID_SID );
+    return 0;
+#else
     return GetSidLengthRequired( 0 );
+#endif
 }
 
 #ifdef __LIBERNT__
@@ -869,13 +956,13 @@ static BOOL parse_sid( struct sddl_domain_context *context, const WCHAR *string,
 static BOOL parse_sid( const WCHAR *string, const WCHAR **end, SID *pisid, DWORD *size )
 #endif
 {
-    while (*string == ' ')
-        string++;
-
 #ifdef __LIBERNT__
     *size = get_sid_size( context, string, end );
     if (!*size) return FALSE;
 #else
+    while (*string == ' ')
+        string++;
+
     *size = get_sid_size( string, end );
 #endif
     if (!pisid) /* Simply compute the size */
@@ -1007,10 +1094,14 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertStringSidToSidW( const WCHAR *string, PSID 
 
 #ifdef __LIBERNT__
     if (!parse_sid( &context, string, &string_end, NULL, &size ))
+    {
+        if (GetLastError() == ERROR_NONE_MAPPED) SetLastError( ERROR_INVALID_SID );
+        return FALSE;
+    }
 #else
     if (!parse_sid( string, &string_end, NULL, &size ))
-#endif
         return FALSE;
+#endif
 
     if (*string_end)
     {
@@ -1119,7 +1210,11 @@ static DWORD parse_acl_flags( const WCHAR **string_ptr )
 }
 #endif
 
+#ifdef __LIBERNT__
+static BOOL parse_ace_type( const WCHAR **string_ptr, BYTE *type )
+#else
 static BYTE parse_ace_type( const WCHAR **string_ptr )
+#endif
 {
     static const struct
     {
@@ -1133,6 +1228,12 @@ static BYTE parse_ace_type( const WCHAR **string_ptr )
         { L"A",  ACCESS_ALLOWED_ACE_TYPE },
         { L"D",  ACCESS_DENIED_ACE_TYPE },
         { L"ML", SYSTEM_MANDATORY_LABEL_ACE_TYPE },
+#ifdef __LIBERNT__
+        { L"OA", ACCESS_ALLOWED_OBJECT_ACE_TYPE },
+        { L"OD", ACCESS_DENIED_OBJECT_ACE_TYPE },
+        { L"OU", SYSTEM_AUDIT_OBJECT_ACE_TYPE },
+        /* TODO: conditional entries (XA, XD, XU, ZA) and resource attributes (RA) */
+#endif
         /*
         { ACCESS_ALLOWED_OBJECT_ACE_TYPE },
         { ACCESS_DENIED_OBJECT_ACE_TYPE },
@@ -1150,14 +1251,72 @@ static BYTE parse_ace_type( const WCHAR **string_ptr )
     for (i = 0; i < ARRAY_SIZE(ace_types); ++i)
     {
         size_t len = wcslen( ace_types[i].str );
+#ifdef __LIBERNT__
+        if (!_wcsnicmp( string, ace_types[i].str, len ))
+        {
+            *string_ptr = string + len;
+            *type = (BYTE)ace_types[i].value;
+            return TRUE;
+        }
+#else
         if (!wcsncmp( string, ace_types[i].str, len ))
         {
             *string_ptr = string + len;
             return ace_types[i].value;
         }
+#endif
     }
+#ifdef __LIBERNT__
+    SetLastError( ERROR_INVALID_DATATYPE );
+    return FALSE;
+#else
     return 0;
+#endif
 }
+
+#ifdef __LIBERNT__
+/* Reads the GUID that fills an entry's field, an empty field gives none */
+static BOOL parse_ace_guid( const WCHAR **string_ptr, GUID *guid, BOOL *present )
+{
+    static const BYTE digits[] = { 6, 4, 2, 0, 11, 9, 16, 14, 19, 21, 24, 26, 28, 30, 32, 34 };
+    const WCHAR *string = *string_ptr, *end = wcschr( string, ';' );
+    unsigned int i;
+
+    *present = FALSE;
+    if (!end)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    *string_ptr = end + 1;
+    while (string < end && *string == ' ')
+        string++;
+    if (string == end)
+        return TRUE;
+
+    if (end - string != 36)
+        goto err;
+    for (i = 0; i < 36; i++)
+    {
+        if (i == 8 || i == 13 || i == 18 || i == 23)
+        {
+            if (string[i] != '-') goto err;
+        }
+        else if (string[i] >= 0x80 || !iswxdigit( string[i] )) goto err;
+    }
+    for (i = 0; i < ARRAY_SIZE(digits); i++)
+    {
+        WCHAR pair[3] = { string[digits[i]], string[digits[i] + 1], 0 };
+        ((BYTE *)guid)[i] = (BYTE)wcstoul( pair, NULL, 16 );
+    }
+    *present = TRUE;
+    return TRUE;
+
+err:
+    SetLastError( RPC_S_INVALID_STRING_UUID );
+    return FALSE;
+}
+#endif
 
 static DWORD parse_ace_flag( const WCHAR *string )
 {
@@ -1259,7 +1418,12 @@ static BOOL parse_acl( const WCHAR *string, DWORD *flags, ACL *acl, DWORD *ret_s
     DWORD acecount = 0;
     ACCESS_ALLOWED_ACE *ace = NULL; /* pointer to current ACE */
 #ifdef __LIBERNT__
-    BOOL null;
+    BOOL null, object, present[2];
+    BYTE type, revision = ACL_REVISION;
+    DWORD header;
+    GUID guids[2];
+    unsigned int i;
+    SID *sid;
 #endif
 
     TRACE("%s\n", debugstr_w(string));
@@ -1286,9 +1450,17 @@ static BOOL parse_acl( const WCHAR *string, DWORD *flags, ACL *acl, DWORD *ret_s
         string++;
 
         /* Parse ACE type */
+#ifdef __LIBERNT__
+        if (!parse_ace_type( &string, &type ))
+            return FALSE;
+        object = is_object_ace( type );
+        if (object)
+            revision = ACL_REVISION_DS;
+#else
         val = parse_ace_type( &string );
         if (ace)
             ace->Header.AceType = val;
+#endif
         if (*string != ';')
         {
             SetLastError( RPC_S_INVALID_STRING_UUID );
@@ -1312,6 +1484,52 @@ static BOOL parse_acl( const WCHAR *string, DWORD *flags, ACL *acl, DWORD *ret_s
             goto err;
         string++;
 
+#ifdef __LIBERNT__
+        header = FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart);
+        if (object)
+        {
+            if (!parse_ace_guid( &string, &guids[0], &present[0] ) || !parse_ace_guid( &string, &guids[1], &present[1] ))
+                return FALSE;
+            if (present[0] || present[1])
+            {
+                ACCESS_ALLOWED_OBJECT_ACE *object_ace = (ACCESS_ALLOWED_OBJECT_ACE *)ace;
+
+                if (ace)
+                    object_ace->Flags = (present[0] ? ACE_OBJECT_TYPE_PRESENT : 0) |
+                                        (present[1] ? ACE_INHERITED_OBJECT_TYPE_PRESENT : 0);
+                header = FIELD_OFFSET(ACCESS_ALLOWED_OBJECT_ACE, ObjectType);
+                for (i = 0; i < ARRAY_SIZE(guids); i++)
+                {
+                    if (!present[i]) continue;
+                    if (ace) memcpy( (BYTE *)ace + header, &guids[i], sizeof(GUID) );
+                    header += sizeof(GUID);
+                }
+            }
+            else
+            {
+                /* Without a GUID the entry is an ordinary one */
+                if (type == ACCESS_ALLOWED_OBJECT_ACE_TYPE) type = ACCESS_ALLOWED_ACE_TYPE;
+                else if (type == ACCESS_DENIED_OBJECT_ACE_TYPE) type = ACCESS_DENIED_ACE_TYPE;
+                else type = SYSTEM_AUDIT_ACE_TYPE;
+                /* The list keeps the room of the object flags */
+                length += sizeof(DWORD);
+            }
+        }
+        else
+        {
+            for (i = 0; i < ARRAY_SIZE(guids); i++)
+            {
+                while (*string == ' ')
+                    string++;
+                if (*string != ';')
+                    goto err;
+                string++;
+            }
+        }
+        if (ace)
+            ace->Header.AceType = type;
+        sid = ace ? (SID *)((BYTE *)ace + header) : NULL;
+#else
         /* Parse ACE object guid */
         while (*string == ' ')
             string++;
@@ -1332,11 +1550,15 @@ static BOOL parse_acl( const WCHAR *string, DWORD *flags, ACL *acl, DWORD *ret_s
         }
         string++;
 
+#endif
+
         /* Parse ACE account sid */
 #ifdef __LIBERNT__
-        if (!parse_sid( context, string, &string, ace ? (SID *)&ace->SidStart : NULL, &sidlen ))
+        while (*string == ' ')
+            string++;
+        if (!parse_sid( context, string, &string, sid, &sidlen ))
             return FALSE;
-        if (ace && !IsValidSid( &ace->SidStart ))
+        if (sid && !IsValidSid( sid ))
         {
             SetLastError( ERROR_INVALID_SID );
             return FALSE;
@@ -1356,7 +1578,11 @@ static BOOL parse_acl( const WCHAR *string, DWORD *flags, ACL *acl, DWORD *ret_s
         while (*string == ' ')
             string++;
 
+#ifdef __LIBERNT__
+        acesize = header + sidlen;
+#else
         acesize = sizeof(ACCESS_ALLOWED_ACE) - sizeof(DWORD) + sidlen;
+#endif
         length += acesize;
         if (ace)
         {
@@ -1376,7 +1602,11 @@ static BOOL parse_acl( const WCHAR *string, DWORD *flags, ACL *acl, DWORD *ret_s
 
     if (acl)
     {
+#ifdef __LIBERNT__
+        acl->AclRevision = revision;
+#else
         acl->AclRevision = ACL_REVISION;
+#endif
         acl->Sbz1 = 0;
         acl->AclSize = length;
         acl->AceCount = acecount;
@@ -1389,6 +1619,23 @@ err:
     WARN("Invalid ACE string format\n");
     return FALSE;
 }
+
+#ifdef __LIBERNT__
+/* The owner or group has to fill its section, which ends where the next one starts */
+static BOOL parse_sd_sid( struct sddl_domain_context *context, const WCHAR *string, const WCHAR *section_end,
+                          SID *sid, DWORD *size )
+{
+    BOOL numeric = (string[0] == 'S' || string[0] == 's') && string[1] == '-';
+    const WCHAR *end;
+
+    if (!parse_sid( context, string, &end, sid, size )) return FALSE;
+    while (*end == ' ')
+        end++;
+    if (end == section_end) return TRUE;
+    SetLastError( numeric ? ERROR_INVALID_SID : ERROR_INVALID_PARAMETER );
+    return FALSE;
+}
+#endif
 
 #ifdef __LIBERNT__
 static BOOL parse_sd( struct sddl_domain_context *context, const WCHAR *string,
@@ -1437,7 +1684,11 @@ static BOOL parse_sd( const WCHAR *string, SECURITY_DESCRIPTOR_RELATIVE *sd, DWO
         while (*lptoken && *lptoken != ':')
             lptoken++;
 
+#ifdef __LIBERNT__
+        if (*lptoken && lptoken != string)
+#else
         if (*lptoken)
+#endif
             lptoken--;
 
         len = lptoken - string;
@@ -1451,7 +1702,7 @@ static BOOL parse_sd( const WCHAR *string, SECURITY_DESCRIPTOR_RELATIVE *sd, DWO
                 DWORD bytes;
 
 #ifdef __LIBERNT__
-                if (!parse_sid( context, tok, NULL, (SID *)next, &bytes ))
+                if (!parse_sd_sid( context, string, lptoken, (SID *)next, &bytes ))
 #else
                 if (!parse_sid( tok, NULL, (SID *)next, &bytes ))
 #endif
@@ -1473,7 +1724,7 @@ static BOOL parse_sd( const WCHAR *string, SECURITY_DESCRIPTOR_RELATIVE *sd, DWO
                 DWORD bytes;
 
 #ifdef __LIBERNT__
-                if (!parse_sid( context, tok, NULL, (SID *)next, &bytes ))
+                if (!parse_sd_sid( context, string, lptoken, (SID *)next, &bytes ))
 #else
                 if (!parse_sid( tok, NULL, (SID *)next, &bytes ))
 #endif

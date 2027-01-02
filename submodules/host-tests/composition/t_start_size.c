@@ -7,6 +7,7 @@
 
 #include "base/system/dwm/dwm.c"
 #include <hostcheck.h>
+#include "rects.h"
 
 #define STOP_EVENT ((HANDLE)0x10)
 #define WAKE_EVENT ((HANDLE)0x20)
@@ -40,28 +41,26 @@ ChangeDesktop(CHANGE_TIME Time)
         Desktop = Case->After;
 }
 
-ULONG_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+LONG NTAPI DwmKmAttach(ULONG_PTR Param)
 {
-    PDWM_FRAME_HEADER Header = (PDWM_FRAME_HEADER)Param;
+    DWM_ATTACH *Attach = (DWM_ATTACH *)Param;
 
-    if (Routine == DWM_ROUTINE_ATTACH)
+    HOST_CHECK(Attached == !Attach->Attach);
+    Attached = Attach->Attach != 0;
+    if (!Attached)
     {
-        DWM_ATTACH *Attach = (DWM_ATTACH *)Param;
-
-        HOST_CHECK(Attached == !Attach->Attach);
-        Attached = Attach->Attach != 0;
-        if (!Attached)
-        {
-            ++Detaches;
-            return STATUS_SUCCESS;
-        }
-        ++Attaches;
-        ChangeDesktop(WhileAttached);
-        Attach->hWake = WAKE_EVENT;
+        ++Detaches;
         return STATUS_SUCCESS;
     }
-    if (Routine != DWM_ROUTINE_GETFRAME)
-        return STATUS_SUCCESS;
+    ++Attaches;
+    ChangeDesktop(WhileAttached);
+    Attach->hWake = WAKE_EVENT;
+    return STATUS_SUCCESS;
+}
+
+LONG NTAPI DwmKmGetFrame(ULONG_PTR Param)
+{
+    PDWM_FRAME_HEADER Header = (PDWM_FRAME_HEADER)Param;
 
     HOST_CHECK(Attached);
     Stopped |= ++Fetches >= MaxFetches;
@@ -177,7 +176,8 @@ RETURNS_ONE(DwmDxIdleFrames); RETURNS_ONE(DwmDxReleaseRedirectionMappings); RETU
 RETURNS_ONE(DwmDxSweepSurfaces);
 RETURNS_ONE(DwmFrameOutlineColor); RETURNS_ONE(DwmGpuComposeBlurWindow); RETURNS_ONE(DwmGpuComposeCaptureBackdrop);
 RETURNS_ONE(DwmGpuComposeClientCopiesRetired); RETURNS_ONE(DwmGpuComposeCommitStableWindow);
-RETURNS_ONE(DwmGpuComposeHasPointerImage); RETURNS_ONE(DwmGpuComposeOutline);
+RETURNS_ONE(DwmGpuComposeHasPointerImage); RETURNS_ONE(DwmGpuComposeMoved);
+RETURNS_ONE(DwmKmPresented); RETURNS_ONE(DwmGpuComposeOutline);
 RETURNS_ONE(DwmGpuComposePrepare); RETURNS_ONE(DwmGpuComposePrepareWindow); RETURNS_ONE(DwmGpuComposeResize);
 RETURNS_ONE(DwmGpuComposeScene); RETURNS_ONE(DwmGpuComposeVisualTree);
 RETURNS_ONE(DwmGpuComposeWindow); RETURNS_ONE(DwmGpuComposeWindowChrome);

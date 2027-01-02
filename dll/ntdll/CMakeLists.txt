@@ -1,5 +1,7 @@
 
-spec2def(ntdll.dll def/ntdll.spec ADD_IMPORTLIB)
+include(${LIBERNT_SOURCE_DIR}/sdk/cmake/wow64guest.cmake)
+wow64_guest_spec(NTDLL_SPEC def/ntdll.spec)
+spec2def(ntdll.dll ${NTDLL_SPEC} ADD_IMPORTLIB)
 spec2def(ntdll_chpe.dll chpebridge.spec ADD_IMPORTLIB)
 
 # Link GCC stack protector lib
@@ -95,6 +97,7 @@ list(APPEND SOURCE
     rtl/exit.c
     rtl/mui.c
     rtl/nls.c
+    rtl/package.c
     rtl/placeholder.c
     rtl/reflect.c
     rtl/secmem.c
@@ -124,6 +127,7 @@ elseif(ARCH STREQUAL "amd64")
     list(APPEND ASM_SOURCE
         dispatch/amd64/dispatch.S
         compat/amd64/msys2.S)
+    list(APPEND SOURCE dispatch/amd64/callback.c)
 elseif(ARCH STREQUAL "arm")
     list(APPEND ASM_SOURCE dispatch/arm/dispatch.S)
 elseif(ARCH STREQUAL "arm64")

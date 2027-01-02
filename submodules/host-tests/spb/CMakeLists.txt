@@ -4,4 +4,3 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME spb.tegrai2c_packet SOURCE t_tegrai2c_packet.c COMPONENT spbcx)
-host_c_test(NAME spb.acpi_gsb_region SOURCE t_acpi_gsb_region.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)

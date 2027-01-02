@@ -630,6 +630,13 @@ KeUpdateRunTime(
 CODE_SEG("INIT")
 VOID
 NTAPI
+HalpAcpiCompleteTableCache(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock
+);
+
+CODE_SEG("INIT")
+VOID
+NTAPI
 HalpInitBusHandlers(
     VOID
 );

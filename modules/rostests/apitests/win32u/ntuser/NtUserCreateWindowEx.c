@@ -7,29 +7,26 @@
 #include "../win32nt.h"
 #include <versionhelpers.h>
 
+/* CreateWindowEx passes the name it was given as the version name of the class */
 static
 inline
 HWND
 CreateWnd(HINSTANCE hinst,
-          PLARGE_STRING clsName,
-          PLARGE_STRING clsVer,
-          PLARGE_STRING wndName)
+          PUNICODE_STRING clsVer,
+          PUNICODE_STRING wndName)
 {
-    return NtUserCreateWindowEx(WS_EX_OVERLAPPEDWINDOW,
-                                clsName,
-                                clsVer,
-                                wndName,
-                                WS_CAPTION,
-                                CW_USEDEFAULT,
-                                CW_USEDEFAULT,
-                                100,
-                                100,
-                                NULL,
-                                NULL,
-                                hinst,
-                                0,
-                                0,
-                                NULL);
+    return CreateWindowExW(WS_EX_OVERLAPPEDWINDOW,
+                           clsVer->Buffer,
+                           wndName->Buffer,
+                           WS_CAPTION,
+                           CW_USEDEFAULT,
+                           CW_USEDEFAULT,
+                           100,
+                           100,
+                           NULL,
+                           NULL,
+                           hinst,
+                           NULL);
 }
 
 /* WndProc for class1 */
@@ -60,21 +57,21 @@ START_TEST(NtUserCreateWindowEx)
     UNICODE_STRING menu = {10, 10, L"MuMnu"};
     UNICODE_STRING null_cls = {2, 2, L""};
 
-    /* LARGE_STRING for NtUserCreateWindowEx */
-    LARGE_STRING l_dummy = {14, 32, 0, L"DummyMe"};
-    LARGE_STRING l_empty = {0, 0, 0, L""};
-    LARGE_STRING l_wndName = {32, 32, 0, L""};
-    LARGE_STRING l_cls = {cls.Length, 32, 0, cls.Buffer};
-    LARGE_STRING l_ver_cls = {ver_cls.Length, 32, 0, ver_cls.Buffer};
+    /* Unicode strings for NtUserCreateWindowEx */
+    UNICODE_STRING l_dummy = {14, 32, L"DummyMe"};
+    UNICODE_STRING l_empty = {0, 0, L""};
+    UNICODE_STRING l_wndName = {32, 32, L""};
+    UNICODE_STRING l_cls = {cls.Length, 32, cls.Buffer};
+    UNICODE_STRING l_ver_cls = {ver_cls.Length, 32, ver_cls.Buffer};
     WCHAR bufMe[255] = {0};
     UNICODE_STRING capture = {255, 255, bufMe};
-    CLSMENUNAME clsMenuName, outClsMnu = {0};
+    struct client_menu_name clsMenuName, outClsMnu = {0};
     ATOM atom, atom2, atom3;
     HWND hwnd;
 
-    clsMenuName.pszClientAnsiMenuName = "MuMnu";
-    clsMenuName.pwszClientUnicodeMenuName = menu.Buffer;
-    clsMenuName.pusMenuName = &menu;
+    clsMenuName.nameA = "MuMnu";
+    clsMenuName.nameW = menu.Buffer;
+    clsMenuName.nameUS = &menu;
 
     wclex.cbSize = sizeof(WNDCLASSEXW);
     wclex.style = 0;
@@ -134,22 +131,13 @@ START_TEST(NtUserCreateWindowEx)
                                   0,
                                   NULL) == 0);
 
-    TEST(NtUserGetWOWClass(hinst, &ver_cls) != 0);
-    TEST(NtUserGetWOWClass(hinst, &ver_cls) != NtUserGetWOWClass(hinst, &cls));    TEST(atom2 != 0);
+    TEST(NtUserGetWOWClass((ULONG_PTR)hinst, (ULONG_PTR)&ver_cls) != 0);
+    TEST(NtUserGetWOWClass((ULONG_PTR)hinst, (ULONG_PTR)&ver_cls) != NtUserGetWOWClass((ULONG_PTR)hinst, (ULONG_PTR)&cls));    TEST(atom2 != 0);
     TEST(atom == atom2 && (atom | atom2) != 0);
 
-    if (!IsReactOS())
     {
-        skip("NtUserCreateWindowEx takes the NT10 17-parameter form\n");
-    }
-    else
-    {
-        /* Create a window without versioned class */
-        TEST(CreateWnd(hinst, &l_cls, NULL, &l_wndName) == 0);
-        TEST(CreateWnd(hinst, &l_cls, &l_wndName, &l_wndName) == 0);
-
         /* Now, create our first window */
-        hwnd = CreateWnd(hinst, &l_cls, &l_cls, &l_wndName);
+        hwnd = CreateWnd(hinst, &l_cls, &l_wndName);
         TEST(hwnd != 0);
         if(hwnd)
         {
@@ -164,16 +152,17 @@ START_TEST(NtUserCreateWindowEx)
 
             /* Check what return GetClassLong */
             TEST(GetClassLong(hwnd, GCW_ATOM) == atom);
-            ok_long(NtUserSetClassLong(hwnd, GCW_ATOM, atom3, FALSE), atom);
+            /* The atom of a class cannot be changed */
+            ok_long(NtUserSetClassLong(hwnd, GCW_ATOM, atom3, FALSE), 0);
             NtUserGetClassName(hwnd, TRUE, &capture);
-            ok(wcscmp(capture.Buffer, another_cls.Buffer) == 0, "class name is '%ls'\n", capture.Buffer);
+            ok(wcscmp(capture.Buffer, cls.Buffer) == 0, "class name is '%ls'\n", capture.Buffer);
 
             /* Finally destroy it */
             DestroyWindow(hwnd);
         }
 
         /* Create our second version */
-        hwnd = CreateWnd(hinst, &l_cls, &l_ver_cls, &l_wndName);
+        hwnd = CreateWnd(hinst, &l_ver_cls, &l_wndName);
         TEST(hwnd != 0);
         if (hwnd)
         {
@@ -189,14 +178,14 @@ START_TEST(NtUserCreateWindowEx)
             /* Check what return GetClassLong */
             TEST(GetClassLong(hwnd, GCW_ATOM) == atom);
 
-            TEST(NtUserFindWindowEx(NULL, NULL, &cls, (UNICODE_STRING*)&l_empty, 0) == hwnd);
+            TEST(NtUserFindWindowEx(NULL, NULL, &cls, &l_empty, 0) == hwnd);
 
             /* Finally destroy it */
             DestroyWindow(hwnd);
         }
 
         /* Create a nonexistent window */
-        hwnd = CreateWnd(hinst, &l_cls, &l_dummy, &l_wndName);
+        hwnd = CreateWnd(hinst, &l_dummy, &l_wndName);
         TEST(hwnd == 0);
         if (hwnd) DestroyWindow(hwnd);
     }
@@ -231,35 +220,28 @@ START_TEST(NtUserCreateWindowEx)
     TEST(res.hbrBackground == wclex2.hbrBackground);
     TEST(res.hIconSm == wclex2.hIconSm);
 
-    if (!IsReactOS())
     {
-        skip("NtUserCreateWindowEx takes the NT10 17-parameter form\n");
-    }
-    else
-    {
-        /* Create a new window from our old class. Since we set a new class atom,
-         * it should be set to our new atom
-         */
+        /* The class still has its own atom and name */
         hwnd = NULL;
-        hwnd = CreateWnd(hinst, &l_cls, &l_cls, &l_wndName);
+        hwnd = CreateWnd(hinst, &l_cls, &l_wndName);
         TEST(hwnd != NULL);
         if (hwnd)
         {
-            TEST(GetClassLong(hwnd, GCW_ATOM) == atom3);
+            TEST(GetClassLong(hwnd, GCW_ATOM) == atom);
             TEST(NtUserGetClassName(hwnd, TRUE, &capture) != 0);
-            TEST(wcscmp(capture.Buffer, another_cls.Buffer) == 0);
+            TEST(wcscmp(capture.Buffer, cls.Buffer) == 0);
             DestroyWindow(hwnd);
         }
     }
 
     /* Test class destruction */
-    TEST(NtUserUnregisterClass(&cls, hinst, (PCLSMENUNAME)0xbad) != 0);
+    TEST(NtUserUnregisterClass(&cls, hinst, (struct client_menu_name *)0xbad) != 0);
     TEST(NtUserUnregisterClass(&ver_cls, hinst, &outClsMnu) != 0);
     TEST(NtUserUnregisterClass(&another_cls, hinst, &outClsMnu) != 0);
     TEST(NtUserUnregisterClass(&menu, hinst, &outClsMnu) == 0);
 
     /* Make sure that the classes got destroyed */
-    TEST(NtUserGetWOWClass(hinst, &cls) == 0);
-    TEST(NtUserGetWOWClass(hinst, &ver_cls) == 0);
-    TEST(NtUserGetWOWClass(hinst, &another_cls) == 0);
+    TEST(NtUserGetWOWClass((ULONG_PTR)hinst, (ULONG_PTR)&cls) == 0);
+    TEST(NtUserGetWOWClass((ULONG_PTR)hinst, (ULONG_PTR)&ver_cls) == 0);
+    TEST(NtUserGetWOWClass((ULONG_PTR)hinst, (ULONG_PTR)&another_cls) == 0);
 }

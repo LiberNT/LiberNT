@@ -2,28 +2,35 @@
 include_directories(${LIBERNT_SOURCE_DIR}/subsystems/win/win32k ../gditools)
 
 list(APPEND SOURCE
+    AdapterPopulationUniqueness.c
     AddFontMemResourceEx.c
     AddFontResource.c
     AddFontResourceEx.c
     AlphaBlend.c
+    BadDcHandles.c
     BeginPath.c
     BrushOrgState.c
     CjkFaceNames.c
     ClearTypeBlend.c
     ClearTypeStrikes.c
+    ColorSpaceObject.c
     CombineRgn.c
     CombineTransform.c
+    CharWidthOrder.c
+    ControlCharacters.c
     CreateDC.c
     CreateBitmap.c
     CreateBitmapIndirect.c
     CreateCompatibleDC.c
     CreateDIBitmap.c
     CreateDIBPatternBrush.c
+    CreateDIBSection.c
     CreateFont.c
     CreateFontIndirect.c
     CreateHalftonePalette.c
     CreateIconIndirect.c
     CreatePen.c
+    CreatePolygonRgn.c
     CreateRectRgn.c
     DPtoLP.c
     DrawTextShortcut.c
@@ -33,13 +40,17 @@ list(APPEND SOURCE
     EnumFontFamilies.c
     FontFolder.c
     FontLinkBaseline.c
+    FontRealizeAfterDelete.c
     FontSmoothingType.c
     ExcludeClipRect.c
     ExtCreatePen.c
     ExtCreateRegion.c
     ExtEscape.c
     ExtTextOut.c
-    GdiBatch.c
+    GdiApiSetHost.c
+    GdiHandleExtension.c
+    GdiExports.c
+    GdiSharedHandleTable.c
     FrameRgn.c
     GdiConvertBitmap.c
     GdiConvertBrush.c
@@ -53,6 +64,10 @@ list(APPEND SOURCE
     GdiGetLocalDC.c
     GdiReleaseLocalDC.c
     GdiSetAttrs.c
+    GeometricDashPen.c
+    GeometricPenBrush.c
+    GlyphOutlineAlignment.c
+    GradientFill.c
     GetCharWidth.c
     GetClipBox.c
     GetClipRgn.c
@@ -60,6 +75,8 @@ list(APPEND SOURCE
     GetDIBColorTable.c
     GetDIBits.c
     GetDIBitsCorePal.c
+    GetDIBitsDdbDepth.c
+    GetDeviceCapsDpi.c
     GetFontResourceInfoW.c
     GetGlyphIndices.c
     GetGlyphOutline.c
@@ -70,22 +87,30 @@ list(APPEND SOURCE
     GetTextExtentExPoint.c
     GetTextFace.c
     GetTextMetrics.c
+    GlyphRangeWidths.c
     ItemizeOverride.c
     ItemizeSpaces.c
     LongFamilyName.c
     LPtoDP.c
+    MarlettGlyphs.c
     MaskBlt.c
+    MirroredMapping.c
     NtGdiAddFontResource.c
     OffsetClipRgn.c
     OffsetRgn.c
     PaintRgn.c
     PatBlt.c
     PolyDraw.c
+    PrivateGdiExports.c
     PenDelete.c
     PlayDamagedMetaFile.c
     PlayDamagedWinMetaFile.c
+    PlgBlt.c
+    PolygonFill.c
     Rectangle.c
     RealizePalette.c
+    RoundRectOutline.c
+    RoundRegion.c
     RegionLockRace.c
     ScreenRows.c
     SelectObject.c
@@ -94,6 +119,7 @@ list(APPEND SOURCE
     SetDCPenColor.c
     SetDIBits.c
     SetDIBitsToDevice.c
+    SetDIBitsToDeviceRle.c
     SetLayout.c
     SetMapMode.c
     SetPixel.c
@@ -107,19 +133,27 @@ list(APPEND SOURCE
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
     TextAdvance.c
+    StretchDIBitsRows.c
+    SystemBitmapFonts.c
     TextOutRows.c
     SymbolFont.c
+    TextAxes.c
+    TextSmoothing.c
     TextTransform.c
-    TypoMetrics.c)
+    TransparentBlt.c
+    TypoMetrics.c
+    UserStylePen.c)
 
 list(APPEND PCH_SKIP_SOURCE
     ArabicJoining.c
+    ExtremeValues.c
     FontFallback.c
     FontFallbackModes.c
     FontLinkCjk.c
     ScriptGetFontTags.c
     ScriptGetLogicalWidths.c
     ScriptIsComplex.c
+    ScriptShapeBounds.c
     ScriptShapeCache.c
     ScriptStringTabs.c
     testlist.c)

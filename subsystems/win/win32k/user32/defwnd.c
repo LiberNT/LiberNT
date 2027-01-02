@@ -1,0 +1,279 @@
+/*
+ * Default window procedure
+ *
+ * Copyright 1993, 1996 Alexandre Julliard
+ *	     1995 Alex Korobka
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ */
+
+#include "user_private.h"
+#include "controls.h"
+#include "wine/debug.h"
+#include "wine/exception.h"
+#include <w32kshared.h>
+#include <w32kdefproc.h>
+
+/* Not in the SDK: the client area stayed in place, kept its size, and the window changed its state */
+#define SWP_NOCLIENTSIZE  0x0800
+#define SWP_NOCLIENTMOVE  0x1000
+#define SWP_STATECHANGED  0x8000
+
+
+static void default_ime_compositionW( HWND hwnd, WPARAM wparam, LPARAM lparam )
+{
+    WCHAR *buf = NULL;
+    LONG size, i;
+    HIMC himc;
+
+    if (!(lparam & GCS_RESULTSTR) || !(himc = ImmGetContext( hwnd ))) return;
+
+    if ((size = ImmGetCompositionStringW( himc, GCS_RESULTSTR, NULL, 0 )))
+    {
+        if (!(buf = HeapAlloc( GetProcessHeap(), 0, size * sizeof(WCHAR) ))) size = 0;
+        else size = ImmGetCompositionStringW( himc, GCS_RESULTSTR, buf, size * sizeof(WCHAR) );
+    }
+    ImmReleaseContext( hwnd, himc );
+
+    for (i = 0; i < size / sizeof(WCHAR); i++)
+        SendMessageW( hwnd, WM_IME_CHAR, buf[i], 1 );
+    HeapFree( GetProcessHeap(), 0, buf );
+}
+
+static void default_ime_compositionA( HWND hwnd, WPARAM wparam, LPARAM lparam )
+{
+    unsigned char lead = 0;
+    char *buf = NULL;
+    LONG size, i;
+    HIMC himc;
+
+    if (!(lparam & GCS_RESULTSTR) || !(himc = ImmGetContext( hwnd ))) return;
+
+    if ((size = ImmGetCompositionStringA( himc, GCS_RESULTSTR, NULL, 0 )))
+    {
+        if (!(buf = HeapAlloc( GetProcessHeap(), 0, size ))) size = 0;
+        else size = ImmGetCompositionStringA( himc, GCS_RESULTSTR, buf, size );
+    }
+    ImmReleaseContext( hwnd, himc );
+
+    for (i = 0; i < size; i++)
+    {
+        unsigned char c = buf[i];
+        if (!lead)
+        {
+            if (IsDBCSLeadByte( c )) lead = c;
+            else SendMessageA( hwnd, WM_IME_CHAR, c, 1 );
+        }
+        else
+        {
+            SendMessageA( hwnd, WM_IME_CHAR, MAKEWORD(c, lead), 1 );
+            lead = 0;
+        }
+    }
+
+    HeapFree( GetProcessHeap(), 0, buf );
+}
+
+/* The size and move messages are sent from here, so that nested position changes take one callback a level */
+static void default_window_pos_changed( HWND hwnd, const WINDOWPOS *winpos )
+{
+    HWND parent = NtUserGetAncestor( hwnd, GA_PARENT );
+    RECT client, frame;
+    UINT flags;
+    DWORD style;
+
+    if (!winpos) return;
+    __TRY
+    {
+        flags = winpos->flags;
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        return;
+    }
+    __ENDTRY
+
+    if (!(flags & SWP_NOCLIENTMOVE))
+    {
+        SetRectEmpty( &frame );
+        GetClientRect( hwnd, &client );
+        MapWindowPoints( hwnd, 0, (POINT *)&client, 2 );
+        if (parent)
+        {
+            GetClientRect( parent, &frame );
+            MapWindowPoints( parent, 0, (POINT *)&frame, 2 );
+        }
+        SendMessageW( hwnd, WM_MOVE, 0, MAKELONG( client.left - frame.left, client.top - frame.top ) );
+    }
+    if ((flags & SWP_NOCLIENTSIZE) && !(flags & SWP_STATECHANGED)) return;
+    if (!GetClientRect( hwnd, &client )) return;
+    style = GetWindowLongW( hwnd, GWL_STYLE );
+    SendMessageW( hwnd, WM_SIZE,
+                  style & WS_MINIMIZE ? SIZE_MINIMIZED : style & WS_MAXIMIZE ? SIZE_MAXIMIZED : SIZE_RESTORED,
+                  MAKELONG( client.right - client.left, client.bottom - client.top ) );
+}
+
+
+/***********************************************************************
+ *              DefWindowProcA (USER32.@)
+ *
+ * See DefWindowProcW.
+ */
+LRESULT WINAPI RealDefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
+{
+    LRESULT result = 0;
+    HWND full_handle;
+
+    if ((full_handle = WIN_IsCurrentProcess( hwnd )))
+    {
+        hwnd = full_handle;
+    }
+    else if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return 0;
+    }
+
+    SPY_EnterMessage( SPY_DEFWNDPROC, hwnd, msg, wParam, lParam );
+
+    switch(msg)
+    {
+    case WM_SYSCOMMAND:
+        result = NC_HandleSysCommand( hwnd, wParam, lParam );
+        break;
+
+    case WM_WINDOWPOSCHANGED:
+        default_window_pos_changed( hwnd, (const WINDOWPOS *)lParam );
+        break;
+
+    case WM_IME_CHAR:
+        if (HIBYTE(wParam)) PostMessageA( hwnd, WM_CHAR, HIBYTE(wParam), lParam );
+        PostMessageA( hwnd, WM_CHAR, LOBYTE(wParam), lParam );
+        break;
+
+    case WM_IME_KEYDOWN:
+        PostMessageA( hwnd, WM_KEYDOWN, wParam, lParam );
+        break;
+
+    case WM_IME_KEYUP:
+        PostMessageA( hwnd, WM_KEYUP, wParam, lParam );
+        break;
+
+    case WM_IME_COMPOSITION:
+    {
+        HWND ime_hwnd = NtUserQueryWindow( hwnd, WindowDefaultImeWindow );
+        if (!ime_hwnd || ime_hwnd == NtUserGetParent( hwnd )) break;
+
+        default_ime_compositionA( hwnd, wParam, lParam );
+        /* fall through */
+    }
+
+    default:
+        /* Only the kernel knows whether the window of another process takes the message */
+        if (full_handle && !W32kDefWindowProcActs( msg )) break;
+        result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, TRUE );
+        break;
+    }
+
+    SPY_ExitMessage( SPY_RESULT_DEFWND, hwnd, msg, result, wParam, lParam );
+    return result;
+}
+
+
+/***********************************************************************
+ *              DefWindowProcW (USER32.@) Calls default window message handler
+ *
+ * Calls default window procedure for messages not processed
+ *  by application.
+ *
+ *  RETURNS
+ *     Return value is dependent upon the message.
+*/
+LRESULT WINAPI RealDefWindowProcW(
+    HWND hwnd,      /* [in] window procedure receiving message */
+    UINT msg,       /* [in] message identifier */
+    WPARAM wParam,  /* [in] first message parameter */
+    LPARAM lParam )   /* [in] second message parameter */
+{
+    LRESULT result = 0;
+    HWND full_handle;
+
+    if ((full_handle = WIN_IsCurrentProcess( hwnd )))
+    {
+        hwnd = full_handle;
+    }
+    else if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return 0;
+    }
+    SPY_EnterMessage( SPY_DEFWNDPROC, hwnd, msg, wParam, lParam );
+
+    switch(msg)
+    {
+    case WM_SYSCOMMAND:
+        result = NC_HandleSysCommand( hwnd, wParam, lParam );
+        break;
+
+    case WM_WINDOWPOSCHANGED:
+        default_window_pos_changed( hwnd, (const WINDOWPOS *)lParam );
+        break;
+
+    case WM_IME_CHAR:
+        PostMessageW( hwnd, WM_CHAR, wParam, lParam );
+        break;
+
+    case WM_IME_KEYDOWN:
+        PostMessageW( hwnd, WM_KEYDOWN, wParam, lParam );
+        break;
+
+    case WM_IME_KEYUP:
+        PostMessageW( hwnd, WM_KEYUP, wParam, lParam );
+        break;
+
+    case WM_IME_COMPOSITION:
+    {
+        HWND ime_hwnd = NtUserQueryWindow( hwnd, WindowDefaultImeWindow );
+        if (!ime_hwnd || ime_hwnd == NtUserGetParent( hwnd )) break;
+
+        default_ime_compositionW( hwnd, wParam, lParam );
+        /* fall through */
+    }
+
+    default:
+        /* Only the kernel knows whether the window of another process takes the message */
+        if (full_handle && !W32kDefWindowProcActs( msg )) break;
+        result = NtUserMessageCall( hwnd, msg, wParam, lParam, 0, NtUserDefWindowProc, FALSE );
+        break;
+    }
+    SPY_ExitMessage( SPY_RESULT_DEFWND, hwnd, msg, result, wParam, lParam );
+    return result;
+}
+
+LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
+{
+    LRESULT result;
+
+    if (UserApiHookDefWindowProc( hwnd, msg, wParam, lParam, FALSE, &result )) return result;
+    return RealDefWindowProcA( hwnd, msg, wParam, lParam );
+}
+
+LRESULT WINAPI DefWindowProcW( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
+{
+    LRESULT result;
+
+    if (UserApiHookDefWindowProc( hwnd, msg, wParam, lParam, TRUE, &result )) return result;
+    return RealDefWindowProcW( hwnd, msg, wParam, lParam );
+}

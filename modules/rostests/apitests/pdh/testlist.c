@@ -22,6 +22,7 @@ extern void func_NetworkData(void);
 extern void func_ParsePath(void);
 extern void func_ProcessData(void);
 extern void func_ProcessorFrequency(void);
+extern void func_ProcessorTotal(void);
 extern void func_Statistics(void);
 
 const struct test winetest_testlist[] =
@@ -40,6 +41,7 @@ const struct test winetest_testlist[] =
     { "ParsePath", func_ParsePath },
     { "ProcessData", func_ProcessData },
     { "ProcessorFrequency", func_ProcessorFrequency },
+    { "ProcessorTotal", func_ProcessorTotal },
     { "Statistics", func_Statistics },
     { 0, 0 }
 };

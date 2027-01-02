@@ -7,6 +7,7 @@
 
 #include "bthusb.h"
 #include "intel.h"
+#include "mediatek.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -189,6 +190,17 @@ BthUsbThread(
         if (!NT_SUCCESS(Status))
         {
             DPRINT1("BTHUSB: %04x:%04x Intel initialization failed 0x%08lx\n", Dev->VendorId, Dev->ProductId, Status);
+            PsTerminateSystemThread(Status);
+            return;
+        }
+    }
+    else if (BthUsbIsMediaTek(Dev->VendorId, Dev->ProductId))
+    {
+        /* Without its firmware the controller leaves the bus at the first HCI command and comes back as a new device */
+        Status = BthUsbMediaTekInitialize(Dev);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("BTHUSB: %04x:%04x MediaTek initialization failed 0x%08lx\n", Dev->VendorId, Dev->ProductId, Status);
             PsTerminateSystemThread(Status);
             return;
         }

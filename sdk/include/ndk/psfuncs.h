@@ -252,13 +252,6 @@ PsSetThreadHardErrorsAreDisabled(
 NTKERNELAPI
 VOID
 NTAPI
-PsEstablishWin32Callouts(
-    _In_ PWIN32_CALLOUTS_FPNS CalloutData
-);
-
-NTKERNELAPI
-VOID
-NTAPI
 PsReturnProcessNonPagedPoolQuota(
     _In_ PEPROCESS Process,
     _In_ SIZE_T    Amount

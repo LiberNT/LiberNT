@@ -1193,6 +1193,41 @@ DxgkVidPnQueryExclusiveOwnership(
 }
 #endif
 
+/* FIXME: an emulated owner is not counted as exclusive; the owner types the check counts are not measured */
+BOOLEAN
+DxgkVidPnHasExclusiveOwner(VOID)
+{
+    PLIST_ENTRY Entry;
+    PDXGKP_SOURCE_OWNER_ADAPTER_STATE State;
+    PDXGKP_VIDPN_SOURCE_OWNER Owner;
+    ULONG Source;
+    BOOLEAN Owned = FALSE;
+
+    PAGED_CODE();
+
+    DxgkpEnsureSourceOwnerMutex();
+    ExAcquireFastMutex(&g_SourceOwnerMutex);
+    for (Entry = g_SourceOwnerAdapterList.Flink; Entry != &g_SourceOwnerAdapterList && !Owned; Entry = Entry->Flink)
+    {
+        State = CONTAINING_RECORD(Entry, DXGKP_SOURCE_OWNER_ADAPTER_STATE, Entry);
+        if (State->Adapter == NULL)
+            continue;
+        for (Source = 0; Source < DXGKP_MAX_SOURCES; Source++)
+        {
+            Owner = &State->Owners[Source];
+            if (Owner->OwnerDevice != NULL &&
+                InterlockedCompareExchange(&Owner->OwnerDevice->Destroying, 0, 0) == 0 &&
+                (Owner->OwnerType == D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVE || Owner->OwnerType == D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVEGDI))
+            {
+                Owned = TRUE;
+                break;
+            }
+        }
+    }
+    ExReleaseFastMutex(&g_SourceOwnerMutex);
+    return Owned;
+}
+
 /* ========================================================================
  * Handle validation helpers
  * ====================================================================== */
@@ -3132,6 +3167,8 @@ DxgkpHotPlugRebuildWorker(
     BOOLEAN AwaitsEnumeration;
     BOOLEAN ChildrenRead = FALSE;
     BOOLEAN PassReadChildren;
+    BOOLEAN MonitorsReleased;
+    BOOLEAN Finished;
     KIRQL OldIrql;
     NTSTATUS Status;
 
@@ -3207,14 +3244,14 @@ DxgkpHotPlugRebuildWorker(
             DXGKRNL_ERR("DxgkpHotPlugRebuildWorker: adapter %p generation %I64d rebuild retired after %lu retries with 0x%08lX\n", Adapter, ObservedGeneration, RetryCount, Status);
         ASSERT(Adapter->HotPlugRebuiltGeneration < ObservedGeneration);
         Adapter->HotPlugRebuiltGeneration = ObservedGeneration;
-        if (InterlockedCompareExchange(&Adapter->ConnectorChangePending, 0, 0) != 0 ||
-            !DxgkHotPlugWorkCoreCompleteLocked(&Adapter->HotPlugGeneration, &Adapter->HotPlugWorkActive, ObservedGeneration, TRUE))
-        {
-            KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
-            continue;
-        }
+        MonitorsReleased = DxgkPnpReleaseRebuiltMonitorsLocked(Adapter);
+        Finished = InterlockedCompareExchange(&Adapter->ConnectorChangePending, 0, 0) == 0 &&
+                   DxgkHotPlugWorkCoreCompleteLocked(&Adapter->HotPlugGeneration, &Adapter->HotPlugWorkActive, ObservedGeneration, TRUE);
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
-        break;
+        if (MonitorsReleased)
+            IoInvalidateDeviceRelations(Adapter->PhysicalDeviceObject, BusRelations);
+        if (Finished)
+            break;
     }
     if (ChildrenRead)
         DxgkpSharedPowerEnableInterface(Adapter);
@@ -10834,4 +10871,113 @@ DxgkCheckVidPnExclusiveOwnership(
 Cleanup:
     DxgkDereferenceAdapter(Adapter);
     return Status;
+}
+
+/* The paths of the committed VidPN with their pinned modes; answers how many there are, beyond Capacity too */
+ULONG
+DxgkVidPnSnapshotActivePaths(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_writes_opt_(Capacity) PDXGKP_ACTIVE_PATH Paths,
+    _In_ ULONG Capacity)
+{
+    PDXGKP_VIDPN VidPn;
+    ULONG Count = 0;
+    SIZE_T PathIndex;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Paths != NULL || Capacity == 0);
+
+    KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
+    VidPn = (PDXGKP_VIDPN)Adapter->VidPn;
+    if ((Adapter->VidPnCommitted || Adapter->HeadlessDesktop) &&
+        VidPn != NULL && VidPn->Signature == DXGKP_VIDPN_SIGNATURE)
+    {
+        ASSERT(VidPn->NumPaths <= DXGKP_MAX_PATHS);
+        for (PathIndex = 0; PathIndex < VidPn->NumPaths; PathIndex++)
+        {
+            CONST D3DKMDT_VIDPN_PRESENT_PATH *Path = &VidPn->Paths[PathIndex];
+            CONST D3DKMDT_VIDEO_SIGNAL_INFO *Timing;
+            PDXGKP_VIDPN_SOURCE_MODESET SourceSet;
+            PDXGKP_ACTIVE_PATH Active;
+            SIZE_T ModeIndex;
+
+            if (Count >= Capacity)
+            {
+                Count++;
+                continue;
+            }
+            Active = &Paths[Count++];
+            RtlZeroMemory(Active, sizeof(*Active));
+            Active->SourceId = Path->VidPnSourceId;
+            Active->TargetId = Path->VidPnTargetId;
+            Active->Scaling = Path->ContentTransformation.Scaling;
+            Active->Rotation = Path->ContentTransformation.Rotation;
+
+            SourceSet = (Path->VidPnSourceId < DXGKP_MAX_SOURCES) ? VidPn->SourceModeSets[Path->VidPnSourceId] : NULL;
+            for (ModeIndex = 0; SourceSet != NULL && ModeIndex < SourceSet->NumModes; ModeIndex++)
+            {
+                CONST D3DKMDT_VIDPN_SOURCE_MODE *Mode = &SourceSet->Modes[ModeIndex];
+
+                if (Mode->Id != SourceSet->PinnedModeId || Mode->Type != D3DKMDT_RMT_GRAPHICS)
+                    continue;
+                Active->Width = Mode->Format.Graphics.PrimSurfSize.cx;
+                Active->Height = Mode->Format.Graphics.PrimSurfSize.cy;
+                Active->Stride = Mode->Format.Graphics.Stride;
+                Active->Format = Mode->Format.Graphics.PixelFormat;
+                Active->HaveSourceMode = TRUE;
+                break;
+            }
+
+            Timing = DxgkpFindPinnedTiming(VidPn, Path->VidPnTargetId);
+            if (Timing != NULL)
+            {
+                Active->Timing = *Timing;
+                Active->HaveTiming = TRUE;
+            }
+        }
+    }
+    KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
+    return Count;
+}
+
+/* Who owns a source of the adapter through SetVidPnSourceOwner */
+D3DKMT_VIDPNSOURCEOWNER_TYPE
+DxgkVidPnQuerySourceOwnerType(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId)
+{
+    PDXGKP_SOURCE_OWNER_ADAPTER_STATE State;
+    D3DKMT_VIDPNSOURCEOWNER_TYPE Type = D3DKMT_VIDPNSOURCEOWNER_UNOWNED;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+
+    if (SourceId >= DXGKP_MAX_SOURCES)
+        return D3DKMT_VIDPNSOURCEOWNER_UNOWNED;
+    DxgkpEnsureSourceOwnerMutex();
+    ExAcquireFastMutex(&g_SourceOwnerMutex);
+    State = DxgkpFindSourceOwnerAdapterLocked(Adapter);
+    if (State != NULL && State->Owners[SourceId].OwnerDevice != NULL)
+        Type = State->Owners[SourceId].OwnerType;
+    ExReleaseFastMutex(&g_SourceOwnerMutex);
+    return Type;
+}
+
+/* Whether the compositor has claimed a source for its output */
+BOOLEAN
+DxgkVidPnSourceHasCompositorOwner(
+    _In_ CONST LUID *AdapterLuid,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId)
+{
+    BOOLEAN Owned;
+
+    PAGED_CODE();
+    ASSERT(AdapterLuid != NULL);
+
+    DxgkpEnsureSourceOwnerMutex();
+    ExAcquireFastMutex(&g_SourceOwnerMutex);
+    Owned = (DxgkpFindCompositorSourceOwnerLocked(AdapterLuid, SourceId) != NULL);
+    ExReleaseFastMutex(&g_SourceOwnerMutex);
+    return Owned;
 }

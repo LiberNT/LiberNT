@@ -63,7 +63,7 @@ per side. Arbitrary RAW files and generic PDFs cannot be converted.
 The host test requires a captured LntFile document and zlib development files.
 
 ~~~sh
-monitor=subsystems/win/win32k/printing/monitors/pclm
+monitor=subsystems/win/printing/monitors/pclm
 cc -I"$monitor" modules/rostests/apitests/winspool/usb/pclm_test.c "$monitor/pclm.c" -lz -o pclm_test
 ./pclm_test < pages.pdf > converted.pclm
 cmp converted.pclm pages.pclm

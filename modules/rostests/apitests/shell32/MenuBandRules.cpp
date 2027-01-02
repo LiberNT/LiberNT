@@ -322,8 +322,7 @@ static void TestTellOwner()
         WithSite->SetSite(&Site);
         ok(!Owner.Calls[SMC_INITMENU], "%lx: %u calls before the menu opens\n", Answers[i], Owner.Calls[SMC_INITMENU]);
         hr = Docking->ShowDW(TRUE);
-        todo_ros_if(FAILED(Answers[i]))
-            ok(hr == Answers[i], "%lx: ShowDW gave %#lx\n", Answers[i], hr);
+        ok(hr == Answers[i], "%lx: ShowDW gave %#lx\n", Answers[i], hr);
         ok(Owner.Calls[SMC_INITMENU] == 1, "%lx: %u calls when the menu opens\n", Answers[i], Owner.Calls[SMC_INITMENU]);
         ok(!Owner.Calls[SMC_EXITMENU], "%lx: %u calls for the end when the menu opens\n", Answers[i], Owner.Calls[SMC_EXITMENU]);
         Bar = FindBar(Site.Window, FALSE);
@@ -341,8 +340,7 @@ static void TestTellOwner()
         Docking->ShowDW(TRUE);
         ok(Owner.Calls[SMC_INITMENU] == 1, "%lx: %u calls when the menu is open\n", Answers[i], Owner.Calls[SMC_INITMENU]);
         hr = Docking->ShowDW(FALSE);
-        todo_ros_if(FAILED(Answers[i]))
-            ok(hr == Answers[i], "%lx: hiding gave %#lx\n", Answers[i], hr);
+        ok(hr == Answers[i], "%lx: hiding gave %#lx\n", Answers[i], hr);
         ok(Owner.Calls[SMC_EXITMENU] == 1, "%lx: %u calls for the end\n", Answers[i], Owner.Calls[SMC_EXITMENU]);
         Docking->CloseDW(0);
         ok(Owner.Calls[SMC_EXITMENU] == 1, "%lx: %u calls for the end after the close\n", Answers[i], Owner.Calls[SMC_EXITMENU]);

@@ -6,11 +6,17 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/psw32.h>
 #include <internal/kdlink.h>
 #include <initguid.h>
 #include <libernt/drivers/acpitime.h>
 #define NDEBUG
 #include <debug.h>
+
+/* From winuser.h */
+#define PBT_APMSUSPEND 0x0004
+#define PBT_APMRESUMESUSPEND 0x0007
+#define PBT_APMRESUMEAUTOMATIC 0x0012
 
 typedef struct _POP_ALARM
 {
@@ -80,7 +86,6 @@ static LIST_ENTRY PopSleepDisableList;
 static POP_SLEEP_DISABLE PopAoAcDisable;
 volatile LONG64 PopLastSleepTime;
 volatile LONG64 PopLastWakeTime;
-PKWIN32_POWERSTATE_CALLOUT PopStateCallout;
 
 static PVOID PopAlarmNotification;
 
@@ -697,6 +702,19 @@ PopGetHibernateHandler(
     return Found;
 }
 
+BOOLEAN
+NTAPI
+PopGetPowerOffHandler(
+    _Out_ PPOWER_STATE_HANDLER Handler)
+{
+    PAGED_CODE();
+
+    KeAcquireGuardedMutex(&PopStateHandlerLock);
+    *Handler = PopStateHandlers[PowerStateShutdownOff];
+    KeReleaseGuardedMutex(&PopStateHandlerLock);
+    return Handler->Handler != NULL;
+}
+
 static
 SYSTEM_POWER_STATE
 PopChooseSleepState(
@@ -1288,82 +1306,6 @@ PopSleepSendDevices(
     return Traverse.Status;
 }
 
-/* Win32k lives in session space, which a thread outside the console session reaches only through a process of that session */
-BOOLEAN
-NTAPI
-PopEnterConsoleSession(
-    _Out_ PVOID *Session,
-    _Out_ PKAPC_STATE ApcState)
-{
-    ULONG ConsoleId = RtlGetActiveConsoleId();
-
-    *Session = NULL;
-    if (ConsoleId == MAXULONG)
-        return FALSE;
-    if (PsGetProcessSessionIdEx(PsGetCurrentProcess()) == ConsoleId)
-        return TRUE;
-
-    *Session = MmGetSessionById(ConsoleId);
-    if (*Session == NULL)
-        return FALSE;
-
-    if (!NT_SUCCESS(MmAttachSession(*Session, ApcState)))
-    {
-        MmQuitNextSession(*Session);
-        *Session = NULL;
-        return FALSE;
-    }
-
-    return TRUE;
-}
-
-VOID
-NTAPI
-PopLeaveConsoleSession(
-    _In_opt_ PVOID Session,
-    _In_ PKAPC_STATE ApcState)
-{
-    if (Session == NULL)
-        return;
-
-    MmDetachSession(Session, ApcState);
-    MmQuitNextSession(Session);
-}
-
-VOID
-PopSleepCallWin32(
-    _In_ POWERSTATETASK Task,
-    _In_ POWER_ACTION SystemAction,
-    _In_ SYSTEM_POWER_STATE SystemState,
-    _In_ ULONG Flags)
-{
-    WIN32_POWERSTATE_PARAMETERS Parameters;
-    KAPC_STATE ApcState;
-    PVOID Session;
-    NTSTATUS Status;
-
-    if (PopStateCallout == NULL)
-        return;
-
-    RtlZeroMemory(&Parameters, sizeof(Parameters));
-    Parameters.SystemAction = SystemAction;
-    Parameters.MinSystemState = SystemState;
-    Parameters.Flags = Flags;
-    Parameters.PowerStateTask = Task;
-
-    if (!PopEnterConsoleSession(&Session, &ApcState))
-    {
-        DPRINT1("Win32 power state task %u skipped: no console session\n", Task);
-        return;
-    }
-
-    Status = PopStateCallout(&Parameters);
-    PopLeaveConsoleSession(Session, &ApcState);
-
-    if (!NT_SUCCESS(Status))
-        DPRINT1("Win32 power state task %u failed: 0x%08lx\n", Task, Status);
-}
-
 static
 VOID
 PopReadRealTimeClock(
@@ -1374,6 +1316,29 @@ PopReadRealTimeClock(
     Time->QuadPart = 0;
     if (HalQueryRealTimeClock(&TimeFields))
         RtlTimeFieldsToTime(&TimeFields, Time);
+}
+
+/* PowerSystemUnspecified: no device is on its way to sleep. PowerSystemMaximum: a wake signal came on the way. */
+static volatile LONG PopSleepTarget;
+
+VOID
+NTAPI
+PopReportWake(
+    _In_ SYSTEM_POWER_STATE State)
+{
+    LONG Target = ReadAcquire(&PopSleepTarget);
+
+    ASSERT(State >= PowerSystemUnspecified);
+    ASSERT(State < PowerSystemMaximum);
+    if (Target > PowerSystemWorking && (LONG)State >= Target)
+        InterlockedCompareExchange(&PopSleepTarget, PowerSystemMaximum, Target);
+}
+
+static
+BOOLEAN
+PopWakeReported(VOID)
+{
+    return ReadAcquire(&PopSleepTarget) == PowerSystemMaximum;
 }
 
 static
@@ -1389,7 +1354,7 @@ PopSleepIpiWorker(
 
     if (KeGetCurrentPrcb()->Number == 0)
     {
-        if (!PopAlarmValid(&Call->Alarm))
+        if (!PopAlarmValid(&Call->Alarm) || PopWakeReported())
         {
             Call->Status = STATUS_CANCELLED;
             WriteRelease(&Call->Ready, -1);
@@ -1465,6 +1430,7 @@ PopSleepSystem(
     LIST_ENTRY Devices;
     BOOLEAN Prepared = FALSE;
     NTSTATUS QueryStatus;
+    LONG Target;
     SYSTEM_POWER_STATE SystemState;
     PDEVICE_OBJECT PowerPdo;
     PDEVICE_OBJECT PowerDevice = NULL;
@@ -1515,11 +1481,9 @@ PopSleepSystem(
     DPRINT1("Entering sleep state S%u\n", SystemState - PowerSystemWorking);
 
     if (PopLockConsoleOnWake())
-        Flags |= POWER_ACTION_LOCK_CONSOLE;
-
-    PopSleepCallWin32(PowerState_NotifyWL, SystemAction, SystemState, Flags);
-    PopSleepCallWin32(PowerState_SuspendApps, SystemAction, SystemState, Flags);
-    PopSleepCallWin32(PowerState_SuspendServices, SystemAction, SystemState, Flags);
+        (VOID)PopTellConsoleSession(W32_POWER_TASK, 0, W32_POWER_TASK_LOCK_CONSOLE);
+    PopTellSessions(W32_POWER_TASK, 0, W32_POWER_TASK_SUSPEND_APPS);
+    IoPnPDeliverServicePowerNotification(SystemAction, PBT_APMSUSPEND, 0, TRUE);
 
     if (NT_SUCCESS(IopGetSystemPowerDeviceObject(&PowerPdo)))
     {
@@ -1551,12 +1515,14 @@ PopSleepSystem(
             if (!NT_SUCCESS(QueryStatus))
                 PopSleepSendDevices(&Devices, PowerDevice, IRP_MN_SET_POWER, PowerSystemWorking, PowerActionSleep, PowerSystemWorking);
 
+            Target = InterlockedExchange(&PopSleepTarget, SystemState);
+            ASSERT(Target == PowerSystemUnspecified);
             Status = PopArmAlarm(&Call.Alarm, SystemState, Call.Handler.RtcWake);
             if (NT_SUCCESS(Status))
                 PopSleepSendDevices(&Devices, PowerDevice, IRP_MN_SET_POWER, SystemState, SystemAction, PowerSystemWorking);
         }
     }
-    if (NT_SUCCESS(Status) && !PopCheckAlarm(&Call.Alarm))
+    if (NT_SUCCESS(Status) && (!PopCheckAlarm(&Call.Alarm) || PopWakeReported()))
         Status = STATUS_CANCELLED;
     if (NT_SUCCESS(Status))
     {
@@ -1585,6 +1551,8 @@ PopSleepSystem(
                     SystemState - PowerSystemWorking, Status);
     }
 
+    Target = InterlockedExchange(&PopSleepTarget, PowerSystemUnspecified);
+    ASSERT(Target == PowerSystemUnspecified || Target == PowerSystemMaximum || Target == (LONG)SystemState);
     if (Call.Alarm.Rtc)
         PopDisarmAlarm(&Call.Alarm);
     if (Prepared)
@@ -1609,8 +1577,9 @@ PopSleepSystem(
         PopHiberRelease();
     }
 
-    PopSleepCallWin32(PowerState_ResumeApps, SystemAction, SystemState, Flags);
-    PopSleepCallWin32(PowerState_ResumeServices, SystemAction, SystemState, Flags);
+    PopTellSessions(W32_POWER_TASK, 0, W32_POWER_TASK_RESUME_APPS);
+    IoPnPDeliverServicePowerNotification(SystemAction, PBT_APMRESUMEAUTOMATIC, 0, FALSE);
+    IoPnPDeliverServicePowerNotification(SystemAction, PBT_APMRESUMESUSPEND, 0, FALSE);
 
     if (PowerDevice)
         ObDereferenceObject(PowerDevice);

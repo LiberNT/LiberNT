@@ -408,26 +408,34 @@ static void
 PerfOsWriteProcessors(BYTE *Out, DWORD Processors, const SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION *Times,
                       const SYSTEM_INTERRUPT_INFORMATION *Interrupts)
 {
-    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION Sum;
+    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION Average;
     ULONGLONG DpcCount = 0, DpcRate = 0;
     DWORD i;
 
-    RtlZeroMemory(&Sum, sizeof(Sum));
+    ASSERT(Processors != 0);
+    RtlZeroMemory(&Average, sizeof(Average));
     for (i = 0; i < Processors; i++)
     {
-        Sum.IdleTime.QuadPart += Times[i].IdleTime.QuadPart;
-        Sum.KernelTime.QuadPart += Times[i].KernelTime.QuadPart;
-        Sum.UserTime.QuadPart += Times[i].UserTime.QuadPart;
-        Sum.DpcTime.QuadPart += Times[i].DpcTime.QuadPart;
-        Sum.InterruptTime.QuadPart += Times[i].InterruptTime.QuadPart;
-        Sum.InterruptCount += Times[i].InterruptCount;
+        Average.IdleTime.QuadPart += Times[i].IdleTime.QuadPart;
+        Average.KernelTime.QuadPart += Times[i].KernelTime.QuadPart;
+        Average.UserTime.QuadPart += Times[i].UserTime.QuadPart;
+        Average.DpcTime.QuadPart += Times[i].DpcTime.QuadPart;
+        Average.InterruptTime.QuadPart += Times[i].InterruptTime.QuadPart;
+        Average.InterruptCount += Times[i].InterruptCount;
         DpcCount += Interrupts[i].DpcCount;
         DpcRate += Interrupts[i].DpcRate;
     }
+    /* The privileged time is the kernel time without the idle time, and it has to be a whole average itself */
+    Average.KernelTime.QuadPart = (Average.KernelTime.QuadPart - Average.IdleTime.QuadPart) / Processors;
+    Average.IdleTime.QuadPart /= Processors;
+    Average.KernelTime.QuadPart += Average.IdleTime.QuadPart;
+    Average.UserTime.QuadPart /= Processors;
+    Average.DpcTime.QuadPart /= Processors;
+    Average.InterruptTime.QuadPart /= Processors;
     for (i = 0; i <= Processors; i++)
     {
         PERF_INSTANCE_DEFINITION *Instance = (PERF_INSTANCE_DEFINITION *)Out;
-        const SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION *Time = (i < Processors) ? &Times[i] : &Sum;
+        const SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION *Time = (i < Processors) ? &Times[i] : &Average;
         DWORD NameSize = PerfOsInstanceNameSize(i, Processors);
         WCHAR *Name = (WCHAR *)(Instance + 1);
         BYTE *Block;
@@ -595,8 +603,9 @@ PerfOsAverageProcessors(PERFOS_PROCESSOR_SAMPLE *Average, const PERFOS_PROCESSOR
         Average->MaxMhz += Samples[i].MaxMhz;
         Average->MhzLimit += Samples[i].MhzLimit;
     }
+    Average->Time.KernelTime.QuadPart = (Average->Time.KernelTime.QuadPart - Average->Time.IdleTime.QuadPart) / Processors;
     Average->Time.IdleTime.QuadPart /= Processors;
-    Average->Time.KernelTime.QuadPart /= Processors;
+    Average->Time.KernelTime.QuadPart += Average->Time.IdleTime.QuadPart;
     Average->Time.UserTime.QuadPart /= Processors;
     Average->Time.DpcTime.QuadPart /= Processors;
     Average->Time.InterruptTime.QuadPart /= Processors;
