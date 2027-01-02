@@ -22,8 +22,16 @@ DEFINE_GUID(TEST_LISTEN_CALLOUT, 0x3e8d2a61, 0x5c7b, 0x4f19, 0xa2, 0x46, 0x0b, 0
 
 static KMT_MESSAGE_HANDLER TestMessageHandler;
 
+typedef struct _ACCEPT_CONTEXT
+{
+    KEVENT Event;
+    BOOLEAN Retain;
+    PWSK_SOCKET Socket;
+} ACCEPT_CONTEXT;
+
 static volatile LONG ListenClassifyCount;
 static volatile LONG AcceptEventCount;
+static volatile LONG PermitListen;
 
 static
 VOID
@@ -40,12 +48,12 @@ ListenClassify(
     UNREFERENCED_PARAMETER(Values);
     UNREFERENCED_PARAMETER(Metadata);
     UNREFERENCED_PARAMETER(LayerData);
-    UNREFERENCED_PARAMETER(ClassifyContext);
     UNREFERENCED_PARAMETER(Filter);
     UNREFERENCED_PARAMETER(FlowContext);
 
+    ok(ClassifyContext == NULL, "Unexpected listen classify context %p\n", ClassifyContext);
     InterlockedIncrement(&ListenClassifyCount);
-    ClassifyOut->actionType = FWP_ACTION_BLOCK;
+    ClassifyOut->actionType = PermitListen ? FWP_ACTION_PERMIT : FWP_ACTION_BLOCK;
     ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
 }
 
@@ -76,16 +84,27 @@ AcceptEvent(
     _Outptr_result_maybenull_ PVOID *AcceptSocketContext,
     _Outptr_result_maybenull_ const WSK_CLIENT_CONNECTION_DISPATCH **AcceptSocketDispatch)
 {
-    UNREFERENCED_PARAMETER(SocketContext);
+    ACCEPT_CONTEXT *Accepted = SocketContext;
+    NTSTATUS Status = STATUS_REQUEST_NOT_ACCEPTED;
+
     UNREFERENCED_PARAMETER(Flags);
     UNREFERENCED_PARAMETER(LocalAddress);
     UNREFERENCED_PARAMETER(RemoteAddress);
-    UNREFERENCED_PARAMETER(AcceptSocket);
 
-    InterlockedIncrement(&AcceptEventCount);
+    if (AcceptSocket != NULL)
+    {
+        InterlockedIncrement(&AcceptEventCount);
+        if (Accepted != NULL)
+        {
+            if (Accepted->Retain &&
+                InterlockedCompareExchangePointer((PVOID volatile *)&Accepted->Socket, AcceptSocket, NULL) == NULL)
+                Status = STATUS_SUCCESS;
+            KeSetEvent(&Accepted->Event, IO_NO_INCREMENT, FALSE);
+        }
+    }
     *AcceptSocketContext = NULL;
     *AcceptSocketDispatch = NULL;
-    return STATUS_REQUEST_NOT_ACCEPTED;
+    return Status;
 }
 
 static const WSK_CLIENT_LISTEN_DISPATCH ListenDispatch = { AcceptEvent, NULL, NULL };
@@ -200,10 +219,141 @@ AddListenBlock(
 
 static
 VOID
+ResetIrp(PIRP Irp, PKEVENT Event)
+{
+    IoReuseIrp(Irp, STATUS_SUCCESS);
+    KeClearEvent(Event);
+    IoSetCompletionRoutine(Irp, IrpComplete, Event, TRUE, TRUE, TRUE);
+}
+
+static
+PWSK_SOCKET
+CreateListener(PWSK_PROVIDER_NPI Provider, ACCEPT_CONTEXT *Accepted, PIRP Irp, PKEVENT Event)
+{
+    NTSTATUS Status;
+    ResetIrp(Irp, Event);
+    Status = Provider->Dispatch->WskSocket(Provider->Client, AF_INET, SOCK_STREAM, IPPROTO_TCP,
+                                           WSK_FLAG_LISTEN_SOCKET, Accepted, &ListenDispatch,
+                                           NULL, NULL, NULL, Irp);
+    Status = WaitIrp(Irp, Event, Status);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    return NT_SUCCESS(Status) ? (PWSK_SOCKET)Irp->IoStatus.Information : NULL;
+}
+
+static
+NTSTATUS
+BindListener(PWSK_SOCKET Socket, PSOCKADDR Address, PIRP Irp, PKEVENT Event)
+{
+    const WSK_PROVIDER_LISTEN_DISPATCH *Dispatch = Socket->Dispatch;
+    ResetIrp(Irp, Event);
+    return WaitIrp(Irp, Event, Dispatch->WskBind(Socket, Address, 0, Irp));
+}
+
+static
+NTSTATUS
+SetListenerOption(PWSK_SOCKET Socket, ULONG Option, PVOID Value, SIZE_T Size, PIRP Irp, PKEVENT Event)
+{
+    const WSK_PROVIDER_LISTEN_DISPATCH *Dispatch = Socket->Dispatch;
+    ResetIrp(Irp, Event);
+    return WaitIrp(Irp, Event, Dispatch->WskControlSocket(Socket, WskSetOption, Option, SOL_SOCKET,
+                                                          Size, Value, 0, NULL, NULL, Irp));
+}
+
+static
+VOID
+CloseListener(PWSK_SOCKET Socket, PIRP Irp, PKEVENT Event)
+{
+    const WSK_PROVIDER_LISTEN_DISPATCH *Dispatch = Socket->Dispatch;
+    NTSTATUS Status;
+    ResetIrp(Irp, Event);
+    Status = WaitIrp(Irp, Event, Dispatch->WskCloseSocket(Socket, Irp));
+    ok_eq_hex(Status, STATUS_SUCCESS);
+}
+
+static
+PWSK_SOCKET
+CheckListenerAccepts(PWSK_PROVIDER_NPI Provider, PSOCKADDR Address, ACCEPT_CONTEXT *Accepted,
+                     PIRP Irp, PKEVENT Event)
+{
+    const WSK_PROVIDER_CONNECTION_DISPATCH *Dispatch;
+    SOCKADDR_IN Local = {0};
+    LARGE_INTEGER Timeout;
+    NTSTATUS Status;
+    PWSK_SOCKET Client;
+
+    Local.sin_family = AF_INET;
+    Local.sin_addr.s_addr = RtlUlongByteSwap(0x7f000001);
+    ResetIrp(Irp, Event);
+    Status = Provider->Dispatch->WskSocket(Provider->Client, AF_INET, SOCK_STREAM, IPPROTO_TCP,
+                                           WSK_FLAG_CONNECTION_SOCKET, NULL, NULL, NULL, NULL, NULL, Irp);
+    Status = WaitIrp(Irp, Event, Status);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+    Client = (PWSK_SOCKET)Irp->IoStatus.Information;
+    Dispatch = Client->Dispatch;
+    ResetIrp(Irp, Event);
+    Status = WaitIrp(Irp, Event, Dispatch->WskBind(Client, (PSOCKADDR)&Local, 0, Irp));
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ResetIrp(Irp, Event);
+        Status = WaitIrp(Irp, Event, Dispatch->WskConnect(Client, Address, 0, Irp));
+        if (Accepted->Retain)
+            ok_eq_hex(Status, STATUS_SUCCESS);
+        Timeout.QuadPart = -5 * 1000 * 1000 * 10LL;
+        Status = KeWaitForSingleObject(&Accepted->Event, Executive, KernelMode, FALSE, &Timeout);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_long(AcceptEventCount, 1L);
+    }
+    return Client;
+}
+
+static
+VOID
+CheckAcceptedTransfer(PWSK_SOCKET Client, PWSK_SOCKET Accepted, PIRP Irp, PKEVENT Event)
+{
+    static UCHAR SendByte = 0xa7, ReceiveByte;
+    const WSK_PROVIDER_CONNECTION_DISPATCH *ClientDispatch = Client->Dispatch;
+    const WSK_PROVIDER_CONNECTION_DISPATCH *AcceptedDispatch = Accepted->Dispatch;
+    WSK_BUF Buffer = {0};
+    NTSTATUS Status;
+
+    Buffer.Length = 1;
+    Buffer.Mdl = IoAllocateMdl(&SendByte, 1, FALSE, FALSE, NULL);
+    ok(Buffer.Mdl != NULL, "Failed to allocate send MDL\n");
+    if (Buffer.Mdl == NULL)
+        return;
+    MmBuildMdlForNonPagedPool(Buffer.Mdl);
+    ResetIrp(Irp, Event);
+    Status = WaitIrp(Irp, Event, ClientDispatch->WskSend(Client, &Buffer, 0, Irp));
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(Irp->IoStatus.Information, 1);
+    IoFreeMdl(Buffer.Mdl);
+    if (!NT_SUCCESS(Status) || Irp->IoStatus.Information != 1)
+        return;
+
+    ReceiveByte = 0;
+    Buffer.Mdl = IoAllocateMdl(&ReceiveByte, 1, FALSE, FALSE, NULL);
+    ok(Buffer.Mdl != NULL, "Failed to allocate receive MDL\n");
+    if (Buffer.Mdl == NULL)
+        return;
+    MmBuildMdlForNonPagedPool(Buffer.Mdl);
+    ResetIrp(Irp, Event);
+    Status = WaitIrp(Irp, Event, AcceptedDispatch->WskReceive(Accepted, &Buffer, 0, Irp));
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(Irp->IoStatus.Information, 1);
+    ok_eq_hex(ReceiveByte, SendByte);
+    IoFreeMdl(Buffer.Mdl);
+}
+
+static
+VOID
 TestRun(
     _In_ PDEVICE_OBJECT DeviceObject)
 {
-    const WSK_PROVIDER_LISTEN_DISPATCH *Dispatch;
+    PWSK_SOCKET Second;
+    ULONG Reuse, FirstReuse;
     WSK_EVENT_CALLBACK_CONTROL Control;
     WSK_CLIENT_NPI ClientNpi;
     WSK_PROVIDER_NPI ProviderNpi;
@@ -215,6 +365,7 @@ TestRun(
     HANDLE Engine;
     UINT32 CalloutId = 0;
     KEVENT Event;
+    ACCEPT_CONTEXT Accepted = {0};
     NTSTATUS Status;
     PIRP Irp;
 
@@ -250,60 +401,95 @@ TestRun(
     {
         goto release;
     }
-    Status = ProviderNpi.Dispatch->WskSocket(ProviderNpi.Client, AF_INET, SOCK_STREAM, IPPROTO_TCP,
-                                             WSK_FLAG_LISTEN_SOCKET, NULL, &ListenDispatch,
-                                             NULL, NULL, NULL, Irp);
-    Status = WaitIrp(Irp, &Event, Status);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    if (NT_SUCCESS(Status))
-    {
-        Socket = (PWSK_SOCKET)Irp->IoStatus.Information;
-    }
-    IoFreeIrp(Irp);
-    if (Socket == NULL)
-    {
-        goto release;
-    }
-    Dispatch = Socket->Dispatch;
-
     RtlZeroMemory(&Address, sizeof(Address));
     Address.sin_family = AF_INET;
     Address.sin_port = RtlUshortByteSwap(WFPLISTEN_PORT);
     Address.sin_addr.s_addr = RtlUlongByteSwap(0x7f000001);
-    Irp = NewIrp(&Event);
-    if (Irp != NULL)
-    {
-        Status = Dispatch->WskBind(Socket, (PSOCKADDR)&Address, 0, Irp);
-        Status = WaitIrp(Irp, &Event, Status);
-        ok_eq_hex(Status, STATUS_SUCCESS);
-        IoFreeIrp(Irp);
-    }
-
     Control.NpiId = (PNPIID)&NPI_WSK_INTERFACE_ID;
     Control.EventMask = WSK_EVENT_ACCEPT;
-    Irp = NewIrp(&Event);
-    if (Irp != NULL)
-    {
-        Status = Dispatch->WskControlSocket(Socket, WskSetOption, SO_WSK_EVENT_CALLBACK, SOL_SOCKET,
-                                            sizeof(Control), &Control, 0, NULL, NULL, Irp);
-        Status = WaitIrp(Irp, &Event, Status);
-        ok_eq_hex(Status, STATUS_SUCCESS);
-        IoFreeIrp(Irp);
-    }
-
+    ListenClassifyCount = AcceptEventCount = 0;
+    PermitListen = FALSE;
+    Socket = CreateListener(&ProviderNpi, NULL, Irp, &Event);
+    if (Socket == NULL)
+        goto free_irp;
+    Status = BindListener(Socket, (PSOCKADDR)&Address, Irp, &Event);
+    ok_eq_hex(Status, STATUS_ACCESS_DENIED);
+    Status = SetListenerOption(Socket, SO_WSK_EVENT_CALLBACK, &Control, sizeof(Control), Irp, &Event);
+    ok_eq_hex(Status, STATUS_INVALID_DEVICE_STATE);
     Delay.QuadPart = -10 * 1000 * 1000;
     KeDelayExecutionThread(KernelMode, FALSE, &Delay);
     ok_eq_long(ListenClassifyCount, 1L);
     ok_eq_long(AcceptEventCount, 0L);
+    CloseListener(Socket, Irp, &Event);
 
-    Irp = NewIrp(&Event);
-    if (Irp != NULL)
+    PermitListen = TRUE;
+    for (FirstReuse = 0; FirstReuse <= 1; ++FirstReuse)
     {
-        Status = Dispatch->WskCloseSocket(Socket, Irp);
-        Status = WaitIrp(Irp, &Event, Status);
+        PWSK_SOCKET Client = NULL;
+
+        ListenClassifyCount = AcceptEventCount = 0;
+        Accepted.Retain = (FirstReuse != 0);
+        KeInitializeEvent(&Accepted.Event, NotificationEvent, FALSE);
+        Socket = CreateListener(&ProviderNpi, &Accepted, Irp, &Event);
+        if (Socket == NULL)
+            goto free_irp;
+        Status = SetListenerOption(Socket, SO_WSK_EVENT_CALLBACK, &Control, sizeof(Control), Irp, &Event);
+        ok_eq_hex(Status, STATUS_INVALID_DEVICE_STATE);
+        if (FirstReuse)
+        {
+            Status = SetListenerOption(Socket, SO_REUSEADDR, &FirstReuse, sizeof(FirstReuse), Irp, &Event);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+        }
+        Status = BindListener(Socket, (PSOCKADDR)&Address, Irp, &Event);
         ok_eq_hex(Status, STATUS_SUCCESS);
-        IoFreeIrp(Irp);
+        if (NT_SUCCESS(Status))
+        {
+            Status = SetListenerOption(Socket, SO_WSK_EVENT_CALLBACK, &Control, sizeof(Control), Irp, &Event);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            for (Reuse = 0; Reuse <= 1; ++Reuse)
+            {
+                Second = CreateListener(&ProviderNpi, NULL, Irp, &Event);
+                if (Second == NULL)
+                    break;
+                if (Reuse != 0)
+                {
+                    Status = SetListenerOption(Second, SO_REUSEADDR, &Reuse, sizeof(Reuse), Irp, &Event);
+                    ok_eq_hex(Status, STATUS_SUCCESS);
+                }
+                Status = BindListener(Second, (PSOCKADDR)&Address, Irp, &Event);
+                if (FirstReuse && Reuse)
+                {
+                    ok_eq_hex(Status, STATUS_SUCCESS);
+                    ok_eq_long(ListenClassifyCount, 2L);
+                }
+                else
+                {
+                    ok_eq_hex(Status, STATUS_SHARING_VIOLATION);
+                    ok_eq_long(ListenClassifyCount, 1L);
+                }
+                CloseListener(Second, Irp, &Event);
+            }
+            Client = CheckListenerAccepts(&ProviderNpi, (PSOCKADDR)&Address, &Accepted, Irp, &Event);
+            if (Client != NULL && !Accepted.Retain)
+            {
+                CloseListener(Client, Irp, &Event);
+                Client = NULL;
+            }
+        }
+        CloseListener(Socket, Irp, &Event);
+        if (Accepted.Retain && Client != NULL)
+        {
+            ok(Accepted.Socket != NULL, "Missing accepted socket after listener close\n");
+            if (Accepted.Socket != NULL)
+                CheckAcceptedTransfer(Client, Accepted.Socket, Irp, &Event);
+        }
+        if (Accepted.Socket != NULL)
+            CloseListener(Accepted.Socket, Irp, &Event);
+        if (Client != NULL)
+            CloseListener(Client, Irp, &Event);
     }
+free_irp:
+    IoFreeIrp(Irp);
 
 release:
     WskReleaseProviderNPI(&Registration);

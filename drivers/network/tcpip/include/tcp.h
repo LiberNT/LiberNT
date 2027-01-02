@@ -97,6 +97,14 @@ NTSTATUS TCPPostListen(PCONNECTION_ENDPOINT Connection, PTDI_REQUEST_KERNEL Para
                        PTCP_COMPLETION_ROUTINE Complete, PIRP Irp);
 PCONNECTION_ENDPOINT TCPAllocateConnectionEndpoint(PVOID ClientContext);
 NTSTATUS TCPSocket(PCONNECTION_ENDPOINT Connection, UINT Family, UINT Type, UINT Protocol);
+typedef enum {
+    TcpListenerForAccept,
+    TcpListenerForBind,
+    TcpListenerForSharedBind
+} TCP_LISTENER_REQUEST;
+
+NTSTATUS TCPGetListener(PADDRESS_FILE AddressFile, TCP_LISTENER_REQUEST Request, PCONNECTION_ENDPOINT *Result);
+NTSTATUS TCPStartListenerAtBind(PADDRESS_FILE AddressFile, ULONG Reuse);
 
 NTSTATUS TCPConnect(
   PCONNECTION_ENDPOINT Connection,

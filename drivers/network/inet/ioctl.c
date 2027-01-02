@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <libernt/drivers/tcplisten.h>
 #include <dispatch.h>
 #include <tcpip_undoc.h>
 
@@ -113,6 +114,10 @@ DispTdiSetInformationEx(PIRP Irp, PIO_STACK_LOCATION Stack)
 
     if (!Input || Size < Header || Input->BufferSize > Size - Header)
         return STATUS_INVALID_PARAMETER;
+    if (Irp->RequestorMode != KernelMode && Input->ID.toi_class == INFO_CLASS_PROTOCOL &&
+        Input->ID.toi_id == AO_OPTION_TCP_START_LISTENER &&
+        (Input->ID.toi_type == INFO_TYPE_ADDRESS_OBJECT || Input->ID.toi_type == INFO_TYPE_CONNECTION))
+        return STATUS_ACCESS_DENIED;
     if (Input->ID.toi_type == INFO_TYPE_CONNECTION && Kind == TDI_CONNECTION_FILE)
         return SetConnectionEndpointInfo(&Input->ID, Transport->Handle.ConnectionContext, Input->Buffer, Input->BufferSize);
     if (Input->ID.toi_type == INFO_TYPE_CONNECTION || Input->ID.toi_type == INFO_TYPE_ADDRESS_OBJECT)

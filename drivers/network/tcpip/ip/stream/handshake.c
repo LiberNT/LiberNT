@@ -64,24 +64,28 @@ MpTcpAllowPath(PTCP_PCB Owner, PTCP_PCB Child)
     return Allow && TCPAllocatePortForAddress(&Local, WH2N(Child->local_port)) != (UINT)-1;
 }
 
-static BOOLEAN TCPAuthorizeListen(PCONNECTION_ENDPOINT Connection)
+static BOOLEAN TCPAuthorizeListenForProcess(PADDRESS_FILE AddrFile, ULONG64 EndpointId, HANDLE ProcessId)
 {
-    PADDRESS_FILE AddrFile = Connection->AddressFile;
     WFP_SHIM_ENDPOINT Endpoint;
 
     if (AddrFile->Address.Type == IP_ADDRESS_V6)
         return TRUE;
 
     RtlZeroMemory(&Endpoint, sizeof(Endpoint));
-    Endpoint.EndpointId = Connection->WfpEndpointId;
+    Endpoint.EndpointId = EndpointId;
     Endpoint.WildcardAddress = AddrIsUnspecified(&AddrFile->Address);
     Endpoint.Protocol = IPPROTO_TCP;
     Endpoint.LocalAddress = DN2H(AddrFile->Address.Address.IPv4Address);
     Endpoint.LocalPort = WN2H(AddrFile->Port);
     Endpoint.InterfaceType = (Endpoint.LocalAddress >> 24) == 127 ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
-    Endpoint.ProcessId = AddrFile->ProcessId;
+    Endpoint.ProcessId = ProcessId;
 
     return WfpShimAuthorizeListen(&Endpoint);
+}
+
+static BOOLEAN TCPAuthorizeListen(PCONNECTION_ENDPOINT Connection)
+{
+    return TCPAuthorizeListenForProcess(Connection->AddressFile, Connection->WfpEndpointId, Connection->AddressFile->ProcessId);
 }
 
 static NTSTATUS
@@ -490,6 +494,65 @@ StreamAccepted(PVOID Context, PTCP_PCB Child, err_t Error)
         return ERR_MEM;
     StreamDrainAccepts(Listener);
     return ERR_OK;
+}
+
+/* Acquire the transport listener of an address file, creating it when needed.
+ * TcpListenerForAccept reuses whatever listener exists; the bind-time requests
+ * enforce the sharing contract the binder asked for. The caller holds the
+ * tcpip core lock and the address file lock. */
+NTSTATUS
+TCPGetListener(PADDRESS_FILE AddressFile, TCP_LISTENER_REQUEST Request, PCONNECTION_ENDPOINT *Result)
+{
+    PCONNECTION_ENDPOINT Listener;
+    NTSTATUS Status;
+
+    ASSERT(LibTCPCoreHeld());
+    ASSERT_TCPIP_OBJECT_LOCKED(AddressFile);
+
+    *Result = NULL;
+    Listener = AddressFile->Listener;
+    if (Listener != NULL)
+    {
+        if (Request != TcpListenerForAccept &&
+            (Request != TcpListenerForSharedBind || !AddressFile->ListenerAllowsReuse))
+            return STATUS_SHARING_VIOLATION;
+        if (Request != TcpListenerForAccept &&
+            !TCPAuthorizeListenForProcess(AddressFile, Listener->WfpEndpointId, PsGetCurrentProcessId()))
+            return STATUS_ACCESS_DENIED;
+        ReferenceObject(Listener);
+        *Result = Listener;
+        return STATUS_SUCCESS;
+    }
+
+    AddressFile->ListenerAllowsReuse = (Request == TcpListenerForSharedBind);
+    Status = CreateListener(AddressFile, FALSE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Listener = AddressFile->Listener;
+    ASSERT(Listener != NULL);
+    ReferenceObject(Listener);
+    *Result = Listener;
+    return STATUS_SUCCESS;
+}
+
+/* AO_OPTION_TCP_START_LISTENER: a kernel client (the WSK subsystem) asks for
+ * the listener to exist and be authorized as soon as the address is bound, so
+ * bind-time redirection sees the real listener. */
+NTSTATUS
+TCPStartListenerAtBind(PADDRESS_FILE AddressFile, ULONG Reuse)
+{
+    PCONNECTION_ENDPOINT Listener;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    LOCK_TCPIP_CORE();
+    LockObject(AddressFile);
+    Status = TCPGetListener(AddressFile, Reuse ? TcpListenerForSharedBind : TcpListenerForBind, &Listener);
+    UnlockObject(AddressFile);
+    UNLOCK_TCPIP_CORE();
+    if (NT_SUCCESS(Status))
+        DereferenceObject(Listener);
+    return Status;
 }
 
 NTSTATUS

@@ -10,6 +10,7 @@
 #include "../tcpip/ip/datagram/options.h"
 #include <libernt/drivers/qosmark.h>
 #include <libernt/drivers/udprecv.h>
+#include <libernt/drivers/tcplisten.h>
 
 NTSTATUS
 InetChangeMembership(PVOID Owner, PIP_MEMBERSHIP_REQUEST Request)
@@ -202,6 +203,20 @@ SetAddressFileInfo(TDIObjectID *Id, PADDRESS_FILE File, PVOID Data, UINT Size)
         if (!Data)
             return STATUS_INVALID_PARAMETER;
         return ChangeGroup(File, Option == AO_OPTION_ADD_MCAST, Data, Size);
+    }
+    if (Option == AO_OPTION_TCP_START_LISTENER)
+    {
+        ULONG Reuse = 0;
+
+        if (File->Protocol != IPPROTO_TCP)
+            return TDI_INVALID_PARAMETER;
+        if (Size != 0)
+        {
+            if (!Data || Size != sizeof(Reuse))
+                return TDI_INVALID_PARAMETER;
+            RtlCopyMemory(&Reuse, Data, sizeof(Reuse));
+        }
+        return TCPStartListenerAtBind(File, Reuse);
     }
     if (Option == AO_OPTION_IPOPTIONS)
     {

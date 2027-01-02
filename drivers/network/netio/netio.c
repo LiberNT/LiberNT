@@ -54,6 +54,7 @@ THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR I
 #include <tcpioctl.h>
 #include <tdikrnl.h>
 #include <tdiinfo.h>
+#include <libernt/drivers/tcplisten.h>
 #include <tdi_proto.h>
 #include <tdiconn.h>
 
@@ -1044,6 +1045,12 @@ WskControlSocket(
                             }
                             PWSK_EVENT_CALLBACK_CONTROL Control = (WSK_EVENT_CALLBACK_CONTROL *)InputBuffer;
 
+                            if (Socket->WskFlags == WSK_FLAG_LISTEN_SOCKET &&
+                                (Control->EventMask & WSK_EVENT_ACCEPT) && Socket->LocalAddressHandle == NULL)
+                            {
+                                status = STATUS_INVALID_DEVICE_STATE;
+                                break;
+                            }
                             if (((Socket->CallbackMask & WSK_EVENT_ACCEPT) == 0) &&
                                 ((Control->EventMask & WSK_EVENT_ACCEPT) == WSK_EVENT_ACCEPT))
                             {
@@ -1227,6 +1234,8 @@ BindSocket(_In_ PWSK_SOCKET_INTERNAL Socket, _In_ PSOCKADDR LocalAddress)
 {
     PTRANSPORT_ADDRESS ta;
     NTSTATUS status;
+    HANDLE AddressHandle;
+    PFILE_OBJECT AddressFile;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
@@ -1238,11 +1247,27 @@ BindSocket(_In_ PWSK_SOCKET_INTERNAL Socket, _In_ PSOCKADDR LocalAddress)
         return STATUS_INSUFFICIENT_RESOURCES;
 
     status = TdiOpenAddressFile(&Socket->TdiName,
-                                ta, AFD_SHARE_REUSE, &Socket->LocalAddressHandle, &Socket->LocalAddressFile);
+                                ta, AFD_SHARE_REUSE, &AddressHandle, &AddressFile);
 
     ExFreePoolWithTag(ta, TAG_NETIO);
     if (NT_SUCCESS(status))
+    {
+        if (Socket->WskFlags == WSK_FLAG_LISTEN_SOCKET)
+        {
+            ULONG Reuse = (Socket->Flags & SO_REUSEADDR) != 0;
+            status = TdiSetInformationEx(AddressFile, CO_TL_ENTITY, 0, INFO_CLASS_PROTOCOL,
+                                         INFO_TYPE_ADDRESS_OBJECT, AO_OPTION_TCP_START_LISTENER, &Reuse, sizeof(Reuse));
+            if (!NT_SUCCESS(status))
+            {
+                ObDereferenceObject(AddressFile);
+                ZwClose(AddressHandle);
+                return status;
+            }
+        }
+        Socket->LocalAddressHandle = AddressHandle;
+        Socket->LocalAddressFile = AddressFile;
         memcpy(&Socket->LocalAddress, LocalAddress, sizeof(Socket->LocalAddress));
+    }
 
     return status;
 }

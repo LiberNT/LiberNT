@@ -174,8 +174,9 @@ typedef struct _ADDRESS_FILE {
     ULONG InitialRto;
     BOOLEAN PendingNoDelaySet;
     BOOLEAN PendingNoDelay;
+    BOOLEAN ListenerAllowsReuse;
     struct _CONNECTION_ENDPOINT *Listener;
-    /* Associated listener (see transport/tcp/accept.c) */
+    /* Associated listener, created at bind time or first listen (see ip/stream/handshake.c) */
     IP_ADDRESS AddrCache;                 /* One entry address cache (destination
                                              address of last packet transmitted) */
     HANDLE ProcessId;                     /* Creator process ID */
