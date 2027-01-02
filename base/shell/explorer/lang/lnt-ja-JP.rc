@@ -175,7 +175,6 @@ BEGIN
     IDS_TFY_SHOT_SAVED "デスクトップに保存しました"
     IDS_TFY_SHOT_SAVING "デスクトップに保存しています..."
     IDS_TFY_SHOT_SAVEFAILED "デスクトップに保存できませんでした"
-    IDS_TFY_SHOT_NAME "スクリーンショット"
     IDS_TFY_VOL_SPEAKERS "スピーカー"
     IDS_TFY_VOL_SYSTEMSOUNDS "システム サウンド"
     IDS_TFY_VOL_OPENMIXER "音量ミキサーを開く"

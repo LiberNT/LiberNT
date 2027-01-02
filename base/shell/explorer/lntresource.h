@@ -35,7 +35,6 @@
 #define IDS_TFY_SHOT_SAVED                 1033
 #define IDS_TFY_SHOT_SAVING                1034
 #define IDS_TFY_SHOT_SAVEFAILED            1035
-#define IDS_TFY_SHOT_NAME                  1036
 #define IDS_TFY_VOL_SPEAKERS               1037
 #define IDS_TFY_VOL_SYSTEMSOUNDS           1038
 #define IDS_TFY_VOL_OPENMIXER              1039

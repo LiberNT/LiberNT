@@ -5088,13 +5088,13 @@ TfyShotMakePath(LPWSTR pszPath)
     {
         if (n == 1)
         {
-            StringCchPrintfW(szName, _countof(szName), L"%s %04u-%02u-%02u %02u%02u%02u.png",
-                             TfyRes(IDS_TFY_SHOT_NAME), st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+            StringCchPrintfW(szName, _countof(szName), L"Screenshot %04u-%02u-%02u %02u%02u%02u.png",
+                             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
         }
         else
         {
-            StringCchPrintfW(szName, _countof(szName), L"%s %04u-%02u-%02u %02u%02u%02u (%u).png",
-                             TfyRes(IDS_TFY_SHOT_NAME), st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, n);
+            StringCchPrintfW(szName, _countof(szName), L"Screenshot %04u-%02u-%02u %02u%02u%02u (%u).png",
+                             st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, n);
         }
         if (!PathCombineW(pszPath, szDir, szName))
             return FALSE;

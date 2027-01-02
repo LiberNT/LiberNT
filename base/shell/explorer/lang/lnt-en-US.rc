@@ -37,7 +37,6 @@ BEGIN
     IDS_TFY_SHOT_SAVED "Saved to Desktop"
     IDS_TFY_SHOT_SAVING "Saving to Desktop..."
     IDS_TFY_SHOT_SAVEFAILED "Could not save to Desktop"
-    IDS_TFY_SHOT_NAME "Screenshot"
     IDS_TFY_VOL_SPEAKERS "Speakers"
     IDS_TFY_VOL_SYSTEMSOUNDS "System Sounds"
     IDS_TFY_VOL_OPENMIXER "Open volume mixer"
