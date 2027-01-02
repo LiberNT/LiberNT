@@ -603,3 +603,79 @@ START_TEST(movevolume)
     }
     CleanupDirs();
 }
+
+START_TEST(pausecmd)
+{
+    static const CHAR EnglishPrompt[] = "Press any key to continue . . . \r\n";
+    static const PCSTR Requests[] = { "pause /?", "pause/?", "pause /?x", "pause / ?",
+                                      "pause x /?", "pause /q /?", "pause /,?", "pause /;?", "pause /=?",
+                                      "pause /\"x\" /?" };
+    static const PCSTR Waiting[] = { "pause more", "pause /x", "pause \"/?\"", "pause / /?", "pause //?",
+                                     "pause /\"x/?\"" };
+    CMD_RESULT Result, PromptControl, HelpControl;
+    CHAR Batch[512], Expected[FILEOPS_OUTPUT_SIZE];
+    SIZE_T Index;
+
+    if (!SetupDirs("p"))
+        return;
+
+    if (!RunCmd("pause", "A", &PromptControl) ||
+        !RunCmd("pause /?", "A", &HelpControl))
+    {
+        CleanupDirs();
+        return;
+    }
+    ok(*PromptControl.Out, "pause printed no prompt\n");
+    ok(!*PromptControl.Err, "pause wrote %s to stderr\n", PromptControl.Err);
+    ok(PromptControl.Exit == 0, "pause returned %lu\n", PromptControl.Exit);
+    ok(*HelpControl.Out, "pause /? printed no help\n");
+    ok(!*HelpControl.Err, "pause /? wrote %s to stderr\n", HelpControl.Err);
+    ok(HelpControl.Exit == 1, "pause /? returned %lu\n", HelpControl.Exit);
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+    {
+        ok(!strcmp(PromptControl.Out, EnglishPrompt), "pause printed %s\n", PromptControl.Out);
+        ok(strstr(HelpControl.Out, "Suspends processing of a batch program") ||
+           strstr(HelpControl.Out, "PAUSE displays a message"), "pause /? printed %s\n", HelpControl.Out);
+    }
+
+    CheckCmd("pause", "A", PromptControl.Out, "", 0);
+    CheckCmd("pause", "", PromptControl.Out, "", 0);
+    for (Index = 0; Index < ARRAYSIZE(Waiting); ++Index)
+        CheckCmd(Waiting[Index], "A", PromptControl.Out, "", 0);
+    StringCbPrintfA(Expected, sizeof(Expected), "%sPAUSE_TEXT=BCD\r\n", PromptControl.Out);
+    CheckCmd("pause&set /p PAUSE_TEXT=&set PAUSE_TEXT", "ABCD\r\n", Expected, "", 0);
+
+    for (Index = 0; Index < ARRAYSIZE(Requests); ++Index)
+    {
+        if (RunCmd(Requests[Index], "A", &Result))
+        {
+            ok(strstr(Result.Out, HelpControl.Out) != NULL, "%s printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 1, "%s returned %lu\n", Requests[Index], Result.Exit);
+        }
+        StringCbPrintfA(Batch, sizeof(Batch), "@echo off\r\ncmd /d /c exit 7\r\n%s\r\n"
+                        "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n", Requests[Index]);
+        WriteText("wait.cmd", Batch);
+        if (RunCmd("wait.cmd", "A", &Result))
+        {
+            ok(strstr(Result.Out, HelpControl.Out) != NULL, "%s in batch printed %s\n", Requests[Index], Result.Out);
+            ok(!*Result.Err, "%s in batch wrote %s to stderr\n", Requests[Index], Result.Err);
+            ok(Result.Exit == 7, "%s changed the previous status: %lu\n", Requests[Index], Result.Exit);
+        }
+    }
+
+    WriteText("pausein.cmd", "@echo off\r\npause /\"x/?\"\r\nset /p PAUSE_TEXT=\r\nset PAUSE_TEXT\r\n");
+    StringCbPrintfA(Expected, sizeof(Expected), "%sPAUSE_TEXT=BCD\r\n", PromptControl.Out);
+    CheckCmd("pausein.cmd", "ABCD\r\n", Expected, "", 0);
+    WriteText("pausein.cmd", "@echo off\r\npause /\"x\" /?\r\nset /p PAUSE_TEXT=\r\nset PAUSE_TEXT\r\n");
+    StringCbPrintfA(Expected, sizeof(Expected), "%sPAUSE_TEXT=ABCD\r\n", HelpControl.Out);
+    CheckCmd("pausein.cmd", "ABCD\r\n", Expected, "", 0);
+
+    WriteText("wait.cmd", "@echo off\r\ncmd /d /c exit 7\r\npause /\"x/?\"\r\n"
+              "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n");
+    CheckCmd("wait.cmd", "A", PromptControl.Out, "", 7);
+    WriteText("wait.cmd", "@echo off\r\ncmd /d /c exit 7\r\npause\r\n"
+              "if errorlevel 7 if not errorlevel 8 exit /b 7\r\nexit /b 0\r\n");
+    CheckCmd("wait.cmd", "", PromptControl.Out, "", 7);
+    CleanupDirs();
+}
