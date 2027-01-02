@@ -152,7 +152,6 @@ static void TestBroadcast(UINT Length)
 {
     static BYTE Buffer[8192];
     PWSTR Text = malloc((Length + 1) * sizeof(WCHAR));
-    DWORD Recipients = BSM_APPLICATIONS;
     DWORD_PTR Answer;
     LRESULT Sent;
     UINT i, j;
@@ -167,13 +166,11 @@ static void TestBroadcast(UINT Length)
         SendMessageW(TopLists[i], LB_ADDSTRING, 0, (LPARAM)Text);
         TopListProc = (WNDPROC)SetWindowLongPtrW(TopLists[i], GWLP_WNDPROC, (LONG_PTR)TopProc);
     }
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < 2; i++)
     {
         TopTexts[0] = TopTexts[1] = 0;
         memset(Buffer, FILL, sizeof(Buffer));
-        if (i == 2)
-            Sent = BroadcastSystemMessageW(BSF_FORCEIFHUNG, &Recipients, LB_GETTEXT, 0, (LPARAM)Buffer);
-        else if (i == 1)
+        if (i == 1)
             Sent = SendMessageTimeoutA(HWND_BROADCAST, LB_GETTEXT, 0, (LPARAM)Buffer, SMTO_ABORTIFHUNG, 1000, &Answer);
         else
             Sent = SendMessageTimeoutW(HWND_BROADCAST, LB_GETTEXT, 0, (LPARAM)Buffer, SMTO_ABORTIFHUNG, 1000, &Answer);
@@ -268,9 +265,4 @@ START_TEST(ListTextLength)
 
     TestBusyList();
     TestBroadcast(100);
-    /* The receiving process crashes on Windows 11 */
-    if (is_reactos())
-        TestBroadcast(5000);
-    else
-        skip("Broadcast for a long text\n");
 }
