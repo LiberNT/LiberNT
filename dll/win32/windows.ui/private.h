@@ -45,7 +45,6 @@
 #include "windows.ui.shell.h"
 #ifdef __LIBERNT__
 #include "windows.devices.input.h"
-#include "windows.ui.composition.h"
 #define WIDL_using_Windows_ApplicationModel_DataTransfer_DragDrop_Core
 #include "windows.applicationmodel.datatransfer.dragdrop.core.h"
 #include "dragdropinterop.h"
@@ -59,7 +58,6 @@ extern IActivationFactory *inputpane_factory;
 extern IActivationFactory *corewindow_factory;
 #ifdef __LIBERNT__
 extern IActivationFactory *pendevice_factory;
-extern IActivationFactory *compositor_factory;
 extern IActivationFactory *dragdropmanager_factory;
 #endif
 

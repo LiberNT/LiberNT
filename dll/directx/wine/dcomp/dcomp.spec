@@ -24,7 +24,7 @@
 @ stdcall DCompositionWaitForCompositorClock(long ptr long)
 @ stub DeserializeEffectDescription
 @ stdcall -private DllCanUnloadNow()
-@ stub DllGetActivationFactory
+@ stdcall -private DllGetActivationFactory(ptr ptr)
 @ stub -private DllGetClassObject
 @ stdcall DwmEnableMMCSS(long)
 @ stdcall DwmFlush()

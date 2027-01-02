@@ -317,6 +317,7 @@ mshtml.tlb
 coremessaging.dll
 appxdeploymentclient.dll
 cryptowinrt.dll
+dcomp.dll
 graphicscapture.dll
 installservice.dll
 threadpoolwinrt.dll

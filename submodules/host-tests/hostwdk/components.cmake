@@ -13,7 +13,7 @@ set(HOSTWDK_COMPONENTS
     uxtheme vc4kmt vhdmp wddm_bridge wdf01000 win32k win32kbase win32kfull winsrv fontdrvhost gdi32full winload wlansvc wevtsvc bcmgenet btrfs basesrv d3d12_apitest dc21x4 e1000e exfat ext4
     kdnet kd_usbnet lsasrv samsrv secur32 scsiport stornvme usbrndis usbuhci videoprt vmbus rpcrt4 pcmcia fastfat wdfldr syssetup
     winlogon netio sffdisk sffp_sd classpnp pciidex btha2dp vbthhci ufx01000 rdbsslib services setuplib_static mscoree ks userenv hdaudio
-    dbghelp opengl32 rdpserver umpnpmgr csrsrv portcls wificx kernel32 liberpy hdgfx cdrom parport qmgr
+    dbghelp dcomp opengl32 rdpserver umpnpmgr csrsrv portcls wificx kernel32 liberpy hdgfx cdrom parport qmgr
     cdfs udfs mrvlwifi cyw43455 mstsc msi shell32 comctl32 gdiplus dmusic msctf bluetoothapis conhost cmd ftp nwifi ksecdd msgina
     spbcx msgpioclx rtkbtfw ifmon netsh taskmgr applaunch systemsettings lxcore hidi2c smss libernt lntupdate jscript oleaut32 xinput1_4 hal setuplib wow64win dhcpcsvc
     nslookup itss ntfslib_new comctl32_v6 blrtl ws2_32 cryptnet basesrv)

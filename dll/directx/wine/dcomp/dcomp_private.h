@@ -304,6 +304,22 @@ struct IDCompositionSurface
     const IDCompositionSurfaceVtbl *lpVtbl;
 };
 
+typedef struct IDCompositionSurfaceFactory
+{
+    const struct IDCompositionSurfaceFactoryVtbl *lpVtbl;
+} IDCompositionSurfaceFactory;
+
+struct IDCompositionSurfaceFactoryVtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionSurfaceFactory *iface, REFIID iid, void **out);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionSurfaceFactory *iface);
+    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionSurfaceFactory *iface);
+    HRESULT (STDMETHODCALLTYPE *CreateSurface)(IDCompositionSurfaceFactory *iface, UINT width, UINT height,
+            DXGI_FORMAT format, DXGI_ALPHA_MODE alpha_mode, IDCompositionSurface **out);
+    HRESULT (STDMETHODCALLTYPE *CreateVirtualSurface)(IDCompositionSurfaceFactory *iface, UINT width, UINT height,
+            DXGI_FORMAT format, DXGI_ALPHA_MODE alpha_mode, IDCompositionVirtualSurface **out);
+};
+
 typedef struct IDCompositionDeviceVtbl
 {
     HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionDevice *, REFIID, void **);

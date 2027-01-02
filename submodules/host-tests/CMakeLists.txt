@@ -694,6 +694,10 @@ if(BUILD_TESTING AND HOST_TEST_JSCRIPT)
 endif()
 
 if(BUILD_TESTING)
+    add_subdirectory(dcomp)
+endif()
+
+if(BUILD_TESTING)
     add_subdirectory(ifmon)
 endif()
 

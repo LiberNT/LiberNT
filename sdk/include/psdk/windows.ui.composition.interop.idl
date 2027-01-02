@@ -21,10 +21,39 @@
 #endif
 
 import "windows.ui.composition.idl";
+import "windows.ui.composition.desktop.idl";
 import "sdkddkver.h";
 
 namespace Windows.UI.Composition {
+    interface ICompositionDrawingSurfaceInterop;
+    interface ICompositionGraphicsDeviceInterop;
     interface ICompositorInterop;
+
+    [
+        object,
+        uuid(fd04e6e3-fe0c-4c3c-ab19-a07601a576ee),
+        pointer_default(unique)
+    ]
+    interface ICompositionDrawingSurfaceInterop : IUnknown
+    {
+        HRESULT BeginDraw([in] const RECT *rect, [in] REFIID iid, [out, iid_is(iid)] void **object, [out] POINT *offset);
+        HRESULT EndDraw();
+        HRESULT Resize([in] SIZE size);
+        HRESULT Scroll([in] const RECT *scroll, [in] const RECT *clip, [in] int x, [in] int y);
+        HRESULT ResumeDraw();
+        HRESULT SuspendDraw();
+    };
+
+    [
+        object,
+        uuid(a116ff71-f8bf-4c8a-9c98-70779a32a9c8),
+        pointer_default(unique)
+    ]
+    interface ICompositionGraphicsDeviceInterop : IUnknown
+    {
+        HRESULT GetRenderingDevice([out, retval] IUnknown **value);
+        HRESULT SetRenderingDevice([in] IUnknown *value);
+    };
 
     [
         object,
@@ -36,5 +65,20 @@ namespace Windows.UI.Composition {
         HRESULT CreateCompositionSurfaceForHandle([in] HANDLE swapchain, [out, retval] ICompositionSurface **result);
         HRESULT CreateCompositionSurfaceForSwapChain([in] IUnknown *swapchain, [out, retval] ICompositionSurface **result);
         HRESULT CreateGraphicsDevice([in] IUnknown *device, [out, retval] ICompositionGraphicsDevice **result);
+    };
+}
+
+namespace Windows.UI.Composition.Desktop {
+    interface ICompositorDesktopInterop;
+
+    [
+        object,
+        uuid(29e691fa-4567-4dca-b319-d0f207eb6807),
+        pointer_default(unique)
+    ]
+    interface ICompositorDesktopInterop : IUnknown
+    {
+        HRESULT CreateDesktopWindowTarget([in] HWND window, [in] BOOL topmost, [out, retval] IDesktopWindowTarget **result);
+        HRESULT EnsureOnThread([in] DWORD thread);
     };
 }

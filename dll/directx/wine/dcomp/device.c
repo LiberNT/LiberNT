@@ -122,11 +122,6 @@ typedef struct IDCompositionDeviceInternal2
     const struct IDCompositionDeviceInternal2Vtbl *lpVtbl;
 } IDCompositionDeviceInternal2;
 
-typedef struct IDCompositionSurfaceFactory
-{
-    const struct IDCompositionSurfaceFactoryVtbl *lpVtbl;
-} IDCompositionSurfaceFactory;
-
 struct dcomp_device
 {
     IDCompositionDevice IDCompositionDevice_iface;
@@ -3385,17 +3380,6 @@ static const IDCompositionDeviceVtbl dcomp_device_vtbl =
 };
 
 /* ==================== IDCompositionSurfaceFactory ==================== */
-
-struct IDCompositionSurfaceFactoryVtbl
-{
-    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionSurfaceFactory *iface, REFIID iid, void **out);
-    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionSurfaceFactory *iface);
-    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionSurfaceFactory *iface);
-    HRESULT (STDMETHODCALLTYPE *CreateSurface)(IDCompositionSurfaceFactory *iface, UINT width, UINT height,
-            DXGI_FORMAT format, DXGI_ALPHA_MODE alpha_mode, IDCompositionSurface **out);
-    HRESULT (STDMETHODCALLTYPE *CreateVirtualSurface)(IDCompositionSurfaceFactory *iface, UINT width, UINT height,
-            DXGI_FORMAT format, DXGI_ALPHA_MODE alpha_mode, IDCompositionVirtualSurface **out);
-};
 
 struct dcomp_surface_factory
 {

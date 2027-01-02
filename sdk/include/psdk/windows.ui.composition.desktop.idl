@@ -1,0 +1,37 @@
+/*
+ * PROJECT:     LiberNT SDK
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Windows.UI.Composition.Desktop definitions
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#ifdef __WIDL__
+#pragma winrt ns_prefix
+#endif
+
+import "windows.ui.composition.idl";
+
+namespace Windows.UI.Composition.Desktop {
+    interface IDesktopWindowTarget;
+    runtimeclass DesktopWindowTarget;
+
+    [
+        contract(Windows.Foundation.UniversalApiContract, 6.0),
+        exclusiveto(Windows.UI.Composition.Desktop.DesktopWindowTarget),
+        uuid(6329d6ca-3366-490e-9db3-25312929ac51)
+    ]
+    interface IDesktopWindowTarget : IInspectable
+    {
+        [propget] HRESULT IsTopmost([out, retval] boolean *value);
+    }
+
+    [
+        contract(Windows.Foundation.UniversalApiContract, 6.0),
+        marshaling_behavior(agile),
+        threading(both)
+    ]
+    runtimeclass DesktopWindowTarget : Windows.UI.Composition.CompositionTarget
+    {
+        [default] interface Windows.UI.Composition.Desktop.IDesktopWindowTarget;
+    }
+}

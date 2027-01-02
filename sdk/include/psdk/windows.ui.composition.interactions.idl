@@ -1,0 +1,114 @@
+/*
+ * PROJECT:     LiberNT SDK
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Windows.UI.Composition.Interactions definitions
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#ifdef __WIDL__
+#pragma winrt ns_prefix
+#endif
+
+import "windows.ui.composition.idl";
+import "windows.ui.input.idl";
+
+namespace Windows.UI.Composition.Interactions {
+    typedef enum InteractionChainingMode InteractionChainingMode;
+    typedef enum InteractionSourceMode InteractionSourceMode;
+    typedef enum VisualInteractionSourceRedirectionMode VisualInteractionSourceRedirectionMode;
+
+    interface ICompositionInteractionSource;
+    interface IVisualInteractionSource;
+    interface IVisualInteractionSourceStatics;
+    runtimeclass VisualInteractionSource;
+
+    [
+        contract(Windows.Foundation.UniversalApiContract, 3.0)
+    ]
+    enum InteractionChainingMode
+    {
+        Auto                           = 0,
+        Always                         = 1,
+        Never                          = 2
+    };
+
+    [
+        contract(Windows.Foundation.UniversalApiContract, 3.0)
+    ]
+    enum InteractionSourceMode
+    {
+        Disabled                       = 0,
+        EnabledWithInertia             = 1,
+        EnabledWithoutInertia          = 2
+    };
+
+    [
+        contract(Windows.Foundation.UniversalApiContract, 3.0)
+    ]
+    enum VisualInteractionSourceRedirectionMode
+    {
+        Off                            = 0,
+        CapableTouchpadOnly            = 1,
+        PointerWheelOnly               = 2,
+        CapableTouchpadAndPointerWheel = 3
+    };
+
+    [
+        contract(Windows.Foundation.UniversalApiContract, 3.0),
+        uuid(043b2431-06e3-495a-ba54-409f0017fac0)
+    ]
+    interface ICompositionInteractionSource : IInspectable
+    {
+    }
+
+    [
+        contract(Windows.Foundation.UniversalApiContract, 3.0),
+        exclusiveto(Windows.UI.Composition.Interactions.VisualInteractionSource),
+        uuid(ca0e8a86-d8d6-4111-b088-70347bd2b0ed)
+    ]
+    interface IVisualInteractionSource : IInspectable
+    {
+        [propget] HRESULT IsPositionXRailsEnabled([out, retval] boolean *value);
+        [propput] HRESULT IsPositionXRailsEnabled([in] boolean value);
+        [propget] HRESULT IsPositionYRailsEnabled([out, retval] boolean *value);
+        [propput] HRESULT IsPositionYRailsEnabled([in] boolean value);
+        [propget] HRESULT ManipulationRedirectionMode([out, retval] Windows.UI.Composition.Interactions.VisualInteractionSourceRedirectionMode *value);
+        [propput] HRESULT ManipulationRedirectionMode([in] Windows.UI.Composition.Interactions.VisualInteractionSourceRedirectionMode value);
+        [propget] HRESULT PositionXChainingMode([out, retval] Windows.UI.Composition.Interactions.InteractionChainingMode *value);
+        [propput] HRESULT PositionXChainingMode([in] Windows.UI.Composition.Interactions.InteractionChainingMode value);
+        [propget] HRESULT PositionXSourceMode([out, retval] Windows.UI.Composition.Interactions.InteractionSourceMode *value);
+        [propput] HRESULT PositionXSourceMode([in] Windows.UI.Composition.Interactions.InteractionSourceMode value);
+        [propget] HRESULT PositionYChainingMode([out, retval] Windows.UI.Composition.Interactions.InteractionChainingMode *value);
+        [propput] HRESULT PositionYChainingMode([in] Windows.UI.Composition.Interactions.InteractionChainingMode value);
+        [propget] HRESULT PositionYSourceMode([out, retval] Windows.UI.Composition.Interactions.InteractionSourceMode *value);
+        [propput] HRESULT PositionYSourceMode([in] Windows.UI.Composition.Interactions.InteractionSourceMode value);
+        [propget] HRESULT ScaleChainingMode([out, retval] Windows.UI.Composition.Interactions.InteractionChainingMode *value);
+        [propput] HRESULT ScaleChainingMode([in] Windows.UI.Composition.Interactions.InteractionChainingMode value);
+        [propget] HRESULT ScaleSourceMode([out, retval] Windows.UI.Composition.Interactions.InteractionSourceMode *value);
+        [propput] HRESULT ScaleSourceMode([in] Windows.UI.Composition.Interactions.InteractionSourceMode value);
+        [propget] HRESULT Source([out, retval] Windows.UI.Composition.Visual **value);
+        HRESULT TryRedirectForManipulation([in] Windows.UI.Input.PointerPoint *point);
+    }
+
+    [
+        contract(Windows.Foundation.UniversalApiContract, 3.0),
+        exclusiveto(Windows.UI.Composition.Interactions.VisualInteractionSource),
+        uuid(369965e1-8645-4f75-ba00-6479cd10c8e6)
+    ]
+    interface IVisualInteractionSourceStatics : IInspectable
+    {
+        HRESULT Create([in] Windows.UI.Composition.Visual *source, [out, retval] Windows.UI.Composition.Interactions.VisualInteractionSource **result);
+    }
+
+    [
+        contract(Windows.Foundation.UniversalApiContract, 3.0),
+        marshaling_behavior(agile),
+        static(Windows.UI.Composition.Interactions.IVisualInteractionSourceStatics, Windows.Foundation.UniversalApiContract, 3.0),
+        threading(both)
+    ]
+    runtimeclass VisualInteractionSource : Windows.UI.Composition.CompositionObject
+    {
+        [default] interface Windows.UI.Composition.Interactions.IVisualInteractionSource;
+        interface Windows.UI.Composition.Interactions.ICompositionInteractionSource;
+    }
+}

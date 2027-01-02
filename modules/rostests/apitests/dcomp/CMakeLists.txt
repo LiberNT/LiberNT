@@ -13,6 +13,9 @@ add_executable(dcomp_apitest
     visual_input.c
     visual_relative.c
     visual_tree.c
+    winrt_composition.c
+    winrt_expression.c
+    winrt_updates.c
     testlist.c)
 
 set_module_type(dcomp_apitest win32cui)
