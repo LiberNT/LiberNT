@@ -185,6 +185,7 @@ typedef struct tagGROUP_INFO
   INT iExtendedImage;
   RECT rcHeader;
   RECT rcGroup;
+  INT footerTop;
 } GROUP_INFO;
 #endif
 
@@ -215,6 +216,7 @@ typedef struct tagITEM_INFO
   INT groupLabelWidth;     /* 0 when not measured yet */
   INT groupRank;           /* place in the order of the groups, -1 without a group; set by the group layout */
   POINT groupPos;          /* set by the group layout; y is INT_MIN when the item is not shown */
+  INT groupHiddenTop;
   struct tagITEM_INFO *groupNext; /* only used while the group layout is computed */
   BOOL position_pending;
 #endif
@@ -417,6 +419,7 @@ typedef struct tagLISTVIEW_INFO
   INT groupItemCount;
   INT groupViewHeight;
   INT groupViewWidth;
+  INT groupRowsWidth;
   DWORD groupLayoutView;
   INT groupLayoutItemHeight;
   INT groupLayoutItemWidth;
@@ -3377,6 +3380,7 @@ static LRESULT LISTVIEW_SetWorkAreas(LISTVIEW_INFO *infoPtr, INT count, const RE
     if (count)
         memcpy(infoPtr->rcWorkAreas, areas, count * sizeof(RECT));
     infoPtr->nWorkAreas = count;
+    if (LISTVIEW_IsGroupLayout(infoPtr)) LISTVIEW_GroupsChanged(infoPtr);
     /* FIXME: Windows also moves the existing icons into the new work areas */
     return 0;
 }
@@ -3414,7 +3418,7 @@ static void LISTVIEW_GetAreaRect(const LISTVIEW_INFO *infoPtr, LPRECT lprcView)
     if (LISTVIEW_IsGroupLayout(infoPtr))
     {
         LISTVIEW_UpdateGroupLayout((LISTVIEW_INFO *)infoPtr);
-        lprcView->right = infoPtr->uView == LV_VIEW_DETAILS ? infoPtr->nItemWidth : infoPtr->groupViewWidth;
+        lprcView->right = infoPtr->uView == LV_VIEW_DETAILS ? infoPtr->nItemWidth : infoPtr->groupRowsWidth;
         lprcView->bottom = infoPtr->groupViewHeight;
         return;
     }
@@ -6517,6 +6521,9 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
 enddraw:
     /* For LVS_EX_GRIDLINES go and draw lines */
     /*  This includes the case where there were *no* items */
+#ifdef __LIBERNT__
+    if (!LISTVIEW_IsGroupLayout(infoPtr))
+#endif
     if ((infoPtr->uView == LV_VIEW_DETAILS) && infoPtr->dwLvExStyle & LVS_EX_GRIDLINES)
         LISTVIEW_RefreshReportGrid(infoPtr, hdc);
 
@@ -8688,6 +8695,16 @@ static BOOL LISTVIEW_GetSubItemRect(const LISTVIEW_INFO *infoPtr, INT item, LPRE
     LISTVIEW_GetOrigin(infoPtr, &origin);
     /* this works for any item index, no matter if it exists or not */
     y = item * infoPtr->nItemHeight + origin.y;
+#ifdef __LIBERNT__
+    if (LISTVIEW_IsGroupLayout(infoPtr))
+    {
+        const POINT *pos = LISTVIEW_GroupItemPos(infoPtr, item);
+        const ITEM_INFO *info = LISTVIEW_GetItemInfo(infoPtr, item);
+
+        if (pos && pos->y != INT_MIN) y = pos->y + origin.y;
+        else if (info && info->group) y = info->groupHiddenTop + origin.y;
+    }
+#endif
 
     if (infoPtr->hwndHeader && SendMessageW(infoPtr->hwndHeader, HDM_GETITEMRECT, lprc->top, (LPARAM)&rect))
     {
@@ -13244,6 +13261,7 @@ static LRESULT LISTVIEW_SetFont(LISTVIEW_INFO *infoPtr, HFONT hFont, WORD fRedra
 #endif
     LISTVIEW_SaveTextMetrics(infoPtr);
 #ifdef __LIBERNT__
+    LISTVIEW_InvalidateGroupLayout(infoPtr);
     LISTVIEW_ResetGroupLabels(infoPtr, FALSE);
 #endif
 
@@ -13263,7 +13281,6 @@ static LRESULT LISTVIEW_SetFont(LISTVIEW_INFO *infoPtr, HFONT hFont, WORD fRedra
 #ifdef __LIBERNT__
     if (LISTVIEW_IsGroupCellLayout(infoPtr))
     {
-        LISTVIEW_InvalidateGroupLayout(infoPtr);
         LISTVIEW_UpdateItemSize(infoPtr);
         LISTVIEW_UpdateScroll(infoPtr);
     }
@@ -13275,7 +13292,11 @@ static LRESULT LISTVIEW_SetFont(LISTVIEW_INFO *infoPtr, HFONT hFont, WORD fRedra
         LISTVIEW_UpdateSize(infoPtr);
         LISTVIEW_UpdateScroll(infoPtr);
     }
+#ifdef __LIBERNT__
+    else if (infoPtr->nItemHeight != oldHeight || LISTVIEW_IsGroupLayout(infoPtr))
+#else
     else if (infoPtr->nItemHeight != oldHeight)
+#endif
         LISTVIEW_UpdateScroll(infoPtr);
 
     if (fRedraw) LISTVIEW_InvalidateList(infoPtr);
@@ -13663,8 +13684,13 @@ static LRESULT LISTVIEW_SetVersion(LISTVIEW_INFO *infoPtr, INT iVersion)
 #ifdef __LIBERNT__
 #define GROUP_LABEL_LEFT     10
 #define GROUP_LABEL_TOP      2
-#define GROUP_HEADER_EXTRA   6
-#define GROUP_BOTTOM_PADDING 3
+#define GROUP_ROW_GAP        1
+#define GROUP_LINE_GAP       5
+#define GROUP_TEXT_MARGIN    2
+#define GROUP_LINE_LENGTH    300
+#define GROUP_PADDING        12
+#define GROUP_THEME_HEADER_PADDING 4
+#define GROUP_THEME_BOTTOM_PADDING 3
 #define GROUP_LABEL_PADDING 4
 #if __WINE_COMCTL32_VERSION == 6
 #define GROUP_STATE_PADDING 3
@@ -13720,19 +13746,6 @@ static BOOL LISTVIEW_IsGroupLayout(const LISTVIEW_INFO *infoPtr)
 static void LISTVIEW_InvalidateGroupLayout(LISTVIEW_INFO *infoPtr)
 {
     infoPtr->groupItemCount = -1;
-}
-
-static BOOL LISTVIEW_GroupIsShown(const LISTVIEW_INFO *infoPtr, const GROUP_INFO *group)
-{
-    INT i;
-
-    if (group->state & LVGS_HIDDEN) return FALSE;
-    for (i = 0; i < infoPtr->nItemCount; i++)
-    {
-        ITEM_INFO *item = LISTVIEW_GetItemInfo(infoPtr, i);
-        if (item && item->group == group) return TRUE;
-    }
-    return FALSE;
 }
 
 static BOOL LISTVIEW_IsGroupCellLayout(const LISTVIEW_INFO *infoPtr)
@@ -13803,6 +13816,23 @@ static INT LISTVIEW_GetItemDisplayWidth(const LISTVIEW_INFO *infoPtr, INT nItem)
     return LISTVIEW_AddGroupImages(infoPtr, width);
 }
 
+static INT LISTVIEW_GetGroupTextHeight(const LISTVIEW_INFO *infoPtr)
+{
+    HTHEME theme = GetWindowTheme(infoPtr->hwndSelf);
+    INT height = infoPtr->ntmHeight;
+    TEXTMETRICW metrics;
+    HDC hdc;
+
+    if (!theme || !IsThemePartDefined(theme, LVP_GROUPHEADER, 0)) return height;
+    hdc = GetDC(infoPtr->hwndSelf);
+    if (hdc)
+    {
+        if (SUCCEEDED(GetThemeTextMetrics(theme, hdc, LVP_GROUPHEADER, LVGH_OPEN, &metrics))) height = metrics.tmHeight;
+        ReleaseDC(infoPtr->hwndSelf, hdc);
+    }
+    return height;
+}
+
 /* Windows 11 keeps room for the vertical scroll bar even when it is not shown */
 static INT LISTVIEW_GetGroupRowWidth(const LISTVIEW_INFO *infoPtr)
 {
@@ -13843,7 +13873,8 @@ static ITEM_INFO *LISTVIEW_SortGroupItems(ITEM_INFO **list, INT count)
 static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
 {
     INT width = infoPtr->rcList.right - infoPtr->rcList.left;
-    INT header = infoPtr->ntmHeight + GROUP_HEADER_EXTRA;
+    INT textHeight, left = 0, down = 0, rowsWidth = 0;
+    BOOL themed = GetWindowTheme(infoPtr->hwndSelf) != NULL;
     INT g, i, y = 0, rowWidth = 0, rowLimit, count = 0, rank = 0;
     ITEM_INFO *items = NULL, **tail = &items, *item;
     ULONGLONG lastOrder = 0;
@@ -13878,6 +13909,17 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
         width = infoPtr->rcList.right - infoPtr->rcList.left;
         rowLimit = LISTVIEW_GetGroupRowWidth(infoPtr);
     }
+    textHeight = LISTVIEW_GetGroupTextHeight(infoPtr);
+    if (infoPtr->uView != LV_VIEW_DETAILS)
+    {
+        left = infoPtr->groupMetrics.Left;
+        rowLimit -= left + (INT)infoPtr->groupMetrics.Right;
+        if (infoPtr->nWorkAreas)
+        {
+            left += infoPtr->rcWorkAreas[0].left;
+            down = infoPtr->rcWorkAreas[0].top;
+        }
+    }
 
     for (i = 0; i < infoPtr->nItemCount; i++)
     {
@@ -13906,16 +13948,32 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
     for (g = 0; g < DPA_GetPtrCount(infoPtr->hdpaGroups); g++)
     {
         GROUP_INFO *group = DPA_GetPtr(infoPtr->hdpaGroups, g);
-        INT top = y, x = 0, rowsBottom;
-        BOOL any = FALSE;
+        INT top = y, x = 0, rowsBottom, header, footer, padding, texts;
+        BOOL any = FALSE, empty = TRUE, collapsed = (group->state & LVGS_COLLAPSED) != 0;
 
-        SetRectEmpty(&group->rcHeader);
-        SetRectEmpty(&group->rcGroup);
         for (item = items; item; item = item->groupNext)
-            if (item->group == group) item->groupRank = rank++;
-        if (!LISTVIEW_GroupIsShown(infoPtr, group)) continue;
+        {
+            if (item->group != group) continue;
+            item->groupRank = rank++;
+            empty = FALSE;
+        }
 
-        SetRect(&group->rcHeader, 0, top, width, top + header);
+        texts = GROUP_LABEL_TOP + (group->pszSubtitle ? 2 : 1) * textHeight;
+        footer = max((INT)infoPtr->groupMetrics.Bottom, group->pszFooter ? textHeight : 0);
+        padding = themed ? GROUP_THEME_BOTTOM_PADDING : GROUP_PADDING;
+        if (themed) header = max(texts + GROUP_THEME_HEADER_PADDING, (INT)infoPtr->groupMetrics.Top);
+        else header = max(texts, (INT)infoPtr->groupMetrics.Top) + GROUP_PADDING;
+        if (group->state & LVGS_NOHEADER)
+        {
+            header = footer = 0;
+            if (!themed) padding += GROUP_PADDING;
+        }
+        SetRect(&group->rcHeader, 0, top, width, top + (collapsed && !themed && header ? header - GROUP_PADDING : header));
+        if (empty)
+        {
+            SetRect(&group->rcGroup, 0, top, width, top);
+            continue;
+        }
         y = top + header;
         rowsBottom = y;
         for (item = items; item; item = item->groupNext)
@@ -13925,7 +13983,7 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
             {
                 item->groupPos.x = rowWidth;
                 item->groupPos.y = rowsBottom;
-                rowsBottom += infoPtr->nItemHeight;
+                rowsBottom += infoPtr->nItemHeight + GROUP_ROW_GAP;
             }
             else
             {
@@ -13934,12 +13992,13 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
                     x = 0;
                     rowsBottom += infoPtr->nItemHeight;
                 }
-                item->groupPos.x = x;
-                item->groupPos.y = rowsBottom;
+                item->groupPos.x = left + x;
+                item->groupPos.y = down + rowsBottom;
                 x += infoPtr->nItemWidth;
+                rowsWidth = max(rowsWidth, x);
                 if (cells && item->groupLabelWidth)
                 {
-                    INT right = item->groupPos.x + LISTVIEW_AddGroupImages(infoPtr, item->groupLabelWidth);
+                    INT right = x - infoPtr->nItemWidth + LISTVIEW_AddGroupImages(infoPtr, item->groupLabelWidth);
                     while (x < right) x += infoPtr->nItemWidth;
                 }
                 /* the owner added or changed this item during the measure, the next paint measures it */
@@ -13949,12 +14008,20 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
         }
         if (any && infoPtr->uView != LV_VIEW_DETAILS)
             rowsBottom += infoPtr->nItemHeight;
-        SetRect(&group->rcGroup, 0, top, width, rowsBottom + GROUP_BOTTOM_PADDING);
-        if (group->state & LVGS_COLLAPSED)
+        group->footerTop = collapsed ? y : rowsBottom + padding;
+        SetRect(&group->rcGroup, 0, top, width, rowsBottom + padding + footer);
+        if (collapsed)
         {
+            INT hiddenTop = group->rcHeader.bottom;
+
             for (item = items; item; item = item->groupNext)
-                if (item->group == group) item->groupPos.y = INT_MIN;
-            y = top + header;
+            {
+                if (item->group != group) continue;
+                item->groupPos.y = INT_MIN;
+                item->groupHiddenTop = hiddenTop;
+                hiddenTop += infoPtr->nItemHeight + GROUP_ROW_GAP;
+            }
+            y = top + header + footer;
         }
         else
         {
@@ -13964,6 +14031,7 @@ static void LISTVIEW_UpdateGroupLayout(LISTVIEW_INFO *infoPtr)
 
     infoPtr->groupItemCount = infoPtr->nItemCount;
     infoPtr->groupViewWidth = width;
+    infoPtr->groupRowsWidth = rowsWidth;
     infoPtr->groupViewHeight = y;
     infoPtr->groupLayoutView = infoPtr->uView;
     infoPtr->groupLayoutItemHeight = infoPtr->nItemHeight;
@@ -13978,6 +14046,17 @@ static const POINT *LISTVIEW_GroupItemPos(const LISTVIEW_INFO *infoPtr, INT nIte
     LISTVIEW_UpdateGroupLayout((LISTVIEW_INFO *)infoPtr);
     item = LISTVIEW_GetItemInfo(infoPtr, nItem);
     return item ? &item->groupPos : NULL;
+}
+
+static BOOL LISTVIEW_IsHiddenGroupItem(const LISTVIEW_INFO *infoPtr, INT nItem, RECT *rect)
+{
+    const POINT *pos;
+
+    if (!rect || !LISTVIEW_IsGroupLayout(infoPtr)) return FALSE;
+    pos = LISTVIEW_GroupItemPos(infoPtr, nItem);
+    if (!pos || pos->y != INT_MIN) return FALSE;
+    SetRectEmpty(rect);
+    return TRUE;
 }
 
 /* Left and Right go to the item nearest to one cell away, in any group, but never back */
@@ -14074,7 +14153,7 @@ static INT LISTVIEW_GroupNextPage(const LISTVIEW_INFO *infoPtr, INT nItem, BOOL 
     return LISTVIEW_GroupEndItem(infoPtr, below);
 }
 
-/* Returns the first or the last item in the order of the groups; it can be in a collapsed or hidden group */
+/* Returns the first or the last item in the order of the groups; it can be in a collapsed group */
 static INT LISTVIEW_GroupEndItem(const LISTVIEW_INFO *infoPtr, BOOL last)
 {
     INT i, rank, best = -1, bestRank = -1;
@@ -14499,7 +14578,7 @@ static LRESULT LISTVIEW_GroupHitTest(const LISTVIEW_INFO *infoPtr, LVHITTESTINFO
     for (i = 0; i < DPA_GetPtrCount(infoPtr->hdpaGroups); i++)
     {
         GROUP_INFO *group = DPA_GetPtr(infoPtr->hdpaGroups, i);
-        if (PtInRect(&group->rcHeader, pt))
+        if (!IsRectEmpty(&group->rcGroup) && PtInRect(&group->rcHeader, pt))
         {
             lpht->flags = LVHT_EX_GROUP_HEADER;
             lpht->iItem = group->iGroupId;
@@ -14509,12 +14588,49 @@ static LRESULT LISTVIEW_GroupHitTest(const LISTVIEW_INFO *infoPtr, LVHITTESTINFO
     return -1;
 }
 
+static void LISTVIEW_DrawGroupLine(HDC hdc, INT width, INT y, UINT align)
+{
+    COLORREF colors[2] = {GetSysColor(COLOR_GRADIENTACTIVECAPTION), GetSysColor(COLOR_WINDOW)};
+    INT start = align == DT_CENTER ? width / 2 : align == DT_RIGHT ? width : 0, side, i;
+
+    for (side = -1; side <= 1; side += 2)
+    {
+        TRIVERTEX vertex[2];
+        GRADIENT_RECT rect = {0, 1};
+
+        if (align == (side < 0 ? DT_LEFT : DT_RIGHT)) continue;
+        for (i = 0; i < 2; i++)
+        {
+            COLORREF color = colors[side < 0 ? !i : i];
+
+            vertex[i].x = start + (side < 0 ? i - 1 : i) * GROUP_LINE_LENGTH;
+            vertex[i].y = y + i;
+            vertex[i].Red = GetRValue(color) << 8;
+            vertex[i].Green = GetGValue(color) << 8;
+            vertex[i].Blue = GetBValue(color) << 8;
+            vertex[i].Alpha = 0;
+        }
+        GdiGradientFill(hdc, vertex, 2, &rect, 1, GRADIENT_FILL_RECT_H);
+    }
+}
+
+static void LISTVIEW_DrawGroupText(HTHEME theme, HDC hdc, LPCWSTR text, RECT *rect, UINT align)
+{
+    UINT format = align | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
+
+    if (theme) DrawThemeText(theme, hdc, LVP_GROUPHEADER, LVGH_OPEN, text, -1, format, 0, rect);
+    else DrawTextW(hdc, text, -1, rect, format);
+}
+
 static void LISTVIEW_DrawGroupHeaders(const LISTVIEW_INFO *infoPtr, HDC hdc)
 {
-    HTHEME theme = GetWindowTheme(infoPtr->hwndSelf);
+    HTHEME theme = GetWindowTheme(infoPtr->hwndSelf), partTheme = NULL;
+    COLORREF headerColor = infoPtr->groupMetrics.crHeader, footerColor = infoPtr->groupMetrics.crFooter;
+    INT textHeight, margin = theme ? 0 : GROUP_TEXT_MARGIN, i;
+    HFONT boldFont = NULL;
+    LOGFONTW logFont;
     POINT origin;
     RECT clip;
-    INT i;
 
     if (!LISTVIEW_IsGroupLayout(infoPtr)) return;
     LISTVIEW_UpdateGroupLayout((LISTVIEW_INFO *)infoPtr);
@@ -14522,43 +14638,80 @@ static void LISTVIEW_DrawGroupHeaders(const LISTVIEW_INFO *infoPtr, HDC hdc)
     GetClipBox(hdc, &clip);
     SelectObject(hdc, infoPtr->hFont);
     SetBkMode(hdc, TRANSPARENT);
+    textHeight = LISTVIEW_GetGroupTextHeight(infoPtr);
+    if (theme && IsThemePartDefined(theme, LVP_GROUPHEADER, 0)) partTheme = theme;
+    if (theme) headerColor = comctl32_color.clrHighlight;
+    else if (headerColor == CLR_DEFAULT) headerColor = comctl32_color.clrWindowText;
+    if (theme || footerColor == CLR_DEFAULT) footerColor = comctl32_color.clrWindowText;
+    if (!theme && GetObjectW(infoPtr->hFont, sizeof(logFont), &logFont))
+    {
+        logFont.lfWeight = FW_BOLD;
+        boldFont = CreateFontIndirectW(&logFont);
+    }
+
     for (i = 0; i < DPA_GetPtrCount(infoPtr->hdpaGroups); i++)
     {
         GROUP_INFO *group = DPA_GetPtr(infoPtr->hdpaGroups, i);
-        RECT header = group->rcHeader, label, line, tmp;
+        UINT align = group->uAlign & LVGA_HEADER_RIGHT ? DT_RIGHT : group->uAlign & LVGA_HEADER_CENTER ? DT_CENTER : DT_LEFT;
         LPCWSTR text = group->pszHeader ? group->pszHeader : L"";
-        SIZE size = {0, 0};
+        RECT area, label, tmp;
 
-        if (IsRectEmpty(&header)) continue;
-        OffsetRect(&header, origin.x, origin.y);
-        if (!IntersectRect(&tmp, &header, &clip)) continue;
+        if (IsRectEmpty(&group->rcGroup) || (group->state & LVGS_NOHEADER)) continue;
+        area = group->rcGroup;
+        OffsetRect(&area, origin.x, origin.y);
+        if (!IntersectRect(&tmp, &area, &clip)) continue;
 
-        GetTextExtentPoint32W(hdc, text, lstrlenW(text), &size);
-        SetRect(&label, header.left + GROUP_LABEL_LEFT, header.top + GROUP_LABEL_TOP,
-                header.left + GROUP_LABEL_LEFT + size.cx, header.top + GROUP_LABEL_TOP + infoPtr->ntmHeight);
-        SetRect(&line, label.right + GROUP_LABEL_LEFT, (label.top + label.bottom) / 2,
-                header.right - GROUP_LABEL_LEFT, (label.top + label.bottom) / 2 + 1);
-
-        if (theme && IsThemePartDefined(theme, LVP_GROUPHEADER, 0))
+        SetRect(&label, area.left + GROUP_LABEL_LEFT + margin, area.top + GROUP_LABEL_TOP,
+                area.right - GROUP_LABEL_LEFT - margin, area.top + GROUP_LABEL_TOP + textHeight);
+        SetTextColor(hdc, headerColor);
+        if (theme)
         {
-            DrawThemeText(theme, hdc, LVP_GROUPHEADER, LVGH_OPEN, text, -1,
-                          DT_LEFT | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS, 0, &label);
-            if (line.right > line.left && IsThemePartDefined(theme, LVP_GROUPHEADERLINE, 0))
-                DrawThemeBackground(theme, hdc, LVP_GROUPHEADERLINE, LVGHL_OPEN, &line, NULL);
-        }
-        else
-        {
-            SetTextColor(hdc, (infoPtr->groupMetrics.crHeader && infoPtr->groupMetrics.crHeader != CLR_DEFAULT) ?
-                              infoPtr->groupMetrics.crHeader : comctl32_color.clrHighlight);
-            DrawTextW(hdc, text, -1, &label, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-            if (line.right > line.left)
+            RECT extent = label, line;
+            INT side;
+
+            if (partTheme) GetThemeTextExtent(theme, hdc, LVP_GROUPHEADER, LVGH_OPEN, text, -1, DT_SINGLELINE | DT_NOPREFIX, &label, &extent);
+            else DrawTextW(hdc, text, -1, &extent, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+            if (align == DT_RIGHT) OffsetRect(&extent, label.right - extent.right, 0);
+            else if (align == DT_CENTER) OffsetRect(&extent, (label.right - extent.right) / 2, 0);
+            for (side = 0; side < 2; side++)
             {
-                HBRUSH brush = CreateSolidBrush(comctl32_color.clr3dShadow);
-                FillRect(hdc, &line, brush);
-                DeleteObject(brush);
+                line = label;
+                line.top = (label.top + label.bottom) / 2;
+                line.bottom = line.top + 1;
+                if (side) line.left = extent.right + GROUP_LINE_GAP;
+                else line.right = extent.left - GROUP_LINE_GAP;
+                if (line.right <= line.left) continue;
+                if (partTheme && IsThemePartDefined(theme, LVP_GROUPHEADERLINE, 0))
+                    DrawThemeBackground(theme, hdc, LVP_GROUPHEADERLINE, LVGHL_OPEN, &line, NULL);
+                else if (!partTheme)
+                {
+                    HBRUSH brush = CreateSolidBrush(comctl32_color.clr3dShadow);
+                    FillRect(hdc, &line, brush);
+                    DeleteObject(brush);
+                }
             }
         }
+        if (boldFont) SelectObject(hdc, boldFont);
+        LISTVIEW_DrawGroupText(partTheme, hdc, text, &label, align);
+        SelectObject(hdc, infoPtr->hFont);
+        if (group->pszSubtitle)
+        {
+            OffsetRect(&label, 0, textHeight);
+            if (theme) SetTextColor(hdc, comctl32_color.clrWindowText);
+            LISTVIEW_DrawGroupText(NULL, hdc, group->pszSubtitle, &label, align);
+        }
+        if (!theme) LISTVIEW_DrawGroupLine(hdc, area.right, label.bottom + GROUP_LINE_GAP, align);
+
+        if (!group->pszFooter) continue;
+        align = group->uAlign & LVGA_FOOTER_RIGHT ? DT_RIGHT : group->uAlign & LVGA_FOOTER_CENTER ? DT_CENTER : DT_LEFT;
+        label.top = origin.y + group->footerTop;
+        label.bottom = label.top + textHeight;
+        label.right = area.right - margin;
+        SetTextColor(hdc, footerColor);
+        LISTVIEW_DrawGroupText(NULL, hdc, group->pszFooter, &label, align);
+        if (!theme) LISTVIEW_DrawGroupLine(hdc, area.right, label.top - 1, align);
     }
+    if (boldFont) DeleteObject(boldFont);
 }
 #endif
 
@@ -14756,9 +14909,20 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return infoPtr->nItemCount;
 
   case LVM_GETITEMPOSITION:
+#ifdef __LIBERNT__
+    if (lParam && infoPtr->uView == LV_VIEW_DETAILS && LISTVIEW_IsGroupLayout(infoPtr))
+    {
+        const POINT *pos = LISTVIEW_GroupItemPos(infoPtr, (INT)wParam);
+
+        if (pos && pos->y == INT_MIN) return TRUE;
+    }
+#endif
     return LISTVIEW_GetItemPosition(infoPtr, (INT)wParam, (LPPOINT)lParam);
 
   case LVM_GETITEMRECT:
+#ifdef __LIBERNT__
+    if (LISTVIEW_IsHiddenGroupItem(infoPtr, (INT)wParam, (LPRECT)lParam)) return FALSE;
+#endif
     return LISTVIEW_GetItemRect(infoPtr, (INT)wParam, (LPRECT)lParam);
 
   case LVM_GETITEMSPACING:
@@ -14829,6 +14993,9 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
                                     uMsg == LVM_GETSTRINGWIDTHW);
 
   case LVM_GETSUBITEMRECT:
+#ifdef __LIBERNT__
+    if (lParam && !((LPRECT)lParam)->top && LISTVIEW_IsHiddenGroupItem(infoPtr, (INT)wParam, (LPRECT)lParam)) return FALSE;
+#endif
     return LISTVIEW_GetSubItemRect(infoPtr, (UINT)wParam, (LPRECT)lParam);
 
   case LVM_GETTEXTBKCOLOR:
@@ -15261,7 +15428,16 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
 /*	case WM_TIMER: */
   case WM_THEMECHANGED:
+#ifdef __LIBERNT__
+  {
+    LRESULT ret = COMCTL32_ThemeChanged(infoPtr->hwndSelf, L"ListView", TRUE, TRUE);
+
+    LISTVIEW_GroupsChanged(infoPtr);
+    return ret;
+  }
+#else
     return COMCTL32_ThemeChanged(infoPtr->hwndSelf, L"ListView", TRUE, TRUE);
+#endif
 
   case WM_VSCROLL:
     return LISTVIEW_VScroll(infoPtr, (INT)LOWORD(wParam), 0);
