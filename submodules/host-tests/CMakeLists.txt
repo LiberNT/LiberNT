@@ -78,6 +78,7 @@ option(HOST_TEST_BUILDSYS "Build native build system tests" ON)
 option(HOST_TEST_SPB "Build native SPB controller driver tests" ON)
 option(HOST_TEST_I2CHID "Build native Serial IO I2C to Resource Hub to I2C-HID chain tests" ON)
 option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
+option(HOST_TEST_BCM57XX "Build native Broadcom BCM5784M driver tests" ON)
 option(HOST_TEST_CYW43455 "Build native CYW43455 Wi-Fi miniport tests" ON)
 option(HOST_TEST_APPLAUNCH "Build native application disk launcher tests" ON)
 option(HOST_TEST_NSLOOKUP "Build native nslookup tests" ON)
@@ -357,6 +358,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SDBUS)
     add_subdirectory(sdbus)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_BCM57XX)
+    add_subdirectory(bcm57xx)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CYW43455)
