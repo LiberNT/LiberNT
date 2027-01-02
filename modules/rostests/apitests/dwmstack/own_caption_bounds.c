@@ -204,7 +204,7 @@ done:
 static LONG
 ShadowShift(const BYTE *reference, const BYTE *sample, LONG *difference)
 {
-    LONG shift, i, best = -1, minimum = MAXLONG, total = 0;
+    LONG shift, i, best = -1, minimum = 0, denominator = 1, total = 0;
 
     *difference = MAXLONG;
     for (i = 0; i < EDGE_SAMPLES; ++i)
@@ -222,14 +222,13 @@ ShadowShift(const BYTE *reference, const BYTE *sample, LONG *difference)
             continue;
         for (i = 0; i < EDGE_SAMPLES; ++i)
         {
-            LONG scaled = ((255 - reference[shift + i]) * total + sum / 2) / sum;
-
-            error += abs(255 - sample[i] - scaled);
+            error += abs((255 - sample[i]) * sum - (255 - reference[shift + i]) * total);
             raw += abs(sample[i] - reference[shift + i]);
         }
-        if (error < minimum)
+        if (best < 0 || (LONGLONG)error * denominator < (LONGLONG)minimum * sum)
         {
             minimum = error;
+            denominator = sum;
             best = shift;
             *difference = raw;
         }
