@@ -16,10 +16,61 @@ HasUsableAddress(const MIB_UNICASTIPADDRESS_TABLE *Table, NET_IFINDEX Index)
 
     for (i = 0; i < Table->NumEntries; i++)
     {
-        if (Table->Table[i].InterfaceIndex == Index && Table->Table[i].DadState == IpDadStatePreferred)
+        if (Table->Table[i].InterfaceIndex == Index &&
+            (Table->Table[i].DadState == IpDadStatePreferred || Table->Table[i].DadState == IpDadStateDeprecated))
             return TRUE;
     }
     return FALSE;
+}
+
+static ULONG
+CountWithoutAddress(const MIB_IPINTERFACE_TABLE *Interfaces, const MIB_UNICASTIPADDRESS_TABLE *Addresses)
+{
+    ULONG i, Without = 0;
+
+    for (i = 0; i < Interfaces->NumEntries; i++)
+    {
+        if (!HasUsableAddress(Addresses, Interfaces->Table[i].InterfaceIndex))
+            Without++;
+    }
+    return Without;
+}
+
+static void
+CheckCount(void)
+{
+    static const struct
+    {
+        ULONG Rows;
+        NET_IFINDEX Index;
+        NL_DAD_STATE State;
+        ULONG Without;
+    } Cases[] =
+    {
+        { 0, 4, IpDadStateInvalid, 1 },
+        { 1, 4, IpDadStateInvalid, 1 },
+        { 1, 4, IpDadStateTentative, 1 },
+        { 1, 4, IpDadStateDuplicate, 1 },
+        { 1, 4, IpDadStateDeprecated, 0 },
+        { 1, 4, IpDadStatePreferred, 0 },
+        { 1, 5, IpDadStatePreferred, 1 },
+    };
+    MIB_UNICASTIPADDRESS_TABLE Addresses;
+    MIB_IPINTERFACE_TABLE Interfaces;
+    ULONG i, Without;
+
+    ZeroMemory(&Interfaces, sizeof(Interfaces));
+    Interfaces.NumEntries = 1;
+    Interfaces.Table[0].InterfaceIndex = 4;
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        ZeroMemory(&Addresses, sizeof(Addresses));
+        Addresses.NumEntries = Cases[i].Rows;
+        Addresses.Table[0].InterfaceIndex = Cases[i].Index;
+        Addresses.Table[0].DadState = Cases[i].State;
+        Without = CountWithoutAddress(&Interfaces, &Addresses);
+        ok(Without == Cases[i].Without, "Case %lu: %lu without a usable address, expected %lu\n", i, Without, Cases[i].Without);
+    }
 }
 
 static void
@@ -47,9 +98,11 @@ START_TEST(UnicastInterface)
 {
     PMIB_UNICASTIPADDRESS_TABLE Addresses = NULL;
     PMIB_IPINTERFACE_TABLE Interfaces = NULL;
-    ULONG i, Without = 0;
+    ULONG i, Without;
     WSADATA Data;
     int Error;
+
+    CheckCount();
 
     Error = WSAStartup(MAKEWORD(2, 2), &Data);
     ok(!Error, "WSAStartup failed: %d\n", Error);
@@ -64,12 +117,9 @@ START_TEST(UnicastInterface)
     {
         for (i = 0; i < Interfaces->NumEntries; i++)
         {
-            const NET_IFINDEX Index = Interfaces->Table[i].InterfaceIndex;
-
-            if (!HasUsableAddress(Addresses, Index))
-                Without++;
-            CheckIndex(Index, NO_ERROR);
+            CheckIndex(Interfaces->Table[i].InterfaceIndex, NO_ERROR);
         }
+        Without = CountWithoutAddress(Interfaces, Addresses);
         trace("%lu interfaces, %lu without a usable address\n", Interfaces->NumEntries, Without);
         if (!Without)
             skip("Every interface has a usable address\n");
