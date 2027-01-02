@@ -655,6 +655,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     PIO_STACK_LOCATION IrpSp;
     PVolumeContextBlock VolCB;
     NtfsExtendedAttributeUpdate* Updates = NULL;
+    PUCHAR CapturedInput = NULL;
     PUCHAR Input;
     ULONG EntryCount = 0;
     ULONG EntryIndex;
@@ -712,6 +713,30 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         goto Done;
     }
 
+    /* EA input stays caller-writable; validate and consume one private copy. */
+    CapturedInput = ExAllocatePool2(
+        POOL_FLAG_PAGED | POOL_FLAG_USE_QUOTA | POOL_FLAG_UNINITIALIZED,
+        InputLength,
+        TAG_NTFS);
+    if (!CapturedInput)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Done;
+    }
+    Status = STATUS_SUCCESS;
+    _SEH2_TRY
+    {
+        RtlCopyMemory(CapturedInput, Input, InputLength);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+        goto Done;
+    Input = CapturedInput;
+
     Status = IoCheckEaBufferValidity(
         (PFILE_FULL_EA_INFORMATION)Input,
         InputLength,
@@ -725,6 +750,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     Offset = 0;
     for (;;)
     {
+        ASSERT(Offset < InputLength);
         Entry = (PFILE_FULL_EA_INFORMATION)
             (Input + Offset);
         EntryCount++;
@@ -732,6 +758,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             break;
         Offset += Entry->NextEntryOffset;
     }
+    ASSERT(EntryCount != 0);
     if (EntryCount >
         MAXULONG / sizeof(*Updates))
     {
@@ -754,6 +781,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
          EntryIndex < EntryCount;
          EntryIndex++)
     {
+        ASSERT(Offset < InputLength);
         Entry = (PFILE_FULL_EA_INFORMATION)
             (Input + Offset);
         if (Entry->EaNameLength == 0 ||
@@ -810,6 +838,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             Entry->EaNameLength + 1;
         UpdateCount++;
     }
+    ASSERT(UpdateCount <= EntryCount);
 
     Status = STATUS_SUCCESS;
     if (UpdateCount != 0)
@@ -823,6 +852,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
     if (UpdateCount != 0 && NT_SUCCESS(Status))
     {
+        ASSERT(Updates != NULL);
         Status = NtfsFileRecordUpdateExtendedAttributes(
             FileCB->FileRec,
             Updates,
@@ -844,6 +874,8 @@ Done:
     }
     if (Updates)
         ExFreePoolWithTag(Updates, TAG_NTFS);
+    if (CapturedInput)
+        ExFreePoolWithTag(CapturedInput, TAG_NTFS);
     if (NT_SUCCESS(Status) && UpdateCount != 0)
         NtfsUsnPostChange(VolCB, FileCB, USN_REASON_EA_CHANGE, NULL);
     Irp->IoStatus.Status = Status;
