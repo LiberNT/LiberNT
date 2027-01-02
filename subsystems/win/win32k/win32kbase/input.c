@@ -150,6 +150,7 @@ W32kChangeForegroundInput(
     ASSERT(W32kIsUserLockedExclusive());
 
     W32kForegroundInput = Queue;
+    W32kKeyStateChanged();
     if (Queue == NULL || Queue == W32kLastForegroundInput)
         return;
     W32kLastForegroundInput = Queue;
@@ -273,6 +274,7 @@ W32kSetQueueWindow(
     if (Window != NULL)
         W32kReferenceUserObject(Window);
     *Slot = Window;
+    W32kKeyStateChanged();
     if (Previous != NULL)
         W32kDereferenceUserObject(Previous);
 }
@@ -796,6 +798,7 @@ W32kSetKeyDown(
     {
         State[Vk] &= ~W32K_KEY_DOWN;
     }
+    W32kKeyStateChanged();
 }
 
 static
@@ -870,6 +873,7 @@ W32kEndKeyMode(
         Queue->KeyState[Vk] = 0;
     else
         W32kAsyncKeyState[Vk] &= ~(W32K_KEY_DOWN | W32K_KEY_LOCKED);
+    W32kKeyStateChanged();
 }
 
 /* The Caps Lock, Num Lock and Scroll Lock state of the session, as KEYBOARD_*_LOCK_ON flags */
@@ -893,6 +897,7 @@ W32kSetKeyboardIndicators(
     if (Indicators == W32kKeyboardIndicators)
         return;
     W32kKeyboardIndicators = Indicators;
+    W32kKeyStateChanged();
     if (W32kFullCallbacks.KeyboardIndicatorsChanged != NULL)
         W32kFullCallbacks.KeyboardIndicatorsChanged(Indicators);
 }
@@ -928,6 +933,7 @@ NTAPI
 W32kSyncKeyState(
     _Inout_ PW32K_INPUT_QUEUE Queue)
 {
+    LONG Generation = W32kGetKeyStateGeneration();
     BOOLEAN Toggled;
     ULONG Vk;
 
@@ -935,6 +941,9 @@ W32kSyncKeyState(
     ASSERT(Queue != NULL);
     ASSERT(Queue->Threads > 0);
 
+    if (Generation != 0 && Queue->KeyStateSyncGeneration == Generation)
+        return;
+    Queue->KeyStateSyncGeneration = Generation;
     for (Vk = 0; Vk < RTL_NUMBER_OF(Queue->KeyState); Vk++)
     {
         if (((W32kAsyncKeyState[Vk] ^ Queue->KeyStateSync[Vk]) & (W32K_KEY_DOWN | W32K_KEY_LOCKED)) == 0)
@@ -958,6 +967,7 @@ W32kSetKeyStates(
 
     RtlCopyMemory(Queue->KeyState, State, sizeof(Queue->KeyState));
     RtlCopyMemory(Queue->KeyStateSync, W32kAsyncKeyState, sizeof(Queue->KeyStateSync));
+    W32kKeyStateChanged();
 }
 
 SHORT

@@ -276,6 +276,20 @@ LxArchRestartSyscall(
     TrapFrame->Rip -= 2;
 }
 
+/* The two frames keep these runs of registers in the order of a CONTEXT. */
+#define LX_X64_SAME_RUN(Frame, First, Last) \
+    C_ASSERT(FIELD_OFFSET(Frame, Last) - FIELD_OFFSET(Frame, First) == \
+             FIELD_OFFSET(CONTEXT, Last) - FIELD_OFFSET(CONTEXT, First))
+#define LX_X64_COPY_RUN(To, From, First, Last) \
+    RtlCopyMemory(&(To)->First, &(From)->First, \
+                  (ULONG_PTR)(&(To)->Last + 1) - (ULONG_PTR)&(To)->First)
+
+LX_X64_SAME_RUN(KTRAP_FRAME, Rax, Rdx);
+LX_X64_SAME_RUN(KTRAP_FRAME, R8, R11);
+LX_X64_SAME_RUN(KTRAP_FRAME, Xmm0, Xmm5);
+LX_X64_SAME_RUN(KEXCEPTION_FRAME, R12, R15);
+LX_X64_SAME_RUN(KEXCEPTION_FRAME, Xmm6, Xmm15);
+
 VOID
 LxArchCaptureContext(
     _In_ PKTRAP_FRAME TrapFrame,
@@ -283,48 +297,28 @@ LxArchCaptureContext(
     _Out_ PCONTEXT Context)
 {
     RtlZeroMemory(Context, sizeof(*Context));
-    Context->ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_FLOATING_POINT;
     LxAmd64Fxsave(&Context->FltSave);
-    Context->Rax = TrapFrame->Rax;
-    Context->Rcx = TrapFrame->Rcx;
-    Context->Rdx = TrapFrame->Rdx;
-    Context->Rbp = TrapFrame->Rbp;
-    Context->R8 = TrapFrame->R8;
-    Context->R9 = TrapFrame->R9;
-    Context->R10 = TrapFrame->R10;
-    Context->R11 = TrapFrame->R11;
-    Context->Rip = TrapFrame->Rip;
-    Context->Rsp = TrapFrame->Rsp;
-    Context->EFlags = TrapFrame->EFlags;
-    Context->SegCs = KGDT64_R3_CODE | RPL_MASK;
-    Context->SegSs = KGDT64_R3_DATA | RPL_MASK;
-    Context->MxCsr = Context->FltSave.MxCsr = TrapFrame->MxCsr;
-    Context->Xmm0 = TrapFrame->Xmm0;
-    Context->Xmm1 = TrapFrame->Xmm1;
-    Context->Xmm2 = TrapFrame->Xmm2;
-    Context->Xmm3 = TrapFrame->Xmm3;
-    Context->Xmm4 = TrapFrame->Xmm4;
-    Context->Xmm5 = TrapFrame->Xmm5;
+
     if (ExceptionFrame != NULL)
     {
-        Context->Rbx = ExceptionFrame->Rbx;
-        Context->Rdi = ExceptionFrame->Rdi;
+        LX_X64_COPY_RUN(Context, ExceptionFrame, Xmm6, Xmm15);
+        LX_X64_COPY_RUN(Context, ExceptionFrame, R12, R15);
         Context->Rsi = ExceptionFrame->Rsi;
-        Context->R12 = ExceptionFrame->R12;
-        Context->R13 = ExceptionFrame->R13;
-        Context->R14 = ExceptionFrame->R14;
-        Context->R15 = ExceptionFrame->R15;
-        Context->Xmm6 = ExceptionFrame->Xmm6;
-        Context->Xmm7 = ExceptionFrame->Xmm7;
-        Context->Xmm8 = ExceptionFrame->Xmm8;
-        Context->Xmm9 = ExceptionFrame->Xmm9;
-        Context->Xmm10 = ExceptionFrame->Xmm10;
-        Context->Xmm11 = ExceptionFrame->Xmm11;
-        Context->Xmm12 = ExceptionFrame->Xmm12;
-        Context->Xmm13 = ExceptionFrame->Xmm13;
-        Context->Xmm14 = ExceptionFrame->Xmm14;
-        Context->Xmm15 = ExceptionFrame->Xmm15;
+        Context->Rdi = ExceptionFrame->Rdi;
+        Context->Rbx = ExceptionFrame->Rbx;
     }
+
+    LX_X64_COPY_RUN(Context, TrapFrame, Xmm0, Xmm5);
+    LX_X64_COPY_RUN(Context, TrapFrame, R8, R11);
+    LX_X64_COPY_RUN(Context, TrapFrame, Rax, Rdx);
+    Context->Rbp = TrapFrame->Rbp;
+    Context->Rsp = TrapFrame->Rsp;
+    Context->Rip = TrapFrame->Rip;
+    Context->EFlags = TrapFrame->EFlags;
+    Context->SegSs = KGDT64_R3_DATA | RPL_MASK;
+    Context->SegCs = KGDT64_R3_CODE | RPL_MASK;
+    Context->MxCsr = Context->FltSave.MxCsr = TrapFrame->MxCsr;
+    Context->ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_FLOATING_POINT;
 }
 
 VOID
@@ -333,49 +327,29 @@ LxArchRestoreContext(
     _Inout_opt_ PKEXCEPTION_FRAME ExceptionFrame,
     _In_ PCONTEXT Context)
 {
-    TrapFrame->Rax = Context->Rax;
-    TrapFrame->Rcx = Context->Rcx;
-    TrapFrame->Rdx = Context->Rdx;
-    TrapFrame->Rbp = Context->Rbp;
-    TrapFrame->R8 = Context->R8;
-    TrapFrame->R9 = Context->R9;
-    TrapFrame->R10 = Context->R10;
-    TrapFrame->R11 = Context->R11;
-    TrapFrame->Rdi = Context->Rdi;
-    TrapFrame->Rsi = Context->Rsi;
-    TrapFrame->Rbx = Context->Rbx;
-    TrapFrame->Rip = Context->Rip;
-    TrapFrame->Rsp = Context->Rsp;
-    TrapFrame->EFlags = (Context->EFlags & EFLAGS_USER_SANITIZE) | LX_X64_EFLAGS_IF | LX_X64_EFLAGS_RESERVED;
-    TrapFrame->SegCs = KGDT64_R3_CODE | RPL_MASK;
-    TrapFrame->SegSs = KGDT64_R3_DATA | RPL_MASK;
-    TrapFrame->MxCsr = Context->MxCsr & LxAmd64MxCsrMask();
-    TrapFrame->Xmm0 = Context->Xmm0;
-    TrapFrame->Xmm1 = Context->Xmm1;
-    TrapFrame->Xmm2 = Context->Xmm2;
-    TrapFrame->Xmm3 = Context->Xmm3;
-    TrapFrame->Xmm4 = Context->Xmm4;
-    TrapFrame->Xmm5 = Context->Xmm5;
     if (ExceptionFrame != NULL)
     {
-        ExceptionFrame->Rbx = Context->Rbx;
-        ExceptionFrame->Rdi = Context->Rdi;
+        LX_X64_COPY_RUN(ExceptionFrame, Context, Xmm6, Xmm15);
+        LX_X64_COPY_RUN(ExceptionFrame, Context, R12, R15);
         ExceptionFrame->Rsi = Context->Rsi;
-        ExceptionFrame->R12 = Context->R12;
-        ExceptionFrame->R13 = Context->R13;
-        ExceptionFrame->R14 = Context->R14;
-        ExceptionFrame->R15 = Context->R15;
-        ExceptionFrame->Xmm6 = Context->Xmm6;
-        ExceptionFrame->Xmm7 = Context->Xmm7;
-        ExceptionFrame->Xmm8 = Context->Xmm8;
-        ExceptionFrame->Xmm9 = Context->Xmm9;
-        ExceptionFrame->Xmm10 = Context->Xmm10;
-        ExceptionFrame->Xmm11 = Context->Xmm11;
-        ExceptionFrame->Xmm12 = Context->Xmm12;
-        ExceptionFrame->Xmm13 = Context->Xmm13;
-        ExceptionFrame->Xmm14 = Context->Xmm14;
-        ExceptionFrame->Xmm15 = Context->Xmm15;
+        ExceptionFrame->Rdi = Context->Rdi;
+        ExceptionFrame->Rbx = Context->Rbx;
     }
+
+    LX_X64_COPY_RUN(TrapFrame, Context, Xmm0, Xmm5);
+    LX_X64_COPY_RUN(TrapFrame, Context, R8, R11);
+    LX_X64_COPY_RUN(TrapFrame, Context, Rax, Rdx);
+    TrapFrame->Rsi = Context->Rsi;
+    TrapFrame->Rdi = Context->Rdi;
+    TrapFrame->Rbx = Context->Rbx;
+    TrapFrame->Rbp = Context->Rbp;
+    TrapFrame->Rsp = Context->Rsp;
+    TrapFrame->Rip = Context->Rip;
+    TrapFrame->SegSs = KGDT64_R3_DATA | RPL_MASK;
+    TrapFrame->SegCs = KGDT64_R3_CODE | RPL_MASK;
+    TrapFrame->EFlags = LX_X64_EFLAGS_RESERVED | LX_X64_EFLAGS_IF | (Context->EFlags & EFLAGS_USER_SANITIZE);
+    TrapFrame->MxCsr = LxAmd64MxCsrMask() & Context->MxCsr;
+
     if (Context->ContextFlags & CONTEXT_FLOATING_POINT & ~CONTEXT_AMD64)
         LxAmd64LoadX87(&Context->FltSave);
 }

@@ -265,45 +265,17 @@ NtCreateEvent(
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(EventHandle);
-        }
-        _SEH2_EXCEPT(ExSystemExceptionFilter())
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, EventHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
-    Status = ObCreateObject(PreviousMode,
-                            ExEventObjectType,
-                            ObjectAttributes,
-                            PreviousMode,
-                            NULL,
-                            sizeof(KEVENT),
-                            0,
-                            0,
-                            (PVOID *)&Event);
-    if (!NT_SUCCESS(Status))
+    Status = ObCreateObject(PreviousMode, ExEventObjectType, ObjectAttributes, PreviousMode, NULL,
+                            sizeof(*Event), 0, 0, (PVOID *)&Event);
+    if (NT_SUCCESS(Status))
     {
-        return Status;
+        KeInitializeEvent(Event, EventType, InitialState);
+        Status = ObInsertObject(Event, NULL, DesiredAccess, 0, NULL, &Handle);
     }
-
-    KeInitializeEvent(Event, EventType, InitialState);
-
-    Status = ObInsertObject(Event,
-                            NULL,
-                            DesiredAccess,
-                            0,
-                            NULL,
-                            &Handle);
-    if (!NT_SUCCESS(Status))
-    {
-        return Status;
-    }
+    if (!NT_SUCCESS(Status)) return Status;
 
     if (PreviousMode != KernelMode)
     {
@@ -337,18 +309,8 @@ NtOpenEvent(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(EventHandle);
-        }
-        _SEH2_EXCEPT(ExSystemExceptionFilter())
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, EventHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObOpenObjectByName(ObjectAttributes,
                                 ExEventObjectType,
@@ -943,18 +905,8 @@ NtCreateKeyedEvent(
         return STATUS_INVALID_PARAMETER_4;
     }
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(KeyedEventHandle);
-        }
-        _SEH2_EXCEPT(ExSystemExceptionFilter())
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, KeyedEventHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObCreateObject(PreviousMode,
                             ExKeyedEventObjectType,
@@ -1015,18 +967,8 @@ NtOpenKeyedEvent(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(KeyedEventHandle);
-        }
-        _SEH2_EXCEPT(ExSystemExceptionFilter())
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, KeyedEventHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObOpenObjectByName(ObjectAttributes,
                                 ExKeyedEventObjectType,

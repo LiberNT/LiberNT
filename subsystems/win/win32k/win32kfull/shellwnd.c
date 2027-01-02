@@ -79,7 +79,8 @@ W32kIsTaskWindow(
         return FALSE;
     if (Window->Desktop == NULL || Window->Desktop->Info == NULL || Window->Desktop->Info->TaskmanWindow == 0)
         return FALSE;
-    if ((Window->Style & WS_CHILD) || Window->Parent == NULL || Window->Parent != W32kGetDesktopWindow(Window->Desktop))
+    /* WS_CHILD with WS_POPUP is a top-level window */
+    if (Window->Parent == NULL || Window->Parent != W32kGetDesktopWindow(Window->Desktop))
         return FALSE;
     if (Window->ExStyle & WS_EX_APPWINDOW)
         return TRUE;
@@ -118,7 +119,6 @@ W32kShellNotifyActivated(
     W32kShellNotifyWindow(Window, HSHELL_WINDOWACTIVATED, FullScreen, FullScreen);
 }
 
-static
 VOID
 W32kPostShellHookWindows(
     _In_ PW32K_DESKTOP Desktop,

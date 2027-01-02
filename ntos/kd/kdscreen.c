@@ -183,14 +183,14 @@ static
 VOID
 KdpScreenJoin(VOID)
 {
-    PKD_DISPATCH_TABLE Table = &DispatchTable[KdScreen];
+    PKDP_PROVIDER Table = &KdpProviderTable[KdScreen];
 
     if (KdpScreenInitialised)
         return;
 
-    Table->KdpPrintRoutine = KdpScreenPrint;
+    Table->Print = KdpScreenPrint;
     if (!KdpScreenJoinedEarly)
-        InsertTailList(&KdProviders, &Table->KdProvidersList);
+        InsertTailList(&KdProviders, &Table->Link);
     KdpScreenInitialised = TRUE;
 }
 
@@ -329,7 +329,7 @@ KdpScreenRelease(
     if (KdpScreenJoinedForStop)
     {
         if (!KdpScreenJoinedEarly)
-            RemoveEntryList(&DispatchTable[KdScreen].KdProvidersList);
+            RemoveEntryList(&KdpProviderTable[KdScreen].Link);
         KdpScreenInitialised = FALSE;
         KdpScreenJoinedForStop = FALSE;
     }
@@ -821,45 +821,46 @@ KdpScreenHoldOutput(
 NTSTATUS
 NTAPI
 KdpScreenInit(
-    _In_ PKD_DISPATCH_TABLE DispatchTable,
+    _In_ PKDP_PROVIDER Provider,
     _In_ ULONG BootPhase)
 {
-    if (!KdpDebugMode.Screen)
-        return STATUS_PORT_DISCONNECTED;
-
-    if (BootPhase == 0)
+    if (KdpDebugMode.Screen == 0 || (BootPhase == 1 && !InbvIsBootDriverInstalled()))
     {
-        /* Until the boot video driver is there, only the early screen console can draw */
-        DispatchTable->KdpPrintRoutine = KdpScreenPrint;
-        ASSERT(!KdpScreenJoinedEarly && !KdpScreenInitialised);
-        if (KdpEarlyScreenRoutine != NULL)
-        {
-            InsertTailList(&KdProviders, &DispatchTable->KdProvidersList);
-            KdpScreenJoinedEarly = TRUE;
-        }
-        return STATUS_SUCCESS;
+        if (BootPhase == 1)
+            KdpEarlyScreenRoutine = NULL;
+        return STATUS_PORT_DISCONNECTED;
     }
 
-    if (BootPhase == 1)
+    switch (BootPhase)
     {
-        KdpEarlyScreenRoutine = NULL;
+        /* Until the boot video driver is there, only the early screen console can draw */
+        case 0:
+            ASSERT(!KdpScreenInitialised);
+            ASSERT(!KdpScreenJoinedEarly);
+            Provider->Print = KdpScreenPrint;
 
-        if (!InbvIsBootDriverInstalled())
-            return STATUS_PORT_DISCONNECTED;
+            KdpScreenJoinedEarly = (KdpEarlyScreenRoutine != NULL);
+            if (KdpScreenJoinedEarly)
+                InsertTailList(&KdProviders, &Provider->Link);
+            break;
 
-        KeInitializeSpinLock(&KdpScreenQueueLock);
-        KeInitializeDpc(&KdpScreenDpc, KdpScreenDpcRoutine, NULL);
-        KdpScreenTimer = ExAllocateTimer(KdpScreenTimerRoutine, NULL, EX_TIMER_HIGH_RESOLUTION);
-        if (KdpScreenTimer != NULL)
-            WriteRelease(&KdpScreenDpcReady, TRUE);
+        case 1:
+            KdpEarlyScreenRoutine = NULL;
 
-        if (!KdpScreenAcquire())
-            KdpScreenSetConsole(TRUE);
-        KdpScreenReplayBoot();
-        KdpScreenInitialised = TRUE;
+            KeInitializeSpinLock(&KdpScreenQueueLock);
+            KeInitializeDpc(&KdpScreenDpc, KdpScreenDpcRoutine, NULL);
+            KdpScreenTimer = ExAllocateTimer(KdpScreenTimerRoutine, NULL, EX_TIMER_HIGH_RESOLUTION);
+            if (KdpScreenTimer != NULL)
+                WriteRelease(&KdpScreenDpcReady, TRUE);
 
-        if (!KdpScreenJoinedEarly)
-            InsertTailList(&KdProviders, &DispatchTable->KdProvidersList);
+            if (!KdpScreenAcquire())
+                KdpScreenSetConsole(TRUE);
+            KdpScreenReplayBoot();
+            KdpScreenInitialised = TRUE;
+
+            if (!KdpScreenJoinedEarly)
+                InsertTailList(&KdProviders, &Provider->Link);
+            break;
     }
 
     return STATUS_SUCCESS;

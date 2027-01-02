@@ -61,6 +61,8 @@ list(APPEND SOURCE
     memory_memmove.c
     memory_memmove_overlap.c
     memory_swab.c
+    timeconv.c
+    timefmt.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
@@ -181,6 +183,10 @@ search_lfind.c
     wctype_space_print_l.c
     wctype_mask_symbol_l.c
     wctype_case_ascii_l.c
+    ctype_l_alnum_blank.c
+    ctype_l_print_xdigit.c
+    ctype_l_mask_lead.c
+    ctype_legacy.c
     ctype_symbol.c
     ctype_isctype.c
     ctype_locale.c
@@ -334,6 +340,12 @@ search_lfind.c
     string_duplicate.c
     string_set.c
     wstring_set.c
+    mbstring_context_class.c
+    mbstring_locale_search.c
+    mbstring_span_dup.c
+    mbstring_direct.c
+    mbstring_direct_ops.c
+    mbstring_plainjis.c
     mbstring_length.c
     mbstring_span.c
     mbstring_fill.c
@@ -359,6 +371,9 @@ search_lfind.c
     strcspn.c
     mblen.c
     ../crt/sin.c
+    locale_data_curmax.c
+    locale_data_ctype.c
+    locale_data_mbctype.c
     locale_info.c
     locale_create.c
     locale_accessors.c
@@ -509,7 +524,14 @@ search_lfind.c
     stdio_char_wide.c
     stdio_char_text.c
     stdio_character_transfer.c
+    stdio_gets.c
+    stdio_gets_secure.c
+    stdio_getws.c
+    stdio_getws_secure.c
     stdio_wide_transfer.c
+    stdio_puts.c
+    stdio_putws.c
+    stdio_puts_text.c
     stdio_buffering.c
     stdio_file_reopen.c
     stdio_nolock_narrow.c
@@ -526,6 +548,8 @@ search_lfind.c
     tempname_wmktemp.c
     tempname_tempnam.c
     tempname_tmpnam.c
+    time_tz_globals.c
+    time_tzname_get.c
     time_asctime.c
     time_ctime.c
     time_strdate.c
@@ -539,15 +563,19 @@ search_lfind.c
     filemeta_access.c
     filemeta_chmod.c
     stdio_format_out.c
+    stdio_printf.c
     stdio_format_in.c
     printfa.c
     localepin.c
     stdio_wformat_out.c
+    stdio_wprintf.c
     stdio_wformat_in.c
     stdio_vformat_in.c
     stdio_vformat_out.c
     stdio_secure_vformat_out.c
+    stdio_printf_secure.c
     stdio_secure_vformat_in.c
+    stdio_wprintf_secure.c
     stdio_secure_counted_in.c
     stdio_secure_vformat_out_locale.c
     stdio_secure_vformat_in_locale.c

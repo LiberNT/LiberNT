@@ -18,7 +18,7 @@ BOOLEAN
 KdpGetTerminalByte(
     _Out_ PUCHAR Byte)
 {
-    if (KdpDebugMode.Serial && KdPortGetByteEx(&SerialPortInfo, Byte))
+    if (KdpDebugMode.Serial && KdPortGetByteEx(&KdpSerialPort, Byte))
         return TRUE;
 
     return KdpDebugMode.Net && KdpNetGetByte(Byte);
@@ -78,7 +78,7 @@ KdbpSendCommandSerial(
 
     while (*Command != ANSI_NULL)
     {
-        KdPortPutByteEx(&SerialPortInfo, (UCHAR)*Command);
+        KdPortPutByteEx(&KdpSerialPort, (UCHAR)*Command);
         Command++;
     }
 }

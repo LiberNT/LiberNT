@@ -42,6 +42,7 @@ list(APPEND SOURCE
     SmimeCapabilities.c
     StoredKeySign.c
     StrToName.c
+    UserNotice.c
     SystemStoreCa.c
     SystemStoreLowIntegrity.c
     SystemStoreMissing.c

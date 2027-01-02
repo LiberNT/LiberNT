@@ -77,7 +77,7 @@ KdpFileIoPut(
     _In_ ULONG Length)
 {
     if (KdpFileIoSerialHost())
-        KdPortPutBufferEx(&SerialPortInfo, Buffer, Length);
+        KdPortPutBufferEx(&KdpSerialPort, Buffer, Length);
 
     if (KdpFileIoNetAttached())
         KdpNetSendBytes(Buffer, Length);
@@ -102,7 +102,7 @@ KdpFileIoGetByte(
 
     for (;;)
     {
-        if (KdpFileIoSerialHost() && KdPortGetByteEx(&SerialPortInfo, Byte))
+        if (KdpFileIoSerialHost() && KdPortGetByteEx(&KdpSerialPort, Byte))
             return TRUE;
 
         if (Net && KdpNetGetByte(Byte))

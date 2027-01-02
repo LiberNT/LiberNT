@@ -1,58 +1,38 @@
 /*
  * PROJECT:     LiberNT Kernel
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Boot logo and progress bar layout
- * COPYRIGHT:   Copyright 2020 Dmitry Borisov <di.sean@protonmail.com>
- *              Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ * PURPOSE:     The boot logo and the format of its bitmap
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once
 
+/* The kernel cannot include wingdi.h, which declares these two */
 typedef struct tagRGBQUAD
 {
-    UCHAR rgbBlue;
-    UCHAR rgbGreen;
-    UCHAR rgbRed;
-    UCHAR rgbReserved;
+    UCHAR rgbBlue, rgbGreen, rgbRed, rgbReserved;
 } RGBQUAD, *LPRGBQUAD;
 
 typedef struct tagBITMAPINFOHEADER
 {
-    ULONG  biSize;
-    LONG   biWidth;
-    LONG   biHeight;
-    USHORT biPlanes;
-    USHORT biBitCount;
-    ULONG  biCompression;
-    ULONG  biSizeImage;
-    LONG   biXPelsPerMeter;
-    LONG   biYPelsPerMeter;
-    ULONG  biClrUsed;
-    ULONG  biClrImportant;
+    ULONG biSize;
+    LONG biWidth, biHeight;
+    USHORT biPlanes, biBitCount;
+    ULONG biCompression, biSizeImage;
+    LONG biXPelsPerMeter, biYPelsPerMeter;
+    ULONG biClrUsed, biClrImportant;
 } BITMAPINFOHEADER, *PBITMAPINFOHEADER;
 
-#define VID_SHUTDOWN_LOGO_LEFT    225
-
-#define VID_SHUTDOWN_LOGO_TOP     114
-
-#define VID_SHUTDOWN_MSG_LEFT     213
-
-#define VID_SHUTDOWN_MSG_TOP      354
+C_ASSERT(sizeof(RGBQUAD) == 4);
+C_ASSERT(sizeof(BITMAPINFOHEADER) == 40);
 
 CODE_SEG("INIT")
 VOID
 NTAPI
-DisplayBootBitmap(VOID);
+InbvShowBootLogo(VOID);
 
+/* The system is up. The logo keeps turning until a display driver takes the screen. */
 CODE_SEG("INIT")
 VOID
 NTAPI
-FinalizeBootLogo(VOID);
-
-VOID
-NTAPI
-DisplayShutdownBitmap(VOID);
-
-VOID
-NTAPI
-DisplayShutdownText(VOID);
+InbvBootLogoDone(VOID);

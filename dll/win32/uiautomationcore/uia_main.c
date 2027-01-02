@@ -511,7 +511,11 @@ static inline HRESULT create_uia_cf(REFCLSID clsid, REFIID riid, void **ppv)
         return E_OUTOFMEMORY;
 
     cf->IClassFactory_iface.lpVtbl = &uia_cf_Vtbl;
+#ifdef __LIBERNT__
+    cf->clsid = IsEqualGUID(clsid, &CLSID_CUIAutomation) ? &CLSID_CUIAutomation : &CLSID_CUIAutomation8;
+#else
     cf->clsid = clsid;
+#endif
     cf->ref = 1;
 
     hr = IClassFactory_QueryInterface(&cf->IClassFactory_iface, riid, ppv);

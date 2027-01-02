@@ -681,43 +681,31 @@ IopGetSetSecurityObject(
     StackPtr->FileObject = FileObject;
     StackPtr->DeviceObject = DeviceObject;
 
-    if (OperationCode == QuerySecurityDescriptor)
+    switch (OperationCode)
     {
-        StackPtr->MajorFunction = IRP_MJ_QUERY_SECURITY;
-        StackPtr->Parameters.QuerySecurity.SecurityInformation =
-            *SecurityInformation;
-        StackPtr->Parameters.QuerySecurity.Length = *BufferLength;
-        Irp->UserBuffer = SecurityDescriptor;
-    }
-    else
-    {
-        StackPtr->MajorFunction = IRP_MJ_SET_SECURITY;
-        StackPtr->Parameters.SetSecurity.SecurityInformation =
-            *SecurityInformation;
-        StackPtr->Parameters.SetSecurity.SecurityDescriptor =
-            SecurityDescriptor;
+        case QuerySecurityDescriptor:
+            Irp->UserBuffer = SecurityDescriptor;
+            StackPtr->Parameters.QuerySecurity.Length = *BufferLength;
+            StackPtr->Parameters.QuerySecurity.SecurityInformation = *SecurityInformation;
+            StackPtr->MajorFunction = IRP_MJ_QUERY_SECURITY;
+            break;
+
+        default:
+            StackPtr->Parameters.SetSecurity.SecurityDescriptor = SecurityDescriptor;
+            StackPtr->Parameters.SetSecurity.SecurityInformation = *SecurityInformation;
+            StackPtr->MajorFunction = IRP_MJ_SET_SECURITY;
+            break;
     }
 
-    Status = IoCallDriver(DeviceObject, Irp);
-    if (Status == STATUS_PENDING)
-    {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-        Status = IoStatusBlock.Status;
-    }
+    Status = IopCallDriverAndWait(DeviceObject, Irp, &Event, &IoStatusBlock);
 
-    if (Status == STATUS_INVALID_DEVICE_REQUEST)
+    /* A file system without security ignores a set, and a query gets the descriptor of an unsecured file */
+    UnsupportedSecurity = (Status == STATUS_INVALID_DEVICE_REQUEST);
+    if (UnsupportedSecurity)
     {
-        UnsupportedSecurity = TRUE;
-        if (OperationCode == QuerySecurityDescriptor)
-        {
-            Status = IopQueryUnsupportedFileSecurityDescriptor(SecurityInformation,
-                                                               SecurityDescriptor,
-                                                               BufferLength);
-        }
-        else
-        {
-            Status = STATUS_SUCCESS;
-        }
+        Status = (OperationCode != QuerySecurityDescriptor)
+                     ? STATUS_SUCCESS
+                     : IopQueryUnsupportedFileSecurityDescriptor(SecurityInformation, SecurityDescriptor, BufferLength);
     }
 
     if (OperationCode == QuerySecurityDescriptor && !UnsupportedSecurity)

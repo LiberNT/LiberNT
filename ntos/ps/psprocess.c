@@ -1244,18 +1244,8 @@ NtCreateProcessEx(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(ProcessHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, ProcessHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = PspCreateProcess(&Handle,
                               DesiredAccess,

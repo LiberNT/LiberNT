@@ -10,149 +10,45 @@
 #include <drivers/acpi/acpi.h>
 
 #define GUI_MESSAGE_CHARS     512
-#define GUI_PROGRESS_FULL     100
-#define GUI_PROGRESS_EXPECTED 25
 #define GUI_BMP_SIGNATURE     0x4D42
 #define GUI_BMP_RGB           0
 #define GUI_BGRT_ORIENTATION  0x06
 
 #pragma pack(push, 1)
-typedef struct _GUI_BMP_FILE_HEADER
+/* BITMAPFILEHEADER and BITMAPINFOHEADER as they follow each other in a file. */
+typedef struct _GUI_BITMAP
 {
-    USHORT Type;
-    ULONG Size;
-    USHORT Reserved1;
-    USHORT Reserved2;
-    ULONG BitsOffset;
-} GUI_BMP_FILE_HEADER, *PGUI_BMP_FILE_HEADER;
-
-typedef struct _GUI_BMP_INFO_HEADER
-{
-    ULONG Size;
-    LONG Width;
-    LONG Height;
+    USHORT Magic;
+    ULONG FileBytes;
+    ULONG Unused;
+    ULONG PixelsAt;
+    ULONG InfoBytes;
+    LONG Columns;
+    LONG Rows;
     USHORT Planes;
-    USHORT BitCount;
-    ULONG Compression;
-    ULONG SizeImage;
-    LONG XPelsPerMeter;
-    LONG YPelsPerMeter;
-    ULONG ClrUsed;
-    ULONG ClrImportant;
-} GUI_BMP_INFO_HEADER, *PGUI_BMP_INFO_HEADER;
+    USHORT PixelBits;
+    ULONG Encoding;
+    ULONG Ignored[5];
+} GUI_BITMAP, *PGUI_BITMAP;
 #pragma pack(pop)
 
-C_ASSERT(sizeof(GUI_BMP_FILE_HEADER) == 14);
-C_ASSERT(sizeof(GUI_BMP_INFO_HEADER) == 40);
+#define GUI_BITMAP_FILE_PART FIELD_OFFSET(GUI_BITMAP, InfoBytes)
 
-ULONG UiScreenWidth;
-ULONG UiScreenHeight;
-BOOLEAN UiKeepFirmwareScreen;
-UiMenuIdleCallback UiMenuIdle;
-const UI_IMAGE* const* UiMenuImages;
-PCSTR const* UiMenuDescriptions;
-UI_PROGRESS_BAR UiProgressBar;
-BOOLEAN UiShowTime;
-BOOLEAN UiMenuBox;
-BOOLEAN UiCenterMenu;
-BOOLEAN UiUseSpecialEffects;
-UCHAR UiBackdropFgColor;
-UCHAR UiBackdropBgColor;
-UCHAR UiBackdropFillStyle;
-UCHAR UiStatusBarFgColor;
-UCHAR UiStatusBarBgColor;
-UCHAR UiTitleBoxFgColor;
-UCHAR UiTitleBoxBgColor;
-UCHAR UiMessageBoxFgColor;
-UCHAR UiMessageBoxBgColor;
-UCHAR UiMenuFgColor;
-UCHAR UiMenuBgColor;
-UCHAR UiTextColor;
-UCHAR UiSelectedTextColor;
-UCHAR UiSelectedTextBgColor;
-UCHAR UiEditBoxTextColor;
-UCHAR UiEditBoxBgColor;
+C_ASSERT(GUI_BITMAP_FILE_PART == 14);
+C_ASSERT(sizeof(GUI_BITMAP) == 14 + 40);
 
-TIMEINFO*
-ArcGetTime(VOID)
+BOOLEAN GuiKeepFirmwareScreen;
+
+ULONG
+GuiClockSecond(VOID)
 {
-    static TIMEINFO TimeInfo;
-    TIME_FIELDS Time;
+    static ULONG Second;
+    TIME_FIELDS Now;
 
-    if (FwGetTime(&Time))
-    {
-        TimeInfo.Year = Time.Year;
-        TimeInfo.Month = Time.Month;
-        TimeInfo.Day = Time.Day;
-        TimeInfo.Hour = Time.Hour;
-        TimeInfo.Minute = Time.Minute;
-        TimeInfo.Second = Time.Second;
-    }
+    if (FwGetTime(&Now))
+        Second = Now.Second;
 
-    return &TimeInfo;
-}
-
-VOID
-UiInitProgressBar(
-    _In_ ULONG Left,
-    _In_ ULONG Top,
-    _In_ ULONG Right,
-    _In_ ULONG Bottom,
-    _In_ PCSTR ProgressText)
-{
-    UiProgressBar.Left = Left;
-    UiProgressBar.Top = Top;
-    UiProgressBar.Right = Right;
-    UiProgressBar.Bottom = Bottom;
-    UiProgressBar.State.Floor = 0;
-    UiProgressBar.State.Bias = GUI_PROGRESS_FULL;
-    UiProgressBar.Indicator.Count = 0;
-    UiProgressBar.Indicator.Expected = GUI_PROGRESS_EXPECTED;
-    UiProgressBar.Indicator.Percentage = 0;
-    UiProgressBar.Show = TRUE;
-    FbGuiVtbl.SetProgressBarText(ProgressText);
-    FbGuiVtbl.TickProgressBar(0);
-}
-
-BOOLEAN
-GuiInitialize(VOID)
-{
-    ULONG Width, Height, Depth, CellWidth, CellHeight;
-
-    VidFbGetDisplaySize(&Width, &Height, &Depth);
-    FbConsGetCellSize(&CellWidth, &CellHeight);
-    if (Width == 0 || Height == 0 || CellWidth == 0 || CellHeight == 0)
-        return FALSE;
-
-    UiScreenWidth = Width / CellWidth;
-    UiScreenHeight = Height / CellHeight;
-    return FbGuiVtbl.Initialize();
-}
-
-BOOLEAN
-UiDisplayMenu(
-    IN PCSTR MenuHeader,
-    IN PCSTR MenuFooter OPTIONAL,
-    IN PCSTR MenuItemList[],
-    IN ULONG MenuItemCount,
-    IN ULONG DefaultMenuItem,
-    IN LONG MenuTimeOut,
-    OUT PULONG SelectedMenuItem,
-    IN BOOLEAN CanEscape,
-    IN UiMenuKeyPressFilterCallback KeyPressFilter OPTIONAL,
-    IN PVOID Context OPTIONAL)
-{
-    return FbGuiVtbl.DisplayMenu(MenuHeader,
-                                 MenuFooter,
-                                 MenuItemList,
-                                 MenuItemCount,
-                                 DefaultMenuItem,
-                                 MenuTimeOut,
-                                 SelectedMenuItem,
-                                 CanEscape,
-                                 NULL,
-                                 KeyPressFilter,
-                                 Context);
+    return Second;
 }
 
 VOID
@@ -167,7 +63,7 @@ UiMessageBox(
     RtlStringCbVPrintfA(Text, sizeof(Text), Format, Arguments);
     va_end(Arguments);
 
-    FbGuiVtbl.MessageBox(Text);
+    GuiShowMessage(Text);
 }
 
 static
@@ -228,48 +124,48 @@ GuiDrawBgrt(
     _In_ ULONG ScreenHeight)
 {
     PBGRT_TABLE Bgrt = GuiFindBgrt();
-    PGUI_BMP_FILE_HEADER File;
-    PGUI_BMP_INFO_HEADER Info;
+    PGUI_BITMAP Image;
     PUCHAR Row;
-    ULONG Width, Height, Bytes, Stride, X, Y;
+    ULONG Width, Height, Bytes, Stride, Room, X, Y;
+    BOOLEAN TopDown;
 
     if (!Bgrt || Bgrt->ImageType != BgrtImageTypeBitmap || (Bgrt->Status & GUI_BGRT_ORIENTATION))
         return;
 
-    File = GuiAcpiAddress(Bgrt->LogoAddress);
-    if (!File || File->Type != GUI_BMP_SIGNATURE || File->Size < sizeof(*File) + sizeof(*Info))
+    Image = GuiAcpiAddress(Bgrt->LogoAddress);
+    if (!Image || Image->Magic != GUI_BMP_SIGNATURE || Image->FileBytes < sizeof(*Image))
         return;
 
-    Info = (PGUI_BMP_INFO_HEADER)(File + 1);
-    if (Info->Size < sizeof(*Info) || Info->Size > File->Size - sizeof(*File) ||
-        Info->Planes != 1 || (Info->BitCount != 24 && Info->BitCount != 32) ||
-        Info->Compression != GUI_BMP_RGB ||
-        Info->Width <= 0 || (ULONG)Info->Width > ScreenWidth ||
-        Info->Height == 0 || Info->Height > (LONG)ScreenHeight || Info->Height < -(LONG)ScreenHeight)
+    Room = Image->FileBytes - GUI_BITMAP_FILE_PART;
+    if (Image->InfoBytes < sizeof(*Image) - GUI_BITMAP_FILE_PART || Image->InfoBytes > Room)
+        return;
+
+    if (Image->Planes != 1 || Image->Encoding != GUI_BMP_RGB || (Image->PixelBits != 24 && Image->PixelBits != 32))
+        return;
+
+    TopDown = Image->Rows < 0;
+    Width = (ULONG)Image->Columns;
+    Height = TopDown ? 0UL - (ULONG)Image->Rows : (ULONG)Image->Rows;
+    if (Image->Columns <= 0 || Width > ScreenWidth || Height == 0 || Height > ScreenHeight ||
+        Bgrt->OffsetX > ScreenWidth - Width || Bgrt->OffsetY > ScreenHeight - Height)
     {
         return;
     }
 
-    Width = (ULONG)Info->Width;
-    Height = (ULONG)(Info->Height < 0 ? -Info->Height : Info->Height);
-    Bytes = Info->BitCount / 8;
+    Bytes = Image->PixelBits / 8;
     Stride = (Width * Bytes + 3) & ~3UL;
-
-    if (Bgrt->OffsetX > ScreenWidth - Width || Bgrt->OffsetY > ScreenHeight - Height ||
-        File->BitsOffset < sizeof(*File) + Info->Size || File->BitsOffset > File->Size ||
-        (ULONGLONG)Stride * Height > File->Size - File->BitsOffset)
+    if (Image->PixelsAt < GUI_BITMAP_FILE_PART + Image->InfoBytes || Image->PixelsAt > Image->FileBytes ||
+        (ULONGLONG)Stride * Height > Image->FileBytes - Image->PixelsAt)
     {
         return;
     }
 
-    for (Y = 0; Y < Height; Y++)
+    Pixels += (SIZE_T)Bgrt->OffsetY * ScreenWidth + Bgrt->OffsetX;
+    for (Y = 0; Y < Height; Y++, Pixels += ScreenWidth)
     {
-        Row = (PUCHAR)File + File->BitsOffset + (SIZE_T)(Info->Height < 0 ? Y : Height - 1 - Y) * Stride;
+        Row = (PUCHAR)Image + Image->PixelsAt + (SIZE_T)(TopDown ? Y : Height - 1 - Y) * Stride;
         for (X = 0; X < Width; X++, Row += Bytes)
-        {
-            Pixels[(SIZE_T)(Bgrt->OffsetY + Y) * ScreenWidth + Bgrt->OffsetX + X] =
-                ((ULONG)Row[2] << 16) | ((ULONG)Row[1] << 8) | Row[0];
-        }
+            Pixels[X] = ((ULONG)Row[2] << 16) | ((ULONG)Row[1] << 8) | Row[0];
     }
 }
 

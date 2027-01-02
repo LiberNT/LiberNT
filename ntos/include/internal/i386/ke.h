@@ -564,6 +564,13 @@ Ki386AdjustEsp0(
     IN PKTRAP_FRAME TrapFrame
 );
 
+LONG_PTR
+FASTCALL
+KiMoveActiveStack(
+    _In_ PVOID StackBase,
+    _In_ PVOID StackLimit,
+    _In_ PVOID StackPointer);
+
 VOID
 NTAPI
 Ki386SetupAndExitToV86Mode(

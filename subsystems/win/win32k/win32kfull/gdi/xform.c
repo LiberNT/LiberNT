@@ -116,8 +116,9 @@ W32kXformViewportHeight(
     Rounded = (LONGLONG)Height;
     if ((double)Rounded > Height)
         Rounded--;
-    if (Rounded > MAXLONG)
-        Rounded = MAXLONG;
+    /* A height that the rounded width would exceed stays as it is */
+    if (Rounded > (Attr->ViewportExtent.cy < 0 ? -(LONGLONG)Attr->ViewportExtent.cy : (LONGLONG)Attr->ViewportExtent.cy))
+        return Attr->ViewportExtent.cy;
     return Attr->ViewportExtent.cy < 0 ? -(LONG)Rounded : (LONG)Rounded;
 }
 

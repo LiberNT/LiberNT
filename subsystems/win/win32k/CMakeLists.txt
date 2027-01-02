@@ -17,4 +17,3 @@ add_subdirectory(imm32)
 add_subdirectory(fontdrvhost)
 add_subdirectory(winsrv)
 add_subdirectory(cdd)
-# TODO: discdd, the memory display of the sessions that do not own the console

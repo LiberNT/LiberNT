@@ -16,7 +16,24 @@ LARGE_INTEGER ExpLuidIncrement = {{1, 0}};
 
 static KSPIN_LOCK ExpLuidLock;
 
-UUID_CACHED_VALUES_STRUCT ExpUuidCachedValues = {0};
+/* The names made ready by one reading of the clock */
+static struct
+{
+    ULONGLONG Time;
+    LONG AllocatedCount;
+
+    /* The last eight bytes of every name: the clock sequence, then the node */
+    union
+    {
+        UCHAR Tail[RTL_FIELD_SIZE(UUID, Data4)];
+        struct
+        {
+            UCHAR SequenceHigh, SequenceLow;
+            UCHAR NodeId[6];
+        };
+    };
+} ExpUuidCachedValues;
+
 BOOLEAN ExpUuidCacheValid = FALSE;
 FAST_MUTEX ExpUuidLock;
 LARGE_INTEGER ExpUuidLastTimeAllocated = {{0, 0}};
@@ -316,10 +333,10 @@ ExpUuidPrepareValues(VOID)
     {
         RtlCopyMemory(ExpUuidCachedValues.NodeId, Node, sizeof(Node));
 
-        ExpUuidCachedValues.ClockSeqHiAndReserved =
+        ExpUuidCachedValues.SequenceHigh =
             (UCHAR)(EXP_UUID_VARIANT_DCE |
                     ((ExpUuidSequenceNumber >> 8) & 0x3F));
-        ExpUuidCachedValues.ClockSeqLow =
+        ExpUuidCachedValues.SequenceLow =
             (UCHAR)(ExpUuidSequenceNumber & 0xFF);
 
         ExpUuidCachedValues.AllocatedCount = 0;
@@ -507,7 +524,7 @@ ExUuidCreate(
     Uuid->Data2 = (USHORT)(Time >> 32);
     Uuid->Data3 = (USHORT)((USHORT)(Time >> 48) | EXP_UUID_VERSION_TIME);
     RtlCopyMemory(Uuid->Data4,
-                  ExpUuidCachedValues.GuidInit,
+                  ExpUuidCachedValues.Tail,
                   sizeof(Uuid->Data4));
 
     ExReleaseFastMutex(&ExpUuidLock);

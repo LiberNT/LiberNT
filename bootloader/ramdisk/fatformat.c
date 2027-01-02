@@ -18,6 +18,7 @@
 #define DEFAULT_SECTORS_PER_TRACK   63U
 #define DEFAULT_NUMBER_OF_HEADS     255U
 #define DEFAULT_ROOT_DIR_CLUSTER    2U
+#define DEFAULT_INFO_SECTOR         1U
 #define DEFAULT_BACKUP_BOOT_SECTOR  6U
 
 #define FAT32_MIN_CLUSTERS          65525U
@@ -97,7 +98,31 @@ FormatFat32Volume(IN PUCHAR VolumeBase,
                   OUT PRAMDISK_FAT32_LAYOUT Layout)
 {
     static const UCHAR ClusterCandidates[] = { 128, 64, 32, 16, 8, 4, 2, 1 };
-    PFAT32_BOOTSECTOR BootSector;
+    static const FAT32_BOOT_SECTOR Template =
+    {
+        .Jump = { 0xEB, 0x58, 0x90 },
+        .Formatter = { 'M', 'S', 'W', 'I', 'N', '4', '.', '1' },
+        .Parameters =
+        {
+            .SectorBytes = DEFAULT_BYTES_PER_SECTOR,
+            .SectorsBeforeFat = DEFAULT_RESERVED_SECTORS,
+            .FatCount = DEFAULT_NUM_FATS,
+            .Media = DEFAULT_MEDIA_DESCRIPTOR,
+            .TrackSectors = DEFAULT_SECTORS_PER_TRACK,
+            .Heads = DEFAULT_NUMBER_OF_HEADS,
+            .RootCluster = DEFAULT_ROOT_DIR_CLUSTER,
+            .InfoSector = DEFAULT_INFO_SECTOR,
+            .BackupSector = DEFAULT_BACKUP_BOOT_SECTOR,
+        },
+        .BiosDrive = 0x80,
+        .HasLabel = 0x29,
+        .Serial = 0x20250101,
+        .Label = { 'L', 'I', 'B', 'E', 'R', 'N', 'T', ' ', ' ', ' ', ' ' },
+        .TypeName = { 'F', 'A', 'T', '3', '2', ' ', ' ', ' ' },
+        .Mark = FAT_SECTOR_MARK,
+    };
+    PFAT32_BOOT_SECTOR BootSector;
+    PFAT32_PARAMETERS Parameters;
     PFAT32_FSINFO_RECORD FsInfo;
     ULONG BytesPerSector = DEFAULT_BYTES_PER_SECTOR;
     ULONG ReservedSectors = DEFAULT_RESERVED_SECTORS;
@@ -157,39 +182,15 @@ FormatFat32Volume(IN PUCHAR VolumeBase,
      * memory contents and to ensure all FAT/directory regions start clean. */
     RtlZeroMemory(VolumeBase, ByteSize);
 
-    BootSector = (PFAT32_BOOTSECTOR)VolumeBase;
-    BootSector->JumpBoot[0] = 0xEB;
-    BootSector->JumpBoot[1] = 0x58;
-    BootSector->JumpBoot[2] = 0x90;
-    RtlCopyMemory(BootSector->OemName, "MSWIN4.1", sizeof(BootSector->OemName));
-    BootSector->BytesPerSector = BytesPerSector;
-    BootSector->SectorsPerCluster = (UCHAR)SectorsPerCluster;
-    BootSector->ReservedSectors = ReservedSectors;
-    BootSector->NumberOfFats = (UCHAR)NumberOfFats;
-    BootSector->RootDirEntries = 0;
-    BootSector->TotalSectors = 0;
-    BootSector->MediaDescriptor = DEFAULT_MEDIA_DESCRIPTOR;
-    BootSector->SectorsPerFat = 0;
-    BootSector->SectorsPerTrack = DEFAULT_SECTORS_PER_TRACK;
-    BootSector->NumberOfHeads = DEFAULT_NUMBER_OF_HEADS;
-    BootSector->HiddenSectors = HiddenSectors;
-    BootSector->TotalSectorsBig = TotalSectors;
-    BootSector->SectorsPerFatBig = FatSize;
-    BootSector->ExtendedFlags = 0;
-    BootSector->FileSystemVersion = 0;
-    BootSector->RootDirStartCluster = DEFAULT_ROOT_DIR_CLUSTER;
-    BootSector->FsInfo = 1;
-    BootSector->BackupBootSector = DEFAULT_BACKUP_BOOT_SECTOR;
-    RtlZeroMemory(BootSector->Reserved, sizeof(BootSector->Reserved));
-    BootSector->DriveNumber = 0x80;
-    BootSector->Reserved1 = 0;
-    BootSector->BootSignature = 0x29;
-    BootSector->VolumeSerialNumber = 0x20250101;
-    RtlCopyMemory(BootSector->VolumeLabel, "LIBERNT    ", sizeof(BootSector->VolumeLabel));
-    RtlCopyMemory(BootSector->FileSystemType, "FAT32   ", sizeof(BootSector->FileSystemType));
-    BootSector->BootSectorMagic = 0xAA55;
+    BootSector = (PFAT32_BOOT_SECTOR)VolumeBase;
+    *BootSector = Template;
+    Parameters = &BootSector->Parameters;
+    Parameters->ClusterSectors = (UCHAR)SectorsPerCluster;
+    Parameters->SectorsBeforeVolume = HiddenSectors;
+    Parameters->Sectors = TotalSectors;
+    Parameters->FatSectors = FatSize;
 
-    FsInfo = (PFAT32_FSINFO_RECORD)(VolumeBase + BytesPerSector * BootSector->FsInfo);
+    FsInfo = (PFAT32_FSINFO_RECORD)(VolumeBase + BytesPerSector * Parameters->InfoSector);
     FsInfo->LeadSignature = 0x41615252;
     RtlZeroMemory(FsInfo->Reserved1, sizeof(FsInfo->Reserved1));
     FsInfo->StructSignature = 0x61417272;
@@ -199,14 +200,14 @@ FormatFat32Volume(IN PUCHAR VolumeBase,
     FsInfo->TrailSignature = 0xAA550000;
 
     /* Create backup copies of the boot sector and FSINFO if they fit in the reserved region. */
-    if (BootSector->BackupBootSector < ReservedSectors)
+    if (Parameters->BackupSector < ReservedSectors)
     {
-        PUCHAR BackupBoot = VolumeBase + BytesPerSector * BootSector->BackupBootSector;
+        PUCHAR BackupBoot = VolumeBase + BytesPerSector * Parameters->BackupSector;
         RtlCopyMemory(BackupBoot, BootSector, BytesPerSector);
 
-        if (BootSector->BackupBootSector + 1U < ReservedSectors)
+        if (Parameters->BackupSector + 1U < ReservedSectors)
         {
-            PUCHAR BackupFsInfo = VolumeBase + BytesPerSector * (BootSector->BackupBootSector + 1U);
+            PUCHAR BackupFsInfo = VolumeBase + BytesPerSector * (Parameters->BackupSector + 1U);
             RtlCopyMemory(BackupFsInfo, FsInfo, BytesPerSector);
         }
     }
@@ -247,14 +248,22 @@ RamDiskFormatFat32(IN PVOID BaseAddress,
                    IN ULONGLONG DiskSize,
                    OUT PRAMDISK_FAT32_LAYOUT Layout)
 {
+    /* From sector 1 to the last sector that a cylinder, head and sector address can name */
+    static const MBR_PARTITION Whole =
+    {
+        .Active = 0x80,
+        .First = { 0x00, 0x02, 0x00 },
+        .Type = PARTITION_FAT32_XINT13,
+        .Last = { 0xFE, 0xFF, 0xFF },
+        .StartSector = 1,
+    };
     const ULONG BytesPerSector = DEFAULT_BYTES_PER_SECTOR;
     ULONGLONG MinimumSize;
     PUCHAR VolumeBase;
     ULONGLONG VolumeSize;
     RAMDISK_FAT32_LAYOUT LocalLayout;
     PRAMDISK_FAT32_LAYOUT LayoutOut;
-    PMASTER_BOOT_RECORD MasterBootRecord;
-    ULONG PartitionSectors;
+    PMBR_SECTOR Mbr;
 
     if (!BaseAddress)
         return FALSE;
@@ -270,26 +279,15 @@ RamDiskFormatFat32(IN PVOID BaseAddress,
     if (!FormatFat32Volume(VolumeBase, VolumeSize, 1, LayoutOut))
         return FALSE;
 
-    MasterBootRecord = (PMASTER_BOOT_RECORD)BaseAddress;
-    RtlZeroMemory(MasterBootRecord, BytesPerSector);
-
-    MasterBootRecord->Signature = RamDiskDeriveDiskSignature(BaseAddress, DiskSize);
-    MasterBootRecord->PartitionTable[0].BootIndicator = 0x80;
-    MasterBootRecord->PartitionTable[0].StartHead = 0x00;
-    MasterBootRecord->PartitionTable[0].StartSector = 0x02; /* LBA 1 */
-    MasterBootRecord->PartitionTable[0].StartCylinder = 0x00;
-    MasterBootRecord->PartitionTable[0].SystemIndicator = PARTITION_FAT32_XINT13;
-    MasterBootRecord->PartitionTable[0].EndHead = 0xFE;
-    MasterBootRecord->PartitionTable[0].EndSector = 0xFF;
-    MasterBootRecord->PartitionTable[0].EndCylinder = 0xFF;
-    MasterBootRecord->PartitionTable[0].SectorCountBeforePartition = 1;
-
-    PartitionSectors = LayoutOut->TotalSectors;
-    if (PartitionSectors == 0)
+    if (LayoutOut->TotalSectors == 0)
         return FALSE;
 
-    MasterBootRecord->PartitionTable[0].PartitionSectorCount = PartitionSectors;
-    MasterBootRecord->MasterBootRecordMagic = 0xAA55;
+    Mbr = (PMBR_SECTOR)BaseAddress;
+    RtlZeroMemory(Mbr, BytesPerSector);
+    Mbr->DiskSignature = RamDiskDeriveDiskSignature(BaseAddress, DiskSize);
+    Mbr->Partitions[0] = Whole;
+    Mbr->Partitions[0].Sectors = LayoutOut->TotalSectors;
+    Mbr->Mark = FAT_SECTOR_MARK;
 
     return TRUE;
 }

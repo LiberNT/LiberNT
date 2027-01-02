@@ -130,12 +130,7 @@ KiAttachProcess(
     /* Put the environment the thread came from out of reach */
     KiMoveApcState(&Thread->ApcState, SavedApcState);
 
-    InitializeListHead(&Thread->ApcState.ApcListHead[KernelMode]);
-    InitializeListHead(&Thread->ApcState.ApcListHead[UserMode]);
-    Thread->ApcState.Process = Process;
-    Thread->ApcState.KernelApcInProgress = FALSE;
-    Thread->ApcState.KernelApcPending = FALSE;
-    Thread->ApcState.UserApcPending = FALSE;
+    KiEmptyApcState(&Thread->ApcState, Process);
 
     /*
      * Where the thread's own saved slot was used, the two environments trade

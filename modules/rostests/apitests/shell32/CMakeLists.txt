@@ -95,6 +95,7 @@ list(APPEND SOURCE
     RecycleBin.cpp
     RecentDocs.cpp
     RunFileDlg.cpp
+    RunFileDlgDirectory.cpp
     RegItemDisplayName.cpp
     RegItemParse.cpp
     SearchFolder.cpp
@@ -180,6 +181,12 @@ set_module_type(shell32_apitest_sub win32gui UNICODE)
 add_importlibs(shell32_apitest_sub msvcrt kernel32 user32 shell32 shlwapi ole32)
 add_rostests_file(TARGET shell32_apitest_sub SUBDIR testdata)
 add_dependencies(shell32_apitest shell32_apitest_sub)
+
+add_executable(run_history_helper RunHistoryHelper.c)
+set_module_type(run_history_helper win32cui UNICODE)
+add_importlibs(run_history_helper msvcrt kernel32)
+add_rostests_file(TARGET run_history_helper SUBDIR testdata)
+add_dependencies(shell32_apitest run_history_helper)
 
 add_executable(folder_execute_helper FolderExecuteHelper.c)
 set_module_type(folder_execute_helper win32cui UNICODE)

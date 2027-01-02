@@ -461,89 +461,59 @@ TCPSetNoDelay(PCONNECTION_ENDPOINT Connection, BOOLEAN Enable)
     return Pcb ? STATUS_SUCCESS : STATUS_INVALID_CONNECTION;
 }
 
-void
-LibTCPSetQosTos(
-    PTCP_PCB pcb,
-    UCHAR QosTos)
+/* The control block that an option of the connection goes to; there is none before the connection has a socket */
+static
+PTCP_PCB
+TcpOptionBlock(
+    _In_opt_ PCONNECTION_ENDPOINT Connection)
 {
-    pcb->tos = (u8_t)((pcb->tos & 3) | QosTos);
+    ASSERT(LibTCPCoreHeld());
+    return Connection ? (PTCP_PCB)Connection->SocketContext : NULL;
 }
 
-void
-LibTCPSetKeepAlive(
-    PTCP_PCB pcb,
-    BOOLEAN Set)
-{
-    if (Set)
-        pcb->so_options |= SOF_KEEPALIVE;
-    else
-        pcb->so_options &= ~SOF_KEEPALIVE;
-}
-
-void
-LibTcpSetKeepAliveValues(
-    PTCP_PCB pcb,
-    u32_t KeepAliveTime,
-    u32_t KeepAliveInterval
-)
-{
-    pcb->keep_idle = KeepAliveTime;
-    pcb->keep_intvl = KeepAliveInterval;
-}
-
-void
-LibTcpSetKeepAliveCount(
-    PTCP_PCB pcb,
-    u32_t KeepAliveCount)
-{
-    pcb->keep_cnt = KeepAliveCount;
-}
 NTSTATUS
 TCPSetKeepAlive(
     PCONNECTION_ENDPOINT Connection,
-    BOOLEAN Value)
+    BOOLEAN Enable)
 {
-    ASSERT(LibTCPCoreHeld());
-    if (!Connection)
+    PTCP_PCB Block = TcpOptionBlock(Connection);
+
+    if (!Block)
         return STATUS_UNSUCCESSFUL;
 
-    if (Connection->SocketContext == NULL)
-        return STATUS_UNSUCCESSFUL;
-
-    LibTCPSetKeepAlive(Connection->SocketContext, Value);
+    ip_reset_option(Block, SOF_KEEPALIVE);
+    if (Enable)
+        ip_set_option(Block, SOF_KEEPALIVE);
     return STATUS_SUCCESS;
 }
 
 NTSTATUS
 TCPSetKeepAliveValues(
     PCONNECTION_ENDPOINT Connection,
-    DWORD KeepAliveTime,
-    DWORD KeepAliveInterval)
+    DWORD IdleTime,
+    DWORD ProbeInterval)
 {
-    ASSERT(LibTCPCoreHeld());
-    if (!Connection)
+    PTCP_PCB Block = TcpOptionBlock(Connection);
+
+    if (!Block)
         return STATUS_UNSUCCESSFUL;
 
-    if (Connection->SocketContext == NULL)
-        return STATUS_UNSUCCESSFUL;
-
-    LibTcpSetKeepAliveValues(Connection->SocketContext, KeepAliveTime, KeepAliveInterval);
+    Block->keep_intvl = ProbeInterval;
+    Block->keep_idle = IdleTime;
     return STATUS_SUCCESS;
 }
 
 NTSTATUS
 TCPSetKeepAliveCount(
     PCONNECTION_ENDPOINT Connection,
-    ULONG KeepAliveCount)
+    ULONG Probes)
 {
-    ASSERT(LibTCPCoreHeld());
-    if (!Connection)
+    PTCP_PCB Block = TcpOptionBlock(Connection);
+
+    if (!Block)
         return STATUS_UNSUCCESSFUL;
 
-    if (Connection->SocketContext == NULL)
-        return STATUS_UNSUCCESSFUL;
-
-    LibTcpSetKeepAliveCount(Connection->SocketContext, KeepAliveCount);
+    Block->keep_cnt = Probes;
     return STATUS_SUCCESS;
 }
 
@@ -552,16 +522,14 @@ TCPSetQosTos(
     PCONNECTION_ENDPOINT Connection,
     UCHAR QosTos)
 {
+    PTCP_PCB Block = TcpOptionBlock(Connection);
+
+    /* The two low bits belong to congestion notification */
     ASSERT((QosTos & 3) == 0);
-
-    ASSERT(LibTCPCoreHeld());
-    if (!Connection)
+    if (!Block)
         return STATUS_UNSUCCESSFUL;
 
-    if (Connection->SocketContext == NULL)
-        return STATUS_UNSUCCESSFUL;
-
-    LibTCPSetQosTos(Connection->SocketContext, QosTos);
+    Block->tos = (u8_t)(QosTos | (Block->tos & 3));
     return STATUS_SUCCESS;
 }
 

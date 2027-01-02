@@ -554,16 +554,18 @@ NtAlpcConnectPortEx(
             PortName = ((volatile OBJECT_ATTRIBUTES*)ConnectionPortObjectAttributes)->ObjectName;
             if (Timeout)
             {
-                ProbeForReadLargeInteger(Timeout);
-                CapturedTimeout = *(volatile LARGE_INTEGER*)Timeout;
+                CapturedTimeout = ProbeForReadLargeInteger(Timeout);
                 Timeout = &CapturedTimeout;
             }
+            Status = STATUS_SUCCESS;
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+            Status = _SEH2_GetExceptionCode();
         }
         _SEH2_END;
+
+        if (!NT_SUCCESS(Status)) return Status;
     }
     else
     {

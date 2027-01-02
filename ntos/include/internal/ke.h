@@ -266,36 +266,12 @@ typedef enum _KI_BOOT_READOUT
 #define KI_DPC_TARGET_PROCESSOR_OFFSET MAXIMUM_PROCESSORS
 #endif
 
-typedef struct _KI_SAMPLE_MAP
-{
-    LARGE_INTEGER PerfStart;
-    LARGE_INTEGER PerfEnd;
-    LONGLONG PerfDelta;
-    LARGE_INTEGER PerfFreq;
-    LONGLONG TSCStart;
-    LONGLONG TSCEnd;
-    LONGLONG TSCDelta;
-    ULONG MHz;
-} KI_SAMPLE_MAP, *PKI_SAMPLE_MAP;
-
 typedef PCHAR
 (NTAPI *PKE_BUGCHECK_UNICODE_TO_ANSI)(
     IN PUNICODE_STRING Unicode,
     IN PCHAR Ansi,
     IN ULONG Length
 );
-
-extern PVOID KeUserApcDispatcher;
-
-extern PVOID KeUserCallbackDispatcher;
-
-extern PVOID KeUserExceptionDispatcher;
-
-extern PVOID KeUserExceptionDispatcherWorker;
-
-extern PVOID KeUserEmulationDispatcher;
-
-extern PVOID KeRaiseUserExceptionDispatcher;
 
 #if (NTDDI_VERSION < NTDDI_WIN8)
 VOID
@@ -315,16 +291,8 @@ typedef struct _KI_HIGH_RESOLUTION_DEADLINE
 
 extern volatile ULONG KiTickPhase;
 
-extern ULONGLONG KeBootTimeBias;
-
-extern BOOLEAN ExCmosClockIsSane;
-
-extern USHORT KeProcessorArchitecture;
-
-extern USHORT KeProcessorLevel;
-
-extern USHORT KeProcessorRevision;
-
+/* What the boot processor is, and the features every processor has */
+extern USHORT KeProcessorArchitecture, KeProcessorLevel, KeProcessorRevision;
 extern ULONG64 KeFeatureBits;
 
 extern KAFFINITY_EX KeActiveProcessors;
@@ -414,52 +382,43 @@ extern ULONG KiIdealDpcRate;
 
 extern ULONG KeThreadDpcEnable;
 
+/* The clock: how long a tick is, how it is corrected, and what a tick is divided by without a division */
+extern ULONG KeTimeIncrement, KeTimeAdjustment;
+extern BOOLEAN KiTimeAdjustmentDisabled;
 extern LARGE_INTEGER KiTimeIncrementReciprocal;
-
 extern UCHAR KiTimeIncrementShiftCount;
+extern ULONGLONG KeBootTimeBias;
+
+/* Timers wait in the table and are expired by one DPC */
+extern KTIMER_TABLE_ENTRY KiTimerTableListHead[TIMER_TABLE_SIZE];
+extern KDPC KiTimerExpireDpc;
 
 extern ULONG KiTimeLimitIsrMicroseconds;
+extern FAST_MUTEX KiGenericCallDpcMutex;
 
+/* System services */
 extern ULONG KiServiceLimit;
 extern KSERVICE_TABLE_DESCRIPTOR KeServiceDescriptorTableFilter[SSDT_MAX_ENTRIES];
 
+/* Drivers that want to be told about a stop. One lock covers both lists. */
+extern KSPIN_LOCK BugCheckCallbackLock;
 extern LIST_ENTRY KeBugcheckCallbackListHead, KeBugcheckReasonCallbackListHead;
 
-extern KSPIN_LOCK BugCheckCallbackLock;
-
-extern KDPC KiTimerExpireDpc;
-
-extern KTIMER_TABLE_ENTRY KiTimerTableListHead[TIMER_TABLE_SIZE];
-
-extern FAST_MUTEX KiGenericCallDpcMutex;
-
+/* Profile objects that run for every process, and the sources somebody measures */
+extern KSPIN_LOCK KiProfileLock;
 extern LIST_ENTRY KiProfileListHead, KiProfileSourceListHead;
 
-extern KSPIN_LOCK KiProfileLock;
-
+/* Every process, and the work of the thread that swaps processes and stacks */
 extern LIST_ENTRY KiProcessListHead;
-
-extern LIST_ENTRY KiProcessInSwapListHead, KiProcessOutSwapListHead;
-
-extern LIST_ENTRY KiStackInSwapListHead;
-
+extern LIST_ENTRY KiProcessInSwapListHead, KiProcessOutSwapListHead, KiStackInSwapListHead;
 extern KEVENT KiSwapEvent;
 
 extern KAFFINITY KiIdleSummary[KE_MAXIMUM_GROUPS];
 
-extern PVOID KeUserApcDispatcher;
-
-extern PVOID KeUserCallbackDispatcher;
-
-extern PVOID KeUserExceptionDispatcher;
-
-extern PVOID KeRaiseUserExceptionDispatcher;
-
-extern ULONG KeTimeIncrement;
-
-extern ULONG KeTimeAdjustment;
-
-extern BOOLEAN KiTimeAdjustmentDisabled;
+/* Where the kernel enters ntdll */
+extern PVOID KeUserApcDispatcher, KeUserCallbackDispatcher;
+extern PVOID KeUserExceptionDispatcher, KeRaiseUserExceptionDispatcher;
+extern PVOID KeUserExceptionDispatcherWorker, KeUserEmulationDispatcher;
 
 extern BOOLEAN KiRelaxedTiming;
 
@@ -633,9 +592,8 @@ KiInitializeWow64ThreadContext(
 VOID
 FASTCALL
 KiInterruptDispatch(
-    IN PKTRAP_FRAME TrapFrame,
-    IN PKINTERRUPT Interrupt
-);
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ PKINTERRUPT Interrupt);
 #endif
 
 _IRQL_requires_min_(DISPATCH_LEVEL)
@@ -921,6 +879,12 @@ NTAPI
 KiMoveApcState(
     PKAPC_STATE OldState,
     PKAPC_STATE NewState);
+
+VOID
+NTAPI
+KiEmptyApcState(
+    _Out_ PKAPC_STATE ApcState,
+    _In_opt_ PKPROCESS Process);
 
 VOID
 NTAPI

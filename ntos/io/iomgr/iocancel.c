@@ -263,69 +263,59 @@ IoCancelThreadOpens(
     IopCancelListIrps(&Thread->IrpList, &Thread->IrpListLock, &Filter);
 }
 
+/* Sends one of the two requests that end an open, or answers FALSE when there is no memory for it */
+static
+BOOLEAN
+IopEndOpen(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ UCHAR MajorFunction)
+{
+    PIRP Irp = IoAllocateIrp(DeviceObject->StackSize, FALSE);
+    PIO_STACK_LOCATION Location;
+    IO_STATUS_BLOCK Answer;
+    KEVENT Finished;
+
+    if (Irp == NULL) return FALSE;
+
+    KeInitializeEvent(&Finished, NotificationEvent, FALSE);
+
+    Irp->Tail.Overlay.OriginalFileObject = FileObject;
+    Irp->Tail.Overlay.Thread = PsGetCurrentThread();
+    Irp->RequestorMode = KernelMode;
+    Irp->UserEvent = &Finished;
+    Irp->UserIosb = &Answer;
+    Irp->Flags = IRP_CLOSE_OPERATION | IRP_SYNCHRONOUS_API;
+
+    Location = IoGetNextIrpStackLocation(Irp);
+    Location->FileObject = FileObject;
+    Location->MajorFunction = MajorFunction;
+
+    /* Neither request can be refused, so what the file system answers changes nothing */
+    IopCallDriverAndWait(DeviceObject, Irp, &Finished, &Answer);
+    return TRUE;
+}
+
 VOID
 NTAPI
 IoCancelFileOpen(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PFILE_OBJECT FileObject)
 {
-    PIO_STACK_LOCATION StackPtr;
-    IO_STATUS_BLOCK IoStatusBlock;
-    KEVENT Event;
-    NTSTATUS Status;
-    PIRP Irp;
-
     PAGED_CODE();
 
+    /* An open that has a handle ends when the handle is closed */
     if (FileObject->Flags & FO_HANDLE_CREATED) return;
 
-    KeInitializeEvent(&Event, SynchronizationEvent, FALSE);
-
-    Irp = IoAllocateIrp(DeviceObject->StackSize, FALSE);
-    if (Irp == NULL) return;
-
-    Irp->Flags = IRP_SYNCHRONOUS_API | IRP_CLOSE_OPERATION;
-    Irp->UserIosb = &IoStatusBlock;
-    Irp->UserEvent = &Event;
-    Irp->Tail.Overlay.Thread = PsGetCurrentThread();
-    Irp->Tail.Overlay.OriginalFileObject = FileObject;
-    Irp->RequestorMode = KernelMode;
-
-    StackPtr = IoGetNextIrpStackLocation(Irp);
-    StackPtr->MajorFunction = IRP_MJ_CLEANUP;
-    StackPtr->FileObject = FileObject;
-
-    Status = IoCallDriver(DeviceObject, Irp);
-    if (Status == STATUS_PENDING)
+    if (!IopEndOpen(DeviceObject, FileObject, IRP_MJ_CLEANUP) ||
+        !IopEndOpen(DeviceObject, FileObject, IRP_MJ_CLOSE))
     {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        return;
     }
 
-    KeClearEvent(&Event);
-
-    Irp = IoAllocateIrp(DeviceObject->StackSize, FALSE);
-    if (Irp == NULL) return;
-
-    Irp->Flags = IRP_SYNCHRONOUS_API | IRP_CLOSE_OPERATION;
-    Irp->UserIosb = &IoStatusBlock;
-    Irp->UserEvent = &Event;
-    Irp->Tail.Overlay.Thread = PsGetCurrentThread();
-    Irp->Tail.Overlay.OriginalFileObject = FileObject;
-    Irp->RequestorMode = KernelMode;
-
-    StackPtr = IoGetNextIrpStackLocation(Irp);
-    StackPtr->MajorFunction = IRP_MJ_CLOSE;
-    StackPtr->FileObject = FileObject;
-
-    Status = IoCallDriver(DeviceObject, Irp);
-    if (Status == STATUS_PENDING)
-    {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-    }
-
-    FileObject->DeviceObject = NULL;
-    FileObject->Vpb = NULL;
     InterlockedOr((PLONG)&FileObject->Flags, FO_FILE_OPEN_CANCELLED);
+    FileObject->Vpb = NULL;
+    FileObject->DeviceObject = NULL;
 }
 
 NTSTATUS
@@ -341,18 +331,8 @@ NtCancelIoFile(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteIoStatusBlock(IoStatusBlock);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, IoStatusBlock);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObReferenceObjectByHandle(FileHandle,
                                        0,
@@ -408,18 +388,8 @@ NtCancelIoFileEx(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteIoStatusBlock(IoStatusBlock);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, IoStatusBlock);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObReferenceObjectByHandle(FileHandle,
                                        0,
@@ -486,18 +456,8 @@ NtCancelSynchronousIoFile(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteIoStatusBlock(IoStatusBlock);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, IoStatusBlock);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObReferenceObjectByHandle(ThreadHandle,
                                        THREAD_TERMINATE,

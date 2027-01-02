@@ -272,6 +272,47 @@ W32kUnlinkWindow(
     W32kUpdateNeighbourViews(Window->Parent, Previous, Next);
 }
 
+/*
+ * The entry HWND_TOP places a window above that is not topmost; Entry is the first one below the topmost windows. The windows
+ * of the foreground queue go above all, and so do those of a thread that may still take the foreground. Those of another thread
+ * go above the highest visible window of that thread, or below the last visible window of the foreground queue when the thread has
+ * none. No window goes below its owner.
+ */
+PLIST_ENTRY
+W32kTopPlace(
+    _In_ PW32K_WINDOW Window,
+    _In_ PW32K_WINDOW Parent,
+    _In_ PLIST_ENTRY Entry)
+{
+    PW32K_INPUT_QUEUE Foreground = W32kGetForegroundInputQueue();
+    PLIST_ENTRY Place = Entry;
+    PW32K_WINDOW Sibling;
+
+    ASSERT(W32kIsUserLocked());
+    ASSERT(Window->Parent == Parent);
+
+    if (!(Parent->Flags & W32K_WINDOW_DESKTOP) || Window->Thread == NULL || W32kThreadQueue(Window->Thread) == NULL ||
+        W32kThreadInput(Window->Thread) == Foreground || W32kHoldsForegroundRight(Window->Thread))
+        return Entry;
+    for (; Entry != &Parent->Children; Entry = Entry->Flink)
+    {
+        Sibling = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
+        ASSERT(!(Sibling->ExStyle & WS_EX_TOPMOST));
+        /* FIXME: whether the shell window counts as a window of its thread is not measured */
+        if (W32kIsShellWindow(Sibling))
+            break;
+        if (Sibling == Window || Sibling == Window->Owner)
+            return Entry;
+        if (!(Sibling->Style & WS_VISIBLE) || Sibling->Thread == NULL)
+            continue;
+        if (Sibling->Thread == Window->Thread)
+            return Entry;
+        if (Foreground != NULL && W32kThreadQueue(Sibling->Thread) != NULL && W32kThreadInput(Sibling->Thread) == Foreground)
+            Place = Entry->Flink;
+    }
+    return Place;
+}
+
 /* The topmost windows come first among the siblings; HWND_TOP places a window at the top of its band */
 VOID
 W32kLinkWindow(
@@ -283,6 +324,7 @@ W32kLinkWindow(
     PW32K_WINDOW Next;
     PLIST_ENTRY Entry;
     BOOLEAN Topmost = (Window->ExStyle & WS_EX_TOPMOST) != 0;
+    BOOLEAN Top = InsertAfter == HWND_TOP;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Window->Parent == Parent);
@@ -345,6 +387,8 @@ W32kLinkWindow(
             }
             Entry = Entry->Flink;
         }
+        if (Top && !Topmost)
+            Entry = W32kTopPlace(Window, Parent, Entry);
         InsertTailList(Entry, &Window->SiblingLink);
     }
     else
@@ -614,9 +658,9 @@ W32kFreeWindowObject(
         InitializeListHead(&Window->ThreadLink);
     }
     W32kDelegateWindowDestroyed(W32kWindowHandle(Window));
+    W32kReleaseWindowInput(Window);
     W32kRemoveWindowMessages(Window);
     W32kFreeWindowPaint(Window);
-    W32kReleaseWindowInput(Window);
     W32kForegroundBoostWindowGone(Window);
     W32kFreeUipiFilter(&Window->MessageFilter);
     W32kShutdownBlockWindowGone(Window);
@@ -808,11 +852,17 @@ W32kDestroyWindow(
 
     if (Nested)
         NOTHING;
-    else if ((Window->Style & WS_CHILD) && !(Window->ExStyle & WS_EX_NOPARENTNOTIFY) && Window->Parent != NULL)
+    else if ((Window->Style & WS_CHILD) && !(Window->ExStyle & WS_EX_NOPARENTNOTIFY) && Window->Parent != NULL &&
+             Window->Parent != W32kGetDesktopWindow(Window->Desktop))
+    {
         W32kSendMessage(Window->Parent, WM_PARENTNOTIFY, MAKEWPARAM(WM_DESTROY, (WORD)Window->Id),
                         (LPARAM)W32kWindowHandle(Window), FALSE);
-    else if (W32kIsTaskWindow(Window))
-        W32kShellNotifyWindow(Window, HSHELL_WINDOWDESTROYED, 0, FALSE);
+    }
+    else if ((!(Window->Style & WS_VISIBLE) || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)) && W32kIsTaskWindow(Window))
+    {
+        /* Hiding a visible window reports it, to the shell hooks as well */
+        W32kPostShellHookWindows(Window->Desktop, HSHELL_WINDOWDESTROYED, (LPARAM)W32kWindowHandle(Window), FALSE);
+    }
 
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && (Window->Style & WS_VISIBLE))
     {
@@ -1555,6 +1605,8 @@ W32kCreateSequence(
         W32kShowWindow(Window, Context->ShowCommand);
         if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
             return TRUE;
+        if ((Window->ExStyle & WS_EX_NOACTIVATE) && (Window->Parent->Flags & W32K_WINDOW_DESKTOP))
+            W32kSpendForegroundRight(Window->Thread);
         /* ShowWindow does not activate a child, a new MDI child is the active one of its client */
         if (Window->ExStyle & WS_EX_MDICHILD)
         {

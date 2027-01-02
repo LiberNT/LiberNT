@@ -1421,6 +1421,38 @@ ArbDeleteArbiterInstance(
     Arbiter->Signature = 0;
 }
 
+/* A bus driver sets the routines it does itself; the library does the rest. */
+#define ARB_DEFAULT_ROUTINE(Arbiter, Member) \
+    ((Arbiter)->Member = (Arbiter)->Member ? (Arbiter)->Member : Arb##Member)
+
+CODE_SEG("PAGE")
+static
+VOID
+ArbFillDefaultRoutines(
+    _Inout_ PARBITER_INSTANCE Arbiter)
+{
+    PAGED_CODE();
+
+    ARB_DEFAULT_ROUTINE(Arbiter, AddAllocation);
+    ARB_DEFAULT_ROUTINE(Arbiter, AddReserved);
+    ARB_DEFAULT_ROUTINE(Arbiter, AllocateEntry);
+    ARB_DEFAULT_ROUTINE(Arbiter, BacktrackAllocation);
+    ARB_DEFAULT_ROUTINE(Arbiter, BootAllocation);
+    ARB_DEFAULT_ROUTINE(Arbiter, CommitAllocation);
+    ARB_DEFAULT_ROUTINE(Arbiter, DeleteOwnerRanges);
+    ARB_DEFAULT_ROUTINE(Arbiter, FindSuitableRange);
+    ARB_DEFAULT_ROUTINE(Arbiter, GetNextAllocationRange);
+    ARB_DEFAULT_ROUTINE(Arbiter, InitializeRangeList);
+    ARB_DEFAULT_ROUTINE(Arbiter, OverrideConflict);
+    ARB_DEFAULT_ROUTINE(Arbiter, PreprocessEntry);
+    ARB_DEFAULT_ROUTINE(Arbiter, QueryArbitrate);
+    ARB_DEFAULT_ROUTINE(Arbiter, QueryConflict);
+    ARB_DEFAULT_ROUTINE(Arbiter, RetestAllocation);
+    ARB_DEFAULT_ROUTINE(Arbiter, RollbackAllocation);
+    ARB_DEFAULT_ROUTINE(Arbiter, StartArbiter);
+    ARB_DEFAULT_ROUTINE(Arbiter, TestAllocation);
+}
+
 CODE_SEG("PAGE")
 NTSTATUS
 NTAPI
@@ -1430,7 +1462,7 @@ ArbInitializeArbiterInstance(
     _In_ CM_RESOURCE_TYPE ResourceType,
     _In_ PCWSTR ArbiterName,
     _In_ PCWSTR OrderName,
-    _In_ PARB_TRANSLATE_ORDERING TranslateOrderingFunction)
+    _In_ PARB_TRANSLATE_ORDERING TranslateOrdering)
 {
     NTSTATUS Status;
 
@@ -1446,8 +1478,6 @@ ArbInitializeArbiterInstance(
     ASSERT(Arbiter->PossibleAllocation == NULL);
     ASSERT(Arbiter->AllocationStack == NULL);
 
-    Arbiter->Signature = ARBITER_SIGNATURE;
-    Arbiter->BusDeviceObject = BusDeviceObject;
     Arbiter->OrderingList.Orderings = NULL;
     Arbiter->ReservedList.Orderings = NULL;
 
@@ -1471,49 +1501,16 @@ ArbInitializeArbiterInstance(
     RtlInitializeRangeList(Arbiter->Allocation);
     RtlInitializeRangeList(Arbiter->PossibleAllocation);
 
-    Arbiter->Name = ArbiterName;
-    Arbiter->OrderingName = OrderName;
-    Arbiter->ResourceType = ResourceType;
     Arbiter->TransactionInProgress = FALSE;
+    Arbiter->BusDeviceObject = BusDeviceObject;
+    Arbiter->ResourceType = ResourceType;
+    Arbiter->OrderingName = OrderName;
+    Arbiter->Name = ArbiterName;
+    Arbiter->Signature = ARBITER_SIGNATURE;
 
-    if (!Arbiter->TestAllocation)
-        Arbiter->TestAllocation = ArbTestAllocation;
-    if (!Arbiter->RetestAllocation)
-        Arbiter->RetestAllocation = ArbRetestAllocation;
-    if (!Arbiter->CommitAllocation)
-        Arbiter->CommitAllocation = ArbCommitAllocation;
-    if (!Arbiter->RollbackAllocation)
-        Arbiter->RollbackAllocation = ArbRollbackAllocation;
-    if (!Arbiter->BootAllocation)
-        Arbiter->BootAllocation = ArbBootAllocation;
-    if (!Arbiter->QueryArbitrate)
-        Arbiter->QueryArbitrate = ArbQueryArbitrate;
-    if (!Arbiter->QueryConflict)
-        Arbiter->QueryConflict = ArbQueryConflict;
-    if (!Arbiter->AddReserved)
-        Arbiter->AddReserved = ArbAddReserved;
-    if (!Arbiter->StartArbiter)
-        Arbiter->StartArbiter = ArbStartArbiter;
-    if (!Arbiter->PreprocessEntry)
-        Arbiter->PreprocessEntry = ArbPreprocessEntry;
-    if (!Arbiter->AllocateEntry)
-        Arbiter->AllocateEntry = ArbAllocateEntry;
-    if (!Arbiter->GetNextAllocationRange)
-        Arbiter->GetNextAllocationRange = ArbGetNextAllocationRange;
-    if (!Arbiter->FindSuitableRange)
-        Arbiter->FindSuitableRange = ArbFindSuitableRange;
-    if (!Arbiter->AddAllocation)
-        Arbiter->AddAllocation = ArbAddAllocation;
-    if (!Arbiter->BacktrackAllocation)
-        Arbiter->BacktrackAllocation = ArbBacktrackAllocation;
-    if (!Arbiter->OverrideConflict)
-        Arbiter->OverrideConflict = ArbOverrideConflict;
-    if (!Arbiter->InitializeRangeList)
-        Arbiter->InitializeRangeList = ArbInitializeRangeList;
-    if (!Arbiter->DeleteOwnerRanges)
-        Arbiter->DeleteOwnerRanges = ArbDeleteOwnerRanges;
+    ArbFillDefaultRoutines(Arbiter);
 
-    Status = ArbBuildAssignmentOrdering(Arbiter, OrderName, OrderName, TranslateOrderingFunction);
+    Status = ArbBuildAssignmentOrdering(Arbiter, OrderName, OrderName, TranslateOrdering);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("ArbInitializeArbiterInstance: '%S' ordering failed 0x%lx\n", ArbiterName, Status);

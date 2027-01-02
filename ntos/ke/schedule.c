@@ -579,14 +579,17 @@ typedef enum
 /*
  * Takes a thread that has been declared ready and gives it a processor: either
  * the processor it displaces something on, or a place in that processor's
- * queues.
+ * queues. Notify is the processor to ask for a dispatch, or
+ * KE_MAXIMUM_PROCESSORS. The caller asks once it has released the thread lock,
+ * which is the first thing the thread takes when it runs there.
  */
 static
 BOOLEAN
 KiTryPlaceReadyThread(
     _Inout_ PKTHREAD Thread,
     _In_ ULONG Processor,
-    _In_ KI_PLACEMENT Placement)
+    _In_ KI_PLACEMENT Placement,
+    _Out_ PULONG Notify)
 {
     PKPRCB Prcb;
     PKTHREAD Current, Displaced;
@@ -597,6 +600,7 @@ KiTryPlaceReadyThread(
     ASSERT(Thread->State == DeferredReady);
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
     ASSERT(Processor < KE_MAXIMUM_PROCESSORS);
+    *Notify = KE_MAXIMUM_PROCESSORS;
     if ((Processor != Thread->NextProcessor) && KiDeferReadyWhileLeavingProcessor(Thread))
         return TRUE;
     Prcb = KiProcessorBlock[Processor];
@@ -654,7 +658,7 @@ KiTryPlaceReadyThread(
             SmpDbgSchedulerIpi(Processor, Thread, (ULONG)Priority);
 
         if (Wake)
-            KiRescheduleThread(TRUE, Processor);
+            *Notify = Processor;
         return TRUE;
     }
 
@@ -684,8 +688,19 @@ KiTryPlaceReadyThread(
      * the dispatch interrupt it owes has been asked for already.
      */
     if (Wake)
-        KiRescheduleThread(TRUE, Processor);
+        *Notify = Processor;
     return TRUE;
+}
+
+static
+VOID
+KiReleasePlacedThread(
+    _Inout_ PKTHREAD Thread,
+    _In_ ULONG Notify)
+{
+    KiReleaseThreadLock(Thread);
+    if (Notify != KE_MAXIMUM_PROCESSORS)
+        KiRescheduleThread(TRUE, Notify);
 }
 
 VOID
@@ -694,7 +709,7 @@ KiDeferredReadyThread(
     _Inout_ PKTHREAD Thread)
 {
     KI_PROCESSOR_SET Affinity;
-    ULONG Target, Processor;
+    ULONG Target, Processor, Notify;
     BOOLEAN Placed;
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
@@ -705,20 +720,20 @@ KiDeferredReadyThread(
     KiApplyThreadAdjustment(Thread);
     Target = KiSelectTargetProcessor(Thread, Affinity);
     KiRemoveProcessorFromSet(Affinity, Target);
-    Placed = KiTryPlaceReadyThread(Thread, Target, KiIsProcessorSetEmpty(Affinity) ? KiPlaceOrQueue : KiTryPreferred);
+    Placed = KiTryPlaceReadyThread(Thread, Target, KiIsProcessorSetEmpty(Affinity) ? KiPlaceOrQueue : KiTryPreferred, &Notify);
     while (!Placed)
     {
         Processor = KiFindPreemptionTarget(Thread, Affinity);
         if (Processor == KE_MAXIMUM_PROCESSORS)
         {
-            KiTryPlaceReadyThread(Thread, Target, KiPlaceOrQueue);
+            KiTryPlaceReadyThread(Thread, Target, KiPlaceOrQueue, &Notify);
             break;
         }
         KiRemoveProcessorFromSet(Affinity, Processor);
-        Placed = KiTryPlaceReadyThread(Thread, Processor, KiTryAlternate);
+        Placed = KiTryPlaceReadyThread(Thread, Processor, KiTryAlternate, &Notify);
     }
 
-    KiReleaseThreadLock(Thread);
+    KiReleasePlacedThread(Thread, Notify);
 }
 
 /*
@@ -1712,7 +1727,7 @@ KiBalanceReadyQueues(
     PKI_READY_MARKS Marks;
     PKI_READY_PLACE Place;
     PLIST_ENTRY Head, Entry;
-    ULONG Processor, Summary, BestWaitTime = 0, Own, Scanned;
+    ULONG Processor, Summary, BestWaitTime = 0, Own, Scanned, Notify;
     LONG Priority, BestPriority = -1;
     BOOLEAN Found, Mine;
 
@@ -1881,8 +1896,8 @@ KiBalanceReadyQueues(
     Thread->NextProcessor = Target->Number;
     Thread->AdjustReason = AdjustNone;
     KiApplyThreadAdjustment(Thread);
-    KiTryPlaceReadyThread(Thread, Target->Number, KiPlaceOrQueue);
-    KiReleaseThreadLock(Thread);
+    KiTryPlaceReadyThread(Thread, Target->Number, KiPlaceOrQueue, &Notify);
+    KiReleasePlacedThread(Thread, Notify);
 
     KiCheckDeferredReadyList(KeGetCurrentPrcb());
 

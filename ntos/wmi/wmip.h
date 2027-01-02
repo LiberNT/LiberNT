@@ -15,11 +15,6 @@ extern GENERIC_MAPPING WmipGenericMapping;
 
 #define GUID_STRING_LENGTH 36
 
-typedef struct _WMIP_IRP_CONTEXT
-{
-    LIST_ENTRY GuidObjectListHead;
-} WMIP_IRP_CONTEXT, *PWMIP_IRP_CONTEXT;
-
 typedef struct _WMIP_GUID_OBJECT
 {
     KEVENT Event;

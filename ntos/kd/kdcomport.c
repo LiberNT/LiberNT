@@ -34,16 +34,16 @@ KdpSerialPrint(
             continue;
 
         if (Index > Start)
-            KdPortPutBufferEx(&SerialPortInfo, &String[Start], Index - Start);
+            KdPortPutBufferEx(&KdpSerialPort, &String[Start], Index - Start);
 
-        KdPortPutByteEx(&SerialPortInfo, '\r');
-        KdPortPutByteEx(&SerialPortInfo, '\n');
+        KdPortPutByteEx(&KdpSerialPort, '\r');
+        KdPortPutByteEx(&KdpSerialPort, '\n');
 
         Start = Index + 1;
     }
 
     if (Length > Start)
-        KdPortPutBufferEx(&SerialPortInfo, &String[Start], Length - Start);
+        KdPortPutBufferEx(&KdpSerialPort, &String[Start], Length - Start);
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -55,7 +55,7 @@ KdpSerialPrint(
 NTSTATUS
 NTAPI
 KdpSerialInit(
-    _In_ PKD_DISPATCH_TABLE DispatchTable,
+    _In_ PKDP_PROVIDER Provider,
     _In_ ULONG BootPhase)
 {
     if (!KdpDebugMode.Serial)
@@ -63,18 +63,18 @@ KdpSerialInit(
 
     if (BootPhase == 0)
     {
-        if (!KdPortInitializeEx(&SerialPortInfo, SerialPortNumber))
+        if (!KdPortInitializeEx(&KdpSerialPort, KdpSerialPortNumber))
         {
             /* No such line on this machine */
             KdpDebugMode.Serial = FALSE;
             return STATUS_DEVICE_DOES_NOT_EXIST;
         }
 
-        ASSERT(SerialPortInfo.Address != NULL);
-        KdComPortInUse = SerialPortInfo.Address;
+        ASSERT(KdpSerialPort.Address != NULL);
+        KdComPortInUse = KdpSerialPort.Address;
 
-        DispatchTable->KdpPrintRoutine = KdpSerialPrint;
-        InsertTailList(&KdProviders, &DispatchTable->KdProvidersList);
+        Provider->Print = KdpSerialPrint;
+        InsertTailList(&KdProviders, &Provider->Link);
 
         /* Whoever is reading the output can also type back over it */
         KdTermSerial = TRUE;

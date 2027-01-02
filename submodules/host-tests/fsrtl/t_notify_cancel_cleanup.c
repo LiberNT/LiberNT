@@ -38,7 +38,7 @@ ExAllocatePoolWithTag(POOL_TYPE PoolType,
     if (Block == MAP_FAILED)
         return NULL;
     memset(Block, 0xA5, NumberOfBytes);
-    if (Tag == FSRTL_NOTIFY_TAG && NumberOfBytes == sizeof(NOTIFY_CHANGE))
+    if (Tag == FSRTL_NOTIFY_TAG && NumberOfBytes == sizeof(FSRTL_WATCH))
         NotifyAllocation = Block;
     return Block;
 }

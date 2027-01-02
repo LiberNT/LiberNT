@@ -600,7 +600,7 @@ public:
         m_bChevron = (GetOverflowCount() != 0);
 
         m_ShowDesktopButton.m_bModern = TRUE;
-        trayShowDesktopSize.cx = (g_TaskbarSettings.bShowDesktopButton && ::GetParent(m_hwndShowDesktop) == m_hWnd) ?
+        trayShowDesktopSize.cx = (g_TaskbarSettings.DesktopButton && ::GetParent(m_hwndShowDesktop) == m_hWnd) ?
                                  m_ShowDesktopButton.WidthOrHeight() : 0;
         trayShowDesktopSize.cy = pSize->cy;
 
@@ -623,7 +623,7 @@ public:
         INT cy = prcClient->bottom - prcClient->top;
         INT x = prcClient->right;
 
-        if (g_TaskbarSettings.bShowDesktopButton && ::GetParent(m_hwndShowDesktop) == m_hWnd)
+        if (g_TaskbarSettings.DesktopButton && ::GetParent(m_hwndShowDesktop) == m_hWnd)
         {
             x -= trayShowDesktopSize.cx;
             ::SetWindowPos(m_hwndShowDesktop, NULL, x, prcClient->top, trayShowDesktopSize.cx, cy, swpFlags);
@@ -708,7 +708,7 @@ public:
         trayNotifySize = traySize;
 
         INT showDesktopButtonExtent = 0;
-        if (g_TaskbarSettings.bShowDesktopButton)
+        if (g_TaskbarSettings.DesktopButton)
         {
             showDesktopButtonExtent = m_ShowDesktopButton.WidthOrHeight();
             if (IsHorizontal)
@@ -731,7 +731,7 @@ public:
             if (!bHideClock)
                 pSize->cx += TRAY_NOTIFY_WND_SPACING_X + trayClockMinSize.cx;
 
-            if (g_TaskbarSettings.bShowDesktopButton)
+            if (g_TaskbarSettings.DesktopButton)
                 pSize->cx += showDesktopButtonExtent;
             else
                 pSize->cx += ContentMargin.cxRightWidth;
@@ -743,7 +743,7 @@ public:
             if (!bHideClock)
                 pSize->cy += TRAY_NOTIFY_WND_SPACING_Y + trayClockMinSize.cy;
 
-            if (g_TaskbarSettings.bShowDesktopButton)
+            if (g_TaskbarSettings.DesktopButton)
                 pSize->cy += showDesktopButtonExtent;
             else
                 pSize->cy += ContentMargin.cyBottomHeight;
@@ -781,7 +781,7 @@ public:
 
         CONST UINT swpFlags = SWP_DRAWFRAME | SWP_NOCOPYBITS | SWP_NOZORDER;
 
-        if (g_TaskbarSettings.bShowDesktopButton)
+        if (g_TaskbarSettings.DesktopButton)
         {
             POINT ptShowDesktop =
             {
@@ -1041,17 +1041,17 @@ public:
         TaskbarSettings* newSettings = (TaskbarSettings*)lParam;
 
         /* Toggle show desktop button */
-        if (newSettings->bShowDesktopButton != g_TaskbarSettings.bShowDesktopButton)
+        if (newSettings->DesktopButton != g_TaskbarSettings.DesktopButton)
         {
-            g_TaskbarSettings.bShowDesktopButton = newSettings->bShowDesktopButton;
-            ::ShowWindow(m_hwndShowDesktop, g_TaskbarSettings.bShowDesktopButton ? SW_SHOW : SW_HIDE);
+            g_TaskbarSettings.DesktopButton = newSettings->DesktopButton;
+            ::ShowWindow(m_hwndShowDesktop, g_TaskbarSettings.DesktopButton ? SW_SHOW : SW_HIDE);
 
             /* Ask the parent to resize */
             NMHDR nmh = {m_hWnd, 0, NTNWM_REALIGN};
             SendMessage(WM_NOTIFY, 0, (LPARAM) &nmh);
         }
 
-        g_TaskbarSettings.bHideInactiveIcons = newSettings->bHideInactiveIcons;
+        g_TaskbarSettings.HideIdleIcons = newSettings->HideIdleIcons;
 
         return OnClockMessage(uMsg, wParam, lParam, bHandled);
     }

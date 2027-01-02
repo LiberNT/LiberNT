@@ -3187,6 +3187,8 @@ static HRESULT copypixels_generic(struct FormatConverter *This, const WICRect *p
         return E_INVALIDARG;
     if ((UINT64)src_bpp * prc->Width > (UINT64)UINT_MAX - 7)
         return E_INVALIDARG;
+    if ((UINT64)prc->Width * 4 * sizeof(float) > (SIZE_T)-1)
+        return WINCODEC_ERR_VALUEOVERFLOW;
 
     if (is_generic_indexed(src))
     {

@@ -272,6 +272,32 @@ RdsStop(
 
 static
 NTSTATUS
+RdsAnswer(
+    _Inout_ PIRP Irp,
+    _In_ NTSTATUS Status,
+    _In_ CCHAR Boost)
+{
+    if (!NT_SUCCESS(Status))
+        Irp->IoStatus.Information = 0;
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, Boost);
+    return Status;
+}
+
+/* Keeps the device for the request, or answers the request when the device is on its way out */
+static
+NTSTATUS
+RdsBeginRequest(
+    _In_ PRDS_EXTENSION Extension,
+    _Inout_ PIRP Irp)
+{
+    NTSTATUS Status = IoAcquireRemoveLock(&Extension->RemoveLock, Irp);
+
+    return NT_SUCCESS(Status) ? Status : RdsAnswer(Irp, Status, IO_NO_INCREMENT);
+}
+
+static
+NTSTATUS
 RdsPassThrough(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
@@ -279,13 +305,9 @@ RdsPassThrough(
     PRDS_EXTENSION Extension = DeviceObject->DeviceExtension;
     NTSTATUS Status;
 
-    Status = IoAcquireRemoveLock(&Extension->RemoveLock, Irp);
+    Status = RdsBeginRequest(Extension, Irp);
     if (!NT_SUCCESS(Status))
-    {
-        Irp->IoStatus.Status = Status;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
         return Status;
-    }
 
     IoSkipCurrentIrpStackLocation(Irp);
     Status = IoCallDriver(Extension->Lower, Irp);
@@ -353,9 +375,9 @@ RdsReadWrite(
     if (End <= Extension->Store.Physical || Length == 0)
         return RdsPassThrough(DeviceObject, Irp);
 
-    Status = IoAcquireRemoveLock(&Extension->RemoveLock, Irp);
+    Status = RdsBeginRequest(Extension, Irp);
     if (!NT_SUCCESS(Status))
-        goto Complete;
+        return Status;
 
     ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
     if ((LONGLONG)Offset < 0 || End < Offset || End > Extension->Store.Logical)
@@ -405,12 +427,7 @@ RdsReadWrite(
 
 Release:
     IoReleaseRemoveLock(&Extension->RemoveLock, Irp);
-Complete:
-    if (!NT_SUCCESS(Status))
-        Irp->IoStatus.Information = 0;
-    Irp->IoStatus.Status = Status;
-    IoCompleteRequest(Irp, IO_DISK_INCREMENT);
-    return Status;
+    return RdsAnswer(Irp, Status, IO_DISK_INCREMENT);
 }
 
 static
@@ -513,14 +530,9 @@ RdsDeviceControl(
             return RdsPassThrough(DeviceObject, Irp);
     }
 
-    Status = IoAcquireRemoveLock(&Extension->RemoveLock, Irp);
+    Status = RdsBeginRequest(Extension, Irp);
     if (!NT_SUCCESS(Status))
-    {
-        Irp->IoStatus.Status = Status;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
         return Status;
-    }
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     if (IoForwardIrpSynchronously(Extension->Lower, Irp))
@@ -546,16 +558,13 @@ RdsPower(
     PRDS_EXTENSION Extension = DeviceObject->DeviceExtension;
     NTSTATUS Status;
 
-    Status = IoAcquireRemoveLock(&Extension->RemoveLock, Irp);
-    if (!NT_SUCCESS(Status))
-    {
-        PoStartNextPowerIrp(Irp);
-        Irp->IoStatus.Status = Status;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return Status;
-    }
-
+    /* The scratch store has no power state, so the next request need not wait for this one */
     PoStartNextPowerIrp(Irp);
+
+    Status = RdsBeginRequest(Extension, Irp);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
     IoSkipCurrentIrpStackLocation(Irp);
     Status = PoCallDriver(Extension->Lower, Irp);
     IoReleaseRemoveLock(&Extension->RemoveLock, Irp);
@@ -573,13 +582,9 @@ RdsPnp(
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     NTSTATUS Status;
 
-    Status = IoAcquireRemoveLock(&Extension->RemoveLock, Irp);
+    Status = RdsBeginRequest(Extension, Irp);
     if (!NT_SUCCESS(Status))
-    {
-        Irp->IoStatus.Status = Status;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
         return Status;
-    }
 
     switch (Stack->MinorFunction)
     {

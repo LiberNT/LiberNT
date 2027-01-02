@@ -107,6 +107,7 @@ host_c_test(NAME ke.amd64_freeze_debug_registers SOURCE t_amd64_freeze_debug_reg
 host_c_test(NAME ke.freeze_owner SOURCE t_freeze_owner.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.ready_queue_balance SOURCE t_ready_queue_balance.c COMPONENT ntoskrnl ARCH amd64)
 host_c_test(NAME ke.ready_queue_starvation SOURCE t_ready_queue_starvation.c COMPONENT ntoskrnl ARCH amd64)
+host_c_test(NAME ke.ready_thread_wake SOURCE t_ready_thread_wake.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.bugcheck_freeze_failure SOURCE t_bugcheck_freeze_failure.c COMPONENT ntoskrnl)
 
 host_c_test(NAME ke.apc_delivery_order SOURCE t_apc_delivery_order.c COMPONENT ntoskrnl ARCH arm64)

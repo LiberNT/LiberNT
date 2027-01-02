@@ -42,6 +42,7 @@ W32kBaseSessionArea(VOID)
 
 VOID W32kReleaseThreadLayout(_Inout_ PW32K_THREAD W32Thread);
 HKL W32kDefaultLayoutHandleLocked(VOID);
+BOOLEAN W32kSetDefaultLayoutLocked(_In_ HKL Handle);
 VOID W32kStartThreadLayout(_Inout_ PW32K_THREAD W32Thread);
 VOID W32kDCompositionProcessExit(_Inout_ PW32K_PROCESS ProcessInfo);
 NTSTATUS W32kReferenceInputSink(_In_ HANDLE SinkHandle, _Outptr_ PVOID *Sink);
@@ -128,6 +129,7 @@ NTSTATUS W32kInitializeGdiHandles(VOID);
 VOID W32kCountDisplayChange(VOID);
 PLONG W32kMapAdapterCounter(VOID);
 NTSTATUS W32kEngInitialize(VOID);
+BOOLEAN W32kSessionHasDisplayDevices(VOID);
 NTSTATUS W32kStartDisplayDevices(VOID);
 NTSTATUS W32kInitializeDisplayDevices(_In_ PDRIVER_OBJECT DriverObject);
 VOID W32kDestroyProcessUserObjects(_In_ PVOID Owner);

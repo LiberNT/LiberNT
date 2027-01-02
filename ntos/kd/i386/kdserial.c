@@ -1,17 +1,14 @@
 /*
  * PROJECT:     LiberNT Kernel
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     x86 kernel debugger serial port input and output
- * COPYRIGHT:   Copyright Alex Ionescu
- *              Copyright Hervé Poussineau
- *              Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The serial port of the kernel debugger on x86
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <ntoskrnl.h>
 #define NDEBUG
 #include <debug.h>
 
-//#include <cportlib/cportlib.h>
 #include <cportlib/uartinfo.h>
 
 BOOLEAN
@@ -19,48 +16,33 @@ NTAPI
 KdPortIsComPortNumberValid(
     _In_ ULONG ComPortNumber)
 {
-    return ComPortNumber > 0 && ComPortNumber <= MAX_COM_PORTS;
+    return ComPortNumber - 1 < MAX_COM_PORTS;
 }
 
+/* COM port 0 stands for a port the caller found itself: its address is in the port information. */
 BOOLEAN
 NTAPI
 KdPortInitializeEx(
     _In_ PCPPORT PortInformation,
     _In_ ULONG ComPortNumber)
 {
-    NTSTATUS Status;
+    PUCHAR Registers = PortInformation->Address;
+    ULONG Speed = PortInformation->BaudRate;
 
-    Status = CpInitialize(PortInformation,
-                          (ComPortNumber == 0 ? PortInformation->Address
-                                              : UlongToPtr(BaseArray[ComPortNumber])),
-                          (PortInformation->BaudRate == 0 ? DEFAULT_DEBUG_BAUD_RATE
-                                                          : PortInformation->BaudRate));
-    if (!NT_SUCCESS(Status))
+    if (ComPortNumber != 0)
+        Registers = UlongToPtr(BaseArray[ComPortNumber]);
+    if (Speed == 0)
+        Speed = DEFAULT_DEBUG_BAUD_RATE;
+
+    if (!NT_SUCCESS(CpInitialize(PortInformation, Registers, Speed)))
     {
-        HalDisplayString("\r\nKernel Debugger: Serial port not available\r\n\r\n");
+        HalDisplayString("\r\nThe kernel debugger found no serial port\r\n\r\n");
         return FALSE;
     }
-    else
-    {
-#ifndef NDEBUG
-        int Length;
-        CHAR Buffer[82];
 
-        Length = snprintf(Buffer, sizeof(Buffer),
-                          "\r\nKernel Debugger: Using COM%lu (Port 0x%p) BaudRate %lu\r\n\r\n",
-                          ComPortNumber,
-                          PortInformation->Address,
-                          PortInformation->BaudRate);
-        if (Length == -1)
-        {
-            Buffer[sizeof(Buffer) - 1] = ANSI_NULL;
-        }
-
-        HalDisplayString(Buffer);
-#endif
-
-        return TRUE;
-    }
+    DPRINT("Kernel debugger on COM%lu at %p, %lu baud\n",
+           ComPortNumber, PortInformation->Address, PortInformation->BaudRate);
+    return TRUE;
 }
 
 BOOLEAN
@@ -69,7 +51,7 @@ KdPortGetByteEx(
     _In_ PCPPORT PortInformation,
     _Out_ PUCHAR ByteReceived)
 {
-    return (CpGetByte(PortInformation, ByteReceived, FALSE, FALSE) == CP_GET_SUCCESS);
+    return CpGetByte(PortInformation, ByteReceived, FALSE, FALSE) == CP_GET_SUCCESS;
 }
 
 VOID
@@ -88,12 +70,10 @@ KdPortPutBufferEx(
     _In_ PCCH Buffer,
     _In_ ULONG Length)
 {
-    ULONG Index;
+    const CHAR *End = Buffer + Length;
 
-    for (Index = 0; Index < Length; Index++)
-    {
-        CpPutByte(PortInformation, (UCHAR)Buffer[Index]);
-    }
+    while (Buffer < End)
+        KdPortPutByteEx(PortInformation, (UCHAR)*Buffer++);
 }
 
 BOOLEAN

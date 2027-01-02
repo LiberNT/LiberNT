@@ -68,103 +68,33 @@ extern EX_WORK_QUEUE ExWorkerQueue[MaximumWorkQueue];
 
 extern ULONG NtGlobalFlag;
 
-extern UNICODE_STRING NtSystemRoot;
-
-extern ULONG ExpInitializationPhase;
-
-extern ULONG ExpAltTimeZoneBias;
-
-extern LIST_ENTRY ExSystemLookasideListHead;
-
-extern PCALLBACK_OBJECT PowerStateCallback;
-
-extern PCALLBACK_OBJECT SetSystemTimeCallback;
-
-extern LIST_ENTRY ExPoolLookasideListHead;
-
-extern LIST_ENTRY ExpNonPagedLookasideListHead;
-
-extern LIST_ENTRY ExpPagedLookasideListHead;
-
-extern KSPIN_LOCK ExpNonPagedLookasideListLock;
-
-extern KSPIN_LOCK ExpPagedLookasideListLock;
-
-extern ULONG ExCriticalWorkerThreads;
-
-extern ULONG ExDelayedWorkerThreads;
-
-extern PVOID ExpDefaultErrorPort;
-
-extern PEPROCESS ExpDefaultErrorPortProcess;
-
-extern BOOLEAN ExReadyForErrors;
-
-extern ULONG NtMajorVersion;
-
-extern ULONG NtMinorVersion;
-
-extern ULONG NtBuildNumber;
+/* The version, edition and start options of the system */
+extern ULONG NtMajorVersion, NtMinorVersion, NtBuildNumber;
+extern CHAR NtBuildLab[];
+extern UNICODE_STRING NtSystemRoot, CmCSDVersionString;
+extern ULONG CmNtCSDVersion, CmNtCSDReleaseType, CmNtSpBuildNumber;
+extern ULONG ExSuiteMask, CmTsAppCompat;
+extern WCHAR CmSuiteBuffer[128];
+extern ULONG CmSuiteBufferLength, CmSuiteBufferType;
 
 #define NT_BUILD_TYPE_MASK    0xF0000000
 #define NT_BUILD_TYPE_FREE    0xF0000000
 #define NT_BUILD_TYPE_CHECKED 0xC0000000
 
-extern ULONG CmNtSpBuildNumber;
+/* How far the executive has started, and whether hard errors can be shown yet */
+extern ULONG ExpInitializationPhase;
+extern BOOLEAN ExReadyForErrors;
 
-extern ULONG CmNtCSDVersion;
+/* Every lookaside list, by who made it and by pool */
+extern LIST_ENTRY ExSystemLookasideListHead, ExPoolLookasideListHead;
+extern LIST_ENTRY ExpNonPagedLookasideListHead, ExpPagedLookasideListHead;
 
-extern ULONG CmNtCSDReleaseType;
-
-extern WCHAR CmSuiteBuffer[128];
-
-extern ULONG CmSuiteBufferLength;
-
-extern ULONG CmSuiteBufferType;
-
-extern ULONG CmTsAppCompat;
-
-extern ULONG ExSuiteMask;
-
-extern UNICODE_STRING CmVersionString;
-
-extern UNICODE_STRING CmCSDVersionString;
-
-extern CHAR NtBuildLab[];
-
-typedef enum _WINKD_WORKER_STATE
-{
-    WinKdWorkerReady = 0,
-    WinKdWorkerStart,
-    WinKdWorkerInitialized
-} WINKD_WORKER_STATE;
-
-extern WORK_QUEUE_ITEM ExpDebuggerWorkItem;
-
-extern WINKD_WORKER_STATE ExpDebuggerWork;
-
-extern PEPROCESS ExpDebuggerProcessAttach;
-
-extern PEPROCESS ExpDebuggerProcessKill;
-
-extern ULONG_PTR ExpDebuggerPageIn;
+/* The callback objects the system notifies itself */
+extern PCALLBACK_OBJECT PowerStateCallback, SetSystemTimeCallback;
 
 #define SIG_ACPI 0x41435049
 
 #define SIG_RSMB 0x52534D42
-
-typedef struct
-{
-    PCALLBACK_OBJECT *CallbackObject;
-    PWSTR Name;
-} SYSTEM_CALLBACKS;
-
-typedef struct _HARDERROR_USER_PARAMETERS
-{
-    ULONG_PTR Parameters[MAXIMUM_HARDERROR_PARAMETERS];
-    UNICODE_STRING Strings[MAXIMUM_HARDERROR_PARAMETERS];
-    WCHAR Buffer[ANYSIZE_ARRAY];
-} HARDERROR_USER_PARAMETERS, *PHARDERROR_USER_PARAMETERS;
 
 #ifdef _WIN64
 #define MAX_FAST_REFS           15
@@ -207,24 +137,6 @@ C_ASSERT(MAX_FAST_REFS + 1 == MEMORY_ALLOCATION_ALIGNMENT);
 
 #define ExpSetRundown(x, y)         InterlockedExchangePointer(&(x)->Ptr, (PVOID)(y))
 
-typedef struct _UUID_CACHED_VALUES_STRUCT
-{
-    ULONGLONG Time;
-    LONG AllocatedCount;
-    union
-    {
-        struct
-        {
-            UCHAR ClockSeqHiAndReserved;
-            UCHAR ClockSeqLow;
-            UCHAR NodeId[6 ];
-        };
-        UCHAR GuidInit[8];
-    };
-} UUID_CACHED_VALUES_STRUCT, *PUUID_CACHED_VALUES_STRUCT;
-
-C_ASSERT(RTL_FIELD_SIZE(UUID_CACHED_VALUES_STRUCT, GuidInit) == RTL_FIELD_SIZE(UUID, Data4));
-
 typedef struct _EX_RESERVE_OBJECT
 {
     volatile LONG InUse;
@@ -253,26 +165,17 @@ typedef NTSTATUS
     _Inout_updates_bytes_opt_(PartitionInformationLength) PVOID PartitionInformation,
     _In_ ULONG PartitionInformationLength);
 
-typedef BOOLEAN
-(NTAPI *PEX_SWEEP_HANDLE_CALLBACK)(
-    PHANDLE_TABLE_ENTRY HandleTableEntry,
-    HANDLE Handle,
-    PVOID Context
-);
+/* What a walk over a handle table calls for every entry it holds locked */
+typedef BOOLEAN NTAPI EX_SWEEP_HANDLE_ROUTINE(_Inout_ PHANDLE_TABLE_ENTRY Entry, _In_ HANDLE Handle, _In_opt_ PVOID Context);
+typedef EX_SWEEP_HANDLE_ROUTINE *PEX_SWEEP_HANDLE_CALLBACK;
 
-typedef BOOLEAN
-(NTAPI *PEX_DUPLICATE_HANDLE_CALLBACK)(
-    IN PEPROCESS Process,
-    IN PHANDLE_TABLE HandleTable,
-    IN PHANDLE_TABLE_ENTRY HandleTableEntry,
-    IN PHANDLE_TABLE_ENTRY NewEntry
-);
+/* Changes one locked entry. FALSE leaves the entry as it was. */
+typedef BOOLEAN NTAPI EX_CHANGE_HANDLE_ROUTINE(_Inout_ PHANDLE_TABLE_ENTRY Entry, _In_ ULONG_PTR Context);
+typedef EX_CHANGE_HANDLE_ROUTINE *PEX_CHANGE_HANDLE_CALLBACK;
 
-typedef BOOLEAN
-(NTAPI *PEX_CHANGE_HANDLE_CALLBACK)(
-    PHANDLE_TABLE_ENTRY HandleTableEntry,
-    ULONG_PTR Context
-);
+/* Decides whether the copy of a table gets a copy of an entry */
+typedef BOOLEAN NTAPI EX_DUPLICATE_HANDLE_ROUTINE(_In_ PEPROCESS Process, _In_ PHANDLE_TABLE Table, _In_ PHANDLE_TABLE_ENTRY Entry, _Inout_ PHANDLE_TABLE_ENTRY Copy);
+typedef EX_DUPLICATE_HANDLE_ROUTINE *PEX_DUPLICATE_HANDLE_CALLBACK;
 
 #define ExInitializePushLock _ExInitializePushLock
 
@@ -347,11 +250,6 @@ CODE_SEG("INIT")
 BOOLEAN
 NTAPI
 ExpInitializeCallbacks(VOID);
-
-VOID
-NTAPI
-ExpDebuggerWorker(
-    _In_ PVOID Context);
 
 CODE_SEG("INIT")
 BOOLEAN
@@ -472,6 +370,22 @@ ExpNextHandleTableEntry(
 LONG
 NTAPI
 ExSystemExceptionFilter(VOID);
+
+NTSTATUS
+NTAPI
+ExpProbeOutput(
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Inout_updates_bytes_(Size) PVOID Output,
+    _In_ ULONG Size);
+
+NTSTATUS
+NTAPI
+ExpLockPagesOrFreeMdl(
+    _In_ PMDL Mdl,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _In_ LOCK_OPERATION Operation);
+
+#define ExProbeOutput(AccessMode, Pointer) ExpProbeOutput((AccessMode), (Pointer), sizeof(*(Pointer)))
 
 CODE_SEG("INIT")
 VOID
@@ -783,410 +697,360 @@ ExpEnumerateAcpiTables(
     _In_ ULONG BufferLength,
     _Out_ PULONG ReturnLength);
 
+/* Calls the routine registered in one callback slot, which stays registered until it returns */
 FORCEINLINE
 VOID
-ExDoCallBack(IN OUT PEX_CALLBACK Callback,
-             IN PVOID Context,
-             IN PVOID Argument1,
-             IN PVOID Argument2)
+ExDoCallBack(
+    _Inout_ PEX_CALLBACK Slot,
+    _In_opt_ PVOID Context,
+    _In_opt_ PVOID Argument1,
+    _In_opt_ PVOID Argument2)
 {
-    PEX_CALLBACK_ROUTINE_BLOCK CallbackBlock;
-    PEX_CALLBACK_FUNCTION Function;
+    PEX_CALLBACK_ROUTINE_BLOCK Registration = ExReferenceCallBackBlock(Slot);
 
-    CallbackBlock = ExReferenceCallBackBlock(Callback);
-    if (CallbackBlock)
-    {
-        Function = ExGetCallBackBlockRoutine(CallbackBlock);
+    if (Registration == NULL)
+        return;
 
-        Function(Context, Argument1, Argument2);
-
-        ExDereferenceCallBackBlock(Callback, CallbackBlock);
-    }
+    ExGetCallBackBlockRoutine(Registration)(Context, Argument1, Argument2);
+    ExDereferenceCallBackBlock(Slot, Registration);
 }
 
+/*
+ * A fast reference is an object address whose low bits, zero in every object,
+ * count references the slot already paid for. Taking one is a decrement of the
+ * whole word, so it never touches the object. Each routine below answers the
+ * word as it was before.
+ */
 FORCEINLINE
 PVOID
-ExGetObjectFastReference(IN EX_FAST_REF FastRef)
+ExGetObjectFastReference(
+    _In_ EX_FAST_REF Reference)
 {
-    return (PVOID)(FastRef.Value & ~MAX_FAST_REFS);
+    return (PVOID)(Reference.Value & ~(ULONG_PTR)MAX_FAST_REFS);
 }
 
 FORCEINLINE
 ULONG
-ExGetCountFastReference(IN EX_FAST_REF FastRef)
+ExGetCountFastReference(
+    _In_ EX_FAST_REF Reference)
 {
-    return (ULONG)FastRef.RefCnt;
+    return (ULONG)(Reference.Value & MAX_FAST_REFS);
+}
+
+/* The word for an object with every spare reference in place. An empty slot has none. */
+FORCEINLINE
+ULONG_PTR
+ExpFullFastReference(
+    _In_opt_ PVOID Object)
+{
+    ASSERT(((ULONG_PTR)Object & MAX_FAST_REFS) == 0);
+    return (Object != NULL) ? (ULONG_PTR)Object + MAX_FAST_REFS : 0;
+}
+
+FORCEINLINE
+ULONG_PTR
+ExpReplaceFastReference(
+    _Inout_ PEX_FAST_REF Slot,
+    _In_ ULONG_PTR Expected,
+    _In_ ULONG_PTR Replacement)
+{
+    return (ULONG_PTR)InterlockedCompareExchangePointer(&Slot->Object, (PVOID)Replacement, (PVOID)Expected);
 }
 
 FORCEINLINE
 VOID
-ExInitializeFastReference(OUT PEX_FAST_REF FastRef,
-                          IN OPTIONAL PVOID Object)
+ExInitializeFastReference(
+    _Out_ PEX_FAST_REF Slot,
+    _In_opt_ PVOID Object)
 {
-    ASSERT((((ULONG_PTR)Object) & MAX_FAST_REFS) == 0);
-
-    if (!Object)
-    {
-        FastRef->Object = NULL;
-    }
-    else
-    {
-        FastRef->Value = (ULONG_PTR)Object | MAX_FAST_REFS;
-    }
+    Slot->Value = ExpFullFastReference(Object);
 }
 
+/* With a count of zero in the answer nothing was taken: the caller has to lock the slot */
 FORCEINLINE
 EX_FAST_REF
-ExAcquireFastReference(IN OUT PEX_FAST_REF FastRef)
+ExAcquireFastReference(
+    _Inout_ PEX_FAST_REF Slot)
 {
-    EX_FAST_REF OldValue, NewValue;
+    EX_FAST_REF Before;
+    ULONG_PTR Found = (ULONG_PTR)ReadPointerAcquire(&Slot->Object);
 
-    for (;;)
+    do
     {
-        OldValue = *FastRef;
-        if (OldValue.RefCnt)
-        {
-            NewValue.Value = OldValue.Value - 1;
-            NewValue.Object = ExpChangePushlock(&FastRef->Object,
-                                                NewValue.Object,
-                                                OldValue.Object);
-            if (NewValue.Object != OldValue.Object) continue;
-        }
+        Before.Value = Found;
+        if (ExGetCountFastReference(Before) == 0)
+            break;
 
-        break;
-    }
+        Found = ExpReplaceFastReference(Slot, Before.Value, Before.Value - 1);
+    } while (Found != Before.Value);
 
-    return OldValue;
+    return Before;
 }
 
+/* Refills a slot that ran out. It only fits while the slot still holds the object without a spare. */
 FORCEINLINE
 BOOLEAN
-ExInsertFastReference(IN OUT PEX_FAST_REF FastRef,
-                      IN PVOID Object)
+ExInsertFastReference(
+    _Inout_ PEX_FAST_REF Slot,
+    _In_ PVOID Object)
 {
-    EX_FAST_REF OldValue, NewValue;
+    const ULONG_PTR Drained = (ULONG_PTR)Object;
 
-    ASSERT(!(((ULONG_PTR)Object) & MAX_FAST_REFS));
+    return ExpReplaceFastReference(Slot, Drained, ExpFullFastReference(Object)) == Drained;
+}
 
-    for (;;)
+/* Puts one reference back. FALSE when the slot moved on to another object, or is full. */
+FORCEINLINE
+BOOLEAN
+ExReleaseFastReference(
+    _Inout_ PEX_FAST_REF Slot,
+    _In_ PVOID Object)
+{
+    const ULONG_PTR Full = ExpFullFastReference(Object);
+    ULONG_PTR Seen, Found = (ULONG_PTR)ReadPointerAcquire(&Slot->Object);
+
+    ASSERT(Full != 0);
+
+    do
     {
-        OldValue = *FastRef;
-
-        if (((OldValue.RefCnt + MAX_FAST_REFS) > MAX_FAST_REFS) ||
-            ((OldValue.Value &~ MAX_FAST_REFS) != (ULONG_PTR)Object))
-        {
+        Seen = Found;
+        if (Seen < (ULONG_PTR)Object || Seen >= Full)
             return FALSE;
-        }
 
-        NewValue.Value = OldValue.Value + MAX_FAST_REFS;
-        NewValue.Object = ExpChangePushlock(&FastRef->Object,
-                                            NewValue.Object,
-                                            OldValue.Object);
-        if (NewValue.Object != OldValue.Object) continue;
-
-        break;
-    }
-
-    return TRUE;
-}
-
-FORCEINLINE
-BOOLEAN
-ExReleaseFastReference(IN PEX_FAST_REF FastRef,
-                       IN PVOID Object)
-{
-    EX_FAST_REF OldValue, NewValue;
-
-    ASSERT(Object != NULL);
-    ASSERT(!(((ULONG_PTR)Object) & MAX_FAST_REFS));
-
-    for (;;)
-    {
-        OldValue = *FastRef;
-
-        if ((OldValue.Value ^ (ULONG_PTR)Object) >= MAX_FAST_REFS) return FALSE;
-
-        NewValue.Value = OldValue.Value + 1;
-        NewValue.Object = ExpChangePushlock(&FastRef->Object,
-                                            NewValue.Object,
-                                            OldValue.Object);
-        if (NewValue.Object != OldValue.Object) continue;
-
-        break;
-    }
+        Found = ExpReplaceFastReference(Slot, Seen, Seen + 1);
+    } while (Found != Seen);
 
     return TRUE;
 }
 
 FORCEINLINE
 EX_FAST_REF
-ExSwapFastReference(IN PEX_FAST_REF FastRef,
-                    IN PVOID Object)
+ExSwapFastReference(
+    _Inout_ PEX_FAST_REF Slot,
+    _In_opt_ PVOID Object)
 {
-    EX_FAST_REF NewValue, OldValue;
+    EX_FAST_REF Before;
 
-    ASSERT((((ULONG_PTR)Object) & MAX_FAST_REFS) == 0);
-
-    if (!Object)
-    {
-        NewValue.Object = NULL;
-    }
-    else
-    {
-        NewValue.Value = (ULONG_PTR)Object | MAX_FAST_REFS;
-    }
-
-    OldValue.Object = InterlockedExchangePointer(&FastRef->Object, NewValue.Object);
-    return OldValue;
+    Before.Object = InterlockedExchangePointer(&Slot->Object, (PVOID)ExpFullFastReference(Object));
+    return Before;
 }
 
+/* Swaps only while the slot holds Expected, however many of its references are taken */
 FORCEINLINE
 EX_FAST_REF
-ExCompareSwapFastReference(IN PEX_FAST_REF FastRef,
-                           IN PVOID Object,
-                           IN PVOID OldObject)
+ExCompareSwapFastReference(
+    _Inout_ PEX_FAST_REF Slot,
+    _In_opt_ PVOID Object,
+    _In_opt_ PVOID Expected)
 {
-    EX_FAST_REF OldValue, NewValue;
+    const ULONG_PTR Replacement = ExpFullFastReference(Object);
+    EX_FAST_REF Before;
+    ULONG_PTR Found = (ULONG_PTR)ReadPointerAcquire(&Slot->Object);
 
-    ASSERT(!(((ULONG_PTR)Object) & MAX_FAST_REFS));
-    for (;;)
+    do
     {
-        OldValue = *FastRef;
+        Before.Value = Found;
+        if (ExGetObjectFastReference(Before) != Expected)
+            break;
 
-        if (!((OldValue.Value ^ (ULONG_PTR)OldObject) <= MAX_FAST_REFS)) break;
+        Found = ExpReplaceFastReference(Slot, Before.Value, Replacement);
+    } while (Found != Before.Value);
 
-        if (Object)
-        {
-            NewValue.Value = (ULONG_PTR)Object | MAX_FAST_REFS;
-        }
-        else
-        {
-            NewValue.Value = (ULONG_PTR)Object;
-        }
-
-        NewValue.Object = ExpChangePushlock(&FastRef->Object,
-                                            NewValue.Object,
-                                            OldValue.Object);
-        if (NewValue.Object != OldValue.Object) continue;
-
-        break;
-    }
-
-    return OldValue;
+    return Before;
 }
 
+/* The part of a cache-aware rundown reference one processor counts in */
 FORCEINLINE
 PEX_RUNDOWN_REF
-ExGetRunRefForGivenProcessor(IN PEX_RUNDOWN_REF_CACHE_AWARE RunRefCacheAware,
-                             IN ULONG ProcNumber)
+ExGetRunRefForGivenProcessor(
+    _In_ PEX_RUNDOWN_REF_CACHE_AWARE Reference,
+    _In_ ULONG Processor)
 {
-    return (PEX_RUNDOWN_REF)((ULONG_PTR)RunRefCacheAware->RunRefs +
-                             RunRefCacheAware->RunRefSize *
-                             (ProcNumber % RunRefCacheAware->Number));
+    const SIZE_T Offset = (SIZE_T)(Processor % Reference->Number) * Reference->RunRefSize;
+
+    return (PEX_RUNDOWN_REF)((PUCHAR)Reference->RunRefs + Offset);
+}
+
+/*
+ * The usual case of a rundown reference: nobody else is changing the count, and
+ * no rundown started. Expecting a count without the active bit makes the one
+ * exchange fail in every other case, which the full routine then sorts out.
+ */
+FORCEINLINE
+BOOLEAN
+ExpAdjustIdleRundown(
+    _Inout_ PEX_RUNDOWN_REF Reference,
+    _In_ LONG_PTR Change)
+{
+    const ULONG_PTR Expected = Reference->Count & ~(ULONG_PTR)EX_RUNDOWN_ACTIVE;
+
+    return ExpChangeRundown(Reference, Expected + Change, Expected) == Expected;
 }
 
 FORCEINLINE
 BOOLEAN
-_ExAcquireRundownProtection(IN PEX_RUNDOWN_REF RunRef)
+_ExAcquireRundownProtection(
+    _Inout_ PEX_RUNDOWN_REF Reference)
 {
-    ULONG_PTR Value, NewValue;
-
-    Value = RunRef->Count &~ EX_RUNDOWN_ACTIVE;
-
-    NewValue = Value + EX_RUNDOWN_COUNT_INC;
-
-    NewValue = ExpChangeRundown(RunRef, NewValue, Value);
-    if (NewValue != Value)
-    {
-        return ExfAcquireRundownProtection(RunRef);
-    }
-
-    return TRUE;
+    return ExpAdjustIdleRundown(Reference, EX_RUNDOWN_COUNT_INC) || ExfAcquireRundownProtection(Reference);
 }
 
 FORCEINLINE
 VOID
-_ExReleaseRundownProtection(IN PEX_RUNDOWN_REF RunRef)
+_ExReleaseRundownProtection(
+    _Inout_ PEX_RUNDOWN_REF Reference)
 {
-    ULONG_PTR Value, NewValue;
+    /* A cache-aware reference can be given back on another processor than the one it was taken on */
+    ASSERT(Reference->Count != 0 || KeNumberProcessors > 1);
 
-    Value = RunRef->Count &~ EX_RUNDOWN_ACTIVE;
-
-    NewValue = Value - EX_RUNDOWN_COUNT_INC;
-
-    NewValue = ExpChangeRundown(RunRef, NewValue, Value);
-
-    if (NewValue != Value)
-    {
-        ExfReleaseRundownProtection(RunRef);
-    }
-    else
-    {
-        ASSERT((Value >= EX_RUNDOWN_COUNT_INC) || (KeNumberProcessors > 1));
-    }
+    if (!ExpAdjustIdleRundown(Reference, -(LONG_PTR)EX_RUNDOWN_COUNT_INC))
+        ExfReleaseRundownProtection(Reference);
 }
 
 FORCEINLINE
 VOID
-_ExInitializeRundownProtection(IN PEX_RUNDOWN_REF RunRef)
+_ExInitializeRundownProtection(
+    _Out_ PEX_RUNDOWN_REF Reference)
 {
-    RunRef->Count = 0;
+    Reference->Ptr = NULL;
 }
 
 FORCEINLINE
 VOID
-_ExWaitForRundownProtectionRelease(IN PEX_RUNDOWN_REF RunRef)
+_ExWaitForRundownProtectionRelease(
+    _Inout_ PEX_RUNDOWN_REF Reference)
 {
-    ULONG_PTR Value;
-
-    Value = ExpChangeRundown(RunRef, EX_RUNDOWN_ACTIVE, 0);
-    if ((Value) && (Value != EX_RUNDOWN_ACTIVE))
+    switch (ExpChangeRundown(Reference, EX_RUNDOWN_ACTIVE, 0))
     {
-        ExfWaitForRundownProtectionRelease(RunRef);
+        case 0:
+        case EX_RUNDOWN_ACTIVE:
+            return;
+
+        default:
+            ExfWaitForRundownProtectionRelease(Reference);
     }
 }
 
 FORCEINLINE
 VOID
-_ExRundownCompleted(IN PEX_RUNDOWN_REF RunRef)
+_ExRundownCompleted(
+    _Inout_ PEX_RUNDOWN_REF Reference)
 {
-    ASSERT((RunRef->Count & EX_RUNDOWN_ACTIVE) != 0);
+    const ULONG_PTR Before = (ULONG_PTR)ExpSetRundown(Reference, EX_RUNDOWN_ACTIVE);
 
-    ExpSetRundown(RunRef, EX_RUNDOWN_ACTIVE);
+    ASSERT(Before & EX_RUNDOWN_ACTIVE);
+    UNREFERENCED_PARAMETER(Before);
+}
+
+/* A push lock with one shared owner and nobody waiting */
+#define EXP_PUSH_LOCK_ONE_READER (EX_PUSH_LOCK_SHARE_INC | EX_PUSH_LOCK_LOCK)
+
+/* Every inline push lock routine is one exchange that fits the uncontended case */
+FORCEINLINE
+BOOLEAN
+ExpMovePushLock(
+    _Inout_ PEX_PUSH_LOCK Lock,
+    _In_ ULONG_PTR From,
+    _In_ ULONG_PTR To)
+{
+    return (ULONG_PTR)ExpChangePushlock(&Lock->Ptr, To, From) == From;
 }
 
 FORCEINLINE
 VOID
-_ExInitializePushLock(OUT PEX_PUSH_LOCK PushLock)
+_ExInitializePushLock(
+    _Out_ PEX_PUSH_LOCK Lock)
 {
-    PushLock->Ptr = 0;
+    Lock->Value = 0;
 }
 
+/* Setting the lock bit takes the lock even with waiters queued, as long as nobody owns it */
 FORCEINLINE
-VOID
-ExAcquirePushLockExclusive(PEX_PUSH_LOCK PushLock)
+BOOLEAN
+ExTryToAcquirePushLockExclusive(
+    _Inout_ PEX_PUSH_LOCK Lock)
 {
 #ifdef _WIN64
-    if (InterlockedBitTestAndSet64((PLONG64)PushLock, EX_PUSH_LOCK_LOCK_V))
+    const BOOLEAN Owned = InterlockedBitTestAndSet64((PLONG64)&Lock->Value, EX_PUSH_LOCK_LOCK_V);
 #else
-    if (InterlockedBitTestAndSet((PLONG)PushLock, EX_PUSH_LOCK_LOCK_V))
+    const BOOLEAN Owned = InterlockedBitTestAndSet((PLONG)&Lock->Value, EX_PUSH_LOCK_LOCK_V);
 #endif
-    {
-        ExfAcquirePushLockExclusive(PushLock);
-    }
 
-    ASSERT(PushLock->Locked);
+    ASSERT(Lock->Locked || Owned);
+    return !Owned;
+}
+
+FORCEINLINE
+VOID
+ExAcquirePushLockExclusive(
+    _Inout_ PEX_PUSH_LOCK Lock)
+{
+    if (!ExTryToAcquirePushLockExclusive(Lock))
+        ExfAcquirePushLockExclusive(Lock);
+
+    ASSERT(Lock->Locked);
+}
+
+FORCEINLINE
+VOID
+ExAcquirePushLockShared(
+    _Inout_ PEX_PUSH_LOCK Lock)
+{
+    if (!ExpMovePushLock(Lock, 0, EXP_PUSH_LOCK_ONE_READER))
+        ExfAcquirePushLockShared(Lock);
+
+    ASSERT(Lock->Locked);
 }
 
 FORCEINLINE
 BOOLEAN
-ExTryToAcquirePushLockExclusive(PEX_PUSH_LOCK PushLock)
+ExConvertPushLockSharedToExclusive(
+    _Inout_ PEX_PUSH_LOCK Lock)
 {
-#ifdef _WIN64
-    if (InterlockedBitTestAndSet64((PLONG64)PushLock, EX_PUSH_LOCK_LOCK_V))
-#else
-    if (InterlockedBitTestAndSet((PLONG)PushLock, EX_PUSH_LOCK_LOCK_V))
-#endif
-    {
-        return FALSE;
-    }
-
-    ASSERT (PushLock->Locked);
-    return TRUE;
+    return ExpMovePushLock(Lock, EXP_PUSH_LOCK_ONE_READER, EX_PUSH_LOCK_LOCK);
 }
 
 FORCEINLINE
 VOID
-ExAcquirePushLockShared(PEX_PUSH_LOCK PushLock)
+ExReleasePushLockShared(
+    _Inout_ PEX_PUSH_LOCK Lock)
 {
-    EX_PUSH_LOCK NewValue;
+    ASSERT(Lock->Locked);
 
-    NewValue.Value = EX_PUSH_LOCK_LOCK | EX_PUSH_LOCK_SHARE_INC;
-    if (ExpChangePushlock(PushLock, NewValue.Ptr, 0))
-    {
-        ExfAcquirePushLockShared(PushLock);
-    }
-
-    ASSERT(PushLock->Locked);
-}
-
-FORCEINLINE
-BOOLEAN
-ExConvertPushLockSharedToExclusive(IN PEX_PUSH_LOCK PushLock)
-{
-    EX_PUSH_LOCK OldValue;
-
-    OldValue.Value = EX_PUSH_LOCK_LOCK | EX_PUSH_LOCK_SHARE_INC;
-
-    if (ExpChangePushlock(PushLock, EX_PUSH_LOCK_LOCK, OldValue.Value) !=
-        OldValue.Ptr)
-    {
-        return FALSE;
-    }
-
-    ASSERT(PushLock->Locked);
-    return TRUE;
+    if (!ExpMovePushLock(Lock, EXP_PUSH_LOCK_ONE_READER, 0))
+        ExfReleasePushLockShared(Lock);
 }
 
 FORCEINLINE
 VOID
-ExReleasePushLockShared(PEX_PUSH_LOCK PushLock)
+ExReleasePushLockExclusive(
+    _Inout_ PEX_PUSH_LOCK Lock)
 {
-    EX_PUSH_LOCK OldValue;
+    EX_PUSH_LOCK Before;
 
-    ASSERT(PushLock->Locked);
+    /* The lock bit is known to be set, so taking one off the word clears it and nothing else */
+    Before.Value = InterlockedExchangeAddSizeT((PSIZE_T)&Lock->Value, -(SSIZE_T)EX_PUSH_LOCK_LOCK);
 
-    OldValue.Value = EX_PUSH_LOCK_LOCK | EX_PUSH_LOCK_SHARE_INC;
-    if (ExpChangePushlock(PushLock, 0, OldValue.Ptr) != OldValue.Ptr)
-    {
-        ExfReleasePushLockShared(PushLock);
-    }
+    ASSERT(Before.Locked);
+    ASSERT(Before.Shared == 0 || Before.Waiting);
+
+    if (Before.Waiting && !Before.Waking)
+        ExfTryToWakePushLock(Lock);
 }
 
+/* For an owner that does not know which way the lock is held */
 FORCEINLINE
 VOID
-ExReleasePushLockExclusive(PEX_PUSH_LOCK PushLock)
+ExReleasePushLock(
+    _Inout_ PEX_PUSH_LOCK Lock)
 {
-    EX_PUSH_LOCK OldValue;
+    const EX_PUSH_LOCK Before = *Lock;
+    const ULONG_PTR After = (Before.Shared > 1) ? Before.Value - EX_PUSH_LOCK_SHARE_INC : 0;
 
-    ASSERT(PushLock->Locked);
+    ASSERT(Before.Locked);
 
-    OldValue.Value = InterlockedExchangeAddSizeT((PSIZE_T)PushLock,
-                                                 -(SSIZE_T)EX_PUSH_LOCK_LOCK);
-
-    ASSERT(OldValue.Locked);
-    ASSERT(OldValue.Waiting || OldValue.Shared == 0);
-
-    if ((OldValue.Waiting) && !(OldValue.Waking))
-    {
-        ExfTryToWakePushLock(PushLock);
-    }
-}
-
-FORCEINLINE
-VOID
-ExReleasePushLock(PEX_PUSH_LOCK PushLock)
-{
-    EX_PUSH_LOCK OldValue = *PushLock;
-    EX_PUSH_LOCK NewValue;
-
-    ASSERT(OldValue.Locked);
-
-    if (OldValue.Shared > 1)
-    {
-        NewValue.Value = OldValue.Value - EX_PUSH_LOCK_SHARE_INC;
-    }
-    else
-    {
-        NewValue.Value = 0;
-    }
-
-    if ((OldValue.Waiting) ||
-        (ExpChangePushlock(PushLock, NewValue.Ptr, OldValue.Ptr) !=
-         OldValue.Ptr))
-    {
-        ExfReleasePushLock(PushLock);
-    }
+    if (Before.Waiting || !ExpMovePushLock(Lock, Before.Value, After))
+        ExfReleasePushLock(Lock);
 }
 
 FORCEINLINE
@@ -1210,93 +1074,102 @@ ExpReleaseFastMutexState(PFAST_MUTEX Mutex)
         KiReleaseContendedMutex(Mutex, FALSE);
 }
 
+/* A thread that owns a fast mutex must not be stopped by a kernel APC that wants the same one */
+FORCEINLINE
+BOOLEAN
+ExpKernelApcsAreOff(
+    _In_ PKTHREAD Thread)
+{
+    if (KeGetCurrentIrql() == APC_LEVEL || Thread->CombinedApcDisable != 0)
+        return TRUE;
+
+    /* Threads without a user part have nobody to send them one */
+    return Thread->Teb == NULL || (ULONG_PTR)Thread->Teb >= (ULONG_PTR)MM_SYSTEM_RANGE_START;
+}
+
 FORCEINLINE
 VOID
-_ExAcquireFastMutexUnsafe(IN PFAST_MUTEX FastMutex)
+_ExAcquireFastMutexUnsafe(
+    _Inout_ PFAST_MUTEX Mutex)
 {
     PKTHREAD Thread = KeGetCurrentThread();
 
-    ASSERT((KeGetCurrentIrql() == APC_LEVEL) ||
-           (Thread->CombinedApcDisable != 0) ||
-           (Thread->Teb == NULL) ||
-           (Thread->Teb >= (PTEB)MM_SYSTEM_RANGE_START));
-    ExpTakeFastMutex(FastMutex, Thread);
+    ASSERT(ExpKernelApcsAreOff(Thread));
+    ExpTakeFastMutex(Mutex, Thread);
 }
 
 FORCEINLINE
 VOID
-_ExReleaseFastMutexUnsafe(IN OUT PFAST_MUTEX FastMutex)
+_ExReleaseFastMutexUnsafe(
+    _Inout_ PFAST_MUTEX Mutex)
 {
-    ASSERT((KeGetCurrentIrql() == APC_LEVEL) ||
-           (KeGetCurrentThread()->CombinedApcDisable != 0) ||
-           (KeGetCurrentThread()->Teb == NULL) ||
-           (KeGetCurrentThread()->Teb >= (PTEB)MM_SYSTEM_RANGE_START));
-    ExpReleaseFastMutexState(FastMutex);
+    ASSERT(ExpKernelApcsAreOff(KeGetCurrentThread()));
+    ExpReleaseFastMutexState(Mutex);
 }
 
 FORCEINLINE
 VOID
-_ExAcquireFastMutex(IN PFAST_MUTEX FastMutex)
+_ExAcquireFastMutex(
+    _Inout_ PFAST_MUTEX Mutex)
 {
-    KIRQL OldIrql;
-    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    KIRQL CallerIrql;
 
-    KeRaiseIrql(APC_LEVEL, &OldIrql);
+    KeRaiseIrql(APC_LEVEL, &CallerIrql);
+    ASSERT(CallerIrql <= APC_LEVEL);
+    ExpTakeFastMutex(Mutex, KeGetCurrentThread());
 
-    ExpTakeFastMutex(FastMutex, KeGetCurrentThread());
-    FastMutex->OldIrql = OldIrql;
+    /* The mutex protects this field as well, so it is only written once it is ours */
+    Mutex->OldIrql = CallerIrql;
 }
 
 FORCEINLINE
 VOID
-_ExReleaseFastMutex(IN OUT PFAST_MUTEX FastMutex)
+_ExReleaseFastMutex(
+    _Inout_ PFAST_MUTEX Mutex)
 {
-    KIRQL OldIrql;
+    const KIRQL CallerIrql = (KIRQL)Mutex->OldIrql;
+
     ASSERT(KeGetCurrentIrql() == APC_LEVEL);
-
-    OldIrql = (KIRQL)FastMutex->OldIrql;
-    ExpReleaseFastMutexState(FastMutex);
-
-    KeLowerIrql(OldIrql);
+    ExpReleaseFastMutexState(Mutex);
+    KeLowerIrql(CallerIrql);
 }
 
 FORCEINLINE
 BOOLEAN
-_ExTryToAcquireFastMutex(IN OUT PFAST_MUTEX FastMutex)
+_ExTryToAcquireFastMutex(
+    _Inout_ PFAST_MUTEX Mutex)
 {
-    KIRQL OldIrql;
-    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    KIRQL CallerIrql;
 
-    KeRaiseIrql(APC_LEVEL, &OldIrql);
+    KeRaiseIrql(APC_LEVEL, &CallerIrql);
+    ASSERT(CallerIrql <= APC_LEVEL);
 
-    if (InterlockedCompareExchange(&FastMutex->Count, 0, FM_LOCK_BIT) == FM_LOCK_BIT)
+    if (InterlockedCompareExchange(&Mutex->Count, 0, FM_LOCK_BIT) != FM_LOCK_BIT)
     {
-        KiPublishMutexOwner(FastMutex, &FastMutex->Count, (PVOID volatile *)&FastMutex->Owner, KeGetCurrentThread());
-        FastMutex->OldIrql = OldIrql;
-        return TRUE;
-    }
-    else
-    {
-        KeLowerIrql(OldIrql);
+        KeLowerIrql(CallerIrql);
         YieldProcessor();
         return FALSE;
     }
+
+    KiPublishMutexOwner(Mutex, &Mutex->Count, (PVOID volatile *)&Mutex->Owner, KeGetCurrentThread());
+    Mutex->OldIrql = CallerIrql;
+    return TRUE;
 }
 
 FORCEINLINE
 VOID
-_ExEnterCriticalRegionAndAcquireFastMutexUnsafe(IN OUT PFAST_MUTEX FastMutex)
+_ExEnterCriticalRegionAndAcquireFastMutexUnsafe(
+    _Inout_ PFAST_MUTEX Mutex)
 {
     KeEnterCriticalRegion();
-
-    _ExAcquireFastMutexUnsafe(FastMutex);
+    _ExAcquireFastMutexUnsafe(Mutex);
 }
 
 FORCEINLINE
 VOID
-_ExReleaseFastMutexUnsafeAndLeaveCriticalRegion(IN OUT PFAST_MUTEX FastMutex)
+_ExReleaseFastMutexUnsafeAndLeaveCriticalRegion(
+    _Inout_ PFAST_MUTEX Mutex)
 {
-    _ExReleaseFastMutexUnsafe(FastMutex);
-
+    _ExReleaseFastMutexUnsafe(Mutex);
     KeLeaveCriticalRegion();
 }

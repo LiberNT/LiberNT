@@ -139,20 +139,15 @@ NTAPI
 IopShutdownBaseFileSystems(
     IN PLIST_ENTRY ListHead)
 {
-    PDEVICE_OBJECT DeviceObject;
-    PLIST_ENTRY ListEntry;
+    PLIST_ENTRY Link, Following;
 
     PAGED_CODE();
 
-    ListEntry = ListHead->Flink;
-    while (ListEntry != ListHead)
+    /* A file system may leave the list while it shuts down */
+    for (Link = ListHead->Flink; Link != ListHead; Link = Following)
     {
-        DeviceObject = CONTAINING_RECORD(ListEntry,
-                                         DEVICE_OBJECT,
-                                         Queue.ListEntry);
-        ListEntry = ListEntry->Flink;
-
-        IopSendShutdownIrp(DeviceObject);
+        Following = Link->Flink;
+        IopSendShutdownIrp(CONTAINING_RECORD(Link, DEVICE_OBJECT, Queue.ListEntry));
     }
 }
 

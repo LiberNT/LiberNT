@@ -62,39 +62,44 @@ STDMETHODIMP CZipFolderDropHandler::DragLeave()
 
 STDMETHODIMP CZipFolderDropHandler::Drop(IDataObject *pDataObj, DWORD grfKeyState, POINTL pt, DWORD *pdwEffect)
 {
-    STGMEDIUM sm;
-    FORMATETC fe = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+    FORMATETC FileList = { CF_HDROP, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+    STGMEDIUM Medium;
+    HDROP Files;
 
     if (m_ZipFile.IsEmpty())
         return E_UNEXPECTED;
 
-    HRESULT hr = pDataObj->GetData(&fe, &sm);
+    HRESULT hr = pDataObj->GetData(&FileList, &Medium);
     if (FAILED_UNEXPECTEDLY(hr))
         return hr;
 
-    HDROP hDrop = (HDROP)GlobalLock(sm.hGlobal);
-    if (hDrop)
+    Files = static_cast<HDROP>(GlobalLock(Medium.hGlobal));
+    if (Files != NULL)
     {
+        CZipCreator *Creator;
+        WCHAR Path[MAX_PATH];
+        UINT Index, Count;
+
+        /* The archive cannot be rewritten while the folder reads it */
         if (m_pZipFolder)
             m_pZipFolder->Close();
 
-        CZipCreator *pCreator = CZipCreator::DoCreate(m_ZipFile, m_ZipDir);
-        pCreator->SetNotifyPidl(m_Pidl);
+        Creator = CZipCreator::DoCreate(m_ZipFile, m_ZipDir);
+        Creator->SetNotifyPidl(m_Pidl);
 
-        UINT fileCount = DragQueryFileW(hDrop, 0xFFFFFFFF, NULL, 0);
-        for (UINT i = 0; i < fileCount; i++)
+        Count = DragQueryFileW(Files, MAXDWORD, NULL, 0);
+        for (Index = 0; Index < Count; ++Index)
         {
-            WCHAR szFilePath[MAX_PATH];
-            DragQueryFileW(hDrop, i, szFilePath, MAX_PATH);
-            pCreator->DoAddItem(szFilePath);
+            if (DragQueryFileW(Files, Index, Path, _countof(Path)) != 0)
+                Creator->DoAddItem(Path);
         }
+        GlobalUnlock(Medium.hGlobal);
 
-        CZipCreator::runThread(pCreator);
-
-        GlobalUnlock(sm.hGlobal);
+        /* The thread owns the creator from here on */
+        CZipCreator::runThread(Creator);
         *pdwEffect = DROPEFFECT_COPY;
     }
-    ReleaseStgMedium(&sm);
 
+    ReleaseStgMedium(&Medium);
     return S_OK;
 }

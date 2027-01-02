@@ -60,7 +60,9 @@ typedef struct _DIRTY_SCAN
     DIRTY_REPORT Reports[MAX_REPORTS];
 } DIRTY_SCAN, *PDIRTY_SCAN;
 
-static ULONG TestTestId = -1;
+#define NO_TEST_RUNS MAXULONG
+
+static ULONG RunningTest = NO_TEST_RUNS;
 static PFILE_OBJECT TestFileObject;
 static PDEVICE_OBJECT TestDeviceObject;
 static PTEST_FCB TestFcb;
@@ -96,14 +98,12 @@ TestEntry(
     UNREFERENCED_PARAMETER(DriverObject);
     UNREFERENCED_PARAMETER(RegistryPath);
 
-    *DeviceName = L"CcLogHandle";
-    *Flags = TESTENTRY_NO_EXCLUSIVE_DEVICE |
-             TESTENTRY_BUFFERED_IO_DEVICE |
-             TESTENTRY_NO_READONLY_DEVICE;
-
-    KmtRegisterIrpHandler(IRP_MJ_READ, NULL, TestIrpHandler);
-    KmtRegisterIrpHandler(IRP_MJ_WRITE, NULL, TestIrpHandler);
     KmtRegisterMessageHandler(0, NULL, TestMessageHandler);
+    KmtRegisterIrpHandler(IRP_MJ_WRITE, NULL, TestIrpHandler);
+    KmtRegisterIrpHandler(IRP_MJ_READ, NULL, TestIrpHandler);
+
+    *Flags = TESTENTRY_BUFFERED_IO_DEVICE | TESTENTRY_NO_READONLY_DEVICE | TESTENTRY_NO_EXCLUSIVE_DEVICE;
+    *DeviceName = L"CcLogHandle";
 
     return STATUS_SUCCESS;
 }
@@ -816,12 +816,13 @@ PerformTest(
     ULONG TestId,
     PDEVICE_OBJECT DeviceObject)
 {
-    ok_eq_pointer(TestFileObject, NULL);
+    /* The test before this one has to have finished */
+    ok_eq_ulong(RunningTest, NO_TEST_RUNS);
     ok_eq_pointer(TestDeviceObject, NULL);
-    ok_eq_ulong(TestTestId, -1);
+    ok_eq_pointer(TestFileObject, NULL);
 
+    RunningTest = TestId;
     TestDeviceObject = DeviceObject;
-    TestTestId = TestId;
     EventCount = 0;
     FailWrites = 0;
     AllowLazyWrite = 0;
@@ -899,7 +900,7 @@ CleanupTest(
     LONG Index;
 
     ok_eq_pointer(TestDeviceObject, DeviceObject);
-    ok_eq_ulong(TestTestId, TestId);
+    ok_eq_ulong(RunningTest, TestId);
 
     for (Index = 0; Index < min(EventCount, MAX_EVENTS); Index++)
     {
@@ -932,47 +933,34 @@ CleanupTest(
         ExFreePoolWithTag(TestFcb, 'hLcC');
 
     TestFcb = NULL;
-    TestFileObject = NULL;
+    RunningTest = NO_TEST_RUNS;
     TestDeviceObject = NULL;
-    TestTestId = -1;
+    TestFileObject = NULL;
 }
 
-static
-NTSTATUS
-TestMessageHandler(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ ULONG ControlCode,
-    _In_opt_ PVOID Buffer,
-    _In_ SIZE_T InLength,
-    _Inout_ PSIZE_T OutLength)
+static NTSTATUS
+TestMessageHandler(_In_ PDEVICE_OBJECT DeviceObject, _In_ ULONG ControlCode, _In_opt_ PVOID Buffer,
+                   _In_ SIZE_T InLength, _Inout_ PSIZE_T OutLength)
 {
-    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG TestId;
 
     UNREFERENCED_PARAMETER(OutLength);
 
-    if (Buffer == NULL || InLength != sizeof(ULONG))
+    if (InLength != sizeof(TestId) || Buffer == NULL)
         return STATUS_INVALID_PARAMETER;
+    if (ControlCode != IOCTL_START_TEST && ControlCode != IOCTL_FINISH_TEST)
+        return STATUS_NOT_IMPLEMENTED;
+
+    TestId = *(PULONG)Buffer;
 
     FsRtlEnterFileSystem();
-
-    switch (ControlCode)
-    {
-        case IOCTL_START_TEST:
-            PerformTest(*(PULONG)Buffer, DeviceObject);
-            break;
-
-        case IOCTL_FINISH_TEST:
-            CleanupTest(*(PULONG)Buffer, DeviceObject);
-            break;
-
-        default:
-            Status = STATUS_NOT_IMPLEMENTED;
-            break;
-    }
-
+    if (ControlCode == IOCTL_START_TEST)
+        PerformTest(TestId, DeviceObject);
+    else
+        CleanupTest(TestId, DeviceObject);
     FsRtlExitFileSystem();
 
-    return Status;
+    return STATUS_SUCCESS;
 }
 
 static

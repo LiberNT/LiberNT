@@ -84,53 +84,59 @@ NTAPI
 KeInitializeDeviceQueue(
     _Out_ PKDEVICE_QUEUE DeviceQueue)
 {
-    DeviceQueue->Type = DeviceQueueObject;
-    DeviceQueue->Size = sizeof(KDEVICE_QUEUE);
-    InitializeListHead(&DeviceQueue->DeviceListHead);
+    *DeviceQueue = (KDEVICE_QUEUE){ .Size = sizeof(*DeviceQueue), .Type = DeviceQueueObject };
+
     KeInitializeSpinLock(&DeviceQueue->Lock);
-    DeviceQueue->Busy = FALSE;
+    InitializeListHead(&DeviceQueue->DeviceListHead);
 }
 
 /*
- * Offers a request to the queue. Answers FALSE when the device was idle, which
- * means the queue took nothing and the caller owns the device from here.
+ * A busy device keeps the request, at the place its key gives it or at the end
+ * when it has none. An idle device becomes busy with the request itself, which
+ * the caller then has to start.
  */
+static
+BOOLEAN
+KiOfferDeviceRequest(
+    _Inout_ PKDEVICE_QUEUE DeviceQueue,
+    _Inout_ PKDEVICE_QUEUE_ENTRY Request,
+    _In_opt_ const ULONG *SortKey)
+{
+    KLOCK_QUEUE_HANDLE LockHandle;
+    BOOLEAN Held;
+
+    ASSERT_DEVICE_QUEUE(DeviceQueue);
+
+    if (SortKey != NULL)
+        Request->SortKey = *SortKey;
+
+    KiAcquireDeviceQueueLock(DeviceQueue, &LockHandle);
+
+    Held = (DeviceQueue->Busy != FALSE);
+    Request->Inserted = Held;
+
+    if (Held && SortKey != NULL)
+        KiInsertDeviceQueueByKey(DeviceQueue, Request, *SortKey);
+    else if (Held)
+        InsertTailList(&DeviceQueue->DeviceListHead, &Request->DeviceListEntry);
+    else
+        DeviceQueue->Busy = TRUE;
+
+    KiReleaseDeviceQueueLock(&LockHandle);
+    return Held;
+}
+
+/* TRUE when the queue holds the request, FALSE when the caller has to start it. */
 BOOLEAN
 NTAPI
 KeInsertDeviceQueue(
     _Inout_ PKDEVICE_QUEUE DeviceQueue,
     _Inout_ PKDEVICE_QUEUE_ENTRY DeviceQueueEntry)
 {
-    KLOCK_QUEUE_HANDLE DeviceLock;
-    BOOLEAN Inserted;
-
-    ASSERT_DEVICE_QUEUE(DeviceQueue);
-
-    KiAcquireDeviceQueueLock(DeviceQueue, &DeviceLock);
-
-    if (!DeviceQueue->Busy)
-    {
-        Inserted = FALSE;
-        DeviceQueue->Busy = TRUE;
-    }
-    else
-    {
-        Inserted = TRUE;
-        InsertTailList(&DeviceQueue->DeviceListHead,
-                       &DeviceQueueEntry->DeviceListEntry);
-    }
-
-    DeviceQueueEntry->Inserted = Inserted;
-
-    KiReleaseDeviceQueueLock(&DeviceLock);
-    return Inserted;
+    return KiOfferDeviceRequest(DeviceQueue, DeviceQueueEntry, NULL);
 }
 
-/*
- * As above, with a key the queue keeps its entries ordered by. A driver uses
- * it to serve requests in an order the device prefers rather than the order
- * they arrived in.
- */
+/* As above, for a driver that serves its requests in the order of their keys. */
 BOOLEAN
 NTAPI
 KeInsertByKeyDeviceQueue(
@@ -138,30 +144,7 @@ KeInsertByKeyDeviceQueue(
     _Inout_ PKDEVICE_QUEUE_ENTRY DeviceQueueEntry,
     _In_ ULONG SortKey)
 {
-    KLOCK_QUEUE_HANDLE DeviceLock;
-    BOOLEAN Inserted;
-
-    ASSERT_DEVICE_QUEUE(DeviceQueue);
-
-    KiAcquireDeviceQueueLock(DeviceQueue, &DeviceLock);
-
-    DeviceQueueEntry->SortKey = SortKey;
-
-    if (!DeviceQueue->Busy)
-    {
-        Inserted = FALSE;
-        DeviceQueue->Busy = TRUE;
-    }
-    else
-    {
-        Inserted = TRUE;
-        KiInsertDeviceQueueByKey(DeviceQueue, DeviceQueueEntry, SortKey);
-    }
-
-    DeviceQueueEntry->Inserted = Inserted;
-
-    KiReleaseDeviceQueueLock(&DeviceLock);
-    return Inserted;
+    return KiOfferDeviceRequest(DeviceQueue, DeviceQueueEntry, &SortKey);
 }
 
 /*

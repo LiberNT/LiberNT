@@ -15,6 +15,8 @@ static const PCW32K_SESSION_PART HostBaseParts[] = { &W32kSysParamSessionPart };
 
 W32K_FULL_CALLBACKS W32kFullCallbacks;
 
+BOOLEAN W32kSessionHasDisplayDevices(VOID) { return TRUE; }
+
 static LONG LockDepth;
 static ULONG LastError;
 static W32K_USER_SYSTEM_INFO Shared;

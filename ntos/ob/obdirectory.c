@@ -265,41 +265,19 @@ NtCreateDirectoryObject(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(DirectoryHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
-
-    Status = ObCreateObject(PreviousMode,
-                            ObpDirectoryObjectType,
-                            ObjectAttributes,
-                            PreviousMode,
-                            NULL,
-                            sizeof(OBJECT_DIRECTORY),
-                            0,
-                            0,
-                            (PVOID *)&Directory);
+    Status = ExProbeOutput(PreviousMode, DirectoryHandle);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /* The buckets and the lock are the whole of a directory's own state */
-    RtlZeroMemory(Directory, sizeof(OBJECT_DIRECTORY));
-    ExInitializePushLock(&Directory->Lock);
-    Directory->SessionId = MAXULONG;
+    Status = ObCreateObject(PreviousMode, ObpDirectoryObjectType, ObjectAttributes, PreviousMode, NULL,
+                            sizeof(*Directory), 0, 0, (PVOID *)&Directory);
+    if (NT_SUCCESS(Status))
+    {
+        /* Everything a new directory has is empty buckets, a free lock and no session */
+        *Directory = (OBJECT_DIRECTORY){ .SessionId = MAXULONG };
+        ExInitializePushLock(&Directory->Lock);
 
-    Status = ObInsertObject(Directory,
-                            NULL,
-                            DesiredAccess,
-                            0,
-                            NULL,
-                            &Handle);
+        Status = ObInsertObject(Directory, NULL, DesiredAccess, 0, NULL, &Handle);
+    }
     if (!NT_SUCCESS(Status)) return Status;
 
     _SEH2_TRY
@@ -328,18 +306,8 @@ NtOpenDirectoryObject(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(DirectoryHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, DirectoryHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObOpenObjectByName(ObjectAttributes,
                                 ObpDirectoryObjectType,

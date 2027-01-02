@@ -74,25 +74,26 @@ VOID __cpuidex(int CpuInfo[4], int Function, int SubFunction)
 VOID __cpuid(int CpuInfo[4], int Function) { __cpuidex(CpuInfo, Function, 0); }
 
 /* The processor's debug registers as the saved state keeps them: saving disarms them, restoring loads what is saved */
+/* Dr4 and Dr5 are other names of Dr6 and Dr7, so the state has no room for them */
+#define FOR_EACH_DEBUG_REGISTER(Do) Do(6) Do(0) Do(1) Do(2) Do(3) Do(7)
+
 VOID NTAPI KiSaveProcessorControlState(PKPROCESSOR_STATE ProcessorState)
 {
-    ProcessorState->SpecialRegisters.KernelDr0 = __readdr(0);
-    ProcessorState->SpecialRegisters.KernelDr1 = __readdr(1);
-    ProcessorState->SpecialRegisters.KernelDr2 = __readdr(2);
-    ProcessorState->SpecialRegisters.KernelDr3 = __readdr(3);
-    ProcessorState->SpecialRegisters.KernelDr6 = __readdr(6);
-    ProcessorState->SpecialRegisters.KernelDr7 = __readdr(7);
+    PKSPECIAL_REGISTERS Saved = &ProcessorState->SpecialRegisters;
+
+#define SAVE(Number) Saved->KernelDr##Number = __readdr(Number);
+    FOR_EACH_DEBUG_REGISTER(SAVE)
+#undef SAVE
     __writedr(7, 0);
 }
 
 VOID NTAPI KiRestoreProcessorControlState(PKPROCESSOR_STATE ProcessorState)
 {
-    __writedr(0, ProcessorState->SpecialRegisters.KernelDr0);
-    __writedr(1, ProcessorState->SpecialRegisters.KernelDr1);
-    __writedr(2, ProcessorState->SpecialRegisters.KernelDr2);
-    __writedr(3, ProcessorState->SpecialRegisters.KernelDr3);
-    __writedr(6, ProcessorState->SpecialRegisters.KernelDr6);
-    __writedr(7, ProcessorState->SpecialRegisters.KernelDr7);
+    PKSPECIAL_REGISTERS Saved = &ProcessorState->SpecialRegisters;
+
+#define LOAD(Number) __writedr(Number, Saved->KernelDr##Number);
+    FOR_EACH_DEBUG_REGISTER(LOAD)
+#undef LOAD
 }
 
 /* The other processor answers the freeze NMI at once */

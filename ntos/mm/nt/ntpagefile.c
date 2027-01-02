@@ -25,8 +25,6 @@ typedef struct _MI_NT_PAGEFILE
 } MI_NT_PAGEFILE, *PMI_NT_PAGEFILE;
 
 ULONG MmNumberOfPagingFiles;
-PFN_COUNT MiFreeSwapPages;
-PFN_COUNT MiUsedSwapPages;
 UCHAR MmDisablePagingExecutive = 1;
 
 static PMI_NT_PAGEFILE MiPagingFile;
@@ -204,7 +202,6 @@ MiExtendPagingFileTo(
     ASSERT(MiPageFileSlotCount(&PagingFile->Core) == Target);
     MI_ATOMIC_ADD64(&MiSystem.CommitLimit, (LONG64)(Target - Current));
     MmTotalCommitLimit = (SIZE_T)MI_ATOMIC_READ64(&MiSystem.CommitLimit);
-    MiFreeSwapPages += (PFN_COUNT)(Target - Current);
     DbgPrint("Paging file %wZ extended to %I64u MB, commit limit %I64d pages\n", &PagingFile->Name,
              Target >> (20 - PAGE_SHIFT), MI_ATOMIC_READ64(&MiSystem.CommitLimit));
     return TRUE;
@@ -614,7 +611,6 @@ NtCreatePagingFile(
                                      (LONG64)PagingFile->Core.SlotCount);
     MmTotalCommitLimitMaximum = MmTotalCommitLimit + (SIZE_T)(PagingFile->MaximumSlots - PagingFile->Core.SlotCount);
     MmtotalCommitLimitMaximum = MmTotalCommitLimitMaximum;
-    MiFreeSwapPages = (PFN_COUNT)PagingFile->Core.SlotCount;
     MmNumberOfPagingFiles = 1;
     MI_ATOMIC_WRITE_POINTER(&MiSystem.PageFile, &PagingFile->Core);
     MI_ATOMIC_WRITE_POINTER(&MiPagingFile, PagingFile);

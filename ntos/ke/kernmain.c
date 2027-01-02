@@ -344,6 +344,19 @@ KiWatchdogTicks(
     return (ULONG)(((ULONGLONG)Seconds * 10 * 1000 * 1000) / Increment);
 }
 
+/* The lock words that exist once for the whole system, by owner. */
+static PKSPIN_LOCK const KiGlobalSpinLocks[] =
+{
+    /* Kernel */
+    &KiReverseStallIpiLock, &KiTimerTableLock,
+    /* Memory manager and pool */
+    &MmNonPagedPoolLock, &MmPfnLock, &MmSystemSpaceLock, &NonPagedPoolLock,
+    /* I/O manager and the drivers that keep their lock here */
+    &AfdWorkQueueSpinLock, &IopCancelSpinLock, &IopCompletionLock, &IopDatabaseLock, &NtfsStructLock,
+    /* Cache manager */
+    &CcMasterSpinLock, &CcVacbSpinLock, &CcBcbSpinLock, &CcWorkQueueSpinLock,
+};
+
 CODE_SEG("INIT")
 VOID
 NTAPI
@@ -366,23 +379,10 @@ KiInitSpinLocks(
      */
     if (Number == 0)
     {
-        KeInitializeSpinLock(&KiTimerTableLock);
+        for (Index = 0; Index < RTL_NUMBER_OF(KiGlobalSpinLocks); Index++)
+            KeInitializeSpinLock(KiGlobalSpinLocks[Index]);
         for (Index = 0; Index < RTL_NUMBER_OF(KiTimerTableLocks); Index++)
             KeInitializeSpinLock(&KiTimerTableLocks[Index]);
-        KeInitializeSpinLock(&KiReverseStallIpiLock);
-        KeInitializeSpinLock(&MmPfnLock);
-        KeInitializeSpinLock(&MmSystemSpaceLock);
-        KeInitializeSpinLock(&MmNonPagedPoolLock);
-        KeInitializeSpinLock(&NonPagedPoolLock);
-        KeInitializeSpinLock(&CcBcbSpinLock);
-        KeInitializeSpinLock(&CcMasterSpinLock);
-        KeInitializeSpinLock(&CcVacbSpinLock);
-        KeInitializeSpinLock(&CcWorkQueueSpinLock);
-        KeInitializeSpinLock(&IopCancelSpinLock);
-        KeInitializeSpinLock(&IopCompletionLock);
-        KeInitializeSpinLock(&IopDatabaseLock);
-        KeInitializeSpinLock(&NtfsStructLock);
-        KeInitializeSpinLock(&AfdWorkQueueSpinLock);
     }
 
     Prcb->LockQueue[LockQueuePfnLock].Lock = &MmPfnLock;
@@ -465,6 +465,13 @@ KiInitSpinLocks(
     KeInitializeEvent(&Prcb->DpcGate, SynchronizationEvent, FALSE);
 }
 
+static PLIST_ENTRY const KiEarlyLists[] =
+{
+    &KiProcessListHead, &KiProcessInSwapListHead, &KiProcessOutSwapListHead, &KiStackInSwapListHead,
+    &KiProfileListHead, &KiProfileSourceListHead,
+    &KeBugcheckReasonCallbackListHead, &KeBugcheckCallbackListHead,
+};
+
 /*
  * Prepares the data the dispatcher owns in common. Every list here is one that
  * something inserts into before the component that owns it has initialised,
@@ -480,18 +487,11 @@ KiInitSystem(VOID)
 {
     ULONG Index;
 
-    InitializeListHead(&KeBugcheckCallbackListHead);
-    InitializeListHead(&KeBugcheckReasonCallbackListHead);
-    KeInitializeSpinLock(&BugCheckCallbackLock);
+    for (Index = 0; Index < RTL_NUMBER_OF(KiEarlyLists); Index++)
+        InitializeListHead(KiEarlyLists[Index]);
 
-    InitializeListHead(&KiProfileListHead);
-    InitializeListHead(&KiProfileSourceListHead);
     KeInitializeSpinLock(&KiProfileLock);
-
-    InitializeListHead(&KiProcessListHead);
-    InitializeListHead(&KiProcessInSwapListHead);
-    InitializeListHead(&KiProcessOutSwapListHead);
-    InitializeListHead(&KiStackInSwapListHead);
+    KeInitializeSpinLock(&BugCheckCallbackLock);
     KeInitializeEvent(&KiSwapEvent, SynchronizationEvent, FALSE);
 
     ExInitializeFastMutex(&KiGenericCallDpcMutex);
@@ -708,10 +708,11 @@ KiInitializeStartupThread(
 
     KeInitializeThread(Process, Thread, SystemRoutine, StartRoutine, NULL, NULL, NULL, Stack);
 
-    Thread->NextProcessor = Prcb->Number;
-    Thread->IdealProcessor = Prcb->Number;
-    Thread->Priority = HIGH_PRIORITY;
+    /* The thread runs already, on this processor and nowhere else */
     Thread->State = Running;
+    Thread->IdealProcessor = Prcb->Number;
+    Thread->NextProcessor = Prcb->Number;
+    Thread->Priority = HIGH_PRIORITY;
     if (KI_THREAD_HANDOFF_USES_RUNNING)
         Thread->Running = TRUE;
     KiClearProcessorSet(KiThreadAffinity(Thread));

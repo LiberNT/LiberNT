@@ -181,20 +181,6 @@ PsInitializeQuotaSystem(VOID)
     PspDefaultQuotaBlock.ProcessCount = 1;
 }
 
-VOID
-NTAPI
-PspInsertQuotaBlock(
-    _In_ PEPROCESS_QUOTA_BLOCK QuotaBlock)
-{
-    KIRQL OldIrql;
-
-    PAGED_CODE();
-
-    KeAcquireSpinLock(&PspQuotaLock, &OldIrql);
-    InsertTailList(&PspQuotaBlockList, &QuotaBlock->QuotaList);
-    KeReleaseSpinLock(&PspQuotaLock, OldIrql);
-}
-
 /*
  * A new process shares its parent's block, so a limit set on a parent bounds
  * the whole tree below it. A process with no parent shares the default one.

@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CacheRequest.c
+    ClassFactory.c
     testlist.c)
 
 add_executable(uiautomationcore_apitest ${SOURCE})

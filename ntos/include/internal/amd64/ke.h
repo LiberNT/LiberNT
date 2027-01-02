@@ -168,24 +168,18 @@ extern NTKERNELAPI volatile KSYSTEM_TIME KeTickCount;
 
 #include "intrin_i.h"
 
-typedef struct _KIDT_INIT
-{
-    UCHAR InterruptId;
-    UCHAR Dpl;
-    UCHAR IstIndex;
-    PVOID ServiceRoutine;
-} KIDT_INIT, *PKIDT_INIT;
+/*
+ * What the IDT points at for a vector nobody handles: trap.S makes one stub per
+ * vector, a push of the vector and a jump. A nop in front, which never runs, makes
+ * each one 8 bytes long.
+ */
+#define KI_UNEXPECTED_STUB_SIZE  8
+#define KI_UNEXPECTED_STUB_ENTRY 1
+typedef UCHAR KI_UNEXPECTED_STUB[KI_UNEXPECTED_STUB_SIZE];
+extern KI_UNEXPECTED_STUB KiUnexpectedRange[256];
+extern KI_UNEXPECTED_STUB KiUnexpectedRangeEnd[];
 
-#pragma pack(push, 1)
-typedef struct _KI_INTERRUPT_DISPATCH_ENTRY
-{
-    UCHAR _Op_nop;
-    UCHAR _Op_push;
-    UCHAR _Vector;
-    UCHAR _Op_jmp;
-    ULONG RelativeAddress;
-} KI_INTERRUPT_DISPATCH_ENTRY, *PKI_INTERRUPT_DISPATCH_ENTRY;
-#pragma pack(pop)
+#define KiUnexpectedInterruptStub(Vector) ((PVOID)&KiUnexpectedRange[(Vector)][KI_UNEXPECTED_STUB_ENTRY])
 
 typedef struct _KI_SERVICE_EXCEPTION_STATE
 {
@@ -392,16 +386,15 @@ KeRegisterInterruptHandler(
     PKIDTENTRY64 Idt = KiIdtEntryForVector(Vector);
     ULONG64 Address = (ULONG64)(ULONG_PTR)Handler;
 
-    Idt->OffsetLow = (USHORT)Address;
-    Idt->OffsetMiddle = (USHORT)(Address >> 16);
-    Idt->OffsetHigh = (ULONG)(Address >> 32);
-    Idt->Selector = KGDT64_R0_CODE;
-    Idt->IstIndex = 0;
-    Idt->Type = 0x0E;
-    Idt->Dpl = 0;
-    Idt->Present = 1;
-    Idt->Reserved0 = 0;
-    Idt->Reserved1 = 0;
+    *Idt = (KIDTENTRY64)
+    {
+        .OffsetLow = (USHORT)Address,
+        .OffsetMiddle = (USHORT)(Address >> 16),
+        .OffsetHigh = (ULONG)(Address >> 32),
+        .Selector = KGDT64_R0_CODE,
+        .Type = I386_INTERRUPT_GATE,
+        .Present = 1,
+    };
 }
 
 FORCEINLINE
@@ -475,31 +468,21 @@ KiEndInterrupt(
 
 DECLSPEC_NORETURN VOID KiSwitchToBootStack(_In_ ULONG_PTR InitialStack);
 
-VOID KiDivideErrorFault(VOID);
-VOID KiDebugTrapOrFault(VOID);
-VOID KiNmiInterrupt(VOID);
-VOID KiBreakpointTrap(VOID);
-VOID KiOverflowTrap(VOID);
-VOID KiBoundFault(VOID);
-VOID KiInvalidOpcodeFault(VOID);
-VOID KiNpxNotAvailableFault(VOID);
-VOID KiDoubleFaultAbort(VOID);
-VOID KiNpxSegmentOverrunAbort(VOID);
-VOID KiInvalidTssFault(VOID);
-VOID KiSegmentNotPresentFault(VOID);
-VOID KiStackFault(VOID);
-VOID KiGeneralProtectionFault(VOID);
-VOID KiPageFault(VOID);
-VOID KiFloatingErrorFault(VOID);
-VOID KiAlignmentFault(VOID);
-VOID KiMcheckAbort(VOID);
-VOID KiXmmException(VOID);
-VOID KiApcInterrupt(VOID);
-VOID KiRaiseSecurityCheckFailure(VOID);
-VOID KiRaiseAssertion(VOID);
-VOID KiDebugServiceTrap(VOID);
-VOID KiDpcInterrupt(VOID);
-VOID KiIpiInterrupt(VOID);
+/* The entry points in trap.S. The processor jumps to them through the IDT, so nothing calls them. */
+typedef VOID KI_TRAP_ENTRY(VOID);
+
+/* Exceptions, in the order of their vectors */
+KI_TRAP_ENTRY KiDivideErrorFault, KiDebugTrapOrFault, KiNmiInterrupt, KiBreakpointTrap;
+KI_TRAP_ENTRY KiOverflowTrap, KiBoundFault, KiInvalidOpcodeFault, KiNpxNotAvailableFault;
+KI_TRAP_ENTRY KiDoubleFaultAbort, KiNpxSegmentOverrunAbort, KiInvalidTssFault, KiSegmentNotPresentFault;
+KI_TRAP_ENTRY KiStackFault, KiGeneralProtectionFault, KiPageFault, KiFloatingErrorFault;
+KI_TRAP_ENTRY KiAlignmentFault, KiMcheckAbort, KiXmmException;
+
+/* Software interrupts and the interrupts processors send each other */
+KI_TRAP_ENTRY KiApcInterrupt, KiDpcInterrupt, KiIpiInterrupt;
+
+/* What int 29h, 2Ch and 2Dh are for */
+KI_TRAP_ENTRY KiRaiseSecurityCheckFailure, KiRaiseAssertion, KiDebugServiceTrap;
 
 DECLSPEC_NORETURN
 VOID

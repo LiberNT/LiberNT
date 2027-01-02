@@ -416,7 +416,7 @@ int main()
 {
     HWND First, Second;
 
-    g_TaskbarSettings.sr.AlwaysOnTop = TRUE;
+    g_TaskbarSettings.Placement.StaysOnTop = TRUE;
     Desktop = CreateHostDesktop();
     CHECK(Desktop != NULL);
     Trays[0] = AddWindow(L"Shell_TrayWnd", {0, 760, 1280, 800}, SHELL_THREAD, TRUE, &MainTray);

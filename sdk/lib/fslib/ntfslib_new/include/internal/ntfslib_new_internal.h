@@ -1085,6 +1085,7 @@ NtfsResidentAllocatedSize(_In_ ULONGLONG DataLength)
 }
 
 struct NTFS_STREAM_SEGMENT;
+struct AttributeListPlan;
 
 typedef class FileRecord
 {
@@ -1548,6 +1549,25 @@ private:
 
     NTSTATUS
     CreateInitialAttributeList(_In_opt_ PAttribute GrowingData = NULL);
+
+    NTSTATUS
+    PlanAttributeList(_In_opt_ PAttribute GrowingData, _Out_ struct AttributeListPlan* Plan);
+
+    NTSTATUS
+    FillExtensionRecord(_In_ const struct AttributeListPlan* Plan, _In_ FileRecord* Extension);
+
+    NTSTATUS
+    SwitchToAttributeList(
+        _In_ const struct AttributeListPlan* Plan,
+        _In_opt_ FileRecord* Extension,
+        _Out_ PUCHAR List,
+        _Out_ PBOOLEAN WriteBegan);
+
+    NTSTATUS
+    ListOwnAttributes(_Inout_updates_bytes_(Capacity) PUCHAR List, _In_ ULONG Capacity, _Inout_ PULONG Used);
+
+    void
+    DropCachedAttributeList();
 
     NTSTATUS
     EnsureAttributeListForMappingGrowth(

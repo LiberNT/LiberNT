@@ -1576,18 +1576,8 @@ NtDuplicateToken(
     if (TokenType != TokenPrimary && TokenType != TokenImpersonation)
         return STATUS_INVALID_PARAMETER;
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(NewTokenHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, NewTokenHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = SepCaptureSecurityQualityOfService(ObjectAttributes,
                                                 PreviousMode,
@@ -2010,18 +2000,8 @@ NtFilterToken(
 
     PAGED_CODE();
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(NewTokenHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, NewTokenHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = SepCaptureTokenGroups(SidsToDisable, PreviousMode, &Disable);
     if (NT_SUCCESS(Status))
@@ -2224,18 +2204,8 @@ NtCreateLowBoxToken(
     if (PackageSid == NULL) return STATUS_INVALID_PARAMETER;
     if (HandleCount != 0 && Handles == NULL) return STATUS_INVALID_PARAMETER_MIX;
 
-    if (PreviousMode != KernelMode)
-    {
-        _SEH2_TRY
-        {
-            ProbeForWriteHandle(TokenHandle);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            _SEH2_YIELD(return _SEH2_GetExceptionCode());
-        }
-        _SEH2_END;
-    }
+    Status = ExProbeOutput(PreviousMode, TokenHandle);
+    if (!NT_SUCCESS(Status)) return Status;
 
     Status = ObReferenceObjectByHandle(ExistingTokenHandle,
                                        TOKEN_DUPLICATE,

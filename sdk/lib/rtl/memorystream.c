@@ -163,50 +163,33 @@ RtlCopyOutOfProcessMemoryStreamTo(
     return RtlCopyMemoryStreamTo(This, Target, Length, BytesRead, BytesWritten);
 }
 
-HRESULT
-NTAPI
-RtlCommitMemoryStream(
-    _In_ struct IStream *This,
-    _In_ ULONG CommitFlags)
+/* A stream over memory writes nothing back and has one user, so it has no transactions and no region locks */
+#define STREAM_REFUSE_REGION(Routine) \
+    HRESULT NTAPI Routine(_In_ struct IStream *This, _In_ ULARGE_INTEGER Offset, _In_ ULARGE_INTEGER Length, \
+                          _In_ ULONG LockType) \
+    { \
+        UNREFERENCED_PARAMETER(This); \
+        UNREFERENCED_PARAMETER(Offset); \
+        UNREFERENCED_PARAMETER(Length); \
+        UNREFERENCED_PARAMETER(LockType); \
+        return STREAM_NOT_IMPLEMENTED; \
+    }
+
+STREAM_REFUSE_REGION(RtlUnlockMemoryStreamRegion)
+STREAM_REFUSE_REGION(RtlLockMemoryStreamRegion)
+
+#undef STREAM_REFUSE_REGION
+
+HRESULT NTAPI RtlRevertMemoryStream(_In_ struct IStream *This)
 {
     UNREFERENCED_PARAMETER(This);
+    return STREAM_NOT_IMPLEMENTED;
+}
+
+HRESULT NTAPI RtlCommitMemoryStream(_In_ struct IStream *This, _In_ ULONG CommitFlags)
+{
     UNREFERENCED_PARAMETER(CommitFlags);
-    return STREAM_NOT_IMPLEMENTED;
-}
-
-HRESULT
-NTAPI
-RtlRevertMemoryStream(
-    _In_ struct IStream *This)
-{
-    UNREFERENCED_PARAMETER(This);
-    return STREAM_NOT_IMPLEMENTED;
-}
-
-HRESULT
-NTAPI
-RtlLockMemoryStreamRegion(
-    _In_ struct IStream *This,
-    _In_ ULARGE_INTEGER Offset,
-    _In_ ULARGE_INTEGER Length,
-    _In_ ULONG LockType)
-{
-    UNREFERENCED_PARAMETER(This);
-    UNREFERENCED_PARAMETER(Offset);
-    UNREFERENCED_PARAMETER(Length);
-    UNREFERENCED_PARAMETER(LockType);
-    return STREAM_NOT_IMPLEMENTED;
-}
-
-HRESULT
-NTAPI
-RtlUnlockMemoryStreamRegion(
-    _In_ struct IStream *This,
-    _In_ ULARGE_INTEGER Offset,
-    _In_ ULARGE_INTEGER Length,
-    _In_ ULONG LockType)
-{
-    return RtlLockMemoryStreamRegion(This, Offset, Length, LockType);
+    return RtlRevertMemoryStream(This);
 }
 
 HRESULT

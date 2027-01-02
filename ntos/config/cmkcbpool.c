@@ -84,15 +84,11 @@ VOID
 NTAPI
 CmpInitCmPrivateAlloc(VOID)
 {
-    if (CM_KCBS_PER_PAGE < 1)
-    {
-        CmpAllocInited = FALSE;
-        return;
-    }
-
-    KeInitializeGuardedMutex(&CmpAllocBucketLock);
     InitializeListHead(&CmpFreeKCBListHead);
-    CmpAllocInited = TRUE;
+    KeInitializeGuardedMutex(&CmpAllocBucketLock);
+
+    /* Blocks too large to share a page come from the pool one by one */
+    CmpAllocInited = (CM_KCBS_PER_PAGE >= 1);
 }
 
 CODE_SEG("INIT")
@@ -100,8 +96,8 @@ VOID
 NTAPI
 CmpInitCmPrivateDelayAlloc(VOID)
 {
-    KeInitializeGuardedMutex(&CmpDelayAllocBucketLock);
     InitializeListHead(&CmpFreeDelayItemsListHead);
+    KeInitializeGuardedMutex(&CmpDelayAllocBucketLock);
 }
 
 PCM_KEY_CONTROL_BLOCK

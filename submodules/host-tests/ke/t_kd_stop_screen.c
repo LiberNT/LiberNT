@@ -17,7 +17,7 @@ BOOLEAN KdTermSerial;
 BOOLEAN KdEnteredDebugger;
 ULONG KeBugCheckActive;
 LIST_ENTRY KdProviders = { &KdProviders, &KdProviders };
-KD_DISPATCH_TABLE DispatchTable[KdMax];
+KDP_PROVIDER KdpProviderTable[KdMax];
 
 static ULONG FrameWidth, FrameHeight, OutputWidth, OutputHeight;
 static ULONG DriverCalls, RestoreCalls, Fills, RegionRight, RegionBottom;
@@ -131,7 +131,7 @@ static VOID Print(const char *Text)
     PLIST_ENTRY Entry;
 
     for (Entry = KdProviders.Flink; Entry != &KdProviders; Entry = Entry->Flink)
-        CONTAINING_RECORD(Entry, KD_DISPATCH_TABLE, KdProvidersList)->KdpPrintRoutine(Text, (ULONG)strlen(Text));
+        CONTAINING_RECORD(Entry, KDP_PROVIDER, Link)->Print(Text, (ULONG)strlen(Text));
 }
 
 /* The commands of a breakpoint that end in a go: nobody is asked for anything */

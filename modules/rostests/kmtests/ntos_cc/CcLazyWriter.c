@@ -17,53 +17,36 @@ typedef struct _TEST_FCB
     FAST_MUTEX HeaderMutex;
 } TEST_FCB, *PTEST_FCB;
 
-static
-BOOLEAN
-NTAPI
-AcquireForLazyWrite(
-    _In_ PVOID Context,
-    _In_ BOOLEAN Wait)
+/* The stream has no lock of its own, so the cache manager may always go ahead */
+static BOOLEAN NTAPI
+GoAhead(_In_ PVOID Context, _In_ BOOLEAN Wait)
 {
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Wait);
     return TRUE;
 }
 
-static
-VOID
-NTAPI
-ReleaseFromLazyWrite(
-    _In_ PVOID Context)
+static VOID NTAPI
+Finished(_In_ PVOID Context)
 {
+    UNREFERENCED_PARAMETER(Context);
 }
 
-static
-BOOLEAN
-NTAPI
-AcquireForReadAhead(
-    _In_ PVOID Context,
-    _In_ BOOLEAN Wait)
+static CACHE_MANAGER_CALLBACKS Callbacks =
 {
-    return TRUE;
-}
-
-static
-VOID
-NTAPI
-ReleaseFromReadAhead(
-    _In_ PVOID Context)
-{
-}
-
-static CACHE_MANAGER_CALLBACKS Callbacks = {
-    AcquireForLazyWrite,
-    ReleaseFromLazyWrite,
-    AcquireForReadAhead,
-    ReleaseFromReadAhead,
+    .AcquireForReadAhead = GoAhead,
+    .ReleaseFromReadAhead = Finished,
+    .AcquireForLazyWrite = GoAhead,
+    .ReleaseFromLazyWrite = Finished,
 };
 
-static CC_FILE_SIZES FileSizes = {
-    RTL_CONSTANT_LARGE_INTEGER((LONGLONG)0x10000),
-    RTL_CONSTANT_LARGE_INTEGER((LONGLONG)0x10000),
-    RTL_CONSTANT_LARGE_INTEGER((LONGLONG)0x10000)
+#define STREAM_BYTES { .QuadPart = 16 * PAGE_SIZE }
+
+static CC_FILE_SIZES FileSizes =
+{
+    .ValidDataLength = STREAM_BYTES,
+    .FileSize = STREAM_BYTES,
+    .AllocationSize = STREAM_BYTES,
 };
 
 static

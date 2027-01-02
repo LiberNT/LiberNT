@@ -9,14 +9,14 @@
 #include <hostrt.h>
 
 KDP_DEBUG_MODE KdpDebugMode;
-CPPORT SerialPortInfo;
+CPPORT KdpSerialPort;
 static BOOLEAN TerminalAnswered;
 static ULONG SerialBytes, NetBytes;
 static CHAR ImageName[] = "\\SystemRoot\\system32\\drivers\\BasicDisplay.sys";
 
 VOID NTAPI KdPortPutBufferEx(PCPPORT PortInformation, PCCH Buffer, ULONG Length)
 {
-    HOST_CHECK(PortInformation == &SerialPortInfo && Buffer != NULL);
+    HOST_CHECK(PortInformation == &KdpSerialPort && Buffer != NULL);
     SerialBytes += Length;
 }
 

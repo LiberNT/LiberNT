@@ -7,15 +7,10 @@
 
 #pragma once
 
-extern ULONG CcLazyWritePages;
-extern ULONG CcLazyWriteIos;
-extern ULONG CcMapDataWait;
-extern ULONG CcMapDataNoWait;
-extern ULONG CcPinReadWait;
-extern ULONG CcPinReadNoWait;
-extern ULONG CcPinMappedDataCount;
-extern ULONG CcDataPages;
-extern ULONG CcDataFlushes;
+/* Counters the performance query reports */
+extern ULONG CcMapDataWait, CcMapDataNoWait;
+extern ULONG CcPinReadWait, CcPinReadNoWait, CcPinMappedDataCount;
+extern ULONG CcLazyWriteIos, CcLazyWritePages, CcDataFlushes, CcDataPages;
 
 CODE_SEG("INIT")
 BOOLEAN

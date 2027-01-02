@@ -205,34 +205,23 @@ CmpCreateEvent(
     _Out_ PHANDLE EventHandle,
     _Out_ PKEVENT *Event)
 {
-    OBJECT_ATTRIBUTES ObjectAttributes;
+    OBJECT_ATTRIBUTES Unnamed = { .Length = sizeof(Unnamed), .Attributes = OBJ_KERNEL_HANDLE };
+    HANDLE Handle;
     NTSTATUS Status;
 
-    InitializeObjectAttributes(&ObjectAttributes,
-                               NULL,
-                               OBJ_KERNEL_HANDLE,
-                               NULL,
-                               NULL);
+    *EventHandle = NULL;
+    *Event = NULL;
 
-    Status = ZwCreateEvent(EventHandle,
-                           EVENT_ALL_ACCESS,
-                           &ObjectAttributes,
-                           EventType,
-                           FALSE);
+    Status = ZwCreateEvent(&Handle, EVENT_ALL_ACCESS, &Unnamed, EventType, FALSE);
     if (!NT_SUCCESS(Status)) return Status;
 
-    Status = ObReferenceObjectByHandle(*EventHandle,
-                                       EVENT_ALL_ACCESS,
-                                       ExEventObjectType,
-                                       KernelMode,
-                                       (PVOID*)Event,
+    /* The hive waits on the object and hands the handle to the file system */
+    Status = ObReferenceObjectByHandle(Handle, EVENT_ALL_ACCESS, ExEventObjectType, KernelMode, (PVOID *)Event,
                                        NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        ZwClose(*EventHandle);
-        *EventHandle = NULL;
-        *Event = NULL;
-    }
+    if (NT_SUCCESS(Status))
+        *EventHandle = Handle;
+    else
+        ZwClose(Handle);
 
     return Status;
 }

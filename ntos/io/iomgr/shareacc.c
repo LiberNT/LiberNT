@@ -53,13 +53,8 @@ IoSetShareAccess(
 
     if (!Read && !Write && !Delete)
     {
-        ShareAccess->OpenCount = 0;
-        ShareAccess->Readers = 0;
-        ShareAccess->Writers = 0;
-        ShareAccess->Deleters = 0;
-        ShareAccess->SharedRead = 0;
-        ShareAccess->SharedWrite = 0;
-        ShareAccess->SharedDelete = 0;
+        /* An open that neither reads, writes nor deletes is not counted and shares nothing */
+        RtlZeroMemory(ShareAccess, sizeof(*ShareAccess));
         return;
     }
 

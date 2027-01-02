@@ -17,32 +17,30 @@ AppendMoveRun(_Inout_ PDataRun* Head,
               _In_ ULONGLONG LCN,
               _In_ ULONGLONG Length)
 {
-    PDataRun Run;
+    PDataRun Last = *Tail;
+    PDataRun Added;
 
     if (Length == 0)
         return STATUS_SUCCESS;
 
-    if (*Tail &&
-        (*Tail)->IsSparse == Sparse &&
-        (Sparse || (*Tail)->LCN + (*Tail)->Length == LCN))
+    /* A range that goes on where the last run ends makes that run longer; holes always go on */
+    if (Last && Last->IsSparse == Sparse && (Sparse || Last->LCN + Last->Length == LCN))
     {
-        (*Tail)->Length += Length;
+        Last->Length += Length;
         return STATUS_SUCCESS;
     }
 
-    Run = new(PagedPool, TAG_DATA_RUN) DataRun();
-    if (!Run)
+    Added = new(PagedPool, TAG_DATA_RUN) DataRun();
+    if (!Added)
         return STATUS_INSUFFICIENT_RESOURCES;
-    Run->NextRun = NULL;
-    Run->LCN = Sparse ? 0 : LCN;
-    Run->Length = Length;
-    Run->IsSparse = Sparse;
 
-    if (*Tail)
-        (*Tail)->NextRun = Run;
-    else
-        *Head = Run;
-    *Tail = Run;
+    Added->IsSparse = Sparse;
+    Added->Length = Length;
+    Added->LCN = Sparse ? 0 : LCN;
+    Added->NextRun = NULL;
+
+    *(Last ? &Last->NextRun : Head) = Added;
+    *Tail = Added;
     return STATUS_SUCCESS;
 }
 

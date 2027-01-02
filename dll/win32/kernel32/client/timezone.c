@@ -12,6 +12,7 @@
 
 #define MINUTE 600000000LL
 #define DAY (24 * 60 * MINUTE)
+#define MILLISECOND 10000LL
 
 /* The conversions with yearly rules end before the last year of the file time, and to local time a day earlier */
 #define LAST_YEAR 30827
@@ -89,6 +90,16 @@ BasepZoneIdAt(
     return IsDaylight ? TIME_ZONE_ID_DAYLIGHT : TIME_ZONE_ID_STANDARD;
 }
 
+DWORD
+BaseTimeZoneId(
+    _In_ const TIME_ZONE_INFORMATION *Zone)
+{
+    LARGE_INTEGER Now;
+
+    NtQuerySystemTime(&Now);
+    return BasepZoneIdAt(Zone, Now.QuadPart, FALSE);
+}
+
 static LONGLONG
 BasepZoneBias(
     _In_ const TIME_ZONE_INFORMATION *Zone,
@@ -104,6 +115,144 @@ BasepZoneBias(
     return Bias * MINUTE;
 }
 
+static BOOL
+BasepZoneBiasAt(
+    _In_ const TIME_ZONE_INFORMATION *Zone,
+    _In_ LONGLONG Time,
+    _In_ BOOLEAN IsLocal,
+    _Out_ LONG *Bias)
+{
+    DWORD ZoneId = BasepZoneIdAt(Zone, Time, IsLocal);
+
+    if (ZoneId == TIME_ZONE_ID_INVALID)
+        return FALSE;
+
+    *Bias = Zone->Bias;
+    if (ZoneId == TIME_ZONE_ID_STANDARD)
+        *Bias += Zone->StandardBias;
+    else if (ZoneId == TIME_ZONE_ID_DAYLIGHT)
+        *Bias += Zone->DaylightBias;
+    return TRUE;
+}
+
+static BOOL
+BasepIsTransition(
+    _In_ const TIME_ZONE_INFORMATION *Zone,
+    _In_ const SYSTEMTIME *Date)
+{
+    LARGE_INTEGER Time;
+    LONGLONG Transition;
+
+    if (!Zone->StandardDate.wMonth || !Zone->DaylightDate.wMonth ||
+        !SystemTimeToFileTime(Date, (PFILETIME)&Time))
+    {
+        return FALSE;
+    }
+
+    if (BasepTransitionTime(&Zone->StandardDate, Date->wYear, &Transition) &&
+        Transition == Time.QuadPart)
+    {
+        return TRUE;
+    }
+
+    return BasepTransitionTime(&Zone->DaylightDate, Date->wYear, &Transition) &&
+           Transition == Time.QuadPart;
+}
+
+static BOOL
+BasepAnnualBias(
+    _In_ const DYNAMIC_TIME_ZONE_INFORMATION *Zone,
+    _In_ const SYSTEMTIME *Input,
+    _In_ LONGLONG Time,
+    _In_ BOOLEAN IsLocal,
+    _Out_ LONG *Bias)
+{
+    SYSTEMTIME First = { 0, 1, 0, 1 };
+    SYSTEMTIME Last;
+    LARGE_INTEGER FirstTime, PreviousTime;
+    TIME_ZONE_INFORMATION Previous, Current;
+    LONGLONG Boundary, Offset, Earliest, Latest;
+    LONGLONG PreviousStandard, PreviousDaylight, CurrentStandard, CurrentDaylight;
+    LONGLONG Skipped = 0, Opening;
+    LONG PreviousBias, CurrentBias;
+    BOOL ClosingTransition, Success;
+    DWORD LastError;
+
+    if (!Zone->TimeZoneKeyName[0] || Zone->DynamicDaylightTimeDisabled)
+        return FALSE;
+
+    if (Input->wMonth == 12 && Input->wDay == 31)
+        First.wYear = Input->wYear + 1;
+    else if (Input->wMonth == 1 && Input->wDay <= (IsLocal ? 2 : 1))
+        First.wYear = Input->wYear;
+    else
+        return FALSE;
+
+    if (First.wYear <= 1601)
+        return FALSE;
+
+    LastError = GetLastError();
+    Success = BaseGetTimeZoneInformationForYear(First.wYear - 1, Zone, &Previous, TRUE) &&
+              BaseGetTimeZoneInformationForYear(First.wYear, Zone, &Current, TRUE) &&
+              SystemTimeToFileTime(&First, (PFILETIME)&FirstTime) &&
+              FileTimeToSystemTime((PFILETIME)&FirstTime, &First);
+    if (!Success)
+    {
+        SetLastError(LastError);
+        return FALSE;
+    }
+
+    Boundary = FirstTime.QuadPart;
+    Last = (SYSTEMTIME){ First.wYear - 1, 12, (First.wDayOfWeek + 6) % 7, 31, 23, 59, 59, 999 };
+    ClosingTransition = BasepIsTransition(&Previous, &Last);
+    if (ClosingTransition)
+        Boundary -= MILLISECOND;
+
+    PreviousTime.QuadPart = Boundary - MILLISECOND;
+    Success = BasepZoneBiasAt(&Previous, PreviousTime.QuadPart, TRUE, &PreviousBias) &&
+              BasepZoneBiasAt(&Current, FirstTime.QuadPart, TRUE, &CurrentBias);
+    SetLastError(LastError);
+    if (!Success || (PreviousBias == CurrentBias && !ClosingTransition && !BasepIsTransition(&Current, &First)))
+        return FALSE;
+
+    Offset = Time - Boundary;
+    if (IsLocal)
+    {
+        if (Previous.Bias != Current.Bias)
+            Skipped = max(0, (LONGLONG)PreviousBias - CurrentBias) * MINUTE;
+        Opening = Current.DaylightDate.wMonth ?
+                  max(0, (LONGLONG)Current.StandardBias - Current.DaylightBias) * MINUTE : 0;
+        if (Offset < 0 || Offset > max(Opening, Skipped))
+            return FALSE;
+
+        *Bias = Offset < Skipped ? PreviousBias : CurrentBias;
+        return TRUE;
+    }
+
+    PreviousStandard = Previous.Bias;
+    PreviousDaylight = Previous.Bias;
+    if (Previous.DaylightDate.wMonth)
+    {
+        PreviousStandard += Previous.StandardBias;
+        PreviousDaylight += Previous.DaylightBias;
+    }
+    CurrentStandard = Current.Bias;
+    CurrentDaylight = Current.Bias;
+    if (Current.DaylightDate.wMonth)
+    {
+        CurrentStandard += Current.StandardBias;
+        CurrentDaylight += Current.DaylightBias;
+    }
+
+    Earliest = min(min(PreviousStandard, PreviousDaylight), min(CurrentStandard, CurrentDaylight));
+    Latest = max(max(PreviousStandard, PreviousDaylight), max(CurrentStandard, CurrentDaylight));
+    if (Offset < Earliest * MINUTE || Offset > Latest * MINUTE)
+        return FALSE;
+
+    *Bias = Offset < (LONGLONG)PreviousBias * MINUTE ? PreviousBias : CurrentBias;
+    return TRUE;
+}
+
 /* The kernel and the registry keep the dates as time fields, in another order than a system time */
 static SYSTEMTIME
 BasepDateFromFields(
@@ -115,18 +264,6 @@ BasepDateFromFields(
     };
 
     return Date;
-}
-
-static TIME_FIELDS
-BasepFieldsFromDate(
-    _In_ const SYSTEMTIME *Date)
-{
-    TIME_FIELDS Fields =
-    {
-        Date->wYear, Date->wMonth, Date->wDay, Date->wHour, Date->wMinute, Date->wSecond, Date->wMilliseconds, Date->wDayOfWeek
-    };
-
-    return Fields;
 }
 
 static BOOL
@@ -167,22 +304,18 @@ WINAPI
 SetTimeZoneInformation(
     CONST TIME_ZONE_INFORMATION *lpTimeZoneInformation)
 {
-    RTL_TIME_ZONE_INFORMATION Information;
-    NTSTATUS Status;
+    DYNAMIC_TIME_ZONE_INFORMATION Dynamic = { 0 };
 
-    /* The registry keeps the zone, and the kernel has to move the local time to it */
-    RtlCopyMemory(&Information, lpTimeZoneInformation, sizeof(Information));
-    Information.StandardDate = BasepFieldsFromDate(&lpTimeZoneInformation->StandardDate);
-    Information.DaylightDate = BasepFieldsFromDate(&lpTimeZoneInformation->DaylightDate);
-    Status = RtlSetTimeZoneInformation(&Information);
-    if (NT_SUCCESS(Status))
-        Status = NtSetSystemInformation(SystemCurrentTimeZoneInformation, &Information, sizeof(Information));
-    if (!NT_SUCCESS(Status))
+    if (!lpTimeZoneInformation)
     {
-        BaseSetLastNTError(Status);
+        SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    return TRUE;
+
+    C_ASSERT(FIELD_OFFSET(DYNAMIC_TIME_ZONE_INFORMATION, TimeZoneKeyName) == sizeof(TIME_ZONE_INFORMATION));
+    RtlCopyMemory(&Dynamic, lpTimeZoneInformation, sizeof(*lpTimeZoneInformation));
+    Dynamic.DynamicDaylightTimeDisabled = TRUE;
+    return SetDynamicTimeZoneInformation(&Dynamic);
 }
 
 BOOL
@@ -242,12 +375,22 @@ static BOOL
 BasepTimeZoneOfYear(
     _In_ const DYNAMIC_TIME_ZONE_INFORMATION *Dynamic,
     _In_ USHORT Year,
-    _Out_ PTIME_ZONE_INFORMATION Zone)
+    _Out_ PTIME_ZONE_INFORMATION Zone,
+    _In_ BOOLEAN ExplicitZone)
 {
     DWORD LastError = GetLastError();
 
-    if (!GetTimeZoneInformationForYear(Year, (PDYNAMIC_TIME_ZONE_INFORMATION)Dynamic, Zone))
-        return FALSE;
+    if (!ExplicitZone && Dynamic->DynamicDaylightTimeDisabled)
+    {
+        RtlCopyMemory(Zone, Dynamic, sizeof(*Zone));
+    }
+    else if (!BaseGetTimeZoneInformationForYear(Year, Dynamic, Zone, TRUE))
+    {
+        if (ExplicitZone)
+            return FALSE;
+
+        RtlCopyMemory(Zone, Dynamic, sizeof(*Zone));
+    }
     if (Year >= LAST_YEAR)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -272,8 +415,10 @@ SystemTimeToTzSpecificLocalTimeEx(
     TIME_ZONE_INFORMATION Zone;
     LARGE_INTEGER Time;
     SYSTEMTIME Local;
+    LONG Bias;
     USHORT Year;
     ULONG Pass;
+    BOOLEAN ExplicitZone = lpTimeZoneInformation != NULL;
 
     if (!lpUniversalTime)
     {
@@ -289,11 +434,22 @@ SystemTimeToTzSpecificLocalTimeEx(
         lpTimeZoneInformation = &Current;
     }
 
+    if (BasepAnnualBias(lpTimeZoneInformation, lpUniversalTime, Time.QuadPart, FALSE, &Bias))
+    {
+        if (!lpLocalTime)
+        {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        Time.QuadPart -= (LONGLONG)Bias * MINUTE;
+        return FileTimeToSystemTime((PFILETIME)&Time, lpLocalTime);
+    }
+
     /* The rules are the ones of the local year, which can be next to the universal one */
     Year = lpUniversalTime->wYear;
     for (Pass = 0; Pass < 2; Pass++)
     {
-        if (!BasepTimeZoneOfYear(lpTimeZoneInformation, Year, &Zone))
+        if (!BasepTimeZoneOfYear(lpTimeZoneInformation, Year, &Zone, ExplicitZone))
             return FALSE;
         if (lpUniversalTime->wYear == LAST_YEAR - 1 && lpUniversalTime->wMonth == 12 && lpUniversalTime->wDay == 31)
         {
@@ -325,7 +481,9 @@ TzSpecificLocalTimeToSystemTimeEx(
     DYNAMIC_TIME_ZONE_INFORMATION Current;
     TIME_ZONE_INFORMATION Zone;
     LARGE_INTEGER Time;
+    LONG Bias;
     DWORD ZoneId;
+    BOOLEAN ExplicitZone = lpTimeZoneInformation != NULL;
 
     if (!lpLocalTime)
     {
@@ -340,18 +498,28 @@ TzSpecificLocalTimeToSystemTimeEx(
             return FALSE;
         lpTimeZoneInformation = &Current;
     }
-    if (!BasepTimeZoneOfYear(lpTimeZoneInformation, lpLocalTime->wYear, &Zone))
-        return FALSE;
+    if (!BasepAnnualBias(lpTimeZoneInformation, lpLocalTime, Time.QuadPart, TRUE, &Bias))
+    {
+        if (!BasepTimeZoneOfYear(lpTimeZoneInformation, lpLocalTime->wYear, &Zone, ExplicitZone))
+            return FALSE;
+
+        /* Probing under the daylight bias makes a repeated local time daylight and a skipped one standard */
+        ZoneId = BasepZoneIdAt(&Zone, Time.QuadPart + (Zone.Bias + Zone.DaylightBias) * MINUTE, FALSE);
+        if (ZoneId == TIME_ZONE_ID_INVALID)
+            return FALSE;
+
+        Bias = Zone.Bias;
+        if (ZoneId == TIME_ZONE_ID_DAYLIGHT)
+            Bias += Zone.DaylightBias;
+        else if (ZoneId == TIME_ZONE_ID_STANDARD)
+            Bias += Zone.StandardBias;
+    }
+
     if (!lpUniversalTime)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-
-    /* Probing under the daylight bias makes a repeated local time daylight and a skipped one standard */
-    ZoneId = BasepZoneIdAt(&Zone, Time.QuadPart + (Zone.Bias + Zone.DaylightBias) * MINUTE, FALSE);
-    if (ZoneId == TIME_ZONE_ID_INVALID)
-        return FALSE;
-    Time.QuadPart += BasepZoneBias(&Zone, ZoneId);
+    Time.QuadPart += (LONGLONG)Bias * MINUTE;
     return FileTimeToSystemTime((PFILETIME)&Time, lpUniversalTime);
 }
