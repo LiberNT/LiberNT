@@ -73,6 +73,9 @@ START_TEST(Zgfx)
             for (i = 0; i < 60000; ++i) Data[i] = NextRandom() & 3;
             size = RoundTrip(fresh, freshDecompressor, Data, 60000, "four byte values");
             ok(size < 26000, "four byte values compressed to %lu bytes\n", (ULONG)size);
+            zgfx_context_reset(fresh, FALSE);
+            zgfx_context_reset(freshDecompressor, FALSE);
+            RoundTrip(fresh, freshDecompressor, Data, 60000, "the same values after a reset");
             Random = saved;
         }
         zgfx_context_free(fresh);

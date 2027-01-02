@@ -14,7 +14,7 @@ carries authenticated file transfers to a configured local directory.
 
 `-DENABLE_RDPSERVER=ON` (*Submodules > Remote Desktop server* in lntconfig)
 builds the server; it is off by default. It links statically against FreeRDP
-3.32.0 (WinPR, the core library and the server with the `drdynvc` and `rdpdr`
+3.35.1 (WinPR, the core library and the server with the `drdynvc` and `rdpdr`
 channels) and OpenSSL 3.5.4 (without assembler and with the legacy provider
 built in for NTLM):
 
@@ -132,9 +132,9 @@ names or reparse points, and fit in `MAX_PATH` with room for the temporary
 suffix. One job holds at most 16,384 items and a 4 MiB request. Transfers do
 not keep ACLs or timestamps.
 
-FreeRDP 3.32.0's client `channels/drive/client/drive_file.c` passes the wrong
-handle to `GetFileSize`: reads run past the end of the file and the server
-rejects the request. Use a client with that call fixed.
+The client of FreeRDP 3.32.0 passes the wrong handle to `GetFileSize` in
+`channels/drive/client/drive_file.c`: reads run past the end of the file and
+the server rejects the request. Use a client with that call fixed, such as 3.32.2.
 
 ## Test controller
 

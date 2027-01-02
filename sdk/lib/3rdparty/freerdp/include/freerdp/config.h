@@ -59,6 +59,11 @@
 /* #undef WITH_MEDIA_FOUNDATION */
 /* #undef WITH_MEDIACODEC */
 /* #undef WITH_GFX_AV1 */
+/* #undef WITH_GFX_AV2 */
+/* #undef WITH_GFX_AV2_I444 */
+/* #undef WITH_GFX_AZURE */
+/* #undef WITH_RDPEUDP */
+/* #undef WITH_RDPEUDP_SERVER */
 
 /* #undef WITH_FFMPEG_HWACCEL */
 
@@ -143,6 +148,9 @@
 /* #undef CHANNEL_RDPEWA */
 /* #undef CHANNEL_RDPEWA_CLIENT */
 /* #undef CHANNEL_RDPEWA_SERVER */
+/* #undef CHANNEL_RDPECI */
+/* #undef CHANNEL_RDPECI_CLIENT */
+/* #undef CHANNEL_RDPECI_SERVER */
 /* #undef CHANNEL_RDPEI */
 /* #undef CHANNEL_RDPEI_CLIENT */
 /* #undef CHANNEL_RDPEI_SERVER */

@@ -183,8 +183,8 @@ RunJob(HANDLE Token, const char *Items)
     Channel.Start = FakeStart;
     Channel.Stop = FakeStop;
     Channel.DriveOpenFile = FakeOpen;
-    Channel.DriveReadFile = FakeRead;
-    Channel.DriveWriteFile = FakeWrite;
+    Channel.DriveReadFileEx = FakeRead;
+    Channel.DriveWriteFileEx = FakeWrite;
     Channel.DriveCloseFile = FakeClose;
     Transfer = TransferAttach(&Channel, ROOT, Token, TransferLog);
     ok(Transfer != NULL, "TransferAttach failed: %lu\n", GetLastError());

@@ -7,6 +7,7 @@
 
 #define WINPR_INSTALL_PREFIX "/usr/local"
 #define WINPR_INSTALL_SYSCONFDIR "/usr/local/etc"
+#define WINPR_INSTALL_LOCALEDIR "/usr/local/share/locale"
 
 #define WINPR_LIBRARY_PATH ""
 

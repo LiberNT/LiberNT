@@ -10,7 +10,7 @@ if(_payload_imported)
 endif()
 set_property(GLOBAL PROPERTY RDPSERVER_PAYLOAD_ROOT "")
 
-set(RDPSERVER_PAYLOAD_RELEASE "freerdp-3.32.0-openssl-3.5.4-1")
+set(RDPSERVER_PAYLOAD_RELEASE "freerdp-3.35.1-openssl-3.5.4-1")
 set(RDPSERVER_PAYLOAD "" CACHE FILEPATH "Local RDP server payload .zip used instead of downloading the release asset")
 set(RDPSERVER_PAYLOAD_LIBRARIES libcrypto libssl winpr freerdp freerdp-server bzip2)
 
