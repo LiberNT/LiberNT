@@ -60,9 +60,24 @@ static int STDMETHODCALLTYPE Test_Add3(ITestStubless *iface, int a, int b, int c
     return a * 100 + b * 10 + c;
 }
 
+static HRESULT STDMETHODCALLTYPE Test_Next(ITestStubless *iface, ULONG Count, IUnknown **Objects, ULONG *Fetched)
+{
+    Objects[0] = (IUnknown *)iface;
+    *Fetched = 1;
+    return S_FALSE;
+}
+
+static HRESULT STDMETHODCALLTYPE Test_Fill(ITestStubless *iface, ULONG Count, ULONG *Values, ULONG *Filled)
+{
+    Values[0] = 5;
+    Values[1] = 6;
+    *Filled = 2;
+    return S_FALSE;
+}
+
 static ITestStublessVtbl TestVtbl =
 {
-    Test_QueryInterface, Test_AddRef, Test_Release, Test_GetClassID, Test_Square, Test_Add3
+    Test_QueryInterface, Test_AddRef, Test_Release, Test_GetClassID, Test_Square, Test_Add3, Test_Next, Test_Fill
 };
 
 static ITestStubless TestObject = { &TestVtbl };
@@ -107,6 +122,48 @@ static DWORD WINAPI ServerThread(void *Parameter)
 
 static
 VOID
+TestCountedArrays(
+    _In_ ITestStubless *Proxy)
+{
+    IUnknown *Objects[3];
+    ULONG Values[3], Count;
+    HRESULT hr;
+
+    memset(Objects, 0xCC, sizeof(Objects));
+    Objects[0] = NULL;
+    Count = 9;
+    hr = ITestStubless_Next(Proxy, RTL_NUMBER_OF(Objects), Objects, &Count);
+    ok(hr == S_FALSE && Count == 1, "Next returned %lx and %lu objects\n", hr, Count);
+    ok(Objects[0] && !Objects[1] && !Objects[2], "Next: %p, %p, %p\n", Objects[0], Objects[1], Objects[2]);
+    if (hr == S_FALSE && Count == 1 && Objects[0])
+        IUnknown_Release(Objects[0]);
+
+    memset(Values, 0xCC, sizeof(Values));
+    Count = 9;
+    hr = ITestStubless_Fill(Proxy, RTL_NUMBER_OF(Values), Values, &Count);
+    ok(hr == S_FALSE && Count == 2, "Fill returned %lx and %lu values\n", hr, Count);
+    ok(Values[0] == 5 && Values[1] == 6 && Values[2] == 0, "Fill: %lx, %lx, %lx\n", Values[0], Values[1], Values[2]);
+
+    memset(Objects, 0xCC, sizeof(Objects));
+    hr = ITestStubless_Next(Proxy, RTL_NUMBER_OF(Objects), Objects, NULL);
+    ok(hr == HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER), "Next without a count returned %lx\n", hr);
+    ok(!Objects[0] && !Objects[1] && !Objects[2], "Next without a count: %p, %p, %p\n", Objects[0], Objects[1],
+       Objects[2]);
+
+    memset(Values, 0xCC, sizeof(Values));
+    hr = ITestStubless_Fill(Proxy, RTL_NUMBER_OF(Values), Values, NULL);
+    ok(hr == HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER), "Fill without a count returned %lx\n", hr);
+    ok(!Values[0] && !Values[1] && !Values[2], "Fill without a count: %lx, %lx, %lx\n", Values[0], Values[1],
+       Values[2]);
+
+    Count = 9;
+    hr = ITestStubless_Next(Proxy, RTL_NUMBER_OF(Objects), NULL, &Count);
+    ok(hr == HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER), "Next without an array returned %lx\n", hr);
+    ok(Count == 0, "Next without an array: count %lu\n", Count);
+}
+
+static
+VOID
 TestStublessClients(VOID)
 {
     ITestStubless *Proxy = NULL;
@@ -122,11 +179,17 @@ TestStublessClients(VOID)
     ok(hr == S_OK, "client proxy registration: %lx\n", hr);
     ReadyEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     StopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    MarshalStream = NULL;
     Thread = CreateThread(NULL, 0, ServerThread, NULL, 0, NULL);
-    ok(WaitForSingleObject(ReadyEvent, 10000) == WAIT_OBJECT_0, "the server thread did not start\n");
-    hr = CoGetInterfaceAndReleaseStream(MarshalStream, &IID_ITestStubless, (void **)&Proxy);
-    ok(hr == S_OK, "unmarshal: %lx\n", hr);
-    if (SUCCEEDED(hr))
+    ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
+    if (Thread)
+        ok(WaitForSingleObject(ReadyEvent, INFINITE) == WAIT_OBJECT_0, "the server thread did not start\n");
+    if (MarshalStream)
+    {
+        hr = CoGetInterfaceAndReleaseStream(MarshalStream, &IID_ITestStubless, (void **)&Proxy);
+        ok(hr == S_OK, "unmarshal: %lx\n", hr);
+    }
+    if (Proxy)
     {
         ok(Proxy != &TestObject, "no proxy\n");
         ok(ITestStubless_Square(Proxy, 3) == 9, "Square through the proxy\n");
@@ -142,11 +205,17 @@ TestStublessClients(VOID)
         }
         Vtbl = *(void ***)Proxy;
         ok(Vtbl[4] == (void *)Square4 && Vtbl[5] == (void *)Add5, "the proxy does not use the combase thunks\n");
+        TestCountedArrays(Proxy);
         ITestStubless_Release(Proxy);
     }
     SetEvent(StopEvent);
-    WaitForSingleObject(Thread, 10000);
-    CloseHandle(Thread);
+    if (Thread)
+    {
+        ok(WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0, "the server thread did not stop\n");
+        CloseHandle(Thread);
+    }
+    CloseHandle(ReadyEvent);
+    CloseHandle(StopEvent);
     if (Cookie)
         CoRevokeClassObject(Cookie);
     CoUninitialize();
@@ -220,7 +289,7 @@ START_TEST(NdrStubCall3)
     CInterfaceStubHeader Saved = *Header;
     MIDL_SERVER_INFO Server = *Header->pServerInfo;
     MIDL_SYNTAX_INFO Syntax = {0};
-    PRPC_STUB_FUNCTION Methods[6] = {0};
+    PRPC_STUB_FUNCTION Methods[8] = {0};
     HMODULE Rpc = GetModuleHandleW(L"rpcrt4.dll");
 
     StubCall3 = (void *)GetProcAddress(Rpc, "NdrStubCall3");
@@ -237,6 +306,8 @@ START_TEST(NdrStubCall3)
     Server.pSyntaxInfo = &Syntax;
     Methods[3] = Header->pDispatchTable[3];
     Methods[4] = Methods[5] = Dispatch3;
+    Methods[6] = Header->pDispatchTable[6];
+    Methods[7] = Header->pDispatchTable[7];
     Header->pServerInfo = &Server;
     Header->pDispatchTable = Methods;
 
