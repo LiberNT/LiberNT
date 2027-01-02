@@ -391,6 +391,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ksecdd/KsecBcrypt.c
     ksecdd/KsecBcryptKeyPair.c
     ksecdd/KsecBcryptSign.c
+    ksecdd/KsecEntropySource.c
     ntos_ke/KeDpcWatchdog.c
     ntos_ke/KeRcu.c
     ntos_ke/KeWddmExports.c
@@ -792,7 +793,7 @@ else()
     target_link_options(kmtest_drv PRIVATE -Wl,--forceinteg)
 endif()
 target_link_libraries(kmtest_drv stdunk kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib usbaudio_lib ${PSEH_LIB})
-add_importlibs(kmtest_drv battc drmk ks ksecdd ndis portcls smclib usbd ntoskrnl hal)
+add_importlibs(kmtest_drv battc cng drmk ks ksecdd ndis portcls smclib usbd ntoskrnl hal)
 add_importlibs(kmtest_drv dxgkrnl dxgmms2)
 if(KMTEST_KSR_APISET)
     add_importlibs(kmtest_drv ext-ms-win-ntos-ksr-l1-1-5)

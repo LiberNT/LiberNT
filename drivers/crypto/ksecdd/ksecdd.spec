@@ -62,4 +62,7 @@
 @ stdcall BCryptSecretAgreement(ptr ptr ptr long)
 @ stdcall BCryptDeriveKey(ptr wstr ptr ptr long ptr long)
 @ stdcall BCryptDestroySecret(ptr)
+@ stdcall EntropyProvideData(ptr ptr long long)
+@ stdcall EntropyRegisterSource(ptr long wstr)
+@ stdcall EntropyUnregisterSource(ptr)
 @ cdecl SystemPrng(ptr long)

@@ -4,3 +4,4 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME ksecdd.arm_machine_counter SOURCE t_arm_machine_counter.c COMPONENT ksecdd ARCH arm64)
+host_c_test(NAME ksecdd.entropy_source SOURCE t_entropy_source.c COMPONENT ksecdd)
