@@ -1116,7 +1116,8 @@ W32kSendToOtherThread(
         if (!W32kIsMessageDataReadable(Message, WParam, LParam, Request->Ansi))
             return 0;
         W32kThreadLock(Window, &WindowLock);
-        Status = W32kCaptureMessage(Window, Message, WParam, LParam, Request->Ansi, &Copy, &CopySize);
+        Status = W32kCaptureMessage(Window, Message, WParam, LParam, Request->Ansi, Request->Flags, Request->Timeout,
+                                    &Copy, &CopySize);
         Gone = (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) != 0;
         W32kThreadUnlock(&WindowLock);
         if (!NT_SUCCESS(Status) || Gone)
@@ -1124,6 +1125,8 @@ W32kSendToOtherThread(
             W32kFreeCapturedMessage(Copy);
             if (Gone)
                 W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            else if (Status == STATUS_IO_TIMEOUT)
+                W32kSetLastError(ERROR_TIMEOUT);
             else if (Status != STATUS_ACCESS_VIOLATION)
                 W32kSetLastNtError(Status);
             return 0;
@@ -1355,7 +1358,8 @@ W32kSendMessageRequest(
         W32kIsCopiedForOwnWindow(Message, WParam, LParam))
     {
         ASSERT(VirtualDpi == 0);
-        Status = W32kCaptureMessage(Window, Message, WParam, LParam, Request->Ansi, &Copy, &CopySize);
+        Status = W32kCaptureMessage(Window, Message, WParam, LParam, Request->Ansi, Request->Flags, Request->Timeout,
+                                    &Copy, &CopySize);
         if (!NT_SUCCESS(Status) || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
         {
             W32kFreeCapturedMessage(Copy);

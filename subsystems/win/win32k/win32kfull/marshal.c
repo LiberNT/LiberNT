@@ -509,11 +509,14 @@ W32kCaptureListText(
     _In_ PW32K_WINDOW Window,
     _In_ UINT Message,
     _In_ WPARAM WParam,
+    _In_ ULONG Flags,
+    _In_ ULONG Timeout,
     _Outptr_result_maybenull_ PVOID *Copy,
     _Out_ PSIZE_T CopySize)
 {
     PW32K_MESSAGE_DATA Data;
     BOOLEAN Strings;
+    BOOLEAN Answered;
     LRESULT Length;
     SIZE_T Size = sizeof(ULONG_PTR);
     NTSTATUS Status;
@@ -524,7 +527,11 @@ W32kCaptureListText(
     Strings = (Message == CB_GETLBTEXT) ? W32kComboHasStrings(Window) : W32kListHasStrings(Window);
     if (Strings)
     {
-        Length = W32kSendMessage(Window, (Message == CB_GETLBTEXT) ? CB_GETLBTEXTLEN : LB_GETTEXTLEN, WParam, 0, FALSE);
+        Length = W32kSendMessageTimeout(W32kWindowHandle(Window),
+                                        (Message == CB_GETLBTEXT) ? CB_GETLBTEXTLEN : LB_GETTEXTLEN, WParam, 0, Flags,
+                                        Timeout, &Answered);
+        if (!Answered)
+            return STATUS_IO_TIMEOUT;
         if (Length < 0)
             Length = 0;
         if ((ULONG_PTR)Length > W32K_MAX_MARSHAL_CHARS)
@@ -776,6 +783,8 @@ W32kCaptureMessage(
     _In_ WPARAM WParam,
     _In_ LPARAM LParam,
     _In_ BOOLEAN Ansi,
+    _In_ ULONG Flags,
+    _In_ ULONG Timeout,
     _Outptr_result_maybenull_ PVOID *Copy,
     _Out_ PSIZE_T CopySize)
 {
@@ -826,7 +835,7 @@ W32kCaptureMessage(
             return W32kCaptureStruct(LParam, 0, max((SIZE_T)WParam, 1) * sizeof(WCHAR), Copy, CopySize);
         case CB_GETLBTEXT:
         case LB_GETTEXT:
-            return W32kCaptureListText(Window, Message, WParam, Copy, CopySize);
+            return W32kCaptureListText(Window, Message, WParam, Flags, Timeout, Copy, CopySize);
         case EM_GETLINE:
             return W32kCaptureLine(LParam, Copy, CopySize);
         case LB_GETSELITEMS:

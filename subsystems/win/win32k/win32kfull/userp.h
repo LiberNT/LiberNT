@@ -1504,7 +1504,7 @@ SIZE_T W32kPackedSize(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam,
 VOID W32kPack(_Out_writes_bytes_(Size) PUCHAR Buffer, _In_ SIZE_T Size, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 
 /* marshal.c */
-NTSTATUS W32kCaptureMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _Outptr_result_maybenull_ PVOID *Copy, _Out_ PSIZE_T CopySize);
+NTSTATUS W32kCaptureMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_ ULONG Flags, _In_ ULONG Timeout, _Outptr_result_maybenull_ PVOID *Copy, _Out_ PSIZE_T CopySize);
 BOOLEAN W32kIsCopiedForOwnWindow(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 BOOLEAN W32kIsDrawItemSendable(_In_ LPARAM LParam);
 LRESULT W32kReturnOwnMessage(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_reads_bytes_(CopySize) PVOID Copy, _In_ SIZE_T CopySize, _In_ LRESULT Result);
