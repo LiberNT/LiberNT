@@ -7,6 +7,8 @@ $if (_WDMDDK_)
 $include(arm64/kelayout.h)
 #elif defined(_M_RISCV64)
 $include(riscv64/kelayout.h)
+#elif defined(_M_LOONGARCH64)
+$include(loongarch64/kelayout.h)
 #endif
 
 typedef UCHAR KIRQL, *PKIRQL;
@@ -1354,6 +1356,8 @@ $if (_NTDDK_ || _WINNT_)
 
 #if defined(_M_RISCV64)
 $include(riscv64/ketypes.h)
+#elif defined(_M_LOONGARCH64)
+$include(loongarch64/ketypes.h)
 #elif defined(_M_PPC)
 $include(ppc/ketypes.h)
 #endif
@@ -1499,7 +1503,7 @@ typedef struct DECLSPEC_ALIGN(16) DECLSPEC_NOINITALL _ARM64_NT_CONTEXT
 #define XSTATE_MASK_PERSISTENT              0ULL
 #define XSTATE_MASK_USER_VISIBLE_SUPERVISOR 0ULL
 #define XSTATE_MASK_LARGE_FEATURES          0ULL
-#elif defined(_RISCV64_)
+#elif defined(_RISCV64_) || defined(_LOONGARCH64_)
 #define XSTATE_MASK_LEGACY                  XSTATE_MASK_AMD64_LEGACY
 #endif
 

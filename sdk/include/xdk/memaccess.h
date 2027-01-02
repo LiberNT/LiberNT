@@ -1,8 +1,10 @@
 $if(0)
 #pragma once
 
+
 #include <intrin.h>
 $endif()
+
 
 #define KeMemoryBarrierWithoutFence() _ReadWriteBarrier()
 
@@ -22,7 +24,7 @@ $endif()
 #define PF_TEMPORAL_LEVEL_3         2
 #define PF_NON_TEMPORAL_LEVEL_ALL   3
 #define ReadForWriteAccess(p)                (*(p))
-#elif defined(_M_RISCV64)
+#elif defined(_M_RISCV64) || defined(_M_LOONGARCH64)
 #define PreFetchCacheLine(l,a)               __builtin_prefetch((const void *) (a))
 #define PrefetchForWrite(p)                  __builtin_prefetch((const void *) (p), 1)
 #define PF_TEMPORAL_LEVEL_1         0
@@ -75,6 +77,13 @@ MemoryBarrier (
 # define _ReleaseBarrier()                    __asm__ __volatile__("lwsync" ::: "memory")
 # define _DataSynchronizationBarrier()        MemoryBarrier()
 # define _InstructionSynchronizationBarrier() __asm__ __volatile__("isync" ::: "memory")
+#elif defined(_LOONGARCH64_) || defined(__loongarch64__) || defined(__loongarch64)
+/* dbar 0 orders every load and store; ibar 0 orders instruction fetches. */
+# define MemoryBarrier()                      __asm__ __volatile__("dbar 0" ::: "memory")
+# define _AcquireBarrier()                    __asm__ __volatile__("dbar 0" ::: "memory")
+# define _ReleaseBarrier()                    __asm__ __volatile__("dbar 0" ::: "memory")
+# define _DataSynchronizationBarrier()        MemoryBarrier()
+# define _InstructionSynchronizationBarrier() __asm__ __volatile__("ibar 0" ::: "memory")
 #else
 #error Unsupported architecture
 #endif /* _M_ARM */

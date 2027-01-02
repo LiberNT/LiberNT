@@ -43,19 +43,29 @@ extern "C" {
 
 #define MEMORY_BARRIER()
 
-#elif defined(_M_RISCV64)
+#elif defined(_M_RISCV64) || defined(_M_LOONGARCH64) || defined(_LOONGARCH64_)
 
 /* Port-space translation stays behind the HAL: a port number is not
  * implicitly a mapped device address. Ordered register access is inline in
  * the WDK headers. */
+#ifndef _WDMDDK_
 UCHAR NTAPI READ_PORT_UCHAR(PUCHAR Port);
 USHORT NTAPI READ_PORT_USHORT(PUSHORT Port);
 ULONG NTAPI READ_PORT_ULONG(PULONG Port);
 VOID NTAPI WRITE_PORT_UCHAR(PUCHAR Port, UCHAR Value);
 VOID NTAPI WRITE_PORT_USHORT(PUSHORT Port, USHORT Value);
 VOID NTAPI WRITE_PORT_ULONG(PULONG Port, ULONG Value);
+#endif
 
+#if defined(_M_RISCV64)
 #define MEMORY_BARRIER() __asm__ __volatile__("fence iorw, iorw" ::: "memory")
+#else
+
+/* dbar 0 waits for every earlier load/store to complete and holds every later
+ * one back: a full barrier, mandatory in LoongArch (Vol. 1, "Barrier
+ * Instructions"). */
+#define MEMORY_BARRIER() __asm__ __volatile__("dbar 0" ::: "memory")
+#endif
 
 #elif defined(_PPC_) || defined(_MIPS_) || defined(_ARM_) || defined(_ARM64_)
 

@@ -81,7 +81,7 @@ NTAPI
 READ_PORT_USHORT(
   IN PUSHORT Port);
 
-#if !defined(_M_ARM64) && !defined(_M_ARM64EC) && !defined(_M_RISCV64)
+#if !defined(_M_ARM64) && !defined(_M_ARM64EC) && !defined(_M_RISCV64) && !defined(_M_LOONGARCH64)
 NTKERNELAPI
 VOID
 NTAPI
@@ -170,7 +170,7 @@ WRITE_PORT_USHORT(
   IN PUSHORT Port,
   IN USHORT Value);
 
-#if !defined(_M_ARM64) && !defined(_M_ARM64EC) && !defined(_M_RISCV64)
+#if !defined(_M_ARM64) && !defined(_M_ARM64EC) && !defined(_M_RISCV64) && !defined(_M_LOONGARCH64)
 NTKERNELAPI
 VOID
 NTAPI
@@ -742,9 +742,16 @@ WRITE_REGISTER_NOFENCE_BUFFER_ULONG(
 
 #endif /* _M_ARM */
 
-#if defined(_M_RISCV64) && !defined(NO_PORT_MACROS)
+#if (defined(_M_RISCV64) || defined(_M_LOONGARCH64)) && !defined(NO_PORT_MACROS)
 /* Order each register access against all memory and I/O accesses around it. */
-#define _RISCV64_REGISTER_FENCE() __asm__ __volatile__("fence iorw, iorw" ::: "memory")
+#if defined(_M_LOONGARCH64)
+#define _REGISTER_IO_FENCE() __asm__ __volatile__("dbar 0" ::: "memory")
+/* KVM can retain a discarded MMIO load in its saved r0 and replay it on a zero store. */
+#define _REGISTER_VALUE_FENCE(v) __asm__ __volatile__("dbar 0" : "+r"(v) :: "memory")
+#else
+#define _REGISTER_VALUE_FENCE(v) _REGISTER_IO_FENCE()
+#define _REGISTER_IO_FENCE() __asm__ __volatile__("fence iorw, iorw" ::: "memory")
+#endif
 
 FORCEINLINE
 UCHAR
@@ -753,9 +760,9 @@ READ_REGISTER_UCHAR(
 {
   UCHAR Value;
 
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
   Value = *Register;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_VALUE_FENCE(Value);
   return Value;
 }
 
@@ -766,9 +773,9 @@ READ_REGISTER_USHORT(
 {
   USHORT Value;
 
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
   Value = *Register;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_VALUE_FENCE(Value);
   return Value;
 }
 
@@ -779,9 +786,9 @@ READ_REGISTER_ULONG(
 {
   ULONG Value;
 
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
   Value = *Register;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_VALUE_FENCE(Value);
   return Value;
 }
 
@@ -792,10 +799,10 @@ READ_REGISTER_BUFFER_UCHAR(
   OUT PUCHAR Buffer,
   IN ULONG Count)
 {
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
   while (Count--)
     *Buffer++ = *Register;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
 }
 
 FORCEINLINE
@@ -805,10 +812,10 @@ READ_REGISTER_BUFFER_USHORT(
   OUT PUSHORT Buffer,
   IN ULONG Count)
 {
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
   while (Count--)
     *Buffer++ = *Register;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
 }
 
 FORCEINLINE
@@ -818,10 +825,10 @@ READ_REGISTER_BUFFER_ULONG(
   OUT PULONG Buffer,
   IN ULONG Count)
 {
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
   while (Count--)
     *Buffer++ = *Register;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
 }
 
 FORCEINLINE
@@ -830,9 +837,9 @@ WRITE_REGISTER_UCHAR(
   IN volatile UCHAR *Register,
   IN UCHAR Value)
 {
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_VALUE_FENCE(Value);
   *Register = Value;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
 }
 
 FORCEINLINE
@@ -841,9 +848,9 @@ WRITE_REGISTER_USHORT(
   IN volatile USHORT *Register,
   IN USHORT Value)
 {
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_VALUE_FENCE(Value);
   *Register = Value;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
 }
 
 FORCEINLINE
@@ -852,9 +859,9 @@ WRITE_REGISTER_ULONG(
   IN volatile ULONG *Register,
   IN ULONG Value)
 {
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_VALUE_FENCE(Value);
   *Register = Value;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
 }
 
 FORCEINLINE
@@ -864,10 +871,10 @@ WRITE_REGISTER_BUFFER_UCHAR(
   IN PUCHAR Buffer,
   IN ULONG Count)
 {
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
   while (Count--)
     *Register = *Buffer++;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
 }
 
 FORCEINLINE
@@ -877,10 +884,10 @@ WRITE_REGISTER_BUFFER_USHORT(
   IN PUSHORT Buffer,
   IN ULONG Count)
 {
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
   while (Count--)
     *Register = *Buffer++;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
 }
 
 FORCEINLINE
@@ -890,10 +897,10 @@ WRITE_REGISTER_BUFFER_ULONG(
   IN PULONG Buffer,
   IN ULONG Count)
 {
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
   while (Count--)
     *Register = *Buffer++;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
 }
 
 FORCEINLINE
@@ -903,9 +910,9 @@ READ_REGISTER_ULONG64(
 {
   ULONG64 Value;
 
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
   Value = *Register;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_VALUE_FENCE(Value);
   return Value;
 }
 
@@ -916,10 +923,10 @@ READ_REGISTER_BUFFER_ULONG64(
   OUT PULONG64 Buffer,
   IN ULONG Count)
 {
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
   while (Count--)
     *Buffer++ = *Register;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
 }
 
 FORCEINLINE
@@ -928,9 +935,9 @@ WRITE_REGISTER_ULONG64(
   IN volatile ULONG64 *Register,
   IN ULONG64 Value)
 {
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_VALUE_FENCE(Value);
   *Register = Value;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
 }
 
 FORCEINLINE
@@ -940,11 +947,13 @@ WRITE_REGISTER_BUFFER_ULONG64(
   IN PULONG64 Buffer,
   IN ULONG Count)
 {
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
   while (Count--)
     *Register = *Buffer++;
-  _RISCV64_REGISTER_FENCE();
+  _REGISTER_IO_FENCE();
 }
+#undef _REGISTER_VALUE_FENCE
+#undef _REGISTER_IO_FENCE
 #endif
 
 #else
