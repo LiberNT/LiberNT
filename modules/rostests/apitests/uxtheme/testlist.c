@@ -21,6 +21,7 @@ extern void func_CloseThemeData(void);
 extern void func_CompositedText(void);
 extern void func_ColorPreference(void);
 extern void func_CurrentThemeName(void);
+extern void func_DarkMenu(void);
 extern void func_DarkModeSubApp(void);
 extern void func_DrawThemeParentBackground(void);
 extern void func_DrawThemeParentBackgroundEx(void);
@@ -84,6 +85,7 @@ const struct test winetest_testlist[] =
     { "CompositedText", func_CompositedText },
     { "ColorPreference", func_ColorPreference },
     { "CurrentThemeName", func_CurrentThemeName },
+    { "DarkMenu", func_DarkMenu },
     { "DarkModeSubApp", func_DarkModeSubApp },
     { "FrameMica", func_FrameMica },
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },

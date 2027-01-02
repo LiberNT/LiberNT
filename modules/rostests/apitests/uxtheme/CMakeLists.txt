@@ -14,6 +14,7 @@ list(APPEND SOURCE
     CompositedText.c
     ColorPreference.c
     CurrentThemeName.c
+    DarkMenu.c
     DarkModeSubApp.c
     DrawThemeParentBackground.c
     DrawThemeParentBackgroundEx.c
