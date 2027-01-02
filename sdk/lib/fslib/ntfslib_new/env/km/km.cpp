@@ -122,6 +122,7 @@ typedef struct _NTFS_CACHE_SLOT
 } NTFS_CACHE_SLOT;
 
 static NTFS_CACHE_SLOT NtfsCacheSlots[NTFS_CACHE_SLOTS];
+static ULONG NtfsCacheDirtyBits[(NTFS_CACHE_SLOTS + 31) / 32];
 static ULONG NtfsCacheDirtyCount = 0;
 
 
@@ -173,7 +174,58 @@ NtfsCacheDiscardAll(VOID)
         NtfsCacheSlots[Index].Tag = NTFS_CACHE_EMPTY;
         NtfsCacheSlots[Index].Dirty = FALSE;
     }
+    RtlZeroMemory(NtfsCacheDirtyBits, sizeof(NtfsCacheDirtyBits));
     NtfsCacheDirtyCount = 0;
+}
+
+static
+VOID
+NtfsCacheSetDirtyLocked(_Inout_ NTFS_CACHE_SLOT* Slot, _In_ BOOLEAN Dirty)
+{
+    ASSERT(NtfsCacheMutex.Owner == KeGetCurrentThread());
+    ASSERT(Slot >= NtfsCacheSlots);
+    ASSERT(Slot < NtfsCacheSlots + NTFS_CACHE_SLOTS);
+    ASSERT(Slot->Owner != NULL);
+    ASSERT(Slot->Tag != NTFS_CACHE_EMPTY);
+    ASSERT(Slot->Dirty != Dirty);
+    ULONG Index = (ULONG)(Slot - NtfsCacheSlots);
+    ULONG Mask = 1UL << (Index % 32);
+    ULONG* Word = &NtfsCacheDirtyBits[Index / 32];
+    ASSERT(((*Word & Mask) != 0) == Slot->Dirty);
+    ASSERT(Dirty ? NtfsCacheDirtyCount < NTFS_CACHE_SLOTS : NtfsCacheDirtyCount != 0);
+
+    Slot->Dirty = Dirty;
+    if (Dirty)
+        *Word |= Mask;
+    else
+        *Word &= ~Mask;
+    WriteULongRelease(&NtfsCacheDirtyCount, Dirty ? NtfsCacheDirtyCount + 1 : NtfsCacheDirtyCount - 1);
+}
+
+static
+ULONG
+NtfsCacheNextDirtyLocked(_In_ ULONG First)
+{
+    ASSERT(NtfsCacheMutex.Owner == KeGetCurrentThread());
+    ASSERT(First < NTFS_CACHE_SLOTS);
+    if (!NtfsCacheDirtyCount)
+        return NTFS_CACHE_SLOTS;
+
+    while (First < NTFS_CACHE_SLOTS)
+    {
+        ULONG Offset;
+        if (BitScanForward(&Offset, NtfsCacheDirtyBits[First / 32] >> (First % 32)))
+        {
+            First += Offset;
+            ASSERT(First < NTFS_CACHE_SLOTS);
+            ASSERT(NtfsCacheSlots[First].Dirty);
+            ASSERT(NtfsCacheSlots[First].Owner != NULL);
+            ASSERT(NtfsCacheSlots[First].Tag != NTFS_CACHE_EMPTY);
+            return First;
+        }
+        First += 32 - First % 32;
+    }
+    return NTFS_CACHE_SLOTS;
 }
 
 /* Both ways of a block's set, matching slot or NULL. Caller holds the lock. */
@@ -323,10 +375,7 @@ NtfsCacheInvalidateRange(_In_ PDEVICE_OBJECT Owner,
         if (Slot)
         {
             if (Slot->Dirty)
-            {
-                Slot->Dirty = FALSE;
-                NtfsCacheDirtyCount--;
-            }
+                NtfsCacheSetDirtyLocked(Slot, FALSE);
             Slot->Tag = NTFS_CACHE_EMPTY;
             Slot->Generation++;
             ObDereferenceObjectDeferDelete(Slot->Owner);
@@ -456,8 +505,7 @@ NtfsCacheWriteBackOne(_In_ PDEVICE_OBJECT Owner,
         if (NT_SUCCESS(Status) && Slot && Slot->Dirty &&
             Slot->Generation == Generation)
         {
-            Slot->Dirty = FALSE;
-            NtfsCacheDirtyCount--;
+            NtfsCacheSetDirtyLocked(Slot, FALSE);
         }
         ExReleaseFastMutex(&NtfsCacheMutex);
         ObDereferenceObject(Target);
@@ -523,9 +571,7 @@ NtfsCacheWriteBackRun(_In_ PDEVICE_OBJECT Owner,
             Slot = NtfsCacheProbe(Owner, Block + Index);
             if (Slot && Slot->Dirty && Slot->Generation == Generations[Index])
             {
-                ASSERT(NtfsCacheDirtyCount != 0);
-                Slot->Dirty = FALSE;
-                NtfsCacheDirtyCount--;
+                NtfsCacheSetDirtyLocked(Slot, FALSE);
             }
         }
         ExReleaseFastMutex(&NtfsCacheMutex);
@@ -543,41 +589,45 @@ NtfsCacheFlushSome(_In_ ULONG Budget)
 {
     static ULONG NextSlot;
     NTSTATUS Status = STATUS_SUCCESS;
-    ULONG Index;
+    ULONG Remaining = NTFS_CACHE_SLOTS;
     ULONG Written = 0;
 
     if (!NtfsCacheReady)
         return STATUS_SUCCESS;
 
-    for (Index = 0; Index < NTFS_CACHE_SLOTS && Written < Budget; Index++)
+    while (Remaining && Written < Budget)
     {
-        NTFS_CACHE_SLOT* Slot;
-        ULONGLONG Block;
-        BOOLEAN Dirty;
-        PDEVICE_OBJECT Owner;
-
+        ULONG Run;
         ExAcquireFastMutex(&NtfsCacheMutex);
         ASSERT(NextSlot < NTFS_CACHE_SLOTS);
-        Slot = &NtfsCacheSlots[NextSlot];
-        NextSlot = (NextSlot + 1) % NTFS_CACHE_SLOTS;
-        Block = Slot->Tag;
-        Dirty = Slot->Dirty;
-        Owner = Slot->Owner;
-        if (Owner)
-            ObReferenceObject(Owner);
+        ULONG Index = NtfsCacheNextDirtyLocked(NextSlot);
+        ASSERT(Index >= NextSlot);
+        ULONG Skipped = Index - NextSlot;
+        if (Skipped >= Remaining || !NtfsCacheDirtyCount)
+        {
+            NextSlot = (NextSlot + Remaining) % NTFS_CACHE_SLOTS;
+            ExReleaseFastMutex(&NtfsCacheMutex);
+            break;
+        }
+        Remaining -= Skipped;
+        if (Index == NTFS_CACHE_SLOTS)
+        {
+            NextSlot = 0;
+            ExReleaseFastMutex(&NtfsCacheMutex);
+            continue;
+        }
+        NextSlot = (Index + 1) % NTFS_CACHE_SLOTS;
+        --Remaining;
+        PDEVICE_OBJECT Owner = NtfsCacheSlots[Index].Owner;
+        ULONGLONG Block = NtfsCacheSlots[Index].Tag;
+        ObReferenceObject(Owner);
         ExReleaseFastMutex(&NtfsCacheMutex);
 
-        if (Dirty && Owner && Block != NTFS_CACHE_EMPTY)
-        {
-            ULONG Run;
-            NTSTATUS One = NtfsCacheWriteBackRun(Owner, Block, &Run);
-
-            if (!NT_SUCCESS(One))
-                Status = One;
-            Written += max(Run, 1UL);
-        }
-        if (Owner)
-            ObDereferenceObject(Owner);
+        NTSTATUS One = NtfsCacheWriteBackRun(Owner, Block, &Run);
+        ObDereferenceObject(Owner);
+        if (!NT_SUCCESS(One))
+            Status = One;
+        Written += max(Run, 1UL);
     }
     return Status;
 }
@@ -594,29 +644,28 @@ NtfsCacheFlushAll(_In_opt_ PDEVICE_OBJECT OnlyOwner)
 
     for (Index = 0; Index < NTFS_CACHE_SLOTS; Index++)
     {
-        ULONGLONG Block;
-        BOOLEAN Dirty;
-        PDEVICE_OBJECT Owner;
-
+        ULONG Run;
         ExAcquireFastMutex(&NtfsCacheMutex);
-        Block = NtfsCacheSlots[Index].Tag;
-        Dirty = NtfsCacheSlots[Index].Dirty;
-        Owner = NtfsCacheSlots[Index].Owner;
-        if (Owner)
-            ObReferenceObject(Owner);
+        Index = NtfsCacheNextDirtyLocked(Index);
+        if (Index == NTFS_CACHE_SLOTS)
+        {
+            ExReleaseFastMutex(&NtfsCacheMutex);
+            break;
+        }
+        PDEVICE_OBJECT Owner = NtfsCacheSlots[Index].Owner;
+        if (OnlyOwner && Owner != OnlyOwner)
+        {
+            ExReleaseFastMutex(&NtfsCacheMutex);
+            continue;
+        }
+        ULONGLONG Block = NtfsCacheSlots[Index].Tag;
+        ObReferenceObject(Owner);
         ExReleaseFastMutex(&NtfsCacheMutex);
 
-        if (Dirty && Owner && Block != NTFS_CACHE_EMPTY &&
-            (!OnlyOwner || OnlyOwner == Owner))
-        {
-            ULONG Run;
-            NTSTATUS One = NtfsCacheWriteBackRun(Owner, Block, &Run);
-
-            if (!NT_SUCCESS(One))
-                Status = One;
-        }
-        if (Owner)
-            ObDereferenceObject(Owner);
+        NTSTATUS One = NtfsCacheWriteBackRun(Owner, Block, &Run);
+        ObDereferenceObject(Owner);
+        if (!NT_SUCCESS(One))
+            Status = One;
     }
     return Status;
 }
@@ -656,7 +705,7 @@ VOID
 NTAPI
 NtfsCacheLazyWorker(_In_opt_ PVOID Parameter)
 {
-    ULONG Budget = NtfsCacheDirtyCount / NTFS_CACHE_LAZY_DIVISOR;
+    ULONG Budget = ReadULongAcquire(&NtfsCacheDirtyCount) / NTFS_CACHE_LAZY_DIVISOR;
 
     UNREFERENCED_PARAMETER(Parameter);
 
@@ -665,7 +714,7 @@ NtfsCacheLazyWorker(_In_opt_ PVOID Parameter)
     NtfsCacheFlushSome(Budget);
 
     InterlockedExchange(&NtfsCacheLazyArmed, 0);
-    if (NtfsCacheDirtyCount != 0)
+    if (ReadULongAcquire(&NtfsCacheDirtyCount) != 0)
         NtfsCacheScheduleLazyWrite();
     KeSetEvent(&NtfsCacheLazyIdle, IO_NO_INCREMENT, FALSE);
 }
@@ -682,7 +731,7 @@ NtfsCacheFlushRange(_In_ PDEVICE_OBJECT Owner,
     ULONGLONG Block;
     ULONGLONG LastBlock;
 
-    if (!NtfsCacheReady || !Length || NtfsCacheDirtyCount == 0)
+    if (!NtfsCacheReady || !Length || ReadULongAcquire(&NtfsCacheDirtyCount) == 0)
         return STATUS_SUCCESS;
 
 
@@ -1409,10 +1458,7 @@ NtfsWriteVolumeContext(_In_opt_ void* Context,
                 Slot->Generation++;
                 ++NtfsCacheWriteVersion[Block & NTFS_CACHE_SET_MASK];
                 if (!Slot->Dirty)
-                {
-                    Slot->Dirty = TRUE;
-                    NtfsCacheDirtyCount++;
-                }
+                    NtfsCacheSetDirtyLocked(Slot, TRUE);
                 Absorbed = TRUE;
             }
             ExReleaseFastMutex(&NtfsCacheMutex);
@@ -1465,10 +1511,7 @@ NtfsWriteVolumeContext(_In_opt_ void* Context,
                             Slot->Generation++;
                             ++NtfsCacheWriteVersion[Block & NTFS_CACHE_SET_MASK];
                             if (!Slot->Dirty)
-                            {
-                                Slot->Dirty = TRUE;
-                                NtfsCacheDirtyCount++;
-                            }
+                                NtfsCacheSetDirtyLocked(Slot, TRUE);
                             Absorbed = TRUE;
                         }
                         ExReleaseFastMutex(&NtfsCacheMutex);
@@ -1479,7 +1522,7 @@ NtfsWriteVolumeContext(_In_opt_ void* Context,
 
             if (Absorbed)
             {
-                if (NtfsCacheDirtyCount > NTFS_CACHE_DIRTY_LIMIT)
+                if (ReadULongAcquire(&NtfsCacheDirtyCount) > NTFS_CACHE_DIRTY_LIMIT)
                     NtfsCacheFlushSome(NTFS_CACHE_DIRTY_SLICE);
                 NtfsCacheScheduleLazyWrite();
                 return STATUS_SUCCESS;

@@ -75,9 +75,16 @@ int main(void)
     HOST_CHECK(Healthy.Writes == 1 && Healthy.Volatile[0] == 7 && NtfsCacheDirtyCount == 1);
     HOST_CHECK(ReadBlock(&Failing, 0) == 8 && Failing.Volatile[0] == 5);
 
-    /* Unloading waits for the lazy writer, stops it and writes what is left */
+    Failing.Writes = 0;
+    HOST_CHECK(NtfsCacheFlushSome(2) == STATUS_DISK_FULL);
+    HOST_CHECK(Failing.Writes == 1 && NtfsCacheDirtyCount == 1 && NtfsCacheProbe(&Failing.Device, 0)->Dirty);
     Failing.WriteStatus = STATUS_SUCCESS;
-    HOST_CHECK(NtfsDiskUnloadKm() == STATUS_SUCCESS && Failing.Volatile[0] == 8 && NtfsCacheDirtyCount == 0);
+    HOST_CHECK(NtfsCacheFlushSome(2) == STATUS_SUCCESS);
+    HOST_CHECK(Failing.Writes == 2 && !NtfsCacheDirtyCount && Failing.Device.ReferenceCount == 1);
+    HOST_CHECK(WriteBlock(&Failing, 0, 10) == STATUS_SUCCESS);
+
+    /* Unloading waits for the lazy writer, stops it and writes what is left */
+    HOST_CHECK(NtfsDiskUnloadKm() == STATUS_SUCCESS && Failing.Volatile[0] == 10 && NtfsCacheDirtyCount == 0);
     HOST_CHECK(!HostTimerSet(&NtfsCacheLazyTimer));
     HOST_CHECK(WriteBlock(&Failing, 0, 9) == STATUS_SUCCESS && !HostTimerSet(&NtfsCacheLazyTimer));
     return HOST_CHECK_DONE();
