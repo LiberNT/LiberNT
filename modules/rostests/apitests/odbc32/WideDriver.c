@@ -200,7 +200,7 @@ CheckColumns(void)
         if (Fields[Index].Text)
             ok(!memcmp(Out, "Some wide text", TEXT_LENGTH + 1), "Column field %u: the text is '%.20s'\n", Fields[Index].Old, Out);
         else
-            ok(Number == DRIVER_NUMBER, "Column field %u: the number is %Ix\n", Fields[Index].Old, Number);
+            ok(Number == DRIVER_NUMBER, "Column field %u: the number is %Ix\n", Fields[Index].Old, (size_t)Number);
         ok(CountTouched(Fields[Index].Text ? TEXT_LENGTH + 1 : 0) == 0, "Column field %u: the buffer was changed\n",
            Fields[Index].Old);
 
@@ -212,13 +212,14 @@ CheckColumns(void)
         if (Fields[Index].Text)
             ok(!memcmp(Out, DRIVER_TEXT, sizeof(DRIVER_TEXT)), "Wide column field %u: the text is wrong\n", Fields[Index].Old);
         else
-            ok(Number == DRIVER_NUMBER, "Wide column field %u: the number is %Ix\n", Fields[Index].Old, Number);
+            ok(Number == DRIVER_NUMBER, "Wide column field %u: the number is %Ix\n", Fields[Index].Old, (size_t)Number);
     }
 
     Number = 0;
     memset(Out, GUARD, sizeof(Out));
     Result = SQLColAttributeA(Statement, 1, SQL_DESC_LENGTH, Out, sizeof(Out), &Needed, &Number);
-    ok(Result == SQL_SUCCESS && Number == DRIVER_NUMBER, "A column number: returned %d, number %Ix\n", Result, Number);
+    ok(Result == SQL_SUCCESS && Number == DRIVER_NUMBER,
+       "A column number: returned %d, number %Ix\n", Result, (size_t)Number);
     ok(CountTouched(0) == 0, "A column number: the buffer was changed\n");
 }
 

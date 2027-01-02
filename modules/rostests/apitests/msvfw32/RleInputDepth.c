@@ -70,7 +70,11 @@ START_TEST(RleInputDepth)
 
     Handler = GetProcAddress(Module, "DriverProc");
     ok(Handler != NULL, "The codec does not export its driver function\n");
-    Codec = Handler ? ICOpenFunction(ICTYPE_VIDEO, mmioFOURCC('M', 'R', 'L', 'E'), ICMODE_COMPRESS, Handler) : NULL;
+    Codec = NULL;
+    if (Handler != NULL)
+    {
+        Codec = ICOpenFunction(ICTYPE_VIDEO, mmioFOURCC('M', 'R', 'L', 'E'), ICMODE_COMPRESS, (DRIVERPROC)Handler);
+    }
     ok(Codec != NULL, "The codec could not be opened\n");
     if (Codec != NULL)
     {

@@ -31,9 +31,9 @@ CheckBuffer(const char *Name, SQLLEN Length, SQLLEN Size, SQLLEN First)
         Same = Same && Out[Index] == (WCHAR)ANSI_DRIVER_TEXT[First + Index];
     for (Index = Size; Index < (SQLLEN)ARRAYSIZE(Out); Index++)
         Touched = Touched || Out[Index] != GUARD;
-    ok(Same, "%s, %Id: the text is wrong\n", Name, Length);
-    ok(!Stored || !Out[Stored - 1], "%s, %Id: the text has no end\n", Name, Length);
-    ok(!Touched, "%s, %Id: something behind the buffer was changed\n", Name, Length);
+    ok(Same, "%s, %Id: the text is wrong\n", Name, (ptrdiff_t)Length);
+    ok(!Stored || !Out[Stored - 1], "%s, %Id: the text has no end\n", Name, (ptrdiff_t)Length);
+    ok(!Touched, "%s, %Id: something behind the buffer was changed\n", Name, (ptrdiff_t)Length);
 }
 
 static void
@@ -135,28 +135,30 @@ TestData(void)
             Clear();
             Needed = 0;
             Result = SQLGetData(Statement, 1, SQL_C_WCHAR, Out, Length, &Needed);
-            ok(Result == (TEXT_LENGTH - Position < Size ? SQL_SUCCESS : SQL_SUCCESS_WITH_INFO), "Data, %Id at %Id: returned %d\n", Length,
-               Position, Result);
-            ok(Needed == (TEXT_LENGTH - Position) * 2, "Data, %Id at %Id: the length is %Id\n", Length, Position, Needed);
+            ok(Result == (TEXT_LENGTH - Position < Size ? SQL_SUCCESS : SQL_SUCCESS_WITH_INFO),
+               "Data, %Id at %Id: returned %d\n", (ptrdiff_t)Length, (ptrdiff_t)Position, Result);
+            ok(Needed == (TEXT_LENGTH - Position) * 2,
+               "Data, %Id at %Id: the length is %Id\n", (ptrdiff_t)Length, (ptrdiff_t)Position, (ptrdiff_t)Needed);
             if (Size < 2)
                 break;
             /* Characters behind the end of the last part may change */
             if (Position == 0)
                 CheckBuffer("Data", Length, Size, 0);
             else
-                ok(Out[0] == (WCHAR)ANSI_DRIVER_TEXT[Position], "Data, %Id at %Id: the text starts with %x\n", Length, Position, Out[0]);
+                ok(Out[0] == (WCHAR)ANSI_DRIVER_TEXT[Position],
+                   "Data, %Id at %Id: the text starts with %x\n", (ptrdiff_t)Length, (ptrdiff_t)Position, Out[0]);
         }
         if (Size == 1)
             CheckBuffer("Data", Length, Size, 0);
         if (!Size)
-            ok(Out[0] == GUARD, "Data, %Id: the buffer was changed\n", Length);
+            ok(Out[0] == GUARD, "Data, %Id: the buffer was changed\n", (ptrdiff_t)Length);
     }
 
     SQLFetch(Statement);
     Clear();
     Result = SQLGetData(Statement, 2, SQL_C_WCHAR, Out, 40, &Needed);
     ok(Result == SQL_SUCCESS, "Null data returned %d\n", Result);
-    ok(Needed == SQL_NULL_DATA, "The length of null data is %Id\n", Needed);
+    ok(Needed == SQL_NULL_DATA, "The length of null data is %Id\n", (ptrdiff_t)Needed);
     ok(Out[0] == GUARD, "Null data changed the buffer\n");
 
     SQLFetch(Statement);
@@ -164,7 +166,8 @@ TestData(void)
     {
         Clear();
         Result = SQLGetData(Statement, 3, SQL_C_WCHAR, Out, 8, &Needed);
-        ok(Result == (TEXT_LENGTH - Position < 4 ? SQL_SUCCESS : SQL_SUCCESS_WITH_INFO), "Unknown length at %Id: returned %d\n", Position, Result);
+        ok(Result == (TEXT_LENGTH - Position < 4 ? SQL_SUCCESS : SQL_SUCCESS_WITH_INFO),
+           "Unknown length at %Id: returned %d\n", (ptrdiff_t)Position, Result);
         CheckBuffer("Unknown length", Position, 4, Position);
     }
 
