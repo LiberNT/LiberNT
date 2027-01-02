@@ -304,6 +304,13 @@ LbpLinkStateIs(BUS_PME_PORT *Port, BOOLEAN Active)
     return LbpConfig(Device, Offset, &Link, sizeof(Link), FALSE) && Link.AsUSHORT != MAXUSHORT && Link.DataLinkLayerActive == Active;
 }
 
+/* The presence pins of some slots are not wired, but a link only comes up with a device */
+static BOOLEAN
+LbpSlotOccupied(BUS_PME_PORT *Port, PCI_EXPRESS_SLOT_STATUS_REGISTER Status)
+{
+    return Status.PresenceDetectState || (Port->ReportsLink && LbpLinkStateIs(Port, TRUE));
+}
+
 static BOOLEAN
 LbpWaitForLink(BUS_PME_PORT *Port)
 {
@@ -371,7 +378,7 @@ LbpPowerSlot(BUS_PME_PORT *Port, BOOLEAN Enable)
         return;
     }
     Initial = !ReadAcquire(&Device->NativeSlot);
-    Present = Status.PresenceDetectState;
+    Present = LbpSlotOccupied(Port, Status);
     if (Initial)
     {
         Port->Present = Present;
@@ -596,7 +603,7 @@ LbpServiceSlot(BUS_PME_PORT *Port, PBUS_DEVICE Bus, PBOOLEAN Eject)
         return FALSE;
     }
     LbpUnlockPme(Irql);
-    Present = Status.PresenceDetectState;
+    Present = LbpSlotOccupied(Port, Status);
     Changed = Events.PresenceDetectChanged || Present != Port->Present;
     if (Changed || Events.PowerFaultDetected ||
         (Events.DataLinkStateChanged && !Device->SlotBlocked && Port->ReportsLink && LbpLinkLost(Port, Bus)))
@@ -659,7 +666,7 @@ LbpServiceSlot(BUS_PME_PORT *Port, PBUS_DEVICE Bus, PBOOLEAN Eject)
         LbpSlotInterrupt(Port);
         Irql = LbpLockPme();
         if (!Port->Events.PresenceDetectChanged && !Port->Events.PowerFaultDetected &&
-            LbpSlotStatus(Port, &Status) && Status.PresenceDetectState && !Status.PresenceDetectChanged && !Status.PowerFaultDetected)
+            LbpSlotStatus(Port, &Status) && LbpSlotOccupied(Port, Status) && !Status.PresenceDetectChanged && !Status.PowerFaultDetected)
             Device->SlotBlocked = FALSE;
         LbpUnlockPme(Irql);
         return !Device->SlotBlocked;

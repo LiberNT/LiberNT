@@ -16,7 +16,7 @@ static ULONG EjectMask;
 static BOOLEAN PullSibling;
 static USHORT Again, PowerOffControl;
 static ULONG PowerOffTime, IndicatorOffTime;
-static BOOLEAN SuppressCompletion, LateLink, PullDuringSettle, FailAck, ColdCard;
+static BOOLEAN SuppressCompletion, LateLink, PullDuringSettle, FailAck, ColdCard, Unwired;
 static BOOLEAN NoLinkReport, CompleteDuringWait, LateEnable;
 static PKTIMER ButtonTimer;
 
@@ -150,7 +150,7 @@ MakeSlot(ULONG Type, ULONG Caps, ULONG Messages, BOOLEAN Extended)
     SLOT_CONTROL = 0x27c0;
     if (ColdCard)
     {
-        SLOT_STATUS = 0x40;
+        SLOT_STATUS = Unwired ? 0 : 0x40;
         LINK_STATUS = 0x2000;
     }
     Changes = Ejects = EjectMask = Commands = Waited = SlotAcks = 0;
@@ -578,6 +578,24 @@ TestInterleavings(VOID)
     Stop();
 }
 
+/* The presence bit never shows the card, only the link does */
+static VOID
+TestUnwired(VOID)
+{
+    ColdCard = Unwired = TRUE;
+    MakeSlot(PciExpressRootPort, 0x7b, 0, FALSE);
+    ColdCard = Unwired = FALSE;
+    HOST_CHECK(!(SLOT_CONTROL & 0x400) && !Port.Device.SlotBlocked && !Changes);
+    InsertTailList(&Down.Children, &First.Device.Link);
+    LINK_STATUS = 0;
+    ServeSlot(0x100);
+    HOST_CHECK(First.Device.Absent && Port.Device.SlotBlocked && Changes == 1 && (SLOT_CONTROL & 0x400));
+    LINK_STATUS = 0x2000;
+    ServeSlot(0x100);
+    HOST_CHECK(!Port.Device.SlotBlocked && Changes == 2 && !(SLOT_CONTROL & 0x400));
+    Stop();
+}
+
 static VOID
 TestHotPlug(VOID)
 {
@@ -614,6 +632,7 @@ TestHotPlug(VOID)
     ColdCard = FALSE;
     HOST_CHECK(!(SLOT_CONTROL & 0x400) && Waited == 100 && !Port.Device.SlotBlocked);
     Stop();
+    TestUnwired();
     TestSlotPower();
     TestButton();
     TestCard(FALSE, FALSE, FALSE);
