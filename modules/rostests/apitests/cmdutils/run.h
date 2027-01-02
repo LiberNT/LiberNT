@@ -63,5 +63,6 @@ VOID CheckRedirectedInput(PCWSTR Tool, const REDIRECT_TEST *Tests, ULONG Count);
 BOOL CreateTestFolder(PWSTR Folder);
 VOID CreateTestFile(PCWSTR Folder, PCWSTR Name, PCSTR Text);
 VOID DeleteTestFolder(PCWSTR Folder);
-VOID EnterTestFolder(PCWSTR Folder);
+BOOL EnterTestFolder(PCWSTR Folder);
+BOOL TryEnterTestFolder(PCWSTR Folder);
 VOID LeaveTestFolder(VOID);
