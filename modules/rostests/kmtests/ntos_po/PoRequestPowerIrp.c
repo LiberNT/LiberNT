@@ -39,6 +39,14 @@ static volatile LONG TestEvents;
 static volatile LONG TestDispatchCount;
 static TEST_POWER_DISPATCH TestDispatches[TEST_MAX_DISPATCHES];
 static TEST_POWER_REQUEST TestRequests[2];
+static PDEVICE_OBJECT TestWakeDevice;
+static NTSTATUS TestWakeStatus;
+static volatile LONG TestWakeDispatches;
+static LONG TestWakeDispatchesAtReturn;
+static KIRQL TestWakeIrql;
+static SYSTEM_POWER_STATE TestWakeState;
+
+static REQUEST_POWER_COMPLETE TestPowerComplete;
 
 static
 VOID
@@ -47,9 +55,19 @@ TestPowerObserver(
     _In_ PIRP Irp)
 {
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PDEVICE_OBJECT WakeDevice;
+    POWER_STATE PowerState;
     LONG Index;
 
     UNREFERENCED_PARAMETER(DeviceObject);
+
+    if (Stack->MinorFunction == IRP_MN_WAIT_WAKE)
+    {
+        TestWakeIrql = KeGetCurrentIrql();
+        TestWakeState = Stack->Parameters.WaitWake.PowerState;
+        InterlockedIncrement(&TestWakeDispatches);
+        return;
+    }
 
     if ((Stack->MinorFunction != IRP_MN_SET_POWER && Stack->MinorFunction != IRP_MN_QUERY_POWER) ||
         Stack->Parameters.Power.Type != DevicePowerState)
@@ -68,6 +86,16 @@ TestPowerObserver(
     TestDispatches[Index].Action = Stack->Parameters.Power.ShutdownType;
     TestDispatches[Index].SystemContext = Stack->Parameters.Power.SystemContext;
     TestDispatches[Index].Order = InterlockedIncrement(&TestEvents);
+
+    /* A driver that holds its power request until its wake is armed asks for the wake here */
+    WakeDevice = InterlockedExchangePointer((PVOID *)&TestWakeDevice, NULL);
+    if (WakeDevice)
+    {
+        PowerState.SystemState = PowerSystemWorking;
+        TestWakeStatus = PoRequestPowerIrp(WakeDevice, IRP_MN_WAIT_WAKE, PowerState, TestPowerComplete, &TestRequests[1],
+                                           &TestRequests[1].Irp);
+        TestWakeDispatchesAtReturn = TestWakeDispatches;
+    }
 }
 
 static
@@ -299,6 +327,35 @@ TestRequestOrder(
 
 static
 VOID
+TestWakeDuringPower(
+    _In_ PDEVICE_OBJECT Pdo)
+{
+    TEST_POWER_REQUEST *Power = &TestRequests[0];
+    TEST_POWER_REQUEST *Wake = &TestRequests[1];
+
+    TestReset();
+    TestWakeStatus = STATUS_UNSUCCESSFUL;
+    TestWakeDispatchesAtReturn = 0;
+    InterlockedExchange(&TestWakeDispatches, 0);
+    InterlockedExchangePointer((PVOID *)&TestWakeDevice, Pdo);
+
+    ok_eq_hex(TestRequestD0(Pdo, Power), STATUS_PENDING);
+    if (!TestWait(Power))
+        return;
+    ok_eq_hex(TestWakeStatus, STATUS_PENDING);
+    ok(TestWakeDispatchesAtReturn == 1, "The wake request reached the device %ld time(s) during its power request\n",
+       TestWakeDispatchesAtReturn);
+    if (TestWakeStatus != STATUS_PENDING || !TestWait(Wake))
+        return;
+    ok_eq_long(TestWakeDispatches, 1);
+    ok_eq_uint(TestWakeIrql, PASSIVE_LEVEL);
+    ok_eq_uint(TestWakeState, PowerSystemWorking);
+    ok_eq_long(Wake->Completions, 1);
+    ok_eq_uint(Wake->CompletionMinor, IRP_MN_WAIT_WAKE);
+}
+
+static
+VOID
 TestPoRequestPowerIrpIrql(
     _In_ PDEVICE_OBJECT Pdo,
     _In_ PDEVICE_OBJECT Fdo)
@@ -328,6 +385,7 @@ TestPoRequestPowerIrpIrql(
 
     if (TestRuntimeStates(Pdo))
         TestRequestOrder(Pdo);
+    TestWakeDuringPower(Pdo);
 
 Done:
     KmtPoFxSetPowerObserver(NULL);
