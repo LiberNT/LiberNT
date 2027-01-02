@@ -187,6 +187,8 @@ HalInitSystem(
     }
     else if (BootPhase == 1)
     {
+        HalpAcpiCompleteTableCache(LoaderBlock);
+
         /* Initialize bus handlers */
         HalpInitBusHandlers();
 
@@ -198,16 +200,5 @@ HalInitSystem(
     }
 
     /* All done, return */
-    return TRUE;
-}
-
-BOOLEAN
-NTAPI
-HalpArchCallEfiRuntime(
-    _In_ PVOID Service,
-    _In_reads_(HALP_EFI_ARGUMENTS) const ULONG_PTR *Arguments,
-    _Out_ PULONG_PTR Status)
-{
-    *Status = ((PHALP_EFI_RUNTIME_SERVICE)Service)(Arguments[0], Arguments[1], Arguments[2], Arguments[3], Arguments[4]);
     return TRUE;
 }

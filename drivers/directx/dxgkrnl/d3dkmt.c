@@ -40,7 +40,7 @@
 #include <libernt/drivers/directx/shared_texture.h>
 #include "caps_core.h"
 #include "paging_core.h"
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
 #include "feature_query_core.h"
 #endif
 
@@ -51,7 +51,7 @@ C_ASSERT(RXGK_SUBMITCOMMAND_MAX_PRIMARIES == D3DDDI_MAX_WRITTEN_PRIMARIES);
 C_ASSERT(sizeof(RXGK_PUBLIC_OPERATION_PACKET) == RXGK_PUBLIC_OPERATION_PACKET_V1_SIZE);
 C_ASSERT(FIELD_OFFSET(RXGK_PUBLIC_OPERATION_PACKET, Pointer0) == 32);
 C_ASSERT(FIELD_OFFSET(RXGK_PUBLIC_OPERATION_PACKET, Value0) == 40);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
 C_ASSERT(sizeof(RXGK_ISFEATUREENABLED_PACKET) == RXGK_ISFEATUREENABLED_PACKET_SIZE);
 #endif
 C_ASSERT(sizeof(RXGK_GETRESOURCEPRESENTPRIVATE_PACKET) == RXGK_GETRESOURCEPRESENTPRIVATE_PACKET_V1_SIZE);
@@ -83,7 +83,7 @@ C_ASSERT(FIELD_OFFSET(RXGK_SETCOMPOSITORSOURCEOWNER_PACKET, Width) == 48);
 C_ASSERT(FIELD_OFFSET(RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET, NtHandle) == 8);
 C_ASSERT(FIELD_OFFSET(RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET, GlobalShareHandle) == 16);
 C_ASSERT(sizeof(RXGK_OPENSHAREDBUNDLE_PACKET) == RXGK_OPENSHAREDBUNDLE_PACKET_V1_SIZE);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 C_ASSERT(sizeof(RXGK_GETDWMVERTICALBLANKEVENT_PACKET) ==
          RXGK_GETDWMVERTICALBLANKEVENT_PACKET_V1_SIZE);
 C_ASSERT(FIELD_OFFSET(RXGK_GETDWMVERTICALBLANKEVENT_PACKET, Size) == 0);
@@ -111,7 +111,7 @@ C_ASSERT(FIELD_OFFSET(RXGK_GETSHAREDRESOURCEADAPTERLUID_PACKET, NtHandle) == 16)
 C_ASSERT(FIELD_OFFSET(RXGK_GETSHAREDRESOURCEADAPTERLUID_PACKET, AdapterLuidLowPart) == 24);
 C_ASSERT(FIELD_OFFSET(RXGK_GETSHAREDRESOURCEADAPTERLUID_PACKET, AdapterLuidHighPart) == 28);
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
 C_ASSERT(sizeof(RXGK_CONTEXTINPROCESSPRIORITY_PACKET) ==
          RXGK_CONTEXTINPROCESSPRIORITY_PACKET_V1_SIZE);
 C_ASSERT(FIELD_OFFSET(RXGK_CONTEXTINPROCESSPRIORITY_PACKET, Size) == 0);
@@ -119,7 +119,7 @@ C_ASSERT(FIELD_OFFSET(RXGK_CONTEXTINPROCESSPRIORITY_PACKET, Version) == 4);
 C_ASSERT(FIELD_OFFSET(RXGK_CONTEXTINPROCESSPRIORITY_PACKET, ContextHandle) == 8);
 C_ASSERT(FIELD_OFFSET(RXGK_CONTEXTINPROCESSPRIORITY_PACKET, Priority) == 12);
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 C_ASSERT(sizeof(RXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET) ==
          RXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET_V1_SIZE);
 C_ASSERT(FIELD_OFFSET(RXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET, Size) == 0);
@@ -156,7 +156,7 @@ C_ASSERT(FIELD_OFFSET(RXGK_RECLAIMALLOCATIONS2_PACKET, HandlesOffset) == 20);
 C_ASSERT(FIELD_OFFSET(RXGK_RECLAIMALLOCATIONS2_PACKET, DiscardedOffset) == 24);
 C_ASSERT(FIELD_OFFSET(RXGK_RECLAIMALLOCATIONS2_PACKET, Reserved) == 28);
 C_ASSERT(FIELD_OFFSET(RXGK_RECLAIMALLOCATIONS2_PACKET, PagingFenceValue) == 32);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 C_ASSERT(sizeof(RXGK_UPDATEALLOCATIONPROPERTY_PACKET) == RXGK_UPDATEALLOCATIONPROPERTY_PACKET_V1_SIZE);
 C_ASSERT(FIELD_OFFSET(RXGK_UPDATEALLOCATIONPROPERTY_PACKET, Size) == 0);
 C_ASSERT(FIELD_OFFSET(RXGK_UPDATEALLOCATIONPROPERTY_PACKET, Version) == 4);
@@ -178,7 +178,7 @@ C_ASSERT(FIELD_OFFSET(RXGK_RECLAIMALLOCATIONS3_PACKET, ResultsOffset) == 24);
 C_ASSERT(FIELD_OFFSET(RXGK_RECLAIMALLOCATIONS3_PACKET, Reserved) == 28);
 C_ASSERT(FIELD_OFFSET(RXGK_RECLAIMALLOCATIONS3_PACKET, PagingFenceValue) == 32);
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
 C_ASSERT(FIELD_OFFSET(RXGK_ISFEATUREENABLED_PACKET, AdapterHandle) == 0);
 C_ASSERT(FIELD_OFFSET(RXGK_ISFEATUREENABLED_PACKET, FeatureId) == 4);
 C_ASSERT(FIELD_OFFSET(RXGK_ISFEATUREENABLED_PACKET, ResultVersion) == 8);
@@ -271,7 +271,7 @@ DxgkUnInitialize(
 #define PROCESS_SET_INFORMATION 0x0200
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static NTSTATUS
 DxgkpDirectMakeResident(
     _Inout_ D3DDDI_MAKERESIDENT *Data);
@@ -794,8 +794,8 @@ DxgkpOpenSharedBundle(
 /* FIXME: display, presentation and protected content are not yet compared with Windows 11 at this level; it is reported because an adapter that runs the WDDM 2.0 memory manager and scheduler is refused by vendor compute runtimes below it */
 #define DXGKP_OS_COMPLETED_WDDM_LEVEL KMT_DRIVERVERSION_WDDM_2_0
 
-#ifndef REACTOS_WDDM_TARGET_LEVEL
-#define REACTOS_WDDM_TARGET_LEVEL KMT_DRIVERVERSION_WDDM_2_0
+#ifndef LIBERNT_WDDM_TARGET_LEVEL
+#define LIBERNT_WDDM_TARGET_LEVEL KMT_DRIVERVERSION_WDDM_2_0
 #endif
 
 /*
@@ -915,7 +915,7 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
         case IOCTL_D3DKMT_RECLAIMALLOCATIONS:
         case IOCTL_D3DKMT_SETVIDPNSOURCEOWNER1:
         case IOCTL_D3DKMT_WAITFORVERTICALBLANKEVENT2:
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
         case IOCTL_D3DKMT_GETDWMVERTICALBLANKEVENT:
         case IOCTL_D3DKMT_SETSYNCREFRESHCOUNTWAITTARGET:
 #endif
@@ -929,7 +929,7 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
         case IOCTL_DXGKRNL_GET_DOD_INIT_ENTRY:
             return DXGK_CAPS_CORE_LEVEL_WDDM_1_2;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
         /* Exported KMT entry points first exposed at WDDM 1.3. */
         case IOCTL_D3DKMT_SETCONTEXTINPROCESSPRIORITY:
         case IOCTL_D3DKMT_GETCONTEXTINPROCESSPRIORITY:
@@ -962,13 +962,13 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
         case IOCTL_D3DKMT_WAITFORSYNCHRONIZATIONOBJECTFROMGPU:
         case IOCTL_D3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMGPU:
         case IOCTL_D3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMGPU2:
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         case IOCTL_D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP:
 #endif
         case IOCTL_DXGKRNL_GET_UNINIT_ENTRY:
             return DXGK_CAPS_CORE_LEVEL_WDDM_2_0;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
         /* Mandatory WDDM 2.1 allocation-property and reclaim contracts. */
         case IOCTL_D3DKMT_UPDATEALLOCATIONPROPERTY:
         case IOCTL_D3DKMT_RECLAIMALLOCATIONS3:
@@ -977,7 +977,7 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
             return DXGK_CAPS_CORE_LEVEL_WDDM_2_1;
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
         case IOCTL_D3DKMT_CREATEHWCONTEXT:
         case IOCTL_D3DKMT_DESTROYHWCONTEXT:
         case IOCTL_RXGK_GETMULTIPLANEOVERLAYCAPS:
@@ -993,7 +993,7 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
         case IOCTL_D3DKMT_SUBMITSIGNALSYNCOBJECTSTOHWQUEUE:
             return DXGK_CAPS_CORE_LEVEL_WDDM_2_2;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2300)
         case IOCTL_D3DKMT_SETMONITORCOLORSPACETRANSFORM:
 #endif
         case IOCTL_D3DKMT_SETVIDPNSOURCEOWNER2:
@@ -1005,7 +1005,7 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
         case IOCTL_D3DKMT_SUBMITPRESENTTOHWQUEUE:
             return DXGK_CAPS_CORE_LEVEL_WDDM_2_5;
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
         /* D3DKMTIsFeatureEnabled was introduced with WDDM 3.2. */
         case IOCTL_D3DKMT_ISFEATUREENABLED:
             return DXGK_CAPS_CORE_LEVEL_WDDM_3_2;
@@ -1040,7 +1040,7 @@ DxgkpGetReportedDriverVersion(
     Input.ProviderCompletedLevel =
         DxgkCapsCoreInterfaceVersionToLevel(
             Adapter->Mms2HighestCompleteWddmVersion);
-    Input.ConfiguredLevel = REACTOS_WDDM_TARGET_LEVEL;
+    Input.ConfiguredLevel = LIBERNT_WDDM_TARGET_LEVEL;
 
     return (D3DKMT_DRIVERVERSION)DxgkCapsCoreReportedVersion(&Input);
 }
@@ -1802,7 +1802,7 @@ DxgkpValidateAdapterOnlyForIoctl(
     return STATUS_SUCCESS;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
 typedef struct _DXGKP_FEATURE_DESCRIPTOR
 {
     BOOLEAN KnownFeature;
@@ -1875,7 +1875,7 @@ DxgkpDescribeFeature(
     }
 
     /*
-     * Except for KMD-signaled CPU events above, the remaining ReactOS
+     * Except for KMD-signaled CPU events above, the remaining LiberNT
      * contracts are not complete enough to advertise, including native
      * fences, HWSCH, UMS, page-based VidMm, and GPUVAIOMMU.
      */
@@ -2241,9 +2241,9 @@ DxgkpIsFeatureEnabled(
     Packet->ResultValue = Result.Value;
     return Status;
 }
-#endif /* REACTOS_WDDM_TARGET_LEVEL >= 3200 */
+#endif /* LIBERNT_WDDM_TARGET_LEVEL >= 3200 */
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 static NTSTATUS
 DxgkpGetSharedResourceAdapterLuid(
     _Inout_ PRXGK_GETSHAREDRESOURCEADAPTERLUID_PACKET Packet)
@@ -2334,7 +2334,7 @@ Cleanup:
 }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static NTSTATUS
 DxgkpQueryVidPnExclusiveOwnershipPacket(
     _Inout_ PRXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET Packet)
@@ -2776,7 +2776,7 @@ DxgkpEnumAdapters2(
      * Count query: when the caller passes a NULL array it only wants the
      * adapter count.  Per the D3DKMT contract this SUCCEEDS with NumAdapters
      * set — it is not an error.  Returning STATUS_BUFFER_TOO_SMALL here would
-     * additionally lose the count, because ReactOS skips the METHOD_BUFFERED
+     * additionally lose the count, because LiberNT skips the METHOD_BUFFERED
      * output copy-back for a non-success status, so the caller would read back
      * its unmodified input (zero).
      */
@@ -2978,7 +2978,7 @@ DxgkpOpenAdapterByDisplayOrdinal(
 
             if (DesktopOnly)
             {
-                /* ReactOS currently registers one GDI bridge/source. A
+                /* LiberNT currently registers one GDI bridge/source. A
                  * headless hardware adapter must not steal DISPLAY1 from
                  * the registered owner merely because it supports VidPNs. */
                 if (Adapter->DisplayDeviceName[0] == L'\0')
@@ -3571,7 +3571,7 @@ DxgkpQueryAdapterInfoMinimumLevel(
             return TRUE;
 
         case KMTQAITYPE_WDDM_1_3_CAPS:
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
         case KMTQAITYPE_MULTIPLANEOVERLAY_SUPPORT:
         case KMTQAITYPE_DLIST_DRIVER_NAME:
         case KMTQAITYPE_MULTIPLANEOVERLAY_HUD_SUPPORT:
@@ -4781,7 +4781,7 @@ DxgkpQueryAdapterInfoCaptured(
                     pQueryAdapterInfo->PrivateDriverDataSize));
         }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
         case KMTQAITYPE_MULTIPLANEOVERLAY_SUPPORT:
         {
             D3DKMT_MULTIPLANEOVERLAY_SUPPORT Support;
@@ -4795,7 +4795,7 @@ DxgkpQueryAdapterInfoCaptured(
             /* Either DDI generation backs the public check and present. */
             RtlZeroMemory(&Support, sizeof(Support));
             Support.Supported = DxgkPresentCoreMpoV1Supported(
-                                    REACTOS_WDDM_TARGET_LEVEL,
+                                    LIBERNT_WDDM_TARGET_LEVEL,
                                     DxgkMpoSupported(Adapter),
                                     DxgkMpoSupported(Adapter),
                                     TRUE,
@@ -5928,7 +5928,7 @@ DxgkpQueryAdapterInfoWithAccessMode(
     CapturedQuery = *pQueryAdapterInfo;
     if (!DxgkpQueryAdapterInfoMinimumLevel((UINT)CapturedQuery.Type,
                                            &MinimumLevel) ||
-        REACTOS_WDDM_TARGET_LEVEL < MinimumLevel)
+        LIBERNT_WDDM_TARGET_LEVEL < MinimumLevel)
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -6669,7 +6669,7 @@ DxgkpSubmitVirtGpuCommandEscape(
  *
  * These functions wrap the Lock/Unlock/Escape logic so they can be called
  * both from the IOCTL dispatch (with IRP context) and from the
- * REACTOS_WIN32K_DXGKRNL_INTERFACE exchange (without IRP context).
+ * WIN32K_DXGKRNL_INTERFACE exchange (without IRP context).
  * ====================================================================== */
 
 /* Windows LockCommon waits on the fence values stored on the allocation.
@@ -6965,7 +6965,7 @@ DxgkpEscapeCaptured(
     UINT             DmaBufferBytes;
     NTSTATUS         Status;
     BOOLEAN          MiniportCallbackAcquired = FALSE;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
     PDXGKRNL_SYNC_OBJECT CpuEventSyncObject = NULL;
     D3DDDI_DRIVERESCAPE_CPUEVENTUSAGE *CpuEventUsage = NULL;
     UINT64 OriginalKmdCpuEvent = 0;
@@ -7068,7 +7068,7 @@ DxgkpEscapeCaptured(
         goto Cleanup;
     }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
     if (pEscape->Flags.DriverKnownEscape)
     {
         CONST D3DDDI_DRIVERESCAPETYPE *KnownEscapeType;
@@ -7299,7 +7299,7 @@ DxgkpEscapeCaptured(
         DxgkReleaseKmdCall(Adapter);
 
 Cleanup:
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000)
     if (CpuEventUsage != NULL)
         CpuEventUsage->hKmdCpuEvent = OriginalKmdCpuEvent;
     if (CpuEventSyncObject != NULL)
@@ -7536,7 +7536,7 @@ DxgkSetContextSchedulingPriority(
     return Status;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
 static NTSTATUS
 DxgkpSetContextInProcessSchedulingPriority(
     _In_ D3DKMT_HANDLE ContextHandle,
@@ -7633,7 +7633,7 @@ DxgkGetDeviceState(
         return Status;
 
     if (!DxgkpGetDeviceStateMinimumLevel(pData->StateType, &MinimumLevel) ||
-        REACTOS_WDDM_TARGET_LEVEL < MinimumLevel)
+        LIBERNT_WDDM_TARGET_LEVEL < MinimumLevel)
     {
         DxgkDereferenceDevice(Device);
         return STATUS_INVALID_PARAMETER;
@@ -7665,7 +7665,7 @@ DxgkGetDeviceState(
             break;
         }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         case D3DKMT_DEVICESTATE_PAGE_FAULT:
             Status = DxgkDeviceGetPageFaultState(
                          Device,
@@ -7675,7 +7675,7 @@ DxgkGetDeviceState(
             break;
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
         case D3DKMT_DEVICESTATE_PRESENT_QUEUE:
             Status = DxgkPresentGetQueueLimitState(Device, pData->PresentQueueState.VidPnSourceId, &pData->PresentQueueState.bQueuedPresentLimitReached);
             break;
@@ -9569,7 +9569,7 @@ DxgkpReclaimResourceAllocationSnapshots(
     return Status;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 static NTSTATUS
 DxgkpReclaimResourceAllocationSnapshots3(
     _In_reads_(ResourceCount)
@@ -9675,7 +9675,7 @@ DxgkWaitForVerticalBlankEvent(
     return Status;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 static NTSTATUS
 DxgkpOpenDwmVerticalBlankEvent(
     _In_ D3DKMT_HANDLE hAdapter,
@@ -9806,13 +9806,13 @@ DxgkOfferAllocations(
         DxgkDereferenceDevice(Device);
         return STATUS_INVALID_PARAMETER;
     }
-#if (REACTOS_WDDM_TARGET_LEVEL < 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 2000)
     if (pData->Flags.Value != 0)
     {
         DxgkDereferenceDevice(Device);
         return STATUS_INVALID_PARAMETER;
     }
-#elif (REACTOS_WDDM_TARGET_LEVEL < 2100)
+#elif (LIBERNT_WDDM_TARGET_LEVEL < 2100)
     if (pData->Flags.AllowDecommit)
     {
         DxgkDereferenceDevice(Device);
@@ -10041,7 +10041,7 @@ DxgkCreateSynchronizationObject2(
             return STATUS_NOT_SUPPORTED;
     }
 
-    if (REACTOS_WDDM_TARGET_LEVEL < MinimumLevel)
+    if (LIBERNT_WDDM_TARGET_LEVEL < MinimumLevel)
     {
         /* Windows 11, whose reference adapter is itself below the periodic
          * monitored-fence level, refuses that type with
@@ -10095,7 +10095,7 @@ DxgkCreateSynchronizationObject2(
             DxgkDereferenceDevice(Device);
             return STATUS_INVALID_PARAMETER;
         }
-#if (REACTOS_WDDM_TARGET_LEVEL < 3000)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 3000)
         DxgkDereferenceDevice(Device);
         return STATUS_NOT_SUPPORTED;
 #else
@@ -10133,7 +10133,7 @@ DxgkCreateSynchronizationObject2(
         RtlZeroMemory(&SupportedFlags, sizeof(SupportedFlags));
         SupportedFlags.Shared = 1;
         SupportedFlags.NtSecuritySharing = 1;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000) && \
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000) && \
     (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM3_0)
         if (pData->Info.Type == D3DDDI_CPU_NOTIFICATION)
             SupportedFlags.SignalByKmd = 1;
@@ -10764,7 +10764,7 @@ DxgkpReclaimAllocationsPacket(
                      &TotalAllocationCount);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
         if (ThreeStateResults)
         {
             Status = DxgkpReclaimResourceAllocationSnapshots3(
@@ -10799,7 +10799,7 @@ DxgkpReclaimAllocationsPacket(
                  Index < NumAllocations && NT_SUCCESS(Status);
                  ++Index)
             {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
                 if (ThreeStateResults)
                 {
                     Status = DxgkVidMmReclaimReferencedAllocation3(
@@ -10978,7 +10978,7 @@ Cleanup:
         DxgkDereferenceDevice(Device);
     UNREFERENCED_PARAMETER(NumBytesToTrim);
     UNREFERENCED_PARAMETER(PagingQueued);
-#if (REACTOS_WDDM_TARGET_LEVEL < 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL < 2100)
     UNREFERENCED_PARAMETER(ThreeStateResults);
 #endif
     return Status;
@@ -11011,7 +11011,7 @@ DxgkpReclaimAllocations2Packet(
                &Packet->PagingFenceValue);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 static NTSTATUS
 DxgkpReclaimAllocations3Packet(
     _Inout_ PRXGK_RECLAIMALLOCATIONS3_PACKET Packet)
@@ -12322,7 +12322,7 @@ DxgkpReferencePublicOperationNtObject(_In_ ULONGLONG HandleValue)
     return STATUS_NOT_SUPPORTED;
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
 /*
  * D3DKMTGetMultiPlaneOverlayCaps: the miniport's own report, through
  * DxgkDdiGetMultiPlaneOverlayCaps (required of WDDM 2.2 miniports with
@@ -12378,7 +12378,7 @@ DxgkpGetMultiPlaneOverlayCaps(
 }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
 /*
  * D3DKMTCheckMultiPlaneOverlaySupport(2,3): each plane's resource is
  * resolved to the allocation the miniport knows, then the miniport is asked
@@ -12543,16 +12543,132 @@ Cleanup:
 }
 #endif
 
+static BOOLEAN
+DxgkpNodeSupportsTrackedWorkload(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG NodeOrdinal)
+{
+    DXGK_NODEMETADATA Metadata;
+    BOOLEAN Supported;
+
+    PAGED_CODE();
+
+    if (DXGK_CB_FULL(Adapter, DxgkDdiGetNodeMetadata) == NULL ||
+        DXGK_CB_FULL(Adapter, DxgkDdiSetTrackedWorkloadPowerLevel) == NULL)
+    {
+        return FALSE;
+    }
+    if (!DxgkAcquireKmdCall(Adapter))
+        return FALSE;
+    RtlZeroMemory(&Metadata, sizeof(Metadata));
+    Supported = NT_SUCCESS(DXGK_CB_FULL(Adapter, DxgkDdiGetNodeMetadata)(Adapter->MiniportDeviceContext, NodeOrdinal,
+                                                                         &Metadata)) &&
+                Metadata.Flags.SupportTrackedWorkload;
+    DxgkReleaseKmdCall(Adapter);
+    return Supported;
+}
+
+/* Every context of a tracked workload is the caller's, on one device, on a node whose driver tracks workloads */
+static NTSTATUS
+DxgkpCheckTrackedWorkloadContexts(
+    _In_reads_(Count) CONST D3DKMT_HANDLE *Contexts,
+    _In_ ULONG Count)
+{
+    PDXGKRNL_CONTEXT First = NULL;
+    PDXGKRNL_CONTEXT Context;
+    PDXGKRNL_ADAPTER Adapter;
+    PDXGKRNL_DEVICE Device;
+    BOOLEAN Supported = TRUE;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Contexts != NULL);
+    ASSERT(Count != 0);
+
+    for (Index = 0; Index < Count && NT_SUCCESS(Status); ++Index)
+    {
+        Status = DxgkReferenceContextByHandle(Contexts[Index], PsGetCurrentProcess(), &Adapter, &Device, &Context);
+        if (!NT_SUCCESS(Status))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+            break;
+        }
+        ASSERT(Context->Device == Device);
+        if (First != NULL && First->Device != Device)
+            Status = STATUS_INVALID_PARAMETER;
+        else if (Supported)
+            Supported = DxgkpNodeSupportsTrackedWorkload(Adapter, Context->NodeOrdinal);
+        if (First == NULL)
+            First = Context;
+        else
+            DxgkDereferenceContext(Context);
+    }
+    if (First != NULL)
+        DxgkDereferenceContext(First);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return Supported ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+}
+
+/* FIXME: resources are not pinned; vidmm keeps them where it placed them and no paging work is queued */
+static NTSTATUS
+DxgkpPinResources(
+    _In_ D3DKMT_HANDLE DeviceHandle,
+    _In_ D3DKMT_HANDLE PagingQueueHandle,
+    _In_reads_(Count) CONST D3DKMT_HANDLE *Resources,
+    _In_ ULONG Count,
+    _Out_opt_ PULONGLONG PagingFence)
+{
+    PDXGKRNL_PAGING_QUEUE Queue = NULL;
+    PDXGKRNL_ADAPTER QueueAdapter;
+    PDXGKRNL_DEVICE QueueDevice = NULL;
+    PDXGKVMM_RESOURCE Resource;
+    PDXGKRNL_DEVICE Device;
+    NTSTATUS Status;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Resources != NULL);
+    ASSERT(Count != 0);
+
+    Status = DxgkpValidateDeviceHandleForIoctl(DeviceHandle, NULL, &Device);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    for (Index = 0; Index < Count && NT_SUCCESS(Status); ++Index)
+    {
+        Status = DxgkVidMmReferenceResource(Resources[Index], FALSE, Device, &Resource);
+        if (NT_SUCCESS(Status))
+            DxgkVidMmDereferenceResource(Resource);
+    }
+    if (NT_SUCCESS(Status) && PagingFence != NULL && PagingQueueHandle != 0)
+    {
+        Status = DxgkpReferencePagingQueueForPaging(PagingQueueHandle, PsGetCurrentProcess(), &QueueAdapter, &QueueDevice,
+                                                   &Queue);
+        if (NT_SUCCESS(Status) && QueueDevice != Device)
+            Status = STATUS_INVALID_PARAMETER;
+        if (NT_SUCCESS(Status))
+            *PagingFence = DxgkPagingFenceQueueCoreQueryCommitted(&Queue->FenceQueue);
+        if (Queue != NULL)
+        {
+            DxgkpDereferencePagingQueue(Queue);
+            DxgkDereferenceDevice(QueueDevice);
+        }
+    }
+    DxgkDereferenceDevice(Device);
+    return Status;
+}
+
 static NTSTATUS
 DxgkpDispatchPublicOperation(_Inout_ PRXGK_PUBLIC_OPERATION_PACKET Packet)
 {
     PDXGKRNL_ADAPTER Adapter;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     DXGKARG_GETPOSTCOMPOSITIONCAPS Caps;
 #endif
     NTSTATUS Status;
 
-    if (Packet == NULL || Packet->Size != sizeof(*Packet) || Packet->Version != RXGK_WDDM_PACKET_VERSION_1 || Packet->Reserved != 0 || Packet->Operation < RxgkPublicAdjustFullscreenGamma || Packet->Operation > RxgkPublicCancelPresents)
+    if (Packet == NULL || Packet->Size != sizeof(*Packet) || Packet->Version != RXGK_WDDM_PACKET_VERSION_1 || Packet->Reserved != 0 || Packet->Operation < RxgkPublicAdjustFullscreenGamma || Packet->Operation > RxgkPublicUnpinResources)
         return STATUS_INVALID_PARAMETER;
 
     switch ((RXGK_PUBLIC_OPERATION)Packet->Operation)
@@ -12604,6 +12720,26 @@ DxgkpDispatchPublicOperation(_Inout_ PRXGK_PUBLIC_OPERATION_PACKET Packet)
             return STATUS_INVALID_PARAMETER;
         }
 
+        case RxgkPublicCheckTrackedWorkloadContexts:
+            if (Packet->Pointer0 == 0 || Packet->DataSize == 0)
+                return STATUS_INVALID_PARAMETER;
+            return DxgkpCheckTrackedWorkloadContexts((CONST D3DKMT_HANDLE *)(ULONG_PTR)Packet->Pointer0, Packet->DataSize);
+
+        case RxgkPublicPinResources:
+        case RxgkPublicUnpinResources:
+        {
+            ULONGLONG PagingFence = 0;
+
+            if (Packet->Pointer0 == 0 || Packet->DataSize == 0)
+                return STATUS_INVALID_PARAMETER;
+            Status = DxgkpPinResources(Packet->Handle0, Packet->Handle1, (CONST D3DKMT_HANDLE *)(ULONG_PTR)Packet->Pointer0,
+                                       Packet->DataSize,
+                                       Packet->Operation == RxgkPublicPinResources ? &PagingFence : NULL);
+            if (NT_SUCCESS(Status))
+                Packet->Value0 = PagingFence;
+            return Status;
+        }
+
         case RxgkPublicOpenNtHandleFromName:
         case RxgkPublicOpenSyncObjectNtHandleFromName:
         {
@@ -12637,7 +12773,7 @@ DxgkpDispatchPublicOperation(_Inout_ PRXGK_PUBLIC_OPERATION_PACKET Packet)
             return Status;
         }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
         case RxgkPublicGetPostCompositionCaps:
             Status = DxgkpValidateAdapterVidPnSourceForIoctl(Packet->Handle0, Packet->Handle1, &Adapter);
             if (!NT_SUCCESS(Status))
@@ -13065,7 +13201,7 @@ DxgkpDispatchBufferedIoctlWorker(
     NTSTATUS Status;
 
     MinimumLevel = DxgkpKmtIoctlMinimumConfiguredLevel(IoControlCode);
-    if (MinimumLevel == 0 || REACTOS_WDDM_TARGET_LEVEL < MinimumLevel)
+    if (MinimumLevel == 0 || LIBERNT_WDDM_TARGET_LEVEL < MinimumLevel)
         return STATUS_NOT_SUPPORTED;
 
     switch (IoControlCode)
@@ -13131,7 +13267,7 @@ DxgkpDispatchBufferedIoctlWorker(
             return Status;
         }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
         case IOCTL_D3DKMT_ISFEATUREENABLED:
         {
             if (InputLength < sizeof(RXGK_ISFEATUREENABLED_PACKET) ||
@@ -13152,7 +13288,7 @@ DxgkpDispatchBufferedIoctlWorker(
         }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
         case IOCTL_D3DKMT_SETFSEBLOCK:
         case IOCTL_D3DKMT_QUERYFSEBLOCK:
         {
@@ -13160,7 +13296,7 @@ DxgkpDispatchBufferedIoctlWorker(
         }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
         case IOCTL_D3DKMT_CREATEHWCONTEXT:
         case IOCTL_D3DKMT_DESTROYHWCONTEXT:
         {
@@ -13168,7 +13304,7 @@ DxgkpDispatchBufferedIoctlWorker(
         }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2300)
         case IOCTL_D3DKMT_SETMONITORCOLORSPACETRANSFORM:
         {
             return KmtRequest->Internal ? STATUS_NOT_SUPPORTED : STATUS_ACCESS_DENIED;
@@ -13441,7 +13577,7 @@ DxgkpDispatchBufferedIoctlWorker(
             }
 
             /*
-             * ReactOS currently has two D3DKMT transport paths:
+             * LiberNT currently has two D3DKMT transport paths:
              *   - win32k WDDM bridge: IRP_MJ_INTERNAL_DEVICE_CONTROL
              *   - direct user runtimes/tests: IRP_MJ_DEVICE_CONTROL from user mode
              *   - CDD/EngDeviceIoControl: IRP_MJ_DEVICE_CONTROL from kernel mode
@@ -13628,7 +13764,7 @@ DxgkpDispatchBufferedIoctlWorker(
             return Status;
         }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         case IOCTL_D3DKMT_GETRESOURCEPRESENTPRIVATEDRIVERDATA:
         {
             PRXGK_GETRESOURCEPRESENTPRIVATE_PACKET Packet;
@@ -13798,7 +13934,7 @@ DxgkpDispatchBufferedIoctlWorker(
             return Status;
         }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
         case IOCTL_D3DKMT_UPDATEALLOCATIONPROPERTY:
         {
             PRXGK_UPDATEALLOCATIONPROPERTY_PACKET Packet;
@@ -14063,7 +14199,7 @@ DxgkpDispatchBufferedIoctlWorker(
             return Status;
         }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
         case IOCTL_RXGK_CHECKMULTIPLANEOVERLAYSUPPORT:
         {
             if (SystemBuffer == NULL || InputLength < sizeof(RXGK_CHECKMPO_PACKET) ||
@@ -14076,7 +14212,7 @@ DxgkpDispatchBufferedIoctlWorker(
         }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
         case IOCTL_RXGK_GETMULTIPLANEOVERLAYCAPS:
         {
             if (SystemBuffer == NULL ||
@@ -14848,7 +14984,11 @@ DxgkpDispatchBufferedIoctlWorker(
 
         case IOCTL_D3DKMT_CHECKEXCLUSIVEOWNERSHIP:
         {
-            return STATUS_NOT_SUPPORTED;
+            if (OutputLength < sizeof(ULONG) || SystemBuffer == NULL)
+                return STATUS_BUFFER_TOO_SMALL;
+            *(PULONG)SystemBuffer = DxgkVidPnHasExclusiveOwner() ? 1 : 0;
+            KmtRequest->Information = sizeof(ULONG);
+            return STATUS_SUCCESS;
         }
 
         case IOCTL_D3DKMT_WAITFORIDLE:
@@ -14890,7 +15030,7 @@ DxgkpDispatchBufferedIoctlWorker(
             }
         }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
         case IOCTL_D3DKMT_GETSHAREDRESOURCEADAPTERLUID:
         {
             PRXGK_GETSHAREDRESOURCEADAPTERLUID_PACKET Packet;
@@ -15141,7 +15281,7 @@ DxgkpDispatchBufferedIoctlWorker(
             return DxgkpSetCompositorSourceOwner(Packet);
         }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         case IOCTL_D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP:
         {
             PRXGK_QUERYVIDPNEXCLUSIVEOWNERSHIP_PACKET Packet;
@@ -15188,7 +15328,7 @@ DxgkpDispatchBufferedIoctlWorker(
         }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
         case IOCTL_D3DKMT_SETCONTEXTINPROCESSPRIORITY:
         case IOCTL_D3DKMT_GETCONTEXTINPROCESSPRIORITY:
         {
@@ -15676,7 +15816,7 @@ DxgkpDispatchBufferedIoctlWorker(
             return Status;
         }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
         case IOCTL_D3DKMT_GETDWMVERTICALBLANKEVENT:
         {
             PRXGK_GETDWMVERTICALBLANKEVENT_PACKET Packet;
@@ -15929,7 +16069,7 @@ DxgkpDispatchBufferedIoctlWorker(
              *
              * win32k sends a DXGKRNL_INTERFACE_EXCHANGE_IN describing its
              * expected version and buffer size.  dxgkrnl validates and fills
-             * the output buffer with a REACTOS_WIN32K_DXGKRNL_INTERFACE
+             * the output buffer with a WIN32K_DXGKRNL_INTERFACE
              * populated with function pointers to the IOCTL-forwarding stubs.
              *
              * Since the actual D3DKMT handlers live inside dxgkrnl's IOCTL
@@ -15939,7 +16079,7 @@ DxgkpDispatchBufferedIoctlWorker(
              * and that all callbacks can be populated.
             */
             PDXGKRNL_INTERFACE_EXCHANGE_IN pExchangeIn;
-            PREACTOS_WIN32K_DXGKRNL_INTERFACE pInterface;
+            PWIN32K_DXGKRNL_INTERFACE pInterface;
             ULONG Version;
             ULONG InterfaceSize;
 
@@ -15956,13 +16096,13 @@ DxgkpDispatchBufferedIoctlWorker(
             if (InputLength >= sizeof(*pExchangeIn) &&
                 pExchangeIn->ConfiguredWddmLevel != 0 &&
                 pExchangeIn->ConfiguredWddmLevel !=
-                    REACTOS_WDDM_TARGET_LEVEL)
+                    LIBERNT_WDDM_TARGET_LEVEL)
             {
                 DXGKRNL_WARN(
                     "IOCTL_DXGKRNL_EXCHANGE_INTERFACE: caller WDDM level "
                     "%lu does not match configured level %lu\n",
                     pExchangeIn->ConfiguredWddmLevel,
-                    (ULONG)REACTOS_WDDM_TARGET_LEVEL);
+                    (ULONG)LIBERNT_WDDM_TARGET_LEVEL);
                 return STATUS_REVISION_MISMATCH;
             }
 
@@ -16001,133 +16141,133 @@ DxgkpDispatchBufferedIoctlWorker(
              * dxgkrnl's D3DKMT handler function pointers.  win32k uses these
              * to call directly into dxgkrnl without going through IOCTLs.
              */
-            pInterface = (PREACTOS_WIN32K_DXGKRNL_INTERFACE)SystemBuffer;
+            pInterface = (PWIN32K_DXGKRNL_INTERFACE)SystemBuffer;
             RtlZeroMemory(pInterface, InterfaceSize);
 
             /* Populate the interface with dxgkrnl's D3DKMT handlers */
-            pInterface->RxgkIntPfnPresent            = DxgkPresentCallback;
-            pInterface->RxgkIntPfnQueryAdapterInfo    = (PDXGADAPTER_QUERYADAPTERINFO)DxgkQueryAdapterInfo;
-            pInterface->RxgkIntPfnRender              = (PDXGADAPTER_RENDER)DxgkRender;
-            pInterface->RxgkIntPfnCreateAllocation    = (PDXGADAPTER_CREATEALLOCATION)DxgkCreateAllocation;
-            pInterface->RxgkIntPfnCloseAdapter        = (PDXGADAPTER_CLOSEADAPTER)DxgkCloseAdapter;
-            pInterface->RxgkIntPfnCreateContext        = (PDXGADAPTER_CREATECONTEXT)DxgkCreateContext;
-            pInterface->RxgkIntPfnCreateDevice         = (PDXGADAPTER_CREATEDEVICE)DxgkCreateDevice;
-            pInterface->RxgkIntPfnDestroyContext        = (PDXGADAPTER_DESTROYCONTEXT)DxgkDestroyContext;
-            pInterface->RxgkIntPfnDestroyDevice        = (PDXGADAPTER_DESTROYDEVICE)DxgkDestroyDevice;
-            pInterface->RxgkIntPfnDestroyAllocation    = (PDXGADAPTER_DESTROYALLOCATION)DxgkDestroyAllocation;
-            pInterface->RxgkIntPfnGetDisplayModeList   = (PDXGADAPTER_GETDISPLAYMODELIST)DxgkGetDisplayModeList;
-            pInterface->RxgkIntPfnSetDisplayMode       = (PDXGADAPTER_SETDISPLAYMODE)DxgkSetDisplayMode;
-            pInterface->RxgkIntPfnSetVidPnSourceOwner  = (PDXGADAPTER_SETVIDPNSOURCEOWNER)DxgkSetVidPnSourceOwner;
-            pInterface->RxgkIntPfnGetSharedPrimaryHandle = (PDXGADAPTER_GETSHAREDPRIMARYHANDLE)DxgkGetSharedPrimaryHandle;
-            pInterface->RxgkIntPfnQueryResourceInfo    = (PDXGADAPTER_QUERYRESOURCEINFO)DxgkQueryResourceInfo;
-            pInterface->RxgkIntPfnOpenResource         = (PDXGADAPTER_OPENRESOURCE)DxgkOpenResource;
-            pInterface->RxgkIntPfnEscape               = (PDXGADAPTER_ESCAPE)DxgkEscape;
-            pInterface->RxgkIntPfnCreateSynchronizationObject = (PDXGADAPTER_CREATESYNCHRONIZATIONOBJECT)DxgkCreateSynchronizationObject;
-            pInterface->RxgkIntPfnDestroySynchronizationObject = (PDXGADAPTER_DESTROYSYNCHRONIZATIONOBJECT)DxgkDestroySynchronizationObject;
-            pInterface->RxgkIntPfnSignalSynchronizationObject = (PDXGADAPTER_SIGNALSYNCHRONIZATIONOBJECT)DxgkSignalSynchronizationObject;
-            pInterface->RxgkIntPfnWaitForSynchronizationObject = (PDXGADAPTER_WAITFORSYNCHRONIZATIONOBJECT)DxgkWaitForSynchronizationObject;
-            pInterface->RxgkIntPfnLock                 = (PDXGADAPTER_LOCK)DxgkLock;
-            pInterface->RxgkIntPfnUnlock               = (PDXGADAPTER_UNLOCK)DxgkUnlock;
-            pInterface->RxgkIntPfnCheckMonitorPowerState = (PDXGADAPTER_CHECKMONITORPOWERSTATE)DxgkCheckMonitorPowerState;
-            pInterface->RxgkIntPfnCheckOcclusion       = (PDXGADAPTER_CHECKOCCLUSION)DxgkCheckOcclusion;
-            pInterface->RxgkIntPfnCreateOverlay        = (PDXGADAPTER_CREATEOVERLAY)DxgkCreateOverlay;
-            pInterface->RxgkIntPfnDestroyOverlay       = (PDXGADAPTER_DESTROYOVERLAY)DxgkDestroyOverlay;
-            pInterface->RxgkIntPfnFlipOverlay          = (PDXGADAPTER_FLIPOVERLAY)DxgkFlipOverlay;
-            pInterface->RxgkIntPfnUpdateOverlay        = (PDXGADAPTER_UPDATEOVERLAY)DxgkUpdateOverlay;
-            pInterface->RxgkIntPfnGetContextSchedulingPriority = (PDXGADAPTER_GETCONTEXTSCHEDULINGPRIORITY)DxgkGetContextSchedulingPriority;
-            pInterface->RxgkIntPfnGetDeviceState       = (PDXGADAPTER_GETDEVICESTATE)DxgkGetDeviceState;
-            pInterface->RxgkIntPfnSetContextSchedulingPriority = (PDXGADAPTER_SETCONTEXTSCHEDULINGPRIORITY)DxgkSetContextSchedulingPriority;
-            pInterface->RxgkIntPfnGetMultisampleMethodList = (PDXGADAPTER_GETMULTISAMPLEMETHODLIST)DxgkGetMultisampleMethodList;
-            pInterface->RxgkIntPfnGetPresentHistory    = (PDXGADAPTER_GETPRESENTHISTORY)DxgkGetPresentHistory;
-            pInterface->RxgkIntPfnGetRuntimeData       = (PDXGADAPTER_GETRUNTIMEDATA)DxgkGetRuntimeData;
-            pInterface->RxgkIntPfnGetScanLine          = (PDXGADAPTER_GETSCANLINE)DxgkGetScanLine;
-            pInterface->RxgkIntPfnInvalidateActiveVidPn = (PDXGADAPTER_INVALIDATEACTIVEVIDPN)DxgkInvalidateActiveVidPn;
-            pInterface->RxgkIntPfnPollDisplayChildren  = (PDXGADAPTER_POLLDISPLAYCHILDREN)DxgkPollDisplayChildren;
-            pInterface->RxgkIntPfnQueryAllocationResidency = (PDXGADAPTER_QUERYALLOCATIONRESIDENCY)DxgkQueryAllocationResidency;
-            pInterface->RxgkIntPfnQueryStatistics      = (PDXGADAPTER_QUERYSTATISTICS)DxgkQueryStatistics;
-            pInterface->RxgkIntPfnReleaseProcessVidPnSourceOwners = (PDXGADAPTER_RELEASEPROCESSVIDPNSOURCEOWNERS)DxgkReleaseProcessVidPnSourceOwners;
-            pInterface->RxgkIntPfnSetAllocationPriority = (PDXGADAPTER_SETALLOCATIONPRIORITY)DxgkSetAllocationPriority;
-            pInterface->RxgkIntPfnSetDisplayPrivateDriverFormat = (PDXGADAPTER_SETDISPLAYPRIVATEDRIVERFORMAT)DxgkSetDisplayPrivateDriverFormat;
-            pInterface->RxgkIntPfnSetGammaRamp         = (PDXGADAPTER_SETGAMMARAMP)DxgkSetGammaRamp;
-            pInterface->RxgkIntPfnSetQueuedLimit       = (PDXGADAPTER_SETQUEUEDLIMIT)DxgkSetQueuedLimit;
-            pInterface->RxgkIntPfnWaitForIdle          = (PDXGADAPTER_WAITFORIDLE)DxgkWaitForIdle;
-            pInterface->RxgkIntPfnWaitForVerticalBlankEvent = (PDXGADAPTER_WAITFORVERTICALBLANKEVENT)DxgkWaitForVerticalBlankEvent;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
-            pInterface->RxgkIntPfnEnumAdapters         = (PDXGADAPTER_ENUMADAPTERS)DxgkEnumAdapters;
-            pInterface->RxgkIntPfnOpenAdapterFromLuid  = (PDXGADAPTER_OPENADAPTERFROMLUID)DxgkOpenAdapterFromLuid;
-            pInterface->RxgkIntPfnOfferAllocations     = (PDXGADAPTER_OFFERALLOCATIONS)DxgkOfferAllocations;
-            pInterface->RxgkIntPfnReclaimAllocations   = (PDXGADAPTER_RECLAIMALLOCATIONS)DxgkReclaimAllocations;
-            pInterface->RxgkIntPfnSetVidPnSourceOwner1 = (PDXGADAPTER_SETVIDPNSOURCEOWNER1)DxgkSetVidPnSourceOwner1;
-            pInterface->RxgkIntPfnWaitForVerticalBlankEvent2 = (PDXGADAPTER_WAITFORVERTICALBLANKEVENT2)DxgkWaitForVerticalBlankEvent2;
+            pInterface->W32kPfnPresent            = DxgkPresentCallback;
+            pInterface->W32kPfnQueryAdapterInfo    = (PDXGK_W32K_QUERYADAPTERINFO)DxgkQueryAdapterInfo;
+            pInterface->W32kPfnRender              = (PDXGK_W32K_RENDER)DxgkRender;
+            pInterface->W32kPfnCreateAllocation    = (PDXGK_W32K_CREATEALLOCATION)DxgkCreateAllocation;
+            pInterface->W32kPfnCloseAdapter        = (PDXGK_W32K_CLOSEADAPTER)DxgkCloseAdapter;
+            pInterface->W32kPfnCreateContext        = (PDXGK_W32K_CREATECONTEXT)DxgkCreateContext;
+            pInterface->W32kPfnCreateDevice         = (PDXGK_W32K_CREATEDEVICE)DxgkCreateDevice;
+            pInterface->W32kPfnDestroyContext        = (PDXGK_W32K_DESTROYCONTEXT)DxgkDestroyContext;
+            pInterface->W32kPfnDestroyDevice        = (PDXGK_W32K_DESTROYDEVICE)DxgkDestroyDevice;
+            pInterface->W32kPfnDestroyAllocation    = (PDXGK_W32K_DESTROYALLOCATION)DxgkDestroyAllocation;
+            pInterface->W32kPfnGetDisplayModeList   = (PDXGK_W32K_GETDISPLAYMODELIST)DxgkGetDisplayModeList;
+            pInterface->W32kPfnSetDisplayMode       = (PDXGK_W32K_SETDISPLAYMODE)DxgkSetDisplayMode;
+            pInterface->W32kPfnSetVidPnSourceOwner  = (PDXGK_W32K_SETVIDPNSOURCEOWNER)DxgkSetVidPnSourceOwner;
+            pInterface->W32kPfnGetSharedPrimaryHandle = (PDXGK_W32K_GETSHAREDPRIMARYHANDLE)DxgkGetSharedPrimaryHandle;
+            pInterface->W32kPfnQueryResourceInfo    = (PDXGK_W32K_QUERYRESOURCEINFO)DxgkQueryResourceInfo;
+            pInterface->W32kPfnOpenResource         = (PDXGK_W32K_OPENRESOURCE)DxgkOpenResource;
+            pInterface->W32kPfnEscape               = (PDXGK_W32K_ESCAPE)DxgkEscape;
+            pInterface->W32kPfnCreateSynchronizationObject = (PDXGK_W32K_CREATESYNCHRONIZATIONOBJECT)DxgkCreateSynchronizationObject;
+            pInterface->W32kPfnDestroySynchronizationObject = (PDXGK_W32K_DESTROYSYNCHRONIZATIONOBJECT)DxgkDestroySynchronizationObject;
+            pInterface->W32kPfnSignalSynchronizationObject = (PDXGK_W32K_SIGNALSYNCHRONIZATIONOBJECT)DxgkSignalSynchronizationObject;
+            pInterface->W32kPfnWaitForSynchronizationObject = (PDXGK_W32K_WAITFORSYNCHRONIZATIONOBJECT)DxgkWaitForSynchronizationObject;
+            pInterface->W32kPfnLock                 = (PDXGK_W32K_LOCK)DxgkLock;
+            pInterface->W32kPfnUnlock               = (PDXGK_W32K_UNLOCK)DxgkUnlock;
+            pInterface->W32kPfnCheckMonitorPowerState = (PDXGK_W32K_CHECKMONITORPOWERSTATE)DxgkCheckMonitorPowerState;
+            pInterface->W32kPfnCheckOcclusion       = (PDXGK_W32K_CHECKOCCLUSION)DxgkCheckOcclusion;
+            pInterface->W32kPfnCreateOverlay        = (PDXGK_W32K_CREATEOVERLAY)DxgkCreateOverlay;
+            pInterface->W32kPfnDestroyOverlay       = (PDXGK_W32K_DESTROYOVERLAY)DxgkDestroyOverlay;
+            pInterface->W32kPfnFlipOverlay          = (PDXGK_W32K_FLIPOVERLAY)DxgkFlipOverlay;
+            pInterface->W32kPfnUpdateOverlay        = (PDXGK_W32K_UPDATEOVERLAY)DxgkUpdateOverlay;
+            pInterface->W32kPfnGetContextSchedulingPriority = (PDXGK_W32K_GETCONTEXTSCHEDULINGPRIORITY)DxgkGetContextSchedulingPriority;
+            pInterface->W32kPfnGetDeviceState       = (PDXGK_W32K_GETDEVICESTATE)DxgkGetDeviceState;
+            pInterface->W32kPfnSetContextSchedulingPriority = (PDXGK_W32K_SETCONTEXTSCHEDULINGPRIORITY)DxgkSetContextSchedulingPriority;
+            pInterface->W32kPfnGetMultisampleMethodList = (PDXGK_W32K_GETMULTISAMPLEMETHODLIST)DxgkGetMultisampleMethodList;
+            pInterface->W32kPfnGetPresentHistory    = (PDXGK_W32K_GETPRESENTHISTORY)DxgkGetPresentHistory;
+            pInterface->W32kPfnGetRuntimeData       = (PDXGK_W32K_GETRUNTIMEDATA)DxgkGetRuntimeData;
+            pInterface->W32kPfnGetScanLine          = (PDXGK_W32K_GETSCANLINE)DxgkGetScanLine;
+            pInterface->W32kPfnInvalidateActiveVidPn = (PDXGK_W32K_INVALIDATEACTIVEVIDPN)DxgkInvalidateActiveVidPn;
+            pInterface->W32kPfnPollDisplayChildren  = (PDXGK_W32K_POLLDISPLAYCHILDREN)DxgkPollDisplayChildren;
+            pInterface->W32kPfnQueryAllocationResidency = (PDXGK_W32K_QUERYALLOCATIONRESIDENCY)DxgkQueryAllocationResidency;
+            pInterface->W32kPfnQueryStatistics      = (PDXGK_W32K_QUERYSTATISTICS)DxgkQueryStatistics;
+            pInterface->W32kPfnReleaseProcessVidPnSourceOwners = (PDXGK_W32K_RELEASEPROCESSVIDPNSOURCEOWNERS)DxgkReleaseProcessVidPnSourceOwners;
+            pInterface->W32kPfnSetAllocationPriority = (PDXGK_W32K_SETALLOCATIONPRIORITY)DxgkSetAllocationPriority;
+            pInterface->W32kPfnSetDisplayPrivateDriverFormat = (PDXGK_W32K_SETDISPLAYPRIVATEDRIVERFORMAT)DxgkSetDisplayPrivateDriverFormat;
+            pInterface->W32kPfnSetGammaRamp         = (PDXGK_W32K_SETGAMMARAMP)DxgkSetGammaRamp;
+            pInterface->W32kPfnSetQueuedLimit       = (PDXGK_W32K_SETQUEUEDLIMIT)DxgkSetQueuedLimit;
+            pInterface->W32kPfnWaitForIdle          = (PDXGK_W32K_WAITFORIDLE)DxgkWaitForIdle;
+            pInterface->W32kPfnWaitForVerticalBlankEvent = (PDXGK_W32K_WAITFORVERTICALBLANKEVENT)DxgkWaitForVerticalBlankEvent;
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
+            pInterface->W32kPfnEnumAdapters         = (PDXGK_W32K_ENUMADAPTERS)DxgkEnumAdapters;
+            pInterface->W32kPfnOpenAdapterFromLuid  = (PDXGK_W32K_OPENADAPTERFROMLUID)DxgkOpenAdapterFromLuid;
+            pInterface->W32kPfnOfferAllocations     = (PDXGK_W32K_OFFERALLOCATIONS)DxgkOfferAllocations;
+            pInterface->W32kPfnReclaimAllocations   = (PDXGK_W32K_RECLAIMALLOCATIONS)DxgkReclaimAllocations;
+            pInterface->W32kPfnSetVidPnSourceOwner1 = (PDXGK_W32K_SETVIDPNSOURCEOWNER1)DxgkSetVidPnSourceOwner1;
+            pInterface->W32kPfnWaitForVerticalBlankEvent2 = (PDXGK_W32K_WAITFORVERTICALBLANKEVENT2)DxgkWaitForVerticalBlankEvent2;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
-            pInterface->RxgkIntPfnCreateSynchronizationObject2 = (PDXGADAPTER_CREATESYNCHRONIZATIONOBJECT2)DxgkCreateSynchronizationObject2;
-            pInterface->RxgkIntPfnWaitForSynchronizationObject2 = (PDXGADAPTER_WAITFORSYNCHRONIZATIONOBJECT2)DxgkWaitForSynchronizationObject2;
-            pInterface->RxgkIntPfnSignalSynchronizationObject2 = (PDXGADAPTER_SIGNALSYNCHRONIZATIONOBJECT2)DxgkSignalSynchronizationObject2;
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1105)
+            pInterface->W32kPfnCreateSynchronizationObject2 = (PDXGK_W32K_CREATESYNCHRONIZATIONOBJECT2)DxgkCreateSynchronizationObject2;
+            pInterface->W32kPfnWaitForSynchronizationObject2 = (PDXGK_W32K_WAITFORSYNCHRONIZATIONOBJECT2)DxgkWaitForSynchronizationObject2;
+            pInterface->W32kPfnSignalSynchronizationObject2 = (PDXGK_W32K_SIGNALSYNCHRONIZATIONOBJECT2)DxgkSignalSynchronizationObject2;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
-            pInterface->RxgkIntPfnMakeResident =
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
+            pInterface->W32kPfnMakeResident =
                 DxgkpDirectMakeResident;
-            pInterface->RxgkIntPfnEvict =
+            pInterface->W32kPfnEvict =
                 DxgkpDirectEvict;
-            pInterface->RxgkIntPfnQueryVideoMemoryInfo = (PDXGADAPTER_QUERYVIDEOMEMORYINFO)DxgkQueryVideoMemoryInfo;
-            pInterface->RxgkIntPfnCreatePagingQueue    = (PDXGADAPTER_CREATEPAGINGQUEUE)DxgkCreatePagingQueue;
-            pInterface->RxgkIntPfnDestroyPagingQueue   = (PDXGADAPTER_DESTROYPAGINGQUEUE)DxgkDestroyPagingQueue;
-            pInterface->RxgkIntPfnReserveGpuVirtualAddress =
+            pInterface->W32kPfnQueryVideoMemoryInfo = (PDXGK_W32K_QUERYVIDEOMEMORYINFO)DxgkQueryVideoMemoryInfo;
+            pInterface->W32kPfnCreatePagingQueue    = (PDXGK_W32K_CREATEPAGINGQUEUE)DxgkCreatePagingQueue;
+            pInterface->W32kPfnDestroyPagingQueue   = (PDXGK_W32K_DESTROYPAGINGQUEUE)DxgkDestroyPagingQueue;
+            pInterface->W32kPfnReserveGpuVirtualAddress =
                 DxgkpDirectReserveGpuVirtualAddress;
-            pInterface->RxgkIntPfnMapGpuVirtualAddress =
+            pInterface->W32kPfnMapGpuVirtualAddress =
                 DxgkpDirectMapGpuVirtualAddress;
-            pInterface->RxgkIntPfnFreeGpuVirtualAddress =
+            pInterface->W32kPfnFreeGpuVirtualAddress =
                 DxgkpDirectFreeGpuVirtualAddress;
-            pInterface->RxgkIntPfnUpdateGpuVirtualAddress =
+            pInterface->W32kPfnUpdateGpuVirtualAddress =
                 DxgkpDirectUpdateGpuVirtualAddress;
-            pInterface->RxgkIntPfnWaitForSynchronizationObjectFromCpu =
+            pInterface->W32kPfnWaitForSynchronizationObjectFromCpu =
                 DxgkpDirectWaitForSynchronizationObjectFromCpu;
-            pInterface->RxgkIntPfnSignalSynchronizationObjectFromCpu =
+            pInterface->W32kPfnSignalSynchronizationObjectFromCpu =
                 DxgkpDirectSignalSynchronizationObjectFromCpu;
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
             if (Version >= DXGKRNL_INTERFACE_VERSION_2)
             {
-                pInterface->RxgkIntPfnCreateContextVirtual = (PDXGADAPTER_CREATECONTEXTVIRTUAL)DxgkCreateContextVirtual;
-                pInterface->RxgkIntPfnSubmitCommand = (PDXGADAPTER_SUBMITCOMMAND)DxgkSubmitCommand;
+                pInterface->W32kPfnCreateContextVirtual = (PDXGK_W32K_CREATECONTEXTVIRTUAL)DxgkCreateContextVirtual;
+                pInterface->W32kPfnSubmitCommand = (PDXGK_W32K_SUBMITCOMMAND)DxgkSubmitCommand;
             }
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1105)
             if (Version >= DXGKRNL_INTERFACE_VERSION_3)
-                pInterface->RxgkIntPfnCreateAllocation2 = (PDXGADAPTER_CREATEALLOCATION2)DxgkCreateAllocation2;
+                pInterface->W32kPfnCreateAllocation2 = (PDXGK_W32K_CREATEALLOCATION2)DxgkCreateAllocation2;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
             if (Version >= DXGKRNL_INTERFACE_VERSION_4)
-                pInterface->RxgkIntPfnGetAllocationPriority = (PDXGADAPTER_GETALLOCATIONPRIORITY)DxgkGetAllocationPriority;
+                pInterface->W32kPfnGetAllocationPriority = (PDXGK_W32K_GETALLOCATIONPRIORITY)DxgkGetAllocationPriority;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1105)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1105)
             if (Version >= DXGKRNL_INTERFACE_VERSION_5)
-                pInterface->RxgkIntPfnOpenSynchronizationObject = (PDXGADAPTER_OPENSYNCHRONIZATIONOBJECT)DxgkOpenSynchronizationObject;
+                pInterface->W32kPfnOpenSynchronizationObject = (PDXGK_W32K_OPENSYNCHRONIZATIONOBJECT)DxgkOpenSynchronizationObject;
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
             if (Version >= DXGKRNL_INTERFACE_VERSION_6)
             {
-                pInterface->RxgkIntPfnWaitForSynchronizationObjectFromGpu = (PDXGADAPTER_WAITFORSYNCHRONIZATIONOBJECTFROMGPU)DxgkWaitForSynchronizationObjectFromGpu;
-                pInterface->RxgkIntPfnSignalSynchronizationObjectFromGpu = (PDXGADAPTER_SIGNALSYNCHRONIZATIONOBJECTFROMGPU)DxgkSignalSynchronizationObjectFromGpu;
-                pInterface->RxgkIntPfnSignalSynchronizationObjectFromGpu2 = (PDXGADAPTER_SIGNALSYNCHRONIZATIONOBJECTFROMGPU2)DxgkSignalSynchronizationObjectFromGpu2;
+                pInterface->W32kPfnWaitForSynchronizationObjectFromGpu = (PDXGK_W32K_WAITFORSYNCHRONIZATIONOBJECTFROMGPU)DxgkWaitForSynchronizationObjectFromGpu;
+                pInterface->W32kPfnSignalSynchronizationObjectFromGpu = (PDXGK_W32K_SIGNALSYNCHRONIZATIONOBJECTFROMGPU)DxgkSignalSynchronizationObjectFromGpu;
+                pInterface->W32kPfnSignalSynchronizationObjectFromGpu2 = (PDXGK_W32K_SIGNALSYNCHRONIZATIONOBJECTFROMGPU2)DxgkSignalSynchronizationObjectFromGpu2;
             }
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
             if (Version >= DXGKRNL_INTERFACE_VERSION_7)
             {
-                pInterface->RxgkIntPfnGetDwmVerticalBlankEvent =
-                    (PDXGADAPTER_GETDWMVERTICALBLANKEVENT)
+                pInterface->W32kPfnGetDwmVerticalBlankEvent =
+                    (PDXGK_W32K_GETDWMVERTICALBLANKEVENT)
                         DxgkGetDwmVerticalBlankEvent;
-                pInterface->RxgkIntPfnSetSyncRefreshCountWaitTarget =
-                    (PDXGADAPTER_SETSYNCREFRESHCOUNTWAITTARGET)
+                pInterface->W32kPfnSetSyncRefreshCountWaitTarget =
+                    (PDXGK_W32K_SETSYNCREFRESHCOUNTWAITTARGET)
                         DxgkSetSyncRefreshCountWaitTarget;
             }
 #endif
 
             if (Version >= DXGKRNL_INTERFACE_VERSION_8)
-                pInterface->RxgkIntPfnDispatchKmtIoctl = DxgkDispatchKmtIoctlDirect;
+                pInterface->W32kPfnDispatchKmtIoctl = DxgkDispatchKmtIoctlDirect;
 
             KmtRequest->Information = InterfaceSize;
 
@@ -16140,7 +16280,7 @@ DxgkpDispatchBufferedIoctlWorker(
     }
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 /*
  * The exchanged table is a kernel-private interface.  Its callers must pass
  * an already captured top-level packet and kernel-resident embedded arrays.
@@ -16361,7 +16501,7 @@ DxgkpIsBufferedKmtIoctl(
         case IOCTL_D3DKMT_OPENADAPTERFROMLUID:
         case IOCTL_D3DKMT_CLOSEADAPTER:
         case IOCTL_D3DKMT_QUERYADAPTERINFO:
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
         case IOCTL_D3DKMT_ISFEATUREENABLED:
 #endif
         case IOCTL_D3DKMT_GETDISPLAYMODELIST:
@@ -16379,10 +16519,10 @@ DxgkpIsBufferedKmtIoctl(
         case IOCTL_D3DKMT_RENDER:
         case IOCTL_D3DKMT_PRESENT:
         case IOCTL_D3DKMT_PRESENTOVERLAYS:
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
         case IOCTL_RXGK_CHECKMULTIPLANEOVERLAYSUPPORT:
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
         case IOCTL_RXGK_GETMULTIPLANEOVERLAYCAPS:
 #endif
         case IOCTL_D3DKMT_WAITFORSYNCHRONIZATIONOBJECT:
@@ -16402,29 +16542,29 @@ DxgkpIsBufferedKmtIoctl(
         case IOCTL_D3DKMT_GETRESOURCEPRESENTPRIVATEDRIVERDATA:
         case IOCTL_D3DKMT_INVALIDATECACHE:
         case IOCTL_D3DKMT_RECLAIMALLOCATIONS2:
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
         case IOCTL_D3DKMT_GETDWMVERTICALBLANKEVENT:
         case IOCTL_D3DKMT_SETSYNCREFRESHCOUNTWAITTARGET:
         case IOCTL_D3DKMT_GETSHAREDRESOURCEADAPTERLUID:
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1300)
         case IOCTL_D3DKMT_SETCONTEXTINPROCESSPRIORITY:
         case IOCTL_D3DKMT_GETCONTEXTINPROCESSPRIORITY:
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         case IOCTL_D3DKMT_QUERYVIDPNEXCLUSIVEOWNERSHIP:
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
         case IOCTL_D3DKMT_UPDATEALLOCATIONPROPERTY:
         case IOCTL_D3DKMT_RECLAIMALLOCATIONS3:
         case IOCTL_D3DKMT_SETFSEBLOCK:
         case IOCTL_D3DKMT_QUERYFSEBLOCK:
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
         case IOCTL_D3DKMT_CREATEHWCONTEXT:
         case IOCTL_D3DKMT_DESTROYHWCONTEXT:
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2300)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2300)
         case IOCTL_D3DKMT_SETMONITORCOLORSPACETRANSFORM:
 #endif
         case IOCTL_D3DKMT_PUBLIC_OPERATION:
@@ -16663,6 +16803,12 @@ DxgkDispatchDeviceControl(
         return Status;
     }
 
+    if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_DXGK_WIN32K_HANDOVER &&
+        !DxgkpIsAdapterFdo(DeviceObject))
+    {
+        return DxgkpDispatchWin32kHandOver(Irp, Stack);
+    }
+
     if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_ACPI_EVAL_METHOD &&
         DeviceObject->DeviceExtension != NULL &&
         *(PULONG)DeviceObject->DeviceExtension == DXGK_CHILD_PDO_SIGNATURE)
@@ -16710,7 +16856,7 @@ DxgkDispatchDeviceControl(
             MinimumLevel = DxgkpKmtIoctlMinimumConfiguredLevel(
                 Stack->Parameters.DeviceIoControl.IoControlCode);
             if (MinimumLevel == 0 ||
-                REACTOS_WDDM_TARGET_LEVEL < MinimumLevel)
+                LIBERNT_WDDM_TARGET_LEVEL < MinimumLevel)
             {
                 Status = STATUS_NOT_SUPPORTED;
                 Irp->IoStatus.Information = 0;
@@ -16771,4 +16917,64 @@ DxgkDispatchDeviceControl(
     Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return Status;
+}
+
+NTSTATUS
+DxgkW32kEnumAdapters2(
+    _Inout_ D3DKMT_ENUMADAPTERS2 *Enum,
+    _In_ KPROCESSOR_MODE BufferMode)
+{
+    PAGED_CODE();
+    ASSERT(Enum != NULL);
+    return DxgkpEnumAdapters2(Enum, BufferMode);
+}
+
+NTSTATUS
+DxgkW32kPollDisplayChildren(
+    _In_ CONST D3DKMT_POLLDISPLAYCHILDREN *Poll)
+{
+    PAGED_CODE();
+    ASSERT(Poll != NULL);
+    return DxgkPollDisplayChildren(Poll);
+}
+
+NTSTATUS
+DxgkW32kRegisterDwmProcess(VOID)
+{
+    PAGED_CODE();
+    return DxgkRegisterDwmProcess();
+}
+
+BOOLEAN
+DxgkW32kIsDwmProcess(
+    _In_ PEPROCESS Process)
+{
+    ASSERT(Process != NULL);
+    return DxgkpIsDwmProcess(Process);
+}
+
+NTSTATUS
+DxgkW32kGetSharedResourceAdapterLuid(
+    _Inout_ D3DKMT_GETSHAREDRESOURCEADAPTERLUID *Query)
+{
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
+    RXGK_GETSHAREDRESOURCEADAPTERLUID_PACKET Packet;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Query != NULL);
+
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Size = RXGK_GETSHAREDRESOURCEADAPTERLUID_PACKET_V1_SIZE;
+    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.GlobalShareHandle = Query->hGlobalShare;
+    Packet.NtHandle = (ULONGLONG)(ULONG_PTR)Query->hNtHandle;
+    Status = DxgkpGetSharedResourceAdapterLuid(&Packet);
+    Query->AdapterLuid.LowPart = Packet.AdapterLuidLowPart;
+    Query->AdapterLuid.HighPart = Packet.AdapterLuidHighPart;
+    return Status;
+#else
+    UNREFERENCED_PARAMETER(Query);
+    return STATUS_NOT_SUPPORTED;
+#endif
 }

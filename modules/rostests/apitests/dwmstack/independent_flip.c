@@ -13,9 +13,8 @@
 #include <dxgi1_4.h>
 #include <dwmapi.h>
 #include <libernt/dwmflip.h>
+#include <apitest_dwmcall.h>
 
-typedef DWORD_PTR (NTAPI *CALL_ONE_PARAM)(DWORD_PTR, DWORD);
-static CALL_ONE_PARAM Call;
 static DWM_FLIP_STATS Active;
 static HWND Window;
 static IDXGISwapChain *Chain;
@@ -33,7 +32,7 @@ Observe(void)
     DWM_FLIP_QUERY Query = {0};
     Query.Exchange.StructSize = sizeof(Query.Exchange);
     Query.Exchange.Action = DWM_DX_SURFACE_FLIP_STATS;
-    if ((LONG)Call((DWORD_PTR)&Query, DWM_ROUTINE_DXSURFACE) != 0)
+    if (CallCompositor((ULONG_PTR)&Query, W32kDwmDxSurface) != 0)
         ZeroMemory(&Query, sizeof(Query));
     return Query.Stats;
 }
@@ -126,6 +125,7 @@ static BOOL
 Promote(const char *Event, BOOL Submit)
 {
     DWM_FLIP_STATS After;
+    CURSORINFO Pointer = {sizeof(Pointer)};
 
     if (Submit)
     {
@@ -133,9 +133,12 @@ Promote(const char *Event, BOOL Submit)
     }
     ok_hr(DwmFlush(), S_OK);
     After = Observe();
+    GetCursorInfo(&Pointer);
     ok(After.Nominations && After.Grants > Active.Grants && After.Window == (ULONG_PTR)Window,
-       "%s: never nominated or not granted, nominations %I64u grants %I64u revoked %I64u window %I64x expected %p\n",
-       Event, After.Nominations, After.Grants, After.Revocations, After.Window, Window);
+       "%s: never nominated or not granted, nominations %I64u grants %I64u revoked %I64u window %I64x expected %p, "
+       "foreground %p, pointer %p flags %lx\n",
+       Event, After.Nominations, After.Grants, After.Revocations, After.Window, Window, GetForegroundWindow(),
+       Pointer.hCursor, Pointer.flags);
     if (RequireLatch)
         ok(After.Scanout, "%s: no scanout grant\n", Event);
     if (After.Scanout)
@@ -285,7 +288,7 @@ Events(int Width, int Height)
     Fake.StructSize = sizeof(Fake);
     Fake.Action = DWM_DX_SURFACE_NOMINATE;
     Fake.Window = (ULONG_PTR)Window;
-    ok((LONG)Call((DWORD_PTR)&Fake, DWM_ROUTINE_DXSURFACE) == (LONG)0xc0000022, "Producer nomination accepted\n");
+    ok(CallCompositor((ULONG_PTR)&Fake, W32kDwmDxSurface) == (LONG)0xc0000022, "Producer nomination accepted\n");
     ok(SetWindowPos(Window, NULL, 1, 0, Width, Height, SWP_NOZORDER), "Move failed\n");
     Blocked("move");
     ok(MoveWindow(Window, 0, 0, Width, Height, TRUE), "Restoring position failed\n");
@@ -299,9 +302,13 @@ Events(int Width, int Height)
     Overlaps(Width, Height);
     if (Active.SoftwarePointer)
     {
+        /* Without any mouse input since the start the pointer is suppressed */
+        mouse_event(MOUSEEVENTF_MOVE, 1, 0, 0, 0);
         SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
         Seen = Observe();
-        ok(!Seen.Window && Seen.Pointers > Active.Pointers && Seen.EventRevocations > Active.EventRevocations, "Software pointer did not revoke\n");
+        ok(!Seen.Window && Seen.Pointers > Active.Pointers && Seen.EventRevocations > Active.EventRevocations,
+           "Software pointer did not revoke: window %I64x, pointers %I64u after %I64u, revocations %I64u after %I64u\n",
+           Seen.Window, Seen.Pointers, Active.Pointers, Seen.EventRevocations, Active.EventRevocations);
         SetCursor(NULL);
         Promote("pointer hidden", TRUE);
     }
@@ -415,14 +422,23 @@ ExitOwner(void)
     PROCESS_INFORMATION Process;
     WCHAR Path[MAX_PATH], Command[MAX_PATH + 64];
     DWORD Result = 1;
-    DWM_FLIP_STATS Before = Observe(), After;
+    DWM_FLIP_STATS Before, After;
     GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
     wsprintfW(Command, L"\"%s\" independent_flip child", Path);
-    if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &Start, &Process))
+    Start.dwFlags = STARTF_USESTDHANDLES;
+    Start.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    Start.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    Start.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    /* Started while this process is in the foreground, so that it may take the foreground when the owner is hidden */
+    if (!CreateProcessW(Path, Command, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, NULL, &Start, &Process))
     {
         ok(0, "Owner process failed %lu\n", GetLastError());
         return;
     }
+    ShowWindow(Window, SW_HIDE);
+    Blocked("owner hidden");
+    Before = Observe();
+    ResumeThread(Process.hThread);
     WaitForSingleObject(Process.hProcess, INFINITE);
     GetExitCodeProcess(Process.hProcess, &Result);
     CloseHandle(Process.hThread);
@@ -461,9 +477,9 @@ START_TEST(independent_flip)
     HRESULT Hr;
 
     RequireLatch = !Child && winetest_get_mainargs(&Args) > 2 && !strcmp(Args[2], "mock");
-    Call = (CALL_ONE_PARAM)GetProcAddress(GetModuleHandleW(L"win32u.dll"), "NtUserCallOneParam");
-    ok(Call != NULL, "No compositor exchange\n");
-    if (!Call) return;
+    RealExtEscape = FindExtEscape();
+    ok(RealExtEscape != NULL, "No compositor exchange\n");
+    if (!RealExtEscape) return;
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpfnWndProc = OwnerProc;
     Class.lpszClassName = L"FlipObserver";
@@ -535,8 +551,6 @@ START_TEST(independent_flip)
             EnumWindows(ShowTaskbar, FALSE);
             Replacement();
             Events(Width, Height);
-            ShowWindow(Window, SW_HIDE);
-            Blocked("owner hidden");
             ExitOwner();
             ok(SetPropW(GetDesktopWindow(), DWM_PROP_COMPOSITION_HOLD, ULongToHandle(GetTickCount() | 1)), "Cannot hold restore\n");
             ShowWindow(Window, SW_SHOW);

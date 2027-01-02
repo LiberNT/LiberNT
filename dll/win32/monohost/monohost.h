@@ -125,6 +125,11 @@ extern HRESULT check_monodata_assembly(REFCLSID clsid);
 
 extern MonoDomain* get_root_domain(void);
 
+#ifdef __LIBERNT__
+#define CONFIG_PATH_SIZE (MAX_PATH + ARRAY_SIZE(L".config") - 1)
+extern BOOL get_config_path(const WCHAR *exefile, WCHAR *config_path);
+#endif
+
 extern HRESULT ICLRRuntimeInfo_GetRuntimeHost(ICLRRuntimeInfo *iface, RuntimeHost **result);
 
 extern HRESULT MetaDataDispenser_CreateInstance(IUnknown **ppUnk);

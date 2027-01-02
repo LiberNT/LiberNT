@@ -12,6 +12,21 @@
 #include "drivers/directx/dxgkrnl/d3dkmt.c"
 #include <hostrt.h>
 
+VOID DxgkGpuVaReapRetiredPageTables(PDXGKRNL_ADAPTER Adapter, BOOLEAN Force)
+{
+    HOST_CHECK(Force && Adapter->MiniportDeviceStopped);
+    while (Adapter->RetiredPageTables.Next != NULL)
+        ExFreePool(CONTAINING_RECORD(PopEntryList(&Adapter->RetiredPageTables), DXGKRNL_GPUVA_PAGE_TABLE, RetiredListEntry));
+}
+
+static VOID RetirePageTable(PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGKRNL_GPUVA_PAGE_TABLE Table = ExAllocatePoolZero(NonPagedPool, sizeof(*Table), TAG_VIDMM_ALLOC);
+
+    HOST_CHECK(Table != NULL);
+    PushEntryList(&Adapter->RetiredPageTables, &Table->RetiredListEntry);
+}
+
 static DXGKRNL_SHARED_RESOURCE_OBJECT Shared[3];
 static ULONG SharedCount;
 static OBJECT_TYPE SharedType;
@@ -183,6 +198,10 @@ static VOID StopWithHandles(BOOLEAN Removed)
     OtherDevice.Adapter = &Other;
     KeInitializeEvent(&Stopping.VidMmBackingsDrainedEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Stopping.VidMmDestroyWorkersDrainedEvent, NotificationEvent, TRUE);
+    ExInitializeFastMutex(&Stopping.RetiredBackingLock);
+    InitializeListHead(&Stopping.RetiredBackingListHead);
+    ExInitializeFastMutex(&Other.RetiredBackingLock);
+    InitializeListHead(&Other.RetiredBackingListHead);
     KeInitializeEvent(&Other.VidMmBackingsDrainedEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Other.VidMmDestroyWorkersDrainedEvent, NotificationEvent, TRUE);
     StoppingDevice.OwnerProcess = OtherDevice.OwnerProcess = PsGetCurrentProcess();
@@ -193,7 +212,12 @@ static VOID StopWithHandles(BOOLEAN Removed)
     Second = Share(NewResource(&Stopping, &StoppingDevice));
     HOST_CHECK(NT_SUCCESS(Resolve(First)) && NT_SUCCESS(Resolve(Second)) && NT_SUCCESS(Resolve(Kept)));
 
+    RetirePageTable(&Stopping);
+    RetirePageTable(&Stopping);
+    RetirePageTable(&Other);
     Stop(&Stopping, Removed);
+    HOST_CHECK_MSG(Stopping.RetiredPageTables.Next == NULL, "the stop leaves page tables of processes that are gone");
+    HOST_CHECK(Other.RetiredPageTables.Next != NULL);
     HOST_CHECK_MSG(Resolve(First) == STATUS_INVALID_HANDLE, "a handle still opens the first resource of a stopped adapter");
     HOST_CHECK_MSG(Resolve(Second) == STATUS_INVALID_HANDLE, "a handle still opens the second resource of a stopped adapter");
     HOST_CHECK_MSG(NT_SUCCESS(Resolve(Kept)), "the handle of another adapter's resource was lost");

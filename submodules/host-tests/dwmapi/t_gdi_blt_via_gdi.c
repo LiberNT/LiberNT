@@ -5,19 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#define VOID void
-typedef void *PVOID;
-typedef char CHAR;
-typedef short SHORT;
-typedef int LONG;
-#define WIN32_LEAN_AND_MEAN
-#define _RTLFUNCS_H
-#include <ntstatus.h>
-#define WIN32_NO_STATUS
-#include <windows.h>
-ULONG NTAPI RtlNtStatusToDosError(LONG Status);
-#define MAXULONG 0xffffffff
-#include "../../../dll/win32/dwmapi/dxsurface.c"
+#include "dll/win32/dwmapi/dxsurface.c"
+#include <hostcheck.h>
 
 #include <stdio.h>
 
@@ -26,11 +15,6 @@ ULONG NTAPI RtlNtStatusToDosError(LONG Status);
 
 static BOOL SystemMemory;
 static ULONG IssueCalls, CancelCalls, QueryCalls;
-static int Checks, Failures;
-
-#define CHECK(Condition) \
-    do { ++Checks; if (!(Condition)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #Condition); ++Failures; } } while (0)
-
 int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File, const char *Function, const int Line, const char *Format, ...) { return 0; }
 ULONG NTAPI RtlNtStatusToDosError(NTSTATUS Status) { return Status == STATUS_NOT_SUPPORTED ? ERROR_NOT_SUPPORTED : ERROR_GEN_FAILURE; }
 BOOL WINAPI InitOnceExecuteOnce(PINIT_ONCE InitOnce, PINIT_ONCE_FN InitFn, PVOID Parameter, PVOID *Context) { return InitFn(InitOnce, Parameter, Context); }
@@ -79,32 +63,32 @@ NTSTATUS APIENTRY D3DKMTQueryResourceInfo(D3DKMT_QUERYRESOURCEINFO *Query)
     return STATUS_SUCCESS;
 }
 
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+LONG NTAPI DwmKmDxSurface(ULONG_PTR Param)
 {
     DWM_DX_SURFACE_EXCHANGE *Exchange = (DWM_DX_SURFACE_EXCHANGE *)Param;
 
-    if (Routine != DWM_ROUTINE_DXSURFACE || Exchange->StructSize != sizeof(*Exchange) || Exchange->Window != (ULONG_PTR)WINDOW)
-        return (DWORD_PTR)STATUS_INVALID_PARAMETER;
+    if (Exchange->StructSize != sizeof(*Exchange) || Exchange->Window != (ULONG_PTR)WINDOW)
+        return STATUS_INVALID_PARAMETER;
     if (Exchange->Action == DWM_DX_SURFACE_CANCEL_GDI)
     {
         ++CancelCalls;
-        return (DWORD_PTR)STATUS_SUCCESS;
+        return STATUS_SUCCESS;
     }
     if (Exchange->Action != DWM_DX_SURFACE_ISSUE_GDI)
-        return (DWORD_PTR)STATUS_INVALID_PARAMETER;
+        return STATUS_INVALID_PARAMETER;
     ++IssueCalls;
     if (SystemMemory)
     {
         Exchange->Flags = DWM_DX_ISSUE_GDI_SYSTEM_MEMORY;
         Exchange->GlobalShare = 0;
         Exchange->UpdateId = 0;
-        return (DWORD_PTR)STATUS_SUCCESS;
+        return STATUS_SUCCESS;
     }
     Exchange->Flags = 0;
     Exchange->GlobalShare = SHARE;
     Exchange->UpdateId = 9;
     Exchange->Info = Info();
-    return (DWORD_PTR)STATUS_SUCCESS;
+    return STATUS_SUCCESS;
 }
 
 static HRESULT
@@ -126,24 +110,23 @@ int main(void)
 
     SystemMemory = TRUE;
     Result = Request(&Surface, &UpdateId, &Format);
-    CHECK(Result == DWM_S_GDI_REDIRECTION_SURFACE_BLT_VIA_GDI);
-    CHECK(Surface == NULL);
-    CHECK(UpdateId == 0);
-    CHECK(Format == 0);
-    CHECK(IssueCalls == 1);
-    CHECK(QueryCalls == 0);
-    CHECK(CancelCalls == 0);
+    HOST_CHECK(Result == DWM_S_GDI_REDIRECTION_SURFACE_BLT_VIA_GDI);
+    HOST_CHECK(Surface == NULL);
+    HOST_CHECK(UpdateId == 0);
+    HOST_CHECK(Format == 0);
+    HOST_CHECK(IssueCalls == 1);
+    HOST_CHECK(QueryCalls == 0);
+    HOST_CHECK(CancelCalls == 0);
 
     SystemMemory = FALSE;
     Result = Request(&Surface, &UpdateId, &Format);
-    CHECK(Result == DWM_S_GDI_REDIRECTION_SURFACE);
-    CHECK(Surface == (HANDLE)(ULONG_PTR)SHARE);
-    CHECK(UpdateId == 9);
-    CHECK(Format == D3DDDIFMT_A8R8G8B8);
-    CHECK(IssueCalls == 2);
-    CHECK(QueryCalls == 1);
-    CHECK(CancelCalls == 0);
+    HOST_CHECK(Result == DWM_S_GDI_REDIRECTION_SURFACE);
+    HOST_CHECK(Surface == (HANDLE)(ULONG_PTR)SHARE);
+    HOST_CHECK(UpdateId == 9);
+    HOST_CHECK(Format == D3DDDIFMT_A8R8G8B8);
+    HOST_CHECK(IssueCalls == 2);
+    HOST_CHECK(QueryCalls == 1);
+    HOST_CHECK(CancelCalls == 0);
 
-    printf("%s: %d checks, %d failures\n", __FILE__, Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

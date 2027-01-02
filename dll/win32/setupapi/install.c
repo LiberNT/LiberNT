@@ -2431,6 +2431,69 @@ static BOOL FixupServiceBinaryPath(
     return TRUE;
 }
 
+static BOOL DeleteOneService(
+    IN PINFCONTEXT Context,
+    IN UINT GlobalFlags)
+{
+    WCHAR ServiceName[MAX_SERVICE_NAME_LEN + 1], LogType[LINE_LEN], EventName[LINE_LEN], Path[2 * LINE_LEN + 64];
+    SC_HANDLE hSCManager, hService;
+    SERVICE_STATUS Status;
+    DWORD Error = ERROR_SUCCESS;
+    LSTATUS rc;
+    INT Flags;
+
+    if (!SetupGetStringFieldW(Context, 1, ServiceName, ARRAY_SIZE(ServiceName), NULL) || !ServiceName[0])
+    {
+        SetLastError(ERROR_BAD_SERVICE_INSTALLSECT);
+        return FALSE;
+    }
+    if (!SetupGetIntField(Context, 2, &Flags))
+        Flags = 0;
+    Flags |= GlobalFlags;
+
+    hSCManager = OpenSCManagerW(NULL, SERVICES_ACTIVE_DATABASE, SC_MANAGER_CONNECT);
+    if (hSCManager == NULL)
+        return FALSE;
+
+    hService = OpenServiceW(hSCManager, ServiceName, DELETE | SERVICE_STOP);
+    if (hService == NULL)
+    {
+        Error = GetLastError();
+    }
+    else
+    {
+        if (Flags & SPSVCINST_STOPSERVICE)
+            ControlService(hService, SERVICE_CONTROL_STOP, &Status);
+        if (!DeleteService(hService))
+            Error = GetLastError();
+        CloseServiceHandle(hService);
+    }
+    CloseServiceHandle(hSCManager);
+
+    if (Error != ERROR_SUCCESS && Error != ERROR_SERVICE_DOES_NOT_EXIST && Error != ERROR_SERVICE_MARKED_FOR_DELETE)
+    {
+        SetLastError(Error);
+        return FALSE;
+    }
+
+    if (Flags & SPSVCINST_DELETEEVENTLOGENTRY)
+    {
+        if (!SetupGetStringFieldW(Context, 3, LogType, ARRAY_SIZE(LogType), NULL) || !LogType[0])
+            lstrcpyW(LogType, L"System");
+        if (!SetupGetStringFieldW(Context, 4, EventName, ARRAY_SIZE(EventName), NULL) || !EventName[0])
+            lstrcpynW(EventName, ServiceName, ARRAY_SIZE(EventName));
+        swprintf(Path, ARRAY_SIZE(Path), L"%s\\EventLog\\%s\\%s", REGSTR_PATH_SERVICES, LogType, EventName);
+        rc = RegDeleteTreeW(HKEY_LOCAL_MACHINE, Path);
+        if (rc != ERROR_SUCCESS && rc != ERROR_FILE_NOT_FOUND)
+        {
+            SetLastError(rc);
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
 static BOOL InstallOneService(
     struct DeviceInfoSet *list,
     IN HINF hInf,
@@ -2800,6 +2863,7 @@ SetupInstallServicesFromInfSectionExW(
         INT ServiceFlags;
         INFCONTEXT ContextService;
         BOOL bNeedReboot = FALSE;
+        const UINT DeleteFlags = Flags & (SPSVCINST_DELETEEVENTLOGENTRY | SPSVCINST_STOPSERVICE);
 
         /* Parse 'Include' and 'Needs' directives */
         iterate_section_fields(InfHandle, SectionName, Include, include_callback, NULL);
@@ -2834,6 +2898,17 @@ SetupInstallServicesFromInfSectionExW(
         {
             SetLastError(ERROR_SECTION_NOT_FOUND);
             goto done;
+        }
+
+        for (ret = SetupFindFirstLineW(InfHandle, SectionName, L"DelService", &ContextService);
+             ret;
+             ret = SetupFindNextMatchLineW(&ContextService, L"DelService", &ContextService))
+        {
+            if (!DeleteOneService(&ContextService, DeleteFlags))
+            {
+                ret = FALSE;
+                goto done;
+            }
         }
 
         ret = SetupFindFirstLineW(InfHandle, SectionName, AddService, &ContextService);

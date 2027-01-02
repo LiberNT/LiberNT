@@ -78,6 +78,13 @@ CheckBadPaths(PCWSTR Root)
         Path[Length] = Length % 50 ? L'x' : L'\\';
     Path[Length] = UNICODE_NULL;
     CheckBadPath(L"long path", Path, ERROR_PATH_NOT_FOUND);
+    for (; Length < 32766; ++Length)
+        Path[Length] = Length % 50 ? L'x' : L'\\';
+    Path[Length] = UNICODE_NULL;
+    CheckBadPath(L"longest string", Path, ERROR_PATH_NOT_FOUND);
+    Path[Length++] = L'x';
+    Path[Length] = UNICODE_NULL;
+    CheckBadPath(L"one past the longest string", Path, ERROR_FILENAME_EXCED_RANGE);
     for (; Length < 35000; ++Length)
         Path[Length] = Length % 50 ? L'x' : L'\\';
     Path[Length] = UNICODE_NULL;

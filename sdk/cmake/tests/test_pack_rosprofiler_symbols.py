@@ -54,9 +54,9 @@ class PackRosprofilerSymbolsTests(unittest.TestCase):
             output_dir = Path(temp) / 'symbols'
             preinstall_list = Path(temp) / 'preinstall.txt'
             preinstall_list.write_text(
-                f'reactos/system32/a.bin={payload_a}\r\n'
+                f'libernt/system32/a.bin={payload_a}\r\n'
                 f'\r\n'
-                f'reactos/system32/b;1.bin={payload_b}\n',
+                f'libernt/system32/b;1.bin={payload_b}\n',
                 encoding='utf-8',
             )
             result = self.run_script(output_dir, preinstall_list)

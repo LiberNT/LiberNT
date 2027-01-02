@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     he-IL resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine he.po translation
+ */
+
+LANGUAGE LANG_HEBREW, SUBLANG_DEFAULT
+
+SYSMENU MENU
+{
+    MENUITEM "&שחזור", 61728
+    MENUITEM "ה&זזה", 61456
+    MENUITEM "ג&ודל", 61440
+    MENUITEM "מז&עור", 61472
+    MENUITEM "ה&גדלה", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&סגירה\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&שחזור", 61728
+    MENUITEM "ה&זזה", 61456
+    MENUITEM "ג&ודל", 61440
+    MENUITEM "מז&עור", 61472
+    MENUITEM "ה&גדלה", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&סגירה\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "Nex&t\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&ביטול", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "ג&זירה", WM_CUT
+        MENUITEM "ה&עתקה", WM_COPY
+        MENUITEM "ה&דבקה", WM_PASTE
+        MENUITEM "מ&חיקה", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "בחירת ה&כול", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "שגיאה"
+    IDS_MDI_MOREWINDOWS "חלונות &נוספים..."
+    IDS_STRING_OK, "אישור"
+    IDS_STRING_CANCEL, "ביטול"
+    IDS_STRING_ABORT, "&סיום"
+    IDS_STRING_RETRY, "&ניסיון חוזר"
+    IDS_STRING_IGNORE, "ה&תעלמות"
+    IDS_STRING_YES, "&כן"
+    IDS_STRING_NO, "&לא"
+    IDS_STRING_CLOSE, "&סגירה"
+    IDS_STRING_HELP, "עזרה"
+    IDS_STRING_TRYAGAIN, "&ניסיון חוזר"
+    IDS_STRING_CONTINUE, "ה&משך"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "בחירת חלון"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "אישור", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "ביטול", IDCANCEL, 120, 100, 35, 14
+END

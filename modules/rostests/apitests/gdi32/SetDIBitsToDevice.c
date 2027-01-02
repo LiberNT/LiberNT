@@ -758,11 +758,43 @@ Test_SetDIBitsToDevice_Origin(void)
     DeleteDC(hdc);
 }
 
+static void
+Test_SetDIBitsToDevice_TopDownRle(void)
+{
+    static const BYTE ajBits[] = { 8, 1, 0, 0, 8, 1, 0, 1 };
+    struct
+    {
+        BITMAPINFOHEADER bmiHeader;
+        RGBQUAD bmiColors[256];
+    } bmi;
+    HDC hdc = CreateCompatibleDC(NULL);
+    UINT i;
+    INT ret;
+
+    for (i = 0; i < 4; i++)
+    {
+        ZeroMemory(&bmi, sizeof(bmi));
+        bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+        bmi.bmiHeader.biWidth = 8;
+        bmi.bmiHeader.biHeight = (i & 1) ? -2 : 2;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = (i & 2) ? 4 : 8;
+        bmi.bmiHeader.biCompression = (i & 2) ? BI_RLE4 : BI_RLE8;
+        bmi.bmiHeader.biSizeImage = sizeof(ajBits);
+        SetLastError(0xdeadc0de);
+        ret = SetDIBitsToDevice(hdc, 0, 0, 8, 2, 0, 0, 0, 2, ajBits, (BITMAPINFO *)&bmi, DIB_RGB_COLORS);
+        ok(ret == ((i & 1) ? 0 : 2), "%u: SetDIBitsToDevice returned %d\n", i, ret);
+        ok_err((i & 1) ? ERROR_INVALID_PARAMETER : 0xdeadc0de);
+    }
+    DeleteDC(hdc);
+}
+
 START_TEST(SetDIBitsToDevice)
 {
     ok(GdiToolsInit(), "GdiToolsInit failed\n");
 
     Test_SetDIBitsToDevice_Origin();
+    Test_SetDIBitsToDevice_TopDownRle();
 
     Test_SetDIBitsToDevice_Params();
     Test_SetDIBitsToDevice();

@@ -620,6 +620,14 @@ NtCreateEnlistment(
         return Status;
     }
 
+    /* A kernel resource manager takes the key of an enlistment for its own data */
+    if (PreviousMode != KernelMode &&
+        (OBJECT_TO_OBJECT_HEADER(ResourceManager)->Flags & OB_FLAG_KERNEL_MODE))
+    {
+        ObDereferenceObject(ResourceManager);
+        return STATUS_ACCESS_DENIED;
+    }
+
     Status = ObReferenceObjectByHandle(TransactionHandle,
                                        TRANSACTION_ENLIST,
                                        TmTransactionObjectType,

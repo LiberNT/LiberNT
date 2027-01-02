@@ -12,7 +12,7 @@ C_ASSERT(MAX_SYSCALL_PARAMS - KI_REGISTER_PARAMS <= KI_SERVICE_STACK_PARAMS_MASK
 CODE_SEG("INIT")
 VOID
 NTAPI
-KeCompactServiceTable(
+KiCompactSystemServiceTable(
     _Inout_updates_(Limit) PULONG_PTR Table,
     _In_reads_(Limit) PUCHAR ArgumentBytes,
     _In_ ULONG Limit)
@@ -35,4 +35,6 @@ KeCompactServiceTable(
         Entries[Index] = (LONG)(((ULONG)Offset << KI_SERVICE_OFFSET_SHIFT) | Params);
         ASSERT((ULONG_PTR)KiCompactServiceRoutine(Entries, Index) == Routine);
     }
+
+    KiRecordCompactServiceTable(Table);
 }

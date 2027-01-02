@@ -5,6 +5,6 @@
 
 add_executable(systemsettings_contrast_style_test t_contrast_style.c)
 target_include_directories(systemsettings_contrast_style_test PRIVATE
-    "${REACTOS_HOST_SOURCE_ROOT}/base/applications/systemsettings")
+    "${LIBERNT_HOST_SOURCE_ROOT}/base/applications/systemsettings")
 target_compile_options(systemsettings_contrast_style_test PRIVATE -Wall -Wextra -Werror)
 add_test(NAME systemsettings.contrast_style COMMAND systemsettings_contrast_style_test)

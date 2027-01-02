@@ -129,6 +129,7 @@ struct netconn
     DWORD secure_protocols;
     BOOL check_revocation;
     const CERT_CONTEXT *client_cert;
+    LONG auth_session_id; /* session that sent NTLM or Negotiate on this connection */
 #endif
 };
 

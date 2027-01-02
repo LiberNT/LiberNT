@@ -41,8 +41,9 @@ NTSTATUS NTAPI TestIoDeleteSymbolicLink(PUNICODE_STRING SymbolicLinkName)
     return DeleteStatus;
 }
 
-NTSTATUS NTAPI TestIoCreateSymbolicLink(PUNICODE_STRING SymbolicLinkName, PUNICODE_STRING DeviceName)
+NTSTATUS NTAPI TestIoCreateSymbolicLink2(PUNICODE_STRING SymbolicLinkName, PIO_SYMBOLIC_LINK_PARAMETERS Parameters)
 {
+    PUNICODE_STRING DeviceName = &Parameters->DeviceName;
     static WCHAR ExpectedTarget[] = L"\\Device\\TargetVolume";
 
     CreateCalls++;

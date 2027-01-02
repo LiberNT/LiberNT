@@ -25,6 +25,31 @@ Ext4WriteBuffer(
     return Irp->UserBuffer;
 }
 
+static
+NTSTATUS
+Ext4ClearNewBlocks(
+    _In_ PEXT4_VCB Vcb,
+    _Inout_updates_(RunCount) PEXT4_RUN Runs,
+    _In_ ULONG RunCount)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Index, Block;
+    PVOID Zeros;
+
+    Zeros = ExAllocatePoolZero(NonPagedPoolNx, Vcb->BlockSize, TAG_EXT4_IO);
+    if (Zeros == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    for (Index = 0; Index < RunCount && NT_SUCCESS(Status); Index++)
+    {
+        if (!Runs[Index].Fresh) continue;
+        for (Block = 0; Block < Runs[Index].Blocks && NT_SUCCESS(Status); Block++)
+            Status = Ext4WriteDevice(Vcb->TargetDeviceObject, (Runs[Index].Physical + Block) * Vcb->BlockSize, Zeros, Vcb->BlockSize);
+        Runs[Index].Fresh = FALSE;
+    }
+    ExFreePoolWithTag(Zeros, TAG_EXT4_IO);
+    return Status;
+}
+
 /* Maps the blocks from FirstBlock on, allocating the missing ones, in one transaction. Stops when the run table is
  * full; *Done tells how many blocks it covered. The same transaction raises the size in the inode to cover them,
  * up to FileSize, so that a crash never leaves blocks past the end of the file. */
@@ -95,6 +120,7 @@ Ext4MapForWrite(
     {
         NTSTATUS Status = Ext4Status(Vcb, Error);
 
+        if (NT_SUCCESS(Status) && Allocated && Vcb->BlockSize > PAGE_SIZE) Status = Ext4ClearNewBlocks(Vcb, Runs, Count);
         Ext4UnlockCore(Vcb);
         if (!NT_SUCCESS(Status)) return Status;
     }
@@ -331,11 +357,8 @@ Ext4SetFileSize(
     if (!NT_SUCCESS(Status)) return Status;
 
     Ext4TouchFcb(Fcb);
-    if (FileObject != NULL && FileObject->SectionObjectPointer != NULL &&
-        FileObject->SectionObjectPointer->SharedCacheMap != NULL)
-    {
+    if (FileObject != NULL && FileObject->SectionObjectPointer != NULL)
         CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
-    }
     return STATUS_SUCCESS;
 }
 
@@ -553,8 +576,9 @@ Ext4CachedWrite(
 
     if (!NT_SUCCESS(Status) && *Extended)
     {
-        if (Fcb->Attr.Size > OldSize) (VOID)Ext4StoreSize(Fcb, OldSize);
+        /* No paging write may map blocks while the blocks past the old end are released */
         ExAcquireResourceExclusiveLite(&Fcb->PagingIoResource, TRUE);
+        if (Fcb->Attr.Size > OldSize) (VOID)Ext4StoreSize(Fcb, OldSize);
         Ext4SetHeaderSizes(Fcb, OldSize);
         ExReleaseResourceLite(&Fcb->PagingIoResource);
         if (FileObject->PrivateCacheMap != NULL) CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);

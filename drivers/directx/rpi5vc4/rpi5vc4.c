@@ -103,7 +103,7 @@ Rpi5Vc4IsRpi5Platform(VOID)
 
     /* Match the stable OEM table id only: firmware revisions vary the OEM id
      * ("RPIFDN" vs "NXPMX6") across tables. */
-    return HalGetCachedAcpiTable(RPI5VC4_ACPI_FADT, NULL, "RPI5") != NULL;
+    return HalGetCachedAcpiTable(RPI5VC4_ACPI_FADT, NULL, "RPI5    ") != NULL;
 }
 
 /* Fixed scanout keeps cursor pixels and backing in cached memory. HVS uses

@@ -122,7 +122,7 @@ ResolveSolidFallbackColor(const DWM_WIN *Window)
     BOOL Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
     BOOL Dark = IsBackdropDark(Window);
 
-    if (Window->CaptionColor != DWM_COLOR_DEFAULT &&
+    if (DWM_COLOR_IS_SET(Window->CaptionColor) &&
         Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT)
     {
         return (COLORREF)Window->CaptionColor;
@@ -317,6 +317,20 @@ DwmBackdropCaptureWindow(const DWM_WIN *Window, const RECTL *BlurRects,
     return TRUE;
 }
 
+/* Use the pending capture in the panel draw so the ink and blur fade together. */
+const DwmGpuBlurResult *
+DwmBackdropPanelCapture(const DWM_WIN *Window)
+{
+    if (!g_Backdrop.PendingValid || g_Backdrop.PendingSurfaceId != Window->SurfaceId ||
+        !g_Backdrop.PendingCapture.Texture || DwmGpuInternalCapturingSnapshot() ||
+        !(Window->LayerFlags & DWM_LWA_ALPHA) || Window->Alpha >= 255 ||
+        (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA)) ||
+        (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) || !Window->BaseUpdateId ||
+        !DwmBackdropIsShellWindowGlass(Window))
+        return NULL;
+    return &g_Backdrop.PendingCapture;
+}
+
 extern "C" BOOL
 DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
                         LONG OriginX, LONG OriginY, ULONG ExplicitBlurRadius)
@@ -399,6 +413,8 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
     }
     else if (Plan.Effect == DwmBackdropEffectGaussianAcrylic)
     {
+        if (DwmBackdropPanelCapture(Window))
+            return TRUE;
         DwmGpuBlurResult Blur;
         if (!MaterialCapture(Window, &Plan, BlurRects, OriginX, OriginY, &Blur))
             return FALSE;

@@ -20,10 +20,25 @@ extern void func_wsearchenv(void);
 extern void func_cwd(void);
 extern void func_directory(void);
 extern void func_environment(void);
+extern void func_timeconv(void);
+extern void func_timefmt(void);
 extern void func_stdio_position(void);
+extern void func_stdio_word_write(void);
+extern void func_stdio_word_read(void);
+extern void func_stdio_word_validate(void);
 extern void func_stdio_block_transfer(void);
+extern void func_stdio_char_narrow(void);
+extern void func_stdio_char_wide(void);
+extern void func_stdio_char_text(void);
 extern void func_stdio_character_transfer(void);
+extern void func_stdio_gets(void);
+extern void func_stdio_gets_secure(void);
+extern void func_stdio_getws(void);
+extern void func_stdio_getws_secure(void);
 extern void func_stdio_wide_transfer(void);
+extern void func_stdio_puts(void);
+extern void func_stdio_putws(void);
+extern void func_stdio_puts_text(void);
 extern void func_stdio_buffering(void);
 extern void func_stdio_file_reopen(void);
 extern void func_stdio_nolock_narrow(void);
@@ -33,14 +48,28 @@ extern void func_stdio_lock_file(void);
 extern void func_stdio_open_close(void);
 extern void func_stdio_file_management(void);
 extern void func_lowio_create(void);
+extern void func_lowio_read(void);
+extern void func_lowio_write(void);
+extern void func_lowio_pipe_create(void);
+extern void func_lowio_pipe_binary(void);
+extern void func_lowio_pipe_text(void);
+extern void func_lowio_dup(void);
+extern void func_lowio_dup2(void);
+extern void func_lowio_close(void);
 extern void func_locking_modes(void);
 extern void func_locking_regions(void);
 extern void func_locking_validation(void);
+extern void func_global_stream_accessors(void);
+extern void func_global_mode_accessors(void);
+extern void func_global_misc_accessors(void);
 extern void func_stdio_stream_state(void);
 extern void func_tempname_mktemp(void);
 extern void func_tempname_wmktemp(void);
 extern void func_tempname_tempnam(void);
 extern void func_tempname_tmpnam(void);
+extern void func_time_tz_globals(void);
+extern void func_time_tzname_get(void);
+extern void func_time_tz_globals_child(void);
 extern void func_time_asctime(void);
 extern void func_time_ctime(void);
 extern void func_time_strdate(void);
@@ -54,17 +83,22 @@ extern void func_filemeta_fstat(void);
 extern void func_filemeta_access(void);
 extern void func_filemeta_chmod(void);
 extern void func_stdio_format_out(void);
+extern void func_stdio_printf(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_fdopen(void);
 extern void func_stdio_fdopen_append(void);
 extern void func_stdio_fdopen_translation(void);
 extern void func_printfa(void);
+extern void func_localepin(void);
 extern void func_stdio_wformat_out(void);
+extern void func_stdio_wprintf(void);
 extern void func_stdio_wformat_in(void);
 extern void func_stdio_vformat_in(void);
 extern void func_stdio_vformat_out(void);
 extern void func_stdio_secure_vformat_out(void);
+extern void func_stdio_printf_secure(void);
 extern void func_stdio_secure_vformat_in(void);
+extern void func_stdio_wprintf_secure(void);
 extern void func_stdio_secure_counted_in(void);
 extern void func_stdio_secure_vformat_out_locale(void);
 extern void func_stdio_secure_vformat_in_locale(void);
@@ -72,6 +106,9 @@ extern void func_stdio_secure_counted_in_locale(void);
 extern void func_stdlib_integer_locale(void);
 extern void func_stdlib_numeric_locale(void);
 extern void func_stdlib_simple_numeric(void);
+extern void func_locale_data_curmax(void);
+extern void func_locale_data_ctype(void);
+extern void func_locale_data_mbctype(void);
 extern void func_locale_info(void);
 extern void func_locale_create(void);
 extern void func_locale_accessors(void);
@@ -94,6 +131,7 @@ extern void func_fenv_rounding(void);
 extern void func_math_edge(void);
 extern void func_math_edge2(void);
 extern void func_math_edge3(void);
+extern void func_matherr_calls(void);
 extern void func_startup_command_line(void);
 extern void func_runtime_app_type(void);
 extern void func_runtime_fmode(void);
@@ -131,6 +169,9 @@ extern void func_runtime_fma3(void);
 extern void func_thread_begin(void);
 extern void func_thread_beginex(void);
 extern void func_thread_beginex_suspend(void);
+extern void func_fpclass_classify(void);
+extern void func_fpclass_finite(void);
+extern void func_fpclass_sign(void);
 extern void func_fphelpers_classify(void);
 extern void func_fphelpers_sign(void);
 extern void func_fphelpers_float_sign(void);
@@ -220,6 +261,8 @@ extern void func_fpcontrol(void);
 extern void func_fpcontrol_set(void);
 extern void func_fpcontrol_reset(void);
 extern void func_fpcontrol_native(void);
+extern void func_fmod(void);
+extern void func__cabs(void);
 extern void func_fmod_special(void);
 extern void func_float_legacy(void);
 extern void func__wctomb_l(void);
@@ -247,6 +290,10 @@ extern void func_wctype_alpha_digit_l(void);
 extern void func_wctype_space_print_l(void);
 extern void func_wctype_mask_symbol_l(void);
 extern void func_wctype_case_ascii_l(void);
+extern void func_ctype_l_alnum_blank(void);
+extern void func_ctype_l_print_xdigit(void);
+extern void func_ctype_l_mask_lead(void);
+extern void func_ctype_legacy(void);
 extern void func_ctype_symbol(void);
 extern void func_ctype_isctype(void);
 extern void func_ctype_locale(void);
@@ -273,6 +320,7 @@ extern void func_iswprint(void);
 extern void func_ceil(void);
 extern void func_strstr(void);
 extern void func_iswupper(void);
+extern void func_floor(void);
 extern void func_nearbyint(void);
 extern void func__mblen_l(void);
 extern void func_iswalpha(void);
@@ -320,9 +368,14 @@ extern void func_ldexp(void);
 extern void func__wcsnicoll_l(void);
 extern void func_gmtime32(void);
 extern void func_heap_alloc(void);
+extern void func_heap_base(void);
+extern void func_heap_handle_check(void);
+extern void func_heap_minimize(void);
+extern void func_heap_walk(void);
 extern void func_heap_resize(void);
 extern void func_heap_aligned_alloc(void);
 extern void func_heap_aligned_realloc(void);
+extern void func_heap_aligned_offset_realloc(void);
 extern void func_ldexp_status(void);
 extern void func_bsearch(void);
 extern void func_wcsnset_s(void);
@@ -384,6 +437,12 @@ extern void func_wstring_copy(void);
 extern void func_string_duplicate(void);
 extern void func_string_set(void);
 extern void func_wstring_set(void);
+extern void func_mbstring_context_class(void);
+extern void func_mbstring_locale_search(void);
+extern void func_mbstring_span_dup(void);
+extern void func_mbstring_direct(void);
+extern void func_mbstring_direct_ops(void);
+extern void func_mbstring_plainjis(void);
 extern void func_mbstring_length(void);
 extern void func_mbstring_span(void);
 extern void func_mbstring_fill(void);
@@ -424,6 +483,9 @@ extern void func_strpbrk(void);
 extern void func_mbtowc(void);
 extern void func_splitpath_s(void);
 extern void func_strcat_s(void);
+extern void func_strncnt_narrow(void);
+extern void func_strncnt_wide(void);
+extern void func_strncnt_edges(void);
 extern void func_strncat_s(void);
 extern void func_wcstombs_s(void);
 extern void func_sqrt(void);
@@ -565,6 +627,8 @@ extern void func_math_internal_longdouble(void);
 extern void func_math_poly_log(void);
 extern void func_math_trig_internal(void);
 extern void func_math_dint(void);
+extern void func_complex_variants(void);
+extern void func_math_longdouble(void);
 extern void func_unexpected_handler(void);
 
 const struct test winetest_testlist[] =
@@ -584,6 +648,7 @@ const struct test winetest_testlist[] =
     { "math_edge", func_math_edge },
     { "math_edge2", func_math_edge2 },
     { "math_edge3", func_math_edge3 },
+    { "matherr_calls", func_matherr_calls },
     { "startup_command_line", func_startup_command_line },
     { "runtime_app_type", func_runtime_app_type },
     { "runtime_fmode", func_runtime_fmode },
@@ -600,6 +665,14 @@ const struct test winetest_testlist[] =
     { "lowio_locking", func_lowio_locking },
     { "lowio_state", func_lowio_state },
 { "lowio_create", func_lowio_create },
+    { "lowio_read", func_lowio_read },
+    { "lowio_write", func_lowio_write },
+    { "lowio_pipe_create", func_lowio_pipe_create },
+    { "lowio_pipe_binary", func_lowio_pipe_binary },
+    { "lowio_pipe_text", func_lowio_pipe_text },
+    { "lowio_dup", func_lowio_dup },
+    { "lowio_dup2", func_lowio_dup2 },
+    { "lowio_close", func_lowio_close },
     { "locking_modes", func_locking_modes },
     { "locking_regions", func_locking_regions },
     { "locking_validation", func_locking_validation },
@@ -625,6 +698,9 @@ const struct test winetest_testlist[] =
     { "thread_begin", func_thread_begin },
     { "thread_beginex", func_thread_beginex },
     { "thread_beginex_suspend", func_thread_beginex_suspend },
+    { "fpclass_classify", func_fpclass_classify },
+    { "fpclass_finite", func_fpclass_finite },
+    { "fpclass_sign", func_fpclass_sign },
     { "fphelpers_classify", func_fphelpers_classify },
     { "fphelpers_sign", func_fphelpers_sign },
     { "fphelpers_float_sign", func_fphelpers_float_sign },
@@ -714,6 +790,8 @@ const struct test winetest_testlist[] =
     { "fpcontrol_set", func_fpcontrol_set },
     { "fpcontrol_reset", func_fpcontrol_reset },
     { "fpcontrol_native", func_fpcontrol_native },
+    { "fmod", func_fmod },
+    { "_cabs", func__cabs },
     { "fmod_special", func_fmod_special },
     { "float_legacy", func_float_legacy },
     { "_wctomb_l", func__wctomb_l },
@@ -741,6 +819,10 @@ const struct test winetest_testlist[] =
     { "wctype_space_print_l", func_wctype_space_print_l },
     { "wctype_mask_symbol_l", func_wctype_mask_symbol_l },
     { "wctype_case_ascii_l", func_wctype_case_ascii_l },
+    { "ctype_l_alnum_blank", func_ctype_l_alnum_blank },
+    { "ctype_l_print_xdigit", func_ctype_l_print_xdigit },
+    { "ctype_l_mask_lead", func_ctype_l_mask_lead },
+    { "ctype_legacy", func_ctype_legacy },
     { "ctype_symbol", func_ctype_symbol },
     { "ctype_isctype", func_ctype_isctype },
     { "ctype_locale", func_ctype_locale },
@@ -767,6 +849,7 @@ const struct test winetest_testlist[] =
     { "ceil", func_ceil },
     { "strstr", func_strstr },
     { "iswupper", func_iswupper },
+    { "floor", func_floor },
     { "nearbyint", func_nearbyint },
     { "_mblen_l", func__mblen_l },
     { "iswalpha", func_iswalpha },
@@ -814,9 +897,14 @@ const struct test winetest_testlist[] =
     { "_wcsnicoll_l", func__wcsnicoll_l },
     { "gmtime32", func_gmtime32 },
     { "heap_alloc", func_heap_alloc },
+    { "heap_base", func_heap_base },
+    { "heap_handle_check", func_heap_handle_check },
+    { "heap_minimize", func_heap_minimize },
+    { "heap_walk", func_heap_walk },
     { "heap_resize", func_heap_resize },
     { "heap_aligned_alloc", func_heap_aligned_alloc },
     { "heap_aligned_realloc", func_heap_aligned_realloc },
+    { "heap_aligned_offset_realloc", func_heap_aligned_offset_realloc },
     { "ldexp_status", func_ldexp_status },
     { "bsearch", func_bsearch },
     { "wcsnset_s", func_wcsnset_s },
@@ -878,6 +966,12 @@ const struct test winetest_testlist[] =
     { "string_duplicate", func_string_duplicate },
     { "string_set", func_string_set },
     { "wstring_set", func_wstring_set },
+    { "mbstring_context_class", func_mbstring_context_class },
+    { "mbstring_locale_search", func_mbstring_locale_search },
+    { "mbstring_span_dup", func_mbstring_span_dup },
+    { "mbstring_direct", func_mbstring_direct },
+    { "mbstring_direct_ops", func_mbstring_direct_ops },
+    { "mbstring_plainjis", func_mbstring_plainjis },
     { "mbstring_length", func_mbstring_length },
     { "mbstring_span", func_mbstring_span },
     { "mbstring_fill", func_mbstring_fill },
@@ -918,6 +1012,9 @@ const struct test winetest_testlist[] =
     { "mbtowc", func_mbtowc },
     { "splitpath_s", func_splitpath_s },
     { "strcat_s", func_strcat_s },
+    { "strncnt_narrow", func_strncnt_narrow },
+    { "strncnt_wide", func_strncnt_wide },
+    { "strncnt_edges", func_strncnt_edges },
     { "strncat_s", func_strncat_s },
     { "wcstombs_s", func_wcstombs_s },
     { "sqrt", func_sqrt },
@@ -1056,6 +1153,9 @@ const struct test winetest_testlist[] =
     { "stdio_fdopen_append", func_stdio_fdopen_append },
     { "stdio_fdopen_translation", func_stdio_fdopen_translation },
     { "complex_math", func_complex_math },
+    { "locale_data_curmax", func_locale_data_curmax },
+    { "locale_data_ctype", func_locale_data_ctype },
+    { "locale_data_mbctype", func_locale_data_mbctype },
     { "locale_info", func_locale_info },
     { "locale_create", func_locale_create },
     { "locale_accessors", func_locale_accessors },
@@ -1069,6 +1169,8 @@ const struct test winetest_testlist[] =
     { "math_poly_log", func_math_poly_log },
     { "math_trig_internal", func_math_trig_internal },
     { "math_dint", func_math_dint },
+    { "complex_variants", func_complex_variants },
+    { "math_longdouble", func_math_longdouble },
     { "unexpected_handler", func_unexpected_handler },
     { "splitpath", func_splitpath },
     { "splitpath_invalid", func_splitpath_invalid },
@@ -1086,10 +1188,25 @@ const struct test winetest_testlist[] =
     { "cwd", func_cwd },
     { "directory", func_directory },
     { "environment", func_environment },
+    { "timeconv", func_timeconv },
+    { "timefmt", func_timefmt },
     { "stdio_position", func_stdio_position },
+    { "stdio_word_write", func_stdio_word_write },
+    { "stdio_word_read", func_stdio_word_read },
+    { "stdio_word_validate", func_stdio_word_validate },
     { "stdio_block_transfer", func_stdio_block_transfer },
+    { "stdio_char_narrow", func_stdio_char_narrow },
+    { "stdio_char_wide", func_stdio_char_wide },
+    { "stdio_char_text", func_stdio_char_text },
     { "stdio_character_transfer", func_stdio_character_transfer },
+    { "stdio_gets", func_stdio_gets },
+    { "stdio_gets_secure", func_stdio_gets_secure },
+    { "stdio_getws", func_stdio_getws },
+    { "stdio_getws_secure", func_stdio_getws_secure },
     { "stdio_wide_transfer", func_stdio_wide_transfer },
+    { "stdio_puts", func_stdio_puts },
+    { "stdio_putws", func_stdio_putws },
+    { "stdio_puts_text", func_stdio_puts_text },
     { "stdio_buffering", func_stdio_buffering },
     { "stdio_file_reopen", func_stdio_file_reopen },
     { "stdio_nolock_narrow", func_stdio_nolock_narrow },
@@ -1098,11 +1215,17 @@ const struct test winetest_testlist[] =
     { "stdio_lock_file", func_stdio_lock_file },
     { "stdio_open_close", func_stdio_open_close },
     { "stdio_file_management", func_stdio_file_management },
+    { "global_stream_accessors", func_global_stream_accessors },
+    { "global_mode_accessors", func_global_mode_accessors },
+    { "global_misc_accessors", func_global_misc_accessors },
     { "stdio_stream_state", func_stdio_stream_state },
     { "tempname_mktemp", func_tempname_mktemp },
     { "tempname_wmktemp", func_tempname_wmktemp },
     { "tempname_tempnam", func_tempname_tempnam },
     { "tempname_tmpnam", func_tempname_tmpnam },
+    { "time_tz_globals", func_time_tz_globals },
+    { "time_tzname_get", func_time_tzname_get },
+    { "time_tz_globals_child", func_time_tz_globals_child },
     { "time_asctime", func_time_asctime },
     { "time_ctime", func_time_ctime },
     { "time_strdate", func_time_strdate },
@@ -1116,14 +1239,19 @@ const struct test winetest_testlist[] =
     { "filemeta_access", func_filemeta_access },
     { "filemeta_chmod", func_filemeta_chmod },
     { "stdio_format_out", func_stdio_format_out },
+    { "stdio_printf", func_stdio_printf },
     { "stdio_format_in", func_stdio_format_in },
     { "printfa", func_printfa },
+    { "localepin", func_localepin },
     { "stdio_wformat_out", func_stdio_wformat_out },
+    { "stdio_wprintf", func_stdio_wprintf },
     { "stdio_wformat_in", func_stdio_wformat_in },
     { "stdio_vformat_in", func_stdio_vformat_in },
     { "stdio_vformat_out", func_stdio_vformat_out },
     { "stdio_secure_vformat_out", func_stdio_secure_vformat_out },
+    { "stdio_printf_secure", func_stdio_printf_secure },
     { "stdio_secure_vformat_in", func_stdio_secure_vformat_in },
+    { "stdio_wprintf_secure", func_stdio_wprintf_secure },
     { "stdio_secure_counted_in", func_stdio_secure_counted_in },
     { "stdio_secure_vformat_out_locale", func_stdio_secure_vformat_out_locale },
     { "stdio_secure_vformat_in_locale", func_stdio_secure_vformat_in_locale },

@@ -41,6 +41,10 @@ typedef struct _VDM_DOS_RECORD
     PVDM_COMMAND_INFO CommandInfo;
 } VDM_DOS_RECORD, *PVDM_DOS_RECORD;
 
+/* GLOBALS ********************************************************************/
+
+extern RTL_CRITICAL_SECTION DosCriticalSection;
+
 /* FUNCTIONS ******************************************************************/
 
 NTSTATUS BaseSrvGetConsoleRecord(HANDLE ConsoleHandle, PVDM_CONSOLE_RECORD *Record);

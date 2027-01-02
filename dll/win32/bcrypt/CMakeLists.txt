@@ -3,6 +3,7 @@ spec2def(bcrypt.dll bcrypt.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     bcrypt_main.c
+    eccfullblob.c
     rsaencrypt.c
     rsalegacy.c
     version.rc
@@ -14,5 +15,5 @@ set_module_type(bcrypt win32dll)
 target_compile_definitions(bcrypt PRIVATE __WINESRC__ __WINE_PE_BUILD)
 target_link_libraries(bcrypt wine symcrypt)
 add_importlibs(bcrypt advapi32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET bcrypt DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET bcrypt DESTINATION libernt/system32 FOR all)
 set_wine_module(bcrypt)

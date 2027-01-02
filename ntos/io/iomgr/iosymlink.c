@@ -17,10 +17,12 @@ NTSTATUS
 IopCreateSymbolicLink(
     _In_ PUNICODE_STRING SymbolicLinkName,
     _In_ PUNICODE_STRING DeviceName,
-    _In_ BOOLEAN Protected)
+    _In_ BOOLEAN Protected,
+    _In_ BOOLEAN KeepDevice)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
     PSECURITY_DESCRIPTOR Descriptor = NULL;
+    POBJECT_SYMBOLIC_LINK SymbolicLink;
     NTSTATUS Status;
     HANDLE Handle;
 
@@ -51,21 +53,24 @@ IopCreateSymbolicLink(
                                         DeviceName);
     if (!NT_SUCCESS(Status)) return Status;
 
+    if (KeepDevice &&
+        NT_SUCCESS(ObReferenceObjectByHandle(Handle,
+                                             0,
+                                             ObpSymbolicLinkObjectType,
+                                             KernelMode,
+                                             (PVOID *)&SymbolicLink,
+                                             NULL)))
+    {
+        ObpKeepDriveObject(SymbolicLink);
+        ObDereferenceObject(SymbolicLink);
+    }
+
     ZwClose(Handle);
 
     return STATUS_SUCCESS;
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
-
-/* Observed on Windows 11: a flags word of which only bit 0 is accepted, then the target name */
-typedef struct _IOP_SYMBOLIC_LINK_PARAMETERS
-{
-    ULONG Flags;
-    UNICODE_STRING DeviceName;
-} IOP_SYMBOLIC_LINK_PARAMETERS, *PIOP_SYMBOLIC_LINK_PARAMETERS;
-
-#define IOP_SYMBOLIC_LINK_VALID_FLAGS 0x00000001
 
 /* Local to local and local to remote are followed, remote ones are not: the documented defaults of the SymlinkEvaluation policy */
 #define IOP_SYMLINK_LOCAL_TO_LOCAL   0x1
@@ -79,17 +84,17 @@ NTSTATUS
 NTAPI
 IoCreateSymbolicLink2(
     _In_ PUNICODE_STRING SymbolicLinkName,
-    _In_ PVOID Parameters)
+    _In_ PIO_SYMBOLIC_LINK_PARAMETERS Parameters)
 {
-    PIOP_SYMBOLIC_LINK_PARAMETERS Given = Parameters;
-
     PAGED_CODE();
 
-    if (Given->Flags & ~IOP_SYMBOLIC_LINK_VALID_FLAGS)
+    if (Parameters->Flags & ~IO_SYMBOLIC_LINK_KEEP_DEVICE)
         return STATUS_INVALID_PARAMETER;
 
-    /* TODO: what the one accepted flag asks of the link is not known; the link is made as IoCreateSymbolicLink makes it */
-    return IopCreateSymbolicLink(SymbolicLinkName, &Given->DeviceName, TRUE);
+    return IopCreateSymbolicLink(SymbolicLinkName,
+                                 &Parameters->DeviceName,
+                                 TRUE,
+                                 (Parameters->Flags & IO_SYMBOLIC_LINK_KEEP_DEVICE) != 0);
 }
 
 NTSTATUS
@@ -117,7 +122,7 @@ IoCreateSymbolicLink(
     _In_ PUNICODE_STRING SymbolicLinkName,
     _In_ PUNICODE_STRING DeviceName)
 {
-    return IopCreateSymbolicLink(SymbolicLinkName, DeviceName, TRUE);
+    return IopCreateSymbolicLink(SymbolicLinkName, DeviceName, TRUE, FALSE);
 }
 
 NTSTATUS
@@ -126,7 +131,7 @@ IoCreateUnprotectedSymbolicLink(
     _In_ PUNICODE_STRING SymbolicLinkName,
     _In_ PUNICODE_STRING DeviceName)
 {
-    return IopCreateSymbolicLink(SymbolicLinkName, DeviceName, FALSE);
+    return IopCreateSymbolicLink(SymbolicLinkName, DeviceName, FALSE, FALSE);
 }
 
 NTSTATUS

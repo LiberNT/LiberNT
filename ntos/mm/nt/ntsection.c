@@ -1172,7 +1172,7 @@ MiBuildImageControlArea(
     Status = STATUS_INVALID_IMAGE_FORMAT;
     DosHeader = (PIMAGE_DOS_HEADER)Buffer;
 
-    if (HeaderBytes < sizeof(IMAGE_DOS_HEADER) || DosHeader->e_magic != IMAGE_DOS_SIGNATURE)
+    if (HeaderBytes < sizeof(DosHeader->e_magic) || DosHeader->e_magic != IMAGE_DOS_SIGNATURE)
     {
         Status = STATUS_INVALID_IMAGE_NOT_MZ;
         goto Done;
@@ -1846,8 +1846,11 @@ MiCreateSectionWithMode(
         return STATUS_INVALID_PARAMETER_6;
 
     /* SEC_IMAGE_NO_EXECUTE is SEC_IMAGE | SEC_NOCACHE */
-    if ((AllocationAttributes & SEC_IMAGE) && (AllocationAttributes & (SEC_COMMIT | SEC_RESERVE)))
+    if ((AllocationAttributes & SEC_IMAGE) &&
+        (AllocationAttributes & (SEC_COMMIT | SEC_RESERVE | SEC_WRITECOMBINE | SEC_NO_CHANGE | SEC_64K_PAGES | SEC_HUGE_PAGES)))
+    {
         return STATUS_INVALID_PARAMETER_6;
+    }
 
     if (AllocationAttributes & SEC_LARGE_PAGES)
     {
@@ -2569,9 +2572,35 @@ MmCommitSessionMappedView(
     _In_ PVOID MappedBase,
     _In_ SIZE_T ViewSize)
 {
-    UNREFERENCED_PARAMETER(MappedBase);
-    UNREFERENCED_PARAMETER(ViewSize);
-    return STATUS_SUCCESS;
+    /* FIXME: session views live in the system view space, so this also commits system views */
+    PMI_ADDRESS_SPACE Space = &MiSystem.SystemSpace;
+    ULONG64 Start = (ULONG64)(ULONG_PTR)MappedBase;
+    ULONG64 Size = ViewSize;
+    ULONG64 ViewEnd;
+    ULONG Protection;
+    PMI_VAD Vad;
+
+    PAGED_CODE();
+
+    if (Size == 0 || Start > ~0ULL - Size)
+        return STATUS_INVALID_PARAMETER_2;
+
+    MI_RW_ACQUIRE_SHARED(&Space->Lock);
+    Vad = MiVadLocate(Space, Start);
+    if (Vad == NULL || Vad->Type != MiVadMapped)
+    {
+        MI_RW_RELEASE_SHARED(&Space->Lock);
+        return STATUS_INVALID_PARAMETER_1;
+    }
+    ViewEnd = (Vad->Node.EndingVpn + 1) << PAGE_SHIFT;
+    Protection = Vad->Protection;
+    MI_RW_RELEASE_SHARED(&Space->Lock);
+
+    ASSERT(Start < ViewEnd);
+    if (Size > ViewEnd - Start)
+        return STATUS_INVALID_PARAMETER_2;
+
+    return MiAllocateVirtualMemory(Space, &Start, &Size, MI_MEM_COMMIT, Protection);
 }
 
 PFILE_OBJECT

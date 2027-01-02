@@ -1,6 +1,6 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers/fltmgr
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/drivers/fltmgr
     includes)
 
 add_definitions(-DEX_LEGACY_PUSH_LOCKS)
@@ -35,4 +35,4 @@ set_module_type(fltmgr kernelmodedriver)
 target_link_libraries(fltmgr ${PSEH_LIB})
 add_importlibs(fltmgr ntoskrnl hal)
 add_pch(fltmgr fltmgr.h SOURCE)
-add_cd_file(TARGET fltmgr DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET fltmgr DESTINATION libernt/system32/drivers NO_CAB FOR all)

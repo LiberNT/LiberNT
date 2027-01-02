@@ -621,6 +621,43 @@ RtlpArm64UnwindFull(
     return NULL;
 }
 
+VOID KiArm64UserServiceEntry(VOID);
+VOID KiArm64PermVectorSyncLowerA64_Handler(VOID);
+VOID KiArm64PermVectorSyncLowerA32_Handler(VOID);
+VOID KiArm64PermVectorIrqLowerA64_Handler(VOID);
+VOID KiArm64PermVectorIrqLowerA32_Handler(VOID);
+VOID KiArm64PermVectorFiqLowerA64_Handler(VOID);
+VOID KiArm64PermVectorFiqLowerA32_Handler(VOID);
+VOID KiArm64PermVectorSErrorLowerA64_Handler(VOID);
+VOID KiArm64PermVectorSErrorLowerA32_Handler(VOID);
+
+static BOOLEAN
+RtlpArm64IsUserEntryRoutine(
+    _In_ ULONG64 Address)
+{
+    static VOID (*const Routines[])(VOID) =
+    {
+        KiArm64UserServiceEntry,
+        KiArm64PermVectorSyncLowerA64_Handler,
+        KiArm64PermVectorSyncLowerA32_Handler,
+        KiArm64PermVectorIrqLowerA64_Handler,
+        KiArm64PermVectorIrqLowerA32_Handler,
+        KiArm64PermVectorFiqLowerA64_Handler,
+        KiArm64PermVectorFiqLowerA32_Handler,
+        KiArm64PermVectorSErrorLowerA64_Handler,
+        KiArm64PermVectorSErrorLowerA32_Handler
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Routines); Index++)
+    {
+        if (Address == (ULONG64)(ULONG_PTR)Routines[Index])
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
 PEXCEPTION_ROUTINE
 NTAPI
 RtlVirtualUnwind(
@@ -663,6 +700,12 @@ RtlVirtualUnwind(
 
     if (FinalPcFromLr)
         Context->Pc = Context->Lr;
+
+    if (FunctionEntry != NULL && RtlpArm64IsUserEntryRoutine(ImageBase + FunctionEntry->BeginAddress))
+    {
+        Context->Pc = 0;
+        Context->Lr = 0;
+    }
 
     *EstablisherFrame = Context->Sp;
 
@@ -889,6 +932,9 @@ RtlUnwind(
 }
 
 #define ARM64_UNWIND_FLAG_MASK 0x3UL
+/* Entries are eight bytes long, so the RVA of one has no other low bit */
+#define ARM64_UNWIND_REFERENCE_MASK 0x7UL
+#define ARM64_REFERENCE_FUNCTION_LENGTH (3 * sizeof(ULONG))
 #define ARM64_PACKED_FUNCTION_LENGTH_SHIFT 2
 #define ARM64_PACKED_FUNCTION_LENGTH_MASK 0x7FFUL
 #define ARM64_XDATA_FUNCTION_LENGTH_MASK 0x3FFFFUL
@@ -903,6 +949,9 @@ RtlpArm64FunctionLength(
     PULONG Xdata;
 
     UnwindData = FunctionEntry->UnwindData;
+    if ((UnwindData & ARM64_UNWIND_REFERENCE_MASK) == ARM64_UNWIND_FLAG_REFERENCE)
+        return ARM64_REFERENCE_FUNCTION_LENGTH;
+
     if ((UnwindData & ARM64_UNWIND_FLAG_MASK) != 0)
     {
         return ((UnwindData >> ARM64_PACKED_FUNCTION_LENGTH_SHIFT) &
@@ -1083,13 +1132,6 @@ RtlLookupFunctionEntry(
         return NULL;
 
     FunctionEntry = &FunctionTable[IndexLow - 1];
-    if ((FunctionEntry->UnwindData & ARM64_UNWIND_FLAG_MASK) == ARM64_UNWIND_FLAG_REFERENCE)
-    {
-        if (IndexLow == TableLength || ControlRva < FunctionTable[IndexLow].BeginAddress)
-            return FunctionEntry;
-        return NULL;
-    }
-
     FunctionLength = RtlpArm64FunctionLength((ULONG_PTR)*ImageBase, FunctionEntry);
     if (ControlRva < (FunctionEntry->BeginAddress + FunctionLength))
         return FunctionEntry;

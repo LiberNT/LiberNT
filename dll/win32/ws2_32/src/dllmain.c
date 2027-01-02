@@ -4,139 +4,134 @@
  * FILE:        dll/win32/ws2_32/src/dllmain.c
  * PURPOSE:     DLL Entrypoint
  * PROGRAMMER:  Alex Ionescu (alex@relsoft.net)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
-
-/*
- * BUGS:
- *       - GetAddrInfoW is completely IPv4 hacked and has some dirty code.
- *       - LookupNodeByAddr is missing some IPv6 support.
- */
-
-/* INCLUDES ******************************************************************/
 
 #include <ws2_32.h>
-
-/* DATA **********************************************************************/
 
 HANDLE WsSockHeap;
 HINSTANCE WsDllHandle;
 DWORD GlobalTlsIndex = TLS_OUT_OF_INDEXES;
 
-/* FUNCTIONS *****************************************************************/
+BOOL APIENTRY Ws2HelpDllMain(HANDLE Module, DWORD Reason, LPVOID Reserved);
 
-BOOL
-APIENTRY
-Ws2HelpDllMain(
-    HANDLE hModule,
-    DWORD  dwReason,
-    LPVOID lpReserved);
+typedef VOID (WSAAPI *PART_ROUTINE)(VOID);
 
-BOOL
-APIENTRY
-DllMain(HANDLE hModule,
-        DWORD dwReason,
-        LPVOID lpReserved)
+/* The parts of the library that work for the whole process, in the order they start. They stop the other way round */
+static const struct
 {
-    PWSPROCESS WsProcess;
+    PART_ROUTINE Start, EndThread, Stop;
+} Parts[] =
+{
+    { WsCreateStartupSynchronization, NULL, WsDestroyStartupSynchronization },
+    { WsAsyncGlobalInitialize, NULL, WsAsyncGlobalTerminate },
+    { WsRasInitializeAutodial, NULL, WsRasUninitializeAutodial },
+    { NULL, NULL, WsSockCleanup },
+    { NULL, WsThreadDestroyCurrentThread, WsThreadCleanup },
+};
 
-    /* Initialize ws2help */
-    if (!Ws2HelpDllMain(hModule, dwReason, lpReserved))
+static void
+EndThread(void)
+{
+    DWORD Index;
+
+    for (Index = 0; Index < _countof(Parts); ++Index)
     {
-        /* Should never happen */
-        ASSERT(FALSE);
+        if (Parts[Index].EndThread)
+            Parts[Index].EndThread();
+    }
+}
+
+static BOOL
+Attach(HANDLE Module)
+{
+    DWORD Index = TlsAlloc();
+
+    if (Index == TLS_OUT_OF_INDEXES)
         return FALSE;
-    }
 
-    /* Main Entrypoint */
-    switch (dwReason)
+    GlobalTlsIndex = Index;
+    WsSockHeap = GetProcessHeap();
+    Ws2HelpDllMain(Module, DLL_PROCESS_ATTACH, NULL);
+    for (Index = 0; Index < _countof(Parts); ++Index)
     {
-        case DLL_PROCESS_ATTACH:
-            /* Save DLL Handle */
-            WsDllHandle = hModule;
-
-            /* Get Global Heap */
-            WsSockHeap = GetProcessHeap();
-
-            /* TLS Allocation */
-            if (GlobalTlsIndex == TLS_OUT_OF_INDEXES)
-            {
-                GlobalTlsIndex = TlsAlloc();
-                if (GlobalTlsIndex == TLS_OUT_OF_INDEXES)
-                {
-                    return FALSE;
-                }
-            }
-
-            /* Initialize some critical sections */
-            WsCreateStartupSynchronization();
-            WsAsyncGlobalInitialize();
-            WsRasInitializeAutodial();
-            break;
-
-        case DLL_THREAD_ATTACH:
-            break;
-
-        case DLL_THREAD_DETACH:
-            /* Destroy the attached Winsock Thread */
-            WsThreadDestroyCurrentThread();
-            break;
-
-        case DLL_PROCESS_DETACH:
-            /* Make sure we were initialized */
-            if (!WsDllHandle) break;
-
-            /* Check if this was a FreeLibrary call (ie: not process cleanup) */
-            if (lpReserved)
-            {
-                /* Destroy the thread which is exiting */
-                WsThreadDestroyCurrentThread();
-
-                /* Check if we have a process and destroy it */
-                WsProcess = WsGetProcess();
-                if (WsProcess) WsProcDelete(WsProcess);
-
-                /* Cleanup the Thread and Socket managers */
-                WsThreadCleanup();
-                WsSockCleanup();
-
-                /* Cleanup critical sections */
-                WsDestroyStartupSynchronization();
-                WsAsyncGlobalTerminate();
-
-                /* Free the TLS Index */
-                TlsFree(GlobalTlsIndex);
-            }
-
-            /* Cleanup RAS auto-dial helper */
-            WsRasUninitializeAutodial();
-
-            /* Clear our handle */
-            WsDllHandle = NULL;
-            break;
+        if (Parts[Index].Start)
+            Parts[Index].Start();
     }
 
-    /* Return to OS */
+    WsDllHandle = Module;
     return TRUE;
 }
 
-/*
- * @implemented
- */
+/* The program lets the library go: nobody else gives back what it holds */
+static void
+Unload(HANDLE Module)
+{
+    PWSPROCESS Process;
+    DWORD Index;
+
+    /* TODO: free the thread objects of the other threads */
+    EndThread();
+
+    Process = WsGetProcess();
+    if (Process)
+        WsProcDelete(Process);
+
+    for (Index = _countof(Parts); Index > 0; --Index)
+        Parts[Index - 1].Stop();
+
+    Index = GlobalTlsIndex;
+    GlobalTlsIndex = TLS_OUT_OF_INDEXES;
+    TlsFree(Index);
+    Ws2HelpDllMain(Module, DLL_PROCESS_DETACH, NULL);
+}
+
+BOOL
+APIENTRY
+DllMain(HANDLE Module, DWORD Reason, LPVOID Reserved)
+{
+    switch (Reason)
+    {
+        case DLL_PROCESS_ATTACH:
+            return Attach(Module);
+
+        case DLL_THREAD_DETACH:
+            EndThread();
+            break;
+
+        case DLL_PROCESS_DETACH:
+            if (!WsDllHandle)
+                break;
+
+            /*
+             * With Reserved the process ends. Its other threads are gone, maybe in the middle of a call and with a lock,
+             * and the system takes everything back: only make the calls of the libraries that go later fail.
+             */
+            if (!Reserved)
+                Unload(Module);
+
+            /* FIXME: the calls fail with WSANOTINITIALISED instead of WSASYSNOTREADY */
+            InterlockedExchangePointer((PVOID *)&CurrentWsProcess, NULL);
+            InterlockedExchangePointer((PVOID *)&WsDllHandle, NULL);
+            break;
+
+        default:
+            break;
+    }
+
+    return TRUE;
+}
+
 INT
 WSAAPI
 WSAGetLastError(VOID)
 {
-    /* Let the Windows Function do the work */
     return GetLastError();
 }
 
-/*
- * @implemented
- */
 VOID
 WSAAPI
 WSASetLastError(IN INT iError)
 {
-    /* Let the Windows Function do the work */
     SetLastError(iError);
 }

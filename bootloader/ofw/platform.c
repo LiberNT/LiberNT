@@ -891,6 +891,14 @@ FwFileExists(
 }
 
 BOOLEAN
+FwIsVirtualDisk(
+    _In_ PVOID Firmware)
+{
+    UNREFERENCED_PARAMETER(Firmware);
+    return FALSE;
+}
+
+BOOLEAN
 FwIsUsbVolume(
     _In_ PVOID Device)
 {
@@ -1404,6 +1412,17 @@ OfwDetectMachine(VOID)
 
     if (OfwMachine.TimebaseFrequency == 0)
         OfwMachine.TimebaseFrequency = PREP_TIMEBASE;
+}
+
+BOOLEAN
+FwVerifyImage(
+    _In_reads_bytes_(Size) PVOID Image,
+    _In_ ULONG Size)
+{
+    UNREFERENCED_PARAMETER(Image);
+    UNREFERENCED_PARAMETER(Size);
+
+    return TRUE;
 }
 
 BOOLEAN

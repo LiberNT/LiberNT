@@ -23,6 +23,8 @@ enum TransferFlags
 {
     DefaultTransferFlags = TSF_COPY_LOCALIZED_NAME | TSF_COPY_WRITE_TIME | TSF_COPY_CREATION_TIME | TSF_OVERWRITE_EXIST,
     MergedTransferFlags = TSF_COPY_WRITE_TIME | TSF_COPY_CREATION_TIME | TSF_OVERWRITE_EXIST,
+    CopyTransferFlags = TSF_COPY_LOCALIZED_NAME | TSF_COPY_WRITE_TIME | TSF_NO_SECURITY,
+    NestedCopyTransferFlags = TSF_COPY_WRITE_TIME | TSF_NO_SECURITY,
     MergedItemTransferFlag = 0x1000
 };
 
@@ -34,7 +36,7 @@ static HRESULT SnapshotItem(IShellItem *item, IShellItem **snapshot)
     return hr;
 }
 
-CFileOperation::CFileOperation() : m_Owner(NULL), m_Flags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR), m_NextCookie(1), m_Aborted(FALSE), m_Performing(FALSE), m_Job(NULL), m_CallbackResult(S_OK)
+CFileOperation::CFileOperation() : m_Owner(NULL), m_Flags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR), m_NextCookie(1), m_Aborted(FALSE), m_Performing(FALSE), m_OverwriteAll(FALSE), m_Job(NULL), m_CallbackResult(S_OK)
 {
 }
 
@@ -248,23 +250,30 @@ HRESULT CFileOperation::Notify(FILEOPCALLBACKEVENT event, PCWSTR sourcePath, PCW
     return hr;
 }
 
-HRESULT CFileOperation::NotifyMove(BOOL post, IShellItem *source, IShellItem *destination, PCWSTR name, DWORD flags, HRESULT result, IShellItem *created)
+HRESULT CFileOperation::NotifyTransfer(UINT operation, BOOL post, IShellItem *source, IShellItem *destination, PCWSTR name, DWORD flags, HRESULT result, IShellItem *created)
 {
     HRESULT hr = S_OK;
     if (post && m_Job->Sink)
     {
-        HRESULT next = m_Job->Sink->PostMoveItem(flags, source, destination, name, result, created);
+        HRESULT next = operation == FO_COPY ? m_Job->Sink->PostCopyItem(flags, source, destination, name, result, created)
+                                            : m_Job->Sink->PostMoveItem(flags, source, destination, name, result, created);
         if (FAILED(next)) hr = next;
     }
     for (SIZE_T i = 0; i < m_ActiveSinks.GetCount(); ++i)
     {
-        HRESULT next = post ? m_ActiveSinks[i]->PostMoveItem(flags, source, destination, name, result, created)
-                            : m_ActiveSinks[i]->PreMoveItem(flags, source, destination, name);
+        HRESULT next;
+        if (operation == FO_COPY)
+            next = post ? m_ActiveSinks[i]->PostCopyItem(flags, source, destination, name, result, created)
+                        : m_ActiveSinks[i]->PreCopyItem(flags, source, destination, name);
+        else
+            next = post ? m_ActiveSinks[i]->PostMoveItem(flags, source, destination, name, result, created)
+                        : m_ActiveSinks[i]->PreMoveItem(flags, source, destination, name);
         if (FAILED(next) && SUCCEEDED(hr)) hr = next;
     }
     if (!post && m_Job->Sink)
     {
-        HRESULT next = m_Job->Sink->PreMoveItem(flags, source, destination, name);
+        HRESULT next = operation == FO_COPY ? m_Job->Sink->PreCopyItem(flags, source, destination, name)
+                                            : m_Job->Sink->PreMoveItem(flags, source, destination, name);
         if (FAILED(next) && SUCCEEDED(hr)) hr = next;
     }
     if (FAILED(hr)) m_CallbackResult = hr;
@@ -291,7 +300,7 @@ HRESULT CFileOperation::MoveEntry(PCWSTR sourcePath, IShellItem *source, PCWSTR 
     HRESULT hr = StringCchCopyW(target, _countof(target), folderPath);
     if (SUCCEEDED(hr) && !PathAppendW(target, targetName)) hr = HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
     if (FAILED(hr)) return hr;
-    hr = NotifyMove(FALSE, source, folder, merged ? L"" : name, flags, S_OK, NULL);
+    hr = NotifyTransfer(FO_MOVE, FALSE, source, folder, merged ? L"" : name, flags, S_OK, NULL);
     if (FAILED(hr)) return hr;
 
     HRESULT result;
@@ -322,7 +331,7 @@ HRESULT CFileOperation::MoveEntry(PCWSTR sourcePath, IShellItem *source, PCWSTR 
 
     CComPtr<IShellItem> created;
     if (SUCCEEDED(result)) SHCreateItemFromParsingName(target, NULL, IID_PPV_ARG(IShellItem, &created));
-    hr = NotifyMove(TRUE, source, folder, targetName, merged ? flags | MergedItemTransferFlag : flags, result, created);
+    hr = NotifyTransfer(FO_MOVE, TRUE, source, folder, targetName, merged ? flags | MergedItemTransferFlag : flags, result, created);
     if (FAILED(result))
     {
         m_Aborted = TRUE;
@@ -374,6 +383,96 @@ HRESULT CFileOperation::MergeDirectory(PCWSTR sourcePath, PCWSTR targetPath, ISh
     return hr;
 }
 
+static HRESULT CountVirtualItems(IShellItem *item, ULONGLONG *items)
+{
+    SFGAOF attributes = 0;
+    HRESULT hr = item->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes);
+    if (FAILED(hr)) return hr;
+    ++*items;
+    if ((attributes & (SFGAO_FOLDER | SFGAO_STREAM)) != SFGAO_FOLDER) return S_OK;
+
+    CComPtr<IEnumShellItems> children;
+    hr = item->BindToHandler(NULL, BHID_EnumItems, IID_PPV_ARG(IEnumShellItems, &children));
+    if (hr == MK_E_NOOBJECT) return S_OK;
+    while (SUCCEEDED(hr))
+    {
+        CComPtr<IShellItem> child;
+        hr = children->Next(1, &child, NULL);
+        if (hr != S_OK) return hr == S_FALSE ? S_OK : hr;
+        hr = CountVirtualItems(child, items);
+    }
+    return hr;
+}
+
+HRESULT CFileOperation::CopyVirtualFile(IShellItem *source, PCWSTR target, FILEOP_PROGRESS *progress)
+{
+    DWORD attributes = GetFileAttributesW(target);
+    if (attributes != INVALID_FILE_ATTRIBUTES)
+    {
+        if (attributes & FILE_ATTRIBUTE_DIRECTORY) return COPYENGINE_E_FILE_IS_FLD_DEST;
+        if (!(m_Flags & FOF_NOCONFIRMATION) && !m_OverwriteAll)
+        {
+            int answer = SHELL_ConfirmOverwriteFile(m_Owner, target, TRUE);
+            if (answer == IDNO) return COPYENGINE_S_USER_IGNORED;
+            if (answer != IDYES && answer != IDC_YESTOALL) return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+            m_OverwriteAll = answer == IDC_YESTOALL;
+        }
+    }
+    CComPtr<IDataObject> data;
+    HRESULT hr = source->BindToHandler(NULL, BHID_DataObject, IID_PPV_ARG(IDataObject, &data));
+    if (SUCCEEDED(hr)) hr = SHELL_SaveDataObjectFile(data, target, progress);
+    return hr;
+}
+
+HRESULT CFileOperation::CopyVirtualEntry(IShellItem *source, PCWSTR folderPath, IShellItem *folder, PCWSTR name, BOOL nested, FILEOP_PROGRESS *progress)
+{
+    WCHAR target[MAX_PATH];
+    CComHeapPtr<WCHAR> itemName;
+    SFGAOF attributes = 0;
+    DWORD flags = (nested ? NestedCopyTransferFlags : CopyTransferFlags) | ((m_Flags & FOF_RENAMEONCOLLISION) ? TSF_RENAME_EXIST : TSF_OVERWRITE_EXIST);
+    HRESULT hr = source->GetDisplayName(SIGDN_PARENTRELATIVEPARSING, &itemName);
+    if (FAILED(hr)) return hr;
+    PCWSTR targetName = *name ? name : (PCWSTR)itemName;
+    if (!*targetName || wcspbrk(targetName, L"\\/:") || !wcscmp(targetName, L".") || !wcscmp(targetName, L"..")) return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    hr = StringCchCopyW(target, _countof(target), folderPath);
+    if (SUCCEEDED(hr) && !PathAppendW(target, targetName)) hr = HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    if (SUCCEEDED(hr)) hr = source->GetAttributes(SFGAO_FOLDER | SFGAO_STREAM, &attributes);
+    if (SUCCEEDED(hr)) hr = NotifyTransfer(FO_COPY, FALSE, source, folder, name, flags, S_OK, NULL);
+    if (FAILED(hr)) return hr;
+
+    HRESULT result = S_OK;
+    BOOL directory = (attributes & (SFGAO_FOLDER | SFGAO_STREAM)) == SFGAO_FOLDER;
+    if (!directory)
+        result = CopyVirtualFile(source, target, progress);
+    else if (!CreateDirectoryW(target, NULL) && !PathIsDirectoryW(target))
+        result = PathFileExistsW(target) ? COPYENGINE_E_FLD_IS_FILE_DEST : HRESULT_FROM_WIN32(GetLastError());
+
+    CComPtr<IShellItem> created;
+    if (SUCCEEDED(result)) SHCreateItemFromParsingName(target, NULL, IID_PPV_ARG(IShellItem, &created));
+    hr = NotifyTransfer(FO_COPY, TRUE, source, folder, directory ? targetName : (PCWSTR)itemName, nested ? flags | MergedItemTransferFlag : flags, result, created);
+    if (FAILED(result))
+    {
+        m_Aborted = TRUE;
+        return result;
+    }
+    if (FAILED(hr)) return hr;
+    ++progress->CompletedItems;
+    SHChangeNotify(directory ? SHCNE_MKDIR : SHCNE_CREATE, SHCNF_PATHW, target, NULL);
+    if (!directory) return S_OK;
+
+    CComPtr<IEnumShellItems> children;
+    hr = source->BindToHandler(NULL, BHID_EnumItems, IID_PPV_ARG(IEnumShellItems, &children));
+    if (hr == MK_E_NOOBJECT) return S_OK;
+    while (SUCCEEDED(hr))
+    {
+        CComPtr<IShellItem> child;
+        hr = children->Next(1, &child, NULL);
+        if (hr != S_OK) return hr == S_FALSE ? S_OK : hr;
+        hr = CopyVirtualEntry(child, target, created, L"", TRUE, progress);
+    }
+    return hr;
+}
+
 HRESULT CALLBACK CFileOperation::Callback(FILEOPCALLBACKEVENT event, PCWSTR source, PCWSTR destination, UINT attributes, HRESULT result, void *data)
 {
     return static_cast<CFileOperation *>(data)->Notify(event, source, destination, attributes, result);
@@ -410,6 +509,7 @@ STDMETHODIMP CFileOperation::PerformOperations()
     if (m_Performing || !m_Jobs.GetCount()) return E_UNEXPECTED;
     m_Performing = TRUE;
     m_CallbackResult = S_OK;
+    m_OverwriteAll = FALSE;
     m_ActiveSinks.SetCount(0);
     for (SIZE_T i = 0; i < m_Sinks.GetCount(); ++i) m_ActiveSinks.Add(m_Sinks[i].Sink);
     CComPtr<IOperationsProgressDialog> dialog = m_Dialog;
@@ -436,6 +536,11 @@ STDMETHODIMP CFileOperation::PerformOperations()
         {
             PWSTR path = NULL;
             hr = job->Item->GetDisplayName(SIGDN_FILESYSPATH, &path);
+            if (FAILED(hr) && job->Operation == FO_COPY)
+            {
+                hr = CountVirtualItems(job->Item, &progress.TotalItems);
+                continue;
+            }
             ULONGLONG bytes = 0, items = 0;
             HRESULT count = SUCCEEDED(hr) ? SHELL32_CountFileOperation(path, &bytes, &items, started ? dialog.p : NULL) : hr;
             CoTaskMemFree(path);
@@ -472,6 +577,8 @@ STDMETHODIMP CFileOperation::PerformOperations()
         PWSTR source = NULL, folder = NULL;
         WCHAR destination[MAX_PATH] = L"";
         if (m_Job->Item) hr = m_Job->Item->GetDisplayName(SIGDN_FILESYSPATH, &source);
+        BOOL isVirtual = FAILED(hr) && m_Job->Operation == FO_COPY;
+        if (isVirtual) hr = S_OK;
         if (SUCCEEDED(hr) && m_Job->Destination) hr = m_Job->Destination->GetDisplayName(SIGDN_FILESYSPATH, &folder);
         if (SUCCEEDED(hr) && m_Job->Operation == FO_RENAME)
         {
@@ -483,9 +590,10 @@ STDMETHODIMP CFileOperation::PerformOperations()
         {
             hr = StringCchCopyW(destination, _countof(destination), folder);
             PCWSTR name = m_Job->Name.IsEmpty() && source ? PathFindFileNameW(source) : (PCWSTR)m_Job->Name;
-            if (SUCCEEDED(hr) && !PathAppendW(destination, name)) hr = HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+            if (SUCCEEDED(hr) && !isVirtual && !PathAppendW(destination, name)) hr = HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
         }
-        if (SUCCEEDED(hr) && m_Job->Operation == OP_PROPERTIES) hr = ApplyProperties(m_Job->Item);
+        if (SUCCEEDED(hr) && isVirtual) hr = CopyVirtualEntry(m_Job->Item, folder, m_Job->Destination, m_Job->Name, FALSE, &progress);
+        else if (SUCCEEDED(hr) && m_Job->Operation == OP_PROPERTIES) hr = ApplyProperties(m_Job->Item);
         else if (SUCCEEDED(hr) && m_Job->Operation == FO_MOVE && CanMoveDirectly(source, folder, destination))
             hr = MoveEntry(source, m_Job->Item, folder, m_Job->Destination, m_Job->Name, FALSE, &progress);
         else if (SUCCEEDED(hr) && m_Job->Operation == OP_NEW)

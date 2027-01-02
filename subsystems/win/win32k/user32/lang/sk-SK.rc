@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     sk-SK resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine sk.po translation
+ */
+
+LANGUAGE LANG_SLOVAK, SUBLANG_DEFAULT
+
+SYSMENU MENU
+{
+    MENUITEM "&Restore", 61728
+    MENUITEM "Pre&sunúť", 61456
+    MENUITEM "&Zmeniť veľkosť", 61440
+    MENUITEM "Mi&nimalizovať", 61472
+    MENUITEM "Ma&ximalizovať", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "Za&tvoriť\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Restore", 61728
+    MENUITEM "Pre&sunúť", 61456
+    MENUITEM "&Zmeniť veľkosť", 61440
+    MENUITEM "Mi&nimalizovať", 61472
+    MENUITEM "Ma&ximalizovať", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Close\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "Nex&t\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Späť", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "Vyst&rihnúť", WM_CUT
+        MENUITEM "&Copy", WM_COPY
+        MENUITEM "V&ložiť", WM_PASTE
+        MENUITEM "&Delete", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "&Označiť všetko", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Error"
+    IDS_MDI_MOREWINDOWS "&Viac okien..."
+    IDS_STRING_OK, "OK"
+    IDS_STRING_CANCEL, "Zrušiť"
+    IDS_STRING_ABORT, "&Prerušiť"
+    IDS_STRING_RETRY, "&Skúsiť znova"
+    IDS_STRING_IGNORE, "&Ignorovať"
+    IDS_STRING_YES, "Án&o"
+    IDS_STRING_NO, "&Nie"
+    IDS_STRING_CLOSE, "&Zavrieť"
+    IDS_STRING_HELP, "Pomocník"
+    IDS_STRING_TRYAGAIN, "&Try Again"
+    IDS_STRING_CONTINUE, "&Continue"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Select Window"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Zrušiť", IDCANCEL, 120, 100, 35, 14
+END

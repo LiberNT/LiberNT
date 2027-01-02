@@ -6,23 +6,23 @@
  */
 
 #include <ntddk.h>
-#include <wdf.h>
-#include "drivers/storage/class/cdrom/cdrom.h"
 #include <hostatomic.h>
+#include "drivers/storage/class/cdrom/common.c"
 #include <hostrt.h>
 
 static DEVICE_OBJECT Device;
+static ULONG Notifications;
 
 void StorDebugPrint(int DebugPrintLevel, DEBUG_FLAGS DebugPrintFlags, PCCHAR DebugMessage, ...)
 {
 }
 
-VOID DeviceSendNotification(PCDROM_DEVICE_EXTENSION DeviceExtension, const GUID *Guid, ULONG ExtraDataSize,
-                            PVOID ExtraData)
+NTSTATUS NTAPI IoReportTargetDeviceChangeAsynchronous(PDEVICE_OBJECT PhysicalDeviceObject, PVOID NotificationStructure,
+                                                      PDEVICE_CHANGE_COMPLETE_CALLBACK Callback, PVOID Context)
 {
+    Notifications++;
+    return STATUS_SUCCESS;
 }
-
-#include "cdrom_unlock_code.h"
 
 static VOID Check(PCSTR Change, ULONG Expected)
 {
@@ -46,5 +46,7 @@ int main(void)
     HostAtomicWatch(&Device.Flags);
     HOST_CHECK(DeviceUnlockExclusive(&Extension, Owner, TRUE) == STATUS_SUCCESS);
     Check("unlocking a drive", DO_DIRECT_IO | DO_VERIFY_VOLUME);
+    HOST_CHECK(Extension.DeviceAdditionalData.ExclusiveOwner == NULL);
+    HOST_CHECK(Notifications == 1);
     return HOST_CHECK_DONE();
 }

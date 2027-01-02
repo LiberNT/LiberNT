@@ -266,10 +266,11 @@ START_TEST(theme_glass)
         ok(Changed == 0, "Repainting a 2 pixel sliver of the glass changed %ld of 21 glass pixels around it\n", Changed);
     }
     {
-        COLORREF Opaque, Faded, Want;
+        COLORREF Opaque, OpaqueInk, Faded, FadedInk, Want;
         double Alpha = GLASS_FADE / 255.0;
 
         g_EdgeBack = Back;
+        g_InkGlass = Glass;
         InvalidateRect(Back, NULL, FALSE);
         UpdateWindow(Back);
         SetWindowLongW(Glass, GWL_EXSTYLE, GetWindowLongW(Glass, GWL_EXSTYLE) | WS_EX_LAYERED);
@@ -280,6 +281,7 @@ START_TEST(theme_glass)
         ok(Hr == S_OK, "DwmFlush returned 0x%08lx\n", Hr);
         Screen = GetDC(NULL);
         Opaque = GetPixel(Screen, 252, 260);
+        OpaqueInk = GetPixel(Screen, 274, 230);
         ReleaseDC(NULL, Screen);
         ok(!GlassNear(Opaque, Expected, 8), "The glass 8 pixels from a backdrop edge is 0x%06lx, as over a plain "
            "backdrop, so its blur does not reach the edge\n", Opaque);
@@ -291,13 +293,20 @@ START_TEST(theme_glass)
         ok(Hr == S_OK, "DwmFlush returned 0x%08lx\n", Hr);
         Screen = GetDC(NULL);
         Faded = GetPixel(Screen, 252, 260);
+        FadedInk = GetPixel(Screen, 274, 230);
         ReleaseDC(NULL, Screen);
         Want = RGB(GlassChannel(GetRValue(Opaque) * Alpha + GetRValue(GLASS_BACK) * (1.0 - Alpha)),
                    GlassChannel(GetGValue(Opaque) * Alpha + GetGValue(GLASS_BACK) * (1.0 - Alpha)),
                    GlassChannel(GetBValue(Opaque) * Alpha + GetBValue(GLASS_BACK) * (1.0 - Alpha)));
         ok(GlassClose(Faded, Want), "The glass at window opacity %u is 0x%06lx instead of 0x%06lx, its opaque "
            "0x%06lx over the sharp backdrop 0x%06lx\n", GLASS_FADE, Faded, Want, Opaque, GLASS_BACK);
+        Want = RGB(GlassChannel(GetRValue(OpaqueInk) * Alpha + GetRValue(GLASS_EDGE) * (1.0 - Alpha)),
+                   GlassChannel(GetGValue(OpaqueInk) * Alpha + GetGValue(GLASS_EDGE) * (1.0 - Alpha)),
+                   GlassChannel(GetBValue(OpaqueInk) * Alpha + GetBValue(GLASS_EDGE) * (1.0 - Alpha)));
+        ok(GlassClose(FadedInk, Want), "The ink at window opacity %u is 0x%06lx instead of 0x%06lx, its opaque "
+           "0x%06lx over the sharp backdrop 0x%06lx\n", GLASS_FADE, FadedInk, Want, OpaqueInk, GLASS_EDGE);
         g_EdgeBack = NULL;
+        g_InkGlass = NULL;
     }
 
 Cleanup:

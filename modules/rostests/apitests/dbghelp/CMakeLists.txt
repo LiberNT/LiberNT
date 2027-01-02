@@ -2,17 +2,22 @@
 add_definitions(-DWINETEST_USE_DBGSTR_LONGLONG)
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/zlib
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/zlib
 )
 
 list(APPEND SOURCE
+    DebugFileNames.c
     LegacyHelpers.c
+    LongImageName.c
+    LongPaths.c
+    MakePath.c
     MiniDumpModules.c
     MiniDumpSelf.c
     MiniDumpSnapshot.c
     MiniDumpThreads.c
     pdb.c
     SymGetSymbolFile.c
+    SymSessions.c
     TypeFromName.c
     data.c
     testlist.c)

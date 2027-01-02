@@ -88,6 +88,7 @@ static BOOL (WINAPI *pNtUserModifyUserStartupInfoFlags)(DWORD,DWORD);
 static BOOL test_lbuttondown_flag;
 static DWORD num_gettext_msgs;
 static DWORD num_settext_msgs;
+static DWORD num_inactive_msgs;
 static HWND hwndMessage;
 static HWND hwndMain, hwndMain2;
 static HHOOK hhook;
@@ -1160,6 +1161,9 @@ static LRESULT WINAPI main_window_procA(HWND hwnd, UINT msg, WPARAM wparam, LPAR
             break;
         case WM_SETTEXT:
             num_settext_msgs++;
+            break;
+        case WM_ACTIVATE:
+            if (hwnd == hwndMain && LOWORD(wparam) == WA_INACTIVE) num_inactive_msgs++;
             break;
         case WM_ACTIVATEAPP:
             if (wparam) app_activated = TRUE;
@@ -9482,12 +9486,14 @@ static void test_message_window_topmost(void)
 
 static void test_layered_window(void)
 {
+    const RECT dirty = { 10, 12, 30, 34 };
     HWND hwnd, child;
     COLORREF key = 0;
     BYTE alpha = 0;
     DWORD flags = 0;
     POINT pt = { 0, 0 };
     SIZE sz = { 200, 200 };
+    RECT rect = { 0 };
     HDC hdc;
     HBITMAP hbm;
     BOOL ret;
@@ -9682,6 +9688,36 @@ static void test_layered_window(void)
         if (msg.message == WM_PAINT && msg.hwnd == child)
             break;
     }
+
+    DestroyWindow( hwnd );
+
+    hwnd = CreateWindowExA( WS_EX_LAYERED, "MainWindowClass", NULL, WS_POPUP | WS_VISIBLE,
+                            100, 100, sz.cx, sz.cy, 0, 0, 0, NULL );
+    ok( hwnd != NULL, "CreateWindowEx failed: %lu\n", GetLastError() );
+    ret = pUpdateLayeredWindow( hwnd, 0, NULL, &sz, hdc, &pt, 0, &bf, ULW_ALPHA );
+    ok( ret, "UpdateLayeredWindow failed: %lu\n", GetLastError() );
+    ValidateRect( hwnd, NULL );
+
+    ret = SetWindowPos( hwnd, 0, 110, 120, sz.cx + 10, sz.cy + 10, SWP_NOZORDER | SWP_NOACTIVATE );
+    ok( ret, "SetWindowPos failed: %lu\n", GetLastError() );
+    ok( !GetUpdateRect( hwnd, NULL, FALSE ), "Unexpected update region.\n" );
+    ok( !PeekMessageA( &msg, hwnd, WM_PAINT, WM_PAINT, PM_NOREMOVE ), "Unexpected WM_PAINT.\n" );
+
+    InvalidateRect( hwnd, &dirty, FALSE );
+    ret = SetWindowPos( hwnd, 0, 120, 130, sz.cx + 20, sz.cy + 20, SWP_NOZORDER | SWP_NOACTIVATE );
+    ok( ret, "SetWindowPos failed: %lu\n", GetLastError() );
+    ret = GetUpdateRect( hwnd, &rect, FALSE );
+    ok( ret && EqualRect( &rect, &dirty ), "Got %d, rect %s.\n", ret, wine_dbgstr_rect( &rect ) );
+    ret = PeekMessageA( &msg, hwnd, WM_PAINT, WM_PAINT, PM_REMOVE );
+    ok( ret, "Expected WM_PAINT.\n" );
+    if (ret) DispatchMessageA( &msg );
+    ok( !PeekMessageA( &msg, hwnd, WM_PAINT, WM_PAINT, PM_NOREMOVE ), "Unexpected second WM_PAINT.\n" );
+
+    InvalidateRect( hwnd, &dirty, FALSE );
+    ret = pUpdateLayeredWindow( hwnd, 0, NULL, &sz, hdc, &pt, 0, &bf, ULW_ALPHA );
+    ok( ret, "UpdateLayeredWindow failed: %lu\n", GetLastError() );
+    ret = GetUpdateRect( hwnd, &rect, FALSE );
+    ok( ret && EqualRect( &rect, &dirty ), "Got %d, rect %s.\n", ret, wine_dbgstr_rect( &rect ) );
 
     DestroyWindow( hwnd );
     DeleteDC( hdc );
@@ -10345,11 +10381,20 @@ static void test_FlashWindow(void)
         "FlashWindow returned with %ld\n", GetLastError() );
 }
 
+static DWORD WINAPI flash_window_thread(void *arg)
+{
+    pFlashWindowEx( arg );
+    return 0;
+}
+
 static void test_FlashWindowEx(void)
 {
     HWND hwnd;
     FLASHWINFO finfo;
     BOOL prev, ret;
+    HANDLE thread;
+    DWORD res;
+    MSG msg;
 
     if (!pFlashWindowEx)
     {
@@ -10432,6 +10477,57 @@ static void test_FlashWindowEx(void)
     SetLastError(0xdeadbeef);
     ret = pFlashWindowEx(&finfo);
     ok(prev != ret, "previous window state should be different\n");
+
+    DestroyWindow( hwnd );
+
+    /* test interthread FlashWindowEx */
+    hwnd = CreateWindowExA( 0, "MainWindowClass", "FlashWindow", WS_VISIBLE | WS_POPUPWINDOW,
+                            0, 0, 0, 0, 0, 0, 0, NULL );
+    ok( hwnd != 0, "CreateWindowExA error %ld\n", GetLastError() );
+    finfo.hwnd = hwnd;
+    finfo.dwFlags = FLASHW_ALL;
+    flush_events( TRUE );
+
+    thread = CreateThread( NULL, 0, flash_window_thread, &finfo, 0, NULL );
+    ok( thread != NULL, "CreateThread failed, error %ld\n", GetLastError() );
+    res = WaitForSingleObject( thread, 1000 );
+    ok( res == WAIT_OBJECT_0, "WaitForSingleObject returned %#lx\n", res );
+
+    /* process messages that FlashWindowEx is waiting for so the thread can exit */
+    if (res != WAIT_OBJECT_0)
+    {
+        while (MsgWaitForMultipleObjects( 1, &thread, FALSE, INFINITE, QS_SENDMESSAGE ) != WAIT_OBJECT_0)
+        {
+            while (PeekMessageA( &msg, 0, 0, 0, PM_REMOVE | PM_QS_SENDMESSAGE ))
+                DispatchMessageA( &msg );
+        }
+    }
+    CloseHandle( thread );
+
+    DestroyWindow( hwnd );
+
+    /* test interthread FlashWindowEx on a minimized window */
+    hwnd = CreateWindowExA( 0, "MainWindowClass", "FlashWindow", WS_VISIBLE | WS_POPUPWINDOW | WS_MINIMIZE,
+                            0, 0, 0, 0, 0, 0, 0, NULL );
+    ok( hwnd != 0, "CreateWindowExA error %ld\n", GetLastError() );
+    finfo.hwnd = hwnd;
+    flush_events( TRUE );
+
+    thread = CreateThread( NULL, 0, flash_window_thread, &finfo, 0, NULL );
+    ok( thread != NULL, "CreateThread failed, error %ld\n", GetLastError() );
+    res = WaitForSingleObject( thread, 1000 );
+    ok( res == WAIT_OBJECT_0, "WaitForSingleObject returned %#lx\n", res );
+
+    /* process messages that FlashWindowEx is waiting for so the thread can exit */
+    if (res != WAIT_OBJECT_0)
+    {
+        while (MsgWaitForMultipleObjects( 1, &thread, FALSE, INFINITE, QS_SENDMESSAGE ) != WAIT_OBJECT_0)
+        {
+            while (PeekMessageA( &msg, 0, 0, 0, PM_REMOVE | PM_QS_SENDMESSAGE ))
+                DispatchMessageA( &msg );
+        }
+    }
+    CloseHandle( thread );
 
     DestroyWindow( hwnd );
 }
@@ -11676,7 +11772,9 @@ static void test_activateapp(HWND window1)
     ok(!app_activated, "Received WM_ACTIVATEAPP(1), did not expect it.\n");
     ok(app_deactivated, "Expected WM_ACTIVATEAPP(0), did not receive it.\n");
 
+    num_inactive_msgs = 0;
     SetForegroundWindow(thread_params.thread_window);
+    ok(num_inactive_msgs == 1, "Expected one WM_ACTIVATE(WA_INACTIVE), got %lu.\n", num_inactive_msgs);
     check_wnd_state(0, thread_params.thread_window, 0, 0);
     flush_events(TRUE);
 
@@ -11722,6 +11820,22 @@ static void test_activateapp(HWND window1)
     check_wnd_state(window2, window2, window2, 0);
     ok(!app_activated, "Received WM_ACTIVATEAPP(1), did not expect it.\n");
     ok(!app_deactivated, "Received WM_ACTIVATEAPP(0), did not expect it.\n");
+
+    /* Reclaim foreground with window1 before processing the loss for window2. */
+    PostThreadMessageA(tid, thread_params.msg_command, SET_FOREGROUND_STEAL_1, 0);
+    WaitForSingleObject(thread_params.command_executed, INFINITE);
+    test_window = GetForegroundWindow();
+    ok(test_window == thread_params.thread_window, "Expected foreground window %p, got %p.\n",
+            thread_params.thread_window, test_window);
+
+    num_inactive_msgs = 0;
+    ok(SetForegroundWindow(window1), "SetForegroundWindow failed.\n");
+    check_wnd_state(window1, window1, window1, 0);
+
+    while (PeekMessageA(&msg, 0, 0, 0, PM_REMOVE)) DispatchMessageA(&msg);
+    ok(!num_inactive_msgs, "Received %lu unexpected WM_ACTIVATE(WA_INACTIVE) messages.\n", num_inactive_msgs);
+    test_window = GetForegroundWindow();
+    ok(test_window == window1, "Expected foreground window %p, got %p.\n", window1, test_window);
 
     PostThreadMessageA(tid, thread_params.msg_quit, 0, 0);
     WaitForSingleObject(thread, INFINITE);
@@ -14530,6 +14644,11 @@ static void test_tile_windows(void)
     ok(!ret, "got %d\n", ret);
     ok(GetLastError() == 0xdeadbeef, "got error %lu\n", GetLastError());
 
+    SetLastError(0xdeadbeef);
+    ret = TileWindows(parent, 0, NULL, 0, hwnds);
+    ok(!ret, "got %d\n", ret);
+    ok(GetLastError() == 0xdeadbeef, "got error %lu\n", GetLastError());
+
     for (unsigned int i = 0; i < ARRAY_SIZE(hwnds); ++i)
     {
         DWORD style = WS_CHILD | WS_CAPTION | WS_THICKFRAME | WS_VISIBLE;
@@ -14552,6 +14671,15 @@ static void test_tile_windows(void)
                 orig.left, orig.top, orig.right - orig.left, orig.bottom - orig.top, parent, 0, 0, NULL);
         ok(!!hwnds[index], "failed to create window %u, error %lu\n", index, GetLastError());
         SetWindowPos(hwnds[index], HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+    }
+
+    {
+        HWND untileable = hwnds[3];
+
+        SetLastError(0xdeadbeef);
+        ret = TileWindows(parent, 0, NULL, 1, &untileable);
+        ok(!ret, "got %d\n", ret);
+        ok(GetLastError() == 0xdeadbeef, "got error %lu\n", GetLastError());
     }
 
     ret = TileWindows(parent, MDITILE_SKIPDISABLED | MDITILE_HORIZONTAL, NULL, 0, NULL);
@@ -14769,6 +14897,72 @@ static void test_GW_ENABLEDPOPUP(void)
     DestroyWindow(parent2);
 }
 
+/* Request a width that is too small for a regular window but
+ * wide enough to not cause a toolwindow to clamp */
+#define REQUESTED_WINDOW_WIDTH 60
+
+static HWND make_window(const wchar_t *title, DWORD exstyle, int width)
+{
+    HWND hwnd;
+    DWORD style = WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_CAPTION | WS_SYSMENU;
+    WNDCLASSEXW wc = {0};
+    wc.cbSize        = sizeof(wc);
+    wc.lpfnWndProc   = def_window_procW;
+    wc.hInstance     = GetModuleHandleW(NULL);
+    wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    wc.lpszClassName = title;
+    ok( RegisterClassExW(&wc) != 0, "RegisterClassExW failed: %lu\n", GetLastError() );
+
+    hwnd = CreateWindowExW(exstyle, title, NULL, style, 0, 0, width,
+                           300, GetDesktopWindow(), 0, 0, NULL);
+    ok( hwnd != 0, "CreateWindowExW error %ld\n", GetLastError() );
+
+    return hwnd;
+}
+
+static void test_toolwindow_width_clamping_size(void)
+{
+    /* WS_EX_TOOLWINDOW panels should have a smaller minimum width than normal panels */
+    RECT rect;
+    int clamped_width, normal_clamped_w, tool_unclamped_w, tool_clamped_w;
+    UINT uflags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+    DWORD exstyle = WS_EX_WINDOWEDGE | WS_EX_CONTROLPARENT;
+
+    static const WCHAR normalW[] = {'W','i','n','d','o','w',0};
+    static const WCHAR toolW[] = {'T','o','o','l',' ','W','i','n','d','o','w',0};
+    HWND normal = make_window(normalW, exstyle, REQUESTED_WINDOW_WIDTH);
+    HWND tool = make_window(toolW, exstyle | WS_EX_TOOLWINDOW, REQUESTED_WINDOW_WIDTH);
+
+    /* Expected minimum width for normal windows */
+    clamped_width = GetSystemMetrics( SM_CXMINTRACK );
+    /* Ensure WS_EX_TOOLWINDOW clamping is smaller than without that flag */
+    SetWindowPos(normal, NULL, 0, 0, REQUESTED_WINDOW_WIDTH, 300, uflags);
+    GetWindowRect(normal, &rect);
+    normal_clamped_w = rect.right - rect.left;
+    ok( normal_clamped_w == clamped_width, "Window width not clamping %d != %d\n",
+        normal_clamped_w, clamped_width);
+
+    SetWindowPos(tool, NULL, 0, 0, REQUESTED_WINDOW_WIDTH, 300, uflags);
+    GetWindowRect(tool, &rect);
+    tool_unclamped_w = rect.right - rect.left;
+    ok( tool_unclamped_w == REQUESTED_WINDOW_WIDTH, "Tool Window is clamping %d -> %d\n",
+        REQUESTED_WINDOW_WIDTH, tool_unclamped_w);
+
+    /* Set tool window to smaller than the lower min  */
+    SetWindowPos(tool, NULL, 0, 0, 1, 300, uflags);
+    GetWindowRect(tool, &rect);
+    tool_clamped_w = rect.right - rect.left;
+    ok( tool_clamped_w > 1, "Tool Window is not clamping %d == 1\n", tool_clamped_w);
+
+    ok( tool_clamped_w < REQUESTED_WINDOW_WIDTH,
+        "Tool Window clamping should be less than normal window clamping %d should be < %d\n",
+        tool_clamped_w, clamped_width);
+
+    /* clean up */
+    DestroyWindow( tool );
+    DestroyWindow( normal );
+}
+
 START_TEST(win)
 {
     char **argv;
@@ -14975,6 +15169,7 @@ START_TEST(win)
     test_cascade_windows();
     test_tile_windows();
     test_GW_ENABLEDPOPUP();
+    test_toolwindow_width_clamping_size();
 
     /* add the tests above this line */
     if (hhook) UnhookWindowsHookEx(hhook);

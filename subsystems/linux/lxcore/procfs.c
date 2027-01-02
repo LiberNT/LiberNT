@@ -1463,7 +1463,7 @@ LxGenTaskChildren(
         ExAcquireFastMutex(&Process->Lock);
         for (Entry = Process->Children.Flink; Entry != &Process->Children; Entry = Entry->Flink)
         {
-            ULONG Nr = LxGlobalToNrIn(LxProcPidNs(Self, Synth), CONTAINING_RECORD(Entry, LX_CHILD, Link)->Pid);
+            ULONG Nr = LxPidNrIn(LxProcPidNs(Self, Synth), CONTAINING_RECORD(Entry, LX_CHILD, Link)->Lx);
 
             if (Nr != 0)
                 LxTextPrintf(Text, "%lu ", Nr);

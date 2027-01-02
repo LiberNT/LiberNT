@@ -1,6 +1,6 @@
-include_directories(${REACTOS_SOURCE_DIR}/ntos/include)
+include_directories(${LIBERNT_SOURCE_DIR}/ntos/include)
 add_library(sonyhid MODULE sonyhid.c sonyhid.rc)
 set_module_type(sonyhid kernelmodedriver)
 add_importlibs(sonyhid ntoskrnl hal hidparse)
-add_cd_file(TARGET sonyhid DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET sonyhid DESTINATION libernt/system32/drivers NO_CAB FOR all)
 add_driver_inf(sonyhid sonyhid.inf)

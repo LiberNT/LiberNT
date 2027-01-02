@@ -39,8 +39,11 @@
  * Limits
  * ====================================================================== */
 
-/* Maximum modes per mode set. */
+/* Maximum modes per target or monitor mode set. */
 #define DXGKP_MAX_MODES     256
+
+/* A source mode set holds one entry per resolution and pixel format. */
+#define DXGKP_MAX_SOURCE_MODES 1024
 
 /* Maximum VidPN sources (display heads). */
 #define DXGKP_MAX_SOURCES   16
@@ -70,7 +73,7 @@ typedef struct _DXGKP_VIDPN_SOURCE_MODESET
     SIZE_T                          NumModes;
 
     /* Mode entries.  Entries [0..NumModes-1] are valid. */
-    D3DKMDT_VIDPN_SOURCE_MODE       Modes[DXGKP_MAX_MODES];
+    D3DKMDT_VIDPN_SOURCE_MODE       Modes[DXGKP_MAX_SOURCE_MODES];
 
     /* ID of the pinned mode, or (UINT)-1 if no mode is pinned. */
     D3DKMDT_VIDEO_PRESENT_SOURCE_MODE_ID PinnedModeId;
@@ -240,7 +243,7 @@ NTSTATUS
 DxgkVidPnReleaseProcessOwners(
     _In_ PEPROCESS Process);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 NTSTATUS
 DxgkVidPnQueryExclusiveOwnership(
     _In_ HANDLE ProcessId,
@@ -250,6 +253,9 @@ DxgkVidPnQueryExclusiveOwnership(
     _Out_ LUID *ResultAdapterLuid,
     _Out_ D3DKMT_VIDPNSOURCEOWNER_TYPE *OwnerType);
 #endif
+
+BOOLEAN
+DxgkVidPnHasExclusiveOwner(VOID);
 
 NTSTATUS NTAPI DxgkpSetVidPnSourceOwnerWithFlagsAndAccessMode(_In_ D3DKMT_SETVIDPNSOURCEOWNER *SetVidPnSourceOwner, _In_ UINT OwnerFlags, _In_ KPROCESSOR_MODE EmbeddedBufferMode);
 
@@ -399,6 +405,37 @@ ULONG
 DxgkVidPnTargetIndexFromId(
     _In_ PDXGKP_VIDPN VidPn,
     _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId);
+
+typedef struct _DXGKP_ACTIVE_PATH
+{
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId;
+    D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId;
+    D3DKMDT_VIDPN_PRESENT_PATH_SCALING Scaling;
+    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation;
+    BOOLEAN HaveSourceMode;
+    BOOLEAN HaveTiming;
+    UINT Width;
+    UINT Height;
+    UINT Stride;
+    D3DDDIFORMAT Format;
+    D3DKMDT_VIDEO_SIGNAL_INFO Timing;
+} DXGKP_ACTIVE_PATH, *PDXGKP_ACTIVE_PATH;
+
+ULONG
+DxgkVidPnSnapshotActivePaths(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_writes_opt_(Capacity) PDXGKP_ACTIVE_PATH Paths,
+    _In_ ULONG Capacity);
+
+D3DKMT_VIDPNSOURCEOWNER_TYPE
+DxgkVidPnQuerySourceOwnerType(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
+
+BOOLEAN
+DxgkVidPnSourceHasCompositorOwner(
+    _In_ CONST LUID *AdapterLuid,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
 
 /*
  * DxgkVidPnEnsurePinnedSourceMode

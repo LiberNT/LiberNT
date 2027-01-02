@@ -38,6 +38,7 @@ Take a lock only with its own function in `ke_x.h`, such as `KiAcquireThreadLock
 - **Against the order, only try.** When the try fails, release what you hold, yield, and start again. `KiTimerExpiration` and `KiLockThreadQueue` are the two examples for objects, `KiStealReadyThread` for processors.
 - **Look again after a release.** The state you read before you dropped a lock may have changed when you take it back.
 - **Place threads without locks.** `KiReadyThread` only puts a thread on the deferred list of the current processor. `KiExitDispatcher` then gives it to a processor, which needs that processor's lock.
+- **Ask for a dispatch last.** `KiTryPlaceReadyThread` only names the processor to interrupt. `KiReleasePlacedThread` sends the request once the thread lock is free, because that lock is the first one the woken thread takes.
 - **A DPC may be queued under any of them.** `KeInsertQueueDpc` takes none of these locks.
 - **Nothing foreign inside.** No waiting, no pageable memory and no call into a driver under these locks. A driver may hold its own spin lock when it calls `KeSetEvent`, so its lock is always the outer one.
 

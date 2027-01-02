@@ -416,6 +416,7 @@ system_fallback_config[] =
       "2B05-2B07, 3297, 3299",  L"Segoe UI Symbol, Noto Color Emoji" },
 
 #ifdef __LIBERNT__
+    { "2000-200A, 2010-2027, 2030-205E", L"Noto Sans, FreeSans, Courier New" },
     { "2070-209F",              L"Noto Sans, FreeSans, Courier New" },
     { "20A0-20CF",              L"Noto Sans, FreeSans, Courier New" },
     { "2150-218F",              L"Noto Sans, FreeSans, Courier New" },

@@ -39,53 +39,53 @@ Test_NtGdiDoPalette_GdiPalAnimate(void)
 
     /* Test stock palette */
     SetLastError(ERROR_SUCCESS);
-    ok_long(NtGdiDoPalette(GetStockObject(DEFAULT_PALETTE), 0, 1, palEntries, GdiPalAnimate, FALSE), 0);
+    ok_long(NtGdiDoPalette(GetStockObject(DEFAULT_PALETTE), 0, 1, palEntries, NtGdiAnimatePalette, FALSE), 0);
     ok_long(GetLastError(), ERROR_SUCCESS);
 
 
     /* Test pEntries = NULL */
     hPal = CreateTestPalette();
-    ok_long(NtGdiDoPalette(hPal, 0, 1, NULL, GdiPalAnimate, TRUE), 0);
-    ok_long(NtGdiDoPalette(hPal, 0, 1, NULL, GdiPalAnimate, FALSE), 0);
+    ok_long(NtGdiDoPalette(hPal, 0, 1, NULL, NtGdiAnimatePalette, TRUE), 0);
+    ok_long(NtGdiDoPalette(hPal, 0, 1, NULL, NtGdiAnimatePalette, FALSE), 0);
     DeleteObject(hPal);
 
     /* Test PC_RESERVED */
     hPal = CreateTestPalette();
-    ok_long(NtGdiDoPalette(hPal, 0, 5, palEntries, GdiPalAnimate, TRUE), 2);
+    ok_long(NtGdiDoPalette(hPal, 0, 5, palEntries, NtGdiAnimatePalette, TRUE), 2);
     DeleteObject(hPal);
 
     hPal = CreateTestPalette();
-    ok_long(NtGdiDoPalette(hPal, 1, 5, palEntries, GdiPalAnimate, TRUE), 2);
+    ok_long(NtGdiDoPalette(hPal, 1, 5, palEntries, NtGdiAnimatePalette, TRUE), 2);
     DeleteObject(hPal);
 
     hPal = CreateTestPalette();
-    ok_long(NtGdiDoPalette(hPal, 2, 5, palEntries, GdiPalAnimate, TRUE), 1);
+    ok_long(NtGdiDoPalette(hPal, 2, 5, palEntries, NtGdiAnimatePalette, TRUE), 1);
     DeleteObject(hPal);
 
     hPal = CreateTestPalette();
-    ok_long(NtGdiDoPalette(hPal, 3, 5, palEntries, GdiPalAnimate, TRUE), 1);
+    ok_long(NtGdiDoPalette(hPal, 3, 5, palEntries, NtGdiAnimatePalette, TRUE), 1);
     DeleteObject(hPal);
 
     hPal = CreateTestPalette();
-    ok_long(NtGdiDoPalette(hPal, 4, 5, palEntries, GdiPalAnimate, TRUE), 0);
+    ok_long(NtGdiDoPalette(hPal, 4, 5, palEntries, NtGdiAnimatePalette, TRUE), 0);
     DeleteObject(hPal);
 
     hPal = CreateTestPalette();
-    ok_long(NtGdiDoPalette(hPal, 5, 5, palEntries, GdiPalAnimate, TRUE), 0);
+    ok_long(NtGdiDoPalette(hPal, 5, 5, palEntries, NtGdiAnimatePalette, TRUE), 0);
     DeleteObject(hPal);
 
     hPal = CreateTestPalette();
-    ok_long(NtGdiDoPalette(hPal, 0, 5, palEntries, GdiPalAnimate, FALSE), 2);
+    ok_long(NtGdiDoPalette(hPal, 0, 5, palEntries, NtGdiAnimatePalette, FALSE), 2);
     DeleteObject(hPal);
 
     hPal = CreateTestPalette();
-    ok_long(NtGdiDoPalette(hPal, 3, 5, palEntries, GdiPalAnimate, FALSE), 1);
+    ok_long(NtGdiDoPalette(hPal, 3, 5, palEntries, NtGdiAnimatePalette, FALSE), 1);
     DeleteObject(hPal);
 
     /* Test if entries are set correctly */
     hPal = CreateTestPalette();
-    NtGdiDoPalette(hPal, 0, 5, palEntries, GdiPalAnimate, TRUE);
-    NtGdiDoPalette(hPal, 0, 5, palEntries2, GdiPalGetEntries, FALSE);
+    NtGdiDoPalette(hPal, 0, 5, palEntries, NtGdiAnimatePalette, TRUE);
+    NtGdiDoPalette(hPal, 0, 5, palEntries2, NtGdiGetPaletteEntries, FALSE);
     ok_int(palEntries2[0].peRed, 1);
     ok_int(palEntries2[0].peGreen, 2);
     ok_int(palEntries2[0].peBlue, 3);
@@ -107,7 +107,7 @@ Test_NtGdiDoPalette_GdiPalAnimate(void)
 }
 
 void
-Test_NtGdiDoPalette_GdiPalSetEntries(void)
+Test_NtGdiDoPalette_NtGdiSetPaletteEntries(void)
 {
     HDC hDC;
     HPALETTE hPal, hOldPal;
@@ -124,39 +124,39 @@ Test_NtGdiDoPalette_GdiPalSetEntries(void)
 
     /* Test invalid handle */
     SetLastError(ERROR_SUCCESS);
-    ok_long(NtGdiDoPalette((HPALETTE)23, 0, 1, palEntries, GdiPalSetEntries, TRUE), 0);
+    ok_long(NtGdiDoPalette((HPALETTE)23, 0, 1, palEntries, NtGdiSetPaletteEntries, TRUE), 0);
     ok_long(GetLastError(), ERROR_SUCCESS);
 
     /* Test system palette */
-    ok_long(NtGdiDoPalette(GetStockObject(DEFAULT_PALETTE), 0, 1, palEntries, GdiPalSetEntries, TRUE), 0);
+    ok_long(NtGdiDoPalette(GetStockObject(DEFAULT_PALETTE), 0, 1, palEntries, NtGdiSetPaletteEntries, TRUE), 0);
     ok_long(GetLastError(), ERROR_SUCCESS);
 
-    ok_long(NtGdiDoPalette(hPal, 0, 1, palEntries, GdiPalSetEntries, TRUE), 1);
-    ok_long(NtGdiDoPalette(hPal, 0, 2, palEntries, GdiPalSetEntries, TRUE), 2);
-    ok_long(NtGdiDoPalette(hPal, 0, 3, palEntries, GdiPalSetEntries, TRUE), 3);
-    ok_long(NtGdiDoPalette(hPal, 0, 5, palEntries, GdiPalSetEntries, TRUE), 5);
-    ok_long(NtGdiDoPalette(hPal, 0, 6, palEntries, GdiPalSetEntries, TRUE), 5);
-    ok_long(NtGdiDoPalette(hPal, 3, 6, palEntries, GdiPalSetEntries, TRUE), 2);
-//  TEST(NtGdiDoPalette(hPal, 4, 23247, palEntries, GdiPalSetEntries, TRUE), 0);
+    ok_long(NtGdiDoPalette(hPal, 0, 1, palEntries, NtGdiSetPaletteEntries, TRUE), 1);
+    ok_long(NtGdiDoPalette(hPal, 0, 2, palEntries, NtGdiSetPaletteEntries, TRUE), 2);
+    ok_long(NtGdiDoPalette(hPal, 0, 3, palEntries, NtGdiSetPaletteEntries, TRUE), 3);
+    ok_long(NtGdiDoPalette(hPal, 0, 5, palEntries, NtGdiSetPaletteEntries, TRUE), 5);
+    ok_long(NtGdiDoPalette(hPal, 0, 6, palEntries, NtGdiSetPaletteEntries, TRUE), 5);
+    ok_long(NtGdiDoPalette(hPal, 3, 6, palEntries, NtGdiSetPaletteEntries, TRUE), 2);
+//  TEST(NtGdiDoPalette(hPal, 4, 23247, palEntries, NtGdiSetPaletteEntries, TRUE), 0);
 
     /* Test bInbound, FALSE */
-    NtGdiDoPalette(hPal, 0, 5, palEntries, GdiPalSetEntries, TRUE);
+    NtGdiDoPalette(hPal, 0, 5, palEntries, NtGdiSetPaletteEntries, TRUE);
     ZeroMemory(palEntries2, sizeof(palEntries2));
-    ok_long(NtGdiDoPalette(hPal, 0, 5, palEntries2, GdiPalSetEntries, FALSE), 5);
+    ok_long(NtGdiDoPalette(hPal, 0, 5, palEntries2, NtGdiSetPaletteEntries, FALSE), 5);
     ok_int(memcmp(palEntries2, palZero, sizeof(palZero)), 0);
 
     /* check what we have in our palette now */
     FillMemory(palEntries2, sizeof(palEntries2), 0xAA);
-    ok_long(NtGdiDoPalette(hPal, 0, 5, palEntries2, GdiPalGetEntries, FALSE), 5);
+    ok_long(NtGdiDoPalette(hPal, 0, 5, palEntries2, NtGdiGetPaletteEntries, FALSE), 5);
     ok_int(memcmp(palEntries2, palZero, sizeof(palZero)), 0);
 
-    ok_long(NtGdiDoPalette(hPal, 0, 4, palEntries2, GdiPalSetEntries, TRUE), 4);
+    ok_long(NtGdiDoPalette(hPal, 0, 4, palEntries2, NtGdiSetPaletteEntries, TRUE), 4);
     ok_long(GetLastError(), ERROR_SUCCESS);
 
     /* Test if entries are set correctly */
     hPal = CreateTestPalette();
-    NtGdiDoPalette(hPal, 0, 5, palEntries, GdiPalSetEntries, TRUE);
-    NtGdiDoPalette(hPal, 0, 5, palEntries2, GdiPalGetEntries, FALSE);
+    NtGdiDoPalette(hPal, 0, 5, palEntries, NtGdiSetPaletteEntries, TRUE);
+    NtGdiDoPalette(hPal, 0, 5, palEntries2, NtGdiGetPaletteEntries, FALSE);
     ok_int(palEntries2[0].peRed, 0);
     ok_int(palEntries2[0].peGreen, 0);
     ok_int(palEntries2[0].peBlue, 0);
@@ -168,28 +168,28 @@ Test_NtGdiDoPalette_GdiPalSetEntries(void)
     /* Test with palette selected into dc */
     hDC = CreateCompatibleDC(NULL);
     hOldPal = SelectPalette(hDC, hPal, 0);
-    ok_long(NtGdiDoPalette(hPal, 0, 4, palEntries, GdiPalSetEntries, TRUE), 4);
+    ok_long(NtGdiDoPalette(hPal, 0, 4, palEntries, NtGdiSetPaletteEntries, TRUE), 4);
     SelectPalette(hDC, hOldPal, 0);
 
     /* Test pEntries = NULL */
-    ok_long(NtGdiDoPalette(hPal, 0, 1, NULL, GdiPalGetEntries, TRUE), 5);
+    ok_long(NtGdiDoPalette(hPal, 0, 1, NULL, NtGdiGetPaletteEntries, TRUE), 5);
 
 }
 
 void
-Test_NtGdiDoPalette_GdiPalGetEntries(void)
+Test_NtGdiDoPalette_NtGdiGetPaletteEntries(void)
 {
     HPALETTE hPal;
 
     hPal = CreateTestPalette();
 
     /* Test pEntries = NULL */
-    ok_long(NtGdiDoPalette(hPal, 0, 1, NULL, GdiPalGetEntries, TRUE), 5);
-    ok_long(NtGdiDoPalette(hPal, 0, 1, NULL, GdiPalGetEntries, FALSE), 5);
-    ok_long(NtGdiDoPalette(hPal, 2, 1, NULL, GdiPalGetEntries, FALSE), 5);
-    ok_long(NtGdiDoPalette(hPal, 20, 1, NULL, GdiPalGetEntries, FALSE), 5);
-    ok_long(NtGdiDoPalette(hPal, -20, 1, NULL, GdiPalGetEntries, FALSE), 5);
-    ok_long(NtGdiDoPalette(hPal, 2, 0, NULL, GdiPalGetEntries, FALSE), 5);
+    ok_long(NtGdiDoPalette(hPal, 0, 1, NULL, NtGdiGetPaletteEntries, TRUE), 5);
+    ok_long(NtGdiDoPalette(hPal, 0, 1, NULL, NtGdiGetPaletteEntries, FALSE), 5);
+    ok_long(NtGdiDoPalette(hPal, 2, 1, NULL, NtGdiGetPaletteEntries, FALSE), 5);
+    ok_long(NtGdiDoPalette(hPal, 20, 1, NULL, NtGdiGetPaletteEntries, FALSE), 5);
+    ok_long(NtGdiDoPalette(hPal, -20, 1, NULL, NtGdiGetPaletteEntries, FALSE), 5);
+    ok_long(NtGdiDoPalette(hPal, 2, 0, NULL, NtGdiGetPaletteEntries, FALSE), 5);
 
 
 // Test flags 0xf0
@@ -264,7 +264,7 @@ Test_NtGdiDoPalette_SetDIBColorTable(void)
     bmi.bmiColors[2] = 0xC0C0C0;
     bmi.bmiColors[1] = 0xE0E0E0;
     bmi.bmiColors[0] = 0xffffff;
-    ok_long(NtGdiDoPalette(hdc, 0, 9, &bmi.bmiColors, GdiPalSetColorTable, FALSE), 9);
+    ok_long(NtGdiDoPalette(hdc, 0, 9, &bmi.bmiColors, NtGdiSetDIBColorTable, FALSE), 9);
 
     SetDCPenColor(hdc, 0xE0E0E0);
     SetDCBrushColor(hdc, 0x202020);
@@ -277,8 +277,8 @@ Test_NtGdiDoPalette_SetDIBColorTable(void)
 START_TEST(NtGdiDoPalette)
 {
     Test_NtGdiDoPalette_GdiPalAnimate();
-    Test_NtGdiDoPalette_GdiPalSetEntries();
-    Test_NtGdiDoPalette_GdiPalGetEntries();
+    Test_NtGdiDoPalette_NtGdiSetPaletteEntries();
+    Test_NtGdiDoPalette_NtGdiGetPaletteEntries();
     Test_NtGdiDoPalette_GetSystemPalette();
     Test_NtGdiDoPalette_GetBIBColorTable();
     Test_NtGdiDoPalette_SetDIBColorTable();

@@ -5,88 +5,100 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "../hostwdk/include/hostcheck.h"
+#include "drivers/filesystems/ntfs_new/ntfsinit.c"
+#include <hostrt.h>
 
-unsigned int HostChecks, HostCheckFailures;
-#define _Function_class_(x)
-#define _In_
-#define _Inout_
-#define NTAPI
-#define ReadBooleanAcquire(p) (*(p))
-#define NT_SUCCESS(s) ((s) >= 0)
-#define ASSERT HOST_CHECK
-#define IO_NO_INCREMENT 0
-typedef int NTSTATUS;
-
-enum { STATUS_INVALID_PARAMETER = -1, STATUS_UNSUCCESSFUL = -2, FlushError = -3, LowerError = -4,
-       STATUS_INVALID_DEVICE_REQUEST = -5, STATUS_VOLUME_DISMOUNTED = -6 };
-enum { IOCTL_VOLSNAP_FLUSH_AND_HOLD_WRITES = 1 };
-typedef struct { int IsVolumeOpen; } *PFileContextBlock, *PFILE_OBJECT;
-typedef struct { void *DeviceExtension; } Device, *PDEVICE_OBJECT;
-typedef struct { PDEVICE_OBJECT StorageDevice; int DeviceRemoved; } Volume, *PVolumeContextBlock;
-typedef struct {
-    struct { NTSTATUS Status; unsigned Information; } IoStatus;
-    PFILE_OBJECT FileObject;
-    struct { struct { unsigned IoControlCode; } DeviceIoControl; } Parameters;
-} Request, *PIRP;
-
-static Device Disk;
-static PDEVICE_OBJECT NtfsDiskFileSystemDeviceObject;
-static int Region, Locked, Flushes, Forwards, Completions, CanForward;
+static DEVICE_OBJECT Disk, Control, Device;
+static VolumeContextBlock Volume;
+static ULONG Gate, Flushes, Forwards, Sent;
+static BOOLEAN CanForward;
 static NTSTATUS FlushStatus, LowerStatus;
-#define IoGetCurrentIrpStackLocation(i) (i)
-#define NtfsGetFileContext(f) (f)
-#define IoSkipCurrentIrpStackLocation(i) abort()
-#define IoCallDriver(d, i) (abort(), 0)
-static void KeEnterCriticalRegion(void) { ++Region; }
-static void KeLeaveCriticalRegion(void) { --Region; }
-static void NtfsAcquireMetadata(Volume *V) { ++Locked; }
-static void NtfsReleaseMetadata(Volume *V) { --Locked; }
-static NTSTATUS NtfsDiskFlushVolumeKm(Device *D)
+
+VOID FASTCALL ExfAcquirePushLockExclusive(PEX_PUSH_LOCK Lock) { HOST_CHECK(Lock == &Volume.MetadataGate); Gate++; }
+VOID FASTCALL ExfReleasePushLockExclusive(PEX_PUSH_LOCK Lock) { HOST_CHECK(Lock == &Volume.MetadataGate); Gate--; }
+
+NTSTATUS NtfsDiskFlushVolumeKm(PDEVICE_OBJECT Target)
 {
-    HOST_CHECK(D == &Disk && Region == 1 && Locked == 1);
-    ++Flushes;
+    HOST_CHECK(Target == &Disk && KeAreApcsDisabled());
+    HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Volume.MetadataResource));
+    Flushes++;
     return FlushStatus;
 }
-static int IoForwardIrpSynchronously(Device *D, PIRP Irp)
+
+BOOLEAN NTAPI IoForwardIrpSynchronously(PDEVICE_OBJECT Target, PIRP Irp)
 {
-    ++Forwards;
-    if (D != &Disk || Flushes != 1 || !Locked)
-        abort();
+    HOST_CHECK(Target == &Disk && Flushes == 1);
+    HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&Volume.MetadataResource));
+    Forwards++;
     Irp->IoStatus.Status = LowerStatus;
     return CanForward;
 }
-static void IoCompleteRequest(PIRP Irp, int Boost)
+
+NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT Target, PIRP Irp)
 {
-    HOST_CHECK(!Region && !Locked);
-    ++Completions;
+    HOST_CHECK(Target == &Disk && Irp != NULL);
+    Sent++;
+    return STATUS_PENDING;
 }
 
-#include "snapshot.h"
-
-static void Check(int Removed, NTSTATUS Flush, int Forward, NTSTATUS Lower, NTSTATUS Expected)
+static NTSTATUS Send(PDEVICE_OBJECT Target, PFILE_OBJECT Object, ULONG Code)
 {
-    Volume V = { &Disk, Removed };
-    Device D = { &V };
-    Request Irp = {0};
-    Irp.Parameters.DeviceIoControl.IoControlCode = IOCTL_VOLSNAP_FLUSH_AND_HOLD_WRITES;
-    Irp.IoStatus.Information = (Removed || Flush) ? 123 : 0;
-    Flushes = Forwards = Completions = 0;
+    PIRP Irp = HostAllocateIrp(2);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    ULONG Completed = HostCompletedIrps;
+    NTSTATUS Status;
+
+    Flushes = Forwards = Sent = 0;
+    Stack->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    Stack->FileObject = Object;
+    Stack->Parameters.DeviceIoControl.IoControlCode = Code;
+    Irp->IoStatus.Information = FlushStatus == STATUS_SUCCESS && !Volume.DeviceRemoved && Target == &Device && !Object ? 0 : 123;
+    Status = NtfsFsdDeviceControl(Target, Irp);
+    if (Status != STATUS_PENDING)
+    {
+        HOST_CHECK(HostCompletedIrps == Completed + 1);
+        HOST_CHECK(Irp->IoStatus.Status == Status && Irp->IoStatus.Information == 0);
+    }
+    else
+    {
+        HOST_CHECK(HostCompletedIrps == Completed && Sent == 1);
+    }
+    HOST_CHECK(Gate == 0 && !ExIsResourceAcquiredExclusiveLite(&Volume.MetadataResource) && !KeAreApcsDisabled());
+    IoFreeIrp(Irp);
+    return Status;
+}
+
+static VOID Check(BOOLEAN Removed, NTSTATUS Flush, BOOLEAN Forward, NTSTATUS Lower, NTSTATUS Expected)
+{
+    Volume.DeviceRemoved = Removed;
     FlushStatus = Flush;
     CanForward = Forward;
     LowerStatus = Lower;
-    NTSTATUS Status = NtfsFsdDeviceControl(&D, &Irp);
-    HOST_CHECK(Status == Expected && Irp.IoStatus.Status == Expected);
-    HOST_CHECK(Irp.IoStatus.Information == 0 && Completions == 1);
-    HOST_CHECK(Flushes == !Removed && Forwards == (!Removed && Flush == 0));
+    HOST_CHECK(Send(&Device, NULL, IOCTL_VOLSNAP_FLUSH_AND_HOLD_WRITES) == Expected);
+    HOST_CHECK(Flushes == !Removed && Forwards == (!Removed && NT_SUCCESS(Flush)) && Sent == 0);
 }
 
 int main(void)
 {
-    Check(0, FlushError, 1, 0, FlushError);
-    Check(0, 0, 1, 0, 0);
-    Check(0, 0, 1, LowerError, LowerError);
-    Check(0, 0, 0, 0, STATUS_UNSUCCESSFUL);
-    Check(1, 0, 1, 0, STATUS_VOLUME_DISMOUNTED);
+    static FileContextBlock File;
+    static FILE_OBJECT Object = { .FsContext = &File };
+
+    ExInitializeResourceLite(&Volume.MetadataResource);
+    NtfsDiskFileSystemDeviceObject = &Control;
+    Device.DeviceExtension = &Volume;
+    Volume.StorageDevice = &Disk;
+    Check(FALSE, STATUS_IO_DEVICE_ERROR, TRUE, STATUS_SUCCESS, STATUS_IO_DEVICE_ERROR);
+    Check(FALSE, STATUS_SUCCESS, TRUE, STATUS_SUCCESS, STATUS_SUCCESS);
+    Check(FALSE, STATUS_SUCCESS, TRUE, STATUS_ACCESS_DENIED, STATUS_ACCESS_DENIED);
+    Check(FALSE, STATUS_SUCCESS, FALSE, STATUS_SUCCESS, STATUS_UNSUCCESSFUL);
+    Check(TRUE, STATUS_SUCCESS, TRUE, STATUS_SUCCESS, STATUS_VOLUME_DISMOUNTED);
+
+    /* Every other request goes down unchanged, from a volume handle only */
+    Volume.DeviceRemoved = FALSE;
+    HOST_CHECK(Send(&Device, NULL, IOCTL_DISK_GET_LENGTH_INFO) == STATUS_PENDING && Flushes == 0 && Forwards == 0);
+    HOST_CHECK(Send(&Device, &Object, IOCTL_DISK_GET_LENGTH_INFO) == STATUS_INVALID_PARAMETER);
+    File.IsVolumeOpen = TRUE;
+    HOST_CHECK(Send(&Device, &Object, IOCTL_DISK_GET_LENGTH_INFO) == STATUS_PENDING);
+    HOST_CHECK(Send(&Control, NULL, IOCTL_VOLSNAP_FLUSH_AND_HOLD_WRITES) == STATUS_INVALID_DEVICE_REQUEST);
     return HOST_CHECK_DONE();
 }

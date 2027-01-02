@@ -77,7 +77,6 @@
 #include <drivers/acpi/acpisystem.h>
 #include <libernt/arc/arc.h>
 #include <libernt/drivers/acpi/acpipci.h>
-#include <libernt/drivers/cmreslist.h>
 #define DXGKP_BUGCHECK_VIDEO_DXGKRNL_FATAL_ERROR 0x113
 #define DXGKP_FATAL_SURPRISE_REMOVAL_SUBTYPE 0x19
 #define DXGKP_FATAL_MMS2_LIFECYCLE_SUBTYPE 0x1A
@@ -313,12 +312,12 @@ DxgkpResourceListSize(
             if (FullSize > MAXULONG_PTR - DescriptorSize)
                 return 0;
             FullSize += DescriptorSize;
-            PartialDescriptor = CmiGetNextPartialDescriptor(PartialDescriptor);
+            PartialDescriptor = DxgkNextPartialResource(PartialDescriptor);
         }
         if (TotalSize > MAXULONG_PTR - FullSize)
             return 0;
         TotalSize += FullSize;
-        FullDescriptor = CmiGetNextResourceDescriptor(FullDescriptor);
+        FullDescriptor = DxgkNextFullResource(FullDescriptor);
     }
     return TotalSize;
 }
@@ -1158,7 +1157,7 @@ DxgkpRetainAndStopBasicDisplayFallback(
 }
 
 /*
- * ReactOS exposes one XPDM-style win32ss display bridge.  A miniport owns that
+ * LiberNT exposes one XPDM-style win32k display bridge.  A miniport owns that
  * bridge only after it has claimed POST display ownership through the public
  * callback.  A full WDDM adapter that deliberately starts without claiming
  * POST remains available through its adapter interface, while BasicDisplay (or
@@ -1269,7 +1268,7 @@ DxgkpShouldRegisterDisplayBridge(
     if (!RegisterDisplayBridge)
     {
         DXGKRNL_WARN("DISPLAY_BRIDGE: adapter %p did not claim POST ownership; "
-                     "owner %p retains the win32ss desktop bridge\n",
+                     "owner %p retains the win32k desktop bridge\n",
                      Claimant,
                      Owner);
     }
@@ -2186,7 +2185,7 @@ DxgkpTdrWorker(
             else if (NT_SUCCESS(Status))
             {
                 DXGKRNL_ERR("DxgkpTdrWorker: engine reset recovered node %lu on adapter %p\n", WorkNode, Adapter);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
                 if (TimedOutDeviceHung)
                     DxgkDeviceCompleteHungRecovery(Adapter, TimedOutDevice);
 #endif
@@ -2325,7 +2324,7 @@ DxgkpTdrWorker(
     Status = DxgkGpuVaRestorePagingProcess(Adapter);
     if (!NT_SUCCESS(Status))
         DXGKRNL_ERR("DxgkpTdrWorker: paging address space restore after reset failed 0x%08lX\n", Status);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     DxgkMarkAdapterProcessTablesLost(Adapter);
 #endif
     if (SchedulerPrepared)
@@ -4123,7 +4122,7 @@ DxgkpDrainDmaBufferCache(
     }
     if (InterlockedCompareExchange(&Adapter->SubmitDmaRetireActiveWorkers, 0, 0) != 0)
         KeWaitForSingleObject(&Adapter->SubmitDmaRetireDrainedEvent, Executive, KernelMode, FALSE, NULL);
-    DxgkVidMmReapRetiredBackings(Adapter, TRUE);
+    DxgkVidMmReapRetiredBackings(Adapter, Adapter->MiniportDeviceStopped);
 }
 
 NTSTATUS
@@ -4299,7 +4298,7 @@ static VOID NTAPI DxgkpTrackedWorkPublishSignal(_In_opt_ PVOID Context)
 
     if (Entry != NULL &&
         Entry->SignalSyncObjectReference != NULL
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
         && !Entry->SignalWrittenByGpu
 #endif
         )
@@ -4351,6 +4350,7 @@ DxgkpReferenceTrackedLogicalAllocation(
     *OutAllocation = NULL;
     if (Allocation->Adapter != Adapter || !DxgkVidMmDuplicateLogicalReference(Allocation))
         return STATUS_INVALID_HANDLE;
+    InterlockedIncrement(&Allocation->TrackedWorkReferences);
     *OutAllocation = Allocation;
     return STATUS_SUCCESS;
 }
@@ -4387,20 +4387,12 @@ DxgkPrepareTrackedDmaBuffer(
 
     Entry->Adapter = Adapter;
     Entry->ReservationActive = 1;
-    if (Args->HoldSharedSurfaceRundown)
-    {
-        if (!ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown))
-        {
-            DxgkCancelTrackedDmaBuffer(Entry);
-            return STATUS_GRAPHICS_PRESENT_OCCLUDED;
-        }
-        Entry->SharedSurfaceRundownHeld = TRUE;
-    }
+    Entry->UsesSharedSurface = Args->HoldSharedSurfaceRundown;
     Entry->SubmissionFenceId = Args->SubmissionFenceId;
     Entry->NodeOrdinal = Args->NodeOrdinal;
     Entry->EngineOrdinal = Args->EngineOrdinal;
     Entry->SignalFenceValue = Args->SignalFenceValue;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     Entry->SignalWrittenByGpu = Args->SignalWrittenByGpu;
     if (Entry->SignalWrittenByGpu &&
         Args->SignalSyncObjectReference == NULL)
@@ -4456,7 +4448,7 @@ DxgkPrepareTrackedDmaBuffer(
             return Status;
         }
     }
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     if (Args->SignalSyncObjectReference != NULL)
     {
         Status =
@@ -4675,6 +4667,7 @@ DxgkPrepareTrackedDmaBuffer(
                 DxgkCancelTrackedDmaBuffer(Entry);
                 return Status;
             }
+            InterlockedIncrement(&Entry->AllocationReferenceList[Index]->TrackedWorkReferences);
             Entry->AllocationReferenceCount++;
         }
     }
@@ -4715,6 +4708,21 @@ DxgkPrepareTrackedDmaBuffer(
 
     *OutEntry = Entry;
     return STATUS_SUCCESS;
+}
+
+static VOID
+DxgkpReturnPagingBufferLocked(
+    _Inout_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry)
+{
+    PDXGKRNL_DMA_BUFFER DmaBuffer = Entry->DmaBuffer;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(DmaBuffer != NULL);
+    if (!DmaBuffer->PagingPoolOwned)
+        return;
+    ASSERT(DmaBuffer->OwnerAdapter == Entry->Adapter);
+    Entry->DmaBuffer = NULL;
+    DxgkFreeDmaBuffer(DmaBuffer);
 }
 
 VOID
@@ -4829,9 +4837,10 @@ DxgkCommitTrackedDmaBuffer(
     }
     if (RetiredNow)
     {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         Entry->CleanupAsCompleted = TRUE;
 #endif
+        DxgkpReturnPagingBufferLocked(Entry);
         InsertTailList(&Adapter->SubmitDmaRetireListHead, &Entry->ListEntry);
         KeClearEvent(&Adapter->SubmitDmaRetireDrainedEvent);
     }
@@ -4927,7 +4936,7 @@ DxgkCancelTrackedDmaBuffer(
     DxgkpFreeTrackedDmaBufferEntry(Adapter, Entry, FALSE, FreeDmaBuffer, TRUE);
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 /*
  * Terminalize one miniport-accepted DMA buffer without pretending that its
  * fence completed.  The tracked-work cancellation is DPC-safe and owns the
@@ -4968,6 +4977,7 @@ DxgkFailTrackedDmaBuffer(
     ASSERT(DxgkTrackedWorkCoreOwnsExternalCleanup(&Entry->TrackedWork));
 
     Entry->CleanupAsCompleted = FALSE;
+    DxgkpReturnPagingBufferLocked(Entry);
     InsertTailList(&Adapter->SubmitDmaRetireListHead, &Entry->ListEntry);
     if (InterlockedExchange(&Entry->ReservationActive, 0) != 0)
         DxgkpReleaseSubmitDmaReservationLocked(Adapter);
@@ -5156,6 +5166,46 @@ DxgkpTraceTrackedRefreshSamples(
     }
 }
 
+VOID
+DxgkTakeTrackedSurface(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_SUBMIT_DMA_BUFFER Entry)
+{
+    const DXGKP_SOURCE_SCAN_STATE *State;
+    BOOLEAN Current;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Entry->Adapter == Adapter);
+    ASSERT(Entry->UsesSharedSurface);
+    if (Entry->SharedSurfaceRundownHeld || !ExAcquireRundownProtection(&Adapter->SharedSurfaceRundown))
+        return;
+    ASSERT(Entry->SharedSurfaceGeneration <= Adapter->SharedSurfaceGeneration);
+    Current = Entry->SharedSurfaceGeneration == Adapter->SharedSurfaceGeneration;
+    if (!Current && Entry->RefreshVidPnSourceId < RTL_NUMBER_OF(Adapter->SourceScanStates))
+    {
+        State = &Adapter->SourceScanStates[Entry->RefreshVidPnSourceId];
+        Current = !State->PathLost && Entry->SharedSurfaceGeneration >= State->Generation;
+        if (Entry->RefreshSharedPrimaryOnRetire)
+        {
+            Current = Current && Entry->RefreshAllocation != NULL &&
+                      InterlockedCompareExchange(&Entry->RefreshAllocation->Destroying, 0, 0) == 0 &&
+                      Entry->RefreshAllocationHandle == Adapter->SharedPrimaryAllocationHandle &&
+                      Entry->RefreshVidPnSourceId == Adapter->SharedPrimaryVidPnSourceId;
+        }
+        else
+        {
+            Current = Current && !Entry->SourceIsSharedPrimary && !Entry->SourceIsSharedShadow;
+        }
+    }
+    if (!Current)
+    {
+        ExReleaseRundownProtection(&Adapter->SharedSurfaceRundown);
+        return;
+    }
+    Entry->SharedSurfaceGeneration = Adapter->SharedSurfaceGeneration;
+    Entry->SharedSurfaceRundownHeld = TRUE;
+}
+
 static NTSTATUS
 DxgkpProgramTrackedScanout(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -5173,11 +5223,17 @@ DxgkpProgramTrackedScanout(
          !Entry->ProgramSourceScanoutOnRetire) ||
         (Entry->RefreshSharedPrimaryOnRetire &&
          Entry->ProgramSourceScanoutOnRetire) ||
-        !Entry->SharedSurfaceRundownHeld ||
+        !Entry->UsesSharedSurface ||
         Adapter->MiniportContext == NULL ||
         Adapter->MiniportContext->IsDisplayOnlyDriver)
     {
         return STATUS_INVALID_PARAMETER;
+    }
+
+    if (!Entry->SharedSurfaceRundownHeld)
+    {
+        DxgkDisplayRequestDesktopFrame(Adapter);
+        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
     }
 
     SharedPrimaryRefresh =
@@ -5286,6 +5342,11 @@ DxgkpFreeTrackedDmaBufferEntry(
     DxgkSyncObjectReleaseTrackedSignal(Entry->SignalSyncObjectReference, FALSE, Entry->SignalFenceValue);
     Entry->SignalSyncObjectReference = NULL;
 
+    DxgkVidMmTrackedWorkEnded(Entry->Adapter, &Entry->SourceOpenBindingReference, Entry->SourceOpenBindingReference != NULL);
+    DxgkVidMmTrackedWorkEnded(Entry->Adapter, &Entry->DestinationOpenBindingReference, Entry->DestinationOpenBindingReference != NULL);
+    DxgkVidMmTrackedWorkEnded(Entry->Adapter, Entry->PresentBindingReferenceList, Entry->PresentBindingReferenceCount);
+    DxgkVidMmTrackedWorkEnded(Entry->Adapter, Entry->OpenBindingReferenceList, Entry->OpenBindingReferenceCount);
+    DxgkVidMmTrackedWorkEnded(Entry->Adapter, Entry->AllocationReferenceList, Entry->AllocationReferenceCount);
     if (Entry->PresentBindingReferenceList != NULL)
     {
         UINT Index;
@@ -5408,7 +5469,7 @@ DxgkpRetireSubmittedDmaBuffersWorker(
         while (!IsListEmpty(&FreeList))
         {
             PDXGKRNL_SUBMIT_DMA_BUFFER Entry = CONTAINING_RECORD(RemoveHeadList(&FreeList), DXGKRNL_SUBMIT_DMA_BUFFER, ListEntry);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
             BOOLEAN Completed = Entry->CleanupAsCompleted;
 #else
             BOOLEAN Completed = TRUE;
@@ -5481,9 +5542,10 @@ DxgkRetireCompletedDmaBuffers(
             {
                 if (DxgkTrackedWorkCoreRetire(&Entry->TrackedWork))
                 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
                     Entry->CleanupAsCompleted = TRUE;
 #endif
+                    DxgkpReturnPagingBufferLocked(Entry);
                     RemoveEntryList(Link);
                     InsertTailList(&RetireList, Link);
                 }
@@ -5579,7 +5641,7 @@ DxgkReleaseTrackedDmaBuffers(
         DxgkpFreeTrackedDmaBufferEntry(
             Adapter,
             Entry,
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
             Entry->CleanupAsCompleted,
 #else
             TRUE,
@@ -5596,7 +5658,7 @@ DxgkReleaseTrackedDmaBuffers(
     }
     if (InterlockedCompareExchange(&Adapter->SubmitDmaRetireActiveWorkers, 0, 0) != 0)
         KeWaitForSingleObject(&Adapter->SubmitDmaRetireDrainedEvent, Executive, KernelMode, FALSE, NULL);
-    DxgkVidMmReapRetiredBackings(Adapter, TRUE);
+    DxgkVidMmReapRetiredBackings(Adapter, Adapter->MiniportDeviceStopped);
 }
 
 /* ========================================================================
@@ -5828,7 +5890,7 @@ DxgkpPeriodicInterruptHandoffSupported(
 {
 #if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_2)
     return Adapter != NULL &&
-           REACTOS_WDDM_TARGET_LEVEL >=
+           LIBERNT_WDDM_TARGET_LEVEL >=
                DXGK_CAPS_CORE_LEVEL_WDDM_2_2 &&
            Adapter->MiniportContext != NULL &&
            !Adapter->MiniportContext->UseDodLayout &&
@@ -5847,7 +5909,7 @@ DxgkpPeriodicInterruptHandoffSupported(
 #endif
 }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
 static BOOLEAN
 DxgkpMonitoredFenceInterruptSupported(
     _In_opt_ PDXGKRNL_ADAPTER Adapter)
@@ -5856,7 +5918,7 @@ DxgkpMonitoredFenceInterruptSupported(
            Adapter->MiniportContext != NULL &&
            !Adapter->MiniportContext->UseDodLayout &&
            DxgkMonitoredInterruptCoreSupported(
-               REACTOS_WDDM_TARGET_LEVEL,
+               LIBERNT_WDDM_TARGET_LEVEL,
                DxgkCapsCoreInterfaceVersionToLevel(
                    Adapter->MiniportContext->InitData.s.Version),
                Adapter->NodeCount);
@@ -5943,7 +6005,7 @@ DxgkpEnablePeriodicInterruptHandoff(
             &Adapter->PeriodicInterruptCore);
     }
     Adapter->PeriodicInterruptOverflowReported = FALSE;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     InterlockedExchange(
         &Adapter->MonitoredFencePendingNodes,
         0);
@@ -5960,7 +6022,7 @@ DxgkpDisablePeriodicInterruptHandoff(
     OldIrql = DxgkpAcquireAdapterInterruptLock(Adapter);
     DxgkPeriodicInterruptCoreDisableLocked(
         &Adapter->PeriodicInterruptCore);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     InterlockedExchange(
         &Adapter->MonitoredFencePendingNodes,
         0);
@@ -6058,7 +6120,7 @@ DxgkpDrainDpcNotifications(
 
     VidSchNotifyDpc(Adapter);
     DxgkpDrainPeriodicInterruptHandoff(Adapter);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     DxgkpDrainMonitoredFenceInterruptHandoff(Adapter);
 #endif
 
@@ -6199,7 +6261,7 @@ NTSTATUS APIENTRY DxgkCbWriteDeviceSpace(HANDLE, ULONG, PVOID, ULONG, ULONG, PUL
  * DXGK_INTERFACE callbacks supplied to WDDM miniports.
  *
  * A callback with an explicit "Unavailable" suffix is a deliberate failure
- * boundary for a subsystem that ReactOS does not yet provide.  Keep such
+ * boundary for a subsystem that LiberNT does not yet provide.  Keep such
  * callbacks deterministic and never turn them into success placeholders.
  * ====================================================================== */
 
@@ -6554,7 +6616,7 @@ DxgkCbGetCaptureAddress(
 }
 
 /*
- * ReactOS has no graphics ETW provider yet.  The WDDM callback has no return
+ * LiberNT has no graphics ETW provider yet.  The WDDM callback has no return
  * value, so retain the ABI slot while deliberately dropping the event.  Do
  * not advertise this as diagnostic parity.
  */
@@ -7221,7 +7283,7 @@ DxgkpPowerRuntimeDevicePowerRequiredCallback(
     PDXGKRNL_ADAPTER Adapter = (PDXGKRNL_ADAPTER)Context;
 
     /*
-     * ReactOS does not yet drive a D-state request from here.  Reporting the
+     * LiberNT does not yet drive a D-state request from here.  Reporting the
      * device as powered on keeps PoFx's device-level state consistent with
      * the adapter, which is started and in D0 for the whole registration
      * lifetime; the alternative would be to leave PoFx waiting forever.
@@ -7432,7 +7494,7 @@ DxgkpInitializePowerManagement(
         Target->IdleStateCount = Info->StateCount;
         Target->IdleStates = States;
         /* The deepest state a component can be woken from is the deepest it
-         * declares; ReactOS has no per-state wake capability to narrow it. */
+         * declares; LiberNT has no per-state wake capability to narrow it. */
         Target->DeepestWakeableIdleState = Info->StateCount - 1;
         if (Info->Flags.TransitionTo_F0_OnDx)
             Target->Flags |= PO_FX_COMPONENT_FLAG_F0_ON_DX;
@@ -7801,7 +7863,7 @@ DxgkCbCompleteFStateTransition(
     }
 }
 
-/* Reserved system callback; ReactOS owns no P-state transition transaction. */
+/* Reserved system callback; LiberNT owns no P-state transition transaction. */
 static VOID
 APIENTRY
 DxgkCbCompletePStateTransitionSuppressed(
@@ -8023,7 +8085,7 @@ DxgkCbMitigatedRangeUpdateSuppressed(
 }
 
 /*
- * Hardware-context invalidation is a scheduler-owned operation.  ReactOS
+ * Hardware-context invalidation is a scheduler-owned operation.  LiberNT
  * does not advertise hardware queues or own their invalidation/cleanup
  * transaction, so validate the public envelope and fail without changing
  * an ordinary context.
@@ -8650,7 +8712,7 @@ DxgkCbUnmapMdlFromIoMmuSuppressed(
 }
 
 /*
- * ReactOS has no bounded diagnostic ingestion sink.  Validate the public
+ * LiberNT has no bounded diagnostic ingestion sink.  Validate the public
  * WDDM envelope at the callback's DISPATCH_LEVEL ceiling, but never claim
  * that an event was recorded.
  */
@@ -8743,6 +8805,7 @@ DxgkCbNotifyCursorSupportChange(
     IN_CONST_PDXGKARGCB_NOTIFYCURSORSUPPORTCHANGE Args)
 {
     PDXGKRNL_ADAPTER Adapter;
+    KIRQL OldIrql;
 
     PAGED_CODE();
     DXGKRNL_TRACE("DxgkCbNotifyCursorSupportChange: pointer capabilities invalidated\n");
@@ -8758,7 +8821,10 @@ DxgkCbNotifyCursorSupportChange(
         return STATUS_INVALID_PARAMETER;
     }
 
+    KeAcquireSpinLock(&Adapter->PointerCapsLock, &OldIrql);
+    Adapter->PointerCapsChanges++;
     Adapter->PointerCapsQueried = FALSE;
+    KeReleaseSpinLock(&Adapter->PointerCapsLock, OldIrql);
     ExReleaseRundownProtection(&Adapter->ReverseCallbackRundownRef);
     /* FIXME: win32k is not told to re-query pointer capabilities; the next pointer request re-reads them */
     return STATUS_SUCCESS;
@@ -9064,7 +9130,7 @@ static BOOLEAN
 DxgkpKmdCpuEventFeatureAvailable(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000) && \
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000) && \
     (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM3_0)
     if (Adapter == NULL ||
         Adapter->MiniportContext == NULL ||
@@ -9401,7 +9467,7 @@ DxgkpFillInterface(
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3000) && \
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3000) && \
     (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_5)
     if (DxgkCapsCoreInterfaceVersionAtLeast(
             Interface->Version, DXGK_CAPS_CORE_LEVEL_WDDM_2_5))
@@ -9410,7 +9476,7 @@ DxgkpFillInterface(
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2600) && \
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2600) && \
     (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_6)
     if (DxgkCapsCoreInterfaceVersionAtLeast(
             Interface->Version, DXGK_CAPS_CORE_LEVEL_WDDM_2_6))
@@ -9421,7 +9487,7 @@ DxgkpFillInterface(
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2800) && \
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2800) && \
     (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_8)
     if (DxgkCapsCoreInterfaceVersionAtLeast(
             Interface->Version, DXGK_CAPS_CORE_LEVEL_WDDM_2_8))
@@ -9431,7 +9497,7 @@ DxgkpFillInterface(
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2900) && \
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2900) && \
     (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_9)
     if (DxgkCapsCoreInterfaceVersionAtLeast(
             Interface->Version, DXGK_CAPS_CORE_LEVEL_WDDM_2_9))
@@ -9454,7 +9520,7 @@ DxgkpFillInterface(
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3100) && \
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3100) && \
     (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM3_1)
     if (DxgkCapsCoreInterfaceVersionAtLeast(
             Interface->Version, DXGK_CAPS_CORE_LEVEL_WDDM_3_1))
@@ -9602,7 +9668,7 @@ DxgkCbNotifyInterrupt(
         InterlockedExchange(&Adapter->LastDmaCompletedFence,
                             (LONG)NotifyInterruptData->DmaCompleted.SubmissionFenceId);
     }
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     else if (NotifyInterruptData->InterruptType ==
              DXGK_INTERRUPT_DMA_PAGE_FAULTED)
     {
@@ -9652,7 +9718,7 @@ DxgkCbNotifyInterrupt(
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2200)
     if (DxgkMonitoredInterruptCoreEvaluatesFences(NotifyInterruptData->InterruptType))
     {
         if (NotifyInterruptData->InterruptType == DXGK_INTERRUPT_MONITORED_FENCE_SIGNALED)
@@ -9686,7 +9752,7 @@ DxgkCbNotifyInterrupt(
         }
     }
 #endif
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
     if (NotifyInterruptData->InterruptType == DXGK_INTERRUPT_NATIVE_FENCE_SIGNALED &&
         Adapter->MiniportContext != NULL &&
         DxgkCapsCoreInterfaceVersionAtLeast(Adapter->MiniportContext->InitData.s.Version, DXGK_CAPS_CORE_LEVEL_WDDM_3_2) &&
@@ -10406,7 +10472,7 @@ DxgkCbFreeContiguousMemory(
  * DxgkCbAllocatePagesForMdl
  *
  * Provides the WDDM 2.4 MmAllocatePagesForMdlEx-equivalent allocation
- * service.  ReactOS does not yet expose a graphics IOMMU domain, so the
+ * service.  LiberNT does not yet expose a graphics IOMMU domain, so the
  * IOMMU map/unmap callbacks are explicit unavailable boundaries and adapters
  * continue to report the IOMMU capability as unsupported.  On that truthful
  * identity-domain path, the MDL returned here describes the physical pages
@@ -12459,10 +12525,10 @@ DxgkCbIndicateChildStatus(
  * DxgkCbQueryServices
  *
  * Returns only service interfaces backed by an actual dxgkrnl provider.
- * Debug-report, AGP, and the former ReactOS selector-1 bus extension remain
+ * Debug-report, AGP, and the private selector-1 bus extension remain
  * unavailable rather than publishing callback tables with no consumer.
  */
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
 /*
  * System Firmware Table interface (DxgkServicesFirmwareTable)
  *
@@ -12575,9 +12641,9 @@ DxgkpFirmwareTableReadTable(
     return DxgkpQuerySystemFirmwareTables((HANDLE)Context, SystemFirmwareTable_Get, ProviderSignature, TableId,
                                           BufferSize, Buffer, RequiredSize);
 }
-#endif /* REACTOS_WDDM_TARGET_LEVEL >= 3200 */
+#endif /* LIBERNT_WDDM_TARGET_LEVEL >= 3200 */
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
 static VOID
 NTAPI
 DxgkpFeatureInterfaceReferenceNop(
@@ -12648,7 +12714,7 @@ DxgkpFeatureQueryInterface(
  * transitions in a timed operation so the OS can bound them.  The deadline
  * runs from TimedOperationStart on the tick count and is capped at
  * DXGK_TIMED_OPERATION_TIMEOUT_MAX_SECONDS.  Windows escalates an OsHandled
- * expiry into a TDR; ReactOS reports it once, marks the operation and
+ * expiry into a TDR; LiberNT reports it once, marks the operation and
  * returns STATUS_TIMEOUT so the miniport's own fallback runs.
  */
 static VOID
@@ -12961,7 +13027,7 @@ DxgkpTimedOperationWaitForSingleObject(
  * DxgkServicesDebugReport
  *
  * A miniport files a report when it decides hardware or firmware misbehaved.
- * Windows spools it for Online Crash Analysis; ReactOS has no consumer, so
+ * Windows spools it for Online Crash Analysis; LiberNT has no consumer, so
  * the code and arguments go to the debug log -- where a failed start is
  * diagnosed anyway -- and the secondary data is only counted.
  */
@@ -13080,9 +13146,9 @@ DxgkpSpbConnectionAssigned(
             {
                 return TRUE;
             }
-            PartialDescriptor = CmiGetNextPartialDescriptor(PartialDescriptor);
+            PartialDescriptor = DxgkNextPartialResource(PartialDescriptor);
         }
-        FullDescriptor = CmiGetNextResourceDescriptor(FullDescriptor);
+        FullDescriptor = DxgkNextFullResource(FullDescriptor);
     }
 
     return FALSE;
@@ -13506,7 +13572,7 @@ DxgkCbQueryServices(
         goto Done;
     }
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
     if (ServicesType == DxgkServicesFeature)
     {
         PDXGK_FEATURE_INTERFACE FeatureInterface =
@@ -13535,7 +13601,7 @@ DxgkCbQueryServices(
     }
 #endif
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
     if (ServicesType == DxgkServicesFirmwareTable)
     {
         PDXGK_FIRMWARE_TABLE_INTERFACE FirmwareInterface =
@@ -13960,7 +14026,7 @@ DxgkpAcquirePostDisplayOwnership(
              * cold-start its display pipeline.  Native
              * DpiAcquirePostDisplayOwnership returns the empty descriptor for
              * a non-POST device; it does not make the software fallback the
-             * permanent display owner.  ReactOS has one win32ss bridge, so
+             * permanent display owner.  LiberNT has one win32k bridge, so
              * hand that bridge to the first full miniport even when the
              * firmware supplied no framebuffer.  The retained fallback is
              * restarted if claimant startup subsequently fails.
@@ -15094,8 +15160,6 @@ DxgkpRollbackAdapterStart(
         if (!NT_SUCCESS(VsyncStatus) && VsyncStatus != STATUS_NOT_SUPPORTED)
             DXGKRNL_WARN("DxgkAdapterStart: rollback could not disable vsync 0x%08lX\n", VsyncStatus);
     }
-    if (Progress->DisplayRegistered)
-        DxgkDisplayUnregister(Adapter);
     if (Progress->InterfaceEnabled && Adapter->DeviceInterfaceEnabled)
     {
         InterfaceStatus = IoSetDeviceInterfaceState(&Adapter->DeviceInterfaceName, FALSE);
@@ -15109,6 +15173,8 @@ DxgkpRollbackAdapterStart(
     {
         Adapter->DisplayAdapterInterfaceEnabled = FALSE;
     }
+    if (Progress->DisplayRegistered)
+        DxgkDisplayUnregister(Adapter);
     if (Progress->Mms2Started)
         BeginStatus = DxgkpMms2BeginStop(Adapter, Dxgmms2StopReasonStartRollback);
     VidSchPrepareForStop(Adapter);
@@ -15662,7 +15728,7 @@ DxgkAdapterStart(
     RtlZeroMemory(&Progress, sizeof(Progress));
     AdapterStart100ns = DxgkpTraceNow100ns();
 
-    DxgkRosAssert(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
+    DxgkAssertOrBugCheck(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
     if (Adapter->MiniportRemoveDeviceComplete ||
         Adapter->MiniportDeviceContext == NULL ||
         InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0)
@@ -15822,7 +15888,7 @@ DxgkAdapterStart(
      * Unsupported published slots are explicit failure/suppression callbacks;
      * their dependent capabilities remain disabled. */
     DxgkpFillInterface(Adapter, &Interface);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
     DxgkAcquireKmdFeatureInterface(Adapter);
 #endif
 
@@ -16516,38 +16582,6 @@ DxgkAdapterStart(
             Progress.VsyncEnabled = TRUE;
     }
 
-    /* Enable the GUID_DISPLAY_DEVICE_ARRIVAL device interface.
-     * User-mode components (DXGI, OpenGL ICD loader) and kernel PnP
-     * notification consumers listen for this interface to discover adapters. */
-    if (Adapter->DeviceInterfaceName.Buffer == NULL)
-    {
-        Status = STATUS_INVALID_DEVICE_STATE;
-        DXGKRNL_ERR("DxgkAdapterStart: adapter discovery interface was not registered\n");
-        goto StartRollback;
-    }
-    else
-    {
-        Status = IoSetDeviceInterfaceState(&Adapter->DeviceInterfaceName, TRUE);
-        if (NT_SUCCESS(Status))
-        {
-            Adapter->DeviceInterfaceEnabled = TRUE;
-            Progress.InterfaceEnabled = TRUE;
-            DXGKRNL_TRACE("DxgkAdapterStart: enabled device interface %wZ\n",
-                          &Adapter->DeviceInterfaceName);
-        }
-        else
-        {
-            DXGKRNL_ERR("DxgkAdapterStart: mandatory IoSetDeviceInterfaceState(TRUE) failed 0x%08lX\n", Status);
-            goto StartRollback;
-        }
-    }
-
-    if (Adapter->DisplayAdapterInterfaceName.Buffer != NULL &&
-        NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->DisplayAdapterInterfaceName, TRUE)))
-    {
-        Adapter->DisplayAdapterInterfaceEnabled = TRUE;
-    }
-
     /* Create \DosDevices\DISPLAY symlink pointing to \Device\DxgKrnl.
      * This is created once (first adapter to start).  If the symlink
      * already exists we silently ignore the collision. */
@@ -16580,16 +16614,14 @@ DxgkAdapterStart(
     }
 
     /*
-     * Register the display device with win32ss.
+     * Register the display device with win32k.
      * This creates \Device\Video0, writes the DEVICEMAP\VIDEO registry
-     * entries, and writes InstalledDisplayDrivers=cdd for full WDDM
-     * adapters (framebuf for display-only fallback) so that win32ss
-     * EngpUpdateGraphicsDeviceList can discover the adapter and load the
-     * matching display driver.
+     * entries, and writes InstalledDisplayDrivers=cdd so that win32k
+     * enumerates the adapter and loads cdd for it.
      *
      * On Windows, dxgkrnl registers with the display subsystem through a
-     * different mechanism; on ReactOS we emulate the XPDM device discovery
-     * path that win32ss expects.
+     * different mechanism; on LiberNT we emulate the XPDM device discovery
+     * path that win32k expects.
      */
     if (DxgkAdapterStartRoleRequiresDisplayPipeline(Role))
     {
@@ -16615,6 +16647,39 @@ DxgkAdapterStart(
             Progress.DisplayRegistered = TRUE;
         }
         DisplayUs = DxgkpTraceElapsedUs(StepStart100ns);
+    }
+
+    /* Enable the GUID_DISPLAY_DEVICE_ARRIVAL device interface.
+     * User-mode components (DXGI, OpenGL ICD loader) and kernel PnP
+     * notification consumers listen for this interface to discover adapters,
+     * so the display devices of the adapter exist before it. */
+    if (Adapter->DeviceInterfaceName.Buffer == NULL)
+    {
+        Status = STATUS_INVALID_DEVICE_STATE;
+        DXGKRNL_ERR("DxgkAdapterStart: adapter discovery interface was not registered\n");
+        goto StartRollback;
+    }
+    else
+    {
+        Status = IoSetDeviceInterfaceState(&Adapter->DeviceInterfaceName, TRUE);
+        if (NT_SUCCESS(Status))
+        {
+            Adapter->DeviceInterfaceEnabled = TRUE;
+            Progress.InterfaceEnabled = TRUE;
+            DXGKRNL_TRACE("DxgkAdapterStart: enabled device interface %wZ\n",
+                          &Adapter->DeviceInterfaceName);
+        }
+        else
+        {
+            DXGKRNL_ERR("DxgkAdapterStart: mandatory IoSetDeviceInterfaceState(TRUE) failed 0x%08lX\n", Status);
+            goto StartRollback;
+        }
+    }
+
+    if (Adapter->DisplayAdapterInterfaceName.Buffer != NULL &&
+        NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->DisplayAdapterInterfaceName, TRUE)))
+    {
+        Adapter->DisplayAdapterInterfaceEnabled = TRUE;
     }
 
     DXGKRNL_TRACE("DxgkAdapterStart: summary connect=%I64u us miniport=%I64u us vidmm=%I64u us vidpn=%I64u us present=%I64u us display=%I64u us total=%I64u us irq=%ld queue=%ld dpc=%ld\n",
@@ -16948,8 +17013,11 @@ DxgkAcquirePagingDmaBuffer(
         {
             PLIST_ENTRY Link = RemoveHeadList(&Adapter->PagingBufferPoolList);
             PDXGKRNL_DMA_BUFFER DmaBuffer = CONTAINING_RECORD(Link, DXGKRNL_DMA_BUFFER, CacheListEntry);
+            BOOLEAN MoreBuffers = !IsListEmpty(&Adapter->PagingBufferPoolList);
 
             KeReleaseSpinLock(&Adapter->PagingBufferPoolLock, OldIrql);
+            if (MoreBuffers)
+                KeSetEvent(&Adapter->PagingBufferPoolEvent, IO_NO_INCREMENT, FALSE);
             InitializeListHead(&DmaBuffer->CacheListEntry);
             DmaBuffer->SubmissionStartOffset = 0;
             DmaBuffer->SubmissionEndOffset = 0;
@@ -16961,7 +17029,10 @@ DxgkAcquirePagingDmaBuffer(
         }
         KeReleaseSpinLock(&Adapter->PagingBufferPoolLock, OldIrql);
         if (KeWaitForSingleObject(&Adapter->PagingBufferPoolEvent, Executive, KernelMode, FALSE, &Timeout) == STATUS_TIMEOUT)
+        {
+            DXGKRNL_WARN("DxgkPaging: no free paging buffer in time\n");
             return STATUS_IO_TIMEOUT;
+        }
     }
 }
 
@@ -17162,6 +17233,7 @@ DxgkReleaseLevel3Transition(
     ASSERT(Depth >= 0);
     if (Depth != 0)
         return;
+    DxgkPresentSubmissionsOpened(Adapter);
     Adapter->Level3TransitionOwnerThread = NULL;
     KeMemoryBarrier();
     KeReleaseMutex(&Adapter->Level3TransitionMutex, FALSE);
@@ -17322,7 +17394,7 @@ DxgkpAdapterStopInternal(
 
     PAGED_CODE();
 
-    DxgkRosAssert(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
+    DxgkAssertOrBugCheck(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
     if (ReleasedPostDisplayInformation != NULL)
     {
         RtlZeroMemory(ReleasedPostDisplayInformation,
@@ -17566,7 +17638,7 @@ DxgkpAdapterStopInternal(
     }
     VidSchDestroy(Adapter);
 
-    /* Unregister the display device from win32ss. */
+    /* Unregister the display device from win32k. */
     DxgkDisplayUnregister(Adapter);
     if (Adapter->DeviceInterfaceEnabled &&
         NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->DeviceInterfaceName, FALSE)))
@@ -17650,7 +17722,7 @@ DxgkAdapterRemove(
 
     PAGED_CODE();
 
-    DxgkRosAssert(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
+    DxgkAssertOrBugCheck(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
 
     DXGKRNL_TRACE("DxgkAdapterRemove: Adapter %p State=%d\n",
                   Adapter, Adapter->State);
@@ -17758,7 +17830,7 @@ DxgkAdapterRemove(
     DxgkDisplayUnregister(Adapter);
     DxgkpClearPostDisplayOwner(Adapter);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 3200)
     DxgkReleaseKmdFeatureInterface(Adapter);
 #endif
 
@@ -17929,7 +18001,7 @@ DxgkpDeleteRemovedAdapterFdo(_In_ PDXGKRNL_ADAPTER Adapter)
     PDXGKRNL_MINIPORT_CONTEXT MpCtx;
     KIRQL OldIrql;
 
-    DxgkRosAssert(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
+    DxgkAssertOrBugCheck(Adapter != NULL, DXGKRNL_BUGCHECK_NULL_ADAPTER);
     MpCtx = Adapter->MiniportContext;
     FunctionalDeviceObject = Adapter->FunctionalDeviceObject;
     if (Adapter->LowerDeviceObject != NULL)
@@ -17940,13 +18012,13 @@ DxgkpDeleteRemovedAdapterFdo(_In_ PDXGKRNL_ADAPTER Adapter)
     DXGKRNL_TRACE("DxgkpDeleteRemovedAdapterFdo: deleting FDO %p\n", FunctionalDeviceObject);
     IoDeleteDevice(FunctionalDeviceObject);
     KeAcquireSpinLock(&MpCtx->AdapterListLock, &OldIrql);
-    DxgkRosAssert(MpCtx->AdapterCount > 0, DXGKRNL_BUGCHECK_BAD_DEVICE_EXT);
+    DxgkAssertOrBugCheck(MpCtx->AdapterCount > 0, DXGKRNL_BUGCHECK_BAD_DEVICE_EXT);
     MpCtx->AdapterCount--;
     KeReleaseSpinLock(&MpCtx->AdapterListLock, OldIrql);
 }
 
 /* A native Windows dump rooted at dxgkrnl!DpiFdoHandleSurpriseRemoval uses
- * VIDEO_DXGKRNL_FATAL_ERROR (0x113), subtype 0x19.  ReactOS has no dxgkrnl
+ * VIDEO_DXGKRNL_FATAL_ERROR (0x113), subtype 0x19.  LiberNT has no dxgkrnl
  * graceful-reboot handoff, so this is the closest non-silent containment for
  * the documented "no more miniport DDIs and reboot" failure contract. */
 static DECLSPEC_NORETURN VOID
@@ -18494,17 +18566,30 @@ DxgkpChildApplyDevicePower(
     NTSTATUS         Status = STATUS_SUCCESS;
     POWER_STATE      State;
     LONG             WasBlocked;
+    ULONGLONG        Start;
+    BOOLEAN          Called = FALSE;
 
     PAGED_CODE();
 
     if (NewState == Child->DevicePowerState)
         return;
 
+    DXGKRNL_INFO("monitor 0x%lx power D%d -> D%d\n",
+                 Child->Descriptor.ChildUid, Child->DevicePowerState - PowerDeviceD0, NewState - PowerDeviceD0);
+    Start = KeQueryInterruptTime();
     if (Adapter != NULL &&
         InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) == 0 &&
         ExAcquireRundownProtection(&Adapter->RemoveRundownRef))
     {
         (VOID)KeWaitForSingleObject(&Adapter->KmdExclusiveMutex, Executive, KernelMode, FALSE, NULL);
+        if (NewState == Child->DevicePowerState)
+        {
+            KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
+            ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+            DXGKRNL_INFO("monitor 0x%lx power D%d done: by another request\n",
+                         Child->Descriptor.ChildUid, NewState - PowerDeviceD0);
+            return;
+        }
         if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
             InterlockedExchange(&Adapter->KmdMonitorPowerWindow, 1);
         DxgkpBeginKmdExclusiveCapture(Adapter, &WasBlocked);
@@ -18513,6 +18598,7 @@ DxgkpChildApplyDevicePower(
         /* FIXME: Level Three also guarantees idle hardware and no DMA in the scheduler; GPU work keeps running. */
         if (!WasBlocked && Adapter->DevicePowerState == PowerDeviceD0)
         {
+            Called = TRUE;
             Status = DxgkpCallMiniportSetPowerState(
                 Adapter, Child->Descriptor.ChildUid, NewState, Action);
         }
@@ -18528,9 +18614,14 @@ DxgkpChildApplyDevicePower(
         }
         DxgkEndKmdExclusive(Adapter, WasBlocked == 0);
         InterlockedExchange(&Adapter->KmdMonitorPowerWindow, 0);
+        Child->DevicePowerState = NewState;
         KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
         DxgkQueueEngineKick(Adapter);
         ExReleaseRundownProtection(&Adapter->RemoveRundownRef);
+    }
+    else
+    {
+        Child->DevicePowerState = NewState;
     }
 
     if (!NT_SUCCESS(Status))
@@ -18543,7 +18634,9 @@ DxgkpChildApplyDevicePower(
                      Status);
     }
 
-    Child->DevicePowerState = NewState;
+    DXGKRNL_INFO("monitor 0x%lx power D%d done: %s, 0x%08lx, %lu ms\n",
+                 Child->Descriptor.ChildUid, NewState - PowerDeviceD0, Called ? "driver called" : "only recorded",
+                 Status, (ULONG)((KeQueryInterruptTime() - Start) / 10000));
     State.DeviceState = NewState;
     PoSetPowerState(DeviceObject, DevicePowerState, State);
 }
@@ -19275,6 +19368,7 @@ DxgkpAddDeviceRegistered(
     KeInitializeMutex(&Adapter->SwizzlingRangeLock, 0);
     KeInitializeSpinLock(&Adapter->CommittedMultisampleLock);
     KeInitializeSpinLock(&Adapter->AdvancedColorLock);
+    KeInitializeSpinLock(&Adapter->PointerCapsLock);
     KeInitializeMutex(&Adapter->CddPresentMutex, 0);
     KeInitializeSpinLock(&Adapter->SubmitDmaLock);
     KeInitializeSpinLock(&Adapter->DmaBufferCacheLock);
@@ -19432,9 +19526,23 @@ DxgkpAddDeviceRegistered(
     /* Call DxgkDdiAddDevice to obtain the miniport's device context. */
     Status = MpCtx->InitData.s.DxgkDdiAddDevice(PhysicalDeviceObject,
                                                &Adapter->MiniportDeviceContext);
+    if (NT_SUCCESS(Status) && !MpCtx->UseDodLayout && MpCtx->InitData.s.DxgkDdiLinkDevice != NULL)
+    {
+        LINKED_DEVICE LinkedDevice;
+
+        /* TODO: adapters that report a chain are still started as independent ones */
+        RtlZeroMemory(&LinkedDevice, sizeof(LinkedDevice));
+        Status = MpCtx->InitData.s.DxgkDdiLinkDevice(PhysicalDeviceObject, Adapter->MiniportDeviceContext, &LinkedDevice);
+        if (!NT_SUCCESS(Status))
+        {
+            MiniportDeviceContext = Adapter->MiniportDeviceContext;
+            Adapter->MiniportDeviceContext = NULL;
+            (VOID)DxgkpRemoveMiniportDevice(Adapter, MiniportDeviceContext);
+        }
+    }
     if (!NT_SUCCESS(Status))
     {
-        DXGKRNL_ERR("DxgkpAddDevice: DxgkDdiAddDevice failed 0x%08lX\n",
+        DXGKRNL_ERR("DxgkpAddDevice: DxgkDdiAddDevice or DxgkDdiLinkDevice failed 0x%08lX\n",
                     Status);
         (VOID)DxgkpCollectAdapterDiagnosticInfo(
                   Adapter,
@@ -19687,8 +19795,8 @@ UninitializeUnlock:
  * DxgkInitializeEx / DxgkInitialize — miniport registration entry points
  * ====================================================================== */
 
-#ifndef REACTOS_WDDM_TARGET_LEVEL
-#define REACTOS_WDDM_TARGET_LEVEL DXGK_CAPS_CORE_LEVEL_WDDM_2_0
+#ifndef LIBERNT_WDDM_TARGET_LEVEL
+#define LIBERNT_WDDM_TARGET_LEVEL DXGK_CAPS_CORE_LEVEL_WDDM_2_0
 #endif
 
 /*
@@ -20023,10 +20131,10 @@ DxgkpInitializeMiniport(
         return STATUS_REVISION_MISMATCH;
     }
     if (!DxgkCapsCoreInterfaceVersionPermitted(
-            Version, REACTOS_WDDM_TARGET_LEVEL))
+            Version, LIBERNT_WDDM_TARGET_LEVEL))
     {
         DXGKRNL_ERR("DxgkpInitializeMiniport: DDI selector 0x%lX level %lu is outside the Win11 miniport range %lu..%lu\n",
-                    Version, VersionLevel, (ULONG)DXGK_CAPS_CORE_LEVEL_WDDM_2_0, (ULONG)REACTOS_WDDM_TARGET_LEVEL);
+                    Version, VersionLevel, (ULONG)DXGK_CAPS_CORE_LEVEL_WDDM_2_0, (ULONG)LIBERNT_WDDM_TARGET_LEVEL);
         return STATUS_REVISION_MISMATCH;
     }
 
@@ -20244,7 +20352,7 @@ DxgkInitializeEx(
  * Size-less wrapper around DxgkInitializeEx.  Derives the readable append-only
  * prefix from the caller's declared DDI version instead of using dxgkrnl's
  * compile-time structure size.
- * Reached through the public displib entry, which resolves this ReactOS-owned
+ * Reached through the public displib entry, which resolves this LiberNT-owned
  * registration target through the dxgkrnl control-device protocol.
  *
  * IRQL: PASSIVE_LEVEL

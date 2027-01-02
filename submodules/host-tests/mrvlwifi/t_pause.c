@@ -4,291 +4,161 @@
  * PURPOSE:     Marvell miniport pause completes every send, the one in flight and one racing the pause
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
-#include <pthread.h>
-#include <stddef.h>
-#include <stdio.h>
-#include <string.h>
 
-#define VOID void
-#define NTAPI
-#define _In_
-#define _Inout_
-#define _Out_
-#define FALSE 0
-#define TRUE 1
-#define NULL_STATUS 0
-#define UNREFERENCED_PARAMETER(x) ((void)(x))
-#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
-#define STATUS_SUCCESS ((NTSTATUS)0)
-#define NDIS_STATUS_SUCCESS ((NDIS_STATUS)0)
-#define NDIS_STATUS_FAILURE ((NDIS_STATUS)0xC0000001)
-#define NDIS_STATUS_PAUSED ((NDIS_STATUS)0xC023002A)
-#define NDIS_SEND_COMPLETE_FLAGS_DISPATCH_LEVEL 1
-#define PASSIVE_LEVEL 0
-#define DISPATCH_LEVEL 2
-#define IO_NO_INCREMENT 0
-#define DPRINT1(...) ((void)0)
-#define CONTAINING_RECORD(a, t, f) ((t *)((char *)(a) - offsetof(t, f)))
-#define MRVL_PS_AWAKE 0 /* ps.h */
-#define DOT11_POWER_SAVING_NO_POWER_SAVING 0 /* windot11.h */
-typedef int NTSTATUS, NDIS_STATUS, LONG, BOOLEAN, *PBOOLEAN;
-typedef unsigned int ULONG;
-typedef long long LONG64;
-typedef unsigned char KIRQL;
-typedef void *PVOID, *NDIS_HANDLE, *PNDIS_MINIPORT_PAUSE_PARAMETERS;
-typedef enum { NdisHaltDeviceDisabled, NdisHaltDeviceInstanceDeInitialized } NDIS_HALT_ACTION;
+#include "card.h"
+#include <hostthreads.h>
 
-static int Failures;
-static int Checks;
-static pthread_mutex_t CheckLock = PTHREAD_MUTEX_INITIALIZER;
-#define CHECK(c) do { int Ok_ = (c); pthread_mutex_lock(&CheckLock); Checks++; if (!Ok_) { Failures++; printf("FAIL line %d: %s\n", __LINE__, #c); } pthread_mutex_unlock(&CheckLock); } while (0)
-#define ASSERT(c) CHECK(c)
+static KEVENT InSend, SendGo, PauseBlocked, AtQueueLock, QueueGo;
+static ULONG CompletedAtPause;
+static CARD_SEND SendA, SendB;
 
-typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
-static void InitializeListHead(PLIST_ENTRY H) { H->Flink = H->Blink = H; }
-static int IsListEmpty(PLIST_ENTRY H) { return H->Flink == H; }
-static void InsertTailList(PLIST_ENTRY H, PLIST_ENTRY E) { E->Blink = H->Blink; E->Flink = H; H->Blink->Flink = E; H->Blink = E; }
-static PLIST_ENTRY RemoveHeadList(PLIST_ENTRY H) { PLIST_ENTRY E = H->Flink; H->Flink = E->Flink; E->Flink->Blink = H; return E; }
+static VOID Set(PKEVENT Event) { KeSetEvent(Event, IO_NO_INCREMENT, FALSE); }
+static VOID Wait(PKEVENT Event) { KeWaitForSingleObject(Event, Executive, KernelMode, FALSE, NULL); }
 
-typedef struct _NET_BUFFER { struct _NET_BUFFER *Next; } NET_BUFFER, *PNET_BUFFER;
-typedef struct _NET_BUFFER_LIST
+static VOID Reset(VOID)
 {
-    struct _NET_BUFFER_LIST *Next;
-    PNET_BUFFER FirstNb;
-    PVOID MiniportReserved[2];
-    NDIS_STATUS Status;
-} NET_BUFFER_LIST, *PNET_BUFFER_LIST;
-#define NET_BUFFER_LIST_NEXT_NBL(n) ((n)->Next)
-#define NET_BUFFER_LIST_FIRST_NB(n) ((n)->FirstNb)
-#define NET_BUFFER_LIST_STATUS(n) ((n)->Status)
-#define NET_BUFFER_NEXT_NB(b) ((b)->Next)
-#define MRVL_NBL_LINK(_Nbl) ((PLIST_ENTRY)&(_Nbl)->MiniportReserved[0])
+    PKEVENT Events[] = { &InSend, &SendGo, &PauseBlocked, &AtQueueLock, &QueueGo };
+    ULONG i;
 
-typedef struct { pthread_mutex_t M; } KSPIN_LOCK, KMUTEX;
-typedef struct { int Signaled; } KEVENT;
-enum { Executive, KernelMode };
-
-typedef struct _MRVL_SDIO { BOOLEAN InterruptRegistered; } MRVL_SDIO, *PMRVL_SDIO;
-
-typedef struct _MRVL_ADAPTER
-{
-    NDIS_HANDLE MiniportAdapterHandle;
-    MRVL_SDIO Sdio;
-    volatile LONG CardInterruptPending;
-    KMUTEX CmdLock;
-    KSPIN_LOCK TxLock;
-    LIST_ENTRY TxQueue;
-    KEVENT RxDrained;
-    LONG Paused;
-    LONG Halting;
-    NTSTATUS LastIoStatus;
-    LONG64 TxOkCount;
-    LONG64 TxErrCount;
-    struct { ULONG Buffered; } Reorder;
-    volatile LONG ReorderPending;
-    volatile LONG PsState;
-    KSPIN_LOCK WorkItemLock;
-    KEVENT WorkItemsDrainedEvent;
-} MRVL_ADAPTER, *PMRVL_ADAPTER;
-
-/* Explicit rendezvous points: the test waits only on these, never on time. */
-static pthread_mutex_t SyncLock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t SyncCond = PTHREAD_COND_INITIALIZER;
-static int InSend, SendGo, PauseBlocked, PauseReturned, AtQueueLock, QueueGo, Completed, CompletedAtPause;
-static NDIS_STATUS LastCompleteStatus;
-static __thread int IsPauseThread, IsQueueThread;
-
-static void Signal(int *Flag) { pthread_mutex_lock(&SyncLock); *Flag = 1; pthread_cond_broadcast(&SyncCond); pthread_mutex_unlock(&SyncLock); }
-static void WaitFor(int *Flag) { pthread_mutex_lock(&SyncLock); while (!*Flag) pthread_cond_wait(&SyncCond, &SyncLock); pthread_mutex_unlock(&SyncLock); }
-static void WaitEither(int *A, int *B) { pthread_mutex_lock(&SyncLock); while (!*A && !*B) pthread_cond_wait(&SyncCond, &SyncLock); pthread_mutex_unlock(&SyncLock); }
-
-static KIRQL KeGetCurrentIrql(void) { return PASSIVE_LEVEL; }
-static void KeAcquireSpinLock(KSPIN_LOCK *L, KIRQL *Old)
-{
-    if (IsQueueThread && !AtQueueLock)
-    {
-        Signal(&AtQueueLock);
-        WaitFor(&QueueGo);
-    }
-    pthread_mutex_lock(&L->M);
-    *Old = PASSIVE_LEVEL;
-}
-static void KeReleaseSpinLock(KSPIN_LOCK *L, KIRQL Old) { (void)Old; pthread_mutex_unlock(&L->M); }
-static NTSTATUS WaitMutex(KMUTEX *M)
-{
-    if (pthread_mutex_trylock(&M->M) != 0)
-    {
-        if (IsPauseThread)
-            Signal(&PauseBlocked);
-        pthread_mutex_lock(&M->M);
-    }
-    return STATUS_SUCCESS;
-}
-static NTSTATUS WaitEvent(KEVENT *E) { CHECK(E->Signaled); return STATUS_SUCCESS; }
-#define KeWaitForSingleObject(o, r, m, a, t) _Generic((o), KMUTEX *: WaitMutex, KEVENT *: WaitEvent)(o)
-static LONG KeReleaseMutex(KMUTEX *M, BOOLEAN Wait) { (void)Wait; pthread_mutex_unlock(&M->M); return 0; }
-#define InterlockedExchange(p, v) __atomic_exchange_n((p), (v), __ATOMIC_SEQ_CST)
-#define InterlockedIncrement64(p) __atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST)
-
-static void NdisMSendNetBufferListsComplete(NDIS_HANDLE H, PNET_BUFFER_LIST Nbl, ULONG Flags)
-{
-    (void)H; (void)Flags;
-    CHECK(Nbl->Next == NULL);
-    pthread_mutex_lock(&SyncLock);
-    Completed++;
-    LastCompleteStatus = Nbl->Status;
-    pthread_cond_broadcast(&SyncCond);
-    pthread_mutex_unlock(&SyncLock);
+    CardReset();
+    CardInitSend(&SendA);
+    CardInitSend(&SendB);
+    for (i = 0; i < RTL_NUMBER_OF(Events); i++)
+        KeInitializeEvent(Events[i], NotificationEvent, FALSE);
+    CompletedAtPause = 0;
 }
 
-static VOID MrvlIoWake(PMRVL_ADAPTER A) { (void)A; }
-static unsigned long long KeQueryInterruptTime(void) { return 0; }
-static VOID MrvlReorderExpire(PVOID R, unsigned long long Now) { (void)R; (void)Now; CHECK(0); }
-static VOID MrvlIoReorderUpdated(PMRVL_ADAPTER A) { (void)A; CHECK(0); }
+static VOID NTAPI ServiceThread(PVOID Context) { MrvlIoServiceOnce(&Adapter); }
 
-/* A reordered frame held behind a hole counts as outstanding: the reorder reset discards it, which drains the receive side. */
-static ULONG ResetReorderCalls;
-static VOID MrvlIoResetReorder(PMRVL_ADAPTER A)
+static VOID Blocked(PVOID Object)
 {
-    WaitMutex(&A->CmdLock);
-    ResetReorderCalls++;
-    A->Reorder.Buffered = 0;
-    A->RxDrained.Signaled = 1;
-    KeReleaseMutex(&A->CmdLock, FALSE);
-}
-static VOID MrvlSdioAcknowledgeInterrupt(PMRVL_SDIO Sdio) { (void)Sdio; CHECK(0); }
-static VOID MrvlPsInterrupted(PMRVL_ADAPTER A) { (void)A; }
-static BOOLEAN MrvlPsCardAwake(PMRVL_ADAPTER A) { (void)A; return TRUE; }
-static NTSTATUS MrvlPsServiceLocked(PMRVL_ADAPTER A, BOOLEAN SendPending, unsigned long long Now) { (void)A; (void)SendPending; (void)Now; return STATUS_SUCCESS; }
-static VOID MrvlIoIndicateRx(PMRVL_ADAPTER A) { (void)A; }
-static VOID MrvlIoProcessEvents(PMRVL_ADAPTER A) { (void)A; }
-static NTSTATUS MrvlIoDrain(PMRVL_ADAPTER A, PBOOLEAN Got) { (void)A; *Got = FALSE; return STATUS_SUCCESS; }
-static NDIS_STATUS MrvlIoSendOne(PMRVL_ADAPTER A, PNET_BUFFER Nb)
-{
-    (void)A; (void)Nb;
-    Signal(&InSend);
-    WaitFor(&SendGo);
-    return NDIS_STATUS_SUCCESS;
+    HOST_CHECK(Object == &Adapter.CmdLock);
+    Set(&PauseBlocked);
 }
 
-/* Halt steps in the order the driver took them: p power saving level, t service thread stopped, f adapter freed. */
-static char HaltTrace[8];
-static ULONG HaltTraceLength;
-static ULONG PowerSavingLevelSet;
-static void HaltNote(char C) { if (HaltTraceLength + 1 < sizeof(HaltTrace)) { HaltTrace[HaltTraceLength++] = C; HaltTrace[HaltTraceLength] = 0; } }
-static NDIS_STATUS MrvlPsSetLevel(PMRVL_ADAPTER A, ULONG Level)
+static VOID NTAPI PauseThread(PVOID Context)
 {
-    CHECK(A->Halting == 1);
-    HaltNote('p');
-    PowerSavingLevelSet = Level;
-    return NDIS_STATUS_SUCCESS;
-}
-static VOID MrvlIoStop(PMRVL_ADAPTER A) { (void)A; HaltNote('t'); }
-static VOID MrvlFreeAdapter(PMRVL_ADAPTER A) { (void)A; HaltNote('f'); }
-
-#include "mrvlwifi_io_send_code.h"
-#include "mrvlwifi_pause_code.h"
-
-static MRVL_ADAPTER Adapter;
-static NET_BUFFER Nb;
-static NET_BUFFER_LIST NblA, NblB;
-
-static void Reset(void)
-{
-    memset(&Adapter, 0, sizeof(Adapter));
-    pthread_mutex_init(&Adapter.CmdLock.M, NULL);
-    pthread_mutex_init(&Adapter.TxLock.M, NULL);
-    InitializeListHead(&Adapter.TxQueue);
-    Adapter.RxDrained.Signaled = 1;
-    memset(&NblA, 0, sizeof(NblA));
-    memset(&NblB, 0, sizeof(NblB));
-    NblA.FirstNb = &Nb;
-    NblB.FirstNb = &Nb;
-    pthread_mutex_init(&Adapter.WorkItemLock.M, NULL);
-    ResetReorderCalls = 0;
-    HaltTrace[0] = 0;
-    HaltTraceLength = 0;
-    PowerSavingLevelSet = ~0U;
-    InSend = SendGo = PauseBlocked = PauseReturned = AtQueueLock = QueueGo = Completed = CompletedAtPause = 0;
+    HostThreadBlocks = Blocked;
+    HOST_CHECK(MrvlMiniportPauseEx(&Adapter, NULL) == NDIS_STATUS_SUCCESS);
+    CompletedAtPause = Card.SendsCompleted;
 }
 
-static void *ServiceThread(void *P) { (void)P; MrvlIoServiceOnce(&Adapter); return NULL; }
-static void *PauseThread(void *P)
+static VOID SendStops(VOID)
 {
-    (void)P;
-    NDIS_STATUS Status;
-
-    IsPauseThread = 1;
-    Status = MrvlMiniportPauseEx(&Adapter, NULL);
-    CHECK(Status == NDIS_STATUS_SUCCESS);
-    pthread_mutex_lock(&SyncLock);
-    CompletedAtPause = Completed;
-    pthread_mutex_unlock(&SyncLock);
-    Signal(&PauseReturned);
-    return NULL;
+    Set(&InSend);
+    Wait(&SendGo);
 }
-static void *QueueThread(void *P) { (void)P; IsQueueThread = 1; MrvlIoQueueSend(&Adapter, &NblB, 0); return NULL; }
 
 /* The service thread has dequeued a send and is writing it to the card when the pause starts: the pause completes
  * only after that send is completed. */
-static void TestInFlightSend(void)
+static VOID TestInFlightSend(VOID)
 {
-    pthread_t S, P;
+    PHOST_THREAD Service, Pause;
+    PVOID Either[2];
 
     Reset();
-    MrvlIoQueueSend(&Adapter, &NblA, 0);
-    pthread_create(&S, NULL, ServiceThread, NULL);
-    WaitFor(&InSend);
-    pthread_create(&P, NULL, PauseThread, NULL);
-    WaitEither(&PauseBlocked, &PauseReturned);
-    Signal(&SendGo);
-    pthread_join(S, NULL);
-    pthread_join(P, NULL);
-    CHECK(CompletedAtPause == 1);
-    CHECK(Completed == 1);
-    CHECK(NblA.Status == NDIS_STATUS_SUCCESS);
-    CHECK(IsListEmpty(&Adapter.TxQueue));
+    Card.OnDataWrite = SendStops;
+    MrvlIoQueueSend(&Adapter, &SendA.Nbl, 0);
+    Service = HostStartThread(ServiceThread, NULL);
+    Wait(&InSend);
+    Pause = HostStartThread(PauseThread, NULL);
+    Either[0] = &PauseBlocked;
+    Either[1] = Pause;
+    HOST_CHECK(KeWaitForMultipleObjects(2, Either, WaitAny, Executive, KernelMode, FALSE, NULL, NULL) == STATUS_WAIT_0);
+    Set(&SendGo);
+    HostJoinThread(Service);
+    HostJoinThread(Pause);
+    HOST_CHECK(CompletedAtPause == 1);
+    HOST_CHECK(Card.SendsCompleted == 1);
+    HOST_CHECK(NET_BUFFER_LIST_STATUS(&SendA.Nbl) == NDIS_STATUS_SUCCESS);
+    HOST_CHECK(IsListEmpty(&Adapter.TxQueue));
+}
+
+static VOID QueueStops(PKSPIN_LOCK SpinLock)
+{
+    HOST_CHECK(SpinLock == &Adapter.TxLock);
+    Set(&AtQueueLock);
+    Wait(&QueueGo);
+}
+
+static VOID NTAPI QueueThread(PVOID Context)
+{
+    HostThreadTakesSpinLock = QueueStops;
+    MrvlMiniportSendNetBufferLists(&Adapter, &SendB.Nbl, NDIS_DEFAULT_PORT_NUMBER, 0);
 }
 
 /* A send call has passed the entry of MrvlIoQueueSend when the pause runs to its end: the send is rejected with
  * NDIS_STATUS_PAUSED instead of staying queued on a paused adapter. */
-static void TestSendRacingPause(void)
+static VOID TestSendRacingPause(VOID)
 {
-    pthread_t Q, P;
+    PHOST_THREAD Queue;
 
     Reset();
-    pthread_create(&Q, NULL, QueueThread, NULL);
-    WaitFor(&AtQueueLock);
-    pthread_create(&P, NULL, PauseThread, NULL);
-    pthread_join(P, NULL);
-    Signal(&QueueGo);
-    pthread_join(Q, NULL);
-    CHECK(Completed == 1);
-    CHECK(NblB.Status == NDIS_STATUS_PAUSED);
-    CHECK(IsListEmpty(&Adapter.TxQueue));
+    Queue = HostStartThread(QueueThread, NULL);
+    Wait(&AtQueueLock);
+    HOST_CHECK(MrvlMiniportPauseEx(&Adapter, NULL) == NDIS_STATUS_SUCCESS);
+    HOST_CHECK(Card.SendsCompleted == 0);
+    Set(&QueueGo);
+    HostJoinThread(Queue);
+    HOST_CHECK(Card.SendsCompleted == 1);
+    HOST_CHECK(NET_BUFFER_LIST_STATUS(&SendB.Nbl) == NDIS_STATUS_PAUSED);
+    HOST_CHECK(IsListEmpty(&Adapter.TxQueue));
 }
 
 /* A frame held for reordering keeps the receive side busy: the pause drops it instead of waiting for it forever. */
-static void TestPauseDropsHeldFrames(void)
+static VOID TestPauseDropsHeldFrames(VOID)
 {
+    BOOLEAN Got;
+
     Reset();
-    Adapter.Reorder.Buffered = 1;
-    Adapter.RxDrained.Signaled = 0;
-    CHECK(MrvlMiniportPauseEx(&Adapter, NULL) == NDIS_STATUS_SUCCESS);
-    CHECK(ResetReorderCalls == 1);
-    CHECK(Adapter.Reorder.Buffered == 0);
+    CardLock();
+    MrvlReorderStart(&Adapter.Reorder, 3, 0x123, 32);
+    CardUnlock();
+    CardOfferSequence(3, 0x124);
+    HOST_CHECK(CardDrain(&Got) == STATUS_SUCCESS);
+    HOST_CHECK(Adapter.Reorder.Buffered == 1);
+    HOST_CHECK(KeReadStateEvent(&Adapter.RxDrained) == 0);
+    HOST_CHECK(MrvlMiniportPauseEx(&Adapter, NULL) == NDIS_STATUS_SUCCESS);
+    HOST_CHECK(Adapter.Reorder.Buffered == 0);
+    HOST_CHECK(Card.IndicatedCount == 0);
+    CardReleaseRx();
+}
+
+static ULONG HaltCommands;
+static PVOID HaltThread;
+
+static VOID HaltCommand(USHORT Command, USHORT Sequence, const UCHAR *Body, ULONG BodyLength)
+{
+    HaltCommands++;
+    HOST_CHECK(Adapter.Halting == 1);
+    HOST_CHECK(Adapter.ServiceThread == HaltThread && !HostThreadEnded(HaltThread));
+    HOST_CHECK(Command == MRVL_CMD_802_11_PS_MODE_ENH);
+    HOST_CHECK(BodyLength == MRVL_PS_DISABLE_BODY_LENGTH && Body[0] == 0xFE && Body[1] == 0x00);
+    CardPushResponse(Command, Sequence, 0, NULL, 0, FALSE);
 }
 
 /* Halt turns power saving off while the service thread still runs: the command wakes a sleeping card, so the teardown
  * that follows reaches an awake card. */
-static void TestHaltLeavesPowerSave(void)
+static VOID TestHaltLeavesPowerSave(BOOLEAN Asleep)
 {
     Reset();
-    Adapter.WorkItemsDrainedEvent.Signaled = 1;
+    HOST_CHECK(MrvlChipEnableInterrupts(&Adapter) == STATUS_SUCCESS);
+    Adapter.PowerSavingLevel = DOT11_POWER_SAVING_MAX_PSP;
+    Adapter.PsState = Asleep ? MRVL_PS_ASLEEP : MRVL_PS_AWAKE;
+    Card.Asleep = Card.WakesOnDelay = Asleep;
+    Card.OnCommand = HaltCommand;
+    HaltCommands = 0;
+    HOST_CHECK(MrvlIoStart(&Adapter) == STATUS_SUCCESS);
+    HaltThread = Adapter.ServiceThread;
     MrvlMiniportHaltEx(&Adapter, NdisHaltDeviceInstanceDeInitialized);
-    CHECK(strcmp(HaltTrace, "ptf") == 0);
-    CHECK(PowerSavingLevelSet == DOT11_POWER_SAVING_NO_POWER_SAVING);
-    CHECK(ResetReorderCalls == 1);
+    CardAdapter = NULL;
+    HOST_CHECK(HaltCommands == 1);
+    HOST_CHECK(HostThreadEnded(HaltThread));
+    HOST_CHECK(Card.WakeWrites == (Asleep ? 1 : 0));
+    HOST_CHECK(!Card.Asleep && Card.AsleepAccesses == 0);
+    HOST_CHECK(Card.Callback == NULL && !Card.FunctionInterrupt && Card.HostIntMask == 0);
+    /* The adapter and its five buffers were there before the count started */
+    HOST_CHECK_MSG(HostPoolFrees == HostPoolAllocations + 6, "%u allocations, %u freed", HostPoolAllocations, HostPoolFrees);
 }
 
 int main(void)
@@ -296,7 +166,7 @@ int main(void)
     TestInFlightSend();
     TestSendRacingPause();
     TestPauseDropsHeldFrames();
-    TestHaltLeavesPowerSave();
-    printf("mrvlwifi pause: %d checks, %d failures\n", Checks, Failures);
-    return Failures != 0;
+    TestHaltLeavesPowerSave(FALSE);
+    TestHaltLeavesPowerSave(TRUE);
+    return HOST_CHECK_DONE();
 }

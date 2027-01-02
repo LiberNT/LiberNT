@@ -7,11 +7,14 @@ add_definitions(
 
 list(APPEND SOURCE
     apphelp.c
+    DamagedDatabase.c
     data.c
     db.cpp
     env.c
     layerapi.c
     layerrun.c
+    LayerValues.c
+    MissingArguments.c
     register.cpp
     testlist.c
     testdata.rc

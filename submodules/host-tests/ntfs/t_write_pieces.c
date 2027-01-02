@@ -25,7 +25,9 @@ static ULONG Maps, Mapped, FailMap, Writes, FailWrite, Refreshes, Purges, Copies
 static ULONG LargestMap, PurgeLength, Copied;
 static ULONGLONG DiskBytes;
 static LONGLONG PurgeOffset;
-static BOOLEAN PurgeResult, WrongData;
+static BOOLEAN PurgeResult, WrongData, Growing;
+static LONGLONG RecordBytes;
+static ULONG SizesTakenBack;
 
 BOOLEAN NTAPI KeAreApcsDisabled(VOID) { return TRUE; }
 VOID FASTCALL ExfAcquirePushLockExclusive(PEX_PUSH_LOCK PushLock) { }
@@ -96,14 +98,26 @@ NTSTATUS NtfsFileRecordWriteFileData(NtfsFileRecord *FileRecord, AttributeType T
         return STATUS_DISK_FULL;
     WrongData |= Offset->QuadPart != START_OFFSET + (LONGLONG)DiskBytes || Buffer != Data + DiskBytes;
     DiskBytes += *Length;
+    RecordBytes = max(RecordBytes, Offset->QuadPart + *Length);
     return STATUS_SUCCESS;
 }
 
-VOID NtfsRefreshFileSizes(PVolumeContextBlock VolCB, PFileContextBlock FileCB, PFILE_OBJECT FileObject)
+NTSTATUS NtfsFileRecordSetWriteSize(NtfsFileRecord *FileRecord, AttributeType Type, PWSTR Name, ULONGLONG Size, ULONGLONG Allocation)
+{
+    HOST_CHECK(ExIsResourceAcquiredExclusiveLite(&WrittenVolume->MetadataResource));
+    RecordBytes = (LONGLONG)Size;
+    SizesTakenBack++;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NtfsRefreshFileSizes(PVolumeContextBlock VolCB, PFileContextBlock FileCB, PFILE_OBJECT FileObject)
 {
     HOST_CHECK(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(&VolCB->MetadataResource));
     Refreshes++;
+    if (Growing)
+        NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart = NtfsGetCommonFcbHeader(FileCB)->ValidDataLength.QuadPart = RecordBytes;
+    return STATUS_SUCCESS;
 }
 
 BOOLEAN NtfsPurgeStreamCache(PFileContextBlock FileCB, PFILE_OBJECT FileObject, PLARGE_INTEGER Offset, ULONG Length)
@@ -147,7 +161,7 @@ static NTSTATUS Write(PDEVICE_OBJECT Device, PFILE_OBJECT Object, SOURCE Source,
     Irp.Tail.Overlay.CurrentStackLocation = &Stack;
     if (Source != UserBuffer)
         MmProbeAndLockPages(IoAllocateMdl(Data, Length, FALSE, FALSE, &Irp), KernelMode, IoReadAccess);
-    Maps = Mapped = Writes = Refreshes = Purges = Copies = Completions = LargestMap = Copied = PurgeLength = 0;
+    Maps = Mapped = Writes = Refreshes = Purges = Copies = Completions = LargestMap = Copied = PurgeLength = SizesTakenBack = 0;
     DiskBytes = 0;
     WrongData = FALSE;
 
@@ -162,7 +176,7 @@ static NTSTATUS Write(PDEVICE_OBJECT Device, PFILE_OBJECT Object, SOURCE Source,
     HOST_CHECK_MSG(WrittenFile->NotifyFilter == (PendingFilter | (Writes ? CHANGED_FILTER : 0)),
                    "%u writes: the pending changes are %x", (unsigned)Writes, (unsigned)WrittenFile->NotifyFilter);
     HOST_CHECK(Writes || !WrittenFile->ArchivePending);
-    HOST_CHECK(WrittenVolume->DirGeneration == DirGeneration + (Writes != 0));
+    HOST_CHECK(WrittenVolume->DirGeneration == DirGeneration + (Writes != 0) + (LONG)SizesTakenBack);
     HOST_CHECK(!ExIsResourceAcquiredSharedLite(NtfsGetMainResource(WrittenFile)));
     HOST_CHECK_MSG(Mapped == (Length <= PIECE), "%u mappings are left", (unsigned)Mapped);
     IoFreeMdl(Irp.MdlAddress);
@@ -181,6 +195,32 @@ static void CheckDropped(PCSTR What, ULONG At, ULONG Length)
     HOST_CHECK_MSG(Refreshes == 1, "%s %u failed: the sizes were read %u times", What, (unsigned)At, (unsigned)Refreshes);
     HOST_CHECK_MSG(Purges == 1 && PurgeOffset == START_OFFSET && PurgeLength == Length,
                    "%s %u failed: %u purges, the last of %x bytes", What, (unsigned)At, (unsigned)Purges, (unsigned)PurgeLength);
+}
+
+/* A write that makes the file longer and fails at one of its pieces leaves the size that the file had */
+static void TestAppend(PDEVICE_OBJECT Device, PFILE_OBJECT Object, SOURCE Source)
+{
+    PFSRTL_ADVANCED_FCB_HEADER Header = NtfsGetCommonFcbHeader(WrittenFile);
+    ULONG At;
+
+    Growing = PurgeResult = TRUE;
+    for (At = 0; At <= 2 * 3; At++)
+    {
+        BOOLEAN Fail = At < 2 * 3;
+
+        FailMap = At % 2 ? NEVER : At / 2;
+        FailWrite = At % 2 ? At / 2 : NEVER;
+        if (!Fail)
+            FailMap = NEVER;
+        Header->FileSize.QuadPart = Header->ValidDataLength.QuadPart = Header->AllocationSize.QuadPart = RecordBytes = START_OFFSET;
+        HOST_CHECK(NT_SUCCESS(Write(Device, Object, Source, MAX_BYTES)) == !Fail);
+        HOST_CHECK_MSG(Header->FileSize.QuadPart == RecordBytes && RecordBytes == START_OFFSET + (Fail ? 0 : MAX_BYTES),
+                       "source %u, %u pieces written: %llx bytes, %llx in the record", (unsigned)Source, (unsigned)Writes,
+                       (long long)Header->FileSize.QuadPart, (long long)RecordBytes);
+        HOST_CHECK(!Writes || (Purges == 1 && PurgeOffset == START_OFFSET && PurgeLength == MAX_BYTES));
+    }
+    Header->FileSize.QuadPart = Header->ValidDataLength.QuadPart = Header->AllocationSize.QuadPart = 0;
+    Growing = FALSE;
 }
 
 int main(void)
@@ -270,5 +310,7 @@ int main(void)
             }
         }
     }
+    for (SOURCE Source = 0; Source < SourceCount; Source++)
+        TestAppend(&Device, &Object, Source);
     return HOST_CHECK_DONE();
 }

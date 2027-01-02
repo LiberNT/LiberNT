@@ -936,6 +936,18 @@ tcp_process(struct tcp_pcb *pcb)
       LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_process: Connection RESET\n"));
       LWIP_ASSERT("tcp_input: pcb->state != CLOSED", pcb->state != CLOSED);
 #ifdef __LIBERNT__
+      if (pcb->state == SYN_SENT) {
+        if (pcb->syn_attempts == 0) {
+          pcb->syn_attempts = TCP_SYNMAXRTX + 1;
+        }
+        if (pcb->nrtx + 1 < pcb->syn_attempts) {
+          /* The first SYN leaves between two ticks, and five attempts take more than 2 seconds on Windows 11 */
+          s16_t ticks = TCP_SYN_REFUSED_TICKS + (pcb->nrtx == 0 ? 2 : 0);
+          pcb->rto = LWIP_MAX(pcb->rto, ticks);
+          pcb->rtime = (s16_t)(pcb->rto - ticks);
+          return ERR_OK;
+        }
+      }
       if (pcb->state == ESTABLISHED || pcb->state == CLOSE_WAIT) {
         MIB2_STATS_INC(mib2.tcpestabresets);
       }
@@ -1787,7 +1799,9 @@ tcp_receive(struct tcp_pcb *pcb)
 
         /* Acknowledge the segment(s). */
 #ifdef __LIBERNT__
-        if (pcb->quickack) {
+        if (ip_addr_isloopback(&pcb->remote_ip) || ip_addr_eq(&pcb->remote_ip, &pcb->local_ip)) {
+          tcp_ack_now(pcb);
+        } else if (pcb->quickack) {
           pcb->quickack--;
           tcp_ack_now(pcb);
         } else

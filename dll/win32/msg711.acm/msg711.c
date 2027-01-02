@@ -71,6 +71,9 @@ static const Format PCM_Formats[] =
 {
     /*{1,  8,  8000}, {2,  8,  8000}, */{1, 16,  8000}, {2, 16,  8000},
     /*{1,  8, 11025}, {2,  8, 11025}, */{1, 16, 11025}, {2, 16, 11025},
+#ifdef __LIBERNT__
+    {1, 16, 16000}, {2, 16, 16000},
+#endif
     /*{1,  8, 22050}, {2,  8, 22050}, */{1, 16, 22050}, {2, 16, 22050},
     /*{1,  8, 44100}, {2,  8, 44100}, */{1, 16, 44100}, {2, 16, 44100},
 };
@@ -78,15 +81,22 @@ static const Format PCM_Formats[] =
 static const Format ALaw_Formats[] =
 {
     {1,  8,  8000}, {2,	8,  8000},  {1,  8, 11025}, {2,	 8, 11025},
+#ifdef __LIBERNT__
+    {1,  8, 16000}, {2,  8, 16000},
+#endif
     {1,  8, 22050}, {2,	8, 22050},  {1,  8, 44100}, {2,	 8, 44100},
 };
 
 static const Format ULaw_Formats[] =
 {
     {1,  8,  8000}, {2,	8,  8000},  {1,  8, 11025}, {2,	 8, 11025},
+#ifdef __LIBERNT__
+    {1,  8, 16000}, {2,  8, 16000},
+#endif
     {1,  8, 22050}, {2,	8, 22050},  {1,  8, 44100}, {2,	 8, 44100},
 };
 
+#ifndef __LIBERNT__
 /***********************************************************************
  *           G711_GetFormatIndex
  */
@@ -124,21 +134,17 @@ static	DWORD	G711_GetFormatIndex(const WAVEFORMATEX *wfx)
     return 0xFFFFFFFF;
 }
 
-#ifdef __LIBERNT__
+#else
 static BOOL G711_IsStreamFormat(const WAVEFORMATEX *wfx)
 {
-    WAVEFORMATEX known = *wfx;
-    int i;
-
-    if (!wfx->nSamplesPerSec)
+    if (wfx->nChannels != 1 && wfx->nChannels != 2)
         return FALSE;
-    for (i = 0; i < ARRAY_SIZE(ALaw_Formats); i++)
-    {
-        known.nSamplesPerSec = ALaw_Formats[i].rate;
-        if (G711_GetFormatIndex(&known) != 0xFFFFFFFF)
-            return TRUE;
-    }
-    return FALSE;
+    if (wfx->wFormatTag == WAVE_FORMAT_PCM)
+        return wfx->wBitsPerSample == 16 && wfx->nBlockAlign == 2 * wfx->nChannels &&
+               wfx->nAvgBytesPerSec == wfx->nSamplesPerSec * wfx->nBlockAlign;
+    return (wfx->wFormatTag == WAVE_FORMAT_ALAW || wfx->wFormatTag == WAVE_FORMAT_MULAW) &&
+           wfx->wBitsPerSample == 8 && wfx->nBlockAlign % wfx->nChannels == 0 &&
+           wfx->nAvgBytesPerSec == wfx->nSamplesPerSec * wfx->nChannels && !wfx->cbSize;
 }
 
 #endif
@@ -753,7 +759,11 @@ static	LRESULT	G711_FormatDetails(PACMFORMATDETAILSW afd, DWORD dwQuery)
     switch (dwQuery)
     {
     case ACM_FORMATDETAILSF_FORMAT:
+#ifdef __LIBERNT__
+	if (!G711_IsStreamFormat(afd->pwfx)) return ACMERR_NOTPOSSIBLE;
+#else
 	if (G711_GetFormatIndex(afd->pwfx) == 0xFFFFFFFF) return ACMERR_NOTPOSSIBLE;
+#endif
 	break;
     case ACM_FORMATDETAILSF_INDEX:
 	afd->pwfx->wFormatTag = afd->dwFormatTag;
@@ -804,17 +814,56 @@ static	LRESULT	G711_FormatDetails(PACMFORMATDETAILSW afd, DWORD dwQuery)
  *           G711_FormatSuggest
  *
  */
+#ifdef __LIBERNT__
+static	LRESULT	G711_FormatSuggest(PACMDRVFORMATSUGGEST adfs)
+{
+    const WAVEFORMATEX *src = adfs->pwfxSrc;
+    WAVEFORMATEX *dst = adfs->pwfxDst;
+    DWORD given = adfs->fdwSuggest & ACM_FORMATSUGGESTF_TYPEMASK;
+    WORD tag, bits;
+
+    if (given & ~(ACM_FORMATSUGGESTF_WFORMATTAG | ACM_FORMATSUGGESTF_NCHANNELS |
+                  ACM_FORMATSUGGESTF_NSAMPLESPERSEC | ACM_FORMATSUGGESTF_WBITSPERSAMPLE))
+        return MMSYSERR_NOTSUPPORTED;
+    if (adfs->cbwfxSrc < sizeof(PCMWAVEFORMAT) || adfs->cbwfxDst < sizeof(PCMWAVEFORMAT) ||
+        !G711_IsStreamFormat(src))
+        return ACMERR_NOTPOSSIBLE;
+
+    if (given & ACM_FORMATSUGGESTF_WFORMATTAG)
+        tag = dst->wFormatTag;
+    else if (src->wFormatTag == WAVE_FORMAT_PCM)
+        tag = WAVE_FORMAT_ALAW;
+    else if (!(given & ACM_FORMATSUGGESTF_WBITSPERSAMPLE) || dst->wBitsPerSample == 16)
+        tag = WAVE_FORMAT_PCM;
+    else
+        tag = src->wFormatTag == WAVE_FORMAT_ALAW ? WAVE_FORMAT_MULAW : WAVE_FORMAT_ALAW;
+    bits = tag == WAVE_FORMAT_PCM ? 16 : 8;
+
+    if (tag == src->wFormatTag ||
+        (tag != WAVE_FORMAT_PCM && tag != WAVE_FORMAT_ALAW && tag != WAVE_FORMAT_MULAW) ||
+        ((given & ACM_FORMATSUGGESTF_NCHANNELS) && dst->nChannels != src->nChannels) ||
+        ((given & ACM_FORMATSUGGESTF_NSAMPLESPERSEC) && dst->nSamplesPerSec != src->nSamplesPerSec) ||
+        ((given & ACM_FORMATSUGGESTF_WBITSPERSAMPLE) && dst->wBitsPerSample != bits))
+        return ACMERR_NOTPOSSIBLE;
+
+    dst->wFormatTag = tag;
+    dst->nChannels = src->nChannels;
+    dst->nSamplesPerSec = src->nSamplesPerSec;
+    dst->wBitsPerSample = bits;
+    dst->nBlockAlign = dst->nChannels * bits / 8;
+    dst->nAvgBytesPerSec = dst->nSamplesPerSec * dst->nBlockAlign;
+    if (tag != WAVE_FORMAT_PCM && adfs->cbwfxDst >= sizeof(WAVEFORMATEX))
+        dst->cbSize = 0;
+
+    return MMSYSERR_NOERROR;
+}
+#else
 static	LRESULT	G711_FormatSuggest(PACMDRVFORMATSUGGEST adfs)
 {
     /* some tests ... */
     if (adfs->cbwfxSrc < sizeof(PCMWAVEFORMAT) ||
 	adfs->cbwfxDst < sizeof(PCMWAVEFORMAT) ||
 	G711_GetFormatIndex(adfs->pwfxSrc) == 0xFFFFFFFF) return ACMERR_NOTPOSSIBLE;
-#ifdef __LIBERNT__
-    if ((adfs->fdwSuggest & ACM_FORMATSUGGESTF_WFORMATTAG) &&
-        adfs->pwfxDst->wFormatTag == adfs->pwfxSrc->wFormatTag)
-        return ACMERR_NOTPOSSIBLE;
-#endif
     /* FIXME: should do those tests against the real size (according to format tag */
 
     /* If no suggestion for destination, then copy source value */
@@ -861,6 +910,7 @@ static	LRESULT	G711_FormatSuggest(PACMDRVFORMATSUGGEST adfs)
 
     return MMSYSERR_NOERROR;
 }
+#endif
 
 /***********************************************************************
  *           G711_Reset
@@ -881,7 +931,8 @@ static	LRESULT	G711_StreamOpen(PACMDRVSTREAMINSTANCE adsi)
     assert(!(adsi->fdwOpen & ACM_STREAMOPENF_ASYNC));
 
 #ifdef __LIBERNT__
-    if (!G711_IsStreamFormat(adsi->pwfxSrc) || !G711_IsStreamFormat(adsi->pwfxDst))
+    if (!G711_IsStreamFormat(adsi->pwfxSrc) || !G711_IsStreamFormat(adsi->pwfxDst) ||
+        adsi->pwfxSrc->wFormatTag == adsi->pwfxDst->wFormatTag)
 	return ACMERR_NOTPOSSIBLE;
 #else
     if (G711_GetFormatIndex(adsi->pwfxSrc) == 0xFFFFFFFF ||

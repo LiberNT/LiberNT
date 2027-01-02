@@ -1,404 +1,270 @@
 /*
- * COPYRIGHT:         See COPYING in the top level directory
- * PROJECT:           ReactOS Run-Time Library
- * PURPOSE:           User-mode exception support for IA-32
- * FILE:              lib/rtl/i386/except.c
- * PROGRAMERS:        Alex Ionescu (alex@relsoft.net)
- *                    Casper S. Hornstrup (chorns@users.sourceforge.net)
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Dispatching exceptions and unwinding along the x86 handler list
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* INCLUDES *****************************************************************/
-
 #include <rtl.h>
+
 #define NDEBUG
 #include <debug.h>
 
-/* PUBLIC FUNCTIONS **********************************************************/
+#define HANDLER_LIST_END ((PEXCEPTION_REGISTRATION_RECORD)-1)
+#define UNWIND_PHASE_FLAGS (EXCEPTION_TARGET_UNWIND | EXCEPTION_COLLIDED_UNWIND)
 
-/*
- * @implemented
- */
-VOID
-NTAPI
-RtlGetCallersAddress(OUT PVOID *CallersAddress,
-                     OUT PVOID *CallersCaller)
+/* What RtlpExecuteHandlerForException and RtlpExecuteHandlerForUnwind in context_asm.S register */
+typedef struct _HANDLER_CALL_REGISTRATION
 {
-    USHORT FrameCount;
-    PVOID  BackTrace[2];
-    PULONG BackTraceHash = NULL;
+    EXCEPTION_REGISTRATION_RECORD Registration;
+    PEXCEPTION_REGISTRATION_RECORD CalledFrame;
+} HANDLER_CALL_REGISTRATION, *PHANDLER_CALL_REGISTRATION;
 
-    /* Get the tow back trace address */
-    FrameCount = RtlCaptureStackBackTrace(2, 2, &BackTrace[0],BackTraceHash);
+C_ASSERT(FIELD_OFFSET(HANDLER_CALL_REGISTRATION, CalledFrame) == 8);
 
-    /* Only if user want it */
-    if (CallersAddress != NULL)
-    {
-        /* only when first frames exist */
-        if (FrameCount >= 1)
-        {
-            *CallersAddress = BackTrace[0];
-        }
-        else
-        {
-            *CallersAddress = NULL;
-        }
-    }
+typedef struct _STACK_BOUNDS
+{
+    ULONG_PTR Low;
+    ULONG_PTR High;
+} STACK_BOUNDS, *PSTACK_BOUNDS;
 
-    /* Only if user want it */
-    if (CallersCaller != NULL)
-    {
-        /* only when second frames exist */
-        if (FrameCount >= 2)
-        {
-            *CallersCaller = BackTrace[1];
-        }
-        else
-        {
-            *CallersCaller = NULL;
-        }
-    }
+FORCEINLINE
+PEXCEPTION_REGISTRATION_RECORD
+RtlpReadHandlerList(VOID)
+{
+    return (PEXCEPTION_REGISTRATION_RECORD)__readfsdword(FIELD_OFFSET(NT_TIB, ExceptionList));
 }
 
-/*
- * @implemented
- */
+FORCEINLINE
+VOID
+RtlpWriteHandlerList(
+    _In_ PEXCEPTION_REGISTRATION_RECORD Head)
+{
+    __writefsdword(FIELD_OFFSET(NT_TIB, ExceptionList), (ULONG)Head);
+}
+
+/* HANDLERS OF THE HANDLER CALLS **********************************************/
+
+EXCEPTION_DISPOSITION
+NTAPI
+RtlpExceptionHandler(
+    _In_ PEXCEPTION_RECORD ExceptionRecord,
+    _In_ PVOID EstablisherFrame,
+    _Inout_ PCONTEXT ContextRecord,
+    _Inout_ PVOID DispatcherContext)
+{
+    UNREFERENCED_PARAMETER(ContextRecord);
+
+    if (ExceptionRecord->ExceptionFlags & EXCEPTION_UNWIND)
+        return ExceptionContinueSearch;
+
+    /* An exception inside a handler: name the frame whose handler was running */
+    ((PDISPATCHER_CONTEXT)DispatcherContext)->RegistrationPointer =
+        ((PHANDLER_CALL_REGISTRATION)EstablisherFrame)->CalledFrame;
+    return ExceptionNestedException;
+}
+
+EXCEPTION_DISPOSITION
+NTAPI
+RtlpUnwindHandler(
+    _In_ PEXCEPTION_RECORD ExceptionRecord,
+    _In_ PVOID EstablisherFrame,
+    _Inout_ PCONTEXT ContextRecord,
+    _Inout_ PVOID DispatcherContext)
+{
+    UNREFERENCED_PARAMETER(ContextRecord);
+
+    if (!(ExceptionRecord->ExceptionFlags & EXCEPTION_UNWIND))
+        return ExceptionContinueSearch;
+
+    /* Continue where the older unwind stopped */
+    ((PDISPATCHER_CONTEXT)DispatcherContext)->RegistrationPointer =
+        ((PHANDLER_CALL_REGISTRATION)EstablisherFrame)->CalledFrame;
+    return ExceptionCollidedUnwind;
+}
+
+static
+BOOLEAN
+RtlpIsHandlerFrameValid(
+    _Inout_ PSTACK_BOUNDS Stack,
+    _In_ PEXCEPTION_REGISTRATION_RECORD Frame)
+{
+    const ULONG_PTR Start = (ULONG_PTR)Frame, End = Start + sizeof(*Frame);
+
+    if (Start & (sizeof(ULONG) - 1))
+        return FALSE;
+    if (Start < Stack->Low || End < Start || End > Stack->High)
+    {
+        if (!RtlpHandleDpcStackException(Frame, End, &Stack->Low, &Stack->High))
+            return FALSE;
+    }
+
+    /* A handler on the stack is an attack or damage */
+    return (ULONG_PTR)Frame->Handler < Stack->Low || (ULONG_PTR)Frame->Handler >= Stack->High;
+}
+
+/* DISPATCHING ****************************************************************/
+
 BOOLEAN
 NTAPI
-RtlDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
-                     IN PCONTEXT Context)
+RtlDispatchException(
+    _In_ PEXCEPTION_RECORD ExceptionRecord,
+    _In_ PCONTEXT ContextRecord)
 {
-    PEXCEPTION_REGISTRATION_RECORD RegistrationFrame, NestedFrame = NULL;
-    DISPATCHER_CONTEXT DispatcherContext;
-    EXCEPTION_RECORD ExceptionRecord2;
+    PEXCEPTION_REGISTRATION_RECORD Frame, NestedFrame = NULL;
+    DISPATCHER_CONTEXT Dispatcher;
     EXCEPTION_DISPOSITION Disposition;
-    ULONG_PTR StackLow, StackHigh;
-    ULONG_PTR RegistrationFrameEnd;
+    STACK_BOUNDS Stack;
+    BOOLEAN Handled = FALSE;
 
-    /* Perform vectored exception handling for user mode */
-    if (RtlCallVectoredExceptionHandlers(ExceptionRecord, Context))
+    if (RtlCallVectoredExceptionHandlers(ExceptionRecord, ContextRecord))
     {
-        /* Exception handled, now call vectored continue handlers */
-        RtlCallVectoredContinueHandlers(ExceptionRecord, Context);
-
-        /* Continue execution */
+        RtlCallVectoredContinueHandlers(ExceptionRecord, ContextRecord);
         return TRUE;
     }
 
-    /* Get the current stack limits and registration frame */
-    RtlpGetStackLimits(&StackLow, &StackHigh);
-    RegistrationFrame = RtlpGetExceptionList();
-
-    /* Now loop every frame */
-    while (RegistrationFrame != EXCEPTION_CHAIN_END)
+    RtlpGetStackLimits(&Stack.Low, &Stack.High);
+    for (Frame = RtlpReadHandlerList(); Frame != HANDLER_LIST_END; Frame = Frame->Next)
     {
-        /* Registration chain entries are never NULL */
-        ASSERT(RegistrationFrame != NULL);
-
-        /* Find out where it ends */
-        RegistrationFrameEnd = (ULONG_PTR)RegistrationFrame +
-                                sizeof(EXCEPTION_REGISTRATION_RECORD);
-
-        /* Make sure the registration frame is located within the stack */
-        if ((RegistrationFrameEnd > StackHigh) ||
-            ((ULONG_PTR)RegistrationFrame < StackLow) ||
-            ((ULONG_PTR)RegistrationFrame & 0x3))
+        if (!RtlpIsHandlerFrameValid(&Stack, Frame))
         {
-            /* Check if this happened in the DPC Stack */
-            if (RtlpHandleDpcStackException(RegistrationFrame,
-                                            RegistrationFrameEnd,
-                                            &StackLow,
-                                            &StackHigh))
-            {
-                /* Use DPC Stack Limits and restart */
-                continue;
-            }
-
-            /* Set invalid stack and bail out */
             ExceptionRecord->ExceptionFlags |= EXCEPTION_STACK_INVALID;
-            return FALSE;
+            break;
         }
 
-        //
-        // TODO: Implement and call here RtlIsValidHandler(RegistrationFrame->Handler)
-        // for supporting SafeSEH functionality, see the following articles:
-        // https://www.optiv.com/blog/old-meets-new-microsoft-windows-safeseh-incompatibility
-        // https://msrc-blog.microsoft.com/2012/01/10/more-information-on-the-impact-of-ms12-001/
-        //
-
-        /* Check if logging is enabled */
-        RtlpCheckLogException(ExceptionRecord,
-                              Context,
-                              RegistrationFrame,
-                              sizeof(*RegistrationFrame));
-
-        /* Call the handler */
+        Dispatcher.RegistrationPointer = NULL;
         Disposition = RtlpExecuteHandlerForException(ExceptionRecord,
-                                                     RegistrationFrame,
-                                                     Context,
-                                                     &DispatcherContext,
-                                                     RegistrationFrame->Handler);
+                                                     Frame,
+                                                     ContextRecord,
+                                                     &Dispatcher,
+                                                     Frame->Handler);
 
-        /* Check if this is a nested frame */
-        if (RegistrationFrame == NestedFrame)
+        /* Reaching the frame whose handler raised the nested exception ends the nesting */
+        if (Frame == NestedFrame)
         {
-            /* Mask out the flag and the nested frame */
             ExceptionRecord->ExceptionFlags &= ~EXCEPTION_NESTED_CALL;
             NestedFrame = NULL;
         }
 
-        /* Handle the dispositions */
-        switch (Disposition)
+        if (Disposition == ExceptionContinueExecution)
         {
-            /* Continue execution */
-            case ExceptionContinueExecution:
-            {
-                /* Check if it was non-continuable */
-                if (ExceptionRecord->ExceptionFlags & EXCEPTION_NONCONTINUABLE)
-                {
-                    /* Set up the exception record */
-                    ExceptionRecord2.ExceptionRecord = ExceptionRecord;
-                    ExceptionRecord2.ExceptionCode =
-                        STATUS_NONCONTINUABLE_EXCEPTION;
-                    ExceptionRecord2.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
-                    ExceptionRecord2.NumberParameters = 0;
-
-                    /* Raise the exception */
-                    RtlRaiseException(&ExceptionRecord2);
-                }
-                else
-                {
-                    /* In user mode, call any registered vectored continue handlers */
-                    RtlCallVectoredContinueHandlers(ExceptionRecord, Context);
-
-                    /* Execution continues */
-                    return TRUE;
-                }
-            }
-
-            /* Continue searching */
-            case ExceptionContinueSearch:
-                if (ExceptionRecord->ExceptionFlags & EXCEPTION_STACK_INVALID)
-                {
-                    /* We have an invalid stack, bail out */
-                    return FALSE;
-                }
-                break;
-
-            /* Nested exception */
-            case ExceptionNestedException:
-            {
-                /* Turn the nested flag on */
-                ExceptionRecord->ExceptionFlags |= EXCEPTION_NESTED_CALL;
-
-                /* Update the current nested frame */
-                if (DispatcherContext.RegistrationPointer > NestedFrame)
-                {
-                    /* Get the frame from the dispatcher context */
-                    NestedFrame = DispatcherContext.RegistrationPointer;
-                }
-                break;
-            }
-
-            /* Anything else */
-            default:
-            {
-                /* Set up the exception record */
-                ExceptionRecord2.ExceptionRecord = ExceptionRecord;
-                ExceptionRecord2.ExceptionCode = STATUS_INVALID_DISPOSITION;
-                ExceptionRecord2.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
-                ExceptionRecord2.NumberParameters = 0;
-
-                /* Raise the exception */
-                RtlRaiseException(&ExceptionRecord2);
-                break;
-            }
+            if (ExceptionRecord->ExceptionFlags & EXCEPTION_NONCONTINUABLE)
+                RtlRaiseStatus(STATUS_NONCONTINUABLE_EXCEPTION);
+            Handled = TRUE;
+            break;
         }
 
-        /* Go to the next frame */
-        RegistrationFrame = RegistrationFrame->Next;
+        if (Disposition == ExceptionNestedException)
+        {
+            ExceptionRecord->ExceptionFlags |= EXCEPTION_NESTED_CALL;
+            NestedFrame = max(NestedFrame, Dispatcher.RegistrationPointer);
+        }
+        else if (Disposition != ExceptionContinueSearch)
+        {
+            RtlRaiseStatus(STATUS_INVALID_DISPOSITION);
+        }
     }
 
-    /* Unhandled, bail out */
-    return FALSE;
+    RtlCallVectoredContinueHandlers(ExceptionRecord, ContextRecord);
+    return Handled;
 }
 
-/*
- * @implemented
- */
+/* RtlRaiseException in context_asm.S captures the registers of its caller for this */
+DECLSPEC_NORETURN
 VOID
 NTAPI
-RtlUnwind(IN PVOID TargetFrame OPTIONAL,
-          IN PVOID TargetIp OPTIONAL,
-          IN PEXCEPTION_RECORD ExceptionRecord OPTIONAL,
-          IN PVOID ReturnValue)
+RtlpRaiseCapturedException(
+    _In_ PEXCEPTION_RECORD ExceptionRecord,
+    _Inout_ PCONTEXT ContextRecord)
 {
-    PEXCEPTION_REGISTRATION_RECORD RegistrationFrame, OldFrame;
-    DISPATCHER_CONTEXT DispatcherContext;
-    EXCEPTION_RECORD ExceptionRecord2, ExceptionRecord3;
-    EXCEPTION_DISPOSITION Disposition;
-    ULONG_PTR StackLow, StackHigh;
-    ULONG_PTR RegistrationFrameEnd;
-    CONTEXT LocalContext;
-    PCONTEXT Context;
+    NTSTATUS Status;
 
-    /* Get the current stack limits */
-    RtlpGetStackLimits(&StackLow, &StackHigh);
-
-    /* Check if we don't have an exception record */
-    if (!ExceptionRecord)
+    ExceptionRecord->ExceptionAddress = (PVOID)ContextRecord->Eip;
+    if (RtlpCheckForActiveDebugger())
     {
-        /* Overwrite the argument */
-        ExceptionRecord = &ExceptionRecord3;
-
-        /* Setup a local one */
-        ExceptionRecord3.ExceptionFlags = 0;
-        ExceptionRecord3.ExceptionCode = STATUS_UNWIND;
-        ExceptionRecord3.ExceptionRecord = NULL;
-        ExceptionRecord3.ExceptionAddress = _ReturnAddress();
-        ExceptionRecord3.NumberParameters = 0;
-    }
-
-    /* Check if we have a frame */
-    if (TargetFrame)
-    {
-        /* Set it as unwinding */
-        ExceptionRecord->ExceptionFlags |= EXCEPTION_UNWINDING;
+        Status = ZwRaiseException(ExceptionRecord, ContextRecord, TRUE);
     }
     else
     {
-        /* Set the Exit Unwind flag as well */
-        ExceptionRecord->ExceptionFlags |= (EXCEPTION_UNWINDING |
-                                            EXCEPTION_EXIT_UNWIND);
-    }
+        /* Handlers see a breakpoint at the instruction, not behind it */
+        if (ExceptionRecord->ExceptionCode == STATUS_BREAKPOINT)
+            ContextRecord->Eip--;
 
-    /* Now capture the context */
-    Context = &LocalContext;
-    LocalContext.ContextFlags = CONTEXT_INTEGER |
-                                CONTEXT_CONTROL |
-                                CONTEXT_SEGMENTS;
-    RtlpCaptureContext(Context);
-
-    /* Pop the current arguments off */
-    Context->Esp += sizeof(TargetFrame) +
-                    sizeof(TargetIp) +
-                    sizeof(ExceptionRecord) +
-                    sizeof(ReturnValue);
-
-    /* Set the new value for EAX */
-    Context->Eax = (ULONG)ReturnValue;
-
-    /* Get the current frame */
-    RegistrationFrame = RtlpGetExceptionList();
-
-    /* Now loop every frame */
-    while (RegistrationFrame != EXCEPTION_CHAIN_END)
-    {
-        /* Registration chain entries are never NULL */
-        ASSERT(RegistrationFrame != NULL);
-
-        /* If this is the target */
-        if (RegistrationFrame == TargetFrame) ZwContinue(Context, FALSE);
-
-        /* Check if the frame is too low */
-        if ((TargetFrame) &&
-            ((ULONG_PTR)TargetFrame < (ULONG_PTR)RegistrationFrame))
-        {
-            /* Create an invalid unwind exception */
-            ExceptionRecord2.ExceptionCode = STATUS_INVALID_UNWIND_TARGET;
-            ExceptionRecord2.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
-            ExceptionRecord2.ExceptionRecord = ExceptionRecord;
-            ExceptionRecord2.NumberParameters = 0;
-
-            /* Raise the exception */
-            RtlRaiseException(&ExceptionRecord2);
-        }
-
-        /* Find out where it ends */
-        RegistrationFrameEnd = (ULONG_PTR)RegistrationFrame +
-                               sizeof(EXCEPTION_REGISTRATION_RECORD);
-
-        /* Make sure the registration frame is located within the stack */
-        if ((RegistrationFrameEnd > StackHigh) ||
-            ((ULONG_PTR)RegistrationFrame < StackLow) ||
-            ((ULONG_PTR)RegistrationFrame & 0x3))
-        {
-            /* Check if this happened in the DPC Stack */
-            if (RtlpHandleDpcStackException(RegistrationFrame,
-                                            RegistrationFrameEnd,
-                                            &StackLow,
-                                            &StackHigh))
-            {
-                /* Use DPC Stack Limits and restart */
-                continue;
-            }
-
-            /* Create an invalid stack exception */
-            ExceptionRecord2.ExceptionCode = STATUS_BAD_STACK;
-            ExceptionRecord2.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
-            ExceptionRecord2.ExceptionRecord = ExceptionRecord;
-            ExceptionRecord2.NumberParameters = 0;
-
-            /* Raise the exception */
-            RtlRaiseException(&ExceptionRecord2);
-        }
+        if (RtlDispatchException(ExceptionRecord, ContextRecord))
+            Status = ZwContinue(ContextRecord, FALSE);
         else
-        {
-            /* Call the handler */
-            Disposition = RtlpExecuteHandlerForUnwind(ExceptionRecord,
-                                                      RegistrationFrame,
-                                                      Context,
-                                                      &DispatcherContext,
-                                                      RegistrationFrame->Handler);
-
-            switch(Disposition)
-            {
-                /* Continue searching */
-                case ExceptionContinueSearch:
-                    break;
-
-                /* Collision */
-                case ExceptionCollidedUnwind:
-                {
-                    /* Get the original frame */
-                    RegistrationFrame = DispatcherContext.RegistrationPointer;
-                    break;
-                }
-
-                /* Anything else */
-                default:
-                {
-                    /* Set up the exception record */
-                    ExceptionRecord2.ExceptionRecord = ExceptionRecord;
-                    ExceptionRecord2.ExceptionCode = STATUS_INVALID_DISPOSITION;
-                    ExceptionRecord2.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
-                    ExceptionRecord2.NumberParameters = 0;
-
-                    /* Raise the exception */
-                    RtlRaiseException(&ExceptionRecord2);
-                    break;
-                }
-            }
-
-            /* Go to the next frame */
-            OldFrame = RegistrationFrame;
-            RegistrationFrame = RegistrationFrame->Next;
-
-            /* Remove this handler */
-            RtlpSetExceptionList(OldFrame);
-        }
+            Status = ZwRaiseException(ExceptionRecord, ContextRecord, FALSE);
     }
 
-    /* Check if we reached the end */
-    if (TargetFrame == EXCEPTION_CHAIN_END)
-    {
-        /* Unwind completed, so we don't exit */
-        ZwContinue(Context, FALSE);
-    }
-    else
-    {
-        /* This is an exit_unwind or the frame wasn't present in the list */
-        ZwRaiseException(ExceptionRecord, Context, FALSE);
-    }
+    RtlRaiseStatus(Status);
+    for (;;)
+        YieldProcessor();
 }
 
-/* EOF */
+/* UNWINDING ******************************************************************/
+
+/* RtlUnwind in context_asm.S captures the registers of its caller for this */
+VOID
+NTAPI
+RtlpUnwindToCaller(
+    _In_opt_ PVOID TargetFrame,
+    _In_opt_ PEXCEPTION_RECORD ExceptionRecord,
+    _In_ PVOID ReturnValue,
+    _Inout_ PCONTEXT ContextRecord)
+{
+    PEXCEPTION_REGISTRATION_RECORD Frame, Next;
+    EXCEPTION_RECORD UnwindRecord;
+    DISPATCHER_CONTEXT Dispatcher;
+    EXCEPTION_DISPOSITION Disposition;
+    STACK_BOUNDS Stack;
+
+    if (ExceptionRecord == NULL)
+    {
+        RtlZeroMemory(&UnwindRecord, sizeof(UnwindRecord));
+        UnwindRecord.ExceptionCode = STATUS_UNWIND;
+        UnwindRecord.ExceptionAddress = (PVOID)ContextRecord->Eip;
+        ExceptionRecord = &UnwindRecord;
+    }
+
+    ExceptionRecord->ExceptionFlags |= EXCEPTION_UNWINDING;
+    if (TargetFrame == NULL)
+        ExceptionRecord->ExceptionFlags |= EXCEPTION_EXIT_UNWIND;
+
+    /* The caller gets none of the values that its registers had */
+    ContextRecord->Eax = (ULONG)ReturnValue;
+    ContextRecord->Ebx = 0;
+    ContextRecord->Ecx = 0;
+    ContextRecord->Edx = 0;
+    ContextRecord->Esi = 0;
+    ContextRecord->Edi = 0;
+
+    RtlpGetStackLimits(&Stack.Low, &Stack.High);
+    for (Frame = RtlpReadHandlerList(); Frame != TargetFrame && Frame != HANDLER_LIST_END; Frame = Next)
+    {
+        if (TargetFrame != NULL && (ULONG_PTR)TargetFrame < (ULONG_PTR)Frame)
+            RtlRaiseStatus(STATUS_INVALID_UNWIND_TARGET);
+        if (!RtlpIsHandlerFrameValid(&Stack, Frame))
+            RtlRaiseStatus(STATUS_BAD_STACK);
+
+        Dispatcher.RegistrationPointer = NULL;
+        Disposition = RtlpExecuteHandlerForUnwind(ExceptionRecord,
+                                                  Frame,
+                                                  ContextRecord,
+                                                  &Dispatcher,
+                                                  Frame->Handler);
+        ExceptionRecord->ExceptionFlags &= ~UNWIND_PHASE_FLAGS;
+        if (Disposition == ExceptionCollidedUnwind)
+            Frame = Dispatcher.RegistrationPointer;
+        else if (Disposition != ExceptionContinueSearch)
+            RtlRaiseStatus(STATUS_INVALID_DISPOSITION);
+
+        Next = Frame->Next;
+        RtlpWriteHandlerList(Next);
+    }
+
+    /* A target that is not in the list leaves the second chance to the debugger */
+    if (TargetFrame != NULL && Frame != TargetFrame && TargetFrame != HANDLER_LIST_END)
+        RtlRaiseStatus(ZwRaiseException(ExceptionRecord, ContextRecord, FALSE));
+
+    RtlRaiseStatus(ZwContinue(ContextRecord, FALSE));
+}

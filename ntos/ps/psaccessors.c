@@ -191,14 +191,14 @@ NTAPI
 PsGetProcessWow64Process(
     _In_ PEPROCESS Process)
 {
-    return Process->WoW64Process;
+    return PsGetProcessPeb32(Process);
 }
 
 PVOID
 NTAPI
 PsGetCurrentProcessWow64Process(VOID)
 {
-    return PsGetCurrentProcess()->WoW64Process;
+    return PsGetProcessPeb32(PsGetCurrentProcess());
 }
 
 PVOID
@@ -394,8 +394,13 @@ PsSetThreadWin32Thread(
     _In_opt_ PVOID Win32Thread,
     _In_opt_ PVOID OldWin32Thread)
 {
+    ASSERT(Thread != NULL);
+
+    if (Win32Thread != NULL)
+        return InterlockedExchangePointer(&Thread->Tcb.Win32Thread, Win32Thread);
+
     return InterlockedCompareExchangePointer(&Thread->Tcb.Win32Thread,
-                                             Win32Thread,
+                                             NULL,
                                              OldWin32Thread);
 }
 
@@ -634,21 +639,30 @@ PsSetThreadHardErrorsAreDisabled(
 
 /*
  * A region a caller runs in while it holds something the scheduler must not
- * take it off for. It holds off ordinary APCs, so nothing runs on the thread
- * in between, and leaves the special ones alone.
+ * take it off for. It is counted in the thread's I/O boost count and leaves
+ * the thread's APCs alone.
  */
 VOID
 NTAPI
 PsEnterPriorityRegion(VOID)
 {
-    KeEnterCriticalRegion();
+    PETHREAD Thread = PsGetCurrentThread();
+    LONG Count;
+
+    /* TODO: nothing boosts a thread for the regions it is in */
+    Count = InterlockedIncrement((PLONG)&Thread->IoBoostCount);
+    ASSERT(Count > 0);
 }
 
 VOID
 NTAPI
 PsLeavePriorityRegion(VOID)
 {
-    KeLeaveCriticalRegion();
+    PETHREAD Thread = PsGetCurrentThread();
+    LONG Count;
+
+    Count = InterlockedDecrement((PLONG)&Thread->IoBoostCount);
+    ASSERT(Count >= 0);
 }
 
 /*
