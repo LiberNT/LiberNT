@@ -19,6 +19,26 @@
 #include <Acpi.h>
 #include <GlobalVariable.h>
 
+/* The shim builds its protocol for the System V calling convention on x64 */
+#if defined(_M_AMD64) && defined(__GNUC__)
+#define FW_SHIM_API __attribute__((sysv_abi))
+#define FW_SHIM_CALLABLE TRUE
+#elif defined(_M_AMD64)
+/* TODO: call the shim from MSVC x64 builds, which have no System V convention; every image is refused */
+#define FW_SHIM_API
+#define FW_SHIM_CALLABLE FALSE
+#else
+#define FW_SHIM_API
+#define FW_SHIM_CALLABLE TRUE
+#endif
+
+typedef struct _FW_SHIM_LOCK
+{
+    EFI_STATUS (FW_SHIM_API *Verify)(VOID* Buffer, UINT32 Size);
+    VOID* Hash;
+    VOID* Context;
+} FW_SHIM_LOCK, *PFW_SHIM_LOCK;
+
 extern EFI_HANDLE GlobalImageHandle;
 extern EFI_SYSTEM_TABLE* GlobalSystemTable;
 extern volatile BOOLEAN BootServicesExitedFlag;

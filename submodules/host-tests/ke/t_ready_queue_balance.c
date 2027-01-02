@@ -324,12 +324,18 @@ static BOOLEAN QueuedOn(PKTHREAD Thread, ULONG Cpu)
 }
 
 static ULONG DispatchMask;
+static PKTHREAD Moved;
 
 VOID FASTCALL (KiIpiSendProcessor)(ULONG Number, ULONG Request)
 {
     HOST_CHECK(Number < CPUS);
     HOST_CHECK(Number != KeGetCurrentPrcb()->Number);
     HOST_CHECK(Request == IPI_DPC);
+    if (Moved != NULL)
+    {
+        HOST_CHECK(Pcr[Number].Prcb.NextThread == Moved);
+        HOST_CHECK(Moved->ThreadLock == 0);
+    }
     HOST_CHECK(KiProcessorBlock[Number]->PrcbLock == 0);
     DispatchMask |= 1u << Number;
 }
@@ -524,7 +530,9 @@ static VOID CheckBalancedPreemption(VOID)
     Queue(&Crowd[1], 3, 9, 1);
     Crowd[1].BasePriority = 8;
     Crowd[1].DecayBoost = 1;
+    Moved = &Crowd[1];
     HOST_CHECK(KiBalanceReadyQueues(Target, KiBalanceQuantum));
+    Moved = NULL;
     HOST_CHECK(QueuedOn(&Crowd[0], 3));
     HOST_CHECK(Target->NextThread == &Crowd[1]);
     HOST_CHECK(Crowd[1].Priority == 9);

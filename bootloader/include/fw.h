@@ -309,6 +309,11 @@ FwStartImage(
     _Out_ PBOOLEAN Cancelled);
 
 BOOLEAN
+FwVerifyImage(
+    _In_reads_bytes_(Size) PVOID Image,
+    _In_ ULONG Size);
+
+BOOLEAN
 FwGetLoaderImage(
     _Out_ PVOID* Base,
     _Out_ PSIZE_T Size);

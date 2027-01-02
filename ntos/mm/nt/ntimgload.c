@@ -239,6 +239,40 @@ MiLoadImageSection(_Inout_ PSECTION *SectionPtr,
 
 static
 VOID
+MiCompactServiceTables(
+    _In_ PVOID ImageBase)
+{
+    static const PCSTR Names[][3] =
+    {
+        {"W32pServiceTable", "W32pServiceLimit", "W32pArgumentTable"},
+        {"W32pServiceTableFilter", "W32pServiceLimitFilter", "W32pArgumentTableFilter"},
+    };
+    PIMAGE_NT_HEADERS NtHeaders;
+    PULONG Table;
+    PULONG Limit;
+    PUCHAR Arguments;
+    ULONG i;
+
+    PAGED_CODE();
+
+    NtHeaders = RtlImageNtHeader(ImageBase);
+    if (NtHeaders == NULL || NtHeaders->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+        return;
+
+    for (i = 0; i < RTL_NUMBER_OF(Names); i++)
+    {
+        Table = RtlFindExportedRoutineByName(ImageBase, Names[i][0]);
+        Limit = RtlFindExportedRoutineByName(ImageBase, Names[i][1]);
+        Arguments = RtlFindExportedRoutineByName(ImageBase, Names[i][2]);
+        if (Table == NULL || Limit == NULL || Arguments == NULL)
+            continue;
+
+        KeCompactServiceTable(ImageBase, Table, *Limit, Arguments);
+    }
+}
+
+static
+VOID
 MiWriteProtectSystemImage(
     _In_ PVOID ImageBase)
 {
@@ -485,7 +519,8 @@ MmPrepareSystemImage(
     }
 
     InitializeObjectAttributes(&Attributes, NULL, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwCreateSection(&SectionHandle, Flags ? (SECTION_MAP_READ | SECTION_MAP_EXECUTE) : SECTION_ALL_ACCESS,
+    Status = ZwCreateSection(&SectionHandle,
+                             (Flags & MI_LOAD_IMAGE_IN_SESSION) ? (SECTION_MAP_READ | SECTION_MAP_EXECUTE) : SECTION_ALL_ACCESS,
                              &Attributes, NULL, PAGE_EXECUTE, SEC_IMAGE, PreparedImage->FileHandle);
     if (!NT_SUCCESS(Status))
         goto Fail;
@@ -679,6 +714,7 @@ MiSessionLoadExistingImage(
     MiDropImportReferences(LoadedImports);
     MiFreeImportList(LoadedImports);
 
+    MiCompactServiceTables(ImageBase);
     MiWriteProtectSystemImage(ImageBase);
     MiInitializeImageCookie(LdrEntry);
 
@@ -719,7 +755,7 @@ MmLoadSystemImageEx(
     _Out_ PVOID *ModuleObject,
     _Out_ PVOID *ImageBaseAddress)
 {
-    BOOLEAN SessionLoad = (BOOLEAN)(Flags != 0);
+    BOOLEAN SessionLoad = (BOOLEAN)((Flags & MI_LOAD_IMAGE_IN_SESSION) != 0);
     UNICODE_STRING Directory, BaseName, FullName;
     PKLDR_DATA_TABLE_ENTRY Entry;
     MM_PREPARED_SYSTEM_IMAGE Prepared = { NULL, NULL };
@@ -869,6 +905,7 @@ MmLoadSystemImageEx(
     Entry->Flags |= LDRP_SYSTEM_MAPPED | LDRP_ENTRY_PROCESSED | LDRP_MM_LOADED;
     Entry->Flags &= ~LDRP_LOAD_IN_PROGRESS;
 
+    MiCompactServiceTables(ImageBase);
     MiWriteProtectSystemImage(ImageBase);
     MiInitializeImageCookie(Entry);
     ASSERT(!SessionLoad || MiSessionHasImage(PsGetCurrentProcess(), Entry));

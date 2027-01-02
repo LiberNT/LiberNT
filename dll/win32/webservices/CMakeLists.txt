@@ -2,10 +2,12 @@ spec2def(webservices.dll webservices.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     channel.c
+    custom.c
     error.c
     heap.c
     listener.c
     msg.c
+    pipe.c
     proxy.c
     reader.c
     string.c
@@ -25,6 +27,6 @@ if(NOT MSVC)
     target_compile_definitions(webservices PRIVATE isinf=__builtin_isinf)
 endif()
 target_link_libraries(webservices wine)
-add_importlibs(webservices winhttp rpcrt4 user32 ws2_32 msvcrt ucrtbase kernel32 ntdll)
+add_importlibs(webservices winhttp rpcrt4 bcrypt user32 ws2_32 msvcrt ucrtbase kernel32 ntdll)
 add_cd_file(TARGET webservices DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(webservices)

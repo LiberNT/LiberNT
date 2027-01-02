@@ -226,3 +226,8 @@ add_importlibs(ioreadwrite_drv ntoskrnl hal)
 target_compile_definitions(ioreadwrite_drv PRIVATE KMT_STANDALONE_DRIVER)
 #add_pch(ioreadwrite_drv ../include/kmt_test.h)
 add_rostests_file(TARGET ioreadwrite_drv)
+
+add_library(iopcistartlists_drv MODULE IoPciStartLists_drv.c)
+set_module_type(iopcistartlists_drv kernelmodedriver)
+add_importlibs(iopcistartlists_drv ntoskrnl hal)
+add_rostests_file(TARGET iopcistartlists_drv)

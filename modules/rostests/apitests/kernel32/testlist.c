@@ -15,6 +15,7 @@ extern void func_FileInformationClasses(void);
 extern void func_FileMappingAccess(void);
 extern void func_FileOperations(void);
 extern void func_FinalPathDevices(void);
+extern void func_FindNLSStringEx(void);
 extern void func_FormatLimits(void);
 extern void func_LocaleDisplayName(void);
 extern void func_CommReadTimeout(void);
@@ -35,6 +36,7 @@ extern void func_ProcessFunctions(void);
 extern void func_ProcessImageAlias(void);
 extern void func_ProcessPrograms(void);
 extern void func_RaiseExceptionRecord(void);
+extern void func_ReplaceFile(void);
 extern void func_RtlActCtxParameters(void);
 extern void func_StartupFunctions(void);
 extern void func_SystemMessages(void);
@@ -158,6 +160,7 @@ extern void func_PipeRelisten(void);
 extern void func_PipeTransactMoreData(void);
 extern void func_PipeZeroLengthRead(void);
 extern void func_WaitNamedPipeName(void);
+extern void func_WTSGetServiceSessionId(void);
 extern void func_DefaultActCtx(void);
 extern void func_DeleteFileCase(void);
 extern void func_DeleteFileOpenHandle(void);
@@ -207,6 +210,7 @@ extern void func_GetLocaleInfo(void);
 extern void func_GetLocaleKeyboardProfiles(void);
 extern void func_GetBinaryType(void);
 extern void func_GetModuleFileName(void);
+extern void func_GetPersistedRegistryLocationW(void);
 extern void func_GetNumberOfConsoleMouseButtons(void);
 extern void func_GetNumaNodeProcessorMaskEx(void);
 extern void func_GetOsSafeBootMode(void);
@@ -252,6 +256,7 @@ extern void func_QuantumRoundRobin(void);
 extern void func_RegisterWaitPeriodic(void);
 extern void func_ProcessMitigationPolicy(void);
 extern void func_ChildProcessPolicy(void);
+extern void func_ClosedFileCache(void);
 extern void func_PriorityBoost(void);
 extern void func_WakePriority(void);
 extern void func_ProcessWorkingSetSize(void);
@@ -286,6 +291,7 @@ extern void func_MuiResources(void);
 extern void func_MultiByteToWideChar(void);
 extern void func_NamedPipeClientComputerName(void);
 extern void func_NlsStringApis(void);
+extern void func_NormalizationForms(void);
 extern void func_NulDevice(void);
 extern void func_NumaApis(void);
 extern void func_PerfConsumer(void);
@@ -441,6 +447,7 @@ const struct test winetest_testlist[] =
     { "FileIdentity", func_FileIdentity },
     { "FileInformationClasses", func_FileInformationClasses },
     { "FinalPathDevices", func_FinalPathDevices },
+    { "FindNLSStringEx", func_FindNLSStringEx },
     { "FormatLimits", func_FormatLimits },
     { "InitOnceFlags", func_InitOnceFlags },
     { "DosPathToSessionPath", func_DosPathToSessionPath },
@@ -468,6 +475,7 @@ const struct test winetest_testlist[] =
     { "ProcessImageAlias", func_ProcessImageAlias },
     { "ProcessPrograms", func_ProcessPrograms },
     { "RaiseExceptionRecord", func_RaiseExceptionRecord },
+    { "ReplaceFile", func_ReplaceFile },
     { "RtlActCtxParameters", func_RtlActCtxParameters },
     { "SetFileAllocationInfo", func_SetFileAllocationInfo },
     { "SetStdHandleEx",              func_SetStdHandleEx },
@@ -585,6 +593,7 @@ const struct test winetest_testlist[] =
     { "PipeTransactMoreData",        func_PipeTransactMoreData },
     { "PipeZeroLengthRead",          func_PipeZeroLengthRead },
     { "WaitNamedPipeName",           func_WaitNamedPipeName },
+    { "WTSGetServiceSessionId",      func_WTSGetServiceSessionId },
     { "DefaultActCtx",               func_DefaultActCtx },
     { "DeleteFileCase",              func_DeleteFileCase },
     { "DeleteFileOpenHandle",        func_DeleteFileOpenHandle },
@@ -634,6 +643,7 @@ const struct test winetest_testlist[] =
     { "GetLocaleKeyboardProfiles",   func_GetLocaleKeyboardProfiles },
     { "GetBinaryType",               func_GetBinaryType },
     { "GetModuleFileName",           func_GetModuleFileName },
+    { "GetPersistedRegistryLocationW", func_GetPersistedRegistryLocationW },
     { "GetNumberOfConsoleMouseButtons",  func_GetNumberOfConsoleMouseButtons },
     { "GetNumaNodeProcessorMaskEx",  func_GetNumaNodeProcessorMaskEx },
     { "GetOsSafeBootMode",           func_GetOsSafeBootMode },
@@ -687,6 +697,7 @@ const struct test winetest_testlist[] =
     { "RegisterWaitPeriodic",        func_RegisterWaitPeriodic },
     { "ProcessMitigationPolicy",     func_ProcessMitigationPolicy },
     { "ChildProcessPolicy",          func_ChildProcessPolicy },
+    { "ClosedFileCache",             func_ClosedFileCache },
     { "PriorityBoost",               func_PriorityBoost },
     { "WakePriority",                func_WakePriority },
     { "ProcessWorkingSetSize",       func_ProcessWorkingSetSize },
@@ -713,6 +724,7 @@ const struct test winetest_testlist[] =
     { "MultiByteToWideChar",         func_MultiByteToWideChar },
     { "NamedPipeClientComputerName", func_NamedPipeClientComputerName },
     { "NlsStringApis",               func_NlsStringApis },
+    { "NormalizationForms",          func_NormalizationForms },
     { "NulDevice",                   func_NulDevice },
     { "NumaApis",                    func_NumaApis },
     { "PerfConsumer",              func_PerfConsumer },

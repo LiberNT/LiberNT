@@ -361,6 +361,171 @@ done:
     return hr;
 }
 
+struct interpolation
+{
+    LONG first;
+    INT weights[4];
+};
+
+static void get_interpolation(BitmapScaler *This, UINT position, UINT source_size, UINT dest_size,
+    struct interpolation *result)
+{
+    ULONGLONG step = ((ULONGLONG)source_size << 16) / dest_size;
+    LONGLONG source = (LONGLONG)(step * position + step / 2) - 0x8000;
+    UINT fraction = source & 0xffff;
+    INT t, u;
+
+    result->first = source >> 16;
+    if (This->mode == WICBitmapInterpolationModeLinear)
+    {
+        t = fraction >> 8;
+        result->weights[0] = 256 - t;
+        result->weights[1] = t;
+        return;
+    }
+
+    /* Catmull-Rom weights at a multiple of 1/64, scaled by 1 << 19. */
+    t = fraction >> 10;
+    u = 64 - t;
+    result->first--;
+    result->weights[0] = -t * u * u;
+    result->weights[1] = (3 * t - 320) * t * t + 2 * 64 * 64 * 64;
+    result->weights[2] = (3 * u - 320) * u * u + 2 * 64 * 64 * 64;
+    result->weights[3] = -u * t * t;
+}
+
+static UINT interpolation_count(const BitmapScaler *This)
+{
+    return This->mode == WICBitmapInterpolationModeLinear ? 2 : 4;
+}
+
+static void interpolation_range(BitmapScaler *This, UINT position, UINT source_size, UINT dest_size,
+    INT *start, INT *length)
+{
+    struct interpolation item;
+    LONGLONG last;
+
+    get_interpolation(This, position, source_size, dest_size, &item);
+    last = (LONGLONG)item.first + interpolation_count(This) - 1;
+    *start = min(max(item.first, 0), (LONG)source_size - 1);
+    *length = max(min(last, (LONGLONG)source_size - 1), *start) - *start + 1;
+}
+
+static void Interpolate_GetRequiredSourceRect(BitmapScaler *This, UINT x, UINT y, WICRect *rect)
+{
+    interpolation_range(This, x, This->src_width, This->width, &rect->X, &rect->Width);
+    interpolation_range(This, y, This->src_height, This->height, &rect->Y, &rect->Height);
+}
+
+static BYTE interpolate(const BitmapScaler *This, const struct interpolation *item, const BYTE *source,
+    SIZE_T stride, UINT source_start, UINT source_size)
+{
+    UINT i, count = interpolation_count(This);
+    LONGLONG position;
+    INT value = 0;
+
+    for (i = 0; i < count; ++i)
+    {
+        position = min(max((LONGLONG)item->first + i, 0), (LONGLONG)source_size - 1) - source_start;
+        value += source[position * stride] * item->weights[i];
+    }
+    value >>= This->mode == WICBitmapInterpolationModeLinear ? 8 : 19;
+    return min(max(value, 0), 255);
+}
+
+static HRESULT Interpolate_CopyPixels(BitmapScaler *This, const WICRect *dest_rect, const WICRect *src_rect,
+    BYTE *source, UINT source_stride, BYTE *dest, UINT dest_stride)
+{
+    UINT channels = This->bpp / 8, line_size, x, y, c;
+    struct interpolation *horizontal, vertical;
+    BYTE *intermediate, *output;
+
+    if ((SIZE_T)dest_rect->Width > ~(SIZE_T)0 / channels / src_rect->Height)
+        return E_OUTOFMEMORY;
+    line_size = dest_rect->Width * channels;
+    horizontal = calloc(dest_rect->Width, sizeof(*horizontal));
+    intermediate = malloc((SIZE_T)line_size * src_rect->Height);
+    if (!horizontal || !intermediate)
+    {
+        free(horizontal);
+        free(intermediate);
+        return E_OUTOFMEMORY;
+    }
+
+    for (x = 0; x < dest_rect->Width; ++x)
+        get_interpolation(This, dest_rect->X + x, This->src_width, This->width, horizontal + x);
+
+    for (y = 0; y < src_rect->Height; ++y)
+    {
+        BYTE *line = source + (SIZE_T)y * source_stride;
+
+        if (This->straight_alpha)
+            for (x = 0; x < src_rect->Width; ++x)
+                for (c = 0; c < 3; ++c)
+                    line[x * 4 + c] = (2 * line[x * 4 + c] * line[x * 4 + 3] + 255) / 510;
+        for (x = 0; x < dest_rect->Width; ++x)
+            for (c = 0; c < channels; ++c)
+                intermediate[(SIZE_T)y * line_size + x * channels + c] =
+                    interpolate(This, horizontal + x, line + c, channels, src_rect->X, This->src_width);
+    }
+
+    for (y = 0; y < dest_rect->Height; ++y)
+    {
+        output = dest + (SIZE_T)y * dest_stride;
+        get_interpolation(This, dest_rect->Y + y, This->src_height, This->height, &vertical);
+        for (x = 0; x < line_size; ++x)
+            output[x] = interpolate(This, &vertical, intermediate + x, line_size, src_rect->Y, This->src_height);
+        if (This->straight_alpha)
+            for (x = 0; x < dest_rect->Width; ++x)
+                for (c = 0; c < 3; ++c)
+                    output[x * 4 + c] = output[x * 4 + 3] ?
+                        min((output[x * 4 + c] * ((255u << 16) / output[x * 4 + 3])) >> 16, 255) : 0;
+    }
+
+    free(horizontal);
+    free(intermediate);
+    return S_OK;
+}
+
+static const GUID *get_interpolation_format(const GUID *format)
+{
+    static const GUID *const formats[][2] =
+    {
+        { &GUID_WICPixelFormat8bppGray, &GUID_WICPixelFormat8bppGray },
+        { &GUID_WICPixelFormat24bppBGR, &GUID_WICPixelFormat24bppBGR },
+        { &GUID_WICPixelFormat24bppRGB, &GUID_WICPixelFormat24bppRGB },
+        { &GUID_WICPixelFormat32bppBGR, &GUID_WICPixelFormat32bppBGR },
+        { &GUID_WICPixelFormat32bppBGRA, &GUID_WICPixelFormat32bppBGRA },
+        { &GUID_WICPixelFormat32bppPBGRA, &GUID_WICPixelFormat32bppPBGRA },
+        { &GUID_WICPixelFormatBlackWhite, &GUID_WICPixelFormat8bppGray },
+        { &GUID_WICPixelFormat4bppGray, &GUID_WICPixelFormat8bppGray },
+        { &GUID_WICPixelFormat32bppRGB, &GUID_WICPixelFormat32bppBGRA },
+        { &GUID_WICPixelFormat32bppRGBA, &GUID_WICPixelFormat32bppBGRA },
+        { &GUID_WICPixelFormat32bppPRGBA, &GUID_WICPixelFormat32bppBGRA },
+        { &GUID_WICPixelFormat32bppGrayFloat, &GUID_WICPixelFormat32bppBGRA },
+        { &GUID_WICPixelFormat8bppAlpha, &GUID_WICPixelFormat32bppBGRA },
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(formats); ++i)
+        if (IsEqualGUID(format, formats[i][0])) return formats[i][1];
+    return &GUID_WICPixelFormat32bppPBGRA;
+}
+
+static BOOL init_interpolation(BitmapScaler *This, IWICBitmapSource *source, const GUID *source_format)
+{
+    const GUID *format = get_interpolation_format(source_format);
+    UINT bpp;
+
+    if (FAILED(get_pixelformat_bpp(format, &bpp)) || FAILED(WICConvertBitmapSource(format, source, &This->source)))
+        return FALSE;
+    This->bpp = bpp;
+    This->straight_alpha = IsEqualGUID(format, &GUID_WICPixelFormat32bppBGRA);
+    This->fn_get_required_source_rect = Interpolate_GetRequiredSourceRect;
+    This->fn_copy_scanline = NULL;
+    return TRUE;
+}
+
 static HRESULT WINAPI BitmapScaler_CopyPixels(IWICBitmapScaler *iface,
     const WICRect *prc, UINT cbStride, UINT cbBufferSize, BYTE *pbBuffer)
 {
@@ -459,7 +624,11 @@ static HRESULT WINAPI BitmapScaler_CopyPixels(IWICBitmapScaler *iface,
     hr = IWICBitmapSource_CopyPixels(This->source, &src_rect, src_bytesperrow,
         buffer_size, src_bits);
 
-    if (SUCCEEDED(hr) && !This->fn_copy_scanline)
+    if (SUCCEEDED(hr) && This->fn_get_required_source_rect == Interpolate_GetRequiredSourceRect)
+    {
+        hr = Interpolate_CopyPixels(This, &dest_rect, &src_rect, src_bits, src_bytesperrow, pbBuffer, cbStride);
+    }
+    else if (SUCCEEDED(hr) && !This->fn_copy_scanline)
     {
         hr = Resample_CopyPixels(This, &dest_rect, &src_rect, src_bits, src_bytesperrow, pbBuffer, cbStride);
     }
@@ -517,6 +686,10 @@ static HRESULT WINAPI BitmapScaler_Initialize(IWICBitmapScaler *iface,
     {
         hr = get_pixelformat_bpp(&src_pixelformat, &This->bpp);
     }
+
+    if (SUCCEEDED(hr) && (mode == WICBitmapInterpolationModeLinear || mode == WICBitmapInterpolationModeCubic) &&
+        init_interpolation(This, pISource, &src_pixelformat))
+        goto end;
 
     if (SUCCEEDED(hr))
     {

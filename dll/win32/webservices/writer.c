@@ -1178,7 +1178,7 @@ static ULONG format_qname( const WS_XML_STRING *prefix, const WS_XML_STRING *loc
     return len + localname->length;
 }
 
-static ULONG encode_base64( const unsigned char *bin, ULONG len, unsigned char *buf )
+ULONG encode_base64( const unsigned char *bin, ULONG len, unsigned char *buf )
 {
     static const char base64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     ULONG i = 0, x;

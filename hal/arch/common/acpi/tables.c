@@ -10,7 +10,7 @@
 
 #include <hal.h>
 #include <ntstrsafe.h>
-#include <acpival.h>
+#include "cache.h"
 #include <acpifault.h>
 #define NDEBUG
 #include <debug.h>
@@ -76,7 +76,6 @@ HalpAcpiUnmapTable(
  * Bytes a table at PhysicalAddress may use: the rest of the firmware
  * memory-map range that holds it.
  */
-static
 ULONG
 HalpAcpiFirmwareRangeLength(
     _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock,
@@ -163,7 +162,6 @@ HalpAcpiRemapTable(
     return Header;
 }
 
-static
 HALP_ACPI_VERDICT
 HalpAcpiValidateTable(
     _In_ PDESCRIPTION_HEADER Header,
@@ -338,10 +336,13 @@ HalpAcpiGetTableFromBios(
     {
         /* Grab the FADT */
         Fadt = HalpAcpiGetTable(LoaderBlock, FADT_SIGNATURE);
-        if (!Fadt) return NULL;
+        if (!Fadt || Fadt->Header.Length < RTL_SIZEOF_THROUGH_FIELD(FADT, dsdt)) return NULL;
 
-        /* The DSDT may be above 4GB */
-        PhysicalAddress = HalpAcpiSelectFadtPointer(Fadt->dsdt, Fadt->x_dsdt);
+        /* The DSDT may be above 4GB, but an ACPI 1.0 table ends before that field */
+        PhysicalAddress.QuadPart = 0;
+        if (Fadt->Header.Length >= RTL_SIZEOF_THROUGH_FIELD(FADT, x_dsdt))
+            PhysicalAddress = Fadt->x_dsdt;
+        PhysicalAddress = HalpAcpiSelectFadtPointer(Fadt->dsdt, PhysicalAddress);
         if (!PhysicalAddress.QuadPart) return NULL;
 
         Header = HalpAcpiMapTable(LoaderBlock, PhysicalAddress,
@@ -512,75 +513,6 @@ HalAcpiGetTable(IN PLOADER_PARAMETER_BLOCK LoaderBlock,
 
     /* Return the table */
     return TableHeader;
-}
-
-/* An OEM field matches when it equals Match, padded with blanks or NULs */
-static
-BOOLEAN
-HalpAcpiStringMatches(
-    _In_reads_(FieldLength) const UCHAR *Field,
-    _In_ ULONG FieldLength,
-    _In_opt_ PCSTR Match)
-{
-    ULONG i;
-
-    if (!Match)
-        return TRUE;
-
-    for (i = 0; (i < FieldLength) && (Match[i] != ANSI_NULL); ++i)
-    {
-        if (Field[i] != (UCHAR)Match[i])
-            return FALSE;
-    }
-
-    if (i == FieldLength)
-        return Match[i] == ANSI_NULL;
-
-    for (; i < FieldLength; ++i)
-    {
-        if ((Field[i] != ' ') && (Field[i] != ANSI_NULL))
-            return FALSE;
-    }
-
-    return TRUE;
-}
-
-PVOID
-NTAPI
-HaliGetCachedAcpiTable(
-    _In_ ULONG Signature,
-    _In_opt_ PCSTR OemId,
-    _In_opt_ PCSTR OemTableId)
-{
-    PDESCRIPTION_HEADER TableHeader;
-
-    TableHeader = HalAcpiGetTable(NULL, Signature);
-    if (!TableHeader)
-        return NULL;
-
-    if (!HalpAcpiStringMatches(TableHeader->OEMID,
-                               sizeof(TableHeader->OEMID),
-                               OemId) ||
-        !HalpAcpiStringMatches(TableHeader->OEMTableID,
-                               sizeof(TableHeader->OEMTableID),
-                               OemTableId))
-    {
-        return NULL;
-    }
-
-    return TableHeader;
-}
-
-/*
- * The boot loader describes a platform that only has a device tree with ACPI
- * tables of its own: processors, interrupt controller and timers, no devices.
- */
-BOOLEAN
-NTAPI
-HalpAcpiFirmwareDescribesDevices(VOID)
-{
-    return HalAcpiGetTable(NULL, FADT_SIGNATURE) != NULL &&
-           HaliGetCachedAcpiTable(FADT_SIGNATURE, "LBRNT", "DTPLATFM") == NULL;
 }
 
 static

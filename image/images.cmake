@@ -936,6 +936,27 @@ if(NINTENDO_SWITCH_SUPPORT)
     set(_switch_media_dir ${LIBERNT_BINARY_DIR}/bootloader/image/mediawim)
     set(_switch_partition_file ${CMAKE_CURRENT_BINARY_DIR}/switch-sd.fat)
     set(_switch_sd_image_file ${LIBERNT_BINARY_DIR}/LiberNT-switch-sd.img)
+    file(GLOB_RECURSE _switch_hekate_files CONFIGURE_DEPENDS
+        RELATIVE ${NINTENDO_SWITCH_HEKATE_DIR} ${NINTENDO_SWITCH_HEKATE_DIR}/bootloader/*)
+    set(_switch_hekate_args)
+    set(_switch_hekate_dirs)
+    set(_switch_hekate_inputs)
+    foreach(_file ${_switch_hekate_files})
+        get_filename_component(_dir ${_file} DIRECTORY)
+        set(_parents)
+        while(_dir AND NOT _dir STREQUAL "bootloader")
+            list(PREPEND _parents ${_dir})
+            get_filename_component(_dir ${_dir} DIRECTORY)
+        endwhile()
+        foreach(_dir ${_parents})
+            if(NOT _dir IN_LIST _switch_hekate_dirs AND NOT _dir STREQUAL "bootloader/ini")
+                list(APPEND _switch_hekate_dirs ${_dir})
+                list(APPEND _switch_hekate_args -mkdir ${_dir})
+            endif()
+        endforeach()
+        list(APPEND _switch_hekate_args -add ${NINTENDO_SWITCH_HEKATE_DIR}/${_file} ${_file})
+        list(APPEND _switch_hekate_inputs ${NINTENDO_SWITCH_HEKATE_DIR}/${_file})
+    endforeach()
     add_custom_target(switchsdimg
         COMMAND ${CMAKE_COMMAND} -E rm -f ${_switch_partition_file} ${_switch_sd_image_file}
         COMMAND native-fatten ${_switch_partition_file}
@@ -948,7 +969,11 @@ if(NINTENDO_SWITCH_SUPPORT)
             -mkdir EFI/BOOT
             -mkdir EFI/LiberNT
             -mkdir EFI/LiberNT/Boot
+            ${_switch_hekate_args}
+            -add ${NINTENDO_SWITCH_HEKATE_PAYLOAD} payload.bin
+            -add ${NINTENDO_SWITCH_HEKATE_CONFIG} bootloader/hekate_ipl.ini
             -add ${NINTENDO_SWITCH_HEKATE_INI} bootloader/ini/libernt.ini
+            -add ${NINTENDO_SWITCH_BL31} switchroot/libernt/bl31.bin
             -add ${NINTENDO_SWITCH_BL33} switchroot/libernt/bl33.bin
             -add ${NINTENDO_SWITCH_BOOT_SCRIPT} switchroot/libernt/boot.scr
             -add ${NINTENDO_SWITCH_BOOT_SCRIPT_SOURCE} switchroot/libernt/boot.cmd
@@ -966,8 +991,10 @@ if(NINTENDO_SWITCH_SUPPORT)
         DEPENDS native-fatten native-mkdiskimg
             ${NINTENDO_SWITCH_BL33} ${NINTENDO_SWITCH_BOOT_SCRIPT} ${NINTENDO_SWITCH_BOOT_SCRIPT_SOURCE}
             ${NINTENDO_SWITCH_HEKATE_INI} ${NINTENDO_SWITCH_README}
+            ${NINTENDO_SWITCH_BL31} ${NINTENDO_SWITCH_HEKATE_CONFIG} ${_switch_hekate_inputs}
         VERBATIM)
     add_dependencies(switchsdimg bootloaderwimcd)
+    add_dependencies(liberntimg switchsdimg)
 endif()
 
 set(_liberntvhd_layout_args

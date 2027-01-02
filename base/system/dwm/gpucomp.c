@@ -108,7 +108,7 @@ DwmGpuComposeHasClosedWindow(const DWM_WIN *Window)
 
 BOOL
 DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
-                   BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount)
+                   BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount, BOOL Capture)
 {
     DPT_SCOPE Trace;
     BOOL Result;
@@ -116,7 +116,7 @@ DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
     if (!DwmD3dIsActive())
         return FALSE;
     Trace = DptBegin(&g_DwmPresentTrace, DPT_BEGIN);
-    Result = DwmD3dBegin(BackdropColor, BackdropPixels, RefreshBackdrop, Damage, DamageCount);
+    Result = DwmD3dBegin(BackdropColor, BackdropPixels, RefreshBackdrop, Damage, DamageCount, Capture);
     DptEnd(&g_DwmPresentTrace, Trace, Result, Result ? DwmD3dRedrawnPixels() * sizeof(ULONG) : 0);
     return Result;
 }
@@ -288,9 +288,9 @@ DwmGpuComposeSetPointerImage(LONG Width, LONG Height, const ULONG *Image, const 
 }
 
 BOOL
-DwmGpuComposeMirror(HDC Screen, ULONG ReadRequest)
+DwmGpuComposeMirror(HDC Screen, ULONG ReadRequest, ULONG CaptureStamp)
 {
-    return DwmD3dMirrorCanvas(Screen, ReadRequest);
+    return DwmD3dMirrorCanvas(Screen, ReadRequest, CaptureStamp);
 }
 
 BOOL
@@ -305,6 +305,12 @@ DwmGpuComposeDirectOutput(const RECT *Output)
     DwmD3dDirectOutput(Output);
 }
 
+void
+DwmGpuComposeMoved(const RECT *Moved, POINT Offset)
+{
+    DwmD3dMoved(Moved, Offset);
+}
+
 DWM_GPU_RESULT
 DwmGpuComposeEnd(void)
 {
@@ -317,6 +323,12 @@ DwmGpuComposeEnd(void)
     Result = DwmD3dEnd();
     DptEnd(&g_DwmPresentTrace, Trace, Result == DWM_GPU_COMPLETE || Result == DWM_GPU_DEFERRED, 0);
     return Result;
+}
+
+DWM_WINDOW_FAILURE
+DwmGpuComposeWindowFailure(void)
+{
+    return DwmGpuWindowFailure(DwmD3dPixelsPending(), DwmD3dDeviceLost());
 }
 
 DWM_GPU_RESULT

@@ -285,11 +285,15 @@ CmpAttachHiveFile(
                               NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
+    CmpLockRegistry();
+    CmpLockHiveFlusherExclusive(Hive);
+
     Hive->FileHandles[HFILE_TYPE_PRIMARY] = Primary;
     Hive->FileHandles[HFILE_TYPE_LOG] = Log;
 
     if (Hive->Hive.BaseBlock->BootRecover == HBOOT_BOOT_RECOVERED_BY_HIVE_LOG)
     {
+        CmpBeginStarveWriters();
         RtlSetAllBits(&Hive->Hive.DirtyVector);
         Hive->Hive.DirtyCount = Hive->Hive.DirtyVector.SizeOfBitMap;
         if (HvSyncHiveFromRecover(&Hive->Hive))
@@ -298,8 +302,11 @@ CmpAttachHiveFile(
             Hive->Hive.DirtyCount = 0;
             Hive->Hive.BaseBlock->BootRecover = HBOOT_NO_BOOT_RECOVER;
         }
+        CmpEndStarveWriters();
     }
 
+    CmpUnlockHiveFlusher(Hive);
+    CmpUnlockRegistry();
     return STATUS_SUCCESS;
 }
 

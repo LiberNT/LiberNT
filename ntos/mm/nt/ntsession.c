@@ -80,6 +80,26 @@ MiSessionOfProcess(
 }
 
 static
+ULONG
+MiSessionNumberOfProcess(
+    _In_ PEPROCESS Process)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+
+    return Native == NULL ? 0 : ReadULongAcquire(&Native->SessionNumber);
+}
+
+static
+VOID
+MiSessionLeftForGood(
+    _In_ PEPROCESS Process)
+{
+    ASSERT(MiSessionOfProcess(Process) == NULL);
+    if (MI_PROCESS_OF(Process) != NULL)
+        WriteULongRelease(&MI_PROCESS_OF(Process)->SessionNumber, 0);
+}
+
+static
 VOID
 MiSessionFree(
     _Inout_ PMI_SESSION Session)
@@ -157,6 +177,7 @@ MiSessionAssertLocked(
         Process = Native->SessionProcess;
         ASSERT(Process != NULL && MI_PROCESS_OF(Process) == Native);
         ASSERT(MiSessionOfProcess(Process) == Session && (Process->Flags & PSF_PROCESS_IN_SESSION_BIT));
+        ASSERT(Native->SessionNumber == Session->SessionId + 1);
         Entry = Entry->Flink;
         Count++;
     }
@@ -188,6 +209,8 @@ MiSessionJoinLocked(
         Session->LiveProcessCount++;
     }
     Process->Session = (struct _PSP_SESSION_SPACE *)Session;
+    ASSERT(Session->SessionId != MAXULONG);
+    WriteULongRelease(&Native->SessionNumber, Session->SessionId + 1);
     PspSetProcessFlag(Process, PSF_PROCESS_IN_SESSION_BIT);
     ASSERT(Native->Space.RootFrame != 0);
     ASSERT(Session->HasSpace || MmSessionSize == 0);
@@ -423,6 +446,7 @@ MiSessionRemoveProcess(
     Session = MiSessionOfProcess(Process);
     if (Session != NULL)
         Free = MiSessionLeaveLocked(Process);
+    MiSessionLeftForGood(Process);
     if (MiIsSessionLeader(Process))
     {
         MI_PROCESS_OF(Process)->SessionLeader = FALSE;
@@ -618,6 +642,7 @@ MmSessionDelete(
     MiSessionLockAcquire();
     ASSERT(MiSessionOfProcess(Process) == Session);
     Free = MiSessionLeaveLocked(Process);
+    MiSessionLeftForGood(Process);
     KeReleaseGuardedMutex(&MiSessionLock);
     if (Free)
         MiSessionFree(Session);
@@ -629,14 +654,9 @@ NTAPI
 MmGetSessionId(
     _In_ PEPROCESS Process)
 {
-    PMI_SESSION Session;
-    ULONG Id;
+    ULONG Number = MiSessionNumberOfProcess(Process);
 
-    MiSessionLockAcquire();
-    Session = MiSessionOfProcess(Process);
-    Id = MiIsSessionLeader(Process) || Session == NULL ? 0 : Session->SessionId;
-    KeReleaseGuardedMutex(&MiSessionLock);
-    return Id;
+    return Number == 0 ? 0 : Number - 1;
 }
 
 ULONG
@@ -644,14 +664,7 @@ NTAPI
 MmGetSessionIdEx(
     _In_ PEPROCESS Process)
 {
-    PMI_SESSION Session;
-    ULONG Id;
-
-    MiSessionLockAcquire();
-    Session = MiSessionOfProcess(Process);
-    Id = MiIsSessionLeader(Process) || Session == NULL ? (ULONG)-1 : Session->SessionId;
-    KeReleaseGuardedMutex(&MiSessionLock);
-    return Id;
+    return MiSessionNumberOfProcess(Process) - 1;
 }
 
 ULONG

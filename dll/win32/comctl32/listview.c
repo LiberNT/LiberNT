@@ -11214,7 +11214,8 @@ static INT LISTVIEW_SetView(LISTVIEW_INFO *infoPtr, DWORD nView)
       SendMessageW(infoPtr->hwndHeader, HDM_LAYOUT, 0, (LPARAM)&hl);
       SetWindowPos(infoPtr->hwndHeader, infoPtr->hwndSelf, wp.x, wp.y, wp.cx, wp.cy,
 #ifdef __LIBERNT__
-                   wp.flags | ((infoPtr->dwStyle & LVS_NOCOLUMNHEADER) ? SWP_HIDEWINDOW : (infoPtr->redraw ? SWP_SHOWWINDOW : 0)) |
+                   wp.flags | SWP_DEFERERASE |
+                   ((infoPtr->dwStyle & LVS_NOCOLUMNHEADER) ? SWP_HIDEWINDOW : (infoPtr->redraw ? SWP_SHOWWINDOW : 0)) |
                    (infoPtr->redraw ? 0 : SWP_NOREDRAW));
 #else
                    wp.flags | ((infoPtr->dwStyle & LVS_NOCOLUMNHEADER) ? SWP_HIDEWINDOW : SWP_SHOWWINDOW));
@@ -13422,7 +13423,7 @@ static void LISTVIEW_UpdateSize(LISTVIEW_INFO *infoPtr)
 
 	if (LISTVIEW_IsHeaderEnabled(infoPtr))
 #ifdef __LIBERNT__
-	    wp.flags |= infoPtr->redraw ? SWP_SHOWWINDOW : 0;
+	    wp.flags |= SWP_DEFERERASE | (infoPtr->redraw ? SWP_SHOWWINDOW : 0);
 #else
 	    wp.flags |= SWP_SHOWWINDOW;
 #endif
@@ -13516,6 +13517,9 @@ static INT LISTVIEW_StyleChanged(LISTVIEW_INFO *infoPtr, WPARAM wStyleType,
             hl.prc = &infoPtr->rcList;
             hl.pwpos = &wp;
             SendMessageW( infoPtr->hwndHeader, HDM_LAYOUT, 0, (LPARAM)&hl );
+#ifdef __LIBERNT__
+            wp.flags |= SWP_DEFERERASE;
+#endif
             SetWindowPos(infoPtr->hwndHeader, infoPtr->hwndSelf, wp.x, wp.y, wp.cx, wp.cy,
                     wp.flags | ((infoPtr->dwStyle & LVS_NOCOLUMNHEADER)
                         ? SWP_HIDEWINDOW : SWP_SHOWWINDOW));

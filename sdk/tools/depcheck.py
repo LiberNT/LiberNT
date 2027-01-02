@@ -23,7 +23,7 @@ RESOURCE_RE = re.compile(rb'"([^"\s]{1,240}\.(?:ico|cur|ani|bmp|png|jpe?g|gif|sv
 COMPILE_RULE_PREFIXES = ('C_COMPILER', 'CXX_COMPILER', 'ASM_COMPILER', 'RC_COMPILER', 'OBJC_COMPILER', 'OBJCXX_COMPILER')
 INCLUDE_FLAGS = ('-I', '-isystem', '-iquote', '-idirafter', '--include-dir')
 LINEMARKER_RE = re.compile(rb'^#(?:line)?[ \t]+[0-9]+[ \t]+"((?:[^"\\\\]|\\\\.)*)"', re.M)
-VAR_RE = re.compile(r'\$\{([A-Za-z0-9_.]+)\}|\$([A-Za-z0-9_]+)')
+VAR_RE = re.compile(r'\$\{([A-Za-z0-9_.-]+)\}|\$([A-Za-z0-9_-]+)')
 SHELL_OPERATORS = frozenset(('&&', '||', ';', '|', '>', '>>', '<', '&', '`'))
 OUTPUT_FLAGS = ('-MD', '-MMD', '-save-temps', '-fdump-', '-gsplit-dwarf', '-Wp,-MD', '-Wp,-MMD', '--save-temps', '-ftime-trace', '-MJ', '-fmodules-cache-path', '-fcrash-diagnostics-dir')
 EXIT_CLEAN, EXIT_GAPS, EXIT_ERROR = 0, 1, 2
@@ -33,11 +33,17 @@ class DepcheckError(Exception):
     pass
 
 
-def unescape(token):
+def unescape(token, variables=None):
     out = []
     i = 0
     while i < len(token):
         if token[i] == '$' and i + 1 < len(token):
+            match = VAR_RE.match(token, i) if variables else None
+            if match:
+                name = match.group(1) or match.group(2)
+                out.append(variables.get(name, match.group(0)))
+                i = match.end()
+                continue
             out.append(token[i + 1])
             i += 2
             continue
@@ -129,9 +135,9 @@ class Graph:
         return any(out in self.default_nodes for out in edge.outs)
 
     def path(self, token):
-        token = unescape(token)
-        workdir = self.globals.get('cmake_ninja_workdir', self.build_dir + '/')
-        token = token.replace('${cmake_ninja_workdir}', workdir).replace('$cmake_ninja_workdir', workdir)
+        workdir = self.globals.get('cmake_ninja_workdir')
+        workdir = unescape(workdir) if workdir is not None else self.build_dir + '/'
+        token = unescape(token, {'cmake_ninja_workdir': workdir})
         if not os.path.isabs(token):
             token = os.path.join(self.build_dir, token)
         return os.path.normpath(token)
