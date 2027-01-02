@@ -156,6 +156,49 @@ typedef struct _AFD_ENUM_NETWORK_EVENTS_INFO {
     NTSTATUS EventStatus[AFD_MAX_EVENTS];
 } AFD_ENUM_NETWORK_EVENTS_INFO, *PAFD_ENUM_NETWORK_EVENTS_INFO;
 
+typedef struct _AFD_TRANSMIT_FILE_INFO {
+    LARGE_INTEGER			Offset;
+    ULONGLONG				FileHandle;
+    ULONGLONG				Head;
+    ULONGLONG				Tail;
+    ULONG				WriteLength;
+    ULONG				SendPacketLength;
+    ULONG				HeadLength;
+    ULONG				TailLength;
+    ULONG				Flags;
+    ULONG				Reserved;
+} AFD_TRANSMIT_FILE_INFO, *PAFD_TRANSMIT_FILE_INFO;
+
+C_ASSERT(sizeof(AFD_TRANSMIT_FILE_INFO) == 56);
+
+#define AFD_TF_DISCONNECT		0x01
+#define AFD_TF_REUSE_SOCKET		0x02
+
+/* Canonical transmit-packet element: fixed-width fields, the same layout for 32-bit
+ * and 64-bit callers. msafd converts the caller's TRANSMIT_PACKETS_ELEMENT array. */
+typedef struct _AFD_TRANSMIT_PACKET_ELEMENT_INFO {
+    ULONGLONG				Address;
+    LARGE_INTEGER			FileOffset;
+    ULONG				Length;
+    ULONG				Flags;
+} AFD_TRANSMIT_PACKET_ELEMENT_INFO, *PAFD_TRANSMIT_PACKET_ELEMENT_INFO;
+
+C_ASSERT(sizeof(AFD_TRANSMIT_PACKET_ELEMENT_INFO) == 24);
+
+#define AFD_TP_ELEMENT_MEMORY		0x01
+#define AFD_TP_ELEMENT_FILE		0x02
+#define AFD_TP_ELEMENT_EOP		0x04
+
+typedef struct _AFD_TRANSMIT_PACKETS_INFO {
+    ULONGLONG				Elements;
+    ULONG				ElementCount;
+    ULONG				SendPacketLength;
+    ULONG				Flags;
+    ULONG				Reserved;
+} AFD_TRANSMIT_PACKETS_INFO, *PAFD_TRANSMIT_PACKETS_INFO;
+
+C_ASSERT(sizeof(AFD_TRANSMIT_PACKETS_INFO) == 24);
+
 typedef struct _AFD_DISCONNECT_INFO {
     ULONG				DisconnectType;
     LARGE_INTEGER			Timeout;
@@ -242,6 +285,7 @@ typedef struct _AFD_TDI_HANDLE_DATA
 #define AFD_SKIP_FIO			0x1L
 #define AFD_OVERLAPPED			0x2L
 #define AFD_IMMEDIATE                   0x4L
+#define AFD_WAITALL                     0x8L
 
 /* IOCTL Generation */
 #define FSCTL_AFD_BASE                  FILE_DEVICE_NETWORK
@@ -283,11 +327,14 @@ typedef struct _AFD_TDI_HANDLE_DATA
 #define AFD_EVENT_SELECT		33
 #define AFD_ENUM_NETWORK_EVENTS         34
 #define AFD_DEFER_ACCEPT		35
+#define AFD_END_REQUEST 39
 #define AFD_GET_PENDING_CONNECT_DATA	41
 #define AFD_VALIDATE_GROUP		42
 #define AFD_ADDRESS_LIST_CHANGE		45
 #define AFD_SUPER_ACCEPT                32
 #define AFD_SUPER_CONNECT 49
+#define AFD_TRANSMIT_FILE 50
+#define AFD_TRANSMIT_PACKETS 51
 
 /* AFD IOCTLs */
 
@@ -357,6 +404,9 @@ typedef struct _AFD_TDI_HANDLE_DATA
   _AFD_CONTROL_CODE(AFD_EVENT_SELECT, METHOD_NEITHER)
 #define IOCTL_AFD_DEFER_ACCEPT \
   _AFD_CONTROL_CODE(AFD_DEFER_ACCEPT, METHOD_NEITHER)
+/* Does nothing but end with the number of bytes that is its input */
+#define IOCTL_AFD_END_REQUEST \
+  _AFD_CONTROL_CODE(AFD_END_REQUEST, METHOD_NEITHER)
 #define IOCTL_AFD_GET_PENDING_CONNECT_DATA \
   _AFD_CONTROL_CODE(AFD_GET_PENDING_CONNECT_DATA, METHOD_NEITHER)
 #define IOCTL_AFD_ENUM_NETWORK_EVENTS \
@@ -369,6 +419,10 @@ typedef struct _AFD_TDI_HANDLE_DATA
   _AFD_CONTROL_CODE(AFD_SUPER_CONNECT, METHOD_NEITHER)
 #define IOCTL_AFD_SUPER_ACCEPT \
   _AFD_CONTROL_CODE(AFD_SUPER_ACCEPT, METHOD_NEITHER)
+#define IOCTL_AFD_TRANSMIT_FILE \
+  _AFD_CONTROL_CODE(AFD_TRANSMIT_FILE, METHOD_BUFFERED)
+#define IOCTL_AFD_TRANSMIT_PACKETS \
+  _AFD_CONTROL_CODE(AFD_TRANSMIT_PACKETS, METHOD_BUFFERED)
 
 typedef struct _AFD_SOCKET_INFORMATION {
     BOOL CommandChannel;
@@ -417,6 +471,7 @@ typedef struct _SOCK_SHARED_INFO {
         BOOLEAN					SendShutdown:1;
         BOOLEAN					UseDelayedAcceptance:1;
 		BOOLEAN					UseSAN:1;
+        BOOLEAN					NonBlockingConnect:1;
     }; // Flags
     DWORD						CreateFlags;
     DWORD						ServiceFlags1;

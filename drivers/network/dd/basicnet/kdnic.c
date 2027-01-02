@@ -231,7 +231,6 @@ BasicNetPlatformReset(
 }
 
 /* The debugger moves the frames whenever it looks for a break-in */
-/* TODO: go on while KdDisableDebugger is in effect, when KdPollBreakIn does nothing */
 VOID
 BasicNetPlatformService(VOID)
 {

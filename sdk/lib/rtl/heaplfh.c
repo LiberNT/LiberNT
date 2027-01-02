@@ -389,6 +389,8 @@ RtlpLfhCreate(PHEAP Heap)
         InitializeListHead(&Lfh->Buckets[Index].UserBlocks);
 
     Lfh->Signature = RTLP_LFH_SIGNATURE;
+    Heap->Counters.TotalMemoryReserved += Reserve;
+    Heap->Counters.TotalMemoryCommitted += Commit;
     InterlockedExchangePointer(&Heap->FrontEndHeap, Lfh);
     return Lfh;
 }
@@ -426,7 +428,7 @@ RtlpLfhInitializeHeap(PHEAP Heap, ULONG Flags, PRTL_HEAP_PARAMETERS Parameters, 
     ASSERT(!UsageData || (ULONG_PTR)UsageData + HEAP_LFH_USAGE_SLOTS * sizeof(USHORT) <= (ULONG_PTR)Heap + PAGE_SIZE);
     Heap->FrontEndHeapUsageData = UsageData;
     Heap->FrontEndHeapMaximumIndex = UsageData ? HEAP_LFH_USAGE_SLOTS : 0;
-    RtlZeroMemory(Heap->FrontEndHeapStatusBitmap, sizeof(Heap->FrontEndHeapStatusBitmap));
+    RtlZeroMemory((PVOID)Heap->FrontEndHeapStatusBitmap, sizeof(Heap->FrontEndHeapStatusBitmap));
     if (UsageData)
         RtlZeroMemory(UsageData, HEAP_LFH_USAGE_SLOTS * sizeof(USHORT));
 }
@@ -486,23 +488,16 @@ RtlpLfhNoteBackendAllocate(PHEAP Heap, ULONG Flags, SIZE_T Size)
 }
 
 VOID
-RtlpLfhNoteBackendFree(PHEAP Heap, PHEAP_ENTRY HeapEntry)
+RtlpLfhNoteBackendFree(PHEAP Heap, SIZE_T Size, BOOLEAN HasExtra)
 {
-    SIZE_T Size;
     ULONG Bucket;
     PUSHORT UsageData;
     USHORT Usage;
 
     if (!Heap->FrontEndHeapUsageData)
         return;
-    if (HeapEntry->Flags & HEAP_ENTRY_VIRTUAL_ALLOC)
-        return;
 
-    /* The block's own size class is charged: a tiny request lives in a larger minimum block */
-    Size = (SIZE_T)HeapEntry->Size << HEAP_ENTRY_SHIFT;
-    ASSERT(Size >= sizeof(HEAP_FREE_ENTRY));
-    Bucket = RtlpLfhBucketOfSize(Size - HEAP_LFH_OVERHEAD);
-    ASSERT(!Bucket || Bucket == HeapEntry->Size);
+    Bucket = RtlpLfhBucketOfRequest(Size, HasExtra ? HEAP_SETTABLE_USER_VALUE : 0);
     if (!Bucket || RtlpLfhBucketEnabled(Heap, Bucket))
         return;
 
@@ -721,7 +716,7 @@ RtlpLfhAllocate(PHEAP Heap, ULONG Flags, SIZE_T Size)
 
     if (!RtlpLfhBucketEnabled(Heap, Bucket))
     {
-        if ((*RtlpLfhUsageOfBucket(Heap, Bucket) & RTLP_LFH_USAGE_MASK) <= RTLP_LFH_USAGE_LIMIT)
+        if ((*RtlpLfhUsageOfBucket(Heap, Bucket) & RTLP_LFH_USAGE_MASK) < RTLP_LFH_USAGE_LIMIT)
             return NULL;
 
         RtlEnterHeapLock(Heap->LockVariable, TRUE);
@@ -862,8 +857,8 @@ RtlpLfhValidate(PHEAP Heap, PVOID Ptr)
 PVOID
 RtlpLfhReAllocate(PHEAP Heap, ULONG Flags, PVOID Ptr, SIZE_T Size)
 {
-    EXCEPTION_RECORD ExceptionRecord;
-    PHEAP_ENTRY Entry = (PHEAP_ENTRY)Ptr - 1, NewEntry;
+    PHEAP_ENTRY Entry = (PHEAP_ENTRY)Ptr - 1;
+    PHEAP_ENTRY_EXTRA Extra, NewExtra;
     RTLP_LFH_SLOT Slot;
     SIZE_T OldSize;
     PVOID NewPtr;
@@ -876,17 +871,19 @@ RtlpLfhReAllocate(PHEAP Heap, ULONG Flags, PVOID Ptr, SIZE_T Size)
     {
         if (Size == OldSize)
             return Ptr;
-
-        if (Flags & HEAP_GENERATE_EXCEPTIONS)
+        if (Size > OldSize && Size <= ROUND_UP(max(OldSize, 1), HEAP_ENTRY_SIZE) &&
+            RtlpLfhLookup(Ptr, &Slot) == Heap &&
+            RtlpLfhUsableSize(Slot.Block) >= Size + ((Entry->Flags & HEAP_ENTRY_EXTRA_PRESENT) ? sizeof(HEAP_ENTRY_EXTRA) : 0))
         {
-            ExceptionRecord.ExceptionCode = STATUS_NO_MEMORY;
-            ExceptionRecord.ExceptionRecord = NULL;
-            ExceptionRecord.NumberParameters = 1;
-            ExceptionRecord.ExceptionFlags = 0;
-            ExceptionRecord.ExceptionInformation[0] = Size;
-            RtlRaiseException(&ExceptionRecord);
+            Entry->UnusedBytes = (UCHAR)(RtlpLfhUsableSize(Slot.Block) - Size);
+            if (Flags & HEAP_ZERO_MEMORY)
+                RtlZeroMemory((PUCHAR)Ptr + OldSize, Size - OldSize);
+            return Ptr;
         }
+
         RtlSetLastWin32ErrorAndNtStatusFromNtStatus(STATUS_NO_MEMORY);
+        if (Flags & HEAP_GENERATE_EXCEPTIONS)
+            RtlpRaiseHeapNoMemory(Size);
         return NULL;
     }
 
@@ -900,9 +897,10 @@ RtlpLfhReAllocate(PHEAP Heap, ULONG Flags, PVOID Ptr, SIZE_T Size)
     if (!NewPtr)
         return NULL;
 
-    NewEntry = (PHEAP_ENTRY)NewPtr - 1;
-    if ((Entry->Flags & HEAP_ENTRY_EXTRA_PRESENT) && (NewEntry->Flags & HEAP_ENTRY_EXTRA_PRESENT))
-        RtlpGetExtraStuffPointer(NewEntry)->Settable = RtlpGetExtraStuffPointer(Entry)->Settable;
+    Extra = RtlpGetHeapEntryExtra(Heap, Entry);
+    NewExtra = RtlpGetHeapEntryExtra(Heap, (PHEAP_ENTRY)NewPtr - 1);
+    if (Extra && NewExtra)
+        NewExtra->Settable = Extra->Settable;
 
     RtlCopyMemory(NewPtr, Ptr, min(OldSize, Size));
     if ((Flags & HEAP_ZERO_MEMORY) && Size > OldSize)
@@ -923,14 +921,14 @@ RtlpLfhFillWalkEntry(PRTLP_LFH_USER_BLOCK Block, ULONG Index, PRTL_HEAP_WALK_ENT
     if (Entry->Flags & HEAP_ENTRY_BUSY)
     {
         WalkEntry->DataSize = RtlpLfhUsableSize(Block) - Entry->UnusedBytes;
-        WalkEntry->OverheadBytes = (UCHAR)(Block->SlotSize - WalkEntry->DataSize);
         WalkEntry->Flags = RTL_HEAP_ENTRY_LFH | RTL_HEAP_ENTRY_BUSY;
+        RtlpFinishWalkEntry(WalkEntry, Block->SlotSize - WalkEntry->DataSize);
     }
     else
     {
         WalkEntry->DataSize = Block->SlotSize - 2 * sizeof(PVOID);
-        WalkEntry->OverheadBytes = 2 * sizeof(PVOID);
         WalkEntry->Flags = RTL_HEAP_ENTRY_LFH;
+        RtlpFinishWalkEntry(WalkEntry, 2 * sizeof(PVOID));
     }
 }
 
@@ -939,11 +937,12 @@ RtlpLfhWalkUserBlock(PHEAP Heap, PHEAP_ENTRY Entry, PRTL_HEAP_WALK_ENTRY WalkEnt
 {
     PRTLP_LFH_HEAP Lfh = Heap->FrontEndHeap;
     PRTLP_LFH_USER_BLOCK Block = (PRTLP_LFH_USER_BLOCK)(Entry + 1);
+    HEAP_ENTRY Decoded = RtlpReadHeapEntry(Heap, Entry);
     BOOLEAN Found = FALSE;
 
-    if (!Lfh || !(Entry->Flags & HEAP_ENTRY_BUSY) || (Entry->Flags & HEAP_ENTRY_EXTRA_PRESENT))
+    if (!Lfh || !(Decoded.Flags & HEAP_ENTRY_BUSY) || (Decoded.Flags & HEAP_ENTRY_EXTRA_PRESENT))
         return FALSE;
-    if (((SIZE_T)Entry->Size << HEAP_ENTRY_SHIFT) <= sizeof(HEAP_ENTRY) + sizeof(RTLP_LFH_USER_BLOCK))
+    if (((SIZE_T)Decoded.Size << HEAP_ENTRY_SHIFT) <= sizeof(HEAP_ENTRY) + sizeof(RTLP_LFH_USER_BLOCK))
         return FALSE;
 
     if (Block->Signature == RTLP_LFH_BLOCK_SIGNATURE && Block->Heap == Heap && Block->SlotCount)
@@ -988,7 +987,7 @@ RtlpLfhWalkNext(PHEAP Heap, PRTL_HEAP_WALK_ENTRY WalkEntry, PHEAP_ENTRY *Next)
         else
         {
             BlockEntry = (PHEAP_ENTRY)Block - 1;
-            *Next = BlockEntry + BlockEntry->Size;
+            *Next = BlockEntry + RtlpReadHeapEntry(Heap, BlockEntry).Size;
             Status = STATUS_MORE_ENTRIES;
         }
     }

@@ -8,8 +8,9 @@
 #include <ntoskrnl.h>
 #include <libernt/smpdbg.h>
 
-#define MAX_SYSCALL_PARAMS 16
-#define KI_REGISTER_PARAMS 4
+
+C_ASSERT(MAX_SYSCALL_PARAMS * sizeof(ULONG64) <= MAX_SYSCALL_PARAM_SIZE);
+C_ASSERT(((sizeof(KTRAP_FRAME) + MAX_SYSCALL_PARAM_SIZE) % 16) == 0);
 
 VOID
 KiRetireDpcListInDpcStack(
@@ -181,26 +182,40 @@ KiFlushGdiBatch(VOID)
 }
 
 static
-PKSERVICE_TABLE_DESCRIPTOR
-KiServiceTableOf(
-    _In_ PKTHREAD Thread,
-    _In_ ULONG TableIndex)
+PVOID
+KiServiceTableRoutine(
+    _In_ PKSERVICE_TABLE_DESCRIPTOR Table,
+    _In_ ULONG ServiceNumber,
+    _Out_ PULONG ArgumentCount)
 {
-    /* TODO: the table follows GuiThread; not yet checked against Windows 11 */
-    PKSERVICE_TABLE_DESCRIPTOR Tables = Thread->GuiThread ? KeServiceDescriptorTableShadow : KeServiceDescriptorTable;
+    LONG Entry;
 
-    return &Tables[TableIndex];
+    ASSERT(Table != NULL);
+    ASSERT(ServiceNumber < Table->Limit);
+
+    if (!KiIsCompactServiceTable(Table->Base))
+    {
+        *ArgumentCount = Table->Number[ServiceNumber] / sizeof(ULONG64);
+        return (PVOID)Table->Base[ServiceNumber];
+    }
+
+    Entry = ((PLONG)Table->Base)[ServiceNumber];
+    *ArgumentCount = KI_REGISTER_PARAMS + (ULONG)(Entry & KI_SERVICE_STACK_PARAMS_MASK);
+    return KiCompactServiceRoutine((PLONG)Table->Base, ServiceNumber);
 }
 
 PVOID
 KiSystemCallHandler(
-    _Inout_ PKTRAP_FRAME TrapFrame)
+    _Inout_ PKTRAP_FRAME TrapFrame,
+    _In_reads_(SSDT_MAX_ENTRIES) PKSERVICE_TABLE_DESCRIPTOR Tables,
+    _In_reads_(SSDT_MAX_ENTRIES) PKSERVICE_TABLE_DESCRIPTOR GuiTables)
 {
     PKTHREAD Thread = KiEnterSystemService(TrapFrame);
     PKSERVICE_TABLE_DESCRIPTOR Table;
     PULONG64 KernelParams, UserParams;
     ULONG ServiceNumber, TableIndex, Count, Index;
     ULONG64 UserRsp;
+    PVOID Routine;
 
     KiTrackInstrumentation(Thread);
 
@@ -212,7 +227,7 @@ KiSystemCallHandler(
         UserRsp = MmUserProbeAddress;
 
     UserParams = (PULONG64)UserRsp + 1;
-    KernelParams = (PULONG64)TrapFrame - MAX_SYSCALL_PARAMS;
+    KernelParams = (PULONG64)((PUCHAR)TrapFrame - MAX_SYSCALL_PARAM_SIZE);
 
     ServiceNumber = (ULONG)TrapFrame->Rax;
     Thread->SystemCallNumber = ServiceNumber;
@@ -223,7 +238,11 @@ KiSystemCallHandler(
     if (TableIndex == WIN32K_SERVICE_INDEX)
         KiFlushGdiBatch();
 
-    Table = KiServiceTableOf(Thread, TableIndex);
+    ASSERT(Tables == KeServiceDescriptorTable);
+    ASSERT(GuiTables == KeServiceDescriptorTableShadow);
+
+    /* TODO: the table follows GuiThread; not yet checked against Windows 11 */
+    Table = Thread->GuiThread ? &GuiTables[TableIndex] : &Tables[TableIndex];
 
     if ((TableIndex == WIN32K_SERVICE_INDEX) &&
         PsGetCurrentProcess()->MitigationFlagsValues.DisallowWin32kSystemCalls)
@@ -243,16 +262,18 @@ KiSystemCallHandler(
     }
 
     /* The first four parameters arrive in registers; only the rest are copied from the user stack */
-    Count = Table->Number[ServiceNumber] / sizeof(ULONG64);
+    Routine = KiServiceTableRoutine(Table, ServiceNumber, &Count);
     ASSERT(Count <= MAX_SYSCALL_PARAMS);
+    if (Count > MAX_SYSCALL_PARAMS)
+    {
+        TrapFrame->Rax = STATUS_INVALID_SYSTEM_SERVICE;
+        return (PVOID)NtSyscallFailure;
+    }
 
     _SEH2_TRY
     {
-        if (Count <= MAX_SYSCALL_PARAMS)
-        {
-            for (Index = KI_REGISTER_PARAMS; Index < Count; Index++)
-                KernelParams[Index] = UserParams[Index];
-        }
+        for (Index = KI_REGISTER_PARAMS; Index < Count; Index++)
+            KernelParams[Index] = UserParams[Index];
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -261,5 +282,5 @@ KiSystemCallHandler(
     }
     _SEH2_END;
 
-    return (PVOID)Table->Base[ServiceNumber];
+    return Routine;
 }

@@ -240,7 +240,9 @@ static void d2d_device_context_draw_real(struct d2d_device_context *render_targe
     }
     if (brush)
     {
-        ID3D11BlendState *bs = render_target->bs[render_target->drawing_state.primitiveBlend];
+        ID3D11BlendState *bs = render_target->image_blend ? render_target->image_blend :
+                render_target->ps_shadow_valid && render_target->ps_shadow.cleartype_offset ?
+                render_target->cleartype_blend : render_target->bs[render_target->drawing_state.primitiveBlend];
 
         if (sh->bs != bs)
             ID3D11DeviceContext1_OMSetBlendState(context, sh->bs = bs, NULL, D3D11_DEFAULT_SAMPLE_MASK);
@@ -646,6 +648,13 @@ static HRESULT d2d_device_context_update_ps_cb(struct d2d_device_context *contex
     cb_data.is_arc = is_arc;
     cb_data.mask = context->mask_active;
     cb_data.blend_min = context->drawing_state.primitiveBlend == D2D1_PRIMITIVE_BLEND_MIN;
+    if (context->cleartype_blend && context->drawing_state.primitiveBlend == D2D1_PRIMITIVE_BLEND_SOURCE_OVER &&
+            context->desc.pixelFormat.format != DXGI_FORMAT_A8_UNORM && opacity_brush &&
+            opacity_brush->type == D2D_BRUSH_TYPE_BITMAP && opacity_brush->u.bitmap.cleartype_level > 0.0f)
+    {
+        cb_data.cleartype_offset = opacity_brush->u.bitmap.cleartype_offset;
+        cb_data.cleartype_level = opacity_brush->u.bitmap.cleartype_level;
+    }
     cb_data.mask_origin[0] = context->mask_x;
     cb_data.mask_origin[1] = context->mask_y;
     {
@@ -1674,6 +1683,15 @@ void d2d_device_context_release_blend_states(struct d2d_device_context *context)
             ID3D11BlendState_Release(context->bs[i]);
         context->bs[i] = NULL;
     }
+    if (context->cleartype_blend)
+        ID3D11BlendState_Release(context->cleartype_blend);
+    context->cleartype_blend = NULL;
+    for (i = 0; i < ARRAY_SIZE(context->composite_blends); ++i)
+    {
+        if (context->composite_blends[i])
+            ID3D11BlendState_Release(context->composite_blends[i]);
+        context->composite_blends[i] = NULL;
+    }
 }
 
 HRESULT d2d_device_context_create_blend_states(struct d2d_device_context *context)
@@ -1715,7 +1733,78 @@ HRESULT d2d_device_context_create_blend_states(struct d2d_device_context *contex
             return hr;
         }
     }
+    blend_desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC1_COLOR;
+    blend_desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC1_ALPHA;
+    blend_desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    blend_desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    hr = ID3D11Device1_CreateBlendState(context->d3d_device, &blend_desc, &context->cleartype_blend);
+    if (FAILED(hr))
+        WARN("Failed to create ClearType blend state, hr %#lx.\n", hr);
     return S_OK;
+}
+
+static ID3D11BlendState *d2d_device_context_get_composite_blend(struct d2d_device_context *context,
+        D2D1_COMPOSITE_MODE mode)
+{
+    static const struct
+    {
+        D3D11_BLEND src, dst, src_alpha, dst_alpha;
+    }
+    blends[] =
+    {
+        [D2D1_COMPOSITE_MODE_DESTINATION_OVER] = {D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_ONE,
+                D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_ONE},
+        [D2D1_COMPOSITE_MODE_SOURCE_IN] = {D3D11_BLEND_DEST_ALPHA, D3D11_BLEND_ZERO,
+                D3D11_BLEND_DEST_ALPHA, D3D11_BLEND_ZERO},
+        [D2D1_COMPOSITE_MODE_DESTINATION_IN] = {D3D11_BLEND_ZERO, D3D11_BLEND_SRC_ALPHA,
+                D3D11_BLEND_ZERO, D3D11_BLEND_SRC_ALPHA},
+        [D2D1_COMPOSITE_MODE_SOURCE_OUT] = {D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_ZERO,
+                D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_ZERO},
+        [D2D1_COMPOSITE_MODE_DESTINATION_OUT] = {D3D11_BLEND_ZERO, D3D11_BLEND_INV_SRC_ALPHA,
+                D3D11_BLEND_ZERO, D3D11_BLEND_INV_SRC_ALPHA},
+        [D2D1_COMPOSITE_MODE_SOURCE_ATOP] = {D3D11_BLEND_DEST_ALPHA, D3D11_BLEND_INV_SRC_ALPHA,
+                D3D11_BLEND_DEST_ALPHA, D3D11_BLEND_INV_SRC_ALPHA},
+        [D2D1_COMPOSITE_MODE_DESTINATION_ATOP] = {D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_SRC_ALPHA,
+                D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_SRC_ALPHA},
+        [D2D1_COMPOSITE_MODE_XOR] = {D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_INV_SRC_ALPHA,
+                D3D11_BLEND_INV_DEST_ALPHA, D3D11_BLEND_INV_SRC_ALPHA},
+        [D2D1_COMPOSITE_MODE_PLUS] = {D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_ONE},
+        [D2D1_COMPOSITE_MODE_SOURCE_COPY] = {D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_ZERO},
+        [D2D1_COMPOSITE_MODE_BOUNDED_SOURCE_COPY] = {D3D11_BLEND_ONE, D3D11_BLEND_ZERO,
+                D3D11_BLEND_ONE, D3D11_BLEND_ZERO},
+        [D2D1_COMPOSITE_MODE_MASK_INVERT] = {D3D11_BLEND_INV_DEST_COLOR, D3D11_BLEND_INV_SRC_ALPHA,
+                D3D11_BLEND_ZERO, D3D11_BLEND_ONE},
+    };
+    D3D11_BLEND_DESC desc;
+    HRESULT hr;
+
+    C_ASSERT(ARRAY_SIZE(blends) == ARRAY_SIZE(context->composite_blends));
+
+    if ((unsigned int)mode >= ARRAY_SIZE(blends) || !blends[mode].src)
+        return NULL;
+    if (context->composite_blends[mode])
+        return context->composite_blends[mode];
+
+    memset(&desc, 0, sizeof(desc));
+    desc.RenderTarget[0].BlendEnable = TRUE;
+    desc.RenderTarget[0].SrcBlend = blends[mode].src;
+    desc.RenderTarget[0].DestBlend = blends[mode].dst;
+    desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    desc.RenderTarget[0].SrcBlendAlpha = blends[mode].src_alpha;
+    desc.RenderTarget[0].DestBlendAlpha = blends[mode].dst_alpha;
+    desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (FAILED(hr = ID3D11Device1_CreateBlendState(context->d3d_device, &desc, &context->composite_blends[mode])))
+        WARN("Failed to create the blend state of composite mode %#x, hr %#lx.\n", mode, hr);
+    return context->composite_blends[mode];
+}
+
+/* These modes also blend the transparent surroundings of the image with the target. */
+static BOOL d2d_composite_mode_is_unbounded(D2D1_COMPOSITE_MODE mode)
+{
+    return mode == D2D1_COMPOSITE_MODE_SOURCE_IN || mode == D2D1_COMPOSITE_MODE_DESTINATION_IN
+            || mode == D2D1_COMPOSITE_MODE_SOURCE_OUT || mode == D2D1_COMPOSITE_MODE_DESTINATION_ATOP
+            || mode == D2D1_COMPOSITE_MODE_SOURCE_COPY || mode == D2D1_COMPOSITE_MODE_BOUNDED_SOURCE_COPY;
 }
 
 static void d2d_device_context_draw_effect(struct d2d_device_context *context, ID2D1Image *image,
@@ -1724,6 +1813,7 @@ static void d2d_device_context_draw_effect(struct d2d_device_context *context, I
     D2D1_POINT_2F shift = {0.0f, 0.0f}, point;
     D2D1_RECT_F region, visible, dst;
     D2D1_MATRIX_3X2_F inverse;
+    ID3D11BlendState *image_blend = context->image_blend;
     struct d2d_bitmap *bitmap;
     float dpi_x, dpi_y, width, height;
     HRESULT hr;
@@ -1763,7 +1853,10 @@ static void d2d_device_context_draw_effect(struct d2d_device_context *context, I
     if (!(region.left < region.right && region.top < region.bottom))
         return;
 
-    if (FAILED(hr = d2d_effect_image_render(context, image, &region, &bitmap)))
+    context->image_blend = NULL;
+    hr = d2d_effect_image_render(context, image, &region, &bitmap);
+    context->image_blend = image_blend;
+    if (FAILED(hr))
     {
         d2d_device_context_set_error(context, hr);
         return;
@@ -1781,7 +1874,14 @@ void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *iface, 
         D2D1_COMPOSITE_MODE composite_mode)
 {
     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
+    const D2D1_PRIMITIVE_BLEND primitive_blend = context->drawing_state.primitiveBlend;
+    ID3D11BlendState *blend = NULL;
+    D2D1_POINT_2F offset = {0.0f, 0.0f};
+    BOOL layered = FALSE, clipped = FALSE;
+    ID2D1CommandList *command_list;
+    D2D1_LAYER_PARAMETERS1 layer;
     ID2D1Bitmap *bitmap;
+    D2D1_RECT_F clip;
 
     TRACE("iface %p, image %p, target_offset %s, image_rect %s, interpolation_mode %#x, composite_mode %#x.\n",
             iface, image, debug_d2d_point_2f(target_offset), debug_d2d_rect_f(image_rect),
@@ -1803,24 +1903,73 @@ void STDMETHODCALLTYPE d2d_device_context_DrawImage(ID2D1DeviceContext6 *iface, 
         return;
     }
 
+    assert(!context->image_blend);
     if (composite_mode != D2D1_COMPOSITE_MODE_SOURCE_OVER)
-        FIXME("Unhandled composite mode %#x.\n", composite_mode);
+    {
+        if (!(blend = d2d_device_context_get_composite_blend(context, composite_mode)))
+            FIXME("Unhandled composite mode %#x.\n", composite_mode);
+        context->drawing_state.primitiveBlend = D2D1_PRIMITIVE_BLEND_SOURCE_OVER;
+        layered = blend && d2d_composite_mode_is_unbounded(composite_mode);
+    }
+    if (target_offset)
+        offset = *target_offset;
+
+    if (layered)
+    {
+        if (image_rect && composite_mode == D2D1_COMPOSITE_MODE_BOUNDED_SOURCE_COPY)
+        {
+            d2d_rect_set(&clip, offset.x, offset.y, offset.x + image_rect->right - image_rect->left,
+                    offset.y + image_rect->bottom - image_rect->top);
+            ID2D1DeviceContext6_PushAxisAlignedClip(iface, &clip, D2D1_ANTIALIAS_MODE_ALIASED);
+            clipped = TRUE;
+        }
+        memset(&layer, 0, sizeof(layer));
+        d2d_rect_set(&layer.contentBounds, -FLT_MAX, -FLT_MAX, FLT_MAX, FLT_MAX);
+        layer.maskTransform = identity;
+        layer.opacity = 1.0f;
+        iface->lpVtbl->ID2D1DeviceContext_PushLayer(iface, &layer, NULL);
+    }
+    else
+    {
+        context->image_blend = blend;
+    }
 
     if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1Bitmap, (void **)&bitmap)))
     {
-        d2d_device_context_draw_bitmap(context, bitmap, NULL, 1.0f, interpolation_mode, image_rect, target_offset, NULL);
+        if (image_rect)
+        {
+            offset.x += max(-image_rect->left, 0.0f);
+            offset.y += max(-image_rect->top, 0.0f);
+        }
+        d2d_device_context_draw_bitmap(context, bitmap, NULL, 1.0f, interpolation_mode, image_rect, &offset, NULL);
 
         ID2D1Bitmap_Release(bitmap);
-        return;
     }
-
-    if (d2d_effect_from_image(image))
+    else if (SUCCEEDED(ID2D1Image_QueryInterface(image, &IID_ID2D1CommandList, (void **)&command_list)))
+    {
+        d2d_device_context_draw_command_list(context, unsafe_impl_from_ID2D1CommandList(command_list),
+                target_offset, image_rect);
+        ID2D1CommandList_Release(command_list);
+    }
+    else if (d2d_effect_from_image(image))
     {
         d2d_device_context_draw_effect(context, image, target_offset, image_rect, interpolation_mode);
-        return;
+    }
+    else
+    {
+        FIXME("Unhandled image %p.\n", image);
     }
 
-    FIXME("Unhandled image %p.\n", image);
+    if (layered)
+    {
+        assert(!context->image_blend);
+        context->image_blend = blend;
+        ID2D1DeviceContext6_PopLayer(iface);
+        if (clipped)
+            ID2D1DeviceContext6_PopAxisAlignedClip(iface);
+    }
+    context->image_blend = NULL;
+    context->drawing_state.primitiveBlend = primitive_blend;
 }
 
 void STDMETHODCALLTYPE d2d_device_context_ID2D1DeviceContext_DrawBitmap(ID2D1DeviceContext6 *iface,

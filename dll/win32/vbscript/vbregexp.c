@@ -1467,10 +1467,18 @@ static BOOL strbuf_ensure_size(strbuf_t *buf, unsigned len)
 
 static HRESULT strbuf_append(strbuf_t *buf, const WCHAR *str, DWORD len)
 {
+#ifdef __LIBERNT__
+    static const DWORD max_len = (~0u - sizeof(DWORD) - sizeof(WCHAR)) / sizeof(WCHAR);
+
+#endif
     if(!len)
         return S_OK;
 
+#ifdef __LIBERNT__
+    if(len > max_len - buf->len || !strbuf_ensure_size(buf, buf->len+len))
+#else
     if(!strbuf_ensure_size(buf, buf->len+len))
+#endif
         return E_OUTOFMEMORY;
 
     memcpy(buf->buf+buf->len, str, len*sizeof(WCHAR));
@@ -1488,6 +1496,9 @@ static HRESULT WINAPI RegExp2_Replace(IRegExp2 *iface, BSTR source, VARIANT repl
     heap_pool_t *mark;
     VARIANT strv;
     BSTR replace;
+#ifdef __LIBERNT__
+    DWORD paren_count = 0;
+#endif
     HRESULT hres;
 
     TRACE("(%p)->(%s %s %p)\n", This, debugstr_w(source), debugstr_variant(&replaceVar), ret);
@@ -1525,6 +1536,9 @@ static HRESULT WINAPI RegExp2_Replace(IRegExp2 *iface, BSTR source, VARIANT repl
             if(hres != S_OK) break;
             cp = state->cp;
             match_len = state->match_len;
+#ifdef __LIBERNT__
+            paren_count = state->paren_count;
+#endif
         }else if(prev_cp) {
             if(cp == source + source_len)
                 break;
@@ -1570,10 +1584,19 @@ static HRESULT WINAPI RegExp2_Replace(IRegExp2 *iface, BSTR source, VARIANT repl
                 }
 
                 idx = ptr[1] - '0';
+#ifdef __LIBERNT__
+                if(is_digit(ptr[2]) && idx * 10 + (ptr[2] - '0') &&
+                        idx * 10 + (ptr[2] - '0') <= paren_count) {
+#else
                 if(is_digit(ptr[2]) && idx * 10 + (ptr[2] - '0') <= state->paren_count) {
+#endif
                     idx = idx * 10 + (ptr[2] - '0');
                     prev_ptr = ptr + 3;
+#ifdef __LIBERNT__
+                }else if(idx && idx <= paren_count) {
+#else
                 }else if(idx && idx <= state->paren_count) {
+#endif
                     prev_ptr = ptr + 2;
                 }else {
                     hres = strbuf_append(&buf, ptr, 1);

@@ -5,54 +5,49 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include "bootloader/arch/arm/stubs.c"
 #include <hostcheck.h>
-#include <regex.h>
-#include <string.h>
 
-unsigned int HostChecks, HostCheckFailures;
+#define PAGE_AT(n) (0x40000000UL + (n) * MM_PAGE_SIZE)
 
-/* Cortex-A9 (Tegra 3) has no Large Physical Address Extension: every 64-bit CP15 access is UNDEFINED there */
-int main(int argc, char **argv)
+static ULONG Translated, Synchronized, Translations, WritablePages;
+
+/* CP15 of a Cortex-A9 (Tegra 3), which has no Large Physical Address Extension: any other access is UNDEFINED there.
+ * The PAR holds the result of the last ATS1CPW once an ISB follows it (ARM ARM B3.12.4). */
+VOID HostWriteCp15(ULONG Crn, ULONG Op1, ULONG Crm, ULONG Op2, ULONG64 Value)
 {
-    char Command[4096], Line[512], Operands[256];
-    regex_t Instruction;
-    regmatch_t Match[3];
-    int Count = 0, Translate = -1, Translates = 0, Read = -1, Reads = 0;
-    FILE *Disassembly;
-    size_t i, j;
+    HOST_CHECK_MSG(Crn == 7 && Op1 == 0 && Crm == 8 && Op2 == 1, "write of c%u, %u, c%u, %u", Crn, Op1, Crm, Op2);
+    Translated = (ULONG)Value;
+    Synchronized = 0;
+    Translations++;
+}
 
-    if (argc != 3)
-        return 2;
-    snprintf(Command, sizeof(Command), "'%s' -d '%s'", argv[1], argv[2]);
-    Disassembly = popen(Command, "r");
-    HOST_CHECK(Disassembly != NULL);
-    if (!Disassembly)
-        return HOST_CHECK_DONE();
-    HOST_CHECK(regcomp(&Instruction, "^ *[0-9a-f]+:[ \t]+([0-9a-f]{2,4} +)+[ \t]*([a-z0-9.]+)[ \t]+(.*)$", REG_EXTENDED) == 0);
-    while (fgets(Line, sizeof(Line), Disassembly))
-    {
-        char Opcode[32];
-        Line[strcspn(Line, "\n")] = 0;
-        if (regexec(&Instruction, Line, 3, Match, 0) != 0)
-            continue;
-        snprintf(Opcode, sizeof(Opcode), "%.*s", (int)(Match[2].rm_eo - Match[2].rm_so), Line + Match[2].rm_so);
-        for (i = Match[2].rm_eo, j = 0; Line[i] && j + 1 < sizeof(Operands); i++)
-            if (Line[i] != '#' && Line[i] != ' ' && Line[i] != '\t')
-                Operands[j++] = Line[i];
-        Operands[j] = 0;
-        HOST_CHECK_MSG(strncmp(Opcode, "mrrc", 4) != 0 && strncmp(Opcode, "mcrr", 4) != 0,
-                       "64-bit coprocessor access %s %s needs LPAE, which Cortex-A9 lacks", Opcode, Operands);
-        if (!strcmp(Opcode, "mcr") && !strncmp(Operands, "p15,0x0,r", 9) && strstr(Operands, ",c7,c8,0x1"))
-            Translate = Count, Translates++;
-        if (!strcmp(Opcode, "mrc") && !strncmp(Operands, "p15,0x0,r", 9) && strstr(Operands, ",c7,c4,0x0"))
-            Read = Count, Reads++;
-        Count++;
-    }
-    pclose(Disassembly);
-    regfree(&Instruction);
-    HOST_CHECK_MSG(Count != 0, "the probe disassembled to no instructions");
-    HOST_CHECK_MSG(Translates == 1, "expected one ATS1CPW (mcr p15, 0, Rt, c7, c8, 1), found %d", Translates);
-    HOST_CHECK_MSG(Reads == 1, "expected one 32-bit PAR read (mrc p15, 0, Rt, c7, c4, 0), found %d", Reads);
-    HOST_CHECK_MSG(Read > Translate, "the PAR is read before the translation that fills it");
+VOID __isb(unsigned int Type)
+{
+    HOST_CHECK(Type == _ARM_BARRIER_SY);
+    Synchronized = Translations;
+}
+
+ULONG HostReadCp15(ULONG Crn, ULONG Op1, ULONG Crm, ULONG Op2)
+{
+    ULONG Page = (Translated - PAGE_AT(0)) / MM_PAGE_SIZE;
+
+    HOST_CHECK_MSG(Crn == 7 && Op1 == 0 && Crm == 4 && Op2 == 0, "read of c%u, %u, c%u, %u", Crn, Op1, Crm, Op2);
+    HOST_CHECK_MSG(Translations != 0 && Synchronized == Translations, "the PAR is read before the translation that fills it");
+    return Page < 32 && (WritablePages & (1u << Page)) ? (Translated & ~(MM_PAGE_SIZE - 1)) | 0x400 : 0x0B;
+}
+
+int main(void)
+{
+    WritablePages = 0x6;
+    HOST_CHECK(FwArmWritable(PAGE_AT(1)) && FwArmWritable(PAGE_AT(2) + 0xFFF));
+    HOST_CHECK(!FwArmWritable(PAGE_AT(0)) && !FwArmWritable(PAGE_AT(3)));
+    HOST_CHECK(Translations == 4);
+
+    HOST_CHECK(FwArchMemoryUsable(PAGE_AT(1), 2 * MM_PAGE_SIZE));
+    HOST_CHECK(!FwArchMemoryUsable(PAGE_AT(1), 2 * MM_PAGE_SIZE + 1));
+    HOST_CHECK(!FwArchMemoryUsable(PAGE_AT(1) - 1, 2));
+    Translations = 0;
+    HOST_CHECK(!FwArchMemoryUsable(0xFFFFF000ULL, MM_PAGE_SIZE + 1) && Translations == 0);
     return HOST_CHECK_DONE();
 }

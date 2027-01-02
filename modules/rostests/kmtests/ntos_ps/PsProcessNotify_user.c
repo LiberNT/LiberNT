@@ -126,6 +126,14 @@ CheckThread(
        Label, Result.CurrentProcessId, GetCurrentProcessId());
     ok(Result.CurrentThreadId == GetCurrentThreadId(), "%s: called on thread %lu, expected %lu\n",
        Label, Result.CurrentThreadId, GetCurrentThreadId());
+    ok(Result.SubsystemsCreations == 1, "%s: %lu creations reported to the subsystems routine\n",
+       Label, Result.SubsystemsCreations);
+    ok(Result.SubsystemsCurrentProcessId == GetCurrentProcessId(),
+       "%s: subsystems routine called in process %lu, expected %lu\n",
+       Label, Result.SubsystemsCurrentProcessId, GetCurrentProcessId());
+    ok(Result.SubsystemsCurrentThreadId == GetCurrentThreadId(),
+       "%s: subsystems routine called on thread %lu, expected %lu\n",
+       Label, Result.SubsystemsCurrentThreadId, GetCurrentThreadId());
 }
 
 static

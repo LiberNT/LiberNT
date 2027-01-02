@@ -18,7 +18,6 @@
 #include <dwmapi.h>
 #include <libernt/dwmframe.h>
 #include <libernt/shelltoast.h>
-#include <libernt/windowrefit.h>
 
 HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMenu);
 
@@ -72,6 +71,8 @@ HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMen
 #define IDHK_ACCESSIBILITY 0x20c
 #define IDHK_SCREENSHOT 0x20d
 #define IDHK_QUICK_LINKS 0x20e
+#define IDHK_CAPTURE_REGION 0x20f
+#define IDHK_CAPTURE_RECORD 0x210
 
 enum { NONE, TILED, CASCADED } g_Arrangement = NONE;
 
@@ -1068,6 +1069,7 @@ class CSecondaryTrayWindow :
     UINT m_HideState;
     LONG m_HideOffset;
     BOOL m_bAutoHide;
+    BOOL m_bLowered;
 
     BOOL IsEdgeHorizontal() const
     {
@@ -1544,15 +1546,17 @@ class CSecondaryTrayWindow :
     {
         MONITORINFO mi = { sizeof(mi) };
         RECT rcWork = m_rcMonitor;
-
         RECT rcBand;
 
+        /* The display changed: its work area keeps the room, and the update that follows places the taskbar */
+        if (!GetMonitorInfoW(MonitorFromRect(&m_rcMonitor, MONITOR_DEFAULTTONULL), &mi) || !EqualRect(&mi.rcMonitor, &m_rcMonitor))
+            return;
         if (bReserve && !m_bAutoHide)
         {
             BandRect(&rcBand);
             SubtractRect(&rcWork, &m_rcMonitor, &rcBand);
         }
-        if (GetMonitorInfoW(MonitorFromRect(&m_rcMonitor, MONITOR_DEFAULTTONULL), &mi) && EqualRect(&mi.rcWork, &rcWork))
+        if (EqualRect(&mi.rcWork, &rcWork))
             return;
         SystemParametersInfoW(SPI_SETWORKAREA, 0, &rcWork, SPIF_SENDCHANGE);
     }
@@ -1575,7 +1579,8 @@ public:
           m_Edge(ABE_BOTTOM),
           m_HideState(AUTOHIDE_SHOWN),
           m_HideOffset(0),
-          m_bAutoHide(FALSE)
+          m_bAutoHide(FALSE),
+          m_bLowered(FALSE)
     {
         SetRectEmpty(&m_rcMonitor);
         ZeroMemory(&m_Layout, sizeof(m_Layout));
@@ -1645,7 +1650,7 @@ public:
         BOOL bAutoHide = Settings->sr.AutoHide, bTopMost = (GetExStyle() & WS_EX_TOPMOST) != 0;
 
         ATLASSERT(m_hWnd != NULL);
-        if (bTopMost != !!Settings->sr.AlwaysOnTop)
+        if (!m_bLowered && bTopMost != !!Settings->sr.AlwaysOnTop)
         {
             SetWindowPos(Settings->sr.AlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                          SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
@@ -1663,6 +1668,20 @@ public:
             Place();
         }
         SetWorkArea(TRUE);
+    }
+
+    LRESULT OnSetZOrder(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        const UINT Flags = SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+        HWND hwndAfter = (HWND)wParam;
+        BOOL bMoved = SetWindowPos(hwndAfter, 0, 0, 0, 0, Flags);
+
+        m_bLowered = hwndAfter == HWND_BOTTOM;
+        if (m_bLowered)
+            hwndAfter = GetWindow(GW_HWNDPREV);
+        if (m_ClockPanel.m_hWnd != NULL && hwndAfter != m_ClockPanel.m_hWnd)
+            m_ClockPanel.SetWindowPos(hwndAfter, 0, 0, 0, 0, Flags);
+        return bMoved;
     }
 
     VOID RefreshTaskPlaces()
@@ -1932,6 +1951,7 @@ public:
         MESSAGE_HANDLER(WM_NOTIFY, OnNotify)
         MESSAGE_HANDLER(WM_TIMECHANGE, OnForwardToChildren)
         MESSAGE_HANDLER(TWM_SETTINGSCHANGED, OnForwardToChildren)
+        MESSAGE_HANDLER(TWM_SETZORDER, OnSetZOrder)
         MESSAGE_HANDLER(TWM_OPENSTARTMENU, OnOpenStartMenu)
         MESSAGE_HANDLER(TWM_GETDOCKCELL, OnGetDockCell)
         MESSAGE_HANDLER(TWM_DOCKCONTENTCHANGED, OnDockContentChanged)
@@ -2713,6 +2733,12 @@ public:
             break;
         case IDHK_SCREENSHOT:
             TrayScreenshot_Capture();
+            break;
+        case IDHK_CAPTURE_REGION:
+            ShellExecuteW(NULL, NULL, L"capture.exe", L"/region", NULL, SW_SHOWNORMAL);
+            break;
+        case IDHK_CAPTURE_RECORD:
+            ShellExecuteW(NULL, NULL, L"capture.exe", L"/record", NULL, SW_SHOWNORMAL);
             break;
         case IDHK_QUICK_LINKS:
             ShowQuickLinks(NULL);
@@ -3581,17 +3607,6 @@ ChangePos:
 #endif
     }
 
-    /* The window's own thread places it, after the moves of its display that it has not seen yet */
-    static BOOL CALLBACK RefitZoomedProc(HWND hwnd, LPARAM lParam)
-    {
-        DWORD Style = (DWORD)::GetWindowLongPtrW(hwnd, GWL_STYLE);
-
-        if (::IsWindowVisible(hwnd) && ::IsZoomed(hwnd) && !::IsIconic(hwnd) &&
-            (Style & (WS_CAPTION | WS_MAXIMIZEBOX)) == (WS_CAPTION | WS_MAXIMIZEBOX))
-            NtUserCallHwnd(hwnd, ROS_REFIT_MAXIMIZED);
-        return TRUE;
-    }
-
     VOID SetMonitorWorkArea(HMONITOR hMonitor, LPCRECT prcWorkArea)
     {
         MONITORINFO mi = { sizeof(mi) };
@@ -3600,8 +3615,6 @@ ChangePos:
         if (bKnown && EqualRect(&mi.rcWork, prcWorkArea))
             return;
 
-        if (bKnown && SystemParametersInfoW(SPI_SETWORKAREA, 1, (PVOID)prcWorkArea, 0))
-            EnumWindows(RefitZoomedProc, 0);
         SystemParametersInfoW(SPI_SETWORKAREA,
                               1,
                               (PVOID)prcWorkArea,
@@ -5302,6 +5315,8 @@ ChangePos:
             MAKELONG(IDHK_SETTINGS,       MAKEWORD('I', MOD_WIN)),
             MAKELONG(IDHK_ACCESSIBILITY,  MAKEWORD('U', MOD_WIN)),
             MAKELONG(IDHK_SCREENSHOT,     MAKEWORD(VK_SNAPSHOT, MOD_WIN)),
+            MAKELONG(IDHK_CAPTURE_REGION, MAKEWORD('S', MOD_WIN|MOD_SHIFT)),
+            MAKELONG(IDHK_CAPTURE_RECORD, MAKEWORD('R', MOD_WIN|MOD_SHIFT)),
             MAKELONG(IDHK_QUICK_LINKS,    MAKEWORD('X', MOD_WIN)),
         };
         static const UINT taskmods[] =
@@ -5608,9 +5623,6 @@ ChangePos:
             CheckTrayWndPosition();
 
             UpdateSecondaryTrays();
-
-            /* The windows were placed while the work areas were changing */
-            EnumWindows(RefitZoomedProc, 0);
         } while (m_DisplayChangePending);
         m_DisplayChanging = FALSE;
         return TRUE;

@@ -159,7 +159,7 @@ KiDequeueOrWait(
     {
         if (Thread->WaitNext)
         {
-            Thread->WaitNext = FALSE;
+            KiClearThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
         }
         else
         {
@@ -287,7 +287,7 @@ KiDequeueOrWait(
             if (Timer->DueTime.QuadPart == 0)
             {
                 KiReleaseDispatcherObject(&Timer->Header);
-                Thread->TimerActive = FALSE;
+                KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
                 *Status = KiCancelDequeueWait(Queue, Thread, STATUS_TIMEOUT);
                 KiExitDispatcher(Thread->WaitIrql);
                 return NULL;
@@ -309,14 +309,14 @@ KiDequeueOrWait(
                 ASSERT(TimerBlock->WaitListEntry.Flink != NULL);
                 KiUnlinkWaitBlock(TimerBlock);
                 KiReleaseDispatcherObject(&Timer->Header);
-                Thread->TimerActive = FALSE;
+                KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE);
                 *Status = KiCancelDequeueWait(Queue, Thread, STATUS_TIMEOUT);
                 KiExitDispatcher(Thread->WaitIrql);
                 return NULL;
             }
         }
 
-        Thread->Alertable = Alertable;
+        KiAssignThreadMiscFlag(Thread, KTHREAD_ALERTABLE_BIT, Alertable);
         Thread->WaitMode = WaitMode;
         Thread->WaitReason = WrQueue;
         Thread->WaitListEntry.Flink = NULL;

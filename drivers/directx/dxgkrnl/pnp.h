@@ -112,6 +112,7 @@ typedef struct _DXGK_CHILD_PDO_EXTENSION
 
     BOOLEAN                 Reported;
     BOOLEAN                 ReconnectPending;
+    BOOLEAN                 AwaitsRebuild;
     ULONG64                 ReportedConnectSequence;
 
 } DXGK_CHILD_PDO_EXTENSION, *PDXGK_CHILD_PDO_EXTENSION;
@@ -179,6 +180,10 @@ DxgkpQueryBusRelations(
     _Out_ PDEVICE_RELATIONS *Relations);
 
 NTSTATUS
+DxgkPnpEnumerateStartedAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+NTSTATUS
 DxgkPnpCacheInitialChildRelations(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
@@ -230,6 +235,11 @@ DxgkPnpRemoveTarget(
 
 BOOLEAN
 DxgkPnpHasConnectedMonitor(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+_Requires_lock_held_(Adapter->ChildListLock)
+BOOLEAN
+DxgkPnpReleaseRebuiltMonitorsLocked(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 NTSTATUS

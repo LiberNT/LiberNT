@@ -1,4 +1,8 @@
 #include "precomp.h"
+#include "starttools.h"
+#include "uninstlink.h"
+#include "taskbarpin.h"
+#include <msi.h>
 #include <libernt/startpins.h>
 #include <commctrl.h>
 #include <menuglyphs.h>
@@ -49,6 +53,7 @@ enum
     SM2_CONTEXT_UNPIN = 0x7002,
     SM2_CONTEXT_MOVE_LEFT = 0x7003,
     SM2_CONTEXT_MOVE_RIGHT = 0x7004,
+    SM2_CONTEXT_UNINSTALL = 0x7005,
     SM2M_FLYOUTCMD = WM_APP + 41,
     SM2M_FLYOUTGONE = WM_APP + 42
 };
@@ -849,6 +854,24 @@ SM2DoShutdownCmd(HWND hwndOwner, int nCmd)
     bInProgress = FALSE;
 }
 
+/* The page of Settings that uninstalls the app the item starts */
+BOOL
+StartMenu2_UninstallLink(const SM2ITEM *pItem, CStringW &Link)
+{
+    WCHAR szProduct[39], szFeature[MAX_FEATURE_CHARS + 1], szComponent[39], szKey[256], szLink[1024];
+    CStringW Target;
+    BOOL bTarget = TaskbarPin_ResolveTarget(pItem->szPath, Target);
+    BOOL bProduct = MsiGetShortcutTargetW(pItem->szPath, szProduct, szFeature, szComponent) == ERROR_SUCCESS;
+
+    if (!UninstallFindApp(bTarget ? (PCWSTR)Target : NULL, pItem->szName, bProduct ? szProduct : NULL, szKey, _countof(szKey)) ||
+        !UninstallPageLink(szKey, szLink, _countof(szLink)))
+    {
+        return FALSE;
+    }
+    Link = szLink;
+    return TRUE;
+}
+
 static VOID
 SM2OpenPath(LPCWSTR pszPath)
 {
@@ -1331,6 +1354,7 @@ public:
     SM2ITEM m_Root;
     CAtlArray<SM2ITEM*> m_Flat;
     CAtlArray<SM2ITEM*> m_RecentExecutables;
+    HINF m_hSystemTools;
     SM2ITEM *m_pCommand;
     SM2ITEM *m_pEzSettings;
     CAtlArray<SM2ITEM*> m_Recent;
@@ -1402,7 +1426,8 @@ public:
         m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_szRun(), m_RightW(0),
         m_hFont(NULL), m_hFontCue(NULL), m_hFontUser(NULL), m_hSearchIcon(NULL),
         m_hLiquidTheme(NULL), m_PlasmaStyle(NULL), m_iDpi(96),
-        m_pCommand(NULL), m_pEzSettings(NULL), m_nPinned(0), m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
+        m_hSystemTools(NULL), m_pCommand(NULL), m_pEzSettings(NULL), m_nPinned(0),
+        m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
         m_bScrollVis(FALSE), m_bDragScroll(FALSE), m_nDragOff(0),
         m_iHot(-1), m_iSel(-1), m_iPressed(-1),
         m_AnimPhase(SM2A_NONE), m_AnimT0(0), m_dxSlide(0), m_dySlide(0),
@@ -2033,6 +2058,13 @@ public:
         else
         {
             DWORD cch = SearchPathW(NULL, szFile, NULL, cchPath, pszPath, NULL);
+            if (!cch && !m_Results.GetCount() && !*PathFindExtensionW(pszQuery))
+            {
+                if (!m_hSystemTools)
+                    m_hSystemTools = SetupOpenInfFileW(L"shortcuts.inf", NULL, INF_STYLE_WIN4, NULL);
+                return m_hSystemTools != INVALID_HANDLE_VALUE &&
+                       StartFindSystemTool(m_hSystemTools, pszQuery, pszPath, cchPath);
+            }
             if (!cch || cch >= cchPath)
                 return FALSE;
         }
@@ -3927,7 +3959,7 @@ public:
             return;
 
         SM2ROW Row = m_Rows[iRow];
-        CStringW ItemPath = Row.pItem->szPath;
+        CStringW ItemPath = Row.pItem->szPath, UninstallLink;
         PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(Row.pItem->szPath);
         if (!pidl)
             return;
@@ -3998,6 +4030,14 @@ public:
             ShellFrame::SetMenuGlyph(hMenu, SM2_CONTEXT_REMOVE_RECENT, FALSE, L"dismiss_16_regular");
         }
 
+        if (SUCCEEDED(hr) && !Row.pItem->bFolder && StartMenu2_UninstallLink(Row.pItem, UninstallLink))
+        {
+            if (GetMenuItemCount(hMenu) > 0)
+                AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(hMenu, MF_STRING, SM2_CONTEXT_UNINSTALL, SM2Str(IDS_SM2_UNINSTALL));
+            ShellFrame::SetMenuGlyph(hMenu, SM2_CONTEXT_UNINSTALL, FALSE, L"delete_16_regular");
+        }
+
         if (SUCCEEDED(hr) && GetMenuItemCount(hMenu) > 0)
         {
             m_ContextMenu2.Release();
@@ -4019,6 +4059,11 @@ public:
             if (idCommand == SM2_CONTEXT_REMOVE_RECENT)
             {
                 RemoveRecentItem(Row.pItem);
+            }
+            else if (idCommand == SM2_CONTEXT_UNINSTALL)
+            {
+                Hide();
+                StartMenu2_Execute(NULL, UninstallLink);
             }
             else if (idCommand >= SM2_CONTEXT_PIN && idCommand <= SM2_CONTEXT_MOVE_RIGHT)
             {
@@ -4336,6 +4381,9 @@ public:
         ClearRecentExecutables();
         ClearRecentFiles();
         FreeBuffers();
+        if (m_hSystemTools && m_hSystemTools != INVALID_HANDLE_VALUE)
+            SetupCloseInfFile(m_hSystemTools);
+        m_hSystemTools = NULL;
         delete m_pCommand;
         m_pCommand = NULL;
         ClearPinItems();

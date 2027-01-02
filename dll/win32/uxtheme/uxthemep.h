@@ -58,6 +58,7 @@ typedef struct _WND_DATA
     BOOL CaptionButtonLeft[4];
     ULONG DwmCaption[DWM_CAPTION_BUTTONS + 2];
     BOOL ResizeOnlyFrame;
+    BOOL DarkFrame;
     UINT lastHitTest;
     BOOL HasAppDefinedRgn;
     BOOL HasThemeRgn;
@@ -152,9 +153,12 @@ typedef enum {
 
 LRESULT CALLBACK ThemeWndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, WNDPROC DefWndProc);
 void ThemeCalculateCaptionButtonsPos(HWND hWnd, HTHEME htheme);
+BOOL ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi);
+BOOL ThemeHasCustomCaptionInset(HWND hWnd, const WINDOWINFO *wi);
 void ThemeDwmRepaintCaptionButtons(HWND hWnd);
 void ThemeDwmUpdateCaptionButtons(HWND hWnd);
 LONG SCROLL_getObjectId(INT nBar);
+void ThemeScreenRectToWindow(const WINDOWINFO *wi, RECT *Rect);
 void ThemeDrawScrollBarEx(PDRAW_CONTEXT pcontext, INT nBar, PSCROLLBARINFO psbi, POINT* pt);
 void ThemeDrawScrollBar(PDRAW_CONTEXT pcontext, INT Bar, POINT* pt);
 void ThemeDrawScrollBarCorner(PDRAW_CONTEXT pcontext, const RECT *r);
@@ -169,6 +173,7 @@ void UXTHEME_DestroyDialogBrush(HWND hwnd);
 HTHEME UXTHEME_OpenNcThemeData(HWND hWnd, LPCWSTR pszClassList, DWORD flags);
 void UXTHEME_ClearNonClientLiquidProperties(HWND hwnd);
 BOOL UXTHEME_HasStableDarkFrame(HWND hwnd);
+void UXTHEME_UpdateFrameMaterial(HWND hwnd);
 void UXTHEME_ApplyWidgetFrameGlass(HWND hwnd);
 void UXTHEME_ApplyAdaptiveMica(HWND hwnd);
 HTHEME GetNCCaptionTheme(HWND hWnd, DWORD style);

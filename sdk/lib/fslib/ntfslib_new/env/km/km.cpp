@@ -541,6 +541,7 @@ static
 NTSTATUS
 NtfsCacheFlushSome(_In_ ULONG Budget)
 {
+    static ULONG NextSlot;
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Index;
     ULONG Written = 0;
@@ -550,14 +551,18 @@ NtfsCacheFlushSome(_In_ ULONG Budget)
 
     for (Index = 0; Index < NTFS_CACHE_SLOTS && Written < Budget; Index++)
     {
+        NTFS_CACHE_SLOT* Slot;
         ULONGLONG Block;
         BOOLEAN Dirty;
         PDEVICE_OBJECT Owner;
 
         ExAcquireFastMutex(&NtfsCacheMutex);
-        Block = NtfsCacheSlots[Index].Tag;
-        Dirty = NtfsCacheSlots[Index].Dirty;
-        Owner = NtfsCacheSlots[Index].Owner;
+        ASSERT(NextSlot < NTFS_CACHE_SLOTS);
+        Slot = &NtfsCacheSlots[NextSlot];
+        NextSlot = (NextSlot + 1) % NTFS_CACHE_SLOTS;
+        Block = Slot->Tag;
+        Dirty = Slot->Dirty;
+        Owner = Slot->Owner;
         if (Owner)
             ObReferenceObject(Owner);
         ExReleaseFastMutex(&NtfsCacheMutex);
@@ -1349,12 +1354,18 @@ NTSTATUS
 NtfsFlushVolumeContext(_In_opt_ void* Context)
 {
     PDEVICE_OBJECT DeviceObject;
+    NTSTATUS Status;
 
+    PAGED_CODE();
     DeviceObject = static_cast<PDEVICE_OBJECT>(Context);
     if (!DeviceObject)
         return STATUS_INVALID_PARAMETER;
 
-    return NtfsCacheFlushAll(DeviceObject);
+    Status = NtfsCacheFlushAll(DeviceObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return NtfsDiskFlushMediaKm(DeviceObject);
 }
 
 NTSTATUS

@@ -2880,6 +2880,9 @@ static RPC_STATUS do_authorization(HINTERNET request, SEC_WCHAR *servername,
         {
             int len = lstrlenW(++p);
             in.cbBuffer = decode_base64(p, len, NULL);
+#ifdef __LIBERNT__
+            if (len && !in.cbBuffer) break;
+#endif
             if (!(in.pvBuffer = malloc(in.cbBuffer))) break;
             decode_base64(p, len, in.pvBuffer);
         }
@@ -3025,7 +3028,11 @@ static RPC_STATUS authorize_request(RpcConnection_http *httpc, HINTERNET request
         drain_content(request, httpc->async_data, httpc->cancel_event);
     }
 
+#ifdef __LIBERNT__
+    if (!info || info->scheme != RPC_C_HTTP_AUTHN_SCHEME_BASIC)
+#else
     if (info->scheme != RPC_C_HTTP_AUTHN_SCHEME_BASIC)
+#endif
         HttpAddRequestHeadersW(request, L"Authorization:\r\n", -1, HTTP_ADDREQ_FLAG_REPLACE | HTTP_ADDREQ_FLAG_ADD);
 
     destroy_authinfo(info);

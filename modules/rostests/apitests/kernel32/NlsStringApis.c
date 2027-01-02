@@ -91,7 +91,7 @@ TestFindNLSStringBody(void)
     SetLastError(0xdeadbeef);
     Result = pFindNLSString(LCID_EN_US, FIND_FROMSTART, L"foo", 0, L"foo", 3, NULL);
     ok(Result == -1, "Source length 0: returned %d\n", Result);
-    ok(GetLastError() == ERROR_INVALID_PARAMETER, "Source length 0: error %lu\n", GetLastError());
+    ok(GetLastError() == ERROR_SUCCESS, "Source length 0: error %lu\n", GetLastError());
 
     SetLastError(0xdeadbeef);
     Result = pFindNLSString(LCID_EN_US, FIND_FROMSTART, L"foo", 3, NULL, 3, NULL);

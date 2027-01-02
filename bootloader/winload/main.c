@@ -336,7 +336,7 @@ OslLoadDebugTransport(
     _In_ PCSTR Directory,
     _In_ BOOLEAN Network)
 {
-    PCSTR FileName = Network ? OSL_NETWORK_DEBUG_FILE : "kdserial.dll";
+    PCSTR FileName = Network ? OSL_NETWORK_DEBUG_FILE : OSL_DEBUG_MODULE;
     PKLDR_DATA_TABLE_ENTRY Entry;
     ULONG i;
 
@@ -380,11 +380,12 @@ OslLoadCoreImage(
     _In_ PCSTR ModuleName,
     _In_ TYPE_OF_MEMORY MemoryType)
 {
-    CHAR Path[OSL_PATH_CHARS];
+    CHAR Path[OSL_PATH_CHARS], FullName[OSL_PATH_CHARS];
     PKLDR_DATA_TABLE_ENTRY Entry;
     PVOID Base;
 
-    if (!NT_SUCCESS(RtlStringCbPrintfA(Path, sizeof(Path), "%s%ws", Directory, FileName)))
+    if (!NT_SUCCESS(RtlStringCbPrintfA(Path, sizeof(Path), "%s%ws", Directory, FileName)) ||
+        !PeGetSystemPath(Path, FullName, sizeof(FullName)))
         return NULL;
 
     Base = PeLoadImage(Device, Path, MemoryType);
@@ -396,7 +397,7 @@ OslLoadCoreImage(
 
     if (!PeLdrAllocateDataTableEntry(&LoaderBlock->LoadOrderListHead,
                                      ModuleName,
-                                     ModuleName,
+                                     FullName,
                                      PaToVa(Base),
                                      &Entry))
     {
@@ -405,6 +406,16 @@ OslLoadCoreImage(
 
     PeInitializeSecurityCookie(Entry);
     return Entry;
+}
+
+static
+BOOLEAN
+OslUsesFrameBufferVideo(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    ASSERT(LoaderBlock != NULL);
+
+    return (FrameBufferData != NULL) || (LoaderBlock->FirmwareInformation.FirmwareTypeEfi != 0);
 }
 
 static
@@ -513,6 +524,12 @@ OslMain(VOID)
         FwPrint(L"The operating system device was not found.\r\n");
         return;
     }
+    else if (FwIsVirtualDisk(OsDevice.Firmware))
+    {
+        OslTrace("OS loader: the system disk exists only in the firmware, loading it into memory");
+        if (!OslLoadVirtualDisk(&OsDevice))
+            return;
+    }
     else
     {
 #if DBG
@@ -583,7 +600,7 @@ OslMain(VOID)
         OslLoadDebugTransport(LoaderBlock, &OsDevice, Directory, TRUE);
 
     if (!Hal ||
-        (FrameBufferData &&
+        (OslUsesFrameBufferVideo(LoaderBlock) &&
          !PeLoadModule(&LoaderBlock->LoadOrderListHead,
                        &OsDevice,
                        Directory,

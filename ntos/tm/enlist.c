@@ -62,7 +62,7 @@ TmpAbandonEnlistment(
     TmpAcquireMutex(&Transaction->Mutex);
     if (Notification == 0)
     {
-        Enlistment->Flags |= KENLISTMENT_FLAG_CLOSED;
+        InterlockedOr((PLONG)&Enlistment->Flags, KENLISTMENT_FLAG_CLOSED);
     }
     else if (Enlistment->State != Pending)
     {
@@ -107,7 +107,7 @@ TmpAbandonEnlistment(
         Transaction->State != KTransactionCommitted &&
         Transaction->State != KTransactionAborted)
     {
-        Transaction->Flags |= KTRANSACTION_FLAG_ROLLBACK_REQUESTED;
+        InterlockedOr((PLONG)&Transaction->Flags, KTRANSACTION_FLAG_ROLLBACK_REQUESTED);
     }
     TmpRecordResponse(Enlistment);
     TmpReleaseMutex(&Transaction->Mutex);
@@ -262,7 +262,7 @@ TmRollbackEnlistment(
             }
             else if (Transaction->State != KTransactionAborted)
             {
-                Transaction->Flags |= KTRANSACTION_FLAG_ROLLBACK_REQUESTED;
+                InterlockedOr((PLONG)&Transaction->Flags, KTRANSACTION_FLAG_ROLLBACK_REQUESTED);
             }
             break;
 
@@ -347,7 +347,7 @@ TmRequestOutcomeEnlistment(
     }
     else if (Transaction->State == KTransactionPreparing)
     {
-        Transaction->Flags |= KTRANSACTION_FLAG_ROLLBACK_REQUESTED;
+        InterlockedOr((PLONG)&Transaction->Flags, KTRANSACTION_FLAG_ROLLBACK_REQUESTED);
     }
     TmpReleaseMutex(&Transaction->Mutex);
 

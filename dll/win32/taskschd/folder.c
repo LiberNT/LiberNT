@@ -24,6 +24,7 @@
 #include "winbase.h"
 #include "winreg.h"
 #include "objbase.h"
+#include "sddl.h"
 #include "taskschd.h"
 #include "schrpc.h"
 #include "taskschd_private.h"
@@ -87,29 +88,45 @@ static HRESULT WINAPI TaskFolder_QueryInterface(ITaskFolder *iface, REFIID riid,
 
 static HRESULT WINAPI TaskFolder_GetTypeInfoCount(ITaskFolder *iface, UINT *count)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info_count(count);
+#else
     FIXME("%p,%p: stub\n", iface, count);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskFolder_GetTypeInfo(ITaskFolder *iface, UINT index, LCID lcid, ITypeInfo **info)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_type_info(&IID_ITaskFolder, index, info);
+#else
     FIXME("%p,%u,%lu,%p: stub\n", iface, index, lcid, info);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskFolder_GetIDsOfNames(ITaskFolder *iface, REFIID riid, LPOLESTR *names,
                                                 UINT count, LCID lcid, DISPID *dispid)
 {
+#ifdef __LIBERNT__
+    return dispatch_get_ids_of_names(&IID_ITaskFolder, names, count, dispid);
+#else
     FIXME("%p,%s,%p,%u,%lu,%p: stub\n", iface, debugstr_guid(riid), names, count, lcid, dispid);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskFolder_Invoke(ITaskFolder *iface, DISPID dispid, REFIID riid, LCID lcid, WORD flags,
                                          DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
 {
+#ifdef __LIBERNT__
+    return dispatch_invoke(iface, &IID_ITaskFolder, dispid, flags, params, result, excepinfo, argerr);
+#else
     FIXME("%p,%ld,%s,%04lx,%04x,%p,%p,%p,%p: stub\n", iface, dispid, debugstr_guid(riid), lcid, flags,
           params, result, excepinfo, argerr);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI TaskFolder_get_Name(ITaskFolder *iface, BSTR *name)
@@ -173,11 +190,49 @@ static HRESULT WINAPI TaskFolder_GetFolders(ITaskFolder *iface, LONG flags, ITas
     return TaskFolderCollection_create(folder->path, folders);
 }
 
+#ifdef __LIBERNT__
+static HRESULT check_security(const VARIANT *sddl)
+{
+    PSECURITY_DESCRIPTOR descriptor;
+    HRESULT hr;
+    BSTR text;
+
+    if (FAILED(hr = get_optional_string(sddl, &text))) return hr;
+    if (!text) return S_OK;
+
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(text, SDDL_REVISION_1, &descriptor, NULL))
+    {
+        /* TODO: store the security descriptor */
+        FIXME("security descriptor %s is ignored\n", debugstr_w(text));
+        LocalFree(descriptor);
+    }
+    else hr = E_INVALIDARG;
+    SysFreeString(text);
+    return hr;
+}
+
+static HRESULT check_account(const WCHAR *name)
+{
+    DWORD sid_size = 0, domain_size = 0;
+    SID_NAME_USE use;
+    PSID sid;
+
+    if (ConvertStringSidToSidW(name, &sid))
+    {
+        LocalFree(sid);
+        return S_OK;
+    }
+    if (LookupAccountNameW(NULL, name, NULL, &sid_size, NULL, &domain_size, &use)) return S_OK;
+    if (GetLastError() == ERROR_INSUFFICIENT_BUFFER) return S_OK;
+    return HRESULT_FROM_WIN32(GetLastError());
+}
+#else
 static inline BOOL is_variant_null(const VARIANT *var)
 {
     return V_VT(var) == VT_EMPTY || V_VT(var) == VT_NULL ||
           (V_VT(var) == VT_BSTR && (V_BSTR(var) == NULL || !*V_BSTR(var)));
 }
+#endif
 
 static HRESULT WINAPI TaskFolder_CreateFolder(ITaskFolder *iface, BSTR path, VARIANT sddl, ITaskFolder **new_folder)
 {
@@ -191,8 +246,12 @@ static HRESULT WINAPI TaskFolder_CreateFolder(ITaskFolder *iface, BSTR path, VAR
 
     if (!new_folder) new_folder = &tmp_folder;
 
+#ifdef __LIBERNT__
+    if (FAILED(hr = check_security(&sddl))) return hr;
+#else
     if (!is_variant_null(&sddl))
         FIXME("security descriptor %s is ignored\n", debugstr_variant(&sddl));
+#endif
 
     hr = TaskFolder_create(folder->path, path, new_folder, TRUE);
     if (tmp_folder)
@@ -315,6 +374,12 @@ static HRESULT WINAPI TaskFolder_DeleteTask(ITaskFolder *iface, BSTR name, LONG 
     return hr;
 }
 
+#ifdef __LIBERNT__
+static HRESULT register_definition(TaskFolder *folder, const WCHAR *name, ITaskDefinition *definition, LONG flags,
+                                   const VARIANT *user, const VARIANT *password, TASK_LOGON_TYPE logon,
+                                   const VARIANT *sddl, IRegisteredTask **task);
+#endif
+
 static HRESULT WINAPI TaskFolder_RegisterTask(ITaskFolder *iface, BSTR name, BSTR xml, LONG flags,
                                               VARIANT user, VARIANT password, TASK_LOGON_TYPE logon,
                                               VARIANT sddl, IRegisteredTask **task)
@@ -335,11 +400,17 @@ static HRESULT WINAPI TaskFolder_RegisterTask(ITaskFolder *iface, BSTR name, BST
     if (hr != S_OK) return hr;
 
     hr = ITaskDefinition_put_XmlText(taskdef, xml);
+#ifdef __LIBERNT__
+    if (hr == S_OK)
+        hr = register_definition(folder, name, taskdef, flags, &user, &password, logon, &sddl, task);
+    ITaskDefinition_Release(taskdef);
+#else
     if (hr == S_OK)
         hr = RegisteredTask_create(folder->path, name, taskdef, flags, logon, task, TRUE);
 
     if (hr != S_OK)
         ITaskDefinition_Release(taskdef);
+#endif
 
     if (regtask)
         IRegisteredTask_Release(regtask);
@@ -410,6 +481,40 @@ static HRESULT apply_registration_user(ITaskDefinition *definition, const WCHAR 
     return S_OK;
 }
 
+static HRESULT register_definition(TaskFolder *folder, const WCHAR *name, ITaskDefinition *definition, LONG flags,
+                                   const VARIANT *user, const VARIANT *password, TASK_LOGON_TYPE logon,
+                                   const VARIANT *sddl, IRegisteredTask **task)
+{
+    BSTR user_name = NULL, password_text = NULL;
+    ITaskDefinition *effective = NULL;
+    HRESULT hr;
+
+    hr = get_optional_string(user, &user_name);
+    if (SUCCEEDED(hr)) hr = get_optional_string(password, &password_text);
+    if (SUCCEEDED(hr)) hr = check_security(sddl);
+    if (SUCCEEDED(hr) && user_name) hr = check_account(user_name);
+    if (SUCCEEDED(hr) && password_text)
+    {
+        if (logon == TASK_LOGON_INTERACTIVE_TOKEN) hr = HRESULT_FROM_WIN32(ERROR_INVALID_VARIANT);
+        else FIXME("password is ignored\n");
+    }
+    if (SUCCEEDED(hr))
+    {
+        if (user_name) hr = apply_registration_user(definition, user_name, logon, &effective);
+        else ITaskDefinition_AddRef(effective = definition);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = RegisteredTask_create(folder->path, name, effective, flags, logon, task, TRUE);
+        if (hr != S_OK) ITaskDefinition_Release(effective);
+    }
+
+    if (password_text) SecureZeroMemory(password_text, SysStringByteLen(password_text));
+    SysFreeString(password_text);
+    SysFreeString(user_name);
+    return hr;
+}
+
 #endif
 static HRESULT WINAPI TaskFolder_RegisterTaskDefinition(ITaskFolder *iface, BSTR name, ITaskDefinition *definition, LONG flags,
                                                         VARIANT user, VARIANT password, TASK_LOGON_TYPE logon,
@@ -419,45 +524,30 @@ static HRESULT WINAPI TaskFolder_RegisterTaskDefinition(ITaskFolder *iface, BSTR
     IRegisteredTask *regtask = NULL;
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    TRACE("%p,%s,%p,%lx,%s,%d,%s,%p\n", iface, debugstr_w(name), definition, flags,
+          debugstr_variant(&user), logon, debugstr_variant(&sddl), task);
+
+    if (!task) task = &regtask;
+
+    hr = register_definition(folder, name, definition, flags, &user, &password, logon, &sddl, task);
+#else
     FIXME("%p,%s,%p,%lx,%s,%s,%d,%s,%p: stub\n", iface, debugstr_w(name), definition, flags,
           debugstr_variant(&user), debugstr_variant(&password), logon, debugstr_variant(&sddl), task);
 
     if (!is_variant_null(&sddl))
         FIXME("security descriptor %s is ignored\n", debugstr_variant(&sddl));
 
-#ifdef __LIBERNT__
-    if (!is_variant_null(&password))
-        FIXME("password is ignored\n");
-#else
     if (!is_variant_null(&user) || !is_variant_null(&password))
         FIXME("user/password are ignored\n");
-#endif
 
     if (!task) task = &regtask;
 
-#ifdef __LIBERNT__
-    if (V_VT(&user) == VT_BSTR && V_BSTR(&user) && *V_BSTR(&user))
-    {
-        ITaskDefinition *effective;
-
-        hr = apply_registration_user(definition, V_BSTR(&user), logon, &effective);
-        if (hr != S_OK) return hr;
-
-        hr = RegisteredTask_create(folder->path, name, effective, flags, logon, task, TRUE);
-        if (hr != S_OK)
-            ITaskDefinition_Release(effective);
-
-        if (regtask)
-            IRegisteredTask_Release(regtask);
-
-        return hr;
-    }
-
-#endif
     ITaskDefinition_AddRef(definition);
     hr = RegisteredTask_create(folder->path, name, definition, flags, logon, task, TRUE);
     if (hr != S_OK)
         ITaskDefinition_Release(definition);
+#endif
 
     if (regtask)
         IRegisteredTask_Release(regtask);
@@ -545,8 +635,10 @@ HRESULT TaskFolder_create(const WCHAR *parent, const WCHAR *path, ITaskFolder **
         }
         else
         {
+#ifndef __LIBERNT__
             if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
                 hr = HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+#endif
         }
     }
 

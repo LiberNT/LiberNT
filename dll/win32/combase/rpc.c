@@ -36,6 +36,7 @@
 #include "irpcss.h"
 
 #ifdef __LIBERNT__
+#include <errhandlingapi.h>
 #include <wine/irot.h>
 #include "comlaunch_c.h"
 #endif
@@ -104,6 +105,10 @@ typedef struct
     DWORD                  server_pid; /* id of server process */
     HANDLE                 event; /* cached event handle */
     IID                    iid; /* IID of the proxy this belongs to */
+#ifdef __LIBERNT__
+    DWORD imp_level;
+    RPC_BINDING_HANDLE bindings[RPC_C_IMP_LEVEL_DELEGATE + 1];
+#endif
 } ClientRpcChannelBuffer;
 
 struct dispatch_params
@@ -113,6 +118,9 @@ struct dispatch_params
     IRpcChannelBuffer *chan; /* server channel buffer, if applicable */
     IID                iid; /* ID of interface being called */
     IUnknown          *iface; /* interface being called */
+#ifdef __LIBERNT__
+    IPID               ipid; /* ID of the stub when the RPC runtime is bypassed */
+#endif
     HANDLE             handle; /* handle that will become signaled when call finishes */
     BOOL               bypass_rpcrt; /* bypass RPC runtime? */
     RPC_STATUS         status; /* status (out) */
@@ -641,7 +649,11 @@ static HRESULT create_surrogate_server(REFCLSID rclsid, HANDLE *process)
     {
         TRACE("No value for DllSurrogate key\n");
 
+#ifdef __LIBERNT__
+        if (is_opposite && opposite == KEY_WOW64_32KEY)
+#else
         if ((sizeof(void *) == 8 || is_wow64) && opposite == KEY_WOW64_32KEY)
+#endif
             GetSystemWow64DirectoryW(command, MAX_PATH - ARRAY_SIZE(L"\\dllhost.exe"));
         else
             GetSystemDirectoryW(command, MAX_PATH - ARRAY_SIZE(L"\\dllhost.exe"));
@@ -683,6 +695,166 @@ static HRESULT create_surrogate_server(REFCLSID rclsid, HANDLE *process)
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+/* A client that waits for the class of a starting server can take the only registration of a single-use one.
+ * It sets the event then, and the client that started the server starts another one. */
+struct server_launch
+{
+    HANDLE mutex;
+    HANDLE taken;
+    BOOL launcher;
+    CLSID clsid;
+    struct tlsdata *tlsdata;
+    struct server_launch *outer;
+};
+
+static HRESULT open_server_launch(REFCLSID rclsid, struct server_launch *launch)
+{
+    WCHAR name[ARRAY_SIZE(L"Local\\ComServerLaunch") + CHARS_IN_GUID];
+    HRESULT hr;
+
+    if (FAILED(hr = com_get_tlsdata(&launch->tlsdata)))
+        return hr;
+    launch->launcher = FALSE;
+    launch->clsid = *rclsid;
+    launch->outer = NULL;
+    /* Another user context may have created them, so ask for no more rights than needed */
+    wcscpy(name, L"Local\\ComServerLaunch");
+    StringFromGUID2(rclsid, name + wcslen(name), CHARS_IN_GUID);
+    if (!(launch->mutex = CreateMutexExW(NULL, name, 0, SYNCHRONIZE | MUTEX_MODIFY_STATE)))
+        WARN("No launch mutex for %s, error %lu\n", debugstr_guid(rclsid), GetLastError());
+    wcscpy(name, L"Local\\ComServerTaken");
+    StringFromGUID2(rclsid, name + wcslen(name), CHARS_IN_GUID);
+    if (!(launch->taken = CreateEventExW(NULL, name, 0, SYNCHRONIZE | EVENT_MODIFY_STATE)))
+        WARN("No event for %s, error %lu\n", debugstr_guid(rclsid), GetLastError());
+    return S_OK;
+}
+
+static void close_server_launch(struct server_launch *launch)
+{
+    if (launch->launcher)
+    {
+        assert(launch->tlsdata->launches == launch);
+        launch->tlsdata->launches = launch->outer;
+    }
+    if (launch->launcher && launch->mutex) ReleaseMutex(launch->mutex);
+    if (launch->mutex) CloseHandle(launch->mutex);
+    if (launch->taken) CloseHandle(launch->taken);
+}
+
+static BOOL server_was_taken(const struct server_launch *launch)
+{
+    assert(launch->launcher);
+    return launch->taken && WaitForSingleObject(launch->taken, 0) == WAIT_OBJECT_0;
+}
+
+static BOOL become_launcher(struct server_launch *launch)
+{
+    const struct server_launch *cur;
+    DWORD ret;
+
+    assert(!launch->launcher);
+    /* The wait of a launch runs window procedures, and the mutex does not stop its own thread */
+    for (cur = launch->tlsdata->launches; cur; cur = cur->outer)
+    {
+        assert(cur->launcher);
+        if (IsEqualCLSID(&cur->clsid, &launch->clsid)) return FALSE;
+    }
+    if (launch->mutex)
+    {
+        ret = WaitForSingleObject(launch->mutex, 0);
+        if (ret != WAIT_OBJECT_0 && ret != WAIT_ABANDONED) return FALSE;
+    }
+    launch->outer = launch->tlsdata->launches;
+    launch->tlsdata->launches = launch;
+    launch->launcher = TRUE;
+    return TRUE;
+}
+
+static HRESULT start_server(REFCLSID rclsid, HANDLE *process)
+{
+    HRESULT hr = create_local_service(rclsid);
+
+    assert(!*process);
+    if (!hr || !is_local_service_missing(hr)) return hr;
+    if (!(hr = create_server(rclsid, process))) return hr;
+    return create_surrogate_server(rclsid, process);
+}
+
+static HRESULT get_local_server(REFCLSID rclsid, struct server_launch *launch, PMInterfacePointer *objref)
+{
+    DWORD index, start_ticks = GetTickCount();
+    HANDLE process = NULL, event;
+    BOOL start = FALSE, started = FALSE;
+    HRESULT hr;
+
+    assert(!launch->launcher);
+
+    if (!(event = CreateEventW(NULL, TRUE, FALSE, NULL)))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    while (FAILED(hr = rpcss_get_class_object(rclsid, objref)))
+    {
+        if (!started && !launch->launcher && become_launcher(launch))
+        {
+            start = TRUE;
+            if (launch->taken) ResetEvent(launch->taken);
+        }
+        else if (launch->launcher && server_was_taken(launch))
+            start = TRUE;
+        /* The launcher may be blocked, or wait below this call on the same thread */
+        else if (!started && GetTickCount() - start_ticks >= 30000)
+            start = TRUE;
+
+        if (start)
+        {
+            start = FALSE;
+            /* The class may have come since the last look, from the previous launcher too */
+            if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, objref)))
+                break;
+            started = TRUE;
+            if (process) CloseHandle(process);
+            process = NULL;
+            if ((hr = start_server(rclsid, &process)))
+                break;
+            start_ticks = GetTickCount();
+        }
+
+        if (GetTickCount() - start_ticks >= 30000)
+        {
+            hr = E_NOINTERFACE;
+            break;
+        }
+
+        /* A process that lives longer than this may have left the class to another one */
+        if (process && GetTickCount() - start_ticks >= 1000)
+        {
+            CloseHandle(process);
+            process = NULL;
+        }
+
+        if (SUCCEEDED(CoWaitForMultipleHandles(0, 10, 1, process ? &process : &event, &index)) && process && !index)
+        {
+            if (SUCCEEDED(hr = rpcss_get_class_object(rclsid, objref)))
+                break;
+            if (launch->launcher && server_was_taken(launch))
+            {
+                start = TRUE;
+                continue;
+            }
+            WARN("Server for %s failed to start.\n", debugstr_guid(rclsid));
+            hr = E_NOINTERFACE;
+            break;
+        }
+    }
+
+    if (SUCCEEDED(hr) && !launch->launcher && launch->taken) SetEvent(launch->taken);
+    if (process) CloseHandle(process);
+    CloseHandle(event);
+    return hr;
+}
+
+#endif
 HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
 {
     PMInterfacePointer objref = NULL;
@@ -690,13 +862,28 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
     IStream *stream = NULL;
     ULARGE_INTEGER newpos;
     LARGE_INTEGER seekto;
+#ifdef __LIBERNT__
+    struct server_launch launch;
+#else
     int tries = 0;
+#endif
     ULONG length;
     HRESULT hr;
+#ifndef __LIBERNT__
     static const int MAXTRIES = 30; /* 30 seconds */
+#endif
 
     TRACE("clsid %s, riid %s\n", debugstr_guid(rclsid), debugstr_guid(riid));
 
+#ifdef __LIBERNT__
+    if (FAILED(hr = open_server_launch(rclsid, &launch)))
+        return hr;
+    hr = get_local_server(rclsid, &launch, &objref);
+    close_server_launch(&launch);
+    if (FAILED(hr))
+        return hr;
+    assert(objref);
+#else
     while (tries++ < MAXTRIES)
     {
         DWORD index, start_ticks;
@@ -707,34 +894,11 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
 
         if (tries == 1)
         {
-#ifdef __LIBERNT__
-            if ((hr = create_local_service(rclsid)) && !is_local_service_missing(hr))
-                return hr;
-            if (hr && (hr = create_server(rclsid, &process)) &&
-#else
             if ((hr = create_local_service(rclsid)) && (hr = create_server(rclsid, &process)) &&
-#endif
                 (hr = create_surrogate_server(rclsid, &process)) )
                 return hr;
         }
 
-#ifdef __LIBERNT__
-        /* Ask again as soon as the server may have registered instead of after a whole second */
-        wait_handle = process ? process : CreateEventW(NULL, TRUE, FALSE, NULL);
-        start_ticks = GetTickCount();
-        do
-        {
-            if (SUCCEEDED(CoWaitForMultipleHandles(0, 10, (wait_handle != 0), &wait_handle, &index)) && process && !index)
-            {
-                WARN("Server for %s failed to start.\n", debugstr_guid(rclsid));
-                CloseHandle(process);
-                return E_NOINTERFACE;
-            }
-        } while (GetTickCount() - start_ticks < 1000 && FAILED(hr = rpcss_get_class_object(rclsid, &objref)));
-
-        if (wait_handle) CloseHandle(wait_handle);
-        if (objref) break;
-#else
         /* Wait for one second, even if messages arrive. */
         wait_handle = process ? process : CreateEventW(NULL, TRUE, FALSE, NULL);
         start_ticks = GetTickCount();
@@ -749,11 +913,11 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
         } while (GetTickCount() - start_ticks < 1000);
 
         if (wait_handle) CloseHandle(wait_handle);
-#endif
     }
 
     if (!objref || tries >= MAXTRIES)
         return E_NOINTERFACE;
+#endif
 
     if (SUCCEEDED(hr = CreateStreamOnHGlobal(0, TRUE, &stream)))
         hr = IStream_Write(stream, objref->abData, objref->ulCntData, &length);
@@ -1204,6 +1368,10 @@ static ULONG WINAPI ClientRpcChannelBuffer_Release(LPRPCCHANNELBUFFER iface)
         return ref;
 
     if (This->event) CloseHandle(This->event);
+#ifdef __LIBERNT__
+    for (unsigned int i = 0; i < ARRAY_SIZE(This->bindings); ++i)
+        if (This->bindings[i]) RpcBindingFree(&This->bindings[i]);
+#endif
     RpcBindingFree(&This->bind);
     free(This);
     return 0;
@@ -1322,6 +1490,46 @@ static void ClientRpcChannelBuffer_ReleaseEventHandle(ClientRpcChannelBuffer *Th
         CloseHandle(event);
 }
 
+#ifdef __LIBERNT__
+DWORD *rpc_client_imp_level(IRpcChannelBuffer *iface)
+{
+    ClientRpcChannelBuffer *channel = (ClientRpcChannelBuffer *)iface;
+    return &channel->imp_level;
+}
+
+/* A binding's QoS cannot change while another call is using it. */
+static RPC_STATUS client_binding(ClientRpcChannelBuffer *channel, RPC_BINDING_HANDLE *out)
+{
+    RPC_SECURITY_QOS qos = {RPC_C_SECURITY_QOS_VERSION, RPC_C_QOS_CAPABILITIES_DEFAULT, RPC_C_QOS_IDENTITY_STATIC};
+    DWORD level = InterlockedCompareExchange((LONG *)&channel->imp_level, 0, 0);
+    RPC_BINDING_HANDLE bind, existing;
+    RPC_CSTR string;
+    RPC_STATUS status;
+
+    if (level == RPC_C_IMP_LEVEL_DEFAULT) level = com_default_imp_level;
+    assert(level >= RPC_C_IMP_LEVEL_ANONYMOUS && level <= RPC_C_IMP_LEVEL_DELEGATE);
+    if ((*out = InterlockedCompareExchangePointer(&channel->bindings[level], NULL, NULL)))
+        return RPC_S_OK;
+
+    if ((status = RpcBindingToStringBindingA(channel->bind, &string))) return status;
+    status = RpcBindingFromStringBindingA(string, &bind);
+    RpcStringFreeA(&string);
+    if (status) return status;
+
+    qos.ImpersonationType = level;
+    status = RpcBindingSetAuthInfoExW(bind, NULL, RPC_C_AUTHN_LEVEL_NONE, RPC_C_AUTHN_NONE, NULL, RPC_C_AUTHZ_NONE, &qos);
+    if (status)
+    {
+        RpcBindingFree(&bind);
+        return status;
+    }
+    existing = InterlockedCompareExchangePointer(&channel->bindings[level], bind, NULL);
+    if (existing) RpcBindingFree(&bind);
+    *out = existing ? existing : bind;
+    return RPC_S_OK;
+}
+#endif
+
 static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface, RPCOLEMESSAGE* olemsg, REFIID riid)
 {
     ClientRpcChannelBuffer *This = (ClientRpcChannelBuffer *)iface;
@@ -1357,11 +1565,21 @@ static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface,
     /* COM objects always have a version of 0.0 */
     cif->InterfaceId.SyntaxVersion.MajorVersion = 0;
     cif->InterfaceId.SyntaxVersion.MinorVersion = 0;
+#ifdef __LIBERNT__
+    status = client_binding(This, &msg->Handle);
+    if (status)
+    {
+        free(message_state);
+        free(cif);
+        return HRESULT_FROM_WIN32(status);
+    }
+#else
     msg->Handle = This->bind;
+#endif
     msg->RpcInterfaceInformation = cif;
 
     message_state->prefix_data_len = 0;
-    message_state->binding_handle = This->bind;
+    message_state->binding_handle = msg->Handle;
 
     message_state->channel_hook_info.iid = *riid;
     message_state->channel_hook_info.cbSize = sizeof(message_state->channel_hook_info);
@@ -1411,6 +1629,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface,
             message_state->target_tid = apt->tid;
 #ifdef __LIBERNT__
             message_state->target_oxid = apartment_getoxid(apt);
+            message_state->params.ipid = ipid;
 #endif
             /* we assume later on that this being non-NULL is the indicator that
              * means call directly instead of going through RPC runtime */
@@ -1523,6 +1742,10 @@ static inline HRESULT ClientRpcChannelBuffer_IsCorrectApartment(ClientRpcChannel
 {
     if (!apt)
         return S_FALSE;
+#ifdef __LIBERNT__
+    if (!This->oxid)
+        return S_OK;
+#endif
     if (This->oxid != apartment_getoxid(apt))
         return S_FALSE;
     return S_OK;
@@ -1894,7 +2117,15 @@ HRESULT rpc_create_clientchannel(const OXID *oxid, const IPID *ipid,
     This->super.dest_context = dest_context;
     This->super.dest_context_data = dest_context_data;
     This->bind = bind;
+#ifdef __LIBERNT__
+    This->imp_level = RPC_C_IMP_LEVEL_DEFAULT;
+    memset(This->bindings, 0, sizeof(This->bindings));
+#endif
+#ifdef __LIBERNT__
+    This->oxid = apt ? apartment_getoxid(apt) : 0;
+#else
     This->oxid = apartment_getoxid(apt);
+#endif
     This->server_pid = oxid_info->dwPid;
     This->event = NULL;
     This->iid = *iid;
@@ -2069,6 +2300,182 @@ static HRESULT unmarshal_ORPCTHAT(RPC_MESSAGE *msg, ORPCTHAT *orpcthat,
     return S_OK;
 }
 
+#ifdef __LIBERNT__
+struct server_security
+{
+    IServerSecurity IServerSecurity_iface;
+    LONG refs;
+    DWORD thread_id;
+    RPC_BINDING_HANDLE binding;
+    HANDLE previous_token;
+    BOOL impersonating;
+};
+
+static struct server_security *security_from_iface(IServerSecurity *iface)
+{
+    return CONTAINING_RECORD(iface, struct server_security, IServerSecurity_iface);
+}
+
+static HRESULT WINAPI server_security_QueryInterface(IServerSecurity *iface, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IServerSecurity))
+        return E_NOINTERFACE;
+    IServerSecurity_AddRef(iface);
+    *out = iface;
+    return S_OK;
+}
+
+static ULONG WINAPI server_security_AddRef(IServerSecurity *iface)
+{
+    struct server_security *security = security_from_iface(iface);
+    LONG refs = InterlockedIncrement(&security->refs);
+
+    assert(refs > 1);
+    return refs;
+}
+
+static ULONG WINAPI server_security_Release(IServerSecurity *iface)
+{
+    struct server_security *security = security_from_iface(iface);
+    LONG refs = InterlockedDecrement(&security->refs);
+
+    assert(refs >= 0);
+    if (!refs)
+    {
+        assert(!security->binding);
+        assert(!security->impersonating);
+        free(security);
+    }
+    return refs;
+}
+
+static HRESULT WINAPI server_security_QueryBlanket(IServerSecurity *iface, DWORD *authn, DWORD *authz,
+        WCHAR **principal, DWORD *authn_level, DWORD *imp_level, void **privs, DWORD *capabilities)
+{
+    struct server_security *security = security_from_iface(iface);
+    RPC_WSTR name = NULL;
+    RPC_STATUS status;
+
+    if (security->thread_id != GetCurrentThreadId() || !security->binding) return RPC_E_CALL_COMPLETE;
+    if (principal) *principal = NULL;
+    status = RpcBindingInqAuthClientW(security->binding, privs, principal ? &name : NULL, authn_level, authn, authz);
+    if (status != RPC_S_OK) return HRESULT_FROM_WIN32(status);
+    if (name)
+    {
+        SIZE_T size = (wcslen((WCHAR *)name) + 1) * sizeof(WCHAR);
+        *principal = CoTaskMemAlloc(size);
+        if (*principal) memcpy(*principal, name, size);
+        RpcStringFreeW(&name);
+        if (!*principal) return E_OUTOFMEMORY;
+    }
+    if (imp_level) *imp_level = RPC_C_IMP_LEVEL_ANONYMOUS;
+    if (capabilities) *capabilities = EOAC_NONE;
+    return S_OK;
+}
+
+static HRESULT WINAPI server_security_ImpersonateClient(IServerSecurity *iface)
+{
+    struct server_security *security = security_from_iface(iface);
+    HANDLE previous = NULL;
+    RPC_STATUS status;
+
+    if (security->thread_id != GetCurrentThreadId() || !security->binding) return RPC_E_CALL_COMPLETE;
+    if (security->impersonating) return S_OK;
+
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_IMPERSONATE, TRUE, &previous))
+    {
+        DWORD error = GetLastError();
+        if (error != ERROR_NO_TOKEN) return HRESULT_FROM_WIN32(error);
+        previous = NULL;
+    }
+    status = RpcImpersonateClient(security->binding);
+    if (status != RPC_S_OK)
+    {
+        if (previous) CloseHandle(previous);
+        return HRESULT_FROM_WIN32(status);
+    }
+    security->previous_token = previous;
+    security->impersonating = TRUE;
+    return S_OK;
+}
+
+static HRESULT WINAPI server_security_RevertToSelf(IServerSecurity *iface)
+{
+    struct server_security *security = security_from_iface(iface);
+    RPC_STATUS status;
+
+    if (security->thread_id != GetCurrentThreadId() || !security->binding) return RPC_E_CALL_COMPLETE;
+    if (!security->impersonating) return S_OK;
+
+    status = RpcRevertToSelfEx(security->binding);
+    if (status != RPC_S_OK) return HRESULT_FROM_WIN32(status);
+    if (security->previous_token)
+    {
+        if (!SetThreadToken(NULL, security->previous_token)) return HRESULT_FROM_WIN32(GetLastError());
+        CloseHandle(security->previous_token);
+        security->previous_token = NULL;
+    }
+    security->impersonating = FALSE;
+    return S_OK;
+}
+
+static BOOL WINAPI server_security_IsImpersonating(IServerSecurity *iface)
+{
+    struct server_security *security = security_from_iface(iface);
+
+    return security->thread_id == GetCurrentThreadId() && security->impersonating;
+}
+
+static const IServerSecurityVtbl server_security_vtbl =
+{
+    server_security_QueryInterface,
+    server_security_AddRef,
+    server_security_Release,
+    server_security_QueryBlanket,
+    server_security_ImpersonateClient,
+    server_security_RevertToSelf,
+    server_security_IsImpersonating
+};
+
+static void invoke_server(struct dispatch_params *params, struct tlsdata *tlsdata, RPC_BINDING_HANDLE binding)
+{
+    IUnknown *previous = tlsdata->call_state;
+    struct server_security *security = NULL;
+
+    if (!params->bypass_rpcrt)
+    {
+        if (!(security = calloc(1, sizeof(*security))))
+        {
+            params->hr = E_OUTOFMEMORY;
+            return;
+        }
+        security->IServerSecurity_iface.lpVtbl = &server_security_vtbl;
+        security->refs = 1;
+        security->thread_id = GetCurrentThreadId();
+        security->binding = binding;
+    }
+    tlsdata->call_state = security ? (IUnknown *)&security->IServerSecurity_iface : NULL;
+    _SEH2_TRY
+    {
+        params->hr = IRpcStubBuffer_Invoke(params->stub, params->msg, params->chan);
+    }
+    _SEH2_FINALLY
+    {
+        tlsdata->call_state = previous;
+        if (security)
+        {
+            if (security->impersonating && FAILED(IServerSecurity_RevertToSelf(&security->IServerSecurity_iface)))
+                RaiseFailFastException(NULL, NULL, 0);
+            security->binding = NULL;
+            IServerSecurity_Release(&security->IServerSecurity_iface);
+        }
+    }
+    _SEH2_END;
+}
+#endif
+
 void rpc_execute_call(struct dispatch_params *params)
 {
     struct message_state *message_state = NULL;
@@ -2080,11 +2487,24 @@ void rpc_execute_call(struct dispatch_params *params)
     GUID old_causality_id;
     struct tlsdata *tlsdata;
     struct apartment *apt;
+#ifdef __LIBERNT__
+    struct stub_manager *manager = NULL;
+    struct apartment *stub_apt = NULL;
+#endif
 
     if (FAILED(com_get_tlsdata(&tlsdata)))
         return;
 
     apt = com_get_current_apt();
+
+#ifdef __LIBERNT__
+    if (params->bypass_rpcrt && ipid_to_stub_manager(&params->ipid, &stub_apt, &manager) != S_OK)
+    {
+        manager = NULL;
+        params->hr = RPC_E_DISCONNECTED;
+        goto exit;
+    }
+#endif
 
     /* handle ORPCTHIS and server extensions */
 
@@ -2176,7 +2596,7 @@ void rpc_execute_call(struct dispatch_params *params)
 #ifdef __LIBERNT__
     __TRY
     {
-        params->hr = IRpcStubBuffer_Invoke(params->stub, params->msg, params->chan);
+        invoke_server(params, tlsdata, message_state->binding_handle);
     }
     __EXCEPT(server_invoke_filter)
     {
@@ -2201,6 +2621,13 @@ exit_reset_state:
 
 exit:
     free(message_state);
+#ifdef __LIBERNT__
+    if (manager)
+    {
+        stub_manager_int_release(manager);
+        apartment_release(stub_apt);
+    }
+#endif
     if (params->handle) SetEvent(params->handle);
 }
 

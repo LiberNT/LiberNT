@@ -63,6 +63,15 @@ typedef struct _REPARSE_DATA_BUFFER {
 /* msdn specified max for Win XP */
 #define MAXSTRING 8192
 
+#ifdef __LIBERNT__
+/* Redirected output is in the console code page, which chcp sets (Windows 11) */
+static inline UINT WCMD_output_code_page(void)
+{
+    UINT code_page = GetConsoleOutputCP();
+    return code_page ? code_page : GetOEMCP();
+}
+#endif
+
 /* Data structure to express a redirection */
 typedef struct _CMD_REDIRECTION
 {
@@ -227,7 +236,7 @@ RETURN_CODE WCMD_output_asis(const WCHAR *message);
 RETURN_CODE WCMD_output_flush(void);
 RETURN_CODE WCMD_output_asis_stderr(const WCHAR *message);
 RETURN_CODE WCMD_pause(void);
-RETURN_CODE WCMD_popd(void);
+RETURN_CODE WCMD_popd(const WCHAR *args);
 void WCMD_print_error (void);
 RETURN_CODE WCMD_pushd(const WCHAR *args);
 RETURN_CODE WCMD_remove_dir(WCHAR *command);
@@ -550,4 +559,18 @@ extern WCHAR version_string[];
 #define WCMD_DATEYEAR         1124
 #define WCMD_DATEMONTH        1125
 #define WCMD_DATEDAY          1126
+#define WCMD_LNT_SYNTAXERR    1136
+#define WCMD_LNT_FILESMOVED   1137
+#define WCMD_LNT_DIRSMOVED    1138
+#define WCMD_LNT_NOFILEFOUND  1139
+#define WCMD_LNT_MOVEMULTIPLE 1140
+#define WCMD_LNT_BADSWITCH    1141
+#define WCMD_LNT_HARDLINKED   1142
+#define WCMD_LNT_SYMLINKED    1143
+#define WCMD_LNT_JUNCTIONED   1144
+#define WCMD_LNT_MKLINKUSAGE  1145
+#define WCMD_LNT_OVERWRITE    1146
+#define WCMD_LNT_FILESCOPIED  1147
+#define WCMD_LNT_NOCOPYTOSELF 1148
+#define WCMD_LNT_OVERWRITE_KEYS 1149
 #endif

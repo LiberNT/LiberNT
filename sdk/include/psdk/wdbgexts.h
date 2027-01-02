@@ -1,37 +1,23 @@
+/*
+ * PROJECT:     LiberNT SDK
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Kernel debugger version packets and target data
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
 #ifndef _WDBGEXTS_
 #define _WDBGEXTS_
 
-#pragma once
+#define KDBG_TAG 'GBDK'
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-enum
-{
-    DBGKD_SIMULATION_NONE,
-    DBGKD_SIMULATION_EXDI
-};
-
-#define KD_SECONDARY_VERSION_DEFAULT                    0
-#define KD_SECONDARY_VERSION_AMD64_OBSOLETE_CONTEXT_1   0
-#define KD_SECONDARY_VERSION_AMD64_OBSOLETE_CONTEXT_2   1
-#define KD_SECONDARY_VERSION_AMD64_CONTEXT              2
-
-#if defined(_AMD64_)
-#define CURRENT_KD_SECONDARY_VERSION                    KD_SECONDARY_VERSION_AMD64_CONTEXT
-#else
-#define CURRENT_KD_SECONDARY_VERSION                    KD_SECONDARY_VERSION_DEFAULT
-#endif
-
-#define DBGKD_VERS_FLAG_MP                              0x0001
-#define DBGKD_VERS_FLAG_DATA                            0x0002
-#define DBGKD_VERS_FLAG_PTR64                           0x0004
-#define DBGKD_VERS_FLAG_NOMM                            0x0008
-#define DBGKD_VERS_FLAG_HSS                             0x0010
-#define DBGKD_VERS_FLAG_PARTITIONS                      0x0020
-
-#define KDBG_TAG                                        'GBDK'
+#define DBGKD_VERS_FLAG_MP          0x0001
+#define DBGKD_VERS_FLAG_DATA        0x0002
+#define DBGKD_VERS_FLAG_PTR64       0x0004
+#define DBGKD_VERS_FLAG_NOMM        0x0008
+#define DBGKD_VERS_FLAG_HSS         0x0010
+#define DBGKD_VERS_FLAG_PARTITIONS  0x0020
+#define DBGKD_VERS_FLAG_HAL_IN_NTOS 0x0040
 
 typedef enum _DBGKD_MAJOR_TYPES
 {
@@ -45,14 +31,45 @@ typedef enum _DBGKD_MAJOR_TYPES
     DBGKD_MAJOR_SINGULARITY,
     DBGKD_MAJOR_HYPERVISOR,
     DBGKD_MAJOR_MIDORI,
+    DBGKD_MAJOR_CE,
     DBGKD_MAJOR_COUNT
 } DBGKD_MAJOR_TYPES;
 
-//
-// The major type is in the high byte
-//
-#define DBGKD_MAJOR_TYPE(MajorVersion) \
-    ((DBGKD_MAJOR_TYPES)((MajorVersion) >> 8))
+#define DBGKD_MAJOR_TYPE(Version) ((DBGKD_MAJOR_TYPES)((Version) >> 8))
+
+enum
+{
+    DBGKD_SIMULATION_NONE,
+    DBGKD_SIMULATION_EXDI
+};
+
+#define KD_SECONDARY_VERSION_DEFAULT                  0
+#define KD_SECONDARY_VERSION_AMD64_OBSOLETE_CONTEXT_1 0
+#define KD_SECONDARY_VERSION_AMD64_OBSOLETE_CONTEXT_2 1
+#define KD_SECONDARY_VERSION_AMD64_CONTEXT            2
+
+#ifdef _AMD64_
+#define CURRENT_KD_SECONDARY_VERSION KD_SECONDARY_VERSION_AMD64_CONTEXT
+#else
+#define CURRENT_KD_SECONDARY_VERSION KD_SECONDARY_VERSION_DEFAULT
+#endif
+
+/* A 32-bit COFF relocation initializes only the low half of a debugger address. */
+#if !defined(_WIN64) && (defined(__GNUC__) || defined(__clang__))
+typedef union _ULPTR64
+{
+    ULONG_PTR ptr;
+    ULONG64 ptr64;
+} ULPTR64;
+
+#define ULPTR64_INITIALIZER(Address) { (ULONG_PTR)(Address) }
+#define ULPTR64_VALUE(Address) ((ULPTR64)ULPTR64_INITIALIZER(Address))
+#else
+typedef ULONG64 ULPTR64;
+
+#define ULPTR64_INITIALIZER(Address) ((ULONG64)(ULONG_PTR)(Address))
+#define ULPTR64_VALUE(Address) ULPTR64_INITIALIZER(Address)
+#endif
 
 typedef struct _DBGKD_GET_VERSION32
 {
@@ -72,12 +89,37 @@ typedef struct _DBGKD_GET_VERSION32
     ULONG DebuggerDataList;
 } DBGKD_GET_VERSION32, *PDBGKD_GET_VERSION32;
 
+typedef struct _DBGKD_GET_VERSION64
+{
+    USHORT MajorVersion;
+    USHORT MinorVersion;
+    UCHAR ProtocolVersion;
+    UCHAR KdSecondaryVersion;
+    USHORT Flags;
+    USHORT MachineType;
+    UCHAR MaxPacketType;
+    UCHAR MaxStateChange;
+    UCHAR MaxManipulate;
+    UCHAR Simulation;
+    USHORT Unused[1];
+    ULONG64 KernBase;
+    ULONG64 PsLoadedModuleList;
+    ULONG64 DebuggerDataList;
+} DBGKD_GET_VERSION64, *PDBGKD_GET_VERSION64;
+
 typedef struct _DBGKD_DEBUG_DATA_HEADER32
 {
     LIST_ENTRY32 List;
     ULONG OwnerTag;
     ULONG Size;
 } DBGKD_DEBUG_DATA_HEADER32, *PDBGKD_DEBUG_DATA_HEADER32;
+
+typedef struct _DBGKD_DEBUG_DATA_HEADER64
+{
+    LIST_ENTRY64 List;
+    ULONG OwnerTag;
+    ULONG Size;
+} DBGKD_DEBUG_DATA_HEADER64, *PDBGKD_DEBUG_DATA_HEADER64;
 
 typedef struct _KDDEBUGGER_DATA32
 {
@@ -149,48 +191,6 @@ typedef struct _KDDEBUGGER_DATA32
     ULONG MmLoadedUserImageList;
 } KDDEBUGGER_DATA32, *PKDDEBUGGER_DATA32;
 
-typedef struct _DBGKD_GET_VERSION64
-{
-    USHORT MajorVersion;
-    USHORT MinorVersion;
-    UCHAR ProtocolVersion;
-    UCHAR KdSecondaryVersion;
-    USHORT Flags;
-    USHORT MachineType;
-    UCHAR MaxPacketType;
-    UCHAR MaxStateChange;
-    UCHAR MaxManipulate;
-    UCHAR Simulation;
-    USHORT Unused[1];
-    ULONG64 KernBase;
-    ULONG64 PsLoadedModuleList;
-    ULONG64 DebuggerDataList;
-} DBGKD_GET_VERSION64, *PDBGKD_GET_VERSION64;
-
-typedef struct _DBGKD_DEBUG_DATA_HEADER64
-{
-    LIST_ENTRY64 List;
-    ULONG OwnerTag;
-    ULONG Size;
-} DBGKD_DEBUG_DATA_HEADER64, *PDBGKD_DEBUG_DATA_HEADER64;
-
-/* Self-documenting type: stores a pointer as a 64-bit quantity */
-#if !defined(_WIN64) && (defined(__GNUC__) || defined(__clang__))
-/* Minimal hackery for GCC/Clang, see commit b9cd3f2d9 (r25845) and de81021ba */
-typedef union _ULPTR64
-{
-    ULONG_PTR ptr;
-    ULONG64 ptr64;
-} ULPTR64;
-#define ULPTR64_INITIALIZER(Pointer) { (ULONG_PTR)(Pointer) }
-#define ULPTR64_VALUE(Pointer) ((ULPTR64){ (ULONG_PTR)(Pointer) })
-#else
-// #define ULPTR64 PVOID64
-#define ULPTR64 ULONG64
-#define ULPTR64_INITIALIZER(Pointer) ((ULONG64)(ULONG_PTR)(Pointer))
-#define ULPTR64_VALUE(Pointer) ((ULONG64)(ULONG_PTR)(Pointer))
-#endif
-
 typedef struct _KDDEBUGGER_DATA64
 {
     DBGKD_DEBUG_DATA_HEADER64 Header;
@@ -201,6 +201,8 @@ typedef struct _KDDEBUGGER_DATA64
     USHORT NextCallback;
     USHORT FramePointer;
     USHORT PaeEnabled:1;
+    USHORT KiBugCheckRecoveryActive:1;
+    USHORT PagingLevels:4;
     ULPTR64 KiCallUserMode;
     ULPTR64 KeUserCallbackDispatcher;
     ULPTR64 PsLoadedModuleList;
@@ -259,14 +261,8 @@ typedef struct _KDDEBUGGER_DATA64
     ULPTR64 KdPrintWritePointer;
     ULPTR64 KdPrintRolloverCount;
     ULPTR64 MmLoadedUserImageList;
-
-#if (NTDDI_VERSION >= NTDDI_WINXP)
     ULPTR64 NtBuildLab;
     ULPTR64 KiNormalSystemCall;
-#endif
-
-/* NOTE: Documented as "NT 5.0 hotfix (QFE) addition" */
-#if (NTDDI_VERSION >= NTDDI_WIN2KSP4)
     ULPTR64 KiProcessorBlock;
     ULPTR64 MmUnloadedDrivers;
     ULPTR64 MmLastUnloadedDriver;
@@ -278,16 +274,10 @@ typedef struct _KDDEBUGGER_DATA64
     ULPTR64 MmPeakCommitment;
     ULPTR64 MmTotalCommitLimitMaximum;
     ULPTR64 CmNtCSDVersion;
-#endif
-
-#if (NTDDI_VERSION >= NTDDI_WINXP)
     ULPTR64 MmPhysicalMemoryBlock;
     ULPTR64 MmSessionBase;
     ULPTR64 MmSessionSize;
     ULPTR64 MmSystemParentTablePage;
-#endif
-
-#if (NTDDI_VERSION >= NTDDI_WS03)
     ULPTR64 MmVirtualTranslationBase;
     USHORT OffsetKThreadNextProcessor;
     USHORT OffsetKThreadTeb;
@@ -310,6 +300,9 @@ typedef struct _KDDEBUGGER_DATA64
     USHORT OffsetPrcbProcStateContext;
     USHORT OffsetPrcbNumber;
     USHORT SizeEThread;
+    UCHAR L1tfHighPhysicalBitIndex;
+    UCHAR L1tfSwizzleBitIndex;
+    ULONG Padding0;
     ULPTR64 KdPrintCircularBufferPtr;
     ULPTR64 KdPrintBufferSize;
     ULPTR64 KeLoaderBlock;
@@ -335,20 +328,11 @@ typedef struct _KDDEBUGGER_DATA64
     USHORT Gdt64R3CmTeb;
     ULPTR64 IopNumTriageDumpDataBlocks;
     ULPTR64 IopTriageDumpDataBlocks;
-#endif
-
-#if (NTDDI_VERSION >= NTDDI_LONGHORN)
     ULPTR64 VfCrashDataBlock;
     ULPTR64 MmBadPagesDetected;
     ULPTR64 MmZeroedPageSingleBitErrorsDetected;
-#endif
-
-#if (NTDDI_VERSION >= NTDDI_WIN7)
     ULPTR64 EtwpDebuggerData;
     USHORT OffsetPrcbContext;
-#endif
-
-#if (NTDDI_VERSION >= NTDDI_WIN8)
     USHORT OffsetPrcbMaxBreakpoints;
     USHORT OffsetPrcbMaxWatchpoints;
     ULONG OffsetKThreadStackLimit;
@@ -360,28 +344,23 @@ typedef struct _KDDEBUGGER_DATA64
     USHORT OffsetPrcbDpcStack;
     USHORT OffsetPrcbIsrStack;
     USHORT SizeKDPC_STACK_FRAME;
-#endif
-
-#if (NTDDI_VERSION >= NTDDI_WINBLUE) // NTDDI_WIN81
     USHORT OffsetKPriQueueThreadListHead;
     USHORT OffsetKThreadWaitReason;
-#endif
-
-#if (NTDDI_VERSION >= NTDDI_WIN10_RS1)
-    USHORT Padding;
+    USHORT Padding1;
     ULPTR64 PteBase;
-#endif
-
-#if (NTDDI_VERSION >= NTDDI_WIN10_RS5)
     ULPTR64 RetpolineStubFunctionTable;
     ULONG RetpolineStubFunctionTableSize;
     ULONG RetpolineStubOffset;
     ULONG RetpolineStubSize;
+    USHORT OffsetEProcessMmHotPatchContext;
+    ULONG OffsetKThreadShadowStackLimit;
+    ULONG OffsetKThreadShadowStackBase;
+    ULONG64 ShadowStackEnabled;
+    ULONG64 PointerAuthMask;
+    USHORT OffsetPrcbExceptionStack;
+#if defined(NTDDI_WIN11_SE) && NTDDI_VERSION >= NTDDI_WIN11_SE
+    ULONG64 PointerIgnoreBits;
 #endif
 } KDDEBUGGER_DATA64, *PKDDEBUGGER_DATA64;
 
-#ifdef __cplusplus
-}
 #endif
-
-#endif // _WDBGEXTS_

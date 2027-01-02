@@ -552,6 +552,26 @@ ThemeDefWindowProcA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
     return ThemeDefWindowProc(hWnd, Msg, wParam, lParam, g_user32ApiHook.DefWindowProcA);
 }
 
+/* The compositor draws no frame outside its round corners: what the window's own frame left there would stay */
+static VOID
+ThemeClearOwnFrame(HWND hWnd)
+{
+    WINDOWINFO wi = { sizeof(wi) };
+    RECT Client;
+    HDC hdc;
+
+    if (!GetWindowInfo(hWnd, &wi) || !(wi.dwStyle & WS_VISIBLE) || (wi.dwExStyle & WS_EX_NOREDIRECTIONBITMAP))
+        return;
+    hdc = GetWindowDC(hWnd);
+    if (!hdc)
+        return;
+    Client = wi.rcClient;
+    ThemeScreenRectToWindow(&wi, &Client);
+    ExcludeClipRect(hdc, Client.left, Client.top, Client.right, Client.bottom);
+    PatBlt(hdc, 0, 0, wi.rcWindow.right - wi.rcWindow.left, wi.rcWindow.bottom - wi.rcWindow.top, BLACKNESS);
+    ReleaseDC(hWnd, hdc);
+}
+
 static VOID
 ThemeDwmUpdateThemedFrame(HWND hWnd)
 {
@@ -559,7 +579,11 @@ ThemeDwmUpdateThemedFrame(HWND hWnd)
         return;
 
     if (UXTHEME_IsAppThemed() && GetNCCaptionTheme(hWnd, GetWindowLongW(hWnd, GWL_STYLE)))
-        SetPropW(hWnd, DWM_PROP_THEMED_FRAME, (HANDLE)1);
+    {
+        if (GetPropW(hWnd, DWM_PROP_THEMED_FRAME) == NULL && SetPropW(hWnd, DWM_PROP_THEMED_FRAME, (HANDLE)1) &&
+            UXTHEME_IsDwmComposing())
+            ThemeClearOwnFrame(hWnd);
+    }
     else
         RemovePropW(hWnd, DWM_PROP_THEMED_FRAME);
 }
@@ -664,7 +688,7 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
         }
         case WM_SETTINGCHANGE:
             if (lParam && !lstrcmpiW((LPCWSTR)lParam, L"ImmersiveColorSet") &&
-                UserSetLightColorScheme(DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT))
+                UXTHEME_ColorSchemeChanged(DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT))
             {
                 EnumWindows(ThemeNotifyProcessColorScheme, 0);
                 if (!IsWindow(hWnd))
@@ -1214,8 +1238,8 @@ ThemeHooksInstall()
     uah.m_size = sizeof(uah);
     uah.m_dllname1 = L"uxtheme.dll";
     uah.m_funname1 = L"ThemeInitApiHook";
-    uah.m_dllname2 = NULL;
-    uah.m_funname2 = NULL;
+    uah.m_dllname2 = uah.m_dllname1;
+    uah.m_funname2 = uah.m_funname1;
     ret = register_hook(&uah);
 
     UXTHEME_broadcast_theme_changed (NULL, TRUE);

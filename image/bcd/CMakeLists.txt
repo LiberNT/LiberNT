@@ -199,7 +199,7 @@ add_custom_target(bootloaderimg
         -guid c12a7328-f81f-11d2-ba4b-00a0c93ec93b
         -id ${BOOTLOADER_ESP_ID}
         -name "EFI system partition"
-        -partition ${REACTOS_BINARY_DIR}/boot/partition.ntfs
+        -partition ${LIBERNT_BINARY_DIR}/boot/partition.ntfs
         -start ${BOOTLOADER_SYSTEM_START}
         -guid ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
         -id ${BOOTLOADER_SYSTEM_ID}
@@ -223,8 +223,6 @@ set(BCD_WINPE_ELEMENT
 
 function(bootloader_media _target _directory _image)
     bootloader_bcd_store(${_directory})
-    string(UUID _disk NAMESPACE ${BOOTLOADER_ID_NAMESPACE} NAME "LiberNT ${_target}" TYPE SHA1)
-    string(SUBSTRING "${_disk}" 0 8 _signature)
 
     set(_bios_boot_options)
     set(_bios_media_files)
@@ -240,9 +238,9 @@ function(bootloader_media _target _directory _image)
             -eltorito-alt-boot)
         get_property(_pcat_image GLOBAL PROPERTY BOOTLOADER_PCAT_IMAGE)
         set(_bios_media_files
-            "-DBIOSFILES=bootmgr=${REACTOS_BINARY_DIR}/bootloader/bootmgr_media$<SEMICOLON>${_pcat_image}=${REACTOS_BINARY_DIR}/bootloader/bootmgr$<SEMICOLON>boot/etfsboot.com=${REACTOS_BINARY_DIR}/bootloader/etfsboot.com$<SEMICOLON>boot/bcd=${_directory}/pcat/BCD$<SEMICOLON>boot/winload.exe=$<TARGET_FILE:winloadpcat>")
+            "-DBIOSFILES=bootmgr=${LIBERNT_BINARY_DIR}/bootloader/bootmgr_media$<SEMICOLON>${_pcat_image}=${LIBERNT_BINARY_DIR}/bootloader/bootmgr$<SEMICOLON>boot/etfsboot.com=${LIBERNT_BINARY_DIR}/bootloader/etfsboot.com$<SEMICOLON>boot/bcd=${_directory}/pcat/BCD$<SEMICOLON>boot/winload.exe=$<TARGET_FILE:winloadpcat>")
         set(_bios_depends bootmgrbios winloadpcat ${_directory}/pcat/BCD biosisombr)
-        set(_bios_hybrid_mbr -mbr ${REACTOS_BINARY_DIR}/bootloader/isombr.bin)
+        set(_bios_hybrid_mbr -mbr ${LIBERNT_BINARY_DIR}/bootloader/isombr.bin)
     endif()
 
     add_custom_target(${_target}
@@ -256,11 +254,11 @@ function(bootloader_media _target _directory _image)
             -add $<TARGET_FILE:winload> EFI/LiberNT/Boot/winload.efi
             -add ${_directory}/BCD EFI/LiberNT/Boot/BCD
         COMMAND ${CMAKE_COMMAND} -DMODE=list
-            -DBASE=${REACTOS_BINARY_DIR}/boot/livecd.$<CONFIG>.lst
-            -DOPTIONAL=${REACTOS_BINARY_DIR}/boot/livecd.optional.$<CONFIG>.lst
+            -DBASE=${LIBERNT_BINARY_DIR}/boot/livecd.$<CONFIG>.lst
+            -DOPTIONAL=${LIBERNT_BINARY_DIR}/boot/livecd.optional.$<CONFIG>.lst
             -DOUTPUT=${_directory}/files.lst
             -DSYSTEM_DIR=Windows
-            -P ${REACTOS_SOURCE_DIR}/sdk/cmake/optional_files.cmake
+            -P ${LIBERNT_SOURCE_DIR}/sdk/cmake/optional_files.cmake
         COMMAND ${CMAKE_COMMAND}
             -DLIST=${_directory}/files.lst
             -DEFISYS=${_directory}/efisys.bin
@@ -275,7 +273,7 @@ function(bootloader_media _target _directory _image)
             -hide boot.catalog
             -duplicates-once -no-cache-inodes -graft-points
             -path-list ${_directory}/files.lst
-        COMMAND native-mkdiskimg -cd ${_image} ${_bios_hybrid_mbr} -signature ${_signature} -diskid ${_disk}
+        COMMAND native-mkdiskimg -cd ${_image} ${_bios_hybrid_mbr}
         DEPENDS native-fatten native-mkisofs native-mkdiskimg native-wimage bootmgfw winload ${_directory}/BCD ${_bios_depends}
         VERBATIM)
 
@@ -481,4 +479,4 @@ set(BCD_HTTP_ENTRY "")
 bootloader_bcd_store(${CMAKE_CURRENT_BINARY_DIR}/template)
 add_custom_target(bootloadertemplatebcd DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/template/BCD)
 add_cd_file(TARGET bootloadertemplatebcd FILE ${CMAKE_CURRENT_BINARY_DIR}/template/BCD
-            DESTINATION reactos/system32/config NO_CAB NAME_ON_CD BCD-Template FOR all)
+            DESTINATION libernt/system32/config NO_CAB NAME_ON_CD BCD-Template FOR all)

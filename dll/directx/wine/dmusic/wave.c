@@ -18,6 +18,10 @@
 
 #include "dmusic_private.h"
 #include "soundfont.h"
+#ifdef __LIBERNT__
+#include <mmreg.h>
+#include <msacm.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(dmusic);
 
@@ -39,6 +43,9 @@ struct wave
     WAVEFORMATEX *format;
     UINT data_size;
     IStream *data;
+#ifdef __LIBERNT__
+    DWORD sample_count;
+#endif
 };
 
 static inline struct wave *impl_from_IUnknown(IUnknown *iface)
@@ -135,6 +142,37 @@ static HRESULT parse_wsmp_chunk(struct wave *This, IStream *stream, struct chunk
     return hr;
 }
 
+#ifdef __LIBERNT__
+static HRESULT parse_fmt_chunk(struct wave *This, IStream *stream, const struct chunk_entry *chunk)
+{
+    WAVEFORMATEX *format;
+    ULONG read = 0;
+    BOOL valid;
+
+    if (chunk->size < sizeof(PCMWAVEFORMAT)) return E_INVALIDARG;
+    if (!(format = calloc(1, max(chunk->size, sizeof(*format))))) return E_OUTOFMEMORY;
+
+    valid = SUCCEEDED(IStream_Read(stream, format, chunk->size, &read)) && read == chunk->size;
+    if (format->wFormatTag == WAVE_FORMAT_PCM)
+    {
+        format->cbSize = 0;
+        valid = valid && format->nBlockAlign && (format->wBitsPerSample == 8 || format->wBitsPerSample == 16);
+    }
+    else
+        valid = valid && chunk->size >= sizeof(*format) && format->cbSize <= chunk->size - sizeof(*format);
+
+    if (!valid)
+    {
+        free(format);
+        return E_INVALIDARG;
+    }
+
+    free(This->format);
+    This->format = format;
+    return S_OK;
+}
+
+#endif
 static HRESULT parse_wave_chunk(struct wave *This, IStream *stream, struct chunk_entry *parent)
 {
     struct chunk_entry chunk = {.parent = parent};
@@ -145,8 +183,12 @@ static HRESULT parse_wave_chunk(struct wave *This, IStream *stream, struct chunk
         switch (MAKE_IDTYPE(chunk.id, chunk.type))
         {
         case mmioFOURCC('f','m','t',' '):
+#ifdef __LIBERNT__
+            if (FAILED(hr = parse_fmt_chunk(This, stream, &chunk))) return hr;
+#else
             if (!(This->format = malloc(chunk.size))) return E_OUTOFMEMORY;
             hr = stream_chunk_get_data(stream, &chunk, This->format, chunk.size);
+#endif
             break;
 
         case mmioFOURCC('d','a','t','a'):
@@ -155,6 +197,13 @@ static HRESULT parse_wave_chunk(struct wave *This, IStream *stream, struct chunk
             if (SUCCEEDED(hr)) This->data_size = chunk.size;
             break;
 
+#ifdef __LIBERNT__
+        case mmioFOURCC('f','a','c','t'):
+            if (chunk.size >= sizeof(This->sample_count))
+                stream_read(stream, &This->sample_count, sizeof(This->sample_count));
+            break;
+
+#endif
         case FOURCC_WSMP:
             hr = parse_wsmp_chunk(This, stream, &chunk);
             break;
@@ -173,7 +222,11 @@ static HRESULT parse_wave_chunk(struct wave *This, IStream *stream, struct chunk
     }
 
     if (This->format && This->data) return S_OK;
+#ifdef __LIBERNT__
+    return E_INVALIDARG;
+#else
     return hr;
+#endif
 }
 
 static inline struct wave *impl_from_IDirectMusicObject(IDirectMusicObject *iface)
@@ -206,6 +259,10 @@ static HRESULT WINAPI wave_object_ParseDescriptor(IDirectMusicObject *iface,
             break;
         }
     }
+#ifdef __LIBERNT__
+    else
+        hr = DMUS_E_CHUNKNOTFOUND;
+#endif
 
     if (FAILED(hr)) return hr;
 
@@ -229,10 +286,42 @@ static inline struct wave *impl_from_IPersistStream(IPersistStream *iface)
     return CONTAINING_RECORD(iface, struct wave, dmobj.IPersistStream_iface);
 }
 
+#ifdef __LIBERNT__
+/* TODO: convert coded waves for the sound buffer */
+static HRESULT check_coded_wave(const struct wave *This)
+{
+    WAVEFORMATEX target = {.wFormatTag = WAVE_FORMAT_PCM};
+
+    if (This->format->wFormatTag == WAVE_FORMAT_PCM) return S_OK;
+    if (acmFormatSuggest(NULL, This->format, &target, sizeof(target), ACM_FORMATSUGGESTF_WFORMATTAG))
+        return E_INVALIDARG;
+    return This->sample_count ? S_OK : DSERR_BADFORMAT;
+}
+
+#endif
 static HRESULT WINAPI wave_persist_stream_Load(IPersistStream *iface, IStream *stream)
 {
     struct wave *This = impl_from_IPersistStream(iface);
     struct chunk_entry chunk = {0};
+#ifdef __LIBERNT__
+    HRESULT hr;
+
+    TRACE("(%p, %p)\n", This, stream);
+
+    if (!stream) return E_INVALIDARG;
+
+    while (stream_next_chunk(stream, &chunk) == S_OK)
+    {
+        if (chunk.id != FOURCC_RIFF || chunk.type != mmioFOURCC('W','A','V','E')) continue;
+        if (FAILED(parse_wave_chunk(This, stream, &chunk))) break;
+        if (FAILED(hr = check_coded_wave(This))) return hr;
+        stream_skip_chunk(stream, &chunk);
+        return S_OK;
+    }
+
+    WARN("No wave in stream %p\n", stream);
+    return E_INVALIDARG;
+#else
     HRESULT hr;
 
     TRACE("(%p, %p)\n", This, stream);
@@ -256,6 +345,7 @@ static HRESULT WINAPI wave_persist_stream_Load(IPersistStream *iface, IStream *s
 
     stream_skip_chunk(stream, &chunk);
     return hr;
+#endif
 }
 
 static const IPersistStreamVtbl wave_persist_stream_vtbl =
@@ -444,6 +534,9 @@ HRESULT wave_download_to_port(IDirectMusicObject *iface, IDirectMusicPortDownloa
     IDirectMusicDownload *download;
     HRESULT hr;
 
+#ifdef __LIBERNT__
+    if (size < This->data_size) return DMUS_E_BADWAVE;
+#endif
     if (FAILED(hr = IDirectMusicPortDownload_AllocateBuffer(port, size, &download))) return hr;
 
     if (SUCCEEDED(hr = IDirectMusicDownload_GetBuffer(download, (void **)&buffer, &size))
@@ -516,6 +609,14 @@ HRESULT wave_download_to_dsound(IDirectMusicObject *iface, IDirectSound *dsound,
 HRESULT wave_get_duration(IDirectMusicObject *iface, REFERENCE_TIME *duration)
 {
     struct wave *This = impl_from_IDirectMusicObject(iface);
+#ifdef __LIBERNT__
+    BOOL plain = This->format->wFormatTag == WAVE_FORMAT_PCM;
+    DWORD rate = plain ? This->format->nSamplesPerSec : This->format->nAvgBytesPerSec;
+
+    if (!rate) return DMUS_E_BADWAVE;
+    *duration = (REFERENCE_TIME)(plain ? This->data_size / This->format->nBlockAlign : This->data_size) * 10000000 / rate;
+#else
     *duration = (REFERENCE_TIME)This->data_size * 10000000 / This->format->nAvgBytesPerSec;
+#endif
     return S_OK;
 }

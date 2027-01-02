@@ -22,6 +22,8 @@ list(APPEND SOURCE
     CIDLDataObj.cpp
     CNamespaceTreeControl.cpp
     changenotify.cpp
+    notifyclient.cpp
+    updateitem.cpp
     windowpropertystore.cpp
     dialogs/dialogs.cpp
     dialogs/drive.cpp
@@ -30,7 +32,7 @@ list(APPEND SOURCE
     dialogs/filetypes.cpp
     dialogs/folder_options.cpp
     dialogs/item_prop.cpp
-    dialogs/linkprop.cpp
+    dialogs/linkpage.cpp
     dialogs/general.cpp
     dialogs/recycler_prop.cpp
     dialogs/view.cpp
@@ -54,8 +56,18 @@ list(APPEND SOURCE
     droptargets/CFSDropTarget.cpp
     droptargets/CRecyclerDropTarget.cpp
     prop.cpp
-    shlexec.cpp
+    execute/arguments.cpp
+    execute/association.cpp
+    execute/commandline.cpp
+    execute/dde.cpp
+    execute/execute.cpp
+    execute/exports.cpp
+    execute/link.cpp
+    execute/menuverbs.cpp
+    execute/process.cpp
+    execute/template.cpp
     shlfileop.cpp
+    backgroundicons.cpp
     CDefView.cpp
     CDefViewUtil.cpp
     CDefViewDual.cpp
@@ -101,7 +113,6 @@ list(APPEND SOURCE
 list(APPEND WINE_SOURCE
     appbar.c
     appmodel.c
-    wine/clipboard.c
     wine/control.c
     wine/ebrowser.c
     wine/shell32_main.c
@@ -138,7 +149,7 @@ if(WOW64_I386_RUNTIME AND ARCH STREQUAL "i386")
     target_compile_definitions(shell32 PRIVATE BUILD_WOW6432)
 endif()
 
-if(ARCH STREQUAL "arm64" AND ENABLE_FEX_ARM64EC AND EXISTS "${REACTOS_SOURCE_DIR}/submodules/fex-arm64ec/CMakeLists.txt")
+if(ARCH STREQUAL "arm64" AND ENABLE_FEX_ARM64EC AND EXISTS "${LIBERNT_SOURCE_DIR}/submodules/fex-arm64ec/CMakeLists.txt")
     target_compile_definitions(shell32 PRIVATE ENABLE_FEX_ARM64EC)
 endif()
 
@@ -162,7 +173,11 @@ add_library(shell32_shared STATIC
     debughlp.cpp
     nsutils.cpp
     shldataobject.cpp
-    shlfolder.cpp)
+    folderbind.cpp
+    foldercolumns.cpp
+    folderitems.cpp
+    folderkeys.cpp
+    folderopen.cpp)
 target_compile_definitions(shell32_shared PRIVATE UNICODE _UNICODE CONST_VTABLE)
 target_link_libraries(shell32_shared PRIVATE atl_classes libmsvcrt oldnames)
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
@@ -185,5 +200,5 @@ add_delay_importlibs(shell32 dwmapi powrprof shdocvw devmgr winspool.drv winmm m
 add_importlibs(shell32 advapi32 gdi32 user32 comdlg32 shlwapi shcore msvcrt kernel32 ntdll)
 add_dependencies(shell32 stdole2) # shell32_shldisp.tlb needs stdole2.tlb
 add_pch(shell32 precomp.h "${PCH_SKIP_SOURCE}")
-add_cd_file(TARGET shell32 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET shell32 DESTINATION libernt/system32 FOR all)
 add_neutral_resource_file(shell32 shell32.rc shell32_mun.rc)

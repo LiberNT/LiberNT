@@ -1,5 +1,7 @@
 
-spec2def(ntdll.dll def/ntdll.spec ADD_IMPORTLIB)
+include(${LIBERNT_SOURCE_DIR}/sdk/cmake/wow64guest.cmake)
+wow64_guest_spec(NTDLL_SPEC def/ntdll.spec)
+spec2def(ntdll.dll ${NTDLL_SPEC} ADD_IMPORTLIB)
 spec2def(ntdll_chpe.dll chpebridge.spec ADD_IMPORTLIB)
 
 # Link GCC stack protector lib
@@ -11,15 +13,32 @@ add_definitions(
     -D__NTDLL__
     -D_NTOSKRNL_
     -DCRTDLL
-    -DNTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+    -DNTDDI_VERSION=${LIBERNT_TARGET_NTDDI})
 
 include_directories(
     BEFORE include
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys
-    ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/symcrypt/inc)
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/cryptlib
+    ${LIBERNT_SOURCE_DIR}/sdk/lib/3rdparty/symcrypt/inc)
+
+# The other architectures unwind the stack in the shared runtime library
+if(ARCH MATCHES "^(i386|arm|arm64)$")
+    set(FRAME_CHAIN_SOURCE rtl/framechain.c)
+endif()
 
 add_library(rtl_um OBJECT
-    rtl/libsupp.c
+    ${FRAME_CHAIN_SOURCE}
+    rtl/bootstatus.c
+    rtl/atomhandles.c
+    rtl/dllredirect.c
+    rtl/heapsupp.c
+    rtl/importhash.c
+    rtl/imageheader.c
+    rtl/resourcesearch.c
+    rtl/usersupp.c
+    rtl/nlstables.c
+    rtl/tokenmembership.c
+    rtl/tracememory.c
     rtl/uilist.c
     rtl/version.c)
 target_link_libraries(rtl_um apisets ${PSEH_LIB})
@@ -36,23 +55,49 @@ list(APPEND SOURCE
     alpc.c
     rtl/capability.c
     dbg/dbgui.c
-    ldr/ldrapi.c
+    ldr/dllname.c
+    ldr/ldrattach.c
+    ldr/ldrcall.c
+    ldr/ldrchecksum.c
     ldr/ldrcfg.c
+    ldr/ldrcompat.c
+    ldr/ldrcookie.c
+    ldr/ldrcor.c
+    ldr/ldrdelay.c
+    ldr/ldrdll.c
     ldr/ldremul.c
+    ldr/ldrentry.c
+    ldr/ldrfind.c
     ldr/ldrguard.c
     ldr/ldrimgidx.c
-    ldr/ldrinit.c
+    ldr/ldrload.c
+    ldr/ldrlock.c
+    ldr/ldrmap.c
+    ldr/ldrname.c
     ldr/ldrnotify.c
     ldr/ldrmui.c
+    ldr/ldroptions.c
+    ldr/ldrparams.c
     ldr/ldrpath.c
     ldr/ldrpe.c
+    ldr/ldrproc.c
+    ldr/ldrprocess.c
+    ldr/ldrquery.c
+    ldr/ldrrelease.c
     ldr/ldrddag.c
-    ldr/ldrutils.c
+    ldr/ldrunload.c
+    ldr/ldrshim.c
+    ldr/ldrshimdata.c
+    ldr/ldrstart.c
+    ldr/ldrthread.c
+    ldr/ldrtls.c
+    ldr/ldrwow64.c
     ldr/verifier.c
     rtl/barrier.c
     rtl/exit.c
     rtl/mui.c
     rtl/nls.c
+    rtl/package.c
     rtl/placeholder.c
     rtl/reflect.c
     rtl/secmem.c
@@ -60,6 +105,11 @@ list(APPEND SOURCE
     rtl/telemetry.c
     rtl/transaction.c
     rtl/userpfn.c
+    rtl/debugprint.c
+    rtl/encodepointer.c
+    rtl/processparams.c
+    rtl/userstack.c
+    rtl/userthread.c
     rtl/wnf.c
     rtl/time.c
     rtl/virtual.c
@@ -77,16 +127,17 @@ elseif(ARCH STREQUAL "amd64")
     list(APPEND ASM_SOURCE
         dispatch/amd64/dispatch.S
         compat/amd64/msys2.S)
+    list(APPEND SOURCE dispatch/amd64/callback.c)
 elseif(ARCH STREQUAL "arm")
     list(APPEND ASM_SOURCE dispatch/arm/dispatch.S)
 elseif(ARCH STREQUAL "arm64")
     list(APPEND ASM_SOURCE
         dispatch/arm64/dispatch.S
         ldr/arm64/guardcheck.S
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/memcpy-advsimd.S
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/memset.S
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/strcpy.S
-        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/wcscmp.S)
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/arm64/memcpy-advsimd.S
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/arm64/memset.S
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/arm64/strcpy.S
+        ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/string/arm64/wcscmp.S)
     list(APPEND SOURCE dispatch/dispatch.c)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND ASM_SOURCE dispatch/riscv64/dispatch.S)
@@ -118,6 +169,12 @@ elseif(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE rtl/riscv64/perfctr.c)
 else()
     list(APPEND SOURCE rtl/noperfctr.c)
+endif()
+
+if(ARCH STREQUAL "arm64")
+    list(APPEND SOURCE rtl/arm64/remotecall.c)
+else()
+    list(APPEND SOURCE rtl/noremotecall.c)
 endif()
 
 if(MSVC AND ARCH STREQUAL "arm64")
@@ -168,10 +225,10 @@ endif()
 
 add_pch(ntdll include/ntdll.h "${PCH_SKIP_SOURCE}")
 add_dependencies(ntdll ntstatus asm)
-add_cd_file(TARGET ntdll DESTINATION reactos/system32 NO_CAB FOR all)
+add_cd_file(TARGET ntdll DESTINATION libernt/system32 NO_CAB FOR all)
 
 if(ARM64EC_RUNTIME)
-    include_directories(${REACTOS_SOURCE_DIR}/ntos/include)
+    include_directories(${LIBERNT_SOURCE_DIR}/ntos/include)
     add_arm64ec_x64_source(NTDLL_CHPE_X64_SOURCE chpebridge_x64.c)
 endif()
 
@@ -179,7 +236,7 @@ add_library(ntdll_chpe MODULE EXCLUDE_FROM_ALL
     chpebridge.c
     ${NTDLL_CHPE_X64_SOURCE}
     ${CMAKE_CURRENT_BINARY_DIR}/ntdll_chpe.def)
-target_include_directories(ntdll_chpe PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/cryptlib)
+target_include_directories(ntdll_chpe PRIVATE ${LIBERNT_SOURCE_DIR}/sdk/lib/cryptlib)
 if(ARM64EC_RUNTIME)
     target_sources(ntdll_chpe PRIVATE
         chpedynfntbl.c

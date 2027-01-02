@@ -8,8 +8,8 @@
 #include "../win32nt.h"
 
 /* taken from gdi32, bitmap.c */
+static
 UINT
-FASTCALL
 DIB_BitmapMaxBitsSize( PBITMAPINFO Info, UINT ScanLines )
 {
     UINT MaxBits = 0;

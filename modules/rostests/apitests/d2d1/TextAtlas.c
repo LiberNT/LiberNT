@@ -25,20 +25,27 @@ typedef struct _TEXT_TARGET
     ID2D1RenderTarget *Target;
 } TEXT_TARGET;
 
-static BOOL CreateTextTarget(ID2D1Factory *Factory, IWICImagingFactory *Wic, TEXT_TARGET *Text)
+static HRESULT CreateTextTargetWithAlpha(ID2D1Factory *Factory, IWICImagingFactory *Wic,
+                                         D2D1_ALPHA_MODE Alpha, TEXT_TARGET *Text)
 {
     D2D1_RENDER_TARGET_PROPERTIES Props = { D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                                            { DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED },
+                                            { DXGI_FORMAT_B8G8R8A8_UNORM, Alpha },
                                             0.0f, 0.0f, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT };
+    const WICPixelFormatGUID *Format = Alpha == D2D1_ALPHA_MODE_IGNORE ?
+            &GUID_WICPixelFormat32bppBGR : &GUID_WICPixelFormat32bppPBGRA;
     HRESULT hr;
 
     ZeroMemory(Text, sizeof(*Text));
-    hr = IWICImagingFactory_CreateBitmap(Wic, TARGET_WIDTH, TARGET_HEIGHT, &GUID_WICPixelFormat32bppPBGRA,
+    hr = IWICImagingFactory_CreateBitmap(Wic, TARGET_WIDTH, TARGET_HEIGHT, Format,
                                          WICBitmapCacheOnLoad, &Text->Bitmap);
     if (FAILED(hr))
-        return FALSE;
-    hr = ID2D1Factory_CreateWicBitmapRenderTarget(Factory, Text->Bitmap, &Props, &Text->Target);
-    return SUCCEEDED(hr);
+        return hr;
+    return ID2D1Factory_CreateWicBitmapRenderTarget(Factory, Text->Bitmap, &Props, &Text->Target);
+}
+
+static BOOL CreateTextTarget(ID2D1Factory *Factory, IWICImagingFactory *Wic, TEXT_TARGET *Text)
+{
+    return SUCCEEDED(CreateTextTargetWithAlpha(Factory, Wic, D2D1_ALPHA_MODE_PREMULTIPLIED, Text));
 }
 
 static void DestroyTextTarget(TEXT_TARGET *Text)
@@ -184,6 +191,64 @@ static void TestGrowth(ID2D1Factory *Factory, IWICImagingFactory *Wic, IDWriteTe
     DestroyTextTarget(&Text);
 }
 
+static void TestDefaultTextAntialias(ID2D1Factory *Factory, IWICImagingFactory *Wic, IDWriteFactory *DWrite,
+                                     IDWriteTextFormat *Format, D2D1_ALPHA_MODE Alpha)
+{
+    static BYTE Pixels[3][TARGET_WIDTH * TARGET_HEIGHT * 4];
+    static const D2D1_COLOR_F Black = {0.0f, 0.0f, 0.0f, 1.0f};
+    ID2D1SolidColorBrush *Brush = NULL;
+    IDWriteRenderingParams *Params = NULL;
+    BOOL ExpectGray = Alpha == D2D1_ALPHA_MODE_PREMULTIPLIED;
+    D2D1_TEXT_ANTIALIAS_MODE Mode;
+    TEXT_TARGET Text;
+    HRESULT hr;
+    BOOL Copied;
+
+    hr = CreateTextTargetWithAlpha(Factory, Wic, Alpha, &Text);
+    if (FAILED(hr))
+    {
+        skip("Cannot create text target with alpha mode %u: %#lx\n", Alpha, hr);
+        goto done;
+    }
+    hr = ID2D1RenderTarget_CreateSolidColorBrush(Text.Target, &Black, NULL, &Brush);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFactory_CreateCustomRenderingParams(DWrite, 1.8f, 1.0f, 1.0f, DWRITE_PIXEL_GEOMETRY_RGB,
+            DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, &Params);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        goto done;
+    ID2D1RenderTarget_SetTextRenderingParams(Text.Target, Params);
+
+    for (Mode = D2D1_TEXT_ANTIALIAS_MODE_DEFAULT; Mode <= D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE; ++Mode)
+    {
+        ID2D1RenderTarget_SetTextAntialiasMode(Text.Target, Mode);
+        hr = DrawRun(&Text, Format, (ID2D1Brush *)Brush, L"RGB sampling", 8.0f);
+        ok_hr(hr, S_OK);
+        if (FAILED(hr))
+            goto done;
+        Copied = CopyPixels(Text.Bitmap, Pixels[Mode]);
+        ok(Copied, "Could not read pixels for text mode %u\n", Mode);
+        if (!Copied)
+            goto done;
+        ok(CountInk(Pixels[Mode]) > 50, "Text mode %u drew too little ink\n", Mode);
+    }
+    ok((memcmp(Pixels[D2D1_TEXT_ANTIALIAS_MODE_DEFAULT], Pixels[D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE],
+               sizeof(Pixels[0])) == 0) == ExpectGray,
+       "Default text antialiasing with alpha mode %u %s grayscale\n", Alpha, ExpectGray ? "differs from" : "matches");
+    ok((memcmp(Pixels[D2D1_TEXT_ANTIALIAS_MODE_DEFAULT], Pixels[D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE],
+               sizeof(Pixels[0])) != 0) == ExpectGray,
+       "Default text antialiasing with alpha mode %u %s ClearType\n", Alpha, ExpectGray ? "matches" : "differs from");
+
+done:
+    if (Params)
+        IDWriteRenderingParams_Release(Params);
+    if (Brush)
+        ID2D1SolidColorBrush_Release(Brush);
+    DestroyTextTarget(&Text);
+}
+
 START_TEST(TextAtlas)
 {
     IDWriteTextFormat *Format = NULL;
@@ -213,6 +278,8 @@ START_TEST(TextAtlas)
     {
         TestCommit(Factory, Wic, Format);
         TestGrowth(Factory, Wic, Format);
+        TestDefaultTextAntialias(Factory, Wic, DWrite, Format, D2D1_ALPHA_MODE_IGNORE);
+        TestDefaultTextAntialias(Factory, Wic, DWrite, Format, D2D1_ALPHA_MODE_PREMULTIPLIED);
     }
 
     if (Format)

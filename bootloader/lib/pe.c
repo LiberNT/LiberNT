@@ -163,6 +163,20 @@ PeSetName(
 }
 
 BOOLEAN
+PeGetSystemPath(
+    _In_ PCSTR Path,
+    _Out_writes_bytes_(Size) PSTR SystemPath,
+    _In_ SIZE_T Size)
+{
+    SIZE_T Length = strlen(PeSystemRoot);
+
+    if (Length == 0 || _strnicmp(Path, PeSystemRoot, Length) != 0)
+        return NT_SUCCESS(RtlStringCbCopyA(SystemPath, Size, Path));
+
+    return NT_SUCCESS(RtlStringCbPrintfA(SystemPath, Size, "\\SystemRoot\\%s", Path + Length));
+}
+
+BOOLEAN
 PeLdrAllocateDataTableEntry(
     _Inout_ PLIST_ENTRY ModuleListHead,
     _In_ PCSTR BaseDllName,
@@ -670,17 +684,18 @@ PeLoadModuleFrom(
     _In_ ULONG Flags,
     _Out_ PKLDR_DATA_TABLE_ENTRY *Entry)
 {
-    CHAR Path[PE_PATH_CHARS];
+    CHAR Path[PE_PATH_CHARS], FullName[PE_PATH_CHARS];
     PVOID Base;
 
-    if (!NT_SUCCESS(RtlStringCbPrintfA(Path, sizeof(Path), "%s%s", Directory, FileName)))
+    if (!NT_SUCCESS(RtlStringCbPrintfA(Path, sizeof(Path), "%s%s", Directory, FileName)) ||
+        !PeGetSystemPath(Path, FullName, sizeof(FullName)))
         return FALSE;
 
     Base = PeLoadImage(Device, Path, MemoryType);
     if (!Base)
         return FALSE;
 
-    if (!PeLdrAllocateDataTableEntry(ModuleListHead, ModuleName, ModuleName, PaToVa(Base), Entry))
+    if (!PeLdrAllocateDataTableEntry(ModuleListHead, ModuleName, FullName, PaToVa(Base), Entry))
     {
         MmFreeMemory(Base);
         return FALSE;

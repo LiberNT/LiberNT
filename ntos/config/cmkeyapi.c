@@ -1064,6 +1064,29 @@ CmRenameKey(
 
     Children = OldNode->SubKeyCounts[Stable] + OldNode->SubKeyCounts[Volatile];
 
+    if (!HvMarkCellDirty(Hive, Kcb->KeyCell, FALSE) ||
+        !HvMarkCellDirty(Hive, Parent->KeyCell, FALSE) ||
+        !CmpMarkIndexDirty(Hive, Parent->KeyCell, Kcb->KeyCell) ||
+        !CmpAddSubKey(Hive, Parent->KeyCell, NewCell))
+    {
+        CmpCancelKeyControlBlockRename(RenameContext);
+        HvReleaseCell(Hive, NewCell);
+        HvFreeCell(Hive, NewCell);
+        HvReleaseCell(Hive, Parent->KeyCell);
+        HvReleaseCell(Hive, Kcb->KeyCell);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    if (!CmpRemoveSubKey(Hive, Parent->KeyCell, Kcb->KeyCell))
+    {
+        CmpCancelKeyControlBlockRename(RenameContext);
+        HvReleaseCell(Hive, NewCell);
+        if (CmpRemoveSubKey(Hive, Parent->KeyCell, NewCell)) HvFreeCell(Hive, NewCell);
+        HvReleaseCell(Hive, Parent->KeyCell);
+        HvReleaseCell(Hive, Kcb->KeyCell);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
     for (i = 0; i < Children; i++)
     {
         ChildCell = CmpFindSubKeyByNumber(Hive, NewNode, i);
@@ -1081,16 +1104,6 @@ CmRenameKey(
     }
 
     HvReleaseCell(Hive, NewCell);
-
-    if (!CmpAddSubKey(Hive, Parent->KeyCell, NewCell) ||
-        !CmpRemoveSubKey(Hive, Parent->KeyCell, Kcb->KeyCell))
-    {
-        CmpCancelKeyControlBlockRename(RenameContext);
-        HvFreeCell(Hive, NewCell);
-        HvReleaseCell(Hive, Parent->KeyCell);
-        HvReleaseCell(Hive, Kcb->KeyCell);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
 
     if (NewName->Length > ParentNode->MaxNameLen) ParentNode->MaxNameLen = NewName->Length;
 
@@ -1123,20 +1136,22 @@ CmpEnumerateOpenSubKeys(
     _In_ BOOLEAN RemoveEmptyCacheEntries,
     _In_ BOOLEAN DereferenceOpenedEntries)
 {
-    PCM_KEY_CONTROL_BLOCK Ancestor;
     PCM_KEY_CONTROL_BLOCK Kcb;
     PCM_KEY_HASH Hash;
     PCM_KEY_HASH Next;
     ULONG Levels;
     ULONG Count = 0;
+    ULONG BucketStart;
     ULONG i;
 
     CMP_ASSERT_EXCLUSIVE_REGISTRY_LOCK();
 
-    for (Levels = CMP_SUBKEY_LEVELS_DEPTH_LIMIT; Levels > RootKcb->TotalLevels; Levels--)
+    for (Levels = CmpGetDeepestDescendantLevel(RootKcb); Levels > RootKcb->TotalLevels; Levels--)
     {
         for (i = 0; i < CmpHashTableSize; i++)
         {
+            BucketStart = Count;
+
             for (Hash = CmpCacheTable[i].Entry; Hash != NULL; Hash = Next)
             {
                 Next = Hash->NextHash;
@@ -1144,14 +1159,7 @@ CmpEnumerateOpenSubKeys(
 
                 if (Kcb->TotalLevels != Levels) continue;
 
-                for (Ancestor = Kcb->ParentKcb;
-                     Ancestor != NULL && Ancestor != RootKcb;
-                     Ancestor = Ancestor->ParentKcb)
-                {
-                    NOTHING;
-                }
-
-                if (Ancestor != RootKcb) continue;
+                if (!CmpIsDescendantKcb(Kcb, RootKcb)) continue;
 
                 if (Kcb->RefCount == 0)
                 {
@@ -1159,6 +1167,9 @@ CmpEnumerateOpenSubKeys(
                     {
                         CmpRemoveFromDelayedClose(Kcb);
                         CmpCleanUpKcbCacheWithLock(Kcb, TRUE);
+
+                        Next = CmpCacheTable[i].Entry;
+                        if (!DereferenceOpenedEntries) Count = BucketStart;
                     }
 
                     continue;

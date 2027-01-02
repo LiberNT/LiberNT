@@ -36,8 +36,13 @@ TxScaling::Initialize(
     {
         auto const & requirement = Configuration.Demux[i];
 
+        static_assert(sizeof(requirement.Type) == sizeof(ULONG), "demux type storage");
+
+        ULONG type;
+        RtlCopyMemory(&type, &requirement.Type, sizeof(type));
+
         auto range = requirement.Range;
-        switch (static_cast<NxTxDemux::Type>(requirement.Type))
+        switch (static_cast<NxTxDemux::Type>(type))
         {
 
         case NxTxDemux::Type::UserPriority:

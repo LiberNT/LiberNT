@@ -19,6 +19,36 @@ bool KeyDown(int key)
     return (GetKeyState(key) & 0x8000) != 0;
 }
 
+UINT KeyState(LPARAM lParam)
+{
+    UINT state = 0;
+
+    if (KeyDown(VK_RMENU))
+        state |= RIGHT_ALT_PRESSED;
+    if (KeyDown(VK_LMENU))
+        state |= LEFT_ALT_PRESSED;
+    if (KeyDown(VK_RCONTROL))
+        state |= RIGHT_CTRL_PRESSED;
+    if (KeyDown(VK_LCONTROL))
+        state |= LEFT_CTRL_PRESSED;
+    if (KeyDown(VK_SHIFT))
+        state |= SHIFT_PRESSED;
+    if (GetKeyState(VK_NUMLOCK) & 1)
+        state |= NUMLOCK_ON;
+    if (GetKeyState(VK_SCROLL) & 1)
+        state |= SCROLLLOCK_ON;
+    if (GetKeyState(VK_CAPITAL) & 1)
+        state |= CAPSLOCK_ON;
+    if (lParam & (1 << 24))
+        state |= ENHANCED_KEY;
+    return state;
+}
+
+UINT ScanCode(LPARAM lParam)
+{
+    return (UINT)(lParam >> 16) & 0xff;
+}
+
 COLORREF Blend(COLORREF a, COLORREF b)
 {
     return RGB((GetRValue(a) + GetRValue(b)) / 2, (GetGValue(a) + GetGValue(b)) / 2, (GetBValue(a) + GetBValue(b)) / 2);
@@ -924,6 +954,106 @@ TermView::SendBytes(const std::string &bytes)
     m_Tab->Term->Write(bytes);
 }
 
+std::string
+Win32KeyInput::Record(UINT key, UINT scan, WCHAR ch, bool down, UINT state, UINT repeat)
+{
+    char record[80];
+
+    StringCbPrintfA(record, sizeof(record), "\x1b[%u;%u;%u;%u;%u;%u_", key, scan, (UINT)ch, down ? 1u : 0u, state,
+                    repeat);
+    return record;
+}
+
+bool
+Win32KeyInput::IsModifier(UINT key)
+{
+    switch (key)
+    {
+        case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
+        case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+        case VK_MENU: case VK_LMENU: case VK_RMENU:
+        case VK_LWIN: case VK_RWIN:
+        case VK_CAPITAL: case VK_NUMLOCK: case VK_SCROLL:
+            return true;
+        default:
+            return false;
+    }
+}
+
+void
+Win32KeyInput::Press(UINT key, UINT scan, UINT state, UINT repeat)
+{
+    if (key >= ARRAYSIZE(m_Down))
+        return;
+    m_Pending = true;
+    m_Key = key;
+    m_Scan = scan;
+    m_State = state;
+    m_Repeat = repeat ? repeat : 1;
+}
+
+std::string
+Win32KeyInput::NoCharacter()
+{
+    if (!m_Pending)
+        return std::string();
+    m_Pending = false;
+    m_Down[m_Key] = true;
+    m_Chars[m_Key] = 0;
+    return Record(m_Key, m_Scan, 0, true, m_State, m_Repeat);
+}
+
+void
+Win32KeyInput::DeadCharacter()
+{
+    m_Pending = false;
+}
+
+std::string
+Win32KeyInput::Character(WCHAR ch, UINT state)
+{
+    if (!m_Pending)
+        return Record(0, 0, ch, true, state, 1) + Record(0, 0, ch, false, state, 1);
+    m_Pending = false;
+    m_Down[m_Key] = true;
+    m_Chars[m_Key] = ch;
+    return Record(m_Key, m_Scan, ch, true, m_State, m_Repeat);
+}
+
+std::string
+Win32KeyInput::Release(UINT key, UINT scan, UINT state)
+{
+    WCHAR ch;
+
+    if (key >= ARRAYSIZE(m_Down) || !m_Down[key])
+        return std::string();
+    if (m_Pending && m_Key == key)
+        m_Pending = false;
+    ch = m_Chars[key];
+    m_Down[key] = false;
+    m_Chars[key] = 0;
+    return Record(key, scan, ch, false, state, 1);
+}
+
+void
+Win32KeyInput::Reset()
+{
+    m_Pending = false;
+    memset(m_Down, 0, sizeof(m_Down));
+    memset(m_Chars, 0, sizeof(m_Chars));
+}
+
+void
+TermView::SendKeyRecord(const std::string &record, bool typing)
+{
+    if (record.empty() || !m_Tab || !m_Tab->Term || m_Tab->Term->Exited())
+        return;
+    if (typing)
+        SendBytes(record);
+    else
+        m_Tab->Term->Write(record);
+}
+
 bool
 TermView::HandleKey(UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -935,7 +1065,6 @@ TermView::HandleKey(UINT msg, WPARAM wParam, LPARAM lParam)
     char sequence[32];
     int modifier;
 
-    UNREFERENCED_PARAMETER(lParam);
     if (!m_Tab || !m_Tab->Term)
         return false;
 
@@ -964,6 +1093,12 @@ TermView::HandleKey(UINT msg, WPARAM wParam, LPARAM lParam)
     {
         Paste();
         return true;
+    }
+
+    if (m_Tab->Term->Screen().Win32InputMode())
+    {
+        m_Win32Keys.Press(key & 0xff, ScanCode(lParam), KeyState(lParam), (UINT)lParam & 0xffff);
+        return false;
     }
 
     modifier = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
@@ -1108,6 +1243,7 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 
         case WM_KILLFOCUS:
             m_Focused = false;
+            m_Win32Keys.Reset();
             KillTimer(m_hwnd, TIMER_CURSOR);
             Refresh(false);
             return 0;
@@ -1140,6 +1276,41 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             }
             return 0;
 
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            if (m_Win32Keys.Pending())
+            {
+                MSG next;
+
+                if (PeekMessageW(&next, m_hwnd, WM_CHAR, WM_DEADCHAR, PM_NOREMOVE) ||
+                    PeekMessageW(&next, m_hwnd, WM_SYSCHAR, WM_SYSDEADCHAR, PM_NOREMOVE))
+                {
+                    if (next.message == WM_DEADCHAR || next.message == WM_SYSDEADCHAR)
+                        m_Win32Keys.DeadCharacter();
+                }
+                else
+                {
+                    SendKeyRecord(m_Win32Keys.NoCharacter(), !Win32KeyInput::IsModifier((UINT)wParam & 0xff));
+                }
+                if (msg == WM_KEYDOWN)
+                    return 0;
+            }
+            break;
+
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            if (m_Tab && m_Tab->Term && m_Tab->Term->Screen().Win32InputMode())
+                SendKeyRecord(m_Win32Keys.Release((UINT)wParam & 0xff, ScanCode(lParam), KeyState(lParam)), false);
+            if (msg == WM_SYSKEYUP && (wParam == VK_MENU || wParam == VK_F10))
+                return 0;
+            break;
+
+        case WM_DEADCHAR:
+        case WM_SYSDEADCHAR:
+            if (m_Tab && m_Tab->Term && m_Tab->Term->Screen().Win32InputMode())
+                return 0;
+            break;
+
         case WM_CHAR:
         case WM_SYSCHAR:
         {
@@ -1149,7 +1320,15 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             if (!m_Tab || !m_Tab->Term)
                 return 0;
             if (msg == WM_SYSCHAR && ch == L' ')
+            {
+                m_Win32Keys.Cancel();
                 break;
+            }
+            if (m_Tab->Term->Screen().Win32InputMode())
+            {
+                SendKeyRecord(m_Win32Keys.Character(ch, KeyState(lParam)), true);
+                return 0;
+            }
             if (ch >= 0xD800 && ch <= 0xDBFF)
             {
                 m_HighSurrogate = ch;
@@ -1168,11 +1347,6 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             SendText(text);
             return 0;
         }
-
-        case WM_SYSKEYUP:
-            if (wParam == VK_MENU || wParam == VK_F10)
-                return 0;
-            break;
 
         case WM_LBUTTONDOWN:
         case WM_LBUTTONDBLCLK:

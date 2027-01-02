@@ -27,6 +27,9 @@ LayoutList_Destroy(VOID);
 LAYOUT_LIST_NODE*
 LayoutList_GetByHkl(HKL hkl);
 
+BOOL
+LayoutList_IsCarrier(const LAYOUT_LIST_NODE *Layout);
+
 LAYOUT_LIST_NODE*
 LayoutList_GetFirst(VOID);
 

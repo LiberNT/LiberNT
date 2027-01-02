@@ -164,6 +164,9 @@ HRESULT BackgroundCopyFileConstructor(BackgroundCopyJobImpl *owner,
                                       BackgroundCopyFileImpl **file)
 {
     BackgroundCopyFileImpl *This;
+#ifdef __LIBERNT__
+    WCHAR directory[MAX_PATH + 1], *end;
+#endif
 
     TRACE("(%s, %s, %p)\n", debugstr_w(remoteName), debugstr_w(localName), file);
 
@@ -186,6 +189,22 @@ HRESULT BackgroundCopyFileConstructor(BackgroundCopyJobImpl *owner,
         return E_OUTOFMEMORY;
     }
 
+#ifdef __LIBERNT__
+    lstrcpynW(directory, localName, ARRAY_SIZE(directory));
+    for (end = directory + lstrlenW(directory); end > directory && end[-1] != '\\' && end[-1] != '/'; end--);
+    *end = 0;
+    if (!GetTempFileNameW(directory, L"BIT", 0, This->tempFileName))
+    {
+        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
+
+        WARN("Couldn't create temp file in %s: %#lx\n", debugstr_w(directory), hr);
+        free(This->info.LocalName);
+        free(This->info.RemoteName);
+        free(This);
+        return hr;
+    }
+
+#endif
     This->IBackgroundCopyFile2_iface.lpVtbl = &BackgroundCopyFile2Vtbl;
     This->ref = 1;
     This->fileProgress.BytesTotal = BG_SIZE_UNKNOWN;
@@ -288,15 +307,45 @@ static void fail_transfer(BackgroundCopyJobImpl *job)
             if (!job->transient_since)
                 job->transient_since = job->retry_time;
         }
+        notify_job_state(job, state);
     }
     LeaveCriticalSection(&globalMgr.cs);
+}
+
+/* WinHTTP can still write to the buffer after the job was cancelled, until it closes the request handle */
+struct http_transfer
+{
+    BackgroundCopyFileImpl *file;
+    char buf[4096];
+};
+
+static struct http_transfer *create_http_transfer(BackgroundCopyFileImpl *file)
+{
+    struct http_transfer *transfer;
+
+    if (!(transfer = malloc(sizeof(*transfer))))
+        return NULL;
+    transfer->file = file;
+    IBackgroundCopyFile2_AddRef(&file->IBackgroundCopyFile2_iface);
+    return transfer;
+}
+
+static void free_http_transfer(struct http_transfer *transfer)
+{
+    IBackgroundCopyFile2_Release(&transfer->file->IBackgroundCopyFile2_iface);
+    free(transfer);
 }
 
 #endif
 static void CALLBACK progress_callback_http(HINTERNET handle, DWORD_PTR context, DWORD status,
                                             LPVOID buf, DWORD buflen)
 {
+#ifdef __LIBERNT__
+    struct http_transfer *transfer = (struct http_transfer *)context;
+    BackgroundCopyFileImpl *file = transfer->file;
+#else
     BackgroundCopyFileImpl *file = (BackgroundCopyFileImpl *)context;
+#endif
     BackgroundCopyJobImpl *job = file->owner;
 
     TRACE("%p, %p, %lx, %p, %lu\n", handle, file, status, buf, buflen);
@@ -368,6 +417,11 @@ static void CALLBACK progress_callback_http(HINTERNET handle, DWORD_PTR context,
 #endif
         break;
     }
+#ifdef __LIBERNT__
+    case WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING:
+        free_http_transfer(transfer);
+        return;
+#endif
     default: break;
     }
 
@@ -447,6 +501,42 @@ static BOOL set_request_credentials(HINTERNET req, BackgroundCopyJobImpl *job)
     return TRUE;
 }
 
+#ifdef __LIBERNT__
+static BOOL claim_transfer(BackgroundCopyJobImpl *job, BG_JOB_STATE state)
+{
+    BOOL ret;
+
+    EnterCriticalSection(&globalMgr.cs);
+    EnterCriticalSection(&job->cs);
+    if ((ret = job->state == BG_JOB_STATE_QUEUED))
+    {
+        job->state = state;
+        notify_job_state(job, state);
+    }
+    LeaveCriticalSection(&job->cs);
+    LeaveCriticalSection(&globalMgr.cs);
+    return ret;
+}
+
+static HANDLE open_temp_file(BackgroundCopyJobImpl *job, const WCHAR *tmpfile)
+{
+    HRESULT hr = impersonate_job_owner(job);
+    HANDLE handle;
+    DWORD error;
+
+    if (FAILED(hr))
+    {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return INVALID_HANDLE_VALUE;
+    }
+    handle = CreateFileW(tmpfile, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    error = GetLastError();
+    stop_impersonation();
+    SetLastError(error);
+    return handle;
+}
+#endif
+
 static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc,
                                const WCHAR *tmpfile)
 {
@@ -454,21 +544,54 @@ static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc
     HANDLE handle;
     HINTERNET ses, con = NULL, req = NULL;
     DWORD flags = (uc->nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+#ifdef __LIBERNT__
+    struct http_transfer *transfer;
+    DWORD_PTR context;
+#else
     char buf[4096];
+#endif
     BOOL ret = FALSE;
     DWORD written;
 
+#ifdef __LIBERNT__
+    if (!(ses = WinHttpOpen(NULL, 0, NULL, NULL, WINHTTP_FLAG_ASYNC))) goto done;
+#else
     transitionJobState(job, BG_JOB_STATE_QUEUED, BG_JOB_STATE_CONNECTING);
 
     if (!(ses = WinHttpOpen(NULL, 0, NULL, NULL, WINHTTP_FLAG_ASYNC))) return FALSE;
+#endif
+#ifndef __LIBERNT__
     WinHttpSetStatusCallback(ses, progress_callback_http, WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS, 0);
     if (!WinHttpSetOption(ses, WINHTTP_OPTION_CONTEXT_VALUE, &file, sizeof(file))) goto done;
+#endif
 
     if (!(con = WinHttpConnect(ses, uc->lpszHostName, uc->nPort, 0))) goto done;
     if (!(req = WinHttpOpenRequest(con, NULL, uc->lpszUrlPath, NULL, NULL, NULL, flags))) goto done;
+#ifdef __LIBERNT__
+    if (!(transfer = create_http_transfer(file)))
+    {
+        SetLastError(ERROR_OUTOFMEMORY);
+        goto done;
+    }
+    context = (DWORD_PTR)transfer;
+    if (!WinHttpSetOption(req, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)) ||
+        WinHttpSetStatusCallback(req, progress_callback_http,
+                                 WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES,
+                                 0) == WINHTTP_INVALID_STATUS_CALLBACK)
+    {
+        DWORD error = GetLastError();
+        free_http_transfer(transfer);
+        SetLastError(error);
+        goto done;
+    }
+#endif
     if (!set_request_credentials(req, job)) goto done;
 
+#ifdef __LIBERNT__
+    if (!(WinHttpSendRequest(req, job->http_options.headers, ~0u, NULL, 0, 0, context))) goto done;
+#else
     if (!(WinHttpSendRequest(req, job->http_options.headers, ~0u, NULL, 0, 0, (DWORD_PTR)file))) goto done;
+#endif
     if (wait_for_completion(job) || FAILED(job->error.code)) goto done;
 
     if (!(WinHttpReceiveResponse(req, NULL))) goto done;
@@ -476,20 +599,32 @@ static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc
 
     transitionJobState(job, BG_JOB_STATE_CONNECTING, BG_JOB_STATE_TRANSFERRING);
 
+#ifdef __LIBERNT__
+    handle = open_temp_file(job, tmpfile);
+#else
     handle = CreateFileW(tmpfile, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+#endif
     if (handle == INVALID_HANDLE_VALUE) goto done;
 
     for (;;)
     {
         file->read_size = 0;
+#ifdef __LIBERNT__
+        if (!(ret = WinHttpReadData(req, transfer->buf, sizeof(transfer->buf), NULL))) break;
+#else
         if (!(ret = WinHttpReadData(req, buf, sizeof(buf), NULL))) break;
+#endif
         if (wait_for_completion(job) || FAILED(job->error.code))
         {
             ret = FALSE;
             break;
         }
         if (!file->read_size) break;
+#ifdef __LIBERNT__
+        if (!(ret = WriteFile(handle, transfer->buf, file->read_size, &written, NULL))) break;
+#else
         if (!(ret = WriteFile(handle, buf, file->read_size, &written, NULL))) break;
+#endif
 
         EnterCriticalSection(&job->cs);
         file->fileProgress.BytesTransferred += file->read_size;
@@ -498,6 +633,9 @@ static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc
         job->transient_since = 0;
 #endif
         LeaveCriticalSection(&job->cs);
+#ifdef __LIBERNT__
+        notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
+#endif
     }
 
     CloseHandle(handle);
@@ -545,6 +683,9 @@ static DWORD CALLBACK progress_callback_local(LARGE_INTEGER totalSize, LARGE_INT
     update_job_bytes_total(job);
 #endif
     LeaveCriticalSection(&job->cs);
+#ifdef __LIBERNT__
+    notify_job(job, BG_NOTIFY_JOB_MODIFICATION);
+#endif
 
     return (job->state == BG_JOB_STATE_TRANSFERRING
             ? PROGRESS_CONTINUE
@@ -556,17 +697,43 @@ static BOOL transfer_file_local(BackgroundCopyFileImpl *file, const WCHAR *tmpna
     BackgroundCopyJobImpl *job = file->owner;
     const WCHAR *ptr;
     BOOL ret;
+#ifdef __LIBERNT__
+    DWORD error;
+#endif
 
+#ifndef __LIBERNT__
     transitionJobState(job, BG_JOB_STATE_QUEUED, BG_JOB_STATE_TRANSFERRING);
+#endif
 
     if (lstrlenW(file->info.RemoteName) > 7 && !wcsnicmp(file->info.RemoteName, L"file://", 7))
         ptr = file->info.RemoteName + 7;
     else
         ptr = file->info.RemoteName;
 
-    if (!(ret = CopyFileExW(ptr, tmpname, progress_callback_local, file, NULL, 0)))
+#ifdef __LIBERNT__
+    if ((ret = SUCCEEDED(impersonate_job_owner(job))))
     {
+        ret = CopyFileExW(ptr, tmpname, progress_callback_local, file, NULL, 0);
+        error = GetLastError();
+        stop_impersonation();
+        SetLastError(error);
+    }
+    else
+        SetLastError(ERROR_ACCESS_DENIED);
+    if (!ret)
+#else
+    if (!(ret = CopyFileExW(ptr, tmpname, progress_callback_local, file, NULL, 0)))
+#endif
+    {
+#ifdef __LIBERNT__
+        DWORD error = GetLastError();
+
+        WARN("Local file copy failed: error %lu\n", error);
+        if (job->state == BG_JOB_STATE_TRANSFERRING)
+            set_remote_file_error(job, file, HRESULT_FROM_WIN32(error));
+#else
         WARN("Local file copy failed: error %lu\n", GetLastError());
+#endif
         transitionJobState(job, BG_JOB_STATE_TRANSFERRING, BG_JOB_STATE_ERROR);
     }
 
@@ -576,11 +743,28 @@ static BOOL transfer_file_local(BackgroundCopyFileImpl *file, const WCHAR *tmpna
 
 BOOL processFile(BackgroundCopyFileImpl *file, BackgroundCopyJobImpl *job)
 {
+#ifdef __LIBERNT__
+    WCHAR tmpName[MAX_PATH];
+#else
     WCHAR tmpDir[MAX_PATH], tmpName[MAX_PATH];
+#endif
     WCHAR host[MAX_PATH];
     URL_COMPONENTSW uc;
     BOOL ret;
 
+#ifdef __LIBERNT__
+    BOOL transferred;
+
+    EnterCriticalSection(&job->cs);
+    tmpName[0] = 0;
+    if (job->state != BG_JOB_STATE_CANCELLED && job->state != BG_JOB_STATE_ACKNOWLEDGED)
+    {
+        lstrcpyW(tmpName, file->tempFileName);
+        ResetEvent(job->done);
+    }
+    LeaveCriticalSection(&job->cs);
+    if (!tmpName[0]) return FALSE;
+#else
     if (!GetTempPathW(MAX_PATH, tmpDir))
     {
         ERR("Couldn't create temp file name: %ld\n", GetLastError());
@@ -596,6 +780,7 @@ BOOL processFile(BackgroundCopyFileImpl *file, BackgroundCopyJobImpl *job)
         transitionJobState(job, BG_JOB_STATE_QUEUED, BG_JOB_STATE_TRANSIENT_ERROR);
         return FALSE;
     }
+#endif
 
     EnterCriticalSection(&job->cs);
 #ifdef __LIBERNT__
@@ -627,6 +812,21 @@ BOOL processFile(BackgroundCopyFileImpl *file, BackgroundCopyJobImpl *job)
     uc.lpszExtraInfo     = NULL;
     uc.dwExtraInfoLength = 0;
     ret = WinHttpCrackUrl(file->info.RemoteName, 0, 0, &uc);
+#ifdef __LIBERNT__
+    if (!claim_transfer(job, ret ? BG_JOB_STATE_CONNECTING : BG_JOB_STATE_TRANSFERRING))
+        return FALSE;
+
+    if (!ret)
+    {
+        TRACE("WinHttpCrackUrl failed, trying local file copy\n");
+        if (!(transferred = transfer_file_local(file, tmpName))) WARN("local transfer failed\n");
+    }
+    else if (!(transferred = transfer_file_http(file, &uc, tmpName))) WARN("HTTP transfer failed\n");
+
+    if (transferred && (transitionJobState(job, BG_JOB_STATE_CONNECTING, BG_JOB_STATE_QUEUED) ||
+                        transitionJobState(job, BG_JOB_STATE_TRANSFERRING, BG_JOB_STATE_QUEUED)))
+    {
+#else
     if (!ret)
     {
         TRACE("WinHttpCrackUrl failed, trying local file copy\n");
@@ -638,7 +838,7 @@ BOOL processFile(BackgroundCopyFileImpl *file, BackgroundCopyJobImpl *job)
         transitionJobState(job, BG_JOB_STATE_TRANSFERRING, BG_JOB_STATE_QUEUED))
     {
         lstrcpyW(file->tempFileName, tmpName);
-
+#endif
         EnterCriticalSection(&job->cs);
         file->fileProgress.Completed = TRUE;
         job->jobProgress.FilesTransferred++;
@@ -648,7 +848,18 @@ BOOL processFile(BackgroundCopyFileImpl *file, BackgroundCopyJobImpl *job)
     }
     else
     {
+#ifdef __LIBERNT__
+        EnterCriticalSection(&job->cs);
+        if ((job->state == BG_JOB_STATE_CANCELLED || job->state == BG_JOB_STATE_ACKNOWLEDGED) &&
+            SUCCEEDED(impersonate_job_owner(job)))
+        {
+            DeleteFileW(tmpName);
+            stop_impersonation();
+        }
+        LeaveCriticalSection(&job->cs);
+#else
         DeleteFileW(tmpName);
+#endif
         return FALSE;
     }
 }

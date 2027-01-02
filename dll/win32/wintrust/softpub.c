@@ -34,6 +34,9 @@
 #include "softpub.h"
 #include "winnls.h"
 #include "wine/debug.h"
+#ifdef __LIBERNT__
+#include <libernt/capialgid.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(wintrust);
 
@@ -192,11 +195,28 @@ static DWORD SOFTPUB_GetMessageFromFile(CRYPT_PROVIDER_DATA *data, HANDLE file,
     LPBYTE buf = NULL;
     DWORD size = 0;
 
+#ifdef __LIBERNT__
+    data->pPDSip->psSipSubjectInfo =
+     data->psPfns->pfnAlloc(sizeof(SIP_SUBJECTINFO) + sizeof(MS_ADDINFO_BLOB));
+#else
     data->pPDSip->psSipSubjectInfo =
      data->psPfns->pfnAlloc(sizeof(SIP_SUBJECTINFO));
+#endif
     if (!data->pPDSip->psSipSubjectInfo)
         return ERROR_OUTOFMEMORY;
 
+#ifdef __LIBERNT__
+    if (data->pWintrustData->dwUnionChoice == WTD_CHOICE_BLOB)
+    {
+        MS_ADDINFO_BLOB *blob = (MS_ADDINFO_BLOB *)(data->pPDSip->psSipSubjectInfo + 1);
+
+        blob->cbStruct = sizeof(*blob);
+        blob->cbMemObject = data->pWintrustData->pBlob->cbMemObject;
+        blob->pbMemObject = data->pWintrustData->pBlob->pbMemObject;
+        data->pPDSip->psSipSubjectInfo->dwUnionChoice = MSSIP_ADDINFO_BLOB;
+        data->pPDSip->psSipSubjectInfo->psBlob = blob;
+    }
+#endif
     data->pPDSip->psSipSubjectInfo->cbSize = sizeof(SIP_SUBJECTINFO);
     data->pPDSip->psSipSubjectInfo->pgSubjectType = &data->pPDSip->gSubject;
     data->pPDSip->psSipSubjectInfo->hFile = file;
@@ -212,6 +232,10 @@ static DWORD SOFTPUB_GetMessageFromFile(CRYPT_PROVIDER_DATA *data, HANDLE file,
 #endif
         return TRUST_E_NOSIGNATURE;
     }
+#ifdef __LIBERNT__
+    if (!size)
+        return TRUST_E_NOSIGNATURE;
+#endif
 
     buf = data->psPfns->pfnAlloc(size);
     if (!buf)
@@ -371,7 +395,7 @@ static DWORD SOFTPUB_VerifyImageHash(CRYPT_PROVIDER_DATA *data, HANDLE file)
     }
 
 #ifdef __LIBERNT__
-    algID = CertOIDToAlgId(indirect->DigestAlgorithm.pszObjId);
+    algID = CapiAlgIdFromOid(indirect->DigestAlgorithm.pszObjId);
     if (GET_ALG_CLASS(algID) != ALG_CLASS_HASH)
         return TRUST_E_BAD_DIGEST;
 #else
@@ -661,10 +685,15 @@ static DWORD SOFTPUB_LoadBlobMessage(CRYPT_PROVIDER_DATA *data)
         return err;
     if ((err = SOFTPUB_CreateStoreFromMessage(data)))
         return err;
-    return SOFTPUB_DecodeInnerContent(data);
+    if ((err = SOFTPUB_DecodeInnerContent(data)))
+        return err;
+    if (SOFTPUB_HasIndirectData(data))
+        return SOFTPUB_VerifySubjectHash(data);
+    return SOFTPUB_IsCatalogSubject(data) ? ERROR_SUCCESS : TRUST_E_BAD_DIGEST;
 }
 
 #define SOFTPUB_SHA1_HASH_SIZE 20
+#define SOFTPUB_MAX_HASH_SIZE 64
 
 static BOOL SOFTPUB_HexTag(const BYTE *hash, DWORD size, WCHAR *tag)
 {
@@ -728,48 +757,69 @@ static DWORD SOFTPUB_VerifyCatalogMemberFile(CRYPT_PROVIDER_DATA *data, HANDLE c
     return err;
 }
 
+/* The catalog context names the hash that the caller calculated, without one it is SHA-1 */
+static DWORD SOFTPUB_CatalogHashSize(const WINTRUST_CATALOG_INFO *catalog)
+{
+    DWORD size = 0;
+
+    if (WVT_ISINSTRUCT(WINTRUST_CATALOG_INFO, catalog->cbStruct, hCatAdmin) && catalog->hCatAdmin)
+        size = WINTRUST_CatalogHashSize(catalog->hCatAdmin);
+    return size && size <= SOFTPUB_MAX_HASH_SIZE ? size : SOFTPUB_SHA1_HASH_SIZE;
+}
+
+static CRYPTCATMEMBER *SOFTPUB_FindCatalogHash(HANDLE cat, const WINTRUST_CATALOG_INFO *catalog)
+{
+    WCHAR tag[SOFTPUB_MAX_HASH_SIZE * 2 + 1];
+
+    if (!catalog->pbCalculatedFileHash || catalog->cbCalculatedFileHash != SOFTPUB_CatalogHashSize(catalog))
+        return NULL;
+    SOFTPUB_HexTag(catalog->pbCalculatedFileHash, catalog->cbCalculatedFileHash, tag);
+    return CryptCATGetMemberInfo(cat, tag);
+}
+
 static CRYPTCATMEMBER *SOFTPUB_FindCatalogMember(HANDLE cat, const WINTRUST_CATALOG_INFO *catalog)
 {
-    WCHAR hash_tag[SOFTPUB_SHA1_HASH_SIZE * 2 + 1];
+    CRYPTCATMEMBER *member = SOFTPUB_FindCatalogHash(cat, catalog);
 
-    if (catalog->pbCalculatedFileHash && catalog->cbCalculatedFileHash == SOFTPUB_SHA1_HASH_SIZE)
-    {
-        SOFTPUB_HexTag(catalog->pbCalculatedFileHash, SOFTPUB_SHA1_HASH_SIZE, hash_tag);
-        return CryptCATGetMemberInfo(cat, hash_tag);
-    }
-    if (!catalog->pcwszMemberTag)
-        return NULL;
-    return CryptCATGetMemberInfo(cat, (WCHAR *)catalog->pcwszMemberTag);
+    if (!member && catalog->pcwszMemberTag)
+        member = CryptCATGetMemberInfo(cat, (WCHAR *)catalog->pcwszMemberTag);
+    return member;
+}
+
+static DWORD SOFTPUB_VerifyCatalogHash(HANDLE cat, const WINTRUST_CATALOG_INFO *catalog)
+{
+    CRYPTCATMEMBER *member;
+
+    if (SOFTPUB_FindCatalogHash(cat, catalog))
+        return ERROR_SUCCESS;
+    member = SOFTPUB_FindCatalogMember(cat, catalog);
+    if (!member || !member->pIndirectData)
+        return TRUST_E_NOSIGNATURE;
+    if (catalog->cbCalculatedFileHash == member->pIndirectData->Digest.cbData &&
+        !memcmp(catalog->pbCalculatedFileHash, member->pIndirectData->Digest.pbData, catalog->cbCalculatedFileHash))
+        return TRUST_E_NOSIGNATURE;
+    return TRUST_E_BAD_DIGEST;
 }
 
 static DWORD SOFTPUB_VerifyCatalogMember(CRYPT_PROVIDER_DATA *data)
 {
     WINTRUST_CATALOG_INFO *catalog = data->pWintrustData->pCatalog;
+    BOOL hashed = catalog->pbCalculatedFileHash && catalog->cbCalculatedFileHash;
     CRYPTCATMEMBER *member;
     HANDLE cat;
     DWORD err;
 
-    if (!catalog->pcwszMemberTag && !(catalog->pbCalculatedFileHash && catalog->cbCalculatedFileHash))
+    if (!catalog->pcwszMemberTag && !hashed)
         return TRUST_E_NOSIGNATURE;
 
     cat = CryptCATOpen((WCHAR *)catalog->pcwszCatalogFilePath, CRYPTCAT_OPEN_EXISTING, data->hProv, 0, 0);
     if (cat == INVALID_HANDLE_VALUE)
         return GetLastError();
 
-    member = SOFTPUB_FindCatalogMember(cat, catalog);
-    if (catalog->pbCalculatedFileHash && catalog->cbCalculatedFileHash == SOFTPUB_SHA1_HASH_SIZE)
-        err = member ? ERROR_SUCCESS : TRUST_E_NOSIGNATURE;
-    else if (!member || !member->pIndirectData)
+    if (hashed)
+        err = SOFTPUB_VerifyCatalogHash(cat, catalog);
+    else if (!(member = SOFTPUB_FindCatalogMember(cat, catalog)) || !member->pIndirectData)
         err = TRUST_E_NOSIGNATURE;
-    else if (catalog->pbCalculatedFileHash && catalog->cbCalculatedFileHash)
-    {
-        /* Windows 11 refuses a supplied hash that is not SHA-1 sized even when it matches the member */
-        if (catalog->cbCalculatedFileHash != member->pIndirectData->Digest.cbData ||
-            memcmp(catalog->pbCalculatedFileHash, member->pIndirectData->Digest.pbData, catalog->cbCalculatedFileHash))
-            err = TRUST_E_BAD_DIGEST;
-        else
-            err = TRUST_E_NOSIGNATURE;
-    }
     else
         err = SOFTPUB_VerifyCatalogMemberFile(data, cat, member);
     CryptCATClose(cat);
@@ -1205,6 +1255,8 @@ static DWORD SOFTPUB_SelectSecondarySignature(CRYPT_PROVIDER_DATA *data, DWORD i
     if (!err && data->pWintrustData->dwUnionChoice == WTD_CHOICE_FILE &&
      data->pWintrustData->pFile)
         err = SOFTPUB_VerifyImageHash(data, data->pWintrustData->pFile->hFile);
+    else if (!err && data->pWintrustData->dwUnionChoice == WTD_CHOICE_BLOB)
+        err = SOFTPUB_VerifySubjectHash(data);
     return err;
 }
 #endif

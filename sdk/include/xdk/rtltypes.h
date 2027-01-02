@@ -616,7 +616,7 @@ typedef struct _RTL_HEAP_PARAMETERS {
 
 typedef struct _GENERATE_NAME_CONTEXT {
   USHORT Checksum;
-  BOOLEAN CheckSumInserted;
+  BOOLEAN ChecksumInserted;
   _Field_range_(<=, 8) UCHAR NameLength;
   WCHAR NameBuffer[8];
   _Field_range_(<=, 4) ULONG ExtensionLength;

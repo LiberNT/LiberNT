@@ -29,10 +29,14 @@
 #ifdef __LIBERNT__
 #include "wintrust.h"
 #include "wininet.h"
+#include "ncrypt.h"
 #endif
 
 #include "wine/debug.h"
 #include "wine/mssign.h"
+#ifdef __LIBERNT__
+#include <libernt/capialgid.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(mssign);
 
@@ -523,6 +527,7 @@ static HRESULT signer_open_subject(SIGNER_SUBJECT_INFO *subject, void *sip_data,
 
 static void signer_close_subject(struct signer_subject *s)
 {
+    if (s->info.hProv) CryptReleaseContext(s->info.hProv, 0);
     if (s->close) CloseHandle(s->file);
 }
 
@@ -588,7 +593,11 @@ static HRESULT signer_sign(DWORD flags, SIGNER_SUBJECT_INFO *subject, SIGNER_CER
         return E_INVALIDARG;
     if (signature->dwAttrChoice != SIGNER_NO_ATTR && signature->dwAttrChoice != SIGNER_AUTHCODE_ATTR)
         return E_INVALIDARG;
+#ifdef __LIBERNT__
+    if (!(hash_oid = CapiOidFromAlgId(signature->algidHash)))
+#else
     if (!(hash_oid = CertAlgIdToOID(signature->algidHash)))
+#endif
         return NTE_BAD_ALGID;
 
     if (FAILED(hr = signer_open_subject(subject, sip_data, &s))) goto done;
@@ -610,11 +619,18 @@ static HRESULT signer_sign(DWORD flags, SIGNER_SUBJECT_INFO *subject, SIGNER_CER
         keyspec = provider->dwKeySpec;
         free_prov = TRUE;
     }
-    else if (!CryptAcquireCertificatePrivateKey(store->pSigningCert, 0, NULL, &prov, &keyspec, &free_prov))
+    else if (!CryptAcquireCertificatePrivateKey(store->pSigningCert, CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG, NULL, &prov,
+                                                &keyspec, &free_prov))
+    {
+        if (GetLastError() == CRYPT_E_NO_KEY_PROPERTY)
+            SetLastError(CRYPT_E_NO_PROVIDER);
         goto error;
+    }
 
     s.info.DigestAlgorithm.pszObjId = (char *)hash_oid;
     s.info.dwFlags = flags;
+    if (!CryptAcquireContextW(&s.info.hProv, NULL, MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_VERIFYCONTEXT))
+        goto error;
     if (!signer_get_content(&s.sip, &s.info, &inner_oid, &content, &content_len, &decoded))
         goto error;
 
@@ -716,7 +732,8 @@ done:
         LocalFree(values[i].pbData);
     free(content);
     free((void *)inner_oid);
-    if (free_prov) CryptReleaseContext(prov, 0);
+    if (free_prov && keyspec == CERT_NCRYPT_KEY_SPEC) NCryptFreeObject(prov);
+    else if (free_prov) CryptReleaseContext(prov, 0);
     signer_close_subject(&s);
     return hr;
 }

@@ -154,7 +154,7 @@ void __cdecl __crtCapturePreviousContext( CONTEXT *ctx )
     ULONG i;
 
     RtlCaptureContext( ctx );
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < 2;)
     {
         pc = ctx->Rip;
         if ((ctx->ContextFlags & CONTEXT_UNWOUND_TO_CALL) && RtlIsEcCode( pc )) pc -= 4;
@@ -164,6 +164,7 @@ void __cdecl __crtCapturePreviousContext( CONTEXT *ctx )
             break;
         if (!ctx->Rip) break;
         if (!frame) break;
+        if (ctx->Rsp > (ULONG_PTR)&table && (!RtlIsEcCode( pc ) || RtlIsEcCode( ctx->Rip ))) i++;
     }
 }
 #endif

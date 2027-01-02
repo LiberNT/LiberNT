@@ -1908,6 +1908,75 @@ HRESULT WINAPI DrawThemeText(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
     return DrawThemeTextEx(hTheme, hdc, iPartId, iStateId, pszText, iCharCount, flags, &rt, &opts);
 }
 
+#ifdef __LIBERNT__
+static HRESULT UXTHEME_DrawCompositedText(HDC hdc, LPCWSTR text, int count, DWORD flags,
+                                          const RECT *rect, COLORREF color)
+{
+    BITMAPINFO info = { { sizeof(BITMAPINFOHEADER), 0, 0, 1, 32, BI_RGB } };
+    BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+    int width = rect->right - rect->left, height = rect->bottom - rect->top, i;
+    RECT local = { 0, 0, width, height };
+    HGDIOBJ oldBitmap, oldFont;
+    HBITMAP bitmap;
+    LOGFONTW logfont;
+    HFONT font;
+    DWORD *bits;
+    HRESULT hr = S_OK;
+    HDC dc;
+
+    if (width <= 0 || height <= 0)
+        return S_OK;
+
+    if (!GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(logfont), &logfont))
+        return E_FAIL;
+    logfont.lfQuality = ANTIALIASED_QUALITY;
+
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    dc = CreateCompatibleDC(hdc);
+    bitmap = CreateDIBSection(hdc, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    font = CreateFontIndirectW(&logfont);
+    if (!dc || !bitmap || !font)
+    {
+        hr = E_OUTOFMEMORY;
+        goto done;
+    }
+
+    oldBitmap = SelectObject(dc, bitmap);
+    oldFont = SelectObject(dc, font);
+    SetTextColor(dc, RGB(255, 255, 255));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextAlign(dc, GetTextAlign(hdc));
+    SetLayout(dc, GetLayout(hdc));
+    DrawTextW(dc, text, count, &local, flags);
+    GdiFlush();
+
+    for (i = 0; i < width * height; i++)
+    {
+        DWORD coverage = (bits[i] >> 8) & 0xff;
+
+        bits[i] = coverage << 24
+                  | (GetRValue(color) * coverage / 255) << 16
+                  | (GetGValue(color) * coverage / 255) << 8
+                  | (GetBValue(color) * coverage / 255);
+    }
+
+    if (!AlphaBlend(hdc, rect->left, rect->top, width, height, dc, 0, 0, width, height, blend))
+        hr = E_FAIL;
+
+    SelectObject(dc, oldFont);
+    SelectObject(dc, oldBitmap);
+done:
+    if (font)
+        DeleteObject(font);
+    if (bitmap)
+        DeleteObject(bitmap);
+    if (dc)
+        DeleteDC(dc);
+    return hr;
+}
+#endif
+
 /***********************************************************************
  *      DrawThemeTextEx                                     (UXTHEME.@)
  */
@@ -1930,7 +1999,11 @@ HRESULT WINAPI DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId
         return E_HANDLE;
 
     if(options) {
+#ifdef __LIBERNT__
+        if(options->dwFlags & ~(DTT_TEXTCOLOR | DTT_FONTPROP | DTT_COMPOSITED))
+#else
         if(options->dwFlags & ~(DTT_TEXTCOLOR | DTT_FONTPROP))
+#endif
             FIXME("unsupported flags 0x%08lx\n", options->dwFlags);
         if(options->dwFlags & DTT_FONTPROP)
             fontProp = options->iFontPropId;
@@ -1953,17 +2026,27 @@ HRESULT WINAPI DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId
     if(hFont)
         oldFont = SelectObject(hdc, hFont);
 
-    oldTextColor = SetTextColor(hdc, textColor);
-    oldBkMode = SetBkMode(hdc, TRANSPARENT);
-    DrawTextW(hdc, pszText, iCharCount, rect, flags);
-    SetBkMode(hdc, oldBkMode);
-    SetTextColor(hdc, oldTextColor);
+#ifdef __LIBERNT__
+    if (options && (options->dwFlags & DTT_COMPOSITED) && !(flags & DT_CALCRECT))
+    {
+        hr = UXTHEME_DrawCompositedText(hdc, pszText, iCharCount, flags, rect, textColor);
+    }
+    else
+#endif
+    {
+        oldTextColor = SetTextColor(hdc, textColor);
+        oldBkMode = SetBkMode(hdc, TRANSPARENT);
+        DrawTextW(hdc, pszText, iCharCount, rect, flags);
+        SetBkMode(hdc, oldBkMode);
+        SetTextColor(hdc, oldTextColor);
+        hr = S_OK;
+    }
 
     if(hFont) {
         SelectObject(hdc, oldFont);
         DeleteObject(hFont);
     }
-    return S_OK;
+    return hr;
 }
 
 /***********************************************************************
@@ -2195,6 +2278,13 @@ HRESULT WINAPI GetThemeBackgroundRegion(HTHEME hTheme, HDC hdc, int iPartId,
         return E_HANDLE;
     if(!pRect || !pRegion)
         return E_POINTER;
+#ifdef __LIBERNT__
+    if(IsRectEmpty(pRect))
+    {
+        *pRegion = NULL;
+        return S_FALSE;
+    }
+#endif
 
     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
     if(bgtype == BT_IMAGEFILE) {
@@ -2385,15 +2475,34 @@ BOOL WINAPI IsThemeBackgroundPartiallyTransparent(HTHEME hTheme, int iPartId,
 
     TRACE("(%d,%d)\n", iPartId, iStateId);
 
+#ifdef __LIBERNT__
+    if(!MSSTYLES_ValidateHandle(hTheme))
+    {
+        SetLastError(E_HANDLE);
+        return FALSE;
+    }
+#else
     if(!MSSTYLES_ValidateHandle(hTheme))
         return FALSE;
+#endif
 
 #ifdef __LIBERNT__
     {
+        PTHEME_CLASS ThemeClass = (PTHEME_CLASS)hTheme;
         BOOL widgetTransparent;
 
-        if (UXTHEME_IsWidgetPartTransparent((PTHEME_CLASS)hTheme, iPartId, iStateId, &widgetTransparent))
+        if (UXTHEME_IsWidgetPartTransparent(ThemeClass, iPartId, iStateId, &widgetTransparent))
             return widgetTransparent;
+
+        if (ThemeClass->tf && ThemeClass->tf->style &&
+            (iPartId == MENU_POPUPITEM || iPartId == MENU_POPUPSEPARATOR) &&
+            !lstrcmpiW(ThemeClass->szClassName, L"MENU"))
+        {
+            WCHAR BgType[UXTHEME_VALUE_LENGTH];
+
+            if (!UXTHEME_NamedThemeValue(ThemeClass, iPartId, iStateId, L"BgType", BgType, ARRAYSIZE(BgType)))
+                return TRUE;
+        }
     }
 #endif
     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
