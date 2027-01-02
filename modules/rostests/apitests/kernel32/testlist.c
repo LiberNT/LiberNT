@@ -23,6 +23,7 @@ extern void func_DelayLoadFailureHook(void);
 extern void func_HandleFunctions(void);
 extern void func_InformationClasses(void);
 extern void func_IsDeveloperModeEnabled(void);
+extern void func_IsEnclaveTypeSupported(void);
 extern void func_MapViewOfFile3(void);
 extern void func_MapViewOfFileExecute(void);
 extern void func_ModuleFunctions(void);
@@ -460,6 +461,7 @@ const struct test winetest_testlist[] =
     { "HandleFunctions", func_HandleFunctions },
     { "IsDeveloperModeEnabled", func_IsDeveloperModeEnabled },
     { "InformationClasses", func_InformationClasses },
+    { "IsEnclaveTypeSupported", func_IsEnclaveTypeSupported },
     { "ModuleFunctions", func_ModuleFunctions },
     { "NameErrors", func_NameErrors },
     { "NlsEnumerations", func_NlsEnumerations },

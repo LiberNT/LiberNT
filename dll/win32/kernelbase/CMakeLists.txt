@@ -25,6 +25,7 @@ add_library(kernelbase MODULE
     ConsoleLegacy.c
     CpuSets.c
     DllMain.c
+    Enclave.c
     AppModelToken.c
     FileApis.c
     FileInformation.c

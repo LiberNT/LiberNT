@@ -1541,6 +1541,7 @@
 @ stdcall OpenPackageInfoByFullName(wstr long ptr)
 @ stdcall FormatApplicationUserModelId(wstr wstr ptr ptr)
 @ stdcall IsDeveloperModeEnabled(ptr)
+@ stdcall IsEnclaveTypeSupported(long)
 @ stdcall OfferVirtualMemory(ptr long long)
 @ stdcall ReclaimVirtualMemory(ptr long)
 @ stdcall TerminateProcessOnMemoryExhaustion(long)

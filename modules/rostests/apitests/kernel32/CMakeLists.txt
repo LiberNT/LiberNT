@@ -51,6 +51,7 @@ list(APPEND SOURCE
     GetCurrentThreadStackLimits.c
     HeapGrowInPlace.c
     IsDeveloperModeEnabled.c
+    IsEnclaveTypeSupported.c
     LoadStringByReference.c
     ApiSetHosts.c
     ExportForwarders.c
