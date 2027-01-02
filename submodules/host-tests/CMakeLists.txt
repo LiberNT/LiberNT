@@ -73,6 +73,7 @@ option(HOST_TEST_HALEXT "Build native HAL extension tests" ON)
 option(HOST_TEST_HALGSI "Build native HAL interrupt line shape tests" ON)
 option(HOST_TEST_CI "Build native image signature tests" ON)
 option(HOST_TEST_KSECDD "Build native kernel security driver tests" ON)
+option(HOST_TEST_VIRTRNG "Build native VirtIO entropy driver tests" ON)
 option(HOST_TEST_CSPRNG "Build native process random number generator tests" ON)
 option(HOST_TEST_USBEHCI "Build native EHCI register layout tests" ON)
 option(HOST_TEST_GPIO "Build native GPIO controller tests" ON)
@@ -339,6 +340,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_KSECDD)
     add_subdirectory(ksecdd)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_VIRTRNG)
+    add_subdirectory(virtrng)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CSPRNG)

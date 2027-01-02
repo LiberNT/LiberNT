@@ -1,0 +1,49 @@
+;
+; PROJECT:     LiberNT VirtIO entropy driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Installs the VirtIO entropy driver on VirtIO entropy devices
+; COPYRIGHT:   Copyright 2027 LiberNT
+;
+
+[Version]
+Signature  = "$Windows NT$"
+Class      = System
+ClassGuid  = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider   = %ROS%
+DriverVer  = 01/01/2027,10.0.0.1
+
+[SourceDisksNames]
+1 = %VIRTRNG.DeviceDesc%,,,
+
+[SourceDisksFiles]
+virtrng.sys = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%ROS% = VIRTRNG
+
+[VIRTRNG]
+%VIRTRNG.DeviceDesc% = virtrng_Inst, PCI\VEN_1AF4&DEV_1005
+%VIRTRNG.DeviceDesc% = virtrng_Inst, PCI\VEN_1AF4&DEV_1044
+
+[virtrng_Inst]
+CopyFiles = virtrng_CopyFiles
+
+[virtrng_Inst.Services]
+AddService = virtrng, 0x00000002, virtrng_Service_Inst
+
+[virtrng_Service_Inst]
+DisplayName   = %VIRTRNG.DeviceDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %12%\virtrng.sys
+
+[virtrng_CopyFiles]
+virtrng.sys
+
+[Strings]
+ROS                = "LiberNT"
+VIRTRNG.DeviceDesc = "VirtIO Entropy Device"
