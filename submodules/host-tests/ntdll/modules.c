@@ -686,15 +686,31 @@ static void TestChecksum(void)
     CheckNothingLeft(0);
 }
 
-static VOID NTAPI Prober(PVOID Base, PCWSTR Name, PVOID *Context) { }
+static NTSTATUS NTAPI Prober(PVOID Base, PCWSTR Name, PVOID *Context)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+static NTSTATUS NTAPI CreateContext(PACTIVATION_CONTEXT Context, LANGID Language, PACTIVATION_CONTEXT *Result)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+static VOID NTAPI ReleaseContext(PACTIVATION_CONTEXT Context) { }
 
 static void TestSettings(void)
 {
     static const USHORT Offset = 0x100;
 
     Reset();
-    LdrSetDllManifestProber((PLDR_MANIFEST_PROBER_ROUTINE)Prober);
-    HOST_CHECK(LdrpManifestProberRoutine == (PLDR_MANIFEST_PROBER_ROUTINE)Prober);
+    LdrSetDllManifestProber(Prober, CreateContext, ReleaseContext);
+    HOST_CHECK(LdrpManifestProberRoutine == Prober);
+    HOST_CHECK(LdrpCreateActCtxLanguageW == CreateContext);
+    HOST_CHECK(LdrpReleaseActCtxW == ReleaseContext);
+    LdrSetDllManifestProber(NULL, NULL, NULL);
+    HOST_CHECK(!LdrpManifestProberRoutine);
+    HOST_CHECK(!LdrpCreateActCtxLanguageW);
+    HOST_CHECK(!LdrpReleaseActCtxW);
     HOST_CHECK(LdrSetAppCompatDllRedirectionCallback(0, NULL, NULL) == STATUS_SUCCESS);
     HOST_CHECK(LdrUnloadAlternateResourceModule(BAD));
     HOST_CHECK(LdrFlushAlternateResourceModules());

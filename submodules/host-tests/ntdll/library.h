@@ -119,6 +119,10 @@ PUNICODE_STRING LdrpTopLevelDllBeingLoaded;
 ULONG LdrpActiveUnloadCount;
 #endif
 PLDR_MANIFEST_PROBER_ROUTINE LdrpManifestProberRoutine;
+#ifndef HOST_REAL_IMPORTS
+PLDR_CREATE_ACTCTX_LANGUAGE_ROUTINE LdrpCreateActCtxLanguageW;
+PLDR_RELEASE_ACTCTX_ROUTINE LdrpReleaseActCtxW;
+#endif
 
 #ifdef HOST_REAL_START
 /* The thread that runs when it is not the first one */
@@ -1015,6 +1019,8 @@ static void Reset(void)
     LdrpActiveUnloadCount = 0;
     LdrpTopLevelDllBeingLoaded = NULL;
     LdrpManifestProberRoutine = NULL;
+    LdrpCreateActCtxLanguageW = NULL;
+    LdrpReleaseActCtxW = NULL;
     g_ShimsEnabled = FALSE;
 }
 
