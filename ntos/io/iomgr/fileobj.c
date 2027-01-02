@@ -1370,9 +1370,9 @@ NTAPI
 IoCheckFileObjectOpenedAsCopySource(
     _In_ PFILE_OBJECT FileObject)
 {
-    UNREFERENCED_PARAMETER(FileObject);
-    /* TODO: the copy-file extra create parameter is not recorded on the file object */
-    return FALSE;
+    PFILE_OBJECT_EXTENSION Extension = IopFileObjectExtension(FileObject);
+
+    return Extension != NULL && (Extension->FoExtFlags & IOP_FILE_OBJECT_EXT_COPY_SOURCE) != 0;
 }
 
 BOOLEAN
@@ -1380,8 +1380,9 @@ NTAPI
 IoCheckFileObjectOpenedAsCopyDestination(
     _In_ PFILE_OBJECT FileObject)
 {
-    UNREFERENCED_PARAMETER(FileObject);
-    return FALSE;
+    PFILE_OBJECT_EXTENSION Extension = IopFileObjectExtension(FileObject);
+
+    return Extension != NULL && (Extension->FoExtFlags & IOP_FILE_OBJECT_EXT_COPY_DEST) != 0;
 }
 
 NTSTATUS
