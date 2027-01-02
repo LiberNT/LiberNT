@@ -8,7 +8,7 @@
 
 #include "app.h"
 
-#include <netioapi.h>
+#include "network_sampling.h"
 #include <initguid.h>
 #include <acpiioct.h>
 #include <poclass.h>
@@ -2487,6 +2487,7 @@ static void RefreshNetworkMetadata(const MIB_IF_ROW2* row, NetSnapshot* net)
     net->ipv6[0] = 0;
     net->dns[0] = 0;
     net->name[0] = 0;
+    net->adapter[0] = 0;
 
     ULONG size = 0;
     ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
@@ -2563,12 +2564,6 @@ static void RefreshNetworkMetadata(const MIB_IF_ROW2* row, NetSnapshot* net)
     TmTrimHardwareText(net->name);
     if (!net->name[0])
         StringCchCopyW(net->name, _countof(net->name), net->type);
-
-    if (!net->dns[0])
-    {
-        DWORD count = _countof(net->dns);
-        GetComputerNameExW(ComputerNameDnsFullyQualified, net->dns, &count);
-    }
 }
 
 static void PollDiskPerformance(double dt,
@@ -3342,84 +3337,14 @@ void Tick(void)
     /* ---- gpu ---- */
     GpuTick();
 
-    /* ---- network ---- */
+    PMIB_IF_TABLE2 table = NULL;
+    if (GetIfTable2(&table) == NO_ERROR && table)
     {
-        /*
-         * Every adapter is listed, connected or not.  Each keeps its slot
-         * across ticks by interface LUID so its history and its previous
-         * octet counters stay with the adapter they belong to; an adapter
-         * that disappears takes its slot with it rather than shifting the
-         * next one's samples onto itself.
-         */
-        NetSnapshot previous[TM_MAX_NICS];
-        int previousCount = g.netCount;
-        int count = 0;
-        PMIB_IF_TABLE2 table = NULL;
-
-        CopyMemory(previous, g.nets, sizeof(previous));
-        ZeroMemory(g.nets, sizeof(g.nets));
-        g.netRecvBps = 0;
-        g.netSendBps = 0;
-
-        if (GetIfTable2(&table) == NO_ERROR && table)
-        {
-            for (DWORD i = 0; i < table->NumEntries && count < TM_MAX_NICS; i++)
-            {
-                const MIB_IF_ROW2* row = &table->Table[i];
-                NetSnapshot* net;
-                int slot = -1;
-
-                /* Loopback and tunnels are not adapters anyone throttles or
-                 * watches; Windows leaves them off this page too. */
-                if (row->Type == MIB_IF_TYPE_LOOPBACK ||
-                    row->Type == IF_TYPE_TUNNEL)
-                    continue;
-
-                net = &g.nets[count++];
-                for (int j = 0; j < previousCount; j++)
-                {
-                    if (previous[j].present && previous[j].luid == row->InterfaceLuid.Value)
-                    {
-                        slot = j;
-                        break;
-                    }
-                }
-                if (slot >= 0)
-                    *net = previous[slot];
-                else
-                    net->metadataAge = 999;
-
-                net->ifIndex = row->InterfaceIndex;
-                net->luid = row->InterfaceLuid.Value;
-                net->present = TRUE;
-                net->connected = row->OperStatus == IfOperStatusUp;
-                if (slot >= 0 && previous[slot].connected && net->connected)
-                {
-                    net->recvBps = TmOctetRate(row->InOctets, net->prevIn, dt);
-                    net->sendBps = TmOctetRate(row->OutOctets, net->prevOut, dt);
-                }
-                else
-                {
-                    net->recvBps = 0;
-                    net->sendBps = 0;
-                }
-                net->prevIn = row->InOctets;
-                net->prevOut = row->OutOctets;
-                net->hRecv.Push((float)net->recvBps);
-                net->hSend.Push((float)net->sendBps);
-                g.netRecvBps += net->recvBps;
-                g.netSendBps += net->sendBps;
-
-                if (++net->metadataAge > 30)
-                {
-                    net->metadataAge = 0;
-                    RefreshNetworkMetadata(row, net);
-                }
-            }
-            FreeMibTable(table);
-        }
-        g.netCount = count;
+        TmSampleAdapters(g.network, table->Table, table->NumEntries, dt, RefreshNetworkMetadata);
+        FreeMibTable(table);
     }
+    else
+        TmSampleAdapters(g.network, NULL, 0, dt, RefreshNetworkMetadata);
 
     /* ---- window map ---- */
     s_wnds.Clear();

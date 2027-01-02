@@ -548,7 +548,7 @@ struct ProcessesPage : Page, ITreeListOwner
                              (double)Data::g.memInUse / Data::g.memTotal : 0;
         case PC_IO: return (Data::g.ioReadBps + Data::g.ioWriteBps) /
                              (100.0 * 1024.0 * 1024.0);
-        case PC_NET:  return (Data::g.netRecvBps + Data::g.netSendBps) /
+        case PC_NET:  return !Data::g.network.available ? -1.0 : (Data::g.network.recvBps + Data::g.network.sendBps) /
                              (12.5 * 1024.0 * 1024.0);
         }
         return -1.0;
@@ -571,7 +571,10 @@ struct ProcessesPage : Page, ITreeListOwner
                 (Data::g.ioReadBps + Data::g.ioWriteBps) / (1024.0 * 1024.0));
             break;
         case PC_NET:
-            FmtMbps(Data::g.netRecvBps + Data::g.netSendBps, buf, cch);
+            if (!Data::g.network.available)
+                StringCchCopyW(buf, cch, L"N/A");
+            else
+                FmtMbps(Data::g.network.recvBps + Data::g.network.sendBps, buf, cch);
             break;
         }
     }

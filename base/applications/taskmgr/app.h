@@ -313,12 +313,28 @@ COLORREF HeatText(double t);
 struct HistRing
 {
     float v[HIST_N];
-    int   count;      /* number of valid samples (grows to HIST_N) */
-    void  Push(float f)
+    DWORD ticks[HIST_N];
+    int count;
+
+    void PushAt(float f, DWORD now)
     {
-        if (count < HIST_N) { v[count++] = f; return; }
-        MoveMemory(&v[0], &v[1], (HIST_N - 1) * sizeof(float));
-        v[HIST_N - 1] = f;
+        int drop = count == HIST_N ? 1 : 0;
+        while (drop < count && now - ticks[drop] > 60000)
+            ++drop;
+        if (drop)
+        {
+            count -= drop;
+            MoveMemory(v, v + drop, count * sizeof(*v));
+            MoveMemory(ticks, ticks + drop, count * sizeof(*ticks));
+        }
+        ticks[count] = now;
+        v[count++] = f;
+    }
+
+    void Push(float f) { PushAt(f, GetTickCount()); }
+    double AgeFraction(int index) const
+    {
+        return (ticks[count - 1] - ticks[index]) / 60000.0;
     }
     float Last() const { return count ? v[count - 1] : 0.0f; }
     float Max() const
@@ -496,7 +512,6 @@ struct GpuSnapshot
  * ports has two entries, each with its own throughput history, because the
  * sum of the two answers no question anyone is asking of that page.
  */
-#define TM_MAX_NICS 8
 
 struct NetSnapshot
 {
@@ -513,9 +528,24 @@ struct NetSnapshot
     ULONGLONG prevIn, prevOut; /* octet counters from the previous sample  */
     int       metadataAge;     /* ticks since the addresses were re-read   */
     BOOL      connected;
-    BOOL      present;
     HistRing  hRecv;
     HistRing  hSend;
+};
+
+struct NetworkSample
+{
+    Vec<NetSnapshot> adapters;
+    Vec<NetSnapshot> scratch;
+    double recvBps, sendBps;
+    BOOL available;
+
+    int Find(ULONGLONG luid) const
+    {
+        for (int i = 0; i < adapters.n; ++i)
+            if (adapters[i].luid == luid)
+                return i;
+        return -1;
+    }
 };
 
 enum TelemetryKind
@@ -718,9 +748,7 @@ struct SysSnapshot
     GpuSnapshot gpus[TM_MAX_GPUS];
 
     /* System-wide totals used by the Processes page summary. */
-    double    netRecvBps, netSendBps;
-    int       netCount;
-    NetSnapshot nets[TM_MAX_NICS];
+    NetworkSample network;
 
     /* history */
     HistRing  hCpu;        /* 0..100          */
