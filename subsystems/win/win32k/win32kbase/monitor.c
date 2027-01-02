@@ -2678,6 +2678,25 @@ W32kUseStoredPlaces(
         W32kMakeLayoutPrimary(Layout, Main);
 }
 
+static
+POINTL
+W32kStoredDisplayPlace(
+    _In_ ULONG Number)
+{
+    POINTL Place = { 0, 0 };
+    WCHAR Path[160];
+    HANDLE Key;
+
+    PAGED_CODE();
+
+    if (!NT_SUCCESS(W32kOpenDisplayKey(Number, Path, RTL_NUMBER_OF(Path), KEY_READ, &Key)))
+        return Place;
+    Place.x = (LONG)W32kReadKeyDword(Key, L"Attach.RelativeX");
+    Place.y = (LONG)W32kReadKeyDword(Key, L"Attach.RelativeY");
+    ZwClose(Key);
+    return Place;
+}
+
 /* A display that is about to join has no place yet and is known to be stored on the desktop */
 VOID
 W32kTakeStoredPlaces(
@@ -2685,26 +2704,19 @@ W32kTakeStoredPlaces(
 {
     POINTL Places[W32K_MAX_MONITORS];
     PW32K_LAYOUT_DISPLAY Display;
-    WCHAR Path[160];
     BOOLEAN Attached;
-    HANDLE Key;
     ULONG Index;
 
     PAGED_CODE();
     ASSERT(W32kIsTopologyLocked());
 
-    RtlZeroMemory(Places, sizeof(Places));
     for (Index = 0; Index < Layout->Count; Index++)
     {
         Display = &Layout->Displays[Index];
         if (Display->Place)
             Display->Detached = W32kStoredDisplayAttach(Display->Number, &Attached) && !Attached;
         Display->Place = TRUE;
-        if (!NT_SUCCESS(W32kOpenDisplayKey(Display->Number, Path, RTL_NUMBER_OF(Path), KEY_READ, &Key)))
-            continue;
-        Places[Index].x = (LONG)W32kReadKeyDword(Key, L"Attach.RelativeX");
-        Places[Index].y = (LONG)W32kReadKeyDword(Key, L"Attach.RelativeY");
-        ZwClose(Key);
+        Places[Index] = W32kStoredDisplayPlace(Display->Number);
     }
     W32kUseStoredPlaces(Layout, Places);
 }
@@ -2787,19 +2799,21 @@ W32kLoadStoredLayout(
         Display->Mode = Full;
         Display->Force = (Flags & CDS_RESET) != 0;
     }
+    for (Index = 0; Index < Returning && Layout->Count < RTL_NUMBER_OF(Layout->Displays); Index++)
+    {
+        ASSERT(W32kFindLayoutDisplay(Layout, Numbers[Index]) == Layout->Count);
+        Places[Layout->Count] = W32kStoredDisplayPlace(Numbers[Index]);
+        Display = &Layout->Displays[Layout->Count++];
+        RtlZeroMemory(Display, sizeof(*Display));
+        Display->Number = Numbers[Index];
+        Display->Default = TRUE;
+        Display->Place = TRUE;
+    }
     W32kUseStoredPlaces(Layout, Places);
     for (Index = Layout->Count - 1; Index != 0; Index--)
     {
         if (Layout->Displays[Index].Detached)
             W32kRemoveLayoutDisplay(Layout, Index);
-    }
-    for (Index = 0; Index < Returning && Layout->Count < RTL_NUMBER_OF(Layout->Displays); Index++)
-    {
-        ASSERT(W32kFindLayoutDisplay(Layout, Numbers[Index]) == Layout->Count);
-        Display = &Layout->Displays[Layout->Count++];
-        RtlZeroMemory(Display, sizeof(*Display));
-        Display->Number = Numbers[Index];
-        Display->Default = TRUE;
     }
     return DISP_CHANGE_SUCCESSFUL;
 }

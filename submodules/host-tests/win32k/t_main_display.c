@@ -71,6 +71,7 @@ BOOLEAN W32kQueryOtherDisplayDevice(const ULONG *Known, ULONG Count, ULONG Index
     return FALSE;
 }
 BOOLEAN NTAPI W32kSessionOwnsConsole(VOID) { return TRUE; }
+VOID W32kLeavePdev(PW32K_PDEV Pdev) { HOST_CHECK(!OffDesktop[Pdev->DeviceNumber]); OffDesktop[Pdev->DeviceNumber] = TRUE; }
 PW32K_PDEV W32kOpenDetachedPdev(ULONG Number) { HOST_CHECK(OffDesktop[Number]); return &Pdevs[Number]; }
 VOID W32kCloseDetachedPdev(PW32K_PDEV Pdev) { HOST_CHECK(OffDesktop[Pdev->DeviceNumber]); }
 NTSTATUS W32kJoinPdev(ULONG Number, const DEVMODEW *Mode, PW32K_PDEV *Result)
@@ -348,6 +349,28 @@ static VOID TestLateDisplay(ULONG Case, ULONG Late)
     Check(Late ? "the other one joined late again" : "the main one joined late again", Case, 0, Beside[Case].x, Beside[Case].y);
 }
 
+static VOID StoreAttach(ULONG Display, ULONG Attach)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < STORED_VALUES && wcscmp(Stored[Display][Index].Name, L"Attach.ToDesktop") != 0; Index++);
+    HOST_CHECK(Index < STORED_VALUES);
+    Stored[Display][Index].Data = Attach;
+}
+
+static VOID TestMainReturns(ULONG Case)
+{
+    TestStoredFirst(Case, CDS_SET_PRIMARY);
+    HOST_CHECK(Place(0, 0, 0, STORE | CDS_SET_PRIMARY) == DISP_CHANGE_SUCCESSFUL);
+    StoreAttach(1, FALSE);
+    HOST_CHECK(Apply() == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(W32kMonitorCount == 1 && Primary == &Pdevs[0] && OffDesktop[1]);
+    HOST_CHECK(Place(0, -Beside[Case].x, -Beside[Case].y, STORE) == DISP_CHANGE_SUCCESSFUL);
+    StoreAttach(1, TRUE);
+    HOST_CHECK(Apply() == DISP_CHANGE_SUCCESSFUL);
+    Check("the main display is back", Case, 1, -Beside[Case].x, -Beside[Case].y);
+}
+
 int main(void)
 {
     ULONG Index;
@@ -380,6 +403,7 @@ int main(void)
         TestSessionStart(Index);
         TestLateDisplay(Index, 1);
         TestLateDisplay(Index, 0);
+        TestMainReturns(Index);
     }
     return HOST_CHECK_DONE();
 }
