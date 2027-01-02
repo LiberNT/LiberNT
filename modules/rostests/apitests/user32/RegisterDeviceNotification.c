@@ -58,6 +58,7 @@ typedef struct _ARRIVAL_WINDOW
     HANDLE Release;
     HANDLE Done;
     LONG Arrivals;
+    BOOL Expected;
 } ARRIVAL_WINDOW, *PARRIVAL_WINDOW;
 
 static const GUID VendorMicrosoft = { 0xEC984AEC, 0xA0F9, 0x47E9, { 0x90, 0x1F, 0x71, 0x41, 0x5A, 0x66, 0x34, 0x5B } };
@@ -119,7 +120,11 @@ static DWORD WINAPI BusyWindowThread(PVOID Parameter)
     CreateArrivalWindow(Arrival);
     SetEvent(Arrival->Ready);
     WaitForSingleObject(Arrival->Release, INFINITE);
-    PumpMessages();
+    while (Arrival->Expected && Arrival->Arrivals == 0 &&
+           MsgWaitForMultipleObjects(0, NULL, FALSE, 30000, QS_ALLINPUT) == WAIT_OBJECT_0)
+    {
+        PumpMessages();
+    }
     SetEvent(Arrival->Done);
     WaitForSingleObject(Arrival->Release, INFINITE);
     DestroyArrivalWindow(Arrival);
@@ -184,7 +189,10 @@ static void TestBusyWindowDoesNotHoldOthers(void)
         if (Error == ERROR_SUCCESS)
         {
             Error = pAttachVirtualDisk(Disk, NULL, ATTACH_VIRTUAL_DISK_FLAG_NONE, 0, NULL, NULL);
-            ok(Error == ERROR_SUCCESS, "AttachVirtualDisk failed with %lu\n", Error);
+            if (Error == ERROR_PRIVILEGE_NOT_HELD)
+                skip("only an administrator can attach a disk\n");
+            else
+                ok(Error == ERROR_SUCCESS, "AttachVirtualDisk failed with %lu\n", Error);
         }
 
         /* The pumping window gets the arrival while the window registered before it is not reading messages */
@@ -199,10 +207,14 @@ static void TestBusyWindowDoesNotHoldOthers(void)
         ok(Busy.Arrivals == 0, "the busy window read %ld arrivals\n", Busy.Arrivals);
 
         /* The arrival waits for the busy window until it reads its messages */
+        Busy.Expected = Pumping.Arrivals > 0;
         SetEvent(Busy.Release);
         WaitForSingleObject(Busy.Done, INFINITE);
-        ok(Pumping.Arrivals > 0, "the pumping window got no disk arrival\n");
-        ok(Busy.Arrivals > 0, "the busy window lost its disk arrival\n");
+        if (Error == ERROR_SUCCESS)
+        {
+            ok(Pumping.Arrivals > 0, "the pumping window got no disk arrival\n");
+            ok(Busy.Arrivals > 0, "the busy window lost its disk arrival\n");
+        }
 
         if (Disk)
         {

@@ -57,8 +57,13 @@ typedef struct _VolumeContextBlock
     LIST_ENTRY LinkHash[256];
     /* Open links change under the exclusive metadata lock, or under the shared one while this is held */
     FAST_MUTEX OpenLinkMutex;
-    /* Opens registered without a link, such as opens by file id */
-    volatile LONG LinklessOpenCount;
+    LIST_ENTRY IdOpens;
+    struct
+    {
+        LIST_ENTRY Active;
+        ULONGLONG Reference;
+        ULONGLONG Parent;
+    } OpenParents[256];
     PNOTIFY_SYNC NotifySync;
     LIST_ENTRY NotifyList;
     FAST_MUTEX UsnMutex;
@@ -294,6 +299,7 @@ typedef struct _NTFS_LCB_ENTRY
 {
     NTFS_NATIVE_LCB Lcb;
     LIST_ENTRY HashEntry;
+    struct _NTFS_OPEN_PARENT *OpenParent;
 } NTFS_LCB_ENTRY, *PNTFS_LCB_ENTRY;
 
 /* A link whose name was removed while handles stay open is in no parent or hash list. */
@@ -621,6 +627,12 @@ NTSTATUS
 NtfsReadRecordSecurityDescriptor(
     _In_ PNtfsFileRecord File,
     _Outptr_ PSECURITY_DESCRIPTOR *Descriptor);
+
+NTSTATUS
+NtfsSetInternalFileSecurity(_In_ PVolumeContextBlock VolCB,
+                            _In_ HANDLE FileHandle,
+                            _In_ SECURITY_INFORMATION SecurityInformation,
+                            _In_ PSECURITY_DESCRIPTOR SecurityDescriptor);
 
 BOOLEAN
 NtfsSplitParentName(
@@ -1045,9 +1057,13 @@ NtfsUnlockOpenLinks(_In_ PVolumeContextBlock VolCB,
 typedef struct _NTFS_TXF_OPEN
 {
     struct _NTFS_TXF_TRANSACTION* Txf;
+    struct _NTFS_TXF_CHANGE* Change;
+    struct _NTFS_TXF_TRANSACTION* ChangeOwner;
     UNICODE_STRING LogicalName;
+    BOOLEAN Recorded;
     BOOLEAN Reader;
     BOOLEAN Staged;
+    BOOLEAN Absent;
 } NTFS_TXF_OPEN, *PNTFS_TXF_OPEN;
 
 VOID
@@ -1067,8 +1083,28 @@ NtfsTxfCheckOpen(_In_ PVolumeContextBlock VolCB,
                  _In_ PIO_STACK_LOCATION IrpSp,
                  _Inout_ PNTFS_TXF_OPEN Open);
 
+NTSTATUS
+NtfsTxfCheckOutsideOpen(_In_ PVolumeContextBlock VolCB,
+                        _In_ PFileContextBlock FileCB,
+                        _In_ PIO_STACK_LOCATION IrpSp);
+
 VOID
-NtfsTxfReleaseOpen(_Inout_ PNTFS_TXF_OPEN Open);
+NtfsTxfReleaseOpen(_In_ PVolumeContextBlock VolCB,
+                   _Inout_ PNTFS_TXF_OPEN Open,
+                   _In_ BOOLEAN Opened);
+
+NTSTATUS
+NtfsCheckTransactedOpen(_In_ PVolumeContextBlock VolCB,
+                        _In_ PIRP Irp,
+                        _In_ PCUNICODE_STRING Name,
+                        _In_ ULONGLONG FileReference,
+                        _Out_ PACCESS_MASK Access,
+                        _Out_ PBOOLEAN StreamExisted);
+
+NTSTATUS
+NtfsCheckTransactedCreate(_In_ PVolumeContextBlock VolCB,
+                          _In_ PIRP Irp,
+                          _In_ PUNICODE_STRING Name);
 
 VOID
 NtfsTxfReleaseFileContext(_In_ PVolumeContextBlock VolCB,
@@ -1085,12 +1121,27 @@ NtfsTxfSetDisposition(_In_ PVolumeContextBlock VolCB,
                       _Out_ PBOOLEAN Handled);
 
 NTSTATUS
+NtfsTxfResolveParent(_In_ PFileContextBlock FileCB,
+                     _Out_ PUNICODE_STRING Physical);
+
+NTSTATUS
 NtfsTxfRename(_In_ PVolumeContextBlock VolCB,
               _Inout_ PFileContextBlock FileCB,
               _In_opt_ PFileContextBlock TargetFileCB,
+              _In_ PUNICODE_STRING ParentName,
               _In_ PCUNICODE_STRING LeafName,
-              _In_ BOOLEAN ReplaceIfExists,
+              _In_ ULONG RenameFlags,
+              _In_ KPROCESSOR_MODE AccessMode,
               _In_ BOOLEAN Link);
+
+NTSTATUS
+NtfsCheckReplacedName(_In_ PVolumeContextBlock VolCB,
+                      _In_ PFileContextBlock FileCB,
+                      _In_ PUNICODE_STRING ParentName,
+                      _In_ PCUNICODE_STRING ReplacedName,
+                      _In_ ULONG RenameFlags,
+                      _In_ BOOLEAN Link,
+                      _In_ KPROCESSOR_MODE AccessMode);
 
 NTSTATUS
 NtfsTxfCheckNewName(_In_ PVolumeContextBlock VolCB,

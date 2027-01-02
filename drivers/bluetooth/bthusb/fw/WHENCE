@@ -1,0 +1,11 @@
+Firmware for MediaTek Bluetooth controllers. Installed to
+\SystemRoot\system32\drivers\mediatek\ and loaded by the bthusb driver before
+the first HCI command.
+
+File: BT_RAM_CODE_MT7925_1_1_hdr.bin
+  MediaTek MT7925 (also sold as AMD RZ717) Bluetooth firmware, distributed by
+  linux-firmware as mediatek/mt7925/BT_RAM_CODE_MT7925_1_1_hdr.bin
+  (version 20261126113256, SHA-256
+  0216cdfa5661c35497b416e71cf308aadce42fedb66a2acc5a83ac103ec3b6f9).
+  Redistributable for use with devices containing MediaTek chipsets, under the
+  terms in LICENCE.mediatek (this directory).

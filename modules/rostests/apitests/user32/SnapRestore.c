@@ -78,7 +78,7 @@ TestRestore(PCSTR Name, const RECT *Work, LONG x, LONG y, BOOL Quarter)
     ok(s_Moves == 2, "%s: the window followed the mouse %u times\n", Name, s_Moves);
     ok(Snapped.left >= Work->left - 16 && Snapped.right <= Work->right + 16 && Snapped.top >= Work->top - 16 &&
        (Snapped.bottom - Snapped.top > (Work->bottom - Work->top) * 3 / 4) == !Quarter &&
-       Snapped.bottom - Snapped.top > 300,
+       Snapped.bottom - Snapped.top >= (Work->bottom - Work->top) / 2,
        "%s: the window dropped at (%ld,%ld) snapped to %s\n", Name, x, y, wine_dbgstr_rect(&Snapped));
     ShowWindow(Wnd, SW_MINIMIZE);
     ok(IsIconic(Wnd), "%s: the window is not minimized\n", Name);

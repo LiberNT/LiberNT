@@ -179,7 +179,7 @@ DwmBackdropEvaluatePlan(const DWM_WIN *Window, ULONG ExplicitBlurRadius, DWM_BAC
                  DwmBackdropMaskWindow : DwmBackdropMaskNonClient;
 
     if (FilterDisabled ||
-        (Window->CaptionColor != DWM_COLOR_DEFAULT &&
+        (DWM_COLOR_IS_SET(Window->CaptionColor) &&
          Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT))
     {
         Plan->Policy = DwmBackdropPolicySolidFallback;

@@ -35,6 +35,9 @@ enum algid
     ECDSA,
     ECDSA_P256,
 #ifdef __LIBERNT__
+    ECDSA_P384,
+    ECDSA_P521,
+    ECDH,
     ECDH_P256,
     ECDH_P384,
     ECDH_P521,
@@ -49,6 +52,8 @@ struct key
     BOOL finalized;
     BOOL imported;
     BOOL public_only;
+    const struct ecc_curve *curve;
+    BOOL unnamed_curve;
     WCHAR *name;
     DWORD flags;
     UCHAR iv[16];
@@ -103,3 +108,7 @@ struct object
 #endif
     };
 };
+
+#ifdef __LIBERNT__
+SECURITY_STATUS map_ntstatus(NTSTATUS status);
+#endif

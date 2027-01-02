@@ -61,26 +61,24 @@ RtlSidHashLookup(
 {
     PISID Wanted = Sid;
     SID_HASH_ENTRY Candidates;
-    ULONG Length;
     UCHAR Key;
     ULONG i;
 
     if (SidAttrHash == NULL || Sid == NULL)
         return NULL;
 
-    Length = RtlLengthSid(Sid);
     Key = RtlpSidHashKey(Wanted);
     Candidates = SidAttrHash->Hash[Key & 0xF] & SidAttrHash->Hash[(SID_HASH_SIZE / 2) + (Key >> 4)];
 
     for (i = 0; Candidates != 0; i++, Candidates >>= 1)
     {
-        if ((Candidates & 1) && RtlEqualMemory(SidAttrHash->SidAttr[i].Sid, Sid, Length))
+        if ((Candidates & 1) && RtlEqualSid(SidAttrHash->SidAttr[i].Sid, Sid))
             return &SidAttrHash->SidAttr[i];
     }
 
     for (i = RTLP_SID_HASH_BITS; i < SidAttrHash->SidCount; i++)
     {
-        if (RtlEqualMemory(SidAttrHash->SidAttr[i].Sid, Sid, Length))
+        if (RtlEqualSid(SidAttrHash->SidAttr[i].Sid, Sid))
             return &SidAttrHash->SidAttr[i];
     }
 

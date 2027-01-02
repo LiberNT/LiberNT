@@ -214,6 +214,7 @@ KiInsertQueueApc(
 
     if (ApcMode == KernelMode)
     {
+        KeMemoryBarrier();
         ApcState->KernelApcPending = TRUE;
     }
 
@@ -645,8 +646,7 @@ KeDisableThreadApcQueueing(
     BOOLEAN WasQueueable;
 
     KiAcquireApcLockRaiseToSynch(Thread, &ApcLock);
-    WasQueueable = Thread->ApcQueueable;
-    Thread->ApcQueueable = FALSE;
+    WasQueueable = KiClearThreadMiscFlag(Thread, KTHREAD_APC_QUEUEABLE_BIT);
     KiReleaseApcLock(&ApcLock);
 
     return WasQueueable;

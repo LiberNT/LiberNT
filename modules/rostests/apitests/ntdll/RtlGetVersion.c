@@ -9,9 +9,36 @@
 
 typedef NTSTATUS (NTAPI *FN_RtlGetVersion)(PRTL_OSVERSIONINFOW);
 
+static
+VOID
+TestDeviceFamilyNames(VOID)
+{
+    typedef DWORD (WINAPI *PFN_CONVERT)(PDWORD, PDWORD, PWSTR, PWSTR);
+    PFN_CONVERT Convert = (PFN_CONVERT)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlConvertDeviceFamilyInfoToString");
+    WCHAR Family[100], Form[100];
+    DWORD FamilySize = sizeof(Family), FormSize = sizeof(Form);
+    DWORD Status;
+
+    if (!Convert)
+    {
+        skip("RtlConvertDeviceFamilyInfoToString is missing\n");
+        return;
+    }
+    Status = Convert(&FamilySize, &FormSize, Family, Form);
+    ok(Status == STATUS_SUCCESS, "Status %lx\n", Status);
+    ok(FamilySize == (wcslen(Family) + 1) * sizeof(WCHAR), "%lu bytes for %S\n", FamilySize, Family);
+    ok(FormSize == (wcslen(Form) + 1) * sizeof(WCHAR), "%lu bytes for %S\n", FormSize, Form);
+
+    FamilySize = FormSize = 0;
+    Status = Convert(&FamilySize, &FormSize, NULL, NULL);
+    ok(Status == STATUS_BUFFER_TOO_SMALL, "Status %lx\n", Status);
+    ok(FamilySize == (wcslen(Family) + 1) * sizeof(WCHAR), "%lu bytes wanted for %S\n", FamilySize, Family);
+    ok(FormSize == (wcslen(Form) + 1) * sizeof(WCHAR), "%lu bytes wanted for %S\n", FormSize, Form);
+}
+
 START_TEST(RtlGetVersion)
 {
-    static const ULONG Sizes[] = { 0, 20, 22, 148, 200, 275, 276, 277, 283, 284, 285, 400 };
+    static const ULONG Sizes[] = { 0, 20, 22, 148, 200, 275, 276, 277, 283, 284, 285, 292, 400 };
     FN_RtlGetVersion pRtlGetVersion;
     UCHAR Buffer[512];
     ULONG i, Offset, Last;
@@ -46,7 +73,13 @@ START_TEST(RtlGetVersion)
             if (Buffer[Offset] != 0xCC)
                 Last = Offset;
         }
-        if (Sizes[i] == sizeof(RTL_OSVERSIONINFOEXW))
+        if (Sizes[i] == 292)
+        {
+            ok(Last == 287, "size 292: last written byte %lu\n", Last);
+            ok(*(PULONG)(Buffer + 284) == Info->wSuiteMask, "size 292: suite masks %lx and %x\n",
+               *(PULONG)(Buffer + 284), Info->wSuiteMask);
+        }
+        else if (Sizes[i] == sizeof(RTL_OSVERSIONINFOEXW))
         {
             ok(Last == FIELD_OFFSET(RTL_OSVERSIONINFOEXW, wReserved) - 1, "size %lu: last written byte %lu\n", Sizes[i], Last);
             ok(Info->wProductType != 0xCC, "size %lu: product type not written\n", Sizes[i]);
@@ -59,4 +92,6 @@ START_TEST(RtlGetVersion)
                "size %lu: last written byte %lu\n", Sizes[i], Last);
         }
     }
+
+    TestDeviceFamilyNames();
 }

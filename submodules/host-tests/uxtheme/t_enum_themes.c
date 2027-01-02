@@ -5,106 +5,127 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#undef NDEBUG
-#include <assert.h>
-#include <stdio.h>
-#include <wchar.h>
+#include "dll/win32/uxtheme/system.c"
+#include <hostwine.h>
+#include <hostkernel32.h>
 
-typedef void *LPVOID;
-typedef int HANDLE, HRESULT, BOOL;
-typedef unsigned int DWORD;
-typedef wchar_t WCHAR;
-typedef const WCHAR *LPCWSTR;
-typedef BOOL (*EnumThemeProc)(LPVOID, LPCWSTR, LPCWSTR, LPCWSTR, LPVOID, LPVOID);
-typedef struct { DWORD dwFileAttributes; LPCWSTR cFileName; } WIN32_FIND_DATAW;
-
-#define WINAPI
-#define MAX_PATH 260
-#define INVALID_HANDLE_VALUE (-1)
-#define FILE_ATTRIBUTE_DIRECTORY 16
-#define INVALID_FILE_ATTRIBUTES (~0u)
-#define E_POINTER (-1)
-#define S_OK 0
-#define SUCCEEDED(hr) ((hr) >= 0)
-#define TRACE(...) ((void)0)
-#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
-#define lstrlenW wcslen
-#define lstrcpyW wcscpy
-#define lstrcatW wcscat
-#define wsprintfW(out, fmt, dir, name, stem) swprintf(out, MAX_PATH, L"%ls%ls\\%ls.msstyles", dir, name, stem)
-
-static unsigned Index, Closed, Properties, Calls;
-static const WIN32_FIND_DATAW Entries[] = {
-    {16, L"."}, {16, L".."}, {0, L"file"}, {16, L"Missing"}, {16, L"Folder"},
-    {16, L"Valid"}, {16, L"Unreadable"}, {16, L"Last"}
+static ULONG Position, Closed, Properties, Calls;
+static const struct { DWORD Attributes; PCWSTR Name; } Entries[] =
+{
+    { FILE_ATTRIBUTE_DIRECTORY, L"." }, { FILE_ATTRIBUTE_DIRECTORY, L".." }, { 0, L"file" },
+    { FILE_ATTRIBUTE_DIRECTORY, L"Missing" }, { FILE_ATTRIBUTE_DIRECTORY, L"Folder" },
+    { FILE_ATTRIBUTE_DIRECTORY, L"Valid" }, { FILE_ATTRIBUTE_DIRECTORY, L"Unreadable" },
+    { FILE_ATTRIBUTE_DIRECTORY, L"Last" }
 };
 
-static HANDLE FindFirstFileW(LPCWSTR path, WIN32_FIND_DATAW *entry)
+static VOID
+Fill(WIN32_FIND_DATAW *Entry)
 {
-    assert(!wcscmp(path, L"Themes\\*.*"));
-    Index = 0;
-    *entry = Entries[Index];
-    return 1;
+    Entry->dwFileAttributes = Entries[Position].Attributes;
+    wcscpy(Entry->cFileName, Entries[Position].Name);
 }
 
-static BOOL FindNextFileW(HANDLE handle, WIN32_FIND_DATAW *entry)
+HANDLE WINAPI
+FindFirstFileW(LPCWSTR Path, LPWIN32_FIND_DATAW Entry)
 {
-    assert(handle == 1);
-    if (++Index == ARRAY_SIZE(Entries))
-        return 0;
-    *entry = Entries[Index];
-    return 1;
+    HOST_CHECK(!wcscmp(Path, L"Themes\\*.*"));
+    Position = 0;
+    Fill(Entry);
+    return &Position;
 }
 
-static void FindClose(HANDLE handle)
+BOOL WINAPI
+FindNextFileW(HANDLE Search, LPWIN32_FIND_DATAW Entry)
 {
-    assert(handle == 1);
+    HOST_CHECK(Search == &Position);
+    if (++Position == ARRAYSIZE(Entries))
+        return FALSE;
+    Fill(Entry);
+    return TRUE;
+}
+
+BOOL WINAPI
+FindClose(HANDLE Search)
+{
+    HOST_CHECK(Search == &Position);
     ++Closed;
+    return TRUE;
 }
 
-static DWORD GetFileAttributesW(LPCWSTR path)
+DWORD WINAPI
+GetFileAttributesW(LPCWSTR Path)
 {
-    if (!wcscmp(path, L"Themes\\Missing\\Missing.msstyles"))
+    if (!wcscmp(Path, L"Themes\\Missing\\Missing.msstyles"))
         return INVALID_FILE_ATTRIBUTES;
-    if (!wcscmp(path, L"Themes\\Folder\\Folder.msstyles"))
+    if (!wcscmp(Path, L"Themes\\Folder\\Folder.msstyles"))
         return FILE_ATTRIBUTE_DIRECTORY;
     return 0;
 }
 
-static HRESULT GetThemeDocumentationProperty(LPCWSTR path, LPCWSTR key, WCHAR *out, size_t count)
+HINSTANCE hDllInst;
+
+int WINAPIV
+wsprintfW(LPWSTR Text, LPCWSTR Format, ...)
+{
+    va_list Arguments;
+    int Length;
+
+    va_start(Arguments, Format);
+    Length = _vsnwprintf(Text, MAX_PATH, Format, Arguments);
+    va_end(Arguments);
+    return Length;
+}
+
+static THEME_FILE File;
+
+HRESULT
+MSSTYLES_OpenThemeFile(LPCWSTR Path, LPCWSTR Color, LPCWSTR Size, PTHEME_FILE *Theme)
 {
     ++Properties;
-    if (GetFileAttributesW(path) != 0 || !wcscmp(Entries[Index].cFileName, L"Unreadable"))
-        return -1;
-    assert(count > wcslen(key));
-    wcscpy(out, key);
+    if (GetFileAttributesW(Path) != 0 || !wcscmp(Entries[Position].Name, L"Unreadable"))
+        return E_FAIL;
+    *Theme = &File;
     return S_OK;
 }
 
-#include "enum_themes.h"
+void MSSTYLES_CloseThemeFile(PTHEME_FILE Theme) { HOST_CHECK(Theme == &File); }
 
-static BOOL Report(LPVOID first, LPCWSTR path, LPCWSTR name, LPCWSTR tip, LPVOID last, LPVOID context)
+BOOL
+MSSTYLES_LookupProperty(LPCWSTR Name, int *Primitive, int *Id)
 {
-    assert(!first && !last);
-    assert(!wcscmp(name, L"displayname") && !wcscmp(tip, L"tooltip"));
-    assert(!wcscmp(path, Calls ? L"Themes\\Last\\Last.msstyles" : L"Themes\\Valid\\Valid.msstyles"));
-    ++Calls;
-    return context != NULL;
+    HOST_CHECK(!wcscmp(Name, L"displayname") || !wcscmp(Name, L"tooltip"));
+    *Id = wcscmp(Name, L"tooltip") ? TMT_DISPLAYNAME : TMT_TOOLTIP;
+    return TRUE;
 }
 
-int main(void)
+int WINAPI
+LoadStringW(HINSTANCE Module, UINT Id, LPWSTR Value, int Count)
 {
-    assert(EnumThemes(NULL, Report, NULL) == E_POINTER);
-    assert(EnumThemes(L"Themes", NULL, NULL) == E_POINTER);
-    assert(EnumThemes(L"Themes", Report, &Index) == S_OK);
-    assert(Closed == 1 && Calls == 2);
-    if (Properties != 5)
-    {
-        fprintf(stderr, "%u metadata reads, expected 5\n", Properties);
-        return 1;
-    }
+    HOST_CHECK(Count > 11);
+    wcscpy(Value, Id == 5000 ? L"displayname" : L"tooltip");
+    return (int)wcslen(Value);
+}
+
+static BOOL CALLBACK
+Report(LPVOID Reserved, LPCWSTR Path, LPCWSTR Name, LPCWSTR Tip, LPVOID Reserved2, LPVOID Context)
+{
+    HOST_CHECK(!Reserved && !Reserved2);
+    HOST_CHECK(!wcscmp(Name, L"displayname") && !wcscmp(Tip, L"tooltip"));
+    HOST_CHECK(!wcscmp(Path, Calls ? L"Themes\\Last\\Last.msstyles" : L"Themes\\Valid\\Valid.msstyles"));
+    ++Calls;
+    return Context != NULL;
+}
+
+int
+main(void)
+{
+    HOST_CHECK(EnumThemes(NULL, Report, NULL) == E_POINTER);
+    HOST_CHECK(EnumThemes(L"Themes", NULL, NULL) == E_POINTER);
+    HOST_CHECK(EnumThemes(L"Themes", Report, &Position) == S_OK);
+    HOST_CHECK(Closed == 1 && Calls == 2);
+    HOST_CHECK_MSG(Properties == 5, "%u metadata reads, expected 5", (unsigned)Properties);
     Calls = Properties = 0;
-    assert(EnumThemes(L"Themes\\", Report, NULL) == S_OK);
-    assert(Closed == 2 && Calls == 1 && Properties == 2);
-    return 0;
+    HOST_CHECK(EnumThemes(L"Themes\\", Report, NULL) == S_OK);
+    HOST_CHECK(Closed == 2 && Calls == 1 && Properties == 2);
+    return HOST_CHECK_DONE();
 }

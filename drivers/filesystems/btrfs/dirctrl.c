@@ -140,8 +140,10 @@ BtrfsNextListed(
 
     if (Cursor < BTRFS_DIR_CURSOR_FIRST && !IsRoot)
     {
+        Status = BtrfsCurrentInode(Fcb, &Listed->Inode);
+        if (!NT_SUCCESS(Status)) return Status;
+
         Listed->Index = Cursor;
-        Listed->Inode = Fcb->InodeItem;
         Listed->FileId = BtrfsFileId(&Fcb->Root, Fcb->Inode);
         Listed->Attributes = FILE_ATTRIBUTE_DIRECTORY;
         Listed->Directory = TRUE;

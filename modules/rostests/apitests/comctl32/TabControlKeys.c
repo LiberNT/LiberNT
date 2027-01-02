@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Test Ctrl+Tab in a dialog with a tab control, with and without a dialog message filter
+ * PURPOSE:     Test Ctrl+Tab, Ctrl+PgUp and Ctrl+PgDn in a dialog with a tab control, with and without a dialog message filter
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -84,6 +84,38 @@ static BOOL SendDlgKey(HWND hDlg, HWND hwndTarget, UINT uKey, BOOL bControl, BOO
     return bRet;
 }
 
+/* LiberNT switches the tabs from inside a page as well, Windows only while the tab control has the focus */
+static void TestPageKeys(HWND hRadio)
+{
+    BOOL Switches = is_reactos();
+
+    TabCtrl_SetCurFocus(g_hTab, 0);
+    ok_int(TabCtrl_GetCurSel(g_hTab), 0);
+    g_SelChange = 0;
+
+    SetFocus(hRadio);
+    ok_int(SendDlgKey(g_hMain, hRadio, VK_NEXT, TRUE, FALSE), TRUE);
+    ok_int(TabCtrl_GetCurSel(g_hTab), Switches ? 1 : 0);
+    ok_int(SendDlgKey(g_hMain, hRadio, VK_PRIOR, TRUE, FALSE), TRUE);
+    ok_int(TabCtrl_GetCurSel(g_hTab), 0);
+    ok_int(SendDlgKey(g_hMain, hRadio, VK_PRIOR, TRUE, FALSE), TRUE);
+    ok_int(TabCtrl_GetCurSel(g_hTab), Switches ? 2 : 0);
+    ok_int(SendDlgKey(g_hMain, hRadio, VK_NEXT, TRUE, FALSE), TRUE);
+    ok_int(TabCtrl_GetCurSel(g_hTab), 0);
+    ok_int(g_SelChange, Switches ? 4 : 0);
+    ok(GetFocus() == hRadio, "focus is %p, expected %p\n", GetFocus(), hRadio);
+
+    ok_int(SendDlgKey(g_hMain, hRadio, VK_NEXT, FALSE, FALSE), TRUE);
+    ok_int(SendDlgKey(g_hMain, hRadio, VK_NEXT, TRUE, TRUE), TRUE);
+    ok_int(TabCtrl_GetCurSel(g_hTab), 0);
+
+    EnableWindow(g_hTab, FALSE);
+    ok_int(SendDlgKey(g_hMain, hRadio, VK_NEXT, TRUE, FALSE), TRUE);
+    ok_int(TabCtrl_GetCurSel(g_hTab), 0);
+    EnableWindow(g_hTab, TRUE);
+    ok_int(g_SelChange, Switches ? 4 : 0);
+}
+
 START_TEST(TabControlKeys)
 {
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_TAB_CLASSES };
@@ -164,5 +196,7 @@ START_TEST(TabControlKeys)
 
     if (g_hHook)
         UnhookWindowsHookEx(g_hHook);
+
+    TestPageKeys(hRadio);
     DestroyWindow(g_hMain);
 }

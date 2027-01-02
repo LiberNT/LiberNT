@@ -5,11 +5,9 @@
  * COPYRIGHT:   Copyright 2026 Piery Garot <piery@garot.net>
  */
 
-#include "../../../bootloader/lib/disk.c"
-#include "../../../bootloader/lib/gpt.c"
-
-#include <stdio.h>
-#include <stdlib.h>
+#include "bootloader/lib/disk.c"
+#include "bootloader/lib/gpt.c"
+#include <hostcheck.h>
 
 /* Hyper-V reports 3120 cylinders * 16 heads * 63 sectors for a disk of 1.5 GiB, and reads all of its sectors */
 #define TEST_SECTOR     512
@@ -85,20 +83,6 @@ BOOLEAN FwGetBootPartition(PULONG Number, PUCHAR Signature, PBOOLEAN IsGpt)
     UNREFERENCED_PARAMETER(Signature);
     UNREFERENCED_PARAMETER(IsGpt);
     return FALSE;
-}
-
-ULONG RtlComputeCrc32(ULONG Initial, const VOID* Data, ULONG Length)
-{
-    const UCHAR* Bytes = Data;
-    ULONG Crc = ~Initial, Bit;
-
-    while (Length--)
-    {
-        Crc ^= *Bytes++;
-        for (Bit = 0; Bit < 8; Bit++)
-            Crc = (Crc >> 1) ^ ((Crc & 1) ? 0xEDB88320UL : 0);
-    }
-    return ~Crc;
 }
 
 static VOID Put(ULONG Offset, ULONGLONG Value, ULONG Size)

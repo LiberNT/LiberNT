@@ -109,6 +109,11 @@ VOID FASTCALL SetLastNtError(NTSTATUS Status)
     LastError = Status;
 }
 
+/* The free routine of accelerator.c, which object.c calls when the last reference goes */
+VOID UserFreeAccelTable(PVOID Object)
+{
+}
+
 BOOLEAN UserDestroyAccelTable(PVOID Object)
 {
     ULONG_PTR ObjectAddress = (ULONG_PTR)Object;

@@ -2,7 +2,7 @@ spec2def(libtirpc.dll libtirpc/libtirpc.spec ADD_IMPORTLIB)
 
 add_definitions(-DUNICODE -D_WIN32 -DPORTMAP -D_CRT_NONSTDC_NO_DEPRECATE=1)
 
-include_directories(${REACTOS_SOURCE_DIR}/dll/3rdparty/libtirpc/tirpc)
+include_directories(${LIBERNT_SOURCE_DIR}/dll/3rdparty/libtirpc/tirpc)
 
 list(APPEND SOURCE
     src/asprintf.c
@@ -107,7 +107,7 @@ target_link_libraries(libtirpc oldnames)
 add_importlibs(libtirpc user32 advapi32 ws2_32 msvcrt kernel32 ntdll)
 add_delay_importlibs(libtirpc secur32)
 add_pch(libtirpc precomp.h SOURCE)
-add_cd_file(TARGET libtirpc DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET libtirpc DESTINATION libernt/system32 FOR all)
 
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
     target_compile_options(libtirpc PRIVATE -Wno-deprecated-non-prototype)

@@ -5,6 +5,10 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#ifndef KDBG
+#define KDBG 1
+#endif
+
 #include "ntos/kdbg/kdbcore.c"
 #include "ntos/kdbg/i386/kdbwatch.c"
 #include "ntos/kd64/kdexception.c"

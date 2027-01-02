@@ -73,6 +73,9 @@ struct audio_sample
     STREAM_TIME start_time;
     STREAM_TIME end_time;
     HANDLE update_event;
+#ifdef __LIBERNT__
+    CONDITION_VARIABLE update_cv;
+#endif
 
     struct list entry;
     DWORD length;
@@ -98,6 +101,9 @@ static void remove_queued_update(struct audio_sample *sample)
 
     list_remove(&sample->entry);
     SetEvent(sample->update_event);
+#ifdef __LIBERNT__
+    WakeAllConditionVariable(&sample->update_cv);
+#endif
 }
 
 static void flush_receive_queue(struct audio_stream *stream)
@@ -111,7 +117,11 @@ static void flush_receive_queue(struct audio_stream *stream)
 static STREAM_TIME stream_time_from_position(struct audio_stream *stream, struct queued_receive *receive)
 {
     const WAVEFORMATEX *format = (WAVEFORMATEX *)stream->mt.pbFormat;
+#ifdef __LIBERNT__
+    return receive->start_time + MulDiv(receive->position, 10000000, format->nAvgBytesPerSec);
+#else
     return receive->start_time + (receive->position * 10000000 + format->nAvgBytesPerSec / 2) / format->nAvgBytesPerSec;
+#endif
 }
 
 static void process_update(struct audio_sample *sample, struct queued_receive *receive)
@@ -129,6 +139,7 @@ static void process_update(struct audio_sample *sample, struct queued_receive *r
 
     sample->end_time = stream_time_from_position(sample->parent, receive);
 
+    /* TODO: IAudioData::GetInfo does not tell how many bytes a pending sample has so far */
     sample->update_hr = (sample->position == sample->length) ? S_OK : MS_S_PENDING;
 }
 
@@ -199,6 +210,13 @@ static ULONG WINAPI audio_sample_Release(IAudioStreamSample *iface)
     TRACE("%p decreasing refcount to %lu.\n", sample, refcount);
     if (!refcount)
     {
+#ifdef __LIBERNT__
+        EnterCriticalSection(&sample->parent->cs);
+        if (sample->update_hr == MS_S_PENDING)
+            remove_queued_update(sample);
+        LeaveCriticalSection(&sample->parent->cs);
+
+#endif
         IAMMediaStream_Release(&sample->parent->IAMMediaStream_iface);
         IAudioData_Release(sample->audio_data);
         CloseHandle(sample->update_event);
@@ -330,13 +348,38 @@ static HRESULT WINAPI audio_sample_CompletionStatus(IAudioStreamSample *iface, D
 
     TRACE("sample %p, flags %#lx, milliseconds %lu.\n", sample, flags, milliseconds);
 
+#ifndef __LIBERNT__
     if (flags)
     {
         FIXME("Unhandled flags %#lx.\n", flags);
         return E_NOTIMPL;
     }
+#endif
 
     EnterCriticalSection(&sample->parent->cs);
+
+#ifdef __LIBERNT__
+    if (flags & (COMPSTAT_NOUPDATEOK | COMPSTAT_ABORT))
+    {
+        if (sample->update_hr == MS_S_PENDING)
+        {
+            sample->update_hr = MS_S_NOUPDATE;
+            remove_queued_update(sample);
+        }
+    }
+    else if (flags & COMPSTAT_WAIT)
+    {
+        DWORD start_time = GetTickCount();
+        DWORD elapsed = 0;
+
+        while (sample->update_hr == MS_S_PENDING && elapsed < milliseconds)
+        {
+            if (!SleepConditionVariableCS(&sample->update_cv, &sample->parent->cs, milliseconds - elapsed))
+                break;
+            elapsed = GetTickCount() - start_time;
+        }
+    }
+#endif
 
     hr = sample->update_hr;
 
@@ -393,6 +436,9 @@ static HRESULT audiostreamsample_create(struct audio_stream *parent, IAudioData 
     object->audio_data = audio_data;
     IAudioData_AddRef(audio_data);
     object->update_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+#ifdef __LIBERNT__
+    InitializeConditionVariable(&object->update_cv);
+#endif
 
     *audio_stream_sample = &object->IAudioStreamSample_iface;
 
@@ -737,7 +783,11 @@ static HRESULT WINAPI audio_IAudioMediaStream_SetFormat(IAudioMediaStream *iface
     if (!format)
         return E_POINTER;
 
+#ifdef __LIBERNT__
+    if (format->wFormatTag != WAVE_FORMAT_PCM || !format->nBlockAlign)
+#else
     if (format->wFormatTag != WAVE_FORMAT_PCM)
+#endif
         return E_INVALIDARG;
 
     EnterCriticalSection(&stream->cs);
@@ -967,7 +1017,12 @@ static HRESULT WINAPI audio_sink_ReceiveConnection(IPin *iface, IPin *peer, cons
             || mt->cbFormat < sizeof(WAVEFORMATEX))
         return VFW_E_TYPE_NOT_ACCEPTED;
 
+#ifdef __LIBERNT__
+    if (((const WAVEFORMATEX *)mt->pbFormat)->wFormatTag != WAVE_FORMAT_PCM
+            || !((const WAVEFORMATEX *)mt->pbFormat)->nBlockAlign)
+#else
     if (((const WAVEFORMATEX *)mt->pbFormat)->wFormatTag != WAVE_FORMAT_PCM)
+#endif
         return E_INVALIDARG;
 
     EnterCriticalSection(&stream->cs);

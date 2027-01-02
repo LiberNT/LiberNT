@@ -48,4 +48,4 @@ add_library(ks MODULE
 set_module_type(ks kernelmodedriver ENTRYPOINT 0)
 target_link_libraries(ks libcntpr ${PSEH_LIB})
 add_importlibs(ks ntoskrnl hal)
-add_cd_file(TARGET ks DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET ks DESTINATION libernt/system32/drivers FOR all)

@@ -219,9 +219,24 @@ typedef struct tagFileStructW {
     WORD uCreationTime;
     WORD uLastAccessDate;
     WORD uLastAccessTime;
-    BYTE dummy2[4];
+    WORD cbNameOffset;
+    WORD cbLocalizedNameOffset;
     WCHAR wszName[1];
 } FileStructW;
+
+static __inline LPCWSTR _ILGetFileStructName(const FileStructW *pFileStructW)
+{
+    WORD cbOffset = pFileStructW->cbNameOffset;
+
+    /* Later versions of the block put more fields before the name; ID lists made here leave the offset zero. */
+    if (cbOffset < FIELD_OFFSET(FileStructW, wszName) || (cbOffset & 1) ||
+        cbOffset + sizeof(WCHAR) + sizeof(WORD) > pFileStructW->cbLen)
+    {
+        return pFileStructW->wszName;
+    }
+
+    return (LPCWSTR)((const BYTE *)pFileStructW + cbOffset);
+}
 
 typedef struct tagValueW
 {

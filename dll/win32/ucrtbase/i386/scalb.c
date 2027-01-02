@@ -5,9 +5,12 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#include <errno.h>
 #include <fenv.h>
 #include <float.h>
 #include <math.h>
+
+double __cdecl __acrt_report_math_error(int type, const char *name, double arg1, double arg2, double retval, int error);
 
 double __cdecl ucrt_scalb_result(double value, long scale, double result, fenv_t *env)
 {
@@ -23,6 +26,14 @@ double __cdecl ucrt_scalb_result(double value, long scale, double result, fenv_t
        NaN raises the invalid status bit even when the exception is masked,
        while Windows leaves it clear for _scalb(qnan, n). */
     if (_finite(value) && value != 0.0 && fabs(result) < DBL_MIN)
+    {
         (void)feraiseexcept(FE_UNDERFLOW | FE_INEXACT);
+        return __acrt_report_math_error(_UNDERFLOW, "ldexp", value, scale, result, 0);
+    }
     return result;
+}
+
+double __cdecl ucrt_scalb_overflow(double value, long scale, double result)
+{
+    return __acrt_report_math_error(_OVERFLOW, "ldexp", value, scale, result, ERANGE);
 }

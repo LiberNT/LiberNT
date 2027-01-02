@@ -5,9 +5,9 @@
 
 add_executable(calc_engine
     test.c
-    ${REACTOS_HOST_SOURCE_ROOT}/base/applications/calc/number.c
-    ${REACTOS_HOST_SOURCE_ROOT}/base/applications/calc/engine.c)
-target_include_directories(calc_engine PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/base/applications/calc)
+    ${LIBERNT_HOST_SOURCE_ROOT}/base/applications/calc/number.c
+    ${LIBERNT_HOST_SOURCE_ROOT}/base/applications/calc/engine.c)
+target_include_directories(calc_engine PRIVATE ${LIBERNT_HOST_SOURCE_ROOT}/base/applications/calc)
 target_compile_options(calc_engine PRIVATE -Wall -Wextra)
 target_link_libraries(calc_engine PRIVATE m)
 add_test(NAME calc.engine COMMAND calc_engine)

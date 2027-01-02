@@ -86,6 +86,7 @@ JoinRacer(VOID)
                    "no engine reset lock is left held");
 }
 
+BOOLEAN FASTCALL KeTestSpinLock(PKSPIN_LOCK Lock) { return !__atomic_load_n(Lock, __ATOMIC_ACQUIRE); }
 BOOLEAN NTAPI DxgkAcquireKmdCall(_In_ PDXGKRNL_ADAPTER CallAdapter) { (void)CallAdapter; return TRUE; }
 VOID NTAPI DxgkReleaseKmdCall(_In_ PDXGKRNL_ADAPTER CallAdapter) { (void)CallAdapter; }
 VOID NTAPI DxgkBeginKmdExclusive(_In_ PDXGKRNL_ADAPTER CallAdapter) { (void)CallAdapter; }

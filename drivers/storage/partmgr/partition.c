@@ -227,6 +227,7 @@ PartitionCreateDevice(
     partitionDevice->StackSize = FDObject->StackSize + 1;
     partitionDevice->AlignmentRequirement = FDObject->AlignmentRequirement;
     partitionDevice->Flags |= DO_DIRECT_IO;
+    PartMgrInitializeUsage(partitionDevice);
 
     if (PartitionStyle == PARTITION_STYLE_MBR)
     {
@@ -760,6 +761,7 @@ PartitionHandlePnp(
         case IRP_MN_START_DEVICE:
         {
             status = PartitionHandleStartDevice(partExt, Irp);
+            PartMgrSetStarted(&partExt->Usage, NT_SUCCESS(status));
             break;
         }
         case IRP_MN_QUERY_DEVICE_RELATIONS:
@@ -798,7 +800,7 @@ PartitionHandlePnp(
         }
         case IRP_MN_DEVICE_USAGE_NOTIFICATION:
         {
-            return ForwardIrpAndForget(DeviceObject, Irp);
+            return PartMgrNotifyUsage(DeviceObject, Irp);
         }
         default:
         {

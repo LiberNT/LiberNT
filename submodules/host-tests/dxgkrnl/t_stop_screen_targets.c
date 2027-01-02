@@ -332,6 +332,7 @@ VOID NTAPI KeBugCheckEx(ULONG Code, ULONG_PTR P1, ULONG_PTR P2, ULONG_PTR P3, UL
 
 VOID VidSchDumpEngineDiagnostics(PDXGKRNL_ADAPTER Target, BOOLEAN Full) { }
 VOID DxgkGpuVaDumpRecentEvents(VOID) { }
+VOID DxgkPresentSubmissionsOpened(PDXGKRNL_ADAPTER Target) { }
 
 /* The first step of an adapter reset, after everything that can refuse one */
 VOID DxgkPresentBeginReset(PDXGKRNL_ADAPTER Target)

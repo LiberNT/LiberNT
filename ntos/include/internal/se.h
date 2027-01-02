@@ -265,16 +265,51 @@ SepDumpAccessAndStatusList(
 
 #define SEP_SID_SET_CAPABILITIES 2
 
-typedef struct _SEP_LOWBOX_INFO
-{
-    ULONG LowBoxNumber;
-    ULONG SessionId;
-    PSID PackageSid;
-    ULONG CapabilityCount;
-    PSID_AND_ATTRIBUTES Capabilities;
-    ULONG HandleCount;
-    PVOID *Handles;
-} SEP_LOWBOX_INFO, *PSEP_LOWBOX_INFO;
+NTSTATUS
+SepReferenceLowboxNumber(
+    _In_ ULONG SessionId,
+    _In_ PSID Package,
+    _Out_ PSEP_LOWBOX_NUMBER_ENTRY *Entry);
+
+VOID
+SepShareLowboxNumber(
+    _Inout_ PSEP_LOWBOX_NUMBER_ENTRY Entry);
+
+VOID
+SepDereferenceLowboxNumber(
+    _Inout_ PSEP_LOWBOX_NUMBER_ENTRY Entry);
+
+NTSTATUS
+SepReferenceCachedHandles(
+    _Inout_ PSEP_LOGON_SESSION_REFERENCES Session,
+    _In_ const SEP_CACHED_HANDLES_ENTRY_DESCRIPTOR *Descriptor,
+    _In_ ULONG SessionId,
+    _In_ ULONG HandleCount,
+    _In_reads_opt_(HandleCount) const HANDLE *Handles,
+    _In_ KPROCESSOR_MODE HandleMode,
+    _Out_ PSEP_CACHED_HANDLES_ENTRY *Entry);
+
+VOID
+SepShareCachedHandles(
+    _Inout_ PSEP_LOGON_SESSION_REFERENCES Session,
+    _Inout_ PSEP_CACHED_HANDLES_ENTRY Entry);
+
+VOID
+SepDereferenceCachedHandles(
+    _Inout_ PSEP_LOGON_SESSION_REFERENCES Session,
+    _Inout_ PSEP_CACHED_HANDLES_ENTRY Entry);
+
+NTSTATUS
+SepSetTokenBnoIsolation(
+    _Inout_ PTOKEN Token,
+    _In_ PCUNICODE_STRING Prefix,
+    _In_ ULONG HandleCount,
+    _In_reads_(HandleCount) const HANDLE *Handles,
+    _In_ KPROCESSOR_MODE HandleMode);
+
+VOID
+SepDeleteCachedHandlesTable(
+    _Inout_ PSEP_CACHED_HANDLES_TABLE Table);
 
 typedef struct _SEP_TOKEN_ATTRIBUTES_CHANGE
 {
@@ -509,6 +544,11 @@ CODE_SEG("INIT")
 VOID
 NTAPI
 SepInitPrivileges(VOID);
+
+PTOKEN
+NTAPI
+SepQueryDecidingToken(
+    _In_ PSECURITY_SUBJECT_CONTEXT SubjectContext);
 
 BOOLEAN
 NTAPI
@@ -830,24 +870,26 @@ SepDeleteToken(
     _In_ PVOID ObjectBody);
 
 VOID
-SepDropTokenGroup(
-    _Inout_ PTOKEN Token,
-    _In_ ULONG Index);
-
-VOID
-SepDropTokenPrivilege(
-    _Inout_ PTOKEN Token,
-    _In_ ULONG Index);
+SepRenewSidHash(
+    _Inout_ PTOKEN Token);
 
 ULONG
 NTAPI
 SepGetTokenIntegrityRid(
     _In_ PACCESS_TOKEN Token);
 
+#define SEP_DYNAMIC_CHARGE 4096
+
+ULONG
+SepChangeableLength(
+    _In_opt_ PSID PrimaryGroup,
+    _In_opt_ PACL DefaultDacl);
+
 NTSTATUS
-SepGrowChangeablePart(
+SepWriteChangeablePart(
     _Inout_ PTOKEN Token,
-    _In_ ULONG Needed);
+    _In_opt_ PSID PrimaryGroup,
+    _In_opt_ PACL DefaultDacl);
 
 CODE_SEG("INIT")
 BOOLEAN
@@ -861,6 +903,48 @@ SepMarkLessPrivilegedAppContainer(
 VOID
 SepNoteTokenPrivilegeFlags(
     _Inout_ PTOKEN Token);
+
+#define SEP_MAX_PRIVILEGE_ENTRIES 66
+#define SEP_PRIVILEGE_BIT(Privilege) (1ULL << (Privilege))
+
+/* Windows 11 looks at the low six bits alone when a privilege is adjusted or checked */
+FORCEINLINE
+ULONG64
+SepPrivilegeBit(
+    _In_ const LUID *Privilege)
+{
+    return SEP_PRIVILEGE_BIT(Privilege->LowPart & 63);
+}
+
+/* A client that may only be identified is known to the thread that wears its token, but not acted for */
+FORCEINLINE
+BOOLEAN
+SepCanActForClient(
+    _In_ const SECURITY_SUBJECT_CONTEXT *Subject)
+{
+    return Subject->ClientToken == NULL || Subject->ImpersonationLevel >= SecurityImpersonation;
+}
+
+NTSTATUS
+SepPackPrivileges(
+    _In_reads_(Count) const LUID_AND_ATTRIBUTES *Privileges,
+    _In_ ULONG Count,
+    _Out_ PSEP_TOKEN_PRIVILEGES Packed);
+
+ULONG
+SepCountPrivileges(
+    _In_ ULONG64 Privileges);
+
+ULONG
+SepPrivilegeAttributes(
+    _In_ const SEP_TOKEN_PRIVILEGES *Privileges,
+    _In_ ULONG64 Bit);
+
+VOID
+SepListPrivileges(
+    _In_ const SEP_TOKEN_PRIVILEGES *Privileges,
+    _In_ ULONG64 Listed,
+    _Out_ PLUID_AND_ATTRIBUTES List);
 
 ULONG
 NTAPI
@@ -876,10 +960,17 @@ SepLimitGroups(
     _Inout_updates_(Count) PSID_AND_ATTRIBUTES Groups,
     _In_ ULONG Count);
 
-BOOLEAN
-SepLimitedTokenKeeps(
-    _In_ const LUID *Privilege,
+ULONG64
+SepLimitedTokenPrivileges(
     _In_ BOOLEAN LostGroup);
+
+ULONG64
+SepPrivilegesAllowedByIntegrity(
+    _In_ PTOKEN Token);
+
+VOID
+SepLimitPrivilegesToIntegrity(
+    _Inout_ PTOKEN Token);
 
 BOOLEAN
 SepTokenIsElevated(

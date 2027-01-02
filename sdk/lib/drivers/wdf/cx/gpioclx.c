@@ -8,7 +8,6 @@
 #include "classlibrary.h"
 #include <gpio.h>
 #include <gpioclx.h>
-#include <acpiioct.h>
 #include <initguid.h>
 #include <libernt/drivers/reshubio.h>
 #include <libernt/drivers/acpigpio.h>
@@ -38,6 +37,9 @@ typedef struct _GPIOCLX_BANK
     KIRQL OldIrql;
     ULONG64 EnabledMask;
     ULONG64 PendingMask;
+    ULONG64 EventMask;
+    ULONG64 RunningMask;
+    PACPI_GPIO_EVENT Events[64];
 } GPIOCLX_BANK, *PGPIOCLX_BANK;
 
 typedef struct _GPIOCLX_INTERRUPT_CONTEXT
@@ -232,6 +234,34 @@ GpioCxLowestPin(
 }
 
 static
+VOID
+GpioCxEventParameters(
+    _In_ PGPIOCLX_BANK Bank,
+    _In_ PIN_NUMBER Pin,
+    _In_ PACPI_GPIO_EVENT Event,
+    _Out_ GPIO_ENABLE_INTERRUPT_PARAMETERS *Params)
+{
+    USHORT Flags = Event->InterruptFlags;
+
+    ASSERT(Pin < Bank->Device->Info.NumberOfPinsPerBank);
+    ASSERT(Event->Pin == (ULONG)Bank->BankId * Bank->Device->Info.NumberOfPinsPerBank + Pin);
+    RtlZeroMemory(Params, sizeof(*Params));
+    Params->BankId = Bank->BankId;
+    Params->PinNumber = Pin;
+    Params->InterruptMode = (Flags & GPIOCLX_ACPI_INT_EDGE) ? Latched : LevelSensitive;
+    if ((Flags & GPIOCLX_ACPI_INT_POLARITY_MASK) == GPIOCLX_ACPI_INT_POLARITY_LOW)
+        Params->Polarity = InterruptActiveLow;
+    else if ((Flags & GPIOCLX_ACPI_INT_POLARITY_MASK) == GPIOCLX_ACPI_INT_POLARITY_BOTH)
+        Params->Polarity = InterruptActiveBoth;
+    else
+        Params->Polarity = InterruptActiveHigh;
+    Params->PullConfiguration = Event->PullConfiguration;
+    Params->DebounceTimeout = Event->DebounceTimeout;
+    Params->VendorDataLength = Event->VendorDataLength;
+    Params->VendorData = Event->VendorDataLength ? Event->VendorData : NULL;
+}
+
+static
 BOOLEAN
 GpioCxServiceBank(
     _In_ PGPIOCLX_BANK Bank)
@@ -255,8 +285,11 @@ GpioCxServiceBank(
 
     RtlZeroMemory(&Query, sizeof(Query));
     Query.BankId = Bank->BankId;
-    Query.EnabledMask = Bank->EnabledMask;
+    Query.EnabledMask = Bank->EnabledMask & ~(Bank->PendingMask | Bank->RunningMask);
+    if (!Query.EnabledMask)
+        return FALSE;
     Status = Packet->CLIENT_QueryActiveInterrupts(Context, &Query);
+    Query.ActiveMask &= Query.EnabledMask;
     if (!NT_SUCCESS(Status) || Query.ActiveMask == 0)
         return FALSE;
 
@@ -265,19 +298,28 @@ GpioCxServiceBank(
         RtlZeroMemory(&Mask, sizeof(Mask));
         Mask.BankId = Bank->BankId;
         Mask.PinMask = Query.ActiveMask;
-        Packet->CLIENT_MaskInterrupts(Context, &Mask);
+        Status = Packet->CLIENT_MaskInterrupts(Context, &Mask);
+        if (!NT_SUCCESS(Status) && !Mask.FailedMask)
+            return FALSE;
+        Query.ActiveMask &= ~Mask.FailedMask;
+        if (!Query.ActiveMask)
+            return FALSE;
     }
 
-    if (Packet->CLIENT_ClearActiveInterrupts != NULL)
+    if (!Device->Info.Flags.ActiveInterruptsAutoClearOnRead && Packet->CLIENT_ClearActiveInterrupts != NULL)
     {
         RtlZeroMemory(&Clear, sizeof(Clear));
         Clear.BankId = Bank->BankId;
         Clear.ClearActiveMask = Query.ActiveMask;
-        Packet->CLIENT_ClearActiveInterrupts(Context, &Clear);
+        Status = Packet->CLIENT_ClearActiveInterrupts(Context, &Clear);
+        if (!NT_SUCCESS(Status) && !Clear.FailedClearMask)
+            Clear.FailedClearMask = Query.ActiveMask;
+        Bank->EnabledMask &= ~(Clear.FailedClearMask & Query.ActiveMask & Bank->EventMask);
+        Query.ActiveMask &= ~Clear.FailedClearMask;
     }
 
     {
-        ULONG64 Active = Query.ActiveMask;
+        ULONG64 Active = Query.ActiveMask & ~Bank->EventMask;
 
         while (Active != 0)
         {
@@ -302,7 +344,8 @@ GpioCxServiceBank(
         }
     }
 
-    Bank->PendingMask |= Query.ActiveMask;
+    Bank->PendingMask |= Query.ActiveMask & Bank->EventMask;
+    ASSERT(!(Bank->PendingMask & Bank->RunningMask));
     return TRUE;
 }
 
@@ -315,17 +358,24 @@ GpioCxEvtInterruptIsr(
 {
     PGPIOCLX_DEVICE_CONTEXT Device = GpioCxGetInterruptContext(Interrupt)->Bank->Device;
     BOOLEAN Handled = FALSE;
+    BOOLEAN Queue = FALSE;
     USHORT Index;
 
     UNREFERENCED_PARAMETER(MessageId);
 
     for (Index = 0; Index < Device->BankCount; Index++)
     {
-        if (Device->Banks[Index].Interrupt == Interrupt && GpioCxServiceBank(&Device->Banks[Index]))
+        PGPIOCLX_BANK Bank = &Device->Banks[Index];
+
+        if (Bank->Interrupt == Interrupt && GpioCxServiceBank(Bank))
+        {
             Handled = TRUE;
+            if (Bank->PendingMask)
+                Queue = TRUE;
+        }
     }
-    if (Handled)
-        WdfInterruptQueueDpcForIsr(Interrupt);
+    if (Queue)
+        WdfInterruptQueueWorkItemForIsr(Interrupt);
     return Handled;
 }
 
@@ -387,7 +437,7 @@ GpioCxApplyInterruptLine(
         return;
     Bank = &Device->Banks[Line.BankId];
     LineNumber = (ULONG)Line.BankId * PinsPerBank + Line.Pins[0];
-    if (LineNumber >= GPIOCLX_MAX_LINES)
+    if (LineNumber >= GPIOCLX_MAX_LINES || Line.Pins[0] >= 64)
         return;
 
     if (Enable)
@@ -403,9 +453,6 @@ GpioCxApplyInterruptLine(
         Params.Polarity = Polarity;
         Params.PullConfiguration = Line.PullConfiguration;
         Params.DebounceTimeout = Line.DebounceTimeout;
-        Device->LineMode[LineNumber] = (UCHAR)Mode;
-        Device->LinePolarity[LineNumber] = (UCHAR)Polarity;
-        Device->LineGsiv[LineNumber] = Gsiv;
 
         /*
          * CLIENT_EnableInterrupt runs at PASSIVE_LEVEL and owns the
@@ -414,6 +461,15 @@ GpioCxApplyInterruptLine(
          * under that lock, but do not hold it across the client callback.
          */
         GpioCxAcquireBankLock(Device, Bank->BankId);
+        if ((Bank->EventMask & (1ULL << Params.PinNumber)) ||
+            (Device->LineGsiv[LineNumber] && Device->LineGsiv[LineNumber] != Gsiv))
+        {
+            GpioCxReleaseBankLock(Device, Bank->BankId);
+            return;
+        }
+        Device->LineMode[LineNumber] = (UCHAR)Mode;
+        Device->LinePolarity[LineNumber] = (UCHAR)Polarity;
+        Device->LineGsiv[LineNumber] = Gsiv;
         Bank->EnabledMask |= 1ULL << Params.PinNumber;
         GpioCxReleaseBankLock(Device, Bank->BankId);
         Status = Device->Packet->CLIENT_EnableInterrupt(Device->Controller->Context, &Params);
@@ -421,8 +477,8 @@ GpioCxApplyInterruptLine(
         {
             GpioCxAcquireBankLock(Device, Bank->BankId);
             Bank->EnabledMask &= ~(1ULL << Params.PinNumber);
-            GpioCxReleaseBankLock(Device, Bank->BankId);
             Device->LineGsiv[LineNumber] = 0;
+            GpioCxReleaseBankLock(Device, Bank->BankId);
         }
     }
     else
@@ -434,13 +490,20 @@ GpioCxApplyInterruptLine(
         RtlZeroMemory(&Params, sizeof(Params));
         Params.BankId = Bank->BankId;
         Params.PinNumber = Line.Pins[0];
+        GpioCxAcquireBankLock(Device, Bank->BankId);
+        if ((Bank->EventMask & (1ULL << Params.PinNumber)) || Device->LineGsiv[LineNumber] != Gsiv)
+        {
+            GpioCxReleaseBankLock(Device, Bank->BankId);
+            return;
+        }
+        GpioCxReleaseBankLock(Device, Bank->BankId);
         Status = Device->Packet->CLIENT_DisableInterrupt(Device->Controller->Context, &Params);
         if (NT_SUCCESS(Status))
         {
             GpioCxAcquireBankLock(Device, Bank->BankId);
             Bank->EnabledMask &= ~(1ULL << Params.PinNumber);
-            GpioCxReleaseBankLock(Device, Bank->BankId);
             Device->LineGsiv[LineNumber] = 0;
+            GpioCxReleaseBankLock(Device, Bank->BankId);
         }
     }
 }
@@ -496,14 +559,13 @@ GpioCxQueueInterruptLine(
     KIRQL OldIrql;
     BOOLEAN Queue = FALSE;
 
-    if (Device->WorkItem == NULL || !Device->Started)
-        return STATUS_INVALID_DEVICE_STATE;
     KeAcquireSpinLock(&Device->PendingLock, &OldIrql);
     if (!Device->LinesReady)
     {
         KeReleaseSpinLock(&Device->PendingLock, OldIrql);
         return STATUS_INVALID_DEVICE_STATE;
     }
+    ASSERT(Device->WorkItem != NULL);
     if (Device->PendingCount >= RTL_NUMBER_OF(Device->Pending))
     {
         KeReleaseSpinLock(&Device->PendingLock, OldIrql);
@@ -562,36 +624,27 @@ GpioCxRegisterSecondaryController(
     ULONG Length = 0;
     NTSTATUS Status;
 
-    if (Device->HalRegistered)
-        return;
-
-    Device->Pdo = WdfDeviceWdmGetPhysicalDevice(DeviceHandle);
-    if (Device->WorkItem == NULL)
+    ASSERT(Device->WorkItem != NULL);
+    if (!Device->HalRegistered)
     {
-        KeInitializeSpinLock(&Device->PendingLock);
-        KeInitializeEvent(&Device->WorkIdle, NotificationEvent, TRUE);
-        Device->WorkItem = IoAllocateWorkItem(WdfDeviceWdmGetDeviceObject(DeviceHandle));
-        if (Device->WorkItem == NULL)
+        Device->Pdo = WdfDeviceWdmGetPhysicalDevice(DeviceHandle);
+        RtlZeroMemory(&Device->HalInfo, sizeof(Device->HalInfo));
+        Status = HalQuerySystemInformation(HalSecondaryInterruptInformation, sizeof(Device->HalInfo), &Device->HalInfo, &Length);
+        if (!NT_SUCCESS(Status))
             return;
+        Status = IoGetDeviceProperty(Device->Pdo, DevicePropertyPhysicalDeviceObjectName, sizeof(NameBuffer), NameBuffer, &Length);
+        if (!NT_SUCCESS(Status))
+            return;
+        Name.Buffer = NameBuffer;
+        Name.Length = (USHORT)(Length >= sizeof(WCHAR) ? Length - sizeof(WCHAR) : 0);
+        Name.MaximumLength = sizeof(NameBuffer);
+        Owner.Buffer = Device->OwnerName;
+        Owner.Length = 0;
+        Owner.MaximumLength = sizeof(Device->OwnerName);
+        if (!NT_SUCCESS(RtlUnicodeStringToAnsiString(&Owner, &Name, FALSE)))
+            return;
+        Device->OwnerNameLength = Owner.Length;
     }
-
-    RtlZeroMemory(&Device->HalInfo, sizeof(Device->HalInfo));
-    Status = HalQuerySystemInformation(HalSecondaryInterruptInformation, sizeof(Device->HalInfo), &Device->HalInfo, &Length);
-    if (!NT_SUCCESS(Status))
-        return;
-
-    Status = IoGetDeviceProperty(Device->Pdo, DevicePropertyPhysicalDeviceObjectName, sizeof(NameBuffer), NameBuffer, &Length);
-    if (!NT_SUCCESS(Status))
-        return;
-    Name.Buffer = NameBuffer;
-    Name.Length = (USHORT)(Length >= sizeof(WCHAR) ? Length - sizeof(WCHAR) : 0);
-    Name.MaximumLength = sizeof(NameBuffer);
-    Owner.Buffer = Device->OwnerName;
-    Owner.Length = 0;
-    Owner.MaximumLength = sizeof(Device->OwnerName);
-    if (!NT_SUCCESS(RtlUnicodeStringToAnsiString(&Owner, &Name, FALSE)))
-        return;
-    Device->OwnerNameLength = Owner.Length;
 
     RtlZeroMemory(&Interface, sizeof(Interface));
     Interface.Size = sizeof(Interface);
@@ -626,7 +679,7 @@ GpioCxUnregisterSecondaryController(
 static
 VOID
 NTAPI
-GpioCxEvtInterruptDpc(
+GpioCxEvtInterruptWorkItem(
     _In_ WDFINTERRUPT Interrupt,
     _In_ WDFOBJECT AssociatedObject)
 {
@@ -634,14 +687,155 @@ GpioCxEvtInterruptDpc(
     USHORT Index;
 
     UNREFERENCED_PARAMETER(AssociatedObject);
-
-    WdfInterruptAcquireLock(Interrupt);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     for (Index = 0; Index < Device->BankCount; Index++)
     {
-        if (Device->Banks[Index].Interrupt == Interrupt)
-            Device->Banks[Index].PendingMask = 0;
+        PGPIOCLX_BANK Bank = &Device->Banks[Index];
+        ULONG64 Pending;
+
+        if (Bank->Interrupt != Interrupt)
+            continue;
+        WdfInterruptAcquireLock(Interrupt);
+        Pending = Bank->PendingMask;
+        while (Pending & Bank->PendingMask)
+        {
+            PIN_NUMBER Pin = (PIN_NUMBER)GpioCxLowestPin(Pending & Bank->PendingMask);
+            ULONG64 Bit = 1ULL << Pin;
+            BOOLEAN Edge;
+            USHORT Line;
+            NTSTATUS Status;
+
+            ASSERT(Bank->EventMask & Bit);
+            ASSERT(Bank->Events[Pin] != NULL);
+            ASSERT(!(Bank->RunningMask & Bit));
+            Pending &= ~Bit;
+            Bank->PendingMask &= ~Bit;
+            Bank->RunningMask |= Bit;
+            Line = Bank->Events[Pin]->Pin;
+            Edge = (Bank->Events[Pin]->InterruptFlags & GPIOCLX_ACPI_INT_EDGE) != 0;
+            WdfInterruptReleaseLock(Interrupt);
+            Status = Device->RegionInterface.DispatchEvent(Device->RegionInterface.Context, Line, Edge);
+            WdfInterruptAcquireLock(Interrupt);
+            ASSERT(Bank->RunningMask & Bit);
+            Bank->RunningMask &= ~Bit;
+            if (Bank->EventMask & Bit)
+            {
+                GPIO_ENABLE_INTERRUPT_PARAMETERS Unmask;
+
+                ASSERT(Bank->Events[Pin] != NULL);
+                ASSERT(Bank->Events[Pin]->Pin == Line);
+                if (NT_SUCCESS(Status))
+                {
+                    GpioCxEventParameters(Bank, Pin, Bank->Events[Pin], &Unmask);
+                    Status = Device->Packet->CLIENT_UnmaskInterrupt(Device->Controller->Context, &Unmask);
+                }
+                if (!NT_SUCCESS(Status))
+                    Bank->EnabledMask &= ~Bit;
+            }
+        }
+        WdfInterruptReleaseLock(Interrupt);
     }
-    WdfInterruptReleaseLock(Interrupt);
+}
+
+static
+VOID
+GpioCxEnableEvents(
+    _In_ PGPIOCLX_DEVICE_CONTEXT Device)
+{
+    PGPIO_CLIENT_REGISTRATION_PACKET Packet = Device->Packet;
+    USHORT PinsPerBank = Device->Info.NumberOfPinsPerBank;
+    PACPI_GPIO_EVENT Events, Event;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Device->Started);
+    if (!Device->RegionConnected || !Device->RegionInterface.QueryEvents || !Device->RegionInterface.DispatchEvent ||
+        !Packet->CLIENT_EnableInterrupt || !Packet->CLIENT_DisableInterrupt || !Packet->CLIENT_QueryActiveInterrupts ||
+        !Packet->CLIENT_MaskInterrupts || !Packet->CLIENT_UnmaskInterrupt ||
+        (!Device->Info.Flags.ActiveInterruptsAutoClearOnRead && !Packet->CLIENT_ClearActiveInterrupts) ||
+        !PinsPerBank || PinsPerBank > 64)
+        return;
+
+    Status = Device->RegionInterface.QueryEvents(Device->RegionInterface.Context, Device->Info.TotalPins, &Events);
+    if (!NT_SUCCESS(Status))
+        return;
+    while ((Event = Events) != NULL)
+    {
+        GPIO_ENABLE_INTERRUPT_PARAMETERS Params;
+        BANK_ID Id = Event->Pin / PinsPerBank;
+        PIN_NUMBER Pin = Event->Pin % PinsPerBank;
+        ULONG64 Bit = 1ULL << Pin;
+        PGPIOCLX_BANK Bank;
+
+        Events = Event->Next;
+        Event->Next = NULL;
+        if (Event->Pin < Device->Info.TotalPins && Id < Device->BankCount && Device->Banks[Id].Interrupt)
+        {
+            Bank = &Device->Banks[Id];
+            GpioCxEventParameters(Bank, Pin, Event, &Params);
+            WdfInterruptAcquireLock(Bank->Interrupt);
+            if (!((Bank->EnabledMask | Bank->EventMask | Bank->RunningMask) & Bit))
+            {
+                ASSERT(!Bank->Events[Pin]);
+                Bank->Events[Pin] = Event;
+                Bank->EventMask |= Bit;
+                Bank->EnabledMask |= Bit;
+                WdfInterruptReleaseLock(Bank->Interrupt);
+                Status = Packet->CLIENT_EnableInterrupt(Device->Controller->Context, &Params);
+                if (NT_SUCCESS(Status))
+                    continue;
+
+                WdfInterruptAcquireLock(Bank->Interrupt);
+                ASSERT(Bank->Events[Pin] == Event);
+                Bank->Events[Pin] = NULL;
+                Bank->EventMask &= ~Bit;
+                Bank->EnabledMask &= ~Bit;
+                Bank->PendingMask &= ~Bit;
+            }
+            WdfInterruptReleaseLock(Bank->Interrupt);
+        }
+        ExFreePoolWithTag(Event, ACPI_GPIO_EVENT_TAG);
+    }
+}
+
+static
+VOID
+GpioCxDisableEvents(
+    _In_ PGPIOCLX_DEVICE_CONTEXT Device)
+{
+    USHORT Index;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    for (Index = 0; Index < Device->BankCount; Index++)
+    {
+        PGPIOCLX_BANK Bank = &Device->Banks[Index];
+
+        if (!Bank->Interrupt)
+            continue;
+        WdfInterruptAcquireLock(Bank->Interrupt);
+        while (Bank->EventMask)
+        {
+            GPIO_DISABLE_INTERRUPT_PARAMETERS Params;
+            PIN_NUMBER Pin = (PIN_NUMBER)GpioCxLowestPin(Bank->EventMask);
+            ULONG64 Bit = 1ULL << Pin;
+            PACPI_GPIO_EVENT Event = Bank->Events[Pin];
+
+            ASSERT(Event != NULL);
+            Bank->Events[Pin] = NULL;
+            Bank->EventMask &= ~Bit;
+            Bank->EnabledMask &= ~Bit;
+            Bank->PendingMask &= ~Bit;
+            WdfInterruptReleaseLock(Bank->Interrupt);
+            RtlZeroMemory(&Params, sizeof(Params));
+            Params.BankId = Bank->BankId;
+            Params.PinNumber = Pin;
+            Device->Packet->CLIENT_DisableInterrupt(Device->Controller->Context, &Params);
+            ExFreePoolWithTag(Event, ACPI_GPIO_EVENT_TAG);
+            WdfInterruptAcquireLock(Bank->Interrupt);
+        }
+        ASSERT(!Bank->PendingMask);
+        WdfInterruptReleaseLock(Bank->Interrupt);
+    }
 }
 
 static
@@ -651,6 +845,13 @@ GpioCxFreeBanks(
 {
     if (Device->Banks != NULL)
     {
+        USHORT Index;
+        for (Index = 0; Index < Device->BankCount; ++Index)
+        {
+            ASSERT(!Device->Banks[Index].EventMask);
+            ASSERT(!Device->Banks[Index].PendingMask);
+            ASSERT(!Device->Banks[Index].RunningMask);
+        }
         ExFreePoolWithTag(Device->Banks, WDFCX_TAG);
         Device->Banks = NULL;
     }
@@ -780,7 +981,9 @@ GpioCxCreateBanks(
             continue;
         Bank->Gsiv = Raw->u.Interrupt.Vector;
 
-        WDF_INTERRUPT_CONFIG_INIT(&InterruptConfig, GpioCxEvtInterruptIsr, GpioCxEvtInterruptDpc);
+        WDF_INTERRUPT_CONFIG_INIT(&InterruptConfig, GpioCxEvtInterruptIsr, NULL);
+        InterruptConfig.EvtInterruptWorkItem = GpioCxEvtInterruptWorkItem;
+        InterruptConfig.PassiveHandling = !Device->Info.Flags.MemoryMappedController;
         InterruptConfig.InterruptRaw = Raw;
         InterruptConfig.InterruptTranslated = Translated;
         InterruptConfig.AutomaticSerialization = FALSE;
@@ -908,15 +1111,24 @@ GpioCxEvtPreD0EntryPostHardwareEnabled(
     _In_ WDF_POWER_DEVICE_STATE PreviousState)
 {
     PGPIOCLX_DEVICE_CONTEXT Device = GpioCxGetDeviceContext(DeviceHandle);
+    KIRQL OldIrql;
 
     UNREFERENCED_PARAMETER(PreviousState);
 
     if (Device == NULL || !Device->Started)
         return STATUS_SUCCESS;
 
-    Device->LinesReady = TRUE;
-    GpioCxRegisterSecondaryController(DeviceHandle, Device);
     GpioCxConnectRegion(Device);
+    GpioCxEnableEvents(Device);
+    if (!Device->WorkItem)
+        Device->WorkItem = IoAllocateWorkItem(WdfDeviceWdmGetDeviceObject(DeviceHandle));
+    if (!Device->WorkItem)
+        return STATUS_SUCCESS;
+
+    KeAcquireSpinLock(&Device->PendingLock, &OldIrql);
+    Device->LinesReady = TRUE;
+    KeReleaseSpinLock(&Device->PendingLock, OldIrql);
+    GpioCxRegisterSecondaryController(DeviceHandle, Device);
     return STATUS_SUCCESS;
 }
 
@@ -935,19 +1147,13 @@ GpioCxEvtPreD0ExitPreHardwareDisabled(
     if (Device == NULL)
         return STATUS_SUCCESS;
 
-    GpioCxDisconnectRegion(Device);
-
-    if (Device->WorkItem == NULL)
-    {
-        Device->LinesReady = FALSE;
-        return STATUS_SUCCESS;
-    }
-
     KeAcquireSpinLock(&Device->PendingLock, &OldIrql);
     Device->LinesReady = FALSE;
     Device->PendingCount = 0;
     KeReleaseSpinLock(&Device->PendingLock, OldIrql);
     KeWaitForSingleObject(&Device->WorkIdle, Executive, KernelMode, FALSE, NULL);
+    GpioCxDisableEvents(Device);
+    GpioCxDisconnectRegion(Device);
     return STATUS_SUCCESS;
 }
 
@@ -1704,48 +1910,6 @@ GpioCxDdiProcessAddDevicePreDeviceCreate(
 
 static
 NTSTATUS
-GpioCxEvaluateAcpiEventInformation(
-    _In_ WDFDEVICE DeviceHandle)
-{
-    PDEVICE_OBJECT Target = WdfDeviceWdmGetAttachedDevice(DeviceHandle);
-    ACPI_EVAL_INPUT_BUFFER Input;
-    ACPI_EVAL_OUTPUT_BUFFER Output;
-    IO_STATUS_BLOCK IoStatus;
-    KEVENT Event;
-    PIRP Irp;
-    NTSTATUS Status;
-
-    RtlZeroMemory(&Input, sizeof(Input));
-    Input.Signature = ACPI_EVAL_INPUT_BUFFER_SIGNATURE;
-    Input.MethodName[0] = '_';
-    Input.MethodName[1] = 'A';
-    Input.MethodName[2] = 'E';
-    Input.MethodName[3] = 'I';
-
-    KeInitializeEvent(&Event, NotificationEvent, FALSE);
-    Irp = IoBuildDeviceIoControlRequest(IOCTL_ACPI_EVAL_METHOD,
-                                        Target,
-                                        &Input,
-                                        sizeof(Input),
-                                        &Output,
-                                        sizeof(Output),
-                                        FALSE,
-                                        &Event,
-                                        &IoStatus);
-    if (Irp == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    Status = IoCallDriver(Target, Irp);
-    if (Status == STATUS_PENDING)
-    {
-        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
-        Status = IoStatus.Status;
-    }
-    return Status;
-}
-
-static
-NTSTATUS
 NTAPI
 GpioCxDdiProcessAddDevicePostDeviceCreate(
     _In_ WDFDRIVER Driver,
@@ -1764,25 +1928,22 @@ GpioCxDdiProcessAddDevicePostDeviceCreate(
     if (DriverContext == NULL || !DriverContext->Registered || Device == NULL)
         return STATUS_INVALID_DEVICE_STATE;
 
-    Status = GpioCxEvaluateAcpiEventInformation(DeviceHandle);
-    if (Status == STATUS_INVALID_DEVICE_REQUEST)
-        return Status;
-
     Device->Driver = Driver;
     Device->Packet = &DriverContext->Packet;
+    KeInitializeSpinLock(&Device->PendingLock);
+    KeInitializeEvent(&Device->WorkIdle, NotificationEvent, TRUE);
     KeInitializeSpinLock(&Device->FallbackLock);
     KeInitializeMutex(&Device->RegionLock, 0);
     InitializeListHead(&Device->RegionConnections);
 
     /* Only an ACPI controller answers; a device tree one has no GeneralPurposeIo regions */
-    if (!NT_SUCCESS(WdfFdoQueryForInterface(DeviceHandle,
-                                            &GUID_ACPI_GPIO_REGION_INTERFACE,
-                                            (PINTERFACE)&Device->RegionInterface,
-                                            sizeof(Device->RegionInterface),
-                                            ACPI_GPIO_REGION_INTERFACE_VERSION,
-                                            NULL)))
+    Status = WdfFdoQueryForInterface(DeviceHandle, &GUID_ACPI_GPIO_REGION_INTERFACE, (PINTERFACE)&Device->RegionInterface, sizeof(Device->RegionInterface), ACPI_GPIO_REGION_INTERFACE_VERSION, NULL);
+    if (!NT_SUCCESS(Status))
     {
         RtlZeroMemory(&Device->RegionInterface, sizeof(Device->RegionInterface));
+        Status = WdfFdoQueryForInterface(DeviceHandle, &GUID_ACPI_GPIO_REGION_INTERFACE, (PINTERFACE)&Device->RegionInterface, ACPI_GPIO_REGION_INTERFACE_V1_SIZE, 1, NULL);
+        if (!NT_SUCCESS(Status))
+            RtlZeroMemory(&Device->RegionInterface, sizeof(Device->RegionInterface));
     }
 
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&QueueConfig, WdfIoQueueDispatchSequential);

@@ -12,4 +12,4 @@ add_library(perfdisk MODULE
 set_module_type(perfdisk win32dll)
 target_link_libraries(perfdisk perfprov)
 add_importlibs(perfdisk msvcrt kernel32 ntdll)
-add_cd_file(TARGET perfdisk DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET perfdisk DESTINATION libernt/system32 FOR all)

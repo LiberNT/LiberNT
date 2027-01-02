@@ -5,6 +5,10 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+#ifndef KDBG
+#define KDBG 1
+#endif
+
 #include "ntos/mm/pool/debug/poolkdbg.c"
 #include <hostrt.h>
 #include <stdarg.h>
@@ -23,7 +27,7 @@ VOID KdbpPrint(_In_ PSTR Format, ...)
     va_list Args;
 
     va_start(Args, Format);
-    vsnprintf(Printed + Used, sizeof(Printed) - Used, Format, Args);
+    _vsnprintf(Printed + Used, sizeof(Printed) - Used, Format, Args);
     va_end(Args);
 }
 

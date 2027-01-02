@@ -472,14 +472,14 @@ static HRESULT STDMETHODCALLTYPE d2d_command_list_Close(ID2D1CommandList *iface)
 {
     struct d2d_command_list *command_list = impl_from_ID2D1CommandList(iface);
 
-    FIXME("iface %p stub.\n", iface);
+    TRACE("iface %p.\n", iface);
 
-    if (command_list->state != D2D_COMMAND_LIST_STATE_OPEN)
+    if (command_list->state != D2D_COMMAND_LIST_STATE_INITIAL && command_list->state != D2D_COMMAND_LIST_STATE_OPEN)
         return D2DERR_WRONG_STATE;
 
     command_list->state = D2D_COMMAND_LIST_STATE_CLOSED;
-
-    /* FIXME: reset as a target */
+    if (command_list->context)
+        ID2D1DeviceContext6_SetTarget(&command_list->context->ID2D1DeviceContext6_iface, NULL);
 
     return S_OK;
 }
@@ -631,6 +631,8 @@ void d2d_command_list_set_primitive_blend(struct d2d_command_list *command_list,
     command = d2d_command_list_require_space(command_list, sizeof(*command));
     command->c.op = D2D_COMMAND_SET_PRIMITIVE_BLEND;
     command->primitive_blend = primitive_blend;
+    if (primitive_blend != D2D1_PRIMITIVE_BLEND_SOURCE_OVER)
+        command_list->isolated = TRUE;
 }
 
 void d2d_command_list_set_unit_mode(struct d2d_command_list *command_list, D2D1_UNIT_MODE mode)
@@ -743,6 +745,18 @@ void d2d_command_list_pop_layer(struct d2d_command_list *command_list)
 void d2d_command_list_clear(struct d2d_command_list *command_list, const D2D1_COLOR_F *color)
 {
     struct d2d_command_clear *command;
+    const struct d2d_command *previous;
+    size_t offset;
+
+    /* Clearing a list that is still empty to nothing needs no layer when the list is drawn */
+    if (color && color->a != 0.0f)
+        command_list->isolated = TRUE;
+    for (offset = 0; offset < command_list->size && !command_list->isolated; offset += previous->size)
+    {
+        previous = (const struct d2d_command *)((const char *)command_list->data + offset);
+        if (previous->op >= D2D_COMMAND_CLEAR)
+            command_list->isolated = TRUE;
+    }
 
     command = d2d_command_list_require_space(command_list, sizeof(*command));
     command->c.op = D2D_COMMAND_CLEAR;
@@ -981,7 +995,8 @@ void d2d_command_list_draw_glyph_run(struct d2d_command_list *command_list,
         memset(d, 0, sizeof(*d));
         data += sizeof(*d);
 
-        d2d_command_list_write_field(&data, &d->localeName, run_desc->localeName, (wcslen(run_desc->localeName) + 1) * sizeof(*run_desc->localeName));
+        if (run_desc->localeName)
+            d2d_command_list_write_field(&data, &d->localeName, run_desc->localeName, (wcslen(run_desc->localeName) + 1) * sizeof(*run_desc->localeName));
         d2d_command_list_write_field(&data, &d->string, run_desc->string, run_desc->stringLength * sizeof(*run_desc->string));
         d->stringLength = run_desc->stringLength;
         d2d_command_list_write_field(&data, &d->clusterMap, run_desc->clusterMap, run_desc->stringLength * sizeof(*run_desc->clusterMap));

@@ -90,6 +90,7 @@ static VOID DxgkpVidMmReleaseSegmentPlacement(_In_ PDXGKVMM_ALLOCATION Allocatio
 static BOOLEAN DxgkpVidMmFollowPlacement(_In_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmDropSegmentCpuMapping(_In_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmReleaseSystemBacking(_In_ PDXGKVMM_ALLOCATION Allocation);
+static VOID DxgkpVidMmRetireUnfinishedBacking(_Inout_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmFinalizeAllocation(_In_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmFreeRetiredBacking(_In_ PDXGKVMM_RETIRED_BACKING Retired);
 static VOID DxgkpVidMmDestroyUserMappingStorage(_In_ PDXGKVMM_USER_MAPPING Mapping);
@@ -154,7 +155,7 @@ static VOID DxgkpVidMmQuarantineDestroyBatch(_In_ struct _DXGKVMM_DESTROY_BATCH 
 static BOOLEAN DxgkpVidMmTryCommitDestroyBatch(_In_ struct _DXGKVMM_DESTROY_BATCH *Batch);
 static NTSTATUS DxgkpVidMmCloseReadyBindingGroup(_In_ PDXGKRNL_ADAPTER Adapter, _In_ struct _DXGKVMM_OPEN_BINDING_GROUP *Group);
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 typedef struct _DXGKVMM_PROCESS_BUDGET
 {
     LIST_ENTRY Link;
@@ -257,7 +258,7 @@ static LIST_ENTRY DxgkVidMmDestroyBatchListHead;
 static LIST_ENTRY DxgkVidMmHandleDataReferenceListHead;
 static LIST_ENTRY DxgkVidMmUserMappingListHead;
 static LIST_ENTRY DxgkVidMmKeptMappingsListHead;
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 /* GPU retirement of destroyed allocations waits on a dedicated thread, never
  * on a system worker. DxgkVidMmDestroyBatchListLock protects the queue and the
  * retirement state of every batch. A batch whose queued work has ended arrives
@@ -272,7 +273,7 @@ static ULONG      DxgkVidMmAllocationHandleCookie = 0x4D4D414C; /* "LAMM" */
 static ULONG      DxgkVidMmResourceHandleCookie   = 0x4D4D4552; /* "REMM" */
 static ULONG      DxgkVidMmGlobalShareHandleCookie = 0x4D4D4753; /* "SGMM" */
 static volatile LONG DxgkVidMmNextAllocationHandle = 0;
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static LIST_ENTRY DxgkVidMmProcessBudgetListHead;
 static LIST_ENTRY DxgkVidMmProcessBudgetGateListHead;
 static FAST_MUTEX DxgkVidMmProcessBudgetLock;
@@ -420,7 +421,8 @@ DxgkpVidMmTransferAllocationContent(
 static NTSTATUS
 DxgkpVidMmZeroFillPlacement(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ PDXGKVMM_ALLOCATION Allocation);
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _Out_opt_ PBOOLEAN Skipped);
 
 /*
  * VidMmSegmentIsAperture
@@ -671,6 +673,71 @@ DxgkpVidMmOwner(_In_opt_ PDXGKRNL_ADAPTER Adapter)
     if (Adapter == NULL || InterlockedCompareExchange(&Adapter->Mms2VidMmValid, 0, 0) == 0)
         return NULL;
     return &Adapter->Mms2VidMmInterface;
+}
+
+static VOID
+DxgkpVidMmReleaseHeldPlacements(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGMMS2_VIDMM_INTERFACE_V1 VidMm,
+    _In_ BOOLEAN All)
+{
+    ULONG Released;
+    LONG Remaining;
+
+    if (ReadAcquire(&Adapter->HeldPlacements) == 0)
+        return;
+    Released = VidMm->ReleaseHeldPlacements(VidMm->VidMmHandle, All ? 0 : DxgkPagingNewestFinishedFence(Adapter), All);
+    if (Released == 0)
+        return;
+    Remaining = InterlockedExchangeAdd(&Adapter->HeldPlacements, -(LONG)Released) - (LONG)Released;
+    ASSERT(Remaining >= 0);
+    UNREFERENCED_PARAMETER(Remaining);
+}
+
+static NTSTATUS
+DxgkpVidMmReservePlacement(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGMMS2_VIDMM_INTERFACE_V1 VidMm,
+    _In_ ULONG SegmentIndex,
+    _In_ const DXGMMS2_VIDMM_RESERVE_INFO_V1 *Info,
+    _Out_ PULONGLONG Offset)
+{
+    DxgkpVidMmReleaseHeldPlacements(Adapter, VidMm, FALSE);
+    return VidMm->ReservePlacement(VidMm->VidMmHandle, SegmentIndex, Info, Offset);
+}
+
+/* Paging work of the allocation was given up, and the GPU may still do it */
+static BOOLEAN
+DxgkpVidMmHasUnfinishedWork(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    ULONG FenceId = (ULONG)InterlockedCompareExchange(&Allocation->UnfinishedPagingFenceId, 0, 0);
+
+    return FenceId != 0 && !DxgkPagingFenceCompleted(Allocation->Adapter, FenceId);
+}
+
+/* The GPU may still write a range whose paging work was given up */
+static VOID
+DxgkpVidMmGiveBackPlacement(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ PDXGMMS2_VIDMM_INTERFACE_V1 VidMm,
+    _In_ ULONG SegmentIndex)
+{
+    PDXGKRNL_ADAPTER Adapter = Allocation->Adapter;
+    ULONGLONG OwnerCookie = (ULONGLONG)(ULONG_PTR)Allocation;
+    ULONG FenceId = (ULONG)Allocation->UnfinishedPagingFenceId;
+    NTSTATUS Status;
+
+    if (!DxgkpVidMmHasUnfinishedWork(Allocation))
+    {
+        (VOID)VidMm->ReleasePlacement(VidMm->VidMmHandle, SegmentIndex, OwnerCookie);
+        return;
+    }
+    InterlockedIncrement(&Adapter->HeldPlacements);
+    Status = VidMm->HoldPlacement(VidMm->VidMmHandle, SegmentIndex, OwnerCookie, FenceId);
+    ASSERT(NT_SUCCESS(Status));
+    if (!NT_SUCCESS(Status))
+        InterlockedDecrement(&Adapter->HeldPlacements);
 }
 
 FORCEINLINE
@@ -924,7 +991,7 @@ DxgkpVidMmEnsureGlobalsInitialized(VOID)
         ExInitializeFastMutex(&DxgkVidMmPolicyLock);
         ExInitializeFastMutex(&DxgkVidMmHandleDataReferenceListLock);
         ExInitializeFastMutex(&DxgkVidMmUserMappingListLock);
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         ExInitializeFastMutex(&DxgkVidMmProcessBudgetLock);
 #endif
         InitializeListHead(&DxgkVidMmAllocationListHead);
@@ -939,7 +1006,7 @@ DxgkpVidMmEnsureGlobalsInitialized(VOID)
         InitializeListHead(&DxgkVidMmHandleDataReferenceListHead);
         InitializeListHead(&DxgkVidMmUserMappingListHead);
         InitializeListHead(&DxgkVidMmKeptMappingsListHead);
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         InitializeListHead(&DxgkVidMmProcessBudgetListHead);
         InitializeListHead(&DxgkVidMmProcessBudgetGateListHead);
         InitializeListHead(&DxgkVidMmRetirementQueue);
@@ -1149,7 +1216,7 @@ DxgkpVidMmInitializeAllocationLifetime(
     InitializeListHead(&Allocation->UserModeMappingGlobalEntry);
     Allocation->UserModeMappingRegistered = 0;
     KeInitializeMutex(&Allocation->UserModeLock, 0);
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     InitializeListHead(&Allocation->ResidencyBudgetChargeList);
 #endif
     Allocation->SubmissionResidencyPinCount = 0;
@@ -2057,6 +2124,25 @@ DxgkpVidMmTrackContextAllocation(
                  Allocation->SegmentId, (ULONGLONG)Allocation->SegmentOffset, (ULONGLONG)Allocation->Size);
 }
 
+#if DBG
+static BOOLEAN
+DxgkpVidMmIsContextAllocationTracked(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    BOOLEAN Tracked = FALSE;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    if (InterlockedCompareExchange(&DxgkpContextAllocationRangeLockInitialized, 0, 0) == 0)
+        return FALSE;
+    KeAcquireSpinLock(&DxgkpContextAllocationRangeLock, &OldIrql);
+    for (Index = 0; Index < DXGKP_CONTEXT_ALLOCATION_SLOTS && !Tracked; Index++)
+        Tracked = DxgkpContextAllocationRanges[Index].Allocation == Allocation;
+    KeReleaseSpinLock(&DxgkpContextAllocationRangeLock, OldIrql);
+    return Tracked;
+}
+#endif
+
 /* Called by DxgkCbCreateContextAllocation once the miniport's context handle
  * is known (the create path in this file only sees the allocation). */
 VOID
@@ -2281,6 +2367,7 @@ DxgkVidMmCreateContextAllocation(
     HANDLE AllocationHandle = NULL;
     HANDLE ContextAllocationHandle;
     PDXGKP_CONTEXT_ALLOCATION_HANDLE ContextHandle;
+    BOOLEAN Pinned = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -2330,6 +2417,18 @@ DxgkVidMmCreateContextAllocation(
     Status = DxgkVidMmMakeResident(Allocation, Adapter);
     if (NT_SUCCESS(Status))
     {
+        /* The memory must not move while the GPU writes it */
+        Status = DxgkpVidMmLockResidencyForExternalOperation(Allocation);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Pinned = DxgkSubmissionResidencyPinTryAcquire(&Allocation->SubmissionResidencyPinCount);
+        KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
+        if (!Pinned)
+            Status = STATUS_INTEGER_OVERFLOW;
+    }
+    if (NT_SUCCESS(Status))
+    {
         if (!Allocation->Resident ||
             Allocation->SegmentId < 1 ||
             Allocation->SegmentId > Adapter->SegmentCount)
@@ -2341,6 +2440,7 @@ DxgkVidMmCreateContextAllocation(
             Segment = &ADAPTER_SEGMENTS(Adapter)[Allocation->SegmentId - 1];
             RtlZeroMemory(&InitOp, sizeof(InitOp));
             InitOp.Type = DxgkPagingOpInitContextResource;
+            InitOp.Allocation = Allocation;
             InitOp.hMiniportDevice = Allocation->MiniportDeviceHandle;
             InitOp.hContextAllocation = DriverAllocation;
             InitOp.DestinationSegmentId = Allocation->SegmentId;
@@ -2416,6 +2516,8 @@ DxgkVidMmCreateContextAllocation(
                 DxgkpVidMmFlushCpuCache(Allocation->SystemMemory, Allocation->Size);
         }
     }
+    if (Pinned)
+        DxgkVidMmReleaseSubmissionResidencyPin(Allocation);
     if (NT_SUCCESS(Status))
     {
         ExAcquireFastMutex(&DxgkVidMmAllocationListLock);
@@ -2427,6 +2529,7 @@ DxgkVidMmCreateContextAllocation(
     }
 
 Failure:
+    DxgkpVidMmTrackContextAllocation(Allocation, FALSE);
     /* Make the unpublished object destroyable; its driver handle was never
      * created by DxgkDdiCreateAllocation and must not enter that DDI. */
     ExAcquireFastMutex(&DxgkVidMmAllocationListLock);
@@ -3116,7 +3219,7 @@ DxgkVidMmDereferenceAllocation(
 
 /*
  * External dxgmms2 lifetime boundary. The caller transfers one live
- * allocation reference; ReactOS keeps the object layout private and releases
+ * allocation reference; LiberNT keeps the object layout private and releases
  * that reference through the same VidMm primitive used by in-module callers.
  */
 VOID
@@ -3534,7 +3637,7 @@ DxgkVidMmValidateSharedResourceOwner(
 
 /*
  * External dxgmms2 lifetime boundary. The caller transfers one live resource
- * reference; destruction and rundown remain owned by the ReactOS VidMm
+ * reference; destruction and rundown remain owned by the LiberNT VidMm
  * reference model.
  */
 VOID
@@ -3545,7 +3648,7 @@ DxgkUnreferenceDxgResource(
     DxgkVidMmDereferenceResource(Resource);
 }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 NTSTATUS
 DxgkVidMmCopyResourcePresentPrivateDriverData(
     _In_ D3DKMT_HANDLE ResourceHandle,
@@ -4607,6 +4710,7 @@ DxgkpVidMmReleaseSystemBacking(
 {
     /* A dormant D3DKMTLock mapping must not outlive its backing pages. */
     (VOID)DxgkpVidMmUnmapUserMappings(Allocation, TRUE);
+    DxgkpVidMmRetireUnfinishedBacking(Allocation);
     Allocation->SysMem64KBacking = FALSE;
     if (Allocation->SysMemContiguousWc && Allocation->SystemMemory != NULL)
     {
@@ -4672,7 +4776,7 @@ DxgkpVidMmDrainResidencyReferences(
     Allocation->ImplicitResidencyReference = FALSE;
     InterlockedExchange(&Allocation->ResidencyReferenceCount, 0);
     KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /*
      * Finalization is the last-resort close path for unpublished/quarantined
      * physical backings.  Device cleanup normally releases each process
@@ -4684,24 +4788,77 @@ DxgkpVidMmDrainResidencyReferences(
 #endif
 }
 
+/* Pages of a program stay locked with a reference on its process, which their unlock updates */
+static VOID
+DxgkpVidMmMoveBacking(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation,
+    _Inout_ PDXGKVMM_RETIRED_BACKING Retired)
+{
+    Retired->SystemMemory = Allocation->SystemMemory;
+    Retired->SysMemMdl = Allocation->SysMemMdl;
+    Retired->SysMemPagesMdl = Allocation->SysMemPagesMdl;
+    Retired->Size = Allocation->Size;
+    Retired->SysMemContiguousWc = Allocation->SysMemContiguousWc;
+    Retired->SysMemContiguousCached = Allocation->SysMemContiguousCached;
+    Retired->UnfinishedPagingFenceId = (ULONG)Allocation->UnfinishedPagingFenceId;
+    if (Retired->SysMemMdl != NULL && Retired->SysMemMdl->Process != NULL)
+        ObReferenceObject(Retired->SysMemMdl->Process);
+
+    Allocation->SystemMemory = NULL;
+    Allocation->CpuAddress = NULL;
+    Allocation->SysMemMdl = NULL;
+    Allocation->SysMemPagesMdl = NULL;
+    Allocation->SysMemContiguousWc = FALSE;
+    Allocation->SysMemContiguousCached = FALSE;
+}
+
+static VOID
+DxgkpVidMmQueueRetiredBacking(
+    _Inout_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKVMM_RETIRED_BACKING Retired)
+{
+    ExAcquireFastMutex(&Adapter->RetiredBackingLock);
+    Retired->RefEpoch = InterlockedCompareExchange(&Adapter->SubmittedFenceIdentityEpoch, 0, 0);
+    InsertTailList(&Adapter->RetiredBackingListHead, &Retired->ListEntry);
+    Adapter->RetiredBackingBytes += Retired->Size;
+    ExReleaseFastMutex(&Adapter->RetiredBackingLock);
+}
+
+/* The GPU may still write system memory when paging work was given up */
+static VOID
+DxgkpVidMmRetireUnfinishedBacking(
+    _Inout_ PDXGKVMM_ALLOCATION Allocation)
+{
+    DXGKVMM_RETIRED_BACKING *Retired;
+    DXGKVMM_RETIRED_BACKING Lost;
+
+    if (Allocation->SystemMemory == NULL || !DxgkpVidMmHasUnfinishedWork(Allocation))
+        return;
+    Retired = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Retired), TAG_VIDMM_ALLOC);
+    if (Retired == NULL)
+    {
+        DXGKRNL_WARN("Allocation %p: %Iu bytes are not freed, the GPU may still write them\n", Allocation, Allocation->Size);
+        DxgkpVidMmMoveBacking(Allocation, &Lost);
+        return;
+    }
+    RtlZeroMemory(Retired, sizeof(*Retired));
+    DxgkpVidMmMoveBacking(Allocation, Retired);
+    DxgkpVidMmQueueRetiredBacking(Allocation->Adapter, Retired);
+}
+
 static VOID
 DxgkpVidMmReleaseKeptMappingsLocked(
     _Inout_ PDXGKVMM_KEPT_MAPPINGS Kept)
 {
     ASSERT(Kept->BackingAttached);
     ASSERT(IsListEmpty(&Kept->MappingList));
-    ASSERT((Kept->Backing != NULL) != (Kept->SysMemMdl != NULL));
+    ASSERT(Kept->Backing != NULL);
 
     RemoveEntryList(&Kept->ListEntry);
-    if (Kept->SysMemMdl != NULL)
-    {
-        MmUnlockPages(Kept->SysMemMdl);
-        IoFreeMdl(Kept->SysMemMdl);
-    }
+    if (Kept->Adapter != NULL)
+        DxgkpVidMmQueueRetiredBacking(Kept->Adapter, Kept->Backing);
     else
-    {
         DxgkpVidMmFreeRetiredBacking(Kept->Backing);
-    }
     ExFreePoolWithTag(Kept, TAG_VIDMM_ALLOC);
 }
 
@@ -4779,16 +4936,13 @@ DxgkpVidMmKeepLockedMappingsLocked(
         return NULL;
     RtlZeroMemory(Kept, sizeof(*Kept));
     InitializeListHead(&Kept->MappingList);
-    if (Allocation->SysMemMdl == NULL)
+    Kept->Backing = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Kept->Backing), TAG_VIDMM_ALLOC);
+    if (Kept->Backing == NULL)
     {
-        Kept->Backing = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Kept->Backing), TAG_VIDMM_ALLOC);
-        if (Kept->Backing == NULL)
-        {
-            ExFreePoolWithTag(Kept, TAG_VIDMM_ALLOC);
-            return NULL;
-        }
-        RtlZeroMemory(Kept->Backing, sizeof(*Kept->Backing));
+        ExFreePoolWithTag(Kept, TAG_VIDMM_ALLOC);
+        return NULL;
     }
+    RtlZeroMemory(Kept->Backing, sizeof(*Kept->Backing));
 
     (VOID)KeWaitForSingleObject(&Allocation->UserModeLock, Executive, KernelMode, FALSE, NULL);
     Entry = Allocation->UserModeMappingList.Flink;
@@ -4810,8 +4964,7 @@ DxgkpVidMmKeepLockedMappingsLocked(
 
     if (IsListEmpty(&Kept->MappingList))
     {
-        if (Kept->Backing != NULL)
-            ExFreePoolWithTag(Kept->Backing, TAG_VIDMM_ALLOC);
+        ExFreePoolWithTag(Kept->Backing, TAG_VIDMM_ALLOC);
         ExFreePoolWithTag(Kept, TAG_VIDMM_ALLOC);
         return NULL;
     }
@@ -4829,31 +4982,13 @@ DxgkpVidMmAttachKeptBacking(
 
     ExAcquireFastMutex(&DxgkVidMmUserMappingListLock);
     ASSERT(!Kept->BackingAttached);
-    if (Kept->Backing != NULL)
-    {
-        ASSERT(Allocation->SysMemMdl == NULL);
-        Kept->Backing->SystemMemory = Allocation->SystemMemory;
-        Kept->Backing->SysMemPagesMdl = Allocation->SysMemPagesMdl;
-        Kept->Backing->Size = Allocation->Size;
-        Kept->Backing->SysMemContiguousWc = Allocation->SysMemContiguousWc;
-        Kept->Backing->SysMemContiguousCached = Allocation->SysMemContiguousCached;
-    }
-    else
-    {
-        ASSERT(Allocation->SysMemMdl != NULL);
-        Kept->SysMemMdl = Allocation->SysMemMdl;
-    }
+    if (DxgkpVidMmHasUnfinishedWork(Allocation))
+        Kept->Adapter = Allocation->Adapter;
+    DxgkpVidMmMoveBacking(Allocation, Kept->Backing);
     Kept->BackingAttached = TRUE;
     if (IsListEmpty(&Kept->MappingList))
         DxgkpVidMmReleaseKeptMappingsLocked(Kept);
     ExReleaseFastMutex(&DxgkVidMmUserMappingListLock);
-
-    Allocation->SystemMemory = NULL;
-    Allocation->CpuAddress = NULL;
-    Allocation->SysMemPagesMdl = NULL;
-    Allocation->SysMemMdl = NULL;
-    Allocation->SysMemContiguousWc = FALSE;
-    Allocation->SysMemContiguousCached = FALSE;
 }
 
 static VOID
@@ -4870,6 +5005,8 @@ DxgkpVidMmFinalizeAllocation(
     ASSERT(InterlockedCompareExchange(&Allocation->LogicalReferenceCount, 0, 0) == 0);
     ASSERT(!DxgkSubmissionResidencyPinIsHeld(&Allocation->SubmissionResidencyPinCount));
     ASSERT(IsListEmpty(&Allocation->TrackedSubmissions));
+    ASSERT(Allocation->TrackedWorkReferences == 0);
+    ASSERT(!Allocation->HeldForTrackedWork);
     ASSERT(InterlockedCompareExchangePointer(
                &Allocation->ResidencyTransactionOwner,
                NULL,
@@ -4967,6 +5104,7 @@ DxgkpVidMmFinalizeAllocation(
         DxgkVidMmDereferenceResource(Resource);
     }
 
+    ASSERT(!DxgkpVidMmIsContextAllocationTracked(Allocation));
     Allocation->Magic = 0;
     DxgkpVidMmReleaseBacking(Adapter);
     ExFreePoolWithTag(Allocation, TAG_VIDMM_ALLOC);
@@ -5472,7 +5610,7 @@ DxgkpVidMmInitHostAperture(
                 Descriptor->CpuHostAperture.SizeInPages);
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (DXGK_CB_FULL(Adapter, DxgkDdiMapCpuHostAperture) == NULL ||
         DXGK_CB_FULL(Adapter, DxgkDdiUnmapCpuHostAperture) == NULL)
 #endif
@@ -6289,7 +6427,7 @@ FailSegmentInitialization:
 }
 
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static VOID DxgkpVidMmAdmitRetirementLocked(_Inout_ PDXGKVMM_DESTROY_BATCH Batch);
 #endif
 
@@ -6354,7 +6492,7 @@ DxgkVidMmResumeAdapter(
     PAGED_CODE();
     ExAcquireFastMutex(&DxgkVidMmDestroyBatchListLock);
     InterlockedExchange(&Adapter->VidMmDestroyQueuesBlocked, 0);
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     for (Entry = DxgkVidMmDestroyBatchListHead.Flink; Entry != &DxgkVidMmDestroyBatchListHead; Entry = Entry->Flink)
     {
         PDXGKVMM_DESTROY_BATCH Batch = CONTAINING_RECORD(Entry, DXGKVMM_DESTROY_BATCH, QuarantineEntry);
@@ -6569,9 +6707,22 @@ DxgkpVidMmRetireOwnerLedger(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     PDXGMMS2_VIDMM_INTERFACE_V1 VidMm = DxgkpVidMmOwner(Adapter);
+    PLIST_ENTRY Entry;
 
+    /* The stopped card writes nothing any more, so memory that is still mapped needs no adapter */
+    ExAcquireFastMutex(&DxgkVidMmUserMappingListLock);
+    for (Entry = DxgkVidMmKeptMappingsListHead.Flink; Entry != &DxgkVidMmKeptMappingsListHead; Entry = Entry->Flink)
+    {
+        PDXGKVMM_KEPT_MAPPINGS Kept = CONTAINING_RECORD(Entry, DXGKVMM_KEPT_MAPPINGS, ListEntry);
+
+        if (Kept->Adapter == Adapter)
+            Kept->Adapter = NULL;
+    }
+    ExReleaseFastMutex(&DxgkVidMmUserMappingListLock);
+    DxgkVidMmReapRetiredBackings(Adapter, TRUE);
     if (VidMm == NULL)
         return;
+    DxgkpVidMmReleaseHeldPlacements(Adapter, VidMm, TRUE);
     /* A firmware framebuffer the miniport never released is ours to give
      * back; the ledger reports any survivor as a disagreement. */
     if (Adapter->Segments != NULL)
@@ -6622,6 +6773,9 @@ DxgkVidMmTeardownAdapter(
     DPRINT("DxgkVidMmTeardownAdapter: Adapter %p\n", Adapter);
 
     DxgkVidMmQuiesceAdapter(Adapter);
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
+    DxgkGpuVaReapRetiredPageTables(Adapter, TRUE);
+#endif
     while (InterlockedCompareExchange(&Adapter->VidMmBackingCount, 0, 0) != 0)
     {
         LONG BeforeCount = InterlockedCompareExchange(&Adapter->VidMmBackingCount, 0, 0);
@@ -6651,7 +6805,7 @@ DxgkVidMmTeardownAdapter(
 
     if (Adapter->Segments == NULL)
     {
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         DxgkpVidMmReleaseAdapterBudgets(Adapter);
 #endif
         DxgkpVidMmRetireOwnerLedger(Adapter);
@@ -6686,7 +6840,7 @@ DxgkVidMmTeardownAdapter(
         }
     }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     DxgkpVidMmReleaseAdapterBudgets(Adapter);
 #endif
     DxgkpVidMmRetireOwnerLedger(Adapter);
@@ -7131,6 +7285,24 @@ DxgkpVidMmCreateAllocationTracked(
         }
     }
 
+    /* A fresh memory-segment placement is cleared before anyone sees it;
+     * the allocation is not published yet, so no GPU work can use it. */
+    if (Placed)
+    {
+        BOOLEAN Skipped;
+
+        Status = DxgkpVidMmZeroFillPlacement(Adapter, Alloc, &Skipped);
+        if (!NT_SUCCESS(Status) || Skipped)
+        {
+            /* The kernel moves its own surfaces to the card at once, which fails like the clear if only the card can write there. */
+            Placed = Device == NULL && (Skipped || !VidMmSegmentIsCpuVisible(&ADAPTER_SEGMENTS(Adapter)[Alloc->SegmentId - 1]));
+            DXGKRNL_WARN("New allocation %p of %Iu bytes is not cleared (0x%08lx), it %s\n", Alloc, Alloc->Size, Status,
+                         Placed ? "keeps its video memory" : "starts in system memory");
+            if (!Placed)
+                DxgkpVidMmReleaseSegmentPlacement(Alloc);
+        }
+    }
+
     /* -----------------------------------------------------------------------
      * Step 4: Allocate system backing if segment placement was impossible,
      * or if the resident segment is an aperture that needs RAM pages to
@@ -7183,12 +7355,7 @@ DxgkpVidMmCreateAllocationTracked(
             Alloc->CpuAddress = Alloc->SystemMemory;
     }
 
-    /* A fresh memory-segment placement is cleared before anyone sees it;
-     * the allocation is not published yet, so no GPU work can use it. */
-    if (Placed && Alloc->SystemMemory == NULL)
-        (VOID)DxgkpVidMmZeroFillPlacement(Adapter, Alloc);
-
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (Placed && Device != NULL && Device->OwnerProcess != NULL)
     {
         Status = DxgkpVidMmChargeInitialPlacement(
@@ -8146,7 +8313,7 @@ DxgkpVidMmForceQuarantinedDestroyBatches(
          * point at which those tombstones may proceed to local finalization.
          * The drop is idempotent for all other quarantined batches.
          */
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         for (Index = 0; Batch->GpuVaStillMapped && Index < Batch->AllocationCount; ++Index)
         {
             PDXGKRNL_DEVICE Device = Batch->Allocations[Index]->Device;
@@ -8233,6 +8400,7 @@ DxgkpVidMmWaitForAllocationReferences(
     _In_ ULONG TimeoutMs,
     _In_opt_ CONST DXGKVMM_RETIRE_SNAPSHOT *Snapshot)
 {
+    PDXGKVMM_ALLOCATION Open = NULL;
     LARGE_INTEGER Interval;
     ULONGLONG StartTime;
     ULONG SubmittedAtDestroy[DXGK_MAX_TRACKED_NODES];
@@ -8243,7 +8411,11 @@ DxgkpVidMmWaitForAllocationReferences(
     if (Adapter == NULL || Allocation == NULL)
         return STATUS_INVALID_PARAMETER;
     if (Allocation->BackingAllocation != NULL)
+    {
+        if (Snapshot != NULL && Allocation->BackingAllocation->Device == NULL)
+            Open = Allocation;
         Allocation = Allocation->BackingAllocation;
+    }
 
     if (Snapshot != NULL)
     {
@@ -8307,7 +8479,9 @@ DxgkpVidMmWaitForAllocationReferences(
                 }
             }
         }
-        if (!Outstanding &&
+        if (Open != NULL ? ReadNoFence(&Open->TrackedWorkReferences) != 0 : Allocation->PendingPresentReferences != 0)
+            Outstanding = TRUE;
+        if (!Outstanding && Open == NULL &&
             Allocation->LastRefEpoch ==
             InterlockedCompareExchange(&Adapter->SubmittedFenceIdentityEpoch, 0, 0))
         {
@@ -8341,7 +8515,7 @@ DxgkpVidMmWaitForAllocationReferences(
     return STATUS_IO_TIMEOUT;
 }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 /* A reset drains the counted retirements before it resets, so a retirement
  * never waits for that reset while it is counted. */
 static NTSTATUS
@@ -8547,6 +8721,61 @@ DxgkpVidMmQueuedWorkEnded(
     KeSetEvent(&DxgkVidMmRetirementEvent, IO_NO_INCREMENT, FALSE);
 }
 
+VOID
+DxgkVidMmTrackedWorkEnded(
+    _Inout_ PDXGKRNL_ADAPTER Adapter,
+    _In_reads_opt_(Count) PDXGKVMM_ALLOCATION *Allocations,
+    _In_ UINT Count)
+{
+    KIRQL OldIrql;
+    UINT Index;
+
+    if (Count == 0)
+        return;
+    ASSERT(Allocations != NULL);
+    KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
+    for (Index = 0; Index < Count; ++Index)
+    {
+        PDXGKVMM_ALLOCATION Allocation = Allocations[Index];
+        LONG References;
+
+        ASSERT(Allocation->Adapter == Adapter);
+        References = InterlockedDecrement(&Allocation->TrackedWorkReferences);
+        ASSERT(References >= 0);
+        if (References != 0 || !Allocation->HeldForTrackedWork)
+            continue;
+        ASSERT(Allocation->DestroyBatch != NULL);
+        Allocation->HeldForTrackedWork = FALSE;
+        DxgkpVidMmQueuedWorkEnded(Allocation->DestroyBatch);
+    }
+    KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
+}
+
+static VOID
+DxgkpVidMmHoldForTrackedWork(
+    _Inout_ PDXGKVMM_DESTROY_BATCH Batch)
+{
+    PDXGKRNL_ADAPTER Adapter = Batch->Adapter;
+    KIRQL OldIrql;
+    UINT Index;
+
+    ASSERT(Batch->RetirementState == DxgkVmmRetirementHeld);
+    KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
+    for (Index = 0; Index < Batch->AllocationCount; ++Index)
+    {
+        PDXGKVMM_ALLOCATION Allocation = Batch->Allocations[Index];
+        PDXGKVMM_ALLOCATION Backing = Allocation->BackingAllocation != NULL ? Allocation->BackingAllocation : Allocation;
+
+        ASSERT(Allocation->DestroyBatch == Batch);
+        ASSERT(!Allocation->HeldForTrackedWork);
+        if (Backing->Device != NULL || ReadNoFence(&Allocation->TrackedWorkReferences) == 0)
+            continue;
+        InterlockedIncrement(&Batch->PendingWorkMarkers);
+        Allocation->HeldForTrackedWork = TRUE;
+    }
+    KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
+}
+
 static VOID
 NTAPI
 DxgkpVidMmRetirementThread(
@@ -8678,6 +8907,7 @@ DxgkpVidMmQueueRetirement(
 
     ASSERT(Batch->PendingWorkMarkers == 0);
     InterlockedExchange(&Batch->PendingWorkMarkers, 1);
+    DxgkpVidMmHoldForTrackedWork(Batch);
     if (QueuedWorkDevice != NULL && QueuedWorkDevice->ProcessRecord != NULL)
     {
         DxgkProcessPlaceWorkMarkers(QueuedWorkDevice->ProcessRecord, Batch->WorkMarkers,
@@ -8746,7 +8976,7 @@ DxgkpVidMmDestroyAllocationList(
     Batch = DxgkpVidMmAllocateDestroyBatch(Adapter, AllocationCount);
     if (Batch == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (QueuedWorkDevice != NULL)
     {
         Status = DxgkpVidMmReserveWorkMarkers(Batch, QueuedWorkDevice);
@@ -8921,7 +9151,7 @@ DxgkpVidMmDestroyAllocationList(
         *KmdTransactionHeld = FALSE;
     }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /* Unpublish synchronously, but wait for GPU retirement outside the
      * caller's miniport and GDI locks. */
     if (DxgkpVidMmQueueRetirement(Batch, QueuedWorkDevice))
@@ -8939,7 +9169,7 @@ DxgkpVidMmDestroyAllocationList(
             Status = STATUS_SUCCESS;
     }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     /*
      * Clear every GPUVA binding before dropping the logical handle references.
      * GpuVaInvalidateAllocation batches page-table notifications while it owns
@@ -9329,9 +9559,17 @@ DxgkVidMmUpdateContextAllocation(
     if (Allocation == NULL)
         return STATUS_INVALID_HANDLE;
 
+    /* The memory must not move while the GPU writes it */
+    Status = DxgkVidMmAcquireSubmissionResidencyPinEx(Allocation, Adapter, NULL, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        DxgkVidMmDereferenceAllocation(Allocation);
+        return Status;
+    }
     ContextHandle = (PDXGKP_CONTEXT_ALLOCATION_HANDLE)Allocation->ContextAllocationHandle;
     RtlZeroMemory(&Op, sizeof(Op));
     Op.Type = DxgkPagingOpUpdateContextAllocation;
+    Op.Allocation = Allocation;
     Op.hMiniportDevice = Allocation->MiniportDeviceHandle;
     Op.hContextAllocation = ContextAllocationHandle;
     Op.ContextGpuVirtualAddress = ContextHandle != NULL ? ContextHandle->GpuVirtualAddress : 0;
@@ -9339,6 +9577,7 @@ DxgkVidMmUpdateContextAllocation(
     Op.PrivateDriverData = PrivateDriverData;
     Op.PrivateDriverDataSize = PrivateDriverDataSize;
     Status = DxgkPagingExecuteSynchronous(Adapter, Allocation->Device, &Op);
+    DxgkVidMmReleaseSubmissionResidencyPin(Allocation);
     DxgkVidMmDereferenceAllocation(Allocation);
     return Status;
 }
@@ -9497,8 +9736,8 @@ C_ASSERT(sizeof(D3DKMT_CREATEALLOCATIONFLAGS) == sizeof(UINT));
 #define DXGKP_CA_STANDARD_REQUIRED_MASK     (DXGKP_CA_FLAG_CREATE_SHARED | DXGKP_CA_FLAG_CROSS_ADAPTER | DXGKP_CA_FLAG_STANDARD_ALLOCATION)
 #define DXGKP_CA_STANDARD_SOURCE_MASK       (DXGKP_CA_FLAG_EXISTING_SYSMEM | DXGKP_CA_FLAG_EXISTING_SECTION)
 
-#ifndef REACTOS_WDDM_TARGET_LEVEL
-#define REACTOS_WDDM_TARGET_LEVEL DXGK_CAPS_CORE_LEVEL_WDDM_2_0
+#ifndef LIBERNT_WDDM_TARGET_LEVEL
+#define LIBERNT_WDDM_TARGET_LEVEL DXGK_CAPS_CORE_LEVEL_WDDM_2_0
 #endif
 
 static UINT
@@ -9534,7 +9773,7 @@ DxgkpVidMmEffectiveWddmLevel(
         Adapter->MiniportContext->InitData.s.Version);
     if (MiniportLevel == 0)
         return 0;
-    return min(MiniportLevel, (ULONG)REACTOS_WDDM_TARGET_LEVEL);
+    return min(MiniportLevel, (ULONG)LIBERNT_WDDM_TARGET_LEVEL);
 }
 
 static NTSTATUS
@@ -10107,6 +10346,8 @@ DxgkpCreateAllocationCaptured(
     _In_ DXGKP_ALLOCATION_INFO_VERSION InfoVersion,
     _In_ KPROCESSOR_MODE SystemMemoryMode)
 {
+    BOOLEAN DisplayBuffer = FALSE;
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID DisplaySource = D3DDDI_ID_UNINITIALIZED;
     PDXGKRNL_ADAPTER Adapter;
     PDXGKRNL_DEVICE Device;
     PDXGKVMM_RESOURCE Resource = NULL;
@@ -10136,7 +10377,7 @@ DxgkpCreateAllocationCaptured(
         return STATUS_INVALID_PARAMETER;
     }
     if (InfoVersion == DxgkpAllocationInfoVersion2 &&
-        REACTOS_WDDM_TARGET_LEVEL < DXGK_CAPS_CORE_LEVEL_WDDM_1_1)
+        LIBERNT_WDDM_TARGET_LEVEL < DXGK_CAPS_CORE_LEVEL_WDDM_1_1)
     {
         return STATUS_NOT_SUPPORTED;
     }
@@ -10147,7 +10388,7 @@ DxgkpCreateAllocationCaptured(
 
     Status = DxgkpValidateCreateAllocationFlags(
         &pCreateAllocation->Flags,
-        REACTOS_WDDM_TARGET_LEVEL,
+        LIBERNT_WDDM_TARGET_LEVEL,
         FALSE,
         &StandardAllocation);
     if (!NT_SUCCESS(Status))
@@ -10158,11 +10399,11 @@ DxgkpCreateAllocationCaptured(
         Status = InfoVersion == DxgkpAllocationInfoVersion2 ?
             DxgkpValidateAllocationInfo2(
                 &pCreateAllocation->pAllocationInfo2[i],
-                REACTOS_WDDM_TARGET_LEVEL,
+                LIBERNT_WDDM_TARGET_LEVEL,
                 FALSE) :
             DxgkpValidateAllocationInfo(
                 &pCreateAllocation->pAllocationInfo[i],
-                REACTOS_WDDM_TARGET_LEVEL,
+                LIBERNT_WDDM_TARGET_LEVEL,
                 FALSE);
         if (!NT_SUCCESS(Status))
             return Status;
@@ -10226,6 +10467,11 @@ DxgkpCreateAllocationCaptured(
         if (!NT_SUCCESS(Status))
             goto Cleanup;
         DxgkpReadAllocationInfo(pCreateAllocation, InfoVersion, i, &AllocationInfo);
+        if (AllocationInfo.Flags & 0x1U)
+        {
+            DisplayBuffer = TRUE;
+            DisplaySource = AllocationInfo.VidPnSourceId;
+        }
         if ((AllocationInfo.Flags & 0x1U) != 0 &&
             (AllocationInfo.VidPnSourceId >= Adapter->NumberOfVideoPresentSources ||
              AllocationInfo.pSystemMem != NULL ||
@@ -10688,6 +10934,11 @@ DxgkpCreateAllocationCaptured(
     }
 
 Cleanup:
+    if (!NT_SUCCESS(Status) && DisplayBuffer)
+    {
+        DXGKRNL_ERR("Direct display: a display buffer for source %lu of %lu was refused, system memory %u (status 0x%08lX)\n",
+                    DisplaySource, Adapter->NumberOfVideoPresentSources, pCreateAllocation->Flags.ExistingSysMem, Status);
+    }
     if (ResourceLockHeld)
         KeReleaseMutex(&Resource->ResourceOperationLock, FALSE);
     if (ResourceReferenced)
@@ -10752,13 +11003,13 @@ DxgkpCreateAllocationWithAccessModeVariant(
     if (InfoVersion != DxgkpAllocationInfoVersion1 && InfoVersion != DxgkpAllocationInfoVersion2)
         return STATUS_INVALID_PARAMETER;
     if (InfoVersion == DxgkpAllocationInfoVersion2 &&
-        REACTOS_WDDM_TARGET_LEVEL < DXGK_CAPS_CORE_LEVEL_WDDM_1_1)
+        LIBERNT_WDDM_TARGET_LEVEL < DXGK_CAPS_CORE_LEVEL_WDDM_1_1)
     {
         return STATUS_NOT_SUPPORTED;
     }
     Status = DxgkpValidateCreateAllocationFlags(
         &Captured.Flags,
-        REACTOS_WDDM_TARGET_LEVEL,
+        LIBERNT_WDDM_TARGET_LEVEL,
         FALSE,
         &StandardAllocation);
     if (!NT_SUCCESS(Status))
@@ -10806,11 +11057,11 @@ DxgkpCreateAllocationWithAccessModeVariant(
         Status = InfoVersion == DxgkpAllocationInfoVersion2 ?
             DxgkpValidateAllocationInfo2(
                 &Captured.pAllocationInfo2[i],
-                REACTOS_WDDM_TARGET_LEVEL,
+                LIBERNT_WDDM_TARGET_LEVEL,
                 FALSE) :
             DxgkpValidateAllocationInfo(
                 &Captured.pAllocationInfo[i],
-                REACTOS_WDDM_TARGET_LEVEL,
+                LIBERNT_WDDM_TARGET_LEVEL,
                 FALSE);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
@@ -11376,7 +11627,7 @@ DxgkVidMmTryPlaceInSegment(
     if (InterlockedCompareExchange(&Allocation->ResidencyReferenceCount, 0, 0) != 0)
         Info.Flags |= DXGMMS2_VIDMM_RANGE_RESIDENCY_REFERENCED;
 
-    Status = VidMm->ReservePlacement(VidMm->VidMmHandle, Segment->SegmentId - 1, &Info, &Offset);
+    Status = DxgkpVidMmReservePlacement(Allocation->Adapter, VidMm, Segment->SegmentId - 1, &Info, &Offset);
     if (!NT_SUCCESS(Status))
         return Status;
     /* An eviction may have given this range back after the first check. */
@@ -11475,7 +11726,7 @@ DxgkpVidMmEndSegmentPlacement(
     DxgkpVidMmNotifyResidency(Allocation, FALSE);
     (VOID)DxgkpVidMmUnmapUserMappings(Allocation, FALSE);
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     DxgkpVidMmReleaseAllAllocationBudgetCharges(Allocation);
 #endif
 
@@ -11520,7 +11771,9 @@ DxgkpVidMmEndSegmentPlacement(
     /* dxgmms2 reclaims the space; dxgkrnl only reports that it is done. */
     VidMm = DxgkpVidMmOwner(Adapter);
     if (VidMm != NULL)
-        (VOID)VidMm->ReleasePlacement(VidMm->VidMmHandle, SegmentIndex, (ULONGLONG)(ULONG_PTR)Allocation);
+        DxgkpVidMmGiveBackPlacement(Allocation, VidMm, SegmentIndex);
+    if (!DxgkpVidMmHasUnfinishedWork(Allocation))
+        Allocation->UnfinishedPagingFenceId = 0;
 
     /* A new page table may only fit into the space that was just given back. */
     if (!Rewritten)
@@ -12145,7 +12398,7 @@ DxgkpVidMmQueryDeviceResidencyReferenceCountLocked(
     return Count;
 }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static ULONG
 DxgkpVidMmQueryProcessResidencyReferenceCountLocked(
     _In_ PDXGKVMM_ALLOCATION Allocation,
@@ -12303,7 +12556,7 @@ DxgkVidMmReleaseDeviceResidencyReference(
     _Out_ PBOOLEAN OutReachedZero)
 {
     BOOLEAN Released;
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     NTSTATUS BudgetStatus;
 #endif
 
@@ -12314,7 +12567,7 @@ DxgkVidMmReleaseDeviceResidencyReference(
     if (!NT_SUCCESS(DxgkpVidMmLockResidencyForExternalOperation(Allocation)))
         return FALSE;
     Released = DxgkpVidMmReleaseDeviceResidencyReferenceLocked(Allocation, Device, OutReachedZero);
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (Released && Device != NULL && Device->OwnerProcess != NULL)
     {
         BudgetStatus = DxgkpVidMmReleaseProcessBudgetReferences(
@@ -12365,7 +12618,7 @@ DxgkVidMmReleaseAllDeviceResidencyReferences(
         ASSERT(References >= 0);
         ReleasedReferences++;
     }
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (ReleasedReferences != 0 &&
         Device != NULL &&
         Device->OwnerProcess != NULL)
@@ -12516,7 +12769,8 @@ DxgkVidMmWaitForTrackedSubmissionsEx(
          * alias waits for work submitted by another device or process too. */
         DxgkRetireCompletedDmaBuffers(Adapter);
         KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
-        if (Allocation->LastRefEpoch ==
+        Outstanding = (WriteOnly ? Allocation->PendingPresentWrites : Allocation->PendingPresentReferences) != 0;
+        if (!Outstanding && Allocation->LastRefEpoch ==
             InterlockedCompareExchange(
                 &Adapter->SubmittedFenceIdentityEpoch, 0, 0))
         {
@@ -12569,7 +12823,16 @@ DxgkpVidMmFreeRetiredBacking(
     ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
     ASSERT(Retired != NULL);
 
-    if (Retired->SysMemContiguousWc && Retired->SystemMemory != NULL)
+    if (Retired->SysMemMdl != NULL)
+    {
+        PEPROCESS Process = Retired->SysMemMdl->Process;
+
+        MmUnlockPages(Retired->SysMemMdl);
+        IoFreeMdl(Retired->SysMemMdl);
+        if (Process != NULL)
+            ObDereferenceObject(Process);
+    }
+    else if (Retired->SysMemContiguousWc && Retired->SystemMemory != NULL)
     {
         MmFreeContiguousMemorySpecifyCache(Retired->SystemMemory,
                                            Retired->Size,
@@ -12613,6 +12876,7 @@ DxgkVidMmReapRetiredBackings(
 
     InitializeListHead(&FreeList);
 
+    ExAcquireFastMutex(&Adapter->RetiredBackingLock);
     if (!Force)
     {
         KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
@@ -12622,8 +12886,6 @@ DxgkVidMmReapRetiredBackings(
                       sizeof(CompletedFence));
         KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
     }
-
-    ExAcquireFastMutex(&Adapter->RetiredBackingLock);
     Link = Adapter->RetiredBackingListHead.Flink;
     while (Link != &Adapter->RetiredBackingListHead)
     {
@@ -12641,7 +12903,7 @@ DxgkVidMmReapRetiredBackings(
             else
             {
                 ULONG Node;
-                Ready = TRUE;
+                Ready = DxgkPagingFenceCompleted(Adapter, Retired->UnfinishedPagingFenceId);
                 for (Node = 0; Node < DXGK_MAX_TRACKED_NODES; ++Node)
                 {
                     ULONG Ref = Retired->LastRefFenceId[Node];
@@ -12791,12 +13053,14 @@ DxgkVidMmTryRenameForDiscard(
     Retired->Size = Allocation->Size;
     Retired->SysMemContiguousWc = OldContiguousWc;
     Retired->SysMemContiguousCached = OldContiguousCached;
+    Retired->UnfinishedPagingFenceId = (ULONG)Allocation->UnfinishedPagingFenceId;
 
     KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
-    Retired->RefEpoch = Allocation->LastRefEpoch;
-    RtlCopyMemory(Retired->LastRefFenceId,
-                  (const VOID *)Allocation->LastRefFenceId,
-                  sizeof(Retired->LastRefFenceId));
+    Retired->RefEpoch = InterlockedCompareExchange(&Adapter->SubmittedFenceIdentityEpoch, 0, 0);
+    if (Allocation->LastRefEpoch == Retired->RefEpoch)
+        RtlCopyMemory(Retired->LastRefFenceId,
+                      (const VOID *)Allocation->LastRefFenceId,
+                      sizeof(Retired->LastRefFenceId));
     RtlZeroMemory((PVOID)Allocation->LastRefFenceId,
                   sizeof(Allocation->LastRefFenceId));
     RtlZeroMemory((PVOID)Allocation->LastWriteFenceId,
@@ -13012,7 +13276,7 @@ CleanupLock:
     return Status;
 }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 NTSTATUS
 DxgkVidMmInvalidateAllocationCache(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -13107,7 +13371,7 @@ DxgkVidMmOfferAllocation(
     return Status;
 }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 NTSTATUS
 DxgkVidMmReclaimReferencedAllocation3(
     _In_ PDXGKVMM_ALLOCATION Allocation,
@@ -13181,7 +13445,7 @@ DxgkVidMmReclaimReferencedAllocation(
     _In_ PDXGKVMM_ALLOCATION Allocation,
     _Out_ PBOOLEAN Discarded)
 {
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
     ULONG Result;
     NTSTATUS Status;
 
@@ -13272,7 +13536,7 @@ DxgkVidMmReclaimAllocation(
     return Status;
 }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2100)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2100)
 #define DXGKP_UPDATE_PROPERTY_MASK_WDDM_2_1   0x00000007UL
 #define DXGKP_UPDATE_PROPERTY_FLAGS_WDDM_2_1  0x00000001UL
 
@@ -13653,7 +13917,7 @@ DxgkpVidMmCompleteResidencyOwned(
     else if (Allocation->SystemMemory != NULL)
         Status = DxgkpVidMmTransferAllocationContent(Adapter, Allocation, TRUE);
     else
-        Status = DxgkpVidMmZeroFillPlacement(Adapter, Allocation);
+        Status = DxgkpVidMmZeroFillPlacement(Adapter, Allocation, NULL);
     if (NT_SUCCESS(Status) && !VidMmSegmentIsAperture(Segment) && Allocation->CpuAddress == Allocation->SystemMemory)
         Allocation->CpuAddress = NULL;
     if (!NT_SUCCESS(Status))
@@ -14134,7 +14398,7 @@ DxgkpVidMmPlaceResidentOwned(
 
     if (Placed)
     {
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         if (!DeferAperturePaging &&
             Allocation->Device != NULL &&
             Allocation->Device->OwnerProcess != NULL)
@@ -14244,7 +14508,7 @@ DxgkpVidMmPlaceResidentOwned(
         Status = STATUS_NO_MEMORY;
         goto Cleanup;
     }
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (!DeferAperturePaging &&
         Allocation->Device != NULL &&
         Allocation->Device->OwnerProcess != NULL)
@@ -14323,7 +14587,7 @@ typedef struct _DXGKP_VIDMM_BATCH_ENTRY
     BOOLEAN ReferencesAcquired;
     BOOLEAN WasResident;
     BOOLEAN PlacementOwned;
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     ULONG ProcessReferenceCount;
     PDXGKVMM_PROCESS_BUDGET_CHARGE BudgetChargeCandidate;
     BOOLEAN BudgetReferencesAcquired;
@@ -14390,7 +14654,7 @@ DxgkpVidMmBuildSortedBatchEntries(
     return UniqueCount;
 }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static PDXGKVMM_PROCESS_BUDGET_CHARGE
 DxgkpVidMmFindAllocationBudgetChargeLocked(
     _In_ PDXGKVMM_ALLOCATION Allocation,
@@ -14791,7 +15055,7 @@ DxgkVidMmMakeResidentBatch(
     DXGKP_VIDMM_BATCH_ENTRY *Entries = NULL;
     DXGKRNL_PAGING_OP *PagingOperations = NULL;
     PDXGKVMM_ALLOCATION *PagingAllocations = NULL;
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     PDXGKVMM_PROCESS_BUDGET BudgetRecord = NULL;
 #endif
     ULONG OwnerToken;
@@ -14828,7 +15092,7 @@ DxgkVidMmMakeResidentBatch(
         return STATUS_INVALID_PARAMETER;
     }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (DxgkpVidMmEffectiveWddmLevel(Adapter) <
         DXGK_CAPS_CORE_LEVEL_WDDM_2_0)
     {
@@ -14895,7 +15159,7 @@ DxgkVidMmMakeResidentBatch(
         if (NT_SUCCESS(Status))
         {
             Entries[EntryIndex].ReferencesAcquired = TRUE;
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
             Entries[EntryIndex].ProcessReferenceCount =
                 DxgkpVidMmQueryProcessResidencyReferenceCountLocked(
                     Allocation,
@@ -14943,7 +15207,7 @@ DxgkVidMmMakeResidentBatch(
             PagingOperationCount++;
     }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     Status = DxgkpVidMmChargeMakeResidentBatch(
                  BudgetRecord,
                  Entries,
@@ -15045,7 +15309,7 @@ DxgkVidMmMakeResidentBatch(
     goto Cleanup;
 
 Rollback:
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (BudgetRecord != NULL && Entries != NULL)
     {
         DxgkpVidMmRollbackMakeResidentBudget(
@@ -15081,7 +15345,7 @@ Cleanup:
         ExFreePoolWithTag(PagingAllocations, TAG_VIDMM_ALLOC);
     if (Entries != NULL)
         ExFreePoolWithTag(Entries, TAG_VIDMM_ALLOC);
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     if (BudgetRecord != NULL)
         DxgkpVidMmReleaseProcessBudget(BudgetRecord);
 #endif
@@ -15327,7 +15591,7 @@ DxgkVidMmEvictBatch(
 
             ASSERT(Released);
         }
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         if (Device != NULL && Device->OwnerProcess != NULL)
         {
             NTSTATUS BudgetStatus =
@@ -15808,10 +16072,7 @@ DxgkVidMmReserveApertureRange(
     Info.Size = Size;
     Info.Alignment = Alignment;
     Info.OwnerCookie = OwnerCookie;
-    Status = VidMm->ReservePlacement(VidMm->VidMmHandle,
-                                     SegmentId - 1,
-                                     &Info,
-                                     &Offset);
+    Status = DxgkpVidMmReservePlacement(Adapter, VidMm, SegmentId - 1, &Info, &Offset);
     if (!NT_SUCCESS(Status))
         return Status;
     if ((Offset & (PAGE_SIZE - 1)) != 0 ||
@@ -16002,7 +16263,7 @@ DxgkVidMmPlaceLocalPageTable(
     Info.Size = Size;
     Info.Alignment = Alignment;
     Info.OwnerCookie = OwnerCookie;
-    Status = VidMm->ReservePlacement(VidMm->VidMmHandle, SegmentId - 1, &Info, &Offset);
+    Status = DxgkpVidMmReservePlacement(Adapter, VidMm, SegmentId - 1, &Info, &Offset);
     if (!NT_SUCCESS(Status))
         return Status;
     if ((Offset & (PAGE_SIZE - 1)) != 0 ||
@@ -16103,7 +16364,7 @@ DxgkVidMmReserveSegmentRange(
     Info.Size = Size;
     Info.Alignment = Alignment;
     Info.OwnerCookie = OwnerCookie;
-    Status = VidMm->ReservePlacement(VidMm->VidMmHandle, SegmentId - 1, &Info, &Offset);
+    Status = DxgkpVidMmReservePlacement(Adapter, VidMm, SegmentId - 1, &Info, &Offset);
     if (!NT_SUCCESS(Status))
         return Status;
     if ((Offset & (Alignment - 1)) != 0 ||
@@ -16408,7 +16669,8 @@ DxgkpVidMmSubmitTransferPagingPacket(
 static NTSTATUS
 DxgkpVidMmZeroFillPlacement(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ PDXGKVMM_ALLOCATION Allocation)
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _Out_opt_ PBOOLEAN Skipped)
 {
     D3DGPU_VIRTUAL_ADDRESS Va = 0, Table = 0;
     BOOLEAN Pages64K = FALSE;
@@ -16416,6 +16678,8 @@ DxgkpVidMmZeroFillPlacement(
     PDXGKRNL_SEGMENT Segment;
     NTSTATUS Status;
 
+    if (Skipped != NULL)
+        *Skipped = FALSE;
     if (!Allocation->Resident || Adapter->Segments == NULL ||
         Allocation->SegmentId < 1 || Allocation->SegmentId > Adapter->SegmentCount)
     {
@@ -16428,6 +16692,8 @@ DxgkpVidMmZeroFillPlacement(
         InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) != 0)
     {
         DPRINT1("DxgkpVidMmZeroFillPlacement: alloc %p left uncleared (no paging now)\n", Allocation);
+        if (Skipped != NULL)
+            *Skipped = TRUE;
         return STATUS_SUCCESS;
     }
 
@@ -16856,6 +17122,9 @@ DxgkVidMmRecoverFromTimeout(
     }
 
     DxgkpVidMmReleaseAllocationSnapshot(&Snapshot);
+    /* The reset ended the paging work that this memory was held back for. */
+    if (DxgkpVidMmOwner(Adapter) != NULL)
+        DxgkpVidMmReleaseHeldPlacements(Adapter, DxgkpVidMmOwner(Adapter), TRUE);
     /* The reset drops every GPU mapping, so nothing reaches the freed memory any more. */
     InterlockedExchange(&Adapter->StaleMappingsUntilReset, 0);
     return FirstFailure;
@@ -16880,7 +17149,7 @@ DxgkVidMmFillAllocationListEntry(
     DxgkVidMmDereferenceAllocation(Allocation);
 }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static NTSTATUS
 DxgkpVidMmCleanAllocationForSubmissionLockedImpl(
     _In_ PDXGKVMM_ALLOCATION Allocation,
@@ -17051,7 +17320,7 @@ DxgkVidMmAcquireSubmissionResidencyPinExImpl(
         Status = STATUS_GRAPHICS_INVALID_ALLOCATION_USAGE;
     else
     {
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
         if (CpuDirty)
         {
             Status = DxgkpVidMmCleanAllocationForSubmissionLocked(
@@ -18686,7 +18955,7 @@ DxgkVidMmCleanupAdapterAllocations(
         DxgkpVidMmCleanupAllocations(Adapter, NULL);
 }
 
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
 static ULONG
 DxgkpVidMmBudgetGroupIndex(
     _In_ D3DKMT_MEMORY_SEGMENT_GROUP Group)
@@ -19329,7 +19598,7 @@ DxgkVidMmSetProcessReservation(
     _In_ D3DKMT_MEMORY_SEGMENT_GROUP Group,
     _In_ UINT64 Reservation)
 {
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     PDXGKVMM_PROCESS_BUDGET Record;
     ULONG GroupIndex;
     NTSTATUS Status;
@@ -19369,7 +19638,7 @@ VOID
 DxgkVidMmReleaseProcessReservations(
     _In_ PEPROCESS Process)
 {
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     PDXGKVMM_PROCESS_BUDGET_GATE Gate;
     LIST_ENTRY Removed;
     PLIST_ENTRY Entry;
@@ -19434,7 +19703,7 @@ DxgkVidMmQueryProcessBudget(
     _Out_ UINT64 *CurrentReservation,
     _Out_ UINT64 *AvailableForReservation)
 {
-#if defined(REACTOS_WDDM_TARGET_LEVEL) && (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+#if defined(LIBERNT_WDDM_TARGET_LEVEL) && (LIBERNT_WDDM_TARGET_LEVEL >= 2000)
     PDXGKVMM_PROCESS_BUDGET Record;
     ULONG GroupIndex;
     NTSTATUS Status;

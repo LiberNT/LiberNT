@@ -108,6 +108,7 @@ MotionMove(_In_ HWND Window, _In_ PCSTR Name, _In_ LONGLONG Frequency)
 
 START_TEST(motion_cost)
 {
+    DWM_BLURBEHIND Blur = {DWM_BB_ENABLE | DWM_BB_BLURREGION, TRUE, NULL, FALSE};
     DWORD Corner;
     DWORD Policy;
     HMODULE Profiler;
@@ -153,6 +154,17 @@ START_TEST(motion_cost)
         return;
     }
     MotionMove(Window, "move", Frequency.QuadPart);
+
+    Hr = DwmEnableBlurBehindWindow(Window, &Blur);
+    ok_hr(Hr, S_OK);
+    if (SUCCEEDED(Hr))
+    {
+        ok_hr(DwmFlush(), S_OK);
+        MotionMove(Window, "move with blur", Frequency.QuadPart);
+        Blur.dwFlags = DWM_BB_ENABLE;
+        Blur.fEnable = FALSE;
+        ok_hr(DwmEnableBlurBehindWindow(Window, &Blur), S_OK);
+    }
 
     Corner = DWMWCP_DONOTROUND;
     Hr = DwmSetWindowAttribute(Window, DWMWA_WINDOW_CORNER_PREFERENCE, &Corner, sizeof(Corner));

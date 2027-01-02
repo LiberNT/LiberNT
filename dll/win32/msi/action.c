@@ -7379,6 +7379,9 @@ static UINT ITERATE_WriteEnvironmentString( MSIRECORD *rec, LPVOID param )
         }
     }
     TRACE("setting %s to %s\n", debugstr_w(name), debugstr_w(newval));
+#ifdef __LIBERNT__
+    type = wcschr( newval, '%' ) ? REG_EXPAND_SZ : REG_SZ;
+#endif
     res = RegSetValueExW( env, name, 0, type, (BYTE *)newval, size );
     if (res)
     {
@@ -7535,6 +7538,9 @@ static UINT ITERATE_RemoveEnvironmentString( MSIRECORD *rec, LPVOID param )
     {
         TRACE("setting %s to %s\n", debugstr_w(name), debugstr_w(new_value));
         size = (lstrlenW( new_value ) + 1) * sizeof(WCHAR);
+#ifdef __LIBERNT__
+        type = wcschr( new_value, '%' ) ? REG_EXPAND_SZ : REG_SZ;
+#endif
         res = RegSetValueExW( env, name, 0, type, (BYTE *)new_value, size );
         if (res != ERROR_SUCCESS)
             WARN( "failed to set %s to %s (%ld)\n", debugstr_w(name), debugstr_w(new_value), res );
@@ -7787,7 +7793,11 @@ static UINT ACTION_InstallAdminPackage( MSIPACKAGE *package )
     GetTempPathW( ARRAY_SIZE(temppath), temppath );
     if (!msi_get_temp_file_name( package, temppath, L"msi", tempfile )) return ERROR_FUNCTION_FAILED;
     if (!msi_copy_file( package, package->localfile, tempfile, FALSE )) goto done;
+#ifdef __LIBERNT__
+    if ((r = MSI_OpenPackageW( tempfile, MSI_OPENPACKAGEFLAGS_WRITABLE, &admin ))) goto done;
+#else
     if ((r = MSI_OpenPackageW( tempfile, 0, &admin ))) goto done;
+#endif
     if ((r = admin_remove_cabinet_streams( admin ))) goto done;
     if ((r = admin_update_package_info( admin ))) goto done;
     if ((r = admin_create_dest_file( package, &filename ))) goto done;

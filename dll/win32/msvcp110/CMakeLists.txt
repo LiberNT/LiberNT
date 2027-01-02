@@ -1,10 +1,10 @@
 
-set(MSVCP90_DIR ${REACTOS_SOURCE_DIR}/dll/win32/msvcp90)
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+set(MSVCP90_DIR ${LIBERNT_SOURCE_DIR}/dll/win32/msvcp90)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 include_directories(${MSVCP90_DIR})
 
 add_definitions(-D_MSVCR_VER=110 -D_MSVCP_VER=110 -D__WINESRC__ -D_CRT_DECLARE_NONSTDC_NAMES=1)
-add_compile_options("$<$<COMPILE_LANGUAGE:C>:-includestdlib.h>" "$<$<COMPILE_LANGUAGE:C>:-include${REACTOS_SOURCE_DIR}/dll/win32/msvcp140/msvcp140_crt.h>")
+add_compile_options("$<$<COMPILE_LANGUAGE:C>:-includestdlib.h>" "$<$<COMPILE_LANGUAGE:C>:-include${LIBERNT_SOURCE_DIR}/dll/win32/msvcp140/msvcp140_crt.h>")
 
 spec2def(msvcp110.dll msvcp110.spec ADD_IMPORTLIB)
 
@@ -46,4 +46,4 @@ set_module_type(msvcp110 win32dll ENTRYPOINT DllMain 12)
 target_link_libraries(msvcp110 wine ${PSEH_LIB})
 add_importlibs(msvcp110 msvcr110 kernel32 ntdll)
 add_dependencies(msvcp110 psdk)
-add_cd_file(TARGET msvcp110 DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET msvcp110 DESTINATION libernt/system32 FOR all)

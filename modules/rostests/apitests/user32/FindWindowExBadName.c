@@ -16,6 +16,18 @@
 typedef HWND (NTAPI *PNTUSERFINDWINDOWEX)(HWND, HWND, PUNICODE_STRING, PUNICODE_STRING, DWORD);
 typedef BOOL (WINAPI *PGETPERFORMANCEINFO)(PPERFORMANCE_INFORMATION, DWORD);
 
+static void CheckNotFound(HWND Parent, PCWSTR ClassName, PCWSTR WindowName, const char *Case)
+{
+    HWND Window;
+    DWORD Error;
+
+    SetLastError(0xdeadbeef);
+    Window = FindWindowExW(Parent, NULL, ClassName, WindowName);
+    Error = GetLastError();
+    ok(Window == NULL, "%s: found %p\n", Case, Window);
+    ok(Error == 0xdeadbeef, "%s: the last error became %lu\n", Case, Error);
+}
+
 START_TEST(FindWindowExBadName)
 {
     PNTUSERFINDWINDOWEX pNtUserFindWindowEx;
@@ -46,6 +58,11 @@ START_TEST(FindWindowExBadName)
     ok(FindWindowExW(hTop, NULL, L"STATIC", L"FindWindowExBadName child") == hChild, "The child window was not found\n");
     ok(FindWindowExW(hTop, NULL, NULL, L"FindWindowExBadName top") == NULL, "The parent was found among its children\n");
     ok(FindWindowExW(HWND_MESSAGE, NULL, NULL, L"FindWindowExBadName message") == hMessage, "The message-only window was not found\n");
+    CheckNotFound(NULL, L"LiberNTNoSuchClass", NULL, "unknown class");
+    CheckNotFound(NULL, L"LiberNTNoSuchClass", L"x", "unknown class and name");
+    CheckNotFound(HWND_MESSAGE, L"LiberNTNoSuchClass", NULL, "unknown message-only class");
+    CheckNotFound(NULL, L"STATIC", L"FindWindowExBadName none", "known class, unknown name");
+    CheckNotFound(NULL, NULL, L"FindWindowExBadName none", "unknown name");
 
     for (i = 0; i < WINDOWS; i++)
         CreateWindowExW(0, L"STATIC", L"x", WS_POPUP, 0, 0, 1, 1, NULL, NULL, NULL, NULL);

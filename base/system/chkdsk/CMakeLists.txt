@@ -1,9 +1,9 @@
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/fmifs)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs/fmifs)
 
 add_executable(chkdsk chkdsk.c chkdsk.rc)
 set_module_type(chkdsk win32cui UNICODE)
 target_compile_definitions(chkdsk PRIVATE _CRT_NON_CONFORMING_SWPRINTFS)
 target_link_libraries(chkdsk conutils)
 add_importlibs(chkdsk fmifs msvcrt kernel32)
-add_cd_file(TARGET chkdsk DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET chkdsk DESTINATION libernt/system32 FOR all)

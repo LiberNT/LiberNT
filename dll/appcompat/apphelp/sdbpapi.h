@@ -13,8 +13,6 @@
 extern "C" {
 #endif
 
-void SdbpHeapInit(void);
-void SdbpHeapDeinit(void);
 
 #if SDBAPI_DEBUG_ALLOC
 

@@ -8,6 +8,7 @@
 #include "precomp.h"
 
 extern NTSTATUS EnterWithYmm(HANDLE Thread, PCONTEXT Context, PVOID Pattern, PVOID Service);
+extern BOOLEAN IsYmmUseTracked(VOID);
 extern BYTE YmmFault, YmmResume;
 extern VOID NTAPI YmmApc(PVOID NormalContext, PVOID Argument1, PVOID Argument2);
 
@@ -15,6 +16,7 @@ static BYTE Pattern[16 * sizeof(M128A)];
 static BYTE *Expected;
 static const BYTE StackMark = 0xa5;
 static ULONG Exceptions, Apcs;
+static BOOLEAN UseTracked;
 
 /* Leaves a mark where the next exception frame goes */
 static DECLSPEC_NOINLINE VOID
@@ -50,7 +52,10 @@ CheckYmm(PCONTEXT Context, const char *Source)
     ok(Success, "%s: no feature mask\n", Source);
     Area = LocateXStateFeature(Context, XSTATE_AVX, &Length);
     ok(Area && Length == sizeof(Pattern), "%s: invalid AVX area, length %lu\n", Source, Length);
-    ok(!!(Mask & XSTATE_MASK_AVX) == !!Expected, "%s: unexpected AVX mask %I64x\n", Source, Mask);
+    if (Expected || UseTracked)
+        ok(!!(Mask & XSTATE_MASK_AVX) == !!Expected, "%s: unexpected AVX mask %I64x\n", Source, Mask);
+    else
+        skip("%s: the processor does not track the use of AVX\n", Source);
     if (!Area || Length != sizeof(Pattern))
         return;
     if (Expected)
@@ -122,6 +127,7 @@ START_TEST(ExceptionXState)
         skip("AVX is disabled\n");
         return;
     }
+    UseTracked = IsYmmUseTracked();
     Handler = AddVectoredExceptionHandler(1, HandleFault);
     ok(Handler != NULL, "cannot install exception handler\n");
     if (!Handler)

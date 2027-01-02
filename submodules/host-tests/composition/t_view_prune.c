@@ -7,6 +7,7 @@
 
 #include "base/system/dwm/dwm.c"
 #include <hostcheck.h>
+#include "rects.h"
 
 #define STOP_EVENT ((HANDLE)0x10)
 #define WAKE_EVENT ((HANDLE)0x20)
@@ -35,18 +36,16 @@ BOOL WINAPI CloseHandle(HANDLE Object)
     return TRUE;
 }
 
-ULONG_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine)
+LONG NTAPI DwmKmAttach(ULONG_PTR Param)
+{
+    ((DWM_ATTACH *)Param)->hWake = WAKE_EVENT;
+    return STATUS_SUCCESS;
+}
+
+LONG NTAPI DwmKmGetFrame(ULONG_PTR Param)
 {
     PDWM_FRAME_HEADER Header = (PDWM_FRAME_HEADER)Param;
     PDWM_WIN Wins;
-
-    if (Routine == DWM_ROUTINE_ATTACH)
-    {
-        ((DWM_ATTACH *)Param)->hWake = WAKE_EVENT;
-        return STATUS_SUCCESS;
-    }
-    if (Routine != DWM_ROUTINE_GETFRAME)
-        return STATUS_SUCCESS;
 
     Fetches++;
     memset(Header, 0, sizeof(*Header));
@@ -93,9 +92,9 @@ static BOOL LoopChecksDone;
 static BOOL LiveStillUsed, ClosedDropped, ResizedDropped, DxDropped, PinnedKept;
 static int UnmapAtFrame, ClosedAtFrame;
 
-BOOL DwmGpuComposeBegin(ULONG Color, const BYTE *Backdrop, BOOL Refresh, const RECT *Damage, ULONG Count)
+BOOL DwmGpuComposeBegin(ULONG Color, const BYTE *Backdrop, BOOL Refresh, const RECT *Damage, ULONG Count, BOOL Capture)
 {
-    (void)Color; (void)Backdrop; (void)Refresh; (void)Damage; (void)Count;
+    (void)Color; (void)Backdrop; (void)Refresh; (void)Damage; (void)Count; (void)Capture;
     if (!LoopChecksDone)
     {
         LoopChecksDone = TRUE;
@@ -147,13 +146,23 @@ LPVOID WINAPI VirtualAlloc(LPVOID Address, SIZE_T Size, DWORD Type, DWORD Protec
 }
 
 DWM_GPU_INITIALIZE_RESULT DwmGpuComposeInitialize(LONG W, LONG H) { (void)W; (void)H; return DWM_GPU_INITIALIZE_READY; }
+static int DirectOutputs, DirectOutputsCleared;
+
+void DwmGpuComposeDirectOutput(const RECT *Output)
+{
+    if (Output)
+        DirectOutputs++;
+    else
+        DirectOutputsCleared++;
+}
+
 DWM_GPU_RESULT DwmGpuComposeEnd(void) { return DWM_GPU_COMPLETE; }
 
 ULONG_PTR Zero(void) { return 0; }
 ULONG_PTR One(void) { return 1; }
 #pragma GCC diagnostic ignored "-Wattribute-alias"
-#define RETURNS_ZERO(Name) extern __typeof__(Name) Name __attribute__((alias("Zero")))
-#define RETURNS_ONE(Name) extern __typeof__(Name) Name __attribute__((alias("One")))
+#define RETURNS_ZERO(Name) HOST_ALIAS(Name, Zero)
+#define RETURNS_ONE(Name) HOST_ALIAS(Name, One)
 
 RETURNS_ZERO(DwmGpuComposeNeedsSurfacePixels); RETURNS_ZERO(DwmGpuComposeSupportsPointer);
 RETURNS_ZERO(DwmSettingsUpdateRemote); RETURNS_ZERO(GetMonitorInfoW); RETURNS_ZERO(GetPixel);
@@ -165,7 +174,8 @@ RETURNS_ONE(DwmDxIdleFrames); RETURNS_ONE(DwmDxReleaseRedirectionMappings); RETU
 RETURNS_ONE(DwmDxSweepSurfaces);
 RETURNS_ONE(DwmFrameOutlineColor); RETURNS_ONE(DwmGpuComposeBlurWindow); RETURNS_ONE(DwmGpuComposeCaptureBackdrop);
 RETURNS_ONE(DwmGpuComposeClientCopiesRetired); RETURNS_ONE(DwmGpuComposeCommitStableWindow);
-RETURNS_ONE(DwmGpuComposeHasPointerImage); RETURNS_ONE(DwmGpuComposeIsActive); RETURNS_ONE(DwmGpuComposeOutline);
+RETURNS_ONE(DwmGpuComposeHasPointerImage); RETURNS_ONE(DwmGpuComposeMoved);
+RETURNS_ONE(DwmKmPresented); RETURNS_ONE(DwmGpuComposeIsActive); RETURNS_ONE(DwmGpuComposeOutline);
 RETURNS_ONE(DwmGpuComposePrepare); RETURNS_ONE(DwmGpuComposePrepareWindow); RETURNS_ONE(DwmGpuComposeResize);
 RETURNS_ONE(DwmGpuComposeScene); RETURNS_ONE(DwmGpuComposeShutdown); RETURNS_ONE(DwmGpuComposeVisualTree);
 RETURNS_ONE(DwmGpuComposeWaitPrepared); RETURNS_ONE(DwmGpuComposeWindow); RETURNS_ONE(DwmGpuComposeWindowChrome);
@@ -218,5 +228,7 @@ int main(void)
     HOST_CHECK_MSG(PinnedKept, "pinned close-ghost view 50/1 must remain cached");
     HOST_CHECK_MSG(UnmapAtFrame == 3, "expected 3 unmapped views at frame time, got %d", UnmapAtFrame);
     HOST_CHECK_MSG(ClosedAtFrame == 3, "expected 3 closed section handles at frame time, got %d", ClosedAtFrame);
+    HOST_CHECK_MSG(DirectOutputs == 0 && DirectOutputsCleared == Fetches, "%d frames without a direct window, cleared %d times, set %d times",
+                   Fetches, DirectOutputsCleared, DirectOutputs);
     return HOST_CHECK_DONE();
 }

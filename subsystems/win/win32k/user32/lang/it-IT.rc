@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     it-IT resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine it.po translation
+ */
+
+LANGUAGE LANG_ITALIAN, SUBLANG_NEUTRAL
+
+SYSMENU MENU
+{
+    MENUITEM "&Ripristina", 61728
+    MENUITEM "&Muovi", 61456
+    MENUITEM "&Dimensione", 61440
+    MENUITEM "Mi&nimizza", 61472
+    MENUITEM "Ma&ssimizza", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Chiudi\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Ripristina", 61728
+    MENUITEM "&Muovi", 61456
+    MENUITEM "&Dimensione", 61440
+    MENUITEM "Mi&nimizza", 61472
+    MENUITEM "Ma&ssimizza", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Chiudi\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "&Prossimo\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Annulla", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Taglia", WM_CUT
+        MENUITEM "&Copia", WM_COPY
+        MENUITEM "&Incolla", WM_PASTE
+        MENUITEM "Ca&ncella", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Seleziona &tutto", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Errore"
+    IDS_MDI_MOREWINDOWS "&Più finestre..."
+    IDS_STRING_OK, "Ok"
+    IDS_STRING_CANCEL, "Annulla"
+    IDS_STRING_ABORT, "&Abbandona"
+    IDS_STRING_RETRY, "&Riprova"
+    IDS_STRING_IGNORE, "&Ignora"
+    IDS_STRING_YES, "&Sì"
+    IDS_STRING_NO, "&No"
+    IDS_STRING_CLOSE, "&Chiudi"
+    IDS_STRING_HELP, "Aiuto"
+    IDS_STRING_TRYAGAIN, "&Riprova"
+    IDS_STRING_CONTINUE, "&Continua"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Seleziona finestra"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "Ok", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Annulla", IDCANCEL, 120, 100, 35, 14
+END

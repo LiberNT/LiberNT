@@ -7,6 +7,7 @@
 
 #define COBJMACROS
 #include <apitest.h>
+#include <math.h>
 #include <initguid.h>
 #include <d3d11.h>
 #include <d2d1_3.h>
@@ -300,6 +301,147 @@ static void TestAffineTransform(DRAW_TEST *Test)
     ReleaseEffect(flood);
 }
 
+static void Draw3DTransform(DRAW_TEST *Test, const char *Name, ID2D1Effect *Input, const D2D1_MATRIX_4X4_F *Matrix,
+                            const D2D1_POINT_2F *Offset, const D2D1_RECT_F *Bounds, const EFFECT_PIXEL *Checks, UINT Count)
+{
+    ID2D1Effect *transform = CreateEffect(Test, &CLSID_D2D13DTransform, "3DTransform");
+    D2D1_RECT_F bounds = {-1.0f, -1.0f, -1.0f, -1.0f};
+    ID2D1Image *image = NULL;
+    HRESULT hr;
+
+    if (transform && Input)
+    {
+        SetInputEffect(transform, 0, Input);
+        hr = ID2D1Effect_SetValue(transform, D2D1_3DTRANSFORM_PROP_TRANSFORM_MATRIX, D2D1_PROPERTY_TYPE_MATRIX_4X4,
+                                  (const BYTE *)Matrix, sizeof(*Matrix));
+        ok_hr(hr, S_OK);
+        image = Output(transform);
+    }
+    if (image && Bounds)
+    {
+        hr = ID2D1DeviceContext_GetImageLocalBounds(Test->Context, image, &bounds);
+        ok_hr(hr, S_OK);
+        ok(fabsf(bounds.left - Bounds->left) <= 1.0f && fabsf(bounds.top - Bounds->top) <= 1.0f &&
+           fabsf(bounds.right - Bounds->right) <= 1.0f && fabsf(bounds.bottom - Bounds->bottom) <= 1.0f,
+           "%s: bounds (%.2f,%.2f)-(%.2f,%.2f)\n", Name, bounds.left, bounds.top, bounds.right, bounds.bottom);
+    }
+    DrawAndCheck(Test, Name, image, Offset, NULL, Checks, Count);
+    ReleaseImage(image);
+    ReleaseEffect(transform);
+}
+
+static void Test3DTransform(DRAW_TEST *Test)
+{
+    static const EFFECT_PIXEL translated[] = {{12, 4, 0, 0, 255, 255}, {20, 4, 255, 0, 0, 255}, {4, 4, 0, 0, 0, 0},
+                                              {26, 4, 0, 0, 0, 0}, {12, 18, 0, 0, 0, 0}};
+    static const EFFECT_PIXEL halved[] = {{2, 4, 0, 0, 255, 255}, {6, 4, 255, 0, 0, 255}, {10, 4, 0, 0, 0, 0},
+                                          {2, 10, 0, 0, 0, 0}};
+    static const EFFECT_PIXEL tilted[] = {{2, 4, 0, 0, 255, 255}, {7, 4, 255, 0, 0, 255}, {2, 12, 0, 0, 255, 255},
+                                          {7, 12, 0, 0, 0, 0}, {12, 4, 0, 0, 0, 0}};
+    static const EFFECT_PIXEL behind[] = {{36, 36, 0, 0, 255, 255}, {56, 36, 0, 0, 255, 255}, {12, 28, 0, 0, 0, 0},
+                                          {4, 28, 0, 0, 0, 0}, {28, 36, 0, 0, 0, 0}};
+    static const D2D1_RECT_F translated_bounds = {8.0f, 0.0f, 24.0f, 16.0f}, halved_bounds = {0.0f, 0.0f, 8.0f, 8.0f};
+    static const D2D1_POINT_2F offset = {32.0f, 32.0f};
+    D2D1_MATRIX_4X4_F matrix = {{{1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                                  0.0f, 0.0f, 1.0f, 0.0f, 8.0f, 0.0f, 0.0f, 1.0f}}};
+    ID2D1Effect *red = CreateFlood(Test, Red), *blue = CreateFlood(Test, Blue);
+    ID2D1Effect *left = red ? CreateCrop(Test, red, 0.0f, 0.0f, 8.0f, 16.0f) : NULL;
+    ID2D1Effect *right = blue ? CreateCrop(Test, blue, 8.0f, 0.0f, 16.0f, 16.0f) : NULL;
+    ID2D1Effect *both = CreateEffect(Test, &CLSID_D2D1Composite, "Composite");
+
+    if (both && left && right)
+    {
+        SetInputEffect(both, 0, left);
+        SetInputEffect(both, 1, right);
+
+        Draw3DTransform(Test, "3D translation", both, &matrix, NULL, &translated_bounds, translated, ARRAYSIZE(translated));
+
+        matrix._41 = 0.0f;
+        matrix._44 = 2.0f;
+        Draw3DTransform(Test, "constant w", both, &matrix, NULL, &halved_bounds, halved, ARRAYSIZE(halved));
+
+        matrix._44 = 1.0f;
+        matrix._14 = 1.0f / 16.0f;
+        Draw3DTransform(Test, "perspective", both, &matrix, NULL, NULL, tilted, ARRAYSIZE(tilted));
+
+        matrix._14 = -1.0f / 8.0f;
+        Draw3DTransform(Test, "behind the viewer", both, &matrix, &offset, NULL, behind, ARRAYSIZE(behind));
+    }
+    ReleaseEffect(both);
+    ReleaseEffect(right);
+    ReleaseEffect(left);
+    ReleaseEffect(blue);
+    ReleaseEffect(red);
+}
+
+static void TestAtlasAndTile(DRAW_TEST *Test)
+{
+    static const EFFECT_PIXEL atlas_checks[] = {{1, 1, 0, 0, 255, 255}, {6, 6, 255, 0, 0, 255}, {10, 2, 0, 0, 0, 0},
+                                                {2, 10, 0, 0, 0, 0}};
+    static const EFFECT_PIXEL tile_checks[] = {{37, 33, 0, 0, 255, 255}, {41, 33, 255, 0, 0, 255}, {45, 33, 0, 0, 255, 255},
+                                               {33, 33, 255, 0, 0, 255}, {29, 33, 0, 0, 255, 255}, {25, 25, 255, 0, 0, 255},
+                                               {61, 61, 0, 0, 255, 255}};
+    static const D2D1_VECTOR_4F atlas_rect = {4.0f, 2.0f, 12.0f, 10.0f}, inner_rect = {5.0f, 3.0f, 11.0f, 9.0f};
+    static const D2D1_VECTOR_4F tile_rect = {4.0f, 0.0f, 12.0f, 8.0f};
+    static const D2D1_POINT_2F offset = {32.0f, 32.0f};
+    ID2D1Effect *red = CreateFlood(Test, Red), *blue = CreateFlood(Test, Blue);
+    ID2D1Effect *left = red ? CreateCrop(Test, red, 0.0f, 0.0f, 8.0f, 16.0f) : NULL;
+    ID2D1Effect *right = blue ? CreateCrop(Test, blue, 8.0f, 0.0f, 16.0f, 16.0f) : NULL;
+    ID2D1Effect *both = CreateEffect(Test, &CLSID_D2D1Composite, "Composite");
+    ID2D1Effect *atlas = CreateEffect(Test, &CLSID_D2D1Atlas, "Atlas");
+    ID2D1Effect *tile = CreateEffect(Test, &CLSID_D2D1Tile, "Tile");
+    D2D1_RECT_F bounds = {9.0f, 9.0f, 9.0f, 9.0f};
+    ID2D1Image *image;
+    HRESULT hr;
+
+    if (both && left && right)
+    {
+        SetInputEffect(both, 0, left);
+        SetInputEffect(both, 1, right);
+        if (atlas)
+        {
+            SetInputEffect(atlas, 0, both);
+            hr = ID2D1Effect_SetValue(atlas, D2D1_ATLAS_PROP_INPUT_RECT, D2D1_PROPERTY_TYPE_VECTOR4,
+                                      (const BYTE *)&atlas_rect, sizeof(atlas_rect));
+            ok_hr(hr, S_OK);
+            hr = ID2D1Effect_SetValue(atlas, D2D1_ATLAS_PROP_INPUT_PADDING_RECT, D2D1_PROPERTY_TYPE_VECTOR4,
+                                      (const BYTE *)&atlas_rect, sizeof(atlas_rect));
+            ok_hr(hr, S_OK);
+            image = Output(atlas);
+            DrawAndCheck(Test, "atlas", image, NULL, NULL, atlas_checks, ARRAYSIZE(atlas_checks));
+            hr = ID2D1DeviceContext_GetImageLocalBounds(Test->Context, image, &bounds);
+            ok_hr(hr, S_OK);
+            ok(bounds.left == 0.0f && bounds.top == 0.0f && bounds.right == 8.0f && bounds.bottom == 8.0f,
+               "atlas bounds %g,%g,%g,%g\n", bounds.left, bounds.top, bounds.right, bounds.bottom);
+            hr = ID2D1Effect_SetValue(atlas, D2D1_ATLAS_PROP_INPUT_PADDING_RECT, D2D1_PROPERTY_TYPE_VECTOR4,
+                                      (const BYTE *)&inner_rect, sizeof(inner_rect));
+            ok_hr(hr, S_OK);
+            hr = ID2D1DeviceContext_GetImageLocalBounds(Test->Context, image, &bounds);
+            ok_hr(hr, E_INVALIDARG);
+            ok(bounds.left == 0.0f && bounds.top == 0.0f && bounds.right == 8.0f && bounds.bottom == 8.0f,
+               "a failed call set the bounds to %g,%g,%g,%g\n", bounds.left, bounds.top, bounds.right, bounds.bottom);
+            ReleaseImage(image);
+        }
+        if (tile)
+        {
+            SetInputEffect(tile, 0, both);
+            hr = ID2D1Effect_SetValue(tile, D2D1_TILE_PROP_RECT, D2D1_PROPERTY_TYPE_VECTOR4,
+                                      (const BYTE *)&tile_rect, sizeof(tile_rect));
+            ok_hr(hr, S_OK);
+            image = Output(tile);
+            DrawAndCheck(Test, "tile", image, &offset, NULL, tile_checks, ARRAYSIZE(tile_checks));
+            ReleaseImage(image);
+        }
+    }
+    ReleaseEffect(tile);
+    ReleaseEffect(atlas);
+    ReleaseEffect(both);
+    ReleaseEffect(right);
+    ReleaseEffect(left);
+    ReleaseEffect(blue);
+    ReleaseEffect(red);
+}
+
 static BOOL CreateTest(DRAW_TEST *Test, ID3D11Device *Device)
 {
     D2D1_BITMAP_PROPERTIES1 target_props = {{DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED}, 96.0f, 96.0f,
@@ -377,6 +519,8 @@ START_TEST(EffectDraw)
         TestComposite(&test);
         TestColorMatrix(&test);
         TestAffineTransform(&test);
+        Test3DTransform(&test);
+        TestAtlasAndTile(&test);
     }
     DestroyTest(&test);
     ID3D11Device_Release(device);

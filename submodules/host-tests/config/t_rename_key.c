@@ -5,34 +5,13 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <cmlib.h>
+#include "ntos/config/cmkeyapi.c"
+#include <hostrt.h>
+#include "cmhive.h"
 
-#define _In_
 #define CHILD_COUNT 3
 #define NAME_CHARS 300
-#define REG_NOTIFY_CHANGE_NAME 1
-
 #define CHECK(x) Check(!!(x), __LINE__, #x)
-#undef ASSERT
-#define ASSERT(x) CHECK(x)
-
-#ifndef STATUS_ACCESS_DENIED
-#define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022)
-#endif
-#ifndef STATUS_CANNOT_DELETE
-#define STATUS_CANNOT_DELETE ((NTSTATUS)0xC0000121)
-#endif
-#define CMP_KEY_NAME_MAX 0x8000
-
-typedef struct _CM_KEY_CONTROL_BLOCK
-{
-    PHHIVE KeyHive;
-    HCELL_INDEX KeyCell;
-    PCM_KEY_CONTROL_BLOCK ParentKcb;
-} CM_KEY_CONTROL_BLOCK;
 
 static ULONG Allocations, FailAt, Checks, Failures, Prepared, Committed, Cancelled;
 static char Context[128];
@@ -81,42 +60,25 @@ CmpFileFlush(PHHIVE Hive, ULONG FileType, PLARGE_INTEGER FileOffset, ULONG Lengt
     return TRUE;
 }
 
-static NTSTATUS
-CmpKeyIsUsable(PCM_KEY_CONTROL_BLOCK Kcb)
-{
-    (void)Kcb;
-    return STATUS_SUCCESS;
-}
-
-static PVOID
+PVOID NTAPI
 CmpPrepareKeyControlBlockRename(PCM_KEY_CONTROL_BLOCK Kcb, PUNICODE_STRING NewName)
 {
-    (void)NewName;
     if (MustFail())
         return NULL;
     Prepared++;
     return Kcb;
 }
 
-static VOID
+VOID NTAPI
 CmpCommitKeyControlBlockRename(PVOID Rename, HCELL_INDEX NewCell)
 {
     Committed++;
     ((PCM_KEY_CONTROL_BLOCK)Rename)->KeyCell = NewCell;
 }
 
-static VOID
-CmpCancelKeyControlBlockRename(PVOID Rename)
-{
-    (void)Rename;
-    Cancelled++;
-}
-
-#define CmpCleanUpSubKeyInfo(Kcb) ((void)(Kcb))
-#define CmpReportNotify(Kcb, Hive, Cell, Filter) ((void)(Kcb))
-#define KeQuerySystemTime(Time) ((Time)->QuadPart = 1)
-
-#include "cmrenamekey.inc"
+VOID NTAPI CmpCancelKeyControlBlockRename(PVOID Rename) { Cancelled++; }
+VOID NTAPI CmpCleanUpSubKeyInfo(PCM_KEY_CONTROL_BLOCK Kcb) { }
+VOID NTAPI CmpReportNotify(PCM_KEY_CONTROL_BLOCK Kcb, PHHIVE Hive, HCELL_INDEX Cell, ULONG Filter) { CHECK(Filter == REG_NOTIFY_CHANGE_NAME); }
 
 static VOID
 MakeName(PUNICODE_STRING Name, PWCHAR Buffer, const char *Prefix, ULONG Number, ULONG Length)

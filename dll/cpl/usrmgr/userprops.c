@@ -5,859 +5,711 @@
  * PURPOSE:         User property sheet
  *
  * PROGRAMMERS:     Eric Kohl
+ * COPYRIGHT:       Copyright 2026 LiberNT
  */
 
 #include "usrmgr.h"
 
-typedef struct _GENERAL_USER_DATA
+#include <stdlib.h>
+#include <strsafe.h>
+
+#define EDITABLE_FLAGS (UF_PASSWD_CANT_CHANGE | UF_DONT_EXPIRE_PASSWD | UF_ACCOUNTDISABLE | UF_LOCKOUT)
+
+typedef struct _USER_PROPERTIES
 {
-    DWORD dwFlags;
-    DWORD dwPasswordExpired;
-    TCHAR szUserName[1];
-} GENERAL_USER_DATA, *PGENERAL_USER_DATA;
-
-#define VALID_GENERAL_FLAGS (UF_PASSWD_CANT_CHANGE | UF_DONT_EXPIRE_PASSWD | UF_ACCOUNTDISABLE | UF_LOCKOUT)
-
-typedef struct _PROFILE_USER_DATA
-{
-    TCHAR szUserName[1];
-} PROFILE_USER_DATA, *PPROFILE_USER_DATA;
-
-typedef struct _MEMBERSHIP_USER_DATA
-{
-    PLOCALGROUP_USERS_INFO_0 pGroupData;
-    DWORD dwGroupCount;
-    TCHAR szUserName[1];
-} MEMBERSHIP_USER_DATA, *PMEMBERSHIP_USER_DATA;
-
+    WCHAR Name[UNLEN + 1];
+    DWORD Flags;
+    DWORD PasswordExpired;
+    PLOCALGROUP_USERS_INFO_0 Groups;
+    DWORD GroupCount;
+} USER_PROPERTIES, *PUSER_PROPERTIES;
 
 static VOID
-GetUserProfileData(HWND hwndDlg,
-                   PPROFILE_USER_DATA pUserData)
+ShowNetError(_In_ HWND Dialog, _In_ PCWSTR Function, _In_ NET_API_STATUS Status)
 {
-    PUSER_INFO_3 userInfo = NULL;
-    NET_API_STATUS status;
-    BOOL bLocal;
-    TCHAR szDrive[8];
-    INT i;
-    INT nSel;
+    WCHAR Text[64];
 
-    status = NetUserGetInfo(NULL, pUserData->szUserName, 3, (LPBYTE*)&userInfo);
-    if (status != NERR_Success)
-        return;
-
-    SetDlgItemText(hwndDlg, IDC_USER_PROFILE_PATH, userInfo->usri3_profile);
-    SetDlgItemText(hwndDlg, IDC_USER_PROFILE_SCRIPT, userInfo->usri3_script_path);
-
-
-    bLocal = (userInfo->usri3_home_dir_drive == NULL) ||
-              (_tcslen(userInfo->usri3_home_dir_drive) == 0);
-    CheckRadioButton(hwndDlg, IDC_USER_PROFILE_LOCAL, IDC_USER_PROFILE_REMOTE,
-                     bLocal ? IDC_USER_PROFILE_LOCAL : IDC_USER_PROFILE_REMOTE);
-
-    for (i = 0; i < 26; i++)
-    {
-        wsprintf(szDrive, _T("%c:"), (TCHAR)('A' + i));
-        nSel = SendMessage(GetDlgItem(hwndDlg, IDC_USER_PROFILE_DRIVE),
-                           CB_INSERTSTRING, -1, (LPARAM)szDrive);
-    }
-
-    if (bLocal)
-    {
-        SetDlgItemText(hwndDlg, IDC_USER_PROFILE_LOCAL_PATH, userInfo->usri3_home_dir);
-        EnableWindow(GetDlgItem(hwndDlg, IDC_USER_PROFILE_DRIVE), FALSE);
-        EnableWindow(GetDlgItem(hwndDlg, IDC_USER_PROFILE_REMOTE_PATH), FALSE);
-    }
-    else
-    {
-        SetDlgItemText(hwndDlg, IDC_USER_PROFILE_REMOTE_PATH, userInfo->usri3_home_dir);
-        nSel = SendMessage(GetDlgItem(hwndDlg, IDC_USER_PROFILE_DRIVE),
-                           CB_FINDSTRINGEXACT, -1, (LPARAM)userInfo->usri3_home_dir_drive);
-    }
-
-    SendMessage(GetDlgItem(hwndDlg, IDC_USER_PROFILE_DRIVE),
-                CB_SETCURSEL, nSel, 0);
-
-    NetApiBufferFree(userInfo);
+    /* TODO: Take the message texts from the resources */
+    if (SUCCEEDED(StringCchPrintfW(Text, _countof(Text), L"Error: %lu", Status)))
+        MessageBoxW(Dialog, Text, Function, MB_ICONERROR | MB_OK);
 }
 
+static PUSER_INFO_3
+ReadUser(_In_ HWND Dialog, _In_ PCWSTR Name)
+{
+    PUSER_INFO_3 Info = NULL;
+    NET_API_STATUS Status;
+
+    Status = NetUserGetInfo(NULL, Name, 3, (PBYTE *)&Info);
+    if (Status == NERR_Success)
+        return Info;
+
+    ShowNetError(Dialog, L"NetUserGetInfo", Status);
+    return NULL;
+}
 
 static BOOL
-SetUserProfileData(HWND hwndDlg,
-                   PPROFILE_USER_DATA pUserData)
+SaveUser(_In_ HWND Dialog, _In_ PCWSTR Name, _In_ PUSER_INFO_3 Info)
 {
-    PUSER_INFO_3 pUserInfo = NULL;
-    NET_API_STATUS status;
-    DWORD dwIndex;
-    INT nIndex;
+    NET_API_STATUS Status;
+    DWORD Parameter = 0;
 
-    NetUserGetInfo(NULL, pUserData->szUserName, 3, (LPBYTE*)&pUserInfo);
+    Status = NetUserSetInfo(NULL, Name, 3, (PBYTE)Info, &Parameter);
+    if (Status == NERR_Success)
+        return TRUE;
 
-    /* Get the profile path */
-    pUserInfo->usri3_profile = GetDlgItemTextAlloc(hwndDlg, IDC_USER_PROFILE_PATH);
+    ERR("NetUserSetInfo failed. Status: %lu  Index: %lu\n", Status, Parameter);
+    ShowNetError(Dialog, L"NetUserSetInfo", Status);
+    return FALSE;
+}
 
-    /* Get the script path */
-    pUserInfo->usri3_script_path = GetDlgItemTextAlloc(hwndDlg, IDC_USER_PROFILE_SCRIPT);
+static VOID
+ShowOptions(_In_ HWND Dialog, _In_ const USER_PROPERTIES *User)
+{
+    EnableWindow(GetDlgItem(Dialog, IDC_USER_GENERAL_CANNOT_CHANGE), !User->PasswordExpired);
+    EnableWindow(GetDlgItem(Dialog, IDC_USER_GENERAL_NEVER_EXPIRES), !User->PasswordExpired);
+    EnableWindow(GetDlgItem(Dialog, IDC_USER_GENERAL_FORCE_CHANGE),
+                 !(User->Flags & (UF_PASSWD_CANT_CHANGE | UF_DONT_EXPIRE_PASSWD)));
+    EnableWindow(GetDlgItem(Dialog, IDC_USER_GENERAL_LOCKED), (User->Flags & UF_LOCKOUT) != 0);
+}
 
-    if (IsDlgButtonChecked(hwndDlg, IDC_USER_PROFILE_LOCAL) == BST_CHECKED)
+static VOID
+CheckOption(_In_ HWND Dialog, _In_ INT Item, _In_ BOOL Checked)
+{
+    CheckDlgButton(Dialog, Item, Checked ? BST_CHECKED : BST_UNCHECKED);
+}
+
+static BOOL
+LoadGeneralPage(_In_ HWND Dialog, _Inout_ PUSER_PROPERTIES User)
+{
+    PUSER_INFO_3 Info;
+
+    SetDlgItemTextW(Dialog, IDC_USER_GENERAL_NAME, User->Name);
+
+    Info = ReadUser(Dialog, User->Name);
+    if (Info == NULL)
+        return FALSE;
+
+    SetDlgItemTextW(Dialog, IDC_USER_GENERAL_FULL_NAME, Info->usri3_full_name);
+    SetDlgItemTextW(Dialog, IDC_USER_GENERAL_DESCRIPTION, Info->usri3_comment);
+    User->Flags = Info->usri3_flags;
+    User->PasswordExpired = Info->usri3_password_expired;
+    NetApiBufferFree(Info);
+
+    ShowOptions(Dialog, User);
+    CheckOption(Dialog, IDC_USER_GENERAL_FORCE_CHANGE, User->PasswordExpired != 0);
+    CheckOption(Dialog, IDC_USER_GENERAL_CANNOT_CHANGE, (User->Flags & UF_PASSWD_CANT_CHANGE) != 0);
+    CheckOption(Dialog, IDC_USER_GENERAL_NEVER_EXPIRES, (User->Flags & UF_DONT_EXPIRE_PASSWD) != 0);
+    CheckOption(Dialog, IDC_USER_GENERAL_DISABLED, (User->Flags & UF_ACCOUNTDISABLE) != 0);
+    CheckOption(Dialog, IDC_USER_GENERAL_LOCKED, (User->Flags & UF_LOCKOUT) != 0);
+    return TRUE;
+}
+
+static BOOL
+SaveGeneralPage(_In_ HWND Dialog, _In_ const USER_PROPERTIES *User)
+{
+    PWSTR FullName, Description;
+    PUSER_INFO_3 Info;
+    BOOL Saved = FALSE;
+
+    Info = ReadUser(Dialog, User->Name);
+    if (Info == NULL)
+        return FALSE;
+
+    FullName = GetDlgItemTextAlloc(Dialog, IDC_USER_GENERAL_FULL_NAME);
+    Description = GetDlgItemTextAlloc(Dialog, IDC_USER_GENERAL_DESCRIPTION);
+
+    if (FullName != NULL && Description != NULL)
     {
-        /* Local home directory */
-        pUserInfo->usri3_home_dir = GetDlgItemTextAlloc(hwndDlg, IDC_USER_PROFILE_LOCAL_PATH);
+        Info->usri3_flags = (User->Flags & EDITABLE_FLAGS) | (Info->usri3_flags & ~EDITABLE_FLAGS);
+        Info->usri3_password_expired = User->PasswordExpired;
+        Info->usri3_full_name = FullName;
+        Info->usri3_comment = Description;
+        Saved = SaveUser(Dialog, User->Name, Info);
     }
     else
     {
-        /* Remote home directory */
-        pUserInfo->usri3_home_dir = GetDlgItemTextAlloc(hwndDlg, IDC_USER_PROFILE_REMOTE_PATH);
-
-        nIndex = SendMessage(GetDlgItem(hwndDlg, IDC_USER_PROFILE_DRIVE), CB_GETCURSEL, 0, 0);
-        if (nIndex != CB_ERR)
-        {
-            pUserInfo->usri3_home_dir_drive =
-                GetComboBoxLBTextAlloc(hwndDlg, IDC_USER_PROFILE_DRIVE, nIndex);
-        }
-        else
-        {
-            pUserInfo->usri3_home_dir_drive =
-                HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(TCHAR));
-        }
+        ShowNetError(Dialog, L"NetUserSetInfo", ERROR_NOT_ENOUGH_MEMORY);
     }
 
-    status = NetUserSetInfo(NULL, pUserData->szUserName, 3, (LPBYTE)pUserInfo, &dwIndex);
-    if (status != NERR_Success)
-    {
-        ERR("NetUserSetInfo failed. Status: %lu  Index: %lu", status, dwIndex);
-    }
-
-    HeapFree(GetProcessHeap(), 0, pUserInfo->usri3_profile);
-    HeapFree(GetProcessHeap(), 0, pUserInfo->usri3_script_path);
-    HeapFree(GetProcessHeap(), 0, pUserInfo->usri3_home_dir);
-    HeapFree(GetProcessHeap(), 0, pUserInfo->usri3_home_dir_drive);
-
-    NetApiBufferFree(pUserInfo);
-
-    return (status == NERR_Success);
+    HeapFree(GetProcessHeap(), 0, FullName);
+    HeapFree(GetProcessHeap(), 0, Description);
+    NetApiBufferFree(Info);
+    return Saved;
 }
 
-
-INT_PTR CALLBACK
-UserProfilePageProc(HWND hwndDlg,
-                    UINT uMsg,
-                    WPARAM wParam,
-                    LPARAM lParam)
+static VOID
+OnGeneralCommand(_In_ HWND Dialog, _Inout_ PUSER_PROPERTIES User, _In_ WPARAM Command)
 {
-    PPROFILE_USER_DATA pUserData;
-
-    UNREFERENCED_PARAMETER(lParam);
-    UNREFERENCED_PARAMETER(wParam);
-    UNREFERENCED_PARAMETER(hwndDlg);
-
-    pUserData= (PPROFILE_USER_DATA)GetWindowLongPtr(hwndDlg, DWLP_USER);
-
-    switch (uMsg)
+    switch (LOWORD(Command))
     {
-        case WM_INITDIALOG:
-            pUserData = (PPROFILE_USER_DATA)HeapAlloc(GetProcessHeap(),
-                                                      HEAP_ZERO_MEMORY,
-                                                      sizeof(PROFILE_USER_DATA) +
-                                                      lstrlen((LPTSTR)((PROPSHEETPAGE *)lParam)->lParam) * sizeof(TCHAR));
-            lstrcpy(pUserData->szUserName, (LPTSTR)((PROPSHEETPAGE *)lParam)->lParam);
-
-            SetWindowLongPtr(hwndDlg, DWLP_USER, (INT_PTR)pUserData);
-
-            GetUserProfileData(hwndDlg,
-                               pUserData);
+        case IDC_USER_GENERAL_FULL_NAME:
+        case IDC_USER_GENERAL_DESCRIPTION:
+            if (HIWORD(Command) != EN_CHANGE)
+                return;
             break;
 
-        case WM_COMMAND:
-            switch (LOWORD(wParam))
-            {
-                case IDC_USER_PROFILE_PATH:
-                case IDC_USER_PROFILE_SCRIPT:
-                    if (HIWORD(wParam) == EN_CHANGE)
-                        PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
-                    break;
-
-                case IDC_USER_PROFILE_LOCAL:
-                    EnableWindow(GetDlgItem(hwndDlg, IDC_USER_PROFILE_LOCAL_PATH), TRUE);
-                    EnableWindow(GetDlgItem(hwndDlg, IDC_USER_PROFILE_DRIVE), FALSE);
-                    EnableWindow(GetDlgItem(hwndDlg, IDC_USER_PROFILE_REMOTE_PATH), FALSE);
-                    break;
-
-                case IDC_USER_PROFILE_REMOTE:
-                    EnableWindow(GetDlgItem(hwndDlg, IDC_USER_PROFILE_LOCAL_PATH), FALSE);
-                    EnableWindow(GetDlgItem(hwndDlg, IDC_USER_PROFILE_DRIVE), TRUE);
-                    EnableWindow(GetDlgItem(hwndDlg, IDC_USER_PROFILE_REMOTE_PATH), TRUE);
-                    break;
-            }
+        case IDC_USER_GENERAL_FORCE_CHANGE:
+            User->PasswordExpired = !User->PasswordExpired;
             break;
 
-        case WM_DESTROY:
-            HeapFree(GetProcessHeap(), 0, pUserData);
+        case IDC_USER_GENERAL_CANNOT_CHANGE:
+            User->Flags ^= UF_PASSWD_CANT_CHANGE;
             break;
 
-        case WM_NOTIFY:
-            if (((LPPSHNOTIFY)lParam)->hdr.code == PSN_APPLY)
-            {
-                SetUserProfileData(hwndDlg, pUserData);
-                return TRUE;
-            }
+        case IDC_USER_GENERAL_NEVER_EXPIRES:
+            User->Flags ^= UF_DONT_EXPIRE_PASSWD;
             break;
+
+        case IDC_USER_GENERAL_DISABLED:
+            User->Flags ^= UF_ACCOUNTDISABLE;
+            break;
+
+        case IDC_USER_GENERAL_LOCKED:
+            User->Flags ^= UF_LOCKOUT;
+            break;
+
+        default:
+            return;
+    }
+
+    if (LOWORD(Command) != IDC_USER_GENERAL_LOCKED)
+        ShowOptions(Dialog, User);
+    PropSheet_Changed(GetParent(Dialog), Dialog);
+}
+
+static VOID
+EnableHomeFolder(_In_ HWND Dialog, _In_ BOOL Local)
+{
+    EnableWindow(GetDlgItem(Dialog, IDC_USER_PROFILE_LOCAL_PATH), Local);
+    EnableWindow(GetDlgItem(Dialog, IDC_USER_PROFILE_DRIVE), !Local);
+    EnableWindow(GetDlgItem(Dialog, IDC_USER_PROFILE_REMOTE_PATH), !Local);
+}
+
+static BOOL
+LoadProfilePage(_In_ HWND Dialog, _In_ const USER_PROPERTIES *User)
+{
+    WCHAR Drive[] = L"A:";
+    LRESULT Selected = 25;
+    PUSER_INFO_3 Info;
+    BOOL Local;
+
+    Info = ReadUser(Dialog, User->Name);
+    if (Info == NULL)
+        return FALSE;
+
+    SetDlgItemTextW(Dialog, IDC_USER_PROFILE_PATH, Info->usri3_profile);
+    SetDlgItemTextW(Dialog, IDC_USER_PROFILE_SCRIPT, Info->usri3_script_path);
+
+    for (Drive[0] = L'A'; Drive[0] <= L'Z'; Drive[0]++)
+        SendDlgItemMessageW(Dialog, IDC_USER_PROFILE_DRIVE, CB_INSERTSTRING, (WPARAM)-1, (LPARAM)Drive);
+
+    Local = Info->usri3_home_dir_drive == NULL || Info->usri3_home_dir_drive[0] == UNICODE_NULL;
+    if (!Local)
+    {
+        Selected = SendDlgItemMessageW(Dialog, IDC_USER_PROFILE_DRIVE, CB_FINDSTRINGEXACT, (WPARAM)-1,
+                                       (LPARAM)Info->usri3_home_dir_drive);
+    }
+    SendDlgItemMessageW(Dialog, IDC_USER_PROFILE_DRIVE, CB_SETCURSEL, Selected, 0);
+
+    CheckRadioButton(Dialog, IDC_USER_PROFILE_LOCAL, IDC_USER_PROFILE_REMOTE,
+                     Local ? IDC_USER_PROFILE_LOCAL : IDC_USER_PROFILE_REMOTE);
+    SetDlgItemTextW(Dialog, Local ? IDC_USER_PROFILE_LOCAL_PATH : IDC_USER_PROFILE_REMOTE_PATH, Info->usri3_home_dir);
+    EnableHomeFolder(Dialog, Local);
+
+    NetApiBufferFree(Info);
+    return TRUE;
+}
+
+static BOOL
+SaveProfilePage(_In_ HWND Dialog, _In_ const USER_PROPERTIES *User)
+{
+    PWSTR Profile, Script, Home, Drive = NULL;
+    LRESULT Selected = CB_ERR;
+    WCHAR NoDrive[] = L"";
+    PUSER_INFO_3 Info;
+    BOOL Local, Saved = FALSE;
+
+    Info = ReadUser(Dialog, User->Name);
+    if (Info == NULL)
+        return FALSE;
+
+    Local = IsDlgButtonChecked(Dialog, IDC_USER_PROFILE_LOCAL) == BST_CHECKED;
+    if (!Local)
+        Selected = SendDlgItemMessageW(Dialog, IDC_USER_PROFILE_DRIVE, CB_GETCURSEL, 0, 0);
+    if (Selected != CB_ERR)
+        Drive = GetComboBoxLBTextAlloc(Dialog, IDC_USER_PROFILE_DRIVE, (INT)Selected);
+
+    Profile = GetDlgItemTextAlloc(Dialog, IDC_USER_PROFILE_PATH);
+    Script = GetDlgItemTextAlloc(Dialog, IDC_USER_PROFILE_SCRIPT);
+    Home = GetDlgItemTextAlloc(Dialog, Local ? IDC_USER_PROFILE_LOCAL_PATH : IDC_USER_PROFILE_REMOTE_PATH);
+
+    if (Profile != NULL && Script != NULL && Home != NULL && (Drive != NULL || Selected == CB_ERR))
+    {
+        Info->usri3_profile = Profile;
+        Info->usri3_script_path = Script;
+        Info->usri3_home_dir = Home;
+        Info->usri3_home_dir_drive = Drive != NULL ? Drive : NoDrive;
+        Saved = SaveUser(Dialog, User->Name, Info);
+    }
+    else
+    {
+        ShowNetError(Dialog, L"NetUserSetInfo", ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    HeapFree(GetProcessHeap(), 0, Profile);
+    HeapFree(GetProcessHeap(), 0, Script);
+    HeapFree(GetProcessHeap(), 0, Home);
+    HeapFree(GetProcessHeap(), 0, Drive);
+    NetApiBufferFree(Info);
+    return Saved;
+}
+
+static VOID
+OnProfileCommand(_In_ HWND Dialog, _In_ WPARAM Command)
+{
+    switch (LOWORD(Command))
+    {
+        case IDC_USER_PROFILE_PATH:
+        case IDC_USER_PROFILE_SCRIPT:
+            if (HIWORD(Command) == EN_CHANGE)
+                PropSheet_Changed(GetParent(Dialog), Dialog);
+            break;
+
+        case IDC_USER_PROFILE_LOCAL:
+        case IDC_USER_PROFILE_REMOTE:
+            EnableHomeFolder(Dialog, LOWORD(Command) == IDC_USER_PROFILE_LOCAL);
+            break;
+
+        default:
+            break;
+    }
+}
+
+static VOID
+SetGroupIcon(_In_ HWND List)
+{
+    HIMAGELIST Images = ImageList_Create(16, 16, ILC_COLOR32 | ILC_MASK, 5, 5);
+    HICON Icon = LoadImageW(hApplet, MAKEINTRESOURCEW(IDI_GROUP), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+
+    ImageList_AddIcon(Images, Icon);
+    DestroyIcon(Icon);
+    (void)ListView_SetImageList(List, Images, LVSIL_SMALL);
+}
+
+static VOID
+AddColumn(_In_ HWND List, _In_ INT Index, _In_ INT Percent, _In_ UINT Title)
+{
+    LVCOLUMNW Column = { 0 };
+    WCHAR Text[32] = L"";
+    RECT Area;
+
+    GetClientRect(List, &Area);
+    Column.mask = LVCF_FMT | LVCF_WIDTH | LVCF_SUBITEM;
+    Column.fmt = LVCFMT_LEFT;
+    Column.cx = (Area.right - Area.left) * Percent / 100;
+    Column.iSubItem = Index;
+    if (Title != 0)
+    {
+        LoadStringW(hApplet, Title, Text, _countof(Text));
+        Column.mask |= LVCF_TEXT;
+        Column.pszText = Text;
+    }
+
+    SendMessageW(List, LVM_INSERTCOLUMNW, Index, (LPARAM)&Column);
+}
+
+static INT
+AddGroup(_In_ HWND List, _In_ PWSTR Name)
+{
+    LVITEMW Item = { 0 };
+
+    Item.mask = LVIF_TEXT | LVIF_STATE | LVIF_IMAGE;
+    Item.pszText = Name;
+    return (INT)SendMessageW(List, LVM_INSERTITEMW, 0, (LPARAM)&Item);
+}
+
+static VOID
+SetCellText(_In_ HWND List, _In_ INT Row, _In_ INT Column, _In_ PWSTR Text)
+{
+    LVITEMW Item = { 0 };
+
+    Item.iSubItem = Column;
+    Item.pszText = Text;
+    SendMessageW(List, LVM_SETITEMTEXTW, Row, (LPARAM)&Item);
+}
+
+static VOID
+GetName(_In_ HWND List, _In_ INT Row, _Out_writes_(UNLEN + 1) PWSTR Name)
+{
+    LVITEMW Item = { 0 };
+
+    Name[0] = UNICODE_NULL;
+    Item.pszText = Name;
+    Item.cchTextMax = UNLEN + 1;
+    SendMessageW(List, LVM_GETITEMTEXTW, Row, (LPARAM)&Item);
+}
+
+static VOID
+FreeGroups(_Inout_ PUSER_PROPERTIES User)
+{
+    if (User->Groups != NULL)
+        NetApiBufferFree(User->Groups);
+
+    User->Groups = NULL;
+    User->GroupCount = 0;
+}
+
+static VOID
+LoadGroups(_In_ HWND Dialog, _Inout_ PUSER_PROPERTIES User)
+{
+    HWND List = GetDlgItem(Dialog, IDC_USER_MEMBERSHIP_LIST);
+    PLOCALGROUP_USERS_INFO_0 Groups = NULL;
+    DWORD Count = 0, Total = 0, Index;
+    NET_API_STATUS Status;
+
+    FreeGroups(User);
+    (void)ListView_DeleteAllItems(List);
+
+    Status = NetUserGetLocalGroups(NULL, User->Name, 0, 0, (PBYTE *)&Groups, MAX_PREFERRED_LENGTH, &Count, &Total);
+    if (Status != NERR_Success)
+    {
+        ERR("NetUserGetLocalGroups failed. Status: %lu\n", Status);
+        return;
+    }
+
+    User->Groups = Groups;
+    User->GroupCount = Count;
+    for (Index = 0; Index < Count; Index++)
+        AddGroup(List, Groups[Index].lgrui0_name);
+}
+
+static BOOL
+IsInGroup(_In_ const USER_PROPERTIES *User, _In_ PCWSTR Name)
+{
+    DWORD Index;
+
+    for (Index = 0; Index < User->GroupCount; Index++)
+    {
+        if (wcscmp(User->Groups[Index].lgrui0_name, Name) == 0)
+            return TRUE;
     }
 
     return FALSE;
 }
 
-
 static VOID
-GetUserMembershipData(HWND hwndDlg, PMEMBERSHIP_USER_DATA pUserData)
+LeaveGroup(_In_ HWND Dialog, _Inout_ PUSER_PROPERTIES User)
 {
-    NET_API_STATUS status;
-    DWORD dwTotal;
-    DWORD i;
-    HIMAGELIST hImgList;
-    HICON hIcon;
-    LV_ITEM lvi;
-    HWND hwndLV;
-    LV_COLUMN column;
-    RECT rect;
+    HWND List = GetDlgItem(Dialog, IDC_USER_MEMBERSHIP_LIST);
+    WCHAR Group[UNLEN + 1], Text[2 * UNLEN + 100];
+    LOCALGROUP_MEMBERS_INFO_3 Member;
+    NET_API_STATUS Status;
+    INT Row;
 
-
-    hwndLV = GetDlgItem(hwndDlg, IDC_USER_MEMBERSHIP_LIST);
-
-    /* Create the image list */
-    hImgList = ImageList_Create(16, 16, ILC_COLOR32 | ILC_MASK, 5, 5);
-    hIcon = LoadImage(hApplet, MAKEINTRESOURCE(IDI_GROUP), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
-    ImageList_AddIcon(hImgList, hIcon);
-    DestroyIcon(hIcon);
-    (void)ListView_SetImageList(hwndLV, hImgList, LVSIL_SMALL);
-
-    /* Set the list column */
-    GetClientRect(hwndLV, &rect);
-
-    memset(&column, 0x00, sizeof(column));
-    column.mask = LVCF_FMT | LVCF_WIDTH | LVCF_SUBITEM;
-    column.fmt = LVCFMT_LEFT;
-    column.cx = (INT)(rect.right - rect.left);
-    column.iSubItem = 0;
-    (void)ListView_InsertColumn(hwndLV, 0, &column);
-
-
-    status = NetUserGetLocalGroups(NULL, pUserData->szUserName, 0, 0,
-                                   (LPBYTE*)&pUserData->pGroupData,
-                                   MAX_PREFERRED_LENGTH,
-                                   &pUserData->dwGroupCount,
-                                   &dwTotal);
-    if (status != NERR_Success)
+    Row = ListView_GetNextItem(List, -1, LVNI_SELECTED);
+    if (Row == -1)
         return;
 
-    for (i = 0; i < pUserData->dwGroupCount; i++)
+    GetName(List, Row, Group);
+
+    if (FAILED(StringCchPrintfW(Text, _countof(Text),
+                                L"Do you really want to remove the user \"%s\" from the group \"%s\"?",
+                                User->Name, Group)) ||
+        MessageBoxW(Dialog, Text, L"User Accounts", MB_ICONWARNING | MB_YESNO) != IDYES)
     {
-        ZeroMemory(&lvi, sizeof(lvi));
-        lvi.mask = LVIF_TEXT | LVIF_STATE | LVIF_IMAGE;
-        lvi.pszText = pUserData->pGroupData[i].lgrui0_name;
-        lvi.state = 0;
-        lvi.iImage = 0;
-
-        (void)ListView_InsertItem(hwndLV, &lvi);
-    }
-}
-
-
-static VOID
-RemoveGroupFromUser(HWND hwndDlg,
-                    PMEMBERSHIP_USER_DATA pUserData)
-{
-    TCHAR szGroupName[UNLEN + 1];
-    TCHAR szText[256];
-    LOCALGROUP_MEMBERS_INFO_3 memberInfo;
-    HWND hwndLV;
-    INT nItem;
-    NET_API_STATUS status;
-
-    hwndLV = GetDlgItem(hwndDlg, IDC_USER_MEMBERSHIP_LIST);
-    nItem = ListView_GetNextItem(hwndLV, -1, LVNI_SELECTED);
-    if (nItem == -1)
-        return;
-
-    /* Get the new user name */
-    ListView_GetItemText(hwndLV,
-                         nItem, 0,
-                         szGroupName,
-                         UNLEN + 1);
-
-    /* Display a warning message because the remove operation cannot be reverted */
-    wsprintf(szText, TEXT("Do you really want to remove the user \"%s\" from the group \"%s\"?"),
-             pUserData->szUserName, szGroupName);
-    if (MessageBox(NULL, szText, TEXT("User Accounts"), MB_ICONWARNING | MB_YESNO) == IDNO)
-        return;
-
-    memberInfo.lgrmi3_domainandname = pUserData->szUserName;
-
-    status = NetLocalGroupDelMembers(NULL, szGroupName,
-                                     3, (LPBYTE)&memberInfo, 1);
-    if (status != NERR_Success)
-    {
-        TCHAR szText[256];
-        wsprintf(szText, TEXT("Error: %u"), status);
-        MessageBox(NULL, szText, TEXT("NetLocalGroupDelMembers"), MB_ICONERROR | MB_OK);
         return;
     }
 
-    (void)ListView_DeleteItem(hwndLV, nItem);
+    Member.lgrmi3_domainandname = User->Name;
+    Status = NetLocalGroupDelMembers(NULL, Group, 3, (PBYTE)&Member, 1);
+    if (Status != NERR_Success)
+    {
+        ShowNetError(Dialog, L"NetLocalGroupDelMembers", Status);
+        return;
+    }
 
-    if (ListView_GetItemCount(hwndLV) == 0)
-        EnableWindow(GetDlgItem(hwndDlg, IDC_USER_MEMBERSHIP_REMOVE), FALSE);
+    LoadGroups(Dialog, User);
+    EnableWindow(GetDlgItem(Dialog, IDC_USER_MEMBERSHIP_REMOVE), FALSE);
 }
 
-
 static VOID
-InitUserGroupsList(HWND hwndDlg)
+ListAllGroups(_In_ HWND Dialog)
 {
-    HWND hwndLV;
-    LV_COLUMN column;
-    RECT rect;
-    TCHAR szStr[32];
+    HWND List = GetDlgItem(Dialog, IDC_USER_ADD_MEMBERSHIP_LIST);
+    DWORD Count, Total, Index;
+    PLOCALGROUP_INFO_1 Groups;
+    NET_API_STATUS Status;
+    DWORD_PTR Resume = 0;
+    INT Row;
 
-    NET_API_STATUS netStatus;
-    PLOCALGROUP_INFO_1 pBuffer;
-    DWORD entriesread;
-    DWORD totalentries;
-    DWORD_PTR resume_handle = 0;
-    DWORD i;
-    LV_ITEM lvi;
-    INT iItem;
+    SetGroupIcon(List);
+    (void)ListView_SetExtendedListViewStyle(List, LVS_EX_FULLROWSELECT);
+    AddColumn(List, 0, 40, IDS_NAME);
+    AddColumn(List, 1, 60, IDS_DESCRIPTION);
 
-    HIMAGELIST hImgList;
-    HICON hIcon;
-
-    hwndLV = GetDlgItem(hwndDlg, IDC_USER_ADD_MEMBERSHIP_LIST);
-    GetClientRect(hwndLV, &rect);
-
-    hImgList = ImageList_Create(16, 16, ILC_COLOR32 | ILC_MASK, 5, 5);
-    hIcon = LoadImage(hApplet, MAKEINTRESOURCE(IDI_GROUP), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
-    ImageList_AddIcon(hImgList, hIcon);
-    DestroyIcon(hIcon);
-
-    (void)ListView_SetImageList(hwndLV, hImgList, LVSIL_SMALL);
-    (void)ListView_SetExtendedListViewStyle(hwndLV, LVS_EX_FULLROWSELECT);
-
-    memset(&column, 0x00, sizeof(column));
-    column.mask = LVCF_FMT | LVCF_WIDTH | LVCF_SUBITEM | LVCF_TEXT;
-    column.fmt = LVCFMT_LEFT;
-    column.cx = (INT)((rect.right - rect.left) * 0.40);
-    column.iSubItem = 0;
-    LoadString(hApplet, IDS_NAME, szStr, sizeof(szStr) / sizeof(szStr[0]));
-    column.pszText = szStr;
-    (void)ListView_InsertColumn(hwndLV, 0, &column);
-
-    column.cx = (INT)((rect.right - rect.left) * 0.60);
-    column.iSubItem = 1;
-    LoadString(hApplet, IDS_DESCRIPTION, szStr, sizeof(szStr) / sizeof(szStr[0]));
-    column.pszText = szStr;
-    (void)ListView_InsertColumn(hwndLV, 1, &column);
-
-    for (;;)
+    do
     {
-        netStatus = NetLocalGroupEnum(NULL, 1, (LPBYTE*)&pBuffer,
-                                      1024, &entriesread,
-                                      &totalentries, &resume_handle);
-        if (netStatus != NERR_Success && netStatus != ERROR_MORE_DATA)
+        Groups = NULL;
+        Count = Total = 0;
+        Status = NetLocalGroupEnum(NULL, 1, (PBYTE *)&Groups, 1024, &Count, &Total, &Resume);
+        if (Status != NERR_Success && Status != ERROR_MORE_DATA)
             break;
 
-        for (i = 0; i < entriesread; i++)
+        for (Index = 0; Index < Count; Index++)
         {
-           memset(&lvi, 0x00, sizeof(lvi));
-           lvi.mask = LVIF_TEXT | LVIF_STATE | LVIF_IMAGE;
-           lvi.pszText = pBuffer[i].lgrpi1_name;
-           lvi.state = 0;
-           lvi.iImage = 0;
-           iItem = ListView_InsertItem(hwndLV, &lvi);
-
-           ListView_SetItemText(hwndLV, iItem, 1,
-                                pBuffer[i].lgrpi1_comment);
+            Row = AddGroup(List, Groups[Index].lgrpi1_name);
+            SetCellText(List, Row, 1, Groups[Index].lgrpi1_comment);
         }
 
-        NetApiBufferFree(pBuffer);
-
-        /* No more data left */
-        if (netStatus != ERROR_MORE_DATA)
-            break;
+        NetApiBufferFree(Groups);
     }
+    while (Status == ERROR_MORE_DATA);
 }
-
 
 static BOOL
-AddSelectedGroupsToUser(HWND hwndDlg,
-                        PMEMBERSHIP_USER_DATA pUserData)
+JoinSelectedGroups(_In_ HWND Dialog, _In_ PUSER_PROPERTIES User)
 {
-    HWND hwndLV;
-    INT nItem;
-    TCHAR szGroupName[UNLEN + 1];
-    BOOL bResult = FALSE;
-    BOOL bFound;
-    DWORD i;
-    LOCALGROUP_MEMBERS_INFO_3 memberInfo;
-    NET_API_STATUS status;
+    HWND List = GetDlgItem(Dialog, IDC_USER_ADD_MEMBERSHIP_LIST);
+    LOCALGROUP_MEMBERS_INFO_3 Member;
+    WCHAR Group[UNLEN + 1];
+    NET_API_STATUS Status;
+    BOOL Joined = FALSE;
+    INT Row = -1;
 
-    hwndLV = GetDlgItem(hwndDlg, IDC_USER_ADD_MEMBERSHIP_LIST);
+    Member.lgrmi3_domainandname = User->Name;
 
-    if (ListView_GetSelectedCount(hwndLV) > 0)
+    while ((Row = ListView_GetNextItem(List, Row, LVNI_SELECTED)) != -1)
     {
-        nItem = ListView_GetNextItem(hwndLV, -1, LVNI_SELECTED);
-        while (nItem != -1)
-        {
-            /* Get the new user name */
-            ListView_GetItemText(hwndLV,
-                                 nItem, 0,
-                                 szGroupName,
-                                 UNLEN + 1);
+        GetName(List, Row, Group);
+        if (IsInGroup(User, Group))
+            continue;
 
-            bFound = FALSE;
-            for (i = 0; i < pUserData->dwGroupCount; i++)
-            {
-                if (_tcscmp(pUserData->pGroupData[i].lgrui0_name, szGroupName) == 0)
-                    bFound = TRUE;
-            }
-
-            if (!bFound)
-            {
-                memberInfo.lgrmi3_domainandname = pUserData->szUserName;
-
-                status = NetLocalGroupAddMembers(NULL, szGroupName, 3,
-                                                 (LPBYTE)&memberInfo, 1);
-                if (status == NERR_Success)
-                {
-                    TRACE("Selected group: %s", dbgstrx(szGroupName));
-                    bResult = TRUE;
-                }
-                else
-                {
-                    TCHAR szText[256];
-                    wsprintf(szText, TEXT("Error: %u"), status);
-                    MessageBox(NULL, szText, TEXT("NetLocalGroupAddMembers"), MB_ICONERROR | MB_OK);
-                }
-            }
-
-            nItem = ListView_GetNextItem(hwndLV, nItem, LVNI_SELECTED);
-        }
+        Status = NetLocalGroupAddMembers(NULL, Group, 3, (PBYTE)&Member, 1);
+        if (Status == NERR_Success)
+            Joined = TRUE;
+        else
+            ShowNetError(Dialog, L"NetLocalGroupAddMembers", Status);
     }
 
-    return bResult;
+    return Joined;
 }
 
-
-INT_PTR CALLBACK
-AddGroupToUserDlgProc(HWND hwndDlg,
-                      UINT uMsg,
-                      WPARAM wParam,
-                      LPARAM lParam)
+static INT_PTR CALLBACK
+JoinGroupsDialogProc(HWND Dialog, UINT Message, WPARAM First, LPARAM Second)
 {
-    PMEMBERSHIP_USER_DATA pUserData;
+    PUSER_PROPERTIES User;
 
-    UNREFERENCED_PARAMETER(wParam);
-
-    pUserData= (PMEMBERSHIP_USER_DATA)GetWindowLongPtr(hwndDlg, DWLP_USER);
-
-    switch (uMsg)
+    switch (Message)
     {
         case WM_INITDIALOG:
-            pUserData= (PMEMBERSHIP_USER_DATA)lParam;
-            SetWindowLongPtr(hwndDlg, DWLP_USER, (INT_PTR)pUserData);
-            InitUserGroupsList(hwndDlg);
-            break;
+            SetWindowLongPtrW(Dialog, DWLP_USER, Second);
+            ListAllGroups(Dialog);
+            return TRUE;
 
         case WM_COMMAND:
-            switch (LOWORD(wParam))
-            {
-                case IDOK:
-                    if (AddSelectedGroupsToUser(hwndDlg, pUserData))
-                        EndDialog(hwndDlg, IDOK);
-                    else
-                        EndDialog(hwndDlg, IDCANCEL);
-                    break;
-
-                case IDCANCEL:
-                    EndDialog(hwndDlg, IDCANCEL);
-                    break;
-            }
-            break;
+            User = (PUSER_PROPERTIES)GetWindowLongPtrW(Dialog, DWLP_USER);
+            if (LOWORD(First) == IDOK)
+                EndDialog(Dialog, JoinSelectedGroups(Dialog, User) ? IDOK : IDCANCEL);
+            else if (LOWORD(First) == IDCANCEL)
+                EndDialog(Dialog, IDCANCEL);
+            return TRUE;
 
         default:
             return FALSE;
     }
+}
 
+static VOID
+JoinGroups(_In_ HWND Dialog, _Inout_ PUSER_PROPERTIES User)
+{
+    if (DialogBoxParamW(hApplet, MAKEINTRESOURCEW(IDD_USER_ADD_MEMBERSHIP), Dialog,
+                        JoinGroupsDialogProc, (LPARAM)User) == IDOK)
+    {
+        LoadGroups(Dialog, User);
+    }
+}
+
+static VOID
+OnMembershipNotify(_In_ HWND Dialog, _Inout_ PUSER_PROPERTIES User, _In_ const NMHDR *Notify)
+{
+    if (Notify->idFrom != IDC_USER_MEMBERSHIP_LIST)
+        return;
+
+    if (Notify->code == (UINT)NM_CLICK)
+    {
+        EnableWindow(GetDlgItem(Dialog, IDC_USER_MEMBERSHIP_REMOVE), ((const NMLISTVIEW *)Notify)->iItem != -1);
+    }
+    else if (Notify->code == (UINT)LVN_KEYDOWN && ((const NMLVKEYDOWN *)Notify)->wVKey == VK_DELETE)
+    {
+        LeaveGroup(Dialog, User);
+    }
+}
+
+static PUSER_PROPERTIES
+AttachUser(_In_ HWND Dialog, _In_ LPARAM Page)
+{
+    PUSER_PROPERTIES User = (PUSER_PROPERTIES)((const PROPSHEETPAGEW *)Page)->lParam;
+
+    SetWindowLongPtrW(Dialog, DWLP_USER, (LONG_PTR)User);
+    return User;
+}
+
+static BOOL
+IsApply(_In_ LPARAM Notify)
+{
+    return ((const NMHDR *)Notify)->code == (UINT)PSN_APPLY;
+}
+
+static INT_PTR
+FinishApply(_In_ HWND Dialog, _In_ BOOL Saved)
+{
+    SetWindowLongPtrW(Dialog, DWLP_MSGRESULT, Saved ? PSNRET_NOERROR : PSNRET_INVALID);
     return TRUE;
 }
 
-
-static VOID
-AddGroupToUser(HWND hwndDlg,
-               PMEMBERSHIP_USER_DATA pUserData)
+static INT_PTR CALLBACK
+GeneralPageProc(HWND Dialog, UINT Message, WPARAM First, LPARAM Second)
 {
-    HWND hwndLV;
-    NET_API_STATUS status;
-    DWORD i;
-    DWORD dwTotal;
-    LV_ITEM lvi;
+    PUSER_PROPERTIES User = (PUSER_PROPERTIES)GetWindowLongPtrW(Dialog, DWLP_USER);
 
-    if (DialogBoxParam(hApplet,
-                       MAKEINTRESOURCE(IDD_USER_ADD_MEMBERSHIP),
-                       hwndDlg,
-                       AddGroupToUserDlgProc,
-                       (LPARAM)pUserData) == IDOK)
-    {
-        // TODO: Update Membership list!
-        hwndLV = GetDlgItem(hwndDlg, IDC_USER_MEMBERSHIP_LIST);
-
-        if (pUserData->pGroupData)
-            NetApiBufferFree(pUserData->pGroupData);
-
-        (void)ListView_DeleteAllItems(hwndLV);
-
-        status = NetUserGetLocalGroups(NULL, pUserData->szUserName, 0, 0,
-                                       (LPBYTE*)&pUserData->pGroupData,
-                                       MAX_PREFERRED_LENGTH,
-                                       &pUserData->dwGroupCount,
-                                       &dwTotal);
-        if (status != NERR_Success)
-            return;
-
-        for (i = 0; i < pUserData->dwGroupCount; i++)
-        {
-            ZeroMemory(&lvi, sizeof(lvi));
-            lvi.mask = LVIF_TEXT | LVIF_STATE | LVIF_IMAGE;
-            lvi.pszText = pUserData->pGroupData[i].lgrui0_name;
-            lvi.state = 0;
-            lvi.iImage = 0;
-
-            (void)ListView_InsertItem(hwndLV, &lvi);
-        }
-    }
-}
-
-
-static BOOL
-OnUserPropSheetNotify(HWND hwndDlg,
-                      PMEMBERSHIP_USER_DATA pUserData,
-                      LPARAM lParam)
-{
-    LPNMLISTVIEW lpnmlv = (LPNMLISTVIEW)lParam;
-
-    switch (((LPNMHDR)lParam)->idFrom)
-    {
-        case IDC_USER_MEMBERSHIP_LIST:
-            switch (((LPNMHDR)lParam)->code)
-            {
-                case NM_CLICK:
-                    EnableWindow(GetDlgItem(hwndDlg, IDC_USER_MEMBERSHIP_REMOVE), (lpnmlv->iItem != -1));
-                    break;
-
-                case LVN_KEYDOWN:
-                    if (((LPNMLVKEYDOWN)lParam)->wVKey == VK_DELETE)
-                    {
-                        RemoveGroupFromUser(hwndDlg, pUserData);
-                    }
-                    break;
-
-            }
-            break;
-    }
-
-    return FALSE;
-}
-
-
-INT_PTR CALLBACK
-UserMembershipPageProc(HWND hwndDlg,
-                       UINT uMsg,
-                       WPARAM wParam,
-                       LPARAM lParam)
-{
-    PMEMBERSHIP_USER_DATA pUserData;
-
-    UNREFERENCED_PARAMETER(lParam);
-    UNREFERENCED_PARAMETER(wParam);
-    UNREFERENCED_PARAMETER(hwndDlg);
-
-    pUserData= (PMEMBERSHIP_USER_DATA)GetWindowLongPtr(hwndDlg, DWLP_USER);
-
-    switch (uMsg)
+    switch (Message)
     {
         case WM_INITDIALOG:
-            pUserData = (PMEMBERSHIP_USER_DATA)HeapAlloc(GetProcessHeap(),
-                                                         HEAP_ZERO_MEMORY,
-                                                         sizeof(MEMBERSHIP_USER_DATA) +
-                                                         lstrlen((LPTSTR)((PROPSHEETPAGE *)lParam)->lParam) * sizeof(TCHAR));
-            lstrcpy(pUserData->szUserName, (LPTSTR)((PROPSHEETPAGE *)lParam)->lParam);
-
-            SetWindowLongPtr(hwndDlg, DWLP_USER, (INT_PTR)pUserData);
-
-            GetUserMembershipData(hwndDlg, pUserData);
+            if (!LoadGeneralPage(Dialog, AttachUser(Dialog, Second)))
+                PostMessageW(GetParent(Dialog), WM_CLOSE, 0, 0);
             break;
 
         case WM_COMMAND:
-            switch (LOWORD(wParam))
-            {
-                case IDC_USER_MEMBERSHIP_ADD:
-                    AddGroupToUser(hwndDlg, pUserData);
-                    break;
-
-                case IDC_USER_MEMBERSHIP_REMOVE:
-                    RemoveGroupFromUser(hwndDlg, pUserData);
-                    break;
-            }
+            if (User != NULL)
+                OnGeneralCommand(Dialog, User, First);
             break;
 
         case WM_NOTIFY:
-            if (((LPPSHNOTIFY)lParam)->hdr.code == PSN_APPLY)
-            {
-                return TRUE;
-            }
-            else
-            {
-                return OnUserPropSheetNotify(hwndDlg, pUserData, lParam);
-            }
+            if (IsApply(Second))
+                return FinishApply(Dialog, SaveGeneralPage(Dialog, User));
             break;
 
-
-        case WM_DESTROY:
-            if (pUserData->pGroupData)
-                NetApiBufferFree(pUserData->pGroupData);
-
-            HeapFree(GetProcessHeap(), 0, pUserData);
+        default:
             break;
     }
 
     return FALSE;
 }
 
-
-static VOID
-UpdateUserOptions(HWND hwndDlg,
-                  PGENERAL_USER_DATA pUserData,
-                  BOOL bInit)
+static INT_PTR CALLBACK
+MembershipPageProc(HWND Dialog, UINT Message, WPARAM First, LPARAM Second)
 {
-    EnableWindow(GetDlgItem(hwndDlg, IDC_USER_GENERAL_CANNOT_CHANGE),
-                 !pUserData->dwPasswordExpired);
-    EnableWindow(GetDlgItem(hwndDlg, IDC_USER_GENERAL_NEVER_EXPIRES),
-                 !pUserData->dwPasswordExpired);
-    EnableWindow(GetDlgItem(hwndDlg, IDC_USER_GENERAL_FORCE_CHANGE),
-                 (pUserData->dwFlags & (UF_PASSWD_CANT_CHANGE | UF_DONT_EXPIRE_PASSWD)) == 0);
+    PUSER_PROPERTIES User = (PUSER_PROPERTIES)GetWindowLongPtrW(Dialog, DWLP_USER);
+    HWND List;
 
-    EnableWindow(GetDlgItem(hwndDlg, IDC_USER_GENERAL_LOCKED),
-                 (pUserData->dwFlags & UF_LOCKOUT) != 0);
-
-    if (bInit)
-    {
-        CheckDlgButton(hwndDlg, IDC_USER_GENERAL_FORCE_CHANGE,
-                       pUserData->dwPasswordExpired ? BST_CHECKED : BST_UNCHECKED);
-
-        CheckDlgButton(hwndDlg, IDC_USER_GENERAL_CANNOT_CHANGE,
-                       (pUserData->dwFlags & UF_PASSWD_CANT_CHANGE) ? BST_CHECKED : BST_UNCHECKED);
-
-        CheckDlgButton(hwndDlg, IDC_USER_GENERAL_NEVER_EXPIRES,
-                       (pUserData->dwFlags & UF_DONT_EXPIRE_PASSWD) ? BST_CHECKED : BST_UNCHECKED);
-
-        CheckDlgButton(hwndDlg, IDC_USER_GENERAL_DISABLED,
-                       (pUserData->dwFlags & UF_ACCOUNTDISABLE) ? BST_CHECKED : BST_UNCHECKED);
-
-        CheckDlgButton(hwndDlg, IDC_USER_GENERAL_LOCKED,
-                       (pUserData->dwFlags & UF_LOCKOUT) ? BST_CHECKED : BST_UNCHECKED);
-    }
-}
-
-
-static VOID
-GetUserGeneralData(HWND hwndDlg,
-                   PGENERAL_USER_DATA pUserData)
-{
-    PUSER_INFO_3 pUserInfo = NULL;
-
-    SetDlgItemText(hwndDlg, IDC_USER_GENERAL_NAME, pUserData->szUserName);
-
-    NetUserGetInfo(NULL, pUserData->szUserName, 3, (LPBYTE*)&pUserInfo);
-
-    SetDlgItemText(hwndDlg, IDC_USER_GENERAL_FULL_NAME, pUserInfo->usri3_full_name);
-    SetDlgItemText(hwndDlg, IDC_USER_GENERAL_DESCRIPTION, pUserInfo->usri3_comment);
-
-    pUserData->dwFlags = pUserInfo->usri3_flags;
-    pUserData->dwPasswordExpired = pUserInfo->usri3_password_expired;
-
-    NetApiBufferFree(pUserInfo);
-
-    UpdateUserOptions(hwndDlg, pUserData, TRUE);
-}
-
-
-static BOOL
-SetUserGeneralData(HWND hwndDlg,
-                   PGENERAL_USER_DATA pUserData)
-{
-    PUSER_INFO_3 pUserInfo = NULL;
-    NET_API_STATUS status;
-    DWORD dwIndex;
-
-    NetUserGetInfo(NULL, pUserData->szUserName, 3, (LPBYTE*)&pUserInfo);
-
-    pUserInfo->usri3_flags =
-        (pUserData->dwFlags & VALID_GENERAL_FLAGS) |
-        (pUserInfo->usri3_flags & ~VALID_GENERAL_FLAGS);
-
-    pUserInfo->usri3_password_expired = pUserData->dwPasswordExpired;
-
-    /* Get full name */
-    pUserInfo->usri3_full_name = GetDlgItemTextAlloc(hwndDlg, IDC_USER_GENERAL_FULL_NAME);
-
-    /* Get desciption */
-    pUserInfo->usri3_comment = GetDlgItemTextAlloc(hwndDlg, IDC_USER_GENERAL_DESCRIPTION);
-
-    status = NetUserSetInfo(NULL, pUserData->szUserName, 3, (LPBYTE)pUserInfo, &dwIndex);
-    if (status != NERR_Success)
-    {
-        ERR("NetUserSetInfo failed. Status: %lu  Index: %lu", status, dwIndex);
-    }
-
-    HeapFree(GetProcessHeap(), 0, pUserInfo->usri3_full_name);
-    HeapFree(GetProcessHeap(), 0, pUserInfo->usri3_comment);
-
-    NetApiBufferFree(pUserInfo);
-
-    return (status == NERR_Success);
-}
-
-
-INT_PTR CALLBACK
-UserGeneralPageProc(HWND hwndDlg,
-                    UINT uMsg,
-                    WPARAM wParam,
-                    LPARAM lParam)
-{
-    PGENERAL_USER_DATA pUserData;
-
-    UNREFERENCED_PARAMETER(lParam);
-    UNREFERENCED_PARAMETER(wParam);
-    UNREFERENCED_PARAMETER(hwndDlg);
-
-    pUserData= (PGENERAL_USER_DATA)GetWindowLongPtr(hwndDlg, DWLP_USER);
-
-    switch (uMsg)
+    switch (Message)
     {
         case WM_INITDIALOG:
-            pUserData = (PGENERAL_USER_DATA)HeapAlloc(GetProcessHeap(),
-                                                      HEAP_ZERO_MEMORY,
-                                                      sizeof(GENERAL_USER_DATA) +
-                                                      lstrlen((LPTSTR)((PROPSHEETPAGE *)lParam)->lParam) * sizeof(TCHAR));
-            lstrcpy(pUserData->szUserName, (LPTSTR)((PROPSHEETPAGE *)lParam)->lParam);
-
-            SetWindowLongPtr(hwndDlg, DWLP_USER, (INT_PTR)pUserData);
-
-            GetUserGeneralData(hwndDlg,
-                               pUserData);
+            List = GetDlgItem(Dialog, IDC_USER_MEMBERSHIP_LIST);
+            SetGroupIcon(List);
+            AddColumn(List, 0, 100, 0);
+            LoadGroups(Dialog, AttachUser(Dialog, Second));
             break;
 
         case WM_COMMAND:
-            switch (LOWORD(wParam))
-            {
-                case IDC_USER_GENERAL_FULL_NAME:
-                case IDC_USER_GENERAL_DESCRIPTION:
-                    if (HIWORD(wParam) == EN_CHANGE)
-                        PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
-                    break;
-
-                case IDC_USER_GENERAL_FORCE_CHANGE:
-                    pUserData->dwPasswordExpired = !pUserData->dwPasswordExpired;
-                    UpdateUserOptions(hwndDlg, pUserData, FALSE);
-                    PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
-                    break;
-
-                case IDC_USER_GENERAL_CANNOT_CHANGE:
-                    pUserData->dwFlags ^= UF_PASSWD_CANT_CHANGE;
-                    UpdateUserOptions(hwndDlg, pUserData, FALSE);
-                    PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
-                    break;
-
-                case IDC_USER_GENERAL_NEVER_EXPIRES:
-                    pUserData->dwFlags ^= UF_DONT_EXPIRE_PASSWD;
-                    UpdateUserOptions(hwndDlg, pUserData, FALSE);
-                    PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
-                    break;
-
-                case IDC_USER_GENERAL_DISABLED:
-                    pUserData->dwFlags ^= UF_ACCOUNTDISABLE;
-                    PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
-                    break;
-
-                case IDC_USER_GENERAL_LOCKED:
-                    pUserData->dwFlags ^= UF_LOCKOUT;
-                    PropSheet_Changed(GetParent(hwndDlg), hwndDlg);
-                    break;
-            }
+            if (LOWORD(First) == IDC_USER_MEMBERSHIP_ADD)
+                JoinGroups(Dialog, User);
+            else if (LOWORD(First) == IDC_USER_MEMBERSHIP_REMOVE)
+                LeaveGroup(Dialog, User);
             break;
 
         case WM_NOTIFY:
-            if (((LPPSHNOTIFY)lParam)->hdr.code == PSN_APPLY)
-            {
-                SetUserGeneralData(hwndDlg, pUserData);
-                return TRUE;
-            }
+            if (IsApply(Second))
+                return FinishApply(Dialog, TRUE);
+            OnMembershipNotify(Dialog, User, (const NMHDR *)Second);
             break;
 
         case WM_DESTROY:
-            HeapFree(GetProcessHeap(), 0, pUserData);
+            if (User != NULL)
+                FreeGroups(User);
+            break;
+
+        default:
             break;
     }
 
     return FALSE;
 }
 
-
-static VOID
-InitUserPropSheetPage(PROPSHEETPAGE *psp, WORD idDlg, DLGPROC DlgProc, LPTSTR pszUser)
+static INT_PTR CALLBACK
+ProfilePageProc(HWND Dialog, UINT Message, WPARAM First, LPARAM Second)
 {
-    ZeroMemory(psp, sizeof(PROPSHEETPAGE));
-    psp->dwSize = sizeof(PROPSHEETPAGE);
-    psp->dwFlags = PSP_DEFAULT;
-    psp->hInstance = hApplet;
-    psp->pszTemplate = MAKEINTRESOURCE(idDlg);
-    psp->pfnDlgProc = DlgProc;
-    psp->lParam = (LPARAM)pszUser;
-}
+    PUSER_PROPERTIES User = (PUSER_PROPERTIES)GetWindowLongPtrW(Dialog, DWLP_USER);
 
+    switch (Message)
+    {
+        case WM_INITDIALOG:
+            if (!LoadProfilePage(Dialog, AttachUser(Dialog, Second)))
+                PostMessageW(GetParent(Dialog), WM_CLOSE, 0, 0);
+            break;
+
+        case WM_COMMAND:
+            OnProfileCommand(Dialog, First);
+            break;
+
+        case WM_NOTIFY:
+            if (IsApply(Second))
+                return FinishApply(Dialog, SaveProfilePage(Dialog, User));
+            break;
+
+        default:
+            break;
+    }
+
+    return FALSE;
+}
 
 BOOL
 UserProperties(HWND hwndDlg)
 {
-    PROPSHEETPAGE psp[3];
-    PROPSHEETHEADER psh;
-    TCHAR szUserName[UNLEN + 1];
-    INT nItem;
-    HWND hwndLV;
+    static const struct
+    {
+        WORD Template;
+        DLGPROC Procedure;
+    } Contents[] =
+    {
+        { IDD_USER_GENERAL, GeneralPageProc },
+        { IDD_USER_MEMBERSHIP, MembershipPageProc },
+        { IDD_USER_PROFILE, ProfilePageProc },
+    };
+    HWND List = GetDlgItem(hwndDlg, IDC_USERS_LIST);
+    PROPSHEETPAGEW Pages[_countof(Contents)];
+    USER_PROPERTIES User = { 0 };
+    PROPSHEETHEADERW Header;
+    UINT Index;
+    INT Row;
 
-    hwndLV = GetDlgItem(hwndDlg, IDC_USERS_LIST);
-    nItem = ListView_GetNextItem(hwndLV, -1, LVNI_SELECTED);
-    if (nItem == -1)
+    Row = ListView_GetNextItem(List, -1, LVNI_SELECTED);
+    if (Row == -1)
         return FALSE;
 
-    /* Get the new user name */
-    ListView_GetItemText(hwndLV,
-                         nItem, 0,
-                         szUserName,
-                         UNLEN + 1);
+    GetName(List, Row, User.Name);
 
-    ZeroMemory(&psh, sizeof(PROPSHEETHEADER));
-    psh.dwSize = sizeof(PROPSHEETHEADER);
-    psh.dwFlags =  PSH_PROPSHEETPAGE | PSH_PROPTITLE;
-    psh.hwndParent = hwndDlg;
-    psh.hInstance = hApplet;
-    psh.hIcon = NULL;
-    psh.pszCaption = szUserName;
-    psh.nPages = sizeof(psp) / sizeof(PROPSHEETPAGE);
-    psh.nStartPage = 0;
-    psh.ppsp = psp;
+    ZeroMemory(Pages, sizeof(Pages));
+    for (Index = 0; Index < _countof(Pages); Index++)
+    {
+        Pages[Index].dwSize = sizeof(Pages[Index]);
+        Pages[Index].dwFlags = PSP_DEFAULT;
+        Pages[Index].hInstance = hApplet;
+        Pages[Index].pszTemplate = MAKEINTRESOURCEW(Contents[Index].Template);
+        Pages[Index].pfnDlgProc = Contents[Index].Procedure;
+        Pages[Index].lParam = (LPARAM)&User;
+    }
 
-    InitUserPropSheetPage(&psp[0], IDD_USER_GENERAL, UserGeneralPageProc, szUserName);
-    InitUserPropSheetPage(&psp[1], IDD_USER_MEMBERSHIP, UserMembershipPageProc, szUserName);
-    InitUserPropSheetPage(&psp[2], IDD_USER_PROFILE, UserProfilePageProc, szUserName);
+    ZeroMemory(&Header, sizeof(Header));
+    Header.dwSize = sizeof(Header);
+    Header.dwFlags = PSH_PROPSHEETPAGE | PSH_PROPTITLE;
+    Header.hwndParent = hwndDlg;
+    Header.hInstance = hApplet;
+    Header.pszCaption = User.Name;
+    Header.nPages = _countof(Pages);
+    Header.ppsp = Pages;
 
-    return (PropertySheet(&psh) == IDOK);
+    return PropertySheetW(&Header) == IDOK;
 }

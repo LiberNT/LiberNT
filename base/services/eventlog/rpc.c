@@ -161,6 +161,10 @@ ElfCreateEventLogHandle(PLOGHANDLE* LogHandle,
 
     if (!pLogHandle->LogFile)
         Status = STATUS_UNSUCCESSFUL;
+    else
+        Status = ElfCheckLogAccess(pLogHandle->LogFile,
+                                   Create ? ELF_LOGFILE_WRITE : ELF_LOGFILE_READ,
+                                   &pLogHandle->GrantedAccess);
 
 Done:
     if (NT_SUCCESS(Status))
@@ -200,6 +204,12 @@ ElfCreateBackupLogHandle(PLOGHANDLE* LogHandle,
         return STATUS_NO_MEMORY;
     }
 
+    if (RpcImpersonateClient(NULL) != RPC_S_OK)
+    {
+        Status = STATUS_ACCESS_DENIED;
+        goto Done;
+    }
+
     /* Create the log file */
     Status = LogfCreate(&pLogHandle->LogFile,
                         NULL,
@@ -208,6 +218,7 @@ ElfCreateBackupLogHandle(PLOGHANDLE* LogHandle,
                         0,
                         FALSE,
                         TRUE);
+    RpcRevertToSelf();
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Failed to create the log file! (Status 0x%08lx)\n", Status);
@@ -216,6 +227,7 @@ ElfCreateBackupLogHandle(PLOGHANDLE* LogHandle,
 
     /* Set the backup flag */
     pLogHandle->Flags |= LOG_HANDLE_BACKUP_FILE;
+    pLogHandle->GrantedAccess = ELF_LOGFILE_READ;
 
     /* Reset the current record */
     pLogHandle->CurrentRecord = 0;
@@ -298,6 +310,7 @@ ElfrClearELFW(
     PRPC_UNICODE_STRING BackupFileName)
 {
     PLOGHANDLE pLogHandle;
+    NTSTATUS Status;
 
     DPRINT("ElfrClearELFW()\n");
 
@@ -309,8 +322,17 @@ ElfrClearELFW(
     if (pLogHandle->Flags & LOG_HANDLE_BACKUP_FILE)
         return STATUS_INVALID_HANDLE;
 
-    return LogfClearFile(pLogHandle->LogFile,
-                         (PUNICODE_STRING)BackupFileName);
+    if (!(pLogHandle->GrantedAccess & ELF_LOGFILE_CLEAR))
+        return STATUS_ACCESS_DENIED;
+
+    if (RpcImpersonateClient(NULL) != RPC_S_OK)
+        return STATUS_ACCESS_DENIED;
+
+    Status = LogfClearFile(pLogHandle->LogFile,
+                           (PUNICODE_STRING)BackupFileName);
+    RpcRevertToSelf();
+
+    return Status;
 }
 
 
@@ -322,6 +344,7 @@ ElfrBackupELFW(
     PRPC_UNICODE_STRING BackupFileName)
 {
     PLOGHANDLE pLogHandle;
+    NTSTATUS Status;
 
     DPRINT("ElfrBackupELFW()\n");
 
@@ -329,8 +352,20 @@ ElfrBackupELFW(
     if (!pLogHandle)
         return STATUS_INVALID_HANDLE;
 
-    return LogfBackupFile(pLogHandle->LogFile,
-                          (PUNICODE_STRING)BackupFileName);
+    if (!(pLogHandle->GrantedAccess & ELF_LOGFILE_READ))
+        return STATUS_ACCESS_DENIED;
+
+    if (!(pLogHandle->GrantedAccess & ELF_LOGFILE_CLEAR) && !NT_SUCCESS(ElfCheckBackupAccess()))
+        return STATUS_ACCESS_DENIED;
+
+    if (RpcImpersonateClient(NULL) != RPC_S_OK)
+        return STATUS_ACCESS_DENIED;
+
+    Status = LogfBackupFile(pLogHandle->LogFile,
+                            (PUNICODE_STRING)BackupFileName);
+    RpcRevertToSelf();
+
+    return Status;
 }
 
 
@@ -467,8 +502,6 @@ ElfrOpenELW(
 
     /* FIXME: UNCServerName must specify the server */
 
-    /* FIXME: Must verify that caller has read access */
-
     return ElfCreateEventLogHandle((PLOGHANDLE*)LogHandle,
                                    (PUNICODE_STRING)ModuleName,
                                    FALSE);
@@ -499,8 +532,6 @@ ElfrRegisterEventSourceW(
 
     /* FIXME: UNCServerName must specify the server or empty for local */
 
-    /* FIXME: Must verify that caller has write access */
-
     return ElfCreateEventLogHandle((PLOGHANDLE*)LogHandle,
                                    (PUNICODE_STRING)ModuleName,
                                    TRUE);
@@ -523,8 +554,6 @@ ElfrOpenBELW(
         return STATUS_INVALID_PARAMETER;
 
     /* FIXME: UNCServerName must specify the server */
-
-    /* FIXME: Must verify that caller has read access */
 
     return ElfCreateBackupLogHandle((PLOGHANDLE*)LogHandle,
                                     (PUNICODE_STRING)BackupFileName);
@@ -550,6 +579,9 @@ ElfrReadELW(
     pLogHandle = ElfGetLogHandleEntryByHandle(LogHandle);
     if (!pLogHandle)
         return STATUS_INVALID_HANDLE;
+
+    if (!(pLogHandle->GrantedAccess & ELF_LOGFILE_READ))
+        return STATUS_ACCESS_DENIED;
 
     if (!Buffer)
         return STATUS_INVALID_PARAMETER;
@@ -621,6 +653,9 @@ ElfrIntReportEventW(
     pLogHandle = ElfGetLogHandleEntryByHandle(LogHandle);
     if (!pLogHandle)
         return STATUS_INVALID_HANDLE;
+
+    if (!(pLogHandle->GrantedAccess & ELF_LOGFILE_WRITE))
+        return STATUS_ACCESS_DENIED;
 
     /* Flags must be 0 */
     if (Flags)
@@ -844,8 +879,6 @@ ElfrOpenELA(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    /* FIXME: Must verify that caller has read access */
-
     Status = ElfCreateEventLogHandle((PLOGHANDLE*)LogHandle,
                                      &ModuleNameW,
                                      FALSE);
@@ -892,8 +925,6 @@ ElfrRegisterEventSourceA(
         return STATUS_INVALID_PARAMETER;
     }
 
-    /* FIXME: Must verify that caller has write access */
-
     Status = ElfCreateEventLogHandle((PLOGHANDLE*)LogHandle,
                                      &ModuleNameW,
                                      TRUE);
@@ -936,8 +967,6 @@ ElfrOpenBELA(
 
     /* FIXME: UNCServerName must specify the server */
 
-    /* FIXME: Must verify that caller has read access */
-
     Status = ElfCreateBackupLogHandle((PLOGHANDLE*)LogHandle,
                                       &BackupFileNameW);
 
@@ -966,6 +995,9 @@ ElfrReadELA(
     pLogHandle = ElfGetLogHandleEntryByHandle(LogHandle);
     if (!pLogHandle)
         return STATUS_INVALID_HANDLE;
+
+    if (!(pLogHandle->GrantedAccess & ELF_LOGFILE_READ))
+        return STATUS_ACCESS_DENIED;
 
     if (!Buffer)
         return STATUS_INVALID_PARAMETER;

@@ -602,7 +602,7 @@ PiSetDevNodeProblemStatus(
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
 
     ASSERT(Status == STATUS_SUCCESS || !NT_SUCCESS(Status));
-    DeviceNode->Flags |= DNF_HAS_PROBLEM;
+    InterlockedOr((PLONG)&DeviceNode->Flags, DNF_HAS_PROBLEM);
     DeviceNode->Problem = Problem;
     DeviceNode->ProblemStatus = Status;
 
@@ -617,7 +617,7 @@ PiClearDevNodeProblem(
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
 
-    DeviceNode->Flags &= ~DNF_HAS_PROBLEM;
+    InterlockedAnd((PLONG)&DeviceNode->Flags, ~DNF_HAS_PROBLEM);
     DeviceNode->Problem = 0;
     DeviceNode->ProblemStatus = STATUS_SUCCESS;
 
@@ -632,7 +632,7 @@ PiSetDevNodeFlag(
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
-    DeviceNode->Flags |= Flags;
+    InterlockedOr((PLONG)&DeviceNode->Flags, Flags);
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 }
 
@@ -644,7 +644,7 @@ PiClearDevNodeFlag(
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
-    DeviceNode->Flags &= ~Flags;
+    InterlockedAnd((PLONG)&DeviceNode->Flags, ~Flags);
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 }
 
@@ -656,6 +656,7 @@ PiSetDevNodeText(
     UNICODE_STRING ValueName;
     PWSTR DeviceText = NULL;
     ULONG TextSize, ResultLength;
+    DEVPROPTYPE Type;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -666,29 +667,14 @@ PiSetDevNodeText(
                                   &DeviceText);
     if (NT_SUCCESS(Status) && DeviceText != NULL)
     {
-        TextSize = (ULONG)((wcslen(DeviceText) + 1) * sizeof(WCHAR));
-        PiSetInstanceProperty(InstanceKey,
-                              &DEVPKEY_Device_BusReportedDeviceDesc,
-                              DEVPROP_TYPE_STRING,
-                              TextSize,
-                              DeviceText);
-
-        RtlInitUnicodeString(&ValueName, L"DeviceDesc");
-        if (ZwQueryValueKey(InstanceKey,
-                            &ValueName,
-                            KeyValuePartialInformation,
-                            NULL,
-                            0,
-                            &ResultLength) == STATUS_OBJECT_NAME_NOT_FOUND)
+        Type = PiPrepareDeviceText(&DeviceText, &TextSize);
+        if (TextSize)
         {
-            ZwSetValueKey(InstanceKey,
-                          &ValueName,
-                          0,
-                          REG_SZ,
-                          DeviceText,
-                          TextSize);
+            PiSetInstanceProperty(InstanceKey, &DEVPKEY_Device_BusReportedDeviceDesc, Type, TextSize, DeviceText);
+            RtlInitUnicodeString(&ValueName, L"DeviceDesc");
+            if (ZwQueryValueKey(InstanceKey, &ValueName, KeyValuePartialInformation, NULL, 0, &ResultLength) == STATUS_OBJECT_NAME_NOT_FOUND)
+                ZwSetValueKey(InstanceKey, &ValueName, 0, REG_SZ, DeviceText, TextSize);
         }
-
         ExFreePool(DeviceText);
         DeviceText = NULL;
     }
@@ -699,15 +685,10 @@ PiSetDevNodeText(
                                   &DeviceText);
     if (NT_SUCCESS(Status) && DeviceText != NULL)
     {
+        PiPrepareDeviceText(&DeviceText, &TextSize);
         RtlInitUnicodeString(&ValueName, L"LocationInformation");
-
-        ZwSetValueKey(InstanceKey,
-                      &ValueName,
-                      0,
-                      REG_SZ,
-                      DeviceText,
-                      (ULONG)((wcslen(DeviceText) + 1) * sizeof(WCHAR)));
-
+        if (TextSize)
+            ZwSetValueKey(InstanceKey, &ValueName, 0, REG_SZ, DeviceText, TextSize);
         ExFreePool(DeviceText);
     }
 }

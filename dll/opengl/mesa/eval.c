@@ -2001,6 +2001,10 @@ void gl_EvalCoord1f(GLcontext* ctx, GLfloat u)
      horner_bezier_curve(map->Points, vertex, uu, 3, map->Order);
      vertex[3] = 1.0;
   }
+#ifdef __LIBERNT__
+  else
+     return;
+#endif
 
   /** Color Index **/
   if (ctx->Eval.Map1Index) 
@@ -2135,6 +2139,10 @@ void gl_EvalCoord2f( GLcontext* ctx, GLfloat u, GLfloat v )
       }
       vertex[3] = 1.0;
    }
+#ifdef __LIBERNT__
+   else
+      return;
+#endif
 #undef CROSS_PROD
    
    /** Color Index **/

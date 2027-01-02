@@ -40,7 +40,9 @@ VidSchpPacketClass(_In_ ULONGLONG Cookie)
         return MAXULONG;
     if (Packet->UnboundFence)
     {
-        ASSERT(Packet->TrackerReservation == NULL);
+        if (Packet->TrackerOwnsDmaBuffer)
+            return MAXULONG;
+        ASSERT(!Packet->TrackerReservation || Packet->Tracked);
         ASSERT(Packet->FenceIdentityReserved);
     }
     return (ULONG)ReadAcquire(&Packet->Device->PriorityClass);
@@ -106,6 +108,7 @@ VidSchpCheckPriority(_In_ PVIDSCH_ENGINE Engine)
         Engine->CompletedPreemptionEngineOrdinal = 0;
         InterlockedExchange(&Engine->CompletedPreemptionFenceId, 0);
         KeResetEvent(&Engine->PreemptionCompletedEvent);
+        Engine->PreserveFences = FALSE;
         Engine->PriorityRequest = Args.PreemptionFenceId;
         Engine->PriorityStart = KeQueryInterruptTime();
         InterlockedExchange(&Engine->PreemptionDdiState, 1);

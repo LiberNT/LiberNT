@@ -31,7 +31,6 @@
 #include "winnls.h"
 #include "lmcons.h"
 #include "wtsapi32.h"
-#include <libernt/wtssession.h>
 #ifdef __LIBERNT__
 #include "winreg.h"
 #include "winsvc.h"
@@ -1158,7 +1157,9 @@ BOOL WINAPI WTSRegisterSessionNotificationEx(HANDLE hServer, HWND hWnd, DWORD dw
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
-    return NtUserCallTwoParam((DWORD_PTR)hWnd, dwFlags, ROS_WTS_REGISTER);
+    /* TODO: register the window with the session manager, which delivers WM_WTSSESSION_CHANGE */
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
 }
 
 
@@ -1263,7 +1264,9 @@ BOOL WINAPI WTSUnRegisterSessionNotificationEx(HANDLE hServer, HWND hWnd)
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
-    return NtUserCallTwoParam((DWORD_PTR)hWnd, 0, ROS_WTS_UNREGISTER);
+    /* TODO: unregister the window from the session manager */
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
 }
 
 

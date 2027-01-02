@@ -484,9 +484,25 @@ CmpInitNotify(VOID)
  * belong to the handle and are taken from the first call only; every later
  * call on the same handle just queues another answer to be given.
  */
+static
+BOOLEAN
+CmpIsKeyHandleOpen(
+    _In_ HANDLE KeyHandle,
+    _In_ PCM_KEY_BODY KeyBody,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PVOID Object;
+
+    if (!NT_SUCCESS(ObReferenceObjectByHandle(KeyHandle, 0, CmpKeyObjectType, PreviousMode, &Object, NULL))) return FALSE;
+
+    ObDereferenceObjectDeferDelete(Object);
+    return Object == KeyBody;
+}
+
 NTSTATUS
 NTAPI
 CmpNotifyChangeKey(
+    _In_ HANDLE KeyHandle,
     _In_ PCM_KEY_BODY KeyBody,
     _In_opt_ PCM_KEY_BODY SlaveKeyBody,
     _In_opt_ PKEVENT Event,
@@ -499,10 +515,13 @@ CmpNotifyChangeKey(
     _In_ BOOLEAN Asynchronous,
     _In_ KPROCESSOR_MODE PreviousMode)
 {
+    PCM_KEY_CONTROL_BLOCK Kcb = KeyBody->KeyControlBlock;
+    PCM_KEY_CONTROL_BLOCK SlaveKcb = (SlaveKeyBody != NULL) ? SlaveKeyBody->KeyControlBlock : Kcb;
     PCM_POST_COMPLETION Completion;
-    PCM_NOTIFY_BLOCK Notify;
+    PCM_NOTIFY_BLOCK Notify = NULL;
     PCM_NOTIFY_BLOCK Slave = NULL;
-    NTSTATUS Status;
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Changed = FALSE;
 
     if ((Filter & ~(REG_LEGAL_CHANGE_FILTER | REG_NOTIFY_THREAD_AGNOSTIC)) != 0)
     {
@@ -511,27 +530,8 @@ CmpNotifyChangeKey(
 
     if (!CmpNotifyInited) return STATUS_INSUFFICIENT_RESOURCES;
 
-    if (KeyBody->KeyControlBlock == NULL) return STATUS_KEY_DELETED;
-    if (KeyBody->KeyControlBlock->Delete) return STATUS_KEY_DELETED;
-
-    Notify = KeyBody->NotifyBlock;
-
-    if (Notify == NULL)
-    {
-        Notify = CmpCreateNotifyBlock(KeyBody, Filter, WatchTree);
-        if (Notify == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    if (SlaveKeyBody != NULL)
-    {
-        Slave = SlaveKeyBody->NotifyBlock;
-
-        if (Slave == NULL)
-        {
-            Slave = CmpCreateNotifyBlock(SlaveKeyBody, Filter, WatchTree);
-            if (Slave == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-        }
-    }
+    if (Kcb == NULL || SlaveKcb == NULL) return STATUS_KEY_DELETED;
+    if (Kcb->Delete) return STATUS_KEY_DELETED;
 
     Completion = ExAllocatePoolZero(NonPagedPool,
                                     sizeof(CM_POST_COMPLETION),
@@ -564,11 +564,47 @@ CmpNotifyChangeKey(
         Completion->SlaveBody = SlaveKeyBody;
     }
 
-    if (Notify->NotifyPending != 0)
+    /* The close of the last handle frees the notify block under this lock */
+    CmpAcquireTwoKcbLocksExclusiveByKey(Kcb->ConvKey, SlaveKcb->ConvKey);
+
+    if (!CmpIsKeyHandleOpen(KeyHandle, KeyBody, PreviousMode))
+    {
+        Status = STATUS_INVALID_HANDLE;
+    }
+    else if (Kcb->Delete || SlaveKcb->Delete)
+    {
+        Status = STATUS_KEY_DELETED;
+    }
+    else
+    {
+        Notify = KeyBody->NotifyBlock;
+        if (Notify == NULL) Notify = CmpCreateNotifyBlock(KeyBody, Filter, WatchTree);
+        if (Notify == NULL) Status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    if (NT_SUCCESS(Status) && SlaveKeyBody != NULL)
+    {
+        Slave = SlaveKeyBody->NotifyBlock;
+        if (Slave == NULL) Slave = CmpCreateNotifyBlock(SlaveKeyBody, Filter, WatchTree);
+        if (Slave == NULL) Status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    if (NT_SUCCESS(Status) && Notify->NotifyPending != 0)
     {
         Notify->NotifyPending = 0;
         if (Slave != NULL) Slave->NotifyPending = 0;
+        Changed = TRUE;
+    }
+    else if (NT_SUCCESS(Status))
+    {
+        Status = CmpAttachPostBlock(Notify, Completion);
+        if (NT_SUCCESS(Status) && Slave != NULL) Status = CmpAttachPostBlock(Slave, Completion);
+    }
 
+    CmpReleaseTwoKcbLockByKey(Kcb->ConvKey, SlaveKcb->ConvKey);
+
+    if (Changed)
+    {
         CmpDeliverCompletion(Completion, STATUS_NOTIFY_ENUM_DIR);
 
         if (!Asynchronous)
@@ -584,13 +620,6 @@ CmpNotifyChangeKey(
 
         CmpReleaseCompletion(Completion);
         return STATUS_SUCCESS;
-    }
-
-    Status = CmpAttachPostBlock(Notify, Completion);
-
-    if (NT_SUCCESS(Status) && Slave != NULL)
-    {
-        Status = CmpAttachPostBlock(Slave, Completion);
     }
 
     if (!NT_SUCCESS(Status))
