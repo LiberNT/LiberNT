@@ -154,6 +154,36 @@ TestNumbers(void)
     ok(!wcscmp(Buffer, L"0.00"), "%S\n", Buffer);
     ok_long(GetNumberFormatW(ENGLISH, 0, L"-0.001", &Plain, Buffer, RTL_NUMBER_OF(Buffer)), 5);
     ok(!wcscmp(Buffer, L"0.00"), "%S\n", Buffer);
+
+    Number = Plain;
+    Number.NumDigits = 0;
+    Number.LeadingZero = 0;
+    ok_long(GetNumberFormatW(ENGLISH, 0, L"0", &Number, Buffer, RTL_NUMBER_OF(Buffer)), 2);
+    ok(!wcscmp(Buffer, L"0"), "%S\n", Buffer);
+    ok_long(GetNumberFormatW(ENGLISH, 0, L"0.0", &Number, Buffer, RTL_NUMBER_OF(Buffer)), 2);
+    ok(!wcscmp(Buffer, L"0"), "%S\n", Buffer);
+    ok_long(GetNumberFormatW(ENGLISH, 0, L"0.4", &Number, Buffer, RTL_NUMBER_OF(Buffer)), 2);
+    ok(!wcscmp(Buffer, L"0"), "%S\n", Buffer);
+    ok_long(GetNumberFormatW(ENGLISH, 0, L"-0", &Number, Buffer, RTL_NUMBER_OF(Buffer)), 2);
+    ok(!wcscmp(Buffer, L"0"), "%S\n", Buffer);
+    ok_long(GetNumberFormatW(ENGLISH, 0, L"0.5", &Number, Buffer, RTL_NUMBER_OF(Buffer)), 2);
+    ok(!wcscmp(Buffer, L"1"), "%S\n", Buffer);
+    Number.NumDigits = 2;
+    ok_long(GetNumberFormatW(ENGLISH, 0, L"0", &Number, Buffer, RTL_NUMBER_OF(Buffer)), 4);
+    ok(!wcscmp(Buffer, L".00"), "%S\n", Buffer);
+
+    Currency.NumDigits = 0;
+    Currency.LeadingZero = 0;
+    Currency.PositiveOrder = 0;
+    Currency.NegativeOrder = 0;
+    Currency.lpCurrencySymbol = L"$";
+    ok_long(GetCurrencyFormatW(ENGLISH, 0, L"0", &Currency, Buffer, RTL_NUMBER_OF(Buffer)), 3);
+    ok(!wcscmp(Buffer, L"$0"), "%S\n", Buffer);
+    ok_long(GetCurrencyFormatW(ENGLISH, 0, L"-0", &Currency, Buffer, RTL_NUMBER_OF(Buffer)), 3);
+    ok(!wcscmp(Buffer, L"$0"), "%S\n", Buffer);
+    Currency.NumDigits = 2;
+    ok_long(GetCurrencyFormatW(ENGLISH, 0, L"0", &Currency, Buffer, RTL_NUMBER_OF(Buffer)), 5);
+    ok(!wcscmp(Buffer, L"$.00"), "%S\n", Buffer);
 }
 
 START_TEST(FormatLimits)
