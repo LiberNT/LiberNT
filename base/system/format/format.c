@@ -45,6 +45,7 @@
 #define WIN32_NO_STATUS
 #include <windef.h>
 #include <winbase.h>
+#include <winioctl.h>
 
 #include <conutils.h>
 
@@ -53,6 +54,7 @@
 
 /* FMIFS Public Header */
 #include <fmifs/fmifs.h>
+#include <fmifs/fatdefault.h>
 
 #include "resource.h"
 
@@ -70,7 +72,7 @@ BOOL    ForceDismount = FALSE;
 BOOL    NoPrompt = FALSE;
 PWCHAR  Label = L"";
 PWCHAR  Drive = NULL;
-PWCHAR  FileSystem = L"FAT";
+PWCHAR  FileSystem = NULL;
 
 WCHAR   RootDirectory[MAX_PATH];
 WCHAR   LabelString[12];
@@ -568,6 +570,14 @@ int wmain(int argc, WCHAR *argv[])
         dwError = GetLastError();
         PrintWin32Error(STRING_NO_VOLUME_SIZE, dwError);
         return -1;
+    }
+
+    if (FileSystem == NULL)
+    {
+        WCHAR Device[] = L"\\\\.\\?:";
+
+        Device[4] = RootDirectory[0];
+        FileSystem = GetDefaultFatFileSystem(Device);
     }
 
     //

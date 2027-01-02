@@ -173,15 +173,15 @@ GetDefaultClusterSize(LPWSTR szFs, PDWORD pClusterSize, PULARGE_INTEGER TotalNum
         else if (TotalNumberOfBytes->QuadPart <= (2048LL * 1024LL * 1024LL))
             ClusterSize = 32768;
         else if (TotalNumberOfBytes->QuadPart <= (4096LL * 1024LL * 1024LL))
-            ClusterSize = 8192;
+            ClusterSize = 65536;
         else
             return FALSE;
     }
     else if (!_wcsicmp(szFs, L"FAT32"))
     {
-        if (TotalNumberOfBytes->QuadPart <= (64 * 1024 * 1024))
+        if (TotalNumberOfBytes->QuadPart <= (65 * 1024 * 1024))
             ClusterSize = 512;
-        else if (TotalNumberOfBytes->QuadPart <= (128   * 1024 * 1024))
+        else if (TotalNumberOfBytes->QuadPart <= (130   * 1024 * 1024))
             ClusterSize = 1024;
         else if (TotalNumberOfBytes->QuadPart <= (256   * 1024 * 1024))
             ClusterSize = 2048;

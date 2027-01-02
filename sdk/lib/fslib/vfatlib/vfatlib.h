@@ -111,7 +111,6 @@ typedef struct _FORMAT_CONTEXT
 
 typedef enum
 {
-    FAT_UNKNOWN,
     FAT_12,
     FAT_16,
     FAT_32

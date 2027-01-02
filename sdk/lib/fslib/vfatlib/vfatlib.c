@@ -93,7 +93,7 @@ VfatFormat(
     HANDLE FileHandle;
     PARTITION_INFORMATION_EX PartitionInfo;
     FORMAT_CONTEXT Context;
-    FAT_TYPE FatType = FAT_UNKNOWN;
+    FAT_TYPE FatType;
     NTSTATUS Status, LockStatus;
 
     DPRINT("VfatFormat(DriveRoot '%wZ')\n", DriveRoot);
@@ -191,116 +191,20 @@ VfatFormat(
         PartitionInfo.Mbr.RecognizedPartition = FALSE;
     }
 
-    /* If it already has a FAT FS, we'll use that type.
-     * If it doesn't, we will determine the FAT type based on size and offset */
-
-    if (PartitionInfo.PartitionStyle == PARTITION_STYLE_MBR)
-    {
-        if (PartitionInfo.Mbr.PartitionType == PARTITION_FAT_12)
-        {
-            FatType = FAT_12;
-        }
-        else if (PartitionInfo.Mbr.PartitionType == PARTITION_FAT_16 ||
-                 PartitionInfo.Mbr.PartitionType == PARTITION_HUGE ||
-                 PartitionInfo.Mbr.PartitionType == PARTITION_XINT13)
-        {
-            FatType = FAT_16;
-        }
-        else if (PartitionInfo.Mbr.PartitionType == PARTITION_FAT32 ||
-                 PartitionInfo.Mbr.PartitionType == PARTITION_FAT32_XINT13)
-        {
-            FatType = FAT_32;
-        }
-
-        if (FatType == FAT_UNKNOWN)
-        {
-            /* Determine the correct type based upon size and offset (copied from usetup) */
-            if (PartitionInfo.PartitionLength.QuadPart < (4200LL * 1024LL))
-            {
-                /* FAT12 CHS partition (disk is smaller than 4.1MB) */
-                FatType = FAT_12;
-            }
-            else if (PartitionInfo.StartingOffset.QuadPart < (1024LL * 255LL * 63LL * 512LL))
-            {
-                /* Partition starts below the 8.4GB boundary ==> CHS partition */
-
-                if (PartitionInfo.PartitionLength.QuadPart < (32LL * 1024LL * 1024LL))
-                {
-                    /* FAT16 CHS partition (partition size < 32MB) */
-                    FatType = FAT_16;
-                }
-                else if (PartitionInfo.PartitionLength.QuadPart < (512LL * 1024LL * 1024LL))
-                {
-                    /* FAT16 CHS partition (partition size < 512MB) */
-                    FatType = FAT_16;
-                }
-                else
-                {
-                    /* FAT32 CHS partition (partition size >= 512MB) */
-                    FatType = FAT_32;
-                }
-            }
-            else
-            {
-                /* Partition starts above the 8.4GB boundary ==> LBA partition */
-
-                if (PartitionInfo.PartitionLength.QuadPart < (512LL * 1024LL * 1024LL))
-                {
-                    /* FAT16 LBA partition (partition size < 512MB) */
-                    FatType = FAT_16;
-                }
-                else
-                {
-                    /* FAT32 LBA partition (partition size >= 512MB) */
-                    FatType = FAT_32;
-                }
-            }
-        }
-
-        DPRINT("PartitionType 0x%x\n", PartitionInfo.Mbr.PartitionType);
-        DPRINT("StartingOffset %I64d\n", PartitionInfo.StartingOffset.QuadPart);
-        DPRINT("PartitionLength %I64d\n", PartitionInfo.PartitionLength.QuadPart);
-        DPRINT("HiddenSectors %lu\n", PartitionInfo.Mbr.HiddenSectors);
-        DPRINT("PartitionNumber %d\n", PartitionInfo.PartitionNumber);
-        DPRINT("BootIndicator 0x%x\n", PartitionInfo.Mbr.BootIndicator);
-        DPRINT("RewritePartition %d\n", PartitionInfo.RewritePartition);
-        DPRINT("RecognizedPartition %d\n", PartitionInfo.Mbr.RecognizedPartition);
-    }
-    else if (PartitionInfo.PartitionStyle == PARTITION_STYLE_GPT)
-    {
-        if (PartitionInfo.PartitionLength.QuadPart < (4200LL * 1024LL))
-        {
-            /* FAT12 CHS partition (disk is smaller than 4.1MB) */
-            FatType = FAT_12;
-        }
-        else if (PartitionInfo.PartitionLength.QuadPart < (512LL * 1024LL * 1024LL))
-        {
-            /* FAT16 partition (partition size < 512MB) */
-            FatType = FAT_16;
-        }
-        else if (PartitionInfo.PartitionLength.QuadPart <= (32LL * 1024LL * 1024LL * 1024LL))
-        {
-            /* FAT32 partition (partition size < 32GB) */
-            FatType = FAT_32;
-        }
-        else
-        {
-            DPRINT1("The partition ist too large (> 32 GB) for the FAT file system!\n");
-            VfatFormatReport(Callback, "The partition is larger than 32 GB, too large for the FAT file system");
-            NtClose(FileHandle);
-            return FALSE;
-        }
-
-        DPRINT("StartingOffset %I64d\n", PartitionInfo.StartingOffset.QuadPart);
-        DPRINT("PartitionLength %I64d\n", PartitionInfo.PartitionLength.QuadPart);
-        DPRINT("PartitionNumber %d\n", PartitionInfo.PartitionNumber);
-        DPRINT("RewritePartition %d\n", PartitionInfo.RewritePartition);
-    }
-
-    if (!BackwardCompatible && FatType != FAT_32 &&
-        PartitionInfo.PartitionLength.QuadPart >= 33LL * 1024LL * 1024LL)
-    {
+    if (!BackwardCompatible)
         FatType = FAT_32;
+    else if (PartitionInfo.PartitionLength.QuadPart < (4200LL * 1024LL))
+        FatType = FAT_12;
+    else
+        FatType = FAT_16;
+
+    if (PartitionInfo.PartitionStyle == PARTITION_STYLE_GPT &&
+        PartitionInfo.PartitionLength.QuadPart > (32LL * 1024LL * 1024LL * 1024LL))
+    {
+        DPRINT1("The partition ist too large (> 32 GB) for the FAT file system!\n");
+        VfatFormatReport(Callback, "The partition is larger than 32 GB, too large for the FAT file system");
+        NtClose(FileHandle);
+        return FALSE;
     }
 
     if (Callback != NULL)
@@ -407,7 +311,7 @@ VfatFormat(
                              ClusterSize,
                              &Context);
     }
-    else if (FatType == FAT_32)
+    else
     {
         /* FAT32 */
         Status = Fat32Format(FileHandle,
@@ -417,10 +321,6 @@ VfatFormat(
                              QuickFormat,
                              ClusterSize,
                              &Context);
-    }
-    else
-    {
-        Status = STATUS_INVALID_PARAMETER;
     }
 
     if (!NT_SUCCESS(Status))

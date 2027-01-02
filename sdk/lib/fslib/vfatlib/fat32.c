@@ -401,18 +401,25 @@ Fat32Format(IN HANDLE FileHandle,
     ULONG FirstDataSector;
     ULONG DataClusters;
 
+    if ((ULONGLONG)PartitionInfo->PartitionLength.QuadPart < GetFat32MinVolumeSize(DiskGeometry->BytesPerSector))
+    {
+        DPRINT1("%I64d bytes are too few for FAT32\n", PartitionInfo->PartitionLength.QuadPart);
+        return STATUS_INVALID_PARAMETER;
+    }
+
     /* Calculate cluster size */
     if (ClusterSize == 0)
     {
-        if (PartitionInfo->PartitionLength.QuadPart <= 64LL * 1024LL * 1024LL)
+        /* Just above 64, 128 and 256 MB, a doubled cluster size leaves too few clusters for FAT32 */
+        if (PartitionInfo->PartitionLength.QuadPart <= 65LL * 1024LL * 1024LL)
         {
             ClusterSize = 512;
         }
-        else if (PartitionInfo->PartitionLength.QuadPart <= 128LL * 1024LL * 1024LL)
+        else if (PartitionInfo->PartitionLength.QuadPart <= 130LL * 1024LL * 1024LL)
         {
             ClusterSize = 1024;
         }
-        else if (PartitionInfo->PartitionLength.QuadPart <= 256LL * 1024LL * 1024LL)
+        else if (PartitionInfo->PartitionLength.QuadPart <= 260LL * 1024LL * 1024LL)
         {
             ClusterSize = 2048;
         }
@@ -502,6 +509,12 @@ Fat32Format(IN HANDLE FileHandle,
         DPRINT("UsableFatEntries = %lu\n", UsableFatEntries);
         DPRINT("DataClusters = %lu\n", DataClusters);
         DPRINT("BootSector.FATSectors32 incremented to %lu\n", BootSector.FATSectors32);
+    }
+
+    if (DataClusters <= FAT16_MAX_CLUSTERS)
+    {
+        DPRINT1("%lu clusters are too few for FAT32\n", DataClusters);
+        return STATUS_INVALID_PARAMETER;
     }
 
     /* Init context data */

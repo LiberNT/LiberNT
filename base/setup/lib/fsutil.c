@@ -146,8 +146,8 @@ typedef struct _FILE_SYSTEM
 /* The list of file systems on which we can install ReactOS */
 static FILE_SYSTEM RegisteredFileSystems[] =
 {
-    /* NOTE: The FAT formatter will automatically
-     * determine whether to use FAT12/16 or FAT32. */
+    /* NOTE: The FAT formatter determines whether to use FAT12 or FAT16;
+     * FormatPartition() turns FAT into FAT32 for large partitions. */
     { L"FAT"  , VfatFormat, VfatChkdsk },
     { L"FAT32", VfatFormat, VfatChkdsk },
     /* NOTE: NtfsChkdsk is still a stub; only formatting is implemented. */
