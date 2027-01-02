@@ -80,6 +80,7 @@ typedef struct _EXT4_VCB
     ULONG DeviceSectorSize;
     ULONG BlockSize;
     ULONGLONG PartitionLength;
+    UCHAR Uuid[16];
     /* The size a shrink was prepared for, in blocks; 0 when none is */
     ULONGLONG ShrinkBlocks;
     PNOTIFY_SYNC NotifySync;

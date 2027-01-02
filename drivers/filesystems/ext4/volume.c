@@ -8,6 +8,9 @@
 #include "ext4p.h"
 
 #define EXT4_SUPERBLOCK_MAGIC_VALUE 0xEF53
+#define EXT4_SUPERBLOCK_UUID_OFFSET 0x68
+
+C_ASSERT(FIELD_OFFSET(struct ext4_sblock, uuid) == EXT4_SUPERBLOCK_UUID_OFFSET);
 
 VOID
 Ext4LockCore(
@@ -226,6 +229,7 @@ Ext4SetVolumeLabel(
     ULONG Serial = 0, Index;
 
     E4StatFs(&Vcb->Core, &Stat);
+    RtlCopyMemory(Vcb->Uuid, Stat.Uuid, sizeof(Vcb->Uuid));
     for (Index = 0; Index < sizeof(Stat.Uuid); Index++)
         Serial ^= (ULONG)Stat.Uuid[Index] << ((Index % 4) * 8);
     Vpb->SerialNumber = Serial;
@@ -304,7 +308,8 @@ static
 NTSTATUS
 Ext4ProbeSuperblock(
     _In_ PDEVICE_OBJECT Device,
-    _In_ ULONG SectorSize)
+    _In_ ULONG SectorSize,
+    _Out_writes_bytes_opt_(16) PUCHAR Uuid)
 {
     PUCHAR Buffer;
     NTSTATUS Status;
@@ -318,7 +323,10 @@ Ext4ProbeSuperblock(
     if (NT_SUCCESS(Status))
     {
         RtlCopyMemory(&Magic, Buffer + 1024 + 0x38, sizeof(Magic));
-        if (Magic != EXT4_SUPERBLOCK_MAGIC_VALUE) Status = STATUS_UNRECOGNIZED_VOLUME;
+        if (Magic != EXT4_SUPERBLOCK_MAGIC_VALUE)
+            Status = STATUS_UNRECOGNIZED_VOLUME;
+        else if (Uuid != NULL)
+            RtlCopyMemory(Uuid, Buffer + 1024 + EXT4_SUPERBLOCK_UUID_OFFSET, 16);
     }
     ExFreePoolWithTag(Buffer, TAG_EXT4);
     return Status;
@@ -352,7 +360,7 @@ Ext4MountVolume(
     }
     if (SectorSize > 4096 || (SectorSize & (SectorSize - 1)) != 0) return STATUS_UNRECOGNIZED_VOLUME;
 
-    Status = Ext4ProbeSuperblock(TargetDevice, SectorSize);
+    Status = Ext4ProbeSuperblock(TargetDevice, SectorSize, NULL);
     if (!NT_SUCCESS(Status)) return (Status == STATUS_INSUFFICIENT_RESOURCES) ? Status : STATUS_UNRECOGNIZED_VOLUME;
 
     Status = Ext4DeviceControl(TargetDevice, IOCTL_DISK_GET_LENGTH_INFO, NULL, 0, &LengthInfo, sizeof(LengthInfo), TRUE);
@@ -455,15 +463,17 @@ Ext4VerifyVolume(
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     PVPB Vpb = Stack->Parameters.VerifyVolume.Vpb;
     PEXT4_VCB Vcb = Ext4DeviceVcb(Stack->Parameters.VerifyVolume.DeviceObject);
+    UCHAR Uuid[sizeof(Vcb->Uuid)];
     NTSTATUS Status;
 
     PAGED_CODE();
 
     if (Vcb == NULL) return STATUS_WRONG_VOLUME;
 
-    /* TODO: the volume identifier is not compared; a volume that still carries an ext superblock is taken as the same one */
-    Status = Ext4ProbeSuperblock(Vpb->RealDevice, Vcb->DeviceSectorSize);
-    if (NT_SUCCESS(Status))
+    Status = Ext4ProbeSuperblock(Vpb->RealDevice, Vcb->DeviceSectorSize, Uuid);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES) return Status;
+    if (NT_SUCCESS(Status) &&
+        RtlCompareMemory(Uuid, Vcb->Uuid, sizeof(Vcb->Uuid)) == sizeof(Vcb->Uuid))
     {
         InterlockedAnd((PLONG)&Vpb->RealDevice->Flags, ~DO_VERIFY_VOLUME);
         return STATUS_SUCCESS;
