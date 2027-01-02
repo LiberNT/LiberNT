@@ -6,11 +6,13 @@ spec2def(netapi32.dll netapi32.spec ADD_IMPORTLIB)
 add_rpc_files(client
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/atsvc.idl
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/browser.idl
-    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/dssetup.idl
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/netdfs.idl
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/netlogon.idl
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/srvsvc.idl
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/wkssvc.idl)
+
+add_rpc_file(client ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/dssetup.idl
+    ACF ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/dssetup.acf)
 
 add_definitions(-DWIN32_LEAN_AND_MEAN=)
 
