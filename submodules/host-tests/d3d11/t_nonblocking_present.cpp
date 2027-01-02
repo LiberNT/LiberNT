@@ -198,7 +198,7 @@ NTSTATUS WINAPI D3DKMTGetDeviceState(D3DKMT_GETDEVICESTATE *State)
     return STATUS_SUCCESS;
 }
 
-extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Argument, DWORD Routine)
+extern "C" LONG NTAPI DwmKmDxSurface(ULONG_PTR Argument)
 {
     DWM_DX_SURFACE_EXCHANGE *Exchange = reinterpret_cast<DWM_DX_SURFACE_EXCHANGE *>(Argument);
 

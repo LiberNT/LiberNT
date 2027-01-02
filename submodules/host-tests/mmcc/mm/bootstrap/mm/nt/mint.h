@@ -17,7 +17,7 @@ typedef size_t SIZE_T;
 typedef void *PVOID;
 typedef void VOID;
 typedef ULONG *PULONG;
-typedef struct { int Pfn; } MI_SYSTEM;
+typedef struct { int Pfn; ULONG64 LowMemoryPages; } MI_SYSTEM;
 typedef struct { ULONG64 AvailableLow; } MI_PROCESS_MANAGER;
 typedef struct { int unused; } KEVENT;
 typedef struct { int MemoryMaker; } THREAD;

@@ -29,20 +29,12 @@ START_TEST(CreateIconFromResourceEx)
     lpResource = LockResource(hMem);
     ok(lpResource != NULL, "\n");
 
-    /* MSDN states that LR_SHARED permits to not load twice the same cursor again.
-     * But CreateIconFromResourceEx still returns two different handles */
+    /* A directory is not an image, whatever the flags are */
+    SetLastError(0x0badf00d);
     hcur2 = CreateIconFromResourceEx(lpResource, SizeofResource(hMod, hResource), FALSE, 0x00030000, 0, 0, LR_SHARED);
-    ok(hcur2 != NULL, "\n");
-    ok(hcur2 != hcur1, "\n");
-    hcur1 = CreateIconFromResourceEx(lpResource, SizeofResource(hMod, hResource), FALSE, 0x00030000, 0, 0, LR_SHARED);
-    ok(hcur1 != NULL, "\n");
-    ok(hcur2 != hcur1, "\n");
-
-    /* Try to destroy them multiple times (see DestroyCursor test) */
-    ok(DestroyCursor(hcur1), "\n");
-    ok(DestroyCursor(hcur1), "\n");
-    ok(DestroyCursor(hcur2), "\n");
-    ok(DestroyCursor(hcur2), "\n");
+    ok(hcur2 == NULL, "\n");
+    err = GetLastError();
+    ok(err == 0x0badf00d, "err: %lu\n", err);
 
     /* See what happens if we ask for an icon on a cursor resource (directory) */
     SetLastError(0x0badf00d);

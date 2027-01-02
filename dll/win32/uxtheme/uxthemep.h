@@ -58,6 +58,7 @@ typedef struct _WND_DATA
     BOOL CaptionButtonLeft[4];
     ULONG DwmCaption[DWM_CAPTION_BUTTONS + 2];
     BOOL ResizeOnlyFrame;
+    BOOL DarkFrame;
     UINT lastHitTest;
     BOOL HasAppDefinedRgn;
     BOOL HasThemeRgn;
@@ -172,6 +173,7 @@ void UXTHEME_DestroyDialogBrush(HWND hwnd);
 HTHEME UXTHEME_OpenNcThemeData(HWND hWnd, LPCWSTR pszClassList, DWORD flags);
 void UXTHEME_ClearNonClientLiquidProperties(HWND hwnd);
 BOOL UXTHEME_HasStableDarkFrame(HWND hwnd);
+void UXTHEME_UpdateFrameMaterial(HWND hwnd);
 void UXTHEME_ApplyWidgetFrameGlass(HWND hwnd);
 void UXTHEME_ApplyAdaptiveMica(HWND hwnd);
 HTHEME GetNCCaptionTheme(HWND hWnd, DWORD style);

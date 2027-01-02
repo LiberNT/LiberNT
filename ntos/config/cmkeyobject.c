@@ -111,7 +111,7 @@ CmpCloseKeyObject(
         CmpPostCallbacks(&Call, Status);
     }
 
-    if (KeyBody->NotifyBlock != NULL) CmpCloseNotify(KeyBody);
+    CmpCloseNotify(KeyBody);
 }
 
 VOID

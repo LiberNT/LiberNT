@@ -15,6 +15,7 @@ struct HOST_BUTTON
 {
     TBBUTTON Info;
     WCHAR Text[80];
+    LONG Width;
 };
 
 struct HOST_WINDOW
@@ -24,10 +25,13 @@ struct HOST_WINDOW
     DWORD Style, ExStyle;
     RECT Rect;
     BOOL Alive, Visible;
-    WNDPROC Procedure;
+    SUBCLASSPROC Procedure;
+    UINT_PTR ProcedureId;
+    DWORD_PTR ProcedureData;
     HOST_BUTTON Buttons[32];
-    UINT Count, StructSize;
+    UINT Count, StructSize, Extended;
     HIMAGELIST Images;
+    HFONT Font;
     INT Hot;
     LPARAM ButtonSize, Padding;
     HWND Child;
@@ -47,11 +51,17 @@ struct HOST_POST
 static HOST_WINDOW HostWindows[16];
 static UINT HostWindowCount;
 static HOST_POST HostPosts[8];
-static UINT HostPostCount, HostCancels, HostPagerTimers;
+static UINT HostPostCount, HostCancels, HostLeaves;
 static HWND HostForeground;
+
+/* The module that holds the code of the menus */
+#define HOST_MODULE ((HINSTANCE)2)
+EXTERN_C BOOL WINAPI GetModuleHandleExW(DWORD, LPCWSTR, HMODULE *Module) { *Module = HOST_MODULE; return TRUE; }
 static DWORD HostPosition;
-static BOOL HostFlat, HostThemed, HostFullBar, HostNoWindow;
+static BOOL HostFlat, HostFullBar, HostNoWindow, HostHidesSigns;
 static UINT HostMenuDelay = 400;
+static POINT HostCursor;
+static HWND HostCapture;
 
 /* What a button bar tells its parent */
 static LRESULT HostNotifySite(HWND From, UINT Message, WPARAM wParam, LPARAM lParam);
@@ -80,8 +90,6 @@ static HOST_WINDOW *HostWindow(HWND Window)
     return Window && Index < HostWindowCount && HostWindows[Index].Alive ? &HostWindows[Index] : NULL;
 }
 
-static LRESULT CALLBACK HostProcedure(HWND, UINT, WPARAM, LPARAM) { return 0; }
-
 static UINT HostAliveWindows(HOST_CLASS Class)
 {
     UINT Count = 0;
@@ -93,65 +101,83 @@ static UINT HostAliveWindows(HOST_CLASS Class)
 
 static LRESULT HostControlMessage(HWND Handle, UINT Message, WPARAM wParam, LPARAM lParam);
 
-/* The thunk of ATL speaks the calling convention of the target: the object and the procedure are read out of it */
-static LRESULT HostCall(WNDPROC Procedure, HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
-{
-    const BYTE *Thunk = (const BYTE *)Procedure;
-    HWND Object;
-
-    if (Procedure == HostProcedure)
-        return HostControlMessage(Window, Message, wParam, lParam);
-    HOST_CHECK(Thunk[0] == 0x48 && Thunk[1] == 0xB9 && Thunk[10] == 0x48 && Thunk[11] == 0xB8);
-    memcpy(&Object, Thunk + 2, sizeof(Object));
-    memcpy(&Procedure, Thunk + 12, sizeof(Procedure));
-    return Procedure(Object, Message, wParam, lParam);
-}
-
 EXTERN_C LRESULT WINAPI SendMessageW(HWND Handle, UINT Message, WPARAM wParam, LPARAM lParam)
 {
     HOST_WINDOW *Window = HostWindow(Handle);
 
-    return Window ? HostCall(Window->Procedure, Handle, Message, wParam, lParam) : 0;
+    if (!Window || !Window->Procedure)
+        return HostControlMessage(Handle, Message, wParam, lParam);
+    return Window->Procedure(Handle, Message, wParam, lParam, Window->ProcedureId, Window->ProcedureData);
+}
+EXTERN_C LRESULT WINAPI DefSubclassProc(HWND Handle, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    return HostControlMessage(Handle, Message, wParam, lParam);
+}
+EXTERN_C BOOL WINAPI SetWindowSubclass(HWND Handle, SUBCLASSPROC Procedure, UINT_PTR Id, DWORD_PTR Data)
+{
+    HOST_WINDOW *Window = HostWindow(Handle);
+
+    HOST_CHECK(Window && !Window->Procedure);
+    Window->Procedure = Procedure;
+    Window->ProcedureId = Id;
+    Window->ProcedureData = Data;
+    return TRUE;
+}
+EXTERN_C BOOL WINAPI RemoveWindowSubclass(HWND Handle, SUBCLASSPROC Procedure, UINT_PTR Id)
+{
+    HOST_CHECK(HostWindow(Handle)->Procedure == Procedure && HostWindow(Handle)->ProcedureId == Id);
+    HostWindow(Handle)->Procedure = NULL;
+    return TRUE;
 }
 
-/* The parent of a button bar is its pager, or the window of the site */
+/* A pager hands on to the site what its button bar says */
 static LRESULT HostNotify(HWND Handle, NMHDR *Header, UINT Code)
 {
-    HWND Parent = HostWindow(Handle)->Parent;
-
     Header->hwndFrom = Handle;
     Header->idFrom = 0;
     Header->code = Code;
-    if (HostWindow(Parent) && HostWindow(Parent)->Class == HostPager)
-        return SendMessageW(Parent, WM_NOTIFY, 0, (LPARAM)Header);
     return HostNotifySite(Handle, WM_NOTIFY, 0, (LPARAM)Header);
 }
 
-/* Each button is 20 high and 100 wide, below one another in a menu and side by side in a menu bar */
+/* In a menu a line has its own height, in a menu bar every button its own width */
 static RECT HostButtonRect(const HOST_WINDOW *Window, UINT Index)
 {
-    if (Window->Style & CCS_VERT)
-        return { 0, (LONG)Index * 20, 100, (LONG)Index * 20 + 20 };
-    return { (LONG)Index * 100, 0, (LONG)Index * 100 + 100, 20 };
+    const LONG Width = LOWORD(Window->ButtonSize), Height = HIWORD(Window->ButtonSize);
+    RECT Rect = {};
+
+    for (UINT i = 0; i <= Index; i++)
+    {
+        const HOST_BUTTON &Button = Window->Buttons[i];
+
+        if (Window->Style & CCS_VERT)
+            Rect = { 0, Rect.bottom, Width, Rect.bottom + (Button.Info.fsStyle & BTNS_SEP ? Button.Info.iBitmap : Height) };
+        else
+            Rect = { Rect.right, 0, Rect.right + (Button.Width ? Button.Width : Width), Height };
+        if (Button.Info.fsState & TBSTATE_HIDDEN)
+            Rect.right = Rect.left, Rect.bottom = Rect.top;
+    }
+    return Rect;
 }
 
-static int HostFindButton(const HOST_WINDOW *Window, int Id)
+/* A line has a negative number, and so has what lies outside */
+static LRESULT HostHitButton(const HOST_WINDOW *Window, const POINT *Point)
 {
     for (UINT i = 0; i < Window->Count; i++)
     {
-        if (Window->Buttons[i].Info.idCommand == Id && !(Window->Buttons[i].Info.fsStyle & BTNS_SEP))
-            return i;
+        const RECT Rect = HostButtonRect(Window, i);
+
+        if (Point->x >= Rect.left && Point->x < Rect.right && Point->y >= Rect.top && Point->y < Rect.bottom)
+            return Window->Buttons[i].Info.fsStyle & BTNS_SEP ? -(LRESULT)i : (LRESULT)i;
     }
-    return -1;
+    return -(LRESULT)Window->Count - 1;
 }
 
 static LRESULT HostButtonsMessage(HWND Handle, HOST_WINDOW *Window, UINT Message, WPARAM wParam, LPARAM lParam)
 {
-    TBBUTTONINFOW *Info = (TBBUTTONINFOW *)lParam;
+    const TBBUTTONINFOW *Info = (const TBBUTTONINFOW *)lParam;
     NMTOOLBARW Notice = {};
     HOST_BUTTON *Button;
-    SIZE *Size = (SIZE *)lParam;
-    int Index;
+    INT Index;
 
     if (Message != TB_BUTTONSTRUCTSIZE && Message > WM_USER && Message < WM_USER + 200)
         HOST_CHECK(Window->StructSize == sizeof(TBBUTTON));
@@ -166,10 +192,16 @@ static LRESULT HostButtonsMessage(HWND Handle, HOST_WINDOW *Window, UINT Message
                 SetLastError(ERROR_NOT_ENOUGH_MEMORY);
                 return FALSE;
             }
-            assert(wParam == 1 && Window->Count < _countof(Window->Buttons));
-            Button = &Window->Buttons[Window->Count++];
+            for (UINT i = 0; i < wParam; i++)
+                HostButtonsMessage(Handle, Window, TB_INSERTBUTTONW, Window->Count, (LPARAM)((const TBBUTTON *)lParam + i));
+            return TRUE;
+        case TB_INSERTBUTTONW:
+            assert(Window->Count < _countof(Window->Buttons) && wParam <= Window->Count);
+            Button = &Window->Buttons[wParam];
+            memmove(Button + 1, Button, (Window->Count++ - wParam) * sizeof(*Button));
             Button->Info = *(const TBBUTTON *)lParam;
             Button->Text[0] = 0;
+            Button->Width = 0;
             /* The bar has its own copy of the text */
             if (Button->Info.iString > 0xFFFF)
                 StringCchCopyW(Button->Text, _countof(Button->Text), (PCWSTR)Button->Info.iString);
@@ -183,32 +215,19 @@ static LRESULT HostButtonsMessage(HWND Handle, HOST_WINDOW *Window, UINT Message
             Window->Count--;
             memmove(&Window->Buttons[wParam], &Window->Buttons[wParam + 1], (Window->Count - wParam) * sizeof(HOST_BUTTON));
             return TRUE;
-        case TB_BUTTONCOUNT:
-            return Window->Count;
-        case TB_GETBUTTON:
-            if (wParam >= Window->Count)
-                return FALSE;
-            *(TBBUTTON *)lParam = Window->Buttons[wParam].Info;
+        case TB_HITTEST:
+            return HostHitButton(Window, (const POINT *)lParam);
+        case TB_SETBUTTONINFOW:
+            HOST_CHECK(Info->cbSize == sizeof(*Info) && (Info->dwMask & TBIF_BYINDEX) && wParam < Window->Count);
+            HOST_CHECK(!(Info->dwMask & ~(DWORD)(TBIF_BYINDEX | TBIF_SIZE | TBIF_STATE)));
+            if (Info->dwMask & TBIF_SIZE)
+                Window->Buttons[wParam].Width = Info->cx;
+            if (Info->dwMask & TBIF_STATE)
+                Window->Buttons[wParam].Info.fsState = Info->fsState;
             return TRUE;
-        case TB_GETBUTTONINFOW:
-            HOST_CHECK(Info->cbSize == sizeof(*Info));
-            Index = HostFindButton(Window, (int)wParam);
-            if (Index < 0)
-                return -1;
-            if (Info->dwMask & TBIF_COMMAND)
-                Info->idCommand = Window->Buttons[Index].Info.idCommand;
-            if (Info->dwMask & TBIF_LPARAM)
-                Info->lParam = Window->Buttons[Index].Info.dwData;
-            if (Info->dwMask & TBIF_STYLE)
-                Info->fsStyle = Window->Buttons[Index].Info.fsStyle;
-            return Index;
-        case TB_CHECKBUTTON:
-            Index = HostFindButton(Window, (int)wParam);
-            if (Index < 0)
-                return FALSE;
-            Window->Buttons[Index].Info.fsState &= ~TBSTATE_CHECKED;
-            Window->Buttons[Index].Info.fsState |= LOWORD(lParam) ? TBSTATE_CHECKED : 0;
-            return TRUE;
+        case TB_SETEXTENDEDSTYLE:
+            Window->Extended = (UINT)lParam;
+            return 0;
         case TB_SETHOTITEM:
             Index = Window->Hot;
             Window->Hot = (INT)wParam;
@@ -218,12 +237,6 @@ static LRESULT HostButtonsMessage(HWND Handle, HOST_WINDOW *Window, UINT Message
                 return FALSE;
             *(RECT *)lParam = HostButtonRect(Window, (UINT)wParam);
             return TRUE;
-        case TB_GETMAXSIZE:
-        case TB_GETIDEALSIZE:
-            *Size = { 100, (LONG)Window->Count * 20 };
-            return TRUE;
-        case TB_GETBUTTONSIZE:
-            return Window->ButtonSize;
         case TB_SETBUTTONSIZE:
             Window->ButtonSize = lParam;
             return TRUE;
@@ -234,9 +247,17 @@ static LRESULT HostButtonsMessage(HWND Handle, HOST_WINDOW *Window, UINT Message
             /* The bar does not own the list */
             Window->Images = (HIMAGELIST)lParam;
             return 0;
+        case WM_SETFONT:
+            Window->Font = (HFONT)wParam;
+            return 0;
+        case WM_QUERYUISTATE:
+            return HostHidesSigns ? UISF_HIDEACCEL | UISF_HIDEFOCUS : 0;
     }
     return 0;
 }
+
+/* What of a window lies below the mouse */
+static LRESULT HostPart = HTCLIENT;
 
 static LRESULT HostControlMessage(HWND Handle, UINT Message, WPARAM wParam, LPARAM lParam)
 {
@@ -244,12 +265,12 @@ static LRESULT HostControlMessage(HWND Handle, UINT Message, WPARAM wParam, LPAR
 
     if (Message == WM_CANCELMODE)
         HostCancels++;
+    if (Message == WM_NCHITTEST)
+        return HostPart;
     if (!Window)
         return 0;
     if (Window->Class == HostPager && Message == PGM_SETCHILD)
         Window->Child = (HWND)lParam;
-    if (Window->Class == HostPager && Message == WM_TIMER)
-        HostPagerTimers++;
     return Window->Class == HostButtons ? HostButtonsMessage(Handle, Window, Message, wParam, lParam) : 0;
 }
 
@@ -268,27 +289,6 @@ static void HostPump()
     HostPostCount = 0;
 }
 
-EXTERN_C LRESULT WINAPI CallWindowProcW(WNDPROC Procedure, HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
-{
-    return HostCall(Procedure, Window, Message, wParam, lParam);
-}
-EXTERN_C LRESULT WINAPI DefWindowProcW(HWND, UINT, WPARAM, LPARAM) { return 0; }
-
-EXTERN_C LONG_PTR WINAPI SetWindowLongPtrW(HWND Handle, INT Index, LONG_PTR Value)
-{
-    HOST_WINDOW *Window = HostWindow(Handle);
-    LONG_PTR Old = Window ? (LONG_PTR)Window->Procedure : 0;
-
-    HOST_CHECK(Index == GWLP_WNDPROC);
-    if (Window)
-        Window->Procedure = Value == (LONG_PTR)DefWindowProcW ? HostProcedure : (WNDPROC)Value;
-    return Old;
-}
-EXTERN_C LONG_PTR WINAPI GetWindowLongPtrW(HWND Handle, INT)
-{
-    return HostWindow(Handle) ? (LONG_PTR)HostWindow(Handle)->Procedure : 0;
-}
-
 static HWND HostCreate(HOST_CLASS Class, HWND Parent, DWORD Style, DWORD ExStyle, int X, int Y, int Width, int Height)
 {
     HOST_WINDOW *Window = &HostWindows[HostWindowCount];
@@ -302,18 +302,18 @@ static HWND HostCreate(HOST_CLASS Class, HWND Parent, DWORD Style, DWORD ExStyle
     Window->Rect = { X, Y, X + Width, Y + Height };
     Window->Alive = TRUE;
     Window->Visible = !!(Style & WS_VISIBLE);
-    Window->Procedure = HostProcedure;
     Window->Hot = -1;
     Window->ButtonSize = MAKELPARAM(100, 20);
     return HostHandle(HostWindowCount++);
 }
 
 EXTERN_C HWND WINAPI CreateWindowExW(DWORD ExStyle, LPCWSTR Class, LPCWSTR, DWORD Style, int X, int Y, int Width, int Height,
-                                     HWND Parent, HMENU, HINSTANCE, LPVOID)
+                                     HWND Parent, HMENU, HINSTANCE Module, LPVOID)
 {
     BOOL Pager = !wcscmp(Class, WC_PAGESCROLLERW);
 
     HOST_CHECK(Pager || !wcscmp(Class, TOOLBARCLASSNAMEW));
+    HOST_CHECK(Module == HOST_MODULE && !X && !Y && !Width && !Height);
     HOST_CHECK(HostWindow(Parent) && (Style & WS_CHILD));
     if (HostNoWindow)
         return NULL;
@@ -335,19 +335,20 @@ EXTERN_C BOOL WINAPI DestroyWindow(HWND Handle)
     return TRUE;
 }
 
-EXTERN_C HWND WINAPI SetParent(HWND Handle, HWND Parent)
-{
-    HWND Old = HostWindow(Handle) ? HostWindow(Handle)->Parent : NULL;
-
-    if (Old)
-        HostWindow(Handle)->Parent = Parent;
-    return Old;
-}
 EXTERN_C HWND WINAPI GetParent(HWND Handle) { return HostWindow(Handle) ? HostWindow(Handle)->Parent : NULL; }
+EXTERN_C HWND WINAPI GetAncestor(HWND Handle, UINT Kind)
+{
+    HOST_CHECK(Kind == GA_ROOT);
+    while (GetParent(Handle))
+        Handle = GetParent(Handle);
+    return Handle;
+}
 EXTERN_C BOOL WINAPI IsWindow(HWND Handle) { return HostWindow(Handle) != NULL; }
 EXTERN_C HWND WINAPI GetForegroundWindow() { return HostForeground; }
 EXTERN_C DWORD WINAPI GetMessagePos() { return HostPosition; }
-EXTERN_C SHORT WINAPI GetKeyState(INT) { return 0; }
+static INT HostKeyDown;
+EXTERN_C SHORT WINAPI GetKeyState(INT Key) { return Key == HostKeyDown ? -128 : 0; }
+EXTERN_C DWORD WINAPI GetCurrentThreadId();
 
 EXTERN_C BOOL WINAPI GetClientRect(HWND Handle, LPRECT Rect)
 {
@@ -367,11 +368,117 @@ EXTERN_C BOOL WINAPI ClientToScreen(HWND Window, LPPOINT Point)
     }
     return TRUE;
 }
+EXTERN_C BOOL WINAPI ScreenToClient(HWND Window, LPPOINT Point)
+{
+    POINT Origin = {};
+
+    ClientToScreen(Window, &Origin);
+    Point->x -= Origin.x;
+    Point->y -= Origin.y;
+    return TRUE;
+}
+
+EXTERN_C int WINAPI MapWindowPoints(HWND From, HWND To, LPPOINT Points, UINT Count)
+{
+    HOST_CHECK(!To && Count == 2);
+    for (UINT i = 0; i < Count; i++)
+        ClientToScreen(From, &Points[i]);
+    return 1;
+}
+EXTERN_C BOOL WINAPI OffsetRect(LPRECT Rect, int X, int Y)
+{
+    *Rect = { Rect->left + X, Rect->top + Y, Rect->right + X, Rect->bottom + Y };
+    return TRUE;
+}
+EXTERN_C BOOL WINAPI TrackMouseEvent(LPTRACKMOUSEEVENT Event)
+{
+    HOST_CHECK(Event->cbSize == sizeof(*Event) && Event->dwFlags == TME_LEAVE && HostWindow(Event->hwndTrack));
+    HostLeaves++;
+    return TRUE;
+}
+
+/* The newest window lies on top */
+EXTERN_C HWND WINAPI WindowFromPoint(POINT Point)
+{
+    for (UINT i = HostWindowCount; i-- > 0;)
+    {
+        POINT Place = Point;
+        RECT Rect;
+
+        if (!HostWindows[i].Alive || !GetClientRect(HostHandle(i), &Rect))
+            continue;
+        ScreenToClient(HostHandle(i), &Place);
+        if (Place.x >= 0 && Place.y >= 0 && Place.x < Rect.right && Place.y < Rect.bottom)
+            return HostHandle(i);
+    }
+    return NULL;
+}
+EXTERN_C BOOL WINAPI GetCursorPos(LPPOINT Point) { *Point = HostCursor; return TRUE; }
+EXTERN_C HWND WINAPI GetCapture() { return HostCapture; }
+EXTERN_C HWND WINAPI SetCapture(HWND Window)
+{
+    HWND Last = HostCapture;
+
+    HostCapture = Window;
+    return Last;
+}
+EXTERN_C BOOL WINAPI ReleaseCapture() { HostCapture = NULL; return TRUE; }
+
+/* One hook of a kind at most */
+struct HOST_HOOK
+{
+    INT Kind;
+    HOOKPROC Procedure;
+};
+static HOST_HOOK HostHooks[2];
+
+EXTERN_C HHOOK WINAPI SetWindowsHookExW(INT Kind, HOOKPROC Procedure, HINSTANCE Module, DWORD Thread)
+{
+    HOST_HOOK *Hook = &HostHooks[Kind == WH_MSGFILTER];
+
+    HOST_CHECK(!Hook->Procedure && !Module && Thread == GetCurrentThreadId());
+    *Hook = { Kind, Procedure };
+    return (HHOOK)Hook;
+}
+EXTERN_C BOOL WINAPI UnhookWindowsHookEx(HHOOK Hook)
+{
+    HOST_CHECK(((HOST_HOOK *)Hook)->Procedure);
+    *(HOST_HOOK *)Hook = {};
+    return TRUE;
+}
+EXTERN_C LRESULT WINAPI CallNextHookEx(HHOOK, INT, WPARAM, LPARAM) { return 0; }
+
+/* One thread is enough */
+static LPVOID HostSlot;
+EXTERN_C DWORD WINAPI GetCurrentThreadId() { return 9; }
+EXTERN_C DWORD WINAPI TlsAlloc() { return 4; }
+EXTERN_C LPVOID WINAPI TlsGetValue(DWORD Slot) { HOST_CHECK(Slot == 4); return HostSlot; }
+EXTERN_C BOOL WINAPI TlsSetValue(DWORD Slot, LPVOID Value) { HOST_CHECK(Slot == 4); HostSlot = Value; return TRUE; }
+EXTERN_C BOOL WINAPI InitOnceExecuteOnce(PINIT_ONCE Once, PINIT_ONCE_FN Function, PVOID Parameter, LPVOID *Context)
+{
+    if (!Once->Ptr)
+        Once->Ptr = Function(Once, Parameter, Context) ? Once : NULL;
+    return Once->Ptr != NULL;
+}
+
+EXTERN_C LPWSTR WINAPI CharUpperW(LPWSTR Text)
+{
+    HOST_CHECK(!((ULONG_PTR)Text >> 16));
+    return (LPWSTR)(ULONG_PTR)towupper((wint_t)(ULONG_PTR)Text);
+}
+static UINT HostTranslated;
+EXTERN_C BOOL WINAPI TranslateMessage(const MSG *) { HostTranslated++; return TRUE; }
+EXTERN_C LRESULT WINAPI DispatchMessageW(const MSG *Message)
+{
+    return SendMessageW(Message->hwnd, Message->message, Message->wParam, Message->lParam);
+}
+
 EXTERN_C BOOL WINAPI SetWindowPos(HWND Handle, HWND, INT X, INT Y, INT Width, INT Height, UINT Flags)
 {
-    HOST_CHECK(!Flags);
+    HOST_CHECK((Flags & ~SWP_NOMOVE) == (SWP_NOZORDER | SWP_NOACTIVATE));
     if (!HostWindow(Handle))
         return FALSE;
+    HOST_CHECK(!(Flags & SWP_NOMOVE) || (!X && !Y));
     HostWindow(Handle)->Rect = { X, Y, X + Width, Y + Height };
     return TRUE;
 }
@@ -405,21 +512,29 @@ EXTERN_C BOOL WINAPI KillTimer(HWND Handle, UINT_PTR Id)
     return TRUE;
 }
 
-EXTERN_C BOOL WINAPI SystemParametersInfoW(UINT Action, UINT, PVOID Value, UINT)
+static LONG HostFontHeight = -12;
+EXTERN_C BOOL WINAPI SystemParametersInfoW(UINT Action, UINT Size, PVOID Value, UINT)
 {
-    HOST_CHECK(Action == SPI_GETFLATMENU || Action == SPI_GETMENUSHOWDELAY);
+    NONCLIENTMETRICSW *Metrics = (NONCLIENTMETRICSW *)Value;
+
+    HOST_CHECK(Action == SPI_GETFLATMENU || Action == SPI_GETMENUSHOWDELAY || Action == SPI_GETNONCLIENTMETRICS);
+    if (Action == SPI_GETNONCLIENTMETRICS)
+    {
+        HOST_CHECK(Size == sizeof(*Metrics) && Metrics->cbSize == Size);
+        Metrics->lfMenuFont.lfHeight = HostFontHeight;
+        return TRUE;
+    }
     *(UINT *)Value = Action == SPI_GETFLATMENU ? (UINT)HostFlat : HostMenuDelay;
     return TRUE;
 }
 EXTERN_C HRESULT WINAPI SetWindowTheme(HWND, LPCWSTR, LPCWSTR) { return S_OK; }
-EXTERN_C BOOL WINAPI IsAppThemed() { return HostThemed; }
 
 /* A menu keeps its items until it is destroyed */
 struct HOST_MENU
 {
     struct
     {
-        UINT Id, Type;
+        UINT Id, Type, State;
         HOST_MENU *Menu;
         WCHAR Text[80];
     } Items[24];
@@ -469,6 +584,16 @@ EXTERN_C HMENU WINAPI GetSubMenu(HMENU Handle, INT Index)
 }
 EXTERN_C INT WINAPI GetMenuItemCount(HMENU Handle) { return Handle ? ((HOST_MENU *)Handle)->Count : -1; }
 
+EXTERN_C UINT WINAPI GetMenuState(HMENU Handle, UINT Item, UINT Flags)
+{
+    HOST_MENU *Menu = (HOST_MENU *)Handle;
+
+    HOST_CHECK(Flags == MF_BYPOSITION);
+    if (!Menu || Item >= Menu->Count)
+        return ~0U;
+    return Menu->Items[Item].State | (Menu->Items[Item].Menu ? MF_POPUP | Menu->Items[Item].Menu->Count << 8 : 0);
+}
+
 /* The number of an item for which the menu gives no information */
 static UINT HostLostItem = ~0U;
 
@@ -484,6 +609,8 @@ EXTERN_C BOOL WINAPI GetMenuItemInfoW(HMENU Handle, UINT Item, BOOL ByPosition, 
         Info->fType = Menu->Items[Item].Type;
     if (Info->fMask & MIIM_ID)
         Info->wID = Menu->Items[Item].Id;
+    if (Info->fMask & MIIM_STATE)
+        Info->fState = Menu->Items[Item].State;
     if (Info->fMask & MIIM_SUBMENU)
         Info->hSubMenu = (HMENU)Menu->Items[Item].Menu;
     if (Info->fMask & MIIM_STRING)
@@ -494,6 +621,40 @@ EXTERN_C BOOL WINAPI GetMenuItemInfoW(HMENU Handle, UINT Item, BOOL ByPosition, 
         Info->cch = Length;
     }
     return TRUE;
+}
+
+/* The menus of the system that are open have windows of their own */
+#define HOST_SYSTEM_MENU 0x7000
+static UINT HostSystemMenus = 1;
+
+static BOOL HostIsSystemMenu(HWND Window) { return (ULONG_PTR)Window >= HOST_SYSTEM_MENU && (ULONG_PTR)Window < HOST_SYSTEM_MENU + HostSystemMenus; }
+
+EXTERN_C BOOL WINAPI EnumThreadWindows(DWORD Thread, WNDENUMPROC Look, LPARAM Parameter)
+{
+    HOST_CHECK(Thread == GetCurrentThreadId());
+    for (UINT i = 0; i < HostSystemMenus; i++)
+    {
+        if (!Look((HWND)(ULONG_PTR)(HOST_SYSTEM_MENU + i), Parameter))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+EXTERN_C BOOL WINAPI IsWindowVisible(HWND Window) { return HostIsSystemMenu(Window); }
+EXTERN_C INT WINAPI GetClassNameW(HWND Window, LPWSTR Name, INT Length)
+{
+    HOST_CHECK(Length > 6);
+    StringCchCopyW(Name, Length, HostIsSystemMenu(Window) ? L"#32768" : L"Other");
+    return lstrlenW(Name);
+}
+
+/* The character of the key that opens a menu */
+static UINT HostTakenCharacters;
+EXTERN_C BOOL WINAPI PeekMessageW(LPMSG, HWND Window, UINT First, UINT Last, UINT Remove)
+{
+    HOST_CHECK(!Window && First == WM_CHAR && Last == WM_CHAR && Remove == PM_REMOVE);
+    HostTakenCharacters++;
+    return FALSE;
 }
 
 static void (*HostWhileTracked)();
@@ -509,63 +670,122 @@ EXTERN_C BOOL WINAPI TrackPopupMenuEx(HMENU Menu, UINT, INT X, INT Y, HWND, LPTP
     return HostChoice;
 }
 
-/* Drawing leaves a trace in the numbers of its colours */
-static UINT HostFonts, HostFills, HostTexts, HostSelected;
-static HBRUSH HostFillBrush;
+/* Each point of the canvas holds the number of its colour, or that of an edge */
+#define HOST_EDGE 0x40
+#define HOST_LOW_EDGE 0x41
+#define HOST_CANVAS ((HDC)0x33)
+static BYTE HostCanvas[32][160];
+static UINT HostFonts, HostSelected;
 static COLORREF HostTextColor;
-static RECT HostTextRect;
-static UINT HostTextFormat;
 
-EXTERN_C HFONT WINAPI CreateFontW(int, int, int, int, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, LPCWSTR Name)
+struct HOST_TEXT
 {
-    HOST_CHECK(!wcscmp(Name, L"Marlett"));
-    HostFonts++;
-    return (HFONT)0x77;
+    WCHAR Text[40];
+    RECT Rect;
+    INT Color;
+    UINT Format;
+};
+static HOST_TEXT HostTexts[4];
+static UINT HostTextCount;
+
+struct HOST_PICTURE
+{
+    INT Image, X, Y;
+    DWORD State;
+};
+static HOST_PICTURE HostPicture;
+
+static void HostPaint(LONG Left, LONG Top, LONG Right, LONG Bottom, BYTE Value)
+{
+    for (LONG y = Top < 0 ? 0 : Top; y < Bottom && y < (LONG)_countof(HostCanvas); y++)
+    {
+        for (LONG x = Left < 0 ? 0 : Left; x < Right && x < (LONG)_countof(HostCanvas[0]); x++)
+            HostCanvas[y][x] = Value;
+    }
 }
+static void HostPaintFrame(const RECT *Rect, BYTE Value)
+{
+    HostPaint(Rect->left, Rect->top, Rect->right, Rect->top + 1, Value);
+    HostPaint(Rect->left, Rect->bottom - 1, Rect->right, Rect->bottom, Value);
+    HostPaint(Rect->left, Rect->top, Rect->left + 1, Rect->bottom, Value);
+    HostPaint(Rect->right - 1, Rect->top, Rect->right, Rect->bottom, Value);
+}
+
+EXTERN_C HFONT WINAPI CreateFontIndirectW(const LOGFONTW *Font)
+{
+    HOST_CHECK(Font->lfHeight == HostFontHeight);
+    HostFonts++;
+    return (HFONT)(ULONG_PTR)(0x7000 - HostFontHeight);
+}
+static BOOL HostIsFont(HGDIOBJ Object) { return (ULONG_PTR)Object > 0x7000 && (ULONG_PTR)Object < 0x7100; }
 EXTERN_C BOOL WINAPI DeleteObject(HGDIOBJ Object)
 {
-    HOST_CHECK(Object == (HGDIOBJ)0x77);
+    HOST_CHECK(HostIsFont(Object));
     HostFonts--;
     return TRUE;
 }
 EXTERN_C HGDIOBJ WINAPI SelectObject(HDC, HGDIOBJ Object)
 {
-    HostSelected += Object == (HGDIOBJ)0x77 ? 1 : -1;
+    HostSelected += HostIsFont(Object) ? 1 : -1;
     return (HGDIOBJ)0x11;
 }
-EXTERN_C int WINAPI SetBkMode(HDC, int) { return 0; }
+EXTERN_C HDC WINAPI GetDC(HWND Window) { HOST_CHECK(!Window); return (HDC)0x34; }
+EXTERN_C int WINAPI ReleaseDC(HWND, HDC Target) { HOST_CHECK(Target == (HDC)0x34 && !HostSelected); return 1; }
+EXTERN_C BOOL WINAPI GetTextMetricsW(HDC, LPTEXTMETRICW Metrics)
+{
+    HOST_CHECK(HostSelected == 1);
+    Metrics->tmHeight = -HostFontHeight + 2;
+    return TRUE;
+}
+EXTERN_C int WINAPI GetSystemMetrics(int Index) { HOST_CHECK(Index == SM_CXMENUCHECK); return 13; }
+EXTERN_C int WINAPI SetBkMode(HDC, int Mode) { HOST_CHECK(Mode == TRANSPARENT); return 0; }
 EXTERN_C COLORREF WINAPI SetTextColor(HDC, COLORREF Color) { HostTextColor = Color; return 0; }
 EXTERN_C DWORD WINAPI GetSysColor(int Index) { return 0x1000 + Index; }
 EXTERN_C HBRUSH WINAPI GetSysColorBrush(int Index) { return (HBRUSH)(ULONG_PTR)(0x2000 + Index); }
-EXTERN_C int WINAPI FillRect(HDC, const RECT *, HBRUSH Brush) { HostFills++; HostFillBrush = Brush; return 1; }
-EXTERN_C int WINAPI DrawTextExW(HDC, LPWSTR Text, int Length, LPRECT Rect, UINT Format, LPDRAWTEXTPARAMS)
+EXTERN_C int WINAPI FillRect(HDC Target, const RECT *Rect, HBRUSH Brush)
 {
-    HOST_CHECK(Length == 1 && *Text == L'8' && HostSelected == 1);
-    HostTexts++;
-    HostTextRect = *Rect;
-    HostTextFormat = Format;
+    HOST_CHECK(Target == HOST_CANVAS);
+    HostPaint(Rect->left, Rect->top, Rect->right, Rect->bottom, (BYTE)((ULONG_PTR)Brush - 0x2000));
     return 1;
 }
+EXTERN_C int WINAPI FrameRect(HDC, const RECT *Rect, HBRUSH Brush)
+{
+    HostPaintFrame(Rect, (BYTE)((ULONG_PTR)Brush - 0x2000));
+    return 1;
+}
+EXTERN_C BOOL WINAPI DrawEdge(HDC, LPRECT Rect, UINT Edge, UINT Flags)
+{
+    HOST_CHECK((Edge == BDR_RAISEDINNER || Edge == BDR_SUNKENOUTER) && Flags == BF_RECT);
+    HostPaintFrame(Rect, Edge == BDR_RAISEDINNER ? HOST_EDGE : HOST_LOW_EDGE);
+    return TRUE;
+}
 
-/* What the sources log goes nowhere */
-EXTERN_C VOID WINAPI OutputDebugStringA(LPCSTR) {}
-EXTERN_C int ros_dbg_log(enum __wine_debug_class, struct __wine_debug_channel *, const char *, const char *, const int,
-                         const char *, ...) { return 0; }
-EXTERN_C const char *wine_dbg_sprintf(const char *, ...) { return ""; }
+/* Every text is 50 wide */
+EXTERN_C int WINAPI DrawTextW(HDC, LPCWSTR Text, int Length, LPRECT Rect, UINT Format)
+{
+    HOST_CHECK(Length == -1 && HostSelected == 1);
+    if (Format & DT_CALCRECT)
+    {
+        Rect->right = Rect->left + 50;
+        return 14;
+    }
+    assert(HostTextCount < _countof(HostTexts));
+    StringCchCopyW(HostTexts[HostTextCount].Text, _countof(HostTexts[0].Text), Text);
+    HostTexts[HostTextCount].Rect = *Rect;
+    HostTexts[HostTextCount].Color = (INT)HostTextColor - 0x1000;
+    HostTexts[HostTextCount++].Format = Format;
+    return 14;
+}
+EXTERN_C BOOL WINAPI ImageList_DrawIndirect(IMAGELISTDRAWPARAMS *Draw)
+{
+    HOST_CHECK(Draw->cbSize == sizeof(*Draw) && Draw->himl && Draw->hdcDst == HOST_CANVAS && !Draw->cx && !Draw->cy);
+    HOST_CHECK(Draw->fStyle == ILD_TRANSPARENT && Draw->rgbBk == CLR_NONE && Draw->rgbFg == CLR_NONE);
+    HostPicture = { Draw->i, Draw->x, Draw->y, Draw->fState };
+    return TRUE;
+}
 
 EXTERN_C VOID WINAPI InitializeCriticalSection(CRITICAL_SECTION *) {}
 EXTERN_C VOID WINAPI DeleteCriticalSection(CRITICAL_SECTION *) {}
-EXTERN_C VOID WINAPI InitializeSListHead(PSLIST_HEADER) {}
-EXTERN_C BOOL WINAPI FlushInstructionCache(HANDLE, LPCVOID, SIZE_T) { return TRUE; }
-EXTERN_C HANDLE WINAPI GetCurrentProcess() { return (HANDLE)-1; }
-EXTERN_C LPVOID WINAPI VirtualAlloc(LPVOID, SIZE_T Size, DWORD, DWORD) { return malloc(Size); }
-EXTERN_C BOOL WINAPI VirtualFree(LPVOID Memory, SIZE_T, DWORD) { free(Memory); return TRUE; }
-EXTERN_C BOOL WINAPI GetModuleHandleExW(DWORD, LPCWSTR, HMODULE *Module) { *Module = (HMODULE)1; return TRUE; }
-EXTERN_C HMODULE WINAPI GetModuleHandleW(LPCWSTR Name)
-{
-    HOST_CHECK(!wcscmp(Name, L"shell32.dll"));
-    return (HMODULE)2;
-}
 EXTERN_C HANDLE WINAPI GetProcessHeap() { return (HANDLE)3; }
 
 static UINT HostBlocks;

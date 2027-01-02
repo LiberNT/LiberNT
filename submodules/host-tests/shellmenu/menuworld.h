@@ -87,8 +87,34 @@ static LPITEMIDLIST HostItem(UINT Number)
     return (LPITEMIDLIST)List;
 }
 static UINT HostNumber(LPCVOID Item) { return Item ? ((const WORD *)Item)[1] : ~0U; }
-static UINT HostNumberOf(DWORD_PTR Item) { return HostNumber((LPCVOID)Item); }
 
+/* The number of the item behind a button */
+static UINT HostItemOf(const HOST_BUTTON &Button)
+{
+    SMDATA About = {};
+
+    reinterpret_cast<const CMenuEntry *>(Button.Info.dwData)->Describe(&About);
+    return HostNumber(About.pidlItem);
+}
+
+/* Places below one another are digits side by side */
+EXTERN_C LPITEMIDLIST WINAPI ILCombine(LPCITEMIDLIST First, LPCITEMIDLIST Second)
+{
+    return HostItem(HostNumber(First) * 10 + HostNumber(Second));
+}
+
+EXTERN_C BOOL WINAPI ILRemoveLastID(LPITEMIDLIST Item)
+{
+    ((WORD *)Item)[1] /= 10;
+    return TRUE;
+}
+EXTERN_C LPITEMIDLIST WINAPI ILFindLastID(LPCITEMIDLIST Item)
+{
+    static WORD Last[3] = { 2 * sizeof(WORD) };
+
+    Last[1] = (WORD)(HostNumber(Item) % 10);
+    return (LPITEMIDLIST)Last;
+}
 EXTERN_C LPITEMIDLIST WINAPI ILClone(LPCITEMIDLIST Item)
 {
     return Item && !HostNoMemory ? HostItem(HostNumber(Item)) : NULL;
@@ -119,58 +145,15 @@ EXTERN_C HRESULT WINAPI StrRetToStrW(LPSTRRET Value, LPCITEMIDLIST, LPWSTR *Text
     return S_OK;
 }
 
-/* A sorted list. The headers read the count from its start */
-struct _DPA
+/* What the context menu hears while it is open */
+static UINT HostForwarded;
+static HRESULT HostForwardResult = S_OK;
+EXTERN_C HRESULT WINAPI SHForwardContextMenuMsg(IUnknown *Menu, UINT Message, WPARAM, LPARAM, LRESULT *Result, BOOL Old)
 {
-    int Count;
-    void *Items[40];
-};
-static UINT HostLists;
-EXTERN_C HDPA WINAPI DPA_Create(INT)
-{
-    HostLists++;
-    return (HDPA)calloc(1, sizeof(_DPA));
-}
-EXTERN_C BOOL WINAPI DPA_Destroy(HDPA List)
-{
-    HostLists--;
-    free(List);
-    return TRUE;
-}
-EXTERN_C PVOID WINAPI DPA_GetPtr(HDPA List, INT_PTR Index)
-{
-    return Index >= 0 && Index < List->Count ? List->Items[Index] : NULL;
-}
-EXTERN_C BOOL WINAPI DPA_SetPtr(HDPA List, INT Index, PVOID Item)
-{
-    HOST_CHECK(Index >= 0 && Index < List->Count);
-    List->Items[Index] = Item;
-    return TRUE;
-}
-EXTERN_C INT WINAPI DPA_InsertPtr(HDPA List, INT, PVOID Item)
-{
-    List->Items[List->Count] = Item;
-    return List->Count++;
-}
-EXTERN_C BOOL WINAPI DPA_Sort(HDPA List, PFNDPACOMPARE Compare, LPARAM Parameter)
-{
-    for (int i = 1; i < List->Count; i++)
-    {
-        for (int k = i; k > 0 && Compare(List->Items[k - 1], List->Items[k], Parameter) > 0; k--)
-        {
-            void *Item = List->Items[k];
-
-            List->Items[k] = List->Items[k - 1];
-            List->Items[k - 1] = Item;
-        }
-    }
-    return TRUE;
-}
-EXTERN_C VOID WINAPI DPA_DestroyCallback(HDPA List, PFNDPAENUMCALLBACK Function, PVOID Parameter)
-{
-    for (int i = 0; i < List->Count; i++)
-        Function(List->Items[i], Parameter);
-    DPA_Destroy(List);
+    HOST_CHECK(Menu && Old);
+    HostForwarded = Message;
+    *Result = 55;
+    return HostForwardResult;
 }
 
 /* The folder. The number of an item is that of its entry, plus one */
@@ -183,9 +166,12 @@ struct HOST_ENTRY
 static HOST_ENTRY HostEntries[8];
 static UINT HostEntryCount;
 static UINT HostHidden, HostNoName, HostNoCompare;
+static HRESULT HostHiddenAnswer = S_OK;
 static HRESULT HostEnumResult = S_OK, HostAttributes = S_OK, HostBind = S_OK, HostContextResult = S_OK;
 static int HostFolders, HostEnumerators, HostContexts;
 static UINT HostInvoked;
+static DWORD HostInvokeMask;
+static HRESULT HostQueryResult = S_OK;
 
 class HostEnumerator : public IEnumIDList
 {
@@ -214,8 +200,19 @@ public:
     virtual ~HostContext() { HostContexts--; }
     HOST_REFERENCES
     STDMETHODIMP QueryInterface(REFIID, void **Object) override { *Object = NULL; return E_NOINTERFACE; }
-    STDMETHODIMP QueryContextMenu(HMENU, UINT, UINT, UINT, UINT) override { return S_OK; }
-    STDMETHODIMP InvokeCommand(LPCMINVOKECOMMANDINFO Info) override { HostInvoked = LOWORD(Info->lpVerb) + 1; return S_OK; }
+    STDMETHODIMP QueryContextMenu(HMENU Menu, UINT Place, UINT First, UINT Last, UINT Flags) override
+    {
+        HOST_CHECK(GetMenuItemCount(Menu) == 0 && !Place && First == 2 && Last == 0x7FFF && Flags == CMF_NORMAL);
+        return HostQueryResult;
+    }
+    STDMETHODIMP InvokeCommand(LPCMINVOKECOMMANDINFO Info) override
+    {
+        HOST_CHECK(Info->cbSize == sizeof(*Info) && Info->nShow == SW_SHOWNORMAL && !Info->lpParameters && !Info->lpDirectory);
+        HOST_CHECK(HostWindow(Info->hwnd) && HostWindow(Info->hwnd)->Class == HostButtons);
+        HostInvoked = LOWORD(Info->lpVerb) + 1;
+        HostInvokeMask = Info->fMask;
+        return S_OK;
+    }
     STDMETHODIMP GetCommandString(UINT_PTR, UINT, UINT *, LPSTR, UINT) override { return E_NOTIMPL; }
 };
 
@@ -274,50 +271,54 @@ public:
         *Object = SUCCEEDED(HostContextResult) ? static_cast<IContextMenu *>(new HostContext) : NULL;
         return HostContextResult;
     }
-    STDMETHODIMP GetDisplayNameOf(LPCITEMIDLIST Item, DWORD, LPSTRRET Name) override
+    STDMETHODIMP GetDisplayNameOf(LPCITEMIDLIST Item, DWORD Form, LPSTRRET Name) override
     {
-        PCWSTR Text = HostEntries[HostNumber(Item) - 1].Name;
-        const size_t Size = (wcslen(Text) + 1) * sizeof(WCHAR);
-
+        HOST_CHECK(Form == SHGDN_NORMAL || Form == SHGDN_FORPARSING);
         if (HostNumber(Item) == HostNoName)
             return E_FAIL;
-        HostAllocated++;
         Name->uType = STRRET_WSTR;
-        Name->pOleStr = (LPWSTR)memcpy(malloc(Size), Text, Size);
+        Name->pOleStr = (LPWSTR)CoTaskMemAlloc(MAX_PATH * sizeof(WCHAR));
+        StringCchCopyW(Name->pOleStr, MAX_PATH, Form == SHGDN_FORPARSING ? L"C:\\" : L"");
+        StringCchCatW(Name->pOleStr, MAX_PATH, HostEntries[HostNumber(Item) - 1].Name);
         return S_OK;
     }
     STDMETHODIMP SetNameOf(HWND, LPCITEMIDLIST, LPCWSTR, DWORD, LPITEMIDLIST *) override { return E_NOTIMPL; }
 };
 
+/* The folder around a place has the number without the last digit */
+static BOOL HostNoParent;
+EXTERN_C HRESULT WINAPI SHBindToParent(LPCITEMIDLIST Item, REFIID Interface, void **Object, LPCITEMIDLIST *)
+{
+    CComPtr<HostFolder> Folder;
+
+    *Object = NULL;
+    if (HostNoParent)
+        return E_FAIL;
+    Folder.Attach(new HostFolder(HostNumber(Item) / 10));
+    return Folder->QueryInterface(Interface, Object);
+}
+
+/* The item that runs without its owner */
+static UINT HostRan, HostRanIn;
+EXTERN_C HRESULT WINAPI SHInvokeCommandWithFlagsAndSite(HWND, IUnknown *, IShellFolder *Folder, LPCITEMIDLIST Item, UINT Flags, LPCSTR Command)
+{
+    HOST_CHECK(!Flags && !Command);
+    HostRan = HostNumber(Item);
+    HostRanIn = static_cast<HostFolder *>(Folder)->Number;
+    return S_OK;
+}
+
 /* Which icon an item has says its number */
 EXTERN_C INT WINAPI SHMapPIDLToSystemImageListIndex(IShellFolder *, LPCITEMIDLIST Item, INT *) { return 50 + HostNumber(Item); }
 
-/* The programs folder can hide the administrative tools */
-static BOOL HostAdminTools = TRUE;
-static UINT HostPrograms;
-EXTERN_C BOOL WINAPI SHGetPathFromIDListW(LPCITEMIDLIST Item, LPWSTR Path)
-{
-    if (!Item)
-        return FALSE;
-    StringCchPrintfW(Path, MAX_PATH, L"C:\\folder%c", L'0' + HostNumber(Item));
-    return TRUE;
-}
-EXTERN_C BOOL WINAPI SHGetSpecialFolderPathW(HWND, LPWSTR Path, int Id, BOOL)
-{
-    HOST_CHECK(Id == CSIDL_COMMON_PROGRAMS || Id == CSIDL_PROGRAMS);
-    StringCchPrintfW(Path, MAX_PATH, L"C:\\Folder%c", Id == CSIDL_PROGRAMS ? L'0' + HostPrograms : L'x');
-    return TRUE;
-}
-EXTERN_C BOOL WINAPI SHRegGetBoolUSValueW(LPCWSTR, LPCWSTR Value, BOOL, BOOL Default)
-{
-    HOST_CHECK(!wcscmp(Value, L"StartMenuAdminTools") && Default);
-    return HostAdminTools;
-}
+/* Without a length the caller gets the place of the text, which has no end */
 EXTERN_C int WINAPI LoadStringW(HINSTANCE Module, UINT Id, LPWSTR Text, INT Length)
 {
-    HOST_CHECK(Module == (HINSTANCE)2);
-    StringCchCopyW(Text, Length, Id == IDS_ADMINISTRATIVETOOLS ? L"tools" : L"(Empty)");
-    return lstrlenW(Text);
+    static const WCHAR Resources[] = L"(Empty)Another";
+
+    HOST_CHECK(Module == HOST_MODULE && Id == IDS_MENU_EMPTY && !Length);
+    *(LPCWSTR *)Text = Resources;
+    return 7;
 }
 
 /* The two image lists of the system. Each user of one holds a reference */
@@ -326,13 +327,24 @@ struct HOST_IMAGES : public IUnknown
     LONG References = 1;
     HOST_STUB List;
 
-    HOST_IMAGES() { HostInitStub(&List, this); }
+    HOST_IMAGES()
+    {
+        HostInitStub(&List, this);
+        HostSetMethod(&List, &IImageList::GetIconSize, (void *)GetIconSize);
+    }
+    static HRESULT GetIconSize(HOST_STUB *Stub, int *Width, int *Height);
     STDMETHODIMP QueryInterface(REFIID, void **Object) override { *Object = NULL; return E_NOINTERFACE; }
     STDMETHODIMP_(ULONG) AddRef() override { return ++References; }
     STDMETHODIMP_(ULONG) Release() override { return --References; }
 };
 static HOST_IMAGES HostImageLists[2];
 static HRESULT HostImagesResult = S_OK;
+
+HRESULT HOST_IMAGES::GetIconSize(HOST_STUB *Stub, int *Width, int *Height)
+{
+    *Width = *Height = Stub == &HostImageLists[SHIL_SMALL].List ? 16 : 32;
+    return S_OK;
+}
 
 EXTERN_C HRESULT WINAPI SHGetImageList(int Size, REFIID, void **Object)
 {
@@ -348,13 +360,28 @@ EXTERN_C HRESULT WINAPI SHGetImageList(int Size, REFIID, void **Object)
 /* The owner of the menu */
 struct HOST_CALL
 {
-    UINT Message, Id, Item;
+    UINT Message, Id, Item, Folder, Place;
+    DWORD Mask;
 };
-static HOST_CALL HostCalls[64];
+static HOST_CALL HostCalls[512];
 static UINT HostCallCount;
 static DWORD HostItemFlags;
 static HRESULT HostInfoResult = S_OK, HostObjectResult = S_OK, HostMenuResult = S_FALSE, HostBarResult = S_OK;
 static UINT HostStrangers;
+
+/* What the owner says about the items of a folder, and whether it runs them itself */
+static DWORD HostItemAdded, HostItemRemoved;
+static INT HostItemImage = -1;
+static HRESULT HostRunResult = S_OK;
+
+/* The owner says something else about one entry */
+static UINT HostOddItem;
+static DWORD HostOddFlags;
+
+static BOOL HostIsCall(UINT Index, const HOST_CALL &Expected)
+{
+    return Index < HostCallCount && !memcmp(&HostCalls[Index], &Expected, sizeof(Expected));
+}
 
 static UINT HostCallsOf(UINT Message, UINT *Id = NULL, UINT *Item = NULL)
 {
@@ -386,7 +413,9 @@ public:
         SMINFO *Info = (SMINFO *)lParam;
 
         assert(HostCallCount < _countof(HostCalls));
-        HostCalls[HostCallCount++] = { Message, Data->uId, HostNumber(Data->pidlItem) };
+        HOST_CHECK(Data->punk && !Data->dwFlags);
+        HostCalls[HostCallCount++] = { Message, Data->uId, HostNumber(Data->pidlItem), Data->psf ? static_cast<HostFolder *>(Data->psf)->Number : ~0U,
+                                       HostNumber(Data->pidlFolder), Data->dwMask };
         if (Message != SMC_CREATE && Data->pvUserData != this)
             HostStrangers++;
         switch (Message)
@@ -399,11 +428,13 @@ public:
             case SMC_REFRESH:
                 return HostMenuResult;
             case SMC_GETINFO:
-                HOST_CHECK(Data->dwMask == SMDM_HMENU && Info->dwMask == (SMIM_ICON | SMIM_FLAGS));
+                HOST_CHECK(Data->dwMask == SMDM_HMENU && Info->dwMask == (SMIM_TYPE | SMIM_FLAGS | SMIM_ICON) && !Info->iIcon);
+                HOST_CHECK(Info->dwType == SMIT_STRING || (Info->dwType == SMIT_SEPARATOR && (Info->dwFlags & SMIF_DISABLED)));
                 Info->iIcon = 100 + Data->uId;
-                Info->dwFlags = HostItemFlags;
+                Info->dwFlags |= Data->uId == HostOddItem ? HostOddFlags : HostItemFlags;
                 return HostInfoResult;
             case SMC_GETOBJECT:
+            case SMC_GETSFOBJECT:
                 if (FAILED(HostObjectResult))
                     return HostObjectResult;
                 if (IsEqualIID(*(const IID *)wParam, IID_IShellMenu) && Child)
@@ -412,8 +443,16 @@ public:
                     return S_FALSE;
                 *(IContextMenu **)lParam = new HostContext;
                 return S_OK;
+            case SMC_SFEXEC:
+                return HostRunResult;
+            case SMC_GETSFINFO:
+                HOST_CHECK(Info->dwMask == (SMIM_TYPE | SMIM_FLAGS) && Info->dwType == SMIT_STRING && Info->iIcon == -1);
+                HOST_CHECK((Info->dwFlags & ~SMIF_SUBMENU) == (SMIF_ICON | SMIF_DROPTARGET));
+                Info->dwFlags = (Info->dwFlags | HostItemAdded) & ~HostItemRemoved;
+                Info->iIcon = HostItemImage;
+                return HostInfoResult;
             case 0x10000000:
-                return HostHidden >> HostNumber(Data->pidlItem) & 1 ? S_OK : S_FALSE;
+                return HostHidden >> HostNumber(Data->pidlItem) & 1 ? HostHiddenAnswer : S_FALSE;
         }
         return S_FALSE;
     }
@@ -426,33 +465,27 @@ static POINTL HostPopupPoint;
 static RECTL HostPopupExclude;
 static CComPtr<IUnknown> HostPopupBand;
 
+/* The window of a menu opens and closes */
+static void (*HostWhileShown)(BOOL Show);
+
 class HostPopup : public IUnknown
 {
 public:
-    HOST_STUB Menu, Site;
+    HOST_STUB Menu;
 
     HostPopup()
     {
         HostBars++;
         HostInitStub(&Menu, this);
-        HostInitStub(&Site, this);
-        HostSetMethod(&Menu, &IDeskBar::SetClient, (void *)SetClient);
         HostSetMethod(&Menu, &IMenuPopup::Popup, (void *)Popup);
         HostSetMethod(&Menu, &IMenuPopup::OnSelect, (void *)OnSelect);
-        HostSetMethod(&Site, &IBandSite::AddBand, (void *)AddBand);
     }
     virtual ~HostPopup() { HostBars--; }
     HOST_REFERENCES
-    STDMETHODIMP QueryInterface(REFIID Interface, void **Object) override
+    STDMETHODIMP QueryInterface(REFIID, void **Object) override
     {
-        *Object = IsEqualIID(Interface, IID_IBandSite) ? &Site : &Menu;
+        *Object = &Menu;
         AddRef();
-        return S_OK;
-    }
-    static HRESULT SetClient(HOST_STUB *, IUnknown *) { return S_OK; }
-    static HRESULT AddBand(HOST_STUB *, IUnknown *Band)
-    {
-        HostPopupBand = Band;
         return S_OK;
     }
     static HRESULT Popup(HOST_STUB *, POINTL *Point, RECTL *Exclude, DWORD Flags)
@@ -461,35 +494,37 @@ public:
         HostPopupPoint = *Point;
         HostPopupExclude = *Exclude;
         HostPopupFlags = Flags;
+        if (HostWhileShown)
+            HostWhileShown(TRUE);
         return S_OK;
     }
     static HRESULT OnSelect(HOST_STUB *, DWORD Type)
     {
         HOST_CHECK(Type == MPOS_CANCELLEVEL);
         HostSelects++;
+        if (HostWhileShown)
+            HostWhileShown(FALSE);
         return S_OK;
     }
 };
 
-HRESULT WINAPI RSHELL_CMenuDeskBar_CreateInstance(REFIID Interface, LPVOID *Object)
+HRESULT PutMenuIntoWindow(IUnknown *Menu, IMenuPopup **Window)
 {
-    CComPtr<HostPopup> Bar;
+    CComPtr<HostPopup> Popup;
 
+    *Window = NULL;
     if (FAILED(HostBarResult))
         return HostBarResult;
-    Bar.Attach(new HostPopup);
-    return Bar->QueryInterface(Interface, Object);
-}
-HRESULT WINAPI RSHELL_CMenuSite_CreateInstance(REFIID Interface, LPVOID *Object)
-{
-    return RSHELL_CMenuDeskBar_CreateInstance(Interface, Object);
+    HostPopupBand = Menu;
+    Popup.Attach(new HostPopup);
+    return Popup->QueryInterface(IID_PPV_ARGS(Window));
 }
 
 /* The menu that shows the band. It can close when an item is chosen */
 static IDockingWindow *HostClosing;
 static DWORD HostParentSelect;
-static UINT HostParentSelects, HostThemes;
-static BOOL HostHasParent;
+static UINT HostParentSelects;
+static BOOL HostHasParent, HostLetsGo;
 
 class HostParent : public IUnknown
 {
@@ -508,8 +543,33 @@ public:
     {
         HostParentSelects++;
         HostParentSelect = Type;
-        if (HostClosing && Type == MPOS_EXECUTE)
+        if (HostClosing && (Type == MPOS_EXECUTE || Type == MPOS_FULLCANCEL || Type == MPOS_CANCELLEVEL))
+        {
             HostClosing->CloseDW(0);
+            if (HostLetsGo)
+                HostClosing->Release();
+        }
+        return S_OK;
+    }
+};
+
+/* What the window around a menu hears from it */
+static UINT HostFrames, HostSizes, HostShows;
+
+class HostListener : public IOleCommandTarget
+{
+public:
+    virtual ~HostListener() {}
+    HOST_REFERENCES
+    STDMETHODIMP QueryInterface(REFIID, void **) override { return E_NOINTERFACE; }
+    STDMETHODIMP QueryStatus(const GUID *, ULONG, OLECMD *, OLECMDTEXT *) override { return E_NOTIMPL; }
+    STDMETHODIMP Exec(const GUID *Group, DWORD Command, DWORD Option, VARIANT *, VARIANT *) override
+    {
+        HOST_CHECK(IsEqualGUID(*Group, CGID_MenuDeskBar) && Command >= 2 && Command <= 4);
+        HOST_CHECK(Command != 4 || !Option || HostFlat);
+        HostSizes += Command == 2;
+        HostShows += Command == 3;
+        HostFrames += Command == 4 && Option;
         return S_OK;
     }
 };
@@ -519,28 +579,29 @@ EXTERN_C HRESULT WINAPI IUnknown_QueryService(IUnknown *, REFGUID Service, REFII
     CComPtr<HostParent> Parent;
 
     *Object = NULL;
-    if (!HostHasParent || !IsEqualGUID(Service, SID_SMenuPopup) || !IsEqualIID(Interface, IID_IMenuPopup))
+    if (!IsEqualGUID(Service, SID_SMenuPopup))
+        return E_NOINTERFACE;
+    if (IsEqualIID(Interface, IID_IOleCommandTarget))
+    {
+        *Object = static_cast<IOleCommandTarget *>(new HostListener);
+        return S_OK;
+    }
+    if (!HostHasParent || !IsEqualIID(Interface, IID_IMenuPopup))
         return E_NOINTERFACE;
     Parent.Attach(new HostParent);
     return Parent->QueryInterface(Interface, Object);
 }
-EXTERN_C HRESULT WINAPI IUnknown_QueryServiceExec(IUnknown *, REFGUID, const GUID *, DWORD Id, DWORD Flat, VARIANT *, VARIANT *)
+/* A menu bar tells its site that it needs another place, and every menu begins with the old frame */
+EXTERN_C HRESULT WINAPI IUnknown_Exec(IUnknown *, REFGUID Group, DWORD Command, DWORD Option, VARIANT *, VARIANT *)
 {
-    HOST_CHECK(Id == 4 && (BOOL)Flat == HostFlat);
-    HostThemes++;
+    HOST_CHECK(!Option && (IsEqualGUID(Group, CGID_DeskBand) ? Command == DBID_BANDINFOCHANGED : IsEqualGUID(Group, CGID_MenuDeskBar) && Command == 4));
+    HostSizes += Command == DBID_BANDINFOCHANGED;
     return S_OK;
 }
 EXTERN_C HRESULT WINAPI IUnknown_SetSite(IUnknown *, IUnknown *) { return S_OK; }
 
-/* The hooks of the menus are not part of these tests */
-CMenuFocusManager *CMenuFocusManager::AcquireManager() { return NULL; }
-void CMenuFocusManager::ReleaseManager(CMenuFocusManager *) {}
-HRESULT CMenuFocusManager::PushMenuBar(CMenuBand *) { return S_OK; }
-HRESULT CMenuFocusManager::PopMenuBar(CMenuBand *) { return S_OK; }
-HRESULT CMenuFocusManager::PushMenuPopup(CMenuBand *) { return S_OK; }
-HRESULT CMenuFocusManager::PopMenuPopup(CMenuBand *) { return S_OK; }
-HRESULT CMenuFocusManager::PushTrackedPopup(HMENU) { return S_OK; }
-HRESULT CMenuFocusManager::PopTrackedPopup(HMENU) { return S_OK; }
+/* Where the next menu opens */
+static POINT HostSitePlace = { 1000, 500 };
 
 class HostSite : public IOleWindow
 {
@@ -548,7 +609,7 @@ public:
     HWND Window;
     BOOL Lost = FALSE;
 
-    HostSite() { Window = HostCreate(HostPlain, NULL, WS_VISIBLE, 0, 1000, 500, 300, 200); }
+    HostSite() { Window = HostCreate(HostPlain, NULL, WS_VISIBLE, 0, HostSitePlace.x, HostSitePlace.y, 300, 200); }
     virtual ~HostSite() { DestroyWindow(Window); }
     HOST_REFERENCES
     STDMETHODIMP QueryInterface(REFIID Interface, void **Object) override
@@ -564,13 +625,6 @@ public:
     STDMETHODIMP ContextSensitiveHelp(BOOL) override { return E_NOTIMPL; }
 };
 
-class HostModule : public ATL::CAtlModule
-{
-public:
-    HRESULT AddCommonRGSReplacements(IRegistrarBase *) override { return S_OK; }
-};
-static HostModule HostAtlModule;
-
 #define MENU_BAR (SMINIT_TOPLEVEL | SMINIT_HORIZONTAL)
 
 /* A menu band and what it lives in */
@@ -578,13 +632,13 @@ struct HOST_BAND
 {
     CComPtr<HostSite> Site;
     CComPtr<HostOwner> Owner;
-    CComObject<CMenuBand> *Band = NULL;
+    CComObject<CShellMenuBand> *Band = NULL;
     HMENU Menu = NULL;
 
     HOST_BAND(DWORD Flags = SMINIT_VERTICAL, UINT Ancestor = 8)
     {
         Owner.Attach(new HostOwner);
-        CComObject<CMenuBand>::CreateInstance(&Band);
+        CComObject<CShellMenuBand>::CreateInstance(&Band);
         Band->AddRef();
         HOST_CHECK(Band->Initialize(Owner, 7, Ancestor, Flags) == S_OK);
     }
@@ -602,10 +656,13 @@ struct HOST_BAND
 
     void Open()
     {
+        RECT Room = { 0, 0, 300, 200 };
+
         Site.Attach(new HostSite);
         HostForeground = Site->Window;
         HOST_CHECK(Band->SetSite(Site) == S_OK);
         HOST_CHECK(SUCCEEDED(Band->ShowDW(TRUE)));
+        HOST_CHECK(Band->OnPosRectChangeDB(&Room) == S_OK);
     }
 
     /* The window with the buttons: the first one, or the one after it */
@@ -640,7 +697,7 @@ struct HOST_BAND
 
         if (Close)
             Band->CloseDW(0);
-        Left = Band->Release();
+        Left = HostLetsGo ? 0 : Band->Release();
         HOST_CHECK_MSG(!Left, "%d references", Left);
         Band = NULL;
         Owner.Release();
@@ -649,8 +706,9 @@ struct HOST_BAND
         HOST_CHECK(!HostAliveWindows(HostButtons) && !HostAliveWindows(HostPager) && !HostAliveWindows(HostPlain));
         HOST_CHECK_MSG(!HostFolders && !HostEnumerators && !HostContexts && !HostBars, "%d folders, %d enumerators, %d context menus, %d bars",
                        HostFolders, HostEnumerators, HostContexts, HostBars);
-        HOST_CHECK_MSG(!HostAllocated && !HostBlocks && !HostLists, "%d items, %u blocks, %u lists", HostAllocated, HostBlocks, HostLists);
+        HOST_CHECK_MSG(!HostAllocated && !HostBlocks, "%d items, %u blocks", HostAllocated, HostBlocks);
         HOST_CHECK(!HostFonts && !HostMenus);
+        HOST_CHECK(!HostHooks[0].Procedure && !HostHooks[1].Procedure && !HostCapture);
     }
 };
 
@@ -671,33 +729,3 @@ static LRESULT HostNotifySite(HWND From, UINT Message, WPARAM wParam, LPARAM lPa
         HostCurrent->Band->OnWinEvent(From, Message, wParam, lParam, &Result);
     return Result;
 }
-
-/* Each case has a process of its own: one that dies is one failure */
-static void HostRun(PCSTR Name, void (*Case)())
-{
-    static UINT *Shared = (UINT *)mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    int Status = 0;
-    pid_t Child;
-
-    fflush(stdout);
-    fflush(stderr);
-    Shared[0] = Shared[1] = Shared[2] = 0;
-    Child = fork();
-    if (!Child)
-    {
-        prctl(PR_SET_DUMPABLE, 0);
-        HostChecks = HostCheckFailures = 0;
-        Case();
-        HOST_CHECK_MSG(!HostObjects, "%d objects", HostObjects);
-        Shared[0] = HostChecks;
-        Shared[1] = HostCheckFailures;
-        Shared[2] = 1;
-        fflush(stderr);
-        _exit(0);
-    }
-    waitpid(Child, &Status, 0);
-    HostChecks += Shared[0];
-    HostCheckFailures += Shared[1];
-    HOST_CHECK_MSG(Shared[2] == 1, "%s ended with status %x", Name, Status);
-}
-#define HOST_RUN(Case) HostRun(#Case, Case)

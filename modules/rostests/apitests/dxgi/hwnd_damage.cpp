@@ -540,7 +540,7 @@ static void TestScrollBetweenRects(IDXGIFactory2 *Factory, ID3D11Device *Device,
     static const DWORD Fill = 0xff404040, Dot = 0xffffffff;
     static RECT Dots[DOT_COLUMNS * DOT_ROWS + 1];
     static COLORREF Pixels[HEIGHT][WIDTH];
-    POINT Origin = {600, 600};
+    POINT Origin = {600, 400};
     HWND Window = CreateTestWindow(Origin);
     IDXGISwapChain1 *Chain = Window ? CreateChain(Factory, Device, Window, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL) : NULL;
     ID3D11Texture2D *Buffer = NULL;
@@ -622,7 +622,7 @@ static void TestSpreadRects(IDXGIFactory2 *Factory, ID3D11Device *Device, ID3D11
     static DWORD Expected[HEIGHT][WIDTH];
     static COLORREF Pixels[HEIGHT][WIDTH];
     RECT Dots[DOT_COLUMNS * DOT_ROWS];
-    POINT Origin = {800, 600};
+    POINT Origin = {600, 200};
     HWND Window = CreateTestWindow(Origin);
     IDXGISwapChain1 *Chain = Window ? CreateChain(Factory, Device, Window, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL) : NULL;
     ID3D11Texture2D *Buffer = NULL;

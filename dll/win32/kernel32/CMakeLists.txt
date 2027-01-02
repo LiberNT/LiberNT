@@ -6,7 +6,9 @@
 add_definitions(-D_KERNEL32_)
 include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys)
 
-spec2def(kernel32.dll kernel32.spec ADD_IMPORTLIB)
+include(${LIBERNT_SOURCE_DIR}/sdk/cmake/wow64guest.cmake)
+wow64_guest_spec(KERNEL32_SPEC kernel32.spec)
+spec2def(kernel32.dll ${KERNEL32_SPEC} ADD_IMPORTLIB)
 
 # Code that kernelbase has too
 add_library(kernel32_shared
@@ -124,6 +126,7 @@ list(APPEND SOURCE
     client/file/metadata.c
     client/file/mntpoint.c
     client/file/moving.c
+    client/file/replace.c
     client/file/nameconversion.c
     client/file/notification.c
     client/file/rangelock.c
@@ -215,6 +218,7 @@ add_dependencies(kernel32 psdk asm errcodes
     errcodes_zh_tw_message_resources)
 add_cd_file(TARGET kernel32 DESTINATION libernt/system32 FOR all)
 
+wow64_guest_transition(kernel32)
 if(WOW64_I386_RUNTIME AND ARCH STREQUAL "i386")
     target_compile_definitions(kernel32 PRIVATE WOW64_I386_RUNTIME)
 endif()

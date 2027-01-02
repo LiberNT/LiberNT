@@ -17,6 +17,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(d2d);
 #define D2D_EFFECT_OP_COMPOSITE     3
 #define D2D_EFFECT_OP_COLOR_MATRIX  4
 #define D2D_EFFECT_OP_GRAYSCALE     5
+#define D2D_EFFECT_OP_TILE          6
 
 #define D2D_EFFECT_MATRIX_PREMULTIPLIED     0x1
 #define D2D_EFFECT_MATRIX_CLAMP             0x2
@@ -29,7 +30,7 @@ struct d2d_effect_pass_cb
     float origin[2];
     UINT op;
     UINT mode;
-    float input[2][3][4];
+    float input[2][4][4];
     float value[4];
     float rect[4];
     float matrix[5][4];
@@ -46,11 +47,19 @@ struct d2d_effect_renderer
     ID3D11SamplerState *linear;
 };
 
+/* Maps a point (x, y) to (dot(x, p), dot(y, p)) / dot(w, p), where p is (x, y, 1). */
+struct d2d_effect_projection
+{
+    float x[3];
+    float y[3];
+    float w[3];
+};
+
 struct d2d_effect_input
 {
     struct d2d_bitmap *bitmap;
     D2D1_RECT_F rect;
-    D2D1_MATRIX_3X2_F transform;
+    struct d2d_effect_projection projection;
     BOOL linear;
 };
 
@@ -67,8 +76,8 @@ static const char d2d_effect_ps_code[] =
     "    float2 origin;\n"
     "    uint op;\n"
     "    uint mode;\n"
-    "    float4 in0_x, in0_y, in0_rect;\n"
-    "    float4 in1_x, in1_y, in1_rect;\n"
+    "    float4 in0_x, in0_y, in0_w, in0_rect;\n"
+    "    float4 in1_x, in1_y, in1_w, in1_rect;\n"
     "    float4 value;\n"
     "    float4 rect;\n"
     "    float4 matrix_rows[5];\n"
@@ -78,9 +87,15 @@ static const char d2d_effect_ps_code[] =
     "SamplerState s0 : register(s0);\n"
     "SamplerState s1 : register(s1);\n"
     "\n"
-    "float4 sample_input(Texture2D t, SamplerState s, float4 x, float4 y, float4 r, float2 p)\n"
+    "float4 sample_input(Texture2D t, SamplerState s, float4 x, float4 y, float4 w, float4 r, float2 p)\n"
     "{\n"
-    "    float2 q = float2(dot(x.xyz, float3(p, 1.0f)), dot(y.xyz, float3(p, 1.0f)));\n"
+    "    float3 h = float3(p, 1.0f);\n"
+    "    float d = dot(w.xyz, h);\n"
+    "    float2 q;\n"
+    "\n"
+    "    if (!(d > 0.0f))\n"
+    "        return float4(0.0f, 0.0f, 0.0f, 0.0f);\n"
+    "    q = float2(dot(x.xyz, h), dot(y.xyz, h)) / d;\n"
     "    return t.SampleLevel(s, (q - r.xy) / r.zw, 0.0f);\n"
     "}\n"
     "\n"
@@ -104,6 +119,7 @@ static const char d2d_effect_ps_code[] =
     "        case 9: return saturate(s + d);\n"
     "        case 10: return s;\n"
     "        case 11: return inside(p, rect) ? s : d;\n"
+    "        case 12: return float4(s.rgb * (1.0f - d.rgb) + d.rgb * (1.0f - s.a), d.a);\n"
     "        default: return s + d * (1.0f - s.a);\n"
     "    }\n"
     "}\n"
@@ -111,7 +127,9 @@ static const char d2d_effect_ps_code[] =
     "float4 main(float4 position : SV_POSITION) : SV_TARGET\n"
     "{\n"
     "    float2 p = origin + position.xy;\n"
-    "    float4 c = sample_input(t0, s0, in0_x, in0_y, in0_rect, p);\n"
+    "    if (op == 6)\n"
+    "        p = rect.xy + frac((p - rect.xy) / rect.zw) * rect.zw;\n"
+    "    float4 c = sample_input(t0, s0, in0_x, in0_y, in0_w, in0_rect, p);\n"
     "    float4 r;\n"
     "\n"
     "    switch (op)\n"
@@ -121,7 +139,7 @@ static const char d2d_effect_ps_code[] =
     "        case 2:\n"
     "            return inside(p, rect) ? c : float4(0.0f, 0.0f, 0.0f, 0.0f);\n"
     "        case 3:\n"
-    "            return composite(c, sample_input(t1, s1, in1_x, in1_y, in1_rect, p), p);\n"
+    "            return composite(c, sample_input(t1, s1, in1_x, in1_y, in1_w, in1_rect, p), p);\n"
     "        case 4:\n"
     "            if (mode & 1)\n"
     "                c.rgb = c.a > 0.0f ? c.rgb / c.a : float3(0.0f, 0.0f, 0.0f);\n"
@@ -139,7 +157,8 @@ static const char d2d_effect_ps_code[] =
     "    }\n"
     "}\n";
 
-static const D2D1_MATRIX_3X2_F d2d_effect_identity = {{{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f}}};
+static const struct d2d_effect_projection d2d_effect_identity =
+        {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
 
 static void d2d_effect_rect_set_infinite(D2D1_RECT_F *rect)
 {
@@ -172,18 +191,77 @@ static void d2d_effect_rect_union(D2D1_RECT_F *dst, const D2D1_RECT_F *src)
     dst->bottom = max(dst->bottom, src->bottom);
 }
 
-static void d2d_effect_rect_transform(D2D1_RECT_F *dst, const D2D1_MATRIX_3X2_F *matrix, const D2D1_RECT_F *src)
+/* Bounds the projection of the part of src that is in front of the viewer. */
+static BOOL d2d_effect_rect_project(D2D1_RECT_F *dst, const struct d2d_effect_projection *projection,
+        const D2D1_RECT_F *src)
 {
+    static const float near_w = 1.0e-4f;
+    const float corners[4][2] =
+    {
+        {src->left, src->top}, {src->right, src->top}, {src->right, src->bottom}, {src->left, src->bottom},
+    };
+    float points[4][3], x, y, w, t;
+    unsigned int i, j;
     D2D1_POINT_2F point;
+    BOOL found = FALSE;
 
-    d2d_point_transform(&point, matrix, src->left, src->top);
-    d2d_rect_set(dst, point.x, point.y, point.x, point.y);
-    d2d_point_transform(&point, matrix, src->right, src->top);
-    d2d_rect_expand(dst, &point);
-    d2d_point_transform(&point, matrix, src->left, src->bottom);
-    d2d_rect_expand(dst, &point);
-    d2d_point_transform(&point, matrix, src->right, src->bottom);
-    d2d_rect_expand(dst, &point);
+    for (i = 0; i < ARRAY_SIZE(points); ++i)
+    {
+        x = corners[i][0];
+        y = corners[i][1];
+        points[i][0] = projection->x[0] * x + projection->x[1] * y + projection->x[2];
+        points[i][1] = projection->y[0] * x + projection->y[1] * y + projection->y[2];
+        points[i][2] = projection->w[0] * x + projection->w[1] * y + projection->w[2];
+    }
+    for (i = 0; i < ARRAY_SIZE(points); ++i)
+    {
+        j = (i + 1) % ARRAY_SIZE(points);
+        if (points[i][2] >= near_w)
+        {
+            d2d_point_set(&point, points[i][0] / points[i][2], points[i][1] / points[i][2]);
+            if (!found)
+                d2d_rect_set(dst, point.x, point.y, point.x, point.y);
+            else
+                d2d_rect_expand(dst, &point);
+            found = TRUE;
+        }
+        if ((points[i][2] >= near_w) != (points[j][2] >= near_w))
+        {
+            t = (near_w - points[i][2]) / (points[j][2] - points[i][2]);
+            x = points[i][0] + t * (points[j][0] - points[i][0]);
+            y = points[i][1] + t * (points[j][1] - points[i][1]);
+            w = near_w;
+            d2d_point_set(&point, x / w, y / w);
+            if (!found)
+                d2d_rect_set(dst, point.x, point.y, point.x, point.y);
+            else
+                d2d_rect_expand(dst, &point);
+            found = TRUE;
+        }
+    }
+    if (!found)
+        d2d_rect_set(dst, 0.0f, 0.0f, 0.0f, 0.0f);
+    return found;
+}
+
+static BOOL d2d_effect_projection_invert(struct d2d_effect_projection *out, const struct d2d_effect_projection *m)
+{
+    const double a = m->x[0], b = m->x[1], c = m->x[2], d = m->y[0], e = m->y[1], f = m->y[2];
+    const double g = m->w[0], h = m->w[1], i = m->w[2];
+    const double det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+
+    if (det == 0.0 || !isfinite(det) || !isfinite(1.0 / det))
+        return FALSE;
+    out->x[0] = (float)((e * i - f * h) / det);
+    out->x[1] = (float)((c * h - b * i) / det);
+    out->x[2] = (float)((b * f - c * e) / det);
+    out->y[0] = (float)((f * g - d * i) / det);
+    out->y[1] = (float)((a * i - c * g) / det);
+    out->y[2] = (float)((c * d - a * f) / det);
+    out->w[0] = (float)((d * h - e * g) / det);
+    out->w[1] = (float)((b * g - a * h) / det);
+    out->w[2] = (float)((a * e - b * d) / det);
+    return TRUE;
 }
 
 static void d2d_effect_rect_snap(D2D1_RECT_F *rect)
@@ -194,10 +272,88 @@ static void d2d_effect_rect_snap(D2D1_RECT_F *rect)
     rect->bottom = ceilf(rect->bottom);
 }
 
+static void d2d_effect_rect_cut(D2D1_RECT_F *region)
+{
+    if (region->right - region->left > D2D_EFFECT_MAX_EXTENT || region->bottom - region->top > D2D_EFFECT_MAX_EXTENT)
+    {
+        /* FIXME: regions larger than a texture are cut to its maximum size */
+        FIXME("Region %s is cut to the maximum texture size.\n", debug_d2d_rect_f(region));
+        region->right = min(region->right, region->left + D2D_EFFECT_MAX_EXTENT);
+        region->bottom = min(region->bottom, region->top + D2D_EFFECT_MAX_EXTENT);
+    }
+}
+
 static HRESULT d2d_effect_get(struct d2d_effect *effect, UINT32 index, D2D1_PROPERTY_TYPE type, void *value,
         UINT32 size)
 {
     return ID2D1Effect_GetValue(&effect->ID2D1Effect_iface, index, type, value, size);
+}
+
+static BOOL d2d_effect_is_transform(const CLSID *id)
+{
+    return IsEqualGUID(id, &CLSID_D2D12DAffineTransform) || IsEqualGUID(id, &CLSID_D2D13DTransform);
+}
+
+static HRESULT d2d_effect_get_projection(struct d2d_effect *effect, const CLSID *id,
+        struct d2d_effect_projection *projection)
+{
+    D2D1_MATRIX_3X2_F affine;
+    D2D1_MATRIX_4X4_F matrix;
+    HRESULT hr;
+
+    if (IsEqualGUID(id, &CLSID_D2D12DAffineTransform))
+    {
+        if (FAILED(hr = d2d_effect_get(effect, D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX,
+                D2D1_PROPERTY_TYPE_MATRIX_3X2, &affine, sizeof(affine))))
+            return hr;
+        *projection = (struct d2d_effect_projection){{affine._11, affine._21, affine._31},
+                {affine._12, affine._22, affine._32}, {0.0f, 0.0f, 1.0f}};
+        return S_OK;
+    }
+
+    if (FAILED(hr = d2d_effect_get(effect, D2D1_3DTRANSFORM_PROP_TRANSFORM_MATRIX,
+            D2D1_PROPERTY_TYPE_MATRIX_4X4, &matrix, sizeof(matrix))))
+        return hr;
+    *projection = (struct d2d_effect_projection){{matrix._11, matrix._21, matrix._41},
+            {matrix._12, matrix._22, matrix._42}, {matrix._14, matrix._24, matrix._44}};
+    return S_OK;
+}
+
+static void d2d_effect_vector_to_rect(D2D1_RECT_F *rect, const D2D1_VECTOR_4F *value)
+{
+    d2d_rect_set(rect, min(value->x, value->z), min(value->y, value->w), max(value->x, value->z), max(value->y, value->w));
+}
+
+/* The translation that moves the input rectangle of an atlas effect to the origin. An unbounded side does not move. */
+static HRESULT d2d_effect_get_atlas(struct d2d_effect *effect, D2D1_RECT_F *rect, D2D1_POINT_2F *offset)
+{
+    D2D1_VECTOR_4F value;
+    D2D1_RECT_F padding;
+    HRESULT hr;
+
+    if (FAILED(hr = d2d_effect_get(effect, D2D1_ATLAS_PROP_INPUT_PADDING_RECT, D2D1_PROPERTY_TYPE_VECTOR4, &value,
+            sizeof(value))))
+        return hr;
+    d2d_effect_vector_to_rect(&padding, &value);
+    if (FAILED(hr = d2d_effect_get(effect, D2D1_ATLAS_PROP_INPUT_RECT, D2D1_PROPERTY_TYPE_VECTOR4, &value,
+            sizeof(value))))
+        return hr;
+    d2d_effect_vector_to_rect(rect, &value);
+    /* TODO: content of a generated input between the input rectangle and the padding rectangle is refused too */
+    if (!d2d_effect_rect_is_empty(rect) && (rect->left < padding.left || rect->top < padding.top
+            || rect->right > padding.right || rect->bottom > padding.bottom))
+        return E_INVALIDARG;
+    d2d_point_set(offset, rect->left <= -(float)INT_MAX ? 0.0f : -rect->left,
+            rect->top <= -(float)INT_MAX ? 0.0f : -rect->top);
+    return S_OK;
+}
+
+static void d2d_effect_rect_offset(D2D1_RECT_F *rect, float x, float y)
+{
+    rect->left += x;
+    rect->top += y;
+    rect->right += x;
+    rect->bottom += y;
 }
 
 static ID2D1Image *d2d_effect_input_image(struct d2d_effect *effect, unsigned int index)
@@ -222,13 +378,50 @@ static HRESULT d2d_effect_input_bounds(struct d2d_device_context *context, struc
     return d2d_effect_image_bounds(context, input, bounds, depth + 1);
 }
 
+/* The blend transform that makes the whole graph of a custom effect. Input i of the effect is input i of the transform. */
+static ID2D1BlendTransform *d2d_effect_get_blend_transform(struct d2d_effect *effect)
+{
+    struct d2d_transform_node *node = effect->graph->output;
+    ID2D1BlendTransform *blend;
+    unsigned int i;
+
+    if (!node || node->input_count != effect->graph->input_count || effect->input_count != effect->graph->input_count)
+        return NULL;
+    for (i = 0; i < effect->graph->input_count; ++i)
+    {
+        if (effect->graph->inputs[i].node != node || effect->graph->inputs[i].index != i)
+            return NULL;
+    }
+    if (FAILED(ID2D1TransformNode_QueryInterface(node->object, &IID_ID2D1BlendTransform, (void **)&blend)))
+        return NULL;
+    return blend;
+}
+
+static HRESULT d2d_effect_union_input_bounds(struct d2d_device_context *context, struct d2d_effect *effect,
+        D2D1_RECT_F *bounds, unsigned int depth)
+{
+    D2D1_RECT_F input;
+    unsigned int i;
+    HRESULT hr;
+
+    d2d_rect_set(bounds, 0.0f, 0.0f, 0.0f, 0.0f);
+    for (i = 0; i < effect->input_count; ++i)
+    {
+        if (FAILED(hr = d2d_effect_input_bounds(context, effect, i, &input, depth)))
+            return hr;
+        d2d_effect_rect_union(bounds, &input);
+    }
+    return S_OK;
+}
+
 static HRESULT d2d_effect_bounds(struct d2d_device_context *context, struct d2d_effect *effect,
         D2D1_RECT_F *bounds, unsigned int depth)
 {
+    struct d2d_effect_projection projection;
+    D2D1_POINT_2F offset;
     D2D1_VECTOR_4F crop;
-    D2D1_MATRIX_3X2_F matrix;
+    ID2D1BlendTransform *blend;
     D2D1_RECT_F input;
-    unsigned int i;
     HRESULT hr;
     CLSID id;
 
@@ -237,7 +430,7 @@ static HRESULT d2d_effect_bounds(struct d2d_device_context *context, struct d2d_
     if (FAILED(hr = d2d_effect_get(effect, D2D1_PROPERTY_CLSID, D2D1_PROPERTY_TYPE_CLSID, &id, sizeof(id))))
         return hr;
 
-    if (IsEqualGUID(&id, &CLSID_D2D1Flood))
+    if (IsEqualGUID(&id, &CLSID_D2D1Flood) || IsEqualGUID(&id, &CLSID_D2D1Tile))
     {
         d2d_effect_rect_set_infinite(bounds);
         return S_OK;
@@ -254,23 +447,23 @@ static HRESULT d2d_effect_bounds(struct d2d_device_context *context, struct d2d_
             d2d_rect_set(bounds, 0.0f, 0.0f, 0.0f, 0.0f);
         return S_OK;
     }
-    if (IsEqualGUID(&id, &CLSID_D2D1Composite))
+    if (IsEqualGUID(&id, &CLSID_D2D1Atlas))
     {
-        d2d_rect_set(bounds, 0.0f, 0.0f, 0.0f, 0.0f);
-        for (i = 0; i < effect->input_count; ++i)
-        {
-            if (FAILED(hr = d2d_effect_input_bounds(context, effect, i, &input, depth)))
-                return hr;
-            d2d_effect_rect_union(bounds, &input);
-        }
+        if (FAILED(hr = d2d_effect_get_atlas(effect, bounds, &offset)))
+            return hr;
+        if (d2d_effect_rect_is_empty(bounds))
+            d2d_rect_set(bounds, 0.0f, 0.0f, 0.0f, 0.0f);
+        else
+            d2d_effect_rect_offset(bounds, offset.x, offset.y);
         return S_OK;
     }
-    if (IsEqualGUID(&id, &CLSID_D2D12DAffineTransform))
+    if (IsEqualGUID(&id, &CLSID_D2D1Composite))
+        return d2d_effect_union_input_bounds(context, effect, bounds, depth);
+    if (d2d_effect_is_transform(&id))
     {
         if (FAILED(hr = d2d_effect_input_bounds(context, effect, 0, &input, depth)))
             return hr;
-        if (FAILED(hr = d2d_effect_get(effect, D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX,
-                D2D1_PROPERTY_TYPE_MATRIX_3X2, &matrix, sizeof(matrix))))
+        if (FAILED(hr = d2d_effect_get_projection(effect, &id, &projection)))
             return hr;
         if (d2d_effect_rect_is_infinite(&input) || d2d_effect_rect_is_empty(&input))
         {
@@ -280,7 +473,8 @@ static HRESULT d2d_effect_bounds(struct d2d_device_context *context, struct d2d_
         /* The output covers the pixels whose centers fall in the transformed sampling footprint of the input. */
         /* TODO: INFO_NEEDED: the footprint for the nearest neighbor and other interpolation modes and the hard border */
         d2d_rect_set(&input, input.left - 0.5f, input.top - 0.5f, input.right + 0.5f, input.bottom + 0.5f);
-        d2d_effect_rect_transform(bounds, &matrix, &input);
+        if (!d2d_effect_rect_project(bounds, &projection, &input))
+            return S_OK;
         d2d_rect_set(bounds, floorf(bounds->left + 0.5f), floorf(bounds->top + 0.5f),
                 ceilf(bounds->right - 0.5f), ceilf(bounds->bottom - 0.5f));
         return S_OK;
@@ -289,6 +483,12 @@ static HRESULT d2d_effect_bounds(struct d2d_device_context *context, struct d2d_
             || IsEqualGUID(&id, &CLSID_D2D1Grayscale))
     {
         return d2d_effect_input_bounds(context, effect, 0, bounds, depth);
+    }
+
+    if ((blend = d2d_effect_get_blend_transform(effect)))
+    {
+        ID2D1BlendTransform_Release(blend);
+        return d2d_effect_union_input_bounds(context, effect, bounds, depth);
     }
 
     /* TODO: the bounds of the other built-in and custom effects; they draw nothing for now */
@@ -434,23 +634,18 @@ static void d2d_effect_input_init(struct d2d_effect_input *input, struct d2d_bit
 {
     input->bitmap = bitmap;
     input->rect = *rect;
-    input->transform = d2d_effect_identity;
+    input->projection = d2d_effect_identity;
     input->linear = FALSE;
 }
 
 static void d2d_effect_cb_set_input(struct d2d_effect_pass_cb *cb, unsigned int index,
         const struct d2d_effect_input *input)
 {
-    float *x = cb->input[index][0], *y = cb->input[index][1], *rect = cb->input[index][2];
+    float *rect = cb->input[index][3];
 
-    x[0] = input->transform._11;
-    x[1] = input->transform._21;
-    x[2] = input->transform._31;
-    x[3] = 0.0f;
-    y[0] = input->transform._12;
-    y[1] = input->transform._22;
-    y[2] = input->transform._32;
-    y[3] = 0.0f;
+    memcpy(cb->input[index][0], input->projection.x, sizeof(input->projection.x));
+    memcpy(cb->input[index][1], input->projection.y, sizeof(input->projection.y));
+    memcpy(cb->input[index][2], input->projection.w, sizeof(input->projection.w));
     rect[0] = input->rect.left;
     rect[1] = input->rect.top;
     rect[2] = max(input->rect.right - input->rect.left, 1.0f);
@@ -458,9 +653,9 @@ static void d2d_effect_cb_set_input(struct d2d_effect_pass_cb *cb, unsigned int 
 }
 
 /* Draws one full-target pass of the effect pixel shader into target, which covers region in image space. */
-static HRESULT d2d_effect_pass(struct d2d_device_context *context, struct d2d_bitmap *target,
+static HRESULT d2d_effect_pass_blend(struct d2d_device_context *context, struct d2d_bitmap *target,
         const D2D1_RECT_F *region, struct d2d_effect_pass_cb *cb, const struct d2d_effect_input *inputs,
-        unsigned int input_count)
+        unsigned int input_count, ID3D11BlendState *blend_state, const float *blend_factor)
 {
     ID3D11ShaderResourceView *views[2] = {NULL, NULL}, *unbind[2] = {NULL, NULL};
     ID3D11SamplerState *samplers[2];
@@ -511,7 +706,7 @@ static HRESULT d2d_effect_pass(struct d2d_device_context *context, struct d2d_bi
     ID3D11DeviceContext1_PSSetSamplers(d3d_context, 0, ARRAY_SIZE(samplers), samplers);
     ID3D11DeviceContext1_RSSetState(d3d_context, NULL);
     ID3D11DeviceContext1_RSSetViewports(d3d_context, 1, &viewport);
-    ID3D11DeviceContext1_OMSetBlendState(d3d_context, NULL, NULL, D3D11_DEFAULT_SAMPLE_MASK);
+    ID3D11DeviceContext1_OMSetBlendState(d3d_context, blend_state, blend_factor, D3D11_DEFAULT_SAMPLE_MASK);
     ID3D11DeviceContext1_Draw(d3d_context, 3, 0);
     ID3D11DeviceContext1_PSSetShaderResources(d3d_context, 0, ARRAY_SIZE(unbind), unbind);
     ID3D11DeviceContext1_OMSetRenderTargets(d3d_context, 0, NULL, NULL);
@@ -521,6 +716,13 @@ static HRESULT d2d_effect_pass(struct d2d_device_context *context, struct d2d_bi
     if (context->cs)
         LeaveCriticalSection(context->cs);
     return S_OK;
+}
+
+static HRESULT d2d_effect_pass(struct d2d_device_context *context, struct d2d_bitmap *target,
+        const D2D1_RECT_F *region, struct d2d_effect_pass_cb *cb, const struct d2d_effect_input *inputs,
+        unsigned int input_count)
+{
+    return d2d_effect_pass_blend(context, target, region, cb, inputs, input_count, NULL, NULL);
 }
 
 static HRESULT d2d_effect_render_image(struct d2d_device_context *context, ID2D1Image *image,
@@ -575,12 +777,6 @@ static HRESULT d2d_effect_render_composite(struct d2d_device_context *context, s
 
     if (FAILED(hr = d2d_effect_get(effect, D2D1_COMPOSITE_PROP_MODE, D2D1_PROPERTY_TYPE_ENUM, &mode, sizeof(mode))))
         return hr;
-    if (mode == D2D1_COMPOSITE_MODE_MASK_INVERT)
-    {
-        /* FIXME: the mask invert composite mode is drawn as source over */
-        FIXME("Composite mode %#x is not implemented.\n", mode);
-        mode = D2D1_COMPOSITE_MODE_SOURCE_OVER;
-    }
 
     if (FAILED(hr = d2d_effect_render_input(context, effect, 0, region, &destination, depth)))
         return hr;
@@ -630,10 +826,10 @@ static HRESULT d2d_effect_render_composite(struct d2d_device_context *context, s
     return hr;
 }
 
-static HRESULT d2d_effect_render_affine(struct d2d_device_context *context, struct d2d_effect *effect,
-        const D2D1_RECT_F *region, struct d2d_bitmap *target, unsigned int depth)
+static HRESULT d2d_effect_render_transform(struct d2d_device_context *context, struct d2d_effect *effect,
+        const CLSID *id, const D2D1_RECT_F *region, struct d2d_bitmap *target, unsigned int depth)
 {
-    D2D1_MATRIX_3X2_F matrix, inverse;
+    struct d2d_effect_projection projection, inverse;
     struct d2d_effect_input input;
     struct d2d_effect_pass_cb cb;
     D2D1_RECT_F source, bounds;
@@ -641,8 +837,11 @@ static HRESULT d2d_effect_render_affine(struct d2d_device_context *context, stru
     UINT32 interpolation, border;
     HRESULT hr;
 
-    if (FAILED(hr = d2d_effect_get(effect, D2D1_2DAFFINETRANSFORM_PROP_TRANSFORM_MATRIX,
-            D2D1_PROPERTY_TYPE_MATRIX_3X2, &matrix, sizeof(matrix))))
+    C_ASSERT(D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE == (int)D2D1_3DTRANSFORM_PROP_INTERPOLATION_MODE);
+    C_ASSERT(D2D1_2DAFFINETRANSFORM_PROP_BORDER_MODE == (int)D2D1_3DTRANSFORM_PROP_BORDER_MODE);
+    C_ASSERT(D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_LINEAR == (int)D2D1_3DTRANSFORM_INTERPOLATION_MODE_LINEAR);
+
+    if (FAILED(hr = d2d_effect_get_projection(effect, id, &projection)))
         return hr;
     if (FAILED(hr = d2d_effect_get(effect, D2D1_2DAFFINETRANSFORM_PROP_INTERPOLATION_MODE,
             D2D1_PROPERTY_TYPE_ENUM, &interpolation, sizeof(interpolation))))
@@ -660,10 +859,10 @@ static HRESULT d2d_effect_render_affine(struct d2d_device_context *context, stru
 
     memset(&cb, 0, sizeof(cb));
     cb.op = D2D_EFFECT_OP_COPY;
-    if (!d2d_matrix_invert(&inverse, &matrix))
+    if (!d2d_effect_projection_invert(&inverse, &projection)
+            || !d2d_effect_rect_project(&source, &inverse, region))
         return d2d_effect_pass(context, target, region, &cb, NULL, 0);
 
-    d2d_effect_rect_transform(&source, &inverse, region);
     source.left -= 1.0f;
     source.top -= 1.0f;
     source.right += 1.0f;
@@ -672,12 +871,13 @@ static HRESULT d2d_effect_render_affine(struct d2d_device_context *context, stru
         return hr;
     d2d_rect_intersect(&source, &bounds);
     d2d_effect_rect_snap(&source);
+    d2d_effect_rect_cut(&source);
     if (!d2d_effect_rect_is_empty(&source)
             && FAILED(hr = d2d_effect_render_input(context, effect, 0, &source, &bitmap, depth)))
         return hr;
 
     d2d_effect_input_init(&input, bitmap, &source);
-    input.transform = inverse;
+    input.projection = inverse;
     input.linear = interpolation != D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
     hr = d2d_effect_pass(context, target, region, &cb, &input, bitmap ? 1 : 0);
     if (bitmap)
@@ -701,11 +901,129 @@ static HRESULT d2d_effect_render_unary(struct d2d_device_context *context, struc
     return hr;
 }
 
+static HRESULT d2d_effect_render_atlas(struct d2d_device_context *context, struct d2d_effect *effect,
+        const D2D1_RECT_F *region, struct d2d_bitmap *target, unsigned int depth)
+{
+    D2D1_RECT_F source = *region, rect;
+    struct d2d_bitmap *bitmap = NULL;
+    struct d2d_effect_input input;
+    struct d2d_effect_pass_cb cb;
+    D2D1_POINT_2F offset;
+    HRESULT hr;
+
+    if (FAILED(hr = d2d_effect_get_atlas(effect, &rect, &offset)))
+        return hr;
+    d2d_effect_rect_offset(&source, -offset.x, -offset.y);
+    d2d_rect_intersect(&source, &rect);
+    d2d_effect_rect_snap(&source);
+    if (!d2d_effect_rect_is_empty(&source)
+            && FAILED(hr = d2d_effect_render_input(context, effect, 0, &source, &bitmap, depth)))
+        return hr;
+
+    memset(&cb, 0, sizeof(cb));
+    cb.op = D2D_EFFECT_OP_CROP;
+    d2d_effect_rect_offset(&rect, offset.x, offset.y);
+    memcpy(cb.rect, &rect, sizeof(cb.rect));
+    d2d_effect_rect_offset(&source, offset.x, offset.y);
+    d2d_effect_input_init(&input, bitmap, &source);
+    hr = d2d_effect_pass(context, target, region, &cb, &input, bitmap ? 1 : 0);
+    if (bitmap)
+        ID2D1Bitmap1_Release(&bitmap->ID2D1Bitmap1_iface);
+    return hr;
+}
+
+static HRESULT d2d_effect_render_tile(struct d2d_device_context *context, struct d2d_effect *effect,
+        const D2D1_RECT_F *region, struct d2d_bitmap *target, unsigned int depth)
+{
+    struct d2d_bitmap *bitmap = NULL;
+    struct d2d_effect_input input;
+    struct d2d_effect_pass_cb cb;
+    D2D1_VECTOR_4F value;
+    D2D1_RECT_F source;
+    HRESULT hr;
+
+    if (FAILED(hr = d2d_effect_get(effect, D2D1_TILE_PROP_RECT, D2D1_PROPERTY_TYPE_VECTOR4, &value, sizeof(value))))
+        return hr;
+    memset(&cb, 0, sizeof(cb));
+    d2d_rect_set(&source, value.x, value.y, value.z, value.w);
+    if (d2d_effect_rect_is_empty(&source))
+        /* TODO: INFO_NEEDED: the outcome of an empty tile rectangle; it draws nothing for now */
+        return d2d_effect_pass(context, target, region, &cb, NULL, 0);
+
+    cb.op = D2D_EFFECT_OP_TILE;
+    cb.rect[0] = value.x;
+    cb.rect[1] = value.y;
+    cb.rect[2] = value.z - value.x;
+    cb.rect[3] = value.w - value.y;
+    d2d_effect_rect_snap(&source);
+    d2d_effect_rect_cut(&source);
+    if (FAILED(hr = d2d_effect_render_input(context, effect, 0, &source, &bitmap, depth)))
+        return hr;
+    d2d_effect_input_init(&input, bitmap, &source);
+    hr = d2d_effect_pass(context, target, region, &cb, &input, bitmap ? 1 : 0);
+    if (bitmap)
+        ID2D1Bitmap1_Release(&bitmap->ID2D1Bitmap1_iface);
+    return hr;
+}
+
+/* Copies the first input to the target and draws each next one over it with the blend description. */
+static HRESULT d2d_effect_render_blend(struct d2d_device_context *context, struct d2d_effect *effect,
+        ID2D1BlendTransform *blend, const D2D1_RECT_F *region, struct d2d_bitmap *target, unsigned int depth)
+{
+    ID3D11BlendState *blend_state;
+    D2D1_BLEND_DESCRIPTION desc;
+    struct d2d_effect_input input;
+    struct d2d_effect_pass_cb cb;
+    D3D11_BLEND_DESC blend_desc;
+    struct d2d_bitmap *bitmap;
+    unsigned int i;
+    HRESULT hr;
+
+    C_ASSERT(D2D1_BLEND_ZERO == (int)D3D11_BLEND_ZERO);
+    C_ASSERT(D2D1_BLEND_SRC_ALPHA_SAT == (int)D3D11_BLEND_SRC_ALPHA_SAT);
+    C_ASSERT(D2D1_BLEND_BLEND_FACTOR == (int)D3D11_BLEND_BLEND_FACTOR);
+    C_ASSERT(D2D1_BLEND_INV_BLEND_FACTOR == (int)D3D11_BLEND_INV_BLEND_FACTOR);
+    C_ASSERT(D2D1_BLEND_OPERATION_ADD == (int)D3D11_BLEND_OP_ADD);
+    C_ASSERT(D2D1_BLEND_OPERATION_MAX == (int)D3D11_BLEND_OP_MAX);
+
+    ID2D1BlendTransform_GetDescription(blend, &desc);
+    memset(&blend_desc, 0, sizeof(blend_desc));
+    blend_desc.RenderTarget[0].BlendEnable = TRUE;
+    blend_desc.RenderTarget[0].SrcBlend = (D3D11_BLEND)desc.sourceBlend;
+    blend_desc.RenderTarget[0].DestBlend = (D3D11_BLEND)desc.destinationBlend;
+    blend_desc.RenderTarget[0].BlendOp = (D3D11_BLEND_OP)desc.blendOperation;
+    blend_desc.RenderTarget[0].SrcBlendAlpha = (D3D11_BLEND)desc.sourceBlendAlpha;
+    blend_desc.RenderTarget[0].DestBlendAlpha = (D3D11_BLEND)desc.destinationBlendAlpha;
+    blend_desc.RenderTarget[0].BlendOpAlpha = (D3D11_BLEND_OP)desc.blendOperationAlpha;
+    blend_desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (FAILED(hr = ID3D11Device1_CreateBlendState(context->d3d_device, &blend_desc, &blend_state)))
+    {
+        WARN("Failed to create the blend state of a blend transform, hr %#lx.\n", hr);
+        return hr;
+    }
+
+    for (i = 0; i < effect->input_count && SUCCEEDED(hr); ++i)
+    {
+        if (FAILED(hr = d2d_effect_render_input(context, effect, i, region, &bitmap, depth)))
+            break;
+        memset(&cb, 0, sizeof(cb));
+        cb.op = D2D_EFFECT_OP_COPY;
+        d2d_effect_input_init(&input, bitmap, region);
+        hr = d2d_effect_pass_blend(context, target, region, &cb, &input, bitmap ? 1 : 0,
+                i ? blend_state : NULL, desc.blendFactor);
+        if (bitmap)
+            ID2D1Bitmap1_Release(&bitmap->ID2D1Bitmap1_iface);
+    }
+    ID3D11BlendState_Release(blend_state);
+    return hr;
+}
+
 static HRESULT d2d_effect_render_effect(struct d2d_device_context *context, struct d2d_effect *effect,
         const D2D1_RECT_F *region, struct d2d_bitmap *target, unsigned int depth)
 {
     D2D1_MATRIX_5X4_F matrix;
     struct d2d_effect_pass_cb cb;
+    ID2D1BlendTransform *blend;
     D2D1_VECTOR_4F crop;
     UINT32 alpha_mode;
     BOOL clamp;
@@ -723,8 +1041,12 @@ static HRESULT d2d_effect_render_effect(struct d2d_device_context *context, stru
         return d2d_effect_render_flood(context, effect, target);
     if (IsEqualGUID(&id, &CLSID_D2D1Composite))
         return d2d_effect_render_composite(context, effect, region, target, depth);
-    if (IsEqualGUID(&id, &CLSID_D2D12DAffineTransform))
-        return d2d_effect_render_affine(context, effect, region, target, depth);
+    if (IsEqualGUID(&id, &CLSID_D2D1Atlas))
+        return d2d_effect_render_atlas(context, effect, region, target, depth);
+    if (IsEqualGUID(&id, &CLSID_D2D1Tile))
+        return d2d_effect_render_tile(context, effect, region, target, depth);
+    if (d2d_effect_is_transform(&id))
+        return d2d_effect_render_transform(context, effect, &id, region, target, depth);
     if (IsEqualGUID(&id, &CLSID_D2D1Crop))
     {
         if (FAILED(hr = d2d_effect_get(effect, D2D1_CROP_PROP_RECT, D2D1_PROPERTY_TYPE_VECTOR4, &crop,
@@ -773,7 +1095,14 @@ static HRESULT d2d_effect_render_effect(struct d2d_device_context *context, stru
         return d2d_effect_render_unary(context, effect, region, target, &cb, depth);
     }
 
-    /* TODO: render the other built-in effects and the transform graphs of custom effects */
+    if ((blend = d2d_effect_get_blend_transform(effect)))
+    {
+        hr = d2d_effect_render_blend(context, effect, blend, region, target, depth);
+        ID2D1BlendTransform_Release(blend);
+        return hr;
+    }
+
+    /* TODO: render the other built-in effects and the other transform graphs of custom effects */
     FIXME("Rendering effect %s is not implemented.\n", debugstr_guid(&id));
     cb.op = D2D_EFFECT_OP_COPY;
     return d2d_effect_pass(context, target, region, &cb, NULL, 0);
@@ -841,12 +1170,6 @@ HRESULT d2d_effect_image_render(struct d2d_device_context *context, ID2D1Image *
         struct d2d_bitmap **bitmap)
 {
     d2d_effect_rect_snap(region);
-    if (region->right - region->left > D2D_EFFECT_MAX_EXTENT || region->bottom - region->top > D2D_EFFECT_MAX_EXTENT)
-    {
-        /* FIXME: regions larger than a texture are cut to its maximum size */
-        FIXME("Region %s is cut to the maximum texture size.\n", debug_d2d_rect_f(region));
-        region->right = min(region->right, region->left + D2D_EFFECT_MAX_EXTENT);
-        region->bottom = min(region->bottom, region->top + D2D_EFFECT_MAX_EXTENT);
-    }
+    d2d_effect_rect_cut(region);
     return d2d_effect_render_image(context, image, region, bitmap, 0);
 }

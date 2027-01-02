@@ -87,6 +87,36 @@ NtfsAssignCreateSecurity(
     return Status;
 }
 
+/* The same question for a name that a transaction records without making the file yet */
+NTSTATUS
+NtfsCheckTransactedCreate(_In_ PVolumeContextBlock VolCB,
+                          _In_ PIRP Irp,
+                          _In_ PUNICODE_STRING Name)
+{
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    PSECURITY_DESCRIPTOR NewDescriptor = NULL;
+    NTFS_CREATE Create;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Create, sizeof(Create));
+    Create.Security = IrpSp->Parameters.Create.SecurityContext;
+    Create.AccessMode = (IrpSp->Flags & SL_FORCE_ACCESS_CHECK) ? UserMode : Irp->RequestorMode;
+    KeEnterCriticalRegion();
+    NtfsAcquireMetadata(VolCB);
+    Status = NtfsQueryVolumeOpenState(VolCB);
+    if (NT_SUCCESS(Status))
+    {
+        Create.Mft = NtfsVolumeGetMft(VolCB->DiskVolume);
+        Status = NtfsAssignCreateSecurity(&Create, NULL, Name,
+                                          !!(IrpSp->Parameters.Create.Options & FILE_DIRECTORY_FILE), &NewDescriptor);
+    }
+    NtfsReleaseMetadata(VolCB);
+    KeLeaveCriticalRegion();
+    if (NewDescriptor)
+        SeDeassignSecurity(&NewDescriptor);
+    return Status;
+}
+
 /* The file is made without the stream part of the name; a stream with a name follows when the file is open */
 static
 NTSTATUS

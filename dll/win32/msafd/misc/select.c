@@ -9,7 +9,7 @@
 #include <pseh/pseh2.h>
 
 #define READ_EVENTS (AFD_EVENT_RECEIVE | AFD_EVENT_DISCONNECT | AFD_EVENT_ABORT | AFD_EVENT_CLOSE | AFD_EVENT_ACCEPT)
-#define WRITE_EVENTS (AFD_EVENT_SEND | AFD_EVENT_CONNECT)
+#define WRITE_EVENTS AFD_EVENT_SEND
 #define EXCEPT_EVENTS (AFD_EVENT_OOB_RECEIVE | AFD_EVENT_CONNECT_FAIL)
 
 static INT
@@ -29,8 +29,6 @@ AddSockets(
             return WSAENOTSOCK;
 
         Wanted = Events;
-        if (!Socket->SharedData->NonBlocking)
-            Wanted &= ~AFD_EVENT_CONNECT;
         if (Socket->SharedData->OobInline)
             Wanted &= ~AFD_EVENT_OOB_RECEIVE;
 

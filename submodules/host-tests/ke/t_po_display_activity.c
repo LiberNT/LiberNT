@@ -20,7 +20,6 @@ static ULONG HostSmaller(ULONG First, ULONG Second);
 
 typedef enum { NoActivity, DisplayRequired, UserInput, KeptOn } ACTIVITY;
 
-PKWIN32_POWEREVENT_CALLOUT PopEventCallout;
 static ACTIVITY WhileJudging;
 static ACTIVITY WhileHeld;
 static ULONG HeldSeconds;
@@ -34,10 +33,8 @@ static VOID SetTime(ULONG Seconds);
 static VOID CheckHeld(VOID);
 
 PVOID NTAPI RtlPcToFileHeader(PVOID PcValue, PVOID *BaseOfImage) { Reports++; *BaseOfImage = NULL; return NULL; }
-BOOLEAN NTAPI PopEnterConsoleSession(PVOID *Session, PKAPC_STATE ApcState) { return FALSE; }
-VOID NTAPI PopLeaveConsoleSession(PVOID Session, PKAPC_STATE ApcState) { }
+BOOLEAN NTAPI PsWin32CalloutsEstablished(VOID) { return FALSE; }
 BOOLEAN NTAPI PopLockConsoleOnWake(VOID) { return FALSE; }
-VOID PopSleepCallWin32(POWERSTATETASK Task, POWER_ACTION SystemAction, SYSTEM_POWER_STATE SystemState, ULONG Flags) { }
 
 VOID NTAPI PopWaitForSettingCalls(VOID) { }
 ULONG NTAPI PopGetVideoTimeout(VOID) { return TIMEOUT; }

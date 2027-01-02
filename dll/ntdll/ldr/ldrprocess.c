@@ -754,6 +754,8 @@ LdrpInitializeProcess(
         Status = LdrpOpenKnownDlls();
     if (NT_SUCCESS(Status))
         Status = LdrpAddFirstModules(&Start, SystemArgument1);
+    if (NT_SUCCESS(Status))
+        Status = LdrpInitializePaths(&Start);
 #if defined(_M_ARM64)
     if (NT_SUCCESS(Status) && ChpeIsChpeProcess())
     {
@@ -761,8 +763,6 @@ LdrpInitializeProcess(
         Status = ChpeInitializeProcess();
     }
 #endif
-    if (NT_SUCCESS(Status))
-        Status = LdrpInitializePaths(&Start);
     if (!NT_SUCCESS(Status))
         return Status;
 
