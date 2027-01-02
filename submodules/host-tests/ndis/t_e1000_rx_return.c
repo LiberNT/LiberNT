@@ -25,6 +25,9 @@ static MDL Mdls[RING];
 static BOOLEAN ListUsed[RING], NoLists, OtherProcessorReturns;
 static ULONG DeviceHead, Rdt;
 static int IndicatedCount, FreedLists, MovedBack, OtherWrites, HeldGiven;
+static int LateFrames, LateWork, Overlapped;
+static BOOLEAN Indicating;
+static int Store(int Count, UCHAR Errors, USHORT Length);
 
 /* The other processor returns its buffers while this write is on its way to the device */
 static VOID WriteRegister(volatile ULONG *Register, ULONG Value)
@@ -73,13 +76,25 @@ VOID NTAPI NdisMIndicateReceiveNetBufferLists(NDIS_HANDLE MiniportAdapterHandle,
                                               ULONG ReceiveFlags)
 {
     PNET_BUFFER_LIST List;
+    int Count;
 
+    Overlapped += Indicating;
+    Indicating = TRUE;
+    /* The other processor takes an interrupt before this list reaches the protocol drivers */
+    if (LateFrames)
+    {
+        Count = LateFrames;
+        LateFrames = 0;
+        Store(Count, 0, 60);
+        LateWork = (int)E1000IndicateReceive(&Adapter.RxQueues[0], E1000_RX_DEFAULT_BUDGET);
+    }
     for (List = NetBufferLists; List; List = NET_BUFFER_LIST_NEXT_NBL(List))
         Indicated[IndicatedCount++] = List;
+    Indicating = FALSE;
 }
 
 /* The device stores frames until it reaches the tail */
-static int Receive(int Count, UCHAR Errors, USHORT Length)
+static int Store(int Count, UCHAR Errors, USHORT Length)
 {
     int Stored;
 
@@ -90,6 +105,13 @@ static int Receive(int Count, UCHAR Errors, USHORT Length)
         Descriptors[DeviceHead].Status = E1000_RXDESC_STAT_DD | E1000_RXDESC_STAT_EOP;
         DeviceHead = (DeviceHead + 1) % RING;
     }
+    return Stored;
+}
+
+static int Receive(int Count, UCHAR Errors, USHORT Length)
+{
+    int Stored = Store(Count, Errors, Length);
+
     IndicatedCount = 0;
     while (E1000IndicateReceive(&Adapter.RxQueues[0], E1000_RX_DEFAULT_BUDGET))
         ;
@@ -134,6 +156,25 @@ static VOID ResetRing(PE1000_RX_QUEUE Queue)
     }
     Queue->Head = Queue->CleanedCount = DeviceHead = 0;
     Queue->Tail = Rdt = RING - 1;
+}
+
+static VOID TestSecondProcessor(PE1000_RX_QUEUE Queue)
+{
+    int Index, Stored;
+
+    ResetRing(Queue);
+    LateFrames = 6;
+    Stored = Receive(8, 0, 60);
+    HOST_CHECK_MSG(Stored == 8 && !LateFrames, "%d frames were stored before the second processor", Stored);
+    HOST_CHECK_MSG(!Overlapped, "%d lists were indicated while another processor was indicating", Overlapped);
+    HOST_CHECK_MSG(!LateWork, "the second processor took %d frames", LateWork);
+    HOST_CHECK_MSG(IndicatedCount == 14, "%d of 14 frames were indicated", IndicatedCount);
+    for (Index = 0; Index < IndicatedCount; Index++)
+        HOST_CHECK_MSG(Indicated[Index] == &Lists[Index], "frame %d was indicated at position %d",
+                       (int)(Indicated[Index] - Lists), Index);
+    Return(0, IndicatedCount);
+    Stored = Receive(4, 0, 60);
+    HOST_CHECK_MSG(IndicatedCount == Stored, "%d of %d later frames were indicated", IndicatedCount, Stored);
 }
 
 static VOID ReturnBuffers(ULONG First, int Count)
@@ -238,6 +279,7 @@ int main(void)
         HOST_CHECK_MSG(!Buffers[Index].NetBufferList == !ListUsed[Index], "buffer %u has a list that was freed",
                        (unsigned)Index);
     TestEmptyRing(Queue);
+    TestSecondProcessor(Queue);
     HOST_CHECK_MSG(!HeldGiven, "%d held buffers were given to the hardware", HeldGiven);
     HOST_CHECK_MSG(!OtherWrites, "%d other registers were written", OtherWrites);
     return HOST_CHECK_DONE();

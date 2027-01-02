@@ -1178,19 +1178,24 @@ E1000MiniportMessageInterrupt(
     }
     else if (Adapter->MsixInfo.VectorCount >= 3)
     {
-        Cause = E1000_IMS_OTHER | E1000_IMS_LSC;
+        Cause = E1000_READ_REG(Adapter, E1000_REG_ICR) & (E1000_IMS_LSC | E1000_IMS_RXO);
+
+        /* Received ACKs and other frame events raise this vector too, and leave a DPC nothing to do */
+        if (Cause == 0)
+        {
+            E1000_WRITE_REG(Adapter, E1000_REG_IMS, E1000_IMS_OTHER);
+            return TRUE;
+        }
+
+        Cause |= E1000_IMS_OTHER;
     }
     else
     {
-        Cause = E1000_IMS_RXQ0 | E1000_IMS_TXQ0 | E1000_IMS_OTHER | E1000_IMS_LSC;
+        Cause = E1000_IMS_RXQ0 | E1000_IMS_TXQ0 | E1000_IMS_OTHER;
+        Cause |= E1000_READ_REG(Adapter, E1000_REG_ICR) & (E1000_IMS_LSC | E1000_IMS_RXO);
     }
 
     E1000_WRITE_REG(Adapter, E1000_REG_IMC, 0xFFFFFFFF);
-
-    if (Cause & E1000_IMS_OTHER)
-    {
-        E1000_READ_REG(Adapter, E1000_REG_ICR);
-    }
 
     InterlockedOr((LONG*)&Adapter->InterruptPending, (LONG)Cause);
 

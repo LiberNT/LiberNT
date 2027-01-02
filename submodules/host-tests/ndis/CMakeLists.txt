@@ -34,6 +34,7 @@ host_c_test(NAME ndis.wdi_connection_settings SOURCE t_wdi_connection_settings.c
 host_c_test(NAME ndis.ndis6_oid_queue SOURCE t_ndis6_oid_queue.c COMPONENT ndis)
 host_c_test(NAME ndis.e1000_rx_return SOURCE t_e1000_rx_return.c COMPONENT e1000e)
 host_c_test(NAME ndis.e1000_wake SOURCE t_e1000_wake.c COMPONENT e1000e)
+host_c_test(NAME ndis.e1000_msix SOURCE t_e1000_msix.c COMPONENT e1000e)
 host_c_test(NAME ndis.dc21x4_power SOURCE t_dc21x4_power.c COMPONENT dc21x4)
 host_c_test(NAME ndis.basicnet_power SOURCE t_dc21x4_power.c DEFINES TEST_BASICNET_POWER NDIS620_MINIPORT NDIS_MINIPORT_DRIVER
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/network/dd/basicnet)
