@@ -305,6 +305,9 @@ CreateBaseAcls(OUT PACL* Dacl,
     ULONG ObjectSecurityMode;
     ACCESS_MASK WorldAccess, RestrictedAccess;
 
+    *Dacl = NULL;
+    *RestrictedDacl = NULL;
+
     /* Open the Session Manager Key */
     RtlInitUnicodeString(&KeyName, SM_REG_KEY);
     InitializeObjectAttributes(&ObjectAttributes,
@@ -419,7 +422,6 @@ CreateBaseAcls(OUT PACL* Dacl,
     Status = RtlCreateAcl(*Dacl, AclLength, ACL_REVISION2);
     if (!NT_SUCCESS(Status))
     {
-        RtlFreeHeap(BaseSrvHeap, 0, *Dacl);
         goto FreeAndReturn;
     }
 
@@ -458,12 +460,19 @@ CreateBaseAcls(OUT PACL* Dacl,
         if (NT_SUCCESS(Status))
             Status = RtlAddAccessAllowedAceEx(*Dacl, ACL_REVISION2, CONTAINER_INHERIT_ACE, WorldAccess, WorldSid);
         if (NT_SUCCESS(Status))
-            RtlAddAccessAllowedAce(*Dacl, ACL_REVISION2, DIRECTORY_TRAVERSE, RestrictedSid);
+            Status = RtlAddAccessAllowedAce(*Dacl, ACL_REVISION2, DIRECTORY_TRAVERSE, RestrictedSid);
     }
-    else if (NT_SUCCESS(RtlAddAccessAllowedAce(*Dacl, ACL_REVISION2, WorldAccess, WorldSid)) &&
-             NT_SUCCESS(RtlAddAccessAllowedAce(*Dacl, ACL_REVISION2, DIRECTORY_ALL_ACCESS, SystemSid)))
+    else
     {
-        RtlAddAccessAllowedAce(*Dacl, ACL_REVISION2, DIRECTORY_TRAVERSE, RestrictedSid);
+        Status = RtlAddAccessAllowedAce(*Dacl, ACL_REVISION2, WorldAccess, WorldSid);
+        if (NT_SUCCESS(Status))
+            Status = RtlAddAccessAllowedAce(*Dacl, ACL_REVISION2, DIRECTORY_ALL_ACCESS, SystemSid);
+        if (NT_SUCCESS(Status))
+            Status = RtlAddAccessAllowedAce(*Dacl, ACL_REVISION2, DIRECTORY_TRAVERSE, RestrictedSid);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        goto FreeAndReturn;
     }
 
     /* Now allocate the restricted DACL */
@@ -471,7 +480,6 @@ CreateBaseAcls(OUT PACL* Dacl,
     if (*RestrictedDacl == NULL)
     {
         Status = STATUS_NO_MEMORY;
-        RtlFreeHeap(BaseSrvHeap, 0, *Dacl);
         goto FreeAndReturn;
     }
 
@@ -479,8 +487,6 @@ CreateBaseAcls(OUT PACL* Dacl,
     Status = RtlCreateAcl(*RestrictedDacl, AclLength, ACL_REVISION2);
     if (!NT_SUCCESS(Status))
     {
-        RtlFreeHeap(BaseSrvHeap, 0, *RestrictedDacl);
-        RtlFreeHeap(BaseSrvHeap, 0, *Dacl);
         goto FreeAndReturn;
     }
 
@@ -509,6 +515,20 @@ CreateBaseAcls(OUT PACL* Dacl,
 
     /* The SIDs are captured, can free them now */
 FreeAndReturn:
+    if (!NT_SUCCESS(Status))
+    {
+        if (*RestrictedDacl)
+        {
+            RtlFreeHeap(BaseSrvHeap, 0, *RestrictedDacl);
+            *RestrictedDacl = NULL;
+        }
+        if (*Dacl)
+        {
+            RtlFreeHeap(BaseSrvHeap, 0, *Dacl);
+            *Dacl = NULL;
+        }
+    }
+
     RtlFreeSid(CreatorOwnerSid);
     RtlFreeSid(AdminsSid);
     RtlFreeSid(RestrictedSid);
@@ -519,7 +539,7 @@ Return:
     return Status;
 }
 
-VOID
+NTSTATUS
 NTAPI
 BaseInitializeStaticServerData(IN PCSR_SERVER_DLL LoadedServerDll)
 {
@@ -709,7 +729,24 @@ BaseInitializeStaticServerData(IN PCSR_SERVER_DLL LoadedServerDll)
 
     /* Create the BNO and \Restricted DACLs */
     Status = CreateBaseAcls(&BnoDacl, &BnoRestrictedDacl);
-    ASSERT(NT_SUCCESS(Status));
+    if (!NT_SUCCESS(Status))
+    {
+        RtlFreeHeap(BaseSrvHeap, 0, BnoSd);
+        RtlFreeHeap(BaseSrvSharedHeap, 0, BaseStaticServerData->NamedObjectDirectory.Buffer);
+        RtlFreeHeap(BaseSrvSharedHeap, 0, BaseStaticServerData->WindowsSystemDirectory.Buffer);
+        RtlFreeHeap(BaseSrvSharedHeap, 0, BaseStaticServerData->WindowsDirectory.Buffer);
+        if (BaseSrvIniFileMapping)
+        {
+            RtlFreeHeap(BaseSrvSharedHeap, 0, BaseSrvIniFileMapping);
+            BaseSrvIniFileMapping = NULL;
+        }
+        RtlFreeHeap(BaseSrvSharedHeap, 0, BaseStaticServerData);
+        BaseStaticServerData = NULL;
+        RtlFreeUnicodeString(&BaseSrvKernel32DllPath);
+        RtlFreeUnicodeString(&BaseSrvWindowsSystemDirectory);
+        RtlFreeUnicodeString(&BaseSrvWindowsDirectory);
+        return Status;
+    }
 
     /* Set the BNO DACL as active for now */
     Status = RtlSetDaclSecurityDescriptor(BnoSd, TRUE, BnoDacl, FALSE);
@@ -849,6 +886,7 @@ BaseInitializeStaticServerData(IN PCSR_SERVER_DLL LoadedServerDll)
     LoadedServerDll->SharedSection = BaseStaticServerData;
     BasepInitializeStaticServerData32();
     LoadedServerDll->SharedSection32 = BaseStaticServerData32;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -886,6 +924,8 @@ BaseClientDisconnectRoutine(IN PCSR_PROCESS CsrProcess)
 
 CSR_SERVER_DLL_INIT(ServerDllInitialization)
 {
+    NTSTATUS Status;
+
     /* Setup the DLL Object */
     LoadedServerDll->ApiBase = BASESRV_FIRST_API_NUMBER;
     LoadedServerDll->HighestApiSupported = BasepMaxApiNumber;
@@ -901,7 +941,8 @@ CSR_SERVER_DLL_INIT(ServerDllInitialization)
 
     BaseSrvDllInstance = LoadedServerDll->ServerHandle;
 
-    BaseInitializeStaticServerData(LoadedServerDll);
+    Status = BaseInitializeStaticServerData(LoadedServerDll);
+    if (!NT_SUCCESS(Status)) return Status;
 
     /* Initialize DOS devices management */
     BaseInitDefineDosDevice();
