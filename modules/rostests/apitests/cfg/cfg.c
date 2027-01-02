@@ -8,6 +8,10 @@
 #include <apitest.h>
 #include <windows.h>
 
+#ifndef PAGE_TARGETS_INVALID
+#define PAGE_TARGETS_INVALID 0x40000000
+#endif
+
 #ifndef IMAGE_GUARD_FLAG_FID_SUPPRESSED
 #define IMAGE_GUARD_FLAG_FID_SUPPRESSED 0x01
 #endif
@@ -246,6 +250,48 @@ TestProcessPolicy(void)
     if (Result)
         ok((Policy & 1) != 0, "CFG-enabled image has process policy %#lx\n", Policy);
     trace("CFGOBS|policy|result=%u|error=%lu|flags=%08lx|settargets=%p\n", Result, GetLastError(), Policy, SetValidTargets);
+}
+
+START_TEST(VirtualAllocTargets)
+{
+    static const DWORD Protections[] =
+    {
+        PAGE_EXECUTE_READ,
+        PAGE_EXECUTE_READWRITE,
+        PAGE_EXECUTE_READ | PAGE_TARGETS_INVALID,
+        PAGE_EXECUTE_READWRITE | PAGE_TARGETS_INVALID
+    };
+    SYSTEM_INFO Info;
+    MEMORY_BASIC_INFORMATION Region;
+    ULONG Index;
+
+    GetSystemInfo(&Info);
+    for (Index = 0; Index < ARRAYSIZE(Protections); ++Index)
+    {
+        DWORD Protect = Protections[Index];
+        BYTE *Base;
+        PVOID Page;
+        SIZE_T Size;
+
+        Base = VirtualAlloc(NULL, 2 * Info.dwPageSize, MEM_RESERVE, PAGE_NOACCESS);
+        ok(Base != NULL, "Reserve failed: %lu\n", GetLastError());
+        if (!Base)
+            continue;
+
+        Page = VirtualAlloc(Base, Info.dwPageSize, MEM_COMMIT, Protect);
+        ok(Page == Base, "Commit %#lx returned %p instead of %p, error %lu\n",
+           Protect, Page, Base, GetLastError());
+        Size = VirtualQuery(Base, &Region, sizeof(Region));
+        ok(Size == sizeof(Region) && Region.State == MEM_COMMIT &&
+           Region.AllocationBase == Base && Region.RegionSize == Info.dwPageSize &&
+           Region.Protect == (Protect & ~PAGE_TARGETS_INVALID),
+           "Unexpected committed region for %#lx\n", Protect);
+
+        Size = VirtualQuery(Base + Info.dwPageSize, &Region, sizeof(Region));
+        ok(Size == sizeof(Region) && Region.State == MEM_RESERVE && Region.AllocationBase == Base,
+           "Second page lost its reservation for %#lx\n", Protect);
+        ok(VirtualFree(Base, 0, MEM_RELEASE), "Release after %#lx failed: %lu\n", Protect, GetLastError());
+    }
 }
 
 START_TEST(cfg)
