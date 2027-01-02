@@ -444,6 +444,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeQuantumBalance.c
     ntos_ke/KeQuantumEnd.c
     ntos_ke/KeSemaphore.c
+    ntos_ke/KeSignalThenWait.c
     ntos_ke/KeShouldYieldProcessor.c
     ntos_ke/KeSpinLock.c
     ntos_ke/KeThreadedDpc.c

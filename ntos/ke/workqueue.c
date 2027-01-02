@@ -150,21 +150,14 @@ KiDequeueOrWait(
     ULONG Hand;
 
     ASSERT_QUEUE(Queue);
-    ASSERT(Thread->WaitNext || (KeGetCurrentIrql() <= DISPATCH_LEVEL));
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
 
     DueTime.QuadPart = 0;
     *Status = STATUS_SUCCESS;
 
     for (;;)
     {
-        if (Thread->WaitNext)
-        {
-            KiClearThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
-        }
-        else
-        {
-            Thread->WaitIrql = KiEnterDispatcher();
-        }
+        KiEnterDispatcherForWait(Thread);
 
         if (Thread->Queue != Queue)
         {

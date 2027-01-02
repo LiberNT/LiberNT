@@ -214,24 +214,13 @@ KeWaitForSingleObject(
     NTSTATUS Status;
     LONG_PTR WaitStatus;
 
-    ASSERT(Thread->WaitNext || (KeGetCurrentIrql() <= DISPATCH_LEVEL));
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
 
     DueTime.QuadPart = 0;
 
     for (;;)
     {
-        /*
-         * A caller that asked a signalling routine to hold the dispatcher for
-         * it arrives with the lock already taken and IRQL already raised.
-         */
-        if (Thread->WaitNext)
-        {
-            KiClearThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
-        }
-        else
-        {
-            Thread->WaitIrql = KiEnterDispatcher();
-        }
+        KiEnterDispatcherForWait(Thread);
 
         Status = KiCheckAlertability(Thread, Alertable, WaitMode);
         if (Status != STATUS_WAIT_0)
@@ -384,7 +373,7 @@ KeWaitForMultipleObjects(
     LONG_PTR WaitStatus;
     ULONG Index;
 
-    ASSERT(Thread->WaitNext || (KeGetCurrentIrql() <= DISPATCH_LEVEL));
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
 
     if (Count == 0)
         return STATUS_INVALID_PARAMETER;
@@ -411,14 +400,7 @@ KeWaitForMultipleObjects(
 
     for (;;)
     {
-        if (Thread->WaitNext)
-        {
-            KiClearThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
-        }
-        else
-        {
-            Thread->WaitIrql = KiEnterDispatcher();
-        }
+        KiEnterDispatcherForWait(Thread);
 
         Status = KiCheckAlertability(Thread, Alertable, WaitMode);
         if (Status != STATUS_WAIT_0)
@@ -616,20 +598,13 @@ KeDelayExecutionThread(
     NTSTATUS Status;
     LONG_PTR WaitStatus;
 
-    ASSERT(Thread->WaitNext || (KeGetCurrentIrql() <= DISPATCH_LEVEL));
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
 
     DueTime.QuadPart = 0;
 
     for (;;)
     {
-        if (Thread->WaitNext)
-        {
-            KiClearThreadMiscFlag(Thread, KTHREAD_WAIT_NEXT_BIT);
-        }
-        else
-        {
-            Thread->WaitIrql = KiEnterDispatcher();
-        }
+        KiEnterDispatcherForWait(Thread);
 
         Status = KiCheckAlertability(Thread, Alertable, WaitMode);
         if (Status != STATUS_WAIT_0)

@@ -49,7 +49,7 @@ A pulse needs the last state. It closes the event again at once, so a thread tha
 
 - A wait for *any* object takes the signal and ends. A wait for *all* objects is only told to look again, and takes the signals when all of them are there at once.
 - `KePulseEvent` releases only threads that wait at that moment, and leaves the event closed.
-- `KeSetEvent` with `Wait` set returns at `SYNCH_LEVEL` and holds no lock. The caller must wait right away. Other processors keep running in between.
+- `KeSetEvent`, `KePulseEvent`, `KeReleaseSemaphore` and `KeReleaseMutex` with `Wait` set return at `DISPATCH_LEVEL` and hold no lock. The caller must wait right away, and that wait puts back the IRQL from before the signal. Other processors keep running in between.
 
 ## What a wait returns
 
