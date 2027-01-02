@@ -45,19 +45,27 @@ E1000IgcDelay(
 }
 
 static
-BOOLEAN
+VOID
 E1000IgcEnableQueue(
     _In_ PE1000_ADAPTER Adapter,
     _In_ ULONG Register,
     _In_ ULONG Thresholds)
 {
     ULONG Control;
-    ULONG Poll;
 
     Control = E1000_READ_REG(Adapter, Register);
-    ASSERT(!(Control & E1000_IGC_DCTL_ENABLE));
     Control = (Control & ~E1000_IGC_DCTL_THRESHOLD_MASK) | Thresholds | E1000_IGC_DCTL_ENABLE;
     E1000_WRITE_REG(Adapter, Register, Control);
+}
+
+static
+BOOLEAN
+E1000IgcWaitForQueue(
+    _In_ PE1000_ADAPTER Adapter,
+    _In_ ULONG Register)
+{
+    ULONG Poll;
+
     for (Poll = 0; Poll < E1000_IGC_QUEUE_POLL_COUNT; Poll++)
     {
         if (E1000_READ_REG(Adapter, Register) & E1000_IGC_DCTL_ENABLE)
@@ -216,28 +224,62 @@ E1000IgcResetHardware(
     return NDIS_STATUS_SUCCESS;
 }
 
-NDIS_STATUS
-E1000IgcStartQueues(
-    _Inout_ PE1000_ADAPTER Adapter)
+static
+VOID
+E1000IgcReverseSends(
+    _Inout_ PE1000_TX_QUEUE TxQueue,
+    _In_ ULONG First,
+    _In_ ULONG End)
 {
-    PE1000_RX_QUEUE RxQueue = &Adapter->RxQueues[0];
-    PE1000_TX_QUEUE TxQueue = &Adapter->TxQueues[0];
-    volatile E1000_ADV_RECEIVE_DESCRIPTOR *RxDesc;
-    ULONG Index;
-    ULONG Value;
+    E1000_TRANSMIT_DESCRIPTOR Descriptor;
+    E1000_TX_BUFFER Buffer;
 
-    ASSERT(Adapter->IsIgc);
-    ASSERT(Adapter->RxQueueCount == 1);
-    ASSERT(Adapter->TxQueueCount == 1);
-    ASSERT(RxQueue->Descriptors != NULL);
-    ASSERT(TxQueue->Descriptors != NULL);
-    ASSERT(RxQueue->Head < RxQueue->Count);
-    ASSERT(RxQueue->Tail < RxQueue->Count);
+    ASSERT(First <= End);
+    ASSERT(End <= TxQueue->Count);
+
+    while (First + 1 < End)
+    {
+        End--;
+        Descriptor = TxQueue->Descriptors[First];
+        TxQueue->Descriptors[First] = TxQueue->Descriptors[End];
+        TxQueue->Descriptors[End] = Descriptor;
+        Buffer = TxQueue->Buffers[First];
+        TxQueue->Buffers[First] = TxQueue->Buffers[End];
+        TxQueue->Buffers[End] = Buffer;
+        First++;
+    }
+}
+
+static
+VOID
+E1000IgcRewindTransmit(
+    _Inout_ PE1000_TX_QUEUE TxQueue)
+{
+    ULONG Pending;
+
     ASSERT(TxQueue->Head < TxQueue->Count);
     ASSERT(TxQueue->Tail < TxQueue->Count);
 
-    NdisAcquireSpinLock(&RxQueue->Lock);
-    for (Index = RxQueue->Head; Index != RxQueue->Tail; Index = (Index + 1) % RxQueue->Count)
+    if (TxQueue->Head == 0)
+        return;
+
+    Pending = (TxQueue->Tail + TxQueue->Count - TxQueue->Head) % TxQueue->Count;
+    E1000IgcReverseSends(TxQueue, 0, TxQueue->Head);
+    E1000IgcReverseSends(TxQueue, TxQueue->Head, TxQueue->Count);
+    E1000IgcReverseSends(TxQueue, 0, TxQueue->Count);
+    TxQueue->Head = 0;
+    TxQueue->Tail = Pending;
+}
+
+static
+VOID
+E1000IgcRewindReceive(
+    _Inout_ PE1000_RX_QUEUE RxQueue)
+{
+    volatile E1000_ADV_RECEIVE_DESCRIPTOR *RxDesc;
+    ULONG Index;
+
+    for (Index = 0; Index < RxQueue->Count; Index++)
     {
         RxDesc = (volatile E1000_ADV_RECEIVE_DESCRIPTOR *)&RxQueue->Descriptors[Index];
         RxDesc->Address = RxQueue->Buffers[Index].PhysicalAddress.QuadPart;
@@ -245,30 +287,56 @@ E1000IgcStartQueues(
         RxDesc->Length = 0;
         RxDesc->Vlan = 0;
     }
+
+    RxQueue->Head = 0;
+    RxQueue->Tail = 0;
+    while (RxQueue->Tail + 1 < RxQueue->Count && !(RxQueue->Buffers[RxQueue->Tail].Flags & E1000_RX_BUFFER_IN_USE))
+        RxQueue->Tail++;
     RxQueue->CleanedCount = 0;
+}
+
+/* The tails read 0 after a reset and stay there until the queues run, so both rings start at their first descriptor */
+VOID
+E1000IgcPrepareQueues(
+    _Inout_ PE1000_ADAPTER Adapter)
+{
+    PE1000_RX_QUEUE RxQueue = &Adapter->RxQueues[0];
+    PE1000_TX_QUEUE TxQueue = &Adapter->TxQueues[0];
+    ULONG Value;
+
+    ASSERT(Adapter->IsIgc);
+    ASSERT(Adapter->RxQueueCount == 1);
+    ASSERT(Adapter->TxQueueCount == 1);
+    ASSERT(RxQueue->Descriptors != NULL);
+    ASSERT(TxQueue->Descriptors != NULL);
+    ASSERT(!(E1000_READ_REG(Adapter, E1000_REG_RCTL) & E1000_RCTL_EN));
+    ASSERT(!(E1000_READ_REG(Adapter, E1000_REG_TCTL) & E1000_TCTL_EN));
+
+    NdisAcquireSpinLock(&RxQueue->Lock);
+    E1000IgcRewindReceive(RxQueue);
     NdisReleaseSpinLock(&RxQueue->Lock);
+
+    NdisAcquireSpinLock(&TxQueue->Lock);
+    E1000IgcRewindTransmit(TxQueue);
+    NdisReleaseSpinLock(&TxQueue->Lock);
     KeMemoryBarrier();
 
     E1000_WRITE_REG(Adapter, E1000_REG_RDBAL, RxQueue->DescriptorsPa.LowPart);
     E1000_WRITE_REG(Adapter, E1000_REG_RDBAH, (ULONG)RxQueue->DescriptorsPa.HighPart);
     E1000_WRITE_REG(Adapter, E1000_REG_RDLEN, RxQueue->Count * sizeof(E1000_ADV_RECEIVE_DESCRIPTOR));
-    E1000_WRITE_REG(Adapter, E1000_REG_RDH, RxQueue->Head);
+    E1000_WRITE_REG(Adapter, E1000_REG_RDH, 0);
     Value = E1000_READ_REG(Adapter, E1000_REG_IGC_SRRCTL);
     Value &= ~(E1000_IGC_SRRCTL_BSIZEPKT_MASK | E1000_IGC_SRRCTL_DESCTYPE_MASK);
     Value |= E1000_IGC_SRRCTL_BSIZEPKT_2K | E1000_IGC_SRRCTL_DESCTYPE_ADV1;
     E1000_WRITE_REG(Adapter, E1000_REG_IGC_SRRCTL, Value);
-    if (!E1000IgcEnableQueue(Adapter, E1000_REG_IGC_RXDCTL,
-                              Adapter->IsIgb ? E1000_IGB_RXDCTL_THRESHOLDS : E1000_IGC_RXDCTL_THRESHOLDS))
-        return NDIS_STATUS_HARD_ERRORS;
-    E1000_WRITE_REG(Adapter, E1000_REG_RDT, RxQueue->Tail);
+    E1000IgcEnableQueue(Adapter, E1000_REG_IGC_RXDCTL,
+                        Adapter->IsIgb ? E1000_IGB_RXDCTL_THRESHOLDS : E1000_IGC_RXDCTL_THRESHOLDS);
 
     E1000_WRITE_REG(Adapter, E1000_REG_TDBAL, TxQueue->DescriptorsPa.LowPart);
     E1000_WRITE_REG(Adapter, E1000_REG_TDBAH, (ULONG)TxQueue->DescriptorsPa.HighPart);
     E1000_WRITE_REG(Adapter, E1000_REG_TDLEN, TxQueue->Count * sizeof(E1000_ADV_TRANSMIT_DESCRIPTOR));
-    E1000_WRITE_REG(Adapter, E1000_REG_TDH, TxQueue->Head);
-    E1000_WRITE_REG(Adapter, E1000_REG_TDT, TxQueue->Tail);
-    if (!E1000IgcEnableQueue(Adapter, E1000_REG_TXDCTL, E1000_IGC_TXDCTL_THRESHOLDS))
-        return NDIS_STATUS_HARD_ERRORS;
+    E1000_WRITE_REG(Adapter, E1000_REG_TDH, 0);
+    E1000IgcEnableQueue(Adapter, E1000_REG_TXDCTL, E1000_IGC_TXDCTL_THRESHOLDS);
 
     if (Adapter->IgcMsix)
     {
@@ -277,6 +345,38 @@ E1000IgcStartQueues(
         E1000_WRITE_REG(Adapter, E1000_REG_IGC_IVAR0, E1000_IGC_IVAR_VALID | (E1000_IGC_IVAR_VALID << 8));
         E1000_WRITE_REG(Adapter, E1000_REG_IGC_IVAR_MISC, E1000_IGC_IVAR_VALID << 8);
     }
+}
+
+NDIS_STATUS
+E1000IgcStartQueues(
+    _Inout_ PE1000_ADAPTER Adapter)
+{
+    PE1000_RX_QUEUE RxQueue = &Adapter->RxQueues[0];
+    PE1000_TX_QUEUE TxQueue = &Adapter->TxQueues[0];
+
+    ASSERT(Adapter->IsIgc);
+    ASSERT(E1000_READ_REG(Adapter, E1000_REG_RCTL) & E1000_RCTL_EN);
+    ASSERT(E1000_READ_REG(Adapter, E1000_REG_TCTL) & E1000_TCTL_EN);
+
+    if (!E1000IgcWaitForQueue(Adapter, E1000_REG_IGC_RXDCTL) || !E1000IgcWaitForQueue(Adapter, E1000_REG_TXDCTL))
+    {
+        E1000_WRITE_REG(Adapter, E1000_REG_RCTL, 0);
+        E1000_WRITE_REG(Adapter, E1000_REG_TCTL, E1000_TCTL_PSP);
+        return NDIS_STATUS_HARD_ERRORS;
+    }
+
+    NdisAcquireSpinLock(&RxQueue->Lock);
+    ASSERT(RxQueue->Tail < RxQueue->Count);
+    KeMemoryBarrier();
+    E1000_WRITE_REG(Adapter, E1000_REG_RDT, RxQueue->Tail);
+    RxQueue->CleanedCount = 0;
+    NdisReleaseSpinLock(&RxQueue->Lock);
+
+    NdisAcquireSpinLock(&TxQueue->Lock);
+    ASSERT(TxQueue->Tail < TxQueue->Count);
+    KeMemoryBarrier();
+    E1000_WRITE_REG(Adapter, E1000_REG_TDT, TxQueue->Tail);
+    NdisReleaseSpinLock(&TxQueue->Lock);
 
     E1000_WRITE_REG(Adapter, E1000_REG_CTRL_EXT,
                     E1000_READ_REG(Adapter, E1000_REG_CTRL_EXT) | E1000_IGC_CTRL_EXT_DRV_LOAD);

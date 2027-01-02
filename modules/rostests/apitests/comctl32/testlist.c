@@ -13,12 +13,14 @@ extern void func_ComboCloseSelect(void);
 extern void func_ControlBackground(void);
 extern void func_EditCreateNotify(void);
 extern void func_ButtonImeContext(void);
+extern void func_ButtonThemeHandle(void);
 extern void func_EditImeContext(void);
 extern void func_ImageListApi(void);
 extern void func_ImageListOverlay(void);
 extern void func_ImageListResize(void);
 extern void func_ImageListResizeEdges(void);
 extern void func_ImageListStatistics(void);
+extern void func_ListBoxScrollTimer(void);
 extern void func_ListViewActivate(void);
 extern void func_ListViewEmptyMarkup(void);
 extern void func_ListViewArrangeScroll(void);
@@ -91,12 +93,14 @@ const struct test winetest_testlist[] =
     { "ControlBackground", func_ControlBackground },
     { "EditCreateNotify", func_EditCreateNotify },
     { "ButtonImeContext", func_ButtonImeContext },
+    { "ButtonThemeHandle", func_ButtonThemeHandle },
     { "EditImeContext", func_EditImeContext },
     { "ImageListApi", func_ImageListApi },
     { "ImageListOverlay", func_ImageListOverlay },
     { "ImageListResize", func_ImageListResize },
     { "ImageListResizeEdges", func_ImageListResizeEdges },
     { "ImageListStatistics", func_ImageListStatistics },
+    { "ListBoxScrollTimer", func_ListBoxScrollTimer },
     { "ListViewActivate", func_ListViewActivate },
     { "ListViewEmptyMarkup", func_ListViewEmptyMarkup },
     { "ListViewArrangeScroll", func_ListViewArrangeScroll },

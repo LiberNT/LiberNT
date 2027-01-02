@@ -5,12 +5,14 @@ add_idl_headers(taskschd_rpc_header schrpc.idl)
 add_rpc_files(client schrpc.idl)
 
 list(APPEND SOURCE
+    dispatch.c
     folder.c
     folder_collection.c
     regtask.c
     runtask.c
     task.c
-    taskschd.c)
+    taskschd.c
+    trigger.c)
 
 add_library(taskschd MODULE
     ${SOURCE}

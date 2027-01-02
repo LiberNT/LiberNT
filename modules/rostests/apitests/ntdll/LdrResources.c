@@ -477,12 +477,12 @@ ok_named_(
     ok_(__FILE__, Line)(Status == Expected, "Status 0x%lx, expected 0x%lx\n", Status, Expected);
     if (!NT_SUCCESS(Expected))
     {
-        ok_(__FILE__, Line)(Resource == NOT_WRITTEN && Size == 0x2222, "Resource %p, size 0x%Ix\n", Resource, Size);
+        ok_(__FILE__, Line)(Resource == NOT_WRITTEN && Size == 0x2222, "Resource %p, size 0x%Ix\n", Resource, (size_t)Size);
         ok_(__FILE__, Line)(Length == RTL_NUMBER_OF(Found) && Found[0] == L'?', "Language '%ls', length %lu\n", Found, Length);
         return;
     }
 
-    ok_(__FILE__, Line)(Size == ExpectedSize, "Size 0x%Ix, expected 0x%lx\n", Size, ExpectedSize);
+    ok_(__FILE__, Line)(Size == ExpectedSize, "Size 0x%Ix, expected 0x%lx\n", (size_t)Size, ExpectedSize);
     ok_(__FILE__, Line)(wcscmp(Found, ExpectedLanguage) == 0, "Language '%ls', expected '%ls'\n", Found, ExpectedLanguage);
     ok_(__FILE__, Line)(Length == wcslen(ExpectedLanguage) + 1, "Length %lu\n", Length);
 }

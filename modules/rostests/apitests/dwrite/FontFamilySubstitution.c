@@ -78,6 +78,7 @@ static void run_order(BOOL direct_first)
     IDWriteFont *font = NULL, *custom_font = NULL;
     IDWriteFont3 *font3 = NULL;
     IDWriteFontFaceReference *ref = NULL, *private_ref = NULL;
+    IDWriteFontFace3 *reference_face = NULL;
     IDWriteFontFile *source = NULL, *fixture = NULL;
     IDWriteFontFace *mapped = NULL, *direct = NULL, *private_face = NULL, *custom_face = NULL, *again = NULL;
     IDWriteLocalizedStrings *names = NULL, *custom_names = NULL;
@@ -118,6 +119,10 @@ static void run_order(BOOL direct_first)
         REQUIRE(IDWriteFont_CreateFontFace(font, &mapped));
     check_face(mapped, L"Segoe UI", "system face");
     check_face(direct, raw, "same file direct face");
+    REQUIRE(IDWriteFontFaceReference_CreateFontFace(ref, &reference_face));
+    check_face((IDWriteFontFace *)reference_face, L"Segoe UI", "system reference");
+    DROP(reference_face);
+    reference_face = NULL;
     REQUIRE(IDWriteFont_CreateFontFace(font, &again));
     check_face(again, L"Segoe UI", "system cache hit");
     DROP(again);
@@ -145,6 +150,10 @@ static void run_order(BOOL direct_first)
             0, DWRITE_FONT_SIMULATIONS_NONE, &private_face));
     check_face(private_face, L"Selawik", "private file");
     REQUIRE(IDWriteFactory3_CreateFontFaceReference_(factory3, fixture, 0, DWRITE_FONT_SIMULATIONS_NONE, &private_ref));
+    REQUIRE(IDWriteFontFaceReference_CreateFontFace(private_ref, &reference_face));
+    check_face((IDWriteFontFace *)reference_face, L"Selawik", "private reference");
+    DROP(reference_face);
+    reference_face = NULL;
     if (!lstrcmpW(raw, L"Segoe UI"))
         check_both_families(factory3, ref, private_ref, direct_first);
     REQUIRE(IDWriteFactory3_CreateFontSetBuilder(factory3, &builder));
@@ -163,6 +172,7 @@ static void run_order(BOOL direct_first)
     REQUIRE(IDWriteFontCollection_FindFamilyName((IDWriteFontCollection *)custom, L"Segoe UI", &index, &exists));
     ok(!exists, "Unexpected Segoe UI fallback in private collection\n");
 done:
+    DROP(reference_face);
     DROP(custom_face); DROP(custom_font); DROP(custom_names); DROP(custom_family);
     DROP(custom); DROP(set); DROP(builder); DROP(private_ref); DROP(private_face); DROP(fixture);
     DROP(again); DROP(direct); DROP(mapped); DROP(source); DROP(ref); DROP(font3);

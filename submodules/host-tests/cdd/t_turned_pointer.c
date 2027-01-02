@@ -6,9 +6,9 @@
  */
 
 #include <ntifs.h>
-#include "subsystems/win/win32k/drivers/displays/cdd/pointer.c"
-#include "subsystems/win/win32k/drivers/displays/cdd/screen.c"
-#include "subsystems/win/win32k/drivers/displays/cdd/escape.c"
+#include "subsystems/win/win32k/cdd/pointer.c"
+#include "subsystems/win/win32k/cdd/screen.c"
+#include "subsystems/win/win32k/cdd/escape.c"
 #include <winerror.h>
 #include <hostrt.h>
 
@@ -21,7 +21,7 @@ static BOOL CardPointer, CardShows, SoftwareShows;
 PVOID APIENTRY EngAllocMem(ULONG Flags, ULONG Size, ULONG Tag) { return ExAllocatePoolZero(PagedPool, Size, Tag); }
 VOID APIENTRY EngFreeMem(PVOID Memory) { ExFreePool(Memory); }
 struct _RCDD_DXGK_ADAPTER *RcddDxgkGetAdapter(HANDLE Driver) { return NULL; }
-const VOID *NTAPI RosWddmHandOverEngineInterface(VOID) { return NULL; }
+const VOID *NTAPI W32kWddmHandOverEngineInterface(VOID) { return NULL; }
 
 ULONG APIENTRY
 EngSetPointerShape(SURFOBJ *pso, SURFOBJ *psoMask, SURFOBJ *psoColor, XLATEOBJ *pxlo, LONG xHot, LONG yHot, LONG x, LONG y,

@@ -23,6 +23,57 @@ AfdSendRoom(PAFD_FCB FCB, ULONG Length)
     return Length <= FCB->Send.Size ? Length : FCB->Send.Size - FCB->Send.BytesUsed;
 }
 
+VOID
+AfdFreeSendRest(PAFD_FCB FCB)
+{
+    if (FCB->SendRest)
+        ExFreePoolWithTag(FCB->SendRest, AFD_TAG_DATA_BUFFER);
+    FCB->SendRest = NULL;
+    FCB->SendRestLength = FCB->SendRestTaken = 0;
+}
+
+/* The window stays full as long as there is a rest, so no other send gets in front of it */
+static VOID
+AfdTakeRest(PAFD_FCB FCB)
+{
+    ULONG Length;
+
+    if (!FCB->SendRest || FCB->Send.BytesUsed >= FCB->Send.Size)
+        return;
+    ASSERT(FCB->SendRestTaken < FCB->SendRestLength);
+    Length = min(FCB->Send.Size - FCB->Send.BytesUsed, FCB->SendRestLength - FCB->SendRestTaken);
+    RtlCopyMemory(FCB->Send.Window + FCB->Send.BytesUsed, FCB->SendRest + FCB->SendRestTaken, Length);
+    FCB->Send.BytesUsed += Length;
+    FCB->SendRestTaken += Length;
+    if (FCB->SendRestTaken == FCB->SendRestLength)
+        AfdFreeSendRest(FCB);
+    ASSERT(!FCB->SendRest || FCB->Send.BytesUsed >= FCB->Send.Size);
+}
+
+/* A send that finds room for its first byte is taken as a whole, whatever its length. Not by a socket whose program wants no buffer.
+   FALSE leaves it to the window */
+static BOOLEAN
+AfdTakeLargeSend(PAFD_FCB FCB, PAFD_OUTGOING Send)
+{
+    PCHAR Rest;
+
+    ASSERT(!Send->Taken);
+    if (Send->Length <= FCB->Send.Size || !AfdSendRoom(FCB, Send->Length) || (Send->TdiFlags & TDI_SEND_EXPEDITED) ||
+        (FCB->SendWindowSet && !FCB->ToldSendWindowSize))
+        return FALSE;
+    ASSERT(!FCB->SendRest);
+    Rest = ExAllocatePoolWithQuotaTag(PagedPool | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE, Send->Length, AFD_TAG_DATA_BUFFER);
+    if (!Rest)
+        return FALSE;
+    AfdCopySend(Send, 0, Rest, Send->Length);
+    FCB->SendRest = Rest;
+    FCB->SendRestLength = Send->Length;
+    Send->Taken = Send->Length;
+    AfdTakeRest(FCB);
+    ASSERT(FCB->SendRest);
+    return TRUE;
+}
+
 static VOID
 AfdTakeSend(PAFD_FCB FCB, PAFD_OUTGOING Send)
 {
@@ -59,6 +110,7 @@ AfdEmptyWindow(PAFD_FCB FCB)
     ASSERT(!FCB->SendRequest.Irp);
     FCB->Send.BytesUsed = 0;
     FCB->SendUrgentEnd = 0;
+    AfdFreeSendRest(FCB);
     AfdApplySendWindow(FCB);
 }
 
@@ -97,6 +149,7 @@ AfdRemoveSent(PAFD_FCB FCB, ULONG Length, PLIST_ENTRY Finished)
     FCB->SendUrgentEnd = FCB->SendUrgentEnd > Length ? FCB->SendUrgentEnd - Length : 0;
     RtlMoveMemory(FCB->Send.Window, FCB->Send.Window + Length, FCB->Send.BytesUsed);
     AfdApplySendWindow(FCB);
+    AfdTakeRest(FCB);
 
     for (Entry = List->Flink; Entry != List; Entry = Next)
     {
@@ -390,7 +443,7 @@ AfdSend(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     BOOLEAN Immediate;
     PAFD_OUTGOING Send;
     NTSTATUS Status;
-    ULONG Length;
+    ULONG Length, Used;
 
     AfdLock(FCB);
     if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
@@ -407,7 +460,8 @@ AfdSend(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 
     /* A send does not overtake those that wait */
     Immediate = !(Send->AfdFlags & AFD_OVERLAPPED) && ((Send->AfdFlags & AFD_IMMEDIATE) || FCB->NonBlocking);
-    if (IsListEmpty(&FCB->PendingIrpList[AfdSends]))
+    Used = FCB->Send.BytesUsed;
+    if (IsListEmpty(&FCB->PendingIrpList[AfdSends]) && !AfdTakeLargeSend(FCB, Send))
         AfdTakeSend(FCB, Send);
     Length = Send->Taken;
     if (Length ? Length < Send->Length : Immediate)
@@ -422,7 +476,7 @@ AfdSend(PIRP Irp, PIO_STACK_LOCATION IrpSp)
     if (Immediate || (Length == Send->Length && !(Send->TdiFlags & TDI_SEND_EXPEDITED)))
     {
         AfdReleaseSend(Irp);
-        Status = Length ? AfdStartAfterSend(FCB, Length) : STATUS_CANT_WAIT;
+        Status = Length ? AfdStartAfterSend(FCB, FCB->Send.BytesUsed - Used) : STATUS_CANT_WAIT;
         return AfdUnlockAndComplete(FCB, Irp, Status, NT_SUCCESS(Status) ? Length : 0);
     }
 

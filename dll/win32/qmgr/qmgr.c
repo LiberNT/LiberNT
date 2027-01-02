@@ -64,6 +64,13 @@ static HRESULT WINAPI BackgroundCopyManager_CreateJob(IBackgroundCopyManager *if
     hres = BackgroundCopyJobConstructor(DisplayName, Type, pJobId, &job);
     if (FAILED(hres))
         return hres;
+#ifdef __LIBERNT__
+    if (FAILED(hres = set_job_owner(job)))
+    {
+        IBackgroundCopyJob4_Release(&job->IBackgroundCopyJob4_iface);
+        return hres;
+    }
+#endif
 
     /* Add a reference to the job to job list */
     *ppJob = (IBackgroundCopyJob *)&job->IBackgroundCopyJob4_iface;
@@ -80,12 +87,19 @@ static HRESULT WINAPI BackgroundCopyManager_GetJob(IBackgroundCopyManager *iface
     BackgroundCopyManagerImpl *qmgr = &globalMgr;
     HRESULT hr = BG_E_NOT_FOUND;
     BackgroundCopyJobImpl *cur;
+#ifdef __LIBERNT__
+    HRESULT caller_hr;
+    HANDLE caller;
+#endif
 
     TRACE("(%s %p)\n", debugstr_guid(jobID), job);
 
     if (!job || !jobID) return E_INVALIDARG;
 
     *job = NULL;
+#ifdef __LIBERNT__
+    if (FAILED(caller_hr = get_caller_token(&caller))) return caller_hr;
+#endif
 
     EnterCriticalSection(&qmgr->cs);
 
@@ -93,6 +107,13 @@ static HRESULT WINAPI BackgroundCopyManager_GetJob(IBackgroundCopyManager *iface
     {
         if (IsEqualGUID(&cur->jobId, jobID))
         {
+#ifdef __LIBERNT__
+            if (!can_read_job(cur, caller))
+            {
+                hr = E_ACCESSDENIED;
+                break;
+            }
+#endif
             *job = (IBackgroundCopyJob *)&cur->IBackgroundCopyJob4_iface;
             IBackgroundCopyJob_AddRef(*job);
             hr = S_OK;
@@ -101,6 +122,9 @@ static HRESULT WINAPI BackgroundCopyManager_GetJob(IBackgroundCopyManager *iface
     }
 
     LeaveCriticalSection(&qmgr->cs);
+#ifdef __LIBERNT__
+    CloseHandle(caller);
+#endif
 
     return hr;
 }
@@ -109,7 +133,11 @@ static HRESULT WINAPI BackgroundCopyManager_EnumJobs(IBackgroundCopyManager *ifa
         DWORD flags, IEnumBackgroundCopyJobs **ppEnum)
 {
     TRACE("(0x%lx %p)\n", flags, ppEnum);
+#ifdef __LIBERNT__
+    return enum_copy_job_create(&globalMgr, flags, ppEnum);
+#else
     return enum_copy_job_create(&globalMgr, ppEnum);
+#endif
 }
 
 static HRESULT WINAPI BackgroundCopyManager_GetErrorDescription(IBackgroundCopyManager *iface,
@@ -172,6 +200,11 @@ DWORD WINAPI fileTransfer(void *param)
             LIST_FOR_EACH_ENTRY_SAFE(job, jobCur, &qmgr->jobs, BackgroundCopyJobImpl, entryFromQmgr)
             {
                 list_remove(&job->entryFromQmgr);
+#ifdef __LIBERNT__
+                delete_temp_files(job);
+                while (!release_job_owner(job))
+                    Sleep(10);
+#endif
                 IBackgroundCopyJob4_Release(&job->IBackgroundCopyJob4_iface);
             }
             return 0;
@@ -189,6 +222,10 @@ DWORD WINAPI fileTransfer(void *param)
         {
             if (job->state == BG_JOB_STATE_ACKNOWLEDGED || job->state == BG_JOB_STATE_CANCELLED)
             {
+#ifdef __LIBERNT__
+                if (!release_job_owner(job))
+                    continue;
+#endif
                 list_remove(&job->entryFromQmgr);
                 IBackgroundCopyJob4_Release(&job->IBackgroundCopyJob4_iface);
             }

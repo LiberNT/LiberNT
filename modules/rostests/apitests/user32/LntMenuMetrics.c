@@ -172,6 +172,16 @@ CheckMenuArrow(HWND hwnd, INT Dpi)
     HeapFree(GetProcessHeap(), 0, Arrow);
 }
 
+static UINT
+GetAwareSystemDpi(void)
+{
+    DPI_AWARENESS_CONTEXT Old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+    UINT Dpi = GetDpiForSystem();
+
+    SetThreadDpiAwarenessContext(Old);
+    return Dpi;
+}
+
 START_TEST(LntMenuMetrics)
 {
     LNTMENUMETRICS Saved = { sizeof(Saved) }, Metrics = { sizeof(Metrics) }, Read = { sizeof(Read) };
@@ -188,6 +198,11 @@ START_TEST(LntMenuMetrics)
     if (!is_reactos())
     {
         skip("The menu metrics SPI is private to LiberNT\n");
+        return;
+    }
+    if (GetAwareSystemDpi() != USER_DEFAULT_SCREEN_DPI)
+    {
+        skip("The menus are measured at 96 DPI\n");
         return;
     }
     ok(SystemParametersInfoW(SPI_GETLNTMENUMETRICS, 0, &Saved, 0), "SPI_GETLNTMENUMETRICS failed, error %lu\n",

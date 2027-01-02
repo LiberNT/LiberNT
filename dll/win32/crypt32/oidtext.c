@@ -14,6 +14,8 @@
 #include "crypt32_private.h"
 
 #define OID_BYTES_64BIT 10
+/* The text of the largest signed number inside a name, where the same number stands for every larger one */
+#define OID_LARGEST_NAME_NUMBER "340282366920938463463374607431768211456"
 
 static
 BOOL
@@ -55,8 +57,9 @@ OidAppendNumber(ULONG64 Number, char *Text)
     return Count;
 }
 
+static
 DWORD
-CRYPT_FormatOid(const BYTE *Data, DWORD Size, char *Text)
+OidFormat(const BYTE *Data, DWORD Size, char *Text, BOOL InName)
 {
     DWORD Length = 0, i = 0;
 
@@ -81,12 +84,31 @@ CRYPT_FormatOid(const BYTE *Data, DWORD Size, char *Text)
         if (Text)
             Text[Length] = '.';
         Length++;
+        if (InName && Number == MAXLONGLONG)
+        {
+            if (Text)
+                strcpy(Text + Length, OID_LARGEST_NAME_NUMBER);
+            Length += sizeof(OID_LARGEST_NAME_NUMBER) - 1;
+            continue;
+        }
         Length += OidAppendNumber(Number, Text ? Text + Length : NULL);
     }
     assert(i == Size);
     if (Text)
         Text[Length] = 0;
     return Length;
+}
+
+DWORD
+CRYPT_FormatOid(const BYTE *Data, DWORD Size, char *Text)
+{
+    return OidFormat(Data, Size, Text, FALSE);
+}
+
+DWORD
+CRYPT_FormatNameOid(const BYTE *Data, DWORD Size, char *Text)
+{
+    return OidFormat(Data, Size, Text, TRUE);
 }
 
 static
@@ -148,7 +170,7 @@ OidReadNumber(const char *Text)
 
 static
 DWORD
-OidParse(const char *Text, BYTE *Data, DWORD *Size)
+OidParse(const char *Text, BOOL InName, BYTE *Data, DWORD *Size)
 {
     const char *Next;
     ULONG64 Number;
@@ -172,21 +194,19 @@ OidParse(const char *Text, BYTE *Data, DWORD *Size)
         if (!*Text || (Next && !OidIsNumber(Text, Next)))
             return CRYPT_E_ASN1_BADARGS;
         /* Of the numbers above the signed range only the highest one is kept, and only at the end */
-        Number = strcmp(Text, "18446744073709551615") ? OidReadNumber(Text) : MAXULONG64;
+        Number = InName || strcmp(Text, "18446744073709551615") ? OidReadNumber(Text) : MAXULONG64;
         *Size += OidPutNumber(Number, Data ? Data + *Size : NULL);
     }
     return ERROR_SUCCESS;
 }
 
+static
 BOOL
-WINAPI
-CRYPT_AsnEncodeOid(DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
-                   PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
+OidEncode(const char *Text, BOOL InName, BYTE *pbEncoded, DWORD *pcbEncoded)
 {
-    const char *Text = pvStructInfo;
     DWORD Size = 0, LengthBytes, Needed, Error;
 
-    if (Text && (Error = OidParse(Text, NULL, &Size)))
+    if (Text && (Error = OidParse(Text, InName, NULL, &Size)))
     {
         SetLastError(Error);
         return FALSE;
@@ -204,9 +224,23 @@ CRYPT_AsnEncodeOid(DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *
         *pbEncoded++ = ASN_OBJECTIDENTIFIER;
         CRYPT_EncodeLen(Size, pbEncoded, &LengthBytes);
         if (Text)
-            OidParse(Text, pbEncoded + LengthBytes, &Size);
+            OidParse(Text, InName, pbEncoded + LengthBytes, &Size);
         assert(Needed == 1 + LengthBytes + Size);
     }
     *pcbEncoded = Needed;
     return TRUE;
+}
+
+BOOL
+WINAPI
+CRYPT_AsnEncodeOid(DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
+                   PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
+{
+    return OidEncode(pvStructInfo, FALSE, pbEncoded, pcbEncoded);
+}
+
+BOOL
+CRYPT_AsnEncodeNameOid(const char *Text, BYTE *Encoded, DWORD *EncodedSize)
+{
+    return OidEncode(Text, TRUE, Encoded, EncodedSize);
 }

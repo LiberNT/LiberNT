@@ -1528,7 +1528,13 @@ static SECURITY_STATUS SEC_ENTRY schan_QueryContextAttributesW(
         if ((status = ensure_remote_cert(ctx)) != SEC_E_OK) return status;
 
         /* RFC 5929 */
+#ifdef __LIBERNT__
+        info = CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY, ctx->cert->pCertInfo->SignatureAlgorithm.pszObjId,
+                                CRYPT_SIGN_ALG_OID_GROUP_ID);
+        if (info && info->Algid == CALG_OID_INFO_PARAMETERS) info = NULL;
+#else
         info = CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY, ctx->cert->pCertInfo->SignatureAlgorithm.pszObjId, 0);
+#endif
         if (info && info->Algid == CALG_OID_INFO_CNG_ONLY)
         {
             if (info->cbSize >= sizeof(*info) && info->pwszCNGAlgid)

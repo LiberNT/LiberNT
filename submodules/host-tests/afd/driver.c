@@ -178,6 +178,22 @@ UnknownRequests(VOID)
 }
 
 static VOID
+EndingAtOnce(VOID)
+{
+    PTEST_SOCKET Socket = NewSocket(0);
+    ULONG Bytes = 1234;
+    ULONG_PTR Information = 5;
+
+    HOST_CHECK(Control(Socket, IOCTL_AFD_END_REQUEST, &Bytes, sizeof(Bytes), NULL, 0, &Information) == STATUS_SUCCESS);
+    HOST_CHECK(Information == 1234);
+    HOST_CHECK(Control(Socket, IOCTL_AFD_END_REQUEST, &Bytes, sizeof(Bytes) - 1, NULL, 0, &Information) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(Information == 0);
+    HOST_CHECK(Control(Socket, IOCTL_AFD_END_REQUEST, NULL, 0, NULL, 0, NULL) == STATUS_INVALID_PARAMETER);
+    HOST_CHECK(!Events(Socket));
+    CloseSocket(Socket);
+}
+
+static VOID
 LoopbackHint(VOID)
 {
     PTEST_SOCKET Socket = NewSocket(0);
@@ -355,9 +371,11 @@ Cancelling(VOID)
     PTEST_SOCKET Socket = ConnectedSocket(0);
     static CHAR Big[0x40000];
     CALL First, Second;
+    ULONG Filled;
 
     /* Sends that wait, from the middle of the queue as well */
     Socket->HoldSends = TRUE;
+    Filled = FillWindow(Socket);
     Send(&First, Socket, Big, sizeof(Big), AFD_OVERLAPPED, 0);
     Send(&Second, Socket, Big, sizeof(Big), AFD_OVERLAPPED, 0);
     Cancel(&Second);
@@ -367,7 +385,7 @@ Cancelling(VOID)
     while (Socket->Send)
         FinishSend(Socket, STATUS_SUCCESS);
     HOST_CHECK(Done(&First) == STATUS_SUCCESS && Done(&Second) == STATUS_SUCCESS);
-    HOST_CHECK(Socket->SentLength == sizeof(Big) + 1 && Socket->Sent[sizeof(Big)] == 'z');
+    HOST_CHECK(Socket->SentLength == Filled + sizeof(Big) + 1 && Socket->Sent[Filled + sizeof(Big)] == 'z');
 
     /* The transport is faster than the one who cancels */
     Send(&First, Socket, "!", 1, AFD_OVERLAPPED, TDI_SEND_EXPEDITED);
@@ -401,6 +419,7 @@ TestDriver(VOID)
 {
     Creating();
     UnknownRequests();
+    EndingAtOnce();
     LoopbackHint();
     TransportHandles();
     Accepting();

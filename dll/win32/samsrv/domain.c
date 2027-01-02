@@ -207,6 +207,96 @@ SampCheckAccountNameInDomain(IN PSAM_DB_OBJECT DomainObject,
 }
 
 
+static
+NTSTATUS
+SampIsListedMember(IN HANDLE AliasesKey,
+                   IN LPWSTR ListName,
+                   IN LPWSTR SubKeyName,
+                   IN LPWSTR ValueName,
+                   OUT PBOOLEAN Listed)
+{
+    HANDLE ListKey = NULL;
+    HANDLE SubKey = NULL;
+    NTSTATUS Status;
+
+    *Listed = FALSE;
+    Status = SampRegOpenKey(AliasesKey, ListName, KEY_READ, &ListKey);
+    if (NT_SUCCESS(Status))
+    {
+        Status = SampRegOpenKey(ListKey, SubKeyName, KEY_READ, &SubKey);
+        if (NT_SUCCESS(Status))
+        {
+            Status = SampRegQueryValue(SubKey, ValueName, NULL, NULL, NULL);
+            *Listed = NT_SUCCESS(Status);
+            SampRegCloseKey(&SubKey);
+        }
+
+        SampRegCloseKey(&ListKey);
+    }
+
+    return Status == STATUS_OBJECT_NAME_NOT_FOUND ? STATUS_SUCCESS : Status;
+}
+
+
+static
+NTSTATUS
+SampCheckAliasRemoveAccess(IN PSAM_DB_OBJECT DomainObject,
+                           IN LPWSTR AliasKeyName)
+{
+    PSAM_DB_OBJECT AliasObject;
+    NTSTATUS Status;
+
+    Status = SampOpenDbObject(DomainObject,
+                              L"Aliases",
+                              AliasKeyName,
+                              wcstoul(AliasKeyName, NULL, 16),
+                              SamDbAliasObject,
+                              ALIAS_REMOVE_MEMBER,
+                              &AliasObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = SampCheckObjectAccess(AliasObject, ALIAS_REMOVE_MEMBER);
+    SampCloseDbObject(AliasObject);
+
+    return Status;
+}
+
+
+static
+NTSTATUS
+SampRemoveListedMember(IN HANDLE AliasesKey,
+                       IN LPWSTR AliasKeyName,
+                       IN LPWSTR MemberSidString)
+{
+    HANDLE MembersKey = NULL;
+    HANDLE AliasKey = NULL;
+    NTSTATUS Status;
+
+    Status = SampRegOpenKey(AliasesKey,
+                            AliasKeyName,
+                            KEY_READ,
+                            &AliasKey);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = SampRegOpenKey(AliasKey,
+                            L"Members",
+                            KEY_WRITE,
+                            &MembersKey);
+    if (NT_SUCCESS(Status))
+    {
+        Status = SampRegDeleteValue(MembersKey,
+                                    MemberSidString);
+        SampRegCloseKey(&MembersKey);
+    }
+
+    SampRegCloseKey(&AliasKey);
+
+    return Status;
+}
+
+
 NTSTATUS
 SampRemoveMemberFromAllAliases(IN PSAM_DB_OBJECT DomainObject,
                                IN PRPC_SID MemberSid)
@@ -215,82 +305,72 @@ SampRemoveMemberFromAllAliases(IN PSAM_DB_OBJECT DomainObject,
     LPWSTR MemberSidString = NULL;
     HANDLE AliasesKey = NULL;
     HANDLE MembersKey = NULL;
-    HANDLE AliasKey = NULL;
+    BOOLEAN Remove;
+    BOOLEAN Listed;
     ULONG Index;
     NTSTATUS Status;
 
     TRACE("(%p %p)\n", DomainObject, MemberSid);
 
-    ConvertSidToStringSidW(MemberSid, &MemberSidString);
+    Status = SampConvertSidToString(MemberSid, &MemberSidString);
+    if (!NT_SUCCESS(Status))
+        return Status;
     TRACE("Member SID: %S\n", MemberSidString);
 
     Status = SampRegOpenKey(DomainObject->KeyHandle,
                             L"Aliases",
                             KEY_READ,
                             &AliasesKey);
-    if (NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status))
+        goto done;
+
+    for (Remove = FALSE; ; Remove = TRUE)
     {
-        Index = 0;
-        while (TRUE)
+        for (Index = 0; ; Index++)
         {
             Status = SampRegEnumerateSubKey(AliasesKey,
                                             Index,
                                             64,
                                             AliasKeyName);
-            if (!NT_SUCCESS(Status))
-            {
-                if (Status == STATUS_NO_MORE_ENTRIES)
-                    Status = STATUS_SUCCESS;
+            if (Status == STATUS_NO_MORE_ENTRIES)
                 break;
-            }
+            if (!NT_SUCCESS(Status))
+                goto done;
 
             TRACE("Alias key name: %S\n", AliasKeyName);
 
-            Status = SampRegOpenKey(AliasesKey,
-                                    AliasKeyName,
-                                    KEY_READ,
-                                    &AliasKey);
-            if (NT_SUCCESS(Status))
+            Status = SampIsListedMember(AliasesKey, AliasKeyName, L"Members", MemberSidString, &Listed);
+            if (NT_SUCCESS(Status) && !Remove && !Listed)
+                Status = SampIsListedMember(AliasesKey, L"Members", MemberSidString, AliasKeyName, &Listed);
+            if (NT_SUCCESS(Status) && Listed)
             {
-                Status = SampRegOpenKey(AliasKey,
-                                        L"Members",
-                                        KEY_WRITE,
-                                        &MembersKey);
-                if (NT_SUCCESS(Status))
-                {
-                    Status = SampRegDeleteValue(AliasKey,
-                                                MemberSidString);
-
-                    SampRegCloseKey(&MembersKey);
-                }
-                else if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
-                    Status = STATUS_SUCCESS;
-
-                SampRegCloseKey(&AliasKey);
+                Status = Remove ? SampRemoveListedMember(AliasesKey, AliasKeyName, MemberSidString)
+                                : SampCheckAliasRemoveAccess(DomainObject, AliasKeyName);
             }
-
-            Index++;
+            if (!NT_SUCCESS(Status))
+                goto done;
         }
 
-        Status = SampRegOpenKey(AliasesKey,
-                                L"Members",
-                                KEY_WRITE,
-                                &MembersKey);
-        if (NT_SUCCESS(Status))
-        {
-            Status = SampRegDeleteKey(MembersKey,
-                                      MemberSidString);
-            if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
-                Status = STATUS_SUCCESS;
-
-            SampRegCloseKey(&MembersKey);
-        }
-
-        SampRegCloseKey(&AliasesKey);
+        if (Remove)
+            break;
     }
 
-    if (MemberSidString != NULL)
-        LocalFree(MemberSidString);
+    Status = SampRegOpenKey(AliasesKey,
+                            L"Members",
+                            KEY_WRITE,
+                            &MembersKey);
+    if (NT_SUCCESS(Status))
+    {
+        Status = SampRegDeleteKey(MembersKey,
+                                  MemberSidString);
+        if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+            Status = STATUS_SUCCESS;
+    }
+
+done:
+    SampRegCloseKey(&MembersKey);
+    SampRegCloseKey(&AliasesKey);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, MemberSidString);
 
     return Status;
 }

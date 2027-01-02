@@ -566,6 +566,71 @@ Quit:
 }
 
 
+static BOOLEAN
+IsInRecord(IN PEVENTLOGRECORD Record,
+           IN ULONG Offset,
+           IN ULONG Length)
+{
+    ULONG End = Record->Length - sizeof(ULONG);
+
+    if (Length == 0)
+        return TRUE;
+
+    return Offset >= sizeof(EVENTLOGRECORD) && Offset <= End && Length <= End - Offset;
+}
+
+static VOID
+AppendBytes(OUT PEVENTLOGRECORD Record,
+            IN SIZE_T BufSize,
+            IN OUT PSIZE_T Position,
+            IN PVOID Data OPTIONAL,
+            IN SIZE_T Length)
+{
+    if (*Position <= BufSize && Length <= BufSize - *Position)
+    {
+        if (Data)
+            RtlCopyMemory((PUCHAR)Record + *Position, Data, Length);
+        else
+            RtlZeroMemory((PUCHAR)Record + *Position, Length);
+    }
+    *Position += Length;
+}
+
+static NTSTATUS
+AppendAnsiString(OUT PEVENTLOGRECORD Dst,
+                 IN SIZE_T BufSize,
+                 IN OUT PSIZE_T DstPosition,
+                 IN PEVENTLOGRECORD Src,
+                 IN OUT PULONG SrcPosition)
+{
+    PWSTR String = (PWSTR)((ULONG_PTR)Src + *SrcPosition);
+    ULONG End = Src->Length - sizeof(ULONG);
+    ULONG MaxLength, Length, AnsiLength;
+    NTSTATUS Status;
+
+    MaxLength = (*SrcPosition < End) ? (End - *SrcPosition) / sizeof(WCHAR) : 0;
+    for (Length = 0; Length < MaxLength && String[Length] != UNICODE_NULL; Length++)
+        ;
+    if (Length == MaxLength)
+        return STATUS_EVENTLOG_FILE_CORRUPT;
+
+    Length = (Length + 1) * sizeof(WCHAR);
+    Status = RtlUnicodeToMultiByteSize(&AnsiLength, String, Length);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (*DstPosition <= BufSize && AnsiLength <= BufSize - *DstPosition)
+    {
+        Status = RtlUnicodeToMultiByteN((PCHAR)Dst + *DstPosition, AnsiLength, NULL, String, Length);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    *DstPosition += AnsiLength;
+    *SrcPosition += Length;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS
 ReadRecord(IN  PEVTLOGFILE LogFile,
            IN  ULONG RecordNumber,
@@ -578,13 +643,10 @@ ReadRecord(IN  PEVTLOGFILE LogFile,
     NTSTATUS Status;
     PEVENTLOGRECORD UnicodeBuffer = NULL;
     PEVENTLOGRECORD Src, Dst;
-    ANSI_STRING StringA;
-    UNICODE_STRING StringW;
-    PVOID SrcPtr, DstPtr;
+    SIZE_T ReadLength, DstPosition;
+    ULONG SrcPosition;
     DWORD i;
-    DWORD dwPadding;
     DWORD dwRecordLength;
-    PDWORD pLength;
 
     if (!Ansi)
     {
@@ -613,13 +675,24 @@ ReadRecord(IN  PEVTLOGFILE LogFile,
                            RecordNumber,
                            UnicodeBuffer,
                            BufSize,
-                           BytesRead,
+                           &ReadLength,
                            BytesNeeded);
     if (!NT_SUCCESS(Status))
         goto Quit;
 
     Src = UnicodeBuffer;
     Dst = Record;
+
+    if (ReadLength < sizeof(EVENTLOGRECORD) + sizeof(ULONG) ||
+        Src->Length != ReadLength ||
+        !IsInRecord(Src, Src->UserSidOffset, Src->UserSidLength) ||
+        !IsInRecord(Src, Src->DataOffset, Src->DataLength) ||
+        (Src->NumStrings != 0 && Src->StringOffset < sizeof(EVENTLOGRECORD)))
+    {
+        DPRINT1("Record %lu is corrupt\n", RecordNumber);
+        Status = STATUS_EVENTLOG_FILE_CORRUPT;
+        goto Quit;
+    }
 
     Dst->Reserved      = Src->Reserved;
     Dst->RecordNumber  = Src->RecordNumber;
@@ -632,91 +705,53 @@ ReadRecord(IN  PEVTLOGFILE LogFile,
     Dst->UserSidLength = Src->UserSidLength;
     Dst->DataLength    = Src->DataLength;
 
-    SrcPtr = (PVOID)((ULONG_PTR)Src + sizeof(EVENTLOGRECORD));
-    DstPtr = (PVOID)((ULONG_PTR)Dst + sizeof(EVENTLOGRECORD));
+    SrcPosition = sizeof(EVENTLOGRECORD);
+    DstPosition = sizeof(EVENTLOGRECORD);
 
     /* Convert the module name */
-    RtlInitUnicodeString(&StringW, SrcPtr);
-    Status = RtlUnicodeStringToAnsiString(&StringA, &StringW, TRUE);
-    if (NT_SUCCESS(Status))
-    {
-        RtlCopyMemory(DstPtr, StringA.Buffer, StringA.MaximumLength);
-        DstPtr = (PVOID)((ULONG_PTR)DstPtr + StringA.MaximumLength);
-
-        RtlFreeAnsiString(&StringA);
-    }
-    else
-    {
-        RtlZeroMemory(DstPtr, StringW.MaximumLength / sizeof(WCHAR));
-        DstPtr = (PVOID)((ULONG_PTR)DstPtr + StringW.MaximumLength / sizeof(WCHAR));
-    }
-    SrcPtr = (PVOID)((ULONG_PTR)SrcPtr + StringW.MaximumLength);
+    Status = AppendAnsiString(Dst, BufSize, &DstPosition, Src, &SrcPosition);
+    if (!NT_SUCCESS(Status))
+        goto Quit;
 
     /* Convert the computer name */
-    RtlInitUnicodeString(&StringW, SrcPtr);
-    Status = RtlUnicodeStringToAnsiString(&StringA, &StringW, TRUE);
-    if (NT_SUCCESS(Status))
-    {
-        RtlCopyMemory(DstPtr, StringA.Buffer, StringA.MaximumLength);
-        DstPtr = (PVOID)((ULONG_PTR)DstPtr + StringA.MaximumLength);
-
-        RtlFreeAnsiString(&StringA);
-    }
-    else
-    {
-        RtlZeroMemory(DstPtr, StringW.MaximumLength / sizeof(WCHAR));
-        DstPtr = (PVOID)((ULONG_PTR)DstPtr + StringW.MaximumLength / sizeof(WCHAR));
-    }
+    Status = AppendAnsiString(Dst, BufSize, &DstPosition, Src, &SrcPosition);
+    if (!NT_SUCCESS(Status))
+        goto Quit;
 
     /* Add the padding and the User SID */
-    dwPadding = ROUND_UP((ULONG_PTR)DstPtr - (ULONG_PTR)Dst, 2 * sizeof(ULONG)) - ((ULONG_PTR)DstPtr - (ULONG_PTR)Dst);
-    RtlZeroMemory(DstPtr, dwPadding);
-
-    SrcPtr = (PVOID)((ULONG_PTR)Src + Src->UserSidOffset);
-    DstPtr = (PVOID)((ULONG_PTR)DstPtr + dwPadding);
-
-    Dst->UserSidOffset = (DWORD)((ULONG_PTR)DstPtr - (ULONG_PTR)Dst);
-    RtlCopyMemory(DstPtr, SrcPtr, Src->UserSidLength);
+    AppendBytes(Dst, BufSize, &DstPosition, NULL, ROUND_UP(DstPosition, 2 * sizeof(ULONG)) - DstPosition);
+    Dst->UserSidOffset = (DWORD)DstPosition;
+    AppendBytes(Dst, BufSize, &DstPosition, (PUCHAR)Src + Src->UserSidOffset, Src->UserSidLength);
 
     /* Convert the strings */
-    SrcPtr = (PVOID)((ULONG_PTR)Src + Src->StringOffset);
-    DstPtr = (PVOID)((ULONG_PTR)DstPtr + Src->UserSidLength);
-    Dst->StringOffset = (DWORD)((ULONG_PTR)DstPtr - (ULONG_PTR)Dst);
-
-    for (i = 0; i < Dst->NumStrings; i++)
+    Dst->StringOffset = (DWORD)DstPosition;
+    SrcPosition = Src->StringOffset;
+    for (i = 0; i < Src->NumStrings; i++)
     {
-        RtlInitUnicodeString(&StringW, SrcPtr);
-        Status = RtlUnicodeStringToAnsiString(&StringA, &StringW, TRUE);
-        if (NT_SUCCESS(Status))
-        {
-            RtlCopyMemory(DstPtr, StringA.Buffer, StringA.MaximumLength);
-            DstPtr = (PVOID)((ULONG_PTR)DstPtr + StringA.MaximumLength);
-
-            RtlFreeAnsiString(&StringA);
-        }
-        else
-        {
-            RtlZeroMemory(DstPtr, StringW.MaximumLength / sizeof(WCHAR));
-            DstPtr = (PVOID)((ULONG_PTR)DstPtr + StringW.MaximumLength / sizeof(WCHAR));
-        }
-        SrcPtr = (PVOID)((ULONG_PTR)SrcPtr + StringW.MaximumLength);
+        Status = AppendAnsiString(Dst, BufSize, &DstPosition, Src, &SrcPosition);
+        if (!NT_SUCCESS(Status))
+            goto Quit;
     }
 
     /* Copy the binary data */
-    SrcPtr = (PVOID)((ULONG_PTR)Src + Src->DataOffset);
-    Dst->DataOffset = (ULONG_PTR)DstPtr - (ULONG_PTR)Dst;
-    RtlCopyMemory(DstPtr, SrcPtr, Src->DataLength);
-    DstPtr = (PVOID)((ULONG_PTR)DstPtr + Src->DataLength);
+    Dst->DataOffset = (DWORD)DstPosition;
+    AppendBytes(Dst, BufSize, &DstPosition, (PUCHAR)Src + Src->DataOffset, Src->DataLength);
 
     /* Add the padding */
-    dwPadding = sizeof(ULONG) - (((ULONG_PTR)DstPtr - (ULONG_PTR)Dst) % sizeof(ULONG));
-    RtlZeroMemory(DstPtr, dwPadding);
+    AppendBytes(Dst, BufSize, &DstPosition, NULL, sizeof(ULONG) - (DstPosition % sizeof(ULONG)));
 
     /* Set the record length at the beginning and the end of the record */
-    dwRecordLength = (DWORD)((ULONG_PTR)DstPtr + dwPadding + sizeof(ULONG) - (ULONG_PTR)Dst);
+    dwRecordLength = (DWORD)(DstPosition + sizeof(ULONG));
+    AppendBytes(Dst, BufSize, &DstPosition, &dwRecordLength, sizeof(dwRecordLength));
+    if (DstPosition > BufSize)
+    {
+        if (BytesNeeded)
+            *BytesNeeded = DstPosition;
+
+        Status = STATUS_BUFFER_TOO_SMALL;
+        goto Quit;
+    }
     Dst->Length = dwRecordLength;
-    pLength = (PDWORD)((ULONG_PTR)DstPtr + dwPadding);
-    *pLength = dwRecordLength;
 
     if (BytesRead)
         *BytesRead = dwRecordLength;

@@ -15,7 +15,7 @@
 #undef timeval
 
 static BOOL Live;
-static int Played, Restarted, SetupRan;
+static int Played, Restarted, SetupRan, FontHosts;
 
 DWORD WINAPI GetCurrentProcessId(VOID) { return 4; }
 NTSTATUS NTAPI RtlSetProcessIsCritical(BOOLEAN NewValue, PBOOLEAN OldValue, BOOLEAN NeedBreaks) { return STATUS_SUCCESS; }
@@ -49,6 +49,14 @@ VOID SetSessionLogon(HANDLE UserToken) {}
 BOOL StartRemoteConsole(PWLSESSION Session) { return FALSE; }
 VOID RestartDesktopCompositor(PWLSESSION Session) { Restarted++; }
 VOID PlayLogonSound(PWLSESSION Session) { Played++; }
+UINT WINAPI GetSystemDirectoryW(LPWSTR Buffer, UINT Size) { Buffer[0] = 'C'; Buffer[1] = 0; return 1; }
+BOOL WINAPI CreateProcessW(LPCWSTR Application, LPWSTR CommandLine, LPSECURITY_ATTRIBUTES Process, LPSECURITY_ATTRIBUTES Thread,
+                           BOOL Inherit, DWORD Flags, LPVOID Environment, LPCWSTR Directory, LPSTARTUPINFOW Startup,
+                           LPPROCESS_INFORMATION Information)
+{
+    FontHosts++;
+    return TRUE;
+}
 BOOL RunSetup(VOID) { SetupRan++; return TRUE; }
 BOOL WINAPI GetMessageW(LPMSG Msg, HWND Window, UINT First, UINT Last) { return FALSE; }
 DWORD WINAPI SleepEx(DWORD Milliseconds, BOOL Alertable) { return 0; }
@@ -60,7 +68,7 @@ static unsigned Checks, Failures;
 static VOID Start(BOOL LiveSystem)
 {
     Live = LiveSystem;
-    Played = Restarted = SetupRan = 0;
+    Played = Restarted = SetupRan = FontHosts = 0;
     WinMain(NULL, NULL, NULL, 0);
 }
 
@@ -69,6 +77,7 @@ int main(void)
     Start(TRUE);
     CHECK(Played == 1, "the live system did not play the startup sound");
     CHECK(SetupRan == 1, "the live system did not run setup");
+    CHECK(FontHosts == 1, "the live system did not start the font driver host");
     Start(FALSE);
     CHECK(Played == 0, "setup on an installed system played the startup sound");
     CHECK(SetupRan == 1, "setup on an installed system did not run");

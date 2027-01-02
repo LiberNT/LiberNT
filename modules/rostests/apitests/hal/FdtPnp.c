@@ -367,6 +367,26 @@ TestPciHost(PHALP_FDT_DEVICE_NODE Device)
     PIO_RESOURCE_DESCRIPTOR Requirement;
     PWCHAR Id;
     NTSTATUS Status;
+    HALP_FDT_PCI_RANGES Ranges;
+    HALP_FDT_PCI_WINDOW Window;
+    ULONG First, Last;
+    BOOLEAN Opened;
+
+    Opened = HalpFdtOpenPciRanges(&HalpFdt, Device->Node, Device->Parent, &First, &Last, &Ranges);
+
+    ok(Opened, "PCI ranges missing\n");
+    if (Opened)
+    {
+        ok_int(First, 0);
+        ok_int(Last, 255);
+        ok(HalpFdtNextPciWindow(&Ranges, &Window) && Window.Io && Window.BusAddress == 0 &&
+           Window.ParentAddress == 0x3eff0000 && Window.Size == 0x10000, "PCI I/O translation\n");
+        ok(HalpFdtNextPciWindow(&Ranges, &Window) && !Window.Io && !Window.Prefetchable &&
+           Window.BusAddress == 0x10000000 && Window.Size == 0x2eff0000, "PCI memory window\n");
+        ok(HalpFdtNextPciWindow(&Ranges, &Window) && !Window.Io && Window.Prefetchable &&
+           Window.BusAddress == 0x8000000000ULL && Window.Size == 0x8000000000ULL, "PCI 64-bit window\n");
+        ok(!HalpFdtNextPciWindow(&Ranges, &Window), "Unexpected extra PCI window\n");
+    }
 
     Status = HalpFdtQueryId(Device->Node, Device->Parent, BusQueryDeviceID, &Id);
     ok_hex(Status, STATUS_SUCCESS);

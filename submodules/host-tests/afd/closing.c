@@ -241,7 +241,7 @@ WaitingSends(VOID)
 {
     PTEST_SOCKET Socket;
     CALL First, Second;
-    ULONG Blocks, Fail;
+    ULONG Blocks, Fail, Filled;
 
     for (Fail = 0; Fail < sizeof(Big); Fail++)
         Big[Fail] = (CHAR)(Fail * 7 + (Fail >> 8));
@@ -249,6 +249,7 @@ WaitingSends(VOID)
     /* Without an end the program breaks them off */
     Socket = ConnectedSocket(0);
     Socket->HoldSends = TRUE;
+    FillWindow(Socket);
     Send(&First, Socket, Big, sizeof(Big), AFD_OVERLAPPED, 0);
     Send(&Second, Socket, Big, sizeof(Big), AFD_OVERLAPPED, 0);
     CleanUp(Socket);
@@ -263,6 +264,7 @@ WaitingSends(VOID)
         Socket = ConnectedSocket(0);
         Socket->HoldSends = TRUE;
         HOST_CHECK(SendByte(Socket) == STATUS_SUCCESS);
+        Filled = 1 + FillWindow(Socket);
         Send(&First, Socket, Big, sizeof(Big), AFD_OVERLAPPED, 0);
         Send(&Second, Socket, Fail ? Huge : Big, Fail ? sizeof(Huge) : sizeof(Big), AFD_OVERLAPPED, 0);
         FinishSend(Socket, STATUS_SUCCESS);
@@ -282,8 +284,8 @@ WaitingSends(VOID)
             HOST_CHECK(Socket->Send && !Socket->Disconnects && Held(Socket));
             while (Socket->Send)
                 FinishSend(Socket, STATUS_SUCCESS);
-            HOST_CHECK_MSG(Socket->SentLength == 1 + 2 * sizeof(Big), "%u bytes sent", Socket->SentLength);
-            HOST_CHECK(SentBig(Socket, 1) && SentBig(Socket, 1 + sizeof(Big)));
+            HOST_CHECK_MSG(Socket->SentLength == Filled + 2 * sizeof(Big), "%u bytes sent", Socket->SentLength);
+            HOST_CHECK(SentBig(Socket, Filled) && SentBig(Socket, Filled + sizeof(Big)));
             Ended(Socket, 1, TDI_DISCONNECT_RELEASE);
         }
         HOST_CHECK(!Held(Socket));
@@ -311,8 +313,10 @@ WaitingUrgentSend(VOID)
 {
     PTEST_SOCKET Socket = ConnectedSocket(0);
     CALL First, Second;
+    ULONG Length;
 
     Socket->HoldSends = TRUE;
+    Length = FillWindow(Socket) + sizeof(Big);
     Send(&First, Socket, Big, sizeof(Big), AFD_OVERLAPPED, 0);
     Send(&Second, Socket, "!", 1, AFD_OVERLAPPED, TDI_SEND_EXPEDITED);
     HOST_CHECK(Disconnect(Socket, AFD_DISCONNECT_SEND) == STATUS_SUCCESS && IsWaiting(&First) && IsWaiting(&Second));
@@ -321,7 +325,7 @@ WaitingUrgentSend(VOID)
     Socket->UrgentSends = 0;
     while (Socket->Send)
         FinishSend(Socket, STATUS_SUCCESS);
-    HOST_CHECK(Socket->UrgentSends == 1 && Socket->SentLength == sizeof(Big) + 1 && Socket->Sent[sizeof(Big)] == '!');
+    HOST_CHECK(Socket->UrgentSends == 1 && Socket->SentLength == Length + 1 && Socket->Sent[Length] == '!');
     Ended(Socket, 1, TDI_DISCONNECT_RELEASE);
     CloseSocket(Socket);
 }
@@ -433,9 +437,11 @@ static VOID
 WaitingParts(VOID)
 {
     PTEST_SOCKET Socket = ConnectedSocket(0);
+    ULONG Filled;
     CALL Call;
 
     Socket->HoldSends = TRUE;
+    Filled = FillWindow(Socket);
     Call.Buffers[0] = (AFD_WSABUF){ 0x3000, Big };
     Call.Buffers[1] = (AFD_WSABUF){ 0, Big };
     Call.Buffers[2] = (AFD_WSABUF){ sizeof(Big) - 0x3000, Big + 0x3000 };
@@ -449,7 +455,7 @@ WaitingParts(VOID)
     HOST_CHECK(!Socket->Fcb->PendingSendWindow);
     while (Socket->Send)
         FinishSend(Socket, STATUS_SUCCESS);
-    HOST_CHECK(Socket->SentLength == sizeof(Big) && !memcmp(Socket->Sent, Big, sizeof(Big)));
+    HOST_CHECK(Socket->SentLength == Filled + sizeof(Big) && SentBig(Socket, Filled));
     Ended(Socket, 1, TDI_DISCONNECT_RELEASE);
     CloseSocket(Socket);
 }

@@ -13,21 +13,21 @@ DoSyscallWithUnalignedStack(
 
 #ifdef _M_AMD64
 
-#define SVC_(name, argcount) GuiService##name,
+#define W32KSVC(Name, Args, Provider, Failure, Kind) GuiService##Name,
 enum
 {
-#include <w32ksvc64.h>
+#include <w32ksvc.h>
     GuiServiceCount
 };
-#undef SVC_
+#undef W32KSVC
 
 /* The values measured on Windows, by service name */
-#define SVC_FAILURE_(name, failure) [GuiService##name] = failure,
+#define W32KSVC(Name, Args, Provider, Failure, Kind) [GuiService##Name] = SERVICE_FAILURE_##Failure,
 static const UCHAR GuiServiceFailure[GuiServiceCount] =
 {
-#include <w32kfail.h>
+#include <w32ksvc.h>
 };
-#undef SVC_FAILURE_
+#undef W32KSVC
 
 static ULONG g_CallbackCount;
 

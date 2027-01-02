@@ -36,6 +36,7 @@ extern void func_CommandTemplate(void);
 extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
 extern void func_DesktopWallpaper(void);
+extern void func_CascadeVerbs(void);
 extern void func_DefaultContextMenu(void);
 extern void func_DesktopBackgroundMenu(void);
 extern void func_NewMenuRegistration(void);
@@ -102,6 +103,14 @@ extern void func_menu(void);
 extern void func_MenuBandEmptyFolder(void);
 extern void func_MenuBandKey(void);
 extern void func_MenuBandRules(void);
+extern void func_MenuBandSite(void);
+extern void func_MenuInput(void);
+extern void func_MenuMouse(void);
+extern void func_MenuPopupBar(void);
+extern void func_MergedFolder(void);
+extern void func_MenuBandLook(void);
+extern void func_MenuBandMenus(void);
+extern void func_MenuBandSystem(void);
 extern void func_OpenAs_RunDLL(void);
 extern void func_PathIsEqualOrSubFolder(void);
 extern void func_PathIsSlow(void);
@@ -248,6 +257,7 @@ const struct test winetest_testlist[] =
     { "ControlPanelItem", func_ControlPanelItem },
     { "CShellDesktop", func_CShellDesktop },
     { "DesktopWallpaper", func_DesktopWallpaper },
+    { "CascadeVerbs", func_CascadeVerbs },
     { "DefaultContextMenu", func_DefaultContextMenu },
     { "DesktopBackgroundMenu", func_DesktopBackgroundMenu },
     { "NewMenuRegistration", func_NewMenuRegistration },
@@ -314,6 +324,14 @@ const struct test winetest_testlist[] =
     { "MenuBandEmptyFolder", func_MenuBandEmptyFolder },
     { "MenuBandKey", func_MenuBandKey },
     { "MenuBandRules", func_MenuBandRules },
+    { "MenuBandSite", func_MenuBandSite },
+    { "MenuInput", func_MenuInput },
+    { "MenuMouse", func_MenuMouse },
+    { "MenuPopupBar", func_MenuPopupBar },
+    { "MergedFolder", func_MergedFolder },
+    { "MenuBandLook", func_MenuBandLook },
+    { "MenuBandMenus", func_MenuBandMenus },
+    { "MenuBandSystem", func_MenuBandSystem },
     //{ "OpenAs_RunDLL", func_OpenAs_RunDLL }, // Test hangs on Win 2003
     { "PathIsEqualOrSubFolder", func_PathIsEqualOrSubFolder },
     { "PathIsSlow", func_PathIsSlow },

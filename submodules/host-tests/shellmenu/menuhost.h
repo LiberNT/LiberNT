@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Compile the menu band of the shell and its toolbars on the host
+ * PURPOSE:     Compile the menu band of the shell on the host
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -66,7 +66,7 @@ static wchar_t *HostCopyWide(wchar_t *Target, const wchar_t *Source, size_t Coun
 #include <atlcom.h>
 #include <atlwin.h>
 #include <atlstr.h>
-#include "dll/win32/shell32/shellmenu/shellmenu.h"
+#include "dll/win32/shell32/shellmenu/menus.h"
 #include <commoncontrols.h>
 #include <shlwapi_undoc.h>
 #include <vssym32.h>
@@ -90,12 +90,54 @@ void operator delete(void *Memory) noexcept
 }
 void operator delete(void *Memory, size_t) noexcept { operator delete(Memory); }
 
+#ifdef HOST_MERGED_FOLDER
+#include "dll/win32/shell32/shellmenu/mergedfolder.cpp"
+#else
+#include "dll/win32/shell32/shellmenu/menuentry.cpp"
+#include "dll/win32/shell32/shellmenu/systemsource.cpp"
+#include "dll/win32/shell32/shellmenu/foldersource.cpp"
+#include "dll/win32/shell32/shellmenu/menulook.cpp"
+#include "dll/win32/shell32/shellmenu/menupane.cpp"
 #include "dll/win32/shell32/shellmenu/menuband.cpp"
-#include "dll/win32/shell32/shellmenu/menuselect.cpp"
-/* The macro takes the name of a method */
-#undef SubclassWindow
-#include "dll/win32/shell32/shellmenu/menutoolbar.cpp"
-#include "dll/win32/shell32/shellmenu/menutracking.cpp"
-#include "dll/win32/shell32/shellmenu/menuitems.cpp"
-#include "dll/win32/shell32/shellmenu/menufolder.cpp"
+#include "dll/win32/shell32/shellmenu/menuinput.cpp"
+#include "dll/win32/shell32/shellmenu/menuopen.cpp"
+#include "dll/win32/shell32/shellmenu/menutracker.cpp"
+#endif
 #undef long
+
+class HostModule : public ATL::CAtlModule
+{
+public:
+    HRESULT AddCommonRGSReplacements(IRegistrarBase *) override { return S_OK; }
+};
+static HostModule HostAtlModule;
+
+/* Each case has a process of its own: one that dies is one failure */
+static void HostRun(PCSTR Name, void (*Case)())
+{
+    static UINT *Shared = (UINT *)mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    int Status = 0;
+    pid_t Child;
+
+    fflush(stdout);
+    fflush(stderr);
+    Shared[0] = Shared[1] = Shared[2] = 0;
+    Child = fork();
+    if (!Child)
+    {
+        prctl(PR_SET_DUMPABLE, 0);
+        HostChecks = HostCheckFailures = 0;
+        Case();
+        HOST_CHECK_MSG(!HostObjects, "%d objects", HostObjects);
+        Shared[0] = HostChecks;
+        Shared[1] = HostCheckFailures;
+        Shared[2] = 1;
+        fflush(stderr);
+        _exit(0);
+    }
+    waitpid(Child, &Status, 0);
+    HostChecks += Shared[0];
+    HostCheckFailures += Shared[1];
+    HOST_CHECK_MSG(Shared[2] == 1, "%s ended with status %x", Name, Status);
+}
+#define HOST_RUN(Case) HostRun(#Case, Case)

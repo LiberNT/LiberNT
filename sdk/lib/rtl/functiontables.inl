@@ -162,7 +162,7 @@ SearchSortedEntries(
     _In_ ULONG64 Rva)
 {
     FUNCTION_TABLE_ENTRY *Entries = Table->FunctionTable, *Entry;
-    ULONG Low = 0, High = Table->EntryCount, Middle;
+    ULONG Low = 0, High = ReadULongAcquire(&Table->EntryCount), Middle;
 
     if (High == 0)
         return NULL;
@@ -193,9 +193,9 @@ SearchUnsortedEntries(
     _In_ ULONG64 Rva)
 {
     FUNCTION_TABLE_ENTRY *Entry = Table->FunctionTable;
-    ULONG Index;
+    ULONG Index, Count = ReadULongAcquire(&Table->EntryCount);
 
-    for (Index = 0; Index < Table->EntryCount; Index++, Entry++)
+    for (Index = 0; Index < Count; Index++, Entry++)
     {
         if (Rva >= Entry->BeginAddress && Rva < FUNCTION_TABLE_ENTRY_END(Table->BaseAddress, Entry))
             return Entry;
@@ -434,19 +434,12 @@ FUNCTION_TABLE_API(GrowFunctionTable)(
     _In_ DWORD NewEntryCount)
 {
     PDYNAMIC_FUNCTION_TABLE Table = DynamicTable;
-    BOOLEAN Shrinks;
 
-    if (Table->Type != RF_KERNEL_DYNAMIC)
+    if (Table->Type != RF_KERNEL_DYNAMIC || NewEntryCount < ReadULongNoFence(&Table->EntryCount))
         RtlRaiseStatus(STATUS_INVALID_PARAMETER);
 
-    RtlAcquireSRWLockExclusive(&FunctionTablesLock);
-    Shrinks = NewEntryCount < Table->EntryCount;
-    if (!Shrinks)
-        Table->EntryCount = NewEntryCount;
-    RtlReleaseSRWLockExclusive(&FunctionTablesLock);
-
-    if (Shrinks)
-        RtlRaiseStatus(STATUS_INVALID_PARAMETER);
+    /* No lock: a thread suspended in here must not block the stack walk of the thread that suspended it */
+    WriteULongRelease(&Table->EntryCount, NewEntryCount);
 }
 
 VOID

@@ -23,7 +23,6 @@ typedef struct _TEST_REQUEST
     ULONG QueuedBefore;
 } TEST_REQUEST;
 
-PKWIN32_POWEREVENT_CALLOUT PopEventCallout;
 POP_POWER_ACTION PopAction;
 
 static DRIVER_OBJECT Driver;
@@ -34,6 +33,8 @@ static PIRP Held[REQUESTS], Seen[REQUESTS];
 static ULONG RequestCount, ItemCount, ItemsRun, SeenCount, HeldCount;
 static BOOLEAN Hold, InDriver, InCallback;
 static LONG References;
+
+BOOLEAN NTAPI PsWin32CalloutsEstablished(VOID) { return FALSE; }
 
 VOID NTAPI
 ExQueueWorkItem(PWORK_QUEUE_ITEM Item, WORK_QUEUE_TYPE Type)

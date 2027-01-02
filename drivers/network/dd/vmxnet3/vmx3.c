@@ -39,7 +39,8 @@ static const NDIS_OID Vmx3SupportedOids[] =
     OID_802_3_PERMANENT_ADDRESS,
     OID_802_3_CURRENT_ADDRESS,
     OID_802_3_MULTICAST_LIST,
-    OID_802_3_MAXIMUM_LIST_SIZE
+    OID_802_3_MAXIMUM_LIST_SIZE,
+    OID_PNP_SET_POWER
 };
 
 static __inline ULONG
@@ -68,6 +69,16 @@ Vmx3WritePt(
     WRITE_REGISTER_ULONG((volatile ULONG *)(Adapter->Pt + Offset), Value);
 }
 
+_Requires_lock_held_(Adapter->CommandLock)
+static ULONG
+Vmx3CommandLocked(
+    _In_ PVMX3_ADAPTER Adapter,
+    _In_ ULONG Command)
+{
+    Vmx3WriteVd(Adapter, VMX3_VD_CMD, Command);
+    return Vmx3ReadVd(Adapter, VMX3_VD_CMD);
+}
+
 static ULONG
 Vmx3Command(
     _In_ PVMX3_ADAPTER Adapter,
@@ -76,8 +87,7 @@ Vmx3Command(
     ULONG Result;
 
     NdisAcquireSpinLock(&Adapter->CommandLock);
-    Vmx3WriteVd(Adapter, VMX3_VD_CMD, Command);
-    Result = Vmx3ReadVd(Adapter, VMX3_VD_CMD);
+    Result = Vmx3CommandLocked(Adapter, Command);
     NdisReleaseSpinLock(&Adapter->CommandLock);
     return Result;
 }
@@ -124,8 +134,10 @@ Vmx3ApplyRxMode(
 {
     Adapter->Shared->RxMode = Vmx3RxMode(Adapter->PacketFilter);
     KeMemoryBarrier();
+    NdisAcquireSpinLock(&Adapter->CommandLock);
     if (Adapter->Activated)
-        Vmx3Command(Adapter, VMX3_CMD_UPDATE_RX_MODE);
+        Vmx3CommandLocked(Adapter, VMX3_CMD_UPDATE_RX_MODE);
+    NdisReleaseSpinLock(&Adapter->CommandLock);
 }
 
 static VOID
@@ -162,27 +174,31 @@ Vmx3UpdateLink(
     _In_ PVMX3_ADAPTER Adapter,
     _In_ BOOLEAN Indicate)
 {
-    ULONG State = Vmx3Command(Adapter, VMX3_CMD_GET_LINK);
-    NDIS_MEDIA_CONNECT_STATE ConnectState;
-    ULONG64 LinkSpeed;
+    NDIS_MEDIA_CONNECT_STATE ConnectState = MediaConnectStateDisconnected;
+    ULONG64 LinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
+    BOOLEAN Changed;
+    ULONG State;
 
+    NdisAcquireSpinLock(&Adapter->CommandLock);
+    if (!Adapter->Activated)
+    {
+        NdisReleaseSpinLock(&Adapter->CommandLock);
+        return;
+    }
+
+    State = Vmx3CommandLocked(Adapter, VMX3_CMD_GET_LINK);
     if (State & 1)
     {
         ConnectState = MediaConnectStateConnected;
         LinkSpeed = (ULONG64)(State >> 16) * 1000000ULL;
     }
-    else
-    {
-        ConnectState = MediaConnectStateDisconnected;
-        LinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
-    }
 
-    if (ConnectState == Adapter->MediaConnectState && LinkSpeed == Adapter->LinkSpeed)
-        return;
-
+    Changed = ConnectState != Adapter->MediaConnectState || LinkSpeed != Adapter->LinkSpeed;
     Adapter->MediaConnectState = ConnectState;
     Adapter->LinkSpeed = LinkSpeed;
-    if (Indicate)
+    NdisReleaseSpinLock(&Adapter->CommandLock);
+
+    if (Changed && Indicate)
         Vmx3IndicateLinkState(Adapter);
 }
 
@@ -195,13 +211,28 @@ Vmx3EnableInterrupts(
     Vmx3WritePt(Adapter, VMX3_PT_IMR, 0);
 }
 
-static VOID
-Vmx3DisableInterrupts(
-    _In_ PVMX3_ADAPTER Adapter)
+static BOOLEAN NTAPI
+Vmx3StopInterrupts(
+    _In_ NDIS_HANDLE SynchronizeContext)
 {
+    PVMX3_ADAPTER Adapter = (PVMX3_ADAPTER)SynchronizeContext;
+
+    Adapter->Activated = FALSE;
     Adapter->Shared->IntrCtrl |= VMX3_IC_DISABLE_ALL;
     KeMemoryBarrier();
     Vmx3WritePt(Adapter, VMX3_PT_IMR, 1);
+    Vmx3ReadVd(Adapter, VMX3_VD_ICR);
+    return TRUE;
+}
+
+static VOID
+Vmx3UnmaskInterrupt(
+    _In_ PVMX3_ADAPTER Adapter)
+{
+    NdisAcquireSpinLock(&Adapter->CommandLock);
+    if (Adapter->Activated)
+        Vmx3WritePt(Adapter, VMX3_PT_IMR, 0);
+    NdisReleaseSpinLock(&Adapter->CommandLock);
 }
 
 static VOID
@@ -329,7 +360,8 @@ Vmx3CompleteTransmits(
     _In_ PVMX3_ADAPTER Adapter)
 {
     NdisAcquireSpinLock(&Adapter->TxLock);
-    while (Adapter->TxCompleted != Adapter->TxProduced)
+    ASSERT(Adapter->TxProduced - Adapter->TxCompleted < VMX3_TX_RING_SIZE);
+    while (Adapter->Activated && Adapter->TxCompleted != Adapter->TxProduced)
     {
         PVMX3_TX_COMP Completion = &Adapter->TxComp[Adapter->TxCompleted % VMX3_TX_RING_SIZE];
         ULONG Generation = ((Adapter->TxCompleted / VMX3_TX_RING_SIZE) & 1) ? 0 : VMX3_TXCD_GEN;
@@ -401,7 +433,7 @@ Vmx3QueueNetBufferList(
 
     if (Adapter->Paused)
         return NDIS_STATUS_PAUSED;
-    if (!Adapter->Activated || Adapter->MediaConnectState != MediaConnectStateConnected)
+    if (Adapter->MediaConnectState != MediaConnectStateConnected)
         return NDIS_STATUS_MEDIA_DISCONNECTED;
 
     for (NetBuffer = NET_BUFFER_LIST_FIRST_NB(NetBufferList); NetBuffer; NetBuffer = NET_BUFFER_NEXT_NB(NetBuffer))
@@ -418,6 +450,12 @@ Vmx3QueueNetBufferList(
         return NDIS_STATUS_INVALID_PACKET;
 
     NdisAcquireSpinLock(&Adapter->TxLock);
+    if (!Adapter->Activated)
+    {
+        NdisReleaseSpinLock(&Adapter->TxLock);
+        return NDIS_STATUS_MEDIA_DISCONNECTED;
+    }
+
     if (Adapter->TxProduced - Adapter->TxCompleted + Count > VMX3_TX_RING_SIZE - 1)
     {
         NdisReleaseSpinLock(&Adapter->TxLock);
@@ -476,11 +514,21 @@ Vmx3SetGeneralAttributes(
     _In_ PVMX3_ADAPTER Adapter)
 {
     NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES Attributes;
+    NDIS_PM_CAPABILITIES Power;
+
+    RtlZeroMemory(&Power, sizeof(Power));
+    Power.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    Power.Header.Revision = NDIS_PM_CAPABILITIES_REVISION_1;
+    Power.Header.Size = NDIS_SIZEOF_NDIS_PM_CAPABILITIES_REVISION_1;
+    Power.MinMagicPacketWakeUp = NdisDeviceStateUnspecified;
+    Power.MinPatternWakeUp = NdisDeviceStateUnspecified;
+    Power.MinLinkChangeWakeUp = NdisDeviceStateUnspecified;
 
     RtlZeroMemory(&Attributes, sizeof(Attributes));
     Attributes.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES;
-    Attributes.Header.Revision = NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES_REVISION_1;
-    Attributes.Header.Size = NDIS_SIZEOF_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES_REVISION_1;
+    Attributes.Header.Revision = NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES_REVISION_2;
+    Attributes.Header.Size = NDIS_SIZEOF_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES_REVISION_2;
+    Attributes.PowerManagementCapabilitiesEx = &Power;
     Attributes.MediaType = NdisMedium802_3;
     Attributes.PhysicalMediumType = NdisPhysicalMedium802_3;
     Attributes.MtuSize = VMX3_MTU;
@@ -560,12 +608,9 @@ Vmx3MapResources(
 }
 
 static NDIS_STATUS
-Vmx3ProbeDevice(
+Vmx3ResetDevice(
     _In_ PVMX3_ADAPTER Adapter)
 {
-    ULONG Low;
-    ULONG High;
-
     if (!(Vmx3ReadVd(Adapter, VMX3_VD_VRRS) & 1))
         return NDIS_STATUS_NOT_SUPPORTED;
     Vmx3WriteVd(Adapter, VMX3_VD_VRRS, 1);
@@ -575,6 +620,20 @@ Vmx3ProbeDevice(
     Vmx3WriteVd(Adapter, VMX3_VD_UVRS, 1);
 
     Vmx3Command(Adapter, VMX3_CMD_RESET_DEV);
+    return NDIS_STATUS_SUCCESS;
+}
+
+static NDIS_STATUS
+Vmx3ProbeDevice(
+    _In_ PVMX3_ADAPTER Adapter)
+{
+    NDIS_STATUS Status;
+    ULONG Low;
+    ULONG High;
+
+    Status = Vmx3ResetDevice(Adapter);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
 
     Low = Vmx3ReadVd(Adapter, VMX3_VD_MACL);
     High = Vmx3ReadVd(Adapter, VMX3_VD_MACH);
@@ -630,7 +689,6 @@ Vmx3AllocateDatapath(
     if (!Adapter->Dma)
         return NDIS_STATUS_RESOURCES;
 
-    RtlZeroMemory(Adapter->Dma, ROUND_TO_PAGES(VMX3_DMA_LENGTH));
     Adapter->TxRing = (PVMX3_TX_DESC)(Adapter->Dma + VMX3_DMA_TX_RING);
     Adapter->TxComp = (PVMX3_TX_COMP)(Adapter->Dma + VMX3_DMA_TX_COMP);
     Adapter->RxRing = (PVMX3_RX_DESC)(Adapter->Dma + VMX3_DMA_RX_RING);
@@ -718,6 +776,9 @@ Vmx3Activate(
     ULONG InterruptConfiguration;
     ULONG i;
 
+    ASSERT(!Adapter->Activated);
+    RtlZeroMemory(Adapter->Dma, VMX3_DMA_LENGTH);
+
     Queues->Tx.DescAddress = Base + VMX3_DMA_TX_RING;
     Queues->Tx.CompAddress = Base + VMX3_DMA_TX_COMP;
     Queues->Tx.NumDesc = VMX3_TX_RING_SIZE;
@@ -748,8 +809,6 @@ Vmx3Activate(
     Shared->IntrCtrl = VMX3_IC_DISABLE_ALL;
     Shared->RxMode = Vmx3RxMode(Adapter->PacketFilter);
 
-    Adapter->TxProduced = 0;
-    Adapter->TxCompleted = 0;
     Adapter->RxProduced = 0;
     Adapter->RxCompleted = 0;
     for (i = 0; i < VMX3_RX_RING_SIZE - 1; i++)
@@ -761,8 +820,12 @@ Vmx3Activate(
     if (Vmx3Command(Adapter, VMX3_CMD_ACTIVATE_DEV) != 0)
         return NDIS_STATUS_ADAPTER_NOT_FOUND;
 
-    Adapter->Activated = TRUE;
     Vmx3WritePt(Adapter, VMX3_PT_RXPROD, Adapter->RxProduced % VMX3_RX_RING_SIZE);
+    NdisAcquireSpinLock(&Adapter->TxLock);
+    Adapter->TxProduced = 0;
+    Adapter->TxCompleted = 0;
+    Adapter->Activated = TRUE;
+    NdisReleaseSpinLock(&Adapter->TxLock);
     return NDIS_STATUS_SUCCESS;
 }
 
@@ -770,13 +833,49 @@ static VOID
 Vmx3Deactivate(
     _In_ PVMX3_ADAPTER Adapter)
 {
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
     if (!Adapter->Activated)
         return;
 
-    Vmx3DisableInterrupts(Adapter);
+    NdisAcquireSpinLock(&Adapter->TxLock);
+    NdisAcquireSpinLock(&Adapter->CommandLock);
+    NdisMSynchronizeWithInterruptEx(Adapter->InterruptHandle, 0, Vmx3StopInterrupts, Adapter);
+    NdisReleaseSpinLock(&Adapter->CommandLock);
+    NdisReleaseSpinLock(&Adapter->TxLock);
+    KeFlushQueuedDpcs();
+    ASSERT(!Adapter->Activated);
+
     Vmx3Command(Adapter, VMX3_CMD_QUIESCE_DEV);
     Vmx3Command(Adapter, VMX3_CMD_RESET_DEV);
-    Adapter->Activated = FALSE;
+}
+
+static NDIS_STATUS
+Vmx3SetPower(
+    _In_ PVMX3_ADAPTER Adapter,
+    _In_ NDIS_DEVICE_POWER_STATE State)
+{
+    if (State < NdisDeviceStateD0 || State > NdisDeviceStateD3)
+        return NDIS_STATUS_INVALID_DATA;
+
+    if (State != NdisDeviceStateD0)
+    {
+        Vmx3Deactivate(Adapter);
+        return NDIS_STATUS_SUCCESS;
+    }
+
+    if (Adapter->Activated)
+        return NDIS_STATUS_SUCCESS;
+
+    if (Vmx3ResetDevice(Adapter) != NDIS_STATUS_SUCCESS || Vmx3Activate(Adapter) != NDIS_STATUS_SUCCESS)
+    {
+        DPRINT1("VMX3: the device does not start again after a low-power state\n");
+        return NDIS_STATUS_HARD_ERRORS;
+    }
+
+    Vmx3UpdateLink(Adapter, TRUE);
+    Vmx3EnableInterrupts(Adapter);
+    return NDIS_STATUS_SUCCESS;
 }
 
 static BOOLEAN NTAPI
@@ -819,6 +918,9 @@ Vmx3InterruptDpc(
         Budget = min(Budget, Throttle->MaxNblsToIndicate);
     }
 
+    if (!Adapter->Activated)
+        return;
+
     Events = *(volatile ULONG *)&Adapter->Shared->Ecr;
     if (Events)
     {
@@ -836,8 +938,7 @@ Vmx3InterruptDpc(
         return;
     }
 
-    if (Adapter->Activated)
-        Vmx3WritePt(Adapter, VMX3_PT_IMR, 0);
+    Vmx3UnmaskInterrupt(Adapter);
 }
 
 static NDIS_STATUS
@@ -1079,6 +1180,15 @@ Vmx3SetInformation(
             Adapter->MulticastCount = Length / ETH_LENGTH_OF_ADDRESS;
             OidRequest->DATA.SET_INFORMATION.BytesRead = Length;
             return NDIS_STATUS_SUCCESS;
+
+        case OID_PNP_SET_POWER:
+            if (Length < sizeof(NDIS_DEVICE_POWER_STATE))
+            {
+                OidRequest->DATA.SET_INFORMATION.BytesNeeded = sizeof(NDIS_DEVICE_POWER_STATE);
+                return NDIS_STATUS_INVALID_LENGTH;
+            }
+            OidRequest->DATA.SET_INFORMATION.BytesRead = sizeof(NDIS_DEVICE_POWER_STATE);
+            return Vmx3SetPower(Adapter, *(PNDIS_DEVICE_POWER_STATE)Buffer);
     }
 
     return NDIS_STATUS_NOT_SUPPORTED;
@@ -1235,12 +1345,8 @@ Vmx3CheckForHang(
 {
     PVMX3_ADAPTER Adapter = (PVMX3_ADAPTER)MiniportAdapterContext;
 
-    if (Adapter->Activated)
-    {
-        Vmx3UpdateLink(Adapter, TRUE);
-        Vmx3CompleteTransmits(Adapter);
-    }
-
+    Vmx3UpdateLink(Adapter, TRUE);
+    Vmx3CompleteTransmits(Adapter);
     return FALSE;
 }
 
