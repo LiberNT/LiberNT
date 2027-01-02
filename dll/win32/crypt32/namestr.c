@@ -32,14 +32,6 @@ typedef struct _NAME_WRITER
     DWORD Length;
 } NAME_WRITER, *PNAME_WRITER;
 
-typedef struct _NAME_TEXT
-{
-    PWSTR Text;
-    DWORD Length;
-    BOOL Encoded;
-    BOOL Empty;
-} NAME_TEXT, *PNAME_TEXT;
-
 static void
 WriteChar(PNAME_WRITER Writer, WCHAR Char)
 {
@@ -73,8 +65,8 @@ FinishText(PNAME_WRITER Writer)
     return Writer->Length + 1;
 }
 
-static BOOL
-GetValueText(const CERT_RDN_ATTR *Attribute, PNAME_TEXT Value)
+BOOL
+CRYPT_GetValueText(const CERT_RDN_ATTR *Attribute, PNAME_TEXT Value)
 {
     static const WCHAR Digits[] = L"0123456789ABCDEF";
     const BYTE *Data = Attribute->Value.pbData;
@@ -279,7 +271,7 @@ WriteName(PNAME_WRITER Writer, DWORD Encoding, DWORD Indent, const CERT_NAME_BLO
             WriteText(Writer, NameSeparator);
         for (j = 0; j < Rdn->cRDNAttr; j++)
         {
-            if (!GetValueText(&Rdn->rgRDNAttr[j], &Value))
+            if (!CRYPT_GetValueText(&Rdn->rgRDNAttr[j], &Value))
                 break;
             if (Xml)
                 WriteXmlAttribute(Writer, &Rdn->rgRDNAttr[j], &Value, j != 0);
