@@ -17,6 +17,7 @@
 #include <winreg.h>
 #include <wchar.h>
 #include <libernt/dwmframe.h>
+#include <apitest_dwmcall.h>
 
 #ifndef STATUS_INVALID_HANDLE
 #define STATUS_INVALID_HANDLE           ((NTSTATUS)0xC0000008L)
@@ -41,7 +42,6 @@ typedef HRESULT (WINAPI *PFN_DWMPDXGETWINDOWSHAREDSURFACE)(
     HWND, LUID, HMONITOR, DWORD, UINT *, HANDLE *, ULONGLONG *);
 typedef HRESULT (WINAPI *PFN_DWMPDXUPDATEWINDOWSHAREDSURFACE)(
     HWND, ULONGLONG, DWORD, HMONITOR, const RECT *);
-typedef DWORD_PTR (NTAPI *PFN_NTUSERCALLONEPARAM)(DWORD_PTR, DWORD);
 
 static PFN_DWMPDXGETWINDOWSHAREDSURFACE pDwmpDxGetWindowSharedSurface;
 static PFN_DWMPDXUPDATEWINDOWSHAREDSURFACE pDwmpDxUpdateWindowSharedSurface;
@@ -314,9 +314,6 @@ START_TEST(dwmdxabi)
        "the cancel flag must not collide with the 1-bit SyncType field, "
        "got 0x%08lX\n", (unsigned long)DWM_DX_UPDATE_CANCEL);
 
-    ok(DWM_ROUTINE_DXSURFACE == 0xfffe0017u,
-       "DWM_ROUTINE_DXSURFACE must stay 0xfffe0017, got 0x%08lX\n",
-       (unsigned long)DWM_ROUTINE_DXSURFACE);
     ok(DWM_FRAME_MAGIC == 0x384d5744u,
        "the frame magic must be 'DWM8' for CDD and app surfaces, got 0x%08lX\n",
        (unsigned long)DWM_FRAME_MAGIC);
@@ -1085,8 +1082,7 @@ START_TEST(dwmdxluid)
 /* The raw win32k exchange -- validation dwmapi cannot reach            */
 /* ------------------------------------------------------------------ */
 static void
-TestNativePublicationArguments(PFN_NTUSERCALLONEPARAM pNtUserCallOneParam,
-                               HWND Window, const LUID *Luid)
+TestNativePublicationArguments(HWND Window, const LUID *Luid)
 {
     DWM_DX_SURFACE_EXCHANGE Exchange;
     HANDLE ReadyEvent;
@@ -1117,7 +1113,7 @@ TestNativePublicationArguments(PFN_NTUSERCALLONEPARAM pNtUserCallOneParam,
     Exchange.Generation = 0xabcdef;
     Exchange.UpdateId = 0x123456;
 
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_HANDLE,
        "PUBLISH must reject a fabricated GPU share, got 0x%08lX\n", (unsigned long)Status);
     ok(Exchange.Generation == 0xabcdef && Exchange.UpdateId == 0x123456 &&
@@ -1125,15 +1121,15 @@ TestNativePublicationArguments(PFN_NTUSERCALLONEPARAM pNtUserCallOneParam,
        "rejected PUBLISH must preserve output identity and completion event\n");
 
     Exchange.Flags = DWM_DX_PUBLISH_PREMULTIPLIED;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_HANDLE,
        "premultiplied publication must validate resource ownership: 0x%08lX\n", (unsigned long)Status);
     Exchange.Flags = 0x80000000u;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_PARAMETER,
        "unknown native publication flags must be rejected: 0x%08lX\n", (unsigned long)Status);
     Exchange.Flags = DWM_DX_PUBLISH_SCANOUT;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_PARAMETER,
        "a scanout publication must be retained: 0x%08lX\n", (unsigned long)Status);
 
@@ -1142,7 +1138,7 @@ TestNativePublicationArguments(PFN_NTUSERCALLONEPARAM pNtUserCallOneParam,
     Exchange.UpdateRect.right = Exchange.Info.Width;
     Exchange.UpdateRect.bottom = Exchange.Info.Height;
     Exchange.Flags = 0;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_PARAMETER,
        "a window publication must match its client, got 0x%08lX\n", (unsigned long)Status);
     Exchange.Flags = DWM_DX_PUBLISH_LAYER;
@@ -1150,17 +1146,17 @@ TestNativePublicationArguments(PFN_NTUSERCALLONEPARAM pNtUserCallOneParam,
     Exchange.LayerOffsetY = 8;
     Exchange.LayerClip.right = Client.right;
     Exchange.LayerClip.bottom = Client.bottom;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_HANDLE,
        "a clipped layer larger than its client must validate resource ownership, got 0x%08lX\n",
        (unsigned long)Status);
     Exchange.LayerClip.left = Exchange.LayerClip.right + 1;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_PARAMETER,
        "an inverted layer clip must be rejected, got 0x%08lX\n", (unsigned long)Status);
     Exchange.LayerClip.left = 0;
     Exchange.Action = DWM_DX_SURFACE_PLACE;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_PARAMETER || Status == STATUS_NOT_FOUND,
        "PLACE must require the window's current layer, got 0x%08lX\n", (unsigned long)Status);
     Exchange.Action = DWM_DX_SURFACE_PUBLISH;
@@ -1173,28 +1169,28 @@ TestNativePublicationArguments(PFN_NTUSERCALLONEPARAM pNtUserCallOneParam,
     Exchange.Flags = 0;
 
     Exchange.Info.Pitch = Client.right * sizeof(ULONG);
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_PARAMETER,
        "native GPU publication must reject a supplied linear pitch, got 0x%08lX\n", (unsigned long)Status);
     Exchange.Info.Pitch = 0;
     Exchange.UpdateRect.right++;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_PARAMETER,
        "PUBLISH damage outside the client must be rejected, got 0x%08lX\n", (unsigned long)Status);
     Exchange.UpdateRect.right--;
     Exchange.UpdateRect.left = 1;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_PARAMETER,
        "native publication must require a complete client image, got 0x%08lX\n", (unsigned long)Status);
     Exchange.UpdateRect.left = 0;
     Exchange.Window = (ULONGLONG)(ULONG_PTR)GetDesktopWindow();
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_ACCESS_DENIED,
        "PUBLISH must reject a foreign-process window, got 0x%08lX\n", (unsigned long)Status);
 
     Exchange.Window = (ULONGLONG)(ULONG_PTR)Window;
     Exchange.Action = DWM_DX_SURFACE_ISSUE;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_PARAMETER,
        "a rejected PUBLISH must leave the window unregistered, got 0x%08lX\n", (unsigned long)Status);
     CloseHandle(ReadyEvent);
@@ -1202,7 +1198,6 @@ TestNativePublicationArguments(PFN_NTUSERCALLONEPARAM pNtUserCallOneParam,
 
 START_TEST(dwmdxntuser)
 {
-    PFN_NTUSERCALLONEPARAM pNtUserCallOneParam;
     DWM_DX_SURFACE_EXCHANGE Exchange;
     HMODULE Win32u;
     HWND Window;
@@ -1211,8 +1206,7 @@ START_TEST(dwmdxntuser)
 
     if (!RunningOnReactOS())
     {
-        skip("the DWM exchange rides a ReactOS-private NtUserCallOneParam "
-             "routine number\n");
+        skip("the DWM exchange rides a private escape\n");
         return;
     }
 
@@ -1225,15 +1219,14 @@ START_TEST(dwmdxntuser)
         return;
     }
 
-    pNtUserCallOneParam = (PFN_NTUSERCALLONEPARAM)
-        GetProcAddress(Win32u, "NtUserCallOneParam");
-    if (pNtUserCallOneParam == NULL)
+    RealExtEscape = FindExtEscape();
+    if (RealExtEscape == NULL)
     {
-        skip("win32u.dll does not export NtUserCallOneParam\n");
+        skip("win32u.dll does not export NtGdiExtEscape\n");
         return;
     }
 
-    Status = (NTSTATUS)pNtUserCallOneParam(0, DWM_ROUTINE_PRESENTED);
+    Status = CallCompositor(0, W32kDwmPresented);
     ok(Status == STATUS_ACCESS_DENIED,
        "Only the compositor may complete a flush barrier, got 0x%08lX\n",
        (unsigned long)Status);
@@ -1254,8 +1247,7 @@ START_TEST(dwmdxntuser)
     Exchange.Window = (ULONGLONG)(ULONG_PTR)Window;
     Exchange.AdapterLuid = Luid;
     Exchange.GlobalShare = 0xDEADBEEF;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange,
-                                           DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     if (Status == STATUS_DEVICE_NOT_READY)
     {
         skip("no compositor attached; the exchange refuses every action\n");
@@ -1270,8 +1262,7 @@ START_TEST(dwmdxntuser)
     Exchange.StructSize = sizeof(Exchange) - 4;
     Exchange.Action = DWM_DX_SURFACE_REGISTER;
     Exchange.Window = (ULONGLONG)(ULONG_PTR)Window;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange,
-                                           DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INFO_LENGTH_MISMATCH,
        "a mismatched StructSize must be STATUS_INFO_LENGTH_MISMATCH, got 0x%08lX\n",
        (unsigned long)Status);
@@ -1281,8 +1272,7 @@ START_TEST(dwmdxntuser)
     Exchange.Action = DWM_DX_SURFACE_CONSUMED;
     Exchange.SurfaceId = 0;
     Exchange.UpdateId = 1;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange,
-                                           DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_ACCESS_DENIED,
        "CONSUMED from a process other than the attached compositor must be "
        "STATUS_ACCESS_DENIED, got 0x%08lX\n", (unsigned long)Status);
@@ -1291,8 +1281,7 @@ START_TEST(dwmdxntuser)
     Exchange.StructSize = sizeof(Exchange);
     Exchange.Action = DWM_DX_SURFACE_REGISTER;
     Exchange.Window = 0;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange,
-                                           DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_HANDLE,
        "a zero window must be STATUS_INVALID_HANDLE, got 0x%08lX\n",
        (unsigned long)Status);
@@ -1301,8 +1290,7 @@ START_TEST(dwmdxntuser)
     Exchange.StructSize = sizeof(Exchange);
     Exchange.Action = DWM_DX_SURFACE_REGISTER;
     Exchange.Window = (ULONGLONG)(ULONG_PTR)GetDesktopWindow();
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange,
-                                           DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_ACCESS_DENIED,
        "a window owned by another process must be STATUS_ACCESS_DENIED, "
        "got 0x%08lX\n", (unsigned long)Status);
@@ -1311,8 +1299,7 @@ START_TEST(dwmdxntuser)
     Exchange.StructSize = sizeof(Exchange);
     Exchange.Action = 0x99;
     Exchange.Window = (ULONGLONG)(ULONG_PTR)Window;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange,
-                                           DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_PARAMETER || Status == STATUS_NOT_FOUND,
        "an unknown action must be refused, got 0x%08lX\n", (unsigned long)Status);
 
@@ -1328,8 +1315,7 @@ START_TEST(dwmdxntuser)
     Exchange.Info.Height = 240;
     Exchange.Info.Pitch = 320 * 4;
     Exchange.Info.Format = DWM_DX_FORMAT_B8G8R8A8_UNORM;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange,
-                                           DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_PARAMETER,
        "REGISTER with a zero global-share handle must be refused, got 0x%08lX\n",
        (unsigned long)Status);
@@ -1346,18 +1332,16 @@ START_TEST(dwmdxntuser)
     Exchange.Info.Height = 240;
     Exchange.Info.Pitch = 320 * 2;
     Exchange.Info.Format = DWM_DX_FORMAT_B8G8R8A8_UNORM;
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)&Exchange,
-                                           DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)&Exchange, W32kDwmDxSurface);
     ok(Status == STATUS_INVALID_PARAMETER,
        "REGISTER with a pitch that is not width * 4 must be refused, "
        "got 0x%08lX\n", (unsigned long)Status);
 
-    Status = (NTSTATUS)pNtUserCallOneParam((DWORD_PTR)(ULONG_PTR)0xDEADBEEF,
-                                           DWM_ROUTINE_DXSURFACE);
+    Status = CallCompositor((ULONG_PTR)0xDEADBEEF, W32kDwmDxSurface);
     ok(!NT_SUCCESS(Status),
        "an unreadable exchange pointer must be refused, got 0x%08lX\n",
        (unsigned long)Status);
 
-    TestNativePublicationArguments(pNtUserCallOneParam, Window, &Luid);
+    TestNativePublicationArguments(Window, &Luid);
     DestroyWindow(Window);
 }

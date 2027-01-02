@@ -377,6 +377,8 @@ WINECRYPT_CERTSTORE *CRYPT_ProvOpenStore(LPCSTR lpszStoreProvider,
 #ifdef __LIBERNT__
 BOOL CRYPT_EnableAutoResync(LONG *Enabled);
 DWORD CRYPT_FormatOid(const BYTE *Data, DWORD Size, char *Text);
+DWORD CRYPT_FormatNameOid(const BYTE *Data, DWORD Size, char *Text);
+BOOL CRYPT_AsnEncodeNameOid(const char *Text, BYTE *Encoded, DWORD *EncodedSize);
 BOOL CRYPT_AutoResync(LONG *Enabled, PFN_CERT_STORE_PROV_CONTROL Control, HCERTSTOREPROV Provider);
 BOOL CRYPT_RegStartEnum(PFN_CERT_STORE_PROV_CONTROL Control, HCERTSTOREPROV Provider, const context_t *Prev);
 HCERTSTORE CRYPT_OpenMissingSystemStore(PCWSTR Name, DWORD Flags);
@@ -440,6 +442,11 @@ void CRYPT_ConvertKeyContext(const struct store_CERT_KEY_CONTEXT *src, CERT_KEY_
 
 DWORD cert_name_to_str_with_indent(DWORD dwCertEncodingType, DWORD indent,
  const CERT_NAME_BLOB *pName, DWORD dwStrType, LPWSTR psz, DWORD csz);
+#ifdef __LIBERNT__
+BOOL WINAPI CRYPT_FormatName(DWORD dwCertEncodingType, DWORD dwFormatType,
+ DWORD dwFormatStrType, void *pFormatStruct, LPCSTR lpszStructType,
+ const BYTE *pbEncoded, DWORD cbEncoded, void *pbFormat, DWORD *pcbFormat);
+#endif
 
 /**
  *  Context functions

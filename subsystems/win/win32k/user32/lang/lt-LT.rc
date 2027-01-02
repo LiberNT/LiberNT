@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     lt-LT resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine lt.po translation
+ */
+
+LANGUAGE LANG_LITHUANIAN, SUBLANG_NEUTRAL
+
+SYSMENU MENU
+{
+    MENUITEM "&Atkurti", 61728
+    MENUITEM "Pe&rkelti", 61456
+    MENUITEM "D&ydis", 61440
+    MENUITEM "Su&skleisti", 61472
+    MENUITEM "Pa&didinti", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Užverti\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Atkurti", 61728
+    MENUITEM "Pe&rkelti", 61456
+    MENUITEM "D&ydis", 61440
+    MENUITEM "Su&skleisti", 61472
+    MENUITEM "Pa&didinti", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Užverti\tVald+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "Ki&tas\tVald+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Atšaukti", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Iškirpti", WM_CUT
+        MENUITEM "&Kopijuoti", WM_COPY
+        MENUITEM "Į&dėti", WM_PASTE
+        MENUITEM "&Šalinti", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Pažymėti &viską", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Klaida"
+    IDS_MDI_MOREWINDOWS "&Daugiau langų..."
+    IDS_STRING_OK, "Gerai"
+    IDS_STRING_CANCEL, "Atsisakyti"
+    IDS_STRING_ABORT, "Nut&raukti"
+    IDS_STRING_RETRY, "&Pakartoti"
+    IDS_STRING_IGNORE, "N&epaisyti"
+    IDS_STRING_YES, "&Taip"
+    IDS_STRING_NO, "&Ne"
+    IDS_STRING_CLOSE, "&Užverti"
+    IDS_STRING_HELP, "Žinynas"
+    IDS_STRING_TRYAGAIN, "&Mėginti vėl"
+    IDS_STRING_CONTINUE, "Tę&sti"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Išrinkti langą"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "Gerai", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Atsisakyti", IDCANCEL, 120, 100, 35, 14
+END

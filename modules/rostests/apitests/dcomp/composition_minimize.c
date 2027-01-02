@@ -340,7 +340,8 @@ CreateBelowWindow(VOID)
         Class.hbrBackground = CreateSolidBrush(RGB(0, 160, 0));
         RegisterClassW(&Class);
     }
-    Below = CreateWindowExW(0, Class.lpszClassName, NULL, WS_POPUP,
+    /* Topmost, like the window above it, so that no other program's window covers the test */
+    Below = CreateWindowExW(WS_EX_TOPMOST, Class.lpszClassName, NULL, WS_POPUP,
                             WINDOW_X - 20, WINDOW_Y + WINDOW_HEIGHT - 60, 120, 80, NULL, NULL, Class.hInstance, NULL);
     ok(Below != NULL, "CreateWindowExW (below) failed, error %lu\n", GetLastError());
     if (Below)
@@ -363,7 +364,7 @@ CreateMinimizeWindow(VOID)
     Class.hCursor = LoadCursorW(NULL, (PCWSTR)IDC_ARROW);
     Class.lpszClassName = L"CompositionMinimize";
     RegisterClassW(&Class);
-    Window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, Class.lpszClassName, L"composition minimize",
+    Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, Class.lpszClassName, L"composition minimize",
                              WS_OVERLAPPEDWINDOW | WS_VISIBLE, WINDOW_X, WINDOW_Y, WINDOW_WIDTH, WINDOW_HEIGHT,
                              NULL, NULL, Class.hInstance, NULL);
     ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());

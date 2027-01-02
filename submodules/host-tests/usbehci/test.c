@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "drivers/usb/usbehci/usbehci.h"
+#include "drivers/usb/usbehci/ehci.h"
 #include <hostrt.h>
 
 /* Tegra 3 USB2 controller (TRM DP-05644-001_v03p, 21.5.1): capability registers at 0x100, USBCMD at 0x130,

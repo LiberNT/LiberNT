@@ -46,6 +46,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(listbox);
 #define LB_TIMER_ID  2
 #ifdef __LIBERNT__
 #define LB_SEARCH_TIMER_ID  3
+/* user32 exports no system timer calls, so the list box timers are window timers */
+#define SetSystemTimer SetTimer
+#define KillSystemTimer KillTimer
 #endif
 
 /* flag listbox changed while setredraw false - internal style */
@@ -758,10 +761,7 @@ static void LISTBOX_SetRedraw( LB_DESCR *descr, BOOL on )
         {     /* page was changed while setredraw false, refresh automatically */
             InvalidateRect(descr->self, NULL, TRUE);
             if ((descr->top_item + descr->page_size) > descr->nb_items)
-            {      /* reset top of page if less than number of items/page */
-                descr->top_item = descr->nb_items - descr->page_size;
-                if (descr->top_item < 0) descr->top_item = 0;
-            }
+                descr->top_item = LISTBOX_GetMaxTopIndex(descr);
             descr->style &= ~LBS_DISPLAYCHANGED;
         }
         LISTBOX_UpdateScroll( descr );
@@ -2175,8 +2175,8 @@ static LRESULT LISTBOX_HandleLButtonDown( LB_DESCR *descr, DWORD keys, INT x, IN
                             MAKELPARAM( x, y ) );
     }
 
-    descr->captured = TRUE;
     SetCapture( descr->self );
+    descr->captured = TRUE;
 
     if (descr->style & (LBS_EXTENDEDSEL | LBS_MULTIPLESEL))
     {
@@ -3191,14 +3191,18 @@ static LRESULT CALLBACK LISTBOX_WindowProc( HWND hwnd, UINT msg, WPARAM wParam, 
     case WM_CHAR:
         return LISTBOX_HandleChar( descr, wParam );
 
-    case WM_SYSTIMER:
 #ifdef __LIBERNT__
+    case WM_TIMER:
         if (wParam == LB_SEARCH_TIMER_ID)
         {
             KillSystemTimer( descr->self, LB_SEARCH_TIMER_ID );
             descr->search_len = 0;
             return 0;
         }
+        if (wParam != LB_TIMER_ID)
+            break;
+#else
+    case WM_SYSTIMER:
 #endif
         return LISTBOX_HandleSystemTimer( descr );
     case WM_ERASEBKGND:

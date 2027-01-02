@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     ro-RO resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine ro.po translation
+ */
+
+LANGUAGE LANG_ROMANIAN, SUBLANG_NEUTRAL
+
+SYSMENU MENU
+{
+    MENUITEM "&Restaurează", 61728
+    MENUITEM "&Mută", 61456
+    MENUITEM "M&ărime", 61440
+    MENUITEM "Mi&nimizează", 61472
+    MENUITEM "Ma&ximizează", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Închide\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Restaurează", 61728
+    MENUITEM "&Mută", 61456
+    MENUITEM "M&ărime", 61440
+    MENUITEM "Mi&nimizează", 61472
+    MENUITEM "Ma&ximizează", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Închide\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "Înain&te\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Refă", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Taie", WM_CUT
+        MENUITEM "&Copiază", WM_COPY
+        MENUITEM "&Inserează", WM_PASTE
+        MENUITEM "&Șterge", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Selecte&ază tot", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Eroare"
+    IDS_MDI_MOREWINDOWS "&Mai multe ferestre..."
+    IDS_STRING_OK, "OK"
+    IDS_STRING_CANCEL, "Renunță"
+    IDS_STRING_ABORT, "&Anulează"
+    IDS_STRING_RETRY, "R&eîncearcă"
+    IDS_STRING_IGNORE, "&Ignoră"
+    IDS_STRING_YES, "&Da"
+    IDS_STRING_NO, "&Nu"
+    IDS_STRING_CLOSE, "În&chide"
+    IDS_STRING_HELP, "&Ajutor"
+    IDS_STRING_TRYAGAIN, "&Încearcă din nou"
+    IDS_STRING_CONTINUE, "&Continuă"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Selectare fereastră"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Renunță", IDCANCEL, 120, 100, 35, 14
+END

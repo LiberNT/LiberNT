@@ -630,6 +630,10 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE 
             memcpy(Call->Input, Output, min(OutputLength, sizeof(Call->Input)));
             Information = 5;
             break;
+        case IOCTL_AFD_END_REQUEST:
+            HOST_CHECK(InputLength == sizeof(ULONG));
+            Information = *(const ULONG *)Input;
+            break;
         case IOCTL_AFD_GET_PENDING_CONNECT_DATA:
             Information = 24;
             if (OutputLength == 24)

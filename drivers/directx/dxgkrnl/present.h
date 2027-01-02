@@ -26,6 +26,7 @@
 
 #pragma once
 
+#include <libernt/dwmframe.h>
 #include "present_contract_core.h"
 #include "present_dma_core.h"
 
@@ -270,6 +271,9 @@ typedef struct _DXGKRNL_PRESENT_ENTRY
     struct _DXGKRNL_PRESENT_QUEUE  *CrossAdapterQueue;
     ULONG                           CrossAdapterWidth;
     ULONG                           CrossAdapterHeight;
+    /* What the frame shows at another place than the one before; its dirty rectangles cover it as well. */
+    ULONG                           MoveCount;
+    DWM_MOVE_RECT                   Moves[DWM_PRESENT_MAX_MOVES];
 
     /* An ordered MMIO flip is armed and confirmed by its queue's flip
      * drainer. That drainer and the context-order release each own one

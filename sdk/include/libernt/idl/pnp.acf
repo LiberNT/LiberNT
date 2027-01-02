@@ -1,5 +1,5 @@
 [
-    explicit_handle
+    explicit_handle, strict_context_handle
 ]
 interface pnp
 {

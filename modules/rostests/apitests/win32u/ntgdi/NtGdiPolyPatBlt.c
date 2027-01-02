@@ -7,6 +7,17 @@
 
 #include "../win32nt.h"
 
+typedef struct _POLYPATBLT
+{
+    INT nXLeft;
+    INT nYLeft;
+    INT nWidth;
+    INT nHeight;
+    HBRUSH hBrush;
+} POLYPATBLT, *PPOLYPATBLT;
+
+W32KAPI BOOL WINAPI NtGdiPolyPatBlt(HDC hdc, DWORD rop, PPOLYPATBLT polys, DWORD count, DWORD mode);
+
 static void
 Test_NoSurface(void)
 {

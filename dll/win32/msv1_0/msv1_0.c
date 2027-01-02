@@ -1525,7 +1525,10 @@ LsaApLogonUserEx2(IN PLSA_CLIENT_REQUEST ClientRequest,
     DWORD ComputerNameSize;
     BOOL SpecialAccount = FALSE;
     UCHAR LogonPassHash;
-    PUNICODE_STRING ErasePassword = NULL;
+    WCHAR PasswordData[MAXUCHAR / sizeof(WCHAR) + 1];
+    UNICODE_STRING Password;
+    UNICODE_STRING SubmitPassword = { 0 };
+    BOOLEAN ErasePassword = FALSE;
     PLOGON_LIST_ENTRY LogonEntry = NULL;
     BOOLEAN WellKnownLogon = FALSE, ExistingLogon = FALSE;
     BOOLEAN PlainNetwork;
@@ -1654,18 +1657,25 @@ LsaApLogonUserEx2(IN PLSA_CLIENT_REQUEST ClientRequest,
         if (!NtlmFixupAndValidateUStr(&LogonInfo->Password, ProtocolSubmitBuffer, ClientBufferBase, SubmitBufferSize))
             return STATUS_INVALID_PARAMETER;
 
+        if (LogonInfo->Password.Length != 0 &&
+            (ULONG_PTR)LogonInfo->Password.Buffer < (ULONG_PTR)(LogonInfo + 1))
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+
+        ASSERT(LogonInfo->Password.Length <= sizeof(PasswordData));
+        SubmitPassword = LogonInfo->Password;
+        RtlInitEmptyUnicodeString(&Password, PasswordData, sizeof(PasswordData));
+        RtlCopyUnicodeString(&Password, &SubmitPassword);
+
         /* Decode password */
         if (LogonPassHash > 0)
         {
-            RtlRunDecodeUnicodeString(LogonPassHash, &LogonInfo->Password);
+            RtlRunDecodeUnicodeString(LogonPassHash, &Password);
         }
 
         /* ErasePassword will be "erased" before we return */
-        ErasePassword = &LogonInfo->Password;
-
-        Status = RtlValidateUnicodeString(0, &LogonInfo->Password);
-        if (!NT_SUCCESS(Status))
-            return STATUS_INVALID_PARAMETER;
+        ErasePassword = TRUE;
 
         LogonUserName = &LogonInfo->UserName;
         LogonDomain = &LogonInfo->LogonDomainName;
@@ -1673,7 +1683,7 @@ LsaApLogonUserEx2(IN PLSA_CLIENT_REQUEST ClientRequest,
         if (LogonDomain->Length == sizeof(WCHAR) && LogonDomain->Buffer[0] == L'.')
             LogonDomain = &ComputerName;
         LogonPwdData.IsNetwork = FALSE;
-        LogonPwdData.PlainPwd = &LogonInfo->Password;
+        LogonPwdData.PlainPwd = &Password;
         LogonPwdData.ComputerName = &ComputerName;
 
         if (!PlainNetwork &&
@@ -1864,7 +1874,8 @@ done:
     /* Erase password */
     if (ErasePassword)
     {
-        RtlEraseUnicodeString(ErasePassword);
+        RtlSecureZeroMemory(PasswordData, sizeof(PasswordData));
+        RtlEraseUnicodeString(&SubmitPassword);
     }
 
     /* Update the logon time/count or the bad password time/count */

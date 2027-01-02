@@ -329,8 +329,8 @@ CheckEvents(void)
 {
     Reset();
     State[0] = AFD_EVENT_CONNECT;
-    State[1] = AFD_EVENT_CONNECT;
-    Shared[1].NonBlocking = 1;
+    State[1] = AFD_EVENT_CONNECT | AFD_EVENT_SEND;
+    Shared[0].NonBlocking = Shared[1].NonBlocking = 1;
     FillSet(&Write, 0, 2);
     CheckSelect("connected", NULL, 2, 1, 0);
     CheckSet("connected", "write", &Write, 1, 1);

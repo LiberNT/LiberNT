@@ -261,6 +261,10 @@ SampCheckAccountNameInDomain(IN PSAM_DB_OBJECT DomainObject,
                              IN LPCWSTR lpAccountName);
 
 NTSTATUS
+SampConvertSidToString(IN PSID Sid,
+                       OUT LPWSTR *String);
+
+NTSTATUS
 SampRemoveMemberFromAllAliases(IN PSAM_DB_OBJECT DomainObject,
                                IN PRPC_SID MemberSid);
 

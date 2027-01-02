@@ -122,7 +122,7 @@ ResolveSolidFallbackColor(const DWM_WIN *Window)
     BOOL Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
     BOOL Dark = IsBackdropDark(Window);
 
-    if (Window->CaptionColor != DWM_COLOR_DEFAULT &&
+    if (DWM_COLOR_IS_SET(Window->CaptionColor) &&
         Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT)
     {
         return (COLORREF)Window->CaptionColor;

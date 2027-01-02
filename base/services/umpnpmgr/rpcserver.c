@@ -174,7 +174,7 @@ NtStatusToCrError(NTSTATUS Status)
 }
 
 
-static VOID
+static BOOL
 SplitDeviceInstanceID(IN LPWSTR pszDeviceInstanceID,
                       OUT LPWSTR pszEnumerator,
                       OUT LPWSTR pszDevice,
@@ -185,6 +185,9 @@ SplitDeviceInstanceID(IN LPWSTR pszDeviceInstanceID,
     LPWSTR lpDevice = NULL;
     LPWSTR lpInstance = NULL;
     LPWSTR ptr;
+
+    if (wcslen(pszDeviceInstanceID) >= MAX_DEVICE_ID_LEN)
+        return FALSE;
 
     wcscpy(szLocalDeviceInstanceID, pszDeviceInstanceID);
 
@@ -216,6 +219,8 @@ SplitDeviceInstanceID(IN LPWSTR pszDeviceInstanceID,
 
     if (lpInstance != NULL)
         wcscpy(pszInstance, lpInstance);
+
+    return TRUE;
 }
 
 
@@ -1482,7 +1487,8 @@ GetDeviceInstanceList(
         if (dwError != ERROR_SUCCESS)
             break;
 
-        wsprintf(szPathBuffer, L"%s\\%s", pszDevice, szInstanceBuffer);
+        if ((ULONG)swprintf(szPathBuffer, ARRAYSIZE(szPathBuffer), L"%s\\%s", pszDevice, szInstanceBuffer) >= ARRAYSIZE(szPathBuffer))
+            continue;
         DPRINT("Path: %S\n", szPathBuffer);
 
         dwPathLength = wcslen(szPathBuffer) + 1;
@@ -1554,7 +1560,8 @@ GetEnumeratorInstanceList(
         if (dwError != ERROR_SUCCESS)
             break;
 
-        wsprintf(szPathBuffer, L"%s\\%s", pszEnumerator, szDeviceBuffer);
+        if ((ULONG)swprintf(szPathBuffer, ARRAYSIZE(szPathBuffer), L"%s\\%s", pszEnumerator, szDeviceBuffer) >= ARRAYSIZE(szPathBuffer))
+            continue;
         DPRINT("Path: %S\n", szPathBuffer);
 
         dwPathLength = dwRemainingLength;
@@ -1675,10 +1682,13 @@ PNP_GetDeviceList(
     }
     else if (ulFlags & CM_GETIDLIST_FILTER_ENUMERATOR)
     {
-        SplitDeviceInstanceID(pszFilter,
-                              szEnumerator,
-                              szDevice,
-                              szInstance);
+        if (!SplitDeviceInstanceID(pszFilter,
+                                   szEnumerator,
+                                   szDevice,
+                                   szInstance))
+        {
+            return CR_INVALID_DATA;
+        }
 
         if (*szEnumerator != UNICODE_NULL && *szDevice != UNICODE_NULL)
         {
@@ -1945,7 +1955,8 @@ GetEnumeratorInstanceListSize(
         if (dwError != ERROR_SUCCESS)
             break;
 
-        wsprintf(szPathBuffer, L"%s\\%s", pszEnumerator, szDeviceBuffer);
+        if ((ULONG)swprintf(szPathBuffer, ARRAYSIZE(szPathBuffer), L"%s\\%s", pszEnumerator, szDeviceBuffer) >= ARRAYSIZE(szPathBuffer))
+            continue;
         DPRINT("Path: %S\n", szPathBuffer);
 
         ret = GetDeviceInstanceListSize(szPathBuffer, &dwBufferLength);
@@ -2045,10 +2056,13 @@ PNP_GetDeviceListSize(
     }
     else if (ulFlags & CM_GETIDLIST_FILTER_ENUMERATOR)
     {
-        SplitDeviceInstanceID(pszFilter,
-                              szEnumerator,
-                              szDevice,
-                              szInstance);
+        if (!SplitDeviceInstanceID(pszFilter,
+                                   szEnumerator,
+                                   szDevice,
+                                   szInstance))
+        {
+            return CR_INVALID_DATA;
+        }
 
         if (*szEnumerator != UNICODE_NULL && *szDevice != UNICODE_NULL)
         {
@@ -3370,10 +3384,13 @@ CreateDeviceInstance(
     LONG lError;
 
     /* Split the instance ID */
-    SplitDeviceInstanceID(pszDeviceID,
-                          szEnumerator,
-                          szDevice,
-                          szInstance);
+    if (!SplitDeviceInstanceID(pszDeviceID,
+                               szEnumerator,
+                               szDevice,
+                               szInstance))
+    {
+        return CR_INVALID_DEVICE_ID;
+    }
 
     /* Open or create the enumerator key */
     lError = RegCreateKeyExW(hEnumKey,
@@ -3504,8 +3521,11 @@ GenerateDeviceID(
         if (dwInstanceNumber >= 10000)
             return CR_FAILURE;
 
-        _swprintf(szGeneratedInstance, L"ROOT\\%ls\\%04lu",
-                  pszDeviceID, dwInstanceNumber);
+        if ((ULONG)swprintf(szGeneratedInstance, ARRAYSIZE(szGeneratedInstance), L"ROOT\\%ls\\%04lu",
+                            pszDeviceID, dwInstanceNumber) >= ARRAYSIZE(szGeneratedInstance))
+        {
+            return CR_INVALID_DEVICE_ID;
+        }
 
         /* Try to open the enum key of the device instance */
         dwError = RegOpenKeyEx(hEnumKey, szGeneratedInstance, 0, KEY_QUERY_VALUE, &hKey);
@@ -3517,7 +3537,7 @@ GenerateDeviceID(
     }
 
     /* pszDeviceID is an out parameter too for generated IDs */
-    if (wcslen(szGeneratedInstance) > ulLength)
+    if (wcslen(szGeneratedInstance) >= ulLength)
     {
         ret = CR_BUFFER_SMALL;
     }
@@ -3566,6 +3586,9 @@ PNP_CreateDevInst(
         if (ret != CR_SUCCESS)
             return ret;
     }
+
+    if (wcslen(pszDeviceID) >= MAX_DEVICE_ID_LEN)
+        return CR_INVALID_DEVICE_ID;
 
     _wcsupr(pszDeviceID);
 
