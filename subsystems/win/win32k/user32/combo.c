@@ -1687,7 +1687,11 @@ static void COMBO_MouseMove( LPHEADCOMBO lphc, WPARAM wParam, LPARAM lParam )
        if( CB_GETTYPE(lphc) == CBS_DROPDOWN ) CBUpdateLBox( lphc, TRUE );
 
        /* hand over pointer tracking */
+#ifdef __LIBERNT__
+       SendMessageW(lphc->hWndLBox, WM_LBUTTONDOWN, wParam, MAKELPARAM(pt.x, pt.y));
+#else
        SendMessageW(lphc->hWndLBox, WM_LBUTTONDOWN, wParam, lParam);
+#endif
    }
 }
 

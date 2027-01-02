@@ -10,6 +10,8 @@ extern void func_ButtonBoxPlacement(void);
 extern void func_ButtonClickPoint(void);
 extern void func_ClassModule(void);
 extern void func_ComboCloseSelect(void);
+extern void func_ComboOpenClick(void);
+extern void func_ComboTextRepaint(void);
 extern void func_ControlBackground(void);
 extern void func_EditCreateNotify(void);
 extern void func_ButtonImeContext(void);
@@ -90,6 +92,8 @@ const struct test winetest_testlist[] =
     { "ButtonClickPoint", func_ButtonClickPoint },
     { "ClassModule", func_ClassModule },
     { "ComboCloseSelect", func_ComboCloseSelect },
+    { "ComboOpenClick", func_ComboOpenClick },
+    { "ComboTextRepaint", func_ComboTextRepaint },
     { "ControlBackground", func_ControlBackground },
     { "EditCreateNotify", func_EditCreateNotify },
     { "ButtonImeContext", func_ButtonImeContext },

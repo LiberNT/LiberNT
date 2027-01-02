@@ -10,6 +10,8 @@ list(APPEND SOURCE
     ButtonThemeHandle.c
     ClassModule.c
     ComboCloseSelect.c
+    ComboOpenClick.c
+    ComboTextRepaint.c
     ControlBackground.c
     DialogButtonHeight.c
     DllGetVersion.c
