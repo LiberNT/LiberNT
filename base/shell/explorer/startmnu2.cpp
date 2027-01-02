@@ -11,8 +11,8 @@
 #include <libernt/dwmframe.h>
 #include <libernt/roundshape.h>
 #include <shellframe.h>
+#include "startmnusearchengine.h"
 
-#define SM2_KEY             L"Software\\ReactOS\\StartMenu2"
 #define SM2_RECENT_LINK_KEY L"Software\\ReactOS\\StartMenu2\\RecentApps\\Links"
 #define SM2_RECENT_EXE_KEY  L"Software\\ReactOS\\StartMenu2\\RecentApps\\Executables"
 
@@ -37,6 +37,8 @@ enum
 {
     SM2_TIMER_ANIM = 1,
     SM2_TIMER_WARM = 2,
+    SM2_TIMER_SHELLREFRESH = 3,
+    SM2_TIMER_NOTIFYREGISTER = 4,
     SM2_IDC_SEARCH = 1000,
     SM2_GRID_COLUMNS = 5,
     SM2_HOT_ROWS = 6,
@@ -654,14 +656,53 @@ BOOL StartMenu2_Execute(IN PCWSTR pszVerb, IN PCWSTR pszFile)
     return SM2ExecuteOnPanel(&Info);
 }
 
+static HICON
+SM2LoadItemIcon(const SM2ITEM *pItem, BOOL bLarge)
+{
+    SHFILEINFOW sfi;
+    UINT Flags = SHGFI_ICON | (bLarge ? SHGFI_LARGEICON : SHGFI_SMALLICON);
+
+    ZeroMemory(&sfi, sizeof(sfi));
+    if (pItem->Pidl)
+    {
+        SHGetFileInfoW((LPCWSTR)pItem->Pidl, 0, &sfi, sizeof(sfi), Flags | SHGFI_PIDL);
+    }
+    if (!sfi.hIcon)
+        SHGetFileInfoW(pItem->szPath, 0, &sfi, sizeof(sfi), Flags);
+    return sfi.hIcon;
+}
+
+static CSM2SearchEngine *g_SM2SearchEngine = NULL;
+
 static VOID
 SM2LaunchItem(SM2ITEM *pItem)
 {
+    BOOL Launched = FALSE;
+
     if (!pItem || pItem->bFolder)
         return;
 
-    if (StartMenu2_Execute(NULL, pItem->szPath) && GetAdvancedBool(L"Start_TrackProgs", TRUE))
-        SM2SetLastUsed(SM2_RECENT_LINK_KEY, pItem->szPath);
+    if (pItem->Pidl)
+    {
+        SHELLEXECUTEINFOW sei;
+        ZeroMemory(&sei, sizeof(sei));
+        sei.cbSize = sizeof(sei);
+        sei.fMask = SEE_MASK_IDLIST;
+        sei.lpIDList = pItem->Pidl;
+        sei.nShow = SW_SHOWNORMAL;
+        Launched = SM2ExecuteOnPanel(&sei);
+    }
+    else
+    {
+        Launched = StartMenu2_Execute(NULL, pItem->szPath);
+    }
+    if (Launched)
+    {
+        if (GetAdvancedBool(L"Start_TrackProgs", TRUE))
+            SM2SetLastUsed(SM2_RECENT_LINK_KEY, pItem->szPath);
+        if (g_SM2SearchEngine)
+            g_SM2SearchEngine->NoteLaunch(pItem->szName);
+    }
 }
 
 static DWORD
@@ -1362,6 +1403,7 @@ public:
     SIZE_T m_nPinned;
     CAtlArray<SM2ITEM*> m_RecentFiles;
     CAtlArray<SM2ITEM*> m_Results;
+    CAtlArray<SM2ITEM*> m_SearchItems;
     CAtlArray<SM2ITEM*> m_TreeVis;
     CAtlArray<int> m_TreeDepth;
     CAtlArray<SM2ROW> m_Rows;
@@ -1381,6 +1423,7 @@ public:
 
     int m_iHot, m_iSel, m_iPressed;
     HOTANIM m_Hot[SM2_HOT_ROWS];
+    HOTANIM m_HotIn, m_HotOut;
 
     int m_AnimPhase;
     ULONGLONG m_AnimT0;
@@ -1421,6 +1464,10 @@ public:
     HBRUSH m_hbrEzInput;
     RECT m_rcFoot;
     RECT m_rcEzList;
+    CSM2SearchEngine m_SearchEngine;
+    UINT m_SearchRequestId;
+    BOOL m_SearchResultsFinal;
+    ULONG m_ShellNotifyId;
 
     CStartMenu2Wnd() :
         m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_szRun(), m_RightW(0),
@@ -1435,17 +1482,20 @@ public:
         m_bTracking(FALSE), m_bInContextMenu(FALSE),
         m_hbmStatic(NULL), m_hbmFrame(NULL), m_bStaticValid(FALSE), m_nPass(SM2P_ALL), m_bClassic(FALSE),
         m_bEarzu(FALSE), m_bEzGlass(FALSE), m_bFrameStarted(FALSE), m_hFontBody(NULL), m_hFontStrong(NULL),
-        m_hbrEzInput(NULL)
+        m_hbrEzInput(NULL), m_SearchRequestId(0), m_SearchResultsFinal(TRUE), m_ShellNotifyId(0)
     {
         ZeroMemory(&m_Ez, sizeof(m_Ez));
         SetRectEmpty(&m_rcFoot);
         SetRectEmpty(&m_rcEzList);
         ZeroMemory(m_Hot, sizeof(m_Hot));
+        ZeroMemory(&m_HotIn, sizeof(m_HotIn));
+        ZeroMemory(&m_HotOut, sizeof(m_HotOut));
         ZeroMemory(&m_ViewAnim, sizeof(m_ViewAnim));
         ZeroMemory(&m_size, sizeof(m_size));
         ZeroMemory(&m_ptFinal, sizeof(m_ptFinal));
         ZeroMemory(&m_BufferSize, sizeof(m_BufferSize));
         m_szUser[0] = 0;
+        g_SM2SearchEngine = &m_SearchEngine;
     }
 
     int Sc(int v) const { return MulDiv(v, m_iDpi, 96); }
@@ -2073,6 +2123,24 @@ public:
         return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
     }
 
+    VOID ClearSearchItems()
+    {
+        for (SIZE_T i = 0; i < m_SearchItems.GetCount(); i++)
+            delete m_SearchItems[i];
+        m_SearchItems.SetCount(0);
+        m_Results.SetCount(0);
+    }
+
+    VOID RequestSearchResults(LPCWSTR pszQuery)
+    {
+        ClearSearchItems();
+        m_iSel = -1;
+        m_iHot = -1;
+        m_HotIn.bActive = FALSE;
+        m_SearchResultsFinal = FALSE;
+        m_SearchRequestId = m_SearchEngine.RequestSearch(pszQuery);
+    }
+
     VOID AddCommandResult(LPCWSTR pszQuery)
     {
         WCHAR szPath[MAX_PATH];
@@ -2126,6 +2194,37 @@ public:
             }
         }
         AddCommandResult(pszQuery);
+    }
+
+    VOID ApplySearchResults(UINT RequestId)
+    {
+        SM2SEARCHITEMARRAY Results;
+        BOOL Final = FALSE;
+
+        if (!m_SearchEngine.TakeResults(RequestId, Results, &Final))
+            return;
+
+        m_SearchResultsFinal = Final;
+        ClearSearchItems();
+        m_iSel = -1;
+        m_iHot = -1;
+        m_HotIn.bActive = FALSE;
+        for (SIZE_T i = 0; i < Results.GetCount(); i++)
+        {
+            SM2ITEM *pItem = new SM2ITEM;
+            if (!pItem)
+                break;
+            pItem->szName = Results[i].Name;
+            pItem->szPath = Results[i].Path;
+            pItem->szTargetPath = Results[i].TargetPath;
+            pItem->bTargetTried = TRUE;
+            if (Results[i].Pidl)
+                pItem->Pidl = ILClone(Results[i].Pidl);
+            m_SearchItems.Add(pItem);
+            m_Results.Add(pItem);
+        }
+        LayoutRows();
+        InvalidateRect(NULL, FALSE);
     }
 
     int PlacePill(HDC hdc, UINT nLabel, int nCmd, int right, int top, int height, RECT *prc)
@@ -3064,7 +3163,7 @@ public:
                     if (!p->bSmallTried)
                     {
                         p->bSmallTried = TRUE;
-                        p->hSmallIcon = SM2LoadShellIcon(p->szPath, FALSE);
+                        p->hSmallIcon = SM2LoadItemIcon(p, FALSE);
                     }
                     if (p->hSmallIcon)
                     {
@@ -3101,7 +3200,7 @@ public:
             }
         }
 
-        if (m_nPass != SM2P_ACTIVE && m_nView == SM2V_SEARCH && m_Results.GetCount() == 0)
+        if (m_nPass != SM2P_ACTIVE && m_nView == SM2V_SEARCH && m_SearchResultsFinal && m_Results.GetCount() == 0)
         {
             RECT rcText = { m_rcList.left + Sc(8), m_rcList.top + Sc(4),
                             m_rcList.right, m_rcList.top + Sc(28) };
@@ -3452,7 +3551,11 @@ public:
         SM2SelectPalette();
         RefreshLiquidMaterial();
         ::SendMessageW(m_hwndEdit, WM_SETFONT, (WPARAM)(m_bEarzu ? m_hFontBody : m_hFont), FALSE);
-        RebuildData();
+        if (!m_bWarmTree)
+        {
+            RebuildData();
+            m_bWarmTree = TRUE;
+        }
 
         MONITORINFO mi;
         RECT rcTray = *prcBtn;
@@ -3960,7 +4063,7 @@ public:
 
         SM2ROW Row = m_Rows[iRow];
         CStringW ItemPath = Row.pItem->szPath, UninstallLink;
-        PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(Row.pItem->szPath);
+        PIDLIST_ABSOLUTE pidl = Row.pItem->Pidl ? ILClone(Row.pItem->Pidl) : ILCreateFromPathW(Row.pItem->szPath);
         if (!pidl)
             return;
 
@@ -4101,8 +4204,13 @@ public:
                     hr = SHOpenFolderAndSelectItems(pidl, 0, NULL, 0);
                 else
                     hr = ContextMenu->InvokeCommand((LPCMINVOKECOMMANDINFO)&Info);
-                if (bLaunch && SUCCEEDED(hr) && GetAdvancedBool(L"Start_TrackProgs", TRUE))
-                    SM2SetLastUsed(SM2_RECENT_LINK_KEY, ItemPath);
+                if (bLaunch && SUCCEEDED(hr))
+                {
+                    if (GetAdvancedBool(L"Start_TrackProgs", TRUE))
+                        SM2SetLastUsed(SM2_RECENT_LINK_KEY, ItemPath);
+                    if (g_SM2SearchEngine)
+                        g_SM2SearchEngine->NoteLaunch(Row.pItem->szName);
+                }
 
                 RebuildData();
                 UpdateSearch();
@@ -4213,6 +4321,9 @@ public:
 
         if (!szText[0])
         {
+            m_SearchRequestId = m_SearchEngine.CancelSearch();
+            m_SearchResultsFinal = TRUE;
+            ClearSearchItems();
             if (m_nView == SM2V_SEARCH)
             {
                 m_nView = SM2V_MAIN;
@@ -4225,7 +4336,6 @@ public:
             return;
         }
 
-        BuildResults(szText);
         if (m_nView != SM2V_SEARCH)
         {
             m_nView = SM2V_SEARCH;
@@ -4233,6 +4343,7 @@ public:
             ClearHotAnims();
         }
         m_nScroll = 0;
+        RequestSearchResults(szText);
         LayoutRows();
         InvalidateRect(NULL, FALSE);
     }
@@ -4294,6 +4405,42 @@ public:
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
 
+    VOID RegisterShellNotifications(BOOL InvalidateOnSuccess)
+    {
+        if (m_ShellNotifyId)
+            return;
+
+        SHChangeNotifyEntry NotifyEntries[2];
+        PIDLIST_ABSOLUTE NotifyPidls[2] = { NULL, NULL };
+        INT Count = 0;
+
+        if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_STARTMENU, &NotifyPidls[Count])))
+        {
+            NotifyEntries[Count].pidl = NotifyPidls[Count];
+            NotifyEntries[Count].fRecursive = TRUE;
+            Count++;
+        }
+        if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_COMMON_STARTMENU, &NotifyPidls[Count])))
+        {
+            NotifyEntries[Count].pidl = NotifyPidls[Count];
+            NotifyEntries[Count].fRecursive = TRUE;
+            Count++;
+        }
+        if (!Count)
+            return;
+
+        m_ShellNotifyId = SHChangeNotifyRegister(m_hWnd,
+                                   SHCNRF_ShellLevel | SHCNRF_InterruptLevel | SHCNRF_NewDelivery,
+                                   SHCNE_CREATE | SHCNE_DELETE | SHCNE_RENAMEITEM |
+                                   SHCNE_RENAMEFOLDER | SHCNE_MKDIR | SHCNE_RMDIR |
+                                   SHCNE_UPDATEDIR | SHCNE_UPDATEITEM,
+                                   SM2M_SHELLCHANGED, Count, NotifyEntries);
+        for (INT i = 0; i < Count; i++)
+            ILFree(NotifyPidls[i]);
+        if (m_ShellNotifyId && InvalidateOnSuccess)
+            m_SearchEngine.InvalidateCorpus();
+    }
+
     LRESULT OnCreate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         RefreshLiquidMaterial();
@@ -4347,6 +4494,10 @@ public:
         m_UserPic.Create(m_hWnd, CWindow::rcDefault, NULL);
 #endif
 
+        m_SearchEngine.Initialize(m_hWnd);
+        RegisterShellNotifications(FALSE);
+        if (!m_ShellNotifyId)
+            SetTimer(SM2_TIMER_NOTIFYREGISTER, 500, NULL);
         SetTimer(SM2_TIMER_WARM, 2000, NULL);
         return 0;
     }
@@ -4376,6 +4527,14 @@ public:
             CloseThemeData(m_hLiquidTheme);
             m_hLiquidTheme = NULL;
         }
+        KillTimer(SM2_TIMER_NOTIFYREGISTER);
+        if (m_ShellNotifyId)
+        {
+            SHChangeNotifyDeregister(m_ShellNotifyId);
+            m_ShellNotifyId = 0;
+        }
+        m_SearchEngine.Shutdown();
+        ClearSearchItems();
         ShellClosePlasmaStyle(&m_PlasmaStyle);
         m_Root.Clear();
         ClearRecentExecutables();
@@ -4406,6 +4565,22 @@ public:
 
     LRESULT OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
+        if (wParam == SM2_TIMER_SHELLREFRESH)
+        {
+            KillTimer(SM2_TIMER_SHELLREFRESH);
+            m_SearchEngine.InvalidateCorpus();
+            RebuildData();
+            LayoutRows();
+            InvalidateRect(NULL, FALSE);
+            return 0;
+        }
+        if (wParam == SM2_TIMER_NOTIFYREGISTER)
+        {
+            RegisterShellNotifications(TRUE);
+            if (m_ShellNotifyId)
+                KillTimer(SM2_TIMER_NOTIFYREGISTER);
+            return 0;
+        }
         if (wParam == SM2_TIMER_WARM)
         {
             WarmStep();
@@ -4675,6 +4850,26 @@ public:
         return 0;
     }
 
+    LRESULT OnSearchComplete(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        if ((UINT)wParam == m_SearchRequestId && m_nView == SM2V_SEARCH)
+            ApplySearchResults((UINT)wParam);
+        return 0;
+    }
+
+    LRESULT OnShellChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        PIDLIST_ABSOLUTE *Pidls;
+        LONG Event;
+        HANDLE Lock = SHChangeNotification_Lock((HANDLE)wParam, (DWORD)lParam, &Pidls, &Event);
+
+        if (Lock)
+            SHChangeNotification_Unlock(Lock);
+        KillTimer(SM2_TIMER_SHELLREFRESH);
+        SetTimer(SM2_TIMER_SHELLREFRESH, 250, NULL);
+        return 0;
+    }
+
     LRESULT OnClose(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         Hide();
@@ -4721,6 +4916,8 @@ public:
         MESSAGE_HANDLER(WM_CLOSE, OnClose)
         MESSAGE_HANDLER(SM2M_FLYOUTCMD, OnFlyoutCmd)
         MESSAGE_HANDLER(SM2M_FLYOUTGONE, OnFlyoutGone)
+        MESSAGE_HANDLER(SM2M_SEARCHCOMPLETE, OnSearchComplete)
+        MESSAGE_HANDLER(SM2M_SHELLCHANGED, OnShellChanged)
     END_MSG_MAP()
 };
 

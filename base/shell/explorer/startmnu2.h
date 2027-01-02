@@ -22,6 +22,7 @@ struct SM2ITEM
     CStringW szName;
     CStringW szPath;
     CStringW szTargetPath;
+    PIDLIST_ABSOLUTE Pidl;
     ULONGLONG Created;
     ULONGLONG Written;
     BOOL bFolder;
@@ -33,7 +34,7 @@ struct SM2ITEM
     BOOL bTargetTried;
     CAtlArray<SM2ITEM*> Children;
 
-    SM2ITEM() : Created(0), Written(0), bFolder(FALSE), bExpanded(FALSE), hSmallIcon(NULL), hLargeIcon(NULL),
+    SM2ITEM() : Pidl(NULL), Created(0), Written(0), bFolder(FALSE), bExpanded(FALSE), hSmallIcon(NULL), hLargeIcon(NULL),
                 hTileIcon(NULL), bSmallTried(FALSE), bTargetTried(FALSE) {}
 
     ~SM2ITEM()
@@ -52,6 +53,7 @@ struct SM2ITEM
         bSmallTried = FALSE;
         bTargetTried = FALSE;
         szTargetPath.Empty();
+        if (Pidl) { ILFree(Pidl); Pidl = NULL; }
         bExpanded = FALSE;
     }
 };

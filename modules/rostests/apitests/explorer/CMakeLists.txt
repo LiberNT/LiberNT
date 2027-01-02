@@ -31,6 +31,9 @@ list(APPEND SOURCE
     TaskIconScale.c
     TaskIconWait.c
     TaskbarAutoHide.c
+    StartMenuSearchAsync.cpp
+    StartMenuSearchQuality.cpp
+    ../../../../base/shell/explorer/startmnusearch.cpp
     TaskbarGrouping.c
     TaskbarPlaces.c
     TrayChevron.c
@@ -42,7 +45,7 @@ list(APPEND SOURCE
     testlist.c)
 
 add_executable(explorer_apitest ${SOURCE})
-target_link_libraries(explorer_apitest wine uuid)
+target_link_libraries(explorer_apitest wine cpprt uuid)
 set_module_type(explorer_apitest win32cui)
 add_importlibs(explorer_apitest dwmapi setupapi advapi32 cfgmgr32 ole32 oleaut32 shlwapi shell32 uxtheme user32 gdi32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET explorer_apitest)

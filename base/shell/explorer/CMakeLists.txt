@@ -26,6 +26,8 @@ list(APPEND SOURCE
     startbutton.cpp
     taskicon.cpp
     startmnu2.cpp
+    startmnusearch.cpp
+    startmnusearchengine.cpp
     syspager.cpp
     taskband.cpp
     taskbarpin.cpp
