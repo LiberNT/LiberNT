@@ -11,6 +11,7 @@
 #define NTOS_MODE_USER
 #include <ndk/exfuncs.h>
 #include <ndk/iofuncs.h>
+#include <ndk/ketypes.h>
 #include <ndk/obfuncs.h>
 #include <ndk/rtlfuncs.h>
 #include <ksecioctl.h>
@@ -23,6 +24,8 @@
 
 static RTL_SRWLOCK CsprngLock;
 static BOOLEAN CsprngInitialized;
+static HANDLE CsprngDevice;
+static ULONGLONG CsprngSeedVersion;
 static UCHAR CsprngSeed[CSPRNG_SEED_SIZE];
 
 void
@@ -32,32 +35,91 @@ mbedtls_platform_zeroize(void *buf, size_t len)
 }
 
 static
-BOOLEAN
-CsprngInitialize(VOID)
+NTSTATUS
+CsprngOpenDevice(
+    _Out_ PHANDLE DeviceHandle)
 {
     UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(L"\\Device\\KsecDD");
     OBJECT_ATTRIBUTES ObjectAttributes;
-    IO_STATUS_BLOCK IoStatusBlock = {0};
-    HANDLE DeviceHandle;
-    NTSTATUS Status;
+    IO_STATUS_BLOCK IoStatusBlock;
 
     InitializeObjectAttributes(&ObjectAttributes, &DeviceName, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    Status = NtOpenFile(&DeviceHandle, FILE_READ_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatusBlock, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_SYNCHRONOUS_IO_NONALERT);
-    if (!NT_SUCCESS(Status))
+    return NtOpenFile(DeviceHandle, FILE_READ_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatusBlock, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_SYNCHRONOUS_IO_NONALERT);
+}
+
+/* A sandbox closes handles it did not open, and their values may come back as other objects */
+static
+BOOLEAN
+CsprngIsDevice(
+    _In_ HANDLE Handle)
+{
+    FILE_FS_DEVICE_INFORMATION Information;
+    IO_STATUS_BLOCK IoStatusBlock;
+
+    return NT_SUCCESS(NtQueryVolumeInformationFile(Handle, &IoStatusBlock, &Information, sizeof(Information), FileFsDeviceInformation)) &&
+           Information.DeviceType == FILE_DEVICE_KSEC;
+}
+
+static
+BOOLEAN
+CsprngReseed(
+    _In_ ULONGLONG SeedVersion)
+{
+    UCHAR Seed[CSPRNG_SEED_SIZE];
+    IO_STATUS_BLOCK IoStatusBlock = {0};
+    HANDLE DeviceHandle = CsprngDevice;
+    BOOLEAN Keep = DeviceHandle != NULL;
+    BOOLEAN Success;
+    NTSTATUS Status;
+    ULONG i;
+
+    if (!Keep || !CsprngIsDevice(DeviceHandle))
     {
-        return FALSE;
+        CsprngDevice = NULL;
+        Status = CsprngOpenDevice(&DeviceHandle);
+        if (!NT_SUCCESS(Status))
+        {
+            return FALSE;
+        }
     }
 
-    Status = NtDeviceIoControlFile(DeviceHandle, NULL, NULL, NULL, &IoStatusBlock, IOCTL_KSEC_RANDOM_FILL_BUFFER, NULL, 0, CsprngSeed, sizeof(CsprngSeed));
-    NtClose(DeviceHandle);
-    if (Status != STATUS_SUCCESS || IoStatusBlock.Status != STATUS_SUCCESS || IoStatusBlock.Information != sizeof(CsprngSeed))
+    Status = NtDeviceIoControlFile(DeviceHandle, NULL, NULL, NULL, &IoStatusBlock, IOCTL_KSEC_RANDOM_FILL_BUFFER, NULL, 0, Seed, sizeof(Seed));
+    if (Keep)
     {
-        RtlSecureZeroMemory(CsprngSeed, sizeof(CsprngSeed));
-        return FALSE;
+        CsprngDevice = DeviceHandle;
+    }
+    else
+    {
+        NtClose(DeviceHandle);
     }
 
-    CsprngInitialized = TRUE;
-    return TRUE;
+    Success = Status == STATUS_SUCCESS && IoStatusBlock.Status == STATUS_SUCCESS && IoStatusBlock.Information == sizeof(Seed);
+    if (Success)
+    {
+        for (i = 0; i < sizeof(Seed); i++)
+        {
+            CsprngSeed[i] ^= Seed[i];
+        }
+        CsprngSeedVersion = SeedVersion;
+        CsprngInitialized = TRUE;
+    }
+
+    RtlSecureZeroMemory(Seed, sizeof(Seed));
+    return Success;
+}
+
+static
+BOOLEAN
+CsprngUpdateSeed(VOID)
+{
+    ULONGLONG SeedVersion = *(volatile ULONGLONG *)&SharedUserData->RNGSeedVersion;
+
+    if (CsprngInitialized && CsprngSeedVersion == SeedVersion)
+    {
+        return TRUE;
+    }
+
+    return CsprngReseed(SeedVersion) || CsprngInitialized;
 }
 
 VOID
@@ -65,9 +127,21 @@ NTAPI
 RosCsprngProcessAttach(VOID)
 {
     RtlAcquireSRWLockExclusive(&CsprngLock);
-    if (!CsprngInitialized)
-        CsprngInitialize();
+    if (CsprngDevice == NULL && !NT_SUCCESS(CsprngOpenDevice(&CsprngDevice)))
+        CsprngDevice = NULL;
+    CsprngUpdateSeed();
     RtlReleaseSRWLockExclusive(&CsprngLock);
+}
+
+VOID
+NTAPI
+RosCsprngProcessDetach(VOID)
+{
+    if (CsprngDevice != NULL && CsprngIsDevice(CsprngDevice))
+    {
+        NtClose(CsprngDevice);
+    }
+    CsprngDevice = NULL;
 }
 
 BOOLEAN
@@ -94,7 +168,7 @@ RosCsprngFill(
     while (Length)
     {
         RtlAcquireSRWLockExclusive(&CsprngLock);
-        Success = CsprngInitialized || CsprngInitialize();
+        Success = CsprngUpdateSeed();
         if (Success)
         {
             RtlZeroMemory(Block, sizeof(Block));

@@ -36,6 +36,8 @@ DllMain(
             RegCleanup();
             UnloadNtMarta();
             CloseKsecDdHandle();
+            if (!reserved)
+                RosCsprngProcessDetach();
             break;
     }
 
