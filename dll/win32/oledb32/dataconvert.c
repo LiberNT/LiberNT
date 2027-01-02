@@ -1451,7 +1451,7 @@ static BOOL number_from_real(double value, INT precision, struct number *num)
 
 static double round_date(double date)
 {
-    double day = trunc(date), seconds = floor(fabs(date - day) * 86400.0 + 0.5);
+    double day = date < 0.0 ? ceil(date) : floor(date), seconds = floor(fabs(date - day) * 86400.0 + 0.5);
 
     if (seconds >= 86400.0)
     {
