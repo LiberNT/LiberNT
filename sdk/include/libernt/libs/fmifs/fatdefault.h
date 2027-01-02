@@ -16,6 +16,7 @@ GetDefaultFatFileSystem(
     DISK_GEOMETRY Geometry;
     PARTITION_INFORMATION_EX Partition;
     ULONGLONG Length;
+    ULONGLONG Fat32Length = 512ULL * 1024 * 1024;
     HANDLE Volume;
     DWORD Bytes;
     BOOL Fat32 = FALSE;
@@ -33,13 +34,25 @@ GetDefaultFatFileSystem(
                             NULL))
         {
             Length = Partition.PartitionLength.QuadPart;
-            Fat32 = Partition.PartitionStyle == PARTITION_STYLE_MBR &&
-                    (Partition.Mbr.PartitionType == PARTITION_FAT32 ||
-                     Partition.Mbr.PartitionType == PARTITION_FAT32_XINT13) &&
-                    Length >= FAT32_MIN_VOLUME_SIZE;
+            if (Partition.PartitionStyle == PARTITION_STYLE_MBR)
+            {
+                switch (Partition.Mbr.PartitionType)
+                {
+                    case PARTITION_FAT32:
+                    case PARTITION_FAT32_XINT13:
+                        Fat32Length = FAT32_MIN_VOLUME_SIZE;
+                        break;
+
+                    case PARTITION_FAT_12:
+                    case PARTITION_FAT_16:
+                    case PARTITION_HUGE:
+                    case PARTITION_XINT13:
+                        Fat32Length = FAT16_MAX_VOLUME_SIZE + 1;
+                        break;
+                }
+            }
         }
-        if (Length >= 512ULL * 1024 * 1024)
-            Fat32 = TRUE;
+        Fat32 = Length >= Fat32Length;
     }
 
     CloseHandle(Volume);

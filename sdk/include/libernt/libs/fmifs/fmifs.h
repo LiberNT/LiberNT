@@ -51,6 +51,11 @@ typedef struct _DEVICE_INFORMATION
 /* Windows 11 formats no smaller volume as FAT32, measured with 512-byte sectors */
 #define FAT32_MIN_VOLUME_SIZE (73719 * 512)
 
+#define FAT16_MAX_CLUSTERS 65524
+
+/* The largest volume that fits FAT16: clusters of 64 KB, two FATs of 128 KB and 512 root entries */
+#define FAT16_MAX_VOLUME_SIZE ((FAT16_MAX_CLUSTERS + 1ULL) * 65536 + 2 * 131072 + 512 * 32)
+
 /* media flags */
 typedef enum
 {
