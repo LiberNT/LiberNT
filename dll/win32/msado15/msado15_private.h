@@ -27,6 +27,13 @@ HRESULT Recordset_create( void ** );
 HRESULT Stream_create( void ** );
 
 HRESULT create_client_cursor( int, const DBCOLUMNINFO *, IUnknown ** );
+#ifdef __LIBERNT__
+HRESULT client_cursor_discard_last( IRowset *, HROW );
+HRESULT client_cursor_delete_row( IRowset *, HROW );
+BOOL client_cursor_row_deleted( IRowset *, HROW );
+HRESULT client_cursor_begin_edit( IRowset *, HROW );
+void client_cursor_finish_edit( IRowset *, BOOL );
+#endif
 HRESULT create_server_cursor( IUnknown *, IUnknown ** );
 
 typedef enum tid_t {

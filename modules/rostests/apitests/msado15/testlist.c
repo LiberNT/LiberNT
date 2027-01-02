@@ -13,6 +13,7 @@ extern void func_Connection(void);
 extern void func_ConnectionConfiguration(void);
 extern void func_TransactionProperties(void);
 extern void func_Stream(void);
+extern void func_RecordsetConfiguration(void);
 
 const struct test winetest_testlist[] =
 {
@@ -21,5 +22,6 @@ const struct test winetest_testlist[] =
     { "ConnectionConfiguration", func_ConnectionConfiguration },
     { "TransactionProperties", func_TransactionProperties },
     { "Stream", func_Stream },
+    { "RecordsetConfiguration", func_RecordsetConfiguration },
     { 0, 0 }
 };
