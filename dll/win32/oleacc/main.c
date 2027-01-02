@@ -104,6 +104,8 @@ HRESULT WINAPI CreateStdAccessibleObject( HWND hwnd, LONG idObject,
     if(!hwnd)
         return idObject == OBJID_CURSOR ? create_cursor_object(riidInterface, ppvObject) : E_FAIL;
 
+    if(idObject == OBJID_CARET)
+        return create_caret_object(hwnd, riidInterface, ppvObject);
 #endif
     switch(idObject) {
     case OBJID_CLIENT:
@@ -880,8 +882,11 @@ HRESULT WINAPI AccessibleChildren(IAccessible *container,
         hr = IEnumVARIANT_Reset(ev);
         if(SUCCEEDED(hr))
             hr = IEnumVARIANT_Skip(ev, start);
-        if(SUCCEEDED(hr))
+        if(SUCCEEDED(hr)) {
             hr = IEnumVARIANT_Next(ev, count, children, (ULONG*)children_cnt);
+            if(hr == S_OK && *children_cnt < count)
+                hr = S_FALSE;
+        }
         IEnumVARIANT_Release(ev);
         return hr;
     }
@@ -910,25 +915,43 @@ HRESULT WINAPI AccessibleChildren(IAccessible *container,
 HRESULT WINAPI CreateStdAccessibleProxyW( HWND hwnd, LPCWSTR class_name, LONG obj_id,
                                           REFIID riid, void **out )
 {
-    FIXME( "%p %s %ld %s %p: stub\n", hwnd, debugstr_w(class_name), obj_id,
+    TRACE( "%p %s %ld %s %p\n", hwnd, debugstr_w(class_name), obj_id,
            debugstr_guid(riid), out );
 
-    if (!out)
+    if (!class_name || !out)
         return E_INVALIDARG;
 
     *out = NULL;
-    return E_NOTIMPL;
+    return create_client_proxy(hwnd, class_name, riid, out);
 }
 
 HRESULT WINAPI CreateStdAccessibleProxyA( HWND hwnd, LPCSTR class_name, LONG obj_id,
                                           REFIID riid, void **out )
 {
-    FIXME( "%p %s %ld %s %p: stub\n", hwnd, debugstr_a(class_name), obj_id,
+    WCHAR *name;
+    int len;
+    HRESULT hr;
+
+    TRACE( "%p %s %ld %s %p\n", hwnd, debugstr_a(class_name), obj_id,
            debugstr_guid(riid), out );
 
-    if (!out)
+    if (!class_name || !out)
         return E_INVALIDARG;
 
     *out = NULL;
-    return E_NOTIMPL;
+    len = MultiByteToWideChar(CP_ACP, 0, class_name, -1, NULL, 0);
+    if (!len)
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    name = HeapAlloc(GetProcessHeap(), 0, len * sizeof(WCHAR));
+    if (!name)
+        return E_OUTOFMEMORY;
+
+    if (MultiByteToWideChar(CP_ACP, 0, class_name, -1, name, len))
+        hr = CreateStdAccessibleProxyW(hwnd, name, obj_id, riid, out);
+    else
+        hr = HRESULT_FROM_WIN32(GetLastError());
+
+    HeapFree(GetProcessHeap(), 0, name);
+    return hr;
 }
