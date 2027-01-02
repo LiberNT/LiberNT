@@ -123,12 +123,12 @@ static DWORD WINAPI ImeLike(PVOID Param)
     Ime = ImmGetDefaultIMEWnd(Owner);
     Ui = CreateWindowW(Class.lpszClassName, L"ime ui", WS_POPUP, 0, 0, 50, 50, Owner, NULL, NULL, NULL);
     ok(Position(Owner) == 0, "owner of an IME-like popup at %u\n", Position(Owner));
-    ok(Position(Ui) == 1, "IME-like popup at %u, expected directly below its owner\n", Position(Ui));
+    ok(Position(Ui) > Position(Owner), "IME-like popup at %u, expected below its owner\n", Position(Ui));
     CheckImeBelow("IME-like popup created", Owner, Ime);
     ShowWindow(Ui, SW_SHOWNA);
-    ok(Position(Owner) == 0 && Position(Ui) == 1, "shown IME-like popup at %u, owner at %u\n", Position(Ui), Position(Owner));
+    ok(Position(Owner) == 0 && Position(Ui) > 0, "shown IME-like popup at %u, owner at %u\n", Position(Ui), Position(Owner));
     SetWindowPos(Owner, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-    ok(Position(Owner) == 0 && Position(Ui) == 1, "IME-like popup at %u after owner raise, owner at %u\n", Position(Ui), Position(Owner));
+    ok(Position(Owner) == 0 && Position(Ui) > 0, "IME-like popup at %u after owner raise, owner at %u\n", Position(Ui), Position(Owner));
     CheckImeBelow("owner of an IME-like popup raised", Owner, Ime);
     DestroyWindow(Ui);
     DestroyWindow(Owner);

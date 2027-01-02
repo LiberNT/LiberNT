@@ -35,6 +35,9 @@ BOOL __stdcall I_ScUnregisterDeviceNotification(HDEVNOTIFY handle);
     uuid(57c680ac-7bce-4f39-97fd-ffea566754d5),
     endpoint("ncacn_np:[\\pipe\\wine_plugplay]"),
     implicit_handle(handle_t plugplay_binding_handle)
+#ifdef __LIBERNT__
+    , strict_context_handle
+#endif
 ]
 interface plugplay
 {

@@ -3735,6 +3735,26 @@ static void test_ScriptGetProperties(void)
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
 }
 
+static void test_break_single_char_boundary(WCHAR ch)
+{
+    SCRIPT_ITEM items[2];
+    SCRIPT_LOGATTR la;
+    HRESULT hr;
+
+    hr = ScriptItemize(&ch, 1, 2, NULL, NULL, items, NULL);
+    ok(hr == S_OK, "U+%04X: Unexpected hr %#lx.\n", ch, hr);
+
+    memset(&la, 0, sizeof(la));
+    hr = ScriptBreak(&ch, 1, &items[0].a, &la);
+    ok(hr == S_OK, "U+%04X: Unexpected hr %#lx.\n", ch, hr);
+    ok(!la.fSoftBreak, "U+%04X: fSoftBreak set\n", ch);
+    ok(!la.fWhiteSpace, "U+%04X: fWhiteSpace set\n", ch);
+    ok(la.fCharStop, "U+%04X: fCharStop not set\n", ch);
+    ok(!la.fWordStop, "U+%04X: fWordStop set\n", ch);
+    ok(!la.fInvalid, "U+%04X: fInvalid set\n", ch);
+    ok(!la.fReserved, "U+%04X: fReserved set\n", ch);
+}
+
 static void test_ScriptBreak(void)
 {
     static const WCHAR test[] = {' ','\r','\n',0};
@@ -3790,6 +3810,11 @@ static void test_ScriptBreak(void)
     ok(!la.fWordStop, "fWordStop set\n");
     ok(!la.fInvalid, "fInvalid set\n");
     ok(!la.fReserved, "fReserved set\n");
+
+    test_break_single_char_boundary(0x0028);
+    test_break_single_char_boundary(0x0022);
+    test_break_single_char_boundary(0x3005);
+    test_break_single_char_boundary(0x2014);
 }
 
 static void test_newlines(void)

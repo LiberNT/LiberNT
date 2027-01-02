@@ -585,8 +585,10 @@ AcquireNoRedirectionCaptionView(const DWM_WIN *Window)
 static COLORREF
 ResolveCaptionFrameColor(const DWM_WIN *Window)
 {
-    if (Window->CaptionColor != DWM_COLOR_DEFAULT)
+    if (DWM_COLOR_IS_SET(Window->CaptionColor))
         return (COLORREF)Window->CaptionColor;
+    if (Window->CaptionColor == DWM_COLOR_NONE)
+        return (Window->LayerFlags & DWM_WINDOW_DARK) ? RGB(0, 0, 0) : RGB(255, 255, 255);
     if (Window->BackdropColor != 0)
         return (COLORREF)Window->BackdropColor;
 
@@ -955,7 +957,7 @@ DwmChromeRenderWindow(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
             BOOL Layer1CoversCaptionColor = HasLayer1Backdrop &&
                                             Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT;
             if (!HasLayer1Backdrop ||
-                (Window->CaptionColor != DWM_COLOR_DEFAULT && !Layer1CoversCaptionColor))
+                (DWM_COLOR_IS_SET(Window->CaptionColor) && !Layer1CoversCaptionColor))
             {
                 if (NoRedirection)
                 {

@@ -475,11 +475,20 @@ NativeClearTimer(JSContext *Context, JSValueConst, int Count, JSValueConst *Argu
 static bool
 MayNavigate(const Script *Self, const std::string &Url)
 {
-    if (IsWebUrl(Url) || Url == "about:blank")
+    static const char *const Local[] = { "file:", "res:", "its:", "ms-its:", "mk:", "mhtml:", "local:", "javascript:", "vbscript:" };
+
+    if (Url.compare(0, 5, "file:") == 0 &&
+        (Self->Url.compare(0, 5, "file:") == 0 || Self->Url.compare(0, 6, "about:") == 0))
         return true;
-    return Url.compare(0, 5, "file:") == 0 &&
-           (Self->Url.compare(0, 5, "file:") == 0 || Self->Url.compare(0, 6, "about:") == 0);
+    for (const char *Scheme : Local)
+    {
+        if (_strnicmp(Url.c_str(), Scheme, strlen(Scheme)) == 0)
+            return false;
+    }
+    return true;
 }
+
+static bool AskHost(Script *Self, NavigateRequest *Request);
 
 static JSValue
 NativeNavigate(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
@@ -502,6 +511,8 @@ NativeNavigate(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
         if (!JS_IsNull(Arguments[3]) && !JS_IsUndefined(Arguments[3]))
             Request->ContentType = ToString(Context, Arguments[3]);
     }
+    if (MayNavigate(Self, Request->Url) && !IsWebAddress(Utf8ToWide(Request->Url)) && AskHost(Self, Request))
+        return JS_UNDEFINED;
     if (!MayNavigate(Self, Request->Url) || !PostMessageW(Self->View, WM_LNTWEB_NAVIGATE, 0, (LPARAM)Request))
     {
         Report("navigate dropped: " + Request->Url);
@@ -847,6 +858,19 @@ CallHost(Script *Self, UINT Message, LPARAM Parameter, PendingHost *Pending)
     return Pending->Finished != 0;
 }
 
+static bool
+AskHost(Script *Self, NavigateRequest *Request)
+{
+    PendingHost *Pending = Self->Stopping ? nullptr : new (std::nothrow) PendingHost;
+    bool Sent;
+
+    if (!Pending)
+        return false;
+    Sent = CallHost(Self, WM_LNTWEB_NAVIGATE, (LPARAM)Request, Pending) || Pending->Refs == 2;
+    ReleasePending(Pending);
+    return Sent;
+}
+
 static JSValue
 NativeExternal(JSContext *Context, JSValueConst, int Count, JSValueConst *Arguments)
 {
@@ -859,7 +883,7 @@ NativeExternal(JSContext *Context, JSValueConst, int Count, JSValueConst *Argume
         return JS_ThrowTypeError(Context, "bad external request");
     Call.Discarded = (Operation & LNTWEB_EXTERNAL_DISCARDED) != 0;
     Operation &= ~LNTWEB_EXTERNAL_DISCARDED;
-    if (Operation < (int32_t)ExternalOperation::Call || Operation > (int32_t)ExternalOperation::ClassName ||
+    if (Operation < (int32_t)ExternalOperation::Call || Operation > (int32_t)ExternalOperation::ActiveX ||
         JS_ToFloat64(Context, &Call.Target, Arguments[1]))
         return JS_ThrowTypeError(Context, "bad external request");
     Call.Operation = (ExternalOperation)Operation;

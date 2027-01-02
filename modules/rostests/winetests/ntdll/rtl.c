@@ -28,6 +28,9 @@
 #define WIN32_NO_STATUS
 #include "windef.h"
 #include "winbase.h"
+#ifdef __LIBERNT__
+#include "winnls.h"
+#endif
 #include "winreg.h"
 #include "winternl.h"
 #include "in6addr.h"
@@ -1251,6 +1254,16 @@ static void test_RtlIpv4StringToAddressEx(void)
         { "-1.1.1.1:1",     STATUS_INVALID_PARAMETER,   { -1 },         0xdead },
         { "0.0.0.0:0",      STATUS_INVALID_PARAMETER,   { 0, 0, 0, 0 }, 0xdead },
         { "0.0.0.0:1",      STATUS_SUCCESS,             { 0, 0, 0, 0 }, 0x100 },
+#ifdef __LIBERNT__
+        { "1.2.3.4:0",      STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
+        { "1.2.3.4:00",     STATUS_SUCCESS,             { 1, 2, 3, 4 }, 0 },
+        { "1.2.3.4:000",    STATUS_SUCCESS,             { 1, 2, 3, 4 }, 0 },
+        { "1.2.3.4:0x0",    STATUS_SUCCESS,             { 1, 2, 3, 4 }, 0 },
+        { "1.2.3.4:0X00",   STATUS_SUCCESS,             { 1, 2, 3, 4 }, 0 },
+        { "1.2.3.4:0x",     STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
+        { "1.2.3.4:08",     STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
+        { "1.2.3.4:00x",    STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
+#endif
         { "1.2.3.4:65535",  STATUS_SUCCESS,             { 1, 2, 3, 4 }, 65535 },
         { "1.2.3.4:65536",  STATUS_INVALID_PARAMETER,   { 1, 2, 3, 4 }, 0xdead },
         { "1.2.3.4:0xffff", STATUS_SUCCESS,             { 1, 2, 3, 4 }, 65535 },
@@ -1334,6 +1347,15 @@ static void test_RtlIpv4StringToAddressEx(void)
 
     for (i = 0; i < ARRAY_SIZE(ipv4_ex_tests); i++)
     {
+#ifdef __LIBERNT__
+        WCHAR address[64];
+
+        if (!MultiByteToWideChar(CP_ACP, 0, ipv4_ex_tests[i].address, -1, address, ARRAY_SIZE(address)))
+        {
+            ok(0, "Failed to convert %s\n", ipv4_ex_tests[i].address);
+            continue;
+        }
+#endif
         /* Strict is only relevant for the ip address, so make sure that it does not influence the port */
         for (strict = 0; strict < 2; strict++)
         {
@@ -1348,6 +1370,17 @@ static void test_RtlIpv4StringToAddressEx(void)
                ipv4_ex_tests[i].address, ip.S_un.S_addr, expected_ip.S_un.S_addr);
             ok(port == ipv4_ex_tests[i].port, "[%s] port = %u, expected %u\n",
                ipv4_ex_tests[i].address, port, ipv4_ex_tests[i].port);
+#ifdef __LIBERNT__
+            ip.S_un.S_addr = 0xabababab;
+            port = 0xdead;
+            res = RtlIpv4StringToAddressExW(address, strict, &ip, &port);
+            ok(res == ipv4_ex_tests[i].res, "[W:%s] res = 0x%08lx, expected 0x%08lx\n",
+               ipv4_ex_tests[i].address, res, ipv4_ex_tests[i].res);
+            ok(ip.S_un.S_addr == expected_ip.S_un.S_addr, "[W:%s] ip = %08lx, expected %08lx\n",
+               ipv4_ex_tests[i].address, ip.S_un.S_addr, expected_ip.S_un.S_addr);
+            ok(port == ipv4_ex_tests[i].port, "[W:%s] port = %u, expected %u\n",
+               ipv4_ex_tests[i].address, port, ipv4_ex_tests[i].port);
+#endif
         }
     }
 }
@@ -4345,6 +4378,13 @@ static void test_RtlGenerate8dot3Name(void)
         {L"..a", L""},
         {L".aaa", L""},
         {L"long file name.txt", L".TXT"},
+        {L"test.abc", L".ABC"},
+        {L"test.abcd", L".AB~"},
+        {L"test.abc ", L".ABC"},
+        {L"test.abc d", L".AB~"},
+        {L"test.abc\x4e2d", L".ABC"},
+        {L"test.ab\x4e2d" L"cd", L".AB~"},
+        {L"test.a,bc", L".A_~"},
         {L"a+b,c;d.txt", L".TXT"},
         {L"a.b.c", L".C"},
         {L".a.b", L".B"}
@@ -4401,7 +4441,7 @@ static void test_RtlGenerate8dot3Name(void)
         ok(bounded, "generation wrote outside the 12-character buffer at %u\n", j);
         ok(valid, "generation produced an invalid short name at %u\n", j);
         ok(unique, "collision retries repeated a short name\n");
-        ok(extension, "leading periods changed the file extension\n");
+        ok(extension, "expected extension %s\n", wine_dbgstr_w(names[i].extension));
         winetest_pop_context();
     }
 

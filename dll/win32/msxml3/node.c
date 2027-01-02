@@ -84,7 +84,9 @@ static void string_append(struct string_buffer *buffer, const WCHAR *str, UINT l
     if (!array_reserve((void **)&buffer->data, &buffer->capacity, buffer->count + len, sizeof(*str)))
     {
         *buffer->status = E_OUTOFMEMORY;
+#ifndef __LIBERNT__
         free(buffer->data);
+#endif
         return;
     }
 

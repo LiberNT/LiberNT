@@ -3,12 +3,5 @@
 # PURPOSE:     UDF driver host regression tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/udfs_descriptors.h
-    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/udfs/volume.c
-    BLOCKS "typedef struct _UDFS_DESCRIPTORS" "} UDFS_DESCRIPTORS")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/udfs_verify_code.h
-    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/udfs/volume.c
-    FUNCTIONS UdfsVerifyVolume)
 host_c_test(NAME udfs.verify_flag SOURCE t_verify_flag.c COMPONENT udfs
-    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/udfs_descriptors.h ${CMAKE_CURRENT_BINARY_DIR}/udfs_verify_code.h
-    INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/filesystems/udfs/tag.c)

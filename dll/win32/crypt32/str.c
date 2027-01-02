@@ -120,6 +120,7 @@ DWORD WINAPI CertRDNValueToStrW(DWORD dwValueType, PCERT_RDN_VALUE_BLOB pValue,
     return rdn_value_to_strW(dwValueType, pValue, psz, csz, FALSE);
 }
 
+#ifndef __LIBERNT__
 static inline BOOL is_quotable_char(WCHAR c)
 {
     switch(c)
@@ -246,6 +247,7 @@ static DWORD quote_rdn_value_to_str_w(DWORD dwValueType, PCERT_RDN_VALUE_BLOB pV
     TRACE("returning %ld (%s)\n", ret, debugstr_w(psz));
     return ret;
 }
+#endif /* !__LIBERNT__ */
 
 DWORD WINAPI CertNameToStrA(DWORD encoding_type, PCERT_NAME_BLOB name_blob, DWORD str_type, LPSTR str, DWORD str_len)
 {
@@ -281,6 +283,7 @@ DWORD WINAPI CertNameToStrA(DWORD encoding_type, PCERT_NAME_BLOB name_blob, DWOR
     return ret;
 }
 
+#ifndef __LIBERNT__
 /* Adds the prefix prefix to the wide-character string pointed to by psz,
  * followed by the character '='.  Copies no more than csz characters.  Returns
  * the number of characters copied.  If psz is NULL, returns the number of
@@ -376,9 +379,6 @@ DWORD cert_name_to_str_with_indent(DWORD dwCertEncodingType, DWORD indentLevel,
             {
                 LPCSTR prefixA = NULL;
                 LPCWSTR prefixW = NULL;
-#ifdef __LIBERNT__
-                BOOL oidPrefix = FALSE;
-#endif
 
                 if (psz && ret + 1 == csz) break;
 
@@ -394,12 +394,7 @@ DWORD cert_name_to_str_with_indent(DWORD dwCertEncodingType, DWORD indentLevel,
                     if (oidInfo)
                         prefixW = oidInfo->pwszName;
                     else
-                    {
                         prefixA = rdn->rgRDNAttr[j].pszObjId;
-#ifdef __LIBERNT__
-                        oidPrefix = TRUE;
-#endif
-                    }
                 }
                 if (dwStrType & CERT_NAME_STR_CRLF_FLAG)
                 {
@@ -418,20 +413,6 @@ DWORD cert_name_to_str_with_indent(DWORD dwCertEncodingType, DWORD indentLevel,
                     }
                     if (psz && ret + 1 == csz) break;
                 }
-#ifdef __LIBERNT__
-                if (oidPrefix)
-                {
-                    if (psz)
-                    {
-                        chars = min(4, csz - ret - 1);
-                        memcpy(psz + ret, L"OID.", chars * sizeof(WCHAR));
-                    }
-                    else
-                        chars = 4;
-                    ret += chars;
-                    if (psz && ret + 1 == csz) break;
-                }
-#endif
                 if (prefixW)
                 {
                     /* - 1 is needed to account for the NULL terminator. */
@@ -481,6 +462,7 @@ DWORD cert_name_to_str_with_indent(DWORD dwCertEncodingType, DWORD indentLevel,
     if (psz && csz) psz[ret] = 0;
     return ret + 1;
 }
+#endif /* !__LIBERNT__ */
 
 DWORD WINAPI CertNameToStrW(DWORD dwCertEncodingType, PCERT_NAME_BLOB pName,
  DWORD dwStrType, LPWSTR psz, DWORD csz)
@@ -549,6 +531,7 @@ BOOL WINAPI CertStrToNameA(DWORD dwCertEncodingType, LPCSTR pszX500,
     return ret;
 }
 
+#ifndef __LIBERNT__
 struct KeynameKeeper
 {
     WCHAR  buf[10]; /* big enough for L"GivenName" */
@@ -804,38 +787,6 @@ static BOOL CRYPT_ValueToRDN(DWORD dwCertEncodingType, PCERT_NAME_INFO info,
     return ret;
 }
 
-/* A key may also name the attribute by its object identifier, as OID.1.2.3 (any case) or 1.2.3. */
-static LPSTR CRYPT_KeyToObjectId(LPCWSTR key)
-{
-    LPCWSTR oid = key;
-    LPSTR ret;
-    DWORD i, len;
-
-    if ((oid[0] == 'O' || oid[0] == 'o') && (oid[1] == 'I' || oid[1] == 'i') &&
-     (oid[2] == 'D' || oid[2] == 'd') && oid[3] == '.')
-        oid += 4;
-    len = lstrlenW(oid);
-    if (!len || oid[0] == '.' || oid[len - 1] == '.')
-        return NULL;
-    for (i = 0; i < len; i++)
-    {
-        if (oid[i] == '.')
-        {
-            if (oid[i + 1] == '.')
-                return NULL;
-        }
-        else if (oid[i] < '0' || oid[i] > '9')
-            return NULL;
-    }
-    if (!wcschr(oid, '.'))
-        return NULL;
-    if (!(ret = CryptMemAlloc(len + 1)))
-        return NULL;
-    for (i = 0; i <= len; i++)
-        ret[i] = (char)oid[i];
-    return ret;
-}
-
 BOOL WINAPI CertStrToNameW(DWORD dwCertEncodingType, LPCWSTR pszX500,
  DWORD dwStrType, void *pvReserved, BYTE *pbEncoded, DWORD *pcbEncoded,
  LPCWSTR *ppszError)
@@ -845,8 +796,6 @@ BOOL WINAPI CertStrToNameW(DWORD dwCertEncodingType, LPCWSTR pszX500,
     struct KeynameKeeper keeper;
     DWORD i;
     BOOL ret = TRUE;
-    LPSTR *objectIds = NULL;
-    DWORD objectIdCount = 0;
 
     TRACE("(%08lx, %s, %08lx, %p, %p, %p, %p)\n", dwCertEncodingType,
      debugstr_w(pszX500), dwStrType, pvReserved, pbEncoded, pcbEncoded,
@@ -862,37 +811,10 @@ BOOL WINAPI CertStrToNameW(DWORD dwCertEncodingType, LPCWSTR pszX500,
         if (ret && token.start)
         {
             PCCRYPT_OID_INFO keyOID;
-            CRYPT_OID_INFO objectIdInfo;
 
             CRYPT_KeynameKeeperFromTokenW(&keeper, &token);
             keyOID = CryptFindOIDInfo(CRYPT_OID_INFO_NAME_KEY, keeper.keyName,
              CRYPT_RDN_ATTR_OID_GROUP_ID);
-            if (!keyOID)
-            {
-                LPSTR objectId = CRYPT_KeyToObjectId(keeper.keyName);
-                LPSTR *grown = objectId ? CryptMemRealloc(objectIds,
-                 (objectIdCount + 1) * sizeof(*objectIds)) : NULL;
-
-                if (!objectIds && objectId)
-                    grown = CryptMemAlloc(sizeof(*objectIds));
-                if (grown)
-                {
-                    PCCRYPT_OID_INFO known = CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY,
-                     objectId, CRYPT_RDN_ATTR_OID_GROUP_ID);
-
-                    objectIds = grown;
-                    objectIds[objectIdCount++] = objectId;
-                    memset(&objectIdInfo, 0, sizeof(objectIdInfo));
-                    objectIdInfo.cbSize = sizeof(objectIdInfo);
-                    objectIdInfo.pszOID = objectId;
-                    objectIdInfo.dwGroupId = CRYPT_RDN_ATTR_OID_GROUP_ID;
-                    if (known)
-                        objectIdInfo.ExtraInfo = known->ExtraInfo;
-                    keyOID = &objectIdInfo;
-                }
-                else
-                    CryptMemFree(objectId);
-            }
             if (!keyOID)
             {
                 if (ppszError)
@@ -946,24 +868,11 @@ BOOL WINAPI CertStrToNameW(DWORD dwCertEncodingType, LPCWSTR pszX500,
     CRYPT_FreeKeynameKeeper(&keeper);
     if (ret)
     {
-        if (dwStrType & CERT_NAME_STR_REVERSE_FLAG)
-        {
-            for (i = 0; i < info.cRDN / 2; i++)
-            {
-                CERT_RDN rdn = info.rgRDN[i];
-
-                info.rgRDN[i] = info.rgRDN[info.cRDN - 1 - i];
-                info.rgRDN[info.cRDN - 1 - i] = rdn;
-            }
-        }
         if (ppszError)
             *ppszError = NULL;
         ret = CryptEncodeObjectEx(dwCertEncodingType, X509_NAME, &info,
          0, NULL, pbEncoded, pcbEncoded);
     }
-    for (i = 0; i < objectIdCount; i++)
-        CryptMemFree(objectIds[i]);
-    CryptMemFree(objectIds);
     for (i = 0; i < info.cRDN; i++)
     {
         DWORD j;
@@ -975,6 +884,7 @@ BOOL WINAPI CertStrToNameW(DWORD dwCertEncodingType, LPCWSTR pszX500,
     CryptMemFree(info.rgRDN);
     return ret;
 }
+#endif /* !__LIBERNT__ */
 
 DWORD WINAPI CertGetNameStringA(PCCERT_CONTEXT cert, DWORD type,
                                 DWORD flags, void *type_para, LPSTR name, DWORD name_len)

@@ -434,11 +434,12 @@ static void TestDevice(IDXGIFactory7 *Factory)
     Adapter->Release();
 }
 
-static BOOL ChangeDisplay(const DEVMODEW *Current)
+static BOOL ChangeDisplay(const DEVMODEW *Current, DEVMODEW *Changed)
 {
-    DEVMODEW Mode = *Current;
+    DEVMODEW &Mode = *Changed;
     DWORD Index;
 
+    Mode = *Current;
     Mode.dmDisplayOrientation = DMDO_180;
     Mode.dmFields |= DM_DISPLAYORIENTATION;
     if (ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_FULLSCREEN, NULL) == DISP_CHANGE_SUCCESSFUL)
@@ -456,7 +457,7 @@ static void TestIsCurrent(PFN_CREATE2 Create2, IDXGIFactory7 *Factory)
 {
     ULONG (WINAPI *Uniqueness)(void) = (ULONG (WINAPI *)(void))(void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "GdiEntry13");
     IDXGIFactory7 *Changed = NULL;
-    DEVMODEW Current = {};
+    DEVMODEW Current = {}, Mode = {};
     ULONG Before;
     LONG Result;
 
@@ -466,7 +467,7 @@ static void TestIsCurrent(PFN_CREATE2 Create2, IDXGIFactory7 *Factory)
         return;
     ok(Factory->IsCurrent(), "the factory is stale before any change\n");
     Before = Uniqueness();
-    if (!ChangeDisplay(&Current))
+    if (!ChangeDisplay(&Current, &Mode))
     {
         ok(Uniqueness() == Before && Factory->IsCurrent(), "a refused change made the factory stale\n");
         skip("the display refuses every change\n");
@@ -477,6 +478,12 @@ static void TestIsCurrent(PFN_CREATE2 Create2, IDXGIFactory7 *Factory)
     check_hr(Create2(0, IID_PPV_ARGS(&Changed)), S_OK, "CreateDXGIFactory2 after the change");
     if (Changed)
         ok(Changed->IsCurrent(), "a factory created after the change is not current\n");
+    Before = Uniqueness();
+    Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_FULLSCREEN, NULL);
+    ok(Result == DISP_CHANGE_SUCCESSFUL, "asking for the mode of the display returned %ld\n", Result);
+    ok(Uniqueness() == Before, "nothing changed and the counter went from %lu to %lu\n", Before, Uniqueness());
+    if (Changed)
+        ok(Changed->IsCurrent(), "a display that kept its mode made the factory stale\n");
 
     Result = ChangeDisplaySettingsExW(NULL, &Current, NULL, 0, NULL);
     ok(Result == DISP_CHANGE_SUCCESSFUL, "restoring the mode returned %ld\n", Result);

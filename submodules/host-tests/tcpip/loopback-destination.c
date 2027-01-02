@@ -5,55 +5,46 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stddef.h>
-#include <stdint.h>
-#include "../hostwdk/include/hostcheck.h"
+#include "drivers/network/tcpip/ip/ipv4/destination.c"
+#include <hostrt.h>
 
-typedef uint32_t ULONG;
-typedef uint8_t BOOLEAN, *PBOOLEAN;
-typedef struct { union { ULONG IPv4Address; } Address; } IP_ADDRESS, *PIP_ADDRESS;
-typedef struct { IP_ADDRESS Unicast; BOOLEAN WeakHostReceive, Forwarding; int References; } IP_INTERFACE, *PIP_INTERFACE;
+#define IP4(a, b, c, d) DH2N(((ULONG)(a) << 24) | ((b) << 16) | ((c) << 8) | (d))
 
-#define TRUE 1
-#define FALSE 0
-#define DN2H(x) __builtin_bswap32(x)
-#define IP4(a, b, c, d) __builtin_bswap32(((ULONG)(a) << 24) | ((b) << 16) | ((c) << 8) | (d))
-#define AddrIsUnspecified(a) ((a)->Address.IPv4Address == 0)
-
-unsigned int HostChecks, HostCheckFailures;
 static IP_INTERFACE LoopbackInterface;
-static PIP_INTERFACE Loopback = &LoopbackInterface;
+static int References;
+PIP_INTERFACE Loopback = &LoopbackInterface;
 
-static BOOLEAN IsInterfaceAddress(PIP_INTERFACE Interface, PIP_ADDRESS Address)
+BOOLEAN AddrIsUnspecified(PIP_ADDRESS Address) { return !Address->Address.IPv4Address; }
+
+BOOLEAN IsInterfaceAddress(PIP_INTERFACE Interface, PIP_ADDRESS Address)
 {
     return Interface->Unicast.Address.IPv4Address == Address->Address.IPv4Address;
 }
 
-static BOOLEAN IsInterfaceBroadcast(PIP_INTERFACE Interface, PIP_ADDRESS Address)
-{
-    (void)Interface;
-    (void)Address;
-    return FALSE;
-}
+BOOLEAN IsInterfaceBroadcast(PIP_INTERFACE Interface, PIP_ADDRESS Address) { return FALSE; }
 
-static PIP_INTERFACE AddrLocateInterface(PIP_ADDRESS Address)
+PIP_INTERFACE AddrLocateInterface(PIP_ADDRESS Address)
 {
     if (Address->Address.IPv4Address != IP4(127, 0, 0, 1))
         return NULL;
-    Loopback->References++;
+    References++;
     return Loopback;
 }
 
-static void IPDereferenceInterface(PIP_INTERFACE Interface)
+VOID IPDereferenceInterface(PIP_INTERFACE Interface)
 {
-    Interface->References--;
+    HOST_CHECK(Interface == Loopback && References > 0);
+    References--;
 }
 
-#include "destination.c"
+static IP_INTERFACE Card = { .Unicast = { IP_ADDRESS_V4 } };
+static IP_INTERFACE WeakHost = { .Unicast = { IP_ADDRESS_V4 }, .WeakHostReceive = TRUE };
+static IP_INTERFACE NoAddress = { .Unicast = { IP_ADDRESS_V4 } };
+static IP_INTERFACE Router = { .Unicast = { IP_ADDRESS_V4 }, .Forwarding = TRUE };
 
 static void Check(const char *Name, PIP_INTERFACE Interface, ULONG Destination, BOOLEAN Expected)
 {
-    IP_ADDRESS Address = { { Destination } };
+    IP_ADDRESS Address = { IP_ADDRESS_V4, { Destination } };
     BOOLEAN Forward = TRUE, Accepted;
 
     Accepted = IPv4AcceptDestination(Interface, &Address, &Forward);
@@ -63,13 +54,12 @@ static void Check(const char *Name, PIP_INTERFACE Interface, ULONG Destination, 
 
 int main(void)
 {
-    IP_INTERFACE Card = { { { IP4(192, 0, 2, 1) } }, FALSE, FALSE, 0 };
-    IP_INTERFACE WeakHost = { { { IP4(192, 0, 2, 2) } }, TRUE, FALSE, 0 };
-    IP_INTERFACE NoAddress = { { { 0 } }, FALSE, FALSE, 0 };
-    IP_INTERFACE Router = { { { IP4(192, 0, 2, 3) } }, FALSE, TRUE, 0 };
     ULONG Destinations[] = { IP4(127, 0, 0, 1), IP4(127, 0, 0, 5), IP4(127, 255, 255, 255) };
     size_t i;
 
+    Card.Unicast.Address.IPv4Address = IP4(192, 0, 2, 1);
+    WeakHost.Unicast.Address.IPv4Address = IP4(192, 0, 2, 2);
+    Router.Unicast.Address.IPv4Address = IP4(192, 0, 2, 3);
     for (i = 0; i < sizeof(Destinations) / sizeof(Destinations[0]); i++)
     {
         Check("loopback", Loopback, Destinations[i], TRUE);
@@ -80,6 +70,6 @@ int main(void)
     }
     Check("card, own address", &Card, IP4(192, 0, 2, 1), TRUE);
     Check("card without address", &NoAddress, IP4(192, 0, 2, 9), TRUE);
-    HOST_CHECK_MSG(Loopback->References == 0, "%d references left", Loopback->References);
+    HOST_CHECK_MSG(References == 0, "%d references left", References);
     return HOST_CHECK_DONE();
 }

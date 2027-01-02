@@ -434,8 +434,15 @@ VOID
 LxFileDereference(
     _In_ PLX_FILE File)
 {
-    if (InterlockedDecrement(&File->RefCount) != 0)
+    LONG Passed = File->Passed;
+    LONG Left = InterlockedDecrement(&File->RefCount);
+
+    if (Left != 0)
+    {
+        if (Left <= Passed)
+            LxSocketSettle();
         return;
+    }
 
     LxEpollFileReleased(File);
     LxFileAsyncRelease(File);

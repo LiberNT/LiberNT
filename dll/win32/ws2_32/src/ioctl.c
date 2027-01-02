@@ -4,94 +4,43 @@
  * FILE:        dll/win32/ws2_32/src/ioctl.c
  * PURPOSE:     Socket I/O Control Code support.
  * PROGRAMMER:  Alex Ionescu (alex@relsoft.net)
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* INCLUDES ******************************************************************/
+#include "sockcall.h"
 
-#include <ws2_32.h>
-
-#define NDEBUG
-#include <debug.h>
-
-/* FUNCTIONS *****************************************************************/
-
-/*
- * @implemented
- */
+/* TODO: the codes 0x9800012D and 0x9800012E, which hand a socket to another process; the provider refuses them */
 INT
 WSAAPI
-ioctlsocket(IN SOCKET s,
-            IN LONG cmd,
-            IN OUT ULONG FAR* argp)
+WSAIoctl(
+    _In_ SOCKET s,
+    _In_ DWORD dwIoControlCode,
+    _In_reads_bytes_opt_(cbInBuffer) LPVOID lpvInBuffer,
+    _In_ DWORD cbInBuffer,
+    _Out_writes_bytes_to_opt_(cbOutBuffer, *lpcbBytesReturned) LPVOID lpvOutBuffer,
+    _In_ DWORD cbOutBuffer,
+    _Out_ LPDWORD lpcbBytesReturned,
+    _Inout_opt_ LPWSAOVERLAPPED lpOverlapped,
+    _In_opt_ LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine)
 {
-    DWORD Dummy;
+    INT Error, Result = SOCKET_ERROR;
+    LPWSATHREADID ThreadId;
+    PWSSOCKET Socket = WsSockBeginOverlappedCall(s, &ThreadId, &Error);
 
-    /* Let WSA do it */
-    return WSAIoctl(s,
-                    cmd,
-                    argp,
-                    sizeof(ULONG),
-                    argp,
-                    sizeof(ULONG),
-                    &Dummy,
-                    NULL,
-                    NULL);
+    if (Socket)
+        Result = Socket->Provider->Service.lpWSPIoctl(s, dwIoControlCode, lpvInBuffer, cbInBuffer, lpvOutBuffer, cbOutBuffer,
+                                                      lpcbBytesReturned, lpOverlapped, lpCompletionRoutine, ThreadId, &Error);
+    return WsSockEndCall(Socket, Result != NO_ERROR, Error);
 }
 
-/*
- * @implemented
- */
 INT
 WSAAPI
-WSAIoctl(IN SOCKET s,
-         IN DWORD dwIoControlCode,
-         IN LPVOID lpvInBuffer,
-         IN DWORD cbInBuffer,
-         OUT LPVOID lpvOutBuffer,
-         IN DWORD cbOutBuffer,
-         OUT LPDWORD lpcbBytesReturned,
-         IN LPWSAOVERLAPPED lpOverlapped,
-         IN LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine)
+ioctlsocket(
+    _In_ SOCKET s,
+    _In_ LONG cmd,
+    _Inout_ ULONG *argp)
 {
-    PWSSOCKET Socket;
-    INT Status;
-    INT ErrorCode;
-    LPWSATHREADID ThreadId;
-    DPRINT("WSAIoctl: %lx, %lx\n", s, dwIoControlCode);
+    DWORD Returned;
 
-    /* Check for WSAStartup */
-    if ((ErrorCode = WsQuickPrologTid(&ThreadId)) == ERROR_SUCCESS)
-    {
-        /* Get the Socket Context */
-        if ((Socket = WsSockGetSocket(s)))
-        {
-            /* Make the call */
-            Status = Socket->Provider->Service.lpWSPIoctl(s,
-                                                  dwIoControlCode,
-                                                  lpvInBuffer,
-                                                  cbInBuffer,
-                                                  lpvOutBuffer,
-                                                  cbOutBuffer,
-                                                  lpcbBytesReturned,
-                                                  lpOverlapped,
-                                                  lpCompletionRoutine,
-                                                  ThreadId,
-                                                  &ErrorCode);
-
-            /* Deference the Socket Context */
-            WsSockDereference(Socket);
-
-            /* Return Provider Value */
-            if (Status == ERROR_SUCCESS) return Status;
-        }
-        else
-        {
-            /* No Socket Context Found */
-            ErrorCode = WSAENOTSOCK;
-        }
-    }
-
-    /* Return with an Error */
-    SetLastError(ErrorCode);
-    return SOCKET_ERROR;
+    return WSAIoctl(s, cmd, argp, sizeof(*argp), argp, sizeof(*argp), &Returned, NULL, NULL);
 }

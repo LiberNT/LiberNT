@@ -1,118 +1,72 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Check ownership of the shell format enumerator's private copy
+ * PURPOSE:     Each format enumerator owns its copy of the formats
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <string.h>
-#include "hostcheck.h"
+#include "hostshell.h"
+#include "dll/win32/shell32/CIDLDataObj.cpp"
 
-unsigned int HostChecks, HostCheckFailures;
+extern "C" const IID IID_IEnumFORMATETC = { 0x00000103, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
 
-typedef int32_t HRESULT;
-typedef uint32_t DWORD, ULONG, UINT;
-#define WINAPI
-#define TRACE(...)
-#define S_OK 0
-#define S_FALSE 1
-#define E_OUTOFMEMORY ((HRESULT)0x8007000e)
-#define E_INVALIDARG ((HRESULT)0x80070057)
+static CComModule Module;
+static LONG Blocks;
+static BOOL FailAllocation;
 
-struct DVTARGETDEVICE;
-struct FORMATETC
+extern "C"
 {
-    uint16_t cfFormat;
-    DVTARGETDEVICE *ptd;
-    DWORD dwAspect;
-    int32_t lindex;
-    DWORD tymed;
-};
-typedef FORMATETC *LPFORMATETC;
-
-static FORMATETC Storage[2][2];
-static bool Live[2], FailAllocation;
-
-static void *SHAlloc(size_t Bytes)
+LPVOID WINAPI CoTaskMemAlloc(SIZE_T Size)
 {
     if (FailAllocation)
         return NULL;
-    if (Bytes != sizeof(Storage[0]))
-        abort();
-    for (UINT i = 0; i < 2; ++i)
-    {
-        if (!Live[i])
-        {
-            Live[i] = true;
-            return Storage[i];
-        }
-    }
-    abort();
+    Blocks++;
+    return malloc(Size);
 }
 
-void SHFree(void *Block)
+void WINAPI CoTaskMemFree(LPVOID Memory)
 {
-    if (!Block)
-        return;
-    for (UINT i = 0; i < 2; ++i)
-    {
-        if (Block == Storage[i] && Live[i])
-        {
-            Live[i] = false;
-            return;
-        }
-    }
-    abort();
+    if (Memory)
+        Blocks--;
+    free(Memory);
 }
-
-struct IEnumFORMATETCImpl
-{
-    UINT posFmt, countFmt;
-    LPFORMATETC pFmt;
-    IEnumFORMATETCImpl();
-    ~IEnumFORMATETCImpl();
-    HRESULT Initialize(UINT Count, const FORMATETC Formats[]);
-    HRESULT Next(ULONG Count, FORMATETC *Formats, ULONG *Fetched);
-};
-
-#include "format_enum.inc"
+}
 
 int main()
 {
-    FORMATETC Formats[2] = {}, Output[2] = {};
+    FORMATETC Formats[2] = {}, Output[3] = {};
+    IEnumFORMATETC *First, *Second;
+    ULONG Fetched = 0;
+
     Formats[0].cfFormat = 1;
     Formats[1].cfFormat = 2;
-    {
-        IEnumFORMATETCImpl First;
-        HRESULT Result = First.Initialize(2, Formats);
-        HOST_CHECK(Result == S_OK);
-        HOST_CHECK(Live[0] && !Live[1]);
-        {
-            IEnumFORMATETCImpl Failed;
-            FailAllocation = true;
-            Result = Failed.Initialize(2, Formats);
-            FailAllocation = false;
-            HOST_CHECK(Result == E_OUTOFMEMORY);
-        }
-        HOST_CHECK(Live[0] && !Live[1]);
-        Formats[0].cfFormat = 3;
-        {
-            IEnumFORMATETCImpl Second;
-            Result = Second.Initialize(2, Formats);
-            HOST_CHECK(Result == S_OK);
-            HOST_CHECK(Live[0] && Live[1]);
-        }
-        HOST_CHECK(Live[0] && !Live[1]);
-        ULONG Fetched = 0;
-        Result = First.Next(2, Output, &Fetched);
-        HOST_CHECK(Result == S_OK);
-        HOST_CHECK(Fetched == 2);
-        HOST_CHECK(Output[0].cfFormat == 1);
-        HOST_CHECK(Output[1].cfFormat == 2);
-    }
-    HOST_CHECK(!Live[0] && !Live[1]);
-    HOST_CHECK(Formats[0].cfFormat == 3);
-    HOST_CHECK(Formats[1].cfFormat == 2);
+    HOST_CHECK(SHCreateStdEnumFmtEtc(2, Formats, &First) == S_OK);
+    HOST_CHECK(Blocks == 1);
+
+    FailAllocation = TRUE;
+    HOST_CHECK(SHCreateStdEnumFmtEtc(2, Formats, &Second) == E_OUTOFMEMORY);
+    HOST_CHECK(First->Clone(&Second) == E_OUTOFMEMORY);
+    FailAllocation = FALSE;
+    HOST_CHECK(Blocks == 1);
+
+    Formats[0].cfFormat = 3;
+    HOST_CHECK(SHCreateStdEnumFmtEtc(2, Formats, &Second) == S_OK);
+    HOST_CHECK(Blocks == 2);
+    HOST_CHECK(Second->Next(1, Output, NULL) == S_OK && Output[0].cfFormat == 3);
+    HOST_CHECK(Second->Release() == 0);
+    HOST_CHECK(Blocks == 1);
+
+    HOST_CHECK(First->Clone(&Second) == S_OK);
+    HOST_CHECK(Blocks == 2);
+    HOST_CHECK(First->Next(3, Output, &Fetched) == S_FALSE && Fetched == 2);
+    HOST_CHECK(Output[0].cfFormat == 1 && Output[1].cfFormat == 2);
+    HOST_CHECK(First->Release() == 0);
+    HOST_CHECK(Blocks == 1);
+    ZeroMemory(Output, sizeof(Output));
+    HOST_CHECK(Second->Next(2, Output, &Fetched) == S_OK && Fetched == 2);
+    HOST_CHECK(Output[0].cfFormat == 1 && Output[1].cfFormat == 2);
+    HOST_CHECK(Second->Release() == 0);
+    HOST_CHECK(Blocks == 0);
+    HOST_CHECK(Formats[0].cfFormat == 3 && Formats[1].cfFormat == 2);
     return HOST_CHECK_DONE();
 }

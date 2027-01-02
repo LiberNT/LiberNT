@@ -4312,6 +4312,14 @@ static DWORD HTTP_HttpQueryInfoW(http_request_t *request, DWORD dwInfoLevel,
     if (!request_only && request->awaiting_response)
         return ERROR_INTERNET_INCORRECT_HANDLE_STATE;
 
+    if (dwInfoLevel & HTTP_QUERY_FLAG_NUMBER64)
+    {
+        if (dwInfoLevel & (HTTP_QUERY_FLAG_NUMBER | HTTP_QUERY_FLAG_SYSTEMTIME))
+            return ERROR_INVALID_PARAMETER;
+        if (level != HTTP_QUERY_CONTENT_LENGTH && level != HTTP_QUERY_CUSTOM)
+            return ERROR_HTTP_INVALID_QUERY_REQUEST;
+    }
+
 #endif
     EnterCriticalSection( &request->headers_section );
 
@@ -4516,17 +4524,58 @@ static DWORD HTTP_HttpQueryInfoW(http_request_t *request, DWORD dwInfoLevel,
     }
 
     /* coalesce value to requested type */
-    if (dwInfoLevel & HTTP_QUERY_FLAG_NUMBER && lpBuffer)
+#ifdef __LIBERNT__
+    if (dwInfoLevel & HTTP_QUERY_FLAG_NUMBER64)
     {
-        unsigned long value;
+        const WCHAR *digits = lphttpHdr->lpszValue;
+        ULONGLONG value;
 
-        if (*lpdwBufferLength != sizeof(DWORD))
+        if (!lpBuffer || *lpdwBufferLength < sizeof(value))
+        {
+            *lpdwBufferLength = sizeof(value);
+            LeaveCriticalSection( &request->headers_section );
+            return ERROR_INSUFFICIENT_BUFFER;
+        }
+
+        errno = 0;
+        value = *digits >= '0' && *digits <= '9' ? _wcstoui64( digits, NULL, 10 ) : 0;
+        if (errno == ERANGE)
         {
             LeaveCriticalSection( &request->headers_section );
             return ERROR_HTTP_INVALID_HEADER;
         }
 
+        memcpy( lpBuffer, &value, sizeof(value) );
+        *lpdwBufferLength = sizeof(value);
+        TRACE(" returning number: %I64u\n", value);
+    }
+    else
+#endif
+    if (dwInfoLevel & HTTP_QUERY_FLAG_NUMBER && lpBuffer)
+    {
+        unsigned long value;
+
+#ifdef __LIBERNT__
+        if (*lpdwBufferLength < sizeof(DWORD))
+        {
+            *lpdwBufferLength = sizeof(DWORD);
+            LeaveCriticalSection( &request->headers_section );
+            return ERROR_INSUFFICIENT_BUFFER;
+        }
+#else
+        if (*lpdwBufferLength != sizeof(DWORD))
+        {
+            LeaveCriticalSection( &request->headers_section );
+            return ERROR_HTTP_INVALID_HEADER;
+        }
+#endif
+
         errno = 0;
+#ifdef __LIBERNT__
+        if (*lphttpHdr->lpszValue < '0' || *lphttpHdr->lpszValue > '9')
+            value = 0;
+        else
+#endif
         value = wcstoul( lphttpHdr->lpszValue, NULL, 10 );
         if (value > UINT_MAX || (value == ULONG_MAX && errno == ERANGE))
         {
@@ -4535,6 +4584,9 @@ static DWORD HTTP_HttpQueryInfoW(http_request_t *request, DWORD dwInfoLevel,
         }
 
         *(DWORD *)lpBuffer = value;
+#ifdef __LIBERNT__
+        *lpdwBufferLength = sizeof(DWORD);
+#endif
         TRACE(" returning number: %lu\n", *(DWORD *)lpBuffer);
     }
     else if (dwInfoLevel & HTTP_QUERY_FLAG_SYSTEMTIME && lpBuffer)
@@ -4747,9 +4799,30 @@ BOOL WINAPI HttpQueryInfoA(HINTERNET hHttpRequest, DWORD dwInfoLevel,
 
     TRACE("%p %lx\n", hHttpRequest, dwInfoLevel);
 
+#ifdef __LIBERNT__
+    if (dwInfoLevel & (HTTP_QUERY_FLAG_NUMBER | HTTP_QUERY_FLAG_NUMBER64 | HTTP_QUERY_FLAG_SYSTEMTIME))
+#else
     if((dwInfoLevel & HTTP_QUERY_FLAG_NUMBER) ||
        (dwInfoLevel & HTTP_QUERY_FLAG_SYSTEMTIME))
+#endif
     {
+#ifdef __LIBERNT__
+        if (lpBuffer && (dwInfoLevel & HTTP_QUERY_HEADER_MASK) == HTTP_QUERY_CUSTOM)
+        {
+            len = MultiByteToWideChar( CP_ACP, 0, lpBuffer, -1, NULL, 0 ) * sizeof(WCHAR);
+            bufferW = malloc( max( len, sizeof(SYSTEMTIME) ) );
+            if (!bufferW)
+            {
+                SetLastError( ERROR_OUTOFMEMORY );
+                return FALSE;
+            }
+            MultiByteToWideChar( CP_ACP, 0, lpBuffer, -1, bufferW, len / sizeof(WCHAR) );
+            result = HttpQueryInfoW( hHttpRequest, dwInfoLevel, bufferW, lpdwBufferLength, lpdwIndex );
+            if (result) memcpy( lpBuffer, bufferW, *lpdwBufferLength );
+            free( bufferW );
+            return result;
+        }
+#endif
         return HttpQueryInfoW( hHttpRequest, dwInfoLevel, lpBuffer,
                                lpdwBufferLength, lpdwIndex );
     }

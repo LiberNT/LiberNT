@@ -307,6 +307,7 @@ ObReferenceObjectByName(
     OBP_LOOKUP_CONTEXT LookupContext;
     AUX_ACCESS_DATA AuxData;
     UNICODE_STRING Captured;
+    BOOLEAN AccessChecked;
     NTSTATUS Status;
     PVOID Found;
 
@@ -347,7 +348,8 @@ ObReferenceObjectByName(
                                  NULL,
                                  AccessState,
                                  &LookupContext,
-                                 &Found);
+                                 &Found,
+                                 &AccessChecked);
 
     /* The lookup hands its own reference to us, so the context can let go */
     ObpReleaseLookupContext(&LookupContext);

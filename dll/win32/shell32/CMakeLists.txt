@@ -32,7 +32,7 @@ list(APPEND SOURCE
     dialogs/filetypes.cpp
     dialogs/folder_options.cpp
     dialogs/item_prop.cpp
-    dialogs/linkprop.cpp
+    dialogs/linkpage.cpp
     dialogs/general.cpp
     dialogs/recycler_prop.cpp
     dialogs/view.cpp
@@ -56,7 +56,16 @@ list(APPEND SOURCE
     droptargets/CFSDropTarget.cpp
     droptargets/CRecyclerDropTarget.cpp
     prop.cpp
-    shlexec.cpp
+    execute/arguments.cpp
+    execute/association.cpp
+    execute/commandline.cpp
+    execute/dde.cpp
+    execute/execute.cpp
+    execute/exports.cpp
+    execute/link.cpp
+    execute/menuverbs.cpp
+    execute/process.cpp
+    execute/template.cpp
     shlfileop.cpp
     backgroundicons.cpp
     CDefView.cpp
@@ -104,7 +113,6 @@ list(APPEND SOURCE
 list(APPEND WINE_SOURCE
     appbar.c
     appmodel.c
-    wine/clipboard.c
     wine/control.c
     wine/ebrowser.c
     wine/shell32_main.c
@@ -165,7 +173,11 @@ add_library(shell32_shared STATIC
     debughlp.cpp
     nsutils.cpp
     shldataobject.cpp
-    shlfolder.cpp)
+    folderbind.cpp
+    foldercolumns.cpp
+    folderitems.cpp
+    folderkeys.cpp
+    folderopen.cpp)
 target_compile_definitions(shell32_shared PRIVATE UNICODE _UNICODE CONST_VTABLE)
 target_link_libraries(shell32_shared PRIVATE atl_classes libmsvcrt oldnames)
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")

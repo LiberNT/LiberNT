@@ -2,6 +2,8 @@
  * PROJECT:     LiberNT System Libraries
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     ARM64 fiber context switch
+ * COPYRIGHT:   Copyright 1996, 2002, 2019 Alexandre Julliard (ARM64EC context switch, LGPL-2.1-or-later)
+ *              Copyright 2026 LiberNT
  *
  * The other architectures implement the fiber context switch in hand-written
  * assembly (i386/fiber.S).  On ARM64 we build it on top of the already-present
@@ -31,7 +33,7 @@ RtlRestoreContext(
 /*
  * @implemented
  *
- * Entry point of a freshly scheduled fiber.  BaseInitializeContext() seeded the
+ * Entry point of a freshly scheduled fiber.  BasepInitializeFiberContext() seeded the
  * fiber context with the start routine in X0 and its parameter in X1.
  */
 DECLSPEC_NORETURN
@@ -146,4 +148,27 @@ SwitchToFiber(_In_ LPVOID Fiber)
     /* Switch into the target fiber; this does not return */
     RtlRestoreContext(&NewFiber->FiberContext, NULL);
 #endif
+}
+
+VOID
+WINAPI
+BasepInitializeFiberContext(
+    _Inout_ PFIBER Fiber,
+    _In_ LPFIBER_START_ROUTINE Start,
+    _In_opt_ PVOID Parameter)
+{
+#ifdef __arm64ec__
+    PARM64EC_NT_CONTEXT Context = (PARM64EC_NT_CONTEXT)&Fiber->FiberContext;
+#else
+    PCONTEXT Context = &Fiber->FiberContext;
+#endif
+
+    ASSERT(((ULONG_PTR)Fiber->StackBase & 15) == 0);
+
+    Context->Sp = (ULONG_PTR)Fiber->StackBase;
+    Context->Pc = (ULONG_PTR)BaseFiberStartup;
+    Context->Lr = 0;
+    Context->X0 = (ULONG_PTR)Start;
+    Context->X1 = (ULONG_PTR)Parameter;
+    Context->ContextFlags = CONTEXT_FULL;
 }

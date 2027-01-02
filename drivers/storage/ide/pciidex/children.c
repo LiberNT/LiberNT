@@ -1,0 +1,203 @@
+/*
+ * PROJECT:     LiberNT ATA Bus Driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The channel devices of an ATA controller
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "channels.h"
+
+static
+CODE_SEG("PAGE")
+VOID
+PciIdeXBindChannel(
+    _Inout_ PPDO_DEVICE_EXTENSION PdoExt,
+    _In_ PATA_CONTROLLER Controller)
+{
+    PCHANNEL_DATA_COMMON ChanData = Controller->Channels[PdoExt->Channel];
+
+    PAGED_CODE();
+
+    PdoExt->ChanData = ChanData;
+    if (ChanData)
+        ChanData->DeviceObject = PdoExt->Common.Self;
+}
+
+static
+CODE_SEG("PAGE")
+PPDO_DEVICE_EXTENSION
+PciIdeXCreateChannel(
+    _In_ PFDO_DEVICE_EXTENSION FdoExt,
+    _In_ ULONG Channel)
+{
+    static LONG DeviceNumber = -1;
+    WCHAR Buffer[sizeof("\\Device\\Ide\\PciIde4294967295Channel4294967295-FFFFFFFF")];
+    UNICODE_STRING DeviceName;
+    PDEVICE_OBJECT DeviceObject;
+    PPDO_DEVICE_EXTENSION PdoExt;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = RtlStringCbPrintfW(Buffer,
+                                sizeof(Buffer),
+                                L"\\Device\\Ide\\PciIde%luChannel%lu-%lx",
+                                FdoExt->ControllerNumber,
+                                Channel,
+                                InterlockedIncrement(&DeviceNumber));
+    ASSERT(NT_SUCCESS(Status));
+    RtlInitUnicodeString(&DeviceName, Buffer);
+
+    Status = IoCreateDevice(FdoExt->Common.Self->DriverObject, sizeof(*PdoExt), &DeviceName, FILE_DEVICE_CONTROLLER,
+                            FILE_DEVICE_SECURE_OPEN, FALSE, &DeviceObject);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+
+    DeviceObject->AlignmentRequirement = max(FdoExt->Controller.AlignmentRequirement, ATA_MIN_BUFFER_ALIGNMENT);
+    DeviceObject->AlignmentRequirement = max(DeviceObject->AlignmentRequirement,
+                                             FdoExt->Common.Self->AlignmentRequirement);
+
+    PdoExt = DeviceObject->DeviceExtension;
+    RtlZeroMemory(PdoExt, sizeof(*PdoExt));
+    PdoExt->Common.Self = DeviceObject;
+    PdoExt->Common.FdoExt = FdoExt;
+    PdoExt->Channel = Channel;
+    IoInitializeRemoveLock(&PdoExt->Common.Users, TAG_PCIIDEX, 0, 0);
+    PciIdeXBindChannel(PdoExt, &FdoExt->Controller);
+
+    InsertTailList(&FdoExt->PdoListHead, &PdoExt->Link);
+    DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
+
+    return PdoExt;
+}
+
+/* The firmware can turn a channel off and on. A device that is gone is left out, and its next remove deletes it */
+CODE_SEG("PAGE")
+NTSTATUS
+PciIdeXReportChannels(
+    _In_ PFDO_DEVICE_EXTENSION FdoExt,
+    _Inout_ PIRP Irp)
+{
+    PATA_CONTROLLER Controller = &FdoExt->Controller;
+    PDEVICE_RELATIONS Relations;
+    PPDO_DEVICE_EXTENSION PdoExt;
+    PLIST_ENTRY Entry;
+    BOOLEAN IsStarted;
+    ULONG i, Missing;
+
+    PAGED_CODE();
+
+    Relations = ExAllocatePoolZero(PagedPool, FIELD_OFFSET(DEVICE_RELATIONS, Objects[MAX_CHANNELS]), TAG_PCIIDEX);
+    if (!Relations)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    ExAcquireFastMutex(&FdoExt->ChannelsMutex);
+
+    /* A controller that is stopped says nothing about its channels */
+    IsStarted = Controller->ChanDataBlock != NULL;
+    Missing = IsStarted ? Controller->ChannelBitmap : 0;
+
+    for (Entry = FdoExt->PdoListHead.Flink; Entry != &FdoExt->PdoListHead; Entry = Entry->Flink)
+    {
+        PdoExt = CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, Link);
+        Missing &= ~(1UL << PdoExt->Channel);
+
+        if (IsStarted && PciIdeIsChannelOff(Controller, PdoExt->Channel))
+            PdoExt->IsGone = TRUE;
+    }
+
+    for (i = 0; i < MAX_CHANNELS; ++i)
+    {
+        if ((Missing & (1UL << i)) && !PciIdeIsChannelOff(Controller, i))
+            PciIdeXCreateChannel(FdoExt, i);
+    }
+
+    for (Entry = FdoExt->PdoListHead.Flink; Entry != &FdoExt->PdoListHead; Entry = Entry->Flink)
+    {
+        PdoExt = CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, Link);
+        PdoExt->IsReportedGone |= PdoExt->IsGone;
+
+        if (!PdoExt->IsGone)
+        {
+            ObReferenceObject(PdoExt->Common.Self);
+            Relations->Objects[Relations->Count++] = PdoExt->Common.Self;
+        }
+    }
+
+    ExReleaseFastMutex(&FdoExt->ChannelsMutex);
+
+    Irp->IoStatus.Information = (ULONG_PTR)Relations;
+    return STATUS_SUCCESS;
+}
+
+/* The channel devices outlive a stop of the controller, the channel data does not */
+CODE_SEG("PAGE")
+VOID
+PciIdeXBindChannels(
+    _In_ PFDO_DEVICE_EXTENSION FdoExt)
+{
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    ExAcquireFastMutex(&FdoExt->ChannelsMutex);
+
+    for (Entry = FdoExt->PdoListHead.Flink; Entry != &FdoExt->PdoListHead; Entry = Entry->Flink)
+        PciIdeXBindChannel(CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, Link), &FdoExt->Controller);
+
+    ExReleaseFastMutex(&FdoExt->ChannelsMutex);
+}
+
+CODE_SEG("PAGE")
+VOID
+PciIdeXUnbindChannels(
+    _In_ PFDO_DEVICE_EXTENSION FdoExt)
+{
+    PAGED_CODE();
+
+    RtlZeroMemory((PVOID)FdoExt->Controller.Channels, sizeof(FdoExt->Controller.Channels));
+    PciIdeXBindChannels(FdoExt);
+}
+
+/* Returns a channel device with its remove lock held */
+static
+CODE_SEG("PAGE")
+PPDO_DEVICE_EXTENSION
+PciIdeXReferenceChannel(
+    _In_ PFDO_DEVICE_EXTENSION FdoExt)
+{
+    PPDO_DEVICE_EXTENSION PdoExt, Found = NULL;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    ExAcquireFastMutex(&FdoExt->ChannelsMutex);
+
+    for (Entry = FdoExt->PdoListHead.Flink; Entry != &FdoExt->PdoListHead && !Found; Entry = Entry->Flink)
+    {
+        PdoExt = CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, Link);
+        if (NT_SUCCESS(IoAcquireRemoveLock(&PdoExt->Common.Users, NULL)))
+        {
+            PdoExt->IsReportedGone = TRUE;
+            Found = PdoExt;
+        }
+    }
+
+    ExReleaseFastMutex(&FdoExt->ChannelsMutex);
+
+    return Found;
+}
+
+/* The mutex only guards the search: a device that is removed waits for its requests, and they may need the mutex */
+CODE_SEG("PAGE")
+VOID
+PciIdeXRemoveChannels(
+    _In_ PFDO_DEVICE_EXTENSION FdoExt)
+{
+    PPDO_DEVICE_EXTENSION PdoExt;
+
+    PAGED_CODE();
+
+    while ((PdoExt = PciIdeXReferenceChannel(FdoExt)) != NULL)
+        PciIdeXDeleteChannel(PdoExt, NULL);
+}

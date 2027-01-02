@@ -44,11 +44,13 @@ list(APPEND SOURCE_STATIC
     debug.c
     locale.c
     main.c
+    memory.c
     nls_display.c
     path.c
     registry.c
     security.c
     string.c
+    sync.c
     thread.c
     version.c
     )

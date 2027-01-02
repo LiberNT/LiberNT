@@ -10,6 +10,16 @@
 #include "util.h"
 #include <fcntl.h>
 
+#define CABINET_DIRECTORY_ALIAS "*"
+#define CABINET_ALIAS "\\*"
+
+struct CABINETPATHSLOT
+{
+    const DWORD index = TlsAlloc();
+    ~CABINETPATHSLOT() { TlsFree(index); }
+};
+static CABINETPATHSLOT g_CabinetPath;
+
 struct EXTRACTCABINETINTERNALDATA
 {
     LPCWSTR destination;
@@ -89,8 +99,25 @@ FNOPEN(CabOpen)
         access = GENERIC_WRITE;
     UNREFERENCED_PARAMETER(pmode);
     WCHAR buf[MAX_PATH * 2];
-    MultiByteToWideChar(CP_UTF8, 0, pszFile, -1, buf, _countof(buf));
-    return CabOpenEx(buf, access, FILE_SHARE_READ, disp, FILE_ATTRIBUTE_NORMAL);
+    LPCWSTR cab = (LPCWSTR)TlsGetValue(g_CabinetPath.index), path = cab;
+    if (strcmp(pszFile, CABINET_DIRECTORY_ALIAS CABINET_ALIAS))
+    {
+        const SIZE_T skip = strlen(CABINET_DIRECTORY_ALIAS "\\");
+        SIZE_T cchdir = 0;
+        for (SIZE_T i = 0; cab[i]; ++i)
+        {
+            if (IsPathSep(cab[i]))
+                cchdir = i + 1;
+        }
+        if (strncmp(pszFile, CABINET_DIRECTORY_ALIAS "\\", skip) || cchdir >= _countof(buf) ||
+            !MultiByteToWideChar(CP_UTF8, 0, pszFile + skip, -1, buf + cchdir, (int)(_countof(buf) - cchdir)))
+        {
+            return -1;
+        }
+        CopyMemory(buf, cab, cchdir * sizeof(*buf));
+        path = buf;
+    }
+    return CabOpenEx(path, access, FILE_SHARE_READ, disp, FILE_ATTRIBUTE_NORMAL);
 }
 
 FNREAD(CabRead)
@@ -214,25 +241,15 @@ HRESULT ExtractCabinet(LPCWSTR cab, LPCWSTR destination, EXTRACTCALLBACK callbac
     }
 
     hr = HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
-    char buf[MAX_PATH * 2], *name = 0;
-    if (!WideCharToMultiByte(CP_UTF8, 0, cab, -1, buf, _countof(buf), NULL, NULL))
+    LPCWSTR name = NULL;
+    for (UINT i = 0; cab[i]; ++i)
     {
-        *buf = '\0';
-        hr = E_INVALIDARG;
+        if (IsPathSep(cab[i]))
+            name = &cab[i + 1];
     }
-    for (UINT i = 0; buf[i]; ++i)
+    if (name && *name)
     {
-        if (buf[i] == '\\' || buf[i] == '/')
-            name = &buf[i + 1];
-    }
-    if (name > buf && *name)
-    {
-        // Format the name the way FDI likes it
-        name[-1] = ANSI_NULL;
-        char namebuf[MAX_PATH];
-        namebuf[0] = '\\';
-        lstrcpyA(namebuf + 1, name);
-        name = namebuf;
+        char dir[] = CABINET_DIRECTORY_ALIAS, alias[] = CABINET_ALIAS;
 
         FDINOTIFICATION fdin;
         fdin.cb = total;
@@ -241,7 +258,11 @@ HRESULT ExtractCabinet(LPCWSTR cab, LPCWSTR destination, EXTRACTCALLBACK callbac
         noti.pfdin = &fdin;
         callback(ECM_BEGIN, noti, cookie);
 
-        hr = FDICopy(hfdi, name, buf, 0, ExtractCabinetCallback, NULL, &data) ? S_OK : HResultFrom(erf);
+        LPVOID previous = TlsGetValue(g_CabinetPath.index);
+        hr = E_OUTOFMEMORY;
+        if (TlsSetValue(g_CabinetPath.index, (LPVOID)cab))
+            hr = FDICopy(hfdi, alias, dir, 0, ExtractCabinetCallback, NULL, &data) ? S_OK : HResultFrom(erf);
+        TlsSetValue(g_CabinetPath.index, previous);
     }
     FDIDestroy(hfdi);
     return hr;

@@ -1005,7 +1005,7 @@
 #define IDR_FOLDEROPTIONS       132
 #define IDR_FOLDERSHORTCUT      133
 #define IDR_FONTSFOLDERSHORTCUT 134
-#define IDR_MENUBANDSITE        135
+#define IDR_SHELL_MENU_SITE     135
 #define IDR_MYCOMPUTER          136
 #define IDR_MYDOCUMENTS         137
 #define IDR_NETWORKPLACES       138
@@ -1014,15 +1014,14 @@
 #define IDR_SHELLDESKTOP        142
 #define IDR_SHELLFSFOLDER       143
 #define IDR_SHELLLINK           144
-#define IDR_STARTMENU           145
 #define IDR_OPENWITHMENU        146
 #define IDR_FILEDEFEXT          147
 #define IDR_DRVDEFEXT           148
-#define IDR_MENUBAND            149
-#define IDR_MENUDESKBAR         150
+#define IDR_SHELL_MENU_BAND     149
+#define IDR_SHELL_MENU_POPUP    150
 #define IDR_EXEDROPHANDLER      151
 #define IDR_QUERYASSOCIATIONS   152
-#define IDR_MERGEDFOLDER        153
+#define IDR_SHELL_MERGED_FOLDER 153
 #define IDR_REBARBANDSITE       154
 #define IDR_USERNOTIFICATION    155
 #define IDR_SHELL               156

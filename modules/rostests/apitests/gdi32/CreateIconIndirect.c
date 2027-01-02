@@ -139,6 +139,79 @@ Test_GetIconInfo(BOOL fIcon)
 }
 
 
+/* An icon is as big as its mask; the color bitmap is at least as wide and once or twice as high, and is cut to the mask */
+static
+void
+Test_Sizes(void)
+{
+    static const struct { int cxMask, cyMask, cxColor, cyColor; BOOL bCreates; } Tests[] =
+    {
+        { 8, 16, 2, 2, FALSE }, { 8, 16, 4, 16, FALSE }, { 8, 16, 8, 8, FALSE }, { 8, 16, 8, 16, TRUE },
+        { 8, 16, 16, 8, FALSE }, { 8, 16, 16, 16, TRUE }, { 8, 16, 32, 32, TRUE }, { 8, 16, 48, 48, FALSE },
+        { 16, 16, 15, 16, FALSE }, { 16, 16, 17, 16, TRUE }, { 16, 16, 100, 16, TRUE }, { 16, 16, 16, 17, FALSE },
+        { 16, 16, 16, 24, FALSE }, { 16, 16, 16, 31, FALSE }, { 16, 16, 16, 32, TRUE }, { 16, 16, 16, 33, FALSE },
+        { 16, 16, 64, 32, TRUE }, { 16, 16, 48, 48, FALSE }, { 16, 16, 64, 64, FALSE }, { 16, 20, 32, 20, TRUE },
+        { 16, 20, 32, 40, TRUE }, { 16, 20, 32, 32, FALSE }, { 32, 32, 16, 16, FALSE }, { 32, 32, 32, 32, TRUE },
+    };
+    BITMAPINFO bmi = { { sizeof(BITMAPINFOHEADER), 0, 0, 1, 32, BI_RGB } };
+    ICONINFO Info, Result;
+    BITMAP bm;
+    PDWORD Bits, Out;
+    HICON hIcon;
+    HDC hdc = GetDC(NULL);
+    int i, x, y, Wrong;
+
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        int cx = Tests[i].cxMask, cy = Tests[i].cyMask;
+
+        ZeroMemory(&Info, sizeof(Info));
+        ZeroMemory(&Result, sizeof(Result));
+        Info.fIcon = TRUE;
+        Info.hbmMask = CreateBitmap(cx, cy, 1, 1, NULL);
+        bmi.bmiHeader.biWidth = Tests[i].cxColor;
+        bmi.bmiHeader.biHeight = -Tests[i].cyColor;
+        Info.hbmColor = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+        ok(Info.hbmMask && Info.hbmColor, "%d: no bitmaps\n", i);
+        if (!Info.hbmMask || !Info.hbmColor)
+            continue;
+        for (y = 0; y < Tests[i].cyColor; y++)
+            for (x = 0; x < Tests[i].cxColor; x++)
+                Bits[y * Tests[i].cxColor + x] = 0xff000000 | (x << 8) | y;
+
+        SetLastError(0xdeadbeef);
+        hIcon = CreateIconIndirect(&Info);
+        ok(!!hIcon == Tests[i].bCreates, "%d: mask %dx%d, color %dx%d gave %p\n", i, cx, cy, Tests[i].cxColor,
+           Tests[i].cyColor, hIcon);
+        ok(GetLastError() == (Tests[i].bCreates ? 0xdeadbeef : ERROR_INVALID_PARAMETER), "%d: error %lu\n", i, GetLastError());
+        if (hIcon && GetIconInfo(hIcon, &Result))
+        {
+            ok(Result.xHotspot == cx / 2 && Result.yHotspot == cy / 2, "%d: hot spot %lu,%lu\n", i, Result.xHotspot,
+               Result.yHotspot);
+            ok(GetObjectW(Result.hbmMask, sizeof(bm), &bm) && bm.bmWidth == cx && bm.bmHeight == cy, "%d: mask %ldx%ld\n", i,
+               bm.bmWidth, bm.bmHeight);
+            ok(GetObjectW(Result.hbmColor, sizeof(bm), &bm) && bm.bmWidth == cx && bm.bmHeight == cy, "%d: color %ldx%ld\n",
+               i, bm.bmWidth, bm.bmHeight);
+            Out = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, cx * cy * sizeof(DWORD));
+            bmi.bmiHeader.biWidth = cx;
+            bmi.bmiHeader.biHeight = -cy;
+            ok(GetDIBits(hdc, Result.hbmColor, 0, cy, Out, &bmi, DIB_RGB_COLORS) == cy, "%d: no pixels\n", i);
+            for (y = Wrong = 0; y < cy; y++)
+                for (x = 0; x < cx; x++)
+                    Wrong += Out[y * cx + x] != (0xff000000 | (x << 8) | y);
+            ok(Wrong == 0, "%d: %d pixels are not those of the color bitmap\n", i, Wrong);
+            HeapFree(GetProcessHeap(), 0, Out);
+            DeleteObject(Result.hbmMask);
+            DeleteObject(Result.hbmColor);
+        }
+        if (hIcon)
+            DestroyIcon(hIcon);
+        DeleteObject(Info.hbmMask);
+        DeleteObject(Info.hbmColor);
+    }
+    ReleaseDC(NULL, hdc);
+}
+
 START_TEST(CreateIconIndirect)
 {
     HCURSOR hcursor;
@@ -197,4 +270,6 @@ START_TEST(CreateIconIndirect)
     ok(iconinfo2.hbmMask != NULL, "\n");
     ok(iconinfo2.hbmColor == NULL, "\n");
 
+
+    Test_Sizes();
 }

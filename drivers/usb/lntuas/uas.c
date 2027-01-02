@@ -492,6 +492,21 @@ UasIssueTasks(
 }
 
 static
+VOID
+UasActivateTaskLocked(
+    _In_ PUAS_TASK Task)
+{
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Task->State == UasTaskFree || Task->State == UasTaskParked);
+    ASSERT(Task->Srb != NULL && Task->Pending == 0);
+
+    Task->Flags = UAS_TASK_ALL_DONE | (UasHasData(Task->Srb) ? UAS_TASK_DATA : 0);
+    Task->Pending = 1;
+    Task->State = UasTaskActive;
+    Task->Adapter->ActiveTasks++;
+}
+
+static
 ULONG
 UasActivateParkedLocked(
     _In_ PUAS_ADAPTER Adapter,
@@ -505,9 +520,7 @@ UasActivateParkedLocked(
     {
         if (Adapter->Task[Index].State != UasTaskParked)
             continue;
-        ASSERT(Adapter->Task[Index].Srb != NULL);
-        Adapter->Task[Index].State = UasTaskActive;
-        Adapter->ActiveTasks++;
+        UasActivateTaskLocked(&Adapter->Task[Index]);
         Tasks[Count++] = &Adapter->Task[Index];
     }
     return Count;
@@ -1071,8 +1084,6 @@ UasIssueTask(
     ASSERT(Task->DataMdl == NULL);
 
     Data = UasHasData(Srb);
-    Task->Flags = UAS_TASK_ALL_DONE | (Data ? UAS_TASK_DATA : 0);
-    Task->Pending = 1;
     RtlZeroMemory(&Task->Urb[UAS_PHASE_DATA], sizeof(Task->Urb[UAS_PHASE_DATA]));
     RtlZeroMemory(Iu, UAS_COMMAND_IU_SIZE);
     Iu[0] = UAS_IU_COMMAND;
@@ -1136,8 +1147,7 @@ UasStartSrb(
         }
         else
         {
-            Task->State = UasTaskActive;
-            Adapter->ActiveTasks++;
+            UasActivateTaskLocked(Task);
             Issue = TRUE;
         }
     }

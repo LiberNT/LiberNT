@@ -10,8 +10,7 @@
 #include <winuser.h>
 #include <winddi.h>
 #include <winnls.h>
-#include <include/ntgdityp.h>
-#include <include/ntgdihdl.h>
+#include <gdihandle.h>
 #include <stdio.h>
 #include <strsafe.h>
 

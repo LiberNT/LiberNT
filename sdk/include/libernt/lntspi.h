@@ -18,7 +18,44 @@
 #define SPI_SETLNTWINDOWSHADOW  0x4C07
 #define SPI_GETLNTMENUARROW     0x4C08
 #define SPI_SETLNTMENUARROW     0x4C09
+#define SPI_GETLNTTHEMEACTIVE   0x4C0A
+#define SPI_SETLNTTHEMEACTIVE   0x4C0B
+#define SPI_GETLNTLIGHTCOLORS   0x4C0C
+#define SPI_SETLNTLIGHTCOLORS   0x4C0D
+#define SPI_GETLNTSYSTEMCOLORS  0x4C0E
+#define SPI_GETLNTUSESLIGHTCOLORS 0x4C10
+#define SPI_SETLNTUSESLIGHTCOLORS 0x4C11
+#define SPI_LNTREGISTERPOWERNOTIFY 0x4C12
+#define SPI_LNTUNREGISTERPOWERNOTIFY 0x4C13
 #define SPI_LNT_LAST            0x4CFF
+
+/* RegisterPowerSettingNotification: the window or service that wants the setting; ulCookie is the handle it gets */
+typedef struct _LNTPOWERNOTIFY
+{
+    UINT cbSize;
+    BOOL fService;
+    ULONGLONG ullRecipient;
+    GUID Setting;
+    ULONG ulCookie;
+    ULONG ulReserved;
+} LNTPOWERNOTIFY, *PLNTPOWERNOTIFY;
+
+/* SPI_*LNTTHEMEACTIVE: a visual style is on; SPI_*LNTUSESLIGHTCOLORS: the calling process sees the light colors while one is */
+typedef struct _LNTSWITCH
+{
+    UINT cbSize;
+    BOOL fOn;
+} LNTSWITCH, *PLNTSWITCH;
+
+#define LNT_SYSTEM_COLORS       31
+
+/* A table of system colors; a set changes the colors whose bit is in uMask */
+typedef struct _LNTSYSTEMCOLORS
+{
+    UINT cbSize;
+    UINT uMask;
+    COLORREF crColors[LNT_SYSTEM_COLORS];
+} LNTSYSTEMCOLORS, *PLNTSYSTEMCOLORS;
 
 #define LNT_MENU_METRIC_MAX     512
 

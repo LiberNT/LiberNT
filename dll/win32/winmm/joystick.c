@@ -264,6 +264,9 @@ static void find_joysticks(void)
             CloseHandle( joysticks[index].event );
         }
 
+#ifdef __LIBERNT__
+        device = NULL;
+#endif
         if (!(event = CreateEventW( NULL, FALSE, FALSE, NULL )))
             WARN( "could not event for device, error %lu\n", GetLastError() );
         else if (FAILED(hr = IDirectInput8_CreateDevice( dinput, &instances[index].guidInstance, &device, NULL )))

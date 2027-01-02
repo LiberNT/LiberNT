@@ -322,9 +322,14 @@ static HRESULT WINAPI avi_decompressor_sink_Receive(struct strmbase_sink *iface,
                 return E_OUTOFMEMORY;
             }
 
+#ifdef __LIBERNT__
+            strmbase_pin_exchange_media_type(&This->source.pin, mt);
+            DeleteMediaType(mt);
+#else
             FreeMediaType(&This->source.pin.mt);
             This->source.pin.mt = *mt;
             CoTaskMemFree(mt);
+#endif
 
             if ((res = begin_decompress(This)))
             {

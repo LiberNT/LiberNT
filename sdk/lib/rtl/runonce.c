@@ -1,116 +1,29 @@
+/*
+ * PROJECT:     LiberNT Runtime Library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     One-time initialization
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 
-/* Taken from Wine ntdll/sync.c */
-
+#include <rtl.h>
 #include <rtl_native.h>
-#include <wine/config.h>
-#include <wine/port.h>
 
-/******************************************************************
- *              RtlRunOnceInitialize (NTDLL.@)
- */
-VOID NTAPI RtlRunOnceInitialize(_Out_ PRTL_RUN_ONCE RunOnce)
+#define NDEBUG
+#include <debug.h>
+
+#define RTLP_RUN_ONCE_IDLE 0
+#define RTLP_RUN_ONCE_RUNNING 1
+#define RTLP_RUN_ONCE_DONE 2
+#define RTLP_RUN_ONCE_RUNNING_ASYNC 3
+#define RTLP_RUN_ONCE_STATE_MASK (((ULONG_PTR)1 << RTL_RUN_ONCE_CTX_RESERVED_BITS) - 1)
+
+/* Lives on the stack of a waiting thread; the word of a running initialization points to the last one */
+typedef struct _RTLP_RUN_ONCE_WAITER
 {
-    RunOnce->Ptr = NULL;
-}
+    struct _RTLP_RUN_ONCE_WAITER *Next;
+} RTLP_RUN_ONCE_WAITER, *PRTLP_RUN_ONCE_WAITER;
 
-/******************************************************************
- *              RtlRunOnceBeginInitialize (NTDLL.@)
- */
-_Must_inspect_result_
-NTSTATUS
-NTAPI
-RtlRunOnceBeginInitialize(
-    _Inout_ PRTL_RUN_ONCE RunOnce,
-    _In_ ULONG Flags,
-    _Outptr_opt_result_maybenull_ PVOID *Context)
-{
-    if (Flags & RTL_RUN_ONCE_CHECK_ONLY)
-    {
-        ULONG_PTR val = (ULONG_PTR)RunOnce->Ptr;
-
-        if (Flags & RTL_RUN_ONCE_ASYNC) return STATUS_INVALID_PARAMETER;
-        if ((val & 3) != 2) return STATUS_UNSUCCESSFUL;
-        if (Context) *Context = (void *)(val & ~3);
-        return STATUS_SUCCESS;
-    }
-
-    for (;;)
-    {
-        ULONG_PTR next, val = (ULONG_PTR)RunOnce->Ptr;
-
-        switch (val & 3)
-        {
-        case 0:  /* first time */
-            if (!interlocked_cmpxchg_ptr( &RunOnce->Ptr,
-                                          (Flags & RTL_RUN_ONCE_ASYNC) ? (void *)3 : (void *)1, 0))
-                return STATUS_PENDING;
-            break;
-
-        case 1:  /* in progress, wait */
-            if (Flags & RTL_RUN_ONCE_ASYNC) return STATUS_INVALID_PARAMETER;
-            next = val & ~3;
-            if (interlocked_cmpxchg_ptr( &RunOnce->Ptr, (void *)((ULONG_PTR)&next | 1),
-                                         (void *)val ) == (void *)val)
-                NtWaitForKeyedEvent( 0, &next, FALSE, NULL );
-            break;
-
-        case 2:  /* done */
-            if (Context) *Context = (void *)(val & ~3);
-            return STATUS_SUCCESS;
-
-        case 3:  /* in progress, async */
-            if (!(Flags & RTL_RUN_ONCE_ASYNC)) return STATUS_INVALID_PARAMETER;
-            return STATUS_PENDING;
-        }
-    }
-}
-
-/******************************************************************
- *              RtlRunOnceComplete (NTDLL.@)
- */
-NTSTATUS
-NTAPI
-RtlRunOnceComplete(
-    _Inout_ PRTL_RUN_ONCE RunOnce,
-    _In_ ULONG Flags,
-    _In_opt_ PVOID Context)
-{
-    if ((ULONG_PTR)Context & 3) return STATUS_INVALID_PARAMETER;
-
-    if (Flags & RTL_RUN_ONCE_INIT_FAILED)
-    {
-        if (Context) return STATUS_INVALID_PARAMETER;
-        if (Flags & RTL_RUN_ONCE_ASYNC) return STATUS_INVALID_PARAMETER;
-    }
-    else Context = (void *)((ULONG_PTR)Context | 2);
-
-    for (;;)
-    {
-        ULONG_PTR val = (ULONG_PTR)RunOnce->Ptr;
-
-        switch (val & 3)
-        {
-        case 1:  /* in progress */
-            if (interlocked_cmpxchg_ptr( &RunOnce->Ptr, Context, (void *)val ) != (void *)val) break;
-            val &= ~3;
-            while (val)
-            {
-                ULONG_PTR next = *(ULONG_PTR *)val;
-                NtReleaseKeyedEvent( 0, (void *)val, FALSE, NULL );
-                val = next;
-            }
-            return STATUS_SUCCESS;
-
-        case 3:  /* in progress, async */
-            if (!(Flags & RTL_RUN_ONCE_ASYNC)) return STATUS_INVALID_PARAMETER;
-            if (interlocked_cmpxchg_ptr( &RunOnce->Ptr, Context, (void *)val) != (void *)val) break;
-            return STATUS_SUCCESS;
-
-        default:
-            return STATUS_UNSUCCESSFUL;
-        }
-    }
-}
+C_ASSERT(__alignof(RTLP_RUN_ONCE_WAITER) > RTLP_RUN_ONCE_RUNNING_ASYNC);
 
 typedef BOOLEAN (NTAPI *PRTLP_RUN_ONCE_CALLBACK_DISPATCHER)(PRTL_RUN_ONCE_INIT_FN InitFn, PRTL_RUN_ONCE RunOnce, PVOID Parameter, PVOID *Context);
 
@@ -141,27 +54,150 @@ RtlpCallRunOnceInitFn(
     return InitFn(RunOnce, Parameter, Context) ? TRUE : FALSE;
 }
 
-/******************************************************************
- *              RtlRunOnceExecuteOnce (NTDLL.@)
- */
-_Maybe_raises_SEH_exception_
+static
+ULONG_PTR
+RtlpReplaceRunOnce(
+    _Inout_ PRTL_RUN_ONCE RunOnce,
+    _In_ ULONG_PTR New,
+    _In_ ULONG_PTR Expected)
+{
+    return (ULONG_PTR)InterlockedCompareExchangePointer(&RunOnce->Ptr, (PVOID)New, (PVOID)Expected);
+}
+
+static
+ULONG_PTR
+RtlpWaitForRunOnce(
+    _Inout_ PRTL_RUN_ONCE RunOnce,
+    _In_ ULONG_PTR Value)
+{
+    RTLP_RUN_ONCE_WAITER Waiter;
+    ULONG_PTR Seen;
+
+    ASSERT((Value & RTLP_RUN_ONCE_STATE_MASK) == RTLP_RUN_ONCE_RUNNING);
+    Waiter.Next = (PRTLP_RUN_ONCE_WAITER)(Value & ~RTLP_RUN_ONCE_STATE_MASK);
+    Seen = RtlpReplaceRunOnce(RunOnce, (ULONG_PTR)&Waiter | RTLP_RUN_ONCE_RUNNING, Value);
+    if (Seen != Value)
+        return Seen;
+
+    NtWaitForKeyedEvent(NULL, &Waiter, FALSE, NULL);
+    return (ULONG_PTR)ReadPointerAcquire(&RunOnce->Ptr);
+}
+
+static
+VOID
+RtlpWakeRunOnceWaiters(
+    _In_opt_ PRTLP_RUN_ONCE_WAITER Waiter)
+{
+    PRTLP_RUN_ONCE_WAITER Next;
+
+    for (; Waiter; Waiter = Next)
+    {
+        Next = Waiter->Next;
+        NtReleaseKeyedEvent(NULL, Waiter, FALSE, NULL);
+    }
+}
+
+VOID
+NTAPI
+RtlRunOnceInitialize(
+    _Out_ PRTL_RUN_ONCE RunOnce)
+{
+    RunOnce->Ptr = NULL;
+}
+
+NTSTATUS
+NTAPI
+RtlRunOnceBeginInitialize(
+    _Inout_ PRTL_RUN_ONCE RunOnce,
+    _In_ ULONG Flags,
+    _Outptr_opt_result_maybenull_ PVOID *Context)
+{
+    ULONG_PTR Value, Seen, Running;
+
+    if (Flags != 0 && Flags != RTL_RUN_ONCE_CHECK_ONLY && Flags != RTL_RUN_ONCE_ASYNC)
+        return STATUS_INVALID_PARAMETER_2;
+
+    Running = Flags & RTL_RUN_ONCE_ASYNC ? RTLP_RUN_ONCE_RUNNING_ASYNC : RTLP_RUN_ONCE_RUNNING;
+    Value = (ULONG_PTR)ReadPointerAcquire(&RunOnce->Ptr);
+    while ((Value & RTLP_RUN_ONCE_STATE_MASK) != RTLP_RUN_ONCE_DONE)
+    {
+        if (Flags & RTL_RUN_ONCE_CHECK_ONLY)
+            return STATUS_UNSUCCESSFUL;
+
+        if (Value == RTLP_RUN_ONCE_IDLE)
+        {
+            Seen = RtlpReplaceRunOnce(RunOnce, Running, Value);
+            if (Seen == Value)
+                return STATUS_PENDING;
+            Value = Seen;
+        }
+        else if ((Value & RTLP_RUN_ONCE_STATE_MASK) != Running)
+        {
+            return STATUS_INVALID_PARAMETER_2;
+        }
+        else if (Running == RTLP_RUN_ONCE_RUNNING_ASYNC)
+        {
+            return STATUS_PENDING;
+        }
+        else
+        {
+            Value = RtlpWaitForRunOnce(RunOnce, Value);
+        }
+    }
+
+    if (Context)
+        *Context = (PVOID)(Value & ~RTLP_RUN_ONCE_STATE_MASK);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+RtlRunOnceComplete(
+    _Inout_ PRTL_RUN_ONCE RunOnce,
+    _In_ ULONG Flags,
+    _In_opt_ PVOID Context)
+{
+    ULONG_PTR Value, Seen, Running, Result;
+
+    if (Flags != 0 && Flags != RTL_RUN_ONCE_ASYNC && Flags != RTL_RUN_ONCE_INIT_FAILED)
+        return STATUS_INVALID_PARAMETER_2;
+    if (((ULONG_PTR)Context & RTLP_RUN_ONCE_STATE_MASK) || (Context && (Flags & RTL_RUN_ONCE_INIT_FAILED)))
+        return STATUS_INVALID_PARAMETER_3;
+
+    Running = Flags & RTL_RUN_ONCE_ASYNC ? RTLP_RUN_ONCE_RUNNING_ASYNC : RTLP_RUN_ONCE_RUNNING;
+    Result = Flags & RTL_RUN_ONCE_INIT_FAILED ? RTLP_RUN_ONCE_IDLE : (ULONG_PTR)Context | RTLP_RUN_ONCE_DONE;
+    for (Value = (ULONG_PTR)ReadPointerAcquire(&RunOnce->Ptr); Value & RTLP_RUN_ONCE_RUNNING; Value = Seen)
+    {
+        if ((Value & RTLP_RUN_ONCE_STATE_MASK) != Running)
+            return STATUS_INVALID_PARAMETER_2;
+
+        Seen = RtlpReplaceRunOnce(RunOnce, Result, Value);
+        if (Seen == Value)
+        {
+            RtlpWakeRunOnceWaiters((PRTLP_RUN_ONCE_WAITER)(Value & ~RTLP_RUN_ONCE_STATE_MASK));
+            return STATUS_SUCCESS;
+        }
+    }
+    return STATUS_UNSUCCESSFUL;
+}
+
 NTSTATUS
 NTAPI
 RtlRunOnceExecuteOnce(
     _Inout_ PRTL_RUN_ONCE RunOnce,
-    _In_ __inner_callback PRTL_RUN_ONCE_INIT_FN InitFn,
+    _In_ PRTL_RUN_ONCE_INIT_FN InitFn,
     _Inout_opt_ PVOID Parameter,
     _Outptr_opt_result_maybenull_ PVOID *Context)
 {
-    DWORD ret = RtlRunOnceBeginInitialize( RunOnce, 0, Context );
+    NTSTATUS Status = RtlRunOnceBeginInitialize(RunOnce, 0, Context);
+    BOOLEAN Initialized;
 
-    if (ret != STATUS_PENDING) return ret;
-
-    if (!RtlpCallRunOnceInitFn( InitFn, RunOnce, Parameter, Context ))
+    if (Status == STATUS_PENDING)
     {
-        RtlRunOnceComplete( RunOnce, RTL_RUN_ONCE_INIT_FAILED, NULL );
-        return STATUS_UNSUCCESSFUL;
+        Initialized = RtlpCallRunOnceInitFn(InitFn, RunOnce, Parameter, Context) != 0;
+        Status = RtlRunOnceComplete(RunOnce, Initialized ? 0 : RTL_RUN_ONCE_INIT_FAILED, Initialized && Context ? *Context : NULL);
+        if (!Initialized)
+            Status = STATUS_UNSUCCESSFUL;
     }
-
-    return RtlRunOnceComplete( RunOnce, 0, Context ? *Context : NULL );
+    return Status;
 }

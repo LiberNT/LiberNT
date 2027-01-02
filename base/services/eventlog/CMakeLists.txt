@@ -12,6 +12,7 @@ add_custom_target(eventlog_eventlogrpc_s_header DEPENDS ${CMAKE_CURRENT_BINARY_D
 spec2def(wevtsvc.dll wevtsvc.spec)
 
 list(APPEND SOURCE
+    access.c
     eventlog.c
     eventsource.c
     logport.c

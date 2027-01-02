@@ -1,14 +1,14 @@
 
 include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/subsys)
 set(smss_dir "${LIBERNT_SOURCE_DIR}/base/system/smss")
-set(extract "${LIBERNT_SOURCE_DIR}/submodules/host-tests/hostwdk/extract.cmake")
+set(extract "${CMAKE_CURRENT_SOURCE_DIR}/extract.cmake")
 set(registry "${CMAKE_CURRENT_BINARY_DIR}/registry-value.h")
 add_custom_command(OUTPUT "${registry}"
     COMMAND ${CMAKE_COMMAND} -DSOURCE=${smss_dir}/sminit.c -DOUTPUT=${registry}
             -DFUNCTIONS=SmpSaveRegistryValue -P "${extract}"
     DEPENDS "${smss_dir}/sminit.c" "${extract}"
     VERBATIM)
-add_executable(session_apitest LogonEnds.c RegistryValue.c StartSession.c UserTokenHeld.c testlist.c "${registry}")
+add_executable(session_apitest LogonEnds.c RegistryValue.c SessionToken.c StartSession.c UserTokenHeld.c testlist.c "${registry}")
 target_include_directories(session_apitest PRIVATE "${smss_dir}" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(session_apitest smlib)
 set_module_type(session_apitest win32cui)
@@ -22,7 +22,7 @@ add_rostests_file(TARGET session_child)
 
 set(port_label "${CMAKE_CURRENT_BINARY_DIR}/port-label.h")
 set(smss_init "${LIBERNT_SOURCE_DIR}/base/system/smss/sminit.c")
-set(port_extract "${LIBERNT_SOURCE_DIR}/submodules/host-tests/hostwdk/extract.cmake")
+set(port_extract "${CMAKE_CURRENT_SOURCE_DIR}/extract.cmake")
 add_custom_command(OUTPUT "${port_label}"
     COMMAND ${CMAKE_COMMAND} -DSOURCE=${smss_init} -DOUTPUT=${port_label}
             "-DBLOCKS=        SmpApiPortSecurityDescriptor = &SmpApiPortSDBody;        }"
