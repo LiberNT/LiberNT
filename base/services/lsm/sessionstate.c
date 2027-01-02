@@ -14,6 +14,11 @@
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 
+#define STATE_INSTANCES 16
+#define STATE_TIMEOUT 5000
+
+C_ASSERT(STATE_INSTANCES <= MAXIMUM_WAIT_OBJECTS);
+
 typedef struct SESSION_RECORD
 {
     struct SESSION_RECORD *Next;
@@ -31,7 +36,9 @@ typedef struct SESSION_RECORD
 
 static SRWLOCK TableLock = SRWLOCK_INIT;
 static SESSION_RECORD *Records;
-static HANDLE StateStopEvent, StateThread;
+static HANDLE StateStopEvent, StateThreads[STATE_INSTANCES];
+static struct STATE_WORKER { HANDLE Pipe, Event; } StateWorkers[STATE_INSTANCES];
+static DWORD StateThreadCount;
 static SECURITY_ATTRIBUTES StateAttributes = {sizeof(SECURITY_ATTRIBUTES), NULL, FALSE};
 static SESSION_STATE_LOG Log;
 static LONG SessionsCreated = 1, SessionsDisconnected;
@@ -278,55 +285,77 @@ static void Handle(HANDLE pipe, DWORD client, DWORD session, SESSION_STATE_MESSA
     }
 }
 
-static DWORD WINAPI StateClient(void *parameter)
+/* A client that does not send its request or take its reply in time is dropped, so it cannot hold an instance */
+static BOOL StateTransfer(HANDLE pipe, HANDLE event, BOOL write, void *buffer, DWORD size, DWORD *done)
+{
+    OVERLAPPED overlapped = {0};
+    HANDLE waits[2] = {event, StateStopEvent};
+    BOOL finished;
+    *done = 0;
+    overlapped.hEvent = event;
+    ResetEvent(event);
+    finished = write ? WriteFile(pipe, buffer, size, done, &overlapped) : ReadFile(pipe, buffer, size, done, &overlapped);
+    if (!finished && GetLastError() == ERROR_IO_PENDING)
+    {
+        if (WaitForMultipleObjects(ARRAYSIZE(waits), waits, FALSE, STATE_TIMEOUT) != WAIT_OBJECT_0) CancelIo(pipe);
+        finished = GetOverlappedResult(pipe, &overlapped, done, TRUE);
+    }
+    return finished;
+}
+
+static void StateClient(HANDLE pipe, HANDLE event)
 {
     SESSION_STATE_MESSAGE message;
-    HANDLE pipe = parameter;
     DWORD bytes, client = 0, session = 0;
-    if (ReadFile(pipe, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message) &&
+    BYTE rest;
+    if (StateTransfer(pipe, event, FALSE, &message, sizeof(message), &bytes) && bytes == sizeof(message) &&
         GetNamedPipeClientProcessId(pipe, &client) && ProcessIdToSessionId(client, &session))
     {
         Handle(pipe, client, session, &message);
-        if (WriteFile(pipe, &message, sizeof(message), &bytes, NULL))
-            FlushFileBuffers(pipe);
+        if (StateTransfer(pipe, event, TRUE, &message, sizeof(message), &bytes))
+            StateTransfer(pipe, event, FALSE, &rest, sizeof(rest), &bytes);
     }
-    DisconnectNamedPipe(pipe);
-    CloseHandle(pipe);
-    return 0;
 }
 
 static HANDLE NewStateInstance(BOOL first)
 {
-    HANDLE pipe = CreateNamedPipeW(SESSION_STATE_PIPE, PIPE_ACCESS_DUPLEX | (first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0),
-                                   PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, PIPE_UNLIMITED_INSTANCES,
+    HANDLE pipe = CreateNamedPipeW(SESSION_STATE_PIPE,
+                                   PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0),
+                                   PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, STATE_INSTANCES,
                                    sizeof(SESSION_STATE_MESSAGE), sizeof(SESSION_STATE_MESSAGE), 0, &StateAttributes);
     if (pipe == INVALID_HANDLE_VALUE) Log("Cannot create the session state pipe: %lu", GetLastError());
     return pipe;
 }
 
-/* A new instance listens before a connected one is handed over, so the pipe never disappears between clients */
 static DWORD WINAPI StateServer(void *parameter)
 {
-    HANDLE pipe = parameter, next, thread;
-    while (pipe != INVALID_HANDLE_VALUE)
+    struct STATE_WORKER *worker = parameter;
+    HANDLE pipe = worker->Pipe, event = worker->Event;
+    HANDLE waits[2] = {event, StateStopEvent};
+    OVERLAPPED overlapped;
+    DWORD bytes, error;
+    while (WaitForSingleObject(StateStopEvent, 0) == WAIT_TIMEOUT)
     {
-        if ((!ConnectNamedPipe(pipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) ||
-            WaitForSingleObject(StateStopEvent, 0) != WAIT_TIMEOUT)
+        RtlZeroMemory(&overlapped, sizeof(overlapped));
+        overlapped.hEvent = event;
+        ResetEvent(event);
+        error = ConnectNamedPipe(pipe, &overlapped) ? ERROR_SUCCESS : GetLastError();
+        if (error == ERROR_IO_PENDING)
         {
-            CloseHandle(pipe);
-            break;
+            if (WaitForMultipleObjects(ARRAYSIZE(waits), waits, FALSE, INFINITE) != WAIT_OBJECT_0) CancelIo(pipe);
+            error = GetOverlappedResult(pipe, &overlapped, &bytes, TRUE) ? ERROR_SUCCESS : GetLastError();
         }
-        next = NewStateInstance(FALSE);
-        thread = CreateThread(NULL, 0, StateClient, pipe, 0, NULL);
-        if (thread)
-            CloseHandle(thread);
-        else
+        if (error != ERROR_SUCCESS && error != ERROR_PIPE_CONNECTED && error != ERROR_NO_DATA) break;
+        if (WaitForSingleObject(StateStopEvent, 0) != WAIT_TIMEOUT)
         {
             DisconnectNamedPipe(pipe);
-            CloseHandle(pipe);
+            break;
         }
-        pipe = next;
+        if (error != ERROR_NO_DATA) StateClient(pipe, event);
+        DisconnectNamedPipe(pipe);
     }
+    CloseHandle(event);
+    CloseHandle(pipe);
     return 0;
 }
 
@@ -356,21 +385,44 @@ static DWORD WINAPI AskForReports(void *unused)
     return 0;
 }
 
+static void CloseState(void)
+{
+    CloseHandle(StateStopEvent);
+    StateStopEvent = NULL;
+    LocalFree(StateAttributes.lpSecurityDescriptor);
+    StateAttributes.lpSecurityDescriptor = NULL;
+}
+
+static BOOL StartStateServer(DWORD index)
+{
+    struct STATE_WORKER *worker = &StateWorkers[index];
+    worker->Pipe = NewStateInstance(index == 0);
+    if (worker->Pipe == INVALID_HANDLE_VALUE) return FALSE;
+    worker->Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (worker->Event)
+    {
+        StateThreads[index] = CreateThread(NULL, 0, StateServer, worker, 0, NULL);
+        if (StateThreads[index]) return TRUE;
+        CloseHandle(worker->Event);
+    }
+    CloseHandle(worker->Pipe);
+    return FALSE;
+}
+
 BOOL SessionStateStart(SESSION_STATE_LOG log)
 {
-    HANDLE thread, pipe;
+    HANDLE thread;
     Log = log;
     StateStopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!StateStopEvent) return FALSE;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;0x12019b;;;AU)", SDDL_REVISION_1,
-                                                              &StateAttributes.lpSecurityDescriptor, NULL))
-        return FALSE;
-    pipe = NewStateInstance(TRUE);
-    if (pipe == INVALID_HANDLE_VALUE) return FALSE;
-    StateThread = CreateThread(NULL, 0, StateServer, pipe, 0, NULL);
-    if (!StateThread)
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;0x12019b;;;AU)", SDDL_REVISION_1,
+                                                             &StateAttributes.lpSecurityDescriptor, NULL))
     {
-        CloseHandle(pipe);
+        while (StateThreadCount < ARRAYSIZE(StateThreads) && StartStateServer(StateThreadCount)) ++StateThreadCount;
+    }
+    if (!StateThreadCount)
+    {
+        CloseState();
         return FALSE;
     }
     thread = CreateThread(NULL, 0, AskForReports, NULL, 0, NULL);
@@ -380,14 +432,15 @@ BOOL SessionStateStart(SESSION_STATE_LOG log)
 
 void SessionStateStop(void)
 {
-    HANDLE wake;
-    if (!StateThread) return;
+    DWORD i;
+    if (!StateThreadCount) return;
     SetEvent(StateStopEvent);
-    wake = CreateFileW(SESSION_STATE_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-    if (wake != INVALID_HANDLE_VALUE) CloseHandle(wake);
-    WaitForSingleObject(StateThread, INFINITE);
-    CloseHandle(StateThread);
-    StateThread = NULL;
-    LocalFree(StateAttributes.lpSecurityDescriptor);
-    StateAttributes.lpSecurityDescriptor = NULL;
+    WaitForMultipleObjects(StateThreadCount, StateThreads, TRUE, INFINITE);
+    for (i = 0; i < StateThreadCount; i++)
+    {
+        CloseHandle(StateThreads[i]);
+        StateThreads[i] = NULL;
+    }
+    StateThreadCount = 0;
+    CloseState();
 }

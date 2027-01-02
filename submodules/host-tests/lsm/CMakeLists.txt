@@ -1,0 +1,37 @@
+# PROJECT:     LiberNT host-native tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Local session manager host tests
+# COPYRIGHT:   Copyright 2026 LiberNT
+
+set(source "${REACTOS_HOST_SOURCE_ROOT}/base/services/lsm/sessionstate.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+file(READ "${source}" text)
+
+function(lsm_extract variable first_text last_text)
+    string(FIND "${text}" "${first_text}" first)
+    if(first LESS 0)
+        message(FATAL_ERROR "Cannot locate ${first_text} in ${source}")
+    endif()
+    if(last_text STREQUAL "")
+        string(SUBSTRING "${text}" ${first} -1 part)
+    else()
+        string(SUBSTRING "${text}" ${first} -1 rest)
+        string(FIND "${rest}" "${last_text}" last)
+        if(last LESS 0)
+            message(FATAL_ERROR "Cannot locate ${last_text} in ${source}")
+        endif()
+        string(SUBSTRING "${rest}" 0 ${last} part)
+    endif()
+    set(${variable} "${${variable}}${part}\n" PARENT_SCOPE)
+endfunction()
+
+set(globals "")
+set(implementation "")
+lsm_extract(globals "#include <ntstatus.h>\n" "typedef struct SESSION_RECORD")
+lsm_extract(globals "static HANDLE StateStopEvent" "static SECURITY_ATTRIBUTES StateAttributes")
+string(REPLACE "#include <ntstatus.h>\n" "" globals "${globals}")
+lsm_extract(implementation "static void Handle(" "")
+configure_file(state_pipe.c.in state_pipe.c @ONLY)
+add_executable(lsm_state_pipe "${CMAKE_CURRENT_BINARY_DIR}/state_pipe.c")
+target_compile_options(lsm_state_pipe PRIVATE -Wall -Wextra -Werror -Wno-unused-function -Wno-missing-field-initializers)
+add_test(NAME lsm.state_pipe COMMAND lsm_state_pipe)
