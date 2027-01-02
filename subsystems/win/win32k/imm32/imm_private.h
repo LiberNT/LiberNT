@@ -38,6 +38,7 @@
 #include "wine/debug.h"
 #include "wine/list.h"
 
+#define IPHK_HOTKEY 0x0001
 #define IPHK_PROCESSBYIME 0x0002
 
 extern HMODULE imm32_module;
@@ -55,6 +56,46 @@ extern UINT WM_MSIME_DOCUMENTFEED;
 
 void ime_update_composition( HIMC himc, BOOL completed );
 INPUTCONTEXT *ime_leaving_context( HIMC himc );
+void imm_coinit_thread(void);
+BOOL WINAPI CtfImmIsComStartedInThread(void);
+BOOLEAN NTAPI RtlIsThreadWithinLoaderCallout(void);
+
+/* The IME that hands the input of a layout without an IME file to the text services framework */
+struct text_services
+{
+    HMODULE Module;
+    HRESULT (WINAPI *CtfImeCreateThreadMgr)(void);
+    HRESULT (WINAPI *CtfImeDestroyThreadMgr)(void);
+    HRESULT (WINAPI *CtfImeCreateInputContext)(HIMC);
+    HRESULT (WINAPI *CtfImeDestroyInputContext)(HIMC);
+    HRESULT (WINAPI *CtfImeSetActiveContextAlways)(HIMC, BOOL, HWND, HKL);
+    HRESULT (WINAPI *CtfImeProcessCicHotkey)(HIMC, UINT, LPARAM);
+    HRESULT (WINAPI *CtfImeInquireExW)(IMEINFO *, WCHAR *, DWORD, HKL);
+    BOOL (WINAPI *CtfImeSelectEx)(HIMC, BOOL, HKL);
+    LRESULT (WINAPI *CtfImeEscapeEx)(HIMC, UINT, void *, HKL);
+    HRESULT (WINAPI *CtfImeGetGuidAtom)(HIMC, DWORD, DWORD *);
+    BOOL (WINAPI *CtfImeIsGuidMapEnable)(HIMC);
+    BOOL (WINAPI *ImeConfigure)(HKL, HWND, DWORD, void *);
+    BOOL (WINAPI *ImeProcessKey)(HIMC, UINT, LPARAM, const BYTE *);
+    UINT (WINAPI *ImeToAsciiEx)(UINT, UINT, const BYTE *, TRANSMSGLIST *, UINT, HIMC);
+    BOOL (WINAPI *ImeSetCompositionString)(HIMC, DWORD, const void *, DWORD, const void *, DWORD);
+    BOOL (WINAPI *NotifyIME)(HIMC, DWORD, DWORD, DWORD);
+};
+
+const struct text_services *get_text_services(void);
+BOOL text_services_attach(void);
+void text_services_detach(void);
+BOOL text_services_active(void);
+HRESULT text_services_activate(void);
+HRESULT text_services_deactivate(void);
+BOOL text_services_process_hotkey( HIMC himc, UINT vkey, LPARAM lparam );
+BOOL WINAPI text_services_configure( HKL hkl, HWND hwnd, DWORD mode, void *data );
+BOOL WINAPI text_services_process_key( HIMC himc, UINT vkey, LPARAM lparam, const BYTE *state );
+UINT WINAPI text_services_to_ascii_ex( UINT vkey, UINT scan, const BYTE *state, TRANSMSGLIST *msgs, UINT flags,
+                                       HIMC himc );
+BOOL WINAPI text_services_set_composition_string( HIMC himc, DWORD index, const void *comp, DWORD comp_len,
+                                                  const void *read, DWORD read_len );
+BOOL WINAPI text_services_notify_ime( HIMC himc, DWORD action, DWORD index, DWORD value );
 
 static inline const char *debugstr_wm_ime( UINT msg )
 {
