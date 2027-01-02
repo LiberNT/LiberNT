@@ -311,6 +311,7 @@ list(APPEND SOURCE
     ScrollWindowEx.c
     UnhookWinEvent.c
     SendMessageTimeout.c
+    ServiceDisplay.c
     SendMessageTimeoutBuffer.c
     SendMessageBadPointer.c
     SendMessageInvalidNestedPointer.c

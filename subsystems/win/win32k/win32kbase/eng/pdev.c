@@ -202,6 +202,7 @@ W32kSourceHasMonitor(
     DWORD Returned;
 
     PAGED_CODE();
+    ASSERT(!W32kIsStubDisplay(Pdev));
 
     if (EngDeviceIoControl((HANDLE)Pdev->Device, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0, &Value, sizeof(Value),
                            &Returned) != ERROR_SUCCESS || Returned < sizeof(Value))
@@ -338,6 +339,75 @@ W32kRegisterDisplayCallout(
         KeUnstackDetachProcess(&ApcState);
 }
 
+NTSTATUS
+W32kDisplayName(
+    _In_ PW32K_PDEV Pdev,
+    _Out_writes_(CCHDEVICENAME) PWCHAR Name)
+{
+    PAGED_CODE();
+    if (W32kIsStubDisplay(Pdev))
+        return RtlStringCchCopyW(Name, CCHDEVICENAME, W32K_STUB_DISPLAY_NAME);
+    return RtlStringCchPrintfW(Name, CCHDEVICENAME, L"\\\\.\\DISPLAY%lu", Pdev->DeviceNumber + 1);
+}
+
+/* The driver gives the PDEV of the mode in DevMode and its surface */
+static
+NTSTATUS
+W32kEnablePdev(
+    _Inout_ PW32K_PDEV Pdev)
+{
+    WCHAR DisplayName[CCHDEVICENAME];
+    HSURF Patterns[HS_DDI_MAX];
+    SURFOBJ *Primary;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(!Pdev->Enabled);
+    ASSERT(Pdev->DriverPdev == NULL);
+    ASSERT(Pdev->Primary == NULL);
+    ASSERT(Pdev->PrimarySurface == NULL);
+
+    Status = W32kDisplayName(Pdev, DisplayName);
+    ASSERT(NT_SUCCESS(Status));
+    Pdev->DevMode.dmDriverExtra = 0;
+    Pdev->DevMode.dmSize = sizeof(DEVMODEW);
+    Pdev->DevMode.dmSpecVersion = DM_SPECVERSION;
+    Pdev->DevMode.dmFields |= DM_LOGPIXELS;
+    Pdev->DevMode.dmLogPixels = (WORD)W32kGetSystemDpi();
+    RtlZeroMemory(Patterns, sizeof(Patterns));
+    Pdev->DriverPdev = ((PFN_DrvEnablePDEV)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvEnablePDEV))(
+        &Pdev->DevMode, NULL, HS_DDI_MAX, Patterns, sizeof(GDIINFO), (PULONG)&Pdev->GdiInfo, sizeof(DEVINFO),
+        &Pdev->DevInfo, (HDEV)Pdev, DisplayName, (HANDLE)Pdev->Device);
+    if (Pdev->DriverPdev == NULL)
+    {
+        DPRINT1("win32kbase: the display driver refused %ls\n", DisplayName);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    ((PFN_DrvCompletePDEV)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvCompletePDEV))(Pdev->DriverPdev, (HDEV)Pdev);
+
+    Pdev->Primary = ((PFN_DrvEnableSurface)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvEnableSurface))(Pdev->DriverPdev);
+    if (Pdev->Primary == NULL)
+    {
+        DPRINT1("win32kbase: the display driver gave no primary surface for %ls\n", DisplayName);
+        return STATUS_UNSUCCESSFUL;
+    }
+    Primary = EngLockSurface(Pdev->Primary);
+    if (Primary == NULL)
+        return STATUS_INVALID_HANDLE;
+    W32K_SURFACE_OF(Primary)->Display = TRUE;
+    Pdev->PrimarySurface = W32K_SURFACE_OF(Primary);
+    if (Pdev->PrimarySurface->Pdev != Pdev)
+    {
+        DPRINT1("win32kbase: the primary surface of %ls is not associated with its device\n", DisplayName);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    Pdev->Palette = Pdev->DevInfo.hpalDefault;
+    Pdev->Enabled = TRUE;
+    return STATUS_SUCCESS;
+}
+
 /* Without a mode the display takes the one stored for it, else the one its driver starts with */
 static
 NTSTATUS
@@ -347,8 +417,6 @@ W32kCreatePdev(
     _In_opt_ const DEVMODEW *Mode,
     _Out_ PW32K_PDEV *Result)
 {
-    HSURF Patterns[HS_DDI_MAX];
-    WCHAR DisplayName[32];
     PW32K_PDEV Pdev;
     NTSTATUS Status;
 
@@ -358,9 +426,6 @@ W32kCreatePdev(
     Status = W32kOpenPdev(DeviceNumber, &Pdev);
     if (!NT_SUCCESS(Status))
         return Status;
-
-    Status = RtlStringCbPrintfW(DisplayName, sizeof(DisplayName), L"\\\\.\\DISPLAY%lu", DeviceNumber + 1);
-    ASSERT(NT_SUCCESS(Status));
 
     if (Join)
     {
@@ -378,64 +443,51 @@ W32kCreatePdev(
             RtlZeroMemory(&Pdev->DevMode, sizeof(Pdev->DevMode));
     }
     /* TODO: the mode stored for a display that starts with the session; the driver's default is taken */
-    Pdev->DevMode.dmDriverExtra = 0;
-    Pdev->DevMode.dmSize = sizeof(DEVMODEW);
-    Pdev->DevMode.dmSpecVersion = DM_SPECVERSION;
-    Pdev->DevMode.dmFields |= DM_LOGPIXELS;
-    Pdev->DevMode.dmLogPixels = (WORD)W32kGetSystemDpi();
-    RtlZeroMemory(Patterns, sizeof(Patterns));
-    Pdev->DriverPdev = ((PFN_DrvEnablePDEV)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvEnablePDEV))(
-        &Pdev->DevMode, NULL, HS_DDI_MAX, Patterns, sizeof(GDIINFO), (PULONG)&Pdev->GdiInfo, sizeof(DEVINFO),
-        &Pdev->DevInfo, (HDEV)Pdev, DisplayName, (HANDLE)Pdev->Device);
-    if (Pdev->DriverPdev == NULL)
+    Status = W32kEnablePdev(Pdev);
+    if (!NT_SUCCESS(Status))
     {
-        DPRINT1("win32kbase: the display driver refused %wZ\n", &Pdev->DeviceName);
-        Status = STATUS_UNSUCCESSFUL;
-        goto Fail;
+        W32kStopPdev(Pdev);
+        if (Join)
+            W32kSetSourceOnDesktop(Pdev, FALSE);
+        W32kDestroyPdev(Pdev);
+        return Status;
     }
-
-    ((PFN_DrvCompletePDEV)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvCompletePDEV))(Pdev->DriverPdev, (HDEV)Pdev);
-
-    Pdev->Primary = ((PFN_DrvEnableSurface)W32K_PDEV_FUNCTION(Pdev, INDEX_DrvEnableSurface))(Pdev->DriverPdev);
-    if (Pdev->Primary == NULL)
-    {
-        DPRINT1("win32kbase: the display driver gave no primary surface for %wZ\n", &Pdev->DeviceName);
-        Status = STATUS_UNSUCCESSFUL;
-        goto Fail;
-    }
-
-    {
-        SURFOBJ *Primary = EngLockSurface(Pdev->Primary);
-
-        if (Primary == NULL)
-        {
-            Status = STATUS_INVALID_HANDLE;
-            goto Fail;
-        }
-        W32K_SURFACE_OF(Primary)->Display = TRUE;
-        Pdev->PrimarySurface = W32K_SURFACE_OF(Primary);
-    }
-    if (Pdev->PrimarySurface->Pdev != Pdev)
-    {
-        DPRINT1("win32kbase: the primary surface of %wZ is not associated with its device\n", &Pdev->DeviceName);
-        Status = STATUS_UNSUCCESSFUL;
-        goto Fail;
-    }
-
-    Pdev->Palette = Pdev->DevInfo.hpalDefault;
-    Pdev->Enabled = TRUE;
     Pdev->Watched = W32kUseDisplayDevice(DeviceNumber);
     Pdev->HadMonitor = W32kSourceHasMonitor(Pdev);
     W32kRegisterDisplayCallout(Pdev);
     *Result = Pdev;
     return STATUS_SUCCESS;
+}
 
-Fail:
-    W32kStopPdev(Pdev);
-    if (Join)
-        W32kSetSourceOnDesktop(Pdev, FALSE);
-    W32kDestroyPdev(Pdev);
-    return Status;
+/* The display of a session that does not own the console is a bitmap that no monitor shows */
+static
+NTSTATUS
+W32kStartStubDisplay(VOID)
+{
+    UNICODE_STRING DriverName = RTL_CONSTANT_STRING(W32K_STUB_DISPLAY_DRIVER);
+    PW32K_PDEV Pdev;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(!W32kSessionOwnsConsole());
+    ASSERT(W32kPrimaryPdev == NULL);
+
+    Pdev = ExAllocatePoolZero(PagedPool, sizeof(W32K_PDEV), W32K_TAG_PDEV);
+    if (Pdev == NULL)
+        return STATUS_NO_MEMORY;
+    Pdev->References = 1;
+    ASSERT(W32kIsStubDisplay(Pdev));
+    Pdev->Lock = EngCreateSemaphore();
+    Pdev->Driver = W32kLoadDisplayDriver(&DriverName);
+    Status = Pdev->Lock != NULL && Pdev->Driver != NULL ? W32kEnablePdev(Pdev) : STATUS_NO_MEMORY;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kDestroyPdev(Pdev);
+        return Status;
+    }
+    InsertTailList(&W32kPdevs, &Pdev->Link);
+    WritePointerRelease((PVOID volatile *)&W32kPrimaryPdev, Pdev);
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -798,10 +850,7 @@ W32kStartDisplayDevices(VOID)
     PAGED_CODE();
 
     if (!W32kSessionOwnsConsole())
-    {
-        /* TODO: the memory display (discdd.dll) of a session that does not own the console */
-        return STATUS_SUCCESS;
-    }
+        return W32kStartStubDisplay();
 
     W32kStartWatchingDisplays();
     Status = W32kOpenDeviceMap(&Key);

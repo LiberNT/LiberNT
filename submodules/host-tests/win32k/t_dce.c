@@ -568,6 +568,7 @@ VOID W32kSetDcLayout(PW32K_DC Dc, DWORD Layout)
 }
 
 PW32K_DESKTOP NTAPI W32kGetInputDesktop(VOID) { return NULL; }
+BOOLEAN NTAPI W32kIsInputDesktop(PVOID Desktop) { (VOID)Desktop; return TRUE; }
 
 int main(void)
 {

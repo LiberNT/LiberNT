@@ -3269,6 +3269,9 @@ W32kDcGetDeviceCaps(
             break;
         case RASTERCAPS:
             Result = (INT)Info->flRaster;
+            if (Info->ulTechnology == DT_RASDISPLAY)
+                Result |= RC_BITBLT | RC_BITMAP64 | RC_GDI20_OUTPUT | RC_DI_BITMAP | RC_DIBTODEV | RC_BIGFONT | RC_STRETCHBLT |
+                          RC_FLOODFILL | RC_STRETCHDIB | RC_OP_DX_OUTPUT;
             break;
         case CURVECAPS:
             Result = CC_CIRCLES | CC_PIE | CC_CHORD | CC_ELLIPSES | CC_WIDE | CC_STYLED | CC_WIDESTYLED |
@@ -3283,6 +3286,8 @@ W32kDcGetDeviceCaps(
             break;
         case TEXTCAPS:
             Result = (INT)Info->flTextCaps;
+            if (Info->ulTechnology == DT_RASDISPLAY)
+                Result |= TC_OP_CHARACTER | TC_OP_STROKE | TC_CP_STROKE | TC_UA_ABLE | TC_SO_ABLE | TC_RA_ABLE | TC_VA_ABLE;
             break;
         case CLIPCAPS:
             Result = CP_RECTANGLE;
