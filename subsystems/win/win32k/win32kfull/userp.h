@@ -482,6 +482,7 @@ typedef struct _W32K_SENT_MESSAGE
     LPARAM LParam;
     BOOLEAN Ansi;
     BOOLEAN Replied;
+    BOOLEAN ReceiverExited;
     LRESULT Result;
     ULONG_PTR Callback;
     ULONG_PTR CallbackData;

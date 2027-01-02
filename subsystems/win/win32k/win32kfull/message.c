@@ -1225,6 +1225,14 @@ W32kSendToOtherThread(
             W32kSetLastNtError(Status);
         return 0;
     }
+    if ((Request->Flags & SMTO_ERRORONEXIT) && Sent->ReceiverExited)
+    {
+        Request->Success = FALSE;
+        W32kDetachSender(Sent);
+        W32kReleaseSent(Sent);
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
 
     Result = Sent->Result;
     if (Copy != NULL)
@@ -2099,12 +2107,14 @@ W32kDestroyQueue(
     while (!IsListEmpty(&Queue->Receiving))
     {
         Sent = CONTAINING_RECORD(Queue->Receiving.Flink, W32K_SENT_MESSAGE, Link);
+        Sent->ReceiverExited = TRUE;
         W32kCompleteSent(Sent, 0);
     }
     while (!IsListEmpty(&Queue->Sent))
     {
         Sent = CONTAINING_RECORD(Queue->Sent.Flink, W32K_SENT_MESSAGE, Link);
         Sent->State = W32kSentReceiving;
+        Sent->ReceiverExited = TRUE;
         W32kCompleteSent(Sent, 0);
     }
     while (!IsListEmpty(&Queue->WinEvents))

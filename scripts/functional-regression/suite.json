@@ -1,0 +1,20 @@
+[
+  {"id":"sort","steps":[
+    {"argv":["@sys\\sort.exe"],"stdin":"10\r\n9\r\n1\r\n","stdout":"1\r\n10\r\n9\r\n"}
+  ]},
+  {"id":"jscript","steps":[
+    {"argv":["@sys\\cscript.exe","//nologo","@disc\\fixtures\\lang.js"],"stdout":"JS PASS 5050\r\n"}
+  ]},
+  {"id":"command","steps":[
+    {"argv":["@disc\\tui.exe","--cmd-only"],"last_line":"TUI PASS"}
+  ]},
+  {"id":"pager","steps":[
+    {"argv":["@disc\\tui.exe","--pager-only"],"last_line":"TUI PASS"}
+  ]},
+  {"id":"save_dialog","steps":[
+    {"argv":["@disc\\guitest.exe","--passive","--script","@disc\\fixtures\\note.txt","@win\\notepad.exe"],"last_line":"LNTGUI PASS","timeout":50}
+  ]},
+  {"id":"local_page","steps":[
+    {"argv":["@disc\\page.exe","@disc\\fixtures\\page.htm"],"stdout":"PAGE PASS\r\n","timeout":45}
+  ]}
+]
