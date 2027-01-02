@@ -19,6 +19,9 @@ host_c_test(NAME ntfs.txf_owner SOURCE t_txf_owner.c COMPONENT ntfs LIBS $<TARGE
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl)
 host_c_test(NAME ntfs.txf_recovery SOURCE t_txf_recovery.c COMPONENT ntfs)
 host_c_test(NAME ntfs.pnp_remove SOURCE t_pnp_remove.c COMPONENT ntfs)
+if(TARGET ntfs_pnp_remove)
+    add_test(NAME ntfs.removal COMMAND ntfs_pnp_remove removal)
+endif()
 host_c_test(NAME ntfs.usn_lifetime SOURCE t_usn_lifetime.c COMPONENT ntfs
     SOURCES "${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/drivers/csq/csq.c")
 host_c_test(NAME ntfs.cleanup SOURCE t_cleanup.c COMPONENT ntfs SOURCES "${journal}"

@@ -62,6 +62,14 @@ NtfsLockVolumeForPnp(
         return Status;
 
     Status = NtfsFlushVolume(VolCB, TRUE);
+    if (NT_SUCCESS(Status))
+    {
+        ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+        ASSERT(VolCB->StorageDevice != NULL);
+        Status = NtfsDiskFlushMediaKm(VolCB->StorageDevice);
+        if (Status == STATUS_INVALID_DEVICE_REQUEST)
+            Status = STATUS_SUCCESS;
+    }
     if (!NT_SUCCESS(Status))
         NtfsUnlockVolumeForPnp(VolumeDeviceObject, VolCB);
     return Status;
