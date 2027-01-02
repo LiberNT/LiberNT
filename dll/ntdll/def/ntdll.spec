@@ -2216,3 +2216,5 @@
 @ stdcall RtlCrc32(ptr long long)
 @ stdcall RtlCrc64(ptr long int64)
 @ stdcall -version=0xa00+ RtlAreLongPathsEnabled()
+@ stdcall NtCompareSigningLevels(long long)
+@ stdcall ZwCompareSigningLevels(long long)

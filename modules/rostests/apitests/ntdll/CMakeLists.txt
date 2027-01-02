@@ -468,6 +468,7 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     list(APPEND SOURCE
         NtContinue.c
         RtlInitializeContext.c
+        NtCompareSigningLevels.c
         UserModeException.c)
 endif()
 
