@@ -97,6 +97,7 @@ W32kStartDisplayDriver(
     _Inout_ PW32K_DRIVER Driver,
     _Out_ PFN_DrvEnableDriver *EnableDriver)
 {
+    UNICODE_STRING StubName = RTL_CONSTANT_STRING(W32K_STUB_DISPLAY_DRIVER);
     WCHAR PathBuffer[MAX_PATH];
     UNICODE_STRING Path;
     NTSTATUS Status;
@@ -104,6 +105,11 @@ W32kStartDisplayDriver(
     PAGED_CODE();
     ASSERT(Driver->FileObject == NULL && Driver->DeviceObject == NULL);
 
+    if (RtlEqualUnicodeString(Name, &StubName, TRUE))
+    {
+        *EnableDriver = W32kStubEnableDriver;
+        return STATUS_SUCCESS;
+    }
     RtlInitEmptyUnicodeString(&Path, PathBuffer, sizeof(PathBuffer));
     Status = RtlUnicodeStringPrintf(&Path, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\%wZ", Name);
     if (!NT_SUCCESS(Status))
@@ -147,9 +153,10 @@ W32kStopDisplayDriver(
     _Inout_ PW32K_DRIVER Driver)
 {
     PAGED_CODE();
-    ASSERT(Driver->FileObject != NULL);
+    ASSERT((Driver->FileObject == NULL) == (Driver->DeviceObject == NULL));
 
-    ObDereferenceObject(Driver->FileObject);
+    if (Driver->FileObject != NULL)
+        ObDereferenceObject(Driver->FileObject);
     Driver->FileObject = NULL;
     Driver->DeviceObject = NULL;
 }

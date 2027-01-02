@@ -32,7 +32,9 @@
 
 void WINAPI RegisterWaitForInputIdle(void *);
 BOOL WINAPI GdiProcessSetup(void);
-BOOL WINAPI ImmProcessKey(HWND, HKL, UINT, LPARAM, DWORD);
+#define IPHK_PROCESSBYIME 0x0002
+
+DWORD WINAPI ImmProcessKey(HWND, HKL, UINT, LPARAM, DWORD);
 WINE_DECLARE_DEBUG_CHANNEL(message);
 
 HMODULE user32_module = 0;
@@ -81,7 +83,7 @@ static NTSTATUS WINAPI User32DrawText( void *args, ULONG size )
 static NTSTATUS WINAPI User32ImmProcessKey( void *args, ULONG size )
 {
     const struct imm_process_key_params *params = args;
-    if (ImmProcessKey( params->hwnd, params->hkl, params->vkey, params->key_data, 0 ))
+    if (ImmProcessKey( params->hwnd, params->hkl, params->vkey, params->key_data, 0 ) & IPHK_PROCESSBYIME)
         return STATUS_SUCCESS;
     return STATUS_INVALID_PARAMETER;
 }

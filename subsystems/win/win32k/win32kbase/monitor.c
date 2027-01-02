@@ -170,6 +170,8 @@ W32kReadMonitorEdid(
     PAGED_CODE();
     C_ASSERT(sizeof(Target.Edid) == W32K_EDID_BLOCK);
 
+    if (W32kIsStubDisplay(Pdev))
+        return FALSE;
     Monitor = W32kReferenceMonitorDevice(Pdev, 0, &StateFlags);
     if (Monitor != NULL)
     {
@@ -373,8 +375,8 @@ W32kCreateMonitors(VOID)
         View->Monitor.right = Left + Width;
         View->Monitor.bottom = Top + Height;
         View->Work = View->Monitor;
-        Status = RtlStringCbPrintfW(View->Device, sizeof(View->Device), L"\\\\.\\DISPLAY%lu",
-                                   Pdevs[Index]->DeviceNumber + 1);
+        C_ASSERT(RTL_NUMBER_OF(View->Device) == CCHDEVICENAME);
+        Status = W32kDisplayName(Pdevs[Index], View->Device);
         ASSERT(NT_SUCCESS(Status));
         NextLeft = max(NextLeft, View->Monitor.right);
         W32kMonitors[W32kMonitorCount++] = Monitor;
@@ -1341,8 +1343,9 @@ W32kSnapshotDisplay(
         Snapshot->Pdev = W32kMonitors[Slot]->Pdev;
         W32kReferencePdev(Snapshot->Pdev);
         Snapshot->DeviceFile = Snapshot->Pdev->DeviceFile;
-        ASSERT(Snapshot->DeviceFile != NULL);
-        ObReferenceObject(Snapshot->DeviceFile);
+        ASSERT((Snapshot->DeviceFile == NULL) == W32kIsStubDisplay(Snapshot->Pdev));
+        if (Snapshot->DeviceFile != NULL)
+            ObReferenceObject(Snapshot->DeviceFile);
         Snapshot->Monitor = W32kMonitorViews[Slot].Monitor;
         Snapshot->Flags = W32kMonitorViews[Slot].Flags;
         RtlCopyMemory(Snapshot->Device, W32kMonitorViews[Slot].Device, sizeof(Snapshot->Device));
@@ -1432,8 +1435,9 @@ W32kCloseDisplaySnapshot(
     }
     else
     {
-        ASSERT(Snapshot->DeviceFile != NULL);
-        ObDereferenceObject(Snapshot->DeviceFile);
+        ASSERT((Snapshot->DeviceFile == NULL) == W32kIsStubDisplay(Snapshot->Pdev));
+        if (Snapshot->DeviceFile != NULL)
+            ObDereferenceObject(Snapshot->DeviceFile);
         W32kDereferencePdev(Snapshot->Pdev);
     }
     Snapshot->DeviceFile = NULL;
@@ -1751,6 +1755,8 @@ NtUserEnumDisplayDevices(
     Status = W32kCaptureDisplayName(UserDevice, NameBuffer, &Name);
     if (!NT_SUCCESS(Status))
         return (Status == STATUS_OBJECT_NAME_NOT_FOUND) ? STATUS_UNSUCCESSFUL : Status;
+    if (!W32kSessionOwnsConsole())
+        return STATUS_UNSUCCESSFUL;
     if (Name.Length == 0)
     {
         if (W32kSnapshotDisplay(&Name, Index, &Snapshot))
@@ -1864,6 +1870,9 @@ W32kCurrentDisplaySettings(
     Mode->dmBitsPerPel = Pdev->GdiInfo.cBitsPixel * Pdev->GdiInfo.cPlanes;
     Mode->dmDisplayFrequency = Pdev->GdiInfo.ulVRefresh;
     Mode->dmDisplayFlags = (Pdev->DevMode.dmFields & DM_DISPLAYFLAGS) ? Pdev->DevMode.dmDisplayFlags : 0;
+    Mode->dmLogPixels = (WORD)Pdev->GdiInfo.ulLogPixelsX;
+    if (W32kIsStubDisplay(Pdev))
+        Mode->dmFields |= DM_LOGPIXELS;
     W32kReleaseDynamicModeChangeLockShared();
 }
 
@@ -2783,6 +2792,9 @@ NtUserChangeDisplaySettings(
     if (W32kIsJobRestricted(JOB_OBJECT_UILIMIT_DISPLAYSETTINGS))
         return DISP_CHANGE_FAILED;
 
+    if ((Flags & CDS_NORESET) && !(Flags & CDS_UPDATEREGISTRY))
+        return DISP_CHANGE_BADFLAGS;
+
     Status = W32kCaptureDisplayName(UserDevice, NameBuffer, &Name);
     if (!NT_SUCCESS(Status))
         return DISP_CHANGE_BADPARAM;
@@ -2809,6 +2821,8 @@ NtUserChangeDisplaySettings(
         Requested.dmSize = (WORD)min(Size, sizeof(Requested));
         Requested.dmDriverExtra = 0;
     }
+    if (!W32kSessionOwnsConsole())
+        return DISP_CHANGE_FAILED;
     if (!(Flags & CDS_NORESET))
     {
         W32kEnterUserShared();
@@ -2834,6 +2848,8 @@ W32kQueryDisplayPaths(
 
     PAGED_CODE();
 
+    if (!W32kSessionOwnsConsole())
+        return 0;
     for (Index = 0; Index < Count && W32kSnapshotDisplay(&Empty, Index, &Snapshot); Index++)
     {
         RtlZeroMemory(&Paths[Index], sizeof(Paths[Index]));

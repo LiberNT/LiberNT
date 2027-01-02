@@ -1,94 +1,102 @@
 /*
- * PROJECT:     LiberNT Disconnected Display Driver
+ * PROJECT:     LiberNT Win32k
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Memory-backed display for sessions that do not own the console display
+ * PURPOSE:     The display in memory of a session that does not own the console
  * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif193@gmail.com>
  */
 
-#include <ntddk.h>
-#include <stdarg.h>
-#include <windef.h>
-#include <wingdi.h>
-#include <winddi.h>
+#include "engp.h"
 
-#define DISCDD_TAG 'ddsD'
-/* TODO: INFO_NEEDED the mode the disconnected display of a non-console session reports on Windows 11; 1024x768x32 is assumed */
-#define DISCDD_WIDTH 1024
-#define DISCDD_HEIGHT 768
-#define DISCDD_BITS_PER_PEL 32
-#define DISCDD_REFRESH_HZ 60
-#define DISCDD_DEFAULT_DPI 96
+#define STUB_TAG 'tS3W'
+#define STUB_WIDTH 1024
+#define STUB_HEIGHT 768
+#define STUB_BITS_PER_PEL 32
+#define STUB_REFRESH_HZ 60
+#define STUB_DEFAULT_DPI 96
 
-typedef struct _DISCDD_PDEV
+typedef struct _STUB_PDEV
 {
     HDEV Hdev;
     HPALETTE Palette;
     HSURF Surface;
     ULONG Width;
     ULONG Height;
-} DISCDD_PDEV, *PDISCDD_PDEV;
+} STUB_PDEV, *PSTUB_PDEV;
 
-C_ASSERT(DISCDD_BITS_PER_PEL == 32);
-C_ASSERT(((ULONGLONG)DISCDD_WIDTH * (DISCDD_BITS_PER_PEL / 8)) <= MAXLONG);
+C_ASSERT(STUB_BITS_PER_PEL == 32);
+C_ASSERT(((ULONGLONG)STUB_WIDTH * (STUB_BITS_PER_PEL / 8)) <= MAXLONG);
+
+/* The sizes in the order Windows 11 lists them; the display runs in the first one */
+static const SIZE StubSizes[] =
+{
+    { STUB_WIDTH, STUB_HEIGHT }, { 640, 480 }, { 800, 600 }, { 1152, 864 }, { 1280, 768 }, { 1280, 800 }, { 1280, 1024 },
+    { 1440, 900 }, { 1600, 1200 }, { 1680, 1050 }, { 1856, 1392 }, { 1920, 1200 }, { 2560, 1600 }, { 1600, 768 },
+    { 1600, 900 }, { 1920, 1080 }, { 1024, 600 }, { 1366, 768 }
+};
 
 static
 VOID
-DiscddFillMode(
-    _Out_ PDEVMODEW Mode)
+StubFillMode(
+    _Out_ PDEVMODEW Mode,
+    _In_ const SIZE *Size)
 {
     RtlZeroMemory(Mode, sizeof(*Mode));
     Mode->dmSpecVersion = DM_SPECVERSION;
     Mode->dmDriverVersion = DM_SPECVERSION;
     Mode->dmSize = sizeof(*Mode);
-    Mode->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS;
-    Mode->dmBitsPerPel = DISCDD_BITS_PER_PEL;
-    Mode->dmPelsWidth = DISCDD_WIDTH;
-    Mode->dmPelsHeight = DISCDD_HEIGHT;
-    Mode->dmDisplayFrequency = DISCDD_REFRESH_HZ;
+    Mode->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS |
+                     DM_DISPLAYORIENTATION;
+    Mode->dmBitsPerPel = STUB_BITS_PER_PEL;
+    Mode->dmPelsWidth = Size->cx;
+    Mode->dmPelsHeight = Size->cy;
+    Mode->dmDisplayFrequency = STUB_REFRESH_HZ;
 }
 
 static
 BOOLEAN
-DiscddIsListedMode(
+StubIsListedMode(
     _In_ const DEVMODEW *Mode)
 {
-    if ((Mode->dmFields & DM_PELSWIDTH) && (Mode->dmPelsWidth != 0) && (Mode->dmPelsWidth != DISCDD_WIDTH))
+    if ((Mode->dmFields & DM_PELSWIDTH) && (Mode->dmPelsWidth != 0) && (Mode->dmPelsWidth != STUB_WIDTH))
         return FALSE;
-    if ((Mode->dmFields & DM_PELSHEIGHT) && (Mode->dmPelsHeight != 0) && (Mode->dmPelsHeight != DISCDD_HEIGHT))
+    if ((Mode->dmFields & DM_PELSHEIGHT) && (Mode->dmPelsHeight != 0) && (Mode->dmPelsHeight != STUB_HEIGHT))
         return FALSE;
-    if ((Mode->dmFields & DM_BITSPERPEL) && (Mode->dmBitsPerPel != 0) && (Mode->dmBitsPerPel != DISCDD_BITS_PER_PEL))
+    if ((Mode->dmFields & DM_BITSPERPEL) && (Mode->dmBitsPerPel != 0) && (Mode->dmBitsPerPel != STUB_BITS_PER_PEL))
         return FALSE;
     return TRUE;
 }
 
+static
 ULONG
 APIENTRY
-DrvGetModes(
+StubGetModes(
     _In_ HANDLE hDriver,
     _In_ ULONG cjSize,
     _Out_writes_bytes_opt_(cjSize) DEVMODEW *pdm)
 {
+    ULONG Count = cjSize / sizeof(DEVMODEW);
+    ULONG Index;
+
     UNREFERENCED_PARAMETER(hDriver);
 
     if (pdm == NULL)
-        return sizeof(DEVMODEW);
-    if (cjSize < sizeof(DEVMODEW))
-        return 0;
+        return ARRAYSIZE(StubSizes) * sizeof(DEVMODEW);
 
-    DiscddFillMode(pdm);
-    ASSERT(pdm->dmSize == sizeof(DEVMODEW));
-    return sizeof(DEVMODEW);
+    Count = min(Count, ARRAYSIZE(StubSizes));
+    for (Index = 0; Index < Count; Index++)
+        StubFillMode(&pdm[Index], &StubSizes[Index]);
+    return Count * sizeof(DEVMODEW);
 }
 
 static
 VOID
-DiscddFillGdiInfo(
+StubFillGdiInfo(
     _In_ const DEVMODEW *Mode,
     _In_ ULONG Width,
     _In_ ULONG Height,
     _Out_ GDIINFO *GdiInfo)
 {
-    ULONG Dpi = ((Mode->dmFields & DM_LOGPIXELS) && (Mode->dmLogPixels != 0)) ? Mode->dmLogPixels : DISCDD_DEFAULT_DPI;
+    ULONG Dpi = ((Mode->dmFields & DM_LOGPIXELS) && (Mode->dmLogPixels != 0)) ? Mode->dmLogPixels : STUB_DEFAULT_DPI;
 
     RtlZeroMemory(GdiInfo, sizeof(*GdiInfo));
     GdiInfo->ulVersion = GDI_DRIVER_VERSION;
@@ -97,7 +105,7 @@ DiscddFillGdiInfo(
     GdiInfo->ulVertSize = (Height * 254 + Dpi * 5) / (Dpi * 10);
     GdiInfo->ulHorzRes = Width;
     GdiInfo->ulVertRes = Height;
-    GdiInfo->cBitsPixel = DISCDD_BITS_PER_PEL;
+    GdiInfo->cBitsPixel = STUB_BITS_PER_PEL;
     GdiInfo->cPlanes = 1;
     GdiInfo->ulNumColors = (ULONG)-1;
     GdiInfo->ulLogPixelsX = Dpi;
@@ -131,16 +139,17 @@ DiscddFillGdiInfo(
     GdiInfo->ulHTPatternSize = HT_PATSIZE_4x4_M;
     GdiInfo->ulHTOutputFormat = HT_FORMAT_32BPP;
     GdiInfo->flHTFlags = HT_FLAG_ADDITIVE_PRIMS;
-    GdiInfo->ulVRefresh = DISCDD_REFRESH_HZ;
+    GdiInfo->ulVRefresh = STUB_REFRESH_HZ;
     GdiInfo->ulPanningHorzRes = Width;
     GdiInfo->ulPanningVertRes = Height;
     GdiInfo->ulPhysicalPixelCharacteristics = PPC_DEFAULT;
     GdiInfo->ulPhysicalPixelGamma = PPG_DEFAULT;
 }
 
+static
 DHPDEV
 APIENTRY
-DrvEnablePDEV(
+StubEnablePDEV(
     _In_ DEVMODEW *pdm,
     _In_ LPWSTR pwszLogAddress,
     _In_ ULONG cPat,
@@ -153,7 +162,7 @@ DrvEnablePDEV(
     _In_ LPWSTR pwszDeviceName,
     _In_ HANDLE hDriver)
 {
-    PDISCDD_PDEV Pdev;
+    PSTUB_PDEV Pdev;
 
     UNREFERENCED_PARAMETER(pwszLogAddress);
     UNREFERENCED_PARAMETER(cPat);
@@ -163,17 +172,17 @@ DrvEnablePDEV(
     UNREFERENCED_PARAMETER(hDriver);
 
     if ((pdm == NULL) || (pdevcaps == NULL) || (pdi == NULL) ||
-        (cjCaps < sizeof(GDIINFO)) || (cjDevInfo < sizeof(DEVINFO)) || !DiscddIsListedMode(pdm))
+        (cjCaps < sizeof(GDIINFO)) || (cjDevInfo < sizeof(DEVINFO)) || !StubIsListedMode(pdm))
     {
         return NULL;
     }
 
-    Pdev = EngAllocMem(FL_ZERO_MEMORY, sizeof(*Pdev), DISCDD_TAG);
+    Pdev = EngAllocMem(FL_ZERO_MEMORY, sizeof(*Pdev), STUB_TAG);
     if (Pdev == NULL)
         return NULL;
 
-    Pdev->Width = DISCDD_WIDTH;
-    Pdev->Height = DISCDD_HEIGHT;
+    Pdev->Width = STUB_WIDTH;
+    Pdev->Height = STUB_HEIGHT;
     Pdev->Palette = EngCreatePalette(PAL_BITFIELDS, 0, NULL, 0x00FF0000, 0x0000FF00, 0x000000FF);
     if (Pdev->Palette == NULL)
     {
@@ -181,7 +190,7 @@ DrvEnablePDEV(
         return NULL;
     }
 
-    DiscddFillGdiInfo(pdm, Pdev->Width, Pdev->Height, (GDIINFO *)pdevcaps);
+    StubFillGdiInfo(pdm, Pdev->Width, Pdev->Height, (GDIINFO *)pdevcaps);
 
     RtlZeroMemory(pdi, sizeof(*pdi));
     pdi->iDitherFormat = BMF_32BPP;
@@ -191,13 +200,14 @@ DrvEnablePDEV(
     return (DHPDEV)Pdev;
 }
 
+static
 VOID
 APIENTRY
-DrvCompletePDEV(
+StubCompletePDEV(
     _In_ DHPDEV dhpdev,
     _In_ HDEV hdev)
 {
-    PDISCDD_PDEV Pdev = (PDISCDD_PDEV)dhpdev;
+    PSTUB_PDEV Pdev = (PSTUB_PDEV)dhpdev;
 
     ASSERT(Pdev != NULL);
     ASSERT(hdev != NULL);
@@ -205,12 +215,13 @@ DrvCompletePDEV(
     Pdev->Hdev = hdev;
 }
 
+static
 HSURF
 APIENTRY
-DrvEnableSurface(
+StubEnableSurface(
     _In_ DHPDEV dhpdev)
 {
-    PDISCDD_PDEV Pdev = (PDISCDD_PDEV)dhpdev;
+    PSTUB_PDEV Pdev = (PSTUB_PDEV)dhpdev;
     SIZEL Size;
     HBITMAP Bitmap;
 
@@ -220,7 +231,7 @@ DrvEnableSurface(
 
     Size.cx = (LONG)Pdev->Width;
     Size.cy = (LONG)Pdev->Height;
-    Bitmap = EngCreateBitmap(Size, (LONG)(Pdev->Width * (DISCDD_BITS_PER_PEL / 8)), BMF_32BPP, BMF_TOPDOWN, NULL);
+    Bitmap = EngCreateBitmap(Size, (LONG)(Pdev->Width * (STUB_BITS_PER_PEL / 8)), BMF_32BPP, BMF_TOPDOWN, NULL);
     if (Bitmap == NULL)
         return NULL;
 
@@ -234,12 +245,13 @@ DrvEnableSurface(
     return Pdev->Surface;
 }
 
+static
 VOID
 APIENTRY
-DrvDisableSurface(
+StubDisableSurface(
     _In_ DHPDEV dhpdev)
 {
-    PDISCDD_PDEV Pdev = (PDISCDD_PDEV)dhpdev;
+    PSTUB_PDEV Pdev = (PSTUB_PDEV)dhpdev;
 
     ASSERT(Pdev != NULL);
     if (Pdev->Surface == NULL)
@@ -249,12 +261,13 @@ DrvDisableSurface(
     Pdev->Surface = NULL;
 }
 
+static
 VOID
 APIENTRY
-DrvDisablePDEV(
+StubDisablePDEV(
     _In_ DHPDEV dhpdev)
 {
-    PDISCDD_PDEV Pdev = (PDISCDD_PDEV)dhpdev;
+    PSTUB_PDEV Pdev = (PSTUB_PDEV)dhpdev;
 
     ASSERT(Pdev != NULL);
     ASSERT(Pdev->Surface == NULL);
@@ -264,41 +277,29 @@ DrvDisablePDEV(
     EngFreeMem(Pdev);
 }
 
-BOOL
-APIENTRY
-DrvAssertMode(
-    _In_ DHPDEV dhpdev,
-    _In_ BOOL bEnable)
+static DRVFN StubFunctions[] =
 {
-    UNREFERENCED_PARAMETER(bEnable);
-
-    ASSERT(dhpdev != NULL);
-    return TRUE;
-}
-
-static DRVFN DiscddFunctions[] =
-{
-    { INDEX_DrvEnablePDEV, (PFN)DrvEnablePDEV },
-    { INDEX_DrvCompletePDEV, (PFN)DrvCompletePDEV },
-    { INDEX_DrvDisablePDEV, (PFN)DrvDisablePDEV },
-    { INDEX_DrvEnableSurface, (PFN)DrvEnableSurface },
-    { INDEX_DrvDisableSurface, (PFN)DrvDisableSurface },
-    { INDEX_DrvAssertMode, (PFN)DrvAssertMode },
-    { INDEX_DrvGetModes, (PFN)DrvGetModes },
+    { INDEX_DrvEnablePDEV, (PFN)StubEnablePDEV },
+    { INDEX_DrvCompletePDEV, (PFN)StubCompletePDEV },
+    { INDEX_DrvDisablePDEV, (PFN)StubDisablePDEV },
+    { INDEX_DrvEnableSurface, (PFN)StubEnableSurface },
+    { INDEX_DrvDisableSurface, (PFN)StubDisableSurface },
+    { INDEX_DrvGetModes, (PFN)StubGetModes },
 };
 
 BOOL
 APIENTRY
-DrvEnableDriver(
+W32kStubEnableDriver(
     _In_ ULONG iEngineVersion,
     _In_ ULONG cj,
     _Inout_updates_bytes_(cj) DRVENABLEDATA *pded)
 {
-    if ((pded == NULL) || (cj < sizeof(DRVENABLEDATA)) || (iEngineVersion < DDI_DRIVER_VERSION_NT5_01))
-        return FALSE;
+    PAGED_CODE();
+    ASSERT(iEngineVersion >= DDI_DRIVER_VERSION_NT5_01);
+    ASSERT(cj >= sizeof(DRVENABLEDATA));
 
     pded->iDriverVersion = DDI_DRIVER_VERSION_NT5_01;
-    pded->c = ARRAYSIZE(DiscddFunctions);
-    pded->pdrvfn = DiscddFunctions;
+    pded->c = ARRAYSIZE(StubFunctions);
+    pded->pdrvfn = StubFunctions;
     return TRUE;
 }
