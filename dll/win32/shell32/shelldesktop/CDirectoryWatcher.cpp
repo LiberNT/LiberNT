@@ -15,7 +15,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(shcn);
 static inline void
 NotifyFileSystemChange(LONG wEventId, LPCWSTR path1, LPCWSTR path2)
 {
-    SHChangeNotify(wEventId | SHCNE_INTERRUPT, SHCNF_PATHW | SHCNF_FLUSH, path1, path2);
+    SHChangeNotify(wEventId | SHCNE_INTERRUPT, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path1, path2);
 }
 
 // The handle of the APC thread
@@ -45,6 +45,7 @@ static void NTAPI _AddDirectoryProcAPC(ULONG_PTR Parameter)
     assert(pDirectoryWatcher != NULL);
 
     pDirectoryWatcher->RestartWatching();
+    pDirectoryWatcher->Release();
 }
 
 // The APC procedure to request termination of a CDirectoryWatcher
@@ -54,6 +55,7 @@ static void NTAPI _RequestTerminationAPC(ULONG_PTR Parameter)
     assert(pDirectoryWatcher != NULL);
 
     pDirectoryWatcher->QuitWatching();
+    pDirectoryWatcher->Release();
 }
 
 // The APC procedure to request termination of all the directory watches
@@ -66,8 +68,11 @@ static void NTAPI _RequestAllTerminationAPC(ULONG_PTR Parameter)
 
 CDirectoryWatcher::CDirectoryWatcher(HWND hNotifyWnd, LPCWSTR pszDirectoryPath, BOOL fSubTree)
     : m_hNotifyWnd(hNotifyWnd)
+    , m_Refs(1)
+    , m_Terminated(CreateEventW(NULL, TRUE, FALSE, NULL))
     , m_fDead(FALSE)
     , m_fRecursive(fSubTree)
+    , m_Watching(FALSE)
     , m_dir_list(pszDirectoryPath, fSubTree)
 {
     TRACE("%p, '%S'\n", this, pszDirectoryPath);
@@ -87,10 +92,10 @@ CDirectoryWatcher::Create(HWND hNotifyWnd, LPCWSTR pszDirectoryPath, BOOL fSubTr
 {
     CDirectoryWatcher *pDirectoryWatcher =
         new CDirectoryWatcher(hNotifyWnd, pszDirectoryPath, fSubTree);
-    if (pDirectoryWatcher->m_hDirectory == INVALID_HANDLE_VALUE)
+    if (pDirectoryWatcher->m_hDirectory == INVALID_HANDLE_VALUE || !pDirectoryWatcher->m_Terminated)
     {
-        ERR("CreateFileW failed\n");
-        delete pDirectoryWatcher;
+        ERR("CreateFileW or CreateEventW failed\n");
+        pDirectoryWatcher->Release();
         pDirectoryWatcher = NULL;
     }
     return pDirectoryWatcher;
@@ -100,8 +105,44 @@ CDirectoryWatcher::~CDirectoryWatcher()
 {
     TRACE("%p, '%S'\n", this, m_szDirectoryPath);
 
+    CloseDirectory();
+    if (m_Terminated)
+        CloseHandle(m_Terminated);
+}
+
+void CDirectoryWatcher::AddRef()
+{
+    InterlockedIncrement(&m_Refs);
+}
+
+void CDirectoryWatcher::Release()
+{
+    LONG refs = InterlockedDecrement(&m_Refs);
+    assert(refs >= 0);
+    if (!refs)
+        delete this;
+}
+
+void CDirectoryWatcher::CloseDirectory()
+{
     if (m_hDirectory != INVALID_HANDLE_VALUE)
+    {
         CloseHandle(m_hDirectory);
+        m_hDirectory = INVALID_HANDLE_VALUE;
+    }
+}
+
+void CDirectoryWatcher::FinishTermination()
+{
+    assert(!m_Watching);
+    assert(m_Terminated != NULL);
+    CloseDirectory();
+    SetEvent(m_Terminated);
+}
+
+void CDirectoryWatcher::CompleteIo()
+{
+    m_Watching = FALSE;
 }
 
 // convert the file action to an event
@@ -235,6 +276,8 @@ void CDirectoryWatcher::ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesT
     if (dwErrorCode == ERROR_INVALID_FUNCTION)
     {
         ERR("ERROR_INVALID_FUNCTION\n");
+        if (IsDead())
+            FinishTermination();
         return;
     }
 
@@ -244,7 +287,7 @@ void CDirectoryWatcher::ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesT
     {
         TRACE("ERROR_OPERATION_ABORTED\n");
         if (IsDead())
-            delete this;
+            FinishTermination();
         return;
     }
 
@@ -252,7 +295,7 @@ void CDirectoryWatcher::ReadCompletion(DWORD dwErrorCode, DWORD dwNumberOfBytesT
     if (IsDead())
     {
         TRACE("IsDead()\n");
-        delete this;
+        FinishTermination();
         return;
     }
 
@@ -284,7 +327,9 @@ _NotificationCompletion(DWORD dwErrorCode,
     CDirectoryWatcher *pDirectoryWatcher = (CDirectoryWatcher *)lpOverlapped->hEvent;
     assert(pDirectoryWatcher != NULL);
 
+    pDirectoryWatcher->CompleteIo();
     pDirectoryWatcher->ReadCompletion(dwErrorCode, dwNumberOfBytesTransfered);
+    pDirectoryWatcher->Release();
 }
 
 // convert events to notification filter
@@ -304,7 +349,7 @@ BOOL CDirectoryWatcher::RestartWatching()
 {
     if (IsDead())
     {
-        delete this;
+        FinishTermination();
         return FALSE; // the watch is dead
     }
 
@@ -315,15 +360,18 @@ BOOL CDirectoryWatcher::RestartWatching()
 
     // start the directory watch
     DWORD dwFilter = GetFilterFromEvents(SHCNE_ALLEVENTS);
+    AddRef();
     if (!ReadDirectoryChangesW(m_hDirectory, m_buffer, sizeof(m_buffer),
                                m_fRecursive, dwFilter, NULL,
                                &m_overlapped, _NotificationCompletion))
     {
+        Release();
         ERR("ReadDirectoryChangesW for '%S' failed (error: %ld)\n",
             m_szDirectoryPath, GetLastError());
         return FALSE; // failure
     }
 
+    m_Watching = TRUE;
     return TRUE; // success
 }
 
@@ -346,7 +394,12 @@ BOOL CDirectoryWatcher::RequestAddWatcher()
         return FALSE;
 
     // request adding the watch
-    QueueUserAPC(_AddDirectoryProcAPC, s_hThreadAPC, (ULONG_PTR)this);
+    AddRef();
+    if (!QueueUserAPC(_AddDirectoryProcAPC, s_hThreadAPC, (ULONG_PTR)this))
+    {
+        Release();
+        return FALSE;
+    }
     return TRUE;
 }
 
@@ -354,11 +407,20 @@ BOOL CDirectoryWatcher::RequestTermination()
 {
     if (s_hThreadAPC)
     {
-        QueueUserAPC(_RequestTerminationAPC, s_hThreadAPC, (ULONG_PTR)this);
-        return TRUE;
+        AddRef();
+        if (QueueUserAPC(_RequestTerminationAPC, s_hThreadAPC, (ULONG_PTR)this))
+            return TRUE;
+        Release();
     }
 
     return FALSE;
+}
+
+BOOL CDirectoryWatcher::TerminateAndWait()
+{
+    if (!RequestTermination())
+        return FALSE;
+    return WaitForSingleObject(m_Terminated, INFINITE) == WAIT_OBJECT_0;
 }
 
 /*static*/ void CDirectoryWatcher::RequestAllWatchersTermination()
@@ -374,7 +436,10 @@ void CDirectoryWatcher::QuitWatching()
 {
     m_fDead = TRUE;
     m_hNotifyWnd = NULL;
-    CancelIo(m_hDirectory);
+    if (m_Watching)
+        CancelIo(m_hDirectory);
+    else
+        FinishTermination();
 }
 
 BOOL CDirectoryWatcher::IsDead()

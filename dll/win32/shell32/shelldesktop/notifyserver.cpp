@@ -10,6 +10,8 @@
 #include "CDirectoryWatcher.h"
 #include "../notifyregistration.h"
 
+WINE_DEFAULT_DEBUG_CHANNEL(shcn);
+
 namespace
 {
 struct Watch
@@ -150,7 +152,11 @@ class NotificationServer :
                 Watch *watch = s->First;
                 s->First = watch->Next;
                 if (watch->Directory)
-                    watch->Directory->RequestTermination();
+                {
+                    if (!watch->Directory->TerminateAndWait())
+                        ERR("Directory watch termination did not complete\n");
+                    watch->Directory->Release();
+                }
                 SHFree(watch);
             }
             DWORD owner;
@@ -192,7 +198,8 @@ class NotificationServer :
         {
             if (!id && s)
                 SHFree(s);
-            delete watch->Directory;
+            if (watch->Directory)
+                watch->Directory->Release();
             SHFree(watch);
             return INVALID_REG_ID;
         }
