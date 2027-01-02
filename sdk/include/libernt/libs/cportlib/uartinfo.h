@@ -15,7 +15,7 @@
 /* Serial connection */
 #define DEFAULT_BAUD_RATE   19200
 
-#if defined(_M_IX86) || defined(_M_AMD64)
+#if defined(_M_IX86) || defined(_M_AMD64) || defined(_M_ALPHA64)
 static const ULONG BaseArray[] = {0, 0x3F8, 0x2F8, 0x3E8, 0x2E8};
 #elif defined(_M_PPC)
 static const ULONG BaseArray[] = {0, 0x800003F8};

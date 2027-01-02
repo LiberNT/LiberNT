@@ -700,14 +700,14 @@
 @ stdcall KeQueryMaximumProcessorCount()
 @ stdcall KeQueryMaximumProcessorCountEx(long)
 @ stdcall KeQueryHighestNodeNumber()
-@ stdcall -arch=win32,riscv64 KeQueryInterruptTime()
+@ stdcall -arch=win32,riscv64,alpha KeQueryInterruptTime()
 @ stdcall KeQueryInterruptTimePrecise(ptr)
 ;@ cdecl -arch=x86_64,arm64 KeQueryMultiThreadProcessorSet
 ;@ cdecl -arch=x86_64,arm64 KeQueryPrcbAddress
 @ stdcall KeQueryPriorityThread(ptr)
 @ stdcall KeQueryRuntimeThread(ptr ptr)
-@ stdcall -arch=x86_64,riscv64 KeQueryPerformanceCounter(ptr) hal.KeQueryPerformanceCounter
-@ stdcall -arch=win32,riscv64 KeQuerySystemTime(ptr)
+@ stdcall -arch=x86_64,riscv64,alpha KeQueryPerformanceCounter(ptr) hal.KeQueryPerformanceCounter
+@ stdcall -arch=win32,riscv64,alpha KeQuerySystemTime(ptr)
 @ stdcall -version=0x602+ KeQuerySystemTimePrecise(ptr)
 @ stdcall -arch=win32,riscv64 KeQueryTickCount(ptr)
 @ stdcall KeQueryTimeIncrement()
@@ -3706,3 +3706,12 @@
 @ stdcall LntPciDriverEntry(ptr ptr)
 @ cdecl LntAcpiDeRegisterOpRegionHandler(ptr ptr)
 @ cdecl LntAcpiRegisterOpRegionHandler(ptr long long ptr ptr long ptr)
+@ cdecl -arch=alpha _OtsDivide32(long long)
+@ cdecl -arch=alpha _OtsDivide32Unsigned(long long)
+@ cdecl -arch=alpha _OtsDivide64(int64 int64)
+@ cdecl -arch=alpha _OtsDivide64Unsigned(int64 int64)
+@ cdecl -arch=alpha _OtsRemainder32(long long)
+@ cdecl -arch=alpha _OtsRemainder32Unsigned(long long)
+@ cdecl -arch=alpha _OtsRemainder64(int64 int64)
+@ cdecl -arch=alpha _OtsRemainder64Unsigned(int64 int64)
+@ stdcall -arch=alpha _OtsMove(ptr ptr long) RtlMoveMemory

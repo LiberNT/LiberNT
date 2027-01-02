@@ -29,5 +29,14 @@ add_dependencies(cpprt xdk)
 
 # On GCC builds, we need to link against libsupc++
 if(NOT MSVC)
+    if(ARCH STREQUAL "alpha")
+        add_library(alpha_supcxx STATIC
+            alpha_supcxx.cpp
+            alpha_supcxx_new.cpp
+            alpha_supcxx_new_arr.cpp
+            alpha_supcxx_nothrow.cpp
+            alpha_supcxx_stlport.cpp)
+        set_target_cpp_properties(alpha_supcxx WITH_EXCEPTIONS)
+    endif()
     target_link_libraries(cpprt libsupc++)
 endif()

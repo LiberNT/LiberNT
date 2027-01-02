@@ -55,6 +55,7 @@ extern "C" {
 /* This is defined as a real library function to allow autoconf
    to verify its existence. */
 int ftruncate(int, _off_t);
+int ftruncate64(int, _off64_t);
 __CRT_INLINE int ftruncate(int __fd, _off_t __length)
 {
   return _chsize (__fd, __length);

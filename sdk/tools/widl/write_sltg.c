@@ -380,10 +380,22 @@ static void add_block(struct sltg_typelib *sltg, void *data, int size, const cha
     add_block_index(sltg, data, size, index);
 }
 
+static char *sltg_store_short(char *p, short value)
+{
+    memcpy(p, &value, sizeof(value));
+    return p + sizeof(value);
+}
+
+static char *sltg_store_int(char *p, int value)
+{
+    memcpy(p, &value, sizeof(value));
+    return p + sizeof(value);
+}
+
 static void *create_library_block(struct sltg_typelib *typelib, int *size, int *index)
 {
     void *block;
-    short *p;
+    char *p;
 
     *size = sizeof(short) * 9 + sizeof(int) * 3 + sizeof(GUID);
     if (typelib->library.helpstring) *size += strlen(typelib->library.helpstring);
@@ -391,36 +403,33 @@ static void *create_library_block(struct sltg_typelib *typelib, int *size, int *
 
     block = xmalloc(*size);
     p = block;
-    *p++ = 0x51cc; /* magic */
-    *p++ = 3; /* res02 */
-    *p++ = typelib->library.name;
-    *p++ = 0xffff; /* res06 */
+    p = sltg_store_short(p, 0x51cc); /* magic */
+    p = sltg_store_short(p, 3); /* res02 */
+    p = sltg_store_short(p, typelib->library.name);
+    p = sltg_store_short(p, 0xffff); /* res06 */
     if (typelib->library.helpstring)
     {
-        *p++ = strlen(typelib->library.helpstring);
-        strcpy((char *)p, typelib->library.helpstring);
-        p = (short *)((char *)p + strlen(typelib->library.helpstring));
+        p = sltg_store_short(p, strlen(typelib->library.helpstring));
+        memcpy(p, typelib->library.helpstring, strlen(typelib->library.helpstring));
+        p += strlen(typelib->library.helpstring);
     }
     else
-        *p++ = 0xffff;
+        p = sltg_store_short(p, 0xffff);
     if (typelib->library.helpfile)
     {
-        *p++ = strlen(typelib->library.helpfile);
-        strcpy((char *)p, typelib->library.helpfile);
-        p = (short *)((char *)p + strlen(typelib->library.helpfile));
+        p = sltg_store_short(p, strlen(typelib->library.helpfile));
+        memcpy(p, typelib->library.helpfile, strlen(typelib->library.helpfile));
+        p += strlen(typelib->library.helpfile);
     }
     else
-        *p++ = 0xffff;
-    *(int *)p = typelib->library.helpcontext;
-    p += 2;
-    *p++ = typelib->library.syskind;
-    *p++ = typelib->library.lcid;
-    *(int *)p = 0; /* res12 */
-    p += 2;
-    *p++ = typelib->library.libflags;
-    *(int *)p = typelib->library.version;
-    p += 2;
-    *(GUID *)p = typelib->library.uuid;
+        p = sltg_store_short(p, 0xffff);
+    p = sltg_store_int(p, typelib->library.helpcontext);
+    p = sltg_store_short(p, typelib->library.syskind);
+    p = sltg_store_short(p, typelib->library.lcid);
+    p = sltg_store_int(p, 0); /* res12 */
+    p = sltg_store_short(p, typelib->library.libflags);
+    p = sltg_store_int(p, typelib->library.version);
+    memcpy(p, &typelib->library.uuid, sizeof(GUID));
 
     *index = add_index(&typelib->index, "dir");
 

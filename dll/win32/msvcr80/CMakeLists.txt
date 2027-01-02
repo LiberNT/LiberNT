@@ -79,6 +79,10 @@ elseif(ARCH STREQUAL "ppc")
     list(APPEND SOURCE
         ${MSVCRT_DIR}/except_ppc.c
         ${MSVCRT_DIR}/fpu_ppc.c)
+elseif(ARCH STREQUAL "alpha")
+    list(APPEND SOURCE
+        ${MSVCRT_DIR}/except_ppc.c
+        ${MSVCRT_DIR}/fpu_ppc.c)
 endif()
 
 if(MSVC)

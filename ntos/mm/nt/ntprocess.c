@@ -41,8 +41,13 @@ MiAllocateKernelStack(
     _In_ BOOLEAN GuiStack,
     _In_ BOOLEAN Wait)
 {
+#ifdef _M_ALPHA
+    ULONG Reserve = (ULONG)(KERNEL_LARGE_STACK_SIZE >> PAGE_SHIFT);
+    ULONG Commit = (ULONG)(KERNEL_LARGE_STACK_SIZE >> PAGE_SHIFT);
+#else
     ULONG Reserve = (ULONG)((GuiStack ? MmLargeStackSize : KERNEL_STACK_SIZE) >> PAGE_SHIFT);
     ULONG Commit = (ULONG)((GuiStack ? KERNEL_LARGE_STACK_COMMIT : KERNEL_STACK_SIZE) >> PAGE_SHIFT);
+#endif
     ULONG Index = GuiStack ? 1 : 0;
     ULONG Attempts = 0;
     PVOID Cached = NULL;
@@ -111,8 +116,13 @@ MmDeleteKernelStack(
     if (Kept)
         return;
 
+#ifdef _M_ALPHA
+    MiDeleteKernelStack(&MiSystem, (ULONG64)(ULONG_PTR)StackBase,
+                        (ULONG)(KERNEL_LARGE_STACK_SIZE >> PAGE_SHIFT));
+#else
     MiDeleteKernelStack(&MiSystem, (ULONG64)(ULONG_PTR)StackBase,
                         (ULONG)((GuiStack ? MmLargeStackSize : KERNEL_STACK_SIZE) >> PAGE_SHIFT));
+#endif
 }
 
 NTSTATUS

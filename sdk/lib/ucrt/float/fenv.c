@@ -610,6 +610,37 @@ static void fenv_hw_reset(void)
 
 #endif
 
+#elif defined(_ALPHA_) || defined(_ALPHA64_)
+
+#define FENV_UNITS 1
+
+static const struct { unsigned char flag_shift, rc_shift; unsigned short extra; unsigned long cw_mask; }
+fenv_unit[FENV_UNITS] =
+{
+    { 0, 0, 0, _MCW_EM | _MCW_RC },
+};
+
+static unsigned int alpha_fenv_ctl = FE_ALL_EXCEPT;
+static unsigned int alpha_fenv_stat = 0;
+
+static void fenv_hw_get(unsigned int* ctl, unsigned int* stat)
+{
+    ctl[0] = alpha_fenv_ctl;
+    stat[0] = alpha_fenv_stat;
+}
+
+static void fenv_hw_set(const unsigned int* ctl, const unsigned int* stat)
+{
+    alpha_fenv_ctl = ctl[0];
+    alpha_fenv_stat = stat[0];
+}
+
+static void fenv_hw_reset(void)
+{
+    alpha_fenv_ctl = FE_ALL_EXCEPT;
+    alpha_fenv_stat = 0;
+}
+
 #else
 #error Unsupported architecture
 #endif

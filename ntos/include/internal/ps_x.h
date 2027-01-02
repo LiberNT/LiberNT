@@ -156,7 +156,7 @@ PspRunCreateThreadNotifyRoutines(
             continue;
 
         /* The new thread tells its own creation to the routines that asked for that, the creator tells the others */
-        Flags = PtrToUlong(ExGetCallBackBlockContext(Block));
+        Flags = (ULONG)(ULONG_PTR)ExGetCallBackBlockContext(Block);
         if ((!Pico || (Flags & PSP_THREAD_NOTIFY_SUBSYSTEMS) != 0) &&
             (!Create || ((Flags & PSP_THREAD_NOTIFY_NEW_THREAD) != 0) == OnNewThread))
         {
@@ -191,7 +191,7 @@ PspRunCreateProcessNotifyRoutines(
         if (Block == NULL)
             continue;
 
-        Flags = PtrToUlong(ExGetCallBackBlockContext(Block));
+        Flags = (ULONG)(ULONG_PTR)ExGetCallBackBlockContext(Block);
         if (Process->PicoCreated && (Flags & PSP_PROCESS_NOTIFY_SUBSYSTEMS) == 0)
         {
             ExDereferenceCallBackBlock(&PspProcessNotifyRoutine[Slot], Block);

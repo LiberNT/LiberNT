@@ -305,6 +305,32 @@ __asm__( ".text\n\t"
     ".long ..ObjectStublessClient" #num "\n\t" \
     ".long .toc\n\t"
 
+#elif defined(__alpha__)
+
+__ASM_GLOBAL_FUNC( call_stubless_func,
+                   "lda $30, -80($30)\n\t"
+                   "stq $26, 0($30)\n\t"
+                   "stq $16, 16($30)\n\t"
+                   "stq $17, 24($30)\n\t"
+                   "stq $18, 32($30)\n\t"
+                   "stq $19, 40($30)\n\t"
+                   "stq $20, 48($30)\n\t"
+                   "stq $21, 56($30)\n\t"
+                   "mov $0, $16\n\t"
+                   "lda $17, 16($30)\n\t"
+                   "mov $31, $18\n\t"
+                   "bsr $26, ndr_stubless_client_call\n\t"
+                   "ldq $26, 0($30)\n\t"
+                   "lda $30, 80($30)\n\t"
+                   "ret $31, ($26), 1\n\t" )
+
+#define T(num) \
+    ".balign 4\n\t" \
+    ".globl ObjectStublessClient" #num "\n" \
+    "ObjectStublessClient" #num ":\n\t" \
+    "lda $0, " #num "($31)\n\t" \
+    "br $31, call_stubless_func\n\t"
+
 #endif  /* __i386__ */
 
 #if defined(__powerpc__) && !defined(__powerpc64__)
@@ -399,6 +425,19 @@ __ASM_GLOBAL_FUNC( stubless_thunks, ALL_THUNK_ENTRIES )
     "NdrProxyForwardingFunction" #num ":\n\t" \
     ".long ..NdrProxyForwardingFunction" #num "\n\t" \
     ".long .toc\n\t"
+
+#elif defined(__alpha__)
+
+#define T(num) \
+    ".balign 4\n\t" \
+    ".globl NdrProxyForwardingFunction" #num "\n" \
+    "NdrProxyForwardingFunction" #num ":\n\t" \
+    "ldq $16, 32($16)\n\t" \
+    "ldq $27, 0($16)\n\t" \
+    "lda $1, " #num "($31)\n\t" \
+    "s8addq $1, $27, $27\n\t" \
+    "ldq $27, 0($27)\n\t" \
+    "jmp $31, ($27), 0\n\t"
 
 #endif  /* __i386__ */
 
@@ -808,4 +847,14 @@ __asm__( ".text\n\t"
          ".long ..call_server_func\n\t"
          ".long .toc\n\t"
          ".text" );
+#elif defined(__alpha__)
+LONG_PTR call_server_func(SERVER_ROUTINE func, unsigned char *args, unsigned int stack_size)
+{
+    typedef LONG_PTR (*fn6_t)(ULONG_PTR, ULONG_PTR, ULONG_PTR, ULONG_PTR, ULONG_PTR, ULONG_PTR);
+    ULONG_PTR *a = (ULONG_PTR *)args;
+    unsigned int n = stack_size / sizeof(ULONG_PTR);
+    return ((fn6_t)func)(
+        n > 0 ? a[0] : 0, n > 1 ? a[1] : 0, n > 2 ? a[2] : 0,
+        n > 3 ? a[3] : 0, n > 4 ? a[4] : 0, n > 5 ? a[5] : 0);
+}
 #endif

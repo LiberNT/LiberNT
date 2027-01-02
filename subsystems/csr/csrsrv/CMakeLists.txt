@@ -13,7 +13,7 @@ list(APPEND SOURCE
     wait.c
     srv.h)
 
-if(ARCH MATCHES "64$")
+if(ARCH MATCHES "64$" OR ARCH STREQUAL "alpha")
     list(APPEND SOURCE wow64.c)
 endif()
 

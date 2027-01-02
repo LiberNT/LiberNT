@@ -24,6 +24,9 @@
 #undef __stdcall
 #endif
 #define __stdcall
+#ifndef __thiscall
+#define __thiscall
+#endif
 #ifndef _cdecl
 #define _cdecl __cdecl
 #endif
@@ -247,6 +250,12 @@ allow GCC to optimize away some EH unwind code, at least in DW2 case.  */
 #if defined(_MSC_VER) || defined(__clang__)
 /* FIXME: http://llvm.org/bugs/show_bug.cgi?id=20888 */
 #define DECLSPEC_HOTPATCH
+#elif defined(__has_attribute)
+#if __has_attribute(__ms_hook_prologue__)
+#define DECLSPEC_HOTPATCH __attribute__((__ms_hook_prologue__))
+#else
+#define DECLSPEC_HOTPATCH
+#endif
 #else
 #define DECLSPEC_HOTPATCH __attribute__((__ms_hook_prologue__))
 #endif

@@ -16,7 +16,11 @@
 #if defined(SYSCALLS_GNU_AS_STUBS)
 
     .text
+#if defined(_M_ALPHA64) || defined(_M_ALPHA)
+    SyscallId = 0x1000
+#else
     .set SyscallId, 0x1000
+#endif
 
 #include <w32ksvc.h>
 
