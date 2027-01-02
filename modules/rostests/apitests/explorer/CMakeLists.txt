@@ -34,6 +34,7 @@ list(APPEND SOURCE
     TaskbarGrouping.c
     TaskbarPlaces.c
     TrayChevron.c
+    TrayClockFont.c
     TrayNotify.c
     TrayPanelFullScreen.c
     UninstallLink.c
@@ -41,8 +42,9 @@ list(APPEND SOURCE
     ZoomedWorkArea.c
     testlist.c)
 
+include_directories(${REACTOS_SOURCE_DIR}/subsystems/win/win32k ../gditools)
 add_executable(explorer_apitest ${SOURCE})
-target_link_libraries(explorer_apitest wine uuid)
+target_link_libraries(explorer_apitest wine uuid gditools)
 set_module_type(explorer_apitest win32cui)
 add_importlibs(explorer_apitest dwmapi setupapi advapi32 cfgmgr32 ole32 oleaut32 shlwapi shell32 uxtheme user32 gdi32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET explorer_apitest)
