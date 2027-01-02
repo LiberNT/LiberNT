@@ -71,6 +71,7 @@ list(APPEND SOURCE
     open_osfhandle.c
     pollable_event.c
     recv.c
+    SelectFailures.c
     SelectManySockets.c
     SelectWritable.c
     SendAfterReset.c

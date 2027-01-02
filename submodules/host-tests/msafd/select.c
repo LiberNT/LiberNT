@@ -45,6 +45,7 @@ static SOCKET_INFORMATION Sockets[SOCKETS];
 static ULONG State[SOCKETS];
 static BOOL Closed[SOCKETS];
 static NTSTATUS DriverStatus;
+static BOOL NoMemory;
 static ULONG Polled, OpenEvents, Allocations;
 static LARGE_INTEGER PolledTimeout;
 static TEST_SET Read, Write, Except;
@@ -57,6 +58,8 @@ int __cdecl ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_chann
 
 LPVOID WINAPI HeapAlloc(HANDLE Heap, DWORD Flags, SIZE_T Size)
 {
+    if (NoMemory)
+        return NULL;
     Allocations++;
     return (Flags & HEAP_ZERO_MEMORY) ? calloc(1, Size) : malloc(Size);
 }
@@ -421,6 +424,16 @@ static void
 CheckErrors(void)
 {
     static const struct timeval Negative = { -1, 0 }, Short = { 2, 500000 };
+    static const struct
+    {
+        NTSTATUS Status;
+        INT Error;
+    } Failures[] = {
+        { STATUS_INVALID_HANDLE, WSAENOTSOCK }, { STATUS_OBJECT_TYPE_MISMATCH, WSAENOTSOCK }, { STATUS_CANCELLED, WSAEINTR },
+        { STATUS_INSUFFICIENT_RESOURCES, WSAEFAULT }, { STATUS_INVALID_PARAMETER, WSAEINVAL },
+    };
+    char Name[40];
+    ULONG Index;
 
     Reset();
     CheckSelect("no sockets", NULL, 0, SOCKET_ERROR, WSAEINVAL);
@@ -434,9 +447,23 @@ CheckErrors(void)
     CheckSelect("a bad socket", NULL, 0, SOCKET_ERROR, WSAENOTSOCK);
     HOST_CHECK(Read.Count == 100);
 
+    FillSet(&Read, 0, 1);
+    Read.Count = 0x10000000;
+    CheckSelect("a huge count", NULL, 0, SOCKET_ERROR, WSAENOBUFS);
+    HOST_CHECK(Read.Count == 0x10000000);
+
     FillSet(&Read, 0, 3);
-    DriverStatus = STATUS_INVALID_HANDLE;
-    CheckSelect("a failed wait", NULL, 3, SOCKET_ERROR, WSAEINVAL);
+    NoMemory = TRUE;
+    CheckSelect("no memory", NULL, 0, SOCKET_ERROR, WSAENOBUFS);
+    CheckSet("no memory", "read", &Read, 0, 3);
+    NoMemory = FALSE;
+    for (Index = 0; Index < ARRAYSIZE(Failures); Index++)
+    {
+        snprintf(Name, sizeof(Name), "a wait that failed with 0x%x", Failures[Index].Status);
+        DriverStatus = Failures[Index].Status;
+        CheckSelect(Name, NULL, 3, SOCKET_ERROR, Failures[Index].Error);
+        CheckSet(Name, "read", &Read, 0, 3);
+    }
 }
 
 /* A bad pointer is an error of the call, and nothing stays allocated */

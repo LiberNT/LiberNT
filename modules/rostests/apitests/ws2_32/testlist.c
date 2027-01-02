@@ -44,6 +44,7 @@ extern void func_SocketStateErrors(void);
 extern void func_SocketTransfers(void);
 extern void func_BindSharing(void);
 extern void func_ReuseDelivery(void);
+extern void func_SelectFailures(void);
 extern void func_SelectManySockets(void);
 extern void func_SelectWritable(void);
 extern void func_SendAfterReset(void);
@@ -145,6 +146,7 @@ const struct test winetest_testlist[] =
     { "SocketTransfers", func_SocketTransfers },
     { "BindSharing", func_BindSharing },
     { "ReuseDelivery", func_ReuseDelivery },
+    { "SelectFailures", func_SelectFailures },
     { "SelectManySockets", func_SelectManySockets },
     { "SelectWritable", func_SelectWritable },
     { "SendAfterReset", func_SendAfterReset },
