@@ -1751,6 +1751,7 @@ KbSwitch_OnCommand(HWND hwnd, UINT nID)
                         (FN_SetDefaultLayoutOrTip)GetInputDllProc("SetDefaultLayoutOrTip");
                     if (pSetDef)
                         pSetDef(g_MenuProfiles[iChoice].szId, 0);
+                    UpdateLayoutList(NULL);
                     ActivateLayout(hwnd, FindKlIndexForProfile(&g_MenuProfiles[iChoice]), g_hwndLastActive, FALSE);
                 }
                 else
