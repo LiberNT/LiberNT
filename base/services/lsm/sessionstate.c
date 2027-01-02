@@ -362,7 +362,7 @@ BOOL SessionStateStart(SESSION_STATE_LOG log)
     Log = log;
     StateStopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!StateStopEvent) return FALSE;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;0x12019b;;;AU)", SDDL_REVISION_1,
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"O:SYD:P(A;;GA;;;SY)(A;;0x12019b;;;AU)", SDDL_REVISION_1,
                                                               &StateAttributes.lpSecurityDescriptor, NULL))
         return FALSE;
     pipe = NewStateInstance(TRUE);

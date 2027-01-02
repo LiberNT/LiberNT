@@ -1,0 +1,154 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that the RDP server takes the user of a session only from a session state pipe that SYSTEM made
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef uint32_t ULONG, DWORD;
+typedef int BOOL;
+typedef unsigned char BYTE, UCHAR;
+typedef uint16_t WCHAR;
+typedef const void *LPCWSTR;
+typedef void *HANDLE, *PSID, *PSECURITY_DESCRIPTOR;
+typedef enum { SE_UNKNOWN_OBJECT_TYPE, SE_KERNEL_OBJECT = 6 } SE_OBJECT_TYPE;
+typedef enum { WinNullSid, WinLocalSystemSid = 22, WinLocalServiceSid = 23 } WELL_KNOWN_SID_TYPE;
+typedef struct { ULONG Code; ULONG Status; ULONG Session; ULONG Flags; UCHAR Sid[68]; } SESSION_STATE_MESSAGE;
+
+#define TRUE 1
+#define FALSE 0
+#define MAXDWORD 0xFFFFFFFFu
+#define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
+#define GENERIC_READ 0x80000000u
+#define GENERIC_WRITE 0x40000000u
+#define OPEN_EXISTING 3u
+#define SECURITY_SQOS_PRESENT 0x00100000u
+#define SECURITY_IDENTIFICATION 0x00010000u
+#define PIPE_READMODE_MESSAGE 0x2u
+#define OWNER_SECURITY_INFORMATION 0x1u
+#define SECURITY_MAX_SID_SIZE 68
+#define ERROR_SUCCESS 0u
+#define ERROR_INVALID_SID 1337u
+#define ERROR_PIPE_BUSY 231u
+#define ERROR_BAD_PIPE 230u
+#define ERROR_NO_SUCH_LOGON_SESSION 1312u
+#define SESSION_STATE_QUERY 1
+#define SESSION_STATE_HAS_USER 1
+#define SESSION_STATE_PIPE L"\\\\.\\pipe\\LiberNT-SessionState"
+#define RtlZeroMemory(d, n) memset((d), 0, (n))
+
+static const HANDLE Pipe = (HANDLE)0x10;
+static int SystemSid, ServiceSid, Descriptor;
+static PSID Owner;
+static DWORD LastError;
+static int Queries;
+
+static void SetLastError(DWORD error) { LastError = error; }
+static DWORD GetLastError(void) { return LastError; }
+static void *LocalFree(void *memory) { assert(memory == NULL || memory == &Descriptor); return NULL; }
+static BOOL CloseHandle(HANDLE handle) { assert(handle == Pipe); return TRUE; }
+static BOOL WaitNamedPipeW(LPCWSTR name, DWORD timeout) { (void)name; (void)timeout; return FALSE; }
+static HANDLE CreateFileW(LPCWSTR name, DWORD access, DWORD share, void *attributes, DWORD disposition, DWORD flags,
+                          HANDLE model)
+{
+    (void)name; (void)access; (void)share; (void)attributes; (void)disposition; (void)flags; (void)model;
+    return Pipe;
+}
+static BOOL SetNamedPipeHandleState(HANDLE pipe, DWORD *mode, DWORD *count, DWORD *timeout)
+{
+    (void)count; (void)timeout;
+    assert(pipe == Pipe && *mode == PIPE_READMODE_MESSAGE);
+    return TRUE;
+}
+static BOOL GetNamedPipeServerSessionId(HANDLE pipe, ULONG *session)
+{
+    assert(pipe == Pipe);
+    *session = 0;
+    return TRUE;
+}
+static DWORD GetSecurityInfo(HANDLE handle, SE_OBJECT_TYPE type, DWORD information, PSID *owner, PSID *group, void **dacl,
+                             void **sacl, PSECURITY_DESCRIPTOR *sd)
+{
+    assert(handle == Pipe && type == SE_KERNEL_OBJECT && information == OWNER_SECURITY_INFORMATION);
+    assert(!group && !dacl && !sacl);
+    *owner = Owner;
+    *sd = &Descriptor;
+    return ERROR_SUCCESS;
+}
+static BOOL IsWellKnownSid(PSID sid, WELL_KNOWN_SID_TYPE type)
+{
+    return (sid == &SystemSid && type == WinLocalSystemSid) || (sid == &ServiceSid && type == WinLocalServiceSid);
+}
+static BOOL WriteFile(HANDLE pipe, const void *buffer, DWORD size, DWORD *done, void *overlapped)
+{
+    const SESSION_STATE_MESSAGE *message = buffer;
+    assert(pipe == Pipe && !overlapped && size == sizeof(*message));
+    assert(message->Code == SESSION_STATE_QUERY && message->Session == 2);
+    ++Queries;
+    *done = size;
+    return TRUE;
+}
+static BOOL ReadFile(HANDLE pipe, void *buffer, DWORD size, DWORD *done, void *overlapped)
+{
+    SESSION_STATE_MESSAGE *message = buffer;
+    assert(pipe == Pipe && !overlapped && size == sizeof(*message));
+    memset(message, 0, sizeof(*message));
+    message->Flags = SESSION_STATE_HAS_USER;
+    message->Sid[0] = 0x55;
+    *done = size;
+    return TRUE;
+}
+static BOOL IsValidSid(PSID sid) { return ((UCHAR *)sid)[0] == 0x55; }
+static BOOL CopySid(DWORD length, PSID destination, PSID source)
+{
+    memcpy(destination, source, length);
+    return TRUE;
+}
+
+BOOL SessionStateUserSid(DWORD session, BYTE *sid);
+
+@implementation@
+
+static int Checks, Failures;
+static void Check(int passed, const char *what)
+{
+    Checks++;
+    if (passed)
+        return;
+    Failures++;
+    printf("FAIL %s\n", what);
+}
+
+int main(void)
+{
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    BOOL found;
+
+    Owner = &ServiceSid;
+    Queries = 0;
+    memset(sid, 0, sizeof(sid));
+    found = SessionStateUserSid(2, sid);
+    Check(!found, "the RDP server takes the user of a session from a pipe that a service made");
+    Check(Queries == 0, "the RDP server asks a pipe that a service made for the user of a session");
+    Check(sid[0] == 0, "the RDP server copies a user from a pipe that a service made");
+    Owner = NULL;
+    Queries = 0;
+    found = SessionStateUserSid(2, sid);
+    Check(!found, "the RDP server takes the user of a session from a pipe with no owner");
+    Check(Queries == 0, "the RDP server asks a pipe with no owner for the user of a session");
+    Owner = &SystemSid;
+    Queries = 0;
+    memset(sid, 0, sizeof(sid));
+    found = SessionStateUserSid(2, sid);
+    Check(found, "the RDP server does not take the user of a session from a pipe that SYSTEM made");
+    Check(Queries == 1, "the RDP server does not ask a pipe that SYSTEM made once");
+    Check(sid[0] == 0x55, "the RDP server does not copy the user that SYSTEM's pipe returned");
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
+}

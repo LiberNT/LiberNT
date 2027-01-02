@@ -1,0 +1,155 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that wtsapi32 sends a password or a session query only to a pipe that SYSTEM made
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef uint32_t ULONG, DWORD;
+typedef int BOOL;
+typedef uint16_t WCHAR;
+typedef const void *LPCWSTR;
+typedef void *HANDLE, *PSID, *PSECURITY_DESCRIPTOR;
+typedef enum { SE_UNKNOWN_OBJECT_TYPE, SE_FILE_OBJECT, SE_SERVICE, SE_PRINTER, SE_REGISTRY_KEY, SE_LMSHARE,
+               SE_KERNEL_OBJECT } SE_OBJECT_TYPE;
+typedef enum { WinNullSid, WinLocalSystemSid = 22, WinLocalServiceSid = 23 } WELL_KNOWN_SID_TYPE;
+
+typedef struct
+{
+    ULONG Code;
+    ULONG Status;
+    ULONG Session;
+    ULONG Target;
+    ULONG Flags;
+    WCHAR Password[256];
+} SESSION_CONTROL_MESSAGE;
+typedef struct { ULONG Code; ULONG Status; ULONG Session; } SESSION_STATE_MESSAGE;
+
+#define TRUE 1
+#define FALSE 0
+#define MAXDWORD 0xFFFFFFFFu
+#define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
+#define GENERIC_READ 0x80000000u
+#define GENERIC_WRITE 0x40000000u
+#define OPEN_EXISTING 3u
+#define SECURITY_SQOS_PRESENT 0x00100000u
+#define SECURITY_IDENTIFICATION 0x00010000u
+#define SECURITY_IMPERSONATION 0x00020000u
+#define SECURITY_LEVEL_MASK 0x00030000u
+#define PIPE_READMODE_MESSAGE 0x2u
+#define OWNER_SECURITY_INFORMATION 0x1u
+#define ERROR_SUCCESS 0u
+#define ERROR_NOT_SUPPORTED 50u
+#define ERROR_PIPE_BUSY 231u
+#define SESSION_CONTROL_PIPE L"\\\\.\\pipe\\LiberNT-SessionControl"
+#define SESSION_STATE_PIPE L"\\\\.\\pipe\\LiberNT-SessionState"
+
+static const HANDLE Pipe = (HANDLE)0x10;
+static int SystemSid, ServiceSid, Descriptor;
+static PSID Owner;
+static DWORD LastError, OpenFlags;
+static int Writes, BadLevel;
+
+static void SetLastError(DWORD error) { LastError = error; }
+static DWORD GetLastError(void) { return LastError; }
+static void SecureZeroMemory(void *buffer, size_t size) { memset(buffer, 0, size); }
+static void *LocalFree(void *memory) { assert(memory == NULL || memory == &Descriptor); return NULL; }
+static BOOL CloseHandle(HANDLE handle) { assert(handle == Pipe); return TRUE; }
+static BOOL WaitNamedPipeW(LPCWSTR name, DWORD timeout) { (void)name; (void)timeout; return FALSE; }
+static BOOL SetNamedPipeHandleState(HANDLE pipe, DWORD *mode, DWORD *count, DWORD *timeout)
+{
+    (void)count; (void)timeout;
+    assert(pipe == Pipe && *mode == PIPE_READMODE_MESSAGE);
+    return TRUE;
+}
+static BOOL GetNamedPipeServerSessionId(HANDLE pipe, ULONG *session)
+{
+    assert(pipe == Pipe);
+    *session = 0;
+    return TRUE;
+}
+static DWORD GetSecurityInfo(HANDLE handle, SE_OBJECT_TYPE type, DWORD information, PSID *owner, PSID *group, void **dacl,
+                             void **sacl, PSECURITY_DESCRIPTOR *sd)
+{
+    assert(handle == Pipe && type == SE_KERNEL_OBJECT && information == OWNER_SECURITY_INFORMATION);
+    assert(owner && !group && !dacl && !sacl && sd);
+    *owner = Owner;
+    *sd = &Descriptor;
+    return ERROR_SUCCESS;
+}
+static BOOL IsWellKnownSid(PSID sid, WELL_KNOWN_SID_TYPE type)
+{
+    return (sid == &SystemSid && type == WinLocalSystemSid) || (sid == &ServiceSid && type == WinLocalServiceSid);
+}
+static HANDLE CreateFileW(LPCWSTR name, DWORD access, DWORD share, void *security, DWORD disposition, DWORD flags,
+                          HANDLE template)
+{
+    (void)name; (void)share; (void)security; (void)template;
+    assert(access == (GENERIC_READ | GENERIC_WRITE) && disposition == OPEN_EXISTING);
+    OpenFlags = flags;
+    if (!(flags & SECURITY_SQOS_PRESENT) || (flags & SECURITY_LEVEL_MASK) != SECURITY_IDENTIFICATION) ++BadLevel;
+    return Pipe;
+}
+static BOOL WriteFile(HANDLE pipe, const void *buffer, DWORD size, DWORD *done, void *overlapped)
+{
+    (void)buffer; (void)overlapped;
+    assert(pipe == Pipe);
+    ++Writes;
+    *done = size;
+    return TRUE;
+}
+static BOOL ReadFile(HANDLE pipe, void *buffer, DWORD size, DWORD *done, void *overlapped)
+{
+    (void)overlapped;
+    assert(pipe == Pipe);
+    ((ULONG *)buffer)[1] = ERROR_SUCCESS;
+    *done = size;
+    return TRUE;
+}
+
+@implementation@
+
+static int Checks, Failures;
+static void Check(int passed, const char *what, const char *who)
+{
+    Checks++;
+    if (passed)
+        return;
+    Failures++;
+    printf("FAIL %s %s\n", what, who);
+}
+
+static void Run(PSID owner, BOOL expected)
+{
+    SESSION_CONTROL_MESSAGE control = { 1 };
+    SESSION_STATE_MESSAGE state = { 4 };
+    const char *who = owner == &SystemSid ? "with a pipe in session 0 made by SYSTEM" : "with a pipe in session 0 made by a service account";
+    BOOL done;
+
+    Owner = owner;
+    Writes = 0;
+    control.Password[0] = 'p';
+    done = wts_session_control(&control);
+    Check(done == expected, "the session control call returns the wrong result", who);
+    Check(Writes == (expected ? 1 : 0), "the session control request goes to the wrong pipe", who);
+    Check(!control.Password[0], "the password stays in the message after the call", who);
+    Writes = 0;
+    done = wts_session_state_call(&state);
+    Check(done == expected, "the session state call returns the wrong result", who);
+    Check(Writes == (expected ? 1 : 0), "the session state query goes to the wrong pipe", who);
+}
+
+int main(void)
+{
+    Run(&ServiceSid, FALSE);
+    Run(&SystemSid, TRUE);
+    Check(!BadLevel, "the pipes are not opened at identification level", "");
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
+}

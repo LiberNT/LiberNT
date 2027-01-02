@@ -1015,7 +1015,7 @@ static DWORD WINAPI SessionControlMain(void *unused)
     HANDLE pipe;
     DWORD bytes;
     (void)unused;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;0x12019b;;;AU)", SDDL_REVISION_1,
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"O:SYD:P(A;;GA;;;SY)(A;;0x12019b;;;AU)", SDDL_REVISION_1,
                                                               &attributes.lpSecurityDescriptor, NULL))
         return GetLastError();
     pipe = CreateNamedPipeW(SESSION_CONTROL_PIPE, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
