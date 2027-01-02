@@ -2620,6 +2620,9 @@ W32kLoadStoredLayout(
     Count = W32kQueryConnectedDisplays(Layout, Numbers, RTL_NUMBER_OF(Numbers));
     for (Index = 0; Index < Layout->Count; Index++)
     {
+        /* The display leaves the desktop below, so its stored mode is not needed */
+        if (Index != 0 && W32kStoredDisplayAttach(Layout->Displays[Index].Number, &Attached) && !Attached)
+            continue;
         if (!W32kSnapshotDisplay(&Empty, Index, &Snapshot))
             return DISP_CHANGE_FAILED;
         Display = &Layout->Displays[Index];
