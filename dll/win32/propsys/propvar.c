@@ -1770,15 +1770,29 @@ HRESULT WINAPI VariantToGUID(const VARIANT *pvar, GUID *guid)
 
     switch(V_VT(pvar)) {
     case VT_BSTR: {
+#ifdef __LIBERNT__
+        /* Windows ignores what follows the closing brace */
+        HRESULT hres = PROPVAR_WCHARToGUID(V_BSTR(pvar), min(SysStringLen(V_BSTR(pvar)), 38), guid);
+#else
         HRESULT hres = PROPVAR_WCHARToGUID(V_BSTR(pvar), SysStringLen(V_BSTR(pvar)), guid);
+#endif
         if(hres == E_INVALIDARG)
             return E_FAIL;
         return hres;
     }
 
+#ifdef __LIBERNT__
+    case VT_ARRAY | VT_UI1:
+        return PropVariantToGUID((const PROPVARIANT *)pvar, guid);
+#endif
+
     default:
         FIXME("unsupported vt: %d\n", V_VT(pvar));
+#ifdef __LIBERNT__
+        return E_INVALIDARG;
+#else
         return E_NOTIMPL;
+#endif
     }
 }
 
