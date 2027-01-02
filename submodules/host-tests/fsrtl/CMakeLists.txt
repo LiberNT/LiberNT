@@ -9,3 +9,4 @@ host_c_test(NAME fsrtl_expression SOURCE t_fsrtlexpr.c COMPONENT ntoskrnl
 host_c_test(NAME fsrtl.notify_cancel_cleanup SOURCE t_notify_cancel_cleanup.c COMPONENT ntoskrnl
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/include LIBS pthread TIMEOUT 20)
 host_c_test(NAME fsrtl.filter_no_pool SOURCE t_filter_no_pool.c COMPONENT ntoskrnl)
+host_c_test(NAME fsrtl.ecp_lookaside SOURCE t_ecp_lookaside.c COMPONENT ntoskrnl)
