@@ -117,6 +117,7 @@ struct InstallerEntry
     bool hasAuthentication = false;
     bool hasMarketRestrictions = false;
     bool downloadCommandProhibited = false;
+    bool archiveBinariesDependOnPath = false;
 };
 
 struct PackageAgreement
