@@ -360,6 +360,11 @@ SmallVolumeRefusesFat32(
     DoneSuccess = TRUE;
     pFormatEx(Root, FMIFS_HARDDISK, Format, FORMAT_LABEL, TRUE, 0, FormatCallback);
     ok(DoneCount == 1, "Small FAT32: DONE was reported %lu times\n", DoneCount);
+    if (InUseCount != 0)
+    {
+        skip("Small FAT32: another program has the scratch volume open\n");
+        return;
+    }
     ok(DoneSuccess == FALSE, "Small FAT32: FormatEx reported success\n");
 
     Ret = GetVolumeInformationW(Root, NULL, 0, NULL, NULL, NULL, FileSystem, ARRAYSIZE(FileSystem));
