@@ -43,6 +43,7 @@ list(APPEND SOURCE
     OwnerDrawButtonCues.c
     propsheet.c
     PropSheetPageFont.c
+    PropSheetHeader.c
     PropSheetRecalc.c
     PropSheetTitle.c
     PropSheetWizardInit.c
