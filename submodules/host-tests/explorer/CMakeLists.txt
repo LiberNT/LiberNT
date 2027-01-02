@@ -27,6 +27,8 @@ host_c_test(NAME windows_storage.link_lengths SOURCE t_link_lengths.cpp
     DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE _WINSOCKAPI_ _WINSOCK2API_
     OPTIONS -fno-access-control -fsanitize=address -fno-omit-frame-pointer LIBS -fsanitize=address
     CASES relative folder string label volume blocks valid load)
+host_c_test(NAME windows_storage.desktop_folder SOURCE t_desktop_folder.cpp ${shell} OPTIONS -fno-access-control
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/folders)
 host_c_test(NAME windows_storage.drive_enum SOURCE t_drive_enum.cpp ${shell} OPTIONS -fno-access-control)
 host_c_test(NAME windows_storage.pidl_oom SOURCE t_pidl_oom.c COMPONENT shell32
     INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/wine ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32)

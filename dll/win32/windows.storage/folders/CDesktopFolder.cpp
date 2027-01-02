@@ -294,6 +294,10 @@ CDesktopFolder::CDesktopFolder() :
 
 CDesktopFolder::~CDesktopFolder()
 {
+#ifdef __LIBERNT__
+    SHFree(sPathTarget);
+    ILFree(pidlRoot);
+#endif
 }
 
 HRESULT WINAPI CDesktopFolder::FinalConstruct()
