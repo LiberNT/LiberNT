@@ -1,0 +1,11 @@
+Firmware for the Realtek RTL8188EU (RTL8188ETV) USB wireless chip. Installed to
+\SystemRoot\system32\drivers\realtek\ and loaded by the rtl8188eu driver during
+chip bring-up.
+
+File: rtl8188eufw.bin
+  Realtek RTL8188EU firmware, distributed by linux-firmware as
+  rtlwifi/rtl8188eufw.bin (linux-firmware 20260319, SHA-256
+  2ff74315287529dec2e50eb57d6e0c97d2116f28ae166773ccdf93b6360000c4).
+  Copyright (c) 2010, Realtek Semiconductor Corporation. Redistributable in
+  binary form, without modification, under the terms in
+  LICENCE.rtlwifi_firmware.txt (this directory).
