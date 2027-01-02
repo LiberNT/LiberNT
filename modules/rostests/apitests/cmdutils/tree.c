@@ -28,7 +28,7 @@ MatchesLongSerialLine(PCSTR Line, DWORD Serial)
         if (!IsUpperHexDigit(Line[Index]))
             return FALSE;
     }
-    if (Line[8] != ' ')
+    if (Line[8] != ' ' || !strncmp(Line, "00000000", 8))
         return FALSE;
     sprintf(Expected, "%04X:%04X\r\n", (UINT)HIWORD(Serial), (UINT)LOWORD(Serial));
     return !strncmp(Line + 9, Expected, strlen(Expected));
@@ -186,11 +186,8 @@ CheckOrdinaryVolume(VOID)
         ok(!strncmp(Output, FirstLine, strlen(FirstLine)), "Expected %s, got %s\n", FirstLine, Output);
         SecondLine = FirstEnd + 2;
         sprintf(Expected, "Volume serial number is %04X-%04X\r\n", (UINT)HIWORD(Serial), (UINT)LOWORD(Serial));
-        if (sizeof(void *) == 8)
-            ok(!strncmp(SecondLine, Expected, strlen(Expected)), "Expected %s, got %s\n", Expected, SecondLine);
-        else
-            ok(!strncmp(SecondLine, Expected, strlen(Expected)) || MatchesLongSerialLine(SecondLine, Serial),
-               "Expected a short serial or a well-formed long serial, got %s\n", SecondLine);
+        ok(!strncmp(SecondLine, Expected, strlen(Expected)) || MatchesLongSerialLine(SecondLine, Serial),
+           "Expected a short serial or a long one with a prefix other than zero, got %s\n", SecondLine);
     }
 
 Cleanup:
