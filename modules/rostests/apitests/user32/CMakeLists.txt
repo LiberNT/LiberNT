@@ -28,6 +28,7 @@ list(APPEND SOURCE
     AnimatedCursor.c
     AttachThreadInput.c
     AttachedInputLanguage.c
+    BroadcastPointer.c
     AttachedQueueMouseMove.c
     BlockScreenText.c
     BoolReturnValues.c
@@ -39,6 +40,7 @@ list(APPEND SOURCE
     MaximizedFrameChange.c
     MinimizeZOrder.c
     CallWindowProc.c
+    Caret.c
     CallbackCallerRegisters.c
     CallbackException.c
     CallbackNesting.c
