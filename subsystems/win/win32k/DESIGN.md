@@ -517,6 +517,7 @@ share: the USER handle table, object references and the thread lock chain.
 - Windows follow their displays (`win32kfull/departed.c`): a window moves by
   the distance its display moved. A window of an unplugged display goes to one
   that remains, by its own thread, and returns with the monitor.
+  It has moved when it gets `WM_DISPLAYCHANGE`, and a place it takes then is kept.
   Gap: a new display does not extend the desktop by itself, and displays that
   show the same picture are not supported.
 - The compositor tells a display of another adapter which area of a frame only

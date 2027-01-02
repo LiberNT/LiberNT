@@ -661,7 +661,10 @@ W32kDispatchOneSentMessage(
         {
             W32kThreadLock(Window, &WindowLock);
             if (Sent->FollowDpi)
+            {
+                W32kRunDisplayEvents(Queue, Sent->Window);
                 W32kFollowMonitorDpi(Window);
+            }
             else
                 Result = W32kCallSentWindowProc(Window, Sent->Message, Sent->WParam,
                                                 Sent->Copy != NULL ? (LPARAM)Sent->Copy : Sent->LParam,

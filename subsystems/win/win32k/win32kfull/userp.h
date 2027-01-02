@@ -1027,6 +1027,7 @@ MINMAXINFO W32kGetMinMaxInfo(_Inout_ PW32K_WINDOW Window);
 BOOLEAN W32kRestoreDraggedWindow(_Inout_ PW32K_WINDOW Window, _In_ POINT Grip, _In_ POINT Point);
 UINT W32kMinMaximize(_Inout_ PW32K_WINDOW Window, _In_ UINT Command, _Out_ PRECT Rect);
 VOID W32kRefitMaximizedWindow(_Inout_ PW32K_WINDOW Window, _In_ UINT Flags);
+VOID W32kRunDisplayEvents(_Inout_ PW32K_QUEUE Queue, _In_ HWND Window);
 BOOLEAN W32kPostDisplayEvent(_In_ PW32K_WINDOW Window, _In_ BOOLEAN Return, _In_ POINT Distance);
 BOOLEAN W32kIsTopLevelPlacement(_In_ PW32K_WINDOW Window);
 VOID W32kGetWindowPlacementLocked(_Inout_ PW32K_WINDOW Window, _Out_ PWINDOWPLACEMENT Placement);
