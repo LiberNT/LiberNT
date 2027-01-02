@@ -29,6 +29,13 @@ _STATIC_ASSERT(sizeof(long double) == 8);
 #define GAMMA_FLOAT_NAN_INPUT_PASSTHROUGH 0
 #endif
 
+#define GAMMA_DOUBLE_SMALL_INPUT_UNDERFLOW_EXCEPTION 0x0110000000000000ULL
+#define GAMMA_DOUBLE_SMALL_INPUT_DENORMAL_LIMIT 0x01147a004fd7e3caULL
+#define GAMMA_DOUBLE_SMALL_INPUT_UNDERFLOW_LIMIT 0x01147a004fd7e3cbULL
+#define GAMMA_FLOAT_SMALL_INPUT_UNDERFLOW_EXCEPTION 0x03c00000U
+#define GAMMA_FLOAT_SMALL_INPUT_DENORMAL_LIMIT 0x03d3e691U
+#define GAMMA_FLOAT_SMALL_INPUT_UNDERFLOW_LIMIT 0x03d3e692U
+
 _Check_return_ _CRTIMP int __cdecl _isnanf(_In_ float _X);
 double __cdecl __acrt_math_error(int type, const char *name, double arg1, double arg2, double retval);
 double __cdecl log1p(double);

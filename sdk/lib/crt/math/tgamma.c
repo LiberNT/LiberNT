@@ -9,8 +9,7 @@
  */
 /*
  * tgamma/tgammaf for LiberNT, ported from musl libc (MIT) with Windows 11
- * behavior adaptations measured black-box on Windows 11 WoW64 and amd64
- * (validation rounds x61/x63):
+ * behavior adaptations:
  *
  * - Negative integer arguments and -inf input produce the positive quiet NaN
  *   and set errno = EDOM (musl returns the negative NaN and never sets errno).
@@ -19,10 +18,6 @@
  *   produce +inf with errno = ERANGE.
  * - nan input propagates a positive quiet NaN with errno untouched;
  *   +inf input produces +inf with errno untouched.
- *
- * The Lanczos approximation itself is musl's, verified bit-exact against
- * Windows on every measured finite row except tgamma(0.5) (1 ULP) and
- * tgamma(-1.5) (2 ULP), which are implementation-family differences.
  *
  * Origin of the approximation: musl src/math/tgamma.c, itself derived from
  * the Lanczos approximation documented in the comment below. Kernel sin/cos
@@ -254,25 +249,31 @@ double __cdecl tgamma(double x)
 	uint32_t ix = u.i>>32 & 0x7fffffff;
 	int sign = u.i>>63;
 
-	/* Windows 11 leaves denormal, underflow and inexact raised through the
-	   next representable normal after the minimum normal input — an artifact
-	   of its internal evaluation order (measured x271, the lane-M boundary
-	   probe and the post-release upper-neighbor probe). */
-	if ((u.i & 0x7fffffffffffffffULL) != 0 &&
-		(u.i & 0x7fffffffffffffffULL) <= 0x0010000000000001ULL)
-		raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW | FE_INEXACT);
+	/* Windows 11 leaves denormal, underflow and inexact raised through input
+	   magnitude bits 0x01147a004fd7e3ca, except that the exact split input
+	   0x0110000000000000 raises only denormal and inexact. The next input
+	   after the denormal limit raises only underflow and inexact; from
+	   0x01147a004fd7e3cc upward only inexact remains. */
+	{
+		uint64_t mag = u.i & 0x7fffffffffffffffULL;
+		if (mag == GAMMA_DOUBLE_SMALL_INPUT_UNDERFLOW_EXCEPTION)
+			raise_fp_flags(FE_DENORMAL | FE_INEXACT);
+		else if (mag != 0 && mag <= GAMMA_DOUBLE_SMALL_INPUT_DENORMAL_LIMIT)
+			raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW | FE_INEXACT);
+		else if (mag == GAMMA_DOUBLE_SMALL_INPUT_UNDERFLOW_LIMIT)
+			raise_fp_flags(FE_UNDERFLOW | FE_INEXACT);
+	}
 
 	/* special cases */
 	if (ix >= 0x7ff00000) {
 		if (isnan(x))
 			/* Windows 11 passes NaN inputs through bit-exact: sign, payload
-			   and signaling-ness preserved, no flags, errno untouched
-			   (measured x269). */
+			   and signaling-ness preserved, no flags, errno untouched. */
 			return x;
 		if (sign) {
 			/* tgamma(-inf) = positive quiet nan, errno = EDOM, and Windows 11
 			   raises the invalid operation exception as for the negative
-			   integer poles (measured x267). */
+			   integer poles. */
 			errno = EDOM;
 			raise_fp_flags(FE_INVALID);
 			return positive_qnan();
@@ -281,7 +282,10 @@ double __cdecl tgamma(double x)
 		return x;
 	}
 	if (ix < (0x3ff-54)<<20) {
-		/* |x| < 2^-54: tgamma(x) ~ 1/x, +-0 raises div-by-zero */
+		/* |x| < 2^-54: tgamma(x) ~ 1/x, +-0 raises div-by-zero.
+		   Windows 11 still reports inexact when the reciprocal is exact. */
+		if ((u.i & 0x7fffffffffffffffULL) != 0)
+			raise_fp_flags(FE_INEXACT);
 		r = 1/x;
 		if (isinf(r))
 			/* poles at +-0 and the tiny-input blowup are range errors */
@@ -294,17 +298,15 @@ double __cdecl tgamma(double x)
 	if (x == floor(x)) {
 		if (sign) {
 			/* negative integer pole: positive quiet nan, errno = EDOM.
-			   Windows 11 also raises the invalid operation exception
-			   (measured x267: fp=10 on -1/-2/-3). */
+			   Windows 11 also raises the invalid operation exception. */
 			errno = EDOM;
 			raise_fp_flags(FE_INVALID);
 			return positive_qnan();
 		}
 		if (x <= sizeof fact/sizeof *fact) {
 			/* Windows 11 leaves the inexact exception raised on every finite
-			   evaluation including exact integer results (measured x267:
-			   tgamma(1) and tgamma(2) return exact values with fp=1). Raising
-			   here is idempotent where the computation already raised it. */
+			   evaluation including exact integer results. Raising here is
+			   idempotent where the computation already raised it. */
 			raise_fp_flags(FE_INEXACT);
 			return fact[(int)x - 1];
 		}
@@ -363,8 +365,12 @@ float __cdecl tgammaf(float x)
 
 	if (mag > 0x7f800000U && GAMMA_FLOAT_NAN_INPUT_PASSTHROUGH)
 		return x;
-	if (mag != 0 && mag <= 0x00800001U)
+	if (mag == GAMMA_FLOAT_SMALL_INPUT_UNDERFLOW_EXCEPTION)
+		raise_fp_flags(FE_DENORMAL | FE_INEXACT);
+	else if (mag != 0 && mag <= GAMMA_FLOAT_SMALL_INPUT_DENORMAL_LIMIT)
 		raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW | FE_INEXACT);
+	else if (mag == GAMMA_FLOAT_SMALL_INPUT_UNDERFLOW_LIMIT)
+		raise_fp_flags(FE_UNDERFLOW | FE_INEXACT);
 	y = tgamma(x);
 	r = (float)y;
 	if (isinf(r) && isfinite(y))

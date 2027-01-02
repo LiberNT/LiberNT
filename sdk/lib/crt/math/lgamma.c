@@ -9,8 +9,7 @@
  */
 /*
  * lgamma/lgammaf for LiberNT: the fdlibm reentrant lgamma core (Sun/FreeBSD,
- * via musl libc, MIT) with Windows 11 behavior adaptations measured black-box
- * on Windows 11 WoW64 and amd64 (validation rounds x61/x63):
+ * via musl libc, MIT) with Windows 11 behavior adaptations:
  *
  * - Negative integer arguments and +/-0 input produce +inf and set
  *   errno = ERANGE (musl raises the same value but never sets errno).
@@ -19,8 +18,6 @@
  * - signgam is not part of the Windows CRT contract; the sign output of the
  *   reentrant core is computed but discarded.
  *
- * The core is verified bit-exact against Windows on every measured finite row
- * except lgamma(100) (1 ULP), an implementation-family difference.
  * Kernel sin/cos are fdlibm (Sun/FreeBSD) via musl, embedded statically so
  * the result is architecture independent.
  */
@@ -204,17 +201,23 @@ static double lgamma_core(double x, int *signgamp)
 	*signgamp = 1;
 	sign = u.i>>63;
 	ix = u.i>>32 & 0x7fffffff;
-	/* Windows 11 leaves denormal, underflow and inexact raised through the
-	   next representable normal after the minimum normal input — an artifact
-	   of its internal evaluation order (measured x271, the lane-M boundary
-	   probe and the post-release upper-neighbor probe). */
-	if ((u.i & 0x7fffffffffffffffULL) != 0 &&
-		(u.i & 0x7fffffffffffffffULL) <= 0x0010000000000001ULL)
-		raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW | FE_INEXACT);
+	/* Windows 11 leaves denormal, underflow and inexact raised through input
+	   magnitude bits 0x01147a004fd7e3ca, except that the exact split input
+	   0x0110000000000000 raises only denormal and inexact. The next input
+	   after the denormal limit raises only underflow and inexact; from
+	   0x01147a004fd7e3cc upward only inexact remains. */
+	{
+		uint64_t mag = u.i & 0x7fffffffffffffffULL;
+		if (mag == GAMMA_DOUBLE_SMALL_INPUT_UNDERFLOW_EXCEPTION)
+			raise_fp_flags(FE_DENORMAL | FE_INEXACT);
+		else if (mag != 0 && mag <= GAMMA_DOUBLE_SMALL_INPUT_DENORMAL_LIMIT)
+			raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW | FE_INEXACT);
+		else if (mag == GAMMA_DOUBLE_SMALL_INPUT_UNDERFLOW_LIMIT)
+			raise_fp_flags(FE_UNDERFLOW | FE_INEXACT);
+	}
 	if (ix >= 0x7ff00000) {
 		/* Windows 11 passes NaN inputs through bit-exact: sign, payload and
-		   signaling-ness all preserved, no exception flags, errno untouched
-		   (measured x269, secstr probe rows snan/snanhi/qnanpay/qnanneg). */
+		   signaling-ness all preserved, no exception flags, errno untouched. */
 		if (isnan(x))
 			return x;
 		return x*x;
@@ -243,8 +246,7 @@ static double lgamma_core(double x, int *signgamp)
 	/* purge off 1 and 2 */
 	if ((ix == 0x3ff00000 || ix == 0x40000000) && (uint32_t)u.i == 0) {
 		/* Windows 11 leaves the inexact exception raised on every finite
-		   evaluation including the exact lgamma(1) = lgamma(2) = 0 results
-		   (measured x267: fp=1). */
+		   evaluation including the exact lgamma(1) = lgamma(2) = 0 results. */
 		raise_fp_flags(FE_INEXACT);
 		r = 0;
 	}
@@ -325,9 +327,8 @@ static double lgamma_core(double x, int *signgamp)
 			/* Windows 11 reports the overflow of the large-x evaluation as
 			   errno = ERANGE and leaves denormal, underflow, overflow and
 			   inexact raised — the first two are artifacts of its internal
-			   evaluation order (measured x267 on positive DBL_MAX: fp=80007). The
-			   overflow and inexact flags already come from the multiplication
-			   above. */
+			   evaluation order. The overflow and inexact flags already come
+			   from the multiplication above. */
 			errno = ERANGE;
 			raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW);
 		}
@@ -356,7 +357,11 @@ float __cdecl lgammaf(float x)
 
 	if (mag > 0x7f800000U && GAMMA_FLOAT_NAN_INPUT_PASSTHROUGH)
 		return x;
-	if (mag != 0 && mag <= 0x00800001U)
+	if (mag == GAMMA_FLOAT_SMALL_INPUT_UNDERFLOW_EXCEPTION)
+		raise_fp_flags(FE_DENORMAL | FE_INEXACT);
+	else if (mag != 0 && mag <= GAMMA_FLOAT_SMALL_INPUT_DENORMAL_LIMIT)
 		raise_fp_flags(FE_DENORMAL | FE_UNDERFLOW | FE_INEXACT);
+	else if (mag == GAMMA_FLOAT_SMALL_INPUT_UNDERFLOW_LIMIT)
+		raise_fp_flags(FE_UNDERFLOW | FE_INEXACT);
 	return (float)lgamma(x);
 }
