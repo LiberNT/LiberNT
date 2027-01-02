@@ -7,6 +7,7 @@
 
 #include <windows.h>
 #include <appmodel.h>
+#include <strsafe.h>
 #include <appxindex.h>
 #include "PackageNames.h"
 
@@ -138,4 +139,47 @@ GetPackagePathByFullName(
     *PathLength = Required;
     AppxIndexFree(Folder);
     return Error;
+}
+
+LONG
+WINAPI
+GetPackagePath(
+    _In_ const PACKAGE_ID *PackageId,
+    _Reserved_ UINT32 Reserved,
+    _Inout_ UINT32 *PathLength,
+    _Out_writes_opt_(*PathLength) PWSTR Path)
+{
+    static const PCWSTR Architectures[] =
+        { L"x86", NULL, NULL, NULL, NULL, L"arm", NULL, NULL, NULL, L"x64", NULL, L"neutral", L"arm64", NULL, L"x86a64" };
+    WCHAR FullName[APPX_INDEX_NAME_SIZE];
+    WCHAR Derived[PUBLISHER_ID_LENGTH + 1] = { 0 };
+    PCWSTR Architecture, PublisherId;
+
+    UNREFERENCED_PARAMETER(Reserved);
+
+    if (!PackageId || !PackageId->name || (!PackageId->publisherId && !PackageId->publisher))
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+    if (PackageId->processorArchitecture < ARRAYSIZE(Architectures))
+        Architecture = Architectures[PackageId->processorArchitecture];
+    else
+        Architecture = PackageId->processorArchitecture == PROCESSOR_ARCHITECTURE_UNKNOWN ? L"unknown" : NULL;
+    PublisherId = PackageId->publisherId;
+    if (!PublisherId)
+    {
+        if (!PackageId->publisher[0])
+            return ERROR_INVALID_PARAMETER;
+        ComputePublisherId(PackageId->publisher, Derived);
+        PublisherId = Derived;
+    }
+    if (!Architecture ||
+        FAILED(StringCchPrintfW(FullName, ARRAYSIZE(FullName), L"%s_%u.%u.%u.%u_%s_%s_%s", PackageId->name,
+                                       PackageId->version.Major, PackageId->version.Minor, PackageId->version.Build,
+                                       PackageId->version.Revision, Architecture,
+                                       PackageId->resourceId ? PackageId->resourceId : L"", PublisherId)))
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+    return GetPackagePathByFullName(FullName, PathLength, Path);
 }

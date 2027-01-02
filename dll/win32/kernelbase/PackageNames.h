@@ -7,6 +7,9 @@
 
 #pragma once
 
+#define PUBLISHER_ID_LENGTH 13
+
 BOOL IsValidPackageFamilyName(_In_reads_(Length) PCWSTR Family, _In_ SIZE_T Length);
 BOOL IsValidPackageFullName(_In_ PCWSTR FullName);
 BOOL IsValidPackageRelativeApplicationId(_In_ PCWSTR ApplicationId);
+VOID ComputePublisherId(_In_ PCWSTR Publisher, _Out_writes_(PUBLISHER_ID_LENGTH) PWSTR PublisherId);
