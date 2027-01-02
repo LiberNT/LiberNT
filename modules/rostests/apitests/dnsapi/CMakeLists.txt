@@ -3,6 +3,7 @@ list(APPEND SOURCE
     AddressName.c
     DnsQuery.c
     DnsQueryTwoAdapters.c
+    DnsQueryEx.c
     HostsFile.c
     QueryConfig.c
     ResolverCore.c
