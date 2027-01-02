@@ -32,6 +32,18 @@ THE SOFTWARE.
 
 #include "libm_new.h"
 
+#include <fenv.h>
+
+/* Raise floating-point exception flags by arithmetic, after pow_special.c:
+   the volatile operands force the computation at runtime. Used only under
+   UCRT_X87_MATH; the constant-false branch keeps it referenced elsewhere. */
+static void raise_fp_flags(int flags)
+{
+    static volatile double zero = 0.0;
+    volatile double sink;
+    if (flags & FE_INVALID) { sink = zero / zero; (void)sink; }
+}
+
 // y = expf(x)
 // y = exp(x)
 
@@ -71,6 +83,16 @@ double _exp_special(double x, double y, U32 code)
     switch(code)
     {
     case EXP_X_NAN:
+        if (UCRT_X87_MATH)
+        {
+            /* Measured on Windows 11 WoW64 probe x332 with the operands fed as
+               raw bits: the x87 exp path raises the invalid exception on a
+               signaling NaN input where the amd64 build leaves the status word
+               clear. The quieted payload still returns. */
+            UT64 xm; xm.f64 = x;
+            if (!(xm.u64 & QNAN_MASK_64))
+                raise_fp_flags(FE_INVALID);
+        }
         return y;
 
     case EXP_Y_ZERO:
