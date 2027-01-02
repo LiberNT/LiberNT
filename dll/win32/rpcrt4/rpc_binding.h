@@ -153,6 +153,7 @@ typedef struct _RpcBinding
 #ifdef __LIBERNT__
   unsigned int ComTimeout;
   ULONG_PTR Options[RPC_C_OPT_MAX_OPTIONS];
+  BOOL Called;
 #endif
 } RpcBinding;
 
@@ -175,6 +176,9 @@ RpcConnection *RPCRT4_GrabConnection( RpcConnection *conn );
 void RPCRT4_ReleaseConnection(RpcConnection* Connection);
 RPC_STATUS RPCRT4_OpenClientConnection(RpcConnection* Connection);
 RPC_STATUS RPCRT4_CloseConnection(RpcConnection* Connection);
+#ifdef __LIBERNT__
+BOOL RPCRT4_IsPipeConnectionBroken(RpcConnection *Connection);
+#endif
 RPC_STATUS RPCRT4_IsServerListening(const char *protseq, const char *endpoint);
 
 RPC_STATUS RPCRT4_ResolveBinding(RpcBinding* Binding, LPCSTR Endpoint);

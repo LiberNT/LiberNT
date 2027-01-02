@@ -52,6 +52,7 @@
 #include "rpc_binding.h"
 #include "rpc_server.h"
 #ifdef __LIBERNT__
+#include "rpc_assoc.h"
 #include "rpcss_alloc.h"
 #endif
 
@@ -155,6 +156,9 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 
     case DLL_PROCESS_DETACH:
         if (lpvReserved) break; /* do nothing if process is shutting down */
+#ifdef __LIBERNT__
+        RpcAssoc_ProcessDetach();
+#endif
         RPCRT4_destroy_all_protseqs();
         RPCRT4_ServerFreeAllRegisteredAuthInfo();
 #ifdef __LIBERNT__

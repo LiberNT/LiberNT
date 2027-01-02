@@ -3657,6 +3657,19 @@ RPC_STATUS RPCRT4_OpenClientConnection(RpcConnection* Connection)
   return Connection->ops->open_connection_client(Connection);
 }
 
+#ifdef __LIBERNT__
+BOOL RPCRT4_IsPipeConnectionBroken(RpcConnection *Connection)
+{
+  DWORD error;
+
+  if (Connection->ops->alloc != rpcrt4_conn_np_alloc ||
+      PeekNamedPipe(((RpcConnection_np *)Connection)->pipe, NULL, 0, NULL, NULL, NULL))
+    return FALSE;
+  error = GetLastError();
+  return error == ERROR_BROKEN_PIPE || error == ERROR_PIPE_NOT_CONNECTED || error == ERROR_BAD_PIPE;
+}
+#endif
+
 RPC_STATUS RPCRT4_CloseConnection(RpcConnection* Connection)
 {
   TRACE("(Connection == ^%p)\n", Connection);

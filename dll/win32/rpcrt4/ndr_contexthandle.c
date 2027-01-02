@@ -167,6 +167,11 @@ RPC_STATUS WINAPI RpcSmDestroyClientContext(void **ContextHandle)
 
     if (che)
     {
+#ifdef __LIBERNT__
+        /* the server runs the context down when the association closes */
+        RpcBinding *binding = che->handle;
+        if (binding->Assoc) binding->Assoc->dont_linger = TRUE;
+#endif
         RpcBindingFree(&che->handle);
         free(che);
     }

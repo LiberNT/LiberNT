@@ -1,0 +1,19 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Interface whose context handles show when an association closes
+ * COPYRIGHT:   Copyright 2026 Piery Garot <piery@garot.net>
+ */
+
+[
+    uuid(6b0a3f7e-2c58-4d11-8a94-c3e5170bd2f6),
+    version(1.0)
+]
+interface Linger
+{
+    typedef [context_handle] void *LINGER_CONTEXT;
+
+    void Ping([in] handle_t Binding);
+    void OpenContext([in] handle_t Binding, [out] LINGER_CONTEXT *Context);
+    void CloseContext([in, out] LINGER_CONTEXT *Context);
+}

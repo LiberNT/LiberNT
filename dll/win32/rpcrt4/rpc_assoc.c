@@ -48,6 +48,14 @@ static struct list server_assoc_list = LIST_INIT(server_assoc_list);
 
 static LONG last_assoc_group_id;
 
+#ifdef __LIBERNT__
+/* Windows 11 closes the connections of an unused association after 50 to 60 seconds */
+#define ASSOC_LINGER_TIME 55000
+
+static PTP_TIMER linger_timer; /* CS assoc_list_cs */
+static BOOL linger_timer_set; /* CS assoc_list_cs */
+#endif
+
 typedef struct _RpcContextHandle
 {
     struct list entry;
@@ -83,6 +91,10 @@ static RPC_STATUS RpcAssoc_Alloc(LPCSTR Protseq, LPCSTR NetworkAddr,
     assoc->NetworkOptions = wcsdup(NetworkOptions);
     assoc->assoc_group_id = 0;
     assoc->connection_cnt = 0;
+#ifdef __LIBERNT__
+    assoc->dont_linger = FALSE;
+    assoc->linger_end = 0;
+#endif
     UuidCreate(&assoc->http_uuid);
     list_init(&assoc->entry);
     *assoc_out = assoc;
@@ -187,6 +199,150 @@ RPC_STATUS RpcServerAssoc_GetAssociation(LPCSTR Protseq, LPCSTR NetworkAddr,
     return RPC_S_OK;
 }
 
+#ifdef __LIBERNT__
+void RpcAssoc_AddRef(RpcAssoc *assoc)
+{
+    EnterCriticalSection(&assoc_list_cs);
+    assoc->refs++;
+    LeaveCriticalSection(&assoc_list_cs);
+}
+
+static void RpcAssoc_Destroy(RpcAssoc *assoc)
+{
+    RpcConnection *Connection, *cursor2;
+    RpcContextHandle *context_handle, *context_handle_cursor;
+
+    TRACE("destroying assoc %p\n", assoc);
+
+    RPCRT4_AbandonCancelledCalls(assoc);
+    LIST_FOR_EACH_ENTRY_SAFE(Connection, cursor2, &assoc->free_connection_pool, RpcConnection, conn_pool_entry)
+    {
+        list_remove(&Connection->conn_pool_entry);
+        RPCRT4_ReleaseConnection(Connection);
+    }
+
+    LIST_FOR_EACH_ENTRY_SAFE(context_handle, context_handle_cursor, &assoc->context_handle_list, RpcContextHandle, entry)
+        RpcContextHandle_Destroy(context_handle);
+
+    free(assoc->NetworkOptions);
+    free(assoc->Endpoint);
+    free(assoc->NetworkAddr);
+    free(assoc->Protseq);
+
+    assoc->cs.DebugInfo->Spare[0] = 0;
+    DeleteCriticalSection(&assoc->cs);
+
+    free(assoc);
+}
+
+static void set_linger_timer(ULONGLONG delay)
+{
+    ULARGE_INTEGER due;
+    FILETIME due_time;
+
+    due.QuadPart = -(LONGLONG)(delay * 10000);
+    due_time.dwLowDateTime = due.LowPart;
+    due_time.dwHighDateTime = due.HighPart;
+    SetThreadpoolTimer(linger_timer, &due_time, 0, 0);
+    linger_timer_set = TRUE;
+}
+
+static void CALLBACK linger_timer_callback(PTP_CALLBACK_INSTANCE instance, void *context, PTP_TIMER timer)
+{
+    struct list expired = LIST_INIT(expired);
+    ULONGLONG now, next = 0;
+    RpcAssoc *assoc, *cursor;
+
+    EnterCriticalSection(&assoc_list_cs);
+    now = GetTickCount64();
+    linger_timer_set = FALSE;
+    LIST_FOR_EACH_ENTRY_SAFE(assoc, cursor, &client_assoc_list, RpcAssoc, entry)
+    {
+        if (assoc->refs)
+            continue;
+        if (assoc->linger_end <= now)
+        {
+            list_remove(&assoc->entry);
+            list_add_tail(&expired, &assoc->entry);
+        }
+        else if (!next || assoc->linger_end < next)
+            next = assoc->linger_end;
+    }
+    if (next)
+        set_linger_timer(next - now);
+    LeaveCriticalSection(&assoc_list_cs);
+
+    LIST_FOR_EACH_ENTRY_SAFE(assoc, cursor, &expired, RpcAssoc, entry)
+        RpcAssoc_Destroy(assoc);
+}
+
+/* called with assoc_list_cs held, for an association that has just lost its last reference */
+static BOOL RpcAssoc_Linger(RpcAssoc *assoc)
+{
+    RpcConnection *conn;
+
+    if (assoc->dont_linger)
+        return FALSE;
+    if (strcmp(assoc->Protseq, "ncalrpc") && (strcmp(assoc->Protseq, "ncacn_np") || assoc->NetworkAddr[0]))
+        return FALSE;
+    RPCRT4_AbandonCancelledCalls(assoc);
+    if (list_empty(&assoc->free_connection_pool))
+        return FALSE;
+    /* a later binding may belong to another user: only a plain local connection follows its caller */
+    LIST_FOR_EACH_ENTRY(conn, &assoc->free_connection_pool, RpcConnection, conn_pool_entry)
+    {
+        if (conn->AuthInfo || conn->QOS)
+            return FALSE;
+    }
+
+    if (!linger_timer && !(linger_timer = CreateThreadpoolTimer(linger_timer_callback, NULL, NULL)))
+        return FALSE;
+    assoc->linger_end = GetTickCount64() + ASSOC_LINGER_TIME;
+    if (!linger_timer_set)
+        set_linger_timer(ASSOC_LINGER_TIME);
+    TRACE("keeping assoc %p\n", assoc);
+    return TRUE;
+}
+
+ULONG RpcAssoc_Release(RpcAssoc *assoc)
+{
+    BOOL destroy = FALSE;
+    ULONG refs;
+
+    EnterCriticalSection(&assoc_list_cs);
+    refs = --assoc->refs;
+    if (!refs)
+    {
+        destroy = !RpcAssoc_Linger(assoc);
+        if (destroy)
+            list_remove(&assoc->entry);
+    }
+    LeaveCriticalSection(&assoc_list_cs);
+
+    if (destroy)
+        RpcAssoc_Destroy(assoc);
+
+    return refs;
+}
+
+void RpcAssoc_ProcessDetach(void)
+{
+    RpcAssoc *assoc, *cursor;
+
+    if (!linger_timer)
+        return;
+    SetThreadpoolTimer(linger_timer, NULL, 0, 0);
+    WaitForThreadpoolTimerCallbacks(linger_timer, TRUE);
+    CloseThreadpoolTimer(linger_timer);
+    LIST_FOR_EACH_ENTRY_SAFE(assoc, cursor, &client_assoc_list, RpcAssoc, entry)
+    {
+        if (assoc->refs)
+            continue;
+        list_remove(&assoc->entry);
+        RpcAssoc_Destroy(assoc);
+    }
+}
+#else
 ULONG RpcAssoc_Release(RpcAssoc *assoc)
 {
     ULONG refs;
@@ -227,6 +383,7 @@ ULONG RpcAssoc_Release(RpcAssoc *assoc)
 
     return refs;
 }
+#endif
 
 #define ROUND_UP(value, alignment) (((value) + ((alignment) - 1)) & ~((alignment)-1))
 
@@ -391,6 +548,23 @@ static RpcConnection *RpcAssoc_GetIdleConnection(RpcAssoc *assoc,
     return NULL;
 }
 
+#ifdef __LIBERNT__
+static void RpcAssoc_CloseBrokenConnections(RpcAssoc *assoc)
+{
+    RpcConnection *conn, *cursor;
+
+    EnterCriticalSection(&assoc->cs);
+    LIST_FOR_EACH_ENTRY_SAFE(conn, cursor, &assoc->free_connection_pool, RpcConnection, conn_pool_entry)
+    {
+        if (!RPCRT4_IsPipeConnectionBroken(conn))
+            continue;
+        list_remove(&conn->conn_pool_entry);
+        RPCRT4_ReleaseConnection(conn);
+    }
+    LeaveCriticalSection(&assoc->cs);
+}
+#endif
+
 RPC_STATUS RpcAssoc_GetClientConnection(RpcAssoc *assoc,
                                         const RPC_SYNTAX_IDENTIFIER *InterfaceId,
                                         const RPC_SYNTAX_IDENTIFIER *TransferSyntax, RpcAuthInfo *AuthInfo,
@@ -408,6 +582,10 @@ RPC_STATUS RpcAssoc_GetClientConnection(RpcAssoc *assoc,
         return RPC_S_OK;
     }
 
+#ifdef __LIBERNT__
+    /* a restarted server does not know the group of the connections to its predecessor */
+    RpcAssoc_CloseBrokenConnections(assoc);
+#endif
     EnterCriticalSection(&assoc->cs);
     first_connection = !assoc->assoc_group_id;
     if (!first_connection)
@@ -422,6 +600,10 @@ RPC_STATUS RpcAssoc_GetClientConnection(RpcAssoc *assoc,
         goto done;
 
     NewConnection->assoc = assoc;
+#ifdef __LIBERNT__
+    /* RPCRT4_ReleaseConnection counts every connection that has an association */
+    InterlockedIncrement(&assoc->connection_cnt);
+#endif
     status = RPCRT4_OpenClientConnection(NewConnection);
     if (status != RPC_S_OK)
     {
@@ -438,7 +620,9 @@ RPC_STATUS RpcAssoc_GetClientConnection(RpcAssoc *assoc,
 
     if (first_connection)
         assoc->assoc_group_id = NewConnection->assoc_group_id;
+#ifndef __LIBERNT__
     InterlockedIncrement(&assoc->connection_cnt);
+#endif
 
     TRACE("return new connection %p for association %p\n", *Connection, assoc);
     *Connection = NewConnection;
