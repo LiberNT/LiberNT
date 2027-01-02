@@ -454,8 +454,11 @@ typedef union _FAST486_FLAGS_REG
         ULONG Rf        : 1;
         ULONG Vm        : 1;
         ULONG Ac        : 1;
+        ULONG Vif       : 1;
+        ULONG Vip       : 1;
+        ULONG Id        : 1;
 
-        // ULONG Reserved : 13;
+        // ULONG Reserved : 10;
     };
 } FAST486_FLAGS_REG, *PFAST486_FLAGS_REG;
 

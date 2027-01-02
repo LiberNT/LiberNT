@@ -76,95 +76,95 @@ Fast486ExtendedHandlers[FAST486_NUM_OPCODE_HANDLERS] =
     Fast486ExtOpcodeUnimplemented, // TODO: OPCODE 0x24 NOT IMPLEMENTED
     Fast486ExtOpcodeInvalid,            /* 0x25 */          // Invalid
     Fast486ExtOpcodeUnimplemented, // TODO: OPCODE 0x26 NOT IMPLEMENTED
-    Fast486ExtOpcodeInvalid,            /* 0x27 - 0x7F */   // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
+    Fast486ExtOpcodeInvalid,            /* 0x27 - 0x2F */   // Invalid
+    Fast486ExtOpcodeInvalid,                                // 0x28
+    Fast486ExtOpcodeInvalid,                                // 0x29
+    Fast486ExtOpcodeInvalid,                                // 0x2A
+    Fast486ExtOpcodeInvalid,                                // 0x2B
+    Fast486ExtOpcodeInvalid,                                // 0x2C
+    Fast486ExtOpcodeInvalid,                                // 0x2D
+    Fast486ExtOpcodeInvalid,                                // 0x2E
+    Fast486ExtOpcodeInvalid,                                // 0x2F
+    Fast486ExtOpcodeWrmsr,              /* 0x30 */
+    Fast486ExtOpcodeRdtsc,              /* 0x31 */
+    Fast486ExtOpcodeRdmsr,              /* 0x32 */
+    Fast486ExtOpcodeInvalid,            /* 0x33 - 0x3F */
+    Fast486ExtOpcodeInvalid,                                // 0x34
+    Fast486ExtOpcodeInvalid,                                // 0x35
+    Fast486ExtOpcodeInvalid,                                // 0x36
+    Fast486ExtOpcodeInvalid,                                // 0x37
+    Fast486ExtOpcodeInvalid,                                // 0x38
+    Fast486ExtOpcodeInvalid,                                // 0x39
+    Fast486ExtOpcodeInvalid,                                // 0x3A
+    Fast486ExtOpcodeInvalid,                                // 0x3B
+    Fast486ExtOpcodeInvalid,                                // 0x3C
+    Fast486ExtOpcodeInvalid,                                // 0x3D
+    Fast486ExtOpcodeInvalid,                                // 0x3E
+    Fast486ExtOpcodeInvalid,                                // 0x3F
+    Fast486ExtOpcodeCmov,               /* 0x40 - 0x4F */
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeCmov,
+    Fast486ExtOpcodeInvalid,            /* 0x50 - 0x5F */
+    Fast486ExtOpcodeInvalid,                                // 0x51
+    Fast486ExtOpcodeInvalid,                                // 0x52
+    Fast486ExtOpcodeInvalid,                                // 0x53
+    Fast486ExtOpcodeInvalid,                                // 0x54
+    Fast486ExtOpcodeInvalid,                                // 0x55
+    Fast486ExtOpcodeInvalid,                                // 0x56
+    Fast486ExtOpcodeInvalid,                                // 0x57
+    Fast486ExtOpcodeInvalid,                                // 0x58
+    Fast486ExtOpcodeInvalid,                                // 0x59
+    Fast486ExtOpcodeInvalid,                                // 0x5A
+    Fast486ExtOpcodeInvalid,                                // 0x5B
+    Fast486ExtOpcodeInvalid,                                // 0x5C
+    Fast486ExtOpcodeInvalid,                                // 0x5D
+    Fast486ExtOpcodeInvalid,                                // 0x5E
+    Fast486ExtOpcodeInvalid,                                // 0x5F
+    Fast486ExtOpcodeMmx,                /* 0x60: PUNPCKLBW */
+    Fast486ExtOpcodeMmx,                /* 0x61: PUNPCKLWD */
+    Fast486ExtOpcodeMmx,                /* 0x62: PUNPCKLDQ */
+    Fast486ExtOpcodeMmx,                /* 0x63: PACKSSWB */
+    Fast486ExtOpcodeMmx,                /* 0x64: PCMPGTB */
+    Fast486ExtOpcodeMmx,                /* 0x65: PCMPGTW */
+    Fast486ExtOpcodeMmx,                /* 0x66: PCMPGTD */
+    Fast486ExtOpcodeMmx,                /* 0x67: PACKUSWB */
+    Fast486ExtOpcodeMmx,                /* 0x68: PUNPCKHBW */
+    Fast486ExtOpcodeMmx,                /* 0x69: PUNPCKHWD */
+    Fast486ExtOpcodeMmx,                /* 0x6A: PUNPCKHDQ */
+    Fast486ExtOpcodeMmx,                /* 0x6B: PACKSSDW */
+    Fast486ExtOpcodeInvalid,            /* 0x6C */
+    Fast486ExtOpcodeInvalid,            /* 0x6D */
+    Fast486ExtOpcodeMmx,                /* 0x6E: MOVD ld */
+    Fast486ExtOpcodeMmx,                /* 0x6F: MOVQ ld */
+    Fast486ExtOpcodeInvalid,            /* 0x70 */
+    Fast486ExtOpcodeMmx,                /* 0x71: PSRLW/PSRAW/PSLLW imm8 */
+    Fast486ExtOpcodeMmx,                /* 0x72: PSRLD/PSRAD/PSLLD imm8 */
+    Fast486ExtOpcodeMmx,                /* 0x73: PSRLQ/PSLLQ imm8 */
+    Fast486ExtOpcodeMmx,                /* 0x74: PCMPEQB */
+    Fast486ExtOpcodeMmx,                /* 0x75: PCMPEQW */
+    Fast486ExtOpcodeMmx,                /* 0x76: PCMPEQD */
+    Fast486ExtOpcodeEmms,               /* 0x77: EMMS */
+    Fast486ExtOpcodeInvalid,            /* 0x78 - 0x7D */
+    Fast486ExtOpcodeInvalid,
+    Fast486ExtOpcodeInvalid,
+    Fast486ExtOpcodeInvalid,
+    Fast486ExtOpcodeInvalid,
+    Fast486ExtOpcodeInvalid,
+    Fast486ExtOpcodeMmx,                /* 0x7E: MOVD st */
+    Fast486ExtOpcodeMmx,                /* 0x7F: MOVQ st */
     Fast486ExtOpcodeConditionalJmp,     /* 0x80 - 0x8F */
     Fast486ExtOpcodeConditionalJmp,
     Fast486ExtOpcodeConditionalJmp,
@@ -199,7 +199,7 @@ Fast486ExtendedHandlers[FAST486_NUM_OPCODE_HANDLERS] =
     Fast486ExtOpcodeConditionalSet,
     Fast486ExtOpcodePushFs,             /* 0xA0 */
     Fast486ExtOpcodePopFs,              /* 0xA1 */
-    Fast486ExtOpcodeInvalid,            /* 0xA2 */          // Invalid
+    Fast486ExtOpcodeCpuid,              /* 0xA2 */
     Fast486ExtOpcodeBitTest,            /* 0xA3 */
     Fast486ExtOpcodeShld,               /* 0xA4 - 0xA5 */
     Fast486ExtOpcodeShld,
@@ -231,12 +231,12 @@ Fast486ExtendedHandlers[FAST486_NUM_OPCODE_HANDLERS] =
     Fast486ExtOpcodeMovsxWord,
     Fast486ExtOpcodeXaddByte,           /* 0xC0 - 0xC1 */
     Fast486ExtOpcodeXadd,
-    Fast486ExtOpcodeInvalid,            /* 0xC2 - 0xC7 */   // Invalid
+    Fast486ExtOpcodeInvalid,            /* 0xC2 - 0xC6 */   // Invalid
     Fast486ExtOpcodeInvalid,                                // Invalid
     Fast486ExtOpcodeInvalid,                                // Invalid
     Fast486ExtOpcodeInvalid,                                // Invalid
     Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
+    Fast486ExtOpcodeGroup0FC7,          /* 0xC7: CMPXCHG8B */
     Fast486ExtOpcodeBswap,              /* 0xC8 - 0xCF */
     Fast486ExtOpcodeBswap,
     Fast486ExtOpcodeBswap,
@@ -245,54 +245,54 @@ Fast486ExtendedHandlers[FAST486_NUM_OPCODE_HANDLERS] =
     Fast486ExtOpcodeBswap,
     Fast486ExtOpcodeBswap,
     Fast486ExtOpcodeBswap,
-    Fast486ExtOpcodeInvalid,            /* 0xD0 - 0xFF */   // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
-    Fast486ExtOpcodeInvalid,                                // Invalid
+    Fast486ExtOpcodeInvalid,            /* 0xD0 */
+    Fast486ExtOpcodeMmx,                /* 0xD1: PSRLW */
+    Fast486ExtOpcodeMmx,                /* 0xD2: PSRLD */
+    Fast486ExtOpcodeMmx,                /* 0xD3: PSRLQ */
+    Fast486ExtOpcodeInvalid,            /* 0xD4 */
+    Fast486ExtOpcodeMmx,                /* 0xD5: PMULLW */
+    Fast486ExtOpcodeInvalid,            /* 0xD6 - 0xD7 */
+    Fast486ExtOpcodeInvalid,
+    Fast486ExtOpcodeMmx,                /* 0xD8: PSUBUSB */
+    Fast486ExtOpcodeMmx,                /* 0xD9: PSUBUSW */
+    Fast486ExtOpcodeInvalid,            /* 0xDA */
+    Fast486ExtOpcodeMmx,                /* 0xDB: PAND */
+    Fast486ExtOpcodeMmx,                /* 0xDC: PADDUSB */
+    Fast486ExtOpcodeMmx,                /* 0xDD: PADDUSW */
+    Fast486ExtOpcodeInvalid,            /* 0xDE */
+    Fast486ExtOpcodeMmx,                /* 0xDF: PANDN */
+    Fast486ExtOpcodeInvalid,            /* 0xE0 */
+    Fast486ExtOpcodeMmx,                /* 0xE1: PSRAW */
+    Fast486ExtOpcodeMmx,                /* 0xE2: PSRAD */
+    Fast486ExtOpcodeInvalid,            /* 0xE3 - 0xE4 */
+    Fast486ExtOpcodeInvalid,
+    Fast486ExtOpcodeMmx,                /* 0xE5: PMULHW */
+    Fast486ExtOpcodeInvalid,            /* 0xE6 - 0xE7 */
+    Fast486ExtOpcodeInvalid,
+    Fast486ExtOpcodeMmx,                /* 0xE8: PSUBSB */
+    Fast486ExtOpcodeMmx,                /* 0xE9: PSUBSW */
+    Fast486ExtOpcodeInvalid,            /* 0xEA */
+    Fast486ExtOpcodeMmx,                /* 0xEB: POR */
+    Fast486ExtOpcodeMmx,                /* 0xEC: PADDSB */
+    Fast486ExtOpcodeMmx,                /* 0xED: PADDSW */
+    Fast486ExtOpcodeInvalid,            /* 0xEE */
+    Fast486ExtOpcodeMmx,                /* 0xEF: PXOR */
+    Fast486ExtOpcodeInvalid,            /* 0xF0 */
+    Fast486ExtOpcodeMmx,                /* 0xF1: PSLLW */
+    Fast486ExtOpcodeMmx,                /* 0xF2: PSLLD */
+    Fast486ExtOpcodeMmx,                /* 0xF3: PSLLQ */
+    Fast486ExtOpcodeInvalid,            /* 0xF4 */
+    Fast486ExtOpcodeMmx,                /* 0xF5: PMADDWD */
+    Fast486ExtOpcodeInvalid,            /* 0xF6 - 0xF7 */
+    Fast486ExtOpcodeInvalid,
+    Fast486ExtOpcodeMmx,                /* 0xF8: PSUBB */
+    Fast486ExtOpcodeMmx,                /* 0xF9: PSUBW */
+    Fast486ExtOpcodeMmx,                /* 0xFA: PSUBD */
+    Fast486ExtOpcodeInvalid,            /* 0xFB */
+    Fast486ExtOpcodeMmx,                /* 0xFC: PADDB */
+    Fast486ExtOpcodeMmx,                /* 0xFD: PADDW */
+    Fast486ExtOpcodeMmx,                /* 0xFE: PADDD */
+    Fast486ExtOpcodeInvalid,            /* 0xFF */
 };
 
 /* PUBLIC FUNCTIONS ***********************************************************/
