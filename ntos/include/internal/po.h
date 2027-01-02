@@ -208,6 +208,11 @@ PopEndSleep(VOID);
 
 VOID
 NTAPI
+PopReportWake(
+    _In_ SYSTEM_POWER_STATE State);
+
+VOID
+NTAPI
 PopReadShutdownPolicy(VOID);
 
 NTSTATUS
@@ -357,6 +362,11 @@ NTSTATUS
 NTAPI
 PopRegisterPowerStateHandler(
     _In_ PPOWER_STATE_HANDLER PowerStateHandler);
+
+BOOLEAN
+NTAPI
+PopGetPowerOffHandler(
+    _Out_ PPOWER_STATE_HANDLER Handler);
 
 NTSTATUS
 NTAPI

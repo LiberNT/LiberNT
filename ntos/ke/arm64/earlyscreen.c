@@ -12,9 +12,11 @@
 #define KI_EARLY_SCREEN_ALIAS_BASE    0xFFFFFC0000000000ULL
 
 static volatile ULONG *KiEarlyScreenBase;
+static LONG_PTR KiEarlyScreenOrigin;
+static LONG_PTR KiEarlyScreenStepX;
+static LONG_PTR KiEarlyScreenStepY;
 static ULONG KiEarlyScreenWidth;
 static ULONG KiEarlyScreenHeight;
-static ULONG KiEarlyScreenStride;
 static ULONG KiEarlyScreenScale;
 static ULONG KiEarlyScreenColumns;
 static ULONG KiEarlyScreenRows;
@@ -54,23 +56,52 @@ KiEarlyScreenClean(
 }
 
 static
+volatile ULONG *
+KiEarlyScreenPixel(
+    _In_ ULONG X,
+    _In_ ULONG Y)
+{
+    return KiEarlyScreenBase + KiEarlyScreenOrigin + (LONG_PTR)X * KiEarlyScreenStepX + (LONG_PTR)Y * KiEarlyScreenStepY;
+}
+
+static
+VOID
+KiEarlyScreenFlushRect(
+    _In_ ULONG Left,
+    _In_ ULONG Top,
+    _In_ ULONG Width,
+    _In_ ULONG Height,
+    _In_ BOOLEAN Clear)
+{
+    BOOLEAN Turned = (KiEarlyScreenStepX != 1 && KiEarlyScreenStepX != -1);
+    BOOLEAN Backwards = (Turned ? KiEarlyScreenStepY : KiEarlyScreenStepX) < 0;
+    ULONG Lines = Turned ? Width : Height;
+    ULONG Length = Turned ? Height : Width;
+    ULONG Last = Backwards ? Length - 1 : 0;
+    ULONG Line, Index;
+
+    for (Line = 0; Line < Lines; Line++)
+    {
+        volatile ULONG *Pixels = Turned ? KiEarlyScreenPixel(Left + Line, Top + Last) :
+                                          KiEarlyScreenPixel(Left + Last, Top + Line);
+
+        if (Clear)
+        {
+            for (Index = 0; Index < Length; Index++)
+                Pixels[Index] = 0;
+        }
+        KiEarlyScreenClean(Pixels, Length);
+    }
+}
+
+static
 VOID
 KiEarlyScreenClearRow(
     _In_ ULONG Row)
 {
-    ULONG Line;
-    ULONG X;
-    ULONG First = Row * KI_EARLY_SCREEN_CELL_HEIGHT * KiEarlyScreenScale;
     ULONG Lines = KI_EARLY_SCREEN_CELL_HEIGHT * KiEarlyScreenScale;
 
-    for (Line = First; Line < First + Lines && Line < KiEarlyScreenHeight; Line++)
-    {
-        volatile ULONG *Pixels = KiEarlyScreenBase + (SIZE_T)Line * KiEarlyScreenStride;
-
-        for (X = 0; X < KiEarlyScreenWidth; X++)
-            Pixels[X] = 0;
-        KiEarlyScreenClean(Pixels, KiEarlyScreenWidth);
-    }
+    KiEarlyScreenFlushRect(0, Row * Lines, KiEarlyScreenWidth, Lines, TRUE);
 }
 
 static
@@ -79,31 +110,24 @@ KiEarlyScreenDrawChar(
     _In_ CHAR Character)
 {
     const UCHAR *Glyph;
-    ULONG Y, X, SubY, SubX;
-    ULONG Left = KiEarlyScreenColumn * EARLY_FONT_WIDTH * KiEarlyScreenScale;
+    ULONG X, Y;
+    ULONG Width = EARLY_FONT_WIDTH * KiEarlyScreenScale;
+    ULONG Height = EARLY_FONT_HEIGHT * KiEarlyScreenScale;
+    ULONG Left = KiEarlyScreenColumn * Width;
     ULONG Top = KiEarlyScreenRow * KI_EARLY_SCREEN_CELL_HEIGHT * KiEarlyScreenScale;
 
     if ((UCHAR)Character < EARLY_FONT_FIRST_CHAR || (UCHAR)Character > EARLY_FONT_LAST_CHAR)
         Character = '?';
     Glyph = EarlyFont8x13[(UCHAR)Character - EARLY_FONT_FIRST_CHAR];
 
-    for (Y = 0; Y < EARLY_FONT_HEIGHT; Y++)
+    for (Y = 0; Y < Height; Y++)
     {
-        for (SubY = 0; SubY < KiEarlyScreenScale; SubY++)
-        {
-            volatile ULONG *Pixels = KiEarlyScreenBase +
-                                     (SIZE_T)(Top + Y * KiEarlyScreenScale + SubY) * KiEarlyScreenStride + Left;
+        volatile ULONG *Pixel = KiEarlyScreenPixel(Left, Top + Y);
 
-            for (X = 0; X < EARLY_FONT_WIDTH; X++)
-            {
-                ULONG Color = (Glyph[Y] & (0x80 >> X)) ? KiEarlyScreenForeground : 0;
-
-                for (SubX = 0; SubX < KiEarlyScreenScale; SubX++)
-                    Pixels[X * KiEarlyScreenScale + SubX] = Color;
-            }
-            KiEarlyScreenClean(Pixels, EARLY_FONT_WIDTH * KiEarlyScreenScale);
-        }
+        for (X = 0; X < Width; X++, Pixel += KiEarlyScreenStepX)
+            *Pixel = (Glyph[Y / KiEarlyScreenScale] & (0x80 >> (X / KiEarlyScreenScale))) ? KiEarlyScreenForeground : 0;
     }
+    KiEarlyScreenFlushRect(Left, Top, Width, Height, FALSE);
 }
 
 static
@@ -181,6 +205,68 @@ KiEarlyScreenPrint(
     KiArm64EarlyScreenWrite(Text, sizeof(Text));
 }
 
+static
+ULONG
+KiEarlyScreenOrient(
+    _In_ PLOADER_PARAMETER_EXTENSION Extension)
+{
+    PLOADER_PARAMETER_FRAMEBUFFER FrameBuffer = &Extension->GopFramebuffer;
+    PLOADER_PARAMETER_FRAMEBUFFER_TRANSFORM Transform = &Extension->GopFramebufferTransform;
+    LONG_PTR Stride = FrameBuffer->PixelsPerScanLine;
+    LONG_PTR LastColumn = (LONG_PTR)FrameBuffer->HorizontalResolution - 1;
+    LONG_PTR LastLine = ((LONG_PTR)FrameBuffer->VerticalResolution - 1) * Stride;
+    ULONG Rotation = LoaderFramebufferRotationIdentity;
+    BOOLEAN Turned;
+
+    if (Extension->Size >= RTL_SIZEOF_THROUGH_FIELD(LOADER_PARAMETER_EXTENSION, GopFramebufferTransform) &&
+        Transform->Size >= sizeof(*Transform) &&
+        Transform->Version == LOADER_PARAMETER_FRAMEBUFFER_TRANSFORM_VERSION &&
+        Transform->Rotation <= LoaderFramebufferRotation270)
+    {
+        Turned = Transform->Rotation == LoaderFramebufferRotation90 || Transform->Rotation == LoaderFramebufferRotation270;
+        if (Transform->LogicalWidth == (Turned ? FrameBuffer->VerticalResolution : FrameBuffer->HorizontalResolution) &&
+            Transform->LogicalHeight == (Turned ? FrameBuffer->HorizontalResolution : FrameBuffer->VerticalResolution))
+        {
+            Rotation = Transform->Rotation;
+        }
+    }
+
+    KiEarlyScreenWidth = FrameBuffer->HorizontalResolution;
+    KiEarlyScreenHeight = FrameBuffer->VerticalResolution;
+    switch (Rotation)
+    {
+        case LoaderFramebufferRotation90:
+            KiEarlyScreenOrigin = LastColumn;
+            KiEarlyScreenStepX = Stride;
+            KiEarlyScreenStepY = -1;
+            break;
+
+        case LoaderFramebufferRotation180:
+            KiEarlyScreenOrigin = LastLine + LastColumn;
+            KiEarlyScreenStepX = -1;
+            KiEarlyScreenStepY = -Stride;
+            break;
+
+        case LoaderFramebufferRotation270:
+            KiEarlyScreenOrigin = LastLine;
+            KiEarlyScreenStepX = -Stride;
+            KiEarlyScreenStepY = 1;
+            break;
+
+        default:
+            KiEarlyScreenOrigin = 0;
+            KiEarlyScreenStepX = 1;
+            KiEarlyScreenStepY = Stride;
+            break;
+    }
+    if (Rotation == LoaderFramebufferRotation90 || Rotation == LoaderFramebufferRotation270)
+    {
+        KiEarlyScreenWidth = FrameBuffer->VerticalResolution;
+        KiEarlyScreenHeight = FrameBuffer->HorizontalResolution;
+    }
+    return Rotation;
+}
+
 BOOLEAN
 KiArm64EarlyScreenReady(VOID)
 {
@@ -192,6 +278,7 @@ KiArm64EarlyScreenInitialize(
     _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
     PLOADER_PARAMETER_FRAMEBUFFER FrameBuffer;
+    ULONG Rotation;
     ULONG Row;
 
     if (!LoaderBlock || !LoaderBlock->Extension || !LoaderBlock->LoadOptions ||
@@ -210,9 +297,7 @@ KiArm64EarlyScreenInitialize(
         return;
     }
 
-    KiEarlyScreenWidth = FrameBuffer->HorizontalResolution;
-    KiEarlyScreenHeight = FrameBuffer->VerticalResolution;
-    KiEarlyScreenStride = FrameBuffer->PixelsPerScanLine;
+    Rotation = KiEarlyScreenOrient(LoaderBlock->Extension);
     KiEarlyScreenScale = (KiEarlyScreenWidth >= 2048) ? 2 : 1;
     KiEarlyScreenColumns = KiEarlyScreenWidth / (EARLY_FONT_WIDTH * KiEarlyScreenScale);
     KiEarlyScreenRows = KiEarlyScreenHeight / (KI_EARLY_SCREEN_CELL_HEIGHT * KiEarlyScreenScale);
@@ -226,10 +311,10 @@ KiArm64EarlyScreenInitialize(
                                             (ULONG64)FrameBuffer->FrameBufferBase.QuadPart;
         BOOLEAN Mapped = TRUE;
 
-        for (Row = 0; Row < KiEarlyScreenHeight && Mapped; Row += 64)
-            Mapped = KiEarlyScreenTranslates((ULONG_PTR)(Base + (ULONG64)Row * KiEarlyScreenStride * sizeof(ULONG)));
+        for (Row = 0; Row < FrameBuffer->VerticalResolution && Mapped; Row += 64)
+            Mapped = KiEarlyScreenTranslates((ULONG_PTR)(Base + (ULONG64)Row * FrameBuffer->PixelsPerScanLine * sizeof(ULONG)));
         if (Mapped)
-            Mapped = KiEarlyScreenTranslates((ULONG_PTR)(Base + (ULONG64)KiEarlyScreenHeight * KiEarlyScreenStride * sizeof(ULONG) - 1));
+            Mapped = KiEarlyScreenTranslates((ULONG_PTR)(Base + (ULONG64)FrameBuffer->VerticalResolution * FrameBuffer->PixelsPerScanLine * sizeof(ULONG) - 1));
         if (Mapped)
         {
             KiEarlyScreenBase = (volatile ULONG *)(ULONG_PTR)Base;
@@ -244,8 +329,8 @@ KiArm64EarlyScreenInitialize(
     KiEarlyScreenRow = 0;
     KiEarlyScreenColumn = 0;
 
-    KiEarlyScreenPrint("LiberNT kernel started: early screen console %lux%lu stride %lu masks %08lx/%08lx/%08lx\n",
-                       KiEarlyScreenWidth, KiEarlyScreenHeight, KiEarlyScreenStride,
+    KiEarlyScreenPrint("LiberNT kernel started: early screen console %lux%lu rotation %lu stride %lu masks %08lx/%08lx/%08lx\n",
+                       KiEarlyScreenWidth, KiEarlyScreenHeight, Rotation, FrameBuffer->PixelsPerScanLine,
                        FrameBuffer->RedMask, FrameBuffer->GreenMask, FrameBuffer->BlueMask);
     KiEarlyScreenPrint("options: %s\n", LoaderBlock->LoadOptions);
     KiEarlyScreenPrint("early screen through the %s mapping\n", KiEarlyScreenAlias ? "kernel alias" : "identity");

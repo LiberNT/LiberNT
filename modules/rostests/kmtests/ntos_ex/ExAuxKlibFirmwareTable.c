@@ -7,9 +7,47 @@
 
 #include <kmt_test.h>
 #include <aux_klib.h>
+#include <libernt/drivers/acpi/acpi.h>
 
 #define TEST_PROVIDER_ACPI  0x41435049
 #define TEST_TABLE_FADT     0x50434146
+
+static
+VOID
+CheckDescription(
+    _In_ ULONG Signature,
+    _In_ ULONG Count)
+{
+    PDESCRIPTION_HEADER Table, Cached;
+    ULONG Length = 0, Needed = 0;
+    NTSTATUS Status;
+
+    Status = AuxKlibGetSystemFirmwareTable(TEST_PROVIDER_ACPI, Signature, NULL, 0, &Length);
+    ok_eq_hex(Status, STATUS_BUFFER_TOO_SMALL);
+    ok(Length >= sizeof(*Table), "%.4s size %lu\n", (PCSTR)&Signature, Length);
+    if (Length < sizeof(*Table))
+        return;
+
+    Table = ExAllocatePoolZero(PagedPool, Length, 'tfAT');
+    ok(Table != NULL, "No memory for %.4s\n", (PCSTR)&Signature);
+    if (!Table)
+        return;
+
+    Status = AuxKlibGetSystemFirmwareTable(TEST_PROVIDER_ACPI, Signature, Table, Length, &Needed);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Needed, Length);
+    ok_eq_hex(Table->Signature, Signature);
+    ok_eq_ulong(Table->Length, Length);
+    if (Signature == SSDT_SIGNATURE && RtlEqualMemory(Table->OEMTableID, "HALCACHE", sizeof(Table->OEMTableID)))
+        ok(Count >= 3, "Only %lu SSDTs enumerated\n", Count);
+    if (HalGetCachedAcpiTable)
+    {
+        Cached = HalGetCachedAcpiTable(Signature, NULL, NULL);
+        ok(Cached && Cached->Length == Length && RtlEqualMemory(Cached, Table, Length),
+           "%.4s does not match the first cached table\n", (PCSTR)&Signature);
+    }
+    ExFreePoolWithTag(Table, 'tfAT');
+}
 
 START_TEST(ExAuxKlibFirmwareTable)
 {
@@ -17,6 +55,7 @@ START_TEST(ExAuxKlibFirmwareTable)
     PUCHAR Fadt;
     ULONG Length = 0, Needed = 0, Index;
     BOOLEAN Listed = FALSE;
+    ULONG DsdtCount = 0, RootCount = 0, SsdtCount = 0;
     NTSTATUS Status;
 
     Status = AuxKlibInitialize();
@@ -56,11 +95,23 @@ START_TEST(ExAuxKlibFirmwareTable)
 
     Status = AuxKlibEnumerateSystemFirmwareTables(TEST_PROVIDER_ACPI, Tables, Length, &Needed);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    for (Index = 0; Index < Needed / sizeof(ULONG); Index++)
+    ok_eq_ulong(Needed, Length);
+    for (Index = 0; NT_SUCCESS(Status) && Index < min(Needed, Length) / sizeof(ULONG); Index++)
     {
         if (Tables[Index] == TEST_TABLE_FADT)
             Listed = TRUE;
+        if (Tables[Index] == DSDT_SIGNATURE)
+            ++DsdtCount;
+        if (Tables[Index] == RSDT_SIGNATURE || Tables[Index] == XSDT_SIGNATURE)
+            ++RootCount;
+        if (Tables[Index] == SSDT_SIGNATURE)
+            ++SsdtCount;
     }
     ok(Listed, "The FADT is not in the ACPI table list\n");
     ExFreePoolWithTag(Tables, 'tfAT');
+    ok_eq_ulong(DsdtCount, 0);
+    ok_eq_ulong(RootCount, 0);
+    CheckDescription(DSDT_SIGNATURE, DsdtCount);
+    if (SsdtCount)
+        CheckDescription(SSDT_SIGNATURE, SsdtCount);
 }

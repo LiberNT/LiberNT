@@ -13,6 +13,7 @@ extern void func_ProxyTunnel(void);
 extern void func_QueryNumber(void);
 extern void func_RequestFragment(void);
 extern void func_StatusCodeSize(void);
+extern void func_UrlCacheMutex(void);
 extern void func_UrlCacheSyncTime(void);
 extern void func_UrlScheme(void);
 const struct test winetest_testlist[] =
@@ -28,6 +29,7 @@ const struct test winetest_testlist[] =
     { "QueryNumber", func_QueryNumber },
     { "RequestFragment", func_RequestFragment },
     { "StatusCodeSize", func_StatusCodeSize },
+    { "UrlCacheMutex", func_UrlCacheMutex },
     { "UrlCacheSyncTime", func_UrlCacheSyncTime },
     { "UrlScheme", func_UrlScheme },
     { 0, 0 }

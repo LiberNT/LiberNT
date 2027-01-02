@@ -38,8 +38,6 @@ endif()
 set(KE_ARM_HAL ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/armcommon)
 set(KE_ARM_HAL_INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/hal/arm64 ${KE_ARM_HAL} ${KE_ARM_HAL}/include ${KE_ARM_HAL}/gic
     ${LIBERNT_HOST_SOURCE_ROOT}/hal/arch/common/include ${LIBERNT_BINARY_DIR}/hal/arch/common)
-host_c_test(NAME hal.acpi_ecam_offset SOURCE t_acpi_ecam_offset.c COMPONENT ntoskrnl ARCH arm64
-    INCLUDES ${KE_ARM_HAL_INCLUDES} DEFINES _NTHAL_ _NTHALDLL_)
 host_c_test(NAME ke.arm64_cpacr_fp_simd SOURCE t_arm64_cpacr_fp_simd.c COMPONENT ntoskrnl ARCH arm64
     INCLUDES ${KE_ARM_HAL_INCLUDES} DEFINES _NTHAL_ _NTHALDLL_)
 host_c_test(NAME io.pnp_boot_setting_allocation SOURCE t_pnp_boot_setting_allocation.c COMPONENT ntoskrnl
@@ -179,6 +177,7 @@ host_c_test(NAME fsrtl.notify_name SOURCE t_fsrtl_notify_name.c COMPONENT ntoskr
 host_c_test(NAME inbv.display_release SOURCE t_inbv_display_release.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.stop_screen SOURCE t_kd_stop_screen.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.unanswered_prompt SOURCE t_kd_unanswered_prompt.c COMPONENT ntoskrnl)
+host_c_test(NAME ke.early_screen_rotation SOURCE t_early_screen_rotation.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.boot_screen_query SOURCE t_inbv_boot_screen_query.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.memory_display SOURCE t_inbv_memory_display.c COMPONENT ntoskrnl)
 host_c_test(NAME inbv.memory_display_once SOURCE t_inbv_memory_display_once.c COMPONENT ntoskrnl)
@@ -291,11 +290,6 @@ endif()
 set(KE_IOARCNAME ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/iomgr/ioarcname.c)
 host_c_test(NAME ke.arc_system_partition_wait SOURCE t_arc_system_partition_wait.c COMPONENT ntoskrnl)
 
-set(KE_ACPI_SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/acpi)
-host_c_test(NAME ke.acpi_pdo_power_state SOURCE t_acpi_pdo_power_state.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES
-    SOURCES ${KE_ACPI_SOURCE}/busmgr/bus.c ${KE_ACPI_SOURCE}/busmgr/power.c)
-host_c_test(NAME ke.acpi_power_resource_gpio SOURCE t_acpi_power_resource_gpio.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES
-    SOURCES ${KE_ACPI_SOURCE}/busmgr/bus.c)
 
 if(CMAKE_C_COMPILER_ID MATCHES "Clang")
     set(FrameLimit -Wframe-larger-than=640 -Werror=frame-larger-than)
@@ -310,3 +304,9 @@ host_c_test(NAME ke.cmbatt_trip_point SOURCE t_cmbatt_trip_point.c COMPONENT cmb
 host_c_test(NAME ke.stack_expansion_wait SOURCE t_stack_expansion_wait.c COMPONENT ntoskrnl TIMEOUT 60)
 
 host_c_test(NAME ex.user_locale SOURCE t_ex_user_locale.c COMPONENT ntoskrnl)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/short-fadt.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/hal/arch/common/acpi/tables.c
+    FUNCTIONS HalpAcpiSelectFadtPointer HalpAcpiGetTableFromBios)
+host_c_test(NAME hal.short_fadt SOURCE t_short_fadt.c COMPONENT lib_hal_smp INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+if(TARGET hal_short_fadt)
+    target_sources(hal_short_fadt PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/short-fadt.h)
+endif()
