@@ -14,6 +14,7 @@ extern void func_himc(void);
 extern void func_ImeProperty(void);
 extern void func_imcc(void);
 extern void func_ImmDisableLegacyIME(void);
+extern void func_ImmDisableTextFrameService(void);
 extern void func_ImmEnumInputContext(void);
 extern void func_ImmExports(void);
 extern void func_ImmGetImeInfoEx(void);
@@ -38,6 +39,7 @@ const struct test winetest_testlist[] =
     { "ImeProperty", func_ImeProperty },
     { "imcc", func_imcc },
     { "ImmDisableLegacyIME", func_ImmDisableLegacyIME },
+    { "ImmDisableTextFrameService", func_ImmDisableTextFrameService },
     { "ImmEnumInputContext", func_ImmEnumInputContext },
     { "ImmExports", func_ImmExports },
     { "ImmGetImeInfoEx", func_ImmGetImeInfoEx },

@@ -19,7 +19,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(imm);
 #define THREAD_DISABLED 0x4
 
 static DWORD ThreadFlagsIndex = TLS_OUT_OF_INDEXES;
-static BOOL ProcessDisabled;
 static BOOL Available;
 static struct text_services Services;
 
@@ -141,7 +140,7 @@ HRESULT text_services_activate(void)
 
     if ((ThreadFlags() & (THREAD_ACTIVE | THREAD_DISABLED)) || InsideLoader())
         return S_OK;
-    if (ProcessDisabled || ReadSetting(HKEY_CURRENT_USER, CTF_KEY, L"Disable Thread Input Manager", 0))
+    if (ReadSetting(HKEY_CURRENT_USER, CTF_KEY, L"Disable Thread Input Manager", 0))
     {
         ChangeThreadFlags(0, THREAD_DISABLED);
         return S_OK;
@@ -236,21 +235,8 @@ BOOL WINAPI CtfImmIsTextFrameServiceDisabled(void)
 
 BOOL WINAPI ImmDisableTextFrameService(DWORD Thread)
 {
-    HRESULT Result;
-
     TRACE("thread %#lx\n", Thread);
-
-    if (Thread == (DWORD)-1)
-        ProcessDisabled = TRUE;
-    if ((Thread && !ProcessDisabled) || CtfImmIsTextFrameServiceDisabled())
-        return TRUE;
-    ChangeThreadFlags(0, THREAD_DISABLED);
-    if (!text_services_active())
-        return TRUE;
-    Result = text_services_deactivate();
-    if (SUCCEEDED(Result))
-        CtfImmCoUninitialize();
-    return Result == S_OK;
+    return FALSE;
 }
 
 HRESULT WINAPI CtfImmLastEnabledWndDestroy(BOOL Create)

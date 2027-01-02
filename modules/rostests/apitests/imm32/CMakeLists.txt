@@ -13,6 +13,7 @@ list(APPEND SOURCE
     ImeProperty.c
     imcc.c
     ImmDisableLegacyIME.c
+    ImmDisableTextFrameService.c
     ImmEnumInputContext.c
     ImmExports.c
     ImmGetImeInfoEx.c
