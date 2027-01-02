@@ -186,8 +186,8 @@ W32kSetSourceOnDesktop(
     DWORD Error;
 
     PAGED_CODE();
-    ASSERT(Pdev->DeviceFile != NULL);
-
+    if (Pdev->DeviceFile == NULL)
+        return TRUE;
     Error = EngDeviceIoControl((HANDLE)Pdev->Device, IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP, &Value, sizeof(Value),
                                NULL, 0, &Returned);
     return Error == ERROR_SUCCESS || Error == ERROR_INVALID_FUNCTION || Error == ERROR_NOT_SUPPORTED;
@@ -202,8 +202,9 @@ W32kSourceHasMonitor(
     DWORD Returned;
 
     PAGED_CODE();
-    ASSERT(!W32kIsStubDisplay(Pdev));
 
+    if (Pdev->DeviceFile == NULL)
+        return FALSE;
     if (EngDeviceIoControl((HANDLE)Pdev->Device, IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR, NULL, 0, &Value, sizeof(Value),
                            &Returned) != ERROR_SUCCESS || Returned < sizeof(Value))
     {
@@ -223,6 +224,8 @@ W32kQueryDriverMode(
 
     PAGED_CODE();
 
+    if (Pdev->DeviceFile == NULL)
+        return FALSE;
     RtlZeroMemory(&Information, sizeof(Information));
     if (EngDeviceIoControl((HANDLE)Pdev->Device, IOCTL_VIDEO_QUERY_CURRENT_MODE, NULL, 0, &Information,
                            sizeof(Information), &Returned) != ERROR_SUCCESS ||
@@ -248,7 +251,7 @@ W32kOpenPdev(
     _In_ ULONG DeviceNumber,
     _Out_ PW32K_PDEV *Result)
 {
-    UNICODE_STRING DriverName = RTL_CONSTANT_STRING(W32K_DISPLAY_DRIVER);
+    UNICODE_STRING DriverName;
     PW32K_PDEV Pdev;
     NTSTATUS Status;
 
@@ -261,15 +264,21 @@ W32kOpenPdev(
     Pdev->References = 1;
     RtlInitEmptyUnicodeString(&Pdev->DeviceName, Pdev->DeviceNameBuffer, sizeof(Pdev->DeviceNameBuffer));
     Pdev->DeviceNumber = DeviceNumber;
-    Status = RtlUnicodeStringPrintf(&Pdev->DeviceName, L"\\Device\\Video%lu", DeviceNumber);
-    if (!NT_SUCCESS(Status))
+    RtlInitUnicodeString(&DriverName, W32K_DISPLAY_DRIVER);
+    if (DeviceNumber == W32K_DISCONNECTED_DISPLAY)
     {
-        W32kDestroyPdev(Pdev);
-        return Status;
+        RtlInitUnicodeString(&DriverName, W32K_STUB_DISPLAY_DRIVER);
+        Status = RtlUnicodeStringPrintf(&Pdev->DeviceName, W32K_STUB_DISPLAY_NAME);
     }
-
-    Status = IoGetDeviceObjectPointer(&Pdev->DeviceName, FILE_READ_DATA | FILE_WRITE_DATA, &Pdev->DeviceFile,
-                                      &Pdev->Device);
+    else
+    {
+        Status = RtlUnicodeStringPrintf(&Pdev->DeviceName, L"\\Device\\Video%lu", DeviceNumber);
+        if (NT_SUCCESS(Status))
+        {
+            Status = IoGetDeviceObjectPointer(&Pdev->DeviceName, FILE_READ_DATA | FILE_WRITE_DATA, &Pdev->DeviceFile,
+                                              &Pdev->Device);
+        }
+    }
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("win32kbase: %wZ cannot be opened: 0x%08lx\n", &Pdev->DeviceName, Status);
@@ -325,6 +334,8 @@ W32kRegisterDisplayCallout(
 
     PAGED_CODE();
 
+    if (Pdev->DeviceFile == NULL)
+        return;
     RtlZeroMemory(&Callbacks, sizeof(Callbacks));
     Callbacks.PhysDisp = UlongToPtr(Pdev->DeviceNumber + 1);
     Callbacks.Callout = W32kDisplayCallout;
@@ -339,17 +350,6 @@ W32kRegisterDisplayCallout(
         KeUnstackDetachProcess(&ApcState);
 }
 
-NTSTATUS
-W32kDisplayName(
-    _In_ PW32K_PDEV Pdev,
-    _Out_writes_(CCHDEVICENAME) PWCHAR Name)
-{
-    PAGED_CODE();
-    if (W32kIsStubDisplay(Pdev))
-        return RtlStringCchCopyW(Name, CCHDEVICENAME, W32K_STUB_DISPLAY_NAME);
-    return RtlStringCchPrintfW(Name, CCHDEVICENAME, L"\\\\.\\DISPLAY%lu", Pdev->DeviceNumber + 1);
-}
-
 /* The driver gives the PDEV of the mode in DevMode and its surface */
 static
 NTSTATUS
@@ -359,7 +359,6 @@ W32kEnablePdev(
     WCHAR DisplayName[CCHDEVICENAME];
     HSURF Patterns[HS_DDI_MAX];
     SURFOBJ *Primary;
-    NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(!Pdev->Enabled);
@@ -367,8 +366,7 @@ W32kEnablePdev(
     ASSERT(Pdev->Primary == NULL);
     ASSERT(Pdev->PrimarySurface == NULL);
 
-    Status = W32kDisplayName(Pdev, DisplayName);
-    ASSERT(NT_SUCCESS(Status));
+    W32kFormatDisplayName(Pdev->DeviceNumber, DisplayName, RTL_NUMBER_OF(DisplayName));
     Pdev->DevMode.dmDriverExtra = 0;
     Pdev->DevMode.dmSize = sizeof(DEVMODEW);
     Pdev->DevMode.dmSpecVersion = DM_SPECVERSION;
@@ -452,7 +450,7 @@ W32kCreatePdev(
         W32kDestroyPdev(Pdev);
         return Status;
     }
-    Pdev->Watched = W32kUseDisplayDevice(DeviceNumber);
+    Pdev->Watched = Pdev->DeviceFile != NULL && W32kUseDisplayDevice(DeviceNumber);
     Pdev->HadMonitor = W32kSourceHasMonitor(Pdev);
     W32kRegisterDisplayCallout(Pdev);
     *Result = Pdev;
@@ -464,7 +462,6 @@ static
 NTSTATUS
 W32kStartStubDisplay(VOID)
 {
-    UNICODE_STRING DriverName = RTL_CONSTANT_STRING(W32K_STUB_DISPLAY_DRIVER);
     PW32K_PDEV Pdev;
     NTSTATUS Status;
 
@@ -472,19 +469,10 @@ W32kStartStubDisplay(VOID)
     ASSERT(!W32kSessionOwnsConsole());
     ASSERT(W32kPrimaryPdev == NULL);
 
-    Pdev = ExAllocatePoolZero(PagedPool, sizeof(W32K_PDEV), W32K_TAG_PDEV);
-    if (Pdev == NULL)
-        return STATUS_NO_MEMORY;
-    Pdev->References = 1;
-    ASSERT(W32kIsStubDisplay(Pdev));
-    Pdev->Lock = EngCreateSemaphore();
-    Pdev->Driver = W32kLoadDisplayDriver(&DriverName);
-    Status = Pdev->Lock != NULL && Pdev->Driver != NULL ? W32kEnablePdev(Pdev) : STATUS_NO_MEMORY;
+    Status = W32kCreatePdev(W32K_DISCONNECTED_DISPLAY, FALSE, NULL, &Pdev);
     if (!NT_SUCCESS(Status))
-    {
-        W32kDestroyPdev(Pdev);
         return Status;
-    }
+    ASSERT(W32kIsStubDisplay(Pdev));
     InsertTailList(&W32kPdevs, &Pdev->Link);
     WritePointerRelease((PVOID volatile *)&W32kPrimaryPdev, Pdev);
     return STATUS_SUCCESS;
@@ -606,15 +594,13 @@ W32kEngChangePdevMode(
     GDIINFO GdiInfo;
     DEVINFO DevInfo;
     DEVMODEW DevMode;
-    NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(Pdev->Enabled);
     ASSERT(Pdev->DriverPdev != NULL);
     ASSERT(Mode->dmSize >= FIELD_OFFSET(DEVMODEW, dmICMMethod));
 
-    Status = RtlStringCbPrintfW(DisplayName, sizeof(DisplayName), L"\\\\.\\DISPLAY%lu", Pdev->DeviceNumber + 1);
-    ASSERT(NT_SUCCESS(Status));
+    W32kFormatDisplayName(Pdev->DeviceNumber, DisplayName, RTL_NUMBER_OF(DisplayName));
     RtlZeroMemory(&DevMode, sizeof(DevMode));
     RtlCopyMemory(&DevMode, Mode, min(Mode->dmSize, sizeof(DevMode)));
     DevMode.dmSize = sizeof(DevMode);

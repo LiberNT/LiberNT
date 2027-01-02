@@ -95,6 +95,7 @@ host_c_test(NAME win32k.shutdown_walk SOURCE t_shutdown_walk.c COMPONENT winsrv)
 host_c_test(NAME win32k.shutdown_request SOURCE t_shutdown_request.c COMPONENT win32kfull)
 host_c_test(NAME win32k.boot_display SOURCE t_boot_display.c COMPONENT win32kfull)
 host_c_test(NAME win32k.display_devices SOURCE t_display_devices.c COMPONENT win32kbase)
+host_c_test(NAME win32k.last_display SOURCE t_last_display.c COMPONENT win32kbase)
 host_c_test(NAME win32k.api_hook SOURCE t_api_hook.c COMPONENT win32kfull)
 
 host_c_test(NAME win32k.tile_windows SOURCE t_tile_windows.c COMPONENT user32 DEFINES DECLSPEC_HOTPATCH= _WINSOCKAPI_ _WINSOCK2API_)

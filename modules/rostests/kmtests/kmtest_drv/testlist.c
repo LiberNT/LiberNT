@@ -721,6 +721,7 @@ KMT_TESTFUNC Test_IoPciPdoPnp;
 KMT_TESTFUNC Test_IoRamdiskPnp;
 KMT_TESTFUNC Test_IoPciBusFdo;
 KMT_TESTFUNC Test_IoPciRemoveUnstarted;
+KMT_TESTFUNC Test_IoPciBootDisplay;
 KMT_TESTFUNC Test_IoPciOrphanPdo;
 KMT_TESTFUNC Test_IoPciD3Cold;
 KMT_TESTFUNC Test_IoPciDeviceName;
@@ -1176,6 +1177,7 @@ const KMT_TEST TestList[] =
     { "IoRamdiskPnp",                       Test_IoRamdiskPnp },
     { "IoPciBusFdo",                        Test_IoPciBusFdo },
     { "IoPciRemoveUnstarted",               Test_IoPciRemoveUnstarted },
+    { "-IoPciBootDisplay",                  Test_IoPciBootDisplay },
     { "-IoPciOrphanPdo",                    Test_IoPciOrphanPdo },
     { "IoPciD3Cold",                        Test_IoPciD3Cold },
     { "IoPciDeviceName",                    Test_IoPciDeviceName },

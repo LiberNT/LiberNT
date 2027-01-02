@@ -22,7 +22,7 @@
 #define W32K_TAG_SURFACE 'bK3W'
 #define W32K_TAG_ENGINE 'eK3W'
 
-/* The display of a session that does not own the console has no display device */
+/* The display of a session that does not own the console, or whose last display device went away, has no display device */
 #define W32K_STUB_DISPLAY_DRIVER L"StubDisp"
 #define W32K_STUB_DISPLAY_NAME L"WinDisc"
 #define W32kIsStubDisplay(Pdev) ((Pdev)->Device == NULL)
@@ -67,13 +67,13 @@ BOOLEAN W32kSourceHasMonitor(_In_ PW32K_PDEV Pdev);
 BOOLEAN W32kQueryDriverMode(_In_ PW32K_PDEV Pdev, _Inout_ PDEVMODEW Mode);
 
 BOOL APIENTRY W32kStubEnableDriver(_In_ ULONG iEngineVersion, _In_ ULONG cj, _Inout_updates_bytes_(cj) DRVENABLEDATA *pded);
-NTSTATUS W32kDisplayName(_In_ PW32K_PDEV Pdev, _Out_writes_(CCHDEVICENAME) PWCHAR Name);
 ULONG W32kQueryDisplayPdevs(_Out_writes_to_(Count, return) PW32K_PDEV *Pdevs, _In_ ULONG Count);
 PW32K_PDEV W32kOpenDetachedPdev(_In_ ULONG DeviceNumber);
 VOID W32kCloseDetachedPdev(_In_ PW32K_PDEV Pdev);
 ULONG W32kLastDisplayNumber(VOID);
 VOID W32kWatchDisplayDevices(_Inout_ PW32K_DISPLAY_SIGNALS Signals);
 BOOLEAN W32kUseDisplayDevice(_In_ ULONG Number);
+VOID W32kFormatDisplayName(_In_ ULONG Number, _Out_writes_z_(Count) PWCHAR Name, _In_ ULONG Count);
 VOID W32kReleaseDisplayDevice(_In_ ULONG Number);
 BOOLEAN W32kIsDisplayDevicePresent(_In_ ULONG Number);
 BOOLEAN W32kQueryOtherDisplayDevice(_In_reads_(Count) const ULONG *Known, _In_ ULONG Count, _In_ ULONG Index, _Out_ PULONG Number);
@@ -81,6 +81,8 @@ VOID W32kQueryDisplayHardwareId(_In_ ULONG Number, _Out_writes_(Count) PWCHAR Ha
 LONG W32kEngChangePdevMode(_Inout_ PW32K_PDEV Pdev, _In_ const DEVMODEW *Mode);
 
 #define W32K_MAX_DEVICE_NUMBER 63
+/* The display in memory */
+#define W32K_DISCONNECTED_DISPLAY W32K_MAX_DEVICE_NUMBER
 
 /* The display device stays open, and its PDEV exists, until W32kCloseDisplaySnapshot */
 typedef struct _W32K_DISPLAY_SNAPSHOT

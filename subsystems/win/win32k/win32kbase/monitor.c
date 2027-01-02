@@ -375,9 +375,7 @@ W32kCreateMonitors(VOID)
         View->Monitor.right = Left + Width;
         View->Monitor.bottom = Top + Height;
         View->Work = View->Monitor;
-        C_ASSERT(RTL_NUMBER_OF(View->Device) == CCHDEVICENAME);
-        Status = W32kDisplayName(Pdevs[Index], View->Device);
-        ASSERT(NT_SUCCESS(Status));
+        W32kFormatDisplayName(Pdevs[Index]->DeviceNumber, View->Device, RTL_NUMBER_OF(View->Device));
         NextLeft = max(NextLeft, View->Monitor.right);
         W32kMonitors[W32kMonitorCount++] = Monitor;
         W32kUpdateMonitorDpiLocked(W32kMonitorCount - 1);
@@ -414,6 +412,24 @@ W32kFindMonitorOfPdev(
     return W32K_NO_MONITOR;
 }
 
+/* Windows 11 names the display of a desktop without a display device WinDisc */
+VOID
+W32kFormatDisplayName(
+    _In_ ULONG Number,
+    _Out_writes_z_(Count) PWCHAR Name,
+    _In_ ULONG Count)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    if (Number == W32K_DISCONNECTED_DISPLAY)
+        Status = RtlStringCchCopyW(Name, Count, W32K_STUB_DISPLAY_NAME);
+    else
+        Status = RtlStringCchPrintfW(Name, Count, L"\\\\.\\DISPLAY%lu", Number + 1);
+    ASSERT(NT_SUCCESS(Status));
+    UNREFERENCED_PARAMETER(Status);
+}
+
 /* FIXME: the scale kept for a display that returns is not compared with the monitor that is on it now */
 static
 LONG
@@ -422,15 +438,13 @@ W32kJoinedMonitorScale(
 {
     WCHAR Name[W32K_SCALE_NAME_CHARS];
     WCHAR Device[CCHDEVICENAME];
-    NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(Pdev->DeviceNumber <= W32K_MAX_DEVICE_NUMBER);
 
     if (W32kDisplayMemory[Pdev->DeviceNumber].Known)
         return W32kDisplayMemory[Pdev->DeviceNumber].ScaleStep;
-    Status = RtlStringCbPrintfW(Device, sizeof(Device), L"\\\\.\\DISPLAY%lu", Pdev->DeviceNumber + 1);
-    ASSERT(NT_SUCCESS(Status));
+    W32kFormatDisplayName(Pdev->DeviceNumber, Device, RTL_NUMBER_OF(Device));
     W32kMonitorScaleName(Pdev, Device, Name, RTL_NUMBER_OF(Name));
     return W32kLoadMonitorScale(W32kScalesOfDefaultUser, Name);
 }
@@ -552,9 +566,7 @@ W32kReplaceMonitors(
             View->Handle = HandleToULong(Handle);
             RtlCopyMemory(&View->Monitor, &Rects[Index], sizeof(View->Monitor));
             View->Work = View->Monitor;
-            Status = RtlStringCbPrintfW(View->Device, sizeof(View->Device), L"\\\\.\\DISPLAY%lu",
-                                       Pdevs[Index]->DeviceNumber + 1);
-            ASSERT(NT_SUCCESS(Status));
+            W32kFormatDisplayName(Pdevs[Index]->DeviceNumber, View->Device, RTL_NUMBER_OF(View->Device));
             Changed = TRUE;
         }
         View->Flags = (View->Flags & ~W32K_MONITOR_PRIMARY) | (Index == 0 ? W32K_MONITOR_PRIMARY : 0);
@@ -1369,7 +1381,6 @@ W32kFindDetachedDisplay(
     UNICODE_STRING DeviceName;
     ULONG DesktopCount;
     ULONG Slot;
-    NTSTATUS Status;
 
     PAGED_CODE();
 
@@ -1388,8 +1399,7 @@ W32kFindDetachedDisplay(
     Slot = Name->Length == 0 ? Index - DesktopCount : 0;
     while (W32kQueryOtherDisplayDevice(Desktop, DesktopCount, Slot++, Number))
     {
-        Status = RtlStringCchPrintfW(Device, Count, L"\\\\.\\DISPLAY%lu", *Number + 1);
-        ASSERT(NT_SUCCESS(Status));
+        W32kFormatDisplayName(*Number, Device, Count);
         if (Name->Length == 0)
             return TRUE;
         RtlInitUnicodeString(&DeviceName, Device);
@@ -2891,14 +2901,15 @@ W32kReleaseDisplayPaths(
     for (Index = 0; Index < Count; Index++)
     {
         ASSERT(Paths[Index].Pdev != NULL);
-        ASSERT(Paths[Index].Detached == (Paths[Index].DeviceFile == NULL));
+        ASSERT(!Paths[Index].Detached || Paths[Index].DeviceFile == NULL);
         if (Paths[Index].Detached)
         {
             W32kCloseDetachedPdev(Paths[Index].Pdev);
         }
         else
         {
-            ObDereferenceObject(Paths[Index].DeviceFile);
+            if (Paths[Index].DeviceFile != NULL)
+                ObDereferenceObject(Paths[Index].DeviceFile);
             W32kDereferencePdev(Paths[Index].Pdev);
         }
         Paths[Index].DeviceFile = NULL;

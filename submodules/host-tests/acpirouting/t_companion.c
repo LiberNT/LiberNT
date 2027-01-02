@@ -45,6 +45,7 @@ POWER_STATE NTAPI PoSetPowerState(PDEVICE_OBJECT Object, POWER_STATE_TYPE Type, 
     return State;
 }
 BOOLEAN LbpDebuggerPath(PBUS_DEVICE Device) { return FALSE; }
+BOOLEAN LbpBootPath(PBUS_DEVICE Device) { return FALSE; }
 NTSTATUS LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER_ACTION Action)
 {
     HOST_CHECK(!Device->Started && State == PowerDeviceD3 && Action == PowerActionNone);
