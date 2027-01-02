@@ -1513,6 +1513,8 @@ EnumEnabledLayoutOrTip(
     UINT cEntries = 0, cUserLangs = 0, i, j, cCopied;
     INT iDefault = -1;
 
+    UNREFERENCED_PARAMETER(pszSoftwareReg);
+
     if (!OpenRegistryRoot(HKEY_CURRENT_USER, NULL, pszUserReg, KEY_READ, &hUserRoot, &bCloseUser))
         return 0;
     if (pszSystemReg &&
@@ -1527,7 +1529,7 @@ EnumEnabledLayoutOrTip(
         CloseRegistryRoot(hUserRoot, bCloseUser);
         return 0;
     }
-    if (!OpenRegistryRoot(HKEY_LOCAL_MACHINE, L"SOFTWARE", pszSoftwareReg, KEY_READ, &hSoftwareRoot, &bCloseSoftware))
+    if (!OpenRegistryRoot(HKEY_LOCAL_MACHINE, L"SOFTWARE", NULL, KEY_READ, &hSoftwareRoot, &bCloseSoftware))
     {
         CloseRegistryRoot(hSystemRoot, bCloseSystem);
         CloseRegistryRoot(hUserRoot, bCloseUser);

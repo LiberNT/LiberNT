@@ -166,7 +166,7 @@ static void GetPreload(char *psz, SIZE_T cch)
     RegCloseKey(hKey);
 }
 
-static LPCWSTR s_pszSystemReg;
+static LPCWSTR s_pszSystemReg, s_pszSoftwareReg;
 
 static void GetEnum(char *psz, SIZE_T cch)
 {
@@ -174,7 +174,7 @@ static void GetEnum(char *psz, SIZE_T cch)
     UINT c, i;
 
     psz[0] = 0;
-    c = pEnumEnabledLayoutOrTip(NULL, s_pszSystemReg, NULL, profiles, _countof(profiles));
+    c = pEnumEnabledLayoutOrTip(NULL, s_pszSystemReg, s_pszSoftwareReg, profiles, _countof(profiles));
     for (i = 0; i < c && i < _countof(profiles); i++)
     {
         char sz[MAX_PATH];
@@ -701,6 +701,48 @@ static void TestEnumSystemRoot(void)
     s_pszSystemReg = NULL;
 }
 
+static void TestEnumSoftwareRoot(void)
+{
+    static const LPCWSTR apszSubKeys[] =
+    {
+        NULL,
+        L"Microsoft\\CTF\\TIP",
+        L"Microsoft\\CTF\\TIP\\{6B3A3F80-51D2-4C1E-9A37-1F528C0E4D71}\\LanguageProfile\\0x00000409\\"
+            L"{6B3A3F81-51D2-4C1E-9A37-1F528C0E4D71}",
+        L"Microsoft\\CTF\\TIP\\{6B3A3F80-51D2-4C1E-9A37-1F528C0E4D71}\\Category\\Category\\"
+            L"{34745C63-B2F0-4784-8B67-5E12C8701A31}\\{6B3A3F80-51D2-4C1E-9A37-1F528C0E4D71}",
+    };
+    WCHAR szRoot[MAX_PATH], szKey[MAX_PATH];
+    LSTATUS lError;
+    UINT i;
+
+    SetState(L"en-US", L"0409:00000409", L"00000409");
+    StringCchPrintfW(szRoot, _countof(szRoot), L"SOFTWARE\\LiberNTInputSoftwareReg-%lu", GetCurrentProcessId());
+    s_pszSoftwareReg = szRoot;
+    check_str(GetEnum, "0409:00000409/2/1");
+    lError = CreateNewKey(HKEY_LOCAL_MACHINE, szRoot);
+    if (lError == ERROR_ACCESS_DENIED)
+        skip("no right to create a software root\n");
+    else
+        ok_long(lError, ERROR_SUCCESS);
+    if (lError == ERROR_SUCCESS)
+    {
+        for (i = 0; i < _countof(apszSubKeys); i++)
+        {
+            winetest_push_context("software root, step %u", i);
+            if (apszSubKeys[i])
+            {
+                StringCchPrintfW(szKey, _countof(szKey), L"%s\\%s", szRoot, apszSubKeys[i]);
+                ok_long(CreateNewKey(HKEY_LOCAL_MACHINE, szKey), ERROR_SUCCESS);
+            }
+            check_str(GetEnum, "0409:00000409/2/1");
+            winetest_pop_context();
+        }
+        ok_long(RegDeleteTreeW(HKEY_LOCAL_MACHINE, szRoot), ERROR_SUCCESS);
+    }
+    s_pszSoftwareReg = NULL;
+}
+
 START_TEST(layout_or_tip)
 {
     HMODULE hInput = LoadLibraryW(L"input.dll");
@@ -814,6 +856,7 @@ START_TEST(layout_or_tip)
 
     TestEnumFollowsPreload();
     TestEnumSystemRoot();
+    TestEnumSoftwareRoot();
     TestMore();
     TestDefaultFlags();
     TestSubstitutesAndUserReg();
