@@ -35,6 +35,7 @@ extern void func_ProcessFunctions(void);
 extern void func_ProcessImageAlias(void);
 extern void func_ProcessPrograms(void);
 extern void func_RaiseExceptionRecord(void);
+extern void func_ReplaceFile(void);
 extern void func_RtlActCtxParameters(void);
 extern void func_StartupFunctions(void);
 extern void func_SystemMessages(void);
@@ -472,6 +473,7 @@ const struct test winetest_testlist[] =
     { "ProcessImageAlias", func_ProcessImageAlias },
     { "ProcessPrograms", func_ProcessPrograms },
     { "RaiseExceptionRecord", func_RaiseExceptionRecord },
+    { "ReplaceFile", func_ReplaceFile },
     { "RtlActCtxParameters", func_RtlActCtxParameters },
     { "SetFileAllocationInfo", func_SetFileAllocationInfo },
     { "SetStdHandleEx",              func_SetStdHandleEx },

@@ -126,6 +126,7 @@ list(APPEND SOURCE
     client/file/metadata.c
     client/file/mntpoint.c
     client/file/moving.c
+    client/file/replace.c
     client/file/nameconversion.c
     client/file/notification.c
     client/file/rangelock.c

@@ -37,6 +37,7 @@ list(APPEND SOURCE
     ProcessImageAlias.c
     ProcessPrograms.c
     RaiseExceptionRecord.c
+    ReplaceFile.c
     RtlActCtxParameters.c
     StartupFunctions.c
     SyncObjectParameters.c
