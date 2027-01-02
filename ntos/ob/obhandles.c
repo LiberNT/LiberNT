@@ -1035,6 +1035,7 @@ ObpCreateHandleWorker(
     _In_ ULONG AdditionalReferences,
     _In_ ULONG HandleAttributes,
     _In_opt_ POBP_LOOKUP_CONTEXT Context,
+    _In_ BOOLEAN AccessChecked,
     _In_ KPROCESSOR_MODE AccessMode,
     _Outptr_opt_ PVOID *ReturnedObject,
     _Out_ PHANDLE ReturnedHandle)
@@ -1049,15 +1050,13 @@ ObpCreateHandleWorker(
 
     PAGED_CODE();
 
-    /* The walk parks the entry it resolved; anything else came from a parse */
     Status = ObpIncrementHandleCount(Object,
                                       AccessState,
                                       AccessMode,
                                       HandleAttributes,
                                       PsGetCurrentProcess(),
                                       OpenReason,
-                                      (BOOLEAN)(Context == NULL ||
-                                                Context->Object == Object));
+                                      (BOOLEAN)!AccessChecked);
     if (!NT_SUCCESS(Status))
     {
         return Status;
@@ -1121,6 +1120,7 @@ ObpCreateHandle(
     _In_ ULONG AdditionalReferences,
     _In_ ULONG HandleAttributes,
     _In_opt_ POBP_LOOKUP_CONTEXT Context,
+    _In_ BOOLEAN AccessChecked,
     _In_ KPROCESSOR_MODE AccessMode,
     _Outptr_opt_ PVOID *ReturnedObject,
     _Out_ PHANDLE ReturnedHandle)
@@ -1161,6 +1161,7 @@ ObpCreateHandle(
                                    AdditionalReferences,
                                    HandleAttributes,
                                    Context,
+                                   AccessChecked,
                                    AccessMode,
                                    ReturnedObject,
                                    ReturnedHandle);
@@ -1905,6 +1906,7 @@ ObOpenObjectByPointer(
                              0,
                              HandleAttributes,
                              NULL,
+                             FALSE,
                              AccessMode,
                              NULL,
                              Handle);
@@ -1929,6 +1931,7 @@ ObOpenObjectByName(
     POB_TEMP_BUFFER TempBuffer;
     PACCESS_STATE AccessState = PassedAccessState;
     UNICODE_STRING ObjectName;
+    BOOLEAN AccessChecked;
     NTSTATUS Status;
     PVOID Object;
 
@@ -2002,7 +2005,8 @@ ObOpenObjectByName(
                                  NULL,
                                  AccessState,
                                  &TempBuffer->LookupContext,
-                                 &Object);
+                                 &Object,
+                                 &AccessChecked);
     if (NT_SUCCESS(Status))
     {
         Status = ObpCreateHandle(ObOpenHandle,
@@ -2012,6 +2016,7 @@ ObOpenObjectByName(
                                  0,
                                  TempBuffer->ObjectCreateInfo.Attributes,
                                  &TempBuffer->LookupContext,
+                                 AccessChecked,
                                  AccessMode,
                                  NULL,
                                  Handle);
@@ -2059,6 +2064,7 @@ ObInsertObject(
     BOOLEAN IsNewObject;
     BOOLEAN IsSecured;
     BOOLEAN PublishDriveLetter = FALSE;
+    BOOLEAN AccessChecked = FALSE;
     NTSTATUS Status, RealStatus, ChargeStatus;
     PVOID FoundObject = Object;
 
@@ -2135,7 +2141,8 @@ ObInsertObject(
                                      Object,
                                      AccessState,
                                      &Context,
-                                     &FoundObject);
+                                     &FoundObject,
+                                     &AccessChecked);
 
         if (NT_SUCCESS(Status) && FoundObject != Object)
         {
@@ -2259,6 +2266,7 @@ ObInsertObject(
                                      (ObjectCreateInfo != NULL) ?
                                      ObjectCreateInfo->Attributes : 0,
                                      &Context,
+                                     AccessChecked,
                                      (Header->Flags & OB_FLAG_KERNEL_MODE) ?
                                      KernelMode : UserMode,
                                      NewObject,

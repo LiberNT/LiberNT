@@ -145,7 +145,7 @@ ObWaitForMultipleObjects(
         {
             for (Earlier = 0; Earlier < Other; ++Earlier)
             {
-                if (Objects[Earlier] == Objects[Other])
+                if (WaitObjects[Earlier] == WaitObjects[Other])
                 {
                     Status = STATUS_INVALID_PARAMETER_MIX;
                     break;

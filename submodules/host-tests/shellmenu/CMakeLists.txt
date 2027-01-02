@@ -8,7 +8,7 @@ COPYRIGHT:   Copyright 2026 LiberNT
 enable_language(CXX)
 
 # The socket headers collide with those of the host, and no menu needs them
-foreach(Case key items tracking drawing)
+foreach(Case key items tracking tracker drawing merged)
     host_c_test(NAME shellmenu.${Case} SOURCE t_${Case}.cpp
         SOURCES guids.c ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/uuid/undoc.c
         INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl

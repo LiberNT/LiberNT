@@ -1,0 +1,74 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     fr-FR resources, from the translations of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine fr.po translation
+ */
+
+LANGUAGE LANG_FRENCH, SUBLANG_NEUTRAL
+
+SYSMENU MENU
+{
+    MENUITEM "&Restaurer", 61728
+    MENUITEM "&Déplacer", 61456
+    MENUITEM "Di&mension", 61440
+    MENUITEM "Rédu&ire", 61472
+    MENUITEM "Ma&ximiser", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Fermer\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Restaurer", 61728
+    MENUITEM "&Déplacer", 61456
+    MENUITEM "Di&mension", 61440
+    MENUITEM "Rédu&ire", 61472
+    MENUITEM "Ma&ximiser", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Fermer\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "Sui&vant\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Annuler", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Couper", WM_CUT
+        MENUITEM "C&opier", WM_COPY
+        MENUITEM "Co&ller", WM_PASTE
+        MENUITEM "&Supprimer", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "&Tout sélectionner", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Erreur"
+    IDS_MDI_MOREWINDOWS "&Plus de fenêtres..."
+    IDS_STRING_OK, "OK"
+    IDS_STRING_CANCEL, "Annuler"
+    IDS_STRING_ABORT, "A&bandonner"
+    IDS_STRING_RETRY, "Ré&péter"
+    IDS_STRING_IGNORE, "&Ignorer"
+    IDS_STRING_YES, "&Oui"
+    IDS_STRING_NO, "&Non"
+    IDS_STRING_CLOSE, "&Fermer"
+    IDS_STRING_HELP, "Aide"
+    IDS_STRING_TRYAGAIN, "&Réessayer"
+    IDS_STRING_CONTINUE, "&Continuer"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Sélection de fenêtre"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL /* defined in mdi.h */
+    DEFPUSHBUTTON   "OK", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Annuler", IDCANCEL, 120, 100, 35, 14
+END

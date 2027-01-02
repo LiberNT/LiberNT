@@ -1741,6 +1741,135 @@ SectionUnusedCache(void)
 
 static
 void
+SectionUnusedRepurposed(void)
+{
+    static MI_FILE_OPS OwnedOps = { .Read = OwnedRead, .Write = OwnedWrite, .Release = OwnedRelease };
+    enum { Files = 40, Pages = 2 };
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE A;
+    OWNED_FILE Owned[Files];
+    PMI_SEGMENT Segment[Files];
+    ULONG Taken[TEST_FRAMES(512)];
+    ULONG64 Base = 0;
+    NTSTATUS Status;
+    ULONG Count = 0;
+    ULONG Held;
+    ULONG i;
+
+    memset(Owned, 0, sizeof(Owned));
+    WorldCreate(&World, TEST_FRAMES(512), 1, 1000);
+    World.System.UnusedSegmentLimit = 65536;
+    SpaceCreate(&World, 0, &A);
+
+    for (i = 0; i < Files; i++)
+    {
+        FileCreate(&Owned[i].File, Pages * 4096);
+        CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, Pages * 4096, MI_PROT_READWRITE, &OwnedOps,
+                                         &Owned[i], NULL, 0, &Segment[i])));
+    }
+
+    CHECK(NT_SUCCESS(Map(&A, Segment[0], &Base, 0, 0, MI_PROT_READWRITE)));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 0x1000, 0xD1127)));
+    CHECK(NT_SUCCESS(MiUnmapView(&A, Base)));
+    MiSegmentDereference(Segment[0]);
+    for (i = 1; i < Files; i++)
+    {
+        CHECK(NT_SUCCESS(MiSegmentMakeResident(Segment[i], 0, Pages * 4096)));
+        MiSegmentDereference(Segment[i]);
+    }
+
+    CHECK(World.System.UnusedSegmentCount == Files);
+    CHECK(MiSegmentTrimUnused(&World.System) == 0);
+
+    while (MI_ATOMIC_READ64(&World.System.Pfn.Repurposed) < Files &&
+           (Taken[Count] = MiPfnAllocatePage(&World.System.Pfn, TEST_ANY_FRAME)) != MI_FRAME_INVALID)
+        Count++;
+    CHECK(MI_ATOMIC_READ64(&World.System.Pfn.Repurposed) == Files);
+
+    for (i = 0, Held = 0; i < Files; i++)
+        Held += MiSegmentHoldsFrames(Segment[i]);
+    CHECK(MiSegmentTrimUnused(&World.System) == Files - Held);
+    CHECK(World.System.UnusedSegmentCount == Held);
+
+    while ((Taken[Count] = MiPfnAllocatePage(&World.System.Pfn, TEST_ANY_FRAME)) != MI_FRAME_INVALID)
+        Count++;
+    CHECK(MiSegmentTrimUnused(&World.System) == Held - 1);
+    CHECK(World.System.UnusedSegmentCount == 1 && Segment[0]->State == MI_SEGMENT_UNUSED);
+    for (i = 0; i < Files; i++)
+        CHECK(Owned[i].Released == (i != 0));
+
+    while (Count != 0)
+        MiPfnFreePage(&World.System.Pfn, Taken[--Count]);
+
+    CHECK(MiSegmentTryReference(Segment[0]));
+    CHECK(NT_SUCCESS(Map(&A, Segment[0], &Base, 0, 0, MI_PROT_READWRITE)));
+    CHECK(UserRead64(&World, 0, Base + 0x1000, &Status) == 0xD1127);
+    CHECK(NT_SUCCESS(MiUnmapView(&A, Base)));
+    MiSegmentDereference(Segment[0]);
+    CHECK(MiSegmentPurgeUnused(&World.System, ~0u) == 1);
+    CHECK(*(ULONG64 *)(Owned[0].File.Data + 0x1000) == 0xD1127);
+    CHECK(IsListEmpty(&World.System.SegmentList));
+
+    SpaceDestroy(&World, 0, &A);
+    WorldExpectClean(&World, TEST_FRAMES(512));
+    for (i = 0; i < Files; i++)
+        FileDestroy(&Owned[i].File);
+    WorldDestroy(&World);
+}
+
+static
+void
+SectionUnusedLowMemory(void)
+{
+    static MI_FILE_OPS OwnedOps = { .Read = OwnedRead, .Write = OwnedWrite, .Release = OwnedRelease };
+    enum { Files = 1500 };
+    TEST_WORLD World;
+    OWNED_FILE *Owned = calloc(Files, sizeof(*Owned));
+    PMI_SEGMENT Segment;
+    ULONG Trimmed;
+    ULONG i;
+
+    WorldCreate(&World, TEST_FRAMES(4096), 1, 8000);
+    World.System.UnusedSegmentLimit = 65536;
+
+    for (i = 0; i < Files; i++)
+    {
+        FileCreate(&Owned[i].File, 4096);
+        CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 4096, MI_PROT_READWRITE, &OwnedOps,
+                                         &Owned[i], NULL, 0, &Segment)));
+        CHECK(NT_SUCCESS(MiSegmentMakeResident(Segment, 0, 4096)));
+        MiSegmentDereference(Segment);
+    }
+
+    World.System.LowMemoryPages = MiPfnAvailablePages(&World.System.Pfn);
+    CHECK(MiSegmentTrimUnused(&World.System) == 0);
+    CHECK(World.System.UnusedSegmentCount == Files);
+
+    World.System.LowMemoryPages++;
+    Trimmed = MiSegmentTrimUnused(&World.System);
+    CHECK(Trimmed != 0 && Trimmed < Files);
+    CHECK(World.System.UnusedSegmentCount == Files - Trimmed);
+    for (i = 0; i < Files; i++)
+        CHECK(Owned[i].Released == (i < Trimmed));
+
+    World.System.LowMemoryPages = 0;
+    CHECK(MiSegmentTrimUnused(&World.System) == 0);
+
+    World.System.LowMemoryPages = ~0ULL;
+    for (i = 0; i < Files && World.System.UnusedSegmentCount != 0; i++)
+        CHECK(MiSegmentTrimUnused(&World.System) != 0);
+    CHECK(World.System.UnusedSegmentCount == 0);
+    CHECK(IsListEmpty(&World.System.SegmentList));
+
+    WorldExpectClean(&World, TEST_FRAMES(4096));
+    for (i = 0; i < Files; i++)
+        FileDestroy(&Owned[i].File);
+    WorldDestroy(&World);
+    free(Owned);
+}
+
+static
+void
 SectionCloseWhenUnused(void)
 {
     static MI_FILE_OPS OwnedOps = { .Read = OwnedRead, .Write = OwnedWrite, .Release = OwnedRelease };
@@ -3495,6 +3624,8 @@ TestSection(void)
     SectionViewOutlivesOwner();
     SectionUnusedCache();
     SectionUnusedNeedsFrames();
+    SectionUnusedRepurposed();
+    SectionUnusedLowMemory();
     SectionCloseWhenUnused();
     SectionFramelessReleaseDeferred();
     SectionViewProtection();

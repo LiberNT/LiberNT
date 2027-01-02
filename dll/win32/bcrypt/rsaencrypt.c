@@ -16,7 +16,7 @@
 
 #define RSA_PADDING_FLAGS (BCRYPT_PAD_NONE | BCRYPT_PAD_PKCS1 | BCRYPT_PAD_OAEP)
 
-static NTSTATUS
+NTSTATUS
 RsaConvertError(SYMCRYPT_ERROR Error)
 {
     switch (Error)

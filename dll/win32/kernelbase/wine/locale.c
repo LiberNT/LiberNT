@@ -4207,6 +4207,34 @@ done:
 }
 
 
+#ifdef __LIBERNT__
+static BOOL is_weightless( WCHAR ch, DWORD flags, UINT except )
+{
+    BYTE script = get_char_weights( ch, except ).script;
+
+    if (script == SCRIPT_UNSORTABLE) return ch != 0;
+    if (script == SCRIPT_NONSPACE_MARK) return !!(flags & NORM_IGNORENONSPACE);
+    return script >= SCRIPT_PUNCTUATION && script <= SCRIPT_SYMBOL_6 && (flags & NORM_IGNORESYMBOLS);
+}
+
+/* the null characters have no weight in a sort key, but a search has to find them at the same place */
+static BOOL compare_nulls( DWORD flags, UINT except, const WCHAR *src, int srclen, const WCHAR *value, int valuelen )
+{
+    int i = 0, j = 0, src_count, value_count;
+
+    for (;;)
+    {
+        for (src_count = 0; i < srclen && src[i]; i++) if (!is_weightless( src[i], flags, except )) src_count++;
+        for (value_count = 0; j < valuelen && value[j]; j++) if (!is_weightless( value[j], flags, except )) value_count++;
+        if ((i < srclen) != (j < valuelen)) return FALSE;
+        if (i == srclen) return TRUE;
+        if (src_count != value_count) return FALSE;
+        i++;
+        j++;
+    }
+}
+#endif
+
 /* implementation of FindNLSStringEx */
 static int find_substring( const struct sortguid *sortid, DWORD flags, const WCHAR *src, int srclen,
                            const WCHAR *value, int valuelen, int *reslen )
@@ -4220,12 +4248,25 @@ static int find_substring( const struct sortguid *sortid, DWORD flags, const WCH
     BYTE case_mask = 0x3f;
     UINT except = sortid->except;
     const WCHAR *compr_tables[8];
+#ifdef __LIBERNT__
+    int trailing = 0, end;
+#endif
 
     compr_tables[0] = NULL;
     if (flags & NORM_IGNORECASE) case_mask &= ~(CASE_UPPER | CASE_SUBSCRIPT);
     if (flags & NORM_IGNOREWIDTH) case_mask &= ~CASE_FULLWIDTH;
     if (flags & NORM_IGNOREKANATYPE) case_mask &= ~CASE_KATAKANA;
     if ((flags & NORM_LINGUISTIC_CASING) && except && sortid->ling_except) except = sortid->ling_except;
+
+#ifdef __LIBERNT__
+    while (trailing < valuelen && is_weightless( value[valuelen - trailing - 1], flags, except )) trailing++;
+    if (trailing == valuelen)
+    {
+        if (reslen) *reslen = 0;
+        return (flags & (FIND_FROMEND | FIND_ENDSWITH)) ? srclen : 0;
+    }
+    valuelen -= trailing;
+#endif
 
     init_sortkey_state( &s, flags, srclen, primary, sizeof(primary) );
 
@@ -4238,14 +4279,25 @@ static int find_substring( const struct sortguid *sortid, DWORD flags, const WCH
 
     for (start = 0; start < srclen; start++)
     {
+#ifdef __LIBERNT__
+        if (is_weightless( src[start], flags, except )) continue;
+        s.key_primary.len = s.key_diacritic.len = s.key_case.len = s.key_special.len = 0;
+        s.key_extra[0].len = s.key_extra[1].len = s.key_extra[2].len = s.key_extra[3].len = 0;
+        s.primary_pos = 0;
+#endif
         pos = start;
         for (len = start + 1; len <= srclen; len++)
         {
             while (pos < len && s.primary_pos <= val.key_primary.len)
             {
                 while (pos < len && !s.key_primary.len)
+#ifdef __LIBERNT__
+                    pos += append_weights( sortid, flags, src + start, srclen - start, pos - start,
+                                           case_mask, except, compr_tables, &s, TRUE );
+#else
                     pos += append_weights( sortid, flags, src, srclen, pos,
                                            case_mask, except, compr_tables, &s, TRUE );
+#endif
 
                 if (s.primary_pos + s.key_primary.len > val.key_primary.len ||
                     memcmp( primary, val.key_primary.buf + s.primary_pos, s.key_primary.len ))
@@ -4271,6 +4323,15 @@ static int find_substring( const struct sortguid *sortid, DWORD flags, const WCH
 
             if (compare_sortkeys( &s.key_special, &val.key_special, FALSE )) goto next;
 
+#ifdef __LIBERNT__
+            if (!compare_nulls( flags, except, src + start, pos - start, value, valuelen )) goto next;
+            for (end = pos, i = 0; i < trailing && end < srclen && is_weightless( src[end], flags, except ); i++) end++;
+            pos = end;
+            if (flags & FIND_ENDSWITH) while (end < srclen && is_weightless( src[end], flags, except )) end++;
+            if (end < srclen && ((flags & FIND_ENDSWITH) || (!is_weightless( src[end], flags, except ) &&
+                                 get_char_weights( src[end], except ).script == SCRIPT_NONSPACE_MARK))) goto next;
+#endif
+
             found = start;
             foundlen = pos - start;
             len = srclen;  /* no need to continue checking longer strings */
@@ -4288,8 +4349,12 @@ static int find_substring( const struct sortguid *sortid, DWORD flags, const WCH
 
     if (found != -1)
     {
+#ifdef __LIBERNT__
+        if (reslen) *reslen = foundlen;
+#else
         if ((flags & FIND_ENDSWITH) && found + foundlen != srclen) found = -1;
         else if (reslen) *reslen = foundlen;
+#endif
     }
     free_sortkey_state( &s );
     free_sortkey_state( &val );
@@ -5669,6 +5734,9 @@ INT WINAPI DECLSPEC_HOTPATCH FindNLSStringEx( const WCHAR *locale, DWORD flags, 
                                               int srclen, const WCHAR *value, int valuelen, int *found,
                                               NLSVERSIONINFO *version, void *reserved, LPARAM handle )
 {
+#ifdef __LIBERNT__
+    const DWORD find_flags = FIND_STARTSWITH | FIND_ENDSWITH | FIND_FROMSTART | FIND_FROMEND;
+#endif
     const struct sortguid *sortid;
     int pos;
 
@@ -5680,11 +5748,25 @@ INT WINAPI DECLSPEC_HOTPATCH FindNLSStringEx( const WCHAR *locale, DWORD flags, 
     if (reserved) FIXME( "unexpected reserved value\n" );
     if (handle) FIXME( "unexpected handle\n" );
 
+#ifdef __LIBERNT__
+    if (!src || srclen < -1 || !value || valuelen < -1)
+#else
     if (!src || !srclen || srclen < -1 || !value || !valuelen || valuelen < -1)
+#endif
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return -1;
     }
+#ifdef __LIBERNT__
+    if ((flags & ~(find_flags | NORM_IGNORECASE | NORM_IGNORENONSPACE | NORM_IGNORESYMBOLS | LINGUISTIC_IGNORECASE |
+                   LINGUISTIC_IGNOREDIACRITIC | NORM_IGNOREKANATYPE | NORM_IGNOREWIDTH | NORM_LINGUISTIC_CASING)) ||
+        ((flags & find_flags) & ((flags & find_flags) - 1)))
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return -1;
+    }
+    if (!(flags & find_flags)) flags |= FIND_FROMSTART;
+#endif
     if (!(sortid = get_language_sort( locale ))) return -1;
 
     if (srclen == -1) srclen = lstrlenW(src);
@@ -7381,7 +7463,14 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsDBCSLeadByteEx( UINT codepage, BYTE testchar )
 BOOL WINAPI DECLSPEC_HOTPATCH IsNormalizedString( NORM_FORM form, const WCHAR *str, INT len )
 {
     BOOLEAN res;
+#ifdef __LIBERNT__
+    NTSTATUS status = RtlIsNormalizedString( form, str, len, &res );
+
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND) status = STATUS_INVALID_PARAMETER;
+    if (!set_ntstatus( status )) res = FALSE;
+#else
     if (!set_ntstatus( RtlIsNormalizedString( form, str, len, &res ))) res = FALSE;
+#endif
     return res;
 }
 
@@ -7815,6 +7904,11 @@ INT WINAPI DECLSPEC_HOTPATCH NormalizeString(NORM_FORM form, const WCHAR *src, I
     {
     case STATUS_OBJECT_NAME_NOT_FOUND:
         status = STATUS_INVALID_PARAMETER;
+#ifdef __LIBERNT__
+        /* fall through */
+    case STATUS_INVALID_PARAMETER:
+        dst_len = 0;
+#endif
         break;
     case STATUS_BUFFER_TOO_SMALL:
     case STATUS_NO_UNICODE_TRANSLATION:

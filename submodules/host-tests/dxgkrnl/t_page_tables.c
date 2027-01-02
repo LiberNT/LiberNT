@@ -36,8 +36,8 @@ static LONG Transactions, OuterTransactions, OtherFlushes, BlockedWaits, FlushOw
 static BOOLEAN BackingClear, OtherWaits, PagingSupported;
 static LONG Holds;
 static ULONG IdleCalls, Releases, Batches, Waits, Updates, Flushes;
-static BOOLEAN Retired;
-static NTSTATUS IdleStatus;
+static BOOLEAN Retired, Unsignaled;
+static NTSTATUS IdleStatus, BatchStatus;
 static VOID (*HeldPoint)(VOID);
 static VOID (*RacingPoint)(VOID);
 
@@ -178,7 +178,9 @@ DxgkPagingExecuteBatch(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE d, CONST DXGKRNL_PAGI
         Flushes += Operations[i].Type == DxgkPagingOpFlushTlb;
     }
     *OutFenceId = PAGING_FENCE;
-    return STATUS_SUCCESS;
+    if (OutQueued != NULL)
+        *OutQueued = NT_SUCCESS(BatchStatus) && !Unsignaled;
+    return BatchStatus;
 }
 
 NTSTATUS
@@ -472,6 +474,42 @@ TestCompletedUpdate(BOOLEAN Restart, BOOLEAN Queued)
     Delete(Table);
 }
 
+/* The update needed several packets: the last ones wrote nothing and so signal nothing, or failed after the first ones were queued */
+static VOID
+TestPartlyQueuedUpdate(NTSTATUS Result)
+{
+    static DXGKRNL_DEVICE Owned;
+    static volatile LONG64 Counter;
+    DXGK_GPUVA_FLUSH_SIGNAL Signal = { &Owned, 1, &Counter, 0 };
+    PDXGKRNL_GPUVA_PAGE_TABLE Table = Create(1, PlaceMapped);
+    NTSTATUS Status;
+
+    Owned.ProcessRecord = &Process;
+    Owned.Adapter = &Adapter;
+    Owned.hMiniportDevice = &Device;
+    Adapter.GpuMmuCaps.PageTableUpdateRequireAddressSpaceIdle = TRUE;
+    Process.PageTableUpdatePending = TRUE;
+    Process.PageTableUpdateEnd = PAGE_SIZE;
+    PagingSupported = Unsignaled = TRUE;
+    IdleStatus = STATUS_SUCCESS;
+    BatchStatus = Result;
+    IdleCalls = Releases = Batches = Waits = Updates = Flushes = 0;
+    Holds = 0;
+    Retired = FALSE;
+    Status = DxgkpGpuVaFlushPageTableUpdatesOnce(&Process, &Owned, &Signal);
+    HOST_CHECK_MSG(Status == Result, "the update returned %#x, not %#x", Status, Result);
+    HOST_CHECK_MSG(Retired && Waits == 1, "the update %#x waited %u times for the packets that were queued", Result, Waits);
+    HOST_CHECK_MSG(Counter == 0 && Signal.FenceValue == 0, "the update %#x promises fence value %u, which nothing signals", Result, (unsigned)Signal.FenceValue);
+    HOST_CHECK(Releases == 1 && Holds == 0 && Process.PageTableFenceId == 0);
+    HOST_CHECK_MSG(Process.PageTableUpdatePending == !NT_SUCCESS(Result) && Table->InitialUpdatePending == !NT_SUCCESS(Result),
+                   "the table of the update %#x is %ssent again", Result, Table->InitialUpdatePending ? "" : "not ");
+    PagingSupported = Unsignaled = FALSE;
+    BatchStatus = STATUS_SUCCESS;
+    Process.PageTableUpdatePending = FALSE;
+    Adapter.GpuMmuCaps.PageTableUpdateRequireAddressSpaceIdle = FALSE;
+    Delete(Table);
+}
+
 int
 main(void)
 {
@@ -486,5 +524,7 @@ main(void)
     TestCompletedUpdate(TRUE, FALSE);
     TestCompletedUpdate(FALSE, TRUE);
     TestCompletedUpdate(TRUE, TRUE);
+    TestPartlyQueuedUpdate(STATUS_SUCCESS);
+    TestPartlyQueuedUpdate(STATUS_INVALID_PARAMETER);
     return HOST_CHECK_DONE();
 }

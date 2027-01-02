@@ -15,6 +15,9 @@
 #define COBJMACROS
 #include "objbase.h"
 #include "wine/debug.h"
+#ifdef __LIBERNT__
+#include <libernt/capialgid.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(msisip);
 
@@ -250,7 +253,11 @@ static BOOL begin_digest(SIP_SUBJECTINFO *info, const char *oid, ALG_ID *alg, HC
         SetLastError(TRUST_E_SUBJECT_FORM_UNKNOWN);
         return FALSE;
     }
+#ifdef __LIBERNT__
+    if (!(*alg = CapiAlgIdFromOid(oid)) || GET_ALG_CLASS(*alg) != ALG_CLASS_HASH)
+#else
     if (!(*alg = CertOIDToAlgId(oid)) || GET_ALG_CLASS(*alg) != ALG_CLASS_HASH)
+#endif
     {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;

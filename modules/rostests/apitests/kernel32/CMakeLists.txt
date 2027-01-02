@@ -23,6 +23,7 @@ list(APPEND SOURCE
     FileInformationClasses.c
     FileOperations.c
     FinalPathDevices.c
+    FindNLSStringEx.c
     FormatLimits.c
     MemoryAndTopology.c
     FileMappingAccess.c
@@ -38,6 +39,7 @@ list(APPEND SOURCE
     ProcessImageAlias.c
     ProcessPrograms.c
     RaiseExceptionRecord.c
+    ReplaceFile.c
     RtlActCtxParameters.c
     StartupFunctions.c
     SyncObjectParameters.c
@@ -162,6 +164,7 @@ list(APPEND SOURCE
     PipeTransactMoreData.c
     PipeZeroLengthRead.c
     WaitNamedPipeName.c
+    WTSGetServiceSessionId.c
     DefaultActCtx.c
     DeleteFileCase.c
     DeleteFileOpenHandle.c
@@ -213,6 +216,7 @@ list(APPEND SOURCE
     GetLocaleInfo.c
     GetBinaryType.c
     GetModuleFileName.c
+    GetPersistedRegistryLocationW.c
     GetNumberOfConsoleMouseButtons.c
     GetNumaNodeProcessorMaskEx.c
     GetOsSafeBootMode.c
@@ -260,6 +264,7 @@ list(APPEND SOURCE
     LoaderLock.c
     PagingFileOpen.c
     ChildProcessPolicy.c
+    ClosedFileCache.c
     ProcessMitigationPolicy.c
     PriorityBoost.c
     WakePriority.c
@@ -301,6 +306,7 @@ list(APPEND SOURCE
     MultiByteToWideChar.c
     NamedPipeClientComputerName.c
     NlsStringApis.c
+    NormalizationForms.c
     NulDevice.c
     NumaApis.c
     PerfConsumer.c

@@ -630,8 +630,8 @@ HdaCodecAttach(const HDACODEC_HOST *Host, const HDACODEC_IDENTITY *Identity, HDA
     hda_set_device_id(&codec->afg, Identity->DeviceId);
     hda_set_revision_id(&codec->afg, Identity->RevisionId);
     hda_set_stepping_id(&codec->afg, Identity->SteppingId);
-    hda_set_subvendor_id(&codec->afg, (uint16_t)Identity->SubsystemId);
-    hda_set_subdevice_id(&codec->afg, (uint16_t)(Identity->SubsystemId >> 16));
+    hda_set_subvendor_id(&codec->afg, (uint16_t)(Identity->SubsystemId >> 16));
+    hda_set_subdevice_id(&codec->afg, (uint16_t)Identity->SubsystemId);
     hda_set_subsystem_id(&codec->afg, Identity->SubsystemId);
     hda_set_node_type(&codec->afg, HDA_PARAM_FCT_GRP_TYPE_NODE_TYPE_AUDIO);
     hda_set_stripes_mask(&codec->afg, Identity->StripesMask ? Identity->StripesMask : 1);

@@ -273,35 +273,6 @@ HRESULT WINAPI SHCreateDefClassObject(
 }
 
 /**************************************************************************
- *  CStartMenuDummy
- */
-class CStartMenuDummy :
-    public CComCoClass<CStartMenuDummy, &CLSID_StartMenu>,
-    public CComObjectRootEx<CComMultiThreadModelNoCS>
-{
-private:
-    CStartMenuDummy();
-    virtual ~CStartMenuDummy();
-
-public:
-    DECLARE_REGISTRY_RESOURCEID(IDR_STARTMENU)
-
-    class _CreatorClass
-    {
-    public:
-        static STDMETHODIMP CreateInstance(void *pv, REFIID riid, LPVOID *ppv)
-        {
-            if (ppv == NULL)
-                return E_POINTER;
-            *ppv = NULL;
-            if (pv != NULL)
-                return CLASS_E_NOAGGREGATION;
-            return RSHELL_CStartMenu_CreateInstance(riid, ppv);
-        }
-    };
-};
-
-/**************************************************************************
  *  CShell32Module
  */
 class CShell32Module : public CComModule
@@ -335,11 +306,10 @@ BEGIN_OBJECT_MAP(ObjectMap)
     OBJECT_ENTRY(CLSID_DesktopWallpaper, CDesktopWallpaper)
     OBJECT_ENTRY(CLSID_CopyToMenu, CCopyToMenu)
     OBJECT_ENTRY(CLSID_MoveToMenu, CMoveToMenu)
-    OBJECT_ENTRY(CLSID_StartMenu, CStartMenuDummy)
-    OBJECT_ENTRY(CLSID_MenuBandSite, CMenuSite)
-    OBJECT_ENTRY(CLSID_MenuBand, CMenuBand)
-    OBJECT_ENTRY(CLSID_MenuDeskBar, CMenuDeskBar)
-    OBJECT_ENTRY(CLSID_MergedFolder, CMergedFolder)
+    OBJECT_ENTRY(CLSID_MenuBandSite, CMenuBandSite)
+    OBJECT_ENTRY(CLSID_MenuBand, CShellMenuBand)
+    OBJECT_ENTRY(CLSID_MenuDeskBar, CMenuPopupBar)
+    OBJECT_ENTRY(CLSID_MergedFolder, CMergedShellFolder)
     OBJECT_ENTRY(CLSID_ExeDropHandler, CExeDropHandler)
     OBJECT_ENTRY(CLSID_UserNotification, CUserNotification)
     OBJECT_ENTRY(CLSID_ACLCustomMRU, CACLCustomMRU)
