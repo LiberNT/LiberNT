@@ -402,7 +402,8 @@ W32kFillCaptionButtons(
         DWM_PROP_CAPTION_MAXIMIZE,
         DWM_PROP_CAPTION_MINIMIZE,
     };
-    ULONG_PTR State = W32kFrameProperty(Window, DWM_PROP_CAPTION_STATE);
+    /* The property of a 32-bit program comes sign-extended */
+    ULONG State = (ULONG)W32kFrameProperty(Window, DWM_PROP_CAPTION_STATE);
     ULONG_PTR Row = W32kFrameProperty(Window, DWM_PROP_CAPTION_ROW);
     ULONG_PTR Span;
     PRECTL Button;
@@ -410,7 +411,7 @@ W32kFillCaptionButtons(
 
     C_ASSERT(DWM_CAPTION_BUTTON_CLOSE == 0 && DWM_CAPTION_BUTTON_MAXIMIZE == 1 && DWM_CAPTION_BUTTON_MINIMIZE == 2);
 
-    if (!(State & DWM_CAPTION_STATE_VALID) || State > MAXULONG || Row == 0)
+    if (!(State & DWM_CAPTION_STATE_VALID) || Row == 0)
         return;
     for (Index = 0; Index < DWM_CAPTION_BUTTONS; Index++)
     {
