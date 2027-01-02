@@ -15,7 +15,7 @@ TestDesktop(PCSTR When)
     WINDOWINFO Info = { sizeof(Info) };
     POINT Point = { 10, 20 };
     HMONITOR Monitor = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
-    RECT Virtual, Rect;
+    RECT Virtual, Rect = { 0 };
 
     ok(GetMonitorInfoW(Monitor, &Main), "%s: GetMonitorInfoW failed: %lu\n", When, GetLastError());
     SetRect(&Virtual, 0, 0, GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
@@ -61,19 +61,17 @@ START_TEST(DesktopWindowRect)
 {
     DISPLAY_DEVICEW Device = { sizeof(Device) };
     DEVMODEW Start = { 0 };
+    BOOL Found = FALSE;
     DWORD i;
 
-    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    ok(SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != NULL, "The DPI awareness could not be set: %lu\n",
+       GetLastError());
     TestDesktop("as it is");
 
     Start.dmSize = sizeof(Start);
-    for (i = 0; EnumDisplayDevicesW(NULL, i, &Device, 0); i++)
-    {
-        if ((Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) && !(Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE))
-            break;
-        Device.cb = sizeof(Device);
-    }
-    if (GetSystemMetrics(SM_CMONITORS) != 2 || !EnumDisplaySettingsW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Start))
+    for (i = 0; !Found && EnumDisplayDevicesW(NULL, i, &Device, 0); i++)
+        Found = (Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) && !(Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE);
+    if (!Found || GetSystemMetrics(SM_CMONITORS) != 2 || !EnumDisplaySettingsW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Start))
     {
         skip("the desktop does not have two monitors\n");
         return;
