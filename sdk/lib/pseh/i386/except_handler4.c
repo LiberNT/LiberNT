@@ -5,10 +5,15 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
+/* Without this RtlUnwind is an import, which assembler code cannot call by its name */
+#define _NTSYSTEM_
+#define WIN32_NO_STATUS
 #include <windef.h>
 #include <winbase.h>
 #include <excpt.h>
 #include <intrin.h>
+#define NTOS_MODE_USER
+#include <ndk/rtltypes.h>
 
 /* The level of code outside every __try block of its function */
 #define EH4_OUTSIDE (-2)
@@ -35,7 +40,7 @@ typedef struct _EH4_FRAME
 {
     PEXCEPTION_POINTERS Pointers;
     EXCEPTION_REGISTRATION_RECORD Link;
-    ULONG_PTR EncodedScopeTable;
+    uintptr_t EncodedScopeTable;
     LONG Level;
     ULONG SavedEbp;
 } EH4_FRAME;
@@ -47,12 +52,12 @@ C_ASSERT(FIELD_OFFSET(EH4_FRAME, SavedEbp) - FIELD_OFFSET(EH4_FRAME, Link) == 16
 typedef struct _EH4_UNWIND_GUARD
 {
     EXCEPTION_REGISTRATION_RECORD Link;
-    const ULONG_PTR *Cookie;
+    const uintptr_t *Cookie;
     PEXCEPTION_REGISTRATION_RECORD Unwinding;
     LONG StopLevel;
 } EH4_UNWIND_GUARD;
 
-extern ULONG_PTR __security_cookie;
+extern uintptr_t __security_cookie;
 
 /* An image without the buffer security code gets some constant in place of the cookie */
 #pragma comment(linker, "/alternatename:___security_cookie=__except_handler4")
@@ -134,7 +139,7 @@ static
 const EH4_SCOPE *
 Eh4Scopes(
     _In_ const EH4_FRAME *Frame,
-    _In_ const ULONG_PTR *Cookie)
+    _In_ const uintptr_t *Cookie)
 {
     return ((const EH4_SCOPE_TABLE *)(Frame->EncodedScopeTable ^ *Cookie))->Scopes;
 }
@@ -152,7 +157,7 @@ Eh4UnwindCollided(
 VOID
 __cdecl
 _except_handler4_local_unwind(
-    _In_ const ULONG_PTR *Cookie,
+    _In_ const uintptr_t *Cookie,
     _In_ PEXCEPTION_REGISTRATION_RECORD Registration,
     _In_ LONG StopLevel)
 {
