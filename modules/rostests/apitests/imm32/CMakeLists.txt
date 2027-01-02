@@ -13,6 +13,7 @@ list(APPEND SOURCE
     ImeProperty.c
     imcc.c
     ImmDisableLegacyIME.c
+    ImmDisableTextFrameService.c
     ImmEnumInputContext.c
     ImmExports.c
     ImmGetImeInfoEx.c
@@ -22,6 +23,7 @@ list(APPEND SOURCE
     KLID.c
     PrivateImmExports.c
     StatusWindowNotify.c
+    UiWindowLayoutChange.c
     testlist.c
     resource.rc)
 

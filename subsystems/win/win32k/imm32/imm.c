@@ -53,6 +53,7 @@ struct ime
     HKL hkl;
     HMODULE module;
     BOOL builtin;
+    const struct text_services *services; /* of a builtin one that hands input to text services */
     struct list entry;
 
     IMEINFO info;
@@ -93,9 +94,16 @@ struct imc
     BOOL initialized;
     BOOL activating; /* ImmActivateLayout runs, on the default input context */
 
+    BOOL leaving; /* the input method that leaves the input context may lock it */
+    BOOL creating_text_store; /* or destroying it, text services lock the input context to do so */
+
         HIMC            handle;
         DWORD           dwLock;
-        INPUTCONTEXT    IMC;
+        union
+        {
+            INPUTCONTEXT    IMC;
+            INPUTCONTEXTDX  text_services_context;
+        };
 
     struct ime *ime;
     UINT vkey;
@@ -397,7 +405,7 @@ static BOOL WINAPI init_ole32_funcs( INIT_ONCE *once, void *param, void **contex
     return TRUE;
 }
 
-static void imm_coinit_thread(void)
+void imm_coinit_thread(void)
 {
     struct coinit_spy *spy;
     HRESULT hr;
@@ -584,6 +592,14 @@ BOOL WINAPI ImmLoadIME( HKL hkl )
         ime->pImeProcessKey = (void *)ImeProcessKey;
         ime->pImeGetRegisterWordStyle = (void *)ImeGetRegisterWordStyle;
         ime->pImeGetImeMenuItems = (void *)ImeGetImeMenuItems;
+        if ((ime->services = get_text_services()))
+        {
+            ime->pImeConfigure = text_services_configure;
+            ime->pImeToAsciiEx = text_services_to_ascii_ex;
+            ime->pImeProcessKey = text_services_process_key;
+            ime->pImeSetCompositionString = text_services_set_composition_string;
+            ime->pNotifyIME = text_services_notify_ime;
+        }
     }
     else
     {
@@ -615,6 +631,14 @@ BOOL WINAPI ImmLoadIME( HKL hkl )
 
     ime->hkl = hkl;
     if (!ime->pImeInquire( &ime->info, buffer, 0 )) goto failed;
+    if (ime->services)
+    {
+        DWORD error = GetLastError();
+        IMEINFO info;
+
+        if (ime->services->CtfImeInquireExW( &info, buffer, 0, hkl ) != S_OK) goto failed;
+        SetLastError( error );
+    }
     if (ime->builtin) set_builtin_ime_caps( &ime->info, LOWORD(hkl) );
 
     if (ime_is_unicode( ime )) lstrcpynW( ime->ui_class, buffer, ARRAY_SIZE(ime->ui_class) );
@@ -732,13 +756,28 @@ static INPUTCONTEXT *ime_find_input_context( struct ime *ime, HIMC himc )
     return &entry->context;
 }
 
+static void ime_select( struct ime *ime, HIMC himc, BOOL select )
+{
+    if (!ime->services || !text_services_active()) ime->pImeSelect( himc, select );
+    else ime->services->CtfImeSelectEx( himc, select, ime->hkl );
+}
+
+static LRESULT ime_escape( struct ime *ime, HIMC himc, UINT code, void *data )
+{
+    if (!ime->services || !text_services_active()) return ime->pImeEscape( himc, code, data );
+    return ime->services->CtfImeEscapeEx( himc, code, data, ime->hkl );
+}
+
 static void imc_release_ime( struct imc *imc, struct ime *ime )
 {
+    BOOL leaving = imc->leaving;
     INPUTCONTEXT *ctx;
 
     if (imc->ui_hwnd) DestroyWindow( imc->ui_hwnd );
     imc->ui_hwnd = NULL;
-    ime->pImeSelect( imc->handle, FALSE );
+    imc->leaving = TRUE;
+    ime_select( ime, imc->handle, FALSE );
+    imc->leaving = leaving;
 
     if ((ctx = ime_find_input_context( ime, imc->handle ))) *ctx = imc->IMC;
     ime_release( ime );
@@ -753,6 +792,7 @@ static struct ime *imc_select_ime( struct imc *imc )
     DWORD init = 0, eudc = imc->IMC.fdwConversion & IME_CMODE_EUDC;
     LOGFONTW font;
 
+    if (imc->leaving) return NULL;
     if ((ime = imc->ime))
     {
         if (ime->hkl == hkl) return ime;
@@ -780,7 +820,7 @@ static struct ime *imc_select_ime( struct imc *imc )
             imc->IMC.fdwInit = (imc->IMC.fdwInit & ~(INIT_COMPFORM | INIT_LOGFONT)) | init;
         }
 
-        imc->ime->pImeSelect( imc->handle, TRUE );
+        ime_select( imc->ime, imc->handle, TRUE );
     }
 
     return imc->ime;
@@ -834,6 +874,8 @@ static BOOL free_input_context_data( HIMC hIMC )
 
     TRACE( "Destroying %p\n", hIMC );
 
+    data->creating_text_store = TRUE;
+    if (data->text_services_context.hCtfImeContext) get_text_services()->CtfImeDestroyInputContext( hIMC );
     if ((ime = data->ime)) imc_release_ime( data, ime );
 
     ImmDestroyIMCC( data->IMC.hCompStr );
@@ -920,8 +962,6 @@ static void IMM_FreeAllImmHkl(void)
     }
 }
 
-static DWORD text_services_tls = TLS_OUT_OF_INDEXES;
-
 BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
 {
     TRACE( "instance %p, reason %lx, reserved %p\n", instance, reason, reserved );
@@ -929,10 +969,10 @@ BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
     switch (reason)
     {
     case DLL_PROCESS_ATTACH:
-        if ((text_services_tls = TlsAlloc()) == TLS_OUT_OF_INDEXES) return FALSE;
+        if (!text_services_attach()) return FALSE;
         if (!User32InitializeImmEntryTable( IMM_INIT_MAGIC ))
         {
-            TlsFree( text_services_tls );
+            text_services_detach();
             return FALSE;
         }
         imm32_module = instance;
@@ -946,11 +986,25 @@ BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
         if (reserved) break;
         IMM_FreeThreadData();
         IMM_FreeAllImmHkl();
-        TlsFree( text_services_tls );
+        text_services_detach();
         break;
     }
 
     return TRUE;
+}
+
+static BOOL is_own_context( struct imc *imc )
+{
+    return NtUserQueryInputContext( imc->handle, NtUserInputContextThreadId ) == GetCurrentThreadId();
+}
+
+static void create_text_store( struct imc *imc )
+{
+    if (imc->creating_text_store || imc->text_services_context.hCtfImeContext || !text_services_active()) return;
+    if (!is_own_context( imc )) return;
+    imc->creating_text_store = TRUE;
+    get_text_services()->CtfImeCreateInputContext( imc->handle );
+    imc->creating_text_store = FALSE;
 }
 
 /***********************************************************************
@@ -967,10 +1021,18 @@ BOOL WINAPI ImmSetActiveContext(HWND hwnd, HIMC himc, BOOL activate)
         return FALSE;
 
     imm_coinit_thread();
+    if (activate) text_services_activate();
 
     if (data)
     {
         if (activate) data->IMC.hWnd = hwnd;
+        create_text_store( data );
+    }
+    if (text_services_active() && (!data || is_own_context( data )))
+        get_text_services()->CtfImeSetActiveContextAlways( himc, activate, hwnd, GetKeyboardLayout( 0 ) );
+
+    if (data)
+    {
         if ((ime = imc_select_ime( data ))) ime->pImeSetActiveContext( himc, activate );
     }
 
@@ -1342,23 +1404,23 @@ LRESULT WINAPI ImmEscapeA( HKL hkl, HIMC himc, UINT code, void *data )
     if (!(ime = ime_acquire( hkl ))) return 0;
 
     if (!EscapeRequiresWA( code ) || !ime_is_unicode( ime ) || !data)
-        ret = ime->pImeEscape( himc, code, data );
+        ret = ime_escape( ime, himc, code, data );
     else
     {
         WCHAR buffer[81]; /* largest required buffer should be 80 */
         if (code == IME_ESC_SET_EUDC_DICTIONARY)
         {
             MultiByteToWideChar( CP_ACP, 0, data, -1, buffer, 81 );
-            ret = ime->pImeEscape( himc, code, buffer );
+            ret = ime_escape( ime, himc, code, buffer );
         }
         else if (code == IME_ESC_HANJA_MODE)
         {
             buffer[MultiByteToWideChar( CP_ACP, 0, data, IsDBCSLeadByte( *(BYTE *)data ) ? 2 : 1, buffer, 80 )] = 0;
-            ret = ime->pImeEscape( himc, code, buffer );
+            ret = ime_escape( ime, himc, code, buffer );
         }
         else
         {
-            ret = ime->pImeEscape( himc, code, buffer );
+            ret = ime_escape( ime, himc, code, buffer );
             WideCharToMultiByte( CP_ACP, 0, buffer, -1, data, 80, NULL, NULL );
         }
     }
@@ -1380,23 +1442,23 @@ LRESULT WINAPI ImmEscapeW( HKL hkl, HIMC himc, UINT code, void *data )
     if (!(ime = ime_acquire( hkl ))) return 0;
 
     if (!EscapeRequiresWA( code ) || ime_is_unicode( ime ) || !data)
-        ret = ime->pImeEscape( himc, code, data );
+        ret = ime_escape( ime, himc, code, data );
     else
     {
         char buffer[81]; /* largest required buffer should be 80 */
         if (code == IME_ESC_SET_EUDC_DICTIONARY)
         {
             WideCharToMultiByte( CP_ACP, 0, data, -1, buffer, 81, NULL, NULL );
-            ret = ime->pImeEscape( himc, code, buffer );
+            ret = ime_escape( ime, himc, code, buffer );
         }
         else if (code == IME_ESC_HANJA_MODE)
         {
             buffer[WideCharToMultiByte( CP_ACP, 0, data, 1, buffer, 80, NULL, NULL )] = 0;
-            ret = ime->pImeEscape( himc, code, buffer );
+            ret = ime_escape( ime, himc, code, buffer );
         }
         else
         {
-            ret = ime->pImeEscape( himc, code, buffer );
+            ret = ime_escape( ime, himc, code, buffer );
             MultiByteToWideChar( CP_ACP, 0, buffer, -1, data, 80 );
         }
     }
@@ -3201,6 +3263,7 @@ INPUTCONTEXT *WINAPI ImmLockIMC( HIMC himc )
     }
     if (imc->dwLock < GMEM_LOCKCOUNT) imc->dwLock++;
 
+    create_text_store( imc );
     imc_select_ime( imc );
     return &imc->IMC;
 }
@@ -3384,7 +3447,7 @@ DWORD WINAPI ImmProcessKey( HWND hwnd, HKL hkl, UINT vkey, LPARAM lparam, DWORD 
     struct imc *imc;
     struct ime *ime;
     BYTE state[256];
-    BOOL ret;
+    DWORD ret;
 
     TRACE( "hwnd %p, hkl %p, vkey %#x, lparam %#Ix, unknown %#lx\n", hwnd, hkl, vkey, lparam, unknown );
 
@@ -3395,19 +3458,11 @@ DWORD WINAPI ImmProcessKey( HWND hwnd, HKL hkl, UINT vkey, LPARAM lparam, DWORD 
 
     GetKeyboardState( state );
 
-    ret = ime->pImeProcessKey( imc->handle, vkey, lparam, state );
+    ret = ime->pImeProcessKey( imc->handle, vkey, lparam, state ) ? IPHK_PROCESSBYIME : 0;
     imc->vkey = ret ? vkey : VK_PROCESSKEY;
+    if (text_services_process_hotkey( imc->handle, vkey, lparam )) ret |= IPHK_HOTKEY;
 
-    return ret ? IPHK_PROCESSBYIME : 0;
-}
-
-/***********************************************************************
-*		ImmDisableTextFrameService(IMM32.@)
-*/
-BOOL WINAPI ImmDisableTextFrameService(DWORD idThread)
-{
-    FIXME("Stub\n");
-    return FALSE;
+    return ret;
 }
 
 /***********************************************************************
@@ -3593,7 +3648,7 @@ LRESULT WINAPI __wine_ime_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         {
             HWND default_hwnd = ImmGetDefaultIMEWnd(0);
             if (!default_hwnd || hwnd == default_hwnd)
-                imm_couninit_thread(TRUE);
+                CtfImmLastEnabledWndDestroy(FALSE);
         }
         return TRUE;
 
@@ -3620,24 +3675,6 @@ LRESULT WINAPI __wine_ime_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         return DefWindowProcA(hwnd, msg, wparam, lparam);
     else
         return DefWindowProcW(hwnd, msg, wparam, lparam);
-}
-
-/***********************************************************************
- *      CtfImmIsCiceroEnabled (IMM32.@)
- */
-BOOL WINAPI CtfImmIsCiceroEnabled(void)
-{
-    FIXME("(): stub\n");
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return FALSE;
-}
-
-/***********************************************************************
- *      CtfImmIsCiceroStartedInThread (IMM32.@)
- */
-BOOL WINAPI CtfImmIsCiceroStartedInThread(void)
-{
-    return TlsGetValue( text_services_tls ) != NULL;
 }
 
 /***********************************************************************
@@ -3678,14 +3715,6 @@ BOOL WINAPI CtfImmLeaveCoInitCountSkipMode(void)
     if (!spy || !spy->skip_count) return FALSE;
     spy->skip_count--;
     return TRUE;
-}
-
-/***********************************************************************
- *      CtfImmSetCiceroStartInThread (IMM32.@)
- */
-void WINAPI CtfImmSetCiceroStartInThread(BOOL started)
-{
-    TlsSetValue( text_services_tls, (void *)(UINT_PTR)!!started );
 }
 
 /***********************************************************************
