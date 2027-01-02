@@ -797,6 +797,7 @@ W32kReplayMenuMouse(
         {
             RemoveEntryList(&Entry->Link);
             InsertTailList(&TargetQueue->Input->Messages, &Entry->Link);
+            W32kKeyStateChanged();
         }
         W32kWakeQueue(TargetQueue, Entry->WakeBit);
     }

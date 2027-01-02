@@ -276,7 +276,7 @@
 @ stdcall GetAltTabInfoA(long long ptr ptr long)
 @ stdcall GetAltTabInfoW(long long ptr ptr long)
 @ stdcall GetAncestor(long long) NtUserGetAncestor
-@ stdcall GetAsyncKeyState(long) NtUserGetAsyncKeyState
+@ stdcall GetAsyncKeyState(long) W32kClientGetAsyncKeyState
 @ stdcall GetAutoRotationState(ptr) NtUserGetAutoRotationState
 @ stdcall GetAwarenessFromDpiAwarenessContext(long)
 @ stdcall GetCapture()
@@ -351,7 +351,7 @@
 @ stdcall GetKeyboardType(long) NtUserGetKeyboardType
 @ stdcall GetKeyNameTextA(long ptr long)
 @ stdcall GetKeyNameTextW(long ptr long) NtUserGetKeyNameText
-@ stdcall GetKeyState(long) NtUserGetKeyState
+@ stdcall GetKeyState(long) W32kClientGetKeyState
 @ stdcall GetLastActivePopup(long)
 @ stdcall GetLastInputInfo(ptr)
 @ stdcall GetLayeredWindowAttributes(long ptr ptr ptr) NtUserGetLayeredWindowAttributes

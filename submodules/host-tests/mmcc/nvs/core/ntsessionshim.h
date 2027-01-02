@@ -25,7 +25,9 @@
 #define InterlockedDecrement(p) __sync_sub_and_fetch((p), 1)
 #define InterlockedCompareExchange(p, n, o) MI_ATOMIC_CAS32(p, n, o)
 #define InterlockedExchange(p, n) __atomic_exchange_n(p, n, __ATOMIC_SEQ_CST)
-#define InterlockedAnd(p, n) __atomic_fetch_and(p, n, __ATOMIC_SEQ_CST)
+#define ReadULongAcquire(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define WriteULongRelease(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
+#define InterlockedAnd(p, n) (MiSessionTestLeaving(), __atomic_fetch_and(p, n, __ATOMIC_SEQ_CST))
 #define PspSetProcessFlag(p, f) __atomic_fetch_or(&(p)->Flags, f, __ATOMIC_SEQ_CST)
 #define MI_PROCESS_OF(p) ((PMI_PROCESS)(p)->Vm.VmWorkingSetList)
 
@@ -61,13 +63,17 @@ typedef struct _SESSION_TEST_UNLOAD
 extern PMI_SYSTEM MiSessionTestSystem;
 extern SESSION_TEST_UNLOAD MiSessionTestUnload;
 extern _Thread_local PEPROCESS MiSessionTestCurrent;
+extern volatile LONG MiSessionTestLockCount;
+extern VOID (*MiSessionTestLeaveHook)(VOID);
 extern volatile LONG MiSessionTestAllocations;
 extern volatile LONG MiSessionTestFailAllocate;
 extern LCID PsDefaultThreadLocaleId, PsDefaultSystemLocaleId;
 
+/* Runs where a process has left its session and may not have joined the next one yet */
+static inline VOID MiSessionTestLeaving(VOID) { if (MiSessionTestLeaveHook != NULL) MiSessionTestLeaveHook(); }
 static inline PEPROCESS PsGetCurrentProcess(VOID) { return MiSessionTestCurrent; }
 static inline VOID KeInitializeGuardedMutex(KGUARDED_MUTEX *Lock) { MI_MUTEX_INIT(Lock); }
-static inline VOID KeAcquireGuardedMutex(KGUARDED_MUTEX *Lock) { MI_MUTEX_ACQUIRE(Lock); }
+static inline VOID KeAcquireGuardedMutex(KGUARDED_MUTEX *Lock) { MI_MUTEX_ACQUIRE(Lock); InterlockedIncrement(&MiSessionTestLockCount); }
 static inline VOID KeReleaseGuardedMutex(KGUARDED_MUTEX *Lock) { MI_MUTEX_RELEASE(Lock); }
 static inline PLIST_ENTRY RemoveHeadList(PLIST_ENTRY Head)
 {

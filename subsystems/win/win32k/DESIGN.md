@@ -194,6 +194,13 @@ documented calls.
   procedure acts on. `DefWindowProc` answers every other message with 0
   without a system call, so a case added to `W32kDefWindowProc` needs its
   message in that list; the procedure asserts when the two disagree.
+- `GetKeyState` and `GetAsyncKeyState` keep what they have read in the calling
+  thread's `TEB.Win32ClientInfo` (`W32K_KEY_CACHE`).
+  `W32K_USER_SYSTEM_INFO.KeyStateGeneration` says whether it still holds: code
+  that changes a key state, the foreground, a queue's windows or its waiting
+  key and button messages calls `W32kKeyStateChanged` under the exclusive user
+  lock. A new reason for a key to read differently needs that call as well.
+
 
 ### Display
 

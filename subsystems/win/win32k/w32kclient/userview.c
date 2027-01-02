@@ -100,6 +100,101 @@ W32kClientSystemInfo(VOID)
     return &((const W32K_USER_SHARED_MEMORY *)(ULONG_PTR)Info->UserHandles)->System;
 }
 
+/* The cached states of the calling thread, emptied when a key state changed; NULL when none may be kept */
+static
+PW32K_KEY_CACHE
+W32kClientKeyCache(
+    PLONG Generation)
+{
+    const W32K_USER_SYSTEM_INFO *System = W32kClientSystemInfo();
+    PW32K_KEY_CACHE Cache;
+
+    *Generation = System != NULL ? ReadAcquire(&System->KeyStateGeneration) : 0;
+    if (*Generation == 0)
+        return NULL;
+    Cache = (PW32K_KEY_CACHE)((PUCHAR)NtUserGetThreadInfo() + W32K_KEY_CACHE_OFFSET);
+    if (Cache->Generation != *Generation)
+    {
+        RtlZeroMemory(Cache->States, sizeof(Cache->States));
+        Cache->Generation = *Generation;
+    }
+    return Cache;
+}
+
+static
+VOID
+W32kClientCacheKey(
+    PW32K_KEY_CACHE Cache,
+    LONG Generation,
+    UCHAR Vk,
+    UCHAR Kind,
+    UCHAR State)
+{
+    ULONG Slot = Vk % W32K_KEY_CACHE_SIZE;
+
+    /* A hook that ran inside the call may have emptied the cache for a newer generation */
+    if (Cache == NULL || Cache->Generation != Generation)
+        return;
+    if (Cache->Keys[Slot] != Vk)
+        Cache->States[Slot] = 0;
+    Cache->Keys[Slot] = Vk;
+    Cache->States[Slot] = (Cache->States[Slot] & ~Kind) | State;
+}
+
+SHORT
+WINAPI
+W32kClientGetKeyState(
+    INT Vk)
+{
+    PW32K_KEY_CACHE Cache;
+    LONG Generation;
+    SHORT State;
+    UCHAR Entry;
+
+    if (Vk < 0 || Vk > 0xff)
+        return NtUserGetKeyState(Vk);
+    Cache = W32kClientKeyCache(&Generation);
+    if (Cache != NULL && Cache->Keys[Vk % W32K_KEY_CACHE_SIZE] == Vk)
+    {
+        Entry = Cache->States[Vk % W32K_KEY_CACHE_SIZE];
+        if (Entry & W32K_KEY_CACHE_STATE)
+            return (SHORT)(((Entry & W32K_KEY_CACHE_STATE_DOWN) ? 0xff80 : 0) |
+                           ((Entry & W32K_KEY_CACHE_STATE_TOGGLED) ? 0x0001 : 0));
+    }
+    State = NtUserGetKeyState(Vk);
+    W32kClientCacheKey(Cache, Generation, (UCHAR)Vk,
+                       W32K_KEY_CACHE_STATE | W32K_KEY_CACHE_STATE_DOWN | W32K_KEY_CACHE_STATE_TOGGLED,
+                       W32K_KEY_CACHE_STATE | ((State & 0x8000) ? W32K_KEY_CACHE_STATE_DOWN : 0) |
+                       ((State & 0x0001) ? W32K_KEY_CACHE_STATE_TOGGLED : 0));
+    return State;
+}
+
+/* The first read takes the "pressed since the last call" bit: until the key moves again only the held bit is left */
+SHORT
+WINAPI
+W32kClientGetAsyncKeyState(
+    INT Vk)
+{
+    PW32K_KEY_CACHE Cache;
+    LONG Generation;
+    SHORT State;
+    UCHAR Entry;
+
+    if (Vk < 0 || Vk > 0xff)
+        return NtUserGetAsyncKeyState(Vk);
+    Cache = W32kClientKeyCache(&Generation);
+    if (Cache != NULL && Cache->Keys[Vk % W32K_KEY_CACHE_SIZE] == Vk)
+    {
+        Entry = Cache->States[Vk % W32K_KEY_CACHE_SIZE];
+        if (Entry & W32K_KEY_CACHE_ASYNC)
+            return (Entry & W32K_KEY_CACHE_ASYNC_DOWN) ? (SHORT)0x8000 : 0;
+    }
+    State = NtUserGetAsyncKeyState(Vk);
+    W32kClientCacheKey(Cache, Generation, (UCHAR)Vk, W32K_KEY_CACHE_ASYNC | W32K_KEY_CACHE_ASYNC_DOWN,
+                       W32K_KEY_CACHE_ASYNC | ((State & 0x8000) ? W32K_KEY_CACHE_ASYNC_DOWN : 0));
+    return State;
+}
+
 static
 const VOID *
 W32kClientHeapPointer(
