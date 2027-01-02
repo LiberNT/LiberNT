@@ -527,6 +527,9 @@ search_lfind.c
     stdio_getws.c
     stdio_getws_secure.c
     stdio_wide_transfer.c
+    stdio_puts.c
+    stdio_putws.c
+    stdio_puts_text.c
     stdio_buffering.c
     stdio_file_reopen.c
     stdio_nolock_narrow.c
