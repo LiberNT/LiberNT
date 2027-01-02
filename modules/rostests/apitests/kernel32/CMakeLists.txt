@@ -62,6 +62,7 @@ list(APPEND SOURCE
     NamedPipeAttribute.c
     ObjectCreation.c
     OfferVirtualMemory.c
+    OOBEComplete.c
     PackageInfo.c
     BackupSemanticsAccess.c
     FileSecurityCache.c

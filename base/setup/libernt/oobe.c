@@ -1716,6 +1716,7 @@ wWinMain(
         return OOBE_SKIPPED;
     if (!ComponentsOnly && IsUnattendedFirstBoot())
     {
+        EndOobeInProgress();
         InstallUnattendedComponents();
         return OOBE_SKIPPED;
     }
