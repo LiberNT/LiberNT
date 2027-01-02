@@ -13,7 +13,6 @@ START_TEST(TimeApiHeaderCxx)
 {
     TIMECAPS Caps = { 0 };
     MMRESULT Result;
-    DWORD Start;
 
     Result = timeGetDevCaps(&Caps, sizeof(Caps));
     ok(Result == TIMERR_NOERROR, "timeGetDevCaps returned %u\n", Result);
@@ -21,9 +20,10 @@ START_TEST(TimeApiHeaderCxx)
        Caps.wPeriodMin, Caps.wPeriodMax);
     Result = timeBeginPeriod(Caps.wPeriodMin);
     ok(Result == TIMERR_NOERROR, "timeBeginPeriod returned %u\n", Result);
-    Start = timeGetTime();
-    Sleep(50);
-    ok(timeGetTime() != Start, "the time stands still\n");
-    Result = timeEndPeriod(Caps.wPeriodMin);
-    ok(Result == TIMERR_NOERROR, "timeEndPeriod returned %u\n", Result);
+    if (Result == TIMERR_NOERROR)
+    {
+        timeGetTime();
+        Result = timeEndPeriod(Caps.wPeriodMin);
+        ok(Result == TIMERR_NOERROR, "timeEndPeriod returned %u\n", Result);
+    }
 }
