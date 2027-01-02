@@ -230,11 +230,6 @@ KiPublishSystemTimeWithBaseline(
     InterlockedIncrement64((volatile LONG64 *)&Shared->TimeUpdateLock);
 }
 
-/*
- * Whether the interrupted code was running in user mode. The program counter
- * answers it without the kernel having to know how any one architecture lays
- * out a trap frame.
- */
 FORCEINLINE
 BOOLEAN
 KiWasInUserMode(
@@ -243,7 +238,7 @@ KiWasInUserMode(
     if (TrapFrame == NULL)
         return FALSE;
 
-    return KeGetTrapFramePc(TrapFrame) < (ULONG_PTR)MM_SYSTEM_RANGE_START;
+    return KiIsUserModeTrap(TrapFrame);
 }
 
 /*
