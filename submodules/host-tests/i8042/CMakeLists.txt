@@ -22,6 +22,7 @@ host_c_test(NAME i8042.mouse_dpc_concurrent SOURCE t_mouse_dpc_concurrent.c LIBS
 host_c_test(NAME input.kbdhid_consumed SOURCE t_kbdhid_consumed.c OPTIONS -ftrivial-auto-var-init=pattern)
 host_c_test(NAME input.kbdhid_indicators SOURCE t_kbdhid_indicators.c)
 host_c_test(NAME input.kbdhid_leds SOURCE t_kbdhid_leds.c)
+host_c_test(NAME input.kbdhid_lock_lamps SOURCE t_kbdhid_lock_lamps.c)
 host_c_test(NAME input.kbdhid_repeat_stop SOURCE t_kbdhid_repeat_stop.c)
 host_c_test(NAME input.hid_create_status SOURCE t_hid_create_status.c)
 host_c_test(NAME input.hid_create_status_mouse SOURCE t_hid_create_status.c DEFINES HID_MOUSE)
