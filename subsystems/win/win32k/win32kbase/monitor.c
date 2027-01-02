@@ -2611,6 +2611,7 @@ W32kLoadStoredLayout(
     BOOLEAN Attached;
     BOOLEAN Valid;
     DEVMODEW Full;
+    ULONG Returning = 0;
     ULONG Count;
     ULONG Index;
 
@@ -2618,6 +2619,15 @@ W32kLoadStoredLayout(
     ASSERT(Layout->Count != 0);
 
     Count = W32kQueryConnectedDisplays(Layout, Numbers, RTL_NUMBER_OF(Numbers));
+    /* Each display is asked for once, before any leaves or joins the layout */
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (W32kFindLayoutDisplay(Layout, Numbers[Index]) == Layout->Count &&
+            W32kStoredDisplayAttach(Numbers[Index], &Attached) && Attached)
+        {
+            Numbers[Returning++] = Numbers[Index];
+        }
+    }
     for (Index = 0; Index < Layout->Count; Index++)
     {
         Display = &Layout->Displays[Index];
@@ -2643,13 +2653,9 @@ W32kLoadStoredLayout(
         if (Layout->Displays[Index].Detached)
             W32kRemoveLayoutDisplay(Layout, Index);
     }
-    for (Index = 0; Index < Count && Layout->Count < RTL_NUMBER_OF(Layout->Displays); Index++)
+    for (Index = 0; Index < Returning && Layout->Count < RTL_NUMBER_OF(Layout->Displays); Index++)
     {
-        if (W32kFindLayoutDisplay(Layout, Numbers[Index]) < Layout->Count ||
-            !W32kStoredDisplayAttach(Numbers[Index], &Attached) || !Attached)
-        {
-            continue;
-        }
+        ASSERT(W32kFindLayoutDisplay(Layout, Numbers[Index]) == Layout->Count);
         Display = &Layout->Displays[Layout->Count++];
         RtlZeroMemory(Display, sizeof(*Display));
         Display->Number = Numbers[Index];
