@@ -522,6 +522,10 @@ search_lfind.c
     stdio_char_wide.c
     stdio_char_text.c
     stdio_character_transfer.c
+    stdio_gets.c
+    stdio_gets_secure.c
+    stdio_getws.c
+    stdio_getws_secure.c
     stdio_wide_transfer.c
     stdio_buffering.c
     stdio_file_reopen.c
