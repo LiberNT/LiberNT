@@ -247,6 +247,104 @@ CleanupDirs(VOID)
         RemoveTree(LogDir);
 }
 
+static VOID
+CheckSettingHelp(PCSTR Usage, PCSTR Heading, PCSTR Control, PCSTR Other, PCSTR Help, PCSTR WithValue, PCSTR Setting)
+{
+    CMD_RESULT ControlResult, OtherResult, First, Second;
+    CHAR Expected[FILEOPS_OUTPUT_SIZE];
+
+    if (!RunCmd(Control, NULL, &ControlResult) || !RunCmd(Other, NULL, &OtherResult) ||
+        !RunCmd(Help, NULL, &First) || !RunCmd(WithValue, NULL, &Second))
+        return;
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
+    {
+        ok(strstr(ControlResult.Out, Usage) || !strncmp(ControlResult.Out, Heading, strlen(Heading)),
+           "%s did not show its help: %s\n", Control, ControlResult.Out);
+    }
+    else
+    {
+        ok(*ControlResult.Out != ANSI_NULL, "%s printed no localized help\n", Control);
+    }
+    ok(!*ControlResult.Err && ControlResult.Exit == 1, "%s returned %lu, stderr %s\n",
+       Control, ControlResult.Exit, ControlResult.Err);
+    ok(strcmp(ControlResult.Out, OtherResult.Out) != 0, "%s and %s printed the same help\n", Control, Other);
+    ok(!strcmp(First.Out, ControlResult.Out), "%s: stdout %s, expected %s\n", Help,
+       wine_dbgstr_a(First.Out), wine_dbgstr_a(ControlResult.Out));
+    ok(!*First.Err && First.Exit == 1, "%s returned %lu, stderr %s\n", Help, First.Exit, First.Err);
+    if (FAILED(StringCbPrintfA(Expected, sizeof(Expected), "%s%s", ControlResult.Out, Setting)))
+    {
+        ok(FALSE, "The %s help output was too long\n", Control);
+        return;
+    }
+    ok(!strcmp(Second.Out, Expected), "%s: stdout %s, expected %s\n", WithValue,
+       wine_dbgstr_a(Second.Out), wine_dbgstr_a(Expected));
+    ok(!*Second.Err && !Second.Exit, "%s returned %lu, stderr %s\n", WithValue, Second.Exit, Second.Err);
+}
+
+START_TEST(prompt)
+{
+    if (!SetupDirs("prompt"))
+        return;
+
+    CheckCmd("prompt $P$G&set PROMPT", NULL, "PROMPT=$P$G\r\n", "", 0);
+    CheckCmd("prompt $p$g $s&set PROMPT", NULL, "PROMPT=$p$g $s\r\n", "", 0);
+    CheckCmd("prompt A  B  C&set PROMPT", NULL, "PROMPT=A  B  C\r\n", "", 0);
+    CheckCmd("prompt X\tY&set PROMPT", NULL, "PROMPT=X\tY\r\n", "", 0);
+    CheckCmd("prompt one,two&set PROMPT", NULL, "PROMPT=one,two\r\n", "", 0);
+    CheckCmd("prompt one=two&set PROMPT", NULL, "PROMPT=one=two\r\n", "", 0);
+    CheckCmd("prompt \"a b\"&set PROMPT", NULL, "PROMPT=\"a b\"\r\n", "", 0);
+    CheckCmd("prompt \"text\" suffix&set PROMPT", NULL, "PROMPT=\"text\" suffix\r\n", "", 0);
+    CheckCmd("prompt \"\"&set PROMPT", NULL, "PROMPT=\"\"\r\n", "", 0);
+    CheckCmd("prompt=abc&set PROMPT", NULL, "PROMPT=abc\r\n", "", 0);
+    CheckCmd("prompt ==abc&set PROMPT", NULL, "PROMPT=abc\r\n", "", 0);
+    CheckCmd("prompt =  spaces here &set PROMPT", NULL, "PROMPT=spaces here \r\n", "", 0);
+    CheckCmd("prompt /q&set PROMPT", NULL, "PROMPT=/q\r\n", "", 0);
+    CheckCmd("prompt /a /b&set PROMPT", NULL, "PROMPT=/a /b\r\n", "", 0);
+    CheckCmd("prompt C:/place&set PROMPT", NULL, "PROMPT=C:/place\r\n", "", 0);
+    CheckCmd("prompt initial&prompt&if defined PROMPT echo present", NULL, "", "", 0);
+    CheckCmd("prompt initial&prompt ;&if defined PROMPT echo present", NULL, "", "", 0);
+    CheckCmd("prompt initial&prompt =&if defined PROMPT echo present", NULL, "", "", 0);
+    CheckCmd("prompt ;,= A B&set PROMPT", NULL, "PROMPT=A B\r\n", "", 0);
+    CheckCmd("prompt \"x /?\"&set PROMPT", NULL, "PROMPT=\"x /?\"\r\n", "", 0);
+    CheckSettingHelp("PROMPT [text]", "PROMPT sets the command-line prompt.", "prompt /?", "path /?",
+                     "prompt /?", "prompt initial&prompt x /?&set PROMPT", "PROMPT=initial\r\n");
+    CheckSettingHelp("PROMPT [text]", "PROMPT sets the command-line prompt.", "prompt /?", "path /?",
+                     "prompt / ?", "prompt initial&prompt x / ?&set PROMPT", "PROMPT=initial\r\n");
+    CleanupDirs();
+}
+
+START_TEST(path)
+{
+    if (!SetupDirs("path"))
+        return;
+
+    CheckCmd("path C:\\one;D:\\two&path", NULL, "PATH=C:\\one;D:\\two\r\n", "", 0);
+    CheckCmd("path C:\\one;&path", NULL, "PATH=C:\\one;\r\n", "", 0);
+    CheckCmd("path ;D:\\two&path", NULL, "PATH=;D:\\two\r\n", "", 0);
+    CheckCmd("path C:\\a b&path", NULL, "PATH=C:\\a b\r\n", "", 0);
+    CheckCmd("path \"C:\\a b\";D:\\two&path", NULL, "PATH=\"C:\\a b\";D:\\two\r\n", "", 0);
+    CheckCmd("path initial&path ;&path", NULL, "PATH=(null)\r\n", "", 0);
+    CheckCmd("path initial&path ;;&path", NULL, "PATH=(null)\r\n", "", 0);
+    CheckCmd("path initial&path ;;;&path", NULL, "PATH=(null)\r\n", "", 0);
+    CheckCmd("path initial&path =&path", NULL, "PATH=initial\r\nPATH=initial\r\n", "", 0);
+    CheckCmd("path ==abc&path", NULL, "PATH=abc\r\n", "", 0);
+    CheckCmd("path =  spaces here &path", NULL, "PATH=spaces here \r\n", "", 0);
+    CheckCmd("path /&path", NULL, "PATH=/\r\n", "", 0);
+    CheckCmd("path /q&path", NULL, "PATH=/q\r\n", "", 0);
+    CheckCmd("path /a /b&path", NULL, "PATH=/a /b\r\n", "", 0);
+    CheckCmd("path C:/place&path", NULL, "PATH=C:/place\r\n", "", 0);
+    CheckCmd("path X, Y&path", NULL, "PATH=X, Y\r\n", "", 0);
+    CheckCmd("path X=Y&path", NULL, "PATH=X=Y\r\n", "", 0);
+    CheckCmd("path initial&path ; , =;&path", NULL, "PATH=(null)\r\n", "", 0);
+    CheckCmd("path ,;x&path", NULL, "PATH=;x\r\n", "", 0);
+    CheckCmd("path \"x /?\"&path", NULL, "PATH=\"x /?\"\r\n", "", 0);
+    CheckSettingHelp("PATH [[drive:]path", "PATH displays or changes the cmd search path.", "path /?", "prompt /?",
+                     "path /?", "path initial&path x /?&path", "PATH=initial\r\n");
+    CheckSettingHelp("PATH [[drive:]path", "PATH displays or changes the cmd search path.", "path /?", "prompt /?",
+                     "path / ?", "path initial&path x / ?&path", "PATH=initial\r\n");
+    CleanupDirs();
+}
+
 START_TEST(copy)
 {
     CHAR Expected[(MAX_PATH + 16) * 11];
