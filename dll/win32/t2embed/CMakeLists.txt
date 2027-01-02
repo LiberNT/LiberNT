@@ -3,7 +3,9 @@ add_definitions(-D__WINESRC__)
 spec2def(t2embed.dll t2embed.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    eot.c
     main.c
+    sfnt.c
     ${CMAKE_CURRENT_BINARY_DIR}/t2embed_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/t2embed.def)
 
