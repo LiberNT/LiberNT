@@ -212,7 +212,11 @@ BOOL WCMD_print_volume_information(const WCHAR *);
 RETURN_CODE WCMD_assoc(const WCHAR *, BOOL);
 RETURN_CODE WCMD_call(WCHAR *command);
 RETURN_CODE WCMD_choice(WCHAR *);
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_clear_screen(WCHAR *args);
+#else
 RETURN_CODE WCMD_clear_screen(void);
+#endif
 RETURN_CODE WCMD_color(void);
 RETURN_CODE WCMD_copy(WCHAR *);
 RETURN_CODE WCMD_create_dir(WCHAR *);
@@ -221,7 +225,11 @@ RETURN_CODE WCMD_directory(WCHAR *);
 RETURN_CODE WCMD_echo(const WCHAR *);
 RETURN_CODE WCMD_endlocal(void);
 void WCMD_enter_paged_mode(const WCHAR *);
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_exit(const WCHAR *args);
+#else
 RETURN_CODE WCMD_exit(void);
+#endif
 BOOL WCMD_get_fullpath(const WCHAR *, SIZE_T, WCHAR *, WCHAR **);
 RETURN_CODE WCMD_give_help(WCHAR *args);
 RETURN_CODE WCMD_goto(void);
@@ -252,7 +260,11 @@ RETURN_CODE WCMD_setshow_date(void);
 RETURN_CODE WCMD_setshow_default(const WCHAR *args);
 RETURN_CODE WCMD_setshow_env(WCHAR *command);
 RETURN_CODE WCMD_setshow_path(const WCHAR *args);
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_setshow_prompt(const WCHAR *args);
+#else
 RETURN_CODE WCMD_setshow_prompt(void);
+#endif
 #ifdef __LIBERNT__
 RETURN_CODE WCMD_setshow_time(const WCHAR *args);
 #else
@@ -262,9 +274,17 @@ RETURN_CODE WCMD_shift(const WCHAR *args);
 RETURN_CODE WCMD_start(WCHAR *args);
 RETURN_CODE WCMD_title(const WCHAR *);
 RETURN_CODE WCMD_type(WCHAR *);
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_verify(const WCHAR *args);
+#else
 RETURN_CODE WCMD_verify(void);
+#endif
+#ifdef __LIBERNT__
+RETURN_CODE WCMD_version(const WCHAR *args);
+#else
 RETURN_CODE WCMD_version(void);
-RETURN_CODE WCMD_volume(void);
+#endif
+RETURN_CODE WCMD_volume(WCHAR *args);
 RETURN_CODE WCMD_mklink(WCHAR *args);
 RETURN_CODE WCMD_change_drive(WCHAR drive);
 
@@ -573,4 +593,8 @@ extern WCHAR version_string[];
 #define WCMD_LNT_FILESCOPIED  1147
 #define WCMD_LNT_NOCOPYTOSELF 1148
 #define WCMD_LNT_OVERWRITE_KEYS 1149
+#define WCMD_LNT_PROCESSING     1152
+#define WCMD_LNT_SETLOCALERR    1153
+#define WCMD_LNT_SHIFTERR       1154
+#define WCMD_LNT_PAUSE_PROMPT   1155
 #endif
