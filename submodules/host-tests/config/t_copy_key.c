@@ -69,6 +69,9 @@ static ULONG LocksHeld;
 VOID NTAPI CmpLockRegistryExclusive(VOID) { HOST_CHECK(!LocksHeld++); }
 VOID NTAPI CmpUnlockRegistry(VOID) { HOST_CHECK(!--LocksHeld); }
 
+/* The walk over the open keys below one of them, as cmkeycache.c has it */
+#include "copy_key_walk.h"
+
 /* The Select key: the last known good control set is number 2 */
 static ULONG SavedNumber;
 NTSTATUS NTAPI ZwOpenKey(PHANDLE Handle, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)

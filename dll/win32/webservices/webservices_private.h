@@ -178,6 +178,62 @@ HRESULT channel_get_reader( WS_CHANNEL *, WS_XML_READER ** );
 HRESULT channel_address_message( WS_CHANNEL *, WS_MESSAGE * );
 
 HRESULT parse_url( const WS_STRING *, WS_URL_SCHEME_TYPE *, WCHAR **, USHORT * );
+ULONG encode_base64( const unsigned char *, ULONG, unsigned char * );
+
+void reader_enable_refill( WS_XML_READER * );
+
+struct custom_channel;
+struct custom_listener;
+HRESULT custom_channel_create( WS_CHANNEL_TYPE, const WS_CHANNEL_PROPERTY *, ULONG, struct custom_listener *,
+                               struct custom_channel **, WS_ERROR * );
+void custom_channel_free( struct custom_channel * );
+HRESULT custom_channel_reset( struct custom_channel *, WS_ERROR * );
+HRESULT custom_channel_abort( struct custom_channel *, WS_ERROR * );
+HRESULT custom_channel_open( struct custom_channel *, const WS_ENDPOINT_ADDRESS *, const WS_ASYNC_CONTEXT *, WS_ERROR * );
+HRESULT custom_channel_close( struct custom_channel *, const WS_ASYNC_CONTEXT *, WS_ERROR * );
+HRESULT custom_channel_shutdown( struct custom_channel *, const WS_ASYNC_CONTEXT *, WS_ERROR * );
+HRESULT custom_channel_get_property( struct custom_channel *, WS_CHANNEL_PROPERTY_ID, void *, ULONG, WS_ERROR * );
+HRESULT custom_channel_set_property( struct custom_channel *, WS_CHANNEL_PROPERTY_ID, const void *, ULONG, WS_ERROR * );
+HRESULT custom_channel_write_start( struct custom_channel *, WS_MESSAGE *, const WS_ASYNC_CONTEXT *, WS_ERROR * );
+HRESULT custom_channel_write_end( struct custom_channel *, WS_MESSAGE *, const WS_ASYNC_CONTEXT *, WS_ERROR * );
+HRESULT custom_channel_read_start( struct custom_channel *, WS_MESSAGE *, const WS_ASYNC_CONTEXT *, WS_ERROR * );
+HRESULT custom_channel_read_end( struct custom_channel *, WS_MESSAGE *, const WS_ASYNC_CONTEXT *, WS_ERROR * );
+HRESULT custom_channel_send( struct custom_channel *, WS_MESSAGE *, const WS_MESSAGE_DESCRIPTION *, WS_WRITE_OPTION,
+                             const void *, ULONG, const WS_MESSAGE *, const WS_ASYNC_CONTEXT *, WS_ERROR * );
+HRESULT custom_channel_request( struct custom_channel *, WS_MESSAGE *, const WS_MESSAGE_DESCRIPTION *, WS_WRITE_OPTION,
+                                const void *, ULONG, WS_MESSAGE *, const WS_MESSAGE_DESCRIPTION *, WS_READ_OPTION,
+                                WS_HEAP *, void *, ULONG, const WS_ASYNC_CONTEXT *, WS_ERROR * );
+HRESULT custom_channel_receive( struct custom_channel *, WS_MESSAGE *, const WS_MESSAGE_DESCRIPTION **, ULONG,
+                                WS_RECEIVE_OPTION, WS_READ_OPTION, WS_HEAP *, void *, ULONG, ULONG *,
+                                const WS_ASYNC_CONTEXT *, WS_ERROR * );
+
+HRESULT custom_listener_create( WS_CHANNEL_TYPE, const WS_LISTENER_PROPERTY *, ULONG, struct custom_listener **,
+                                WS_ERROR * );
+void custom_listener_free( struct custom_listener * );
+HRESULT custom_listener_reset( struct custom_listener *, WS_ERROR * );
+HRESULT custom_listener_open( struct custom_listener *, const WS_STRING *, const WS_ASYNC_CONTEXT *, WS_ERROR * );
+HRESULT custom_listener_close( struct custom_listener *, const WS_ASYNC_CONTEXT *, WS_ERROR * );
+HRESULT custom_listener_get_property( struct custom_listener *, WS_LISTENER_PROPERTY_ID, void *, ULONG, WS_ERROR * );
+HRESULT custom_listener_set_property( struct custom_listener *, WS_LISTENER_PROPERTY_ID, const void *, ULONG,
+                                      WS_ERROR * );
+HRESULT custom_listener_create_channel( struct custom_listener *, const void *, ULONG, void **, WS_ERROR * );
+HRESULT custom_listener_accept( struct custom_listener *, struct custom_channel *, const WS_ASYNC_CONTEXT *,
+                                WS_ERROR * );
+struct custom_channel *channel_get_custom( WS_CHANNEL * );
+struct custom_listener *listener_get_custom( WS_LISTENER * );
+
+struct pipe;
+HRESULT pipe_create( struct pipe ** );
+struct pipe *pipe_addref( struct pipe * );
+void pipe_release( struct pipe * );
+void pipe_cancel( struct pipe * );
+ULONGLONG pipe_deadline( ULONG );
+HRESULT pipe_publish( const WS_STRING *, HANDLE *, GUID * );
+HRESULT pipe_connect( struct pipe *, const WS_STRING *, ULONGLONG );
+HRESULT pipe_accept( struct pipe *, const GUID *, HANDLE );
+HRESULT pipe_send( struct pipe *, const void *, ULONG );
+HRESULT pipe_receive( struct pipe *, void *, ULONG, HANDLE, ULONGLONG );
+HRESULT channel_accept_pipe( WS_CHANNEL *, const GUID *, HANDLE, const WS_ASYNC_CONTEXT * );
 
 void free_fault_fields( WS_HEAP *, WS_FAULT * );
 

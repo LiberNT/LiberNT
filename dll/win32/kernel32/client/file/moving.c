@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Win32 Base API
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Renaming, moving and replacing of files
+ * PURPOSE:     Renaming and moving of files
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -339,102 +339,4 @@ PrivMoveFileIdentityW(
         return TRUE;
     BaseSetLastNTError(Status);
     return FALSE;
-}
-
-/*
- * @implemented
- */
-BOOL
-WINAPI
-ReplaceFileW(
-    _In_ LPCWSTR lpReplacedFileName,
-    _In_ LPCWSTR lpReplacementFileName,
-    _In_opt_ LPCWSTR lpBackupFileName,
-    _In_ DWORD dwReplaceFlags,
-    _Reserved_ LPVOID lpExclude,
-    _Reserved_ LPVOID lpReserved)
-{
-    WCHAR Folder[MAX_PATH], Temporary[MAX_PATH];
-    OBJECT_ATTRIBUTES Attributes;
-    FILE_BASIC_INFORMATION Basic;
-    UNICODE_STRING Name;
-    IO_STATUS_BLOCK Io;
-    PCWSTR Aside = lpBackupFileName;
-    HANDLE Replacement;
-    NTSTATUS Status;
-    PWSTR FilePart;
-    DWORD Length;
-
-    if (!lpReplacedFileName || !lpReplacementFileName || lpExclude || lpReserved ||
-        (dwReplaceFlags & ~(REPLACEFILE_WRITE_THROUGH | REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS)))
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    if (!BasepGetNtPath(lpReplacedFileName, &Name, NULL))
-        return FALSE;
-    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    Status = NtQueryAttributesFile(&Attributes, &Basic);
-    RtlFreeUnicodeString(&Name);
-    if (NT_SUCCESS(Status) && (Basic.FileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY)))
-        Status = STATUS_ACCESS_DENIED;
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-
-    /* finds out whether the replacement can be moved before the replaced file goes */
-    if (!BasepGetNtPath(lpReplacementFileName, &Name, NULL))
-        return FALSE;
-    Status = NtOpenFile(&Replacement, GENERIC_READ | GENERIC_WRITE | DELETE | WRITE_DAC | SYNCHRONIZE, &Attributes, &Io,
-                        FILE_SHARE_ALL, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT);
-    RtlFreeUnicodeString(&Name);
-    if (!NT_SUCCESS(Status))
-    {
-        BaseSetLastNTError(Status);
-        return FALSE;
-    }
-    NtClose(Replacement);
-
-    if (!Aside)
-    {
-        Length = GetFullPathNameW(lpReplacedFileName, RTL_NUMBER_OF(Folder), Folder, &FilePart);
-        if (Length == 0)
-            return FALSE;
-        if (Length >= RTL_NUMBER_OF(Folder) || !FilePart)
-        {
-            SetLastError(ERROR_PATH_NOT_FOUND);
-            return FALSE;
-        }
-        *FilePart = UNICODE_NULL;
-        if (!GetTempFileNameW(Folder, L"rf", 0, Temporary))
-            return FALSE;
-        Aside = Temporary;
-    }
-
-    /* TODO: carry the attributes, streams, access list and creation time of the replaced file over */
-    if (!MoveFileExW(lpReplacedFileName, Aside, MOVEFILE_REPLACE_EXISTING))
-    {
-        if (!lpBackupFileName)
-        {
-            Length = GetLastError();
-            DeleteFileW(Temporary);
-            SetLastError(Length);
-        }
-        return FALSE;
-    }
-    if (!MoveFileExW(lpReplacementFileName, lpReplacedFileName,
-                     (dwReplaceFlags & REPLACEFILE_WRITE_THROUGH) ? MOVEFILE_WRITE_THROUGH : 0))
-    {
-        /* with a backup the replaced file keeps that name, else it gets its own back */
-        if (!lpBackupFileName)
-            MoveFileExW(Temporary, lpReplacedFileName, 0);
-        SetLastError(lpBackupFileName ? ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 : ERROR_UNABLE_TO_MOVE_REPLACEMENT);
-        return FALSE;
-    }
-    if (!lpBackupFileName)
-        DeleteFileW(Temporary);
-    return TRUE;
 }

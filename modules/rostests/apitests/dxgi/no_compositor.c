@@ -17,25 +17,23 @@
 #include <delayimp.h>
 #include <apitest_iathook.h>
 #include <libernt/dwmframe.h>
-
-typedef DWORD_PTR (NTAPI *CALL_ONE_PARAM)(DWORD_PTR Param, DWORD Routine);
+#include <apitest_dwmcall.h>
 
 enum { FROM_RUNTIME, FROM_DWMAPI, CALLERS };
 
-static CALL_ONE_PARAM CallCompositor;
 static enum { TAKES_ONE, GONE, BACK } Compositor;
 static struct { LONG Requests, Taken, RefusedRequests, RefusedFrames, RefusedReturns, Accepted; } Calls[CALLERS];
 
 /* The compositor takes one frame, then goes away: it hands the frame back and refuses every call until it is back */
-static DWORD_PTR
-AskCompositor(UINT Caller, DWORD_PTR Param, DWORD Routine)
+static LONG
+AskCompositor(UINT Caller, ULONG_PTR Param, ULONG Routine)
 {
     PDWM_DX_SURFACE_EXCHANGE Request = (PDWM_DX_SURFACE_EXCHANGE)Param;
     DWM_DX_SURFACE_EXCHANGE Return;
-    DWORD_PTR Result;
+    LONG Result;
     BOOL IsFrame;
 
-    if (Routine != DWM_ROUTINE_DXSURFACE)
+    if (Routine != W32kDwmDxSurface)
         return CallCompositor(Param, Routine);
     IsFrame = Request->Action == DWM_DX_SURFACE_PUBLISH || Request->Action == DWM_DX_SURFACE_UPDATE;
     if (Compositor == GONE)
@@ -46,12 +44,12 @@ AskCompositor(UINT Caller, DWORD_PTR Param, DWORD Routine)
             InterlockedIncrement(&Calls[Caller].RefusedReturns);
         else
             InterlockedIncrement(&Calls[Caller].RefusedRequests);
-        return (DWORD_PTR)(LONG_PTR)STATUS_DEVICE_NOT_READY;
+        return STATUS_DEVICE_NOT_READY;
     }
     if (!IsFrame)
         InterlockedIncrement(&Calls[Caller].Requests);
     Result = CallCompositor(Param, Routine);
-    if (!IsFrame || (NTSTATUS)Result < 0)
+    if (!IsFrame || Result < 0)
         return Result;
     if (Compositor == BACK)
     {
@@ -63,23 +61,26 @@ AskCompositor(UINT Caller, DWORD_PTR Param, DWORD Routine)
     {
         Return = *Request;
         Return.Action = DWM_DX_SURFACE_UNREGISTER;
-        ok((NTSTATUS)CallCompositor((DWORD_PTR)&Return, Routine) >= 0, "The frame could not be handed back\n");
+        ok(CallCompositor((ULONG_PTR)&Return, Routine) >= 0, "The frame could not be handed back\n");
     }
     Compositor = GONE;
     return Result;
 }
 
-static DWORD_PTR NTAPI
-AskFromRuntime(DWORD_PTR Param, DWORD Routine)
+static LONG
+AskFromRuntime(ULONG_PTR Param, ULONG Routine)
 {
     return AskCompositor(FROM_RUNTIME, Param, Routine);
 }
 
-static DWORD_PTR NTAPI
-AskFromDwmapi(DWORD_PTR Param, DWORD Routine)
+static LONG
+AskFromDwmapi(ULONG_PTR Param, ULONG Routine)
 {
     return AskCompositor(FROM_DWMAPI, Param, Routine);
 }
+
+DEFINE_COMPOSITOR_HOOK(RuntimeHook, AskFromRuntime)
+DEFINE_COMPOSITOR_HOOK(DwmapiHook, AskFromDwmapi)
 
 static void
 Paint(IUnknown *Device, IDXGISwapChain1 *Chain)
@@ -131,8 +132,8 @@ TestChain(IDXGIFactory2 *Factory, IUnknown *Device, HMODULE Runtime, HMODULE Dwm
 
     ZeroMemory(Calls, sizeof(Calls));
     Compositor = TAKES_ONE;
-    Direct = RedirectIat(Runtime, "win32u.dll", "NtUserCallOneParam", (ULONG_PTR)AskFromRuntime, (ULONG_PTR *)&CallCompositor);
-    Shared = RedirectIat(Dwmapi, "win32u.dll", "NtUserCallOneParam", (ULONG_PTR)AskFromDwmapi, (ULONG_PTR *)&CallCompositor);
+    Direct = HOOK_COMPOSITOR(Runtime, RuntimeHook);
+    Shared = HOOK_COMPOSITOR(Dwmapi, DwmapiHook);
     ok(Direct && Shared, "Effect %u: the calls to the compositor are not seen: %d, %d\n", Effect, Direct, Shared);
 
     Hr = IDXGISwapChain1_Present(Chain, 0, 0);
@@ -193,9 +194,9 @@ TestChain(IDXGIFactory2 *Factory, IUnknown *Device, HMODULE Runtime, HMODULE Dwm
     }
     IDXGISwapChain1_Release(Chain);
     if (Direct)
-        RestoreIat(Runtime, "win32u.dll", "NtUserCallOneParam", (ULONG_PTR)CallCompositor);
+        UNHOOK_COMPOSITOR(Runtime);
     if (Shared)
-        RestoreIat(Dwmapi, "win32u.dll", "NtUserCallOneParam", (ULONG_PTR)CallCompositor);
+        UNHOOK_COMPOSITOR(Dwmapi);
 }
 
 static void

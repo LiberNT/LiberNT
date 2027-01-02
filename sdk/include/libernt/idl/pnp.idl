@@ -261,6 +261,7 @@ cpp_quote("#endif")
   endpoint("ncacn_np:[\\pipe\\plugplay]")
   #ifndef __midl
   ,explicit_handle
+  ,strict_context_handle
   #endif
 ]
 interface pnp

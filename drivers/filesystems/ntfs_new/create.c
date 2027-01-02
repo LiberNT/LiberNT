@@ -213,6 +213,8 @@ NtfsFsdCreate(
     Irp->IoStatus.Information = Create.Information;
     Irp->IoStatus.Status = Status;
     IoCompleteRequest(Irp, IO_DISK_INCREMENT);
-    NtfsTxfReleaseOpen(&TxfOpen);
+    /* The state is of this call, and the context of a mounted volume stays: its device is never deleted */
+    NtfsTxfReleaseOpen((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension, &TxfOpen,
+                       NT_SUCCESS(Status) && Status != STATUS_REPARSE);
     return Status;
 }

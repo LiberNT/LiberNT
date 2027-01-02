@@ -33,6 +33,7 @@ WEAK ULONG64 __readgsqword(ULONG Offset) { return *(ULONG64 *)HostProcessorBlock
 WEAK VOID __writegsbyte(ULONG Offset, UCHAR Data) { *HostProcessorBlock(Offset) = Data; }
 WEAK VOID __writegsword(ULONG Offset, USHORT Data) { *(USHORT *)HostProcessorBlock(Offset) = Data; }
 WEAK VOID __writegsdword(ULONG Offset, ULONG Data) { *(ULONG *)HostProcessorBlock(Offset) = Data; }
+WEAK VOID __addgsdword(ULONG Offset, ULONG Data) { *(ULONG *)HostProcessorBlock(Offset) += Data; }
 WEAK VOID __writegsqword(ULONG Offset, ULONG64 Data) { *(ULONG64 *)HostProcessorBlock(Offset) = Data; }
 
 WEAK VOID __int2c(VOID) { HostFail("assertion failure raised"); }

@@ -120,24 +120,24 @@ TestGetUserObjectInfoW(void)
 
     Buffer = AllocateGuarded(BufferSize);
 
-    TestUserObjectInfo(NULL,    5,         NULL,             0,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_FLAGS, NULL,             0,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_FLAGS, UlongToPtr(1),    0,                       FALSE, ERROR_INVALID_HANDLE,      0);
+    TestUserObjectInfo(NULL,    5,         NULL,             0,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_FLAGS, NULL,             0,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_FLAGS, UlongToPtr(1),    0,                       FALSE, 0xdeadbeef,                NOTSET);
     TestUserObjectInfo(NULL,    UOI_FLAGS, NULL,             1,                       FALSE, ERROR_NOACCESS,            NOTSET);
     TestUserObjectInfo(NULL,    UOI_FLAGS, UlongToPtr(1),    1,                       FALSE, ERROR_NOACCESS,            NOTSET);
-    TestUserObjectInfo(NULL,    UOI_FLAGS, &UserObjectFlags, sizeof(UserObjectFlags), FALSE, ERROR_INVALID_HANDLE,      0);
+    TestUserObjectInfo(NULL,    UOI_FLAGS, &UserObjectFlags, sizeof(UserObjectFlags), FALSE, 0xdeadbeef,                NOTSET);
 
-    TestUserObjectInfo(NULL,    UOI_TYPE,  NULL,             0,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_TYPE,  UlongToPtr(1),    0,                       FALSE, ERROR_INVALID_HANDLE,      0);
+    TestUserObjectInfo(NULL,    UOI_TYPE,  NULL,             0,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_TYPE,  UlongToPtr(1),    0,                       FALSE, 0xdeadbeef,                NOTSET);
     TestUserObjectInfo(NULL,    UOI_TYPE,  NULL,             1,                       FALSE, ERROR_NOACCESS,            NOTSET);
     TestUserObjectInfo(NULL,    UOI_TYPE,  UlongToPtr(1),    1,                       FALSE, ERROR_NOACCESS,            NOTSET);
-    TestUserObjectInfo(NULL,    UOI_TYPE,  Buffer,           BufferSize,              FALSE, ERROR_INVALID_HANDLE,      0);
+    TestUserObjectInfo(NULL,    UOI_TYPE,  Buffer,           BufferSize,              FALSE, 0xdeadbeef,                NOTSET);
 
-    TestUserObjectInfo(NULL,    UOI_NAME,  NULL,             0,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_NAME,  UlongToPtr(1),    0,                       FALSE, ERROR_INVALID_HANDLE,      0);
+    TestUserObjectInfo(NULL,    UOI_NAME,  NULL,             0,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_NAME,  UlongToPtr(1),    0,                       FALSE, 0xdeadbeef,                NOTSET);
     TestUserObjectInfo(NULL,    UOI_NAME,  NULL,             1,                       FALSE, ERROR_NOACCESS,            NOTSET);
     TestUserObjectInfo(NULL,    UOI_NAME,  UlongToPtr(1),    1,                       FALSE, ERROR_NOACCESS,            NOTSET);
-    TestUserObjectInfo(NULL,    UOI_NAME,  Buffer,           BufferSize,              FALSE, ERROR_INVALID_HANDLE,      0);
+    TestUserObjectInfo(NULL,    UOI_NAME,  Buffer,           BufferSize,              FALSE, 0xdeadbeef,                NOTSET);
 
     Desktop = GetThreadDesktop(GetCurrentThreadId());
     if (!Desktop)
@@ -155,7 +155,11 @@ TestGetUserObjectInfoW(void)
         return;
     }
 
-    TestUserObjectInfo(Desktop, 5,         NULL,             0,                       FALSE, ERROR_INVALID_PARAMETER,   0);
+    TestUserObjectInfo(Desktop, 7,         NULL,             0,                       FALSE, ERROR_INVALID_PARAMETER,   0);
+    TestUserObjectInfo(Desktop, UOI_HEAPSIZE, NULL,          0,                       FALSE, ERROR_INSUFFICIENT_BUFFER, sizeof(ULONG));
+    TestUserObjectInfo(WinSta,  UOI_HEAPSIZE, NULL,          0,                       FALSE, ERROR_INVALID_FUNCTION,    0);
+    TestUserObjectInfo(WinSta,  UOI_IO,    NULL,             0,                       FALSE, ERROR_INVALID_FUNCTION,    0);
+    TestUserObjectInfo(GetCurrentProcess(), UOI_NAME, NULL,  0,                       FALSE, ERROR_INVALID_FUNCTION,    0);
     TestUserObjectInfo(Desktop, UOI_FLAGS, NULL,             0,                       FALSE, ERROR_INSUFFICIENT_BUFFER, sizeof(USEROBJECTFLAGS));
     TestUserObjectInfo(Desktop, UOI_FLAGS, UlongToPtr(1),    0,                       FALSE, ERROR_INSUFFICIENT_BUFFER, sizeof(USEROBJECTFLAGS));
     TestUserObjectInfo(Desktop, UOI_FLAGS, NULL,             1,                       FALSE, ERROR_NOACCESS,            NOTSET);
@@ -356,24 +360,24 @@ TestGetUserObjectInfoA(void)
 
     Buffer = AllocateGuarded(BufferSize);
 
-    TestUserObjectInfo(NULL,    5,         NULL,             0,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_FLAGS, NULL,             0,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_FLAGS, (PVOID)1,         0,                       FALSE, ERROR_INVALID_HANDLE,      0);
+    TestUserObjectInfo(NULL,    5,         NULL,             0,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_FLAGS, NULL,             0,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_FLAGS, (PVOID)1,         0,                       FALSE, 0xdeadbeef,                NOTSET);
     TestUserObjectInfo(NULL,    UOI_FLAGS, NULL,             1,                       FALSE, ERROR_NOACCESS,            NOTSET);
     TestUserObjectInfo(NULL,    UOI_FLAGS, (PVOID)1,         1,                       FALSE, ERROR_NOACCESS,            NOTSET);
-    TestUserObjectInfo(NULL,    UOI_FLAGS, &UserObjectFlags, sizeof(UserObjectFlags), FALSE, ERROR_INVALID_HANDLE,      0);
+    TestUserObjectInfo(NULL,    UOI_FLAGS, &UserObjectFlags, sizeof(UserObjectFlags), FALSE, 0xdeadbeef,                NOTSET);
 
-    TestUserObjectInfo(NULL,    UOI_TYPE,  NULL,             0,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_TYPE,  (PVOID)1,         0,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_TYPE,  NULL,             1,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_TYPE,  (PVOID)1,         1,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_TYPE,  Buffer,           BufferSize,              FALSE, ERROR_INVALID_HANDLE,      0);
+    TestUserObjectInfo(NULL,    UOI_TYPE,  NULL,             0,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_TYPE,  (PVOID)1,         0,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_TYPE,  NULL,             1,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_TYPE,  (PVOID)1,         1,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_TYPE,  Buffer,           BufferSize,              FALSE, 0xdeadbeef,                NOTSET);
 
-    TestUserObjectInfo(NULL,    UOI_NAME,  NULL,             0,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_NAME,  (PVOID)1,         0,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_NAME,  NULL,             1,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_NAME,  (PVOID)1,         1,                       FALSE, ERROR_INVALID_HANDLE,      0);
-    TestUserObjectInfo(NULL,    UOI_NAME,  Buffer,           BufferSize,              FALSE, ERROR_INVALID_HANDLE,      0);
+    TestUserObjectInfo(NULL,    UOI_NAME,  NULL,             0,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_NAME,  (PVOID)1,         0,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_NAME,  NULL,             1,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_NAME,  (PVOID)1,         1,                       FALSE, 0xdeadbeef,                NOTSET);
+    TestUserObjectInfo(NULL,    UOI_NAME,  Buffer,           BufferSize,              FALSE, 0xdeadbeef,                NOTSET);
 
     Desktop = GetThreadDesktop(GetCurrentThreadId());
     if (!Desktop)
@@ -391,7 +395,11 @@ TestGetUserObjectInfoA(void)
         return;
     }
 
-    TestUserObjectInfo(Desktop, 5,         NULL,             0,                       FALSE, ERROR_INVALID_PARAMETER,   0);
+    TestUserObjectInfo(Desktop, 7,         NULL,             0,                       FALSE, ERROR_INVALID_PARAMETER,   0);
+    TestUserObjectInfo(Desktop, UOI_HEAPSIZE, NULL,          0,                       FALSE, ERROR_INSUFFICIENT_BUFFER, sizeof(ULONG));
+    TestUserObjectInfo(WinSta,  UOI_HEAPSIZE, NULL,          0,                       FALSE, ERROR_INVALID_FUNCTION,    0);
+    TestUserObjectInfo(WinSta,  UOI_IO,    NULL,             0,                       FALSE, ERROR_INVALID_FUNCTION,    0);
+    TestUserObjectInfo(GetCurrentProcess(), UOI_NAME, NULL,  0,                       FALSE, ERROR_INVALID_FUNCTION,    0);
     TestUserObjectInfo(Desktop, UOI_FLAGS, NULL,             0,                       FALSE, ERROR_INSUFFICIENT_BUFFER, sizeof(USEROBJECTFLAGS));
     TestUserObjectInfo(Desktop, UOI_FLAGS, (PVOID)1,         0,                       FALSE, ERROR_INSUFFICIENT_BUFFER, sizeof(USEROBJECTFLAGS));
     TestUserObjectInfo(Desktop, UOI_FLAGS, NULL,             1,                       FALSE, ERROR_NOACCESS,            NOTSET);

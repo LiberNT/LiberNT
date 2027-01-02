@@ -75,6 +75,7 @@ START_TEST(ClientCaptionButtons)
     WINDOWINFO Info = { sizeof(Info) };
     WCHAR Previous[MAX_PATH] = L"";
     DWORD Size = sizeof(Previous);
+    BOOL NoTransition = TRUE;
     RECT Shown, Relaid, Themed;
     HWND Window;
     UINT Dpi;
@@ -99,6 +100,7 @@ START_TEST(ClientCaptionButtons)
     if (!Window)
         goto Done;
     SetWindowPos(Window, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    DwmSetWindowAttribute(Window, DWMWA_TRANSITIONS_FORCEDISABLED, &NoTransition, sizeof(NoTransition));
     ShowWindow(Window, SW_SHOW);
     UpdateWindow(Window);
     Dpi = GetDpiForWindow(Window);

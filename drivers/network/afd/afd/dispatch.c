@@ -7,6 +7,7 @@
 
 #include "afd.h"
 #include "endpoint.h"
+#include "usermemory.h"
 #include <mstcpip.h>
 
 /* TODO: the data of a peer that waits to be accepted, and socket groups */
@@ -15,6 +16,15 @@ AfdNotImplemented(PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     UNREFERENCED_PARAMETER(IrpSp);
     return AfdComplete(Irp, STATUS_NOT_IMPLEMENTED, 0);
+}
+
+static NTSTATUS
+AfdEndWithBytes(PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    ULONG Bytes = 0;
+    NTSTATUS Status = AfdReadRequest(Irp, IrpSp, &Bytes, sizeof(Bytes));
+
+    return AfdComplete(Irp, Status, NT_SUCCESS(Status) ? Bytes : 0);
 }
 
 static NTSTATUS
@@ -49,6 +59,7 @@ AfdControl(PIRP Irp, PIO_STACK_LOCATION IrpSp)
         { IOCTL_AFD_GET_CONTEXT_SIZE, AfdGetContextSize },
         { IOCTL_AFD_SET_INFO, AfdSetInfo },
         { IOCTL_AFD_GET_INFO, AfdGetInfo },
+        { IOCTL_AFD_END_REQUEST, AfdEndWithBytes },
         { IOCTL_AFD_GET_SOCK_NAME, AfdGetSocketAddress },
         { IOCTL_AFD_GET_PEER_NAME, AfdGetPeerAddress },
         { IOCTL_AFD_GET_TDI_HANDLES, AfdGetTdiHandles },

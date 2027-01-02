@@ -8,16 +8,20 @@ list(APPEND SOURCE
     cuascompwnd.cpp
     cuaspreservedkey.cpp
     ../msctf/testtip.cpp
+    CompositionMessages.c
     himc.c
     ImeProperty.c
     imcc.c
     ImmDisableLegacyIME.c
     ImmEnumInputContext.c
+    ImmExports.c
     ImmGetImeInfoEx.c
     ImmIsUIMessage.c
     JapanImeConvTestA.c
     JapanImeConvTestW.c
     KLID.c
+    PrivateImmExports.c
+    StatusWindowNotify.c
     testlist.c
     resource.rc)
 

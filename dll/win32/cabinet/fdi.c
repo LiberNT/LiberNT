@@ -491,6 +491,11 @@ static char *FDI_read_string(FDI_Int *fdi, INT_PTR hf, long cabsize)
 
   TRACE("(fdi == %p, hf == %Id, cabsize == %ld)\n", fdi, hf, cabsize);
 
+#ifdef __LIBERNT__
+  /* Windows 11 refuses longer names, and callers have buffers of this size */
+  if (maxlen > CB_MAX_FILENAME) maxlen = CB_MAX_FILENAME;
+#endif
+
   do {
     if (len > maxlen) len = maxlen;
     if (!(buf = fdi->alloc(len))) break;
@@ -633,6 +638,16 @@ static BOOL FDI_read_entries(
       else
         fdi->free(previnfo);
     }
+#ifdef __LIBERNT__
+    else {
+      if (pmii) {
+        fdi->free(pmii->prevname);
+        pmii->prevname = NULL;
+        set_error( fdi, FDIERROR_CORRUPT_CABINET, 0 );
+      }
+      return FALSE;
+    }
+#endif
   }
 
   if (flags & cfheadNEXT_CABINET) {
@@ -643,6 +658,9 @@ static BOOL FDI_read_entries(
       if ((flags & cfheadPREV_CABINET) && pmii) {
         if (pmii->prevname) fdi->free(prevname);
         if (pmii->previnfo) fdi->free(previnfo);
+#ifdef __LIBERNT__
+        pmii->prevname = pmii->previnfo = NULL;
+#endif
       }
       set_error( fdi, FDIERROR_CORRUPT_CABINET, 0 /* ? */ );
       return FALSE;
@@ -658,6 +676,18 @@ static BOOL FDI_read_entries(
       else
         fdi->free(nextinfo);
     }
+#ifdef __LIBERNT__
+    else {
+      if (pmii) {
+        if (pmii->prevname) fdi->free(pmii->prevname);
+        if (pmii->previnfo) fdi->free(pmii->previnfo);
+        fdi->free(pmii->nextname);
+        pmii->prevname = pmii->previnfo = pmii->nextname = NULL;
+        set_error( fdi, FDIERROR_CORRUPT_CABINET, 0 );
+      }
+      return FALSE;
+    }
+#endif
   }
 
   /* we could process the whole cabinet searching for problems;
@@ -2074,13 +2104,22 @@ static int fdi_decomp(const struct fdi_file *fi, int savemode, fdi_decomp_state 
       /* we shouldn't get blocks over CAB_INPUTMAX in size */
       data = CAB(inbuf) + inlen;
       len = EndGetI16(buf+cfdata_CompressedSize);
+#ifdef __LIBERNT__
+      if (len > CAB_INPUTMAX - inlen) return DECR_INPUT;
+      inlen += len;
+#else
       inlen += len;
       if (inlen > CAB_INPUTMAX) return DECR_INPUT;
+#endif
       if (CAB(fdi)->read(cab->cabhf, data, len) != len)
         return DECR_INPUT;
 
       /* clear two bytes after read-in data */
+#ifdef __LIBERNT__
+      data[len] = data[len+1] = 0;
+#else
       data[len+1] = data[len+2] = 0;
+#endif
 
       /* perform checksum test on the block (if one is stored) */
       cksum = EndGetI32(buf+cfdata_CheckSum);
@@ -2182,7 +2221,11 @@ static int fdi_decomp(const struct fdi_file *fi, int savemode, fdi_decomp_state 
             if (!FDI_read_entries(CAB(fdi), cabhf, &fdici, &(cab->next->mii))) {
               WARN("FDIIsCabinet failed.\n");
               CAB(fdi)->close(cabhf);
+#ifdef __LIBERNT__
+              fdin.fdie = CAB(fdi)->perf->erfOper;
+#else
               fdin.fdie = FDIERROR_NOT_A_CABINET;
+#endif
               if (((*pfnfdin)(fdintNEXT_CABINET, &fdin))) return DECR_USERABORT;
               continue;
             }
@@ -2218,6 +2261,10 @@ static int fdi_decomp(const struct fdi_file *fi, int savemode, fdi_decomp_state 
           cab->next->decompress = CAB(decompress); /* crude, but unused anyhow */
 
           cab = cab->next; /* advance to the next cabinet */
+#ifdef __LIBERNT__
+          linkfol = NULL;
+          linkfile = NULL;
+#endif
 
           /* read folders */
           for (i = 0; i < fdici.cFolders; i++) {
@@ -2255,7 +2302,15 @@ static int fdi_decomp(const struct fdi_file *fi, int savemode, fdi_decomp_state 
               return DECR_NOMEMORY;
             }
             ZeroMemory(file, sizeof(struct fdi_file));
+#ifdef __LIBERNT__
+            if (linkfile)
+              linkfile->next = file;
+            else if (!cab->firstfile)
+              cab->firstfile = file;
+            linkfile = file;
+#else
             if (!(cab->firstfile)) cab->firstfile = file;
+#endif
               
             file->length   = EndGetI32(buf2+cffile_UncompressedSize);
             file->offset   = EndGetI32(buf2+cffile_FolderOffset);
@@ -2267,9 +2322,11 @@ static int fdi_decomp(const struct fdi_file *fi, int savemode, fdi_decomp_state 
         
             if (!file->filename) return DECR_INPUT;
         
+#ifndef __LIBERNT__
             if (linkfile)
               linkfile->next = file;
             linkfile = file;
+#endif
           }
         
         } else 
@@ -2651,7 +2708,15 @@ BOOL __cdecl FDICopy(
       goto bail_and_fail;
     }
     ZeroMemory(file, sizeof(struct fdi_file));
+#ifdef __LIBERNT__
+    if (linkfile)
+      linkfile->next = file;
+    else
+      CAB(firstfile) = file;
+    linkfile = file;
+#else
     if (!CAB(firstfile)) CAB(firstfile) = file;
+#endif
       
     file->length   = EndGetI32(buf+cffile_UncompressedSize);
     file->offset   = EndGetI32(buf+cffile_FolderOffset);
@@ -2666,9 +2731,11 @@ BOOL __cdecl FDICopy(
       goto bail_and_fail;
     }
 
+#ifndef __LIBERNT__
     if (linkfile)
       linkfile->next = file;
     linkfile = file;
+#endif
   }
 
   for (file = CAB(firstfile); (file); file = file->next) {
@@ -2803,6 +2870,9 @@ BOOL __cdecl FDICopy(
           }
           break;
         }
+#ifdef __LIBERNT__
+        ZeroMemory(&decomp_state->methods, sizeof(decomp_state->methods));
+#endif
 
         CAB(decomp_cab) = NULL;
         CAB(fdi)->seek(CAB(cabhf), fol->offset, SEEK_SET);

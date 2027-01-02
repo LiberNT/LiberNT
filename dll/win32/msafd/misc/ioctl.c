@@ -89,16 +89,15 @@ CallDriverOverlapped(
                                                         NULL, 0));
 }
 
-/* The driver has no request that does nothing: setting the present mode once more is one */
+/* A caller that did not wait learns the length of the answer only for a list of the interfaces */
 static INT
 CompleteRequest(
     _In_ PSOCKET_INFORMATION Socket,
     _In_ PIOCTL_REQUEST Request)
 {
-    AFD_INFO Info = { AFD_INFO_BLOCKING_MODE };
+    ULONG Bytes = Request->Code == SIO_GET_INTERFACE_LIST ? Request->Returned : 0;
 
-    Info.Information.Boolean = Socket->SharedData->NonBlocking;
-    return CallDriverOverlapped(Socket, IOCTL_AFD_SET_INFO, &Info, sizeof(Info), Request->Overlapped, Request->Routine);
+    return CallDriverOverlapped(Socket, IOCTL_AFD_END_REQUEST, &Bytes, sizeof(Bytes), Request->Overlapped, Request->Routine);
 }
 
 static INT

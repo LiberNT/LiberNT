@@ -162,11 +162,26 @@ static HRESULT WINAPI URLMoniker_Load(IMoniker* iface,IStream* pStm)
     if(got != sizeof(ULONG))
         return E_FAIL;
 
+#ifdef __LIBERNT__
+    if(size % sizeof(WCHAR))
+        return E_UNEXPECTED;
+    if((SIZE_T)size + sizeof(WCHAR) < size)
+        return E_OUTOFMEMORY;
+
+    new_uri_str = calloc(1, (SIZE_T)size + sizeof(WCHAR));
+    if(!new_uri_str)
+        return E_OUTOFMEMORY;
+
+    hres = IStream_Read(pStm, new_uri_str, size, NULL);
+    if(SUCCEEDED(hres) && wcsnlen(new_uri_str, size / sizeof(WCHAR)) == size / sizeof(WCHAR))
+        hres = E_INVALIDARG;
+#else
     new_uri_str = malloc(size + sizeof(WCHAR));
     if(!new_uri_str)
         return E_OUTOFMEMORY;
 
     hres = IStream_Read(pStm, new_uri_str, size, NULL);
+#endif
     new_uri_str[size/sizeof(WCHAR)] = 0;
     if(SUCCEEDED(hres))
         hres = CreateUri(new_uri_str, 0, 0, &new_uri);

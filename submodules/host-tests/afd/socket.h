@@ -221,6 +221,7 @@ VOID Cancel(PCALL Call);
 LONG Get(PTEST_SOCKET Socket, PVOID Buffer, ULONG Length, ULONG TdiFlags);
 VOID Send(PCALL Call, PTEST_SOCKET Socket, const VOID *Data, ULONG Length, ULONG AfdFlags, ULONG TdiFlags);
 NTSTATUS SendByte(PTEST_SOCKET Socket);
+ULONG FillWindow(PTEST_SOCKET Socket);
 BOOLEAN SentIs(PTEST_SOCKET Socket, const CHAR *Expected);
 ULONG Unread(PTEST_SOCKET Socket);
 VOID SetSocket(PTEST_SOCKET Socket, ULONG Class, ULONG Value);

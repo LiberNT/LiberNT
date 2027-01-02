@@ -5,7 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "dll/win32/wshtcpip/wshtcpip.c"
+#include "dll/win32/wshtcpip/interfaces.c"
+#include "dll/win32/wshtcpip/helper.c"
 #undef NDEBUG
 #include <assert.h>
 #include <hostcheck.h>
@@ -67,52 +68,63 @@ BOOL WINAPI DisableThreadLibraryCalls(HMODULE Module)
     return TRUE;
 }
 
-/* The only interfaces are the loopback with index 1 and a card with index 3 */
-NTSTATUS openTcpFile(HANDLE *File, DWORD Access)
+void *WINAPI HeapReAlloc(HANDLE heap, DWORD flags, PVOID p, SIZE_T size)
 {
-    OpenHandles++;
-    *File = (HANDLE)0x10;
-    return STATUS_SUCCESS;
+    return realloc(p, size);
 }
 
-void closeTcpFile(HANDLE File)
+/* The addresses of the machine: a card with index 3 that has two, one of them not checked yet, and the loopback with index 1 */
+static unsigned OpenTables;
+static ULONG TableError, CardState = IfOperStatusUp;
+
+static void AddAddress(PMIB_UNICASTIPADDRESS_TABLE Table, ULONG Interface, ULONG Address, UCHAR Prefix, NL_DAD_STATE State)
 {
-    OpenHandles--;
+    MIB_UNICASTIPADDRESS_ROW *Row = &Table->Table[Table->NumEntries++];
+
+    Row->Address.si_family = AF_INET;
+    Row->Address.Ipv4.sin_addr.s_addr = Address;
+    Row->InterfaceIndex = Interface;
+    Row->OnLinkPrefixLength = Prefix;
+    Row->DadState = State;
 }
 
-NTSTATUS tdiGetEntityIDSet(HANDLE File, TDIEntityID **Set, PDWORD Count)
+DWORD WINAPI GetUnicastIpAddressTable(ADDRESS_FAMILY Family, PMIB_UNICASTIPADDRESS_TABLE *Table)
 {
-    *Count = 2;
-    *Set = calloc(*Count, sizeof(**Set));
-    (*Set)[0].tei_entity = CL_TL_ENTITY;
-    (*Set)[1].tei_entity = CL_NL_ENTITY;
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS tdiGetSetOfThings(HANDLE File, DWORD Class, DWORD Type, DWORD Id, DWORD Entity, DWORD Instance, DWORD Fixed, DWORD Size,
-                           PVOID *Things, PDWORD Count)
-{
-    IPAddrEntry *Entries = calloc(2, sizeof(*Entries));
-
-    assert(Entity == CL_NL_ENTITY && Id == IP_MIB_ADDRTABLE_ENTRY_ID && Size == sizeof(*Entries));
-    Entries[0].iae_index = 1;
-    Entries[0].iae_addr = NET4(127u, 0, 0, 1);
-    Entries[1].iae_index = 3;
-    Entries[1].iae_addr = NET4(192u, 0, 2, 1);
-    *Things = Entries;
-    *Count = 2;
-    return STATUS_SUCCESS;
-}
-
-VOID tdiFreeThingSet(PVOID Things)
-{
-    free(Things);
-}
-
-INT WSHIoctl_GetInterfaceList(LPVOID Output, DWORD Length, LPDWORD Returned, LPBOOL NeedsCompletion)
-{
-    *Returned = 0;
+    assert(Family == AF_INET);
+    if (TableError)
+        return TableError;
+    *Table = calloc(1, sizeof(**Table) + 3 * sizeof((*Table)->Table[0]));
+    AddAddress(*Table, 3, NET4(192u, 0, 2, 7), 24, IpDadStateTentative);
+    AddAddress(*Table, 3, NET4(192u, 0, 2, 1), 26, IpDadStatePreferred);
+    AddAddress(*Table, 1, NET4(127u, 0, 1, 5), 24, IpDadStateDeprecated);
+    AddAddress(*Table, 1, NET4(127u, 0, 0, 1), 8, IpDadStatePreferred);
+    OpenTables++;
     return NO_ERROR;
+}
+
+void WINAPI FreeMibTable(void *Table)
+{
+    OpenTables--;
+    free(Table);
+}
+
+DWORD WINAPI GetIfEntry2(MIB_IF_ROW2 *Row)
+{
+    assert(Row->InterfaceIndex == 1 || Row->InterfaceIndex == 3);
+    Row->Type = Row->InterfaceIndex == 1 ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
+    Row->OperStatus = Row->InterfaceIndex == 1 ? IfOperStatusUp : CardState;
+    return NO_ERROR;
+}
+
+DWORD WINAPI ConvertLengthToIpv4Mask(ULONG Length, ULONG *Mask)
+{
+    *Mask = Length ? htonl(MAXULONG << (32 - Length)) : 0;
+    return NO_ERROR;
+}
+
+DWORD WINAPI GetLastError(void)
+{
+    return LastError;
 }
 
 BOOL WINAPI DeviceIoControl(HANDLE Handle, DWORD Code, PVOID Request, DWORD Size, PVOID Output, DWORD OutputSize, PDWORD Returned,
@@ -136,8 +148,8 @@ BOOL WINAPI DeviceIoControl(HANDLE Handle, DWORD Code, PVOID Request, DWORD Size
         *Returned = sizeof(INT);
         return TRUE;
     }
-    assert(Code == IOCTL_TCP_SET_INFORMATION_EX && Size == sizeof(*Info) + Info->BufferSize);
-    assert(Info->BufferSize <= sizeof(New->Data) && Info->ID.toi_class == INFO_CLASS_PROTOCOL);
+    assert(Code == IOCTL_TCP_SET_INFORMATION_EX && Size == FIELD_OFFSET(TCP_REQUEST_SET_INFORMATION_EX, Buffer) + Info->BufferSize);
+    assert(Info->BufferSize <= sizeof(New->Data) && Info->ID.toi_class == INFO_CLASS_PROTOCOL && !Info->ID.toi_entity.tei_instance);
     memset(New, 0, sizeof(*New));
     New->Handle = Handle;
     New->Type = Info->ID.toi_type;
@@ -193,7 +205,7 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE Handle, HANDLE Event, PIO_APC_ROUTIN
     return STATUS_NETWORK_UNREACHABLE;
 }
 
-static DWORD WINAPI BestRoute(NET_LUID *Luid, NET_IFINDEX Index, const SOCKADDR_INET *From, const SOCKADDR_INET *To, ULONG Options,
+DWORD WINAPI GetBestRoute2(NET_LUID *Luid, NET_IFINDEX Index, const SOCKADDR_INET *From, const SOCKADDR_INET *To, ULONG Options,
                               PMIB_IPFORWARD_ROW2 Route, SOCKADDR_INET *Source)
 {
     if (To->si_family == AF_INET && To->Ipv4.sin_addr.s_addr == NET4(203u, 0, 113, 5))
@@ -206,17 +218,6 @@ static DWORD WINAPI BestRoute(NET_LUID *Luid, NET_IFINDEX Index, const SOCKADDR_
     else
         Source->Ipv6.sin6_addr.u.Byte[15] = 1;
     return NO_ERROR;
-}
-
-HMODULE WINAPI LoadLibraryW(PCWSTR Name)
-{
-    return (HMODULE)0x60;
-}
-
-FARPROC WINAPI GetProcAddress(HMODULE Module, PCSTR Name)
-{
-    assert(!strcmp(Name, "GetBestRoute2"));
-    return (FARPROC)BestRoute;
 }
 
 /* Which string functions were called shows in what they answer */

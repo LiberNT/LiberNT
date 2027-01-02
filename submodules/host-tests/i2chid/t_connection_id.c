@@ -4,53 +4,131 @@
  * PURPOSE:     The connection id ACPI derives reaches the resource hub as the file name its parser reads back
  * COPYRIGHT:   Copyright 2026 LiberNT
  *
- * The ACPI bus driver hashes a namespace path and a resource into a 64 bit connection id (drivers/bus/acpi/buspdo.c),
- * the GenericSerialBus region handler hashes an AML descriptor the same way (drivers/bus/acpi/gsbregion.c), HID over
- * I2C renders the id it got in a connection descriptor into \Device\RESOURCE_HUB\<16 hex digits> (drivers/hid/hidi2c)
- * and the resource hub parses that name back into the id it stored (drivers/bus/reshub). Four modules, one number, and
- * nothing in the tree tested that they agree. The four drivers are compiled whole, in this file.
- *
- * The expected ids are FNV-1a 64 over the published constants the two hash sites use (offset basis
- * 1469598103934665603, prime 1099511628211), computed off line and written here as numbers, so a changed constant, a
- * changed fold order or a dropped multiply shows up as a failing check instead of silently renaming every connection.
+ * The bus code of the kernel numbers the connections of the ACPI devices (ntos/bus/firmres.c), HID over I2C renders the
+ * id it got in a connection descriptor into \Device\RESOURCE_HUB\<16 hex digits> (drivers/hid/hidi2c) and the
+ * resource hub parses that name back into the id it stored (drivers/bus/reshub). Three modules, one number. The
+ * functions below are the real ones, extracted verbatim by host_extract; the types they need are the published shapes of
+ * the SDK headers they include.
  */
 
-#include "drivers/bus/acpi/buspdo.c"
-#include "drivers/bus/acpi/gsbregion.c"
-#define DriverEntry ReshubDriverEntry
-#include "drivers/bus/reshub/reshub.c"
-#undef DriverEntry
-#define DriverEntry HidI2cDriverEntry
-#include "drivers/hid/hidi2c/hidi2c.c"
-#undef DriverEntry
-#include <hostrt.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <stdint.h>
+
+#define VOID void
+#define FALSE 0
+#define TRUE 1
+#define _In_
+#define _In_opt_
+#define _Inout_
+#define _Out_
+#define _In_reads_bytes_(n)
+
+#define STATUS_SUCCESS ((NTSTATUS)0)
+#define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000D)
+#define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023)
+#define STATUS_DEVICE_CONFIGURATION_ERROR ((NTSTATUS)0xC0000182)
+#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
+
+#define FILE_READ_DATA 0x0001
+#define FILE_WRITE_DATA 0x0002
+
+/* -fshort-wchar makes the host wchar_t 16 bits, which is what WCHAR means on Windows; a check below pins it. */
+typedef wchar_t WCHAR;
+typedef WCHAR *PWCHAR;
+typedef unsigned char UCHAR, BOOLEAN, *PUCHAR;
+typedef unsigned short USHORT, *PUSHORT;
+typedef unsigned int ULONG, *PULONG;
+typedef int32_t LONG, NTSTATUS;
+typedef unsigned long long ULONGLONG, ULONG_PTR; /* ULONG_PTR is pointer sized; the long long keeps %llx honest */
+typedef long long LONGLONG;
+typedef void *PVOID;
+typedef ULONG_PTR KAFFINITY;
+typedef union _LARGE_INTEGER
+{
+    struct { LONG LowPart; ULONG HighPart; };
+    LONGLONG QuadPart;
+} LARGE_INTEGER, *PLARGE_INTEGER;
+typedef struct _UNICODE_STRING { USHORT Length; USHORT MaximumLength; PWCHAR Buffer; } UNICODE_STRING, *PUNICODE_STRING;
+typedef struct { int References; } FILE_OBJECT, *PFILE_OBJECT;
+typedef struct { int References; } DEVICE_OBJECT, *PDEVICE_OBJECT;
+typedef enum _KINTERRUPT_MODE { LevelSensitive, Latched } KINTERRUPT_MODE; /* xdk/ketypes.h */
+#define UNICODE_NULL ((WCHAR)0) /* xdk/ntbasedef.h:632, the terminator the hub file size reserves a slot for */
+
+/* The fields HidI2cParseResources and HidI2cOpenBus use, with the types hidi2c.c gives them */
+typedef struct _HIDI2C_DEVICE_EXTENSION
+{
+    LARGE_INTEGER ConnectionId;
+    KINTERRUPT_MODE InterruptMode;
+    KAFFINITY InterruptAffinity;
+    ULONG InterruptVector;
+    BOOLEAN HaveConnection;
+    BOOLEAN HaveInterrupt;
+    BOOLEAN InterruptShared;
+    PFILE_OBJECT BusFileObject;
+    PDEVICE_OBJECT BusDeviceObject;
+} HIDI2C_DEVICE_EXTENSION, *PHIDI2C_DEVICE_EXTENSION;
+
+/* xdk/cmtypes.h:148-251 and :380-396, the connection and interrupt members of the translated descriptor */
+typedef struct _CM_PARTIAL_RESOURCE_DESCRIPTOR
+{
+    UCHAR Type;
+    UCHAR ShareDisposition;
+    USHORT Flags;
+    union
+    {
+        struct { ULONG Level; ULONG Vector; KAFFINITY Affinity; } Interrupt;
+        struct { UCHAR Class; UCHAR Type; UCHAR Reserved1; UCHAR Reserved2; ULONG IdLowPart; ULONG IdHighPart; } Connection;
+    } u;
+} CM_PARTIAL_RESOURCE_DESCRIPTOR, *PCM_PARTIAL_RESOURCE_DESCRIPTOR;
+/* wdm.h, the connection member of the requirement descriptor */
+typedef struct _IO_RESOURCE_DESCRIPTOR
+{
+    UCHAR Option;
+    UCHAR Type;
+    UCHAR ShareDisposition;
+    UCHAR Spare1;
+    USHORT Flags;
+    USHORT Spare2;
+    union
+    {
+        struct { ULONG MinimumVector; ULONG MaximumVector; } Interrupt;
+        struct { UCHAR Class; UCHAR Type; UCHAR Reserved1; UCHAR Reserved2; ULONG IdLowPart; ULONG IdHighPart; } Connection;
+    } u;
+} IO_RESOURCE_DESCRIPTOR, *PIO_RESOURCE_DESCRIPTOR;
+typedef struct { LARGE_INTEGER Id; } BUS_CONNECTION; /* LbpIdentifyConnection uses only this field */
+typedef struct _CM_PARTIAL_RESOURCE_LIST
+{
+    USHORT Version;
+    USHORT Revision;
+    ULONG Count;
+    CM_PARTIAL_RESOURCE_DESCRIPTOR PartialDescriptors[1];
+} CM_PARTIAL_RESOURCE_LIST, *PCM_PARTIAL_RESOURCE_LIST;
+typedef struct _CM_FULL_RESOURCE_DESCRIPTOR
+{
+    ULONG InterfaceType;
+    ULONG BusNumber;
+    CM_PARTIAL_RESOURCE_LIST PartialResourceList;
+} CM_FULL_RESOURCE_DESCRIPTOR, *PCM_FULL_RESOURCE_DESCRIPTOR;
+typedef struct _CM_RESOURCE_LIST { ULONG Count; CM_FULL_RESOURCE_DESCRIPTOR List[1]; } CM_RESOURCE_LIST, *PCM_RESOURCE_LIST;
+
+#include "i2chid_cmtypes.h"
+#include "i2chid_hub_names.h"
+#include "i2chid_hub_ids.h"
 
 static const char *Scenario;
 #define CHECK(e, Format, ...) HOST_CHECK_MSG(e, "[%s] " Format, Scenario, ##__VA_ARGS__)
 
-/* ACPICA returns a NULL terminated pathname the caller frees with ACPI_FREE. A handle that is not mapped stands for a
-   PDO whose node AcpiGetName cannot resolve, which is the branch buspdo.c falls back to. */
-static const char PathTpad1[] = "\\_SB.PCI0.I2C1.TPAD";
-static const char PathTpad2[] = "\\_SB.PCI0.I2C2.TPAD";
-static const char PathI2c1[] = "\\_SB.PCI0.I2C1";
-static int GetNameCalls, ReturnedPaths, FreedPaths;
-static ULONG SeenNameType;
+static volatile LONGLONG LbpConnectionId;
+#define InterlockedIncrement64(p) __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST)
+#define ASSERT(e) CHECK(e, "an assertion of the bus code")
 
-ACPI_STATUS
-AcpiGetName(ACPI_HANDLE Handle, UINT32 NameType, ACPI_BUFFER *Buffer)
+static void Wide(WCHAR *Dst, const char *Src)
 {
-    const char *Path = Handle == (ACPI_HANDLE)1 ? PathTpad1 :
-                       Handle == (ACPI_HANDLE)2 ? PathTpad2 :
-                       Handle == (ACPI_HANDLE)3 ? PathI2c1 : NULL;
-
-    GetNameCalls++;
-    SeenNameType = NameType;
-    Buffer->Pointer = NULL;
-    if (!Path) return AE_NOT_FOUND;
-    Buffer->Pointer = strdup(Path);
-    Buffer->Length = strlen(Path) + 1;
-    ReturnedPaths++;
-    return AE_OK;
+    while (*Src) *Dst++ = (WCHAR)(unsigned char)*Src++;
+    *Dst = 0;
 }
 
 void
@@ -92,6 +170,10 @@ IoGetDeviceObjectPointer(PUNICODE_STRING Name, ACCESS_MASK Access, PFILE_OBJECT 
     *DeviceObject = &HubDevice;
     return STATUS_SUCCESS;
 }
+
+#include "i2chid_connection_firmres.h"
+#include "i2chid_connection_reshub.h"
+#include "i2chid_connection_hidi2c.h"
 
 /* The name a connection id has to be written as, spelled here without the driver's format string: the prefix the hub
    header defines, then the id high part first, eight lower case hex digits per part. */
@@ -160,14 +242,19 @@ static PUNICODE_STRING LeafOf(PUNICODE_STRING Path)
 
 /* ------------------------------------------------------------------ scenarios -------------------------------------- */
 
-static ULONGLONG Derive(ACPI_HANDLE Handle, ULONG Index, UCHAR Class, UCHAR Type)
+static ULONGLONG Identify(UCHAR ResourceType, PIO_RESOURCE_DESCRIPTOR Request)
 {
-    PDO_DEVICE_DATA Data = { .AcpiHandle = Handle };
+    BUS_CONNECTION Entry = {{{0}}};
 
-    return BuspGetConnectionId(&Data, Index, Class, Type);
+    memset(Request, 0, sizeof(*Request));
+    Request->Type = ResourceType;
+    Request->u.Connection.Class = CM_RESOURCE_CONNECTION_CLASS_SERIAL;
+    Request->u.Connection.Type = CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C;
+    LbpIdentifyConnection(&Entry, Request);
+    return (ULONGLONG)Entry.Id.QuadPart;
 }
 
-/* A translated list in the shape buspdo.c:2020-2028 and :2844-2852 write: the id split across the two ULONGs of the
+/* A translated list in the shape the bus code writes: the id split across the two ULONGs of the
    connection descriptor, next to the interrupt the hub has to pair it with. */
 static void BuildResources(PCM_RESOURCE_LIST List, ULONG Count, ULONGLONG Id, ULONG Vector, USHORT Flags,
                            UCHAR ShareDisposition)
@@ -196,7 +283,7 @@ static void BuildResources(PCM_RESOURCE_LIST List, ULONG Count, ULONGLONG Id, UL
 }
 
 /* cmtypes.h sizes a CM_RESOURCE_LIST for one partial descriptor, the same way the interface declares the variable
-   length lists the PnP manager returns. The list buspdo writes for a Serial IO I2C device carries the connection and
+   length lists the PnP manager returns. The list the bus code writes for a Serial IO I2C device carries the connection and
    the interrupt next to it, so the copy this test fills has room for both. */
 static union
 {
@@ -208,16 +295,11 @@ int main(void)
 {
     PCM_RESOURCE_LIST ResourceList = &ResourceListMemory.Head;
     HIDI2C_DEVICE_EXTENSION Extension;
-    ULONGLONG Id, Other, Again;
+    IO_RESOURCE_DESCRIPTOR Request;
+    ULONGLONG Id, Other;
     LARGE_INTEGER Parsed;
     WCHAR Expected[128];
     size_t Chars;
-    static const UCHAR GsbDescriptor[] =
-    {
-        0x8e, 0x12, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x78,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x0c, 0x1e
-    };
-    UCHAR Changed[sizeof(GsbDescriptor)];
 
     Scenario = "the widths the shared names are sized from";
     CHECK(sizeof(WCHAR) == 2, "WCHAR is %u bytes", (unsigned)sizeof(WCHAR));
@@ -232,31 +314,24 @@ int main(void)
               sizeof(CM_RESOURCE_LIST) + 2 * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR),
           "the list storage holds %u bytes, less than a header and two descriptors", (unsigned)sizeof(ResourceListMemory));
 
-    Scenario = "the id ACPI derives is FNV-1a of the path, the index and the class and type";
-    Id = Derive((ACPI_HANDLE)1, 0, CM_RESOURCE_CONNECTION_CLASS_SERIAL, CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C);
-    CHECK(Id == 0x037b9a0c2b2dbeb4ULL, "id 0x%016llx", Id);
-    CHECK(SeenNameType == ACPI_FULL_PATHNAME, "buspdo asked ACPICA for name type %u", SeenNameType);
-    Other = Derive((ACPI_HANDLE)1, 0, CM_RESOURCE_CONNECTION_CLASS_SERIAL, CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C);
-    CHECK(Other == Id, "deriving the same resource twice gave 0x%016llx", Other);
-    Other = Derive((ACPI_HANDLE)1, 1, CM_RESOURCE_CONNECTION_CLASS_SERIAL, CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C);
-    CHECK(Other == 0x037c360c2b31aaf1ULL && Other != Id, "resource index 1 instead of 0: 0x%016llx", Other);
-    Other = Derive((ACPI_HANDLE)2, 0, CM_RESOURCE_CONNECTION_CLASS_SERIAL, CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C);
-    CHECK(Other == 0x960d118b17efcd1bULL && Other != Id, "the same device under a second controller: 0x%016llx", Other);
-    Other = Derive((ACPI_HANDLE)1, 0, CM_RESOURCE_CONNECTION_CLASS_GPIO, CM_RESOURCE_CONNECTION_TYPE_GPIO_IO);
-    CHECK(Other == 0x037e9d0c2b32dccdULL && Other != Id, "the GPIO class and type over the same path: 0x%016llx", Other);
-    Other = Derive((ACPI_HANDLE)3, 0, CM_RESOURCE_CONNECTION_CLASS_SERIAL, CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C);
-    CHECK(Other == 0xfe4fa4d5adc3c1b7ULL && Other != Id, "the controller node itself: 0x%016llx", Other);
-    CHECK(FreedPaths == ReturnedPaths, "ACPICA returned %d paths, %d were freed", ReturnedPaths, FreedPaths);
-
-    Scenario = "a PDO whose name cannot be read still gets a usable id";
-    Other = Derive((ACPI_HANDLE)&Extension, 0, CM_RESOURCE_CONNECTION_CLASS_SERIAL, CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C);
-    Again = Derive((ACPI_HANDLE)&Extension, 0, CM_RESOURCE_CONNECTION_CLASS_SERIAL, CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C);
-    CHECK(Other != 0 && Again == Other, "the handle fallback hash gave 0x%016llx then 0x%016llx", Other, Again);
-    Again = Derive((ACPI_HANDLE)ResourceList, 0, CM_RESOURCE_CONNECTION_CLASS_SERIAL, CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C);
-    CHECK(Again != 0 && Again != Other, "two PDOs with no readable name hashed to 0x%016llx both", Again);
-    CHECK(GetNameCalls > 0, "an unreadable name never reached ACPICA");
-    CHECK(FreedPaths == ReturnedPaths, "the fallback path leaked: %d returned, %d freed", ReturnedPaths, FreedPaths);
-    Id = Derive((ACPI_HANDLE)1, 0, CM_RESOURCE_CONNECTION_CLASS_SERIAL, CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C);
+    Scenario = "every connection gets its own number";
+    Id = Identify(CmResourceTypeConnection, &Request);
+    CHECK(Id == 1, "the first id is 0x%016llx", Id);
+    CHECK(Request.u.Connection.IdLowPart == 1 && !Request.u.Connection.IdHighPart, "the requirement carries 0x%08x%08x",
+          Request.u.Connection.IdHighPart, Request.u.Connection.IdLowPart);
+    CHECK(Request.u.Connection.Class == CM_RESOURCE_CONNECTION_CLASS_SERIAL &&
+          Request.u.Connection.Type == CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C, "the class or the type changed");
+    Other = Identify(CmResourceTypeInterrupt, &Request);
+    CHECK(Other == Id + 1, "an interrupt of a controller got 0x%016llx", Other);
+    CHECK(!Request.u.Connection.IdLowPart && !Request.u.Connection.IdHighPart, "the id was written over an interrupt");
+    LbpConnectionId = 0xffffffffLL;
+    Other = Identify(CmResourceTypeConnection, &Request);
+    CHECK(Other == 0x100000000ULL && !Request.u.Connection.IdLowPart && Request.u.Connection.IdHighPart == 1,
+          "the id does not reach the high part: 0x%016llx", Other);
+    LbpConnectionId = 0x037b9a0c2b2dbeb3LL;
+    Id = Identify(CmResourceTypeConnection, &Request);
+    CHECK(Id == 0x037b9a0c2b2dbeb4ULL && Request.u.Connection.IdLowPart == 0x2b2dbeb4 &&
+          Request.u.Connection.IdHighPart == 0x037b9a0c, "an id with digits in both parts: 0x%016llx", Id);
 
     Scenario = "the id survives the descriptor and HID over I2C reads it back";
     memset(&Extension, 0, sizeof(Extension));
@@ -276,7 +351,7 @@ int main(void)
     CHECK(HubAccess == (FILE_READ_DATA | FILE_WRITE_DATA), "desired access 0x%lx", (unsigned long)HubAccess);
     CHECK(HubPath.Length == (USHORT)(Chars * sizeof(WCHAR)), "the driver named %u characters, here they are %u",
           (unsigned)(HubPath.Length / sizeof(WCHAR)), (unsigned)Chars);
-    CHECK(memcmp(HubPathChars, Expected, HubPath.Length) == 0, "the hub path is not the id ACPI derived");
+    CHECK(memcmp(HubPathChars, Expected, HubPath.Length) == 0, "the hub path is not the id the bus code gave");
     CHECK(Chars + 1 == RESOURCE_HUB_PATH_CHARS, "%u rendered characters into a %u buffer", (unsigned)Chars,
           (unsigned)RESOURCE_HUB_PATH_CHARS);
 
@@ -321,7 +396,7 @@ int main(void)
     ResourceList->Count = 1;
     memset(&Extension, 0, sizeof(Extension));
     {
-        /* buspdo.c appends the connection after the interrupt for some resources, so the driver cannot assume an
+        /* the bus code lists the connection after the interrupt for some resources, so the driver cannot assume an
            order: swap the two whole descriptors rather than their types, which would leave both halves in one. */
         CM_PARTIAL_RESOURCE_DESCRIPTOR First = ResourceList->List[0].PartialResourceList.PartialDescriptors[0];
 
@@ -400,25 +475,6 @@ int main(void)
               "the name no longer round trips after the walk");
     }
 
-    Scenario = "the GenericSerialBus hash folds the space code and the AML descriptor";
-    CHECK(AcpiGsbConnectionId(GsbDescriptor, sizeof(GsbDescriptor)) == 0x66b1a02b4baaee56ULL, "gsb id 0x%016llx",
-          AcpiGsbConnectionId(GsbDescriptor, sizeof(GsbDescriptor)));
-    CHECK(AcpiGsbConnectionId(GsbDescriptor, 0) == 0x44bd32d473cd037eULL, "an empty descriptor gave 0x%016llx",
-          AcpiGsbConnectionId(GsbDescriptor, 0));
-    memcpy(Changed, GsbDescriptor, sizeof(Changed));
-    Changed[17] = 0x0d;
-    Other = AcpiGsbConnectionId(Changed, sizeof(Changed));
-    CHECK(Other == 0x66b4e22b4bad9453ULL && Other != AcpiGsbConnectionId(GsbDescriptor, sizeof(GsbDescriptor)),
-          "one descriptor byte off: 0x%016llx", Other);
-    Id = AcpiGsbConnectionId(GsbDescriptor, sizeof(GsbDescriptor));
-    Chars = HubPathOf(Id, Expected);
-    HubPath.Buffer = Expected;
-    HubPath.Length = (USHORT)(Chars * sizeof(WCHAR));
-    HubPath.MaximumLength = sizeof(Expected);
-    Parsed.QuadPart = -1;
-    CHECK(RhParseConnectionId(LeafOf(&HubPath), &Parsed) && (ULONGLONG)Parsed.QuadPart == Id,
-          "the hub could not read back a GSBUS connection name");
-
     Scenario = "a secondary Gsiv is a connection the hub can name too";
     CHECK(RH_SECONDARY_INTERRUPT_CONNECTION_ID(0x17) == 0x8000000100000017ULL, "gsiv 0x17 -> 0x%016llx",
           RH_SECONDARY_INTERRUPT_CONNECTION_ID(0x17));
@@ -439,7 +495,6 @@ int main(void)
     }
 
     Scenario = "the path buffer fits the name exactly, so one character less cannot work";
-    Id = AcpiGsbConnectionId(GsbDescriptor, sizeof(GsbDescriptor));
     Chars = HubPathOf(Id, Expected);
     {
         WCHAR Tight[RESOURCE_HUB_PATH_CHARS - 1];
