@@ -426,6 +426,7 @@ static VOID TestTurnedMode(VOID)
 static ULONG StoredWidth, StoredHeight;
 static BOOLEAN SizeStored;
 static ULONG StoredAttach, StoredFrequency;
+static ULONG AttachReads, AttachReadLimit;
 static BOOLEAN AttachStored, OtherDisplay;
 
 NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
@@ -477,6 +478,8 @@ NTSTATUS NTAPI ZwQueryValueKey(HANDLE Key, PUNICODE_STRING Name, KEY_VALUE_INFOR
     }
     else if (AttachStored && wcscmp(Name->Buffer, L"Attach.ToDesktop") == 0)
     {
+        if (AttachReads++ >= AttachReadLimit)
+            return STATUS_OBJECT_NAME_NOT_FOUND;
         Data = &StoredAttach;
     }
     else
@@ -593,7 +596,7 @@ static VOID TestStoredDetach(VOID)
 {
     static const ULONG Frequencies[] = { 0, 60, 74 };
     static W32K_DISPLAY_LAYOUT Layout;
-    ULONG Index, Case;
+    ULONG Index, Case, Limit;
     LONG Result;
 
     for (Index = 0; Index < RTL_NUMBER_OF(Pdevs); Index++)
@@ -609,10 +612,11 @@ static VOID TestStoredDetach(VOID)
     StoredWidth = 1024;
     StoredHeight = 768;
     W32kLockTopology();
-    for (Case = 0; Case < 2 * RTL_NUMBER_OF(Frequencies); Case++)
+    for (Case = 0; Case < 4 * RTL_NUMBER_OF(Frequencies); Case++)
     {
-        StoredFrequency = Frequencies[Case / 2];
+        StoredFrequency = Frequencies[Case / 4];
         StoredAttach = Case % 2;
+        Limit = (Case & 2) ? 1 : MAXULONG;
         if (StoredAttach != 0 && StoredFrequency == 74)
             continue;
         memset(&Layout, 0, sizeof(Layout));
@@ -622,12 +626,14 @@ static VOID TestStoredDetach(VOID)
             Layout.Displays[Index].Number = Index;
             Layout.Displays[Index].Place = TRUE;
         }
+        AttachReads = 0;
+        AttachReadLimit = Limit;
         Result = W32kLoadStoredLayout(&Layout, 0);
-        HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL, "%lu Hz, on the desktop %lu: the stored settings give %ld",
-                       (unsigned long)StoredFrequency, (unsigned long)StoredAttach, (long)Result);
+        HOST_CHECK_MSG(Result == DISP_CHANGE_SUCCESSFUL, "%lu Hz, on the desktop %lu, %lu reads: the stored settings give %ld",
+                       (unsigned long)StoredFrequency, (unsigned long)StoredAttach, (unsigned long)Limit, (long)Result);
         HOST_CHECK_MSG((W32kFindLayoutDisplay(&Layout, 1) < Layout.Count) == (StoredAttach != 0) && Layout.Count == 2 + StoredAttach,
-                       "%lu Hz, on the desktop %lu: %lu displays", (unsigned long)StoredFrequency, (unsigned long)StoredAttach,
-                       (unsigned long)Layout.Count);
+                       "%lu Hz, on the desktop %lu, %lu reads: %lu displays", (unsigned long)StoredFrequency,
+                       (unsigned long)StoredAttach, (unsigned long)Limit, (unsigned long)Layout.Count);
     }
     W32kUnlockTopology();
     AttachStored = SizeStored = FALSE;
