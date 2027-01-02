@@ -15,6 +15,7 @@
 #include "ntos/bus/assign.c"
 
 static ULONG Live, Calls, FailAt, Hints;
+static ULONGLONG AddressLimit = MAXULONGLONG;
 static AML_NODE Node = {.Name = "FRES"};
 static PBUS_DEVICE Protected;
 
@@ -64,7 +65,7 @@ NTSTATUS LbpOfferMessages(PBUS_DEVICE Device, PIO_RESOURCE_REQUIREMENTS_LIST *Re
 PCM_PARTIAL_RESOURCE_DESCRIPTOR NTAPI
 PipGetNextCmPartialDescriptor(PCM_PARTIAL_RESOURCE_DESCRIPTOR Item)
 {
-    HOST_CHECK(Item->Type == CmResourceTypePort);
+    HOST_CHECK(Item->Type != CmResourceTypeDeviceSpecific);
     return Item + 1;
 }
 
@@ -365,6 +366,117 @@ CheckRootPlacement(VOID)
 }
 
 static VOID
+CheckReachableList(PBUS_DEVICE Device, ULONGLONG Length, ULONGLONG Base)
+{
+    SIZE_T ListSize = FIELD_OFFSET(IO_RESOURCE_LIST, Descriptors) + 3 * sizeof(IO_RESOURCE_DESCRIPTOR);
+    SIZE_T Size = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List) + 2 * ListSize;
+    PIO_RESOURCE_REQUIREMENTS_LIST Source = Device->FirmwareRequirements, Both = calloc(1, Size);
+    PCM_RESOURCE_LIST Assigned = NULL;
+    ULONGLONG Start;
+    ULONG I;
+
+    HOST_CHECK(Both != NULL && Source->List->Count >= 9);
+    if (Both && Source->List->Count >= 9)
+    {
+        Both->ListSize = (ULONG)Size;
+        Both->InterfaceType = Source->InterfaceType;
+        Both->AlternativeLists = 2;
+        for (I = 0; I < 2; ++I)
+        {
+            PIO_RESOURCE_LIST List = (PVOID)((PUCHAR)Both->List + I * ListSize);
+
+            List->Version = List->Revision = 1;
+            List->Count = 3;
+            memcpy(List->Descriptors, &Source->List->Descriptors[I ? 0 : 6], 3 * sizeof(List->Descriptors[0]));
+        }
+        HOST_CHECK(IopFixupResourceListWithRequirements(Both, &Assigned, NULL, NULL) == STATUS_SUCCESS && Assigned);
+        if (Assigned)
+        {
+            HOST_CHECK(Assigned->List->PartialResourceList.Count == 3);
+            HOST_CHECK(RtlCmDecodeMemIoResource(Assigned->List->PartialResourceList.PartialDescriptors, &Start) == Length && Start == Base);
+            ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+        }
+    }
+    free(Both);
+}
+
+static VOID
+CheckRootReach(ULONGLONG Limit)
+{
+    static DEVICE_NODE RootNode, Child;
+    static const ULONGLONG Bases[] = {0x80000000, 0xfff00000, 0x180000000, 0x980000000};
+    static const ULONGLONG Lengths[] = {0x30000000, 0x200000, 0x800000000, 0x1000};
+    BOOLEAN Wide = Limit > 0x100000000;
+    UCHAR Data[46 * RTL_NUMBER_OF(Bases) + 2] = {0}, Copy[sizeof(Data)];
+    AML_VALUE Settings = {.Kind = AmlBuffer, .Bytes = Copy, .Size = sizeof(Copy)};
+    HAL_ACPI_PCI_ROOT_INFO Root = {0};
+    BUS_DEVICE Device;
+    IO_RESOURCE_DESCRIPTOR Request = {0};
+    CM_PARTIAL_RESOURCE_DESCRIPTOR Answer;
+    PCM_RESOURCE_LIST Assigned = NULL;
+    BOOLEAN Conflict;
+    ULONG I;
+
+    for (I = 0; I < RTL_NUMBER_OF(Bases); ++I)
+    {
+        PUCHAR At = Data + (SIZE_T)I * 46;
+        ULONGLONG Last = Bases[I] + Lengths[I] - 1;
+
+        At[0] = 0x8a;
+        At[1] = 43;
+        At[4] = 12;
+        At[5] = 1;
+        memcpy(At + 14, &Bases[I], 8);
+        memcpy(At + 22, &Last, 8);
+        memcpy(At + 38, &Lengths[I], 8);
+    }
+    Data[sizeof(Data) - 2] = 0x79;
+    AddressLimit = Limit;
+    IopResDbInitialize();
+    Child.Parent = &RootNode;
+    HOST_CHECK(Decode(&Device, Data, sizeof(Data), &Root) == STATUS_SUCCESS);
+    HOST_CHECK(Root.WindowCount == RTL_NUMBER_OF(Bases) && Count(&Device) == 3 * RTL_NUMBER_OF(Bases));
+    if (Root.Windows)
+        ExFreePoolWithTag(Root.Windows, BUS_TAG);
+    RootNode.BootResources = Device.Resources;
+    HOST_CHECK(IopFixupResourceListWithRequirements(Device.FirmwareRequirements, &Assigned, &RootNode, NULL) == STATUS_SUCCESS && Assigned);
+    if (Assigned)
+    {
+        PCM_PARTIAL_RESOURCE_LIST List = &Assigned->List->PartialResourceList;
+
+        HOST_CHECK(List->Count == 3 * RTL_NUMBER_OF(Bases));
+        for (I = 0; I < RTL_NUMBER_OF(Bases) && List->Count == 3 * RTL_NUMBER_OF(Bases); ++I)
+        {
+            PCM_PARTIAL_RESOURCE_DESCRIPTOR Item = &List->PartialDescriptors[(SIZE_T)3 * I];
+            ULONGLONG Start;
+
+            HOST_CHECK(RtlCmDecodeMemIoResource(Item, &Start) == Lengths[I] && Start == Bases[I]);
+            HOST_CHECK(PipIsProducer(Assigned->List->InterfaceType, Item, NULL, List->Count - 3 * I));
+        }
+        memcpy(Copy, Data, sizeof(Copy));
+        HOST_CHECK(LbpFillSettings(&Settings, List, TRUE) && !memcmp(Data, Copy, sizeof(Data)));
+        HOST_CHECK(IopResDbReserveList(&RootNode, NULL, Assigned, FALSE, FALSE, &Conflict) == STATUS_SUCCESS && !Conflict);
+        Request.Type = CmResourceTypeMemory;
+        Request.ShareDisposition = CmResourceShareDeviceExclusive;
+        Request.u.Memory.Alignment = Request.u.Memory.Length = 0x1000;
+        Request.u.Memory.MaximumAddress.QuadPart = MAXLONGLONG;
+        HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, NULL, 0, FALSE, &Answer) == STATUS_SUCCESS && Answer.u.Memory.Start.QuadPart == 0xaffff000);
+        Request.u.Memory.MinimumAddress.QuadPart = 0xfff00000;
+        HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, NULL, 0, FALSE, &Answer) == STATUS_SUCCESS &&
+                   Answer.u.Memory.Start.QuadPart == (Wide ? 0x1000ff000 : 0xfffff000));
+        Request.u.Memory.MinimumAddress.QuadPart = 0x180000000;
+        HOST_CHECK(IopPickOneDescriptor(&Request, &Child, NULL, NULL, 0, FALSE, &Answer) == (Wide ? STATUS_SUCCESS : STATUS_CONFLICTING_ADDRESSES));
+        HOST_CHECK(!Wide || Answer.u.Memory.Start.QuadPart == 0x97ffff000);
+        IopResDbRelease(&RootNode);
+        ExFreePoolWithTag(Assigned, TAG_IO_RESOURCE);
+    }
+    RootNode.BootResources = NULL;
+    CheckReachableList(&Device, Wide ? Lengths[2] : Lengths[0], Wide ? Bases[2] : Bases[0]);
+    Release(&Device);
+    AddressLimit = MAXULONGLONG;
+}
+
+static VOID
 CheckManyWindows(VOID)
 {
     static UCHAR Data[16 * (LBP_TEMPLATE_LIMIT + 1) + 2];
@@ -438,7 +550,7 @@ CheckChoices(VOID)
     Release(&Device);
 }
 
-ULONGLONG NTAPI MmGetPhysicalAddressLimit(VOID) { return MAXULONGLONG; }
+ULONGLONG NTAPI MmGetPhysicalAddressLimit(VOID) { return AddressLimit; }
 
 static VOID
 CheckPortChoice(VOID)
@@ -1104,6 +1216,8 @@ main(void)
     CheckManyWindows();
     CheckRootWindows();
     CheckRootPlacement();
+    CheckRootReach(0x100000000);
+    CheckRootReach(1ULL << 48);
     CheckChoices();
     CheckPortChoice();
     CheckBootChoice(FALSE);
