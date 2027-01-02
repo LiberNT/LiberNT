@@ -1,0 +1,5 @@
+add_executable(crashreport crashreport.c)
+set_module_type(crashreport win32cui UNICODE)
+add_importlibs(crashreport advapi32 setupapi winhttp msvcrt kernel32)
+add_cd_file(TARGET crashreport DESTINATION reactos/system32 FOR all)
+add_registry_inf(crashreport.inf)
