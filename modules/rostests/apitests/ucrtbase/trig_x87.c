@@ -13,7 +13,19 @@
 
 #ifdef _M_IX86
 unsigned short __cdecl x87_status_word(void);
+void __cdecl x87_clear_status(void);
 unsigned int __cdecl mxcsr_bits(void);
+void __cdecl mxcsr_clear_status(void);
+
+typedef double (__cdecl *TRIG_TEST_FN)(double);
+typedef struct _TRIG_BOUNDARY_RESULT
+{
+    uint32_t result_low;
+    uint32_t result_high;
+    unsigned int x87;
+    unsigned int mxcsr;
+} TRIG_BOUNDARY_RESULT;
+void __cdecl trig_call_boundary(TRIG_TEST_FN fn, uint32_t low, uint32_t high, TRIG_BOUNDARY_RESULT *result);
 #endif
 
 /* Measured on Windows 11 (trigx87probe x276, both arches): inputs strictly
@@ -415,12 +427,6 @@ START_TEST(trig_x87)
         ok_eq_int(fesetround(FE_TONEAREST), 0);
     }
 
-    /* tiny normal inputs pin the per-mode dispatch: at round-to-nearest they
-       evaluate through the composition and leave every x87 status exception
-       bit clear, while the directed modes route them through the x87 hardware
-       and the precision bit alone raises. The composition raises inexact in
-       MXCSR on the oracle; replicating that arithmetic is still open, so the
-       MXCSR state of these inputs is deliberately not pinned here. */
     {
         static const uint64_t TinyInputs[] = {
             0x0010000000000000ULL,  /* minnorm */
@@ -441,16 +447,22 @@ START_TEST(trig_x87)
                 for (tfn = 0; tfn < 3; tfn++)
                 {
                     unsigned short xsw;
+                    unsigned int mxb;
                     volatile double r;
                     feclearexcept(FE_ALL_EXCEPT);
+                    mxcsr_clear_status();
                     r = (tfn == 0) ? sin(x) : (tfn == 1) ? cos(x) : tan(x);
                     (void)r;
                     xsw = x87_status_word();
+                    mxb = mxcsr_bits();
                     if (tm == 0)
                     {
                         ok((xsw & 0x003f) == 0,
                            "trig_x87 tiny fn=%d x=%016llx nearest: x87 exception bits raised (sw=%04x)\n",
                            tfn, (unsigned long long)TinyInputs[ti], xsw);
+                        ok((mxb & 0x003f) == 0x0020,
+                           "trig_x87 tiny fn=%d x=%016llx nearest: MXCSR low bits %02x, expect exactly PE\n",
+                           tfn, (unsigned long long)TinyInputs[ti], mxb & 0x003f);
                     }
                     else
                     {
@@ -467,6 +479,46 @@ START_TEST(trig_x87)
             }
         }
         ok_eq_int(fesetround(FE_TONEAREST), 0);
+    }
+
+    {
+        static const struct { int fn; uint64_t x; unsigned int xsw; unsigned int mx; } SMxRows[] = {
+            { 0, 0x0000000000000001ULL, 0x0002, 0x0032 },
+            { 1, 0x0000000000000001ULL, 0x0000, 0x0022 },
+            { 2, 0x0000000000000001ULL, 0x0002, 0x0032 },
+            { 0, 0x0000000000000100ULL, 0x0002, 0x0032 },
+            { 1, 0x0000000000000100ULL, 0x0000, 0x0022 },
+            { 2, 0x0000000000000100ULL, 0x0002, 0x0032 },
+            { 0, 0x000fffffffffffffULL, 0x0002, 0x0032 },
+            { 1, 0x000fffffffffffffULL, 0x0000, 0x0022 },
+            { 2, 0x000fffffffffffffULL, 0x0002, 0x0032 },
+            { 0, 0x8000000000000001ULL, 0x0002, 0x0032 },
+            { 1, 0x8000000000000001ULL, 0x0000, 0x0022 },
+            { 2, 0x8000000000000001ULL, 0x0002, 0x0032 },
+        };
+        size_t smi;
+
+        for (smi = 0; smi < sizeof(SMxRows) / sizeof(SMxRows[0]); smi++)
+        {
+            TRIG_TEST_FN fn = (SMxRows[smi].fn == 0) ? sin : (SMxRows[smi].fn == 1) ? cos : tan;
+            TRIG_BOUNDARY_RESULT call;
+            uint64_t expect_result = (SMxRows[smi].fn == 1) ? 0x3ff0000000000000ULL : SMxRows[smi].x;
+            uint64_t result;
+            trig_call_boundary(fn, (uint32_t)SMxRows[smi].x, (uint32_t)(SMxRows[smi].x >> 32), &call);
+            result = (uint64_t)call.result_low | ((uint64_t)call.result_high << 32);
+            x87_clear_status();
+            mxcsr_clear_status();
+            ok(result == expect_result,
+               "trig_x87 tiny-subnormal fn=%d x=%016llx nearest: result bits %016llx, expect %016llx\n",
+               SMxRows[smi].fn, (unsigned long long)SMxRows[smi].x,
+               (unsigned long long)result, (unsigned long long)expect_result);
+            ok((call.x87 & 0x003f) == SMxRows[smi].xsw,
+               "trig_x87 tiny-subnormal fn=%d x=%016llx nearest: x87 exception bits %02x, expect %02x\n",
+               SMxRows[smi].fn, (unsigned long long)SMxRows[smi].x, call.x87 & 0x003f, SMxRows[smi].xsw);
+            ok((call.mxcsr & 0x003f) == SMxRows[smi].mx,
+               "trig_x87 tiny-subnormal fn=%d x=%016llx nearest: MXCSR low bits %02x, expect %02x\n",
+               SMxRows[smi].fn, (unsigned long long)SMxRows[smi].x, call.mxcsr & 0x003f, SMxRows[smi].mx);
+        }
     }
 
     /* reduction-boundary register rows: where both reductions return the
