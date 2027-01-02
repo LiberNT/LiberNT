@@ -18,7 +18,6 @@ double __cdecl _except1(unsigned long Fpe, int Operation, double Arg, double Res
 
 #if defined(_M_IX86) || defined(_M_AMD64)
 #ifdef _M_AMD64
-/* Only the amd64 frontend translates MXCSR-format control words to x87 form. */
 #define CONTROL_ALL_MASKED  0x1f80UL
 #define CONTROL_MASKED_NEAREST 0x1f80UL
 #define CONTROL_MASKED_DOWN 0x3f80UL
@@ -28,12 +27,9 @@ double __cdecl _except1(unsigned long Fpe, int Operation, double Arg, double Res
 #define POSTCONTROL_DOWN    0x8011fU
 #define POSTCONTROL_UP      0x8021fU
 #define POSTCONTROL_TRUNC   0x8031fU
-/* On the SSE path masked overflow leaves only the overflow flag, and masked
- * underflow does not raise inexact either. */
 #define OVERFLOW_STATUS 0x04
 #define UNDERFLOW_STATUS 0x02
 #define OVERFLOW_INEXACT_STATUS 0x05
-/* Control-restoration rows: MXCSR rounding variants and their post-call words. */
 #define RESTORE_NEAREST 0x1f80UL
 #define RESTORE_DOWN    0x3f80UL
 #define RESTORE_UP      0x5f80UL
@@ -42,25 +38,19 @@ double __cdecl _except1(unsigned long Fpe, int Operation, double Arg, double Res
 #define RESTORE_POST_DOWN    0x8011fU
 #define RESTORE_POST_UP      0x8021fU
 #define RESTORE_POST_TRUNC   0x8031fU
-/* Unmasked rows: all-masked MXCSR with the tested exception mask bits clear. */
 #define UNMASKED_OVERFLOW  0x1b80UL
 #define UNMASKED_UNDERFLOW 0x1780UL
 #define UNMASKED_ZERODIV   0x1d80UL
 #define UNMASKED_INVALID   0x1f00UL
 #define UNMASKED_INEXACT   0x0f80UL
 #define UNMASKED_OVF_INEX  0x0b80UL
-/* Exception-record values validated on Windows amd64. */
 #define RECORD_PRECISION 0
 #define OP2V_FIRST 0
 #define OP2F_FIRST 0
 #define OP2V_REST 0
 #define OP2F_REST 0
 #else
-/* Every other frontend interprets the argument as a raw x87 control word:
- * mask bits 0-5 set, 64-bit precision control, round to nearest. */
 #define CONTROL_ALL_MASKED  0x037fUL
-/* Rounding-mode variants exactly as probed on Windows: mask bits only,
- * rounding control in bits 10-11. */
 #define CONTROL_MASKED_NEAREST 0x003fUL
 #define CONTROL_MASKED_DOWN    0x043fUL
 #define CONTROL_MASKED_UP      0x083fUL
@@ -69,12 +59,9 @@ double __cdecl _except1(unsigned long Fpe, int Operation, double Arg, double Res
 #define POSTCONTROL_DOWN    0x800a011fU
 #define POSTCONTROL_UP      0x800a021fU
 #define POSTCONTROL_TRUNC   0x800a031fU
-/* The x87 path also raises inexact together with masked overflow and with
- * masked underflow (probe-measured on Windows WoW64). */
 #define OVERFLOW_STATUS 0x05
 #define UNDERFLOW_STATUS 0x03
 #define OVERFLOW_INEXACT_STATUS 0x05
-/* Control-restoration rows: x87 rounding variants as probed on Windows. */
 #define RESTORE_NEAREST 0x003fUL
 #define RESTORE_DOWN    0x043fUL
 #define RESTORE_UP      0x083fUL
@@ -83,20 +70,13 @@ double __cdecl _except1(unsigned long Fpe, int Operation, double Arg, double Res
 #define RESTORE_POST_DOWN    0x800a011fU
 #define RESTORE_POST_UP      0x800a021fU
 #define RESTORE_POST_TRUNC   0x800a031fU
-/* Unmasked rows: mask-bits-only x87 word with the tested exception mask bits
- * clear (x87 bit order invalid, denormal, zerodiv, overflow, underflow,
- * inexact in bits 0-5). */
 #define UNMASKED_OVERFLOW  0x0037UL
 #define UNMASKED_UNDERFLOW 0x002fUL
 #define UNMASKED_ZERODIV   0x003bUL
 #define UNMASKED_INVALID   0x003eUL
 #define UNMASKED_INEXACT   0x001fUL
 #define UNMASKED_OVF_INEX  0x0017UL
-/* Exception-record values measured on a complete Windows WoW64 run: the i386
- * frontend reports precision 2 and leaves operand2 fields populated. */
 #define RECORD_PRECISION 2
-/* The first raised row leaves operand2 memory holding prior x87 state on
- * Windows WoW64 (valid 1, format 13); later rows read back valid 0 format 8. */
 #define OP2V_FIRST 1
 #define OP2F_FIRST 13
 #define OP2V_REST 0
@@ -244,9 +224,6 @@ static void CheckUnmasked(unsigned int *InitialControl, unsigned long Fpe,
     _SEH2_EXCEPT(ExceptionFilter(_SEH2_GetExceptionInformation()))
     {
 #ifdef _M_IX86
-        /* On x86 the sticky status bits must be cleared before any further
-         * fp operation, otherwise the pending exception fires again outside
-         * the handler (same mechanism as the fpcontrol apitest). */
         _clearfp();
 #endif
     }
@@ -303,9 +280,6 @@ START_TEST(math_except1)
     CheckMasked(&InitialControl, 0x14, 0, 1.5, -2.5, DoubleBits(-2.5), 0x09, ERANGE);
     CheckMasked(&InitialControl, 0x18, 0, 1.5, -2.5, DoubleBits(-2.5), 0x11, EDOM);
 
-    /* Masked overflow follows the rounding direction: the result is infinity
-     * only when the mode rounds away from zero, otherwise the largest finite
-     * double of the result's sign.  Values pinned on Windows 11. */
     CheckMaskedControl(&InitialControl, 0x01, 0, 1.5, 2.5, CONTROL_MASKED_NEAREST,
                        0x7ff0000000000000ULL, OVERFLOW_STATUS, ERANGE, POSTCONTROL_NEAREST);
     CheckMaskedControl(&InitialControl, 0x01, 0, 1.5, 2.5, CONTROL_MASKED_DOWN,

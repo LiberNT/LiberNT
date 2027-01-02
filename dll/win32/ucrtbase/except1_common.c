@@ -132,9 +132,6 @@ double __cdecl __ucrt_except1_core(unsigned long Fpe, int Operation, double Arg,
         Record.RoundingMode = ((unsigned int)X87ControlWord >> 10) & 3;
         if (X87Behavior)
         {
-            /* x87 reports the fpieee precision class of the control word's
-             * precision control: x87 PC 0 (24-bit) is _FpPrecision24 and
-             * x87 PC 2 (53-bit) is _FpPrecision53. */
             static const unsigned char PrecisionMap[4] = { 2, 0, 1, 0 };
             Record.Precision = PrecisionMap[((unsigned int)X87ControlWord >> 8) & 3];
         }
@@ -159,11 +156,6 @@ double __cdecl __ucrt_except1_core(unsigned long Fpe, int Operation, double Arg,
     }
     else if ((Fpe & EXCEPT1_OVERFLOW) && (X87ControlWord & X87CW_OVERFLOW))
     {
-        /* Masked overflow delivers infinity only when the rounding direction
-         * carries the result away from zero; every other mode clamps to the
-         * largest finite double of the result's sign.  The x87 rounding
-         * control sits in bits 10-11: 0 nearest, 1 toward -inf, 2 toward
-         * +inf, 3 toward zero. */
         unsigned int RoundingMode = (X87ControlWord >> 10) & 3;
         double Magnitude;
 
