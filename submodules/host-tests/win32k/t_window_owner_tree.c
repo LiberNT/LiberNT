@@ -73,6 +73,8 @@ VOID NTAPI W32kDereferenceUserObject(PVOID Object)
 }
 HWND W32kWindowHandle(PW32K_WINDOW Window) { return Window != NULL ? (HWND)Window->Header.Handle : NULL; }
 BOOLEAN W32kWindowAlive(PW32K_WINDOW Window) { return Window != NULL && !(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED); }
+PW32K_INPUT_QUEUE W32kGetForegroundInputQueue(VOID) { return &Input; }
+BOOLEAN W32kHoldsForegroundRight(PW32K_THREAD Thread) { (VOID)Thread; return FALSE; }
 HWND W32kDefaultImeWindow(PW32K_THREAD Thread) { return Thread == &W32Thread ? DefaultIme : NULL; }
 BOOLEAN W32kIsShellWindow(PW32K_WINDOW Window) { return Window == &Windows[T_SHELL]; }
 

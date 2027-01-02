@@ -7,6 +7,8 @@ list(APPEND SOURCE
     FrameChangeUpdateRegion.c
     FrameworkExports.c
     UserExports.c
+    BackgroundOrder.c
+    LateActivation.c
     LayeredHitTest.c
     LayeredNoAttributes.c
     LayeredWindowAlpha.c

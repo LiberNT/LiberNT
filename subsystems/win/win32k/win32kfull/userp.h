@@ -994,6 +994,7 @@ BOOLEAN W32kDestroyWindow(_Inout_ PW32K_WINDOW Window);
 BOOLEAN W32kDestroyWindowUnlessHooked(_Inout_ PW32K_WINDOW Window);
 VOID W32kUpdateWindowView(_In_ PW32K_WINDOW Window);
 VOID W32kLinkWindow(_Inout_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Parent, _In_opt_ HWND InsertAfter);
+PLIST_ENTRY W32kTopPlace(_In_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Parent, _In_ PLIST_ENTRY Entry);
 VOID W32kLinkWindowAbove(_Inout_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Sibling);
 PW32K_WINDOW W32kGetDesktopWindow(_In_ PW32K_DESKTOP Desktop);
 HWND NTAPI W32kTopLevelWindow(_In_ HWND Handle);
@@ -1439,12 +1440,16 @@ INT W32kGetLoopMessage(_In_ PW32K_THREAD W32Thread, _In_ UINT First, _In_ UINT L
 BOOLEAN W32kCallMsgFilter(_Inout_ PMSG Message, _In_ INT Code);
 PW32K_WINDOW W32kGetForegroundWindow(VOID);
 BOOLEAN W32kStartsInForeground(_In_ PW32K_THREAD W32Thread);
+BOOLEAN W32kHoldsForegroundRight(_In_ PW32K_THREAD W32Thread);
+VOID W32kSpendForegroundRight(_In_ PW32K_THREAD W32Thread);
 VOID W32kGrantForegroundRight(_In_ PW32K_WINDOW Window);
 VOID W32kDesktopSwitchRight(VOID);
 ULONG W32kReceivedMessageFlags(_In_ PW32K_QUEUE Queue);
 DWORD W32kThreadId(_In_opt_ PW32K_THREAD W32Thread);
 HWND W32kSetFocus(_In_opt_ PW32K_WINDOW Window);
 VOID W32kActivateOtherWindow(_In_ PW32K_WINDOW Window);
+VOID W32kActivateRestoredWindow(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kMayReturnToForeground(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kActivateTopLevel(_In_ PW32K_THREAD W32Thread, _In_ PW32K_WINDOW Window, _In_ BOOLEAN Mouse,
                              _In_ BOOLEAN Explicit);
 VOID W32kActivateShownWindow(_In_ PW32K_WINDOW Window);
