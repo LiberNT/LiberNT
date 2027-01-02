@@ -139,6 +139,7 @@ VOID W32kForgetConnectedLayout(VOID);
 ULONG W32kQueryConnectedDisplays(_In_ const W32K_DISPLAY_LAYOUT *Layout, _Out_writes_to_(Count, return) PULONG Numbers, _In_ ULONG Count);
 VOID W32kKeepDisplayOff(_In_ ULONG Number, _In_ BOOLEAN Off);
 BOOLEAN W32kStoredDisplayAttach(_In_ ULONG Number, _Out_ PBOOLEAN Attached);
+VOID W32kTakeStoredPlaces(_Inout_ PW32K_DISPLAY_LAYOUT Layout);
 
 typedef struct _W32K_DISPLAY_PATH
 {

@@ -886,6 +886,7 @@ W32kProcessDisplayChanges(VOID)
     ULONG64 Changed;
     BOOLEAN Attached;
     BOOLEAN Recalled;
+    BOOLEAN Joins = FALSE;
     ULONG Count;
     ULONG Index;
     LONG Result;
@@ -931,6 +932,7 @@ W32kProcessDisplayChanges(VOID)
             continue;
         }
         W32kAddLayoutDisplay(Layout, Current, Numbers[Index]);
+        Joins = TRUE;
     }
     /* The desktop is always somewhere: on a display that was off, or where it is although nothing shows it */
     if (Layout->Count == 0 && Count != 0)
@@ -938,6 +940,8 @@ W32kProcessDisplayChanges(VOID)
     if (Layout->Count == 0)
         RtlCopyMemory(Layout, Current, sizeof(*Layout));
     Recalled = W32kRecallDisplayLayout(Current, Connected, Layout);
+    if (!Recalled && Joins)
+        W32kTakeStoredPlaces(Layout);
     W32kFollowDriverModes(Layout, Changed);
     Result = W32kApplyDisplayLayout(Layout, &Change);
     if (Result != DISP_CHANGE_SUCCESSFUL && Recalled)

@@ -2678,17 +2678,43 @@ W32kUseStoredPlaces(
         W32kMakeLayoutPrimary(Layout, Main);
 }
 
+/* A display that is about to join has no place yet and is known to be stored on the desktop */
+VOID
+W32kTakeStoredPlaces(
+    _Inout_ PW32K_DISPLAY_LAYOUT Layout)
+{
+    POINTL Places[W32K_MAX_MONITORS];
+    PW32K_LAYOUT_DISPLAY Display;
+    WCHAR Path[160];
+    BOOLEAN Attached;
+    HANDLE Key;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsTopologyLocked());
+
+    RtlZeroMemory(Places, sizeof(Places));
+    for (Index = 0; Index < Layout->Count; Index++)
+    {
+        Display = &Layout->Displays[Index];
+        if (Display->Place)
+            Display->Detached = W32kStoredDisplayAttach(Display->Number, &Attached) && !Attached;
+        Display->Place = TRUE;
+        if (!NT_SUCCESS(W32kOpenDisplayKey(Display->Number, Path, RTL_NUMBER_OF(Path), KEY_READ, &Key)))
+            continue;
+        Places[Index].x = (LONG)W32kReadKeyDword(Key, L"Attach.RelativeX");
+        Places[Index].y = (LONG)W32kReadKeyDword(Key, L"Attach.RelativeY");
+        ZwClose(Key);
+    }
+    W32kUseStoredPlaces(Layout, Places);
+}
+
 /* A session starts with the displays where they were placed last and with the same main one */
 VOID
 W32kRestoreDisplayPlaces(VOID)
 {
-    PW32K_PDEV Pdevs[W32K_MAX_MONITORS];
-    POINTL Places[W32K_MAX_MONITORS];
     PW32K_DISPLAY_LAYOUT Layout;
     W32K_LAYOUT_CHANGE Change;
-    BOOLEAN Attached;
-    DEVMODEW Mode;
-    ULONG Index;
 
     PAGED_CODE();
 
@@ -2699,17 +2725,7 @@ W32kRestoreDisplayPlaces(VOID)
         W32kUnlockTopology();
         return;
     }
-    Index = W32kQueryDisplayPdevs(Pdevs, RTL_NUMBER_OF(Pdevs));
-    ASSERT(Index == Layout->Count);
-    RtlZeroMemory(Places, sizeof(Places));
-    for (Index = 0; Index < Layout->Count; Index++)
-    {
-        ASSERT(Pdevs[Index]->DeviceNumber == Layout->Displays[Index].Number);
-        Layout->Displays[Index].Detached = W32kStoredDisplayAttach(Layout->Displays[Index].Number, &Attached) && !Attached;
-        if (W32kRegistryDisplaySettings(Pdevs[Index], &Mode))
-            Places[Index] = Mode.dmPosition;
-    }
-    W32kUseStoredPlaces(Layout, Places);
+    W32kTakeStoredPlaces(Layout);
     if (W32kApplyDisplayLayout(Layout, &Change) != DISP_CHANGE_SUCCESSFUL)
         DPRINT1("win32kbase: the displays do not take their stored places\n");
     W32kFreeDisplayLayout(Layout);

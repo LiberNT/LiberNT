@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The main display is the one at the origin, after a change, a change stored first and the start of a session
+ * PURPOSE:     The main display is the one at the origin, after a change, a change stored first, the start of a session and a join
  * COPYRIGHT:   Copyright 2027 LiberNT
  */
 
@@ -27,6 +27,8 @@ static FILE_OBJECT DeviceFile;
 static PW32K_PDEV Primary;
 static LONG UserDepth, TopologyDepth;
 static ULONG AttachReads[DISPLAYS], OtherAttach;
+static BOOLEAN OffDesktop[DISPLAYS];
+static W32K_DISPLAY_SIGNALS Signals;
 static struct { WCHAR Name[40]; ULONG Data; } Stored[DISPLAYS][STORED_VALUES];
 
 VOID NTAPI W32kEnterUserExclusive(VOID) { UserDepth++; }
@@ -55,11 +57,28 @@ BOOLEAN W32kSourceHasMonitor(PW32K_PDEV Pdev) { (VOID)Pdev; return TRUE; }
 BOOLEAN W32kIsDisplayDevicePresent(ULONG Number) { (VOID)Number; return TRUE; }
 BOOLEAN W32kQueryOtherDisplayDevice(const ULONG *Known, ULONG Count, ULONG Index, PULONG Number)
 {
-    (VOID)Known;
-    (VOID)Count;
-    (VOID)Index;
-    (VOID)Number;
+    ULONG Display, Slot;
+
+    for (Display = 0; Display < DISPLAYS; Display++)
+    {
+        for (Slot = 0; Slot < Count && Known[Slot] != Display; Slot++);
+        if (Slot == Count && Index-- == 0)
+        {
+            *Number = Display;
+            return TRUE;
+        }
+    }
     return FALSE;
+}
+BOOLEAN NTAPI W32kSessionOwnsConsole(VOID) { return TRUE; }
+PW32K_PDEV W32kOpenDetachedPdev(ULONG Number) { HOST_CHECK(OffDesktop[Number]); return &Pdevs[Number]; }
+VOID W32kCloseDetachedPdev(PW32K_PDEV Pdev) { HOST_CHECK(OffDesktop[Pdev->DeviceNumber]); }
+NTSTATUS W32kJoinPdev(ULONG Number, const DEVMODEW *Mode, PW32K_PDEV *Result)
+{
+    HOST_CHECK(OffDesktop[Number] && Mode == NULL);
+    OffDesktop[Number] = FALSE;
+    *Result = &Pdevs[Number];
+    return STATUS_SUCCESS;
 }
 LONG W32kLoadMonitorScale(BOOLEAN DefaultUser, PCWSTR Monitor) { (VOID)DefaultUser; (VOID)Monitor; return 0; }
 NTSTATUS NTAPI IoGetDeviceInterfaces(CONST GUID *Class, PDEVICE_OBJECT Device, ULONG Flags, PWSTR *List)
@@ -87,7 +106,7 @@ ULONG W32kQueryDisplayPdevs(PW32K_PDEV *Out, ULONG Count)
     Out[0] = Primary;
     for (Index = 0; Index < DISPLAYS; Index++)
     {
-        if (&Pdevs[Index] != Primary)
+        if (&Pdevs[Index] != Primary && !OffDesktop[Index])
             Out[Found++] = &Pdevs[Index];
     }
     return Found;
@@ -291,7 +310,7 @@ static VOID StartSession(VOID)
     for (Index = 0; Index < W32kMonitorCount; Index++)
         free(W32kMonitors[Index]);
     W32kMonitorCount = 0;
-    Primary = &Pdevs[0];
+    Primary = OffDesktop[0] ? &Pdevs[1] : &Pdevs[0];
     HOST_CHECK(NT_SUCCESS(W32kCreateMonitors()));
     memset(AttachReads, 0, sizeof(AttachReads));
     W32kRestoreDisplayPlaces();
@@ -308,12 +327,34 @@ static VOID TestSessionStart(ULONG Case)
     Check("the session after it", Case, 0, Beside[Case].x, Beside[Case].y);
 }
 
+static VOID StartLate(ULONG Late)
+{
+    OffDesktop[Late] = TRUE;
+    StartSession();
+    HOST_CHECK(W32kMonitorCount == 1 && Primary == &Pdevs[!Late]);
+    memset(AttachReads, 0, sizeof(AttachReads));
+    InterlockedExchange(&Signals.Scan, TRUE);
+    W32kProcessDisplayChanges();
+    CheckReads("joined");
+}
+
+static VOID TestLateDisplay(ULONG Case, ULONG Late)
+{
+    TestStoredFirst(Case, CDS_SET_PRIMARY);
+    StartLate(Late);
+    Check(Late ? "the main one joined late" : "the other one joined late", Case, 1, -Beside[Case].x, -Beside[Case].y);
+    Arrange(Case);
+    StartLate(Late);
+    Check(Late ? "the other one joined late again" : "the main one joined late again", Case, 0, Beside[Case].x, Beside[Case].y);
+}
+
 int main(void)
 {
     ULONG Index;
 
     HostSessionState.UserState = HOST_SESSION_AREA(HostBaseParts);
     W32kTopologyLock = (HSEMAPHORE)(ULONG_PTR)1;
+    W32kDisplaySignals = &Signals;
     for (Index = 0; Index < DISPLAYS; Index++)
     {
         Pdevs[Index].DeviceNumber = Index;
@@ -337,6 +378,8 @@ int main(void)
         TestOneCall(Index, CDS_SET_PRIMARY | CDS_UPDATEREGISTRY);
         TestOneCall(Index, CDS_SET_PRIMARY);
         TestSessionStart(Index);
+        TestLateDisplay(Index, 1);
+        TestLateDisplay(Index, 0);
     }
     return HOST_CHECK_DONE();
 }
