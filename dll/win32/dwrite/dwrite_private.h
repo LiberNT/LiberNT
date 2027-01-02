@@ -344,6 +344,7 @@ struct dwrite_fontface
     IDWriteLocalizedStrings *info_strings[DWRITE_INFORMATIONAL_STRING_SUPPORTED_SCRIPT_LANGUAGE_TAG + 1];
     IDWriteLocalizedStrings *family_names;
     IDWriteLocalizedStrings *names;
+    BOOL system_alias;
 
     struct scriptshaping_cache *shaping_cache;
 

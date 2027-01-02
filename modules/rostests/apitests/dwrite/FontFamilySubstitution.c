@@ -95,7 +95,9 @@ static void run_order(BOOL direct_first)
     IDWriteFontFaceReference *ref = NULL, *private_ref = NULL;
     IDWriteFontFile *source = NULL, *fixture = NULL;
     IDWriteFontFace *mapped = NULL, *direct = NULL, *private_face = NULL, *custom_face = NULL, *again = NULL;
-    IDWriteFontFace3 *ref_face = NULL, *ref_again = NULL;
+    IDWriteFontFace3 *ref_face = NULL, *ref_again = NULL, *mapped3 = NULL;
+    IDWriteFontFace3 *roundtrip = NULL, *roundtrip_same = NULL, *roundtrip_bold = NULL;
+    IDWriteFontFaceReference *embedded_ref = NULL;
     IDWriteLocalizedStrings *names = NULL, *custom_names = NULL;
     IDWriteFontSetBuilder *builder = NULL;
     IDWriteFontSet *set = NULL;
@@ -104,7 +106,7 @@ static void run_order(BOOL direct_first)
     UINT32 index, original, face_index;
     BOOL exists, has_selawik;
     const WCHAR *raw;
-    DWRITE_FONT_SIMULATIONS simulations;
+    DWRITE_FONT_SIMULATIONS simulations, embedded_simulations;
 
     trace("%s first\n", direct_first ? "Direct" : "System");
     REQUIRE(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, &IID_IDWriteFactory, (IUnknown **)&factory));
@@ -153,6 +155,18 @@ static void run_order(BOOL direct_first)
     REQUIRE(IDWriteFontFaceReference_CreateFontFace(ref, &ref_again));
     check_face((IDWriteFontFace *)ref_again, L"Segoe UI", "system reference cache hit");
 
+    REQUIRE(IDWriteFontFace_QueryInterface(mapped, &IID_IDWriteFontFace3, (void **)&mapped3));
+    REQUIRE(IDWriteFontFace3_GetFontFaceReference(mapped3, &embedded_ref));
+    embedded_simulations = IDWriteFontFaceReference_GetSimulations(embedded_ref);
+    REQUIRE(IDWriteFontFaceReference_CreateFontFace(embedded_ref, &roundtrip));
+    check_face((IDWriteFontFace *)roundtrip, L"Segoe UI", "embedded reference face");
+    REQUIRE(IDWriteFontFaceReference_CreateFontFaceWithSimulations(embedded_ref,
+            embedded_simulations, &roundtrip_same));
+    check_face((IDWriteFontFace *)roundtrip_same, L"Segoe UI", "embedded reference same simulations");
+    REQUIRE(IDWriteFontFaceReference_CreateFontFaceWithSimulations(embedded_ref,
+            DWRITE_FONT_SIMULATIONS_BOLD, &roundtrip_bold));
+    check_face((IDWriteFontFace *)roundtrip_bold, L"Segoe UI", "embedded reference bold simulations");
+
     /* Use a second path so this checks a privately supplied file too. */
     index = GetFullPathNameW(L"selawk.ttf", MAX_PATH, path, NULL);
     if (!index || index >= MAX_PATH || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
@@ -192,6 +206,7 @@ static void run_order(BOOL direct_first)
 done:
     DROP(custom_face); DROP(custom_font); DROP(custom_names); DROP(custom_family);
     DROP(custom); DROP(set); DROP(builder); DROP(private_ref); DROP(private_face); DROP(fixture);
+    DROP(roundtrip_bold); DROP(roundtrip_same); DROP(roundtrip); DROP(embedded_ref); DROP(mapped3);
     DROP(ref_again); DROP(again); DROP(direct); DROP(ref_face); DROP(mapped); DROP(source); DROP(ref); DROP(font3);
     DROP(font); DROP(names); DROP(family); DROP(system); DROP(factory3); DROP(factory);
 }

@@ -3191,8 +3191,10 @@ static HRESULT WINAPI dwritefontface_reference_CreateFontFaceWithSimulations(IDW
     TRACE("%p, %#x, %p.\n", iface, simulations, ret);
 
     if (fontface->fontset_entry)
-        return fontset_create_fontface(fontface->factory, fontface->fontset_entry, NULL, simulations, (IDWriteFontFace7 **)ret);
+        return fontset_create_fontface(fontface->factory, fontface->fontset_entry,
+                fontface->system_alias ? fontface->family_names : NULL, simulations, (IDWriteFontFace7 **)ret);
 
+    desc.system_alias = fontface->system_alias ? fontface->family_names : NULL;
     desc.factory = fontface->factory;
     desc.face_type = fontface->type;
     desc.file = fontface->file;
@@ -7135,6 +7137,7 @@ HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_li
     fontface->names = font_data->names;
     if (fontface->names)
         IDWriteLocalizedStrings_AddRef(fontface->names);
+    fontface->system_alias = desc->system_alias != NULL;
     fontface->family_names = desc->system_alias ? desc->system_alias : font_data->family_names;
     if (fontface->family_names)
         IDWriteLocalizedStrings_AddRef(fontface->family_names);
