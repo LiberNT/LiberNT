@@ -320,6 +320,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoAcpiFaults.c
     ntos_io/IoAcpiIoctl.c
     ntos_io/IoAcpiOsc.c
+    ntos_io/IoAcpiLateController.c
     ntos_io/IoAcpiResources.c
     ntos_io/IoAcpiRoots.c
     ntos_io/IoAcpiTableHandle.c

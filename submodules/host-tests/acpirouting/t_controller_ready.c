@@ -38,6 +38,12 @@ LbpAccessRegion(AML_NODE *Node, uint64_t Offset, unsigned Width, int Write, uint
     return 1;
 }
 
+static NTSTATUS NTAPI
+GpioPins(PVOID Context, BOOLEAN Write, const UCHAR *Data, ULONG Size, ULONG Index, ULONG Count, PULONG64 Bits)
+{
+    return STATUS_SUCCESS;
+}
+
 #include "controller_module.h"
 
 static ULONG
@@ -64,6 +70,28 @@ Add(PCSTR Path, ULONGLONG Data)
     LbpAddController(Firmware(Path), &Info);
     HOST_CHECK(LbpAmlOwned() && IsListEmpty(&LbpWaiters));
     LbpReleaseAml();
+}
+
+static VOID
+TestGpioRegions(VOID)
+{
+    BUS_DEVICE Gpio = {.Parent = &Bus, .Node = Firmware("\\_SB.GPIO")};
+    ULONG Before = Slept;
+
+    Gpio.Node->Binding = &Gpio;
+    for (ULONG I = 0; I < 3; ++I)
+    {
+        HOST_CHECK(LbpGpioConnect(&Gpio, GpioPins, &Gpio) == STATUS_SUCCESS && Gpio.GpioAccess == GpioPins);
+        HOST_CHECK(Read("\\_SB.GPIO.STAT") == 1 && Read("\\_SB.GPIO.DONE") == 2 * I + 1);
+        if (I == 2)
+            LbpDetachNode(&Gpio);
+        else
+            LbpGpioDisconnect(&Gpio);
+        HOST_CHECK(!Read("\\_SB.GPIO.STAT") && Read("\\_SB.GPIO.DONE") == 2 * I + 2);
+        HOST_CHECK(!Gpio.GpioAccess && !Gpio.GpioContext && IsListEmpty(&LbpWaiters));
+    }
+    HOST_CHECK(Slept == Before + 6 * 30 && Read("\\_SB.GPIO.CALL") == 6);
+    HOST_CHECK(!Gpio.Node && !Firmware("\\_SB.GPIO")->Binding);
 }
 
 static NTSTATUS
@@ -99,6 +127,8 @@ main(void)
     HOST_CHECK(Read("\\_SB.ECRG.CALL") == 1 && Read("\\_SB.ECRG.STAT") == 1);
     HOST_CHECK(Read("\\_SB.ECRG.DONE") == 1 && Slept == 250 && Flag == 1);
     HOST_CHECK(Firmware("\\_SB.ECRG.ERAM")->Registered && !Firmware("\\_SB.ECRG.ERAM")->Owner);
+
+    TestGpioRegions();
 
     /* Without _REG, or with one that fails, the controller is still driven */
     Add("\\_SB.ECNR", 0x62);

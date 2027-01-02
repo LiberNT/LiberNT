@@ -351,11 +351,54 @@ LbpPublishConnections(PBUS_DEVICE Device)
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN
+LbpControllerAbsent(PBUS_DEVICE Device)
+{
+    BUS_CONNECTION *Entry;
+    PDEVICE_OBJECT Pdo;
+    BOOLEAN Absent = FALSE;
+
+    ASSERT(Device->Lock.OwnerThread == KeGetCurrentThread());
+    for (Entry = Device->Connections; Entry && !Absent; Entry = Entry->Next)
+    {
+        if (!Entry->Unbound || !Entry->Hub)
+            continue;
+        LbpAcquireAml();
+        if (!NT_SUCCESS(LbpConnectionController(Device, Entry, &Pdo, &Absent)))
+            Absent = FALSE;
+        LbpReleaseAml();
+    }
+    return Absent;
+}
+
+/* Starts the devices over that were told to wait for a controller the last scan found */
+VOID
+LbpResumeWaiting(PBUS_DEVICE Bus)
+{
+    PLIST_ENTRY Link;
+
+    PAGED_CODE();
+    ASSERT(Bus->Fdo && !Bus->Pci);
+    ASSERT(Bus->Lock.OwnerThread == KeGetCurrentThread());
+    for (Link = Bus->Children.Flink; Link != &Bus->Children; Link = Link->Flink)
+    {
+        PBUS_DEVICE Child = CONTAINING_RECORD(Link, BUS_DEVICE, Link);
+        BOOLEAN Resume;
+
+        KeWaitForSingleObject(&Child->Lock, Executive, KernelMode, FALSE, NULL);
+        Resume = Child->AwaitsController && !Child->Absent && !LbpControllerAbsent(Child);
+        if (Resume)
+            Child->AwaitsController = FALSE;
+        KeReleaseMutex(&Child->Lock, FALSE);
+        if (Resume)
+            PiQueueDeviceAction(Child->Self, PiActionResetDevice, NULL, NULL);
+    }
+}
+
 BOOLEAN
 LbpWaitingForController(PDEVICE_OBJECT Object)
 {
     PBUS_DEVICE Device = LbpOurDevice(Object);
-    BUS_CONNECTION *Entry;
     BOOLEAN Waiting = FALSE;
 
     PAGED_CODE();
@@ -363,19 +406,7 @@ LbpWaitingForController(PDEVICE_OBJECT Object)
     if (!Device || Device->Pci || Device->Fdo || !NT_SUCCESS(IoAcquireRemoveLock(&Device->RemoveLock, &Waiting)))
         return FALSE;
     KeWaitForSingleObject(&Device->Lock, Executive, KernelMode, FALSE, NULL);
-    for (Entry = Device->Connections; Entry; Entry = Entry->Next)
-    {
-        PDEVICE_OBJECT Pdo;
-        BOOLEAN Absent;
-
-        if (!Entry->Unbound || !Entry->Hub)
-            continue;
-        LbpAcquireAml();
-        Waiting = NT_SUCCESS(LbpConnectionController(Device, Entry, &Pdo, &Absent)) && Absent;
-        LbpReleaseAml();
-        if (Waiting)
-            break;
-    }
+    Device->AwaitsController = Waiting = LbpControllerAbsent(Device);
     KeReleaseMutex(&Device->Lock, FALSE);
     IoReleaseRemoveLock(&Device->RemoveLock, &Waiting);
     return Waiting;

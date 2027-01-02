@@ -53,6 +53,7 @@ NTSTATUS LbpSetFunctionPower(PBUS_DEVICE Device, DEVICE_POWER_STATE State, POWER
 VOID LbpStopMessages(PBUS_DEVICE Device) { }
 VOID LbpFreeMessages(PBUS_DEVICE Device) { }
 VOID LbpAcquireCooling(VOID) { }
+VOID LbpResumeWaiting(PBUS_DEVICE Bus) { }
 VOID LbpReleaseCooling(VOID) { }
 VOID LbpForgetCooling(PBUS_DEVICE Device) { }
 VOID LbpPrepareBridges(PBUS_DEVICE Device, PLIST_ENTRY Last) { }

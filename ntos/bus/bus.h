@@ -208,7 +208,7 @@ struct _BUS_DEVICE
     PCM_RESOURCE_LIST Resources;
     PIO_RESOURCE_REQUIREMENTS_LIST FirmwareRequirements;
     BUS_CONNECTION *Connections;
-    BOOLEAN ConnectionWarning;
+    BOOLEAN ConnectionWarning, AwaitsController;
     BUS_MESSAGES Messages;
     BUS_BUTTON Button;
     BUS_THERMAL Thermal;
@@ -353,6 +353,7 @@ NTSTATUS LbpAssignResources(PBUS_DEVICE Device, PCM_RESOURCE_LIST Assigned);
 VOID LbpIdentifyConnection(BUS_CONNECTION *Entry, PIO_RESOURCE_DESCRIPTOR Request);
 VOID LbpFreeConnections(PBUS_DEVICE Device);
 NTSTATUS LbpPublishConnections(PBUS_DEVICE Device);
+VOID LbpResumeWaiting(PBUS_DEVICE Bus);
 NTSTATUS LbpDecodeResources(AML_VALUE *Template, PBUS_DEVICE Device, HAL_ACPI_PCI_ROOT_INFO *Root);
 PCM_RESOURCE_LIST LbpResources(ULONG Count, INTERFACE_TYPE Type, ULONG BusNumber);
 VOID LbpFreeHeap(BUS_HEAP *Heap);

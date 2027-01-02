@@ -45,5 +45,17 @@ DefinitionBlock ("", "DSDT", 2, "LBRNT0", "ECREADY1", 1)
             Name (CALL, Zero)
             Method (_REG, 2) { CALL++ Local0 = One / Zero }
         }
+        Device (GPIO)
+        {
+            Name (_HID, "LNTB0008")
+            Name (CALL, Zero)
+            Name (STAT, 0xFF)
+            Name (DONE, Zero)
+            OperationRegion (PINS, GeneralPurposeIO, 0, 1)
+            Method (_REG, 2)
+            {
+                If (Arg0 == 8) { CALL++ Sleep (30) STAT = Arg1 DONE++ }
+            }
+        }
     }
 }

@@ -648,6 +648,7 @@ KMT_TESTFUNC Test_PoPowerLimit;
 KMT_TESTFUNC Test_TmTransactions;
 KMT_TESTFUNC Test_PoDefinedPowerSetting;
 KMT_TESTFUNC Test_PoPowerSettings;
+KMT_TESTFUNC Test_PoThermalFanSpeed;
 KMT_TESTFUNC Test_PoThermalZone;
 KMT_TESTFUNC Test_PoThermalZonePolicy;
 KMT_TESTFUNC Test_PoThermalZoneHot;
@@ -700,6 +701,7 @@ KMT_TESTFUNC Test_IoAcpiArguments;
 KMT_TESTFUNC Test_IoAcpiFaults;
 KMT_TESTFUNC Test_IoAcpiIoctl;
 KMT_TESTFUNC Test_IoAcpiOsc;
+KMT_TESTFUNC Test_IoAcpiLateController;
 KMT_TESTFUNC Test_IoAcpiResources;
 KMT_TESTFUNC Test_IoAcpiRoots;
 KMT_TESTFUNC Test_IoAcpiTableHandle;
@@ -1153,6 +1155,7 @@ const KMT_TEST TestList[] =
     { "IoAcpiFaults",                       Test_IoAcpiFaults },
     { "IoAcpiIoctl",                        Test_IoAcpiIoctl },
     { "IoAcpiOsc",                          Test_IoAcpiOsc },
+    { "IoAcpiLateController",               Test_IoAcpiLateController },
     { "IoAcpiResources",                    Test_IoAcpiResources },
     { "IoAcpiRoots",                        Test_IoAcpiRoots },
     { "IoAcpiTableHandle",                  Test_IoAcpiTableHandle },
@@ -1396,6 +1399,7 @@ const KMT_TEST TestList[] =
     { "TmTransactions",                     Test_TmTransactions },
     { "PoDefinedPowerSetting",              Test_PoDefinedPowerSetting },
     { "PoPowerSettings",                    Test_PoPowerSettings },
+    { "PoThermalFanSpeed",                  Test_PoThermalFanSpeed },
     { "PoThermalZone",                      Test_PoThermalZone },
     { "PoThermalZonePolicy",                Test_PoThermalZonePolicy },
     { "PoThermalZoneHot",                   Test_PoThermalZoneHot },

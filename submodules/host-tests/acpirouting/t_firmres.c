@@ -903,6 +903,31 @@ CheckPublication(PBUS_DEVICE Device, ULONG Count)
     }
 }
 
+static PDEVICE_OBJECT Restarted;
+static ULONG Restarts;
+
+VOID
+PiQueueDeviceAction(PDEVICE_OBJECT Object, DEVICE_ACTION Action, PKEVENT Event, NTSTATUS *Status)
+{
+    HOST_CHECK(Action == PiActionResetDevice && !Event && !Status);
+    HOST_CHECK(!Protected->Lock.OwnerThread && !LbpAmlOwned());
+    Restarted = Object;
+    ++Restarts;
+}
+
+static ULONG
+Resume(PBUS_DEVICE Bus)
+{
+    HOST_CHECK(!Protected);
+    if (!IsListEmpty(&Bus->Children))
+        Protected = CONTAINING_RECORD(Bus->Children.Flink, BUS_DEVICE, Link);
+    Restarts = 0;
+    LbpResumeWaiting(Bus);
+    HOST_CHECK(!Protected || !Protected->Lock.OwnerThread);
+    Protected = NULL;
+    return Restarts;
+}
+
 static VOID
 CheckLateController(VOID)
 {
@@ -912,7 +937,11 @@ CheckLateController(VOID)
     BUS_DEVICE Device;
     ULONG Before;
     DEVICE_OBJECT Object = {.DeviceExtension = &Device};
+    BUS_DEVICE Bus = {.Fdo = TRUE};
 
+    InitializeListHead(&Bus.Children);
+    Bus.Lock.OwnerThread = KeGetCurrentThread();
+    HOST_CHECK(Resume(&Bus) == 0);
     Missing = TRUE;
     HOST_CHECK(Decode(&Device, Data, sizeof(Data), NULL) == STATUS_SUCCESS);
     Device.Lock.OwnerThread = KeGetCurrentThread();
@@ -948,9 +977,22 @@ CheckLateController(VOID)
     CheckPublication(&Device, 3);
     Before = Submissions;
     Device.Lock.OwnerThread = NULL;
+    Device.Self = &Object;
+    InsertTailList(&Bus.Children, &Device.Link);
+    HOST_CHECK(Resume(&Bus) == 0);
+    HOST_CHECK(LbpWaitingForController(&Object));
+    HOST_CHECK(Resume(&Bus) == 0 && Resume(&Bus) == 0);
+    Source.Absent = FALSE;
+    Device.Absent = TRUE;
+    HOST_CHECK(Resume(&Bus) == 0);
+    Device.Absent = FALSE;
+    HOST_CHECK(Resume(&Bus) == 1 && Restarted == &Object);
+    HOST_CHECK(Resume(&Bus) == 0);
+    Source.Absent = TRUE;
     HOST_CHECK(LbpWaitingForController(&Object));
     Source.Absent = FALSE;
     HOST_CHECK(!LbpWaitingForController(&Object));
+    HOST_CHECK(Resume(&Bus) == 0);
     Device.Lock.OwnerThread = KeGetCurrentThread();
     Source.Binding = &Controller;
     CheckPublication(&Device, 3);

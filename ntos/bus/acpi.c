@@ -2163,6 +2163,7 @@ LbpRefreshAcpi(PBUS_DEVICE Bus)
     }
     LbpResetWakes(Bus);
     LbpInvalidateRoots(Bus);
+    LbpResumeWaiting(Bus);
     return STATUS_SUCCESS;
 }
 
