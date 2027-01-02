@@ -303,6 +303,7 @@ list(APPEND SOURCE
     MultiByteToWideChar.c
     NamedPipeClientComputerName.c
     NlsStringApis.c
+    NormalizationForms.c
     NulDevice.c
     NumaApis.c
     PerfConsumer.c
