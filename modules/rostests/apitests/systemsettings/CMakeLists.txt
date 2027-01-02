@@ -20,6 +20,7 @@ list(APPEND SOURCE
     RemoteDesktopPage.c
     ScrollMotion.c
     SettingsBroadcast.c
+    RegionalFormat.c
     SettingsChoiceCommit.c
     SettingsChrome.c
     SettingsColdFocus.c

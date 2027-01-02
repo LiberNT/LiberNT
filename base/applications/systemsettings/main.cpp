@@ -696,7 +696,10 @@ protected:
                 }
                 break;
             case WM_MOUSEWHEEL:
-                OnWheel(GET_WHEEL_DELTA_WPARAM(wParam));
+                if (m_Menu)
+                    MenuWheel(wParam);
+                else
+                    OnWheel(GET_WHEEL_DELTA_WPARAM(wParam));
                 return 0;
             case WM_VSCROLL:
                 if ((HWND)lParam == m_ScrollBar)
@@ -3561,8 +3564,7 @@ private:
             case WM_SYSCHAR:
                 return open;
             case WM_MOUSEWHEEL:
-                if (!open)
-                    SendMessageW(m_hwnd, msg, wParam, lParam);
+                SendMessageW(m_hwnd, msg, wParam, lParam);
                 return true;
             case WM_KILLFOCUS:
                 if (open)
@@ -3620,6 +3622,10 @@ private:
             case WM_NCCREATE:
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW *)lParam)->lpCreateParams);
                 break;
+            case WM_MOUSEWHEEL:
+                if (window && window->m_Menu == hwnd)
+                    window->MenuWheel(wParam);
+                return 0;
             case WM_MOUSEACTIVATE:
                 return MA_NOACTIVATE;
             case WM_MOUSEMOVE:
@@ -3645,6 +3651,7 @@ private:
     RECT MenuItem(int index) const
     {
         int pad = m_Theme.Scale(4), height = m_Theme.Scale(32);
+        index -= m_MenuFirst;
         RECT item = { m_MenuBody.left + pad, m_MenuBody.top + pad + index * height, m_MenuBody.right - pad,
                       m_MenuBody.top + pad + (index + 1) * height };
 
@@ -3653,7 +3660,7 @@ private:
 
     int MenuItemAt(POINT pt) const
     {
-        for (int i = 0; i < (int)m_MenuItems.size(); i++)
+        for (int i = m_MenuFirst; i < m_MenuFirst + m_MenuRows; i++)
         {
             RECT item = MenuItem(i);
 
@@ -3703,7 +3710,11 @@ private:
         GetWindowRect(combo, &anchor);
         GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &monitor);
         width = min(m_Theme.Scale(320), max((int)(anchor.right - anchor.left), widest + m_Theme.Scale(4 + 10 + 16 + 12 + 10 + 4)));
-        height = 2 * pad + count * m_Theme.Scale(32);
+        int available = (int)max(anchor.top - monitor.rcWork.top, monitor.rcWork.bottom - anchor.bottom);
+        m_MenuRows = min(count, max(1, (available - 3 * pad - m_Theme.Scale(8)) / m_Theme.Scale(32)));
+        m_MenuFirst = max(0, min(count - m_MenuRows, m_MenuChecked - m_MenuRows / 2));
+        m_MenuWheel = 0;
+        height = 2 * pad + m_MenuRows * m_Theme.Scale(32);
         SetRect(&m_MenuBody, anchor.left, anchor.bottom + pad, anchor.left + width, anchor.bottom + pad + height);
         m_MenuRight = m_MenuBody.right > monitor.rcWork.right - m_Theme.Scale(8);
         if (m_MenuRight)
@@ -3777,6 +3788,25 @@ private:
         SendMessageW(GetParent(select), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(select), code), (LPARAM)select);
     }
 
+    void ScrollMenu(int first, int hot)
+    {
+        m_MenuFirst = max(0, min(first, (int)m_MenuItems.size() - m_MenuRows));
+        m_MenuHot = hot;
+        m_MenuPressed = -1;
+        for (int i = m_MenuFirst; i < m_MenuFirst + m_MenuRows; ++i)
+            RenderMenuItems(i, -1);
+        PresentMenu();
+    }
+
+    void MenuWheel(WPARAM wParam)
+    {
+        m_MenuWheel += GET_WHEEL_DELTA_WPARAM(wParam);
+        int first = m_MenuFirst - 3 * (m_MenuWheel / WHEEL_DELTA);
+        m_MenuWheel %= WHEEL_DELTA;
+        if (first != m_MenuFirst && (int)m_MenuItems.size() > m_MenuRows)
+            ScrollMenu(first, -1);
+    }
+
     void MenuKey(WPARAM key)
     {
         int count = (int)m_MenuItems.size(), hot = m_MenuHot >= 0 ? m_MenuHot : (int)SendMessageW(m_MenuOwner, CB_GETCURSEL, 0, 0);
@@ -3793,11 +3823,11 @@ private:
                 return;
             case VK_UP:
             case VK_PRIOR:
-                hot = hot < 0 ? count - 1 : max(0, key == VK_UP ? hot - 1 : 0);
+                hot = hot < 0 ? count - 1 : max(0, key == VK_UP ? hot - 1 : hot - m_MenuRows);
                 break;
             case VK_DOWN:
             case VK_NEXT:
-                hot = hot < 0 ? 0 : min(count - 1, key == VK_DOWN ? hot + 1 : count - 1);
+                hot = hot < 0 ? 0 : min(count - 1, key == VK_DOWN ? hot + 1 : hot + m_MenuRows);
                 break;
             case VK_HOME:
                 hot = 0;
@@ -3810,7 +3840,10 @@ private:
         }
         if (hot == m_MenuHot)
             return;
-        MarkMenuItem(hot, m_MenuPressed);
+        if (hot < m_MenuFirst || hot >= m_MenuFirst + m_MenuRows)
+            ScrollMenu(hot < m_MenuFirst ? hot : hot - m_MenuRows + 1, hot);
+        else
+            MarkMenuItem(hot, m_MenuPressed);
         SendMessageW(m_MenuOwner, CB_SETCURSEL, hot, 0);
         NotifySelect(m_MenuOwner, CBN_SELCHANGE);
     }
@@ -3933,7 +3966,7 @@ private:
             }
             graphics.Flush(Gdiplus::FlushIntentionSync);
         }
-        for (int i = 0; i < (int)m_MenuItems.size(); i++)
+        for (int i = m_MenuFirst; i < m_MenuFirst + m_MenuRows; i++)
             RenderMenuItems(i, -1);
     }
 
@@ -3961,7 +3994,7 @@ private:
             int width, height;
             BYTE *bits;
 
-            if (i < 0 || i >= (int)m_MenuItems.size())
+            if (i < m_MenuFirst || i >= m_MenuFirst + m_MenuRows)
                 continue;
             item = MenuItem(i);
             OffsetRect(&item, m_MenuMargin - m_MenuBody.left, m_MenuMargin - m_MenuBody.top);
@@ -5283,6 +5316,9 @@ private:
     std::vector<std::wstring> m_MenuItems;
     RECT m_MenuBody = { 0, 0, 0, 0 };
     int m_MenuMargin = 0;
+    int m_MenuFirst = 0;
+    int m_MenuRows = 0;
+    int m_MenuWheel = 0;
     int m_MenuChecked = -1;
     int m_MenuHot = -1;
     bool m_MenuSettled = false;
