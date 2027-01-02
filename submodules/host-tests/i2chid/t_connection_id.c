@@ -14,7 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdarg.h>
 #include <stdint.h>
 
 #define VOID void
@@ -26,6 +25,7 @@
 #define _Out_
 #define _In_reads_bytes_(n)
 
+#define STATUS_BUFFER_OVERFLOW ((NTSTATUS)0x80000005)
 #define STATUS_SUCCESS ((NTSTATUS)0)
 #define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000D)
 #define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xC0000023)
@@ -118,8 +118,12 @@ typedef struct _CM_RESOURCE_LIST { ULONG Count; CM_FULL_RESOURCE_DESCRIPTOR List
 #include "i2chid_hub_names.h"
 #include "i2chid_hub_ids.h"
 
+static unsigned Checks, Failures;
 static const char *Scenario;
-#define CHECK(e, Format, ...) HOST_CHECK_MSG(e, "[%s] " Format, Scenario, ##__VA_ARGS__)
+#define CHECK(e, ...) do { \
+    Checks++; \
+    if (!(e)) { Failures++; printf("[%s] line %d: check failed: %s: ", Scenario, __LINE__, #e); printf(__VA_ARGS__); putchar('\n'); } \
+} while (0)
 
 static volatile LONGLONG LbpConnectionId;
 #define InterlockedIncrement64(p) __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST)
@@ -131,17 +135,36 @@ static void Wide(WCHAR *Dst, const char *Src)
     *Dst = 0;
 }
 
-void
-AcpiOsFree(void *Memory)
+static void RtlInitUnicodeString(PUNICODE_STRING String, const WCHAR *Content)
 {
-    free(Memory);
-    FreedPaths++;
+    size_t Chars = 0;
+
+    while (Content[Chars]) Chars++;
+    String->Length = (USHORT)(Chars * sizeof(WCHAR));
+    String->MaximumLength = (USHORT)((Chars + 1) * sizeof(WCHAR));
+    String->Buffer = (PWCHAR)Content;
 }
 
-static void Wide(WCHAR *Dst, const char *Src)
+static NTSTATUS RtlStringCbPrintfW(WCHAR *Buffer, size_t SizeInBytes, const WCHAR *Format,
+                                   const WCHAR *Prefix, ULONG High, ULONG Low)
 {
-    while (*Src) *Dst++ = (WCHAR)(unsigned char)*Src++;
-    *Dst = 0;
+    static const WCHAR Pattern[] = L"%ls%08lx%08lx";
+    char Digits[17];
+    size_t Index, Count = 0;
+
+    for (Index = 0; Index < sizeof(Pattern) / sizeof(Pattern[0]); Index++)
+        if (Format[Index] != Pattern[Index])
+            return STATUS_INVALID_PARAMETER;
+
+    while (Prefix[Count]) Count++;
+    if (Count + sizeof(Digits) > SizeInBytes / sizeof(WCHAR))
+        return STATUS_BUFFER_OVERFLOW;
+    if (snprintf(Digits, sizeof(Digits), "%08x%08x", High, Low) != 16)
+        return STATUS_INVALID_PARAMETER;
+
+    memcpy(Buffer, Prefix, Count * sizeof(WCHAR));
+    Wide(Buffer + Count, Digits);
+    return STATUS_SUCCESS;
 }
 
 /* The hub object HID over I2C resolves. IoGetDeviceObjectPointer is handed a name on the caller's stack, so the
@@ -154,14 +177,17 @@ static NTSTATUS HubLookupStatus = STATUS_SUCCESS;
 static FILE_OBJECT HubFile;
 static DEVICE_OBJECT HubDevice;
 
-NTSTATUS NTAPI
-IoGetDeviceObjectPointer(PUNICODE_STRING Name, ACCESS_MASK Access, PFILE_OBJECT *FileObject, PDEVICE_OBJECT *DeviceObject)
+static NTSTATUS IoGetDeviceObjectPointer(PUNICODE_STRING Name, ULONG Access, PFILE_OBJECT *FileObject,
+                                         PDEVICE_OBJECT *DeviceObject)
 {
     HubLookups++;
     HubAccess = Access;
     if (!NT_SUCCESS(HubLookupStatus)) return HubLookupStatus;
     if (Name->Length >= sizeof(HubPathChars))
-        HostFail("the hub path the driver built does not fit the copy buffer");
+    {
+        printf("the hub path the driver built does not fit the copy buffer\n");
+        exit(2);
+    }
     memcpy(HubPathChars, Name->Buffer, Name->Length);
     HubPath.Buffer = HubPathChars;
     HubPath.Length = Name->Length;
@@ -508,5 +534,6 @@ int main(void)
               "this test and the driver do not render the same name");
     }
 
-    return HOST_CHECK_DONE();
+    printf("%u checks, %u failures\n", Checks, Failures);
+    return Failures != 0;
 }
