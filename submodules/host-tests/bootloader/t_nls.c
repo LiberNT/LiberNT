@@ -15,7 +15,7 @@ static ULONG Sizes[OSL_NLS_FILES], Reads, Frees, Allocations;
 static SIZE_T Requested;
 static BOOLEAN Shared, FailAllocation;
 
-HCELL_INDEX BlRegSubKey(PHHIVE Hive, HCELL_INDEX Key, PCWSTR Name)
+ULONG RgFindKey(PRG_HIVE Hive, ULONG Key, PCWSTR Name)
 {
     if (!wcscmp(Name, L"Control") && Key == OslControlSet)
         return ControlKey;
@@ -26,7 +26,7 @@ HCELL_INDEX BlRegSubKey(PHHIVE Hive, HCELL_INDEX Key, PCWSTR Name)
 }
 
 /* A selector names a value, and that value the file: 0 for ANSI, 1 for OEM, 2 for the case table */
-PUCHAR BlRegValue(PHHIVE Hive, HCELL_INDEX Key, PCWSTR Name, PULONG Type, PULONG Length)
+BOOLEAN RgFindValue(PRG_HIVE Hive, ULONG Key, PCWSTR Name, PRG_VALUE Found)
 {
     PCWSTR Value = Name;
 
@@ -37,9 +37,10 @@ PUCHAR BlRegValue(PHHIVE Hive, HCELL_INDEX Key, PCWSTR Name, PULONG Type, PULONG
     else if (!wcscmp(Name, L"Default"))
         Value = L"2";
     HOST_CHECK(Key == (Value[0] == L'2' ? LanguageKey : CodePageKey));
-    *Type = REG_SZ;
-    *Length = 2 * sizeof(WCHAR);
-    return (PUCHAR)Value;
+    Found->Data = (PUCHAR)Value;
+    Found->Length = 2 * sizeof(WCHAR);
+    Found->Type = REG_SZ;
+    return TRUE;
 }
 
 PVOID FsReadFileA(PDK_DEVICE Device, PCSTR Path, PULONG Size)

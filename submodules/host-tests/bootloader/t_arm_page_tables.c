@@ -40,8 +40,8 @@ PVOID MmAllocateMemoryWithType(SIZE_T Size, TYPE_OF_MEMORY Type)
 
     if (ArenaOffset + Size > ARENA_BYTES)
         return NULL;
-    ArenaOffset += (ULONG)ROUND_UP(Size, MM_PAGE_SIZE);
-    memset(GuestPointer(Address), 0xCC, ROUND_UP(Size, MM_PAGE_SIZE));
+    ArenaOffset += (ULONG)ALIGN_UP_BY(Size, MM_PAGE_SIZE);
+    memset(GuestPointer(Address), 0xCC, ALIGN_UP_BY(Size, MM_PAGE_SIZE));
     return (PVOID)(ULONG_PTR)Address;
 }
 

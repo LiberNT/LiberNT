@@ -6,6 +6,15 @@
 if(NOT CMAKE_HOST_WIN32)
     set(BOOTLOADER_TEST_ROOT ${LIBERNT_HOST_SOURCE_ROOT})
 
+    add_executable(bootloader_boot_hive t_boot_hive.c)
+    target_compile_options(bootloader_boot_hive PRIVATE
+        -std=gnu11 -fshort-wchar -g -O1 -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
+        -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_boot_hive PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_boot_hive BEFORE PRIVATE hiveenv)
+    add_test(NAME bootloader.boot_hive COMMAND bootloader_boot_hive)
+    set_tests_properties(bootloader.boot_hive PROPERTIES TIMEOUT 120)
+
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_library(bootloader_test_cmlib STATIC
         ${BOOTLOADER_CMLIB}/cmbigvalue.c

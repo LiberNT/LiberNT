@@ -156,7 +156,7 @@ RiscvAllocateResidentMemory(
     SIZE_T AllocationSize;
     PVOID Address;
 
-    AllocationSize = ROUND_UP(Size, RISCV64_PAGE_SIZE);
+    AllocationSize = ALIGN_UP_BY(Size, RISCV64_PAGE_SIZE);
     Address = MmAllocateMemoryWithType(AllocationSize, MemoryType);
     if (!Address)
     {
@@ -587,8 +587,8 @@ RiscvAddEarlyDeviceRange(
     _In_ ULONGLONG PhysicalAddress,
     _In_ ULONGLONG Length)
 {
-    ULONGLONG Base = ROUND_DOWN(PhysicalAddress, RISCV64_PAGE_SIZE);
-    ULONGLONG End = ROUND_UP(PhysicalAddress + Length, RISCV64_PAGE_SIZE);
+    ULONGLONG Base = ALIGN_DOWN_BY(PhysicalAddress, RISCV64_PAGE_SIZE);
+    ULONGLONG End = ALIGN_UP_BY(PhysicalAddress + Length, RISCV64_PAGE_SIZE);
     PRISCV64_EARLY_DEVICE_RANGE Range;
 
     if (RiscvLoaderState.EarlyDeviceRangeCount >=
@@ -837,7 +837,7 @@ RiscvInitializeHandoff(
         KERNEL_STACK_SIZE,
         LoaderStartupDpcStack,
         "DPC/interrupt stack");
-    PcrSize = ROUND_UP(sizeof(KPCR), RISCV64_PAGE_SIZE);
+    PcrSize = ALIGN_UP_BY(sizeof(KPCR), RISCV64_PAGE_SIZE);
     RiscvLoaderState.Pcr = RiscvAllocateResidentMemory(
         PcrSize,
         LoaderStartupPcrPage,
@@ -873,7 +873,7 @@ RiscvInitializeHandoff(
         return FALSE;
     }
 
-    KernelStackTop = ROUND_DOWN((ULONG_PTR)RiscvLoaderState.KernelStack +
+    KernelStackTop = ALIGN_DOWN_BY((ULONG_PTR)RiscvLoaderState.KernelStack +
                                 KERNEL_STACK_SIZE,
                                 16);
     PcrAddress = (ULONG_PTR)RiscvLoaderState.Pcr;

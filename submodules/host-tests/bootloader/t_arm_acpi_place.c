@@ -23,7 +23,7 @@ PVOID MmAllocateMemoryWithType(SIZE_T Size, TYPE_OF_MEMORY Type)
 {
     ULONG Address = RAM_BASE + RamUsed;
 
-    Size = ROUND_UP(Size, 0x1000);
+    Size = ALIGN_UP_BY(Size, 0x1000);
     if (RamUsed + Size > RAM_BYTES)
         return NULL;
     RamUsed += (ULONG)Size;

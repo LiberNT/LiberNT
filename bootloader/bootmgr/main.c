@@ -114,7 +114,7 @@ BmGetStoreDescription(
     _Out_writes_z_(Chars) PWSTR Description,
     _In_ ULONG Chars)
 {
-    BCD_OBJECT BootMgr, Object, Loader = {HCELL_NIL, 0};
+    BCD_OBJECT BootMgr, Object, Loader = {MAXULONG, 0};
     WCHAR Id[BCD_ID_CHARS], DefaultId[BCD_ID_CHARS];
     PVOID Store;
     ULONG Size, Index, Loaders = 0;

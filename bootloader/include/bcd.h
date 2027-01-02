@@ -55,7 +55,7 @@ typedef enum _BCD_ELEMENT
 
 typedef struct _BCD_OBJECT
 {
-    HCELL_INDEX Elements;
+    ULONG Elements;
     ULONG Type;
 } BCD_OBJECT, *PBCD_OBJECT;
 
@@ -135,17 +135,3 @@ BcdDeleteElement(
 PVOID
 BcdGetStoreImage(
     _Out_ PULONG Size);
-
-HCELL_INDEX
-BlRegSubKey(
-    _In_ PHHIVE Hive,
-    _In_ HCELL_INDEX Key,
-    _In_ PCWSTR Name);
-
-PUCHAR
-BlRegValue(
-    _In_ PHHIVE Hive,
-    _In_ HCELL_INDEX Key,
-    _In_ PCWSTR Name,
-    _Out_ PULONG Type,
-    _Out_ PULONG Length);

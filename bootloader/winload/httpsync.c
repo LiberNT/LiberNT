@@ -137,7 +137,7 @@ OslTarNext(
     Entry->Type = (CHAR)Header[OSL_TAR_TYPE_OFFSET];
     Entry->Data = Header + OSL_TAR_BLOCK;
     Entry->Size = (ULONG)Value;
-    *Offset += OSL_TAR_BLOCK + (ULONG)ROUND_UP(Value, OSL_TAR_BLOCK);
+    *Offset += OSL_TAR_BLOCK + (ULONG)ALIGN_UP_BY(Value, OSL_TAR_BLOCK);
     return *Offset <= Size;
 }
 
@@ -192,7 +192,7 @@ OslSyncArchiveId(
     return TRUE;
 }
 
-C_ASSERT(FW_DOWNLOAD_START_BYTES >= OSL_TAR_BLOCK + ROUND_UP(OSL_SYNC_ID_CHARS, OSL_TAR_BLOCK));
+C_ASSERT(FW_DOWNLOAD_START_BYTES >= OSL_TAR_BLOCK + ALIGN_UP_BY(OSL_SYNC_ID_CHARS, OSL_TAR_BLOCK));
 
 static
 BOOLEAN

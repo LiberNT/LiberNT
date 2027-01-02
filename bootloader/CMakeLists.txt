@@ -16,7 +16,6 @@ endif()
 include_directories(BEFORE include)
 include_directories(
     ${LIBERNT_SOURCE_DIR}/ntos/include
-    ${LIBERNT_SOURCE_DIR}/sdk/lib/cmlib
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/libs
     ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/edk2)
 
@@ -28,7 +27,7 @@ function(bootloader_ofw_application _target _base)
     target_link_options(${_target} PRIVATE -Wl,--exclude-all-symbols,--file-alignment,0x200,--section-alignment,0x1000)
     set_subsystem(${_target} native)
     set_entrypoint(${_target} OfwEntry)
-    target_link_libraries(${_target} bootlib blcmlib blrtl libcntpr setjmp)
+    target_link_libraries(${_target} bootlib blrtl libcntpr setjmp)
     add_dependencies(${_target} xdk)
 endfunction()
 
@@ -70,7 +69,7 @@ function(bootloader_efi_application _target _entry)
             COMMAND native-armefi $<TARGET_FILE:${_target}>)
         set_property(TARGET ${_target} APPEND PROPERTY LINK_DEPENDS $<TARGET_PROPERTY:native-armefi,IMPORTED_LOCATION>)
     endif()
-    target_link_libraries(${_target} bootlib blcmlib blrtl libcntpr)
+    target_link_libraries(${_target} bootlib blrtl libcntpr)
     add_pool_alignment_options(${_target})
     set_property(GLOBAL APPEND PROPERTY POOL_ALIGNMENT_MODULES ${_target})
     if(RUNTIME_CHECKS)
@@ -97,6 +96,7 @@ list(APPEND BOOTLIB_COMMON_SOURCE
     lib/exfat.c
     lib/fs.c
     lib/gpt.c
+    lib/hive.c
     lib/libsupp.c
     lib/ntfsread.c
     lib/sha256.c
@@ -345,9 +345,9 @@ if(NOT ARCH STREQUAL "ppc")
 endif()
 
 list(APPEND WINLOAD_COMMON_SOURCE
-    ${LIBERNT_SOURCE_DIR}/ntos/config/cmboot.c
     lib/mm.c
     lib/pe.c
+    winload/drivers.c
     winload/hw.c
     winload/lpb.c
     winload/main.c
@@ -428,7 +428,7 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
             set_subsystem(${_target} 16)
         endif()
         set_entrypoint(${_target} BiosEntry)
-        target_link_libraries(${_target} bootlibpcat blcmlib blrtl libcntpr)
+        target_link_libraries(${_target} bootlibpcat blrtl libcntpr)
         if(RUNTIME_CHECKS)
             target_link_libraries(${_target} runtmchk)
         endif()
