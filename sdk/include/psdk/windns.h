@@ -1073,6 +1073,9 @@ DnsWriteQuestionToBuffer_UTF8(
 #ifndef DNS_QUERY_RAW_RESULTS_VERSION1
 #define DNS_QUERY_RAW_RESULTS_VERSION1 0x1
 #endif
+#ifndef DNS_QUERY_REQUEST_VERSION1
+#define DNS_QUERY_REQUEST_VERSION1 0x1
+#endif
 #ifndef DNS_QUERY_REQUEST_VERSION2
 #define DNS_QUERY_REQUEST_VERSION2 0x2
 #endif
@@ -1386,7 +1389,10 @@ BOOL WINAPI DnsIsZtEnabled(void);
 void DnsQueryRawResultFree(DNS_QUERY_RAW_RESULT *queryResults);
 #if (!defined(__midl))
 #if (!defined(__midl))
-typedef struct _DNS_SERVICE_CANCEL *PDNS_SERVICE_CANCEL;
+typedef struct _DNS_SERVICE_CANCEL
+{
+    PVOID reserved;
+} DNS_SERVICE_CANCEL, *PDNS_SERVICE_CANCEL;
 #endif
 
 DNS_STATUS WINAPI DnsServiceBrowseCancel(PDNS_SERVICE_CANCEL pCancelHandle);
@@ -1395,7 +1401,7 @@ typedef DWORD *PIP4_ADDRESS;
 PDNS_SERVICE_INSTANCE WINAPI DnsServiceConstructInstance(PCWSTR pServiceName, PCWSTR pHostName, PIP4_ADDRESS pIp4, PIP6_ADDRESS pIp6, WORD wPort, WORD wPriority, WORD wWeight, DWORD dwPropertiesCount, PCWSTR *keys, PCWSTR *values);
 PDNS_SERVICE_INSTANCE WINAPI DnsServiceCopyInstance(PDNS_SERVICE_INSTANCE pOrig);
 DWORD WINAPI DnsServiceDeRegister(PDNS_SERVICE_REGISTER_REQUEST pRequest, PDNS_SERVICE_CANCEL pCancel);
-void DnsServiceFreeInstance(PDNS_SERVICE_INSTANCE pInstance);
+VOID WINAPI DnsServiceFreeInstance(PDNS_SERVICE_INSTANCE pInstance);
 DWORD WINAPI DnsServiceRegister(PDNS_SERVICE_REGISTER_REQUEST pRequest, PDNS_SERVICE_CANCEL pCancel);
 DWORD WINAPI DnsServiceRegisterCancel(PDNS_SERVICE_CANCEL pCancelHandle);
 DNS_STATUS WINAPI DnsServiceResolve(PDNS_SERVICE_RESOLVE_REQUEST pRequest, PDNS_SERVICE_CANCEL pCancel);

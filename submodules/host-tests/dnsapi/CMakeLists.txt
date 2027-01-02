@@ -8,3 +8,5 @@ host_c_test(NAME dnsapi.local_name SOURCE local_name.c COMPONENT dnsapi DEFINES 
 host_c_test(NAME dnsapi.local_host_name SOURCE local_host_name.c COMPONENT dnsapi DEFINES _POSIX_C_SOURCE=200809L)
 host_c_test(NAME dnsapi.resolver_servers SOURCE resolver_servers.c COMPONENT dnsapi
     DEFINES _POSIX_C_SOURCE=200809L LIBS Threads::Threads)
+host_c_test(NAME dnsapi.mdns_service SOURCE mdns_service.c COMPONENT dnsapi)
+host_c_test(NAME dnsapi.dnssd_service SOURCE dnssd_service.c COMPONENT dnsapi DEFINES _POSIX_C_SOURCE=200809L)
