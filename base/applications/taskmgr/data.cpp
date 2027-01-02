@@ -8,6 +8,7 @@
 
 #include "app.h"
 
+#include "network_sampling.h"
 #include <initguid.h>
 #include <acpiioct.h>
 #include <poclass.h>
@@ -176,9 +177,6 @@ struct SensorTelemetryDevice
 };
 static Vec<SensorTelemetryDevice> s_sensorTelemetryDevices;
 
-/* network deltas */
-static PMIB_IFTABLE s_netTable;
-static ULONG s_netTableSize;
 static BOOL  s_wsaStarted;
 
 static WCHAR s_winDir[MAX_PATH];
@@ -2481,14 +2479,15 @@ static const WCHAR* NetworkTypeName(DWORD type)
     }
 }
 
-static void RefreshNetworkMetadata(const MIB_IFROW* row, NetSnapshot* net)
+static void RefreshNetworkMetadata(const MIB_IF_ROW2* row, NetSnapshot* net)
 {
-    StringCchCopyW(net->type, _countof(net->type), NetworkTypeName(row->dwType));
-    net->linkBps = row->dwSpeed;
+    StringCchCopyW(net->type, _countof(net->type), NetworkTypeName(row->Type));
+    net->linkBps = max(row->ReceiveLinkSpeed, row->TransmitLinkSpeed);
     net->ipv4[0] = 0;
     net->ipv6[0] = 0;
     net->dns[0] = 0;
     net->name[0] = 0;
+    net->adapter[0] = 0;
 
     ULONG size = 0;
     ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST |
@@ -2504,8 +2503,8 @@ static void RefreshNetworkMetadata(const MIB_IFROW* row, NetSnapshot* net)
             for (PIP_ADAPTER_ADDRESSES adapter = addresses;
                  adapter; adapter = adapter->Next)
             {
-                if (adapter->IfIndex != row->dwIndex &&
-                    adapter->Ipv6IfIndex != row->dwIndex)
+                if (adapter->IfIndex != row->InterfaceIndex &&
+                    adapter->Ipv6IfIndex != row->InterfaceIndex)
                     continue;
 
                 if (adapter->FriendlyName && adapter->FriendlyName[0])
@@ -2559,27 +2558,12 @@ static void RefreshNetworkMetadata(const MIB_IFROW* row, NetSnapshot* net)
     TmTrimHardwareText(net->adapter);
     if (!net->adapter[0])
     {
-        int descriptionLength = row->dwDescrLen;
-        if (descriptionLength > MAXLEN_IFDESCR)
-            descriptionLength = MAXLEN_IFDESCR;
-        int converted = MultiByteToWideChar(CP_ACP, 0,
-                                             (const char*)row->bDescr,
-                                             descriptionLength,
-                                             net->adapter,
-                                             _countof(net->adapter) - 1);
-        if (converted > 0)
-            net->adapter[converted] = 0;
+        StringCchCopyW(net->adapter, _countof(net->adapter), row->Description);
     }
     TmTrimHardwareText(net->adapter);
     TmTrimHardwareText(net->name);
     if (!net->name[0])
         StringCchCopyW(net->name, _countof(net->name), net->type);
-
-    if (!net->dns[0])
-    {
-        DWORD count = _countof(net->dns);
-        GetComputerNameExW(ComputerNameDnsFullyQualified, net->dns, &count);
-    }
 }
 
 static void PollDiskPerformance(double dt,
@@ -2587,19 +2571,18 @@ static void PollDiskPerformance(double dt,
 {
     ULONGLONG ioRead = (ULONGLONG)systemPerformance->IoReadTransferCount.QuadPart;
     ULONGLONG ioWrite = (ULONGLONG)systemPerformance->IoWriteTransferCount.QuadPart;
-    g.diskReadBps = 0;
-    g.diskWriteBps = 0;
+    g.ioReadBps = 0;
+    g.ioWriteBps = 0;
     if (!s_first)
     {
         if (ioRead >= s_prevIoRead)
-            g.diskReadBps = (double)(ioRead - s_prevIoRead) / dt;
+            g.ioReadBps = (double)(ioRead - s_prevIoRead) / dt;
         if (ioWrite >= s_prevIoWrite)
-            g.diskWriteBps = (double)(ioWrite - s_prevIoWrite) / dt;
+            g.ioWriteBps = (double)(ioWrite - s_prevIoWrite) / dt;
     }
     s_prevIoRead = ioRead;
     s_prevIoWrite = ioWrite;
 
-    int validCount = 0;
     for (int i = 0; i < g.diskCount; i++)
     {
         DiskSnapshot* disk = &g.disks[i];
@@ -2686,19 +2669,10 @@ static void PollDiskPerformance(double dt,
             if (operationCount && serviceTime > 0)
                 disk->responseMs = serviceTime / (10000.0 * operationCount);
             disk->perfValid = TRUE;
-            validCount++;
         }
 
         sampler->previous = current;
         sampler->havePrevious = TRUE;
-    }
-
-    /* A system-wide transfer delta cannot be split accurately among several
-       disks. Retain the legacy fallback only when there is a single disk. */
-    if (!validCount && g.diskCount == 1)
-    {
-        g.disks[0].readBps = g.diskReadBps;
-        g.disks[0].writeBps = g.diskWriteBps;
     }
 }
 
@@ -2787,9 +2761,6 @@ void Shutdown(void)
     s_extras.Clear();
     if (s_procBuf) HeapFree(GetProcessHeap(), 0, s_procBuf);
     s_procBuf = NULL;
-    if (s_netTable) HeapFree(GetProcessHeap(), 0, s_netTable);
-    s_netTable = NULL;
-    s_netTableSize = 0;
     for (int i = 0; i < g.diskCount; i++)
     {
         DiskSampler* sampler = &s_diskSamplers[i];
@@ -3124,42 +3095,6 @@ static const PrevProc* FindPrev(ULONG pid, LONGLONG create)
     return NULL;
 }
 
-static PMIB_IFTABLE QueryNetworkTable(void)
-{
-    ULONG needed = s_netTableSize;
-    DWORD error;
-
-    if (s_netTable)
-    {
-        error = GetIfTable(s_netTable, &needed, FALSE);
-        if (error == NO_ERROR)
-            return s_netTable;
-        if (error != ERROR_INSUFFICIENT_BUFFER)
-            return NULL;
-    }
-    else
-    {
-        needed = 0;
-        error = GetIfTable(NULL, &needed, FALSE);
-        if (error != ERROR_INSUFFICIENT_BUFFER)
-            return NULL;
-    }
-
-    if (!needed || needed >= 1024 * 1024)
-        return NULL;
-
-    PMIB_IFTABLE table = s_netTable ?
-        (PMIB_IFTABLE)HeapReAlloc(GetProcessHeap(), 0, s_netTable, needed) :
-        (PMIB_IFTABLE)HeapAlloc(GetProcessHeap(), 0, needed);
-    if (!table)
-        return NULL;
-
-    s_netTable = table;
-    s_netTableSize = needed;
-    ULONG size = s_netTableSize;
-    return GetIfTable(s_netTable, &size, FALSE) == NO_ERROR ? s_netTable : NULL;
-}
-
 const WCHAR* SvchostServices(ULONG pid)
 {
     for (int i = 0; i < s_svchostMap.n; i++)
@@ -3389,11 +3324,10 @@ void Tick(void)
     g.memPagedPool = (ULONGLONG)perf.PagedPoolPages * g.pageSize;
     g.memNonPagedPool = (ULONGLONG)perf.NonPagedPoolPages * g.pageSize;
 
-    /* IOCTL_DISK_PERFORMANCE is preferred; ReactOS installations without
-       diskperf support retain the system-wide transfer-rate fallback. */
+    /* Keep system I/O separate from the per-drive performance counters. */
     PollDiskPerformance(dt, &perf);
-    if (g.diskReadBps < 0) g.diskReadBps = 0;
-    if (g.diskWriteBps < 0) g.diskWriteBps = 0;
+    if (g.ioReadBps < 0) g.ioReadBps = 0;
+    if (g.ioWriteBps < 0) g.ioWriteBps = 0;
     for (int i = 0; i < g.diskCount; i++)
     {
         if (g.disks[i].readBps < 0) g.disks[i].readBps = 0;
@@ -3403,93 +3337,14 @@ void Tick(void)
     /* ---- gpu ---- */
     GpuTick();
 
-    /* ---- network ---- */
+    PMIB_IF_TABLE2 table = NULL;
+    if (GetIfTable2(&table) == NO_ERROR && table)
     {
-        /*
-         * Every adapter is listed, connected or not.  Each keeps its slot
-         * across ticks by interface index so its history and its previous
-         * octet counters stay with the adapter they belong to; an adapter
-         * that disappears takes its slot with it rather than shifting the
-         * next one's samples onto itself.
-         */
-        NetSnapshot previous[TM_MAX_NICS];
-        int previousCount = g.netCount;
-        int count = 0;
-        PMIB_IFTABLE table;
-
-        CopyMemory(previous, g.nets, sizeof(previous));
-        ZeroMemory(g.nets, sizeof(g.nets));
-        g.netRecvBps = 0;
-        g.netSendBps = 0;
-
-        table = QueryNetworkTable();
-        if (table)
-        {
-            for (DWORD i = 0; i < table->dwNumEntries && count < TM_MAX_NICS; i++)
-            {
-                MIB_IFROW* row = &table->table[i];
-                NetSnapshot* net;
-                int slot = -1;
-
-                /* Loopback and tunnels are not adapters anyone throttles or
-                 * watches; Windows leaves them off this page too. */
-                if (row->dwType == MIB_IF_TYPE_LOOPBACK ||
-                    row->dwType == IF_TYPE_TUNNEL)
-                    continue;
-
-                net = &g.nets[count++];
-                for (int j = 0; j < previousCount; j++)
-                {
-                    if (previous[j].present && previous[j].ifIndex == row->dwIndex)
-                    {
-                        slot = j;
-                        break;
-                    }
-                }
-                if (slot >= 0)
-                    *net = previous[slot];
-                else
-                    net->metadataAge = 999;
-
-                net->ifIndex = row->dwIndex;
-                net->present = TRUE;
-                net->connected = row->dwOperStatus >= IF_OPER_STATUS_CONNECTED;
-                if (slot < 0)
-                {
-                    net->prevIn = row->dwInOctets;
-                    net->prevOut = row->dwOutOctets;
-                }
-
-                {
-                    /* Unsigned arithmetic gives the right delta across the
-                     * 32-bit counter wrap these rows still use. */
-                    DWORD deltaIn = row->dwInOctets - net->prevIn;
-                    DWORD deltaOut = row->dwOutOctets - net->prevOut;
-
-                    net->recvBps = deltaIn / dt;
-                    net->sendBps = deltaOut / dt;
-                    net->prevIn = row->dwInOctets;
-                    net->prevOut = row->dwOutOctets;
-                }
-                if (!net->connected)
-                {
-                    net->recvBps = 0;
-                    net->sendBps = 0;
-                }
-                net->hRecv.Push((float)net->recvBps);
-                net->hSend.Push((float)net->sendBps);
-                g.netRecvBps += net->recvBps;
-                g.netSendBps += net->sendBps;
-
-                if (++net->metadataAge > 30)
-                {
-                    net->metadataAge = 0;
-                    RefreshNetworkMetadata(row, net);
-                }
-            }
-        }
-        g.netCount = count;
+        TmSampleAdapters(g.network, table->Table, table->NumEntries, dt, RefreshNetworkMetadata);
+        FreeMibTable(table);
     }
+    else
+        TmSampleAdapters(g.network, NULL, 0, dt, RefreshNetworkMetadata);
 
     /* ---- window map ---- */
     s_wnds.Clear();
@@ -3590,8 +3445,8 @@ void Tick(void)
             if (pv)
             {
                 cpuDelta = p->cpu100ns - pv->cpu100ns;
-                p->diskBps = (double)(LONGLONG)(p->ioBytes - pv->ioBytes) / dt;
-                if (p->diskBps < 0) p->diskBps = 0;
+                p->ioBps = (double)(LONGLONG)(p->ioBytes - pv->ioBytes) / dt;
+                if (p->ioBps < 0) p->ioBps = 0;
             }
             else
             {

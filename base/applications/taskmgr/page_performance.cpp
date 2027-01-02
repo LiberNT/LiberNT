@@ -18,8 +18,6 @@ enum { RES_CPU = 0, RES_MEM, RES_DISK, RES_NET, RES_GPU, RES_COUNT };
  * other value names the single engine to fill the graph area with. */
 #define GPU_GRAPH_ALL_ENGINES (-1)
 
-#define MAX_PERF_TILES (TM_MAX_DISKS + TM_MAX_NICS + TM_MAX_GPUS + 2)
-
 static void FormatGpuUsage(double usage, WCHAR* buf, int cch)
 {
     if (usage == 0)
@@ -44,7 +42,7 @@ struct PerformancePage : Page
     BOOL showKernelTimes;
     BOOL trackingMouse;
     BOOL selectionRestored;
-    RECT tiles[MAX_PERF_TILES];
+    ULONGLONG selectedLuid;
     RECT railClip;
     RECT rcPane;
 
@@ -55,7 +53,7 @@ struct PerformancePage : Page
                         showKernelTimes(FALSE), trackingMouse(FALSE),
                         selectionRestored(FALSE)
     {
-        ZeroMemory(tiles, sizeof(tiles));
+        selectedLuid = 0;
         SetRectEmpty(&railClip);
         SetRectEmpty(&rcPane);
     }
@@ -66,7 +64,7 @@ struct PerformancePage : Page
      * adapter -- the same order Windows lists them in. */
     int TileCount(void) const
     {
-        return Data::g.diskCount + Data::g.netCount + Data::g.gpuCount + 2;
+        return Data::g.diskCount + Data::g.network.adapters.n + Data::g.gpuCount + 2;
     }
 
     int TileResource(int tile) const
@@ -74,7 +72,7 @@ struct PerformancePage : Page
         if (tile == 0) return RES_CPU;
         if (tile == 1) return RES_MEM;
         if (tile < 2 + Data::g.diskCount) return RES_DISK;
-        if (tile < 2 + Data::g.diskCount + Data::g.netCount) return RES_NET;
+        if (tile < 2 + Data::g.diskCount + Data::g.network.adapters.n) return RES_NET;
         return RES_GPU;
     }
 
@@ -89,14 +87,14 @@ struct PerformancePage : Page
     NetSnapshot* TileNet(int tile)
     {
         int index = tile - (2 + Data::g.diskCount);
-        if (index < 0 || index >= Data::g.netCount)
+        if (index < 0 || index >= Data::g.network.adapters.n)
             return NULL;
-        return &Data::g.nets[index];
+        return &Data::g.network.adapters[index];
     }
 
     GpuSnapshot* TileGpu(int tile)
     {
-        int index = tile - (2 + Data::g.diskCount + Data::g.netCount);
+        int index = tile - (2 + Data::g.diskCount + Data::g.network.adapters.n);
         if (index < 0 || index >= Data::g.gpuCount)
             return NULL;
         return &Data::g.gpus[index];
@@ -133,7 +131,7 @@ struct PerformancePage : Page
         if (resource == RES_NET)
             return tile - (2 + Data::g.diskCount);
         if (resource == RES_GPU)
-            return tile - (2 + Data::g.diskCount + Data::g.netCount);
+            return tile - (2 + Data::g.diskCount + Data::g.network.adapters.n);
         return 0;
     }
 
@@ -146,6 +144,8 @@ struct PerformancePage : Page
     void RememberSelection(void)
     {
         paneScroll = 0;
+        NetSnapshot* net = SelectedNet();
+        selectedLuid = net ? net->luid : 0;
         g_app.st.perfResource = (DWORD)SelectedResource();
         g_app.st.perfIndex = (DWORD)TileIndex(sel);
     }
@@ -167,6 +167,7 @@ struct PerformancePage : Page
                 (DWORD)TileIndex(i) == g_app.st.perfIndex)
             {
                 sel = i;
+                RememberSelection();
                 EnsureSelectedVisible();
                 return;
             }
@@ -181,6 +182,19 @@ struct PerformancePage : Page
     }
 
     /* ---------- layout ---------- */
+
+    RECT TileRect(int tile) const
+    {
+        int top = railClip.top - railScroll + tile * S(84);
+        RECT rect = { railClip.left + S(6), top, railClip.right - S(6), top + S(78) };
+        return rect;
+    }
+
+    BOOL HitTile(int tile, POINT pt) const
+    {
+        RECT rect = TileRect(tile);
+        return PtInRect(&railClip, pt) && PtInRect(&rect, pt);
+    }
 
     void Layout()
     {
@@ -201,15 +215,6 @@ struct PerformancePage : Page
         if (railScroll < 0) railScroll = 0;
         if (railScroll > maxScroll) railScroll = maxScroll;
 
-        int y = railClip.top - railScroll;
-        for (int i = 0; i < count; i++)
-        {
-            tiles[i].left = rc.left + S(6);
-            tiles[i].right = rc.left + railW - S(6);
-            tiles[i].top = y;
-            tiles[i].bottom = y + S(78);
-            y += S(84);
-        }
         rcPane.left = rc.left + railW + S(10);
         rcPane.top = rc.top + S(6);
         rcPane.right = rc.right - S(16);
@@ -221,10 +226,10 @@ struct PerformancePage : Page
         Layout();
         if (sel < 0 || sel >= TileCount())
             return;
-        if (tiles[sel].top < railClip.top)
-            railScroll -= railClip.top - tiles[sel].top;
-        else if (tiles[sel].bottom > railClip.bottom)
-            railScroll += tiles[sel].bottom - railClip.bottom;
+        if (TileRect(sel).top < railClip.top)
+            railScroll -= railClip.top - TileRect(sel).top;
+        else if (TileRect(sel).bottom > railClip.bottom)
+            railScroll += TileRect(sel).bottom - railClip.bottom;
         Layout();
     }
 
@@ -426,13 +431,18 @@ struct PerformancePage : Page
             else if (disk->perfValid)
                 FmtPct(disk->activePct, buf, cch);
             else
-                FmtRate(disk->readBps + disk->writeBps, buf, cch);
+                StringCchCopyW(buf, cch, L"Unavailable");
             break;
         }
         case RES_NET:
         {
             NetSnapshot* net = TileNet(tile);
             WCHAR sent[32], received[32];
+            if (!Data::g.network.available)
+            {
+                StringCchCopyW(buf, cch, L"N/A");
+                break;
+            }
             if (!net || !net->connected)
             {
                 StringCchCopyW(buf, cch, L"Not connected");
@@ -514,7 +524,7 @@ struct PerformancePage : Page
     void PaintTile(HDC dc, int tile)
     {
         int res = TileResource(tile);
-        RECT r = tiles[tile];
+        RECT r = TileRect(tile);
         BOOL isSel = (sel == tile);
         BOOL isHot = (hotTile == tile);
 
@@ -715,9 +725,15 @@ struct PerformancePage : Page
             else
                 StringCchCopyW(st[n].value, 64, L"Unavailable");
             st[n++].label = L"Average response time";
-            FmtRate(disk->readBps, st[n].value, 64);
+            if (disk->perfValid)
+                FmtRate(disk->readBps, st[n].value, 64);
+            else
+                StringCchCopyW(st[n].value, 64, L"Unavailable");
             st[n++].label = L"Read speed";
-            FmtRate(disk->writeBps, st[n].value, 64);
+            if (disk->perfValid)
+                FmtRate(disk->writeBps, st[n].value, 64);
+            else
+                StringCchCopyW(st[n].value, 64, L"Unavailable");
             st[n++].label = L"Write speed";
 
             FmtBytes(disk->capacity, rst[rn].value, 64);
@@ -741,9 +757,15 @@ struct PerformancePage : Page
             if (!net)
                 break;
 
-            FmtBits(net->sendBps * 8.0, st[n].value, 64);
+            if (Data::g.network.available)
+                FmtBits(net->sendBps * 8.0, st[n].value, 64);
+            else
+                StringCchCopyW(st[n].value, 64, L"N/A");
             st[n++].label = L"Send";
-            FmtBits(net->recvBps * 8.0, st[n].value, 64);
+            if (Data::g.network.available)
+                FmtBits(net->recvBps * 8.0, st[n].value, 64);
+            else
+                StringCchCopyW(st[n].value, 64, L"N/A");
             st[n++].label = L"Receive";
 
             StringCchCopyW(rst[rn].value, 64,
@@ -751,7 +773,7 @@ struct PerformancePage : Page
             rst[rn++].label = L"Adapter name:";
             StringCchCopyW(rst[rn].value, 64,
                            net->dns[0] ? net->dns : L"Unavailable");
-            rst[rn++].label = L"DNS name:";
+            rst[rn++].label = L"DNS suffix:";
             StringCchCopyW(rst[rn].value, 64,
                            net->type[0] ? net->type : L"Unavailable");
             rst[rn++].label = L"Connection type:";
@@ -1522,6 +1544,7 @@ struct PerformancePage : Page
     {
         FillRect32(dc, rcPaint, g_t.listBg);
         RestoreSelection();
+        RefreshSelection();
         Layout();
         int saved = SaveDC(dc);
         IntersectClipRect(dc, railClip.left, railClip.top,
@@ -1529,12 +1552,13 @@ struct PerformancePage : Page
         for (int i = 0; i < TileCount(); i++)
         {
             RECT visible;
-            if (IntersectRect(&visible, &tiles[i], &railClip))
+            RECT tile = TileRect(i);
+            if (IntersectRect(&visible, &tile, &railClip))
                 PaintTile(dc, i);
         }
         RestoreDC(dc, saved);
         PaintRailScrollThumb(dc);
-        DrawVLine(dc, tiles[0].right + S(4), rcPane.top, rcPane.bottom, g_t.divider);
+        DrawVLine(dc, TileRect(0).right + S(4), rcPane.top, rcPane.bottom, g_t.divider);
         saved = SaveDC(dc);
         IntersectClipRect(dc, rcPane.left, rcPane.top, rcPane.right, rcPane.bottom);
         PaintPane(dc);
@@ -1702,6 +1726,26 @@ struct PerformancePage : Page
         if (id == CMD_COPY) CopyStats();
     }
 
+    void RefreshSelection()
+    {
+        if (selectedLuid)
+        {
+            int index = Data::g.network.Find(selectedLuid);
+            int tile = index >= 0 ? 2 + Data::g.diskCount + index : 0;
+            if (tile != sel)
+            {
+                sel = tile;
+                RememberSelection();
+                EnsureSelectedVisible();
+            }
+        }
+        else if (sel >= TileCount())
+        {
+            sel = 0;
+            RememberSelection();
+        }
+    }
+
     void OnTick()
     {
         if (IsWindowVisible(hwnd))
@@ -1759,7 +1803,7 @@ static LRESULT CALLBACK PgPerfProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         int hot = -1;
         for (int i = 0; i < pg->TileCount(); i++)
-            if (PtInRect(&pg->tiles[i], pt)) { hot = i; break; }
+            if (pg->HitTile(i, pt)) { hot = i; break; }
         if (hot != pg->hotTile)
         {
             pg->hotTile = hot;
@@ -1777,7 +1821,7 @@ static LRESULT CALLBACK PgPerfProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
         for (int i = 0; i < pg->TileCount(); i++)
         {
-            if (PtInRect(&pg->tiles[i], pt))
+            if (pg->HitTile(i, pt))
             {
                 pg->sel = i;
                 pg->RememberSelection();

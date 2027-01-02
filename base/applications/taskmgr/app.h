@@ -44,6 +44,7 @@ extern "C" {
 
 #include "resource.h"
 #include "hardware_text.h"
+#include "sampling.h"
 
 /* ------------------------------------------------------------------ */
 /*  Small POD vector (no STL in this codebase)                         */
@@ -213,8 +214,6 @@ enum PageId
     PG_COUNT
 };
 
-enum UpdateSpeed { SPD_HIGH = 0, SPD_NORMAL = 1, SPD_LOW = 2, SPD_PAUSED = 3 };
-
 struct Settings
 {
     DWORD startPage;     /* PageId                 */
@@ -314,12 +313,28 @@ COLORREF HeatText(double t);
 struct HistRing
 {
     float v[HIST_N];
-    int   count;      /* number of valid samples (grows to HIST_N) */
-    void  Push(float f)
+    DWORD ticks[HIST_N];
+    int count;
+
+    void PushAt(float f, DWORD now)
     {
-        if (count < HIST_N) { v[count++] = f; return; }
-        MoveMemory(&v[0], &v[1], (HIST_N - 1) * sizeof(float));
-        v[HIST_N - 1] = f;
+        int drop = count == HIST_N ? 1 : 0;
+        while (drop < count && now - ticks[drop] > 60000)
+            ++drop;
+        if (drop)
+        {
+            count -= drop;
+            MoveMemory(v, v + drop, count * sizeof(*v));
+            MoveMemory(ticks, ticks + drop, count * sizeof(*ticks));
+        }
+        ticks[count] = now;
+        v[count++] = f;
+    }
+
+    void Push(float f) { PushAt(f, GetTickCount()); }
+    double AgeFraction(int index) const
+    {
+        return (ticks[count - 1] - ticks[index]) / 60000.0;
     }
     float Last() const { return count ? v[count - 1] : 0.0f; }
     float Max() const
@@ -497,11 +512,11 @@ struct GpuSnapshot
  * ports has two entries, each with its own throughput history, because the
  * sum of the two answers no question anyone is asking of that page.
  */
-#define TM_MAX_NICS 8
 
 struct NetSnapshot
 {
     DWORD     ifIndex;
+    ULONGLONG luid;           /* interface identity across samples       */
     WCHAR     adapter[160];    /* hardware description                     */
     WCHAR     name[96];        /* connection name ("Ethernet 2")           */
     WCHAR     type[32];
@@ -510,12 +525,27 @@ struct NetSnapshot
     WCHAR     ipv6[96];
     ULONGLONG linkBps;
     double    recvBps, sendBps;
-    DWORD     prevIn, prevOut; /* octet counters from the previous sample  */
+    ULONGLONG prevIn, prevOut; /* octet counters from the previous sample  */
     int       metadataAge;     /* ticks since the addresses were re-read   */
     BOOL      connected;
-    BOOL      present;
     HistRing  hRecv;
     HistRing  hSend;
+};
+
+struct NetworkSample
+{
+    Vec<NetSnapshot> adapters;
+    Vec<NetSnapshot> scratch;
+    double recvBps, sendBps;
+    BOOL available;
+
+    int Find(ULONGLONG luid) const
+    {
+        for (int i = 0; i < adapters.n; ++i)
+            if (adapters[i].luid == luid)
+                return i;
+        return -1;
+    }
 };
 
 enum TelemetryKind
@@ -620,9 +650,8 @@ struct ProcRow
     LONGLONG cpu100ns;        /* cumulative kernel+user           */
     double   cpuPct;          /* of total CPU capacity, 0..100    */
     ULONGLONG memBytes;       /* private working set (or private commit) */
-    ULONGLONG ioBytes;        /* cumulative read+write+other transfer */
-    double   diskBps;
-    double   netBps;          /* always 0 (not tracked per-process) */
+    ULONGLONG ioBytes;        /* cumulative read+write transfer       */
+    double   ioBps;
     ULONG    threads, handles;
     LONG     basePri;
     LONGLONG createTime;
@@ -633,7 +662,7 @@ struct ProcRow
     ProcExtra* x;             /* cache entry (owned by engine)    */
     double   grpCpuPct;
     ULONGLONG grpMemBytes;
-    double   grpDiskBps;
+    double   grpIoBps;
 };
 
 struct SvcRow
@@ -711,7 +740,7 @@ struct SysSnapshot
     ULONGLONG memCached, memPagedPool, memNonPagedPool;
 
     /* System-wide totals used by the Processes page summary. */
-    double    diskReadBps, diskWriteBps;
+    double    ioReadBps, ioWriteBps;
     int       diskCount;
     DiskSnapshot disks[TM_MAX_DISKS];
 
@@ -719,9 +748,7 @@ struct SysSnapshot
     GpuSnapshot gpus[TM_MAX_GPUS];
 
     /* System-wide totals used by the Processes page summary. */
-    double    netRecvBps, netSendBps;
-    int       netCount;
-    NetSnapshot nets[TM_MAX_NICS];
+    NetworkSample network;
 
     /* history */
     HistRing  hCpu;        /* 0..100          */
@@ -797,6 +824,7 @@ namespace Data
 
 #define TLC_RIGHT   0x0001    /* right-aligned values            */
 #define TLC_HEAT    0x0002    /* heat-map background + header total */
+#define TLC_NOSORT  0x0008    /* no sortable row values          */
 #define TLC_FIXED   0x0004    /* not user-resizable              */
 
 struct TLColumn

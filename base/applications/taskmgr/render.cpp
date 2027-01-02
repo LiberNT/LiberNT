@@ -225,7 +225,7 @@ static void DrawGraphContent(GraphPaint& paint,
         /* newest sample pinned at right edge; window slides left */
         for (int i = 0; i < n; i++)
         {
-            double vx = r.right - 1 - (double)(n - 1 - i) * (w - 1) / (HIST_N - 1);
+            double vx = r.right - 1 - hr->AgeFraction(i) * (w - 1);
             double t = hr->v[i] / yMax;
             if (t < 0) t = 0;
             if (t > 1) t = 1;
