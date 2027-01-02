@@ -404,6 +404,7 @@ extern void func_WindowProcRegisters(void);
 extern void func_WindowCreateTerminate(void);
 extern void func_CallWindowProc(void);
 extern void func_WindowOrderEvents(void);
+extern void func_Caret(void);
 extern void func_WndProc(void);
 extern void func_WindowLimits(void);
 extern void func_wsprintfApi(void);
@@ -809,6 +810,7 @@ const struct test winetest_testlist[] =
     { "WindowProcRegisters", func_WindowProcRegisters },
     { "WindowCreateTerminate", func_WindowCreateTerminate },
     { "CallWindowProc", func_CallWindowProc },
+    { "Caret", func_Caret },
     { "ClassicHiDpi", func_ClassicHiDpi },
     { "ClassicRadioButton", func_ClassicRadioButton },
     { "WindowOrderEvents", func_WindowOrderEvents },

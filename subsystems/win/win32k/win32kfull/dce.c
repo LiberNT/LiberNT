@@ -178,6 +178,7 @@ W32kComputeVisibleRegion(
     PW32K_WINDOW Current;
     PW32K_WINDOW Parent;
     BOOLEAN ClipSiblings;
+    BOOLEAN ParentClip;
     RECT Rect;
 
     ASSERT(W32kIsUserLocked());
@@ -200,14 +201,15 @@ W32kComputeVisibleRegion(
         return TRUE;
     }
 
-    if ((Flags & DCX_PARENTCLIP) && Window->Parent != NULL && !W32kIsDesktop(Window->Parent))
+    ParentClip = (Flags & DCX_PARENTCLIP) && Window->Parent != NULL && !W32kIsDesktop(Window->Parent);
+    if (ParentClip)
         W32kClientAreaRect(Window->Parent, &Rect);
     else if (Flags & DCX_WINDOW)
         Rect = Window->WindowRect;
     else
         W32kClientAreaRect(Window, &Rect);
     W32kRgnSetRect(Region, Rect.left, Rect.top, Rect.right, Rect.bottom);
-    if (Window->WindowRegion != NULL && !W32kClipWindowRegion(Window, Region, RGN_AND))
+    if (!ParentClip && Window->WindowRegion != NULL && !W32kClipWindowRegion(Window, Region, RGN_AND))
         return FALSE;
 
     if ((Flags & DCX_CLIPCHILDREN) && !W32kClipChildWindows(Window, NULL, Region))
