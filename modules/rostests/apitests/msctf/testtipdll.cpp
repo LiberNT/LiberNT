@@ -404,7 +404,7 @@ static void TestKeystrokeMgrInActivate(ITfThreadMgr *ptim, TfClientId tid)
 class CTestTip : public ITfTextInputProcessor, public ITfFunctionProvider, public ITfDisplayAttributeProvider
 {
 public:
-    CTestTip() : m_cRefs(1) { }
+    CTestTip() : m_cRefs(1) { ++g_tip.cCreate; }
     virtual ~CTestTip() { }
     STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
     {
@@ -494,6 +494,11 @@ public:
     STDMETHODIMP GetDisplayAttributeInfo(REFGUID guid, ITfDisplayAttributeInfo **ppInfo) override
     {
         ++g_tip.cGetDisplayAttribute;
+        if (g_tip.fRefuseGet)
+        {
+            *ppInfo = NULL;
+            return E_NOTIMPL;
+        }
         BOOL fKnown = g_tip.fSetAttribute ? (IsEqualGUID(guid, g_tip.guidAttribute) ||
                                              (g_tip.cchFirstClause && IsEqualGUID(guid, g_tip.guidAttribute2)))
                                           : IsEqualGUID(guid, GUID_TestDisplayAttribute);
