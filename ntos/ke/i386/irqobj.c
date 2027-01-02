@@ -49,6 +49,14 @@ KiRunInterrupt(
     KiEoiHelper(TrapFrame);
 }
 
+DECLSPEC_NORETURN
+VOID
+__cdecl
+KiUnexpectedInterrupt(VOID)
+{
+    KeBugCheck(TRAP_CAUSE_UNKNOWN);
+}
+
 static
 VOID
 KiReportStrayInterrupt(
