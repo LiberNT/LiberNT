@@ -1090,7 +1090,7 @@ VOID W32kSetClipboardPicture(_In_ __drv_aliasesMem PVOID Picture, _In_ SIZE_T Si
 
 /* syskeys.c */
 BOOLEAN W32kIsSystemHotKey(_In_ UINT Modifiers, _In_ UINT VirtualKey);
-VOID W32kSystemHotKeyPressed(_In_ UINT Modifiers);
+VOID W32kSystemHotKeyPressed(_In_ UINT Modifiers, _In_ UINT VirtualKey, _In_ BOOLEAN Repeat);
 VOID W32kTrackLayoutToggle(_In_ UCHAR Vk, _In_ BOOLEAN Up);
 VOID W32kSnapshotKeyPressed(_In_ BOOLEAN ActiveWindow);
 BOOLEAN W32kIsDisplayDc(_In_opt_ HDC Handle, _Out_ PBOOLEAN Screen);
@@ -1329,6 +1329,7 @@ BOOLEAN W32kIsTaskWindow(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kIsFullScreenWindow(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kAskShellMinimizeRect(_In_ PW32K_WINDOW Window, _In_ UINT Timeout, _Out_ PRECT Rect);
 VOID W32kShellNotifyActivated(_In_ PW32K_WINDOW Window);
+VOID W32kShellTaskList(VOID);
 VOID W32kShellNotify(_In_ PW32K_WINDOW Window, _In_ INT Code, _In_ WPARAM HookWParam, _In_ LPARAM HookLParam,
                      _In_ LPARAM WindowLParam, _In_ BOOLEAN HighBit);
 

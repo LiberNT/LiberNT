@@ -22,6 +22,7 @@ host_c_test(NAME dxgkrnl.replugged_monitor_power SOURCE t_replugged_monitor_powe
 host_c_test(NAME dxgkrnl.source_display_surfaces SOURCE t_source_display_surfaces.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.display_arrival SOURCE t_display_arrival.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.source_display_removal SOURCE t_source_display_removal.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.removed_display_memory SOURCE t_removed_display_memory.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.primary_placement SOURCE t_primary_placement.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.invalid_memory_ranges SOURCE t_invalid_memory_ranges.c COMPONENT dxgkrnl
             SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/drivers/directx/dxgkrnl/object_core.c

@@ -107,7 +107,8 @@ struct user_entry
     USER32_CALLBACK_ENTRY(LoadApiHookModule) \
     USER32_CALLBACK_ENTRY(RimDeviceChange) \
     USER32_CALLBACK_ENTRY(DelegateProc) \
-    USER32_CALLBACK_ENTRY(LanguageCodePage)
+    USER32_CALLBACK_ENTRY(LanguageCodePage) \
+    USER32_CALLBACK_ENTRY(ClientThreadSetup)
 
 enum
 {

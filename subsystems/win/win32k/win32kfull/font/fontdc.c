@@ -372,7 +372,7 @@ W32kFontInitDc(
     Dc->Dc = Object;
     Dc->hSelf = Object->Header.Handle;
     Dc->hFont = Object->Font != NULL ? W32kStockAwareHandle(&Object->Font->Header) : NULL;
-    W32kDcReadAttr(Object, &Dc->Attr);
+    W32kDcPeekAttr(Object, &Dc->Attr);
     Dc->attr = &Dc->attr_data;
     Dc->attr_data.font_code_page = Dc->Attr.FontCodePage;
     Dc->attr_data.graphics_mode = Dc->Attr.GraphicsMode;
@@ -418,17 +418,21 @@ W32kFontFinishDc(
 {
     PW32K_DC Object = Dc->Dc;
     PW32K_DC_FONT State = &Object->FontState;
+    W32K_DC_ATTR Attr;
 
     State->Realized = Dc->font_dev.font;
     State->AaFlags = Dc->aa_flags;
     State->BreakExtra = Dc->breakExtra;
+    if (Object->IsotropicFitPending && !Dc->SelectsFont)
+        W32kDcReadAttr(Object, &Attr);
     if (Dc->attr_data.font_code_page != Dc->Attr.FontCodePage ||
         Dc->attr_data.cur_pos.x != Dc->Attr.CurrentPosition.x ||
         Dc->attr_data.cur_pos.y != Dc->Attr.CurrentPosition.y)
     {
-        Dc->Attr.FontCodePage = Dc->attr_data.font_code_page;
-        Dc->Attr.CurrentPosition = Dc->attr_data.cur_pos;
-        W32kDcWriteAttr(Object, &Dc->Attr);
+        W32kDcCopyAttr(Object, &Attr);
+        Attr.FontCodePage = Dc->attr_data.font_code_page;
+        Attr.CurrentPosition = Dc->attr_data.cur_pos;
+        W32kDcWriteAttr(Object, &Attr);
     }
 }
 

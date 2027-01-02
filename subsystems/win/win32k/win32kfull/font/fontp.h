@@ -166,6 +166,7 @@ typedef struct font_dc
     BOOL vport2WorldValid;
     /* The justification of one break in W32K_BREAK_UNITS of a pixel */
     INT breakExtra;
+    BOOLEAN SelectsFont;
     UINT aa_flags;
     const struct font_gamma_ramp *font_gamma_ramp;
     struct gdi_physdev null_dev;
@@ -343,6 +344,9 @@ INT W32kUmfdAddMemoryFont(_In_reads_bytes_(Size) const VOID *Data, _In_ SIZE_T S
 struct _W32K_UMFD_CHAR;
 BOOLEAN W32kUmfdGetCharMetricsOf(_Inout_ struct gdi_font *Font,
                                  _Inout_updates_(Count) struct _W32K_UMFD_CHAR *Chars, _In_ ULONG Count);
+struct _W32K_UMFD_INDEX;
+BOOLEAN W32kUmfdGetGlyphIndicesOf(_Inout_ struct gdi_font *Font,
+                                  _Inout_updates_(Count) struct _W32K_UMFD_INDEX *Chars, _In_ ULONG Count);
 VOID W32kUmfdRemoveMemoryFont(_In_ ULONG MemoryId);
 BOOLEAN W32kMemoryFontOwned(_In_ ULONG MemoryId);
 ULONG W32kProcessMemoryFont(_In_ HANDLE ProcessId);

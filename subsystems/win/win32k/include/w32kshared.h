@@ -12,7 +12,7 @@
  * built from this header, and W32K_CONTRACT_VERSION changes whenever any of it
  * does, so a mismatched pair refuses to connect instead of misreading.
  */
-#define W32K_CONTRACT_VERSION 0x00010002UL
+#define W32K_CONTRACT_VERSION 0x00010003UL
 
 #define W32K_FIRST_SERVICE 0x1000
 
@@ -50,6 +50,7 @@ typedef enum _W32K_CALLBACK
     W32kCallbackRimDeviceChange,
     W32kCallbackDelegateProc,
     W32kCallbackLanguageCodePage,
+    W32kCallbackClientThreadSetup,
     W32kCallbackCount
 } W32K_CALLBACK;
 

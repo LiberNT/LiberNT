@@ -121,7 +121,7 @@ W32kShellNotifyActivated(
 static
 VOID
 W32kPostShellHookWindows(
-    _In_ PW32K_WINDOW Window,
+    _In_ PW32K_DESKTOP Desktop,
     _In_ INT Code,
     _In_ LPARAM WindowLParam,
     _In_ BOOLEAN HighBit)
@@ -138,11 +138,24 @@ W32kPostShellHookWindows(
     {
         Hook = CONTAINING_RECORD(Entry, W32K_SHELL_HOOK_WINDOW, Link);
         ASSERT(Hook->Window != NULL);
-        if (Hook->Window->Desktop != Window->Desktop || Hook->Window->Thread == NULL)
+        if (Hook->Window->Desktop != Desktop || Hook->Window->Thread == NULL)
             continue;
         W32kPostMessage(W32kThreadQueue(Hook->Window->Thread), W32kWindowHandle(Hook->Window), W32kShellHookMessage,
                         (WPARAM)(Code | (HighBit ? HSHELL_HIGHBIT : 0)), WindowLParam);
     }
+}
+
+/* The Start menu keys: pressed on the input desktop, with or without a window there */
+VOID
+W32kShellTaskList(VOID)
+{
+    PW32K_DESKTOP Desktop = W32kGetInputDesktop();
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    /* TODO: HSHELL_TASKMAN to the WH_SHELL hooks, whose TRUE keeps the task list away */
+    if (Desktop != NULL)
+        W32kPostShellHookWindows(Desktop, HSHELL_TASKMAN, 0, FALSE);
 }
 
 VOID
@@ -160,7 +173,7 @@ W32kShellNotify(
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Code > 0);
 
-    W32kPostShellHookWindows(Window, Code, WindowLParam, HighBit);
+    W32kPostShellHookWindows(Window->Desktop, Code, WindowLParam, HighBit);
     W32kThreadLock(Window, &Lock);
     W32kCallHooks(WH_SHELL, Code, HookWParam, HookLParam, NULL, 0, NULL, 0);
     W32kThreadUnlock(&Lock);
@@ -342,7 +355,7 @@ W32kShellThreadWindowGone(
     ASSERT(W32kIsUserLockedExclusive());
 
     if (!(Window->Flags & (W32K_WINDOW_DESTROYING | W32K_WINDOW_KERNEL_DESTROYED)) && W32kIsTaskWindow(Window))
-        W32kPostShellHookWindows(Window, HSHELL_WINDOWDESTROYED, (LPARAM)W32kWindowHandle(Window), FALSE);
+        W32kPostShellHookWindows(Window->Desktop, HSHELL_WINDOWDESTROYED, (LPARAM)W32kWindowHandle(Window), FALSE);
 }
 
 static

@@ -70,6 +70,7 @@ typedef union _W32K_DISPLAY_PACKET
     DISPLAYCONFIG_SET_TARGET_PERSISTENCE Persistence;
     DISPLAYCONFIG_SUPPORT_VIRTUAL_RESOLUTION VirtualResolution;
     DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO ColorInfo;
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 ColorInfo2;
     DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE ColorState;
     DISPLAYCONFIG_SDR_WHITE_LEVEL WhiteLevel;
     DISPLAYCONFIG_GET_MONITOR_SPECIALIZATION GetSpecialization;
@@ -573,6 +574,8 @@ W32kDisplayPacketSize(
             return Set ? 0 : sizeof(DISPLAYCONFIG_SUPPORT_VIRTUAL_RESOLUTION);
         case DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO:
             return Set ? 0 : sizeof(DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO);
+        case DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2:
+            return Set ? 0 : sizeof(DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2);
         case DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL:
             return Set ? 0 : sizeof(DISPLAYCONFIG_SDR_WHITE_LEVEL);
         case DISPLAYCONFIG_DEVICE_INFO_GET_MONITOR_SPECIALIZATION:
@@ -590,9 +593,18 @@ W32kDisplayPacketSize(
         case DISPLAYCONFIG_DEVICE_INFO_SET_SOURCE_DPI_SCALE:
             return Set ? sizeof(DISPLAYCONFIG_SET_SOURCE_DPI_SCALE) : 0;
         default:
-            /* TODO: GET_ADVANCED_COLOR_INFO_2, SET_HDR_STATE and SET_WCG_STATE */
+            /* TODO: SET_HDR_STATE and SET_WCG_STATE */
             return 0;
     }
+}
+
+static
+BOOLEAN
+W32kDisplayPacketIsExact(
+    _In_ DISPLAYCONFIG_DEVICE_INFO_TYPE Type)
+{
+    return Type == DISPLAYCONFIG_DEVICE_INFO_GET_SUPPORT_VIRTUAL_RESOLUTION ||
+           Type == DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2;
 }
 
 static
@@ -629,6 +641,8 @@ W32kCaptureDisplayPacket(
         return STATUS_UNSUCCESSFUL;
     Required = W32kDisplayPacketSize(Header.type, Set);
     if (Required == 0 || Header.size < Required)
+        return STATUS_INVALID_PARAMETER;
+    if (Header.size != Required && W32kDisplayPacketIsExact(Header.type))
         return STATUS_INVALID_PARAMETER;
     ASSERT(Required <= sizeof(*Packet));
 
@@ -803,10 +817,10 @@ W32kGetDisplayDeviceInfo(
             return STATUS_SUCCESS;
 
         case DISPLAYCONFIG_DEVICE_INFO_GET_SUPPORT_VIRTUAL_RESOLUTION:
-            if (W32kFindDisplayTarget(Config, &Adapter, Id) == NULL)
-                return STATUS_UNSUCCESSFUL;
+            if (W32kFindDisplayAdapter(Config, &Adapter) == NULL)
+                return STATUS_INVALID_PARAMETER;
             Packet->VirtualResolution.value = 0;
-            return STATUS_SUCCESS;
+            return W32kFindDisplayTarget(Config, &Adapter, Id) != NULL ? STATUS_SUCCESS : STATUS_DEVICE_DOES_NOT_EXIST;
 
         case DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO:
             if (W32kFindDisplayTarget(Config, &Adapter, Id) == NULL)
@@ -815,6 +829,17 @@ W32kGetDisplayDeviceInfo(
             Packet->ColorInfo.value = 0;
             Packet->ColorInfo.colorEncoding = DISPLAYCONFIG_COLOR_ENCODING_RGB;
             Packet->ColorInfo.bitsPerColorChannel = 8;
+            return STATUS_SUCCESS;
+
+        case DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2:
+            if (W32kFindDisplayAdapter(Config, &Adapter) == NULL)
+                return STATUS_INVALID_PARAMETER;
+            if (W32kFindDisplayTarget(Config, &Adapter, Id) == NULL)
+                return STATUS_UNSUCCESSFUL;
+            Packet->ColorInfo2.value = 0;
+            Packet->ColorInfo2.colorEncoding = DISPLAYCONFIG_COLOR_ENCODING_RGB;
+            Packet->ColorInfo2.bitsPerColorChannel = 8;
+            Packet->ColorInfo2.activeColorMode = DISPLAYCONFIG_ADVANCED_COLOR_MODE_SDR;
             return STATUS_SUCCESS;
 
         case DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL:
@@ -867,7 +892,8 @@ NtUserDisplayConfigGetDeviceInfo(
     RtlZeroMemory((PUCHAR)&Packet + sizeof(Packet.Header), sizeof(Packet) - sizeof(Packet.Header));
     Status = W32kGetDisplayDeviceInfo(Config, &Packet);
     W32kFreeDisplayConfig(Config);
-    if (!NT_SUCCESS(Status))
+    /* A target that is gone has an answer all the same: no virtual resolution */
+    if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_DOES_NOT_EXIST)
         return Status;
 
     _SEH2_TRY

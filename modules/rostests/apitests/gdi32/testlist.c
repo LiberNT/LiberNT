@@ -120,6 +120,7 @@ extern void func_RegionLockRace(void);
 extern void func_ScreenRows(void);
 extern void func_ScriptGetFontTags(void);
 extern void func_ScriptGetLogicalWidths(void);
+extern void func_ScriptShapeBounds(void);
 extern void func_ScriptShapeCache(void);
 extern void func_ScriptIsComplex(void);
 extern void func_ScriptStringTabs(void);
@@ -273,6 +274,7 @@ const struct test winetest_testlist[] =
     { "ScreenRows", func_ScreenRows },
     { "ScriptGetFontTags", func_ScriptGetFontTags },
     { "ScriptGetLogicalWidths", func_ScriptGetLogicalWidths },
+    { "ScriptShapeBounds", func_ScriptShapeBounds },
     { "ScriptShapeCache", func_ScriptShapeCache },
     { "ScriptIsComplex", func_ScriptIsComplex },
     { "ScriptStringTabs", func_ScriptStringTabs },

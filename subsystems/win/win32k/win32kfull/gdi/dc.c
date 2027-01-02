@@ -221,7 +221,6 @@ W32kFixIsotropic(
     _In_ PW32K_DC Dc,
     _Inout_ PW32K_DC_ATTR Attr);
 
-static
 BOOLEAN
 W32kDcCopyAttr(
     _In_ PW32K_DC Dc,
@@ -254,6 +253,21 @@ W32kDcCopyAttr(
     return Read;
 }
 
+/* The attributes as a use of the mapping sees them, without storing the pending fit */
+BOOLEAN
+W32kDcPeekAttr(
+    _In_ PW32K_DC Dc,
+    _Out_ PW32K_DC_ATTR Attr)
+{
+    BOOLEAN Read;
+
+    ASSERT(Dc->Lock != 0);
+    Read = W32kDcCopyAttr(Dc, Attr);
+    if (Dc->IsotropicFitPending && Attr->MapMode == MM_ISOTROPIC)
+        W32kFixIsotropic(Dc, Attr);
+    return Read;
+}
+
 BOOLEAN
 W32kDcReadAttr(
     _In_ PW32K_DC Dc,
@@ -268,7 +282,7 @@ W32kDcReadAttr(
     Dc->IsotropicFitPending = FALSE;
     if (Attr->MapMode == MM_ISOTROPIC)
     {
-        /* FIXME: the pending fit runs on any attribute read, not only where the page transform or the viewport extent is used */
+        /* FIXME: the layout and region calls run the pending fit too, without using the page transform */
         W32kFixIsotropic(Dc, Attr);
         W32kDcWriteAttr(Dc, Attr);
     }
@@ -524,7 +538,7 @@ W32kDcFollowMode(
     if (Dc->Dce == NULL)
     {
         W32kDcResetVisible(Dc);
-        W32kDcReadAttr(Dc, &Attr);
+        W32kDcCopyAttr(Dc, &Attr);
         Attr.VisRect = Bounds;
         W32kDcWriteAttr(Dc, &Attr);
         return;
@@ -907,7 +921,7 @@ W32kSetDcVisibleRegionLocked(
     Dc->Origin.x = Device->left;
     Dc->Origin.y = Device->top;
     Dc->RaoDirty = TRUE;
-    W32kDcReadAttr(Dc, &Attr);
+    W32kDcCopyAttr(Dc, &Attr);
     Attr.VisRect = *Device;
     W32kDcWriteAttr(Dc, &Attr);
 }
@@ -1025,7 +1039,7 @@ W32kEnableDc(
         Dc->Flags &= ~W32K_DC_DISABLED;
     else
         Dc->Flags |= W32K_DC_DISABLED;
-    W32kDcReadAttr(Dc, &Attr);
+    W32kDcCopyAttr(Dc, &Attr);
     Attr.Disabled = Enable ? 0 : 1;
     W32kDcWriteAttr(Dc, &Attr);
     ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
@@ -1064,7 +1078,7 @@ W32kSetDcOwner(
 
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
-    W32kDcReadAttr(Dc, &Attr);
+    W32kDcCopyAttr(Dc, &Attr);
     OldOwner = Dc->AttrOwner;
     OldAttr = Dc->Attr;
     if (UserAttr != NULL)
@@ -1327,7 +1341,7 @@ NtGdiCreateCompatibleDC(
         if (Pdev != NULL)
             W32kReferencePdev(Pdev);
         Follows = Source->Flags & W32K_DC_FOLLOWS_PRIMARY;
-        W32kDcReadAttr(Source, &Attr);
+        W32kDcCopyAttr(Source, &Attr);
         Layout = Attr.Layout;
         W32kUnlockDc(Source);
         Dc = W32kCreateDc(W32kDcMemory, Pdev, Follows, FALSE, &Result);
@@ -1656,7 +1670,7 @@ W32kSelectBitmapLocked(
     Dc->Bitmap = Bitmap;
     Dc->Surface = &Bitmap->Surface;
     W32kDcResetVisible(Dc);
-    W32kDcReadAttr(Dc, &Attr);
+    W32kDcCopyAttr(Dc, &Attr);
     Attr.VisRect = Dc->Vis.Extents;
     W32kDcWriteAttr(Dc, &Attr);
     *Previous = Replaced;
@@ -1801,7 +1815,7 @@ NtGdiGetDCDword(
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return FALSE;
-    W32kDcReadAttr(Dc, &Attr);
+    W32kDcCopyAttr(Dc, &Attr);
     switch (Method)
     {
         case 0:
@@ -1867,7 +1881,10 @@ NtGdiGetDCPoint(
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return FALSE;
-    W32kDcReadAttr(Dc, &Attr);
+    if (Method == 3)
+        W32kDcReadAttr(Dc, &Attr);
+    else
+        W32kDcCopyAttr(Dc, &Attr);
     switch (Method)
     {
         case 0:
@@ -2075,7 +2092,7 @@ NtGdiGetAndSetDCDword(
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return FALSE;
-    W32kDcReadAttr(Dc, &Attr);
+    W32kDcCopyAttr(Dc, &Attr);
     switch (Method)
     {
         case 8:
@@ -2268,7 +2285,7 @@ NtGdiSetVirtualResolution(
     Dc = W32kLockDc(Handle);
     if (Dc == NULL)
         return FALSE;
-    W32kDcReadAttr(Dc, &Attr);
+    W32kDcCopyAttr(Dc, &Attr);
     Attr.VirtualResolution.cx = HorzResolution;
     Attr.VirtualResolution.cy = VertResolution;
     Attr.VirtualSize.cx = HorzSize;
@@ -2459,8 +2476,9 @@ NtGdiSaveDC(
         }
         Save->PathOpen = Dc->PathOpen;
     }
-    W32kDcReadAttr(Dc, &Attr);
+    W32kDcCopyAttr(Dc, &Attr);
     Save->Attr = Attr;
+    Save->IsotropicFitPending = Dc->IsotropicFitPending;
     Save->HasClip = Dc->HasClip;
     Save->HasMeta = Dc->HasMeta;
     Save->Brush = Dc->Brush;
@@ -2522,7 +2540,7 @@ W32kResetDc(
     InitializeListHead(&Saves);
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusiveEx(&Dc->Lock, 0);
-    W32kDcReadAttr(Dc, &Attr);
+    W32kDcCopyAttr(Dc, &Attr);
     W32kDefaultDcAttr(&Reset, Dc->Header.Handle);
     W32kDefaultColorAdjustment(&Dc->ColorAdjustment);
     Reset.VisRect = Attr.VisRect;
@@ -2557,6 +2575,7 @@ W32kResetDc(
     Dc->BoundsEnabled = FALSE;
     W32kResetDcBounds(&Dc->Bounds);
     W32kDcWriteAttr(Dc, &Reset);
+    Dc->IsotropicFitPending = FALSE;
     ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
     KeLeaveCriticalRegion();
 
@@ -2585,7 +2604,7 @@ W32kResetDcSpace(
     if (Dc == NULL)
         return FALSE;
     ASSERT(!IsListEmpty(&Dc->Saves));
-    W32kDcReadAttr(Dc, &Attr);
+    W32kDcCopyAttr(Dc, &Attr);
     W32kDefaultDcAttr(&Reset, Handle);
     Attr.GraphicsMode = Reset.GraphicsMode;
     Attr.Layout = Reset.Layout;
@@ -2595,6 +2614,7 @@ W32kResetDcSpace(
     Attr.ViewportOrigin = Reset.ViewportOrigin;
     Attr.ViewportExtent = Reset.ViewportExtent;
     W32kDcWriteAttr(Dc, &Attr);
+    Dc->IsotropicFitPending = FALSE;
     W32kXformIdentity(&Dc->World);
     Dc->HasClip = FALSE;
     Dc->HasMeta = FALSE;
@@ -2642,6 +2662,7 @@ NtGdiRestoreDC(
     Attr = Save->Attr;
     Attr.SaveLevel = (LONG)Dc->SaveCount;
     W32kDcWriteAttr(Dc, &Attr);
+    Dc->IsotropicFitPending = Save->IsotropicFitPending;
 
     Previous = Dc->Brush;
     Dc->Brush = Save->Brush;

@@ -350,6 +350,7 @@ list(APPEND SOURCE
     ShowWindow.c
     StaticBackground.c
     SwitchDesktopActivate.c
+    StartMenuKeys.c
     SwitchToThisWindow.c
     SystemMenu.c
     ThreadHooks.c

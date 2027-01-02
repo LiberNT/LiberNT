@@ -31,6 +31,7 @@
 
 
 void WINAPI RegisterWaitForInputIdle(void *);
+BOOL WINAPI GdiProcessSetup(void);
 BOOL WINAPI ImmProcessKey(HWND, HKL, UINT, LPARAM, DWORD);
 WINE_DECLARE_DEBUG_CHANNEL(message);
 
@@ -307,6 +308,11 @@ static NTSTATUS WINAPI User32DelegateProc( void *args, ULONG size )
     return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
 }
 
+static NTSTATUS WINAPI User32ClientThreadSetup( void *args, ULONG size )
+{
+    return STATUS_SUCCESS;
+}
+
 static KERNEL_CALLBACK_PROC kernel_callback_table[NtUserCallCount] =
 {
 #define USER32_CALLBACK_ENTRY(name) User32##name,
@@ -321,6 +327,7 @@ static KERNEL_CALLBACK_PROC kernel_callback_table[NtUserCallCount] =
 static BOOL process_attach(void)
 {
     NtCurrentTeb()->Peb->KernelCallbackTable = kernel_callback_table;
+    if (!GdiProcessSetup()) return FALSE;
     RegisterWaitForInputIdle( WaitForInputIdle );
 
     winproc_init();

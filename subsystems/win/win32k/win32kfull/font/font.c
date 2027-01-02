@@ -3087,6 +3087,26 @@ static DWORD font_GetFontUnicodeRanges( PHYSDEV dev, GLYPHSET *glyphset )
 }
 
 
+/* Finds the glyphs of a run of characters; the ones that are not known yet are asked from the host together */
+static void load_glyph_indices( struct gdi_font *font, const WCHAR *str, W32K_UMFD_INDEX *chars, UINT count )
+{
+    UINT i, glyph, unknown = 0;
+    BOOL found;
+
+    for (i = 0; i < count; i++)
+    {
+        glyph = chars[i].Code = str[i];
+        if (!W32kGlyphCacheFindIndex( font, &glyph, TRUE, &found )) unknown++;
+    }
+    if (unknown > 1 && W32kUmfdGetGlyphIndicesOf( font, chars, count )) return;
+    for (i = 0; i < count; i++)
+    {
+        glyph = str[i];
+        chars[i].Found = font_funcs->get_glyph_index( font, &glyph, TRUE ) != FALSE;
+        chars[i].Glyph = glyph;
+    }
+}
+
 /*************************************************************
  * font_GetGlyphIndices
  */
@@ -3094,6 +3114,7 @@ static DWORD font_GetGlyphIndices( PHYSDEV dev, const WCHAR *str, INT count, WOR
 {
     struct font_physdev *physdev = get_font_dev( dev );
     UINT default_char;
+    W32K_UMFD_INDEX *chars, *found = NULL;
     unsigned char ch;
     BOOL got_default = FALSE;
     int i;
@@ -3110,13 +3131,21 @@ static DWORD font_GetGlyphIndices( PHYSDEV dev, const WCHAR *str, INT count, WOR
         got_default = TRUE;
     }
 
+    chars = count > 1 ? W32kFontAlloc( min( count, W32K_UMFD_MAX_INDICES ) * sizeof(*chars), TRUE ) : NULL;
     W32kFontLock( &font_lock );
 
     for (i = 0; i < count; i++)
     {
         UINT glyph = str[i];
 
-        if (!font_funcs->get_glyph_index( physdev->font, &glyph, TRUE ))
+        if (chars)
+        {
+            if (!(i % W32K_UMFD_MAX_INDICES))
+                load_glyph_indices( physdev->font, str + i, chars, min( count - i, W32K_UMFD_MAX_INDICES ));
+            found = &chars[i % W32K_UMFD_MAX_INDICES];
+            glyph = found->Glyph;
+        }
+        if (found ? !found->Found : !font_funcs->get_glyph_index( physdev->font, &glyph, TRUE ))
         {
             glyph = 0;
             if (physdev->font->codepage == CP_SYMBOL)
@@ -3140,6 +3169,7 @@ static DWORD font_GetGlyphIndices( PHYSDEV dev, const WCHAR *str, INT count, WOR
     }
 
     W32kFontUnlock( &font_lock );
+    W32kFontFree( chars );
     return count;
 }
 
@@ -4045,6 +4075,7 @@ HGDIOBJ GreSelectFont( HDC hdc, HGDIOBJ handle )
     DC *dc = get_dc_ptr( hdc );
 
     if (!dc) return 0;
+    dc->SelectsFont = TRUE;
     update_font_code_page( dc, handle );
     if (dc->font_gamma_ramp == NULL)
         dc->font_gamma_ramp = &W32kFontGammaRamp;

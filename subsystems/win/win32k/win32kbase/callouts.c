@@ -7,6 +7,7 @@
 
 #include "w32kbasep.h"
 #include "dxgk/wddm_bridge.h"
+#include <ndk/kefuncs.h>
 #include <pseh/pseh2.h>
 
 #define NDEBUG
@@ -197,6 +198,25 @@ W32kDestroyThreadState(
     ExFreePoolWithTag(W32Thread, W32K_TAG_THREAD);
 }
 
+/* A thread whose process cannot answer the window manager does not become a GUI thread */
+static
+NTSTATUS
+W32kSetupClientThread(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PVOID Output;
+    ULONG OutputLength;
+
+    PAGED_CODE();
+    ASSERT(W32Thread->Thread == PsGetCurrentThread());
+    ASSERT(!W32kIsUserLocked());
+
+    /* The server process makes the first call of the session before it is known as the server */
+    if (W32kSession.CsrProcess == NULL || (W32Thread->Process->Flags & W32K_PROCESS_CSRSS))
+        return STATUS_SUCCESS;
+    return KeUserModeCallback(W32kCallbackClientThreadSetup, NULL, 0, &Output, &OutputLength);
+}
+
 static
 NTSTATUS
 W32kCreateThreadState(
@@ -235,6 +255,8 @@ W32kCreateThreadState(
     {
         W32kPublishThreadInfo(Thread, W32Thread);
         Status = W32kConnectThreadDesktop(W32Thread);
+        if (NT_SUCCESS(Status))
+            Status = W32kSetupClientThread(W32Thread);
         if (!NT_SUCCESS(Status))
         {
             W32kDestroyThreadState(Thread);

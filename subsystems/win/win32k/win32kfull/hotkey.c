@@ -416,6 +416,11 @@ W32kModifierHotKeyLocked(
     W32kModifiersArmed = !Up && Remaining != Modifiers;
     if (!Up || !Armed || Remaining == Modifiers)
         return;
+    if (W32kIsSystemHotKey(Modifiers, 0))
+    {
+        W32kSystemHotKeyPressed(Modifiers, 0, FALSE);
+        return;
+    }
     for (Entry = W32kHotKeys.Flink; Entry != &W32kHotKeys; Entry = Entry->Flink)
     {
         HotKey = CONTAINING_RECORD(Entry, W32K_HOTKEY, Link);
@@ -440,7 +445,7 @@ W32kDispatchHotKeyLocked(
 
     if (W32kIsSystemHotKey(Modifiers, VirtualKey))
     {
-        W32kSystemHotKeyPressed(Modifiers);
+        W32kSystemHotKeyPressed(Modifiers, VirtualKey, Repeat);
         return TRUE;
     }
 

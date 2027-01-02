@@ -358,6 +358,7 @@ extern void func_ShortIconFile(void);
 extern void func_ShowWindow(void);
 extern void func_StaticBackground(void);
 extern void func_SwitchDesktopActivate(void);
+extern void func_StartMenuKeys(void);
 extern void func_SwitchToThisWindow(void);
 extern void func_SwissCapsLock(void);
 extern void func_SystemCursorSize(void);
@@ -763,6 +764,7 @@ const struct test winetest_testlist[] =
     { "ShowWindow", func_ShowWindow },
     { "StaticBackground", func_StaticBackground },
     { "SwitchDesktopActivate", func_SwitchDesktopActivate },
+    { "StartMenuKeys", func_StartMenuKeys },
     { "SwitchToThisWindow", func_SwitchToThisWindow },
     { "SystemMenu", func_SystemMenu },
     { "ThreadHooks", func_ThreadHooks },

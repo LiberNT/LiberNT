@@ -2601,21 +2601,26 @@ static inline BOOL is_mono_pixel_set( const FT_Bitmap *bitmap, INT x, INT y )
 
 static BOOL scan_mono_ink( const FT_Bitmap *bitmap, RECT *ink )
 {
-    INT x, y;
+    const INT columns = (bitmap->width + 7) >> 3;
+    const BYTE last = 0xff << (-bitmap->width & 7);
+    const BYTE *row = bitmap->buffer;
+    INT first, end, x, y;
 
     ink->left = bitmap->width;
     ink->top = bitmap->rows;
     ink->right = ink->bottom = 0;
-    for (y = 0; y < bitmap->rows; y++)
+    for (y = 0; y < bitmap->rows; y++, row += bitmap->pitch)
     {
-        for (x = 0; x < bitmap->width; x++)
-        {
-            if (!is_mono_pixel_set( bitmap, x, y )) continue;
-            ink->left = min( ink->left, x );
-            ink->top = min( ink->top, y );
-            ink->right = max( ink->right, x + 1 );
-            ink->bottom = max( ink->bottom, y + 1 );
-        }
+        for (first = 0; first < columns && !(row[first] & (first == columns - 1 ? last : 0xff)); first++) {}
+        if (first == columns) continue;
+        for (end = columns - 1; !(row[end] & (end == columns - 1 ? last : 0xff)); end--) {}
+
+        for (x = first * 8; !is_mono_pixel_set( bitmap, x, y ); x++) {}
+        ink->left = min( ink->left, x );
+        for (x = min( end * 8 + 8, (INT)bitmap->width ); !is_mono_pixel_set( bitmap, x - 1, y ); x--) {}
+        ink->right = max( ink->right, x );
+        ink->top = min( ink->top, y );
+        ink->bottom = y + 1;
     }
     return ink->right > ink->left;
 }

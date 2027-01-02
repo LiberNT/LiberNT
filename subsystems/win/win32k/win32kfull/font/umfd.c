@@ -855,6 +855,43 @@ W32kUmfdGetCharMetricsOf(
     return Answered;
 }
 
+/* Asks for the glyphs of several characters at once; those the host does not answer stay unanswered */
+BOOLEAN
+W32kUmfdGetGlyphIndicesOf(
+    _Inout_ struct gdi_font *Font,
+    _Inout_updates_(Count) PW32K_UMFD_INDEX Chars,
+    _In_ ULONG Count)
+{
+    PW32K_UMFD_REQUEST Request;
+    PW32K_UMFD_REPLY Reply;
+    PW32K_UMFD_INDEX Char;
+    ULONG Size = Count * sizeof(*Chars);
+    ULONG Index;
+    BOOLEAN Answered;
+
+    ASSERT(Count != 0);
+    ASSERT(Count <= W32K_UMFD_MAX_INDICES);
+    Request = W32kUmfdNewSizedRequest(W32kUmfdGetGlyphIndices, Font, Size);
+    if (Request == NULL)
+        return FALSE;
+    Request->Arg[0] = Count;
+    RtlCopyMemory(W32K_UMFD_REQUEST_DATA(Request), Chars, Size);
+    Reply = W32kUmfdFontCall(Request, Font, Size, TRUE);
+    Answered = Reply != NULL && Reply->Result == Count && Reply->DataSize == Size;
+    for (Index = 0; Answered && Index < Count; Index++)
+    {
+        Char = &((PW32K_UMFD_INDEX)W32K_UMFD_REPLY_DATA(Reply))[Index];
+        Answered = Char->Code == Chars[Index].Code;
+        if (Answered)
+            W32kGlyphCacheAddIndex(Font, Char->Code, TRUE, Char->Found, Char->Glyph);
+    }
+    if (Answered)
+        RtlCopyMemory(Chars, W32K_UMFD_REPLY_DATA(Reply), Size);
+    W32kUmfdFreeReply(Reply);
+    W32kUmfdFreeRequest(Request);
+    return Answered;
+}
+
 static BOOL umfd_get_glyph_index(struct gdi_font *font, UINT *glyph, BOOL use_encoding)
 {
     PW32K_UMFD_REQUEST Request;

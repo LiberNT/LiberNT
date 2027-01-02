@@ -1574,7 +1574,6 @@ W32kDefSysCommand(
             break;
 
         case SC_TASKLIST:
-            /* TODO: Ctrl+Esc raising SC_TASKLIST */
             W32kShellNotify(Window, HSHELL_TASKMAN, 0, 0, 0, FALSE);
             break;
 

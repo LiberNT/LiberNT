@@ -153,6 +153,7 @@ list(APPEND PCH_SKIP_SOURCE
     ScriptGetFontTags.c
     ScriptGetLogicalWidths.c
     ScriptIsComplex.c
+    ScriptShapeBounds.c
     ScriptShapeCache.c
     ScriptStringTabs.c
     testlist.c)

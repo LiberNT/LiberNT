@@ -85,6 +85,7 @@ typedef struct _W32K_DC_SAVE
 {
     LIST_ENTRY Link;
     W32K_DC_ATTR Attr;
+    BOOLEAN IsotropicFitPending;
     PW32K_GDI_BRUSH Brush;
     PW32K_GDI_PEN Pen;
     PW32K_GDI_FONT Font;
@@ -219,6 +220,8 @@ VOID W32kCompositionSurfaceDrawn(_In_ SURFOBJ *Surface, _In_ const RECTL *Drawn)
 INT W32kGetAppClipBox(_In_ HDC Handle, _Out_ PRECT Result, _Out_opt_ PRECT VisRect);
 INT W32kSelectDcClipRegion(_In_ HDC Handle, _In_opt_ const W32K_RGN *Region, _In_ INT Mode);
 const W32K_RGN *W32kDcClipRegion(_Inout_ PW32K_DC Dc);
+BOOLEAN W32kDcCopyAttr(_In_ PW32K_DC Dc, _Out_ PW32K_DC_ATTR Attr);
+BOOLEAN W32kDcPeekAttr(_In_ PW32K_DC Dc, _Out_ PW32K_DC_ATTR Attr);
 BOOLEAN W32kDcReadAttr(_In_ PW32K_DC Dc, _Out_ PW32K_DC_ATTR Attr);
 VOID W32kDcWriteAttr(_Inout_ PW32K_DC Dc, _In_ const W32K_DC_ATTR *Attr);
 PW32K_DC W32kLockDc(_In_opt_ HDC Handle);

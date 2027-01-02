@@ -26,6 +26,24 @@ host_c_test(NAME win32k.opentype_bounds SOURCE t_opentype_bounds.c COMPONENT fon
 host_c_test(NAME win32k.pause_key SOURCE t_pause_key.c COMPONENT win32kfull)
 host_c_test(NAME win32k.class_in_use SOURCE t_class_in_use.c COMPONENT win32kfull)
 host_c_test(NAME win32k.blend_rows SOURCE t_blend_rows.c COMPONENT win32kfull SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engclip.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engpal.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engsurf.c)
+set(theme_hook_bitness ${CMAKE_CURRENT_BINARY_DIR}/theme_hook_bitness.h)
+host_extract(${theme_hook_bitness}
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/uxtheme/themehooks.c
+    FUNCTIONS ThemeHooksInstall)
+host_c_test(NAME win32k.theme_hook_bitness SOURCE t_theme_hook_bitness.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${theme_hook_bitness})
+set(glyph_indices ${CMAKE_CURRENT_BINARY_DIR}/glyph_indices.h)
+host_extract(${glyph_indices}
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kfull/font/font.c
+    FUNCTIONS load_glyph_indices font_GetGlyphIndices)
+host_c_test(NAME win32k.glyph_indices SOURCE t_glyph_indices.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${glyph_indices})
+set(mono_ink ${CMAKE_CURRENT_BINARY_DIR}/mono_ink.h)
+host_extract(${mono_ink}
+    SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/fontdrvhost/freetype.c
+    FUNCTIONS is_mono_pixel_set scan_mono_ink)
+host_c_test(NAME win32k.mono_ink SOURCE t_mono_ink.c INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
+    SOURCES ${mono_ink})
 host_c_test(NAME win32k.mono_fill SOURCE t_mono_fill.c COMPONENT win32kbase SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engclip.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engpal.c ${LIBERNT_HOST_SOURCE_ROOT}/subsystems/win/win32k/win32kbase/eng/engsurf.c)
 host_c_test(NAME win32k.timer_ticks SOURCE t_timer_ticks.c COMPONENT win32kfull)
 host_c_test(NAME win32k.hook_bitness SOURCE t_hook_bitness.c COMPONENT win32kfull)

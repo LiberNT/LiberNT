@@ -29,6 +29,18 @@ PVOID pGdiSharedMemory;
 
 BOOL APIENTRY NtGdiInit(VOID);
 
+/* The first win32k service call maps the table into the process; user32 makes it once it can answer the window manager */
+BOOL
+WINAPI
+GdiProcessSetup(VOID)
+{
+    if (!NtGdiInit())
+        return FALSE;
+    pGdiSharedHandleTable = NtCurrentTeb()->ProcessEnvironmentBlock->GdiSharedHandleTable;
+    pGdiSharedMemory = pGdiSharedHandleTable;
+    return TRUE;
+}
+
 BOOL
 WINAPI
 DllMain(
@@ -42,11 +54,6 @@ DllMain(
     {
         DisableThreadLibraryCalls(Instance);
         gW32PID = GetCurrentProcessId();
-        /* The first win32k service call maps the table into the process */
-        if (!NtGdiInit())
-            return FALSE;
-        pGdiSharedHandleTable = NtCurrentTeb()->ProcessEnvironmentBlock->GdiSharedHandleTable;
-        pGdiSharedMemory = pGdiSharedHandleTable;
     }
 
     return TRUE;

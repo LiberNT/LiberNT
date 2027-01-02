@@ -87,6 +87,9 @@ typedef struct _DXGKP_DISPLAY_BRIDGE
     LONG                        DetachedFbMapCount;
     BOOLEAN                     DetachPending;
     PDXGKRNL_ADAPTER            DetachOwner;
+    /* Held while the adapter goes; guards the screen memory that win32k still maps then */
+    KMUTEX                      LeaveMutex;
+    PDXGKP_RETIRED_SHADOW_FB    LeftFbs;
 } DXGKP_DISPLAY_BRIDGE, *PDXGKP_DISPLAY_BRIDGE;
 
 static KSPIN_LOCK g_DisplayBridgeLock;
@@ -6373,14 +6376,14 @@ DxgkpEnumMonitorPdos(
 static
 BOOLEAN
 DxgkpUnmapRetiredShadowFbLocked(
-    _Inout_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKP_RETIRED_SHADOW_FB *List,
     _In_ PVOID Fb,
     _Inout_ PVOID *FreeFb)
 {
     PDXGKP_RETIRED_SHADOW_FB *Link;
     PDXGKP_RETIRED_SHADOW_FB Retired;
 
-    for (Link = &Adapter->RetiredShadowFbs; *Link != NULL; Link = &(*Link)->Next)
+    for (Link = List; *Link != NULL; Link = &(*Link)->Next)
     {
         Retired = *Link;
         if (Retired->Fb != Fb)
@@ -6521,6 +6524,55 @@ DxgkpGdiQueryAdapter(
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN
+DxgkpDisplayUnmapLeftFb(
+    _In_ PDXGKP_DISPLAY_BRIDGE Bridge,
+    _In_opt_ PVOID Fb)
+{
+    PVOID FreeFb = NULL;
+    BOOLEAN Unmapped;
+
+    PAGED_CODE();
+    if (Fb == NULL)
+        return FALSE;
+    (VOID)KeWaitForSingleObject(&Bridge->LeaveMutex, Executive, KernelMode, FALSE, NULL);
+    Unmapped = DxgkpUnmapRetiredShadowFbLocked(&Bridge->LeftFbs, Fb, &FreeFb);
+    KeReleaseMutex(&Bridge->LeaveMutex, FALSE);
+    ASSERT(FreeFb == NULL || Unmapped);
+    ASSERT(FreeFb == NULL || FreeFb == Fb);
+    if (FreeFb != NULL)
+    {
+        ExFreePoolWithTag(FreeFb, TAG_DXGK_DISPLAY);
+        DXGKRNL_INFO("DISPLAY_BRIDGE: win32k left the screen %p of a removed adapter\n", Fb);
+    }
+    return Unmapped;
+}
+
+/* win32k hears of a removed display on its own thread, so it unmaps the screen after the adapter went */
+static NTSTATUS
+DxgkpDisplayUnmapAfterRemoval(
+    _In_ PDXGKP_DISPLAY_BRIDGE Bridge,
+    _In_ PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PVOID RequestBuffer;
+    ULONG IoControlCode;
+    PVOID Fb;
+
+    PAGED_CODE();
+    if (!DxgkpDisplayResolveRequest(Irp, &IoControlCode, &RequestBuffer) ||
+        IoControlCode != IOCTL_VIDEO_UNMAP_VIDEO_MEMORY ||
+        RequestBuffer == NULL ||
+        Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(VIDEO_MEMORY))
+    {
+        return STATUS_DEVICE_REMOVED;
+    }
+    Fb = ((PVIDEO_MEMORY)RequestBuffer)->RequestedVirtualAddress;
+    if (DxgkpDisplayUnmapDetachedFb(Bridge, Fb) || DxgkpDisplayUnmapLeftFb(Bridge, Fb))
+        return STATUS_SUCCESS;
+    return STATUS_DEVICE_REMOVED;
+}
+
 static NTSTATUS
 NTAPI
 DxgkpDisplayDispatch(
@@ -6536,10 +6588,11 @@ DxgkpDisplayDispatch(
 
     if (!ExAcquireRundownProtection(&Bridge->Rundown))
     {
-        Irp->IoStatus.Status = STATUS_DEVICE_REMOVED;
+        Status = DxgkpDisplayUnmapAfterRemoval(Bridge, Irp);
+        Irp->IoStatus.Status = Status;
         Irp->IoStatus.Information = 0;
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
-        return STATUS_DEVICE_REMOVED;
+        return Status;
     }
     Adapter = Bridge->Adapter;
 
@@ -7007,7 +7060,7 @@ DxgkpDisplayDispatch(
             {
                 RequestedVa = VideoMemory->RequestedVirtualAddress;
             }
-            if (DxgkpDisplayUnmapDetachedFb(Bridge, RequestedVa))
+            if (DxgkpDisplayUnmapDetachedFb(Bridge, RequestedVa) || DxgkpDisplayUnmapLeftFb(Bridge, RequestedVa))
             {
                 Status = STATUS_SUCCESS;
                 break;
@@ -7021,7 +7074,7 @@ DxgkpDisplayDispatch(
                 LONG MapCount;
 
                 (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
-                if (RequestedVa != NULL && DxgkpUnmapRetiredShadowFbLocked(Adapter, RequestedVa, &OldFb))
+                if (RequestedVa != NULL && DxgkpUnmapRetiredShadowFbLocked(&Adapter->RetiredShadowFbs, RequestedVa, &OldFb))
                 {
                     NOTHING;
                 }
@@ -7080,7 +7133,7 @@ DxgkpDisplayDispatch(
                     }
                     else if (UnmappedFb != NULL)
                     {
-                        (VOID)DxgkpUnmapRetiredShadowFbLocked(Adapter, UnmappedFb, &OldFb);
+                        (VOID)DxgkpUnmapRetiredShadowFbLocked(&Adapter->RetiredShadowFbs, UnmappedFb, &OldFb);
                     }
                     DxgkpEndSharedSurfaceMutationLocked(Adapter);
                     KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
@@ -8951,6 +9004,7 @@ DxgkDisplayRegister(
         Bridge->DeviceObject = DeviceObject;
         ExInitializeRundownProtection(&Bridge->Rundown);
         KeInitializeSpinLock(&Bridge->DetachLock);
+        KeInitializeMutex(&Bridge->LeaveMutex, 0);
         Bridge->DeviceNumber = DeviceNumber;
     }
 
@@ -9160,6 +9214,59 @@ Cleanup:
     return Status;
 }
 
+/* The display device keeps the screen memory that win32k maps until the last mapping goes; the rest is freed */
+static VOID
+DxgkpDisplayLeaveShadowFbs(
+    _Inout_ PDXGKP_DISPLAY_BRIDGE Bridge,
+    _Inout_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGKP_RETIRED_SHADOW_FB Retired;
+    PVOID Fb;
+    LONG MapCount;
+
+    PAGED_CODE();
+    ASSERT(Bridge->Adapter == NULL);
+    ASSERT(KeReadStateMutex(&Bridge->LeaveMutex) <= 0);
+    ASSERT(KeReadStateMutex(&Adapter->SharedPrimaryMutex) <= 0);
+    while (Adapter->RetiredShadowFbs != NULL)
+    {
+        Retired = Adapter->RetiredShadowFbs;
+        ASSERT(Retired->MapCount > 0);
+        Adapter->RetiredShadowFbs = Retired->Next;
+        Retired->Next = Bridge->LeftFbs;
+        Bridge->LeftFbs = Retired;
+    }
+    /* FIXME: screen memory that is an allocation of the driver goes with the adapter although win32k may still map it */
+    if (!Adapter->ShadowFbPoolOwned)
+        return;
+    Fb = Adapter->ShadowFb;
+    MapCount = Adapter->ShadowFbMapCount;
+    ASSERT(MapCount >= 0);
+    Adapter->ShadowFb = NULL;
+    Adapter->ShadowFbPitch = 0;
+    Adapter->ShadowFbSize = 0;
+    Adapter->ShadowFbPoolOwned = FALSE;
+    Adapter->ShadowFbMapCount = 0;
+    if (MapCount == 0)
+    {
+        if (Fb != NULL)
+            ExFreePoolWithTag(Fb, TAG_DXGK_DISPLAY);
+        return;
+    }
+    ASSERT(Fb != NULL);
+    Retired = ExAllocatePoolZero(NonPagedPool, sizeof(*Retired), TAG_DXGK_DISPLAY);
+    if (Retired == NULL)
+    {
+        DXGKRNL_WARN("DISPLAY_BRIDGE: no memory to note the mapped screen %p, it is never freed\n", Fb);
+        return;
+    }
+    DXGKRNL_INFO("DISPLAY_BRIDGE: screen %p of removed adapter %p stays for %ld mappings\n", Fb, Adapter, MapCount);
+    Retired->Fb = Fb;
+    Retired->MapCount = MapCount;
+    Retired->Next = Bridge->LeftFbs;
+    Bridge->LeftFbs = Retired;
+}
+
 /* ========================================================================
  * DxgkDisplayUnregister
  *
@@ -9171,7 +9278,6 @@ VOID
 DxgkDisplayUnregister(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
-    PVOID OldFb = NULL;
     PDXGKP_DISPLAY_BRIDGE Bridge;
 
     PAGED_CODE();
@@ -9182,33 +9288,15 @@ DxgkDisplayUnregister(
     if (Adapter->DisplayBridge == NULL)
         return;
     Bridge = Adapter->DisplayBridge;
+    (VOID)KeWaitForSingleObject(&Bridge->LeaveMutex, Executive, KernelMode, FALSE, NULL);
     DxgkpCloseDisplayBridge(Adapter, Bridge);
-    {
-        DxgkpStopPresentTimer(Adapter);
-        (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
-        DxgkpBeginSharedSurfaceMutationLocked(Adapter);
-        if (Adapter->ShadowFbPoolOwned)
-        {
-            OldFb = Adapter->ShadowFb;
-            Adapter->ShadowFb = NULL;
-            Adapter->ShadowFbPitch = 0;
-            Adapter->ShadowFbSize = 0;
-            Adapter->ShadowFbPoolOwned = FALSE;
-            Adapter->ShadowFbMapCount = 0;
-        }
-        while (Adapter->RetiredShadowFbs != NULL)
-        {
-            PDXGKP_RETIRED_SHADOW_FB Retired = Adapter->RetiredShadowFbs;
-
-            Adapter->RetiredShadowFbs = Retired->Next;
-            ExFreePoolWithTag(Retired->Fb, TAG_DXGK_DISPLAY);
-            ExFreePoolWithTag(Retired, TAG_DXGK_DISPLAY);
-        }
-        DxgkpEndSharedSurfaceMutationLocked(Adapter);
-        KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
-        if (OldFb != NULL)
-            ExFreePoolWithTag(OldFb, TAG_DXGK_DISPLAY);
-    }
+    DxgkpStopPresentTimer(Adapter);
+    (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
+    DxgkpBeginSharedSurfaceMutationLocked(Adapter);
+    DxgkpDisplayLeaveShadowFbs(Bridge, Adapter);
+    DxgkpEndSharedSurfaceMutationLocked(Adapter);
+    KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
+    KeReleaseMutex(&Bridge->LeaveMutex, FALSE);
 
     Adapter->DisplayDeviceName[0] = L'\0';
     if (DxgkpDisplayBridgeDetached(Bridge))

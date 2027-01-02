@@ -18,6 +18,7 @@
 #include "winternl.h"
 #include "wingdi.h"
 #include "ntgdi_private.h"
+#include "w32kshared.h"
 #include "w32kumfd.h"
 #include "wine/debug.h"
 
@@ -549,6 +550,24 @@ static void serve_font_request(const W32K_UMFD_REQUEST *request, PW32K_UMFD_REPL
             reply->DataSize = request->DataSize;
             break;
         }
+        case W32kUmfdGetGlyphIndices:
+        {
+            PW32K_UMFD_INDEX chars = (PW32K_UMFD_INDEX)data;
+            UINT count = request->Arg[0], glyph, i;
+
+            if (count > W32K_UMFD_MAX_INDICES || request->DataSize != count * sizeof(*chars))
+                break;
+            memcpy(chars, W32K_UMFD_REQUEST_DATA(request), request->DataSize);
+            for (i = 0; i < count; i++)
+            {
+                glyph = chars[i].Code;
+                chars[i].Found = font_funcs->get_glyph_index(font, &glyph, TRUE) != FALSE;
+                chars[i].Glyph = glyph;
+            }
+            reply->Result = count;
+            reply->DataSize = request->DataSize;
+            break;
+        }
         case W32kUmfdGetDefaultGlyph:
             reply->Result = font_funcs->get_default_glyph(font);
             break;
@@ -728,6 +747,16 @@ static void serve_request(const W32K_UMFD_REQUEST *request, PW32K_UMFD_REPLY rep
     }
 }
 
+static NTSTATUS WINAPI accept_thread_setup(void *args, ULONG size)
+{
+    UNREFERENCED_PARAMETER(args);
+    UNREFERENCED_PARAMETER(size);
+    return STATUS_SUCCESS;
+}
+
+/* The host runs without user32, whose callbacks the window manager would ask otherwise */
+static void *const kernel_callbacks[W32kCallbackCount] = { [W32kCallbackClientThreadSetup] = accept_thread_setup };
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR command_line, int show)
 {
     PW32K_UMFD_REQUEST request;
@@ -738,6 +767,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR command_line,
     UNREFERENCED_PARAMETER(previous);
     UNREFERENCED_PARAMETER(command_line);
     UNREFERENCED_PARAMETER(show);
+    NtCurrentTeb()->Peb->KernelCallbackTable = (void *)kernel_callbacks;
     if (get_cptable(CP_ACP) == NULL)
     {
         ERR("no table for the ANSI code page %u\n", GetACP());

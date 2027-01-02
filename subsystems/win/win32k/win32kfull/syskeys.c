@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Win32k
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     The keys the system keeps for itself: the input layout switches and PrintScreen
+ * PURPOSE:     The keys the system keeps for itself: the Start menu, the input layout switches and PrintScreen
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -25,7 +25,9 @@ W32kIsSystemHotKey(
     _In_ UINT VirtualKey)
 {
     Modifiers &= MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN;
-    return VirtualKey == VK_SPACE && (Modifiers == MOD_WIN || Modifiers == (MOD_WIN | MOD_SHIFT));
+    if (VirtualKey == VK_SPACE)
+        return Modifiers == MOD_WIN || Modifiers == (MOD_WIN | MOD_SHIFT);
+    return (VirtualKey == 0 && Modifiers == MOD_WIN) || (VirtualKey == VK_ESCAPE && Modifiers == MOD_CONTROL);
 }
 
 /* The thread with the input takes the layout when it next looks for a message */
@@ -51,10 +53,19 @@ W32kSwitchInputLayout(
 
 VOID
 W32kSystemHotKeyPressed(
-    _In_ UINT Modifiers)
+    _In_ UINT Modifiers,
+    _In_ UINT VirtualKey,
+    _In_ BOOLEAN Repeat)
 {
-    ASSERT(W32kIsSystemHotKey(Modifiers, VK_SPACE));
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32kIsSystemHotKey(Modifiers, VirtualKey));
 
+    if (VirtualKey != VK_SPACE)
+    {
+        if (!Repeat)
+            W32kShellTaskList();
+        return;
+    }
     W32kSwitchInputLayout(!(Modifiers & MOD_SHIFT), W32kLayoutAny);
 }
 

@@ -939,7 +939,7 @@
 @ stdcall GdiIsUMPDSandboxingEnabled() gdi32full.GdiIsUMPDSandboxingEnabled
 @ stdcall GdiLoadType1Fonts() gdi32full.GdiLoadType1Fonts
 @ stdcall GdiPrinterThunk(ptr ptr ptr ptr) gdi32full.GdiPrinterThunk
-@ stdcall GdiProcessSetup() gdi32full.GdiProcessSetup
+@ stdcall GdiProcessSetup()
 @ stdcall GdiQueryFonts(ptr ptr ptr) win32u.NtGdiQueryFonts
 @ stdcall GdiQueryTable() gdi32full.GdiQueryTable
 @ stdcall GdiReleaseDC(ptr) gdi32full.GdiReleaseDC

@@ -1607,6 +1607,11 @@ static NTSTATUS WINAPI wow64_NtUserDelegateProc( void *arg, ULONG size )
     return dispatch_callback( NtUserDelegateProc, arg, size );
 }
 
+static NTSTATUS WINAPI wow64_NtUserClientThreadSetup( void *arg, ULONG size )
+{
+    return dispatch_callback( NtUserClientThreadSetup, arg, size );
+}
+
 ntuser_callback user_callbacks[NtUserCallCount] =
 {
 #define USER32_CALLBACK_ENTRY(name) wow64_NtUser##name,
