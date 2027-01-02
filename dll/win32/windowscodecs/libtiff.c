@@ -180,6 +180,9 @@ static HRESULT tiff_set_tile_size(tiff_decode_info *info, UINT samples)
     if (!stride || !info->tile_height || stride > UINT_MAX / info->tile_height ||
             stride * info->tile_height > UINT_MAX / samples)
         return WINCODEC_ERR_BADIMAGE;
+    /* The rows of samples that get expanded are measured in bits, in 32 bits */
+    if (info->source_bpp < info->frame.bpp && (ULONGLONG)info->source_bpp * info->tile_width > UINT_MAX - 7)
+        return WINCODEC_ERR_BADIMAGE;
     info->tile_stride = stride;
     info->tile_size = info->tile_height * info->tile_stride;
     return S_OK;
@@ -499,6 +502,10 @@ static HRESULT tiff_get_decode_info(TIFF *tiff, tiff_decode_info *decode_info)
 
 #ifdef __LIBERNT__
         if (FAILED(hr = tiff_set_tile_size(decode_info, samples))) return hr;
+        /* Each column of tiles has to start on a byte, as the pixels are copied in bytes */
+        if (decode_info->frame.width > decode_info->tile_width &&
+                (ULONGLONG)decode_info->frame.bpp * decode_info->tile_width % 8)
+            return WINCODEC_ERR_BADIMAGE;
 #else
         decode_info->tile_stride = ((decode_info->frame.bpp * decode_info->tile_width + 7)/8);
         decode_info->tile_size = decode_info->tile_height * decode_info->tile_stride;

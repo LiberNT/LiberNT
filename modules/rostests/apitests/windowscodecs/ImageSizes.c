@@ -925,6 +925,143 @@ static void Test_TiffTile(void)
     }
 }
 
+static void AppendTiledTiff(BUFFER *Image, ULONG Width, ULONG Height, USHORT Bits, USHORT Samples, USHORT Compression,
+                            ULONG TileWidth, ULONG TileHeight, ULONG Tiles, ULONG TileSize)
+{
+    ULONG Data = Tiles > 1 ? 140 + 8 * Tiles : 140, i;
+
+    AppendLong(Image, 0x002a4949);
+    AppendLong(Image, 8);
+    AppendShort(Image, 10);
+    AppendEntry(Image, 256, 4, 1, Width);
+    AppendEntry(Image, 257, 4, 1, Height);
+    AppendEntry(Image, 258, 3, Samples, Samples == 3 ? 134 : Bits);
+    AppendEntry(Image, 259, 3, 1, Compression);
+    AppendEntry(Image, 262, 3, 1, Samples == 3 ? 2 : 1);
+    AppendEntry(Image, 277, 3, 1, Samples);
+    AppendEntry(Image, 322, 4, 1, TileWidth);
+    AppendEntry(Image, 323, 4, 1, TileHeight);
+    AppendEntry(Image, 324, 4, Tiles, Tiles > 1 ? 140 : Data);
+    AppendEntry(Image, 325, 4, Tiles, Tiles > 1 ? 140 + 4 * Tiles : TileSize);
+    AppendLong(Image, 0);
+    for (i = 0; i < 3; i++)
+        AppendShort(Image, Bits);
+    if (Tiles > 1)
+    {
+        for (i = 0; i < Tiles; i++)
+            AppendLong(Image, Data + i * TileSize);
+        for (i = 0; i < Tiles; i++)
+            AppendLong(Image, TileSize);
+    }
+}
+
+static void Test_TiffSubByteTile(void)
+{
+    static const struct
+    {
+        USHORT Bits;
+        ULONG Width, Height, TileWidth, TileHeight, Tiles;
+        HRESULT Result;
+        BYTE Row[8];
+    } Cases[] =
+    {
+        { 1, 32, 16, 16, 16, 2, S_OK, { 0xff, 0xff, 0x00, 0x00 } },
+        { 4, 32, 16, 16, 16, 2, S_OK, { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff } },
+        { 1, 12, 16, 12, 16, 1, S_OK, { 0xff, 0xff } },
+        { 1, 48, 16, 12, 16, 4, WINCODEC_ERR_BADIMAGE },
+        { 1, 48, 2, 12, 2, 4, WINCODEC_ERR_BADIMAGE },
+        { 1, 40, 16, 20, 16, 2, WINCODEC_ERR_BADIMAGE },
+        { 4, 34, 16, 17, 16, 2, WINCODEC_ERR_BADIMAGE },
+    };
+    IWICBitmapFrameDecode *Frame;
+    HRESULT hr;
+    BUFFER Image = { 0 };
+    BYTE Pixels[1024];
+    ULONG i, j, Tile, TileStride, Stride, Size;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        TileStride = (Cases[i].Bits * Cases[i].TileWidth + 7) / 8;
+        Stride = (Cases[i].Bits * Cases[i].Width + 7) / 8;
+        Size = Stride * Cases[i].Height;
+        AppendTiledTiff(&Image, Cases[i].Width, Cases[i].Height, Cases[i].Bits, 1, 1, Cases[i].TileWidth,
+                        Cases[i].TileHeight, Cases[i].Tiles, TileStride * Cases[i].TileHeight);
+        for (Tile = 0; Tile < Cases[i].Tiles; Tile++)
+            for (j = 0; j < TileStride * Cases[i].TileHeight; j++)
+                AppendByte(&Image, Tile & 1 ? 0x00 : 0xff);
+        hr = OpenFrame(&Image, &Frame);
+        ok(hr == Cases[i].Result, "%lu: returned %#lx\n", i, hr);
+        if (hr == S_OK)
+        {
+            if (Cases[i].Result == S_OK)
+            {
+                memset(Pixels, FILL, sizeof(Pixels));
+                hr = IWICBitmapFrameDecode_CopyPixels(Frame, NULL, Stride, Size, Pixels);
+                ok(hr == S_OK, "%lu: returned %#lx\n", i, hr);
+                ok(!memcmp(Pixels, Cases[i].Row, min(Stride, sizeof(Cases[i].Row))), "%lu: wrong first row\n", i);
+                ok(Pixels[Size] == FILL, "%lu: wrote past the buffer\n", i);
+            }
+            IWICBitmapFrameDecode_Release(Frame);
+        }
+        FreeBuffer(&Image);
+        CheckHeaps();
+    }
+}
+
+static void Test_TiffRgb4Tile(void)
+{
+    /* RGB with 4 bits per sample; every byte of the tile is 0x21 */
+    static const BYTE Expected[6] = { 0x22, 0x11, 0x22, 0x11, 0x22, 0x11 };
+    static const struct
+    {
+        ULONG TileWidth;
+        HRESULT Result;
+    } Cases[] =
+    {
+        { 64, S_OK },
+        { 357913952, WINCODEC_ERR_BADIMAGE },
+    };
+    IWICBitmapFrameDecode *Frame;
+    WICPixelFormatGUID Format;
+    HRESULT hr;
+    BUFFER Image = { 0 };
+    BYTE Pixels[64 * 3];
+    ULONG i, j, Left, Run;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); i++)
+    {
+        /* PackBits: each pair is one run of up to 128 bytes */
+        Left = Cases[i].TileWidth / 2 * 3;
+        AppendTiledTiff(&Image, 64, 1, 4, 3, 32773, Cases[i].TileWidth, 1, 1, (Left + 127) / 128 * 2);
+        while (Left)
+        {
+            Run = min(Left, 128);
+            AppendByte(&Image, (BYTE)(257 - Run));
+            AppendByte(&Image, 0x21);
+            Left -= Run;
+        }
+        hr = OpenFrame(&Image, &Frame);
+        ok(hr == Cases[i].Result, "%lu: returned %#lx\n", i, hr);
+        if (hr == S_OK)
+        {
+            if (Cases[i].Result == S_OK)
+            {
+                memset(&Format, 0, sizeof(Format));
+                IWICBitmapFrameDecode_GetPixelFormat(Frame, &Format);
+                memset(Pixels, 0, sizeof(Pixels));
+                hr = IWICBitmapFrameDecode_CopyPixels(Frame, NULL, sizeof(Pixels), sizeof(Pixels), Pixels);
+                ok(hr == S_OK, "%lu: returned %#lx\n", i, hr);
+                ok(IsEqualGUID(&Format, &GUID_WICPixelFormat24bppBGR), "%lu: wrong format\n", i);
+                for (j = 0; j < 64 * 3 && Pixels[j] == Expected[j % sizeof(Expected)]; j++);
+                ok(j == 64 * 3, "%lu: wrong byte at %lu\n", i, j);
+            }
+            IWICBitmapFrameDecode_Release(Frame);
+        }
+        FreeBuffer(&Image);
+        CheckHeaps();
+    }
+}
+
 static void Test_GifFailure(void)
 {
     static const BYTE Gif[] = { 'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0, 0, 0, 0, 0x99, 0x99 };
@@ -1013,6 +1150,7 @@ typedef struct _SOURCE
     const GUID *Format;
     ULONG Requests;
     BOOL Overrun;
+    BOOL Wide;
 } SOURCE;
 
 static HRESULT WINAPI Source_QueryInterface(IWICBitmapSource *Interface, REFIID Iid, void **Object)
@@ -1074,7 +1212,7 @@ static HRESULT WINAPI Source_CopyPixels(IWICBitmapSource *Interface, const WICRe
         Source->Overrun = TRUE;
         return E_INVALIDARG;
     }
-    if (Source->Width > 1024 || Source->Height > 1024)
+    if (!Source->Wide && (Source->Width > 1024 || Source->Height > 1024))
         return E_ABORT;
     for (y = 0; y < Height; y++)
         memset(Data + y * Stride, FILL, (SIZE_T)Row);
@@ -1188,6 +1326,38 @@ static void Test_LargeConversion(void)
         ok(FAILED(hr), "%u: returned %#lx\n", i, hr);
         ok(!Source.Overrun, "%u: asked for more than the buffer holds\n", i);
     }
+    VirtualFree(Pixels, 0, MEM_RELEASE);
+    CheckHeaps();
+}
+
+static void Test_WideRow(void)
+{
+    const UINT Width = 0x10000000;
+    IWICBitmapSource *Converted;
+    SOURCE Source;
+    BYTE *Pixels;
+    HRESULT hr;
+
+    Pixels = VirtualAlloc(NULL, Width / 2, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!Pixels)
+    {
+        skip("%u bytes are not available\n", Width / 2);
+        return;
+    }
+    InitSource(&Source, &GUID_WICPixelFormatBlackWhite, 1, Width, 1);
+    Source.Wide = TRUE;
+    hr = WICConvertBitmapSource(&GUID_WICPixelFormat4bppGray, &Source.Interface, &Converted);
+    if (hr == S_OK)
+    {
+        hr = IWICBitmapSource_CopyPixels(Converted, NULL, Width / 2, Width / 2, Pixels);
+        IWICBitmapSource_Release(Converted);
+    }
+    /* A row of four floats for each pixel does not fit in a 32-bit address space */
+    if (sizeof(void *) == 4)
+        ok(hr == WINCODEC_ERR_VALUEOVERFLOW, "returned %#lx\n", hr);
+    else
+        ok(hr == S_OK || hr == E_OUTOFMEMORY, "returned %#lx\n", hr);
+    ok(!Source.Overrun, "asked for more than the buffer holds\n");
     VirtualFree(Pixels, 0, MEM_RELEASE);
     CheckHeaps();
 }
@@ -1331,10 +1501,13 @@ static const struct
     { "DdsSize", Test_DdsSize },
     { "DdsBlocks", Test_DdsBlocks },
     { "TiffTile", Test_TiffTile },
+    { "TiffSubByteTile", Test_TiffSubByteTile },
+    { "TiffRgb4Tile", Test_TiffRgb4Tile },
     { "GifFailure", Test_GifFailure },
     { "BmpRow", Test_BmpRow },
     { "ConverterBuffer", Test_ConverterBuffer },
     { "LargeConversion", Test_LargeConversion },
+    { "WideRow", Test_WideRow },
     { "LargeBitmap", Test_LargeBitmap },
     { "LargeWrite", Test_LargeWrite },
     { "InterlacedPng", Test_InterlacedPng },
