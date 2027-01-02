@@ -31,6 +31,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(url);
 
+#ifndef __LIBERNT__
 /***********************************************************************
  * AddMIMEFileTypesPS (URL.@)
  *
@@ -61,6 +62,8 @@ BOOL WINAPI InetIsOffline(DWORD flags)
     return FALSE;
 }
 
+#endif
+
 /***********************************************************************
  * FileProtocolHandlerA    (URL.@)
  *
@@ -83,6 +86,7 @@ void WINAPI FileProtocolHandlerA(HWND hWnd, HINSTANCE hInst, LPCSTR pszUrl, int 
     ShellExecuteA(hWnd, NULL, createpath==S_OK ? pszPath : pszUrl, NULL, NULL, nShowCmd);
 }
 
+#ifndef __LIBERNT__
 /***********************************************************************
  * OpenURLA    (URL.@)
  *
@@ -103,3 +107,4 @@ HRESULT WINAPI TelnetProtocolHandlerA(HWND hWnd, LPSTR lpStr)
 
     return E_NOTIMPL;
 }
+#endif

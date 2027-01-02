@@ -2,6 +2,7 @@
 spec2def(url.dll url.spec)
 
 list(APPEND SOURCE
+    url_ext.c
     url_main.c
     ${CMAKE_CURRENT_BINARY_DIR}/url_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/url.def)
@@ -16,7 +17,7 @@ add_library(url MODULE
     url.rc)
 
 set_module_type(url win32dll)
-target_link_libraries(url wine)
-add_importlibs(url shell32 shlwapi msvcrt kernel32 ntdll)
+target_link_libraries(url uuid wine)
+add_importlibs(url shell32 shlwapi user32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET url DESTINATION libernt/system32 FOR all)
 set_wine_module(url)
