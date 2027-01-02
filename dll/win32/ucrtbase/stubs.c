@@ -82,7 +82,8 @@ float scale_overflow_resultf(float value);
 static void raise_underflow_inexact(void)
 {
     volatile double tiny = DBL_MIN;
-    volatile double underflow = tiny * tiny;
+    const double operand = tiny;
+    volatile double underflow = operand * operand;
     (void)underflow;
 }
 

@@ -32,7 +32,7 @@ double ldexp(double x, int exp)
     if (_finite(x) && x != 0.0 && result != 0.0 && fabs(result) < DBL_MIN)
     {
         volatile double tiny = DBL_MIN;
-        volatile double underflow = tiny * tiny;
+        volatile double underflow = tiny * DBL_MIN;
         (void)underflow;
     }
     return result;

@@ -26,7 +26,8 @@ exp2(
         if (x < -1022.0)
         {
             /* The underflow is rounded to double here: in x87 extended range TINY * TINY does not underflow */
-            volatile double Underflow = TINY * TINY;
+            double Tiny = TINY;
+            volatile double Underflow = Tiny * Tiny;
 
             return pow(TWO, x) + Underflow;
         }
