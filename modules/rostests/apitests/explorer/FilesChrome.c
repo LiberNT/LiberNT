@@ -140,6 +140,57 @@ CheckBox(PCSTR Name, HWND Root, HWND Child, LONG Left, LONG Top, LONG Right, LON
        Box.bottom, Left, Top, Right, Bottom);
 }
 
+static BOOL
+RemoteRect(HWND Control, UINT Message, WPARAM Param, const RECT *Given, RECT *Rect)
+{
+    DWORD Process = 0;
+    HANDLE Handle;
+    RECT *Remote;
+    SIZE_T Done = 0;
+    BOOL Found = FALSE;
+
+    if (!GetWindowThreadProcessId(Control, &Process))
+        return FALSE;
+    Handle = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, Process);
+    if (!Handle)
+        return FALSE;
+    Remote = VirtualAllocEx(Handle, NULL, sizeof(*Rect), MEM_COMMIT, PAGE_READWRITE);
+    if (Remote)
+    {
+        Found = WriteProcessMemory(Handle, Remote, Given, sizeof(*Given), &Done) && Done == sizeof(*Rect) &&
+                SendMessageW(Control, Message, Param, (LPARAM)Remote) &&
+                ReadProcessMemory(Handle, Remote, Rect, sizeof(*Rect), &Done) && Done == sizeof(*Rect);
+        VirtualFreeEx(Handle, Remote, 0, MEM_RELEASE);
+    }
+    CloseHandle(Handle);
+    return Found;
+}
+
+static BOOL
+RemoteItemRect(HWND Tree, HTREEITEM Item, RECT *Rect)
+{
+    RECT Given = { 0 };
+
+    *(HTREEITEM *)&Given = Item;
+    return Item != NULL && RemoteRect(Tree, TVM_GETITEMRECT, FALSE, &Given, Rect);
+}
+
+static VOID
+CheckNavigationGaps(HWND Window, LONG Gap)
+{
+    HWND Bar = GetDlgItem(Window, IDC_CABINET_NAVBAR);
+    RECT Given = { 0 }, Left = { 0 }, Right = { 0 };
+    WPARAM Button;
+
+    for (Button = 0; Button < 2; Button++)
+    {
+        ok(RemoteRect(Bar, TB_GETITEMRECT, Button, &Given, &Left) &&
+               RemoteRect(Bar, TB_GETITEMRECT, Button + 1, &Given, &Right) && Right.left - Left.right == Gap,
+           "Navigation button %u ends at %ld and the next one starts at %ld, not %ld pixels apart\n", (UINT)Button,
+           Left.right, Right.left, Gap);
+    }
+}
+
 START_TEST(FilesChrome)
 {
     HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
@@ -281,6 +332,10 @@ START_TEST(FilesDefaultChrome)
     Tree = FindClass(Window, L"ReactOS Namespace Tree Control");
     ok(ChildBox(Window, Tree, &Box) && Box.top >= 40 + 48 + 48,
        "The default theme's navigation pane starts at %ld instead of below the command bar\n", Box.top);
+    CheckNavigationGaps(Window, MulDiv(16, GetDpiForWindow(Window), 96));
+    ok(pApply(L"org.libernt.earzu") == S_OK, "The Earzu global theme could not be applied\n");
+    SendMessageW(Window, WM_NULL, 0, 0);
+    CheckNavigationGaps(Window, 0);
 
 Done:
     if (Window)
@@ -699,33 +754,6 @@ NavInkDistance(COLORREF A, COLORREF B)
            labs((LONG)GetBValue(A) - GetBValue(B));
 }
 
-static BOOL
-RemoteItemRect(HWND Tree, HTREEITEM Item, RECT *Rect)
-{
-    DWORD Process = 0;
-    HANDLE Handle;
-    RECT *Remote;
-    SIZE_T Done = 0;
-    BOOL Found = FALSE;
-
-    if (!Item || !GetWindowThreadProcessId(Tree, &Process))
-        return FALSE;
-    Handle = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, Process);
-    if (!Handle)
-        return FALSE;
-    Remote = VirtualAllocEx(Handle, NULL, sizeof(*Rect), MEM_COMMIT, PAGE_READWRITE);
-    if (Remote)
-    {
-        *(HTREEITEM *)Rect = Item;
-        Found = WriteProcessMemory(Handle, Remote, Rect, sizeof(*Rect), &Done) && Done == sizeof(*Rect) &&
-                SendMessageW(Tree, TVM_GETITEMRECT, FALSE, (LPARAM)Remote) &&
-                ReadProcessMemory(Handle, Remote, Rect, sizeof(*Rect), &Done) && Done == sizeof(*Rect);
-        VirtualFreeEx(Handle, Remote, 0, MEM_RELEASE);
-    }
-    CloseHandle(Handle);
-    return Found;
-}
-
 static VOID
 CheckFilesNavSelection(PFN_APPLY pApply, PCWSTR Theme, BOOL Highlight)
 {
@@ -762,6 +790,8 @@ CheckFilesNavSelection(PFN_APPLY pApply, PCWSTR Theme, BOOL Highlight)
     if (Tree)
     {
         COLORREF Fill, Ink = CLR_INVALID;
+        UINT Dpi = GetDpiForWindow(Tree);
+        LONG Left = MulDiv(53, Dpi, 96), Right;
         LONG X, Y, Far = -1;
         HDC Dc;
 
@@ -795,9 +825,10 @@ CheckFilesNavSelection(PFN_APPLY pApply, PCWSTR Theme, BOOL Highlight)
                 }
             }
         }
-        for (Y = max(Top, 0L); Y < Bottom && Top >= 0; Y++)
+        Right = Row.right - MulDiv(20, Dpi, 96);
+        for (Y = Top + 1; Y < Bottom - 1 && Top >= 0; Y++)
         {
-            for (X = 40; X < 180; X++)
+            for (X = Left; X < Right; X++)
             {
                 COLORREF Pixel = GetPixel(Dc, X, Y);
 

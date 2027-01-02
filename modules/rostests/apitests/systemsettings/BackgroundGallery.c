@@ -361,10 +361,10 @@ CheckBox(PCWSTR What, const RECT *Got, LONG Left, LONG Top, LONG Right, LONG Bot
 }
 
 static LONG
-GridColumns(HWND Window, UINT Dpi)
+ContentSpace(HWND Window, UINT Dpi)
 {
     RECT Client, Box;
-    LONG Gutter = 0, Space;
+    LONG Gutter = 0;
     HWND Bar = NULL;
 
     GetClientRect(Window, &Client);
@@ -377,7 +377,14 @@ GridColumns(HWND Window, UINT Dpi)
         if (Box.top > Client.top && Box.right > Client.right - 24)
             Gutter = Client.right - Box.left;
     }
-    Space = max(0, Client.right - DIP(248) - 2 * DIP(44) - Gutter);
+    return max(0, Client.right - DIP(248) - 2 * DIP(44) - Gutter);
+}
+
+static LONG
+GridColumns(HWND Window, UINT Dpi)
+{
+    LONG Space = ContentSpace(Window, Dpi);
+
     return max(1, (min(Space, DIP(1032)) + DIP(12)) / (DIP(162) + DIP(12)));
 }
 
@@ -395,7 +402,8 @@ TileButtons(HWND Window)
 static VOID
 TestResize(HWND Window, UINT Dpi)
 {
-    LONG Before = GridColumns(Window, Dpi), After, Tiles;
+    LONG Before = GridColumns(Window, Dpi), After, Tiles, Narrow;
+    RECT Frame, Picture, Tall;
 
     ShowWindow(Window, SW_MAXIMIZE);
     SendMessageW(Window, WM_NULL, 0, 0);
@@ -415,6 +423,29 @@ TestResize(HWND Window, UINT Dpi)
        min((LONG)Images.Count + 1, 2 * Before) - 1);
     if (Before == After)
         skip("Maximizing keeps %ld grid columns on this screen\n", Before);
+
+    GetWindowRect(Window, &Frame);
+    SetWindowPos(Window, NULL, 0, 0, DIP(800), Frame.bottom - Frame.top, SWP_NOMOVE | SWP_NOZORDER);
+    Narrow = ContentSpace(Window, Dpi);
+    ok(Button(Window, L"Picture", BS_OWNERDRAW, &Picture, NULL), "Missing Picture at narrow width\n");
+    ok(Picture.left == DIP(248) + DIP(44) + DIP(20) + DIP(4) && Picture.top > DIP(300),
+       "Narrow window did not move the controls below the preview (%ld,%ld)\n", Picture.left, Picture.top);
+    SetWindowPos(Window, NULL, 0, 0, DIP(800), DIP(1100), SWP_NOMOVE | SWP_NOZORDER);
+    GetWindowRect(Window, &Tall);
+    if (Tall.bottom - Tall.top < DIP(1100))
+    {
+        skip("The screen has no room for a window without a scrollbar\n");
+    }
+    else
+    {
+        ok(ContentSpace(Window, Dpi) > Narrow, "The tall window did not hide the scrollbar\n");
+        ok(Button(Window, L"Picture", BS_OWNERDRAW, &Tall, NULL), "Missing Picture in the tall window\n");
+        ok(Tall.top == Picture.top, "Hiding the scrollbar moved the stacked controls from %ld to %ld\n", Picture.top, Tall.top);
+    }
+    SetWindowPos(Window, NULL, 0, 0, Frame.right - Frame.left, Frame.bottom - Frame.top, SWP_NOMOVE | SWP_NOZORDER);
+    ok(Button(Window, L"Picture", BS_OWNERDRAW, &Picture, NULL), "Missing Picture after widening\n");
+    ok(Picture.left > DIP(248 + 44 + 20 + 210) && Picture.top < DIP(250),
+       "Widening did not return the controls beside the preview (%ld,%ld)\n", Picture.left, Picture.top);
 }
 
 static PCWSTR Awaited;
@@ -470,10 +501,9 @@ TestPanelAndGrid(VOID)
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Info;
     HWND Window, Check;
-    RECT Client, Box, Picture, Fill, Browse;
-    LONG Space, Width, Left, Inner, Monitor, ScreenHeight, MonitorHeight, X, ColumnLeft, ColumnTop, Row1, Row2, Row3;
+    RECT Client, Box, Picture, Slideshow, Fill, Span, Browse;
+    LONG Space, Width, Left, Monitor, MonitorHeight, X, Y, ColumnWidth, ColumnLeft, ColumnTop, Row1, Row2, Row3;
     LONG CardTop, CardBottom, GridTop, Columns, TileWidth, Visible;
-    BOOL Stacked;
     UINT Dpi, i, Found;
     HDC Dc;
 
@@ -490,55 +520,43 @@ TestPanelAndGrid(VOID)
     if (!Window)
         goto Done;
     Dpi = GetDpiForWindow(Window);
+    GetWindowRect(Window, &Box);
+    SetWindowPos(Window, NULL, 0, 0, DIP(1080), Box.bottom - Box.top, SWP_NOMOVE | SWP_NOZORDER);
     GetClientRect(Window, &Client);
-    {
-        LONG Gutter = 0;
-        HWND Bar = NULL;
-
-        while ((Bar = FindWindowExW(Window, Bar, L"ScrollBar", NULL)) != NULL)
-        {
-            if (!IsWindowVisible(Bar))
-                continue;
-            GetWindowRect(Bar, &Box);
-            MapWindowPoints(NULL, Window, (POINT *)&Box, 2);
-            if (Box.top > Client.top && Box.right > Client.right - 24)
-                Gutter = Client.right - Box.left;
-        }
-        Space = max(0, Client.right - DIP(248) - 2 * DIP(44) - Gutter);
-        Width = min(Space, DIP(1032));
-        Left = DIP(248) + DIP(44) + (Space - Width) / 2;
-    }
+    Space = ContentSpace(Window, Dpi);
+    Width = min(Space, DIP(1032));
+    Left = DIP(248) + DIP(44) + (Space - Width) / 2;
 
     ok(Button(Window, L"Picture", BS_OWNERDRAW, &Picture, NULL), "The 'Show as' Picture segment is missing\n");
     ok(Button(Window, L"Fill", BS_OWNERDRAW, &Fill, NULL), "The Fit Fill segment is missing\n");
     ok(Button(Window, L"Browse photos", BS_OWNERDRAW, &Browse, NULL), "The Browse photos button is missing\n");
     ok(Button(Window, L"Use on the lock screen too", BS_CHECKBOX, &Box, &Check), "The lock screen checkbox is missing\n");
-    ok(Button(Window, L"Solid color", BS_OWNERDRAW, NULL, NULL) && Button(Window, L"Slideshow", BS_OWNERDRAW, NULL, NULL),
-       "The 'Show as' segments are not Picture, Solid color and Slideshow\n");
-    ok(Button(Window, L"Span", BS_OWNERDRAW, NULL, NULL), "The Fit segments have no Span\n");
+    ok(Button(Window, L"Solid color", BS_OWNERDRAW, NULL, NULL), "The 'Show as' Solid color segment is missing\n");
+    ok(Button(Window, L"Slideshow", BS_OWNERDRAW, &Slideshow, NULL), "The 'Show as' Slideshow segment is missing\n");
+    ok(Button(Window, L"Span", BS_OWNERDRAW, &Span, NULL), "The Fit segments have no Span\n");
     if (!Check)
         goto Done;
 
-    Inner = Width - 2 * DIP(25);
-    Stacked = Picture.left == Left + DIP(25) + DIP(4);
-    ok(Stacked || Picture.left == Left + DIP(25) + DIP(418) + DIP(32) + DIP(4),
-       "The panel column starts at %ld, neither under the monitor (%ld) nor beside it (%ld)\n", Picture.left,
-       Left + DIP(25) + DIP(4), Left + DIP(25) + DIP(418) + DIP(32) + DIP(4));
-    Monitor = Stacked ? min(DIP(418), Inner) : DIP(418);
-    ScreenHeight = (Monitor - 2 * DIP(9)) * 9 / 16;
-    MonitorHeight = ScreenHeight + 2 * DIP(9) + DIP(22);
-    X = Stacked ? Left + DIP(25) + (Inner - Monitor) / 2 : Left + DIP(25);
+    X = Left + DIP(20);
+    ColumnWidth = max(Slideshow.right - Picture.left, Span.right - Fill.left) + DIP(8);
+    ColumnLeft = Left + Width - DIP(20) - max(Box.right - Browse.left, ColumnWidth);
+    Monitor = ColumnLeft - DIP(24) - X;
+    ok(Monitor >= DIP(210) && Monitor < DIP(418) && Picture.left == ColumnLeft + DIP(4),
+       "Expected the controls beside a %ld pixel preview at x=%ld, got x=%ld\n", Monitor, ColumnLeft + DIP(4), Picture.left);
+    ok(Span.right + DIP(4) <= Left + Width - DIP(20) && Box.right <= Left + Width - DIP(20),
+       "The Fit choices or lock screen checkbox exceed the panel (%ld, %ld)\n", Span.right, Box.right);
+    MonitorHeight = (Monitor - 2 * DIP(9)) * 9 / 16 + 2 * DIP(9);
     CardTop = DIP(112);
-    ColumnLeft = Stacked ? Left + DIP(25) : X + Monitor + DIP(32);
-    ColumnTop = Stacked ? CardTop + DIP(25) + MonitorHeight + DIP(24) : CardTop + DIP(25);
-    Row1 = ColumnTop + DIP(47 + 18);
-    Row2 = Row1 + DIP(62 + 18);
-    Row3 = Row2 + DIP(62 + 22);
-    CheckBox(L"The Picture segment", &Picture, ColumnLeft + DIP(4), Row1 + DIP(28), -1, Row1 + DIP(58));
-    CheckBox(L"The Fill segment", &Fill, ColumnLeft + DIP(4), Row2 + DIP(28), -1, Row2 + DIP(58));
+    ColumnTop = CardTop + DIP(20);
+    Row1 = ColumnTop + DIP(47) + DIP(12);
+    Row2 = Row1 + DIP(62) + DIP(12);
+    Row3 = Row2 + DIP(62) + DIP(16);
+    CheckBox(L"The Picture segment", &Picture, ColumnLeft + DIP(4), Row1 + DIP(24) + DIP(4), -1, Row1 + DIP(62) - DIP(4));
+    CheckBox(L"The Fill segment", &Fill, ColumnLeft + DIP(4), Row2 + DIP(24) + DIP(4), -1, Row2 + DIP(62) - DIP(4));
     CheckBox(L"The Browse photos button", &Browse, ColumnLeft, Row3, -1, Row3 + DIP(37));
-    CheckBox(L"The lock screen checkbox", &Box, Browse.right + DIP(16), Row3 + DIP(8), -1, Row3 + DIP(28));
-    CardBottom = (Stacked ? Row3 + DIP(37) : max(Row3 + DIP(37), CardTop + DIP(25) + MonitorHeight)) + DIP(25);
+    CheckBox(L"The lock screen checkbox", &Box, Browse.right + DIP(16), Row3 + DIP(37) / 2 - DIP(10), -1, Row3 + DIP(37) / 2 + DIP(10));
+    CardBottom = Row3 + DIP(37) + DIP(20);
+    Y = CardTop + (CardBottom - CardTop - MonitorHeight) / 2;
 
     ok((SendMessageW(Check, BM_GETCHECK, 0, 0) == BST_CHECKED) == (LockScreenValue() != 0),
        "The lock screen checkbox does not show the stored choice %lu\n", LockScreenValue());
@@ -592,11 +610,18 @@ TestPanelAndGrid(VOID)
 
     RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
     Dc = GetDC(Window);
-    ok(GetPixel(Dc, X + DIP(5), CardTop + DIP(25) + DIP(30)) == RGB(0x0E, 0x0D, 0x0C),
-       "The preview has no monitor bezel: 0x%06lx\n", GetPixel(Dc, X + DIP(5), CardTop + DIP(25) + DIP(30)));
-    if (CardTop + DIP(25) + MonitorHeight < Client.bottom)
-        ok(GetPixel(Dc, X + Monitor / 2, CardTop + DIP(25) + ScreenHeight + 2 * DIP(9) + DIP(8)) == RGB(0x34, 0x30, 0x2B),
-           "The preview monitor has no stand\n");
+    ok(GetPixel(Dc, X + DIP(5), Y + DIP(30)) == RGB(0x0E, 0x0D, 0x0C), "The preview has no left bezel\n");
+    ok(GetPixel(Dc, X + Monitor - DIP(5), Y + DIP(30)) == RGB(0x0E, 0x0D, 0x0C), "The preview has no right bezel\n");
+    X += Monitor / 2;
+    Y += MonitorHeight;
+    ok(GetPixel(Dc, X, Y - DIP(5)) == RGB(0x0E, 0x0D, 0x0C), "The preview has no bottom bezel\n");
+    if (Y + DIP(19) < Client.bottom)
+    {
+        COLORREF Card = GetPixel(Dc, X - DIP(64), Y + DIP(8));
+
+        ok(Card != CLR_INVALID && GetPixel(Dc, X, Y + DIP(8)) == Card && GetPixel(Dc, X, Y + DIP(19)) == Card,
+           "The monitor stand is still visible below the preview\n");
+    }
     ReleaseDC(Window, Dc);
     TestResize(Window, Dpi);
 Done:
