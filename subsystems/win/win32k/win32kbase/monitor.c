@@ -2620,12 +2620,13 @@ W32kLoadStoredLayout(
     Count = W32kQueryConnectedDisplays(Layout, Numbers, RTL_NUMBER_OF(Numbers));
     for (Index = 0; Index < Layout->Count; Index++)
     {
+        Display = &Layout->Displays[Index];
+        Display->Detached = W32kStoredDisplayAttach(Display->Number, &Attached) && !Attached;
         /* The display leaves the desktop below, so its stored mode is not needed */
-        if (Index != 0 && W32kStoredDisplayAttach(Layout->Displays[Index].Number, &Attached) && !Attached)
+        if (Index != 0 && Display->Detached)
             continue;
         if (!W32kSnapshotDisplay(&Empty, Index, &Snapshot))
             return DISP_CHANGE_FAILED;
-        Display = &Layout->Displays[Index];
         ASSERT(Snapshot.Pdev->DeviceNumber == Display->Number);
         Valid = W32kFullDisplayMode(&Snapshot, NULL, &Full);
         W32kCloseDisplaySnapshot(&Snapshot);
@@ -2639,7 +2640,7 @@ W32kLoadStoredLayout(
     }
     for (Index = Layout->Count - 1; Index != 0; Index--)
     {
-        if (W32kStoredDisplayAttach(Layout->Displays[Index].Number, &Attached) && !Attached)
+        if (Layout->Displays[Index].Detached)
             W32kRemoveLayoutDisplay(Layout, Index);
     }
     for (Index = 0; Index < Count && Layout->Count < RTL_NUMBER_OF(Layout->Displays); Index++)

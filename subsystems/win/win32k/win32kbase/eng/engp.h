@@ -108,6 +108,7 @@ typedef struct _W32K_LAYOUT_DISPLAY
     BOOLEAN Force;
     BOOLEAN Place;
     BOOLEAN Default;
+    BOOLEAN Detached;
     DEVMODEW Mode;
 } W32K_LAYOUT_DISPLAY, *PW32K_LAYOUT_DISPLAY;
 
