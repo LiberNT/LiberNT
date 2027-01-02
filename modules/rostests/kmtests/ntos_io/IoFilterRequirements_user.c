@@ -35,7 +35,7 @@ static const WCHAR BusHardwareIds[] = L"ROOT\\KMTESTFILTERREQ\0";
 static const WCHAR ChildHardwareIds[] = L"KMTEST\\FILTERREQCHILD\0";
 static const WCHAR ChildInstance[] = L"KMTEST\\FILTERREQCHILD\\0";
 static const WCHAR NullDeviceId[] = L"KMTEST\\FILTERREQNULL\\";
-enum { FixtureFull, FixtureMessages, FixtureReregister };
+enum { FixtureFull, FixtureMessages, FixtureReregister, FixtureReinstallDisabled };
 
 static const WCHAR ServiceKey[] = L"SYSTEM\\CurrentControlSet\\Services\\KmtestFilterReq";
 static const PCWSTR Values[] = { L"FilterInformationIsList", L"FilterReportedMagic", L"FilterBusKeptList", L"StartPrivateMask",
@@ -1651,6 +1651,12 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
         if (ChildStarted(Device->DevInst, 0))
             CheckReregister(Devices, Device);
     }
+    else if (Success && Mode == FixtureReinstallDisabled)
+    {
+        ok(ChildStarted(Device->DevInst, TEST_WAIT_MS), "The child the bus reported was not installed and started\n");
+        if (ChildStarted(Device->DevInst, 0))
+            CheckReinstallDisabled(Device->DevInst);
+    }
     else if (Success && Mode == FixtureMessages)
         RunMessageChecks(Device->DevInst);
     else if (Success)
@@ -1780,4 +1786,9 @@ START_TEST(IoFilterMessages)
 START_TEST(IoFilterReregister)
 {
     RunTest(FixtureReregister);
+}
+
+START_TEST(IoFilterReinstallDisabled)
+{
+    RunTest(FixtureReinstallDisabled);
 }
