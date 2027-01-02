@@ -363,6 +363,7 @@ static DWORD APIENTRY GetTurnedModes(HANDLE Driver, DWORD Size, DEVMODEW *Modes)
 
 static BOOLEAN AskMode(ULONG Turn, ULONG Width, ULONG Height, DWORD Fields, ULONG AskedTurn, PDEVMODEW Full)
 {
+    BOOLEAN Result;
     W32K_DISPLAY_SNAPSHOT Snapshot;
     DEVMODEW Asked;
 
@@ -379,7 +380,10 @@ static BOOLEAN AskMode(ULONG Turn, ULONG Width, ULONG Height, DWORD Fields, ULON
     Asked.dmPelsHeight = Height;
     Asked.dmDisplayFrequency = 60;
     Asked.dmDisplayOrientation = AskedTurn;
-    return W32kFullDisplayMode(&Snapshot, &Asked, Full);
+    W32kLockTopology();
+    Result = W32kFullDisplayMode(&Snapshot, &Asked, Full);
+    W32kUnlockTopology();
+    return Result;
 }
 
 /* A size without an orientation stays in the current one when it has the size, and takes another one otherwise */
@@ -417,6 +421,108 @@ static VOID TestTurnedMode(VOID)
         W32kLeaveUser();
     }
     HOST_CHECK(Listed != 0);
+}
+
+static ULONG StoredWidth, StoredHeight;
+static BOOLEAN SizeStored;
+
+NTSTATUS NTAPI ZwOpenKey(PHANDLE Key, ACCESS_MASK Access, POBJECT_ATTRIBUTES Attributes)
+{
+    (VOID)Access;
+    (VOID)Attributes;
+    *Key = (HANDLE)(ULONG_PTR)0x44;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwClose(HANDLE Key)
+{
+    HOST_CHECK(Key == (HANDLE)(ULONG_PTR)0x44);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI ZwQueryValueKey(HANDLE Key, PUNICODE_STRING Name, KEY_VALUE_INFORMATION_CLASS Class, PVOID Buffer, ULONG Length,
+                               PULONG Returned)
+{
+    static const WCHAR Service[] = L"\\Registry\\Machine\\System\\Video1";
+    PKEY_VALUE_PARTIAL_INFORMATION Info = Buffer;
+    const VOID *Data;
+    ULONG Size = sizeof(ULONG);
+
+    HOST_CHECK(Key == (HANDLE)(ULONG_PTR)0x44 && Class == KeyValuePartialInformation);
+    Info->Type = REG_DWORD;
+    if (wcscmp(Name->Buffer, L"\\Device\\Video1") == 0)
+    {
+        Info->Type = REG_SZ;
+        Data = Service;
+        Size = sizeof(Service);
+    }
+    else if (SizeStored && wcscmp(Name->Buffer, L"DefaultSettings.XResolution") == 0)
+    {
+        Data = &StoredWidth;
+    }
+    else if (SizeStored && wcscmp(Name->Buffer, L"DefaultSettings.YResolution") == 0)
+    {
+        Data = &StoredHeight;
+    }
+    else
+    {
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    Info->DataLength = Size;
+    *Returned = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + Size;
+    HOST_CHECK(*Returned <= Length);
+    memcpy(Info->Data, Data, Size);
+    return STATUS_SUCCESS;
+}
+
+/* A display without a stored size is not a detached one: the mode of the registry takes its size from the current mode */
+static VOID TestStoredMode(VOID)
+{
+    W32K_DISPLAY_SNAPSHOT Snapshot;
+    DEVMODEW Requested;
+    DEVMODEW Full;
+
+    W32kLockTopology();
+    memset(&Snapshot, 0, sizeof(Snapshot));
+    Snapshot.Pdev = &Pdevs[1];
+    Snapshot.Monitor.left = 1440;
+    Snapshot.Monitor.right = 2080;
+    Snapshot.Monitor.bottom = 480;
+    Pdevs[1].DevMode.dmDisplayOrientation = DMDO_DEFAULT;
+
+    SizeStored = FALSE;
+    W32kDisplayMemory[Pdevs[1].DeviceNumber].StartWidth = 0;
+    HOST_CHECK_MSG(W32kFullDisplayMode(&Snapshot, NULL, &Full), "a display without a stored size has no mode");
+    HOST_CHECK_MSG(Full.dmPelsWidth == 640 && Full.dmPelsHeight == 480, "a display without a stored size gets %ux%u",
+                   (unsigned)Full.dmPelsWidth, (unsigned)Full.dmPelsHeight);
+
+    SizeStored = TRUE;
+    HOST_CHECK(W32kFullDisplayMode(&Snapshot, NULL, &Full) && Full.dmPelsWidth == 640 && Full.dmPelsHeight == 480);
+    StoredWidth = 800;
+    StoredHeight = 600;
+    HOST_CHECK(W32kFullDisplayMode(&Snapshot, NULL, &Full) && Full.dmPelsWidth == 800 && Full.dmPelsHeight == 600);
+    StoredWidth = 1024;
+    StoredHeight = 768;
+    HOST_CHECK_MSG(!W32kFullDisplayMode(&Snapshot, NULL, &Full), "a stored size the display does not have is taken");
+
+    SizeStored = FALSE;
+    memset(&Requested, 0, sizeof(Requested));
+    Requested.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+    Requested.dmPelsWidth = 800;
+    Requested.dmPelsHeight = 600;
+    HOST_CHECK(W32kFullDisplayMode(&Snapshot, &Requested, &Full) && Full.dmPelsWidth == 800 && Full.dmPelsHeight == 600);
+    Snapshot.Monitor.right = 1440 + 800;
+    Snapshot.Monitor.bottom = 600;
+    HOST_CHECK_MSG(W32kFullDisplayMode(&Snapshot, NULL, &Full) && Full.dmPelsWidth == 640 && Full.dmPelsHeight == 480,
+                   "a changed display without a stored size goes back to %ux%u, not to the size it started with",
+                   (unsigned)Full.dmPelsWidth, (unsigned)Full.dmPelsHeight);
+    HOST_CHECK_MSG(Full.dmPosition.x == 1440 && Full.dmPosition.y == 0, "a display that was never placed goes to (%ld,%ld)",
+                   (long)Full.dmPosition.x, (long)Full.dmPosition.y);
+    W32kDisplayMemory[Pdevs[1].DeviceNumber].StartWidth = 1024;
+    W32kDisplayMemory[Pdevs[1].DeviceNumber].StartHeight = 768;
+    HOST_CHECK_MSG(W32kFullDisplayMode(&Snapshot, NULL, &Full) && Full.dmPelsWidth == 800 && Full.dmPelsHeight == 600,
+                   "a display that lost the size it started with does not keep the current one");
+    W32kUnlockTopology();
 }
 
 static BOOL Enumerate(HDC Dc, const RECT *Rect)
@@ -533,6 +639,7 @@ int main(void)
     TestWorkArea();
     TestEnumerate();
     TestTurnedMode();
+    TestStoredMode();
     TestReplace();
     TestMovePoint();
     TestNoMonitors();
