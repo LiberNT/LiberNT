@@ -1246,7 +1246,7 @@ KdbpTestControl(VOID)
     }
 
     Output = KdbpTestRun("display echo KDBTEST-D", NULL);
-    Display = strtoul(Output, NULL, 10);
+    Display = (ULONG)strtoul(Output, NULL, 10);
     KdbpTestCheck(Display != 0, "display took a command");
     KdbpTestCommand("display", "echo KDBTEST-D", NULL);
     KdbpTestFormat(Line, "undisplay %lx", Display);
