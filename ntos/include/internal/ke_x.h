@@ -613,6 +613,7 @@ KiAcquireDispatcherObject(IN DISPATCHER_HEADER* Object)
             YieldProcessor();
         } while (Object->Lock & KOBJECT_LOCK_BIT);
     }
+    KI_SMP_CHECK(KiTrackAcquireObject(Object, FALSE));
 }
 
 FORCEINLINE
@@ -622,6 +623,7 @@ KiReleaseDispatcherObject(IN DISPATCHER_HEADER* Object)
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
 
+    KI_SMP_CHECK(KiTrackReleaseObject(Object));
     InterlockedAnd(&Object->Lock, ~KOBJECT_LOCK_BIT);
 }
 
@@ -663,7 +665,11 @@ KiTryAcquireDispatcherObject(IN DISPATCHER_HEADER* Object)
 {
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
 
-    return (BOOLEAN)((InterlockedOr(&Object->Lock, KOBJECT_LOCK_BIT) & KOBJECT_LOCK_BIT) == 0);
+    if (InterlockedOr(&Object->Lock, KOBJECT_LOCK_BIT) & KOBJECT_LOCK_BIT)
+        return FALSE;
+
+    KI_SMP_CHECK(KiTrackAcquireObject(Object, TRUE));
+    return TRUE;
 }
 
 FORCEINLINE
@@ -678,6 +684,7 @@ FORCEINLINE
 KIRQL
 KiEnterDispatcher(VOID)
 {
+    KI_SMP_CHECK(KiSmpJitter(KiJitterEnterDispatcher));
     return KeRaiseIrqlToSynchLevel();
 }
 
@@ -946,6 +953,7 @@ KiSatisfyMutantWait(
     if (--Mutant->Header.SignalState != 0)
         return;
 
+    ASSERT(Mutant->OwnerThread == NULL);
     Mutant->OwnerThread = Thread;
     Thread->KernelApcDisable -= Mutant->ApcDisable;
     if (Mutant->Abandoned)
@@ -1380,6 +1388,7 @@ FORCEINLINE
 BOOLEAN
 KxTryBeginThreadWait(IN PKTHREAD Thread)
 {
+    KI_SMP_CHECK(KiSmpJitter(KiJitterWaitCommit));
     KiAcquireThreadLock(Thread);
     if ((Thread->WaitRegister.State != KI_WAIT_IN_PROGRESS) ||
         KiIsKernelApcDeliverable(Thread, Thread->WaitIrql) ||
@@ -1422,25 +1431,25 @@ KxCommitThreadWait(IN PKTHREAD Thread,
 
 #define KxChainTimerOnly()                                                  \
     Thread->WaitBlockCount = 1;                                             \
-    Thread->TimerActive = FALSE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE)
 
 #define KxChainNextBlock(Array, Index)                                      \
     NOTHING
 
 #define KxChainLastBlock(Array, Count)                                      \
     Thread->WaitBlockCount = (UCHAR)(Count);                                \
-    Thread->TimerActive = FALSE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE)
 
 #define KxChainTimerToArray(Array)                                          \
-    Thread->TimerActive = TRUE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, TRUE)
 
 #define KxChainSingleWithTimer()                                            \
     Thread->WaitBlockCount = 1;                                             \
-    Thread->TimerActive = TRUE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, TRUE)
 
 #define KxChainSingleOnly()                                                 \
     Thread->WaitBlockCount = 1;                                             \
-    Thread->TimerActive = FALSE
+    KiAssignThreadMiscFlag(Thread, KTHREAD_TIMER_ACTIVE_BIT, FALSE)
 
 #define KxPublishTimerWaitBlock()                                           \
     InsertTailList(&Timer->Header.WaitListHead,                             \
@@ -1503,7 +1512,7 @@ KiCompleteThreadSwitch(
     ASSERT(OldThread->NextProcessor == Prcb->Number);
     ReadyTransition = OldThread->ReadyTransition;
     if (ReadyTransition)
-        OldThread->ReadyTransition = FALSE;
+        KiClearThreadMiscFlag(OldThread, KTHREAD_READY_TRANSITION_BIT);
     ReapThread = (OldThread->State == Terminated);
     ASSERT(!ReadyTransition || (OldThread->State == DeferredReady));
     ASSERT(!ReadyTransition || !ReapThread);
@@ -1573,7 +1582,7 @@ KiDeferReadyWhileLeavingProcessor(
     if (Leaving)
     {
         ASSERT(!Thread->ReadyTransition);
-        Thread->ReadyTransition = TRUE;
+        KiSetThreadMiscFlag(Thread, KTHREAD_READY_TRANSITION_BIT);
     }
     KiReleasePrcbLock(Prcb);
     return Leaving;
@@ -1654,10 +1663,24 @@ KiReadyQueueRemove(
     if (Marks->Chosen[Priority] == &Thread->WaitListEntry)
         Marks->Chosen[Priority] = NULL;
 
-    if (Marks->Passed == &Thread->WaitListEntry)
+    if (Marks->ScanNext == &Thread->WaitListEntry)
     {
-        ASSERT(Marks->PassedPriority == Priority);
-        Marks->Passed = Thread->WaitListEntry.Blink;
+        ASSERT(Marks->ScanPriority == Priority);
+        if (Marks->ScanLast == Marks->ScanNext)
+        {
+            Marks->ScanNext = &Prcb->DispatcherReadyListHead[Priority];
+            Marks->ScanLast = NULL;
+        }
+        else
+        {
+            Marks->ScanNext = Thread->WaitListEntry.Flink;
+        }
+    }
+    else if (Marks->ScanLast == &Thread->WaitListEntry)
+    {
+        ASSERT(Marks->ScanPriority == Priority);
+        ASSERT(Marks->ScanNext != NULL);
+        Marks->ScanLast = Thread->WaitListEntry.Blink;
     }
 
     if (RemoveEntryList(&Thread->WaitListEntry))

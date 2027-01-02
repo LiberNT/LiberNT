@@ -52,6 +52,7 @@ typedef struct _SFFDISK_DEVICE_EXTENSION
     BOOLEAN BusRequestsBlocked;         /**< TRUE while PnP is closing the bus interface */
     LIST_ENTRY ChannelAvailable;
     PIRP DownIrp;
+    PIO_WORKITEM WakeWork;
     BOOLEAN PowerFailed;
     PFILE_OBJECT ChannelOwner;           /**< File object holding the raw-command channel lock */
     ULONG ChannelLockDepth;              /**< Nested channel locks held by ChannelOwner */

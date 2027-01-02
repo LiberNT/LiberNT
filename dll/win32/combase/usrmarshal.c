@@ -1149,6 +1149,9 @@ unsigned char * WINAPI WdtpInterfacePointer_UserUnmarshal(ULONG *pFlags, unsigne
     DWORD size;
     void *ptr;
     IUnknown *orig;
+#ifdef __LIBERNT__
+    IUnknown *unk;
+#endif
 
     TRACE("%s, %p, %p, %s.\n", debugstr_user_flags(pFlags), pBuffer, ppunk, debugstr_guid(riid));
 
@@ -1177,7 +1180,12 @@ unsigned char * WINAPI WdtpInterfacePointer_UserUnmarshal(ULONG *pFlags, unsigne
     GlobalUnlock(h);
 
     orig = *ppunk;
+#ifdef __LIBERNT__
+    hr = CoUnmarshalInterface(stm, riid, (void**)&unk);
+    if (hr == S_OK) *ppunk = unk;
+#else
     hr = CoUnmarshalInterface(stm, riid, (void**)ppunk);
+#endif
     IStream_Release(stm);
 
     if (hr != S_OK) RaiseException(hr, 0, 0, NULL);

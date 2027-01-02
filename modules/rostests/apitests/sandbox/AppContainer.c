@@ -642,6 +642,35 @@ Cleanup:
     return Result;
 }
 
+/* A process that opted out of "all application packages" carries that in its token */
+static void
+CheckOptOutAttribute(HANDLE Token, BOOL Lpac)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"WIN://NOALLAPPPKG");
+    ULONG64 Buffer[32];
+    PCLAIM_SECURITY_ATTRIBUTES_INFORMATION Information = (PCLAIM_SECURITY_ATTRIBUTES_INFORMATION)Buffer;
+    struct
+    {
+        UNICODE_STRING Name;
+        USHORT ValueType;
+        USHORT Reserved;
+        ULONG Flags;
+        ULONG ValueCount;
+        PULONG64 Values;
+    } *Attribute;
+    ULONG Length;
+    NTSTATUS Status;
+
+    Status = NtQuerySecurityAttributesToken(Token, &Name, 1, Buffer, sizeof(Buffer), &Length);
+    ok(Status == (Lpac ? STATUS_SUCCESS : STATUS_NOT_FOUND), "opted out %d: NtQuerySecurityAttributesToken returned 0x%lx\n", Lpac, Status);
+    if (!NT_SUCCESS(Status)) return;
+
+    Attribute = (PVOID)Information->Attribute.pAttributeV1;
+    ok(Attribute->ValueType == CLAIM_SECURITY_ATTRIBUTE_TYPE_UINT64, "value type %u\n", Attribute->ValueType);
+    ok(Attribute->Flags == 0, "flags 0x%lx\n", Attribute->Flags);
+    ok(Attribute->ValueCount == 1 && Attribute->Values[0] == 1, "%lu values, first %I64u\n", Attribute->ValueCount, Attribute->Values[0]);
+}
+
 static void
 TestChild(BOOL Lpac)
 {
@@ -721,6 +750,7 @@ TestChild(BOOL Lpac)
         {
             ok(GetTokenInformation(ChildToken, TokenIsAppContainer, &Value, sizeof(Value), &Length) && Value == 1,
                "child process token is not an AppContainer\n");
+            CheckOptOutAttribute(ChildToken, Lpac);
             CloseHandle(ChildToken);
         }
         {

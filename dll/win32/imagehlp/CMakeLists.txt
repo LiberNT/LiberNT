@@ -1,6 +1,6 @@
 
 add_definitions(-D_IMAGEHLP_SOURCE_)
-include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+include_directories(BEFORE ${LIBERNT_SOURCE_DIR}/sdk/include/wine)
 spec2def(imagehlp.dll imagehlp.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
@@ -23,4 +23,4 @@ target_link_libraries(imagehlp wine ${PSEH_LIB})
 add_delay_importlibs(imagehlp dbghelp)
 add_importlibs(imagehlp msvcrt kernel32 ntdll)
 add_pch(imagehlp precomp.h "${PCH_SKIP_SOURCE}")
-add_cd_file(TARGET imagehlp DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET imagehlp DESTINATION libernt/system32 FOR all)

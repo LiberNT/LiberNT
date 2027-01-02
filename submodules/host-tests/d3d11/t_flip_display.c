@@ -44,7 +44,7 @@ static void TestDriver(BOOL Twelve, enum RESPONSE Reply)
             CHECK(!!(Flags & D3D12_HEAP_FLAG_ALLOW_DISPLAY) == (Calls == 1));
             CHECK(!!(Native12HeapFlags(D3D12DDI_HEAP_FLAG_RT_DS_TEXTURES, Flags) & D3D12DDI_HEAP_FLAG_PRIMARY) == (Calls == 1));
             CHECK(!!(Native12Optimization(D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_SHADER_RESOURCE, Flags) & D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_PRIMARY) == (Calls == 1));
-            Primary = Native12PrimaryAllocation(1, Reply != NotPrimary, 0);
+            Primary = Native12PrimaryAllocation(1, Reply != NotPrimary);
         }
         else
         {
@@ -127,8 +127,8 @@ static void TestAllocations(void)
     D3DDDI_ALLOCATIONINFO2 Info = {0};
     Info.hAllocation = 5;
     Info.Flags.Primary = 1;
-    Native12BeginDisplay(&List, &A, &A);
-    Native12BeginDisplay(&List, &B, &B);
+    Native12BeginDisplay(&List, &A, &A, 1);
+    Native12BeginDisplay(&List, &B, &B, 2);
     Native12RecordDisplay(&List, &Info, 1, &Info);
     CHECK(!A.Received && !B.Received);
     Native12RecordDisplay(&List, &A, 1, &Info);
@@ -140,24 +140,50 @@ static void TestAllocations(void)
     Native12RecordDisplay(&List, &B, 1, &Info);
     CHECK(!Native12EndDisplay(&List, &B));
     Info.Flags.Stereo = 0;
-    Native12BeginDisplay(&List, &A, &A);
+    Native12BeginDisplay(&List, &A, &A, 1);
     Native12RecordDisplay(&List, &A, 2, &Info);
     CHECK(!Native12EndDisplay(&List, &A));
     Info.VidPnSourceId = 1;
-    Native12BeginDisplay(&List, &A, &A);
+    Native12BeginDisplay(&List, &A, &A, 1);
     Native12RecordDisplay(&List, &A, 1, &Info);
-    CHECK(!Native12EndDisplay(&List, &A));
+    CHECK(Native12EndDisplay(&List, &A) == Info.hAllocation);
     Info.VidPnSourceId = 0;
-    Native12BeginDisplay(&List, &A, &A);
+    Native12BeginDisplay(&List, &A, &A, 1);
     Native12RecordDisplay(&List, &A, 1, &Info);
     Native12RecordDisplay(&List, &A, 1, &Info);
     CHECK(!Native12EndDisplay(&List, &A));
-    Native12BeginDisplay(&List, &A, &A);
+    Native12BeginDisplay(&List, &A, &A, 1);
     CHECK(!Native12EndDisplay(&List, &A));
-    Native12BeginDisplay(&List, &A, &A);
+    Native12BeginDisplay(&List, &A, &A, 1);
     Info.hAllocation = 0;
     Native12RecordDisplay(&List, &A, 1, &Info);
     CHECK(!Native12EndDisplay(&List, &A));
+    CHECK(!List.Head && !Held);
+}
+
+/* A driver that names no screen gets the one the buffer is asked for; one that names a screen keeps it */
+static void TestScreens(void)
+{
+    NATIVE12_DISPLAY_LIST List = {0};
+    NATIVE12_DISPLAY_REQUEST A, B;
+    D3DDDI_ALLOCATIONINFO2 Info[3] = {{0}};
+    Info[0].Flags.Primary = Info[1].Flags.Primary = 1;
+    Info[0].VidPnSourceId = Info[2].VidPnSourceId = D3DDDI_ID_UNINITIALIZED;
+    Info[1].VidPnSourceId = 3;
+    Native12BeginDisplay(&List, &A, &A, 1);
+    Native12BeginDisplay(&List, &B, &B, 2);
+    Native12NameDisplay(&List, &List, ARRAYSIZE(Info), Info);
+    CHECK(Info[0].VidPnSourceId == D3DDDI_ID_UNINITIALIZED);
+    Native12NameDisplay(&List, &A, ARRAYSIZE(Info), Info);
+    CHECK(Info[0].VidPnSourceId == 1);
+    CHECK(Info[1].VidPnSourceId == 3);
+    CHECK(Info[2].VidPnSourceId == D3DDDI_ID_UNINITIALIZED);
+    Info[0].VidPnSourceId = D3DDDI_ID_UNINITIALIZED;
+    Native12NameDisplay(&List, &B, 1, Info);
+    CHECK(Info[0].VidPnSourceId == 2);
+    Native12NameDisplay(&List, &B, 0, NULL);
+    Native12EndDisplay(&List, &A);
+    Native12EndDisplay(&List, &B);
     CHECK(!List.Head && !Held);
 }
 
@@ -237,6 +263,7 @@ NTSTATUS APIENTRY D3DKMTQueryAdapterInfo(const D3DKMT_QUERYADAPTERINFO *Query)
     else
     {
         CHECK(Query->Type == KMTQAITYPE_CURRENTDISPLAYMODE && Query->PrivateDriverDataSize == sizeof(Current));
+        CHECK(((D3DKMT_CURRENTDISPLAYMODE *)Query->pPrivateDriverData)->VidPnSourceId == Source);
         *(D3DKMT_CURRENTDISPLAYMODE *)Query->pPrivateDriverData = Current;
     }
     return STATUS_SUCCESS;
@@ -269,27 +296,26 @@ static void TestOutput(void)
                    Chain.Format == DXGI_FORMAT_R8G8B8A8_UNORM ? D3DDDIFMT_A8B8G8R8 : D3DDDIFMT_A2B10G10R10;
     Output(TRUE);
     ++Frame.left;
-    Output(FALSE);
-    --Frame.left;
     --Client.bottom;
-    Output(FALSE);
+    Style = WS_OVERLAPPEDWINDOW;
+    Output(TRUE);
+    Style = WS_POPUP | WS_VISIBLE;
+    --Frame.left;
     ++Client.bottom;
-    Style &= ~WS_VISIBLE;
+    --Bounds.right;
     Output(FALSE);
-    Style |= WS_VISIBLE | WS_CAPTION;
-    Output(FALSE);
-    Style &= ~WS_CAPTION;
+    ++Bounds.right;
     Style |= WS_CHILD;
     Output(FALSE);
     Style &= ~WS_CHILD;
-    Extended = WS_EX_LAYERED;
-    Output(FALSE);
-    Extended = 0;
     ++Adapter.HighPart;
     Output(FALSE);
     --Adapter.HighPart;
     Source = 1;
     Output(FALSE);
+    Current.VidPnSourceId = 1;
+    Output(TRUE);
+    Current.VidPnSourceId = 0;
     Source = 0;
     Type.IndirectDisplayDevice = TRUE;
     Output(FALSE);
@@ -336,6 +362,8 @@ static void TestOutput(void)
     CHECK(Primary.ModeDesc.Width == Chain.Width && Primary.ModeDesc.Height == Chain.Height);
     CHECK(!NativeOptionalPrimary(&Primary, Mode, DXGI_FORMAT_R16G16B16A16_FLOAT));
     Mode->Format = D3DDDIFMT_UNKNOWN;
+    Output(FALSE);
+    Mode->Format = D3DDDIFMT_R5G6B5;
     Output(FALSE);
     Mode->Format = D3DDDIFMT_X8R8G8B8;
     Chain.Flags = DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE;
@@ -410,15 +438,9 @@ static void TestPublication(void)
         Status = DxgkpBuildIndependentPresent(&Request, &Present);
         CHECK(Frame->Released == 40 + Frame->Slot);
         CHECK(Frame->Set.Count == 3 && Frame->Interval == Intervals[i]);
-        if (!Intervals[i])
-        {
-            CHECK(Status == STATUS_NOT_SUPPORTED);
-            CHECK(!Present.Flags.Flip && !Present.hSource);
-        }
-        else
         {
             CHECK(Status == STATUS_SUCCESS);
-            CHECK(Present.FlipInterval == Intervals[i]);
+            CHECK(Present.FlipInterval == (Intervals[i] ? Intervals[i] : 1));
             CHECK(Present.Flags.Flip && Present.Flags.RestrictVidPnSource);
             CHECK(Present.hSource == 100 + i % 3 && (ULONG_PTR)Present.hWindow == Request.Window);
             CHECK(Present.hDevice == (Frame->Context ? Frame->Context : Frame->Set.Device));
@@ -438,6 +460,7 @@ int main(void)
 {
     TestPublication();
     TestAllocations();
+    TestScreens();
     TestMode();
     Chain.BufferCount = 3;
     Chain.Width = 1920;
@@ -459,9 +482,9 @@ int main(void)
         }
         Chain.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     }
-    CHECK(!Native12PrimaryAllocation(2, TRUE, 0));
-    CHECK(!Native12PrimaryAllocation(1, TRUE, 1));
-    CHECK(!Native12PrimaryAllocation(1, FALSE, 0));
+    CHECK(!Native12PrimaryAllocation(2, TRUE));
+    CHECK(Native12PrimaryAllocation(1, TRUE));
+    CHECK(!Native12PrimaryAllocation(1, FALSE));
     Chain.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
     CHECK(!NativeFlipCandidate(&Chain));
     Chain.Format = DXGI_FORMAT_B8G8R8A8_UNORM;

@@ -27,9 +27,11 @@ typedef struct _IOP_REQUEST
     UCHAR MajorFunction;
     BOOLEAN SynchIo;
     BOOLEAN Locked;
+    BOOLEAN PreservePosition;
+    LARGE_INTEGER OriginalPosition;
 } IOP_REQUEST, *PIOP_REQUEST;
 
-/* TODO: FileIdGlobalTxDirectoryInformation and the FileIdExtd classes are refused until a file system answers them */
+/* TODO: FileIdGlobalTxDirectoryInformation is refused; no file system answers the FileIdExtd classes yet */
 static const UCHAR IopQueryDirectoryLength[FileMaximumInformation] =
 {
     [FileDirectoryInformation] = sizeof(FILE_DIRECTORY_INFORMATION),
@@ -40,7 +42,9 @@ static const UCHAR IopQueryDirectoryLength[FileMaximumInformation] =
     [FileQuotaInformation] = sizeof(FILE_QUOTA_INFORMATION),
     [FileReparsePointInformation] = sizeof(FILE_REPARSE_POINT_INFORMATION),
     [FileIdBothDirectoryInformation] = sizeof(FILE_ID_BOTH_DIR_INFORMATION),
-    [FileIdFullDirectoryInformation] = sizeof(FILE_ID_FULL_DIR_INFORMATION)
+    [FileIdFullDirectoryInformation] = sizeof(FILE_ID_FULL_DIR_INFORMATION),
+    [FileIdExtdDirectoryInformation] = sizeof(FILE_ID_EXTD_DIR_INFORMATION),
+    [FileIdExtdBothDirectoryInformation] = sizeof(FILE_ID_EXTD_BOTH_DIR_INFORMATION)
 };
 
 /* PRIVATE FUNCTIONS **********************************************************/
@@ -176,6 +180,17 @@ IopStartRequest(
 
 static
 VOID
+IopReleaseRequestLock(
+    _In_ PIOP_REQUEST Request)
+{
+    if (!Request->Locked) return;
+    if (Request->PreservePosition)
+        Request->FileObject->CurrentByteOffset = Request->OriginalPosition;
+    IopUnlockFileObject(Request->FileObject);
+}
+
+static
+VOID
 IopAbortRequest(
     _In_ PIOP_REQUEST Request)
 {
@@ -185,7 +200,7 @@ IopAbortRequest(
         Request->Irp = NULL;
     }
 
-    if (Request->Locked) IopUnlockFileObject(Request->FileObject);
+    IopReleaseRequestLock(Request);
     if (Request->EventObject != NULL)
     {
         ObDereferenceObject(Request->EventObject);
@@ -452,7 +467,7 @@ IopIssueRequest(
         Status = Request->FileObject->FinalStatus;
     }
 
-    if (Request->Locked) IopUnlockFileObject(Request->FileObject);
+    IopReleaseRequestLock(Request);
 
     return Status;
 }
@@ -616,9 +631,9 @@ IopTryFastLock(
 
 /* PUBLIC FUNCTIONS ***********************************************************/
 
+static
 NTSTATUS
-NTAPI
-NtReadFile(
+IopReadFile(
     _In_ HANDLE FileHandle,
     _In_opt_ HANDLE Event,
     _In_opt_ PIO_APC_ROUTINE ApcRoutine,
@@ -627,7 +642,8 @@ NtReadFile(
     _Out_writes_bytes_(Length) PVOID Buffer,
     _In_ ULONG Length,
     _In_opt_ PLARGE_INTEGER ByteOffset,
-    _In_opt_ PULONG Key)
+    _In_opt_ PULONG Key,
+    _In_ BOOLEAN PreservePosition)
 {
     LARGE_INTEGER CapturedOffset;
     IO_STATUS_BLOCK FastIoStatus;
@@ -738,6 +754,12 @@ NtReadFile(
         return STATUS_INVALID_PARAMETER;
     }
 
+    if (PreservePosition && Request.Locked)
+    {
+        Request.OriginalPosition = Request.FileObject->CurrentByteOffset;
+        Request.PreservePosition = TRUE;
+    }
+
     if (IopTryFastIo(&Request,
                      FALSE,
                      &CapturedOffset,
@@ -831,6 +853,39 @@ NtReadFile(
     }
 
     return IopIssueRequest(&Request, IopReadTransfer);
+}
+
+NTSTATUS
+NTAPI
+NtReadFile(
+    _In_ HANDLE FileHandle,
+    _In_opt_ HANDLE Event,
+    _In_opt_ PIO_APC_ROUTINE ApcRoutine,
+    _In_opt_ PVOID ApcContext,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_opt_ PLARGE_INTEGER ByteOffset,
+    _In_opt_ PULONG Key)
+{
+    return IopReadFile(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock,
+                       Buffer, Length, ByteOffset, Key, FALSE);
+}
+
+NTSTATUS
+NTAPI
+LntReadFileAt(
+    _In_ HANDLE FileHandle,
+    _In_opt_ HANDLE Event,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ PLARGE_INTEGER ByteOffset)
+{
+    if (ExGetPreviousMode() != KernelMode) return STATUS_ACCESS_DENIED;
+    if (!ByteOffset || ByteOffset->QuadPart < 0) return STATUS_INVALID_PARAMETER;
+    return IopReadFile(FileHandle, Event, NULL, NULL, IoStatusBlock,
+                       Buffer, Length, ByteOffset, NULL, TRUE);
 }
 
 NTSTATUS
@@ -2493,6 +2548,63 @@ NtQueryEaFile(
     return IopIssueRequest(&Request, IopOtherTransfer);
 }
 
+/* The driver reads the list more than once, so it gets a copy that the caller cannot change and that is checked here */
+static
+NTSTATUS
+IopCaptureInputList(
+    _Inout_ PIOP_REQUEST Request,
+    _In_reads_bytes_(Length) PVOID List,
+    _In_ ULONG Length,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    _SEH2_VOLATILE BOOLEAN Probed = FALSE;
+    ULONG ErrorOffset;
+    PVOID Buffer;
+
+    PAGED_CODE();
+    ASSERT(Request->Irp->AssociatedIrp.SystemBuffer == NULL);
+
+    if (Length == 0) return STATUS_SUCCESS;
+
+    Buffer = ExAllocatePoolWithQuotaTag(NonPagedPoolNx | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE, Length, TAG_IOBUF);
+    if (Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    _SEH2_TRY
+    {
+        if (Request->PreviousMode != KernelMode) ProbeForRead(List, Length, sizeof(ULONG));
+        Probed = TRUE;
+        RtlCopyMemory(Buffer, List, Length);
+
+        if (Request->PreviousMode != KernelMode)
+        {
+            Status = (Request->MajorFunction == IRP_MJ_SET_EA) ? IoCheckEaBufferValidity(Buffer, Length, &ErrorOffset) :
+                                                                 IoCheckQuotaBufferValidity(Buffer, Length, &ErrorOffset);
+            if (!NT_SUCCESS(Status))
+            {
+                IoStatusBlock->Status = Status;
+                IoStatusBlock->Information = ErrorOffset;
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+        if (Probed && Status == STATUS_ACCESS_VIOLATION) Status = STATUS_INVALID_USER_BUFFER;
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, TAG_IOBUF);
+        return Status;
+    }
+
+    Request->Irp->AssociatedIrp.SystemBuffer = Buffer;
+    Request->Irp->Flags |= IRP_DEALLOCATE_BUFFER;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 NtSetEaFile(
@@ -2504,7 +2616,6 @@ NtSetEaFile(
     IOP_REQUEST Request;
     NTSTATUS Status;
     PIRP Irp;
-    PMDL Mdl;
 
     PAGED_CODE();
 
@@ -2522,32 +2633,11 @@ NtSetEaFile(
 
     Request.StackPtr->Parameters.SetEa.Length = EaBufferSize;
 
-    Irp->UserBuffer = EaBuffer;
-
-    if (EaBufferSize != 0)
+    Status = IopCaptureInputList(&Request, EaBuffer, EaBufferSize, IoStatusBlock);
+    if (!NT_SUCCESS(Status))
     {
-        Mdl = IoAllocateMdl(EaBuffer, EaBufferSize, FALSE, TRUE, Irp);
-        if (Mdl == NULL)
-        {
-            IopAbortRequest(&Request);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-
-        _SEH2_TRY
-        {
-            MmProbeAndLockPages(Mdl, Request.PreviousMode, IoReadAccess);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
-
-        if (!NT_SUCCESS(Status))
-        {
-            IopAbortRequest(&Request);
-            return Status;
-        }
+        IopAbortRequest(&Request);
+        return Status;
     }
 
     return IopIssueRequest(&Request, IopOtherTransfer);
@@ -2637,7 +2727,6 @@ NtSetQuotaInformationFile(
     IOP_REQUEST Request;
     NTSTATUS Status;
     PIRP Irp;
-    PMDL Mdl;
 
     PAGED_CODE();
 
@@ -2655,32 +2744,11 @@ NtSetQuotaInformationFile(
 
     Request.StackPtr->Parameters.SetQuota.Length = BufferLength;
 
-    Irp->UserBuffer = Buffer;
-
-    if (BufferLength != 0)
+    Status = IopCaptureInputList(&Request, Buffer, BufferLength, IoStatusBlock);
+    if (!NT_SUCCESS(Status))
     {
-        Mdl = IoAllocateMdl(Buffer, BufferLength, FALSE, TRUE, Irp);
-        if (Mdl == NULL)
-        {
-            IopAbortRequest(&Request);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-
-        _SEH2_TRY
-        {
-            MmProbeAndLockPages(Mdl, Request.PreviousMode, IoReadAccess);
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
-
-        if (!NT_SUCCESS(Status))
-        {
-            IopAbortRequest(&Request);
-            return Status;
-        }
+        IopAbortRequest(&Request);
+        return Status;
     }
 
     return IopIssueRequest(&Request, IopOtherTransfer);

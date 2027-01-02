@@ -10,4 +10,4 @@ add_library(ksuser MODULE
 set_module_type(ksuser win32dll UNICODE)
 add_importlibs(ksuser msvcrt kernel32 ntdll)
 add_dependencies(ksuser xdk psdk)
-add_cd_file(TARGET ksuser DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET ksuser DESTINATION libernt/system32 FOR all)

@@ -900,7 +900,7 @@ SenseInfoInterpretByAdditionalSenseCode(
             if (IsVolumeMounted(DeviceExtension->DeviceObject))
             {
                 // Set bit to indicate that media may have changed and volume needs verification.
-                SET_FLAG(DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+                InterlockedOr((PLONG)&DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
 
                 *Status = STATUS_VERIFY_REQUIRED;
                 *Retry = FALSE;
@@ -935,7 +935,7 @@ SenseInfoInterpretByAdditionalSenseCode(
                     if (IsVolumeMounted(DeviceExtension->DeviceObject))
                     {
                         // Set bit to indicate that media may have changed and volume needs verification.
-                        SET_FLAG(DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+                        InterlockedOr((PLONG)&DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
 
                         *Status = STATUS_VERIFY_REQUIRED;
                         *Retry = FALSE;
@@ -974,7 +974,7 @@ SenseInfoInterpretByAdditionalSenseCode(
             if (IsVolumeMounted(DeviceExtension->DeviceObject))
             {
                 // Set bit to indicate that media may have changed and volume needs verification.
-                SET_FLAG(DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+                InterlockedOr((PLONG)&DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
 
                 *Status = STATUS_VERIFY_REQUIRED;
                 *Retry = FALSE;
@@ -1165,7 +1165,7 @@ SenseInfoInterpretBySenseKey(
             {
                 // Set bit to indicate that media may have changed
                 // and volume needs verification.
-                SET_FLAG(DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
+                InterlockedOr((PLONG)&DeviceExtension->DeviceObject->Flags, DO_VERIFY_VOLUME);
 
                 *Status = STATUS_VERIFY_REQUIRED;
                 *Retry = FALSE;

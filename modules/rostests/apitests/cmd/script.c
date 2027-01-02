@@ -383,6 +383,28 @@ static void test_digit_redirections(void)
     delete_file("digitredir.cmd");
 }
 
+static void test_numeric_for_modifiers(void)
+{
+    write_file("numeric.cmd",
+        "@echo off\r\n"
+        "for %%0 in (item.txt) do echo [%~nx0][%%~nx0]\r\n"
+        "for %%1 in (item.txt) do echo [%~nx1][%%~nx1]\r\n"
+        "for %%9 in (item.txt) do echo [%~nx9][%%~nx9]\r\n"
+        "shift /1\r\n"
+        "for %%0 in (item.txt) do echo [%~nx0][%%~nx0]\r\n"
+        "for %%1 in (item.txt) do echo [%~nx1][%%~nx1]\r\n"
+        "for %%9 in (item.txt) do echo [%~nx9][%%~nx9]\r\n");
+    check_cmd(__LINE__, "cmd /d /a /e:on /c numeric.cmd one.txt two.txt 3 4 5 6 7 8 nine.txt ten.txt",
+              NULL, 0,
+              "[numeric.cmd][item.txt]\r\n"
+              "[one.txt][item.txt]\r\n"
+              "[nine.txt][item.txt]\r\n"
+              "[numeric.cmd][item.txt]\r\n"
+              "[two.txt][item.txt]\r\n"
+              "[ten.txt][item.txt]\r\n", TRUE);
+    delete_file("numeric.cmd");
+}
+
 static void test_all_arguments(void)
 {
     write_file("bar.bat", "@echo [%*]\r\n");
@@ -562,6 +584,7 @@ static void test_external_help(void)
     {
         { "cmd /d /c xcopy /?", "cmd /d /c help xcopy" },
         { "cmd /d /c attrib /?", "cmd /d /c help AtTrIb" },
+        { "cmd /d /c label /?", "cmd /d /c help label" },
     };
     static char usage[16384], help[16384];
     unsigned int i;
@@ -583,6 +606,19 @@ static void test_external_help(void)
         ok(code == 1, "%s returned %lu\n", cases[i].help, code);
         ok(!strcmp(usage, help), "%s output differs from %s\n", cases[i].help, cases[i].usage);
     }
+}
+
+static void test_external_label(void)
+{
+    static char usage[16384], program[16384];
+    DWORD code = 0xdeadbeef, program_code = 0xbeefdead;
+
+    ok(run_cmd("cmd /d /c label /?", NULL, &code, usage, sizeof(usage)), "label failed with %lu\n", GetLastError());
+    ok(run_cmd("label.exe /?", NULL, &program_code, program, sizeof(program)), "label.exe failed with %lu\n",
+       GetLastError());
+    ok(code == program_code, "label returned %lu, label.exe %lu\n", code, program_code);
+    ok(usage[0] && !strcmp(usage, program), "label does not run label.exe\n");
+    check_cmd(__LINE__, "cmd /d /c \"set PATH=& label /?\"", NULL, 1, "", TRUE);
 }
 
 /* DIR takes a path that starts with two backslashes as it is, not as a path on the current drive */
@@ -962,6 +998,7 @@ START_TEST(script)
     test_set_filter_redirections();
     test_echo_on_noecho_chains();
     test_digit_redirections();
+    test_numeric_for_modifiers();
     test_all_arguments();
     test_syntax_errors();
     test_choice_options();
@@ -970,6 +1007,7 @@ START_TEST(script)
     test_redirection_before_block();
     test_for_f_code_page();
     test_external_help();
+    test_external_label();
     test_dir_double_backslash();
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();

@@ -506,7 +506,7 @@ typedef struct tagMENU
     ULONG cxMenu; /* Width of the whole menu */
     ULONG cyMenu; /* Height of the whole menu */
     ULONG cxTextAlign; /* Offset of text when items have both bitmaps and text */
-    struct _WND *spwndNotify; /* window receiving the messages for ownerdraw */
+    HWND hwndNotify; /* window receiving the messages for ownerdraw */
     PITEM rgItems; /* Array of menu items */
     struct tagMENULIST *pParentMenus; /* If this is SubMenu, list of parents. */
     DWORD dwContextHelpId;

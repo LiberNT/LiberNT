@@ -34,9 +34,10 @@ extern PKTIMER MasterTimer;
 
 CODE_SEG("INIT") NTSTATUS NTAPI InitTimerImpl(VOID);
 VOID NTAPI FreeTimerImpl(VOID);
-BOOL FASTCALL DestroyTimersForThread(PTHREADINFO pti);
-BOOL FASTCALL DestroyTimersForWindow(PTHREADINFO pti, PWND Window);
+BOOLEAN UserDestroyTimer(PVOID Object);
+BOOL FASTCALL DestroyTimersForWindow(PWND Window);
 BOOL FASTCALL IntKillTimer(PWND Window, UINT_PTR IDEvent, BOOL SystemTimer);
+BOOL FASTCALL IntGetTimerWindow(HWND hWnd, PWND *Window);
 UINT_PTR FASTCALL IntSetTimer(PWND Window, UINT_PTR IDEvent, UINT Elapse, TIMERPROC TimerFunc, INT Type);
 PTIMER FASTCALL FindSystemTimer(PMSG);
 BOOL FASTCALL ValidateTimerCallback(PTHREADINFO,LPARAM);

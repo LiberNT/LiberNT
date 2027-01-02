@@ -22,7 +22,10 @@ typedef struct _INTELWDT_DEVICE_EXTENSION
     PDEVICE_OBJECT LowerDevice;
     IO_REMOVE_LOCK RemoveLock;
     PIO_WORKITEM PowerWork;
+    PIO_WORKITEM WakeWork;
+    KMUTEX HardwareMutex;
     BOOLEAN Suspended;
+    volatile LONG RecheckOnWake;
     PULONG ControlPort;
     ULONG TimeoutSeconds;
     BOOLEAN Started;
@@ -138,7 +141,9 @@ IntelWdtConfigure(
     if (DeviceExtension->HardwareRunning)
     {
         IntelWdtPing(DeviceExtension);
-        Period = max(1000L, (LONG)DeviceExtension->TimeoutSeconds * 500L);
+        /* TOV is zero-based. Even the one-second timeout needs a half-period margin. */
+        Period = (LONG)DeviceExtension->TimeoutSeconds * 500L;
+        ASSERT(Period > 0 && (ULONG)Period < DeviceExtension->TimeoutSeconds * 1000UL);
         DueTime.QuadPart = -(LONGLONG)Period * 10000;
         InterlockedExchange(&DeviceExtension->TimerArmed, 1);
         KeSetTimerEx(&DeviceExtension->KeepaliveTimer, DueTime, Period, &DeviceExtension->KeepaliveDpc);
@@ -177,6 +182,19 @@ IntelWdtStartHardware(
 }
 
 static
+VOID
+IntelWdtStopHardware(
+    _Inout_ PINTELWDT_DEVICE_EXTENSION DeviceExtension)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KeWaitForSingleObject(&DeviceExtension->HardwareMutex, Executive, KernelMode, FALSE, NULL);
+    DeviceExtension->Started = FALSE;
+    IntelWdtStopKeepalive(DeviceExtension);
+    DeviceExtension->ControlPort = NULL;
+    KeReleaseMutex(&DeviceExtension->HardwareMutex, FALSE);
+}
+
+static
 NTSTATUS
 NTAPI
 IntelWdtPnp(
@@ -192,20 +210,18 @@ IntelWdtPnp(
         case IRP_MN_START_DEVICE:
             Status = IntelWdtForwardSynchronously(DeviceExtension, Irp);
             if (NT_SUCCESS(Status))
+            {
+                KeWaitForSingleObject(&DeviceExtension->HardwareMutex, Executive, KernelMode, FALSE, NULL);
                 Status = IntelWdtStartHardware(DeviceExtension, Stack->Parameters.StartDevice.AllocatedResourcesTranslated);
+                KeReleaseMutex(&DeviceExtension->HardwareMutex, FALSE);
+            }
             Irp->IoStatus.Status = Status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
             return Status;
 
         case IRP_MN_STOP_DEVICE:
-            DeviceExtension->Started = FALSE;
-            IntelWdtStopKeepalive(DeviceExtension);
-            DeviceExtension->ControlPort = NULL;
-            break;
-
         case IRP_MN_SURPRISE_REMOVAL:
-            DeviceExtension->Started = FALSE;
-            IntelWdtStopKeepalive(DeviceExtension);
+            IntelWdtStopHardware(DeviceExtension);
             break;
 
         case IRP_MN_REMOVE_DEVICE:
@@ -216,13 +232,13 @@ IntelWdtPnp(
                 IoCompleteRequest(Irp, IO_NO_INCREMENT);
                 return Status;
             }
-            DeviceExtension->Started = FALSE;
-            IntelWdtStopKeepalive(DeviceExtension);
+            IntelWdtStopHardware(DeviceExtension);
             IoReleaseRemoveLockAndWait(&DeviceExtension->RemoveLock, Irp);
             Status = IntelWdtForwardSynchronously(DeviceExtension, Irp);
             IoDetachDevice(DeviceExtension->LowerDevice);
             Irp->IoStatus.Status = Status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            IoFreeWorkItem(DeviceExtension->WakeWork);
             IoFreeWorkItem(DeviceExtension->PowerWork);
             IoDeleteDevice(DeviceObject);
             return Status;
@@ -255,6 +271,32 @@ IntelWdtSystemDone(
     IoReleaseRemoveLock(&Device->RemoveLock, Irp);
 }
 
+/* The system IRP keeps the remove lock until the retry or its completion. */
+static
+VOID
+NTAPI
+IntelWdtRetryWake(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PINTELWDT_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE State;
+    BOOLEAN Retry;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type == SystemPowerState);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking);
+    KeWaitForSingleObject(&Device->HardwareMutex, Executive, KernelMode, FALSE, NULL);
+    Retry = Device->Started && Device->ControlPort != NULL;
+    KeReleaseMutex(&Device->HardwareMutex, FALSE);
+
+    State.DeviceState = PowerDeviceD0;
+    if (Retry && PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, IntelWdtSystemDone, Irp, NULL) == STATUS_PENDING)
+        return;
+    IntelWdtSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
+
 static
 NTSTATUS
 NTAPI
@@ -271,8 +313,22 @@ IntelWdtSystemPassed(
     ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
     State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
     Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, IntelWdtSystemDone, Irp, NULL);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES && State.DeviceState == PowerDeviceD0)
+    {
+        PINTELWDT_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+
+        ASSERT(Device->WakeWork != NULL);
+        IoQueueWorkItem(Device->WakeWork, IntelWdtRetryWake, DelayedWorkQueue, Irp);
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
     if (Status != STATUS_PENDING)
+    {
+        PINTELWDT_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+
+        if (State.DeviceState == PowerDeviceD3)
+            InterlockedExchange(&Device->RecheckOnWake, 1);
         IntelWdtSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+    }
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
@@ -313,19 +369,30 @@ IntelWdtChangePower(
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     if (State.DeviceState != PowerDeviceD0)
     {
+        KeWaitForSingleObject(&Device->HardwareMutex, Executive, KernelMode, FALSE, NULL);
         IntelWdtStopKeepalive(Device);
         if (!Device->Suspended && Device->Started && Device->HardwareRunning)
             IntelWdtPing(Device);
         Device->Suspended = TRUE;
+        KeReleaseMutex(&Device->HardwareMutex, FALSE);
         PoSetPowerState(DeviceObject, DevicePowerState, State);
         PoCallDriver(Device->LowerDevice, Irp);
         return;
     }
     if (NT_SUCCESS(Irp->IoStatus.Status))
     {
-        if (Device->Suspended && Device->Started)
+        LONG Recheck;
+
+        KeWaitForSingleObject(&Device->HardwareMutex, Executive, KernelMode, FALSE, NULL);
+        Recheck = InterlockedExchange(&Device->RecheckOnWake, 0);
+
+        ASSERT(Recheck == 0 || Recheck == 1);
+        if (Recheck)
+            IntelWdtStopKeepalive(Device);
+        if ((Device->Suspended || Recheck) && Device->Started)
             IntelWdtConfigure(Device);
         Device->Suspended = FALSE;
+        KeReleaseMutex(&Device->HardwareMutex, FALSE);
         PoSetPowerState(DeviceObject, DevicePowerState, State);
     }
     PoStartNextPowerIrp(Irp);
@@ -390,6 +457,7 @@ IntelWdtAddDevice(
     DeviceExtension = DeviceObject->DeviceExtension;
     RtlZeroMemory(DeviceExtension, sizeof(*DeviceExtension));
     IoInitializeRemoveLock(&DeviceExtension->RemoveLock, INTELWDT_TAG, 0, 0);
+    KeInitializeMutex(&DeviceExtension->HardwareMutex, 0);
     KeInitializeTimerEx(&DeviceExtension->KeepaliveTimer, NotificationTimer);
     KeInitializeDpc(&DeviceExtension->KeepaliveDpc, IntelWdtKeepaliveDpc, DeviceExtension);
     Status = IoAttachDeviceToDeviceStackSafe(DeviceObject, PhysicalDeviceObject, &DeviceExtension->LowerDevice);
@@ -399,8 +467,12 @@ IntelWdtAddDevice(
         return Status;
     }
     DeviceExtension->PowerWork = IoAllocateWorkItem(DeviceObject);
-    if (!DeviceExtension->PowerWork)
+    if (DeviceExtension->PowerWork)
+        DeviceExtension->WakeWork = IoAllocateWorkItem(DeviceObject);
+    if (!DeviceExtension->WakeWork)
     {
+        if (DeviceExtension->PowerWork)
+            IoFreeWorkItem(DeviceExtension->PowerWork);
         IoDetachDevice(DeviceExtension->LowerDevice);
         IoDeleteDevice(DeviceObject);
         return STATUS_INSUFFICIENT_RESOURCES;

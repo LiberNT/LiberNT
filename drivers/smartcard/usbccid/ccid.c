@@ -737,7 +737,8 @@ CcidInterruptCompletion(
         DPRINT1("USBCCID: reader hardware error %02x\n", Message[3]);
     if (NT_SUCCESS(Irp->IoStatus.Status))
         Reader->InterruptFailures = 0;
-    else if (Irp->IoStatus.Status != STATUS_CANCELLED && Irp->IoStatus.Status != STATUS_DEVICE_NOT_CONNECTED)
+    else if (Irp->IoStatus.Status != STATUS_CANCELLED && Irp->IoStatus.Status != STATUS_DEVICE_NOT_CONNECTED &&
+             Irp->IoStatus.Status != STATUS_NO_SUCH_DEVICE)
     {
         DPRINT1("USBCCID: interrupt transfer failed %x\n", Irp->IoStatus.Status);
         Reader->InterruptFailures++;
@@ -770,7 +771,12 @@ CcidRestartInterrupt(
     if (Reader->InterruptFailures > CCID_INTERRUPT_RETRIES)
         Status = STATUS_IO_DEVICE_ERROR;
     else if (!InterlockedCompareExchange(&Reader->InterruptStopping, 1, 1))
+    {
         Status = CcidResetPipe(Reader, Reader->Interrupt);
+        /* A stop can arrive while the synchronous reset is in progress. */
+        if (NT_SUCCESS(Status) && InterlockedCompareExchange(&Reader->InterruptStopping, 1, 1))
+            Status = STATUS_CANCELLED;
+    }
     if (NT_SUCCESS(Status))
     {
         /* TODO: a card change lost with the failed transfer is only seen with the next one. */

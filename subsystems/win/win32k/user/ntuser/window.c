@@ -523,11 +523,7 @@ static void IntSendDestroyMsg(HWND hWnd)
    }
 
    /* If the window being destroyed is the current clipboard owner... */
-   if (ti->ppi->prpwinsta != NULL && Window == ti->ppi->prpwinsta->spwndClipOwner)
-   {
-       /* ... make it release the clipboard */
-       UserClipboardRelease(Window);
-   }
+   UserClipboardRelease(Window);
 
    if (ValidateHwndNoErr(hWnd) != Window) goto Cleanup;
 
@@ -723,9 +719,13 @@ LRESULT co_UserFreeWindow(PWND Window,
       ExFreePoolWithTag(Children, USERTAG_WINDOWLIST);
    }
 
+   /* The window of an ended thread gets no WM_NCDESTROY */
+   if (Window->fnid == FNID_MENU)
+      MenuFreePopup(Window);
+
    UserClipboardFreeWindow(Window);
 
-   DestroyTimersForWindow(ThreadData, Window);
+   DestroyTimersForWindow(Window);
 
    /* Unregister hot keys */
    UnregisterWindowHotKeys(Window);
@@ -816,12 +816,6 @@ LRESULT co_UserFreeWindow(PWND Window,
    if (Window->SystemMenu
         && (Menu = UserGetMenuObject(Window->SystemMenu)))
    {
-      PMENU Popup = Menu->cItems && Menu->rgItems ? Menu->rgItems[0].spSubMenu : NULL;
-
-      if (Menu->spwndNotify == Window)
-         Menu->spwndNotify = NULL;
-      if (Popup && Popup->spwndNotify == Window)
-         Popup->spwndNotify = NULL;
       IntDestroyMenuObject(Menu, TRUE);
       Window->SystemMenu = (HMENU)0;
    }
@@ -2231,7 +2225,7 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
 
    if (!pWnd)
    {
-      goto AllocError;
+      return NULL;
    }
 
    /* A thread that ends inside a creation callout releases the co-reference in its cleanup */
@@ -2310,31 +2304,15 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
 
    if (Class->spicn && !Class->spicnSm)
    {
-       HICON IconSmHandle = NULL;
-       if((Class->spicn->CURSORF_flags & (CURSORF_LRSHARED | CURSORF_FROMRESOURCE))
-               == (CURSORF_LRSHARED | CURSORF_FROMRESOURCE))
-       {
-           IconSmHandle = co_IntCopyImage(
-               UserHMGetHandle(Class->spicn),
-               IMAGE_ICON,
-               UserGetSystemMetrics( SM_CXSMICON ),
-               UserGetSystemMetrics( SM_CYSMICON ),
-               LR_COPYFROMRESOURCE);
-       }
-       if (!IconSmHandle)
-       {
-           /* Retry without copying from resource */
-           IconSmHandle = co_IntCopyImage(
-               UserHMGetHandle(Class->spicn),
-               IMAGE_ICON,
-               UserGetSystemMetrics( SM_CXSMICON ),
-               UserGetSystemMetrics( SM_CYSMICON ),
-               0);
-       }
+       PCURICON_OBJECT SmallIcon = co_IntCreateClassSmallIcon(Class->spicn);
 
-       if (IconSmHandle)
+       if (SmallIcon && Class->spicnSm)
        {
-           Class->spicnSm = UserGetCurIconObject(IconSmHandle);
+           IntReleaseClassSmallIcon(SmallIcon);
+       }
+       else if (SmallIcon)
+       {
+           Class->spicnSm = SmallIcon;
            Class->CSF_flags |= CSF_CACHEDSMICON;
        }
    }
@@ -2412,25 +2390,6 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
       }
    }
 
-   /* BugBoy Comments: if the window being created is a edit control, ATOM 0xCxxx,
-      then my testing shows that windows (2k and XP) creates a CallProc for it immediately
-      Dont understand why it does this. */
-   if (Class->atomClassName == gpsi->atomSysClass[ICLS_EDIT])
-   {
-      PCALLPROCDATA CallProc;
-      CallProc = CreateCallProc(pWnd->head.rpdesk, pWnd->lpfnWndProc, pWnd->Unicode , pWnd->head.pti->ppi);
-
-      if (!CallProc)
-      {
-         EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
-         ERR("Warning: Unable to create CallProc for edit control. Control may not operate correctly! hwnd %p\n", hWnd);
-      }
-      else
-      {
-         UserAddCallProcToClass(pWnd->pcls, CallProc);
-      }
-   }
-
    if (!(pWnd->style & (WS_CHILD | WS_POPUP)))
       pWnd->state |= WNDS_SENDSIZEMOVEMSGS;
 
@@ -2505,9 +2464,6 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
 
    return pWnd;
 
-AllocError:
-   ERR("IntCreateWindow Allocation Error.\n");
-   SetLastNtError(STATUS_INSUFFICIENT_RESOURCES);
 Error:
    if(pWnd)
    {
@@ -3725,7 +3681,6 @@ NtUserFindWindowEx(HWND hwndParent,
                if (!IntGetAtomFromStringOrAtom(&ClassName,
                                                &ClassAtom))
                {
-                   EngSetLastError(ERROR_CANNOT_FIND_WND_CLASS);
                    _SEH2_LEAVE;
                }
            }
@@ -4510,6 +4465,11 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
       return 0;
    }
 
+   if (!IntUipiCheckChange(Window->head.pti->ppi, Window))
+   {
+      return 0;
+   }
+
    UserRefObjectCo(Window, &Ref);
 
    if ((INT)Index >= 0)
@@ -4886,6 +4846,11 @@ NtUserSetWindowWord(HWND hWnd, INT Index, WORD NewValue)
       goto Exit; // Return 0
    }
 
+   if (!IntUipiCheckChange(Window->head.pti->ppi, Window))
+   {
+      goto Exit; // Return 0
+   }
+
    if (Index == GWLP_USERDATA)
    {
       Ret = LOWORD(Window->dwUserData);
@@ -5230,6 +5195,12 @@ NtUserDefSetText(HWND hWnd, PLARGE_STRING WindowText)
    UserEnterExclusive();
 
    if(!(Wnd = UserGetWindowObject(hWnd)))
+   {
+      UserLeave();
+      return FALSE;
+   }
+
+   if (!IntUipiCheckChange(Wnd->head.pti->ppi, Wnd))
    {
       UserLeave();
       return FALSE;
@@ -5602,8 +5573,7 @@ UserCaptureAffinityRegion(
     pdc = DC_LockDc(hdcSrc);
     if (pdc == NULL)
         return NULL;
-    Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
-             pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
+    Screen = DC_bIsScreen(pdc);
     Direct = (pdc->dctype == DCTYPE_DIRECT);
     DC_UnlockDc(pdc);
     if (!Screen)

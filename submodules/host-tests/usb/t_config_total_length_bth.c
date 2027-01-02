@@ -10,7 +10,7 @@
 #include <hostrt.h>
 #include <stdlib.h>
 
-static BOOLEAN Awake, Passed, FailWake, FailIssue;
+static BOOLEAN Awake, Passed, FailWake, FailFirstWake, FailIssue;
 static ULONG Requests, Accesses;
 
 #define CcidPower CcidCardPower
@@ -79,7 +79,7 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Object, UCHAR Minor, POWER_STATE
 
     Requests++;
     HOST_CHECK(Passed && Minor == IRP_MN_SET_POWER && !Out);
-    if (FailIssue)
+    if (FailIssue || (FailFirstWake && Requests == 1))
         return STATUS_INSUFFICIENT_RESOURCES;
     Irp = Packet(Object, IRP_MJ_POWER);
     Stack = IoGetCurrentIrpStackLocation(Irp);
@@ -109,9 +109,13 @@ static void SystemSet(PDEVICE_OBJECT Object, SYSTEM_POWER_STATE State)
     CcidPower(Object, Irp);
     HostIrql = PASSIVE_LEVEL;
     HostRunWorkItems();
-    HOST_CHECK(Passed && Requests == 1);
+    ULONG Expected = State == PowerSystemWorking && (FailFirstWake || FailIssue) ? 2 : 1;
+    HOST_CHECK(Passed && Requests == Expected);
     HOST_CHECK(Irp->CurrentLocation == 3 && Irp->IoStatus.Status == STATUS_SUCCESS);
-    HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
+    if (State == PowerSystemSleeping3 && FailIssue)
+        HOST_CHECK(Awake); /* The bus never received D3. */
+    else
+        HOST_CHECK(Awake == (State == PowerSystemWorking && !FailIssue && !FailWake));
     Awake = State == PowerSystemWorking && !FailIssue && !FailWake;
     free(Irp);
 }
@@ -221,6 +225,33 @@ static void Cycle(ULONG Flags)
     SystemSet(Object, PowerSystemWorking);
     HOST_CHECK(Poll && Polls == 3);
     free(Held);
+
+    /* Allocation failure must not leave the poll or a command on a sleeping bus. */
+    FailIssue = TRUE;
+    SystemSet(Object, PowerSystemSleeping3);
+    FailIssue = FALSE;
+    HOST_CHECK(!Poll);
+    First = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    HOST_CHECK(CcidDeviceControl(Object, First) == STATUS_PENDING);
+    HOST_CHECK(Accesses == 1 && First->CurrentLocation == 2);
+    SystemSet(Object, PowerSystemWorking);
+    HOST_CHECK(Poll && Polls == 4 && Accesses == 2);
+    HOST_CHECK(First->CurrentLocation == 3 && First->IoStatus.Status == STATUS_SUCCESS);
+    free(First);
+
+    SystemSet(Object, PowerSystemSleeping3);
+    First = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    HOST_CHECK(CcidDeviceControl(Object, First) == STATUS_PENDING);
+    FailFirstWake = TRUE;
+    SystemSet(Object, PowerSystemWorking);
+    FailFirstWake = FALSE;
+    HOST_CHECK(First->CurrentLocation == 3 && First->IoStatus.Status == STATUS_SUCCESS);
+    HOST_CHECK(Poll && Polls == 5 && Accesses == 3 && !HostQueuedWorkItems());
+    free(First);
+    First = Packet(Object, IRP_MJ_DEVICE_CONTROL);
+    HOST_CHECK(CcidDeviceControl(Object, First) == STATUS_SUCCESS);
+    HOST_CHECK(First->CurrentLocation == 3 && First->IoStatus.Status == STATUS_SUCCESS && Accesses == 4);
+    free(First);
     HOST_CHECK(Device->RemoveLock.Common.IoCount == 1);
     PIRP Irp = Packet(Object, IRP_MJ_PNP);
     IoGetCurrentIrpStackLocation(Irp)->MinorFunction = IRP_MN_REMOVE_DEVICE;
@@ -289,18 +320,32 @@ static void FailedPoll(void)
 
     if (Poll)
     {
+        ULONG BeforeStop = Polls;
+        ULONG BeforeResume;
+        ULONG i;
+
         StopInReset = TRUE;
         FinishPoll(Reader, STATUS_UNSUCCESSFUL, 0);
         StopInReset = FALSE;
         HOST_CHECK(Resets == 2 && !Poll && KeReadStateEvent(&Reader->InterruptStopped));
+        HOST_CHECK_MSG(Polls == BeforeStop, "stop during reset submitted another poll (%lu to %lu)", (unsigned long)BeforeStop, (unsigned long)Polls);
+        BeforeResume = Polls;
         CcidResumeReader(Reader);
         HOST_CHECK(Poll != NULL);
-        Polls = 0;
-        FinishPoll(Reader, STATUS_DEVICE_NOT_CONNECTED, 0);
-        HOST_CHECK_MSG(Resets == 2, "a reader that is gone gets a request to reset its pipe");
-        HOST_CHECK(!Polls && !Poll && KeReadStateEvent(&Reader->InterruptStopped));
-        CcidPauseReader(Reader);
-        CcidResumeReader(Reader);
+        HOST_CHECK(Polls == BeforeResume + 1);
+        HOST_CHECK(!KeReadStateEvent(&Reader->InterruptStopped));
+        /* The second one also comes while the USB controller sleeps, so the reader has to go on afterwards */
+        for (i = 0; i < 2; i++)
+        {
+            Resets = Polls = 0;
+            FinishPoll(Reader, i ? STATUS_NO_SUCH_DEVICE : STATUS_DEVICE_NOT_CONNECTED, 0);
+            HOST_CHECK_MSG(!Resets, "a reader that is gone gets a request to reset its pipe");
+            HOST_CHECK(!Polls && !Poll && KeReadStateEvent(&Reader->InterruptStopped));
+            CcidPauseReader(Reader);
+            Polls = 0;
+            CcidResumeReader(Reader);
+            HOST_CHECK(Polls == 1 && Poll && !KeReadStateEvent(&Reader->InterruptStopped));
+        }
         Resets = Polls = 0;
         ResetStatus = STATUS_UNSUCCESSFUL;
         FinishPoll(Reader, STATUS_UNSUCCESSFUL, 0);
@@ -311,7 +356,7 @@ static void FailedPoll(void)
         Resets = 0;
         for (Polls = 0; Poll && Polls < 20;)
             FinishPoll(Reader, STATUS_UNSUCCESSFUL, 0);
-        HOST_CHECK_MSG(Resets == 3 && !Poll, "a pipe that fails every time is reset %lu times", Resets);
+        HOST_CHECK_MSG(Resets == 3 && !Poll, "a pipe that fails every time is reset %lu times", (unsigned long)Resets);
         HOST_CHECK(KeReadStateEvent(&Reader->InterruptStopped));
     }
     CcidPauseReader(Reader);

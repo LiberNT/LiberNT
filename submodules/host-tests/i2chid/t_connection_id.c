@@ -118,14 +118,8 @@ typedef struct _CM_RESOURCE_LIST { ULONG Count; CM_FULL_RESOURCE_DESCRIPTOR List
 #include "i2chid_hub_names.h"
 #include "i2chid_hub_ids.h"
 
-static unsigned Checks, Failures;
 static const char *Scenario;
-#define CHECK(e, ...) do { \
-    Checks++; \
-    if (!(e)) { Failures++; printf("[%s] line %d: check failed: %s: ", Scenario, __LINE__, #e); printf(__VA_ARGS__); putchar('\n'); } \
-} while (0)
-
-/* --------------------------------------------------------------- the environment stubs ----------------------------- */
+#define CHECK(e, Format, ...) HOST_CHECK_MSG(e, "[%s] " Format, Scenario, ##__VA_ARGS__)
 
 static volatile LONGLONG LbpConnectionId;
 #define InterlockedIncrement64(p) __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST)
@@ -137,90 +131,17 @@ static void Wide(WCHAR *Dst, const char *Src)
     *Dst = 0;
 }
 
-static void RtlInitUnicodeString(PUNICODE_STRING String, const WCHAR *Content)
+void
+AcpiOsFree(void *Memory)
 {
-    size_t Chars = 0;
-
-    while (Content[Chars]) Chars++;
-    String->Length = (USHORT)(Chars * sizeof(WCHAR));
-    String->MaximumLength = (USHORT)((Chars + 1) * sizeof(WCHAR));
-    String->Buffer = (PWCHAR)Content;
+    free(Memory);
+    FreedPaths++;
 }
 
-/* RtlStringCbPrintfW for the conversions this chain uses, and no more: an unhandled one stops the run rather than
-   answering a question the driver did not ask. The Windows long is 32 bits, so %lx takes the ULONG as an unsigned int,
-   not as the host's 64 bit long. */
-static NTSTATUS RtlStringCbPrintfW(WCHAR *Buffer, size_t SizeInBytes, const WCHAR *Format, ...)
+static void Wide(WCHAR *Dst, const char *Src)
 {
-    WCHAR Out[128];
-    size_t Length = 0, Room = SizeInBytes / sizeof(WCHAR);
-    va_list Arguments;
-    const WCHAR *f;
-
-    va_start(Arguments, Format);
-    for (f = Format; *f; f++)
-    {
-        int Zero = 0, Width = 0;
-
-        if (*f != L'%')
-        {
-            if (Length + 1 > Room) goto small;
-            Out[Length++] = *f;
-            continue;
-        }
-        f++;
-        if (*f == L'%')
-        {
-            if (Length + 1 > Room) goto small;
-            Out[Length++] = L'%';
-            continue;
-        }
-        while (*f == L'0') { Zero = 1; f++; }
-        while (*f >= L'1' && *f <= L'9') Width = Width * 10 + (*f++ - L'0');
-        if (f[0] == L'l' && f[1] == L's')
-        {
-            const WCHAR *s = va_arg(Arguments, const WCHAR *);
-
-            while (*s)
-            {
-                if (Length + 1 > Room) goto small;
-                Out[Length++] = *s++;
-            }
-            f++;
-            continue;
-        }
-        if (f[0] == L'l' && f[1] == L'x')
-        {
-            unsigned Value = va_arg(Arguments, unsigned);
-            WCHAR Digits[16];
-            int Count = 0;
-
-            f++;
-            do
-            {
-                unsigned Digit = Value & 0xF;
-
-                Digits[Count++] = (WCHAR)(Digit < 10 ? L'0' + Digit : L'a' + Digit - 10);
-                Value >>= 4;
-            }
-            while (Value);
-            while (Count < Width) Digits[Count++] = Zero ? L'0' : L' ';
-            if (Length + (size_t)Count + 1 > Room) goto small;
-            while (Count) Out[Length++] = Digits[--Count];
-            continue;
-        }
-        printf("RtlStringCbPrintfW was handed the conversion '%c', which this test does not implement\n", (int)*f);
-        exit(2);
-    }
-    if (Length + 1 > Room) goto small;
-    Out[Length] = 0;
-    memcpy(Buffer, Out, (Length + 1) * sizeof(WCHAR));
-    va_end(Arguments);
-    return STATUS_SUCCESS;
-
-small:
-    va_end(Arguments);
-    return STATUS_BUFFER_TOO_SMALL;
+    while (*Src) *Dst++ = (WCHAR)(unsigned char)*Src++;
+    *Dst = 0;
 }
 
 /* The hub object HID over I2C resolves. IoGetDeviceObjectPointer is handed a name on the caller's stack, so the
@@ -233,17 +154,14 @@ static NTSTATUS HubLookupStatus = STATUS_SUCCESS;
 static FILE_OBJECT HubFile;
 static DEVICE_OBJECT HubDevice;
 
-static NTSTATUS IoGetDeviceObjectPointer(PUNICODE_STRING Name, ULONG Access, PFILE_OBJECT *FileObject,
-                                         PDEVICE_OBJECT *DeviceObject)
+NTSTATUS NTAPI
+IoGetDeviceObjectPointer(PUNICODE_STRING Name, ACCESS_MASK Access, PFILE_OBJECT *FileObject, PDEVICE_OBJECT *DeviceObject)
 {
     HubLookups++;
     HubAccess = Access;
     if (!NT_SUCCESS(HubLookupStatus)) return HubLookupStatus;
     if (Name->Length >= sizeof(HubPathChars))
-    {
-        printf("the hub path the driver built does not fit the copy buffer\n");
-        exit(2);
-    }
+        HostFail("the hub path the driver built does not fit the copy buffer");
     memcpy(HubPathChars, Name->Buffer, Name->Length);
     HubPath.Buffer = HubPathChars;
     HubPath.Length = Name->Length;
@@ -279,8 +197,7 @@ static size_t HubPathOf(ULONGLONG Id, WCHAR *Dst)
     return Length;
 }
 
-/* Whether the characters of Text, NUL excluded, are the leading characters of Captured. Wide string helpers from the
-   C library cannot be used here: -fshort-wchar makes WCHAR two bytes while glibc wants four. */
+/* Whether the characters of Text, NUL excluded, are the leading characters of Captured */
 static int WideStartsWith(const WCHAR *Captured, const WCHAR *Text)
 {
     for (; *Text; Text++, Captured++)
@@ -385,7 +302,7 @@ int main(void)
     size_t Chars;
 
     Scenario = "the widths the shared names are sized from";
-    CHECK(sizeof(WCHAR) == 2, "WCHAR is %u bytes, this suite needs -fshort-wchar", (unsigned)sizeof(WCHAR));
+    CHECK(sizeof(WCHAR) == 2, "WCHAR is %u bytes", (unsigned)sizeof(WCHAR));
     CHECK(RESOURCE_HUB_CONNECTION_FILE_SIZE == 34, "connection file size %u", (unsigned)RESOURCE_HUB_CONNECTION_FILE_SIZE);
     CHECK(RESOURCE_HUB_CONNECTION_FILE_CHARS == 17, "connection file chars %u", (unsigned)RESOURCE_HUB_CONNECTION_FILE_CHARS);
     CHECK(sizeof(RESOURCE_HUB_DEVICE_NAME_PREFIX) / sizeof(WCHAR) - 1 == 21, "prefix chars %u",
@@ -583,7 +500,7 @@ int main(void)
         WCHAR Tight[RESOURCE_HUB_PATH_CHARS - 1];
 
         CHECK(RtlStringCbPrintfW(Tight, sizeof(Tight), L"%ls%08lx%08lx", RESOURCE_HUB_DEVICE_NAME_PREFIX,
-                                 (ULONG)(Id >> 32), (ULONG)Id) == STATUS_BUFFER_TOO_SMALL,
+                                 (ULONG)(Id >> 32), (ULONG)Id) == STATUS_BUFFER_OVERFLOW,
               "a buffer one character short was accepted");
         CHECK(RtlStringCbPrintfW(HubPathChars, sizeof(HubPathChars), L"%ls%08lx%08lx", RESOURCE_HUB_DEVICE_NAME_PREFIX,
                                  (ULONG)(Id >> 32), (ULONG)Id) == STATUS_SUCCESS, "the size the driver uses was refused");
@@ -591,6 +508,5 @@ int main(void)
               "this test and the driver do not render the same name");
     }
 
-    printf("%u checks, %u failures\n", Checks, Failures);
-    return Failures != 0;
+    return HOST_CHECK_DONE();
 }

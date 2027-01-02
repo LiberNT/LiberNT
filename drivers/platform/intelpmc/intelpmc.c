@@ -81,6 +81,8 @@ typedef struct _INTELPMC_DEVICE_EXTENSION
     PDEVICE_OBJECT LowerDevice;
     IO_REMOVE_LOCK RemoveLock;
     PIO_WORKITEM PowerWork;
+    PIO_WORKITEM SystemPowerWork;
+    KMUTEX SleepMutex;
     BOOLEAN Suspended;
     UNICODE_STRING InterfaceName;
     KSPIN_LOCK RegisterLock;
@@ -389,8 +391,19 @@ IntelPmcPrepareSleep(
 {
     KIRQL OldIrql;
 
-    if (!DeviceExtension->Started || !DeviceExtension->RegisterBase || InterlockedCompareExchange(&DeviceExtension->SleepPrepared, 1, 0) != 0)
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    /* Serialize the processor callbacks and register snapshot with stop. */
+    KeWaitForSingleObject(&DeviceExtension->SleepMutex, Executive, KernelMode, FALSE, NULL);
+    KeAcquireSpinLock(&DeviceExtension->RegisterLock, &OldIrql);
+    if (!DeviceExtension->Started || !DeviceExtension->RegisterBase ||
+        InterlockedCompareExchange(&DeviceExtension->SleepPrepared, 1, 0) != 0)
+    {
+        KeReleaseSpinLock(&DeviceExtension->RegisterLock, OldIrql);
+        KeReleaseMutex(&DeviceExtension->SleepMutex, FALSE);
         return;
+    }
+    DeviceExtension->Suspended = TRUE;
+    KeReleaseSpinLock(&DeviceExtension->RegisterLock, OldIrql);
     RtlZeroMemory(DeviceExtension->SavedCStateValid, sizeof(DeviceExtension->SavedCStateValid));
     KeIpiGenericCall(IntelPmcDisableC1AutoDemote, (ULONG_PTR)DeviceExtension);
     KeAcquireSpinLock(&DeviceExtension->RegisterLock, &OldIrql);
@@ -398,6 +411,7 @@ IntelPmcPrepareSleep(
     DeviceExtension->SleepResidency = IntelPmcReadUlong(DeviceExtension, INTELPMC_SLP_S0_OFFSET);
     IntelPmcWriteUlong(DeviceExtension, INTELPMC_LTR_IGNORE_OFFSET, DeviceExtension->SavedLtrIgnore | INTELPMC_LTR_IGNORE_GBE);
     KeReleaseSpinLock(&DeviceExtension->RegisterLock, OldIrql);
+    KeReleaseMutex(&DeviceExtension->SleepMutex, FALSE);
     DPRINT1("INTELPMC: prepared S0ix on %lu processors, SLP_S0=%lu\n", DeviceExtension->ActiveProcessors, DeviceExtension->SleepResidency);
 }
 
@@ -409,19 +423,18 @@ IntelPmcRestoreSleep(
     ULONG Residency;
     KIRQL OldIrql;
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     if (InterlockedCompareExchange(&DeviceExtension->SleepPrepared, 0, 1) != 1)
         return;
-    if (DeviceExtension->RegisterBase)
+
+    KeAcquireSpinLock(&DeviceExtension->RegisterLock, &OldIrql);
+    Residency = DeviceExtension->SleepResidency;
+    if (DeviceExtension->Started && DeviceExtension->RegisterBase)
     {
-        KeAcquireSpinLock(&DeviceExtension->RegisterLock, &OldIrql);
         IntelPmcWriteUlong(DeviceExtension, INTELPMC_LTR_IGNORE_OFFSET, DeviceExtension->SavedLtrIgnore);
         Residency = IntelPmcReadUlong(DeviceExtension, INTELPMC_SLP_S0_OFFSET);
-        KeReleaseSpinLock(&DeviceExtension->RegisterLock, OldIrql);
     }
-    else
-    {
-        Residency = DeviceExtension->SleepResidency;
-    }
+    KeReleaseSpinLock(&DeviceExtension->RegisterLock, OldIrql);
     KeIpiGenericCall(IntelPmcRestoreC1AutoDemote, (ULONG_PTR)DeviceExtension);
     DPRINT1("INTELPMC: resumed SMP policy, SLP_S0 delta=%lu ticks\n", Residency - DeviceExtension->SleepResidency);
 }
@@ -446,7 +459,7 @@ IntelPmcQueryInformation(
     if (InterlockedCompareExchange(&DeviceExtension->SleepPrepared, 0, 0))
         Information->Flags |= INTELPMC_FLAG_SLEEP_PREPARED;
     KeAcquireSpinLock(&DeviceExtension->RegisterLock, &OldIrql);
-    if (DeviceExtension->Suspended)
+    if (!DeviceExtension->Started || DeviceExtension->Suspended)
     {
         KeReleaseSpinLock(&DeviceExtension->RegisterLock, OldIrql);
         return STATUS_DEVICE_NOT_READY;
@@ -511,16 +524,30 @@ IntelPmcStartHardware(
 
 static
 VOID
-IntelPmcStopHardware(
+IntelPmcDisableInterface(
     _Inout_ PINTELPMC_DEVICE_EXTENSION DeviceExtension)
 {
+    KIRQL OldIrql;
+
+    KeWaitForSingleObject(&DeviceExtension->SleepMutex, Executive, KernelMode, FALSE, NULL);
+    KeAcquireSpinLock(&DeviceExtension->RegisterLock, &OldIrql);
     DeviceExtension->Started = FALSE;
+    KeReleaseSpinLock(&DeviceExtension->RegisterLock, OldIrql);
+    IntelPmcRestoreSleep(DeviceExtension);
+    KeReleaseMutex(&DeviceExtension->SleepMutex, FALSE);
     if (DeviceExtension->RegisterBase &&
         !NT_SUCCESS(IoSetDeviceInterfaceState(&DeviceExtension->InterfaceName, FALSE)))
     {
         DPRINT1("IoSetDeviceInterfaceState(%wZ) failed\n", &DeviceExtension->InterfaceName);
     }
-    IntelPmcRestoreSleep(DeviceExtension);
+}
+
+static
+VOID
+IntelPmcStopHardware(
+    _Inout_ PINTELPMC_DEVICE_EXTENSION DeviceExtension)
+{
+    IntelPmcDisableInterface(DeviceExtension);
     if (DeviceExtension->RegisterBase)
     {
         MmUnmapIoSpace(DeviceExtension->RegisterBase, INTELPMC_LENGTH);
@@ -607,10 +634,7 @@ IntelPmcPnp(
             break;
 
         case IRP_MN_SURPRISE_REMOVAL:
-            DeviceExtension->Started = FALSE;
-            if (!NT_SUCCESS(IoSetDeviceInterfaceState(&DeviceExtension->InterfaceName, FALSE)))
-                DPRINT1("IoSetDeviceInterfaceState(%wZ) failed\n", &DeviceExtension->InterfaceName);
-            IntelPmcRestoreSleep(DeviceExtension);
+            IntelPmcDisableInterface(DeviceExtension);
             break;
 
         case IRP_MN_REMOVE_DEVICE:
@@ -628,6 +652,7 @@ IntelPmcPnp(
             RtlFreeUnicodeString(&DeviceExtension->InterfaceName);
             Irp->IoStatus.Status = Status;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            IoFreeWorkItem(DeviceExtension->SystemPowerWork);
             IoFreeWorkItem(DeviceExtension->PowerWork);
             IoDeleteDevice(DeviceObject);
             return Status;
@@ -660,6 +685,40 @@ IntelPmcSystemDone(
     IoReleaseRemoveLock(&Device->RemoveLock, Irp);
 }
 
+/* The system IRP keeps the remove lock through local sleep preparation or a wake retry. */
+static
+VOID
+NTAPI
+IntelPmcMissedPower(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PINTELPMC_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE State;
+    BOOLEAN Retry;
+    KIRQL Irql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.Type == SystemPowerState);
+    if (IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState != PowerSystemWorking)
+    {
+        State.DeviceState = PowerDeviceD3;
+        IntelPmcPrepareSleep(Device);
+        IntelPmcSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+        return;
+    }
+
+    KeAcquireSpinLock(&Device->RegisterLock, &Irql);
+    Retry = Device->Started && Device->RegisterBase != NULL;
+    KeReleaseSpinLock(&Device->RegisterLock, Irql);
+
+    State.DeviceState = PowerDeviceD0;
+    if (Retry && PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, IntelPmcSystemDone, Irp, NULL) == STATUS_PENDING)
+        return;
+    IntelPmcSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
+
 static
 NTSTATUS
 NTAPI
@@ -676,6 +735,14 @@ IntelPmcSystemPassed(
     ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
     State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
     Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, IntelPmcSystemDone, Irp, NULL);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+    {
+        PINTELPMC_DEVICE_EXTENSION Device = DeviceObject->DeviceExtension;
+
+        ASSERT(Device->SystemPowerWork != NULL);
+        IoQueueWorkItem(Device->SystemPowerWork, IntelPmcMissedPower, DelayedWorkQueue, Irp);
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
     if (Status != STATUS_PENDING)
         IntelPmcSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
     return STATUS_MORE_PROCESSING_REQUIRED;
@@ -718,10 +785,6 @@ IntelPmcChangePower(
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     if (State.DeviceState != PowerDeviceD0)
     {
-        KIRQL Irql;
-        KeAcquireSpinLock(&Device->RegisterLock, &Irql);
-        Device->Suspended = TRUE;
-        KeReleaseSpinLock(&Device->RegisterLock, Irql);
         IntelPmcPrepareSleep(Device);
         PoSetPowerState(DeviceObject, DevicePowerState, State);
         PoCallDriver(Device->LowerDevice, Irp);
@@ -730,10 +793,12 @@ IntelPmcChangePower(
     if (NT_SUCCESS(Irp->IoStatus.Status))
     {
         KIRQL Irql;
+        KeWaitForSingleObject(&Device->SleepMutex, Executive, KernelMode, FALSE, NULL);
         IntelPmcRestoreSleep(Device);
         KeAcquireSpinLock(&Device->RegisterLock, &Irql);
         Device->Suspended = FALSE;
         KeReleaseSpinLock(&Device->RegisterLock, Irql);
+        KeReleaseMutex(&Device->SleepMutex, FALSE);
         PoSetPowerState(DeviceObject, DevicePowerState, State);
     }
     PoStartNextPowerIrp(Irp);
@@ -814,6 +879,7 @@ IntelPmcAddDevice(
     DeviceExtension->PhysicalDevice = PhysicalDeviceObject;
     IoInitializeRemoveLock(&DeviceExtension->RemoveLock, INTELPMC_TAG, 0, 0);
     KeInitializeSpinLock(&DeviceExtension->RegisterLock);
+    KeInitializeMutex(&DeviceExtension->SleepMutex, 0);
     Status = IoRegisterDeviceInterface(PhysicalDeviceObject, &GUID_DEVINTERFACE_REACTOS_INTEL_PMC, NULL, &DeviceExtension->InterfaceName);
     if (!NT_SUCCESS(Status))
     {
@@ -828,8 +894,12 @@ IntelPmcAddDevice(
         return Status;
     }
     DeviceExtension->PowerWork = IoAllocateWorkItem(DeviceObject);
-    if (!DeviceExtension->PowerWork)
+    if (DeviceExtension->PowerWork)
+        DeviceExtension->SystemPowerWork = IoAllocateWorkItem(DeviceObject);
+    if (!DeviceExtension->SystemPowerWork)
     {
+        if (DeviceExtension->PowerWork)
+            IoFreeWorkItem(DeviceExtension->PowerWork);
         IoDetachDevice(DeviceExtension->LowerDevice);
         RtlFreeUnicodeString(&DeviceExtension->InterfaceName);
         IoDeleteDevice(DeviceObject);

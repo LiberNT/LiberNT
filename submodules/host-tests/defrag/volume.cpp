@@ -5,18 +5,85 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "volume.h"
-
-#include <ntfs_linux.h>
-#include <ntfsformat.h>
-
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-
 #include <string>
 #include <vector>
+#define WIN32_NO_STATUS
+#include "volume.h"
+#include <ndk/rtlfuncs.h>
+
+/* The host has no process block; the heap below ignores its handle */
+#undef RtlGetProcessHeap
+#define RtlGetProcessHeap() ((PVOID)1)
+#include "sdk/lib/fslib/ntfslib_new/env/um/um.cpp"
+#include <ntfslib_new.h>
+#include <ntfsformat.h>
+#include <hostcheck.h>
+
+#include <fcntl.h>
+#include <sys/types.h>
+
+extern "C"
+{
+int close(int);
+ssize_t pread(int, void *, size_t, off_t);
+ssize_t pwrite(int, const void *, size_t, off_t);
+
+PVOID NTAPI RtlAllocateHeap(PVOID Heap, ULONG Flags, SIZE_T Size) { return malloc(Size); }
+LOGICAL NTAPI RtlFreeHeap(PVOID Heap, ULONG Flags, PVOID Block) { free(Block); return TRUE; }
+NTSTATUS NTAPI NtYieldExecution(VOID) { return STATUS_NO_YIELD_PERFORMED; }
+NTSTATUS NTAPI LdrGetDllHandle(PWSTR Path, PULONG Characteristics, PUNICODE_STRING Name, PVOID *Base) { return STATUS_DLL_NOT_FOUND; }
+
+NTSTATUS NTAPI NtQuerySystemTime(PLARGE_INTEGER Time)
+{
+    Time->QuadPart = 134000000000000000LL;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI
+NtDeviceIoControlFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE Apc, PVOID ApcContext, PIO_STATUS_BLOCK IoStatus,
+                      ULONG Code, PVOID Input, ULONG InputLength, PVOID Output, ULONG OutputLength)
+{
+    HOST_CHECK(Code == IOCTL_DISK_GET_DRIVE_GEOMETRY && OutputLength == sizeof(DISK_GEOMETRY));
+    RtlZeroMemory(Output, OutputLength);
+    static_cast<PDISK_GEOMETRY>(Output)->BytesPerSector = 512;
+    return IoStatus->Status = STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI
+NtReadFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE Apc, PVOID ApcContext, PIO_STATUS_BLOCK IoStatus, PVOID Buffer,
+           ULONG Length, PLARGE_INTEGER Offset, PULONG Key)
+{
+    ssize_t Done = pread((int)(LONG_PTR)File, Buffer, Length, Offset->QuadPart);
+
+    HOST_CHECK(!((Offset->QuadPart | Length) & 511));
+    IoStatus->Information = Done < 0 ? 0 : Done;
+    return IoStatus->Status = Done < 0 ? STATUS_UNEXPECTED_IO_ERROR : STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI
+NtWriteFile(HANDLE File, HANDLE Event, PIO_APC_ROUTINE Apc, PVOID ApcContext, PIO_STATUS_BLOCK IoStatus, PVOID Buffer,
+            ULONG Length, PLARGE_INTEGER Offset, PULONG Key)
+{
+    ssize_t Done = pwrite((int)(LONG_PTR)File, Buffer, Length, Offset->QuadPart);
+
+    HOST_CHECK(!((Offset->QuadPart | Length) & 511));
+    IoStatus->Information = Done < 0 ? 0 : Done;
+    return IoStatus->Status = Done < 0 ? STATUS_UNEXPECTED_IO_ERROR : STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI NtFlushBuffersFile(HANDLE File, PIO_STATUS_BLOCK IoStatus) { return IoStatus->Status = STATUS_SUCCESS; }
+}
+
+/* The library replaces operator delete for the whole program, the containers below included */
+void *
+operator new(size_t Size)
+{
+    void *Block = RtlAllocateHeap(RtlGetProcessHeap(), 0, Size ? Size : 1);
+
+    if (!Block)
+        abort();
+    return Block;
+}
 
 static PNtfsVolume Volume;
 
@@ -251,7 +318,7 @@ VolumeOpen(const char *Image, DEFRAG_BACKEND *Backend)
     ULONG BytesPerSector;
 
     *Backend = { NULL, QueryGeometry, ReadBitmap, Enumerate, Open, GetExtents, Move, Close, Progress };
-    if (!NT_SUCCESS(NtfsDiskInitializeLinuxWritable(Image, &BytesPerSector)))
+    if (!NT_SUCCESS(NtfsDiskInitializeUm((HANDLE)(LONG_PTR)open(Image, O_RDWR), &BytesPerSector)))
         return FALSE;
     NtfsSetReadOnlyMode(FALSE);
     return NT_SUCCESS(NtfsProbePartitionAndOpenVolume(BytesPerSector, &Volume));
@@ -262,7 +329,7 @@ VolumeClose(VOID)
 {
     NtfsVolumeDestroy(Volume);
     Volume = NULL;
-    NtfsDiskCloseLinux();
+    close((int)(LONG_PTR)VolumeHandle);
 }
 
 BOOL

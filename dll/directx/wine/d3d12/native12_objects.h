@@ -237,7 +237,8 @@ public:
     ~Native12Resource();
     static Native12Resource *Allocate(Native12Device *device, SIZE_T driver_size);
 
-    HRESULT Initialize(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value, D3DKMT_HANDLE *display = NULL);
+    HRESULT Initialize(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value, D3DKMT_HANDLE *display = NULL,
+            D3DDDI_VIDEO_PRESENT_SOURCE_ID display_source = D3DDDI_ID_UNINITIALIZED);
     HRESULT InitializePlaced(const Native12ResourcePlan &plan, Native12Heap *parent, UINT64 offset,
             const D3D12_CLEAR_VALUE *clear_value);
     HRESULT InitializeReserved(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value);

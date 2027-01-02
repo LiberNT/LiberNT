@@ -17,6 +17,7 @@ typedef enum _KI_LOCK_CLASS
     KiLockThread,
     KiLockPrcb,
     KiLockTimer,
+    KiLockObject,
     KiLockCount
 } KI_LOCK_CLASS;
 
@@ -26,6 +27,12 @@ typedef enum _KI_JITTER_SITE
     KiJitterRemoveApc,
     KiJitterInsertDpc,
     KiJitterRemoveDpc,
+    KiJitterEnterDispatcher,
+    KiJitterFirstRaised,
+    KiJitterWaitTimer = KiJitterFirstRaised,
+    KiJitterWaitCommit,
+    KiJitterWaitEnd,
+    KiJitterTimerExpired,
     KiJitterCount
 } KI_JITTER_SITE;
 
@@ -33,6 +40,8 @@ VOID KiConfigureSmpJitter(PCSTR Value);
 VOID KiSmpJitter(KI_JITTER_SITE Site);
 VOID KiTrackAcquire(KI_LOCK_CLASS Class, BOOLEAN TryOnly);
 VOID KiTrackRelease(KI_LOCK_CLASS Class);
+VOID KiTrackAcquireObject(PVOID Object, BOOLEAN TryOnly);
+VOID KiTrackReleaseObject(PVOID Object);
 VOID KiCheckDpcQueue(PKDPC_DATA Queue);
 
 #define KI_SMP_CHECK(Call) do { if (SmpDbgEnabled) { Call; } } while (0)

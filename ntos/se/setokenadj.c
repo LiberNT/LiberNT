@@ -16,7 +16,6 @@ typedef struct _SEP_TOKEN_CHANGE
 {
     ULONG Index;
     ULONG Attributes;
-    BOOLEAN Remove;
 } SEP_TOKEN_CHANGE, *PSEP_TOKEN_CHANGE;
 
 /* PRIVATE FUNCTIONS **********************************************************/
@@ -76,8 +75,7 @@ SepCaptureRequestedPrivileges(
 
     if (Entries == 0) return STATUS_SUCCESS;
 
-    if (Entries > MAXULONG / sizeof(LUID_AND_ATTRIBUTES))
-        return STATUS_INVALID_PARAMETER;
+    if (Entries > SEP_MAX_PRIVILEGE_ENTRIES) return STATUS_INVALID_PARAMETER;
 
     Size = (SIZE_T)Entries * sizeof(LUID_AND_ATTRIBUTES);
 
@@ -133,7 +131,9 @@ NtAdjustPrivilegesToken(
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     ACCESS_MASK Required = TOKEN_ADJUST_PRIVILEGES;
     PLUID_AND_ATTRIBUTES Request = NULL;
-    PSEP_TOKEN_CHANGE Changes = NULL;
+    PTOKEN_PRIVILEGES OldState = NULL;
+    SEP_TOKEN_PRIVILEGES New;
+    ULONG64 Allowed;
     BOOLEAN AllAssigned = TRUE;
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG RequestCount = 0;
@@ -141,9 +141,6 @@ NtAdjustPrivilegesToken(
     ULONG MaxChanges;
     ULONG Needed;
     ULONG Index;
-    ULONG Entry;
-
-
     PTOKEN Token;
 
     PAGED_CODE();
@@ -199,168 +196,74 @@ NtAdjustPrivilegesToken(
         }
     }
 
+    MaxChanges = DisableAllPrivileges ? 64 : RequestCount;
+    OldState = ExAllocatePoolWithTag(PagedPool, SepPrivilegeStateLength(MaxChanges), TAG_SE);
+    if (OldState == NULL)
+    {
+        if (Request != NULL) ExFreePoolWithTag(Request, TAG_SE);
+        ObDereferenceObject(Token);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
     SepAcquireTokenLockExclusive(Token);
 
-    MaxChanges = DisableAllPrivileges ? Token->PrivilegeCount : RequestCount;
-    if (MaxChanges != 0)
-    {
-        Changes = ExAllocatePoolWithTag(PagedPool,
-                                        (SIZE_T)MaxChanges * sizeof(SEP_TOKEN_CHANGE),
-                                        TAG_SE);
-        if (Changes == NULL)
-        {
-            SepReleaseTokenLock(Token);
-            if (Request != NULL) ExFreePoolWithTag(Request, TAG_SE);
-            ObDereferenceObject(Token);
-            return STATUS_INSUFFICIENT_RESOURCES;
-        }
-    }
+    New = Token->Privileges;
+    Allowed = SepPrivilegesAllowedByIntegrity(Token);
+    ASSERT((New.Enabled & ~Allowed) == 0);
 
     if (DisableAllPrivileges)
     {
-        for (Index = 0; Index < Token->PrivilegeCount; Index++)
-        {
-            if (!(Token->Privileges[Index].Attributes & SE_PRIVILEGE_ENABLED))
-                continue;
+        ChangeCount = SepCountPrivileges(New.Enabled);
+        SepListPrivileges(&New, New.Enabled, OldState->Privileges);
+        New.Enabled = 0;
+    }
 
-            Changes[ChangeCount].Index = Index;
-            Changes[ChangeCount].Attributes =
-                Token->Privileges[Index].Attributes & ~SE_PRIVILEGE_ENABLED;
-            Changes[ChangeCount].Remove = FALSE;
-            ChangeCount++;
+    for (Index = 0; Index < RequestCount; Index++)
+    {
+        ULONG64 Bit = SepPrivilegeBit(&Request[Index].Luid);
+
+        if (!(New.Present & Bit))
+        {
+            AllAssigned = FALSE;
         }
+        else if (Request[Index].Attributes & SE_PRIVILEGE_REMOVED)
+        {
+            New.Present &= ~Bit;
+            New.Enabled &= ~Bit;
+            New.EnabledByDefault &= ~Bit;
+        }
+        else if (!(Request[Index].Attributes & SE_PRIVILEGE_ENABLED) != !(New.Enabled & Bit))
+        {
+            ASSERT(ChangeCount < MaxChanges);
+            OldState->Privileges[ChangeCount].Luid = Request[Index].Luid;
+            OldState->Privileges[ChangeCount].Attributes = SepPrivilegeAttributes(&New, Bit);
+            ChangeCount++;
+
+            /* One the integrity level forbids is still reported as a change */
+            if (Bit & Allowed) New.Enabled ^= Bit;
+            else AllAssigned = FALSE;
+        }
+    }
+
+    ASSERT(ChangeCount <= MaxChanges);
+    OldState->PrivilegeCount = ChangeCount;
+    Needed = SepPrivilegeStateLength(max(ChangeCount, 1));
+
+    if (PreviousState != NULL && BufferLength < Needed)
+    {
+        Status = STATUS_BUFFER_TOO_SMALL;
     }
     else
     {
-        for (Entry = 0; Entry < RequestCount; Entry++)
-        {
-            BOOLEAN Found = FALSE;
-
-            for (Index = 0; Index < Token->PrivilegeCount; Index++)
-            {
-                if (!RtlEqualLuid(&Token->Privileges[Index].Luid,
-                                  &Request[Entry].Luid))
-                {
-                    continue;
-                }
-
-                Found = TRUE;
-                Changes[ChangeCount].Index = Index;
-                Changes[ChangeCount].Attributes =
-                    Token->Privileges[Index].Attributes;
-
-                if (Request[Entry].Attributes & SE_PRIVILEGE_REMOVED)
-                {
-                    Changes[ChangeCount].Remove = TRUE;
-                }
-                else
-                {
-                    Changes[ChangeCount].Remove = FALSE;
-
-                    if (Request[Entry].Attributes & SE_PRIVILEGE_ENABLED)
-                        Changes[ChangeCount].Attributes |= SE_PRIVILEGE_ENABLED;
-                    else
-                        Changes[ChangeCount].Attributes &= ~SE_PRIVILEGE_ENABLED;
-                }
-
-                ChangeCount++;
-                break;
-            }
-
-            /* A privilege the token does not hold cannot be assigned */
-            if (!Found) AllAssigned = FALSE;
-        }
-    }
-
-    Needed = SepPrivilegeStateLength(ChangeCount);
-
-    /* Too small an answer buffer leaves the token as it was */
-    if (PreviousState != NULL && BufferLength < Needed)
-    {
-        SepReleaseTokenLock(Token);
-
-        if (Changes != NULL) ExFreePoolWithTag(Changes, TAG_SE);
-        if (Request != NULL) ExFreePoolWithTag(Request, TAG_SE);
-        ObDereferenceObject(Token);
-
-        if (ReturnLength != NULL)
-        {
-            _SEH2_TRY
-            {
-                *ReturnLength = Needed;
-            }
-            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-            {
-            }
-            _SEH2_END;
-        }
-
-        return STATUS_BUFFER_TOO_SMALL;
-    }
-
-    if (PreviousState != NULL)
-    {
-        _SEH2_TRY
-        {
-            PreviousState->PrivilegeCount = ChangeCount;
-
-            for (Index = 0; Index < ChangeCount; Index++)
-            {
-                PreviousState->Privileges[Index] =
-                    Token->Privileges[Changes[Index].Index];
-            }
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
-
-        if (!NT_SUCCESS(Status))
-        {
-            SepReleaseTokenLock(Token);
-            if (Changes != NULL) ExFreePoolWithTag(Changes, TAG_SE);
-            if (Request != NULL) ExFreePoolWithTag(Request, TAG_SE);
-            ObDereferenceObject(Token);
-            return Status;
-        }
-    }
-
-    for (Index = 0; Index < ChangeCount; Index++)
-    {
-        if (Changes[Index].Remove) continue;
-
-        Token->Privileges[Changes[Index].Index].Attributes =
-            Changes[Index].Attributes;
-    }
-
-    /*
-     * Removals go last and from the end, because taking one out closes the
-     * gap and would move the entries the remaining changes name.
-     */
-    for (Index = Token->PrivilegeCount; Index > 0; Index--)
-    {
-        for (Entry = 0; Entry < ChangeCount; Entry++)
-        {
-            if (!Changes[Entry].Remove || Changes[Entry].Index != Index - 1)
-                continue;
-
-            SepDropTokenPrivilege(Token, Index - 1);
-            break;
-        }
-    }
-
-    if (ChangeCount != 0)
-    {
+        Token->Privileges = New;
         SepNoteTokenPrivilegeFlags(Token);
 
-        /* Anything that captured this token's identity has to see it changed */
-        ExAllocateLocallyUniqueId(&Token->ModifiedId);
+        /* Windows 11 does not count the removal of a privilege as a change */
+        if (ChangeCount != 0) ExAllocateLocallyUniqueId(&Token->ModifiedId);
     }
 
     SepReleaseTokenLock(Token);
 
-    if (Changes != NULL) ExFreePoolWithTag(Changes, TAG_SE);
     if (Request != NULL) ExFreePoolWithTag(Request, TAG_SE);
     ObDereferenceObject(Token);
 
@@ -377,6 +280,23 @@ NtAdjustPrivilegesToken(
         _SEH2_END;
     }
 
+    /* A fault here can wait for a file system that is itself waiting for the token lock */
+    if (PreviousState != NULL && NT_SUCCESS(Status))
+    {
+        _SEH2_TRY
+        {
+            RtlCopyMemory(PreviousState, OldState, SepPrivilegeStateLength(ChangeCount));
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+    }
+
+    ExFreePoolWithTag(OldState, TAG_SE);
+
+    if (!NT_SUCCESS(Status)) return Status;
     return AllAssigned ? STATUS_SUCCESS : STATUS_NOT_ALL_ASSIGNED;
 }
 
@@ -398,6 +318,7 @@ NtAdjustGroupsToken(
     KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     ACCESS_MASK Required = TOKEN_ADJUST_GROUPS;
     PSID_AND_ATTRIBUTES Request = NULL;
+    PTOKEN_GROUPS OldState = NULL;
     PSEP_TOKEN_CHANGE Changes = NULL;
     BOOLEAN AllAssigned = TRUE;
     NTSTATUS Status = STATUS_SUCCESS;
@@ -516,7 +437,6 @@ NtAdjustGroupsToken(
 
             Changes[ChangeCount].Index = Index;
             Changes[ChangeCount].Attributes = Wanted;
-            Changes[ChangeCount].Remove = FALSE;
             ChangeCount++;
         }
     }
@@ -560,7 +480,6 @@ NtAdjustGroupsToken(
                 }
 
                 Changes[ChangeCount].Index = Index;
-                Changes[ChangeCount].Remove = FALSE;
 
                 if (Request[Entry].Attributes & SE_GROUP_ENABLED)
                     Changes[ChangeCount].Attributes = Attributes | SE_GROUP_ENABLED;
@@ -615,43 +534,38 @@ NtAdjustGroupsToken(
 
     if (PreviousState != NULL)
     {
-        _SEH2_TRY
-        {
-            PreviousState->GroupCount = ChangeCount;
-
-            Cursor = (PUCHAR)PreviousState +
-                     FIELD_OFFSET(TOKEN_GROUPS, Groups) +
-                     (SIZE_T)ChangeCount * sizeof(SID_AND_ATTRIBUTES);
-
-            for (Index = 0; Index < ChangeCount; Index++)
-            {
-                PSID_AND_ATTRIBUTES Group =
-                    &Token->UserAndGroups[Changes[Index].Index];
-                ULONG Length = (ULONG)RtlLengthSid(Group->Sid);
-
-                RtlCopyMemory(Cursor, Group->Sid, Length);
-
-                PreviousState->Groups[Index].Sid = (PSID)Cursor;
-                PreviousState->Groups[Index].Attributes = Group->Attributes;
-
-                Cursor += Length;
-            }
-        }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
-
-        if (!NT_SUCCESS(Status))
+        OldState = ExAllocatePoolWithTag(PagedPool, Needed, TAG_SE);
+        if (OldState == NULL)
         {
             SepReleaseTokenLock(Token);
             if (Changes != NULL) ExFreePoolWithTag(Changes, TAG_SE);
             if (Request != NULL)
                 SeReleaseSidAndAttributesArray(Request, PreviousMode, TRUE);
             ObDereferenceObject(Token);
-            return Status;
+            return STATUS_INSUFFICIENT_RESOURCES;
         }
+
+        RtlZeroMemory(OldState, Needed);
+        OldState->GroupCount = ChangeCount;
+
+        Cursor = (PUCHAR)&OldState->Groups[ChangeCount];
+
+        for (Index = 0; Index < ChangeCount; Index++)
+        {
+            PSID_AND_ATTRIBUTES Group =
+                &Token->UserAndGroups[Changes[Index].Index];
+            ULONG Length = (ULONG)RtlLengthSid(Group->Sid);
+
+            RtlCopyMemory(Cursor, Group->Sid, Length);
+
+            OldState->Groups[Index].Sid =
+                (PUCHAR)PreviousState + (Cursor - (PUCHAR)OldState);
+            OldState->Groups[Index].Attributes = Group->Attributes;
+
+            Cursor += Length;
+        }
+
+        ASSERT(Cursor == (PUCHAR)OldState + Needed);
     }
 
     for (Index = 0; Index < ChangeCount; Index++)
@@ -684,6 +598,24 @@ NtAdjustGroupsToken(
         {
         }
         _SEH2_END;
+    }
+
+    /* A fault here can wait for a file system that is itself waiting for the token lock */
+    if (OldState != NULL)
+    {
+        _SEH2_TRY
+        {
+            RtlCopyMemory(PreviousState, OldState, Needed);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+
+        ExFreePoolWithTag(OldState, TAG_SE);
+
+        if (!NT_SUCCESS(Status)) return Status;
     }
 
     return AllAssigned ? STATUS_SUCCESS : STATUS_NOT_ALL_ASSIGNED;

@@ -94,6 +94,8 @@ BroadcastToDesktop(
             continue;
         if ((State->Parm.flags & BSF_IGNORECURRENTTASK) && Window->head.pti == gptiCurrent)
             continue;
+        if (!IntUipiIsAllowed(gptiCurrent->ppi, Window->head.pti->ppi, Window, Msg))
+            continue;
         Continue = BroadcastToWindow(State, List[Index], Msg, wParam, lParam);
     }
     ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
@@ -201,11 +203,12 @@ co_UserBroadcastSystemMessage(
     if (State.SendFlags & (SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG))
         State.Timeout = BROADCAST_HUNG_TIMEOUT;
 
-    if ((State.Parm.recipients & BSM_ALLDESKTOPS) || State.Parm.recipients == BSM_ALLCOMPONENTS)
+    if (((State.Parm.recipients & BSM_ALLDESKTOPS) || State.Parm.recipients == BSM_ALLCOMPONENTS) &&
+        SeSinglePrivilegeCheck(RtlConvertUlongToLuid(SE_TCB_PRIVILEGE), UserMode))
     {
         BroadcastToAllDesktops(&State, Msg, wParam, lParam);
     }
-    else if (State.Parm.recipients & BSM_APPLICATIONS)
+    else if ((State.Parm.recipients & (BSM_APPLICATIONS | BSM_ALLDESKTOPS)) || State.Parm.recipients == BSM_ALLCOMPONENTS)
     {
         PWND DesktopWindow = UserGetDesktopWindow();
 

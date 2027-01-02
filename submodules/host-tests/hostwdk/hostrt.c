@@ -14,6 +14,7 @@
 #include <pseh/pseh2.h>
 #include <wchar.h>
 #include <strings.h>
+#include <errno.h>
 
 #ifndef MAXSIZE_T
 #define MAXSIZE_T ((SIZE_T)~((SIZE_T)0))
@@ -24,18 +25,25 @@ static WCHAR HostDowncase(WCHAR c);
 
 #define WEAK __attribute__((weak))
 
+/* macOS reports every protection fault as BUS_ADRALN */
+#ifdef __APPLE__
+#define HOST_SIGNAL_IS_MISALIGNMENT(Signal, Info) FALSE
+#else
+#define HOST_SIGNAL_IS_MISALIGNMENT(Signal, Info) ((Signal) == SIGBUS && (Info)->si_code == BUS_ADRALN)
+#endif
+
 volatile CCHAR KeNumberProcessors WEAK = 1;
 ULONG NtGlobalFlag WEAK;
 BOOLEAN SmpDbgEnabled WEAK;
 KPROCESSOR_MODE HostPreviousMode WEAK = KernelMode;
 PEPROCESS PsInitialSystemProcess WEAK;
-_Thread_local ULONG64 HostCr8;
 ULONG HostWaitCalls, HostDelayCalls;
 
-/* The processor block GS points to, and the thread it names, one of each per host thread: the processor control
-   block is embedded at 0x180 (KIPCR, 0xd080 bytes in all), its CurrentThread 8 bytes in */
-#define HOST_PRCB_OFFSET 0x180
-static _Thread_local ULONG64 HostPcr[0x2000];
+/* The processor block of the calling host thread, as the architecture lays it out, and the thread it names */
+/* It starts on a page, as the kernel allocates it: the ARMv7 one shares its register with other bits */
+#define HOST_PCR_SIZE 0x10000
+static _Thread_local UCHAR HostPcrPages[HOST_PCR_SIZE + PAGE_SIZE];
+#define HostPcr ((PUCHAR)(((ULONG_PTR)HostPcrPages + PAGE_SIZE - 1) & ~(ULONG_PTR)(PAGE_SIZE - 1)))
 static _Thread_local ULONG64 HostThreadObject[0x400];
 static _Thread_local BOOLEAN HostPcrReady;
 static _Thread_local PUCHAR HostBoundPcr;
@@ -43,31 +51,22 @@ static _Thread_local PUCHAR HostBoundPcr;
 /* A test playing several processors binds each thread to a processor control region it built */
 VOID HostUseProcessorBlock(PVOID Pcr) { HostBoundPcr = Pcr; }
 
-static PUCHAR HostGs(ULONG Offset)
+PUCHAR HostProcessorBlock(ULONG Offset)
 {
     if (HostBoundPcr)
         return HostBoundPcr + Offset;
     if (!HostPcrReady)
     {
         HostPcrReady = TRUE;
-        *(ULONG64 *)((PUCHAR)HostPcr + FIELD_OFFSET(KPCR, Self)) = (ULONG64)(ULONG_PTR)HostPcr;
-        *(ULONG64 *)((PUCHAR)HostPcr + FIELD_OFFSET(KPCR, CurrentPrcb)) = (ULONG64)(ULONG_PTR)((PUCHAR)HostPcr + HOST_PRCB_OFFSET);
-        *(ULONG64 *)((PUCHAR)HostPcr + HOST_PRCB_OFFSET + 8) = (ULONG64)(ULONG_PTR)HostThreadObject;
+        HostArchInitializeProcessorBlock(HostPcr, HostThreadObject);
     }
-    if (Offset >= sizeof(HostPcr))
-        HostFail("GS offset %#x is outside the host processor block", Offset);
-    return (PUCHAR)HostPcr + Offset;
+    if (Offset >= HOST_PCR_SIZE)
+        HostFail("offset %#x is outside the host processor block", Offset);
+    return HostPcr + Offset;
 }
-WEAK UCHAR __readgsbyte(ULONG Offset) { return *HostGs(Offset); }
-WEAK USHORT __readgsword(ULONG Offset) { return *(USHORT *)HostGs(Offset); }
-WEAK ULONG __readgsdword(ULONG Offset) { return *(ULONG *)HostGs(Offset); }
-WEAK ULONG64 __readgsqword(ULONG Offset) { return *(ULONG64 *)HostGs(Offset); }
-WEAK VOID __writegsbyte(ULONG Offset, UCHAR Data) { *HostGs(Offset) = Data; }
-WEAK VOID __writegsword(ULONG Offset, USHORT Data) { *(USHORT *)HostGs(Offset) = Data; }
-WEAK VOID __writegsdword(ULONG Offset, ULONG Data) { *(ULONG *)HostGs(Offset) = Data; }
-WEAK VOID __writegsqword(ULONG Offset, ULONG64 Data) { *(ULONG64 *)HostGs(Offset) = Data; }
 
 /* The shared user data page is where the headers say, for kernel and user code alike */
+#ifndef HOST_SHARED_USER_PAGE
 __attribute__((constructor)) static VOID HostMapSharedUserData(VOID)
 {
     if (mmap((PVOID)0x7FFE0000, 0x1000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != (PVOID)0x7FFE0000)
@@ -76,6 +75,10 @@ __attribute__((constructor)) static VOID HostMapSharedUserData(VOID)
         abort();
     }
 }
+#else
+/* The host reserves that address: the mirrored headers name this page instead */
+__attribute__((aligned(0x1000))) UCHAR HostSharedUserPage[0x1000];
+#endif
 VOID HostSetInterruptTime(ULONG64 Time)
 {
     SharedUserData->InterruptTime.High2Time = (LONG)(Time >> 32);
@@ -103,37 +106,9 @@ WEAK __attribute__((noreturn)) VOID HostFail(PCSTR Format, ...)
     abort();
 }
 
-WEAK VOID __int2c(VOID) { HostFail("assertion failure raised"); }
 WEAK VOID __debugbreak(VOID) { HostFail("breakpoint"); }
 WEAK VOID __fastfail(ULONG Code) { HostFail("fast fail %#x", Code); }
-WEAK VOID __halt(VOID) { HostFail("halt"); }
-WEAK VOID _disable(VOID) { }
-WEAK VOID _enable(VOID) { }
 WEAK VOID __nop(VOID) { }
-WEAK ULONG64 __readmsr(ULONG Register) { HostFail("rdmsr %#x", Register); return 0; }
-WEAK VOID __writemsr(ULONG Register, ULONG64 Value) { (void)Value; HostFail("wrmsr %#x", Register); }
-WEAK VOID __cpuidex(int CpuInfo[4], int Function, int SubFunction) { __asm__ __volatile__("cpuid" : "=a"(CpuInfo[0]), "=b"(CpuInfo[1]), "=c"(CpuInfo[2]), "=d"(CpuInfo[3]) : "a"(Function), "c"(SubFunction)); }
-WEAK VOID __cpuid(int CpuInfo[4], int Function) { __cpuidex(CpuInfo, Function, 0); }
-WEAK VOID __invlpg(PVOID Address) { (void)Address; }
-WEAK VOID __wbinvd(VOID) { }
-/* Debug registers and descriptor table registers: one set per host thread */
-static _Thread_local unsigned __int64 HostDr[8];
-static _Thread_local UCHAR HostIdtr[10], HostGdtr[10];
-WEAK unsigned __int64 __readdr(unsigned int DebugRegister) { return HostDr[DebugRegister & 7]; }
-WEAK void __writedr(unsigned int DebugRegister, unsigned __int64 Value) { HostDr[DebugRegister & 7] = Value; }
-WEAK void __lidt(void *Source) { memcpy(HostIdtr, Source, sizeof(HostIdtr)); }
-WEAK void __sidt(void *Destination) { memcpy(Destination, HostIdtr, sizeof(HostIdtr)); }
-WEAK void _lgdt(void *Source) { memcpy(HostGdtr, Source, sizeof(HostGdtr)); }
-WEAK void _sgdt(void *Destination) { memcpy(Destination, HostGdtr, sizeof(HostGdtr)); }
-WEAK unsigned __int64 __readeflags(void) { return __builtin_ia32_readeflags_u64(); }
-WEAK void __writeeflags(unsigned __int64 Value) { __builtin_ia32_writeeflags_u64(Value); }
-WEAK void _mm_mfence(void) { __builtin_ia32_mfence(); }
-WEAK void _mm_pause(void) { __builtin_ia32_pause(); }
-WEAK void _mm_lfence(void) { __builtin_ia32_lfence(); }
-WEAK void _mm_sfence(void) { __builtin_ia32_sfence(); }
-WEAK void _mm_clflush(void const *Address) { __builtin_ia32_clflush(Address); }
-WEAK void _mm_clflushopt(void const *Address) { __asm__ __volatile__(".byte 0x66; clflush %0" : "+m"(*(volatile char *)Address)); }
-
 /* Interlocked operations */
 WEAK LONG _InterlockedIncrement(LONG volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
 WEAK LONG _InterlockedDecrement(LONG volatile *a) { return __atomic_sub_fetch(a, 1, __ATOMIC_SEQ_CST); }
@@ -219,6 +194,13 @@ WEAK VOID KeBugCheckEx(ULONG Code, ULONG_PTR P1, ULONG_PTR P2, ULONG_PTR P3, ULO
 }
 WEAK VOID KeBugCheck(ULONG Code) { KeBugCheckEx(Code, 0, 0, 0, 0); abort(); }
 WEAK VOID ExRaiseStatus(NTSTATUS Status) { HostSehRaise(Status, __builtin_return_address(0)); }
+#ifndef _M_AMD64
+WEAK VOID NTAPI RtlFillMemoryUlong(PVOID Destination, SIZE_T Length, ULONG Pattern)
+{
+    for (SIZE_T i = 0; i < Length / sizeof(ULONG); i++)
+        ((PULONG)Destination)[i] = Pattern;
+}
+#endif
 WEAK VOID NTAPI RtlRaiseStatus(NTSTATUS Status) { HostSehRaise(Status, __builtin_return_address(0)); }
 
 /* Guarded blocks: a per-thread chain of the frames pseh2.h pushes, innermost first */
@@ -291,7 +273,7 @@ static void HostSehSignal(int Signal, siginfo_t *Info, void *Context)
         signal(Signal, SIG_DFL);
         return;
     }
-    HostSehRaise(Signal == SIGBUS && Info->si_code == BUS_ADRALN ? STATUS_DATATYPE_MISALIGNMENT : STATUS_ACCESS_VIOLATION, Info->si_addr);
+    HostSehRaise(HOST_SIGNAL_IS_MISALIGNMENT(Signal, Info) ? STATUS_DATATYPE_MISALIGNMENT : STATUS_ACCESS_VIOLATION, Info->si_addr);
 }
 
 __attribute__((constructor)) static VOID HostSehInstall(VOID)
@@ -308,7 +290,9 @@ __attribute__((constructor)) static VOID HostSehInstall(VOID)
 /* Every host address is a user address, the stack included: the user range ends where the host's 47-bit one does */
 WEAK PVOID MmHighestUserAddress = (PVOID)(ULONG_PTR)0x7FFFFFFFFFFFULL;
 WEAK PVOID MmSystemRangeStart = (PVOID)(ULONG_PTR)0x800000000000ULL;
+#ifndef _M_ARM
 WEAK ULONG64 MmUserProbeAddress = 0x7FFFFFFFF000ULL;
+#endif
 
 /* A probe checks alignment and wrap-around */
 WEAK VOID NTAPI ProbeForRead(const VOID *Address, SIZE_T Length, ULONG Alignment)
@@ -339,6 +323,7 @@ WEAK VOID KefReleaseSpinLockFromDpcLevel(PKSPIN_LOCK SpinLock)
 }
 WEAK VOID KeAcquireSpinLockAtDpcLevel(PKSPIN_LOCK SpinLock) { KefAcquireSpinLockAtDpcLevel(SpinLock); }
 WEAK VOID KeReleaseSpinLockFromDpcLevel(PKSPIN_LOCK SpinLock) { KefReleaseSpinLockFromDpcLevel(SpinLock); }
+WEAK BOOLEAN FASTCALL KeTestSpinLock(PKSPIN_LOCK SpinLock) { return __atomic_load_n(SpinLock, __ATOMIC_ACQUIRE) == 0; }
 WEAK BOOLEAN KeTryToAcquireSpinLockAtDpcLevel(PKSPIN_LOCK SpinLock) { return !__atomic_exchange_n(SpinLock, 1, __ATOMIC_ACQUIRE); }
 WEAK KIRQL KeAcquireSpinLockRaiseToDpc(PKSPIN_LOCK SpinLock) { KIRQL Old = KfRaiseIrql(DISPATCH_LEVEL); KefAcquireSpinLockAtDpcLevel(SpinLock); return Old; }
 WEAK VOID KeReleaseSpinLock(PKSPIN_LOCK SpinLock, KIRQL NewIrql) { KefReleaseSpinLockFromDpcLevel(SpinLock); KeLowerIrql(NewIrql); }
@@ -391,7 +376,18 @@ WEAK LONG KeReleaseSemaphore(PRKSEMAPHORE Semaphore, KPRIORITY Increment, LONG A
 }
 WEAK LONG KeReadStateSemaphore(PRKSEMAPHORE Semaphore) { return Semaphore->Header.SignalState; }
 WEAK VOID KeInitializeMutex(PRKMUTEX Mutex, ULONG Level) { (void)Level; memset(Mutex, 0, sizeof(*Mutex)); Mutex->Header.Type = 2; Mutex->Header.SignalState = 1; InitializeListHead(&Mutex->Header.WaitListHead); }
-WEAK LONG KeReleaseMutex(PRKMUTEX Mutex, BOOLEAN Wait) { (void)Wait; return Mutex->Header.SignalState++; }
+WEAK LONG KeReleaseMutex(PRKMUTEX Mutex, BOOLEAN Wait)
+{
+    LONG Old = Mutex->Header.SignalState;
+    (void)Wait;
+    /* A test's own wait routine takes the signal and may leave the owner unnamed */
+    if (Old > 0 || (Mutex->OwnerThread != NULL && Mutex->OwnerThread != KeGetCurrentThread()))
+        HostFail("mutex %p released by a thread that does not own it", (void *)Mutex);
+    if (Old == 0)
+        Mutex->OwnerThread = NULL;
+    Mutex->Header.SignalState = Old + 1;
+    return Old;
+}
 WEAK LONG KeReadStateMutex(PRKMUTEX Mutex) { return Mutex->Header.SignalState; }
 WEAK NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROCESSOR_MODE WaitMode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
@@ -400,12 +396,14 @@ WEAK NTSTATUS KeWaitForSingleObject(PVOID Object, KWAIT_REASON WaitReason, KPROC
     (void)WaitMode;
     (void)Alertable;
     HostWaitCalls++;
-    if (Header->SignalState <= 0)
+    if (Header->SignalState <= 0 && !(Header->Type == 2 && ((PRKMUTEX)Object)->OwnerThread == KeGetCurrentThread()))
     {
         if (Timeout && Timeout->QuadPart == 0)
             return STATUS_TIMEOUT;
         HostFail("wait on unsignalled object %p would block", Object);
     }
+    if (Header->Type == 2)
+        ((PRKMUTEX)Object)->OwnerThread = KeGetCurrentThread();
     if (Header->Type == SynchronizationEvent || Header->Type == 2 || Header->Type == 5)
         Header->SignalState--;
     return STATUS_SUCCESS;
@@ -568,6 +566,7 @@ WEAK BOOLEAN ExTryToAcquireFastMutex(PFAST_MUTEX Mutex) { KIRQL Old; if (!(__ato
 /* Pool: the C heap; HostPoolFailAfter makes the n-th later allocation fail */
 LONG HostPoolFailAfter = -1;
 ULONG HostPoolAllocations, HostPoolFrees;
+ULONG HostPoolLastType;
 static BOOLEAN HostPoolFails(VOID)
 {
     if (HostPoolFailAfter < 0)
@@ -583,8 +582,8 @@ static BOOLEAN HostPoolFails(VOID)
 WEAK PVOID ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag)
 {
     PVOID Block;
-    (void)PoolType;
     (void)Tag;
+    HostPoolLastType = PoolType;
     if (HostPoolFails())
         return NULL;
     Block = malloc(NumberOfBytes ? NumberOfBytes : 1);
@@ -629,9 +628,14 @@ WEAK VOID ExInitializeNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L, PALLOCATE_FU
     L->L.Allocate = Allocate ? Allocate : HostLookasideAllocate;
     L->L.Free = Free ? Free : HostLookasideFree;
 }
-WEAK VOID ExDeleteNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L) { (void)L; }
+WEAK VOID ExDeleteNPagedLookasideList(PNPAGED_LOOKASIDE_LIST L)
+{
+    PSLIST_ENTRY Entry;
+    while ((Entry = InterlockedPopEntrySList(&L->L.ListHead)) != NULL)
+        L->L.Free(Entry);
+}
 WEAK VOID ExInitializePagedLookasideList(PPAGED_LOOKASIDE_LIST L, PALLOCATE_FUNCTION Allocate, PFREE_FUNCTION Free, ULONG Flags, SIZE_T Size, ULONG Tag, USHORT Depth) { ExInitializeNPagedLookasideList((PNPAGED_LOOKASIDE_LIST)L, Allocate, Free, Flags, Size, Tag, Depth); L->L.Type = PagedPool; }
-WEAK VOID ExDeletePagedLookasideList(PPAGED_LOOKASIDE_LIST L) { (void)L; }
+WEAK VOID ExDeletePagedLookasideList(PPAGED_LOOKASIDE_LIST L) { ExDeleteNPagedLookasideList((PNPAGED_LOOKASIDE_LIST)L); }
 
 /* Executive resources, push locks and rundown protection: counts only */
 WEAK NTSTATUS ExInitializeResourceLite(PERESOURCE Resource) { memset(Resource, 0, sizeof(*Resource)); return STATUS_SUCCESS; }
@@ -737,27 +741,35 @@ WEAK PSINGLE_LIST_ENTRY ExInterlockedPopEntryList(PSINGLE_LIST_ENTRY ListHead, P
     KeReleaseSpinLock(Lock, Old);
     return Entry;
 }
+/* The first entry and the depth of a list header, which 32-bit headers lay out in their own way */
+#ifdef _WIN64
+#define HOST_SLIST_FIRST(ListHead) (*(PSLIST_ENTRY *)&(ListHead)->Region)
+#define HOST_SLIST_DEPTH(ListHead) (ListHead)->Alignment
+#else
+#define HOST_SLIST_FIRST(ListHead) (*(PSLIST_ENTRY *)&(ListHead)->Next)
+#define HOST_SLIST_DEPTH(ListHead) (ListHead)->Depth
+#endif
 WEAK PSLIST_ENTRY ExpInterlockedPushEntrySList(PSLIST_HEADER ListHead, PSLIST_ENTRY Entry)
 {
-    PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region;
+    PSLIST_ENTRY First = HOST_SLIST_FIRST(ListHead);
     Entry->Next = First;
-    ListHead->Region = (ULONGLONG)(ULONG_PTR)Entry;
-    ListHead->Alignment++;
+    HOST_SLIST_FIRST(ListHead) = Entry;
+    HOST_SLIST_DEPTH(ListHead)++;
     return First;
 }
 WEAK PSLIST_ENTRY ExpInterlockedPopEntrySList(PSLIST_HEADER ListHead)
 {
-    PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region;
+    PSLIST_ENTRY First = HOST_SLIST_FIRST(ListHead);
     if (First)
     {
-        ListHead->Region = (ULONGLONG)(ULONG_PTR)First->Next;
-        ListHead->Alignment--;
+        HOST_SLIST_FIRST(ListHead) = First->Next;
+        HOST_SLIST_DEPTH(ListHead)--;
     }
     return First;
 }
-WEAK PSLIST_ENTRY ExpInterlockedFlushSList(PSLIST_HEADER ListHead) { PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region; ListHead->Region = 0; ListHead->Alignment = 0; return First; }
-WEAK USHORT ExQueryDepthSList(PSLIST_HEADER ListHead) { return (USHORT)ListHead->Alignment; }
-WEAK VOID NTAPI RtlInitializeSListHead(PSLIST_HEADER ListHead) { ListHead->Alignment = 0; ListHead->Region = 0; }
+WEAK PSLIST_ENTRY ExpInterlockedFlushSList(PSLIST_HEADER ListHead) { PSLIST_ENTRY First = HOST_SLIST_FIRST(ListHead); HOST_SLIST_FIRST(ListHead) = NULL; HOST_SLIST_DEPTH(ListHead) = 0; return First; }
+WEAK USHORT ExQueryDepthSList(PSLIST_HEADER ListHead) { return (USHORT)HOST_SLIST_DEPTH(ListHead); }
+WEAK VOID NTAPI RtlInitializeSListHead(PSLIST_HEADER ListHead) { HOST_SLIST_DEPTH(ListHead) = 0; HOST_SLIST_FIRST(ListHead) = NULL; }
 #if defined(_WIN64) && !defined(_NTSYSTEM_) && (defined(_NTDRIVER_) || defined(_NTDDK_) || defined(_NTIFS_) || defined(_NTHAL_) || !defined(_NTOSP_))
 /* Outside the kernel image the 64-bit headers import this routine instead of expanding it */
 WEAK VOID InitializeSListHead(PSLIST_HEADER ListHead) { RtlInitializeSListHead(ListHead); }
@@ -1276,6 +1288,15 @@ WEAK LONG RtlCompareString(const STRING *s1, const STRING *s2, BOOLEAN CaseInSen
     }
     return (LONG)s1->Length - (LONG)s2->Length;
 }
+WEAK BOOLEAN RtlPrefixString(const STRING *s1, const STRING *s2, BOOLEAN CaseInSensitive)
+{
+    STRING Head = *s2;
+
+    if (s1->Length > s2->Length)
+        return FALSE;
+    Head.Length = s1->Length;
+    return !RtlCompareString(s1, &Head, CaseInSensitive);
+}
 WEAK BOOLEAN RtlEqualString(const STRING *s1, const STRING *s2, BOOLEAN CaseInSensitive) { return s1->Length == s2->Length && !RtlCompareString(s1, s2, CaseInSensitive); }
 WEAK NTSTATUS RtlUpcaseUnicodeString(PUNICODE_STRING Destination, PCUNICODE_STRING Source, BOOLEAN Allocate)
 {
@@ -1540,18 +1561,6 @@ WEAK NTSTATUS RtlULongPtrAdd(ULONG_PTR a, ULONG_PTR b, PULONG_PTR r) { if (__bui
 WEAK NTSTATUS RtlULongPtrMult(ULONG_PTR a, ULONG_PTR b, PULONG_PTR r) { if (__builtin_mul_overflow(a, b, r)) { *r = MAXULONG_PTR; return STATUS_INTEGER_OVERFLOW; } return STATUS_SUCCESS; }
 
 /* Port I/O: a test that drives a device replaces these */
-WEAK UCHAR __inbyte(USHORT Port) { HostFail("in from port %#x", Port); return 0; }
-WEAK USHORT __inword(USHORT Port) { HostFail("in from port %#x", Port); return 0; }
-WEAK ULONG __indword(USHORT Port) { HostFail("in from port %#x", Port); return 0; }
-WEAK VOID __outbyte(USHORT Port, UCHAR Data) { (void)Data; HostFail("out to port %#x", Port); }
-WEAK VOID __outword(USHORT Port, USHORT Data) { (void)Data; HostFail("out to port %#x", Port); }
-WEAK VOID __outdword(USHORT Port, ULONG Data) { (void)Data; HostFail("out to port %#x", Port); }
-WEAK VOID __inbytestring(USHORT Port, UCHAR *Buffer, ULONG Count) { while (Count--) *Buffer++ = __inbyte(Port); }
-WEAK VOID __inwordstring(USHORT Port, USHORT *Buffer, ULONG Count) { while (Count--) *Buffer++ = __inword(Port); }
-WEAK VOID __indwordstring(USHORT Port, ULONG *Buffer, ULONG Count) { while (Count--) *Buffer++ = __indword(Port); }
-WEAK VOID __outbytestring(USHORT Port, UCHAR *Buffer, ULONG Count) { while (Count--) __outbyte(Port, *Buffer++); }
-WEAK VOID __outwordstring(USHORT Port, USHORT *Buffer, ULONG Count) { while (Count--) __outword(Port, *Buffer++); }
-WEAK VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count) { while (Count--) __outdword(Port, *Buffer++); }
 
 /* Wide strings with a 16-bit wchar_t */
 size_t wcslen(const WCHAR *s) { size_t n = 0; while (s[n]) n++; return n; }
@@ -1657,14 +1666,14 @@ int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Argume
                     if (Wide == 2)
                     {
                         PCUNICODE_STRING u = va_arg(Arguments, PCUNICODE_STRING);
-                        W = u ? u->Buffer : L"(null)";
-                        Length = u ? u->Length / sizeof(WCHAR) : 6;
+                        W = u && u->Buffer ? u->Buffer : L"(null)";
+                        Length = u && u->Buffer ? u->Length / sizeof(WCHAR) : 6;
                     }
                     else
                     {
                         PCANSI_STRING a = va_arg(Arguments, PCANSI_STRING);
-                        A = a ? a->Buffer : "(null)";
-                        Length = a ? a->Length : 6;
+                        A = a && a->Buffer ? a->Buffer : "(null)";
+                        Length = a && a->Buffer ? a->Length : 6;
                     }
                 }
                 else if ((*Format == 's' && Wide) || (*Format == 'S' && Wide == 2))
@@ -1728,6 +1737,79 @@ int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Argume
 }
 int _snwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnwprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
 int _swprintf(WCHAR *Buffer, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnwprintf(Buffer, 0x10000, Format, ap); va_end(ap); return n; }
+/* The other wide functions of the C library: the host's own link, but read 32-bit characters.
+   Hidden, because the macOS loader prefers the C library to a weak definition it can see */
+#define HOST_WIDE __attribute__((weak, visibility("hidden")))
+static size_t HostSpan(const WCHAR *Text, const WCHAR *Set, BOOLEAN Member)
+{
+    size_t Length;
+    for (Length = 0; Text[Length] && (wcschr(Set, Text[Length]) != NULL) == Member; Length++)
+        ;
+    return Length;
+}
+HOST_WIDE size_t wcsspn(const WCHAR *Text, const WCHAR *Set) { return HostSpan(Text, Set, TRUE); }
+HOST_WIDE size_t wcscspn(const WCHAR *Text, const WCHAR *Set) { return HostSpan(Text, Set, FALSE); }
+HOST_WIDE WCHAR *wcspbrk(const WCHAR *Text, const WCHAR *Set) { Text += HostSpan(Text, Set, FALSE); return *Text ? (WCHAR *)Text : NULL; }
+HOST_WIDE WCHAR *
+wcstok(WCHAR *Text, const WCHAR *Set, WCHAR **Next)
+{
+    WCHAR *Token = Text ? Text : *Next;
+
+    if (!Token)
+        return NULL;
+    Token += HostSpan(Token, Set, TRUE);
+    *Next = Token + HostSpan(Token, Set, FALSE);
+    if (**Next)
+        *(*Next)++ = UNICODE_NULL;
+    return *Token ? Token : NULL;
+}
+HOST_WIDE size_t wcsnlen(const WCHAR *Text, size_t Count) { size_t n = 0; while (n < Count && Text[n]) n++; return n; }
+HOST_WIDE WCHAR *wcsncat(WCHAR *d, const WCHAR *s, size_t n) { WCHAR *e = d + wcslen(d); while (n-- && *s) *e++ = *s++; *e = 0; return d; }
+HOST_WIDE WCHAR *wcsdup(const WCHAR *Text) { size_t Size = (wcslen(Text) + 1) * sizeof(WCHAR); WCHAR *Copy = malloc(Size); return Copy ? memcpy(Copy, Text, Size) : NULL; }
+HOST_WIDE int wcscoll(const WCHAR *a, const WCHAR *b) { return wcscmp(a, b); }
+HOST_WIDE WCHAR *wmemcpy(WCHAR *d, const WCHAR *s, size_t n) { return memcpy(d, s, n * sizeof(WCHAR)); }
+HOST_WIDE WCHAR *wmemmove(WCHAR *d, const WCHAR *s, size_t n) { return memmove(d, s, n * sizeof(WCHAR)); }
+HOST_WIDE WCHAR *wmemset(WCHAR *d, WCHAR c, size_t n) { size_t i; for (i = 0; i < n; i++) d[i] = c; return d; }
+HOST_WIDE WCHAR *wmemchr(const WCHAR *s, WCHAR c, size_t n) { for (; n; n--, s++) { if (*s == c) return (WCHAR *)s; } return NULL; }
+HOST_WIDE int wmemcmp(const WCHAR *a, const WCHAR *b, size_t n) { for (; n; n--, a++, b++) { if (*a != *b) return *a < *b ? -1 : 1; } return 0; }
+/* long has 32 bits in the sources */
+static long long HostWideNumber(const WCHAR *Text, WCHAR **End, int Base, long long Low, long long High)
+{
+    char Narrow[128], *Stop;
+    size_t Length;
+    long long Value;
+    for (Length = 0; Length < sizeof(Narrow) - 1 && Text[Length] && Text[Length] < 0x80; Length++)
+        Narrow[Length] = (char)Text[Length];
+    Narrow[Length] = 0;
+    Value = strtoll(Narrow, &Stop, Base);
+    if (End)
+        *End = (WCHAR *)Text + (Stop - Narrow);
+    if (Value >= Low && Value <= High)
+        return Value;
+    errno = ERANGE;
+    return Value < Low ? Low : High;
+}
+HOST_WIDE long wcstol(const WCHAR *Text, WCHAR **End, int Base) { return (long)HostWideNumber(Text, End, Base, -0x80000000LL, 0x7FFFFFFFLL); }
+HOST_WIDE unsigned long wcstoul(const WCHAR *Text, WCHAR **End, int Base) { return (ULONG)HostWideNumber(Text, End, Base, -0xFFFFFFFFLL, 0xFFFFFFFFLL); }
+HOST_WIDE int vswprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Arguments)
+{
+    int Length = Count ? _vsnwprintf(Buffer, Count, Format, Arguments) : -1;
+    if (Length >= 0 && (size_t)Length < Count)
+        return Length;
+    if (Count)
+        Buffer[Count - 1] = 0;
+    return -1;
+}
+HOST_WIDE int swprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = vswprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
+HOST_WIDE WCHAR *fgetws(WCHAR *Buffer, int Count, FILE *File)
+{
+    int c = 0, n = 0;
+    while (n < Count - 1 && c != '\n' && (c = fgetc(File)) != EOF)
+        Buffer[n++] = (WCHAR)c;
+    if (Count > 0)
+        Buffer[n] = 0;
+    return n ? Buffer : NULL;
+}
 ULONG HostChecks, HostCheckFailures;
 
 /* An IRP as a dispatch routine receives it: its first stack location is current */
@@ -1748,7 +1830,116 @@ PIRP HostAllocateIrp(CCHAR StackSize)
 WEAK VOID IoSetStartIoAttributes(PDEVICE_OBJECT DeviceObject, BOOLEAN DeferredStartIo, BOOLEAN NonCancelable) { (void)DeviceObject; (void)DeferredStartIo; (void)NonCancelable; }
 
 /* The Microsoft C library names the host C library lacks */
-int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments) { int n = vsnprintf(Buffer, Count, Format, Arguments); return n < 0 || (size_t)n >= Count ? -1 : n; }
+/* The Microsoft sizes in a format, as the host C library writes them: I64, I for a pointer size, and a 32-bit long */
+static const char *HostFormat(const char *Format, char *Out, size_t Size)
+{
+    size_t n = 0;
+
+    while (*Format && n + 4 < Size)
+    {
+        if ((Out[n++] = *Format++) != '%')
+            continue;
+        while (*Format && strchr("-+ #0123456789.*", *Format) && n + 4 < Size)
+            Out[n++] = *Format++;
+        if (Format[0] == 'I' && Format[1] == '6' && Format[2] == '4')
+        {
+            Format += 3;
+            Out[n++] = 'l';
+            Out[n++] = 'l';
+        }
+        else if (Format[0] == 'I' && Format[1] == '3' && Format[2] == '2')
+        {
+            Format += 3;
+        }
+        else if (Format[0] == 'I')
+        {
+            Format++;
+            Out[n++] = 'l';
+        }
+        else if (Format[0] == 'l' && Format[1] && strchr("diouxX", Format[1]))
+        {
+            Format++;
+        }
+        else if (Format[0] == 'l' && Format[1] == 'l')
+        {
+            Out[n++] = *Format++;
+            Out[n++] = *Format++;
+        }
+        if (*Format)
+            Out[n++] = *Format++;
+    }
+    if (*Format)
+        HostFail("format of more than %zu characters", Size);
+    Out[n] = 0;
+    return Out;
+}
+/* A narrow format with a wide argument (%ws, %S, %ls, %wZ) or an ANSI_STRING (%Z), which the host C library lacks */
+static int HostHasWindowsString(const char *Format)
+{
+    while ((Format = strchr(Format, '%')) != NULL)
+    {
+        Format += 1 + strspn(Format + 1, "-+ #0123456789.*");
+        if (*Format == 'w' || *Format == 'S' || *Format == 'Z' || !strncmp(Format, "ls", 2))
+            return 1;
+        if (*Format)
+            Format++;
+    }
+    return 0;
+}
+static int HostFormatWide(char *Buffer, size_t Count, const char *Format, va_list Arguments)
+{
+    WCHAR Wide[2048], Text[2048];
+    size_t n = 0, i;
+    int Length;
+
+    while (*Format && n + 3 < _countof(Wide))
+    {
+        if ((Wide[n++] = *Format++) != '%')
+            continue;
+        while (*Format && strchr("-+ #0123456789.*", *Format) && n + 3 < _countof(Wide))
+            Wide[n++] = *Format++;
+        if (*Format == 's' || *Format == 'S')
+            Wide[n++] = *Format == 's' ? 'h' : 'w';
+        if (*Format)
+            Wide[n++] = *Format++;
+    }
+    Wide[n] = 0;
+    Length = *Format ? -1 : _vsnwprintf(Text, _countof(Text), Wide, Arguments);
+    if (Length < 0)
+        HostFail("format or text of more than %zu characters", _countof(Text));
+    for (i = 0; i < (size_t)Length && i < Count; i++)
+        Buffer[i] = (char)Text[i];
+    if ((size_t)Length < Count)
+        Buffer[Length] = 0;
+    return (!Buffer && Count == 0) || (size_t)Length <= Count ? Length : -1;
+}
+int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments)
+{
+    char Host[2048], *Text;
+    size_t Size = Count + 1, Copy;
+    int n;
+
+    if (HostHasWindowsString(Format))
+        return HostFormatWide(Buffer, Count, Format, Arguments);
+    if (!Size)
+        HostFail("printf count of zero bytes wrapped");
+    Text = malloc(Size);
+    if (!Text)
+        HostFail("no memory for printf output");
+    n = vsnprintf(Text, Size, HostFormat(Format, Host, sizeof(Host)), Arguments);
+    if (n >= 0)
+    {
+        Copy = (size_t)n < Count ? (size_t)n : Count;
+        if (Copy)
+            memcpy(Buffer, Text, Copy);
+        if ((size_t)n < Count)
+            Buffer[n] = 0;
+    }
+    free(Text);
+    if (n < 0)
+        return -1;
+    return (!Buffer && Count == 0) || (size_t)n <= Count ? n : -1;
+}
 int _snprintf(char *Buffer, size_t Count, const char *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
 int _stricmp(const char *a, const char *b) { return strcasecmp(a, b); }
 unsigned long long _strtoui64(const char *String, char **End, int Base) { return strtoull(String, End, Base); }

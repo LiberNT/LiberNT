@@ -153,6 +153,20 @@ FwpmCalloutDeleteByKey0(
 
 DWORD
 WINAPI
+FwpmCalloutGetById0(
+    _In_ HANDLE engineHandle,
+    _In_ UINT32 id,
+    _Outptr_ FWPM_CALLOUT0 **callout);
+
+DWORD
+WINAPI
+FwpmCalloutGetByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_CALLOUT0 **callout);
+
+DWORD
+WINAPI
 FwpmFilterAdd0(
     _In_ HANDLE engineHandle,
     _In_ const FWPM_FILTER0 *filter,
@@ -274,6 +288,21 @@ typedef void (WINAPI *IPSEC_SA_CONTEXT_CALLBACK0)(void *, const IPSEC_SA_CONTEXT
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+DWORD
+WINAPI
+FwpmCalloutSubscribeChanges0(
+    _In_ HANDLE engineHandle,
+    _In_ const FWPM_CALLOUT_SUBSCRIPTION0 *subscription,
+    _In_ FWPM_CALLOUT_CHANGE_CALLBACK0 callback,
+    _In_opt_ void *context,
+    _Out_ HANDLE *changeHandle);
+
+DWORD
+WINAPI
+FwpmCalloutUnsubscribeChanges0(
+    _In_ HANDLE engineHandle,
+    _Inout_ HANDLE changeHandle);
 
 /* TODO: LiberNT does not implement the functions below yet */
 DWORD WINAPI FwpmDynamicKeywordUnsubscribe0(HANDLE subscriptionHandle);

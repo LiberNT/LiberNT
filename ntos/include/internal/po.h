@@ -396,7 +396,13 @@ PopInitializeStandby(VOID);
 
 VOID
 NTAPI
-PopNoteDisplayActivity(VOID);
+PopNoteDisplayActivity(
+    _In_ EXECUTION_STATE Reason);
+
+VOID
+NTAPI
+PopNoteDisplayCallback(
+    _In_opt_ PVOID Callback);
 
 VOID
 NTAPI
@@ -502,3 +508,7 @@ PopSetSessionDisplayState(
     _In_ KPROCESSOR_MODE PreviousMode,
     _In_reads_bytes_opt_(InputBufferLength) PVOID InputBuffer,
     _In_ ULONG InputBufferLength);
+
+VOID
+NTAPI
+PopWaitForSettingCalls(VOID);

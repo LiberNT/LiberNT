@@ -100,6 +100,8 @@ typedef struct _DXGKRNL_SHARED_SURFACE_SNAPSHOT
     BOOLEAN                         ShadowFbPoolOwned;
     ULONG                           CommittedWidth;
     ULONG                           CommittedHeight;
+    ULONG                           Orientation;    /* DMDO_ value of the desktop's path */
+    SIZEL                           DesktopSize;    /* the committed size as GDI sees it */
     PVOID                           PostDisplayVirtualAddress;
     SIZE_T                          PostDisplayMappingSize;
     ULONG                           PostDisplayPitch;
@@ -216,6 +218,7 @@ typedef struct _DXGKRNL_PRESENT_ENTRY
     BOOLEAN                         SourceIsSharedShadow;
     BOOLEAN                         DestinationIsSharedPrimary;
     BOOLEAN                         DestinationIsSharedShadow;
+    BOOLEAN                         UsesSharedSurface;
     /* A completed GPU producer has no CPU writes to clean on its source. */
     BOOLEAN                         SourceGpuOnly;
 
@@ -387,6 +390,7 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     BOOLEAN                         HdrMetadataFromFlip;
     DXGK_FLIP_FAULT_CORE            MmioFault;
     ULONG64                         MmioFaultClaim;
+    BOOLEAN                         MmioFaultFromWindow;
     /* Flips that never reached the screen before a mode set or a new claim, pinned until a later one does. */
     LIST_ENTRY                      MmioUnconfirmedList;
     LONG64                          MmioLastFlipSequence;
@@ -398,7 +402,7 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     WORK_QUEUE_ITEM                 MmioFlipWorkItem;
     KSPIN_LOCK                      VBlankWaitLock;
     LIST_ENTRY                      VBlankWaiterList;
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     /*
      * Kernel-owned synchronization event exposed to DWM through a caller-owned
      * handle.  Target fields are protected by VBlankWaitLock.
@@ -415,6 +419,9 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
      * queued worker owns one PresentQueueActiveCalls reference until exit. */
     volatile LONG                  VSyncWorkQueued;
     volatile LONG                  PendingVBlanks;
+    volatile LONG                  RunRequested;
+    volatile LONG                  FrameWanted;
+    WORK_QUEUE_ITEM                VSyncWorkItem;
 
     /* Held by a cross-adapter compositor frame from admission until its copy is done. */
     DXGK_PRESENT_LIMIT_CORE        CrossAdapterLimit;
@@ -433,6 +440,8 @@ NTSTATUS DxgkpResolveCrossAdapterSource(_In_ const DXGKRNL_PRESENT_ENTRY *Entry,
 /* Only a successful reset/stop or final removal permits forced retirement. */
 VOID DxgkPresentRetireScanout(_In_ struct _DXGKRNL_ADAPTER *Adapter);
 VOID DxgkPresentSourceGivenUp(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+/* A source given up while the present queues were stopped returns its pictures here, once they run again. */
+VOID DxgkPresentReturnGivenUpSources(_In_ struct _DXGKRNL_ADAPTER *Adapter);
 
 /* ========================================================================
  * Function prototypes — present.c
@@ -513,7 +522,7 @@ DxgkpWaitForVerticalBlank(
     _In_ UINT NumObjects,
     _In_reads_opt_(NumObjects) CONST D3DKMT_PTR_TYPE *ObjectHandleArray);
 
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
 NTSTATUS
 DxgkPresentOpenDwmVBlankEvent(
     _In_ struct _DXGKRNL_ADAPTER *Adapter,
@@ -596,19 +605,19 @@ DxgkpEndSharedSurfaceMutationLocked(
 /*
  * DxgkpProcessPresentQueue
  *
- * Dequeues and executes the head present from the specified VidPn source
- * queue.  Called from the VSync work item or directly for an immediate
- * present.
+ * Runs the queue of the specified VidPn source up to the caller's present,
+ * for a present that does not wait for a refresh.
  *
- * Returns STATUS_SUCCESS if a present was executed, STATUS_NO_MORE_ENTRIES
- * if the queue was empty.
+ * Returns the result of the caller's present, or STATUS_PENDING if it is
+ * still queued or another thread took it from the queue.
  *
  * IRQL: PASSIVE_LEVEL (called from work-item context)
  */
 NTSTATUS
 DxgkpProcessPresentQueue(
     _In_ struct _DXGKRNL_ADAPTER          *Adapter,
-    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID    VidPnSourceId);
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID    VidPnSourceId,
+    _In_ ULONG64                           OwnPresentId);
 
 /* Multi-plane overlay support: see present.c. */
 BOOLEAN
@@ -623,6 +632,11 @@ NTSTATUS
 DxgkMpoCaptureOverlay(
     _In_ const RXGK_PRESENT_OVERLAY *Overlay,
     _Out_ PDXGKRNL_PRESENT_OVERLAY Plane);
+
+NTSTATUS
+DxgkpCheckWindowFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ const DXGKRNL_PRESENT_ENTRY *Entry);
 
 VOID
 DxgkMpoPrimaryPlane(

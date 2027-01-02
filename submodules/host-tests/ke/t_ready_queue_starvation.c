@@ -30,7 +30,7 @@ VOID FASTCALL KiCheckProcessorUnpark(PKTHREAD Thread) { (void)Thread; }
 BOOLEAN FASTCALL KiIsDpcThreadBusy(PKPRCB Prcb, PKTHREAD Thread) { (void)Prcb; (void)Thread; return FALSE; }
 BOOLEAN FASTCALL KiShouldVacateProcessor(PKTHREAD Thread, PKPRCB Prcb) { (void)Thread; (void)Prcb; return FALSE; }
 VOID FASTCALL KiIpiSend(KAFFINITY TargetSet, ULONG IpiRequest) { (void)TargetSet; (void)IpiRequest; }
-VOID FASTCALL KiIpiSendProcessor(ULONG Processor, ULONG IpiRequest) { (void)Processor; (void)IpiRequest; }
+VOID FASTCALL (KiIpiSendProcessor)(ULONG Processor, ULONG IpiRequest) { (void)Processor; (void)IpiRequest; }
 BOOLEAN FASTCALL KiSwapContext(KIRQL WaitIrql, PKTHREAD CurrentThread) { (void)WaitIrql; (void)CurrentThread; return FALSE; }
 
 static KIPCR Pcr[CPUS];
@@ -77,7 +77,7 @@ static VOID Reset(VOID)
     {
         PKPRCB Prcb = &Pcr[Cpu].Prcb;
 
-        Pcr[Cpu].Self = (PKPCR)&Pcr[Cpu];
+        Pcr[Cpu].Self = (PVOID)&Pcr[Cpu];
         Pcr[Cpu].CurrentPrcb = Prcb;
         Prcb->Number = Cpu;
         for (Level = 0; Level < MAXIMUM_PRIORITY; Level++)
@@ -238,6 +238,57 @@ int main(void)
     HOST_CHECK_MSG(Starved->Priority == 15, "not found behind %u threads in %u scans", CROWD - 1, Scans);
     HOST_CHECK(Scans > 1);
     HOST_CHECK(Lifted(CROWD) == 1 && StillQueued(0) == CROWD - 1);
+
+    /* The entire prefix already visited leaves the queue. New preemptions
+     * fill the head again before the next scan. The tail has never run. */
+    Reset();
+    Starved = Queue(0, 0, 4000, FALSE);
+    for (Index = 1; Index < CROWD; ++Index)
+        Queue(Index, 0, 1, TRUE);
+    KiScanReadyQueues();
+    HOST_CHECK(Starved->Priority == 8);
+    HostIrql = SYNCH_LEVEL;
+    KiAcquirePrcbLock(&Pcr[0].Prcb);
+    for (Index = 1; Index < CROWD; ++Index)
+    {
+        KiReadyQueueRemove(&Pcr[0].Prcb, &Crowd[Index], 8);
+        Crowd[Index].State = Standby;
+    }
+    for (Index = 1; Index < CROWD; ++Index)
+    {
+        Crowd[Index].State = Ready;
+        KiReadyQueueInsert(&Pcr[0].Prcb, &Crowd[Index], 8, TRUE);
+    }
+    KiReleasePrcbLock(&Pcr[0].Prcb);
+    HostIrql = PASSIVE_LEVEL;
+    KiScanReadyQueues();
+    HOST_CHECK(Starved->Priority == 15 && Starved->BasePriority == 8);
+    HOST_CHECK(StillQueued(0) == CROWD - 1 && Lifted(CROWD) == 1);
+
+    /* Threads that rejoin the tail of a lower priority must not extend
+     * the scan of that list indefinitely. */
+    Reset();
+    Starved = Queue(0, 0, 4000, FALSE);
+    for (Index = 1; Index < CROWD; ++Index)
+        QueueAt(Index, 0, 1, 1, FALSE);
+    for (Scans = 0; Scans < 4 && Starved->Priority == 8; ++Scans)
+    {
+        KiScanReadyQueues();
+        HostIrql = SYNCH_LEVEL;
+        KiAcquirePrcbLock(&Pcr[0].Prcb);
+        for (Index = 0; Index < 32; ++Index)
+        {
+            PLIST_ENTRY Head = &Pcr[0].Prcb.DispatcherReadyListHead[1];
+            PKTHREAD First = CONTAINING_RECORD(Head->Flink, KTHREAD, WaitListEntry);
+
+            KiReadyQueueRemove(&Pcr[0].Prcb, First, 1);
+            KiReadyQueueInsert(&Pcr[0].Prcb, First, 1, FALSE);
+        }
+        KiReleasePrcbLock(&Pcr[0].Prcb);
+        HostIrql = PASSIVE_LEVEL;
+    }
+    HOST_CHECK(Starved->Priority == 15 && Starved->BasePriority == 8);
+    HOST_CHECK(StillQueued(0) == 0 && Lifted(CROWD) == 1);
 
     /* However many threads of lower priority stand below it: the scans get to a starved one */
     for (Preempted = 1; Preempted < CROWD; Preempted++)

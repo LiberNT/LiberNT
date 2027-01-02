@@ -43,8 +43,8 @@ InfHostOpenBufferedFile(PHINF InfHandle,
   MEMCPY(FileBuffer, Buffer, BufferSize);
 
   /* Append string terminator */
-  FileBuffer[BufferSize] = 0;
-  FileBuffer[BufferSize + 1] = 0;
+  ((CHAR *)FileBuffer)[BufferSize] = 0;
+  ((CHAR *)FileBuffer)[BufferSize + 1] = 0;
 
   /* Allocate infcache header */
   Cache = (PINFCACHE)MALLOC(sizeof(INFCACHE));

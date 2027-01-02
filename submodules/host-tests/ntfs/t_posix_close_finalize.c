@@ -5,278 +5,79 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdio.h>
-#include <string.h>
+#include "drivers/filesystems/ntfs_new/close.c"
+#include <hostrt.h>
 
-typedef int NTSTATUS;
-typedef unsigned char BOOLEAN;
-typedef unsigned long ULONG;
-typedef unsigned long long ULONG_PTR;
-typedef void VOID;
-typedef unsigned short WCHAR;
+PDEVICE_OBJECT NtfsDiskFileSystemDeviceObject;
+static VolumeContextBlock Volume;
+static StreamContextBlock Stream;
+static DEVICE_OBJECT Device = { .DeviceExtension = &Volume };
+static FILE_OBJECT Object;
+static PFileContextBlock File;
+static int Record;
+static char Order[16];
+static ULONG Events;
 
-#define TRUE 1
-#define FALSE 0
-#define NTAPI
-#define _In_
-#define _Inout_
-#define TAG_NTFS 0x23534E54u
+static VOID Note(char Event) { HOST_CHECK(Events < sizeof(Order) - 1); Order[Events++] = Event; }
 
-typedef struct UnicodeStringShim
+VOID NtfsRemoveOpenLink(PVolumeContextBlock VolCB, PFileContextBlock FileCB)
 {
-    WCHAR *Buffer;
-    unsigned short Length;
-    unsigned short MaximumLength;
-} UnicodeStringShim;
-
-typedef struct StreamContextBlockShim
-{
-    BOOLEAN Unlinked;
-} StreamContextBlockShim;
-
-typedef struct FileContextBlockShim
-{
-    void *FileDir;
-    void *CachedRecord;
-    void *FileRec;
-    WCHAR *RequestedStream;
-    StreamContextBlockShim *StreamCB;
-    UnicodeStringShim FileName;
-    WCHAR InlineFileName[1];
-    UnicodeStringShim DirSearchPattern;
-    UnicodeStringShim NotifyName;
-} FileContextBlockShim;
-typedef FileContextBlockShim *PFileContextBlock;
-
-typedef struct VolumeContextBlockShim
-{
-    int Unused;
-} VolumeContextBlockShim;
-typedef VolumeContextBlockShim *PVolumeContextBlock;
-
-typedef struct FILE_OBJECT
-{
-    void *PrivateCacheMap;
-    void *FsContext;
-    void *FsContext2;
-} FILE_OBJECT;
-typedef FILE_OBJECT *PFILE_OBJECT;
-
-typedef enum CloseEvent
-{
-    CloseEventRemoveOpenLink,
-    CloseEventFinalizeDelete,
-    CloseEventRecordDestroy,
-    CloseEventStreamDereference,
-    CloseEventRetire,
-    CloseEventCount
-} CloseEvent;
-
-static int EventPositions[CloseEventCount];
-static int EventCount;
-static ULONG FinalizeCalls;
-static BOOLEAN FinalizeDeleteLink = TRUE;
-static PFileContextBlock FinalizeFileCB;
-static PFILE_OBJECT FinalizeFileObject;
-
-static int Failures;
-
-#define ASSERT(Condition) ((VOID)((Condition) || (AssertFailure(#Condition, __LINE__), 0)))
-
-static int AssertFailure(const char *Condition, int Line)
-{
-    fprintf(stderr, "FAIL: assertion %s at line %d\n", Condition, Line);
-    ++Failures;
-    return 0;
+    HOST_CHECK(VolCB == &Volume && FileCB == File && KeAreApcsDisabled());
+    Note('L');
 }
 
-static VOID NoteEvent(CloseEvent Event)
-{
-    EventPositions[Event] = EventCount++;
-}
-
-static BOOLEAN ReadBooleanAcquire(BOOLEAN const volatile *Source)
-{
-    return *Source;
-}
-
-static BOOLEAN CcUninitializeCacheMap(PFILE_OBJECT FileObject, void *TruncateSize, void *UninitializeEvent)
-{
-    (void)FileObject;
-    (void)TruncateSize;
-    (void)UninitializeEvent;
-    return TRUE;
-}
-
-static VOID KeEnterCriticalRegion(VOID)
-{
-}
-
-static VOID KeLeaveCriticalRegion(VOID)
-{
-}
-
-static VOID NtfsCloseDirectory(PVolumeContextBlock VolCB, PFileContextBlock FileCB);
-
-static VOID NtfsRemoveOpenLink(PVolumeContextBlock VolCB, PFileContextBlock FileCB)
-{
-    (void)VolCB;
-    (void)FileCB;
-    NoteEvent(CloseEventRemoveOpenLink);
-}
-
-VOID NtfsFinalizePendingDelete(PVolumeContextBlock VolCB,
-                               PFileContextBlock FileCB,
-                               PFILE_OBJECT FileObject,
+VOID NtfsFinalizePendingDelete(PVolumeContextBlock VolCB, PFileContextBlock FileCB, PFILE_OBJECT FileObject,
                                BOOLEAN DeleteLink)
 {
-    (void)VolCB;
-    FinalizeCalls++;
-    FinalizeDeleteLink = DeleteLink;
-    FinalizeFileCB = FileCB;
-    FinalizeFileObject = FileObject;
-    NoteEvent(CloseEventFinalizeDelete);
+    HOST_CHECK(VolCB == &Volume && FileCB == File && FileObject == &Object);
+    HOST_CHECK_MSG(!DeleteLink, "the name is already gone");
+    HOST_CHECK(!KeAreApcsDisabled() && Object.FsContext == File);
+    Note('F');
 }
 
-static VOID NtfsReleaseCachedRecord(PVolumeContextBlock VolCB, void *CachedRecord)
+VOID NtfsFileRecordDestroy(PNtfsFileRecord Rec) { HOST_CHECK(Rec == (PVOID)&Record); Note('R'); }
+VOID NtfsReleaseCachedRecord(PVolumeContextBlock VolCB, struct _NtfsCachedRecord *Cached) { HOST_CHECK(Cached == (PVOID)&Record); Note('C'); }
+VOID NtfsTxfReleaseFileContext(PVolumeContextBlock VolCB, PFileContextBlock FileCB) { HOST_CHECK(FileCB == File); }
+VOID NtfsPagingFileClose(PFileContextBlock FileCB) { HOST_CHECK(FileCB == File); }
+VOID NtfsDereferenceStreamContext(PVolumeContextBlock VolCB, PStreamContextBlock StreamCB) { HOST_CHECK(StreamCB == &Stream); Note('S'); }
+
+static VOID Close(BOOLEAN Unlinked, BOOLEAN Cached, const char *Expected)
 {
-    (void)VolCB;
-    (void)CachedRecord;
-}
+    PIRP Irp = HostAllocateIrp(1);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    ULONG Completed = HostCompletedIrps;
 
-static VOID NtfsFileRecordDestroy(void *FileRec)
-{
-    (void)FileRec;
-    NoteEvent(CloseEventRecordDestroy);
-}
-
-static VOID ExFreePool(void *Pointer)
-{
-    (void)Pointer;
-}
-
-static VOID ExFreePoolWithTag(void *Pointer, ULONG Tag)
-{
-    (void)Pointer;
-    (void)Tag;
-}
-
-static VOID NtfsTxfReleaseFileContext(PVolumeContextBlock VolCB, PFileContextBlock FileCB)
-{
-    (void)VolCB;
-    (void)FileCB;
-}
-
-static VOID NtfsPagingFileClose(PFileContextBlock FileCB)
-{
-    (void)FileCB;
-}
-
-static VOID NtfsDereferenceStreamContext(PVolumeContextBlock VolCB, StreamContextBlockShim *StreamCB)
-{
-    (void)VolCB;
-    (void)StreamCB;
-    NoteEvent(CloseEventStreamDereference);
-}
-
-static VOID NtfsRetireFileContext(PVolumeContextBlock VolCB, PFileContextBlock FileCB);
-
-#include "close_extracted.inc"
-
-static VOID NtfsCloseDirectory(PVolumeContextBlock VolCB, PFileContextBlock FileCB)
-{
-    (void)VolCB;
-    (void)FileCB;
-}
-
-static VOID NtfsRetireFileContext(PVolumeContextBlock VolCB, PFileContextBlock FileCB)
-{
-    (void)VolCB;
-    (void)FileCB;
-    NoteEvent(CloseEventRetire);
-}
-
-static VOID ExpectTrue(const char *Name, BOOLEAN Condition)
-{
-    if (!Condition)
-    {
-        fprintf(stderr, "FAIL: %s\n", Name);
-        ++Failures;
-    }
-}
-
-static VOID ResetEvents(VOID)
-{
-    ULONG Index;
-
-    for (Index = 0; Index < CloseEventCount; Index++)
-        EventPositions[Index] = -1;
-    EventCount = 0;
-    FinalizeCalls = 0;
-    FinalizeDeleteLink = TRUE;
-    FinalizeFileCB = NULL;
-    FinalizeFileObject = NULL;
-}
-
-static VOID RunClose(BOOLEAN Unlinked,
-                     PVolumeContextBlock VolCB,
-                     PFILE_OBJECT FileObject,
-                     PFileContextBlock FileCB,
-                     StreamContextBlockShim *StreamCB)
-{
-    memset(VolCB, 0, sizeof(*VolCB));
-    memset(FileObject, 0, sizeof(*FileObject));
-    memset(FileCB, 0, sizeof(*FileCB));
-    memset(StreamCB, 0, sizeof(*StreamCB));
-    ResetEvents();
-
-    StreamCB->Unlinked = Unlinked;
-    FileCB->StreamCB = StreamCB;
-    FileCB->FileRec = (void *)1;
-    FileCB->FileName.Buffer = FileCB->InlineFileName;
-    FileCB->FileName.Length = sizeof(WCHAR);
-    FileCB->FileName.MaximumLength = sizeof(FileCB->InlineFileName);
-    FileObject->FsContext = FileCB;
-    FileObject->FsContext2 = FileCB;
-
-    NtfsCloseFileContext(VolCB, FileObject, FileCB);
+    File = ExAllocatePoolZero(NonPagedPool, sizeof(*File), TAG_NTFS);
+    ExInitializeResourceLite(&File->MainResource);
+    ExInitializeResourceLite(&File->PagingIoResource);
+    Stream.Unlinked = Unlinked;
+    File->StreamCB = &Stream;
+    File->FileRec = (PVOID)&Record;
+    File->CachedRecord = Cached ? (PVOID)&Record : NULL;
+    File->FileName.Buffer = File->InlineFileName;
+    File->FileName.Length = sizeof(WCHAR);
+    File->FileName.MaximumLength = sizeof(File->InlineFileName);
+    Object.FsContext = Object.FsContext2 = File;
+    RtlZeroMemory(Order, sizeof(Order));
+    Events = 0;
+    Stack->MajorFunction = IRP_MJ_CLOSE;
+    Stack->FileObject = &Object;
+    HOST_CHECK(NtfsFsdClose(&Device, Irp) == STATUS_SUCCESS);
+    HOST_CHECK(HostCompletedIrps == Completed + 1 && Irp->IoStatus.Status == STATUS_SUCCESS);
+    HOST_CHECK_MSG(!strcmp(Order, Expected), "order %s, expected %s", Order, Expected);
+    HOST_CHECK(Object.FsContext == NULL && Object.FsContext2 == NULL && !KeAreApcsDisabled());
+    HOST_CHECK(ExQueryDepthSList(&Volume.IdleFcbList) == 1);
+    HOST_CHECK(InterlockedPopEntrySList(&Volume.IdleFcbList) == &File->IdleLink);
+    ExFreePoolWithTag(File, TAG_NTFS);
+    IoFreeIrp(Irp);
 }
 
 int main(void)
 {
-    VolumeContextBlockShim VolCB;
-    FILE_OBJECT FileObject;
-    FileContextBlockShim FileCB;
-    StreamContextBlockShim StreamCB;
-
-    RunClose(TRUE, &VolCB, &FileObject, &FileCB, &StreamCB);
-    ExpectTrue("close of an unlinked stream must retry final deletion",
-               FinalizeCalls == 1);
-    ExpectTrue("close retry must pass the file object being closed",
-               FinalizeFileObject == &FileObject);
-    ExpectTrue("close retry must pass the file context being torn down",
-               FinalizeFileCB == &FileCB);
-    ExpectTrue("close retry must not repeat namespace deletion",
-               FinalizeCalls != 0 && FinalizeDeleteLink == FALSE);
-    ExpectTrue("close retry must happen after the open-link removal",
-               EventPositions[CloseEventRemoveOpenLink] >= 0 &&
-               EventPositions[CloseEventFinalizeDelete] > EventPositions[CloseEventRemoveOpenLink]);
-    ExpectTrue("close retry must happen while the file record is still valid",
-               EventPositions[CloseEventFinalizeDelete] >= 0 &&
-               EventPositions[CloseEventRecordDestroy] > EventPositions[CloseEventFinalizeDelete]);
-    ExpectTrue("close retry must happen while the stream context is still valid",
-               EventPositions[CloseEventFinalizeDelete] >= 0 &&
-               EventPositions[CloseEventStreamDereference] > EventPositions[CloseEventFinalizeDelete]);
-
-    RunClose(FALSE, &VolCB, &FileObject, &FileCB, &StreamCB);
-    ExpectTrue("close of a linked stream must not retry final deletion",
-               FinalizeCalls == 0);
-
-    if (Failures)
-    {
-        fprintf(stderr, "ntfs_posix_close_finalize: %d failure(s)\n", Failures);
-        return 1;
-    }
-    printf("PASS: close finalizes a POSIX-unlinked stream before releasing its record and stream\n");
-    return 0;
+    InitializeSListHead(&Volume.IdleFcbList);
+    /* The record and the stream are needed to delete the file, and no other open may be counted by then */
+    Close(TRUE, FALSE, "LFRS");
+    Close(TRUE, TRUE, "LFCS");
+    Close(FALSE, FALSE, "LRS");
+    return HOST_CHECK_DONE();
 }

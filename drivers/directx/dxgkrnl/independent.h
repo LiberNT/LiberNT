@@ -18,7 +18,9 @@ typedef struct
     DXGK_FLIP_PHASE Phase;
     BOOLEAN Reliable;
     BOOLEAN AppPending;
-    ULONGLONG Serial, Revision, Latest, Pending, Front;
+    BOOLEAN Failed;
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId;
+    ULONGLONG Serial, Revision, Accepted, Latest, Pending, Front;
     LONG64 Mode, Reset;
     ULONG_PTR Window;
     PEPROCESS Producer;
@@ -31,6 +33,7 @@ DxgkpFlipInvariant(const DXGK_FLIP_SOURCE *Source)
 {
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
     ASSERT(Source->Phase <= DxgFlipOffline);
+    ASSERT(Source->SourceId < RTL_NUMBER_OF(((PDXGKRNL_ADAPTER)NULL)->ScanoutModeSetGeneration));
     ASSERT(!Source->Pending || Source->Pending > Source->Front);
     ASSERT(Source->Pending <= Source->Serial);
     ASSERT(!Source->AppPending || Source->Pending);
@@ -49,11 +52,12 @@ DxgkpFlipCapable(PDXGKRNL_ADAPTER Adapter)
 }
 
 static inline BOOLEAN
-DxgkpFlipPlaneAllowed(PDXGKRNL_ADAPTER Adapter, ULONG Format)
+DxgkpFlipPlaneAllowed(PDXGKRNL_ADAPTER Adapter, D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId, ULONG Format)
 {
-    D3DDDIFORMAT Mode = (D3DDDIFORMAT)InterlockedCompareExchange(&Adapter->ScanoutSourceFormat[0], 0, 0);
+    D3DDDIFORMAT Mode = (D3DDDIFORMAT)InterlockedCompareExchange(&Adapter->ScanoutSourceFormat[SourceId], 0, 0);
     BOOLEAN Matches;
 
+    ASSERT(SourceId < RTL_NUMBER_OF(Adapter->ScanoutSourceFormat));
     switch (Format)
     {
         case DWM_DX_FORMAT_B8G8R8A8_UNORM:
@@ -70,7 +74,7 @@ DxgkpFlipPlaneAllowed(PDXGKRNL_ADAPTER Adapter, ULONG Format)
     }
     if (!Adapter->SupportMultiPlaneOverlay || !Adapter->MaxOverlayPlanes || !DxgkMpo3Supported(Adapter))
         return Matches;
-    return Mode != D3DDDIFMT_UNKNOWN && !(InterlockedCompareExchange(&Adapter->MpoDisabledSources, 0, 0) & 1);
+    return Mode != D3DDDIFMT_UNKNOWN && !(InterlockedCompareExchange(&Adapter->MpoDisabledSources, 0, 0) & (1UL << SourceId));
 }
 
 static inline BOOLEAN
@@ -80,7 +84,7 @@ DxgkpFlipMode(PDXGKRNL_ADAPTER Adapter, const DXGK_FLIP_SOURCE *Source)
            !InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) &&
            !InterlockedCompareExchange(&Adapter->VBlankResetActive, 0, 0) &&
            Source->Reset == InterlockedCompareExchange64(&Adapter->VBlankResetGeneration, 0, 0) &&
-           Source->Mode == InterlockedCompareExchange64(&Adapter->ScanoutModeSetGeneration[0], 0, 0);
+           Source->Mode == InterlockedCompareExchange64(&Adapter->ScanoutModeSetGeneration[Source->SourceId], 0, 0);
 }
 
 static inline BOOLEAN
@@ -93,9 +97,9 @@ DxgkpFlipMatches(const DXGK_FLIP_SOURCE *Source, PDXGKRNL_ADAPTER Adapter, const
     if (Source->Phase != DxgFlipIndependent || Source->Revision != Frame->FlipRevision ||
         Source->Latest != Frame->FlipUpdate || Source->Window != Frame->Window ||
         Source->Producer != Frame->Device->OwnerProcess || Source->Set.Device != Frame->Device->Handle ||
-        !DxgkpFlipPlaneAllowed(Adapter, Source->Set.Format) ||
+        !DxgkpFlipPlaneAllowed(Adapter, Source->SourceId, Source->Set.Format) ||
         !Allocation || Allocation->Device != Frame->Device || !Allocation->Resource ||
-        Allocation->PrimaryVidPnSourceId != 0 || Frame->VidPnSourceId || !DxgkpFlipMode(Adapter, Source))
+        Allocation->PrimaryVidPnSourceId == D3DDDI_ID_UNINITIALIZED || Frame->VidPnSourceId != Source->SourceId || !DxgkpFlipMode(Adapter, Source))
         return FALSE;
     for (Index = 0; Index < Source->Set.Count; ++Index)
         if (Frame->hSource == Source->Set.Allocations[Index])

@@ -3,7 +3,7 @@
 # PURPOSE:     ACPI PCI interrupt routing host regression test
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-set(BUS_DIR ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus)
+set(BUS_DIR ${LIBERNT_HOST_SOURCE_ROOT}/ntos/bus)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/routing.h SOURCE ${BUS_DIR}/acpi.c
     FUNCTIONS LbpValue LbpLittle LbpDescriptor LbpInterrupt LbpLink LbpBusRoutes LbpRoute)
 add_executable(acpi_pci_routing t_routes.c ${CMAKE_CURRENT_BINARY_DIR}/routing.h ${BUS_DIR}/aml.c)
@@ -11,12 +11,12 @@ target_include_directories(acpi_pci_routing PRIVATE ${CMAKE_CURRENT_BINARY_DIR} 
 target_compile_options(acpi_pci_routing PRIVATE -Wall -Wextra)
 add_test(NAME acpi.pci_routing COMMAND acpi_pci_routing)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_config.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/pciconfig.h
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_config.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/pciconfig.h
     FUNCTIONS PciHalReadConfig PciHalWriteConfig)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_region.h SOURCE ${BUS_DIR}/eval.c
     BLOCKS "typedef struct _BUS_NUMBERING" "static BUS_NUMBERING *LbpNumbering;"
     FUNCTIONS LbpFunctionObject LbpFunctionNumber LbpPciRootId LbpFunctionMissing LbpRegionPci)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_config_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/xdk/iotypes.h
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_config_types.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/xdk/iotypes.h
     BLOCKS "typedef struct _PCI_SLOT_NUMBER" "} PCI_COMMON_HEADER, *PPCI_COMMON_HEADER;"
            "#define PCI_EXTENDED_CONFIG_LENGTH" "#define PCI_CARDBUS_BRIDGE_TYPE")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_ids.h SOURCE ${BUS_DIR}/pciids.c
@@ -72,12 +72,12 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/aml_sync.h SOURCE ${BUS_DIR}/acpi.c
 add_executable(acpi_sync t_sync.c ${BUS_DIR}/aml.c
     ${CMAKE_CURRENT_BINARY_DIR}/aml_heap.h ${CMAKE_CURRENT_BINARY_DIR}/aml_sync.h)
 target_include_directories(acpi_sync PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
-    ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+    ${BUS_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include)
 target_compile_options(acpi_sync PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_sync PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.blocking_wait COMMAND acpi_sync)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_dma.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/bus.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_dma.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/bus/bus.c
     FUNCTIONS LbpDma)
 add_executable(acpi_bus_dma t_dma.c ${CMAKE_CURRENT_BINARY_DIR}/bus_dma.h)
 target_include_directories(acpi_bus_dma PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -89,21 +89,21 @@ target_compile_options(run_aslts PRIVATE -Wall -Wextra)
 target_compile_options(run_uacpi PRIVATE -Wall -Wextra)
 
 # Standalone host builds have no PE images to inspect.
-if(REACTOS_BINARY_DIR AND EXISTS "${REACTOS_BINARY_DIR}/build.ninja")
+if(LIBERNT_BINARY_DIR AND EXISTS "${LIBERNT_BINARY_DIR}/build.ninja")
     add_executable(acpi_bus_shims t_shims.c)
     target_compile_options(acpi_bus_shims PRIVATE -Wall -Wextra)
-    add_test(NAME acpi.bus_shims COMMAND acpi_bus_shims ${REACTOS_BINARY_DIR})
+    add_test(NAME acpi.bus_shims COMMAND acpi_bus_shims ${LIBERNT_BINARY_DIR})
     set_tests_properties(acpi.bus_shims PROPERTIES REQUIRED_FILES
-        "${REACTOS_BINARY_DIR}/ntos/ntoskrnl.exe;${REACTOS_BINARY_DIR}/drivers/bus/pci/pci.sys;${REACTOS_BINARY_DIR}/drivers/bus/acpi/acpi.sys")
+        "${LIBERNT_BINARY_DIR}/ntos/ntoskrnl.exe;${LIBERNT_BINARY_DIR}/drivers/bus/pci/pci.sys;${LIBERNT_BINARY_DIR}/drivers/bus/acpi/acpi.sys")
 endif()
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_relations.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/bus.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_relations.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/bus/bus.c
     FUNCTIONS LbpRelationChild LbpCollectRelations LbpRelations)
 add_executable(acpi_bus_relations t_relations.c ${CMAKE_CURRENT_BINARY_DIR}/bus_relations.h)
 target_include_directories(acpi_bus_relations PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME acpi.bus_relations COMMAND acpi_bus_relations)
 
-set(ACPI_KMTEST ${REACTOS_HOST_SOURCE_ROOT}/modules/rostests/kmtests/ntos_io)
+set(ACPI_KMTEST ${LIBERNT_HOST_SOURCE_ROOT}/modules/rostests/kmtests/ntos_io)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/eval.h SOURCE ${BUS_DIR}/eval.c
     FUNCTIONS LbpArgument LbpOutput LbpDecodeArgs LbpEvaluate)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/conversions.h SOURCE ${ACPI_KMTEST}/IoAcpiIoctl.c
@@ -112,7 +112,7 @@ add_executable(acpi_eval t_eval.c ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/e
     ${CMAKE_CURRENT_BINARY_DIR}/pci_config_types.h ${CMAKE_CURRENT_BINARY_DIR}/pci_region.h
     ${CMAKE_CURRENT_BINARY_DIR}/conversions.h)
 target_include_directories(acpi_eval PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
-    ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+    ${BUS_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include)
 target_compile_options(acpi_eval PRIVATE -Wall -Wextra -Wno-multichar -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_eval PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.eval_gpio_events COMMAND acpi_eval events)
@@ -122,9 +122,9 @@ add_test(NAME acpi.eval_packages COMMAND acpi_eval packages)
 add_test(NAME acpi.eval_shared_buffer COMMAND acpi_eval shared)
 add_test(NAME acpi.eval_retained_values COMMAND acpi_eval retained)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/rh_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/drivers/reshubio.h
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/rh_types.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/drivers/reshubio.h
     BLOCKS "#define IOCTL_RH_REGISTER_CONNECTION" "} RH_REGISTER_CONNECTION_INPUT, *PRH_REGISTER_CONNECTION_INPUT;")
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/rh_io.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/reshub/reshub.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/rh_io.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/reshub/reshub.c
     BLOCKS "#define RH_AML_LARGE_HEADER_LENGTH" "} RH_FILE_CONTEXT, *PRH_FILE_CONTEXT;"
            "static LIST_ENTRY RhConnectionList" "static ULONGLONG RhNextAllocatedConnectionId"
     FUNCTIONS RhFindConnectionLocked RhParseConnectionId RhDestroyConnection RhReleaseConnection RhCreateClose RhRegisterConnection RhQueryConnection RhFreeConnection
@@ -135,7 +135,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/serial_io.h SOURCE ${BUS_DIR}/serial.c
 add_executable(acpi_serial_io t_serial_io.c ${CMAKE_CURRENT_BINARY_DIR}/rh_types.h
     ${CMAKE_CURRENT_BINARY_DIR}/rh_io.h ${CMAKE_CURRENT_BINARY_DIR}/serial_io.h)
 target_include_directories(acpi_serial_io PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
-    ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+    ${BUS_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include)
 target_compile_options(acpi_serial_io PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_serial_io PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.serial_io COMMAND acpi_serial_io)
@@ -165,7 +165,7 @@ if(ACPI_IASL)
         DEPENDS ${SERIAL_ASL} VERBATIM)
     add_executable(acpi_serial t_serial.c ${BUS_DIR}/aml.c ${SERIAL_AML}.aml)
     target_include_directories(acpi_serial PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
-        ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+        ${BUS_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include)
     target_compile_options(acpi_serial PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(acpi_serial PRIVATE -fsanitize=address,undefined)
     add_test(NAME acpi.serial_bus COMMAND acpi_serial serial_bus.aml)
@@ -177,7 +177,7 @@ if(ACPI_IASL)
         BLOCKS "typedef struct _BUS_CONTROLLER" "} BUS_CONTROLLER;"
         FUNCTIONS LbpQueryController LbpServiceController)
     add_executable(acpi_event t_event.c ${BUS_DIR}/aml.c ${EVENTS_AML}.aml ${CMAKE_CURRENT_BINARY_DIR}/controller_query.h)
-    target_include_directories(acpi_event PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+    target_include_directories(acpi_event PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include ${BUS_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include)
     target_compile_options(acpi_event PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(acpi_event PRIVATE -fsanitize=address,undefined)
     add_test(NAME acpi.events COMMAND acpi_event events.aml)
@@ -191,13 +191,13 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/removal.h SOURCE ${BUS_DIR}/bus.c
     FUNCTIONS LbpDisableInterface LbpCleanup LbpDeleteChild LbpComplete LbpPowerDown LbpDeleteChildren LbpRemove LbpSetChildPower LbpPowerWorker LbpDispatch)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/sleep_dispatch.h SOURCE ${BUS_DIR}/sleep.c
     FUNCTIONS LbpSetSystemState)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/requests.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/xdk/iotypes.h
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/requests.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/xdk/iotypes.h
     BLOCKS "#define IRP_MJ_DEVICE_CONTROL" "#define IRP_MN_SURPRISE_REMOVAL"
            "#define IRP_MN_WAIT_WAKE" "#define IRP_MN_QUERY_POWER")
 add_executable(acpi_pdo_removal t_removal.c ${CMAKE_CURRENT_BINARY_DIR}/requests.h
     ${CMAKE_CURRENT_BINARY_DIR}/bindings.h ${CMAKE_CURRENT_BINARY_DIR}/removal.h ${CMAKE_CURRENT_BINARY_DIR}/sleep_dispatch.h)
 target_include_directories(acpi_pdo_removal PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
-    ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+    ${BUS_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include)
 target_compile_options(acpi_pdo_removal PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_pdo_removal PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.pdo_removal COMMAND acpi_pdo_removal remove)
@@ -215,7 +215,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/gpio_binding.h SOURCE ${BUS_DIR}/acpi.c
               LbpValue LbpInteger LbpDependenciesReady LbpPresent LbpSwitchResource LbpDropPower LbpPowerList LbpLosesPower LbpTakePower LbpChangePower)
 add_executable(acpi_connections t_connections.c ${BUS_DIR}/aml.c
     ${CMAKE_CURRENT_BINARY_DIR}/gpio_binding.h ${CMAKE_CURRENT_BINARY_DIR}/power_set.h)
-target_include_directories(acpi_connections PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include ${BUS_DIR} ${HOSTWDK_DIR}/include)
+target_include_directories(acpi_connections PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include ${BUS_DIR} ${HOSTWDK_DIR}/include)
 target_compile_options(acpi_connections PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_connections PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.forward_connection COMMAND acpi_connections gpio)
@@ -233,14 +233,14 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/regions.h SOURCE ${BUS_DIR}/eval.c
     BLOCKS "typedef struct _BUS_REGION_HANDLER" "static BUS_REGION_HANDLER *LbpHandlers;"
     FUNCTIONS LbpUnlinkHandler LntAcpiRegisterOpRegionHandler LntAcpiDeRegisterOpRegionHandler
               LbpAccessRegister LbpAccessPort LbpAccessRegion)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/opcodes.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/ddk/oprghdlr.h
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/opcodes.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/ddk/oprghdlr.h
     BLOCKS "#define ACPI_OPREGION_ACCESS_AS_RAW" "#define ACPI_OPREGION_ACCESS_AT_HIGH_LEVEL"
            "#define ACPI_OPREGION_REGION_SPACE_CMOS_CONFIG" "#define ACPI_OPREGION_REGION_SPACE_CMOS_CONFIG")
 add_executable(acpi_regions t_regions.c ${BUS_DIR}/aml.c
     ${CMAKE_CURRENT_BINARY_DIR}/region_registration.h
     ${CMAKE_CURRENT_BINARY_DIR}/regions.h ${CMAKE_CURRENT_BINARY_DIR}/opcodes.h)
 target_include_directories(acpi_regions PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
-    ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+    ${BUS_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include)
 target_compile_options(acpi_regions PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_regions PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.cmos_region COMMAND acpi_regions)
@@ -248,7 +248,7 @@ add_test(NAME acpi.cmos_region COMMAND acpi_regions)
 host_c_test(NAME acpi.dispatch_tables SOURCE t_dispatch_tables.c COMPONENT ntoskrnl)
 host_c_test(NAME acpi.tpm2_power SOURCE t_register_pages.c DEFINES TEST_TPM2_POWER)
 host_c_test(NAME acpi.register_pages SOURCE t_register_pages.c COMPONENT ntoskrnl)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/memio.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/cmresource.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/memio.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/rtl/cmresource.c
     FUNCTIONS RtlCmDecodeMemIoResource RtlCmEncodeMemIoResource RtlpMemIoLargeShift RtlIoDecodeMemIoResource RtlIoEncodeMemIoResource)
 host_c_test(NAME acpi.pci_debugger SOURCE t_pci_debugger.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
@@ -257,7 +257,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/pci_remove_power.h SOURCE ${BUS_DIR}/bu
 host_c_test(NAME acpi.pci_start SOURCE t_pci_start.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/pci_remove_power.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
 host_c_test(NAME acpi.pci_functions SOURCE t_pci_functions.c COMPONENT ntoskrnl)
-host_c_test(NAME acpi.intelpmc_power SOURCE t_sleep.c DEFINES TEST_INTELPMC_POWER)
+host_c_test(NAME acpi.intelpmc_power SOURCE t_sleep.c DEFINES TEST_INTELPMC_POWER ARCH amd64)
 host_c_test(NAME acpi.pci_linkpower SOURCE t_pci_linkpower.c COMPONENT ntoskrnl)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/bus_query.h SOURCE ${BUS_DIR}/bus.c FUNCTIONS LbpResources LbpQueryResources)
 host_c_test(NAME acpi.bus_resources SOURCE t_resources.c COMPONENT ntoskrnl
@@ -267,8 +267,8 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/firmres.h SOURCE ${BUS_DIR}/acpi.c
 host_c_test(NAME acpi.firmware_resources SOURCE t_firmres.c COMPONENT ntoskrnl
     SOURCES ${BUS_DIR}/firmres.c ${BUS_DIR}/choices.c ${CMAKE_CURRENT_BINARY_DIR}/memio.h ${CMAKE_CURRENT_BINARY_DIR}/bus_query.h ${CMAKE_CURRENT_BINARY_DIR}/firmres.h
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/start_device.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpquery.c FUNCTIONS PiIrpStartDevice)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/report_resources.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/iomgr/iorsrc.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/start_device.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpquery.c FUNCTIONS PiIrpStartDevice)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/report_resources.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/io/iomgr/iorsrc.c
     FUNCTIONS PnpDetermineResourceListSize IopIsResourceListValid IopDetectResourceConflict IoReportResourceUsage IoReportResourceForDetection)
 host_c_test(NAME pnp.bridge_windows SOURCE t_bridge_windows.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/start_device.h ${CMAKE_CURRENT_BINARY_DIR}/report_resources.h ${CMAKE_CURRENT_BINARY_DIR}/memio.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
@@ -298,7 +298,7 @@ if(ACPI_IASL)
         SOURCES ${BUS_DIR}/aml.c ${CMAKE_CURRENT_BINARY_DIR}/aml_module.h ${POWER_AML}.aml
         INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} DEFINES "TEST_AML=\"${POWER_AML}.aml\"")
 
-    set(HAL_SLEEP ${REACTOS_HOST_SOURCE_ROOT}/hal/halx86/acpi/sleep.c)
+    set(HAL_SLEEP ${LIBERNT_HOST_SOURCE_ROOT}/hal/halx86/acpi/sleep.c)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/hal_sleep_types.h SOURCE ${HAL_SLEEP}
         BLOCKS "#define ACPI_FADT_HW_REDUCED" "#define ACPI_GAS_SYSTEM_IO"
             "typedef struct _HALP_ACPI_REGISTER" "} HALP_SLEEP_STATE, *PHALP_SLEEP_STATE;"
@@ -434,13 +434,13 @@ add_executable(acpi_bridge_routes t_bridge_routes.c ${BUS_DIR}/aml.c ${CMAKE_CUR
     ${CMAKE_CURRENT_BINARY_DIR}/pci_region.h ${CMAKE_CURRENT_BINARY_DIR}/bridge_bus.h
     ${CMAKE_CURRENT_BINARY_DIR}/bridge_acpi.h ${CMAKE_CURRENT_BINARY_DIR}/bridge_pci.h)
 target_include_directories(acpi_bridge_routes PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${HOSTWDK_DIR}/include
-    ${BUS_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+    ${BUS_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include)
 target_compile_options(acpi_bridge_routes PRIVATE -Wall -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(acpi_bridge_routes PRIVATE -fsanitize=address,undefined)
 add_test(NAME acpi.bridge_routes COMMAND acpi_bridge_routes)
 
 add_executable(pnp_device_text t_devtext.c)
-target_include_directories(pnp_device_text PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
+target_include_directories(pnp_device_text PRIVATE ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include)
 target_compile_options(pnp_device_text PRIVATE -Wall -Wextra -fshort-wchar -fsanitize=address,undefined -fno-sanitize-recover=all)
 target_link_options(pnp_device_text PRIVATE -fsanitize=address,undefined)
 add_test(NAME pnp.device_text COMMAND pnp_device_text)

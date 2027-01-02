@@ -1622,6 +1622,9 @@ static HRESULT WINAPI IXAudio2Impl_CreateSourceVoice(IXAudio2 *iface,
             pSourceFormat, flags, maxFrequencyRatio, pCallback, pSendList,
             pEffectChain);
 
+    if (!pSourceFormat->nChannels || pSourceFormat->nChannels > XAUDIO2_MAX_AUDIO_CHANNELS)
+        return COMPAT_E_INVALID_CALL;
+
     EnterCriticalSection(&This->lock);
 
     LIST_FOR_EACH_ENTRY(src, &This->voices, XA2VoiceImpl, entry){
@@ -1773,9 +1776,10 @@ static HRESULT WINAPI IXAudio2Impl_CreateMasteringVoice(IXAudio2 *iface,
     TRACE("(%p)->(%p, %u, %u, 0x%x, %p)\n", This,
             ppMasteringVoice, inputChannels, inputSampleRate, flags, pEffectChain);
 
-    EnterCriticalSection(&This->lock);
+    if (inputChannels > XAUDIO2_MAX_AUDIO_CHANNELS)
+        return COMPAT_E_INVALID_CALL;
 
-    *ppMasteringVoice = &This->mst.IXAudio2MasteringVoice_iface;
+    EnterCriticalSection(&This->lock);
 
     EnterCriticalSection(&This->mst.lock);
 
@@ -1800,6 +1804,13 @@ static HRESULT WINAPI IXAudio2Impl_CreateMasteringVoice(IXAudio2 *iface,
     hr = FAudio_CreateMasteringVoice8(This->faudio, &This->mst.faudio_voice, inputChannels,
             inputSampleRate, flags, NULL /* TODO: (uint16_t*)deviceId */,
             This->mst.effect_chain, (FAudioStreamCategory)streamCategory);
+    if (hr == XAUDIO2_E_INVALID_CALL)
+    {
+        UINT32 count;
+
+        if (!FAudio_GetDeviceCount(This->faudio, &count) && !count)
+            hr = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    }
 #else
     TRACE("device index %u\n", index);
 
@@ -1816,6 +1827,7 @@ static HRESULT WINAPI IXAudio2Impl_CreateMasteringVoice(IXAudio2 *iface,
     }
 
     This->mst.in_use = TRUE;
+    *ppMasteringVoice = &This->mst.IXAudio2MasteringVoice_iface;
 
     LeaveCriticalSection(&This->mst.lock);
 

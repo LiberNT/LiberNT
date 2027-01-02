@@ -82,6 +82,11 @@ typedef struct
     WCHAR *proxy_list;
     WCHAR *proxy_bypass_list;
     BG_JOB_PRIORITY priority;
+    ULONG pending_events;
+    struct list notify_entry;
+    HANDLE owner_token;
+    PSECURITY_DESCRIPTOR owner_descriptor;
+    BOOL cancelling;
 #endif
 } BackgroundCopyJobImpl;
 
@@ -120,8 +125,23 @@ extern BackgroundCopyManagerImpl globalMgr;
 HRESULT BackgroundCopyManagerConstructor(LPVOID *ppObj);
 HRESULT BackgroundCopyJobConstructor(LPCWSTR displayName, BG_JOB_TYPE type,
                                      GUID *pJobId, BackgroundCopyJobImpl **job);
+#ifdef __LIBERNT__
+HRESULT enum_copy_job_create(BackgroundCopyManagerImpl *qmgr, DWORD flags,
+        IEnumBackgroundCopyJobs **enumjob);
+HRESULT get_caller_token(HANDLE *token);
+HRESULT set_job_owner(BackgroundCopyJobImpl *job);
+BOOL is_job_owner(BackgroundCopyJobImpl *job, HANDLE caller);
+BOOL can_read_job(BackgroundCopyJobImpl *job, HANDLE caller);
+HRESULT check_job_access(BackgroundCopyJobImpl *job);
+BOOL is_administrator(HANDLE caller);
+HRESULT impersonate_job_owner(BackgroundCopyJobImpl *job);
+void stop_impersonation(void);
+BOOL release_job_owner(BackgroundCopyJobImpl *job);
+BOOL delete_temp_files(BackgroundCopyJobImpl *job);
+#else
 HRESULT enum_copy_job_create(BackgroundCopyManagerImpl *qmgr,
         IEnumBackgroundCopyJobs **enumjob);
+#endif
 HRESULT BackgroundCopyFileConstructor(BackgroundCopyJobImpl *owner,
                                       LPCWSTR remoteName, LPCWSTR localName,
                                       BackgroundCopyFileImpl **file);
@@ -130,6 +150,14 @@ DWORD WINAPI fileTransfer(void *param);
 void processJob(BackgroundCopyJobImpl *job);
 BOOL processFile(BackgroundCopyFileImpl *file, BackgroundCopyJobImpl *job);
 BOOL transitionJobState(BackgroundCopyJobImpl *job, BG_JOB_STATE from, BG_JOB_STATE to);
+#ifdef __LIBERNT__
+extern HANDLE notify_event;
+void notify_job(BackgroundCopyJobImpl *job, ULONG event);
+void notify_job_state(BackgroundCopyJobImpl *job, BG_JOB_STATE state);
+void set_job_callback(BackgroundCopyJobImpl *job, IBackgroundCopyCallback2 *callback, BOOL callback2);
+BOOL deliver_job_events(void);
+DWORD WINAPI notify_thread(void *param);
+#endif
 
 /* Little helper functions */
 static inline WCHAR *co_strdupW(const WCHAR *src)

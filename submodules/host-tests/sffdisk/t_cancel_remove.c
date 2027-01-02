@@ -125,6 +125,8 @@ NTSTATUS NTAPI PoRequestPowerIrp(PDEVICE_OBJECT Device, UCHAR Minor, POWER_STATE
 {
     HOST_CHECK(Device == &Disk && Minor == IRP_MN_SET_POWER && !Out);
     HOST_CHECK(!LowerPower && !Finish && Done);
+    if (Requests)
+        HOST_CHECK(KeGetCurrentIrql() == PASSIVE_LEVEL && State.DeviceState == PowerDeviceD0);
     Requests++;
     if (RequestStatus == STATUS_PENDING)
     {
@@ -176,6 +178,16 @@ static VOID Cycle(EXTENSION *Ext, SYSTEM_POWER_STATE State, NTSTATUS Bus, NTSTAT
     HOST_CHECK(!Requests && !Completions && LowerPower == System);
     Answer(Bus);
     HOST_CHECK(Requests == NT_SUCCESS(Bus));
+    if (NT_SUCCESS(Bus) && Request == STATUS_INSUFFICIENT_RESOURCES && D == PowerDeviceD0)
+    {
+        KIRQL Saved = HostIrql;
+
+        HOST_CHECK(!Completions && HostQueuedWorkItems() == 1);
+        HostIrql = PASSIVE_LEVEL;
+        HOST_CHECK(HostRunWorkItems() == 1);
+        HostIrql = Saved;
+        HOST_CHECK(Requests == 2 && !HostQueuedWorkItems());
+    }
     if (NT_SUCCESS(Bus) && Request == STATUS_PENDING)
     {
         HOST_CHECK(Finish && Target.DeviceState == D && !Completions);
@@ -230,7 +242,7 @@ static void *ReadSector(void *Context)
     return NULL;
 }
 
-static VOID StartRead(ULONG Index)
+static VOID LaunchRead(ULONG Index)
 {
     static UCHAR Data[5][512];
     PIRP Irp = Read[Index] = HostAllocateIrp(2);
@@ -244,6 +256,11 @@ static VOID StartRead(ULONG Index)
     HOST_CHECK(!pthread_create(&Threads[Index], NULL, ReadSector, (void *)(ULONG_PTR)Index));
     while (!Waiting[Index] && !(Returned & (1u << Index)) && !(Index == 1 && Transfers))
         pthread_cond_wait(&Changed, &Gate);
+}
+
+static VOID StartRead(ULONG Index)
+{
+    LaunchRead(Index);
     HOST_CHECK(!(Returned & (1u << Index)));
 }
 
@@ -273,6 +290,98 @@ static VOID WaitRead(ULONG Index, NTSTATUS Expected)
     free(Read[Index]);
 }
 
+static VOID TestMissedDown(EXTENSION *Ext)
+{
+    PIRP System = HostAllocateIrp(2);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(System);
+
+    StartRead(1);
+    Requests = Completions = 0;
+    RequestStatus = STATUS_INSUFFICIENT_RESOURCES;
+    Stack->DeviceObject = &Disk;
+    Stack->MajorFunction = IRP_MJ_POWER;
+    Stack->MinorFunction = IRP_MN_SET_POWER;
+    Stack->Parameters.Power.Type = SystemPowerState;
+    Stack->Parameters.Power.State.SystemState = PowerSystemSleeping3;
+    HOST_CHECK(SffdiskPower(&Disk, System) == STATUS_PENDING);
+    Answer(STATUS_SUCCESS);
+    HOST_CHECK(Requests == 1 && !Completions && !LowerPower);
+    HOST_CHECK(Ext->OutstandingBusRequests == 1 && Ext->RemoveLock.Common.IoCount == 3);
+    ReleaseFirst = TRUE;
+    WaitRead(1, STATUS_SUCCESS);
+    HOST_CHECK(Completions == 2 && !LowerPower && System->IoStatus.Status == STATUS_SUCCESS);
+    HOST_CHECK(Ext->RemoveLock.Common.IoCount == 1);
+    free(System);
+
+    StartRead(2);
+    HOST_CHECK(Transfers == 1 && !Ext->OutstandingBusRequests);
+    DeviceSet(PowerDeviceD0);
+    Answer(STATUS_SUCCESS);
+    WaitRead(2, STATUS_SUCCESS);
+    HOST_CHECK(Transfers == 2 && Order[0] == 1 && Order[1] == 2);
+    HOST_CHECK(Ext->RemoveLock.Common.IoCount == 1);
+    Returned = Transfers = 0;
+    ReleaseFirst = FALSE;
+}
+
+static VOID TestMissedWake(EXTENSION *Ext, BOOLEAN Persistent, BOOLEAN Remove)
+{
+    PIRP System = HostAllocateIrp(2);
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(System);
+    NTSTATUS Expected = Persistent || Remove ? STATUS_NO_MEDIA_IN_DEVICE : STATUS_SUCCESS;
+
+    DeviceSet(PowerDeviceD3);
+    Answer(STATUS_SUCCESS);
+    StartRead(2);
+    Requests = Completions = 0;
+    RequestStatus = STATUS_INSUFFICIENT_RESOURCES;
+    Stack->DeviceObject = &Disk;
+    Stack->MajorFunction = IRP_MJ_POWER;
+    Stack->MinorFunction = IRP_MN_SET_POWER;
+    Stack->Parameters.Power.Type = SystemPowerState;
+    Stack->Parameters.Power.State.SystemState = PowerSystemWorking;
+    HOST_CHECK(SffdiskPower(&Disk, System) == STATUS_PENDING);
+    Answer(STATUS_SUCCESS);
+    HOST_CHECK(Requests == 1 && !Completions && !LowerPower && !Finish);
+    HOST_CHECK(HostQueuedWorkItems() == 1 && Ext->RemoveLock.Common.IoCount == 3);
+    if (!Persistent)
+        RequestStatus = STATUS_PENDING;
+    if (Remove)
+        SffdiskBlockBusRequests(Ext);
+    HOST_CHECK(HostRunWorkItems() == 1);
+    HOST_CHECK(Requests == (Remove ? 1 : 2) && !HostQueuedWorkItems());
+    HOST_CHECK(!!Finish == NT_SUCCESS(Expected));
+    if (Finish)
+    {
+        IO_STATUS_BLOCK Result = {0};
+        PREQUEST_POWER_COMPLETE Callback = Finish;
+
+        HOST_CHECK(!Completions && Target.DeviceState == PowerDeviceD0 && Cookie == System);
+        Finish = NULL;
+        DeviceSet(PowerDeviceD0);
+        Answer(STATUS_SUCCESS);
+        Callback(&Disk, IRP_MN_SET_POWER, Target, Cookie, &Result);
+    }
+    HOST_CHECK(Completions == (NT_SUCCESS(Expected) ? 2 : 1) && System->IoStatus.Status == STATUS_SUCCESS);
+    WaitRead(2, Expected);
+    LaunchRead(3);
+    WaitRead(3, Expected);
+    HOST_CHECK(Transfers == (NT_SUCCESS(Expected) ? 2 : 0));
+    if (NT_SUCCESS(Expected))
+        HOST_CHECK(Order[0] == 2 && Order[1] == 3);
+    HOST_CHECK(!Ext->OutstandingBusRequests && Ext->RemoveLock.Common.IoCount == 1);
+    free(System);
+
+    if (Remove)
+        SffdiskUnblockBusRequests(Ext);
+    if (Ext->DevicePowerState != PowerDeviceD0)
+    {
+        DeviceSet(PowerDeviceD0);
+        Answer(STATUS_SUCCESS);
+    }
+    Returned = Transfers = 0;
+}
+
 static VOID TestDrain(EXTENSION *Ext)
 {
     Ext->Present = Ext->MediaPresent = TRUE;
@@ -280,6 +389,10 @@ static VOID TestDrain(EXTENSION *Ext)
     Ext->BytesPerSector = 512;
     Ext->RemoveLock.Common.Removed = FALSE;
     pthread_mutex_lock(&Gate);
+    TestMissedDown(Ext);
+    TestMissedWake(Ext, FALSE, FALSE);
+    TestMissedWake(Ext, TRUE, FALSE);
+    TestMissedWake(Ext, FALSE, TRUE);
     StartRead(1);
     DeviceSet(PowerDeviceD3);
     HOST_CHECK(!LowerPower && Ext->OutstandingBusRequests == 1);
@@ -325,6 +438,8 @@ static VOID TestPower(EXTENSION *Ext)
 
     Disk.DeviceExtension = Ext;
     Ext->Self = &Disk;
+    Ext->WakeWork = IoAllocateWorkItem(&Disk);
+    HOST_CHECK(Ext->WakeWork != NULL);
     Ext->DevicePowerState = PowerDeviceD0;
     Ext->ChannelOwner = &Owner;
     IoInitializeRemoveLock(&Ext->RemoveLock, TAG_SFFDISK, 0, 0);
@@ -344,6 +459,7 @@ static VOID TestPower(EXTENSION *Ext)
     Ext->ChannelOwner = NULL;
     KeLowerIrql(Old);
     TestDrain(Ext);
+    IoFreeWorkItem(Ext->WakeWork);
 }
 #endif
 

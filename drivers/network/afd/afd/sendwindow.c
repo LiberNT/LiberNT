@@ -6,6 +6,7 @@
  */
 
 #include "afd.h"
+#include "window.h"
 
 /* Limit the two-window allocation to twice the largest connected stream
  * request verified by afd_apitest tcpbuffers on Windows 11. */
@@ -19,7 +20,11 @@ static volatile LONG AfdResidentWindowBytes;
 
 typedef union _AFD_WINDOW_HEADER
 {
-    LONG Charge;
+    struct
+    {
+        LONG Charge;
+        AFD_RECEIVE_STATE Receive;
+    };
     unsigned char Alignment[SYSTEM_CACHE_ALIGNMENT_SIZE];
 } AFD_WINDOW_HEADER, *PAFD_WINDOW_HEADER;
 
@@ -35,14 +40,12 @@ AfdReturnWindowCharge(LONG Charge)
 }
 
 PCHAR
-AfdAllocateWindow(ULONG Size)
+AfdNewWindow(ULONG Size)
 {
     PAFD_WINDOW_HEADER Header;
     SIZE_T Bytes;
     LONG Used, Previous, Charge;
 
-    if (!Size || Size > AFD_MAX_STREAM_SEND_WINDOW * 2)
-        return NULL;
     Bytes = sizeof(*Header) + Size;
     Charge = (LONG)ROUND_TO_PAGES(Bytes);
     Used = ReadAcquire(&AfdResidentWindowBytes);
@@ -52,10 +55,11 @@ AfdAllocateWindow(ULONG Size)
         Previous = InterlockedCompareExchange(&AfdResidentWindowBytes, Used + Charge, Used);
         if (Previous == Used)
         {
-            Header = ExAllocatePoolWithTag(NonPagedPoolNx, Bytes, TAG_AFD_DATA_BUFFER);
+            Header = ExAllocatePoolWithTag(NonPagedPoolNx, Bytes, AFD_TAG_DATA_BUFFER);
             if (Header)
             {
                 Header->Charge = Charge;
+                Header->Receive = (AFD_RECEIVE_STATE){ 0 };
                 return (PCHAR)(Header + 1);
             }
             AfdReturnWindowCharge(Charge);
@@ -64,11 +68,25 @@ AfdAllocateWindow(ULONG Size)
         Used = Previous;
     }
 
-    Header = ExAllocatePoolWithTag(PagedPool, Bytes, TAG_AFD_DATA_BUFFER);
+    Header = ExAllocatePoolWithTag(PagedPool, Bytes, AFD_TAG_DATA_BUFFER);
     if (!Header)
         return NULL;
     Header->Charge = 0;
+    Header->Receive = (AFD_RECEIVE_STATE){ 0 };
     return (PCHAR)(Header + 1);
+}
+
+PCHAR
+AfdAllocateWindow(ULONG Size)
+{
+    return Size && Size <= AFD_MAX_STREAM_SEND_WINDOW * 2 ? AfdNewWindow(Size) : NULL;
+}
+
+PAFD_RECEIVE_STATE
+AfdWindowReceiveState(PCHAR Window)
+{
+    ASSERT(Window != NULL);
+    return &((PAFD_WINDOW_HEADER)Window)[-1].Receive;
 }
 
 BOOLEAN
@@ -87,7 +105,7 @@ AfdFreeWindow(PCHAR Window)
     ASSERT(Window != NULL);
     Header = (PAFD_WINDOW_HEADER)Window - 1;
     Charge = Header->Charge;
-    ExFreePoolWithTag(Header, TAG_AFD_DATA_BUFFER);
+    ExFreePoolWithTag(Header, AFD_TAG_DATA_BUFFER);
     if (Charge)
         AfdReturnWindowCharge(Charge);
 }
@@ -95,10 +113,18 @@ AfdFreeWindow(PCHAR Window)
 VOID
 AfdApplySendWindow(PAFD_FCB FCB)
 {
-    if (!FCB->PendingSendWindow || FCB->SendIrp.InFlightRequest ||
-        FCB->Send.BytesUsed > FCB->PendingSendWindowSize * 2)
+    if (!FCB->PendingSendWindow || FCB->SendRequest.Irp)
         return;
-    ASSERT(FCB->PendingSendWindowSize != 0);
+
+    /* The old window of a closed socket, which the transport has given back */
+    if (!FCB->PendingSendWindowSize)
+    {
+        AfdFreeWindow(FCB->PendingSendWindow);
+        FCB->PendingSendWindow = NULL;
+        return;
+    }
+    if (FCB->Send.BytesUsed > FCB->PendingSendWindowSize * 2)
+        return;
     ASSERT(FCB->PendingSendWindowSize <= AFD_MAX_STREAM_SEND_WINDOW);
     ASSERT(FCB->Send.Window || !FCB->Send.BytesUsed);
     if (FCB->Send.Window)

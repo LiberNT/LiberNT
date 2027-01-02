@@ -68,23 +68,25 @@ RtlpUserStackBounds(
 ULONG
 NTAPI
 RtlWalkFrameChain(
-    _Out_writes_to_(Count, return) PVOID *Callers,
+    _Out_writes_(Count - (Flags >> RTL_STACK_WALKING_MODE_FRAMES_TO_SKIP_SHIFT)) PVOID *Callers,
     _In_ ULONG Count,
     _In_ ULONG Flags)
 {
+    const ULONG Skip = Flags >> RTL_STACK_WALKING_MODE_FRAMES_TO_SKIP_SHIFT;
+    const ULONG Mode = Flags & ((1 << RTL_STACK_WALKING_MODE_FRAMES_TO_SKIP_SHIFT) - 1);
     ULONG_PTR Frame = (ULONG_PTR)_AddressOfReturnAddress() - sizeof(ULONG_PTR);
     ULONG_PTR Low = 0, High = 0, Next, Return;
     ULONG Found = 0;
 
-    if (Flags > 1)
+    if (Mode > 1)
         return 0;
 
-    if (Flags == 0 && !RtlpKernelStackBounds(Frame, &Low, &High))
+    if (Mode == 0 && !RtlpKernelStackBounds(Frame, &Low, &High))
         return 0;
 
     _SEH2_TRY
     {
-        if (Flags == 1 && !RtlpUserStackBounds(&Frame, &Low, &High))
+        if (Mode == 1 && !RtlpUserStackBounds(&Frame, &Low, &High))
             _SEH2_YIELD(return 0);
 
         while (Found < Count)
@@ -101,10 +103,12 @@ RtlWalkFrameChain(
             if (Return > Low && Return < High)
                 break;
 
-            if (Flags == 0 && Return < (ULONG_PTR)MmSystemRangeStart)
+            if (Mode == 0 && Return < (ULONG_PTR)MmSystemRangeStart)
                 break;
 
-            Callers[Found++] = (PVOID)Return;
+            if (Found >= Skip)
+                Callers[Found - Skip] = (PVOID)Return;
+            Found++;
 
             if (Next <= Frame || Next >= High)
                 break;

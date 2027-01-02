@@ -2219,6 +2219,11 @@ static PCCERT_CONTEXT CRYPT_FindIssuer(const CertificateChainEngine *engine, con
         {
             TRACE("Trying URL %s\n", debugstr_w(urls->rgwszUrl[i]));
 
+#ifdef __LIBERNT__
+            if (!_wcsnicmp(urls->rgwszUrl[i], L"file:", 5))
+                continue;
+
+#endif
             res = CryptRetrieveObjectByUrlW(urls->rgwszUrl[i], CONTEXT_OID_CERTIFICATE,
              (flags & CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL) ? CRYPT_CACHE_ONLY_RETRIEVAL : CRYPT_AIA_RETRIEVAL,
              0, (void**)&new_cert, NULL, NULL, NULL, NULL);

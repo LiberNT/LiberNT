@@ -3,13 +3,13 @@
 # PURPOSE:     Serial IO I2C to Resource Hub to I2C-HID chain host regression tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(FIRMRES ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/firmres.c)
-set(RESHUB ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/reshub/reshub.c)
-set(HIDI2C ${REACTOS_HOST_SOURCE_ROOT}/drivers/hid/hidi2c/hidi2c.c)
-set(INTELI2C ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/inteli2c/inteli2c.c)
-set(RESHUB_H ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/psdk/reshub.h)
-set(RESHUBIO_H ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/drivers/reshubio.h)
-set(CMTYPES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/xdk/cmtypes.h)
+set(FIRMRES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/bus/firmres.c)
+set(RESHUB ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/reshub/reshub.c)
+set(HIDI2C ${LIBERNT_HOST_SOURCE_ROOT}/drivers/hid/hidi2c/hidi2c.c)
+set(INTELI2C ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/inteli2c/inteli2c.c)
+set(RESHUB_H ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/psdk/reshub.h)
+set(RESHUBIO_H ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/drivers/reshubio.h)
+set(CMTYPES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/xdk/cmtypes.h)
 
 # The names, sizes and resource constants the chain shares, taken from the headers the drivers include
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/i2chid_hub_names.h SOURCE ${RESHUB_H}
@@ -38,9 +38,9 @@ target_compile_options(i2chid_connection_id PRIVATE -std=gnu11 -g -Wall -Wno-unu
 target_include_directories(i2chid_connection_id PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME i2chid.connection_id COMMAND i2chid_connection_id)
 
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/i2chid_template.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/acpi.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i2chid_template.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/bus/acpi.c
     FUNCTIONS LbpLittle LbpDescriptor)
-host_extract(${CMAKE_CURRENT_BINARY_DIR}/i2chid_resources.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/bus/bus.c
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/i2chid_resources.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/ntos/bus/bus.c
     FUNCTIONS LbpResources)
 host_c_test(NAME i2chid.register_connection SOURCE t_register_connection.c COMPONENT ntoskrnl
     INCLUDES ${CMAKE_CURRENT_BINARY_DIR}

@@ -425,6 +425,7 @@ static HRESULT APIENTRY Native12Allocate(D3D12DDI_HRTDEVICE handle, D3D12DDICB_A
         }
     }
 
+    Native12NameDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
     D3DDDICB_ALLOCATE allocate = {};
     allocate.pPrivateDriverData = args->pPrivateDriverData;
     allocate.PrivateDriverDataSize = args->PrivateDriverDataSize;
@@ -480,6 +481,7 @@ static HRESULT APIENTRY Native12KernelAllocate(HANDLE handle, D3DDDICB_ALLOCATE 
         info[i].Flags.Stereo = source.Flags.Stereo;
     }
 
+    Native12NameDisplay(&device->display_requests, args->hResource, args->NumAllocations, info);
     D3DDDICB_ALLOCATE allocate = *args;
     allocate.pAllocationInfo2 = info;
     HRESULT hr = device->kernel_callbacks.pfnAllocateCb(handle, &allocate);

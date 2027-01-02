@@ -29,7 +29,7 @@ PACCELERATOR_TABLE FASTCALL UserGetAccelObject(HACCEL hAccel)
     }
 
     Accel = UserGetObject(gHandleTable, hAccel, TYPE_ACCELTABLE);
-    if (!Accel)
+    if (!Accel || UserObjectInDestroy(hAccel))
     {
         EngSetLastError(ERROR_INVALID_ACCEL_HANDLE);
         return NULL;
@@ -198,7 +198,7 @@ NtUserCopyAcceleratorTable(
 
     _SEH2_TRY
     {
-        ProbeForWrite(Entries, EntriesCount*sizeof(Entries[0]), 4);
+        ProbeForWrite(Entries, EntriesCount*sizeof(Entries[0]), TYPE_ALIGNMENT(ACCEL));
 
         for (Ret = 0; Ret < EntriesCount; Ret++)
         {
@@ -259,7 +259,6 @@ NtUserCreateAcceleratorTable(
 
     if (Accel == NULL)
     {
-        SetLastNtError(STATUS_NO_MEMORY);
         goto Exit; // Return NULL
     }
 
@@ -275,7 +274,7 @@ NtUserCreateAcceleratorTable(
 
     _SEH2_TRY
     {
-        ProbeForRead(Entries, EntriesCount * sizeof(ACCEL), 4);
+        ProbeForRead(Entries, EntriesCount * sizeof(ACCEL), TYPE_ALIGNMENT(ACCEL));
 
         for (Index = 0; Index < EntriesCount; Index++)
         {
@@ -304,9 +303,10 @@ NtUserCreateAcceleratorTable(
 
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(Accel->Table, USERTAG_ACCEL);
         UserDereferenceObject(Accel);
         UserDeleteObject(hAccel, TYPE_ACCELTABLE);
+        if (Status == STATUS_DATATYPE_MISALIGNMENT)
+            SetLastNtError(Status);
         goto Exit; // Return NULL
     }
 
@@ -324,16 +324,19 @@ Exit:
     return Ret;
 }
 
-BOOLEAN
-UserDestroyAccelTable(PVOID Object)
+VOID
+UserFreeAccelTable(PVOID Object)
 {
     PACCELERATOR_TABLE Accel = Object;
 
     if (Accel->Table != NULL)
-    {
         ExFreePoolWithTag(Accel->Table, USERTAG_ACCEL);
-        Accel->Table = NULL;
-    }
+}
+
+BOOLEAN
+UserDestroyAccelTable(PVOID Object)
+{
+    PACCELERATOR_TABLE Accel = Object;
 
     UserDeleteObject(UserHMGetHandle(Accel), TYPE_ACCELTABLE);
     return TRUE;
@@ -356,7 +359,11 @@ NtUserDestroyAcceleratorTable(
     UserEnterExclusive();
 
     Accel = UserGetAccelObject(hAccel);
-    if (Accel)
+    if (Accel && Accel->head.ppi != PsGetCurrentProcessWin32Process())
+    {
+        EngSetLastError(ERROR_INVALID_ACCEL_HANDLE);
+    }
+    else if (Accel)
     {
         Ret = UserDestroyAccelTable(Accel);
     }

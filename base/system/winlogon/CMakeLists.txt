@@ -1,10 +1,10 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl
+    ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl
     ${CMAKE_CURRENT_BINARY_DIR})
 
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/winreg.idl)
-add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/wine/plugplay.idl)
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/winreg.idl)
+add_rpc_files(client ${LIBERNT_SOURCE_DIR}/sdk/include/wine/plugplay.idl)
 
 list(APPEND SOURCE
     compositor.c
@@ -30,4 +30,4 @@ target_link_libraries(winlogon wine win32ksys ${PSEH_LIB})
 set_module_type(winlogon win32gui)
 add_importlibs(winlogon user32 gdi32 advapi32 userenv secur32 rpcrt4 mpr msvcrt kernel32 ntdll)
 add_pch(winlogon winlogon.h SOURCE)
-add_cd_file(TARGET winlogon DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET winlogon DESTINATION libernt/system32 FOR all)

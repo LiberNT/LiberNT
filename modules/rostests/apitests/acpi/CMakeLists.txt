@@ -1,5 +1,5 @@
-add_executable(acpi_apitest namespace.c ${REACTOS_SOURCE_DIR}/ntos/bus/aml.c)
-target_include_directories(acpi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/ntos/bus)
+add_executable(acpi_apitest namespace.c ${LIBERNT_SOURCE_DIR}/ntos/bus/aml.c)
+target_include_directories(acpi_apitest PRIVATE ${LIBERNT_SOURCE_DIR}/ntos/bus)
 set_module_type(acpi_apitest win32cui)
 add_importlibs(acpi_apitest msvcrt kernel32 ntdll)
 add_rostests_file(TARGET acpi_apitest)

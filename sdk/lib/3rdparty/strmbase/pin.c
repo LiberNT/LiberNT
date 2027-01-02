@@ -329,6 +329,19 @@ static HRESULT WINAPI pin_ConnectedTo(IPin * iface, IPin ** ppPin)
     return hr;
 }
 
+#ifdef __LIBERNT__
+void strmbase_pin_exchange_media_type(struct strmbase_pin *pin, AM_MEDIA_TYPE *mt)
+{
+    AM_MEDIA_TYPE old;
+
+    EnterCriticalSection(&pin->filter->type_cs);
+    old = pin->mt;
+    pin->mt = *mt;
+    LeaveCriticalSection(&pin->filter->type_cs);
+    *mt = old;
+}
+#endif
+
 static HRESULT WINAPI pin_ConnectionMediaType(IPin *iface, AM_MEDIA_TYPE *pmt)
 {
     struct strmbase_pin *This = impl_from_IPin(iface);
@@ -340,7 +353,13 @@ static HRESULT WINAPI pin_ConnectionMediaType(IPin *iface, AM_MEDIA_TYPE *pmt)
     {
         if (This->peer)
         {
+#ifdef __LIBERNT__
+            EnterCriticalSection(&This->filter->type_cs);
             CopyMediaType(pmt, &This->mt);
+            LeaveCriticalSection(&This->filter->type_cs);
+#else
+            CopyMediaType(pmt, &This->mt);
+#endif
             strmbase_dump_media_type(pmt);
             hr = S_OK;
         }

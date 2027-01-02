@@ -5161,6 +5161,36 @@ static UINT ACTION_UnpublishFeatures(MSIPACKAGE *package)
     return ERROR_SUCCESS;
 }
 
+#ifdef __LIBERNT__
+/* FIXME: Windows also counts registry values and the ReserveCost table */
+static DWORD get_estimated_size(MSIPACKAGE *package, HKEY hkey)
+{
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    DWORD previous = 0, len = sizeof(previous);
+    ULONGLONG size = 0, added = 0, file_size;
+    MSIFILE *file;
+
+    LIST_FOR_EACH_ENTRY(file, &package->files, MSIFILE, entry)
+    {
+        MSICOMPONENT *comp = file->Component;
+        INSTALLSTATE state = comp->ActionRequest;
+
+        if (state == INSTALLSTATE_UNKNOWN)
+            state = comp->Installed;
+        if (!comp->Enabled || state != INSTALLSTATE_LOCAL)
+            continue;
+        file_size = ((ULONGLONG)(DWORD)file->FileSize + 4095) & ~4095ull;
+        size += file_size;
+        if (comp->ComponentId && comp->Installed != INSTALLSTATE_LOCAL)
+            added += file_size;
+    }
+    RegGetValueW(hkey, NULL, L"EstimatedSize", RRF_RT_REG_DWORD, NULL, &previous, &len);
+    if (!previous && size <= 16384 && GetFileAttributesExW(package->localfile, GetFileExInfoStandard, &data))
+        size += (((ULONGLONG)data.nFileSizeHigh << 32) + data.nFileSizeLow + 4095) & ~4095ull;
+    return max(previous + added / 1024, size / 1024);
+}
+#endif
+
 static UINT publish_install_properties(MSIPACKAGE *package, HKEY hkey)
 {
     static const WCHAR *propval[] =
@@ -5224,8 +5254,12 @@ static UINT publish_install_properties(MSIPACKAGE *package, HKEY hkey)
         free(buffer);
     }
 
+#ifdef __LIBERNT__
+    msi_reg_set_val_dword(hkey, L"EstimatedSize", get_estimated_size(package, hkey));
+#else
     /* FIXME: Write real Estimated Size when we have it */
     msi_reg_set_val_dword(hkey, L"EstimatedSize", 0);
+#endif
 
     GetLocalTime(&systime);
     swprintf(date, ARRAY_SIZE(date), L"%d%02d%02d", systime.wYear, systime.wMonth, systime.wDay);
@@ -7345,6 +7379,9 @@ static UINT ITERATE_WriteEnvironmentString( MSIRECORD *rec, LPVOID param )
         }
     }
     TRACE("setting %s to %s\n", debugstr_w(name), debugstr_w(newval));
+#ifdef __LIBERNT__
+    type = wcschr( newval, '%' ) ? REG_EXPAND_SZ : REG_SZ;
+#endif
     res = RegSetValueExW( env, name, 0, type, (BYTE *)newval, size );
     if (res)
     {
@@ -7501,6 +7538,9 @@ static UINT ITERATE_RemoveEnvironmentString( MSIRECORD *rec, LPVOID param )
     {
         TRACE("setting %s to %s\n", debugstr_w(name), debugstr_w(new_value));
         size = (lstrlenW( new_value ) + 1) * sizeof(WCHAR);
+#ifdef __LIBERNT__
+        type = wcschr( new_value, '%' ) ? REG_EXPAND_SZ : REG_SZ;
+#endif
         res = RegSetValueExW( env, name, 0, type, (BYTE *)new_value, size );
         if (res != ERROR_SUCCESS)
             WARN( "failed to set %s to %s (%ld)\n", debugstr_w(name), debugstr_w(new_value), res );
@@ -7753,7 +7793,11 @@ static UINT ACTION_InstallAdminPackage( MSIPACKAGE *package )
     GetTempPathW( ARRAY_SIZE(temppath), temppath );
     if (!msi_get_temp_file_name( package, temppath, L"msi", tempfile )) return ERROR_FUNCTION_FAILED;
     if (!msi_copy_file( package, package->localfile, tempfile, FALSE )) goto done;
+#ifdef __LIBERNT__
+    if ((r = MSI_OpenPackageW( tempfile, MSI_OPENPACKAGEFLAGS_WRITABLE, &admin ))) goto done;
+#else
     if ((r = MSI_OpenPackageW( tempfile, 0, &admin ))) goto done;
+#endif
     if ((r = admin_remove_cabinet_streams( admin ))) goto done;
     if ((r = admin_update_package_info( admin ))) goto done;
     if ((r = admin_create_dest_file( package, &filename ))) goto done;

@@ -26,15 +26,16 @@ static inline D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS Native12Optimization(UINT Bas
     return (D3D12DDI_RESOURCE_OPTIMIZATION_FLAGS)Base;
 }
 
-static inline BOOL Native12PrimaryAllocation(UINT Count, BOOL Primary, UINT Source)
+static inline BOOL Native12PrimaryAllocation(UINT Count, BOOL Primary)
 {
-    return Count == 1 && Primary && Source == 0;
+    return Count == 1 && Primary;
 }
 
 typedef struct _NATIVE12_DISPLAY_REQUEST
 {
     struct _NATIVE12_DISPLAY_REQUEST *Next;
     HANDLE Identity;
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID Source;
     BOOL Received;
     D3DKMT_HANDLE Primary;
 } NATIVE12_DISPLAY_REQUEST;
@@ -45,15 +46,32 @@ typedef struct _NATIVE12_DISPLAY_LIST
     NATIVE12_DISPLAY_REQUEST *Head;
 } NATIVE12_DISPLAY_LIST;
 
-static inline void Native12BeginDisplay(NATIVE12_DISPLAY_LIST *List, NATIVE12_DISPLAY_REQUEST *Request, HANDLE Identity)
+static inline void Native12BeginDisplay(NATIVE12_DISPLAY_LIST *List, NATIVE12_DISPLAY_REQUEST *Request, HANDLE Identity,
+                                        D3DDDI_VIDEO_PRESENT_SOURCE_ID Source)
 {
     assert(Identity != NULL);
+    assert(Source != D3DDDI_ID_UNINITIALIZED);
     Request->Identity = Identity;
+    Request->Source = Source;
     Request->Received = FALSE;
     Request->Primary = 0;
     AcquireSRWLockExclusive(&List->Lock);
     Request->Next = List->Head;
     List->Head = Request;
+    ReleaseSRWLockExclusive(&List->Lock);
+}
+
+/* The runtime asks the driver for a display buffer without naming the screen, so the driver cannot name it either */
+static inline void Native12NameDisplay(NATIVE12_DISPLAY_LIST *List, HANDLE Identity, UINT Count, D3DDDI_ALLOCATIONINFO2 *Info)
+{
+    NATIVE12_DISPLAY_REQUEST *Request;
+    UINT Index;
+    assert(Count == 0 || Info != NULL);
+    AcquireSRWLockExclusive(&List->Lock);
+    for (Request = List->Head; Request && Request->Identity != Identity; Request = Request->Next);
+    for (Index = 0; Request && Index < Count; ++Index)
+        if (Info[Index].Flags.Primary && Info[Index].VidPnSourceId == D3DDDI_ID_UNINITIALIZED)
+            Info[Index].VidPnSourceId = Request->Source;
     ReleaseSRWLockExclusive(&List->Lock);
 }
 
@@ -68,7 +86,7 @@ static inline void Native12RecordDisplay(NATIVE12_DISPLAY_LIST *List, HANDLE Ide
     {
         if (Request->Identity != Identity) continue;
         Request->Primary = !Request->Received && !Info->Flags.Stereo &&
-                           Native12PrimaryAllocation(Count, Info->Flags.Primary, Info->VidPnSourceId) ? Info->hAllocation : 0;
+                           Native12PrimaryAllocation(Count, Info->Flags.Primary) ? Info->hAllocation : 0;
         Request->Received = TRUE;
         break;
     }

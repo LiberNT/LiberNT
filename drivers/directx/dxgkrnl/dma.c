@@ -777,7 +777,7 @@ DxgkpBuildRedirectedBltPresent(
     }
 
     TokenOffset = FIELD_OFFSET(D3DKMT_PRESENT, PresentHistoryToken);
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+#if (LIBERNT_WDDM_TARGET_LEVEL >= 1200)
     UnionOffset = 16;
 #else
     UnionOffset = 8;
@@ -1253,6 +1253,7 @@ DxgkpPresentCrossAdapterCompositor(
     }
 
     *Handled = TRUE;
+    DxgkpReleaseSharedSurfaceSnapshot(&Entry->SharedSurface);
 
     Status = STATUS_SUCCESS;
     if (DxgkVidPnCompositorOccluded(DisplayAdapter, Device, Entry->VidPnSourceId))
@@ -1274,6 +1275,19 @@ DxgkpPresentCrossAdapterCompositor(
     return Status;
 }
 
+static BOOLEAN
+DxgkpPresentUsesSharedSurface(
+    _In_ const DXGKRNL_PRESENT_ENTRY *Entry)
+{
+    const DXGKRNL_SHARED_SURFACE_SNAPSHOT *Shared = &Entry->SharedSurface;
+
+    ASSERT(Shared->RundownHeld);
+    return (Entry->SourceAllocation != NULL &&
+            (Entry->SourceAllocation == Shared->PrimaryAllocation || Entry->SourceAllocation == Shared->ShadowAllocation)) ||
+           (Entry->DestinationAllocation != NULL &&
+            (Entry->DestinationAllocation == Shared->PrimaryAllocation || Entry->DestinationAllocation == Shared->ShadowAllocation));
+}
+
 static NTSTATUS
 DxgkpPresent(
     _Inout_ D3DKMT_PRESENT *pPresent,
@@ -1292,6 +1306,8 @@ DxgkpPresent(
     NTSTATUS                 Status;
     BOOLEAN                  DestinationIsInternal = FALSE;
     BOOLEAN                  WindowTargetIssued = FALSE;
+    BOOLEAN                  AsksWindow = FALSE;
+    BOOLEAN                  UsesSharedSurface = FALSE;
     DXGKRNL_WINDOW_BLT_TARGET WindowTarget;
     D3DDDI_VIDEO_PRESENT_SOURCE_ID PrimarySourceId = D3DDDI_ID_UNINITIALIZED;
     ULONG                    ModeWidth;
@@ -1475,10 +1491,11 @@ DxgkpPresent(
     ModeWidth = Entry.SharedSurface.CommittedWidth;
     ModeHeight = Entry.SharedSurface.CommittedHeight;
     if (DxgkPresentCoreFlipTakesSourceMode(pPresent->Flags.Flip, Entry.VidPnSourceId == Entry.SharedSurface.VidPnSourceId,
-                                           Entry.CompositorGeneration != 0,
+                                           Entry.CompositorGeneration != 0 || Flip != NULL,
                                            PrimarySourceId != D3DDDI_ID_UNINITIALIZED && PrimarySourceId == Entry.VidPnSourceId))
     {
-        Status = DxgkpGetSourceScanoutSize(Adapter, Entry.VidPnSourceId, Entry.CompositorGeneration, &ModeWidth, &ModeHeight);
+        Status = DxgkpGetSourceScanoutSize(Adapter, Entry.VidPnSourceId, Flip ? Flip->Generation : Entry.CompositorGeneration,
+                                           &ModeWidth, &ModeHeight);
         if (!NT_SUCCESS(Status))
         {
             DxgkpReleasePresentEntry(&Entry);
@@ -1533,7 +1550,7 @@ DxgkpPresent(
             DxgkpReleasePresentEntry(&Entry);
             return Status;
         }
-        if (Entry.Type == DxgkPresentTypeFlip &&
+        if (Entry.Type == DxgkPresentTypeFlip && !Flip &&
             Entry.SourceAllocation->PrimaryVidPnSourceId != D3DDDI_ID_UNINITIALIZED &&
             Entry.SourceAllocation->PrimaryVidPnSourceId != Entry.VidPnSourceId)
         {
@@ -1565,6 +1582,15 @@ DxgkpPresent(
                 return Status;
             }
         }
+    }
+
+    /* A mode change holds the USER lock while it waits for the last holder of the shared surfaces */
+    AsksWindow = Entry.Type == DxgkPresentTypeBlt && !DestinationIsInternal &&
+                 (Entry.DestinationAllocation != NULL || Entry.Window != 0);
+    if (AsksWindow)
+    {
+        UsesSharedSurface = DxgkpPresentUsesSharedSurface(&Entry);
+        DxgkpReleaseSharedSurfaceSnapshot(&Entry.SharedSurface);
     }
 
     /* A hidden, minimized, or empty window has no destination pixels. Query
@@ -1715,6 +1741,22 @@ DxgkpPresent(
         return STATUS_GRAPHICS_PRESENT_OCCLUDED;
     }
 
+    if (AsksWindow)
+    {
+        ASSERT(!Entry.SharedSurface.RundownHeld);
+        Status = DxgkpAcquireSharedSurfaceSnapshot(Adapter, &Entry.SharedSurface);
+        if (NT_SUCCESS(Status) && UsesSharedSurface && !DxgkpPresentUsesSharedSurface(&Entry))
+            Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpReleaseSharedSurfaceSnapshot(&Entry.SharedSurface);
+            if (Status == STATUS_GRAPHICS_PRESENT_OCCLUDED)
+                DxgkDisplayRequestDesktopFrame(Adapter);
+            DxgkpReleasePresentEntry(&Entry);
+            return Status;
+        }
+    }
+
     Entry.SourceIsSharedPrimary = Entry.SourceAllocation != NULL && Entry.SourceAllocation == Entry.SharedSurface.PrimaryAllocation;
     Entry.SourceIsSharedShadow = Entry.SourceAllocation != NULL && Entry.SourceAllocation == Entry.SharedSurface.ShadowAllocation;
     Entry.DestinationIsSharedPrimary = Entry.DestinationAllocation != NULL && Entry.DestinationAllocation == Entry.SharedSurface.PrimaryAllocation;
@@ -1750,6 +1792,16 @@ DxgkpPresent(
         {
             DxgkpReleasePresentEntry(&Entry);
             return STATUS_GRAPHICS_PRESENT_OCCLUDED;
+        }
+        if (!DxgkpFlipAccepted(Adapter, Flip, FALSE))
+        {
+            Status = DxgkpCheckWindowFlip(Adapter, &Entry);
+            if (!NT_SUCCESS(Status))
+            {
+                DxgkpReleasePresentEntry(&Entry);
+                return Status;
+            }
+            (VOID)DxgkpFlipAccepted(Adapter, Flip, TRUE);
         }
         Status = ObReferenceObjectByHandle((HANDLE)(ULONG_PTR)Flip->Frame.Released, EVENT_MODIFY_STATE,
                                            *ExEventObjectType, UserMode, (PVOID *)&Entry.FlipReleased, NULL);
@@ -1809,7 +1861,7 @@ DxgkpFlipSubmit(const RXGK_FLIP_REQUEST *Request)
     if (!NT_SUCCESS(Status))
         return Status;
     ASSERT(Present.FlipInterval >= D3DDDI_FLIPINTERVAL_ONE);
-    ASSERT(Present.FlipInterval == Request->Frame.Interval);
+    ASSERT(!Request->Frame.Interval || Present.FlipInterval == Request->Frame.Interval);
     return DxgkpPresent(&Present, sizeof(Present), NULL, 0, RXGK_PRESENT_HDR_METADATA_UNCHANGED, NULL, Request);
 }
 

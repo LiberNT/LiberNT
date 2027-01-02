@@ -1209,7 +1209,12 @@ UserSetImeInfoEx(
         }
 
         if (!pkl->piiex->fLoadFlag)
-            *pkl->piiex = *pImeInfoEx;
+        {
+            pkl->piiex->ImeInfo = pImeInfoEx->ImeInfo;
+            RtlCopyMemory(pkl->piiex->wszUIClass, pImeInfoEx->wszUIClass, sizeof(pkl->piiex->wszUIClass));
+            pkl->piiex->wszUIClass[RTL_NUMBER_OF(pkl->piiex->wszUIClass) - 1] = UNICODE_NULL;
+            pkl->piiex->fLoadFlag = pImeInfoEx->fLoadFlag;
+        }
 
         return TRUE;
     } while (pkl != pklHead);
@@ -1549,6 +1554,7 @@ AllocInputContextObject(
 
     ObjHead->pSelf = ObjHead;
     ObjHead->rpdesk = pDesk;
+    ObReferenceObject(pDesk);
     ObjHead->pti = pti;
     IntReferenceThreadInfo(pti);
     *HandleOwner = pti;
@@ -1580,6 +1586,7 @@ UserFreeInputContext(_In_opt_ PVOID Object)
     }
 
     DesktopHeapFree(pDesk, Object);
+    UserReleaseObjectDesktop(pDesk);
 
     pti->ppi->UserHandleCount--;
     IntDereferenceThreadInfo(pti);

@@ -367,7 +367,8 @@ HRESULT Native12ResourcePlan::Committed(Native12Device *device, const D3D12_HEAP
     return S_OK;
 }
 
-HRESULT Native12Resource::Initialize(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value, D3DKMT_HANDLE *display)
+HRESULT Native12Resource::Initialize(const Native12ResourcePlan &plan, const D3D12_CLEAR_VALUE *clear_value, D3DKMT_HANDLE *display,
+        D3DDDI_VIDEO_PRESENT_SOURCE_ID display_source)
 {
     desc = plan.desc;
     heap_properties = plan.heap_properties;
@@ -418,7 +419,7 @@ HRESULT Native12Resource::Initialize(const Native12ResourcePlan &plan, const D3D
         if (FAILED(registered)) return registered;
     }
     NATIVE12_DISPLAY_REQUEST request;
-    if (display) Native12BeginDisplay(&device->display_requests, &request, identity);
+    if (display) Native12BeginDisplay(&device->display_requests, &request, identity, display_source);
     HRESULT hr = device->functions.pfnCreateHeapAndResource(device->driver_device, &plan.heap_args, driver_heap,
             runtime, &plan.resource_args, clear_value ? &clear : NULL, session, driver);
     if (display) *display = Native12EndDisplay(&device->display_requests, &request);

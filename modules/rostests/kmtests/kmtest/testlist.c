@@ -81,6 +81,7 @@ KMT_TESTFUNC Test_IoAffinityPolicyXhci;
 KMT_TESTFUNC Test_IoRemoveChildren;
 KMT_TESTFUNC Test_IoReadWrite;
 KMT_TESTFUNC Test_IoPowerData;
+KMT_TESTFUNC Test_IoCancelOpen;
 KMT_TESTFUNC Test_IoSecureOpen;
 KMT_TESTFUNC Test_ExCpuSetInformation;
 KMT_TESTFUNC Test_ExHandleInformation;
@@ -146,6 +147,8 @@ KMT_TESTFUNC Test_RtlSplayTree;
 KMT_TESTFUNC Test_RtlStack;
 KMT_TESTFUNC Test_RtlStrSafe;
 KMT_TESTFUNC Test_RtlTokenMembership;
+KMT_TESTFUNC Test_SeLinkedPair;
+KMT_TESTFUNC Test_SeTokenLayout;
 KMT_TESTFUNC Test_RtlUnicodeString;
 KMT_TESTFUNC Test_TcpIpIoctl;
 KMT_TESTFUNC Test_TcpIpTdi;
@@ -154,6 +157,7 @@ KMT_TESTFUNC Test_TcpIpOptions;
 KMT_TESTFUNC Test_TcpIpMptcp;
 KMT_TESTFUNC Test_TcpIpConnect;
 KMT_TESTFUNC Test_TcpIpCancelReceive;
+KMT_TESTFUNC Test_WfpContext;
 KMT_TESTFUNC Test_WfpListen;
 KMT_TESTFUNC Test_WskDatagram;
 KMT_TESTFUNC Test_WskName;
@@ -240,6 +244,7 @@ const KMT_TEST TestList[] =
     { "-IoRemoveChildren",            Test_IoRemoveChildren },
     { "IoReadWrite",                  Test_IoReadWrite },
     { "IoPowerData",                  Test_IoPowerData },
+    { "IoCancelOpen",                 Test_IoCancelOpen },
     { "IoSecureOpen",                 Test_IoSecureOpen },
     { "ExCpuSetInformation",          Test_ExCpuSetInformation },
     { "ExHandleInformation",          Test_ExHandleInformation },
@@ -301,6 +306,8 @@ const KMT_TEST TestList[] =
     { "RtlStack",                     Test_RtlStack },
     { "RtlStrSafe",                   Test_RtlStrSafe },
     { "RtlTokenMembership",           Test_RtlTokenMembership },
+    { "SeLinkedPair",                 Test_SeLinkedPair },
+    { "SeTokenLayout",                Test_SeTokenLayout },
     { "RtlUnicodeString",             Test_RtlUnicodeString },
     { "TcpIpTdi",                     Test_TcpIpTdi },
     { "TcpIpEcmp",                    Test_TcpIpEcmp },
@@ -308,6 +315,7 @@ const KMT_TEST TestList[] =
     { "TcpIpMptcp",                   Test_TcpIpMptcp },
     { "TcpIpConnect",                 Test_TcpIpConnect },
     { "TcpIpCancelReceive",           Test_TcpIpCancelReceive },
+    { "WfpContext",                   Test_WfpContext },
     { "WfpListen",                    Test_WfpListen },
     { "WskDatagram",                  Test_WskDatagram },
     { "WskName",                      Test_WskName },

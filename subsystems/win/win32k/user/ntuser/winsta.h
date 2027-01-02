@@ -42,9 +42,10 @@ typedef struct _WINSTATION_OBJECT
     struct _DESKTOP* ActiveDesktop;
     HANDLE         ShellWindow;
     HANDLE         ShellListView;
+    LIST_ENTRY     StationListEntry;
 #ifdef _WIN64
     /* Keep the allocation boundary aligned with the native 64-bit object body. */
-    UCHAR NativeLayoutPadding[80];
+    UCHAR NativeLayoutPadding[64];
 #endif
 } WINSTATION_OBJECT, *PWINSTATION_OBJECT;
 
@@ -63,6 +64,8 @@ C_ASSERT(offsetof(WINSTATION_OBJECT, spwndClipOwner) == 0x28);
 #endif
 
 extern HWND hwndSAS;
+extern LIST_ENTRY gWindowStationList;
+extern EX_PUSH_LOCK gWindowStationListLock;
 extern ULONG gulRemoteSessionId;
 
 BOOL FASTCALL IntRegisterSessionNotification(PWND Window, ULONG Flags);

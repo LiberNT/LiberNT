@@ -406,7 +406,9 @@ BOOLEAN IopCheckSafeBootDriver(_In_ HANDLE ServiceHandle, _In_ PUNICODE_STRING S
 BOOLEAN IopIsSafeBootDeviceClass(_In_ PUNICODE_STRING ClassGuid);
 NTSTATUS IopLoadDriverForDevice(_In_ HANDLE ServiceHandle, _In_ BOOLEAN SafeBootClassAllowed,
                                 _Out_ PDRIVER_OBJECT *DriverObject, _Out_ PBOOLEAN EntryFailed);
-BOOLEAN NTAPI IopConfigureDeviceFromDriverDatabase(_In_ PDEVICE_NODE DeviceNode);
+BOOLEAN NTAPI IopConfigureDeviceFromDriverDatabase(_In_ PDEVICE_NODE DeviceNode, _In_ BOOLEAN IdsChanged,
+                                                   _In_ BOOLEAN Requested);
+BOOLEAN IopRequestDriverChoice(_In_ HANDLE InstanceKey, _Inout_ PBOOLEAN Requested);
 VOID IopEnsureDeviceDriverKey(_In_ HANDLE InstanceKey);
 
 extern LIST_ENTRY DriverReinitListHead;

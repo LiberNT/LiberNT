@@ -7,10 +7,10 @@ cmake_minimum_required(VERSION 3.16)
 project(hdacodec_host_tests C)
 enable_testing()
 
-if(NOT DEFINED REACTOS_HOST_SOURCE_ROOT)
-    get_filename_component(REACTOS_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+if(NOT DEFINED LIBERNT_HOST_SOURCE_ROOT)
+    get_filename_component(LIBERNT_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 endif()
-set(HDAUDIO_DIR "${REACTOS_HOST_SOURCE_ROOT}/drivers/wdm/audio/drivers/hdaudio")
+set(HDAUDIO_DIR "${LIBERNT_HOST_SOURCE_ROOT}/drivers/wdm/audio/drivers/hdaudio")
 
 set_source_files_properties("${HDAUDIO_DIR}/hdacodec.c" PROPERTIES
     INCLUDE_DIRECTORIES "${HDAUDIO_DIR}/compat;${HDAUDIO_DIR}/freebsd;${HDAUDIO_DIR}/freebsd/dev/sound/pci/hda"

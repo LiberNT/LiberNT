@@ -1,3 +1,11 @@
+/*
+ * PROJECT:     LiberNT Win32 Base API
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Processor group affinity of threads
+ * COPYRIGHT:   Adapted from Wine dlls/kernelbase/thread.c
+ *              Copyright 1996, 2002, 2019 Alexandre Julliard
+ */
+
 #include "k32_api.h"
 
 /* Taken from Wine kernelbase/thread.c */

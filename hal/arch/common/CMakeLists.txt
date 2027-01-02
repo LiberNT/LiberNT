@@ -33,7 +33,7 @@ if(NOT ARCH STREQUAL "arm" AND NOT ARCH STREQUAL "arm64")
         generic/memory.c
         generic/misc.c
         generic/sysinfo_stubs.c
-        ${REACTOS_SOURCE_DIR}/ntos/hal/generic/firmware.c)
+        ${LIBERNT_SOURCE_DIR}/ntos/hal/generic/firmware.c)
 endif()
 
 add_library(halcommon ${SOURCE})

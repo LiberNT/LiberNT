@@ -113,6 +113,30 @@ WinUsbSystemDone(
 }
 
 static
+VOID
+NTAPI
+WinUsbRetryWake(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
+    PIRP Irp = Context;
+    POWER_STATE State;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State.SystemState == PowerSystemWorking);
+    State.DeviceState = PowerDeviceD0;
+    if (Device->Started && !Device->Gone &&
+        PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, WinUsbSystemDone, Irp, NULL) == STATUS_PENDING)
+        return;
+
+    WinUsbFailWake(Device);
+    WinUsbSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+}
+
+static IO_WORKITEM_ROUTINE WinUsbChangePower;
+
+static
 NTSTATUS
 NTAPI
 WinUsbSystemPassed(
@@ -128,12 +152,18 @@ WinUsbSystemPassed(
     ASSERT(Stack->Parameters.Power.Type == SystemPowerState);
     State.DeviceState = Stack->Parameters.Power.State.SystemState == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
     Status = PoRequestPowerIrp(DeviceObject, IRP_MN_SET_POWER, State, WinUsbSystemDone, Irp, NULL);
-    if (Status != STATUS_PENDING)
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+    {
+        PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
+        if (State.DeviceState == PowerDeviceD0)
+            IoQueueWorkItem(Device->PowerWork, WinUsbRetryWake, DelayedWorkQueue, Irp);
+        else
+            IoQueueWorkItem(Device->PowerWork, WinUsbChangePower, CriticalWorkQueue, Irp);
+    }
+    else if (Status != STATUS_PENDING)
         WinUsbSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
-
-static IO_WORKITEM_ROUTINE WinUsbChangePower;
 
 static
 NTSTATUS
@@ -165,10 +195,14 @@ WinUsbChangePower(
 {
     PWINUSB_DEVICE Device = DeviceObject->DeviceExtension;
     PIRP Irp = Context;
-    POWER_STATE State = IoGetCurrentIrpStackLocation(Irp)->Parameters.Power.State;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    POWER_STATE State = Stack->Parameters.Power.State;
+    BOOLEAN System = Stack->Parameters.Power.Type == SystemPowerState;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    if (State.DeviceState != PowerDeviceD0)
+    ASSERT(Stack->MinorFunction == IRP_MN_SET_POWER);
+    ASSERT(!System || State.SystemState != PowerSystemWorking);
+    if (System || State.DeviceState != PowerDeviceD0)
     {
         if (!Device->Suspended)
         {
@@ -179,6 +213,13 @@ WinUsbChangePower(
             ExWaitForRundownProtectionRelease(&Device->IoRundown);
             ExRundownCompleted(&Device->IoRundown);
         }
+        /* Without a D3 IRP, suspend locally. The bus already saw the system IRP. */
+        if (System)
+        {
+            State.DeviceState = PowerDeviceD3;
+            WinUsbSystemDone(DeviceObject, IRP_MN_SET_POWER, State, Irp, &Irp->IoStatus);
+            return;
+        }
         PoSetPowerState(DeviceObject, DevicePowerState, State);
         PoCallDriver(Device->Lower, Irp);
         return;
@@ -188,6 +229,10 @@ WinUsbChangePower(
         if (Device->Suspended)
             WinUsbResumePipes(Device);
         PoSetPowerState(DeviceObject, DevicePowerState, State);
+    }
+    else
+    {
+        WinUsbFailWake(Device);
     }
     PoStartNextPowerIrp(Irp);
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -604,6 +649,12 @@ WinUsbDispatchDeviceControl(
         return WinUsbCompleteIrp(Irp, Status, 0);
     if (!ExAcquireRundownProtection(&Device->IoRundown))
     {
+        ULONG Code = IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode;
+
+        /* The remove lock protects the queue. WinUsbSubmitChunk takes rundown before bus I/O. */
+        if (Code == IOCTL_LNT_WINUSB_READ_PIPE || Code == IOCTL_LNT_WINUSB_WRITE_PIPE)
+            return WinUsbControl(DeviceObject, Irp);
+
         IoReleaseRemoveLock(&Device->RemoveLock, Irp);
         return WinUsbCompleteIrp(Irp, STATUS_DEVICE_NOT_READY, 0);
     }

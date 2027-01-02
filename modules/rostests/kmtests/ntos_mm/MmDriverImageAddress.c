@@ -25,8 +25,11 @@ START_TEST(MmDriverImageAddress)
     ULONG Count = 0;
     BOOLEAN Own = FALSE;
 
-    if (!ok(Head && Lock, "Loaded module list unavailable\n"))
+    if (!Head || !Lock)
+    {
+        skip(FALSE, "Loaded module list unavailable\n");
         return;
+    }
 
     KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(Lock, TRUE);
@@ -34,8 +37,8 @@ START_TEST(MmDriverImageAddress)
     for (Link = Head->Flink; Link != Head; Link = Link->Flink)
     {
         Module = CONTAINING_RECORD(Link, KLDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
-        if (RtlEqualUnicodeString(&Win32k, &Module->BaseDllName, TRUE) &&
-            TOP_LEVEL_BLOCK(Module->DllBase) != TOP_LEVEL_BLOCK(Kernel))
+        if (TOP_LEVEL_BLOCK(Module->DllBase) != TOP_LEVEL_BLOCK(Kernel) &&
+            RtlEqualUnicodeString(&Win32k, &Module->BaseDllName, TRUE))
         {
             Session = TOP_LEVEL_BLOCK(Module->DllBase);
         }

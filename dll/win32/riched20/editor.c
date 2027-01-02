@@ -307,7 +307,11 @@ static LRESULT ME_StreamInText(ME_TextEditor *editor, DWORD dwFormat, ME_InStrea
 
   do {
     LONG nWideChars = 0;
+#ifdef __LIBERNT__
+    WCHAR wszText[4 + STREAMIN_BUFFER_SIZE];
+#else
     WCHAR wszText[STREAMIN_BUFFER_SIZE+1];
+#endif
 
     if (!stream->dwSize)
     {
@@ -342,14 +346,30 @@ static LRESULT ME_StreamInText(ME_TextEditor *editor, DWORD dwFormat, ME_InStrea
           memcpy(conv_buf + copy, buf, size);
           buf = conv_buf;
           size += copy;
+#ifdef __LIBERNT__
+          copy = 0;
+#endif
         }
         end = size;
+#ifdef __LIBERNT__
+        while (end && size - end < 3 && (buf[end-1] & 0xC0) == 0x80)
+#else
         while ((buf[end-1] & 0xC0) == 0x80)
+#endif
         {
           --end;
           --total_bytes_read; /* strange, but seems to match windows */
         }
+#ifdef __LIBERNT__
+        if (!end || (buf[end-1] & 0xC0) != 0xC0)
+        {
+          total_bytes_read += size - end;
+          end = size;
+        }
+        else
+#else
         if (buf[end-1] & 0x80)
+#endif
         {
           DWORD need = 0;
           if ((buf[end-1] & 0xE0) == 0xC0)
@@ -374,14 +394,22 @@ static LRESULT ME_StreamInText(ME_TextEditor *editor, DWORD dwFormat, ME_InStrea
       else
         end = size;
 
+#ifdef __LIBERNT__
+      nWideChars = MultiByteToWideChar(cp, 0, buf, end, wszText, ARRAY_SIZE(wszText));
+#else
       nWideChars = MultiByteToWideChar(cp, 0, buf, end, wszText, STREAMIN_BUFFER_SIZE);
+#endif
       pText = wszText;
 
       if (cp == CP_UTF8)
       {
         if (end != size)
         {
+#ifdef __LIBERNT__
+          memmove(conv_buf, buf + end, size - end);
+#else
           memcpy(conv_buf, buf + end, size - end);
+#endif
           copy = size - end;
         }
       }
@@ -1479,6 +1507,15 @@ static void ME_RTFReadObjectGroup(RTF_Info *info)
         return;
       if (RTFCheckCMM(info, rtfControl, rtfDestination, rtfObjResult))
       {
+#ifdef __LIBERNT__
+	int	depth = info->stackTop;
+
+	while (RTFGetToken (info) != rtfEOF && info->stackTop >= depth)
+	{
+          RTFRouteToken(info);
+          if (info->stackTop < depth) break;
+	}
+#else
 	int	level = 1;
 
 	while (RTFGetToken (info) != rtfEOF)
@@ -1490,6 +1527,7 @@ static void ME_RTFReadObjectGroup(RTF_Info *info)
           }
           RTFRouteToken(info);
 	}
+#endif
       }
       else RTFSkipGroup(info);
       continue;
@@ -1670,7 +1708,28 @@ static void ME_RTFReadHook(RTF_Info *info)
       switch(info->rtfMajor)
       {
         case rtfBeginGroup:
-          if (info->stackTop < maxStack) {
+#ifdef __LIBERNT__
+          if (info->stackTop == info->stackSize)
+          {
+            int size = !info->stackSize ? maxStack : info->stackSize <= INT_MAX / 2 ? info->stackSize * 2 : 0;
+            RTFState *stack = NULL;
+
+            if (size && (size_t)size <= SIZE_MAX / sizeof(*stack))
+              stack = realloc(info->stack, size * sizeof(*stack));
+
+            if (!stack)
+            {
+              info->stream->editstream->dwError = E_OUTOFMEMORY;
+              info->rtfClass = rtfEOF;
+              return;
+            }
+            info->stack = stack;
+            info->stackSize = size;
+          }
+#else
+          if (info->stackTop < maxStack)
+#endif
+          {
             info->stack[info->stackTop].style = info->style;
             ME_AddRefStyle(info->style);
             info->stack[info->stackTop].codePage = info->codePage;
@@ -1880,6 +1939,9 @@ static LRESULT ME_StreamIn(ME_TextEditor *editor, DWORD format, EDITSTREAM *stre
         if (!inStream.editstream->dwError)
           inStream.editstream->dwError = HRESULT_FROM_WIN32(ERROR_HANDLE_EOF);
       }
+#ifdef __LIBERNT__
+      free(parser.stack);
+#endif
 
       /* Remove last line break, as mandated by tests. This is not affected by
          CR/LF counters, since RTF streaming presents only \para tokens, which
@@ -2313,9 +2375,11 @@ int set_selection( ME_TextEditor *editor, int to, int from )
 typedef struct tagME_GlobalDestStruct
 {
   HGLOBAL hData;
-  int nLength;
 #ifdef __LIBERNT__
+  SIZE_T nLength;
   DWORD edit_style;
+#else
+  int nLength;
 #endif
 } ME_GlobalDestStruct;
 
@@ -2323,11 +2387,23 @@ static DWORD CALLBACK ME_ReadFromHGLOBALUnicode(DWORD_PTR dwCookie, LPBYTE lpBuf
 {
   ME_GlobalDestStruct *pData = (ME_GlobalDestStruct *)dwCookie;
   int i;
+#ifdef __LIBERNT__
+  SIZE_T total;
+#endif
   WORD *pSrc, *pDest;
 
   cb = cb >> 1;
   pDest = (WORD *)lpBuff;
   pSrc = GlobalLock(pData->hData);
+#ifdef __LIBERNT__
+  if (!pSrc)
+  {
+    *pcb = 0;
+    return 0;
+  }
+  total = GlobalSize(pData->hData) / sizeof(*pSrc);
+  cb = total > pData->nLength ? min((SIZE_T)cb, total - pData->nLength) : 0;
+#endif
   for (i = 0; i<cb && pSrc[pData->nLength+i]; i++) {
     pDest[i] = pSrc[pData->nLength+i];
   }
@@ -2347,10 +2423,22 @@ static DWORD CALLBACK ME_ReadFromHGLOBALRTF(DWORD_PTR dwCookie, LPBYTE lpBuff, L
 {
   ME_GlobalDestStruct *pData = (ME_GlobalDestStruct *)dwCookie;
   int i;
+#ifdef __LIBERNT__
+  SIZE_T total;
+#endif
   BYTE *pSrc, *pDest;
 
   pDest = lpBuff;
   pSrc = GlobalLock(pData->hData);
+#ifdef __LIBERNT__
+  if (!pSrc)
+  {
+    *pcb = 0;
+    return 0;
+  }
+  total = GlobalSize(pData->hData) / sizeof(*pSrc);
+  cb = total > pData->nLength ? min((SIZE_T)cb, total - pData->nLength) : 0;
+#endif
   for (i = 0; i<cb && pSrc[pData->nLength+i]; i++) {
     pDest[i] = pSrc[pData->nLength+i];
   }
@@ -2477,6 +2565,14 @@ static BOOL paste_special(ME_TextEditor *editor, UINT cf, REPASTESPECIAL *ps, BO
             {
                 hr = IDataObject_GetData( data, &format->fmt, &med );
                 if (hr != S_OK) goto done;
+#ifdef __LIBERNT__
+                if (med.tymed != format->fmt.tymed)
+                {
+                    ReleaseStgMedium( &med );
+                    hr = DV_E_TYMED;
+                    goto done;
+                }
+#endif
                 hr = format->paste( editor, &format->fmt, &med );
             }
             break;

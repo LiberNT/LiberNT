@@ -10,9 +10,19 @@
 #define WINE_NO_TRACE_MSGS
 #define WINE_NO_DEBUG_MSGS
 #include "dll/win32/windows.gaming.input/provider.c"
-#include "dll/directx/wine/dinput/device_private.h"
 #define __WINE_WINTERNL_H
-#include "wine/hid.h"
+#include <cguid.h>
+#define __wine_dbch___default DeviceChannel
+#include "dll/directx/wine/dinput/device.c"
+#undef __wine_dbch___default
+#define __wine_dbch___default JoystickChannel
+#define __wine_dbch_dinput JoystickNamedChannel
+#define device_path_guid JoystickPathGuid
+#define impl_from_IDirectInputDevice8W JoystickFromInterface
+#define is_exclusively_acquired JoystickIsExclusive
+#include "dll/directx/wine/dinput/joystick_hid.c"
+#include <hostwine.h>
+#include <hostkernel32.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -22,25 +32,6 @@ typedef ULONG POOL_TYPE;
 
 static UINT Checks, Failures;
 #define CHECK(Test) do { ++Checks; if (!(Test)) { ++Failures; printf("FAIL %d: %s\n", __LINE__, #Test); } } while (0)
-
-/* What the extracted functions of DirectInput use of its private structures */
-struct hid_joystick
-{
-    struct dinput_device base;
-    PHIDP_PREPARSED_DATA preparsed;
-    HIDP_CAPS caps;
-    struct pid_effect_update
-    {
-        ULONG axis_count;
-        struct hid_value_caps *axis_caps[6];
-        struct hid_value_caps *trigger_button_caps;
-    } pid_effect_update;
-};
-
-static const WCHAR *object_usage_to_string(DIDEVICEOBJECTINSTANCEW *instance) { return NULL; }
-static const char *debugstr_diobjectdataformat(const DIOBJECTDATAFORMAT *data) { return ""; }
-#include "dinput_objects.h"
-#include "dinput_match.h"
 
 /* The XInput collection of drivers/hid/xboxhid: signed sticks with up positive, four in one item */
 static UCHAR UsbPad[] =

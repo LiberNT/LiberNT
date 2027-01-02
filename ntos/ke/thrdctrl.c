@@ -352,9 +352,10 @@ KeStartThread(
     Thread->BasePriority = (SCHAR)Process->BasePriority;
     Thread->Priority = Thread->BasePriority;
     Thread->QuantumReset = (UCHAR)Process->QuantumReset;
-    Thread->DisableBoost = Process->DisableBoost;
-    Thread->AutoAlignment = Process->AutoAlignment;
-    Thread->DisableQuantum = Process->DisableQuantum;
+    InterlockedOr((PLONG)&Thread->ThreadFlags,
+                  (Process->DisableBoost ? (1L << KTHREAD_DISABLE_BOOST_BIT) : 0) |
+                  (Process->AutoAlignment ? (1L << KTHREAD_AUTO_ALIGNMENT_BIT) : 0) |
+                  (Process->DisableQuantum ? (1L << KTHREAD_DISABLE_QUANTUM_BIT) : 0));
     KiSetThreadQuantum(Thread, Process->QuantumReset);
 
     Group = KiProcessPrimaryGroup(Process);
@@ -577,6 +578,11 @@ KiSuspendThread(
     UNREFERENCED_PARAMETER(NormalContext);
     UNREFERENCED_PARAMETER(SystemArgument1);
     UNREFERENCED_PARAMETER(SystemArgument2);
+
+#ifdef _M_ARM64
+    if (KiChpeDeferSuspension(KeGetCurrentThread()))
+        return;
+#endif
 
     KeWaitForSingleObject(&KeGetCurrentThread()->SuspendEvent,
                           Suspended,
@@ -1358,7 +1364,11 @@ KeQueryActualGroupAffinityThread(
     }
 }
 
-/* Windows documents the group a thread is confined to this way as becoming its primary group */
+/*
+ * Windows documents the group a thread is confined to this way as becoming its
+ * primary group. No processors stand for those of the process, and processors
+ * the process does not have open their whole group to it.
+ */
 VOID
 NTAPI
 KeSetGroupAffinityThread(
@@ -1366,20 +1376,38 @@ KeSetGroupAffinityThread(
     _In_ USHORT Group,
     _In_ KAFFINITY Affinity)
 {
+    PKPROCESS Process = Thread->Process;
+    KAFFINITY *ProcessAffinity = KiProcessAffinity(Process);
+    KLOCK_QUEUE_HANDLE ProcessLock;
     KI_PROCESSOR_SET NewAffinity;
-    KIRQL OldIrql;
 
     ASSERT_THREAD(Thread);
 
     KiClearProcessorSet(NewAffinity);
     KiAssignGroupOfProcessorSet(NewAffinity, Group, Affinity);
 
-    OldIrql = KiEnterDispatcher();
+    /* The process keeps its processors until the thread is placed on them */
+    KiAcquireProcessLockRaiseToSynch(Process, &ProcessLock);
+
+    if (Affinity == 0)
+    {
+        Group = KiProcessPrimaryGroup(Process);
+        KiCopyProcessorSet(NewAffinity, ProcessAffinity);
+    }
+    else if (!KiIsProcessorSubset(NewAffinity, ProcessAffinity))
+    {
+        KiAssignGroupOfProcessorSet(ProcessAffinity,
+                                    Group,
+                                    KiQueryGroupOfProcessorSet(ProcessAffinity, Group) | KeQueryGroupAffinity(Group));
+    }
+
     KiAcquireThreadLock(Thread);
     KiSetThreadPrimaryGroup(Thread, Group);
     KiSetUserAffinityThread(Thread, NewAffinity);
     KiReleaseThreadLock(Thread);
-    KiExitDispatcher(OldIrql);
+
+    KiReleaseProcessLockFromSynchLevel(&ProcessLock);
+    KiExitDispatcher(ProcessLock.OldIrql);
 }
 
 VOID
@@ -1441,6 +1469,41 @@ KeSetAffinityThread(
     KiExitDispatcher(OldIrql);
 
     return OldAffinity;
+}
+
+/*
+ * Confines a thread to processors of its primary group that its process has.
+ * Processors the machine lacks do not count. Answers whether the mask was one
+ * the process allows; it is looked at and set while the process keeps its own.
+ */
+BOOLEAN
+NTAPI
+KeSetLegacyAffinityThread(
+    _Inout_ PKTHREAD Thread,
+    _In_ KAFFINITY Affinity)
+{
+    PKPROCESS Process = Thread->Process;
+    KLOCK_QUEUE_HANDLE ProcessLock;
+    KI_PROCESSOR_SET NewAffinity;
+    BOOLEAN Allowed;
+
+    ASSERT_THREAD(Thread);
+
+    KiAcquireProcessLockRaiseToSynch(Process, &ProcessLock);
+    KiAcquireThreadLock(Thread);
+
+    KiClearProcessorSet(NewAffinity);
+    KiAssignGroupOfProcessorSet(NewAffinity, KiThreadPrimaryGroup(Thread), Affinity);
+    Allowed = KiAndProcessorSets(NewAffinity, NewAffinity, KeActiveProcessors.Bitmap) &&
+              KiIsProcessorSubset(NewAffinity, KiProcessAffinity(Process));
+    if (Allowed)
+        KiSetUserAffinityThread(Thread, NewAffinity);
+
+    KiReleaseThreadLock(Thread);
+    KiReleaseProcessLockFromSynchLevel(&ProcessLock);
+    KiExitDispatcher(ProcessLock.OldIrql);
+
+    return Allowed;
 }
 
 /*
@@ -1524,7 +1587,7 @@ KiSetSystemAffinityThread(
         }
     }
 
-    Thread->SystemAffinityActive = TRUE;
+    KiSetThreadMiscFlag(Thread, KTHREAD_SYSTEM_AFFINITY_ACTIVE_BIT);
     KiSetAffinityThread(Thread, NewAffinity);
 
     KiReleaseThreadLock(Thread);
@@ -1579,7 +1642,7 @@ KiRevertToUserGroupAffinityThread(
     }
     else
     {
-        Thread->SystemAffinityActive = FALSE;
+        KiClearThreadMiscFlag(Thread, KTHREAD_SYSTEM_AFFINITY_ACTIVE_BIT);
         KiThreadCpuSetAffinity(Thread, KiThreadUserAffinity(Thread), NewAffinity);
         KiSetAffinityThread(Thread, NewAffinity);
     }
@@ -1681,12 +1744,15 @@ KeSetKernelStackSwapEnable(
     _In_ BOOLEAN Enable)
 {
     PKTHREAD Thread = KeGetCurrentThread();
-    BOOLEAN Previous;
 
-    Previous = (BOOLEAN)Thread->EnableStackSwap;
-    Thread->EnableStackSwap = Enable;
+    if (Enable)
+    {
+        return InterlockedBitTestAndSet((PLONG)&Thread->ThreadFlags,
+                                        KTHREAD_ENABLE_STACK_SWAP_BIT);
+    }
 
-    return Previous;
+    return InterlockedBitTestAndReset((PLONG)&Thread->ThreadFlags,
+                                      KTHREAD_ENABLE_STACK_SWAP_BIT);
 }
 
 /*

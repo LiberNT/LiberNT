@@ -53,12 +53,12 @@ ERESOURCE TimerLock;
 static
 PTIMER
 FASTCALL
-CreateTimer(VOID)
+CreateTimer(PTHREADINFO pti)
 {
   HANDLE Handle;
   PTIMER Ret = NULL;
 
-  Ret = UserCreateObject(gHandleTable, NULL, NULL, &Handle, TYPE_TIMER, sizeof(TIMER));
+  Ret = UserCreateObject(gHandleTable, NULL, pti, &Handle, TYPE_TIMER, sizeof(TIMER));
   if (Ret)
   {
      UserHMSetHandle(Ret, Handle);
@@ -101,6 +101,18 @@ RemoveTimer(PTIMER pTmr)
   return Ret;
 }
 
+BOOLEAN
+UserDestroyTimer(PVOID Object)
+{
+  BOOL Ret;
+
+  TimerEnterExclusive();
+  Ret = RemoveTimer(Object);
+  TimerLeave();
+
+  return Ret != FALSE;
+}
+
 PTIMER
 FASTCALL
 FindTimer(PWND Window,
@@ -118,6 +130,7 @@ FindTimer(PWND Window,
 
     if ( pTmr->nID == nID &&
          pTmr->pWnd == Window &&
+        (Window || (flags & TMRF_RIT) || pTmr->pti->ppi == PsGetCurrentProcessWin32Process()) &&
         (pTmr->flags & (TMRF_SYSTEM|TMRF_RIT)) == (flags & (TMRF_SYSTEM|TMRF_RIT)))
     {
        RetTmr = pTmr;
@@ -197,6 +210,7 @@ IntSetTimer( PWND Window,
                   INT Type)
 {
   PTIMER pTmr;
+  PTHREADINFO ptiOwner;
   UINT_PTR Ret = IDEvent;
   ULONG ulBitmapIndex;
   LARGE_INTEGER DueTime;
@@ -258,18 +272,26 @@ IntSetTimer( PWND Window,
 
   if (!pTmr)
   {
-     pTmr = CreateTimer();
-     if (!pTmr) return 0;
-
      if (Window && (Type & TMRF_TIFROMWND))
-        pTmr->pti = Window->head.pti->pEThread->Tcb.Win32Thread;
+        ptiOwner = Window->head.pti;
+     else if (Type & TMRF_RIT)
+        ptiOwner = ptiRawInput;
      else
+        ptiOwner = PsGetCurrentThreadWin32Thread();
+
+     pTmr = CreateTimer(ptiOwner);
+     if (!pTmr)
      {
-        if (Type & TMRF_RIT)
-           pTmr->pti = ptiRawInput;
-        else
-           pTmr->pti = PsGetCurrentThreadWin32Thread();
+        if (Window == NULL && !(Type & TMRF_SYSTEM))
+        {
+           IntLockWindowlessTimerBitmap();
+           RtlClearBit(&WindowLessTimersBitMap, ulBitmapIndex);
+           IntUnlockWindowlessTimerBitmap();
+        }
+        return 0;
      }
+
+     pTmr->pti = (Window && (Type & TMRF_TIFROMWND)) ? ptiOwner->pEThread->Tcb.Win32Thread : ptiOwner;
      ASSERT(pTmr->pti == NULL || !(pTmr->pti->TIF_flags & TIF_INCLEANUP) || pTmr->pti == PsGetCurrentThreadWin32Thread());
 
      pTmr->pWnd    = Window;
@@ -586,7 +608,7 @@ ProcessTimers(BOOL Exclusive)
 }
 
 BOOL FASTCALL
-DestroyTimersForWindow(PTHREADINFO pti, PWND Window)
+DestroyTimersForWindow(PWND Window)
 {
    PLIST_ENTRY pLE;
    PTIMER pTmr;
@@ -601,31 +623,7 @@ DestroyTimersForWindow(PTHREADINFO pti, PWND Window)
    {
       pTmr = CONTAINING_RECORD(pLE, TIMER, ptmrList);
       pLE = pLE->Flink; /* get next timer list entry before current timer is removed */
-      if ((pTmr) && (pTmr->pti == pti) && (pTmr->pWnd == Window))
-      {
-         TimersRemoved = RemoveTimer(pTmr);
-      }
-   }
-
-   TimerLeave();
-
-   return TimersRemoved;
-}
-
-BOOL FASTCALL
-DestroyTimersForThread(PTHREADINFO pti)
-{
-   PLIST_ENTRY pLE = TimersListHead.Flink;
-   PTIMER pTmr;
-   BOOL TimersRemoved = FALSE;
-
-   TimerEnterExclusive();
-
-   while(pLE != &TimersListHead)
-   {
-      pTmr = CONTAINING_RECORD(pLE, TIMER, ptmrList);
-      pLE = pLE->Flink; /* get next timer list entry before current timer is removed */
-      if ((pTmr) && (pTmr->pti == pti))
+      if (pTmr->pWnd == Window)
       {
          TimersRemoved = RemoveTimer(pTmr);
       }
@@ -708,6 +706,20 @@ FreeTimerImpl(VOID)
    Mutex = NULL;
 }
 
+BOOL
+FASTCALL
+IntGetTimerWindow(HWND hWnd, PWND *Window)
+{
+   *Window = NULL;
+   if (!hWnd)
+      return TRUE;
+
+   *Window = UserGetWindowObject(hWnd);
+   if (!*Window)
+      return FALSE;
+   return (*Window)->head.pti->ppi == PsGetCurrentProcessWin32Process();
+}
+
 UINT_PTR
 APIENTRY
 NtUserSetTimer
@@ -718,14 +730,15 @@ NtUserSetTimer
    TIMERPROC lpTimerFunc
 )
 {
-   PWND Window = NULL;
-   UINT_PTR ret;
+   PWND Window;
+   UINT_PTR ret = 0;
 
    TRACE("Enter NtUserSetTimer\n");
    UserEnterExclusive();
-   if (hWnd) Window = UserGetWindowObject(hWnd);
-
-   ret = IntSetTimer(Window, nIDEvent, uElapse, lpTimerFunc, TMRF_TIFROMWND);
+   if (IntGetTimerWindow(hWnd, &Window))
+      ret = IntSetTimer(Window, nIDEvent, uElapse, lpTimerFunc, TMRF_TIFROMWND);
+   else if (Window)
+      EngSetLastError(ERROR_ACCESS_DENIED);
 
    UserLeave();
    TRACE("Leave NtUserSetTimer, ret=%u\n", ret);
@@ -742,14 +755,13 @@ NtUserKillTimer
    UINT_PTR uIDEvent
 )
 {
-   PWND Window = NULL;
-   BOOL ret;
+   PWND Window;
+   BOOL ret = FALSE;
 
    TRACE("Enter NtUserKillTimer\n");
    UserEnterExclusive();
-   if (hWnd) Window = UserGetWindowObject(hWnd);
-
-   ret = IntKillTimer(Window, uIDEvent, FALSE);
+   if (IntGetTimerWindow(hWnd, &Window))
+      ret = IntKillTimer(Window, uIDEvent, FALSE);
 
    UserLeave();
 
@@ -767,12 +779,16 @@ NtUserSetSystemTimer(
    TIMERPROC lpTimerFunc
 )
 {
-    UINT_PTR ret;
+    PWND Window;
+    UINT_PTR ret = 0;
 
     UserEnterExclusive();
     TRACE("Enter NtUserSetSystemTimer\n");
 
-    ret = IntSetTimer(UserGetWindowObject(hWnd), nIDEvent, uElapse, NULL, TMRF_SYSTEM);
+    if (IntGetTimerWindow(hWnd, &Window))
+        ret = IntSetTimer(Window, nIDEvent, uElapse, NULL, TMRF_SYSTEM);
+    else if (Window)
+        EngSetLastError(ERROR_ACCESS_DENIED);
 
     UserLeave();
 

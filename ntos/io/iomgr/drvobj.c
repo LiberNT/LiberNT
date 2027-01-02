@@ -715,8 +715,8 @@ IopTryUnloadDriver(
                  DeviceObject != NULL;
                  DeviceObject = DeviceObject->NextDevice)
             {
-                IoGetDevObjExtension(DeviceObject)->ExtensionFlags |=
-                    DOE_UNLOAD_PENDING;
+                InterlockedOr((PLONG)&IoGetDevObjExtension(DeviceObject)->ExtensionFlags,
+                              DOE_UNLOAD_PENDING);
             }
         }
 
@@ -1186,7 +1186,7 @@ IopRegisterReinitialization(
     Item->ReinitRoutine = ReinitRoutine;
     Item->Context = Context;
 
-    DriverObject->Flags |= DRVO_REINIT_REGISTERED;
+    InterlockedOr((PLONG)&DriverObject->Flags, DRVO_REINIT_REGISTERED);
 
     KeAcquireSpinLock(Lock, &OldIrql);
     Item->Sequence = InterlockedIncrement64(&IopReinitSequence);

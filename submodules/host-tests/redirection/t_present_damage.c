@@ -56,7 +56,8 @@ WddmBridgeSendIoctl(ULONG Code, PVOID Input, ULONG Size, PVOID Output, ULONG Cap
         return STATUS_SUCCESS;
     }
     HOST_CHECK(!Entered && Request->Action == RXGK_FLIP_SUBMIT);
-    return DxgkpBuildIndependentPresent(Request, &Present);
+    HOST_CHECK(DxgkpBuildIndependentPresent(Request, &Present) == STATUS_SUCCESS);
+    return STATUS_GRAPHICS_PRESENT_OCCLUDED;
 }
 
 LONG NTAPI KeSetEvent(PRKEVENT Event, KPRIORITY Increment, BOOLEAN Wait)

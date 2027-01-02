@@ -267,7 +267,7 @@ LiberNT/
 
 ## 参与贡献
 
-问题反馈和功能建议请提交到 [Issues](https://github.com/LiberNT/LiberNT/issues)，指南与笔记见 [Wiki](https://github.com/LiberNT/LiberNT/wiki)。
+问题反馈和功能建议请提交到 [Issues](https://github.com/LiberNT/LiberNT/issues)，指南与笔记见 [Wiki](https://libernt.com/wiki/)。
 
 动手前请阅读 [CONTRIBUTING.md](../../CONTRIBUTING.md) 和 [PULL_REQUEST_MANAGEMENT.md](../../PULL_REQUEST_MANAGEMENT.md)。如果打算做较大的改动，建议先在 [Issues](https://github.com/LiberNT/LiberNT/issues) 或 [Discord](https://discord.gg/ETvp4kxHDZ) 上讨论。
 
@@ -311,5 +311,5 @@ LiberNT 由 **LiberNT 贡献者**共同构建，由 [Ahmed Arif](https://github.
 - [访问 LiberNT 组织](https://github.com/LiberNT)
 - [官网](https://libernt.com)
 - [下载最新构建](https://github.com/LiberNT/LiberNT/releases)
-- [Wiki](https://github.com/LiberNT/LiberNT/wiki)
+- [Wiki](https://libernt.com/wiki/)
 - 在 [Discord](https://discord.gg/ETvp4kxHDZ) 或 [Matrix](https://matrix.to/#/#libernt:matrix.org) 上交流

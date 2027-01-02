@@ -742,9 +742,9 @@ LxIoctlCreateProcess(
         Status = LxInteropBind(Instance, In, New, &Session);
         if (!NT_SUCCESS(Status))
         {
+            LxClientRelease(Client);
             LxInstanceDereference(Instance);
             KeSetEvent(&LxInstanceCreateLock, IO_NO_INCREMENT, FALSE);
-            LxClientRelease(Client);
             return Status;
         }
     }
