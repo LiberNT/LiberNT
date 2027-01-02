@@ -64,6 +64,50 @@ CsrpRegisterClientThread(PCLIENT_ID ClientId, BOOLEAN Connecting)
     return Status;
 }
 
+static BOOLEAN
+CsrpHasRunningThread(
+    _In_ HANDLE ProcessHandle)
+{
+    HANDLE Thread = NULL;
+    HANDLE Next;
+    ULONG Terminated;
+    NTSTATUS Status;
+
+    for (;;)
+    {
+        Status = NtGetNextThread(ProcessHandle, Thread, THREAD_QUERY_LIMITED_INFORMATION, 0, 0, &Next);
+        if (Thread) NtClose(Thread);
+        if (!NT_SUCCESS(Status)) return Status != STATUS_NO_MORE_ENTRIES;
+
+        Thread = Next;
+        Status = NtQueryInformationThread(Thread, ThreadIsTerminated, &Terminated, sizeof(Terminated), NULL);
+        if (!NT_SUCCESS(Status) || !Terminated)
+        {
+            NtClose(Thread);
+            return TRUE;
+        }
+    }
+}
+
+/* The last thread stays on record after its end, because the process can go on with threads that never called here */
+static BOOLEAN
+CsrpIsLastKnownThread(
+    _In_ PCSR_THREAD CsrThread)
+{
+    PLIST_ENTRY ListHead = &CsrThread->Process->ThreadList;
+    PLIST_ENTRY Entry;
+    PCSR_THREAD Thread;
+
+    ASSERT(ProcessStructureListLocked());
+
+    for (Entry = ListHead->Flink; Entry != ListHead; Entry = Entry->Flink)
+    {
+        Thread = CONTAINING_RECORD(Entry, CSR_THREAD, Link);
+        if (Thread != CsrThread && !(Thread->Flags & CsrThreadTerminated)) return FALSE;
+    }
+    return TRUE;
+}
+
 /* A thread that was ended before it ever ran has no termination port, so its end shows only here */
 static VOID
 CsrpDestroyEndedProcess(
@@ -91,7 +135,8 @@ CsrpDestroyEndedProcess(
         ClientId = Thread->ClientId;
     }
 
-    if (Entry == &Process->ThreadList && ClientId.UniqueThread) CsrDestroyProcess(&ClientId, 0);
+    if (Entry == &Process->ThreadList && ClientId.UniqueThread && !CsrpHasRunningThread(Process->ProcessHandle))
+        CsrDestroyProcess(&ClientId, 0);
     CsrUnlockProcess(Process);
 }
 
@@ -939,26 +984,11 @@ CsrApiRequestThread(IN PVOID Parameter)
             {
                 /* Get the information and check if it matches our thread */
                 ClientDiedMsg = (PCLIENT_DIED_MSG)&ReceiveMsg;
-                if (ClientDiedMsg->CreateTime.QuadPart == CsrThread->CreateTime.QuadPart)
+                if (ClientDiedMsg->CreateTime.QuadPart == CsrThread->CreateTime.QuadPart &&
+                    !CsrpIsLastKnownThread(CsrThread))
                 {
-                    /* Now we reply to the dying client */
-                    ReplyPort = CsrThread->Process->ClientPort;
-
-                    /* Reference the thread */
-                    CsrLockedReferenceThread(CsrThread);
-
                     /* Destroy the thread in the API Message */
                     CsrDestroyThread(&ReceiveMsg.Header.ClientId);
-
-                    /* Check if the thread was actually ourselves */
-                    if (CsrProcess->ThreadCount == 1)
-                    {
-                        /* Kill the process manually here */
-                        CsrDestroyProcess(&CsrThread->ClientId, 0);
-                    }
-
-                    /* Remove our extra reference */
-                    CsrLockedDereferenceThread(CsrThread);
                 }
 
                 /* Release the lock and keep looping */
